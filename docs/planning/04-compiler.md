@@ -110,6 +110,32 @@ test runs code, then reads a temporary.
   argument), which the flat machine does not need; a measure on C states
   decreases on those.
 
+## Pass 2: CFG
+
+The graph language (`safecc.Compiler.Cfg`) keeps the flat instructions and
+temporaries; a function body is an array of instructions, each naming its
+successors by index. Statements, labels, `goto` and `switch` are gone.
+Block scopes stay as instructions: `enter` allocates a block's objects,
+`jump k s` closes the `k` innermost scopes (ending their objects'
+lifetimes) before continuing at `s`, and `ret` closes them all.
+
+- **Continuation passing.** A statement is translated given the node to
+  continue at and a context: the scope depth and the targets of `break`,
+  `continue` and each visible label, each with its scope depth. Leaving
+  blocks to reach a target is one `jump` that closes the difference.
+- **Seek points.** The C semantics performs `goto l` by unwinding to the
+  innermost statement that contains `l` and then re-executing it in a mode
+  that skips to `l`, entering blocks on the way. The translation returns,
+  for each label inside a statement, a *seek point*: the node that does
+  exactly that. A statement that catches labels reserves a node for each,
+  passes them inward as `goto` targets, and fills them with a jump to its
+  seek point once that is known.
+- **`switch`.** A jump table over the body's seek points for `case` labels,
+  in the order the C semantics searches, else the `default` seek point,
+  else past the body.
+- **Testing.** The differential test runs every corpus program through
+  the graph machine as well; all agree with the interpreter.
+
 ## Order of work
 
 1. `safecc.Compiler.Behaviour`: transition systems, behaviours, forward
@@ -122,5 +148,8 @@ test runs code, then reads a temporary.
    primitive actions (`safecc.C.Events`).
 3. Pass 2 (CFG): the flat language's structured statements to a
    control-flow graph. The memory layout is unchanged, so it needs no
-   address oracle.
+   address oracle. Done: the graph language `safecc.Compiler.Cfg` and the
+   translation `safecc.Compiler.CfgGen`, differentially tested. Open: the
+   proof (a relational specification of the translation, the translator
+   meets it, and a forward simulation from the flat machine).
 4. Allocation oracle in the source semantics (before pass 3).

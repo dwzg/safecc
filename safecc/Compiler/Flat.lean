@@ -169,7 +169,7 @@ def Instr.dest : Instr → Temp
   | .assignOp d .. | .ptrAssignAdd d .. | .vload d .. | .vstore d .. | .call d .. => d
 
 /-- The value an instruction other than a call computes. -/
-def Instr.eval (ctx : Ctx Stmt) (env : Env) (tmp : Temps) : Instr → Act Value
+def Instr.eval {B : Type} (ctx : Ctx B) (env : Env) (tmp : Temps) : Instr → Act Value
   | .const _ k v => constVal ctx k v
   | .bool _ b => pure (intVal b)
   | .null _ => pure (.ptr .null)
@@ -447,7 +447,7 @@ macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_ente
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_leaveFun _ _ _ _)
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_uninitVar _ _ _ _)
 
-theorem grows_eval (ctx : Ctx Stmt) (env : Env) (tmp : Temps) (i : Instr) :
+theorem grows_eval {B : Type} (ctx : Ctx B) (env : Env) (tmp : Temps) (i : Instr) :
     Grows (i.eval ctx env tmp) := by
   cases i <;> unfold Instr.eval <;> grows
 

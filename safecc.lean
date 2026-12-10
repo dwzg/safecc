@@ -16,6 +16,8 @@ import safecc.Compiler.Source
 import safecc.Compiler.Flat
 import safecc.Compiler.Flatten
 import safecc.Compiler.FlattenProof
+import safecc.Compiler.Cfg
+import safecc.Compiler.CfgGen
 import safecc.C.Print
 /-!
 # safecc
