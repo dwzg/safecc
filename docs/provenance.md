@@ -119,3 +119,14 @@ Entry format:
   semantics (`safecc_tests/Volatile.lean`); a volatile program in the
   gcc/clang corpus; the trace clause of the equivalence theorem.
 - **Added:** 2026-12-10.
+
+## Behaviours and forward simulation (`safecc/Compiler/Behaviour.lean`, `safecc/Compiler/Source.lean`)
+- **Sources:**
+  - X. Leroy, "Formal Verification of a Realistic Compiler" (CACM 2009):
+    the idea that a forward simulation into a deterministic target
+    determines the target's behaviour.
+  - C17 §5.1.2.3p6 for what counts as observable.
+- **Notes:** the definitions (transition systems with faults, run with
+  absorption at final states, behaviours as termination, divergence and
+  trace prefixes) and all proofs were written for this project.
+- **Added:** 2026-12-10.

@@ -1,0 +1,93 @@
+# Compiler: design (phase 2)
+
+Status: draft (2026-12-10). This note fixes the shape of the correctness
+theorem, the proof method shared by all passes, and the pass pipeline.
+Clean-room rule: the pipeline below is designed from the requirements of
+this project and from published papers (see `docs/provenance.md`), not from
+any existing verified compiler's sources.
+
+## The correctness theorem
+
+The source semantics is the abstract machine `safecc.C.Machine`, run on a
+`Platform`. Its observable behaviour (03-semantics, decision 9) is one of:
+
+- **terminates** with an exit status and a finite trace of volatile
+  accesses;
+- **diverges**, with the (finite or infinite) trace given by the trace
+  prefixes it produces;
+- **fails**: undefined behaviour, or a resource limit.
+
+The theorem for the whole compiler, and for every pass, has this form:
+
+> If the source program does not fail on the platform, then the compiled
+> program does not fail either, terminates exactly when the source does,
+> with the same exit status and trace, and otherwise produces exactly the
+> same trace prefixes.
+
+Programs with undefined behaviour get no guarantee, as the standard allows.
+The *safe profile* (a later phase) is what lets users establish the
+hypothesis: accepted programs are proved not to fail.
+
+## Proof method: forward simulation plus determinism
+
+Every language in the pipeline gets a small-step semantics as a
+*deterministic* transition system with faults (`safecc.Compiler.Behaviour`):
+a step function, final states with an exit status, and the trace so far.
+
+A pass is proved correct by a **forward simulation**: a relation `R`
+between source and target states such that every source step is matched by
+one or more target steps, or by none if a measure on the source state
+decreases (stuttering), with final states, statuses and traces agreeing on
+related states.
+
+Because the target is deterministic, a forward simulation from a source
+that does not fail is enough to fix the target's behaviour completely
+(`FwdSim.preserves`): the forward direction is the natural one to prove,
+and determinism gives the backward one for free. This is the standard
+argument for compilers between deterministic languages (Leroy, "Formal
+verification of a realistic compiler", CACM 2009, section on simulation
+diagrams).
+
+Simulations compose, so the end-to-end theorem is the composition of the
+per-pass theorems.
+
+## Addresses
+
+The source semantics allocates at fixed, deterministic addresses. Passes
+that keep the memory layout (the first ones below) need nothing more.
+Passes that change it (locals into registers, stack frames, the final
+switch to RISC-V's flat memory) cannot reproduce those addresses, and a
+program can observe addresses through pointer-to-integer casts.
+
+Decision (to be implemented before the first such pass): allocation
+addresses become a choice of the platform (an *allocation oracle*, like
+device input), constrained by alignment, gaps and limits. A program is safe
+only if it is safe for every oracle; each memory-changing pass proves that
+the target's layout corresponds to *some* oracle. This matches C: the
+standard leaves addresses to the implementation (§6.2.4, §6.3.2.3p6).
+Relevant papers: Kang et al., "A Formal C Memory Model Supporting
+Integer-Pointer Casts" (PLDI 2015); Besson, Blazy and Wilke, "A Concrete
+Memory Model for CompCert" (ITP 2015).
+
+## Pipeline (planned)
+
+| # | Pass | Memory layout |
+|---|---|---|
+| 1 | **Flatten**: core C to three-address code over temporaries; evaluation order and side effects become explicit statements. | unchanged |
+| 2 | **CFG**: structured control and jumps to a control-flow graph of instructions. | unchanged |
+| 3 | **Registerise**: scalar locals whose address is never taken become temporaries. | changes |
+| 4 | **Select**: RISC-V operations and addressing modes. | unchanged |
+| 5 | **Allocate**: registers and spill slots, checked by a validator (Rideau and Leroy, "Validating Register Allocation and Spilling", CC 2010). | unchanged |
+| 6 | **Frame**: stack frames, calling convention (RISC-V psABI). | changes |
+| 7 | **Emit**: RISC-V instructions, against a model of the ISA from the Sail specification. | changes |
+
+Passes 1, 2 and 4 are proved directly. Pass 5 is checked per compilation
+by a verified validator (translation validation); a failed check stops the
+compiler. Optimisations come after the pipeline works end to end.
+
+## Order of work
+
+1. `safecc.Compiler.Behaviour`: transition systems, behaviours, forward
+   simulation, and `FwdSim.preserves`. (Done in this increment.)
+2. The flat language, its semantics, and pass 1 with its simulation.
+3. Allocation oracle in the source semantics (before pass 3).

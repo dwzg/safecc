@@ -43,6 +43,8 @@ lake exe safecc --target-info rv64 # show the RV64 data model
   bounds-safety design, IEC 61508 plan.
 - [Semantic foundation](docs/planning/03-semantics.md): design, what is
   proved, testing, next steps.
+- [Compiler design](docs/planning/04-compiler.md): correctness theorem, proof
+  method, pass pipeline.
 - [Contributing](CONTRIBUTING.md): DCO, clean-room rule, trust discipline.
 - [Safety manual](docs/safety-manual/README.md): outline and trusted base.
 - [Provenance log](docs/provenance.md).
