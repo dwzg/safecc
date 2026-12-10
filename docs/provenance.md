@@ -31,3 +31,16 @@ Entry format:
   - Lean 4 core API documentation and source (`Lean.collectAxioms`,
     `Lean.isExtern`, `Lean.Compiler.getImplementedBy?`).
 - **Added:** 2026-12-10 (initial scaffolding).
+
+## C types, layout, UB catalogue and integer semantics (`safecc/C/Types.lean`, `safecc/C/UB.lean`, `safecc/C/Integers.lean`)
+- **Sources:**
+  - C17 §6.2.5 (types), §6.2.6.2 (integer representation),
+    §6.3.1.1–§6.3.1.3 and §6.3.1.8 (conversions), §6.5p5, §6.5.3.3,
+    §6.5.5–§6.5.9 (operators), §6.5.3.4 (`sizeof`), §6.7.2.1 (struct and
+    union layout), Annex J.2 (UB) and J.3.5 (implementation-defined integer
+    behaviour).
+  - RISC-V ELF psABI (scalar alignment, struct layout).
+  - Lean core `Int`/`BitVec` lemmas.
+- **Validation:** the compile-time differential test against Clang for
+  riscv64/riscv32 (`scripts/difftest-static.sh`).
+- **Added:** 2026-12-10.

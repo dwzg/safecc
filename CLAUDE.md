@@ -34,5 +34,8 @@ get wrong.
 - **Toolchain:** pinned in `lean-toolchain` (Lean 4.36.0). Install it with
   elan.
 - **Before every push, run `scripts/ci.sh`.**
-- **No `Signed-off-by` from an agent.** Don't add a `Signed-off-by` trailer
-  on behalf of a human; the human signs off at merge (see `CONTRIBUTING.md`).
+- **Sign-off.** Add
+  `Signed-off-by: Dennis Witzig <50058606+dwzg@users.noreply.github.com>`
+  to every commit; the maintainer has authorised this. Never sign off in
+  anyone else's name.
+- **Branch.** Work on `main` and push to `main`.

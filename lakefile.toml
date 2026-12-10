@@ -32,3 +32,9 @@ root = "Main"
 [[lean_exe]]
 name = "trustlint"
 root = "Lint.Trust"
+
+# Differential test generators (not part of the verified library).
+[[lean_exe]]
+name = "difftest-static"
+root = "Difftest.Static"
+srcDir = "tests"

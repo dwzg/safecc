@@ -1,0 +1,114 @@
+# Semantic foundation: design (phase 1)
+
+Status: in progress. This note records the design decisions behind the
+`safecc.C.*` modules. Clause numbers refer to C17 (ISO/IEC 9899:2018), as
+read via draft N2310. Memory-model references are to the provenance model
+of ISO/IEC TS 6010:2025, as described in the public WG14 working drafts
+(N3005 and its successors) and the Cerberus papers.
+
+## Layers
+
+| Module | Contents |
+|---|---|
+| `safecc.C.ImplDefined` | Data models (sizes, signedness): the J.3 choices. *(done)* |
+| `safecc.C.Types` | C types, composite (struct/union) definitions, layout: `sizeof`, `_Alignof`, member offsets. |
+| `safecc.C.Integers` | Integer conversions (§6.3.1.1–§6.3.1.3), usual arithmetic conversions (§6.3.1.8), and integer operators, with explicit UB outcomes. |
+| `safecc.C.Memory` | Provenance-based memory model in the style of TS 6010: allocations, abstract bytes, loads, stores, pointer arithmetic, and integer↔pointer casts. |
+| `safecc.C.Syntax` | The **elaborated core language**: a typed AST in which every implicit conversion is explicit. |
+| `safecc.C.Interp` | An executable reference semantics: a definitional interpreter with fuel that reports UB. |
+| `safecc.C.Print` | Prints the core language as C source, for differential testing. |
+
+The future front end (preprocessor, parser, elaborator) will produce the
+core language. The compiler will consume it. The end-to-end theorem will be
+stated against the semantics defined here.
+
+## Key decisions
+
+1. **The core is fully elaborated.**
+   - Lvalue conversion (§6.3.2.1p2), array-to-pointer decay (§6.3.2.1p3),
+     integer promotions and the usual arithmetic conversions are explicit
+     nodes (`load`, `decay`, `cast`).
+   - Pointer arithmetic is distinguished from integer arithmetic (`ptrAdd`,
+     `ptrDiff`, `ptrCmp`).
+   - The semantics therefore never has to infer a type; it only checks
+     dynamic conditions. `sizeof` and other constant expressions are folded
+     by the elaborator.
+
+2. **UB is an explicit outcome, never an assumption.**
+   - Every operation that can have undefined behaviour returns
+     `Except UB α`.
+   - The `UB` type enumerates the reasons, each with its clause number.
+   - The interpreter is therefore an oracle that detects UB.
+
+3. **Evaluation order is fixed left to right.**
+   - The standard leaves the order of evaluating operands unspecified
+     (§6.5p3). Choosing one order is a legitimate implementation choice, and
+     the compiler will be proved to respect it.
+   - **Not yet detected:** unsequenced conflicting side effects (§6.5p2,
+     which are UB). The safe profile will rule them out statically (as
+     MISRA Rules 13.2 and 13.3 do). Detecting them dynamically is tracked
+     as future work.
+
+4. **The memory model is concrete addresses plus provenance**
+   (PNVI-ae-udi, the TS 6010 model).
+   - A pointer is a provenance (an allocation ID, or empty) plus an
+     address.
+   - Accesses check that the provenance's allocation is alive and that the
+     access lies inside it (§6.5.3.2, §6.5.6p8, §6.2.4p2).
+   - Pointer bytes stored in memory carry their provenance. Reading pointer
+     bytes back as an integer *exposes* the allocation. An integer-to-pointer
+     cast recovers provenance from the exposed, live allocation whose
+     footprint (including one-past-the-end) contains the address.
+   - **Our allocator leaves at least one unused byte between allocations.**
+     So "one past the end of A" never equals "start of B", the
+     user-disambiguation ("udi") case of TS 6010 never arises, and
+     integer-to-pointer casts are deterministic. The standard lets the
+     implementation choose addresses, so this is legitimate.
+   - Allocation IDs are never reused. A pointer to a dead object keeps its
+     provenance and is detected on use.
+
+5. **Reading uninitialised memory is treated as UB, which is conservative.**
+   - Decoding a value from any uninitialised byte is reported as UB.
+   - This is *stricter* than C17, where for types without trap
+     representations an indeterminate value is merely unspecified
+     (§6.2.6.1p5, §6.3.2.1p2).
+   - Copying an object (struct assignment, `memcpy` through the core's
+     byte-copy primitive) copies abstract bytes and is unaffected.
+   - Byte-wise copies through `unsigned char` lvalues would be flagged.
+   - Modelling indeterminate values symbolically is future work. The safe
+     profile (MISRA Rule 9.1) forbids such reads anyway.
+
+6. **Executable, structurally recursive definitions with fuel.**
+   - The interpreter uses mutual structural recursion on a fuel argument.
+     It is therefore computable both by the Lean kernel (proofs by `decide`
+     or `rfl`) and by compiled code (tests).
+   - Running out of fuel is a separate outcome, not UB.
+
+## Deliberately deferred (tracked)
+
+The following items are deferred. All of them are needed for full C17
+conformance:
+- floating-point types (needs our own IEEE 754 model);
+- bit-fields;
+- `switch`, `goto` and labels;
+- variadic functions;
+- `const`-object write detection for automatic objects;
+- `volatile` and the observable-behaviour trace;
+- `_Alignas`;
+- flexible array members;
+- unsequenced side-effect detection.
+
+## Testing
+
+- **Kernel-checked unit tests:** `#guard`, and `decide` on small programs.
+- **Compile-time differential tests** (`scripts/difftest-layout.sh`).
+  - safecc writes a C file of `_Static_assert`s for `sizeof`, `_Alignof`,
+    `offsetof` and constant integer arithmetic.
+  - `clang --target=riscv64-unknown-elf` and
+    `clang --target=riscv32-unknown-elf` must accept the file.
+- **Run-time differential tests** (`scripts/difftest-run.sh`).
+  - Core test programs are printed as C, compiled with host gcc and clang
+    (`-funsigned-char`, which matches the LP64 data model of RV64), and run.
+  - Their exit status is compared with the interpreter's result.
+  - Programs with UB are excluded from execution; their UB must be reported
+    by the interpreter instead.

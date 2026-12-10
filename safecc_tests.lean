@@ -1,5 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc_tests.ImplDefined
+import safecc_tests.Types
+import safecc_tests.Integers
 /-!
 # safecc tests
 

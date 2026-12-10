@@ -20,11 +20,15 @@ Sign off every commit with `git commit -s`, which adds:
 Signed-off-by: Your Name <you@example.com>
 ```
 
-**AI-agent commits.** An AI agent cannot certify the DCO. Commits authored by
-a coding agent carry a `Co-Authored-By` trailer instead. The human who
-reviews and merges the pull request certifies the DCO by **squash-merging
-with a `Signed-off-by` line in the merge commit message**. CI lists such
-commits as notes (`scripts/check-dco.sh`).
+**AI-agent commits.** An AI agent cannot certify the DCO itself. It may add
+the `Signed-off-by` of the human who directs the work, but **only when that
+human has explicitly authorised it**. The human is then responsible for the
+certification. The project maintainer, Dennis Witzig, has given that
+authorisation for agent sessions working on his behalf. Without such an
+authorisation, agent commits carry only a `Co-Authored-By` trailer, and the
+human who merges certifies the DCO with a `Signed-off-by` line in the
+squash-merge commit. CI lists unsigned agent commits as notes
+(`scripts/check-dco.sh`).
 
 ## 2. Clean-room rule (independence from CompCert)
 

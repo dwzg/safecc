@@ -17,6 +17,9 @@ lake lint
 echo "== trust lint self-test (fixtures)"
 scripts/check-lint-fixtures.sh
 
+echo "== compile-time differential test against clang (RISC-V)"
+scripts/difftest-static.sh
+
 echo "== SPDX headers"
 missing="$(git ls-files '*.lean' '*.sh' | while read -r f; do
   head -3 "$f" | grep -q 'SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception' || echo "$f"
