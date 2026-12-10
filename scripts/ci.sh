@@ -20,6 +20,9 @@ scripts/check-lint-fixtures.sh
 echo "== compile-time differential test against clang (RISC-V)"
 scripts/difftest-static.sh
 
+echo "== run-time differential test against gcc/clang"
+scripts/difftest-run.sh | grep -v "^native  ok"
+
 echo "== SPDX headers"
 missing="$(git ls-files '*.lean' '*.sh' | while read -r f; do
   head -3 "$f" | grep -q 'SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception' || echo "$f"

@@ -1,6 +1,6 @@
 # Semantic foundation: design (phase 1)
 
-Status: in progress. This note records the design decisions behind the
+Status: first increment done (2026-12-10). All modules in the table below exist. This note records the design decisions behind the
 `safecc.C.*` modules. Clause numbers refer to C17 (ISO/IEC 9899:2018), as
 read via draft N2310. Memory-model references are to the provenance model
 of ISO/IEC TS 6010:2025, as described in the public WG14 working drafts
@@ -10,7 +10,7 @@ of ISO/IEC TS 6010:2025, as described in the public WG14 working drafts
 
 | Module | Contents |
 |---|---|
-| `safecc.C.ImplDefined` | Data models (sizes, signedness): the J.3 choices. *(done)* |
+| `safecc.C.ImplDefined` | Data models (sizes, signedness): the J.3 choices. |
 | `safecc.C.Types` | C types, composite (struct/union) definitions, layout: `sizeof`, `_Alignof`, member offsets. |
 | `safecc.C.Integers` | Integer conversions (§6.3.1.1–§6.3.1.3), usual arithmetic conversions (§6.3.1.8), and integer operators, with explicit UB outcomes. |
 | `safecc.C.Memory` | Provenance-based memory model in the style of TS 6010: allocations, abstract bytes, loads, stores, pointer arithmetic, and integer↔pointer casts. |
@@ -98,17 +98,56 @@ conformance:
 - flexible array members;
 - unsequenced side-effect detection.
 
+## What is proved so far
+
+- **Data models.** LP64 and ILP32 meet C17's integer range and rank
+  requirements.
+- **Integer arithmetic.**
+  - Conversions always produce in-range values, and leave in-range values
+    unchanged (§6.3.1.3p1).
+  - The promotions preserve values.
+  - `commonKind` is symmetric, and its result has rank at least `int`.
+  - Every integer operator's result is in range for its type.
+- **Memory.**
+  - Allocation preserves well-formedness, is fresh, and leaves existing
+    allocations unchanged.
+  - Loading after a store returns the stored bytes.
+  - A store leaves other allocations unchanged.
+  - Every access after the end of an object's lifetime is UB.
+  - Integer values round-trip through their byte encoding.
+- **Interpreter.** The kernel runs concrete programs, which yields theorems
+  such as "this program exits with 21" or "this program has UB `deadObject`"
+  (`safecc_tests/KernelRun.lean`).
+
 ## Testing
 
-- **Kernel-checked unit tests:** `#guard`, and `decide` on small programs.
+- **Unit tests and kernel-checked runs:** `#guard`, and `decide +kernel`
+  on whole programs.
 - **Compile-time differential tests** (`scripts/difftest-layout.sh`).
   - safecc writes a C file of `_Static_assert`s for `sizeof`, `_Alignof`,
     `offsetof` and constant integer arithmetic.
   - `clang --target=riscv64-unknown-elf` and
     `clang --target=riscv32-unknown-elf` must accept the file.
-- **Run-time differential tests** (`scripts/difftest-run.sh`).
+- **Run-time differential tests** (`scripts/difftest-run.sh`; the corpus is
+  in `tests/Difftest/Programs.lean`).
   - Core test programs are printed as C, compiled with host gcc and clang
     (`-funsigned-char`, which matches the LP64 data model of RV64), and run.
   - Their exit status is compared with the interpreter's result.
-  - Programs with UB are excluded from execution; their UB must be reported
-    by the interpreter instead.
+  - Programs with UB are not run natively.
+  - Their UB must be reported by the interpreter, with the expected reason.
+  - Where a sanitizer can see that kind of UB, the program must also fail
+    under `gcc -fsanitize=address,undefined`.
+
+## Next steps
+
+1. **Grow the corpus.** Then add a random program generator in Lean (in the
+   style of Csmith), so that differential testing scales.
+2. **`switch`, `goto` and labels.** Needed for C17 conformance. They require a
+   continuation-based statement semantics.
+3. **Floating point.** Start with a Lean IEEE 754 binary32/binary64 model;
+   then add `float`, `double` and soft-float `long double`.
+4. **Unsequenced side effects.** Detect them dynamically, or rule them out
+   in the safe profile.
+5. **A small-step or relational semantics.** It will be proved equivalent to
+   the interpreter and used as the target of the compiler-correctness
+   theorem.

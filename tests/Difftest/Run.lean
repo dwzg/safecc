@@ -1,0 +1,51 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import Difftest.Programs
+
+/-!
+# Run-time differential test driver
+
+`lake exe difftest-run DIR` runs every corpus program in the reference
+interpreter (RV64 data model). It checks the result against the expected
+outcome, writes each program as `DIR/<name>.c`, and writes
+`DIR/expectations.txt` with lines of the form:
+
+* `<name> exit <status mod 256>`;
+* `<name> ub <reason> <sanitizer: yes|no>`.
+
+`scripts/difftest-run.sh` then compiles and runs the C files.
+-/
+
+open safecc safecc.C Difftest
+
+def describe : Except Stop Int → String
+  | .ok v => s!"exit {v}"
+  | .error (.ub u) => s!"UB {repr u} (C17 {u.clause})"
+  | .error .outOfFuel => "out of fuel"
+  | .error .outOfMemory => "out of memory"
+  | .error (.stuck msg) => s!"stuck: {msg}"
+
+def main (args : List String) : IO UInt32 := do
+  let some dir := args.head? | IO.eprintln "usage: difftest-run DIR"; return 2
+  IO.FS.createDirAll dir
+  let mut failures := 0
+  let mut lines : Array String := #[]
+  for t in Difftest.all do
+    let r := runProgram Target.rv64 t.prog
+    let ok := match t.expect, r with
+      | .exit c, .ok v => c == v
+      | .ub u _, .error (.ub u') => u == u'
+      | _, _ => false
+    let exp := match t.expect with
+      | .exit c => s!"exit {c}"
+      | .ub u _ => s!"UB {repr u}"
+    if ok then
+      IO.println s!"interp  ok   {t.name}: {describe r}"
+    else
+      IO.println s!"interp  FAIL {t.name}: got {describe r}, expected {exp}"
+      failures := failures + 1
+    IO.FS.writeFile s!"{dir}/{t.name}.c" (Print.program DataModel.lp64 t.prog)
+    lines := lines.push <| match t.expect with
+      | .exit c => s!"{t.name} exit {c % 256}"
+      | .ub u san => s!"{t.name} ub {repr u} {if san then "yes" else "no"}"
+  IO.FS.writeFile s!"{dir}/expectations.txt" ("\n".intercalate lines.toList ++ "\n")
+  return if failures == 0 then 0 else 1

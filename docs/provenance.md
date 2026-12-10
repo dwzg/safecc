@@ -58,3 +58,16 @@ Entry format:
   lists of abstract bytes, for simple proofs. Reading uninitialised bytes is
   conservatively UB (design note 03, decision 5).
 - **Added:** 2026-12-10.
+
+## Core language, interpreter and C printer (`safecc/C/Syntax.lean`, `safecc/C/Interp.lean`, `safecc/C/Print.lean`)
+- **Sources:**
+  - C17 §6.3.2.1 (lvalues, decay), §6.5 (expressions), §6.8
+    (statements), §6.9.1 (function definitions), §5.1.2.2.3 (`main`).
+  - Kernighan and Ritchie style definitional interpreters (folklore).
+- **Notes:** a fully elaborated core with explicit conversions, a
+  definitional interpreter with fuel, mutual structural recursion, and a
+  fixed left-to-right evaluation order.
+- **Validation:** `scripts/difftest-run.sh` against gcc and clang, with
+  sanitizer cross-checks; kernel-checked runs in
+  `safecc_tests/KernelRun.lean`.
+- **Added:** 2026-12-10.

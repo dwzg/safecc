@@ -6,6 +6,9 @@ import safecc.C.UB
 import safecc.C.Types
 import safecc.C.Integers
 import safecc.C.Memory
+import safecc.C.Syntax
+import safecc.C.Interp
+import safecc.C.Print
 /-!
 # safecc
 

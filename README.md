@@ -1,7 +1,14 @@
 # safecc
 
 A formally verified C17 compiler for RISC-V, written and proved in Lean 4.
-**Status: scaffolding.** There is no compilation pipeline yet.
+**Status: semantic foundation.** The repository has:
+- C17 integer types and struct layout for RISC-V;
+- a provenance-based memory model (TS 6010);
+- an elaborated core language;
+- an executable reference interpreter that detects UB.
+
+All of it is proved in part and differentially tested against gcc and clang.
+There is no compilation pipeline yet.
 
 **Goals:**
 - **Conformance:** a conforming *freestanding* C17 implementation first,
@@ -32,6 +39,8 @@ lake exe safecc --target-info rv64 # show the RV64 data model
   trust.
 - [Decisions, rounds 1–2](docs/planning/02-decisions.md): licence, scope,
   bounds-safety design, IEC 61508 plan.
+- [Semantic foundation](docs/planning/03-semantics.md): design, what is
+  proved, testing, next steps.
 - [Contributing](CONTRIBUTING.md): DCO, clean-room rule, trust discipline.
 - [Safety manual](docs/safety-manual/README.md): outline and trusted base.
 - [Provenance log](docs/provenance.md).

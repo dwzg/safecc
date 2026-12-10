@@ -33,8 +33,18 @@ root = "Main"
 name = "trustlint"
 root = "Lint.Trust"
 
-# Differential test generators (not part of the verified library).
+# Differential test corpus and generators (not part of the verified library).
+[[lean_lib]]
+name = "Difftest"
+srcDir = "tests"
+roots = ["Difftest.Programs"]
+
 [[lean_exe]]
 name = "difftest-static"
 root = "Difftest.Static"
+srcDir = "tests"
+
+[[lean_exe]]
+name = "difftest-run"
+root = "Difftest.Run"
 srcDir = "tests"
