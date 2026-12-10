@@ -63,7 +63,8 @@ Entry format:
 - **Sources:**
   - C17 §6.3.2.1 (lvalues, decay), §6.5 (expressions), §6.8
     (statements), §6.9.1 (function definitions), §5.1.2.2.3 (`main`).
-  - Kernighan and Ritchie style definitional interpreters (folklore).
+  - J. C. Reynolds, "Definitional Interpreters for Higher-Order Programming
+    Languages" (1972), for the definitional-interpreter style.
 - **Notes:** a fully elaborated core with explicit conversions, a
   definitional interpreter with fuel, mutual structural recursion, and a
   fixed left-to-right evaluation order.
