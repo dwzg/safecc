@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc
+import safecc_tests.Util
 
 /-!
 Unit tests for integer conversions and operators on RV64 (LP64). The
@@ -10,11 +11,6 @@ open safecc.C
 
 private def dm := DataModel.lp64
 
-private instance {ε α : Type} [BEq ε] [BEq α] : BEq (Except ε α) where
-  beq
-    | .ok a, .ok b => a == b
-    | .error e, .error e' => e == e'
-    | _, _ => false
 
 -- §6.3.1.3: conversions
 #guard dm.convert .uchar 300 == 44

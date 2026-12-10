@@ -5,6 +5,7 @@ import safecc.Target
 import safecc.C.UB
 import safecc.C.Types
 import safecc.C.Integers
+import safecc.C.Memory
 /-!
 # safecc
 

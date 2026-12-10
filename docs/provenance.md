@@ -44,3 +44,17 @@ Entry format:
 - **Validation:** the compile-time differential test against Clang for
   riscv64/riscv32 (`scripts/difftest-static.sh`).
 - **Added:** 2026-12-10.
+
+## Memory model (`safecc/C/Memory.lean`)
+- **Sources:**
+  - ISO/IEC TS 6010:2025 provenance model (PNVI-ae-udi), via the public
+    WG14 working drafts (N3005 and successors).
+  - Memarian et al., "Exploring C Semantics and Pointer Provenance"
+    (POPL 2019).
+  - C17 §6.2.4 (lifetimes), §6.2.6 (representations), §6.3.2.3
+    (pointer conversions), §6.5.6, §6.5.8, §6.5.9 (pointer operators).
+- **Notes:** concrete addresses with a one-byte gap between allocations
+  (removes the "udi" ambiguity); allocation IDs never reused; contents as
+  lists of abstract bytes, for simple proofs. Reading uninitialised bytes is
+  conservatively UB (design note 03, decision 5).
+- **Added:** 2026-12-10.
