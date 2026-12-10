@@ -101,6 +101,13 @@ inductive Instr where
   | vload (d : Temp) (k : IntKind) (a : Temp)
   /-- A volatile write (§6.7.3p7). -/
   | vstore (d : Temp) (k : IntKind) (a b : Temp)
+  /-- A copy between temporaries: the read or write of a variable kept in
+  a temporary (pass 3), with the value lvalue conversion gives
+  (§6.3.2.1p2). -/
+  | copy (d a : Temp)
+  /-- The value an object of type `t` holds once the value in `a` has been
+  stored in it (§6.5.16.1p2), for a variable kept in a temporary. -/
+  | norm (d : Temp) (t : CType) (a : Temp)
   /-- A call through the function pointer in `f` (§6.5.2.2). -/
   | call (d : Temp) (fty : CType) (f : Temp) (args : List Temp)
   deriving Inhabited
@@ -166,7 +173,7 @@ def Instr.dest : Instr → Temp
   | .const d .. | .bool d _ | .null d | .addrOf d _ | .funcAddr d _ | .member d .. | .load d ..
   | .unop d .. | .lnot d _ | .truth d _ | .cast d .. | .binop d .. | .cmp d .. | .ptrCmp d ..
   | .ptrAdd d .. | .ptrDiff d .. | .store d .. | .loadInt d .. | .loadPtr d ..
-  | .assignOp d .. | .ptrAssignAdd d .. | .vload d .. | .vstore d .. | .call d .. => d
+  | .assignOp d .. | .ptrAssignAdd d .. | .vload d .. | .vstore d .. | .copy d _ | .norm d .. | .call d .. => d
 
 /-- The value an instruction other than a call computes. -/
 def Instr.eval {B : Type} (ctx : Ctx B) (env : Env) (tmp : Temps) : Instr → Act Value
@@ -195,6 +202,8 @@ def Instr.eval {B : Type} (ctx : Ctx B) (env : Env) (tmp : Temps) : Instr → Ac
     ptrAssignAddVal ctx elem post (← asPtr (tmp a)) (← asPtr (tmp old)) (tmp b)
   | .vload _ k a => do volatileLoad ctx k (← asPtr (tmp a))
   | .vstore _ k a b => do volatileStore ctx k (← asPtr (tmp a)) (tmp b)
+  | .copy _ a => pure (tmp a)
+  | .norm _ t a => regVal ctx t (tmp a)
   | .call .. => stuck "flat: call evaluated as an instruction"
 
 /-- The `case` or `default` label a `switch` on `v` jumps to

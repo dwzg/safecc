@@ -164,3 +164,14 @@ Entry format:
   entry. No verified compiler's intermediate languages or proofs were
   consulted.
 - **Added:** 2026-12-10.
+
+## Pass 3: Registerise (design and translator)
+
+Designed for this project from the C standard (§6.2.4p6, §6.3.2.1p2,
+§6.5.16.1, §6.5.16.2) and TS 6010 (provenance and exposure, which make an
+object whose address never escapes unreachable by any other access). The
+idea of keeping in registers the variables whose address is never taken is
+textbook (Aho, Lam, Sethi and Ullman, "Compilers: Principles, Techniques,
+and Tools", 2nd ed., §8.8); the access patterns, the phantom allocations
+and the simulation plan are our own.
+

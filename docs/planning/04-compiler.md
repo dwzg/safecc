@@ -59,15 +59,21 @@ Passes that change it (locals into registers, stack frames, the final
 switch to RISC-V's flat memory) cannot reproduce those addresses, and a
 program can observe addresses through pointer-to-integer casts.
 
-Decision (to be implemented before the first such pass): allocation
-addresses become a choice of the platform (an *allocation oracle*, like
-device input), constrained by alignment, gaps and limits. A program is safe
-only if it is safe for every oracle; each memory-changing pass proves that
-the target's layout corresponds to *some* oracle. This matches C: the
-standard leaves addresses to the implementation (§6.2.4, §6.3.2.3p6).
-Relevant papers: Kang et al., "A Formal C Memory Model Supporting
-Integer-Pointer Casts" (PLDI 2015); Besson, Blazy and Wilke, "A Concrete
-Memory Model for CompCert" (ITP 2015).
+Decision: allocation addresses become a choice of the platform (an
+*allocation oracle*, like device input), constrained by alignment, gaps and
+limits. A program is safe only if it is safe for every oracle; each pass
+that changes the layout proves that the target's layout corresponds to
+*some* oracle. This matches C: the standard leaves addresses to the
+implementation (§6.2.4, §6.3.2.3p6). Relevant papers: Kang et al., "A
+Formal C Memory Model Supporting Integer-Pointer Casts" (PLDI 2015);
+Besson, Blazy and Wilke, "A Concrete Memory Model for CompCert" (ITP 2015).
+
+When: before pass 6 (Frame), the first pass that moves objects. Pass 3
+(Registerise) does not need the oracle: it keeps every allocation,
+including those of the variables it moves into temporaries (a *phantom*
+allocation that is never read or written), so every object keeps its
+address and allocation ID. Pass 6 then lays out frames without the
+phantoms.
 
 ## Pipeline (planned)
 
@@ -75,7 +81,7 @@ Memory Model for CompCert" (ITP 2015).
 |---|---|---|
 | 1 | **Flatten**: core C to three-address code over temporaries; evaluation order and side effects become explicit statements. | unchanged |
 | 2 | **CFG**: structured control and jumps to a control-flow graph of instructions. | unchanged |
-| 3 | **Registerise**: scalar locals whose address is never taken become temporaries. | changes |
+| 3 | **Registerise**: scalar locals whose address is never taken become temporaries. Runs on the flat language, between passes 1 and 2. | contents only |
 | 4 | **Select**: RISC-V operations and addressing modes. | unchanged |
 | 5 | **Allocate**: registers and spill slots, checked by a validator (Rideau and Leroy, "Validating Register Allocation and Spilling", CC 2010). | unchanged |
 | 6 | **Frame**: stack frames, calling convention (RISC-V psABI). | changes |
@@ -156,6 +162,45 @@ lifetimes) before continuing at `s`, and `ret` closes them all.
 - **Testing.** The differential test runs every corpus program through
   the graph machine as well; all agree with the interpreter.
 
+## Pass 3: Registerise
+
+Runs on the flat language (`safecc.Compiler.Flat` to itself), before
+pass 2, because scopes are still syntactic there: which declaration a
+name refers to is decided by the enclosing blocks.
+
+- **Which variables.** A block's variable of integer or object-pointer type
+  is *registerised* if, in the block's body (outside inner blocks that
+  declare the same name), its address is used only by the access
+  patterns Flatten produces for `x`, `x = e`, `x op= e`, `x++` and the
+  pointer forms, and by `uninit`. Any other use (`&x`, a member, a volatile
+  access, a type that does not match, or a temporary holding `&x` being
+  read elsewhere) keeps it in memory. The check is syntactic and complete
+  for any flat program, not only for Flatten's output.
+- **Temporaries.** Each registerised declaration gets its own temporary,
+  numbered above every temporary the function mentions.
+- **Patterns.** A load `addrOf d x; load d t d` becomes `copy d r`. A
+  store `addrOf d x; e; store d t d b` becomes `e; norm r t b; copy d r`,
+  where `norm` computes the value a store of type `t` followed by a load
+  gives (`safecc.C.Interp.regVal`). A compound assignment reads the old
+  value with `copy`, computes the new one with the instructions of the
+  ordinary operators, and writes it back with `norm`. `uninit x t`
+  becomes `skip`: reading an indeterminate value is undefined (§6.2.4p6,
+  §6.3.2.1p2), so the source program cannot observe the difference.
+- **Phantom allocation.** The block still allocates `x`, so the layout,
+  the allocation IDs and every other object's address are unchanged; the
+  target memory differs from the source only in the contents of
+  registerised objects.
+- **Simulation.** Memories agree except in registerised objects; a
+  registerised variable's temporary holds what loading the object would
+  give (or the object is indeterminate). Between `addrOf d x` and the end
+  of its pattern, the source's temporary `d` holds `&x` and the target's
+  does not; these *pending* temporaries are excluded from the agreement
+  on temporaries and recorded in the continuation. The key invariant is
+  that a pointer to a registerised object exists only in a pending
+  temporary, and the object is never exposed (TS 6010), so no other
+  access can reach it. Fresh allocations need a global invariant: every
+  provenance in the state names an existing allocation.
+
 ## Order of work
 
 1. `safecc.Compiler.Behaviour`: transition systems, behaviours, forward
@@ -175,4 +220,7 @@ lifetimes) before continuing at `s`, and `ret` closes them all.
    (`safecc.Compiler.CfgProof.cfg_correct`), and the two passes composed
    (`safecc.Compiler.Pipeline.toCfg_correct`: for a C program that does
    not fail, its control-flow graphs have the same behaviour).
-4. Allocation oracle in the source semantics (before pass 3).
+4. Pass 3 (Registerise) on the flat language: the `copy` and `norm`
+   instructions, the translation, the provenance invariant of the flat
+   machine, and the simulation.
+5. Allocation oracle in the source semantics (before pass 6).

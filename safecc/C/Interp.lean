@@ -202,6 +202,34 @@ def storeVal (ctx : Ctx B) (t : CType) (p : Pointer) (v : Value) : Act Unit := d
   let m ← get
   set (← liftUB (m.storeBytes p bs a))
 
+/-- The bytes `storeVal` writes for the value `v` of type `t`, `s` bytes
+long (§6.2.6.1, §6.2.6.2). -/
+def encodeVal (ctx : Ctx B) (t : CType) (s : Nat) (v : Value) : Act (List MemByte) :=
+  match t, v with
+  | .int k, .int _ x => pure (Mem.encodeInt s (ctx.dm.convert k x))
+  | .pointer .., .ptr q => pure (Mem.encodePtr s q)
+  | .composite .., .agg bs => if bs.length = s then pure bs else stuck "aggregate size"
+  | _, .missing => throw (.ub .missingReturn)
+  | _, _ => stuck s!"cannot store this value as {t}"
+
+/-- The value of type `t` that `loadVal` reads from the bytes `bs`
+(§6.2.6.1, §6.3.2.1p2). -/
+def decodeVal (ctx : Ctx B) (t : CType) (bs : List MemByte) : Act Value := do
+  let m ← get
+  match t with
+  | .int k => return .int k (← liftUB (Mem.decodeInt ctx.dm k bs))
+  | .pointer .. => return .ptr (← liftUB (m.decodePtr bs))
+  | .composite .. => return .agg bs
+  | _ => stuck s!"cannot load a value of type {t}"
+
+/-- The value an object of type `t` holds once `v` has been stored in it:
+what `storeVal` followed by `loadVal` gives, without the object
+(§6.5.16.1p2, §6.3.2.1p2). A variable kept in a temporary by the compiler
+holds this value (pass 3 of `docs/planning/04-compiler.md`). -/
+def regVal (ctx : Ctx B) (t : CType) (v : Value) : Act Value := do
+  let (s, _) ← sizeAlignOf ctx t
+  decodeVal ctx t (← encodeVal ctx t s v)
+
 /-- Whether a scalar value compares unequal to 0 (§6.5.13, §6.8.4.1). -/
 def truth (v : Value) : Act Bool := do
   match v with

@@ -178,9 +178,13 @@ theorem grows_storeVal (t : CType) (p : Pointer) (v : Value) : Grows (storeVal c
 
 theorem grows_truth (v : Value) : Grows (truth v) := by unfold truth; grows
 
+theorem grows_regVal (t : CType) (v : Value) : Grows (regVal ctx t v) := by
+  unfold regVal encodeVal decodeVal; grows
+
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_loadVal _ _ _)
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_storeVal _ _ _ _)
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_truth _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_regVal _ _ _)
 
 theorem grows_exposeAddr (p : Pointer) : Grows (exposeAddr p) := by
   constructor

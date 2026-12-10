@@ -7,7 +7,9 @@ import Difftest.Programs
 `lake exe difftest-run DIR` runs every corpus program in the reference
 interpreter (RV64 data model). It checks the result against the expected
 outcome, against the abstract machine and against the flattened program
-(compiler pass 1) on the flat machine and its control-flow graph (pass 2), writes each program as `DIR/<name>.c`, and writes
+(compiler pass 1) on the flat machine and its control-flow graph (pass 2),
+and, for programs without undefined behaviour, with variables kept in
+temporaries (pass 3). It writes each program as `DIR/<name>.c`, and writes
 `DIR/expectations.txt` with lines of the form:
 
 * `<name> exit <status mod 256>`;
@@ -65,6 +67,24 @@ def main (args : List String) : IO UInt32 := do
       IO.println s!"cfg     ok   {t.name}: {describe rg}"
     else
       IO.println s!"cfg     FAIL {t.name}: got {describe rg}, interpreter {describe r}"
+      failures := failures + 1
+    -- and the program with variables kept in temporaries (pass 3), on the
+    -- flat machine and as a graph. Pass 3 is only correct for programs
+    -- without undefined behaviour: reading an uninitialised variable kept
+    -- in a temporary is not detected.
+    let fr := Compiler.Registerise.trProg (Compiler.Flatten.trProg t.prog)
+    let nreg := Compiler.Registerise.countProg (Compiler.Flatten.trProg t.prog)
+    let rr := Compiler.Flat.runProgram Target.rv64 fr
+    let rrg := Compiler.Cfg.runProgram Target.rv64 (Compiler.CfgGen.trProg fr)
+    let safe := match t.expect with
+      | .exit _ => true
+      | .ub .. => false
+    if !safe then
+      IO.println s!"reg     skip {t.name}: undefined behaviour"
+    else if describe rr == describe r && describe rrg == describe r then
+      IO.println s!"reg     ok   {t.name}: {describe rr} ({nreg} in temporaries)"
+    else
+      IO.println s!"reg     FAIL {t.name}: got {describe rr} / {describe rrg}, interpreter {describe r}"
       failures := failures + 1
     IO.FS.writeFile s!"{dir}/{t.name}.c" (Print.program DataModel.lp64 t.prog)
     lines := lines.push <| match t.expect with
