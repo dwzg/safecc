@@ -16,6 +16,8 @@ of ISO/IEC TS 6010:2025, as described in the public WG14 working drafts
 | `safecc.C.Memory` | Provenance-based memory model in the style of TS 6010: allocations, abstract bytes, loads, stores, pointer arithmetic, and integer↔pointer casts. |
 | `safecc.C.Syntax` | The **elaborated core language**: a typed AST in which every implicit conversion is explicit. |
 | `safecc.C.Interp` | An executable reference semantics: a definitional interpreter with fuel that reports UB. |
+| `safecc.C.Machine` | A second semantics: an abstract machine with explicit continuations (small steps, no fuel). |
+| `safecc.C.MachineEquiv` | The proof that the machine and the interpreter agree. |
 | `safecc.C.Print` | Prints the core language as C source, for differential testing. |
 
 The future front end (preprocessor, parser, elaborator) will produce the
@@ -105,6 +107,29 @@ stated against the semantics defined here.
    - This keeps the interpreter big-step and structurally recursive. The
      continuation-based view comes with the abstract machine (below).
 
+8. **Two semantics, proved equivalent.**
+   - The interpreter is easy to read and to run. The abstract machine
+     (`safecc.C.Machine`) makes the control explicit: a state is the term
+     under evaluation, its environment, and a continuation (a list of
+     frames), in the style of the CEK machine. Each transition does a
+     bounded amount of work, and there is no fuel.
+   - The machine is the target of the compiler-correctness theorem. Small
+     steps let that theorem cover programs that never terminate (control
+     loops), and let machine states be matched with the states of compiled
+     code.
+   - Both semantics perform the same primitive actions (`Act`), so they
+     share every rule about memory, conversions and operators, and differ
+     only in how they handle control.
+   - `Machine.runProgram_iff`: for every result other than running out of
+     fuel, the interpreter produces it for some fuel exactly when the
+     machine produces it in some number of steps. `Machine.diverges_iff`:
+     the machine runs forever exactly when the interpreter runs out of fuel
+     for every fuel.
+   - The proof relates each interpreter function at fuel `n` to machine
+     runs (`Sim`). Its third clause, "if the interpreter runs out of fuel,
+     the machine takes at least `n` steps without finishing", together with
+     the machine's determinism, gives the converse direction.
+
 ## Deliberately deferred (tracked)
 
 The following items are deferred. All of them are needed for full C17
@@ -138,6 +163,10 @@ conformance:
 - **Interpreter.** The kernel runs concrete programs, which yields theorems
   such as "this program exits with 21" or "this program has UB `deadObject`"
   (`safecc_tests/KernelRun.lean`).
+- **Abstract machine.** It agrees with the interpreter on every program:
+  same exit status, same UB, same faults, and it diverges exactly when the
+  interpreter runs out of fuel for every fuel (`safecc.C.MachineEquiv`).
+  The kernel runs it too.
 
 ## Testing
 
@@ -167,6 +196,7 @@ conformance:
    then add `float`, `double` and soft-float `long double`.
 4. **Unsequenced side effects.** Detect them dynamically, or rule them out
    in the safe profile.
-5. **A small-step or relational semantics.** It will be proved equivalent to
-   the interpreter and used as the target of the compiler-correctness
-   theorem.
+5. ~~**A small-step or relational semantics.**~~ Done (decision 8).
+6. **Observable behaviour.** `volatile` accesses as an event trace on the
+   machine, so that the correctness theorem speaks about I/O of
+   non-terminating programs, not only exit statuses.

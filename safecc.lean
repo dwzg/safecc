@@ -8,6 +8,8 @@ import safecc.C.Integers
 import safecc.C.Memory
 import safecc.C.Syntax
 import safecc.C.Interp
+import safecc.C.Machine
+import safecc.C.MachineEquiv
 import safecc.C.Print
 /-!
 # safecc

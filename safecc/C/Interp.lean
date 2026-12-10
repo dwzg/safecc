@@ -499,9 +499,10 @@ def callFun (ctx : Ctx) (fuel : Nat) (fty : CType) (fv : Value) (args : List Val
   match fuel with
   | 0 => throw .outOfFuel
   | fuel + 1 => do
-    let (fd, env, ids) ← act (enterFun ctx fty fv args)
-    let out ← execStmt ctx env fuel fd.body none
-    act (leaveFun ctx fd ids out)
+    -- `r` is the function, its local environment, and its parameter objects
+    let r ← act (enterFun ctx fty fv args)
+    let out ← execStmt ctx r.2.1 fuel r.1.body none
+    act (leaveFun ctx r.1 r.2.2 out)
   termination_by structural fuel
 
 /-- Execute a statement. With `tgt = some l`, seek the statement labeled
@@ -510,8 +511,9 @@ def execStmt (ctx : Ctx) (env : Env) (fuel : Nat) (s : Stmt) (tgt : Option Label
     M Outcome :=
   match fuel with
   | 0 => throw .outOfFuel
-  | fuel + 1 => do
-    let o ← match s, tgt with
+  | fuel + 1 =>
+    -- an explicit bind, so that the `goto` handler stays outside the cases
+    (match s, tgt with
       | .skip, none => pure .normal
       | .expr e, none => do
         let _ ← evalRv ctx env fuel e
@@ -593,9 +595,10 @@ def execStmt (ctx : Ctx) (env : Env) (fuel : Nat) (s : Stmt) (tgt : Option Label
         let v ← evalRv ctx env fuel e
         pure (.ret (some v))
       | .block decls body, tgt => do
-        let (env', ids) ← act (allocObjects ctx env decls)
-        let o ← execStmt ctx env' fuel body tgt
-        act (killAll ids)
+        -- `r` is the extended environment and the new objects
+        let r ← act (allocObjects ctx env decls)
+        let o ← execStmt ctx r.1 fuel body tgt
+        act (killAll r.2)
         pure o
       | .labeled _ s, none => execStmt ctx env fuel s none
       | .labeled l s, some l' => execStmt ctx env fuel s (if l == l' then none else some l')
@@ -618,7 +621,7 @@ def execStmt (ctx : Ctx) (env : Env) (fuel : Nat) (s : Stmt) (tgt : Option Label
       | .uninit x t, none => do
         act (uninitVar ctx env x t)
         pure .normal
-      | _, some _ => act (stuck "label not found")
+      | _, some _ => act (stuck "label not found")) >>= fun o =>
     match o with
     | .goto l => if s.catches l then execStmt ctx env fuel s (some (.named l)) else pure o
     | o => pure o

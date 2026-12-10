@@ -5,7 +5,9 @@ A formally verified C17 compiler for RISC-V, written and proved in Lean 4.
 - C17 integer types and struct layout for RISC-V;
 - a provenance-based memory model (TS 6010);
 - an elaborated core language;
-- an executable reference interpreter that detects UB.
+- an executable reference interpreter that detects UB;
+- an abstract machine (small-step semantics), proved equivalent to the
+  interpreter, against which compiler correctness will be stated.
 
 All of it is proved in part and differentially tested against gcc and clang.
 There is no compilation pipeline yet.

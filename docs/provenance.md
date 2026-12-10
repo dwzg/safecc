@@ -87,3 +87,22 @@ Entry format:
   and into blocks and `switch` bodies, compared with gcc and clang
   (`scripts/difftest-run.sh`); kernel-checked runs.
 - **Added:** 2026-12-10.
+
+## Abstract machine and its equivalence proof (`safecc/C/Machine.lean`, `safecc/C/MachineEquiv.lean`)
+- **Sources:**
+  - M. Felleisen and D. P. Friedman, "Control Operators, the SECD-Machine,
+    and the λ-Calculus" (1986), for the CEK machine: term, environment and
+    continuation.
+  - J. C. Reynolds, "Definitional Interpreters for Higher-Order Programming
+    Languages" (1972), for defunctionalised continuations (the frames).
+  - M. S. Ager, D. Biernacka, O. Danvy and J. Midtgaard, "A Functional
+    Correspondence between Evaluators and Abstract Machines" (PPDP 2003),
+    for the correspondence between an interpreter and a machine.
+- **Notes:** the machine shares the interpreter's primitive actions. The
+  simulation judgement with a clause for running out of fuel, used to get
+  both directions of the equivalence from one induction, was designed for
+  this project.
+- **Validation:** the equivalence theorem; agreement on the whole
+  differential-test corpus (`scripts/difftest-run.sh`); a kernel-checked
+  machine run.
+- **Added:** 2026-12-10.

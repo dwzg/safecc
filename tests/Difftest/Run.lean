@@ -6,7 +6,7 @@ import Difftest.Programs
 
 `lake exe difftest-run DIR` runs every corpus program in the reference
 interpreter (RV64 data model). It checks the result against the expected
-outcome, writes each program as `DIR/<name>.c`, and writes
+outcome and against the abstract machine, writes each program as `DIR/<name>.c`, and writes
 `DIR/expectations.txt` with lines of the form:
 
 * `<name> exit <status mod 256>`;
@@ -42,6 +42,13 @@ def main (args : List String) : IO UInt32 := do
       IO.println s!"interp  ok   {t.name}: {describe r}"
     else
       IO.println s!"interp  FAIL {t.name}: got {describe r}, expected {exp}"
+      failures := failures + 1
+    -- the abstract machine must agree with the interpreter
+    let rm := Machine.runProgram Target.rv64 t.prog
+    if describe rm == describe r then
+      IO.println s!"machine ok   {t.name}: {describe rm}"
+    else
+      IO.println s!"machine FAIL {t.name}: got {describe rm}, interpreter {describe r}"
       failures := failures + 1
     IO.FS.writeFile s!"{dir}/{t.name}.c" (Print.program DataModel.lp64 t.prog)
     lines := lines.push <| match t.expect with

@@ -49,3 +49,8 @@ theorem goto_loops_exits_112 :
 theorem goto_back_over_declaration_is_ub :
     hasUB (runProgram Target.rv64 Difftest.ubGotoUninit.prog 1000) .uninitialized = true := by
   decide +kernel
+
+/-- The abstract machine, too, runs in the kernel. -/
+theorem machine_gcd_exits_21 :
+    exitsWith (Machine.runProgram Target.rv64 Difftest.gcd.prog 5000) 21 = true := by
+  decide +kernel
