@@ -249,11 +249,46 @@ roughly what disciplined embedded code already looks like.
 7. **T2.** safecc compiles Lean's emitted C for itself, then
    diverse double-compiling.
 
-## Still open
+## Round 2 decisions
 
-- Should the counted-pointer annotation spelling be compatible with clang's
-  `-fbounds-safety`?
-- Is recursion allowed in the safe profile? (MISRA Rule 17.2 forbids it; we
-  could make it a profile option.)
-- When should we contact MISRA about a licence for headlines or formal rule
-  definitions?
+- **Annotation spelling.** We are compatible with clang's `-fbounds-safety`:
+  `<safecc.h>` provides `__counted_by(n)` (and `__single` as the default
+  meaning of a plain pointer). Under clang they map to the native attributes;
+  under other compilers they expand to nothing.
+- **Recursion** is a profile option and **off by default**.
+  - **With recursion off,** and with no cycles through function pointers, the
+    call graph is acyclic, so worst-case stack usage is a computable number.
+    The compiler can then *prove* the stack fits in a configured size (for
+    example, an `__safecc_stack_size` linker symbol). This closes the
+    stack-overflow gap: stack exhaustion is outside the C abstract machine, so
+    CompCert-style theorems do not cover it, and IEC 61508 users care about it.
+  - **With recursion on,** the theorem says "behaves as the source, or traps,
+    or exhausts the stack". This is weaker and is shown as such in the report.
+- **Contacting MISRA is optional** (see below).
+
+### MISRA: what we can do without contacting them
+(This is an engineering assessment, not legal advice.)
+- **Rule numbers** ("Rule 10.3") and **our own short, independently written
+  descriptions** in diagnostics. Open-source checkers such as cppcheck do this.
+- **Full rule text** in output, supplied by the user from their own licensed
+  copy through a `--misra-rule-texts=FILE` option, as cppcheck's MISRA addon
+  does.
+- **Formal predicates in Lean that encode our interpretation of a rule.**
+  - Copyright protects expression, not the rule's idea, so the Lean code is
+    our own work.
+  - We must not paste rule text into comments or documentation.
+- **Trademark wording.** Saying "checks MISRA C:2025 rules" is fine.
+  Claiming "MISRA certified" or "MISRA compliant tool" is not, unless MISRA
+  grants it.
+
+### What still needs MISRA's permission
+- **Shipping headline texts** in our output or documentation.
+- **Committing or redistributing the MISRA example suite.** Its licence is for
+  individual use, so it can run in a private CI only, never in the repository.
+
+**When to contact MISRA:**
+- Only if we want to ship headline texts or want their feedback on our
+  interpretations.
+- At the earliest, around the MISRA phase (phase 5).
+- The safe-profile theorem is the core result; the MISRA layer is a reporting
+  convenience on top of it.
