@@ -133,6 +133,17 @@ lifetimes) before continuing at `s`, and `ret` closes them all.
 - **`switch`.** A jump table over the body's seek points for `case` labels,
   in the order the C semantics searches, else the `default` seek point,
   else past the body.
+- **Scopes, one per step.** Leaving `k` blocks is a chain of `k` nodes
+  that each close one scope, so the graph machine ends one block's
+  objects per step, as the flat machine does. `return` closes its scopes
+  the same way before its `ret` node.
+- **Specification.** `TrS g tc s nxt n ks` states what the graph `g` holds
+  for a statement translated at entry `n`. The translator reserves nodes
+  and fills them in later; until then a reserved node holds the
+  placeholder `unreachable`, which the specification never mentions. So
+  every fact proved part-way through the translation stays true in the
+  final graph, and the proof (`CfgSpec.trStmt_spec`) is a plain induction
+  on the statement.
 - **Testing.** The differential test runs every corpus program through
   the graph machine as well; all agree with the interpreter.
 
@@ -148,8 +159,9 @@ lifetimes) before continuing at `s`, and `ret` closes them all.
    primitive actions (`safecc.C.Events`).
 3. Pass 2 (CFG): the flat language's structured statements to a
    control-flow graph. The memory layout is unchanged, so it needs no
-   address oracle. Done: the graph language `safecc.Compiler.Cfg` and the
-   translation `safecc.Compiler.CfgGen`, differentially tested. Open: the
-   proof (a relational specification of the translation, the translator
-   meets it, and a forward simulation from the flat machine).
+   address oracle. Done: the graph language `safecc.Compiler.Cfg`, the
+   translation `safecc.Compiler.CfgGen` (differentially tested), a
+   relational specification of the translation, and the proof that the
+   translator meets it (`safecc.Compiler.CfgSpec.trStmt_spec`). Open: the
+   forward simulation from the flat machine, and the composed theorem.
 4. Allocation oracle in the source semantics (before pass 3).

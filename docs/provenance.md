@@ -145,7 +145,7 @@ Entry format:
   or proofs were consulted.
 - **Added:** 2026-12-10.
 
-## Pass 2: the graph language and its translation (`safecc/Compiler/Cfg.lean`, `safecc/Compiler/CfgGen.lean`)
+## Pass 2: the graph language, its translation and its specification (`safecc/Compiler/Cfg.lean`, `safecc/Compiler/CfgGen.lean`, `safecc/Compiler/CfgSpec.lean`, `safecc/Compiler/Kit.lean`)
 - **Sources:**
   - Translating structured statements to a control-flow graph by passing
     the successor node down (syntax-directed translation with inherited
@@ -154,7 +154,10 @@ Entry format:
     sections 6.6 and 6.7.
   - C17 §6.8.6.1 (`goto`), §6.8.4.2 (`switch`), §6.2.4 (lifetimes of block
     objects) for what jumps into and out of blocks must do.
-- **Notes:** the graph language, scope instructions, seek points and the
-  translation were designed for this project against its own C semantics.
-  No verified compiler's intermediate languages were consulted.
+- **Notes:** the graph language, scope instructions, seek points, the
+  translation, its relational specification and the proof that the
+  translator meets it (placeholders that the specification never mentions,
+  so facts survive back-patching) were designed for this project against
+  its own C semantics. No verified compiler's intermediate languages or
+  proofs were consulted.
 - **Added:** 2026-12-10.

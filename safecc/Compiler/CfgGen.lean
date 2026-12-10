@@ -11,7 +11,8 @@ The translation of a statement is given the node to continue at when the
 statement completes normally, and a context: the number of enclosing blocks
 (scopes), and the targets of `break`, `continue` and of each `goto` label,
 each with the scope depth it lies at. A jump to a target closes the scopes
-in between.
+in between, one per node (`chain`); so does `return`, whose `ret` node
+then has no scope left to close.
 
 ## Labels
 
@@ -63,11 +64,43 @@ structure TCtx where
   cont : Option Target := none
   /-- Targets of `goto`, innermost catcher first. -/
   gotos : List (Ident × Target) := []
+  /-- An `unreachable` node: the target of a `break`, `continue` or `goto`
+  that has none. -/
+  stop : Node
 
-/-- A jump from `ctx` to `t`, closing the scopes in between. -/
-def jumpTo (ctx : TCtx) : Option Target → M Node
-  | some (n, d) => emit (.jump (ctx.depth - d) n)
-  | none => emit .unreachable
+namespace TCtx
+
+/-- The context inside a statement that catches the labels of `ts`, whose
+targets are the nodes given. -/
+def push (tc : TCtx) (ts : List (Ident × Node)) : TCtx :=
+  { tc with gotos := ts.map (fun (l, n) => (l, (n, tc.depth))) ++ tc.gotos }
+
+/-- The context inside a loop body. -/
+def loop (tc : TCtx) (brk cont : Node) : TCtx :=
+  { tc with brk := some (brk, tc.depth), cont := some (cont, tc.depth) }
+
+/-- The context inside a `switch` body. -/
+def withBrk (tc : TCtx) (brk : Node) : TCtx := { tc with brk := some (brk, tc.depth) }
+
+/-- The context inside a block. -/
+def deeper (tc : TCtx) : TCtx := { tc with depth := tc.depth + 1 }
+
+/-- A jump target, or `stop`. -/
+def target (tc : TCtx) (t : Option Target) : Target := t.getD (tc.stop, 0)
+
+end TCtx
+
+/-- A chain of `k` jumps that each close one scope, ending at `n`: its
+first node. Closing one scope per step keeps the graph machine in step
+with the flat machine, which ends one block's objects per step. -/
+def chain : Nat → Node → M Node
+  | 0, n => pure n
+  | k + 1, n => do emit (.jump 1 (← chain k n))
+
+/-- A jump from `ctx` to `t` (or to `ctx.stop`), closing the scopes in
+between. -/
+def jumpTo (ctx : TCtx) (t : Option Target) : M Node :=
+  chain (ctx.depth - (ctx.target t).2) (ctx.target t).1
 
 /-- Code continuing at `nxt`: its entry node. -/
 def trCode (c : Code) (nxt : Node) : M Node :=
@@ -80,6 +113,22 @@ def trCode (c : Code) (nxt : Node) : M Node :=
     let n2 ← trCode c2 nxt
     emit (.cond t n1 n2)
 
+/-- Code testing the temporary `t`: run `c`, then continue at `s1` if `t`
+is non-zero, else at `s2`. Its entry node. -/
+def trCond (c : Code) (t : Temp) (s1 s2 : Node) : M Node := do
+  trCode c (← emit (.cond t s1 s2))
+
+/-- Optional code continuing at `nxt`. -/
+def trOptCode : Option Code → Node → M Node
+  | some c, nxt => trCode c nxt
+  | none, nxt => pure nxt
+
+/-- The optional test of a `for` loop: continue at `nb` while it holds,
+else at `nxt`. -/
+def trTest : Option (Code × Temp) → Node → Node → M Node
+  | some (c, t), nb, nxt => trCond c t nb nxt
+  | none, nb, _ => pure nb
+
 /-- The named labels of a statement. -/
 def namedLabels : Flat.Stmt → List Ident
   | .labeled (.named l) s => l :: namedLabels s
@@ -89,20 +138,33 @@ def namedLabels : Flat.Stmt → List Ident
   | _ => []
 
 /-- Reserve a `goto` target for each label caught by a statement. -/
-def catchTargets (ls : List Ident) : M (List (Ident × Node)) :=
-  ls.mapM fun l => do return (l, ← reserve)
+def catchTargets : List Ident → M (List (Ident × Node))
+  | [] => pure []
+  | l :: ls => do
+    let n ← reserve
+    return (l, n) :: (← catchTargets ls)
+
+/-- The label a labelled statement catches. -/
+def labelCatch : Label → List Ident
+  | .named x => [x]
+  | _ => []
 
 /-- Fill in the reserved targets from the seek points. -/
-def fillTargets (ts : List (Ident × Node)) (seeks : List (Label × Node)) : M Unit :=
-  ts.forM fun (l, n) =>
+def fillTargets (seeks : List (Label × Node)) : List (Ident × Node) → M Unit
+  | [] => pure ()
+  | (l, n) :: ts => do
     match seeks.lookup (.named l) with
     | some s => patch n (.jump 0 s)
     | none => pure ()
+    fillTargets seeks ts
 
 /-- Seek points behind an `enter` for each. -/
-def enterSeeks (decls : List (Ident × safecc.C.CType)) (seeks : List (Label × Node)) :
-    M (List (Label × Node)) :=
-  seeks.mapM fun (l, n) => do return (l, ← emit (.enter decls n))
+def enterSeeks (decls : List (Ident × safecc.C.CType)) :
+    List (Label × Node) → M (List (Label × Node))
+  | [] => pure []
+  | (l, n) :: r => do
+    let e ← emit (.enter decls n)
+    return (l, e) :: (← enterSeeks decls r)
 
 /-- The table of a `switch`: the seek points of `case` labels, in order. -/
 def caseTable : List (Label × Node) → List (Int × Node)
@@ -124,65 +186,60 @@ def trStmt (ctx : TCtx) (s : Flat.Stmt) (nxt : Node) : M (Node × List (Label ×
   | .code c => do return (← trCode c nxt, [])
   | .seq s1 s2 => do
     let ts ← catchTargets (namedLabels s)
-    let ctx' := { ctx with gotos := ts.map (fun (l, n) => (l, (n, ctx.depth))) ++ ctx.gotos }
+    let ctx' := ctx.push ts
     let (n2, k2) ← trStmt ctx' s2 nxt
     let (n1, k1) ← trStmt ctx' s1 n2
-    fillTargets ts (k1 ++ k2)
+    fillTargets (k1 ++ k2) ts
     return (n1, k1 ++ k2)
   | .ite c t s1 s2 => do
     let ts ← catchTargets (namedLabels s)
-    let ctx' := { ctx with gotos := ts.map (fun (l, n) => (l, (n, ctx.depth))) ++ ctx.gotos }
+    let ctx' := ctx.push ts
     let (n1, k1) ← trStmt ctx' s1 nxt
     let (n2, k2) ← trStmt ctx' s2 nxt
-    let e ← trCode c (← emit (.cond t n1 n2))
-    fillTargets ts (k1 ++ k2)
+    let e ← trCond c t n1 n2
+    fillTargets (k1 ++ k2) ts
     return (e, k1 ++ k2)
   | .while c t body => do
     let back ← reserve
-    let (nb, kb) ← trStmt { ctx with brk := some (nxt, ctx.depth), cont := some (back, ctx.depth) }
-      body back
-    let e ← trCode c (← emit (.cond t nb nxt))
+    let (nb, kb) ← trStmt (ctx.loop nxt back) body back
+    let e ← trCond c t nb nxt
     patch back (.jump 0 e)
     return (e, kb)
   | .doWhile body c t => do
     let test ← reserve
     let ce ← trCode c test
-    let (nb, kb) ← trStmt { ctx with brk := some (nxt, ctx.depth), cont := some (ce, ctx.depth) }
-      body ce
+    let (nb, kb) ← trStmt (ctx.loop nxt ce) body ce
     patch test (.cond t nb nxt)
     return (nb, kb)
   | .for cond st body => do
     let back ← reserve
-    let se ← match st with
-      | some c => trCode c back
-      | none => pure back
-    let (nb, kb) ← trStmt { ctx with brk := some (nxt, ctx.depth), cont := some (se, ctx.depth) }
-      body se
-    let e ← match cond with
-      | some (c, t) => do trCode c (← emit (.cond t nb nxt))
-      | none => pure nb
+    let se ← trOptCode st back
+    let (nb, kb) ← trStmt (ctx.loop nxt se) body se
+    let e ← trTest cond nb nxt
     patch back (.jump 0 e)
     return (e, kb)
   | .break => do return (← jumpTo ctx ctx.brk, [])
   | .continue => do return (← jumpTo ctx ctx.cont, [])
-  | .return none => do return (← emit (.ret none), [])
-  | .return (some (c, t)) => do return (← trCode c (← emit (.ret (some t))), [])
+  | .return none => do
+    let r ← emit (.ret none)
+    return (← chain ctx.depth r, [])
+  | .return (some (c, t)) => do
+    let r ← emit (.ret (some t))
+    return (← trCode c (← chain ctx.depth r), [])
   | .block decls body => do
     let out ← emit (.jump 1 nxt)
-    let (nb, kb) ← trStmt { ctx with depth := ctx.depth + 1 } body out
+    let (nb, kb) ← trStmt ctx.deeper body out
     let e ← emit (.enter decls nb)
     return (e, ← enterSeeks decls kb)
   | .labeled l s1 => do
-    let ts ← match l with
-      | .named x => catchTargets [x]
-      | _ => pure []
-    let ctx' := { ctx with gotos := ts.map (fun (l, n) => (l, (n, ctx.depth))) ++ ctx.gotos }
+    let ts ← catchTargets (labelCatch l)
+    let ctx' := ctx.push ts
     let (n, k) ← trStmt ctx' s1 nxt
-    fillTargets ts ((l, n) :: k)
+    fillTargets ((l, n) :: k) ts
     return (n, (l, n) :: k)
   | .switch _ c t body => do
     -- the body is entered only through its labels
-    let (_, kb) ← trStmt { ctx with brk := some (nxt, ctx.depth) } body nxt
+    let (_, kb) ← trStmt (ctx.withBrk nxt) body nxt
     let dflt := (kb.lookup .defaultCase).getD nxt
     let e ← trCode c (← emit (.jumpTable t (caseTable kb) dflt))
     return (e, namedSeeks kb)
@@ -193,7 +250,8 @@ def trStmt (ctx : TCtx) (s : Flat.Stmt) (nxt : Node) : M (Node × List (Label ×
 def trBody (s : Flat.Stmt) : Graph :=
   let (e, code) := (do
     let r ← emit (.ret none)
-    let (e, _) ← trStmt {} s r
+    let u ← emit .unreachable
+    let (e, _) ← trStmt { stop := u } s r
     return e : M Node).run #[]
   { code, entry := e }
 
