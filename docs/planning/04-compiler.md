@@ -190,16 +190,32 @@ name refers to is decided by the enclosing blocks.
   the allocation IDs and every other object's address are unchanged; the
   target memory differs from the source only in the contents of
   registerised objects.
-- **Simulation.** Memories agree except in registerised objects; a
-  registerised variable's temporary holds what loading the object would
-  give (or the object is indeterminate). Between `addrOf d x` and the end
-  of its pattern, the source's temporary `d` holds `&x` and the target's
-  does not; these *pending* temporaries are excluded from the agreement
-  on temporaries and recorded in the continuation. The key invariant is
-  that a pointer to a registerised object exists only in a pending
-  temporary, and the object is never exposed (TS 6010), so no other
-  access can reach it. Fresh allocations need a global invariant: every
-  provenance in the state names an existing allocation.
+- **Simulation.** The target memory is the source memory with the bytes
+  of the registerised allocations `R` erased (they are allocated but never
+  accessed, so they stay uninitialised). Every primitive action through a
+  pointer outside `R` commutes with the erasure
+  (`safecc.Compiler.RegAct`, proved for all actions the flat machine
+  uses; `RegProof.commQ_eval` for flat instructions). Alongside runs an
+  invariant: every pointer stored in memory, held in a temporary (other
+  than a pending one) or in an environment entry of a variable kept in
+  memory names an existing allocation outside `R`, and no allocation in
+  `R` is exposed (TS 6010), so integer-to-pointer conversions never reach
+  one. The relation between states:
+  - the two machines run the same statement structure, with the code
+    translated by `trCode σ`, so most steps match one to one;
+  - temporaries agree below the function's bound, except *pending* ones:
+    between `addrOf d x` and the end of its pattern, the source's `d`
+    holds `&x`, which only the pattern's last instruction reads;
+  - each registerised variable in scope, with object `i` and temporary
+    `r`: loading the object in any memory with the same allocation `i`
+    fails or gives the target's `r` (the bytes are uninitialised, or are
+    the encoding of one value, whose decoding does not depend on the rest
+    of memory);
+  - block entry adds the block's registerised objects to `R`; they are
+    fresh and uninitialised, so erasing them changes nothing;
+  - inside a pattern the source takes more steps than the target (load)
+    or fewer (store, compound assignment); the extra steps are stutters
+    with a decreasing measure.
 
 ## Order of work
 
@@ -220,7 +236,10 @@ name refers to is decided by the enclosing blocks.
    (`safecc.Compiler.CfgProof.cfg_correct`), and the two passes composed
    (`safecc.Compiler.Pipeline.toCfg_correct`: for a C program that does
    not fail, its control-flow graphs have the same behaviour).
-4. Pass 3 (Registerise) on the flat language: the `copy` and `norm`
-   instructions, the translation, the provenance invariant of the flat
-   machine, and the simulation.
+4. Pass 3 (Registerise) on the flat language. Done: the `copy` and `norm`
+   instructions, the translation (`safecc.Compiler.Registerise`, tested
+   on the corpus), memory erasure (`RegMem`), the commutation and
+   invariant lemmas for all primitive actions (`RegAct`) and flat
+   instructions (`RegProof.commQ_eval`). Open: the simulation relation
+   and its proof, and composing the pass into the pipeline.
 5. Allocation oracle in the source semantics (before pass 6).
