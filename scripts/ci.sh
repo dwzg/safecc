@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+#
+# Everything CI runs. Run it locally before pushing.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+echo "== build"
+lake build
+
+echo "== test"
+lake test
+
+echo "== trust lint (verified library)"
+lake lint
+
+echo "== trust lint self-test (fixtures)"
+scripts/check-lint-fixtures.sh
+
+echo "== SPDX headers"
+missing="$(git ls-files '*.lean' '*.sh' | while read -r f; do
+  head -3 "$f" | grep -q 'SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception' || echo "$f"
+done)"
+if [ -n "$missing" ]; then
+  echo "missing SPDX header in:"; echo "$missing"; exit 1
+fi
+
+echo "== driver smoke test"
+lake exe safecc --version
+lake exe safecc --target-info rv64 >/dev/null
+lake exe safecc --target-info rv32 >/dev/null
+
+echo "all checks passed"

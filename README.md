@@ -1,9 +1,41 @@
 # safecc
 
-A formally verified, standard-conforming C compiler (planning stage).
+A formally verified C17 compiler for RISC-V, written and proved in Lean 4.
+**Status: scaffolding.** There is no compilation pipeline yet.
 
-- [Foundational decisions (draft)](docs/planning/01-foundations.md): which C
-  standard to target, MISRA C enforcement, implementation language,
-  self-hosting and trust, and open questions.
-- [Decisions, round 1](docs/planning/02-decisions.md): licence, scope
-  (RISC-V, freestanding), bounds-safety design, IEC 61508 plan.
+**Goals:**
+- **Conformance:** a conforming *freestanding* C17 implementation first,
+  then C23.
+- **Target:** RISC-V, RV64 first, then RV32.
+- **The safe profile:** an end-to-end proof that the binary behaves as the C
+  source, plus a profile under which accepted programs provably have no
+  undefined behaviour (or trap deterministically).
+- **MISRA:** MISRA C:2025 rule checking on top of the safe profile.
+- **Qualification:** documentation aimed at IEC 61508-3 tool qualification.
+
+## Build
+
+Requires [elan](https://github.com/leanprover/elan). The Lean version is
+pinned in `lean-toolchain`.
+
+```
+lake build                         # library and driver
+lake test                          # unit tests
+lake lint                          # trust linter on the verified library
+scripts/ci.sh                      # everything CI runs
+lake exe safecc --target-info rv64 # show the RV64 data model
+```
+
+## Documents
+- [Foundational decisions](docs/planning/01-foundations.md): which C
+  standard to target, MISRA, implementation language, self-hosting and
+  trust.
+- [Decisions, rounds 1–2](docs/planning/02-decisions.md): licence, scope,
+  bounds-safety design, IEC 61508 plan.
+- [Contributing](CONTRIBUTING.md): DCO, clean-room rule, trust discipline.
+- [Safety manual](docs/safety-manual/README.md): outline and trusted base.
+- [Provenance log](docs/provenance.md).
+
+## Licence
+
+Apache-2.0 WITH LLVM-exception. See [LICENSE](LICENSE).

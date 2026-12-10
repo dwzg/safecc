@@ -1,0 +1,32 @@
+name = "safecc"
+version = "0.0.1"
+defaultTargets = ["Safecc", "safecc"]
+testDriver = "SafeccTests"
+lintDriver = "trustlint"
+
+[leanOptions]
+autoImplicit = false
+relaxedAutoImplicit = false
+
+# The verified library. Everything in it must pass `lake lint`.
+[[lean_lib]]
+name = "Safecc"
+
+# Unit tests (`lake test`).
+[[lean_lib]]
+name = "SafeccTests"
+
+# Deliberate violations that the trust linter must catch (never imported by Safecc).
+[[lean_lib]]
+name = "LintFixtures"
+srcDir = "tests"
+
+# Command-line driver (trusted, kept thin).
+[[lean_exe]]
+name = "safecc"
+root = "Main"
+
+# Trust linter (`lake lint`).
+[[lean_exe]]
+name = "trustlint"
+root = "Lint.Trust"
