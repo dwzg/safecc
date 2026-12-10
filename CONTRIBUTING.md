@@ -48,8 +48,8 @@ safecc is developed **independently of CompCert and of CompCert4Lean**.
 
 ## 3. Trust discipline for the verified library
 
-Everything under `Safecc/` is checked by the trust linter (`lake lint`,
-source in `Lint/Trust.lean`). A declaration in `Safecc` must **not**:
+Everything under `safecc/` is checked by the trust linter (`lake lint`,
+source in `Lint/Trust.lean`). A declaration in `safecc` must **not**:
 
 - be `unsafe`, `partial`, or `opaque`;
 - declare an `axiom`;
@@ -86,10 +86,10 @@ SPDX header check and a driver smoke test. CI runs the same script.
 
 | Path | Contents |
 |---|---|
-| `Safecc/` | Verified library (definitions and proofs). Subject to `lake lint`. |
-| `Safecc/C/` | C language: implementation-defined parameters, later syntax and semantics. |
+| `safecc/` | Verified library (definitions and proofs). Subject to `lake lint`. |
+| `safecc/C/` | C language: implementation-defined parameters, later syntax and semantics. |
 | `Main.lean` | Command-line driver (trusted, unverified, thin). |
-| `SafeccTests/` | Unit tests (`lake test`). |
+| `safecc_tests/` | Unit tests (`lake test`). |
 | `Lint/Trust.lean` | Trust linter (`lake lint`). |
 | `tests/LintFixtures.lean` | Deliberate violations the linter must catch. |
 | `scripts/` | CI helper scripts. |

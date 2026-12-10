@@ -20,7 +20,7 @@ We also prove that both targets satisfy C17 §5.2.4.2.1 (minimum ranges),
 and 1). These are the conformance obligations on a data model.
 -/
 
-namespace Safecc.C
+namespace safecc.C
 
 /-- The standard integer types of C17 §6.2.5, including plain `char`, which is
 a distinct type from `signed char` and `unsigned char`. Extended integer
@@ -208,4 +208,4 @@ theorem DataModel.ilp32_conforms : DataModel.ilp32.Conforms := by
     DataModel.inRange
   decide
 
-end Safecc.C
+end safecc.C

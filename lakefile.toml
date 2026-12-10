@@ -1,22 +1,24 @@
 name = "safecc"
 version = "0.0.1"
-defaultTargets = ["Safecc", "safecc"]
-testDriver = "SafeccTests"
+defaultTargets = ["safecc_lib", "safecc"]
+testDriver = "safecc_tests"
 lintDriver = "trustlint"
 
 [leanOptions]
 autoImplicit = false
 relaxedAutoImplicit = false
 
-# The verified library. Everything in it must pass `lake lint`.
+# The verified library (modules `safecc` and `safecc.*`). Everything in it must
+# pass `lake lint`. The target is called `safecc_lib` because the executable is `safecc`.
 [[lean_lib]]
-name = "Safecc"
+name = "safecc_lib"
+roots = ["safecc"]
 
 # Unit tests (`lake test`).
 [[lean_lib]]
-name = "SafeccTests"
+name = "safecc_tests"
 
-# Deliberate violations that the trust linter must catch (never imported by Safecc).
+# Deliberate violations that the trust linter must catch (never imported by safecc).
 [[lean_lib]]
 name = "LintFixtures"
 srcDir = "tests"

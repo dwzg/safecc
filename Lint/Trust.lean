@@ -1,11 +1,11 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import Lean
-import Safecc
+import safecc
 /-!
 # Trust linter
 
 This tool enforces the coding discipline of the verified library. For every
-declaration defined in a module under the given root (default `Safecc`), it
+declaration defined in a module under the given root (default `safecc`), it
 checks:
 
 * it is not `unsafe`;
@@ -27,7 +27,7 @@ review process, not of the trusted base of compiled programs.
 
 open Lean
 
-namespace SafeccLint
+namespace trustlint
 
 def allowedAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
 
@@ -100,11 +100,11 @@ def lintRoot (env : Environment) (root : Name) : CoreM (Nat × Array Violation) 
     vs := vs ++ (← checkDecl env n info)
   return (decls.size, vs)
 
-end SafeccLint
+end trustlint
 
-open SafeccLint in
+open trustlint in
 def main (args : List String) : IO UInt32 := do
-  let roots : List Name := if args.isEmpty then [`Safecc] else args.map String.toName
+  let roots : List Name := if args.isEmpty then [`safecc] else args.map String.toName
   initSearchPath (← findSysroot)
   let env ← importModules (roots.map fun r => ({ module := r } : Import)).toArray {}
   let ctx : Core.Context := { fileName := "<trustlint>", fileMap := default }

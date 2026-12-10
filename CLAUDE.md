@@ -21,7 +21,7 @@ get wrong.
 - **Record** the papers you relied on in `docs/provenance.md`.
 
 ## Trust discipline
-- **Banned in `Safecc/`:** `sorry`, `native_decide`, `partial`, `unsafe`,
+- **Banned in `safecc/`:** `sorry`, `native_decide`, `partial`, `unsafe`,
   `opaque`, `axiom`, `@[extern]`, `@[implemented_by]`, `Float` and `IO`.
   `lake lint` enforces most of this.
 - **Never weaken the linter, its fixtures, or a theorem statement to make

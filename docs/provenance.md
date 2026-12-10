@@ -16,7 +16,7 @@ Entry format:
 
 ---
 
-## Implementation-defined data models (`Safecc/C/ImplDefined.lean`, `Safecc/Target.lean`)
+## Implementation-defined data models (`safecc/C/ImplDefined.lean`, `safecc/Target.lean`)
 - **Sources:**
   - ISO/IEC 9899:2018 (C17): §5.2.4.2.1, §6.2.5, §6.2.6, §6.3.1.1 and
     Annex J.3, read via draft N2310.

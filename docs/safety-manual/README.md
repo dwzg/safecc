@@ -38,7 +38,7 @@ users and assessors can see exactly where the proof stops.
 | Sail RISC-V model | Definition of the target ISA | Assumed to match the hardware; this is the official RISC-V formal model. |
 
 ## 4. Implementation-defined behaviour (C17 Annex J.3)
-*Generated from `Safecc/C/ImplDefined.lean`.* Run
+*Generated from `safecc/C/ImplDefined.lean`.* Run
 `safecc --target-info rv64` or `safecc --target-info rv32` for the current
 data-model values. The full J.3 table will be generated from the Lean
 definitions.

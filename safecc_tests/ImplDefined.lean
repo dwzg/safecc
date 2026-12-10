@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-import Safecc
+import safecc
 
 /-!
 Spot checks of the RISC-V data models against the `<limits.h>` values that
@@ -7,7 +7,7 @@ GCC and Clang produce for `riscv64-unknown-elf` (LP64) and
 `riscv32-unknown-elf` (ILP32).
 -/
 
-open Safecc Safecc.C
+open safecc safecc.C
 
 -- LP64
 #guard DataModel.lp64.maxValue .char == 255           -- CHAR_MAX (unsigned char)

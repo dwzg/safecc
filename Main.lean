@@ -1,13 +1,13 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-import Safecc
+import safecc
 /-!
 # safecc command-line driver
 
 The driver is part of the trusted base: it does I/O and is not verified, so
-keep it as thin as possible. All real work belongs in the `Safecc` library.
+keep it as thin as possible. All real work belongs in the `safecc` library.
 -/
 
-open Safecc
+open safecc
 
 def usage : String :=
   "usage: safecc --version\n" ++

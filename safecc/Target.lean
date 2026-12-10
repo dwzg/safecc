@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-import Safecc.C.ImplDefined
+import safecc.C.ImplDefined
 
 /-!
 # Compilation targets
@@ -9,7 +9,7 @@ second. Each target fixes a data model and, later, an ABI and an instruction
 set model.
 -/
 
-namespace Safecc
+namespace safecc
 
 /-- A compilation target. -/
 structure Target where
@@ -37,4 +37,4 @@ theorem rv64_pointer_width : rv64.dataModel.sizeofPointer * 8 = rv64.xlen := rfl
 theorem rv32_pointer_width : rv32.dataModel.sizeofPointer * 8 = rv32.xlen := rfl
 
 end Target
-end Safecc
+end safecc
