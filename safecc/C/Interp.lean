@@ -125,13 +125,13 @@ structure Platform where
 instance : Inhabited Platform := ⟨{}⟩
 
 /-- Static context of an execution. -/
-structure Ctx where
+structure Ctx (B : Type) where
   platform : Platform := {}
   dm : DataModel
   tenv : TypeEnv
   globals : List (Ident × Pointer)
   funPtrs : List (Ident × Pointer)
-  funcs : List (AllocId × FunDef)
+  funcs : List (AllocId × Fun B)
   mainName : Ident
 
 /-- Local variables in scope. -/
@@ -151,6 +151,8 @@ def act {α : Type} (x : Act α) : M α := fun m =>
 
 namespace Interp
 
+variable {B : Type}
+
 /-! ### Primitive actions -/
 
 def liftUB {α : Type} (x : Except UB α) : Act α :=
@@ -160,7 +162,7 @@ def liftUB {α : Type} (x : Except UB α) : Act α :=
 
 def stuck {α : Type} (msg : String) : Act α := throw (.stuck msg)
 
-def sizeAlignOf (ctx : Ctx) (t : CType) : Act (Nat × Nat) :=
+def sizeAlignOf (ctx : Ctx B) (t : CType) : Act (Nat × Nat) :=
   match sizeAlign ctx.dm ctx.tenv t with
   | some p => pure p
   | none => stuck s!"type {t} has no size"
@@ -178,7 +180,7 @@ def asPtr (v : Value) : Act Pointer :=
   | _ => stuck "expected a pointer value"
 
 /-- Lvalue conversion: read a value of type `t` at `p` (§6.3.2.1p2). -/
-def loadVal (ctx : Ctx) (t : CType) (p : Pointer) : Act Value := do
+def loadVal (ctx : Ctx B) (t : CType) (p : Pointer) : Act Value := do
   let (s, a) ← sizeAlignOf ctx t
   let m ← get
   let bs ← liftUB (m.loadBytes p s a)
@@ -189,7 +191,7 @@ def loadVal (ctx : Ctx) (t : CType) (p : Pointer) : Act Value := do
   | _ => stuck s!"cannot load a value of type {t}"
 
 /-- Store a value of type `t` at `p`. -/
-def storeVal (ctx : Ctx) (t : CType) (p : Pointer) (v : Value) : Act Unit := do
+def storeVal (ctx : Ctx B) (t : CType) (p : Pointer) (v : Value) : Act Unit := do
   let (s, a) ← sizeAlignOf ctx t
   let bs ← match t, v with
     | .int k, .int _ x => pure (Mem.encodeInt s (ctx.dm.convert k x))
@@ -209,7 +211,7 @@ def truth (v : Value) : Act Bool := do
   | _ => stuck "expected a scalar value"
 
 /-- Scalar conversions (§6.3.1.2, §6.3.1.3, §6.3.2.2, §6.3.2.3). -/
-def castVal (ctx : Ctx) (dst : CType) (v : Value) : Act Value := do
+def castVal (ctx : Ctx B) (dst : CType) (v : Value) : Act Value := do
   match dst, v with
   | .void, _ => return .void
   | _, .missing => throw (.ub .missingReturn)
@@ -233,7 +235,7 @@ def castVal (ctx : Ctx) (dst : CType) (v : Value) : Act Value := do
 def intVal (b : Bool) : Value := .int .int (if b then 1 else 0)
 
 /-- Allocate automatic objects. -/
-def allocObjects (ctx : Ctx) (env : Env) (decls : List (Ident × CType)) :
+def allocObjects (ctx : Ctx B) (env : Env) (decls : List (Ident × CType)) :
     Act (Env × List AllocId) :=
   decls.foldlM (init := (env, [])) fun (env, ids) (x, t) => do
     let (s, a) ← sizeAlignOf ctx t
@@ -247,7 +249,7 @@ def killAll (ids : List AllocId) : Act Unit :=
   modify fun m => ids.foldl Mem.kill m
 
 /-- Find the function a pointer designates (§6.5.2.2p1). -/
-def lookupFun (ctx : Ctx) (p : Pointer) : Act FunDef := do
+def lookupFun (ctx : Ctx B) (p : Pointer) : Act (Fun B) := do
   match p.prov with
   | .alloc id =>
     match ctx.funcs.lookup id, (← get).allocs[id]? with
@@ -256,26 +258,26 @@ def lookupFun (ctx : Ctx) (p : Pointer) : Act FunDef := do
   | .empty => throw (.ub .notAFunction)
 
 /-- The object named `x` (§6.5.1p2). -/
-def lookupVar (ctx : Ctx) (env : Env) (x : Ident) : Act Pointer :=
+def lookupVar (ctx : Ctx B) (env : Env) (x : Ident) : Act Pointer :=
   match env.lookup x <|> ctx.globals.lookup x with
   | some p => pure p
   | none => stuck s!"unknown object {x}"
 
 /-- The member `f` of the struct or union at `p` (§6.5.2.3p3). -/
-def memberPtr (ctx : Ctx) (p : Pointer) (k : CompositeKind) (tag f : String) : Act Pointer :=
+def memberPtr (ctx : Ctx B) (p : Pointer) (k : CompositeKind) (tag f : String) : Act Pointer :=
   match memberOffset? ctx.tenv k tag f with
   | some (o, _) => pure { p with addr := p.addr + o }
   | none => stuck s!"unknown member {f}"
 
-def constVal (ctx : Ctx) (k : IntKind) (v : Int) : Act Value :=
+def constVal (ctx : Ctx B) (k : IntKind) (v : Int) : Act Value :=
   if decide (ctx.dm.inRange k v) then pure (.int k v) else stuck "constant out of range"
 
-def funcVal (ctx : Ctx) (f : Ident) : Act Value :=
+def funcVal (ctx : Ctx B) (f : Ident) : Act Value :=
   match ctx.funPtrs.lookup f with
   | some p => pure (.ptr p)
   | none => stuck s!"unknown function {f}"
 
-def unopVal (ctx : Ctx) (op : UnOp) (k : IntKind) (v : Value) : Act Value := do
+def unopVal (ctx : Ctx B) (op : UnOp) (k : IntKind) (v : Value) : Act Value := do
   let x ← asInt v
   match op with
   | .neg => return .int k (← liftUB (ctx.dm.neg k x))
@@ -285,7 +287,7 @@ def lnotVal (v : Value) : Act Value := do return intVal !(← truth v)
 
 def truthVal (v : Value) : Act Value := do return intVal (← truth v)
 
-def binopVal (ctx : Ctx) (op : DataModel.ArithOp) (k : IntKind) (a : Int) (v : Value) :
+def binopVal (ctx : Ctx B) (op : DataModel.ArithOp) (k : IntKind) (a : Int) (v : Value) :
     Act Value := do
   let b ← asInt v
   return .int k (← liftUB (ctx.dm.arith op k a b))
@@ -304,12 +306,12 @@ def ptrCmpVal (op : DataModel.CmpOp) (p : Pointer) (v : Value) : Act Value := do
     let (a, b) ← liftUB (m.ptrRel p q)
     return .int .int (DataModel.cmp op a b)
 
-def ptrAddVal (ctx : Ctx) (elem : CType) (p : Pointer) (v : Value) : Act Value := do
+def ptrAddVal (ctx : Ctx B) (elem : CType) (p : Pointer) (v : Value) : Act Value := do
   let n ← asInt v
   let (s, _) ← sizeAlignOf ctx elem
   return .ptr (← liftUB ((← get).ptrAdd p n s))
 
-def ptrDiffVal (ctx : Ctx) (elem : CType) (p : Pointer) (v : Value) : Act Value := do
+def ptrDiffVal (ctx : Ctx B) (elem : CType) (p : Pointer) (v : Value) : Act Value := do
   let q ← asPtr v
   let (s, _) ← sizeAlignOf ctx elem
   let d ← liftUB ((← get).ptrDiff p q s)
@@ -317,19 +319,19 @@ def ptrDiffVal (ctx : Ctx) (elem : CType) (p : Pointer) (v : Value) : Act Value 
 
 /-- Simple assignment: store, then the value is the stored value
 (§6.5.16p3). -/
-def assignVal (ctx : Ctx) (t : CType) (p : Pointer) (v : Value) : Act Value := do
+def assignVal (ctx : Ctx B) (t : CType) (p : Pointer) (v : Value) : Act Value := do
   storeVal ctx t p v
   loadVal ctx t p
 
-def loadInt (ctx : Ctx) (k : IntKind) (p : Pointer) : Act Int := do
+def loadInt (ctx : Ctx B) (k : IntKind) (p : Pointer) : Act Int := do
   asInt (← loadVal ctx (.int k) p)
 
-def loadPtr (ctx : Ctx) (elem : CType) (p : Pointer) : Act Pointer := do
+def loadPtr (ctx : Ctx B) (elem : CType) (p : Pointer) : Act Pointer := do
   asPtr (← loadVal ctx (.pointer {} elem) p)
 
 /-- The rest of a compound assignment once the right operand is known
 (§6.5.16.2p3). -/
-def assignOpVal (ctx : Ctx) (lk : IntKind) (op : DataModel.ArithOp) (ck : IntKind)
+def assignOpVal (ctx : Ctx B) (lk : IntKind) (op : DataModel.ArithOp) (ck : IntKind)
     (post : Bool) (p : Pointer) (old : Int) (v : Value) : Act Value := do
   let r ← asInt v
   let res ← liftUB (ctx.dm.arith op ck (ctx.dm.convert ck old) r)
@@ -337,7 +339,7 @@ def assignOpVal (ctx : Ctx) (lk : IntKind) (op : DataModel.ArithOp) (ck : IntKin
   storeVal ctx (.int lk) p (.int lk new)
   return .int lk (if post then old else new)
 
-def ptrAssignAddVal (ctx : Ctx) (elem : CType) (post : Bool) (p old : Pointer) (v : Value) :
+def ptrAssignAddVal (ctx : Ctx B) (elem : CType) (post : Bool) (p old : Pointer) (v : Value) :
     Act Value := do
   let n ← asInt v
   let (s, _) ← sizeAlignOf ctx elem
@@ -347,8 +349,8 @@ def ptrAssignAddVal (ctx : Ctx) (elem : CType) (post : Bool) (p old : Pointer) (
 
 /-- Enter the function designated by `fv`, expecting function type `fty`:
 allocate the parameters and store the arguments (§6.5.2.2p4, §6.9.1p10). -/
-def enterFun (ctx : Ctx) (fty : CType) (fv : Value) (args : List Value) :
-    Act (FunDef × Env × List AllocId) := do
+def enterFun (ctx : Ctx B) (fty : CType) (fv : Value) (args : List Value) :
+    Act (Fun B × Env × List AllocId) := do
   let fd ← lookupFun ctx (← asPtr fv)
   -- §6.5.2.2p9: the called function's type must be compatible
   if fd.type != fty ∨ fd.params.length != args.length then throw (.ub .callMismatch)
@@ -361,7 +363,7 @@ def enterFun (ctx : Ctx) (fty : CType) (fv : Value) (args : List Value) :
 
 /-- Leave a function whose body completed with `out`: end the lifetime of
 the parameters and produce the return value. -/
-def leaveFun (ctx : Ctx) (fd : FunDef) (ids : List AllocId) (out : Outcome) : Act Value := do
+def leaveFun (ctx : Ctx B) (fd : Fun B) (ids : List AllocId) (out : Outcome) : Act Value := do
   killAll ids
   match out with
   | .ret (some v) => pure v
@@ -384,13 +386,13 @@ def emit (ev : Event) : Act Unit :=
 register: `p` has no provenance (it came from an integer, §6.3.2.3p5) and
 its target lies in a device region. Device registers can only be reached by
 volatile accesses; any other access through such a pointer is UB. -/
-def isDeviceAccess (ctx : Ctx) (p : Pointer) (size : Nat) : Bool :=
+def isDeviceAccess (ctx : Ctx B) (p : Pointer) (size : Nat) : Bool :=
   p.prov == .empty && inDevice ctx.platform p.addr size
 
 /-- A volatile read of an integer of kind `k` at `p` (§6.7.3p7). A device
 register's value comes from the platform; an ordinary object is read from
 memory. Either way the read is an observable event (§5.1.2.3p6). -/
-def volatileLoad (ctx : Ctx) (k : IntKind) (p : Pointer) : Act Value := do
+def volatileLoad (ctx : Ctx B) (k : IntKind) (p : Pointer) : Act Value := do
   let (s, a) ← sizeAlignOf ctx (.int k)
   if isDeviceAccess ctx p s then
     if a ≠ 0 ∧ p.addr % a ≠ 0 then throw (.ub .misaligned)
@@ -404,7 +406,7 @@ def volatileLoad (ctx : Ctx) (k : IntKind) (p : Pointer) : Act Value := do
 
 /-- A volatile write of `v`, converted to kind `k`, at `p`. The value of the
 assignment is the value written (§6.5.16p3). -/
-def volatileStore (ctx : Ctx) (k : IntKind) (p : Pointer) (v : Value) : Act Value := do
+def volatileStore (ctx : Ctx B) (k : IntKind) (p : Pointer) (v : Value) : Act Value := do
   let (s, a) ← sizeAlignOf ctx (.int k)
   let x := ctx.dm.convert k (← asInt v)
   if isDeviceAccess ctx p s then
@@ -422,18 +424,21 @@ def switchTarget (body : Stmt) (v : Value) : Act (Option Label) := do
   else if body.hasLabel .defaultCase then return some .defaultCase
   else return none
 
-/-- Make the object `x` indeterminate (§6.2.4p6). -/
-def uninitVar (ctx : Ctx) (env : Env) (x : Ident) (t : CType) : Act Unit := do
-  let p ← lookupVar ctx env x
+/-- Make the object of type `t` at `p` indeterminate (§6.2.4p6). -/
+def uninitAt (ctx : Ctx B) (p : Pointer) (t : CType) : Act Unit := do
   let (s, a) ← sizeAlignOf ctx t
   set (← liftUB ((← get).storeBytes p (List.replicate s .uninit) a))
+
+/-- Make the object `x` indeterminate (§6.2.4p6). -/
+def uninitVar (ctx : Ctx B) (env : Env) (x : Ident) (t : CType) : Act Unit := do
+  uninitAt ctx (← lookupVar ctx env x) t
 
 /-! ### Evaluation -/
 
 mutual
 
 /-- Evaluate an lvalue to the location it designates. -/
-def evalLv (ctx : Ctx) (env : Env) (fuel : Nat) (e : Expr) : M Pointer :=
+def evalLv (ctx : Ctx Stmt) (env : Env) (fuel : Nat) (e : Expr) : M Pointer :=
   match fuel with
   | 0 => throw .outOfFuel
   | fuel + 1 =>
@@ -449,7 +454,7 @@ def evalLv (ctx : Ctx) (env : Env) (fuel : Nat) (e : Expr) : M Pointer :=
   termination_by structural fuel
 
 /-- Evaluate an rvalue expression. -/
-def evalRv (ctx : Ctx) (env : Env) (fuel : Nat) (e : Expr) : M Value :=
+def evalRv (ctx : Ctx Stmt) (env : Env) (fuel : Nat) (e : Expr) : M Value :=
   match fuel with
   | 0 => throw .outOfFuel
   | fuel + 1 =>
@@ -547,7 +552,7 @@ def evalRv (ctx : Ctx) (env : Env) (fuel : Nat) (e : Expr) : M Value :=
   termination_by structural fuel
 
 /-- Evaluate arguments left to right. -/
-def evalArgs (ctx : Ctx) (env : Env) (fuel : Nat) (es : List Expr) : M (List Value) :=
+def evalArgs (ctx : Ctx Stmt) (env : Env) (fuel : Nat) (es : List Expr) : M (List Value) :=
   match fuel with
   | 0 => throw .outOfFuel
   | fuel + 1 =>
@@ -560,7 +565,7 @@ def evalArgs (ctx : Ctx) (env : Env) (fuel : Nat) (es : List Expr) : M (List Val
   termination_by structural fuel
 
 /-- Call the function designated by `fv`, expecting function type `fty`. -/
-def callFun (ctx : Ctx) (fuel : Nat) (fty : CType) (fv : Value) (args : List Value) : M Value :=
+def callFun (ctx : Ctx Stmt) (fuel : Nat) (fty : CType) (fv : Value) (args : List Value) : M Value :=
   match fuel with
   | 0 => throw .outOfFuel
   | fuel + 1 => do
@@ -572,7 +577,7 @@ def callFun (ctx : Ctx) (fuel : Nat) (fty : CType) (fv : Value) (args : List Val
 
 /-- Execute a statement. With `tgt = some l`, seek the statement labeled
 `l` inside `s` and run from there (see the module documentation). -/
-def execStmt (ctx : Ctx) (env : Env) (fuel : Nat) (s : Stmt) (tgt : Option Label) :
+def execStmt (ctx : Ctx Stmt) (env : Env) (fuel : Nat) (s : Stmt) (tgt : Option Label) :
     M Outcome :=
   match fuel with
   | 0 => throw .outOfFuel
@@ -701,8 +706,8 @@ end Interp
 /-- Set up memory for a program: composite layouts, objects with static
 storage duration (zero-initialised, then constant initialisers, §6.7.9p10),
 and one allocation per function. -/
-def initProgram (dm : DataModel) (xlen : Nat) (prog : Program) (pf : Platform := {}) :
-    Except Stop (Ctx × Mem) := do
+def initProgram {B : Type} (dm : DataModel) (xlen : Nat) (prog : Prog B) (pf : Platform := {}) :
+    Except Stop (Ctx B × Mem) := do
   let tenv ← prog.composites.foldlM (init := ([] : TypeEnv)) fun env d =>
     match TypeEnv.define dm env d with
     | some env' => .ok env'
@@ -722,7 +727,7 @@ def initProgram (dm : DataModel) (xlen : Nat) (prog : Program) (pf : Platform :=
     globals := (g.name, ⟨.alloc id, m.allocs[id]!.base⟩) :: globals
     ids := (g.name, id) :: ids
   let mut funPtrs : List (Ident × Pointer) := []
-  let mut funcs : List (AllocId × FunDef) := []
+  let mut funcs : List (AllocId × Fun B) := []
   for f in prog.funs do
     let some (m', id) := m.alloc (.function f.name) 1 1 true | .error .outOfMemory
     m := m'
@@ -749,7 +754,7 @@ def initProgram (dm : DataModel) (xlen : Nat) (prog : Program) (pf : Platform :=
     if g.readOnly then
       if let some id := ids.lookup g.name then
         m := { m with allocs := m.allocs.modify id fun a => { a with readOnly := true } }
-  let ctx : Ctx := { platform := pf, dm, tenv, globals, funPtrs, funcs, mainName := prog.main }
+  let ctx : Ctx B := { platform := pf, dm, tenv, globals, funPtrs, funcs, mainName := prog.main }
   return (ctx, m)
 
 /-- The type of `int main(void)`. -/
@@ -757,8 +762,8 @@ def mainType : CType := .function (.int .int) [] false
 
 /-- Program start-up up to the call of `main`: memory, context, and a
 pointer to `main`. -/
-def startProgram (t : safecc.Target) (prog : Program) (pf : Platform := {}) :
-    Except Stop (Ctx × Mem × Pointer) := do
+def startProgram {B : Type} (t : safecc.Target) (prog : Prog B) (pf : Platform := {}) :
+    Except Stop (Ctx B × Mem × Pointer) := do
   let (ctx, m) ← initProgram t.dataModel t.xlen prog pf
   let some mainPtr := ctx.funPtrs.lookup prog.main | .error (.stuck "no main function")
   return (ctx, m, mainPtr)

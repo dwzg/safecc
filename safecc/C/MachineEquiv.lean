@@ -34,7 +34,7 @@ namespace safecc.C.Machine
 
 open Interp
 
-variable (ctx : Ctx)
+variable (ctx : Ctx Stmt)
 
 /-! ### Runs -/
 

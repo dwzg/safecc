@@ -85,9 +85,36 @@ Passes 1, 2 and 4 are proved directly. Pass 5 is checked per compilation
 by a verified validator (translation validation); a failed check stops the
 compiler. Optimisations come after the pipeline works end to end.
 
+## Pass 1: Flatten
+
+The flat language keeps the statements of the core language and replaces
+each expression by *code*: three-address instructions over numbered
+temporaries, plus conditionals for `&&`, `||` and `?:`. A statement-level
+test runs code, then reads a temporary.
+
+- **Temporaries by depth.** An expression translated at depth `d` leaves its
+  value in temporary `d` and uses only temporaries `d` and up; its later
+  operands go to `d + 1`, `d + 2`, …. The translation needs no fresh-name
+  supply, and the simulation invariant is local: frames of an expression
+  being evaluated at depth `d` constrain only temporaries below `d`.
+- **Temporaries per activation.** A call instruction saves the caller's
+  temporaries in its continuation frame, as a hardware call saves
+  registers; the callee starts with fresh ones.
+- **Shared primitives.** Instructions call the C semantics' primitive
+  actions (`Act`), and function definitions, programs and the start-up
+  code are generic in the type of function bodies, so the two languages
+  share the memory model and the meaning of every operation.
+- **Simulation.** Every step of the C machine is matched by one or more
+  steps of the flat machine, except a few bookkeeping steps (entering `*e`
+  or `&e`, discarding an expression statement's value, collecting an
+  argument), which the flat machine does not need; a measure on C states
+  decreases on those.
+
 ## Order of work
 
 1. `safecc.Compiler.Behaviour`: transition systems, behaviours, forward
    simulation, and `FwdSim.preserves`. (Done in this increment.)
 2. The flat language, its semantics, and pass 1 with its simulation.
+   Language, semantics and pass are done (`safecc.Compiler.Flat`,
+   `safecc.Compiler.Flatten`) and tested; the simulation proof is next.
 3. Allocation oracle in the source semantics (before pass 3).

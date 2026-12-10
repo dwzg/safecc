@@ -54,3 +54,9 @@ theorem goto_back_over_declaration_is_ub :
 theorem machine_gcd_exits_21 :
     exitsWith (Machine.runProgram Target.rv64 Difftest.gcd.prog 5000) 21 = true := by
   decide +kernel
+
+/-- So does the flattened program (compiler pass 1) on the flat machine. -/
+theorem flat_gcd_exits_21 :
+    exitsWith (Compiler.Flat.runProgram Target.rv64
+      (Compiler.Flatten.trProg Difftest.gcd.prog) 5000) 21 = true := by
+  decide +kernel

@@ -179,16 +179,21 @@ def catches (s : Stmt) (l : Ident) : Bool :=
 
 end Stmt
 
-/-- A function definition (§6.9.1). -/
-structure FunDef where
+/-- A function definition (§6.9.1), with a body of type `B`: `Stmt` for
+the core language; the compiler's intermediate languages reuse the
+structure with their own bodies. -/
+structure Fun (B : Type) where
   name : Ident
   ret : CType
   params : List (Ident × CType)
-  body : Stmt
+  body : B
   deriving Inhabited
 
+/-- A function definition of the core language. -/
+abbrev FunDef := Fun Stmt
+
 /-- The C type of a function definition. -/
-def FunDef.type (f : FunDef) : CType := .function f.ret (f.params.map (·.2)) false
+def Fun.type {B : Type} (f : Fun B) : CType := .function f.ret (f.params.map (·.2)) false
 
 /-- A constant initialiser item for an object with static storage duration
 (§6.7.9p4): a scalar written at a byte offset. -/
@@ -208,12 +213,16 @@ structure GlobalVar where
   deriving Inhabited
 
 /-- A complete program: composite definitions in order, objects with static
-storage duration, function definitions, and the name of the entry point. -/
-structure Program where
+storage duration, function definitions with bodies of type `B`, and the
+name of the entry point. -/
+structure Prog (B : Type) where
   composites : List CompositeDef := []
   globals : List GlobalVar := []
-  funs : List FunDef := []
+  funs : List (Fun B) := []
   main : Ident := "main"
   deriving Inhabited
+
+/-- A program of the core language. -/
+abbrev Program := Prog Stmt
 
 end safecc.C

@@ -7,10 +7,12 @@ A formally verified C17 compiler for RISC-V, written and proved in Lean 4.
 - an elaborated core language;
 - an executable reference interpreter that detects UB;
 - an abstract machine (small-step semantics), proved equivalent to the
-  interpreter, against which compiler correctness will be stated.
+  interpreter, against which compiler correctness will be stated;
+- the first compiler pass (Flatten: expressions to three-address code over
+  temporaries), tested on the whole corpus; its proof is in progress.
 
 All of it is proved in part and differentially tested against gcc and clang.
-There is no compilation pipeline yet.
+There is no code generation yet.
 
 **Goals:**
 - **Conformance:** a conforming *freestanding* C17 implementation first,

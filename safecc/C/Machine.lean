@@ -135,7 +135,7 @@ def State.isFinal : State → Bool
   | _ => false
 
 /-- One transition. -/
-def step (ctx : Ctx) : State → Act State
+def step (ctx : Ctx Stmt) : State → Act State
   | .lv env e k =>
     match e with
     | .var x => do return .retLv (← lookupVar ctx env x) k
@@ -336,7 +336,7 @@ def step (ctx : Ctx) : State → Act State
   | .retLv _ [] | .retRv _ [] | .retArgs _ [] | .out _ [] => stuck "machine: empty continuation"
 
 /-- Take at most `n` steps, stopping early at a final state. -/
-def run (ctx : Ctx) : Nat → State → Mem → Except Fault (State × Mem)
+def run (ctx : Ctx Stmt) : Nat → State → Mem → Except Fault (State × Mem)
   | 0, s, m => .ok (s, m)
   | n + 1, s, m =>
     if s.isFinal then .ok (s, m)
