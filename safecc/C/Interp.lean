@@ -109,8 +109,24 @@ inductive Outcome where
   | goto (l : Ident)
   deriving Inhabited
 
+/-- The platform a freestanding program runs on: its memory-mapped devices
+and the behaviour of their registers.
+
+A volatile read of a device register returns `input events addr size`,
+where `events` are the observable events so far, oldest first. Any
+deterministic device, or any environment reacting to the program's output,
+can be described this way. -/
+structure Platform where
+  /-- Device regions `(base, size)`. Their addresses must be at least 4096
+  (the first page stays unused); allocations stay below the lowest one. -/
+  devices : List (Nat × Nat) := []
+  input : List Event → Nat → Nat → Int := fun _ _ _ => 0
+
+instance : Inhabited Platform := ⟨{}⟩
+
 /-- Static context of an execution. -/
 structure Ctx where
+  platform : Platform := {}
   dm : DataModel
   tenv : TypeEnv
   globals : List (Ident × Pointer)
@@ -356,6 +372,48 @@ def leaveFun (ctx : Ctx) (fd : FunDef) (ids : List AllocId) (out : Outcome) : Ac
   | .brk | .cont => stuck "break or continue outside a loop"
   | .goto l => stuck s!"goto to an undefined label {l}"
 
+/-- Whether `size` bytes at `addr` lie inside one device region. -/
+def inDevice (pf : Platform) (addr size : Nat) : Bool :=
+  pf.devices.any fun (b, n) => b ≤ addr && addr + size ≤ b + n
+
+/-- Record an observable event. -/
+def emit (ev : Event) : Act Unit :=
+  modify fun m => { m with events := ev :: m.events }
+
+/-- Whether a volatile access of `size` bytes through `p` goes to a device
+register: `p` has no provenance (it came from an integer, §6.3.2.3p5) and
+its target lies in a device region. Device registers can only be reached by
+volatile accesses; any other access through such a pointer is UB. -/
+def isDeviceAccess (ctx : Ctx) (p : Pointer) (size : Nat) : Bool :=
+  p.prov == .empty && inDevice ctx.platform p.addr size
+
+/-- A volatile read of an integer of kind `k` at `p` (§6.7.3p7). A device
+register's value comes from the platform; an ordinary object is read from
+memory. Either way the read is an observable event (§5.1.2.3p6). -/
+def volatileLoad (ctx : Ctx) (k : IntKind) (p : Pointer) : Act Value := do
+  let (s, a) ← sizeAlignOf ctx (.int k)
+  if isDeviceAccess ctx p s then
+    if a ≠ 0 ∧ p.addr % a ≠ 0 then throw (.ub .misaligned)
+    let x := ctx.dm.convert k (ctx.platform.input (← get).events.reverse p.addr s)
+    emit (.vread p.addr s x)
+    return .int k x
+  else
+    let x ← asInt (← loadVal ctx (.int k) p)
+    emit (.vread p.addr s x)
+    return .int k x
+
+/-- A volatile write of `v`, converted to kind `k`, at `p`. The value of the
+assignment is the value written (§6.5.16p3). -/
+def volatileStore (ctx : Ctx) (k : IntKind) (p : Pointer) (v : Value) : Act Value := do
+  let (s, a) ← sizeAlignOf ctx (.int k)
+  let x := ctx.dm.convert k (← asInt v)
+  if isDeviceAccess ctx p s then
+    if a ≠ 0 ∧ p.addr % a ≠ 0 then throw (.ub .misaligned)
+  else
+    storeVal ctx (.int k) p (.int k x)
+  emit (.vwrite p.addr s x)
+  return .int k x
+
 /-- The label a `switch` jumps to (§6.8.4.2p5): the matching `case`, else
 `default`, else none (the body is skipped). -/
 def switchTarget (body : Stmt) (v : Value) : Act (Option Label) := do
@@ -471,6 +529,13 @@ def evalRv (ctx : Ctx) (env : Env) (fuel : Nat) (e : Expr) : M Value :=
       let old ← act (loadPtr ctx elem p)
       let v ← evalRv ctx env fuel n
       act (ptrAssignAddVal ctx elem post p old v)
+    | .vload k e => do
+      let p ← evalLv ctx env fuel e
+      act (volatileLoad ctx k p)
+    | .vstore k lhs rhs => do
+      let p ← evalLv ctx env fuel lhs
+      let v ← evalRv ctx env fuel rhs
+      act (volatileStore ctx k p v)
     | .comma e1 e2 => do
       let _ ← evalRv ctx env fuel e1
       evalRv ctx env fuel e2
@@ -636,12 +701,17 @@ end Interp
 /-- Set up memory for a program: composite layouts, objects with static
 storage duration (zero-initialised, then constant initialisers, §6.7.9p10),
 and one allocation per function. -/
-def initProgram (dm : DataModel) (xlen : Nat) (prog : Program) : Except Stop (Ctx × Mem) := do
+def initProgram (dm : DataModel) (xlen : Nat) (prog : Program) (pf : Platform := {}) :
+    Except Stop (Ctx × Mem) := do
   let tenv ← prog.composites.foldlM (init := ([] : TypeEnv)) fun env d =>
     match TypeEnv.define dm env d with
     | some env' => .ok env'
     | none => .error (.stuck s!"invalid composite definition {d.tag}")
+  if pf.devices.any (fun (b, _) => b < 4096) then
+    .error (.stuck "device regions must lie at or above address 4096")
+  -- allocations stay below every device region
   let mut m := Mem.empty xlen
+  m := { m with limit := pf.devices.foldl (fun l (b, _) => min l b) m.limit }
   let mut globals : List (Ident × Pointer) := []
   let mut ids : List (Ident × AllocId) := []
   for g in prog.globals do
@@ -679,7 +749,7 @@ def initProgram (dm : DataModel) (xlen : Nat) (prog : Program) : Except Stop (Ct
     if g.readOnly then
       if let some id := ids.lookup g.name then
         m := { m with allocs := m.allocs.modify id fun a => { a with readOnly := true } }
-  let ctx : Ctx := { dm, tenv, globals, funPtrs, funcs, mainName := prog.main }
+  let ctx : Ctx := { platform := pf, dm, tenv, globals, funPtrs, funcs, mainName := prog.main }
   return (ctx, m)
 
 /-- The type of `int main(void)`. -/
@@ -687,8 +757,9 @@ def mainType : CType := .function (.int .int) [] false
 
 /-- Program start-up up to the call of `main`: memory, context, and a
 pointer to `main`. -/
-def startProgram (t : safecc.Target) (prog : Program) : Except Stop (Ctx × Mem × Pointer) := do
-  let (ctx, m) ← initProgram t.dataModel t.xlen prog
+def startProgram (t : safecc.Target) (prog : Program) (pf : Platform := {}) :
+    Except Stop (Ctx × Mem × Pointer) := do
+  let (ctx, m) ← initProgram t.dataModel t.xlen prog pf
   let some mainPtr := ctx.funPtrs.lookup prog.main | .error (.stuck "no main function")
   return (ctx, m, mainPtr)
 
@@ -698,11 +769,24 @@ def exitStatus (v : Value) : Except Stop Int :=
   | .int _ x => .ok x
   | _ => .error (.stuck "main did not return an int")
 
+/-- Run `int main(void)`: its return value and the final memory, which holds
+the observable events. -/
+def runMain (t : safecc.Target) (prog : Program) (pf : Platform) (fuel : Nat) :
+    Except Stop (Value × Mem) := do
+  let (ctx, m, mainPtr) ← startProgram t prog pf
+  Interp.callFun ctx fuel mainType (.ptr mainPtr) [] m
+
 /-- Run a program: call `int main(void)` and return its exit status. -/
-def runProgram (t : safecc.Target) (prog : Program) (fuel : Nat := 1000000) : Except Stop Int := do
-  let (ctx, m, mainPtr) ← startProgram t prog
-  match Interp.callFun ctx fuel mainType (.ptr mainPtr) [] m with
-  | .ok (v, _) => exitStatus v
-  | .error e => .error e
+def runProgram (t : safecc.Target) (prog : Program) (fuel : Nat := 1000000)
+    (pf : Platform := {}) : Except Stop Int := do
+  let (v, _) ← runMain t prog pf fuel
+  exitStatus v
+
+/-- Run a program and return its exit status and its observable events, oldest
+first. -/
+def runTrace (t : safecc.Target) (prog : Program) (pf : Platform := {})
+    (fuel : Nat := 1000000) : Except Stop (Int × List Event) := do
+  let (v, m) ← runMain t prog pf fuel
+  return (← exitStatus v, m.events.reverse)
 
 end safecc.C

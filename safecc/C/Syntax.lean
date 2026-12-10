@@ -92,6 +92,14 @@ inductive Expr where
   /-- `lhs += n` (or `++`, `--`) on a pointer lvalue to `elem`. `post` as in
   `assignOp`. -/
   | ptrAssignAdd (elem : CType) (post : Bool) (lhs n : Expr)
+  /-- Lvalue conversion of a `volatile`-qualified integer lvalue of kind `k`:
+an observable read (§6.7.3p7, §5.1.2.3p6). -/
+  | vload (k : IntKind) (e : Expr)
+  /-- Assignment to a `volatile`-qualified integer lvalue of kind `k`: an
+  observable write. The value is the value written; the object is not read
+  back (that would be a second access). Compound assignment to a volatile
+  lvalue is elaborated into a `vload` and a `vstore`. -/
+  | vstore (k : IntKind) (lhs rhs : Expr)
   /-- `e1, e2` (§6.5.17). -/
   | comma (e1 e2 : Expr)
   /-- A call through the function pointer `f` of type `fty` (§6.5.2.2).

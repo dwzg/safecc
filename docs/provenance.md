@@ -106,3 +106,16 @@ Entry format:
   differential-test corpus (`scripts/difftest-run.sh`); a kernel-checked
   machine run.
 - **Added:** 2026-12-10.
+
+## Observable behaviour: volatile accesses and platforms (`safecc/C/Interp.lean`, `safecc/C/Machine.lean`)
+- **Sources:**
+  - C17 §5.1.2.3p6 (observable behaviour), §6.7.3p7 (volatile), §6.3.2.3p5
+    (integer-to-pointer conversion, implementation-defined).
+- **Notes:** designed for this project: events in the memory state; device
+  regions and an input oracle over the event history in a `Platform`;
+  device registers reachable only by volatile accesses through pointers
+  without provenance.
+- **Validation:** kernel-checked traces of a polled UART program on both
+  semantics (`safecc_tests/Volatile.lean`); a volatile program in the
+  gcc/clang corpus; the trace clause of the equivalence theorem.
+- **Added:** 2026-12-10.

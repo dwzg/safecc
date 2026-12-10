@@ -130,6 +130,29 @@ stated against the semantics defined here.
      the machine takes at least `n` steps without finishing", together with
      the machine's determinism, gives the converse direction.
 
+9. **Observable behaviour is the sequence of volatile accesses**
+   (§5.1.2.3p6).
+   - `vload` and `vstore` are the volatile counterparts of lvalue
+     conversion and assignment (integer types for now). Each appends an
+     event `vread`/`vwrite` (address, size, value) to the trace kept in the
+     memory state. A volatile assignment does not read the object back.
+   - A `Platform` declares memory-mapped device regions and an *input
+     oracle*: a device read returns `input events addr size`, a function of
+     the events so far. That describes any deterministic device, or any
+     environment reacting to the program's output.
+   - Device registers are reached through pointers made from integers
+     (no provenance, §6.3.2.3p5) and only by volatile accesses; any other
+     access through such a pointer is UB. Device regions lie at or above
+     4096, and allocations stay below the lowest one.
+   - A volatile object that is ordinary memory is read and written as
+     memory, and the access is still an event. Modification by the
+     environment (interrupt handlers) is not modelled yet.
+   - The behaviour of a terminating program is its exit status plus its
+     trace; that of a non-terminating one is the growing trace
+     (`Machine.eventsAfter`). `Machine.runTrace_iff` proves that the
+     interpreter and the machine agree on terminating programs, traces
+     included.
+
 ## Deliberately deferred (tracked)
 
 The following items are deferred. All of them are needed for full C17
@@ -138,7 +161,8 @@ conformance:
 - bit-fields;
 - variadic functions;
 - `const`-object write detection for automatic objects;
-- `volatile` and the observable-behaviour trace;
+- `volatile` objects of non-integer type, and environment writes to
+  ordinary volatile objects;
 - `_Alignas`;
 - flexible array members;
 - unsequenced side-effect detection.
@@ -164,8 +188,9 @@ conformance:
   such as "this program exits with 21" or "this program has UB `deadObject`"
   (`safecc_tests/KernelRun.lean`).
 - **Abstract machine.** It agrees with the interpreter on every program:
-  same exit status, same UB, same faults, and it diverges exactly when the
-  interpreter runs out of fuel for every fuel (`safecc.C.MachineEquiv`).
+  same exit status, same UB, same faults, same final memory and trace of
+  volatile accesses, and it diverges exactly when the interpreter runs out
+  of fuel for every fuel (`safecc.C.MachineEquiv`).
   The kernel runs it too.
 
 ## Testing
@@ -197,6 +222,7 @@ conformance:
 4. **Unsequenced side effects.** Detect them dynamically, or rule them out
    in the safe profile.
 5. ~~**A small-step or relational semantics.**~~ Done (decision 8).
-6. **Observable behaviour.** `volatile` accesses as an event trace on the
-   machine, so that the correctness theorem speaks about I/O of
-   non-terminating programs, not only exit statuses.
+6. ~~**Observable behaviour.**~~ Done (decision 9).
+7. **The first compiler pass.** Define the next intermediate language and
+   prove the pass preserves behaviour (exit status, UB-freedom, and traces,
+   including those of non-terminating programs) against the machine.

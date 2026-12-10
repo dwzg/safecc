@@ -367,6 +367,16 @@ theorem simAll_rv {fuel : Nat} (ih : SimAll ctx fuel) (env : Env) (e : Expr) (k 
     intro _
     refine sim_bind (ih.rv env n _) fun _ => ?_
     fin_act
+  | vload ik e =>
+    pstep
+    refine sim_bind (ih.lv env e _) fun _ => ?_
+    fin_act
+  | vstore ik lhs rhs =>
+    pstep
+    refine sim_bind (ih.lv env lhs _) fun _ => ?_
+    pstep0
+    refine sim_bind (ih.rv env rhs _) fun _ => ?_
+    fin_act
   | comma e1 e2 =>
     pstep
     refine sim_bind (ih.rv env e1 _) fun _ => ?_
@@ -663,35 +673,6 @@ theorem run_ended_longer {a b : Nat} {s s' : State} {m m' : Mem}
 
 /-! ### Whole programs -/
 
-/-- The interpreter's result for the call of `main`. -/
-theorem runProgram_eq (t : safecc.Target) (prog : Program) (fuel : Nat) :
-    safecc.C.runProgram t prog fuel =
-      (match startProgram t prog with
-       | .ok (ctx, m, mainPtr) =>
-         match callFun ctx fuel mainType (.ptr mainPtr) [] m with
-         | .ok (v, _) => exitStatus v
-         | .error e => .error e
-       | .error e => .error e) := by
-  unfold safecc.C.runProgram
-  cases startProgram t prog with
-  | error e => rfl
-  | ok r => obtain ⟨ctx, m, p⟩ := r; rfl
-
-/-- The machine's result for the call of `main`. -/
-theorem machine_runProgram_eq (t : safecc.Target) (prog : Program) (n : Nat) :
-    Machine.runProgram t prog n =
-      (match startProgram t prog with
-       | .ok (ctx, m, mainPtr) =>
-         match run ctx n (.call mainType (.ptr mainPtr) [] []) m with
-         | .ok (.retRv v [], _) => exitStatus v
-         | .ok _ => .error .outOfFuel
-         | .error f => .error f.toStop
-       | .error e => .error e) := by
-  unfold Machine.runProgram
-  cases startProgram t prog with
-  | error e => rfl
-  | ok r => obtain ⟨ctx, m, p⟩ := r; rfl
-
 theorem State.isFinal_iff {s : State} : s.isFinal = true ↔ ∃ v, s = .retRv v [] := by
   constructor
   · intro h
@@ -703,16 +684,17 @@ theorem State.isFinal_iff {s : State} : s.isFinal = true ↔ ∃ v, s = .retRv v
   · rintro ⟨v, rfl⟩; rfl
 
 /-- Every result of the interpreter other than running out of fuel is also
-a result of the machine. -/
-theorem machine_of_interp {t : safecc.Target} {prog : Program} {fuel : Nat}
-    {r : Except Stop Int} (h : safecc.C.runProgram t prog fuel = r)
-    (hr : r ≠ .error .outOfFuel) : ∃ n, Machine.runProgram t prog n = r := by
-  rw [runProgram_eq] at h
-  simp only [machine_runProgram_eq]
-  rcases hs : startProgram t prog with e | ⟨ctx, m, mainPtr⟩
+a result of the machine, with the same final memory (and so the same
+observable events). -/
+theorem machine_of_interp {t : safecc.Target} {prog : Program} {pf : Platform} {fuel : Nat}
+    {r : Except Stop (Value × Mem)} (h : safecc.C.runMain t prog pf fuel = r)
+    (hr : r ≠ .error .outOfFuel) : ∃ n, Machine.runMain t prog pf n = r := by
+  unfold safecc.C.runMain at h
+  unfold Machine.runMain
+  rcases hs : startProgram t prog pf with e | ⟨ctx, m, mainPtr⟩
   · rw [hs] at h; exact ⟨0, h⟩
   · rw [hs] at h
-    simp only at h ⊢
+    simp only [bind, Except.bind] at h ⊢
     have hsim := (simAll (ctx := ctx) fuel).call mainType (.ptr mainPtr) [] [] m
     rcases hc : callFun ctx fuel mainType (.ptr mainPtr) [] m with e | ⟨v, m'⟩
     · rw [hc] at h
@@ -722,21 +704,21 @@ theorem machine_of_interp {t : safecc.Target} {prog : Program} {fuel : Nat}
       exact ⟨n, by simp [hn]⟩
     · rw [hc] at h
       obtain ⟨n, hn⟩ := hsim.1 v m' hc
-      exact ⟨n, by simp [hn, h]⟩
+      exact ⟨n, by simp [hn, ← h]⟩
 
 /-- Every result of the machine other than running out of steps is also a
 result of the interpreter (with one more unit of fuel than the machine took
-steps). -/
-theorem interp_of_machine {t : safecc.Target} {prog : Program} {n : Nat}
-    {r : Except Stop Int} (h : Machine.runProgram t prog n = r)
-    (hr : r ≠ .error .outOfFuel) : ∃ fuel, safecc.C.runProgram t prog fuel = r := by
-  rw [machine_runProgram_eq] at h
-  simp only [runProgram_eq]
-  rcases hs : startProgram t prog with e | ⟨ctx, m, mainPtr⟩
+steps), with the same final memory. -/
+theorem interp_of_machine {t : safecc.Target} {prog : Program} {pf : Platform} {n : Nat}
+    {r : Except Stop (Value × Mem)} (h : Machine.runMain t prog pf n = r)
+    (hr : r ≠ .error .outOfFuel) : ∃ fuel, safecc.C.runMain t prog pf fuel = r := by
+  unfold Machine.runMain at h
+  unfold safecc.C.runMain
+  rcases hs : startProgram t prog pf with e | ⟨ctx, m, mainPtr⟩
   · rw [hs] at h; exact ⟨0, h⟩
   · rw [hs] at h
+    simp only [bind, Except.bind] at h ⊢
     refine ⟨n + 1, ?_⟩
-    simp only at h ⊢
     have hsim := (simAll (ctx := ctx) (n + 1)).call mainType (.ptr mainPtr) [] [] m
     rcases hrun : run ctx n (.call mainType (.ptr mainPtr) [] []) m with f | ⟨s, m1⟩
     · -- the machine faulted
@@ -774,31 +756,68 @@ theorem interp_of_machine {t : safecc.Target} {prog : Program} {n : Nat}
             obtain ⟨n', hn'⟩ := hsim.2.1 g hc
             exact (run_final_error rfl hrun hn').elim
         · obtain ⟨n', hn'⟩ := hsim.1 v' m' hc
-          obtain ⟨he, -⟩ := run_final_unique rfl rfl hrun hn'
+          obtain ⟨he, hm⟩ := run_final_unique rfl rfl hrun hn'
           cases he
+          subst hm
           exact h
 
-/-- **The machine and the interpreter agree.** For every result other than
-running out of fuel, the interpreter produces it for some fuel exactly when
-the machine produces it within some number of steps. -/
-theorem runProgram_iff (t : safecc.Target) (prog : Program) (r : Except Stop Int)
-    (hr : r ≠ .error .outOfFuel) :
-    (∃ fuel, safecc.C.runProgram t prog fuel = r) ↔ (∃ n, Machine.runProgram t prog n = r) :=
+/-- The machine and the interpreter give `main` the same results: return
+value, final memory and observable events. -/
+theorem runMain_iff (t : safecc.Target) (prog : Program) (pf : Platform)
+    (r : Except Stop (Value × Mem)) (hr : r ≠ .error .outOfFuel) :
+    (∃ fuel, safecc.C.runMain t prog pf fuel = r) ↔ (∃ n, Machine.runMain t prog pf n = r) :=
   ⟨fun ⟨_, h⟩ => machine_of_interp h hr, fun ⟨_, h⟩ => interp_of_machine h hr⟩
 
-/-- In particular, a program runs forever on the machine exactly when the
-interpreter runs out of fuel for every fuel. -/
-theorem diverges_iff (t : safecc.Target) (prog : Program) :
-    (∀ fuel, safecc.C.runProgram t prog fuel = .error .outOfFuel) ↔
-      (∀ n, Machine.runProgram t prog n = .error .outOfFuel) := by
+/-- Transfer the agreement to any function of `main`'s result that maps
+running out of fuel to running out of fuel. -/
+theorem lift_iff {β : Type} (F : Except Stop (Value × Mem) → Except Stop β)
+    (hF : F (.error .outOfFuel) = .error .outOfFuel) (t : safecc.Target)
+    (prog : Program) (pf : Platform) (r : Except Stop β) (hr : r ≠ .error .outOfFuel) :
+    (∃ fuel, F (safecc.C.runMain t prog pf fuel) = r) ↔
+      (∃ n, F (Machine.runMain t prog pf n) = r) := by
+  constructor
+  · rintro ⟨fuel, h⟩
+    have hx : safecc.C.runMain t prog pf fuel ≠ .error .outOfFuel :=
+      fun e => hr (by rw [← h, e, hF])
+    obtain ⟨n, hn⟩ := machine_of_interp rfl hx
+    exact ⟨n, by rw [hn, h]⟩
+  · rintro ⟨n, h⟩
+    have hx : Machine.runMain t prog pf n ≠ .error .outOfFuel :=
+      fun e => hr (by rw [← h, e, hF])
+    obtain ⟨fuel, hf⟩ := interp_of_machine rfl hx
+    exact ⟨fuel, by rw [hf, h]⟩
+
+/-- **The machine and the interpreter agree on exit statuses.** For every
+result other than running out of fuel, the interpreter produces it for some
+fuel exactly when the machine produces it within some number of steps. -/
+theorem runProgram_iff (t : safecc.Target) (prog : Program) (pf : Platform)
+    (r : Except Stop Int) (hr : r ≠ .error .outOfFuel) :
+    (∃ fuel, safecc.C.runProgram t prog fuel pf = r) ↔
+      (∃ n, Machine.runProgram t prog n pf = r) :=
+  lift_iff (fun x => do let (v, _) ← x; exitStatus v) rfl t prog pf r hr
+
+/-- **The machine and the interpreter agree on observable behaviour** of
+terminating programs: exit status and the sequence of volatile accesses. -/
+theorem runTrace_iff (t : safecc.Target) (prog : Program) (pf : Platform)
+    (r : Except Stop (Int × List Event)) (hr : r ≠ .error .outOfFuel) :
+    (∃ fuel, safecc.C.runTrace t prog pf fuel = r) ↔
+      (∃ n, Machine.runTrace t prog pf n = r) :=
+  lift_iff (fun x => do let (v, m) ← x; return (← exitStatus v, m.events.reverse)) rfl
+    t prog pf r hr
+
+/-- A program runs forever on the machine exactly when the interpreter runs
+out of fuel for every fuel. -/
+theorem diverges_iff (t : safecc.Target) (prog : Program) (pf : Platform) :
+    (∀ fuel, safecc.C.runMain t prog pf fuel = .error .outOfFuel) ↔
+      (∀ n, Machine.runMain t prog pf n = .error .outOfFuel) := by
   constructor
   · intro h n
-    by_cases hn : Machine.runProgram t prog n = .error .outOfFuel
+    by_cases hn : Machine.runMain t prog pf n = .error .outOfFuel
     · exact hn
     · obtain ⟨fuel, hf⟩ := interp_of_machine rfl hn
       exact absurd (hf.symm.trans (h fuel)) hn
   · intro h fuel
-    by_cases hf : safecc.C.runProgram t prog fuel = .error .outOfFuel
+    by_cases hf : safecc.C.runMain t prog pf fuel = .error .outOfFuel
     · exact hf
     · obtain ⟨n, hn⟩ := machine_of_interp rfl hf
       exact absurd (hn.symm.trans (h n)) hf

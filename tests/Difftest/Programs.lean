@@ -348,6 +348,17 @@ def gotoIntoBlock : Test := ⟨"goto_into_block", { funs := [
       ret (rd "r")])] },
   .exit 37⟩
 
+/-- Volatile reads and writes of an ordinary object. -/
+def volatileCounter : Test := ⟨"volatile_counter", { funs := [
+    mainFn [("v", tInt), ("k", tInt)] (seqs [
+      .expr (.vstore .int (.var "v") (i 0)),
+      set "k" (i 0),
+      .while (lt (rd "k") (i 10)) (seqs [
+        .expr (.vstore .int (.var "v") (add (.vload .int (.var "v")) (rd "k"))),
+        .expr (incr "k")]),
+      ret (.vload .int (.var "v"))])] },
+  .exit 45⟩
+
 /-! ## Programs with undefined behaviour -/
 
 def ubOverflow : Test := ⟨"ub_signed_overflow", { funs := [
@@ -406,7 +417,7 @@ def ubGotoUninit : Test := ⟨"ub_goto_uninit", { funs := [
 def all : List Test :=
   [sum100, factorial, arrayWalk, structByValue, conversions, swap, globals, primes,
    shortCircuit, linkedList, bubbleSort, gcd,
-   switchBasic, switchNoMatch, duff, gotoLoops, gotoIntoBlock,
+   switchBasic, switchNoMatch, duff, gotoLoops, gotoIntoBlock, volatileCounter,
    ubOverflow, ubOutOfBounds, ubDangling, ubDivZero, ubUninit, ubShift, ubPtrArith,
    ubGotoUninit]
 

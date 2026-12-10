@@ -75,13 +75,23 @@ structure Allocation where
   bytes : List MemByte
   deriving Repr, Inhabited
 
+/-- An observable event (§5.1.2.3p6): an access to a volatile object of
+`size` bytes at address `addr`, with the value read or written. -/
+inductive Event where
+  | vread (addr size : Nat) (v : Int)
+  | vwrite (addr size : Nat) (v : Int)
+  deriving DecidableEq, Repr, Inhabited
+
 /-- The memory state. `allocs[i]` is the allocation with ID `i`. -/
 structure Mem where
   allocs : List Allocation
   /-- The lowest address not yet used by an allocation (plus gap). -/
   next : Nat
-  /-- Size of the address space (`2^XLEN`). -/
+  /-- The end of the address range available to allocations: `2^XLEN`, or
+  the lowest memory-mapped device address above it. -/
   limit : Nat
+  /-- The observable events so far, most recent first. -/
+  events : List Event := []
   deriving Repr, Inhabited
 
 namespace Mem

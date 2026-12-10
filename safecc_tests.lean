@@ -4,6 +4,7 @@ import safecc_tests.Types
 import safecc_tests.Integers
 import safecc_tests.Memory
 import safecc_tests.KernelRun
+import safecc_tests.Volatile
 /-!
 # safecc tests
 
