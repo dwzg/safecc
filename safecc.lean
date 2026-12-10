@@ -24,6 +24,7 @@ import safecc.Compiler.Pipeline
 import safecc.Compiler.Registerise
 import safecc.Compiler.RegMem
 import safecc.Compiler.RegAct
+import safecc.Compiler.RegProof
 import safecc.Compiler.Kit
 import safecc.C.Print
 /-!
