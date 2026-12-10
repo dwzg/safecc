@@ -37,3 +37,15 @@ theorem signed_overflow_is_ub :
 theorem dangling_pointer_is_ub :
     hasUB (runProgram Target.rv64 Difftest.ubDangling.prog 1000) .deadObject = true := by
   decide +kernel
+
+theorem duff_exits_247 :
+    exitsWith (runProgram Target.rv64 Difftest.duff.prog 10000) 247 = true := by
+  decide +kernel
+
+theorem goto_loops_exits_112 :
+    exitsWith (runProgram Target.rv64 Difftest.gotoLoops.prog 10000) 112 = true := by
+  decide +kernel
+
+theorem goto_back_over_declaration_is_ub :
+    hasUB (runProgram Target.rv64 Difftest.ubGotoUninit.prog 1000) .uninitialized = true := by
+  decide +kernel

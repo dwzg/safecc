@@ -72,3 +72,18 @@ Entry format:
   sanitizer cross-checks; kernel-checked runs in
   `safecc_tests/KernelRun.lean`.
 - **Added:** 2026-12-10.
+
+## Jumps: `switch`, `goto` and labels (`safecc/C/Interp.lean`)
+- **Sources:**
+  - C17 §6.8.1 (labeled statements), §6.8.4.2 (`switch`), §6.8.6.1
+    (`goto`), §6.2.4p6 (lifetime of objects in blocks entered or left by a
+    jump, indeterminate value when a declaration is reached again).
+- **Notes:** designed for this project: statements run in a *seek mode*
+  that descends to a label without evaluating anything, and a pending
+  `goto` is resumed by the smallest enclosing statement containing its
+  label (a sequence, an `if`, or the labeled statement). No external
+  design was followed.
+- **Validation:** Duff's device, fall-through, `goto` out of nested loops
+  and into blocks and `switch` bodies, compared with gcc and clang
+  (`scripts/difftest-run.sh`); kernel-checked runs.
+- **Added:** 2026-12-10.

@@ -83,6 +83,27 @@ stated against the semantics defined here.
      It is therefore computable both by the Lean kernel (proofs by `decide`
      or `rfl`) and by compiled code (tests).
    - Running out of fuel is a separate outcome, not UB.
+   - Primitive actions (loads, stores, operators, function entry and exit)
+     live in a fuel-free monad `Act`; only the recursive evaluation
+     functions use fuel. The abstract machine reuses the same actions.
+
+7. **Jumps use a seek mode, not continuations.**
+   - `execStmt` takes an optional target label. With a target, a statement
+     descends to the label without evaluating anything and runs from
+     there; the enclosing statements then continue normally (a loop body
+     entered by a jump is followed by the loop's next test).
+   - `switch` seeks its matching `case` label or `default` (§6.8.4.2p5).
+     `case` labels are found only outside nested `switch` statements.
+   - `goto l` completes with the outcome `goto l`, which propagates like
+     `break` until the smallest statement containing `l`. That is always a
+     sequence, an `if`, or the labeled statement itself, so only these
+     catch it; they run again, seeking `l`.
+   - Blocks left by a jump end their objects' lifetime; blocks entered by a
+     jump create fresh, uninitialised objects (§6.2.4p6). A declaration
+     without initialiser that is reached again makes its object
+     indeterminate (`Stmt.uninit`).
+   - This keeps the interpreter big-step and structurally recursive. The
+     continuation-based view comes with the abstract machine (below).
 
 ## Deliberately deferred (tracked)
 
@@ -90,7 +111,6 @@ The following items are deferred. All of them are needed for full C17
 conformance:
 - floating-point types (needs our own IEEE 754 model);
 - bit-fields;
-- `switch`, `goto` and labels;
 - variadic functions;
 - `const`-object write detection for automatic objects;
 - `volatile` and the observable-behaviour trace;
@@ -142,8 +162,7 @@ conformance:
 
 1. **Grow the corpus.** Then add a random program generator in Lean (in the
    style of Csmith), so that differential testing scales.
-2. **`switch`, `goto` and labels.** Needed for C17 conformance. They require a
-   continuation-based statement semantics.
+2. ~~**`switch`, `goto` and labels.**~~ Done (decision 7).
 3. **Floating point.** Start with a Lean IEEE 754 binary32/binary64 model;
    then add `float`, `double` and soft-float `long double`.
 4. **Unsequenced side effects.** Detect them dynamically, or rule them out

@@ -59,6 +59,11 @@ def callF (f : Ident) (r : CType) (ps : List CType) (args : List Expr) : Expr :=
   .call (.function r ps false) (.funcAddr f) args
 def mainFn (decls : List (Ident × CType)) (body : Stmt) : FunDef :=
   fn "main" tInt [] (.block decls body)
+def gt (a b : Expr) : Expr := .cmp .gt .int a b
+def lbl (l : Ident) (s : Stmt) : Stmt := .labeled (.named l) s
+def caseL (v : Int) (s : Stmt) : Stmt := .labeled (.caseOf v) s
+def dflt (s : Stmt) : Stmt := .labeled .defaultCase s
+def switchI (e : Expr) (body : Stmt) : Stmt := .switch .int e body
 
 end Difftest.DSL
 
@@ -254,6 +259,95 @@ def gcd : Test := ⟨"gcd", { funs := [
     mainFn [] (ret (callF "gcd" tInt [tInt, tInt] [i 1071, i 462]))] },
   .exit 21⟩
 
+/-- `switch` with fall-through, `break`, `continue` and `default`. -/
+def switchBasic : Test := ⟨"switch_basic", { funs := [
+    mainFn [("s", tInt), ("k", tInt)] (seqs [
+      set "s" (i 0), set "k" (i 0),
+      .for (some (lt (rd "k") (i 10))) (some (incr "k")) (seqs [
+        switchI (rem (rd "k") (i 4)) (seqs [
+          caseL 0 (addTo "s" (i 1)),
+          caseL 1 (seqs [addTo "s" (i 10), .break]),
+          caseL 2 (seqs [addTo "s" (i 100), .continue]),
+          dflt (addTo "s" (i 1000))]),
+        addTo "s" (i 5)]),
+      ret (rem (rd "s") (i 251))])] },
+  .exit (2303 % 251)⟩
+
+/-- A `switch` without a matching label skips its body; negative `case`
+values. -/
+def switchNoMatch : Test := ⟨"switch_no_match", { funs := [
+    mainFn [("x", tInt), ("v", tInt)] (seqs [
+      set "x" (i 5),
+      switchI (i 7) (caseL 1 (set "x" (i 1))),
+      set "v" (i (-3)),
+      switchI (rd "v") (seqs [
+        caseL 3 (set "x" (i 0)),
+        caseL (-3) (seqs [addTo "x" (i 20), .break]),
+        dflt (set "x" (i 0))]),
+      ret (rd "x")])] },
+  .exit 25⟩
+
+/-- `*to++ = *from++`. -/
+def copyStep : Stmt :=
+  .expr (.assign tInt (.deref (.ptrAssignAdd tInt true (.var "to") (i 1)))
+    (.load tInt (.deref (.ptrAssignAdd tInt true (.var "from") (i 1)))))
+
+/-- Duff's device: `case` labels inside a `do`-`while` inside a `switch`. -/
+def duff : Test := ⟨"duff", { funs := [
+    mainFn [("src", .array tInt 13), ("dst", .array tInt 13), ("k", tInt), ("n", tInt),
+            ("count", tInt), ("to", ptr tInt), ("from", ptr tInt), ("s", tInt)] (seqs [
+      set "k" (i 0),
+      .while (lt (rd "k") (i 13)) (seqs [
+        .expr (.assign tInt (elem "src" (rd "k")) (add (mul (rd "k") (i 3)) (i 1))),
+        .expr (incr "k")]),
+      set "count" (i 13),
+      .expr (.assign (ptr tInt) (.var "to") (.decay (.var "dst"))),
+      .expr (.assign (ptr tInt) (.var "from") (.decay (.var "src"))),
+      set "n" (div (add (rd "count") (i 3)) (i 4)),
+      switchI (rem (rd "count") (i 4))
+        (.doWhile (seqs [caseL 0 copyStep, caseL 3 copyStep, caseL 2 copyStep, caseL 1 copyStep])
+          (gt (.assignOp .int .sub .int false (.var "n") (i 1)) (i 0))),
+      set "s" (i 0), set "k" (i 0),
+      .while (lt (rd "k") (i 13)) (seqs [
+        addTo "s" (.load tInt (elem "dst" (rd "k"))), .expr (incr "k")]),
+      ret (rem (rd "s") (i 256))])] },
+  .exit 247⟩
+
+/-- A backward `goto` loop, and a `goto` out of two nested loops. -/
+def gotoLoops : Test := ⟨"goto_loops", { funs := [
+    mainFn [("n", tInt), ("s", tInt), ("a", tInt), ("b", tInt)] (seqs [
+      set "n" (i 0), set "s" (i 0),
+      lbl "again" (addTo "s" (rd "n")),
+      .expr (incr "n"),
+      .ite (lt (rd "n") (i 10)) (.goto "again") .skip,
+      set "a" (i 0),
+      .for (some (lt (rd "a") (i 10))) (some (incr "a")) (seqs [
+        set "b" (i 0),
+        .for (some (lt (rd "b") (i 10))) (some (incr "b"))
+          (.ite (eq (mul (rd "a") (rd "b")) (i 42)) (.goto "found") .skip)]),
+      ret (i 0),
+      lbl "found" (ret (add (rd "s") (add (mul (rd "a") (i 10)) (rd "b"))))])] },
+  .exit (45 + 67)⟩
+
+/-- `goto` into a block (skipping an assignment) and into a `switch` body. -/
+def gotoIntoBlock : Test := ⟨"goto_into_block", { funs := [
+    mainFn [("r", tInt), ("x", tInt)] (seqs [
+      set "r" (i 0),
+      .goto "inside",
+      .block [("y", tInt)] (seqs [
+        set "y" (i 100),
+        lbl "inside" (set "y" (i 7)),
+        set "r" (rd "y")]),
+      set "x" (i 1),
+      .goto "mid",
+      switchI (rd "x") (seqs [
+        caseL 1 (set "r" (i 1000)),
+        lbl "mid" (addTo "r" (i 30)),
+        .break,
+        dflt (set "r" (i 0))]),
+      ret (rd "r")])] },
+  .exit 37⟩
+
 /-! ## Programs with undefined behaviour -/
 
 def ubOverflow : Test := ⟨"ub_signed_overflow", { funs := [
@@ -296,9 +390,24 @@ def ubPtrArith : Test := ⟨"ub_pointer_arith", { funs := [
   -- forming a pointer two past the end is not detected by the sanitizers
   .ub .outOfBounds false⟩
 
+/-- Jumping back over a declaration without initialiser makes the object
+indeterminate again (§6.2.4p6). -/
+def ubGotoUninit : Test := ⟨"ub_goto_uninit", { funs := [
+    mainFn [("n", tInt)] (seqs [
+      set "n" (i 0),
+      .block [("x", tInt)] (seqs [
+        lbl "back" .skip,
+        .uninit "x" tInt,
+        .ite (eq (rd "n") (i 1)) (ret (rd "x")) .skip,
+        set "x" (i 5), set "n" (i 1),
+        .goto "back"])])] },
+  .ub .uninitialized false⟩
+
 def all : List Test :=
   [sum100, factorial, arrayWalk, structByValue, conversions, swap, globals, primes,
    shortCircuit, linkedList, bubbleSort, gcd,
-   ubOverflow, ubOutOfBounds, ubDangling, ubDivZero, ubUninit, ubShift, ubPtrArith]
+   switchBasic, switchNoMatch, duff, gotoLoops, gotoIntoBlock,
+   ubOverflow, ubOutOfBounds, ubDangling, ubDivZero, ubUninit, ubShift, ubPtrArith,
+   ubGotoUninit]
 
 end Difftest

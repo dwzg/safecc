@@ -130,6 +130,18 @@ def stmt (n : Nat) (s : Stmt) : String :=
   | .block ds b =>
     s!"{indent n}\{\n" ++ String.join (ds.map fun (x, t) => s!"{indent (n + 1)}{declare t x};\n") ++
       stmt (n + 1) b ++ s!"{indent n}}\n"
+  | .labeled l b =>
+    let lbl := match l with
+      | .named x => s!"{x}:"
+      | .caseOf v => s!"case {lit v}:"
+      | .defaultCase => "default:"
+    -- braces keep the label attached to the whole core statement
+    s!"{indent n}{lbl} \{\n" ++ stmt (n + 1) b ++ s!"{indent n}}\n"
+  | .switch _ e b => s!"{indent n}switch ({expr e}) \{\n" ++ stmt (n + 1) b ++ s!"{indent n}}\n"
+  | .goto l => s!"{indent n}goto {l};\n"
+  -- Dropping this preserves every execution without UB: there, `x` is
+  -- written again before it is read.
+  | .uninit x _ => s!"{indent n}; /* {x} becomes indeterminate */\n"
 
 def funHeader (f : FunDef) : String :=
   let ps := if f.params.isEmpty then "void"

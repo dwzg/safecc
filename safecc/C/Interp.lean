@@ -19,6 +19,31 @@ code can run it.
     elaborator bug, never a property of the C program.
 * `main` returns its exit status. Reaching the closing `}` of `main` returns
   0 (§5.1.2.2.3).
+
+The interpreter is built from two layers:
+* `Act`: primitive actions on memory that cannot run out of fuel (loads,
+  stores, conversions, operators, function entry and exit);
+* `M`: the recursive evaluation functions, which add fuel.
+
+The abstract machine (`safecc.C.Machine`) performs the same primitive
+actions, which keeps the proof that the two agree short.
+
+## Jumps
+
+`switch` and `goto` (§6.8.4.2, §6.8.6.1) are handled by a *seek mode*.
+`execStmt` takes an optional target label. With a target, a statement does
+not run from its start: it descends to the statement carrying the label,
+without evaluating anything on the way, and runs from there. Every
+enclosing statement then continues normally: a loop body entered by a jump
+is followed by the loop's next test, for example.
+
+* `switch` evaluates its controlling expression and seeks the matching
+  `case` label, or `default`.
+* `goto l` completes with the outcome `goto l`, which travels outwards like
+  `break`. The smallest enclosing statement that contains the label (see
+  `Stmt.catches`) runs itself again, seeking `l`.
+* Blocks left by a jump end the lifetime of their objects; blocks entered
+  by a jump create fresh ones (§6.2.4p6).
 -/
 
 namespace safecc.C
@@ -34,6 +59,33 @@ inductive Stop where
   /-- The core program is ill-formed (an elaborator bug). -/
   | stuck (msg : String)
   deriving DecidableEq, Repr, Inhabited
+
+/-- Why a primitive action failed. These are the stops other than running
+out of fuel. -/
+inductive Fault where
+  | ub (u : UB)
+  | outOfMemory
+  | stuck (msg : String)
+  deriving DecidableEq, Repr, Inhabited
+
+def Fault.toStop : Fault → Stop
+  | .ub u => .ub u
+  | .outOfMemory => .outOfMemory
+  | .stuck msg => .stuck msg
+
+theorem Fault.toStop_ne_outOfFuel (f : Fault) : f.toStop ≠ .outOfFuel := by
+  cases f <;> simp [Fault.toStop]
+
+theorem Fault.toStop_inj {f g : Fault} (h : f.toStop = g.toStop) : f = g := by
+  cases f <;> cases g <;> simp_all [Fault.toStop]
+
+/-- Every stop other than `outOfFuel` is a fault. -/
+theorem Stop.eq_toStop (e : Stop) (h : e ≠ .outOfFuel) : ∃ f : Fault, e = f.toStop := by
+  cases e with
+  | ub u => exact ⟨.ub u, rfl⟩
+  | outOfFuel => exact absurd rfl h
+  | outOfMemory => exact ⟨.outOfMemory, rfl⟩
+  | stuck m => exact ⟨.stuck m, rfl⟩
 
 /-- Runtime values. -/
 inductive Value where
@@ -53,6 +105,8 @@ inductive Outcome where
   | brk
   | cont
   | ret (v : Option Value)
+  /-- A `goto` whose label lies outside the statement. -/
+  | goto (l : Ident)
   deriving Inhabited
 
 /-- Static context of an execution. -/
@@ -67,37 +121,48 @@ structure Ctx where
 /-- Local variables in scope. -/
 abbrev Env := List (Ident × Pointer)
 
+/-- Primitive actions: memory state and faults, but no fuel. -/
+abbrev Act := StateT Mem (Except Fault)
+
 /-- The interpreter monad: memory state and early stop. -/
 abbrev M := StateT Mem (Except Stop)
 
+/-- Run a primitive action in the interpreter monad. -/
+def act {α : Type} (x : Act α) : M α := fun m =>
+  match x m with
+  | .ok p => .ok p
+  | .error f => .error f.toStop
+
 namespace Interp
 
-def liftUB {α : Type} (x : Except UB α) : M α :=
+/-! ### Primitive actions -/
+
+def liftUB {α : Type} (x : Except UB α) : Act α :=
   match x with
   | .ok a => pure a
   | .error u => throw (.ub u)
 
-def stuck {α : Type} (msg : String) : M α := throw (.stuck msg)
+def stuck {α : Type} (msg : String) : Act α := throw (.stuck msg)
 
-def sizeAlignOf (ctx : Ctx) (t : CType) : M (Nat × Nat) :=
+def sizeAlignOf (ctx : Ctx) (t : CType) : Act (Nat × Nat) :=
   match sizeAlign ctx.dm ctx.tenv t with
   | some p => pure p
   | none => stuck s!"type {t} has no size"
 
-def asInt (v : Value) : M Int :=
+def asInt (v : Value) : Act Int :=
   match v with
   | .int _ x => pure x
   | .missing => throw (.ub .missingReturn)
   | _ => stuck "expected an integer value"
 
-def asPtr (v : Value) : M Pointer :=
+def asPtr (v : Value) : Act Pointer :=
   match v with
   | .ptr p => pure p
   | .missing => throw (.ub .missingReturn)
   | _ => stuck "expected a pointer value"
 
 /-- Lvalue conversion: read a value of type `t` at `p` (§6.3.2.1p2). -/
-def loadVal (ctx : Ctx) (t : CType) (p : Pointer) : M Value := do
+def loadVal (ctx : Ctx) (t : CType) (p : Pointer) : Act Value := do
   let (s, a) ← sizeAlignOf ctx t
   let m ← get
   let bs ← liftUB (m.loadBytes p s a)
@@ -108,7 +173,7 @@ def loadVal (ctx : Ctx) (t : CType) (p : Pointer) : M Value := do
   | _ => stuck s!"cannot load a value of type {t}"
 
 /-- Store a value of type `t` at `p`. -/
-def storeVal (ctx : Ctx) (t : CType) (p : Pointer) (v : Value) : M Unit := do
+def storeVal (ctx : Ctx) (t : CType) (p : Pointer) (v : Value) : Act Unit := do
   let (s, a) ← sizeAlignOf ctx t
   let bs ← match t, v with
     | .int k, .int _ x => pure (Mem.encodeInt s (ctx.dm.convert k x))
@@ -120,7 +185,7 @@ def storeVal (ctx : Ctx) (t : CType) (p : Pointer) (v : Value) : M Unit := do
   set (← liftUB (m.storeBytes p bs a))
 
 /-- Whether a scalar value compares unequal to 0 (§6.5.13, §6.8.4.1). -/
-def truth (v : Value) : M Bool := do
+def truth (v : Value) : Act Bool := do
   match v with
   | .int _ x => return x != 0
   | .ptr p => return !(← liftUB ((← get).ptrEq p .null))
@@ -128,7 +193,7 @@ def truth (v : Value) : M Bool := do
   | _ => stuck "expected a scalar value"
 
 /-- Scalar conversions (§6.3.1.2, §6.3.1.3, §6.3.2.2, §6.3.2.3). -/
-def castVal (ctx : Ctx) (dst : CType) (v : Value) : M Value := do
+def castVal (ctx : Ctx) (dst : CType) (v : Value) : Act Value := do
   match dst, v with
   | .void, _ => return .void
   | _, .missing => throw (.ub .missingReturn)
@@ -153,7 +218,7 @@ def intVal (b : Bool) : Value := .int .int (if b then 1 else 0)
 
 /-- Allocate automatic objects. -/
 def allocObjects (ctx : Ctx) (env : Env) (decls : List (Ident × CType)) :
-    M (Env × List AllocId) :=
+    Act (Env × List AllocId) :=
   decls.foldlM (init := (env, [])) fun (env, ids) (x, t) => do
     let (s, a) ← sizeAlignOf ctx t
     match (← get).alloc .object s a false with
@@ -162,17 +227,150 @@ def allocObjects (ctx : Ctx) (env : Env) (decls : List (Ident × CType)) :
       return ((x, ⟨.alloc id, m'.allocs[id]!.base⟩) :: env, id :: ids)
     | none => throw .outOfMemory
 
-def killAll (ids : List AllocId) : M Unit :=
+def killAll (ids : List AllocId) : Act Unit :=
   modify fun m => ids.foldl Mem.kill m
 
 /-- Find the function a pointer designates (§6.5.2.2p1). -/
-def lookupFun (ctx : Ctx) (p : Pointer) : M FunDef := do
+def lookupFun (ctx : Ctx) (p : Pointer) : Act FunDef := do
   match p.prov with
   | .alloc id =>
     match ctx.funcs.lookup id, (← get).allocs[id]? with
     | some f, some a => if a.base == p.addr then return f else throw (.ub .notAFunction)
     | _, _ => throw (.ub .notAFunction)
   | .empty => throw (.ub .notAFunction)
+
+/-- The object named `x` (§6.5.1p2). -/
+def lookupVar (ctx : Ctx) (env : Env) (x : Ident) : Act Pointer :=
+  match env.lookup x <|> ctx.globals.lookup x with
+  | some p => pure p
+  | none => stuck s!"unknown object {x}"
+
+/-- The member `f` of the struct or union at `p` (§6.5.2.3p3). -/
+def memberPtr (ctx : Ctx) (p : Pointer) (k : CompositeKind) (tag f : String) : Act Pointer :=
+  match memberOffset? ctx.tenv k tag f with
+  | some (o, _) => pure { p with addr := p.addr + o }
+  | none => stuck s!"unknown member {f}"
+
+def constVal (ctx : Ctx) (k : IntKind) (v : Int) : Act Value :=
+  if decide (ctx.dm.inRange k v) then pure (.int k v) else stuck "constant out of range"
+
+def funcVal (ctx : Ctx) (f : Ident) : Act Value :=
+  match ctx.funPtrs.lookup f with
+  | some p => pure (.ptr p)
+  | none => stuck s!"unknown function {f}"
+
+def unopVal (ctx : Ctx) (op : UnOp) (k : IntKind) (v : Value) : Act Value := do
+  let x ← asInt v
+  match op with
+  | .neg => return .int k (← liftUB (ctx.dm.neg k x))
+  | .bnot => return .int k (ctx.dm.bnot k x)
+
+def lnotVal (v : Value) : Act Value := do return intVal !(← truth v)
+
+def truthVal (v : Value) : Act Value := do return intVal (← truth v)
+
+def binopVal (ctx : Ctx) (op : DataModel.ArithOp) (k : IntKind) (a : Int) (v : Value) :
+    Act Value := do
+  let b ← asInt v
+  return .int k (← liftUB (ctx.dm.arith op k a b))
+
+def cmpVal (op : DataModel.CmpOp) (a : Int) (v : Value) : Act Value := do
+  let b ← asInt v
+  return .int .int (DataModel.cmp op a b)
+
+def ptrCmpVal (op : DataModel.CmpOp) (p : Pointer) (v : Value) : Act Value := do
+  let q ← asPtr v
+  let m ← get
+  match op with
+  | .eq => return intVal (← liftUB (m.ptrEq p q))
+  | .ne => return intVal !(← liftUB (m.ptrEq p q))
+  | op => do
+    let (a, b) ← liftUB (m.ptrRel p q)
+    return .int .int (DataModel.cmp op a b)
+
+def ptrAddVal (ctx : Ctx) (elem : CType) (p : Pointer) (v : Value) : Act Value := do
+  let n ← asInt v
+  let (s, _) ← sizeAlignOf ctx elem
+  return .ptr (← liftUB ((← get).ptrAdd p n s))
+
+def ptrDiffVal (ctx : Ctx) (elem : CType) (p : Pointer) (v : Value) : Act Value := do
+  let q ← asPtr v
+  let (s, _) ← sizeAlignOf ctx elem
+  let d ← liftUB ((← get).ptrDiff p q s)
+  if decide (ctx.dm.inRange .long d) then return .int .long d else throw (.ub .ptrDiffOverflow)
+
+/-- Simple assignment: store, then the value is the stored value
+(§6.5.16p3). -/
+def assignVal (ctx : Ctx) (t : CType) (p : Pointer) (v : Value) : Act Value := do
+  storeVal ctx t p v
+  loadVal ctx t p
+
+def loadInt (ctx : Ctx) (k : IntKind) (p : Pointer) : Act Int := do
+  asInt (← loadVal ctx (.int k) p)
+
+def loadPtr (ctx : Ctx) (elem : CType) (p : Pointer) : Act Pointer := do
+  asPtr (← loadVal ctx (.pointer {} elem) p)
+
+/-- The rest of a compound assignment once the right operand is known
+(§6.5.16.2p3). -/
+def assignOpVal (ctx : Ctx) (lk : IntKind) (op : DataModel.ArithOp) (ck : IntKind)
+    (post : Bool) (p : Pointer) (old : Int) (v : Value) : Act Value := do
+  let r ← asInt v
+  let res ← liftUB (ctx.dm.arith op ck (ctx.dm.convert ck old) r)
+  let new := ctx.dm.convert lk res
+  storeVal ctx (.int lk) p (.int lk new)
+  return .int lk (if post then old else new)
+
+def ptrAssignAddVal (ctx : Ctx) (elem : CType) (post : Bool) (p old : Pointer) (v : Value) :
+    Act Value := do
+  let n ← asInt v
+  let (s, _) ← sizeAlignOf ctx elem
+  let new ← liftUB ((← get).ptrAdd old n s)
+  storeVal ctx (.pointer {} elem) p (.ptr new)
+  return .ptr (if post then old else new)
+
+/-- Enter the function designated by `fv`, expecting function type `fty`:
+allocate the parameters and store the arguments (§6.5.2.2p4, §6.9.1p10). -/
+def enterFun (ctx : Ctx) (fty : CType) (fv : Value) (args : List Value) :
+    Act (FunDef × Env × List AllocId) := do
+  let fd ← lookupFun ctx (← asPtr fv)
+  -- §6.5.2.2p9: the called function's type must be compatible
+  if fd.type != fty ∨ fd.params.length != args.length then throw (.ub .callMismatch)
+  let (env, ids) ← allocObjects ctx [] fd.params
+  for ((x, t), v) in fd.params.zip args do
+    match env.lookup x with
+    | some p => storeVal ctx t p v
+    | none => stuck "parameter"
+  return (fd, env, ids)
+
+/-- Leave a function whose body completed with `out`: end the lifetime of
+the parameters and produce the return value. -/
+def leaveFun (ctx : Ctx) (fd : FunDef) (ids : List AllocId) (out : Outcome) : Act Value := do
+  killAll ids
+  match out with
+  | .ret (some v) => pure v
+  | .ret none | .normal =>
+    if fd.ret == .void then pure .void
+    else if fd.name == ctx.mainName then pure (.int .int 0)  -- §5.1.2.2.3
+    else pure .missing
+  | .brk | .cont => stuck "break or continue outside a loop"
+  | .goto l => stuck s!"goto to an undefined label {l}"
+
+/-- The label a `switch` jumps to (§6.8.4.2p5): the matching `case`, else
+`default`, else none (the body is skipped). -/
+def switchTarget (body : Stmt) (v : Value) : Act (Option Label) := do
+  let x ← asInt v
+  if body.hasLabel (.caseOf x) then return some (.caseOf x)
+  else if body.hasLabel .defaultCase then return some .defaultCase
+  else return none
+
+/-- Make the object `x` indeterminate (§6.2.4p6). -/
+def uninitVar (ctx : Ctx) (env : Env) (x : Ident) (t : CType) : Act Unit := do
+  let p ← lookupVar ctx env x
+  let (s, a) ← sizeAlignOf ctx t
+  set (← liftUB ((← get).storeBytes p (List.replicate s .uninit) a))
+
+/-! ### Evaluation -/
 
 mutual
 
@@ -182,17 +380,14 @@ def evalLv (ctx : Ctx) (env : Env) (fuel : Nat) (e : Expr) : M Pointer :=
   | 0 => throw .outOfFuel
   | fuel + 1 =>
     match e with
-    | .var x =>
-      match env.lookup x <|> ctx.globals.lookup x with
-      | some p => pure p
-      | none => stuck s!"unknown object {x}"
-    | .deref e => do asPtr (← evalRv ctx env fuel e)
+    | .var x => act (lookupVar ctx env x)
+    | .deref e => do
+      let v ← evalRv ctx env fuel e
+      act (asPtr v)
     | .member e k tag f => do
       let p ← evalLv ctx env fuel e
-      match memberOffset? ctx.tenv k tag f with
-      | some (o, _) => pure { p with addr := p.addr + o }
-      | none => stuck s!"unknown member {f}"
-    | _ => stuck "not an lvalue"
+      act (memberPtr ctx p k tag f)
+    | _ => act (stuck "not an lvalue")
   termination_by structural fuel
 
 /-- Evaluate an rvalue expression. -/
@@ -200,86 +395,82 @@ def evalRv (ctx : Ctx) (env : Env) (fuel : Nat) (e : Expr) : M Value :=
   match fuel with
   | 0 => throw .outOfFuel
   | fuel + 1 =>
-    let dm := ctx.dm
     match e with
-    | .intConst k v =>
-      if decide (dm.inRange k v) then pure (.int k v) else stuck "constant out of range"
+    | .intConst k v => act (constVal ctx k v)
     | .nullPtr _ => pure (.ptr .null)
-    | .load t e => do loadVal ctx t (← evalLv ctx env fuel e)
-    | .addrOf e => do return .ptr (← evalLv ctx env fuel e)
-    | .decay e => do return .ptr (← evalLv ctx env fuel e)
-    | .funcAddr f =>
-      match ctx.funPtrs.lookup f with
-      | some p => pure (.ptr p)
-      | none => stuck s!"unknown function {f}"
+    | .load t e => do
+      let p ← evalLv ctx env fuel e
+      act (loadVal ctx t p)
+    | .addrOf e | .decay e => do
+      let p ← evalLv ctx env fuel e
+      pure (.ptr p)
+    | .funcAddr f => act (funcVal ctx f)
     | .unop op k e => do
-      let x ← asInt (← evalRv ctx env fuel e)
-      match op with
-      | .neg => return .int k (← liftUB (dm.neg k x))
-      | .bnot => return .int k (dm.bnot k x)
-    | .lnot e => do return intVal !(← truth (← evalRv ctx env fuel e))
+      let v ← evalRv ctx env fuel e
+      act (unopVal ctx op k v)
+    | .lnot e => do
+      let v ← evalRv ctx env fuel e
+      act (lnotVal v)
     | .binop op k e1 e2 => do
-      let a ← asInt (← evalRv ctx env fuel e1)
-      let b ← asInt (← evalRv ctx env fuel e2)
-      return .int k (← liftUB (dm.arith op k a b))
+      let v1 ← evalRv ctx env fuel e1
+      let a ← act (asInt v1)
+      let v2 ← evalRv ctx env fuel e2
+      act (binopVal ctx op k a v2)
     | .cmp op _ e1 e2 => do
-      let a ← asInt (← evalRv ctx env fuel e1)
-      let b ← asInt (← evalRv ctx env fuel e2)
-      return .int .int (DataModel.cmp op a b)
+      let v1 ← evalRv ctx env fuel e1
+      let a ← act (asInt v1)
+      let v2 ← evalRv ctx env fuel e2
+      act (cmpVal op a v2)
     | .ptrCmp op e1 e2 => do
-      let p ← asPtr (← evalRv ctx env fuel e1)
-      let q ← asPtr (← evalRv ctx env fuel e2)
-      let m ← get
-      match op with
-      | .eq => return intVal (← liftUB (m.ptrEq p q))
-      | .ne => return intVal !(← liftUB (m.ptrEq p q))
-      | op => do
-        let (a, b) ← liftUB (m.ptrRel p q)
-        return .int .int (DataModel.cmp op a b)
-    | .ptrAdd elem pe ne => do
-      let p ← asPtr (← evalRv ctx env fuel pe)
-      let n ← asInt (← evalRv ctx env fuel ne)
-      let (s, _) ← sizeAlignOf ctx elem
-      return .ptr (← liftUB ((← get).ptrAdd p n s))
-    | .ptrDiff elem pe qe => do
-      let p ← asPtr (← evalRv ctx env fuel pe)
-      let q ← asPtr (← evalRv ctx env fuel qe)
-      let (s, _) ← sizeAlignOf ctx elem
-      let d ← liftUB ((← get).ptrDiff p q s)
-      if decide (dm.inRange .long d) then return .int .long d else throw (.ub .ptrDiffOverflow)
-    | .cast _ dst e => do castVal ctx dst (← evalRv ctx env fuel e)
+      let v1 ← evalRv ctx env fuel e1
+      let p ← act (asPtr v1)
+      let v2 ← evalRv ctx env fuel e2
+      act (ptrCmpVal op p v2)
+    | .ptrAdd elem e1 e2 => do
+      let v1 ← evalRv ctx env fuel e1
+      let p ← act (asPtr v1)
+      let v2 ← evalRv ctx env fuel e2
+      act (ptrAddVal ctx elem p v2)
+    | .ptrDiff elem e1 e2 => do
+      let v1 ← evalRv ctx env fuel e1
+      let p ← act (asPtr v1)
+      let v2 ← evalRv ctx env fuel e2
+      act (ptrDiffVal ctx elem p v2)
+    | .cast _ dst e => do
+      let v ← evalRv ctx env fuel e
+      act (castVal ctx dst v)
     | .logAnd e1 e2 => do
-      if ← truth (← evalRv ctx env fuel e1) then
-        return intVal (← truth (← evalRv ctx env fuel e2))
-      else return intVal false
+      let v1 ← evalRv ctx env fuel e1
+      let b ← act (truth v1)
+      if b then do
+        let v2 ← evalRv ctx env fuel e2
+        act (truthVal v2)
+      else pure (intVal false)
     | .logOr e1 e2 => do
-      if ← truth (← evalRv ctx env fuel e1) then return intVal true
-      else return intVal (← truth (← evalRv ctx env fuel e2))
+      let v1 ← evalRv ctx env fuel e1
+      let b ← act (truth v1)
+      if b then pure (intVal true)
+      else do
+        let v2 ← evalRv ctx env fuel e2
+        act (truthVal v2)
     | .cond c e1 e2 => do
-      if ← truth (← evalRv ctx env fuel c) then evalRv ctx env fuel e1
-      else evalRv ctx env fuel e2
+      let v ← evalRv ctx env fuel c
+      let b ← act (truth v)
+      evalRv ctx env fuel (if b then e1 else e2)
     | .assign t lhs rhs => do
       let p ← evalLv ctx env fuel lhs
       let v ← evalRv ctx env fuel rhs
-      storeVal ctx t p v
-      loadVal ctx t p
+      act (assignVal ctx t p v)
     | .assignOp lk op ck post lhs rhs => do
       let p ← evalLv ctx env fuel lhs
-      let old ← asInt (← loadVal ctx (.int lk) p)
-      let r ← asInt (← evalRv ctx env fuel rhs)
-      let res ← liftUB (dm.arith op ck (dm.convert ck old) r)
-      let new := dm.convert lk res
-      storeVal ctx (.int lk) p (.int lk new)
-      return .int lk (if post then old else new)
-    | .ptrAssignAdd elem post lhs ne => do
+      let old ← act (loadInt ctx lk p)
+      let v ← evalRv ctx env fuel rhs
+      act (assignOpVal ctx lk op ck post p old v)
+    | .ptrAssignAdd elem post lhs n => do
       let p ← evalLv ctx env fuel lhs
-      let pt := CType.pointer {} elem
-      let old ← asPtr (← loadVal ctx pt p)
-      let n ← asInt (← evalRv ctx env fuel ne)
-      let (s, _) ← sizeAlignOf ctx elem
-      let new ← liftUB ((← get).ptrAdd old n s)
-      storeVal ctx pt p (.ptr new)
-      return .ptr (if post then old else new)
+      let old ← act (loadPtr ctx elem p)
+      let v ← evalRv ctx env fuel n
+      act (ptrAssignAddVal ctx elem post p old v)
     | .comma e1 e2 => do
       let _ ← evalRv ctx env fuel e1
       evalRv ctx env fuel e2
@@ -287,7 +478,7 @@ def evalRv (ctx : Ctx) (env : Env) (fuel : Nat) (e : Expr) : M Value :=
       let fv ← evalRv ctx env fuel f
       let vs ← evalArgs ctx env fuel args
       callFun ctx fuel fty fv vs
-    | .var _ | .deref _ | .member .. => stuck "lvalue used as an rvalue"
+    | .var _ | .deref _ | .member .. => act (stuck "lvalue used as an rvalue")
   termination_by structural fuel
 
 /-- Evaluate arguments left to right. -/
@@ -300,7 +491,7 @@ def evalArgs (ctx : Ctx) (env : Env) (fuel : Nat) (es : List Expr) : M (List Val
     | e :: es => do
       let v ← evalRv ctx env fuel e
       let vs ← evalArgs ctx env fuel es
-      return v :: vs
+      pure (v :: vs)
   termination_by structural fuel
 
 /-- Call the function designated by `fv`, expecting function type `fty`. -/
@@ -308,75 +499,129 @@ def callFun (ctx : Ctx) (fuel : Nat) (fty : CType) (fv : Value) (args : List Val
   match fuel with
   | 0 => throw .outOfFuel
   | fuel + 1 => do
-    let fd ← lookupFun ctx (← asPtr fv)
-    -- §6.5.2.2p9: the called function's type must be compatible
-    if fd.type != fty ∨ fd.params.length != args.length then throw (.ub .callMismatch)
-    let (env, ids) ← allocObjects ctx [] fd.params
-    for ((x, t), v) in fd.params.zip args do
-      match env.lookup x with
-      | some p => storeVal ctx t p v
-      | none => stuck "parameter"
-    let out ← execStmt ctx env fuel fd.body
-    killAll ids
-    match out with
-    | .ret (some v) => pure v
-    | .ret none | .normal =>
-      if fd.ret == .void then pure .void
-      else if fd.name == ctx.mainName then pure (.int .int 0)  -- §5.1.2.2.3
-      else pure .missing
-    | .brk | .cont => stuck "break or continue outside a loop"
+    let (fd, env, ids) ← act (enterFun ctx fty fv args)
+    let out ← execStmt ctx env fuel fd.body none
+    act (leaveFun ctx fd ids out)
   termination_by structural fuel
 
-/-- Execute a statement. -/
-def execStmt (ctx : Ctx) (env : Env) (fuel : Nat) (s : Stmt) : M Outcome :=
+/-- Execute a statement. With `tgt = some l`, seek the statement labeled
+`l` inside `s` and run from there (see the module documentation). -/
+def execStmt (ctx : Ctx) (env : Env) (fuel : Nat) (s : Stmt) (tgt : Option Label) :
+    M Outcome :=
   match fuel with
   | 0 => throw .outOfFuel
-  | fuel + 1 =>
-    match s with
-    | .skip => pure .normal
-    | .expr e => do let _ ← evalRv ctx env fuel e; pure .normal
-    | .seq s1 s2 => do
-      match ← execStmt ctx env fuel s1 with
-      | .normal => execStmt ctx env fuel s2
-      | o => pure o
-    | .ite c s1 s2 => do
-      if ← truth (← evalRv ctx env fuel c) then execStmt ctx env fuel s1
-      else execStmt ctx env fuel s2
-    | .while c body => do
-      if !(← truth (← evalRv ctx env fuel c)) then return .normal
-      match ← execStmt ctx env fuel body with
-      | .normal | .cont => execStmt ctx env fuel (.while c body)
-      | .brk => pure .normal
-      | .ret v => pure (.ret v)
-    | .doWhile body c => do
-      match ← execStmt ctx env fuel body with
-      | .normal | .cont =>
-        if ← truth (← evalRv ctx env fuel c) then execStmt ctx env fuel (.doWhile body c)
+  | fuel + 1 => do
+    let o ← match s, tgt with
+      | .skip, none => pure .normal
+      | .expr e, none => do
+        let _ ← evalRv ctx env fuel e
+        pure .normal
+      | .seq s1 s2, none => do
+        let o ← execStmt ctx env fuel s1 none
+        match o with
+        | .normal => execStmt ctx env fuel s2 none
+        | o => pure o
+      | .seq s1 s2, some l =>
+        if s1.hasLabel l then do
+          let o ← execStmt ctx env fuel s1 (some l)
+          match o with
+          | .normal => execStmt ctx env fuel s2 none
+          | o => pure o
+        else execStmt ctx env fuel s2 (some l)
+      | .ite c s1 s2, none => do
+        let v ← evalRv ctx env fuel c
+        let b ← act (truth v)
+        execStmt ctx env fuel (if b then s1 else s2) none
+      | .ite _ s1 s2, some l =>
+        execStmt ctx env fuel (if s1.hasLabel l then s1 else s2) (some l)
+      | .while c body, none => do
+        let v ← evalRv ctx env fuel c
+        let b ← act (truth v)
+        if b then do
+          let o ← execStmt ctx env fuel body none
+          match o with
+          | .normal | .cont => execStmt ctx env fuel (.while c body) none
+          | .brk => pure .normal
+          | o => pure o
         else pure .normal
-      | .brk => pure .normal
-      | .ret v => pure (.ret v)
-    | .for cond step body => do
-      let go ← match cond with
-        | none => pure true
-        | some c => truth (← evalRv ctx env fuel c)
-      if !go then return .normal
-      match ← execStmt ctx env fuel body with
-      | .normal | .cont =>
-        match step with
-        | some st => do let _ ← evalRv ctx env fuel st
-        | none => pure ()
-        execStmt ctx env fuel (.for cond step body)
-      | .brk => pure .normal
-      | .ret v => pure (.ret v)
-    | .break => pure .brk
-    | .continue => pure .cont
-    | .return none => pure (.ret none)
-    | .return (some e) => do return .ret (some (← evalRv ctx env fuel e))
-    | .block decls body => do
-      let (env', ids) ← allocObjects ctx env decls
-      let o ← execStmt ctx env' fuel body
-      killAll ids
-      pure o
+      | .while c body, some l => do
+        let o ← execStmt ctx env fuel body (some l)
+        match o with
+        | .normal | .cont => execStmt ctx env fuel (.while c body) none
+        | .brk => pure .normal
+        | o => pure o
+      | .doWhile body c, tgt => do
+        let o ← execStmt ctx env fuel body tgt
+        match o with
+        | .normal | .cont => do
+          let v ← evalRv ctx env fuel c
+          let b ← act (truth v)
+          if b then execStmt ctx env fuel (.doWhile body c) none else pure .normal
+        | .brk => pure .normal
+        | o => pure o
+      | .for (some c) step body, none => do
+        let v ← evalRv ctx env fuel c
+        let b ← act (truth v)
+        if b then do
+          let o ← execStmt ctx env fuel body none
+          match o with
+          | .normal | .cont =>
+            match step with
+            | some st => do
+              let _ ← evalRv ctx env fuel st
+              execStmt ctx env fuel (.for (some c) step body) none
+            | none => execStmt ctx env fuel (.for (some c) step body) none
+          | .brk => pure .normal
+          | o => pure o
+        else pure .normal
+      | .for cond step body, tgt => do
+        -- no condition (an infinite loop), or entered by a jump
+        let o ← execStmt ctx env fuel body tgt
+        match o with
+        | .normal | .cont =>
+          match step with
+          | some st => do
+            let _ ← evalRv ctx env fuel st
+            execStmt ctx env fuel (.for cond step body) none
+          | none => execStmt ctx env fuel (.for cond step body) none
+        | .brk => pure .normal
+        | o => pure o
+      | .break, none => pure .brk
+      | .continue, none => pure .cont
+      | .return none, none => pure (.ret none)
+      | .return (some e), none => do
+        let v ← evalRv ctx env fuel e
+        pure (.ret (some v))
+      | .block decls body, tgt => do
+        let (env', ids) ← act (allocObjects ctx env decls)
+        let o ← execStmt ctx env' fuel body tgt
+        act (killAll ids)
+        pure o
+      | .labeled _ s, none => execStmt ctx env fuel s none
+      | .labeled l s, some l' => execStmt ctx env fuel s (if l == l' then none else some l')
+      | .switch _ e body, none => do
+        let v ← evalRv ctx env fuel e
+        let t ← act (switchTarget body v)
+        match t with
+        | some l => do
+          let o ← execStmt ctx env fuel body (some l)
+          match o with
+          | .brk => pure .normal
+          | o => pure o
+        | none => pure .normal
+      | .switch _ _ body, some l => do
+        let o ← execStmt ctx env fuel body (some l)
+        match o with
+        | .brk => pure .normal
+        | o => pure o
+      | .goto l, none => pure (.goto l)
+      | .uninit x t, none => do
+        act (uninitVar ctx env x t)
+        pure .normal
+      | _, some _ => act (stuck "label not found")
+    match o with
+    | .goto l => if s.catches l then execStmt ctx env fuel s (some (.named l)) else pure o
+    | o => pure o
   termination_by structural fuel
 
 end
@@ -434,13 +679,27 @@ def initProgram (dm : DataModel) (xlen : Nat) (prog : Program) : Except Stop (Ct
   let ctx : Ctx := { dm, tenv, globals, funPtrs, funcs, mainName := prog.main }
   return (ctx, m)
 
-/-- Run a program: call `int main(void)` and return its exit status. -/
-def runProgram (t : safecc.Target) (prog : Program) (fuel : Nat := 1000000) : Except Stop Int := do
+/-- The type of `int main(void)`. -/
+def mainType : CType := .function (.int .int) [] false
+
+/-- Program start-up up to the call of `main`: memory, context, and a
+pointer to `main`. -/
+def startProgram (t : safecc.Target) (prog : Program) : Except Stop (Ctx × Mem × Pointer) := do
   let (ctx, m) ← initProgram t.dataModel t.xlen prog
   let some mainPtr := ctx.funPtrs.lookup prog.main | .error (.stuck "no main function")
-  let (v, _) ← (Interp.callFun ctx fuel (.function (.int .int) [] false) (.ptr mainPtr) []).run m
+  return (ctx, m, mainPtr)
+
+/-- The exit status for the value returned by `main`. -/
+def exitStatus (v : Value) : Except Stop Int :=
   match v with
   | .int _ x => .ok x
   | _ => .error (.stuck "main did not return an int")
+
+/-- Run a program: call `int main(void)` and return its exit status. -/
+def runProgram (t : safecc.Target) (prog : Program) (fuel : Nat := 1000000) : Except Stop Int := do
+  let (ctx, m, mainPtr) ← startProgram t prog
+  match Interp.callFun ctx fuel mainType (.ptr mainPtr) [] m with
+  | .ok (v, _) => exitStatus v
+  | .error e => .error e
 
 end safecc.C

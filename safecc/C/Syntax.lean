@@ -21,8 +21,8 @@ decision 1):
 * **Pointer arithmetic is separate from integer arithmetic.**
 * **Constant expressions such as `sizeof` are folded** by the elaborator.
 
-Not yet included (see the design note): floating point, `switch`, `goto`,
-variadic calls, bit-fields.
+Not yet included (see the design note): floating point, variadic calls,
+bit-fields.
 -/
 
 namespace safecc.C
@@ -99,6 +99,18 @@ inductive Expr where
   | call (fty : CType) (f : Expr) (args : List Expr)
   deriving Inhabited
 
+/-- Statement labels (§6.8.1). `case` labels carry the value of their
+constant expression, already converted to the promoted type of the
+controlling expression (§6.8.4.2p5). -/
+inductive Label where
+  /-- An ordinary label `l:`, the target of `goto l` (§6.8.6.1). -/
+  | named (l : Ident)
+  /-- `case v:` in the innermost enclosing `switch`. -/
+  | caseOf (v : Int)
+  /-- `default:` in the innermost enclosing `switch`. -/
+  | defaultCase
+  deriving DecidableEq, Repr, Inhabited
+
 /-- Statements of the core language. -/
 inductive Stmt where
   | skip
@@ -116,7 +128,48 @@ inductive Stmt where
   /-- A block declaring automatic objects. Their lifetime is the whole block
   (§6.2.4p6). Initialisers are elaborated into assignments in the body. -/
   | block (decls : List (Ident × CType)) (body : Stmt)
+  /-- A labeled statement `l: s` (§6.8.1). -/
+  | labeled (l : Label) (s : Stmt)
+  /-- `switch (e) body` (§6.8.4.2). `e` already has the promoted type `k`,
+  and the `case` labels of `body` carry values of that type. -/
+  | switch (k : IntKind) (e : Expr) (body : Stmt)
+  /-- `goto l` (§6.8.6.1). -/
+  | goto (l : Ident)
+  /-- Execution reaches the declaration of the automatic object `x` of type
+  `t`, which has no initialiser: its value becomes indeterminate
+  (§6.2.4p6). The elaborator places it where the declaration was. It only
+  matters when a `goto` jumps back over the declaration. -/
+  | uninit (x : Ident) (t : CType)
   deriving Inhabited
+
+namespace Stmt
+
+/-- Whether `l` labels a statement inside `s` that a jump from inside `s`
+can reach. `case` and `default` labels belong to the innermost enclosing
+`switch`, so the search for them does not enter a nested `switch`
+(§6.8.4.2p3). -/
+def hasLabel (l : Label) : Stmt → Bool
+  | .labeled l' s => l' == l || s.hasLabel l
+  | .seq s1 s2 | .ite _ s1 s2 => s1.hasLabel l || s2.hasLabel l
+  | .while _ b | .doWhile b _ | .for _ _ b | .block _ b => b.hasLabel l
+  | .switch _ _ b =>
+    match l with
+    | .named _ => b.hasLabel l
+    | _ => false
+  | _ => false
+
+/-- Whether `s` handles `goto l` raised inside it. A `goto` travels outwards
+until it reaches the smallest statement containing both the `goto` and the
+label. That statement is a sequence, an `if` (jumping from one branch into
+the other), or the labeled statement itself. Loops, blocks and `switch`
+never qualify: when both ends lie inside one, they lie inside its body. -/
+def catches (s : Stmt) (l : Ident) : Bool :=
+  match s with
+  | .seq .. | .ite .. => s.hasLabel (.named l)
+  | .labeled l' _ => l' == .named l
+  | _ => false
+
+end Stmt
 
 /-- A function definition (§6.9.1). -/
 structure FunDef where
