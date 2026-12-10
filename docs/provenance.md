@@ -145,7 +145,7 @@ Entry format:
   or proofs were consulted.
 - **Added:** 2026-12-10.
 
-## Pass 2: the graph language, its translation and its specification (`safecc/Compiler/Cfg.lean`, `safecc/Compiler/CfgGen.lean`, `safecc/Compiler/CfgSpec.lean`, `safecc/Compiler/Kit.lean`)
+## Pass 2: the graph language, its translation, specification and proof (`safecc/Compiler/Cfg.lean`, `safecc/Compiler/CfgGen.lean`, `safecc/Compiler/CfgSpec.lean`, `safecc/Compiler/CfgProof.lean`, `safecc/Compiler/Kit.lean`, `safecc/Compiler/Pipeline.lean`)
 - **Sources:**
   - Translating structured statements to a control-flow graph by passing
     the successor node down (syntax-directed translation with inherited
@@ -157,7 +157,10 @@ Entry format:
 - **Notes:** the graph language, scope instructions, seek points, the
   translation, its relational specification and the proof that the
   translator meets it (placeholders that the specification never mentions,
-  so facts survive back-patching) were designed for this project against
-  its own C semantics. No verified compiler's intermediate languages or
-  proofs were consulted.
+  so facts survive back-patching), the simulation invariant (continuation
+  frames matched to translation contexts, outcomes to exit nodes, block
+  frames to scopes) and its proof were designed for this project against
+  its own C semantics, using the forward-simulation method of the earlier
+  entry. No verified compiler's intermediate languages or proofs were
+  consulted.
 - **Added:** 2026-12-10.

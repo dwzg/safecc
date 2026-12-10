@@ -144,6 +144,15 @@ lifetimes) before continuing at `s`, and `ret` closes them all.
   every fact proved part-way through the translation stays true in the
   final graph, and the proof (`CfgSpec.trStmt_spec`) is a plain induction
   on the statement.
+- **Simulation.** A flat statement being executed corresponds to the
+  entry node of its translation, a label being sought to its seek point,
+  and an outcome being passed outwards to the node the producing
+  statement's translation continues at. Each flat continuation frame
+  corresponds to the translation context and successor node of the point
+  where it waits; block frames to open scopes; return frames to
+  activations; resume frames to the graph machine's stack. Flat steps
+  that only take statements apart or pass outcomes through frames have no
+  graph counterpart, and a measure decreases on them.
 - **Testing.** The differential test runs every corpus program through
   the graph machine as well; all agree with the interpreter.
 
@@ -160,8 +169,10 @@ lifetimes) before continuing at `s`, and `ret` closes them all.
 3. Pass 2 (CFG): the flat language's structured statements to a
    control-flow graph. The memory layout is unchanged, so it needs no
    address oracle. Done: the graph language `safecc.Compiler.Cfg`, the
-   translation `safecc.Compiler.CfgGen` (differentially tested), a
-   relational specification of the translation, and the proof that the
-   translator meets it (`safecc.Compiler.CfgSpec.trStmt_spec`). Open: the
-   forward simulation from the flat machine, and the composed theorem.
+   translation `safecc.Compiler.CfgGen`, a relational specification of
+   the translation with the proof that the translator meets it
+   (`safecc.Compiler.CfgSpec.trStmt_spec`), the forward simulation
+   (`safecc.Compiler.CfgProof.cfg_correct`), and the two passes composed
+   (`safecc.Compiler.Pipeline.toCfg_correct`: for a C program that does
+   not fail, its control-flow graphs have the same behaviour).
 4. Allocation oracle in the source semantics (before pass 3).

@@ -10,8 +10,9 @@ A formally verified C17 compiler for RISC-V, written and proved in Lean 4.
   interpreter, against which compiler correctness will be stated;
 - the first compiler pass (Flatten: expressions to three-address code over
   temporaries), proved correct by a forward simulation;
-- the second pass (structured control to a control-flow graph), tested
-  but not yet proved.
+- the second pass (structured control, `goto` and `switch` to a
+  control-flow graph), proved correct the same way; the two passes'
+  theorems compose.
 
 All of it is proved in part and differentially tested against gcc and clang.
 There is no code generation yet.

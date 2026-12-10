@@ -139,8 +139,8 @@ inductive TrS (g : Nodes) : TCtx → Flat.Stmt → Node → Node → List (Label
 
 /-! ## Seek points and labels -/
 
-theorem lookup_cons' {α : Type} [DecidableEq α] (l l' : α) (n : Node)
-    (k : List (α × Node)) : ((l', n) :: k).lookup l = if l = l' then some n else k.lookup l := by
+theorem lookup_cons' {α β : Type} [DecidableEq α] (l l' : α) (n : β)
+    (k : List (α × β)) : ((l', n) :: k).lookup l = if l = l' then some n else k.lookup l := by
   simp only [List.lookup_cons]
   split <;> simp_all
 
@@ -199,6 +199,36 @@ theorem TrS.lookup_isSome {g : Nodes} {tc : TCtx} {s : Flat.Stmt} {nxt n : Node}
     | caseOf v => simp [Flat.Stmt.hasLabel, namedSeeks_lookup_none _ (.caseOf v) (by simp)]
     | defaultCase => simp [Flat.Stmt.hasLabel, namedSeeks_lookup_none _ .defaultCase (by simp)]
   | _ => rfl
+
+theorem EnterSeeks.lookup {g : Nodes} {decls : List (Ident × CType)} {kb ks : List (Label × Node)}
+    (h : EnterSeeks g decls kb ks) {l : Label} {m : Node} (hl : ks.lookup l = some m) :
+    ∃ m0, kb.lookup l = some m0 ∧ g[m]? = some (.enter decls m0) := by
+  induction h with
+  | nil => cases hl
+  | @cons l' n e kb ks he _ ih =>
+    rw [lookup_cons'] at hl ⊢
+    by_cases e' : l = l'
+    · simp only [e', ite_true] at hl ⊢; cases hl; exact ⟨n, rfl, he⟩
+    · simp only [e', ite_false] at hl ⊢; exact ih hl
+
+theorem lookup_append_of_some {l : Label} {k1 k2 : List (Label × Node)} {m : Node}
+    (h : k1.lookup l = some m) : (k1 ++ k2).lookup l = some m := by
+  simp [List.lookup_append, h]
+
+theorem lookup_append_of_none {l : Label} {k1 k2 : List (Label × Node)}
+    (h : k1.lookup l = none) : (k1 ++ k2).lookup l = k2.lookup l := by
+  simp [List.lookup_append, h]
+
+/-- The seek point of a label in a statement that has it. -/
+theorem TrS.seek_of_hasLabel {g : Nodes} {tc : TCtx} {s : Flat.Stmt} {nxt n : Node}
+    {ks : List (Label × Node)} (h : TrS g tc s nxt n ks) {l : Label} (hl : s.hasLabel l = true) :
+    ∃ m, ks.lookup l = some m :=
+  Option.isSome_iff_exists.mp (by rw [h.lookup_isSome]; exact hl)
+
+theorem TrS.seek_none {g : Nodes} {tc : TCtx} {s : Flat.Stmt} {nxt n : Node}
+    {ks : List (Label × Node)} (h : TrS g tc s nxt n ks) {l : Label} (hl : ¬ s.hasLabel l = true) :
+    ks.lookup l = none :=
+  Option.not_isSome_iff_eq_none.mp (by rw [h.lookup_isSome]; exact hl)
 
 theorem mem_namedLabels (s : Flat.Stmt) (l : Ident) :
     l ∈ namedLabels s ↔ s.hasLabel (.named l) = true := by

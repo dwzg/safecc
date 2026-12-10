@@ -189,4 +189,39 @@ def runProgram (t : safecc.Target) (prog : Program) (steps : Nat := 10000000)
   let (v, _) ← runMain t prog pf steps
   exitStatus v
 
+/-! ## The trace only grows -/
+
+theorem grows_closeScopes (k : Nat) (env : Env) (scopes : List Scope) :
+    Grows (closeScopes k env scopes) := by
+  induction k generalizing env scopes with
+  | zero => simp only [closeScopes]; grows
+  | succ k ih =>
+    cases scopes with
+    | nil => simp only [closeScopes]; grows
+    | cons sc scopes =>
+      obtain ⟨ids, env'⟩ := sc
+      simp only [closeScopes]
+      exact grows_bind (grows_killAll ids) fun _ => ih env' scopes
+
+theorem grows_step (ctx : Ctx Graph) (s : State) : Grows (step ctx s) := by
+  match s with
+  | .run a stk =>
+    simp only [step]
+    split
+    · grows
+    · rename_i i _
+      cases i with
+      | op i s => cases i <;> simp only <;> grows
+      | jump k s => exact grows_bind (grows_closeScopes _ _ _) fun _ => by grows
+      | ret t =>
+        exact grows_bind (grows_closeScopes _ _ _) fun _ => by grows
+      | _ => simp only; grows
+  | .call .. => simp only [step]; grows
+  | .ret v [] => simp only [step]; grows
+  | .ret v (f :: k) => simp only [step]; grows
+
+theorem lts_eventsGrow (ctx : Ctx Graph) : (lts ctx).EventsGrow := by
+  intro s s' h
+  exact List.reverse_prefix.mpr ((grows_step ctx s.1).prop _ _ _ h)
+
 end safecc.Compiler.Cfg

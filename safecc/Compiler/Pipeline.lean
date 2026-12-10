@@ -1,0 +1,47 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.Compiler.FlattenProof
+import safecc.Compiler.CfgProof
+
+/-!
+# The passes so far, composed
+
+Passes 1 (`Flatten`) and 2 (`CfgGen`) take a C program to a program of
+control-flow graphs. Their correctness theorems compose: for a C program
+that does not fail, the graphs behave exactly as the C program.
+-/
+
+namespace safecc.Compiler.Pipeline
+
+open safecc.C
+open safecc.C.Interp
+
+/-- Passes 1 and 2. -/
+def toCfg (prog : Program) : Cfg.Program := CfgGen.trProg (Flatten.trProg prog)
+
+/-- The context the translated program runs in. -/
+def cfgCtx (ctx : Ctx safecc.C.Stmt) : Ctx Cfg.Graph := CfgProof.cctx (FlattenProof.mapCtx ctx)
+
+/-- **Passes 1 and 2 are correct.** If the C program starts up, so does
+its translation to control-flow graphs, with the same memory; and if the C
+program does not fail (no undefined behaviour, no resource exhaustion),
+then neither does the translation, which terminates exactly when the C
+program does, with the same exit status and trace, and otherwise produces
+the same trace prefixes. -/
+theorem toCfg_correct {t : safecc.Target} {prog : Program} {pf : Platform}
+    {ctx : Ctx safecc.C.Stmt} {m : Mem} {p : Pointer}
+    (h : startProgram t prog pf = .ok (ctx, m, p))
+    (hsafe : (cLTS ctx).Safe (.call mainType (.ptr p) [] [], m)) :
+    startProgram t (toCfg prog) pf = .ok (cfgCtx ctx, m, p) ∧
+    (Cfg.lts (cfgCtx ctx)).Safe (.call mainType (.ptr p) [] [], m) ∧
+    (∀ v tr, (cLTS ctx).Terminates (.call mainType (.ptr p) [] [], m) v tr ↔
+      (Cfg.lts (cfgCtx ctx)).Terminates (.call mainType (.ptr p) [] [], m) v tr) ∧
+    ((cLTS ctx).Diverges (.call mainType (.ptr p) [] [], m) ↔
+      (Cfg.lts (cfgCtx ctx)).Diverges (.call mainType (.ptr p) [] [], m)) ∧
+    (∀ tr, (cLTS ctx).Observes (.call mainType (.ptr p) [] [], m) tr ↔
+      (Cfg.lts (cfgCtx ctx)).Observes (.call mainType (.ptr p) [] [], m) tr) := by
+  obtain ⟨h1, s1, t1, d1, o1⟩ := FlattenProof.flatten_correct h hsafe
+  obtain ⟨h2, s2, t2, d2, o2⟩ := CfgProof.cfg_correct h1 s1
+  exact ⟨h2, s2, fun v tr => (t1 v tr).trans (t2 v tr), d1.trans d2,
+    fun tr => (o1 tr).trans (o2 tr)⟩
+
+end safecc.Compiler.Pipeline
