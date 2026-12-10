@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Compiler.Behaviour
+import safecc.C.Events
 
 /-!
 # The flat language
@@ -416,5 +417,58 @@ def lts (ctx : Ctx Stmt) : LTS where
       | _ => none
     | _ => none
   events := fun (_, m) => m.events.reverse
+
+
+/-! ## The trace only grows -/
+
+theorem grows_switchTarget (body : Stmt) (v : Value) : Grows (switchTarget body v) := by
+  unfold switchTarget; grows
+
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_switchTarget _ _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_constVal _ _ _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_funcVal _ _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_memberPtr _ _ _ _ _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_unopVal _ _ _ _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_lnotVal _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_truthVal _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_binopVal _ _ _ _ _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_cmpVal _ _ _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_ptrCmpVal _ _ _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_ptrAddVal _ _ _ _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_ptrDiffVal _ _ _ _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_assignVal _ _ _ _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_loadInt _ _ _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_loadPtr _ _ _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_assignOpVal _ _ _ _ _ _ _ _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_ptrAssignAddVal _ _ _ _ _ _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_volatileLoad _ _ _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_volatileStore _ _ _ _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_enterFun _ _ _ _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_leaveFun _ _ _ _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_uninitVar _ _ _ _)
+
+theorem grows_eval (ctx : Ctx Stmt) (env : Env) (tmp : Temps) (i : Instr) :
+    Grows (i.eval ctx env tmp) := by
+  cases i <;> unfold Instr.eval <;> grows
+
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_eval _ _ _ _)
+
+theorem grows_step (ctx : Ctx Stmt) (s : State) : Grows (step ctx s) := by
+  match s with
+  | .code env c tmp k =>
+    cases c with
+    | instr i => cases i <;> simp only [step] <;> grows
+    | _ => simp only [step]; grows
+  | .stmt env s tgt tmp k => cases s <;> cases tgt <;> simp only [step] <;> grows
+  | .call .. => simp only [step]; grows
+  | .out o tmp [] => simp only [step]; grows
+  | .out o tmp (f :: k) => cases f <;> simp only [step] <;> grows
+  | .ret v [] => simp only [step]; grows
+  | .ret v (f :: k) => cases f <;> simp only [step] <;> grows
+
+/-- Flat machine steps only add events. -/
+theorem lts_eventsGrow (ctx : Ctx Stmt) : (lts ctx).EventsGrow := by
+  intro s s' h
+  exact List.reverse_prefix.mpr ((grows_step ctx s.1).prop _ _ _ h)
 
 end safecc.Compiler.Flat

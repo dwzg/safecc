@@ -130,3 +130,17 @@ Entry format:
   absorption at final states, behaviours as termination, divergence and
   trace prefixes) and all proofs were written for this project.
 - **Added:** 2026-12-10.
+
+## Pass 1: the flat language, Flatten and its proof (`safecc/Compiler/Flat.lean`, `safecc/Compiler/Flatten.lean`, `safecc/Compiler/FlattenProof.lean`, `safecc/C/Events.lean`)
+- **Sources:**
+  - Three-address code and numbering the temporaries of an expression
+    tree by depth, as a stack: textbook compiler construction (A. V. Aho,
+    M. S. Lam, R. Sethi, J. D. Ullman, *Compilers: Principles, Techniques,
+    and Tools*, 2nd ed., chapters 6 and 8; R. Sethi and J. D. Ullman,
+    "The Generation of Optimal Code for Arithmetic Expressions", JACM 1970).
+  - The forward-simulation method of the previous entry.
+- **Notes:** the flat language, its machine, the translation, the
+  continuation-matching invariant, the measure, and all proofs were
+  written for this project. No verified compiler's intermediate languages
+  or proofs were consulted.
+- **Added:** 2026-12-10.

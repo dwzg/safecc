@@ -210,6 +210,12 @@ def truth (v : Value) : Act Bool := do
   | .missing => throw (.ub .missingReturn)
   | _ => stuck "expected a scalar value"
 
+/-- The address of `p`, exposing its allocation (§6.3.2.3p6). -/
+def exposeAddr (p : Pointer) : Act Nat := do
+  let (m', a) := (← get).ptrToInt p
+  set m'
+  return a
+
 /-- Scalar conversions (§6.3.1.2, §6.3.1.3, §6.3.2.2, §6.3.2.3). -/
 def castVal (ctx : Ctx B) (dst : CType) (v : Value) : Act Value := do
   match dst, v with
@@ -218,8 +224,7 @@ def castVal (ctx : Ctx B) (dst : CType) (v : Value) : Act Value := do
   | .int .bool, .ptr _ => return .int .bool (if ← truth v then 1 else 0)
   | .int k, .int _ x => return .int k (ctx.dm.convert k x)
   | .int k, .ptr p =>
-    let (m', a) := (← get).ptrToInt p
-    set m'
+    let a ← exposeAddr p
     if decide (ctx.dm.inRange k a) then return .int k a else throw (.ub .ptrToIntRange)
   | .pointer .., .int _ x =>
     -- implementation-defined: the value is taken modulo the address space
@@ -234,16 +239,22 @@ def castVal (ctx : Ctx B) (dst : CType) (v : Value) : Act Value := do
 
 def intVal (b : Bool) : Value := .int .int (if b then 1 else 0)
 
+/-- Allocate an object of `s` bytes aligned to `a` (§6.2.4p6): its ID and
+base address. Running out of address space is a resource limit. -/
+def allocObject (s a : Nat) : Act (AllocId × Nat) := do
+  match (← get).alloc .object s a false with
+  | some (m', id) =>
+    set m'
+    return (id, m'.allocs[id]!.base)
+  | none => throw .outOfMemory
+
 /-- Allocate automatic objects. -/
 def allocObjects (ctx : Ctx B) (env : Env) (decls : List (Ident × CType)) :
     Act (Env × List AllocId) :=
   decls.foldlM (init := (env, [])) fun (env, ids) (x, t) => do
     let (s, a) ← sizeAlignOf ctx t
-    match (← get).alloc .object s a false with
-    | some (m', id) =>
-      set m'
-      return ((x, ⟨.alloc id, m'.allocs[id]!.base⟩) :: env, id :: ids)
-    | none => throw .outOfMemory
+    let (id, base) ← allocObject s a
+    return ((x, ⟨.alloc id, base⟩) :: env, id :: ids)
 
 def killAll (ids : List AllocId) : Act Unit :=
   modify fun m => ids.foldl Mem.kill m
@@ -712,12 +723,25 @@ end Interp
 
 /-! ## Program start-up and execution -/
 
-/-- Set up memory for a program: composite layouts, objects with static
-storage duration (zero-initialised, then constant initialisers, §6.7.9p10),
-and one allocation per function. -/
-def initProgram {B : Type} (dm : DataModel) (xlen : Nat) (prog : Prog B) (pf : Platform := {}) :
-    Except Stop (Ctx B × Mem) := do
-  let tenv ← prog.composites.foldlM (init := ([] : TypeEnv)) fun env d =>
+/-- The result of program start-up, before the function bodies are
+attached: composite layouts, the addresses of objects with static storage
+duration and of functions, the functions' allocations (last function
+first), and the memory. -/
+structure Startup where
+  tenv : TypeEnv
+  globals : List (Ident × Pointer)
+  funPtrs : List (Ident × Pointer)
+  funIds : List AllocId
+  mem : Mem
+
+/-- Set up memory for a program with the given composites, objects with
+static storage duration (zero-initialised, then constant initialisers,
+§6.7.9p10) and functions (one allocation each). Function bodies play no
+part. -/
+def startup (dm : DataModel) (xlen : Nat) (composites : List CompositeDef)
+    (globalVars : List GlobalVar) (funNames : List Ident) (pf : Platform) :
+    Except Stop Startup := do
+  let tenv ← composites.foldlM (init := ([] : TypeEnv)) fun env d =>
     match TypeEnv.define dm env d with
     | some env' => .ok env'
     | none => .error (.stuck s!"invalid composite definition {d.tag}")
@@ -728,7 +752,7 @@ def initProgram {B : Type} (dm : DataModel) (xlen : Nat) (prog : Prog B) (pf : P
   m := { m with limit := pf.devices.foldl (fun l (b, _) => min l b) m.limit }
   let mut globals : List (Ident × Pointer) := []
   let mut ids : List (Ident × AllocId) := []
-  for g in prog.globals do
+  for g in globalVars do
     let some (s, a) := sizeAlign dm tenv g.ty | .error (.stuck s!"global {g.name} has no size")
     let some (m', id) := m.alloc .object s a false (List.replicate s (.byte 0 .empty))
       | .error .outOfMemory
@@ -736,14 +760,14 @@ def initProgram {B : Type} (dm : DataModel) (xlen : Nat) (prog : Prog B) (pf : P
     globals := (g.name, ⟨.alloc id, m.allocs[id]!.base⟩) :: globals
     ids := (g.name, id) :: ids
   let mut funPtrs : List (Ident × Pointer) := []
-  let mut funcs : List (AllocId × Fun B) := []
-  for f in prog.funs do
-    let some (m', id) := m.alloc (.function f.name) 1 1 true | .error .outOfMemory
+  let mut funIds : List AllocId := []
+  for f in funNames do
+    let some (m', id) := m.alloc (.function f) 1 1 true | .error .outOfMemory
     m := m'
-    funPtrs := (f.name, ⟨.alloc id, m.allocs[id]!.base⟩) :: funPtrs
-    funcs := (id, f) :: funcs
+    funPtrs := (f, ⟨.alloc id, m.allocs[id]!.base⟩) :: funPtrs
+    funIds := id :: funIds
   -- constant initialisers
-  for g in prog.globals do
+  for g in globalVars do
     let some base := globals.lookup g.name | .error (.stuck "global")
     for item in g.init do
       let r : Except UB Mem := match item with
@@ -759,12 +783,20 @@ def initProgram {B : Type} (dm : DataModel) (xlen : Nat) (prog : Prog B) (pf : P
       | .ok m' => m := m'
       | .error u => .error (.stuck s!"invalid initialiser for {g.name}: {repr u}")
   -- objects defined `const` become read-only once initialised
-  for g in prog.globals do
+  for g in globalVars do
     if g.readOnly then
       if let some id := ids.lookup g.name then
         m := { m with allocs := m.allocs.modify id fun a => { a with readOnly := true } }
-  let ctx : Ctx B := { platform := pf, dm, tenv, globals, funPtrs, funcs, mainName := prog.main }
-  return (ctx, m)
+  return { tenv, globals, funPtrs, funIds, mem := m }
+
+/-- Set up memory for a program (`startup`), and its execution context. -/
+def initProgram {B : Type} (dm : DataModel) (xlen : Nat) (prog : Prog B) (pf : Platform := {}) :
+    Except Stop (Ctx B × Mem) := do
+  let r ← startup dm xlen prog.composites prog.globals (prog.funs.map (·.name)) pf
+  let ctx : Ctx B := { platform := pf, dm := dm, tenv := r.tenv, globals := r.globals,
+                       funPtrs := r.funPtrs, funcs := r.funIds.zip prog.funs.reverse,
+                       mainName := prog.main }
+  return (ctx, r.mem)
 
 /-- The type of `int main(void)`. -/
 def mainType : CType := .function (.int .int) [] false

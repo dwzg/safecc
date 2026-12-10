@@ -113,8 +113,14 @@ test runs code, then reads a temporary.
 ## Order of work
 
 1. `safecc.Compiler.Behaviour`: transition systems, behaviours, forward
-   simulation, and `FwdSim.preserves`. (Done in this increment.)
+   simulation, and `FwdSim.preserves`. (Done.)
 2. The flat language, its semantics, and pass 1 with its simulation.
-   Language, semantics and pass are done (`safecc.Compiler.Flat`,
-   `safecc.Compiler.Flatten`) and tested; the simulation proof is next.
-3. Allocation oracle in the source semantics (before pass 3).
+   Done: `safecc.Compiler.Flat`, `safecc.Compiler.Flatten`, and the proof
+   `safecc.Compiler.FlattenProof.flatten_correct` (start-up agrees; for a
+   C program that does not fail, the flattened program has the same
+   behaviour). The trace-growth side condition is proved once for all
+   primitive actions (`safecc.C.Events`).
+3. Pass 2 (CFG): the flat language's structured statements to a
+   control-flow graph. The memory layout is unchanged, so it needs no
+   address oracle.
+4. Allocation oracle in the source semantics (before pass 3).

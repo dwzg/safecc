@@ -934,4 +934,52 @@ theorem match_start (ctx : Ctx safecc.C.Stmt) (p : Pointer) (m : Mem) :
     (sim ctx).R (.call mainType (.ptr p) [] [], m) (.call mainType (.ptr p) [] [], m) :=
   .call .top
 
+/-! ## Start-up and the correctness theorem -/
+
+theorem funcs_map (ids : List AllocId) (fs : List FunDef) :
+    (ids.zip fs.reverse).map (fun x => (x.1, trFun x.2)) = ids.zip (fs.map trFun).reverse := by
+  rw [← List.map_reverse, List.zip_map_right]
+  rfl
+
+/-- The flattened program starts up exactly as the C program does: the
+same memory and addresses, and the context with translated functions. -/
+theorem startProgram_trProg (t : safecc.Target) (prog : Program) (pf : Platform) :
+    startProgram t (trProg prog) pf =
+      (fun (r : Ctx safecc.C.Stmt × Mem × Pointer) => (mapCtx r.1, r.2.1, r.2.2)) <$>
+        startProgram t prog pf := by
+  have hn : (prog.funs.map trFun).map (·.name) = prog.funs.map (·.name) := by
+    simp [trFun, Function.comp_def]
+  have h1 : (trProg prog).composites = prog.composites := rfl
+  have h2 : (trProg prog).globals = prog.globals := rfl
+  have h3 : (trProg prog).main = prog.main := rfl
+  have h4 : (trProg prog).funs = prog.funs.map trFun := rfl
+  simp only [startProgram, initProgram, hn, h1, h2, h3, h4]
+  cases startup t.dataModel t.xlen prog.composites prog.globals (prog.funs.map (·.name)) pf with
+  | error e => rfl
+  | ok r =>
+    simp only [bind, Except.bind, pure, Except.pure, Functor.map, Except.map]
+    simp only [mapCtx]
+    split <;> simp only [funcs_map]
+
+/-- **Pass 1 is correct.** If the C program starts up, so does the
+flattened program, with the same memory; and if the C program does not
+fail (no undefined behaviour, no resource exhaustion), then neither does
+the flattened program, which terminates exactly when the C program does,
+with the same exit status and trace, and otherwise produces the same trace
+prefixes. -/
+theorem flatten_correct {t : safecc.Target} {prog : Program} {pf : Platform}
+    {ctx : Ctx safecc.C.Stmt} {m : Mem} {p : Pointer}
+    (h : startProgram t prog pf = .ok (ctx, m, p))
+    (hsafe : (cLTS ctx).Safe (.call mainType (.ptr p) [] [], m)) :
+    startProgram t (trProg prog) pf = .ok (mapCtx ctx, m, p) ∧
+    (Flat.lts (mapCtx ctx)).Safe (.call mainType (.ptr p) [] [], m) ∧
+    (∀ v tr, (cLTS ctx).Terminates (.call mainType (.ptr p) [] [], m) v tr ↔
+      (Flat.lts (mapCtx ctx)).Terminates (.call mainType (.ptr p) [] [], m) v tr) ∧
+    ((cLTS ctx).Diverges (.call mainType (.ptr p) [] [], m) ↔
+      (Flat.lts (mapCtx ctx)).Diverges (.call mainType (.ptr p) [] [], m)) ∧
+    (∀ tr, (cLTS ctx).Observes (.call mainType (.ptr p) [] [], m) tr ↔
+      (Flat.lts (mapCtx ctx)).Observes (.call mainType (.ptr p) [] [], m) tr) := by
+  refine ⟨by rw [startProgram_trProg, h]; rfl, ?_⟩
+  exact (sim ctx).preserves (Flat.lts_eventsGrow _) (match_start ctx p m) hsafe
+
 end safecc.Compiler.FlattenProof

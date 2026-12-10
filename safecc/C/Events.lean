@@ -1,0 +1,291 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.C.Interp
+
+/-!
+# The trace only grows
+
+Observable events (§5.1.2.3p6) are recorded by `Interp.emit`, which adds
+one event to the memory's event list; no other action touches the list.
+This module proves it for every primitive action (`Grows`), so that each
+semantics built from them has a trace that only grows: a requirement of
+`safecc.Compiler.FwdSim.preserves`.
+
+The list is newest first, so growing means gaining a prefix: the old list
+is a suffix of the new one.
+-/
+
+namespace safecc.C
+
+namespace Mem
+
+theorem storeBytes_events {m m' : Mem} {p : Pointer} {bs : List MemByte} {a : Nat}
+    (h : m.storeBytes p bs a = .ok m') : m'.events = m.events := by
+  unfold storeBytes at h
+  revert h
+  cases m.check p bs.length a with
+  | error e => intro h; cases h
+  | ok r =>
+    obtain ⟨id, off⟩ := r
+    simp only [bind, Except.bind]
+    cases m.allocs[id]? with
+    | none => intro h; cases h
+    | some al =>
+      simp only
+      split
+      · intro h; cases h
+      · intro h; cases h; rfl
+
+theorem alloc_events {m m' : Mem} {kind : AllocKind} {size align : Nat} {ro : Bool}
+    {init : List MemByte} {id : AllocId} (h : m.alloc kind size align ro init = some (m', id)) :
+    m'.events = m.events := by
+  unfold alloc at h
+  dsimp only at h
+  split at h
+  · cases h; rfl
+  · cases h
+
+@[simp] theorem kill_events (m : Mem) (id : AllocId) : (m.kill id).events = m.events := rfl
+
+@[simp] theorem foldl_kill_events (m : Mem) (ids : List AllocId) :
+    (ids.foldl kill m).events = m.events := by
+  induction ids generalizing m with
+  | nil => rfl
+  | cons id ids ih => simp [List.foldl_cons, ih]
+
+@[simp] theorem ptrToInt_events (m : Mem) (p : Pointer) : (m.ptrToInt p).1.events = m.events := by
+  unfold ptrToInt; split <;> rfl
+
+end Mem
+
+namespace Interp
+
+/-- The action `x` only adds events. (A structure, so that tactics do not
+unfold it.) -/
+structure Grows {α : Type} (x : Act α) : Prop where
+  prop : ∀ m a m', x m = .ok (a, m') → m.events <:+ m'.events
+
+theorem grows_pure {α : Type} (a : α) : Grows (pure a : Act α) := by
+  constructor; intro m b m' h; cases h; exact List.suffix_refl _
+
+theorem grows_throw {α : Type} (f : Fault) : Grows (throw f : Act α) := by
+  constructor; intro m b m' h; cases h
+
+theorem grows_get : Grows (get : Act Mem) := by
+  constructor; intro m b m' h; cases h; exact List.suffix_refl _
+
+theorem grows_bind {α β : Type} {x : Act α} {f : α → Act β} (hx : Grows x)
+    (hf : ∀ a, Grows (f a)) : Grows (x >>= f) := by
+  constructor; intro m b m' h
+  have : (x >>= f) m = (match x m with
+      | .ok (a, m1) => f a m1
+      | .error e => .error e) := by
+    show (do let (a, m1) ← x m; f a m1) = _
+    cases x m <;> rfl
+  rw [this] at h
+  revert h
+  cases hx' : x m with
+  | error e => intro h; cases h
+  | ok p => intro h; exact (hx.prop _ _ _ hx').trans ((hf _).prop _ _ _ h)
+
+theorem grows_liftUB {α : Type} (x : Except UB α) : Grows (liftUB x) := by
+  unfold liftUB; split
+  · exact grows_pure _
+  · exact grows_throw _
+
+theorem grows_stuck {α : Type} (msg : String) : Grows (stuck msg : Act α) := grows_throw _
+
+/-- Reading the memory, then setting it to a memory with the same events. -/
+theorem grows_get_set {α : Type} {f : Mem → Act α}
+    (h : ∀ m a m', f m m = .ok (a, m') → m.events <:+ m'.events) : Grows (get >>= f) := by
+  constructor; intro m a m' hm; exact h m a m' hm
+
+theorem grows_set_same {m0 : Mem} {g : Except UB Mem}
+    (hg : ∀ m', g = .ok m' → m'.events = m0.events) :
+    ∀ a m', (Interp.liftUB g >>= fun x => (set x : Act Unit)) m0 = .ok (a, m') →
+      m0.events <:+ m'.events := by
+  intro a m' h
+  revert h
+  unfold Interp.liftUB
+  cases hgv : g with
+  | error e => intro h; cases h
+  | ok m2 => intro h; cases h; rw [hg _ hgv]; exact List.suffix_refl _
+
+theorem grows_modify_same {f : Mem → Mem} (hf : ∀ m, (f m).events = m.events) :
+    Grows (modify f : Act Unit) := by
+  constructor; intro m a m' h; cases h; rw [hf]; exact List.suffix_refl _
+
+theorem grows_forIn {α β : Type} (l : List α) (b : β) {f : α → β → Act (ForInStep β)}
+    (hf : ∀ a b, Grows (f a b)) : Grows (forIn l b f) := by
+  induction l generalizing b with
+  | nil => exact grows_pure _
+  | cons a l ih =>
+    rw [List.forIn_cons]
+    refine grows_bind (hf a b) fun r => ?_
+    cases r with
+    | done b => exact grows_pure _
+    | yield b => exact ih b
+
+theorem grows_foldlM {α β : Type} (l : List α) (b : β) {f : β → α → Act β}
+    (hf : ∀ b a, Grows (f b a)) : Grows (l.foldlM f b) := by
+  induction l generalizing b with
+  | nil => exact grows_pure _
+  | cons a l ih =>
+    rw [List.foldlM_cons]
+    exact grows_bind (hf b a) ih
+
+/-- One step of a `Grows` proof. Lemmas proved below add rules. -/
+syntax "grows_step" : tactic
+
+macro_rules | `(tactic| grows_step) => `(tactic| assumption)
+macro_rules | `(tactic| grows_step) => `(tactic| split)
+macro_rules | `(tactic| grows_step) => `(tactic| intro)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible apply grows_bind)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_get)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_liftUB _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_stuck _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_throw _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_pure _)
+
+/-- Prove `Grows` for a `do` block built from actions known to grow. -/
+macro "grows" : tactic => `(tactic| repeat' grows_step)
+
+variable {B : Type} (ctx : Ctx B)
+
+theorem grows_sizeAlignOf (t : CType) : Grows (sizeAlignOf ctx t) := by unfold sizeAlignOf; grows
+theorem grows_asInt (v : Value) : Grows (asInt v) := by unfold asInt; grows
+theorem grows_asPtr (v : Value) : Grows (asPtr v) := by unfold asPtr; grows
+
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_sizeAlignOf _ _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_asInt _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_asPtr _)
+
+theorem grows_loadVal (t : CType) (p : Pointer) : Grows (loadVal ctx t p) := by
+  unfold loadVal; grows
+
+
+/-- Store a memory computed from the current one with the same events. -/
+theorem grows_store {f : Mem → Except UB Mem} (hf : ∀ m m', f m = .ok m' → m'.events = m.events) :
+    Grows (get >>= fun m => Interp.liftUB (f m) >>= fun x => (set x : Act Unit)) := by
+  constructor
+  intro m a m' h
+  exact grows_set_same (hf m) a m' h
+
+macro_rules | `(tactic| grows_step) => `(tactic|
+  (apply grows_store; intro _ _ h; exact Mem.storeBytes_events h))
+
+theorem grows_storeVal (t : CType) (p : Pointer) (v : Value) : Grows (storeVal ctx t p v) := by
+  unfold storeVal; grows
+
+theorem grows_truth (v : Value) : Grows (truth v) := by unfold truth; grows
+
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_loadVal _ _ _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_storeVal _ _ _ _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_truth _)
+
+theorem grows_exposeAddr (p : Pointer) : Grows (exposeAddr p) := by
+  constructor
+  intro m a m' h
+  cases h
+  split <;> exact List.suffix_refl _
+
+theorem grows_allocObject (s a : Nat) : Grows (allocObject s a) := by
+  constructor
+  intro m r m' h
+  unfold allocObject at h
+  have e : ∀ {β : Type} (f : Mem → Act β), (get >>= f) m = f m m := fun _ => rfl
+  rw [e] at h
+  revert h
+  cases hm : m.alloc AllocKind.object s a false with
+  | none => intro h; cases h
+  | some p =>
+    obtain ⟨m2, id⟩ := p
+    intro h
+    cases h
+    rw [Mem.alloc_events hm]
+    exact List.suffix_refl _
+
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_exposeAddr _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_allocObject _ _)
+
+theorem grows_castVal (dst : CType) (v : Value) : Grows (castVal ctx dst v) := by
+  unfold castVal; grows
+
+theorem grows_allocObjects (env : Env) (decls : List (Ident × CType)) :
+    Grows (allocObjects ctx env decls) := by
+  unfold allocObjects
+  apply grows_foldlM
+  grows
+
+theorem grows_killAll (ids : List AllocId) : Grows (killAll ids) :=
+  grows_modify_same (by simp)
+
+theorem grows_emit (ev : Event) : Grows (emit ev) := by
+  constructor
+  intro m a m' h
+  cases h
+  exact ⟨[ev], rfl⟩
+
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_castVal _ _ _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_allocObjects _ _ _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_killAll _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_emit _)
+
+theorem grows_lookupFun (p : Pointer) : Grows (lookupFun ctx p) := by unfold lookupFun; grows
+theorem grows_lookupVar (env : Env) (x : Ident) : Grows (lookupVar ctx env x) := by
+  unfold lookupVar; grows
+theorem grows_memberPtr (p : Pointer) (k : CompositeKind) (tag f : String) :
+    Grows (memberPtr ctx p k tag f) := by unfold memberPtr; grows
+theorem grows_constVal (k : IntKind) (v : Int) : Grows (constVal ctx k v) := by
+  unfold constVal; grows
+theorem grows_funcVal (f : Ident) : Grows (funcVal ctx f) := by unfold funcVal; grows
+theorem grows_unopVal (op : UnOp) (k : IntKind) (v : Value) : Grows (unopVal ctx op k v) := by
+  unfold unopVal; grows
+theorem grows_lnotVal (v : Value) : Grows (lnotVal v) := by unfold lnotVal; grows
+theorem grows_truthVal (v : Value) : Grows (truthVal v) := by unfold truthVal; grows
+theorem grows_binopVal (op : DataModel.ArithOp) (k : IntKind) (a : Int) (v : Value) :
+    Grows (binopVal ctx op k a v) := by unfold binopVal; grows
+theorem grows_cmpVal (op : DataModel.CmpOp) (a : Int) (v : Value) : Grows (cmpVal op a v) := by
+  unfold cmpVal; grows
+theorem grows_ptrCmpVal (op : DataModel.CmpOp) (p : Pointer) (v : Value) :
+    Grows (ptrCmpVal op p v) := by unfold ptrCmpVal; grows
+theorem grows_ptrAddVal (elem : CType) (p : Pointer) (v : Value) :
+    Grows (ptrAddVal ctx elem p v) := by unfold ptrAddVal; grows
+theorem grows_ptrDiffVal (elem : CType) (p : Pointer) (v : Value) :
+    Grows (ptrDiffVal ctx elem p v) := by unfold ptrDiffVal; grows
+theorem grows_assignVal (t : CType) (p : Pointer) (v : Value) : Grows (assignVal ctx t p v) := by
+  unfold assignVal; grows
+theorem grows_loadInt (k : IntKind) (p : Pointer) : Grows (loadInt ctx k p) := by
+  unfold loadInt; grows
+theorem grows_loadPtr (elem : CType) (p : Pointer) : Grows (loadPtr ctx elem p) := by
+  unfold loadPtr; grows
+theorem grows_assignOpVal (lk : IntKind) (op : DataModel.ArithOp) (ck : IntKind) (post : Bool)
+    (p : Pointer) (old : Int) (v : Value) : Grows (assignOpVal ctx lk op ck post p old v) := by
+  unfold assignOpVal; grows
+theorem grows_ptrAssignAddVal (elem : CType) (post : Bool) (p old : Pointer) (v : Value) :
+    Grows (ptrAssignAddVal ctx elem post p old v) := by unfold ptrAssignAddVal; grows
+theorem grows_bindParams (fty fdty : CType) (params : List (Ident × CType)) (args : List Value) :
+    Grows (bindParams ctx fty fdty params args) := by
+  unfold bindParams
+  repeat' (first | apply grows_forIn | grows_step)
+
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_lookupFun _ _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_bindParams _ _ _ _ _)
+
+theorem grows_enterFun (fty : CType) (fv : Value) (args : List Value) :
+    Grows (enterFun ctx fty fv args) := by unfold enterFun; grows
+theorem grows_leaveFun (fd : Fun B) (ids : List AllocId) (o : Outcome) :
+    Grows (leaveFun ctx fd ids o) := by unfold leaveFun; grows
+theorem grows_volatileLoad (k : IntKind) (p : Pointer) : Grows (volatileLoad ctx k p) := by
+  unfold volatileLoad; grows
+theorem grows_volatileStore (k : IntKind) (p : Pointer) (v : Value) :
+    Grows (volatileStore ctx k p v) := by unfold volatileStore; grows
+theorem grows_switchTarget (body : Stmt) (v : Value) : Grows (switchTarget body v) := by
+  unfold switchTarget; grows
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_lookupVar _ _ _)
+
+theorem grows_uninitVar (env : Env) (x : Ident) (t : CType) : Grows (uninitVar ctx env x t) := by
+  unfold uninitVar uninitAt; grows
+
+end Interp
+
+end safecc.C
