@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-import safecc.C.Machine
+import safecc.Compiler.Behaviour
 
 /-!
 # The flat language
@@ -41,7 +41,7 @@ open safecc.C.Interp
 abbrev Temp := Nat
 
 /-- The temporaries of one activation. -/
-def Temps := Temp → Value
+abbrev Temps := Temp → Value
 
 /-- Fresh temporaries hold no value. -/
 def Temps.init : Temps := fun _ => .void
@@ -402,5 +402,19 @@ def runTrace (t : safecc.Target) (prog : Program) (pf : Platform := {})
     (steps : Nat := 10000000) : Except Stop (Int × List Event) := do
   let (v, m) ← runMain t prog pf steps
   return (← exitStatus v, m.events.reverse)
+
+/-- The flat machine as a transition system (`safecc.Compiler.Behaviour`):
+final when `main` has returned an integer, the exit status. -/
+def lts (ctx : Ctx Stmt) : LTS where
+  S := State × Mem
+  step := fun (s, m) => step ctx s m
+  final := fun (s, _) =>
+    match s with
+    | .ret v [] =>
+      match v with
+      | .int _ x => some x
+      | _ => none
+    | _ => none
+  events := fun (_, m) => m.events.reverse
 
 end safecc.Compiler.Flat

@@ -347,19 +347,28 @@ def ptrAssignAddVal (ctx : Ctx B) (elem : CType) (post : Bool) (p old : Pointer)
   storeVal ctx (.pointer {} elem) p (.ptr new)
   return .ptr (if post then old else new)
 
-/-- Enter the function designated by `fv`, expecting function type `fty`:
-allocate the parameters and store the arguments (§6.5.2.2p4, §6.9.1p10). -/
-def enterFun (ctx : Ctx B) (fty : CType) (fv : Value) (args : List Value) :
-    Act (Fun B × Env × List AllocId) := do
-  let fd ← lookupFun ctx (← asPtr fv)
+/-- Check a call of a function of type `fdty` through an expression of
+type `fty` (§6.5.2.2p9), allocate the parameters and store the arguments
+(§6.5.2.2p4, §6.9.1p10). -/
+def bindParams (ctx : Ctx B) (fty fdty : CType) (params : List (Ident × CType))
+    (args : List Value) : Act (Env × List AllocId) := do
   -- §6.5.2.2p9: the called function's type must be compatible
-  if fd.type != fty ∨ fd.params.length != args.length then throw (.ub .callMismatch)
-  let (env, ids) ← allocObjects ctx [] fd.params
-  for ((x, t), v) in fd.params.zip args do
+  if fdty != fty ∨ params.length != args.length then throw (.ub .callMismatch)
+  let (env, ids) ← allocObjects ctx [] params
+  for ((x, t), v) in params.zip args do
     match env.lookup x with
     | some p => storeVal ctx t p v
     | none => stuck "parameter"
-  return (fd, env, ids)
+  return (env, ids)
+
+/-- Enter the function `fv` with the arguments `args` (§6.5.2.2p4,
+§6.9.1p10): its definition, the environment of its parameters, and their
+allocations. -/
+def enterFun (ctx : Ctx B) (fty : CType) (fv : Value) (args : List Value) :
+    Act (Fun B × Env × List AllocId) := do
+  let fd ← lookupFun ctx (← asPtr fv)
+  let r ← bindParams ctx fty fd.type fd.params args
+  return (fd, r.1, r.2)
 
 /-- Leave a function whose body completed with `out`: end the lifetime of
 the parameters and produce the return value. -/

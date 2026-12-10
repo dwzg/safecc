@@ -87,6 +87,12 @@ def trArgs (d : Temp) : List Expr → Code
 
 end
 
+/-- Translate the condition of a `for` statement. -/
+def trCond (c : Option Expr) : Option (Code × Temp) := c.map fun c => (trRv 0 c, 0)
+
+/-- Translate the step of a `for` statement. -/
+def trStep (st : Option Expr) : Option Code := st.map (trRv 0)
+
 /-- Translate a statement. -/
 def trStmt : safecc.C.Stmt → Flat.Stmt
   | .skip => .skip
@@ -95,8 +101,7 @@ def trStmt : safecc.C.Stmt → Flat.Stmt
   | .ite c s1 s2 => .ite (trRv 0 c) 0 (trStmt s1) (trStmt s2)
   | .while c body => .while (trRv 0 c) 0 (trStmt body)
   | .doWhile body c => .doWhile (trStmt body) (trRv 0 c) 0
-  | .for cond step body =>
-    .for (cond.map fun c => (trRv 0 c, 0)) (step.map (trRv 0)) (trStmt body)
+  | .for cond step body => .for (trCond cond) (trStep step) (trStmt body)
   | .break => .break
   | .continue => .continue
   | .return e => .return (e.map fun e => (trRv 0 e, 0))

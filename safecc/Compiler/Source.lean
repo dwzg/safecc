@@ -20,7 +20,10 @@ def cLTS (ctx : Ctx Stmt) : LTS where
   step := fun (s, m) => Machine.step ctx s m
   final := fun (s, _) =>
     match s with
-    | .retRv (.int _ x) [] => some x
+    | .retRv v [] =>
+      match v with
+      | .int _ x => some x
+      | _ => none
     | _ => none
   events := fun (_, m) => m.events.reverse
 
