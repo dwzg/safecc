@@ -3,6 +3,7 @@ import safecc.Compiler.FlattenProof
 import safecc.Compiler.CfgProof
 import safecc.Compiler.RegStart
 import safecc.Compiler.SelStart
+import safecc.Compiler.AllocProof
 
 /-!
 # The passes so far, composed
@@ -13,7 +14,9 @@ that does not fail, the graphs behave exactly as the C program. Pass 3
 (`Registerise`) runs between them and keeps variables in temporaries; the
 three theorems compose the same way. Pass 4 (`Select`) selects RISC-V
 operations; its theorem holds for programs it supports (`Select.supported`)
-and composes too.
+and composes too. Pass 5 (`Allocate`) gives temporaries locations; its
+theorem holds when its validator accepts every function, which the
+compiler checks.
 -/
 
 namespace safecc.Compiler.Pipeline
@@ -112,6 +115,40 @@ theorem toSel_correct {t : safecc.Target} {prog : Program} {pf : Platform}
       (Sel.lts (selCtx t ctx)).Observes (.call mainType (.ptr p) [] [], m) tr) := by
   obtain ⟨h1, s1, t1, d1, o1⟩ := toCfgReg_correct ht h hsafe
   obtain ⟨h2, s2, t2, d2, o2⟩ := SelStart.sel_correct ht hsup h1 s1
+  exact ⟨h2, s2, fun v tr => (t1 v tr).trans (t2 v tr), d1.trans d2,
+    fun tr => (o1 tr).trans (o2 tr)⟩
+
+/-- Passes 1, 3, 2, 4 and 5: from C to the location language. Fails if the
+allocation of some function does not pass its check. -/
+def toLoc (t : safecc.Target) (prog : Program) : Except String Sel.Program :=
+  Allocate.trProg (toSel t prog)
+
+/-- The context the program of `toLoc` runs in. -/
+def locCtx (t : safecc.Target) (ctx : Ctx safecc.C.Stmt) : Ctx Sel.Graph :=
+  AllocProof.tctx (selCtx t ctx)
+
+/-- **Passes 1, 3, 2, 4 and 5 are correct** on the supported targets, for
+programs pass 4 supports, when register allocation succeeds: if the C
+program starts up, so does its translation, with the same memory; and if
+the C program does not fail, then neither does the translation, which
+terminates exactly when the C program does, with the same exit status and
+trace, and otherwise produces the same trace prefixes. -/
+theorem toLoc_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
+    {pf : Platform} {ctx : Ctx safecc.C.Stmt} {m : Mem} {p : Pointer}
+    (ht : t ∈ safecc.Target.all) (hsup : Select.supported t (toCfgReg prog) = true)
+    (hloc : toLoc t prog = .ok prog')
+    (h : startProgram t prog pf = .ok (ctx, m, p))
+    (hsafe : (cLTS ctx).Safe (.call mainType (.ptr p) [] [], m)) :
+    startProgram t prog' pf = .ok (locCtx t ctx, m, p) ∧
+    (Loc.lts (locCtx t ctx)).Safe (.call mainType (.ptr p) [] [], m) ∧
+    (∀ v tr, (cLTS ctx).Terminates (.call mainType (.ptr p) [] [], m) v tr ↔
+      (Loc.lts (locCtx t ctx)).Terminates (.call mainType (.ptr p) [] [], m) v tr) ∧
+    ((cLTS ctx).Diverges (.call mainType (.ptr p) [] [], m) ↔
+      (Loc.lts (locCtx t ctx)).Diverges (.call mainType (.ptr p) [] [], m)) ∧
+    (∀ tr, (cLTS ctx).Observes (.call mainType (.ptr p) [] [], m) tr ↔
+      (Loc.lts (locCtx t ctx)).Observes (.call mainType (.ptr p) [] [], m) tr) := by
+  obtain ⟨h1, s1, t1, d1, o1⟩ := toSel_correct ht hsup h hsafe
+  obtain ⟨h2, s2, t2, d2, o2⟩ := AllocProof.alloc_correct hloc h1 s1
   exact ⟨h2, s2, fun v tr => (t1 v tr).trans (t2 v tr), d1.trans d2,
     fun tr => (o1 tr).trans (o2 tr)⟩
 

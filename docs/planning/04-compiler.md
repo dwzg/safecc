@@ -320,7 +320,7 @@ syntax, values, memory and every instruction stay the same.
   colouring in order of temporaries, preferring a move partner's
   location, callee-saved registers for temporaries live across a call,
   and a fresh slot when no register is free.
-- **Validator (to be verified).** `Allocate.check` computes liveness
+- **Validator (verified).** `Allocate.check` computes liveness
   itself, by an iteration with bounded fuel that the proof need not
   trust, and checks that (1) the sets are a post-fixpoint of the liveness equations at every node,
   (2) at every node that writes `d`, every temporary live after it is `d`,
@@ -328,13 +328,18 @@ syntax, values, memory and every instruction stay the same.
   after every call, no temporary but the result is live in a caller-saved
   register, and (4) every temporary used or written has an allocatable
   location. A function that fails the check stops the compiler.
-- **Simulation (planned).** Matching states: the same memory and frames,
-  and at node `pc`, for every temporary `t` live at `pc`, the source value
-  of `t` equals the target value at `φ t`. Uses are live, so operands
-  read the same values; condition (2) keeps the other live temporaries
-  when `d` is written (a move writes the value its source already has);
-  condition (3) keeps them across the clobber of a return; condition (1)
-  carries the invariant to the successors.
+- **Simulation.** Matching states (`AllocProof.MS`): the same memory,
+  frames, environments and program counters, and at node `pc`, for every
+  temporary `t` live at `pc`, the source value of `t` equals the target
+  value at `φ t` (`Agree`). Uses are live, so operands read the same
+  values (`eval_rename`); condition (2) keeps the other live temporaries
+  when `d` is written, since a move writes the value its source already has
+  (`agree_setDest`); condition (1) carries the invariant to the successors
+  (`AllocLive.live_succ`). A frame waiting for a call keeps, for every
+  temporary live after the call except the result, condition (3) and the
+  agreement, so the clobber on return changes nothing live. Each source
+  step is one target step. The proof (`AllocLive`, `AllocProof`) uses only
+  the check, never the allocator.
 
 ## Order of work
 
@@ -399,5 +404,7 @@ syntax, values, memory and every instruction stay the same.
    (`safecc.Compiler.Allocate.trProg`), tested on the corpus on RV64 and
    RV32 against the interpreter (new program `pressure`, which spills to
    stack slots) and with unit tests of the validator
-   (`safecc_tests/Allocate.lean`). Open: the simulation proof from the
-   validator's conditions.
+   (`safecc_tests/Allocate.lean`). The simulation proof from the
+   validator's conditions (`safecc.Compiler.AllocProof.alloc_correct`),
+   and the five passes composed (`safecc.Compiler.Pipeline.toLoc_correct`,
+   for programs `Select` supports, when allocation succeeds).

@@ -235,3 +235,11 @@ interference at writes, call clobbers, one location per temporary) and
 the location language were designed for this project, and no other
 compiler's allocator or validator was consulted.
 - **Added:** 2026-12-11.
+
+The simulation proof of pass 5 (`AllocLive`, `AllocProof`) uses the
+forward-simulation method of the pass 1 entry with a matching relation on
+live temporaries only, the standard argument for liveness-based register
+allocation (agreement on the live-in set, preserved by the liveness
+inequalities and by the interference condition at writes). It was written
+for this project; no verified compiler's proofs were consulted.
+- **Added:** 2026-12-11.

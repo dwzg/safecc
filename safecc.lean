@@ -32,6 +32,8 @@ import safecc.Compiler.SelCorrect
 import safecc.Compiler.SelStart
 import safecc.Compiler.Loc
 import safecc.Compiler.Allocate
+import safecc.Compiler.AllocLive
+import safecc.Compiler.AllocProof
 import safecc.Compiler.Registerise
 import safecc.Compiler.RegMem
 import safecc.Compiler.RegAct
