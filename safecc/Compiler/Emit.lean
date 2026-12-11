@@ -487,6 +487,20 @@ def linkProgram (t : safecc.Target) (prog : Stk.Program) (top B TB : Nat)
   let c ← link t ctx base TB
   return (ctx, m, mainPtr, c)
 
+/-- The machine at start-up: at `pc`, `main`'s address, with the stack
+pointer, `gp` and `tp` as on the stack-pointer machine (`Stk.runProgram`),
+the other registers 0, the memory start-up `m` left, and no events
+(§5.1.2). -/
+def initState (m : safecc.C.Mem) (top FB pc : Nat) : Rv.State :=
+  { pc
+    regs := fun r =>
+      if r = reg Stk.sp then safecc.C.Placement.sp top m.slots
+      else if r = reg Stk.gp then top
+      else if r = reg Stk.tp then FB
+      else 0
+    mem := (Stk.initMem m (safecc.C.Placement.sp top m.slots)).bytes
+    events := [] }
+
 /-- Run `int main(void)` of a program the frames pass produced, as in
 `Stk.runProgram` with the stack below `top`, the buffers' first `B` bytes
 in use and the frames from `FB`, as RISC-V code from `TB`: the exit status
@@ -494,15 +508,8 @@ and the device trace, or why it did not run. -/
 def runProgram (t : safecc.Target) (prog : Stk.Program) (top B FB TB : Nat) (steps : Nat)
     (pf : safecc.C.Platform) : Except String (Int × List safecc.C.Event) := do
   let (ctx, m, mainPtr, c) ← linkProgram t prog top B TB pf
-  let M := Stk.initMem m (safecc.C.Placement.sp top m.slots)
   let cfg : Rv.Config := { xlen := t.xlen, code := c.code, platform := ctx.platform, halt := 0 }
-  let regs : Reg → Nat := fun r =>
-    if r = reg Stk.sp then safecc.C.Placement.sp top m.slots
-    else if r = reg Stk.gp then top
-    else if r = reg Stk.tp then FB
-    else 0
-  let s0 : Rv.State := { pc := mainPtr.addr, regs, mem := M.bytes, events := [] }
-  match Rv.run cfg steps s0 with
+  match Rv.run cfg steps (initState m top FB mainPtr.addr) with
   | .ok s => if s.pc = 0 then return (Rv.exitStatus s, s.events.reverse) else throw "out of fuel"
   | .error e => throw s!"{repr e}"
 

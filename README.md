@@ -1,21 +1,28 @@
 # safecc
 
 A formally verified C17 compiler for RISC-V, written and proved in Lean 4.
-**Status: semantic foundation.** The repository has:
+**Status: verified back end against a model of RISC-V.** The repository
+has:
 - C17 integer types and struct layout for RISC-V;
 - a provenance-based memory model (TS 6010);
 - an elaborated core language;
 - an executable reference interpreter that detects UB;
 - an abstract machine (small-step semantics), proved equivalent to the
-  interpreter, against which compiler correctness will be stated;
-- the first compiler pass (Flatten: expressions to three-address code over
-  temporaries), proved correct by a forward simulation;
-- the second pass (structured control, `goto` and `switch` to a
-  control-flow graph), proved correct the same way; the two passes'
-  theorems compose.
+  interpreter, against which compiler correctness is stated;
+- ten compiler passes, from the core language to linked RISC-V
+  instructions, each proved correct by a forward simulation; their
+  theorems compose (`safecc.Compiler.Pipeline.toRv_correct`): for a C
+  program that does not fail, the code does not fail, halts exactly when
+  the program terminates, with its exit status, and produces the
+  program's device accesses as its trace;
+- a small machine model of RV64 and RV32 (`safecc.Rv`), against which the
+  last pass is proved, and an assembly printer.
 
-All of it is proved in part and differentially tested against gcc and clang.
-There is no code generation yet.
+The interpreter is differentially tested against gcc and clang, and the
+passes against the interpreter on that corpus, on RV64 and RV32. The machine model
+is our own; proving it agrees with the Sail model of RISC-V, and encoding
+instructions as bytes, are the next milestone. The proof holds for programs
+that pass the compiler's checks and the selector's support test.
 
 **Goals:**
 - **Conformance:** a conforming *freestanding* C17 implementation first,

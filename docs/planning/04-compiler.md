@@ -611,7 +611,7 @@ OSDI 2014): no store to an object can reach a return address.
   and start-up in `FrameStart`. The check also rejects two functions of
   the same name, so that `Frame.sizes` gives each its own frame size.
 
-## Pass 10: Emit (in progress)
+## Pass 10: Emit
 
 Pass 10 turns the stack-pointer language, after pass 9, into RISC-V
 instructions, and proves them against a machine model of RISC-V. The Sail
@@ -863,7 +863,7 @@ the instructions we emit (decision of 2026-12-11).
    (`safecc.Compiler.FrameProof.frame_correct`) and the nine passes
    composed (`safecc.Compiler.Pipeline.toFrame_correct`, on a platform
    that charges every call its function's frame size).
-12. Pass 10 (Emit). Planned, in this order:
+12. Pass 10 (Emit). Done, in this order:
     1. the semantics changes: the device input sees device events, with
        their bytes, and delivers `size` bytes (done);
     2. `t4` out of the allocator (done);
@@ -876,7 +876,7 @@ the instructions we emit (decision of 2026-12-11).
        corpus on RV64 and RV32 on the model against the frames pass,
        with the listings assembled by `llvm-mc`, and on a device program
        (`safecc_tests/Emit.lean`);
-    6. the proof, and the ten passes composed. In progress. Done so far:
+    6. the proof, and the ten passes composed (done):
        - the relation (`EmitRel`);
        - what straight-line code computes and where linking puts it
          (`EmitSeq`, `EmitLi`, `EmitOps`, `EmitCode`, `EmitNode`);
@@ -895,9 +895,18 @@ the instructions we emit (decision of 2026-12-11).
        - the end (the machine halts at 0 exactly when the source returns
          from `main`, with `a0`'s low 32 bits as the exit status), the
          traces, and the forward simulation assembled
-         (`EmitProof.sim`, `EmitProof.emit_preserves` in `EmitThm`).
+         (`EmitProof.sim`, `EmitProof.emit_preserves` in `EmitThm`);
+       - start-up: the machine's initial state (`Emit.initState`, which
+         `Emit.runProgram` runs) is related to `main`'s call
+         (`EmitProof.start_rel`);
+       - the theorem (`EmitProof.emit_correct`: when `Emit.linkProgram`
+         succeeds) and the ten passes composed
+         (`safecc.Compiler.Pipeline.toRv_correct`): from a C program
+         that does not fail, the machine does not fail; it halts exactly
+         when the program terminates, with its exit status and its
+         device events as the trace; it runs forever exactly when the
+         program does; and its traces are the prefixes of the program's
+         device events.
 
-       To do:
-       - start-up: the source's and the machine's initial states are
-         related;
-       - the theorem, and the ten passes composed.
+       Next: the open points above (function allocations out of the
+       access check, then the Sail bridge with encoding).

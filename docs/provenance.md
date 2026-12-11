@@ -376,3 +376,20 @@ immediates, the separate read-only code map, the device model and the exit
 status were designed for this project. Device accesses as the observable
 trace follow C17 §5.1.2.3p6 and decision 9 of `03-semantics.md`.
 - **Added:** 2026-12-11.
+
+## Pass 10: emit (`safecc/Compiler/Emit.lean`, `EmitRel.lean` to `EmitThm.lean`)
+
+The instruction sequences follow the RISC-V Unprivileged ISA
+specification and the RISC-V ELF psABI (register names, `ra` as the link
+register, `auipc`/`jalr` pairs for distant targets, `lui`/`addi` for
+constants with the sign of the low 12 bits). The trampolines at function
+addresses, the region of return addresses above the frames, the check of
+each function and the layout were designed for this project. The
+simulation proof uses the forward simulation of the entry on behaviours
+(Leroy, CACM 2009, already cited), with the source's trace projected to
+its device events (C17 §5.1.2.3p6); a call node stutters, with a measure
+that decreases. The relation, the
+lemmas and the proofs were designed for this project against its own
+languages and its own machine model. No verified compiler's proofs were
+consulted.
+- **Added:** 2026-12-11.

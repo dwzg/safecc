@@ -9,6 +9,7 @@ import safecc.Compiler.EraseProof
 import safecc.Compiler.StackProof
 import safecc.Compiler.AggProof
 import safecc.Compiler.FrameStart
+import safecc.Compiler.EmitThm
 
 /-!
 # The passes so far, composed
@@ -33,7 +34,12 @@ registers into buffers from `gp`; its theorem holds when its check accepts
 every function. Pass 9 (`Frame`) puts the slots of every activation in its
 frame, on a stack from `tp`; its theorem holds when the platform charges
 every call its function's frame size (`Frame.sizes`), and the frames fit
-the address space.
+the address space. Pass 10 (`Emit`) emits RISC-V code and links it; its
+theorem holds when its check accepts every function, the code links, and
+the frames, the return addresses and the devices lie above the buffers in
+the address space. The machine sees only the accesses that reach a device
+(`deviceEvents`), so the theorem of passes 1 to 10 relates its trace to the
+device events of the C program's.
 -/
 
 namespace safecc.Compiler.Pipeline
@@ -365,5 +371,67 @@ theorem toFrame_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Progra
   obtain ⟨h2, s2, t2, d2, o2⟩ := FrameProof.frame_correct ht hfr hpf hfb hX h1 s1
   exact ⟨h2, s2, fun v tr => (t1 v tr).trans (t2 v tr), d1.trans d2,
     fun tr => (o1 tr).trans (o2 tr)⟩
+
+/-- **Passes 1 to 10 are correct** on the supported targets, for programs
+pass 4 supports, when the checks of passes 5, 6, 8, 9 and 10 succeed and
+the code links (`Emit.linkProgram`), with the stack allocation oracle
+below `top`, the platform charging every call its function's frame size,
+the buffers below `FB`, the frames and return addresses above it in the
+address space, and the devices above them. The RISC-V machine starts at
+`main`'s address (`Emit.initState`) and halts at address 0. If the C
+program does not fail, then neither does the machine; it halts exactly
+when the C program terminates, with the same exit status (§5.1.2.2.3) and,
+as its trace, the C program's accesses to devices (§5.1.2.3p6); it runs
+forever exactly when the C program does; and its traces are the prefixes
+of the C program's device events. -/
+theorem toRv_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
+    {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB TB : Nat}
+    {ctx : Ctx safecc.C.Stmt} {m : Mem} {p : Pointer} {ctx' : Ctx Stk.Graph} {m' : Mem}
+    {p' : Pointer} {c : Emit.Linked} (ht : t ∈ safecc.Target.all)
+    (hsup : Select.supported t (toCfgReg prog) = true)
+    (habi : toAbi t prog = .ok prog') (hstk : Stack.trProg t prog' = .ok prog'')
+    (hagg : Agg.trProg t prog'' = .ok progA) (hfr : Frame.trProg t progA = .ok progF)
+    (hl : Emit.linkProgram t progF top B TB pf = .ok (ctx', m', p', c))
+    (hpf : pf.frame = Frame.sizes t progA) (hfb : top + Frame.bufEnd progA ≤ FB)
+    (hbuf : top + B ≤ FB) (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
+    (hdev : ∀ d ∈ pf.devices, FB + 2 * pf.frameRoom ≤ d.1)
+    (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p))
+    (hsafe : (cLTS ctx).Safe (.call mainType (.ptr p) [] [], m)) :
+    let r0 := Emit.initState m' top FB p'.addr
+    let L := Rv.lts (EmitProof.cfgOf t ctx' c)
+    L.Safe r0 ∧
+    (∀ v tr, L.Terminates r0 v tr ↔
+      ∃ tr0, (cLTS ctx).Terminates (.call mainType (.ptr p) [] [], m) v tr0 ∧
+        deviceEvents pf tr0 = tr) ∧
+    ((cLTS ctx).Diverges (.call mainType (.ptr p) [] [], m) ↔ L.Diverges r0) ∧
+    (∀ tr, L.Observes r0 tr ↔
+      ∃ tr0, (cLTS ctx).Observes (.call mainType (.ptr p) [] [], m) tr0 ∧
+        tr <+: deviceEvents pf tr0) := by
+  obtain ⟨h1, s1, t1, d1, o1⟩ := toFrame_correct ht hsup habi hstk hagg hfr hpf hfb
+    (by omega) h hsafe
+  obtain ⟨-, hst, -⟩ := EmitProof.linkProgram_ok hl
+  have hπ : deviceEvents ctx'.platform = deviceEvents pf := by
+    rw [(FrameProof.start_platform hst).1]; rfl
+  rw [h1] at hst
+  cases hst
+  obtain ⟨es, et, ed, eo⟩ := EmitProof.emit_correct ht hl hbuf hfit hdev
+    (LTS.safe_mapEvents.2 s1)
+  refine ⟨es, fun v tr => ?_, d1.trans (LTS.diverges_mapEvents.symm.trans ed), fun tr => ?_⟩
+  · refine (et v tr).symm.trans (LTS.terminates_mapEvents.trans ?_)
+    rw [hπ]
+    exact ⟨fun ⟨tr0, h0, he⟩ => ⟨tr0, (t1 v tr0).2 h0, he⟩,
+      fun ⟨tr0, h0, he⟩ => ⟨tr0, (t1 v tr0).1 h0, he⟩⟩
+  · refine (eo tr).symm.trans (LTS.observes_mapEvents.trans ?_)
+    rw [hπ]
+    constructor
+    · rintro ⟨n, s', hr, hp⟩
+      exact ⟨_, (o1 _).2 ⟨n, s', hr, List.prefix_refl _⟩, hp⟩
+    · rintro ⟨tr0, ho, hp⟩
+      obtain ⟨n, s', hr, l, hl'⟩ := (o1 tr0).1 ho
+      refine ⟨n, s', hr, hp.trans ?_⟩
+      rw [← hl']
+      unfold deviceEvents
+      rw [List.filterMap_append]
+      exact List.prefix_append _ _
 
 end safecc.Compiler.Pipeline

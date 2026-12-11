@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Compiler.EmitCall
+import safecc.Compiler.FrameStart
 
 /-!
 # Pass 10, emit: the simulation
@@ -309,5 +310,227 @@ theorem emit_preserves (A : Asm t ctx c B FB top S0) {a : Stk.State × Raw.Mem} 
   (sim A).preserves (rv_eventsGrow _) hab hs
 
 end Sim
+
+/-! ## Start-up -/
+
+section Start
+
+open safecc.C (Mem Pointer Platform Placement startProgram)
+
+/-- Start-up records no events (§5.1.2). -/
+theorem startup_events {dm : safecc.C.DataModel} {xlen : Nat} {cs : List safecc.C.CompositeDef}
+    {gs : List safecc.C.GlobalVar} {fs : List safecc.C.Ident} {pf : Platform}
+    {r : safecc.C.Startup} (h : safecc.C.startup dm xlen cs gs fs pf = .ok r) :
+    r.mem.events = [] := by
+  refine StackProof.startup_inv (fun m => m.events = []) (fun _ => rfl) ?_ ?_ (fun _ h => h) h
+  · intro m m' _ _ _ _ _ _ hm hal
+    unfold Mem.alloc at hal
+    dsimp only at hal
+    split at hal
+    · cases hal; exact hm
+    · cases hal
+  · intro m m' _ _ _ hm hst
+    unfold Mem.storeBytes at hst
+    simp only [bind, Except.bind] at hst
+    split at hst
+    · cases hst
+    · split at hst
+      · cases hst
+      · split at hst
+        · cases hst
+        · cases hst; exact hm
+
+/-- Start-up records no events, leaves no frames in use, and gives `main`'s
+address. -/
+theorem start_emit {B : Type} {t : safecc.Target} {prog : safecc.C.Prog B} {pf : Platform}
+    {ctx : Ctx B} {m : Mem} {p : Pointer} (h : startProgram t prog pf = .ok (ctx, m, p)) :
+    m.events = [] ∧ m.frames = 0 ∧ ctx.funPtrs.lookup prog.main = some p := by
+  have hfr := (FrameProof.start_platform h).2
+  unfold startProgram safecc.C.initProgram at h
+  simp only [bind, Except.bind] at h
+  split at h
+  · cases h
+  rename_i r hr
+  split at hr
+  · cases hr
+  rename_i su hsu
+  cases hr
+  split at h
+  · next mp hmp =>
+    cases h
+    exact ⟨startup_events hsu, hfr, hmp⟩
+  · cases h
+
+theorem reg_inj {l k : Nat} (hl : l < 32) (hk : k < 32) : reg l = reg k ↔ l = k := by
+  constructor
+  · intro h
+    have := congrArg Fin.val h
+    simp only [reg, Nat.mod_eq_of_lt hl, Nat.mod_eq_of_lt hk] at this
+    exact this
+  · intro h; rw [h]
+
+/-- The source's and the machine's states at start-up are related: `main`
+is called with return address 0, no frames are in use, and the registers
+and memory agree. -/
+theorem start_rel {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {B FB top : Nat}
+    (H : Hyp t ctx c) (L : Lay t ctx B FB top) {prog : Stk.Program} {pf : Platform}
+    {m : Mem} {p : Pointer}
+    (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p)) :
+    Rel t ctx c B FB top m.slots
+      (.call safecc.C.mainType (.int p.addr)
+        (((Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))).set Stk.gp
+          (.int top)).set Stk.tp (.int FB)) [],
+        Stk.initMem m (Placement.sp top m.slots))
+      (Emit.initState m top FB p.addr) := by
+  obtain ⟨hev, hfr, hmain⟩ := start_emit h
+  have hai := (StackProof.start_stack h).1
+  have hsp : Placement.sp top m.slots ≤ top :=
+    Nat.le_trans (StackProof.low_le_init _ _) (Nat.div_mul_le_self top 16)
+  have hb := L.buf
+  have hf := L.fit
+  have hp := H.funs _ _ hmain
+  refine ⟨⟨rfl, hai.below, hsp, ?_⟩, fun _ _ => rfl, ?_, ?_⟩
+  · show m.frames ≤ _
+    rw [hfr]; exact Nat.zero_le _
+  · show [] = safecc.C.Interp.deviceEvents ctx.platform m.events
+    rw [hev]; rfl
+  · refine SS.call (e := FB) (r := 0) (q := 0) .nil (by show m.frames = 0; exact hfr)
+      ⟨?_, ?_, ?_⟩ ?_ (.inl ⟨rfl, rfl, (bits_int hp).symm, ?_⟩)
+    · intro l hl ho
+      have h0 : l ≠ 0 := by rintro rfl; cases ho
+      have hr0 : reg l ≠ 0 := fun e => h0 ((reg_inj hl (by decide)).1 e)
+      show (if reg l = 0 then 0 else _) = _
+      rw [ite_eq_right_iff.mpr (fun e => absurd e hr0)]
+      have e : ∀ k, k < 32 → (reg l = reg k) = (l = k) := fun k hk => propext (reg_inj hl hk)
+      show (if reg l = reg Stk.sp then Placement.sp top m.slots else if reg l = reg Stk.gp then top
+        else if reg l = reg Stk.tp then FB else 0) = _
+      simp only [e Stk.sp (by decide), e Stk.gp (by decide), e Stk.tp (by decide)]
+      rcases (by unfold Stk.sp Stk.gp Stk.tp; omega :
+          l = Stk.sp ∨ l = Stk.gp ∨ l = Stk.tp ∨ (l ≠ Stk.sp ∧ l ≠ Stk.gp ∧ l ≠ Stk.tp)) with
+        rfl | rfl | rfl | ⟨a, b, d⟩
+      · show _ = (Raw.Val.int (Placement.sp top m.slots)).bits t.xlen
+        rw [bits_int (by omega)]; rfl
+      · show _ = (Raw.Val.int top).bits t.xlen
+        rw [bits_int (by omega)]; rfl
+      · show _ = (Raw.Val.int FB).bits t.xlen
+        rw [bits_int (by omega)]; rfl
+      · simp only [Raw.Regs.set, a, b, d, ↓reduceIte]
+        rfl
+    · intro l n hn
+      simp only [Raw.Regs.set, Raw.Regs.init] at hn
+      split at hn
+      · cases hn; omega
+      split at hn
+      · cases hn; omega
+      split at hn
+      · cases hn; omega
+      cases hn
+    · rfl
+    · rfl
+    · rfl
+
+end Start
+
+/-! ## The theorem -/
+
+section Correct
+
+open safecc.C (Mem Pointer Platform Placement startProgram)
+
+/-- What `linkProgram` did: the check passed, start-up succeeded, and the
+code linked with the slots' bases as the functions' addresses. -/
+theorem linkProgram_ok {t : safecc.Target} {prog : Stk.Program} {top B TB : Nat} {pf : Platform}
+    {ctx : Ctx Stk.Graph} {m : Mem} {p : Pointer} {c : Linked}
+    (h : Emit.linkProgram t prog top B TB pf = .ok (ctx, m, p, c)) :
+    Emit.check t prog B pf.frame = .ok () ∧
+    startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p) ∧
+    Emit.link t ctx (fun id => m.slots[id]?.map (·.base)) TB = .ok c := by
+  unfold Emit.linkProgram at h
+  simp only [bind, Except.bind, pure, Except.pure] at h
+  split at h
+  · cases h
+  next hc =>
+  split at h
+  · next r hr =>
+    obtain ⟨ctx', m', p'⟩ := r
+    cases hc' : Emit.link t ctx' (fun id => m'.slots[id]?.map (·.base)) TB with
+    | error e => simp only [hc', reduceCtorEq] at h
+    | ok c' =>
+      simp only [hc', Except.ok.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := h
+      exact ⟨hc, hr, hc'⟩
+  · cases h
+
+/-- The check accepts every function of the program (§6.9.1). -/
+theorem check_ok {t : safecc.Target} {prog : Stk.Program} {B : Nat} {fr : safecc.C.Ident → Nat}
+    (h : Emit.check t prog B fr = .ok ()) :
+    ∀ f ∈ prog.funs, Emit.funOk t.xlen t.dataModel B (fr f.name) f.body = true := by
+  intro f hf
+  unfold Emit.check at h
+  split at h
+  · cases h
+  next hn =>
+  have := List.find?_eq_none.1 hn f hf
+  simpa using this
+
+/-- **Pass 10 is correct** on the supported targets, when `linkProgram`
+succeeds (the check accepts every function, start-up succeeds and the code
+links), with the buffers' first `B` bytes below `FB`, the frames and the
+return addresses above `FB` in the address space, and the devices above
+them. From `main`'s call on the stack-pointer machine, run strictly and
+seen through its device events (§5.1.2.3p6), and the machine at `main`'s
+address (`Emit.initState`): if the source does not fail, then neither does
+the machine; it halts at 0 exactly when the source terminates, with the
+same exit status (§5.1.2.2.3) and trace, and otherwise produces the same
+trace prefixes. -/
+theorem emit_correct {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
+    {top B FB TB : Nat} {ctx : Ctx Stk.Graph} {m : Mem} {p : Pointer} {c : Linked}
+    (ht : t ∈ safecc.Target.all)
+    (hl : Emit.linkProgram t prog top B TB pf = .ok (ctx, m, p, c))
+    (hbuf : top + B ≤ FB) (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
+    (hdev : ∀ d ∈ pf.devices, FB + 2 * pf.frameRoom ≤ d.1)
+    (hsafe : (srcLts ctx).Safe (.call safecc.C.mainType (.int p.addr)
+      (((Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))).set Stk.gp
+        (.int top)).set Stk.tp (.int FB)) [],
+      Stk.initMem m (Placement.sp top m.slots))) :
+    let s0 : Stk.State × Raw.Mem := (.call safecc.C.mainType (.int p.addr)
+      (((Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))).set Stk.gp
+        (.int top)).set Stk.tp (.int FB)) [],
+      Stk.initMem m (Placement.sp top m.slots))
+    let r0 := Emit.initState m top FB p.addr
+    (Rv.lts (cfgOf t ctx c)).Safe r0 ∧
+    (∀ v tr, (srcLts ctx).Terminates s0 v tr ↔ (Rv.lts (cfgOf t ctx c)).Terminates r0 v tr) ∧
+    ((srcLts ctx).Diverges s0 ↔ (Rv.lts (cfgOf t ctx c)).Diverges r0) ∧
+    (∀ tr, (srcLts ctx).Observes s0 tr ↔ (Rv.lts (cfgOf t ctx c)).Observes r0 tr) := by
+  obtain ⟨hck, hst, hlink⟩ := linkProgram_ok hl
+  obtain ⟨-, -, hmem, hdm, -⟩ := StackProof.start_stack hst
+  obtain ⟨-, -, -, hsb, -⟩ := SelStart.start_sel hst
+  have hpl := (FrameProof.start_platform hst).1
+  have hok := (SelSim.dmok_all t ht).ptr
+  have H : Hyp t ctx c := by
+    refine ⟨fun _ _ hc => link_valid hlink hc, ?_, ?_, ?_, hdm, fun x q hq => ?_,
+      fun f q hq => ?_⟩
+    · show 8 * ctx.dm.sizeofPointer = t.xlen
+      rw [hdm]; exact hok
+    · simp only [safecc.Target.all, List.mem_cons, List.mem_nil_iff, or_false] at ht
+      rcases ht with rfl | rfl <;> decide
+    · exact hok
+    · exact hsb.addrs (x, q) (List.mem_append_left _ (RegSim.mem_of_lookup hq))
+    · exact hsb.addrs (f, q) (List.mem_append_right _ (RegSim.mem_of_lookup hq))
+  have L : Lay t ctx B FB top := by
+    refine ⟨hbuf, ?_, ?_⟩
+    · show FB + 2 * ctx.platform.frameRoom < _
+      rw [hpl]; exact hfit
+    · intro d hd
+      show FB + 2 * ctx.platform.frameRoom ≤ _
+      rw [hpl] at hd ⊢; exact hdev d hd
+  have A : Asm t ctx c B FB top m.slots := by
+    refine ⟨H, ht, L, ⟨TB, hlink⟩, fun id f hf => ?_⟩
+    have := check_ok hck f (hmem (id, f) hf)
+    show Emit.funOk _ _ _ (ctx.platform.frame f.name) _ = true
+    rw [hpl]; exact this
+  exact emit_preserves A (start_rel H L hst) hsafe
+
+end Correct
 
 end safecc.Compiler.EmitProof
