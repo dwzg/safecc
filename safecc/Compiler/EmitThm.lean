@@ -1,0 +1,313 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.Compiler.EmitCall
+
+/-!
+# Pass 10, emit: the simulation
+
+The steps of `EmitMem`, `EmitFrame`, `EmitCtl`, `EmitCopy` and `EmitCall`
+make a forward simulation of the stack-pointer machine, run strictly and
+seen through its device events, by the RISC-V machine running the linked
+code. Only a call node stutters: the machine stays at its `jalr` while the
+source moves to its call state.
+-/
+
+namespace safecc.Compiler.EmitProof
+
+open safecc.C (Ctx Slot)
+open Rv (Instr Reg State Config trunc)
+open Emit (reg owned Linked)
+open Stk (Activation)
+
+/-! ## The machine's trace grows -/
+
+section Grow
+
+theorem exec_events (cfg : Config) {s s' : State} {i : Instr} (h : Rv.exec cfg s i = .ok s') :
+    ∃ l, s'.events = l ++ s.events := by
+  have hj : ∀ {u : State} {tg : Nat}, Rv.jumpTo u tg = .ok s' → u.events = s.events →
+      ∃ l, s'.events = l ++ s.events := by
+    intro u tg hj hu
+    unfold Rv.jumpTo at hj
+    split at hj
+    · cases hj; exact ⟨[], hu⟩
+    · cases hj
+  cases i with
+  | lui | auipc | opimm | op =>
+    simp only [Rv.exec] at h
+    cases h
+    exact ⟨[], St.set_events _ _ _⟩
+  | jal rd off =>
+    exact hj h (St.set_events _ _ _)
+  | jalr rd rs off =>
+    exact hj h (St.set_events _ _ _)
+  | branch op a b off =>
+    simp only [Rv.exec] at h
+    split at h
+    · exact hj h rfl
+    · cases h; exact ⟨[], rfl⟩
+  | load op rd rs off =>
+    simp only [Rv.exec] at h
+    cases h
+    show ∃ l, (State.set _ _ _).events = _
+    rw [St.set_events]
+    unfold Rv.loadBytes
+    split
+    · exact ⟨[_], rfl⟩
+    · exact ⟨[], rfl⟩
+  | store op a b off =>
+    simp only [Rv.exec] at h
+    cases h
+    show ∃ l, (Rv.storeBytes _ _ _ _ _).events = _
+    unfold Rv.storeBytes
+    split
+    · exact ⟨[_], rfl⟩
+    · exact ⟨[], rfl⟩
+
+theorem rv_eventsGrow (cfg : Config) : (Rv.lts cfg).EventsGrow := by
+  intro s s' h
+  change Rv.step cfg s = .ok s' at h
+  unfold Rv.step at h
+  split at h
+  · cases h
+  · split at h
+    · obtain ⟨l, hl⟩ := exec_events cfg h
+      show s.events.reverse <+: s'.events.reverse
+      rw [hl, List.reverse_append]
+      exact List.prefix_append _ _
+    · cases h
+
+end Grow
+
+/-! ## The steps -/
+
+section Steps
+
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {B FB top : Nat} {S0 : List Slot}
+
+open StackProof (rpure_ok)
+
+/-- What the proof of pass 10 assumes: the target, the context and the
+code (`Hyp`), where things lie (`Lay`), the code linked with the bases of
+start-up's slots `S0` as the functions' addresses, and every function
+accepted by the check. -/
+structure Asm (t : safecc.Target) (ctx : Ctx Stk.Graph) (c : Linked) (B FB top : Nat)
+    (S0 : List Slot) : Prop where
+  hyp : Hyp t ctx c
+  target : t ∈ safecc.Target.all
+  lay : Lay t ctx B FB top
+  link : ∃ TB, Emit.link t ctx (fun id => S0[id]?.map (·.base)) TB = .ok c
+  good : ∀ id f, (id, f) ∈ ctx.funcs → Good t ctx B f
+
+/-- Call states come first: the step to one stutters. -/
+def measure (a : Stk.State × Raw.Mem) : Nat :=
+  match a.1 with
+  | .call .. => 0
+  | _ => 1
+
+theorem of_strict {S : Stk.State} {M : Raw.Mem} {a' : Stk.State × Raw.Mem}
+    (h : (Stk.strictLts ctx).step (S, M) = .ok a') : Stk.step ctx S M = .ok a' := by
+  simp only [Stk.strictLts] at h
+  split at h
+  · next s' m' heq =>
+    split at h
+    · cases h; exact heq
+    · cases h
+  · cases h
+
+/-- One step of the source: the machine follows, or the source moves to a
+call state while the machine stays. -/
+theorem sim_step (A : Asm t ctx c B FB top S0) {S : Stk.State} {M : Raw.Mem} {s : State}
+    (hab : Rel t ctx c B FB top S0 (S, M) s) {a' : Stk.State × Raw.Mem}
+    (h : Stk.step ctx S M = .ok a') :
+    (∃ n s', (Rv.lts (cfgOf t ctx c)).run (n + 1) s = .ok s' ∧ Rel t ctx c B FB top S0 a' s') ∨
+      (measure a' < measure (S, M) ∧ Rel t ctx c B FB top S0 a' s) := by
+  obtain ⟨S', M'⟩ := a'
+  cases S with
+  | run act R stk =>
+    cases hc : act.fd.body.code[act.pc]? with
+    | none => simp only [Stk.step, hc] at h; cases h
+    | some i =>
+      cases i with
+      | jump n nx => exact .inl (sim_jump A.hyp hab hc h)
+      | op o nx =>
+        by_cases hcall : ∃ d fty f args, o = .call d fty f args
+        · obtain ⟨d, fty, f, args, rfl⟩ := hcall
+          have hr := sim_callNode A.hyp hab hc h
+          simp only [Stk.step, hc] at h
+          obtain ⟨rfl, rfl⟩ := rpure_ok h
+          exact .inr ⟨Nat.zero_lt_one, hr⟩
+        · have hnc : FrameProof.NotCall o := by
+            cases o <;> first | trivial | exact absurd ⟨_, _, _, _, rfl⟩ hcall
+          exact .inl (sim_nc A.hyp A.target A.lay hab hc hnc h)
+      | cond u s1 s2 => exact .inl (sim_cond A.hyp hab hc h)
+      | jumpTable u cs d => exact .inl (sim_jumpTable A.hyp hab hc h)
+      | alloc n nx => exact .inl (sim_alloc A.hyp hab hc h)
+      | ret n tr => exact .inl (sim_retNode A.hyp hab hc h)
+      | copy dst src n nx => exact .inl (sim_copy A.hyp A.lay hab hc h)
+      | ldf d off nx => exact .inl (sim_ldf A.hyp A.target A.lay hab hc h)
+      | stf off x nx => exact .inl (sim_stf A.hyp A.target A.lay hab hc h)
+      | unreachable => simp only [Stk.step, hc] at h; cases h
+  | call fty fv R stk =>
+    obtain ⟨TB, hl⟩ := A.link
+    exact .inl (sim_callState A.hyp hl (fun _ => rfl) A.good hab h)
+  | ret R stk =>
+    cases stk with
+    | nil => simp only [Stk.step] at h; cases h
+    | cons a stk => exact .inl (sim_resume A.hyp hab h)
+
+end Steps
+
+/-! ## Final states and traces -/
+
+section Final
+
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {B FB top : Nat} {S0 : List Slot}
+
+open StackProof (rbind_ok rpure_ok)
+
+theorem call_step_run {fty : safecc.C.CType} {fv : Raw.Val} {R : Raw.Regs}
+    {stk : List Activation} {M M' : Raw.Mem} {S' : Stk.State}
+    (h : Stk.step ctx (.call fty fv R stk) M = .ok (S', M')) :
+    ∃ a R' stk', S' = .run a R' stk' := by
+  simp only [Stk.step] at h
+  split at h
+  · obtain ⟨fd, M1, h1, h2⟩ := rbind_ok h
+    split at h2
+    · cases h2
+    · obtain ⟨rfl, rfl⟩ := rpure_ok h2
+      exact ⟨_, _, _, rfl⟩
+  · cases h
+
+/-- `int` is 32 bits, signed, on every target. -/
+theorem convert_int (ht : t ∈ safecc.Target.all) (n : Int) :
+    t.dataModel.convert .int n = Int.bmod n (2 ^ 32) := by
+  have h : t.dataModel.isSigned .int = true ∧ t.dataModel.width .int = 32 := by
+    simp only [safecc.Target.all, List.mem_cons, List.mem_nil_iff, or_false] at ht
+    rcases ht with rfl | rfl <;> exact ⟨rfl, rfl⟩
+  unfold safecc.C.DataModel.convert
+  rw [h.1, h.2]
+  rfl
+
+/-- The machine is at 0, where it halts, exactly when the source returns
+from `main`, and with its exit status (§5.1.2.2.3: `main`'s value, here
+`a0`'s low 32 bits). -/
+theorem sim_final (A : Asm t ctx c B FB top S0) {S : Stk.State} {M : Raw.Mem} {s : State}
+    (hab : Rel t ctx c B FB top S0 (S, M) s)
+    (hcase : ((Stk.lts ctx).final (S, M)).isSome ∨ ∃ a', Stk.step ctx S M = .ok a') :
+    (Rv.lts (cfgOf t ctx c)).final s = (Stk.lts ctx).final (S, M) := by
+  have hB : (Rv.lts (cfgOf t ctx c)).final s = if s.pc = 0 then some (Rv.exitStatus s) else none :=
+    rfl
+  rw [hB]
+  have hnz : 0 < s.pc → (if s.pc = 0 then some (Rv.exitStatus s) else none) = none := fun h => by
+    simp only [Nat.pos_iff_ne_zero.1 h, ↓reduceIte]
+  obtain ⟨hmi, hmr, hev, hss⟩ := hab
+  cases S with
+  | run act R stk =>
+    cases hss with
+    | @run _ _ _ e r q bf hk hg hp hpc hfr hrg hspc hcl hop =>
+    rw [hnz (by rw [hspc]; exact hp.pos _)]
+    rfl
+  | call fty fv R stk =>
+    show _ = none
+    rcases hcase with h | ⟨⟨S', M'⟩, h⟩
+    · cases h
+    obtain ⟨a, R', stk', rfl⟩ := call_step_run h
+    obtain ⟨TB, hl⟩ := A.link
+    obtain ⟨n, s', hrun, -, -, -, hss'⟩ :=
+      sim_callState A.hyp hl (fun _ => rfl) A.good ⟨hmi, hmr, hev, hss⟩ h
+    by_cases h0 : s.pc = 0
+    · rw [LTS.run_final (show (Rv.lts (cfgOf t ctx c)).final s = some (Rv.exitStatus s) by
+        rw [hB]; simp only [h0, ↓reduceIte])] at hrun
+      cases hrun
+      cases hss' with
+      | @run _ _ _ e r q bf hk hg hp hpc hfr hrg hspc hcl hop =>
+      have := hp.pos a.pc
+      omega
+    · simp only [h0, ↓reduceIte]
+  | ret R stk =>
+    cases hss with
+    | @ret _ _ e r q hk hfr hrg htp hpc =>
+    cases stk with
+    | nil =>
+      cases hk
+      simp only [hpc, ↓reduceIte]
+      have hfin : (Stk.lts ctx).final (.ret R [], M) = match R (Abi.argReg 0) with
+          | .int n => some (ctx.dm.convert .int n)
+          | _ => none := rfl
+      rw [hfin]
+      cases hR : R (Abi.argReg 0) with
+      | int n =>
+        have hn := hrg.bnd _ _ hR
+        have hg : s.get 10 = n := by
+          have := hrg.regs (Abi.argReg 0) (by decide) (by decide)
+          rw [hR, bits_int hn] at this
+          exact this
+        show some (Rv.exitStatus s) = some _
+        unfold Rv.exitStatus
+        rw [hg, A.hyp.dm, convert_int A.target,
+          asSigned_eq_sgn (by decide) (Nat.mod_lt _ (by decide))]
+        unfold Sel.sgn
+        rw [Int.natCast_emod, Int.emod_bmod]
+      | agg bs =>
+        rcases hcase with h | ⟨a', h⟩
+        · rw [hfin, hR] at h; cases h
+        · exact absurd h (by rw [show Stk.step ctx (.ret R []) M = .error (.stuck "stk: return from the program") from rfl]; nofun)
+      | undef =>
+        rcases hcase with h | ⟨a', h⟩
+        · rw [hfin, hR] at h; cases h
+        · exact absurd h (by rw [show Stk.step ctx (.ret R []) M = .error (.stuck "stk: return from the program") from rfl]; nofun)
+    | cons a stk =>
+      cases hk with
+      | cons hk' hg hp hpc' hcl hra hrt =>
+      rw [hnz (by rw [hpc]; exact hrt.2.1)]
+      rfl
+
+end Final
+
+/-! ## The simulation -/
+
+section Sim
+
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {B FB top : Nat} {S0 : List Slot}
+
+/-- The source run strictly, seen through its device events
+(§5.1.2.3p6): the trace pass 10 keeps. -/
+abbrev srcLts (ctx : Ctx Stk.Graph) : LTS :=
+  (Stk.strictLts ctx).mapEvents (safecc.C.Interp.deviceEvents ctx.platform)
+
+/-- The machine's trace is the source's device events. -/
+theorem sim_events {a : Stk.State × Raw.Mem} {s : State}
+    (hab : Rel t ctx c B FB top S0 a s) :
+    (Rv.lts (cfgOf t ctx c)).events s = (srcLts ctx).events a := by
+  show s.events.reverse = safecc.C.Interp.deviceEvents ctx.platform a.2.events.reverse
+  rw [hab.2.2.1]
+  unfold safecc.C.Interp.deviceEvents
+  rw [List.filterMap_reverse]
+
+/-- **The forward simulation of pass 10**: the RISC-V machine running the
+linked code follows the stack-pointer machine run strictly. -/
+def sim (A : Asm t ctx c B FB top S0) : FwdSim (srcLts ctx) (Rv.lts (cfgOf t ctx c)) where
+  R := Rel t ctx c B FB top S0
+  measure := measure
+  final := fun {a _} hab hcase => by
+    obtain ⟨S, M⟩ := a
+    exact sim_final A hab (hcase.imp id fun ⟨a', h⟩ => ⟨a', of_strict h⟩)
+  events := sim_events
+  step := fun {a _ _} hab _ h => by
+    obtain ⟨S, M⟩ := a
+    exact sim_step A hab (of_strict h)
+
+/-- From related states, a safe source run is matched by the machine: it
+is safe, terminates exactly when the source does, with the same exit status
+and device events, and otherwise produces the same trace prefixes. -/
+theorem emit_preserves (A : Asm t ctx c B FB top S0) {a : Stk.State × Raw.Mem} {s : State}
+    (hab : Rel t ctx c B FB top S0 a s) (hs : (srcLts ctx).Safe a) :
+    (Rv.lts (cfgOf t ctx c)).Safe s ∧
+    (∀ v tr, (srcLts ctx).Terminates a v tr ↔ (Rv.lts (cfgOf t ctx c)).Terminates s v tr) ∧
+    ((srcLts ctx).Diverges a ↔ (Rv.lts (cfgOf t ctx c)).Diverges s) ∧
+    (∀ tr, (srcLts ctx).Observes a tr ↔ (Rv.lts (cfgOf t ctx c)).Observes s tr) :=
+  (sim A).preserves (rv_eventsGrow _) hab hs
+
+end Sim
+
+end safecc.Compiler.EmitProof

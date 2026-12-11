@@ -93,6 +93,7 @@ import safecc.Compiler.EmitFrame
 import safecc.Compiler.EmitCtl
 import safecc.Compiler.EmitCopy
 import safecc.Compiler.EmitCall
+import safecc.Compiler.EmitThm
 import safecc.Compiler.Registerise
 import safecc.Compiler.RegMem
 import safecc.Compiler.RegAct

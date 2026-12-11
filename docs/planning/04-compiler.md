@@ -891,8 +891,13 @@ the instructions we emit (decision of 2026-12-11).
        - a call node, which the machine stutters on, the call state (the
          `jalr` and the callee's trampoline; linking checks that
          trampolines are at nonzero multiples of 4), a `ret` node and the
-         caller's resumption (`EmitCall`).
+         caller's resumption (`EmitCall`);
+       - the end (the machine halts at 0 exactly when the source returns
+         from `main`, with `a0`'s low 32 bits as the exit status), the
+         traces, and the forward simulation assembled
+         (`EmitProof.sim`, `EmitProof.emit_preserves` in `EmitThm`).
 
        To do:
-       - start-up and the end;
-       - the theorem.
+       - start-up: the source's and the machine's initial states are
+         related;
+       - the theorem, and the ten passes composed.
