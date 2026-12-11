@@ -185,7 +185,7 @@ def succKinds (ret : CType) (K : KMap) : Instr → Option (List (Node × KMap))
         | some t => K.get t == .word
         | none => true
     if ok then some [] else none
-  | .copy .. => none
+  | .copy .. | .ldf .. | .stf .. => none
   | .unreachable => some []
 
 /-- No instruction mentions `gp`, which holds the buffers' address. -/

@@ -669,6 +669,8 @@ theorem step_run
       cases h
   | unreachable => cases h
   | copy => simp only [Agg.succKinds, reduceCtorEq] at hss
+  | ldf => simp only [Agg.succKinds, reduceCtorEq] at hss
+  | stf => simp only [Agg.succKinds, reduceCtorEq] at hss
   | ret n t =>
     · have hokr := succ_ret hss
       dsimp only [Agg.trInstr]

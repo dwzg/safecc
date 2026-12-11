@@ -63,6 +63,7 @@ import safecc.Compiler.AggStep
 import safecc.Compiler.AggSim
 import safecc.Compiler.AggRun
 import safecc.Compiler.AggProof
+import safecc.Compiler.Frame
 import safecc.Compiler.Registerise
 import safecc.Compiler.RegMem
 import safecc.Compiler.RegAct

@@ -23,43 +23,18 @@ open safecc safecc.C Difftest
 /-- The top of the stack for pass 8: below every device, on RV32 too. -/
 def stackTop : Nat := 2 ^ 31
 
-/-- Forget every struct value in the registers: after the translation of
-`Compiler.Agg`, no register needs to hold one. -/
-def scrub (r : Compiler.Raw.Regs) : Compiler.Raw.Regs := fun l =>
-  match r l with
-  | .agg _ => .undef
-  | v => v
+/-- The frame budget for pass 9: room for deep recursion. -/
+def frameRoom : Nat := 2 ^ 24
 
-def scrubState : Compiler.Stk.State → Compiler.Stk.State
-  | .run a regs stk => .run a (scrub regs) stk
-  | .call fty fv regs stk => .call fty fv (scrub regs) stk
-  | .ret regs stk => .ret (scrub regs) stk
-
-/-- `Stk.run`, forgetting the registers' struct values after each step. -/
-def runScrubbed (ctx : C.Ctx Compiler.Stk.Graph) :
-    Nat → Compiler.Stk.State → Compiler.Raw.Mem →
-      Except Fault (Compiler.Stk.State × Compiler.Raw.Mem)
-  | 0, s, m => .ok (s, m)
-  | n + 1, s, m =>
-    if s.isFinal then .ok (s, m)
-    else
-      match Compiler.Stk.step ctx s m with
-      | .ok (s', m') => runScrubbed ctx n (scrubState s') m'
-      | .error f => .error f
-
-/-- `Stk.runProgram` with `runScrubbed`. -/
-def runAgg (t : Target) (prog : Compiler.Stk.Program) (top : Nat) (steps : Nat := 10000000) :
-    Except Stop Int := do
-  let (ctx, m, mainPtr) ← startProgram t prog (Compiler.Stk.stackPlatform {} top)
-  let q := Placement.sp top m.slots
-  let regs := (Compiler.Raw.Regs.init.set Compiler.Stk.sp (.int q)).set Compiler.Stk.gp (.int top)
-  match runScrubbed ctx steps (.call mainType (.int mainPtr.addr) regs []) (Compiler.Stk.initMem m q) with
-  | .ok (.ret regs [], _) =>
-    match regs (Compiler.Abi.argReg 0) with
-    | .int n => .ok (ctx.dm.convert .int n)
-    | _ => .error (.stuck "main did not return an int")
-  | .ok _ => .error .outOfFuel
-  | .error f => .error f.toStop
+/-- Run the program of pass 9 (`Compiler.Frame`) from `fp`, translated from
+`gp`, both with its frame sizes charged; the frames start above the
+buffers of struct values. Also runs `gp` on that platform. -/
+def runFrames (t : Target) (gp fp : Compiler.Stk.Program) :
+    Except Stop Int × Except Stop Int :=
+  let pf : Platform := { frame := Compiler.Frame.sizes t gp, frameRoom := frameRoom }
+  let fb := Compiler.Frame.roundUp 16 (stackTop + Compiler.Frame.bufEnd gp)
+  (Compiler.Stk.runProgram t gp stackTop (pf := pf) (strict := true),
+    Compiler.Stk.runProgram t fp stackTop (pf := pf) (strict := true) (frames := some fb))
 
 def describe : Except Stop Int → String
   | .ok v => s!"exit {v}"
@@ -176,11 +151,24 @@ def main (args : List String) : IO UInt32 := do
               -- and with struct values out of registers
               match Compiler.Agg.trProg Target.rv64 kp with
               | .ok gp =>
-                let rg := runAgg Target.rv64 gp stackTop
+                let rg := Compiler.Stk.runProgram Target.rv64 gp stackTop (strict := true)
                 if describe rg == describe rk then
                   IO.println s!"agg     ok   {t.name}: {describe rg}"
                 else
                   IO.println s!"agg     FAIL {t.name}: got {describe rg}, stack {describe rk}"
+                  failures := failures + 1
+                -- and with stack slots in frames (pass 9)
+                match Compiler.Frame.trProg Target.rv64 gp with
+                | .ok fp =>
+                  let (rgf, rf) := runFrames Target.rv64 gp fp
+                  if describe rf == describe rgf && describe rgf == describe rg then
+                    IO.println s!"frame   ok   {t.name}: {describe rf}"
+                  else
+                    IO.println s!"frame   FAIL {t.name}: got {describe rf}, agg {describe rgf} \
+                      (without a budget {describe rg})"
+                    failures := failures + 1
+                | .error e =>
+                  IO.println s!"frame   FAIL {t.name}: {e}"
                   failures := failures + 1
               | .error e =>
                 IO.println s!"agg     FAIL {t.name}: {e}"
@@ -242,11 +230,23 @@ def main (args : List String) : IO UInt32 := do
                 IO.println s!"stack32 ok   {t.name}: {describe rk32}"
                 match Compiler.Agg.trProg Target.rv32 kp with
                 | .ok gp =>
-                  let rg32 := runAgg Target.rv32 gp stackTop
+                  let rg32 := Compiler.Stk.runProgram Target.rv32 gp stackTop (strict := true)
                   if describe rg32 == describe rk32 then
                     IO.println s!"agg32   ok   {t.name}: {describe rg32}"
                   else
                     IO.println s!"agg32   FAIL {t.name}: got {describe rg32}, stack {describe rk32}"
+                    failures := failures + 1
+                  match Compiler.Frame.trProg Target.rv32 gp with
+                  | .ok fp =>
+                    let (rgf, rf) := runFrames Target.rv32 gp fp
+                    if describe rf == describe rgf && describe rgf == describe rg32 then
+                      IO.println s!"frame32 ok   {t.name}: {describe rf}"
+                    else
+                      IO.println s!"frame32 FAIL {t.name}: got {describe rf}, \
+                        agg {describe rgf} (without a budget {describe rg32})"
+                      failures := failures + 1
+                  | .error e =>
+                    IO.println s!"frame32 FAIL {t.name}: {e}"
                     failures := failures + 1
                 | .error e =>
                   IO.println s!"agg32   FAIL {t.name}: {e}"

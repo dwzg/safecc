@@ -477,8 +477,8 @@ different machine:
   scope becomes `alui add d sp off`; a prologue allocates the parameters
   and stores the arguments from `a0`, `a1`, ….
 - **Out of memory.** `alloc` fails where the source does: when the lowest
-  object would lie in the first page. Pass 9 puts the frames' stack below
-  a floor and moves this limit up to it.
+  object would lie in the first page. The frames' stack of pass 9 lies
+  above the buffers of struct values, so this limit stays.
 - **Simulation.** Registers equal except `sp`, which holds the
   activation's frame base minus the depth of its layout; memory bytes and
   events equal, and the target keeps only start-up's slots. Each
@@ -543,7 +543,7 @@ different machine:
 - **Functions (planned).** A function's allocation is one byte; its
   address is where a jump to its code lies.
 
-## Pass 9: Frames (planned)
+## Pass 9: Frames (in progress)
 
 Stack slots, the save slots of callee-saved registers and return
 addresses go into frames on a second stack, separate from the objects'
@@ -567,9 +567,28 @@ OSDI 2014): no store to an object can reach a return address.
   frame; `t5` and `t6` are the scratch registers for loading and storing
   slots.
 - **Frames.** A slot takes room for a word or a struct value (`max` of
-  the word size and `Z`, rounded up to 8); a frame holds the function's
-  slots and a word for the return address (stored by pass 10), rounded
-  up to 16.
+  the word size and the largest struct a `copy` puts in a slot, rounded
+  up to 8); a frame holds the function's slots and a word for the return
+  address (stored by pass 10), rounded up to 16. `tp` holds the end of
+  the current frame: a function's prologue adds its frame size, its
+  return subtracts it, so `tp` is the frames' base plus the bytes the
+  semantics counts (`Mem.frames`).
+- **The language.** Pass 9 targets `Stk` itself, with three additions:
+  `ldf d off` and `stf off a` load and store a word at `tp + off`, and a
+  `copy` reaches the bytes at `tp + off` (`Place.frame`). None of them
+  checks an access: no object lies there.
+- **The translation** (`safecc.Compiler.Frame`; done, tested on the
+  corpus for RV64 and RV32). Source node `n` becomes target node `4 n`
+  and at most three more for its expansion: a slot an operation reads is
+  loaded into `t5` or `t6` first, a slot it writes is stored from `t5`
+  after; a move between slots copies the slot's bytes. The check rejects
+  a function that names `gp`, `tp`, `t5` or `t6`, a frame, or a load or
+  store of a struct.
+- **Words in slots.** A slot holds a word in `XLEN / 8` bytes, so the
+  proof needs every word a register or slot holds below `2 ^ XLEN`. The
+  operations reduce their results; addresses of variables and functions
+  are below the memory's limit, and the stack pointer never leaves the
+  address space (`Stk.free`; done).
 - **Prerequisites.** The relation of pass 9 lets a register hold any word
   where the source holds no value, so the source must not use such a
   register as an address or a callee: accesses check that their base is
