@@ -107,19 +107,20 @@ theorem argStores_eq (ps : List (Ident × CType)) (L : Lay) :
 /-- The stores of the prologue store the arguments where the raw machine
 does. -/
 theorem chain_sim (F : Stk.FunDef) (sl R R'' : Raw.Regs) (STK : List Stk.Activation)
-    (entry E P : Nat) (Lenv : List (Ident × Nat)) (Pl : Placement)
+    (entry E P : Nat) (Lenv : List (Ident × Nat)) (Pl : Placement) (lo hi : Nat)
     (hsp : R'' Stk.sp = .int (E - P)) (hPE : P ≤ E) (hE : E < 2 ^ Raw.xlen ctx)
     (hoff : ∀ e ∈ Lenv, e.2 ≤ P) (hR : ∀ i < 8, R'' (Abi.argReg i) = R (Abi.argReg i)) :
     ∀ (ps : List (Ident × CType)) (k pc : Nat) (M M' : Raw.Mem), ps ≠ [] → k + ps.length ≤ 8 →
       (∀ j, F.body.code[pc + j]? =
         (Stack.chain ((ps.zipIdx k).map (storeOp P Lenv)) entry (pc + 1))[j]?) →
+      Wider M S0 lo hi →
       storesR ctx (emap E Lenv)
         (ps.zip ((List.range' k ps.length).map fun i => R (Abi.argReg i))) M = .ok ((), M') →
-      (Stk.lts (tctx sz ctx)).run ps.length (.run ⟨F, pc, sl⟩ R'' STK, withSP M S0 Pl) =
-        .ok (.run ⟨F, entry, sl⟩ R'' STK, withSP M' S0 Pl) ∧
-        M'.slots = M.slots ∧ M'.place = M.place
-  | [], _, _, _, _, hne, _, _, _ => absurd rfl hne
-  | (x, t) :: ps, k, pc, M, M', _, hk, hc, h => by
+      (Stk.lts (tctx sz ctx)).run ps.length (.run ⟨F, pc, sl⟩ R'' STK, withSP M S0 Pl lo hi) =
+        .ok (.run ⟨F, entry, sl⟩ R'' STK, withSP M' S0 Pl lo hi) ∧
+        M'.slots = M.slots ∧ M'.place = M.place ∧ M'.autoHi = M.autoHi
+  | [], _, _, _, _, hne, _, _, _, _ => absurd rfl hne
+  | (x, t) :: ps, k, pc, M, M', _, hk, hc, hw, h => by
     simp only [List.length_cons] at hk
     rw [List.length_cons, List.range'_succ, List.map_cons, List.zip_cons_cons] at h
     simp only [storesR, emap_lookup] at h
@@ -141,28 +142,31 @@ theorem chain_sim (F : Stk.FunDef) (sl R R'' : Raw.Regs) (STK : List Stk.Activat
         rw [show ((E - P : Nat) : Int) + ((P - off : Nat) : Int) = ((E - off : Nat) : Int) by
           omega]
         exact SelSim.ofInt_ofNat (by omega)
-      have hst : Raw.storeVal ctx t (E - off) (R (Abi.argReg k)) (withSP M S0 Pl) =
-          .ok ((), withSP M1 S0 Pl) := (blind_storeVal ctx t _ _).run h1 S0 Pl
-      obtain ⟨k1, k2⟩ := (blind_storeVal ctx t _ _).slots h1
+      have hst : Raw.storeVal ctx t (E - off) (R (Abi.argReg k)) (withSP M S0 Pl lo hi) =
+          .ok ((), withSP M1 S0 Pl lo hi) := (fwd_storeVal ctx t _ _).run h1 hw Pl
+      have kk := (fwd_storeVal ctx t _ _).keeps h1
+      have k1 : M1.slots = M.slots := by rw [kk]
+      have k2 : M1.place = M.place := by rw [kk]
+      have k3 : M1.autoHi = M.autoHi := by rw [kk]
       have hX : Raw.xlen (tctx sz ctx) = Raw.xlen ctx := rfl
       cases ps with
       | nil =>
         have hc0 := hc 0
         simp only [List.zipIdx_cons, List.zipIdx_nil, List.map_cons, List.map_nil,
           Stack.chain, Nat.add_zero, storeOp, hx, Option.getD_some] at hc0
-        have hs := step_store (tctx sz ctx) F sl R'' STK (withSP M S0 Pl) hc0
+        have hs := step_store (tctx sz ctx) F sl R'' STK (withSP M S0 Pl lo hi) hc0
         rw [hv2, hvk, hX, ha, show Raw.storeVal (tctx sz ctx) t (E - off) (R (Abi.argReg k))
-          (withSP M S0 Pl) = _ from hst] at hs
+          (withSP M S0 Pl lo hi) = _ from hst] at hs
         obtain ⟨-, e2⟩ := rpure_ok (a := ()) h2
         subst e2
-        exact ⟨run_one rfl hs 0, k1, k2⟩
+        exact ⟨run_one rfl hs 0, k1, k2, k3⟩
       | cons p ps =>
         have hc0 := hc 0
         simp only [List.zipIdx_cons, List.map_cons, Stack.chain, Nat.add_zero, storeOp, hx,
           Option.getD_some, List.getElem?_cons_zero] at hc0
-        have hs := step_store (tctx sz ctx) F sl R'' STK (withSP M S0 Pl) hc0
+        have hs := step_store (tctx sz ctx) F sl R'' STK (withSP M S0 Pl lo hi) hc0
         rw [hv2, hvk, hX, ha, show Raw.storeVal (tctx sz ctx) t (E - off) (R (Abi.argReg k))
-          (withSP M S0 Pl) = _ from hst] at hs
+          (withSP M S0 Pl lo hi) = _ from hst] at hs
         have hc' : ∀ j, F.body.code[pc + 1 + j]? =
             (Stack.chain (((p :: ps).zipIdx (k + 1)).map (storeOp P Lenv)) entry
               (pc + 1 + 1))[j]? := by
@@ -171,10 +175,10 @@ theorem chain_sim (F : Stk.FunDef) (sl R R'' : Raw.Regs) (STK : List Stk.Activat
           rw [show pc + (j + 1) = pc + 1 + j by omega] at this
           rw [this]
           simp only [List.zipIdx_cons, List.map_cons, Stack.chain, List.getElem?_cons_succ]
-        obtain ⟨i1, i2, i3⟩ := chain_sim F sl R R'' STK entry E P Lenv Pl hsp hPE hE hoff hR
-          (p :: ps) (k + 1) (pc + 1) M1 M' (List.cons_ne_nil _ _)
-          (by simp only [List.length_cons] at hk ⊢; omega) hc' h2
-        refine ⟨?_, by rw [i2, k1], by rw [i3, k2]⟩
+        obtain ⟨i1, i2, i3, i4⟩ := chain_sim F sl R R'' STK entry E P Lenv Pl lo hi hsp hPE hE
+          hoff hR (p :: ps) (k + 1) (pc + 1) M1 M' (List.cons_ne_nil _ _)
+          (by simp only [List.length_cons] at hk ⊢; omega) hc' (wider_keeps kk hw) h2
+        refine ⟨?_, by rw [i2, k1], by rw [i3, k2], by rw [i4, k3]⟩
         rw [List.length_cons, run_one rfl hs]
         exact i1
 
@@ -193,13 +197,13 @@ theorem step_call {bs : List Blk} {stk : List Raw.Activation} {STK : List Stk.Ac
     (hr : RG R R' (topOf (Placement.sp top S0) bs))
     (hg : Good top S0 M bs) (hp : M.place = Placement.stack top)
     (h : Raw.step ctx (.call fv R stk) M = .ok (s', M')) :
-    ∃ n S', (Stk.lts (tctx sz ctx)).run (n + 1)
-      (.call fv R' STK, withSP M S0 (Placement.stack top)) =
-      .ok (S', withSP M' S0 (Placement.stack top)) ∧ Next (sz := sz) top S0 s' M' S' := by
+    ∃ n S', (Stk.lts (tctx sz ctx)).run (n + 1) (.call fv R' STK, TM top S0 M) =
+      .ok (S', TM top S0 M') ∧ Next (sz := sz) top S0 s' M' S' := by
   have hEq : topOf (Placement.sp top S0) bs ≤ Placement.sp top S0 := (chain_le hg.chain).1
   dsimp only [Raw.step] at h
   obtain ⟨f, M1, h1, h2⟩ := rbind_ok h
-  obtain ⟨eM, ⟨e, he, hef, -⟩, ht⟩ := lookupFun_sim (sz := sz) (Placement.stack top) hg hf h1
+  obtain ⟨eM, ⟨e, he, hef, -⟩, ht⟩ := lookupFun_sim (sz := sz) (Placement.stack top)
+    (Placement.sp top M.slots) (Placement.sp top S0) hg hf h1
   subst eM
   have hokf : Stack.funOk sz f = true := hef ▸ hok e he
   by_cases hn : Abi.nArgRegs < f.params.length
@@ -218,14 +222,13 @@ theorem step_call {bs : List Blk} {stk : List Raw.Activation} {STK : List Stk.Ac
     exact this
   obtain ⟨i1, -, i3, i4, i5, i6⟩ := allocObjects_good ctx sz hsz E E bs f.params [] 0 hp hg0
     (Nat.zero_le _) h5
-  have hm : withSP M1 S0 (Placement.stack top) = withSP M3 S0 (Placement.stack top) :=
-    (only_sp i6 _ _).symm
-  have hstep1 : Stk.step (tctx sz ctx) (.call fv R' STK) (withSP M1 S0 (Placement.stack top)) =
-      .ok (.run ⟨Stack.trFun sz f, f.body.code.size, Raw.Regs.init⟩ R' STK,
-        withSP M1 S0 (Placement.stack top)) := by
+  have hsp3 : Placement.sp top M3.slots = E - (Stack.entryLay sz f.params).depth := by
+    rw [good_sp i5, topOf_append]
+    rfl
+  have hstep1 : Stk.step (tctx sz ctx) (.call fv R' STK) (TM top S0 M1) =
+      .ok (.run ⟨Stack.trFun sz f, f.body.code.size, Raw.Regs.init⟩ R' STK, TM top S0 M1) := by
     have ht' : Raw.lookupFun (tctx sz ctx) (Raw.Val.bits (Raw.xlen (tctx sz ctx)) fv)
-        (withSP M1 S0 (Placement.stack top)) =
-        .ok (Stack.trFun sz f, withSP M1 S0 (Placement.stack top)) := ht
+        (TM top S0 M1) = .ok (Stack.trFun sz f, TM top S0 M1) := ht
     unfold Stk.step
     dsimp only
     rw [rbind_of ht']
@@ -247,11 +250,11 @@ theorem step_call {bs : List Blk} {stk : List Raw.Activation} {STK : List Stk.Ac
       rw [Nat.add_zero] at this
       rw [this, hps]
       rfl
-    have hs := free_eq hr.2 0 (withSP M' S0 (Placement.stack top))
+    have hs := free_eq hr.2 0 (TM top S0 M1)
     have hstep2 : Stk.step (tctx sz ctx) (.run ⟨Stack.trFun sz f, f.body.code.size, Raw.Regs.init⟩
-        R' STK) (withSP M' S0 (Placement.stack top)) =
+        R' STK) (TM top S0 M1) =
         .ok (.run ⟨Stack.trFun sz f, f.body.entry, Raw.Regs.init⟩ (R'.set Stk.sp (.int (E + 0)))
-          STK, withSP M' S0 (Placement.stack top)) := by
+          STK, { TM top S0 M1 with autoLo := E + 0 }) := by
       unfold Stk.step
       dsimp only
       simp only [Stack.trFun]
@@ -263,7 +266,7 @@ theorem step_call {bs : List Blk} {stk : List Raw.Activation} {STK : List Stk.Ac
       rw [hps]
       exact rg_sp hr _
     refine ⟨1, _, ?_, _, .run hfr hE ha hrg, i5, by rw [i6]; exact hp⟩
-    rw [run_one rfl hstep1, hm, run_one rfl hstep2]
+    rw [run_one rfl hstep1, run_one rfl hstep2, tm_only i6 (by rw [hsp3, hps]; rfl)]
     rfl
   | cons p ps =>
     have hP0 : 0 < (Stack.entryLay sz f.params).depth := by
@@ -283,16 +286,16 @@ theorem step_call {bs : List Blk} {stk : List Raw.Activation} {STK : List Stk.Ac
       rw [this, hps]
       rfl
     have hstep2 : Stk.step (tctx sz ctx) (.run ⟨Stack.trFun sz f, f.body.code.size, Raw.Regs.init⟩
-        R' STK) (withSP M3 S0 (Placement.stack top)) =
+        R' STK) (TM top S0 M1) =
         .ok (.run ⟨Stack.trFun sz f, f.body.code.size + 1, Raw.Regs.init⟩
           (R'.set Stk.sp (.int (E - (Stack.entryLay sz f.params).depth))) STK,
-          withSP M3 S0 (Placement.stack top)) := by
+          TM top S0 M3) := by
       unfold Stk.step
       dsimp only
       simp only [Stack.trFun]
       rw [hc0]
       dsimp only
-      rw [rbind_of (alloc_eq hr.2 (by omega) _)]
+      rw [rbind_of (alloc_eq hr.2 (by omega) _), tm_only i6 hsp3]
       rfl
     have hcode : ∀ j, (Stack.trFun sz f).body.code[f.body.code.size + 1 + j]? =
         (Stack.chain ((f.params.zipIdx 0).map (storeOp (Stack.entryLay sz f.params).depth
@@ -311,15 +314,17 @@ theorem step_call {bs : List Blk} {stk : List Raw.Activation} {STK : List Stk.Ac
       simp only [Raw.Regs.set, hne, ↓reduceIte]
       exact hr.1 _ hne
     rw [i1, List.range_eq_range'] at h6
-    obtain ⟨j1, j2, j3⟩ := chain_sim (sz := sz) (S0 := S0) (Stack.trFun sz f) Raw.Regs.init R
+    obtain ⟨j1, j2, j3, j4⟩ := chain_sim (sz := sz) (S0 := S0) (Stack.trFun sz f) Raw.Regs.init R
       _ STK f.body.entry E (Stack.entryLay sz f.params).depth (Stack.entryLay sz f.params).env
-      (Placement.stack top) (by simp [Raw.Regs.set]) i3 hXE
+      (Placement.stack top) _ _ (by simp [Raw.Regs.set]) i3 hXE
       (entry_wf sz f.params).1 hR f.params 0 (f.body.code.size + 1) M3 M'
       (by rw [hps]; exact List.cons_ne_nil _ _)
-      (by simp only [Abi.nArgRegs] at hn; omega) hcode h6
-    refine ⟨f.params.length + 1, _, ?_, _, .run hfr hE ha (rg_sp hr _), i5.of_slots j2,
+      (by simp only [Abi.nArgRegs] at hn; omega) hcode (good_wider i5) h6
+    refine ⟨f.params.length + 1, _, ?_, _, .run hfr hE ha (rg_sp hr _), i5.of_slots j2 j4,
       by rw [j3, i6]; exact hp⟩
-    rw [run_one rfl hstep1, hm, run_one rfl hstep2]
+    have e : TM top S0 M' = withSP M' S0 (Placement.stack top) (Placement.sp top M3.slots)
+        (Placement.sp top S0) := by rw [TM, j2]
+    rw [run_one rfl hstep1, run_one rfl hstep2, e]
     exact j1
 
 end safecc.Compiler.StackProof

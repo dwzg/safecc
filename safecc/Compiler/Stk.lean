@@ -14,6 +14,10 @@ how automatic objects get their addresses.
   Convention"). `alloc n` moves it down by `n` bytes, and `jump n s` and
   `ret n t` move it back up by `n`. Objects lie at fixed offsets from it,
   so the address of a variable is an addition (`alui add d sp off`).
+* **Accesses.** The automatic objects lie between the stack pointer and
+  its value at start-up: the memory's range of automatic objects
+  (`Mem.canAccess`) follows the stack pointer, so a load or store may
+  reach them, the static objects and nothing else (§6.2.4p2).
 * **No scopes and no variables.** An activation is its function, its node
   and its stack slots. A function's code allocates its parameters and
   stores its arguments itself.
@@ -76,17 +80,25 @@ inductive State where
   | ret (regs : Regs) (stk : List Activation)
   deriving Inhabited
 
-/-- Free `n` bytes: move the stack pointer up. -/
+/-- Free `n` bytes: move the stack pointer, and the low end of the range of
+automatic objects, up (§6.2.4p2). -/
 def free (n : Nat) (regs : Regs) : Act Regs :=
   match regs sp with
-  | .int p => pure (regs.set sp (.int (p + n)))
+  | .int p => do
+    modify fun m => { m with autoLo := p + n }
+    pure (regs.set sp (.int (p + n)))
   | _ => stuck "stk: no stack pointer"
 
-/-- Allocate `n` bytes: move the stack pointer down, unless that leaves the
-address space (`Mem.fits`: no object in the first page). -/
+/-- Allocate `n` bytes: move the stack pointer, and the low end of the range
+of automatic objects, down (§6.2.4p2), unless that leaves the address space
+(`Mem.fits`: no object in the first page). -/
 def alloc (n : Nat) (regs : Regs) : Act Regs :=
   match regs sp with
-  | .int p => if p < n + 4096 then throw .outOfMemory else pure (regs.set sp (.int (p - n)))
+  | .int p =>
+    if p < n + 4096 then throw .outOfMemory
+    else do
+      modify fun m => { m with autoLo := p - n }
+      pure (regs.set sp (.int (p - n)))
   | _ => stuck "stk: no stack pointer"
 
 variable (ctx : Ctx Graph)
@@ -157,6 +169,10 @@ def run : Nat → State → Mem → Except Fault (State × Mem)
       | .ok (s', m') => run n s' m'
       | .error f => .error f
 
+/-- The memory at start-up: start-up's `m`, with an empty range of automatic
+objects at the stack pointer `q`. -/
+def initMem (m : safecc.C.Mem) (q : Nat) : Mem := { Raw.ofMem m with autoLo := q, autoHi := q }
+
 /-- The platform `pf` with the stack below `top` as its allocation oracle. -/
 def stackPlatform (pf : Platform) (top : Nat) : Platform := { pf with place := .stack top }
 
@@ -167,7 +183,8 @@ def runProgram (t : safecc.Target) (prog : Program) (top : Nat) (steps : Nat := 
     (pf : Platform := {}) : Except Stop Int := do
   let (ctx, m, mainPtr) ← startProgram t prog (stackPlatform pf top)
   let regs := Regs.init.set sp (.int (Placement.sp top m.slots))
-  match run ctx steps (.call (.int mainPtr.addr) regs []) (Raw.ofMem m) with
+  match run ctx steps (.call (.int mainPtr.addr) regs [])
+      (initMem m (Placement.sp top m.slots)) with
   | .ok (.ret regs [], _) =>
     match regs (Abi.argReg 0) with
     | .int n => .ok (ctx.dm.convert .int n)

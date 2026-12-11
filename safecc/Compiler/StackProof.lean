@@ -68,8 +68,8 @@ theorem step_retS {bs : List Blk} {stk : List Raw.Activation} {STK : List Stk.Ac
     (hr : RG R R' (topOf (Placement.sp top S0) bs))
     (hg : Good top S0 M bs) (hp : M.place = Placement.stack top)
     (h : Raw.step ctx (.ret R stk) M = .ok (s', M')) :
-    ∃ S', Stk.step (tctx sz ctx) (.ret R' STK) (withSP M S0 (Placement.stack top)) =
-      .ok (S', withSP M' S0 (Placement.stack top)) ∧ Next (sz := sz) top S0 s' M' S' := by
+    ∃ S', Stk.step (tctx sz ctx) (.ret R' STK) (TM top S0 M) =
+      .ok (S', TM top S0 M') ∧ Next (sz := sz) top S0 s' M' S' := by
   cases hfr with
   | nil => cases h
   | cons hfr hE ha =>
@@ -99,7 +99,7 @@ theorem final_eq {s : Raw.State} {S : Stk.State} {bs : List Blk} {q : Nat}
 def SR (sz : CType → Nat) (top : Nat) (S0 : List Slot) (a : Raw.State × Raw.Mem)
     (b : Stk.State × Raw.Mem) : Prop :=
   ∃ bs, SS sz (Placement.sp top S0) a.1 b.1 bs ∧ Good top S0 a.2 bs ∧
-    a.2.place = Placement.stack top ∧ b.2 = withSP a.2 S0 (Placement.stack top)
+    a.2.place = Placement.stack top ∧ b.2 = TM top S0 a.2
 
 /-- The forward simulation of the raw machine under the stack oracle by the
 stack-pointer machine running the translated program. -/
@@ -121,7 +121,7 @@ def stackSim : FwdSim (Raw.lts ctx) (Stk.lts (tctx sz ctx)) where
     simp only at h1 h2 h3 h4
     subst h4
     have hs' : Raw.step ctx s M = .ok (s', M') := hs
-    have hfb : (Stk.lts (tctx sz ctx)).final (S, withSP M S0 (Placement.stack top)) = none := by
+    have hfb : (Stk.lts (tctx sz ctx)).final (S, TM top S0 M) = none := by
       rw [final_eq h1 M]; exact hfin
     cases h1 with
     | run hfr hE ha hr =>
@@ -163,19 +163,19 @@ theorem stack_correct {t : safecc.Target} {prog : Sel.Program} {prog' : Stk.Prog
       .ok (tctx (Stack.sizeOf t prog.composites) ctx, m, p) ∧
     (Stk.lts (tctx (Stack.sizeOf t prog.composites) ctx)).Safe
       (.call (.int p.addr) (Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))) [],
-        Raw.ofMem m) ∧
+        Stk.initMem m (Placement.sp top m.slots)) ∧
     (∀ v tr, (Raw.lts ctx).Terminates (.call (.int p.addr) Raw.Regs.init [], Raw.ofMem m) v tr ↔
       (Stk.lts (tctx (Stack.sizeOf t prog.composites) ctx)).Terminates
         (.call (.int p.addr) (Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))) [],
-          Raw.ofMem m) v tr) ∧
+          Stk.initMem m (Placement.sp top m.slots)) v tr) ∧
     ((Raw.lts ctx).Diverges (.call (.int p.addr) Raw.Regs.init [], Raw.ofMem m) ↔
       (Stk.lts (tctx (Stack.sizeOf t prog.composites) ctx)).Diverges
         (.call (.int p.addr) (Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))) [],
-          Raw.ofMem m)) ∧
+          Stk.initMem m (Placement.sp top m.slots))) ∧
     (∀ tr, (Raw.lts ctx).Observes (.call (.int p.addr) Raw.Regs.init [], Raw.ofMem m) tr ↔
       (Stk.lts (tctx (Stack.sizeOf t prog.composites) ctx)).Observes
         (.call (.int p.addr) (Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))) [],
-          Raw.ofMem m) tr) := by
+          Stk.initMem m (Placement.sp top m.slots)) tr) := by
   unfold Stack.trProg at htr
   dsimp only at htr
   generalize hsz : Stack.sizeOf t prog.composites = sz at htr ⊢
@@ -215,7 +215,7 @@ theorem stack_correct {t : safecc.Target} {prog : Sel.Program} {prog' : Stk.Prog
     cases h2
   have hg : Good top m.slots (Raw.ofMem m) [] :=
     ⟨fun _ _ => rfl, trivial, fun _ h => (nomatch h), fun _ h => (nomatch h), honly,
-      fun _ h => (nomatch h), hstart16⟩
+      fun _ h => (nomatch h), hstart16, fun _ h => (nomatch h), rfl⟩
   have hp : (Raw.ofMem m).place = Placement.stack top := hai.place
   -- the stack pointer is below 2^XLEN: the first step finds `main`
   have hq : Placement.sp top m.slots < 2 ^ Raw.xlen ctx := by
@@ -224,7 +224,7 @@ theorem stack_correct {t : safecc.Target} {prog : Sel.Program} {prog' : Stk.Prog
         .ok (s1, M1) := e1
     dsimp only [Raw.step] at e1'
     obtain ⟨f, M2, e2, -⟩ := rbind_ok e1'
-    obtain ⟨-, ⟨e, he, -, hb⟩, -⟩ := lookupFun_sim (sz := sz) (Placement.stack top) hg hf e2
+    obtain ⟨-, ⟨e, he, -, hb⟩, -⟩ := lookupFun_sim (sz := sz) (Placement.stack top) 0 0 hg hf e2
     obtain ⟨s, hs, hl⟩ := hlive e he
     rw [hs] at hb
     simp only [Option.map_some, Option.some.injEq, Raw.Val.bits] at hb
@@ -234,11 +234,13 @@ theorem stack_correct {t : safecc.Target} {prog : Sel.Program} {prog' : Stk.Prog
     omega
   have hrel : SR sz top m.slots (.call (.int p.addr) Raw.Regs.init [], Raw.ofMem m)
       (.call (.int p.addr) (Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))) [],
-        Raw.ofMem m) := by
+        Stk.initMem m (Placement.sp top m.slots)) := by
     refine ⟨[], .call .nil ⟨fun l hl => ?_, ?_⟩, hg, hp, ?_⟩
     · simp [Raw.Regs.set, hl]
     · simp [Raw.Regs.set, topOf]
-    · show Raw.ofMem m = { Raw.ofMem m with slots := m.slots, place := Placement.stack top }
+    · show Stk.initMem m _ = { Raw.ofMem m with
+        slots := m.slots, place := Placement.stack top, autoLo := Placement.sp top m.slots,
+        autoHi := Placement.sp top m.slots }
       rw [← hp]
       rfl
   exact ⟨hstart, (stackSim hsz' hq hf hok).preserves (stk_eventsGrow _) hrel hsafe⟩

@@ -405,8 +405,16 @@ programs of `Abi` unchanged (the translation is the identity) on a
 different machine:
 
 - **Flat memory.** A byte at every address; loads and stores read and
-  write the bytes at an address, with no provenance, bounds, liveness or
-  initialisation check. A pointer is its address.
+  write the bytes at an address, with no provenance or initialisation
+  check. A pointer is its address.
+- **Confined accesses.** A load or store must lie inside one live
+  allocation, or inside a range of automatic objects that has no slots
+  (`Raw.Mem.canAccess`; the raw machine's range is empty). Every access of
+  a C program without undefined behaviour does (`Mem.check`), so the check
+  costs the proofs little; in exchange the later passes may keep data of
+  their own in memory (return addresses, saved registers, the bytes of
+  struct values) where no program store can reach it, and need not prove
+  per pass that the program leaves it alone.
 - **The same addresses.** `Raw` keeps the *slots* of the allocations
   (base, size, liveness), which is all the allocation oracle sees, and
   asks the oracle as the C semantics does. So every object lies at the
@@ -421,7 +429,7 @@ different machine:
   to its address, which is below `2^XLEN`; an uninitialised byte of an
   aggregate to any byte). Memories are related on the bytes of live object
   allocations only; their slots, limit, events and oracle are equal
-  (`Erase.MR`). Each primitive action of the C semantics that succeeds is
+  (`Erase.MR`), so an access C allows the raw machine allows too. Each primitive action of the C semantics that succeeds is
   matched by the raw one (`Erase.Sim`, in `EraseAct`); the separation of
   live allocations (`Mem.Sep`) shows that a store to one object leaves the
   others' bytes alone, and that a function's allocation is the only one at
@@ -449,7 +457,9 @@ different machine:
   `jump n s` and `ret n t` move it back up; an activation has no
   variables, scopes or parameters any more. The machine keeps the slots of
   start-up's allocations, and only those, to find a function by its
-  address.
+  address. Its range of automatic objects runs from `sp` up to the stack
+  pointer at start-up, and `alloc`, `jump` and `ret` move its low end with
+  `sp` (`Stk.initMem`): accesses still reach only the objects.
 - **Static offsets.** An object of `s` bytes takes `room s` bytes (`s + 1`
   rounded up to 16), whatever the stack pointer, since the stack pointer
   stays a multiple of 16. So at each node the offset of each variable
@@ -474,8 +484,10 @@ different machine:
   (`StackMem.Good`), so the oracle's stack pointer is the low end of the
   last block, allocating puts an object `room s` bytes below it, and
   closing a block brings it back up by the block's bytes. Every action
-  but allocation and `la` of an automatic object ignores the slots
-  (`StackAct.Blind`). One source step is one target step, except a call,
+  but allocation, `la` of an automatic object and the accesses ignores
+  the slots (`StackAct.Blind`); an access the source allows lies in one of
+  start-up's allocations or in a block, inside the target's range
+  (`StackRel.good_wider`), so the target allows it too (`StackAct.Fwd`). One source step is one target step, except a call,
   which the prologue's steps follow (`StackCall`). The frame base stays
   below `2^XLEN`, because the first call finds `main` at a live address
   below it. The theorem is `safecc.Compiler.StackProof.stack_correct`;

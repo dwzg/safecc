@@ -107,6 +107,10 @@ theorem rg_sizeAlignOf (t : CType) : RG (sizeAlignOf ctx t) := by unfold sizeAli
 
 macro_rules | `(tactic| rg_step) => `(tactic| with_reducible exact rg_sizeAlignOf _ _)
 
+theorem rg_access (a n : Nat) : RG (access a n) := by unfold access; rgrows
+
+macro_rules | `(tactic| rg_step) => `(tactic| with_reducible exact rg_access _ _)
+
 theorem rg_loadVal (t : CType) (a : Nat) : RG (loadVal ctx t a) := by unfold loadVal; rgrows
 theorem rg_storeVal (t : CType) (a : Nat) (v : Val) : RG (storeVal ctx t a v) := by
   unfold storeVal; rgrows

@@ -241,8 +241,8 @@ def toStk (t : safecc.Target) (prog : Program) : Except String Stk.Program :=
 pass 4 supports, when the checks of passes 5, 6 and 8 succeed, with the
 stack allocation oracle below `top` (`Stk.stackPlatform`): the program of
 `toStk` runs on the stack-pointer machine, from the memory of start-up
-without provenance, the address of `main` and the stack pointer below
-start-up's allocations. If the C program does not fail, then neither does
+without provenance (`Stk.initMem`), the address of `main` and the stack
+pointer below start-up's allocations. If the C program does not fail, then neither does
 the stack-pointer machine, which terminates exactly when the C program
 does, with the same exit status and trace, and otherwise produces the same
 trace prefixes. -/
@@ -256,19 +256,19 @@ theorem toStk_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
       .ok (StackProof.tctx (Stack.sizeOf t prog'.composites) (abiCtx t ctx), m, p) ∧
     (Stk.lts (StackProof.tctx (Stack.sizeOf t prog'.composites) (abiCtx t ctx))).Safe
       (.call (.int p.addr) (Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))) [],
-        Raw.ofMem m) ∧
+        Stk.initMem m (Placement.sp top m.slots)) ∧
     (∀ v tr, (cLTS ctx).Terminates (.call mainType (.ptr p) [] [], m) v tr ↔
       (Stk.lts (StackProof.tctx (Stack.sizeOf t prog'.composites) (abiCtx t ctx))).Terminates
         (.call (.int p.addr) (Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))) [],
-          Raw.ofMem m) v tr) ∧
+          Stk.initMem m (Placement.sp top m.slots)) v tr) ∧
     ((cLTS ctx).Diverges (.call mainType (.ptr p) [] [], m) ↔
       (Stk.lts (StackProof.tctx (Stack.sizeOf t prog'.composites) (abiCtx t ctx))).Diverges
         (.call (.int p.addr) (Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))) [],
-          Raw.ofMem m)) ∧
+          Stk.initMem m (Placement.sp top m.slots))) ∧
     (∀ tr, (cLTS ctx).Observes (.call mainType (.ptr p) [] [], m) tr ↔
       (Stk.lts (StackProof.tctx (Stack.sizeOf t prog'.composites) (abiCtx t ctx))).Observes
         (.call (.int p.addr) (Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))) [],
-          Raw.ofMem m) tr) := by
+          Stk.initMem m (Placement.sp top m.slots)) tr) := by
   obtain ⟨h1, s1, t1, d1, o1⟩ := toRaw_correct ht hsup habi h hsafe
   obtain ⟨h2, s2, t2, d2, o2⟩ := StackProof.stack_correct hstk h1 s1
   exact ⟨h2, s2, fun v tr => (t1 v tr).trans (t2 v tr), d1.trans d2,

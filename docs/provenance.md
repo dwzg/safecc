@@ -292,6 +292,14 @@ lemmas were designed for this project against its own languages. No
 verified compiler's proofs were consulted.
 - **Added:** 2026-12-11.
 
+Confining loads and stores to live objects (`Raw.Mem.canAccess`, and the
+stack-pointer machine's range of automatic objects) follows C17 §6.2.4p2
+and §6.5.3.2p4. Relying on that confinement to keep compiler data out of a
+program's reach follows the idea of SafeStack (Kuznetsov et al.,
+"Code-Pointer Integrity", OSDI 2014), already cited for pass 9; the check
+and its proofs were designed for this project.
+- **Added:** 2026-12-11.
+
 ## Pass 8: objects on a stack (`safecc/C/Memory.lean` `Placement.stack`, `safecc/Compiler/Stk.lean`, `safecc/Compiler/Stack.lean`)
 
 The stack pointer in `sp` (`x2`) and the 16-byte alignment of objects

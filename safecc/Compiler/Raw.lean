@@ -21,10 +21,15 @@ the memory and the values.
   allocations: their base, size and liveness. The machine keeps these slots
   to ask the oracle, and so places every object exactly where the C
   semantics does. A later pass replaces the oracle by a stack pointer.
-* **No checks.** Accesses, calls and returns do not check types, bounds or
-  liveness: a program that does not fail in the calling-convention
-  language never fails them, and the simulation proof shows that the raw
-  machine then computes the same results.
+* **One check.** Calls and returns do not check types, and accesses do not
+  check types or provenance. An access must lie inside a live allocation
+  (`Mem.canAccess`, §6.2.4p2, §6.5.3.2p4), as every access of a program
+  without undefined behaviour does: later passes keep data of their own in
+  memory (return addresses, the bytes of structures) where the program
+  then cannot reach it. A program that does not fail in the
+  calling-convention language never fails these checks, and the
+  simulation proof shows that the raw machine then computes the same
+  results.
 -/
 
 namespace safecc.Compiler.Raw
@@ -61,13 +66,17 @@ def Val.isWord : Val → Bool
 
 /-- The memory: a byte at every address, the slots of the allocations so
 far (for the oracle), the end of the address range available to
-allocations, the observable events (most recent first), and the oracle. -/
+allocations, the observable events (most recent first), the oracle, and
+the address range `[autoLo, autoHi)` of automatic objects that have no
+slot (empty here; the stack-pointer machine `Stk` allocates there). -/
 structure Mem where
   bytes : Nat → UInt8
   slots : List Slot
   limit : Nat
   events : List Event
   place : Placement
+  autoLo : Nat := 0
+  autoHi : Nat := 0
 
 instance : Inhabited Mem :=
   ⟨{ bytes := fun _ => 0, slots := [], limit := 0, events := [], place := Placement.bump }⟩
@@ -111,6 +120,13 @@ def alloc (m : Mem) (size align : Nat) : Option (Mem × AllocId × Nat) :=
 def kill (m : Mem) (id : AllocId) : Mem :=
   { m with slots := m.slots.modify id fun s => { s with live := false } }
 
+/-- Whether the `n` bytes at `a` lie inside one live allocation, or inside
+the range of automatic objects without a slot, if it is not empty: only an
+object can be accessed during its lifetime (§6.2.4p2, §6.5.3.2p4). -/
+def canAccess (m : Mem) (a n : Nat) : Bool :=
+  (m.autoLo < m.autoHi && m.autoLo ≤ a && a + n ≤ m.autoHi) ||
+    m.slots.any fun s => s.live && s.base ≤ a && a + n ≤ s.base + s.size
+
 end Mem
 
 section Actions
@@ -128,10 +144,15 @@ def sizeAlignOf (t : CType) : Act (Nat × Nat) :=
   | some p => pure p
   | none => stuck "raw: type has no size"
 
+/-- Check that the `n` bytes at `a` may be accessed (`Mem.canAccess`). -/
+def access (a n : Nat) : Act Unit := do
+  if (← get).canAccess a n then pure () else stuck "raw: access outside every object"
+
 /-- Read a value of type `t` at `a` (lvalue conversion, §6.3.2.1p2;
 `Interp.loadVal`, then `Sel.ofValue`). -/
 def loadVal (t : CType) (a : Nat) : Act Val := do
   let (s, _) ← sizeAlignOf ctx t
+  access a s
   let bs := (← get).read a s
   let n := safecc.C.Mem.leValue bs
   match t with
@@ -151,6 +172,7 @@ def storeVal (t : CType) (a : Nat) (v : Val) : Act Unit := do
     | .pointer .., .int n => pure (safecc.C.Mem.leBytes s n)
     | .composite .., .agg bs => if bs.length = s then pure bs else stuck "raw: aggregate size"
     | _, _ => stuck "raw: cannot store this value"
+  access a s
   modify fun m => m.write a bs
 
 /-- A volatile read of kind `k` at `a` (§6.7.3p7, `Interp.volatileLoad`). An
@@ -160,6 +182,7 @@ def volatileLoad (k : IntKind) (a : Nat) : Act Val := do
   let x : Int ← if inDevice ctx.platform a s then
       pure (ctx.dm.convert k (ctx.platform.input (← get).events.reverse a s))
     else do
+      access a s
       let n := safecc.C.Mem.leValue ((← get).read a s)
       pure (if k = .bool then (n : Int) else ctx.dm.convert k n)
   modify fun m => { m with events := .vread a s x :: m.events }
@@ -173,7 +196,9 @@ def volatileStore (k : IntKind) (a : Nat) (v : Val) : Act Unit := do
     | .int n => pure (ctx.dm.convert k (ctx.dm.convert k n))
     | _ => stuck "raw: volatile store of a non-word"
   if inDevice ctx.platform a s then pure ()
-  else modify fun m => m.write a (safecc.C.Mem.leBytes s (x % (2 : Int) ^ (8 * s)).toNat)
+  else do
+    access a s
+    modify fun m => m.write a (safecc.C.Mem.leBytes s (x % (2 : Int) ^ (8 * s)).toNat)
   modify fun m => { m with events := .vwrite a s x :: m.events }
 
 /-- Allocate one object (§6.2.4p2). -/

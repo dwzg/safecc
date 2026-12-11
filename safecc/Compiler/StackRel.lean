@@ -117,10 +117,44 @@ theorem top_frame (q E : Nat) (P : List AllocId) (bs : List Blk) (sc : List Raw.
 /-! ## The invariant under changes of memory -/
 
 theorem Good.of_slots {top : Nat} {S0 : List Slot} {M M' : Raw.Mem} {bs : List Blk}
-    (h : Good top S0 M bs) (e : M'.slots = M.slots) : Good top S0 M' bs := by
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := h
+    (h : Good top S0 M bs) (e : M'.slots = M.slots) (e' : M'.autoHi = M.autoHi) :
+    Good top S0 M' bs := by
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := h
   exact ⟨by rw [e]; exact h1, h2, by rw [e]; exact h3, by rw [e]; exact h4,
-    by rw [e]; exact h5, h6, h7⟩
+    by rw [e]; exact h5, h6, h7, by rw [e]; exact h8, by rw [e']; exact h9⟩
+
+theorem Good.of_only {top : Nat} {S0 : List Slot} {M M' : Raw.Mem} {bs : List Blk}
+    (h : Good top S0 M bs) (e : M' = withSP M' M.slots M.place M.autoLo M.autoHi) :
+    Good top S0 M' bs :=
+  h.of_slots (by rw [e]) (by rw [e])
+
+/-- Every access the raw machine allows is allowed by the stack-pointer
+machine: a live allocation of start-up is one of its slots, and every other
+lies in a block, between the stack pointer and start-up's (§6.2.4p2). -/
+theorem good_wider {top : Nat} {S0 : List Slot} {M : Raw.Mem} {bs : List Blk}
+    (h : Good top S0 M bs) : Wider M S0 (Placement.sp top M.slots) (Placement.sp top S0) := by
+  intro a n hc
+  simp only [Raw.Mem.canAccess, h.auto, Nat.not_lt_zero, decide_false, Bool.false_and,
+    Bool.false_or, List.any_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hc
+  obtain ⟨s, hs, ⟨hl, h1⟩, h2⟩ := hc
+  obtain ⟨i, hi, e⟩ := List.getElem_of_mem hs
+  have e' : M.slots[i]? = some s := by rw [List.getElem?_eq_getElem hi, e]
+  rcases Nat.lt_or_ge i S0.length with hlt | hge
+  · have hs0 : s ∈ S0 := by
+      rw [h.pre i hlt] at e'
+      exact List.mem_of_getElem? e'
+    simp only [Raw.Mem.canAccess, Bool.or_eq_true, List.any_eq_true, Bool.and_eq_true,
+      decide_eq_true_eq]
+    exact .inr ⟨s, hs0, ⟨hl, h1⟩, h2⟩
+  · obtain ⟨b, hb, hib⟩ := h.only i s hge e' hl
+    obtain ⟨-, s', e2, -, f1, f2⟩ := h.mem b hb i hib
+    rw [e'] at e2
+    cases e2
+    have f3 := h.fit b hb i hib s e'
+    obtain ⟨c1, c2⟩ := (chain_le h.chain).2 b hb
+    rw [good_sp h]
+    simp only [Raw.Mem.canAccess, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq]
+    exact .inl ⟨⟨by omega, by omega⟩, by omega⟩
 
 /-- An empty block at the stack pointer. -/
 theorem good_push {top : Nat} {S0 : List Slot} {M : Raw.Mem} {bs : List Blk}
@@ -130,7 +164,8 @@ theorem good_push {top : Nat} {S0 : List Slot} {M : Raw.Mem} {bs : List Blk}
     rcases List.eq_nil_or_concat bs with rfl | ⟨bs', b, rfl⟩
     · exact h.start
     · rw [List.concat_eq_append, topOf_append]; exact h.align b (by simp)
-  refine ⟨h.pre, chain_append.2 ⟨h.chain, rfl, Nat.le_refl _⟩, ?_, ?_, ?_, ?_, h.start⟩
+  refine ⟨h.pre, chain_append.2 ⟨h.chain, rfl, Nat.le_refl _⟩, ?_, ?_, ?_, ?_, h.start, ?_,
+    h.auto⟩
   · intro b hb x hx
     rcases List.mem_append.1 hb with hb | hb
     · exact h.mem b hb x hx
@@ -146,9 +181,18 @@ theorem good_push {top : Nat} {S0 : List Slot} {M : Raw.Mem} {bs : List Blk}
     rcases List.mem_append.1 hb with hb | hb
     · exact h.align b hb
     · simp only [List.mem_singleton] at hb; subst hb; exact hmod
+  · intro b hb x hx
+    rcases List.mem_append.1 hb with hb | hb
+    · exact h.fit b hb x hx
+    · simp only [List.mem_singleton] at hb; subst hb; cases hx
 
-/-- The memory `M'` differs from `M` at most in its slots. -/
-abbrev Only (M M' : Raw.Mem) : Prop := M' = withSP M M'.slots M.place
+theorem only_trans {M M1 M2 : Raw.Mem} (h1 : Only M M1) (h2 : Only M1 M2) : Only M M2 := by
+  have e1 : M1.place = M.place := by rw [h1]
+  have e2 : M1.autoLo = M.autoLo := by rw [h1]
+  have e3 : M1.autoHi = M.autoHi := by rw [h1]
+  show M2 = withSP M M2.slots M.place M.autoLo M.autoHi
+  rw [← e1, ← e2, ← e3]
+  exact h2.trans (by rw [h1])
 
 theorem kills_only (ids : List AllocId) (M : Raw.Mem) : Only M (ids.foldl Raw.Mem.kill M) := by
   rw [kills_other ids M]
@@ -239,10 +283,11 @@ theorem lookupFun_of {B : Type} (ctx : Ctx B) (a : Nat) (M : Raw.Mem) (id : Allo
 /-- The function at an address is found from the start-up allocations
 alone. -/
 theorem lookupFun_sim {ctx : Ctx Graph} {top : Nat} {S0 : List Slot} {M M1 : Raw.Mem}
-    {bs : List Blk} {a : Nat} {f : Sel.FunDef} (P : Placement) (hg : Good top S0 M bs)
+    {bs : List Blk} {a : Nat} {f : Sel.FunDef} (P : Placement) (lo hi : Nat) (hg : Good top S0 M bs)
     (hf : ∀ e ∈ ctx.funcs, e.1 < S0.length) (h : Raw.lookupFun ctx a M = .ok (f, M1)) :
     M1 = M ∧ (∃ e ∈ ctx.funcs, e.2 = f ∧ (S0[e.1]?).map (·.base) = some a) ∧
-      Raw.lookupFun (tctx sz ctx) a (withSP M S0 P) = .ok (Stack.trFun sz f, withSP M S0 P) := by
+      Raw.lookupFun (tctx sz ctx) a (withSP M S0 P lo hi) =
+        .ok (Stack.trFun sz f, withSP M S0 P lo hi) := by
   unfold Raw.lookupFun at h ⊢
   obtain ⟨M2, M3, h1, h2⟩ := rbind_ok h
   cases h1

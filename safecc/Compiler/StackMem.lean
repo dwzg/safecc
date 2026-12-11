@@ -162,7 +162,7 @@ theorem chain_attained {q : Nat} {bs : List Blk} (h : Chain q bs) :
 /-! ## The invariant -/
 
 /-- The live allocations after start-up's `S0` lie in the blocks `bs`, below
-the stack pointer of `S0`. -/
+the stack pointer of `S0`, each within its block. -/
 structure Good (top : Nat) (S0 : List Slot) (M : Raw.Mem) (bs : List Blk) : Prop where
   pre : ∀ i < S0.length, M.slots[i]? = S0[i]?
   chain : Chain (Placement.sp top S0) bs
@@ -173,6 +173,9 @@ structure Good (top : Nat) (S0 : List Slot) (M : Raw.Mem) (bs : List Blk) : Prop
     ∃ b ∈ bs, id ∈ b.ids
   align : ∀ b ∈ bs, b.lo % 16 = 0
   start : Placement.sp top S0 % 16 = 0
+  fit : ∀ b ∈ bs, ∀ id ∈ b.ids, ∀ s, M.slots[id]? = some s → s.base + s.size ≤ b.hi
+  /-- The raw machine has no range of automatic objects. -/
+  auto : M.autoHi = 0
 
 theorem split_slots {S0 : List Slot} {M : Raw.Mem} (pre : ∀ i < S0.length, M.slots[i]? = S0[i]?) :
     M.slots = S0 ++ M.slots.drop S0.length := by
@@ -266,7 +269,7 @@ theorem alloc_good {top : Nat} {S0 : List Slot} {M M' : Raw.Mem} {bs : List Blk}
     have new : (M.slots ++ [(⟨(b.lo - max s 1 - 1) / 16 * 16, max s 1, true⟩ : Slot)])[
         M.slots.length]? = some ⟨(b.lo - max s 1 - 1) / 16 * 16, max s 1, true⟩ := by simp
     have below := chain_below h.chain
-    refine ⟨fun i hi => ?_, ?_, ?_, ?_, ?_, ?_, h.start⟩
+    refine ⟨fun i hi => ?_, ?_, ?_, ?_, ?_, ?_, h.start, ?_, h.auto⟩
     · show (M.slots ++ _)[i]? = _
       rw [old i (by omega)]; exact h.pre i hi
     · refine chain_append.2 ⟨c1, c2, ?_⟩
@@ -315,6 +318,31 @@ theorem alloc_good {top : Nat} {S0 : List Slot} {M M' : Raw.Mem} {bs : List Blk}
         subst hb'
         show (b.lo - max s 1 - 1) / 16 * 16 % 16 = 0
         omega
+    · intro b' hb' x hx s' e
+      rcases Nat.lt_or_ge x M.slots.length with hlt | hge
+      · have e' : M.slots[x]? = some s' := by rw [← old x hlt]; exact e
+        rcases List.mem_append.1 hb' with hb' | hb'
+        · exact h.fit b' (List.mem_append_left _ hb') x hx s' e'
+        · simp only [List.mem_singleton] at hb'
+          subst hb'
+          rcases List.mem_cons.1 hx with rfl | hx
+          · have := (List.getElem?_eq_some_iff.1 e').1
+            omega
+          · exact h.fit b (by simp) x hx s' e'
+      · have : x = M.slots.length := by
+          have := (List.getElem?_eq_some_iff.1 e).1
+          simp at this; exact Nat.le_antisymm (Nat.lt_succ_iff.1 this) hge
+        subst this
+        rw [new] at e
+        cases e
+        rcases List.mem_append.1 hb' with hb' | hb'
+        · obtain ⟨-, s2, e2, -⟩ := h.mem b' (List.mem_append_left _ hb') _ hx
+          have := (List.getElem?_eq_some_iff.1 e2).1
+          omega
+        · simp only [List.mem_singleton] at hb'
+          subst hb'
+          show (b.lo - max s 1 - 1) / 16 * 16 + max s 1 ≤ b.hi
+          omega
   · cases ha
 
 /-! ## Ending lifetimes -/
@@ -358,7 +386,8 @@ theorem kill_good {top : Nat} {S0 : List Slot} {M : Raw.Mem} {bs : List Blk} {b 
     rw [kills_slots]
     cases M.slots[x]? <;> simp [hx]
   refine ⟨fun i hi => ?_, (chain_append.1 h.chain).1, ?_, ?_, ?_,
-    fun b' hb' => h.align b' (List.mem_append_left _ hb'), h.start⟩
+    fun b' hb' => h.align b' (List.mem_append_left _ hb'), h.start, ?_,
+    by rw [kills_other]; exact h.auto⟩
   · rw [same i fun hx => by
       obtain ⟨n0, -⟩ := h.mem b (by simp) i hx
       omega]
@@ -386,5 +415,8 @@ theorem kill_good {top : Nat} {S0 : List Slot} {M : Raw.Mem} {bs : List Blk} {b 
       · simp only [List.mem_singleton] at hb'
         subst hb'
         exact absurd hx' hxb
+  · intro b' hb' x hx s e
+    rw [same x (disj b' hb' x hx)] at e
+    exact h.fit b' (List.mem_append_left _ hb') x hx s e
 
 end safecc.Compiler.StackProof

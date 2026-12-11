@@ -43,49 +43,50 @@ theorem rpure_ok {α : Type} {a b : α} {M M' : Raw.Mem}
     (h : (pure a : Raw.Act α) M = .ok (b, M')) : b = a ∧ M' = M := by
   cases h; exact ⟨rfl, rfl⟩
 
-/-- The memory `M` with the slots `S` and the oracle `P`. -/
-abbrev withSP (M : Raw.Mem) (S : List Slot) (P : Placement) : Raw.Mem :=
-  { M with slots := S, place := P }
+/-- The memory `M` with the slots `S`, the oracle `P` and the range
+`[lo, hi)` of automatic objects. -/
+abbrev withSP (M : Raw.Mem) (S : List Slot) (P : Placement) (lo hi : Nat) : Raw.Mem :=
+  { M with slots := S, place := P, autoLo := lo, autoHi := hi }
 
 /-! ## Blindness -/
 
-/-- An action that neither reads nor writes the slots and the oracle. -/
+/-- An action that neither reads nor writes the slots, the oracle and the
+range of automatic objects. -/
 def Blind {α : Type} (x : Raw.Act α) : Prop :=
-  ∀ (M : Raw.Mem) (S : List Slot) (P : Placement),
-    x (withSP M S P) = (x M).map fun p => (p.1, withSP p.2 S P)
+  ∀ (M : Raw.Mem) (S : List Slot) (P : Placement) (lo hi : Nat),
+    x (withSP M S P lo hi) = (x M).map fun p => (p.1, withSP p.2 S P lo hi)
+
+/-- The memory `M'` differs from `M` at most in its slots. -/
+abbrev Only (M M' : Raw.Mem) : Prop := M' = withSP M M'.slots M.place M.autoLo M.autoHi
 
 theorem Blind.keeps {α : Type} {x : Raw.Act α} (h : Blind x) {M M1 : Raw.Mem} {a : α}
-    (hx : x M = .ok (a, M1)) : M1 = withSP M1 M.slots M.place := by
-  have e := h M M.slots M.place
-  have : withSP M M.slots M.place = M := rfl
+    (hx : x M = .ok (a, M1)) : M1 = withSP M1 M.slots M.place M.autoLo M.autoHi := by
+  have e := h M M.slots M.place M.autoLo M.autoHi
+  have : withSP M M.slots M.place M.autoLo M.autoHi = M := rfl
   rw [this, hx] at e
   simp only [Except.map, Except.ok.injEq] at e
   exact (Prod.mk.injEq _ _ _ _ ▸ e).2
 
-theorem Blind.slots {α : Type} {x : Raw.Act α} (h : Blind x) {M M1 : Raw.Mem} {a : α}
-    (hx : x M = .ok (a, M1)) : M1.slots = M.slots ∧ M1.place = M.place := by
-  rw [h.keeps hx]; exact ⟨rfl, rfl⟩
-
 theorem Blind.run {α : Type} {x : Raw.Act α} (h : Blind x) {M M1 : Raw.Mem} {a : α}
-    (hx : x M = .ok (a, M1)) (S : List Slot) (P : Placement) :
-    x (withSP M S P) = .ok (a, withSP M1 S P) := by
-  rw [h M S P, hx]; rfl
+    (hx : x M = .ok (a, M1)) (S : List Slot) (P : Placement) (lo hi : Nat) :
+    x (withSP M S P lo hi) = .ok (a, withSP M1 S P lo hi) := by
+  rw [h M S P lo hi, hx]; rfl
 
-theorem blind_pure {α : Type} (a : α) : Blind (pure a : Raw.Act α) := fun _ _ _ => rfl
+theorem blind_pure {α : Type} (a : α) : Blind (pure a : Raw.Act α) := fun _ _ _ _ _ => rfl
 
 theorem blind_throw {α : Type} (e : safecc.C.Fault) : Blind (throw e : Raw.Act α) :=
-  fun _ _ _ => rfl
+  fun _ _ _ _ _ => rfl
 
 theorem blind_stuck {α : Type} (msg : String) : Blind (Raw.stuck msg : Raw.Act α) :=
-  fun _ _ _ => rfl
+  fun _ _ _ _ _ => rfl
 
 theorem blind_bind {α β : Type} {x : Raw.Act α} {f : α → Raw.Act β} (hx : Blind x)
     (hf : ∀ a, Blind (f a)) : Blind (x >>= f) := by
-  intro M S P
-  rw [rbind_def, rbind_def, hx M S P]
+  intro M S P lo hi
+  rw [rbind_def, rbind_def, hx M S P lo hi]
   cases x M with
   | error e => rfl
-  | ok p => exact hf p.1 p.2 S P
+  | ok p => exact hf p.1 p.2 S P lo hi
 
 theorem blind_ite {α : Type} {c : Prop} [Decidable c] {x y : Raw.Act α} (hx : Blind x)
     (hy : Blind y) : Blind (if c then x else y) := by
@@ -94,18 +95,99 @@ theorem blind_ite {α : Type} {c : Prop} [Decidable c] {x y : Raw.Act α} (hx : 
   · exact hy
 
 theorem blind_modify (f : Raw.Mem → Raw.Mem)
-    (hf : ∀ M S P, f (withSP M S P) = withSP (f M) S P) : Blind (modify f : Raw.Act PUnit) := by
-  intro M S P
-  show Except.ok ((), f (withSP M S P)) = Except.ok ((), withSP (f M) S P)
+    (hf : ∀ M S P lo hi, f (withSP M S P lo hi) = withSP (f M) S P lo hi) :
+    Blind (modify f : Raw.Act PUnit) := by
+  intro M S P lo hi
+  show Except.ok ((), f (withSP M S P lo hi)) = Except.ok ((), withSP (f M) S P lo hi)
   rw [hf]
 
 /-- Reading the memory for something other than the slots. -/
 theorem blind_get {α : Type} (f : Raw.Mem → Raw.Act α)
-    (hf : ∀ M S P, f (withSP M S P) = f M) (hb : ∀ M, Blind (f M)) :
+    (hf : ∀ M S P lo hi, f (withSP M S P lo hi) = f M) (hb : ∀ M, Blind (f M)) :
     Blind (get >>= f) := by
-  intro M S P
-  show f (withSP M S P) (withSP M S P) = (f M M).map _
+  intro M S P lo hi
+  show f (withSP M S P lo hi) (withSP M S P lo hi) = (f M M).map _
   rw [hf, hb]
+
+/-! ## Accesses
+
+A load or store checks that its bytes may be accessed (`Raw.Mem.canAccess`),
+so it is not blind. It succeeds as well on a memory that allows more
+accesses (`Fwd`). -/
+
+/-- The slots `S` and the range `[lo, hi)` allow every access `M` allows. -/
+def Wider (M : Raw.Mem) (S : List Slot) (lo hi : Nat) : Prop :=
+  ∀ a n, M.canAccess a n = true → (withSP M S M.place lo hi).canAccess a n = true
+
+/-- An action that writes neither the slots, nor the oracle, nor the range
+of automatic objects, and that does the same on a memory that allows more
+accesses. -/
+def Fwd {α : Type} (x : Raw.Act α) : Prop :=
+  ∀ (M : Raw.Mem) (a : α) (M1 : Raw.Mem), x M = .ok (a, M1) →
+    M1 = withSP M1 M.slots M.place M.autoLo M.autoHi ∧
+      ∀ (S : List Slot) (P : Placement) (lo hi : Nat), Wider M S lo hi →
+        x (withSP M S P lo hi) = .ok (a, withSP M1 S P lo hi)
+
+theorem Fwd.keeps {α : Type} {x : Raw.Act α} (h : Fwd x) {M M1 : Raw.Mem} {a : α}
+    (hx : x M = .ok (a, M1)) : M1 = withSP M1 M.slots M.place M.autoLo M.autoHi :=
+  (h M a M1 hx).1
+
+theorem Fwd.run {α : Type} {x : Raw.Act α} (h : Fwd x) {M M1 : Raw.Mem} {a : α}
+    (hx : x M = .ok (a, M1)) {S : List Slot} {lo hi : Nat} (hw : Wider M S lo hi)
+    (P : Placement) : x (withSP M S P lo hi) = .ok (a, withSP M1 S P lo hi) :=
+  (h M a M1 hx).2 S P lo hi hw
+
+theorem Blind.fwd {α : Type} {x : Raw.Act α} (h : Blind x) : Fwd x :=
+  fun _ _ _ hx => ⟨h.keeps hx, fun S P lo hi _ => h.run hx S P lo hi⟩
+
+theorem wider_keeps {M M1 : Raw.Mem} (e : M1 = withSP M1 M.slots M.place M.autoLo M.autoHi)
+    {S : List Slot} {lo hi : Nat} (hw : Wider M S lo hi) : Wider M1 S lo hi := by
+  intro a n h
+  have : M1.canAccess a n = M.canAccess a n := by rw [e]; rfl
+  rw [this] at h
+  exact hw a n h
+
+theorem fwd_bind {α β : Type} {x : Raw.Act α} {f : α → Raw.Act β} (hx : Fwd x)
+    (hf : ∀ a, Fwd (f a)) : Fwd (x >>= f) := by
+  intro M b M2 h
+  obtain ⟨a, M1, h1, h2⟩ := rbind_ok h
+  have k1 := hx.keeps h1
+  have k2 := (hf a).keeps h2
+  refine ⟨?_, fun S P lo hi hw => ?_⟩
+  · rw [k2]
+    have e1 : M1.slots = M.slots := by rw [k1]
+    have e2 : M1.place = M.place := by rw [k1]
+    have e3 : M1.autoLo = M.autoLo := by rw [k1]
+    have e4 : M1.autoHi = M.autoHi := by rw [k1]
+    rw [e1, e2, e3, e4]
+  · rw [rbind_of (hx.run h1 hw P)]
+    exact (hf a).run h2 (wider_keeps k1 hw) P
+
+theorem fwd_ite {α : Type} {c : Prop} [Decidable c] {x y : Raw.Act α} (hx : Fwd x)
+    (hy : Fwd y) : Fwd (if c then x else y) := by
+  split
+  · exact hx
+  · exact hy
+
+theorem fwd_access (a n : Nat) : Fwd (Raw.access a n) := by
+  intro M u M1 h
+  unfold Raw.access at h
+  obtain ⟨M2, M3, h1, h2⟩ := rbind_ok h
+  cases h1
+  revert h2
+  cases hc : M.canAccess a n with
+  | false => intro h2; cases h2
+  | true =>
+    intro h2
+    obtain ⟨-, e⟩ := rpure_ok h2
+    subst M1
+    refine ⟨rfl, fun S P lo hi hw => ?_⟩
+    unfold Raw.access
+    have hc' : (withSP M S P lo hi).canAccess a n = true := hw a n hc
+    change (if (withSP M S P lo hi).canAccess a n = true then (pure () : Raw.Act Unit)
+      else Raw.stuck "raw: access outside every object") (withSP M S P lo hi) = _
+    simp only [hc', ↓reduceIte]
+    rfl
 
 /-! ## The primitive actions -/
 
@@ -119,52 +201,60 @@ theorem blind_sizeAlignOf (t : CType) : Blind (Raw.sizeAlignOf ctx t) := by
   · exact blind_pure _
   · exact blind_stuck _
 
-theorem blind_loadVal (t : CType) (a : Nat) : Blind (Raw.loadVal ctx t a) := by
-  intro M S P
-  unfold Raw.loadVal Raw.sizeAlignOf
-  cases safecc.C.sizeAlign ctx.dm ctx.tenv t <;> cases t <;> rfl
+theorem fwd_loadVal (t : CType) (a : Nat) : Fwd (Raw.loadVal ctx t a) := by
+  unfold Raw.loadVal
+  refine fwd_bind (blind_sizeAlignOf ctx t).fwd fun p => ?_
+  rcases p with ⟨s, al⟩
+  refine fwd_bind (fwd_access a s) fun _ => Blind.fwd ?_
+  refine blind_get _ (fun _ _ _ _ _ => rfl) fun M => ?_
+  cases t <;> first | exact blind_pure _ | exact blind_stuck _
 
 theorem blind_write (a : Nat) (bs : List UInt8) :
     Blind (modify fun m => m.write a bs : Raw.Act PUnit) :=
-  blind_modify _ fun _ _ _ => rfl
+  blind_modify _ fun _ _ _ _ _ => rfl
 
-theorem blind_storeVal (t : CType) (a : Nat) (v : Raw.Val) : Blind (Raw.storeVal ctx t a v) := by
+theorem fwd_storeVal (t : CType) (a : Nat) (v : Raw.Val) : Fwd (Raw.storeVal ctx t a v) := by
   unfold Raw.storeVal
-  refine blind_bind (blind_sizeAlignOf ctx t) fun p => ?_
+  refine fwd_bind (blind_sizeAlignOf ctx t).fwd fun p => ?_
   rcases p with ⟨s, al⟩
   dsimp only
+  have hw : ∀ bs : List UInt8, Fwd (Raw.access a s >>= fun _ => modify fun m => m.write a bs) :=
+    fun bs => fwd_bind (fwd_access a s) fun _ => (blind_write _ _).fwd
   cases t <;> cases v <;> first
-    | exact blind_bind (blind_pure _) fun _ => blind_write _ _
-    | exact blind_bind (blind_stuck _) fun _ => blind_write _ _
-    | exact blind_ite (blind_bind (blind_pure _) fun _ => blind_write _ _)
-        (blind_bind (blind_stuck _) fun _ => blind_write _ _)
+    | exact fwd_bind (blind_pure _).fwd fun bs => hw bs
+    | exact fwd_bind (blind_stuck _).fwd fun bs => hw bs
+    | exact fwd_ite (fwd_bind (blind_pure _).fwd fun bs => hw bs)
+        (fwd_bind (blind_stuck _).fwd fun bs => hw bs)
 
 theorem blind_events (f : List safecc.C.Event → List safecc.C.Event) :
     Blind (modify fun m => { m with events := f m.events } : Raw.Act PUnit) :=
-  blind_modify _ fun _ _ _ => rfl
+  blind_modify _ fun _ _ _ _ _ => rfl
 
-theorem blind_volatileLoad (k : safecc.C.IntKind) (a : Nat) :
-    Blind (Raw.volatileLoad ctx k a) := by
+theorem fwd_volatileLoad (k : safecc.C.IntKind) (a : Nat) :
+    Fwd (Raw.volatileLoad ctx k a) := by
   unfold Raw.volatileLoad
-  refine blind_bind (blind_sizeAlignOf ctx _) fun p => ?_
+  refine fwd_bind (blind_sizeAlignOf ctx _).fwd fun p => ?_
   rcases p with ⟨s, al⟩
   dsimp only
-  split <;>
-  exact blind_get _ (fun _ _ _ => rfl) fun _ => blind_bind (blind_pure _) fun _ =>
-    blind_bind (blind_events _) fun _ => blind_pure _
+  refine fwd_ite ?_ ?_
+  · exact (blind_get _ (fun _ _ _ _ _ => rfl) fun _ => blind_bind (blind_pure _) fun _ =>
+      blind_bind (blind_events _) fun _ => blind_pure _).fwd
+  · exact fwd_bind (fwd_access a s) fun _ => (blind_get _ (fun _ _ _ _ _ => rfl) fun _ =>
+      blind_bind (blind_pure _) fun _ => blind_bind (blind_events _) fun _ => blind_pure _).fwd
 
-theorem blind_volatileStore (k : safecc.C.IntKind) (a : Nat) (v : Raw.Val) :
-    Blind (Raw.volatileStore ctx k a v) := by
+theorem fwd_volatileStore (k : safecc.C.IntKind) (a : Nat) (v : Raw.Val) :
+    Fwd (Raw.volatileStore ctx k a v) := by
   unfold Raw.volatileStore
-  refine blind_bind (blind_sizeAlignOf ctx _) fun p => ?_
+  refine fwd_bind (blind_sizeAlignOf ctx _).fwd fun p => ?_
   rcases p with ⟨s, al⟩
   dsimp only
   cases v <;> first
-    | exact blind_stuck _
-    | exact blind_bind (blind_stuck _) fun _ => blind_bind
-        (blind_ite (blind_pure _) (blind_write _ _)) fun _ => blind_events _
-    | exact blind_bind (blind_pure _) fun _ => blind_ite (blind_events _)
-        (blind_bind (blind_write _ _) fun _ => blind_events _)
+    | exact fwd_bind (blind_pure _).fwd fun _ => fwd_ite (blind_events _).fwd
+        (fwd_bind (fwd_access a s) fun _ => (blind_bind (blind_write _ _) fun _ =>
+          blind_events _).fwd)
+    | exact fwd_bind (blind_stuck _).fwd fun _ => fwd_ite (blind_events _).fwd
+        (fwd_bind (fwd_access a s) fun _ => (blind_bind (blind_write _ _) fun _ =>
+          blind_events _).fwd)
 
 theorem blind_lookupVar (env : Raw.Env) (x : Ident) : Blind (Raw.lookupVar ctx env x) := by
   unfold Raw.lookupVar
@@ -178,31 +268,31 @@ theorem blind_funcVal (f : Ident) : Blind (Raw.funcVal ctx f) := by
   · exact blind_pure _
   · exact blind_stuck _
 
-/-- Every operation is blind to the slots. -/
-theorem blind_eval (env : Raw.Env) (r : Raw.Regs) (o : Op) : Blind (Raw.Op.eval ctx env r o) := by
+/-- Every operation does the same on a memory that allows more accesses. -/
+theorem fwd_eval (env : Raw.Env) (r : Raw.Regs) (o : Op) : Fwd (Raw.Op.eval ctx env r o) := by
   cases o with
-  | li => exact blind_pure _
-  | mv => exact blind_pure _
-  | alu => exact blind_ite (blind_pure _) (blind_stuck _)
-  | alui => exact blind_ite (blind_pure _) (blind_stuck _)
-  | ext => exact blind_ite (blind_pure _) (blind_stuck _)
-  | la d x => exact blind_bind (blind_lookupVar ctx env x) fun _ => blind_pure _
-  | lfun d f => exact blind_bind (blind_funcVal ctx f) fun _ => blind_pure _
+  | li => exact (blind_pure _).fwd
+  | mv => exact (blind_pure _).fwd
+  | alu => exact (blind_ite (blind_pure _) (blind_stuck _)).fwd
+  | alui => exact (blind_ite (blind_pure _) (blind_stuck _)).fwd
+  | ext => exact (blind_ite (blind_pure _) (blind_stuck _)).fwd
+  | la d x => exact (blind_bind (blind_lookupVar ctx env x) fun _ => blind_pure _).fwd
+  | lfun d f => exact (blind_bind (blind_funcVal ctx f) fun _ => blind_pure _).fwd
   | toInt d a =>
     simp only [Raw.Op.eval]
     split
-    · exact blind_pure _
-    · exact blind_stuck _
+    · exact (blind_pure _).fwd
+    · exact (blind_stuck _).fwd
   | toPtr d a =>
     simp only [Raw.Op.eval]
     split
-    · exact blind_pure _
-    · exact blind_stuck _
-  | load d t a off => exact blind_bind (blind_loadVal ctx t _) fun _ => blind_pure _
-  | store t a off b => exact blind_bind (blind_storeVal ctx t _ _) fun _ => blind_pure _
-  | vload d k a => exact blind_bind (blind_volatileLoad ctx k _) fun _ => blind_pure _
-  | vstore k a b => exact blind_bind (blind_volatileStore ctx k _ _) fun _ => blind_pure _
-  | call => exact blind_stuck _
+    · exact (blind_pure _).fwd
+    · exact (blind_stuck _).fwd
+  | load d t a off => exact fwd_bind (fwd_loadVal ctx t _) fun _ => (blind_pure _).fwd
+  | store t a off b => exact fwd_bind (fwd_storeVal ctx t _ _) fun _ => (blind_pure _).fwd
+  | vload d k a => exact fwd_bind (fwd_volatileLoad ctx k _) fun _ => (blind_pure _).fwd
+  | vstore k a b => exact fwd_bind (fwd_volatileStore ctx k _ _) fun _ => (blind_pure _).fwd
+  | call => exact (blind_stuck _).fwd
 
 /-- Operations do not look at the function bodies. -/
 theorem eval_ctx {B' : Type} (ctx' : Ctx B') (h1 : ctx'.platform = ctx.platform)
@@ -261,7 +351,7 @@ theorem allocObjects_good {B : Type} (ctx : Ctx B) (sz : CType → Nat)
       (Stack.place sz decls Lenv d).2 ≤ E ∧
       (d < (Stack.place sz decls Lenv d).2 → 4096 ≤ E - (Stack.place sz decls Lenv d).2) ∧
       Good top S0 M' (bs ++ [⟨r.2, E - (Stack.place sz decls Lenv d).2, hi⟩]) ∧
-      M' = withSP M M'.slots M.place := by
+      Only M M' := by
   unfold Raw.allocObjects at hx
   generalize hI : ([] : List AllocId) = ids0 at hx hg
   clear hI

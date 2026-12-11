@@ -185,6 +185,43 @@ theorem decodePtr_rel {m : Mem} {bs : List MemByte} {cs : List UInt8} {q : Point
     · cases h; exact hi _
   · cases h; exact hi _
 
+/-- An access the C memory allows is allowed by the raw memory: it lies
+inside a live allocation (§6.2.4p2). -/
+theorem check_access {m : Mem} {M : Raw.Mem} (hr : MR m M) {p : Pointer} {n al : Nat}
+    {r : AllocId × Nat} (h : m.check p n al = .ok r) : M.canAccess p.addr n = true := by
+  obtain ⟨id, off⟩ := r
+  obtain ⟨a, ha, -, hl, -, h1, h2, -, -⟩ := Mem.check_some h
+  simp only [Raw.Mem.canAccess, Bool.or_eq_true, List.any_eq_true, hr.slots]
+  right
+  exact ⟨a.slot, List.mem_map.2 ⟨a, List.mem_of_getElem? ha, rfl⟩, by
+    simp [Allocation.slot, hl, h1, h2]⟩
+
+theorem raccess_eq {M : Raw.Mem} {a n : Nat} (h : M.canAccess a n = true) :
+    Raw.access a n M = .ok ((), M) := by
+  unfold Raw.access
+  rw [rbind_of (rget_eq M)]
+  simp only [h, ↓reduceIte]
+  rfl
+
+theorem loadBytes_access {m : Mem} {M : Raw.Mem} (hr : MR m M) {p : Pointer} {n al : Nat}
+    {bs : List MemByte} (h : m.loadBytes p n al = .ok bs) : M.canAccess p.addr n = true := by
+  unfold Mem.loadBytes at h
+  simp only [bind, Except.bind] at h
+  split at h
+  · cases h
+  · rename_i r hc
+    exact check_access hr hc
+
+theorem storeBytes_access {m m' : Mem} {M : Raw.Mem} (hr : MR m M) {p : Pointer}
+    {bs : List MemByte} {al : Nat} (h : m.storeBytes p bs al = .ok m') :
+    M.canAccess p.addr bs.length = true := by
+  unfold Mem.storeBytes at h
+  simp only [bind, Except.bind] at h
+  split at h
+  · cases h
+  · rename_i r hc
+    exact check_access hr hc
+
 theorem raw_xlen (ctx : Ctx Sel.Graph) : Raw.xlen ctx = Sel.xlen ctx := rfl
 
 theorem loadVal_sim (ctx : Ctx Sel.Graph) (hX : Sel.xlen ctx = X) (t : CType) (p : Pointer) :
@@ -204,6 +241,7 @@ theorem loadVal_sim (ctx : Ctx Sel.Graph) (hX : Sel.xlen ctx = X) (t : CType) (p
   obtain ⟨hb, rfl⟩ := liftUB_ok h3
   have hbc := loadBytes_rel hr hi.wf hb
   have hlen : bs.length = s := by rw [hbc.1]; simp
+  have hacc := loadBytes_access hr hb
   cases t with
   | int k =>
     dsimp only at h
@@ -212,7 +250,8 @@ theorem loadVal_sim (ctx : Ctx Sel.Graph) (hX : Sel.xlen ctx = X) (t : CType) (p
     obtain ⟨rfl, rfl⟩ := pure_ok h5
     refine ⟨.int (ofInt (Raw.xlen ctx) (if k = .bool then (Mem.leValue (M.read p.addr s) : Int)
       else ctx.dm.convert k (Mem.leValue (M.read p.addr s)))), M, ?_, ?_, hr, hi⟩
-    · simp only [Raw.loadVal, Raw.sizeAlignOf, hs]; rfl
+    · simp only [Raw.loadVal, Raw.sizeAlignOf, hs]; rw [rbind_of (rpure_eq _ _)]; dsimp only
+      rw [rbind_of (raccess_eq hacc)]; rfl
     rw [decodeInt_rel hx hbc, raw_xlen, hX]
     exact .int _
   | pointer q t' =>
@@ -221,7 +260,8 @@ theorem loadVal_sim (ctx : Ctx Sel.Graph) (hX : Sel.xlen ctx = X) (t : CType) (p
     obtain ⟨hx, rfl⟩ := liftUB_ok h4
     obtain ⟨rfl, rfl⟩ := pure_ok h5
     refine ⟨.int (Mem.leValue (M.read p.addr s)), M, ?_, ?_, hr, hi⟩
-    · simp only [Raw.loadVal, Raw.sizeAlignOf, hs]; rfl
+    · simp only [Raw.loadVal, Raw.sizeAlignOf, hs]; rw [rbind_of (rpure_eq _ _)]; dsimp only
+      rw [rbind_of (raccess_eq hacc)]; rfl
     have hs' : s = ctx.dm.sizeofPointer := by
       simp only [safecc.C.sizeAlign, Option.some.injEq, Prod.mk.injEq] at hs
       exact hs.1.symm
@@ -231,8 +271,9 @@ theorem loadVal_sim (ctx : Ctx Sel.Graph) (hX : Sel.xlen ctx = X) (t : CType) (p
   | composite kd tag =>
     dsimp only at h
     obtain ⟨rfl, rfl⟩ := pure_ok h
-    exact ⟨.agg (M.read p.addr s), M, by simp only [Raw.loadVal, Raw.sizeAlignOf, hs]; rfl,
-      .agg hbc, hr, hi⟩
+    refine ⟨.agg (M.read p.addr s), M, ?_, .agg hbc, hr, hi⟩
+    simp only [Raw.loadVal, Raw.sizeAlignOf, hs]; rw [rbind_of (rpure_eq _ _)]; dsimp only
+    rw [rbind_of (raccess_eq hacc)]; rfl
   | _ => exact (stuck_ok h).elim
 
 theorem check_lt {m : Mem} {p : Pointer} {n al : Nat} {r : AllocId × Nat} (hb : m.Bounded)
@@ -277,7 +318,8 @@ theorem store_tail {p : Pointer} {al : Nat} {bs : List MemByte} {cs : List UInt8
     (hi : MInv X pf fs m)
     (h : (do let bs ← (pure bs : Act (List MemByte)); let m ← get
              let x ← liftUB (m.storeBytes p bs al); set x : Act PUnit) m = .ok (u, m')) :
-    MR m' (M.write p.addr cs) ∧ MInv X pf fs m' ∧ p.addr + bs.length < m.limit := by
+    MR m' (M.write p.addr cs) ∧ MInv X pf fs m' ∧ p.addr + bs.length < m.limit ∧
+      M.canAccess p.addr bs.length = true := by
   obtain ⟨b1, m1, h1, h2⟩ := bind_ok h
   clear h
   obtain ⟨rfl, rfl⟩ := pure_ok h1
@@ -289,7 +331,8 @@ theorem store_tail {p : Pointer} {al : Nat} {bs : List MemByte} {cs : List UInt8
   obtain ⟨hst, rfl⟩ := liftUB_ok h7
   have := set_ok h8
   subst this
-  exact ⟨storeBytes_rel hr hi hbc hst, storeBytes_inv hi hst, storeBytes_lt hi.bounded hst⟩
+  exact ⟨storeBytes_rel hr hi hbc hst, storeBytes_inv hi hst, storeBytes_lt hi.bounded hst,
+    storeBytes_access hr hst⟩
 
 theorem storeVal_sim (ctx : Ctx Sel.Graph) (t : CType) (p : Pointer) {v : Sel.Val}
     {V : Raw.Val} (hv : VR X v V) :
@@ -304,14 +347,20 @@ theorem storeVal_sim (ctx : Ctx Sel.Graph) (t : CType) (p : Pointer) {v : Sel.Va
   | int n =>
     cases t with
     | int k =>
-      obtain ⟨hr', hi', -⟩ := store_tail (leBytes_rel _ _ _) hr hi h2
-      exact ⟨(), _, by simp only [Raw.storeVal, Raw.sizeAlignOf, hs]; rfl, trivial, hr', hi'⟩
+      obtain ⟨hr', hi', -, hacc⟩ := store_tail (leBytes_rel _ _ _) hr hi h2
+      simp only [List.length_map, Mem.leBytes_length] at hacc
+      refine ⟨(), _, ?_, trivial, hr', hi'⟩
+      simp only [Raw.storeVal, Raw.sizeAlignOf, hs]; rw [rbind_of (rpure_eq _ _)]; dsimp only
+      rw [rbind_of (rpure_eq _ _), rbind_of (raccess_eq hacc)]; rfl
     | _ => exact (stuck_bind_ok h2).elim
   | ptr q hq =>
     cases t with
     | pointer _ _ =>
-      obtain ⟨hr', hi', -⟩ := store_tail (leBytes_rel _ _ _) hr hi h2
-      exact ⟨(), _, by simp only [Raw.storeVal, Raw.sizeAlignOf, hs]; rfl, trivial, hr', hi'⟩
+      obtain ⟨hr', hi', -, hacc⟩ := store_tail (leBytes_rel _ _ _) hr hi h2
+      simp only [List.length_map, Mem.leBytes_length] at hacc
+      refine ⟨(), _, ?_, trivial, hr', hi'⟩
+      simp only [Raw.storeVal, Raw.sizeAlignOf, hs]; rw [rbind_of (rpure_eq _ _)]; dsimp only
+      rw [rbind_of (rpure_eq _ _), rbind_of (raccess_eq hacc)]; rfl
     | _ => exact (stuck_bind_ok h2).elim
   | @agg bs cs hb =>
     cases t with
@@ -319,11 +368,13 @@ theorem storeVal_sim (ctx : Ctx Sel.Graph) (t : CType) (p : Pointer) {v : Sel.Va
       by_cases hl : bs.length = s
       · have hl' : cs.length = s := by rw [← hb.1]; exact hl
         simp only [Sel.toValue, hl, ↓reduceIte] at h2
-        obtain ⟨hr', hi', -⟩ := store_tail hb hr hi h2
+        obtain ⟨hr', hi', -, hacc⟩ := store_tail hb hr hi h2
+        rw [hl] at hacc
         refine ⟨(), _, ?_, trivial, hr', hi'⟩
         simp only [Raw.storeVal, Raw.sizeAlignOf, hs]
         rw [rbind_of (rpure_eq _ _)]
         simp only [hl', ↓reduceIte]
+        rw [rbind_of (rpure_eq _ _), rbind_of (raccess_eq hacc)]
         rfl
       · simp only [Sel.toValue, hl, ↓reduceIte] at h2
         exact (stuck_bind_ok h2).elim
@@ -361,7 +412,7 @@ theorem loadVal_int_rel (ctx : Ctx Sel.Graph) {k : IntKind} {p : Pointer} {m m' 
     {M : Raw.Mem} {v : Value} (hr : MR m M) (hi : MInv X pf fs m)
     (h : loadVal ctx (.int k) p m = .ok (v, m')) :
     m' = m ∧ ∃ s al, safecc.C.sizeAlign ctx.dm ctx.tenv (.int k) = some (s, al) ∧
-      p.addr + s < m.limit ∧
+      p.addr + s < m.limit ∧ M.canAccess p.addr s = true ∧
       v = .int k (if k = .bool then (Mem.leValue (M.read p.addr s) : Int)
         else ctx.dm.convert k (Mem.leValue (M.read p.addr s))) := by
   unfold loadVal at h
@@ -379,7 +430,8 @@ theorem loadVal_int_rel (ctx : Ctx Sel.Graph) {k : IntKind} {p : Pointer} {m m' 
   obtain ⟨x, m5, h4, h5⟩ := bind_ok h
   obtain ⟨hx, rfl⟩ := liftUB_ok h4
   obtain ⟨rfl, rfl⟩ := pure_ok h5
-  exact ⟨rfl, s, al, hs, loadBytes_lt hi.bounded hb, by rw [decodeInt_rel hx hbc]⟩
+  exact ⟨rfl, s, al, hs, loadBytes_lt hi.bounded hb, loadBytes_access hr hb,
+    by rw [decodeInt_rel hx hbc]⟩
 
 theorem volatileLoad_sim (ctx : Ctx Sel.Graph) (hX : Sel.xlen ctx = X) (k : IntKind)
     (p : Pointer) :
@@ -422,7 +474,7 @@ theorem volatileLoad_sim (ctx : Ctx Sel.Graph) (hX : Sel.xlen ctx = X) (k : IntK
   · rename_i hdev
     obtain ⟨w, m2, h2, hd⟩ := bind_ok hc
     clear hc
-    obtain ⟨rfl, ⟨s', al', hs', hlt, rfl⟩⟩ := loadVal_int_rel ctx hr hi h2
+    obtain ⟨rfl, ⟨s', al', hs', hlt, hacc, rfl⟩⟩ := loadVal_int_rel ctx hr hi h2
     rw [hs] at hs'
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hs')
     obtain ⟨x, m3, h3, hd'⟩ := bind_ok hd
@@ -440,7 +492,8 @@ theorem volatileLoad_sim (ctx : Ctx Sel.Graph) (hX : Sel.xlen ctx = X) (k : IntK
       emit_inv hi _⟩
     · simp only [Raw.volatileLoad, Raw.sizeAlignOf, hs]
       rw [rbind_of (rpure_eq _ _)]
-      simp only [hin]
+      simp only [hin, Bool.false_eq_true, ↓reduceIte]
+      rw [rbind_of (raccess_eq hacc)]
       rfl
     · simp only [Sel.ofValue, raw_xlen, hX]
       exact .int _
@@ -498,10 +551,10 @@ theorem volatileStore_sim (ctx : Ctx Sel.Graph) (hw : ∀ k, 0 < ctx.dm.width k)
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hs2)
     have cc : ∀ y, ctx.dm.convert k (ctx.dm.convert k y) = ctx.dm.convert k y :=
       fun y => SelSim.convert_convert y (hw k)
-    obtain ⟨hr', hi', hlt⟩ := store_tail (M := M)
+    obtain ⟨hr', hi', hlt, hacc⟩ := store_tail (M := M)
       (cs := Mem.leBytes s (ctx.dm.convert k (ctx.dm.convert k n) % (2 : Int) ^ (8 * s)).toNat)
       (by simp only [Mem.encodeInt, cc]; exact leBytes_rel _ _ _) hr hi hst
-    rw [Mem.encodeInt, List.length_map, Mem.leBytes_length] at hlt
+    rw [Mem.encodeInt, List.length_map, Mem.leBytes_length] at hlt hacc
     have hin := not_inDevice hi hlt
     obtain ⟨u', m6, h6, he'⟩ := bind_ok he
     have := emit_ok h6
@@ -510,7 +563,8 @@ theorem volatileStore_sim (ctx : Ctx Sel.Graph) (hw : ∀ k, 0 < ctx.dm.width k)
     refine ⟨(), _, ?_, trivial, emit_rel hr' _, emit_inv hi' _⟩
     simp only [Raw.volatileStore, Raw.sizeAlignOf, hs]
     rw [rbind_of (rpure_eq _ _)]
-    simp only [hin, rbind_of (rpure_eq _ _)]
+    simp only [hin, Bool.false_eq_true, ↓reduceIte, rbind_of (rpure_eq _ _)]
+    rw [rbind_def, raccess_eq hacc]
     rfl
 
 /-! ## Sequences of actions -/
