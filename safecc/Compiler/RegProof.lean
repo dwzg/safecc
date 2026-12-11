@@ -312,6 +312,46 @@ theorem loadVal_reg {B : Type} {ctx : Ctx B} {t : CType} {T v : Value} {m m' : M
   have hd := h4
   exact ⟨hr s al hsa v _ _ hd, decodeVal_state hd⟩
 
+/-- What loading a registerised object reads is good. -/
+theorem loadVal_reg_good {B : Type} {ctx : Ctx B} {t : CType} {v : Value} {m m' : Mem}
+    {i : AllocId} {a : Allocation} (ho : Ok R m) (ha : m.allocs[i]? = some a)
+    (h : loadVal ctx t ⟨.alloc i, a.base⟩ m = .ok (v, m')) : VG R m v := by
+  unfold loadVal at h
+  obtain ⟨⟨s, al⟩, m1, h1, h2⟩ := Kit.bind_ok h
+  obtain ⟨hsa, rfl⟩ := sizeAlignOf_ok h1
+  obtain ⟨m2, m3, hg, h3⟩ := Kit.bind_ok h2
+  obtain ⟨rfl, rfl⟩ := get_ok hg
+  obtain ⟨bs, m4, hl, h4⟩ := Kit.bind_ok h3
+  obtain ⟨hl, rfl⟩ := liftUB_ok hl
+  obtain rfl := loadBytes_base ha hl
+  have hd := h4
+  have hbs : ∀ b ∈ a.bytes.take s, BG R _ b := fun b hb =>
+    ho.bytes a (List.mem_of_getElem? ha) b (List.mem_of_mem_take hb)
+  have := ((commQ_decodeVal (R := R) ctx t (a.bytes.take s)) _ ho hbs).2 v m' hd
+  rw [← decodeVal_state hd]
+  exact this.2.2.2
+
+theorem loadVal_int {B : Type} {ctx : Ctx B} {k : safecc.C.IntKind} {p : Pointer} {v : Value}
+    {m m' : Mem} (h : loadVal ctx (.int k) p m = .ok (v, m')) : ∃ n, v = .int k n := by
+  unfold loadVal at h
+  obtain ⟨_, _, _, h2⟩ := Kit.bind_ok h
+  obtain ⟨_, _, _, h3⟩ := Kit.bind_ok h2
+  obtain ⟨_, _, _, h4⟩ := Kit.bind_ok h3
+  obtain ⟨n, _, _, h5⟩ := Kit.bind_ok h4
+  cases h5
+  exact ⟨n, rfl⟩
+
+theorem loadVal_ptr {B : Type} {ctx : Ctx B} {q : safecc.C.Quals} {t : CType} {p : Pointer}
+    {v : Value} {m m' : Mem} (h : loadVal ctx (.pointer q t) p m = .ok (v, m')) :
+    ∃ p', v = .ptr p' := by
+  unfold loadVal at h
+  obtain ⟨_, _, _, h2⟩ := Kit.bind_ok h
+  obtain ⟨_, _, _, h3⟩ := Kit.bind_ok h2
+  obtain ⟨_, _, _, h4⟩ := Kit.bind_ok h3
+  obtain ⟨n, _, _, h5⟩ := Kit.bind_ok h4
+  cases h5
+  exact ⟨n, rfl⟩
+
 theorem storeVal_eq {B : Type} (ctx : Ctx B) (t : CType) (p : Pointer) (v : Value) :
     storeVal ctx t p v = (do
       let (s, a) ← sizeAlignOf ctx t

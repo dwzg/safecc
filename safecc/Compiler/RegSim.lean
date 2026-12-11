@@ -494,6 +494,7 @@ inductive RSt (R : AllocId → Bool) (ctx : Ctx Stmt) (m : Mem) : State → Stat
         (.code env (trCode σ (.seq (.instr (.addrOf d x)) rest)) tmp' k')
   | pre4 {fd L σ env n H d x rest i r2 tmp tmp' k k'} : (σ.find x).isSome →
       COK fd σ H (.seq (.instr (.addrOf d x)) rest) → rest = .seq (.instr i) r2 →
+      ((∃ o lk, i = .loadInt o lk d) ∨ (∃ o elem, i = .loadPtr o elem d)) →
       Cur R ctx m fd L σ env n H ((d, x, none) :: H) tmp tmp' k k' →
       RSt R ctx m (.code env (.instr i) tmp (.codeSeqF env r2 :: k))
         (.code env (trCode σ (.seq (.instr (.addrOf d x)) rest)) tmp' k')
