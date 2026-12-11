@@ -198,7 +198,7 @@ def trOp : Op → List Instr
     match stOp X E.dm t with
     | some o =>
       if t = .int .bool then
-        .op .sltu t4 zero (reg b) :: withOff X (reg a) off fun r i => .store o r t4 i
+        .op .sltu ra zero (reg b) :: withOff X (reg a) off fun r i => .store o r ra i
       else withOff X (reg a) off fun r i => .store o r (reg b) i
     | none => []
   | .vload d k a =>

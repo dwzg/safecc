@@ -37,4 +37,18 @@ def runCode (t : Target) (prog : Program) (pf : Platform) : Except String (Int �
   | .ok (v, tr) => v == 3 && tr == expectedTrace
   | .error _ => false
 
+/-- The byte a `_Bool` store of 7 writes at an offset that does not fit in
+12 bits: the converted value, 1 (§6.3.1.2), and not a byte of the address. -/
+def boolFarStore (t : Target) : Option UInt8 :=
+  let cfg : Rv.Config := ⟨t.xlen, fun _ => none, { uart with devices := [] }, 0⟩
+  let E : Compiler.Emit.Env := ⟨t.dataModel, fun _ => 0, fun _ => 0, 0⟩
+  let s0 : Rv.State :=
+    ⟨0, fun r => if r.val = 5 then 8192 else if r.val = 6 then 7 else 0, fun _ => 0, []⟩
+  match (Compiler.Emit.trOp t.xlen E (.store (.int .bool) 5 4096 6)).foldlM (Rv.exec cfg) s0 with
+  | .ok s => some (s.mem (8192 + 4096))
+  | .error _ => none
+
+#guard boolFarStore Target.rv64 == some 1
+#guard boolFarStore Target.rv32 == some 1
+
 end EmitTests

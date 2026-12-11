@@ -694,8 +694,11 @@ the instructions we emit (decision of 2026-12-11).
   clears `a0`. Without this, a register the source sees as empty could
   reach memory with a stray value (`stf` stores 0 for it) and come back
   as a word that differs from the source's.
-- **`_Bool` stores** store `sltu t4, x0, b`, the value converted to
-  `_Bool` (§6.3.1.2), as the source's store does.
+- **`_Bool` stores** store `sltu ra, x0, b`, the value converted to
+  `_Bool` (§6.3.1.2), as the source's store does. The value goes in `ra`,
+  which holds nothing while the frame is open, because an offset that
+  does not fit in 12 bits needs `t4` for the address; a volatile store has
+  no offset and uses `t4`.
 - **The translation.** Each node becomes a short sequence of instructions,
   and each function's nodes lie one after another in the text region.
   - *Operations.*
