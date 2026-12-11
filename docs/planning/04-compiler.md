@@ -769,9 +769,14 @@ the instructions we emit (decision of 2026-12-11).
     instructions. When the read-only bytes are exactly the code's and
     memory holds the code's encoding, it runs as the first machine
     (`frun_eq`) and has the same behaviours: a store into the code
-    faults, so the code's bytes never change. Pass 10 still targets the
-    first machine with no read-only bytes; making the code read-only
-    there, which needs every store to avoid the code, comes next.
+    faults, so the code's bytes never change. Pass 10 runs its code
+    read-only: every store it makes avoids the code. The source's stores
+    reach objects, which `link` and `linkProgram` check lie apart from
+    the 8 bytes at each function's address that hold its trampoline
+    (`Emit.funsClear`); the frames, buffers and return addresses lie
+    from `top`, above the trampolines and below the text. Its theorem
+    then holds on the machine that fetches from memory
+    (`EmitProof.emit_correct_fetch`).
 
 ## Order of work
 
@@ -913,20 +918,21 @@ the instructions we emit (decision of 2026-12-11).
          from `main`, with `a0`'s low 32 bits as the exit status), the
          traces, and the forward simulation assembled
          (`EmitProof.sim`, `EmitProof.emit_preserves` in `EmitThm`);
-       - start-up: the machine's initial state (`Emit.initState`, which
-         `Emit.runProgram` runs) is related to `main`'s call
-         (`EmitProof.start_rel`);
+       - start-up: the machine's initial state (`Emit.initState`, with
+         the code loaded in memory, which `Emit.runProgram` runs) is
+         related to `main`'s call (`EmitProof.start_rel`);
        - the theorem (`EmitProof.emit_correct`: when `Emit.linkProgram`
-         succeeds) and the ten passes composed
+         succeeds; `EmitProof.emit_correct_fetch` on the machine that
+         fetches from memory) and the ten passes composed
          (`safecc.Compiler.Pipeline.toRv_correct`): from a C program
-         that does not fail, the machine does not fail; it halts exactly
+         that does not fail, the machine, fetching its code from memory,
+         does not fail; it halts exactly
          when the program terminates, with its exit status and its
          device events as the trace; it runs forever exactly when the
          program does; and its traces are the prefixes of the program's
          device events.
 
        Next: the open points above. Function allocations are out of the
-       access check, instructions have a proved encoding, and a machine
-       fetching them from memory runs as the model when its code is
-       loaded and read-only. Pass 10's code being read-only, and the Sail
-       bridge, remain.
+       access check, instructions have a proved encoding, and the
+       theorem holds on a machine that fetches its read-only code from
+       memory. The Sail bridge remains.

@@ -11,7 +11,9 @@ of the RISC-V model are related when:
   source's (0 where it holds no word), the source's words are below
   `2 ^ XLEN`, and `gp` holds `top` (`RG`);
 * **memory** below the return addresses, `FB + R`, is the source's
-  (`MR`), and the source's objects lie below `top` (`MI`);
+  (`MR`), but in the 8 bytes from each function's address, which hold
+  its trampoline; the source's objects lie below `top`, and clear of
+  those bytes (`MI`);
 * **events** are the source's device events;
 * **control** (`SS`): a running activation's node is at its address in its
   function's code (`Placed`); its frame is open between the prologue and
@@ -94,17 +96,26 @@ structure RG (R : Raw.Regs) (s : State) : Prop where
   bnd : ∀ l n, R l = .int n → n < 2 ^ t.xlen
   gp : R Stk.gp = .int top
 
-/-- The memory below the return addresses. -/
-def MR (M : Raw.Mem) (s : State) : Prop := ∀ y, y < FB + room ctx → s.mem y = M.bytes y
+/-- Address `y` is not among the 8 bytes from a function's address, which
+hold its trampoline. A function is not an object (§6.2.5p1): the source
+never accesses those bytes. -/
+def Clear (y : Nat) : Prop := ∀ fp ∈ ctx.funPtrs, y < fp.2.addr ∨ fp.2.addr + 8 ≤ y
+
+/-- The memory below the return addresses, but the trampolines. -/
+def MR (M : Raw.Mem) (s : State) : Prop :=
+  ∀ y, y < FB + room ctx → Clear ctx y → s.mem y = M.bytes y
 
 /-- Where the source's objects lie: its slots are those of start-up, below
 `top`, and so is its range of automatic objects; the frames in use fit
-the room. -/
+the room. The 8 bytes from each function's address lie below `top`,
+above the automatic objects, and clear of the slots of objects. -/
 structure MI (S0 : List Slot) (M : Raw.Mem) : Prop where
   slots : M.slots = S0
   below : ∀ sl ∈ S0, sl.base + sl.size ≤ top
   auto : M.autoHi ≤ top
   frames : M.frames ≤ room ctx
+  fns : ∀ fp ∈ ctx.funPtrs, M.autoHi ≤ fp.2.addr ∧ fp.2.addr + 8 ≤ top ∧
+    ∀ i sl, S0[i]? = some sl → i ∉ M.funs → sl.base + sl.size ≤ fp.2.addr ∨ fp.2.addr + 8 ≤ sl.base
 
 /-- Where the machine is at a call: at the start, at `main`'s trampoline
 with return address 0; otherwise at the caller's `jalr` through the

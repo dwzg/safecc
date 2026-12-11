@@ -244,6 +244,16 @@ section RetNode
 
 variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {B FB top : Nat} {S0 : List Slot}
 
+theorem retVal_noStore (X : Nat) (E : Emit.Env) (ret : safecc.C.CType) (tr : Option Nat) :
+    ∀ i ∈ Emit.retVal X E ret tr, isStore i = false := by
+  unfold Emit.retVal
+  split
+  · split
+    · simp [isStore]
+    · exact extend_noStore _ _ _ _ _
+    · simp [isStore]
+  · simp [isStore]
+
 theorem retVal_simple (X : Nat) (E : Emit.Env) (ret : safecc.C.CType) (tr : Option Nat) :
     ∀ i ∈ Emit.retVal X E ret tr, simple i = true := by
   unfold Emit.retVal
@@ -338,7 +348,13 @@ theorem sim_retNode (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : Lis
     · exact aluImm_simple _ _ _ _ _ i hi
     · exact retVal_simple _ _ _ _ i hi
   have hpos := hp.pos a.pc
-  have h1 := run_seq (cfgOf t ctx c) _ s (by rw [hspc]; exact hat) hl (clean_cfgOf s _)
+  have hns : ∀ i ∈ Emit.addSp t.xlen n ++ Emit.retVal t.xlen (Emit.envOf t ctx) a.fd.ret tr,
+      isStore i = false := by
+    intro i hi
+    rcases List.mem_append.1 hi with hi | hi
+    · exact addSp_noStore _ _ i hi
+    · exact retVal_noStore _ _ _ _ i hi
+  have h1 := run_seq (cfgOf t ctx c) _ s (by rw [hspc]; exact hat) hl (clean_noStore _ s hns)
     (by show _ < 2 ^ t.xlen; rw [hspc]; omega) (by show 0 < s.pc; omega)
   have hfin : (Emit.addSp t.xlen n ++ Emit.retVal t.xlen (Emit.envOf t ctx) a.fd.ret tr).foldl
       (sexec (cfgOf t ctx c)) s = s1.set Emit.a0 (v.bits t.xlen) := by
@@ -368,11 +384,12 @@ theorem sim_retNode (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : Lis
     simp only [Rv.jumpTo, hr4.1, ↓reduceIte]
   refine ⟨_, _, by rw [LTS.run_add_ok h1]; exact h2, ?_, ?_, ?_, .ret (e := e) (r := r) (q := q)
     (hk.mem fun y _ _ => ?_) ?_ ?_ ?_ rfl⟩
-  · exact ⟨hmi.slots, hmi.below, hmi.auto, by have := hmi.frames; simp only at this ⊢; omega⟩
-  · intro y hy
+  · exact ⟨hmi.slots, hmi.below, hmi.auto, by have := hmi.frames; simp only at this ⊢; omega,
+      hmi.fns⟩
+  · intro y hy hcy
     show (s1.set Emit.a0 (v.bits t.xlen)).mem y = _
     rw [St.set_mem, ← hs1, St.set_mem, St.set_mem]
-    exact hmr y hy
+    exact hmr y hy hcy
   · show (s1.set Emit.a0 (v.bits t.xlen)).events = _
     rw [St.set_events, ← hs1, St.set_events, St.set_events]
     exact hev
@@ -505,8 +522,8 @@ theorem sim_callState (H : Hyp t ctx c) {base : Nat → Option Nat} {TB : Nat}
       Rel t ctx c B FB top S0 (.run { fd, pc := fd.body.entry, slots := Raw.Regs.init } R stk,
         { M with frames := M.frames + ctx.platform.frame fd.name }) s' := by
     intro s' hm he hr hra hpc
-    refine ⟨⟨hmi.slots, hmi.below, hmi.auto, by simp only; unfold room; omega⟩,
-      fun y hy => by rw [hm]; exact hmr y hy, by rw [he]; exact hev,
+    refine ⟨⟨hmi.slots, hmi.below, hmi.auto, by simp only; unfold room; omega, hmi.fns⟩,
+      fun y hy hcy => by rw [hm]; exact hmr y hy hcy, by rw [he]; exact hev,
       .run (e := e) (r := r) (q := q) (hk.mem fun y _ _ => by rw [hm]) hg hpl hen
         (by simp only; rw [hfr]) ⟨fun l hl ho => by rw [hr l hl ho]; exact hrg.regs l hl ho,
           hrg.bnd, hrg.gp⟩ hpc (fun _ => ⟨htp, hra⟩) (fun h => by simp [closed] at h)⟩

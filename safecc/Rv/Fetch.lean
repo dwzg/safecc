@@ -41,6 +41,22 @@ def fstep (s : State) : Except Fault State :=
     | none => .error (.stuck "rv: illegal instruction")
   else .error (.stuck "rv: no instruction")
 
+/-- Run the machine that fetches from memory for at most `n` steps: the
+state reached, or the fault. -/
+def frun : Nat → State → Except Fault State
+  | 0, s => .ok s
+  | n + 1, s => if s.pc = cfg.halt then .ok s else
+    match fstep cfg s with
+    | .ok s' => frun n s'
+    | .error f => .error f
+
+/-- The memory `base` with the encoding of the code over it: the bytes of
+the instruction at each address of `code` from it. -/
+def loadCode (code : Nat → Option Instr) (base : Nat → UInt8) (y : Nat) : UInt8 :=
+  match code (y / 4 * 4) with
+  | some i => i.bytes.getD (y % 4) 0
+  | none => base y
+
 /-- The machine that fetches from memory, as a transition system: final
 states and events as in `lts`. -/
 def flts : Compiler.LTS where
@@ -114,6 +130,21 @@ theorem exec_rom {s s' : State} {i : Instr} (h : exec cfg s i = .ok s') {x : Nat
           rw [show trunc cfg.xlen (s.get rs1 + off) + (x - trunc cfg.xlen (s.get rs1 + off)) = x
             by omega]; exact hx⟩
       · rfl
+
+/-- Memory with the code loaded over it holds the code's encoding, when
+the code is at multiples of 4. -/
+theorem loaded_loadCode (ha : ∀ a i, cfg.code a = some i → a % 4 = 0) {base : Nat → UInt8}
+    {s : State} (hs : s.mem = loadCode cfg.code base) : Loaded cfg s := by
+  intro a i hc
+  have h4 := ha a i hc
+  have hl : i.bytes.length = 4 := safecc.C.Mem.leBytes_length _ _
+  apply List.ext_getElem (by simp [State.read, hl])
+  intro k hk _
+  simp only [State.read, List.length_map, List.length_range] at hk
+  simp only [State.read, List.getElem_map, List.getElem_range, hs, loadCode]
+  rw [show (a + k) / 4 * 4 = a by omega, hc, show (a + k) % 4 = k by omega]
+  simp only [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (show k < i.bytes.length by omega),
+    Option.getD_some]
 
 /-! ## The two machines agree -/
 

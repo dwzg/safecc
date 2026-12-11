@@ -107,18 +107,20 @@ def noRom (s : State) : Instr → Prop
   | .store op rs1 _ off => Rv.romStore cfg (trunc cfg.xlen (s.get rs1 + off)) op.bytes = false
   | _ => True
 
-/-- No instruction of `is`, run from `s`, stores to read-only memory. -/
-def Clean (s : State) (is : List Instr) : Prop :=
-  ∀ k (h : k < is.length), noRom cfg ((is.take k).foldl (sexec cfg) s) is[k]
+/-- No instruction of `is`, run from `s`, stores to read-only memory. (A
+structure, so that elaboration does not unfold it.) -/
+structure Clean (s : State) (is : List Instr) : Prop where
+  at_ : ∀ k (h : k < is.length), noRom cfg ((is.take k).foldl (sexec cfg) s) is[k]
 
 theorem clean_cons {s : State} {i : Instr} {is : List Instr} :
     Clean cfg s (i :: is) ↔ noRom cfg s i ∧ Clean cfg (sexec cfg s i) is := by
   constructor
-  · intro h
-    refine ⟨h 0 (by simp), fun k hk => ?_⟩
+  · intro ⟨h⟩
+    refine ⟨h 0 (by simp), ⟨fun k hk => ?_⟩⟩
     have := h (k + 1) (by simp; omega)
     simpa only [List.take_succ_cons, List.foldl_cons, List.getElem_cons_succ] using this
-  · rintro ⟨h0, h1⟩ k hk
+  · rintro ⟨h0, ⟨h1⟩⟩
+    refine ⟨fun k hk => ?_⟩
     cases k with
     | zero => simpa using h0
     | succ k => simpa using h1 k (by simp at hk; omega)
@@ -134,7 +136,7 @@ theorem noRom_of (hr : ∀ a, cfg.rom a = false) (s : State) (i : Instr) : noRom
 
 /-- Nothing is read-only. -/
 theorem clean_of (hr : ∀ a, cfg.rom a = false) (s : State) (is : List Instr) : Clean cfg s is :=
-  fun _ _ => noRom_of cfg hr _ _
+  ⟨fun _ _ => noRom_of cfg hr _ _⟩
 
 theorem loadBytes_pc (s : State) (a n p : Nat) :
     Rv.loadBytes cfg { s with pc := p } a n =
@@ -175,13 +177,36 @@ theorem sexec_pc_eq (s : State) (i : Instr) : (sexec cfg s i).pc = s.pc := by
   rw [show ({ s with pc := s.pc } : State) = s from rfl] at h
   rw [h]
 
+theorem clean_nil (s : State) : Clean cfg s [] := ⟨fun _ h => absurd h (Nat.not_lt_zero _)⟩
+
+theorem clean_append : ∀ {s : State} {l1 l2 : List Instr},
+    Clean cfg s (l1 ++ l2) ↔ Clean cfg s l1 ∧ Clean cfg (l1.foldl (sexec cfg) s) l2
+  | s, [], l2 => by simp [clean_nil]
+  | s, i :: l1, l2 => by
+    rw [List.cons_append, clean_cons, clean_cons, clean_append, List.foldl_cons, and_assoc]
+
+/-- Whether an instruction is a store. -/
+def isStore : Instr → Bool
+  | .store .. => true
+  | _ => false
+
+/-- A sequence without stores never stores to read-only memory. -/
+theorem clean_noStore (s : State) {is : List Instr} (h : ∀ i ∈ is, isStore i = false) :
+    Clean cfg s is := by
+  refine ⟨fun k hk => ?_⟩
+  have := h is[k] (List.getElem_mem hk)
+  revert this
+  cases is[k] <;> simp [isStore, noRom]
+
 theorem noRom_pc (s : State) (i : Instr) (p : Nat) :
     noRom cfg { s with pc := p } i ↔ noRom cfg s i := by
   cases i <;> exact Iff.rfl
 
 theorem clean_pc (s : State) (is : List Instr) (p : Nat) :
     Clean cfg { s with pc := p } is ↔ Clean cfg s is := by
-  simp only [Clean, foldl_sexec_pc, noRom_pc]
+  constructor
+  · intro ⟨h⟩; exact ⟨fun k hk => by have := h k hk; rwa [foldl_sexec_pc, noRom_pc] at this⟩
+  · intro ⟨h⟩; exact ⟨fun k hk => by rw [foldl_sexec_pc, noRom_pc]; exact h k hk⟩
 
 /-! ## Code -/
 

@@ -190,6 +190,25 @@ theorem aluImm_simple (X : Nat) (o : AluOp) (d a : Reg) (imm : Int) :
     · exact hl i hi
     · rfl
 
+theorem aluImm_noStore (X : Nat) (o : AluOp) (d a : Reg) (imm : Int) :
+    ∀ i ∈ aluImm X o d a imm, isStore i = false := by
+  unfold aluImm
+  have hl := li_noStore X t4 (ofInt X imm)
+  split
+  · split
+    · simp [isStore]
+    · intro i hi; simp only [List.mem_append, List.mem_singleton] at hi
+      rcases hi with hi | rfl
+      · exact hl i hi
+      · rfl
+  · intro i hi; simp only [List.mem_append, List.mem_singleton] at hi
+    rcases hi with hi | rfl
+    · exact hl i hi
+    · rfl
+
+theorem addSp_noStore (X : Nat) (n : Int) : ∀ i ∈ Emit.addSp X n, isStore i = false :=
+  aluImm_noStore _ _ _ _ _
+
 theorem t4_ne_zero : t4 ≠ 0 := by decide
 
 /-- `alui` puts the operation's result in `d`, and may change `t4`. -/
@@ -267,6 +286,17 @@ theorem extend_simple (X : Nat) (d a : Reg) (sg : Bool) (w : Nat) :
   · simp [simple]
   · split
     · simp [simple]
+    · intro i hi
+      simp only [List.mem_cons, List.mem_nil_iff, or_false] at hi
+      rcases hi with rfl | rfl <;> rfl
+
+theorem extend_noStore (X : Nat) (d a : Reg) (sg : Bool) (w : Nat) :
+    ∀ i ∈ extend X d a sg w, isStore i = false := by
+  unfold extend
+  split
+  · simp [isStore]
+  · split
+    · simp [isStore]
     · intro i hi
       simp only [List.mem_cons, List.mem_nil_iff, or_false] at hi
       rcases hi with rfl | rfl <;> rfl

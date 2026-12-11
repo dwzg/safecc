@@ -75,6 +75,26 @@ theorem liGo_simple (d : Reg) : ∀ (k : Nat) (v : Int), ∀ i ∈ liGo d k v, s
         · rfl
         · split at hi <;> simp_all [simple]
 
+theorem liGo_noStore (d : Reg) : ∀ (k : Nat) (v : Int), ∀ i ∈ liGo d k v, isStore i = false
+  | 0, v => by simp [liGo, isStore]
+  | k + 1, v => by
+    unfold liGo
+    split
+    · simp [isStore]
+    · simp only
+      split
+      · intro i hi
+        simp only [List.mem_cons] at hi
+        rcases hi with rfl | hi
+        · rfl
+        · split at hi <;> simp_all [isStore]
+      · intro i hi
+        simp only [List.mem_append, List.mem_cons] at hi
+        rcases hi with hi | rfl | hi
+        · exact liGo_noStore d k _ i hi
+        · rfl
+        · split at hi <;> simp_all [isStore]
+
 section Exec
 
 variable (cfg : Config)
@@ -118,6 +138,9 @@ theorem liGo_spec {d : Reg} (hd : d ≠ 0) : ∀ (k : Nat) (v : Int) (s : State)
 
 theorem li_simple (X : Nat) (d : Reg) (n : Nat) : ∀ i ∈ li X d n, simple i = true :=
   liGo_simple d 6 _
+
+theorem li_noStore (X : Nat) (d : Reg) (n : Nat) : ∀ i ∈ li X d n, isStore i = false :=
+  liGo_noStore d 6 _
 
 /-- `li` puts the word in its register. -/
 theorem li_spec {d : Reg} (hd : d ≠ 0) (n : Nat) (s : State) :

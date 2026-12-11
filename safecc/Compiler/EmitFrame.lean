@@ -52,10 +52,10 @@ theorem leValue_leBytes_word {W n : Nat} (h : n < 2 ^ (8 * W)) :
 
 section Regions
 
-variable {t : safecc.Target} {ctx : Ctx Stk.Graph}
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Emit.Linked}
 
 /-- An access below the end of the return addresses reaches no device. -/
-theorem Lay.not_dev' {B FB top : Nat} (L : Lay t ctx B FB top) {a n : Nat}
+theorem Lay.not_dev' {B FB top : Nat} (L : Lay t ctx c B FB top) {a n : Nat}
     (ha : a + n ≤ FB + 2 * room ctx) (hn : 0 < n) :
     safecc.C.Interp.inDevice ctx.platform a n = false := by
   unfold safecc.C.Interp.inDevice
@@ -92,7 +92,7 @@ theorem ra_ne_t4 : Emit.ra ≠ Emit.t4 := by decide
 
 /-- The prologue (§6.2.4p6: the function's automatic storage): `tp` grows
 by the frame, and the return address moves from `ra` to its slot. -/
-theorem sim_prologue (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx B FB top)
+theorem sim_prologue (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx c B FB top)
     {a : Activation} {R : Raw.Regs} {stk : List Activation} {M : Raw.Mem} {s : State}
     (hrel : Rel t ctx c B FB top S0 (.run a R stk, M) s) {a' : Nat} {k : Int} {nx : Nat}
     (hc : a.fd.body.code[a.pc]? = some (.op (.alui .add Stk.tp a' k) nx))
@@ -191,14 +191,25 @@ theorem sim_prologue (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t
   have hclx : closed a.fd nx = false := by
     simp only [closed, hen, bne_self_eq_false, Bool.false_and] at hjr ⊢
     simp [hne, hj, hjr]
-  have hrun := run_node H.valid hp hc he hnx hl (clean_cfgOf _ _) hspc
+  have hcl : Clean (cfgOf t ctx c) s (Emit.aluImm t.xlen .add (reg Stk.tp) (reg Stk.tp) k ++
+      Emit.withOff t.xlen (reg Stk.tp) (Emit.raOff (Emit.envOf t ctx) (wb t))
+        (fun r i => .store (Emit.stw t.xlen) r Emit.ra i)) := by
+    refine (clean_append _).2 ⟨clean_noStore _ _ (aluImm_noStore _ _ _ _ _), ?_⟩
+    rw [hv1]
+    refine withOff_clean (cfgOf t ctx c) (reg_ne_t4 tp_lt tp_owned) _ _ _ fun x' r i h => ?_
+    show Rv.romStore (cfgOf t ctx c) (trunc (cfgOf t ctx c).xlen
+      ((((s.set Emit.t4 v1).set (reg Stk.tp) (e + fsz a.fd)).set Emit.t4 x').get r + i))
+      (Emit.stw t.xlen).bytes = false
+    rw [h, ← haddr, hcx, hA, (word_ops ht).1]
+    exact romStore_clear H L fun k hk => ⟨by omega, hmi.clear_high (by have := L.buf; omega)⟩
+  have hrun := run_node H.valid hp hc he hnx hl hcl hspc
   rw [hs] at hrun
   refine ⟨_, _, hrun, hmi, ?_, ?_, .run (e := e) (r := r) (q := q) ?_ hg hp hnx hfr ?_ rfl
     (fun h => by rw [hclx] at h; cases h) fun _ => ⟨?_, ?_⟩⟩
-  · intro y hy
+  · intro y hy hcy
     show (((((s.set Emit.t4 v1).set (reg Stk.tp) _).set Emit.t4 x).write _ _)).mem y = _
     rw [write_mem_below _ _ (by unfold room at hy ⊢; omega), St.set_mem, St.set_mem, St.set_mem]
-    exact hmr y hy
+    exact hmr y hy hcy
   · show ((((s.set Emit.t4 v1).set (reg Stk.tp) (e + fsz a.fd)).set Emit.t4 x)).events = _
     rw [St.set_events, St.set_events, St.set_events]; exact hev
   · refine hk.mem fun y h1 h2 => ?_
@@ -232,7 +243,7 @@ theorem release_val {X e f : Nat} (he : e < 2 ^ X) :
 /-- The release (§6.2.4p6: the end of the function's automatic storage):
 the return address comes back to `ra` from its slot, and `tp` drops by the
 frame. -/
-theorem sim_release (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx B FB top)
+theorem sim_release (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx c B FB top)
     {a : Activation} {R : Raw.Regs} {stk : List Activation} {M : Raw.Mem} {s : State}
     (hrel : Rel t ctx c B FB top S0 (.run a R stk, M) s) {a' : Nat} {k : Int} {nx : Nat}
     (hc : a.fd.body.code[a.pc]? = some (.op (.alui .add Stk.tp a' k) nx))
@@ -342,14 +353,21 @@ theorem sim_release (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t 
       simp [Emit.isRelease]
     rw [hrl, show (a.pc != a.fd.body.entry) = true by simp [hen]] at hjr
     simp [closed, hj, hjr]
-  have hrun := run_node H.valid hp hc he hnx hl (clean_cfgOf _ _) hspc
+  have hns : ∀ y ∈ (Emit.withOff t.xlen (reg Stk.tp) (Emit.raOff (Emit.envOf t ctx) (wb t))
+      fun r i => .load (Emit.ldw t.xlen) Emit.ra r i) ++
+        Emit.aluImm t.xlen .add (reg Stk.tp) (reg Stk.tp) (-S), isStore y = false := by
+    intro y hy
+    rcases List.mem_append.1 hy with hy | hy
+    · exact withOff_noStore _ _ _ _ (fun _ _ => rfl) y hy
+    · exact aluImm_noStore _ _ _ _ _ y hy
+  have hrun := run_node H.valid hp hc he hnx hl (clean_noStore _ _ hns) hspc
   rw [hs] at hrun
   refine ⟨_, _, hrun, hmi, ?_, ?_, .run (e := e) (r := r) (q := q) ?_ hg hp hnx hfr ?_ rfl
     (fun _ => ⟨?_, ?_⟩) (fun h => by rw [hclx] at h; cases h)⟩
-  · intro y hy
+  · intro y hy hcy
     show ((((s.set Emit.t4 x).set Emit.ra r).set Emit.t4 v1).set (reg Stk.tp) e).mem y = _
     rw [St.set_mem, St.set_mem, St.set_mem, St.set_mem]
-    exact hmr y hy
+    exact hmr y hy hcy
   · show ((((s.set Emit.t4 x).set Emit.ra r).set Emit.t4 v1).set (reg Stk.tp) e).events = _
     rw [St.set_events, St.set_events, St.set_events, St.set_events]; exact hev
   · refine hk.mem fun y _ _ => ?_
@@ -364,7 +382,7 @@ theorem sim_release (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t 
     rw [St.get_set_ne ra_ne_tp, St.get_set_ne ra_ne_t4, St.get_set_same ra_ne_zero]
 
 /-- Every operation other than a call keeps the relation. -/
-theorem sim_nc (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx B FB top)
+theorem sim_nc (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx c B FB top)
     {a : Activation} {R : Raw.Regs} {stk : List Activation} {M : Raw.Mem} {s : State}
     (hrel : Rel t ctx c B FB top S0 (.run a R stk, M) s) {o : Op} {nx : Nat}
     (hc : a.fd.body.code[a.pc]? = some (.op o nx)) (hnc : FrameProof.NotCall o)

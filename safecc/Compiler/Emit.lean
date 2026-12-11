@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Compiler.Frame
-import safecc.Rv.Exec
+import safecc.Rv.Fetch
 import safecc.Rv.Print
 
 /-!
@@ -437,6 +437,14 @@ def Linked.code (c : Linked) (a : Nat) : Option Instr :=
   if c.TB ≤ a then (if (a - c.TB) % 4 = 0 then c.text[(a - c.TB) / 4]? else none)
   else c.tramps.lookup a
 
+/-- The read-only bytes of linked code: the 4 bytes of each instruction. -/
+def Linked.rom (c : Linked) (a : Nat) : Bool := (c.code (a / 4 * 4)).isSome
+
+/-- The machine that runs linked code `c` in context `ctx`: `main` returns
+to 0, and the code is read-only. -/
+def Linked.cfg (t : safecc.Target) (ctx : Ctx Graph) (c : Linked) : Rv.Config :=
+  { xlen := t.xlen, code := c.code, platform := ctx.platform, halt := 0, rom := c.rom }
+
 /-- The environment of start-up's context `ctx` for target `t`. -/
 def envOf (t : safecc.Target) (ctx : Ctx Graph) : Env :=
   { dm := t.dataModel,
@@ -448,9 +456,10 @@ def envOf (t : safecc.Target) (ctx : Ctx Graph) : Env :=
 base of each function's allocation (`base`), and the text base `TB`: each
 function's body, one after another from `TB`, and its trampoline. Fails if
 an instruction cannot be encoded (`Rv.Instr.valid`); if a trampoline is
-not below the text, is at 0, is not at a multiple of 4 or shares an
-address with another; or if the text leaves the address space or does not
-start at a multiple of 4. -/
+not below the text, is at 0, is not at a multiple of 4, shares an
+address with another or is not within 8 bytes of a function's address;
+or if the text leaves the address space or does not start at a multiple
+of 4. -/
 def link (t : safecc.Target) (ctx : Ctx Graph) (base : Nat → Option Nat) (TB : Nat) :
     Except String Linked :=
   match layout t.xlen t.dataModel.sizeofPointer (envOf t ctx) base TB ctx.funcs with
@@ -458,7 +467,8 @@ def link (t : safecc.Target) (ctx : Ctx Graph) (base : Nat → Option Nat) (TB :
   | .ok (text, tramps) =>
     if text.any (fun i => !i.valid t.xlen) || tramps.any (fun (_, i) => !i.valid t.xlen) then
       .error "emit: an immediate does not fit its instruction"
-    else if !(tramps.all fun (a, _) => 0 < a && a % 4 == 0 && a + 4 < TB) ||
+    else if !(tramps.all fun (a, _) => 0 < a && a % 4 == 0 && a + 4 < TB &&
+          ctx.funPtrs.any fun (_, p) => p.addr ≤ a && a + 4 ≤ p.addr + 8) ||
         !(tramps.map (·.1)).Nodup then
       .error "emit: the trampolines overlap or are misaligned"
     else if 2 ^ t.xlen ≤ TB + 4 * text.length || TB % 4 != 0 then
@@ -471,9 +481,19 @@ def Linked.listing (c : Linked) : String :=
   "\t.text\n" ++ String.join (c.text.map fun i => s!"\t{i.toAsm}\n") ++
     String.join (c.tramps.map fun (a, i) => s!"\t# at {a}\n\t{i.toAsm}\n")
 
+/-- Each function's 8 bytes from its address, where its trampoline lies,
+are clear of every object and below `top`, and of the automatic objects,
+which lie below the stack pointer `q` (`Placement.stack`). -/
+def funsClear (ctx : Ctx Graph) (m : safecc.C.Mem) (top q : Nat) : Bool :=
+  ctx.funPtrs.all fun (_, p) => q ≤ p.addr && p.addr + 8 ≤ top &&
+    (Raw.ofMem m).slots.zipIdx.all fun (s, i) =>
+      (Raw.funIds m).contains i || s.base + s.size ≤ p.addr || p.addr + 8 ≤ s.base
+
 /-- Check, start up and link a program the frames pass produced, with the
 stack below `top`, the buffers' first `B` bytes in use and the text from
-`TB`: start-up's context, memory and pointer to `main`, and the code. -/
+`TB`: start-up's context, memory and pointer to `main`, and the code.
+Fails if a function's trampoline would not be clear of the objects
+(`funsClear`). -/
 def linkProgram (t : safecc.Target) (prog : Stk.Program) (top B TB : Nat)
     (pf : safecc.C.Platform) :
     Except String (Ctx Graph × safecc.C.Mem × safecc.C.Pointer × Linked) := do
@@ -483,33 +503,35 @@ def linkProgram (t : safecc.Target) (prog : Stk.Program) (top B TB : Nat)
   let (ctx, m, mainPtr) ← match safecc.C.startProgram t prog (Stk.stackPlatform pf top) with
     | .ok r => pure r
     | .error e => throw s!"start-up: {repr e}"
+  if !funsClear ctx m top (safecc.C.Placement.sp top m.slots) then
+    throw "emit: a function's address is not clear of the objects"
   let base : Nat → Option Nat := fun id => m.slots[id]?.map (·.base)
   let c ← link t ctx base TB
   return (ctx, m, mainPtr, c)
 
 /-- The machine at start-up: at `pc`, `main`'s address, with the stack
 pointer, `gp` and `tp` as on the stack-pointer machine (`Stk.runProgram`),
-the other registers 0, the memory start-up `m` left, and no events
-(§5.1.2). -/
-def initState (m : safecc.C.Mem) (top FB pc : Nat) : Rv.State :=
+the other registers 0, the memory start-up `m` left with the code `c`
+loaded, and no events (§5.1.2). -/
+def initState (m : safecc.C.Mem) (c : Linked) (top FB pc : Nat) : Rv.State :=
   { pc
     regs := fun r =>
       if r = reg Stk.sp then safecc.C.Placement.sp top m.slots
       else if r = reg Stk.gp then top
       else if r = reg Stk.tp then FB
       else 0
-    mem := (Stk.initMem m (safecc.C.Placement.sp top m.slots)).bytes
+    mem := Rv.loadCode c.code (Stk.initMem m (safecc.C.Placement.sp top m.slots)).bytes
     events := [] }
 
 /-- Run `int main(void)` of a program the frames pass produced, as in
 `Stk.runProgram` with the stack below `top`, the buffers' first `B` bytes
-in use and the frames from `FB`, as RISC-V code from `TB`: the exit status
-and the device trace, or why it did not run. -/
+in use and the frames from `FB`, as RISC-V code from `TB`, on the machine that fetches
+the code from memory (`Rv.flts`): the exit status and the device trace, or
+why it did not run. -/
 def runProgram (t : safecc.Target) (prog : Stk.Program) (top B FB TB : Nat) (steps : Nat)
     (pf : safecc.C.Platform) : Except String (Int × List safecc.C.Event) := do
   let (ctx, m, mainPtr, c) ← linkProgram t prog top B TB pf
-  let cfg : Rv.Config := { xlen := t.xlen, code := c.code, platform := ctx.platform, halt := 0 }
-  match Rv.run cfg steps (initState m top FB mainPtr.addr) with
+  match Rv.frun (c.cfg t ctx) steps (initState m c top FB mainPtr.addr) with
   | .ok s => if s.pc = 0 then return (Rv.exitStatus s, s.events.reverse) else throw "out of fuel"
   | .error e => throw s!"{repr e}"
 

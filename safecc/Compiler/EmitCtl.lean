@@ -35,8 +35,8 @@ theorem sim_line (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List A
     (hrl : ∀ S, Emit.isRelease S i = false) (hnx : nx ∈ Emit.succs i)
     {l : List Instr}
     (he : Emit.trInstr t.xlen (Emit.envOf t ctx) (wb t) a.fd.ret i = l.map fixed ++ [jmp nx])
-    (hl : ∀ x ∈ l, simple x = true) {R' sl : Raw.Regs} {M' : Raw.Mem}
-    (hmi : MI ctx top S0 M') (hmr : MR ctx FB M' (l.foldl (sexec (cfgOf t ctx c)) s))
+    (hl : ∀ x ∈ l, simple x = true) (hcln : Clean (cfgOf t ctx c) s l) {R' sl : Raw.Regs}
+    {M' : Raw.Mem} (hmi : MI ctx top S0 M') (hmr : MR ctx FB M' (l.foldl (sexec (cfgOf t ctx c)) s))
     (hev : (l.foldl (sexec (cfgOf t ctx c)) s).events =
       safecc.C.Interp.deviceEvents ctx.platform M'.events)
     (hrg : RG t top R' (l.foldl (sexec (cfgOf t ctx c)) s)) (htp : R' Stk.tp = R Stk.tp)
@@ -50,7 +50,7 @@ theorem sim_line (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List A
   obtain ⟨hcl0, hsu⟩ := open_of hg hc hpro hret hrl
   obtain ⟨hnx', hclx⟩ := hsu nx hnx
   obtain ⟨htp0, hra⟩ := hop hcl0
-  have hrun := run_node H.valid hp hc he hnx' hl (clean_cfgOf _ _) hspc
+  have hrun := run_node H.valid hp hc he hnx' hl hcln hspc
   exact ⟨l.length, _, hrun, rel_next hk hg hp hfr0 htp0 hra hnx' hclx hmi hmr hev (hrg.with_pc _)
     htp hfr rfl fun y h1 _ => hmem y h1⟩
 
@@ -103,9 +103,10 @@ theorem sim_jump (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List A
     (fun m e => by cases e; omega)
   rw [bits_int hlt] at hrg'
   refine sim_line H hrel (sl := a.slots) hc (fun _ _ e => by cases e) rfl (fun _ => rfl)
-    (by simp [Emit.succs]) he (aluImm_simple _ _ _ _ _) ?_ ?_ ?_ ?_ ?_ rfl ?_ <;>
+    (by simp [Emit.succs]) he (aluImm_simple _ _ _ _ _)
+    (clean_noStore _ _ (addSp_noStore _ _)) ?_ ?_ ?_ ?_ ?_ rfl ?_ <;>
     (try rw [Emit.addSp, hv1])
-  · exact ⟨hmi.slots, hmi.below, hmi.auto, hmi.frames⟩
+  · exact ⟨hmi.slots, hmi.below, hmi.auto, hmi.frames, hmi.fns⟩
   · exact (hmr.set _ _).set _ _
   · rw [St.set_events, St.set_events]; exact hev
   · exact hrg'
@@ -145,9 +146,10 @@ theorem sim_alloc (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List 
     (fun m e => by cases e; omega)
   rw [bits_int (by omega)] at hrg'
   refine sim_line H hrel (sl := a.slots) hc (fun _ _ e => by cases e) rfl (fun _ => rfl)
-    (by simp [Emit.succs]) he (aluImm_simple _ _ _ _ _) ?_ ?_ ?_ ?_ ?_ rfl ?_ <;>
+    (by simp [Emit.succs]) he (aluImm_simple _ _ _ _ _)
+    (clean_noStore _ _ (addSp_noStore _ _)) ?_ ?_ ?_ ?_ ?_ rfl ?_ <;>
     (try rw [Emit.addSp, hv1])
-  · exact ⟨hmi.slots, hmi.below, hmi.auto, hmi.frames⟩
+  · exact ⟨hmi.slots, hmi.below, hmi.auto, hmi.frames, hmi.fns⟩
   · exact (hmr.set _ _).set _ _
   · rw [St.set_events, St.set_events]; exact hev
   · exact hrg'
@@ -181,7 +183,7 @@ theorem instrOk_stf {X : Nat} {dm : DataModel} {B : Nat} {S : Int} {en : Bool} {
 
 /-- Where the frame lies: from its suspended activations' end `e` up, below
 the return addresses. -/
-theorem frame_bounds (L : Lay t ctx B FB top) {a : Activation} {M : Raw.Mem}
+theorem frame_bounds (L : Lay t ctx c B FB top) {a : Activation} {M : Raw.Mem}
     {s : State} {e r q : Nat} {stk : List Activation} (hk : SK t ctx c B FB s e r q stk)
     (hg : Good t ctx B a.fd) (hmi : MI ctx top S0 M)
     (hfr : M.frames = q + ctx.platform.frame a.fd.name) :
@@ -207,7 +209,7 @@ theorem frame_addr {X e f W : Nat} {off : Int} (hlo : -(f : Int) ≤ off) (hhi :
 
 /-- `ldf` (§6.2.4p6: an object of the function's automatic storage): a
 word of the frame comes to a register. -/
-theorem sim_ldf (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx B FB top)
+theorem sim_ldf (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx c B FB top)
     {a : Activation} {R : Raw.Regs} {stk : List Activation} {M : Raw.Mem} {s : State}
     (hrel : Rel t ctx c B FB top S0 (.run a R stk, M) s) {d : Nat} {off : Int} {nx : Nat}
     (hc : a.fd.body.code[a.pc]? = some (.ldf d off nx))
@@ -231,7 +233,7 @@ theorem sim_ldf (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx 
   have hW : (Stk.wordBytes ctx) = wb t := by unfold Stk.wordBytes; rw [H.dm]
   change off + (wb t : Int) ≤ 0 at hhi
   -- the word's address
-  obtain ⟨A, hAo, -, hA1⟩ := frame_addr (X := t.xlen) (e := e) (f := fsz a.fd) (W := wb t)
+  obtain ⟨A, hAo, hAe, hA1⟩ := frame_addr (X := t.xlen) (e := e) (f := fsz a.fd) (W := wb t)
     (by rw [hSf] at hlo; exact hlo) hhi (by omega)
   have hfa : Stk.frameAddr ctx (Raw.view R a.slots) off = pure A := by
     unfold Stk.frameAddr
@@ -268,7 +270,8 @@ theorem sim_ldf (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx 
   have hnd : safecc.C.Interp.inDevice ctx.platform A (Emit.ldw t.xlen).bytes = false := by
     rw [(word_ops ht).2.1]; exact L.not_dev' (by unfold room at *; omega) hWp
   have hrd : (s.set Emit.t4 x).read A (wb t) = M.read A (wb t) := by
-    rw [read_set]; exact hmr.read (by omega)
+    rw [read_set]
+    exact hmr.read (by omega) (fun k hk => hmi.clear_high (by have := L.buf; omega))
   have hlt : safecc.C.Mem.leValue (M.read A (wb t)) < 2 ^ t.xlen := by
     have := leValue_read_lt M A (wb t); rwa [hwb] at this
   have hs : (Emit.withOff t.xlen (reg Stk.tp) off
@@ -289,7 +292,8 @@ theorem sim_ldf (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx 
   have hrg' := (hrg.set_t4 x).set hd hdo hdgp hb
   rw [bits_int hlt] at hrg'
   refine sim_line H hrel (sl := a.slots) hc (fun _ _ e => by cases e) rfl (fun _ => rfl)
-    (by simp [Emit.succs]) he (withOff_simple _ _ _ _ fun _ _ => rfl) hmi ?_ ?_ ?_ ?_ rfl ?_ <;>
+    (by simp [Emit.succs]) he (withOff_simple _ _ _ _ fun _ _ => rfl)
+    (clean_noStore _ _ (withOff_noStore _ _ _ _ fun _ _ => rfl)) hmi ?_ ?_ ?_ ?_ rfl ?_ <;>
     (try rw [hs])
   · exact (hmr.set _ _).set _ _
   · rw [St.set_events, St.set_events]; exact hev
@@ -299,7 +303,7 @@ theorem sim_ldf (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx 
 
 /-- `stf` (§6.2.4p6: an object of the function's automatic storage): a
 register's word goes to the frame, below the return addresses. -/
-theorem sim_stf (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx B FB top)
+theorem sim_stf (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx c B FB top)
     {a : Activation} {R : Raw.Regs} {stk : List Activation} {M : Raw.Mem} {s : State}
     (hrel : Rel t ctx c B FB top S0 (.run a R stk, M) s) {x : Nat} {off : Int} {nx : Nat}
     (hc : a.fd.body.code[a.pc]? = some (.stf off x nx))
@@ -321,7 +325,7 @@ theorem sim_stf (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx 
   have hX := H.xlen
   have hW : (Stk.wordBytes ctx) = wb t := by unfold Stk.wordBytes; rw [H.dm]
   change off + (wb t : Int) ≤ 0 at hhi
-  obtain ⟨A, hAo, -, hA1⟩ := frame_addr (X := t.xlen) (e := e) (f := fsz a.fd) (W := wb t)
+  obtain ⟨A, hAo, hAe, hA1⟩ := frame_addr (X := t.xlen) (e := e) (f := fsz a.fd) (W := wb t)
     (by rw [hSf] at hlo; exact hlo) hhi (by omega)
   have hfa : Stk.frameAddr ctx (Raw.view R a.slots) off = pure A := by
     unfold Stk.frameAddr
@@ -366,9 +370,17 @@ theorem sim_stf (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx 
   have he : Emit.trInstr t.xlen (Emit.envOf t ctx) (wb t) a.fd.ret (.stf off x nx) =
       (Emit.withOff t.xlen (reg Stk.tp) off
         fun r i => .store (Emit.stw t.xlen) r (reg x) i).map fixed ++ [jmp nx] := rfl
+  have hcln : Clean (cfgOf t ctx c) s (Emit.withOff t.xlen (reg Stk.tp) off
+      fun r i => .store (Emit.stw t.xlen) r (reg x) i) := by
+    refine withOff_clean (cfgOf t ctx c) (reg_ne_t4 tp_lt tp_owned) _ _ _ fun y' r i h => ?_
+    show Rv.romStore (cfgOf t ctx c) (trunc (cfgOf t ctx c).xlen ((s.set Emit.t4 y').get r + i))
+      (Emit.stw t.xlen).bytes = false
+    rw [h, hcx, ← haddr, hA', (word_ops ht).1]
+    exact romStore_clear H L fun k hk =>
+      ⟨by unfold room at *; omega, hmi.clear_high (by have := L.buf; omega)⟩
   refine sim_line H hrel (sl := a.slots) hc (fun _ _ e => by cases e) rfl (fun _ => rfl)
-    (by simp [Emit.succs]) he (withOff_simple _ _ _ _ fun _ _ => rfl) (hmi.write _ _) ?_ ?_ ?_
-    rfl rfl ?_ <;> (try rw [hs])
+    (by simp [Emit.succs]) he (withOff_simple _ _ _ _ fun _ _ => rfl) hcln (hmi.write _ _) ?_ ?_
+    ?_ rfl rfl ?_ <;> (try rw [hs])
   · exact (hmr.set _ _).write _ _
   · show (s.set Emit.t4 y).events = safecc.C.Interp.deviceEvents ctx.platform M.events
     rw [St.set_events]; exact hev
@@ -467,8 +479,8 @@ theorem sim_cond (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List A
     · rw [show (1 : Nat) + 1 = 1 + 1 from rfl, LTS.run_add_ok h1]
       refine run_rest H hp hc he (j := j) (by simpa using hj) ?_ hnx' s' hpc'
       rw [← hjx]; simp [hj]
-    · refine rel_next hk hg hp hfr htp0 hra hnx' hclx hmi (fun y hy => by
-        show s'.mem y = _; rw [hm]; exact hmr y hy) (by show s'.events = _; rw [hev']; exact hev)
+    · refine rel_next hk hg hp hfr htp0 hra hnx' hclx hmi (fun y hy hcy => by
+        show s'.mem y = _; rw [hm]; exact hmr y hy hcy) (by show s'.events = _; rw [hev']; exact hev)
         ((hrg.of_regs hrg').with_pc _) rfl rfl rfl (fun y _ _ => by show s'.mem y = _; rw [hm])
   by_cases hz : (R u).bits t.xlen = 0
   · have h1 := hbr 8 (by simp [hz])
@@ -548,7 +560,7 @@ theorem run_chain (H : Hyp t ctx c) {f : Stk.FunDef} {bf : Nat} (hp : Placed t c
     have hat := hi'.fixed H
     have hlt := (hi'.drop 0 (by simp)).2
     simp only [List.length_map, Nat.mul_zero, Nat.add_zero] at hlt
-    have h1 := run_seq (cfgOf t ctx c) _ s hat (li_simple _ _ _) (clean_cfgOf _ _)
+    have h1 := run_seq (cfgOf t ctx c) _ s hat (li_simple _ _ _) (clean_noStore _ _ (li_noStore _ _ _))
       (by show _ < 2 ^ t.xlen; omega) (by show 0 < s.pc; exact hpos)
     have hcx : (cfgOf t ctx c).xlen = t.xlen := rfl
     rw [show (Emit.li t.xlen Emit.t4 k) = Emit.li (cfgOf t ctx c).xlen Emit.t4 k from rfl,
@@ -661,7 +673,7 @@ theorem sim_jumpTable (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : L
   obtain ⟨hnx', hclx⟩ := hsu _ hnx
   refine ⟨n, _, hrun, rel_next hk hg hp hfr htp0 hra hnx' hclx hmi ?_ ?_
     ((hrg.set_t4 x).with_pc _) rfl rfl rfl fun y _ _ => ?_⟩
-  · intro y hy; show (s.set Emit.t4 x).mem y = _; rw [St.set_mem]; exact hmr y hy
+  · intro y hy hcy; show (s.set Emit.t4 x).mem y = _; rw [St.set_mem]; exact hmr y hy hcy
   · show (s.set Emit.t4 x).events = _; rw [St.set_events]; exact hev
   · show (s.set Emit.t4 x).mem y = _; rw [St.set_mem]
 

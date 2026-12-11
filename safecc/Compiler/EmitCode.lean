@@ -218,7 +218,8 @@ theorem link_eq (h : link t ctx base TB = .ok c) :
     ∃ text tr, layout t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) base TB ctx.funcs =
       .ok (text, tr) ∧ c = { TB, text, tramps := tr } ∧
       (∀ i ∈ text, i.valid t.xlen = true) ∧ (∀ e ∈ tr, e.2.valid t.xlen = true) ∧
-      (∀ e ∈ tr, 0 < e.1 ∧ e.1 % 4 = 0 ∧ e.1 + 4 < TB) ∧ (tr.map (·.1)).Nodup ∧
+      (∀ e ∈ tr, 0 < e.1 ∧ e.1 % 4 = 0 ∧ e.1 + 4 < TB ∧
+        ∃ fp ∈ ctx.funPtrs, fp.2.addr ≤ e.1 ∧ e.1 ≤ fp.2.addr + 4) ∧ (tr.map (·.1)).Nodup ∧
       TB + 4 * text.length < 2 ^ t.xlen ∧
       TB % 4 = 0 := by
   unfold link at h
@@ -253,7 +254,10 @@ theorem link_eq (h : link t ctx base TB = .ok c) :
             simpa using this
           · intro e he
             have := h2.1 e he
-            simpa [and_assoc] using this
+            simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.any_eq_true,
+              Prod.exists] at this
+            obtain ⟨⟨⟨h0, h4⟩, ht⟩, a, b, hm, hb1, hb2⟩ := this
+            exact ⟨h0, h4, ht, ⟨(a, b), hm, hb1, show e.1 ≤ b.addr + 4 by omega⟩⟩
           · simpa using h2.2
 
 /-- Every instruction of linked code is valid. -/
@@ -266,6 +270,31 @@ theorem link_valid (h : link t ctx base TB = .ok c) {a : Nat} {i : Instr} (hc : 
     · exact hv1 i (List.mem_of_getElem? hc)
     · cases hc
   · exact hv2 _ (mem_of_lookup hc)
+
+/-- Linked code lies at multiples of 4. -/
+theorem link_aligned (h : link t ctx base TB = .ok c) {a : Nat} {i : Instr}
+    (hc : c.code a = some i) : a % 4 = 0 := by
+  obtain ⟨text, tr, _, rfl, -, -, hlo, -, -, h4⟩ := link_eq h
+  unfold Linked.code at hc
+  split at hc
+  · split at hc
+    · rename_i h1 h2; simp only at h1 h2; omega
+    · cases hc
+  · exact (hlo _ (mem_of_lookup hc)).2.1
+
+/-- Below the text, the code is the trampolines, each within 8 bytes of a
+function's address. -/
+theorem link_tramps (h : link t ctx base TB = .ok c) {y : Nat} (hy : y < c.TB)
+    (hr : c.rom y = true) : ∃ fp ∈ ctx.funPtrs, fp.2.addr ≤ y ∧ y < fp.2.addr + 8 := by
+  obtain ⟨text, tr, _, rfl, -, -, hlo, -⟩ := link_eq h
+  unfold Linked.rom Linked.code at hr
+  simp only at hy hr
+  simp only [show ¬ TB ≤ y / 4 * 4 by omega, ↓reduceIte] at hr
+  cases hl : tr.lookup (y / 4 * 4) with
+  | none => rw [hl] at hr; cases hr
+  | some i =>
+    obtain ⟨-, -, -, fp, hm, h1, h2⟩ := hlo _ (mem_of_lookup hl)
+    exact ⟨fp, hm, by simp only at h1; omega, by simp only at h2; omega⟩
 
 /-- Where linked code puts a function: from `bf` in the text, node `n`'s
 items at `bf + nodeOff its n`, resolved, all below `2 ^ X`; its trampoline
@@ -294,6 +323,7 @@ theorem link_fun (h : link t ctx base TB = .ok c) {id : Nat} {f : Stk.FunDef}
   have hp0 := hlo _ (ht _ (List.mem_cons_self))
   have hp4 := hlo _ (ht _ (List.mem_cons_of_mem _ List.mem_cons_self))
   simp only at hp0 hp4
+  have hp4t := hp4.2.2.1
   refine ⟨TB + 4 * k, p, hp, hp0.1, hp0.2.1, by omega, by omega, fun n hn j hj => ?_,
     fun n hn => ?_, by omega, fun e he => ?_⟩
   · have hcn := code_node (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f)

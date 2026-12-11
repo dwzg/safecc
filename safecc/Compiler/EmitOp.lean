@@ -30,6 +30,7 @@ structure Hyp (t : safecc.Target) (ctx : Ctx Graph) (c : Linked) : Prop where
   dm : ctx.dm = t.dataModel
   globals : ∀ x p, ctx.globals.lookup x = some p → p.addr < 2 ^ t.xlen
   funs : ∀ f p, ctx.funPtrs.lookup f = some p → p.addr < 2 ^ t.xlen
+  tramps : ∀ y, y < c.TB → c.rom y = true → ∃ fp ∈ ctx.funPtrs, fp.2.addr ≤ y ∧ y < fp.2.addr + 8
 
 /-! ## The check, node by node -/
 
@@ -127,7 +128,8 @@ theorem sim_reg (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List Ac
     {nx : Nat} (hc : a.fd.body.code[a.pc]? = some (.op o nx)) {d : Nat} (hdest : o.dest = some d)
     (hd : d ≠ Stk.tp) {l : List Instr}
     (he : Emit.trInstr t.xlen (Emit.envOf t ctx) (wb t) a.fd.ret (.op o nx) = l.map fixed ++ [jmp nx])
-    (hl : ∀ x ∈ l, simple x = true) {v : Raw.Val} (hb : Bnd t.xlen v)
+    (hl : ∀ x ∈ l, simple x = true) (hns : ∀ x ∈ l, isStore x = false) {v : Raw.Val}
+    (hb : Bnd t.xlen v)
     (hspec : ∃ x, l.foldl (sexec (cfgOf t ctx c)) s = (s.set Emit.t4 x).set (reg d) (v.bits t.xlen))
     (sl : Raw.Regs) :
     ∃ n s', (Rv.lts (cfgOf t ctx c)).run (n + 1) s = .ok s' ∧
@@ -153,7 +155,7 @@ theorem sim_reg (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List Ac
   obtain ⟨hnx, hclx⟩ := hsu nx (by simp [Emit.succs])
   obtain ⟨htp, hra⟩ := hop hcl0
   obtain ⟨x, hx⟩ := hspec
-  have hrun := run_node H.valid hp hc he hnx hl (clean_cfgOf _ _) hspc
+  have hrun := run_node H.valid hp hc he hnx hl (clean_noStore _ _ hns) hspc
   rw [hx] at hrun
   refine ⟨l.length, _, hrun, ?_⟩
   have hrg' := (hrg.set_t4 x).set hd32 hdo hdg hb
@@ -196,12 +198,13 @@ theorem sim_reg' (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List A
     {nx : Nat} (hc : a.fd.body.code[a.pc]? = some (.op o nx)) {d : Nat} (hdest : o.dest = some d)
     (hd : d ≠ Stk.tp) {l : List Instr}
     (he : Emit.trInstr t.xlen (Emit.envOf t ctx) (wb t) a.fd.ret (.op o nx) = l.map fixed ++ [jmp nx])
-    (hl : ∀ x ∈ l, simple x = true) {v : Raw.Val} (hb : Bnd t.xlen v)
+    (hl : ∀ x ∈ l, simple x = true) (hns : ∀ x ∈ l, isStore x = false) {v : Raw.Val}
+    (hb : Bnd t.xlen v)
     (hspec : l.foldl (sexec (cfgOf t ctx c)) s = s.set (reg d) (v.bits t.xlen))
     (sl : Raw.Regs) :
     ∃ n s', (Rv.lts (cfgOf t ctx c)).run (n + 1) s = .ok s' ∧
       Rel t ctx c B FB top S0 (.run { a with pc := nx, slots := sl } (R.set d v) stk, M) s' :=
-  sim_reg H hrel hc hdest hd he hl hb ⟨s.get Emit.t4, by rw [set_t4_self]; exact hspec⟩ sl
+  sim_reg H hrel hc hdest hd he hl hns hb ⟨s.get Emit.t4, by rw [set_t4_self]; exact hspec⟩ sl
 
 theorem sexec_mv (cfg : Config) (s : State) {d u : Reg} (hu : s.get u < 2 ^ cfg.xlen) :
     [Instr.opimm .addi d u 0].foldl (sexec cfg) s = s.set d (s.get u) := by
@@ -250,7 +253,7 @@ theorem sim_regop (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List 
     cases hv
     obtain ⟨hd32, hdo, -, hdt⟩ := hdst d rfl
     simp only [Sel.Op.dest, setDest_low hd32]
-    refine sim_reg' H hrel hc rfl hdt he (li_simple _ _ _) (v := .int (n % 2 ^ Raw.xlen ctx))
+    refine sim_reg' H hrel hc rfl hdt he (li_simple _ _ _) (li_noStore _ _ _) (v := .int (n % 2 ^ Raw.xlen ctx))
       (fun m e => by cases e; rw [hX]; exact Nat.mod_lt _ (Nat.two_pow_pos _)) ?_ _
     rw [show Emit.trOp t.xlen (Emit.envOf t ctx) (.li d n) = Emit.li (cfgOf t ctx c).xlen (reg d) n
       from rfl, li_spec _ (reg_ne_zero hd32 hdo), hX, Raw.Val.bits, Nat.mod_mod]
@@ -261,7 +264,8 @@ theorem sim_regop (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List 
     obtain ⟨hd32, hdo, -, hdt⟩ := hdst d rfl
     have hu32 := (hu u (by simp [Allocate.Op.uses])).1
     simp only [Sel.Op.dest, setDest_low hd32, view_low hu32]
-    refine sim_reg' H hrel hc rfl hdt he (by simp [simple, Emit.trOp]) (v := R u) (hrg.bnd u) ?_ _
+    refine sim_reg' H hrel hc rfl hdt he (by simp [simple, Emit.trOp])
+        (by simp [isStore, Emit.trOp]) (v := R u) (hrg.bnd u) ?_ _
     rw [show Emit.trOp t.xlen (Emit.envOf t ctx) (.mv d u) = [Instr.opimm .addi (reg d) (reg u) 0]
       from rfl, sexec_mv _ _ (by rw [hget u (by simp [Allocate.Op.uses])]; exact bits_lt _ _),
       hget u (by simp [Allocate.Op.uses])]
@@ -275,7 +279,8 @@ theorem sim_regop (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List 
       rw [hR] at hv
       cases hv
       simp only [Sel.Op.dest, setDest_low hd32]
-      refine sim_reg' H hrel hc rfl hdt he (by simp [simple, Emit.trOp]) (v := .int m) (by rw [← hR]; exact hrg.bnd u) ?_ _
+      refine sim_reg' H hrel hc rfl hdt he (by simp [simple, Emit.trOp])
+        (by simp [isStore, Emit.trOp]) (v := .int m) (by rw [← hR]; exact hrg.bnd u) ?_ _
       rw [show Emit.trOp t.xlen (Emit.envOf t ctx) (.toInt d u) = [Instr.opimm .addi (reg d) (reg u) 0]
         from rfl, sexec_mv _ _ (by rw [hget u (by simp [Allocate.Op.uses])]; exact bits_lt _ _),
         hget u (by simp [Allocate.Op.uses]), hR]
@@ -291,7 +296,8 @@ theorem sim_regop (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List 
       rw [hR] at hv
       cases hv
       simp only [Sel.Op.dest, setDest_low hd32]
-      refine sim_reg' H hrel hc rfl hdt he (by simp [simple, Emit.trOp]) (v := .int (m % 2 ^ Raw.xlen ctx))
+      refine sim_reg' H hrel hc rfl hdt he (by simp [simple, Emit.trOp])
+        (by simp [isStore, Emit.trOp]) (v := .int (m % 2 ^ Raw.xlen ctx))
         (fun m' e => by cases e; rw [hX]; exact Nat.mod_lt _ (Nat.two_pow_pos _)) ?_ _
       rw [show Emit.trOp t.xlen (Emit.envOf t ctx) (.toPtr d u) = [Instr.opimm .addi (reg d) (reg u) 0]
         from rfl, sexec_mv _ _ (by rw [hget u (by simp [Allocate.Op.uses])]; exact bits_lt _ _),
@@ -311,6 +317,7 @@ theorem sim_regop (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List 
       rw [hX]
       have hlt := SelSim.AluOp.eval_lt op hx0 (bits_lt t.xlen (R u)) (bits_lt t.xlen (R w))
       refine sim_reg' H hrel hc rfl hdt he (by simp [simple, Emit.trOp])
+        (by simp [isStore, Emit.trOp])
         (fun m e => by cases e; exact hlt) ?_ _
       rw [show Emit.trOp t.xlen (Emit.envOf t ctx) (.alu op d u w) =
         [Instr.op (Emit.rop op) (reg d) (reg u) (reg w)] from rfl]
@@ -332,6 +339,7 @@ theorem sim_regop (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List 
       obtain ⟨x, hx⟩ := aluImm_spec (cfg := cfgOf t ctx c) hx12 op (d := reg d)
         (reg_ne_t4 hu32 huo) imm s (by rw [hget u (by simp [Allocate.Op.uses])]; exact bits_lt _ _)
       refine sim_reg H hrel hc rfl hdt he (aluImm_simple _ _ _ _ _)
+        (aluImm_noStore _ _ _ _ _)
         (fun m e => by cases e; exact hlt) ⟨x, ?_⟩ _
       rw [show Emit.trOp t.xlen (Emit.envOf t ctx) (.alui op d u imm) =
         Emit.aluImm (cfgOf t ctx c).xlen op (reg d) (reg u) imm from rfl, hx,
@@ -352,6 +360,7 @@ theorem sim_regop (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List 
         · exact SelSim.ofInt_lt _ _
         · exact Nat.lt_of_le_of_lt (Nat.mod_le _ _) (bits_lt _ _)
       refine sim_reg' H hrel hc rfl hdt he (extend_simple _ _ _ _ _)
+        (extend_noStore _ _ _ _ _)
         (fun m e => by cases e; exact hlt) ?_ _
       rw [show Emit.trOp t.xlen (Emit.envOf t ctx) (.ext d u sg w) =
         Emit.extend (cfgOf t ctx c).xlen (reg d) (reg u) sg w from rfl,
@@ -374,7 +383,7 @@ theorem sim_regop (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List 
       rw [e] at h1
       obtain ⟨rfl, rfl⟩ := rpure_ok h1
       simp only [Sel.Op.dest, setDest_low hd32]
-      refine sim_reg' H hrel hc rfl hdt he (li_simple _ _ _)
+      refine sim_reg' H hrel hc rfl hdt he (li_simple _ _ _) (li_noStore _ _ _)
         (fun m e => by cases e; exact H.globals x q hq) ?_ _
       rw [show Emit.trOp t.xlen (Emit.envOf t ctx) (.la d x) =
         Emit.li (cfgOf t ctx c).xlen (reg d) q.addr by simp [Emit.trOp, Emit.envOf, hq]; rfl,
@@ -394,7 +403,7 @@ theorem sim_regop (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List 
       rw [e] at h1
       obtain ⟨rfl, rfl⟩ := rpure_ok h1
       simp only [Sel.Op.dest, setDest_low hd32]
-      refine sim_reg' H hrel hc rfl hdt he (li_simple _ _ _)
+      refine sim_reg' H hrel hc rfl hdt he (li_simple _ _ _) (li_noStore _ _ _)
         (fun m e => by cases e; exact H.funs f q hq) ?_ _
       rw [show Emit.trOp t.xlen (Emit.envOf t ctx) (.lfun d f) =
         Emit.li (cfgOf t ctx c).xlen (reg d) q.addr by simp [Emit.trOp, Emit.envOf, hq]; rfl,

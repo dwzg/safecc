@@ -97,7 +97,7 @@ structure Asm (t : safecc.Target) (ctx : Ctx Stk.Graph) (c : Linked) (B FB top :
     (S0 : List Slot) : Prop where
   hyp : Hyp t ctx c
   target : t ∈ safecc.Target.all
-  lay : Lay t ctx B FB top
+  lay : Lay t ctx c B FB top
   link : ∃ TB, Emit.link t ctx (fun id => S0[id]?.map (·.base)) TB = .ok c
   good : ∀ id f, (id, f) ∈ ctx.funcs → Good t ctx B f
 
@@ -371,19 +371,40 @@ theorem reg_inj {l k : Nat} (hl : l < 32) (hk : k < 32) : reg l = reg k ↔ l = 
     exact this
   · intro h; rw [h]
 
+/-- What `funsClear` checks: the 8 bytes from each function's address are
+below `top`, above the stack pointer `q`, and apart from every slot that is
+not a function's. -/
+theorem funsClear_fns {ctx : Ctx Stk.Graph} {m : Mem} {top q : Nat}
+    (h : Emit.funsClear ctx m top q = true) :
+    ∀ fp ∈ ctx.funPtrs, q ≤ fp.2.addr ∧ fp.2.addr + 8 ≤ top ∧
+      ∀ i sl, m.slots[i]? = some sl → i ∉ Raw.funIds m →
+        sl.base + sl.size ≤ fp.2.addr ∨ fp.2.addr + 8 ≤ sl.base := by
+  intro fp hfp
+  unfold Emit.funsClear at h
+  simp only [List.all_eq_true, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨h1, h2⟩, h3⟩ := h fp hfp
+  refine ⟨h1, h2, fun i sl hi hf => ?_⟩
+  have := h3 (sl, i) (List.mem_zipIdx_iff_getElem?.2 (by simpa [Raw.ofMem] using hi))
+  simp only [Bool.or_eq_true, decide_eq_true_eq, List.contains_iff_mem] at this
+  rcases this with (h4 | h4) | h4
+  · exact absurd h4 hf
+  · exact Or.inl h4
+  · exact Or.inr h4
+
 /-- The source's and the machine's states at start-up are related: `main`
 is called with return address 0, no frames are in use, and the registers
 and memory agree. -/
 theorem start_rel {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {B FB top : Nat}
-    (H : Hyp t ctx c) (L : Lay t ctx B FB top) {prog : Stk.Program} {pf : Platform}
+    (H : Hyp t ctx c) (L : Lay t ctx c B FB top) {prog : Stk.Program} {pf : Platform}
     {m : Mem} {p : Pointer}
-    (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p)) :
+    (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p))
+    (hfc : Emit.funsClear ctx m top (Placement.sp top m.slots) = true) :
     Rel t ctx c B FB top m.slots
       (.call safecc.C.mainType (.int p.addr)
         (((Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))).set Stk.gp
           (.int top)).set Stk.tp (.int FB)) [],
         Stk.initMem m (Placement.sp top m.slots))
-      (Emit.initState m top FB p.addr) := by
+      (Emit.initState m c top FB p.addr) := by
   obtain ⟨hev, hfr, hmain⟩ := start_emit h
   have hai := (StackProof.start_stack h).1
   have hsp : Placement.sp top m.slots ≤ top :=
@@ -391,9 +412,16 @@ theorem start_rel {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {B FB t
   have hb := L.buf
   have hf := L.fit
   have hp := H.funs _ _ hmain
-  refine ⟨⟨rfl, hai.below, hsp, ?_⟩, fun _ _ => rfl, ?_, ?_⟩
+  refine ⟨⟨rfl, hai.below, hsp, ?_, funsClear_fns hfc⟩, fun y hy hcy => ?_, ?_, ?_⟩
   · show m.frames ≤ _
     rw [hfr]; exact Nat.zero_le _
+  · have hr := rom_clear H L (by unfold room at *; omega) hcy
+    unfold Linked.rom at hr
+    show Rv.loadCode c.code _ y = _
+    unfold Rv.loadCode
+    cases hc : c.code (y / 4 * 4) with
+    | none => rfl
+    | some i => rw [hc] at hr; cases hr
   · show [] = safecc.C.Interp.deviceEvents ctx.platform m.events
     rw [hev]; rfl
   · refine SS.call (e := FB) (r := 0) (q := 0) .nil (by show m.frames = 0; exact hfr)
@@ -446,6 +474,7 @@ theorem linkProgram_ok {t : safecc.Target} {prog : Stk.Program} {top B TB : Nat}
     (h : Emit.linkProgram t prog top B TB pf = .ok (ctx, m, p, c)) :
     Emit.check t prog B pf.frame = .ok () ∧
     startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p) ∧
+    Emit.funsClear ctx m top (Placement.sp top m.slots) = true ∧
     Emit.link t ctx (fun id => m.slots[id]?.map (·.base)) TB = .ok c := by
   unfold Emit.linkProgram at h
   simp only [bind, Except.bind, pure, Except.pure] at h
@@ -455,12 +484,16 @@ theorem linkProgram_ok {t : safecc.Target} {prog : Stk.Program} {top B TB : Nat}
   split at h
   · next r hr =>
     obtain ⟨ctx', m', p'⟩ := r
-    cases hc' : Emit.link t ctx' (fun id => m'.slots[id]?.map (·.base)) TB with
-    | error e => simp only [hc', reduceCtorEq] at h
-    | ok c' =>
-      simp only [hc', Except.ok.injEq, Prod.mk.injEq] at h
-      obtain ⟨rfl, rfl, rfl, rfl⟩ := h
-      exact ⟨hc, hr, hc'⟩
+    cases hf : Emit.funsClear ctx' m' top (Placement.sp top m'.slots) with
+    | false => simp only [hf, Bool.not_false, ↓reduceIte, reduceCtorEq] at h
+    | true =>
+      simp only [hf, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+      cases hc' : Emit.link t ctx' (fun id => m'.slots[id]?.map (·.base)) TB with
+      | error e => simp only [hc', reduceCtorEq] at h
+      | ok c' =>
+        simp only [hc', Except.ok.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl, rfl, rfl⟩ := h
+        exact ⟨hc, hr, hf, hc'⟩
   · cases h
 
 /-- The check accepts every function of the program (§6.9.1). -/
@@ -490,7 +523,7 @@ theorem emit_correct {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
     (ht : t ∈ safecc.Target.all)
     (hl : Emit.linkProgram t prog top B TB pf = .ok (ctx, m, p, c))
     (hbuf : top + B ≤ FB) (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
-    (hdev : ∀ d ∈ pf.devices, FB + 2 * pf.frameRoom ≤ d.1)
+    (hdev : ∀ d ∈ pf.devices, FB + 2 * pf.frameRoom ≤ d.1) (htb : FB + 2 * pf.frameRoom ≤ TB)
     (hsafe : (srcLts ctx).Safe (.call safecc.C.mainType (.int p.addr)
       (((Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))).set Stk.gp
         (.int top)).set Stk.tp (.int FB)) [],
@@ -499,19 +532,20 @@ theorem emit_correct {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
       (((Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))).set Stk.gp
         (.int top)).set Stk.tp (.int FB)) [],
       Stk.initMem m (Placement.sp top m.slots))
-    let r0 := Emit.initState m top FB p.addr
+    let r0 := Emit.initState m c top FB p.addr
     (Rv.lts (cfgOf t ctx c)).Safe r0 ∧
     (∀ v tr, (srcLts ctx).Terminates s0 v tr ↔ (Rv.lts (cfgOf t ctx c)).Terminates r0 v tr) ∧
     ((srcLts ctx).Diverges s0 ↔ (Rv.lts (cfgOf t ctx c)).Diverges r0) ∧
     (∀ tr, (srcLts ctx).Observes s0 tr ↔ (Rv.lts (cfgOf t ctx c)).Observes r0 tr) := by
-  obtain ⟨hck, hst, hlink⟩ := linkProgram_ok hl
+  obtain ⟨hck, hst, hfc, hlink⟩ := linkProgram_ok hl
+  have hTB : c.TB = TB := by obtain ⟨_, _, _, rfl, _⟩ := link_eq hlink; rfl
   obtain ⟨-, -, hmem, hdm, -⟩ := StackProof.start_stack hst
   obtain ⟨-, -, -, hsb, -⟩ := SelStart.start_sel hst
   have hpl := (FrameProof.start_platform hst).1
   have hok := (SelSim.dmok_all t ht).ptr
   have H : Hyp t ctx c := by
     refine ⟨fun _ _ hc => link_valid hlink hc, ?_, ?_, ?_, hdm, fun x q hq => ?_,
-      fun f q hq => ?_⟩
+      fun f q hq => ?_, fun y hy hr => link_tramps hlink hy hr⟩
     · show 8 * ctx.dm.sizeofPointer = t.xlen
       rw [hdm]; exact hok
     · simp only [safecc.Target.all, List.mem_cons, List.mem_nil_iff, or_false] at ht
@@ -519,19 +553,65 @@ theorem emit_correct {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
     · exact hok
     · exact hsb.addrs (x, q) (List.mem_append_left _ (RegSim.mem_of_lookup hq))
     · exact hsb.addrs (f, q) (List.mem_append_right _ (RegSim.mem_of_lookup hq))
-  have L : Lay t ctx B FB top := by
-    refine ⟨hbuf, ?_, ?_⟩
+  have L : Lay t ctx c B FB top := by
+    refine ⟨hbuf, ?_, ?_, ?_⟩
     · show FB + 2 * ctx.platform.frameRoom < _
       rw [hpl]; exact hfit
     · intro d hd
       show FB + 2 * ctx.platform.frameRoom ≤ _
       rw [hpl] at hd ⊢; exact hdev d hd
+    · show FB + 2 * ctx.platform.frameRoom ≤ _
+      rw [hpl, hTB]; exact htb
   have A : Asm t ctx c B FB top m.slots := by
     refine ⟨H, ht, L, ⟨TB, hlink⟩, fun id f hf => ?_⟩
     have := check_ok hck f (hmem (id, f) hf)
     show Emit.funOk _ _ _ (ctx.platform.frame f.name) _ = true
     rw [hpl]; exact this
-  exact emit_preserves A (start_rel H L hst) hsafe
+  exact emit_preserves A (start_rel H L hst hfc) hsafe
+
+/-- The machine of linked code has the code as its read-only bytes, at
+multiples of 4. -/
+theorem image_cfgOf {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked}
+    {base : Nat → Option Nat} {TB : Nat} (ht : t ∈ safecc.Target.all)
+    (hlink : Emit.link t ctx base TB = .ok c) : Rv.Image (cfgOf t ctx c) where
+  xlen := by
+    show t.xlen = 32 ∨ t.xlen = 64
+    simp only [safecc.Target.all, List.mem_cons, List.mem_nil_iff, or_false] at ht
+    rcases ht with rfl | rfl <;> decide
+  aligned := fun _ _ hc => link_aligned hlink hc
+  valid := fun _ _ hc => link_valid hlink hc
+  rom := fun _ => rfl
+
+/-- **Pass 10, on the machine that fetches its instructions from memory**
+(`Rv.flts`): under the hypotheses of `emit_correct`, with the code loaded
+in memory at start-up and read-only, the same holds. -/
+theorem emit_correct_fetch {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
+    {top B FB TB : Nat} {ctx : Ctx Stk.Graph} {m : Mem} {p : Pointer} {c : Linked}
+    (ht : t ∈ safecc.Target.all)
+    (hl : Emit.linkProgram t prog top B TB pf = .ok (ctx, m, p, c))
+    (hbuf : top + B ≤ FB) (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
+    (hdev : ∀ d ∈ pf.devices, FB + 2 * pf.frameRoom ≤ d.1) (htb : FB + 2 * pf.frameRoom ≤ TB)
+    (hsafe : (srcLts ctx).Safe (.call safecc.C.mainType (.int p.addr)
+      (((Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))).set Stk.gp
+        (.int top)).set Stk.tp (.int FB)) [],
+      Stk.initMem m (Placement.sp top m.slots))) :
+    let s0 : Stk.State × Raw.Mem := (.call safecc.C.mainType (.int p.addr)
+      (((Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))).set Stk.gp
+        (.int top)).set Stk.tp (.int FB)) [],
+      Stk.initMem m (Placement.sp top m.slots))
+    let r0 := Emit.initState m c top FB p.addr
+    (Rv.flts (c.cfg t ctx)).Safe r0 ∧
+    (∀ v tr, (srcLts ctx).Terminates s0 v tr ↔ (Rv.flts (c.cfg t ctx)).Terminates r0 v tr) ∧
+    ((srcLts ctx).Diverges s0 ↔ (Rv.flts (c.cfg t ctx)).Diverges r0) ∧
+    (∀ tr, (srcLts ctx).Observes s0 tr ↔ (Rv.flts (c.cfg t ctx)).Observes r0 tr) := by
+  intro s0 r0
+  obtain ⟨hs, hte, hd, ho⟩ := emit_correct ht hl hbuf hfit hdev htb hsafe
+  obtain ⟨-, -, -, hlink⟩ := linkProgram_ok hl
+  have hI : Rv.Image (cfgOf t ctx c) := image_cfgOf ht hlink
+  have hL : Rv.Loaded (cfgOf t ctx c) r0 :=
+    Rv.loaded_loadCode (fun _ _ hc => link_aligned hlink hc) rfl
+  exact ⟨(Rv.fetch_safe hI hL).2 hs, fun v tr => (hte v tr).trans (Rv.fetch_terminates hI hL).symm,
+    hd.trans (Rv.fetch_diverges hI hL).symm, fun tr => (ho tr).trans (Rv.fetch_observes hI hL).symm⟩
 
 end Correct
 

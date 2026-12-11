@@ -406,3 +406,16 @@ and the proofs were written for this project. `llvm-mc` (LLVM, Apache-2.0
 WITH LLVM-exception) serves only as a test oracle: the expected words in
 `safecc_tests/Encode.lean` are its output, and no code of it was used.
 - **Added:** 2026-12-11.
+
+## Fetching from memory and read-only code (`safecc/Rv/Fetch.lean`)
+
+Fetching 32-bit instructions little-endian from memory at `pc`, and the
+instruction-address-misaligned exception, follow the RISC-V Unprivileged
+ISA specification (chapter "RV32I Base Integer Instruction Set"). Read-only,
+executable code memory follows the access faults of the RISC-V Privileged
+ISA specification ("Physical Memory Protection", "Physical Memory
+Attributes"). The machine, the invariant that the code's bytes survive a
+step, the equality of runs, and pass 10's argument that its stores avoid
+the code (checked at link time by `Emit.funsClear` and `Emit.link`) were
+written for this project.
+- **Added:** 2026-12-11.

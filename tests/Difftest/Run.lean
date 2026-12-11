@@ -54,7 +54,8 @@ def hexOf (c : Compiler.Emit.Linked) : String :=
 
 /-- Run the RISC-V code of pass 10 (`Compiler.Emit`) for `fp`, the output of
 pass 9 for `gp`, on the platform of `runFrames`, with the text above the
-frames and the return addresses. Compare with `rf`, the run of `fp` on the stack-pointer machine:
+frames and the return addresses, on the machine that fetches and decodes
+the code from memory. Compare with `rf`, the run of `fp` on the stack-pointer machine:
 the result, and whether they agree (a failing `rf` puts no obligation on
 the code). -/
 def runEmit (t : Target) (gp fp : Compiler.Stk.Program) (rf : Except Stop Int) :

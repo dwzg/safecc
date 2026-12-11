@@ -22,14 +22,12 @@ section Node
 
 variable {t : safecc.Target} {ctx : Ctx Graph} {c : Linked}
 
-/-- The machine that runs linked code `c`: `main` returns to 0. -/
+/-- The machine that runs linked code `c`: `main` returns to 0, and the
+code is read-only. -/
 def cfgOf (t : safecc.Target) (ctx : Ctx Graph) (c : Linked) : Config :=
-  { xlen := t.xlen, code := c.code, platform := ctx.platform, halt := 0 }
+  { xlen := t.xlen, code := c.code, platform := ctx.platform, halt := 0, rom := c.rom }
 
-theorem cfgOf_rom (a : Nat) : (cfgOf t ctx c).rom a = false := rfl
-
-theorem clean_cfgOf (s : State) (is : List Instr) : Clean (cfgOf t ctx c) s is :=
-  clean_of _ cfgOf_rom s is
+theorem cfgOf_eq : cfgOf t ctx c = c.cfg t ctx := rfl
 
 /-- Every instruction of the code is valid. -/
 def Valid (t : safecc.Target) (c : Linked) : Prop :=

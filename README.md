@@ -15,13 +15,15 @@ has:
   program that does not fail, the code does not fail, halts exactly when
   the program terminates, with its exit status, and produces the
   program's device accesses as its trace;
-- a small machine model of RV64 and RV32 (`safecc.Rv`), against which the
-  last pass is proved, and an assembly printer.
+- a small machine model of RV64 and RV32 (`safecc.Rv`), which fetches
+  and decodes its instructions from memory and against which the last
+  pass is proved, an instruction encoder with a proved decoder, and an
+  assembly printer.
 
 The interpreter is differentially tested against gcc and clang, and the
 passes against the interpreter on that corpus, on RV64 and RV32. The machine model
-is our own; proving it agrees with the Sail model of RISC-V, and encoding
-instructions as bytes, are the next milestone. The proof holds for programs
+is our own; proving it agrees with the Sail model of RISC-V is the next
+milestone. The proof holds for programs
 that pass the compiler's checks and the selector's support test.
 
 **Goals:**
