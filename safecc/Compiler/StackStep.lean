@@ -115,10 +115,12 @@ theorem setDest_rg {R R' : Raw.Regs} {p : Nat} (h : RG R R' p) (sl : Raw.Regs)
       · exact ⟨rfl, h⟩
 
 /-- `free`: the stack pointer moves up. -/
-theorem free_eq {R : Raw.Regs} {p : Nat} (h : R Stk.sp = .int p) (n : Nat) (M : Raw.Mem) :
-    Stk.free n R M = .ok (R.set Stk.sp (.int (p + n)), { M with autoLo := p + n }) := by
+theorem free_eq {ctx' : Ctx Stk.Graph} {R : Raw.Regs} {p n : Nat} (h : R Stk.sp = .int p)
+    (hn : p + n < 2 ^ Raw.xlen ctx') (M : Raw.Mem) :
+    Stk.free ctx' n R M = .ok (R.set Stk.sp (.int (p + n)), { M with autoLo := p + n }) := by
   unfold Stk.free
   rw [h]
+  simp only [hn, ↓reduceIte]
   rfl
 
 /-- `alloc` that stays above the first page. -/
@@ -280,7 +282,7 @@ theorem step_run {bs : List Blk} {stk : List Raw.Activation} {STK : List Stk.Act
         obtain ⟨w1, w2⟩ := pop_wf k L L' hwf hpop
         have hl' := hsucc (s, L') (by simp [Stack.succs, hpop])
         simp only [Option.map_some, Option.getD_some]
-        rw [rbind_of (free_eq hr.2 _ _)]
+        rw [rbind_of (free_eq hr.2 (by show _ < 2 ^ Raw.xlen ctx; omega) _)]
         have hv : E - L.depth + (L.depth - L'.depth) = E - L'.depth := by omega
         rw [hv]
         refine ⟨_, by rw [tm_only i4 (by rw [good_sp i3, top_frame])]; rfl, _, .run hfr hE ⟨rfl, hok, rfl, hl', rfl, i1, i2,
@@ -404,7 +406,7 @@ theorem step_run {bs : List Blk} {stk : List Raw.Activation} {STK : List Stk.Act
       have hp' : M'.place = Placement.stack top := by rw [i6]; exact hp
       by_cases hn : (L.enter sz decls).depth - L.depth = 0
       · simp only [hn, ↓reduceIte]
-        rw [rbind_of (free_eq hr.2 _ _)]
+        rw [rbind_of (free_eq hr.2 (by show _ < 2 ^ Raw.xlen ctx; omega) _)]
         have hv : E - L.depth + 0 = E - (L.enter sz decls).depth := by
           simp only [Stack.Lay.enter] at hn ⊢; omega
         rw [hv, tm_only i6 hsp']
@@ -423,7 +425,7 @@ theorem step_run {bs : List Blk} {stk : List Raw.Activation} {STK : List Stk.Act
       obtain ⟨e1, e2⟩ := rpure_ok h
       subst e1 e2
       have hl' := hsucc (s, L) (by simp [Stack.succs])
-      rw [rbind_of (free_eq hr.2 _ _), Nat.add_zero,
+      rw [rbind_of (free_eq hr.2 (by show _ < 2 ^ Raw.xlen ctx; omega) _), Nat.add_zero,
         tm_only (M1 := M') rfl (by rw [good_sp hg, top_frame])]
       exact ⟨_, rfl, _, .run hfr hE ⟨rfl, hok, rfl, hl', rfl, henv, hsc, hdep, hwf⟩
         (rg_sp hr _), hg, hp⟩
@@ -454,7 +456,7 @@ theorem step_run {bs : List Blk} {stk : List Raw.Activation} {STK : List Stk.Act
           simp only [Option.map_some, view_rg hr _ (hsp t (by
             simp [Allocate.Instr.temps, Allocate.Instr.uses]))]
       simp only [Stack.trFun] at k2
-      rw [rbind_of (free_eq hr.2 _ _), htm, rbind_of (k2 _)]
+      rw [rbind_of (free_eq hr.2 (by show _ < 2 ^ Raw.xlen ctx; omega) _), htm, rbind_of (k2 _)]
       have hv : E - L.depth + L.depth = E := by omega
       rw [hv, tm_only (only_trans j4 (kills_only a.params M1)) (by rw [good_sp hg2, hE])]
       refine ⟨_, rfl, _, .ret hfr ?_, good_frames hg2 _, ?_⟩

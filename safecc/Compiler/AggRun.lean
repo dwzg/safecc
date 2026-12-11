@@ -22,12 +22,15 @@ variable {sz : CType → Nat} {Z top : Nat}
 
 /-! ## The stack pointer -/
 
-theorem free_ok {n : Nat} {R R' : Raw.Regs} {M M' : Raw.Mem}
-    (h : Stk.free n R M = .ok (R', M')) :
-    ∃ p, R Stk.sp = .int p ∧ R' = R.set Stk.sp (.int (p + n)) ∧
+theorem free_ok {ctx' : Ctx Stk.Graph} {n : Nat} {R R' : Raw.Regs} {M M' : Raw.Mem}
+    (h : Stk.free ctx' n R M = .ok (R', M')) :
+    ∃ p, R Stk.sp = .int p ∧ p + n < 2 ^ Raw.xlen ctx' ∧ R' = R.set Stk.sp (.int (p + n)) ∧
       M' = { M with autoLo := p + n } := by
   cases e : R Stk.sp with
-  | int p => rw [StackProof.free_eq e] at h; cases h; exact ⟨p, rfl, rfl, rfl⟩
+  | int p =>
+    by_cases hp : p + n < 2 ^ Raw.xlen ctx'
+    · rw [StackProof.free_eq e hp] at h; cases h; exact ⟨p, rfl, hp, rfl, rfl⟩
+    · unfold Stk.free at h; rw [e] at h; simp only [hp, ↓reduceIte] at h; cases h
   | agg _ => unfold Stk.free at h; rw [e] at h; cases h
   | undef => unfold Stk.free at h; rw [e] at h; cases h
 
@@ -604,8 +607,8 @@ theorem step_run
     dsimp only [Agg.trInstr]
     obtain ⟨R1, M1, h1, h2⟩ := rbind_ok h
     obtain ⟨rfl, rfl⟩ := rpure_ok h2
-    obtain ⟨p, hp, rfl, rfl⟩ := free_ok h1
-    rw [rbind_of (StackProof.free_eq (hsp.trans hp) n _)]
+    obtain ⟨p, hp, hpn, rfl, rfl⟩ := free_ok h1
+    rw [rbind_of (StackProof.free_eq (ctx' := tctx sz Z ctx) (hsp.trans hp) hpn _)]
     refine ⟨_, _, rfl, fits_autoLo hf _, ⟨B, mixB_autoLo _ _ _⟩, ?_⟩
     exact ss_next hok hKs hle ((hR.sp hspw _).high fun _ _ => rfl) hS hSK
   | alloc n nx =>
@@ -670,9 +673,9 @@ theorem step_run
     · have hokr := succ_ret hss
       dsimp only [Agg.trInstr]
       obtain ⟨R1, M1, h1, h2⟩ := rbind_ok h
-      obtain ⟨p, hp, rfl, rfl⟩ := free_ok h1
+      obtain ⟨p, hp, hpn, rfl, rfl⟩ := free_ok h1
       rw [rbind_of (leave_eq _ _ _ _)] at h2
-      rw [rbind_of (StackProof.free_eq (hsp.trans hp) n _), rbind_of (leave_eq _ _ _ _),
+      rw [rbind_of (StackProof.free_eq (ctx' := tctx sz Z ctx) (hsp.trans hp) hpn _), rbind_of (leave_eq _ _ _ _),
         leaveV_tctx]
       obtain ⟨rfl, rfl⟩ := rpure_ok h2
       refine ⟨_, _, rfl, ⟨hf.1, hf.2⟩, ⟨B, rfl⟩, .ret (rk := Agg.kindOf sz a.fd.ret)

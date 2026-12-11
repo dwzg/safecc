@@ -26,10 +26,11 @@ section Grows
 
 open Raw
 
-theorem rg_free (n : Nat) (R : Regs) : Raw.RG (Stk.free n R) := by unfold Stk.free; rgrows
+theorem rg_free (ctx : Ctx Stk.Graph) (n : Nat) (R : Regs) : Raw.RG (Stk.free ctx n R) := by
+  unfold Stk.free; rgrows
 theorem rg_alloc (n : Nat) (R : Regs) : Raw.RG (Stk.alloc n R) := by unfold Stk.alloc; rgrows
 
-macro_rules | `(tactic| rg_step) => `(tactic| with_reducible exact rg_free _ _)
+macro_rules | `(tactic| rg_step) => `(tactic| with_reducible exact rg_free _ _ _)
 macro_rules | `(tactic| rg_step) => `(tactic| with_reducible exact rg_alloc _ _)
 
 theorem rg_readPlace (ctx : Ctx Stk.Graph) (r : Regs) (p : Stk.Place) (n : Nat) :

@@ -271,7 +271,7 @@ theorem step_call {bs : List Blk} {stk : List Raw.Activation} {STK : List Stk.Ac
       rw [Nat.add_zero] at this
       rw [this, hps]
       rfl
-    have hs := free_eq hr.2 0 (TM top S0 M1)
+    have hs := free_eq (ctx' := tctx sz ctx) hr.2 (n := 0) (by show _ < 2 ^ Raw.xlen ctx; omega) (TM top S0 M1)
     have hstep2 : Stk.step (tctx sz ctx) (.run ⟨Stack.trFun sz f, f.body.code.size, Raw.Regs.init⟩
         R' STK) (TM top S0 M1) =
         .ok (.run ⟨Stack.trFun sz f, f.body.entry, Raw.Regs.init⟩ (R'.set Stk.sp (.int (E + 0)))

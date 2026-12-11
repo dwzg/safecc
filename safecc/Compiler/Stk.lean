@@ -12,7 +12,8 @@ how automatic objects get their addresses.
 * **A stack pointer.** Register `sp` (`x2`) holds the address of the
   lowest automatic object, as on RISC-V (ELF psABI, "Integer Register
   Convention"). `alloc n` moves it down by `n` bytes, and `jump n s` and
-  `ret n t` move it back up by `n`. Objects lie at fixed offsets from it,
+  `ret n t` move it back up by `n`, but never out of the address space:
+  the stack pointer is an `XLEN`-bit word. Objects lie at fixed offsets from it,
   so the address of a variable is an addition (`alui add d sp off`).
 * **Accesses.** The automatic objects lie between the stack pointer and
   its value at start-up: the memory's range of automatic objects
@@ -107,15 +108,6 @@ inductive State where
   | ret (regs : Regs) (stk : List Activation)
   deriving Inhabited
 
-/-- Free `n` bytes: move the stack pointer, and the low end of the range of
-automatic objects, up (§6.2.4p2). -/
-def free (n : Nat) (regs : Regs) : Act Regs :=
-  match regs sp with
-  | .int p => do
-    modify fun m => { m with autoLo := p + n }
-    pure (regs.set sp (.int (p + n)))
-  | _ => stuck "stk: no stack pointer"
-
 /-- Allocate `n` bytes: move the stack pointer, and the low end of the range
 of automatic objects, down (§6.2.4p2), unless that leaves the address space
 (`Mem.fits`: no object in the first page). -/
@@ -129,6 +121,18 @@ def alloc (n : Nat) (regs : Regs) : Act Regs :=
   | _ => stuck "stk: no stack pointer"
 
 variable (ctx : Ctx Graph)
+
+/-- Free `n` bytes: move the stack pointer, and the low end of the range of
+automatic objects, up (§6.2.4p2), unless that leaves the address space,
+so that the stack pointer is always an `XLEN`-bit word. -/
+def free (n : Nat) (regs : Regs) : Act Regs :=
+  match regs sp with
+  | .int p =>
+    if p + n < 2 ^ Raw.xlen ctx then do
+      modify fun m => { m with autoLo := p + n }
+      pure (regs.set sp (.int (p + n)))
+    else stuck "stk: the stack pointer leaves the address space"
+  | _ => stuck "stk: no stack pointer"
 
 /-- The address of `t` plus `off`, as `Raw.Op.eval` computes it for loads
 and stores. -/
@@ -176,7 +180,7 @@ def step : State → Act State
     | some i =>
       match i with
       | .jump n s => do
-        let regs ← free n regs
+        let regs ← free ctx n regs
         pure (.run { a with pc := s } regs stk)
       | .op (.call _ fty f _) s =>
         pure (.call fty (r f) regs ({ a with pc := s } :: stk))
@@ -197,7 +201,7 @@ def step : State → Act State
         let regs ← alloc n regs
         pure (.run { a with pc := s } regs stk)
       | .ret n t => do
-        let regs ← free n regs
+        let regs ← free ctx n regs
         let v ← Raw.leaveFun ctx a.fd [] (t.map r)
         pure (.ret (regs.set (Abi.argReg 0) v) stk)
       | .copy dst src n s => do
