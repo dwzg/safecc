@@ -393,3 +393,16 @@ lemmas and the proofs were designed for this project against its own
 languages and its own machine model. No verified compiler's proofs were
 consulted.
 - **Added:** 2026-12-11.
+
+## Instruction encoding (`safecc/Rv/Encode.lean`)
+
+The base instruction formats (R, I, S, B, U, J), the placement of the
+scattered immediate bits, the opcodes, `funct3` and `funct7` values, and
+the 6-bit shift amounts of RV64 follow the RISC-V Unprivileged ISA
+specification (chapters "RV32I Base Integer Instruction Set", "RV64I Base
+Integer Instruction Set", "M Extension" and "RV32/64G Instruction Set
+Listings"). The building of words from fields low bits first, the decoder
+and the proofs were written for this project. `llvm-mc` (LLVM, Apache-2.0
+WITH LLVM-exception) serves only as a test oracle: the expected words in
+`safecc_tests/Encode.lean` are its output, and no code of it was used.
+- **Added:** 2026-12-11.

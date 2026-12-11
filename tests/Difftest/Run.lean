@@ -16,7 +16,10 @@ temporaries (pass 3). It writes each program as `DIR/<name>.c`, and writes
 * `<name> ub <reason> <sanitizer: yes|no>`.
 
 It also writes the RISC-V code of pass 10 as `DIR/<name>.rv64.s` and
-`DIR/<name>.rv32.s`, which `scripts/difftest-run.sh` assembles.
+`DIR/<name>.rv32.s`, which `scripts/difftest-run.sh` assembles, and the
+bytes `Rv.Instr.encode` gives the same instructions, one hexadecimal byte a
+line, as `DIR/<name>.rv64.hex` and `DIR/<name>.rv32.hex`, which it compares
+with the assembler's.
 
 `scripts/difftest-run.sh` then compiles and runs the C files.
 -/
@@ -39,20 +42,30 @@ def runFrames (t : Target) (gp fp : Compiler.Stk.Program) :
   (Compiler.Stk.runProgram t gp stackTop (pf := pf) (strict := true),
     Compiler.Stk.runProgram t fp stackTop (pf := pf) (strict := true) (frames := some fb))
 
+/-- Two hexadecimal digits. -/
+def hexByte (b : UInt8) : String :=
+  let d := Nat.toDigits 16 b.toNat
+  String.ofList (if d.length < 2 then '0' :: d else d)
+
+/-- The bytes of the instructions of `listing`, in its order. -/
+def hexOf (c : Compiler.Emit.Linked) : String :=
+  String.join ((c.text ++ c.tramps.map (·.2)).flatMap fun i =>
+    i.bytes.map fun b => hexByte b ++ "\n")
+
 /-- Run the RISC-V code of pass 10 (`Compiler.Emit`) for `fp`, the output of
 pass 9 for `gp`, on the platform of `runFrames`, with the text above the
 frames and the return addresses. Compare with `rf`, the run of `fp` on the stack-pointer machine:
 the result, and whether they agree (a failing `rf` puts no obligation on
 the code). -/
 def runEmit (t : Target) (gp fp : Compiler.Stk.Program) (rf : Except Stop Int) :
-    String × Bool × String :=
+    String × Bool × String × String :=
   let pf : Platform := { frame := Compiler.Frame.sizes t gp, frameRoom := frameRoom }
   let fb := Compiler.Frame.roundUp 16 (stackTop + Compiler.Frame.bufEnd gp)
   let tb := Compiler.Frame.roundUp 16 (fb + 2 * frameRoom)
   let be := Compiler.Frame.bufEnd fp
   let listing := match Compiler.Emit.linkProgram t fp stackTop be tb pf with
-    | .ok (_, _, _, c) => c.listing
-    | .error _ => ""
+    | .ok (_, _, _, c) => (c.listing, hexOf c)
+    | .error _ => ("", "")
   match Compiler.Emit.runProgram t fp stackTop be fb tb 100000000 pf, rf with
   | .ok (v, _), .ok w => (s!"exit {v}", v == w, listing)
   | .ok (v, _), .error _ => (s!"exit {v}", true, listing)
@@ -186,8 +199,9 @@ def main (args : List String) : IO UInt32 := do
                   let (rgf, rf) := runFrames Target.rv64 gp fp
                   if describe rf == describe rgf && describe rgf == describe rg then
                     IO.println s!"frame   ok   {t.name}: {describe rf}"
-                    let (re, ok, asm) := runEmit Target.rv64 gp fp rf
+                    let (re, ok, asm, hex) := runEmit Target.rv64 gp fp rf
                     IO.FS.writeFile s!"{dir}/{t.name}.rv64.s" asm
+                    IO.FS.writeFile s!"{dir}/{t.name}.rv64.hex" hex
                     if ok then IO.println s!"emit    ok   {t.name}: {re}"
                     else
                       IO.println s!"emit    FAIL {t.name}: got {re}, frame {describe rf}"
@@ -270,8 +284,9 @@ def main (args : List String) : IO UInt32 := do
                     let (rgf, rf) := runFrames Target.rv32 gp fp
                     if describe rf == describe rgf && describe rgf == describe rg32 then
                       IO.println s!"frame32 ok   {t.name}: {describe rf}"
-                      let (re, ok, asm) := runEmit Target.rv32 gp fp rf
+                      let (re, ok, asm, hex) := runEmit Target.rv32 gp fp rf
                       IO.FS.writeFile s!"{dir}/{t.name}.rv32.s" asm
+                      IO.FS.writeFile s!"{dir}/{t.name}.rv32.hex" hex
                       if ok then IO.println s!"emit32  ok   {t.name}: {re}"
                       else
                         IO.println s!"emit32  FAIL {t.name}: got {re}, frame {describe rf}"

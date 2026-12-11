@@ -15,6 +15,7 @@ import safecc.Compiler.Behaviour
 import safecc.Rv.Instr
 import safecc.Rv.Exec
 import safecc.Rv.Print
+import safecc.Rv.Encode
 import safecc.Compiler.Source
 import safecc.Compiler.Flat
 import safecc.Compiler.Flatten

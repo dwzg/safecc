@@ -70,7 +70,7 @@ inductive Instr where
   | store (op : StOp) (rs1 rs2 : Reg) (off : Int)
   | opimm (op : IOp) (rd rs1 : Reg) (imm : Int)
   | op (op : ROp) (rd rs1 rs2 : Reg)
-  deriving Repr, Inhabited
+  deriving DecidableEq, Repr, Inhabited
 
 /-- The bytes a load reads. -/
 def LdOp.bytes : LdOp → Nat

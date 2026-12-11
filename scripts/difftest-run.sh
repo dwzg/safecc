@@ -19,19 +19,31 @@ trap 'rm -rf "$dir"' EXIT
 lake exe difftest-run "$dir"
 
 # The RISC-V code of pass 10 must assemble: every instruction exists and its
-# immediates fit their fields.
+# immediates fit their fields. Where llvm-objcopy is present, the assembler's
+# bytes must be those of safecc's encoder (Rv.Instr.encode).
 LLVM_MC="${LLVM_MC:-llvm-mc}"
+OBJCOPY="${OBJCOPY:-llvm-objcopy}"
 if command -v "$LLVM_MC" >/dev/null 2>&1; then
   n=0
+  m=0
   for pair in "rv64 riscv64" "rv32 riscv32"; do
     set -- $pair
     for s in "$dir"/*."$1".s; do
       [ -e "$s" ] || continue
-      "$LLVM_MC" -triple="$2" -mattr=+m -filetype=obj -o /dev/null "$s"
+      "$LLVM_MC" -triple="$2" -mattr=+m -filetype=obj -o "$s.o" "$s"
       n=$((n + 1))
+      if command -v "$OBJCOPY" >/dev/null 2>&1; then
+        "$OBJCOPY" -O binary --only-section=.text "$s.o" "$s.bin"
+        if od -An -v -tx1 "$s.bin" | tr -s ' ' '\n' | sed '/^$/d' | cmp -s - "${s%.s}.hex"; then
+          m=$((m + 1))
+        else
+          echo "encode  FAIL $(basename "$s"): llvm-mc's bytes differ from Rv.Instr.encode's"
+          exit 1
+        fi
+      fi
     done
   done
-  echo "asm     ok   $n listings assembled by $LLVM_MC"
+  echo "asm     ok   $n listings assembled by $LLVM_MC, $m encoded as it does"
 else
   echo "asm     skip $LLVM_MC not found"
 fi

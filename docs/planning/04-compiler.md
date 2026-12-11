@@ -755,8 +755,13 @@ the instructions we emit (decision of 2026-12-11).
     start-up), and the check excludes them (§6.2.5p1: a function is not
     an object), which every C program without undefined behaviour
     respects (`EraseProof.check_access`).
-  - *Encoding.* Encoding instructions as bytes, and fetching them from
-    memory, come with that bridge.
+  - *Encoding.* Instructions are encoded as 32-bit words in the base
+    formats, with a decoder and the proof that every valid instruction
+    decodes to itself (`safecc.Rv.decode_encode`, in `safecc/Rv/Encode.lean`).
+    The unit tests pin the encoding to `llvm-mc`'s on every operation and
+    the extremes of every immediate, and the differential test compares
+    the bytes of every corpus listing with the assembler's. Fetching the
+    instructions from memory comes with the Sail bridge.
 
 ## Order of work
 
@@ -910,5 +915,6 @@ the instructions we emit (decision of 2026-12-11).
          program does; and its traces are the prefixes of the program's
          device events.
 
-       Next: the open points above (the Sail bridge with encoding);
-       function allocations are out of the access check.
+       Next: the open points above. Function allocations are out of the
+       access check, and instructions have a proved encoding; the machine
+       fetching them from memory, and the Sail bridge, remain.
