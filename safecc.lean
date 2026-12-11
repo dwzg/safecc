@@ -27,6 +27,7 @@ import safecc.Compiler.RegAct
 import safecc.Compiler.RegProof
 import safecc.Compiler.RegSim
 import safecc.Compiler.RegStep
+import safecc.Compiler.RegFrame
 import safecc.Compiler.Kit
 import safecc.C.Print
 /-!
