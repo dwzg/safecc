@@ -207,6 +207,44 @@ theorem Ok.events {m : Mem} (ho : Ok R m) (evs : List safecc.C.Event) :
     Ok R { m with events := evs } :=
   ⟨ho.bounded, ho.bytes, ho.exposed⟩
 
+/-! ## Registerised objects are left alone -/
+
+/-- The base address and the bytes of an allocation: all that loading a
+registerised object depends on. -/
+def baseBytes (a : Allocation) : Nat × List MemByte := (a.base, a.bytes)
+
+/-- No allocation in `R` changed its base or its bytes from `m` to `m'`. -/
+def Keep (R : AllocId → Bool) (m m' : Mem) : Prop :=
+  ∀ i : AllocId, R i = true → (m'.allocs[i]?).map baseBytes = (m.allocs[i]?).map baseBytes
+
+theorem Keep.refl (m : Mem) : Keep R m m := fun _ _ => rfl
+
+theorem Keep.trans {m1 m2 m3 : Mem} (h1 : Keep R m1 m2) (h2 : Keep R m2 m3) : Keep R m1 m3 :=
+  fun i hi => (h2 i hi).trans (h1 i hi)
+
+theorem Keep.of_get {m m' : Mem} (h : ∀ i : AllocId, R i = true → m'.allocs[i]? = m.allocs[i]?) :
+    Keep R m m' := fun i hi => by rw [h i hi]
+
+theorem keep_store {m m' : Mem} {p : Pointer} {bs : List MemByte} {align : Nat}
+    (hp : Outside R p) (h : m.storeBytes p bs align = .ok m') : Keep R m m' :=
+  Keep.of_get fun i hi => Mem.store_other h fun e => by
+    have := hp i e; rw [hi] at this; cases this
+
+theorem keep_kill (m : Mem) (id : AllocId) : Keep R m (m.kill id) := by
+  intro i _
+  simp only [Mem.kill, List.getElem?_modify]
+  split <;> cases m.allocs[i]? <;> rfl
+
+theorem keep_expose (m : Mem) (ids : List AllocId) : Keep R m (m.expose ids) := by
+  intro i _
+  simp only [Mem.expose, List.getElem?_map, List.getElem?_zipIdx]
+  cases m.allocs[i]? with
+  | none => rfl
+  | some a => simp only [Option.map_some, Option.some.injEq]; split <;> rfl
+
+theorem keep_events (m : Mem) (evs : List safecc.C.Event) : Keep R m { m with events := evs } :=
+  Keep.refl m
+
 /-! ## Commuting actions -/
 
 /-- From a memory satisfying the invariant and `P`, the action `x`
@@ -216,7 +254,8 @@ def CommQ {α : Type} (R : AllocId → Bool) (P : Mem → Prop) (Q : α → Mem 
     Prop :=
   ∀ m, Ok R m → P m →
     x (erase R m) = (x m).map (fun (a, m1) => (a, erase R m1)) ∧
-    ∀ a m1, x m = .ok (a, m1) → Ok R m1 ∧ m.allocs.length ≤ m1.allocs.length ∧ Q a m1
+    ∀ a m1, x m = .ok (a, m1) →
+      Ok R m1 ∧ Keep R m m1 ∧ m.allocs.length ≤ m1.allocs.length ∧ Q a m1
 
 /-- `x` commutes with erasing `R` and keeps the invariant. -/
 abbrev Comm {α : Type} (R : AllocId → Bool) (x : Act α) : Prop :=
@@ -244,7 +283,7 @@ theorem commQ_mono {α : Type} {P P' : Mem → Prop} {Q Q' : α → Mem → Prop
     CommQ R P' Q' x := by
   intro m ho hP
   obtain ⟨h1, h2⟩ := h m ho (hp m hP)
-  exact ⟨h1, fun a m1 e => let ⟨o, l, q⟩ := h2 a m1 e; ⟨o, l, hq a m1 q⟩⟩
+  exact ⟨h1, fun a m1 e => let ⟨o, k, l, q⟩ := h2 a m1 e; ⟨o, k, l, hq a m1 q⟩⟩
 
 /-- The frame rule: a stable property is carried across an action. -/
 theorem commQ_frame {α : Type} {P F : Mem → Prop} {Q : α → Mem → Prop} {x : Act α}
@@ -252,7 +291,7 @@ theorem commQ_frame {α : Type} {P F : Mem → Prop} {Q : α → Mem → Prop} {
     CommQ R (fun m => P m ∧ F m) (fun a m => Q a m ∧ F m) x := by
   intro m ho hP
   obtain ⟨h1, h2⟩ := h m ho hP.1
-  exact ⟨h1, fun a m1 e => let ⟨o, l, q⟩ := h2 a m1 e; ⟨o, l, q, hF m m1 hP.2 o l⟩⟩
+  exact ⟨h1, fun a m1 e => let ⟨o, k, l, q⟩ := h2 a m1 e; ⟨o, k, l, q, hF m m1 hP.2 o l⟩⟩
 
 /-- The frame rule for an action whose precondition is the frame. -/
 theorem commQ_frame' {α : Type} {F : Mem → Prop} {Q : α → Mem → Prop} {x : Act α}
@@ -277,7 +316,7 @@ theorem commQ_pure {α : Type} {P : Mem → Prop} {Q : α → Mem → Prop} {a :
   refine ⟨rfl, ?_⟩
   intro a' m1 e
   cases e
-  exact ⟨ho, Nat.le_refl _, h m ho hP⟩
+  exact ⟨ho, Keep.refl m, Nat.le_refl _, h m ho hP⟩
 
 theorem commQ_throw {α : Type} {P : Mem → Prop} {Q : α → Mem → Prop} (f : Fault) :
     CommQ R P Q (throw f : Act α) := by
@@ -299,7 +338,7 @@ theorem commQ_liftUB {α : Type} {P : Mem → Prop} {Q : α → Mem → Prop}
     refine ⟨rfl, ?_⟩
     intro a' m1 e
     cases e
-    exact ⟨ho, Nat.le_refl _, h a m ho rfl hP⟩
+    exact ⟨ho, Keep.refl m, Nat.le_refl _, h a m ho rfl hP⟩
 
 theorem commQ_bind {α β : Type} {P : Mem → Prop} {Q : α → Mem → Prop} {S : β → Mem → Prop}
     {x : Act α} {f : α → Act β}
@@ -317,12 +356,12 @@ theorem commQ_bind {α β : Type} {P : Mem → Prop} {Q : α → Mem → Prop} {
     simp [bind, Except.bind] at e'
   | ok r =>
     obtain ⟨a, m1⟩ := r
-    obtain ⟨ho1, hl1, hq⟩ := h2 a m1 hxm
+    obtain ⟨ho1, hk1, hl1, hq⟩ := h2 a m1 hxm
     obtain ⟨h3, h4⟩ := hf a m1 ho1 hq
     simp only [Except.map, bind, Except.bind]
     refine ⟨h3, fun b m2 e => ?_⟩
-    obtain ⟨ho2, hl2, hs⟩ := h4 b m2 e
-    exact ⟨ho2, Nat.le_trans hl1 hl2, hs⟩
+    obtain ⟨ho2, hk2, hl2, hs⟩ := h4 b m2 e
+    exact ⟨ho2, hk1.trans hk2, Nat.le_trans hl1 hl2, hs⟩
 
 /-- Reading the memory: the rest must not depend on the erased bytes. -/
 theorem commQ_get_bind {β : Type} {P : Mem → Prop} {S : β → Mem → Prop} {f : Mem → Act β}
@@ -376,12 +415,12 @@ theorem commQ_store {p : Pointer} (hp : Outside R p) (bs : List MemByte) (align 
     unfold StateT.bind at e; rw [hg] at e
     cases e
     obtain ⟨ho', hl⟩ := Ok.store ho hbs hg
-    exact ⟨ho', Nat.le_of_eq hl, trivial⟩
+    exact ⟨ho', keep_store hp hg, Nat.le_of_eq hl, trivial⟩
 
 /-- Updating the memory with a total operation that commutes with erasure. -/
 theorem comm_modify {P : Mem → Prop} {f : Mem → Mem}
     (he : ∀ m, Ok R m → f (erase R m) = erase R (f m)) (hok : ∀ m, Ok R m → Ok R (f m))
-    (hl : ∀ m, m.allocs.length ≤ (f m).allocs.length) :
+    (hk : ∀ m, Keep R m (f m)) (hl : ∀ m, m.allocs.length ≤ (f m).allocs.length) :
     CommQ R P (fun _ _ => True) (modify f : Act Unit) := by
   intro m ho _
   show (Except.ok ((), f (erase R m)) : Except Fault _) = .ok ((), erase R (f m)) ∧ _
@@ -389,7 +428,7 @@ theorem comm_modify {P : Mem → Prop} {f : Mem → Mem}
   refine ⟨rfl, ?_⟩
   intro a m1 e
   cases e
-  exact ⟨hok m ho, hl m, trivial⟩
+  exact ⟨hok m ho, hk m, hl m, trivial⟩
 
 /-! ## Good results of reading memory -/
 
@@ -564,10 +603,10 @@ theorem commQ_exposeAddr {p : Pointer} :
   unfold Mem.ptrToInt
   revert hp
   cases p.prov with
-  | empty => intro; exact ⟨ho, Nat.le_refl _, trivial⟩
+  | empty => intro; exact ⟨ho, Keep.refl m, Nat.le_refl _, trivial⟩
   | alloc i =>
     intro hp
-    refine ⟨Ok.expose ho (by simpa using hp.2), by simp [Mem.expose], trivial⟩
+    refine ⟨Ok.expose ho (by simpa using hp.2), keep_expose m _, by simp [Mem.expose], trivial⟩
 
 theorem commQ_castVal (dst : CType) (v : Value) :
     CommQ R (fun m => VG R m v) (fun w m => VG R m w) (castVal ctx dst v) := by
@@ -618,7 +657,7 @@ theorem commQ_allocObject (s a : Nat) :
     · simp only [Option.map_some, Except.map, getElem!_erase_base]
     · cases e
       obtain ⟨ho', hl, rfl⟩ := Ok.alloc ho h
-      refine ⟨ho', hl, ?_, ?_⟩
+      refine ⟨ho', Keep.of_get fun j hj => Mem.alloc_preserves h (ho.bounded j hj), hl, ?_, ?_⟩
       · unfold Mem.alloc at h; dsimp only at h; split at h
         · cases h; simp
         · cases h
@@ -665,11 +704,14 @@ theorem kill_length (m : Mem) (id : AllocId) : (m.kill id).allocs.length = m.all
 
 theorem commQ_killAll (ids : List AllocId) : CommQ R P (fun _ _ => True) (killAll ids) := by
   unfold killAll
-  refine comm_modify (fun m _ => ?_) (fun m ho => ?_) (fun m => ?_)
+  refine comm_modify (fun m _ => ?_) (fun m ho => ?_) (fun m => ?_) (fun m => ?_)
   · exact foldl_kill_erase ids m
   · induction ids generalizing m with
     | nil => exact ho
     | cons i ids ih => exact ih _ (ho.kill i)
+  · induction ids generalizing m with
+    | nil => exact Keep.refl m
+    | cons i ids ih => exact (keep_kill m i).trans (ih _)
   · induction ids generalizing m with
     | nil => exact Nat.le_refl _
     | cons i ids ih => exact Nat.le_trans (Nat.le_of_eq (kill_length m i).symm) (ih _)
@@ -816,7 +858,8 @@ theorem commQ_ptrAssignAddVal (elem : CType) (post : Bool) {p : Pointer} (hp : O
 
 theorem commQ_emit (ev : safecc.C.Event) : CommQ R P (fun _ _ => True) (emit ev) := by
   unfold emit
-  exact comm_modify (fun m _ => rfl) (fun m ho => ho.events _) (fun m => Nat.le_refl _)
+  exact comm_modify (fun m _ => rfl) (fun m ho => ho.events _) (fun m => keep_events m _)
+    (fun m => Nat.le_refl _)
 
 theorem commQ_uninitAt {p : Pointer} (hp : Outside R p) (t : CType) :
     CommQ R P (fun _ _ => True) (uninitAt ctx p t) := by

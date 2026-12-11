@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Compiler.Registerise
 import safecc.Compiler.RegAct
+import safecc.Compiler.Kit
 
 /-!
 # Pass 3: correctness of Registerise
@@ -125,5 +126,94 @@ theorem commQ_eval (ctx : Ctx Stmt) (env : Env) (tmp : Temps) (i : Instr)
   | norm d t a =>
     exact commQ_mono (commQ_regVal ctx t _) (ht a (by simp [Instr.temps])) fun _ _ h => h
   | call d fty f args => exact absurd rfl (hc d fty f args)
+
+/-! ## Registerised objects: encoding and decoding -/
+
+open safecc.C (MemByte Allocation DataModel IntKind)
+
+/-- Integer and pointer types have a positive size, as in every target's
+data model. -/
+def DMPos (dm : DataModel) : Prop := (∀ k, 0 < dm.sizeOf k) ∧ 0 < dm.sizeofPointer
+
+theorem sizeAlignOf_ok {B : Type} {ctx : Ctx B} {t : CType} {m m' : Mem} {r : Nat × Nat}
+    (h : sizeAlignOf ctx t m = .ok (r, m')) :
+    safecc.C.sizeAlign ctx.dm ctx.tenv t = some r ∧ m' = m := by
+  unfold sizeAlignOf at h
+  cases hs : safecc.C.sizeAlign ctx.dm ctx.tenv t with
+  | none => simp only [hs] at h; cases h
+  | some r' => simp only [hs] at h; cases h; exact ⟨rfl, rfl⟩
+
+theorem regType_size {dm : DataModel} {tenv} {t : CType} {s a : Nat} (hdm : DMPos dm)
+    (ht : Registerise.regType t = true) (h : safecc.C.sizeAlign dm tenv t = some (s, a)) :
+    0 < s := by
+  cases t with
+  | int k => simp only [safecc.C.sizeAlign, Option.some.injEq, Prod.mk.injEq] at h
+             rw [← h.1]; exact hdm.1 k
+  | pointer q t' => simp only [safecc.C.sizeAlign, Option.some.injEq, Prod.mk.injEq] at h
+                    rw [← h.1]; exact hdm.2
+  | _ => simp [Registerise.regType] at ht
+
+theorem decodeInt_encodeInt_ok (dm : DataModel) (k : IntKind) (s : Nat) (x : Int) (hs : 0 < s) :
+    ∃ n, Mem.decodeInt dm k (Mem.encodeInt s (dm.convert k x)) = .ok n := by
+  unfold Mem.decodeInt Mem.encodeInt
+  rw [Mem.byteValues_map]
+  simp only [bind, Except.bind]
+  split
+  · rename_i hk
+    subst hk
+    rw [Mem.leValue_leBytes]
+    have hb : dm.convert .bool x = 0 ∨ dm.convert .bool x = 1 := by
+      unfold DataModel.convert; simp only [↓reduceIte]; split <;> simp
+    have hpow : (2 : Int) ≤ 2 ^ (8 * s) := by
+      have h1 : 0 < (2 : Int) ^ (8 * s - 1) := Int.pow_pos (by decide)
+      have h2 : (2 : Int) ^ (8 * s) = 2 ^ (8 * s - 1) * 2 := by
+        rw [← Int.pow_succ]; congr 1; omega
+      omega
+    have hle : ((dm.convert .bool x % 2 ^ (8 * s)).toNat % 256 ^ s) ≤ 1 := by
+      refine Nat.le_trans (Nat.mod_le _ _) ?_
+      rcases hb with hb | hb <;> rw [hb]
+      · simp
+      · rw [Int.emod_eq_of_lt (by decide) (by omega)]; decide
+    simp only [hle, ↓reduceIte]
+    exact ⟨_, rfl⟩
+  · exact ⟨_, rfl⟩
+
+/-- Decoding the bytes of an encoded integer or pointer succeeds, with a
+value that does not depend on the rest of memory. -/
+theorem decode_encode {B : Type} {ctx : Ctx B} {t : CType} {s : Nat} {v : Value}
+    {bs : List MemByte} {m m' : Mem} (hs : 0 < s) (ht : Registerise.regType t = true)
+    (h : encodeVal ctx t s v m = .ok (bs, m')) :
+    m' = m ∧ bs.length = s ∧ ∃ w, ∀ m0, decodeVal ctx t bs m0 = .ok (w, m0) := by
+  cases t with
+  | int k =>
+    cases v with
+    | int k' x =>
+      simp only [encodeVal] at h
+      cases h
+      refine ⟨rfl, by simp [Mem.encodeInt, Mem.leBytes_length], ?_⟩
+      obtain ⟨n, hn⟩ := decodeInt_encodeInt_ok ctx.dm k s x hs
+      exact ⟨.int k n, fun m0 => by simp [decodeVal, hn, bind, StateT.bind, get, getThe,
+        MonadStateOf.get, StateT.get, liftUB, pure, StateT.pure, Except.pure, Except.bind]⟩
+    | _ => simp [encodeVal, stuck, throw, throwThe, MonadExceptOf.throw, StateT.lift] at h <;> cases h
+  | pointer q t' =>
+    cases v with
+    | ptr p =>
+      simp only [encodeVal] at h
+      cases h
+      refine ⟨rfl, by simp [Mem.encodePtr, Mem.leBytes_length], ?_⟩
+      obtain ⟨s', rfl⟩ : ∃ s', s = s' + 1 := ⟨s - 1, by omega⟩
+      refine ⟨.ptr ⟨p.prov, Mem.leValue (Mem.leBytes (s' + 1) p.addr)⟩, fun m0 => ?_⟩
+      have hd : m0.decodePtr (Mem.encodePtr (s' + 1) p) =
+          .ok ⟨p.prov, Mem.leValue (Mem.leBytes (s' + 1) p.addr)⟩ := by
+        unfold Mem.decodePtr Mem.encodePtr
+        rw [Mem.byteValues_map]
+        simp only [bind, Except.bind, Mem.leBytes, List.map_cons]
+        rw [ite_eq_left]
+        · rfl
+        · simp
+      simp [decodeVal, hd, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, liftUB,
+        pure, StateT.pure, Except.pure, Except.bind]
+    | _ => simp [encodeVal, stuck, throw, throwThe, MonadExceptOf.throw, StateT.lift] at h <;> cases h
+  | _ => simp [Registerise.regType] at ht
 
 end safecc.Compiler.RegProof
