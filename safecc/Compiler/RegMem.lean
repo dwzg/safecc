@@ -49,11 +49,21 @@ theorem eraseA_of_false {R : AllocId → Bool} {i : AllocId} (h : R i = false) (
     eraseA R i a = a := by
   simp [eraseA, h]
 
-@[simp] theorem erase_next (R m) : (erase R m).next = m.next := rfl
+@[simp] theorem erase_place (R m) : (erase R m).place = m.place := rfl
 @[simp] theorem erase_limit (R m) : (erase R m).limit = m.limit := rfl
 @[simp] theorem erase_events (R m) : (erase R m).events = m.events := rfl
 @[simp] theorem erase_length (R m) : (erase R m).allocs.length = m.allocs.length := by
   simp [erase]
+
+@[simp] theorem erase_slots (R m) : (erase R m).slots = m.slots := by
+  apply List.ext_getElem? 
+  intro i
+  simp only [Mem.slots, erase, List.getElem?_map, List.getElem?_mapIdx]
+  cases m.allocs[i]? <;> simp [Allocation.slot]
+
+@[simp] theorem erase_fits (R m) (base size align : Nat) :
+    (erase R m).fits base size align = m.fits base size align := by
+  unfold Mem.fits; rw [erase_slots]; rfl
 
 theorem erase_get (R : AllocId → Bool) (m : Mem) (i : AllocId) :
     (erase R m).allocs[i]? = (m.allocs[i]?).map (eraseA R i) := by
@@ -61,7 +71,7 @@ theorem erase_get (R : AllocId → Bool) (m : Mem) (i : AllocId) :
 
 /-- Two memories are equal if their fields and allocations are. -/
 theorem mem_ext {m m' : Mem} (ha : ∀ i : AllocId, m.allocs[i]? = m'.allocs[i]?)
-    (hn : m.next = m'.next) (hl : m.limit = m'.limit) (he : m.events = m'.events) : m = m' := by
+    (hn : m.place = m'.place) (hl : m.limit = m'.limit) (he : m.events = m'.events) : m = m' := by
   cases m; cases m'
   simp only at hn hl he ha
   subst hn hl he
@@ -194,7 +204,7 @@ theorem alloc_erase (R m) (kind : AllocKind) (size align : Nat) (ro : Bool) :
     (erase R m).alloc kind size align ro =
       (m.alloc kind size align ro).map fun (m1, id) => (erase R m1, id) := by
   unfold Mem.alloc
-  simp only [erase_next, erase_limit, erase_length]
+  simp only [erase_place, erase_slots, erase_fits, erase_length]
   split
   · simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq, and_true]
     refine mem_ext ?_ (by rfl) (by rfl) (by rfl)

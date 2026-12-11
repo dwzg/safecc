@@ -53,8 +53,10 @@ per-pass theorems.
 
 ## Addresses
 
-The source semantics allocates at fixed, deterministic addresses. Passes
-that keep the memory layout (the first ones below) need nothing more.
+The source semantics takes allocation addresses from the platform (an
+allocation oracle, see `03-semantics.md`, decision 4). Passes that keep the
+memory layout (the first ones below) use the same oracle on both sides and
+need nothing more.
 Passes that change it (locals into registers, stack frames, the final
 switch to RISC-V's flat memory) cannot reproduce those addresses, and a
 program can observe addresses through pointer-to-integer casts.
@@ -248,4 +250,13 @@ name refers to is decided by the enclosing blocks.
    has the same behaviour), and the three passes composed
    (`safecc.Compiler.Pipeline.toCfgReg_correct`, on every target of
    `safecc.Target.all`).
-5. Allocation oracle in the source semantics (before pass 6).
+5. Allocation oracle in the source semantics (before pass 6). Done:
+   `Platform.place` (`safecc.C.Placement`), checked by `Mem.fits`; live
+   allocations stay separated (`Mem.Sep`, `alloc_sep`, `kill_sep`,
+   `Sep.of_slots`). Passes 1–3 are unchanged: they run with the same
+   oracle on both sides. Open for pass 6: "safe for every oracle" has to
+   exclude running out of memory, since an oracle can always answer with
+   an address that does not fit. The plan is to assume that the source
+   has no UB under any oracle (out of memory allowed), and to prove that
+   the target behaves as the source does under the oracle that the
+   target's layout defines, running out of memory where it does.

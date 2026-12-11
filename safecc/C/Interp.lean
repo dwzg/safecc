@@ -121,6 +121,8 @@ structure Platform where
   (the first page stays unused); allocations stay below the lowest one. -/
   devices : List (Nat × Nat) := []
   input : List Event → Nat → Nat → Int := fun _ _ _ => 0
+  /-- The allocation oracle: where objects are placed (§6.2.4p2). -/
+  place : Placement := Placement.bump
 
 instance : Inhabited Platform := ⟨{}⟩
 
@@ -776,7 +778,7 @@ def startup (dm : DataModel) (xlen : Nat) (composites : List CompositeDef)
   if pf.devices.any (fun (b, _) => b < 4096) then
     .error (.stuck "device regions must lie at or above address 4096")
   -- allocations stay below every device region
-  let mut m := Mem.empty xlen
+  let mut m := Mem.empty xlen pf.place
   m := { m with limit := pf.devices.foldl (fun l (b, _) => min l b) m.limit }
   let mut globals : List (Ident × Pointer) := []
   let mut ids : List (Ident × AllocId) := []

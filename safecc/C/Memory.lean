@@ -23,8 +23,14 @@ decision 4.
 * Converting a pointer to an integer **exposes** its allocation. Converting
   an integer to a pointer recovers provenance from the exposed, live
   allocation whose footprint, including one-past-the-end, contains the
-  address. Allocations are separated by at least one byte, so at most one
-  candidate exists.
+  address. Live allocations are separated by at least one byte, so at most
+  one candidate exists.
+* Addresses are chosen by an **allocation oracle** (`Placement`), a
+  parameter of the platform: the standard leaves them to the
+  implementation (§6.2.4p2, §6.3.2.3p5–6). An answer that is misaligned,
+  in the first page, past the limit or overlapping a live allocation means
+  the address space is exhausted. The default oracle (`Placement.bump`)
+  places each allocation above the previous one.
 
 All values are little-endian, as on RISC-V.
 -/
@@ -82,35 +88,78 @@ inductive Event where
   | vwrite (addr size : Nat) (v : Int)
   deriving DecidableEq, Repr, Inhabited
 
+/-- Where an allocation lies: what an allocation oracle may see of it. -/
+structure Slot where
+  base : Nat
+  size : Nat
+  live : Bool
+  deriving DecidableEq, Repr, Inhabited
+
+/-- The slot of an allocation. -/
+def Allocation.slot (a : Allocation) : Slot := ⟨a.base, a.size, a.live⟩
+
+/-- An allocation oracle: given the slots of all allocations so far, in ID
+order, and the size (at least 1) and alignment (at least 1) of a new
+allocation, its base address. Addresses are the implementation's choice
+(§6.2.4p2, §6.3.2.3p5–6); the oracle sees where objects lie, but not their
+contents. -/
+abbrev Placement := List Slot → Nat → Nat → Nat
+
+/-- The default oracle: the first allocation at address 4096, each later one
+at the next suitably aligned address at least one byte past the end of the
+previous one. -/
+def Placement.bump : Placement := fun slots _ align =>
+  alignUp (match slots.getLast? with
+    | some s => s.base + s.size + 1
+    | none => 4096) align
+
 /-- The memory state. `allocs[i]` is the allocation with ID `i`. -/
 structure Mem where
   allocs : List Allocation
-  /-- The lowest address not yet used by an allocation (plus gap). -/
-  next : Nat
   /-- The end of the address range available to allocations: `2^XLEN`, or
   the lowest memory-mapped device address above it. -/
   limit : Nat
   /-- The observable events so far, most recent first. -/
   events : List Event := []
-  deriving Repr, Inhabited
+  /-- The allocation oracle of the platform. -/
+  place : Placement := Placement.bump
+  deriving Inhabited
+
+instance : Repr Mem where
+  reprPrec m _ := s!"\{ allocs := {repr m.allocs}, limit := {m.limit}, events := {repr m.events} }"
 
 namespace Mem
 
-/-- The first allocation gets address 4096. The page at address 0 stays
-unused, so the null pointer is never a valid address. -/
-def empty (xlen : Nat) : Mem := { allocs := [], next := 4096, limit := 2 ^ xlen }
+/-- The slots of all allocations, in ID order. -/
+def slots (m : Mem) : List Slot := m.allocs.map Allocation.slot
 
-/-- Create an allocation of `size` bytes (at least 1) aligned to `align`,
-with the given initial contents (missing bytes are uninitialised). Returns
-`none` if the address space is exhausted. That is a resource limit, not UB. -/
+/-- An allocation of `size` bytes at `base` with alignment `align` fits: it
+is aligned, lies above the first page (so the null pointer is never a valid
+address) and below the limit, and is at least one byte away from every live
+allocation, so that one-past-the-end of an object never lies in another
+(§6.5.9p6 permits but does not require adjacent objects; TS 6010 relies on
+the gap for unambiguous provenance recovery). -/
+def fits (m : Mem) (base size align : Nat) : Bool :=
+  base % align == 0 && 4096 ≤ base && base + size + 1 ≤ m.limit &&
+    m.slots.all fun a => !a.live || base + size < a.base || a.base + a.size < base
+
+/-- No allocations yet, with oracle `place`. -/
+def empty (xlen : Nat) (place : Placement := Placement.bump) : Mem :=
+  { allocs := [], limit := 2 ^ xlen, place }
+
+/-- Create an allocation of `size` bytes (at least 1) aligned to `align`, at
+the address the oracle chooses, with the given initial contents (missing
+bytes are uninitialised). Returns `none` if the oracle's address does not
+fit: the address space is exhausted. That is a resource limit, not UB. -/
 def alloc (m : Mem) (kind : AllocKind) (size align : Nat) (readOnly : Bool)
     (init : List MemByte := []) : Option (Mem × AllocId) :=
   let size := max size 1
-  let base := alignUp m.next (max align 1)
-  if base + size + 1 ≤ m.limit then
+  let align := max align 1
+  let base := m.place m.slots size align
+  if m.fits base size align = true then
     let a : Allocation := { kind, base, size, live := true, readOnly, exposed := false,
                             bytes := (init ++ List.replicate size MemByte.uninit).take size }
-    some ({ m with allocs := m.allocs ++ [a], next := base + size + 1 }, m.allocs.length)
+    some ({ m with allocs := m.allocs ++ [a] }, m.allocs.length)
   else none
 
 /-- End the lifetime of an allocation (§6.2.4). Its ID is never reused. -/
@@ -418,6 +467,124 @@ theorem alloc_fresh {m m' : Mem} {kind size align readOnly init id}
   split at h
   · cases h; rfl
   · cases h
+
+/-- Where `alloc` puts a new allocation: at the oracle's address, which
+fits. -/
+theorem alloc_slot {m m' : Mem} {kind size align readOnly init id}
+    (h : m.alloc kind size align readOnly init = some (m', id)) :
+    ∃ a : Allocation, m'.allocs[id]? = some a ∧ a.base = m.place m.slots (max size 1) (max align 1) ∧
+      a.size = max size 1 ∧ a.live = true ∧ m.fits a.base a.size (max align 1) = true := by
+  unfold alloc at h
+  dsimp only at h
+  split at h
+  · cases h
+    rename_i hf
+    refine ⟨Allocation.mk kind (m.place m.slots (max size 1) (max align 1)) (max size 1) true
+      readOnly false ((init ++ List.replicate (max size 1) MemByte.uninit).take (max size 1)),
+      ?_, rfl, rfl, rfl, hf⟩
+    simp
+  · cases h
+
+/-- Live allocations are at least one byte apart. Allocation keeps this
+(`fits`), so one past the end of a live object never lies in another one,
+and integer-to-pointer conversion recovers at most one provenance. -/
+def Sep (m : Mem) : Prop :=
+  ∀ (i j : AllocId) (a b : Allocation), i ≠ j → m.allocs[i]? = some a → m.allocs[j]? = some b → a.live = true →
+    b.live = true → a.base + a.size < b.base ∨ b.base + b.size < a.base
+
+theorem empty_sep (xlen : Nat) (pl : Placement) : (empty xlen pl).Sep := by
+  intro i _ _ _ _ ha
+  simp [empty] at ha
+
+theorem fits_sep {m : Mem} {base size align : Nat} (h : m.fits base size align = true)
+    {i : AllocId} {a : Allocation} (ha : m.allocs[i]? = some a) (hl : a.live = true) :
+    base + size < a.base ∨ a.base + a.size < base := by
+  unfold fits at h
+  simp only [Bool.and_eq_true, List.all_eq_true] at h
+  have hm : a.slot ∈ m.slots := List.mem_map.2 ⟨a, List.mem_of_getElem? ha, rfl⟩
+  have := h.2 _ hm
+  simp only [Allocation.slot, hl, Bool.not_true, Bool.false_or, Bool.or_eq_true,
+    decide_eq_true_eq] at this
+  exact this
+
+theorem alloc_sep {m m' : Mem} {kind size align readOnly init id} (hs : m.Sep)
+    (h : m.alloc kind size align readOnly init = some (m', id)) : m'.Sep := by
+  have hid := alloc_fresh h
+  obtain ⟨c, hc, -, -, -, hf⟩ := alloc_slot h
+  have get : ∀ k : Nat, k ≠ id → m'.allocs[k]? = m.allocs[k]? := by
+    intro k hk
+    by_cases hlt : k < m.allocs.length
+    · exact alloc_preserves h hlt
+    · have hk' : m.allocs[k]? = none := List.getElem?_eq_none (by omega)
+      unfold alloc at h
+      dsimp only at h
+      split at h
+      · cases h
+        rw [hk', List.getElem?_append_right (by omega)]
+        simp only [List.getElem?_singleton]
+        have : k - m.allocs.length ≠ 0 := by omega
+        simp [this]
+      · cases h
+  intro i j a b hij ha hb hla hlb
+  by_cases hi : i = id
+  · subst hi
+    rw [hc] at ha; cases ha
+    rw [get j (Ne.symm hij)] at hb
+    rcases fits_sep hf hb hlb with h1 | h1
+    · exact Or.inl h1
+    · exact Or.inr h1
+  · rw [get i hi] at ha
+    by_cases hj : j = id
+    · subst hj
+      rw [hc] at hb; cases hb
+      rcases fits_sep hf ha hla with h1 | h1
+      · exact Or.inr h1
+      · exact Or.inl h1
+    · rw [get j hj] at hb
+      exact hs i j a b hij ha hb hla hlb
+
+theorem kill_sep {m : Mem} (hs : m.Sep) (id : AllocId) : (m.kill id).Sep := by
+  intro i j a b hij ha hb hla hlb
+  simp only [kill, List.getElem?_modify] at ha hb
+  cases ha' : m.allocs[i]? with
+  | none => simp [ha'] at ha
+  | some a0 =>
+    cases hb' : m.allocs[j]? with
+    | none => simp [hb'] at hb
+    | some b0 =>
+      simp only [ha', hb', Option.map_eq_map, Option.map_some, Option.some.injEq] at ha hb
+      have e1 : a.base = a0.base ∧ a.size = a0.size ∧ a.live = a0.live ∨ a.live = false := by
+        split at ha <;> subst ha <;> simp
+      have e2 : b.base = b0.base ∧ b.size = b0.size ∧ b.live = b0.live ∨ b.live = false := by
+        split at hb <;> subst hb <;> simp
+      rcases e1 with ⟨e1, e1', e1''⟩ | e1
+      · rcases e2 with ⟨e2, e2', e2''⟩ | e2
+        · rw [e1, e1', e2, e2']
+          exact hs i j a0 b0 hij ha' hb' (e1'' ▸ hla) (e2'' ▸ hlb)
+        · rw [e2] at hlb; cases hlb
+      · rw [e1] at hla; cases hla
+
+/-- Separation depends only on the slots: operations that change contents
+or flags but not where objects lie keep it. -/
+theorem Sep.of_slots {m m' : Mem} (hs : m.Sep) (he : m'.slots = m.slots) : m'.Sep := by
+  intro i j a b hij ha hb hla hlb
+  have g : ∀ (k : Nat) (c : Allocation), m'.allocs[k]? = some c →
+      ∃ c0, m.allocs[k]? = some c0 ∧ c0.slot = c.slot := by
+    intro k c hc
+    have := congrArg (fun l => l[k]?) he
+    simp only [slots, List.getElem?_map, hc, Option.map_some] at this
+    cases h0 : m.allocs[k]? with
+    | none => rw [h0] at this; cases this
+    | some c0 =>
+      rw [h0] at this
+      exact ⟨c0, rfl, (Option.some.inj this).symm⟩
+  obtain ⟨a0, ha0, ea⟩ := g i a ha
+  obtain ⟨b0, hb0, eb⟩ := g j b hb
+  simp only [Allocation.slot, Slot.mk.injEq] at ea eb
+  obtain ⟨e1, e2, e3⟩ := ea
+  obtain ⟨f1, f2, f3⟩ := eb
+  rw [← e1, ← e2, ← f1, ← f2]
+  exact hs i j a0 b0 hij ha0 hb0 (e3 ▸ hla) (f3 ▸ hlb)
 
 /-- After its lifetime ends, every access through the allocation is UB. -/
 theorem load_kill {m : Mem} {p : Pointer} {n align : Nat} {id : AllocId}

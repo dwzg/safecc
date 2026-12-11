@@ -61,11 +61,23 @@ stated against the semantics defined here.
      bytes back as an integer *exposes* the allocation. An integer-to-pointer
      cast recovers provenance from the exposed, live allocation whose
      footprint (including one-past-the-end) contains the address.
-   - **Our allocator leaves at least one unused byte between allocations.**
-     So "one past the end of A" never equals "start of B", the
+   - **Addresses come from an allocation oracle** (`Placement`, a field
+     of `Platform`). It sees where the existing allocations lie (base,
+     size, liveness; not their contents) and the size and alignment of
+     the new one, and returns its base address. The standard leaves
+     addresses to the implementation (§6.2.4p2, §6.3.2.3p5–6), so the
+     semantics leaves them to the platform, as it does device input.
+   - An address that is misaligned, in the first page, past the limit,
+     or less than one byte away from a live allocation does not fit: the
+     allocation fails with `outOfMemory`, a resource limit, not UB. Dead
+     allocations' space may be reused (stack frames do).
+   - **So live allocations are always at least one byte apart**
+     (`Mem.Sep`, kept by `alloc` and `kill`). "One past the end of A"
+     never equals "start of B" for live A and B, the
      user-disambiguation ("udi") case of TS 6010 never arises, and
-     integer-to-pointer casts are deterministic. The standard lets the
-     implementation choose addresses, so this is legitimate.
+     integer-to-pointer casts are deterministic.
+   - The default oracle (`Placement.bump`) places each allocation above
+     the previous one, from address 4096; the test corpus runs with it.
    - Allocation IDs are never reused. A pointer to a dead object keeps its
      provenance and is detected on use.
 

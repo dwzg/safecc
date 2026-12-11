@@ -183,3 +183,16 @@ simulation uses the forward-simulation method of the pass 1 entry. It was
 written for this project against its own flat language; no verified
 compiler's proofs were consulted.
 - **Added:** 2026-12-11.
+
+## Allocation oracle (`safecc/C/Memory.lean`, `safecc/C/Interp.lean`)
+
+Addresses as a choice of the implementation follow the C standard
+(§6.2.4p2, §6.3.2.3p5–6) and the concrete memory models of Kang et al., "A
+Formal C Memory Model Supporting Integer-Pointer Casts" (PLDI 2015), and
+Besson, Blazy and Wilke, "A Concrete Memory Model for CompCert" (ITP 2015),
+which both let the semantics range over the possible placements; the one
+byte gap between live objects keeps TS 6010's provenance recovery
+unambiguous. The oracle's interface (slots in, base address out), the
+`fits` check and the separation invariant were designed for this project;
+the papers were used for the idea only, not for definitions or proofs.
+- **Added:** 2026-12-11.
