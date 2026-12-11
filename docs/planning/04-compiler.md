@@ -417,15 +417,22 @@ different machine:
 - **Start-up.** The raw memory starts as the C memory after start-up,
   without provenance (`Raw.ofMem`); the compiler can compute it, since
   start-up is a function of the program and the platform.
-- **Simulation (planned).** Registers are related by erasure (a pointer to
-  its address, which is below `2^XLEN`; an uninitialised byte of an
+- **Simulation.** Registers are related by erasure (`Erase.VR`: a pointer
+  to its address, which is below `2^XLEN`; an uninitialised byte of an
   aggregate to any byte). Memories are related on the bytes of live object
-  allocations only; their slots and events are equal. Each primitive
-  action of the C semantics that succeeds is matched by the raw one; the
-  separation of live allocations (`Mem.Sep`) shows that a store to one
-  object leaves the others' bytes alone. Volatile accesses go to a device
-  exactly when their address is in a device region, since no object lies
-  there.
+  allocations only; their slots, limit, events and oracle are equal
+  (`Erase.MR`). Each primitive action of the C semantics that succeeds is
+  matched by the raw one (`Erase.Sim`, in `EraseAct`); the separation of
+  live allocations (`Mem.Sep`) shows that a store to one object leaves the
+  others' bytes alone, and that a function's allocation is the only one at
+  its address, so the raw machine finds the same function by address.
+  Volatile accesses go to a device exactly when their address is in a
+  device region, since no object lies there. The activation at the bottom
+  of the stack is `main`'s, which returns an `int`, so `a0` holds no
+  pointer when the program ends and both machines give the same exit
+  status. The simulation is lock-step
+  (`safecc.Compiler.Erase.erase_correct`); start-up gives the invariant
+  (`EraseStart`).
 
 ## Pass 8: Stack (planned)
 
@@ -489,7 +496,8 @@ OSDI 2014): no store to an object can reach a return address.
    `Platform.place` (`safecc.C.Placement`), checked by `Mem.fits`; live
    allocations stay separated (`Mem.Sep`, `alloc_sep`, `kill_sep`,
    `Sep.of_slots`). Passes 1–3 are unchanged: they run with the same
-   oracle on both sides. Open for pass 7: "safe for every oracle" has to
+   oracle on both sides, and so does pass 7. Open for pass 8: "safe for
+   every oracle" has to
    exclude running out of memory, since an oracle can always answer with
    an address that does not fit. The plan is to assume that the source
    has no UB under any oracle (out of memory allowed), and to prove that
@@ -534,4 +542,8 @@ OSDI 2014): no store to an object can reach a return address.
    passes composed (`safecc.Compiler.Pipeline.toAbi_correct`).
 9. Pass 7 (Erase). Done: the raw-memory language `safecc.Compiler.Raw`
    (flat memory, the same oracle), tested on the corpus on RV64 and RV32
-   against the interpreter. Open: the simulation proof.
+   against the interpreter. The simulation proof
+   (`safecc.Compiler.Erase.erase_correct`, with the memory relation in
+   `EraseRel`, the primitive actions in `EraseAct`, start-up in
+   `EraseStart` and the growth of the trace in `RawGrows`), and the seven
+   passes composed (`safecc.Compiler.Pipeline.toRaw_correct`).

@@ -5,6 +5,7 @@ import safecc.Compiler.RegStart
 import safecc.Compiler.SelStart
 import safecc.Compiler.AllocProof
 import safecc.Compiler.CallConvProof
+import safecc.Compiler.EraseProof
 
 /-!
 # The passes so far, composed
@@ -19,7 +20,9 @@ and composes too. Pass 5 (`Allocate`) gives temporaries locations; its
 theorem holds when its validator accepts every function, which the
 compiler checks. Pass 6 (`CallConv`) applies the calling convention; its
 theorem holds when it accepts every function (no call with more than eight
-arguments, only allocatable locations), which it checks too.
+arguments, only allocatable locations), which it checks too. Pass 7
+(`Raw`) runs the same program on raw memory, without provenance; its
+theorem holds on the supported targets.
 -/
 
 namespace safecc.Compiler.Pipeline
@@ -194,6 +197,34 @@ theorem toAbi_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
   obtain ⟨h1, s1, t1, d1, o1⟩ := toLoc_correct ht hsup hloc h hsafe
   obtain ⟨h2, s2, t2, d2, o2⟩ := CallConvProof.callconv_correct habi h1 s1
   exact ⟨h2, s2, fun v tr => (t1 v tr).trans (t2 v tr), d1.trans d2,
+    fun tr => (o1 tr).trans (o2 tr)⟩
+
+/-- **Passes 1 to 7 are correct** on the supported targets, for programs
+pass 4 supports, when register allocation and the calling convention
+succeed: the program of `toAbi` runs on the raw machine, from the memory
+of start-up without provenance and the address of `main`. If the C program
+does not fail, then neither does the raw machine, which terminates exactly
+when the C program does, with the same exit status and trace, and
+otherwise produces the same trace prefixes. -/
+theorem toRaw_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
+    {pf : Platform} {ctx : Ctx safecc.C.Stmt} {m : Mem} {p : Pointer}
+    (ht : t ∈ safecc.Target.all) (hsup : Select.supported t (toCfgReg prog) = true)
+    (habi : toAbi t prog = .ok prog')
+    (h : startProgram t prog pf = .ok (ctx, m, p))
+    (hsafe : (cLTS ctx).Safe (.call mainType (.ptr p) [] [], m)) :
+    startProgram t prog' pf = .ok (abiCtx t ctx, m, p) ∧
+    (Raw.lts (abiCtx t ctx)).Safe (.call (.int p.addr) Raw.Regs.init [], Raw.ofMem m) ∧
+    (∀ v tr, (cLTS ctx).Terminates (.call mainType (.ptr p) [] [], m) v tr ↔
+      (Raw.lts (abiCtx t ctx)).Terminates (.call (.int p.addr) Raw.Regs.init [], Raw.ofMem m)
+        v tr) ∧
+    ((cLTS ctx).Diverges (.call mainType (.ptr p) [] [], m) ↔
+      (Raw.lts (abiCtx t ctx)).Diverges (.call (.int p.addr) Raw.Regs.init [], Raw.ofMem m)) ∧
+    (∀ tr, (cLTS ctx).Observes (.call mainType (.ptr p) [] [], m) tr ↔
+      (Raw.lts (abiCtx t ctx)).Observes (.call (.int p.addr) Raw.Regs.init [], Raw.ofMem m)
+        tr) := by
+  obtain ⟨h1, s1, t1, d1, o1⟩ := toAbi_correct ht hsup habi h hsafe
+  obtain ⟨s2, t2, d2, o2⟩ := Erase.erase_correct ht h1 s1
+  exact ⟨h1, s2, fun v tr => (t1 v tr).trans (t2 v tr), d1.trans d2,
     fun tr => (o1 tr).trans (o2 tr)⟩
 
 end safecc.Compiler.Pipeline

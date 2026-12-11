@@ -280,3 +280,14 @@ of Kang et al. (PLDI 2015) and Besson, Blazy and Wilke (ITP 2015) cited
 there, used for the idea only. No other compiler's memory-model passes were
 consulted.
 - **Added:** 2026-12-11.
+
+The simulation proof of pass 7 (`EraseRel`, `EraseAct`, `EraseStart`,
+`EraseProof`, `RawGrows`) uses the forward-simulation method of the pass 1
+entry, lock-step. Relating a pointer to its address and a memory with
+provenance to flat bytes on its live allocations follows the idea of the
+concrete memory models of Kang et al. (PLDI 2015) and Besson, Blazy and
+Wilke (ITP 2015), used for the idea only; the relations, the invariant
+(separation of live allocations, the addresses of functions) and the
+lemmas were designed for this project against its own languages. No
+verified compiler's proofs were consulted.
+- **Added:** 2026-12-11.
