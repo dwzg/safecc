@@ -44,6 +44,10 @@ safecc is developed **independently of CompCert and of CompCert4Lean**.
   - the ISO C standard and its drafts (N-documents);
   - ISO/IEC TS 6010;
   - the RISC-V specifications and the Sail RISC-V model (BSD-2-Clause);
+  - the System V Application Binary Interface (the ELF format) and the
+    RISC-V ELF psABI;
+  - Linux's system-call convention for RISC-V (system-call numbers and
+    registers);
   - Lean core, Batteries and Mathlib (Apache-2.0).
 - **Record** the papers a component is based on in
   [`docs/provenance.md`](docs/provenance.md), in the same pull request.

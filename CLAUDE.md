@@ -17,6 +17,8 @@ get wrong.
   - the ISO C standard and its drafts;
   - TS 6010;
   - RISC-V specifications and the Sail model;
+  - the System V ABI (ELF format) and the RISC-V ELF psABI;
+  - Linux's system-call convention for RISC-V;
   - Lean core, Batteries and Mathlib.
 - **Record** the papers you relied on in `docs/provenance.md`.
 
