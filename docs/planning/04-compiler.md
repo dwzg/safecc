@@ -881,10 +881,11 @@ the instructions we emit (decision of 2026-12-11).
          (`EmitProof.sim_nc`): registers, loads and stores, and volatile
          accesses to devices and objects (`EmitMem`), the prologue and
          the release (`EmitFrame`);
-       - `jump`, `alloc`, `ldf`, `stf` and branches (`EmitCtl`).
+       - `jump`, `alloc`, `ldf`, `stf`, branches and jump tables
+         (`EmitCtl`).
 
        To do:
        - calls and returns;
-       - jump tables and `copy`;
+       - `copy`;
        - start-up and the end;
        - the theorem.

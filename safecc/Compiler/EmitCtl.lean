@@ -480,4 +480,191 @@ theorem sim_cond (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List A
 
 end Cond
 
+/-! ## Jump tables -/
+
+section Table
+
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {B FB top : Nat} {S0 : List Slot}
+
+/-- Items `its` of function `f`, placed at `bf`, lie from address `p`. -/
+def ItemsAt (t : safecc.Target) (ctx : Ctx Stk.Graph) (c : Linked) (f : Stk.FunDef) (bf p : Nat)
+    (its : List Emit.Item) : Prop :=
+  ∀ j (hj : j < its.length), c.code (p + 4 * j) = some (its[j] (nodeAddr t ctx f bf) (p + 4 * j)) ∧
+    p + 4 * j + 4 < 2 ^ t.xlen
+
+theorem ItemsAt.drop {f : Stk.FunDef} {bf p : Nat} {xs ys : List Emit.Item}
+    (h : ItemsAt t ctx c f bf p (xs ++ ys)) : ItemsAt t ctx c f bf (p + 4 * xs.length) ys := by
+  intro j hj
+  have := h (xs.length + j) (by simp; omega)
+  have e : (xs ++ ys)[xs.length + j]'(by simp; omega) = ys[j] := by
+    rw [List.getElem_append_right (by omega)]; simp
+  rw [e] at this
+  rw [show p + 4 * xs.length + 4 * j = p + 4 * (xs.length + j) by omega]
+  exact this
+
+theorem ItemsAt.fixed (H : Hyp t ctx c) {f : Stk.FunDef} {bf p : Nat} {l : List Instr}
+    {ys : List Emit.Item} (h : ItemsAt t ctx c f bf p (l.map fixed ++ ys)) :
+    At (cfgOf t ctx c) p l := by
+  intro j hj
+  have := (h j (by simp; omega)).1
+  rw [List.getElem_append_left (by simpa using hj)] at this
+  simp only [List.getElem_map] at this
+  exact ⟨this, H.valid _ _ this⟩
+
+/-- The chain of a jump table's cases. -/
+abbrev chain (X u : Nat) (cs : List (Nat × Nat)) : List Emit.Item :=
+  cs.flatMap fun (k, s) => (Emit.li X Emit.t4 k).map fixed ++
+    [fixed (.branch .bne (reg u) Emit.t4 8), jmp s]
+
+theorem lookup_mem {b v : Nat} : ∀ {cs : List (Nat × Nat)}, cs.lookup b = some v → v ∈ cs.map (·.2)
+  | [], h => by cases h
+  | (k, w) :: cs, h => by
+    simp only [List.lookup] at h
+    split at h
+    · cases h; simp
+    · simp [lookup_mem h]
+
+/-- The chain from case list `cs` on jumps where the source does: to the
+first case whose value is `u`'s, else to the default; `t4` changes. -/
+theorem run_chain (H : Hyp t ctx c) {f : Stk.FunDef} {bf : Nat} (hp : Placed t ctx c f bf)
+    {u dflt b : Nat} (hu : reg u ≠ Emit.t4) (hdf : dflt < f.body.code.size) :
+    ∀ (cs : List (Nat × Nat)) (s : State),
+      ItemsAt t ctx c f bf s.pc (chain t.xlen u cs ++ [jmp dflt]) →
+      (∀ k ∈ cs, k.1 < 2 ^ t.xlen ∧ k.2 < f.body.code.size) → s.get (reg u) = b →
+      0 < s.pc → s.pc % 4 = 0 →
+      ∃ n x, (Rv.lts (cfgOf t ctx c)).run (n + 1) s =
+        .ok { s.set Emit.t4 x with pc := nodeAddr t ctx f bf ((cs.lookup b).getD dflt) }
+  | [], s, hi, _, _, hpos, _ => by
+    obtain ⟨hc, -⟩ := hi 0 (by simp)
+    simp only [Nat.mul_zero, Nat.add_zero] at hc
+    refine ⟨0, s.get Emit.t4, ?_⟩
+    rw [set_t4_self]
+    exact run_jmp H.valid hp hdf hc hpos
+  | (k, sk) :: cs, s, hi, hcs, hb, hpos, hal => by
+    obtain ⟨hk, hsk⟩ := hcs (k, sk) (by simp)
+    have hi' : ItemsAt t ctx c f bf s.pc ((Emit.li t.xlen Emit.t4 k).map fixed ++
+        ([fixed (.branch .bne (reg u) Emit.t4 8), jmp sk] ++ (chain t.xlen u cs ++ [jmp dflt]))) := by
+      simpa [chain, List.append_assoc] using hi
+    have hat := hi'.fixed H
+    have hlt := (hi'.drop 0 (by simp)).2
+    simp only [List.length_map, Nat.mul_zero, Nat.add_zero] at hlt
+    have h1 := run_seq (cfgOf t ctx c) _ s hat (li_simple _ _ _) (by show _ < 2 ^ t.xlen; omega)
+      (by show 0 < s.pc; exact hpos)
+    have hcx : (cfgOf t ctx c).xlen = t.xlen := rfl
+    rw [show (Emit.li t.xlen Emit.t4 k) = Emit.li (cfgOf t ctx c).xlen Emit.t4 k from rfl,
+      li_spec (cfgOf t ctx c) t4_ne_zero, hcx, Nat.mod_eq_of_lt hk] at h1
+    have hi2 := hi'.drop
+    rw [List.length_map] at hi2
+    generalize hL : (Emit.li t.xlen Emit.t4 k).length = L at h1 hi2
+    obtain ⟨hcb, hbb⟩ := hi2 0 (by simp)
+    obtain ⟨hcj, hbj⟩ := hi2 1 (by simp)
+    simp only [Nat.mul_zero, Nat.add_zero, Nat.mul_one] at hcb hbb hcj hbj
+    have hcb' : c.code (s.pc + 4 * L) = some (.branch .bne (reg u) Emit.t4 8) := hcb
+    have hub : (s.set Emit.t4 k).get (reg u) = b := by rw [St.get_set_ne hu, hb]
+    have hkk : (s.set Emit.t4 k).get Emit.t4 = k := St.get_set_same t4_ne_zero
+    by_cases hbk : b = k
+    · -- this case: fall through to its jump
+      subst hbk
+      have h2 : (Rv.lts (cfgOf t ctx c)).run 1 { s.set Emit.t4 b with pc := s.pc + 4 * L } =
+          .ok { s.set Emit.t4 b with pc := s.pc + 4 * L + 4 } := by
+        refine run_one (cfgOf t ctx c) (by show s.pc + 4 * L ≠ 0; omega) hcb'
+          (H.valid _ _ hcb') ?_
+        show Rv.exec (cfgOf t ctx c) { s.set Emit.t4 b with pc := s.pc + 4 * L } _ = _
+        simp only [Rv.exec, Rv.BrOp.taken]
+        rw [show ({ s.set Emit.t4 b with pc := s.pc + 4 * L } : State).get (reg u) = b from hub,
+          show ({ s.set Emit.t4 b with pc := s.pc + 4 * L } : State).get Emit.t4 = b from hkk]
+        simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte]
+        rw [show ((s.pc + 4 * L : Nat) : Int) + 4 = ((s.pc + 4 * L + 4 : Nat) : Int) by
+          push_cast; rfl, hcx, trunc_nat (by omega)]
+      have h3 := run_jmp H.valid hp hsk (s := { s.set Emit.t4 b with pc := s.pc + 4 * L + 4 })
+        (by show c.code (s.pc + 4 * L + 4) = _; exact hcj)
+        (by show 0 < s.pc + 4 * L + 4; omega)
+      refine ⟨L + 1, b, ?_⟩
+      rw [show L + 1 + 1 = L + (1 + 1) by omega, LTS.run_add_ok h1, LTS.run_add_ok h2, h3]
+      simp [List.lookup]
+    · -- another case: skip to the next
+      have h2 : (Rv.lts (cfgOf t ctx c)).run 1 { s.set Emit.t4 k with pc := s.pc + 4 * L } =
+          .ok { s.set Emit.t4 k with pc := s.pc + 4 * L + 8 } := by
+        refine run_one (cfgOf t ctx c) (by show s.pc + 4 * L ≠ 0; omega) hcb'
+          (H.valid _ _ hcb') ?_
+        show Rv.exec (cfgOf t ctx c) { s.set Emit.t4 k with pc := s.pc + 4 * L } _ = _
+        simp only [Rv.exec, Rv.BrOp.taken]
+        rw [show ({ s.set Emit.t4 k with pc := s.pc + 4 * L } : State).get (reg u) = b from hub,
+          show ({ s.set Emit.t4 k with pc := s.pc + 4 * L } : State).get Emit.t4 = k from hkk]
+        simp only [show (b != k) = true by simpa using hbk, ↓reduceIte, Rv.jumpTo]
+        have hb2 := (hi2 2 (by simp)).2
+        rw [show ((s.pc + 4 * L : Nat) : Int) + 8 = ((s.pc + 4 * L + 8 : Nat) : Int) by
+          push_cast; rfl, hcx, trunc_nat (by omega)]
+        simp only [show (s.pc + 4 * L + 8) % 4 = 0 by omega, ↓reduceIte]
+      have hi3 := hi2.drop (xs := [fixed (.branch .bne (reg u) Emit.t4 8), jmp sk])
+      simp only [List.length_cons, List.length_nil] at hi3
+      obtain ⟨n, x, h3⟩ := run_chain H hp hu hdf cs { s.set Emit.t4 k with pc := s.pc + 4 * L + 8 }
+        (by show ItemsAt t ctx c f bf (s.pc + 4 * L + 8) _
+            rw [show s.pc + 4 * L + 8 = s.pc + 4 * L + 4 * (0 + 1 + 1) by omega]; exact hi3)
+        (fun k hk => hcs k (by simp [hk])) hub (by show 0 < s.pc + 4 * L + 8; omega)
+        (by show (s.pc + 4 * L + 8) % 4 = 0; omega)
+      refine ⟨L + 1 + n, x, ?_⟩
+      rw [show L + 1 + n + 1 = L + (1 + (n + 1)) by omega, LTS.run_add_ok h1, LTS.run_add_ok h2,
+        h3]
+      simp only [List.lookup, show (b == k) = false by simpa using hbk]
+      simp only [St.set_with_pc, St.set_set_same]
+
+/-- `jumpTable` (§6.8.4.2p5: control jumps to the case whose value is the
+controlling expression's, else to the default): each case loads its value
+in `t4` and branches past its jump unless the values are equal. -/
+theorem sim_jumpTable (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List Activation}
+    {M : Raw.Mem} {s : State} (hrel : Rel t ctx c B FB top S0 (.run a R stk, M) s)
+    {u dflt : Nat} {cases : List (Nat × Nat)}
+    (hc : a.fd.body.code[a.pc]? = some (.jumpTable u cases dflt))
+    {st' : Stk.State} {M' : Raw.Mem} (h : Stk.step ctx (.run a R stk) M = .ok (st', M')) :
+    ∃ n s', (Rv.lts (cfgOf t ctx c)).run (n + 1) s = .ok s' ∧
+      Rel t ctx c B FB top S0 (st', M') s' := by
+  have hrel' := hrel
+  obtain ⟨hmi, hmr, hev, hss⟩ := hrel'
+  cases hss with
+  | @run _ _ _ e r q bf hk hg hp hpc hfr hrg hspc hcl hop =>
+  obtain ⟨hcl0, hsu⟩ := open_of hg hc (fun _ _ e => by cases e) rfl (fun _ => rfl)
+  obtain ⟨htp0, hra⟩ := hop hcl0
+  obtain ⟨S, -, -, hok, -⟩ := hg.node hc
+  obtain ⟨hu, huo⟩ := instrOk_regs hok (l := u) (by simp [Emit.regs])
+  have hks : ∀ k ∈ cases, k.1 < 2 ^ t.xlen := by
+    unfold Emit.instrOk at hok
+    simp only [Bool.and_eq_true, List.all_eq_true] at hok
+    intro ⟨k1, k2⟩ hk
+    simpa using hok.2 _ hk
+  have hdf := (hsu dflt (by simp [Emit.succs])).1
+  have hcs : ∀ k ∈ cases, k.1 < 2 ^ t.xlen ∧ k.2 < a.fd.body.code.size := fun k hk =>
+    ⟨hks k hk, (hsu k.2 (by
+      simp only [Emit.succs, List.mem_cons, List.mem_map]; exact Or.inr ⟨k, hk, rfl⟩)).1⟩
+  -- the source
+  simp only [Stk.step, hc, view_low hu] at h
+  split at h
+  case isFalse => cases h
+  obtain ⟨e1, e2⟩ := rpure_ok h
+  subst st' M'
+  rw [H.xlen]
+  -- the machine
+  have he : Emit.trInstr t.xlen (Emit.envOf t ctx) (wb t) a.fd.ret (.jumpTable u cases dflt) =
+      chain t.xlen u cases ++ [jmp dflt] := rfl
+  obtain ⟨-, hrest⟩ := placed_items (l := []) H.valid hp hc (by rw [he]; rfl)
+  have hia : ItemsAt t ctx c a.fd bf s.pc (chain t.xlen u cases ++ [jmp dflt]) := by
+    intro j hj
+    have := hrest j hj
+    simp only [List.length_nil, Nat.zero_add] at this
+    rw [hspc]; exact this
+  obtain ⟨n, x, hrun⟩ := run_chain H hp (reg_ne_t4 hu huo) hdf cases s hia hcs
+    (hrg.regs u hu huo) (by rw [hspc]; exact hp.pos _) (by rw [hspc]; exact hp.mod _)
+  have hnx : (cases.lookup ((R u).bits t.xlen)).getD dflt ∈ Emit.succs (.jumpTable u cases dflt) := by
+    cases hl : cases.lookup ((R u).bits t.xlen) with
+    | none => simp [Emit.succs]
+    | some v => simp only [Option.getD_some, Emit.succs]; exact List.mem_cons_of_mem _ (lookup_mem hl)
+  obtain ⟨hnx', hclx⟩ := hsu _ hnx
+  refine ⟨n, _, hrun, rel_next hk hg hp hfr htp0 hra hnx' hclx hmi ?_ ?_
+    ((hrg.set_t4 x).with_pc _) rfl rfl rfl fun y _ _ => ?_⟩
+  · intro y hy; show (s.set Emit.t4 x).mem y = _; rw [St.set_mem]; exact hmr y hy
+  · show (s.set Emit.t4 x).events = _; rw [St.set_events]; exact hev
+  · show (s.set Emit.t4 x).mem y = _; rw [St.set_mem]
+
+end Table
+
 end safecc.Compiler.EmitProof
