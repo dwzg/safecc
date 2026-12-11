@@ -914,17 +914,27 @@ theorem commQ_volatileLoad (k : safecc.C.IntKind) {p : Pointer} (hp : Outside R 
   refine commQ_bind (comm_sizeAlignOf ctx _) fun sa => ?_
   obtain ⟨s, a⟩ := sa
   dsimp only
-  have hjp : ∀ u : Unit, CommQ R (fun _ => True) (fun w m => VG R m w)
-      (get >>= fun m0 =>
-        emit (.vread p.addr s (ctx.dm.convert k (ctx.platform.input m0.events.reverse p.addr s)))
-          >>= fun _ =>
-        pure (Value.int k (ctx.dm.convert k (ctx.platform.input m0.events.reverse p.addr s)))) :=
-    fun _ => commQ_get_bind (fun _ _ _ => rfl) fun _ =>
-      commQ_bind (commQ_emit _) fun _ => commQ_pure fun _ _ _ => trivial
   split
   · split
-    · exact commQ_bind (commQ_throw _) hjp
-    · exact hjp ()
+    · refine commQ_bind (Q := fun _ _ => True) (commQ_throw _) fun _ => ?_
+      refine commQ_get_bind (fun _ _ _ => rfl) fun m0 => ?_
+      split
+      · refine commQ_bind (Q := fun _ _ => True) ?_ fun x =>
+          commQ_bind (commQ_emit _) fun _ => commQ_pure fun _ _ _ => trivial
+        split
+        · exact commQ_pure fun _ _ _ => trivial
+        · exact commQ_throw _
+      · exact commQ_bind (Q := fun _ _ => True) (commQ_pure fun _ _ _ => trivial) fun x =>
+          commQ_bind (commQ_emit _) fun _ => commQ_pure fun _ _ _ => trivial
+    · refine commQ_get_bind (fun _ _ _ => rfl) fun m0 => ?_
+      split
+      · refine commQ_bind (Q := fun _ _ => True) ?_ fun x =>
+          commQ_bind (commQ_emit _) fun _ => commQ_pure fun _ _ _ => trivial
+        split
+        · exact commQ_pure fun _ _ _ => trivial
+        · exact commQ_throw _
+      · exact commQ_bind (Q := fun _ _ => True) (commQ_pure fun _ _ _ => trivial) fun x =>
+          commQ_bind (commQ_emit _) fun _ => commQ_pure fun _ _ _ => trivial
   · refine commQ_bind (commQ_loadVal ctx _ hp) fun _ => ?_
     refine commQ_bind (comm_asInt _) fun _ => ?_
     exact commQ_bind (commQ_emit _) fun _ => commQ_pure fun _ _ _ => trivial

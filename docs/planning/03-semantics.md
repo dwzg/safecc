@@ -194,9 +194,14 @@ stated against the semantics defined here.
      event `vread`/`vwrite` (address, size, value) to the trace kept in the
      memory state. A volatile assignment does not read the object back.
    - A `Platform` declares memory-mapped device regions and an *input
-     oracle*: a device read returns `input events addr size`, a function of
-     the events so far. That describes any deterministic device, or any
-     environment reacting to the program's output.
+     oracle*: a device read delivers the `size` bytes of `input events addr
+     size`, a function of the device events so far (`deviceEvents`: the
+     accesses inside device regions, which are all a device can see). The
+     bytes are read as memory's would be, so a `_Bool` read of a byte
+     other than 0 or 1 is UB. That describes any deterministic device, or
+     any environment reacting to the program's output. (Since 2026-12-11:
+     before, the oracle saw every volatile access and its value was
+     converted whole.)
    - Device registers are reached through pointers made from integers
      (no provenance, §6.3.2.3p5) and only by volatile accesses; any other
      access through such a pointer is UB. Device regions lie at or above

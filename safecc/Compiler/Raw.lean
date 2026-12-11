@@ -36,7 +36,7 @@ namespace safecc.Compiler.Raw
 
 open safecc.C (Ident CType IntKind Pointer Ctx Fun Slot Placement Event Stop Fault Platform
   AllocId startProgram mainType DataModel)
-open safecc.C.Interp (inDevice)
+open safecc.C.Interp (inDevice deviceBits)
 open Sel (Graph Program FunDef Op Instr ofInt)
 open Cfg (Node)
 
@@ -182,8 +182,9 @@ def storeVal (t : CType) (a : Nat) (v : Val) : Act Unit := do
 access inside a device region goes to the device. -/
 def volatileLoad (k : IntKind) (a : Nat) : Act Val := do
   let (s, _) ← sizeAlignOf ctx (.int k)
-  let x : Int ← if inDevice ctx.platform a s then
-      pure (ctx.dm.convert k (ctx.platform.input (← get).events.reverse a s))
+  let x : Int ← if inDevice ctx.platform a s then do
+      let n := deviceBits ctx.platform (← get).events.reverse a s
+      pure (if k = .bool then (n : Int) else ctx.dm.convert k n)
     else do
       access a s
       let n := safecc.C.Mem.leValue ((← get).read a s)

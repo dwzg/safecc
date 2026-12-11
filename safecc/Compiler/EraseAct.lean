@@ -456,20 +456,46 @@ theorem volatileLoad_sim (ctx : Ctx Sel.Graph) (hX : Sel.xlen ctx = X) (k : IntK
     clear hc
     obtain ⟨e2, e3⟩ := get_ok h2
     subst m2 m3
-    obtain ⟨u, m4, h3, he⟩ := bind_ok hd
-    clear hd
-    have := emit_ok h3
-    subst this
-    obtain ⟨rfl, rfl⟩ := pure_ok he
-    refine ⟨.int (ofInt (Raw.xlen ctx) (ctx.dm.convert k (ctx.platform.input m.events.reverse
-      p.addr s))), _, ?_, ?_, emit_rel hr _, emit_inv hi _⟩
-    · simp only [Raw.volatileLoad, Raw.sizeAlignOf, hs]
+    have hraw : ∀ x : Int, x = (if k = .bool then (deviceBits ctx.platform m.events.reverse p.addr s
+        : Int) else ctx.dm.convert k (deviceBits ctx.platform m.events.reverse p.addr s)) →
+        Raw.volatileLoad ctx k p.addr M = .ok (.int (ofInt (Raw.xlen ctx) x),
+          { M with events := .vread p.addr s x :: M.events }) := by
+      intro x hx
+      subst hx
+      simp only [Raw.volatileLoad, Raw.sizeAlignOf, hs]
       rw [rbind_of (rpure_eq _ _)]
       simp only [hin, ↓reduceIte]
       rw [rbind_of (rget_eq M)]
       conv => lhs; rw [hr.events]
       rfl
-    · simp only [Sel.ofValue, raw_xlen, hX]
+    generalize deviceBits ctx.platform m.events.reverse p.addr s = n at hd hraw
+    split at hd
+    · rename_i hk
+      subst hk
+      obtain ⟨x, m4, hx, hd2⟩ := bind_ok hd
+      clear hd
+      split at hx
+      · obtain ⟨rfl, rfl⟩ := pure_ok hx
+        obtain ⟨u, m5, h3, he⟩ := bind_ok hd2
+        have := emit_ok h3
+        subst this
+        obtain ⟨rfl, rfl⟩ := pure_ok he
+        refine ⟨.int (ofInt (Raw.xlen ctx) n), _, hraw _ (by simp), ?_, emit_rel hr _,
+          emit_inv hi _⟩
+        simp only [Sel.ofValue, raw_xlen, hX]
+        exact .int _
+      · exact (throw_ok hx).elim
+    · rename_i hk
+      obtain ⟨x, m4, hx, hd2⟩ := bind_ok hd
+      clear hd
+      obtain ⟨rfl, rfl⟩ := pure_ok hx
+      obtain ⟨u, m5, h3, he⟩ := bind_ok hd2
+      have := emit_ok h3
+      subst this
+      obtain ⟨rfl, rfl⟩ := pure_ok he
+      refine ⟨.int (ofInt (Raw.xlen ctx) (ctx.dm.convert k n)), _, hraw _ (by simp [hk]), ?_,
+        emit_rel hr _, emit_inv hi _⟩
+      simp only [Sel.ofValue, raw_xlen, hX]
       exact .int _
   · rename_i hdev
     obtain ⟨w, m2, h2, hd⟩ := bind_ok hc

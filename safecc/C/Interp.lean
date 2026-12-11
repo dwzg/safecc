@@ -494,6 +494,18 @@ def leaveFun (ctx : Ctx B) (fd : Fun B) (ids : List AllocId) (out : Outcome) : A
 def inDevice (pf : Platform) (addr size : Nat) : Bool :=
   pf.devices.any fun (b, n) => b ≤ addr && addr + size ≤ b + n
 
+/-- The events a device sees: the accesses that reach a device region
+(§5.1.2.3p6). Volatile accesses to ordinary objects stay inside the
+processor. -/
+def deviceEvents (pf : Platform) (evs : List Event) : List Event :=
+  evs.filter fun e => match e with
+    | .vread a s _ | .vwrite a s _ => inDevice pf a s
+
+/-- The `s` bytes a device read delivers: the oracle's value, given the
+device events so far, modulo `2 ^ (8 * s)`. -/
+def deviceBits (pf : Platform) (evs : List Event) (addr s : Nat) : Nat :=
+  (pf.input (deviceEvents pf evs) addr s % (2 : Int) ^ (8 * s)).toNat
+
 /-- Record an observable event. -/
 def emit (ev : Event) : Act Unit :=
   modify fun m => { m with events := ev :: m.events }
@@ -506,13 +518,16 @@ def isDeviceAccess (ctx : Ctx B) (p : Pointer) (size : Nat) : Bool :=
   p.prov == .empty && inDevice ctx.platform p.addr size
 
 /-- A volatile read of an integer of kind `k` at `p` (§6.7.3p7). A device
-register's value comes from the platform; an ordinary object is read from
-memory. Either way the read is an observable event (§5.1.2.3p6). -/
+register's bytes come from the platform, which sees the device events so
+far; an ordinary object is read from memory. Either way the read is an observable event (§5.1.2.3p6). -/
 def volatileLoad (ctx : Ctx B) (k : IntKind) (p : Pointer) : Act Value := do
   let (s, a) ← sizeAlignOf ctx (.int k)
   if isDeviceAccess ctx p s then
     if a ≠ 0 ∧ p.addr % a ≠ 0 then throw (.ub .misaligned)
-    let x := ctx.dm.convert k (ctx.platform.input (← get).events.reverse p.addr s)
+    -- the device's bytes are read as memory's would be (`Mem.decodeInt`)
+    let n := deviceBits ctx.platform (← get).events.reverse p.addr s
+    let x ← if k = .bool then (if n ≤ 1 then pure (n : Int) else throw (.ub .uninitialized))
+      else pure (ctx.dm.convert k n)
     emit (.vread p.addr s x)
     return .int k x
   else

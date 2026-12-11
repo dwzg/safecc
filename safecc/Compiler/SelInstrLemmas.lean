@@ -618,10 +618,29 @@ theorem volatileLoad_ok {B : Type} {ctx : Ctx B} {X : Nat} {k : IntKind} {p : Po
   · split at h
     · obtain ⟨_, _, h1, _⟩ := bind_ok h
       cases h1
-    · obtain ⟨_, _, _, h1⟩ := bind_ok h
-      obtain ⟨_, _, _, h2⟩ := bind_ok h1
-      obtain ⟨rfl, rfl⟩ := pure_ok h2
-      exact ⟨_, rfl, ctx.dm.convert_inRange k _ (hdm.widths k)⟩
+    · obtain ⟨m0, _, hg, h1⟩ := bind_ok h
+      cases hg
+      split at h1
+      · rename_i hk
+        subst hk
+        obtain ⟨x, _, hx, h2⟩ := bind_ok h1
+        obtain ⟨_, _, _, h3⟩ := bind_ok h2
+        obtain ⟨rfl, rfl⟩ := pure_ok h3
+        split at hx
+        · rename_i hn
+          obtain ⟨rfl, -⟩ := pure_ok hx
+          refine ⟨_, rfl, ?_⟩
+          have hw1 : ctx.dm.width .bool = 1 := rfl
+          simp only [safecc.C.DataModel.inRange, safecc.C.DataModel.minValue,
+            safecc.C.DataModel.maxValue, safecc.C.DataModel.isSigned, hw1, Bool.false_eq_true,
+            ↓reduceIte]
+          omega
+        · cases hx
+      · obtain ⟨x, _, hx, h2⟩ := bind_ok h1
+        obtain ⟨_, _, _, h3⟩ := bind_ok h2
+        obtain ⟨rfl, rfl⟩ := pure_ok h3
+        obtain ⟨rfl, -⟩ := pure_ok hx
+        exact ⟨_, rfl, ctx.dm.convert_inRange k _ (hdm.widths k)⟩
   · obtain ⟨w, m3, hl, h1⟩ := bind_ok h
     obtain ⟨x, m4, hai, h2⟩ := bind_ok h1
     obtain ⟨⟨k', rfl⟩, rfl⟩ := asInt_ok hai
