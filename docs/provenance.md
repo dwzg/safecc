@@ -219,3 +219,19 @@ documented behaviour of GCC and Clang (no objects larger than
 `PTRDIFF_MAX`). The proof was written for this project; no verified
 compiler's proofs were consulted.
 - **Added:** 2026-12-11.
+
+## Pass 5: the location language, register allocation and its validator (`safecc/Compiler/Loc.lean`, `safecc/Compiler/Allocate.lean`)
+
+The register classes (caller-saved `ra`, `t0`–`t6`, `a0`–`a7`;
+callee-saved `s0`–`s11`) follow the RISC-V ELF psABI, integer calling
+convention. Allocation by colouring an interference graph follows Chaitin,
+"Register Allocation and Spilling via Graph Coloring" (SIGPLAN 1982), and
+the liveness analysis is the standard backward data-flow analysis.
+Checking the allocator's result with a verified validator instead of
+proving the allocator follows the idea of Rideau and Leroy, "Validating
+Register Allocation and Spilling" (CC 2010), as described in the paper's
+abstract and introduction; the validator here (a liveness post-fixpoint,
+interference at writes, call clobbers, one location per temporary) and
+the location language were designed for this project, and no other
+compiler's allocator or validator was consulted.
+- **Added:** 2026-12-11.

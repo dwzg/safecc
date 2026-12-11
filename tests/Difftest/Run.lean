@@ -97,6 +97,20 @@ def main (args : List String) : IO UInt32 := do
       else
         IO.println s!"sel     FAIL {t.name}: got {describe rs}, interpreter {describe r}"
         failures := failures + 1
+      -- and after register allocation (pass 5), checked by its validator
+      let sp := Compiler.Select.trProg Target.rv64 gr
+      let nslots := sp.funs.foldl (fun n f => n + Compiler.Allocate.spills f.body) 0
+      match Compiler.Allocate.trProg sp with
+      | .ok lp =>
+        let rl := Compiler.Loc.runProgram Target.rv64 lp
+        if describe rl == describe r then
+          IO.println s!"loc     ok   {t.name}: {describe rl} ({nslots} in stack slots)"
+        else
+          IO.println s!"loc     FAIL {t.name}: got {describe rl}, interpreter {describe r}"
+          failures := failures + 1
+      | .error e =>
+        IO.println s!"loc     FAIL {t.name}: {e}"
+        failures := failures + 1
       let r32 := runProgram Target.rv32 t.prog
       let defined32 := match r32 with
         | .ok _ => true
@@ -109,6 +123,17 @@ def main (args : List String) : IO UInt32 := do
           IO.println s!"sel32   ok   {t.name}: {describe rs32}"
         else
           IO.println s!"sel32   FAIL {t.name}: got {describe rs32}, interpreter {describe r32}"
+          failures := failures + 1
+        match Compiler.Allocate.trProg (Compiler.Select.trProg Target.rv32 gr) with
+        | .ok lp =>
+          let rl32 := Compiler.Loc.runProgram Target.rv32 lp
+          if describe rl32 == describe r32 then
+            IO.println s!"loc32   ok   {t.name}: {describe rl32}"
+          else
+            IO.println s!"loc32   FAIL {t.name}: got {describe rl32}, interpreter {describe r32}"
+            failures := failures + 1
+        | .error e =>
+          IO.println s!"loc32   FAIL {t.name}: {e}"
           failures := failures + 1
       else
         IO.println s!"sel32   skip {t.name}: 64-bit integers"

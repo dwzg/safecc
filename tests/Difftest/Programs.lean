@@ -359,6 +359,20 @@ def volatileCounter : Test := ⟨"volatile_counter", { funs := [
       ret (.vload .int (.var "v"))])] },
   .exit 45⟩
 
+/-- Thirty variables live across a call and across each other: more than
+the registers, so register allocation (pass 5) puts some in stack slots
+and keeps the rest in callee-saved registers. -/
+def pressure : Test :=
+  let names := (List.range 30).map fun k => s!"v{k}"
+  ⟨"pressure", { funs := [
+    fn "twice" tInt [("n", tInt)] (ret (mul (rd "n") (i 2))),
+    mainFn ((names.map fun x => (x, tInt)) ++ [("s", tInt)]) (seqs (
+      ((List.range 30).map fun k => set s!"v{k}" (add (i ((k * k : Nat) : Int)) (i 1))) ++
+      [set "s" (callF "twice" tInt [tInt] [i 5])] ++
+      (names.map fun x => addTo "s" (rd x)) ++
+      [ret (rem (rd "s") (i 256))]))] },
+  .exit 147⟩
+
 /-! ## Programs with undefined behaviour -/
 
 /-- Integer arithmetic at every width and signedness: unsigned
@@ -470,7 +484,7 @@ def ubGotoUninit : Test := ⟨"ub_goto_uninit", { funs := [
 def all : List Test :=
   [sum100, factorial, arrayWalk, structByValue, conversions, swap, globals, primes,
    shortCircuit, linkedList, bubbleSort, gcd,
-   switchBasic, switchNoMatch, duff, gotoLoops, gotoIntoBlock, volatileCounter, intOps,
+   switchBasic, switchNoMatch, duff, gotoLoops, gotoIntoBlock, volatileCounter, intOps, pressure,
    ubOverflow, ubOutOfBounds, ubDangling, ubDivZero, ubUninit, ubShift, ubPtrArith,
    ubGotoUninit]
 

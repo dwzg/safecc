@@ -290,6 +290,52 @@ exist.
   take one as a parameter. `_Bool` complement keeps the low bit
   (`~1` is 0), not `~x ≠ 0`.
 
+## Pass 5: Allocate
+
+Pass 5 maps the temporaries of each function to *locations*: the 32
+integer registers and an unbounded supply of stack slots. Its target, the
+location language `Loc`, is `Sel` with locations in place of temporaries;
+syntax, values, memory and every instruction stay the same.
+
+- **Locations.** Location `l < 32` is register `x{l}`; location `32 + i`
+  is stack slot `i`. Slots are abstract here: pass 6 places them in the
+  frame, and pass 7 loads and stores them through the reserved scratch
+  registers `t5` and `t6`. Allocatable are the caller-saved registers
+  `t0`–`t2`, `t3`, `t4`, `a0`–`a7`, the callee-saved registers `s0`–`s11`,
+  and every slot; `zero`, `ra`, `sp`, `gp`, `tp`, `t5` and `t6` are not.
+- **The one semantic difference.** On return, a `Loc` caller finds its
+  caller-saved registers (`ra`, `t0`–`t6`, `a0`–`a7`; RISC-V psABI,
+  integer calling convention) set to `undef` before the result is
+  written. Callee-saved registers and slots keep their values; pass 6
+  makes that true by saving and restoring the callee-saved registers it
+  uses. So a correct allocation must not keep a value live across a call
+  in a caller-saved register.
+- **One location per temporary.** Each temporary gets one location for the
+  whole function (no live-range splitting); a temporary that does not fit
+  in a register lives in a slot throughout. Moves between temporaries are
+  kept, and become no-ops when both sides get the same location.
+- **Allocator (unverified).** Liveness by backward iteration to a fixed
+  point over bit sets; an interference graph (temporaries live where
+  another is written, except the source of a move into it); greedy
+  colouring in order of temporaries, preferring a move partner's
+  location, callee-saved registers for temporaries live across a call,
+  and a fresh slot when no register is free.
+- **Validator (to be verified).** `Allocate.check` computes liveness
+  itself, by an iteration with bounded fuel that the proof need not
+  trust, and checks that (1) the sets are a post-fixpoint of the liveness equations at every node,
+  (2) at every node that writes `d`, every temporary live after it is `d`,
+  the source of a move into `d`, or in another location than `d`, (3)
+  after every call, no temporary but the result is live in a caller-saved
+  register, and (4) every temporary used or written has an allocatable
+  location. A function that fails the check stops the compiler.
+- **Simulation (planned).** Matching states: the same memory and frames,
+  and at node `pc`, for every temporary `t` live at `pc`, the source value
+  of `t` equals the target value at `φ t`. Uses are live, so operands
+  read the same values; condition (2) keeps the other live temporaries
+  when `d` is written (a move writes the value its source already has);
+  condition (3) keeps them across the clobber of a return; condition (1)
+  carries the invariant to the successors.
+
 ## Order of work
 
 1. `safecc.Compiler.Behaviour`: transition systems, behaviours, forward
@@ -347,3 +393,11 @@ exist.
    pointer addresses at or above `2^XLEN` in the matching relation, and
    pointer differences of objects larger than `PTRDIFF_MAX`
    (`03-semantics.md`, decisions 1 and 4).
+7. Pass 5 (Allocate). Done: the location language `safecc.Compiler.Loc`
+   (with the caller-saved clobber on return), liveness, the allocator,
+   the validator `Allocate.check` and the translation
+   (`safecc.Compiler.Allocate.trProg`), tested on the corpus on RV64 and
+   RV32 against the interpreter (new program `pressure`, which spills to
+   stack slots) and with unit tests of the validator
+   (`safecc_tests/Allocate.lean`). Open: the simulation proof from the
+   validator's conditions.
