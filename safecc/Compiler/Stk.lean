@@ -162,10 +162,12 @@ def wordBytes : Nat := ctx.dm.sizeofPointer
 /-- Read `n` bytes from a place. -/
 def readPlace (r : Regs) (p : Place) (n : Nat) : Act (List UInt8) :=
   match p with
-  | .mem t off => do
-    let a := memAddr ctx r t off
-    Raw.access a n
-    return (← get).read a n
+  | .mem t off =>
+    if (r t).isWord then do
+      let a := memAddr ctx r t off
+      Raw.access a n
+      return (← get).read a n
+    else stuck "stk: address is not a word"
   | .buf off =>
     match r gp with
     | .int g => return (← get).read (g + off) n
@@ -181,11 +183,13 @@ def readPlace (r : Regs) (p : Place) (n : Nat) : Act (List UInt8) :=
 /-- Write bytes to a place, with registers `regs` and slots `slots`. -/
 def writePlace (regs slots : Regs) (p : Place) (bs : List UInt8) : Act (Regs × Regs) :=
   match p with
-  | .mem t off => do
-    let a := memAddr ctx (Raw.view regs slots) t off
-    Raw.access a bs.length
-    modify fun m => m.write a bs
-    pure (regs, slots)
+  | .mem t off =>
+    if (Raw.view regs slots t).isWord then do
+      let a := memAddr ctx (Raw.view regs slots) t off
+      Raw.access a bs.length
+      modify fun m => m.write a bs
+      pure (regs, slots)
+    else stuck "stk: address is not a word"
   | .buf off =>
     match regs gp with
     | .int g => do

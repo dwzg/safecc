@@ -65,15 +65,24 @@ def Instr.locs : Instr → List Nat
   | .stf _ a _ => [a]
   | _ => []
 
+/-- The number of slots up to location `l`: `l - 31` for slot `l`. -/
+def Instr.maxSlot (i : Instr) : Nat := (Instr.locs i).foldl (fun n l => max n (l - 31)) 0
+
 /-- The number of stack slots a function names: slots `32` to `31 + n`. -/
-def nslots (g : Graph) : Nat :=
-  g.code.foldl (fun n i => (Instr.locs i).foldl (fun n l => max n (l - 31)) n) 0
+def nslots (g : Graph) : Nat := g.code.foldl (fun n i => max n (Instr.maxSlot i)) 0
+
+/-- Whether a place is a slot. -/
+def Place.isSlot : Place → Bool
+  | .slot _ => true
+  | _ => false
+
+/-- The bytes a `copy` puts in or takes from a slot. -/
+def copyRoom : Instr → Nat
+  | .copy d s k _ => if Place.isSlot d || Place.isSlot s then k else 0
+  | _ => 0
 
 /-- The largest struct value a `copy` puts in or takes from a slot. -/
-def slotCopy (g : Graph) : Nat :=
-  g.code.foldl (fun n i => match i with
-    | .copy (.slot _) _ k _ | .copy _ (.slot _) k _ => max n k
-    | _ => n) 0
+def slotCopy (g : Graph) : Nat := g.code.foldl (fun n i => max n (copyRoom i)) 0
 
 /-- `n` rounded up to a multiple of `a`. -/
 def roundUp (a n : Nat) : Nat := (n + a - 1) / a * a
@@ -87,12 +96,22 @@ def room (w : Nat) (prog : Stk.Program) : Nat :=
 address, rounded up to 16. -/
 def frameSize (w r : Nat) (g : Graph) : Nat := roundUp 16 (nslots g * r + w)
 
-/-- The end of the buffers of struct values, from `gp`: the largest `copy`
-to or from them. -/
-def bufEnd (prog : Stk.Program) : Nat :=
-  prog.funs.foldl (fun n f => f.body.code.foldl (fun n i => match i with
-    | .copy (.buf off) _ k _ | .copy _ (.buf off) k _ => max n (off + k)
-    | _ => n) n) 0
+/-- How far from `gp` a place reaches with `k` bytes. -/
+def Place.reach (k : Nat) : Place → Nat
+  | .buf off => off + k
+  | _ => 0
+
+/-- How far from `gp` an instruction reaches. -/
+def bufReach : Instr → Nat
+  | .copy d s k _ => max (Place.reach k d) (Place.reach k s)
+  | _ => 0
+
+/-- How far from `gp` a function's copies reach. -/
+def bufEndF (g : Graph) : Nat := g.code.foldl (fun n i => max n (bufReach i)) 0
+
+/-- The end of the buffers of struct values, from `gp`: the furthest any
+`copy` reaches. -/
+def bufEnd (prog : Stk.Program) : Nat := prog.funs.foldl (fun n f => max n (bufEndF f.body)) 0
 
 /-- A function's layout: the bytes of a slot and of the frame. -/
 structure Lay where
@@ -130,7 +149,7 @@ def Op.map (f g : Nat → Nat) : Op → Op
 variable (L : Lay)
 
 /-- Read location `l` as a word: a register, or a slot loaded into `x`. -/
-def read (l x : Nat) : Seq × Nat :=
+def readLoc (l x : Nat) : Seq × Nat :=
   if 32 ≤ l then ([fun (nx : Node) => .ldf x (L.off l) nx], x) else ([], l)
 
 /-- The first slot an operation reads, and the first other one. -/
@@ -151,9 +170,19 @@ def loads (o : Op) : Seq :=
 /-- A place of a `copy` whose location, if a slot, is loaded into `x`. -/
 def place (p : Place) (x : Nat) : Seq × Place :=
   match p with
-  | .mem t off => let r := read L t x; (r.1, .mem r.2 off)
+  | .mem t off => let r := readLoc L t x; (r.1, .mem r.2 off)
   | .slot l => ([], .frame (L.off l))
   | p => ([], p)
+
+/-- The instructions for an operation other than a move and a call. -/
+def trOp (o : Op) (s : Node) : Seq :=
+  match o.dest with
+  | some d =>
+    if 32 ≤ d then
+      loads L o ++ [fun (nx : Node) => .op (Op.map (ren o) (fun _ => t5) o) nx,
+        fun (_ : Node) => .stf (L.off d) t5 (node s)]
+    else loads L o ++ [fun (_ : Node) => .op (Op.map (ren o) id o) (node s)]
+  | none => loads L o ++ [fun (_ : Node) => .op (Op.map (ren o) id o) (node s)]
 
 /-- The instructions for one source instruction. -/
 def trInstr : Instr → Seq
@@ -166,25 +195,18 @@ def trInstr : Instr → Seq
     else if a < 32 then [fun (_ : Node) => .stf (L.off d) a (node s)]
     else [fun (_ : Node) => .copy (.frame (L.off d)) (.frame (L.off a)) L.room (node s)]
   | .op (.call _ fty f _) s =>
-    let r := read L f t5
+    let r := readLoc L f t5
     r.1 ++ [fun (_ : Node) => .op (.call (Abi.argReg 0) fty r.2 []) (node s)]
-  | .op o s =>
-    match o.dest with
-    | some d =>
-      if 32 ≤ d then
-        loads L o ++ [fun (nx : Node) => .op (Op.map (ren o) (fun (_ : Node) => t5) o) nx,
-          fun (_ : Node) => .stf (L.off d) t5 (node s)]
-      else loads L o ++ [fun (_ : Node) => .op (Op.map (ren o) id o) (node s)]
-    | none => loads L o ++ [fun (_ : Node) => .op (Op.map (ren o) id o) (node s)]
+  | .op o s => trOp L o s
   | .cond t s1 s2 =>
-    let r := read L t t5
+    let r := readLoc L t t5
     r.1 ++ [fun (_ : Node) => .cond r.2 (node s1) (node s2)]
   | .jumpTable t cases dflt =>
-    let r := read L t t5
+    let r := readLoc L t t5
     r.1 ++ [fun (_ : Node) => .jumpTable r.2 (cases.map fun c => (c.1, node c.2)) (node dflt)]
   | .ret n t =>
     let r := match t with
-      | some t => let r := read L t t5; (r.1, some r.2)
+      | some t => let r := readLoc L t t5; (r.1, some r.2)
       | none => ([], none)
     r.1 ++ [fun (nx : Node) => .op (.alui .add Stk.tp Stk.tp (-(L.size : Int))) nx,
       fun (_ : Node) => .ret n r.2]

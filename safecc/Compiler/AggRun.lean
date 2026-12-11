@@ -243,10 +243,10 @@ theorem readPlace_slot {r : Raw.Regs} {l : Nat} {bs : List UInt8} (hl : r l = .a
   rfl
 
 theorem readPlace_mem {r : Raw.Regs} {t : Nat} {off : Int} {n : Nat} {M : Raw.Mem}
-    (hc : M.canAccess (Stk.memAddr ctx' r t off) n = true) :
+    (hw : (r t).isWord = true) (hc : M.canAccess (Stk.memAddr ctx' r t off) n = true) :
     Stk.readPlace ctx' r (.mem t off) n M = .ok (M.read (Stk.memAddr ctx' r t off) n, M) := by
   unfold Stk.readPlace
-  simp only
+  simp only [hw, ↓reduceIte]
   unfold Raw.access
   change ((if M.canAccess (Stk.memAddr ctx' r t off) n = true then (pure () : Raw.Act Unit)
     else Raw.stuck "raw: access outside every object") >>= fun _ =>
@@ -266,12 +266,12 @@ theorem writePlace_slot (regs slots : Raw.Regs) (l : Nat) (bs : List UInt8) (M :
   rfl
 
 theorem writePlace_mem {regs slots : Raw.Regs} {t : Nat} {off : Int} {bs : List UInt8}
-    {M : Raw.Mem}
+    {M : Raw.Mem} (hw : (Raw.view regs slots t).isWord = true)
     (hc : M.canAccess (Stk.memAddr ctx' (Raw.view regs slots) t off) bs.length = true) :
     Stk.writePlace ctx' regs slots (.mem t off) bs M =
       .ok ((regs, slots), M.write (Stk.memAddr ctx' (Raw.view regs slots) t off) bs) := by
   unfold Stk.writePlace
-  simp only
+  simp only [hw, ↓reduceIte]
   unfold Raw.access
   change ((if M.canAccess (Stk.memAddr ctx' (Raw.view regs slots) t off) bs.length = true then
       (pure () : Raw.Act Unit) else Raw.stuck "raw: access outside every object") >>= fun _ =>
@@ -854,6 +854,7 @@ theorem step_run
           simp only [Raw.Op.eval] at h1
           split at h1
           case isFalse => cases h1
+          rename_i hwd
           obtain ⟨w, M2, h3, h4⟩ := rbind_ok h1
           obtain ⟨rfl, rfl⟩ := rpure_ok h4
           obtain ⟨n, al, hsa, hca, rfl, rfl⟩ := loadVal_agg h3
@@ -866,7 +867,8 @@ theorem step_run
           have hma : Stk.memAddr (tctx sz Z ctx) (Raw.view RT a.slots) ad off =
               Sel.ofInt (Raw.xlen ctx) ((Raw.view R a.slots ad).bits (Raw.xlen ctx) + off) := by
             unfold Stk.memAddr; rw [hadd]; rfl
-          rw [rbind_of (readPlace_mem (tctx sz Z ctx) (by rw [mixB_canAccess, hma]; exact hca)),
+          rw [rbind_of (readPlace_mem (tctx sz Z ctx) (by rw [hadd]; exact hwd)
+              (by rw [mixB_canAccess, hma]; exact hca)),
             hma, mixB_read hbnd]
           obtain ⟨w, MT', hw, hw2, hB', hRR, hSL⟩ :=
             write_dest (tctx sz Z ctx) hR hS hd hdl hfit' (bs := M'.read
@@ -914,6 +916,7 @@ theorem step_run
           simp only [Raw.Op.eval] at h1
           split at h1
           case isFalse => cases h1
+          rename_i hwd
           obtain ⟨u, M2, h3, h4⟩ := rbind_ok h1
           obtain ⟨rfl, rfl⟩ := rpure_ok h4
           obtain ⟨n, al, bs, hsa, hv, hbl, hca, rfl⟩ := storeVal_agg h3
@@ -937,7 +940,7 @@ theorem step_run
           have hma : Stk.memAddr (tctx sz Z ctx) (Raw.view RT a.slots) ad off =
               Sel.ofInt (Raw.xlen ctx) ((Raw.view R a.slots ad).bits (Raw.xlen ctx) + off) := by
             unfold Stk.memAddr; rw [hadd]; rfl
-          rw [rbind_of (writePlace_mem (tctx sz Z ctx)
+          rw [rbind_of (writePlace_mem (tctx sz Z ctx) (by rw [hadd]; exact hwd)
             (by rw [mixB_canAccess, hma, hbl]; exact hca)), hma, mixB_write (by omega)]
           refine ⟨_, _, rfl, ⟨hf.1, hf.2⟩, ⟨B, rfl⟩, ?_⟩
           exact ss_next hok hKs hle (hR.high fun x hx => mixB_bytes_high x hx) hS hSK

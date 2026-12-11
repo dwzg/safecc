@@ -64,6 +64,10 @@ import safecc.Compiler.AggSim
 import safecc.Compiler.AggRun
 import safecc.Compiler.AggProof
 import safecc.Compiler.Frame
+import safecc.Compiler.FrameCode
+import safecc.Compiler.FrameRel
+import safecc.Compiler.FrameMem
+import safecc.Compiler.FrameEval
 import safecc.Compiler.Registerise
 import safecc.Compiler.RegMem
 import safecc.Compiler.RegAct
