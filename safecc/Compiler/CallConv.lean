@@ -37,14 +37,14 @@ def mentions (g : Graph) (l : Loc) : Bool :=
 
 /-- The first location after every location the graph mentions, and after
 the registers: where the save slots start. -/
-def slotBase (g : Graph) : Loc := max (Allocate.tempBound g) 32
+def slotBase (g : Graph) : Nat := max (Allocate.tempBound g) 32
 
 /-- The save slot of the `j`-th saved register. -/
-def saveSlot (g : Graph) (j : Nat) : Loc := slotBase g + j
+def saveSlot (g : Graph) (j : Nat) : Nat := slotBase g + j
 
 /-- The staging slot of the `i`-th argument; the function pointer is staged
 after the arguments. -/
-def stageSlot (g : Graph) (i : Nat) : Loc := slotBase g + Loc.calleeRegs.length + i
+def stageSlot (g : Graph) (i : Nat) : Nat := slotBase g + Loc.calleeRegs.length + i
 
 /-- The callee-saved registers the function mentions, which it saves. -/
 def saved (g : Graph) : List Loc := Loc.calleeRegs.filter (mentions g)

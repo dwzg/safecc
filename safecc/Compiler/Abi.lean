@@ -60,7 +60,7 @@ inductive State where
   deriving Inhabited
 
 /-- The registers `a0`–`a7` of the psABI: `x10`–`x17`. -/
-def argReg (i : Nat) : Loc := 10 + i
+def argReg (i : Nat) : Nat := 10 + i
 
 /-- The number of argument registers. -/
 def nArgRegs : Nat := 8

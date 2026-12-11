@@ -4,6 +4,7 @@ import safecc.Compiler.CfgProof
 import safecc.Compiler.RegStart
 import safecc.Compiler.SelStart
 import safecc.Compiler.AllocProof
+import safecc.Compiler.CallConvProof
 
 /-!
 # The passes so far, composed
@@ -16,7 +17,9 @@ three theorems compose the same way. Pass 4 (`Select`) selects RISC-V
 operations; its theorem holds for programs it supports (`Select.supported`)
 and composes too. Pass 5 (`Allocate`) gives temporaries locations; its
 theorem holds when its validator accepts every function, which the
-compiler checks.
+compiler checks. Pass 6 (`CallConv`) applies the calling convention; its
+theorem holds when it accepts every function (no call with more than eight
+arguments, only allocatable locations), which it checks too.
 -/
 
 namespace safecc.Compiler.Pipeline
@@ -149,6 +152,47 @@ theorem toLoc_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
       (Loc.lts (locCtx t ctx)).Observes (.call mainType (.ptr p) [] [], m) tr) := by
   obtain ⟨h1, s1, t1, d1, o1⟩ := toSel_correct ht hsup h hsafe
   obtain ⟨h2, s2, t2, d2, o2⟩ := AllocProof.alloc_correct hloc h1 s1
+  exact ⟨h2, s2, fun v tr => (t1 v tr).trans (t2 v tr), d1.trans d2,
+    fun tr => (o1 tr).trans (o2 tr)⟩
+
+/-- Passes 1, 3, 2, 4, 5 and 6: from C to the calling-convention language.
+Fails if the allocation or the calling convention of some function fails
+its check. -/
+def toAbi (t : safecc.Target) (prog : Program) : Except String Sel.Program :=
+  toLoc t prog >>= CallConv.trProg
+
+/-- The context the program of `toAbi` runs in. -/
+def abiCtx (t : safecc.Target) (ctx : Ctx safecc.C.Stmt) : Ctx Sel.Graph :=
+  CallConvProof.tctx (locCtx t ctx)
+
+/-- **Passes 1, 3, 2, 4, 5 and 6 are correct** on the supported targets,
+for programs pass 4 supports, when register allocation and the calling
+convention succeed: if the C program starts up, so does its translation,
+with the same memory; and if the C program does not fail, then neither
+does the translation, which terminates exactly when the C program does,
+with the same exit status and trace, and otherwise produces the same trace
+prefixes. The registers start with no value. -/
+theorem toAbi_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
+    {pf : Platform} {ctx : Ctx safecc.C.Stmt} {m : Mem} {p : Pointer}
+    (ht : t ∈ safecc.Target.all) (hsup : Select.supported t (toCfgReg prog) = true)
+    (habi : toAbi t prog = .ok prog')
+    (h : startProgram t prog pf = .ok (ctx, m, p))
+    (hsafe : (cLTS ctx).Safe (.call mainType (.ptr p) [] [], m)) :
+    startProgram t prog' pf = .ok (abiCtx t ctx, m, p) ∧
+    (Abi.lts (abiCtx t ctx)).Safe (.call mainType (.ptr p) Sel.Regs.init [], m) ∧
+    (∀ v tr, (cLTS ctx).Terminates (.call mainType (.ptr p) [] [], m) v tr ↔
+      (Abi.lts (abiCtx t ctx)).Terminates (.call mainType (.ptr p) Sel.Regs.init [], m) v tr) ∧
+    ((cLTS ctx).Diverges (.call mainType (.ptr p) [] [], m) ↔
+      (Abi.lts (abiCtx t ctx)).Diverges (.call mainType (.ptr p) Sel.Regs.init [], m)) ∧
+    (∀ tr, (cLTS ctx).Observes (.call mainType (.ptr p) [] [], m) tr ↔
+      (Abi.lts (abiCtx t ctx)).Observes (.call mainType (.ptr p) Sel.Regs.init [], m) tr) := by
+  unfold toAbi at habi
+  cases hloc : toLoc t prog with
+  | error e => rw [hloc] at habi; cases habi
+  | ok lprog =>
+  rw [hloc] at habi
+  obtain ⟨h1, s1, t1, d1, o1⟩ := toLoc_correct ht hsup hloc h hsafe
+  obtain ⟨h2, s2, t2, d2, o2⟩ := CallConvProof.callconv_correct habi h1 s1
   exact ⟨h2, s2, fun v tr => (t1 v tr).trans (t2 v tr), d1.trans d2,
     fun tr => (o1 tr).trans (o2 tr)⟩
 

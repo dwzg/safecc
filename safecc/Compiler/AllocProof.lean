@@ -136,6 +136,7 @@ theorem eval_some {ctx : Ctx Graph} {o : Op} {env : Env} {r : Regs} {m m' : Mem}
     simp only [Sel.Op.eval] at h
     generalize r a = x at h
     cases x <;> first
+      | exact (stuck_ok h).elim
       | (obtain ⟨rfl, -⟩ := pure_ok h; rfl)
       | (obtain ⟨_, _, _, h⟩ := bind_ok h; obtain ⟨rfl, -⟩ := pure_ok h; rfl)
   | load | vload =>

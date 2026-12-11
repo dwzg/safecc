@@ -257,3 +257,13 @@ The plan for pass 7 to keep objects apart from return addresses follows
 Kuznetsov et al., "Code-Pointer Integrity" (OSDI 2014), from its
 description of the safe stack.
 - **Added:** 2026-12-11.
+
+The simulation proof of pass 6 (`CallConvLayout`, `CallConvSim`,
+`CallConvProof`) uses the forward-simulation method of the pass 1 entry.
+Its register relation (a location with no value in the source matches
+anything) is the usual "less defined than" ordering on values of
+denotational semantics; the invariant on callee-saved registers and save
+slots states the psABI's convention for the registers a function
+mentions. Both were designed for this project against its own languages;
+no verified compiler's proofs were consulted.
+- **Added:** 2026-12-11.

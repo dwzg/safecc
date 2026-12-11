@@ -74,7 +74,8 @@ def Val.bits (X : Nat) : Val → Nat
   | _ => 0
 
 /-- Whether a value is a word: an integer or a pointer. Arithmetic,
-conditions and `switch` need one; a temporary with no value (`undef`, the
+conversions between integers and pointers, conditions and `switch` need
+one; a temporary with no value (`undef`, the
 C `missing` value, whose use is undefined, §6.9.1p12) or with the bytes of
 a struct is never an operand of a C operation that succeeds. -/
 def Val.isWord : Val → Bool
@@ -251,11 +252,13 @@ def Op.eval (env : Env) (r : Regs) : Op → Act (Option Val)
   | .toInt _ a =>
     match r a with
     | .ptr p => do return some (.int ((← exposeAddr p) % 2 ^ xlen ctx))
-    | v => pure (some v)
+    | .int n => pure (some (.int n))
+    | _ => stuck "sel: operand is not a word"
   | .toPtr _ a =>
     match r a with
     | .int n => do return some (.ptr ((← get).intToPtr (n % 2 ^ xlen ctx)))
-    | v => pure (some v)
+    | .ptr p => pure (some (.ptr p))
+    | _ => stuck "sel: operand is not a word"
   | .load _ t a off => do
     let p ← asPtr (r a)
     return some (ofValue (xlen ctx) (← loadVal ctx t (offset ctx p off)))

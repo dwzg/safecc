@@ -286,8 +286,9 @@ exist.
   `2^XLEN`, and `Sel`'s pointer `add`, which wraps, gives the address the
   C semantics computes. A pointer read from memory or made from an
   integer is reduced to `XLEN` bits by the C semantics itself.
-- **Words only.** `alu`, `alui`, `ext`, `cond` and `jumpTable` get stuck
-  on a register that holds no word (`Val.isWord`): `undef` (the C
+- **Words only.** `alu`, `alui`, `ext`, `toInt`, `toPtr`, `cond` and
+  `jumpTable` get stuck on a register that holds no word (`Val.isWord`):
+  `undef` (the C
   `missing` value, whose use is UB) or the bytes of a struct. The C
   operations they implement fail on such values too, so the simulation is
   unaffected, and later passes may give such registers any value
@@ -371,22 +372,26 @@ one per activation; only stack slots belong to an activation.
 - **Returns.** `ret t` copies `t` to `a0`; `Abi`'s `ret` leaves the
   callee's registers to the caller, which copies `a0` to the call's
   destination.
-- **Simulation (planned).** The register relation is *less defined*:
+- **Simulation.** The register relation is *less defined* (`LD`):
   where a `Loc` location has no value (`undef`), the `Abi` location may
   hold anything; otherwise they are equal. That covers a callee's fresh
   registers, the caller-saved registers clobbered on return, and the
   save and staging slots, without liveness. It needs every operation that
-  succeeds on `undef` to give `undef` or to ignore it. Since the C
-  operations fail on `missing` values, `Sel`'s word operations,
-  conditions and `switch` get stuck on a non-word, and returning a
-  `missing` value is UB (§6.9.1p12); stores, arguments and volatile
-  accesses of one were UB already. The caller's frame records the
-  registers at the call; the callee keeps, as an invariant, that each
-  non-caller-saved register either holds its entry value or, if the
-  function mentions it, has that value in its save slot. Each `Loc` step
-  is matched by a chain of `Abi` steps, as in pass 4. The final state
-  needs equal values, which hold because `main` returns an `int`, never
-  `undef`.
+  succeeds on `undef` to give `undef` or to ignore it (`eval_ld`): only a
+  move copies one. Since the C operations fail on `missing` values,
+  `Sel`'s word operations, conversions, conditions and `switch` get stuck
+  on a non-word, and returning a `missing` value is UB (§6.9.1p12);
+  stores, arguments and volatile accesses of one were UB already. Each
+  activation remembers the registers `E` at its entry (`Inv`): the save
+  slots hold the saved registers' values in `E`, and every other
+  callee-saved register still holds its value in `E`, since the function
+  does not mention it. A frame waiting for a call (`FInv`) constrains
+  only the slots and the registers a call keeps, which the callee gives
+  back by the restores. Each `Loc` step is matched by one or more `Abi`
+  steps: the moves of a call and the call, the restores and the return,
+  the call and the saves, the return and the move of the result. The
+  final state needs equal values, which hold because the returned
+  register of a return that succeeds is never `undef`.
 
 ## Pass 7: Layout (planned)
 
@@ -481,4 +486,8 @@ Pass 7 moves to RISC-V's flat memory. Open design points:
    re-proved), the language `safecc.Compiler.Abi`, and the translator
    `safecc.Compiler.CallConv` (`trProg`, refusing calls with more than
    eight arguments), tested on the corpus on RV64 and RV32 against the
-   interpreter. Open: the simulation proof.
+   interpreter. The simulation proof
+   (`safecc.Compiler.CallConvProof.callconv_correct`, with the layout facts
+   in `CallConvLayout` and the less-defined lemmas in `CallConvSim`;
+   `toInt` and `toPtr` are now stuck on a non-word too), and the six
+   passes composed (`safecc.Compiler.Pipeline.toAbi_correct`).

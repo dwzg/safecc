@@ -40,7 +40,7 @@ def isReg (l : Loc) : Bool := l < 32
 
 /-- The caller-saved registers of the psABI: `ra` (`x1`), `t0`–`t2`
 (`x5`–`x7`), `a0`–`a7` (`x10`–`x17`) and `t3`–`t6` (`x28`–`x31`). -/
-def callerSaved (l : Loc) : Bool :=
+def callerSaved (l : Nat) : Bool :=
   l == 1 || (5 ≤ l && l ≤ 7) || (10 ≤ l && l ≤ 17) || (28 ≤ l && l ≤ 31)
 
 /-- The registers the allocator may use, caller-saved ones first. Not
