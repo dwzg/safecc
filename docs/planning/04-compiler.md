@@ -619,7 +619,8 @@ model in Lean cannot be a dependency yet: it has no published package, it
 needs an unreleased Sail compiler, it pins another Lean toolchain, and it is
 about 171,000 lines for RV64 alone. So pass 10 proves against a small model
 of our own, and a later milestone proves that model agrees with Sail's on
-the instructions we emit (decision of 2026-12-11).
+the instructions we emit (decision of 2026-12-11). Since then, the Sail
+output has been built with our toolchain; see `06-sail-bridge.md`.
 
 - **The machine model** (`safecc.Rv`). It has the instructions we emit, from
   the RISC-V Unprivileged ISA: the base integer instructions of RV32I and

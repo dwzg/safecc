@@ -105,6 +105,11 @@ cosmetic:
   Sail model as a reference. A later milestone proves that model agrees
   with the Sail-generated one on the instructions we emit
   (`04-compiler.md`, "Pass 10").
+- *Update (2026-12-11).* Sail built from source, and its RV64 and RV32
+  output builds unchanged on our Lean v4.36.0. The default output declares
+  75 axioms for platform stubs and floating point. The bridge therefore
+  lives in a separate package with stubs of our own
+  (`06-sail-bridge.md`).
 
 **Library:**
 - We ship only the freestanding headers, so there is no libc in the trusted

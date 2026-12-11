@@ -70,6 +70,9 @@ lake exe safecc --target-info rv64 # show the RV64 data model
   method, pass pipeline.
 - [Front-end design](docs/planning/05-frontend.md): the translation phases,
   from a source file to the core language, and what is proved of each.
+- [The Sail bridge](docs/planning/06-sail-bridge.md): the Sail model built
+  with our toolchain, its trust, and the plan to prove our machine model
+  agrees with it.
 - [Contributing](CONTRIBUTING.md): DCO, clean-room rule, trust discipline.
 - [Safety manual](docs/safety-manual/README.md): outline and trusted base.
 - [Provenance log](docs/provenance.md).
