@@ -401,7 +401,7 @@ theorem emit_ok {e : safecc.C.Event} {m m' : Mem} {u : Unit} (h : emit e m = .ok
 
 theorem emit_rel {m : Mem} {M : Raw.Mem} (hr : MR m M) (e : safecc.C.Event) :
     MR { m with events := e :: m.events } { M with events := e :: M.events } :=
-  ⟨hr.slots, hr.limit, by simp [hr.events], hr.place, hr.bytes⟩
+  ⟨hr.slots, hr.limit, by simp [hr.events], hr.place, hr.frames, hr.bytes⟩
 
 theorem emit_inv {m : Mem} (hi : MInv X pf fs m) (e : safecc.C.Event) :
     MInv X pf fs { m with events := e :: m.events } :=
@@ -661,6 +661,15 @@ theorem killAll_sim (ids : List AllocId) :
   obtain ⟨hr', hi'⟩ := killAll_rel ids hr hi
   exact ⟨(), _, rfl, trivial, hr', hi'⟩
 
+theorem popFrame_sim {B : Type} (ctx : Ctx B) (fd : safecc.C.Fun B) :
+    Sim X pf fs (fun _ _ => True) (popFrame ctx fd) (Raw.popFrame ctx fd) := by
+  intro m M u m' hr hi h
+  have := modify_ok h
+  subst this
+  exact ⟨(), _, rfl, trivial,
+    ⟨hr.slots, hr.limit, hr.events, hr.place, by simp [hr.frames], hr.bytes⟩,
+    ⟨hi.wf, hi.sep, hi.bounded, hi.limit, hi.devices, hi.funs⟩⟩
+
 theorem closeScopes_sim : ∀ (k : Nat) {env : Env} {sc : List Scope}, AddrsOK X env →
     ScopesOK X sc →
     Sim X pf fs (fun r R => R.1 = eraseEnv r.1 ∧ R.2 = eraseScopes r.2 ∧ AddrsOK X r.1 ∧
@@ -740,7 +749,8 @@ theorem exposeAddr_sim (p : Pointer) :
   have hl : (m.ptrToInt p).1.limit = m.limit := Mem.ptrToInt_limit m p
   have hpl : (m.ptrToInt p).1.place = m.place := by unfold Mem.ptrToInt; split <;> rfl
   have ha : (m.ptrToInt p).2 = p.addr := by unfold Mem.ptrToInt; split <;> rfl
-  exact ⟨(), M, rfl, ha, hs.rel hr hl he hpl, hs.inv hi hl he⟩
+  have hfr : (m.ptrToInt p).1.frames = m.frames := by unfold Mem.ptrToInt; split <;> rfl
+  exact ⟨(), M, rfl, ha, hs.rel hr hl he hpl hfr, hs.inv hi hl he⟩
 
 theorem uninitVar_sim (ctx : Ctx Sel.Graph) (env : Env) (x : Ident) (t : CType) :
     Sim X pf fs (fun _ _ => True) (uninitVar ctx env x t) (Pure.pure ()) := by
@@ -833,13 +843,15 @@ theorem lookupFun_sim (ctx : Ctx Sel.Graph) (p : Pointer) :
         simp only at hc
         split at hc
         · rename_i hb
+          obtain ⟨u, m1, hpf, hc⟩ := bind_ok hc
           obtain ⟨e5, e6⟩ := pure_ok hc
           subst m'
+          obtain ⟨hfit, rfl⟩ := Kit.pushFrame_ok hpf
           have hb' : a.base = p.addr := by simpa using hb
-          refine ⟨f, M, ?_, rfl, hr, hi⟩
           subst e5
-          unfold Raw.lookupFun
-          rw [rbind_of (rget_eq M)]
+          refine ⟨f, Raw.framed ctx f M, ?_, rfl,
+            ⟨hr.slots, hr.limit, hr.events, hr.place, by simp [Raw.framed, hr.frames], hr.bytes⟩,
+            ⟨hi.wf, hi.sep, hi.bounded, hi.limit, hi.devices, hi.funs⟩⟩
           have hf := find_lookup (q := fun (x : AllocId × Sel.FunDef) =>
             (M.slots[x.1]?.map (·.base)) == some p.addr) (f := f) (fun e he => by
               have hmem : e.1 ∈ ctx.funcs.map (·.1) := List.mem_map_of_mem he
@@ -858,8 +870,10 @@ theorem lookupFun_sim (ctx : Ctx Sel.Graph) (p : Pointer) :
               · intro e1
                 rw [e1, ha]
                 simp [Allocation.slot, hb']) hl
-          simp only [hf]
-          rfl
+          exact Raw.lookupFun_of hf (by
+            unfold Raw.FrameFits
+            rw [hr.frames]
+            exact hfit)
         · exact (throw_ok hc).elim
 
 /-! ## Operations -/
@@ -1141,6 +1155,7 @@ theorem leaveFun_sim (ctx : Ctx Sel.Graph) (hX : Sel.xlen ctx = X) (fd : Sel.Fun
       (Raw.leaveFun ctx fd ids (t.map R)) := by
   have hX' : Raw.xlen ctx = X := hX
   unfold leaveFun Raw.leaveFun
+  refine Sim.bind (popFrame_sim ctx fd) fun _ _ _ => ?_
   refine Sim.bind (killAll_sim ids) fun _ _ _ => ?_
   cases t with
   | none =>

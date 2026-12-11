@@ -150,6 +150,7 @@ theorem volatileStore_missing {B : Type} {ctx : Ctx B} {k : safecc.C.IntKind} {p
 theorem leaveFun_missing {B : Type} {ctx : Ctx B} {fd : Fun B} {ids : List AllocId} {m : Mem}
     {r : Value × Mem} (h : leaveFun ctx fd ids (.ret (some .missing)) m = .ok r) : False := by
   unfold leaveFun at h
+  obtain ⟨_, m0, _, h⟩ := bind_ok h
   obtain ⟨_, m1, _, h⟩ := bind_ok h
   obtain ⟨_, m2, h2, _⟩ := bind_ok h
   unfold retCheck at h2

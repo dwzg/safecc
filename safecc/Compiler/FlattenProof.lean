@@ -140,7 +140,11 @@ theorem lookupFun_map {p : Pointer} {m m' : Mem} {fd : FunDef}
     cases hf : ctx.funcs.lookup id <;> cases ha : m.allocs[id]? <;>
       simp [hf, ha, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, Except.bind,
         pure, Except.pure, throw, throwThe, MonadExceptOf.throw, StateT.lift] at h ⊢
-    all_goals (split at h <;> simp_all <;> obtain ⟨rfl, rfl⟩ := h <;> rfl)
+    all_goals (split at h <;> simp_all)
+    · obtain ⟨u, m1, h1, h2⟩ := bind_ok (x := pushFrame ctx _) h
+      obtain ⟨rfl, rfl⟩ := pure_ok h2
+      exact bind_ok_of (x := pushFrame ctx _) h1 rfl
+    · cases h
 
 theorem enterFun_map {fty : CType} {fv : Value} {vs : List Value} {m m' : Mem}
     {r : FunDef × Env × List AllocId} (h : enterFun ctx fty fv vs m = .ok (r, m')) :

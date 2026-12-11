@@ -365,7 +365,7 @@ theorem storeVal_eq {B : Type} (ctx : Ctx B) (t : CType) (p : Pointer) (v : Valu
 theorem erase_set_reg {m : Mem} {i : AllocId} {a : Allocation} (hi : R i = true)
     (ha : m.allocs[i]? = some a) (bs : List MemByte) :
     erase R { m with allocs := m.allocs.set i { a with bytes := bs } } = erase R m := by
-  refine mem_ext (fun j => ?_) rfl rfl rfl
+  refine mem_ext (fun j => ?_) rfl rfl rfl rfl
   rw [erase_get, erase_get]
   simp only [List.getElem?_set]
   split
@@ -555,7 +555,7 @@ theorem Ok.add {m m1 : Mem} {a : Allocation} (ho : Ok R m)
       split at ha'
       · cases ha'; rw [he] at hex; cases hex
       · cases ha'
-  · refine mem_ext (fun j => ?_) rfl rfl rfl
+  · refine mem_ext (fun j => ?_) rfl rfl rfl rfl
     rw [erase_get, erase_get]
     cases hj : m1.allocs[j]? with
     | none => rfl

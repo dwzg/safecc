@@ -123,6 +123,14 @@ structure Platform where
   input : List Event → Nat → Nat → Int := fun _ _ _ => 0
   /-- The allocation oracle: where objects are placed (§6.2.4p2). -/
   place : Placement := Placement.bump
+  /-- The bytes a call of each function takes besides its objects: the
+  frame of its compiled code (stack slots, saved registers, return
+  address). Recursive calls are permitted (§6.5.2.2p11), but an
+  implementation has room for finitely many (§5.2.4.1 sets no minimum);
+  the compiler states the frames it needs. -/
+  frame : Ident → Nat := fun _ => 0
+  /-- The bytes available to the frames of the calls in progress. -/
+  frameRoom : Nat := 0
 
 instance : Inhabited Platform := ⟨{}⟩
 
@@ -299,12 +307,26 @@ def allocObjects (ctx : Ctx B) (env : Env) (decls : List (Ident × CType)) :
 def killAll (ids : List AllocId) : Act Unit :=
   modify fun m => ids.foldl Mem.kill m
 
-/-- Find the function a pointer designates (§6.5.2.2p1). -/
+/-- Take the frame of a call of `f` (`Platform.frame`): out of memory when
+the frames of the calls in progress would not fit the platform's room for
+them, a resource limit (§5.2.4.1). -/
+def pushFrame (ctx : Ctx B) (f : Fun B) : Act Unit := do
+  let m ← get
+  if ctx.platform.frameRoom < m.frames + ctx.platform.frame f.name then throw .outOfMemory
+  set { m with frames := m.frames + ctx.platform.frame f.name }
+
+/-- Give back the frame of a call of `f` when it returns (§6.8.6.4p1). -/
+def popFrame (ctx : Ctx B) (f : Fun B) : Act Unit :=
+  modify fun m => { m with frames := m.frames - ctx.platform.frame f.name }
+
+/-- Find the function a pointer designates (§6.5.2.2p1) and take the frame
+of its call. -/
 def lookupFun (ctx : Ctx B) (p : Pointer) : Act (Fun B) := do
   match p.prov with
   | .alloc id =>
     match ctx.funcs.lookup id, (← get).allocs[id]? with
-    | some f, some a => if a.base == p.addr then return f else throw (.ub .notAFunction)
+    | some f, some a =>
+      if a.base == p.addr then do pushFrame ctx f; return f else throw (.ub .notAFunction)
     | _, _ => throw (.ub .notAFunction)
   | .empty => throw (.ub .notAFunction)
 
@@ -457,6 +479,7 @@ def retCheck (t : CType) (v : Value) : Act Unit :=
 /-- Leave a function whose body completed with `out`: end the lifetime of
 the parameters and produce the return value. -/
 def leaveFun (ctx : Ctx B) (fd : Fun B) (ids : List AllocId) (out : Outcome) : Act Value := do
+  popFrame ctx fd
   killAll ids
   match out with
   | .ret (some v) => do retCheck fd.ret v; pure v

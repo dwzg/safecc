@@ -103,8 +103,8 @@ def leaveV {B : Type} (ctx : Ctx B) (fd : safecc.C.Fun B) : Option Raw.Val → R
   | some v => v
 
 theorem leave_eq {B : Type} (ctx : Ctx B) (fd : safecc.C.Fun B) (t : Option Raw.Val)
-    (M : Raw.Mem) : Raw.leaveFun ctx fd [] t M = .ok (leaveV ctx fd t, M) := by
-  unfold Raw.leaveFun Raw.killAll
+    (M : Raw.Mem) : Raw.leaveFun ctx fd [] t M = .ok (leaveV ctx fd t, Raw.unframed ctx fd M) := by
+  unfold Raw.leaveFun Raw.killAll Raw.popFrame
   rcases t with _ | w
   · simp only [List.foldl_nil, leaveV]
     split <;> (try split) <;> rfl
@@ -669,7 +669,7 @@ theorem step_run
       rw [rbind_of (StackProof.free_eq (hsp.trans hp) n _), rbind_of (leave_eq _ _ _ _),
         leaveV_tctx]
       obtain ⟨rfl, rfl⟩ := rpure_ok h2
-      refine ⟨_, _, rfl, fits_autoLo hf _, ⟨B, mixB_autoLo _ _ _⟩, .ret (rk := Agg.kindOf sz a.fd.ret)
+      refine ⟨_, _, rfl, ⟨hf.1, hf.2⟩, ⟨B, rfl⟩, .ret (rk := Agg.kindOf sz a.fd.ret)
         ⟨?_, fun l hl hg => ?_⟩ hSK⟩
       · simp only [Raw.Regs.set, show Stk.gp ≠ Abi.argReg 0 by decide,
           show Stk.gp ≠ Stk.sp by decide, ↓reduceIte]

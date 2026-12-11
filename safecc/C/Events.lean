@@ -399,6 +399,22 @@ macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_allo
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_killAll _)
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_emit _)
 
+theorem grows_pushFrame (f : Fun B) : Grows (pushFrame ctx f) := by
+  unfold pushFrame
+  apply grows_get_set
+  intro m a m' h
+  by_cases hc : ctx.platform.frameRoom < m.frames + ctx.platform.frame f.name
+  · simp only [hc, ↓reduceIte] at h; cases h
+  · simp only [hc, ↓reduceIte] at h
+    cases h
+    exact Mem.Extends.of_eq rfl rfl rfl
+
+theorem grows_popFrame (f : Fun B) : Grows (popFrame ctx f) :=
+  grows_modify_same fun _ => Mem.Extends.of_eq rfl rfl rfl
+
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_pushFrame _ _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_popFrame _ _)
+
 theorem grows_lookupFun (p : Pointer) : Grows (lookupFun ctx p) := by unfold lookupFun; grows
 theorem grows_lookupVar (env : Env) (x : Ident) : Grows (lookupVar ctx env x) := by
   unfold lookupVar; grows

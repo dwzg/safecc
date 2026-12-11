@@ -160,6 +160,7 @@ theorem leaveFun_int {B : Type} {ctx : Ctx B} {fd : safecc.C.Fun B} {ids : List 
     {out : safecc.C.Outcome} {m m' : Mem} {v : Value} (h : leaveFun ctx fd ids out m = .ok (v, m'))
     (hr : fd.ret = .int .int) (p : Pointer) : v ≠ .ptr p := by
   unfold leaveFun at h
+  obtain ⟨_, _, _, h⟩ := bind_ok h
   obtain ⟨_, _, _, h2⟩ := bind_ok h
   intro e
   subst e

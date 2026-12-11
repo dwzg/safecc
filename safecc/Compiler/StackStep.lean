@@ -445,6 +445,7 @@ theorem step_run {bs : List Blk} {stk : List Raw.Activation} {STK : List Stk.Act
       rw [hfb] at j3
       obtain ⟨k1, k2⟩ := leaveFun_sim sz h3
       subst k1
+      rw [kills_unframed]
       have hg2 := kill_good j3
       have htm : t.map (Raw.view R' a.slots) = t.map (Raw.view R a.slots) := by
         cases t with
@@ -456,7 +457,7 @@ theorem step_run {bs : List Blk} {stk : List Raw.Activation} {STK : List Stk.Act
       rw [rbind_of (free_eq hr.2 _ _), htm, rbind_of (k2 _)]
       have hv : E - L.depth + L.depth = E := by omega
       rw [hv, tm_only (only_trans j4 (kills_only a.params M1)) (by rw [good_sp hg2, hE])]
-      refine ⟨_, rfl, _, .ret hfr ?_, hg2, ?_⟩
+      refine ⟨_, rfl, _, .ret hfr ?_, good_frames hg2 _, ?_⟩
       · rw [hE]
         exact rg_set (rg_sp hr E) (by simp [Abi.argReg, Stk.sp]) v
       · rw [kills_only a.params M1, j4]

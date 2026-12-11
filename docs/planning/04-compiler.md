@@ -545,6 +545,32 @@ addresses go into frames on a second stack, separate from the objects'
 stack, as in SafeStack (Kuznetsov et al., "Code-Pointer Integrity",
 OSDI 2014): no store to an object can reach a return address.
 
+- **The budget.** Frames take memory the C program never asked for, so the
+  compiled code could run out of stack where the source does not. The
+  source semantics therefore charges every call the frame the platform
+  gives its function (`03-semantics.md`, decision 4, "Calls take
+  frames"); every language down to `Stk` counts the bytes in use the
+  same way (`Raw.pushFrame` when the called function is found,
+  `Raw.popFrame` on return), and every pass keeps the count. Pass 9
+  computes each function's frame size, and its theorem holds on a
+  platform whose `frame` gives these sizes; the frames' stack then has
+  room for every call the source makes.
+- **Placement.** The frames' stack lies above the buffers of struct values
+  (from `top + 32 * Z`), outside every object and outside the range of
+  automatic objects, so no access of the program reaches it. Register
+  `tp` (`x4`, which the allocator never uses) points to the current
+  frame; `t5` and `t6` are the scratch registers for loading and storing
+  slots.
+- **Frames.** A slot takes room for a word or a struct value (`max` of
+  the word size and `Z`, rounded up to 8); a frame holds the function's
+  slots and a word for the return address (stored by pass 10), rounded
+  up to 16.
+- **Prerequisites.** The relation of pass 9 lets a register hold any word
+  where the source holds no value, so the source must not use such a
+  register as an address: loads and stores check that their base is a
+  word (`Raw.Op.eval`). And it needs registers never to hold struct
+  values, which `Agg` guarantees and must state for its target.
+
 ## Order of work
 
 1. `safecc.Compiler.Behaviour`: transition systems, behaviours, forward

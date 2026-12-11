@@ -204,7 +204,9 @@ theorem step_call {bs : List Blk} {stk : List Raw.Activation} {STK : List Stk.Ac
   obtain ⟨f, M1, h1, h2⟩ := rbind_ok h
   obtain ⟨eM, ⟨e, he, hef, -⟩, ht⟩ := lookupFun_sim (sz := sz) (Placement.stack top)
     (Placement.sp top M.slots) (Placement.sp top S0) hg hf h1
-  subst eM
+  have hslots : M1.slots = M.slots := by rw [eM]; rfl
+  have hg : Good top S0 M1 bs := by rw [eM]; exact good_frames hg _
+  have hp : M1.place = Placement.stack top := by rw [eM]; exact hp
   have hokf : Stack.funOk sz f = true := hef ▸ hok e he
   by_cases hn : Abi.nArgRegs < f.params.length
   · simp only [hn, ↓reduceIte] at h2
@@ -231,10 +233,14 @@ theorem step_call {bs : List Blk} {stk : List Raw.Activation} {STK : List Stk.Ac
   have hsp3 : Placement.sp top M3.slots = E - (Stack.entryLay sz f.params).depth := by
     rw [good_sp i5, topOf_append]
     rfl
-  have hstep1 : Stk.step (tctx sz ctx) (.call fty fv R' STK) (TM top S0 M1) =
+  have hstep1 : Stk.step (tctx sz ctx) (.call fty fv R' STK) (TM top S0 M) =
       .ok (.run ⟨Stack.trFun sz f, f.body.code.size, Raw.Regs.init⟩ R' STK, TM top S0 M1) := by
     have ht' : Raw.lookupFun (tctx sz ctx) (Raw.Val.bits (Raw.xlen (tctx sz ctx)) fv)
-        (TM top S0 M1) = .ok (Stack.trFun sz f, TM top S0 M1) := ht
+        (TM top S0 M) = .ok (Stack.trFun sz f, TM top S0 M1) := by
+      have e1 : TM top S0 M1 = withSP M1 S0 (Placement.stack top) (Placement.sp top M.slots)
+          (Placement.sp top S0) := by rw [← hslots]
+      rw [e1]
+      exact ht
     unfold Stk.step
     dsimp only
     rw [rbind_of ht']

@@ -331,3 +331,16 @@ checked per node, as in the translation-validation approach of the pass 5
 entry. The buffers, the kinds and the translation were designed for this
 project; no other compiler's handling of struct values was consulted.
 - **Added:** 2026-12-11.
+
+## Frames of calls in the semantics (`safecc/C/Interp.lean`, `safecc/Compiler/Raw.lean`, `safecc/Compiler/RawFrame.lean`)
+
+A call takes the bytes the platform gives its function's frame and fails
+with `outOfMemory` when the frames in progress exceed the platform's room
+(C17 §5.2.4.1 resource limits; §6.5.2.2p11 permits recursion). Charging
+calls in the source semantics with costs the compiler supplies, so that the
+compiler's theorem also covers stack overflow, follows the idea of
+Carbonneaux, Hoffmann, Ramananandro and Shao, "End-to-end verification of
+stack-space bounds for C programs" (PLDI 2014). The counter in the memory,
+where the charge happens (finding the called function, giving the frame
+back on return) and the platform fields were designed for this project.
+- **Added:** 2026-12-11.

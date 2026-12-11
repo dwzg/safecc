@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Compiler.Raw
+import safecc.Compiler.RawFrame
 import safecc.Compiler.SelStart
 
 /-!
@@ -66,6 +67,7 @@ structure MR (m : safecc.C.Mem) (M : Raw.Mem) : Prop where
   limit : M.limit = m.limit
   events : M.events = m.events
   place : M.place = m.place
+  frames : M.frames = m.frames
   bytes : ∀ (id : AllocId) (a : Allocation), m.allocs[id]? = some a → a.live = true →
     a.kind = .object →
     ∀ (i : Nat) (hi : i < a.bytes.length), BR a.bytes[i] (M.bytes (a.base + i))
@@ -175,7 +177,7 @@ theorem storeBytes_rel {X : Nat} {pf : Platform} {fs : List AllocId} {m m' : saf
   subst hoff
   have hlen : a.bytes.length = a.size := hi.wf a (List.mem_of_getElem? ha)
   have hid : id < m.allocs.length := (List.getElem?_eq_some_iff.1 ha).1
-  refine ⟨?_, hr.limit, hr.events, hr.place, ?_⟩
+  refine ⟨?_, hr.limit, hr.events, hr.place, hr.frames, ?_⟩
   · show M.slots = _
     rw [hr.slots]
     simp only [safecc.C.Mem.slots]
@@ -381,10 +383,10 @@ theorem Same.wf {m m' : safecc.C.Mem} (h : Same m m') (hw : m.WF) : m'.WF := by
   exact hw a (List.mem_of_getElem? ha)
 
 theorem Same.rel {m m' : safecc.C.Mem} {M : Raw.Mem} (h : Same m m') (hr : MR m M)
-    (hl : m'.limit = m.limit) (he : m'.events = m.events) (hp : m'.place = m.place) :
-    MR m' M :=
+    (hl : m'.limit = m.limit) (he : m'.events = m.events) (hp : m'.place = m.place)
+    (hf : m'.frames = m.frames) : MR m' M :=
   ⟨by rw [h.slots]; exact hr.slots, by rw [hl]; exact hr.limit, by rw [he]; exact hr.events,
-    by rw [hp]; exact hr.place, fun j b hb hl hk i hi => by
+    by rw [hp]; exact hr.place, by rw [hf]; exact hr.frames, fun j b hb hl hk i hi => by
       obtain ⟨a, ha, e1, -, e3, e4, e5⟩ := h.2 j b hb
       have := hr.bytes j a ha (e3 ▸ hl) (e4 ▸ hk) i (e5 ▸ hi)
       simp only [e5, e1] at this
@@ -427,7 +429,7 @@ theorem alloc_rel {m m' : safecc.C.Mem} {M : Raw.Mem} (hr : MR m M) {s al : Nat}
     refine ⟨_, ⟨rfl, ?_, ?_⟩, ?_⟩
     · simp [safecc.C.Mem.slots]
     · simp
-    · refine ⟨?_, hr.limit, hr.events, rfl, ?_⟩
+    · refine ⟨?_, hr.limit, hr.events, rfl, hr.frames, ?_⟩
       · simp [safecc.C.Mem.slots, Allocation.slot]
       · intro j b hb hl hk i hi
         by_cases hj : j < m.allocs.length
@@ -451,7 +453,7 @@ theorem alloc_inv {X : Nat} {pf : Platform} {fs : List AllocId} {m m' : safecc.C
 
 theorem kill_rel {m : safecc.C.Mem} {M : Raw.Mem} (hr : MR m M) (id : AllocId) :
     MR (m.kill id) (M.kill id) := by
-  refine ⟨?_, hr.limit, hr.events, hr.place, ?_⟩
+  refine ⟨?_, hr.limit, hr.events, hr.place, hr.frames, ?_⟩
   · show M.slots.modify id _ = _
     rw [hr.slots]
     apply List.ext_getElem?

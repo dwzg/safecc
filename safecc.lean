@@ -41,6 +41,7 @@ import safecc.Compiler.CallConvSim
 import safecc.Compiler.CallConvProof
 import safecc.Compiler.Raw
 import safecc.Compiler.RawGrows
+import safecc.Compiler.RawFrame
 import safecc.Compiler.EraseRel
 import safecc.Compiler.EraseAct
 import safecc.Compiler.EraseStart

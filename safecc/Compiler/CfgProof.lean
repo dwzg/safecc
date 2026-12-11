@@ -614,6 +614,7 @@ theorem leaveFun_fails {fd : Flat.FunDef} {ids : List AllocId} {o : Outcome} {m 
     {v : Value} (ho : o = .brk ∨ o = .cont ∨ ∃ l, o = .goto l)
     (h : leaveFun ctx fd ids o m = .ok (v, m')) : False := by
   unfold leaveFun at h
+  obtain ⟨u, m0, _, h⟩ := bind_ok h
   obtain ⟨u, m1, _, h⟩ := bind_ok h
   rcases ho with rfl | rfl | ⟨l, rfl⟩ <;> cases h
 

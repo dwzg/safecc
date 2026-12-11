@@ -50,6 +50,20 @@ theorem asInt_ok {v : Value} {a : Int} {m m' : Mem} (h : asInt v m = .ok (a, m')
 
 /-! ## Translated function bodies -/
 
+/-- What a successful `pushFrame` did: the frame fits and is counted. -/
+theorem pushFrame_ok {B : Type} {ctx : Ctx B} {f : Fun B} {m m' : Mem} {u : Unit}
+    (h : pushFrame ctx f m = .ok (u, m')) :
+    m.frames + ctx.platform.frame f.name ≤ ctx.platform.frameRoom ∧
+      m' = { m with frames := m.frames + ctx.platform.frame f.name } := by
+  unfold pushFrame at h
+  have e : ∀ {β : Type} (k : Mem → Act β), (get >>= k) m = k m m := fun _ => rfl
+  rw [e] at h
+  by_cases hc : ctx.platform.frameRoom < m.frames + ctx.platform.frame f.name
+  · simp only [hc, ↓reduceIte] at h; cases h
+  · simp only [hc, ↓reduceIte] at h
+    cases h
+    exact ⟨Nat.le_of_not_lt hc, rfl⟩
+
 section
 variable {A B : Type} (g : A → B)
 
@@ -111,7 +125,11 @@ theorem lookupFun_map {p : Pointer} {m m' : Mem} {fd : Fun A}
     cases hf : ctx.funcs.lookup id <;> cases ha : m.allocs[id]? <;>
       simp [hf, ha, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, Except.bind,
         pure, Except.pure, throw, throwThe, MonadExceptOf.throw, StateT.lift] at h ⊢
-    all_goals (split at h <;> simp_all <;> obtain ⟨rfl, rfl⟩ := h <;> rfl)
+    all_goals (split at h <;> simp_all)
+    · obtain ⟨u, m1, h1, h2⟩ := bind_ok (x := pushFrame ctx _) h
+      obtain ⟨rfl, rfl⟩ := pure_ok h2
+      exact bind_ok_of (x := pushFrame ctx _) h1 rfl
+    · cases h
 
 theorem enterFun_map {fty : CType} {fv : Value} {vs : List Value} {m m' : Mem}
     {r : Fun A × Env × List AllocId} (h : enterFun ctx fty fv vs m = .ok (r, m')) :

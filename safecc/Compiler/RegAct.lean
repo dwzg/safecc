@@ -947,6 +947,37 @@ theorem commQ_volatileStore (k : safecc.C.IntKind) {p : Pointer} (hp : Outside R
   · exact commQ_bind (commQ_mono (commQ_storeVal ctx _ hp _) (fun _ _ => trivial) fun _ _ h => h)
       hjp
 
+theorem ok_frames {m : Mem} (h : Ok R m) (n : Nat) : Ok R { m with frames := n } :=
+  ⟨h.bounded, h.bytes, h.exposed⟩
+
+theorem commQ_pushFrame (f : safecc.C.Fun B) : CommQ R P (fun _ _ => True) (pushFrame ctx f) := by
+  intro m ho _
+  have e : ∀ m' : Mem, pushFrame ctx f m' =
+      if ctx.platform.frameRoom < m'.frames + ctx.platform.frame f.name then .error .outOfMemory
+      else .ok ((), { m' with frames := m'.frames + ctx.platform.frame f.name }) := by
+    intro m'
+    unfold pushFrame
+    show ((if ctx.platform.frameRoom < m'.frames + ctx.platform.frame f.name then
+      throw Fault.outOfMemory else set { m' with frames := m'.frames + ctx.platform.frame f.name })
+        : Act Unit) m' = _
+    split <;> rfl
+  rw [e, e]
+  have hf : (erase R m).frames = m.frames := rfl
+  rw [hf]
+  by_cases hc : ctx.platform.frameRoom < m.frames + ctx.platform.frame f.name
+  · simp only [hc, ↓reduceIte]
+    exact ⟨rfl, fun _ _ h => by cases h⟩
+  · simp only [hc, ↓reduceIte]
+    refine ⟨rfl, fun a m1 h => ?_⟩
+    cases h
+    exact ⟨ok_frames ho _, fun _ _ => rfl, Nat.le_refl _, trivial⟩
+
+theorem commQ_popFrame (f : safecc.C.Fun B) : CommQ R P (fun _ _ => True) (popFrame ctx f) :=
+  comm_modify (fun _ _ => rfl) (fun _ ho => ok_frames ho _) (fun _ _ _ => rfl)
+    (fun _ => Nat.le_refl _)
+
+macro_rules | `(tactic| comm_step) => `(tactic| exact commQ_pushFrame _ _)
+
 theorem commQ_lookupFun (p : Pointer) : CommQ R P (fun _ _ => True) (lookupFun ctx p) := by
   unfold lookupFun
   split
@@ -1029,12 +1060,15 @@ theorem comm_retCheck (t : CType) (v : Value) :
 theorem commQ_leaveFun (fd : safecc.C.Fun B) (ids : List AllocId) (out : safecc.C.Outcome) :
     CommQ R (fun m => OutG R m out) (fun w m => VG R m w) (leaveFun ctx fd ids out) := by
   unfold leaveFun
-  refine commQ_bind (commQ_frame' (commQ_killAll ids) ?_) fun _ => ?_
-  · intro m m' h _ hl
+  have hst : Stable R (fun m => OutG R m out) := by
+    intro m m' h _ hl
     unfold OutG at h ⊢
     split
     · rename_i v; simp only at h; exact VG.mono h hl
     · trivial
+  refine commQ_bind (commQ_frame' (commQ_popFrame ctx fd) hst) fun _ => ?_
+  refine commQ_bind (commQ_mono (commQ_frame' (commQ_killAll ids) hst) (fun _ h => h.2)
+    fun _ _ h => h) fun _ => ?_
   · split
     all_goals first
       | exact commQ_bind (commQ_frame (comm_retCheck _ _) (stable_VG _)) fun _ =>

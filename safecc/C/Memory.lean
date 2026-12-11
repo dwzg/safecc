@@ -137,6 +137,9 @@ structure Mem where
   events : List Event := []
   /-- The allocation oracle of the platform. -/
   place : Placement := Placement.bump
+  /-- The bytes of the frames of the calls in progress
+  (`Interp.pushFrame`). -/
+  frames : Nat := 0
   deriving Inhabited
 
 instance : Repr Mem where

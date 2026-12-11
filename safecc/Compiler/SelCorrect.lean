@@ -193,16 +193,17 @@ theorem leaveFun_sel {B : Type} {ctx : Ctx B} {X : Nat} {fd : Fun B} {ids : List
     ∃ v', leaveFun ctx fd ids (.ret (t.map fun u => toValue ctx.dm fd.ret (regs u))) m =
       .ok (v', m') ∧ VM ctx.dm X v (ofValue X v') := by
   unfold leaveFun at h ⊢
+  obtain ⟨_, m0, hpf, h⟩ := bind_ok h
   obtain ⟨_, m1, hk, h⟩ := bind_ok h
   cases t with
   | some u =>
     obtain ⟨_, m2, hc, h⟩ := bind_ok h
     obtain ⟨rfl, rfl⟩ := pure_ok h
     obtain ⟨hc', hv⟩ := retCheck_sel hd (hrm u) hc
-    exact ⟨_, bind_ok_of hk (bind_ok_of hc' rfl), hv⟩
+    exact ⟨_, bind_ok_of hpf (bind_ok_of hk (bind_ok_of hc' rfl)), hv⟩
   | none =>
     simp only [Option.map_none] at h ⊢
-    refine ⟨v, bind_ok_of hk h, vm_ofValue ?_ ?_⟩
+    refine ⟨v, bind_ok_of hpf (bind_ok_of hk h), vm_ofValue ?_ ?_⟩
     · intro k x hx
       split at h
       · obtain ⟨rfl, -⟩ := pure_ok h; cases hx
@@ -354,7 +355,8 @@ theorem lookupFun_mem {B : Type} {ctx : Ctx B} {p : Pointer} {m m' : Mem} {fd : 
       simp [hf, ha, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, Except.bind,
         pure, Except.pure, throw, throwThe, MonadExceptOf.throw, StateT.lift] at h
     split at h
-    · cases h; exact lookup_mem hf
+    · obtain ⟨_, _, -, h⟩ := bind_ok (x := pushFrame ctx _) h
+      cases h; exact lookup_mem hf
     · cases h
 
 
@@ -559,6 +561,7 @@ theorem leaveFun_int {B : Type} {ctx : Ctx B} {fd : Fun B} {ids : List AllocId}
     (h : leaveFun ctx fd ids (.ret t) m = .ok (v, m')) :
     v = .missing ∨ ∃ x, v = .int .int x := by
   unfold leaveFun at h
+  obtain ⟨_, m0, _, h⟩ := bind_ok h
   obtain ⟨_, m1, _, h⟩ := bind_ok h
   cases t with
   | some u =>

@@ -77,6 +77,9 @@ structure Mem where
   place : Placement
   autoLo : Nat := 0
   autoHi : Nat := 0
+  /-- The bytes of the frames of the calls in progress
+  (`Interp.pushFrame`). -/
+  frames : Nat := 0
 
 instance : Inhabited Mem :=
   ⟨{ bytes := fun _ => 0, slots := [], limit := 0, events := [], place := Placement.bump }⟩
@@ -241,12 +244,22 @@ def funcVal (f : Ident) : Act Nat :=
   | some p => pure p.addr
   | none => stuck "raw: unknown function"
 
+/-- Take the frame of a call of `f` (`Interp.pushFrame`, §5.2.4.1). -/
+def pushFrame (f : Fun B) : Act Unit := do
+  let m ← get
+  if ctx.platform.frameRoom < m.frames + ctx.platform.frame f.name then throw .outOfMemory
+  set { m with frames := m.frames + ctx.platform.frame f.name }
+
+/-- Give back the frame of a call of `f` (`Interp.popFrame`). -/
+def popFrame (f : Fun B) : Act Unit :=
+  modify fun m => { m with frames := m.frames - ctx.platform.frame f.name }
+
 /-- The function at address `a`: the one whose allocation starts there
-(§6.5.2.2p1). -/
+(§6.5.2.2p1); its call takes its frame. -/
 def lookupFun (a : Nat) : Act (Fun B) := do
   let m ← get
   match ctx.funcs.find? fun (id, _) => (m.slots[id]?.map (·.base)) == some a with
-  | some (_, f) => pure f
+  | some (_, f) => do pushFrame ctx f; pure f
   | none => stuck "raw: no function at this address"
 
 /-- The value an operation writes to its destination, if any
@@ -302,6 +315,7 @@ def bindParams (params : List (Ident × CType)) (vs : List Val) : Act (Env × Li
 `Sel.ofValue`): the register's value as the return type, or, without one,
 no value (`0` for `main`, §5.1.2.2.3; §6.8.6.4p3). -/
 def leaveFun (fd : Fun B) (ids : List AllocId) (t : Option Val) : Act Val := do
+  popFrame ctx fd
   killAll ids
   match t with
   | some (.int n) =>
@@ -435,7 +449,8 @@ def byteAt (m : safecc.C.Mem) (a : Nat) : UInt8 :=
 /-- The raw memory of a C memory: its bytes without provenance, and the
 same slots. -/
 def ofMem (m : safecc.C.Mem) : Mem :=
-  { bytes := byteAt m, slots := m.slots, limit := m.limit, events := m.events, place := m.place }
+  { bytes := byteAt m, slots := m.slots, limit := m.limit, events := m.events, place := m.place,
+    frames := m.frames }
 
 /-- Run `int main(void)` for at most `steps` transitions: its exit status.
 The memory starts as the C memory after start-up, without provenance. -/

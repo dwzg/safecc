@@ -33,24 +33,13 @@ variable {sz : CType → Nat} {Z top : Nat} {ctx : Ctx Stk.Graph}
 (§6.5.2.2p1). -/
 theorem lookupFun_tctx {a : Nat} {M M1 : Raw.Mem} {f : Stk.FunDef}
     (B : Nat → UInt8) (h : Raw.lookupFun ctx a M = .ok (f, M1)) :
-    M1 = M ∧ (∃ e ∈ ctx.funcs, e.2 = f) ∧
-      Raw.lookupFun (tctx sz Z ctx) a (mixB top M B) = .ok (trFun sz Z f, mixB top M B) := by
-  unfold Raw.lookupFun at h
-  obtain ⟨M2, M3, h1, h2⟩ := rbind_ok h
-  cases h1
-  revert h2
-  cases hl : ctx.funcs.find? (fun (x : AllocId × Stk.FunDef) =>
-      (M.slots[x.1]?.map (·.base)) == some a) with
-  | none => intro h2; cases h2
-  | some e =>
-    obtain ⟨id, g⟩ := e
-    intro h2
-    obtain ⟨e1, e2⟩ := rpure_ok h2
-    subst e1 e2
-    refine ⟨rfl, ⟨_, List.mem_of_find?_eq_some hl, rfl⟩, ?_⟩
-    apply lookupFun_of _ _ _ id
-    simp only [tctx, List.find?_map, Function.comp_def]
-    exact congrArg (Option.map _) hl
+    M1 = Raw.framed ctx f M ∧ (∃ e ∈ ctx.funcs, e.2 = f) ∧
+      Raw.lookupFun (tctx sz Z ctx) a (mixB top M B) = .ok (trFun sz Z f, mixB top M1 B) := by
+  obtain ⟨id, hl, hc, rfl⟩ := Raw.lookupFun_ok h
+  refine ⟨rfl, ⟨_, List.mem_of_find?_eq_some hl, rfl⟩, ?_⟩
+  refine Raw.lookupFun_of (id := id) ?_ hc
+  simp only [tctx, List.find?_map, Function.comp_def]
+  exact congrArg (Option.map _) hl
 
 /-- The step from a call (§6.5.2.2p9): the callee's entry kinds hold. -/
 theorem step_call (hctx : ∀ e ∈ ctx.funcs, Ok sz Z e.2)

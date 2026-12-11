@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Compiler.StackLay
+import safecc.Compiler.RawFrame
 
 /-!
 # Pass 8: activations and their blocks
@@ -270,46 +271,47 @@ theorem find?_congr {α : Type} {p q : α → Bool} : ∀ {l : List α}, (∀ x 
     · rfl
     · exact find?_congr fun y hy => h y (List.mem_cons_of_mem _ hy)
 
-/-- `Raw.lookupFun` when the search succeeds (§6.5.2.2p1). -/
+/-- `Raw.lookupFun` when the search succeeds (§6.5.2.2p1) and the frame
+fits. -/
 theorem lookupFun_of {B : Type} (ctx : Ctx B) (a : Nat) (M : Raw.Mem) (id : AllocId)
     (f : safecc.C.Fun B)
-    (h : ctx.funcs.find? (fun x => (M.slots[x.1]?.map (·.base)) == some a) = some (id, f)) :
-    Raw.lookupFun ctx a M = .ok (f, M) := by
-  unfold Raw.lookupFun
-  simp only [bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure, Except.pure]
-  simp only [Except.bind, h]
-  rfl
+    (h : ctx.funcs.find? (fun x => (M.slots[x.1]?.map (·.base)) == some a) = some (id, f))
+    (hc : Raw.FrameFits ctx f M) :
+    Raw.lookupFun ctx a M = .ok (f, Raw.framed ctx f M) :=
+  Raw.lookupFun_of h hc
 
 /-- The function at an address is found from the start-up allocations
-alone. -/
+alone; its call takes the same frame. -/
 theorem lookupFun_sim {ctx : Ctx Graph} {top : Nat} {S0 : List Slot} {M M1 : Raw.Mem}
     {bs : List Blk} {a : Nat} {f : Sel.FunDef} (P : Placement) (lo hi : Nat) (hg : Good top S0 M bs)
     (hf : ∀ e ∈ ctx.funcs, e.1 < S0.length) (h : Raw.lookupFun ctx a M = .ok (f, M1)) :
-    M1 = M ∧ (∃ e ∈ ctx.funcs, e.2 = f ∧ (S0[e.1]?).map (·.base) = some a) ∧
+    M1 = Raw.framed ctx f M ∧ (∃ e ∈ ctx.funcs, e.2 = f ∧ (S0[e.1]?).map (·.base) = some a) ∧
       Raw.lookupFun (tctx sz ctx) a (withSP M S0 P lo hi) =
-        .ok (Stack.trFun sz f, withSP M S0 P lo hi) := by
-  unfold Raw.lookupFun at h ⊢
-  obtain ⟨M2, M3, h1, h2⟩ := rbind_ok h
-  cases h1
+        .ok (Stack.trFun sz f, withSP M1 S0 P lo hi) := by
+  obtain ⟨id, hl, hc, rfl⟩ := Raw.lookupFun_ok h
   have same : ∀ e ∈ ctx.funcs, M.slots[e.1]? = S0[e.1]? := fun e he => hg.pre e.1 (hf e he)
-  revert h2
-  cases hl : ctx.funcs.find? (fun (x : AllocId × Sel.FunDef) =>
-      (M.slots[x.1]?.map (·.base)) == some a) with
-  | none => intro h2; cases h2
-  | some e =>
-    obtain ⟨id, g⟩ := e
-    intro h2
-    obtain ⟨e1, e2⟩ := rpure_ok h2
-    subst e1 e2
-    have hmem := List.mem_of_find?_eq_some hl
-    have hp := List.find?_some hl
-    simp only [beq_iff_eq] at hp
-    refine ⟨rfl, ⟨_, hmem, rfl, by rw [← same _ hmem]; exact hp⟩, ?_⟩
-    apply lookupFun_of _ _ _ id
-    simp only [tctx, List.find?_map]
-    rw [find?_congr (q := fun x => Option.map (fun (s : Slot) => s.base) M1.slots[x.1]? == some a)
-      (fun x hx => by simp only [Function.comp_apply, same x hx]), hl]
-    rfl
+  have hmem := List.mem_of_find?_eq_some hl
+  have hp := List.find?_some hl
+  simp only [beq_iff_eq] at hp
+  refine ⟨rfl, ⟨_, hmem, rfl, by rw [← same _ hmem]; exact hp⟩, ?_⟩
+  refine Raw.lookupFun_of (id := id) ?_ hc
+  simp only [tctx, List.find?_map]
+  rw [find?_congr (q := fun x => Option.map (fun (s : Slot) => s.base) M.slots[x.1]? == some a)
+    (fun x hx => by simp only [Function.comp_apply, same x hx]), hl]
+  rfl
+
+/-- The frame count is no part of `Good`. -/
+theorem good_frames {top : Nat} {S0 : List Slot} {M : Raw.Mem} {bs : List Blk}
+    (h : Good top S0 M bs) (n : Nat) : Good top S0 { M with frames := n } bs :=
+  ⟨h.pre, h.chain, h.mem, h.low, h.only, h.align, h.start, h.fit, h.auto⟩
+
+/-- Ending lifetimes leaves the frame count alone. -/
+theorem kills_unframed {B : Type} (ctx : Ctx B) (f : safecc.C.Fun B) (ids : List AllocId)
+    (M : Raw.Mem) :
+    ids.foldl Raw.Mem.kill (Raw.unframed ctx f M) = Raw.unframed ctx f (ids.foldl Raw.Mem.kill M) := by
+  induction ids generalizing M with
+  | nil => rfl
+  | cons i ids ih => exact ih (Raw.Mem.kill M i)
 
 /-- The value a function returns (`Raw.leaveFun`). -/
 def retv {B : Type} (ctx : Ctx B) (fd : Fun B) : Option Raw.Val → Raw.Val
@@ -325,8 +327,11 @@ def retv {B : Type} (ctx : Ctx B) (fd : Fun B) : Option Raw.Val → Raw.Val
 
 theorem leaveFun_eq {B : Type} (ctx : Ctx B) (fd : Fun B) (ids : List AllocId)
     (t : Option Raw.Val) :
-    Raw.leaveFun ctx fd ids t = (Raw.killAll ids >>= fun _ => pure (retv ctx fd t)) := by
+    Raw.leaveFun ctx fd ids t =
+      (Raw.popFrame ctx fd >>= fun _ => Raw.killAll ids >>= fun _ => pure (retv ctx fd t)) := by
   unfold Raw.leaveFun
+  congr 1
+  funext _
   congr 1
   funext u
   cases t with
@@ -344,18 +349,22 @@ theorem leaveFun_eq {B : Type} (ctx : Ctx B) (fd : Fun B) (ids : List AllocId)
     | agg => rfl
     | undef => rfl
 
-/-- Returning: the value does not depend on the memory, and the
-translation ends no lifetime. -/
+/-- Returning: the value does not depend on the memory, the frame given
+back is the same, and the translation ends no lifetime. -/
 theorem leaveFun_sim {ctx : Ctx Graph} {fd : Sel.FunDef} {ids : List AllocId}
     {t : Option Raw.Val} {M M1 : Raw.Mem} {v : Raw.Val}
     (h : Raw.leaveFun ctx fd ids t M = .ok (v, M1)) :
-    M1 = ids.foldl Raw.Mem.kill M ∧
-      ∀ N, Raw.leaveFun (tctx sz ctx) (Stack.trFun sz fd) [] t N = .ok (v, N) := by
+    M1 = ids.foldl Raw.Mem.kill (Raw.unframed ctx fd M) ∧
+      ∀ N, Raw.leaveFun (tctx sz ctx) (Stack.trFun sz fd) [] t N =
+        .ok (v, Raw.unframed ctx fd N) := by
   rw [leaveFun_eq] at h
   obtain ⟨u, M2, h1, h2⟩ := rbind_ok h
-  have eM2 : M2 = ids.foldl Raw.Mem.kill M := by cases h1; rfl
-  subst eM2
-  obtain ⟨e1, e2⟩ := rpure_ok h2
+  rw [Raw.popFrame_eq] at h1
+  cases h1
+  obtain ⟨u', M3, h3, h4⟩ := rbind_ok h2
+  have eM3 : M3 = ids.foldl Raw.Mem.kill (Raw.unframed ctx fd M) := by cases h3; rfl
+  subst eM3
+  obtain ⟨e1, e2⟩ := rpure_ok h4
   subst e1 e2
   exact ⟨rfl, fun N => by rw [leaveFun_eq]; rfl⟩
 

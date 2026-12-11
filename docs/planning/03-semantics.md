@@ -106,6 +106,18 @@ stated against the semantics defined here.
      oracle the compiled code implements (`04-compiler.md`, pass 8).
    - Allocation IDs are never reused. A pointer to a dead object keeps its
      provenance and is detected on use.
+   - **Calls take frames.** The platform gives the bytes a call of each
+     function takes besides its objects (`Platform.frame`) and the room for
+     the frames of the calls in progress (`Platform.frameRoom`). A call
+     whose frame does not fit fails with `outOfMemory`, a resource limit
+     (§5.2.4.1; recursion is permitted, §6.5.2.2p11, but no implementation
+     has room for unbounded depth), and a return gives the frame back
+     (`Interp.pushFrame`, `popFrame`; the memory counts the bytes in use).
+     Both default to 0, so the interpreter and the corpus are unaffected.
+     The compiler states the frames its code needs (pass 9 of
+     `04-compiler.md`), and its theorem holds on a platform with those
+     frames: a program that does not fail there does not overflow the
+     compiled code's stack either.
    - **Pointer subtraction is computed in `ptrdiff_t`.** Besides the
      conditions of §6.5.6p9 (same object, result representable), it is
      UB (`ptrDiffOverflow`) when the distance in bytes or the element

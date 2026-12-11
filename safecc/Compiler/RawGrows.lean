@@ -165,6 +165,24 @@ theorem rg_closeScopes : ∀ (k : Nat) (env : Env) (sc : List Scope), RG (closeS
 theorem rg_lookupVar (env : Env) (x : Ident) : RG (lookupVar ctx env x) := by
   unfold lookupVar; rgrows
 theorem rg_funcVal (f : Ident) : RG (funcVal ctx f) := by unfold funcVal; rgrows
+theorem rg_pushFrame (f : safecc.C.Fun B) : RG (pushFrame ctx f) := by
+  constructor
+  intro M u M' h
+  unfold pushFrame at h
+  have e : ∀ {β : Type} (f : Mem → Act β), (get >>= f) M = f M M := fun _ => rfl
+  rw [e] at h
+  by_cases hc : ctx.platform.frameRoom < M.frames + ctx.platform.frame f.name
+  · simp only [hc, ↓reduceIte] at h; cases h
+  · simp only [hc, ↓reduceIte] at h
+    cases h
+    exact List.suffix_refl _
+
+theorem rg_popFrame (f : safecc.C.Fun B) : RG (popFrame ctx f) := by
+  unfold popFrame; exact rg_modify fun _ => List.suffix_refl _
+
+macro_rules | `(tactic| rg_step) => `(tactic| with_reducible exact rg_pushFrame _ _)
+macro_rules | `(tactic| rg_step) => `(tactic| with_reducible exact rg_popFrame _ _)
+
 theorem rg_lookupFun (a : Nat) : RG (lookupFun ctx a) := by unfold lookupFun; rgrows
 
 macro_rules | `(tactic| rg_step) => `(tactic| with_reducible exact rg_closeScopes _ _ _)
