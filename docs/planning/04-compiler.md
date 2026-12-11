@@ -70,7 +70,7 @@ implementation (§6.2.4, §6.3.2.3p6). Relevant papers: Kang et al., "A
 Formal C Memory Model Supporting Integer-Pointer Casts" (PLDI 2015);
 Besson, Blazy and Wilke, "A Concrete Memory Model for CompCert" (ITP 2015).
 
-When: pass 7 (Layout), the first pass that moves objects. Pass 3
+When: pass 8 (Stack), the first pass that moves objects. Pass 3
 (Registerise) does not need the oracle: it keeps every allocation,
 including those of the variables it moves into temporaries (a *phantom*
 allocation that is never read or written), so every object keeps its
@@ -87,8 +87,10 @@ too.
 | 4 | **Select**: RISC-V operations and addressing modes. | unchanged |
 | 5 | **Allocate**: registers and spill slots, checked by a validator (Rideau and Leroy, "Validating Register Allocation and Spilling", CC 2010). | unchanged |
 | 6 | **CallConv**: the psABI calling convention: one register file, arguments and results in `a0`–`a7`, callee-saved registers saved in stack slots. | unchanged |
-| 7 | **Layout**: flat memory: objects at the addresses of a stack-like allocation oracle, stack slots and the return address in stack frames, provenance and value tags erased. | changes |
-| 8 | **Emit**: RISC-V instructions, against a model of the ISA from the Sail specification. | unchanged |
+| 7 | **Erase**: flat memory of bytes; pointers become addresses; no checks. Objects stay where the allocation oracle puts them. | contents only |
+| 8 | **Stack**: objects at the addresses of a stack-like allocation oracle, computed from a stack pointer and static offsets; aggregates out of registers. | changes |
+| 9 | **Frames**: stack slots, saved registers and return addresses in stack frames, separate from the objects' stack. | changes |
+| 10 | **Emit**: RISC-V instructions, against a model of the ISA from the Sail specification. | unchanged |
 
 Passes 1, 2 and 4 are proved directly. Pass 5 is checked per compilation
 by a verified validator (translation validation); a failed check stops the
@@ -244,7 +246,7 @@ exist.
   calls to code from other compilers; programs are compiled whole.)
 - **Operations.** The RV64IM register-register and register-immediate
   operations (`add`, `sub`, `mul`, `div[u]`, `rem[u]`, shifts, `slt[u]`,
-  `and`/`or`/`xor`), with unrestricted immediates; pass 7 legalises large
+  `and`/`or`/`xor`), with unrestricted immediates; pass 10 legalises large
   immediates through a reserved scratch register. Arithmetic on kinds
   narrower than XLEN is done in XLEN bits and then *wrapped* to the kind
   (`addiw` for 32-bit signed, shift pairs or `andi` otherwise), which is
@@ -393,25 +395,64 @@ one per activation; only stack slots belong to an activation.
   final state needs equal values, which hold because the returned
   register of a return that succeeds is never `undef`.
 
-## Pass 7: Layout (planned)
+## Pass 7: Erase
 
-Pass 7 moves to RISC-V's flat memory. Open design points:
+The source memory model is abstract: allocations with provenance, liveness
+and per-byte initialisation. RISC-V has bytes at addresses. Rather than
+change the layout and the representation in one step, pass 7 changes only
+the representation. Its target, the raw-memory language `Raw`, runs the
+programs of `Abi` unchanged (the translation is the identity) on a
+different machine:
 
-- **Addresses.** Rather than relate two different layouts by a memory
-  injection, the compiled code implements one particular allocation
-  oracle, computable from the allocation table: each object goes just
-  below the lowest live one, as on a stack, so the source run under that
-  oracle has exactly the target's addresses. The source theorem is then
-  used for that oracle, and only the provenance and the value tags need
-  erasing. This needs the objects' stack to be separate from the frames
-  of return addresses and stack slots, as in SafeStack (Kuznetsov et al.,
-  "Code-Pointer Integrity", OSDI 2014), and an answer for running out of
-  memory (item 5 of the order of work).
-- **Functions.** A function's allocation is one byte; its address is
-  where its code must start, or a stub that jumps to it.
+- **Flat memory.** A byte at every address; loads and stores read and
+  write the bytes at an address, with no provenance, bounds, liveness or
+  initialisation check. A pointer is its address.
+- **The same addresses.** `Raw` keeps the *slots* of the allocations
+  (base, size, liveness), which is all the allocation oracle sees, and
+  asks the oracle as the C semantics does. So every object lies at the
+  same address in both machines, for every oracle, and pass 7 needs no
+  memory injection.
+- **Values.** Registers hold words (`int`), the bytes of a struct or union
+  (`agg`, without provenance), or no value (`undef`, until a later pass).
+- **Start-up.** The raw memory starts as the C memory after start-up,
+  without provenance (`Raw.ofMem`); the compiler can compute it, since
+  start-up is a function of the program and the platform.
+- **Simulation (planned).** Registers are related by erasure (a pointer to
+  its address, which is below `2^XLEN`; an uninitialised byte of an
+  aggregate to any byte). Memories are related on the bytes of live object
+  allocations only; their slots and events are equal. Each primitive
+  action of the C semantics that succeeds is matched by the raw one; the
+  separation of live allocations (`Mem.Sep`) shows that a store to one
+  object leaves the others' bytes alone. Volatile accesses go to a device
+  exactly when their address is in a device region, since no object lies
+  there.
+
+## Pass 8: Stack (planned)
+
+- **Addresses.** The compiled code implements one particular allocation
+  oracle: each object goes just below the lowest live one, as on a stack,
+  aligned to 16 bytes (`max_align_t`) and at least one byte away. The
+  source run under that oracle has exactly the target's addresses; the
+  theorem is used for that oracle. With objects aligned to 16 bytes, the
+  offset of each variable from the function's frame base is static, so
+  `la` becomes an addition to a stack pointer. The scopes at each node are
+  computed statically and checked, as the allocation of pass 5 is.
+- **Out of memory.** The oracle refuses to go below a floor, below which
+  the frames of pass 9 lie. The first theorem assumes the source does not
+  run out of memory; the plan is to check the stack pointer at each
+  allocation and fail exactly where the source does.
+- **Functions.** A function's allocation is one byte; its address is where
+  a jump to its code lies.
 - **Aggregates.** A struct value in a register (`agg`) has no RISC-V
-  counterpart: it must live in memory, either from pass 4 on or by an
-  extra pass before pass 7.
+  counterpart: struct locations get space on the objects' stack, and loads
+  and stores of a struct become copies.
+
+## Pass 9: Frames (planned)
+
+Stack slots, the save slots of callee-saved registers and return
+addresses go into frames on a second stack, separate from the objects'
+stack, as in SafeStack (Kuznetsov et al., "Code-Pointer Integrity",
+OSDI 2014): no store to an object can reach a return address.
 
 ## Order of work
 
@@ -491,3 +532,6 @@ Pass 7 moves to RISC-V's flat memory. Open design points:
    in `CallConvLayout` and the less-defined lemmas in `CallConvSim`;
    `toInt` and `toPtr` are now stuck on a non-word too), and the six
    passes composed (`safecc.Compiler.Pipeline.toAbi_correct`).
+9. Pass 7 (Erase). Done: the raw-memory language `safecc.Compiler.Raw`
+   (flat memory, the same oracle), tested on the corpus on RV64 and RV32
+   against the interpreter. Open: the simulation proof.

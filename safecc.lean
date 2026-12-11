@@ -39,6 +39,7 @@ import safecc.Compiler.CallConv
 import safecc.Compiler.CallConvLayout
 import safecc.Compiler.CallConvSim
 import safecc.Compiler.CallConvProof
+import safecc.Compiler.Raw
 import safecc.Compiler.Registerise
 import safecc.Compiler.RegMem
 import safecc.Compiler.RegAct

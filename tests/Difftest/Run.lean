@@ -117,6 +117,13 @@ def main (args : List String) : IO UInt32 := do
           else
             IO.println s!"abi     FAIL {t.name}: got {describe ra}, interpreter {describe r}"
             failures := failures + 1
+          -- and on flat memory (pass 7)
+          let rw := Compiler.Raw.runProgram Target.rv64 ap
+          if describe rw == describe r then
+            IO.println s!"raw     ok   {t.name}: {describe rw}"
+          else
+            IO.println s!"raw     FAIL {t.name}: got {describe rw}, interpreter {describe r}"
+            failures := failures + 1
         | .error e =>
           IO.println s!"abi     FAIL {t.name}: {e}"
           failures := failures + 1
@@ -151,6 +158,12 @@ def main (args : List String) : IO UInt32 := do
               IO.println s!"abi32   ok   {t.name}: {describe ra32}"
             else
               IO.println s!"abi32   FAIL {t.name}: got {describe ra32}, interpreter {describe r32}"
+              failures := failures + 1
+            let rw32 := Compiler.Raw.runProgram Target.rv32 ap
+            if describe rw32 == describe r32 then
+              IO.println s!"raw32   ok   {t.name}: {describe rw32}"
+            else
+              IO.println s!"raw32   FAIL {t.name}: got {describe rw32}, interpreter {describe r32}"
               failures := failures + 1
           | .error e =>
             IO.println s!"abi32   FAIL {t.name}: {e}"

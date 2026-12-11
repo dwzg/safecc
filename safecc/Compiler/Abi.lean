@@ -26,7 +26,7 @@ slots and restoring them before it returns, as the psABI requires
 (`safecc.Compiler.CallConv`).
 
 The return address and the stack pointer are still implicit in the stack
-of activations; pass 7 makes them explicit.
+of activations; passes 8 and 9 make them explicit.
 -/
 
 namespace safecc.Compiler.Abi

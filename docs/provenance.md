@@ -253,7 +253,7 @@ staging of arguments through fresh slots, and the save and restore of the
 callee-saved registers a function mentions were designed for this project;
 no other compiler's calling-convention pass was consulted. The semantics
 change it rests on (returning a missing value is UB) follows C17 §6.9.1p12.
-The plan for pass 7 to keep objects apart from return addresses follows
+The plan for pass 9 to keep objects apart from return addresses follows
 Kuznetsov et al., "Code-Pointer Integrity" (OSDI 2014), from its
 description of the safe stack.
 - **Added:** 2026-12-11.
@@ -266,4 +266,17 @@ denotational semantics; the invariant on callee-saved registers and save
 slots states the psABI's convention for the registers a function
 mentions. Both were designed for this project against its own languages;
 no verified compiler's proofs were consulted.
+- **Added:** 2026-12-11.
+
+## Pass 7: the raw-memory language (`safecc/Compiler/Raw.lean`)
+
+Flat byte-addressed memory and little-endian loads and stores follow the
+RISC-V Unprivileged ISA specification (load and store instructions). Keeping
+the slots of the allocations so that the target asks the same allocation
+oracle, and so places objects at the same addresses without a memory
+injection, was designed for this project from the oracle of
+`docs/planning/03-semantics.md`, decision 4, and the concrete memory models
+of Kang et al. (PLDI 2015) and Besson, Blazy and Wilke (ITP 2015) cited
+there, used for the idea only. No other compiler's memory-model passes were
+consulted.
 - **Added:** 2026-12-11.

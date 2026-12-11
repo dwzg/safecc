@@ -8,7 +8,7 @@ The third intermediate language (pass 4 of `docs/planning/04-compiler.md`).
 It keeps the graphs, scopes and abstract memory of the graph language
 (`safecc.Compiler.Cfg`), but temporaries hold machine words and the
 operations on them are those of RISC-V (RV64IM, the base and `M`
-extensions), plus a few pseudo-operations that pass 7 expands.
+extensions), plus a few pseudo-operations that pass 10 expands.
 
 ## Values
 
@@ -25,7 +25,7 @@ Arithmetic follows the RISC-V unprivileged specification (chapter "RV32I/
 RV64I Base Integer Instruction Set" and chapter "M Extension"): results are
 taken modulo `2^XLEN`, division by zero gives all ones (quotient) or the
 dividend (remainder), and signed overflow of division gives the dividend
-(quotient) or zero (remainder). Immediates are unrestricted; pass 7
+(quotient) or zero (remainder). Immediates are unrestricted; pass 10
 legalises large ones. Memory operations are those of the C semantics, with
 values converted to and from words at their C type.
 -/
@@ -135,7 +135,7 @@ def aluVal (X : Nat) (o : AluOp) (a : Val) (b : Nat) : Val :=
   | _, _ => .int (o.eval X (a.bits X) b)
 
 /-- Operations. Pseudo-operations (`li`, `mv`, `ext`, `la`, `lfun`,
-`toInt`, `toPtr`) expand to at most two RISC-V instructions in pass 7. -/
+`toInt`, `toPtr`) expand to at most two RISC-V instructions in pass 10. -/
 inductive Op where
   /-- `d := n`. -/
   | li (d : Temp) (n : Nat)

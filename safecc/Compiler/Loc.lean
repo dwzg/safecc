@@ -8,7 +8,7 @@ The fourth intermediate language (pass 5 of `docs/planning/04-compiler.md`).
 Its programs are those of the selection language (`safecc.Compiler.Sel`),
 but the temporaries are *locations*: locations 0 to 31 are the RISC-V
 integer registers `x0` to `x31`, and location `32 + i` is the stack slot
-`i` of the activation, which pass 7 places in the stack frame.
+`i` of the activation, which pass 9 places in the stack frame.
 
 ## Calling convention
 
@@ -44,8 +44,8 @@ def callerSaved (l : Nat) : Bool :=
   l == 1 || (5 ≤ l && l ≤ 7) || (10 ≤ l && l ≤ 17) || (28 ≤ l && l ≤ 31)
 
 /-- The registers the allocator may use, caller-saved ones first. Not
-allocated: `zero`, `ra`, `sp`, `gp`, `tp`, and `t5`, `t6`, which pass 7
-keeps for materialising large immediates and stack-slot operands. -/
+allocated: `zero`, `ra`, `sp`, `gp`, `tp`, and `t5`, `t6`, which the last
+passes keep for materialising large immediates and stack-slot operands. -/
 def callerRegs : List Loc := [5, 6, 7, 28, 29, 10, 11, 12, 13, 14, 15, 16, 17]
 
 /-- The callee-saved registers the allocator may use: `s0`–`s11`. -/
