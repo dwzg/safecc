@@ -70,12 +70,12 @@ implementation (§6.2.4, §6.3.2.3p6). Relevant papers: Kang et al., "A
 Formal C Memory Model Supporting Integer-Pointer Casts" (PLDI 2015);
 Besson, Blazy and Wilke, "A Concrete Memory Model for CompCert" (ITP 2015).
 
-When: before pass 6 (Frame), the first pass that moves objects. Pass 3
+When: pass 7 (Layout), the first pass that moves objects. Pass 3
 (Registerise) does not need the oracle: it keeps every allocation,
 including those of the variables it moves into temporaries (a *phantom*
 allocation that is never read or written), so every object keeps its
-address and allocation ID. Pass 6 then lays out frames without the
-phantoms.
+address and allocation ID. Pass 6 (CallConv) keeps the abstract memory
+too.
 
 ## Pipeline (planned)
 
@@ -86,8 +86,9 @@ phantoms.
 | 3 | **Registerise**: scalar locals whose address is never taken become temporaries. Runs on the flat language, between passes 1 and 2. | contents only |
 | 4 | **Select**: RISC-V operations and addressing modes. | unchanged |
 | 5 | **Allocate**: registers and spill slots, checked by a validator (Rideau and Leroy, "Validating Register Allocation and Spilling", CC 2010). | unchanged |
-| 6 | **Frame**: stack frames, calling convention (RISC-V psABI). | changes |
-| 7 | **Emit**: RISC-V instructions, against a model of the ISA from the Sail specification. | changes |
+| 6 | **CallConv**: the psABI calling convention: one register file, arguments and results in `a0`–`a7`, callee-saved registers saved in stack slots. | unchanged |
+| 7 | **Layout**: flat memory: objects at the addresses of a stack-like allocation oracle, stack slots and the return address in stack frames, provenance and value tags erased. | changes |
+| 8 | **Emit**: RISC-V instructions, against a model of the ISA from the Sail specification. | unchanged |
 
 Passes 1, 2 and 4 are proved directly. Pass 5 is checked per compilation
 by a verified validator (translation validation); a failed check stops the
@@ -239,8 +240,8 @@ exist.
   word `x mod 2^XLEN`, zero-extended for unsigned kinds and sign-extended
   for signed ones. The representation does not depend on the kind, so
   `cond`, `switch` tables and moves need no kind. (The psABI convention
-  of sign-extending 32-bit unsigned values in registers is a
-  calling-convention matter for pass 6.)
+  of sign-extending 32-bit unsigned values in registers matters only for
+  calls to code from other compilers; programs are compiled whole.)
 - **Operations.** The RV64IM register-register and register-immediate
   operations (`add`, `sub`, `mul`, `div[u]`, `rem[u]`, shifts, `slt[u]`,
   `and`/`or`/`xor`), with unrestricted immediates; pass 7 legalises large
@@ -304,8 +305,8 @@ location language `Loc`, is `Sel` with locations in place of temporaries;
 syntax, values, memory and every instruction stay the same.
 
 - **Locations.** Location `l < 32` is register `x{l}`; location `32 + i`
-  is stack slot `i`. Slots are abstract here: pass 6 places them in the
-  frame, and pass 7 loads and stores them through the reserved scratch
+  is stack slot `i`. Slots are abstract here: pass 7 places them in the
+  frame and loads and stores them through the reserved scratch
   registers `t5` and `t6`. Allocatable are the caller-saved registers
   `t0`–`t2`, `t3`, `t4`, `a0`–`a7`, the callee-saved registers `s0`–`s11`,
   and every slot; `zero`, `ra`, `sp`, `gp`, `tp`, `t5` and `t6` are not.
@@ -347,6 +348,66 @@ syntax, values, memory and every instruction stay the same.
   step is one target step. The proof (`AllocLive`, `AllocProof`) uses only
   the check, never the allocator.
 
+## Pass 6: CallConv
+
+Pass 6 gives the registers to the machine. Its target, the
+calling-convention language `Abi`, has the syntax of `Loc` and the same
+abstract memory, but one register file for the whole program instead of
+one per activation; only stack slots belong to an activation.
+
+- **Calls.** A call passes its arguments in `a0`–`a7` and gets its result
+  in `a0` (RISC-V ELF psABI, integer calling convention). The translation
+  copies each argument and the function pointer to a fresh *staging* slot,
+  then the staged arguments to `a0`, `a1`, …, so no argument register is
+  overwritten before it is read, whatever locations the arguments are in.
+  The callee reads its parameters from the argument registers at entry.
+  More than eight arguments (the psABI passes the rest on the stack) are
+  refused for now.
+- **Callee-saved registers.** In `Loc` a call keeps every callee-saved
+  register and slot of the caller by definition. In `Abi` nothing does:
+  each function copies the registers among `s0`–`s11` that it mentions to
+  *save* slots at entry and back before each return. Save and staging
+  slots lie after every location the function mentions.
+- **Returns.** `ret t` copies `t` to `a0`; `Abi`'s `ret` leaves the
+  callee's registers to the caller, which copies `a0` to the call's
+  destination.
+- **Simulation (planned).** The register relation is *less defined*:
+  where a `Loc` location has no value (`undef`), the `Abi` location may
+  hold anything; otherwise they are equal. That covers a callee's fresh
+  registers, the caller-saved registers clobbered on return, and the
+  save and staging slots, without liveness. It needs every operation that
+  succeeds on `undef` to give `undef` or to ignore it. Since the C
+  operations fail on `missing` values, `Sel`'s word operations,
+  conditions and `switch` get stuck on a non-word, and returning a
+  `missing` value is UB (§6.9.1p12); stores, arguments and volatile
+  accesses of one were UB already. The caller's frame records the
+  registers at the call; the callee keeps, as an invariant, that each
+  non-caller-saved register either holds its entry value or, if the
+  function mentions it, has that value in its save slot. Each `Loc` step
+  is matched by a chain of `Abi` steps, as in pass 4. The final state
+  needs equal values, which hold because `main` returns an `int`, never
+  `undef`.
+
+## Pass 7: Layout (planned)
+
+Pass 7 moves to RISC-V's flat memory. Open design points:
+
+- **Addresses.** Rather than relate two different layouts by a memory
+  injection, the compiled code implements one particular allocation
+  oracle, computable from the allocation table: each object goes just
+  below the lowest live one, as on a stack, so the source run under that
+  oracle has exactly the target's addresses. The source theorem is then
+  used for that oracle, and only the provenance and the value tags need
+  erasing. This needs the objects' stack to be separate from the frames
+  of return addresses and stack slots, as in SafeStack (Kuznetsov et al.,
+  "Code-Pointer Integrity", OSDI 2014), and an answer for running out of
+  memory (item 5 of the order of work).
+- **Functions.** A function's allocation is one byte; its address is
+  where its code must start, or a stub that jumps to it.
+- **Aggregates.** A struct value in a register (`agg`) has no RISC-V
+  counterpart: it must live in memory, either from pass 4 on or by an
+  extra pass before pass 7.
+
 ## Order of work
 
 1. `safecc.Compiler.Behaviour`: transition systems, behaviours, forward
@@ -378,11 +439,11 @@ syntax, values, memory and every instruction stay the same.
    has the same behaviour), and the three passes composed
    (`safecc.Compiler.Pipeline.toCfgReg_correct`, on every target of
    `safecc.Target.all`).
-5. Allocation oracle in the source semantics (before pass 6). Done:
+5. Allocation oracle in the source semantics (before pass 7). Done:
    `Platform.place` (`safecc.C.Placement`), checked by `Mem.fits`; live
    allocations stay separated (`Mem.Sep`, `alloc_sep`, `kill_sep`,
    `Sep.of_slots`). Passes 1–3 are unchanged: they run with the same
-   oracle on both sides. Open for pass 6: "safe for every oracle" has to
+   oracle on both sides. Open for pass 7: "safe for every oracle" has to
    exclude running out of memory, since an oracle can always answer with
    an address that does not fit. The plan is to assume that the source
    has no UB under any oracle (out of memory allowed), and to prove that
@@ -414,3 +475,10 @@ syntax, values, memory and every instruction stay the same.
    validator's conditions (`safecc.Compiler.AllocProof.alloc_correct`),
    and the five passes composed (`safecc.Compiler.Pipeline.toLoc_correct`,
    for programs `Select` supports, when allocation succeeds).
+8. Pass 6 (CallConv). Done: the semantics changes it needs (word
+   operations, conditions and `switch` stuck on a non-word in `Sel`;
+   returning a `missing` or `void` value fails in C; passes 4 and 5
+   re-proved), the language `safecc.Compiler.Abi`, and the translator
+   `safecc.Compiler.CallConv` (`trProg`, refusing calls with more than
+   eight arguments), tested on the corpus on RV64 and RV32 against the
+   interpreter. Open: the simulation proof.

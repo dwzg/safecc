@@ -108,6 +108,18 @@ def main (args : List String) : IO UInt32 := do
         else
           IO.println s!"loc     FAIL {t.name}: got {describe rl}, interpreter {describe r}"
           failures := failures + 1
+        -- and with the calling convention (pass 6)
+        match Compiler.CallConv.trProg lp with
+        | .ok ap =>
+          let ra := Compiler.Abi.runProgram Target.rv64 ap
+          if describe ra == describe r then
+            IO.println s!"abi     ok   {t.name}: {describe ra}"
+          else
+            IO.println s!"abi     FAIL {t.name}: got {describe ra}, interpreter {describe r}"
+            failures := failures + 1
+        | .error e =>
+          IO.println s!"abi     FAIL {t.name}: {e}"
+          failures := failures + 1
       | .error e =>
         IO.println s!"loc     FAIL {t.name}: {e}"
         failures := failures + 1
@@ -131,6 +143,17 @@ def main (args : List String) : IO UInt32 := do
             IO.println s!"loc32   ok   {t.name}: {describe rl32}"
           else
             IO.println s!"loc32   FAIL {t.name}: got {describe rl32}, interpreter {describe r32}"
+            failures := failures + 1
+          match Compiler.CallConv.trProg lp with
+          | .ok ap =>
+            let ra32 := Compiler.Abi.runProgram Target.rv32 ap
+            if describe ra32 == describe r32 then
+              IO.println s!"abi32   ok   {t.name}: {describe ra32}"
+            else
+              IO.println s!"abi32   FAIL {t.name}: got {describe ra32}, interpreter {describe r32}"
+              failures := failures + 1
+          | .error e =>
+            IO.println s!"abi32   FAIL {t.name}: {e}"
             failures := failures + 1
         | .error e =>
           IO.println s!"loc32   FAIL {t.name}: {e}"

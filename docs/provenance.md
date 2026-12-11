@@ -243,3 +243,17 @@ allocation (agreement on the live-in set, preserved by the liveness
 inequalities and by the interference condition at writes). It was written
 for this project; no verified compiler's proofs were consulted.
 - **Added:** 2026-12-11.
+
+## Pass 6: the calling-convention language and its translation (`safecc/Compiler/Abi.lean`, `safecc/Compiler/CallConv.lean`)
+
+The register roles (arguments and result in `a0`–`a7`, callee-saved
+`s0`–`s11`, caller-saved `ra`, `t0`–`t6`, `a0`–`a7`) follow the RISC-V ELF
+psABI, integer register and calling conventions. The language, the
+staging of arguments through fresh slots, and the save and restore of the
+callee-saved registers a function mentions were designed for this project;
+no other compiler's calling-convention pass was consulted. The semantics
+change it rests on (returning a missing value is UB) follows C17 §6.9.1p12.
+The plan for pass 7 to keep objects apart from return addresses follows
+Kuznetsov et al., "Code-Pointer Integrity" (OSDI 2014), from its
+description of the safe stack.
+- **Added:** 2026-12-11.

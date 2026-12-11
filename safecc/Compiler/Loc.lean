@@ -8,7 +8,7 @@ The fourth intermediate language (pass 5 of `docs/planning/04-compiler.md`).
 Its programs are those of the selection language (`safecc.Compiler.Sel`),
 but the temporaries are *locations*: locations 0 to 31 are the RISC-V
 integer registers `x0` to `x31`, and location `32 + i` is the stack slot
-`i` of the activation, which pass 6 places in the stack frame.
+`i` of the activation, which pass 7 places in the stack frame.
 
 ## Calling convention
 
@@ -19,7 +19,7 @@ destroy the *caller-saved* registers (`ra`, `t0`–`t6`, `a0`–`a7`), so when
 a call returns they hold no value in the caller (`clobber`). The
 callee-saved registers and the stack slots keep their values across a
 call; pass 6 makes that true by saving the callee-saved registers a
-function writes. Arguments and results are still passed as values; pass 6
+function mentions. Arguments and results are still passed as values; pass 6
 puts them in `a0`–`a7`.
 -/
 

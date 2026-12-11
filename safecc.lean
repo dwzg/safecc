@@ -34,6 +34,8 @@ import safecc.Compiler.Loc
 import safecc.Compiler.Allocate
 import safecc.Compiler.AllocLive
 import safecc.Compiler.AllocProof
+import safecc.Compiler.Abi
+import safecc.Compiler.CallConv
 import safecc.Compiler.Registerise
 import safecc.Compiler.RegMem
 import safecc.Compiler.RegAct
