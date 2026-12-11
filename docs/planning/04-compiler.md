@@ -873,4 +873,18 @@ the instructions we emit (decision of 2026-12-11).
        corpus on RV64 and RV32 on the model against the frames pass,
        with the listings assembled by `llvm-mc`, and on a device program
        (`safecc_tests/Emit.lean`);
-    6. the proof, and the ten passes composed.
+    6. the proof, and the ten passes composed. In progress. Done so far:
+       - the relation (`EmitRel`);
+       - what straight-line code computes and where linking puts it
+         (`EmitSeq`, `EmitLi`, `EmitOps`, `EmitCode`, `EmitNode`);
+       - the step of every operation other than a call and a change of
+         `tp` (`EmitProof.sim_op`): registers, loads and stores, and
+         volatile accesses to devices and objects (`EmitMem`).
+
+       To do:
+       - the prologue and the release;
+       - calls and returns;
+       - branches, jump tables, `alloc` and `jump`, `copy`, `ldf` and
+         `stf`;
+       - start-up and the end;
+       - the theorem.

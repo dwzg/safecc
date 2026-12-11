@@ -88,6 +88,7 @@ import safecc.Compiler.EmitRel
 import safecc.Compiler.EmitNode
 import safecc.Compiler.EmitKeep
 import safecc.Compiler.EmitOp
+import safecc.Compiler.EmitMem
 import safecc.Compiler.Registerise
 import safecc.Compiler.RegMem
 import safecc.Compiler.RegAct
