@@ -318,3 +318,16 @@ of objects below the stack pointer, the relation of activations and the
 lemmas were designed for this project against its own languages. No
 verified compiler's proofs were consulted.
 - **Added:** 2026-12-11.
+
+Taking struct values out of registers (`safecc/Compiler/Agg.lean`) follows
+C17 §6.5.16.1p2 (struct assignment copies the value), §6.5.2.2p4 and p9
+(arguments are assigned to parameters; the function has the call's type)
+and §6.8.6.4p3 (a returned value), with the RISC-V ELF psABI register
+convention for which registers a call keeps (`gp` as a pointer to a global
+area follows the psABI's use of `x3`). The kinds of locations are a
+dataflow analysis in the style of Kildall ("A unified approach to global
+program optimization", POPL 1973), computed without proof and then
+checked per node, as in the translation-validation approach of the pass 5
+entry. The buffers, the kinds and the translation were designed for this
+project; no other compiler's handling of struct values was consulted.
+- **Added:** 2026-12-11.

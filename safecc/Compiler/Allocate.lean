@@ -202,21 +202,41 @@ def freeSlot (used : List Loc) : Loc :=
   ((List.range (used.length + 1)).map Loc.slot |>.find? fun l => !used.contains l).getD
     (Loc.slot used.length)
 
+/-- The temporaries that may hold a struct or union value: those a load or
+a call of such a type writes, and their move partners. -/
+def aggTemps (g : Graph) : TSet :=
+  let isAgg : safecc.C.CType → Bool
+    | .composite .. => true
+    | _ => false
+  let direct := g.code.foldl (init := 0) fun s i =>
+    match i with
+    | .op (.load d t _ _) _ => if isAgg t then s ||| TSet.single d else s
+    | .op (.call d (.function r _ _) _ _) _ => if isAgg r then s ||| TSet.single d else s
+    | _ => s
+  let mv := moves g
+  let grow (s : TSet) : TSet := mv.foldl (init := s) fun s (d, a) =>
+    if s.mem d || s.mem a then s ||| TSet.single d ||| TSet.single a else s
+  (List.range (mv.length + 1)).foldl (fun s _ => grow s) direct
+
 /-- Greedy colouring, temporaries in increasing order: the first location
 not used by an interfering temporary already placed, preferring the
 location of a move partner; callee-saved registers for temporaries live
-across a call; a stack slot when no register is free. -/
+across a call; a stack slot when no register is free. A temporary that may
+hold a struct value gets no callee-saved register, so that the second
+translation of pass 8 (`safecc.Compiler.Agg`) need not save its buffer. -/
 def allocate (g : Graph) : Array Loc :=
   let live := liveness g
   let (intf, cross) := interference g live
   let mv := moves g
+  let aggs := aggTemps g
   (List.range (tempBound g)).foldl (init := #[]) fun a t =>
     let used := (TSet.elems (intf.getD t 0)).filterMap fun u => if u < t then a[u]? else none
     let partners := mv.filterMap fun (d, s) =>
       if d = t ∧ s < t then a[s]? else if s = t ∧ d < t then a[d]? else none
     let regs := if cross.testBit t then Loc.calleeRegs else Loc.callerRegs ++ Loc.calleeRegs
     let ok (l : Loc) : Bool :=
-      !used.contains l && (!cross.testBit t || !Loc.callerSaved l) && Loc.allocatable l
+      !used.contains l && (!cross.testBit t || !Loc.callerSaved l) && Loc.allocatable l &&
+        (!aggs.mem t || !Loc.calleeRegs.contains l)
     match (partners ++ regs).find? ok with
     | some l => a.push l
     | none => a.push (freeSlot used)

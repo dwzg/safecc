@@ -23,6 +23,44 @@ open safecc safecc.C Difftest
 /-- The top of the stack for pass 8: below every device, on RV32 too. -/
 def stackTop : Nat := 2 ^ 31
 
+/-- Forget every struct value in the registers: after the translation of
+`Compiler.Agg`, no register needs to hold one. -/
+def scrub (r : Compiler.Raw.Regs) : Compiler.Raw.Regs := fun l =>
+  match r l with
+  | .agg _ => .undef
+  | v => v
+
+def scrubState : Compiler.Stk.State → Compiler.Stk.State
+  | .run a regs stk => .run a (scrub regs) stk
+  | .call fty fv regs stk => .call fty fv (scrub regs) stk
+  | .ret regs stk => .ret (scrub regs) stk
+
+/-- `Stk.run`, forgetting the registers' struct values after each step. -/
+def runScrubbed (ctx : C.Ctx Compiler.Stk.Graph) :
+    Nat → Compiler.Stk.State → Compiler.Raw.Mem →
+      Except Fault (Compiler.Stk.State × Compiler.Raw.Mem)
+  | 0, s, m => .ok (s, m)
+  | n + 1, s, m =>
+    if s.isFinal then .ok (s, m)
+    else
+      match Compiler.Stk.step ctx s m with
+      | .ok (s', m') => runScrubbed ctx n (scrubState s') m'
+      | .error f => .error f
+
+/-- `Stk.runProgram` with `runScrubbed`. -/
+def runAgg (t : Target) (prog : Compiler.Stk.Program) (top : Nat) (steps : Nat := 10000000) :
+    Except Stop Int := do
+  let (ctx, m, mainPtr) ← startProgram t prog (Compiler.Stk.stackPlatform {} top)
+  let q := Placement.sp top m.slots
+  let regs := (Compiler.Raw.Regs.init.set Compiler.Stk.sp (.int q)).set Compiler.Stk.gp (.int top)
+  match runScrubbed ctx steps (.call mainType (.int mainPtr.addr) regs []) (Compiler.Stk.initMem m q) with
+  | .ok (.ret regs [], _) =>
+    match regs (Compiler.Abi.argReg 0) with
+    | .int n => .ok (ctx.dm.convert .int n)
+    | _ => .error (.stuck "main did not return an int")
+  | .ok _ => .error .outOfFuel
+  | .error f => .error f.toStop
+
 def describe : Except Stop Int → String
   | .ok v => s!"exit {v}"
   | .error (.ub u) => s!"UB {repr u} (C17 {u.clause})"
@@ -135,6 +173,18 @@ def main (args : List String) : IO UInt32 := do
             let rk := Compiler.Stk.runProgram Target.rv64 kp stackTop
             if describe rk == describe rsi && describe rsi == describe r then
               IO.println s!"stack   ok   {t.name}: {describe rk}"
+              -- and with struct values out of registers
+              match Compiler.Agg.trProg Target.rv64 kp with
+              | .ok gp =>
+                let rg := runAgg Target.rv64 gp stackTop
+                if describe rg == describe rk then
+                  IO.println s!"agg     ok   {t.name}: {describe rg}"
+                else
+                  IO.println s!"agg     FAIL {t.name}: got {describe rg}, stack {describe rk}"
+                  failures := failures + 1
+              | .error e =>
+                IO.println s!"agg     FAIL {t.name}: {e}"
+                failures := failures + 1
             else
               IO.println s!"stack   FAIL {t.name}: got {describe rk}, interpreter {describe rsi} \
                 (with the default oracle {describe r})"
@@ -190,6 +240,17 @@ def main (args : List String) : IO UInt32 := do
               let rk32 := Compiler.Stk.runProgram Target.rv32 kp stackTop
               if describe rk32 == describe rsi32 && describe rsi32 == describe r32 then
                 IO.println s!"stack32 ok   {t.name}: {describe rk32}"
+                match Compiler.Agg.trProg Target.rv32 kp with
+                | .ok gp =>
+                  let rg32 := runAgg Target.rv32 gp stackTop
+                  if describe rg32 == describe rk32 then
+                    IO.println s!"agg32   ok   {t.name}: {describe rg32}"
+                  else
+                    IO.println s!"agg32   FAIL {t.name}: got {describe rg32}, stack {describe rk32}"
+                    failures := failures + 1
+                | .error e =>
+                  IO.println s!"agg32   FAIL {t.name}: {e}"
+                  failures := failures + 1
               else
                 IO.println s!"stack32 FAIL {t.name}: got {describe rk32}, \
                   interpreter {describe rsi32} (with the default oracle {describe r32})"

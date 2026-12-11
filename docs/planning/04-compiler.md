@@ -496,18 +496,20 @@ different machine:
   stack-pointer machines check that a called function has the call's
   function type (`Raw.State.call` carries it). The aggregates translation
   below relies on it: the caller then knows what the callee returns.
-- **Aggregates (planned, a second translation of the stack-pointer
-  language into itself).** A struct or union value in a register (`agg`)
-  has no RISC-V counterpart.
+- **Aggregates (`safecc.Compiler.Agg`, translated and tested; proof
+  open).** A second translation of the stack-pointer language into
+  itself. A struct or union value in a register (`agg`) has no RISC-V
+  counterpart.
   - *Buffers.* Each register gets a buffer of `Z` bytes, `Z` being the
-    size of the largest struct the program loads or stores by value, in a
-    region at `top`, above every object; the access check keeps the
+    size of the program's largest struct or union type, at `gp` (`x3`,
+    which holds `top`), above every object; the access check keeps the
     program's loads and stores out of it. A register holds a struct when
     its buffer holds the bytes. Stack slots may still hold struct values;
     pass 9 gives every slot room for one.
   - *Kinds.* An analysis, checked per node like the layouts, gives every
     location a kind: `word` (never a struct), `agg n` (a struct of `n`
-    bytes, or no value) or unknown. Loading a struct into a location,
+    bytes, or no value) or unknown. The kinds come from an unproved
+    iteration; only their check matters. Loading a struct into a location,
     storing one from it and moving one between locations become copies
     (a `copy` pseudo-instruction between memory, a buffer and a slot,
     which pass 10 expands with `t5` and `t6`). A move between a register
@@ -517,8 +519,11 @@ different machine:
     call type's parameters, and the callee that its result has the kind of
     its return type; as the call checks the types, each side then knows
     the other's kinds. Callee-saved registers never hold a struct (checked),
-    so saving them needs no copy. After a call, the caller-saved registers
-    other than `a0` have unknown kind.
+    so saving them needs no copy; the register allocator (pass 5) keeps
+    temporaries that may hold a struct out of them. After a call, the
+    caller-saved registers other than `a0` have unknown kind.
+  - *Testing.* The differential tests run the translated program with
+    every struct value in a register forgotten after each step.
   - *Simulation.* Words equal; a struct in a register of kind `agg n` is
     in the target register's buffer; a struct in a slot is the same value;
     memory equal outside the buffers.

@@ -32,6 +32,17 @@ theorem rg_alloc (n : Nat) (R : Regs) : Raw.RG (Stk.alloc n R) := by unfold Stk.
 macro_rules | `(tactic| rg_step) => `(tactic| with_reducible exact rg_free _ _)
 macro_rules | `(tactic| rg_step) => `(tactic| with_reducible exact rg_alloc _ _)
 
+theorem rg_readPlace (ctx : Ctx Stk.Graph) (r : Regs) (p : Stk.Place) (n : Nat) :
+    Raw.RG (Stk.readPlace ctx r p n) := by
+  unfold Stk.readPlace; split <;> rgrows
+
+theorem rg_writePlace (ctx : Ctx Stk.Graph) (regs slots : Regs) (p : Stk.Place)
+    (bs : List UInt8) : Raw.RG (Stk.writePlace ctx regs slots p bs) := by
+  unfold Stk.writePlace; split <;> rgrows
+
+macro_rules | `(tactic| rg_step) => `(tactic| with_reducible exact rg_readPlace _ _ _ _)
+macro_rules | `(tactic| rg_step) => `(tactic| with_reducible exact rg_writePlace _ _ _ _ _)
+
 theorem rg_stkStep (ctx : Ctx Stk.Graph) (s : Stk.State) : Raw.RG (Stk.step ctx s) := by
   match s with
   | .run a regs stk =>

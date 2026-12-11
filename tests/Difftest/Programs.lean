@@ -134,6 +134,34 @@ def structByValue : Test := ⟨"struct_by_value", {
         ret (.cast tLong tInt (callF "f" tLong [tP] [.load tP (.var "q")]))])] },
   .exit 6⟩
 
+/-- Return a struct by value, assign it and pass it on: the struct values
+travel through registers, parameters and results (§6.5.16.1p2, §6.8.6.4p3). -/
+def structReturn : Test := ⟨"struct_return", {
+    composites := [structP],
+    funs := [
+      fn "mk" tP [("a", tInt), ("b", tLong)] (.block [("r", tP)] (seqs [
+        .expr (.assign tInt (mem (.var "r") "x") (rd "a")),
+        .expr (.assign tLong (mem (.var "r") "y") (rd "b" tLong)),
+        .expr (.assign tChar (mem (.var "r") "c") (.cast tInt tChar (i 7))),
+        ret (.load tP (.var "r"))])),
+      fn "bump" tP [("p", tP), ("k", tInt)] (seqs [
+        .expr (.assign tInt (mem (.var "p") "x") (add (.load tInt (mem (.var "p") "x")) (rd "k"))),
+        ret (.load tP (.var "p"))]),
+      fn "sum" tLong [("p", tP), ("q", tP)] (ret
+        (add (add (.cast tInt tLong (.load tInt (mem (.var "p") "x")))
+                  (.load tLong (mem (.var "q") "y")) .long)
+             (.cast tChar tLong (.load tChar (mem (.var "q") "c"))) .long)),
+      mainFn [("a", tP), ("b", tP), ("k", tInt)] (seqs [
+        .expr (.assign tP (.var "a") (callF "mk" tP [tInt, tLong] [i 3, .cast tInt tLong (i 40)])),
+        .expr (.assign tP (.var "b") (.load tP (.var "a"))),
+        set "k" (i 0),
+        .while (lt (rd "k") (i 5)) (seqs [
+          .expr (.assign tP (.var "b") (callF "bump" tP [tP, tInt] [.load tP (.var "b"), rd "k"])),
+          .expr (incr "k")]),
+        .expr (.assign tInt (mem (.var "a") "x") (i 100)),
+        ret (.cast tLong tInt (callF "sum" tLong [tP, tP] [.load tP (.var "b"), .load tP (.var "a")]))])] },
+  .exit (13 + 40 + 7)⟩
+
 /-- Unsigned wrap-around and narrowing conversions. -/
 def conversions : Test := ⟨"conversions", { funs := [
     mainFn [("v", tUInt), ("c", .int .uchar), ("sc", .int .schar)] (seqs [
@@ -482,7 +510,7 @@ def ubGotoUninit : Test := ⟨"ub_goto_uninit", { funs := [
   .ub .uninitialized false⟩
 
 def all : List Test :=
-  [sum100, factorial, arrayWalk, structByValue, conversions, swap, globals, primes,
+  [sum100, factorial, arrayWalk, structByValue, structReturn, conversions, swap, globals, primes,
    shortCircuit, linkedList, bubbleSort, gcd,
    switchBasic, switchNoMatch, duff, gotoLoops, gotoIntoBlock, volatileCounter, intOps, pressure,
    ubOverflow, ubOutOfBounds, ubDangling, ubDivZero, ubUninit, ubShift, ubPtrArith,

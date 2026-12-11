@@ -1,0 +1,278 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.Compiler.Stack
+import safecc.Compiler.Allocate
+
+/-!
+# Pass 8, second part: struct values out of registers
+
+A translation of the stack-pointer language (`safecc.Compiler.Stk`) into
+itself after which no register receives a struct or union value (`agg`):
+see `docs/planning/04-compiler.md`, pass 8, "Aggregates".
+
+* **Buffers.** Register `r` has a buffer of `Z` bytes at `gp + r * Z`,
+  where `Z` is the size of the program's largest struct or union type. A
+  register holds a struct value when its buffer holds its bytes. Stack
+  slots keep holding struct values.
+* **Kinds.** For every node, the analysis gives every location a kind
+  (`Kind`): `word` (it holds no struct value), `agg n` (a struct value of
+  `n` bytes, or no value) or `any`. The kinds are found by iteration and
+  then checked (`check`): each instruction's own conditions hold and its
+  successors' kinds are at least what it leads to. Only the check matters
+  for correctness.
+* **Copies.** Loading a struct into a location, storing one from it, and
+  moving one between a register and another location become `copy`
+  instructions (§6.5.16.1p2); a move of a word stays a move.
+* **Calls.** A struct argument or result travels in the buffer of its
+  register. A call checks that the function has the call's type
+  (§6.5.2.2p9), so the caller knows the kinds of the callee's parameters
+  and result: it checks its arguments' kinds, the callee its result's.
+  Callee-saved registers never hold a struct value, so their saves need no
+  copy; after a call, the other caller-saved registers have kind `any`.
+-/
+
+namespace safecc.Compiler.Agg
+
+open safecc.C (CType)
+open Sel (Op)
+open Stk (Instr Graph Place)
+open Flat (Temp)
+open Cfg (Node)
+
+/-! ## Kinds -/
+
+/-- What a location holds at a node. -/
+inductive Kind where
+  /-- No struct value. -/
+  | word
+  /-- A struct value of `n` bytes, or no value. -/
+  | agg (n : Nat)
+  /-- Anything. -/
+  | any
+  deriving DecidableEq, Repr, Inhabited
+
+/-- The least kind above both. -/
+def Kind.join (a b : Kind) : Kind := if a = b then a else .any
+
+/-- Whether `a` is at most `b`. -/
+def Kind.le (a b : Kind) : Bool := b == .any || a == b
+
+/-- The kinds of the locations `0` to `K.length - 1`; the rest have kind
+`any`. -/
+abbrev KMap := List Kind
+
+def KMap.get (K : KMap) (l : Nat) : Kind := List.getD K l .any
+
+def KMap.set (K : KMap) (l : Nat) (k : Kind) : KMap := List.set K l k
+
+def KMap.join (K K' : KMap) : KMap := List.zipWith Kind.join K K'
+
+def KMap.le (K K' : KMap) : Bool :=
+  K.length == K'.length && (List.zipWith Kind.le K K').all id
+
+/-- Whether a location is a callee-saved register, which never holds a
+struct value. -/
+def calleeSaved (l : Nat) : Bool := Loc.calleeRegs.contains l
+
+/-- The kind of a value of type `t`, for a parameter or a result. -/
+def kindOf (sz : CType → Nat) : CType → Kind
+  | .composite kd tag => .agg (sz (.composite kd tag))
+  | _ => .word
+
+def isComposite : CType → Bool
+  | .composite .. => true
+  | _ => false
+
+/-! ## The analysis -/
+
+section Analysis
+
+variable (sz : CType → Nat)
+
+/-- The locations an instruction mentions. -/
+def Instr.temps : Instr → List Temp
+  | .op o _ => Allocate.Op.uses o ++ o.dest.toList
+  | .cond t .. | .jumpTable t .. => [t]
+  | .ret _ (some t) => [t]
+  | _ => []
+
+/-- The number of locations a function's kinds cover. -/
+def width (g : Graph) : Nat :=
+  g.code.foldl (fun n i => (Instr.temps i).foldl (fun n t => max n (t + 1)) n) 32
+
+/-- The kinds at a function's entry: callee-saved registers and `sp` hold
+words, struct parameters are in their registers' buffers, stack slots hold
+no value yet. -/
+def entryKinds (N : Nat) (params : List CType) : KMap :=
+  (List.range N).map fun l =>
+    if 32 ≤ l || calleeSaved l || l == Stk.sp then .word
+    else if 10 ≤ l ∧ l < 10 + params.length then
+      match params[l - 10]? with
+      | some t => if isComposite t then kindOf sz t else .any
+      | none => .any
+    else .any
+
+/-- The kinds after a call of type `fty`: the caller-saved registers are
+the callee's, `a0` holds its result. -/
+def afterCall (K : KMap) (fty : CType) : KMap :=
+  let ret := match fty with
+    | .function r _ _ => kindOf sz r
+    | _ => .any
+  (List.range K.length).map fun l =>
+    if l == Abi.argReg 0 then ret
+    else if Loc.callerSaved l then .any
+    else K.get l
+
+/-- The arguments of a call of type `fty` are in their registers' buffers
+when they are structs. -/
+def argsOk (K : KMap) (fty : CType) : Bool :=
+  match fty with
+  | .function _ ps _ =>
+    ps.length ≤ Abi.nArgRegs &&
+      (ps.zipIdx.all fun (t, i) => !isComposite t || K.get (Abi.argReg i) == kindOf sz t)
+  | _ => false
+
+/-- A move of kind `k` from `s` to `d` is possible: nothing but a word goes
+to a callee-saved register, and a move between a register and a stack slot
+needs to know whether it moves a struct. -/
+def moveOk (K : KMap) (d s : Nat) : Bool :=
+  let k := K.get s
+  (!calleeSaved d || k == .word) &&
+    (k != .any || (d < 32 && s < 32) || (32 ≤ d && 32 ≤ s))
+
+/-- The kinds after an operation, or `none` if it fails its conditions. -/
+def opKinds (K : KMap) : Op → Option KMap
+  | .mv d s => if moveOk K d s then some (K.set d (K.get s)) else none
+  | .load d t _ _ =>
+    if isComposite t then
+      if calleeSaved d then none else some (K.set d (kindOf sz t))
+    else some (K.set d .word)
+  | .store t _ _ b =>
+    if isComposite t && b < 32 && K.get b != kindOf sz t then none else some K
+  | .call _ fty _ _ => if argsOk sz K fty then some (afterCall sz K fty) else none
+  | o => match o.dest with
+    | some d => some (K.set d .word)
+    | none => some K
+
+/-- The successors of an instruction with the kinds they get, or `none` if
+the instruction fails its conditions. `ret` is the function's return
+type. -/
+def succKinds (ret : CType) (K : KMap) : Instr → Option (List (Node × KMap))
+  | .jump _ s | .alloc _ s => some [(s, K)]
+  | .op o s => (opKinds sz K o).map fun K' => [(s, K')]
+  | .cond _ s1 s2 => some [(s1, K), (s2, K)]
+  | .jumpTable _ cases dflt => some ((dflt, K) :: cases.map fun c => (c.2, K))
+  | .ret _ t =>
+    let ok := if isComposite ret then t == some (Abi.argReg 0) &&
+        K.get (Abi.argReg 0) == kindOf sz ret
+      else match t with
+        | some t => K.get t == .word
+        | none => true
+    if ok then some [] else none
+  | .copy .. => none
+  | .unreachable => some []
+
+/-- No instruction mentions `gp`, which holds the buffers' address. -/
+def noGp (g : Graph) : Bool := g.code.all fun i => !(Instr.temps i).contains Stk.gp
+
+/-- One round of the iteration: join each reached node's successors'
+kinds into theirs. -/
+def round (ret : CType) (g : Graph) (ks : Array (Option KMap)) : Array (Option KMap) :=
+  (List.range g.code.size).foldl (fun ks n =>
+    match ks[n]?.join, g.code[n]? with
+    | some K, some i =>
+      match succKinds sz ret K i with
+      | some ss => ss.foldl (fun ks (s, K') =>
+          if s < ks.size then
+            ks.set! s (some (match ks[s]?.join with
+              | some K0 => K0.join K'
+              | none => K'))
+          else ks) ks
+      | none => ks
+    | _, _ => ks) ks
+
+/-- Iterate at most `fuel` rounds, until nothing changes. -/
+def iterate (ret : CType) (g : Graph) : Nat → Array (Option KMap) → Array (Option KMap)
+  | 0, ks => ks
+  | fuel + 1, ks =>
+    let ks' := round sz ret g ks
+    if ks' == ks then ks else iterate ret g fuel ks'
+
+/-- The kinds of a function: at most two changes per location and node. -/
+def kinds (f : Stk.FunDef) : Array (Option KMap) :=
+  let N := width f.body
+  let init : Array (Option KMap) := (Array.replicate f.body.code.size none).set!
+    f.body.entry (some (entryKinds sz N (f.params.map (·.2))))
+  iterate sz f.ret f.body (2 * N * f.body.code.size + 1) init
+
+/-- The check of a function's kinds: the entry's are at least the entry
+kinds, and every reached node's instruction meets its conditions and gives
+its successors at most their kinds. -/
+def check (f : Stk.FunDef) (ks : Array (Option KMap)) : Bool :=
+  let N := width f.body
+  noGp f.body &&
+  ks.size == f.body.code.size &&
+  (match ks[f.body.entry]?.join with
+    | some K => (entryKinds sz N (f.params.map (·.2))).le K
+    | none => false) &&
+  (List.range f.body.code.size).all fun n =>
+    match ks[n]?.join, f.body.code[n]? with
+    | some K, some i =>
+      K.length == N &&
+      match succKinds sz f.ret K i with
+      | some ss => ss.all fun (s, K') =>
+          match ks[s]?.join with
+          | some Ks => K'.le Ks
+          | none => false
+      | none => false
+    | none, _ => true
+    | some _, none => false
+
+end Analysis
+
+/-! ## The translation -/
+
+section Translation
+
+variable (sz : CType → Nat) (Z : Nat)
+
+/-- Where the struct value in location `l` lives: its register's buffer, or
+the stack slot. -/
+def place (l : Nat) : Place := if l < 32 then .buf (l * Z) else .slot l
+
+/-- Translate an instruction with the kinds at its node. -/
+def trInstr (K : KMap) : Instr → Instr
+  | .op (.mv d s) nx =>
+    match K.get s with
+    | .agg n => if d < 32 || s < 32 then .copy (place Z d) (place Z s) n nx else .op (.mv d s) nx
+    | _ => .op (.mv d s) nx
+  | .op (.load d t a off) nx =>
+    if isComposite t then .copy (place Z d) (.mem a off) (sz t) nx else .op (.load d t a off) nx
+  | .op (.store t a off b) nx =>
+    if isComposite t then .copy (.mem a off) (place Z b) (sz t) nx
+    else .op (.store t a off b) nx
+  | i => i
+
+def trBody (g : Graph) (ks : Array (Option KMap)) : Graph :=
+  { g with code := (List.range g.code.size).toArray.map fun n =>
+      match ks[n]?.join, g.code[n]? with
+      | some K, some i => trInstr sz Z K i
+      | _, some i => i
+      | _, none => .unreachable }
+
+end Translation
+
+/-- The size of the largest struct or union type of a program. -/
+def maxSize (sz : CType → Nat) (cs : List safecc.C.CompositeDef) : Nat :=
+  cs.foldl (fun n d => max n (sz (.composite d.kind d.tag))) 0
+
+/-- Translate a program for target `t`, or say which function fails the
+check. -/
+def trProg (t : safecc.Target) (prog : Stk.Program) : Except String Stk.Program :=
+  let sz := Stack.sizeOf t prog.composites
+  let Z := maxSize sz prog.composites
+  match prog.funs.find? fun f => !check sz f (kinds sz f) with
+  | some f => .error s!"agg: the struct values of {f.name} do not fit the check"
+  | none => .ok { prog with funs := prog.funs.map fun f =>
+      { f with body := trBody sz Z f.body (kinds sz f) } }
+
+end safecc.Compiler.Agg

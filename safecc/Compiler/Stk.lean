@@ -26,6 +26,12 @@ how automatic objects get their addresses.
   gives them. The machine keeps the slots of these allocations, and only
   of these, to find a function by its address; nothing else allocates.
 
+* **Copies.** `copy dst src n` copies `n` bytes between an object, the
+  compiler's buffers and a stack slot holding a struct value: the second
+  translation of pass 8 (`safecc.Compiler.Agg`) uses them to keep struct
+  values out of registers. The buffers lie at `gp` (`x3`), above every
+  object; only a `copy` reaches them.
+
 `la` still names a variable, but only static ones remain: their addresses
 are fixed at start-up.
 -/
@@ -40,6 +46,21 @@ open Cfg (Node)
 
 /-- The stack pointer `sp` (`x2`). -/
 def sp : Nat := 2
+
+/-- The global pointer `gp` (`x3`): the address of the compiler's buffers
+for struct values (see `Agg`). -/
+def gp : Nat := 3
+
+/-- A place a `copy` reads or writes. -/
+inductive Place where
+  /-- The bytes at the word in location `t` plus `off`: an object the
+  program may access (`Raw.access`). -/
+  | mem (t : Temp) (off : Int)
+  /-- The bytes at `gp` plus `off`: the compiler's buffers. -/
+  | buf (off : Nat)
+  /-- The struct value in stack slot `l` (a location from 32 on). -/
+  | slot (l : Nat)
+  deriving Inhabited
 
 /-- Instructions. -/
 inductive Instr where
@@ -56,6 +77,9 @@ inductive Instr where
   | alloc (n : Nat) (s : Node)
   /-- Free `n` bytes of the stack and return the value in `t`. -/
   | ret (n : Nat) (t : Option Temp)
+  /-- Copy `n` bytes from `src` to `dst` (assignment of a struct value,
+  §6.5.16.1p2) and continue at `s`. -/
+  | copy (dst src : Place) (n : Nat) (s : Node)
   | unreachable
   deriving Inhabited
 
@@ -103,6 +127,43 @@ def alloc (n : Nat) (regs : Regs) : Act Regs :=
 
 variable (ctx : Ctx Graph)
 
+/-- The address of `t` plus `off`, as `Raw.Op.eval` computes it for loads
+and stores. -/
+def memAddr (r : Regs) (t : Temp) (off : Int) : Nat :=
+  Sel.ofInt (Raw.xlen ctx) ((r t).bits (Raw.xlen ctx) + off)
+
+/-- Read `n` bytes from a place. -/
+def readPlace (r : Regs) (p : Place) (n : Nat) : Act (List UInt8) :=
+  match p with
+  | .mem t off => do
+    let a := memAddr ctx r t off
+    Raw.access a n
+    return (← get).read a n
+  | .buf off =>
+    match r gp with
+    | .int g => return (← get).read (g + off) n
+    | _ => stuck "stk: no buffers"
+  | .slot l =>
+    match r l with
+    | .agg bs => if bs.length = n then pure bs else stuck "stk: struct size"
+    | _ => stuck "stk: no struct in the slot"
+
+/-- Write bytes to a place, with registers `regs` and slots `slots`. -/
+def writePlace (regs slots : Regs) (p : Place) (bs : List UInt8) : Act (Regs × Regs) :=
+  match p with
+  | .mem t off => do
+    let a := memAddr ctx (Raw.view regs slots) t off
+    Raw.access a bs.length
+    modify fun m => m.write a bs
+    pure (regs, slots)
+  | .buf off =>
+    match regs gp with
+    | .int g => do
+      modify fun m => m.write (g + off) bs
+      pure (regs, slots)
+    | _ => stuck "stk: no buffers"
+  | .slot l => pure (Raw.write regs slots l (.agg bs))
+
 /-- One transition (`Raw.step`). -/
 def step : State → Act State
   | .run a regs stk =>
@@ -136,6 +197,10 @@ def step : State → Act State
         let regs ← free n regs
         let v ← Raw.leaveFun ctx a.fd [] (t.map r)
         pure (.ret (regs.set (Abi.argReg 0) v) stk)
+      | .copy dst src n s => do
+        let bs ← readPlace ctx r src n
+        let w ← writePlace ctx regs a.slots dst bs
+        pure (.run { a with pc := s, slots := w.2 } w.1 stk)
       | .unreachable => stuck "stk: unreachable"
   | .call fty fv regs stk => do
     let fd ← Raw.lookupFun ctx (fv.bits (Raw.xlen ctx))
@@ -180,11 +245,12 @@ def stackPlatform (pf : Platform) (top : Nat) : Platform := { pf with place := .
 
 /-- Run `int main(void)` for at most `steps` transitions, with the stack
 below `top`: its exit status. Start-up places static objects and functions
-with the stack oracle; the stack pointer starts below them. -/
+with the stack oracle; the stack pointer starts below them, and `gp` holds
+`top`, above which lie the compiler's buffers. -/
 def runProgram (t : safecc.Target) (prog : Program) (top : Nat) (steps : Nat := 10000000)
     (pf : Platform := {}) : Except Stop Int := do
   let (ctx, m, mainPtr) ← startProgram t prog (stackPlatform pf top)
-  let regs := Regs.init.set sp (.int (Placement.sp top m.slots))
+  let regs := (Regs.init.set sp (.int (Placement.sp top m.slots))).set gp (.int top)
   match run ctx steps (.call safecc.C.mainType (.int mainPtr.addr) regs [])
       (initMem m (Placement.sp top m.slots)) with
   | .ok (.ret regs [], _) =>
