@@ -196,3 +196,15 @@ unambiguous. The oracle's interface (slots in, base address out), the
 `fits` check and the separation invariant were designed for this project;
 the papers were used for the idea only, not for definitions or proofs.
 - **Added:** 2026-12-11.
+
+## Pass 4: the selection language and instruction selection (`safecc/Compiler/Sel.lean`, `safecc/Compiler/Select.lean`)
+
+The operations and their results (wrap-around modulo `2^XLEN`, division by
+zero and signed division overflow) follow the RISC-V Unprivileged ISA
+specification, chapters on the RV32I/RV64I base integer instruction sets
+and the "M" extension. The word representation of C integers follows the C
+standard (§6.2.6.2, §6.3.1.3). The intermediate language, the ghost
+integer/pointer tags, the wrapping scheme and the chain expansion of graph
+nodes were designed for this project; no other compiler's instruction
+selector or intermediate language was consulted.
+- **Added:** 2026-12-11.

@@ -86,6 +86,34 @@ def main (args : List String) : IO UInt32 := do
     else
       IO.println s!"reg     FAIL {t.name}: got {describe rr} / {describe rrg}, interpreter {describe r}"
       failures := failures + 1
+    -- and the program after instruction selection (pass 4), on RV64 and,
+    -- where it needs no 64-bit integers in registers, on RV32 (against the
+    -- interpreter on RV32)
+    let gr := Compiler.CfgGen.trProg fr
+    if safe then
+      let rs := Compiler.Sel.runProgram Target.rv64 (Compiler.Select.trProg Target.rv64 gr)
+      if describe rs == describe r then
+        IO.println s!"sel     ok   {t.name}: {describe rs}"
+      else
+        IO.println s!"sel     FAIL {t.name}: got {describe rs}, interpreter {describe r}"
+        failures := failures + 1
+      let r32 := runProgram Target.rv32 t.prog
+      let defined32 := match r32 with
+        | .ok _ => true
+        | .error _ => false
+      if !defined32 then
+        IO.println s!"sel32   skip {t.name}: {describe r32} on RV32"
+      else if Compiler.Select.supported Target.rv32 gr then
+        let rs32 := Compiler.Sel.runProgram Target.rv32 (Compiler.Select.trProg Target.rv32 gr)
+        if describe rs32 == describe r32 then
+          IO.println s!"sel32   ok   {t.name}: {describe rs32}"
+        else
+          IO.println s!"sel32   FAIL {t.name}: got {describe rs32}, interpreter {describe r32}"
+          failures := failures + 1
+      else
+        IO.println s!"sel32   skip {t.name}: 64-bit integers"
+    else
+      IO.println s!"sel     skip {t.name}: undefined behaviour"
     IO.FS.writeFile s!"{dir}/{t.name}.c" (Print.program DataModel.lp64 t.prog)
     lines := lines.push <| match t.expect with
       | .exit c => s!"{t.name} exit {c % 256}"

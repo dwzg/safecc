@@ -21,6 +21,8 @@ import safecc.Compiler.CfgGen
 import safecc.Compiler.CfgSpec
 import safecc.Compiler.CfgProof
 import safecc.Compiler.Pipeline
+import safecc.Compiler.Sel
+import safecc.Compiler.Select
 import safecc.Compiler.Registerise
 import safecc.Compiler.RegMem
 import safecc.Compiler.RegAct

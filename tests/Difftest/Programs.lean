@@ -361,6 +361,59 @@ def volatileCounter : Test := ⟨"volatile_counter", { funs := [
 
 /-! ## Programs with undefined behaviour -/
 
+/-- Integer arithmetic at every width and signedness: unsigned
+wrap-around, signed division and remainder, both right shifts, unsigned
+comparisons, narrowing conversions, `long` and `unsigned long` arithmetic,
+and pointer differences and comparisons. Each result is folded into the
+`unsigned` hash `h` (`h = h * 31 + e`, wrapping). -/
+def intOps : Test :=
+  let tULong : CType := .int .ulong
+  let tUChar : CType := .int .uchar
+  let tSChar : CType := .int .schar
+  let mix (e : Expr) : Stmt := set "h" (add (mul (rd "h" tUInt) (u 31) .uint) e .uint) tUInt
+  let toU (t : CType) (e : Expr) : Expr := .cast t tUInt e
+  let lng (v : Int) : Expr := .intConst .long v
+  ⟨"int_ops", { funs := [
+    mainFn [("h", tUInt), ("u", tUInt), ("s", tInt), ("l", tLong), ("ul", tULong),
+            ("c", tUChar), ("sc", tSChar), ("a", .array tInt 4), ("p", ptr tInt)] (seqs [
+      set "h" (u 7) tUInt,
+      set "u" (u 4000000000) tUInt,
+      set "u" (add (rd "u" tUInt) (rd "u" tUInt) .uint) tUInt,
+      mix (rd "u" tUInt),
+      set "s" (.unop .neg .int (i 7)),
+      mix (toU tInt (div (rd "s") (i 2))),
+      mix (toU tInt (rem (rd "s") (i 2))),
+      mix (toU tInt (.binop .shr .int (rd "s") (i 1))),
+      mix (.binop .shr .uint (rd "u" tUInt) (i 3)),
+      mix (toU tInt (.cmp .gt .uint (rd "u" tUInt) (u 5))),
+      mix (toU tInt (lt (rd "s") (i 0))),
+      mix (div (rd "u" tUInt) (u 7) .uint),
+      mix (rem (rd "u" tUInt) (u 7) .uint),
+      set "l" (mul (.cast tInt tLong (rd "s")) (lng 1000000000000) .long) tLong,
+      mix (toU tLong (.binop .shr .long (rd "l" tLong) (i 20))),
+      mix (toU tLong (div (rd "l" tLong) (lng 3) .long)),
+      set "ul" (.cast tLong tULong (rd "l" tLong)) tULong,
+      mix (toU tULong (.binop .shr .ulong (rd "ul" tULong) (i 40))),
+      mix (toU tInt (.cmp .gt .ulong (rd "ul" tULong) (.intConst .ulong 5))),
+      set "c" (.cast tInt tUChar (i 300)) tUChar,
+      .expr (.assignOp .uchar .add .int false (.var "c") (i 250)),
+      mix (toU tUChar (rd "c" tUChar)),
+      set "sc" (.cast tInt tSChar (i 200)) tSChar,
+      mix (toU tInt (.cast tSChar tInt (rd "sc" tSChar))),
+      mix (.unop .bnot .uint (rd "u" tUInt)),
+      mix (toU tInt (.unop .neg .int (rd "s"))),
+      mix (.binop .shl .uint (rd "u" tUInt) (i 4)),
+      set "p" (.ptrAdd tInt (.decay (.var "a")) (i 3)) (ptr tInt),
+      mix (toU tLong (.ptrDiff tInt (rd "p" (ptr tInt)) (.decay (.var "a")))),
+      mix (toU tULong (sub (.cast (ptr tInt) tULong (rd "p" (ptr tInt)))
+                           (.cast (ptr tInt) tULong (.decay (.var "a"))) .ulong)),
+      mix (toU tInt (.ptrCmp .gt (rd "p" (ptr tInt)) (.decay (.var "a")))),
+      switchI (rd "s") (seqs [
+        caseL (-7) (seqs [mix (u 1), .break]),
+        dflt (mix (u 2))]),
+      ret (.cast tUInt tInt (rem (rd "h" tUInt) (u 251) .uint))])] },
+  .exit 45⟩
+
 def ubOverflow : Test := ⟨"ub_signed_overflow", { funs := [
     mainFn [("x", tInt)] (seqs [set "x" (i 2147483647), set "x" (add (rd "x") (i 1)), ret (i 0)])] },
   .ub .signedOverflow true⟩
@@ -417,7 +470,7 @@ def ubGotoUninit : Test := ⟨"ub_goto_uninit", { funs := [
 def all : List Test :=
   [sum100, factorial, arrayWalk, structByValue, conversions, swap, globals, primes,
    shortCircuit, linkedList, bubbleSort, gcd,
-   switchBasic, switchNoMatch, duff, gotoLoops, gotoIntoBlock, volatileCounter,
+   switchBasic, switchNoMatch, duff, gotoLoops, gotoIntoBlock, volatileCounter, intOps,
    ubOverflow, ubOutOfBounds, ubDangling, ubDivZero, ubUninit, ubShift, ubPtrArith,
    ubGotoUninit]
 

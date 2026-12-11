@@ -316,6 +316,10 @@ exist.
    has no UB under any oracle (out of memory allowed), and to prove that
    the target behaves as the source does under the oracle that the
    target's layout defines, running out of memory where it does.
-6. Pass 4 (Select) on RV64. First the typing checks above in the C
-   semantics (passes 1–3 re-proved), then the `Sel` language, the
-   translator, its test on the corpus, and the simulation.
+6. Pass 4 (Select) on RV64. Done: the typing checks above in the C
+   semantics (passes 1–3 re-proved), member addresses taken modulo the
+   address space (as `Sel`'s `add` does), the language
+   `safecc.Compiler.Sel`, and the translator `safecc.Compiler.Select`
+   (`trProg`, with `supported` refusing 64-bit integers on RV32), tested
+   on the corpus on RV64 and RV32 against the interpreter (new program
+   `int_ops`). Open: the simulation proof.

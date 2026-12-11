@@ -314,10 +314,13 @@ def lookupVar (ctx : Ctx B) (env : Env) (x : Ident) : Act Pointer :=
   | some p => pure p
   | none => stuck s!"unknown object {x}"
 
-/-- The member `f` of the struct or union at `p` (§6.5.2.3p3). -/
+/-- The member `f` of the struct or union at `p` (§6.5.2.3p3). The address
+is taken modulo the address space (`2^(8 · sizeof(void *))`), as for
+integer-to-pointer conversion; it differs from `p.addr + o` only for a
+pointer that designates no object, which cannot be dereferenced. -/
 def memberPtr (ctx : Ctx B) (p : Pointer) (k : CompositeKind) (tag f : String) : Act Pointer :=
   match memberOffset? ctx.tenv k tag f with
-  | some (o, _) => pure { p with addr := p.addr + o }
+  | some (o, _) => pure { p with addr := (p.addr + o) % 2 ^ (8 * ctx.dm.sizeofPointer) }
   | none => stuck s!"unknown member {f}"
 
 def constVal (ctx : Ctx B) (k : IntKind) (v : Int) : Act Value :=
