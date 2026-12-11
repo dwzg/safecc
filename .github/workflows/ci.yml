@@ -31,6 +31,9 @@ jobs:
             lean-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lakefile.toml', 'lake-manifest.json') }}-
             lean-${{ hashFiles('lean-toolchain') }}-
 
+      - name: Install QEMU user-mode emulation
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-user
+
       - name: Build, test, lint
         run: scripts/ci.sh
 

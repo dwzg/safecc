@@ -419,3 +419,18 @@ step, the equality of runs, and pass 10's argument that its stores avoid
 the code (checked at link time by `Emit.funsClear` and `Emit.link`) were
 written for this project.
 - **Added:** 2026-12-11.
+
+## ELF executables (`safecc/Rv/Elf.lean`, `safecc/Compiler/EmitElf.lean`)
+
+The file layout follows the System V Application Binary Interface, chapters
+"Object Files" ("ELF Header", "Program Header") and "Program Loading": the
+identification bytes, the header and program-header fields and their
+order for each class, `PT_LOAD`, the zero fill from `p_filesz` to
+`p_memsz`, and offsets congruent to addresses modulo the page size.
+`EM_RISCV` (243) and `e_flags` follow the RISC-V ELF psABI specification.
+The start-up code's system call (`exit`, number 93, status in `a0`)
+follows Linux's RISC-V system-call convention, as QEMU's user-mode
+emulation implements it. The writer, the reader and the proofs were
+written for this project. `llvm-readelf` and `qemu-riscv64`/`qemu-riscv32`
+serve only as test tools, and no code of them was used.
+- **Added:** 2026-12-11.

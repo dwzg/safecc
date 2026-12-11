@@ -18,10 +18,14 @@ has:
 - a small machine model of RV64 and RV32 (`safecc.Rv`), which fetches
   and decodes its instructions from memory and against which the last
   pass is proved, an instruction encoder with a proved decoder, and an
-  assembly printer.
+  assembly printer;
+- an ELF writer, with the proof that a loader reads back the image it
+  wrote, and the executable of a linked program, whose loaded bytes are
+  proved to be the start state of the last pass's theorem.
 
 The interpreter is differentially tested against gcc and clang, and the
-passes against the interpreter on that corpus, on RV64 and RV32. The machine model
+passes against the interpreter on that corpus, on RV64 and RV32. The
+executables of the corpus also run under QEMU's RISC-V emulation. The machine model
 is our own; proving it agrees with the Sail model of RISC-V is the next
 milestone. The proof holds for programs
 that pass the compiler's checks and the selector's support test.

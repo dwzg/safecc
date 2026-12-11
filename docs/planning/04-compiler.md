@@ -628,8 +628,9 @@ the instructions we emit (decision of 2026-12-11).
   - *State.* A machine state has a `pc`, 32 `XLEN`-bit registers (`x0`
     reads as zero), a byte at every address, and the trace.
   - *Code.* Code is fetched from a read-only map from addresses to decoded
-    instructions, kept apart from the data memory. The ELF writer comes
-    later (T1 in `01-foundations.md`).
+    instructions, kept apart from the data memory. A second machine
+    fetches it from memory (see "Fetching from memory" below), and the
+    ELF writer puts it in an executable (see "ELF executables" below).
   - *Read-only memory.* The configuration names read-only bytes; a store
     to one faults (an access fault).
   - *Misaligned accesses* are performed byte by byte, which the
@@ -777,6 +778,24 @@ the instructions we emit (decision of 2026-12-11).
     from `top`, above the trampolines and below the text. Its theorem
     then holds on the machine that fetches from memory
     (`EmitProof.emit_correct_fetch`).
+  - *ELF executables* (part of T1 in `01-foundations.md`). `safecc.Rv.Elf`
+    writes an image (entry point and `PT_LOAD` segments) as an ELF file
+    for RV32 or RV64, and states what a loader reads from a file
+    (`Elf.parse`, `Image.mem`). Reading a written file gives the image
+    back (`Elf.parse_write`).
+    - `Emit.elfImage` builds the executable of a linked program. It has
+      three segments: the stack, the objects with the trampolines and
+      the frames (writable and executable), and the text with the
+      start-up code.
+    - From the stack's base to the end of the code, the loaded bytes are
+      those of the start state `Emit.initState` (`Emit.elfFile_spec`).
+    - The start-up code is not proved. It sets `sp`, `gp` and `tp` as
+      the start state does, calls `main` and passes its result to
+      Linux's `exit`.
+    - The differential test runs every corpus executable under
+      `qemu-riscv64` and `qemu-riscv32`, and checks its exit status.
+    - Still open: the bytes from `lo` up are proved, but the start-up
+      code and the loader's own placement are tested, not proved.
 
 ## Order of work
 
@@ -935,4 +954,6 @@ the instructions we emit (decision of 2026-12-11).
        Next: the open points above. Function allocations are out of the
        access check, instructions have a proved encoding, and the
        theorem holds on a machine that fetches its read-only code from
-       memory. The Sail bridge remains.
+       memory. Linked programs are written as ELF executables, whose
+       loaded bytes are proved to be the start state, and they run
+       under QEMU. The Sail bridge remains.

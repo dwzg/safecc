@@ -1,0 +1,54 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.Rv.Elf
+import safecc.Compiler.EmitElf
+
+/-!
+# ELF executables
+
+The header and program headers `Elf.write` produces, read back by
+`Elf.parse`, for both classes, and the start-up code's final instructions
+against the words `llvm-mc --show-encoding` gives.
+-/
+
+namespace ElfTests
+
+open safecc.Rv safecc.Rv.Elf
+
+def seg : Segment := { vaddr := 0x10010, data := [1, 2, 3], memsz := 0x2000, flags := 5 }
+def bss : Segment := { vaddr := 0x20000, data := [], memsz := 0x1000, flags := 6 }
+def img64 : Image := { xlen := 64, entry := 0x10010, segs := [seg, bss] }
+def img32 : Image := { xlen := 32, entry := 0x10010, segs := [seg, bss] }
+
+-- the identification: magic number, class, little-endian, version 1
+#guard (write img64).take 8 = [0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0]
+#guard (write img32).take 8 = [0x7f, 0x45, 0x4c, 0x46, 1, 1, 1, 0]
+-- e_type ET_EXEC, e_machine EM_RISCV
+#guard ((write img64).drop 16).take 4 = [2, 0, 0xf3, 0]
+-- e_phoff right after the header; e_phnum 2
+#guard ((write img64).drop 32).take 8 = [64, 0, 0, 0, 0, 0, 0, 0]
+#guard ((write img64).drop 56).take 2 = [2, 0]
+#guard ((write img32).drop 28).take 4 = [52, 0, 0, 0]
+#guard ((write img32).drop 44).take 2 = [2, 0]
+-- each segment's bytes at an offset congruent to its address modulo 4096
+#guard ((write img64).drop (4096 + 16)).take 3 = [1, 2, 3]
+#guard ((write img32).drop (4096 + 16)).take 3 = [1, 2, 3]
+#guard (write img64).length = 2 * 4096
+-- read back
+#guard parse (write img64) = some img64
+#guard parse (write img32) = some img32
+#guard fits img64 && fits img32
+#guard !fits { img32 with entry := 2 ^ 32 }
+-- the loaded bytes: the file's, then zeros, then nothing
+#guard img64.mem 0x10011 = some 2
+#guard img64.mem 0x10013 = some 0
+#guard img64.mem 0x20fff = some 0
+#guard img64.mem 0x21000 = none
+#guard img64.mem 0x1000f = none
+-- a file that is not RISC-V
+#guard parse ((write img64).set 18 0x3e) = none
+
+-- the start-up code ends with `jalr ra, 0(ra)`, `li a7, 93` and `ecall`
+#guard (safecc.Compiler.Emit.startCode 64 0 0 0 0).drop (4 * 4) =
+  [0xe7, 0x80, 0x00, 0x00, 0x93, 0x08, 0xd0, 0x05, 0x73, 0x00, 0x00, 0x00]
+
+end ElfTests

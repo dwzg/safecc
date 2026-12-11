@@ -17,6 +17,7 @@ import safecc.Rv.Exec
 import safecc.Rv.Print
 import safecc.Rv.Encode
 import safecc.Rv.Fetch
+import safecc.Rv.Elf
 import safecc.Compiler.Source
 import safecc.Compiler.Flat
 import safecc.Compiler.Flatten
@@ -96,6 +97,7 @@ import safecc.Compiler.EmitCtl
 import safecc.Compiler.EmitCopy
 import safecc.Compiler.EmitCall
 import safecc.Compiler.EmitThm
+import safecc.Compiler.EmitElf
 import safecc.Compiler.Registerise
 import safecc.Compiler.RegMem
 import safecc.Compiler.RegAct

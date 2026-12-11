@@ -10,6 +10,7 @@ import safecc_tests.Allocate
 import safecc_tests.Rv
 import safecc_tests.Encode
 import safecc_tests.Emit
+import safecc_tests.Elf
 /-!
 # safecc tests
 

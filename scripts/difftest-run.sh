@@ -4,7 +4,9 @@
 # Run-time differential test. Each corpus program (tests/Difftest/Programs.lean):
 #   1. runs in safecc's reference interpreter, which must give the expected
 #      outcome;
-#   2. has its RISC-V code (compiler pass 10) assembled by llvm-mc, if present;
+#   2. has its RISC-V code (compiler pass 10) assembled by llvm-mc, if present,
+#      and its ELF executable run under qemu-riscv64 and qemu-riscv32, if
+#      present, which must exit with the expected status;
 #   3. is printed as C. Defined programs are compiled with gcc and clang
 #      (-O0 and -O2, -funsigned-char to match the RISC-V LP64 data model) and
 #      must exit with the same status. UB programs whose UB a sanitizer can see
@@ -47,6 +49,32 @@ if command -v "$LLVM_MC" >/dev/null 2>&1; then
 else
   echo "asm     skip $LLVM_MC not found"
 fi
+
+# The ELF executables of pass 10's code (Compiler.Emit.elfFile) must run
+# under QEMU's user-mode emulation and exit with the expected status: the
+# code runs on an independent implementation of RISC-V, not only on
+# safecc's own model (safecc.Rv).
+n=0
+for pair in "rv64 qemu-riscv64" "rv32 qemu-riscv32"; do
+  set -- $pair
+  if ! command -v "$2" >/dev/null 2>&1; then
+    echo "qemu    skip $2 not found"
+    continue
+  fi
+  while read -r name kind a b; do
+    [ "$kind" = exit ] || continue
+    elf="$dir/$name.$1.elf"
+    [ -e "$elf" ] || continue
+    chmod +x "$elf"
+    set +e; timeout 60 "$2" "$elf"; status=$?; set -e
+    if [ "$status" -ne "$a" ]; then
+      echo "qemu    FAIL $name ($1): exit $status, expected $a"
+      exit 1
+    fi
+    n=$((n + 1))
+  done < "$dir/expectations.txt"
+done
+echo "qemu    ok   $n executables exited as expected"
 
 compilers=()
 for c in gcc clang; do command -v "$c" >/dev/null 2>&1 && compilers+=("$c"); done
