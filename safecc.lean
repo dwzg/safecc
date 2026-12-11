@@ -84,6 +84,10 @@ import safecc.Compiler.EmitSeq
 import safecc.Compiler.EmitLi
 import safecc.Compiler.EmitOps
 import safecc.Compiler.EmitCode
+import safecc.Compiler.EmitRel
+import safecc.Compiler.EmitNode
+import safecc.Compiler.EmitKeep
+import safecc.Compiler.EmitOp
 import safecc.Compiler.Registerise
 import safecc.Compiler.RegMem
 import safecc.Compiler.RegAct

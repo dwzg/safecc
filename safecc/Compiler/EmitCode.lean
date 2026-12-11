@@ -96,6 +96,20 @@ theorem code_node (its : Array (List Item)) (b : Nat) {n j : Nat} (hn : n < its.
   simp [Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hn, hj,
     nodeOff_eq its (Nat.le_of_lt hn)]
 
+theorem lenSum_le {α : Type} (g : Nat → List α) {n N : Nat} (h : n ≤ N) : lenSum g n ≤ lenSum g N := by
+  induction N with
+  | zero => rw [Nat.le_zero.1 h]; exact Nat.le_refl _
+  | succ N ih =>
+    by_cases hn : n = N + 1
+    · subst hn; exact Nat.le_refl _
+    · rw [lenSum_succ]; have := ih (by omega); omega
+
+theorem nodeOff_mono (its : Array (List Item)) {n : Nat} (h : n ≤ its.size) :
+    nodeOff its n ≤ nodeOff its its.size := by
+  rw [nodeOff_eq its h, nodeOff_eq its (Nat.le_refl _)]
+  have := lenSum_le (fun m => its.getD m []) h
+  omega
+
 theorem length_code (its : Array (List Item)) (b : Nat) :
     4 * (code its b).length = nodeOff its its.size := by
   unfold code
@@ -118,6 +132,7 @@ theorem layout_fun : ∀ {b : Nat} {fs : List (Nat × Stk.FunDef)} {text : List 
     ∃ k p, base id = some p ∧
       (∀ i, i < (code (items X W E f) (b + 4 * k)).length →
         text[k + i]? = (code (items X W E f) (b + 4 * k))[i]?) ∧
+      k + (code (items X W E f) (b + 4 * k)).length ≤ text.length ∧
       (∀ e ∈ trampoline p (b + 4 * k + nodeOff (items X W E f) f.body.entry), e ∈ tr)
   | b, [], text, tr, _, id, f, hm => by simp at hm
   | b, (id', f') :: fs, text, tr, h, id, f, hm => by
@@ -136,19 +151,23 @@ theorem layout_fun : ∀ {b : Nat} {fs : List (Nat × Stk.FunDef)} {text : List 
         obtain ⟨rfl, rfl⟩ := h
         simp only [List.mem_cons, Prod.mk.injEq] at hm
         rcases hm with ⟨rfl, rfl⟩ | hm
-        · refine ⟨0, p', hb, fun i hi => ?_, fun e he => ?_⟩
+        · refine ⟨0, p', hb, fun i hi => ?_, by simp, fun e he => ?_⟩
           · simp only [Nat.mul_zero, Nat.add_zero, Nat.zero_add] at hi ⊢
             rw [List.getElem?_append_left hi]
           · simp only [Nat.mul_zero, Nat.add_zero] at he
             exact List.mem_append_left _ he
-        · obtain ⟨k, p, hp, hc, ht⟩ := layout_fun hl hm
-          refine ⟨(code (items X W E f') b).length + k, p, hp, fun i hi => ?_, fun e he => ?_⟩
+        · obtain ⟨k, p, hp, hc, hk, ht⟩ := layout_fun hl hm
+          refine ⟨(code (items X W E f') b).length + k, p, hp, fun i hi => ?_, ?_, fun e he => ?_⟩
           · rw [show b + 4 * ((code (items X W E f') b).length + k) =
               b + 4 * (code (items X W E f') b).length + 4 * k by omega] at hi ⊢
             rw [show (code (items X W E f') b).length + k + i =
               (code (items X W E f') b).length + (k + i) by omega,
               List.getElem?_append_right (by omega), Nat.add_sub_cancel_left]
             exact hc i hi
+          · rw [show b + 4 * ((code (items X W E f') b).length + k) =
+              b + 4 * (code (items X W E f') b).length + 4 * k by omega]
+            simp only [List.length_append]
+            omega
           · apply List.mem_append_right
             apply ht
             rw [show b + 4 * (code (items X W E f') b).length + 4 * k =
@@ -199,7 +218,8 @@ theorem link_eq (h : link t ctx base TB = .ok c) :
     ∃ text tr, layout t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) base TB ctx.funcs =
       .ok (text, tr) ∧ c = { TB, text, tramps := tr } ∧
       (∀ i ∈ text, i.valid t.xlen = true) ∧ (∀ e ∈ tr, e.2.valid t.xlen = true) ∧
-      (∀ e ∈ tr, e.1 + 4 < TB) ∧ (tr.map (·.1)).Nodup ∧ TB + 4 * text.length < 2 ^ t.xlen := by
+      (∀ e ∈ tr, e.1 + 4 < TB) ∧ (tr.map (·.1)).Nodup ∧ TB + 4 * text.length < 2 ^ t.xlen ∧
+      TB % 4 = 0 := by
   unfold link at h
   cases hl : layout t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) base TB ctx.funcs with
   | error e => rw [hl] at h; cases h
@@ -221,7 +241,9 @@ theorem link_eq (h : link t ctx base TB = .ok c) :
             List.any_eq_true, not_exists, not_and] at h1
           simp only [Bool.or_eq_true, Bool.not_eq_true', not_or, Bool.not_eq_false,
             List.all_eq_true, decide_eq_true_eq] at h2
-          refine ⟨text, tr, rfl, rfl, ?_, ?_, ?_, ?_, by omega⟩
+          simp only [Bool.or_eq_true, decide_eq_true_eq, bne_iff_ne, ne_eq, not_or,
+            Decidable.not_not] at h3
+          refine ⟨text, tr, rfl, rfl, ?_, ?_, ?_, ?_, by omega, h3.2⟩
           · intro i hi
             have := h1.1 i hi
             simpa using this
@@ -260,12 +282,16 @@ theorem link_fun (h : link t ctx base TB = .ok c) {id : Nat} {f : Stk.FunDef}
               4 * j)) ∧
         bf + nodeOff (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) n + 4 * j + 4 <
           2 ^ t.xlen) ∧
+      (∀ n, n ≤ (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f).size →
+        bf + nodeOff (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) n < 2 ^ t.xlen) ∧
+      bf % 4 = 0 ∧
       (∀ e ∈ trampoline p
           (bf + nodeOff (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) f.body.entry),
         c.code e.1 = some e.2) := by
-  obtain ⟨text, tr, hl, rfl, -, -, hlo, hnd, hx⟩ := link_eq h
-  obtain ⟨k, p, hp, hc, ht⟩ := layout_fun hl hm
-  refine ⟨TB + 4 * k, p, hp, by omega, fun n hn j hj => ?_, fun e he => ?_⟩
+  obtain ⟨text, tr, hl, rfl, -, -, hlo, hnd, hx, h4⟩ := link_eq h
+  obtain ⟨k, p, hp, hc, hk, ht⟩ := layout_fun hl hm
+  refine ⟨TB + 4 * k, p, hp, by omega, fun n hn j hj => ?_, fun n hn => ?_, by omega,
+    fun e he => ?_⟩
   · have hcn := code_node (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f)
       (TB + 4 * k) hn hj
     have hi : nodeOff (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) n / 4 + j <
@@ -285,6 +311,10 @@ theorem link_fun (h : link t ctx base TB = .ok c) {id : Nat} {f : Stk.FunDef}
         4 * j - TB) / 4 =
         k + (nodeOff (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) n / 4 + j) by omega]
     exact htx
+  · have h1 := nodeOff_mono (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) hn
+    have h2 := length_code (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f)
+      (TB + 4 * k)
+    omega
   · have hmem := ht e he
     have hlt := hlo e hmem
     unfold Linked.code

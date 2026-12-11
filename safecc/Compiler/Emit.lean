@@ -448,7 +448,7 @@ base of each function's allocation (`base`), and the text base `TB`: each
 function's body, one after another from `TB`, and its trampoline. Fails if
 an instruction cannot be encoded (`Rv.Instr.valid`), a trampoline is not
 below the text or shares an address with another, or the text leaves the
-address space. -/
+address space or does not start at a multiple of 4. -/
 def link (t : safecc.Target) (ctx : Ctx Graph) (base : Nat → Option Nat) (TB : Nat) :
     Except String Linked :=
   match layout t.xlen t.dataModel.sizeofPointer (envOf t ctx) base TB ctx.funcs with
@@ -458,8 +458,8 @@ def link (t : safecc.Target) (ctx : Ctx Graph) (base : Nat → Option Nat) (TB :
       .error "emit: an immediate does not fit its instruction"
     else if !(tramps.all fun (a, _) => a + 4 < TB) || !(tramps.map (·.1)).Nodup then
       .error "emit: the trampolines overlap"
-    else if 2 ^ t.xlen ≤ TB + 4 * text.length then
-      .error "emit: the text leaves the address space"
+    else if 2 ^ t.xlen ≤ TB + 4 * text.length || TB % 4 != 0 then
+      .error "emit: the text leaves the address space or is not aligned"
     else .ok { TB, text, tramps }
 
 /-- The linked code as assembly text: the text from `TB`, then each

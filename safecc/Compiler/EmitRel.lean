@@ -1,0 +1,232 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.Compiler.EmitCode
+
+/-!
+# Pass 10, emit: the simulation relation
+
+A state of the stack-pointer machine, with its memory `M`, and a state `s`
+of the RISC-V model are related when:
+
+* **registers** other than `x0`, `ra` and `t4` hold the bits of the
+  source's (0 where it holds no word), the source's words are below
+  `2 ^ XLEN`, and `gp` holds `top` (`RG`);
+* **memory** below the return addresses, `FB + R`, is the source's
+  (`MR`), and the source's objects lie below `top` (`MI`);
+* **events** are the source's device events;
+* **control** (`SS`): a running activation's node is at its address in its
+  function's code (`Placed`); its frame is open between the prologue and
+  the release, with its return address in the region of return addresses
+  (`RaAt`), and closed at the entry and at a `ret`, with its return
+  address in `ra`. Each suspended activation's frame is open, and the
+  address its callee returns to holds a jump to its node (`RetTo`, `SK`).
+-/
+
+namespace safecc.Compiler.EmitProof
+
+open safecc.C (Ctx Slot)
+open Rv (Instr Reg State Config)
+open Emit (items nodeOff Linked reg owned)
+open Stk (Graph Activation)
+
+section Defs
+
+variable (t : safecc.Target) (ctx : Ctx Graph) (c : Linked) (B FB top : Nat)
+
+/-- The items of a function's nodes. -/
+abbrev its (f : Stk.FunDef) : Array (List Emit.Item) :=
+  items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f
+
+/-- The address of node `n` of `f`, placed at `bf`. -/
+def nodeAddr (f : Stk.FunDef) (bf n : Nat) : Nat := bf + nodeOff (its t ctx f) n
+
+/-- Function `f` is placed at `bf`: each node's items at its address. -/
+def Placed (f : Stk.FunDef) (bf : Nat) : Prop :=
+  bf % 4 = 0 ∧ 0 < bf ∧ (∀ n, n ≤ (its t ctx f).size → nodeAddr t ctx f bf n < 2 ^ t.xlen) ∧
+  ∀ n (hn : n < (its t ctx f).size) j (hj : j < (its t ctx f)[n].length),
+    c.code (nodeAddr t ctx f bf n + 4 * j) =
+      some ((its t ctx f)[n][j] (nodeAddr t ctx f bf) (nodeAddr t ctx f bf n + 4 * j)) ∧
+    nodeAddr t ctx f bf n + 4 * j + 4 < 2 ^ t.xlen
+
+/-- The size of a function's frame, from its prologue. -/
+def fsz (f : Stk.FunDef) : Nat := ((Emit.frameOf f.body).getD 0).toNat
+
+/-- A function the check accepts. -/
+def Good (f : Stk.FunDef) : Prop :=
+  Emit.funOk t.xlen t.dataModel B (ctx.platform.frame f.name) f.body = true
+
+/-- Whether a function's frame is closed at node `n`: the entry and the
+`ret` nodes. -/
+def closed (f : Stk.FunDef) (n : Nat) : Bool :=
+  n == f.body.entry ||
+    (match f.body.code[n]? with
+      | some i => Emit.isRet i
+      | none => false)
+
+/-- The room for frames, which is also the distance to the return
+addresses. -/
+abbrev room : Nat := ctx.platform.frameRoom
+
+/-- The bytes of a word. -/
+abbrev wb : Nat := t.dataModel.sizeofPointer
+
+/-- The return address `r` of the frame that ends at `e`. -/
+def RaAt (s : State) (e r : Nat) : Prop :=
+  s.read (e + room ctx - wb t) (wb t) = safecc.C.Mem.leBytes (wb t) r
+
+/-- Address `r` holds a jump to `target`. -/
+def RetTo (r target : Nat) : Prop :=
+  c.code r = some (.jal Emit.zero ((target : Int) - r)) ∧ 0 < r ∧ r % 4 = 0 ∧
+    r + 4 < 2 ^ t.xlen ∧ target < 2 ^ t.xlen ∧ target % 4 = 0
+
+/-- The suspended activations, whose frames end at `e`, the innermost of
+which resumes at `r`, and the frames the platform charges for them, `q`. -/
+inductive SK (s : State) : Nat → Nat → Nat → List Activation → Prop
+  | nil : SK s FB 0 0 []
+  | cons {a : Activation} {e r q : Nat} {stk : List Activation} {bf r' : Nat} :
+      SK s e r q stk → Good t ctx B a.fd → Placed t ctx c a.fd bf →
+      a.pc < a.fd.body.code.size → closed a.fd a.pc = false →
+      RaAt t ctx s (e + fsz a.fd) r → RetTo t c r' (nodeAddr t ctx a.fd bf a.pc) →
+      SK s (e + fsz a.fd) r' (q + ctx.platform.frame a.fd.name) (a :: stk)
+
+/-- The registers. -/
+structure RG (R : Raw.Regs) (s : State) : Prop where
+  regs : ∀ l < 32, owned l = false → s.get (reg l) = (R l).bits t.xlen
+  bnd : ∀ l n, R l = .int n → n < 2 ^ t.xlen
+  gp : R Stk.gp = .int top
+
+/-- The memory below the return addresses. -/
+def MR (M : Raw.Mem) (s : State) : Prop := ∀ y, y < FB + room ctx → s.mem y = M.bytes y
+
+/-- Where the source's objects lie: its slots are those of start-up, below
+`top`, and so is its range of automatic objects; the frames in use fit
+the room. -/
+structure MI (S0 : List Slot) (M : Raw.Mem) : Prop where
+  slots : M.slots = S0
+  below : ∀ sl ∈ S0, sl.base + sl.size ≤ top
+  auto : M.autoHi ≤ top
+  frames : M.frames ≤ room ctx
+
+/-- Where the machine is at a call: at the start, at `main`'s trampoline
+with return address 0; otherwise at the caller's `jalr` through the
+register that holds the callee's address, returning just past it. -/
+def CallAt (fv : Raw.Val) (R : Raw.Regs) (stk : List Activation) (r : Nat) (s : State) : Prop :=
+  (stk = [] ∧ r = 0 ∧ s.pc = fv.bits t.xlen ∧ s.get Emit.ra = 0) ∨
+  (∃ x, x < 32 ∧ owned x = false ∧ R x = fv ∧ c.code s.pc = some (.jalr Emit.ra (reg x) 0) ∧
+    r = s.pc + 4 ∧ 0 < s.pc)
+
+/-- The states. -/
+inductive SS (M : Raw.Mem) (s : State) : Stk.State → Prop
+  | run {a : Activation} {R : Raw.Regs} {stk : List Activation} {e r q bf : Nat} :
+      SK t ctx c B FB s e r q stk → Good t ctx B a.fd → Placed t ctx c a.fd bf →
+      a.pc < a.fd.body.code.size → M.frames = q + ctx.platform.frame a.fd.name →
+      RG t top R s → s.pc = nodeAddr t ctx a.fd bf a.pc →
+      (closed a.fd a.pc = true → R Stk.tp = .int e ∧ s.get Emit.ra = r) →
+      (closed a.fd a.pc = false → R Stk.tp = .int (e + fsz a.fd) ∧ RaAt t ctx s (e + fsz a.fd) r) →
+      SS M s (.run a R stk)
+  | call {fty : safecc.C.CType} {fv : Raw.Val} {R : Raw.Regs} {stk : List Activation} {e r q : Nat} :
+      SK t ctx c B FB s e r q stk → M.frames = q → RG t top R s → R Stk.tp = .int e →
+      CallAt t c fv R stk r s → SS M s (.call fty fv R stk)
+  | ret {R : Raw.Regs} {stk : List Activation} {e r q : Nat} :
+      SK t ctx c B FB s e r q stk → M.frames = q → RG t top R s → R Stk.tp = .int e →
+      s.pc = r → SS M s (.ret R stk)
+
+/-- The relation of pass 10, with start-up's slots `slots`. -/
+def Rel (slots : List Slot) (a : Stk.State × Raw.Mem) (s : State) : Prop :=
+  MI ctx top slots a.2 ∧ MR ctx FB a.2 s ∧
+    s.events = safecc.C.Interp.deviceEvents ctx.platform a.2.events ∧
+    SS t ctx c B FB top a.2 s a.1
+
+end Defs
+
+/-! ## Functions the check accepts -/
+
+section Good
+
+variable {t : safecc.Target} {ctx : Ctx Graph} {B : Nat} {f : Stk.FunDef}
+
+theorem Good.frame (h : Good t ctx B f) :
+    ∃ S : Int, Emit.frameOf f.body = some S ∧ (t.dataModel.sizeofPointer : Int) ≤ S ∧
+      S ≤ ctx.platform.frame f.name ∧ fsz f = S.toNat ∧ (S.toNat : Int) = S := by
+  unfold Good Emit.funOk at h
+  cases hf : Emit.frameOf f.body with
+  | none => rw [hf] at h; cases h
+  | some S =>
+    rw [hf] at h
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    refine ⟨S, rfl, h.1.1, h.1.2, by simp [fsz, hf], Int.toNat_of_nonneg (by omega)⟩
+
+theorem Good.wb_le (h : Good t ctx B f) : wb t ≤ fsz f ∧ fsz f ≤ ctx.platform.frame f.name := by
+  obtain ⟨S, -, h1, h2, h3, h4⟩ := h.frame
+  unfold wb
+  omega
+
+/-- What the check says of node `n`. -/
+theorem Good.node (h : Good t ctx B f) {n : Nat} {i : Stk.Instr} (hi : f.body.code[n]? = some i) :
+    ∃ S : Int, Emit.frameOf f.body = some S ∧ fsz f = S.toNat ∧
+      Emit.instrOk t.xlen t.dataModel B S (n == f.body.entry) i = true ∧
+      ∀ s ∈ Emit.succs i, s ≠ f.body.entry ∧ s < f.body.code.size ∧
+        ∃ j, f.body.code[s]? = some j ∧
+          Emit.isRet j = (n != f.body.entry && Emit.isRelease S i) := by
+  have hn : n < f.body.code.size := (Array.getElem?_eq_some_iff.1 hi).1
+  have hfr := h.frame
+  obtain ⟨S, hS, -, -, hsz, -⟩ := hfr
+  unfold Good Emit.funOk at h
+  rw [hS] at h
+  simp only [Bool.and_eq_true, List.all_eq_true, List.mem_range] at h
+  have := h.2 n hn
+  rw [hi] at this
+  simp only [Bool.and_eq_true, List.all_eq_true] at this
+  refine ⟨S, hS, hsz, this.1, fun s hs => ?_⟩
+  have h2 := this.2 s hs
+  simp only [bne_iff_ne, ne_eq, decide_eq_true_eq] at h2
+  obtain ⟨⟨hne, hlt⟩, hj⟩ := h2
+  refine ⟨hne, hlt, ?_⟩
+  cases hc : f.body.code[s]? with
+  | none => rw [hc] at hj; cases hj
+  | some j =>
+    rw [hc] at hj
+    exact ⟨j, rfl, by simpa using hj⟩
+
+end Good
+
+/-! ## Suspended activations -/
+
+section SK
+
+variable {t : safecc.Target} {ctx : Ctx Graph} {c : Linked} {B FB : Nat}
+
+/-- The frames of suspended activations lie from `FB` up, within what the
+platform charges for them; the innermost resumes at a jump, or, with no
+suspended activation, at 0. -/
+theorem SK.bounds {s : State} {e r q : Nat} {stk : List Activation}
+    (h : SK t ctx c B FB s e r q stk) :
+    FB ≤ e ∧ e ≤ FB + q ∧
+      ((stk = [] ∧ e = FB ∧ r = 0 ∧ q = 0) ∨ (FB + wb t ≤ e ∧ ∃ x, RetTo t c r x)) := by
+  induction h with
+  | nil => exact ⟨Nat.le_refl _, by omega, Or.inl ⟨rfl, rfl, rfl, rfl⟩⟩
+  | cons _ hg _ _ _ _ hr ih =>
+    obtain ⟨h1, h2, _⟩ := ih
+    have := hg.wb_le
+    exact ⟨by omega, by omega, Or.inr ⟨by omega, _, hr⟩⟩
+
+/-- The suspended activations depend only on the machine's memory from
+`FB + R` up to the return address of the innermost. -/
+theorem SK.mem {s s' : State} {e r q : Nat} {stk : List Activation}
+    (h : SK t ctx c B FB s e r q stk)
+    (hm : ∀ y, FB + room ctx ≤ y → y < e + room ctx → s'.mem y = s.mem y) :
+    SK t ctx c B FB s' e r q stk := by
+  induction h with
+  | nil => exact .nil
+  | @cons a e r q stk bf r' hk hg hp hpc hcl hra hrt ih =>
+    have hb := hk.bounds
+    have hw := hg.wb_le
+    refine .cons (ih fun y h1 h2 => hm y h1 (by omega)) hg hp hpc hcl ?_ hrt
+    unfold RaAt State.read at hra ⊢
+    rw [← hra]
+    refine List.map_congr_left fun i hi => ?_
+    have := List.mem_range.1 hi
+    exact hm _ (by omega) (by omega)
+
+end SK
+
+end safecc.Compiler.EmitProof
