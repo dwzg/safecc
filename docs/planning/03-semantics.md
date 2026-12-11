@@ -196,7 +196,8 @@ stated against the semantics defined here.
    - A `Platform` declares memory-mapped device regions and an *input
      oracle*: a device read delivers the `size` bytes of `input events addr
      size`, a function of the device events so far (`deviceEvents`: the
-     accesses inside device regions, which are all a device can see). The
+     accesses inside device regions, each with the bytes it carried, which
+     is all a device can see). The
      bytes are read as memory's would be, so a `_Bool` read of a byte
      other than 0 or 1 is UB. That describes any deterministic device, or
      any environment reacting to the program's output. (Since 2026-12-11:

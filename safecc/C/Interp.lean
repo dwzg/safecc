@@ -495,11 +495,14 @@ def inDevice (pf : Platform) (addr size : Nat) : Bool :=
   pf.devices.any fun (b, n) => b ≤ addr && addr + size ≤ b + n
 
 /-- The events a device sees: the accesses that reach a device region
-(§5.1.2.3p6). Volatile accesses to ordinary objects stay inside the
+(§5.1.2.3p6), each with the bytes it carried, as a value modulo
+`2 ^ (8 * size)`. Volatile accesses to ordinary objects stay inside the
 processor. -/
 def deviceEvents (pf : Platform) (evs : List Event) : List Event :=
-  evs.filter fun e => match e with
-    | .vread a s _ | .vwrite a s _ => inDevice pf a s
+  evs.filterMap fun e => match e with
+    | .vread a s x => if inDevice pf a s then some (.vread a s (x % (2 : Int) ^ (8 * s))) else none
+    | .vwrite a s x =>
+      if inDevice pf a s then some (.vwrite a s (x % (2 : Int) ^ (8 * s))) else none
 
 /-- The `s` bytes a device read delivers: the oracle's value, given the
 device events so far, modulo `2 ^ (8 * s)`. -/

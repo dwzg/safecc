@@ -313,4 +313,57 @@ theorem preserves (hg : B.EventsGrow) {a : A.S} {b : B.S} (hab : sim.R a b) (hs 
 
 end FwdSim
 
+
+namespace LTS
+
+/-! ## Projected traces
+
+A target may observe less than its source: the hardware sees only the
+accesses that reach a device (`Interp.deviceEvents`). A forward simulation
+into it is one from the source with its trace projected (`mapEvents`); the
+lemmas below give the behaviours of that system from the source's. -/
+
+/-- The system with its trace mapped by `π`. -/
+def mapEvents (L : LTS) (π : List Event → List Event) : LTS :=
+  { L with events := fun s => π (L.events s) }
+
+variable {L : LTS} {π : List Event → List Event}
+
+theorem run_mapEvents (n : Nat) (s : L.S) : (L.mapEvents π).run n s = L.run n s := by
+  induction n generalizing s with
+  | zero => rfl
+  | succ n ih =>
+    have hf : (L.mapEvents π).final = L.final := rfl
+    have hs : (L.mapEvents π).step = L.step := rfl
+    simp only [run, hf, hs]
+    cases L.final s with
+    | some _ => rfl
+    | none =>
+      cases L.step s with
+      | ok s' => exact ih s'
+      | error f => rfl
+
+theorem safe_mapEvents {s : L.S} : (L.mapEvents π).Safe s ↔ L.Safe s := by
+  simp only [Safe, run_mapEvents]
+  exact Iff.rfl
+
+theorem diverges_mapEvents {s : L.S} : (L.mapEvents π).Diverges s ↔ L.Diverges s := by
+  simp only [Diverges, run_mapEvents]
+  rfl
+
+theorem terminates_mapEvents {s : L.S} {v : Int} {tr : List Event} :
+    (L.mapEvents π).Terminates s v tr ↔ ∃ tr0, L.Terminates s v tr0 ∧ π tr0 = tr := by
+  constructor
+  · rintro ⟨n, s', hr, hf, he⟩
+    exact ⟨L.events s', ⟨n, s', by rw [← run_mapEvents]; exact hr, hf, rfl⟩, he⟩
+  · rintro ⟨_, ⟨n, s', hr, hf, rfl⟩, rfl⟩
+    exact ⟨n, s', by rw [run_mapEvents]; exact hr, hf, rfl⟩
+
+theorem observes_mapEvents {s : L.S} {tr : List Event} :
+    (L.mapEvents π).Observes s tr ↔ ∃ n s', L.run n s = .ok s' ∧ tr <+: π (L.events s') := by
+  simp only [Observes, run_mapEvents]
+  rfl
+
+end LTS
+
 end safecc.Compiler

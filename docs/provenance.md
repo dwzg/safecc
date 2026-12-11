@@ -362,3 +362,17 @@ registers, slots and frame bytes, and the lemmas, were designed for this
 project against its own languages. No verified compiler's proofs were
 consulted.
 - **Added:** 2026-12-11.
+
+## RISC-V machine model (`safecc/Rv/Instr.lean`, `safecc/Rv/Exec.lean`)
+
+The instructions and their meaning follow the RISC-V Unprivileged ISA
+specification: the chapters on the RV32I and RV64I base integer
+instruction sets (integer computational instructions, control transfer,
+loads and stores, the little-endian memory model, `x0`) and on the `M`
+extension (the table of results of division by zero and signed overflow).
+The Sail model of RISC-V (BSD-2-Clause) is the reference for their meaning;
+no code of it was copied. The decoded representation, the validity check of
+immediates, the separate read-only code map, the device model and the exit
+status were designed for this project. Device accesses as the observable
+trace follow C17 §5.1.2.3p6 and decision 9 of `03-semantics.md`.
+- **Added:** 2026-12-11.

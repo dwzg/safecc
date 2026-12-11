@@ -643,9 +643,9 @@ the instructions we emit (decision of 2026-12-11).
   device. Its trace is therefore the source trace with device events only,
   and each value is the access's bytes (`Event` modulo `2^(8 size)`). The
   theorem of pass 10 relates the traces through this projection. A
-  forward simulation whose target events are a projection of the source's
-  (`Behaviour`, a generalisation of `FwdSim`) keeps the behaviours: same
-  exit status, projected traces, divergence for divergence.
+  forward simulation from the source with its trace projected
+  (`LTS.mapEvents`) into the machine keeps the behaviours: same exit
+  status, projected traces, divergence for divergence.
 - **Semantics changes first.**
   - *What the device sees.* The input oracle receives the device events
     only, since the device sees nothing else.
@@ -826,11 +826,13 @@ the instructions we emit (decision of 2026-12-11).
    composed (`safecc.Compiler.Pipeline.toFrame_correct`, on a platform
    that charges every call its function's frame size).
 12. Pass 10 (Emit). Planned, in this order:
-    1. the semantics changes: the device input sees device events and
-       delivers `size` bytes;
-    2. `t4` out of the allocator;
-    3. the forward simulation with projected events;
-    4. the machine model `safecc.Rv`, with unit tests;
+    1. the semantics changes: the device input sees device events, with
+       their bytes, and delivers `size` bytes (done);
+    2. `t4` out of the allocator (done);
+    3. the forward simulation with projected events (done:
+       `LTS.mapEvents`, so that `FwdSim` applies unchanged);
+    4. the machine model `safecc.Rv`, with unit tests (done:
+       `safecc_tests/Rv.lean`);
     5. the translation, its check, linking and the assembly printer,
        tested on the corpus on the model against the interpreter and
        assembled by clang;

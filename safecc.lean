@@ -12,6 +12,8 @@ import safecc.C.Machine
 import safecc.C.MachineEquiv
 import safecc.C.Events
 import safecc.Compiler.Behaviour
+import safecc.Rv.Instr
+import safecc.Rv.Exec
 import safecc.Compiler.Source
 import safecc.Compiler.Flat
 import safecc.Compiler.Flatten
