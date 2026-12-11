@@ -283,4 +283,143 @@ theorem eval_int {o : Op} {r : Raw.Regs} {M M1 : Raw.Mem} {v : Raw.Val}
 
 end Eval
 
+/-! ## Operations keep the frames -/
+
+section Keep
+
+/-- An action that keeps the bytes the frames take (`Mem.frames`). -/
+def Keeps {α : Type} (x : Raw.Act α) : Prop :=
+  ∀ M a M1, x M = .ok (a, M1) → M1.frames = M.frames
+
+theorem keeps_pure {α : Type} (a : α) : Keeps (pure a : Raw.Act α) := by
+  intro M b M1 h; cases h; rfl
+
+theorem keeps_throw {α : Type} (e : safecc.C.Fault) : Keeps (throw e : Raw.Act α) := by
+  intro M b M1 h; cases h
+
+theorem keeps_bind {α β : Type} {x : Raw.Act α} {f : α → Raw.Act β} (hx : Keeps x)
+    (hf : ∀ a, Keeps (f a)) : Keeps (x >>= f) := by
+  intro M b M2 h
+  obtain ⟨a, M1, h1, h2⟩ := rbind_ok h
+  rw [hf a M1 b M2 h2, hx M a M1 h1]
+
+theorem keeps_ite {α : Type} {p : Prop} [Decidable p] {x y : Raw.Act α} (hx : Keeps x)
+    (hy : Keeps y) : Keeps (if p then x else y) := by
+  split
+  · exact hx
+  · exact hy
+
+theorem keeps_modify (f : Raw.Mem → Raw.Mem) (hf : ∀ M, (f M).frames = M.frames) :
+    Keeps (modify f : Raw.Act PUnit) := by
+  intro M u M1 h; cases h; exact hf M
+
+theorem keeps_get {α : Type} (f : Raw.Mem → Raw.Act α) (hf : ∀ M0, Keeps (f M0)) :
+    Keeps (get >>= f) := by
+  intro M a M1 h
+  exact hf M M a M1 h
+
+variable {B : Type} (ctx : Ctx B)
+
+theorem keeps_access (a n : Nat) : Keeps (Raw.access a n) := by
+  unfold Raw.access
+  exact keeps_get _ fun M0 => keeps_ite (keeps_pure _) (keeps_throw _)
+
+theorem keeps_sizeAlignOf (t : CType) : Keeps (Raw.sizeAlignOf ctx t) := by
+  unfold Raw.sizeAlignOf
+  split
+  · exact keeps_pure _
+  · exact keeps_throw _
+
+theorem keeps_loadVal (t : CType) (a : Nat) : Keeps (Raw.loadVal ctx t a) := by
+  unfold Raw.loadVal
+  refine keeps_bind (keeps_sizeAlignOf ctx t) fun p => ?_
+  refine keeps_bind (keeps_access _ _) fun _ => keeps_get _ fun M0 => ?_
+  cases t <;> first | exact keeps_pure _ | exact keeps_throw _
+
+theorem keeps_storeVal (t : CType) (a : Nat) (v : Raw.Val) : Keeps (Raw.storeVal ctx t a v) := by
+  unfold Raw.storeVal
+  refine keeps_bind (keeps_sizeAlignOf ctx t) fun p => ?_
+  rcases p with ⟨s, al⟩
+  dsimp only
+  have hj : ∀ bs : List UInt8, Keeps (do Raw.access a s; modify fun m => m.write a bs :
+      Raw.Act Unit) :=
+    fun bs => keeps_bind (keeps_access _ _) fun _ => keeps_modify _ fun _ => rfl
+  cases t <;> cases v <;> (try dsimp only) <;> first
+    | exact keeps_bind (keeps_pure _) hj
+    | exact keeps_bind (keeps_throw _) hj
+    | exact keeps_ite (keeps_bind (keeps_pure _) hj) (keeps_bind (keeps_throw _) hj)
+
+theorem keeps_volatileLoad (k : safecc.C.IntKind) (a : Nat) :
+    Keeps (Raw.volatileLoad ctx k a) := by
+  unfold Raw.volatileLoad
+  refine keeps_bind (keeps_sizeAlignOf ctx _) fun p => ?_
+  have hj : ∀ x : Int, Keeps (do
+      modify fun (m : Raw.Mem) => { m with events := .vread a p.1 x :: m.events }
+      pure (Raw.Val.int (Sel.ofInt (Raw.xlen ctx) x)) : Raw.Act Raw.Val) :=
+    fun x => keeps_bind (keeps_modify _ fun _ => rfl) fun _ => keeps_pure _
+  refine keeps_ite ?_ ?_
+  · exact keeps_get _ fun M0 => keeps_bind (keeps_pure _) fun x => hj x
+  · exact keeps_bind (keeps_access _ _) fun _ => keeps_get _ fun M0 =>
+      keeps_bind (keeps_pure _) fun x => hj x
+
+theorem keeps_volatileStore (k : safecc.C.IntKind) (a : Nat) (v : Raw.Val) :
+    Keeps (Raw.volatileStore ctx k a v) := by
+  unfold Raw.volatileStore
+  refine keeps_bind (keeps_sizeAlignOf ctx _) fun p => ?_
+  rcases p with ⟨s, al⟩
+  dsimp only
+  have hj : ∀ x : Int, Keeps
+      (if safecc.C.Interp.inDevice ctx.platform a s = true then
+        (modify fun m => { m with events := .vwrite a s x :: m.events } : Raw.Act Unit)
+      else do
+        Raw.access a s
+        let r ← (modify fun m => m.write a (safecc.C.Mem.leBytes s (x % 2 ^ (8 * s)).toNat) :
+          Raw.Act PUnit)
+        (modify fun m => { m with events := .vwrite a s x :: m.events } : Raw.Act Unit)) :=
+    fun x => keeps_ite (keeps_modify _ fun _ => rfl) (keeps_bind (keeps_access _ _) fun _ =>
+      keeps_bind (keeps_modify _ fun _ => rfl) fun _ => keeps_modify _ fun _ => rfl)
+  cases v <;> first
+    | exact keeps_bind (keeps_pure _) hj
+    | exact keeps_bind (keeps_throw _) hj
+
+/-- An operation keeps the frames. -/
+theorem keeps_eval (env : Raw.Env) (r : Raw.Regs) (o : Op) : Keeps (Raw.Op.eval ctx env r o) := by
+  cases o with
+  | li => exact keeps_pure _
+  | mv => exact keeps_pure _
+  | alu => exact keeps_ite (keeps_pure _) (keeps_throw _)
+  | alui => exact keeps_ite (keeps_pure _) (keeps_throw _)
+  | ext => exact keeps_ite (keeps_pure _) (keeps_throw _)
+  | la d x =>
+    refine keeps_bind ?_ fun _ => keeps_pure _
+    unfold Raw.lookupVar; split
+    · exact keeps_pure _
+    · exact keeps_throw _
+  | lfun d f =>
+    refine keeps_bind ?_ fun _ => keeps_pure _
+    unfold Raw.funcVal; split
+    · exact keeps_pure _
+    · exact keeps_throw _
+  | toInt d a =>
+    simp only [Raw.Op.eval]; split
+    · exact keeps_pure _
+    · exact keeps_throw _
+  | toPtr d a =>
+    simp only [Raw.Op.eval]; split
+    · exact keeps_pure _
+    · exact keeps_throw _
+  | load d t a off =>
+    exact keeps_ite (keeps_bind (keeps_loadVal ctx t _) fun _ => keeps_pure _) (keeps_throw _)
+  | store t a off b =>
+    exact keeps_ite (keeps_bind (keeps_storeVal ctx t _ _) fun _ => keeps_pure _) (keeps_throw _)
+  | vload d k a =>
+    exact keeps_ite (keeps_bind (keeps_volatileLoad ctx k _) fun _ => keeps_pure _)
+      (keeps_throw _)
+  | vstore k a b =>
+    exact keeps_ite (keeps_bind (keeps_volatileStore ctx k _ _) fun _ => keeps_pure _)
+      (keeps_throw _)
+  | call => exact keeps_throw _
+
+end Keep
+
 end safecc.Compiler.FrameProof

@@ -68,6 +68,10 @@ import safecc.Compiler.FrameCode
 import safecc.Compiler.FrameRel
 import safecc.Compiler.FrameMem
 import safecc.Compiler.FrameEval
+import safecc.Compiler.FrameStep
+import safecc.Compiler.FrameRun
+import safecc.Compiler.FrameOp
+import safecc.Compiler.FrameMv
 import safecc.Compiler.Registerise
 import safecc.Compiler.RegMem
 import safecc.Compiler.RegAct

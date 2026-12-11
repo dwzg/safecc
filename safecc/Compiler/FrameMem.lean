@@ -6,7 +6,7 @@ import safecc.Compiler.FrameRel
 
 Reading and writing the frames: a slot's word is read back as it was
 written (`SV`), a write to one slot keeps the others and the frames below
-(`FS.write_apart`, `SK.agree`), and the frames lie in the target's bytes
+(`FS.write_slot`, `SK.agree`), and the frames lie in the target's bytes
 from `FB` up, which the source never reaches.
 -/
 
@@ -127,11 +127,18 @@ theorem FS.agree {MT MT' : Raw.Mem} {b : Nat} {a : Stk.Activation} (h : FS ctx r
 
 /-- The frames of suspended activations lie between `FB` and `b`. -/
 theorem SK.agree {MT MT' : Raw.Mem} {b : Nat} {stk STK : List Stk.Activation}
-    (h : SK ctx r BE FB MT b stk STK) (hm : Agree b MT MT') : SK ctx r BE FB MT' b stk STK := by
+    (h : SK ctx r BE FB MT b stk STK)
+    (hm : ∀ y, FB ≤ y → y < b → MT'.bytes y = MT.bytes y) : SK ctx r BE FB MT' b stk STK := by
   induction h with
   | nil => exact .nil
-  | @cons a b stk STK hg hfs _ ih =>
-    refine .cons hg (hfs.agree fun x _ hx => hm x ?_) (ih (hm.mono (by omega)))
+  | @cons a b stk STK hg hfs hsk ih =>
+    have hb : FB ≤ b := by
+      clear ih hm hfs hg
+      induction hsk with
+      | nil => exact Nat.le_refl _
+      | cons _ _ _ ih => omega
+    refine .cons hg (hfs.agree fun x h1 hx => hm x (by omega) ?_)
+      (ih fun y h1 h2 => hm y h1 (by omega))
     have := slots_le_frame (ctx := ctx) (r := r) (f := a.fd)
     omega
 

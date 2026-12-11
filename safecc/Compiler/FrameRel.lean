@@ -12,7 +12,7 @@ the frames from there (`mixB FB`, as for the buffers of pass 8).
 * **Registers.** A register other than `gp`, `tp`, `t5` and `t6` holds in
   the target what it holds in the source when that is a word, and any
   value otherwise (`LX`): a slot with no value is loaded as whatever its
-  bytes say. `gp` holds `top` on both sides; no register of the target
+  bytes say. `gp` holds `top` on both sides; no register of either side
   holds a struct value.
 * **Words.** Every word in a source register or slot is below `2 ^ XLEN`
   (`Bnd`), so it fits the `XLEN / 8` bytes of its slot.
@@ -85,6 +85,7 @@ variable (FB top : Nat)
 structure RG (R RT : Raw.Regs) : Prop where
   regs : ∀ l < 32, reserved l = false → LX (R l) (RT l)
   bnd : ∀ l, Bnd ctx (R l)
+  src : ∀ l < 32, isAgg (R l) = false
   gp : R Stk.gp = .int top
   gpT : RT Stk.gp = .int top
   tgt : ∀ l, isAgg (RT l) = false
