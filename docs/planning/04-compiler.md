@@ -882,10 +882,11 @@ the instructions we emit (decision of 2026-12-11).
          accesses to devices and objects (`EmitMem`), the prologue and
          the release (`EmitFrame`);
        - `jump`, `alloc`, `ldf`, `stf`, branches and jump tables
-         (`EmitCtl`).
+         (`EmitCtl`);
+       - `copy`, byte by byte between places that are equal or apart
+         (`EmitCopy`).
 
        To do:
        - calls and returns;
-       - `copy`;
        - start-up and the end;
        - the theorem.
