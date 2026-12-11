@@ -48,8 +48,14 @@ stated against the semantics defined here.
      - the `case` constants of a `switch` are in range of the controlling
        value's kind (`caseCheck`, §6.8.4.2p5);
      - a returned value has the function's return type: the same integer
-       kind, a pointer, or a struct or union (`retCheck`, §6.8.6.4p3).
-     Using a `missing` value is still reported as UB first. The
+       kind, a pointer, or a struct or union (`retCheck`, §6.8.6.4p3);
+       a `void` value is never returned (a constraint, §6.8.6.4p1).
+     Using a `missing` value is still reported as UB first, and returning
+     one is a use (§6.9.1p12: the value of a call of a function that
+     reached its closing `}` is used by the caller). The compiler relies on
+     this: from pass 4 on, a register with no value stands for `missing`,
+     and no operation of a program that does not fail reads one as a word
+     (see `04-compiler.md`, pass 6). The
      compiler's selection pass (pass 4 of `04-compiler.md`) uses them to
      pick signed or unsigned machine operations.
 

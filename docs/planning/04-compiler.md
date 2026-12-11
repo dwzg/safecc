@@ -285,6 +285,12 @@ exist.
   `2^XLEN`, and `Sel`'s pointer `add`, which wraps, gives the address the
   C semantics computes. A pointer read from memory or made from an
   integer is reduced to `XLEN` bits by the C semantics itself.
+- **Words only.** `alu`, `alui`, `ext`, `cond` and `jumpTable` get stuck
+  on a register that holds no word (`Val.isWord`): `undef` (the C
+  `missing` value, whose use is UB) or the bytes of a struct. The C
+  operations they implement fail on such values too, so the simulation is
+  unaffected, and later passes may give such registers any value
+  (pass 6).
 - **Supported programs.** On RV32 a 64-bit integer does not fit a
   register: `Select.funOk` refuses functions that compute with one or
   take one as a parameter. `_Bool` complement keeps the low bit

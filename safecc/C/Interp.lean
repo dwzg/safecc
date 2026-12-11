@@ -438,11 +438,14 @@ def enterFun (ctx : Ctx B) (fty : CType) (fv : Value) (args : List Value) :
 
 /-- A returned value has the function's return type: `return e` converts
 `e` as if by assignment (§6.8.6.4p3), and the elaborator makes the
-conversion explicit. Another value means an elaborator bug. A `missing`
-value passes: using it later is UB. -/
+conversion explicit. Another value means an elaborator bug. Returning a
+`missing` value (the value of a call of a function that reached its closing
+`}`) uses it, which is undefined (§6.9.1p12). A `return` with an
+expression of type `void` violates a constraint (§6.8.6.4p1). -/
 def retCheck (t : CType) (v : Value) : Act Unit :=
   match t, v with
-  | _, .missing => pure ()
+  | _, .missing => throw (.ub .missingReturn)
+  | _, .void => stuck "returned a void value (§6.8.6.4p1)"
   | .int k, .int k' _ => if k' = k then pure () else stuck "returned value of the wrong kind (§6.8.6.4p3)"
   | .int _, _ => stuck "returned value of the wrong type (§6.8.6.4p3)"
   | .pointer .., .ptr _ => pure ()

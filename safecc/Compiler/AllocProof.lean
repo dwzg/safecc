@@ -122,7 +122,12 @@ theorem eval_some {ctx : Ctx Graph} {o : Op} {env : Env} {r : Regs} {m m' : Mem}
   | store => cases hd
   | vstore => cases hd
   | call => exact (stuck_ok h).elim
-  | li | mv | alu | alui | ext => obtain ⟨rfl, -⟩ := pure_ok h; rfl
+  | li | mv => obtain ⟨rfl, -⟩ := pure_ok h; rfl
+  | alu | alui | ext =>
+    simp only [Sel.Op.eval] at h
+    split at h
+    · obtain ⟨rfl, -⟩ := pure_ok h; rfl
+    · exact (stuck_ok h).elim
   | la | lfun =>
     simp only [Sel.Op.eval] at h
     obtain ⟨_, _, _, h⟩ := bind_ok h
@@ -220,20 +225,26 @@ theorem step_run {a : Sel.Activation} {r' : Regs} {stk stk' : Sel.Stack}
     exact bind_ok_of h1 rfl
   | cond t s1 s2 =>
     simp only [Sel.step, hi] at hs
-    obtain ⟨rfl, rfl⟩ := pure_ok hs
-    refine ⟨.run (tact { a with pc := if (a.regs t).bits (Sel.xlen ctx) != 0 then s1 else s2 } r')
-      stk', ?_, .run hok (hsucc _ (by split <;> simp [Allocate.Instr.succs]) rfl) hst⟩
-    simp only [Loc.step, Sel.step, hc, Allocate.Instr.rename, tact_regs,
-      ← hu t (by simp [Allocate.Instr.uses])]
-    rfl
+    split at hs
+    · rename_i hw
+      obtain ⟨rfl, rfl⟩ := pure_ok hs
+      refine ⟨.run (tact { a with pc := if (a.regs t).bits (Sel.xlen ctx) != 0 then s1 else s2 }
+        r') stk', ?_, .run hok (hsucc _ (by split <;> simp [Allocate.Instr.succs]) rfl) hst⟩
+      simp only [Loc.step, Sel.step, hc, Allocate.Instr.rename, tact_regs,
+        ← hu t (by simp [Allocate.Instr.uses]), hw, ↓reduceIte]
+      rfl
+    · exact (stuck_ok hs).elim
   | jumpTable t cases dflt =>
     simp only [Sel.step, hi] at hs
-    obtain ⟨rfl, rfl⟩ := pure_ok hs
-    refine ⟨.run (tact { a with pc := (cases.lookup ((a.regs t).bits (Sel.xlen ctx))).getD dflt }
-      r') stk', ?_, .run hok (hsucc _ lookup_getD_mem rfl) hst⟩
-    simp only [Loc.step, Sel.step, hc, Allocate.Instr.rename, tact_regs,
-      ← hu t (by simp [Allocate.Instr.uses])]
-    rfl
+    split at hs
+    · rename_i hw
+      obtain ⟨rfl, rfl⟩ := pure_ok hs
+      refine ⟨.run (tact { a with pc := (cases.lookup ((a.regs t).bits (Sel.xlen ctx))).getD dflt }
+        r') stk', ?_, .run hok (hsucc _ lookup_getD_mem rfl) hst⟩
+      simp only [Loc.step, Sel.step, hc, Allocate.Instr.rename, tact_regs,
+        ← hu t (by simp [Allocate.Instr.uses]), hw, ↓reduceIte]
+      rfl
+    · exact (stuck_ok hs).elim
   | enter decls s =>
     simp only [Sel.step, hi] at hs
     obtain ⟨r, m1, h1, h⟩ := bind_ok hs

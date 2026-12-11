@@ -110,7 +110,7 @@ theorem sel_member {d a : Temp} {kd : safecc.C.CompositeKind} {tag f : String} {
     rw [hdm.ptr]
     refine ⟨_, ?_, RM.set hrm (VM.ptr (Nat.mod_lt _ (Nat.two_pow_pos X)))⟩
     simp only [Select.selInstr, exec_alui, hx, hra, aluVal_ptr_add, ho, Option.map_some,
-      Option.getD_some]
+      Option.getD_some, isWord_ptr, isWord_ptr]
     rw [ofInt_ofNat' X oc.1, Nat.add_mod_mod]
     rfl
 
@@ -291,14 +291,14 @@ theorem sel_lnot {d a : Temp} {s : Temp} (hdm : DMOK ctx.dm X) (hrm : RM ctx.dm 
   have hx : Sel.xlen (Kit.mapCtx g ctx) = X := hdm.ptr
   simp only [Flat.Instr.eval, lnotVal] at h
   obtain ⟨b, m1, ht, h1⟩ := bind_ok h
-  obtain ⟨hm, hb⟩ := truth_ok hdm (hrm a) ht
+  obtain ⟨hm, hb, hwa⟩ := truth_ok hdm (hrm a) ht
   subst hm
   obtain ⟨rfl, rfl⟩ := pure_ok h1
   refine ⟨_, ?_, RM.set hrm (vm_intVal hdm (!b))⟩
   have e : (if (regs a).bits X < 1 then 1 else 0) = (if (!b) = true then 1 else 0) := by
     cases b <;> simp at hb ⊢ <;> omega
   simp only [Select.selInstr, exec_alui, hx, aluVal_ne_add (show Sel.AluOp.sltu ≠ .add by decide),
-    ofInt_one (show 1 ≤ X by have := hdm.pos; omega), Sel.AluOp.eval, e]
+    ofInt_one (show 1 ≤ X by have := hdm.pos; omega), Sel.AluOp.eval, e, hwa]
   rfl
 
 theorem sel_truth {d a : Temp} {s : Temp} (hdm : DMOK ctx.dm X) (hrm : RM ctx.dm X tmp regs)
@@ -308,7 +308,7 @@ theorem sel_truth {d a : Temp} {s : Temp} (hdm : DMOK ctx.dm X) (hrm : RM ctx.dm
   have h1X : 1 < 2 ^ X := Nat.one_lt_two_pow (by have := hdm.pos; omega)
   simp only [Flat.Instr.eval, truthVal] at h
   obtain ⟨b, m1, ht, h1⟩ := bind_ok h
-  obtain ⟨hm, hb⟩ := truth_ok hdm (hrm a) ht
+  obtain ⟨hm, hb, hwa⟩ := truth_ok hdm (hrm a) ht
   subst hm
   obtain ⟨rfl, rfl⟩ := pure_ok h1
   refine ⟨_, ?_, RM.set hrm (vm_intVal hdm b)⟩
@@ -316,7 +316,7 @@ theorem sel_truth {d a : Temp} {s : Temp} (hdm : DMOK ctx.dm X) (hrm : RM ctx.dm
     cases b <;> simp at hb ⊢
     · simp only [hb, ↓reduceIte, Nat.mod_eq_of_lt h1X]; rfl
     · simp only [hb, ↓reduceIte, Nat.zero_mod]; rfl
-  simp only [Select.selInstr, exec_alui, hx, set_same, set_set,
+  simp only [Select.selInstr, exec_alui, hx, set_same, set_set, hwa, isWord_int,
     aluVal_ne_add (show Sel.AluOp.sltu ≠ .add by decide), aluVal_int,
     ofInt_one (show 1 ≤ X by have := hdm.pos; omega), Sel.AluOp.eval, e]
   rfl
@@ -384,7 +384,7 @@ theorem sel_cmp {d a b : Temp} {op : DataModel.CmpOp} {k : IntKind} {s : Temp}
   simp only [Select.selInstr]
   rw [← List.append_nil (Select.compare op _ d a b),
     exec_compare hx hdm.pos (A := ofInt X x) (B := ofInt X y) (xa := x) (xb := y)
-      (by rw [hra, bits_int, ofInt_mod]) (by rw [hrb, bits_int, ofInt_mod])
+      (by rw [hra]; rfl) (by rw [hrb]; rfl) (by rw [hra, bits_int, ofInt_mod]) (by rw [hrb, bits_int, ofInt_mod])
       (ofInt_lt X x) (ofInt_lt X y) (lt_word hdm hxr hyr hwk) (lt_word hdm hyr hxr hwk)
       ⟨ofInt_inj hdm hxr hyr hwk, fun e => e ▸ rfl⟩]
   rfl
@@ -407,7 +407,7 @@ theorem sel_ptrCmp {d a b : Temp} {op : DataModel.CmpOp} {s : Temp}
   simp only [Select.selInstr]
   rw [← List.append_nil (Select.compare op _ d a b),
     exec_compare hx hdm.pos (A := p.addr) (B := q.addr) (xa := p.addr) (xb := q.addr)
-      (by rw [hra, bits_ptr]) (by rw [hrb, bits_ptr]) hpa hqa
+      (by rw [hra]; rfl) (by rw [hrb]; rfl) (by rw [hra, bits_ptr]) (by rw [hrb, bits_ptr]) hpa hqa
       (by simp only [Bool.false_eq_true, ↓reduceIte, Sel.AluOp.eval, Int.ofNat_lt])
       (by simp only [Bool.false_eq_true, ↓reduceIte, Sel.AluOp.eval, Int.ofNat_lt])
       Int.ofNat_inj.symm]
@@ -442,7 +442,7 @@ theorem sel_neg {d a : Temp} {k : IntKind} {s : Temp}
   unfold SelOk
   simp only [Select.selInstr, List.cons_append, List.nil_append, exec_alui, hx, set_same,
     hra, aluVal_int, ofInt_mod, ofInt_neg_one, ofInt_one (show 1 ≤ X by omega), Sel.AluOp.eval,
-    xor_ones (ofInt_lt X x)]
+    xor_ones (ofInt_lt X x), isWord_int]
   rw [set_set, ← List.append_nil (Select.wrap X ctx.dm k d d),
     exec_wrap hx hX hwk (set_same _ _ _) (Nat.mod_lt _ (Nat.two_pow_pos X)), set_set]
   have hn := ofInt_lt X x
@@ -483,7 +483,7 @@ theorem sel_bnot {d a : Temp} {k : IntKind} {s : Temp}
   · subst hk
     simp only [Select.selInstr, ↓reduceIte, exec_alui, hx, set_same, set_set,
       hra, aluVal_int, ofInt_mod, ofInt_neg_one, ofInt_one (show 1 ≤ X by omega), Sel.AluOp.eval,
-      xor_ones (ofInt_lt X x), Nat.and_one_is_mod]
+      xor_ones (ofInt_lt X x), Nat.and_one_is_mod, isWord_int]
     have h2 : (2 : Int) ∣ (2 : Int) ^ X := by simpa using two_pow_dvd (show 1 ≤ X by omega)
     have hn2 : (ofInt X x : Int) % 2 = x % 2 := by
       rw [ofInt_cast, Int.emod_emod_of_dvd x h2]
@@ -498,7 +498,7 @@ theorem sel_bnot {d a : Temp} {k : IntKind} {s : Temp}
     apply Int.ofNat_inj.mp
     rw [hv, ofInt_of_nonneg hb.1 hb.2]
   · simp only [Select.selInstr, hk, ↓reduceIte, exec_alui, hx,
-      hra, aluVal_int, ofInt_mod, ofInt_neg_one, Sel.AluOp.eval, xor_ones (ofInt_lt X x)]
+      hra, aluVal_int, ofInt_mod, ofInt_neg_one, Sel.AluOp.eval, xor_ones (ofInt_lt X x), isWord_int]
     rw [← List.append_nil (Select.wrap X ctx.dm k d d),
       exec_wrap hx hX hwk (set_same _ _ _) (by omega), set_set]
     have hM : ((2 ^ X - 1 - ofInt X x : Nat) : Int) = (2 : Int) ^ X + (-1 - (ofInt X x : Int)) := by
@@ -536,9 +536,10 @@ theorem sel_cast {d a : Temp} {dst : CType} {s : Temp}
     · subst hk
       have hsel : Select.selInstr X ctx.dm ctx.tenv s (.cast d (.int .bool) a) =
           [.alui .sltu d a 1, .alui .xor d d 1] := rfl
-      rw [hsel, exec_truthOps hx (by omega)]
+      rw [hsel]
       cases va with
       | int k' x =>
+        rw [exec_truthOps hx (by omega) _ _ _ _ (VM.isWord_int hra)]
         obtain ⟨rfl, rfl⟩ := pure_ok h
         obtain ⟨hw, hr, hwx⟩ := VM.int_inv hra
         rw [hw, bits_int, ofInt_mod]
@@ -552,9 +553,10 @@ theorem sel_cast {d a : Temp} {dst : CType} {s : Temp}
         rw [e, e']
         exact ⟨_, rfl, RM.set hrm (vm_bool (by omega) _)⟩
       | ptr p =>
+        rw [exec_truthOps hx (by omega) _ _ _ _ (VM.isWord_ptr hra)]
         simp only [castVal] at h
         obtain ⟨b, m1, hb, h1⟩ := bind_ok h
-        obtain ⟨hm, hbt⟩ := truth_ok hdm hra hb
+        obtain ⟨hm, hbt, -⟩ := truth_ok hdm hra hb
         subst hm
         obtain ⟨rfl, rfl⟩ := pure_ok h1
         rw [(VM.ptr_inv hra).1] at hbt ⊢
@@ -672,7 +674,7 @@ theorem sel_ptrAdd {d a b : Temp} {elem : CType} {s : Temp}
     unfold Select.sizeOf; rw [hsa]; rfl
   unfold SelOk
   simp only [Select.selInstr, hsz, exec_alui, exec_alu, hx, set_same, set_ne _ _ hda, hrb, hra,
-    aluVal_int, aluVal_ptr_add, bits_int, ofInt_mod, Sel.AluOp.eval, Nat.mod_mod]
+    aluVal_int, aluVal_ptr_add, bits_int, ofInt_mod, Sel.AluOp.eval, Nat.mod_mod, isWord_int, isWord_ptr]
   have hr : (p.addr : Int) + n * sz < (2 : Int) ^ X := by
     have := Int.ofNat_le.mpr hl
     have e : ((2 ^ X : Nat) : Int) = (2 : Int) ^ X := by simp
@@ -730,7 +732,7 @@ theorem sel_ptrDiff {d a b : Temp} {elem : CType} {s : Temp}
       simp only [Select.selInstr, hsz, exec_alui, exec_alu, hx, set_same, hrb, hra,
         aluVal_ne_add (show Sel.AluOp.sub ≠ .add by decide), aluVal_int, bits_ptr, ofInt_mod,
         Sel.AluOp.eval, hsz', ↓reduceIte, sgn_ofInt hdm hsl hxr hwl, sgn_ofInt hdm hsl hszr hwl,
-        Int.tdiv_eq_ediv_of_dvd (Int.dvd_of_emod_eq_zero hdv), set_set]
+        Int.tdiv_eq_ediv_of_dvd (Int.dvd_of_emod_eq_zero hdv), set_set, isWord_int, isWord_ptr]
       exact ⟨_, rfl, RM.set hrm (VM.int (of_decide_eq_true hzr) hwl)⟩
     · exact (throw_ok h6).elim
   · rw [hcb] at h3
@@ -846,7 +848,7 @@ theorem sel_ptrAssignAdd {d a old b : Temp} {elem : CType} {post : Bool} {s : Te
   unfold SelOk
   simp only [Select.selInstr, hsz, exec_alui, exec_alu, hx, set_same, set_ne _ _ hso, hrb, hro,
     aluVal_int, aluVal_ptr_add, bits_int, ofInt_mod, Sel.AluOp.eval, Nat.mod_mod, set_set,
-    ptrAdd_addr h0 hr]
+    ptrAdd_addr h0 hr, isWord_int, isWord_ptr]
   rw [← set_same regs s (Val.ptr { po with addr := ((po.addr : Int) + n * sz).toNat }),
     ← offset_zero (c := Kit.mapCtx g ctx) (p := p) (by rw [hx]; exact hpa)] at hst'
   rw [exec_store (by rw [set_ne _ _ hsa]; exact hra) hst', exec_mv]

@@ -73,6 +73,14 @@ def Val.bits (X : Nat) : Val → Nat
   | .ptr p => p.addr
   | _ => 0
 
+/-- Whether a value is a word: an integer or a pointer. Arithmetic,
+conditions and `switch` need one; a temporary with no value (`undef`, the
+C `missing` value, whose use is undefined, §6.9.1p12) or with the bytes of
+a struct is never an operand of a C operation that succeeds. -/
+def Val.isWord : Val → Bool
+  | .int _ | .ptr _ => true
+  | _ => false
+
 /-- The register value of a C value. -/
 def ofValue (X : Nat) : Value → Val
   | .int _ x => .int (ofInt X x)
@@ -226,11 +234,18 @@ def offset (p : Pointer) (off : Int) : Pointer :=
 def Op.eval (env : Env) (r : Regs) : Op → Act (Option Val)
   | .li _ n => pure (some (.int (n % 2 ^ xlen ctx)))
   | .mv _ a => pure (some (r a))
-  | .alu o _ a b => pure (some (aluVal (xlen ctx) o (r a) ((r b).bits (xlen ctx))))
-  | .alui o _ a imm => pure (some (aluVal (xlen ctx) o (r a) (ofInt (xlen ctx) imm)))
+  | .alu o _ a b =>
+    if (r a).isWord && (r b).isWord then
+      pure (some (aluVal (xlen ctx) o (r a) ((r b).bits (xlen ctx))))
+    else stuck "sel: operand is not a word"
+  | .alui o _ a imm =>
+    if (r a).isWord then pure (some (aluVal (xlen ctx) o (r a) (ofInt (xlen ctx) imm)))
+    else stuck "sel: operand is not a word"
   | .ext _ a s w =>
     let n := (r a).bits (xlen ctx)
-    pure (some (.int (if s then ofInt (xlen ctx) (Int.bmod n (2 ^ w)) else n % 2 ^ w)))
+    if (r a).isWord then
+      pure (some (.int (if s then ofInt (xlen ctx) (Int.bmod n (2 ^ w)) else n % 2 ^ w)))
+    else stuck "sel: operand is not a word"
   | .la _ x => do return some (.ptr (← lookupVar ctx env x))
   | .lfun _ f => do return some (ofValue (xlen ctx) (← funcVal ctx f))
   | .toInt _ a =>
@@ -285,9 +300,13 @@ def step : State → Act State
         let v ← o.eval ctx a.env a.regs
         pure (.run { a with pc := s, regs := setDest a.regs o.dest v } stk)
       | .cond t s1 s2 =>
-        pure (.run { a with pc := if (a.regs t).bits (xlen ctx) != 0 then s1 else s2 } stk)
+        if (a.regs t).isWord then
+          pure (.run { a with pc := if (a.regs t).bits (xlen ctx) != 0 then s1 else s2 } stk)
+        else stuck "sel: condition is not a word"
       | .jumpTable t cases dflt =>
-        pure (.run { a with pc := (cases.lookup ((a.regs t).bits (xlen ctx))).getD dflt } stk)
+        if (a.regs t).isWord then
+          pure (.run { a with pc := (cases.lookup ((a.regs t).bits (xlen ctx))).getD dflt } stk)
+        else stuck "sel: condition is not a word"
       | .enter decls s => do
         let r ← allocObjects ctx a.env decls
         pure (.run { a with pc := s, env := r.1, scopes := (r.2, a.env) :: a.scopes } stk)

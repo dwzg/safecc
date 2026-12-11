@@ -181,10 +181,8 @@ theorem retCheck_sel {dm : DataModel} {X : Nat} {t : CType} {v : Value} {w : Val
       rw [ofInt_ofInt]; exact .int hr hw
   | ptr hp => exact ⟨h, .ptr hp⟩
   | agg bs => exact ⟨h, .agg bs⟩
-  | void w =>
-    refine ⟨?_, .void _⟩
-    cases t <;> first | exact (stuck_ok h).elim | (cases w <;> exact h)
-  | missing => exact ⟨h, .missing⟩
+  | void w => cases t <;> exact (stuck_ok h).elim
+  | missing => cases h
 
 /-- Leaving a function: the selection machine returns the word of the
 value the graph machine returns. -/
@@ -624,9 +622,11 @@ theorem step_run (hc : CtxOK ctx X) {a : Cfg.Activation} {r : Regs} {stk : Cfg.S
     obtain ⟨b, m1, h1, h⟩ := bind_ok hs
     obtain ⟨rfl, rfl⟩ := pure_ok h
     obtain ⟨hbits, rfl⟩ := truth_sel hc.dm (ha.regs t) h1
+    have hwt : ((selAct ctx X a r).regs t).isWord = true :=
+      (SelSim.truth_ok hc.dm (ha.regs t) h1).2.2
     refine ⟨0, _, sel_run1 rfl ?_, .run ⟨ha.regs, ha.scratch, ha.ok, ha.addrs⟩ hst hbot⟩
     simp only [Select.selNode] at hh'
-    simp only [Sel.step, hh', hX]
+    simp only [Sel.step, hh', hX, hwt, ↓reduceIte]
     show (pure _ : Act Sel.State) _ = _
     rw [show (selAct ctx X a r).regs t = r t from rfl, hbits]
     rfl
@@ -648,8 +648,10 @@ theorem step_run (hc : CtxOK ctx X) {a : Cfg.Activation} {r : Regs} {stk : Cfg.S
       have hcs' : (cases.all fun c => decide (ctx.dm.inRange k c.1)) = true := by
         simpa [List.all_map, Function.comp_def] using hcs
       refine ⟨0, _, sel_run1 rfl ?_, .run ⟨ha.regs, ha.scratch, ha.ok, ha.addrs⟩ hst hbot⟩
+      have hwt : ((selAct ctx X a r).regs t).isWord = true := by
+        show (r t).isWord = true; rw [e]; rfl
       simp only [Select.selNode] at hh'
-      simp only [Sel.step, hh', hX]
+      simp only [Sel.step, hh', hX, hwt, ↓reduceIte]
       show (pure _ : Act Sel.State) _ = _
       rw [show (selAct ctx X a r).regs t = r t from rfl, e, bits_int,
         lookup_sel hc.dm hr hw cases hcs']

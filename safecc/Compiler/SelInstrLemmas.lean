@@ -312,6 +312,16 @@ theorem aluVal_ne_add {X : Nat} {o : Sel.AluOp} (h : o ≠ .add) (w : Val) (b : 
 
 theorem bits_int (X n : Nat) : (Val.int n).bits X = n % 2 ^ X := rfl
 
+theorem isWord_int (n : Nat) : (Val.int n).isWord = true := rfl
+
+theorem isWord_ptr (p : Pointer) : (Val.ptr p).isWord = true := rfl
+
+theorem VM.isWord_int {dm : DataModel} {X : Nat} {k : IntKind} {x : Int} {w : Val}
+    (h : VM dm X (.int k x) w) : w.isWord = true := by cases h; rfl
+
+theorem VM.isWord_ptr {dm : DataModel} {X : Nat} {p : Pointer} {w : Val}
+    (h : VM dm X (.ptr p) w) : w.isWord = true := by cases h; rfl
+
 theorem bits_ptr (X : Nat) (p : Pointer) : (Val.ptr p).bits X = p.addr := rfl
 
 section Ops
@@ -333,21 +343,24 @@ theorem exec_mv (d a : Temp) (os : List Op) (r : Regs) (m : Mem) :
     execOps c env (.mv d a :: os) r m = execOps c env os (r.set d (r a)) m :=
   rfl
 
-theorem exec_alu (o : Sel.AluOp) (d a b : Temp) (os : List Op) (r : Regs) (m : Mem) :
+theorem exec_alu (o : Sel.AluOp) (d a b : Temp) (os : List Op) (r : Regs) (m : Mem)
+    (ha : (r a).isWord = true) (hb : (r b).isWord = true) :
     execOps c env (.alu o d a b :: os) r m =
-      execOps c env os (r.set d (Sel.aluVal (Sel.xlen c) o (r a) ((r b).bits (Sel.xlen c)))) m :=
-  rfl
+      execOps c env os (r.set d (Sel.aluVal (Sel.xlen c) o (r a) ((r b).bits (Sel.xlen c)))) m := by
+  simp only [execOps, Sel.Op.eval, ha, hb, Bool.and_self, ↓reduceIte]; rfl
 
-theorem exec_alui (o : Sel.AluOp) (d a : Temp) (imm : Int) (os : List Op) (r : Regs) (m : Mem) :
+theorem exec_alui (o : Sel.AluOp) (d a : Temp) (imm : Int) (os : List Op) (r : Regs) (m : Mem)
+    (ha : (r a).isWord = true) :
     execOps c env (.alui o d a imm :: os) r m =
-      execOps c env os (r.set d (Sel.aluVal (Sel.xlen c) o (r a) (ofInt (Sel.xlen c) imm))) m :=
-  rfl
+      execOps c env os (r.set d (Sel.aluVal (Sel.xlen c) o (r a) (ofInt (Sel.xlen c) imm))) m := by
+  simp only [execOps, Sel.Op.eval, ha, ↓reduceIte]; rfl
 
-theorem exec_ext (d a : Temp) (sg : Bool) (w : Nat) (os : List Op) (r : Regs) (m : Mem) :
+theorem exec_ext (d a : Temp) (sg : Bool) (w : Nat) (os : List Op) (r : Regs) (m : Mem)
+    (ha : (r a).isWord = true) :
     execOps c env (.ext d a sg w :: os) r m =
       execOps c env os (r.set d (.int (if sg then ofInt (Sel.xlen c)
-        (Int.bmod ((r a).bits (Sel.xlen c)) (2 ^ w)) else (r a).bits (Sel.xlen c) % 2 ^ w))) m :=
-  rfl
+        (Int.bmod ((r a).bits (Sel.xlen c)) (2 ^ w)) else (r a).bits (Sel.xlen c) % 2 ^ w))) m := by
+  simp only [execOps, Sel.Op.eval, ha, ↓reduceIte]; rfl
 
 theorem exec_la {d : Temp} {x : Ident} {os : List Op} {r : Regs} {m m1 : Mem} {p : Pointer}
     (h : lookupVar c env x m = .ok (p, m1)) :
@@ -440,7 +453,7 @@ theorem exec_wrap {X : Nat} (hx : Sel.xlen c = X) (hX : 8 ≤ X) {dm : DataModel
   · rename_i hb
     subst hb
     simp only [List.cons_append, List.nil_append, exec_alui, hx, hra, set_same, set_set,
-      aluVal_int, Sel.AluOp.eval, ofInt_one (by omega : 1 ≤ X), hnm]
+      aluVal_int, Sel.AluOp.eval, ofInt_one (by omega : 1 ≤ X), hnm, isWord_int]
     congr 3
     unfold DataModel.convert
     by_cases h0 : n = 0
@@ -462,7 +475,7 @@ theorem exec_wrap {X : Nat} (hx : Sel.xlen c = X) (hX : 8 ≤ X) {dm : DataModel
       split
       · rename_i hda; subst hda; rw [set_self hra]; rfl
       · rw [List.cons_append, exec_mv, hra]; rfl
-    · rw [List.cons_append, exec_ext, hra, bits_int, hx, hnm]
+    · rw [List.cons_append, exec_ext _ _ _ _ _ _ _ (by rw [hra]; rfl), hra, bits_int, hx, hnm]
       congr 3
       unfold DataModel.convert
       simp only [hb, ↓reduceIte]
@@ -483,7 +496,8 @@ theorem exec_arith {X : Nat} (hx : Sel.xlen c = X) {dm : DataModel} (hd : DMOK d
         ((if Select.needsWrap op then Select.wrap X dm k d d else []) ++ os)) r m =
       execOps c env os (r.set d (.int (ofInt X z))) m := by
   obtain ⟨hlt, hz⟩ := arith_word hd hxr hw hyr hwy hky h
-  rw [exec_alu, hra, hrb, aluVal_int, bits_int, hx, ofInt_mod, ofInt_mod]
+  rw [exec_alu _ _ _ _ _ _ _ (by rw [hra]; rfl) (by rw [hrb]; rfl), hra, hrb, aluVal_int, bits_int,
+    hx, ofInt_mod, ofInt_mod]
   split
   · rename_i hn
     rw [exec_wrap hx hd.pos hw (set_same _ _ _) hlt, set_set, hz]
@@ -496,6 +510,7 @@ theorem exec_arith {X : Nat} (hx : Sel.xlen c = X) {dm : DataModel} (hd : DMOK d
 `xa` and `xb` do. -/
 theorem exec_compare {X : Nat} (hx : Sel.xlen c = X) (hX : 8 ≤ X) {op : DataModel.CmpOp}
     {signed : Bool} {d a b : Temp} {os : List Op} {r : Regs} {m : Mem} {A B : Nat} {xa xb : Int}
+    (hwa : (r a).isWord = true) (hwb : (r b).isWord = true)
     (ha : (r a).bits X = A) (hb : (r b).bits X = B) (hA : A < 2 ^ X) (hB : B < 2 ^ X)
     (hlt : (if signed then Sel.AluOp.slt else Sel.AluOp.sltu).eval X A B = if xa < xb then 1 else 0)
     (hlt' : (if signed then Sel.AluOp.slt else Sel.AluOp.sltu).eval X B A = if xb < xa then 1 else 0)
@@ -519,7 +534,7 @@ theorem exec_compare {X : Nat} (hx : Sel.xlen c = X) (hX : 8 ≤ X) {op : DataMo
     simp only [Select.compare, List.cons_append, List.nil_append, exec_alu, exec_alui, hx,
       aluVal_ne_add hlt_ne, aluVal_ne_add (show Sel.AluOp.xor ≠ .add by decide),
       aluVal_ne_add (show Sel.AluOp.sltu ≠ .add by decide), set_same, set_set, ha, hb, hlt, hlt',
-      bits_int, hx1, DataModel.cmpBool] <;> congr 3
+      bits_int, hx1, DataModel.cmpBool, hwa, hwb, isWord_int] <;> congr 3
   · simp only [decide_eq_true_eq]
   · rw [Sel.AluOp.eval, hxor _ (hif _)]
     by_cases h : xb < xa
@@ -569,12 +584,12 @@ theorem vm_intVal {dm : DataModel} {X : Nat} (hdm : DMOK dm X) (b : Bool) :
 /-- The truth of a scalar (§6.5.13) is that of its word. -/
 theorem truth_ok {dm : DataModel} {X : Nat} {v : Value} {w : Val} {m m1 : Mem} {b : Bool}
     (hdm : DMOK dm X) (hv : VM dm X v w) (h : truth v m = .ok (b, m1)) :
-    m1 = m ∧ (b = true ↔ w.bits X ≠ 0) := by
+    m1 = m ∧ (b = true ↔ w.bits X ≠ 0) ∧ w.isWord = true := by
   unfold truth at h
   cases hv with
   | int hr hw =>
     obtain ⟨rfl, rfl⟩ := pure_ok h
-    refine ⟨rfl, ?_⟩
+    refine ⟨rfl, ?_, rfl⟩
     rw [bits_int, ofInt_mod]
     have := ofInt_eq_zero hdm hr hw
     simp only [bne_iff_ne, ne_eq]
@@ -586,7 +601,7 @@ theorem truth_ok {dm : DataModel} {X : Nat} {v : Value} {w : Val} {m m1 : Mem} {
     obtain ⟨he, hm⟩ := liftUB_ok h1
     subst m3
     obtain ⟨rfl, rfl⟩ := pure_ok h3
-    refine ⟨rfl, ?_⟩
+    refine ⟨rfl, ?_, rfl⟩
     rw [ptrEq_ok he, bits_ptr]
     simp [Pointer.null]
   | _ => cases h
@@ -874,11 +889,11 @@ theorem stuck_ok {α : Type} {msg : String} {m m' : Mem} {b : α}
     (h : (stuck msg : Act α) m = .ok (b, m')) : False := by cases h
 
 theorem exec_truthOps {c : Ctx Sel.Graph} {env : Env} {X : Nat} (hx : Sel.xlen c = X)
-    (hX : 1 ≤ X) (d a : Temp) (r : Regs) (m : Mem) :
+    (hX : 1 ≤ X) (d a : Temp) (r : Regs) (m : Mem) (ha : (r a).isWord = true) :
     execOps c env [.alui .sltu d a 1, .alui .xor d d 1] r m =
       .ok (r.set d (.int (if (r a).bits X = 0 then 0 else 1)), m) := by
   have h1X : 1 < 2 ^ X := Nat.one_lt_two_pow (by omega)
-  simp only [exec_alui, hx, set_same, set_set,
+  simp only [exec_alui, hx, set_same, set_set, ha, isWord_int,
     aluVal_ne_add (show Sel.AluOp.sltu ≠ .add by decide), aluVal_int, ofInt_one hX,
     Sel.AluOp.eval]
   by_cases h0 : (r a).bits X = 0
