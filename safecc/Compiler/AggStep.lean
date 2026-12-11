@@ -134,9 +134,14 @@ theorem eval_regs (env : Raw.Env) {o : Op} {r rT : Raw.Regs} {M M1 : Raw.Mem}
     exact h
   | vstore k a b =>
     simp only [Raw.Op.eval] at h ⊢
-    obtain ⟨u, M2, h1, -⟩ := rbind_ok h
-    rw [ha a (by simp [addrs]), hr b (by simp [Allocate.Op.uses]) (volatileStore_word ctx h1)]
-    exact h
+    rw [ha a (by simp [addrs])]
+    by_cases hw : (r a).isWord = true
+    · simp only [hw, ↓reduceIte] at h ⊢
+      obtain ⟨u, M2, h1, -⟩ := rbind_ok h
+      rw [hr b (by simp [Allocate.Op.uses]) (volatileStore_word ctx h1)]
+      exact h
+    · simp only [hw, Bool.false_eq_true, ↓reduceIte] at h
+      cases h
   | call => cases h
 
 /-- The value of a load of a type other than a struct is no struct value. -/
@@ -198,6 +203,8 @@ theorem eval_word (env : Raw.Env) {o : Op} {r : Raw.Regs} {M M1 : Raw.Mem} {v : 
     cases h2
   | vload =>
     simp only [Raw.Op.eval] at h
+    split at h
+    case isFalse => cases h
     obtain ⟨w, M2, h1, h2⟩ := rbind_ok h
     cases h2
     unfold Raw.volatileLoad at h1
@@ -215,6 +222,8 @@ theorem eval_word (env : Raw.Env) {o : Op} {r : Raw.Regs} {M M1 : Raw.Mem} {v : 
       cases h7; rfl
   | vstore =>
     simp only [Raw.Op.eval] at h
+    split at h
+    case isFalse => cases h
     obtain ⟨w, M2, -, h2⟩ := rbind_ok h
     cases h2
   | call => cases h

@@ -37,8 +37,11 @@ a step function, final states with an exit status, and the trace so far.
 A pass is proved correct by a **forward simulation**: a relation `R`
 between source and target states such that every source step is matched by
 one or more target steps, or by none if a measure on the source state
-decreases (stuttering), with final states, statuses and traces agreeing on
-related states.
+decreases (stuttering), with traces agreeing on related states, and final
+states and statuses too unless the source state is stuck (neither final
+nor able to step): a run that does not fail never reaches such a state, so
+a pass may relate it to a final one (pass 9 does, where a source register
+with no value is any word in the target).
 
 Because the target is deterministic, a forward simulation from a source
 that does not fail is enough to fix the target's behaviour completely
@@ -289,8 +292,9 @@ exist.
   C semantics computes. A pointer read from memory or made from an
   integer is reduced to `XLEN` bits by the C semantics itself.
 - **Words only.** `alu`, `alui`, `ext`, `toInt`, `toPtr`, `cond`,
-  `jumpTable`, and the base register of `load` and `store`, get stuck on
-  a register that holds no word (`Val.isWord`):
+  `jumpTable`, the base register of `load`, `store`, `vload` and
+  `vstore`, and a call, get stuck on a value that is no word
+  (`Val.isWord`):
   `undef` (the C
   `missing` value, whose use is UB) or the bytes of a struct. The C
   operations they implement fail on such values too, so the simulation is
@@ -568,10 +572,14 @@ OSDI 2014): no store to an object can reach a return address.
   up to 16.
 - **Prerequisites.** The relation of pass 9 lets a register hold any word
   where the source holds no value, so the source must not use such a
-  register as an address: loads and stores check that their base is a
-  word (`Raw.Op.eval`; done). And it needs registers never to hold struct
+  register as an address or a callee: accesses check that their base is
+  a word (`Raw.Op.eval`), calls that the callee is (`Raw.step`,
+  `Stk.step`; done). And it needs registers never to hold struct
   values: `Agg`'s theorem runs its target strictly (`Stk.strictLts`,
-  which gets stuck where a register would receive one; done).
+  which gets stuck where a register would receive one; done). A source
+  `main` that returns no value is stuck, while the target returns the word
+  it happens to hold, so a simulation need not agree on finality at stuck
+  source states (`FwdSim.final`; done).
 
 ## Order of work
 

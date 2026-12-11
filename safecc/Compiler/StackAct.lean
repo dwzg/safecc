@@ -298,8 +298,16 @@ theorem fwd_eval (env : Raw.Env) (r : Raw.Regs) (o : Op) : Fwd (Raw.Op.eval ctx 
     split
     · exact fwd_bind (fwd_storeVal ctx t _ _) fun _ => (blind_pure _).fwd
     · exact (blind_stuck _).fwd
-  | vload d k a => exact fwd_bind (fwd_volatileLoad ctx k _) fun _ => (blind_pure _).fwd
-  | vstore k a b => exact fwd_bind (fwd_volatileStore ctx k _ _) fun _ => (blind_pure _).fwd
+  | vload d k a =>
+    simp only [Raw.Op.eval]
+    split
+    · exact fwd_bind (fwd_volatileLoad ctx k _) fun _ => (blind_pure _).fwd
+    · exact (blind_stuck _).fwd
+  | vstore k a b =>
+    simp only [Raw.Op.eval]
+    split
+    · exact fwd_bind (fwd_volatileStore ctx k _ _) fun _ => (blind_pure _).fwd
+    · exact (blind_stuck _).fwd
   | call => exact (blind_stuck _).fwd
 
 /-- Operations do not look at the function bodies. -/

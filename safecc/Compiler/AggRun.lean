@@ -186,11 +186,11 @@ theorem eval_dest {B : Type} (ctx : Ctx B) (env : Raw.Env) {r : Raw.Regs} {o : O
     simp only [Raw.Op.eval] at h
     generalize r a = w at h
     cases w <;> cases h; exact ⟨_, rfl⟩
-  | la | lfun | vload =>
+  | la | lfun =>
     simp only [Raw.Op.eval] at h
     obtain ⟨w, M2, -, h2⟩ := rbind_ok h
     cases h2; exact ⟨_, rfl⟩
-  | load =>
+  | load | vload =>
     simp only [Raw.Op.eval] at h
     split at h
     case isFalse => cases h

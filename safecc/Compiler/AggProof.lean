@@ -52,6 +52,9 @@ theorem step_call (hctx : ∀ e ∈ ctx.funcs, Ok sz Z e.2)
     (h : Stk.step ctx (.call (.function r ps va) fv R stk) M = .ok (s', M')) :
     Post sz Z top ctx s' M' (.call (.function r ps va) fv RT STK) (mixB top M B) := by
   dsimp only [Stk.step] at h
+  cases hw : fv.isWord
+  · simp only [hw, Bool.false_eq_true, ↓reduceIte] at h; cases h
+  simp only [hw, ↓reduceIte] at h
   obtain ⟨fd, M1, h1, h2⟩ := rbind_ok h
   obtain ⟨rfl, ⟨e, he, rfl⟩, ht⟩ := lookupFun_tctx (sz := sz) (Z := Z) (top := top) B h1
   have hty : (e.2.type != .function r ps va) = false := by
@@ -67,6 +70,7 @@ theorem step_call (hctx : ∀ e ∈ ctx.funcs, Ok sz Z e.2)
   obtain ⟨K0, hK0, hle0⟩ := hok.entry
   unfold Post
   dsimp only [Stk.step]
+  simp only [hw, ↓reduceIte]
   rw [xlen_tctx, rbind_of ht]
   simp only [trFun_type, hty, Bool.false_eq_true, ↓reduceIte]
   refine ⟨_, _, rfl, hf, ⟨B, rfl⟩, ?_⟩
@@ -173,7 +177,7 @@ target runs strictly, as no register of it receives a struct value. -/
 def aggSim : FwdSim (Stk.lts ctx) (Stk.strictLts (tctx sz Z ctx)) where
   R := SR sz Z top
   measure := fun _ => 0
-  final := fun {a _} h => final_eq h.2.2 a.2
+  final := fun {a _} h _ => final_eq h.2.2 a.2
   events := fun {a b} h => by
     obtain ⟨-, ⟨B, hB⟩, -⟩ := h
     show b.2.events.reverse = a.2.events.reverse

@@ -928,7 +928,7 @@ def sim (ctx : Ctx safecc.C.Stmt) : FwdSim (cLTS ctx) (Flat.lts (mapCtx ctx)) wh
   R := Match
   measure := measure
   final := by
-    intro a b h
+    rintro a b h -
     cases h with
     | retRv hk _ =>
       rename_i k _ _ _ _

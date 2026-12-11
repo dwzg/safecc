@@ -99,7 +99,7 @@ theorem step_next (hdm : DMPos ctx.dm) {a b a' : State × Mem} (hab : RS ctx a b
 def sim (hdm : DMPos ctx.dm) : FwdSim (Flat.lts ctx) (Flat.lts (tctx ctx)) where
   R := RS ctx
   measure a := RegSim.measure a.1
-  final {a b} h := by
+  final {a b} h _ := by
     obtain ⟨R, -, hb, -, hr⟩ := h
     obtain ⟨t, bm⟩ := b
     simp only at hb hr

@@ -300,10 +300,14 @@ def Op.eval (env : Env) (r : Regs) : Op → Act (Option Val)
       storeVal ctx t (ofInt (xlen ctx) ((r a).bits (xlen ctx) + off)) (r b)
       return none
     else stuck "raw: address is not a word"
-  | .vload _ k a => do return some (← volatileLoad ctx k ((r a).bits (xlen ctx)))
-  | .vstore k a b => do
-    volatileStore ctx k ((r a).bits (xlen ctx)) (r b)
-    return none
+  | .vload _ k a =>
+    if (r a).isWord then do return some (← volatileLoad ctx k ((r a).bits (xlen ctx)))
+    else stuck "raw: address is not a word"
+  | .vstore k a b =>
+    if (r a).isWord then do
+      volatileStore ctx k ((r a).bits (xlen ctx)) (r b)
+      return none
+    else stuck "raw: address is not a word"
   | .call .. => stuck "raw: call evaluated as an operation"
 
 /-- Allocate the parameters and store the arguments (§6.5.2.2p4, §6.9.1p10,
@@ -401,15 +405,18 @@ def step : State → Act State
         let v ← leaveFun ctx a.fd a.params (t.map r)
         pure (.ret (regs.set (Abi.argReg 0) v) stk)
       | .unreachable => stuck "raw: unreachable"
-  | .call fty fv regs stk => do
-    let fd ← lookupFun ctx (fv.bits (xlen ctx))
-    if Abi.nArgRegs < fd.params.length then stuck "raw: more than eight arguments"
-    -- §6.5.2.2p9: the called function's type must be the call's
-    if fd.type != fty then stuck "raw: call through another function type"
-    let vs := (List.range fd.params.length).map fun i => regs (Abi.argReg i)
-    let b ← bindParams ctx fd.params vs
-    pure (.run { fd, params := b.2, pc := fd.body.entry, env := b.1, scopes := [],
-                 slots := Regs.init } regs stk)
+  | .call fty fv regs stk =>
+    -- the called expression is a pointer (§6.5.2.2p1), so a word
+    if fv.isWord then do
+      let fd ← lookupFun ctx (fv.bits (xlen ctx))
+      if Abi.nArgRegs < fd.params.length then stuck "raw: more than eight arguments"
+      -- §6.5.2.2p9: the called function's type must be the call's
+      if fd.type != fty then stuck "raw: call through another function type"
+      let vs := (List.range fd.params.length).map fun i => regs (Abi.argReg i)
+      let b ← bindParams ctx fd.params vs
+      pure (.run { fd, params := b.2, pc := fd.body.entry, env := b.1, scopes := [],
+                   slots := Regs.init } regs stk)
+    else stuck "raw: callee is not a word"
   | .ret regs (a :: stk) => pure (.run a regs stk)
   | .ret _ [] => stuck "raw: return from the program"
 

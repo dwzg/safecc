@@ -330,8 +330,10 @@ theorem low_eval (env : Raw.Env) (r : Raw.Regs) (o : Op) :
     exact lowP_ite (low_bind (low_loadVal ctx t _) fun _ => lowP_pure _) (lowP_stuck _)
   | store t a off b =>
     exact lowP_ite (low_bind (low_storeVal ctx t _ _) fun _ => lowP_pure _) (lowP_stuck _)
-  | vload d k a => exact low_bind (low_volatileLoad ctx k _) fun _ => lowP_pure _
-  | vstore k a b => exact low_bind (low_volatileStore ctx k _ _) fun _ => lowP_pure _
+  | vload d k a =>
+    exact lowP_ite (low_bind (low_volatileLoad ctx k _) fun _ => lowP_pure _) (lowP_stuck _)
+  | vstore k a b =>
+    exact lowP_ite (low_bind (low_volatileStore ctx k _ _) fun _ => lowP_pure _) (lowP_stuck _)
   | call => exact lowP_stuck _
 
 end Actions

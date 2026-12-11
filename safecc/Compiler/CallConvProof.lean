@@ -541,7 +541,7 @@ calling-convention machine. -/
 def sim (hc : CtxOK ctx) : FwdSim (Loc.lts ctx) (Abi.lts (tctx ctx)) where
   R := fun a b => MS a.1 b.1 ∧ b.2 = a.2
   measure := fun _ => 0
-  final := fun {a b} h => by
+  final := fun {a b} h _ => by
     obtain ⟨s, m⟩ := a
     obtain ⟨t, m'⟩ := b
     obtain ⟨hm, he⟩ := h

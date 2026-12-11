@@ -180,12 +180,15 @@ end LTS
 
 /-- A forward simulation from `A` into `B`. Every step of `A` from a state
 related to `b` is matched by at least one step of `B`, or by none if the
-measure decreases. Related states agree on finality, exit status and
-trace. -/
+measure decreases. Related states agree on the trace, and on finality and
+exit status unless the source is stuck: it neither ends nor steps, so a
+safe run never reaches it, and a later pass may relate it to a state that
+ends. -/
 structure FwdSim (A B : LTS) where
   R : A.S → B.S → Prop
   measure : A.S → Nat
-  final : ∀ {a b}, R a b → B.final b = A.final a
+  final : ∀ {a b}, R a b → ((A.final a).isSome ∨ ∃ a', A.step a = .ok a') →
+    B.final b = A.final a
   events : ∀ {a b}, R a b → B.events b = A.events a
   step : ∀ {a b a'}, R a b → A.final a = none → A.step a = .ok a' →
     (∃ n b', B.run (n + 1) b = .ok b' ∧ R a' b') ∨ (measure a' < measure a ∧ R a' b)
@@ -252,7 +255,8 @@ theorem terminates {a : A.S} {b : B.S} (hab : sim.R a b) {v : Int} {tr : List Ev
     (h : A.Terminates a v tr) : B.Terminates b v tr := by
   obtain ⟨n, a', ha', hf, he⟩ := h
   obtain ⟨m, b', hb', hr⟩ := sim.reach hab ha'
-  exact ⟨m, b', hb', by rw [sim.final hr, hf], by rw [sim.events hr, he]⟩
+  exact ⟨m, b', hb', by rw [sim.final hr (.inl (by rw [hf]; rfl)), hf],
+    by rw [sim.events hr, he]⟩
 
 theorem diverges {a : A.S} {b : B.S} (hab : sim.R a b) (h : A.Diverges a) : B.Diverges b := by
   intro m
@@ -260,7 +264,13 @@ theorem diverges {a : A.S} {b : B.S} (hab : sim.R a b) (h : A.Diverges a) : B.Di
   have hb'f : B.final b' = none := by
     obtain ⟨x, hx, hxf⟩ := h n
     rw [ha'] at hx; cases hx
-    rw [sim.final hr, hxf]
+    have hst : ∃ a'', A.step a' = .ok a'' := by
+      obtain ⟨y, hy, -⟩ := h (n + 1)
+      rw [LTS.run_add_ok ha'] at hy
+      cases hs : A.step a' with
+      | ok a'' => exact ⟨a'', rfl⟩
+      | error f => simp [LTS.run, hxf, hs] at hy
+    rw [sim.final hr (.inr hst), hxf]
   exact LTS.run_nonfinal_before hb' hb'f hm
 
 /-- **Forward simulation and determinism fix the target's behaviour.** If
@@ -291,7 +301,7 @@ theorem preserves (hg : B.EventsGrow) {a : A.S} {b : B.S} (hab : sim.R a b) (hs 
     rcases hs.terminates_or_diverges with ⟨v, tr', ht⟩ | hd
     · obtain ⟨n, a', ha', haf, _⟩ := ht
       obtain ⟨k, b', hb', hr⟩ := sim.reach hab ha'
-      have hbf : B.final b' = some v := by rw [sim.final hr, haf]
+      have hbf : B.final b' = some v := by rw [sim.final hr (.inl (by rw [haf]; rfl)), haf]
       refine ⟨n, a', ha', ?_⟩
       rw [← sim.events hr]
       rcases Nat.le_total m k with hmk | hmk

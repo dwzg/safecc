@@ -205,11 +205,14 @@ def step : State → Act State
         let w ← writePlace ctx regs a.slots dst bs
         pure (.run { a with pc := s, slots := w.2 } w.1 stk)
       | .unreachable => stuck "stk: unreachable"
-  | .call fty fv regs stk => do
-    let fd ← Raw.lookupFun ctx (fv.bits (Raw.xlen ctx))
-    -- §6.5.2.2p9: the called function's type must be the call's
-    if fd.type != fty then stuck "stk: call through another function type"
-    pure (.run { fd, pc := fd.body.entry, slots := Regs.init } regs stk)
+  | .call fty fv regs stk =>
+    -- the called expression is a pointer (§6.5.2.2p1), so a word
+    if fv.isWord then do
+      let fd ← Raw.lookupFun ctx (fv.bits (Raw.xlen ctx))
+      -- §6.5.2.2p9: the called function's type must be the call's
+      if fd.type != fty then stuck "stk: call through another function type"
+      pure (.run { fd, pc := fd.body.entry, slots := Regs.init } regs stk)
+    else stuck "stk: callee is not a word"
   | .ret regs (a :: stk) => pure (.run a regs stk)
   | .ret _ [] => stuck "stk: return from the program"
 

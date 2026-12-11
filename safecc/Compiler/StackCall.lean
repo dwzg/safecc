@@ -204,6 +204,9 @@ theorem step_call {bs : List Blk} {stk : List Raw.Activation} {STK : List Stk.Ac
       .ok (S', TM top S0 M') ∧ Next (sz := sz) top S0 s' M' S' := by
   have hEq : topOf (Placement.sp top S0) bs ≤ Placement.sp top S0 := (chain_le hg.chain).1
   dsimp only [Raw.step] at h
+  cases hw : fv.isWord
+  · simp only [hw, Bool.false_eq_true, ↓reduceIte] at h; cases h
+  simp only [hw, ↓reduceIte] at h
   obtain ⟨f, M1, h1, h2⟩ := rbind_ok h
   obtain ⟨eM, ⟨e, he, hef, -⟩, ht⟩ := lookupFun_sim (sz := sz) (Placement.stack top)
     (Placement.sp top M.slots) (Placement.sp top S0) hg hf h1
@@ -246,6 +249,7 @@ theorem step_call {bs : List Blk} {stk : List Raw.Activation} {STK : List Stk.Ac
       exact ht
     unfold Stk.step
     dsimp only
+    simp only [hw, ↓reduceIte]
     rw [rbind_of ht']
     simp only [show (Stack.trFun sz f).type = f.type from rfl, hty, Bool.false_eq_true,
       ↓reduceIte]

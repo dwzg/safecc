@@ -927,7 +927,7 @@ def sim (ctx : Ctx Flat.Stmt) : FwdSim (Flat.lts ctx) (Cfg.lts (cctx ctx)) where
   R a b := a.2 = b.2 ∧ RS a.1 b.1
   measure a := measure a.1
   final := by
-    rintro ⟨s, m⟩ ⟨cs, m'⟩ ⟨h, hr⟩
+    rintro ⟨s, m⟩ ⟨cs, m'⟩ ⟨h, hr⟩ -
     cases h
     exact final_eq ctx hr
   events := by

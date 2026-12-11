@@ -118,7 +118,7 @@ stack-pointer machine running the translated program. -/
 def stackSim : FwdSim (Raw.lts ctx) (Stk.lts (tctx sz ctx)) where
   R := SR sz top S0
   measure := fun _ => 0
-  final := fun {a b} h => by
+  final := fun {a b} h _ => by
     obtain ⟨bs, h1, -, -, -⟩ := h
     exact final_eq h1 a.2 b.2
   events := fun {a b} h => by

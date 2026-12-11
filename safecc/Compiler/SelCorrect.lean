@@ -820,7 +820,7 @@ theorem final_eq (hc : CtxOK ctx X) {s : Cfg.State} {t : Sel.State} (h : MS ctx 
 def sim (hc : CtxOK ctx X) : FwdSim (Cfg.lts ctx) (Sel.lts (sctx ctx X)) where
   R := R ctx X
   measure := fun _ => 0
-  final := fun {a b} h => by
+  final := fun {a b} h _ => by
     obtain ⟨s, m⟩ := a
     obtain ⟨t, m'⟩ := b
     obtain ⟨hm, he, -, -⟩ := h

@@ -394,7 +394,7 @@ machine. -/
 def eraseSim (hc : CtxOK X ctx) : FwdSim (Abi.lts ctx) (Raw.lts ctx) where
   R := fun a b => SS X a.1 b.1 ∧ Bot a.1 ∧ MR a.2 b.2 ∧ MInv X ctx.platform (fids ctx) a.2
   measure := fun _ => 0
-  final := fun {_ _} h => final_eq h.1 h.2.1 _ _
+  final := fun {_ _} h _ => final_eq h.1 h.2.1 _ _
   events := fun {a b} h => by
     show b.2.events.reverse = a.2.events.reverse
     rw [h.2.2.1.events]
