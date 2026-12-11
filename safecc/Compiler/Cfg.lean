@@ -224,6 +224,6 @@ theorem grows_step (ctx : Ctx Graph) (s : State) : Grows (step ctx s) := by
 
 theorem lts_eventsGrow (ctx : Ctx Graph) : (lts ctx).EventsGrow := by
   intro s s' h
-  exact List.reverse_prefix.mpr ((grows_step ctx s.1).prop _ _ _ h)
+  exact List.reverse_prefix.mpr ((grows_step ctx s.1).prop h)
 
 end safecc.Compiler.Cfg

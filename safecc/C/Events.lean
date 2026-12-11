@@ -55,23 +55,180 @@ theorem alloc_events {m m' : Mem} {kind : AllocKind} {size align : Nat} {ro : Bo
 @[simp] theorem ptrToInt_events (m : Mem) (p : Pointer) : (m.ptrToInt p).1.events = m.events := by
   unfold ptrToInt; split <;> rfl
 
+/-! ## Layout extension
+
+Besides adding events, actions keep where existing allocations lie and
+place new ones below the limit, which never changes (`Mem.fits`). So every
+allocation ends below the limit in every reachable memory (`Bounded`). -/
+
+/-- Where the allocations lie: base and size, in ID order. -/
+def places (m : Mem) : List (Nat × Nat) := m.allocs.map fun a => (a.base, a.size)
+
+/-- `m'` comes from `m` by actions: more events, the same limit, existing
+allocations in place, new ones below the limit. -/
+structure Extends (m m' : Mem) : Prop where
+  events : m.events <:+ m'.events
+  limit : m'.limit = m.limit
+  places : m.places <+: m'.places
+  fresh : ∀ q ∈ m'.places.drop m.places.length, q.1 + q.2 < m'.limit
+
+/-- Every allocation ends below the limit. -/
+def Bounded (m : Mem) : Prop := ∀ q ∈ m.places, q.1 + q.2 < m.limit
+
+theorem Extends.refl (m : Mem) : Extends m m :=
+  ⟨List.suffix_refl _, rfl, List.prefix_refl _, by simp⟩
+
+theorem Extends.trans {m1 m2 m3 : Mem} (h1 : Extends m1 m2) (h2 : Extends m2 m3) :
+    Extends m1 m3 := by
+  obtain ⟨r1, e1⟩ := h1.places
+  obtain ⟨r2, e2⟩ := h2.places
+  refine ⟨h1.events.trans h2.events, h2.limit.trans h1.limit, ⟨r1 ++ r2, by rw [← e2, ← e1,
+    List.append_assoc]⟩, ?_⟩
+  intro q hq
+  rw [← e2, ← e1, List.append_assoc, List.drop_left] at hq
+  rcases List.mem_append.1 hq with hq | hq
+  · have := h1.fresh q (by rw [← e1, List.drop_left]; exact hq)
+    rw [h2.limit]; exact this
+  · exact h2.fresh q (by rw [← e2, List.drop_left]; exact hq)
+
+theorem Extends.bounded {m m' : Mem} (h : Extends m m') (hb : m.Bounded) : m'.Bounded := by
+  intro q hq
+  obtain ⟨r, e⟩ := h.places
+  rw [← e] at hq
+  rcases List.mem_append.1 hq with hq | hq
+  · rw [h.limit]; exact hb q hq
+  · exact h.fresh q (by rw [← e, List.drop_left]; exact hq)
+
+/-- A memory with the same events, limit and places. -/
+theorem Extends.of_eq {m m' : Mem} (he : m'.events = m.events) (hl : m'.limit = m.limit)
+    (hp : m'.places = m.places) : Extends m m' :=
+  ⟨by rw [he]; exact List.suffix_refl _, hl, by rw [hp]; exact List.prefix_refl _,
+    by intro q hq; rw [hp] at hq; simp at hq⟩
+
+theorem places_ext {m m' : Mem}
+    (h : ∀ (i : Nat) (a : Allocation), m.allocs[i]? = some a → ∃ a' : Allocation, m'.allocs[i]? = some a' ∧ a'.base = a.base ∧
+      a'.size = a.size)
+    (hn : ∀ i : Nat, m.allocs[i]? = none → m'.allocs[i]? = none) : m'.places = m.places := by
+  apply List.ext_getElem?
+  intro i
+  simp only [places, List.getElem?_map]
+  cases hi : m.allocs[i]? with
+  | none => simp [hn i hi]
+  | some a =>
+    obtain ⟨a', h1, h2, h3⟩ := h i a hi
+    rw [h1]; simp [h2, h3]
+
+theorem storeBytes_extends {m m' : Mem} {p : Pointer} {bs : List MemByte} {a : Nat}
+    (h : m.storeBytes p bs a = .ok m') : Extends m m' := by
+  have e := storeBytes_events h
+  unfold storeBytes at h
+  revert h
+  cases m.check p bs.length a with
+  | error e => intro h; cases h
+  | ok r =>
+    obtain ⟨id, off⟩ := r
+    simp only [bind, Except.bind]
+    cases ha : m.allocs[id]? with
+    | none => intro h; cases h
+    | some al =>
+      simp only
+      split
+      · intro h; cases h
+      · intro h; cases h
+        refine Extends.of_eq e rfl (places_ext ?_ ?_)
+        · intro i b hi
+          simp only [List.getElem?_set]
+          by_cases hid : id = i
+          · subst hid
+            rw [ha] at hi; cases hi
+            have : id < m.allocs.length := (List.getElem?_eq_some_iff.1 ha).1
+            exact ⟨{ al with bytes := writeAt al.bytes off bs }, by simp [this], rfl, rfl⟩
+          · exact ⟨b, by simp [hid, hi], rfl, rfl⟩
+        · intro i hi
+          simp only [List.getElem?_set]
+          by_cases hid : id = i
+          · subst hid; rw [ha] at hi; cases hi
+          · simp [hid, hi]
+
+theorem alloc_extends {m m' : Mem} {kind : AllocKind} {size align : Nat} {ro : Bool}
+    {init : List MemByte} {id : AllocId} (h : m.alloc kind size align ro init = some (m', id)) :
+    Extends m m' := by
+  unfold alloc at h
+  dsimp only at h
+  split at h
+  · rename_i hf
+    cases h
+    unfold fits at hf
+    simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hf
+    refine ⟨List.suffix_refl _, rfl, ⟨_, (List.map_append ..).symm⟩, ?_⟩
+    intro q hq
+    have hl : (m.allocs.map fun a => (a.base, a.size)).length = m.allocs.length :=
+      List.length_map ..
+    simp only [places, List.map_append, List.map_cons, List.map_nil, List.length_map] at hq
+    rw [← hl, List.drop_left, List.mem_singleton] at hq
+    rw [hq]
+    simp only
+    omega
+  · cases h
+
+@[simp] theorem kill_places (m : Mem) (id : AllocId) : (m.kill id).places = m.places := by
+  apply places_ext
+  · intro i a hi
+    simp only [kill, List.getElem?_modify, hi]
+    exact ⟨_, rfl, by split <;> rfl, by split <;> rfl⟩
+  · intro i hi
+    simp [kill, List.getElem?_modify, hi]
+
+@[simp] theorem foldl_kill_places (m : Mem) (ids : List AllocId) :
+    (ids.foldl kill m).places = m.places := by
+  induction ids generalizing m with
+  | nil => rfl
+  | cons id ids ih => simp [List.foldl_cons, ih]
+
+@[simp] theorem foldl_kill_limit (m : Mem) (ids : List AllocId) :
+    (ids.foldl kill m).limit = m.limit := by
+  induction ids generalizing m with
+  | nil => rfl
+  | cons id ids ih => simp only [List.foldl_cons, ih]; rfl
+
+@[simp] theorem expose_places (m : Mem) (ids : List AllocId) :
+    (m.expose ids).places = m.places := by
+  simp only [places, expose, List.map_map]
+  conv => rhs; rw [← List.zipIdx_map_fst 0 m.allocs]
+  rw [List.map_map]
+  congr 1
+  funext x
+  simp only [Function.comp]
+  split <;> rfl
+
+@[simp] theorem ptrToInt_places (m : Mem) (p : Pointer) :
+    (m.ptrToInt p).1.places = m.places := by
+  unfold ptrToInt; split <;> simp
+
+@[simp] theorem ptrToInt_limit (m : Mem) (p : Pointer) :
+    (m.ptrToInt p).1.limit = m.limit := by
+  unfold ptrToInt; split <;> rfl
+
 end Mem
 
 namespace Interp
 
-/-- The action `x` only adds events. (A structure, so that tactics do not
-unfold it.) -/
+/-- The action `x` only adds events, and extends the memory's layout
+(`Mem.Extends`). (A structure, so that tactics do not unfold it.) -/
 structure Grows {α : Type} (x : Act α) : Prop where
-  prop : ∀ m a m', x m = .ok (a, m') → m.events <:+ m'.events
+  ext : ∀ m a m', x m = .ok (a, m') → Mem.Extends m m'
+
+theorem Grows.prop {α : Type} {x : Act α} (h : Grows x) {m : Mem} {a : α} {m' : Mem}
+    (hx : x m = .ok (a, m')) : m.events <:+ m'.events := (h.ext _ _ _ hx).events
 
 theorem grows_pure {α : Type} (a : α) : Grows (pure a : Act α) := by
-  constructor; intro m b m' h; cases h; exact List.suffix_refl _
+  constructor; intro m b m' h; cases h; exact Mem.Extends.refl _
 
 theorem grows_throw {α : Type} (f : Fault) : Grows (throw f : Act α) := by
   constructor; intro m b m' h; cases h
 
 theorem grows_get : Grows (get : Act Mem) := by
-  constructor; intro m b m' h; cases h; exact List.suffix_refl _
+  constructor; intro m b m' h; cases h; exact Mem.Extends.refl _
 
 theorem grows_bind {α β : Type} {x : Act α} {f : α → Act β} (hx : Grows x)
     (hf : ∀ a, Grows (f a)) : Grows (x >>= f) := by
@@ -85,7 +242,7 @@ theorem grows_bind {α β : Type} {x : Act α} {f : α → Act β} (hx : Grows x
   revert h
   cases hx' : x m with
   | error e => intro h; cases h
-  | ok p => intro h; exact (hx.prop _ _ _ hx').trans ((hf _).prop _ _ _ h)
+  | ok p => intro h; exact (hx.ext _ _ _ hx').trans ((hf _).ext _ _ _ h)
 
 theorem grows_liftUB {α : Type} (x : Except UB α) : Grows (liftUB x) := by
   unfold liftUB; split
@@ -96,23 +253,23 @@ theorem grows_stuck {α : Type} (msg : String) : Grows (stuck msg : Act α) := g
 
 /-- Reading the memory, then setting it to a memory with the same events. -/
 theorem grows_get_set {α : Type} {f : Mem → Act α}
-    (h : ∀ m a m', f m m = .ok (a, m') → m.events <:+ m'.events) : Grows (get >>= f) := by
+    (h : ∀ m a m', f m m = .ok (a, m') → Mem.Extends m m') : Grows (get >>= f) := by
   constructor; intro m a m' hm; exact h m a m' hm
 
 theorem grows_set_same {m0 : Mem} {g : Except UB Mem}
-    (hg : ∀ m', g = .ok m' → m'.events = m0.events) :
+    (hg : ∀ m', g = .ok m' → Mem.Extends m0 m') :
     ∀ a m', (Interp.liftUB g >>= fun x => (set x : Act Unit)) m0 = .ok (a, m') →
-      m0.events <:+ m'.events := by
+      Mem.Extends m0 m' := by
   intro a m' h
   revert h
   unfold Interp.liftUB
   cases hgv : g with
   | error e => intro h; cases h
-  | ok m2 => intro h; cases h; rw [hg _ hgv]; exact List.suffix_refl _
+  | ok m2 => intro h; cases h; exact hg _ hgv
 
-theorem grows_modify_same {f : Mem → Mem} (hf : ∀ m, (f m).events = m.events) :
+theorem grows_modify_same {f : Mem → Mem} (hf : ∀ m, Mem.Extends m (f m)) :
     Grows (modify f : Act Unit) := by
-  constructor; intro m a m' h; cases h; rw [hf]; exact List.suffix_refl _
+  constructor; intro m a m' h; cases h; exact hf m
 
 theorem grows_forIn {α β : Type} (l : List α) (b : β) {f : α → β → Act (ForInStep β)}
     (hf : ∀ a b, Grows (f a b)) : Grows (forIn l b f) := by
@@ -170,14 +327,14 @@ theorem grows_loadVal (t : CType) (p : Pointer) : Grows (loadVal ctx t p) := by
 
 
 /-- Store a memory computed from the current one with the same events. -/
-theorem grows_store {f : Mem → Except UB Mem} (hf : ∀ m m', f m = .ok m' → m'.events = m.events) :
+theorem grows_store {f : Mem → Except UB Mem} (hf : ∀ m m', f m = .ok m' → Mem.Extends m m') :
     Grows (get >>= fun m => Interp.liftUB (f m) >>= fun x => (set x : Act Unit)) := by
   constructor
   intro m a m' h
   exact grows_set_same (hf m) a m' h
 
 macro_rules | `(tactic| grows_step) => `(tactic|
-  (apply grows_store; intro _ _ h; exact Mem.storeBytes_events h))
+  (apply grows_store; intro _ _ h; exact Mem.storeBytes_extends h))
 
 theorem grows_storeVal (t : CType) (p : Pointer) (v : Value) : Grows (storeVal ctx t p v) := by
   unfold storeVal; grows
@@ -196,7 +353,9 @@ theorem grows_exposeAddr (p : Pointer) : Grows (exposeAddr p) := by
   constructor
   intro m a m' h
   cases h
-  split <;> exact List.suffix_refl _
+  split
+  · exact Mem.Extends.of_eq rfl rfl (Mem.expose_places _ _)
+  · exact Mem.Extends.refl _
 
 theorem grows_allocObject (s a : Nat) : Grows (allocObject s a) := by
   constructor
@@ -211,8 +370,7 @@ theorem grows_allocObject (s a : Nat) : Grows (allocObject s a) := by
     obtain ⟨m2, id⟩ := p
     intro h
     cases h
-    rw [Mem.alloc_events hm]
-    exact List.suffix_refl _
+    exact Mem.alloc_extends hm
 
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_exposeAddr _)
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_allocObject _ _)
@@ -227,13 +385,14 @@ theorem grows_allocObjects (env : Env) (decls : List (Ident × CType)) :
   grows
 
 theorem grows_killAll (ids : List AllocId) : Grows (killAll ids) :=
-  grows_modify_same (by simp)
+  grows_modify_same fun _ => Mem.Extends.of_eq (by simp) (by simp) (by simp)
 
 theorem grows_emit (ev : Event) : Grows (emit ev) := by
   constructor
   intro m a m' h
   cases h
-  exact ⟨[ev], rfl⟩
+  exact ⟨⟨[ev], rfl⟩, rfl, List.prefix_refl _, fun q hq => by
+    rw [List.drop_eq_nil_of_le (by simp [Mem.places])] at hq; cases hq⟩
 
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_castVal _ _ _)
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_allocObjects _ _ _)

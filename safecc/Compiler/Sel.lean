@@ -66,10 +66,11 @@ def ofInt (X : Nat) (z : Int) : Nat := (z % (2 : Int) ^ X).toNat
 def sgn (X n : Nat) : Int := Int.bmod n (2 ^ X)
 
 /-- The bits of a value as an `X`-bit word: the address of a pointer, 0
-for anything else. -/
+for anything else. Addresses lie below `2^X` in every reachable memory
+(`Mem.Bounded`), so a pointer's address is its word. -/
 def Val.bits (X : Nat) : Val → Nat
   | .int n => n % 2 ^ X
-  | .ptr p => p.addr % 2 ^ X
+  | .ptr p => p.addr
   | _ => 0
 
 /-- The register value of a C value. -/
@@ -339,5 +340,43 @@ def runProgram (t : safecc.Target) (prog : Program) (steps : Nat := 10000000)
   | .ok (.ret v [], _) => exitStatus (toValue ctx.dm (.int .int) v)
   | .ok _ => .error .outOfFuel
   | .error f => .error f.toStop
+
+end safecc.Compiler.Sel
+
+namespace safecc.Compiler.Sel
+
+open safecc.C safecc.C.Interp
+open Flat (Temp)
+
+/-! ## The trace only grows -/
+
+theorem grows_asPtr (v : Val) : Grows (asPtr v) := by unfold asPtr; grows
+
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_asPtr _)
+
+theorem grows_eval (ctx : Ctx Graph) (env : Env) (r : Regs) (o : Op) :
+    Grows (o.eval ctx env r) := by
+  cases o <;> simp only [Op.eval] <;> grows
+
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_eval _ _ _ _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact Cfg.grows_closeScopes _ _ _)
+
+theorem grows_step (ctx : Ctx Graph) (s : State) : Grows (step ctx s) := by
+  match s with
+  | .run a stk =>
+    simp only [step]
+    split
+    · grows
+    · rename_i i _
+      cases i with
+      | op o s => cases o <;> simp only <;> grows
+      | _ => simp only; grows
+  | .call .. => simp only [step]; grows
+  | .ret v [] => simp only [step]; grows
+  | .ret v (f :: k) => simp only [step]; grows
+
+theorem lts_eventsGrow (ctx : Ctx Graph) : (lts ctx).EventsGrow := by
+  intro s s' h
+  exact List.reverse_prefix.mpr ((grows_step ctx s.1).prop h)
 
 end safecc.Compiler.Sel

@@ -160,15 +160,19 @@ def selNode (s : Temp) (next : Nat) : Cfg.Instr → Sel.Instr × List Sel.Instr
   | .ret t => (.ret t, [])
   | .unreachable => (.unreachable, [])
 
+/-- The instructions for the graph instructions `is`: those at their own
+nodes, and the extra ones, which go from node `n + off` on. -/
+def build (s n : Nat) : List Cfg.Instr → Nat → List Sel.Instr × List Sel.Instr
+  | [], _ => ([], [])
+  | i :: is, off =>
+    let r := selNode X dm tenv s (n + off) i
+    let rest := build s n is (off + r.2.length)
+    (r.1 :: rest.1, r.2 ++ rest.2)
+
 /-- Translate a function body. -/
 def trBody (g : Cfg.Graph) : Sel.Graph :=
-  let s := scratch g
-  let n := g.code.size
-  let r := g.code.foldl (init := ((#[] : Array Sel.Instr), (#[] : Array Sel.Instr)))
-    fun (heads, tails) i =>
-      let (h, t) := selNode X dm tenv s (n + tails.size) i
-      (heads.push h, tails ++ t.toArray)
-  { code := r.1 ++ r.2, entry := g.entry }
+  let r := build X dm tenv (scratch g) g.code.size g.code.toList 0
+  { code := (r.1 ++ r.2).toArray, entry := g.entry }
 
 /-- The type environment start-up builds from a program's composites. -/
 def tenvOf (composites : List safecc.C.CompositeDef) : TypeEnv :=

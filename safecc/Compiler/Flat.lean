@@ -500,6 +500,6 @@ theorem grows_step (ctx : Ctx Stmt) (s : State) : Grows (step ctx s) := by
 /-- Flat machine steps only add events. -/
 theorem lts_eventsGrow (ctx : Ctx Stmt) : (lts ctx).EventsGrow := by
   intro s s' h
-  exact List.reverse_prefix.mpr ((grows_step ctx s.1).prop _ _ _ h)
+  exact List.reverse_prefix.mpr ((grows_step ctx s.1).prop h)
 
 end safecc.Compiler.Flat
