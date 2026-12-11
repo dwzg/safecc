@@ -186,8 +186,14 @@ theorem eval_dest {B : Type} (ctx : Ctx B) (env : Raw.Env) {r : Raw.Regs} {o : O
     simp only [Raw.Op.eval] at h
     generalize r a = w at h
     cases w <;> cases h; exact ⟨_, rfl⟩
-  | la | lfun | load | vload =>
+  | la | lfun | vload =>
     simp only [Raw.Op.eval] at h
+    obtain ⟨w, M2, -, h2⟩ := rbind_ok h
+    cases h2; exact ⟨_, rfl⟩
+  | load =>
+    simp only [Raw.Op.eval] at h
+    split at h
+    case isFalse => cases h
     obtain ⟨w, M2, -, h2⟩ := rbind_ok h
     cases h2; exact ⟨_, rfl⟩
 
@@ -829,6 +835,8 @@ theorem step_run
           obtain ⟨v, M1, h1, h2⟩ := rbind_ok h
           obtain ⟨rfl, rfl⟩ := rpure_ok h2
           simp only [Raw.Op.eval] at h1
+          split at h1
+          case isFalse => cases h1
           obtain ⟨w, M2, h3, h4⟩ := rbind_ok h1
           obtain ⟨rfl, rfl⟩ := rpure_ok h4
           obtain ⟨n, al, hsa, hca, rfl, rfl⟩ := loadVal_agg h3
@@ -887,6 +895,8 @@ theorem step_run
           obtain ⟨v, M1, h1, h2⟩ := rbind_ok h
           obtain ⟨rfl, rfl⟩ := rpure_ok h2
           simp only [Raw.Op.eval] at h1
+          split at h1
+          case isFalse => cases h1
           obtain ⟨u, M2, h3, h4⟩ := rbind_ok h1
           obtain ⟨rfl, rfl⟩ := rpure_ok h4
           obtain ⟨n, al, bs, hsa, hv, hbl, hca, rfl⟩ := storeVal_agg h3

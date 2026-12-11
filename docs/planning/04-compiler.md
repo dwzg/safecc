@@ -288,8 +288,9 @@ exist.
   `2^XLEN`, and `Sel`'s pointer `add`, which wraps, gives the address the
   C semantics computes. A pointer read from memory or made from an
   integer is reduced to `XLEN` bits by the C semantics itself.
-- **Words only.** `alu`, `alui`, `ext`, `toInt`, `toPtr`, `cond` and
-  `jumpTable` get stuck on a register that holds no word (`Val.isWord`):
+- **Words only.** `alu`, `alui`, `ext`, `toInt`, `toPtr`, `cond`,
+  `jumpTable`, and the base register of `load` and `store`, get stuck on
+  a register that holds no word (`Val.isWord`):
   `undef` (the C
   `missing` value, whose use is UB) or the bytes of a struct. The C
   operations they implement fail on such values too, so the simulation is
@@ -568,7 +569,7 @@ OSDI 2014): no store to an object can reach a return address.
 - **Prerequisites.** The relation of pass 9 lets a register hold any word
   where the source holds no value, so the source must not use such a
   register as an address: loads and stores check that their base is a
-  word (`Raw.Op.eval`). And it needs registers never to hold struct
+  word (`Raw.Op.eval`; done). And it needs registers never to hold struct
   values, which `Agg` guarantees and must state for its target.
 
 ## Order of work

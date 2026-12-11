@@ -76,7 +76,8 @@ theorem bindParams_ok {B : Type} {ctx : Ctx B} {ps : List (Ident × CType)} {vs 
 /-- A store of the stack-pointer machine. -/
 theorem step_store (ctx' : Ctx Stk.Graph) (F : Stk.FunDef) {pc s : Nat} {t : CType} {off : Int}
     {b : Nat} (sl R : Raw.Regs) (STK : List Stk.Activation) (M : Raw.Mem)
-    (hc : F.body.code[pc]? = some (.op (.store t Stk.sp off b) s)) :
+    (hc : F.body.code[pc]? = some (.op (.store t Stk.sp off b) s))
+    (hw : (Raw.view R sl Stk.sp).isWord = true) :
     Stk.step ctx' (.run ⟨F, pc, sl⟩ R STK) M =
       (Raw.storeVal ctx' t (Sel.ofInt (Raw.xlen ctx')
         ((Raw.view R sl Stk.sp).bits (Raw.xlen ctx') + off)) (Raw.view R sl b) M).map
@@ -85,7 +86,7 @@ theorem step_store (ctx' : Ctx Stk.Graph) (F : Stk.FunDef) {pc s : Nat} {t : CTy
   dsimp only
   rw [hc]
   dsimp only
-  simp only [Raw.Op.eval, rbind_def]
+  simp only [Raw.Op.eval, hw, ↓reduceIte, rbind_def]
   cases Raw.storeVal ctx' t _ _ M <;> rfl
 
 /-- One step of the stack-pointer machine. -/
@@ -155,6 +156,7 @@ theorem chain_sim (F : Stk.FunDef) (sl R R'' : Raw.Regs) (STK : List Stk.Activat
         simp only [List.zipIdx_cons, List.zipIdx_nil, List.map_cons, List.map_nil,
           Stack.chain, Nat.add_zero, storeOp, hx, Option.getD_some] at hc0
         have hs := step_store (tctx sz ctx) F sl R'' STK (withSP M S0 Pl lo hi) hc0
+          (by rw [hv2]; rfl)
         rw [hv2, hvk, hX, ha, show Raw.storeVal (tctx sz ctx) t (E - off) (R (Abi.argReg k))
           (withSP M S0 Pl lo hi) = _ from hst] at hs
         obtain ⟨-, e2⟩ := rpure_ok (a := ()) h2
@@ -165,6 +167,7 @@ theorem chain_sim (F : Stk.FunDef) (sl R R'' : Raw.Regs) (STK : List Stk.Activat
         simp only [List.zipIdx_cons, List.map_cons, Stack.chain, Nat.add_zero, storeOp, hx,
           Option.getD_some, List.getElem?_cons_zero] at hc0
         have hs := step_store (tctx sz ctx) F sl R'' STK (withSP M S0 Pl lo hi) hc0
+          (by rw [hv2]; rfl)
         rw [hv2, hvk, hX, ha, show Raw.storeVal (tctx sz ctx) t (E - off) (R (Abi.argReg k))
           (withSP M S0 Pl lo hi) = _ from hst] at hs
         have hc' : ∀ j, F.body.code[pc + 1 + j]? =

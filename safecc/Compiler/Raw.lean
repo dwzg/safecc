@@ -290,11 +290,16 @@ def Op.eval (env : Env) (r : Regs) : Op → Act (Option Val)
     match r a with
     | .int n => pure (some (.int (n % 2 ^ xlen ctx)))
     | _ => stuck "raw: operand is not a word"
-  | .load _ t a off => do
-    return some (← loadVal ctx t (ofInt (xlen ctx) ((r a).bits (xlen ctx) + off)))
-  | .store t a off b => do
-    storeVal ctx t (ofInt (xlen ctx) ((r a).bits (xlen ctx) + off)) (r b)
-    return none
+  -- the base of an access is a word: a pointer in the source (§6.5.3.2p4)
+  | .load _ t a off =>
+    if (r a).isWord then do
+      return some (← loadVal ctx t (ofInt (xlen ctx) ((r a).bits (xlen ctx) + off)))
+    else stuck "raw: address is not a word"
+  | .store t a off b =>
+    if (r a).isWord then do
+      storeVal ctx t (ofInt (xlen ctx) ((r a).bits (xlen ctx) + off)) (r b)
+      return none
+    else stuck "raw: address is not a word"
   | .vload _ k a => do return some (← volatileLoad ctx k ((r a).bits (xlen ctx)))
   | .vstore k a b => do
     volatileStore ctx k ((r a).bits (xlen ctx)) (r b)
