@@ -525,4 +525,78 @@ def measure : State → Nat
   | .out _ _ k => kw k
   | _ => 0
 
+/-! ## Changes of memory -/
+
+/-- A step's change of memory and `R`: allocations are only added, and `R`
+only grows by fresh allocations. -/
+structure Trans (R R1 : AllocId → Bool) (m m1 : Mem) : Prop where
+  sub : ∀ j, R j = true → R1 j = true
+  old : ∀ j, j < m.allocs.length → R1 j = R j
+  len : m.allocs.length ≤ m1.allocs.length
+
+/-- The registerised objects owned by `own` are unchanged. -/
+def Kept (R : AllocId → Bool) (own : AllocId → Prop) (m m1 : Mem) : Prop :=
+  ∀ i, R i = true → own i → (m1.allocs[i]?).map baseBytes = (m.allocs[i]?).map baseBytes
+
+theorem Trans.refl (R : AllocId → Bool) (m : Mem) : Trans R R m m :=
+  ⟨fun _ h => h, fun _ _ => rfl, Nat.le_refl _⟩
+
+theorem Trans.of_len {m m1 : Mem} (h : m.allocs.length ≤ m1.allocs.length) : Trans R R m m1 :=
+  ⟨fun _ h => h, fun _ _ => rfl, h⟩
+
+theorem Kept.of_keep {m m1 : Mem} (h : Keep R m m1) (own : AllocId → Prop) : Kept R own m m1 :=
+  fun i hi _ => h i hi
+
+theorem LevelOK.transfer {R1 : AllocId → Bool} {m1 : Mem} {fd : Flat.FunDef} {σ : Subst}
+    {env : Env} {n : Nat} {H : List Pend} {tmp tmp1 : Temps}
+    (h : LevelOK R ctx m fd own σ env n H tmp tmp1) (ht : Trans R R1 m m1)
+    (hk : Kept R own m m1) : LevelOK R1 ctx m1 fd own σ env n H tmp tmp1 :=
+  { temps := h.temps
+    good := fun t ht' => VG.transfer (h.good t ht') ht.old ht.len
+    pend := h.pend
+    align := h.align.frame ht.sub ht.old ht.len (fun _ j _ _ hR ho => hk j hR ho) (fun _ _ => rfl)
+    below := h.below
+    base := h.base }
+
+theorem LevelOK.mono_own {own' : AllocId → Prop} {fd : Flat.FunDef} {σ : Subst}
+    {env : Env} {n : Nat} {H : List Pend} {tmp tmp1 : Temps}
+    (h : LevelOK R ctx m fd own σ env n H tmp tmp1) (ho : ∀ i, R i = true → own i → own' i) :
+    LevelOK R ctx m fd own' σ env n H tmp tmp1 :=
+  { h with align := h.align.mono_own ho }
+
+mutual
+
+theorem MatchK.transfer {R1 : AllocId → Bool} {m1 : Mem} {fd : Flat.FunDef} {L : Nat}
+    {σ : Subst} {env : Env} {n : Nat} {H : List Pend} {k k' : Cont}
+    (ht : Trans R R1 m m1) (hk : Kept R (· < L) m m1) :
+    MatchK R ctx m fd L σ env n H k k' → MatchK R1 ctx m1 fd L σ env n H k k'
+  | .retF h => .retF (MatchStack.transfer ht hk h)
+  | .blockF σn en h e1 e2 e3 e4 e5 => .blockF σn en (MatchK.transfer ht hk h) e1 e2 e3 e4 e5
+  | .catchF h1 h => .catchF h1 (MatchK.transfer ht hk h)
+  | .seqF h1 h => .seqF h1 (MatchK.transfer ht hk h)
+  | .whileF h1 h => .whileF h1 (MatchK.transfer ht hk h)
+  | .doWhileF h1 h => .doWhileF h1 (MatchK.transfer ht hk h)
+  | .forF h1 h => .forF h1 (MatchK.transfer ht hk h)
+  | .switchBodyF h => .switchBodyF (MatchK.transfer ht hk h)
+  | .codeSeqF h1 h => .codeSeqF h1 (MatchK.transfer ht hk h)
+  | .iteF h1 h2 h3 h => .iteF h1 h2 h3 (MatchK.transfer ht hk h)
+  | .whileCondF h1 h => .whileCondF h1 (MatchK.transfer ht hk h)
+  | .doWhileCondF h1 h => .doWhileCondF h1 (MatchK.transfer ht hk h)
+  | .forCondF h1 h => .forCondF h1 (MatchK.transfer ht hk h)
+  | .forStepF h1 h => .forStepF h1 (MatchK.transfer ht hk h)
+  | .switchF h1 h2 h => .switchF h1 h2 (MatchK.transfer ht hk h)
+  | .returnF h1 h => .returnF h1 (MatchK.transfer ht hk h)
+  | .patF h1 h2 h => .patF h1 h2 (MatchK.transfer ht hk h)
+  | .midF h1 h2 h3 h => .midF h1 h2 h3 (MatchK.transfer ht hk h)
+
+theorem MatchStack.transfer {R1 : AllocId → Bool} {m1 : Mem} {U : Nat} {k k' : Cont}
+    (ht : Trans R R1 m m1) (hk : Kept R (· < U) m m1) :
+    MatchStack R ctx m U k k' → MatchStack R1 ctx m1 U k k'
+  | .nil => .nil
+  | .resumeF h hl hd hh hLU =>
+    .resumeF (MatchK.transfer ht (fun i hi hiL => hk i hi (Nat.lt_of_lt_of_le hiL hLU)) h)
+      (hl.transfer ht fun i hi ho => hk i hi ho.2) hd hh hLU
+
+end
+
 end safecc.Compiler.RegSim
