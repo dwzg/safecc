@@ -12,7 +12,8 @@ open safecc
 def usage : String :=
   "usage: safecc --version\n" ++
   "       safecc --target-info <rv64|rv32>\n" ++
-  "(no compilation pipeline yet: the project is at the scaffolding stage)"
+  "       safecc --lex FILE   (print the preprocessing tokens, one a line)\n" ++
+  "(no compilation pipeline yet: the front end is being built)"
 
 def printTargetInfo (t : Target) : IO Unit := do
   let dm := t.dataModel
@@ -31,6 +32,14 @@ def main (args : List String) : IO UInt32 := do
     match Target.byName? n with
     | some t => printTargetInfo t; return 0
     | none => IO.eprintln s!"safecc: unknown target '{n}'"; return 1
+  | ["--lex", file] =>
+    let src ← IO.FS.readFile file
+    match Front.lexFile src.toList with
+    | .ok items =>
+      for i in items do
+        if let .tok _ t := i then IO.println (String.ofList t)
+      return 0
+    | .error e => IO.eprintln s!"safecc: {file}: {e}"; return 1
   | _ =>
     IO.eprintln usage
     return 2

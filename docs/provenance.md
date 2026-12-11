@@ -434,3 +434,17 @@ emulation implements it. The writer, the reader and the proofs were
 written for this project. `llvm-readelf` and `qemu-riscv64`/`qemu-riscv32`
 serve only as test tools, and no code of them was used.
 - **Added:** 2026-12-11.
+
+## Lexing: translation phases 1 to 3 (`safecc/Front/Regex.lean`, `safecc/Front/Lex.lean`)
+
+Trigraphs, line splicing and the end-of-file rule follow C17 §5.1.1.2 and
+§5.2.1.1. The classes of preprocessing tokens transcribe the grammar of
+§6.4 (§6.4.2 identifiers, §6.4.3 universal character names, §6.4.4.4
+character constants, §6.4.5 string literals, §6.4.6 punctuators, §6.4.8
+pp-numbers), comments follow §6.4.9, and the longest-token rule is §6.4p4.
+Membership is decided with derivatives of regular expressions
+(J. A. Brzozowski, "Derivatives of Regular Expressions", JACM 11(4),
+1964). The regular expressions, the matcher, the specification `Lexes`
+and the proofs were written for this project. `clang -dump-tokens` serves
+only as a test oracle.
+- **Added:** 2026-12-11.

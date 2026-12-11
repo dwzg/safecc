@@ -3,7 +3,7 @@
 #
 # Run-time differential test. Each corpus program (tests/Difftest/Programs.lean):
 #   1. runs in safecc's reference interpreter, which must give the expected
-#      outcome;
+#      outcome, and is lexed by safecc as clang lexes it (with tests/Lex);
 #   2. has its RISC-V code (compiler pass 10) assembled by llvm-mc, if present,
 #      and its ELF executable run under qemu-riscv64 and qemu-riscv32, if
 #      present, which must exit with the expected status;
@@ -14,11 +14,31 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-lake build difftest-run >/dev/null
+lake build difftest-run safecc >/dev/null
 dir="$(mktemp -d)"
 trap 'rm -rf "$dir"' EXIT
 
 lake exe difftest-run "$dir"
+
+# Translation phases 1 to 3 (safecc.Front.lexFile, `safecc --lex`) must give
+# the preprocessing tokens clang gives, on the corpus and on tests/Lex. Clang
+# dumps its tokens after preprocessing, so these files have no directives.
+if command -v clang >/dev/null 2>&1; then
+  n=0
+  for f in tests/Lex/*.c "$dir"/*.c; do
+    if ! diff <(.lake/build/bin/safecc --lex "$f") \
+        <(clang -std=c17 -w -fno-dollars-in-identifiers -fsyntax-only -Xclang -dump-tokens "$f" 2>&1 |
+          sed -n "/^eof /d; s/^[a-z0-9_]* '\(.*\)'	.*/\1/p") >"$dir/lex.diff"; then
+      echo "lex     FAIL $f: tokens differ from clang's"
+      cat "$dir/lex.diff"
+      exit 1
+    fi
+    n=$((n + 1))
+  done
+  echo "lex     ok   $n files lexed as clang does"
+else
+  echo "lex     skip clang not found"
+fi
 
 # The RISC-V code of pass 10 must assemble: every instruction exists and its
 # immediates fit their fields. Where llvm-objcopy is present, the assembler's

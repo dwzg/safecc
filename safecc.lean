@@ -98,6 +98,8 @@ import safecc.Compiler.EmitCopy
 import safecc.Compiler.EmitCall
 import safecc.Compiler.EmitThm
 import safecc.Compiler.EmitElf
+import safecc.Front.Regex
+import safecc.Front.Lex
 import safecc.Compiler.Registerise
 import safecc.Compiler.RegMem
 import safecc.Compiler.RegAct

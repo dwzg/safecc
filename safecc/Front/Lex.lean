@@ -1,0 +1,423 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.Front.Regex
+
+/-!
+# Lexing: translation phases 1 to 3
+
+The first three translation phases of C17 §5.1.1.2p1:
+
+1. **Trigraphs** (§5.2.1.1) are replaced by the characters they stand for
+   (`trigraphs`). Source characters are taken to be Unicode scalar values
+   (the multibyte mapping of phase 1 is implementation-defined), and a
+   carriage return followed by a new-line is one new-line.
+2. **Line splicing.** Each backslash immediately followed by a new-line is
+   deleted (`splice`). A non-empty file must end in a new-line that is not
+   preceded by a backslash (§5.1.1.2p2); `phases12` reports a file that
+   does not.
+3. **Preprocessing tokens** (§6.4). The text is decomposed into
+   preprocessing tokens, white space and new-lines (`lex`). Comments
+   (§6.4.9) are white space. Each class of preprocessing token is a
+   regular expression transcribed from the grammar of §6.4 (`kindRe`),
+   and the next token is the longest prefix that is a preprocessing token
+   (§6.4p4, `Lexes.tok`).
+
+`lex_sound` proves that a successful `lex` meets the declarative
+specification `Lexes`, and `Lexes.spelling` that the items' spellings are
+exactly the input.
+
+Not yet handled: header names (§6.4.7), which are recognised only inside
+`#include` and are left to the preprocessor, which keeps each token's
+spelling; and the constraints of §6.4.3 on which universal character
+names may appear. Implementation-defined characters in identifiers
+(§6.4.2.1p3) are not accepted.
+-/
+
+namespace safecc.Front
+
+open Re
+
+/-! ## Phases 1 and 2 -/
+
+/-- The character a trigraph `??c` stands for (§5.2.1.1p1). -/
+def trigraph : Char → Option Char
+  | '=' => some '#' | '(' => some '[' | '/' => some '\\' | ')' => some ']'
+  | '\'' => some '^' | '<' => some '{' | '!' => some '|' | '>' => some '}'
+  | '-' => some '~' | _ => none
+
+/-- Phase 1: replace trigraphs, and a carriage return before a new-line
+(an end-of-line indicator) by nothing. -/
+def trigraphs : List Char → List Char
+  | [] => []
+  | '?' :: '?' :: c :: cs =>
+    match trigraph c with
+    | some d => d :: trigraphs cs
+    | none => '?' :: trigraphs ('?' :: c :: cs)
+  | '\r' :: '\n' :: cs => '\n' :: trigraphs cs
+  | c :: cs => c :: trigraphs cs
+
+/-- Phase 2: delete each backslash immediately followed by a new-line. -/
+def splice : List Char → List Char
+  | [] => []
+  | '\\' :: '\n' :: cs => splice cs
+  | c :: cs => c :: splice cs
+
+/-- Phases 1 and 2, with the check of §5.1.1.2p2: a non-empty source file
+ends in a new-line, not preceded by a backslash. -/
+def phases12 (src : List Char) : Except String (List Char) :=
+  let cs := trigraphs src
+  if cs = [] then .ok []
+  else if cs.getLast? ≠ some '\n' ∨ (cs.length ≥ 2 ∧ cs[cs.length - 2]? = some '\\') then
+    .error "lex: the source file does not end in a new-line, or ends in a backslash and \
+      a new-line (C17 5.1.1.2p2)"
+  else .ok (splice cs)
+
+/-! ## Character classes -/
+
+/-- White space other than new-line (§6.4p3): space, horizontal tab,
+vertical tab, form feed. -/
+def isSpace (c : Char) : Bool := c == ' ' || c == '\t' || c == '\x0b' || c == '\x0c'
+
+/-- `digit` (§6.4.2.1). -/
+def isDigit (c : Char) : Bool := '0' ≤ c && c ≤ '9'
+
+/-- `nondigit` (§6.4.2.1): `_`, `a` to `z`, `A` to `Z`. -/
+def isNondigit (c : Char) : Bool := c == '_' || ('a' ≤ c && c ≤ 'z') || ('A' ≤ c && c ≤ 'Z')
+
+/-- `hexadecimal-digit` (§6.4.4.1). -/
+def isHex (c : Char) : Bool := isDigit c || ('a' ≤ c && c ≤ 'f') || ('A' ≤ c && c ≤ 'F')
+
+/-- `octal-digit` (§6.4.4.1). -/
+def isOctal (c : Char) : Bool := '0' ≤ c && c ≤ '7'
+
+/-! ## The classes of preprocessing tokens -/
+
+/-- `hex-quad` (§6.4.3). -/
+def hexQuad : Re := .seq (.chr isHex) (.seq (.chr isHex) (.seq (.chr isHex) (.chr isHex)))
+
+/-- `universal-character-name` (§6.4.3): `\u` hex-quad, `\U` hex-quad hex-quad. -/
+def ucn : Re :=
+  .alt (.seq (word ['\\', 'u']) hexQuad) (.seq (word ['\\', 'U']) (.seq hexQuad hexQuad))
+
+/-- `identifier-nondigit` (§6.4.2.1): a nondigit or a universal character name. -/
+def identNondigit : Re := .alt (.chr isNondigit) ucn
+
+/-- `identifier` (§6.4.2.1). -/
+def identRe : Re := .seq identNondigit (.star (.alt identNondigit (.chr isDigit)))
+
+/-- `pp-number` (§6.4.8): a digit, or `.` and a digit, then digits,
+identifier-nondigits, `e`, `E`, `p` or `P` with a sign, and periods. -/
+def ppNumRe : Re :=
+  .seq (.alt (.chr isDigit) (.seq (lit '.') (.chr isDigit)))
+    (.star (any [.chr isDigit, identNondigit,
+      .seq (.chr fun c => c == 'e' || c == 'E' || c == 'p' || c == 'P')
+        (.chr fun c => c == '+' || c == '-'),
+      lit '.']))
+
+/-- `escape-sequence` (§6.4.4.4): simple, octal (one to three digits),
+hexadecimal, and universal character names. -/
+def escapeRe : Re :=
+  any [.seq (lit '\\') (.chr fun c => "'\"?\\abfnrtv".toList.contains c),
+    .seq (lit '\\') (.seq (.chr isOctal) (opt (.seq (.chr isOctal) (opt (.chr isOctal))))),
+    .seq (word ['\\', 'x']) (plus (.chr isHex)),
+    ucn]
+
+/-- `c-char` (§6.4.4.4) for quote `q`, or `s-char` (§6.4.5) for `"`: any
+character but the quote, backslash and new-line, or an escape sequence. -/
+def quotedChar (q : Char) : Re := .alt (.chr fun c => c != q && c != '\\' && c != '\n') escapeRe
+
+/-- `character-constant` (§6.4.4.4): an optional `L`, `u` or `U`, and one or
+more c-chars between single quotes. -/
+def charRe : Re :=
+  .seq (opt (.chr fun c => c == 'L' || c == 'u' || c == 'U'))
+    (.seq (lit '\'') (.seq (plus (quotedChar '\'')) (lit '\'')))
+
+/-- `string-literal` (§6.4.5): an optional encoding prefix `u8`, `u`, `U` or
+`L`, and s-chars between double quotes. -/
+def stringRe : Re :=
+  .seq (opt (any [word ['u', '8'], lit 'u', lit 'U', lit 'L']))
+    (.seq (lit '"') (.seq (.star (quotedChar '"')) (lit '"')))
+
+/-- The punctuators of §6.4.6p1, digraphs included. -/
+def punctuators : List String :=
+  ["[", "]", "(", ")", "{", "}", ".", "->", "++", "--", "&", "*", "+", "-", "~", "!",
+   "/", "%", "<<", ">>", "<", ">", "<=", ">=", "==", "!=", "^", "|", "&&", "||",
+   "?", ":", ";", "...", "=", "*=", "/=", "%=", "+=", "-=", "<<=", ">>=", "&=", "^=", "|=",
+   ",", "#", "##", "<:", ":>", "<%", "%>", "%:", "%:%:"]
+
+/-- `punctuator` (§6.4.6). -/
+def punctRe : Re := any (punctuators.map fun p => word p.toList)
+
+/-- A non-white-space character that is no other preprocessing token
+(§6.4p1, the last alternative of `preprocessing-token`). -/
+def otherRe : Re := .chr fun c => !isSpace c && c != '\n'
+
+/-- The classes of preprocessing tokens (§6.4p1), header names aside. -/
+inductive Kind where
+  | ident | ppNumber | charConst | stringLit | punct | other
+  deriving DecidableEq, Repr
+
+/-- The regular expression of each class. -/
+def kindRe : Kind → Re
+  | .ident => identRe
+  | .ppNumber => ppNumRe
+  | .charConst => charRe
+  | .stringLit => stringRe
+  | .punct => punctRe
+  | .other => otherRe
+
+/-- The classes, in the order `classify` tries them. -/
+def kinds : List Kind := [.ident, .ppNumber, .charConst, .stringLit, .punct, .other]
+
+/-- `preprocessing-token` (§6.4p1). -/
+def ppTokenRe : Re := any (kinds.map kindRe)
+
+/-- The class of a preprocessing token's spelling. -/
+def classify (p : List Char) : Option Kind := kinds.find? fun k => (kindRe k).accepts p
+
+theorem any_of_mem {rs : List Re} {r : Re} (hr : r ∈ rs) {w : List Char} (h : Matches r w) :
+    Matches (any rs) w := by
+  induction rs with
+  | nil => cases hr
+  | cons s rs ih =>
+    rcases List.mem_cons.mp hr with rfl | hm
+    · exact .altL h
+    · exact .altR (ih hm)
+
+theorem classify_spec {p : List Char} {k : Kind} (h : classify p = some k) :
+    Matches (kindRe k) p ∧ Matches ppTokenRe p := by
+  unfold classify at h
+  have h0 : (kindRe k).accepts p = true := List.find?_some (p := fun k => (kindRe k).accepts p) h
+  have h1 := (accepts_iff _ _).mp h0
+  exact ⟨h1, any_of_mem (List.mem_map_of_mem (List.mem_of_find?_eq_some h)) h1⟩
+
+/-! ## Phase 3: the specification -/
+
+/-- What phase 3 produces: a preprocessing token of a class with its
+spelling, white space (with its spelling: blanks or a comment), or a
+new-line. -/
+inductive Item where
+  | tok (k : Kind) (s : List Char)
+  | ws (s : List Char)
+  | nl
+  deriving DecidableEq, Repr
+
+/-- The characters an item stands for. -/
+def Item.spelling : Item → List Char
+  | .tok _ s => s
+  | .ws s => s
+  | .nl => ['\n']
+
+/-- A text in which `*/` does not occur. -/
+def NoClose (b : List Char) : Prop := ∀ x y, b ≠ x ++ '*' :: '/' :: y
+
+/-- Where a preprocessing token starts: not at white space, a new-line or
+a comment (§6.4.9p1, p2). -/
+def StartsTok : List Char → Prop
+  | [] => False
+  | c :: cs => isSpace c = false ∧ c ≠ '\n' ∧ ¬ (c = '/' ∧ (cs.head? = some '*' ∨ cs.head? = some '/'))
+
+/-- No prefix of `s` longer than `n` is a preprocessing token (§6.4p4). -/
+def Longest (s : List Char) (n : Nat) : Prop :=
+  ∀ m, n < m → m ≤ s.length → ¬ Matches ppTokenRe (s.take m)
+
+/-- The decomposition of phase 3 (§5.1.1.2p1(3), §6.4, §6.4.9): white
+space, comments (from `/*` to the first `*/`, or from `//` to the
+new-line), new-lines, and the longest preprocessing tokens. -/
+inductive Lexes : List Char → List Item → Prop
+  | nil : Lexes [] []
+  | nl {cs : List Char} {is : List Item} : Lexes cs is → Lexes ('\n' :: cs) (.nl :: is)
+  | space {c : Char} {cs : List Char} {is : List Item} :
+      isSpace c = true → Lexes cs is → Lexes (c :: cs) (.ws [c] :: is)
+  | block {b cs : List Char} {is : List Item} : NoClose b → Lexes cs is →
+      Lexes ('/' :: '*' :: (b ++ '*' :: '/' :: cs)) (.ws ('/' :: '*' :: (b ++ ['*', '/'])) :: is)
+  | line {b cs : List Char} {is : List Item} : '\n' ∉ b → (cs = [] ∨ cs.head? = some '\n') →
+      Lexes cs is → Lexes ('/' :: '/' :: (b ++ cs)) (.ws ('/' :: '/' :: b) :: is)
+  | tok {k : Kind} {p cs : List Char} {is : List Item} : StartsTok (p ++ cs) →
+      Matches (kindRe k) p → Matches ppTokenRe p → Longest (p ++ cs) p.length →
+      Lexes cs is → Lexes (p ++ cs) (.tok k p :: is)
+
+/-- The items' spellings are the text. -/
+theorem Lexes.spelling {cs : List Char} {is : List Item} (h : Lexes cs is) :
+    is.flatMap Item.spelling = cs := by
+  induction h with
+  | nil => rfl
+  | nl _ ih => simp [Item.spelling, ih]
+  | space _ _ ih => simp [Item.spelling, ih]
+  | block _ _ ih => simp [Item.spelling, ih]
+  | line _ _ _ ih => simp [Item.spelling, ih]
+  | tok _ _ _ _ _ ih => simp [Item.spelling, ih]
+
+/-! ## Phase 3: the lexer -/
+
+/-- The text of a block comment after `/*`: up to the first `*/`, and
+what follows it. -/
+def blockEnd : List Char → Option (List Char × List Char)
+  | [] => none
+  | c :: cs =>
+    if c = '*' ∧ cs.head? = some '/' then some ([], cs.tail)
+    else (blockEnd cs).map fun (b, r) => (c :: b, r)
+
+theorem blockEnd_spec : ∀ {cs b r : List Char}, blockEnd cs = some (b, r) →
+    cs = b ++ '*' :: '/' :: r ∧ NoClose b
+  | [], _, _, h => by simp [blockEnd] at h
+  | c :: cs, b, r, h => by
+    simp only [blockEnd] at h
+    split at h
+    · rename_i hc
+      cases h
+      obtain ⟨rfl, hh⟩ := hc
+      cases cs with
+      | nil => cases hh
+      | cons d cs =>
+        cases hh
+        exact ⟨rfl, fun x y he => by cases x <;> simp at he⟩
+    · rename_i hc
+      cases hb : blockEnd cs with
+      | none => rw [hb] at h; cases h
+      | some p =>
+        obtain ⟨b', r'⟩ := p
+        rw [hb] at h
+        cases h
+        obtain ⟨rfl, hn⟩ := blockEnd_spec hb
+        refine ⟨rfl, fun x y he => ?_⟩
+        cases x with
+        | nil =>
+          simp only [List.nil_append, List.cons.injEq] at he
+          obtain ⟨rfl, he⟩ := he
+          cases b' with
+          | nil => simp_all
+          | cons e b' =>
+            simp only [List.cons.injEq] at he
+            exact hc ⟨rfl, by simp [he.1]⟩
+        | cons e x =>
+          simp only [List.cons_append, List.cons.injEq] at he
+          exact hn x y he.2
+
+/-- Phase 3 with at most `n` items. -/
+def go : Nat → List Char → Except String (List Item)
+  | _, [] => .ok []
+  | 0, _ :: _ => .error "lex: out of fuel"
+  | n + 1, c :: cs =>
+    if c = '\n' then (go n cs).map (.nl :: ·)
+    else if isSpace c then (go n cs).map (.ws [c] :: ·)
+    else if c = '/' ∧ cs.head? = some '*' then
+      match blockEnd cs.tail with
+      | some (b, r) => (go n r).map (.ws ('/' :: '*' :: (b ++ ['*', '/'])) :: ·)
+      | none => .error "lex: unterminated comment (C17 6.4.9)"
+    else if c = '/' ∧ cs.head? = some '/' then
+      (go n (cs.tail.dropWhile (· != '\n'))).map
+        (.ws ('/' :: '/' :: cs.tail.takeWhile (· != '\n')) :: ·)
+    else
+      match longestPrefix ppTokenRe (c :: cs) with
+      | some m =>
+        match classify ((c :: cs).take m) with
+        | some k =>
+          if k = .other ∧ (c = '\'' ∨ c = '"') then
+            .error "lex: an unmatched ' or \" (undefined, C17 6.4p3)"
+          else (go n ((c :: cs).drop m)).map (.tok k ((c :: cs).take m) :: ·)
+        | none => .error "lex: no class for a token"
+      | none => .error "lex: no preprocessing token"
+
+/-- Phase 3: the items of a text after phases 1 and 2. -/
+def lex (cs : List Char) : Except String (List Item) := go cs.length cs
+
+/-- Phases 1 to 3 of a source file. -/
+def lexFile (src : List Char) : Except String (List Item) := do lex (← phases12 src)
+
+theorem map_ok {α β ε : Type} {f : α → β} {x : Except ε α} {y : β} (h : x.map f = .ok y) :
+    ∃ a, x = .ok a ∧ y = f a := by
+  cases x with
+  | error e => cases h
+  | ok a => exact ⟨a, rfl, (Except.ok.inj h).symm⟩
+
+theorem takeWhile_dropWhile (p : Char → Bool) (cs : List Char) :
+    (cs.dropWhile p = [] ∨ ∃ c, (cs.dropWhile p).head? = some c ∧ p c = false) := by
+  induction cs with
+  | nil => simp
+  | cons c cs ih =>
+    simp only [List.dropWhile_cons]
+    split
+    · exact ih
+    · rename_i h; exact .inr ⟨c, rfl, by simpa using h⟩
+
+theorem go_sound : ∀ (n : Nat) (cs : List Char) (is : List Item), go n cs = .ok is → Lexes cs is
+  | n, [], is, h => by cases n <;> (simp only [go] at h; cases h; exact .nil)
+  | 0, _ :: _, _, h => by simp [go] at h
+  | n + 1, c :: cs, is, h => by
+    simp only [go] at h
+    split at h
+    · rename_i hc; subst hc
+      obtain ⟨is', h1, rfl⟩ := map_ok h
+      exact .nl (go_sound n cs is' h1)
+    split at h
+    · rename_i _ hs
+      obtain ⟨is', h1, rfl⟩ := map_ok h
+      exact .space hs (go_sound n cs is' h1)
+    split at h
+    · rename_i _ _ hb
+      obtain ⟨rfl, hh⟩ := hb
+      cases cs with
+      | nil => cases hh
+      | cons d cs =>
+        cases hh
+        split at h
+        · rename_i b r he
+          obtain ⟨rfl, hn⟩ := blockEnd_spec he
+          obtain ⟨is', h1, rfl⟩ := map_ok h
+          exact .block hn (go_sound n r is' h1)
+        · cases h
+    split at h
+    · rename_i _ _ _ hl
+      obtain ⟨rfl, hh⟩ := hl
+      cases cs with
+      | nil => cases hh
+      | cons d cs =>
+        cases hh
+        obtain ⟨is', h1, rfl⟩ := map_ok h
+        have he : cs = cs.takeWhile (· != '\n') ++ cs.dropWhile (· != '\n') :=
+          (List.takeWhile_append_dropWhile).symm
+        have hl := Lexes.line (b := cs.takeWhile (· != '\n')) (cs := cs.dropWhile (· != '\n'))
+          (fun hm => by
+            have := List.all_eq_true.mp (List.all_takeWhile (p := (· != '\n')) (l := cs)) _ hm
+            simp at this)
+          (by
+            rcases takeWhile_dropWhile (· != '\n') cs with h0 | ⟨e, he, hp⟩
+            · exact .inl h0
+            · right; rw [he]; simpa using hp)
+          (go_sound n _ is' h1)
+        simp only [List.tail_cons]
+        rwa [← he] at hl
+    · rename_i hn hs hb hl
+      split at h
+      · rename_i m hm
+        obtain ⟨hlen, _, hmax⟩ := longestPrefix_some hm
+        split at h
+        · rename_i k hk
+          obtain ⟨hkr, hpp⟩ := classify_spec hk
+          split at h
+          · cases h
+          · obtain ⟨is', h1, rfl⟩ := map_ok h
+            have hcs : (c :: cs).take m ++ (c :: cs).drop m = c :: cs := List.take_append_drop _ _
+            have ht := Lexes.tok (k := k) (p := (c :: cs).take m) (cs := (c :: cs).drop m)
+              (by
+                rw [hcs]
+                refine ⟨by simpa using hs, hn, fun ⟨h1, h2⟩ => ?_⟩
+                rcases h2 with h2 | h2
+                · exact hb ⟨h1, h2⟩
+                · exact hl ⟨h1, h2⟩)
+              hkr hpp
+              (by
+                rw [hcs]
+                intro m' h1 h2
+                have : ((c :: cs).take m).length = m := by simp at hlen ⊢; omega
+                exact hmax m' (by omega) h2)
+              (go_sound n _ is' h1)
+            rwa [hcs] at ht
+        · cases h
+      · cases h
+
+/-- A successful `lex` meets the specification of phase 3. -/
+theorem lex_sound {cs : List Char} {is : List Item} (h : lex cs = .ok is) : Lexes cs is :=
+  go_sound _ _ _ h
+
+end safecc.Front

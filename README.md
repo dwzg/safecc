@@ -21,7 +21,10 @@ has:
   assembly printer;
 - an ELF writer, with the proof that a loader reads back the image it
   wrote, and the executable of a linked program, whose loaded bytes are
-  proved to be the start state of the last pass's theorem.
+  proved to be the start state of the last pass's theorem;
+- the start of the front end: translation phases 1 to 3 (trigraphs, line
+  splices, preprocessing tokens), proved to produce the longest tokens of
+  the grammar of §6.4 (`safecc --lex FILE`).
 
 The interpreter is differentially tested against gcc and clang, and the
 passes against the interpreter on that corpus, on RV64 and RV32. The
@@ -63,6 +66,8 @@ lake exe safecc --target-info rv64 # show the RV64 data model
   proved, testing, next steps.
 - [Compiler design](docs/planning/04-compiler.md): correctness theorem, proof
   method, pass pipeline.
+- [Front-end design](docs/planning/05-frontend.md): the translation phases,
+  from a source file to the core language, and what is proved of each.
 - [Contributing](CONTRIBUTING.md): DCO, clean-room rule, trust discipline.
 - [Safety manual](docs/safety-manual/README.md): outline and trusted base.
 - [Provenance log](docs/provenance.md).
