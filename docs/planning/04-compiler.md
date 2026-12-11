@@ -496,8 +496,8 @@ different machine:
   stack-pointer machines check that a called function has the call's
   function type (`Raw.State.call` carries it). The aggregates translation
   below relies on it: the caller then knows what the callee returns.
-- **Aggregates (`safecc.Compiler.Agg`, translated and tested; proof
-  open).** A second translation of the stack-pointer language into
+- **Aggregates (`safecc.Compiler.Agg`, translated, tested and proved).**
+  A second translation of the stack-pointer language into
   itself. A struct or union value in a register (`agg`) has no RISC-V
   counterpart.
   - *Buffers.* Each register gets a buffer of `Z` bytes, `Z` being the
@@ -524,9 +524,17 @@ different machine:
     caller-saved registers other than `a0` have unknown kind.
   - *Testing.* The differential tests run the translated program with
     every struct value in a register forgotten after each step.
-  - *Simulation.* Words equal; a struct in a register of kind `agg n` is
-    in the target register's buffer; a struct in a slot is the same value;
-    memory equal outside the buffers.
+  - *Simulation.* Lock-step (`safecc.Compiler.AggProof.agg_correct`).
+    Words equal; a struct in a register of kind `agg n` is in the target
+    register's buffer; a struct in a slot is the same value; the target's
+    memory is the source's below `top` (`AggMem.mixB`), and every object
+    lies below `top` (`AggMem.Fits`), so the buffers are out of every
+    access's reach. A suspended activation records the kinds its call
+    leaves (`AggSim.FR`): the result's kind in `a0`, callee-saved
+    registers and `sp` words, the other registers unknown. The relations
+    are in `AggRel` and `AggSim`, the steps in `AggStep` and `AggRun`; the
+    check's bound on the locations (`AggRel.lt_width`) keeps every buffer
+    inside the `Z` bytes of its register.
 - **Functions (planned).** A function's allocation is one byte; its
   address is where a jump to its code lies.
 
@@ -632,5 +640,8 @@ OSDI 2014): no store to an object can reach a return address.
    objects in `StackMem`, the actions in `StackAct`, the layouts in
    `StackLay` and `StackRel`, the steps in `StackStep` and `StackCall`,
    and start-up in `StackStart`), and the eight passes composed
-   (`safecc.Compiler.Pipeline.toStk_correct`). Open: aggregates out of
-   registers.
+   (`safecc.Compiler.Pipeline.toStk_correct`). Aggregates out of
+   registers (`safecc.Compiler.Agg`), tested on the corpus on RV64 and
+   RV32, with the simulation proof
+   (`safecc.Compiler.AggProof.agg_correct`) and the passes composed
+   (`safecc.Compiler.Pipeline.toAgg_correct`).

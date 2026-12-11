@@ -232,6 +232,53 @@ theorem entryKinds_reg (sz : CType → Nat) {N : Nat} (ps : List CType) {l : Nat
     KMap.get_of_lt _ (by simp [Agg.entryKinds, hl])]
   simp only [Agg.entryKinds, List.getElem_map, List.getElem_range]
 
+/-! ## The width of the kinds -/
+
+theorem foldl_max_ge (l : List Nat) (n : Nat) : n ≤ l.foldl (fun n t => max n (t + 1)) n := by
+  induction l generalizing n with
+  | nil => exact Nat.le_refl _
+  | cons x l ih => exact Nat.le_trans (Nat.le_max_left _ _) (ih _)
+
+theorem foldl_max_mem {l : List Nat} (n : Nat) {t : Nat} (h : t ∈ l) :
+    t < l.foldl (fun n t => max n (t + 1)) n := by
+  induction l generalizing n with
+  | nil => cases h
+  | cons x l ih =>
+    rcases List.mem_cons.1 h with rfl | h
+    · exact Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le (Nat.lt_succ_self _) (Nat.le_max_right _ _))
+        (foldl_max_ge _ _)
+    · exact ih _ h
+
+theorem width_step_ge (is : List Stk.Instr) (n : Nat) :
+    n ≤ is.foldl (fun n i => (Agg.Instr.temps i).foldl (fun n t => max n (t + 1)) n) n := by
+  induction is generalizing n with
+  | nil => exact Nat.le_refl _
+  | cons i is ih => exact Nat.le_trans (foldl_max_ge _ _) (ih _)
+
+theorem width_step_mem {is : List Stk.Instr} (n : Nat) {i : Stk.Instr} (hi : i ∈ is) {t : Nat}
+    (ht : t ∈ Agg.Instr.temps i) :
+    t < is.foldl (fun n i => (Agg.Instr.temps i).foldl (fun n t => max n (t + 1)) n) n := by
+  induction is generalizing n with
+  | nil => cases hi
+  | cons x is ih =>
+    rcases List.mem_cons.1 hi with rfl | hi
+    · exact Nat.lt_of_lt_of_le (foldl_max_mem _ ht) (width_step_ge _ _)
+    · exact ih _ hi
+
+/-- Every location an instruction mentions is below the width of the
+kinds. -/
+theorem lt_width {g : Stk.Graph} {n : Nat} {i : Stk.Instr} (hi : g.code[n]? = some i) {t : Nat}
+    (ht : t ∈ Agg.Instr.temps i) : t < Agg.width g := by
+  unfold Agg.width
+  rw [← Array.foldl_toList]
+  obtain ⟨hn, rfl⟩ := Array.getElem?_eq_some_iff.1 hi
+  exact width_step_mem _ (Array.getElem_mem_toList hn) ht
+
+theorem le_width (g : Stk.Graph) : 32 ≤ Agg.width g := by
+  unfold Agg.width
+  rw [← Array.foldl_toList]
+  exact width_step_ge _ _
+
 /-! ## Functions -/
 
 variable (sz : CType → Nat) (Z : Nat)

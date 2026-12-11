@@ -7,6 +7,7 @@ import safecc.Compiler.AllocProof
 import safecc.Compiler.CallConvProof
 import safecc.Compiler.EraseProof
 import safecc.Compiler.StackProof
+import safecc.Compiler.AggProof
 
 /-!
 # The passes so far, composed
@@ -26,7 +27,9 @@ arguments, only allocatable locations), which it checks too. Pass 7
 theorem holds on the supported targets. Pass 8 (`Stack`) puts automatic
 objects at offsets from a stack pointer; its theorem holds for the stack
 allocation oracle (`Placement.stack`), when the scopes of every function
-nest, which it checks.
+nest, which it checks. Its second part (`Agg`) moves struct values out of
+registers into buffers from `gp`; its theorem holds when its check accepts
+every function.
 -/
 
 namespace safecc.Compiler.Pipeline
@@ -271,6 +274,46 @@ theorem toStk_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
           Stk.initMem m (Placement.sp top m.slots)) tr) := by
   obtain ⟨h1, s1, t1, d1, o1⟩ := toRaw_correct ht hsup habi h hsafe
   obtain ⟨h2, s2, t2, d2, o2⟩ := StackProof.stack_correct hstk h1 s1
+  exact ⟨h2, s2, fun v tr => (t1 v tr).trans (t2 v tr), d1.trans d2,
+    fun tr => (o1 tr).trans (o2 tr)⟩
+
+/-- Passes 1 to 8 with its second part: struct values out of registers.
+Fails if a check of passes 5, 6 or 8 fails. -/
+def toAgg (t : safecc.Target) (prog : Program) : Except String Stk.Program :=
+  toStk t prog >>= Agg.trProg t
+
+/-- **Passes 1 to 8 are correct, struct values included,** on the
+supported targets, for programs pass 4 supports, when the checks of passes
+5, 6 and 8 (both parts) succeed, with the
+stack allocation oracle below `top`: the program of `toAgg` runs on the
+stack-pointer machine as that of `toStk` does, with `gp` holding `top`,
+above which lie the buffers of struct values (`Stk.runProgram`). If the C
+program does not fail, then neither does the machine, which terminates
+exactly when the C program does, with the same exit status and trace, and
+otherwise produces the same trace prefixes. -/
+theorem toAgg_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
+    {prog'' progA : Stk.Program} {pf : Platform} {top : Nat} {ctx : Ctx safecc.C.Stmt}
+    {m : Mem} {p : Pointer} (ht : t ∈ safecc.Target.all)
+    (hsup : Select.supported t (toCfgReg prog) = true)
+    (habi : toAbi t prog = .ok prog') (hstk : Stack.trProg t prog' = .ok prog'')
+    (hagg : Agg.trProg t prog'' = .ok progA)
+    (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p))
+    (hsafe : (cLTS ctx).Safe (.call mainType (.ptr p) [] [], m)) :
+    let sz := Stack.sizeOf t prog''.composites
+    let actx := AggProof.tctx sz (Agg.maxSize sz prog''.composites)
+      (StackProof.tctx (Stack.sizeOf t prog'.composites) (abiCtx t ctx))
+    let s0 : Stk.State × Raw.Mem := (.call mainType (.int p.addr)
+      ((Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))).set Stk.gp (.int top)) [],
+      Stk.initMem m (Placement.sp top m.slots))
+    startProgram t progA (Stk.stackPlatform pf top) = .ok (actx, m, p) ∧
+    (Stk.lts actx).Safe s0 ∧
+    (∀ v tr, (cLTS ctx).Terminates (.call mainType (.ptr p) [] [], m) v tr ↔
+      (Stk.lts actx).Terminates s0 v tr) ∧
+    ((cLTS ctx).Diverges (.call mainType (.ptr p) [] [], m) ↔ (Stk.lts actx).Diverges s0) ∧
+    (∀ tr, (cLTS ctx).Observes (.call mainType (.ptr p) [] [], m) tr ↔
+      (Stk.lts actx).Observes s0 tr) := by
+  obtain ⟨h1, s1, t1, d1, o1⟩ := toStk_correct ht hsup habi hstk h hsafe
+  obtain ⟨h2, s2, t2, d2, o2⟩ := AggProof.agg_correct hagg h1 s1
   exact ⟨h2, s2, fun v tr => (t1 v tr).trans (t2 v tr), d1.trans d2,
     fun tr => (o1 tr).trans (o2 tr)⟩
 
