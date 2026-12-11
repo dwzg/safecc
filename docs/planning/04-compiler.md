@@ -880,11 +880,11 @@ the instructions we emit (decision of 2026-12-11).
        - the step of every operation other than a call
          (`EmitProof.sim_nc`): registers, loads and stores, and volatile
          accesses to devices and objects (`EmitMem`), the prologue and
-         the release (`EmitFrame`).
+         the release (`EmitFrame`);
+       - `jump`, `alloc`, `ldf`, `stf` and branches (`EmitCtl`).
 
        To do:
        - calls and returns;
-       - branches, jump tables, `alloc` and `jump`, `copy`, `ldf` and
-         `stf`;
+       - jump tables and `copy`;
        - start-up and the end;
        - the theorem.
