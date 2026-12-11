@@ -44,9 +44,10 @@ def callerSaved (l : Nat) : Bool :=
   l == 1 || (5 ≤ l && l ≤ 7) || (10 ≤ l && l ≤ 17) || (28 ≤ l && l ≤ 31)
 
 /-- The registers the allocator may use, caller-saved ones first. Not
-allocated: `zero`, `ra`, `sp`, `gp`, `tp`, and `t5`, `t6`, which the last
-passes keep for materialising large immediates and stack-slot operands. -/
-def callerRegs : List Loc := [5, 6, 7, 28, 29, 10, 11, 12, 13, 14, 15, 16, 17]
+allocated: `zero`, `ra`, `sp`, `gp`, `tp`, `t5` and `t6`, which pass 9 keeps
+for stack-slot operands, and `t4`, which pass 10 keeps for large immediates,
+far offsets, copies and the jumps at function addresses. -/
+def callerRegs : List Loc := [5, 6, 7, 28, 10, 11, 12, 13, 14, 15, 16, 17]
 
 /-- The callee-saved registers the allocator may use: `s0`–`s11`. -/
 def calleeRegs : List Loc := [8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]

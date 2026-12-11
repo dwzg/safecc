@@ -316,8 +316,9 @@ syntax, values, memory and every instruction stay the same.
   is stack slot `i`. Slots are abstract here: pass 7 places them in the
   frame and loads and stores them through the reserved scratch
   registers `t5` and `t6`. Allocatable are the caller-saved registers
-  `t0`–`t2`, `t3`, `t4`, `a0`–`a7`, the callee-saved registers `s0`–`s11`,
-  and every slot; `zero`, `ra`, `sp`, `gp`, `tp`, `t5` and `t6` are not.
+  `t0`–`t2`, `t3`, `a0`–`a7`, the callee-saved registers `s0`–`s11`, and
+  every slot; `zero`, `ra`, `sp`, `gp`, `tp`, `t4`, `t5` and `t6` are not
+  (pass 10 keeps `t4`).
 - **The one semantic difference.** On return, a `Loc` caller finds its
   caller-saved registers (`ra`, `t0`–`t6`, `a0`–`a7`; RISC-V psABI,
   integer calling convention) set to `undef` before the result is
