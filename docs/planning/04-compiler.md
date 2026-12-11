@@ -877,12 +877,12 @@ the instructions we emit (decision of 2026-12-11).
        - the relation (`EmitRel`);
        - what straight-line code computes and where linking puts it
          (`EmitSeq`, `EmitLi`, `EmitOps`, `EmitCode`, `EmitNode`);
-       - the step of every operation other than a call and a change of
-         `tp` (`EmitProof.sim_op`): registers, loads and stores, and
-         volatile accesses to devices and objects (`EmitMem`).
+       - the step of every operation other than a call
+         (`EmitProof.sim_nc`): registers, loads and stores, and volatile
+         accesses to devices and objects (`EmitMem`), the prologue and
+         the release (`EmitFrame`).
 
        To do:
-       - the prologue and the release;
        - calls and returns;
        - branches, jump tables, `alloc` and `jump`, `copy`, `ldf` and
          `stf`;
