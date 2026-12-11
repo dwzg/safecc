@@ -27,7 +27,11 @@ see `docs/planning/04-compiler.md`, pass 8, "Aggregates".
   (§6.5.2.2p9), so the caller knows the kinds of the callee's parameters
   and result: it checks its arguments' kinds, the callee its result's.
   Callee-saved registers never hold a struct value, so their saves need no
-  copy; after a call, the other caller-saved registers have kind `any`.
+  copy; after a call, the registers but these, `sp` and `a0` have kind
+  `any`.
+* **Addresses.** A register used as an address or a function pointer has
+  kind `word`: the machine reads a struct value there as the address 0,
+  which the target's register would not hold.
 -/
 
 namespace safecc.Compiler.Agg
@@ -111,15 +115,19 @@ def entryKinds (N : Nat) (params : List CType) : KMap :=
       | none => .any
     else .any
 
-/-- The kinds after a call of type `fty`: the caller-saved registers are
-the callee's, `a0` holds its result. -/
+/-- Whether a register keeps its value across a call: the callee-saved
+registers and `sp`. -/
+def kept (l : Nat) : Bool := calleeSaved l || l == Stk.sp
+
+/-- The kinds after a call of type `fty`: the registers but `sp` and the
+callee-saved ones are the callee's, `a0` holds its result. -/
 def afterCall (K : KMap) (fty : CType) : KMap :=
   let ret := match fty with
     | .function r _ _ => kindOf sz r
     | _ => .any
   (List.range K.length).map fun l =>
     if l == Abi.argReg 0 then ret
-    else if Loc.callerSaved l then .any
+    else if l < 32 && !kept l then .any
     else K.get l
 
 /-- The arguments of a call of type `fty` are in their registers' buffers
@@ -139,16 +147,25 @@ def moveOk (K : KMap) (d s : Nat) : Bool :=
   (!calleeSaved d || k == .word) &&
     (k != .any || (d < 32 && s < 32) || (32 ≤ d && 32 ≤ s))
 
+/-- A location used as an address or a function pointer holds no struct
+value: a stack slot (which the translation leaves alone) or a register of
+kind `word`. -/
+def addrOk (K : KMap) (a : Nat) : Bool := 32 ≤ a || K.get a == .word
+
 /-- The kinds after an operation, or `none` if it fails its conditions. -/
 def opKinds (K : KMap) : Op → Option KMap
   | .mv d s => if moveOk K d s then some (K.set d (K.get s)) else none
-  | .load d t _ _ =>
-    if isComposite t then
+  | .load d t a _ =>
+    if !addrOk K a then none
+    else if isComposite t then
       if calleeSaved d then none else some (K.set d (kindOf sz t))
     else some (K.set d .word)
-  | .store t _ _ b =>
-    if isComposite t && b < 32 && K.get b != kindOf sz t then none else some K
-  | .call _ fty _ _ => if argsOk sz K fty then some (afterCall sz K fty) else none
+  | .store t a _ b =>
+    if !addrOk K a || (isComposite t && b < 32 && K.get b != kindOf sz t) then none else some K
+  | .vload d _ a => if addrOk K a then some (K.set d .word) else none
+  | .vstore _ a _ => if addrOk K a then some K else none
+  | .call _ fty f _ =>
+    if addrOk K f && argsOk sz K fty then some (afterCall sz K fty) else none
   | o => match o.dest with
     | some d => some (K.set d .word)
     | none => some K
@@ -204,10 +221,16 @@ def kinds (f : Stk.FunDef) : Array (Option KMap) :=
     f.body.entry (some (entryKinds sz N (f.params.map (·.2))))
   iterate sz f.ret f.body (2 * N * f.body.code.size + 1) init
 
+/-- A kind fits the buffers of `Z` bytes. -/
+def Kind.fits (Z : Nat) : Kind → Bool
+  | .agg n => n ≤ Z
+  | _ => true
+
 /-- The check of a function's kinds: the entry's are at least the entry
-kinds, and every reached node's instruction meets its conditions and gives
-its successors at most their kinds. -/
-def check (f : Stk.FunDef) (ks : Array (Option KMap)) : Bool :=
+kinds; at every reached node the callee-saved registers and `sp` hold
+words, every struct fits a buffer of `Z` bytes, and the instruction meets
+its conditions and gives its successors at most their kinds. -/
+def check (Z : Nat) (f : Stk.FunDef) (ks : Array (Option KMap)) : Bool :=
   let N := width f.body
   noGp f.body &&
   ks.size == f.body.code.size &&
@@ -217,11 +240,12 @@ def check (f : Stk.FunDef) (ks : Array (Option KMap)) : Bool :=
   (List.range f.body.code.size).all fun n =>
     match ks[n]?.join, f.body.code[n]? with
     | some K, some i =>
-      K.length == N &&
+      K.length == N && K.all (Kind.fits Z) &&
+      (List.range 32).all (fun l => !kept l || K.get l == .word) &&
       match succKinds sz f.ret K i with
       | some ss => ss.all fun (s, K') =>
           match ks[s]?.join with
-          | some Ks => K'.le Ks
+          | some Ks => K'.le Ks && K'.all (Kind.fits Z)
           | none => false
       | none => false
     | none, _ => true
@@ -270,7 +294,7 @@ check. -/
 def trProg (t : safecc.Target) (prog : Stk.Program) : Except String Stk.Program :=
   let sz := Stack.sizeOf t prog.composites
   let Z := maxSize sz prog.composites
-  match prog.funs.find? fun f => !check sz f (kinds sz f) with
+  match prog.funs.find? fun f => !check sz Z f (kinds sz f) with
   | some f => .error s!"agg: the struct values of {f.name} do not fit the check"
   | none => .ok { prog with funs := prog.funs.map fun f =>
       { f with body := trBody sz Z f.body (kinds sz f) } }

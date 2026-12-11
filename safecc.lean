@@ -56,6 +56,9 @@ import safecc.Compiler.StackCall
 import safecc.Compiler.StackStart
 import safecc.Compiler.StackProof
 import safecc.Compiler.Agg
+import safecc.Compiler.AggMem
+import safecc.Compiler.AggRel
+import safecc.Compiler.AggStep
 import safecc.Compiler.Registerise
 import safecc.Compiler.RegMem
 import safecc.Compiler.RegAct

@@ -13,15 +13,17 @@ the original, with the translated functions (`startProgram_tr`).
 
 namespace safecc.Compiler.StackProof
 
-open safecc.C (Ident CType Ctx Slot Placement AllocId Fun Mem MemByte Pointer Platform
+open safecc.C (Ident CType Ctx Slot Placement AllocId Fun Prog Mem MemByte Pointer Platform
   startProgram)
 
 /-! ## Start-up under the stack oracle -/
 
-/-- A memory of the stack oracle whose allocations lie at multiples of 16. -/
+/-- A memory of the stack oracle whose allocations lie at multiples of 16,
+below `top`. -/
 structure AI (top : Nat) (m : Mem) : Prop where
   place : m.place = Placement.stack top
   align : ∀ s ∈ m.slots, s.base % 16 = 0
+  below : ∀ s ∈ m.slots, s.base + s.size ≤ top
 
 theorem AI.alloc {top : Nat} {m m' : Mem} {kind : safecc.C.AllocKind} {s a : Nat}
     {ro : Bool} {init : List MemByte} {id : AllocId} (h : AI top m)
@@ -29,15 +31,32 @@ theorem AI.alloc {top : Nat} {m m' : Mem} {kind : safecc.C.AllocKind} {s a : Nat
   unfold Mem.alloc at ha
   dsimp only at ha
   split at ha
-  · cases ha
-    refine ⟨h.place, fun x hx => ?_⟩
-    simp only [Mem.slots, List.map_append, List.map_cons, List.map_nil, List.mem_append,
-      List.mem_singleton] at hx
-    rcases hx with hx | hx
-    · exact h.align x hx
-    · subst hx
-      simp only [safecc.C.Allocation.slot, h.place, Placement.stack]
-      exact Nat.mul_mod_left _ _
+  · rename_i hfit
+    cases ha
+    refine ⟨h.place, fun x hx => ?_, fun x hx => ?_⟩
+    · simp only [Mem.slots, List.map_append, List.map_cons, List.map_nil, List.mem_append,
+        List.mem_singleton] at hx
+      rcases hx with hx | hx
+      · exact h.align x hx
+      · subst hx
+        simp only [safecc.C.Allocation.slot, h.place, Placement.stack]
+        exact Nat.mul_mod_left _ _
+    · simp only [Mem.slots, List.map_append, List.map_cons, List.map_nil, List.mem_append,
+        List.mem_singleton] at hx
+      rcases hx with hx | hx
+      · exact h.below x hx
+      · subst hx
+        simp only [safecc.C.Allocation.slot]
+        rw [h.place] at hfit ⊢
+        simp only [Mem.fits, Bool.and_eq_true, decide_eq_true_eq] at hfit
+        obtain ⟨⟨⟨-, h4096⟩, -⟩, -⟩ := hfit
+        have e1 := Nat.div_mul_le_self (Placement.sp top m.slots - max s 1 - 1) 16
+        have e2 : Placement.sp top m.slots ≤ top / 16 * 16 := by
+          rw [sp_def]; exact low_le_init _ _
+        have e3 := Nat.div_mul_le_self top 16
+        simp only [Placement.stack] at h4096 ⊢
+        simp only [Mem.slots] at h4096 e1 e2
+        omega
   · cases ha
 
 theorem storeBytes_place {m m' : Mem} {p : Pointer} {bs : List MemByte} {al : Nat}
@@ -55,11 +74,12 @@ theorem storeBytes_place {m m' : Mem} {p : Pointer} {bs : List MemByte} {al : Na
 
 theorem AI.store {top : Nat} {m m' : Mem} {p : Pointer} {bs : List MemByte} {al : Nat}
     (h : AI top m) (hs : m.storeBytes p bs al = .ok m') : AI top m' :=
-  ⟨by rw [storeBytes_place hs]; exact h.place, by rw [Erase.storeBytes_slots hs]; exact h.align⟩
+  ⟨by rw [storeBytes_place hs]; exact h.place, by rw [Erase.storeBytes_slots hs]; exact h.align,
+    by rw [Erase.storeBytes_slots hs]; exact h.below⟩
 
 theorem AI.readOnly {top : Nat} {m : Mem} (h : AI top m) (id : AllocId) :
     AI top { m with allocs := m.allocs.modify id fun a => { a with readOnly := true } } :=
-  ⟨h.place, by rw [Erase.slots_readOnly]; exact h.align⟩
+  ⟨h.place, by rw [Erase.slots_readOnly]; exact h.align, by rw [Erase.slots_readOnly]; exact h.below⟩
 
 theorem startup_ai {dm : safecc.C.DataModel} {xlen : Nat} {cs : List safecc.C.CompositeDef}
     {gs : List safecc.C.GlobalVar} {fs : List Ident} {pf : Platform} {r : safecc.C.Startup}
@@ -76,7 +96,8 @@ theorem startup_ai {dm : safecc.C.DataModel} {xlen : Nat} {cs : List safecc.C.Co
   rename_i v1 hv1
   have g1 : AI top v1.1 := by
     refine RegStart.forIn_inv gs (fun s => AI top s.1) ?_ _ _
-      ⟨hp, fun a ha => by simp [Mem.empty, Mem.slots] at ha⟩ hv1
+      ⟨hp, fun a ha => by simp [Mem.empty, Mem.slots] at ha,
+        fun a ha => by simp [Mem.empty, Mem.slots] at ha⟩ hv1
     intro g s r hs hf
     split at hf
     · split at hf
@@ -135,8 +156,8 @@ theorem startup_ai {dm : safecc.C.DataModel} {xlen : Nat} {cs : List safecc.C.Co
   exact g4
 
 /-- What start-up gives the proof of pass 8. -/
-theorem start_stack {t : safecc.Target} {prog : Sel.Program} {pf : Platform} {top : Nat}
-    {ctx : Ctx Sel.Graph} {m : Mem} {p : Pointer}
+theorem start_stack {B : Type} {t : safecc.Target} {prog : Prog B} {pf : Platform}
+    {top : Nat} {ctx : Ctx B} {m : Mem} {p : Pointer}
     (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p)) :
     AI top m ∧ (∀ e ∈ ctx.funcs, ∃ s : Slot, m.slots[e.1]? = some s ∧ s.live = true) ∧
       (∀ e ∈ ctx.funcs, e.2 ∈ prog.funs) ∧ ctx.dm = t.dataModel ∧
