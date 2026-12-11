@@ -57,6 +57,8 @@ theorem exec_events (cfg : Config) {s s' : State} {i : Instr} (h : Rv.exec cfg s
     · exact ⟨[], rfl⟩
   | store op a b off =>
     simp only [Rv.exec] at h
+    split at h
+    · cases h
     cases h
     show ∃ l, (Rv.storeBytes _ _ _ _ _).events = _
     unfold Rv.storeBytes

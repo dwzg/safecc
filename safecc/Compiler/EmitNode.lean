@@ -26,6 +26,11 @@ variable {t : safecc.Target} {ctx : Ctx Graph} {c : Linked}
 def cfgOf (t : safecc.Target) (ctx : Ctx Graph) (c : Linked) : Config :=
   { xlen := t.xlen, code := c.code, platform := ctx.platform, halt := 0 }
 
+theorem cfgOf_rom (a : Nat) : (cfgOf t ctx c).rom a = false := rfl
+
+theorem clean_cfgOf (s : State) (is : List Instr) : Clean (cfgOf t ctx c) s is :=
+  clean_of _ cfgOf_rom s is
+
 /-- Every instruction of the code is valid. -/
 def Valid (t : safecc.Target) (c : Linked) : Prop :=
   ∀ a i, c.code a = some i → i.valid t.xlen = true
@@ -107,13 +112,13 @@ theorem run_node (hv : Valid t c) {s : State} {f : Stk.FunDef} {bf n s' : Nat}
     {i : Stk.Instr} (hp : Placed t ctx c f bf) (hi : f.body.code[n]? = some i) {l : List Instr}
     (he : Emit.trInstr t.xlen (Emit.envOf t ctx) (wb t) f.ret i = l.map fixed ++ [jmp s'])
     (hs' : s' < f.body.code.size) (hl : ∀ x ∈ l, simple x = true)
-    (hpc : s.pc = nodeAddr t ctx f bf n) :
+    (hr : Clean (cfgOf t ctx c) s l) (hpc : s.pc = nodeAddr t ctx f bf n) :
     (Rv.lts (cfgOf t ctx c)).run (l.length + 1) s =
       .ok { l.foldl (sexec (cfgOf t ctx c)) s with pc := nodeAddr t ctx f bf s' } := by
   obtain ⟨hat, hrest⟩ := placed_items hv hp hi he
   obtain ⟨hj, hjx⟩ := hrest 0 (by simp)
   simp only [Nat.add_zero, List.getElem_cons_zero] at hj hjx
-  have h1 := run_seq (cfgOf t ctx c) l s (by rw [hpc]; exact hat) hl
+  have h1 := run_seq (cfgOf t ctx c) l s (by rw [hpc]; exact hat) hl hr
     (by show s.pc + 4 * l.length < 2 ^ t.xlen; rw [hpc]; omega)
     (by show 0 < s.pc; rw [hpc]; exact hp.pos n)
   rw [LTS.run_add_ok h1]

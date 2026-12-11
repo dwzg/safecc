@@ -628,8 +628,10 @@ the instructions we emit (decision of 2026-12-11).
   - *State.* A machine state has a `pc`, 32 `XLEN`-bit registers (`x0`
     reads as zero), a byte at every address, and the trace.
   - *Code.* Code is fetched from a read-only map from addresses to decoded
-    instructions, kept apart from the data memory. Encoding instructions
-    as bytes and the ELF writer come later (T1 in `01-foundations.md`).
+    instructions, kept apart from the data memory. The ELF writer comes
+    later (T1 in `01-foundations.md`).
+  - *Read-only memory.* The configuration names read-only bytes; a store
+    to one faults (an access fault).
   - *Misaligned accesses* are performed byte by byte, which the
     specification permits an execution environment to do.
   - *Devices.* A load or store inside a device region goes to the device:
@@ -760,8 +762,16 @@ the instructions we emit (decision of 2026-12-11).
     decodes to itself (`safecc.Rv.decode_encode`, in `safecc/Rv/Encode.lean`).
     The unit tests pin the encoding to `llvm-mc`'s on every operation and
     the extremes of every immediate, and the differential test compares
-    the bytes of every corpus listing with the assembler's. Fetching the
-    instructions from memory comes with the Sail bridge.
+    the bytes of every corpus listing with the assembler's.
+  - *Fetching from memory.* A second machine (`safecc.Rv.flts`, in
+    `safecc/Rv/Fetch.lean`) fetches 4 bytes at `pc` from read-only memory,
+    decodes and executes them, and never consults the map of decoded
+    instructions. When the read-only bytes are exactly the code's and
+    memory holds the code's encoding, it runs as the first machine
+    (`frun_eq`) and has the same behaviours: a store into the code
+    faults, so the code's bytes never change. Pass 10 still targets the
+    first machine with no read-only bytes; making the code read-only
+    there, which needs every store to avoid the code, comes next.
 
 ## Order of work
 
@@ -916,5 +926,7 @@ the instructions we emit (decision of 2026-12-11).
          device events.
 
        Next: the open points above. Function allocations are out of the
-       access check, and instructions have a proved encoding; the machine
-       fetching them from memory, and the Sail bridge, remain.
+       access check, instructions have a proved encoding, and a machine
+       fetching them from memory runs as the model when its code is
+       loaded and read-only. Pass 10's code being read-only, and the Sail
+       bridge, remain.

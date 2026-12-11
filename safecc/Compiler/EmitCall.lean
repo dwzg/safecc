@@ -338,7 +338,7 @@ theorem sim_retNode (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : Lis
     · exact aluImm_simple _ _ _ _ _ i hi
     · exact retVal_simple _ _ _ _ i hi
   have hpos := hp.pos a.pc
-  have h1 := run_seq (cfgOf t ctx c) _ s (by rw [hspc]; exact hat) hl
+  have h1 := run_seq (cfgOf t ctx c) _ s (by rw [hspc]; exact hat) hl (clean_cfgOf s _)
     (by show _ < 2 ^ t.xlen; rw [hspc]; omega) (by show 0 < s.pc; omega)
   have hfin : (Emit.addSp t.xlen n ++ Emit.retVal t.xlen (Emit.envOf t ctx) a.fd.ret tr).foldl
       (sexec (cfgOf t ctx c)) s = s1.set Emit.a0 (v.bits t.xlen) := by

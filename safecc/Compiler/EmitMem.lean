@@ -481,7 +481,7 @@ theorem sim_gen (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List Ac
   obtain ⟨hcl0, hsu⟩ := open_of hg hc (fun k s' e => by injection e with e1; exact hpro k e1) rfl hrl
   obtain ⟨hnx, hclx⟩ := hsu nx (by simp [Emit.succs])
   obtain ⟨htp0, hra⟩ := hop hcl0
-  have hrun := run_node H.valid hp hc he hnx hl hspc
+  have hrun := run_node H.valid hp hc he hnx hl (clean_cfgOf _ _) hspc
   exact ⟨l.length, _, hrun, rel_next hk hg hp hfr0 htp0 hra hnx hclx hmi hmr hev (hrg.with_pc _)
     htp hfr rfl fun y h1 _ => hmem y h1⟩
 

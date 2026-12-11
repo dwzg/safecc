@@ -153,7 +153,7 @@ theorem sim_reg (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List Ac
   obtain ⟨hnx, hclx⟩ := hsu nx (by simp [Emit.succs])
   obtain ⟨htp, hra⟩ := hop hcl0
   obtain ⟨x, hx⟩ := hspec
-  have hrun := run_node H.valid hp hc he hnx hl hspc
+  have hrun := run_node H.valid hp hc he hnx hl (clean_cfgOf _ _) hspc
   rw [hx] at hrun
   refine ⟨l.length, _, hrun, ?_⟩
   have hrg' := (hrg.set_t4 x).set hd32 hdo hdg hb

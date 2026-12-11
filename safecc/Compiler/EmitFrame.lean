@@ -191,7 +191,7 @@ theorem sim_prologue (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t
   have hclx : closed a.fd nx = false := by
     simp only [closed, hen, bne_self_eq_false, Bool.false_and] at hjr ⊢
     simp [hne, hj, hjr]
-  have hrun := run_node H.valid hp hc he hnx hl hspc
+  have hrun := run_node H.valid hp hc he hnx hl (clean_cfgOf _ _) hspc
   rw [hs] at hrun
   refine ⟨_, _, hrun, hmi, ?_, ?_, .run (e := e) (r := r) (q := q) ?_ hg hp hnx hfr ?_ rfl
     (fun h => by rw [hclx] at h; cases h) fun _ => ⟨?_, ?_⟩⟩
@@ -342,7 +342,7 @@ theorem sim_release (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t 
       simp [Emit.isRelease]
     rw [hrl, show (a.pc != a.fd.body.entry) = true by simp [hen]] at hjr
     simp [closed, hj, hjr]
-  have hrun := run_node H.valid hp hc he hnx hl hspc
+  have hrun := run_node H.valid hp hc he hnx hl (clean_cfgOf _ _) hspc
   rw [hs] at hrun
   refine ⟨_, _, hrun, hmi, ?_, ?_, .run (e := e) (r := r) (q := q) ?_ hg hp hnx hfr ?_ rfl
     (fun _ => ⟨?_, ?_⟩) (fun h => by rw [hclx] at h; cases h)⟩

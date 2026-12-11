@@ -18,7 +18,12 @@ reference.
   instructions, apart from the data memory. An address without an
   instruction, an instruction `valid` rejects, and a jump to an address
   that is not a multiple of 4 stop the machine with a fault: they would
-  raise an exception, and no handler is modelled.
+  raise an exception, and no handler is modelled. `Rv.Fetch` has the
+  machine that fetches and decodes from memory instead, and proves it
+  runs as this one.
+* **Read-only memory.** A store to memory that reaches a byte of `rom`
+  faults (an access fault: the memory does not permit writes). A store
+  to a device goes to the device.
 * **Memory** is a byte at every address, little-endian (chapter "RV32I",
   "Memory Model"). Misaligned accesses are performed byte by byte, which
   the specification permits an execution environment to do.
@@ -102,12 +107,17 @@ def LdOp.extend (o : LdOp) (n : Nat) : Nat :=
   if o.signed then trunc X (asSigned (8 * o.bytes) n) else n
 
 /-- What the machine runs: the register width, the code, the platform's
-devices and input, and the address `main` returns to. -/
+devices and input, the address `main` returns to, and the read-only bytes
+(`rom`): the memory that holds the code, where a store faults, as in an
+embedded system whose code is in ROM or flash, or behind a physical memory
+protection entry without write permission (Privileged ISA, "Physical
+Memory Protection"). -/
 structure Config where
   xlen : Nat
   code : Nat → Option Instr
   platform : Platform
   halt : Nat
+  rom : Nat → Bool := fun _ => false
 
 /-- A machine state: the program counter, the registers, the memory and
 the observable events, most recent first. -/
@@ -150,6 +160,13 @@ def loadBytes (s : State) (a n : Nat) : Nat × State :=
     (v, { s with events := .vread a n v :: s.events })
   else (safecc.C.Mem.leValue (s.read a n), s)
 
+/-- Whether one of the `n` bytes from `a` is read-only. -/
+def inRom (a n : Nat) : Bool := (List.range n).any fun k => cfg.rom (a + k)
+
+/-- A store of `n` bytes at `a` faults: it goes to memory, and to a
+read-only byte. -/
+def romStore (a n : Nat) : Bool := !inDevice cfg.platform a n && inRom cfg a n
+
 /-- Store the low `n` bytes of `v` at `a`: to a device, or to memory. -/
 def storeBytes (s : State) (a n v : Nat) : State :=
   let v := v % 2 ^ (8 * n)
@@ -174,7 +191,9 @@ def exec (s : State) (i : Instr) : Except Fault State :=
     let (v, s') := loadBytes cfg s (trunc X (s.get rs1 + off)) op.bytes
     .ok { s'.set rd (op.extend X v) with pc := next }
   | .store op rs1 rs2 off =>
-    .ok { storeBytes cfg s (trunc X (s.get rs1 + off)) op.bytes (s.get rs2) with pc := next }
+    let a := trunc X (s.get rs1 + off)
+    if romStore cfg a op.bytes then .error (.stuck "rv: store to read-only memory")
+    else .ok { storeBytes cfg s a op.bytes (s.get rs2) with pc := next }
   | .opimm op rd rs1 imm => .ok { s.set rd (op.eval X (s.get rs1) imm) with pc := next }
   | .op op rd rs1 rs2 => .ok { s.set rd (op.eval X (s.get rs1) (s.get rs2)) with pc := next }
 

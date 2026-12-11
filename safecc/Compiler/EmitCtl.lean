@@ -50,7 +50,7 @@ theorem sim_line (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List A
   obtain ⟨hcl0, hsu⟩ := open_of hg hc hpro hret hrl
   obtain ⟨hnx', hclx⟩ := hsu nx hnx
   obtain ⟨htp0, hra⟩ := hop hcl0
-  have hrun := run_node H.valid hp hc he hnx' hl hspc
+  have hrun := run_node H.valid hp hc he hnx' hl (clean_cfgOf _ _) hspc
   exact ⟨l.length, _, hrun, rel_next hk hg hp hfr0 htp0 hra hnx' hclx hmi hmr hev (hrg.with_pc _)
     htp hfr rfl fun y h1 _ => hmem y h1⟩
 
@@ -548,8 +548,8 @@ theorem run_chain (H : Hyp t ctx c) {f : Stk.FunDef} {bf : Nat} (hp : Placed t c
     have hat := hi'.fixed H
     have hlt := (hi'.drop 0 (by simp)).2
     simp only [List.length_map, Nat.mul_zero, Nat.add_zero] at hlt
-    have h1 := run_seq (cfgOf t ctx c) _ s hat (li_simple _ _ _) (by show _ < 2 ^ t.xlen; omega)
-      (by show 0 < s.pc; exact hpos)
+    have h1 := run_seq (cfgOf t ctx c) _ s hat (li_simple _ _ _) (clean_cfgOf _ _)
+      (by show _ < 2 ^ t.xlen; omega) (by show 0 < s.pc; exact hpos)
     have hcx : (cfgOf t ctx c).xlen = t.xlen := rfl
     rw [show (Emit.li t.xlen Emit.t4 k) = Emit.li (cfgOf t ctx c).xlen Emit.t4 k from rfl,
       li_spec (cfgOf t ctx c) t4_ne_zero, hcx, Nat.mod_eq_of_lt hk] at h1
