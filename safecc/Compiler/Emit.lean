@@ -18,10 +18,13 @@ RISC-V code for the machine model `safecc.Rv`
   (`x29`) is the pass's scratch register, and `ra` (`x1`) the link
   register; the program names neither, nor `x0` (`check`).
 * **Return addresses.** The prologue's increment of `tp` by the frame size
-  `S` is followed by a store of `ra` in the frame's top word, `-W(tp)`;
-  the decrement before a `ret` is preceded by its load. `check` makes sure
-  that the frame is open (`tp` at its end) exactly between them, and that
-  no frame access reaches the word.
+  `S` is followed by a store of `ra` at `tp + R - W`, where `R` is the
+  platform's room for frames (`frameRoom`); the decrement before a `ret` is
+  preceded by its load. The return addresses thus lie in a region of their
+  own, `R` bytes above the frames, which the stack-pointer machine never
+  reaches: its memory says nothing about those bytes. `check` makes sure
+  that the frame is open (`tp` at its end) exactly between the store and
+  the load.
 * **Function addresses.** A function's address (its one-byte allocation,
   §6.3.2.1p4) holds a *trampoline*, `auipc t4` and `jalr x0`, to its code:
   a call is `jalr ra, 0(f)`.
@@ -167,12 +170,14 @@ def ldw : LdOp := if X = 32 then .lw else .ld
 def stw : StOp := if X = 32 then .sw else .sd
 
 /-- What the translation needs of the program and of start-up: the data
-model, the address of each static object and function, and each
-function's return type. -/
+model, the address of each static object and function, and the room for
+frames, which is also the distance from the frames to the return
+addresses. -/
 structure Env where
   dm : DataModel
   glob : Ident → Nat
   fn : Ident → Nat
+  room : Nat
 
 variable (E : Env)
 
@@ -191,7 +196,10 @@ def trOp : Op → List Instr
     | none => []
   | .store t a off b =>
     match stOp X E.dm t with
-    | some o => withOff X (reg a) off fun r i => .store o r (reg b) i
+    | some o =>
+      if t = .int .bool then
+        .op .sltu t4 zero (reg b) :: withOff X (reg a) off fun r i => .store o r t4 i
+      else withOff X (reg a) off fun r i => .store o r (reg b) i
     | none => []
   | .vload d k a =>
     match vldOp X E.dm k with
@@ -199,7 +207,9 @@ def trOp : Op → List Instr
     | none => []
   | .vstore k a b =>
     match stOp X E.dm (.int k) with
-    | some o => [.store o (reg a) (reg b) 0]
+    | some o =>
+      if k = .bool then [.op .sltu t4 zero (reg b), .store o (reg a) t4 0]
+      else [.store o (reg a) (reg b) 0]
     | none => []
   | .call .. => []
 
@@ -226,36 +236,40 @@ def copyBytes (dst src : Place) (n : Nat) : List Instr :=
       else li X ra (Sel.ofInt X (od + i)) ++ [.op .add ra ra bd, .store .sb ra t4 0])
 
 /-- The value a function returns, in `a0` (`Raw.leaveFun`): converted to
-its return type, or `0` for `main` without one. -/
-def retVal (ret : CType) (isMain : Bool) : Option Nat → List Instr
+its return type. Without one, `a0` is `0`: that is `main`'s result, and
+elsewhere the register holds no value. -/
+def retVal (ret : CType) : Option Nat → List Instr
   | some t =>
     match ret with
     | .int .bool => [.op .sltu a0 zero (reg t)]
     | .int k => extend X a0 (reg t) (E.dm.isSigned k) (E.dm.width k)
     | _ => [.opimm .addi a0 (reg t) 0]
-  | none => if ret == .void then [] else if isMain then [.opimm .addi a0 zero 0] else []
+  | none => [.opimm .addi a0 zero 0]
+
+/-- The offset of the return address from `tp`. -/
+def raOff (W : Nat) : Int := (E.room : Int) - W
 
 /-- The instructions of a node of a function returning `ret`, with words of
 `W` bytes. -/
-def trInstr (W : Nat) (ret : CType) (isMain : Bool) : Stk.Instr → List Item
+def trInstr (W : Nat) (ret : CType) : Stk.Instr → List Item
   | .jump n s => (addSp X n).map fixed ++ [jmp s]
   | .alloc n s => (addSp X (-(n : Int))).map fixed ++ [jmp s]
   | .op (.call _ _ f _) s => [fixed (.jalr ra (reg f) 0), jmp s]
   | .op (.alui .add d a k) s =>
     if d = Stk.tp then
       if 0 ≤ k then
-        (aluImm X .add (reg d) (reg a) k).map fixed ++
-          [fixed (.store (stw X) (reg Stk.tp) ra (-(W : Int))), jmp s]
+        (aluImm X .add (reg d) (reg a) k ++
+          withOff X (reg Stk.tp) (raOff E W) fun r i => .store (stw X) r ra i).map fixed ++ [jmp s]
       else
-        fixed (.load (ldw X) ra (reg Stk.tp) (-(W : Int))) ::
-          (aluImm X .add (reg d) (reg a) k).map fixed ++ [jmp s]
+        ((withOff X (reg Stk.tp) (raOff E W) fun r i => .load (ldw X) ra r i) ++
+          aluImm X .add (reg d) (reg a) k).map fixed ++ [jmp s]
     else (aluImm X .add (reg d) (reg a) k).map fixed ++ [jmp s]
   | .op o s => (trOp X E o).map fixed ++ [jmp s]
   | .cond t s1 s2 => [fixed (.branch .beq (reg t) zero 8), jmp s1, jmp s2]
   | .jumpTable t cases dflt =>
     (cases.flatMap fun (k, s) =>
       (li X t4 k).map fixed ++ [fixed (.branch .bne (reg t) t4 8), jmp s]) ++ [jmp dflt]
-  | .ret n t => (addSp X n ++ retVal X E ret isMain t).map fixed ++ [fixed (.jalr zero ra 0)]
+  | .ret n t => (addSp X n ++ retVal X E ret t).map fixed ++ [fixed (.jalr zero ra 0)]
   | .copy dst src n s => (copyBytes X dst src n).map fixed ++ [jmp s]
   | .ldf d off s => (withOff X (reg Stk.tp) off fun r i => .load (ldw X) (reg d) r i).map fixed ++
       [jmp s]
@@ -298,85 +312,99 @@ def regs : Stk.Instr → List Nat
   | .ldf d .. => [d]
   | .stf _ a _ => [a]
 
-/-- Whether `[off, off + n)` lies in the frame below its top word: within
-`[-S, -W)` from `tp`. -/
-def inFrame (W : Nat) (S off : Int) (n : Nat) : Bool := -S ≤ off && off + n + W ≤ 0
+/-- Whether `[off, off + n)` lies in the frame of `S` bytes below `tp`. -/
+def inFrame (S off : Int) (n : Nat) : Bool := -S ≤ off && off + n ≤ 0
+
+/-- Whether `n` bytes at `p` lie in the first `B` bytes of the buffers,
+if `p` is a buffer. -/
+def inBuf (B : Nat) (p : Place) (n : Nat) : Bool :=
+  match p with
+  | .buf off => off + n ≤ B
+  | _ => true
 
 /-- Two ranges of `n` bytes at offsets `a` and `b` of one base are equal or
 apart. -/
 def apart (a b : Int) (n : Nat) : Bool := a == b || a + n ≤ b || b + n ≤ a
 
 /-- What the translation of an instruction relies on, in a function whose
-frame takes `S` bytes: the program names no register of the pass and no
-slot; only the prologue and the releases write `tp`; frame accesses stay
-below the frame's top word; a copy is between places that are equal or
-apart, never two objects; loads and stores are of words. -/
-def instrOk (X W : Nat) (dm : DataModel) (S : Int) (i : Stk.Instr) : Bool :=
+frame takes `S` bytes, with the buffers' first `B` bytes in use: the
+program names no register of the pass and no slot; `tp` changes only at
+the entry (the prologue, by `S`) and at the releases (by `-S`), and `gp`
+never; frame accesses stay in the frame and buffer accesses in the
+buffers; a copy is between places that are equal or apart, never two
+objects; loads and stores are of words; a jump table's values are
+`X`-bit words. -/
+def instrOk (X : Nat) (dm : DataModel) (B : Nat) (S : Int) (entry : Bool) (i : Stk.Instr) :
+    Bool :=
   (regs i).all (fun l => l < 32 && !owned l) &&
   match i with
   | .op o _ =>
     (match o with
-      | .alui .add d a k => d != Stk.tp || (a == Stk.tp && (k == S || k == -S))
+      | .alui .add d a k =>
+        if d == Stk.tp then a == Stk.tp && k == (if entry then S else -S) else d != Stk.gp
+      | _ => o.dest != some Stk.tp && o.dest != some Stk.gp) &&
+    (match o with
       | .load _ t _ _ => (ldOp X dm t).isSome
       | .store t _ _ _ => (stOp X dm t).isSome
       | .vload _ k _ => (vldOp X dm k).isSome
       | .vstore k _ _ => (stOp X dm (.int k)).isSome
-      | _ => o.dest != some Stk.tp)
-  | .ldf d off _ => d != Stk.tp && inFrame W S off W
-  | .stf off _ _ => inFrame W S off W
+      | _ => true)
+  | .jumpTable _ cases _ => cases.all fun (k, _) => k < 2 ^ X
+  | .ldf d off _ => d != Stk.tp && d != Stk.gp && inFrame S off (dm.sizeofPointer)
+  | .stf off _ _ => inFrame S off (dm.sizeofPointer)
   | .copy dst src n _ =>
     (match dst, src with
       | .slot _, _ | _, .slot _ | .mem .., .mem .. => false
       | .buf a, .buf b | .frame a, .frame b => apart a b n
       | _, _ => true) &&
-    (match dst with | .frame off => inFrame W S off n | _ => true) &&
-    (match src with | .frame off => inFrame W S off n | _ => true)
+    (match dst with | .frame off => inFrame S off n | _ => true) &&
+    (match src with | .frame off => inFrame S off n | _ => true) &&
+    inBuf B dst n && inBuf B src n
   | _ => true
 
-/-- A function the translation supports: its entry takes the frame, and
-the frame is open from there to the releases, each followed by a `ret`,
-which nothing else reaches; no node goes back to the entry. -/
-def funOk (X W : Nat) (dm : DataModel) (g : Graph) : Bool :=
+/-- A function the translation supports, with a frame of at most `F`
+bytes: its entry takes the frame, and the frame is open from there to the
+releases, each followed by a `ret`, which nothing else reaches; no node
+goes back to the entry. -/
+def funOk (X : Nat) (dm : DataModel) (B F : Nat) (g : Graph) : Bool :=
   match frameOf g with
   | none => false
   | some S =>
-    (W : Int) ≤ S &&
+    (dm.sizeofPointer : Int) ≤ S && S ≤ F &&
     (List.range g.code.size).all fun n =>
       match g.code[n]? with
       | none => true
       | some i =>
-        instrOk X W dm S i &&
+        instrOk X dm B S (n == g.entry) i &&
         (succs i).all fun s =>
           s != g.entry && s < g.code.size &&
           (match g.code[s]? with
             | some j => isRet j == (n != g.entry && isRelease S i)
             | none => false)
 
-/-- Check every function of a program for target `t`. -/
-def check (t : safecc.Target) (prog : Stk.Program) : Except String Unit :=
-  match prog.funs.find? fun f =>
-    !funOk t.xlen t.dataModel.sizeofPointer t.dataModel f.body with
+/-- Check every function of a program for target `t`, with the buffers'
+first `B` bytes in use and frames of at most `frame f` bytes. -/
+def check (t : safecc.Target) (prog : Stk.Program) (B : Nat) (frame : Ident → Nat) :
+    Except String Unit :=
+  match prog.funs.find? fun f => !funOk t.xlen t.dataModel B (frame f.name) f.body with
   | some f => .error s!"emit: {f.name} has a frame or registers the pass does not support"
   | none => .ok ()
 
 /-! ## Layout and linking -/
 
 /-- The items of each node of a function. -/
-def items (X W : Nat) (E : Env) (f : Stk.FunDef) (isMain : Bool) : Array (List Item) :=
-  f.body.code.map (trInstr X E W f.ret isMain)
+def items (X W : Nat) (E : Env) (f : Stk.FunDef) : Array (List Item) :=
+  f.body.code.map (trInstr X E W f.ret)
 
-/-- The offset of each node from the function's start, and the function's
-length in bytes. -/
-def offsets (its : Array (List Item)) : Array Nat × Nat :=
-  its.foldl (fun (acc, a) l => (acc.push a, a + 4 * l.length)) (#[], 0)
+/-- The offset of node `n` from the function's start. -/
+def nodeOff (its : Array (List Item)) (n : Nat) : Nat :=
+  4 * ((its.toList.take n).map List.length).sum
 
 /-- A function's code from address `b`, in order. -/
 def code (its : Array (List Item)) (b : Nat) : List Instr :=
-  let offs := (offsets its).1
-  let L : Node → Nat := fun n => b + offs.getD n 0
+  let L : Node → Nat := fun n => b + nodeOff its n
   (List.range its.size).flatMap fun n =>
-    let a := L n
-    ((its.getD n []).zipIdx).map fun (it, j) => it L (a + 4 * j)
+    ((its.getD n []).zipIdx).map fun (it, j) => it L (L n + 4 * j)
 
 /-- A trampoline at `p` to code at `c`: `auipc t4` with the upper bits of
 the distance, `jalr x0` with the lower. -/
@@ -385,11 +413,22 @@ def trampoline (p c : Nat) : List (Nat × Instr) :=
   let lo := Int.bmod d 4096
   [(p, .auipc t4 ((d - lo) / 4096)), (p + 4, .jalr zero t4 lo)]
 
+/-- Lay out functions from address `b`, the function of allocation `id`
+with its trampoline at `base id`: the text and the trampolines. -/
+def layout (X W : Nat) (E : Env) (base : Nat → Option Nat) :
+    Nat → List (Nat × Stk.FunDef) → Except String (List Instr × List (Nat × Instr))
+  | _, [] => .ok ([], [])
+  | b, (id, f) :: fs => do
+    let its := items X W E f
+    let some p := base id | .error s!"emit: no address for {f.name}"
+    let (text, tr) ← layout X W E base (b + 4 * (code its b).length) fs
+    return (code its b ++ text, trampoline p (b + nodeOff its f.body.entry) ++ tr)
+
 /-- Linked code: the text from `TB`, one instruction every 4 bytes, and the
 trampolines below it. -/
 structure Linked where
   TB : Nat
-  text : Array Instr
+  text : List Instr
   tramps : List (Nat × Instr)
 
 /-- The instruction at address `a`. -/
@@ -397,44 +436,44 @@ def Linked.code (c : Linked) (a : Nat) : Option Instr :=
   if c.TB ≤ a then (if (a - c.TB) % 4 = 0 then c.text[(a - c.TB) / 4]? else none)
   else c.tramps.lookup a
 
+/-- The environment of start-up's context `ctx` for target `t`. -/
+def envOf (t : safecc.Target) (ctx : Ctx Graph) : Env :=
+  { dm := t.dataModel,
+    glob := fun x => ((ctx.globals.lookup x).map (·.addr)).getD 0,
+    fn := fun f => ((ctx.funPtrs.lookup f).map (·.addr)).getD 0,
+    room := ctx.platform.frameRoom }
+
 /-- The machine code of a program, given start-up's context `ctx`, the
 base of each function's allocation (`base`), and the text base `TB`: each
 function's body, one after another from `TB`, and its trampoline. Fails if
-an instruction cannot be encoded (`Rv.Instr.valid`), or a trampoline is not
-below the text or shares an address with another. -/
+an instruction cannot be encoded (`Rv.Instr.valid`), a trampoline is not
+below the text or shares an address with another, or the text leaves the
+address space. -/
 def link (t : safecc.Target) (ctx : Ctx Graph) (base : Nat → Option Nat) (TB : Nat) :
     Except String Linked := do
   let X := t.xlen
-  let W := t.dataModel.sizeofPointer
-  let E : Env := { dm := t.dataModel,
-                   glob := fun x => ((ctx.globals.lookup x).map (·.addr)).getD 0,
-                   fn := fun f => ((ctx.funPtrs.lookup f).map (·.addr)).getD 0 }
-  let mut text : Array Instr := #[]
-  let mut tramps : List (Nat × Instr) := []
-  for (id, f) in ctx.funcs do
-    let its := items X W E f (f.name == ctx.mainName)
-    let some p := base id | throw s!"emit: no address for {f.name}"
-    let b := TB + 4 * text.size
-    tramps := tramps ++ trampoline p (b + (offsets its).1.getD f.body.entry 0)
-    text := text ++ (code its b).toArray
+  let (text, tramps) ← layout X t.dataModel.sizeofPointer (envOf t ctx) base TB ctx.funcs
   if text.any (fun i => !i.valid X) || tramps.any (fun (_, i) => !i.valid X) then
     throw "emit: an immediate does not fit its instruction"
   if !(tramps.all fun (a, _) => a + 4 < TB) || !(tramps.map (·.1)).Nodup then
     throw "emit: the trampolines overlap"
+  if 2 ^ X ≤ TB + 4 * text.length then
+    throw "emit: the text leaves the address space"
   return { TB, text, tramps }
 
 /-- The linked code as assembly text: the text from `TB`, then each
 trampoline at its address. -/
 def Linked.listing (c : Linked) : String :=
-  "\t.text\n" ++ String.join (c.text.toList.map fun i => s!"\t{i.toAsm}\n") ++
+  "\t.text\n" ++ String.join (c.text.map fun i => s!"\t{i.toAsm}\n") ++
     String.join (c.tramps.map fun (a, i) => s!"\t# at {a}\n\t{i.toAsm}\n")
 
 /-- Check, start up and link a program the frames pass produced, with the
-stack below `top` and the text from `TB`: start-up's context, memory and
-pointer to `main`, and the code. -/
-def linkProgram (t : safecc.Target) (prog : Stk.Program) (top TB : Nat) (pf : safecc.C.Platform) :
+stack below `top`, the buffers' first `B` bytes in use and the text from
+`TB`: start-up's context, memory and pointer to `main`, and the code. -/
+def linkProgram (t : safecc.Target) (prog : Stk.Program) (top B TB : Nat)
+    (pf : safecc.C.Platform) :
     Except String (Ctx Graph × safecc.C.Mem × safecc.C.Pointer × Linked) := do
-  match check t prog with
+  match check t prog B pf.frame with
   | .error e => throw e
   | .ok () => pure ()
   let (ctx, m, mainPtr) ← match safecc.C.startProgram t prog (Stk.stackPlatform pf top) with
@@ -445,12 +484,12 @@ def linkProgram (t : safecc.Target) (prog : Stk.Program) (top TB : Nat) (pf : sa
   return (ctx, m, mainPtr, c)
 
 /-- Run `int main(void)` of a program the frames pass produced, as in
-`Stk.runProgram` with the stack below `top` and the frames from `FB`, as
-RISC-V code from `TB`: the exit status and the device trace, or why it did
-not run. -/
-def runProgram (t : safecc.Target) (prog : Stk.Program) (top FB TB : Nat) (steps : Nat)
+`Stk.runProgram` with the stack below `top`, the buffers' first `B` bytes
+in use and the frames from `FB`, as RISC-V code from `TB`: the exit status
+and the device trace, or why it did not run. -/
+def runProgram (t : safecc.Target) (prog : Stk.Program) (top B FB TB : Nat) (steps : Nat)
     (pf : safecc.C.Platform) : Except String (Int × List safecc.C.Event) := do
-  let (ctx, m, mainPtr, c) ← linkProgram t prog top TB pf
+  let (ctx, m, mainPtr, c) ← linkProgram t prog top B TB pf
   let M := Stk.initMem m (safecc.C.Placement.sp top m.slots)
   let cfg : Rv.Config := { xlen := t.xlen, code := c.code, platform := ctx.platform, halt := 0 }
   let regs : Reg → Nat := fun r =>

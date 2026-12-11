@@ -664,17 +664,38 @@ the instructions we emit (decision of 2026-12-11).
   takes `t4` (`x29`), which the register allocator gives up (`Loc.callerRegs`).
   `ra` (`x1`) is the link register; the allocator never uses it. The
   program must not name `x0`, `ra` or `t4`, and pass 10 checks this.
-- **Return addresses.** The return address goes in the word at the top of
-  the function's frame: `[tp - W, tp)` once the prologue has added the
-  frame size `S` to `tp`. Pass 9 leaves that word free.
+- **Return addresses.** Return addresses lie in a region of their own,
+  `R` bytes above the frames, where `R` is the platform's room for frames
+  (`frameRoom`): a frame that ends at `tp` keeps its caller's return
+  address at `tp + R - W`. The open frames end at distinct addresses at
+  least `W` apart, so their words do not overlap.
+  - *Why not in the frame.* A first design kept the return address in the
+    frame's top word. But the stack-pointer machine's memory does not hold
+    return addresses, so once the frame is gone the machine's bytes there
+    differ from the source's. A later frame may read such a word before
+    writing it, for instance the reload of a slot that one path leaves
+    uninitialised. The source then holds a word the machine does not. The
+    region above the frames is one the source never reaches, so its bytes
+    do not matter.
   - *Save and restore.* The prologue's `addi tp, tp, S` is followed by
-    `sd ra, -W(tp)`, and the release before a `ret` is preceded by
-    `ld ra, -W(tp)`.
+    `sd ra, R-W(tp)`, and the release before a `ret` is preceded by
+    `ld ra, R-W(tp)` (through `t4` if `R - W` does not fit 12 bits).
   - *The check.* Pass 10 checks each function, as pass 8 checks layouts.
-    The entry increments `tp` by `S`. Every other write to `tp` subtracts
-    `S` and is followed by a `ret`. Every frame access lies in
-    `[tp - S, tp - W)` while the frame is open. Calls happen only while it
-    is open.
+    - The entry increments `tp` by `S`, at most the frame the platform
+      charges the function's calls.
+    - Every other write to `tp` subtracts `S` and is followed by a `ret`.
+    - Nothing writes `gp`.
+    - Every frame access lies in `[tp - S, tp)` while the frame is open,
+      and every buffer access in the first `B` bytes from `gp`.
+    - Jump-table values are `XLEN`-bit words.
+- **Values without a word.** Where the source's register holds no value
+  (`undef`), the machine's holds 0. This is what start-up gives every
+  register but `sp`, `gp` and `tp`. A `ret` without a value therefore
+  clears `a0`. Without this, a register the source sees as empty could
+  reach memory with a stray value (`stf` stores 0 for it) and come back
+  as a word that differs from the source's.
+- **`_Bool` stores** store `sltu t4, x0, b`, the value converted to
+  `_Bool` (§6.3.1.2), as the source's store does.
 - **The translation.** Each node becomes a short sequence of instructions,
   and each function's nodes lie one after another in the text region.
   - *Operations.*
@@ -701,16 +722,22 @@ the instructions we emit (decision of 2026-12-11).
     about the linked code; `Linked.listing` prints it as assembly text,
     which the tests assemble with `llvm-mc`. Symbolic assembly for a
     system linker comes later.
-- **Placement.** The text region, the buffers from `gp` and the frames from
-  `FB` lie apart from the objects and from every device region. The
-  theorem assumes this of `TB`, `top` and `FB`.
+- **Placement.** The buffers from `gp`, the frames from `FB` and the
+  return addresses from `FB + R` lie apart from the objects and below
+  every device region. The theorem assumes this of `top`, `B` and `FB`.
+  The text from `TB` is in the code map, apart from the data memory;
+  `link` checks that it does not overlap the trampolines or leave the
+  address space.
 - **Simulation.**
-  - *Registers.* A machine register equals the source's wherever the
-    source holds a word; registers are words below `2^XLEN`, as in pass 9.
-  - *Memory.* The machine's memory is the source's, except the
-    return-address words of the open frames.
-  - *Activations.* Each suspended activation's return address is in its
-    callee's frame word.
+  - *Registers.* A machine register other than `x0`, `ra` and `t4` holds
+    the bits of the source's (0 where it holds no word); the source's
+    words are below `2^XLEN`, as in pass 9.
+  - *Memory.* The machine's memory is the source's below the region of
+    return addresses, `FB + R`. Below it lie the objects, the buffers and
+    the frames, all below every device region.
+  - *Activations.* While a frame is open, its activation's return address
+    is in the region of return addresses; while it is closed (at the
+    entry and at a `ret`), it is in `ra`. `main`'s is 0.
   - *Steps.* A source step is matched by its node's instructions, a call
     by the `jalr` and the trampoline, a return by the restore and the
     `jalr`.

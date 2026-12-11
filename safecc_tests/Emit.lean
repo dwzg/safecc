@@ -26,7 +26,8 @@ def runCode (t : Target) (prog : Program) (pf : Platform) : Except String (Int Ã
   let fp â† Compiler.Frame.trProg t ga
   let pf := { pf with frame := Compiler.Frame.sizes t ga, frameRoom := frameRoom }
   let fb := Compiler.Frame.roundUp 16 (top + Compiler.Frame.bufEnd ga)
-  Compiler.Emit.runProgram t fp top fb (Compiler.Frame.roundUp 16 (fb + frameRoom)) 1000000 pf
+  Compiler.Emit.runProgram t fp top (Compiler.Frame.bufEnd fp) fb
+    (Compiler.Frame.roundUp 16 (fb + 2 * frameRoom)) 1000000 pf
 
 #guard match runCode Target.rv64 hello uart with
   | .ok (v, tr) => v == 3 && tr == expectedTrace

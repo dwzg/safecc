@@ -41,18 +41,19 @@ def runFrames (t : Target) (gp fp : Compiler.Stk.Program) :
 
 /-- Run the RISC-V code of pass 10 (`Compiler.Emit`) for `fp`, the output of
 pass 9 for `gp`, on the platform of `runFrames`, with the text above the
-frames. Compare with `rf`, the run of `fp` on the stack-pointer machine:
+frames and the return addresses. Compare with `rf`, the run of `fp` on the stack-pointer machine:
 the result, and whether they agree (a failing `rf` puts no obligation on
 the code). -/
 def runEmit (t : Target) (gp fp : Compiler.Stk.Program) (rf : Except Stop Int) :
     String × Bool × String :=
   let pf : Platform := { frame := Compiler.Frame.sizes t gp, frameRoom := frameRoom }
   let fb := Compiler.Frame.roundUp 16 (stackTop + Compiler.Frame.bufEnd gp)
-  let tb := Compiler.Frame.roundUp 16 (fb + frameRoom)
-  let listing := match Compiler.Emit.linkProgram t fp stackTop tb pf with
+  let tb := Compiler.Frame.roundUp 16 (fb + 2 * frameRoom)
+  let be := Compiler.Frame.bufEnd fp
+  let listing := match Compiler.Emit.linkProgram t fp stackTop be tb pf with
     | .ok (_, _, _, c) => c.listing
     | .error _ => ""
-  match Compiler.Emit.runProgram t fp stackTop fb tb 100000000 pf, rf with
+  match Compiler.Emit.runProgram t fp stackTop be fb tb 100000000 pf, rf with
   | .ok (v, _), .ok w => (s!"exit {v}", v == w, listing)
   | .ok (v, _), .error _ => (s!"exit {v}", true, listing)
   | .error e, .ok _ => (e, false, listing)
