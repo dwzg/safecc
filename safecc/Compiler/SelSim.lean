@@ -26,16 +26,18 @@ open Sel (Val Regs Op ofInt)
 
 /-- The register value `w` represents the C value `v` (`docs/planning/
 04-compiler.md`, pass 4): an integer of kind `k` (in range, of a width that
-fits a register) by its value modulo `2^X`, a pointer by itself, an
-aggregate by its bytes. `void` and the missing result of a function are
-never used, so any register value represents them. -/
+fits a register) by its value modulo `2^X`, a pointer (whose address is
+below `2^X`, as every reachable pointer's is) by itself, an
+aggregate by its bytes. `void` is never used, so any register value
+represents it; the missing result of a function is the undefined value, as
+a returned value passes it on (§6.9.1p12). -/
 inductive VM (dm : DataModel) (X : Nat) : Value → Val → Prop
   | int {k : IntKind} {x : Int} : dm.inRange k x → dm.width k ≤ X →
       VM dm X (.int k x) (.int (ofInt X x))
-  | ptr (p : Pointer) : VM dm X (.ptr p) (.ptr p)
+  | ptr {p : Pointer} : p.addr < 2 ^ X → VM dm X (.ptr p) (.ptr p)
   | agg (bs : List safecc.C.MemByte) : VM dm X (.agg bs) (.agg bs)
   | void (w : Val) : VM dm X .void w
-  | missing (w : Val) : VM dm X .missing w
+  | missing : VM dm X .missing .undef
 
 /-- Temporaries and registers match. -/
 def RM (dm : DataModel) (X : Nat) (tmp : Temps) (r : Regs) : Prop := ∀ t, VM dm X (tmp t) (r t)
@@ -60,6 +62,9 @@ theorem RM.set_void {dm : DataModel} {X : Nat} {tmp : Temps} {r : Regs} (h : RM 
   · subst t; rw [hs]; exact .void _
   · exact h t
 
+/-- The addresses of named objects are below `2^X`. -/
+def AddrsOK (X : Nat) (l : List (Ident × Pointer)) : Prop := ∀ e ∈ l, e.2.addr < 2 ^ X
+
 /-! ## The data model -/
 
 /-- What the proof needs of the data model, for register width `X`: true
@@ -70,13 +75,15 @@ structure DMOK (dm : DataModel) (X : Nat) : Prop where
   long : dm.width .long = X
   conforms : dm.Conforms
   pos : 8 ≤ X
+  widths : ∀ k, 0 < dm.width k
+  int : dm.width .int ≤ X
 
 theorem dmok_all : ∀ t ∈ safecc.Target.all, DMOK t.dataModel t.xlen := by
   intro t ht
   simp only [safecc.Target.all, List.mem_cons, List.mem_nil_iff, or_false] at ht
   rcases ht with rfl | rfl
-  · exact ⟨rfl, rfl, rfl, DataModel.lp64_conforms, by decide⟩
-  · exact ⟨rfl, rfl, rfl, DataModel.ilp32_conforms, by decide⟩
+  · exact ⟨rfl, rfl, rfl, DataModel.lp64_conforms, by decide, by intro k; cases k <;> decide, by decide⟩
+  · exact ⟨rfl, rfl, rfl, DataModel.ilp32_conforms, by decide, by intro k; cases k <;> decide, by decide⟩
 
 /-! ## Chains of operations -/
 

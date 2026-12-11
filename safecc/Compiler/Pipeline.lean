@@ -2,6 +2,7 @@
 import safecc.Compiler.FlattenProof
 import safecc.Compiler.CfgProof
 import safecc.Compiler.RegStart
+import safecc.Compiler.SelStart
 
 /-!
 # The passes so far, composed
@@ -10,7 +11,9 @@ Passes 1 (`Flatten`) and 2 (`CfgGen`) take a C program to a program of
 control-flow graphs. Their correctness theorems compose: for a C program
 that does not fail, the graphs behave exactly as the C program. Pass 3
 (`Registerise`) runs between them and keeps variables in temporaries; the
-three theorems compose the same way.
+three theorems compose the same way. Pass 4 (`Select`) selects RISC-V
+operations; its theorem holds for programs it supports (`Select.supported`)
+and composes too.
 -/
 
 namespace safecc.Compiler.Pipeline
@@ -78,5 +81,38 @@ theorem toCfgReg_correct {t : safecc.Target} {prog : Program} {pf : Platform}
   obtain ⟨h3, s3, t3, d3, o3⟩ := CfgProof.cfg_correct h2 s2
   exact ⟨h3, s3, fun v tr => ((t1 v tr).trans (t2 v tr)).trans (t3 v tr), (d1.trans d2).trans d3,
     fun tr => ((o1 tr).trans (o2 tr)).trans (o3 tr)⟩
+
+
+/-- Passes 1, 3, 2 and 4: from C to the selection language. -/
+def toSel (t : safecc.Target) (prog : Program) : Sel.Program :=
+  Select.trProg t (toCfgReg prog)
+
+/-- The context the program of `toSel` runs in. -/
+def selCtx (t : safecc.Target) (ctx : Ctx safecc.C.Stmt) : Ctx Sel.Graph :=
+  SelCorrect.sctx (cfgRegCtx ctx) t.xlen
+
+/-- **Passes 1, 3, 2 and 4 are correct** on the supported targets, for
+programs pass 4 supports: if the C program starts up, so does its
+translation, with the same memory; and if the C program does not fail,
+then neither does the translation, which terminates exactly when the C
+program does, with the same exit status and trace, and otherwise produces
+the same trace prefixes. -/
+theorem toSel_correct {t : safecc.Target} {prog : Program} {pf : Platform}
+    {ctx : Ctx safecc.C.Stmt} {m : Mem} {p : Pointer} (ht : t ∈ safecc.Target.all)
+    (hsup : Select.supported t (toCfgReg prog) = true)
+    (h : startProgram t prog pf = .ok (ctx, m, p))
+    (hsafe : (cLTS ctx).Safe (.call mainType (.ptr p) [] [], m)) :
+    startProgram t (toSel t prog) pf = .ok (selCtx t ctx, m, p) ∧
+    (Sel.lts (selCtx t ctx)).Safe (.call mainType (.ptr p) [] [], m) ∧
+    (∀ v tr, (cLTS ctx).Terminates (.call mainType (.ptr p) [] [], m) v tr ↔
+      (Sel.lts (selCtx t ctx)).Terminates (.call mainType (.ptr p) [] [], m) v tr) ∧
+    ((cLTS ctx).Diverges (.call mainType (.ptr p) [] [], m) ↔
+      (Sel.lts (selCtx t ctx)).Diverges (.call mainType (.ptr p) [] [], m)) ∧
+    (∀ tr, (cLTS ctx).Observes (.call mainType (.ptr p) [] [], m) tr ↔
+      (Sel.lts (selCtx t ctx)).Observes (.call mainType (.ptr p) [] [], m) tr) := by
+  obtain ⟨h1, s1, t1, d1, o1⟩ := toCfgReg_correct ht h hsafe
+  obtain ⟨h2, s2, t2, d2, o2⟩ := SelStart.sel_correct ht hsup h1 s1
+  exact ⟨h2, s2, fun v tr => (t1 v tr).trans (t2 v tr), d1.trans d2,
+    fun tr => (o1 tr).trans (o2 tr)⟩
 
 end safecc.Compiler.Pipeline

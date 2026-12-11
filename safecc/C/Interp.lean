@@ -374,6 +374,10 @@ def ptrAddVal (ctx : Ctx B) (elem : CType) (p : Pointer) (v : Value) : Act Value
 def ptrDiffVal (ctx : Ctx B) (elem : CType) (p : Pointer) (v : Value) : Act Value := do
   let q ← asPtr v
   let (s, _) ← sizeAlignOf ctx elem
+  -- implementation limit, as GCC and Clang: the distance in bytes and the
+  -- element size must be representable in `ptrdiff_t`
+  if !decide (ctx.dm.inRange .long ((p.addr : Int) - q.addr)) || !decide (ctx.dm.inRange .long s) then
+    throw (.ub .ptrDiffOverflow)
   let d ← liftUB ((← get).ptrDiff p q s)
   if decide (ctx.dm.inRange .long d) then return .int .long d else throw (.ub .ptrDiffOverflow)
 

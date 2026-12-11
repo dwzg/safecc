@@ -43,7 +43,8 @@ stated against the semantics defined here.
      - the left operand of an arithmetic operator `binop k` has kind `k`,
        and so does the right one unless the operator is a shift (§6.3.1.8,
        §6.5.7p3); likewise the right operand of a compound assignment has
-       the computation kind (§6.5.16.2p3);
+       the computation kind (§6.5.16.2p3), and in the flat language the
+       old value a compound assignment reads has the kind of its lvalue;
      - the `case` constants of a `switch` are in range of the controlling
        value's kind (`caseCheck`, §6.8.4.2p5);
      - a returned value has the function's return type: the same integer
@@ -96,6 +97,13 @@ stated against the semantics defined here.
      the previous one, from address 4096; the test corpus runs with it.
    - Allocation IDs are never reused. A pointer to a dead object keeps its
      provenance and is detected on use.
+   - **Pointer subtraction is computed in `ptrdiff_t`.** Besides the
+     conditions of §6.5.6p9 (same object, result representable), it is
+     UB (`ptrDiffOverflow`) when the distance in bytes or the element
+     size is not representable in `ptrdiff_t`. This is an implementation
+     limit that GCC and Clang share: they do not support objects larger
+     than `PTRDIFF_MAX`, and they compute the difference as a byte
+     distance divided by the element size, as pass 4 does.
 
 5. **Reading uninitialised memory is treated as UB, which is conservative.**
    - Decoding a value from any uninitialised byte is reported as UB.

@@ -263,17 +263,32 @@ exist.
   elaborator bug, not UB) when they fail: the operands of a comparison
   `cmp k` and of arithmetic `binop k` have kind `k` (except the right
   operand of a shift), the right operand of a compound assignment has the
-  computation kind, and a `switch`'s case constants are in range of the
-  controlling value's kind (§6.5.8p3, §6.5.9p4, §6.3.1.8, §6.8.4.2p5).
+  computation kind and its old value the kind of the lvalue, and a
+  `switch`'s case constants are in range of the controlling value's kind
+  (§6.5.8p3, §6.5.9p4, §6.3.1.8, §6.8.4.2p5).
   The flat and graph languages carry the kind of `cmp` along. Since every
   pass proves its simulation for programs that do not fail, the checks
   pass in the graph program that pass 4 translates.
 - **Simulation.** Each graph instruction becomes a short chain of `Sel`
   nodes appended to the code array, so every graph node keeps its index;
-  the chain's internal nodes are stutters. Temporaries match when each
-  `Sel` value represents the C value; memory is equal. Operands are read
-  before the destination is written, so a destination may coincide with
-  an operand, as `Flatten` produces.
+  the target takes the whole chain for one source step, and the chain's
+  internal states need no relation. Temporaries match when each `Sel`
+  value represents the C value (`SelSim.VM`: an integer of a kind that
+  fits a register and in range, a pointer whose address is below
+  `2^XLEN`); memory is equal. Operands are read before the destination is
+  written, so a destination may coincide with an operand, as `Flatten`
+  produces.
+- **Addresses are words.** Every reachable memory is *bounded*: each
+  allocation ends below the limit, which is at most `2^XLEN`
+  (`Mem.Bounded`, kept by every action through `Mem.Extends`). So the
+  addresses of variables, functions and pointers into objects are below
+  `2^XLEN`, and `Sel`'s pointer `add`, which wraps, gives the address the
+  C semantics computes. A pointer read from memory or made from an
+  integer is reduced to `XLEN` bits by the C semantics itself.
+- **Supported programs.** On RV32 a 64-bit integer does not fit a
+  register: `Select.funOk` refuses functions that compute with one or
+  take one as a parameter. `_Bool` complement keeps the low bit
+  (`~1` is 0), not `~x ≠ 0`.
 
 ## Order of work
 
@@ -322,4 +337,13 @@ exist.
    `safecc.Compiler.Sel`, and the translator `safecc.Compiler.Select`
    (`trProg`, with `supported` refusing 64-bit integers on RV32), tested
    on the corpus on RV64 and RV32 against the interpreter (new program
-   `int_ops`). Open: the simulation proof.
+   `int_ops`). The simulation proof: the per-instruction lemma
+   (`SelSim.sel_instr`), the forward simulation
+   (`safecc.Compiler.SelCorrect.sim`), start-up
+   (`safecc.Compiler.SelStart.sel_correct`), and the four passes composed
+   (`safecc.Compiler.Pipeline.toSel_correct`, for programs `Select`
+   supports). Writing the proof found four mismatches, now fixed:
+   complement of `_Bool`, the kind of a compound assignment's old value,
+   pointer addresses at or above `2^XLEN` in the matching relation, and
+   pointer differences of objects larger than `PTRDIFF_MAX`
+   (`03-semantics.md`, decisions 1 and 4).

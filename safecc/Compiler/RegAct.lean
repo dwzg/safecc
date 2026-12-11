@@ -815,8 +815,11 @@ theorem commQ_ptrDiffVal (elem : CType) (p : Pointer) (v : Value) :
   refine commQ_bind (comm_asPtr v) fun q => ?_
   refine commQ_bind (comm_sizeAlignOf ctx elem) fun sa => ?_
   obtain ⟨s, _⟩ := sa
-  refine commQ_get_bind (fun m _ _ => by simp only [ptrDiff_erase]) fun m0 => ?_
-  comm
+  dsimp only
+  split <;> (try refine commQ_bind (Q := fun _ m => P m) (commQ_throw _) fun _ => ?_)
+  all_goals
+    refine commQ_get_bind (fun m _ _ => by simp only [ptrDiff_erase]) fun m0 => ?_
+    comm
 
 theorem commQ_assignVal (t : CType) {p : Pointer} (hp : Outside R p) (v : Value) :
     CommQ R (fun m => VG R m v) (fun w m => VG R m w) (assignVal ctx t p v) := by

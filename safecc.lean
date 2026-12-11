@@ -24,6 +24,12 @@ import safecc.Compiler.Pipeline
 import safecc.Compiler.Sel
 import safecc.Compiler.Select
 import safecc.Compiler.SelSim
+import safecc.Compiler.SelArith
+import safecc.Compiler.SelInstrLemmas
+import safecc.Compiler.SelInstrCases
+import safecc.Compiler.SelInstr
+import safecc.Compiler.SelCorrect
+import safecc.Compiler.SelStart
 import safecc.Compiler.Registerise
 import safecc.Compiler.RegMem
 import safecc.Compiler.RegAct

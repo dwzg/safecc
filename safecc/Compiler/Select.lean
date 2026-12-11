@@ -85,7 +85,10 @@ def selInstr (s : Temp) : Flat.Instr → List Op
     [.alui .add d a (((memberOffset? tenv kd tag f).map (·.1)).getD 0)]
   | .load d t a => [.load d t a 0]
   | .unop d .neg k a => [.alui .xor d a (-1), .alui .add d d 1] ++ wrap X dm k d d
-  | .unop d .bnot k a => .alui .xor d a (-1) :: wrap X dm k d d
+  | .unop d .bnot k a =>
+    -- `~x` of `_Bool` keeps the low bit (§6.5.3.3p4), it is not `~x ≠ 0`
+    if k = .bool then [.alui .xor d a (-1), .alui .and d d 1]
+    else .alui .xor d a (-1) :: wrap X dm k d d
   | .lnot d a => [.alui .sltu d a 1]
   | .truth d a => [.alui .sltu d a 1, .alui .xor d d 1]
   | .cast d dst a =>
@@ -202,11 +205,16 @@ def instrOk : Flat.Instr → Bool
   | .load _ t _ | .cast _ t _ | .store _ t _ _ | .norm _ t _ => fitsTy X dm t
   | _ => true
 
+/-- Whether a function only uses integers that fit registers: in its
+instructions and its parameters (an argument is passed in a register). -/
+def funOk (f : Cfg.FunDef) : Bool :=
+  f.params.all (fun p => fitsTy X dm p.2) && f.body.code.all fun
+    | .op i _ => instrOk X dm i
+    | _ => true
+
 /-- Whether a program can be translated: on RV32, it uses no 64-bit
 integers in registers. -/
 def supported (t : safecc.Target) (prog : Cfg.Program) : Bool :=
-  prog.funs.all fun f => f.body.code.all fun
-    | .op i _ => instrOk t.xlen t.dataModel i
-    | _ => true
+  prog.funs.all (funOk t.xlen t.dataModel)
 
 end safecc.Compiler.Select

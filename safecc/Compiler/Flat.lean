@@ -217,7 +217,7 @@ def Instr.eval {B : Type} (ctx : Ctx B) (env : Env) (tmp : Temps) : Instr → Ac
   | .loadInt _ k a => do return .int k (← safecc.C.Interp.loadInt ctx k (← asPtr (tmp a)))
   | .loadPtr _ elem a => do return .ptr (← safecc.C.Interp.loadPtr ctx elem (← asPtr (tmp a)))
   | .assignOp _ lk op ck post a old b => do
-    assignOpVal ctx lk op ck post (← asPtr (tmp a)) (← asInt (tmp old)) (tmp b)
+    assignOpVal ctx lk op ck post (← asPtr (tmp a)) (← asIntOf lk (tmp old)) (tmp b)
   | .ptrAssignAdd _ elem post a old b => do
     ptrAssignAddVal ctx elem post (← asPtr (tmp a)) (← asPtr (tmp old)) (tmp b)
   | .vload _ k a => do volatileLoad ctx k (← asPtr (tmp a))

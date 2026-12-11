@@ -109,7 +109,7 @@ theorem commQ_eval (ctx : Ctx Stmt) (env : Env) (tmp : Temps) (i : Instr)
   | assignOp d lk op ck post a old b =>
     refine commQ_bind (asPtr_keep (ht a (by simp [Instr.temps])) hF) fun p => ?_
     refine commQ_outside fun hp => ?_
-    exact commQ_bind (comm_asInt _) fun o => commQ_assignOpVal ctx lk op ck post hp o _
+    exact commQ_bind (comm_asIntOf lk _) fun o => commQ_assignOpVal ctx lk op ck post hp o _
   | ptrAssignAdd d elem post a old b =>
     refine commQ_bind (asPtr_keep (ht a (by simp [Instr.temps])) hF) fun p => ?_
     refine commQ_outside fun hp => ?_

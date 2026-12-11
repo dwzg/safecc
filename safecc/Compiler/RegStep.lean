@@ -974,7 +974,8 @@ theorem sim_tail_assign {m : Mem} {fd : Flat.FunDef} {L : Nat} {σ : Subst} {env
   obtain ⟨q, m2, hq2, hv1⟩ := bind_ok hv0
   obtain ⟨rfl, rfl⟩ := pure_ok (show (pure _ : Act Pointer) m = _ from hq2)
   obtain ⟨y', m3, hy2, hv2⟩ := bind_ok hv1
-  obtain ⟨rfl, rfl⟩ := pure_ok (show (pure _ : Act Int) m = _ from hy2)
+  rw [show asIntOf lk (Value.int lk y) = pure y by simp [asIntOf]] at hy2
+  obtain ⟨rfl, rfl⟩ := pure_ok hy2
   unfold assignOpVal at hv2
   obtain ⟨rb, m4, hrb4, hv3⟩ := bind_ok hv2
   obtain ⟨e4, -, hall⟩ := intArg_ok hrb4

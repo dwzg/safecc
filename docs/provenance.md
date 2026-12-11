@@ -208,3 +208,14 @@ integer/pointer tags, the wrapping scheme and the chain expansion of graph
 nodes were designed for this project; no other compiler's instruction
 selector or intermediate language was consulted.
 - **Added:** 2026-12-11.
+
+The simulation proof (`SelSim`, `SelArith`, `SelInstrLemmas`, `SelInstrCases`, `SelInstr`, `SelCorrect`,
+`SelStart`) uses the forward-simulation method of the pass 1 entry: a
+matching relation between C values and register words, memory equal and
+bounded below `2^XLEN`, and one chain of operations per graph step. The
+word arithmetic follows the RISC-V specification and the two's complement
+representation of §6.2.6.2. The pointer subtraction limit follows the
+documented behaviour of GCC and Clang (no objects larger than
+`PTRDIFF_MAX`). The proof was written for this project; no verified
+compiler's proofs were consulted.
+- **Added:** 2026-12-11.
