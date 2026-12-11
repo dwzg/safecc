@@ -610,6 +610,113 @@ OSDI 2014): no store to an object can reach a return address.
   and start-up in `FrameStart`. The check also rejects two functions of
   the same name, so that `Frame.sizes` gives each its own frame size.
 
+## Pass 10: Emit (planned)
+
+Pass 10 turns the stack-pointer language, after pass 9, into RISC-V
+instructions, and proves them against a machine model of RISC-V. The Sail
+model in Lean cannot be a dependency yet: it has no published package, it
+needs an unreleased Sail compiler, it pins another Lean toolchain, and it is
+about 171,000 lines for RV64 alone. So pass 10 proves against a small model
+of our own, and a later milestone proves that model agrees with Sail's on
+the instructions we emit (decision of 2026-12-11).
+
+- **The machine model** (`safecc.Rv`). It has the instructions we emit, from
+  the RISC-V Unprivileged ISA: the base integer instructions of RV32I and
+  RV64I and the `M` extension, at width `XLEN`. The Sail model is a
+  reference for each instruction's meaning.
+  - *State.* A machine state has a `pc`, 32 `XLEN`-bit registers (`x0`
+    reads as zero), a byte at every address, and the trace.
+  - *Code.* Code is fetched from a read-only map from addresses to decoded
+    instructions, kept apart from the data memory. Encoding instructions
+    as bytes and the ELF writer come later (T1 in `01-foundations.md`).
+  - *Misaligned accesses* are performed byte by byte, which the
+    specification permits an execution environment to do.
+  - *Devices.* A load or store inside a device region goes to the device:
+    a load returns the platform's input, and both record an event. Every
+    other access reads or writes memory.
+  - *The end.* The machine stops when `pc` reaches the address that
+    start-up gives `main` as its return address. The exit status is then
+    in `a0`.
+- **What the hardware observes.** The source records an event for every
+  volatile access, but the machine sees only the accesses that reach a
+  device. Its trace is therefore the source trace with device events only,
+  and each value is the access's bytes (`Event` modulo `2^(8 size)`). The
+  theorem of pass 10 relates the traces through this projection. A
+  forward simulation whose target events are a projection of the source's
+  (`Behaviour`, a generalisation of `FwdSim`) keeps the behaviours: same
+  exit status, projected traces, divergence for divergence.
+- **Semantics changes first.**
+  - *What the device sees.* The input oracle receives the device events
+    only, since the device sees nothing else.
+  - *What the device returns.* A device read delivers `size` bytes: the
+    oracle's value modulo `2^(8 size)`, then converted to the access's
+    kind.
+  - *Who is affected.* Both changes touch the volatile load of the C
+    semantics and of `Raw`, and the passes that relate them.
+- **Function addresses.** Start-up gives each function a one-byte
+  allocation. Under the stack oracle the next allocation is at least 16
+  bytes away, so the function's address holds a *trampoline*: `auipc t4`,
+  `jalr x0` to the function's code in the text region. A call is
+  `jalr ra, 0(f)`.
+- **Registers.** Pass 10 needs a scratch register of its own: for a
+  trampoline, a large immediate, a far offset, or the bytes of a copy. It
+  takes `t4` (`x29`), which the register allocator gives up (`Loc.callerRegs`).
+  `ra` (`x1`) is the link register; the allocator never uses it. The
+  program must not name `x0`, `ra` or `t4`, and pass 10 checks this.
+- **Return addresses.** The return address goes in the word at the top of
+  the function's frame: `[tp - W, tp)` once the prologue has added the
+  frame size `S` to `tp`. Pass 9 leaves that word free.
+  - *Save and restore.* The prologue's `addi tp, tp, S` is followed by
+    `sd ra, -W(tp)`, and the release before a `ret` is preceded by
+    `ld ra, -W(tp)`.
+  - *The check.* Pass 10 checks each function, as pass 8 checks layouts.
+    The entry increments `tp` by `S`. Every other write to `tp` subtracts
+    `S` and is followed by a `ret`. Every frame access lies in
+    `[tp - S, tp - W)` while the frame is open. Calls happen only while it
+    is open.
+- **The translation.** Each node becomes a short sequence of instructions,
+  and each function's nodes lie one after another in the text region.
+  - *Operations.*
+    - `li` builds the constant in its destination.
+    - `alu` and `alui` become one R- or I-type instruction, with `t4`
+      holding an immediate that does not fit.
+    - `ext` becomes a shift left and a shift right.
+    - `la` and `lfun` load the address that start-up gave.
+    - Loads and stores pick the width and the sign from the type.
+  - *Control.*
+    - `cond` becomes `beqz` over a `jal`; branch ranges are checked.
+    - `jumpTable` becomes a chain of compares.
+    - `alloc` and `jump` move `sp`.
+    - `ret` converts the result to the return type in `a0`, then jumps to
+      `ra`.
+  - *Copies.* `copy` becomes byte loads and stores through `t4`, with `ra`
+    as the address scratch.
+  - *Assembly and linking.* The pass emits symbolic assembly. *Linking*
+    resolves labels with the addresses start-up gives the objects and
+    functions and with the text base `TB`. The proof is about the linked
+    program; the driver prints the symbolic one as GNU assembly.
+- **Placement.** The text region, the buffers from `gp` and the frames from
+  `FB` lie apart from the objects and from every device region. The
+  theorem assumes this of `TB`, `top` and `FB`.
+- **Simulation.**
+  - *Registers.* A machine register equals the source's wherever the
+    source holds a word; registers are words below `2^XLEN`, as in pass 9.
+  - *Memory.* The machine's memory is the source's, except the
+    return-address words of the open frames.
+  - *Activations.* Each suspended activation's return address is in its
+    callee's frame word.
+  - *Steps.* A source step is matched by its node's instructions, a call
+    by the `jalr` and the trampoline, a return by the restore and the
+    `jalr`.
+- **Open after pass 10.**
+  - *Function allocations.* `Raw`'s access check allows the one byte of a
+    function's allocation. On a machine whose code shares the data memory,
+    a store there would change a trampoline. Before the Sail bridge, the
+    check must exclude function allocations, which every C program
+    without undefined behaviour respects.
+  - *Encoding.* Encoding instructions as bytes, and fetching them from
+    memory, come with that bridge.
+
 ## Order of work
 
 1. `safecc.Compiler.Behaviour`: transition systems, behaviours, forward
@@ -717,3 +824,13 @@ OSDI 2014): no store to an object can reach a return address.
    (`safecc.Compiler.FrameProof.frame_correct`) and the nine passes
    composed (`safecc.Compiler.Pipeline.toFrame_correct`, on a platform
    that charges every call its function's frame size).
+12. Pass 10 (Emit). Planned, in this order:
+    1. the semantics changes: the device input sees device events and
+       delivers `size` bytes;
+    2. `t4` out of the allocator;
+    3. the forward simulation with projected events;
+    4. the machine model `safecc.Rv`, with unit tests;
+    5. the translation, its check, linking and the assembly printer,
+       tested on the corpus on the model against the interpreter and
+       assembled by clang;
+    6. the proof, and the ten passes composed.

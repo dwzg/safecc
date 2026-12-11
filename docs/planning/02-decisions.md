@@ -97,6 +97,14 @@ cosmetic:
 
 **Correctness reference:**
 - The Sail RISC-V model, generated as Lean.
+- *Staging (2026-12-11).* The Lean output of Sail is not yet a usable
+  dependency. It has no published package, it needs an unreleased Sail
+  compiler, it pins another Lean toolchain, and it is about 171,000 lines
+  for RV64 alone. Pass 10 therefore proves against a small RISC-V model of
+  our own, `safecc.Rv`, written from the RISC-V Unprivileged ISA with the
+  Sail model as a reference. A later milestone proves that model agrees
+  with the Sail-generated one on the instructions we emit
+  (`04-compiler.md`, "Pass 10").
 
 **Library:**
 - We ship only the freestanding headers, so there is no libc in the trusted
