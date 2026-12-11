@@ -76,7 +76,7 @@ structure Activation where
 
 inductive State where
   | run (a : Activation) (regs : Regs) (stk : List Activation)
-  | call (fv : Val) (regs : Regs) (stk : List Activation)
+  | call (fty : CType) (fv : Val) (regs : Regs) (stk : List Activation)
   | ret (regs : Regs) (stk : List Activation)
   deriving Inhabited
 
@@ -114,8 +114,8 @@ def step : State → Act State
       | .jump n s => do
         let regs ← free n regs
         pure (.run { a with pc := s } regs stk)
-      | .op (.call _ _ f _) s =>
-        pure (.call (r f) regs ({ a with pc := s } :: stk))
+      | .op (.call _ fty f _) s =>
+        pure (.call fty (r f) regs ({ a with pc := s } :: stk))
       | .op o s => do
         let v ← Raw.Op.eval ctx [] r o
         let w := Raw.setDest regs a.slots o.dest v
@@ -137,8 +137,10 @@ def step : State → Act State
         let v ← Raw.leaveFun ctx a.fd [] (t.map r)
         pure (.ret (regs.set (Abi.argReg 0) v) stk)
       | .unreachable => stuck "stk: unreachable"
-  | .call fv regs stk => do
+  | .call fty fv regs stk => do
     let fd ← Raw.lookupFun ctx (fv.bits (Raw.xlen ctx))
+    -- §6.5.2.2p9: the called function's type must be the call's
+    if fd.type != fty then stuck "stk: call through another function type"
     pure (.run { fd, pc := fd.body.entry, slots := Regs.init } regs stk)
   | .ret regs (a :: stk) => pure (.run a regs stk)
   | .ret _ [] => stuck "stk: return from the program"
@@ -183,7 +185,7 @@ def runProgram (t : safecc.Target) (prog : Program) (top : Nat) (steps : Nat := 
     (pf : Platform := {}) : Except Stop Int := do
   let (ctx, m, mainPtr) ← startProgram t prog (stackPlatform pf top)
   let regs := Regs.init.set sp (.int (Placement.sp top m.slots))
-  match run ctx steps (.call (.int mainPtr.addr) regs [])
+  match run ctx steps (.call safecc.C.mainType (.int mainPtr.addr) regs [])
       (initMem m (Placement.sp top m.slots)) with
   | .ok (.ret regs [], _) =>
     match regs (Abi.argReg 0) with

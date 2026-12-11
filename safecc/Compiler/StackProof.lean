@@ -15,7 +15,8 @@ call, which is matched by the call and the steps of the callee's prologue.
 
 namespace safecc.Compiler.StackProof
 
-open safecc.C (Ident CType Ctx Slot Placement AllocId Fun Mem Pointer Platform startProgram)
+open safecc.C (Ident CType Ctx Slot Placement AllocId Fun Mem Pointer Platform startProgram
+  mainType)
 open Sel (Op Instr Graph)
 open Stack (Lay)
 
@@ -158,23 +159,23 @@ theorem stack_correct {t : safecc.Target} {prog : Sel.Program} {prog' : Stk.Prog
     {top : Nat} {ctx : Ctx Sel.Graph} {m : Mem} {p : Pointer}
     (htr : Stack.trProg t prog = .ok prog')
     (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p))
-    (hsafe : (Raw.lts ctx).Safe (.call (.int p.addr) Raw.Regs.init [], Raw.ofMem m)) :
+    (hsafe : (Raw.lts ctx).Safe (.call mainType (.int p.addr) Raw.Regs.init [], Raw.ofMem m)) :
     startProgram t prog' (Stk.stackPlatform pf top) =
       .ok (tctx (Stack.sizeOf t prog.composites) ctx, m, p) ∧
     (Stk.lts (tctx (Stack.sizeOf t prog.composites) ctx)).Safe
-      (.call (.int p.addr) (Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))) [],
+      (.call mainType (.int p.addr) (Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))) [],
         Stk.initMem m (Placement.sp top m.slots)) ∧
-    (∀ v tr, (Raw.lts ctx).Terminates (.call (.int p.addr) Raw.Regs.init [], Raw.ofMem m) v tr ↔
+    (∀ v tr, (Raw.lts ctx).Terminates (.call mainType (.int p.addr) Raw.Regs.init [], Raw.ofMem m) v tr ↔
       (Stk.lts (tctx (Stack.sizeOf t prog.composites) ctx)).Terminates
-        (.call (.int p.addr) (Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))) [],
+        (.call mainType (.int p.addr) (Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))) [],
           Stk.initMem m (Placement.sp top m.slots)) v tr) ∧
-    ((Raw.lts ctx).Diverges (.call (.int p.addr) Raw.Regs.init [], Raw.ofMem m) ↔
+    ((Raw.lts ctx).Diverges (.call mainType (.int p.addr) Raw.Regs.init [], Raw.ofMem m) ↔
       (Stk.lts (tctx (Stack.sizeOf t prog.composites) ctx)).Diverges
-        (.call (.int p.addr) (Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))) [],
+        (.call mainType (.int p.addr) (Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))) [],
           Stk.initMem m (Placement.sp top m.slots))) ∧
-    (∀ tr, (Raw.lts ctx).Observes (.call (.int p.addr) Raw.Regs.init [], Raw.ofMem m) tr ↔
+    (∀ tr, (Raw.lts ctx).Observes (.call mainType (.int p.addr) Raw.Regs.init [], Raw.ofMem m) tr ↔
       (Stk.lts (tctx (Stack.sizeOf t prog.composites) ctx)).Observes
-        (.call (.int p.addr) (Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))) [],
+        (.call mainType (.int p.addr) (Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))) [],
           Stk.initMem m (Placement.sp top m.slots)) tr) := by
   unfold Stack.trProg at htr
   dsimp only at htr
@@ -220,7 +221,7 @@ theorem stack_correct {t : safecc.Target} {prog : Sel.Program} {prog' : Stk.Prog
   -- the stack pointer is below 2^XLEN: the first step finds `main`
   have hq : Placement.sp top m.slots < 2 ^ Raw.xlen ctx := by
     obtain ⟨⟨s1, M1⟩, e1⟩ := safe_step hsafe rfl
-    have e1' : Raw.step ctx (.call (.int p.addr) Raw.Regs.init []) (Raw.ofMem m) =
+    have e1' : Raw.step ctx (.call mainType (.int p.addr) Raw.Regs.init []) (Raw.ofMem m) =
         .ok (s1, M1) := e1
     dsimp only [Raw.step] at e1'
     obtain ⟨f, M2, e2, -⟩ := rbind_ok e1'
@@ -232,8 +233,8 @@ theorem stack_correct {t : safecc.Target} {prog : Sel.Program} {prog' : Stk.Prog
       low_le _ _ (List.mem_of_getElem? hs) hl
     have h2 := Nat.mod_lt p.addr (Nat.two_pow_pos (Raw.xlen ctx))
     omega
-  have hrel : SR sz top m.slots (.call (.int p.addr) Raw.Regs.init [], Raw.ofMem m)
-      (.call (.int p.addr) (Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))) [],
+  have hrel : SR sz top m.slots (.call mainType (.int p.addr) Raw.Regs.init [], Raw.ofMem m)
+      (.call mainType (.int p.addr) (Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))) [],
         Stk.initMem m (Placement.sp top m.slots)) := by
     refine ⟨[], .call .nil ⟨fun l hl => ?_, ?_⟩, hg, hp, ?_⟩
     · simp [Raw.Regs.set, hl]

@@ -333,7 +333,7 @@ structure Activation where
 
 inductive State where
   | run (a : Activation) (regs : Regs) (stk : List Activation)
-  | call (fv : Val) (regs : Regs) (stk : List Activation)
+  | call (fty : CType) (fv : Val) (regs : Regs) (stk : List Activation)
   | ret (regs : Regs) (stk : List Activation)
   deriving Inhabited
 
@@ -359,8 +359,8 @@ def step : State → Act State
       | .jump k s => do
         let c ← closeScopes k a.env a.scopes
         pure (.run { a with pc := s, env := c.1, scopes := c.2 } regs stk)
-      | .op (.call _ _ f _) s =>
-        pure (.call (r f) regs ({ a with pc := s } :: stk))
+      | .op (.call _ fty f _) s =>
+        pure (.call fty (r f) regs ({ a with pc := s } :: stk))
       | .op o s => do
         let v ← Op.eval ctx a.env r o
         let w := setDest regs a.slots o.dest v
@@ -382,9 +382,11 @@ def step : State → Act State
         let v ← leaveFun ctx a.fd a.params (t.map r)
         pure (.ret (regs.set (Abi.argReg 0) v) stk)
       | .unreachable => stuck "raw: unreachable"
-  | .call fv regs stk => do
+  | .call fty fv regs stk => do
     let fd ← lookupFun ctx (fv.bits (xlen ctx))
     if Abi.nArgRegs < fd.params.length then stuck "raw: more than eight arguments"
+    -- §6.5.2.2p9: the called function's type must be the call's
+    if fd.type != fty then stuck "raw: call through another function type"
     let vs := (List.range fd.params.length).map fun i => regs (Abi.argReg i)
     let b ← bindParams ctx fd.params vs
     pure (.run { fd, params := b.2, pc := fd.body.entry, env := b.1, scopes := [],
@@ -440,7 +442,7 @@ The memory starts as the C memory after start-up, without provenance. -/
 def runProgram (t : safecc.Target) (prog : Program) (steps : Nat := 10000000)
     (pf : Platform := {}) : Except Stop Int := do
   let (ctx, m, mainPtr) ← startProgram t prog pf
-  match run ctx steps (.call (.int mainPtr.addr) Regs.init []) (ofMem m) with
+  match run ctx steps (.call safecc.C.mainType (.int mainPtr.addr) Regs.init []) (ofMem m) with
   | .ok (.ret regs [], _) =>
     match regs (Abi.argReg 0) with
     | .int n => .ok (ctx.dm.convert .int n)

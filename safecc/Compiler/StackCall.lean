@@ -192,12 +192,12 @@ variable {top : Nat}
 
 include hsz hq hf hok in
 theorem step_call {bs : List Blk} {stk : List Raw.Activation} {STK : List Stk.Activation}
-    {fv : Raw.Val} {R R' : Raw.Regs} {M M' : Raw.Mem} {s' : Raw.State}
+    {fty : CType} {fv : Raw.Val} {R R' : Raw.Regs} {M M' : Raw.Mem} {s' : Raw.State}
     (hfr : FR sz (Placement.sp top S0) bs stk STK)
     (hr : RG R R' (topOf (Placement.sp top S0) bs))
     (hg : Good top S0 M bs) (hp : M.place = Placement.stack top)
-    (h : Raw.step ctx (.call fv R stk) M = .ok (s', M')) :
-    ∃ n S', (Stk.lts (tctx sz ctx)).run (n + 1) (.call fv R' STK, TM top S0 M) =
+    (h : Raw.step ctx (.call fty fv R stk) M = .ok (s', M')) :
+    ∃ n S', (Stk.lts (tctx sz ctx)).run (n + 1) (.call fty fv R' STK, TM top S0 M) =
       .ok (S', TM top S0 M') ∧ Next (sz := sz) top S0 s' M' S' := by
   have hEq : topOf (Placement.sp top S0) bs ≤ Placement.sp top S0 := (chain_le hg.chain).1
   dsimp only [Raw.step] at h
@@ -211,6 +211,12 @@ theorem step_call {bs : List Blk} {stk : List Raw.Activation} {STK : List Stk.Ac
     obtain ⟨_, _, h3, _⟩ := rbind_ok h2
     cases h3
   simp only [hn, ↓reduceIte] at h2
+  have hty : (f.type != fty) = false := by
+    cases e' : (f.type != fty)
+    · rfl
+    · simp only [e', ↓reduceIte] at h2
+      cases h2
+  simp only [hty, Bool.false_eq_true, ↓reduceIte] at h2
   obtain ⟨b, M2, h3, h4⟩ := rbind_ok h2
   obtain ⟨e1, e2⟩ := rpure_ok h4
   subst e1 e2
@@ -225,13 +231,15 @@ theorem step_call {bs : List Blk} {stk : List Raw.Activation} {STK : List Stk.Ac
   have hsp3 : Placement.sp top M3.slots = E - (Stack.entryLay sz f.params).depth := by
     rw [good_sp i5, topOf_append]
     rfl
-  have hstep1 : Stk.step (tctx sz ctx) (.call fv R' STK) (TM top S0 M1) =
+  have hstep1 : Stk.step (tctx sz ctx) (.call fty fv R' STK) (TM top S0 M1) =
       .ok (.run ⟨Stack.trFun sz f, f.body.code.size, Raw.Regs.init⟩ R' STK, TM top S0 M1) := by
     have ht' : Raw.lookupFun (tctx sz ctx) (Raw.Val.bits (Raw.xlen (tctx sz ctx)) fv)
         (TM top S0 M1) = .ok (Stack.trFun sz f, TM top S0 M1) := ht
     unfold Stk.step
     dsimp only
     rw [rbind_of ht']
+    simp only [show (Stack.trFun sz f).type = f.type from rfl, hty, Bool.false_eq_true,
+      ↓reduceIte]
     rfl
   have hl := check_entry sz hokf
   have hpro := trBody_pro sz f.params f.body

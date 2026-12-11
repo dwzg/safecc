@@ -217,14 +217,14 @@ theorem toRaw_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
     (h : startProgram t prog pf = .ok (ctx, m, p))
     (hsafe : (cLTS ctx).Safe (.call mainType (.ptr p) [] [], m)) :
     startProgram t prog' pf = .ok (abiCtx t ctx, m, p) ∧
-    (Raw.lts (abiCtx t ctx)).Safe (.call (.int p.addr) Raw.Regs.init [], Raw.ofMem m) ∧
+    (Raw.lts (abiCtx t ctx)).Safe (.call mainType (.int p.addr) Raw.Regs.init [], Raw.ofMem m) ∧
     (∀ v tr, (cLTS ctx).Terminates (.call mainType (.ptr p) [] [], m) v tr ↔
-      (Raw.lts (abiCtx t ctx)).Terminates (.call (.int p.addr) Raw.Regs.init [], Raw.ofMem m)
+      (Raw.lts (abiCtx t ctx)).Terminates (.call mainType (.int p.addr) Raw.Regs.init [], Raw.ofMem m)
         v tr) ∧
     ((cLTS ctx).Diverges (.call mainType (.ptr p) [] [], m) ↔
-      (Raw.lts (abiCtx t ctx)).Diverges (.call (.int p.addr) Raw.Regs.init [], Raw.ofMem m)) ∧
+      (Raw.lts (abiCtx t ctx)).Diverges (.call mainType (.int p.addr) Raw.Regs.init [], Raw.ofMem m)) ∧
     (∀ tr, (cLTS ctx).Observes (.call mainType (.ptr p) [] [], m) tr ↔
-      (Raw.lts (abiCtx t ctx)).Observes (.call (.int p.addr) Raw.Regs.init [], Raw.ofMem m)
+      (Raw.lts (abiCtx t ctx)).Observes (.call mainType (.int p.addr) Raw.Regs.init [], Raw.ofMem m)
         tr) := by
   obtain ⟨h1, s1, t1, d1, o1⟩ := toAbi_correct ht hsup habi h hsafe
   obtain ⟨s2, t2, d2, o2⟩ := Erase.erase_correct ht h1 s1
@@ -255,19 +255,19 @@ theorem toStk_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
     startProgram t prog'' (Stk.stackPlatform pf top) =
       .ok (StackProof.tctx (Stack.sizeOf t prog'.composites) (abiCtx t ctx), m, p) ∧
     (Stk.lts (StackProof.tctx (Stack.sizeOf t prog'.composites) (abiCtx t ctx))).Safe
-      (.call (.int p.addr) (Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))) [],
+      (.call mainType (.int p.addr) (Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))) [],
         Stk.initMem m (Placement.sp top m.slots)) ∧
     (∀ v tr, (cLTS ctx).Terminates (.call mainType (.ptr p) [] [], m) v tr ↔
       (Stk.lts (StackProof.tctx (Stack.sizeOf t prog'.composites) (abiCtx t ctx))).Terminates
-        (.call (.int p.addr) (Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))) [],
+        (.call mainType (.int p.addr) (Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))) [],
           Stk.initMem m (Placement.sp top m.slots)) v tr) ∧
     ((cLTS ctx).Diverges (.call mainType (.ptr p) [] [], m) ↔
       (Stk.lts (StackProof.tctx (Stack.sizeOf t prog'.composites) (abiCtx t ctx))).Diverges
-        (.call (.int p.addr) (Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))) [],
+        (.call mainType (.int p.addr) (Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))) [],
           Stk.initMem m (Placement.sp top m.slots))) ∧
     (∀ tr, (cLTS ctx).Observes (.call mainType (.ptr p) [] [], m) tr ↔
       (Stk.lts (StackProof.tctx (Stack.sizeOf t prog'.composites) (abiCtx t ctx))).Observes
-        (.call (.int p.addr) (Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))) [],
+        (.call mainType (.int p.addr) (Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))) [],
           Stk.initMem m (Placement.sp top m.slots)) tr) := by
   obtain ⟨h1, s1, t1, d1, o1⟩ := toRaw_correct ht hsup habi h hsafe
   obtain ⟨h2, s2, t2, d2, o2⟩ := StackProof.stack_correct hstk h1 s1

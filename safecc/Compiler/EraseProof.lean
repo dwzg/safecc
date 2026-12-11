@@ -60,7 +60,8 @@ inductive SS : Abi.State → Raw.State → Prop
       AR X a A → RR X regs R → SR X stk STK → SS (.run a regs stk) (.run A R STK)
   | call {fty : CType} {fv : Sel.Val} {FV : Raw.Val} {regs : Sel.Regs} {R : Raw.Regs}
       {stk : List Abi.Activation} {STK : List Raw.Activation} :
-      VR X fv FV → RR X regs R → SR X stk STK → SS (.call fty fv regs stk) (.call FV R STK)
+      VR X fv FV → RR X regs R → SR X stk STK →
+      SS (.call fty fv regs stk) (.call fty FV R STK)
   | ret {regs : Sel.Regs} {R : Raw.Regs} {stk : List Abi.Activation}
       {STK : List Raw.Activation} :
       RR X regs R → SR X stk STK → SS (.ret regs stk) (.ret R STK)
@@ -311,7 +312,7 @@ theorem step_call {fty : CType} {fv : Sel.Val} {FV : Raw.Val} {regs : Sel.Regs} 
     (hf : VR X fv FV) (hr : RR X regs R) (hs : SR X stk STK)
     (hb : Bot (.call fty fv regs stk)) :
     Sim X ctx.platform (fids ctx) (Q X) (Abi.step ctx (.call fty fv regs stk))
-      (Raw.step ctx (.call FV R STK)) := by
+      (Raw.step ctx (.call fty FV R STK)) := by
   have hX' : Raw.xlen ctx = X := hc.xlen
   simp only [Abi.step, Raw.step]
   cases hf with
@@ -326,6 +327,13 @@ theorem step_call {fty : CType} {fv : Sel.Val} {FV : Raw.Val} {regs : Sel.Regs} 
     · simp only [hn, ↓reduceIte]
       exact Sim.stuck_bind
     · simp only [hn, ↓reduceIte]
+      by_cases ht : fd.type ≠ fty
+      · intro m M c m' _ _ hx
+        obtain ⟨b, m1, h1, -⟩ := bind_ok hx
+        exact absurd (bindParams_type h1) ht
+      have hb' : (fd.type != fty) = false := by
+        rw [Decidable.not_not] at ht; simp [ht]
+      simp only [hb', Bool.false_eq_true, ↓reduceIte]
       refine Sim.bind (Sim.post (bindParams_sim ctx fty fd.type fd.params (by simp)
         (fun i h1 h2 => by simpa using hr (Abi.argReg i)))
         (fun _ _ _ hx => bindParams_type hx)) fun b B hbB => ?_
@@ -406,13 +414,13 @@ of `main`, given a context and memory that start-up establishes. -/
 theorem erase_sim_correct {m : Mem} {p : Pointer}
     (hm : MInv X ctx.platform (fids ctx) m) (hp : p.addr < 2 ^ X)
     (hsafe : (Abi.lts ctx).Safe (.call mainType (.ptr p) Sel.Regs.init [], m)) :
-    (Raw.lts ctx).Safe (.call (.int p.addr) Raw.Regs.init [], Raw.ofMem m) ∧
+    (Raw.lts ctx).Safe (.call mainType (.int p.addr) Raw.Regs.init [], Raw.ofMem m) ∧
     (∀ v tr, (Abi.lts ctx).Terminates (.call mainType (.ptr p) Sel.Regs.init [], m) v tr ↔
-      (Raw.lts ctx).Terminates (.call (.int p.addr) Raw.Regs.init [], Raw.ofMem m) v tr) ∧
+      (Raw.lts ctx).Terminates (.call mainType (.int p.addr) Raw.Regs.init [], Raw.ofMem m) v tr) ∧
     ((Abi.lts ctx).Diverges (.call mainType (.ptr p) Sel.Regs.init [], m) ↔
-      (Raw.lts ctx).Diverges (.call (.int p.addr) Raw.Regs.init [], Raw.ofMem m)) ∧
+      (Raw.lts ctx).Diverges (.call mainType (.int p.addr) Raw.Regs.init [], Raw.ofMem m)) ∧
     (∀ tr, (Abi.lts ctx).Observes (.call mainType (.ptr p) Sel.Regs.init [], m) tr ↔
-      (Raw.lts ctx).Observes (.call (.int p.addr) Raw.Regs.init [], Raw.ofMem m) tr) :=
+      (Raw.lts ctx).Observes (.call mainType (.int p.addr) Raw.Regs.init [], Raw.ofMem m) tr) :=
   (eraseSim hc).preserves (Raw.lts_eventsGrow ctx)
     ⟨.call (.ptr p hp) (fun _ => .undef) .nil, rfl, ofMem_rel hm.wf hm.sep, hm⟩ hsafe
 
@@ -461,13 +469,13 @@ theorem erase_correct {t : safecc.Target} {prog : Sel.Program} {pf : Platform}
     {ctx : Ctx Sel.Graph} {m : Mem} {p : Pointer} (ht : t ∈ safecc.Target.all)
     (h : startProgram t prog pf = .ok (ctx, m, p))
     (hsafe : (Abi.lts ctx).Safe (.call mainType (.ptr p) Sel.Regs.init [], m)) :
-    (Raw.lts ctx).Safe (.call (.int p.addr) Raw.Regs.init [], Raw.ofMem m) ∧
+    (Raw.lts ctx).Safe (.call mainType (.int p.addr) Raw.Regs.init [], Raw.ofMem m) ∧
     (∀ v tr, (Abi.lts ctx).Terminates (.call mainType (.ptr p) Sel.Regs.init [], m) v tr ↔
-      (Raw.lts ctx).Terminates (.call (.int p.addr) Raw.Regs.init [], Raw.ofMem m) v tr) ∧
+      (Raw.lts ctx).Terminates (.call mainType (.int p.addr) Raw.Regs.init [], Raw.ofMem m) v tr) ∧
     ((Abi.lts ctx).Diverges (.call mainType (.ptr p) Sel.Regs.init [], m) ↔
-      (Raw.lts ctx).Diverges (.call (.int p.addr) Raw.Regs.init [], Raw.ofMem m)) ∧
+      (Raw.lts ctx).Diverges (.call mainType (.int p.addr) Raw.Regs.init [], Raw.ofMem m)) ∧
     (∀ tr, (Abi.lts ctx).Observes (.call mainType (.ptr p) Sel.Regs.init [], m) tr ↔
-      (Raw.lts ctx).Observes (.call (.int p.addr) Raw.Regs.init [], Raw.ofMem m) tr) :=
+      (Raw.lts ctx).Observes (.call mainType (.int p.addr) Raw.Regs.init [], Raw.ofMem m) tr) :=
   let ⟨hc, hm, hp⟩ := start_erase ht h
   erase_sim_correct hc hm hp hsafe
 

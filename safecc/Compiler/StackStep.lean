@@ -66,8 +66,9 @@ inductive SS (q : Nat) : Raw.State → Stk.State → List Blk → Prop
       FR sz q bs stk STK → topOf q bs = E → AR sz E a A L → RG R R' (E - L.depth) →
       SS q (.run a R stk) (.run A R' STK) (bs ++ frameBlocks E a.params a.scopes L.scopes L.depth)
   | call {bs : List Blk} {stk : List Raw.Activation} {STK : List Stk.Activation}
-      {fv : Raw.Val} {R R' : Raw.Regs} :
-      FR sz q bs stk STK → RG R R' (topOf q bs) → SS q (.call fv R stk) (.call fv R' STK) bs
+      {fty : CType} {fv : Raw.Val} {R R' : Raw.Regs} :
+      FR sz q bs stk STK → RG R R' (topOf q bs) →
+      SS q (.call fty fv R stk) (.call fty fv R' STK) bs
   | ret {bs : List Blk} {stk : List Raw.Activation} {STK : List Stk.Activation}
       {R R' : Raw.Regs} :
       FR sz q bs stk STK → RG R R' (topOf q bs) → SS q (.ret R stk) (.ret R' STK) bs

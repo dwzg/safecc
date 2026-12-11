@@ -87,7 +87,7 @@ too.
 | 4 | **Select**: RISC-V operations and addressing modes. | unchanged |
 | 5 | **Allocate**: registers and spill slots, checked by a validator (Rideau and Leroy, "Validating Register Allocation and Spilling", CC 2010). | unchanged |
 | 6 | **CallConv**: the psABI calling convention: one register file, arguments and results in `a0`–`a7`, callee-saved registers saved in stack slots. | unchanged |
-| 7 | **Erase**: flat memory of bytes; pointers become addresses; no checks. Objects stay where the allocation oracle puts them. | contents only |
+| 7 | **Erase**: flat memory of bytes; pointers become addresses; loads and stores only checked to lie in some object. Objects stay where the allocation oracle puts them. | contents only |
 | 8 | **Stack**: objects at the addresses of a stack-like allocation oracle, computed from a stack pointer and static offsets; aggregates out of registers. | changes |
 | 9 | **Frames**: stack slots, saved registers and return addresses in stack frames, separate from the objects' stack. | changes |
 | 10 | **Emit**: RISC-V instructions, against a model of the ISA from the Sail specification. | unchanged |
@@ -492,9 +492,36 @@ different machine:
   below `2^XLEN`, because the first call finds `main` at a live address
   below it. The theorem is `safecc.Compiler.StackProof.stack_correct`;
   start-up gives the invariant (`StackStart`).
-- **Aggregates (planned).** A struct value in a register (`agg`) has no
-  RISC-V counterpart: struct locations get space on the objects' stack,
-  and loads and stores of a struct become copies.
+- **Calls check types.** As in the C semantics (§6.5.2.2p9), the raw and
+  stack-pointer machines check that a called function has the call's
+  function type (`Raw.State.call` carries it). The aggregates translation
+  below relies on it: the caller then knows what the callee returns.
+- **Aggregates (planned, a second translation of the stack-pointer
+  language into itself).** A struct or union value in a register (`agg`)
+  has no RISC-V counterpart.
+  - *Buffers.* Each register gets a buffer of `Z` bytes, `Z` being the
+    size of the largest struct the program loads or stores by value, in a
+    region at `top`, above every object; the access check keeps the
+    program's loads and stores out of it. A register holds a struct when
+    its buffer holds the bytes. Stack slots may still hold struct values;
+    pass 9 gives every slot room for one.
+  - *Kinds.* An analysis, checked per node like the layouts, gives every
+    location a kind: `word` (never a struct), `agg n` (a struct of `n`
+    bytes, or no value) or unknown. Loading a struct into a location,
+    storing one from it and moving one between locations become copies
+    (a `copy` pseudo-instruction between memory, a buffer and a slot,
+    which pass 10 expands with `t5` and `t6`). A move between a register
+    and a slot needs a known kind; a move of a word stays a move.
+  - *Calls.* A struct argument or result travels in the buffer of its
+    register. The caller checks that its arguments have the kinds of the
+    call type's parameters, and the callee that its result has the kind of
+    its return type; as the call checks the types, each side then knows
+    the other's kinds. Callee-saved registers never hold a struct (checked),
+    so saving them needs no copy. After a call, the caller-saved registers
+    other than `a0` have unknown kind.
+  - *Simulation.* Words equal; a struct in a register of kind `agg n` is
+    in the target register's buffer; a struct in a slot is the same value;
+    memory equal outside the buffers.
 - **Functions (planned).** A function's allocation is one byte; its
   address is where a jump to its code lies.
 
