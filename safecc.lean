@@ -30,6 +30,8 @@ import safecc.Compiler.RegStep
 import safecc.Compiler.RegFrame
 import safecc.Compiler.RegBlock
 import safecc.Compiler.RegStmt
+import safecc.Compiler.RegCorrect
+import safecc.Compiler.RegStart
 import safecc.Compiler.Kit
 import safecc.C.Print
 /-!
