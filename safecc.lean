@@ -47,6 +47,14 @@ import safecc.Compiler.EraseStart
 import safecc.Compiler.EraseProof
 import safecc.Compiler.Stk
 import safecc.Compiler.Stack
+import safecc.Compiler.StackMem
+import safecc.Compiler.StackAct
+import safecc.Compiler.StackLay
+import safecc.Compiler.StackRel
+import safecc.Compiler.StackStep
+import safecc.Compiler.StackCall
+import safecc.Compiler.StackStart
+import safecc.Compiler.StackProof
 import safecc.Compiler.Registerise
 import safecc.Compiler.RegMem
 import safecc.Compiler.RegAct

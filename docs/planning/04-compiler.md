@@ -464,14 +464,22 @@ different machine:
 - **Out of memory.** `alloc` fails where the source does: when the lowest
   object would lie in the first page. Pass 9 puts the frames' stack below
   a floor and moves this limit up to it.
-- **Simulation (planned).** Registers and memory bytes equal, except `sp`,
-  which holds the source oracle's stack pointer (`Placement.sp`); each
-  activation's frame base is the stack pointer at its entry, and the
-  source's variables lie at their layout's offsets below it. The live
-  automatic objects of all activations lie in nested blocks below the
-  lowest start-up allocation, so closing a block brings the oracle's
-  stack pointer back up by the block's bytes. One source step is one
-  target step, except a call, which the prologue follows.
+- **Simulation.** Registers equal except `sp`, which holds the
+  activation's frame base minus the depth of its layout; memory bytes and
+  events equal, and the target keeps only start-up's slots. Each
+  activation's frame base is the low end of the blocks of objects of the
+  activations below it, and the source's variables lie at their layout's
+  offsets below it. The live automatic objects of all activations lie in
+  nested blocks below the stack pointer of start-up's allocations
+  (`StackMem.Good`), so the oracle's stack pointer is the low end of the
+  last block, allocating puts an object `room s` bytes below it, and
+  closing a block brings it back up by the block's bytes. Every action
+  but allocation and `la` of an automatic object ignores the slots
+  (`StackAct.Blind`). One source step is one target step, except a call,
+  which the prologue's steps follow (`StackCall`). The frame base stays
+  below `2^XLEN`, because the first call finds `main` at a live address
+  below it. The theorem is `safecc.Compiler.StackProof.stack_correct`;
+  start-up gives the invariant (`StackStart`).
 - **Aggregates (planned).** A struct value in a register (`agg`) has no
   RISC-V counterpart: struct locations get space on the objects' stack,
   and loads and stores of a struct become copies.
@@ -575,5 +583,10 @@ OSDI 2014): no store to an object can reach a return address.
    `safecc.Compiler.Stk` and the translation `safecc.Compiler.Stack` with
    its layout check, tested on the corpus on RV64 and RV32 against the
    interpreter with the stack oracle, and on a program whose exit status
-   depends on addresses (`safecc_tests/Placement.lean`). Open: the
-   simulation proof, aggregates out of registers.
+   depends on addresses (`safecc_tests/Placement.lean`). The simulation
+   proof (`safecc.Compiler.StackProof.stack_correct`, with the blocks of
+   objects in `StackMem`, the actions in `StackAct`, the layouts in
+   `StackLay` and `StackRel`, the steps in `StackStep` and `StackCall`,
+   and start-up in `StackStart`), and the eight passes composed
+   (`safecc.Compiler.Pipeline.toStk_correct`). Open: aggregates out of
+   registers.

@@ -97,7 +97,11 @@ macro_rules | `(tactic| rg_step) => `(tactic|
 /-- Prove `RG` for a `do` block of actions known to keep events. -/
 macro "rgrows" : tactic => `(tactic| repeat' rg_step)
 
-variable (ctx : safecc.C.Ctx Sel.Graph)
+section Actions
+
+/-! The actions serve every language from the raw machine's on. -/
+
+variable {B : Type} (ctx : safecc.C.Ctx B)
 
 theorem rg_sizeAlignOf (t : CType) : RG (sizeAlignOf ctx t) := by unfold sizeAlignOf; rgrows
 
@@ -174,13 +178,17 @@ theorem rg_bindParams (ps : List (Ident × CType)) (vs : List Val) :
   refine rg_bind (rg_forIn _ _ fun _ _ => ?_) fun _ => rg_pure _
   rgrows
 
-theorem rg_leaveFun (fd : Sel.FunDef) (ids : List Nat) (t : Option Val) :
+theorem rg_leaveFun (fd : safecc.C.Fun B) (ids : List Nat) (t : Option Val) :
     RG (leaveFun ctx fd ids t) := by
   unfold leaveFun; rgrows
+
+end Actions
 
 macro_rules | `(tactic| rg_step) => `(tactic| with_reducible exact rg_eval _ _ _ _)
 macro_rules | `(tactic| rg_step) => `(tactic| with_reducible exact rg_bindParams _ _ _)
 macro_rules | `(tactic| rg_step) => `(tactic| with_reducible exact rg_leaveFun _ _ _ _)
+
+variable (ctx : safecc.C.Ctx Sel.Graph)
 
 theorem rg_step (s : State) : RG (step ctx s) := by
   match s with

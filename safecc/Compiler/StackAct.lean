@@ -1,0 +1,314 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.Compiler.StackMem
+
+/-!
+# Pass 8: actions that do not look at the slots
+
+The stack-pointer machine runs on the raw memory but keeps only the slots
+of start-up's allocations. Every operation of `Raw.Op.eval` other than
+`la` of an automatic object, and every action that ends a lifetime, reads
+and writes the bytes and the events only: it is **blind** to the slots
+(`Blind`), so it gives the same result on the stack-pointer machine's
+memory. Allocation is the exception: its effect on the slots is described
+by the blocks of `StackMem`, here for a list of declarations
+(`allocObjects_good`).
+-/
+
+namespace safecc.Compiler.StackProof
+
+open safecc.C (Ident CType Ctx Slot Placement AllocId)
+open Sel (Op)
+
+/-! ## Raw actions -/
+
+theorem rbind_def {α β : Type} (x : Raw.Act α) (f : α → Raw.Act β) (M : Raw.Mem) :
+    (x >>= f) M = (match x M with
+      | .ok (a, M1) => f a M1
+      | .error e => .error e) := by
+  show (do let (a, M1) ← x M; f a M1) = _
+  cases x M <;> rfl
+
+theorem rbind_ok {α β : Type} {x : Raw.Act α} {f : α → Raw.Act β} {M M' : Raw.Mem} {b : β}
+    (h : (x >>= f) M = .ok (b, M')) : ∃ a M1, x M = .ok (a, M1) ∧ f a M1 = .ok (b, M') := by
+  rw [rbind_def] at h
+  cases hx : x M with
+  | error e => rw [hx] at h; cases h
+  | ok p => rw [hx] at h; exact ⟨p.1, p.2, rfl, h⟩
+
+theorem rbind_of {α β : Type} {x : Raw.Act α} {f : α → Raw.Act β} {M M1 : Raw.Mem} {a : α}
+    (hx : x M = .ok (a, M1)) : (x >>= f) M = f a M1 := by
+  rw [rbind_def, hx]
+
+theorem rpure_ok {α : Type} {a b : α} {M M' : Raw.Mem}
+    (h : (pure a : Raw.Act α) M = .ok (b, M')) : b = a ∧ M' = M := by
+  cases h; exact ⟨rfl, rfl⟩
+
+/-- The memory `M` with the slots `S` and the oracle `P`. -/
+abbrev withSP (M : Raw.Mem) (S : List Slot) (P : Placement) : Raw.Mem :=
+  { M with slots := S, place := P }
+
+/-! ## Blindness -/
+
+/-- An action that neither reads nor writes the slots and the oracle. -/
+def Blind {α : Type} (x : Raw.Act α) : Prop :=
+  ∀ (M : Raw.Mem) (S : List Slot) (P : Placement),
+    x (withSP M S P) = (x M).map fun p => (p.1, withSP p.2 S P)
+
+theorem Blind.keeps {α : Type} {x : Raw.Act α} (h : Blind x) {M M1 : Raw.Mem} {a : α}
+    (hx : x M = .ok (a, M1)) : M1 = withSP M1 M.slots M.place := by
+  have e := h M M.slots M.place
+  have : withSP M M.slots M.place = M := rfl
+  rw [this, hx] at e
+  simp only [Except.map, Except.ok.injEq] at e
+  exact (Prod.mk.injEq _ _ _ _ ▸ e).2
+
+theorem Blind.slots {α : Type} {x : Raw.Act α} (h : Blind x) {M M1 : Raw.Mem} {a : α}
+    (hx : x M = .ok (a, M1)) : M1.slots = M.slots ∧ M1.place = M.place := by
+  rw [h.keeps hx]; exact ⟨rfl, rfl⟩
+
+theorem Blind.run {α : Type} {x : Raw.Act α} (h : Blind x) {M M1 : Raw.Mem} {a : α}
+    (hx : x M = .ok (a, M1)) (S : List Slot) (P : Placement) :
+    x (withSP M S P) = .ok (a, withSP M1 S P) := by
+  rw [h M S P, hx]; rfl
+
+theorem blind_pure {α : Type} (a : α) : Blind (pure a : Raw.Act α) := fun _ _ _ => rfl
+
+theorem blind_throw {α : Type} (e : safecc.C.Fault) : Blind (throw e : Raw.Act α) :=
+  fun _ _ _ => rfl
+
+theorem blind_stuck {α : Type} (msg : String) : Blind (Raw.stuck msg : Raw.Act α) :=
+  fun _ _ _ => rfl
+
+theorem blind_bind {α β : Type} {x : Raw.Act α} {f : α → Raw.Act β} (hx : Blind x)
+    (hf : ∀ a, Blind (f a)) : Blind (x >>= f) := by
+  intro M S P
+  rw [rbind_def, rbind_def, hx M S P]
+  cases x M with
+  | error e => rfl
+  | ok p => exact hf p.1 p.2 S P
+
+theorem blind_ite {α : Type} {c : Prop} [Decidable c] {x y : Raw.Act α} (hx : Blind x)
+    (hy : Blind y) : Blind (if c then x else y) := by
+  split
+  · exact hx
+  · exact hy
+
+theorem blind_modify (f : Raw.Mem → Raw.Mem)
+    (hf : ∀ M S P, f (withSP M S P) = withSP (f M) S P) : Blind (modify f : Raw.Act PUnit) := by
+  intro M S P
+  show Except.ok ((), f (withSP M S P)) = Except.ok ((), withSP (f M) S P)
+  rw [hf]
+
+/-- Reading the memory for something other than the slots. -/
+theorem blind_get {α : Type} (f : Raw.Mem → Raw.Act α)
+    (hf : ∀ M S P, f (withSP M S P) = f M) (hb : ∀ M, Blind (f M)) :
+    Blind (get >>= f) := by
+  intro M S P
+  show f (withSP M S P) (withSP M S P) = (f M M).map _
+  rw [hf, hb]
+
+/-! ## The primitive actions -/
+
+section Actions
+
+variable {B : Type} (ctx : Ctx B)
+
+theorem blind_sizeAlignOf (t : CType) : Blind (Raw.sizeAlignOf ctx t) := by
+  unfold Raw.sizeAlignOf
+  split
+  · exact blind_pure _
+  · exact blind_stuck _
+
+theorem blind_loadVal (t : CType) (a : Nat) : Blind (Raw.loadVal ctx t a) := by
+  intro M S P
+  unfold Raw.loadVal Raw.sizeAlignOf
+  cases safecc.C.sizeAlign ctx.dm ctx.tenv t <;> cases t <;> rfl
+
+theorem blind_write (a : Nat) (bs : List UInt8) :
+    Blind (modify fun m => m.write a bs : Raw.Act PUnit) :=
+  blind_modify _ fun _ _ _ => rfl
+
+theorem blind_storeVal (t : CType) (a : Nat) (v : Raw.Val) : Blind (Raw.storeVal ctx t a v) := by
+  unfold Raw.storeVal
+  refine blind_bind (blind_sizeAlignOf ctx t) fun p => ?_
+  rcases p with ⟨s, al⟩
+  dsimp only
+  cases t <;> cases v <;> first
+    | exact blind_bind (blind_pure _) fun _ => blind_write _ _
+    | exact blind_bind (blind_stuck _) fun _ => blind_write _ _
+    | exact blind_ite (blind_bind (blind_pure _) fun _ => blind_write _ _)
+        (blind_bind (blind_stuck _) fun _ => blind_write _ _)
+
+theorem blind_events (f : List safecc.C.Event → List safecc.C.Event) :
+    Blind (modify fun m => { m with events := f m.events } : Raw.Act PUnit) :=
+  blind_modify _ fun _ _ _ => rfl
+
+theorem blind_volatileLoad (k : safecc.C.IntKind) (a : Nat) :
+    Blind (Raw.volatileLoad ctx k a) := by
+  unfold Raw.volatileLoad
+  refine blind_bind (blind_sizeAlignOf ctx _) fun p => ?_
+  rcases p with ⟨s, al⟩
+  dsimp only
+  split <;>
+  exact blind_get _ (fun _ _ _ => rfl) fun _ => blind_bind (blind_pure _) fun _ =>
+    blind_bind (blind_events _) fun _ => blind_pure _
+
+theorem blind_volatileStore (k : safecc.C.IntKind) (a : Nat) (v : Raw.Val) :
+    Blind (Raw.volatileStore ctx k a v) := by
+  unfold Raw.volatileStore
+  refine blind_bind (blind_sizeAlignOf ctx _) fun p => ?_
+  rcases p with ⟨s, al⟩
+  dsimp only
+  cases v <;> first
+    | exact blind_stuck _
+    | exact blind_bind (blind_stuck _) fun _ => blind_bind
+        (blind_ite (blind_pure _) (blind_write _ _)) fun _ => blind_events _
+    | exact blind_bind (blind_pure _) fun _ => blind_ite (blind_events _)
+        (blind_bind (blind_write _ _) fun _ => blind_events _)
+
+theorem blind_lookupVar (env : Raw.Env) (x : Ident) : Blind (Raw.lookupVar ctx env x) := by
+  unfold Raw.lookupVar
+  split
+  · exact blind_pure _
+  · exact blind_stuck _
+
+theorem blind_funcVal (f : Ident) : Blind (Raw.funcVal ctx f) := by
+  unfold Raw.funcVal
+  split
+  · exact blind_pure _
+  · exact blind_stuck _
+
+/-- Every operation is blind to the slots. -/
+theorem blind_eval (env : Raw.Env) (r : Raw.Regs) (o : Op) : Blind (Raw.Op.eval ctx env r o) := by
+  cases o with
+  | li => exact blind_pure _
+  | mv => exact blind_pure _
+  | alu => exact blind_ite (blind_pure _) (blind_stuck _)
+  | alui => exact blind_ite (blind_pure _) (blind_stuck _)
+  | ext => exact blind_ite (blind_pure _) (blind_stuck _)
+  | la d x => exact blind_bind (blind_lookupVar ctx env x) fun _ => blind_pure _
+  | lfun d f => exact blind_bind (blind_funcVal ctx f) fun _ => blind_pure _
+  | toInt d a =>
+    simp only [Raw.Op.eval]
+    split
+    · exact blind_pure _
+    · exact blind_stuck _
+  | toPtr d a =>
+    simp only [Raw.Op.eval]
+    split
+    · exact blind_pure _
+    · exact blind_stuck _
+  | load d t a off => exact blind_bind (blind_loadVal ctx t _) fun _ => blind_pure _
+  | store t a off b => exact blind_bind (blind_storeVal ctx t _ _) fun _ => blind_pure _
+  | vload d k a => exact blind_bind (blind_volatileLoad ctx k _) fun _ => blind_pure _
+  | vstore k a b => exact blind_bind (blind_volatileStore ctx k _ _) fun _ => blind_pure _
+  | call => exact blind_stuck _
+
+/-- Operations do not look at the function bodies. -/
+theorem eval_ctx {B' : Type} (ctx' : Ctx B') (h1 : ctx'.platform = ctx.platform)
+    (h2 : ctx'.dm = ctx.dm) (h3 : ctx'.tenv = ctx.tenv) (h4 : ctx'.globals = ctx.globals)
+    (h5 : ctx'.funPtrs = ctx.funPtrs) (env : Raw.Env) (r : Raw.Regs) (o : Op) :
+    Raw.Op.eval ctx' env r o = Raw.Op.eval ctx env r o := by
+  have hx : Raw.xlen ctx' = Raw.xlen ctx := by simp [Raw.xlen, h2]
+  cases o <;> simp only [Raw.Op.eval, hx, Raw.loadVal, Raw.storeVal, Raw.volatileLoad,
+    Raw.volatileStore, Raw.lookupVar, Raw.funcVal, Raw.sizeAlignOf, h1, h2, h3, h4, h5]
+
+end Actions
+
+/-! ## Allocation of declarations -/
+
+/-- The variables of a layout, at frame base `E`. -/
+def emap (E : Nat) (env : List (Ident × Nat)) : Raw.Env := env.map fun e => (e.1, E - e.2)
+
+theorem sizeAlignOf_ok {B : Type} {ctx : Ctx B} {t : CType} {M M' : Raw.Mem} {p : Nat × Nat}
+    (h : Raw.sizeAlignOf ctx t M = .ok (p, M')) :
+    safecc.C.sizeAlign ctx.dm ctx.tenv t = some p ∧ M' = M := by
+  unfold Raw.sizeAlignOf at h
+  revert h
+  cases hq : safecc.C.sizeAlign ctx.dm ctx.tenv t with
+  | none => intro h; cases h
+  | some q =>
+    intro h
+    obtain ⟨e1, e2⟩ := rpure_ok h
+    subst e1 e2
+    exact ⟨rfl, rfl⟩
+
+theorem allocObject_ok {s a : Nat} {M M' : Raw.Mem} {r : AllocId × Nat}
+    (h : Raw.allocObject s a M = .ok (r, M')) : M.alloc s a = some (M', r.1, r.2) := by
+  unfold Raw.allocObject at h
+  obtain ⟨M1, M2, h1, h2⟩ := rbind_ok h
+  cases h1
+  revert h2
+  cases hm : M.alloc s a with
+  | none => intro h2; cases h2
+  | some q =>
+    obtain ⟨m', id, base⟩ := q
+    intro h2
+    obtain ⟨u, M3, h3, h4⟩ := rbind_ok h2
+    cases h3
+    cases h4
+    rfl
+
+/-- Allocating the declarations of a block puts them where the layout says,
+in the last block, which grows down by their bytes. -/
+theorem allocObjects_good {B : Type} (ctx : Ctx B) (sz : CType → Nat)
+    (hsz : ∀ t s a, safecc.C.sizeAlign ctx.dm ctx.tenv t = some (s, a) → sz t = s)
+    {top : Nat} {S0 : List Slot} (hi E : Nat) (bs : List Blk) (decls : List (Ident × CType))
+    (Lenv : List (Ident × Nat)) (d : Nat) {M M' : Raw.Mem} {r : Raw.Env × List AllocId}
+    (hp : M.place = Placement.stack top) (hg : Good top S0 M (bs ++ [⟨[], E - d, hi⟩]))
+    (hd : d ≤ E) (hx : Raw.allocObjects ctx (emap E Lenv) decls M = .ok (r, M')) :
+    r.1 = emap E (Stack.place sz decls Lenv d).1 ∧ d ≤ (Stack.place sz decls Lenv d).2 ∧
+      (Stack.place sz decls Lenv d).2 ≤ E ∧
+      (d < (Stack.place sz decls Lenv d).2 → 4096 ≤ E - (Stack.place sz decls Lenv d).2) ∧
+      Good top S0 M' (bs ++ [⟨r.2, E - (Stack.place sz decls Lenv d).2, hi⟩]) ∧
+      M' = withSP M M'.slots M.place := by
+  unfold Raw.allocObjects at hx
+  generalize hI : ([] : List AllocId) = ids0 at hx hg
+  clear hI
+  induction decls generalizing Lenv ids0 d M with
+  | nil =>
+    simp only [List.foldlM_nil] at hx
+    obtain ⟨e1, e2⟩ := rpure_ok hx
+    subst e1 e2
+    exact ⟨rfl, Nat.le_refl _, hd, fun h => absurd h (Nat.lt_irrefl _), hg, rfl⟩
+  | cons dc ds ih =>
+    obtain ⟨x, t⟩ := dc
+    simp only [List.foldlM_cons] at hx
+    obtain ⟨acc, M1, h1, h2⟩ := rbind_ok hx
+    clear hx
+    obtain ⟨sa, M2, h3, h4⟩ := rbind_ok h1
+    clear h1
+    obtain ⟨hsa, e⟩ := sizeAlignOf_ok h3
+    subst M2
+    obtain ⟨q, M3, h5, h6⟩ := rbind_ok h4
+    clear h4
+    obtain ⟨e1, e2⟩ := rpure_ok h6
+    subst e1 e2
+    have ha := allocObject_ok h5
+    obtain ⟨eb, hr, h4096, -, eM, hg'⟩ := alloc_good hp hg ha
+    have hs : sz t = sa.1 := hsz t sa.1 sa.2 hsa
+    have hroom := room_pos (sz t)
+    simp only at eb hr
+    rw [← hs] at eb hr
+    have eb' : q.2 = E - (d + Stack.room (sz t)) := by omega
+    have hp' : M1.place = Placement.stack top := by rw [eM]; exact hp
+    have henv : (x, q.2) :: emap E Lenv = emap E ((x, d + Stack.room (sz t)) :: Lenv) := by
+      simp only [emap, List.map_cons, eb']
+    rw [eb'] at hg'
+    rw [henv] at h2
+    obtain ⟨i1, i2, i3, i4, i5, i6⟩ := ih (Lenv := (x, d + Stack.room (sz t)) :: Lenv)
+      (ids0 := q.1 :: ids0) (d := d + Stack.room (sz t)) (hp := hp') (hg := hg')
+      (hd := by omega) (hx := h2)
+    refine ⟨i1, by simp only [Stack.place] at i2 ⊢; omega, i3, fun hlt => ?_, i5, ?_⟩
+    · rcases Nat.lt_or_ge (d + Stack.room (sz t)) (Stack.place sz ds
+        ((x, d + Stack.room (sz t)) :: Lenv) (d + Stack.room (sz t))).2 with h | h
+      · exact i4 h
+      · have : (Stack.place sz ds ((x, d + Stack.room (sz t)) :: Lenv)
+            (d + Stack.room (sz t))).2 = d + Stack.room (sz t) := by omega
+        show 4096 ≤ E - (Stack.place sz ds ((x, d + Stack.room (sz t)) :: Lenv)
+          (d + Stack.room (sz t))).2
+        rw [this, ← eb']
+        exact h4096
+    · rw [i6, eM]
+
+end safecc.Compiler.StackProof

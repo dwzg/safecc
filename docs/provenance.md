@@ -303,4 +303,10 @@ Computing a layout per node and checking it, rather than trusting the
 search that found it, follows the translation-validation approach of the
 pass 5 entry. The layout, the language and the translation were designed
 for this project; no other compiler's stack-layout pass was consulted.
+The simulation proof (`safecc/Compiler/StackMem.lean` to
+`StackProof.lean`) uses the forward-simulation method of the pass 1
+entry; a call is matched by several target steps. The invariant on blocks
+of objects below the stack pointer, the relation of activations and the
+lemmas were designed for this project against its own languages. No
+verified compiler's proofs were consulted.
 - **Added:** 2026-12-11.

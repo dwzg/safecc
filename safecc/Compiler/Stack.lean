@@ -25,7 +25,8 @@ of a node has the layout the node's instruction leads to. A function whose
 scopes do not nest fails the check, and the compiler stops. Each node keeps
 its index:
 
-* `enter decls s` becomes `alloc n s`, for the `n` bytes of the block;
+* `enter decls s` becomes `alloc n s`, for the `n` bytes of the block
+  (`jump 0 s` if there are none);
 * `jump k s`, which closes `k` blocks, becomes `jump n s`, freeing their
   bytes, and `uninit x t s` becomes `jump 0 s`;
 * `la d x` of a variable `x` in scope becomes `alui add d sp off`, where
@@ -137,7 +138,9 @@ def trInstr (L : Lay) : Instr → Stk.Instr
   | .op o s => .op o s
   | .cond t s1 s2 => .cond t s1 s2
   | .jumpTable t cases dflt => .jumpTable t cases dflt
-  | .enter decls s => .alloc ((L.enter sz decls).depth - L.depth) s
+  | .enter decls s =>
+    let n := (L.enter sz decls).depth - L.depth
+    if n = 0 then .jump 0 s else .alloc n s
   | .uninit _ _ s => .jump 0 s
   | .ret t => .ret L.depth t
   | .unreachable => .unreachable
@@ -159,7 +162,7 @@ arguments, continue at `entry`. -/
 def prologue (params : List (Ident × CType)) (n : Nat) (entry : Node) : List Stk.Instr :=
   let L := entryLay sz params
   match argStores params L with
-  | [] => [.alloc L.depth entry]
+  | [] => [.jump 0 entry]
   | ops => .alloc L.depth (n + 1) :: chain ops entry (n + 2)
 
 /-- Translate a function body with parameters `params`. -/
