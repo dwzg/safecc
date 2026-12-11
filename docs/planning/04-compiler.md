@@ -240,6 +240,12 @@ name refers to is decided by the enclosing blocks.
    instructions, the translation (`safecc.Compiler.Registerise`, tested
    on the corpus), memory erasure (`RegMem`), the commutation and
    invariant lemmas for all primitive actions (`RegAct`) and flat
-   instructions (`RegProof.commQ_eval`). Open: the simulation relation
-   and its proof, and composing the pass into the pipeline.
+   instructions (`RegProof.commQ_eval`), the forward simulation
+   (`safecc.Compiler.RegCorrect.sim`, from `RegSim`, `RegStep`,
+   `RegFrame`, `RegBlock` and `RegStmt`), start-up
+   (`safecc.Compiler.RegStart.reg_correct`: the registerised program
+   starts with the same memory and, if the flat program does not fail,
+   has the same behaviour), and the three passes composed
+   (`safecc.Compiler.Pipeline.toCfgReg_correct`, on every target of
+   `safecc.Target.all`).
 5. Allocation oracle in the source semantics (before pass 6).

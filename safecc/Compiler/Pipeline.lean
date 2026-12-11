@@ -1,13 +1,16 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Compiler.FlattenProof
 import safecc.Compiler.CfgProof
+import safecc.Compiler.RegStart
 
 /-!
 # The passes so far, composed
 
 Passes 1 (`Flatten`) and 2 (`CfgGen`) take a C program to a program of
 control-flow graphs. Their correctness theorems compose: for a C program
-that does not fail, the graphs behave exactly as the C program.
+that does not fail, the graphs behave exactly as the C program. Pass 3
+(`Registerise`) runs between them and keeps variables in temporaries; the
+three theorems compose the same way.
 -/
 
 namespace safecc.Compiler.Pipeline
@@ -43,5 +46,37 @@ theorem toCfg_correct {t : safecc.Target} {prog : Program} {pf : Platform}
   obtain ⟨h2, s2, t2, d2, o2⟩ := CfgProof.cfg_correct h1 s1
   exact ⟨h2, s2, fun v tr => (t1 v tr).trans (t2 v tr), d1.trans d2,
     fun tr => (o1 tr).trans (o2 tr)⟩
+
+/-- Passes 1, 3 and 2: variables whose address does not escape are kept in
+temporaries before the graphs are built. -/
+def toCfgReg (prog : Program) : Cfg.Program :=
+  CfgGen.trProg (Registerise.trProg (Flatten.trProg prog))
+
+/-- The context the program of `toCfgReg` runs in. -/
+def cfgRegCtx (ctx : Ctx safecc.C.Stmt) : Ctx Cfg.Graph :=
+  CfgProof.cctx (RegStep.tctx (FlattenProof.mapCtx ctx))
+
+/-- **Passes 1, 3 and 2 are correct** on the supported targets: if the C
+program starts up, so does its translation, with the same memory; and if
+the C program does not fail, then neither does the translation, which
+terminates exactly when the C program does, with the same exit status and
+trace, and otherwise produces the same trace prefixes. -/
+theorem toCfgReg_correct {t : safecc.Target} {prog : Program} {pf : Platform}
+    {ctx : Ctx safecc.C.Stmt} {m : Mem} {p : Pointer} (ht : t ∈ safecc.Target.all)
+    (h : startProgram t prog pf = .ok (ctx, m, p))
+    (hsafe : (cLTS ctx).Safe (.call mainType (.ptr p) [] [], m)) :
+    startProgram t (toCfgReg prog) pf = .ok (cfgRegCtx ctx, m, p) ∧
+    (Cfg.lts (cfgRegCtx ctx)).Safe (.call mainType (.ptr p) [] [], m) ∧
+    (∀ v tr, (cLTS ctx).Terminates (.call mainType (.ptr p) [] [], m) v tr ↔
+      (Cfg.lts (cfgRegCtx ctx)).Terminates (.call mainType (.ptr p) [] [], m) v tr) ∧
+    ((cLTS ctx).Diverges (.call mainType (.ptr p) [] [], m) ↔
+      (Cfg.lts (cfgRegCtx ctx)).Diverges (.call mainType (.ptr p) [] [], m)) ∧
+    (∀ tr, (cLTS ctx).Observes (.call mainType (.ptr p) [] [], m) tr ↔
+      (Cfg.lts (cfgRegCtx ctx)).Observes (.call mainType (.ptr p) [] [], m) tr) := by
+  obtain ⟨h1, s1, t1, d1, o1⟩ := FlattenProof.flatten_correct h hsafe
+  obtain ⟨h2, s2, t2, d2, o2⟩ := RegStart.reg_correct (RegStart.dmPos_all t ht) h1 s1
+  obtain ⟨h3, s3, t3, d3, o3⟩ := CfgProof.cfg_correct h2 s2
+  exact ⟨h3, s3, fun v tr => ((t1 v tr).trans (t2 v tr)).trans (t3 v tr), (d1.trans d2).trans d3,
+    fun tr => ((o1 tr).trans (o2 tr)).trans (o3 tr)⟩
 
 end safecc.Compiler.Pipeline

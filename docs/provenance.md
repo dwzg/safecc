@@ -175,3 +175,11 @@ textbook (Aho, Lam, Sethi and Ullman, "Compilers: Principles, Techniques,
 and Tools", 2nd ed., §8.8); the access patterns, the phantom allocations
 and the simulation plan are our own.
 
+
+The simulation proof (`RegSim` to `RegStart`) follows that plan: target
+memory is the source memory with the registerised objects erased, each
+registerised variable in scope is matched to its temporary, and the
+simulation uses the forward-simulation method of the pass 1 entry. It was
+written for this project against its own flat language; no verified
+compiler's proofs were consulted.
+- **Added:** 2026-12-11.
