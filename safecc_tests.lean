@@ -12,6 +12,7 @@ import safecc_tests.Encode
 import safecc_tests.Emit
 import safecc_tests.Elf
 import safecc_tests.Lex
+import safecc_tests.Preprocess
 /-!
 # safecc tests
 

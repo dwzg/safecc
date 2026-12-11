@@ -34,26 +34,49 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
        universal character names.
    - *Errors.* A source file that does not end in a new-line, an unmatched
      quote (§6.4p3) and an unterminated comment are reported.
-2. **Phase 4: preprocessing.** Next.
+2. **Phase 4: preprocessing** (`safecc.Front.Preprocess`). Done, tested,
+   not yet proved.
    - *Directives.* `#define` and `#undef` (object-like and function-like
      macros, `#` and `##`); `#if`, `#ifdef`, `#ifndef`, `#elif`, `#else`
-     and `#endif`, with the constant expressions of §6.10.1; `#include`;
-     `#line`, `#error`, `#pragma` and the null directive.
-   - *Macro replacement* follows §6.10.3 to the letter. A token that
-     names a macro being replaced is marked and never replaced again
-     (§6.10.3.4p2).
+     and `#endif`, with the constant expressions of §6.10.1
+     (`safecc.Front.PPExpr`, in `intmax_t` and `uintmax_t`; overflow and
+     division by zero are errors); `#include`; `#line`, `#error`,
+     `#pragma` (ignored) and the null directive. Any other directive is
+     an error.
+   - *Macro replacement* follows §6.10.3. A token that names a macro
+     being replaced carries a hide set and is never replaced again
+     (§6.10.3.4p2). The arity of a call is checked as C17 states it: a
+     variadic macro needs more arguments than named parameters.
+   - *Predefined macros* (§6.10.8): `__STDC__`, `__STDC_HOSTED__` (0),
+     `__STDC_VERSION__` (`201710L`), `__LINE__`, `__FILE__`, `__DATE__`
+     and `__TIME__` (fixed, so builds are reproducible),
+     `__STDC_UTF_16__`, `__STDC_UTF_32__`, the `__STDC_NO_*__` macros
+     for atomics, complex, threads and VLAs, and `__riscv` and
+     `__riscv_xlen`.
    - *Headers.* The freestanding headers of §4p6 (`<float.h>`,
      `<iso646.h>`, `<limits.h>`, `<stdalign.h>`, `<stdarg.h>`,
      `<stdbool.h>`, `<stddef.h>`, `<stdint.h>`, `<stdnoreturn.h>`) are
-     built in. They are generated from the target's data model
-     (`safecc.C.DataModel`), so they agree with the J.3 profile.
-   - *Header names* (§6.4.7) are lexed from the spelling of the tokens
-     after `#include`.
-   - *What is proved.*
-     - Replacement terminates.
-     - Every token of the output comes from the source or from a
-       macro's replacement list.
-   - *Tested.* Results are checked against `clang -E` and `gcc -E`.
+     built in (`safecc.Front.Headers`). They are generated from the
+     target's data model, so they agree with the J.3 profile. A quoted
+     `#include` is looked up first next to the including file.
+   - *Header names* (§6.4.7) are read from the spelling of the tokens
+     after `#include`, or from their replacement (§6.10.2p4).
+   - *Tested.* `safecc -E FILE` prints the result. `scripts/difftest-run.sh`
+     checks that its tokens are clang's on `tests/Preprocess`, which has
+     the examples of §6.10.3.5. Unit tests are in
+     `safecc_tests/Preprocess.lean`.
+   - *Not done.*
+     - `_Pragma` (§6.10.9).
+     - `<stdarg.h>` and `<stddef.h>` name `__builtin_va_*` and
+       `__builtin_offsetof`, which the elaborator must provide.
+     - Speed: the lexer runs on derivatives without caching, about
+       0.6 MB of text a second.
+   - *To prove.* Nothing about the preprocessor is proved yet: it ends
+     because it runs on fuel. Still open:
+     - replacement terminates without running out of fuel;
+     - every token of the output comes from the source, a header or a
+       macro's replacement list;
+     - a specification of §6.10.3 that `expand` is proved to meet.
 3. **Phases 5 to 7: tokens.**
    - *Phases 5 and 6.* The values of character constants and string
      literals (§6.4.4.4, §6.4.5), and the concatenation of adjacent
@@ -84,7 +107,8 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
    (`lex_sound`), the driver's `safecc --lex FILE`, unit tests in
    `safecc_tests/Lex.lean`, and the comparison with clang in
    `scripts/difftest-run.sh`.
-2. Phase 4, the preprocessor.
+2. Phase 4. Done: `safecc.Front.Preprocess`, `safecc -E FILE`, unit
+   tests and the comparison with clang. Its proofs are open (above).
 3. Phases 5 to 7, and the parser, for the subset of C the core language
    covers.
 4. The elaborator. Then `safecc FILE.c` compiles a source file to an ELF

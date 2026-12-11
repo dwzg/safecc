@@ -4,6 +4,7 @@
 # Run-time differential test. Each corpus program (tests/Difftest/Programs.lean):
 #   1. runs in safecc's reference interpreter, which must give the expected
 #      outcome, and is lexed by safecc as clang lexes it (with tests/Lex);
+#      tests/Preprocess is preprocessed by safecc as clang preprocesses it;
 #   2. has its RISC-V code (compiler pass 10) assembled by llvm-mc, if present,
 #      and its ELF executable run under qemu-riscv64 and qemu-riscv32, if
 #      present, which must exit with the expected status;
@@ -38,6 +39,29 @@ if command -v clang >/dev/null 2>&1; then
   echo "lex     ok   $n files lexed as clang does"
 else
   echo "lex     skip clang not found"
+fi
+
+# Translation phase 4 (safecc.Front.preprocess, `safecc -E`) must give the
+# tokens clang's preprocessor gives, on tests/Preprocess: both outputs are
+# lexed by `safecc --lex` and compared. Clang runs for RISC-V (unsigned
+# char) without its own predefined macros and headers.
+if command -v clang >/dev/null 2>&1; then
+  n=0
+  for f in tests/Preprocess/*.c; do
+    .lake/build/bin/safecc -E "$f" >"$dir/pp.ours"
+    clang --target=riscv64-unknown-elf -E -P -undef -nostdinc -ffreestanding -std=c17 -w "$f" \
+      >"$dir/pp.clang"
+    if ! diff <(.lake/build/bin/safecc --lex "$dir/pp.ours") \
+        <(.lake/build/bin/safecc --lex "$dir/pp.clang") >"$dir/pp.diff"; then
+      echo "pp      FAIL $f: preprocessed tokens differ from clang's"
+      cat "$dir/pp.diff"
+      exit 1
+    fi
+    n=$((n + 1))
+  done
+  echo "pp      ok   $n files preprocessed as clang does"
+else
+  echo "pp      skip clang not found"
 fi
 
 # The RISC-V code of pass 10 must assemble: every instruction exists and its

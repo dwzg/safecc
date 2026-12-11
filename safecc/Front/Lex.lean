@@ -154,7 +154,7 @@ def otherRe : Re := .chr fun c => !isSpace c && c != '\n'
 /-- The classes of preprocessing tokens (§6.4p1), header names aside. -/
 inductive Kind where
   | ident | ppNumber | charConst | stringLit | punct | other
-  deriving DecidableEq, Repr
+  deriving DecidableEq, Repr, Inhabited
 
 /-- The regular expression of each class. -/
 def kindRe : Kind → Re

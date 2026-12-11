@@ -448,3 +448,18 @@ Membership is decided with derivatives of regular expressions
 and the proofs were written for this project. `clang -dump-tokens` serves
 only as a test oracle.
 - **Added:** 2026-12-11.
+
+## Preprocessing: translation phase 4 (`safecc/Front/Preprocess.lean`, `PPExpr.lean`, `Literal.lean`, `Headers.lean`)
+
+Directives and macro replacement follow C17 §6.10 (§6.10.1 conditional
+inclusion and its constant expressions, §6.10.2 source file inclusion,
+§6.10.3 macro replacement with `#` and `##`, §6.10.4 to §6.10.7, §6.10.8
+predefined macros). Integer and character constants are read as §6.4.4.1
+and §6.4.4.4 say. The headers transcribe §5.2.4.2.1 (`<limits.h>`),
+§5.2.4.2.2 (`<float.h>`, with the IEEE 754 binary32 and binary64 values
+of Annex F), §7.9, §7.15, §7.16, §7.18, §7.19, §7.20 and §7.23, with the
+target's data model. Rescanning marks tokens with hide sets, after
+D. F. Prosser's description of complete macro expansion (X3J11 working
+paper 86-196, 1986), which implement the rule of §6.10.3.4p2. The code
+was written for this project; `clang -E` serves only as a test oracle.
+- **Added:** 2026-12-11.

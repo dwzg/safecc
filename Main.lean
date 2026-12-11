@@ -13,6 +13,7 @@ def usage : String :=
   "usage: safecc --version\n" ++
   "       safecc --target-info <rv64|rv32>\n" ++
   "       safecc --lex FILE   (print the preprocessing tokens, one a line)\n" ++
+  "       safecc -E FILE [--target rv64|rv32]   (preprocess)\n" ++
   "(no compilation pipeline yet: the front end is being built)"
 
 def printTargetInfo (t : Target) : IO Unit := do
@@ -22,6 +23,16 @@ def printTargetInfo (t : Target) : IO Unit := do
   IO.println s!"  sizeof(void *) = {dm.sizeofPointer}"
   for k in C.IntKind.all do
     IO.println s!"  {k.cName}: size {dm.sizeOf k}, width {dm.width k}, range [{dm.minValue k}, {dm.maxValue k}]"
+
+/-- Read a file, if it exists. -/
+def readIfExists (path : String) : IO (Option String) := do
+  if ← System.FilePath.pathExists path then return some (← IO.FS.readFile path) else return none
+
+/-- Preprocess a file and print the result (`-E`). -/
+def preprocessFile (t : Target) (file : String) : IO UInt32 := do
+  match ← Front.preprocess t readIfExists file (← IO.FS.readFile file) with
+  | .ok ts => IO.print (Front.render ts); return 0
+  | .error e => IO.eprintln s!"safecc: {file}: {e}"; return 1
 
 def main (args : List String) : IO UInt32 := do
   match args with
@@ -40,6 +51,11 @@ def main (args : List String) : IO UInt32 := do
         if let .tok _ t := i then IO.println (String.ofList t)
       return 0
     | .error e => IO.eprintln s!"safecc: {file}: {e}"; return 1
+  | ["-E", file] => preprocessFile Target.rv64 file
+  | ["-E", file, "--target", n] =>
+    match Target.byName? n with
+    | some t => preprocessFile t file
+    | none => IO.eprintln s!"safecc: unknown target '{n}'"; return 1
   | _ =>
     IO.eprintln usage
     return 2

@@ -24,7 +24,9 @@ has:
   proved to be the start state of the last pass's theorem;
 - the start of the front end: translation phases 1 to 3 (trigraphs, line
   splices, preprocessing tokens), proved to produce the longest tokens of
-  the grammar of §6.4 (`safecc --lex FILE`).
+  the grammar of §6.4 (`safecc --lex FILE`), and phase 4, the
+  preprocessor, with the freestanding headers built in (`safecc -E FILE`;
+  tested against clang, not yet proved).
 
 The interpreter is differentially tested against gcc and clang, and the
 passes against the interpreter on that corpus, on RV64 and RV32. The
