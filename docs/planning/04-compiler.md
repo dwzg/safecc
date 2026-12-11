@@ -748,11 +748,13 @@ the instructions we emit (decision of 2026-12-11).
     by the `jalr` and the trampoline, a return by the restore and the
     `jalr`.
 - **Open after pass 10.**
-  - *Function allocations.* `Raw`'s access check allows the one byte of a
-    function's allocation. On a machine whose code shares the data memory,
-    a store there would change a trampoline. Before the Sail bridge, the
-    check must exclude function allocations, which every C program
-    without undefined behaviour respects.
+  - *Function allocations* (done). `Raw`'s access check allowed the one
+    byte of a function's allocation; on a machine whose code shares the
+    data memory, a store there would change a trampoline. The raw memory
+    now records the allocations of functions (`Raw.Mem.funs`, from
+    start-up), and the check excludes them (§6.2.5p1: a function is not
+    an object), which every C program without undefined behaviour
+    respects (`EraseProof.check_access`).
   - *Encoding.* Encoding instructions as bytes, and fetching them from
     memory, come with that bridge.
 
@@ -908,5 +910,5 @@ the instructions we emit (decision of 2026-12-11).
          program does; and its traces are the prefixes of the program's
          device events.
 
-       Next: the open points above (function allocations out of the
-       access check, then the Sail bridge with encoding).
+       Next: the open points above (the Sail bridge with encoding);
+       function allocations are out of the access check.

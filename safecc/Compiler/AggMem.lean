@@ -31,9 +31,7 @@ variable {top}
 
 theorem fits_access {M : Raw.Mem} (h : Fits top M) {a n : Nat}
     (hc : M.canAccess a n = true) : a + n ≤ top := by
-  unfold Raw.Mem.canAccess at hc
-  simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq, List.any_eq_true] at hc
-  rcases hc with ⟨⟨-, -⟩, h3⟩ | ⟨s, hs, ⟨-, -⟩, h4⟩
+  rcases Raw.Mem.canAccess_slot hc with ⟨-, -, h3⟩ | ⟨s, hs, -, -, h4⟩
   · exact Nat.le_trans h3 h.1
   · exact Nat.le_trans h4 (h.2 s hs)
 

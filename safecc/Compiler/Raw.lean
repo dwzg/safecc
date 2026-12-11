@@ -23,7 +23,8 @@ the memory and the values.
   semantics does. A later pass replaces the oracle by a stack pointer.
 * **One check.** Calls and returns do not check types, and accesses do not
   check types or provenance. An access must lie inside a live allocation
-  (`Mem.canAccess`, §6.2.4p2, §6.5.3.2p4), as every access of a program
+  of an object, not of a function (`Mem.canAccess`, §6.2.4p2, §6.5.3.2p4,
+  §6.2.5p1: a function is not an object), as every access of a program
   without undefined behaviour does: later passes keep data of their own in
   memory (return addresses, the bytes of structures) where the program
   then cannot reach it. A program that does not fail in the
@@ -80,6 +81,9 @@ structure Mem where
   /-- The bytes of the frames of the calls in progress
   (`Interp.pushFrame`). -/
   frames : Nat := 0
+  /-- The allocations of functions, which cannot be accessed (§6.2.5p1,
+  §6.5.3.2p4). Start-up makes them; later allocations are objects. -/
+  funs : List AllocId := []
 
 instance : Inhabited Mem :=
   ⟨{ bytes := fun _ => 0, slots := [], limit := 0, events := [], place := Placement.bump }⟩
@@ -123,12 +127,39 @@ def alloc (m : Mem) (size align : Nat) : Option (Mem × AllocId × Nat) :=
 def kill (m : Mem) (id : AllocId) : Mem :=
   { m with slots := m.slots.modify id fun s => { s with live := false } }
 
-/-- Whether the `n` bytes at `a` lie inside one live allocation, or inside
-the range of automatic objects without a slot, if it is not empty: only an
-object can be accessed during its lifetime (§6.2.4p2, §6.5.3.2p4). -/
+/-- Whether the `n` bytes at `a` lie inside one live allocation of an
+object, or inside the range of automatic objects without a slot, if it is
+not empty: only an object can be accessed, during its lifetime (§6.2.4p2,
+§6.5.3.2p4), and a function is not an object (§6.2.5p1). -/
 def canAccess (m : Mem) (a n : Nat) : Bool :=
   (m.autoLo < m.autoHi && m.autoLo ≤ a && a + n ≤ m.autoHi) ||
-    m.slots.any fun s => s.live && s.base ≤ a && a + n ≤ s.base + s.size
+    m.slots.zipIdx.any fun (s, i) =>
+      !m.funs.contains i && s.live && s.base ≤ a && a + n ≤ s.base + s.size
+
+theorem canAccess_iff (m : Mem) (a n : Nat) : m.canAccess a n = true ↔
+    (m.autoLo < m.autoHi ∧ m.autoLo ≤ a ∧ a + n ≤ m.autoHi) ∨
+    ∃ i s, m.slots[i]? = some s ∧ i ∉ m.funs ∧ s.live = true ∧ s.base ≤ a ∧
+      a + n ≤ s.base + s.size := by
+  unfold canAccess
+  simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq, List.any_eq_true,
+    Prod.exists, List.mem_zipIdx_iff_getElem?, Bool.not_eq_true', List.contains_eq_mem,
+    decide_eq_false_iff_not, and_assoc]
+  constructor
+  · rintro (h | ⟨s, i, h1, h2⟩)
+    · exact .inl h
+    · exact .inr ⟨i, s, h1, h2⟩
+  · rintro (h | ⟨i, s, h1, h2⟩)
+    · exact .inl h
+    · exact .inr ⟨s, i, h1, h2⟩
+
+/-- An access the memory allows lies in the range of automatic objects or
+in a live slot. -/
+theorem canAccess_slot {m : Mem} {a n : Nat} (h : m.canAccess a n = true) :
+    (m.autoLo < m.autoHi ∧ m.autoLo ≤ a ∧ a + n ≤ m.autoHi) ∨
+    ∃ s ∈ m.slots, s.live = true ∧ s.base ≤ a ∧ a + n ≤ s.base + s.size := by
+  rcases (canAccess_iff m a n).1 h with h | ⟨i, s, h1, -, h2⟩
+  · exact .inl h
+  · exact .inr ⟨s, List.mem_of_getElem? h1, h2⟩
 
 end Mem
 
@@ -459,11 +490,15 @@ def byteAt (m : safecc.C.Mem) (a : Nat) : UInt8 :=
     | _ => 0
   | none => 0
 
-/-- The raw memory of a C memory: its bytes without provenance, and the
-same slots. -/
+/-- The allocations of functions in a C memory. -/
+def funIds (m : safecc.C.Mem) : List AllocId :=
+  (m.allocs.zipIdx.filter fun (x, _) => x.kind != .object).map (·.2)
+
+/-- The raw memory of a C memory: its bytes without provenance, the same
+slots, and which of them are functions'. -/
 def ofMem (m : safecc.C.Mem) : Mem :=
   { bytes := byteAt m, slots := m.slots, limit := m.limit, events := m.events, place := m.place,
-    frames := m.frames }
+    frames := m.frames, funs := funIds m }
 
 /-- Run `int main(void)` for at most `steps` transitions: its exit status.
 The memory starts as the C memory after start-up, without provenance. -/

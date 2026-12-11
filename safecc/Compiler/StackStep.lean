@@ -153,7 +153,7 @@ theorem tm_only {top : Nat} {S0 : List Slot} {M M1 : Raw.Mem} (h : Only M M1) {l
   rw [he.symm, h]
 
 theorem tm_slots {top : Nat} {S0 : List Slot} {M M1 : Raw.Mem}
-    (h : M1 = withSP M1 M.slots M.place M.autoLo M.autoHi) :
+    (h : M1 = withSP M1 M.slots M.place M.autoLo M.autoHi M.funs) :
     withSP M1 S0 (Placement.stack top) (Placement.sp top M.slots) (Placement.sp top S0) =
       TM top S0 M1 := by
   have e : M1.slots = M.slots := by rw [h]

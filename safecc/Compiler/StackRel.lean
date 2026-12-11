@@ -125,7 +125,7 @@ theorem Good.of_slots {top : Nat} {S0 : List Slot} {M M' : Raw.Mem} {bs : List B
     by rw [e]; exact h5, h6, h7, by rw [e]; exact h8, by rw [e']; exact h9⟩
 
 theorem Good.of_only {top : Nat} {S0 : List Slot} {M M' : Raw.Mem} {bs : List Blk}
-    (h : Good top S0 M bs) (e : M' = withSP M' M.slots M.place M.autoLo M.autoHi) :
+    (h : Good top S0 M bs) (e : M' = withSP M' M.slots M.place M.autoLo M.autoHi M.funs) :
     Good top S0 M' bs :=
   h.of_slots (by rw [e]) (by rw [e])
 
@@ -135,18 +135,11 @@ lies in a block, between the stack pointer and start-up's (§6.2.4p2). -/
 theorem good_wider {top : Nat} {S0 : List Slot} {M : Raw.Mem} {bs : List Blk}
     (h : Good top S0 M bs) : Wider M S0 (Placement.sp top M.slots) (Placement.sp top S0) := by
   intro a n hc
-  simp only [Raw.Mem.canAccess, h.auto, Nat.not_lt_zero, decide_false, Bool.false_and,
-    Bool.false_or, List.any_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hc
-  obtain ⟨s, hs, ⟨hl, h1⟩, h2⟩ := hc
-  obtain ⟨i, hi, e⟩ := List.getElem_of_mem hs
-  have e' : M.slots[i]? = some s := by rw [List.getElem?_eq_getElem hi, e]
+  rcases (Raw.Mem.canAccess_iff M a n).1 hc with ⟨hlt, -⟩ | ⟨i, s, e', hf, hl, h1, h2⟩
+  · rw [h.auto] at hlt; exact absurd hlt (Nat.not_lt_zero _)
   rcases Nat.lt_or_ge i S0.length with hlt | hge
-  · have hs0 : s ∈ S0 := by
-      rw [h.pre i hlt] at e'
-      exact List.mem_of_getElem? e'
-    simp only [Raw.Mem.canAccess, Bool.or_eq_true, List.any_eq_true, Bool.and_eq_true,
-      decide_eq_true_eq]
-    exact .inr ⟨s, hs0, ⟨hl, h1⟩, h2⟩
+  · rw [h.pre i hlt] at e'
+    exact (Raw.Mem.canAccess_iff _ a n).2 (.inr ⟨i, s, e', hf, hl, h1, h2⟩)
   · obtain ⟨b, hb, hib⟩ := h.only i s hge e' hl
     obtain ⟨-, s', e2, -, f1, f2⟩ := h.mem b hb i hib
     rw [e'] at e2

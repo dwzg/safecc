@@ -375,9 +375,7 @@ structure Lay (t : safecc.Target) (ctx : Ctx Stk.Graph) (B FB top : Nat) : Prop 
 /-- What the source may access lies below `top`. -/
 theorem MI.access {top : Nat} {S0 : List Slot} {M : Raw.Mem} (h : MI ctx top S0 M) {a n : Nat}
     (hc : M.canAccess a n = true) : a + n ≤ top := by
-  unfold Raw.Mem.canAccess at hc
-  simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq, List.any_eq_true] at hc
-  rcases hc with ⟨⟨-, -⟩, h3⟩ | ⟨s, hs, ⟨-, -⟩, h4⟩
+  rcases Raw.Mem.canAccess_slot hc with ⟨-, -, h3⟩ | ⟨s, hs, -, -, h4⟩
   · exact Nat.le_trans h3 h.auto
   · rw [h.slots] at hs
     exact Nat.le_trans h4 (h.below s hs)

@@ -43,26 +43,28 @@ theorem rpure_ok {α : Type} {a b : α} {M M' : Raw.Mem}
     (h : (pure a : Raw.Act α) M = .ok (b, M')) : b = a ∧ M' = M := by
   cases h; exact ⟨rfl, rfl⟩
 
-/-- The memory `M` with the slots `S`, the oracle `P` and the range
-`[lo, hi)` of automatic objects. -/
-abbrev withSP (M : Raw.Mem) (S : List Slot) (P : Placement) (lo hi : Nat) : Raw.Mem :=
-  { M with slots := S, place := P, autoLo := lo, autoHi := hi }
+/-- The memory `M` with the slots `S`, the oracle `P`, the range
+`[lo, hi)` of automatic objects and the allocations of functions `F`
+(by default, `M`'s). -/
+abbrev withSP (M : Raw.Mem) (S : List Slot) (P : Placement) (lo hi : Nat)
+    (F : List AllocId := M.funs) : Raw.Mem :=
+  { M with slots := S, place := P, autoLo := lo, autoHi := hi, funs := F }
 
 /-! ## Blindness -/
 
 /-- An action that neither reads nor writes the slots, the oracle and the
 range of automatic objects. -/
 def Blind {α : Type} (x : Raw.Act α) : Prop :=
-  ∀ (M : Raw.Mem) (S : List Slot) (P : Placement) (lo hi : Nat),
-    x (withSP M S P lo hi) = (x M).map fun p => (p.1, withSP p.2 S P lo hi)
+  ∀ (M : Raw.Mem) (S : List Slot) (P : Placement) (lo hi : Nat) (F : List AllocId),
+    x (withSP M S P lo hi F) = (x M).map fun p => (p.1, withSP p.2 S P lo hi F)
 
 /-- The memory `M'` differs from `M` at most in its slots. -/
 abbrev Only (M M' : Raw.Mem) : Prop := M' = withSP M M'.slots M.place M.autoLo M.autoHi
 
 theorem Blind.keeps {α : Type} {x : Raw.Act α} (h : Blind x) {M M1 : Raw.Mem} {a : α}
-    (hx : x M = .ok (a, M1)) : M1 = withSP M1 M.slots M.place M.autoLo M.autoHi := by
-  have e := h M M.slots M.place M.autoLo M.autoHi
-  have : withSP M M.slots M.place M.autoLo M.autoHi = M := rfl
+    (hx : x M = .ok (a, M1)) : M1 = withSP M1 M.slots M.place M.autoLo M.autoHi M.funs := by
+  have e := h M M.slots M.place M.autoLo M.autoHi M.funs
+  have : withSP M M.slots M.place M.autoLo M.autoHi M.funs = M := rfl
   rw [this, hx] at e
   simp only [Except.map, Except.ok.injEq] at e
   exact (Prod.mk.injEq _ _ _ _ ▸ e).2
@@ -70,23 +72,24 @@ theorem Blind.keeps {α : Type} {x : Raw.Act α} (h : Blind x) {M M1 : Raw.Mem} 
 theorem Blind.run {α : Type} {x : Raw.Act α} (h : Blind x) {M M1 : Raw.Mem} {a : α}
     (hx : x M = .ok (a, M1)) (S : List Slot) (P : Placement) (lo hi : Nat) :
     x (withSP M S P lo hi) = .ok (a, withSP M1 S P lo hi) := by
-  rw [h M S P lo hi, hx]; rfl
+  have e : M1.funs = M.funs := by rw [h.keeps hx]
+  rw [h M S P lo hi M.funs, hx, ← e]; rfl
 
-theorem blind_pure {α : Type} (a : α) : Blind (pure a : Raw.Act α) := fun _ _ _ _ _ => rfl
+theorem blind_pure {α : Type} (a : α) : Blind (pure a : Raw.Act α) := fun _ _ _ _ _ _ => rfl
 
 theorem blind_throw {α : Type} (e : safecc.C.Fault) : Blind (throw e : Raw.Act α) :=
-  fun _ _ _ _ _ => rfl
+  fun _ _ _ _ _ _ => rfl
 
 theorem blind_stuck {α : Type} (msg : String) : Blind (Raw.stuck msg : Raw.Act α) :=
-  fun _ _ _ _ _ => rfl
+  fun _ _ _ _ _ _ => rfl
 
 theorem blind_bind {α β : Type} {x : Raw.Act α} {f : α → Raw.Act β} (hx : Blind x)
     (hf : ∀ a, Blind (f a)) : Blind (x >>= f) := by
-  intro M S P lo hi
-  rw [rbind_def, rbind_def, hx M S P lo hi]
+  intro M S P lo hi F
+  rw [rbind_def, rbind_def, hx M S P lo hi F]
   cases x M with
   | error e => rfl
-  | ok p => exact hf p.1 p.2 S P lo hi
+  | ok p => exact hf p.1 p.2 S P lo hi F
 
 theorem blind_ite {α : Type} {c : Prop} [Decidable c] {x y : Raw.Act α} (hx : Blind x)
     (hy : Blind y) : Blind (if c then x else y) := by
@@ -95,18 +98,18 @@ theorem blind_ite {α : Type} {c : Prop} [Decidable c] {x y : Raw.Act α} (hx : 
   · exact hy
 
 theorem blind_modify (f : Raw.Mem → Raw.Mem)
-    (hf : ∀ M S P lo hi, f (withSP M S P lo hi) = withSP (f M) S P lo hi) :
+    (hf : ∀ M S P lo hi F, f (withSP M S P lo hi F) = withSP (f M) S P lo hi F) :
     Blind (modify f : Raw.Act PUnit) := by
-  intro M S P lo hi
-  show Except.ok ((), f (withSP M S P lo hi)) = Except.ok ((), withSP (f M) S P lo hi)
+  intro M S P lo hi F
+  show Except.ok ((), f (withSP M S P lo hi F)) = Except.ok ((), withSP (f M) S P lo hi F)
   rw [hf]
 
 /-- Reading the memory for something other than the slots. -/
 theorem blind_get {α : Type} (f : Raw.Mem → Raw.Act α)
-    (hf : ∀ M S P lo hi, f (withSP M S P lo hi) = f M) (hb : ∀ M, Blind (f M)) :
+    (hf : ∀ M S P lo hi F, f (withSP M S P lo hi F) = f M) (hb : ∀ M, Blind (f M)) :
     Blind (get >>= f) := by
-  intro M S P lo hi
-  show f (withSP M S P lo hi) (withSP M S P lo hi) = (f M M).map _
+  intro M S P lo hi F
+  show f (withSP M S P lo hi F) (withSP M S P lo hi F) = (f M M).map _
   rw [hf, hb]
 
 /-! ## Accesses
@@ -124,12 +127,12 @@ of automatic objects, and that does the same on a memory that allows more
 accesses. -/
 def Fwd {α : Type} (x : Raw.Act α) : Prop :=
   ∀ (M : Raw.Mem) (a : α) (M1 : Raw.Mem), x M = .ok (a, M1) →
-    M1 = withSP M1 M.slots M.place M.autoLo M.autoHi ∧
+    M1 = withSP M1 M.slots M.place M.autoLo M.autoHi M.funs ∧
       ∀ (S : List Slot) (P : Placement) (lo hi : Nat), Wider M S lo hi →
         x (withSP M S P lo hi) = .ok (a, withSP M1 S P lo hi)
 
 theorem Fwd.keeps {α : Type} {x : Raw.Act α} (h : Fwd x) {M M1 : Raw.Mem} {a : α}
-    (hx : x M = .ok (a, M1)) : M1 = withSP M1 M.slots M.place M.autoLo M.autoHi :=
+    (hx : x M = .ok (a, M1)) : M1 = withSP M1 M.slots M.place M.autoLo M.autoHi M.funs :=
   (h M a M1 hx).1
 
 theorem Fwd.run {α : Type} {x : Raw.Act α} (h : Fwd x) {M M1 : Raw.Mem} {a : α}
@@ -140,11 +143,15 @@ theorem Fwd.run {α : Type} {x : Raw.Act α} (h : Fwd x) {M M1 : Raw.Mem} {a : �
 theorem Blind.fwd {α : Type} {x : Raw.Act α} (h : Blind x) : Fwd x :=
   fun _ _ _ hx => ⟨h.keeps hx, fun S P lo hi _ => h.run hx S P lo hi⟩
 
-theorem wider_keeps {M M1 : Raw.Mem} (e : M1 = withSP M1 M.slots M.place M.autoLo M.autoHi)
+theorem wider_keeps {M M1 : Raw.Mem}
+    (e : M1 = withSP M1 M.slots M.place M.autoLo M.autoHi M.funs)
     {S : List Slot} {lo hi : Nat} (hw : Wider M S lo hi) : Wider M1 S lo hi := by
   intro a n h
   have : M1.canAccess a n = M.canAccess a n := by rw [e]; rfl
+  have ef : M1.funs = M.funs := by rw [e]
   rw [this] at h
+  show (withSP M1 S M1.place lo hi M1.funs).canAccess a n = true
+  rw [ef]
   exact hw a n h
 
 theorem fwd_bind {α β : Type} {x : Raw.Act α} {f : α → Raw.Act β} (hx : Fwd x)
@@ -159,7 +166,8 @@ theorem fwd_bind {α β : Type} {x : Raw.Act α} {f : α → Raw.Act β} (hx : F
     have e2 : M1.place = M.place := by rw [k1]
     have e3 : M1.autoLo = M.autoLo := by rw [k1]
     have e4 : M1.autoHi = M.autoHi := by rw [k1]
-    rw [e1, e2, e3, e4]
+    have e5 : M1.funs = M.funs := by rw [k1]
+    rw [e1, e2, e3, e4, e5]
   · rw [rbind_of (hx.run h1 hw P)]
     exact (hf a).run h2 (wider_keeps k1 hw) P
 
@@ -206,12 +214,12 @@ theorem fwd_loadVal (t : CType) (a : Nat) : Fwd (Raw.loadVal ctx t a) := by
   refine fwd_bind (blind_sizeAlignOf ctx t).fwd fun p => ?_
   rcases p with ⟨s, al⟩
   refine fwd_bind (fwd_access a s) fun _ => Blind.fwd ?_
-  refine blind_get _ (fun _ _ _ _ _ => rfl) fun M => ?_
+  refine blind_get _ (fun _ _ _ _ _ _ => rfl) fun M => ?_
   cases t <;> first | exact blind_pure _ | exact blind_stuck _
 
 theorem blind_write (a : Nat) (bs : List UInt8) :
     Blind (modify fun m => m.write a bs : Raw.Act PUnit) :=
-  blind_modify _ fun _ _ _ _ _ => rfl
+  blind_modify _ fun _ _ _ _ _ _ => rfl
 
 theorem fwd_storeVal (t : CType) (a : Nat) (v : Raw.Val) : Fwd (Raw.storeVal ctx t a v) := by
   unfold Raw.storeVal
@@ -228,7 +236,7 @@ theorem fwd_storeVal (t : CType) (a : Nat) (v : Raw.Val) : Fwd (Raw.storeVal ctx
 
 theorem blind_events (f : List safecc.C.Event → List safecc.C.Event) :
     Blind (modify fun m => { m with events := f m.events } : Raw.Act PUnit) :=
-  blind_modify _ fun _ _ _ _ _ => rfl
+  blind_modify _ fun _ _ _ _ _ _ => rfl
 
 theorem fwd_volatileLoad (k : safecc.C.IntKind) (a : Nat) :
     Fwd (Raw.volatileLoad ctx k a) := by
@@ -237,9 +245,9 @@ theorem fwd_volatileLoad (k : safecc.C.IntKind) (a : Nat) :
   rcases p with ⟨s, al⟩
   dsimp only
   refine fwd_ite ?_ ?_
-  · exact (blind_get _ (fun _ _ _ _ _ => rfl) fun _ => blind_bind (blind_pure _) fun _ =>
+  · exact (blind_get _ (fun _ _ _ _ _ _ => rfl) fun _ => blind_bind (blind_pure _) fun _ =>
       blind_bind (blind_events _) fun _ => blind_pure _).fwd
-  · exact fwd_bind (fwd_access a s) fun _ => (blind_get _ (fun _ _ _ _ _ => rfl) fun _ =>
+  · exact fwd_bind (fwd_access a s) fun _ => (blind_get _ (fun _ _ _ _ _ _ => rfl) fun _ =>
       blind_bind (blind_pure _) fun _ => blind_bind (blind_events _) fun _ => blind_pure _).fwd
 
 theorem fwd_volatileStore (k : safecc.C.IntKind) (a : Nat) (v : Raw.Val) :

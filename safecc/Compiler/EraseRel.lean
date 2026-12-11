@@ -71,6 +71,20 @@ structure MR (m : safecc.C.Mem) (M : Raw.Mem) : Prop where
   bytes : ∀ (id : AllocId) (a : Allocation), m.allocs[id]? = some a → a.live = true →
     a.kind = .object →
     ∀ (i : Nat) (hi : i < a.bytes.length), BR a.bytes[i] (M.bytes (a.base + i))
+  /-- The raw memory's functions are allocations of functions (§6.2.5p1). -/
+  funs : ∀ i ∈ M.funs, ∃ a, m.allocs[i]? = some a ∧ a.kind ≠ .object
+
+/-- A change of the C memory that keeps every allocation and its kind keeps
+the functions of the raw memory functions. -/
+theorem funs_keep {m m' : safecc.C.Mem} {F : List AllocId}
+    (h : ∀ (i : Nat) (a : Allocation), m.allocs[i]? = some a →
+      ∃ b : Allocation, m'.allocs[i]? = some b ∧ b.kind = a.kind)
+    (hf : ∀ i ∈ F, ∃ a, m.allocs[i]? = some a ∧ a.kind ≠ .object) :
+    ∀ i ∈ F, ∃ b, m'.allocs[i]? = some b ∧ b.kind ≠ .object := by
+  intro i hi
+  obtain ⟨a, ha, hk⟩ := hf i hi
+  obtain ⟨b, hb, e⟩ := h i a ha
+  exact ⟨b, hb, e ▸ hk⟩
 
 /-- The allocations `fs` (those of the functions) exist and lie at
 pairwise distinct addresses, so that an address determines the function
@@ -177,7 +191,16 @@ theorem storeBytes_rel {X : Nat} {pf : Platform} {fs : List AllocId} {m m' : saf
   subst hoff
   have hlen : a.bytes.length = a.size := hi.wf a (List.mem_of_getElem? ha)
   have hid : id < m.allocs.length := (List.getElem?_eq_some_iff.1 ha).1
-  refine ⟨?_, hr.limit, hr.events, hr.place, hr.frames, ?_⟩
+  refine ⟨?_, hr.limit, hr.events, hr.place, hr.frames, ?_, funs_keep (fun j c hc => ?_) hr.funs⟩
+  rotate_right
+  · simp only [List.getElem?_set]
+    by_cases e : id = j
+    · subst e
+      rw [ha] at hc
+      cases hc
+      simp only [hid, ↓reduceIte]
+      exact ⟨_, rfl, rfl⟩
+    · exact ⟨c, by simp [e, hc], rfl⟩
   · show M.slots = _
     rw [hr.slots]
     simp only [safecc.C.Mem.slots]
@@ -390,7 +413,14 @@ theorem Same.rel {m m' : safecc.C.Mem} {M : Raw.Mem} (h : Same m m') (hr : MR m 
       obtain ⟨a, ha, e1, -, e3, e4, e5⟩ := h.2 j b hb
       have := hr.bytes j a ha (e3 ▸ hl) (e4 ▸ hk) i (e5 ▸ hi)
       simp only [e5, e1] at this
-      exact this⟩
+      exact this,
+    funs_keep (fun j a ha => by
+      have hj : j < m'.allocs.length := by
+        rw [h.1]; exact (List.getElem?_eq_some_iff.1 ha).1
+      obtain ⟨a', ha', -, -, -, e4, -⟩ := h.2 j _ (List.getElem?_eq_getElem hj)
+      rw [ha] at ha'
+      cases ha'
+      exact ⟨_, List.getElem?_eq_getElem hj, e4.symm⟩) hr.funs⟩
 
 theorem Same.inv {X : Nat} {pf : Platform} {fs : List AllocId} {m m' : safecc.C.Mem}
     (h : Same m m') (hi : MInv X pf fs m) (hl : m'.limit = m.limit) (he : m'.events = m.events) :
@@ -429,7 +459,10 @@ theorem alloc_rel {m m' : safecc.C.Mem} {M : Raw.Mem} (hr : MR m M) {s al : Nat}
     refine ⟨_, ⟨rfl, ?_, ?_⟩, ?_⟩
     · simp [safecc.C.Mem.slots]
     · simp
-    · refine ⟨?_, hr.limit, hr.events, rfl, hr.frames, ?_⟩
+    · refine ⟨?_, hr.limit, hr.events, rfl, hr.frames, ?_, funs_keep (fun j c hc => ?_) hr.funs⟩
+      rotate_right
+      · exact ⟨c, by rw [List.getElem?_append_left (List.getElem?_eq_some_iff.1 hc).1]; exact hc,
+          rfl⟩
       · simp [safecc.C.Mem.slots, Allocation.slot]
       · intro j b hb hl hk i hi
         by_cases hj : j < m.allocs.length
@@ -453,7 +486,10 @@ theorem alloc_inv {X : Nat} {pf : Platform} {fs : List AllocId} {m m' : safecc.C
 
 theorem kill_rel {m : safecc.C.Mem} {M : Raw.Mem} (hr : MR m M) (id : AllocId) :
     MR (m.kill id) (M.kill id) := by
-  refine ⟨?_, hr.limit, hr.events, hr.place, hr.frames, ?_⟩
+  refine ⟨?_, hr.limit, hr.events, hr.place, hr.frames, ?_, funs_keep (fun j c hc => ?_) hr.funs⟩
+  rotate_right
+  · simp only [safecc.C.Mem.kill, List.getElem?_modify, hc]
+    exact ⟨_, rfl, by split <;> rfl⟩
   · show M.slots.modify id _ = _
     rw [hr.slots]
     apply List.ext_getElem?

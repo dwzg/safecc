@@ -190,11 +190,17 @@ inside a live allocation (§6.2.4p2). -/
 theorem check_access {m : Mem} {M : Raw.Mem} (hr : MR m M) {p : Pointer} {n al : Nat}
     {r : AllocId × Nat} (h : m.check p n al = .ok r) : M.canAccess p.addr n = true := by
   obtain ⟨id, off⟩ := r
-  obtain ⟨a, ha, -, hl, -, h1, h2, -, -⟩ := Mem.check_some h
+  obtain ⟨a, ha, -, hl, hk, h1, h2, -, -⟩ := Mem.check_some h
   simp only [Raw.Mem.canAccess, Bool.or_eq_true, List.any_eq_true, hr.slots]
   right
-  exact ⟨a.slot, List.mem_map.2 ⟨a, List.mem_of_getElem? ha, rfl⟩, by
-    simp [Allocation.slot, hl, h1, h2]⟩
+  have hf : id ∉ M.funs := fun hm => by
+    obtain ⟨b, hb, hk'⟩ := hr.funs id hm
+    rw [ha] at hb
+    cases hb
+    exact hk' hk
+  refine ⟨(a.slot, id), ?_, by simp [Allocation.slot, hf, hl, h1, h2]⟩
+  rw [List.mem_zipIdx_iff_getElem?]
+  simp [safecc.C.Mem.slots, ha]
 
 theorem raccess_eq {M : Raw.Mem} {a n : Nat} (h : M.canAccess a n = true) :
     Raw.access a n M = .ok ((), M) := by
@@ -401,7 +407,7 @@ theorem emit_ok {e : safecc.C.Event} {m m' : Mem} {u : Unit} (h : emit e m = .ok
 
 theorem emit_rel {m : Mem} {M : Raw.Mem} (hr : MR m M) (e : safecc.C.Event) :
     MR { m with events := e :: m.events } { M with events := e :: M.events } :=
-  ⟨hr.slots, hr.limit, by simp [hr.events], hr.place, hr.frames, hr.bytes⟩
+  ⟨hr.slots, hr.limit, by simp [hr.events], hr.place, hr.frames, hr.bytes, hr.funs⟩
 
 theorem emit_inv {m : Mem} (hi : MInv X pf fs m) (e : safecc.C.Event) :
     MInv X pf fs { m with events := e :: m.events } :=
@@ -693,7 +699,7 @@ theorem popFrame_sim {B : Type} (ctx : Ctx B) (fd : safecc.C.Fun B) :
   have := modify_ok h
   subst this
   exact ⟨(), _, rfl, trivial,
-    ⟨hr.slots, hr.limit, hr.events, hr.place, by simp [hr.frames], hr.bytes⟩,
+    ⟨hr.slots, hr.limit, hr.events, hr.place, by simp [hr.frames], hr.bytes, hr.funs⟩,
     ⟨hi.wf, hi.sep, hi.bounded, hi.limit, hi.devices, hi.funs⟩⟩
 
 theorem closeScopes_sim : ∀ (k : Nat) {env : Env} {sc : List Scope}, AddrsOK X env →
@@ -876,7 +882,8 @@ theorem lookupFun_sim (ctx : Ctx Sel.Graph) (p : Pointer) :
           have hb' : a.base = p.addr := by simpa using hb
           subst e5
           refine ⟨f, Raw.framed ctx f M, ?_, rfl,
-            ⟨hr.slots, hr.limit, hr.events, hr.place, by simp [Raw.framed, hr.frames], hr.bytes⟩,
+            ⟨hr.slots, hr.limit, hr.events, hr.place, by simp [Raw.framed, hr.frames], hr.bytes,
+              hr.funs⟩,
             ⟨hi.wf, hi.sep, hi.bounded, hi.limit, hi.devices, hi.funs⟩⟩
           have hf := find_lookup (q := fun (x : AllocId × Sel.FunDef) =>
             (M.slots[x.1]?.map (·.base)) == some p.addr) (f := f) (fun e he => by
