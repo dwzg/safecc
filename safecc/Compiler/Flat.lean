@@ -78,7 +78,7 @@ inductive Instr where
   /-- Conversion (§6.3). -/
   | cast (d : Temp) (dst : CType) (a : Temp)
   | binop (d : Temp) (op : DataModel.ArithOp) (k : IntKind) (a b : Temp)
-  | cmp (d : Temp) (op : DataModel.CmpOp) (a b : Temp)
+  | cmp (d : Temp) (op : DataModel.CmpOp) (k : IntKind) (a b : Temp)
   | ptrCmp (d : Temp) (op : DataModel.CmpOp) (a b : Temp)
   /-- Pointer plus integer (§6.5.6p8). -/
   | ptrAdd (d : Temp) (elem : CType) (a b : Temp)
@@ -155,6 +155,26 @@ def hasLabel (l : Label) : Stmt → Bool
     | _ => false
   | _ => false
 
+/-- As `safecc.C.Stmt.caseLabels`. -/
+def caseLabels : Stmt → List Int
+  | .labeled l s => (match l with | .caseOf c => [c] | _ => []) ++ s.caseLabels
+  | .seq s1 s2 | .ite _ _ s1 s2 => s1.caseLabels ++ s2.caseLabels
+  | .while _ _ b | .doWhile b _ _ | .for _ _ b | .block _ b => b.caseLabels
+  | _ => []
+
+theorem mem_caseLabels (c : Int) (s : Stmt) :
+    c ∈ s.caseLabels ↔ s.hasLabel (.caseOf c) = true := by
+  induction s with
+  | labeled l s ih => cases l <;> simp [caseLabels, hasLabel, ih, @eq_comm _ c]
+  | seq s1 s2 ih1 ih2 => simp [caseLabels, hasLabel, ih1, ih2]
+  | ite _ _ s1 s2 ih1 ih2 => simp [caseLabels, hasLabel, ih1, ih2]
+  | «while» _ _ b ih => simp [caseLabels, hasLabel, ih]
+  | doWhile b _ _ ih => simp [caseLabels, hasLabel, ih]
+  | «for» _ _ b ih => simp [caseLabels, hasLabel, ih]
+  | block _ b ih => simp [caseLabels, hasLabel, ih]
+  | switch => simp [caseLabels, hasLabel]
+  | _ => simp [caseLabels, hasLabel]
+
 /-- As `safecc.C.Stmt.catches`. -/
 def catches (s : Stmt) (l : Ident) : Bool :=
   match s with
@@ -188,8 +208,8 @@ def Instr.eval {B : Type} (ctx : Ctx B) (env : Env) (tmp : Temps) : Instr → Ac
   | .lnot _ a => lnotVal (tmp a)
   | .truth _ a => truthVal (tmp a)
   | .cast _ dst a => castVal ctx dst (tmp a)
-  | .binop _ op k a b => do binopVal ctx op k (← asInt (tmp a)) (tmp b)
-  | .cmp _ op a b => do cmpVal op (← asInt (tmp a)) (tmp b)
+  | .binop _ op k a b => do binopVal ctx op k (← asIntOf k (tmp a)) (tmp b)
+  | .cmp _ op k a b => do cmpVal op k (← asIntOf k (tmp a)) (tmp b)
   | .ptrCmp _ op a b => do ptrCmpVal op (← asPtr (tmp a)) (tmp b)
   | .ptrAdd _ elem a b => do ptrAddVal ctx elem (← asPtr (tmp a)) (tmp b)
   | .ptrDiff _ elem a b => do ptrDiffVal ctx elem (← asPtr (tmp a)) (tmp b)
@@ -208,8 +228,9 @@ def Instr.eval {B : Type} (ctx : Ctx B) (env : Env) (tmp : Temps) : Instr → Ac
 
 /-- The `case` or `default` label a `switch` on `v` jumps to
 (§6.8.4.2p5), as `safecc.C.Interp.switchTarget`. -/
-def switchTarget (body : Stmt) (v : Value) : Act (Option Label) := do
+def switchTarget (dm : DataModel) (body : Stmt) (v : Value) : Act (Option Label) := do
   let x ← asInt v
+  caseCheck dm body.caseLabels v
   if body.hasLabel (.caseOf x) then return some (.caseOf x)
   else if body.hasLabel .defaultCase then return some .defaultCase
   else return none
@@ -356,7 +377,7 @@ def step (ctx : Ctx Stmt) : State → Act State
         | o => .out o tmp k)
     | .forStepF env cond st body => pure (.stmt env (.for cond st body) none tmp k)
     | .switchF env t body => do
-      let l ← switchTarget body (tmp t)
+      let l ← switchTarget ctx.dm body (tmp t)
       pure (match l with
         | some l => .stmt env body (some l) tmp (.switchBodyF :: k)
         | none => .out .normal tmp k)
@@ -430,10 +451,11 @@ def lts (ctx : Ctx Stmt) : LTS where
 
 /-! ## The trace only grows -/
 
-theorem grows_switchTarget (body : Stmt) (v : Value) : Grows (switchTarget body v) := by
+theorem grows_switchTarget (dm : DataModel) (body : Stmt) (v : Value) :
+    Grows (switchTarget dm body v) := by
   unfold switchTarget; grows
 
-macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_switchTarget _ _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_switchTarget _ _ _)
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_constVal _ _ _)
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_funcVal _ _)
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_memberPtr _ _ _ _ _)
@@ -441,7 +463,7 @@ macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_unop
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_lnotVal _)
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_truthVal _)
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_binopVal _ _ _ _ _)
-macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_cmpVal _ _ _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_cmpVal _ _ _ _)
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_ptrCmpVal _ _ _)
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_ptrAddVal _ _ _ _)
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_ptrDiffVal _ _ _ _)

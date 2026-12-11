@@ -219,6 +219,62 @@ name refers to is decided by the enclosing blocks.
     or fewer (store, compound assignment); the extra steps are stutters
     with a decreasing measure.
 
+## Pass 4: Select
+
+Pass 4 replaces the C operations of the graph language by RISC-V
+operations on machine words. Its target, the selection language `Sel`,
+keeps the graph, the scopes and the abstract memory of pass 2; only the
+values in temporaries and the operations on them change. It runs on RV64
+first; on RV32 it refuses 64-bit integer operations until register pairs
+exist.
+
+- **Register values.** A temporary holds an *integer word* `int n`
+  (`n < 2^XLEN`), a *pointer word* `ptr p` (the address with its TS 6010
+  provenance), the bytes of a struct or union, or nothing (`undef`). The
+  int/pointer tag and the provenance are ghost information: RISC-V
+  registers have neither, and pass 7 erases them along with the abstract
+  memory. Keeping them until then lets the memory operations stay exactly
+  those of the C semantics.
+- **Integer representation.** The C value `x` of any integer kind is the
+  word `x mod 2^XLEN`, zero-extended for unsigned kinds and sign-extended
+  for signed ones. The representation does not depend on the kind, so
+  `cond`, `switch` tables and moves need no kind. (The psABI convention
+  of sign-extending 32-bit unsigned values in registers is a
+  calling-convention matter for pass 6.)
+- **Operations.** The RV64IM register-register and register-immediate
+  operations (`add`, `sub`, `mul`, `div[u]`, `rem[u]`, shifts, `slt[u]`,
+  `and`/`or`/`xor`), with unrestricted immediates; pass 7 legalises large
+  immediates through a reserved scratch register. Arithmetic on kinds
+  narrower than XLEN is done in XLEN bits and then *wrapped* to the kind
+  (`addiw` for 32-bit signed, shift pairs or `andi` otherwise), which is
+  exact because C leaves signed overflow undefined and defines unsigned
+  arithmetic modulo the width (§6.2.5p9, §6.5p5). `add` keeps the
+  provenance of a pointer first operand (pointer arithmetic, §6.5.6p8);
+  every other operation produces an integer.
+- **Memory operations** keep their C types (`load t`, `store t`,
+  `vload k`, `vstore k`, `enter`, `uninit`, `la x` for the address of a
+  variable) and are defined by the C actions, so pass 4 leaves memory
+  unchanged. Conversions between pointers and integers stay explicit
+  (`toInt` exposes, `toPtr` recovers provenance, §6.3.2.3p5–6).
+- **Typing contract.** Selection needs some static types: the signedness
+  of comparison and division operands, and the kind of a `switch`'s
+  controlling value relative to its case constants. The elaborator
+  guarantees them; the C semantics checks them and gets stuck (an
+  elaborator bug, not UB) when they fail: the operands of a comparison
+  `cmp k` and of arithmetic `binop k` have kind `k` (except the right
+  operand of a shift), the right operand of a compound assignment has the
+  computation kind, and a `switch`'s case constants are in range of the
+  controlling value's kind (§6.5.8p3, §6.5.9p4, §6.3.1.8, §6.8.4.2p5).
+  The flat and graph languages carry the kind of `cmp` along. Since every
+  pass proves its simulation for programs that do not fail, the checks
+  pass in the graph program that pass 4 translates.
+- **Simulation.** Each graph instruction becomes a short chain of `Sel`
+  nodes appended to the code array, so every graph node keeps its index;
+  the chain's internal nodes are stutters. Temporaries match when each
+  `Sel` value represents the C value; memory is equal. Operands are read
+  before the destination is written, so a destination may coincide with
+  an operand, as `Flatten` produces.
+
 ## Order of work
 
 1. `safecc.Compiler.Behaviour`: transition systems, behaviours, forward
@@ -260,3 +316,6 @@ name refers to is decided by the enclosing blocks.
    has no UB under any oracle (out of memory allowed), and to prove that
    the target behaves as the source does under the oracle that the
    target's layout defines, running out of memory where it does.
+6. Pass 4 (Select) on RV64. First the typing checks above in the C
+   semantics (passes 1–3 re-proved), then the `Sel` language, the
+   translator, its test on the corpus, and the simulation.

@@ -346,11 +346,15 @@ theorem cstep_cond {fd ids n t s1 s2 env scopes tmp stk m m' b}
   rfl
 
 theorem cstep_table {fd ids n t cases dflt env scopes tmp stk m m' x}
-    (h : (gr fd)[n]? = some (.jumpTable t cases dflt)) (hx : asInt (tmp t) m = .ok (x, m')) :
+    (h : (gr fd)[n]? = some (.jumpTable t cases dflt)) (hx : asInt (tmp t) m = .ok (x, m'))
+    (hc : caseCheck ctx.dm (cases.map (·.1)) (tmp t) m' = .ok ((), m')) :
     Cfg.step (cctx ctx) (.run (act fd ids n env scopes tmp) stk) m =
       .ok (.run (act fd ids ((cases.lookup x).getD dflt) env scopes tmp) stk, m') := by
   simp only [Cfg.step, code_trFun, h]
   rw [Act_bind_apply, hx]
+  dsimp only
+  rw [Act_bind_apply]
+  erw [hc]
   rfl
 
 theorem cstep_enter {fd ids n decls s env scopes tmp stk m m' r}
@@ -835,12 +839,18 @@ theorem sim_outC {fd ids stk tc nxt env tmp scopes k s' m m'}
     unfold Flat.switchTarget at hst
     obtain ⟨x, m2, hx, hst⟩ := bind_ok hst
     obtain ⟨-, rfl⟩ := asInt_ok hx
+    obtain ⟨u, m3, hc, hst⟩ := bind_ok hst
+    obtain ⟨e3, hcall⟩ := caseCheck_ok hc
+    subst m3
     have hm : m1 = m := by
       split at hst
       · exact (pure_ok hst).2.symm
       · split at hst <;> exact (pure_ok hst).2.symm
-    subst hm
-    refine matched (cstep_table hj hx) ?_
+    subst m1
+    have hc' : caseCheck ctx.dm ((caseTable kb).map (·.1)) (tmp t) m = .ok ((), m) :=
+      caseCheck_sub (fun c hm => (Flat.Stmt.mem_caseLabels c body).2
+        ((hbody.lookup_isSome _).symm.trans (caseTable_keys kb c hm))) (hcall m)
+    refine matched (cstep_table hj hx hc') ?_
     rw [caseTable_lookup]
     by_cases h1 : body.hasLabel (.caseOf x) = true
     · simp only [h1, ite_true] at hst

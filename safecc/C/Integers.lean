@@ -181,6 +181,12 @@ inductive ArithOp where
   | add | sub | mul | div | rem | shl | shr | band | bor | bxor
   deriving DecidableEq, Repr, Inhabited
 
+/-- The shift operators, whose operands are promoted separately (§6.5.7p3)
+rather than brought to a common type (§6.3.1.8). -/
+def ArithOp.isShift : ArithOp → Bool
+  | .shl | .shr => true
+  | _ => false
+
 /-- Relational and equality operators. Their result has type `int`
 (§6.5.8p6, §6.5.9p3). -/
 inductive CmpOp where

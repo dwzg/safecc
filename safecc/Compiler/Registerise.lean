@@ -63,7 +63,7 @@ def _root_.safecc.Compiler.Flat.Instr.temps : Instr → List Temp
   | .const d .. | .bool d _ | .null d | .addrOf d _ | .funcAddr d _ => [d]
   | .member d a .. | .load d _ a | .unop d _ _ a | .lnot d a | .truth d a | .cast d _ a
   | .loadInt d _ a | .loadPtr d _ a | .vload d _ a | .copy d a | .norm d _ a => [d, a]
-  | .binop d _ _ a b | .cmp d _ a b | .ptrCmp d _ a b | .ptrAdd d _ a b | .ptrDiff d _ a b
+  | .binop d _ _ a b | .cmp d _ _ a b | .ptrCmp d _ a b | .ptrAdd d _ a b | .ptrDiff d _ a b
   | .store d _ a b | .vstore d _ a b => [d, a, b]
   | .assignOp d _ _ _ _ a o b | .ptrAssignAdd d _ _ a o b => [d, a, o, b]
   | .call d _ f args => d :: f :: args

@@ -69,6 +69,16 @@ theorem asInt_ok {v : Value} {a : Int} {m m' : Mem} (h : asInt v m = .ok (a, m')
   | int k x => cases h; exact ⟨⟨k, rfl⟩, rfl⟩
   | _ => cases h
 
+theorem asIntOf_ok {k : IntKind} {v : Value} {a : Int} {m m' : Mem}
+    (h : asIntOf k v m = .ok (a, m')) : v = .int k a ∧ m = m' := by
+  cases v with
+  | int k' x =>
+    by_cases hk : k' = k
+    · subst hk; simp only [asIntOf_self] at h; cases h; exact ⟨rfl, rfl⟩
+    · simp [asIntOf, hk, stuck, throw, throwThe, MonadExceptOf.throw, StateT.lift] at h
+      cases h
+  | _ => cases h
+
 theorem asPtr_ok {v : Value} {p : Pointer} {m m' : Mem} (h : asPtr v m = .ok (p, m')) :
     v = .ptr p ∧ m = m' := by
   cases v with
@@ -160,10 +170,19 @@ theorem hasLabel_trStmt (l : Label) (s : safecc.C.Stmt) :
 theorem catches_trStmt (s : safecc.C.Stmt) (l : Ident) : (trStmt s).catches l = s.catches l := by
   cases s <;> simp [trStmt, Flat.Stmt.catches, safecc.C.Stmt.catches, ← hasLabel_trStmt] <;> rfl
 
-theorem switchTarget_trStmt (body : safecc.C.Stmt) :
-    Flat.switchTarget (trStmt body) = switchTarget body := by
+theorem caseLabels_trStmt (s : safecc.C.Stmt) : (trStmt s).caseLabels = s.caseLabels := by
+  induction s with
+  | labeled l' s ih => cases l' <;> simp [trStmt, Flat.Stmt.caseLabels, safecc.C.Stmt.caseLabels, ih]
+  | seq s1 s2 ih1 ih2 | ite _ s1 s2 ih1 ih2 =>
+    simp [trStmt, Flat.Stmt.caseLabels, safecc.C.Stmt.caseLabels, ih1, ih2]
+  | «while» _ b ih | doWhile b _ ih | «for» _ _ b ih | block _ b ih =>
+    simp [trStmt, Flat.Stmt.caseLabels, safecc.C.Stmt.caseLabels, ih]
+  | _ => rfl
+
+theorem switchTarget_trStmt (dm : safecc.C.DataModel) (body : safecc.C.Stmt) :
+    Flat.switchTarget dm (trStmt body) = switchTarget dm body := by
   funext v
-  simp only [Flat.switchTarget, switchTarget, hasLabel_trStmt]
+  simp only [Flat.switchTarget, switchTarget, hasLabel_trStmt, caseLabels_trStmt]
 
 /-! ## The invariant -/
 
@@ -247,14 +266,15 @@ inductive MatchE : Nat → Temps → Machine.Cont → Flat.Cont → Prop
   | binop1F {d tmp k K env op ik e2} : MatchE d tmp k K →
       MatchE d tmp (.binop1F op ik env e2 :: k)
         (.codeSeqF env (.seq (trRv (d + 1) e2) (.instr (.binop d op ik d (d + 1)))) :: K)
-  | binop2F {d tmp k K env op ik a ik'} : MatchE d tmp k K → tmp d = .int ik' a →
+  | binop2F {d tmp k K env op ik a} : MatchE d tmp k K → tmp d = .int ik a →
       MatchE (d + 1) tmp (.binop2F op ik a :: k)
         (.codeSeqF env (.instr (.binop d op ik d (d + 1))) :: K)
-  | cmp1F {d tmp k K env op e2} : MatchE d tmp k K →
-      MatchE d tmp (.cmp1F op env e2 :: k)
-        (.codeSeqF env (.seq (trRv (d + 1) e2) (.instr (.cmp d op d (d + 1)))) :: K)
-  | cmp2F {d tmp k K env op a ik'} : MatchE d tmp k K → tmp d = .int ik' a →
-      MatchE (d + 1) tmp (.cmp2F op a :: k) (.codeSeqF env (.instr (.cmp d op d (d + 1))) :: K)
+  | cmp1F {d tmp k K env op ik e2} : MatchE d tmp k K →
+      MatchE d tmp (.cmp1F op ik env e2 :: k)
+        (.codeSeqF env (.seq (trRv (d + 1) e2) (.instr (.cmp d op ik d (d + 1)))) :: K)
+  | cmp2F {d tmp k K env op ik a} : MatchE d tmp k K → tmp d = .int ik a →
+      MatchE (d + 1) tmp (.cmp2F op ik a :: k)
+        (.codeSeqF env (.instr (.cmp d op ik d (d + 1))) :: K)
   | ptrCmp1F {d tmp k K env op e2} : MatchE d tmp k K →
       MatchE d tmp (.ptrCmp1F op env e2 :: k)
         (.codeSeqF env (.seq (trRv (d + 1) e2) (.instr (.ptrCmp d op d (d + 1)))) :: K)
@@ -641,7 +661,7 @@ macro "op_step " hs:ident h:ident : tactic => `(tactic| (
   obtain ⟨r, m1, h1, h2⟩ := bind_ok $hs
   obtain ⟨rfl, rfl⟩ := pure_ok h2
   exact .inl ⟨1, _, fstep rfl (fstep (step_instr _ (by intros; nofun)
-    (by simp only [Flat.Instr.eval, *] <;> eval_ok h1)) frefl),
+    (by simp only [Flat.Instr.eval, asIntOf_self, *] <;> eval_ok h1)) frefl),
     .retRv (MatchE.set $h _) (Temps.set_same ..)⟩))
 
 theorem sim_retRv {d : Nat} {tmp : Temps} {k : Machine.Cont} {K : Flat.Cont} {v : Value}
@@ -684,7 +704,7 @@ theorem sim_retRv {d : Nat} {tmp : Temps} {k : Machine.Cont} {K : Flat.Cont} {v 
   | @switchF _ env body _ _ h =>
     obtain ⟨l, m1, h1, h2⟩ := bind_ok hs
     obtain ⟨rfl, rfl⟩ := pure_ok h2
-    have h1' : Flat.switchTarget (trStmt body) (tmp 0) m = .ok (l, m1) := by
+    have h1' : Flat.switchTarget ctx.dm (trStmt body) (tmp 0) m = .ok (l, m1) := by
       rw [switchTarget_trStmt]; exact h1
     cases l
     · exact .inl ⟨0, _, fstep (bind_ok_of h1' rfl) frefl, .out h⟩
@@ -701,13 +721,13 @@ theorem sim_retRv {d : Nat} {tmp : Temps} {k : Machine.Cont} {K : Flat.Cont} {v 
   | binop1F h =>
     obtain ⟨a, m1, h1, h2⟩ := bind_ok hs
     obtain ⟨rfl, rfl⟩ := pure_ok h2
-    obtain ⟨⟨ik', ha⟩, rfl⟩ := asInt_ok h1
+    obtain ⟨ha, rfl⟩ := asIntOf_ok h1
     exact .inl ⟨1, _, fstep rfl (fstep rfl frefl), .rv (.binop2F h ha)⟩
   | binop2F h ha => op_step hs h
   | cmp1F h =>
     obtain ⟨a, m1, h1, h2⟩ := bind_ok hs
     obtain ⟨rfl, rfl⟩ := pure_ok h2
-    obtain ⟨⟨ik', ha⟩, rfl⟩ := asInt_ok h1
+    obtain ⟨ha, rfl⟩ := asIntOf_ok h1
     exact .inl ⟨1, _, fstep rfl (fstep rfl frefl), .rv (.cmp2F h ha)⟩
   | cmp2F h ha => op_step hs h
   | ptrCmp1F h =>

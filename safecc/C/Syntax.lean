@@ -166,6 +166,27 @@ def hasLabel (l : Label) : Stmt → Bool
     | _ => false
   | _ => false
 
+/-- The constants of the `case` labels `switchTarget` can find in `s`: those
+not inside a nested `switch` (§6.8.4.2p3). -/
+def caseLabels : Stmt → List Int
+  | .labeled l s => (match l with | .caseOf c => [c] | _ => []) ++ s.caseLabels
+  | .seq s1 s2 | .ite _ s1 s2 => s1.caseLabels ++ s2.caseLabels
+  | .while _ b | .doWhile b _ | .for _ _ b | .block _ b => b.caseLabels
+  | _ => []
+
+theorem mem_caseLabels (c : Int) (s : Stmt) :
+    c ∈ s.caseLabels ↔ s.hasLabel (.caseOf c) = true := by
+  induction s with
+  | labeled l s ih => cases l <;> simp [caseLabels, hasLabel, ih, @eq_comm _ c]
+  | seq s1 s2 ih1 ih2 => simp [caseLabels, hasLabel, ih1, ih2]
+  | ite _ s1 s2 ih1 ih2 => simp [caseLabels, hasLabel, ih1, ih2]
+  | «while» _ b ih => simp [caseLabels, hasLabel, ih]
+  | doWhile b _ ih => simp [caseLabels, hasLabel, ih]
+  | «for» _ _ b ih => simp [caseLabels, hasLabel, ih]
+  | block _ b ih => simp [caseLabels, hasLabel, ih]
+  | switch => simp [caseLabels, hasLabel]
+  | _ => simp [caseLabels, hasLabel]
+
 /-- Whether `s` handles `goto l` raised inside it. A `goto` travels outwards
 until it reaches the smallest statement containing both the `goto` and the
 label. That statement is a sequence, an `if` (jumping from one branch into

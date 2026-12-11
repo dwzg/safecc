@@ -175,6 +175,16 @@ def asInt (v : Value) : Act Int :=
   | .missing => throw (.ub .missingReturn)
   | _ => stuck "expected an integer value"
 
+/-- An integer operand that must have kind `k`: the usual arithmetic
+conversions give both operands of an operator the type of the operation
+(§6.3.1.8), and the elaborator makes them explicit. Another kind means an
+elaborator bug. -/
+def asIntOf (k : IntKind) (v : Value) : Act Int :=
+  match v with
+  | .int k' x => if k' = k then pure x else stuck "operand of the wrong kind (§6.3.1.8)"
+  | .missing => throw (.ub .missingReturn)
+  | _ => stuck "expected an integer value"
+
 def asPtr (v : Value) : Act Pointer :=
   match v with
   | .ptr p => pure p
@@ -328,13 +338,19 @@ def lnotVal (v : Value) : Act Value := do return intVal !(← truth v)
 
 def truthVal (v : Value) : Act Value := do return intVal (← truth v)
 
+/-- An arithmetic operator of kind `k` applied to the left operand `a`
+(of kind `k`, `asIntOf`) and the right operand `v`, which has kind `k` too
+unless the operator is a shift (§6.3.1.8, §6.5.7p3). -/
 def binopVal (ctx : Ctx B) (op : DataModel.ArithOp) (k : IntKind) (a : Int) (v : Value) :
     Act Value := do
-  let b ← asInt v
+  let b ← (if op.isShift then asInt v else asIntOf k v)
   return .int k (← liftUB (ctx.dm.arith op k a b))
 
-def cmpVal (op : DataModel.CmpOp) (a : Int) (v : Value) : Act Value := do
-  let b ← asInt v
+/-- A comparison of integers of kind `k`: the left operand `a` (of kind
+`k`, `asIntOf`) and the right operand `v`, also of kind `k` (§6.5.8p3,
+§6.5.9p4, §6.3.1.8). -/
+def cmpVal (op : DataModel.CmpOp) (k : IntKind) (a : Int) (v : Value) : Act Value := do
+  let b ← asIntOf k v
   return .int .int (DataModel.cmp op a b)
 
 def ptrCmpVal (op : DataModel.CmpOp) (p : Pointer) (v : Value) : Act Value := do
@@ -374,7 +390,9 @@ def loadPtr (ctx : Ctx B) (elem : CType) (p : Pointer) : Act Pointer := do
 (§6.5.16.2p3). -/
 def assignOpVal (ctx : Ctx B) (lk : IntKind) (op : DataModel.ArithOp) (ck : IntKind)
     (post : Bool) (p : Pointer) (old : Int) (v : Value) : Act Value := do
-  let r ← asInt v
+  -- §6.5.16.2p3: the right operand has the computation kind, unless the
+  -- operator is a shift (§6.5.7p3)
+  let r ← (if op.isShift then asInt v else asIntOf ck v)
   let res ← liftUB (ctx.dm.arith op ck (ctx.dm.convert ck old) r)
   let new := ctx.dm.convert lk res
   storeVal ctx (.int lk) p (.int lk new)
@@ -411,12 +429,27 @@ def enterFun (ctx : Ctx B) (fty : CType) (fv : Value) (args : List Value) :
   let r ← bindParams ctx fty fd.type fd.params args
   return (fd, r.1, r.2)
 
+/-- A returned value has the function's return type: `return e` converts
+`e` as if by assignment (§6.8.6.4p3), and the elaborator makes the
+conversion explicit. Another value means an elaborator bug. A `missing`
+value passes: using it later is UB. -/
+def retCheck (t : CType) (v : Value) : Act Unit :=
+  match t, v with
+  | _, .missing => pure ()
+  | .int k, .int k' _ => if k' = k then pure () else stuck "returned value of the wrong kind (§6.8.6.4p3)"
+  | .int _, _ => stuck "returned value of the wrong type (§6.8.6.4p3)"
+  | .pointer .., .ptr _ => pure ()
+  | .pointer .., _ => stuck "returned value of the wrong type (§6.8.6.4p3)"
+  | .composite .., .agg _ => pure ()
+  | .composite .., _ => stuck "returned value of the wrong type (§6.8.6.4p3)"
+  | _, _ => pure ()
+
 /-- Leave a function whose body completed with `out`: end the lifetime of
 the parameters and produce the return value. -/
 def leaveFun (ctx : Ctx B) (fd : Fun B) (ids : List AllocId) (out : Outcome) : Act Value := do
   killAll ids
   match out with
-  | .ret (some v) => pure v
+  | .ret (some v) => do retCheck fd.ret v; pure v
   | .ret none | .normal =>
     if fd.ret == .void then pure .void
     else if fd.name == ctx.mainName then pure (.int .int 0)  -- §5.1.2.2.3
@@ -466,10 +499,21 @@ def volatileStore (ctx : Ctx B) (k : IntKind) (p : Pointer) (v : Value) : Act Va
   emit (.vwrite p.addr s x)
   return .int k x
 
+/-- The `case` constants `cs` of a `switch` on `v` are in range of the kind
+of `v`: they have been converted to the promoted type of the controlling
+expression (§6.8.4.2p5). Otherwise the elaborator has a bug. -/
+def caseCheck (dm : DataModel) (cs : List Int) (v : Value) : Act Unit :=
+  match v with
+  | .int k _ =>
+    if cs.all fun c => decide (dm.inRange k c) then pure ()
+    else stuck "case constant outside the controlling type (§6.8.4.2p5)"
+  | _ => pure ()
+
 /-- The label a `switch` jumps to (§6.8.4.2p5): the matching `case`, else
 `default`, else none (the body is skipped). -/
-def switchTarget (body : Stmt) (v : Value) : Act (Option Label) := do
+def switchTarget (dm : DataModel) (body : Stmt) (v : Value) : Act (Option Label) := do
   let x ← asInt v
+  caseCheck dm body.caseLabels v
   if body.hasLabel (.caseOf x) then return some (.caseOf x)
   else if body.hasLabel .defaultCase then return some .defaultCase
   else return none
@@ -526,14 +570,14 @@ def evalRv (ctx : Ctx Stmt) (env : Env) (fuel : Nat) (e : Expr) : M Value :=
       act (lnotVal v)
     | .binop op k e1 e2 => do
       let v1 ← evalRv ctx env fuel e1
-      let a ← act (asInt v1)
+      let a ← act (asIntOf k v1)
       let v2 ← evalRv ctx env fuel e2
       act (binopVal ctx op k a v2)
-    | .cmp op _ e1 e2 => do
+    | .cmp op k e1 e2 => do
       let v1 ← evalRv ctx env fuel e1
-      let a ← act (asInt v1)
+      let a ← act (asIntOf k v1)
       let v2 ← evalRv ctx env fuel e2
-      act (cmpVal op a v2)
+      act (cmpVal op k a v2)
     | .ptrCmp op e1 e2 => do
       let v1 ← evalRv ctx env fuel e1
       let p ← act (asPtr v1)
@@ -724,7 +768,7 @@ def execStmt (ctx : Ctx Stmt) (env : Env) (fuel : Nat) (s : Stmt) (tgt : Option 
       | .labeled l s, some l' => execStmt ctx env fuel s (if l == l' then none else some l')
       | .switch _ e body, none => do
         let v ← evalRv ctx env fuel e
-        let t ← act (switchTarget body v)
+        let t ← act (switchTarget ctx.dm body v)
         match t with
         | some l => do
           let o ← execStmt ctx env fuel body (some l)

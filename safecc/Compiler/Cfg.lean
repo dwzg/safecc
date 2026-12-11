@@ -43,7 +43,8 @@ inductive Instr where
   (§6.8.4.1, §6.8.5). -/
   | cond (t : Temp) (s1 s2 : Node)
   /-- Continue at the first node of `cases` whose value is the integer in
-  `t`, else at `dflt` (§6.8.4.2p5). -/
+  `t`, else at `dflt` (§6.8.4.2p5). The values must be in range of the
+  integer's kind (`caseCheck`). -/
   | jumpTable (t : Temp) (cases : List (Int × Node)) (dflt : Node)
   /-- Allocate the objects of a block and open a scope for them
   (§6.2.4p6, §6.8.2). -/
@@ -126,6 +127,7 @@ def step (ctx : Ctx Graph) : State → Act State
         pure (.run { a with pc := if b then s1 else s2 } stk)
       | .jumpTable t cases dflt => do
         let x ← asInt (a.tmp t)
+        caseCheck ctx.dm (cases.map (·.1)) (a.tmp t)
         pure (.run { a with pc := (cases.lookup x).getD dflt } stk)
       | .enter decls s => do
         let r ← allocObjects ctx a.env decls

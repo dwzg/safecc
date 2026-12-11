@@ -153,10 +153,16 @@ variable {B : Type} (ctx : Ctx B)
 
 theorem grows_sizeAlignOf (t : CType) : Grows (sizeAlignOf ctx t) := by unfold sizeAlignOf; grows
 theorem grows_asInt (v : Value) : Grows (asInt v) := by unfold asInt; grows
+theorem grows_asIntOf (k : IntKind) (v : Value) : Grows (asIntOf k v) := by
+  unfold asIntOf; grows
+theorem grows_caseCheck (dm : DataModel) (cs : List Int) (v : Value) :
+    Grows (caseCheck dm cs v) := by unfold caseCheck; grows
 theorem grows_asPtr (v : Value) : Grows (asPtr v) := by unfold asPtr; grows
 
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_sizeAlignOf _ _)
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_asInt _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_asIntOf _ _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_caseCheck _ _ _)
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_asPtr _)
 
 theorem grows_loadVal (t : CType) (p : Pointer) : Grows (loadVal ctx t p) := by
@@ -248,7 +254,8 @@ theorem grows_lnotVal (v : Value) : Grows (lnotVal v) := by unfold lnotVal; grow
 theorem grows_truthVal (v : Value) : Grows (truthVal v) := by unfold truthVal; grows
 theorem grows_binopVal (op : DataModel.ArithOp) (k : IntKind) (a : Int) (v : Value) :
     Grows (binopVal ctx op k a v) := by unfold binopVal; grows
-theorem grows_cmpVal (op : DataModel.CmpOp) (a : Int) (v : Value) : Grows (cmpVal op a v) := by
+theorem grows_cmpVal (op : DataModel.CmpOp) (k : IntKind) (a : Int) (v : Value) :
+    Grows (cmpVal op k a v) := by
   unfold cmpVal; grows
 theorem grows_ptrCmpVal (op : DataModel.CmpOp) (p : Pointer) (v : Value) :
     Grows (ptrCmpVal op p v) := by unfold ptrCmpVal; grows
@@ -277,13 +284,52 @@ macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_bind
 
 theorem grows_enterFun (fty : CType) (fv : Value) (args : List Value) :
     Grows (enterFun ctx fty fv args) := by unfold enterFun; grows
+theorem grows_retCheck (t : CType) (v : Value) : Grows (retCheck t v) := by
+  unfold retCheck; grows
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_retCheck _ _)
+
 theorem grows_leaveFun (fd : Fun B) (ids : List AllocId) (o : Outcome) :
     Grows (leaveFun ctx fd ids o) := by unfold leaveFun; grows
 theorem grows_volatileLoad (k : IntKind) (p : Pointer) : Grows (volatileLoad ctx k p) := by
   unfold volatileLoad; grows
 theorem grows_volatileStore (k : IntKind) (p : Pointer) (v : Value) :
     Grows (volatileStore ctx k p v) := by unfold volatileStore; grows
-theorem grows_switchTarget (body : Stmt) (v : Value) : Grows (switchTarget body v) := by
+theorem asIntOf_self (k : IntKind) (x : Int) : asIntOf k (.int k x) = pure x := by
+  simp [asIntOf]
+
+/-- `caseCheck` reads nothing and changes nothing. -/
+theorem caseCheck_ok {dm : DataModel} {cs : List Int} {v : Value} {u : Unit} {m m' : Mem}
+    (h : caseCheck dm cs v m = .ok (u, m')) :
+    m' = m ∧ ∀ M, caseCheck dm cs v M = .ok ((), M) := by
+  unfold caseCheck at h ⊢
+  cases v with
+  | int k x =>
+    by_cases hc : (cs.all fun c => decide (dm.inRange k c)) = true
+    · simp only [hc, ↓reduceIte] at h ⊢
+      cases h; exact ⟨rfl, fun _ => rfl⟩
+    · simp only [hc, Bool.false_eq_true, ↓reduceIte] at h
+      cases h
+  | _ => cases h; exact ⟨rfl, fun _ => rfl⟩
+
+/-- A check that passes for a list of constants passes for any sublist. -/
+theorem caseCheck_sub {dm : DataModel} {cs cs' : List Int} {v : Value} {m : Mem}
+    (hs : ∀ c ∈ cs', c ∈ cs) (h : caseCheck dm cs v m = .ok ((), m)) :
+    caseCheck dm cs' v m = .ok ((), m) := by
+  unfold caseCheck at h ⊢
+  cases v with
+  | int k x =>
+    simp only at h ⊢
+    cases hc : cs.all fun c => decide (dm.inRange k c) with
+    | false => simp only [hc, Bool.false_eq_true, ↓reduceIte] at h; cases h
+    | true =>
+      have hc' : (cs'.all fun c => decide (dm.inRange k c)) = true := by
+        simp only [List.all_eq_true] at hc ⊢
+        exact fun c hm => hc c (hs c hm)
+      simp only [hc', ↓reduceIte]; rfl
+  | ptr _ | agg _ | void | missing => rfl
+
+theorem grows_switchTarget (dm : DataModel) (body : Stmt) (v : Value) :
+    Grows (switchTarget dm body v) := by
   unfold switchTarget; grows
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_lookupVar _ _ _)
 

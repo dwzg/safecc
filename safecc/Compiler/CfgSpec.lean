@@ -178,6 +178,25 @@ theorem caseTable_lookup (kb : List (Label × Node)) (x : Int) :
     obtain ⟨l', n⟩ := p
     cases l' <;> simp [caseTable, lookup_cons', ih]
 
+/-- The constants of a `switch` table are `case` seek points. -/
+theorem caseTable_keys (kb : List (Label × Node)) (c : Int)
+    (h : c ∈ (caseTable kb).map (·.1)) : (kb.lookup (.caseOf c)).isSome := by
+  induction kb with
+  | nil => simp [caseTable] at h
+  | cons p kb ih =>
+    obtain ⟨l', n⟩ := p
+    rw [lookup_cons']
+    by_cases e : Label.caseOf c = l'
+    · simp [e]
+    · simp only [e, ↓reduceIte]
+      cases l' with
+      | caseOf v =>
+        simp only [caseTable, List.map_cons, List.mem_cons] at h
+        rcases h with h | h
+        · exact absurd (by rw [h]) e
+        · exact ih h
+      | named _ | defaultCase => exact ih h
+
 /-- A statement's seek points are exactly its labels. -/
 theorem TrS.lookup_isSome {g : Nodes} {tc : TCtx} {s : Flat.Stmt} {nxt n : Node}
     {ks : List (Label × Node)} (h : TrS g tc s nxt n ks) (l : Label) :

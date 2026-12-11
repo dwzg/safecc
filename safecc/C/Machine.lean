@@ -58,8 +58,8 @@ inductive Frame where
   | castF (dst : CType)
   | binop1F (op : DataModel.ArithOp) (k : IntKind) (env : Env) (e2 : Expr)
   | binop2F (op : DataModel.ArithOp) (k : IntKind) (a : Int)
-  | cmp1F (op : DataModel.CmpOp) (env : Env) (e2 : Expr)
-  | cmp2F (op : DataModel.CmpOp) (a : Int)
+  | cmp1F (op : DataModel.CmpOp) (k : IntKind) (env : Env) (e2 : Expr)
+  | cmp2F (op : DataModel.CmpOp) (k : IntKind) (a : Int)
   | ptrCmp1F (op : DataModel.CmpOp) (env : Env) (e2 : Expr)
   | ptrCmp2F (op : DataModel.CmpOp) (p : Pointer)
   | ptrAdd1F (elem : CType) (env : Env) (e2 : Expr)
@@ -152,7 +152,7 @@ def step (ctx : Ctx Stmt) : State → Act State
     | .unop op ik e => pure (.rv env e (.unopF op ik :: k))
     | .lnot e => pure (.rv env e (.lnotF :: k))
     | .binop op ik e1 e2 => pure (.rv env e1 (.binop1F op ik env e2 :: k))
-    | .cmp op _ e1 e2 => pure (.rv env e1 (.cmp1F op env e2 :: k))
+    | .cmp op ik e1 e2 => pure (.rv env e1 (.cmp1F op ik env e2 :: k))
     | .ptrCmp op e1 e2 => pure (.rv env e1 (.ptrCmp1F op env e2 :: k))
     | .ptrAdd elem e1 e2 => pure (.rv env e1 (.ptrAdd1F elem env e2 :: k))
     | .ptrDiff elem e1 e2 => pure (.rv env e1 (.ptrDiff1F elem env e2 :: k))
@@ -232,13 +232,13 @@ def step (ctx : Ctx Stmt) : State → Act State
     | .lnotF => do return .retRv (← lnotVal v) k
     | .castF dst => do return .retRv (← castVal ctx dst v) k
     | .binop1F op ik env e2 => do
-      let a ← asInt v
+      let a ← asIntOf ik v
       pure (.rv env e2 (.binop2F op ik a :: k))
     | .binop2F op ik a => do return .retRv (← binopVal ctx op ik a v) k
-    | .cmp1F op env e2 => do
-      let a ← asInt v
-      pure (.rv env e2 (.cmp2F op a :: k))
-    | .cmp2F op a => do return .retRv (← cmpVal op a v) k
+    | .cmp1F op ik env e2 => do
+      let a ← asIntOf ik v
+      pure (.rv env e2 (.cmp2F op ik a :: k))
+    | .cmp2F op ik a => do return .retRv (← cmpVal op ik a v) k
     | .ptrCmp1F op env e2 => do
       let p ← asPtr v
       pure (.rv env e2 (.ptrCmp2F op p :: k))
@@ -286,7 +286,7 @@ def step (ctx : Ctx Stmt) : State → Act State
       pure (if b then .stmt env body none (.forF env (some c) st body :: k) else .out .normal k)
     | .forStepF env cond st body => pure (.stmt env (.for cond st body) none k)
     | .switchF env body => do
-      let t ← switchTarget body v
+      let t ← switchTarget ctx.dm body v
       pure (match t with
         | some l => .stmt env body (some l) (.switchBodyF :: k)
         | none => .out .normal k)

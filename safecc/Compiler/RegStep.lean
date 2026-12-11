@@ -838,6 +838,28 @@ theorem asInt_ok {v : Value} {x : Int} {m m' : Mem} (h : asInt v m = .ok (x, m')
   cases v <;> first | (cases h; exact ⟨⟨_, rfl⟩, rfl⟩) | (simp [asInt, stuck, throw, throwThe,
     MonadExceptOf.throw, StateT.lift] at h <;> cases h)
 
+/-- The right operand of an arithmetic operator (`binopVal`, `assignOpVal`):
+an integer, read without touching memory. -/
+theorem intArg_ok {s : Bool} {k : safecc.C.IntKind} {v : Value} {x : Int} {m m' : Mem}
+    (h : (if s then asInt v else asIntOf k v) m = .ok (x, m')) :
+    m' = m ∧ (∃ k', v = .int k' x) ∧
+      ∀ M, (if s then asInt v else asIntOf k v) M = .ok (x, M) := by
+  cases s
+  · simp only [Bool.false_eq_true, ↓reduceIte] at h ⊢
+    unfold asIntOf at h ⊢
+    cases v <;> (try (simp [stuck, throw, throwThe, MonadExceptOf.throw, StateT.lift] at h <;> cases h))
+    rename_i k' y
+    by_cases hk : k' = k
+    · subst hk
+      simp only [↓reduceIte] at h ⊢
+      cases h; exact ⟨rfl, ⟨_, rfl⟩, fun M => rfl⟩
+    · simp [hk, stuck, throw, throwThe, MonadExceptOf.throw, StateT.lift] at h
+      cases h
+  · simp only [↓reduceIte] at h ⊢
+    obtain ⟨⟨k', hk⟩, e⟩ := asInt_ok h
+    subst hk e
+    exact ⟨rfl, ⟨_, rfl⟩, fun M => rfl⟩
+
 theorem asPtr_ok {v : Value} {q : Pointer} {m m' : Mem} (h : asPtr v m = .ok (q, m')) :
     v = .ptr q ∧ m' = m := by
   cases v <;> first | (cases h; exact ⟨rfl, rfl⟩) | (simp [asPtr, stuck, throw, throwThe,
@@ -955,7 +977,7 @@ theorem sim_tail_assign {m : Mem} {fd : Flat.FunDef} {L : Nat} {σ : Subst} {env
   obtain ⟨rfl, rfl⟩ := pure_ok (show (pure _ : Act Int) m = _ from hy2)
   unfold assignOpVal at hv2
   obtain ⟨rb, m4, hrb4, hv3⟩ := bind_ok hv2
-  obtain ⟨⟨kb, hkb⟩, e4⟩ := asInt_ok hrb4
+  obtain ⟨e4, -, hall⟩ := intArg_ok hrb4
   subst m4
   obtain ⟨res, m5, hres, hv4⟩ := bind_ok hv3
   obtain ⟨hres', e5⟩ := liftUB_ok hres
@@ -975,10 +997,10 @@ theorem sim_tail_assign {m : Mem} {fd : Flat.FunDef} {L : Nat} {σ : Subst} {env
       (tmp'.set d (.int ck (ctx.dm.convert ck y))) (erase R m) = .ok (.int ck res, erase R m) := by
     have h1 : (tmp'.set d (.int ck (ctx.dm.convert ck y))) d = .int ck (ctx.dm.convert ck y) := by
       simp [Temps.set]
-    have h2 : (tmp'.set d (.int ck (ctx.dm.convert ck y))) b = .int kb rb := by
-      simp [Temps.set, hbd, htb, hkb]
-    simp only [Instr.eval, h1, h2]
-    exact bind_ok_of rfl (bind_ok_of rfl (bind_ok_of (by rw [hres']; rfl) rfl))
+    have h2 : (tmp'.set d (.int ck (ctx.dm.convert ck y))) b = tmp b := by
+      simp [Temps.set, hbd, htb]
+    simp only [Instr.eval, h1, h2, asIntOf_self]
+    exact bind_ok_of rfl (bind_ok_of (hall _) (bind_ok_of (by rw [hres']; rfl) rfl))
   have ev3 : (Instr.cast d (.int lk) d).eval ctx env
       ((tmp'.set d (.int ck (ctx.dm.convert ck y))).set d (.int ck res)) (erase R m) =
       .ok (.int lk (ctx.dm.convert lk res), erase R m) := by

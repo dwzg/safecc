@@ -50,7 +50,7 @@ def trRv (d : Temp) : Expr → Code
   | .unop op k e => .seq (trRv d e) (.instr (.unop d op k d))
   | .lnot e => .seq (trRv d e) (.instr (.lnot d d))
   | .binop op k e1 e2 => .seq (trRv d e1) (.seq (trRv (d + 1) e2) (.instr (.binop d op k d (d + 1))))
-  | .cmp op _ e1 e2 => .seq (trRv d e1) (.seq (trRv (d + 1) e2) (.instr (.cmp d op d (d + 1))))
+  | .cmp op k e1 e2 => .seq (trRv d e1) (.seq (trRv (d + 1) e2) (.instr (.cmp d op k d (d + 1))))
   | .ptrCmp op e1 e2 =>
     .seq (trRv d e1) (.seq (trRv (d + 1) e2) (.instr (.ptrCmp d op d (d + 1))))
   | .ptrAdd elem e1 e2 =>

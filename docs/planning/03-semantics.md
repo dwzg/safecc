@@ -35,6 +35,22 @@ stated against the semantics defined here.
    - The semantics therefore never has to infer a type; it only checks
      dynamic conditions. `sizeof` and other constant expressions are folded
      by the elaborator.
+   - **The typing the compiler relies on is checked dynamically.** A core
+     program that breaks it gets stuck (an elaborator bug, not UB), so a
+     program that does not fail meets it:
+     - the operands of a comparison `cmp k` both have kind `k`
+       (§6.5.8p3, §6.5.9p4, §6.3.1.8);
+     - the left operand of an arithmetic operator `binop k` has kind `k`,
+       and so does the right one unless the operator is a shift (§6.3.1.8,
+       §6.5.7p3); likewise the right operand of a compound assignment has
+       the computation kind (§6.5.16.2p3);
+     - the `case` constants of a `switch` are in range of the controlling
+       value's kind (`caseCheck`, §6.8.4.2p5);
+     - a returned value has the function's return type: the same integer
+       kind, a pointer, or a struct or union (`retCheck`, §6.8.6.4p3).
+     Using a `missing` value is still reported as UB first. The
+     compiler's selection pass (pass 4 of `04-compiler.md`) uses them to
+     pick signed or unsigned machine operations.
 
 2. **UB is an explicit outcome, never an assumption.**
    - Every operation that can have undefined behaviour returns

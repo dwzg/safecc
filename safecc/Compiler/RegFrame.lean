@@ -88,19 +88,21 @@ theorem step_catch (c : Ctx Stmt) (env : Env) (s : Stmt) (l : Ident) (tmp : Temp
       .ok (if s.catches l then .stmt env s (some (.named l)) tmp k else .out (.goto l) tmp k, M) :=
   rfl
 
-theorem switchTarget_tr (σ : Subst) (n : Nat) (body : Stmt) :
-    Flat.switchTarget (trStmt σ n body) = Flat.switchTarget body := by
+theorem switchTarget_tr (dm : safecc.C.DataModel) (σ : Subst) (n : Nat) (body : Stmt) :
+    Flat.switchTarget dm (trStmt σ n body) = Flat.switchTarget dm body := by
   funext v
   unfold Flat.switchTarget
-  simp only [hasLabel_trStmt]
+  simp only [hasLabel_trStmt, caseLabels_trStmt]
 
-theorem switchTarget_ok {body : Stmt} {v : Value} {l : Option Label} {m m1 : Mem}
-    (h : Flat.switchTarget body v m = .ok (l, m1)) :
-    m1 = m ∧ ∀ M, Flat.switchTarget body v M = .ok (l, M) := by
+theorem switchTarget_ok {dm : safecc.C.DataModel} {body : Stmt} {v : Value} {l : Option Label}
+    {m m1 : Mem} (h : Flat.switchTarget dm body v m = .ok (l, m1)) :
+    m1 = m ∧ ∀ M, Flat.switchTarget dm body v M = .ok (l, M) := by
   unfold Flat.switchTarget at h ⊢
-  obtain ⟨x, m2, hx, h0⟩ := bind_ok h
+  obtain ⟨x, m2, hx, h1⟩ := bind_ok h
   obtain ⟨⟨k, rfl⟩, rfl⟩ := asInt_ok hx
-  refine ⟨?_, fun M => bind_ok_of rfl ?_⟩
+  obtain ⟨u, m3, hc, h0⟩ := bind_ok h1
+  obtain ⟨rfl, hcall⟩ := caseCheck_ok hc
+  refine ⟨?_, fun M => bind_ok_of rfl (bind_ok_of (hcall M) ?_)⟩
   · by_cases h1 : body.hasLabel (.caseOf x) = true
     · simp only [h1, ↓reduceIte] at h0; exact (pure_ok h0).2.symm
     · by_cases h2 : body.hasLabel .defaultCase = true
@@ -307,7 +309,7 @@ theorem sim_out {m : Mem} {fd : Flat.FunDef} {L : Nat} {σ : Subst} {env : Env} 
     refine .step (.one (b' := (match l with
       | some l => .stmt env (trStmt σ n body) (some l) tmp' (.switchBodyF :: k0')
       | none => .out .normal tmp' k0', erase R m)) ?_ rfl) ⟨R, ho, rfl, hc, ?_⟩
-    · show (do let l ← Flat.switchTarget (trStmt σ n body) (tmp' t); pure _) (erase R m) = _
+    · show (do let l ← Flat.switchTarget ctx.dm (trStmt σ n body) (tmp' t); pure _) (erase R m) = _
       rw [ht', switchTarget_tr]
       refine bind_ok_of (hall _) ?_
       cases l <;> rfl

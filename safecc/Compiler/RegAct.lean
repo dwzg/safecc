@@ -504,7 +504,12 @@ theorem comm_asInt (v : Value) : CommQ R P (fun _ _ => True) (asInt v) := by
 theorem comm_asPtr (v : Value) : CommQ R P (fun _ _ => True) (asPtr v) := by
   unfold asPtr; comm
 
+theorem comm_asIntOf (k : safecc.C.IntKind) (v : Value) :
+    CommQ R P (fun _ _ => True) (asIntOf k v) := by
+  unfold asIntOf; comm
+
 macro_rules | `(tactic| comm_step) => `(tactic| exact comm_asInt _)
+macro_rules | `(tactic| comm_step) => `(tactic| exact comm_asIntOf _ _)
 macro_rules | `(tactic| comm_step) => `(tactic| exact comm_asPtr _)
 macro_rules | `(tactic| comm_step) => `(tactic| exact comm_sizeAlignOf _ _)
 
@@ -770,8 +775,8 @@ theorem commQ_binopVal (op : safecc.C.DataModel.ArithOp) (k : safecc.C.IntKind) 
     (v : Value) : CommQ R P (fun w m => VG R m w) (binopVal ctx op k a v) := by
   unfold binopVal; comm
 
-theorem commQ_cmpVal (op : safecc.C.DataModel.CmpOp) (a : Int) (v : Value) :
-    CommQ R P (fun w m => VG R m w) (cmpVal op a v) := by
+theorem commQ_cmpVal (op : safecc.C.DataModel.CmpOp) (k : safecc.C.IntKind) (a : Int)
+    (v : Value) : CommQ R P (fun w m => VG R m w) (cmpVal op k a v) := by
   unfold cmpVal; comm
 
 theorem commQ_ptrCmpVal (op : safecc.C.DataModel.CmpOp) (p : Pointer) (v : Value) :
@@ -832,7 +837,8 @@ theorem commQ_assignOpVal (lk : safecc.C.IntKind) (op : safecc.C.DataModel.Arith
     (ck : safecc.C.IntKind) (post : Bool) {p : Pointer} (hp : Outside R p) (old : Int)
     (v : Value) : CommQ R P (fun w m => VG R m w) (assignOpVal ctx lk op ck post p old v) := by
   unfold assignOpVal
-  refine commQ_bind (comm_asInt v) fun r => ?_
+  refine commQ_bind (Q := fun _ _ => True) ?_ fun r => ?_
+  · split <;> comm
   refine commQ_bind (commQ_liftUB (Q := fun _ _ => True) _ fun _ _ _ _ _ => trivial) fun res => ?_
   refine commQ_bind (commQ_mono (commQ_storeVal ctx _ hp _) (fun _ _ => trivial) fun _ _ h => h)
     fun _ => ?_
@@ -1013,6 +1019,10 @@ def OutG (R : AllocId → Bool) (m : Mem) : safecc.C.Outcome → Prop
   | .ret (some v) => VG R m v
   | _ => True
 
+theorem comm_retCheck (t : CType) (v : Value) :
+    CommQ R P (fun _ _ => True) (retCheck t v) := by
+  unfold retCheck; comm
+
 theorem commQ_leaveFun (fd : safecc.C.Fun B) (ids : List AllocId) (out : safecc.C.Outcome) :
     CommQ R (fun m => OutG R m out) (fun w m => VG R m w) (leaveFun ctx fd ids out) := by
   unfold leaveFun
@@ -1024,6 +1034,8 @@ theorem commQ_leaveFun (fd : safecc.C.Fun B) (ids : List AllocId) (out : safecc.
     · trivial
   · split
     all_goals first
+      | exact commQ_bind (commQ_frame (comm_retCheck _ _) (stable_VG _)) fun _ =>
+          commQ_pure fun _ _ h => h.2
       | exact commQ_pure fun _ _ h => h.2
       | exact commQ_stuck _
       | (split <;> (try split) <;> exact commQ_pure fun _ _ _ => trivial)

@@ -87,8 +87,8 @@ theorem commQ_eval (ctx : Ctx Stmt) (env : Env) (tmp : Temps) (i : Instr)
   | cast d dst a =>
     exact commQ_mono (commQ_castVal ctx dst _) (ht a (by simp [Instr.temps])) fun _ _ h => h
   | binop d op k a b =>
-    exact commQ_bind (comm_asInt _) fun x => commQ_binopVal ctx op k x _
-  | cmp d op a b => exact commQ_bind (comm_asInt _) fun x => commQ_cmpVal op x _
+    exact commQ_bind (comm_asIntOf _ _) fun x => commQ_binopVal ctx op k x _
+  | cmp d op k a b => exact commQ_bind (comm_asIntOf _ _) fun x => commQ_cmpVal op k x _
   | ptrCmp d op a b => exact commQ_bind (comm_asPtr _) fun p => commQ_ptrCmpVal op p _
   | ptrAdd d elem a b =>
     refine commQ_bind (asPtr_keep (ht a (by simp [Instr.temps])) hF) fun p => ?_

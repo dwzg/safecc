@@ -80,6 +80,20 @@ theorem hasLabel_trStmt (σ : Subst) (n : Nat) (s : Stmt) (l : Label) :
   | uninit x t => simp only [trStmt]; split <;> rfl
   | _ => rfl
 
+theorem caseLabels_trStmt (σ : Subst) (n : Nat) (s : Stmt) :
+    (trStmt σ n s).caseLabels = s.caseLabels := by
+  induction s generalizing σ n with
+  | seq s1 s2 ih1 ih2 => simp only [trStmt, Stmt.caseLabels, ih1, ih2]
+  | ite c t s1 s2 ih1 ih2 => simp only [trStmt, Stmt.caseLabels, ih1, ih2]
+  | «while» c t b ih => simp only [trStmt, Stmt.caseLabels, ih]
+  | doWhile b c t ih => simp only [trStmt, Stmt.caseLabels, ih]
+  | «for» cond st b ih => simp only [trStmt, Stmt.caseLabels, ih]
+  | block decls b ih => simp only [trStmt, Stmt.caseLabels, ih]
+  | labeled l' b ih => simp only [trStmt, Stmt.caseLabels, ih]
+  | switch k c t b _ => simp only [trStmt, Stmt.caseLabels]
+  | uninit x t => simp only [trStmt]; split <;> rfl
+  | _ => rfl
+
 theorem catches_trStmt (σ : Subst) (n : Nat) (s : Stmt) (l : Ident) :
     (trStmt σ n s).catches l = s.catches l := by
   cases s with
