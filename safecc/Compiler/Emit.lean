@@ -447,9 +447,10 @@ def envOf (t : safecc.Target) (ctx : Ctx Graph) : Env :=
 /-- The machine code of a program, given start-up's context `ctx`, the
 base of each function's allocation (`base`), and the text base `TB`: each
 function's body, one after another from `TB`, and its trampoline. Fails if
-an instruction cannot be encoded (`Rv.Instr.valid`), a trampoline is not
-below the text or shares an address with another, or the text leaves the
-address space or does not start at a multiple of 4. -/
+an instruction cannot be encoded (`Rv.Instr.valid`); if a trampoline is
+not below the text, is at 0, is not at a multiple of 4 or shares an
+address with another; or if the text leaves the address space or does not
+start at a multiple of 4. -/
 def link (t : safecc.Target) (ctx : Ctx Graph) (base : Nat → Option Nat) (TB : Nat) :
     Except String Linked :=
   match layout t.xlen t.dataModel.sizeofPointer (envOf t ctx) base TB ctx.funcs with
@@ -457,8 +458,9 @@ def link (t : safecc.Target) (ctx : Ctx Graph) (base : Nat → Option Nat) (TB :
   | .ok (text, tramps) =>
     if text.any (fun i => !i.valid t.xlen) || tramps.any (fun (_, i) => !i.valid t.xlen) then
       .error "emit: an immediate does not fit its instruction"
-    else if !(tramps.all fun (a, _) => a + 4 < TB) || !(tramps.map (·.1)).Nodup then
-      .error "emit: the trampolines overlap"
+    else if !(tramps.all fun (a, _) => 0 < a && a % 4 == 0 && a + 4 < TB) ||
+        !(tramps.map (·.1)).Nodup then
+      .error "emit: the trampolines overlap or are misaligned"
     else if 2 ^ t.xlen ≤ TB + 4 * text.length || TB % 4 != 0 then
       .error "emit: the text leaves the address space or is not aligned"
     else .ok { TB, text, tramps }

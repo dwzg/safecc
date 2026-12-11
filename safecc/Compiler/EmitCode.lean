@@ -218,7 +218,8 @@ theorem link_eq (h : link t ctx base TB = .ok c) :
     ∃ text tr, layout t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) base TB ctx.funcs =
       .ok (text, tr) ∧ c = { TB, text, tramps := tr } ∧
       (∀ i ∈ text, i.valid t.xlen = true) ∧ (∀ e ∈ tr, e.2.valid t.xlen = true) ∧
-      (∀ e ∈ tr, e.1 + 4 < TB) ∧ (tr.map (·.1)).Nodup ∧ TB + 4 * text.length < 2 ^ t.xlen ∧
+      (∀ e ∈ tr, 0 < e.1 ∧ e.1 % 4 = 0 ∧ e.1 + 4 < TB) ∧ (tr.map (·.1)).Nodup ∧
+      TB + 4 * text.length < 2 ^ t.xlen ∧
       TB % 4 = 0 := by
   unfold link at h
   cases hl : layout t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) base TB ctx.funcs with
@@ -252,7 +253,7 @@ theorem link_eq (h : link t ctx base TB = .ok c) :
             simpa using this
           · intro e he
             have := h2.1 e he
-            simpa using this
+            simpa [and_assoc] using this
           · simpa using h2.2
 
 /-- Every instruction of linked code is valid. -/
@@ -271,7 +272,7 @@ items at `bf + nodeOff its n`, resolved, all below `2 ^ X`; its trampoline
 at the base `p` of its allocation, to its entry. -/
 theorem link_fun (h : link t ctx base TB = .ok c) {id : Nat} {f : Stk.FunDef}
     (hm : (id, f) ∈ ctx.funcs) :
-    ∃ bf p, base id = some p ∧ TB ≤ bf ∧
+    ∃ bf p, base id = some p ∧ 0 < p ∧ p % 4 = 0 ∧ p + 8 < TB ∧ TB ≤ bf ∧
       (∀ n (hn : n < (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f).size) j
         (hj : j < (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f)[n].length),
         c.code (bf + nodeOff (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) n +
@@ -290,8 +291,11 @@ theorem link_fun (h : link t ctx base TB = .ok c) {id : Nat} {f : Stk.FunDef}
         c.code e.1 = some e.2) := by
   obtain ⟨text, tr, hl, rfl, -, -, hlo, hnd, hx, h4⟩ := link_eq h
   obtain ⟨k, p, hp, hc, hk, ht⟩ := layout_fun hl hm
-  refine ⟨TB + 4 * k, p, hp, by omega, fun n hn j hj => ?_, fun n hn => ?_, by omega,
-    fun e he => ?_⟩
+  have hp0 := hlo _ (ht _ (List.mem_cons_self))
+  have hp4 := hlo _ (ht _ (List.mem_cons_of_mem _ List.mem_cons_self))
+  simp only at hp0 hp4
+  refine ⟨TB + 4 * k, p, hp, hp0.1, hp0.2.1, by omega, by omega, fun n hn j hj => ?_,
+    fun n hn => ?_, by omega, fun e he => ?_⟩
   · have hcn := code_node (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f)
       (TB + 4 * k) hn hj
     have hi : nodeOff (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) n / 4 + j <
@@ -316,7 +320,7 @@ theorem link_fun (h : link t ctx base TB = .ok c) {id : Nat} {f : Stk.FunDef}
       (TB + 4 * k)
     omega
   · have hmem := ht e he
-    have hlt := hlo e hmem
+    have hlt := (hlo e hmem).2.2
     unfold Linked.code
     simp only
     rw [ite_eq_right_of_eq_false _ _ (eq_false (by omega))]

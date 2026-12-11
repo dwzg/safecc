@@ -888,10 +888,11 @@ the instructions we emit (decision of 2026-12-11).
          (`EmitCtl`);
        - `copy`, byte by byte between places that are equal or apart
          (`EmitCopy`);
-       - a call node, which the machine stutters on, a `ret` node and the
+       - a call node, which the machine stutters on, the call state (the
+         `jalr` and the callee's trampoline; linking checks that
+         trampolines are at nonzero multiples of 4), a `ret` node and the
          caller's resumption (`EmitCall`).
 
        To do:
-       - the call state: the `jalr` and the trampoline;
        - start-up and the end;
        - the theorem.
