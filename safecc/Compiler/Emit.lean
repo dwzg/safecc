@@ -450,16 +450,17 @@ an instruction cannot be encoded (`Rv.Instr.valid`), a trampoline is not
 below the text or shares an address with another, or the text leaves the
 address space. -/
 def link (t : safecc.Target) (ctx : Ctx Graph) (base : Nat → Option Nat) (TB : Nat) :
-    Except String Linked := do
-  let X := t.xlen
-  let (text, tramps) ← layout X t.dataModel.sizeofPointer (envOf t ctx) base TB ctx.funcs
-  if text.any (fun i => !i.valid X) || tramps.any (fun (_, i) => !i.valid X) then
-    throw "emit: an immediate does not fit its instruction"
-  if !(tramps.all fun (a, _) => a + 4 < TB) || !(tramps.map (·.1)).Nodup then
-    throw "emit: the trampolines overlap"
-  if 2 ^ X ≤ TB + 4 * text.length then
-    throw "emit: the text leaves the address space"
-  return { TB, text, tramps }
+    Except String Linked :=
+  match layout t.xlen t.dataModel.sizeofPointer (envOf t ctx) base TB ctx.funcs with
+  | .error e => .error e
+  | .ok (text, tramps) =>
+    if text.any (fun i => !i.valid t.xlen) || tramps.any (fun (_, i) => !i.valid t.xlen) then
+      .error "emit: an immediate does not fit its instruction"
+    else if !(tramps.all fun (a, _) => a + 4 < TB) || !(tramps.map (·.1)).Nodup then
+      .error "emit: the trampolines overlap"
+    else if 2 ^ t.xlen ≤ TB + 4 * text.length then
+      .error "emit: the text leaves the address space"
+    else .ok { TB, text, tramps }
 
 /-- The linked code as assembly text: the text from `TB`, then each
 trampoline at its address. -/

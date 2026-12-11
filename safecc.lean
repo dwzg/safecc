@@ -80,6 +80,10 @@ import safecc.Compiler.FrameCopy
 import safecc.Compiler.FrameSim
 import safecc.Compiler.FrameStart
 import safecc.Compiler.Emit
+import safecc.Compiler.EmitSeq
+import safecc.Compiler.EmitLi
+import safecc.Compiler.EmitOps
+import safecc.Compiler.EmitCode
 import safecc.Compiler.Registerise
 import safecc.Compiler.RegMem
 import safecc.Compiler.RegAct

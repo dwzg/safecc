@@ -1,0 +1,297 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.Compiler.EmitOps
+
+/-!
+# Pass 10, emit: where the code lies
+
+Linked code holds, from each function's start `b`, the items of node `n`
+at `b + nodeOff its n`, one instruction every 4 bytes, each resolved with
+the function's node addresses and its own address (`code_node`); each
+function's trampoline lies at the base of its allocation (`link_fun`).
+Every instruction of linked code is valid (`link_valid`).
+-/
+
+namespace safecc.Compiler.EmitProof
+
+open safecc.C (Ctx)
+open Rv (Instr Reg State Config)
+open Emit (Item items nodeOff code layout trampoline Linked link Env)
+
+/-! ## Lists -/
+
+section Lists
+
+variable {α : Type} (g : Nat → List α)
+
+/-- The total length of `g 0`, …, `g (n - 1)`. -/
+def lenSum (n : Nat) : Nat := ((List.range n).map fun m => (g m).length).sum
+
+theorem lenSum_succ (n : Nat) : lenSum g (n + 1) = lenSum g n + (g n).length := by
+  simp [lenSum, List.range_succ, List.map_append, List.sum_append]
+
+theorem lenSum_mono {n N : Nat} (h : n < N) : lenSum g n + (g n).length ≤ lenSum g N := by
+  induction N with
+  | zero => omega
+  | succ N ih =>
+    rw [lenSum_succ]
+    by_cases hn : n = N
+    · subst hn; omega
+    · have := ih (by omega); omega
+
+theorem length_flatMap_range (N : Nat) : ((List.range N).flatMap g).length = lenSum g N := by
+  simp [lenSum, List.length_flatMap]
+
+theorem getElem?_flatMap_range : ∀ (N n j : Nat), n < N → j < (g n).length →
+    ((List.range N).flatMap g)[lenSum g n + j]? = (g n)[j]?
+  | 0, _, _, h, _ => by omega
+  | N + 1, n, j, hn, hj => by
+    rw [List.range_succ, List.flatMap_append]
+    simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil]
+    by_cases hnN : n = N
+    · subst hnN
+      rw [← length_flatMap_range g n, List.getElem?_append_right (by omega)]
+      simp
+    · have hlt : lenSum g n + j < ((List.range N).flatMap g).length := by
+        rw [length_flatMap_range]; have := lenSum_mono g (show n < N by omega); omega
+      rw [List.getElem?_append_left hlt]
+      exact getElem?_flatMap_range N n j (by omega) hj
+
+end Lists
+
+/-! ## A function's code -/
+
+theorem nodeOff_eq (its : Array (List Item)) {n : Nat} (hn : n ≤ its.size) :
+    nodeOff its n = 4 * lenSum (fun m => its.getD m []) n := by
+  unfold nodeOff lenSum
+  congr 2
+  apply List.ext_getElem
+  · simp; omega
+  · intro i h1 h2
+    simp only [List.getElem_map, List.getElem_take, List.getElem_range, Array.getD_eq_getD_getElem?]
+    simp at h1
+    rw [Array.getElem?_eq_getElem (by omega)]
+    simp
+
+/-- The instruction `j` of node `n` of a function whose code starts at
+`b`. -/
+theorem code_node (its : Array (List Item)) (b : Nat) {n j : Nat} (hn : n < its.size)
+    (hj : j < its[n].length) :
+    (code its b)[nodeOff its n / 4 + j]? =
+      some (its[n][j] (fun m => b + nodeOff its m) (b + nodeOff its n + 4 * j)) := by
+  unfold code
+  rw [nodeOff_eq its (by omega)]
+  rw [show 4 * lenSum (fun m => its.getD m []) n / 4 = lenSum (fun m => its.getD m []) n by omega]
+  have hl : ∀ m, (((its.getD m []).zipIdx).map fun (p : Item × Nat) =>
+      p.1 (fun m => b + nodeOff its m) (b + nodeOff its m + 4 * p.2)).length =
+      (its.getD m []).length := by intro m; simp
+  have := getElem?_flatMap_range (fun m => ((its.getD m []).zipIdx).map fun (p : Item × Nat) =>
+      p.1 (fun m => b + nodeOff its m) (b + nodeOff its m + 4 * p.2)) its.size n j hn
+    (by rw [hl]; simp [Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hn]; exact hj)
+  have hls : lenSum (fun m => ((its.getD m []).zipIdx).map fun (p : Item × Nat) =>
+      p.1 (fun m => b + nodeOff its m) (b + nodeOff its m + 4 * p.2)) n =
+      lenSum (fun m => its.getD m []) n := by
+    unfold lenSum; simp only [hl]
+  rw [hls] at this
+  rw [this]
+  simp [Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hn, hj,
+    nodeOff_eq its (Nat.le_of_lt hn)]
+
+theorem length_code (its : Array (List Item)) (b : Nat) :
+    4 * (code its b).length = nodeOff its its.size := by
+  unfold code
+  rw [length_flatMap_range, nodeOff_eq its (Nat.le_refl _)]
+  congr 1
+  unfold lenSum
+  simp
+
+/-! ## Layout -/
+
+section Layout
+
+variable {X W : Nat} {E : Env} {base : Nat → Option Nat}
+
+/-- Where `layout` put a function: its code from text index `k`, its
+trampoline at `p`. -/
+theorem layout_fun : ∀ {b : Nat} {fs : List (Nat × Stk.FunDef)} {text : List Instr}
+    {tr : List (Nat × Instr)}, layout X W E base b fs = .ok (text, tr) →
+    ∀ {id : Nat} {f : Stk.FunDef}, (id, f) ∈ fs →
+    ∃ k p, base id = some p ∧
+      (∀ i, i < (code (items X W E f) (b + 4 * k)).length →
+        text[k + i]? = (code (items X W E f) (b + 4 * k))[i]?) ∧
+      (∀ e ∈ trampoline p (b + 4 * k + nodeOff (items X W E f) f.body.entry), e ∈ tr)
+  | b, [], text, tr, _, id, f, hm => by simp at hm
+  | b, (id', f') :: fs, text, tr, h, id, f, hm => by
+    simp only [layout] at h
+    cases hb : base id' with
+    | none => rw [hb] at h; cases h
+    | some p' =>
+      rw [hb] at h
+      simp only at h
+      cases hl : layout X W E base (b + 4 * (code (items X W E f') b).length) fs with
+      | error e => rw [hl] at h; cases h
+      | ok r =>
+        rw [hl] at h
+        obtain ⟨text', tr'⟩ := r
+        simp only [pure, Except.pure] at h
+        obtain ⟨rfl, rfl⟩ := h
+        simp only [List.mem_cons, Prod.mk.injEq] at hm
+        rcases hm with ⟨rfl, rfl⟩ | hm
+        · refine ⟨0, p', hb, fun i hi => ?_, fun e he => ?_⟩
+          · simp only [Nat.mul_zero, Nat.add_zero, Nat.zero_add] at hi ⊢
+            rw [List.getElem?_append_left hi]
+          · simp only [Nat.mul_zero, Nat.add_zero] at he
+            exact List.mem_append_left _ he
+        · obtain ⟨k, p, hp, hc, ht⟩ := layout_fun hl hm
+          refine ⟨(code (items X W E f') b).length + k, p, hp, fun i hi => ?_, fun e he => ?_⟩
+          · rw [show b + 4 * ((code (items X W E f') b).length + k) =
+              b + 4 * (code (items X W E f') b).length + 4 * k by omega] at hi ⊢
+            rw [show (code (items X W E f') b).length + k + i =
+              (code (items X W E f') b).length + (k + i) by omega,
+              List.getElem?_append_right (by omega), Nat.add_sub_cancel_left]
+            exact hc i hi
+          · apply List.mem_append_right
+            apply ht
+            rw [show b + 4 * (code (items X W E f') b).length + 4 * k =
+              b + 4 * ((code (items X W E f') b).length + k) by omega]
+            exact he
+
+end Layout
+
+/-! ## Linked code -/
+
+theorem lookup_of_mem {l : List (Nat × Instr)} (hn : (l.map (·.1)).Nodup) {a : Nat} {i : Instr}
+    (h : (a, i) ∈ l) : l.lookup a = some i := by
+  induction l with
+  | nil => simp at h
+  | cons e l ih =>
+    obtain ⟨a', i'⟩ := e
+    simp only [List.map_cons, List.nodup_cons, List.mem_map] at hn
+    simp only [List.mem_cons, Prod.mk.injEq] at h
+    rcases h with ⟨rfl, rfl⟩ | h
+    · simp [List.lookup]
+    · have hne : a ≠ a' := by
+        rintro rfl
+        exact hn.1 ⟨(a, i), h, rfl⟩
+      simp only [List.lookup]
+      rw [show (a == a') = false by simp [hne]]
+      exact ih hn.2 h
+
+theorem mem_of_lookup {l : List (Nat × Instr)} {a : Nat} {i : Instr} (h : l.lookup a = some i) :
+    (a, i) ∈ l := by
+  induction l with
+  | nil => simp [List.lookup] at h
+  | cons e l ih =>
+    obtain ⟨a', i'⟩ := e
+    simp only [List.lookup] at h
+    by_cases hq : a = a'
+    · subst hq
+      simp only [beq_self_eq_true, Option.some.injEq] at h
+      subst h
+      exact List.mem_cons_self
+    · rw [show (a == a') = false by simp [hq]] at h
+      exact List.mem_cons_of_mem _ (ih h)
+
+section Link
+
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {base : Nat → Option Nat} {TB : Nat} {c : Linked}
+
+theorem link_eq (h : link t ctx base TB = .ok c) :
+    ∃ text tr, layout t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) base TB ctx.funcs =
+      .ok (text, tr) ∧ c = { TB, text, tramps := tr } ∧
+      (∀ i ∈ text, i.valid t.xlen = true) ∧ (∀ e ∈ tr, e.2.valid t.xlen = true) ∧
+      (∀ e ∈ tr, e.1 + 4 < TB) ∧ (tr.map (·.1)).Nodup ∧ TB + 4 * text.length < 2 ^ t.xlen := by
+  unfold link at h
+  cases hl : layout t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) base TB ctx.funcs with
+  | error e => rw [hl] at h; cases h
+  | ok r =>
+    obtain ⟨text, tr⟩ := r
+    rw [hl] at h
+    simp only at h
+    split at h
+    · cases h
+    · next h1 =>
+      split at h
+      · cases h
+      · next h2 =>
+        split at h
+        · cases h
+        · next h3 =>
+          cases h
+          simp only [Bool.or_eq_true, Bool.not_eq_true', not_or, Bool.not_eq_false,
+            List.any_eq_true, not_exists, not_and] at h1
+          simp only [Bool.or_eq_true, Bool.not_eq_true', not_or, Bool.not_eq_false,
+            List.all_eq_true, decide_eq_true_eq] at h2
+          refine ⟨text, tr, rfl, rfl, ?_, ?_, ?_, ?_, by omega⟩
+          · intro i hi
+            have := h1.1 i hi
+            simpa using this
+          · intro e he
+            have := h1.2 e he
+            simpa using this
+          · intro e he
+            have := h2.1 e he
+            simpa using this
+          · simpa using h2.2
+
+/-- Every instruction of linked code is valid. -/
+theorem link_valid (h : link t ctx base TB = .ok c) {a : Nat} {i : Instr} (hc : c.code a = some i) :
+    i.valid t.xlen = true := by
+  obtain ⟨text, tr, _, rfl, hv1, hv2, -⟩ := link_eq h
+  unfold Linked.code at hc
+  split at hc
+  · split at hc
+    · exact hv1 i (List.mem_of_getElem? hc)
+    · cases hc
+  · exact hv2 _ (mem_of_lookup hc)
+
+/-- Where linked code puts a function: from `bf` in the text, node `n`'s
+items at `bf + nodeOff its n`, resolved, all below `2 ^ X`; its trampoline
+at the base `p` of its allocation, to its entry. -/
+theorem link_fun (h : link t ctx base TB = .ok c) {id : Nat} {f : Stk.FunDef}
+    (hm : (id, f) ∈ ctx.funcs) :
+    ∃ bf p, base id = some p ∧ TB ≤ bf ∧
+      (∀ n (hn : n < (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f).size) j
+        (hj : j < (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f)[n].length),
+        c.code (bf + nodeOff (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) n +
+            4 * j) =
+          some ((items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f)[n][j]
+            (fun m => bf + nodeOff (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) m)
+            (bf + nodeOff (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) n +
+              4 * j)) ∧
+        bf + nodeOff (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) n + 4 * j + 4 <
+          2 ^ t.xlen) ∧
+      (∀ e ∈ trampoline p
+          (bf + nodeOff (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) f.body.entry),
+        c.code e.1 = some e.2) := by
+  obtain ⟨text, tr, hl, rfl, -, -, hlo, hnd, hx⟩ := link_eq h
+  obtain ⟨k, p, hp, hc, ht⟩ := layout_fun hl hm
+  refine ⟨TB + 4 * k, p, hp, by omega, fun n hn j hj => ?_, fun e he => ?_⟩
+  · have hcn := code_node (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f)
+      (TB + 4 * k) hn hj
+    have hi : nodeOff (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) n / 4 + j <
+        (code (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) (TB + 4 * k)).length :=
+      (List.getElem?_eq_some_iff.1 hcn).1
+    have htx := hc _ hi
+    rw [hcn] at htx
+    have h4 : nodeOff (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) n % 4 = 0 := by
+      unfold nodeOff; omega
+    have hlt : k + (nodeOff (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) n / 4 + j)
+        < text.length := (List.getElem?_eq_some_iff.1 htx).1
+    refine ⟨?_, by omega⟩
+    unfold Linked.code
+    simp only
+    rw [ite_eq_left_of_eq_true _ _ (eq_true (by omega)), ite_eq_left_of_eq_true _ _ (eq_true (by omega))]
+    rw [show (TB + 4 * k + nodeOff (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) n +
+        4 * j - TB) / 4 =
+        k + (nodeOff (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) n / 4 + j) by omega]
+    exact htx
+  · have hmem := ht e he
+    have hlt := hlo e hmem
+    unfold Linked.code
+    simp only
+    rw [ite_eq_right_of_eq_false _ _ (eq_false (by omega))]
+    exact lookup_of_mem hnd hmem
+
+end Link
+
+end safecc.Compiler.EmitProof
