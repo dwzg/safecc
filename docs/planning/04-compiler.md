@@ -688,6 +688,9 @@ the instructions we emit (decision of 2026-12-11).
     - Every frame access lies in `[tp - S, tp)` while the frame is open,
       and every buffer access in the first `B` bytes from `gp`.
     - Jump-table values are `XLEN`-bit words.
+    - A `ret` does not return `sp`: it moves `sp` before it puts the
+      value in `a0`, while the source returns the register's value from
+      before the move.
 - **Values without a word.** Where the source's register holds no value
   (`undef`), the machine's holds 0. This is what start-up gives every
   register but `sp`, `gp` and `tp`. A `ret` without a value therefore
@@ -884,9 +887,11 @@ the instructions we emit (decision of 2026-12-11).
        - `jump`, `alloc`, `ldf`, `stf`, branches and jump tables
          (`EmitCtl`);
        - `copy`, byte by byte between places that are equal or apart
-         (`EmitCopy`).
+         (`EmitCopy`);
+       - a call node, which the machine stutters on, a `ret` node and the
+         caller's resumption (`EmitCall`).
 
        To do:
-       - calls and returns;
+       - the call state: the `jalr` and the trampoline;
        - start-up and the end;
        - the theorem.

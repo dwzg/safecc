@@ -333,7 +333,7 @@ the entry (the prologue, by `S`) and at the releases (by `-S`), and `gp`
 never; frame accesses stay in the frame and buffer accesses in the
 buffers; a copy is between places that are equal or apart, never two
 objects; loads and stores are of words; a jump table's values are
-`X`-bit words. -/
+`X`-bit words; a `ret` does not return `sp`, which it moves first. -/
 def instrOk (X : Nat) (dm : DataModel) (B : Nat) (S : Int) (entry : Bool) (i : Stk.Instr) :
     Bool :=
   (regs i).all (fun l => l < 32 && !owned l) &&
@@ -350,6 +350,7 @@ def instrOk (X : Nat) (dm : DataModel) (B : Nat) (S : Int) (entry : Bool) (i : S
       | .vstore k _ _ => (stOp X dm (.int k)).isSome
       | _ => true)
   | .jumpTable _ cases _ => cases.all fun (k, _) => k < 2 ^ X
+  | .ret _ t => t != some Stk.sp
   | .ldf d off _ => d != Stk.tp && d != Stk.gp && inFrame S off (dm.sizeofPointer)
   | .stf off _ _ => inFrame S off (dm.sizeofPointer)
   | .copy dst src n _ =>
