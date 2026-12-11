@@ -291,3 +291,16 @@ Wilke (ITP 2015), used for the idea only; the relations, the invariant
 lemmas were designed for this project against its own languages. No
 verified compiler's proofs were consulted.
 - **Added:** 2026-12-11.
+
+## Pass 8: objects on a stack (`safecc/C/Memory.lean` `Placement.stack`, `safecc/Compiler/Stk.lean`, `safecc/Compiler/Stack.lean`)
+
+The stack pointer in `sp` (`x2`) and the 16-byte alignment of objects
+follow the RISC-V ELF psABI (integer register convention and its stack
+alignment) and C17 §6.2.8p2 and §7.19p2 (`max_align_t`). Giving the
+compiled code's layout as an allocation oracle follows the plan of
+`docs/planning/04-compiler.md`, "Addresses", from the papers cited there.
+Computing a layout per node and checking it, rather than trusting the
+search that found it, follows the translation-validation approach of the
+pass 5 entry. The layout, the language and the translation were designed
+for this project; no other compiler's stack-layout pass was consulted.
+- **Added:** 2026-12-11.

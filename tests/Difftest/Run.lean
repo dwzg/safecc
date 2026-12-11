@@ -20,6 +20,9 @@ temporaries (pass 3). It writes each program as `DIR/<name>.c`, and writes
 
 open safecc safecc.C Difftest
 
+/-- The top of the stack for pass 8: below every device, on RV32 too. -/
+def stackTop : Nat := 2 ^ 31
+
 def describe : Except Stop Int → String
   | .ok v => s!"exit {v}"
   | .error (.ub u) => s!"UB {repr u} (C17 {u.clause})"
@@ -124,6 +127,21 @@ def main (args : List String) : IO UInt32 := do
           else
             IO.println s!"raw     FAIL {t.name}: got {describe rw}, interpreter {describe r}"
             failures := failures + 1
+          -- and with objects on a stack (pass 8), against the interpreter
+          -- with the stack allocation oracle
+          match Compiler.Stack.trProg Target.rv64 ap with
+          | .ok kp =>
+            let rsi := runProgram Target.rv64 t.prog (pf := Compiler.Stk.stackPlatform {} stackTop)
+            let rk := Compiler.Stk.runProgram Target.rv64 kp stackTop
+            if describe rk == describe rsi && describe rsi == describe r then
+              IO.println s!"stack   ok   {t.name}: {describe rk}"
+            else
+              IO.println s!"stack   FAIL {t.name}: got {describe rk}, interpreter {describe rsi} \
+                (with the default oracle {describe r})"
+              failures := failures + 1
+          | .error e =>
+            IO.println s!"stack   FAIL {t.name}: {e}"
+            failures := failures + 1
         | .error e =>
           IO.println s!"abi     FAIL {t.name}: {e}"
           failures := failures + 1
@@ -164,6 +182,20 @@ def main (args : List String) : IO UInt32 := do
               IO.println s!"raw32   ok   {t.name}: {describe rw32}"
             else
               IO.println s!"raw32   FAIL {t.name}: got {describe rw32}, interpreter {describe r32}"
+              failures := failures + 1
+            match Compiler.Stack.trProg Target.rv32 ap with
+            | .ok kp =>
+              let rsi32 := runProgram Target.rv32 t.prog
+                (pf := Compiler.Stk.stackPlatform {} stackTop)
+              let rk32 := Compiler.Stk.runProgram Target.rv32 kp stackTop
+              if describe rk32 == describe rsi32 && describe rsi32 == describe r32 then
+                IO.println s!"stack32 ok   {t.name}: {describe rk32}"
+              else
+                IO.println s!"stack32 FAIL {t.name}: got {describe rk32}, \
+                  interpreter {describe rsi32} (with the default oracle {describe r32})"
+                failures := failures + 1
+            | .error e =>
+              IO.println s!"stack32 FAIL {t.name}: {e}"
               failures := failures + 1
           | .error e =>
             IO.println s!"abi32   FAIL {t.name}: {e}"

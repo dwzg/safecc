@@ -113,6 +113,20 @@ def Placement.bump : Placement := fun slots _ align =>
     | some s => s.base + s.size + 1
     | none => 4096) align
 
+/-- The lowest base of a live allocation, or `top` rounded down to 16 if
+it is lower: the stack pointer of `Placement.stack`. -/
+def Placement.sp (top : Nat) (slots : List Slot) : Nat :=
+  slots.foldl (fun b s => if s.live then min b s.base else b) (top / 16 * 16)
+
+/-- A stack below `top`: each allocation just below the lowest live one, at
+least one byte away, and aligned to 16 bytes, the strictest alignment of a
+type (§6.2.8p2, `max_align_t` of §7.19p2). The lifetimes of automatic
+objects nest (§6.2.4p6), so they lie as on a stack, at offsets from a stack
+pointer that the compiled code can compute statically
+(`safecc.Compiler.Stack`). -/
+def Placement.stack (top : Nat) : Placement := fun slots size _ =>
+  (Placement.sp top slots - size - 1) / 16 * 16
+
 /-- The memory state. `allocs[i]` is the allocation with ID `i`. -/
 structure Mem where
   allocs : List Allocation

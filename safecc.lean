@@ -45,6 +45,8 @@ import safecc.Compiler.EraseRel
 import safecc.Compiler.EraseAct
 import safecc.Compiler.EraseStart
 import safecc.Compiler.EraseProof
+import safecc.Compiler.Stk
+import safecc.Compiler.Stack
 import safecc.Compiler.Registerise
 import safecc.Compiler.RegMem
 import safecc.Compiler.RegAct

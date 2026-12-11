@@ -434,25 +434,49 @@ different machine:
   (`safecc.Compiler.Erase.erase_correct`); start-up gives the invariant
   (`EraseStart`).
 
-## Pass 8: Stack (planned)
+## Pass 8: Stack
 
-- **Addresses.** The compiled code implements one particular allocation
-  oracle: each object goes just below the lowest live one, as on a stack,
-  aligned to 16 bytes (`max_align_t`) and at least one byte away. The
-  source run under that oracle has exactly the target's addresses; the
-  theorem is used for that oracle. With objects aligned to 16 bytes, the
-  offset of each variable from the function's frame base is static, so
-  `la` becomes an addition to a stack pointer. The scopes at each node are
-  computed statically and checked, as the allocation of pass 5 is.
-- **Out of memory.** The oracle refuses to go below a floor, below which
-  the frames of pass 9 lie. The first theorem assumes the source does not
-  run out of memory; the plan is to check the stack pointer at each
-  allocation and fail exactly where the source does.
-- **Functions.** A function's allocation is one byte; its address is where
-  a jump to its code lies.
-- **Aggregates.** A struct value in a register (`agg`) has no RISC-V
-  counterpart: struct locations get space on the objects' stack, and loads
-  and stores of a struct become copies.
+- **The oracle.** The compiled code implements one particular allocation
+  oracle, `Placement.stack top`: each object goes just below the lowest
+  live one, at least one byte away and aligned to 16 bytes (the alignment
+  of `max_align_t`), the first one below `top`. Start-up uses it too, so
+  static objects and functions lie just below `top`. The source run under
+  that oracle has exactly the target's addresses; the theorem is used for
+  that oracle.
+- **The language.** `safecc.Compiler.Stk` runs on the raw machine's memory
+  and values. Register `sp` (`x2`, which the allocator never uses) holds
+  the address of the lowest automatic object. `alloc n` moves it down,
+  `jump n s` and `ret n t` move it back up; an activation has no
+  variables, scopes or parameters any more. The machine keeps the slots of
+  start-up's allocations, and only those, to find a function by its
+  address.
+- **Static offsets.** An object of `s` bytes takes `room s` bytes (`s + 1`
+  rounded up to 16), whatever the stack pointer, since the stack pointer
+  stays a multiple of 16. So at each node the offset of each variable
+  below the function's frame base (the stack pointer at its entry) is
+  static. The translation `safecc.Compiler.Stack` computes a *layout* per
+  node (variables and offsets, the bytes of each open block, the depth in
+  use) by a search from the entry and checks it, as pass 5 checks its
+  allocation: the entry has the parameters' layout and every successor has
+  the layout its predecessor's instruction leads to. `la` of a variable in
+  scope becomes `alui add d sp off`; a prologue allocates the parameters
+  and stores the arguments from `a0`, `a1`, ….
+- **Out of memory.** `alloc` fails where the source does: when the lowest
+  object would lie in the first page. Pass 9 puts the frames' stack below
+  a floor and moves this limit up to it.
+- **Simulation (planned).** Registers and memory bytes equal, except `sp`,
+  which holds the source oracle's stack pointer (`Placement.sp`); each
+  activation's frame base is the stack pointer at its entry, and the
+  source's variables lie at their layout's offsets below it. The live
+  automatic objects of all activations lie in nested blocks below the
+  lowest start-up allocation, so closing a block brings the oracle's
+  stack pointer back up by the block's bytes. One source step is one
+  target step, except a call, which the prologue follows.
+- **Aggregates (planned).** A struct value in a register (`agg`) has no
+  RISC-V counterpart: struct locations get space on the objects' stack,
+  and loads and stores of a struct become copies.
+- **Functions (planned).** A function's allocation is one byte; its
+  address is where a jump to its code lies.
 
 ## Pass 9: Frames (planned)
 
@@ -547,3 +571,9 @@ OSDI 2014): no store to an object can reach a return address.
    `EraseRel`, the primitive actions in `EraseAct`, start-up in
    `EraseStart` and the growth of the trace in `RawGrows`), and the seven
    passes composed (`safecc.Compiler.Pipeline.toRaw_correct`).
+10. Pass 8 (Stack). Done: the stack oracle `Placement.stack`, the language
+   `safecc.Compiler.Stk` and the translation `safecc.Compiler.Stack` with
+   its layout check, tested on the corpus on RV64 and RV32 against the
+   interpreter with the stack oracle, and on a program whose exit status
+   depends on addresses (`safecc_tests/Placement.lean`). Open: the
+   simulation proof, aggregates out of registers.

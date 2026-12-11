@@ -113,7 +113,12 @@ def kill (m : Mem) (id : AllocId) : Mem :=
 
 end Mem
 
-variable (ctx : Ctx Graph)
+section Actions
+
+/-! The primitive actions do not look at function bodies: they serve every
+language from this one on. -/
+
+variable {B : Type} (ctx : Ctx B)
 
 /-- `XLEN`. -/
 def xlen : Nat := 8 * ctx.dm.sizeofPointer
@@ -213,7 +218,7 @@ def funcVal (f : Ident) : Act Nat :=
 
 /-- The function at address `a`: the one whose allocation starts there
 (§6.5.2.2p1). -/
-def lookupFun (a : Nat) : Act FunDef := do
+def lookupFun (a : Nat) : Act (Fun B) := do
   let m ← get
   match ctx.funcs.find? fun (id, _) => (m.slots[id]?.map (·.base)) == some a with
   | some (_, f) => pure f
@@ -271,7 +276,7 @@ def bindParams (params : List (Ident × CType)) (vs : List Val) : Act (Env × Li
 /-- The value a function returns, in a register (`Interp.leaveFun`, then
 `Sel.ofValue`): the register's value as the return type, or, without one,
 no value (`0` for `main`, §5.1.2.2.3; §6.8.6.4p3). -/
-def leaveFun (fd : FunDef) (ids : List AllocId) (t : Option Val) : Act Val := do
+def leaveFun (fd : Fun B) (ids : List AllocId) (t : Option Val) : Act Val := do
   killAll ids
   match t with
   | some (.int n) =>
@@ -284,7 +289,11 @@ def leaveFun (fd : FunDef) (ids : List AllocId) (t : Option Val) : Act Val := do
     else if fd.name == ctx.mainName then pure (.int 0)
     else pure .undef
 
+end Actions
+
 /-! ## The machine -/
+
+variable (ctx : Ctx Graph)
 
 /-- An activation: as in the calling-convention language, with the
 variables' addresses. -/

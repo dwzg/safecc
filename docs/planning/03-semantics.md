@@ -101,6 +101,9 @@ stated against the semantics defined here.
      integer-to-pointer casts are deterministic.
    - The default oracle (`Placement.bump`) places each allocation above
      the previous one, from address 4096; the test corpus runs with it.
+   - The stack oracle (`Placement.stack top`) places each allocation just
+     below the lowest live one, aligned to 16, from `top` down. It is the
+     oracle the compiled code implements (`04-compiler.md`, pass 8).
    - Allocation IDs are never reused. A pointer to a dead object keeps its
      provenance and is detected on use.
    - **Pointer subtraction is computed in `ptrdiff_t`.** Besides the
