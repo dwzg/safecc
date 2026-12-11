@@ -4,7 +4,8 @@
 # Run-time differential test. Each corpus program (tests/Difftest/Programs.lean):
 #   1. runs in safecc's reference interpreter, which must give the expected
 #      outcome;
-#   2. is printed as C. Defined programs are compiled with gcc and clang
+#   2. has its RISC-V code (compiler pass 10) assembled by llvm-mc, if present;
+#   3. is printed as C. Defined programs are compiled with gcc and clang
 #      (-O0 and -O2, -funsigned-char to match the RISC-V LP64 data model) and
 #      must exit with the same status. UB programs whose UB a sanitizer can see
 #      must fail under gcc -fsanitize=address,undefined.
@@ -16,6 +17,24 @@ dir="$(mktemp -d)"
 trap 'rm -rf "$dir"' EXIT
 
 lake exe difftest-run "$dir"
+
+# The RISC-V code of pass 10 must assemble: every instruction exists and its
+# immediates fit their fields.
+LLVM_MC="${LLVM_MC:-llvm-mc}"
+if command -v "$LLVM_MC" >/dev/null 2>&1; then
+  n=0
+  for pair in "rv64 riscv64" "rv32 riscv32"; do
+    set -- $pair
+    for s in "$dir"/*."$1".s; do
+      [ -e "$s" ] || continue
+      "$LLVM_MC" -triple="$2" -mattr=+m -filetype=obj -o /dev/null "$s"
+      n=$((n + 1))
+    done
+  done
+  echo "asm     ok   $n listings assembled by $LLVM_MC"
+else
+  echo "asm     skip $LLVM_MC not found"
+fi
 
 compilers=()
 for c in gcc clang; do command -v "$c" >/dev/null 2>&1 && compilers+=("$c"); done

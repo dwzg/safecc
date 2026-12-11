@@ -15,6 +15,9 @@ temporaries (pass 3). It writes each program as `DIR/<name>.c`, and writes
 * `<name> exit <status mod 256>`;
 * `<name> ub <reason> <sanitizer: yes|no>`.
 
+It also writes the RISC-V code of pass 10 as `DIR/<name>.rv64.s` and
+`DIR/<name>.rv32.s`, which `scripts/difftest-run.sh` assembles.
+
 `scripts/difftest-run.sh` then compiles and runs the C files.
 -/
 
@@ -35,6 +38,25 @@ def runFrames (t : Target) (gp fp : Compiler.Stk.Program) :
   let fb := Compiler.Frame.roundUp 16 (stackTop + Compiler.Frame.bufEnd gp)
   (Compiler.Stk.runProgram t gp stackTop (pf := pf) (strict := true),
     Compiler.Stk.runProgram t fp stackTop (pf := pf) (strict := true) (frames := some fb))
+
+/-- Run the RISC-V code of pass 10 (`Compiler.Emit`) for `fp`, the output of
+pass 9 for `gp`, on the platform of `runFrames`, with the text above the
+frames. Compare with `rf`, the run of `fp` on the stack-pointer machine:
+the result, and whether they agree (a failing `rf` puts no obligation on
+the code). -/
+def runEmit (t : Target) (gp fp : Compiler.Stk.Program) (rf : Except Stop Int) :
+    String × Bool × String :=
+  let pf : Platform := { frame := Compiler.Frame.sizes t gp, frameRoom := frameRoom }
+  let fb := Compiler.Frame.roundUp 16 (stackTop + Compiler.Frame.bufEnd gp)
+  let tb := Compiler.Frame.roundUp 16 (fb + frameRoom)
+  let listing := match Compiler.Emit.linkProgram t fp stackTop tb pf with
+    | .ok (_, _, _, c) => c.listing
+    | .error _ => ""
+  match Compiler.Emit.runProgram t fp stackTop fb tb 100000000 pf, rf with
+  | .ok (v, _), .ok w => (s!"exit {v}", v == w, listing)
+  | .ok (v, _), .error _ => (s!"exit {v}", true, listing)
+  | .error e, .ok _ => (e, false, listing)
+  | .error e, .error _ => (e, true, listing)
 
 def describe : Except Stop Int → String
   | .ok v => s!"exit {v}"
@@ -163,6 +185,12 @@ def main (args : List String) : IO UInt32 := do
                   let (rgf, rf) := runFrames Target.rv64 gp fp
                   if describe rf == describe rgf && describe rgf == describe rg then
                     IO.println s!"frame   ok   {t.name}: {describe rf}"
+                    let (re, ok, asm) := runEmit Target.rv64 gp fp rf
+                    IO.FS.writeFile s!"{dir}/{t.name}.rv64.s" asm
+                    if ok then IO.println s!"emit    ok   {t.name}: {re}"
+                    else
+                      IO.println s!"emit    FAIL {t.name}: got {re}, frame {describe rf}"
+                      failures := failures + 1
                   else
                     IO.println s!"frame   FAIL {t.name}: got {describe rf}, agg {describe rgf} \
                       (without a budget {describe rg})"
@@ -241,6 +269,12 @@ def main (args : List String) : IO UInt32 := do
                     let (rgf, rf) := runFrames Target.rv32 gp fp
                     if describe rf == describe rgf && describe rgf == describe rg32 then
                       IO.println s!"frame32 ok   {t.name}: {describe rf}"
+                      let (re, ok, asm) := runEmit Target.rv32 gp fp rf
+                      IO.FS.writeFile s!"{dir}/{t.name}.rv32.s" asm
+                      if ok then IO.println s!"emit32  ok   {t.name}: {re}"
+                      else
+                        IO.println s!"emit32  FAIL {t.name}: got {re}, frame {describe rf}"
+                        failures := failures + 1
                     else
                       IO.println s!"frame32 FAIL {t.name}: got {describe rf}, \
                         agg {describe rgf} (without a budget {describe rg32})"

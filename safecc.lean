@@ -14,6 +14,7 @@ import safecc.C.Events
 import safecc.Compiler.Behaviour
 import safecc.Rv.Instr
 import safecc.Rv.Exec
+import safecc.Rv.Print
 import safecc.Compiler.Source
 import safecc.Compiler.Flat
 import safecc.Compiler.Flatten
@@ -78,6 +79,7 @@ import safecc.Compiler.FrameCtl
 import safecc.Compiler.FrameCopy
 import safecc.Compiler.FrameSim
 import safecc.Compiler.FrameStart
+import safecc.Compiler.Emit
 import safecc.Compiler.Registerise
 import safecc.Compiler.RegMem
 import safecc.Compiler.RegAct

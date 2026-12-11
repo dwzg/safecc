@@ -611,7 +611,7 @@ OSDI 2014): no store to an object can reach a return address.
   and start-up in `FrameStart`. The check also rejects two functions of
   the same name, so that `Frame.sizes` gives each its own frame size.
 
-## Pass 10: Emit (planned)
+## Pass 10: Emit (in progress)
 
 Pass 10 turns the stack-pointer language, after pass 9, into RISC-V
 instructions, and proves them against a machine model of RISC-V. The Sail
@@ -692,10 +692,15 @@ the instructions we emit (decision of 2026-12-11).
       `ra`.
   - *Copies.* `copy` becomes byte loads and stores through `t4`, with `ra`
     as the address scratch.
-  - *Assembly and linking.* The pass emits symbolic assembly. *Linking*
-    resolves labels with the addresses start-up gives the objects and
-    functions and with the text base `TB`. The proof is about the linked
-    program; the driver prints the symbolic one as GNU assembly.
+  - *Linking.* The expansions' lengths do not depend on addresses, so
+    `Emit.link` lays out each function's code from the text base `TB`,
+    then resolves the jumps between nodes and puts in the addresses that
+    start-up gives objects and functions (`li` of the address). It refuses
+    code with an instruction whose immediates do not fit
+    (`Rv.Instr.valid`), so the proof needs no range argument. The proof is
+    about the linked code; `Linked.listing` prints it as assembly text,
+    which the tests assemble with `llvm-mc`. Symbolic assembly for a
+    system linker comes later.
 - **Placement.** The text region, the buffers from `gp` and the frames from
   `FB` lie apart from the objects and from every device region. The
   theorem assumes this of `TB`, `top` and `FB`.
@@ -833,7 +838,9 @@ the instructions we emit (decision of 2026-12-11).
        `LTS.mapEvents`, so that `FwdSim` applies unchanged);
     4. the machine model `safecc.Rv`, with unit tests (done:
        `safecc_tests/Rv.lean`);
-    5. the translation, its check, linking and the assembly printer,
-       tested on the corpus on the model against the interpreter and
-       assembled by clang;
+    5. the translation, its check, linking and the assembly printer
+       (done: `safecc.Compiler.Emit`, `safecc.Rv.Print`), tested on the
+       corpus on RV64 and RV32 on the model against the frames pass,
+       with the listings assembled by `llvm-mc`, and on a device program
+       (`safecc_tests/Emit.lean`);
     6. the proof, and the ten passes composed.
