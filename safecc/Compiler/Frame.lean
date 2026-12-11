@@ -262,10 +262,13 @@ def sizes (t : safecc.Target) (prog : Stk.Program) (name : Ident) : Nat :=
   | none => 0
 
 /-- Translate a program for target `t`, or say which function the
-translation does not support. -/
+translation does not support. The functions must have distinct names, so
+that `sizes` gives each its own frame size (§6.9p5: an external definition
+is unique). -/
 def trProg (t : safecc.Target) (prog : Stk.Program) : Except String Stk.Program :=
   let w := t.dataModel.sizeofPointer
   let r := room w prog
+  if !(prog.funs.map (·.name)).Nodup then .error "frame: two functions share a name" else
   match prog.funs.find? fun f => !funOk f.body with
   | some f => .error s!"frame: {f.name} names a reserved register or a frame"
   | none => .ok { prog with funs := prog.funs.map fun f =>

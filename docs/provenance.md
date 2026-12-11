@@ -344,3 +344,21 @@ stack-space bounds for C programs" (PLDI 2014). The counter in the memory,
 where the charge happens (finding the called function, giving the frame
 back on return) and the platform fields were designed for this project.
 - **Added:** 2026-12-11.
+
+## Pass 9: frames (`safecc/Compiler/Frame.lean` to `FrameStart.lean`)
+
+Putting the slots of every activation and its return address on a second
+stack, apart from the objects' stack, follows the safe stack of Kuznetsov
+et al., "Code-Pointer Integrity" (OSDI 2014). The use of `tp` (`x4`) as
+the frames' pointer and `t5`/`t6` (`x30`/`x31`) as scratch registers, and
+the 16-byte rounding of a frame, follow the RISC-V ELF psABI (integer
+register convention and stack alignment). Frame sizes are the costs the
+platform charges calls, as in the entry on frames of calls in the
+semantics. The layout, the expansions and the check were designed for this
+project; no other compiler's frame-layout pass was consulted. The
+simulation proof uses the forward-simulation method of the pass 1 entry;
+a source node is matched by up to four target steps. The relation of
+registers, slots and frame bytes, and the lemmas, were designed for this
+project against its own languages. No verified compiler's proofs were
+consulted.
+- **Added:** 2026-12-11.

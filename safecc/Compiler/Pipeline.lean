@@ -8,6 +8,7 @@ import safecc.Compiler.CallConvProof
 import safecc.Compiler.EraseProof
 import safecc.Compiler.StackProof
 import safecc.Compiler.AggProof
+import safecc.Compiler.FrameStart
 
 /-!
 # The passes so far, composed
@@ -29,7 +30,10 @@ objects at offsets from a stack pointer; its theorem holds for the stack
 allocation oracle (`Placement.stack`), when the scopes of every function
 nest, which it checks. Its second part (`Agg`) moves struct values out of
 registers into buffers from `gp`; its theorem holds when its check accepts
-every function.
+every function. Pass 9 (`Frame`) puts the slots of every activation in its
+frame, on a stack from `tp`; its theorem holds when the platform charges
+every call its function's frame size (`Frame.sizes`), and the frames fit
+the address space.
 -/
 
 namespace safecc.Compiler.Pipeline
@@ -315,6 +319,50 @@ theorem toAgg_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
       (Stk.strictLts actx).Observes s0 tr) := by
   obtain ⟨h1, s1, t1, d1, o1⟩ := toStk_correct ht hsup habi hstk h hsafe
   obtain ⟨h2, s2, t2, d2, o2⟩ := AggProof.agg_correct hagg h1 s1
+  exact ⟨h2, s2, fun v tr => (t1 v tr).trans (t2 v tr), d1.trans d2,
+    fun tr => (o1 tr).trans (o2 tr)⟩
+
+/-- Passes 1 to 9: the slots of every activation in its frame. Fails if a
+check of passes 5, 6, 8 or 9 fails. -/
+def toFrame (t : safecc.Target) (prog : Program) : Except String Stk.Program :=
+  toAgg t prog >>= Frame.trProg t
+
+/-- **Passes 1 to 9 are correct** on the supported targets, for programs
+pass 4 supports, when the checks of passes 5, 6, 8 and 9 succeed, with the
+stack allocation oracle below `top` and the platform charging every call
+its function's frame size: the program of `toFrame` runs on the stack-pointer
+machine as that of `toAgg` does, with `tp` holding `FB`, at or above the
+end of the buffers, where the frames start (`Stk.runProgram`). If the C
+program does not fail, then neither does the machine run strictly; it
+terminates exactly when the C program does, with the same exit status and
+trace, and otherwise produces the same trace prefixes. -/
+theorem toFrame_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
+    {prog'' progA progF : Stk.Program} {pf : Platform} {top FB : Nat} {ctx : Ctx safecc.C.Stmt}
+    {m : Mem} {p : Pointer} (ht : t ∈ safecc.Target.all)
+    (hsup : Select.supported t (toCfgReg prog) = true)
+    (habi : toAbi t prog = .ok prog') (hstk : Stack.trProg t prog' = .ok prog'')
+    (hagg : Agg.trProg t prog'' = .ok progA) (hfr : Frame.trProg t progA = .ok progF)
+    (hpf : pf.frame = Frame.sizes t progA) (hfb : top + Frame.bufEnd progA ≤ FB)
+    (hX : FB + pf.frameRoom < 2 ^ t.xlen)
+    (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p))
+    (hsafe : (cLTS ctx).Safe (.call mainType (.ptr p) [] [], m)) :
+    let sz := Stack.sizeOf t prog''.composites
+    let actx := AggProof.tctx sz (Agg.maxSize sz prog''.composites)
+      (StackProof.tctx (Stack.sizeOf t prog'.composites) (abiCtx t ctx))
+    let fctx := FrameProof.fctx actx (Frame.room t.dataModel.sizeofPointer progA)
+    let s0 : Stk.State × Raw.Mem := (.call mainType (.int p.addr)
+      (((Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))).set Stk.gp (.int top)).set
+        Stk.tp (.int FB)) [],
+      Stk.initMem m (Placement.sp top m.slots))
+    startProgram t progF (Stk.stackPlatform pf top) = .ok (fctx, m, p) ∧
+    (Stk.strictLts fctx).Safe s0 ∧
+    (∀ v tr, (cLTS ctx).Terminates (.call mainType (.ptr p) [] [], m) v tr ↔
+      (Stk.strictLts fctx).Terminates s0 v tr) ∧
+    ((cLTS ctx).Diverges (.call mainType (.ptr p) [] [], m) ↔ (Stk.strictLts fctx).Diverges s0) ∧
+    (∀ tr, (cLTS ctx).Observes (.call mainType (.ptr p) [] [], m) tr ↔
+      (Stk.strictLts fctx).Observes s0 tr) := by
+  obtain ⟨h1, s1, t1, d1, o1⟩ := toAgg_correct ht hsup habi hstk hagg h hsafe
+  obtain ⟨h2, s2, t2, d2, o2⟩ := FrameProof.frame_correct ht hfr hpf hfb hX h1 s1
   exact ⟨h2, s2, fun v tr => (t1 v tr).trans (t2 v tr), d1.trans d2,
     fun tr => (o1 tr).trans (o2 tr)⟩
 

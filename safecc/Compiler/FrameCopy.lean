@@ -105,7 +105,7 @@ theorem access_ok {a n : Nat} {M M1 : Raw.Mem} {u : Unit} (h : Raw.access a n M 
 
 /-- The address of a place in memory, from the target's registers. -/
 theorem memAddr_eq {R RT : Raw.Regs} {a : Stk.Activation} {A : Stk.Activation}
-    (hA : A.slots = Raw.Regs.init) {t t' : Nat} (ht' : t' < 32) {off : Int}
+    {t t' : Nat} (ht' : t' < 32) {off : Int}
     (hv : RT t' = Raw.view R a.slots t) :
     Stk.memAddr (fctx ctx r) (Raw.view RT A.slots) t' off = Stk.memAddr ctx (Raw.view R a.slots) t off := by
   simp only [Stk.memAddr, Raw.view, ht', ↓reduceIte, hv]
@@ -140,7 +140,7 @@ theorem read_place {a : Stk.Activation} {R RT : Raw.Regs} {M : Raw.Mem} {F : Nat
     have hv := hlx hw
     have hw' : (Raw.view RT A.slots t').isWord = true := by rw [view_low ht', hv]; exact hw
     rw [AggProof.readPlace_mem (fctx ctx r) hw' (by
-      rw [memAddr_eq hA ht' hv, AggProof.mixB_canAccess]; exact hc), memAddr_eq hA ht' hv,
+      rw [memAddr_eq ht' hv, AggProof.mixB_canAccess]; exact hc), memAddr_eq ht' hv,
       AggProof.mixB_read (AggProof.fits_access hfit hc)]
   | buf off =>
     rw [AggProof.readPlace_buf ctx (r := Raw.view R a.slots) (g := top)
@@ -210,11 +210,11 @@ theorem write_place {a : Stk.Activation} {R RT : Raw.Regs} {stk STK : List Stk.A
     have hw' : (Raw.view RT A.slots t').isWord = true := by rw [view_low ht', hv]; exact hw
     have hlow := AggProof.fits_access hfit hc
     refine ⟨_, AggProof.writePlace_mem (fctx ctx r) hw' (by
-      rw [memAddr_eq hA ht' hv, AggProof.mixB_canAccess]; exact hc), ⟨F, ?_⟩, ?_, ?_⟩
-    · rw [memAddr_eq hA ht' hv]; exact AggProof.mixB_write hlow
-    · rw [memAddr_eq hA ht' hv, AggProof.mixB_write hlow]
+      rw [memAddr_eq ht' hv, AggProof.mixB_canAccess]; exact hc), ⟨F, ?_⟩, ?_, ?_⟩
+    · rw [memAddr_eq ht' hv]; exact AggProof.mixB_write hlow
+    · rw [memAddr_eq ht' hv, AggProof.mixB_write hlow]
       exact (hfs.agree fun y hy _ => high_eq (Nat.le_trans hFB hy)).congr rfl rfl
-    · rw [memAddr_eq hA ht' hv, AggProof.mixB_write hlow]
+    · rw [memAddr_eq ht' hv, AggProof.mixB_write hlow]
       exact hsk.agree fun y hy _ => high_eq hy
   | buf off =>
     rw [AggProof.writePlace_buf ctx (g := top) hR.gp off bs M] at h

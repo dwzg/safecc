@@ -81,10 +81,18 @@ theorem AI.readOnly {top : Nat} {m : Mem} (h : AI top m) (id : AllocId) :
     AI top { m with allocs := m.allocs.modify id fun a => { a with readOnly := true } } :=
   ⟨h.place, by rw [Erase.slots_readOnly]; exact h.align, by rw [Erase.slots_readOnly]; exact h.below⟩
 
-theorem startup_ai {dm : safecc.C.DataModel} {xlen : Nat} {cs : List safecc.C.CompositeDef}
+/-- An invariant of start-up: one that holds of the empty memory and that
+allocation, stores and making objects read-only keep (§5.1.2, §6.7.9p10). -/
+theorem startup_inv {dm : safecc.C.DataModel} {xlen : Nat} {cs : List safecc.C.CompositeDef}
     {gs : List safecc.C.GlobalVar} {fs : List Ident} {pf : Platform} {r : safecc.C.Startup}
-    {top : Nat} (hp : pf.place = Placement.stack top)
-    (h : safecc.C.startup dm xlen cs gs fs pf = .ok r) : AI top r.mem := by
+    (P : Mem → Prop) (h0 : ∀ l, P { Mem.empty xlen pf.place with limit := l })
+    (ha : ∀ {m m' : Mem} {kind : safecc.C.AllocKind} {s a : Nat} {ro : Bool}
+      {init : List MemByte} {id : AllocId}, P m → m.alloc kind s a ro init = some (m', id) → P m')
+    (hs : ∀ {m m' : Mem} {p : Pointer} {bs : List MemByte} {al : Nat},
+      P m → m.storeBytes p bs al = .ok m' → P m')
+    (hr : ∀ {m : Mem} (id : AllocId), P m →
+      P { m with allocs := m.allocs.modify id fun a => { a with readOnly := true } })
+    (h : safecc.C.startup dm xlen cs gs fs pf = .ok r) : P r.mem := by
   unfold safecc.C.startup at h
   simp only [bind, Except.bind] at h
   split at h
@@ -94,66 +102,95 @@ theorem startup_ai {dm : safecc.C.DataModel} {xlen : Nat} {cs : List safecc.C.Co
   split at h
   · cases h
   rename_i v1 hv1
-  have g1 : AI top v1.1 := by
-    refine RegStart.forIn_inv gs (fun s => AI top s.1) ?_ _ _
-      ⟨hp, fun a ha => by simp [Mem.empty, Mem.slots] at ha,
-        fun a ha => by simp [Mem.empty, Mem.slots] at ha⟩ hv1
-    intro g s r hs hf
+  have g1 : P v1.1 := by
+    refine RegStart.forIn_inv gs (fun s => P s.1) ?_ _ _ (h0 _) hv1
+    intro g s r hs' hf
     split at hf
     · split at hf
       · rename_i m' id hal
         cases hf
-        exact hs.alloc hal
+        exact ha hs' hal
       · cases hf
     · cases hf
   split at h
   · cases h
   rename_i v2 hv2
-  have g2 : AI top v2.1 := by
-    refine RegStart.forIn_inv fs (fun s => AI top s.1) ?_ _ _ g1 hv2
-    intro f s r hs hf
+  have g2 : P v2.1 := by
+    refine RegStart.forIn_inv fs (fun s => P s.1) ?_ _ _ g1 hv2
+    intro f s r hs' hf
     split at hf
     · rename_i m' id hal
       cases hf
-      exact hs.alloc hal
+      exact ha hs' hal
     · cases hf
   split at h
   · cases h
   rename_i v3 hv3
-  have g3 : AI top v3 := by
-    refine RegStart.forIn_inv gs (fun s => AI top s) ?_ _ _ g2 hv3
-    intro g s r hs hf
+  have g3 : P v3 := by
+    refine RegStart.forIn_inv gs (fun s => P s) ?_ _ _ g2 hv3
+    intro g s r hs' hf
     split at hf
     · split at hf
       · cases hf
       · rename_i m' hin
         cases hf
-        refine RegStart.forIn_inv g.init (fun s => AI top s) ?_ _ _ hs hin
+        refine RegStart.forIn_inv g.init (fun s => P s) ?_ _ _ hs' hin
         intro item s1 r1 hs1 hf1
         split at hf1
         · rename_i m2 hm2
           cases hf1
           split at hm2
-          · exact hs1.store hm2
+          · exact hs hs1 hm2
           · split at hm2
-            · exact hs1.store hm2
+            · exact hs hs1 hm2
             · cases hm2
         · cases hf1
     · cases hf
   split at h
   · cases h
   rename_i v4 hv4
-  have g4 : AI top v4 := by
-    refine RegStart.forIn_inv gs (fun s => AI top s) ?_ _ _ g3 hv4
-    intro g s r hs hf
+  have g4 : P v4 := by
+    refine RegStart.forIn_inv gs (fun s => P s) ?_ _ _ g3 hv4
+    intro g s r hs' hf
     split at hf
     · split at hf
       · cases hf
-        exact hs.readOnly _
-      · cases hf; exact hs
-    · cases hf; exact hs
+        exact hr _ hs'
+      · cases hf; exact hs'
+    · cases hf; exact hs'
   cases h
   exact g4
+
+theorem startup_ai {dm : safecc.C.DataModel} {xlen : Nat} {cs : List safecc.C.CompositeDef}
+    {gs : List safecc.C.GlobalVar} {fs : List Ident} {pf : Platform} {r : safecc.C.Startup}
+    {top : Nat} (hp : pf.place = Placement.stack top)
+    (h : safecc.C.startup dm xlen cs gs fs pf = .ok r) : AI top r.mem :=
+  startup_inv (AI top)
+    (fun _ => ⟨hp, fun a ha => by simp [Mem.empty, Mem.slots] at ha,
+      fun a ha => by simp [Mem.empty, Mem.slots] at ha⟩)
+    AI.alloc AI.store (fun id h => h.readOnly id) h
+
+/-- Start-up leaves no frames in use (pass 9). -/
+theorem startup_frames {dm : safecc.C.DataModel} {xlen : Nat} {cs : List safecc.C.CompositeDef}
+    {gs : List safecc.C.GlobalVar} {fs : List Ident} {pf : Platform} {r : safecc.C.Startup}
+    (h : safecc.C.startup dm xlen cs gs fs pf = .ok r) : r.mem.frames = 0 := by
+  refine startup_inv (fun m => m.frames = 0) (fun _ => rfl) ?_ ?_ (fun _ h => h) h
+  · intro m m' _ _ _ _ _ _ hm hal
+    unfold Mem.alloc at hal
+    dsimp only at hal
+    split at hal
+    · cases hal; exact hm
+    · cases hal
+  · intro m m' _ _ _ hm hst
+    unfold Mem.storeBytes at hst
+    simp only [bind, Except.bind] at hst
+    split at hst
+    · cases hst
+    · split at hst
+      · cases hst
+      · split at hst
+        · cases hst
+        · cases hst; exact hm
 
 /-- What start-up gives the proof of pass 8. -/
 theorem start_stack {B : Type} {t : safecc.Target} {prog : Prog B} {pf : Platform}

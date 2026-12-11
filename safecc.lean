@@ -75,6 +75,7 @@ import safecc.Compiler.FrameMv
 import safecc.Compiler.FrameCtl
 import safecc.Compiler.FrameCopy
 import safecc.Compiler.FrameSim
+import safecc.Compiler.FrameStart
 import safecc.Compiler.Registerise
 import safecc.Compiler.RegMem
 import safecc.Compiler.RegAct

@@ -543,7 +543,7 @@ different machine:
 - **Functions (planned).** A function's allocation is one byte; its
   address is where a jump to its code lies.
 
-## Pass 9: Frames (in progress)
+## Pass 9: Frames (done)
 
 Stack slots, the save slots of callee-saved registers and return
 addresses go into frames on a second stack, separate from the objects'
@@ -599,6 +599,16 @@ OSDI 2014): no store to an object can reach a return address.
   `main` that returns no value is stuck, while the target returns the word
   it happens to hold, so a simulation need not agree on finality at stuck
   source states (`FwdSim.final`; done).
+- **The proof** (`safecc.Compiler.FrameProof.frame_correct`; done). The
+  source and the target both run strictly. A target register agrees with
+  the source's where the source holds a word; the slots of every
+  activation, suspended ones included, are in the bytes of its frame
+  (`FrameRel`), and the target memory is the source's with the frames'
+  bytes above `FB` (`FrameMem`). Every expansion is proved once per kind
+  of instruction (`FrameOp`, `FrameMv`, `FrameCtl`, `FrameCopy`), from the
+  steps of `FrameStep` and `FrameRun`; the simulation is in `FrameSim`
+  and start-up in `FrameStart`. The check also rejects two functions of
+  the same name, so that `Frame.sizes` gives each its own frame size.
 
 ## Order of work
 
@@ -700,3 +710,10 @@ OSDI 2014): no store to an object can reach a return address.
    RV32, with the simulation proof
    (`safecc.Compiler.AggProof.agg_correct`) and the passes composed
    (`safecc.Compiler.Pipeline.toAgg_correct`).
+11. Pass 9 (Frame). Done: the frame instructions of `Stk` (`ldf`, `stf`,
+   `Place.frame`), the translation `safecc.Compiler.Frame` with its check,
+   tested on the corpus on RV64 and RV32 against the interpreter with the
+   frame budget, the simulation proof
+   (`safecc.Compiler.FrameProof.frame_correct`) and the nine passes
+   composed (`safecc.Compiler.Pipeline.toFrame_correct`, on a platform
+   that charges every call its function's frame size).
