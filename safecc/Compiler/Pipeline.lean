@@ -288,7 +288,8 @@ supported targets, for programs pass 4 supports, when the checks of passes
 stack allocation oracle below `top`: the program of `toAgg` runs on the
 stack-pointer machine as that of `toStk` does, with `gp` holding `top`,
 above which lie the buffers of struct values (`Stk.runProgram`). If the C
-program does not fail, then neither does the machine, which terminates
+program does not fail, then neither does the machine, even run strictly
+(`Stk.strictLts`: no register receives a struct value); it terminates
 exactly when the C program does, with the same exit status and trace, and
 otherwise produces the same trace prefixes. -/
 theorem toAgg_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
@@ -306,12 +307,12 @@ theorem toAgg_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
       ((Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))).set Stk.gp (.int top)) [],
       Stk.initMem m (Placement.sp top m.slots))
     startProgram t progA (Stk.stackPlatform pf top) = .ok (actx, m, p) ∧
-    (Stk.lts actx).Safe s0 ∧
+    (Stk.strictLts actx).Safe s0 ∧
     (∀ v tr, (cLTS ctx).Terminates (.call mainType (.ptr p) [] [], m) v tr ↔
-      (Stk.lts actx).Terminates s0 v tr) ∧
-    ((cLTS ctx).Diverges (.call mainType (.ptr p) [] [], m) ↔ (Stk.lts actx).Diverges s0) ∧
+      (Stk.strictLts actx).Terminates s0 v tr) ∧
+    ((cLTS ctx).Diverges (.call mainType (.ptr p) [] [], m) ↔ (Stk.strictLts actx).Diverges s0) ∧
     (∀ tr, (cLTS ctx).Observes (.call mainType (.ptr p) [] [], m) tr ↔
-      (Stk.lts actx).Observes s0 tr) := by
+      (Stk.strictLts actx).Observes s0 tr) := by
   obtain ⟨h1, s1, t1, d1, o1⟩ := toStk_correct ht hsup habi hstk h hsafe
   obtain ⟨h2, s2, t2, d2, o2⟩ := AggProof.agg_correct hagg h1 s1
   exact ⟨h2, s2, fun v tr => (t1 v tr).trans (t2 v tr), d1.trans d2,

@@ -570,7 +570,8 @@ OSDI 2014): no store to an object can reach a return address.
   where the source holds no value, so the source must not use such a
   register as an address: loads and stores check that their base is a
   word (`Raw.Op.eval`; done). And it needs registers never to hold struct
-  values, which `Agg` guarantees and must state for its target.
+  values: `Agg`'s theorem runs its target strictly (`Stk.strictLts`,
+  which gets stuck where a register would receive one; done).
 
 ## Order of work
 

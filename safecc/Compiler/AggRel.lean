@@ -87,11 +87,12 @@ def isAgg : Raw.Val → Bool
 variable (Z top : Nat)
 
 /-- Register `l` of kind `k` holds `v` in the source and `v'` in the target,
-whose memory is `MT`. -/
+whose memory is `MT`. The target's register never holds a struct value. -/
 def LR (MT : Raw.Mem) (l : Nat) : Kind → Raw.Val → Raw.Val → Prop
   | .word, v, v' => isAgg v = false ∧ v' = v
-  | .agg n, v, _ => ∃ bs, v = .agg bs ∧ bs.length = n ∧ MT.read (top + l * Z) n = bs
-  | .any, v, v' => isAgg v = false → v' = v
+  | .agg n, v, v' =>
+    ∃ bs, v = .agg bs ∧ bs.length = n ∧ MT.read (top + l * Z) n = bs ∧ isAgg v' = false
+  | .any, v, v' => isAgg v' = false ∧ (isAgg v = false → v' = v)
 
 /-- A stack slot of kind `k` holds `v`. -/
 def SL : Kind → Raw.Val → Prop
@@ -112,10 +113,10 @@ theorem LR.mono {MT : Raw.Mem} {l : Nat} {k k' : Kind} {v v' : Raw.Val}
     (h : LR Z top MT l k v v') (hk : Kind.le k k' = true) : LR Z top MT l k' v v' := by
   rcases Kind.le_cases hk with rfl | rfl
   · cases k with
-    | word => exact fun _ => h.2
+    | word => exact ⟨by rw [h.2]; exact h.1, fun _ => h.2⟩
     | agg n =>
-      obtain ⟨bs, rfl, -, -⟩ := h
-      intro h'; cases h'
+      obtain ⟨bs, rfl, -, -, h4⟩ := h
+      exact ⟨h4, fun h' => by cases h'⟩
     | any => exact h
   · exact h
 
@@ -132,7 +133,15 @@ theorem LR.eq {MT : Raw.Mem} {l : Nat} {k : Kind} {v v' : Raw.Val} (h : LR Z top
   | agg n =>
     obtain ⟨bs, rfl, -, -⟩ := h
     cases hv
-  | any => exact h hv
+  | any => exact h.2 hv
+
+/-- The target's register holds no struct value. -/
+theorem LR.tgt {MT : Raw.Mem} {l : Nat} {k : Kind} {v v' : Raw.Val} (h : LR Z top MT l k v v') :
+    isAgg v' = false := by
+  cases k with
+  | word => rw [h.2]; exact h.1
+  | agg n => obtain ⟨_, _, _, _, h4⟩ := h; exact h4
+  | any => exact h.1
 
 theorem RR.mono {MT : Raw.Mem} {K K' : KMap} {R RT : Raw.Regs} (h : RR Z top MT K R RT)
     (hk : ∀ l < 32, l ≠ Stk.gp → Kind.le (K.get l) (K'.get l) = true) :

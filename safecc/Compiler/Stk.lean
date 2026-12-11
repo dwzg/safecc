@@ -31,6 +31,9 @@ how automatic objects get their addresses.
   translation of pass 8 (`safecc.Compiler.Agg`) uses them to keep struct
   values out of registers. The buffers lie at `gp` (`x3`), above every
   object; only a `copy` reaches them.
+* **Strict runs.** `strictLts` gets stuck where a register would receive a
+  struct value. The output of `Agg` runs that way, which the passes after
+  it rely on: there a register is a word.
 
 `la` still names a variable, but only static ones remain: their addresses
 are fixed at start-up.
@@ -222,6 +225,30 @@ def lts : LTS where
       | _ => none
     | _ => none
   events := fun (_, m) => m.events.reverse
+
+/-- The register file of a state. -/
+def State.regs : State → Regs
+  | .run _ r _ | .call _ _ r _ | .ret r _ => r
+
+/-- Whether no register holds a struct value. -/
+def noAgg (r : Regs) : Bool :=
+  (List.range 32).all fun l => match r l with
+    | .agg _ => false
+    | _ => true
+
+/-- The machine with struct values kept out of registers: a step that
+would leave one in a register gets stuck. The language after pass 8
+(`safecc.Compiler.Agg`) runs this way, so the passes after it may treat a
+register as a word, as the hardware does. -/
+def strictLts : LTS where
+  S := State × Mem
+  step := fun (s, m) =>
+    match step ctx s m with
+    | .ok (s', m') =>
+      if noAgg s'.regs then .ok (s', m') else .error (.stuck "stk: a struct value in a register")
+    | .error f => .error f
+  final := (lts ctx).final
+  events := (lts ctx).events
 
 def State.isFinal : State → Bool
   | .ret _ [] => true

@@ -362,7 +362,7 @@ theorem read_src (ctx' : Ctx Stk.Graph) {MT : Raw.Mem} {K : KMap} {R RT slots : 
   by_cases hx32 : x < 32
   · have := hR.2 x hx32 hx
     rw [hk] at this
-    obtain ⟨bs, h1, h2, h3⟩ := this
+    obtain ⟨bs, h1, h2, h3, -⟩ := this
     refine ⟨bs, by simp [Raw.view, hx32, h1], h2, ?_⟩
     simp only [Agg.place, hx32, ↓reduceIte]
     rw [readPlace_buf ctx' (g := top) (by simp [Raw.view, show Stk.gp < 32 by decide, hR.1]),
@@ -693,11 +693,15 @@ theorem step_run
           have hla := hR.2 (Abi.argReg 0) (by decide) (by decide)
           rw [hka, hret] at hla
           rw [hret]
-          obtain ⟨bs, hb1, hb2, hb3⟩ := hla
-          refine ⟨bs, ?_, hb2, hb3⟩
-          simp only [Option.map_some, Raw.view, show Abi.argReg 0 < 32 by decide,
-            ↓reduceIte, hb1]
-          rfl
+          obtain ⟨bs, hb1, hb2, hb3, hb4⟩ := hla
+          refine ⟨bs, ?_, hb2, hb3, ?_⟩
+          · simp only [Option.map_some, Raw.view, show Abi.argReg 0 < 32 by decide,
+              ↓reduceIte, hb1]
+            rfl
+          · refine leaveV_word _ _ fun w hw => ?_
+            simp only [Option.map_some, Option.some.injEq] at hw
+            subst hw
+            simpa [Raw.view, show Abi.argReg 0 < 32 by decide] using hb4
         · have hokr := hokr.2 (by simpa using hc)
           have hkw : Agg.kindOf sz a.fd.ret = .word := by
             cases e : a.fd.ret <;> simp_all [Agg.kindOf, Agg.isComposite]
@@ -810,7 +814,15 @@ theorem step_run
                 · exact absurd h'.1 (by omega)
                 · exact Nat.not_lt.mpr h'.2
               simp [Raw.view, this])
-            (fun _ => by rw [ek]; exact fun hv => view_eq hR hx hv) fun _ => by rw [ek]; trivial
+            (fun hd32 => by
+              have hx32 : x < 32 := by
+                rcases hmo.2 with h' | h'
+                · exact h'.2
+                · exact absurd hd32 (Nat.not_lt.mpr h'.1)
+              rw [ek]
+              refine ⟨?_, fun hv => view_eq hR hx hv⟩
+              have := (hR.2 x hx32 hx).tgt
+              simpa [Raw.view, hx32] using this) fun _ => by rw [ek]; trivial
       · cases hss
     | load d t ad off =>
       simp only [Agg.succKinds, Agg.opKinds] at hss

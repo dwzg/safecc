@@ -11,7 +11,9 @@ by one step of the target (`aggSim`): runs follow `step_run`, calls
 `step_call` and returns `step_ret`. Struct values the source holds in
 registers lie, in the target, in the registers' buffers from `gp`, which
 start-up sets to the top of the stack (`Stk.runProgram`); the memory below
-the top is the same.
+the top is the same. No register of the target holds a struct value
+(`LR`), so the target runs strictly (`Stk.strictLts`), as the passes after
+this one need.
 
 As for the other passes, the theorem `agg_correct` says that a program
 whose run does not fail keeps its exit status, trace, divergence and trace
@@ -122,14 +124,53 @@ theorem final_eq {s S : Stk.State} {MT : Raw.Mem} (h : SS sz Z top MT s S) (M : 
       rfl
     | cons => rfl
 
+/-- No register of the target holds a struct value. -/
+theorem RR.noAgg {MT : Raw.Mem} {K : KMap} {R RT : Raw.Regs} (h : RR Z top MT K R RT) :
+    Stk.noAgg RT = true := by
+  unfold Stk.noAgg
+  refine List.all_eq_true.2 fun l hl => ?_
+  have hl := List.mem_range.1 hl
+  by_cases hg : l = Stk.gp
+  · subst hg; rw [h.1]
+  · have := (h.2 l hl hg).tgt
+    revert this
+    cases RT l <;> simp [isAgg]
+
+theorem SS.noAgg {MT : Raw.Mem} {s S : Stk.State} (h : SS sz Z top MT s S) :
+    Stk.noAgg S.regs = true := by
+  cases h with
+  | run _ _ hR => exact hR.noAgg
+  | call _ hR => exact hR.noAgg
+  | ret hR => exact hR.noAgg
+
+/-- A step of the target that ends related to the source is a step of the
+strict machine. -/
+theorem strict_step {S S' : Stk.State} {MT MT' : Raw.Mem} {s' : Stk.State} {M' : Raw.Mem}
+    (e : Stk.step (tctx sz Z ctx) S MT = .ok (S', MT')) (hr : SR sz Z top (s', M') (S', MT')) :
+    (Stk.strictLts (tctx sz Z ctx)).step (S, MT) = .ok (S', MT') := by
+  simp only [Stk.strictLts, e, hr.2.2.noAgg, ↓reduceIte]
+
+/-- The strict machine's trace only grows. -/
+theorem strict_eventsGrow (ctx : Ctx Stk.Graph) : (Stk.strictLts ctx).EventsGrow := by
+  intro s s' h
+  simp only [Stk.strictLts] at h
+  split at h
+  · split at h
+    · cases h
+      rename_i e _
+      exact stk_eventsGrow ctx _ _ e
+    · cases h
+  · cases h
+
 section Sim
 
 variable (hsz : ∀ ty s a, safecc.C.sizeAlign ctx.dm ctx.tenv ty = some (s, a) → sz ty = s)
   (hctx : ∀ e ∈ ctx.funcs, Ok sz Z e.2)
 
 /-- The forward simulation of the stack-pointer machine by itself running
-the translated program, with the registers' struct values in buffers. -/
-def aggSim : FwdSim (Stk.lts ctx) (Stk.lts (tctx sz Z ctx)) where
+the translated program, with the registers' struct values in buffers: the
+target runs strictly, as no register of it receives a struct value. -/
+def aggSim : FwdSim (Stk.lts ctx) (Stk.strictLts (tctx sz Z ctx)) where
   R := SR sz Z top
   measure := fun _ => 0
   final := fun {a _} h => final_eq h.2.2 a.2
@@ -146,7 +187,8 @@ def aggSim : FwdSim (Stk.lts ctx) (Stk.lts (tctx sz Z ctx)) where
     simp only at hf hB hss
     subst hB
     have hs' : Stk.step ctx s M = .ok (s', M') := hs
-    have hfb : (Stk.lts (tctx sz Z ctx)).final (S, mixB top M B) = none := by
+    have hfb : (Stk.strictLts (tctx sz Z ctx)).final (S, mixB top M B) = none := by
+      show (Stk.lts (tctx sz Z ctx)).final (S, mixB top M B) = none
       rw [final_eq hss M]; exact hfin
     have key : Post sz Z top ctx s' M' S (mixB top M B) := by
       cases hss with
@@ -154,7 +196,7 @@ def aggSim : FwdSim (Stk.lts ctx) (Stk.lts (tctx sz Z ctx)) where
       | call hfty hR hSK => subst hfty; exact step_call hctx hR hSK hf hs'
       | ret hR hSK => exact step_ret hR hSK hf hs'
     obtain ⟨S', MT', e, hr⟩ := key
-    exact ⟨0, (S', MT'), by rw [run_one hfb e]; rfl, hr⟩)
+    exact ⟨0, (S', MT'), by rw [LTS.run_succ hfb (strict_step e hr)]; rfl, hr⟩)
 
 end Sim
 
@@ -186,8 +228,8 @@ theorem startProgram_agg (sz : CType → Nat) (Z : Nat) (t : safecc.Target) (pro
 
 /-- **The struct-value pass is correct.** If start-up succeeds and the run
 of `main` on the stack-pointer machine does not fail, the translated
-program starts up alike and, run with `gp` at the top of the stack, does
-not fail either; it terminates exactly when the source does, with the same
+program starts up alike and, run strictly with `gp` at the top of the
+stack, does not fail either; it terminates exactly when the source does, with the same
 exit status and trace, and otherwise produces the same trace prefixes. -/
 theorem agg_correct {t : safecc.Target} {prog prog' : Stk.Program} {pf : Platform}
     {top : Nat} {ctx : Ctx Stk.Graph} {m : Mem} {p : Pointer}
@@ -199,7 +241,7 @@ theorem agg_correct {t : safecc.Target} {prog prog' : Stk.Program} {pf : Platfor
     startProgram t prog' (Stk.stackPlatform pf top) =
       .ok (tctx (Stack.sizeOf t prog.composites)
         (Agg.maxSize (Stack.sizeOf t prog.composites) prog.composites) ctx, m, p) ∧
-    (Stk.lts (tctx (Stack.sizeOf t prog.composites)
+    (Stk.strictLts (tctx (Stack.sizeOf t prog.composites)
         (Agg.maxSize (Stack.sizeOf t prog.composites) prog.composites) ctx)).Safe
       (.call mainType (.int p.addr) ((Raw.Regs.init.set Stk.sp
         (.int (Placement.sp top m.slots))).set Stk.gp (.int top)) [],
@@ -207,7 +249,7 @@ theorem agg_correct {t : safecc.Target} {prog prog' : Stk.Program} {pf : Platfor
     (∀ v tr, (Stk.lts ctx).Terminates (.call mainType (.int p.addr)
         (Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))) [],
         Stk.initMem m (Placement.sp top m.slots)) v tr ↔
-      (Stk.lts (tctx (Stack.sizeOf t prog.composites)
+      (Stk.strictLts (tctx (Stack.sizeOf t prog.composites)
         (Agg.maxSize (Stack.sizeOf t prog.composites) prog.composites) ctx)).Terminates
         (.call mainType (.int p.addr) ((Raw.Regs.init.set Stk.sp
           (.int (Placement.sp top m.slots))).set Stk.gp (.int top)) [],
@@ -215,7 +257,7 @@ theorem agg_correct {t : safecc.Target} {prog prog' : Stk.Program} {pf : Platfor
     ((Stk.lts ctx).Diverges (.call mainType (.int p.addr)
         (Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))) [],
         Stk.initMem m (Placement.sp top m.slots)) ↔
-      (Stk.lts (tctx (Stack.sizeOf t prog.composites)
+      (Stk.strictLts (tctx (Stack.sizeOf t prog.composites)
         (Agg.maxSize (Stack.sizeOf t prog.composites) prog.composites) ctx)).Diverges
         (.call mainType (.int p.addr) ((Raw.Regs.init.set Stk.sp
           (.int (Placement.sp top m.slots))).set Stk.gp (.int top)) [],
@@ -223,7 +265,7 @@ theorem agg_correct {t : safecc.Target} {prog prog' : Stk.Program} {pf : Platfor
     (∀ tr, (Stk.lts ctx).Observes (.call mainType (.int p.addr)
         (Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))) [],
         Stk.initMem m (Placement.sp top m.slots)) tr ↔
-      (Stk.lts (tctx (Stack.sizeOf t prog.composites)
+      (Stk.strictLts (tctx (Stack.sizeOf t prog.composites)
         (Agg.maxSize (Stack.sizeOf t prog.composites) prog.composites) ctx)).Observes
         (.call mainType (.int p.addr) ((Raw.Regs.init.set Stk.sp
           (.int (Placement.sp top m.slots))).set Stk.gp (.int top)) [],
@@ -274,7 +316,7 @@ theorem agg_correct {t : safecc.Target} {prog prog' : Stk.Program} {pf : Platfor
         split <;> rfl
       cases hk : (Agg.entryKinds sz 32 []).get l with
       | word => exact ⟨hna, hv⟩
-      | any => exact fun _ => hv
+      | any => exact ⟨by rw [hv]; exact hna, fun _ => hv⟩
       | agg n =>
         exfalso
         rw [KMap.get_of_lt _ (by simp [Agg.entryKinds, hl])] at hk
@@ -282,6 +324,6 @@ theorem agg_correct {t : safecc.Target} {prog prog' : Stk.Program} {pf : Platfor
         split at hk
         · cases hk
         · split at hk <;> cases hk
-  exact ⟨hstart, (aggSim hsz' hctx).preserves (stk_eventsGrow _) hrel hsafe⟩
+  exact ⟨hstart, (aggSim hsz' hctx).preserves (strict_eventsGrow _) hrel hsafe⟩
 
 end safecc.Compiler.AggProof

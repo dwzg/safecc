@@ -70,8 +70,8 @@ theorem RR.high {MT MT' : Raw.Mem} {K : KMap} {R RT : Raw.Regs} (h : RR Z top MT
   cases e : K.get l with
   | agg n =>
     rw [e] at this
-    obtain ⟨bs, h1, h2, h3⟩ := this
-    refine ⟨bs, h1, h2, ?_⟩
+    obtain ⟨bs, h1, h2, h3, h4⟩ := this
+    refine ⟨bs, h1, h2, ?_, h4⟩
     rw [← h3]
     unfold Raw.Mem.read
     refine List.map_congr_left fun i _ => ?_
@@ -163,7 +163,7 @@ theorem RR.buf {M : Raw.Mem} {B : Nat → UInt8} {K K' : KMap} {R RT : Raw.Regs}
   by_cases e : l = d
   · subst e
     simp only [Raw.Regs.set, ↓reduceIte]
-    refine LR.mono (k := .agg n) ⟨bs, rfl, hbs, ?_⟩ hkd
+    refine LR.mono (k := .agg n) ⟨bs, rfl, hbs, ?_, (h.2 l hl hgl).tgt⟩ hkd
     rw [← hbs]
     exact read_write_same _ _ _
   · simp only [Raw.Regs.set, e, ↓reduceIte, hK l e]
@@ -171,8 +171,8 @@ theorem RR.buf {M : Raw.Mem} {B : Nat → UInt8} {K K' : KMap} {R RT : Raw.Regs}
     cases ek : K.get l with
     | agg n' =>
       rw [ek] at this
-      obtain ⟨cs, h1, h2, h3⟩ := this
-      refine ⟨cs, h1, h2, ?_⟩
+      obtain ⟨cs, h1, h2, h3, h4⟩ := this
+      refine ⟨cs, h1, h2, ?_, h4⟩
       have hn' : n' ≤ Z := by
         by_cases hlt : l < K'.length
         · have hm : K'[l] ∈ K' := List.getElem_mem hlt
