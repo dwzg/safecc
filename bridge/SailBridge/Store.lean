@@ -11,10 +11,10 @@ with `vmem_write` (`Vmem.lean`). safecc's `exec` writes the same bytes
 (`storeBytes`, outside its device regions), unless one of them is
 read-only (`romStore`): then `fstep` fails and the theorem says nothing.
 
-The step theorem assumes what `run_vmem_write_store` needs: the address
-is aligned to the width (the model splits a misaligned access; that case
-is open) and its bytes lie in a writable PMA region above the model's
-devices.
+The step theorem assumes what `run_vmem_write_store` needs: the bytes
+lie in a writable PMA region above the model's devices that raises no
+exception for a misaligned store, and the access does not wrap around the
+address space. The address need not be aligned to the width.
 
 ## Main results
 - `run_execute_store`, `run_decode_store`: the model's `execute` and
@@ -28,15 +28,16 @@ namespace SailBridge
 
 open Sail Sail.ArchSem LeanRV64D LeanRV64D.Functions
 
-/-- The model's `STORE`, on an aligned address in writable RAM above the
-devices: the low bytes of `rs2` replace the memory's. -/
+/-- The model's `STORE`, on an address in writable RAM above the
+devices, aligned or not: the low bytes of `rs2` replace the memory's. -/
 theorem run_execute_store (imm : BitVec 12) (rs1 rs2 : BitVec 5) (n : Nat) (σ : SState)
     (reg : PMA_Region) (hc : MConfig σ)
     (hn : n = 1 ∨ n = 2 ∨ n = 4 ∨ n = 8)
     (hpma : matching_pma_region (σ.read .pma_regions)
       (.Physaddr (σ.getX rs1.toNat + sign_extend (m := 64) imm)) n = some reg)
     (hr : reg.attributes.writable = true)
-    (hal : (σ.getX rs1.toNat + sign_extend (m := 64) imm).toNat % n = 0)
+    (hmis : reg.attributes.misaligned_exceptions.load_store = none)
+    (hwrap : (σ.getX rs1.toNat + sign_extend (m := 64) imm).toNat + n ≤ 2 ^ 64)
     (hlo : 201326624 ≤ (σ.getX rs1.toNat + sign_extend (m := 64) imm).toNat) :
     run (execute (.Make_instruction_S (.STORE (imm, .Regidx rs2, .Regidx rs1, (n : Int))))) σ =
       .ok (RETIRE_SUCCESS, σ.writeMem (σ.getX rs1.toNat + sign_extend (m := 64) imm).toNat n
@@ -45,7 +46,7 @@ theorem run_execute_store (imm : BitVec 12) (rs1 rs2 : BitVec 5) (n : Nat) (σ :
     have : Functions.xlen_bytes = 8 := rfl
     simp only [this, decide_eq_true_eq]; omega
   have hw := fun w => run_vmem_write_store rs1 (sign_extend (m := 64) imm) n w σ reg hn hc.priv hc.mprv hc.pmm
-    hc.triggers hc.pmp hpma hr hal hlo hc.htif
+    hc.triggers hc.pmp hpma hr hmis hwrap hlo hc.htif
   sail_eval [execute, execute_Make_instruction_S, hle, PreSail.sail_assert, run_rX_bits]
   dsimp only [Int.toNat_natCast]
   sail_eval [hw, RETIRE_SUCCESS]
@@ -108,9 +109,10 @@ theorem decode_store {w : BitVec 32} {o : safecc.Rv.StOp} {rs1 rs2 : safecc.Rv.R
        all_goals simp at h)
 
 /-- **The step agrees** for the stores `sb`, `sh`, `sw` and `sd`
-(`try_step_exec`), when the address is aligned to the width and its bytes
-are in writable RAM above the model's devices, outside safecc's device
-regions. safecc's `fstep` succeeds only when no byte is read-only. -/
+(`try_step_exec`), aligned or not, when the bytes are in writable RAM
+above the model's devices that permits misaligned stores, outside
+safecc's device regions. safecc's `fstep` succeeds only when no byte is
+read-only. -/
 theorem try_step_store {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
     {s s' : safecc.Rv.State} {σ : SState} {o : safecc.Rv.StOp} {rs1 rs2 : safecc.Rv.Reg} {off : Int}
     {reg dreg : PMA_Region} (hag : Agree s σ) (hc : MConfig σ)
@@ -123,7 +125,8 @@ theorem try_step_store {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
     (hdpma : matching_pma_region (σ.read .pma_regions)
       (.Physaddr (BitVec.ofNat 64 (safecc.Rv.trunc 64 (s.get rs1 + off)))) o.bytes = some dreg)
     (hr : dreg.attributes.writable = true)
-    (hdal : safecc.Rv.trunc 64 (s.get rs1 + off) % o.bytes = 0)
+    (hmis : dreg.attributes.misaligned_exceptions.load_store = none)
+    (hdwrap : safecc.Rv.trunc 64 (s.get rs1 + off) + o.bytes ≤ 2 ^ 64)
     (hdlo : 201326624 ≤ safecc.Rv.trunc 64 (s.get rs1 + off)) :
     ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree s' σ' ∧ MConfig σ' ∧
       σ'.read .pma_regions = σ.read .pma_regions := by
@@ -150,8 +153,8 @@ theorem try_step_store {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
     (Sail.BitVec.extractLsb (σ.readMem (σ.read .PC).toNat 4) 19 15)
     (Sail.BitVec.extractLsb (σ.readMem (σ.read .PC).toNat 4) 24 20) o.bytes σ0 dreg hin.conf
     (by cases o <;> simp [safecc.Rv.StOp.bytes])
-    (by rw [hrs1, ha, hin.pma]; exact hdpma) hr
-    (by rw [hrs1, ha, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt]; exact hdal)
+    (by rw [hrs1, ha, hin.pma]; exact hdpma) hr hmis
+    (by rw [hrs1, ha, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt]; exact hdwrap)
     (by rw [hrs1, ha, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt]; exact hdlo)
   rw [hrs1, hrs2] at hex'
   refine ⟨hex', ?_⟩

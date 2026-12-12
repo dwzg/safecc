@@ -15,9 +15,11 @@ the Sail model's `try_step` reaches a state that agrees, and the model's
 configuration holds again.
 
 A load or store adds assumptions about its address (`DataOk`): the bytes
-are outside safecc's device regions, in a readable (load) or writable
-(store) PMA region above the model's devices, and the address is aligned
-to the width. The other instructions need none.
+are outside safecc's device regions and in a readable (load) or writable
+(store) PMA region above the model's devices that permits misaligned
+accesses, and the access does not wrap around the address space. The
+address need not be aligned to the width. The other instructions need
+none.
 -/
 
 set_option autoImplicit false
@@ -27,13 +29,15 @@ namespace SailBridge
 open Sail Sail.ArchSem LeanRV64D LeanRV64D.Functions
 
 /-- An access of `n` bytes at `a` that the step theorems cover: outside
-safecc's device regions, aligned to its width, above the model's devices
-and in a region of the PMA regions `R` with the attribute `attr`. -/
+safecc's device regions, not wrapping around the address space, above the
+model's devices and in a region of the PMA regions `R` that has the
+attribute `attr` and permits misaligned loads and stores. The address
+need not be aligned. -/
 def AccessOk (cfg : safecc.Rv.Config) (R : List PMA_Region) (attr : PMA → Bool) (a n : Nat) : Prop :=
   safecc.C.Interp.inDevice cfg.platform a n = false ∧
     (∃ reg, matching_pma_region R (.Physaddr (BitVec.ofNat 64 a)) n = some reg ∧
-      attr reg.attributes = true) ∧
-    a % n = 0 ∧ 201326624 ≤ a
+      attr reg.attributes = true ∧ reg.attributes.misaligned_exceptions.load_store = none) ∧
+    a + n ≤ 2 ^ 64 ∧ 201326624 ≤ a
 
 /-- What the step theorems assume of the address of a load or a store
 (`AccessOk`); nothing for another instruction. -/
@@ -67,11 +71,11 @@ theorem try_step_agree {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
   | jalr rd rs1 off => exact try_step_jalr hX n hag hc hd hs hpma hx hlo
   | branch o rs1 rs2 off => exact try_step_branch hX n hag hc hd hs hpma hx hlo
   | load o rd rs1 off =>
-    obtain ⟨hdev, ⟨dreg, hdpma, hr⟩, hal, hdlo⟩ := hdata
-    exact try_step_load hX n hag hc hd hs hpma hx hlo hdev hdpma hr hal hdlo
+    obtain ⟨hdev, ⟨dreg, hdpma, hr, hmis⟩, hwrap, hdlo⟩ := hdata
+    exact try_step_load hX n hag hc hd hs hpma hx hlo hdev hdpma hr hmis hwrap hdlo
   | store o rs1 rs2 off =>
-    obtain ⟨hdev, ⟨dreg, hdpma, hr⟩, hal, hdlo⟩ := hdata
-    exact try_step_store hX n hag hc hd hs hpma hx hlo hdev hdpma hr hal hdlo
+    obtain ⟨hdev, ⟨dreg, hdpma, hr, hmis⟩, hwrap, hdlo⟩ := hdata
+    exact try_step_store hX n hag hc hd hs hpma hx hlo hdev hdpma hr hmis hwrap hdlo
   | opimm o rd rs1 imm =>
     by_cases hsh : o = .slli ∨ o = .srli ∨ o = .srai
     · exact try_step_shift hX n hag hc hd hsh hs hpma hx hlo

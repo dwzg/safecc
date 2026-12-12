@@ -433,10 +433,11 @@ theorem reset_frun_agree {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
     {s s' : safecc.Rv.State} {σ : SState} (hcr : ReservationIdle) (hp : PreReset σ)
     (hregs : RegsAgree s σ) (hpc : (σ.read .pc_reset_address).toNat = s.pc)
     (hmem : ∀ a, (σ.mem a).toNat = (s.mem a).toNat)
-    (hok : RunOk cfg (σ.read .pma_regions) n s) (hrun : safecc.Rv.frun cfg n s = .ok s') :
+    (hcode : CodeOk cfg (σ.read .pma_regions)) (hok : RunOk cfg (σ.read .pma_regions) n s)
+    (hrun : safecc.Rv.frun cfg n s = .ok s') :
     ∃ σ1 σ', run (reset ()) σ = .ok ((), σ1) ∧ sailRun cfg.halt n σ1 = .ok σ' ∧ Agree s' σ' ∧ MConfig σ' := by
   obtain ⟨σ1, hr, hc, hag, hR⟩ := reset_agree hcr hp hregs hpc hmem
-  obtain ⟨σ', hrun', hag', hc', -⟩ := frun_agree hX _ n hag hc hR hok hrun
+  obtain ⟨σ', hrun', hag', hc', -⟩ := frun_agree hX _ (hR ▸ hcode) n hag hc hR (hR ▸ hok) hrun
   exact ⟨σ1, σ', hr, hrun', hag', hc'⟩
 
 end SailBridge

@@ -252,5 +252,20 @@ namespace SailBridge
 #assert_std_axioms run_reset
 #assert_std_axioms reset_agree
 #assert_std_axioms reset_frun_agree
+#assert_std_axioms run_split_misaligned
+#assert_std_axioms runE_untilFuelM
+#assert_std_axioms testBit_memValue
+#assert_std_axioms getLsbD_readMem
+#assert_std_axioms getLsbD_updateSubrange'
+#assert_std_axioms MemBits.zero
+#assert_std_axioms MemBits.setWidth
+#assert_std_axioms MemBits.update
+#assert_std_axioms MemBits.eq
+#assert_std_axioms addInt_toNat
+#assert_std_axioms ofNat_div_byte
+#assert_std_axioms MemWritten.zero
+#assert_std_axioms MemWritten.write
+#assert_std_axioms MemWritten.eq
+#assert_std_axioms RunOk.of_forall
 
 end SailBridge

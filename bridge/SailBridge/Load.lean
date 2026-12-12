@@ -12,10 +12,10 @@ The model's `LOAD` reads `width` bytes at `rs1 + imm` with `vmem_read`
 `exec` reads the same bytes (`loadBytes`, outside its device regions) and
 extends them with `LdOp.extend`.
 
-The step theorem assumes what `run_vmem_read_load` needs: the address is
-aligned to the width (the model splits a misaligned access; that case is
-open) and its bytes lie in a readable PMA region above the model's
-devices.
+The step theorem assumes what `run_vmem_read_load` needs: the bytes lie
+in a readable PMA region above the model's devices that raises no
+exception for a misaligned load, and the access does not wrap around the
+address space. The address need not be aligned to the width.
 
 ## Main results
 - `run_execute_load`, `run_decode_load`: the model's `execute` and decoder
@@ -30,15 +30,16 @@ namespace SailBridge
 
 open Sail Sail.ArchSem LeanRV64D LeanRV64D.Functions
 
-/-- The model's `LOAD`, on an aligned address in readable RAM above the
-devices: `rd` becomes the extended bytes. -/
+/-- The model's `LOAD`, on an address in readable RAM above the
+devices, aligned or not: `rd` becomes the extended bytes. -/
 theorem run_execute_load (imm : BitVec 12) (rs1 rd : BitVec 5) (u : Bool) (wd : Int) (σ : SState)
     (reg : PMA_Region) (hc : MConfig σ)
     (hn : wd.toNat = 1 ∨ wd.toNat = 2 ∨ wd.toNat = 4 ∨ wd.toNat = 8)
     (hpma : matching_pma_region (σ.read .pma_regions)
       (.Physaddr (σ.getX rs1.toNat + sign_extend (m := 64) imm)) wd.toNat = some reg)
     (hr : reg.attributes.readable = true)
-    (hal : (σ.getX rs1.toNat + sign_extend (m := 64) imm).toNat % wd.toNat = 0)
+    (hmis : reg.attributes.misaligned_exceptions.load_store = none)
+    (hwrap : (σ.getX rs1.toNat + sign_extend (m := 64) imm).toNat + wd.toNat ≤ 2 ^ 64)
     (hlo : 201326624 ≤ (σ.getX rs1.toNat + sign_extend (m := 64) imm).toNat) :
     run (execute (.Make_instruction_L (.LOAD (imm, .Regidx rs1, .Regidx rd, u, wd)))) σ =
       .ok (RETIRE_SUCCESS, σ.setX rd.toNat (extend_value u
@@ -47,7 +48,7 @@ theorem run_execute_load (imm : BitVec 12) (rs1 rd : BitVec 5) (u : Bool) (wd : 
     have : Functions.xlen_bytes = 8 := rfl
     simp only [this, decide_eq_true_eq]; omega
   sail_eval [execute, execute_Make_instruction_L, hle, PreSail.sail_assert,
-    run_vmem_read_load rs1 _ _ σ reg hn hc.priv hc.mprv hc.pmm hc.triggers hc.pmp hpma hr hal hlo hc.htif,
+    run_vmem_read_load rs1 _ _ σ reg hn hc.priv hc.mprv hc.pmm hc.triggers hc.pmp hpma hr hmis hwrap hlo hc.htif,
     run_wX_bits, RETIRE_SUCCESS]
 
 /-- The `funct3` of safecc's load splits into the model's `is_unsigned`
@@ -130,9 +131,9 @@ theorem extend_value_toNat (o : safecc.Rv.LdOp) (n : Nat) (hn : n = o.bytes) (v 
     exact hs _ v (by decide)
 
 /-- **The step agrees** for the loads `lb`, `lh`, `lw`, `ld`, `lbu`, `lhu`
-and `lwu` (`try_step_exec`), when the address is aligned to the width and
-its bytes are in readable RAM above the model's devices, outside safecc's
-device regions. -/
+and `lwu` (`try_step_exec`), aligned or not, when the bytes are in
+readable RAM above the model's devices that permits misaligned loads,
+outside safecc's device regions. -/
 theorem try_step_load {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
     {s s' : safecc.Rv.State} {σ : SState} {o : safecc.Rv.LdOp} {rd rs1 : safecc.Rv.Reg} {off : Int}
     {reg dreg : PMA_Region} (hag : Agree s σ) (hc : MConfig σ)
@@ -145,7 +146,8 @@ theorem try_step_load {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
     (hdpma : matching_pma_region (σ.read .pma_regions)
       (.Physaddr (BitVec.ofNat 64 (safecc.Rv.trunc 64 (s.get rs1 + off)))) o.bytes = some dreg)
     (hr : dreg.attributes.readable = true)
-    (hdal : safecc.Rv.trunc 64 (s.get rs1 + off) % o.bytes = 0)
+    (hmis : dreg.attributes.misaligned_exceptions.load_store = none)
+    (hdwrap : safecc.Rv.trunc 64 (s.get rs1 + off) + o.bytes ≤ 2 ^ 64)
     (hdlo : 201326624 ≤ safecc.Rv.trunc 64 (s.get rs1 + off)) :
     ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree s' σ' ∧ MConfig σ' ∧
       σ'.read .pma_regions = σ.read .pma_regions := by
@@ -169,8 +171,8 @@ theorem try_step_load {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
     (Sail.BitVec.extractLsb (σ.readMem (σ.read .PC).toNat 4) 19 15)
     (Sail.BitVec.extractLsb (σ.readMem (σ.read .PC).toNat 4) 11 7) (!o.signed) (o.bytes : Int) σ0 dreg hin.conf
     (by cases o <;> simp [safecc.Rv.LdOp.bytes])
-    (by rw [hrs1, ha, hin.pma]; exact hdpma) hr
-    (by rw [hrs1, ha, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt]; exact hdal)
+    (by rw [hrs1, ha, hin.pma]; exact hdpma) hr hmis
+    (by rw [hrs1, ha, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt]; exact hdwrap)
     (by rw [hrs1, ha, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt]; exact hdlo)
   rw [hrd, hrs1] at hex'
   refine ⟨hex', ?_⟩
