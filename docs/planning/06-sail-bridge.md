@@ -344,7 +344,14 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
   - `SailBridge.Compiled`: `compiled_agree`, the compiler's theorem
     (`safecc.Compiler.Pipeline.toRv_correct`) and `frun_agree_main`
     joined: a compiled program runs on the Sail model as on safecc's
-    machine.
+    machine. `compiled_reset_agree` is the same from the model's reset,
+    with the compiler's theorem for the start-up code
+    (`toRv_start_correct`): the model's state before `reset ()` has the
+    program and its start-up code in memory and the reset address at
+    the start-up code; `ofSail` is safecc's machine state for it.
+    `compiled_elf_agree` states it for the executable: the model's
+    memory holds the bytes of the ELF file's segments, and its reset
+    address is the file's entry point.
   - `SailBridge.Ends`: `Ends m σ Q`, the program `m` run in `σ` ends in
     a state that satisfies `Q`, with rules that follow the program and
     a tactic (`ends_walk`) that applies them. It is for long programs
@@ -474,14 +481,39 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
        platform's floor, as the model's devices lie below its main
        memory (`Platform.limit`, and `toRv_correct` for such
        platforms).
-     - The initial state: the model must start in a state that agrees
-       with `Emit.initState` in the configuration `MConfig` (the loader,
-       then `reset ()`; see the next items).
    - Done: the model's `reset ()` establishes `MConfig` (`run_reset`),
      and a reset followed by a run agrees with `frun`
      (`reset_frun_agree`).
+   - Done: the initial state (`compiled_reset_agree`). `compiled_agree`
+     starts the model at `main` in a state that agrees with
+     `Emit.initState`; no platform starts there.
+     - safecc now emits start-up code and proves it
+       (`safecc.Compiler.EmitStart`, `toRv_start_correct`): from any
+       integer registers, it sets them as `Emit.initState` has them and
+       calls `main`; the machine halts where `main` returns to.
+     - The start-up code lies below the platform's floor, in main
+       memory of the model. In safecc's machine its addresses are
+       vacant for loads and stores, so the program cannot read or
+       change it.
+     - The theorem starts from a model state before `reset ()` that
+       satisfies `PreReset`, whose reset address is the start-up code
+       and whose memory holds the start-up code and, from the
+       platform's floor, the bytes of `Emit.initState` (objects, stack
+       and code). The integer registers are arbitrary.
+     - Its conclusion: safecc's machine, started in `ofSail σ`, runs `n`
+       steps without a fault, and the model, reset and stepped alike,
+       reaches a state that agrees with the machine's. What the machine
+       does is what the C program does (`toRv_start_correct`).
+     - For the executable (`compiled_elf_agree`): the file
+       `Emit.elfFile` writes reads as an image (`Elf.parse`); the
+       model's memory holds the image's bytes (`Image.mem`) and its
+       reset address is the image's entry point. The machine has data
+       memory from the platform's floor to the end of the text.
+     - Open: the loader itself, which is outside the model. That it
+       puts the segments' bytes in the model's memory and the entry
+       point in `pc_reset_address` is the hypothesis.
    - What comes before reset: `init_model` asserts `config_is_valid ()`,
      and `sail_model_init` writes undefined values (nondeterministic
      choices, which `run` does not interpret) before the ones `PreReset`
-     is about. Then the loader: the image in memory and the reset
-     address, against safecc's initial state.
+     is about. Then the loader: the ELF file's segments in the model's
+     memory and its entry point as the reset address.

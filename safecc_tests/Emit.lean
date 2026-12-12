@@ -107,4 +107,51 @@ def outside (lo hi : Nat) : Nat → Bool := fun a => decide (a < lo) || decide (
   | .ok (v, tr) => v == 3 && tr == expectedTrace
   | .error _ => false
 
+/-! ## From the start-up code
+
+The machine starts at the start-up code (`Emit.startOf`), in the page
+below the platform's memory, with registers that hold anything, as after a
+reset. It has no data memory there (`Rv.Config.vacant`). It runs to the
+address after the start-up code with the results of the runs above. -/
+
+/-- `runAt` from the start-up code, which ends in the page below `floor`,
+with the registers `regs`. -/
+def runStartAt (t : Target) (prog : Program) (top floor : Nat) (regs : Rv.Reg → Nat)
+    (pf : Platform := {}) : Except String (Int × List Event) := do
+  let ga ← Compiler.Pipeline.toAgg t prog
+  let fp ← Compiler.Frame.trProg t ga
+  let pf : Platform :=
+    { pf with frame := Compiler.Frame.sizes t ga, frameRoom := frameRoom, floor := floor }
+  let fb := Compiler.Frame.roundUp 16 (top + Compiler.Frame.bufEnd ga)
+  Compiler.Emit.runStart t fp top (Compiler.Frame.bufEnd fp) fb
+    (Compiler.Frame.roundUp 16 (fb + 2 * frameRoom)) 1000000 pf (floor - 2048)
+    (outside floor ramHi) regs
+
+/-- Registers as a reset may leave them. -/
+def garbage : Rv.Reg → Nat := fun r => 0xdeadbeef + 4099 * r.val
+
+#guard match runStartAt Target.rv64 Difftest.gcd.prog (ramLo + 2 ^ 26) (ramLo + 4096) garbage with
+  | .ok (v, _) => v == 21
+  | .error _ => false
+
+#guard match runStartAt Target.rv64 Difftest.primes.prog (ramLo + 2 ^ 26) (ramLo + 4096) garbage with
+  | .ok (v, _) => v == 155
+  | .error _ => false
+
+#guard match runStartAt Target.rv32 Difftest.gcd.prog (ramLo + 2 ^ 26) (ramLo + 4096) garbage with
+  | .ok (v, _) => v == 21
+  | .error _ => false
+
+#guard match runStartAt Target.rv64 hello (ramLo + 2 ^ 26) (ramLo + 4096) garbage uart with
+  | .ok (v, tr) => v == 3 && tr == expectedTrace
+  | .error _ => false
+
+-- `main`'s return address must lie below the platform's memory.
+#guard match Compiler.Pipeline.toAgg Target.rv64 Difftest.gcd.prog >>=
+    Compiler.Frame.trProg Target.rv64 with
+  | .ok fp => match Compiler.Emit.linkProgram Target.rv64 fp top 0 (2 ^ 27) {} 8192 with
+    | .ok _ => false
+    | .error _ => true
+  | .error _ => false
+
 end EmitTests

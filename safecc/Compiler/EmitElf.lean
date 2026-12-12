@@ -6,9 +6,13 @@ import safecc.Rv.Elf
 # The executable of a linked program
 
 The ELF executable (`safecc.Rv.Elf`) of a program that pass 10 linked
-(`Emit.linkProgram`): three loadable segments that hold the start state of
-the machine of `Emit.runProgram` (`Emit.initState`), and start-up code.
+(`Emit.linkProgram`): four loadable segments that hold the start-up code
+and the start state of the machine of `Emit.runProgram`
+(`Emit.initState`).
 
+* **The start-up code** (read and execute), which ends where `main`
+  returns to (`Linked.halt`), below the stack: `Emit.startOf`, the entry
+  point, and after it the exit code.
 * **The stack** (read and write), from `lo` up to the page of the stack
   pointer: zeros, where the automatic objects whose address is taken lie.
 * **The objects** (read, write and execute), from that page: the bytes of
@@ -17,19 +21,20 @@ the machine of `Emit.runProgram` (`Emit.initState`), and start-up code.
   The trampolines lie among the objects, so this segment is executable;
   the proof shows the code never stores into them (`Emit.funsClear`,
   `EmitProof.emit_correct_fetch`).
-* **The text** (read and execute), from `TB`: the code, then the start-up
-  code, the entry point.
+* **The text** (read and execute), from `TB`: the code.
 
-The start-up code (`startCode`) sets the stack pointer, `gp` and `tp` as
-`initState` does, calls `main` with `jalr`, and passes its result to the
-Linux system call `exit` (number 93 on RISC-V, with the exit status in
-`a0`), so that the executable runs under Linux or `qemu-riscv64`. It is
-not part of the proved machine, which starts at `main` with `ra` 0 and
-stops when `pc` reaches 0; `ra` is the one register the proved code does
-not keep (`EmitRel`), so `main` returns to the start-up code instead.
+The start-up code sets the registers as `initState` has them and calls
+`main` (`EmitProof.start_run`). `main` returns to the exit code
+(`exitCode`), which passes its result to the Linux system call `exit`
+(number 93 on RISC-V, with the exit status in `a0`), so that the
+executable runs under Linux or `qemu-riscv64`. The proved machine stops
+where the exit code begins, with the exit status in `a0`: the system call
+is the platform's.
 
-`elfImage_mem` proves that, from `lo` to the end of the code, the loaded
-image holds exactly the bytes of `initState`.
+`elfImage_mem` proves that, from `lo` to the end of the text, the loaded
+image holds exactly the bytes of `initState`, and `elfImage_start` that it
+holds the start-up code. `EmitProof.elf_correct` joins them to the
+theorem of pass 10.
 -/
 
 namespace safecc.Compiler.Emit
@@ -39,33 +44,37 @@ open safecc.Rv
 /-- `a7`, the register of the system call number. -/
 def a7 : Reg := 17
 
-/-- The start-up code: set `sp`, `gp` and `tp`, call `main` at `pc`, and
-exit with its result (Linux system call 93, `ecall`, encoded as 0x73). -/
-def startCode (X : Nat) (sp gp tp pc : Nat) : List UInt8 :=
-  (li X (reg Stk.sp) sp ++ li X (reg Stk.gp) gp ++ li X (reg Stk.tp) tp ++ li X ra pc ++
-    [Instr.jalr ra ra 0] ++ li X a7 93).flatMap Instr.bytes ++ [0x73, 0, 0, 0]
+/-- The exit code, where `main` returns to: exit with its result (Linux
+system call 93, `ecall`, encoded as 0x73). -/
+def exitCode (X : Nat) : List UInt8 := (li X a7 93).flatMap Instr.bytes ++ [0x73, 0, 0, 0]
 
 /-- The executable of linked code `c` with start-up memory `m`, the
 objects below `top`, the frames from `FB` and `main` at `pc`, with the
 stack from `lo`. Fails unless the objects and the trampolines lie between
 the page of the stack pointer and `top`, `lo` is a page at or below it,
-and the text starts on a page above `top`. -/
+the text starts on a page above `top`, and the start-up code, with valid
+instructions, and the exit code fit below `lo`. -/
 def elfImage (t : safecc.Target) (m : safecc.C.Mem) (c : Linked) (top FB pc lo : Nat) :
     Except String Elf.Image :=
   let q := safecc.C.Placement.sp top m.slots
   let qp := q / Elf.page * Elf.page
-  if lo ≤ qp && lo % Elf.page == 0 && qp ≤ top && top ≤ c.TB && c.TB % Elf.page == 0 &&
+  let is := startOf t m top FB pc
+  if 4 * is.length ≤ c.halt && c.halt + (exitCode t.xlen).length ≤ lo &&
+      is.all (fun i => i.valid t.xlen) &&
+      lo ≤ qp && lo % Elf.page == 0 && qp ≤ top && top ≤ c.TB && c.TB % Elf.page == 0 &&
       m.allocs.all (fun x => !(x.live && x.kind == .object) || (qp ≤ x.base && x.base + x.size ≤ top)) &&
       c.tramps.all (fun p => qp ≤ p.1 && p.1 + 4 ≤ top) then
-    .ok { xlen := t.xlen, entry := c.TB + 4 * c.text.length,
+    .ok { xlen := t.xlen, entry := c.halt - 4 * is.length,
           segs := [
+            { vaddr := c.halt - 4 * is.length, data := is.flatMap Instr.bytes ++ exitCode t.xlen,
+              memsz := 4 * is.length + (exitCode t.xlen).length, flags := 5 },
             { vaddr := lo, data := [], memsz := qp - lo, flags := 6 },
             { vaddr := qp,
               data := (List.range (top - qp)).map fun k => loadCode c.code (Raw.byteAt m) (qp + k),
               memsz := c.TB - qp, flags := 7 },
-            { vaddr := c.TB, data := c.text.flatMap Instr.bytes ++ startCode t.xlen q top FB pc,
-              memsz := 4 * c.text.length + (startCode t.xlen q top FB pc).length, flags := 5 }] }
-  else .error "elf: the objects, the stack and the text do not lie apart"
+            { vaddr := c.TB, data := c.text.flatMap Instr.bytes,
+              memsz := 4 * c.text.length, flags := 5 }] }
+  else .error "elf: the start-up code, the stack, the objects and the text do not lie apart"
 
 /-- The file of the executable (`elfImage`, `Elf.file`). -/
 def elfFile (t : safecc.Target) (m : safecc.C.Mem) (c : Linked) (top FB pc lo : Nat) :
@@ -119,8 +128,10 @@ theorem elfImage_mem {t : safecc.Target} {m : safecc.C.Mem} {c : Linked} {top FB
     cases h
     simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.all_eq_true, Bool.or_eq_true,
       Bool.not_eq_true'] at hc
-    obtain ⟨⟨⟨⟨⟨⟨hlo, hlp⟩, hqt⟩, htop⟩, htb⟩, hobj⟩, htr⟩ := hc
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hsl, hse⟩, -⟩, hlo⟩, hlp⟩, hqt⟩, htop⟩, htb⟩, hobj⟩, htr⟩ := hc
     generalize hq : safecc.C.Placement.sp top m.slots / Elf.page * Elf.page = qp at *
+    generalize startOf t m top FB pc = is at *
+    have hst : ¬ a < c.halt - 4 * is.length + (4 * is.length + (exitCode t.xlen).length) := by omega
     have htb4 : c.TB % 4 = 0 := by unfold Elf.page at htb; omega
     -- the bytes of objects and trampolines lie in `[qp, top)`
     have hzero : ∀ y, (y < qp ∨ top ≤ y) → Raw.byteAt m y = 0 := by
@@ -150,16 +161,16 @@ theorem elfImage_mem {t : safecc.Target} {m : safecc.C.Mem} {c : Linked} {top FB
       | some i => i.bytes.getD (a % 4) 0 | none => Raw.byteAt m a)
     by_cases ha : a < qp
     · rw [hnone _ (by omega) (Or.inl (by omega)), hzero a (Or.inl ha)]
-      simp [Elf.Image.mem, Elf.Segment.byte?, List.findSome?, show a < lo + (qp - lo) by omega, h1]
+      simp [Elf.Image.mem, Elf.Segment.byte?, List.findSome?, show a < lo + (qp - lo) by omega, h1, hst]
     by_cases hb : a < top
-    · simp only [Elf.Image.mem, Elf.Segment.byte?, List.findSome?, show ¬ a < lo + (qp - lo) by omega,
+    · simp only [Elf.Image.mem, Elf.Segment.byte?, List.findSome?, hst, show ¬ a < lo + (qp - lo) by omega,
         and_false, ↓reduceIte, show qp ≤ a by omega, show a < qp + (c.TB - qp) by omega, and_self]
       rw [List.getD_eq_getElem?_getD, List.getElem?_map, List.getElem?_range (by omega)]
       simp only [Option.map_some, Option.getD_some, show qp + (a - qp) = a by omega]
       rfl
     by_cases hc : a < c.TB
     · rw [hnone _ (by omega) (Or.inr (by omega)), hzero a (Or.inr (by omega))]
-      simp only [Elf.Image.mem, Elf.Segment.byte?, List.findSome?, show ¬ a < lo + (qp - lo) by omega,
+      simp only [Elf.Image.mem, Elf.Segment.byte?, List.findSome?, hst, show ¬ a < lo + (qp - lo) by omega,
         and_false, ↓reduceIte, show qp ≤ a by omega, show a < qp + (c.TB - qp) by omega, and_self]
       rw [List.getD_eq_getElem?_getD, List.getElem?_map, List.getElem?_eq_none (by simp; omega)]
       rfl
@@ -167,44 +178,68 @@ theorem elfImage_mem {t : safecc.Target} {m : safecc.C.Mem} {c : Linked} {top FB
       have hcode : c.code (a / 4 * 4) = c.text[(a - c.TB) / 4]? := by
         simp only [Linked.code, show c.TB ≤ a / 4 * 4 by omega, show (a / 4 * 4 - c.TB) % 4 = 0 by omega,
           ↓reduceIte, show (a / 4 * 4 - c.TB) / 4 = (a - c.TB) / 4 by omega]
-      simp only [Elf.Image.mem, Elf.Segment.byte?, List.findSome?, show ¬ a < lo + (qp - lo) by omega,
+      simp only [Elf.Image.mem, Elf.Segment.byte?, List.findSome?, hst, show ¬ a < lo + (qp - lo) by omega,
         and_false, ↓reduceIte, show ¬ a < qp + (c.TB - qp) by omega, show c.TB ≤ a by omega,
-        show a < c.TB + (4 * c.text.length + (startCode t.xlen (safecc.C.Placement.sp top m.slots)
-          top FB pc).length) by omega, and_self]
-      rw [hcode, List.getD_eq_getElem?_getD, List.getElem?_append_left (by rw [length_flatMap_bytes]; exact hk),
-        flatMap_bytes _ _ hk, show (a - c.TB) % 4 = a % 4 by omega]
+        show a < c.TB + 4 * c.text.length by omega, and_self]
+      rw [hcode, List.getD_eq_getElem?_getD, flatMap_bytes _ _ hk, show (a - c.TB) % 4 = a % 4 by omega]
       have hi : (a - c.TB) / 4 < c.text.length := by omega
       rw [List.getElem?_eq_getElem hi]
       simp [List.getD_eq_getElem?_getD]
   · cases h
 
-/-- The executable's entry point is the start-up code, after the text. -/
+/-- The executable's entry point is the start-up code, which has valid
+instructions and ends where `main` returns to; the exit code after it
+ends at or below `lo`. -/
 theorem elfImage_entry {t : safecc.Target} {m : safecc.C.Mem} {c : Linked} {top FB pc lo : Nat}
     {img : Elf.Image} (h : elfImage t m c top FB pc lo = .ok img) :
-    img.entry = c.TB + 4 * c.text.length := by
+    img.xlen = t.xlen ∧ img.entry = c.halt - 4 * (startOf t m top FB pc).length ∧
+      4 * (startOf t m top FB pc).length ≤ c.halt ∧ c.halt ≤ lo ∧
+      ∀ i ∈ startOf t m top FB pc, i.valid t.xlen = true := by
   unfold elfImage at h
   dsimp only at h
   split at h
-  · cases h; rfl
+  · rename_i hc
+    cases h
+    simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at hc
+    exact ⟨rfl, rfl, hc.1.1.1.1.1.1.1.1.1, by have := hc.1.1.1.1.1.1.1.1.2; omega,
+      hc.1.1.1.1.1.1.1.2⟩
   · cases h
 
-/-- A file `elfFile` produced reads as an image that holds the start
-state's memory from `lo` to the end of the code. -/
+/-- The loaded executable holds the start-up code. -/
+theorem elfImage_start {t : safecc.Target} {m : safecc.C.Mem} {c : Linked} {top FB pc lo : Nat}
+    {img : Elf.Image} (h : elfImage t m c top FB pc lo = .ok img) {j k : Nat}
+    (hj : j < (startOf t m top FB pc).length) (hk : k < 4) :
+    img.mem (c.halt - 4 * (startOf t m top FB pc).length + 4 * j + k) =
+      some ((startOf t m top FB pc)[j].bytes.getD k 0) := by
+  unfold elfImage at h
+  dsimp only at h
+  split at h
+  · rename_i hc
+    cases h
+    generalize startOf t m top FB pc = is at *
+    have hl : is[j].bytes.length = 4 := safecc.C.Mem.leBytes_length _ _
+    simp only [Elf.Image.mem, Elf.Segment.byte?, List.findSome?,
+      show c.halt - 4 * is.length ≤ c.halt - 4 * is.length + 4 * j + k by omega,
+      show c.halt - 4 * is.length + 4 * j + k <
+        c.halt - 4 * is.length + (4 * is.length + (exitCode t.xlen).length) by omega, and_self,
+      ↓reduceIte, show c.halt - 4 * is.length + 4 * j + k - (c.halt - 4 * is.length) = 4 * j + k by omega]
+    rw [List.getD_eq_getElem?_getD, List.getElem?_append_left (by rw [length_flatMap_bytes]; omega),
+      flatMap_bytes _ _ (by omega), show (4 * j + k) / 4 = j by omega, show (4 * j + k) % 4 = k by omega,
+      List.getElem?_eq_getElem hj]
+    simp [List.getD_eq_getElem?_getD]
+  · cases h
+
+/-- A file `elfFile` produced reads as the image `elfImage` gives, which
+holds the start-up code and the start state's memory (`elfImage_entry`,
+`elfImage_start`, `elfImage_mem`). -/
 theorem elfFile_spec {t : safecc.Target} {m : safecc.C.Mem} {c : Linked} {top FB pc lo : Nat}
     {f : List UInt8} (h : elfFile t m c top FB pc lo = .ok f) :
-    ∃ img, Elf.parse f = some img ∧ img.xlen = t.xlen ∧ img.entry = c.TB + 4 * c.text.length ∧
-      ∀ a, lo ≤ a → a < c.TB + 4 * c.text.length →
-        img.mem a = some ((initState m c top FB pc).mem a) := by
+    ∃ img, Elf.parse f = some img ∧ elfImage t m c top FB pc lo = .ok img := by
   unfold elfFile at h
   cases hi : elfImage t m c top FB pc lo with
   | error e => rw [hi] at h; cases h
   | ok img =>
     rw [hi] at h
-    refine ⟨img, Elf.parse_file h, ?_, elfImage_entry hi, fun a h1 h2 => elfImage_mem hi h1 h2⟩
-    unfold elfImage at hi
-    dsimp only at hi
-    split at hi
-    · cases hi; rfl
-    · cases hi
+    exact ⟨img, Elf.parse_file h, rfl⟩
 
 end safecc.Compiler.Emit

@@ -72,11 +72,17 @@ def runEmit (t : Target) (gp fp : Compiler.Stk.Program) (rf : Except Stop Int) :
   let tb := Compiler.Frame.roundUp 4096 (fb + 2 * frameRoom)
   let be := Compiler.Frame.bufEnd fp
   let (listing, hex, elf) := match Compiler.Emit.linkProgram t fp stackTop be tb pf with
-    | .ok (_, m, mainPtr, c) =>
-      let qp := Placement.sp stackTop m.slots / 4096 * 4096
-      (c.listing, hexOf c,
-        (Compiler.Emit.elfFile t m c stackTop fb mainPtr.addr (qp - stackRoom)).map
-          fun f => ByteArray.mk f.toArray)
+    | .ok (_, m, _, c) =>
+      -- the executable: the platform's memory from `lo`, with the start-up
+      -- code, which ends where `main` returns to, in the page below it
+      let lo := Placement.sp stackTop m.slots / 4096 * 4096 - stackRoom
+      let elf := match Compiler.Emit.linkProgram t fp stackTop be tb { pf with floor := lo }
+          (lo - 2048) with
+        | .ok (_, m, mainPtr, c) =>
+          (Compiler.Emit.elfFile t m c stackTop fb mainPtr.addr lo).map
+            fun f => ByteArray.mk f.toArray
+        | .error e => .error e
+      (c.listing, hexOf c, elf)
     | .error e => ("", "", .error e)
   match Compiler.Emit.runProgram t fp stackTop be fb tb 100000000 pf, rf with
   | .ok (v, _), .ok w => (s!"exit {v}", v == w, listing, hex, elf)

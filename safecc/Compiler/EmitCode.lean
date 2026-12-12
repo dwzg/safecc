@@ -213,10 +213,11 @@ theorem mem_of_lookup {l : List (Nat × Instr)} {a : Nat} {i : Instr} (h : l.loo
 section Link
 
 variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {base : Nat → Option Nat} {TB : Nat} {c : Linked} {V : Nat → Bool}
+  {H : Nat}
 
-theorem link_eq (h : link t ctx base TB = .ok c) :
+theorem link_eq (h : link t ctx base TB H = .ok c) :
     ∃ text tr, layout t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) base TB ctx.funcs =
-      .ok (text, tr) ∧ c = { TB, text, tramps := tr } ∧
+      .ok (text, tr) ∧ c = { TB, text, tramps := tr, halt := H } ∧
       (∀ i ∈ text, i.valid t.xlen = true) ∧ (∀ e ∈ tr, e.2.valid t.xlen = true) ∧
       (∀ e ∈ tr, 0 < e.1 ∧ e.1 % 4 = 0 ∧ e.1 + 4 < TB ∧
         ∃ fp ∈ ctx.funPtrs, fp.2.addr ≤ e.1 ∧ e.1 ≤ fp.2.addr + 4) ∧ (tr.map (·.1)).Nodup ∧
@@ -261,7 +262,7 @@ theorem link_eq (h : link t ctx base TB = .ok c) :
           · simpa using h2.2
 
 /-- Every instruction of linked code is valid. -/
-theorem link_valid (h : link t ctx base TB = .ok c) {a : Nat} {i : Instr} (hc : c.code a = some i) :
+theorem link_valid (h : link t ctx base TB H = .ok c) {a : Nat} {i : Instr} (hc : c.code a = some i) :
     i.valid t.xlen = true := by
   obtain ⟨text, tr, _, rfl, hv1, hv2, -⟩ := link_eq h
   unfold Linked.code at hc
@@ -272,7 +273,7 @@ theorem link_valid (h : link t ctx base TB = .ok c) {a : Nat} {i : Instr} (hc : 
   · exact hv2 _ (mem_of_lookup hc)
 
 /-- Linked code lies at multiples of 4. -/
-theorem link_aligned (h : link t ctx base TB = .ok c) {a : Nat} {i : Instr}
+theorem link_aligned (h : link t ctx base TB H = .ok c) {a : Nat} {i : Instr}
     (hc : c.code a = some i) : a % 4 = 0 := by
   obtain ⟨text, tr, _, rfl, -, -, hlo, -, -, h4⟩ := link_eq h
   unfold Linked.code at hc
@@ -284,7 +285,7 @@ theorem link_aligned (h : link t ctx base TB = .ok c) {a : Nat} {i : Instr}
 
 /-- Below the text, the code is the trampolines, each within 8 bytes of a
 function's address. -/
-theorem link_tramps (h : link t ctx base TB = .ok c) {y : Nat} (hy : y < c.TB)
+theorem link_tramps (h : link t ctx base TB H = .ok c) {y : Nat} (hy : y < c.TB)
     (hr : c.rom y = true) : ∃ fp ∈ ctx.funPtrs, fp.2.addr ≤ y ∧ y < fp.2.addr + 8 := by
   obtain ⟨text, tr, _, rfl, -, -, hlo, -⟩ := link_eq h
   unfold Linked.rom Linked.code at hr
@@ -299,7 +300,7 @@ theorem link_tramps (h : link t ctx base TB = .ok c) {y : Nat} (hy : y < c.TB)
 /-- Where linked code puts a function: from `bf` in the text, node `n`'s
 items at `bf + nodeOff its n`, resolved, all below `2 ^ X`; its trampoline
 at the base `p` of its allocation, to its entry. -/
-theorem link_fun (h : link t ctx base TB = .ok c) {id : Nat} {f : Stk.FunDef}
+theorem link_fun (h : link t ctx base TB H = .ok c) {id : Nat} {f : Stk.FunDef}
     (hm : (id, f) ∈ ctx.funcs) :
     ∃ bf p, base id = some p ∧ 0 < p ∧ p % 4 = 0 ∧ p + 8 < TB ∧ TB ≤ bf ∧
       (∀ n (hn : n < (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f).size) j

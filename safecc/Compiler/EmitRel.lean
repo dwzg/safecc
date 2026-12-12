@@ -43,7 +43,7 @@ def nodeAddr (f : Stk.FunDef) (bf n : Nat) : Nat := bf + nodeOff (its t ctx f) n
 
 /-- Function `f` is placed at `bf`: each node's items at its address. -/
 def Placed (f : Stk.FunDef) (bf : Nat) : Prop :=
-  bf % 4 = 0 ∧ 0 < bf ∧ (∀ n, n ≤ (its t ctx f).size → nodeAddr t ctx f bf n < 2 ^ t.xlen) ∧
+  bf % 4 = 0 ∧ c.halt < bf ∧ (∀ n, n ≤ (its t ctx f).size → nodeAddr t ctx f bf n < 2 ^ t.xlen) ∧
   ∀ n (hn : n < (its t ctx f).size) j (hj : j < (its t ctx f)[n].length),
     c.code (nodeAddr t ctx f bf n + 4 * j) =
       some ((its t ctx f)[n][j] (nodeAddr t ctx f bf) (nodeAddr t ctx f bf n + 4 * j)) ∧
@@ -77,13 +77,13 @@ def RaAt (s : State) (e r : Nat) : Prop :=
 
 /-- Address `r` holds a jump to `target`. -/
 def RetTo (r target : Nat) : Prop :=
-  c.code r = some (.jal Emit.zero ((target : Int) - r)) ∧ 0 < r ∧ r % 4 = 0 ∧
+  c.code r = some (.jal Emit.zero ((target : Int) - r)) ∧ c.halt < r ∧ r % 4 = 0 ∧
     r + 4 < 2 ^ t.xlen ∧ target < 2 ^ t.xlen ∧ target % 4 = 0
 
 /-- The suspended activations, whose frames end at `e`, the innermost of
 which resumes at `r`, and the frames the platform charges for them, `q`. -/
 inductive SK (s : State) : Nat → Nat → Nat → List Activation → Prop
-  | nil : SK s FB 0 0 []
+  | nil : SK s FB c.halt 0 []
   | cons {a : Activation} {e r q : Nat} {stk : List Activation} {bf r' : Nat} :
       SK s e r q stk → Good t ctx B a.fd → Placed t ctx c a.fd bf →
       a.pc < a.fd.body.code.size → closed a.fd a.pc = false →
@@ -127,12 +127,12 @@ structure MI (S0 : List Slot) (M : Raw.Mem) : Prop where
   fl : M.floor = ctx.platform.floor
 
 /-- Where the machine is at a call: at the start, at `main`'s trampoline
-with return address 0; otherwise at the caller's `jalr` through the
+with the return address where the machine stops; otherwise at the caller's `jalr` through the
 register that holds the callee's address, returning just past it. -/
 def CallAt (fv : Raw.Val) (R : Raw.Regs) (stk : List Activation) (r : Nat) (s : State) : Prop :=
-  (stk = [] ∧ r = 0 ∧ s.pc = fv.bits t.xlen ∧ s.get Emit.ra = 0) ∨
+  (stk = [] ∧ r = c.halt ∧ s.pc = fv.bits t.xlen ∧ s.get Emit.ra = c.halt) ∨
   (∃ x, x < 32 ∧ owned x = false ∧ R x = fv ∧ c.code s.pc = some (.jalr Emit.ra (reg x) 0) ∧
-    r = s.pc + 4 ∧ 0 < s.pc)
+    r = s.pc + 4 ∧ c.halt < s.pc)
 
 /-- The states. -/
 inductive SS (M : Raw.Mem) (s : State) : Stk.State → Prop
@@ -217,11 +217,11 @@ variable {t : safecc.Target} {ctx : Ctx Graph} {c : Linked} {V : Nat → Bool} {
 
 /-- The frames of suspended activations lie from `FB` up, within what the
 platform charges for them; the innermost resumes at a jump, or, with no
-suspended activation, at 0. -/
+suspended activation, where the machine stops. -/
 theorem SK.bounds {s : State} {e r q : Nat} {stk : List Activation}
     (h : SK t ctx c B FB s e r q stk) :
     FB ≤ e ∧ e ≤ FB + q ∧
-      ((stk = [] ∧ e = FB ∧ r = 0 ∧ q = 0) ∨ (FB + wb t ≤ e ∧ ∃ x, RetTo t c r x)) := by
+      ((stk = [] ∧ e = FB ∧ r = c.halt ∧ q = 0) ∨ (FB + wb t ≤ e ∧ ∃ x, RetTo t c r x)) := by
   induction h with
   | nil => exact ⟨Nat.le_refl _, by omega, Or.inl ⟨rfl, rfl, rfl, rfl⟩⟩
   | cons _ hg _ _ _ _ hr ih =>

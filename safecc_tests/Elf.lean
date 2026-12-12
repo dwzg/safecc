@@ -6,8 +6,8 @@ import safecc.Compiler.EmitElf
 # ELF executables
 
 The header and program headers `Elf.write` produces, read back by
-`Elf.parse`, for both classes, and the start-up code's final instructions
-against the words `llvm-mc --show-encoding` gives.
+`Elf.parse`, for both classes, and instructions of the start-up code and
+the exit code against the words `llvm-mc --show-encoding` gives.
 -/
 
 namespace ElfTests
@@ -47,8 +47,12 @@ def img32 : Image := { xlen := 32, entry := 0x10010, segs := [seg, bss] }
 -- a file that is not RISC-V
 #guard parse ((write img64).set 18 0x3e) = none
 
--- the start-up code ends with `jalr ra, 0(ra)`, `li a7, 93` and `ecall`
-#guard (safecc.Compiler.Emit.startCode 64 0 0 0 0).drop (4 * 4) =
-  [0xe7, 0x80, 0x00, 0x00, 0x93, 0x08, 0xd0, 0x05, 0x73, 0x00, 0x00, 0x00]
+-- the start-up code starts with `li ra, 0` and ends with `jalr ra, 0(ra)`
+#guard ((safecc.Compiler.Emit.startInstrs 64 0 0 0 0).flatMap Instr.bytes).take 4 =
+  [0x93, 0x00, 0x00, 0x00]
+#guard ((safecc.Compiler.Emit.startInstrs 64 0 0 0 0).flatMap Instr.bytes).drop (4 * 35) =
+  [0xe7, 0x80, 0x00, 0x00]
+-- the exit code is `li a7, 93` and `ecall`
+#guard safecc.Compiler.Emit.exitCode 64 = [0x93, 0x08, 0xd0, 0x05, 0x73, 0x00, 0x00, 0x00]
 
 end ElfTests

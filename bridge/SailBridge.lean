@@ -280,5 +280,8 @@ namespace SailBridge
 #assert_std_axioms frun_agree_main
 #assert_std_axioms reset_frun_agree_main
 #assert_std_axioms compiled_agree
+#assert_std_axioms ofSail_regs
+#assert_std_axioms compiled_reset_agree
+#assert_std_axioms compiled_elf_agree
 
 end SailBridge

@@ -259,10 +259,12 @@ theorem run_one {s s' : State} {i : Instr} (hh : s.pc ≠ cfg.halt) (hc : cfg.co
     exact he
   rw [LTS.run_succ hf hs 0]; rfl
 
-/-- A sequence of simple instructions runs to its end: registers, memory
-and events as `sexec` gives them, and `pc` past the sequence. -/
-theorem run_seq : ∀ (is : List Instr) (s : State), At cfg s.pc is → (∀ i ∈ is, simple i = true) →
-    Clean cfg s is → s.pc + 4 * is.length < 2 ^ cfg.xlen → cfg.halt < s.pc →
+/-- A sequence of simple instructions, none at the address where the
+machine stops, runs to its end: registers, memory and events as `sexec`
+gives them, and `pc` past the sequence. -/
+theorem run_seq' : ∀ (is : List Instr) (s : State), At cfg s.pc is → (∀ i ∈ is, simple i = true) →
+    Clean cfg s is → s.pc + 4 * is.length < 2 ^ cfg.xlen →
+    (∀ j, j < is.length → s.pc + 4 * j ≠ cfg.halt) →
     (Rv.lts cfg).run is.length s = .ok { is.foldl (sexec cfg) s with pc := s.pc + 4 * is.length }
   | [], s, _, _, _, _, _ => by simp; rfl
   | i :: is, s, hc, hs, hr, hx, hh => by
@@ -271,15 +273,25 @@ theorem run_seq : ∀ (is : List Instr) (s : State), At cfg s.pc is → (∀ i �
     have hn : trunc cfg.xlen (s.pc + 4) = s.pc + 4 := by
       rw [show ((s.pc : Int) + 4) = ((s.pc + 4 : Nat) : Int) by push_cast; rfl]
       exact trunc_nat (by simp at hx; omega)
-    have h1 := run_one cfg (by omega) hc0 hv0 (exec_simple cfg s hi (clean_cons cfg |>.1 hr).1)
+    have h1 := run_one cfg (by simpa using hh 0 (by simp)) hc0 hv0
+      (exec_simple cfg s hi (clean_cons cfg |>.1 hr).1)
     rw [hn] at h1
     have hpc : ({ sexec cfg s i with pc := s.pc + 4 } : State).pc = s.pc + 4 := rfl
-    have ih := run_seq is { sexec cfg s i with pc := s.pc + 4 } (by rw [hpc]; exact hc1)
+    have ih := run_seq' is { sexec cfg s i with pc := s.pc + 4 } (by rw [hpc]; exact hc1)
       (fun j hj => hs j (by simp [hj])) (by rw [clean_pc]; exact (clean_cons cfg |>.1 hr).2) (by rw [hpc]; simp at hx; omega)
-      (by rw [hpc]; omega)
+      (fun j hj => by
+        rw [hpc, show s.pc + 4 + 4 * j = s.pc + 4 * (j + 1) by omega]
+        exact hh (j + 1) (by simp; omega))
     rw [show (i :: is).length = 1 + is.length by simp; omega, LTS.run_add_ok h1, ih]
     simp only [List.foldl_cons, foldl_sexec_pc]
     rw [show s.pc + 4 + 4 * is.length = s.pc + 4 * (1 + is.length) by omega]
+
+/-- `run_seq'` for a sequence above the address where the machine stops. -/
+theorem run_seq (is : List Instr) (s : State) (hc : At cfg s.pc is)
+    (hs : ∀ i ∈ is, simple i = true) (hr : Clean cfg s is)
+    (hx : s.pc + 4 * is.length < 2 ^ cfg.xlen) (hh : cfg.halt < s.pc) :
+    (Rv.lts cfg).run is.length s = .ok { is.foldl (sexec cfg) s with pc := s.pc + 4 * is.length } :=
+  run_seq' cfg is s hc hs hr hx fun j _ => by omega
 
 end Exec
 

@@ -464,7 +464,7 @@ theorem sim_cond (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List A
   have hbr : ∀ p, (p = if (R u).bits t.xlen = 0 then 8 else 4) →
       (Rv.lts (cfgOf t ctx c V)).run 1 s = .ok { s with pc := nodeAddr t ctx a.fd bf a.pc + p } := by
     intro p hp'
-    refine run_one (cfgOf t ctx c V) (by show s.pc ≠ 0; omega) (by rw [hspc]; exact hc0')
+    refine run_one (cfgOf t ctx c V) (by show s.pc ≠ c.halt; omega) (by rw [hspc]; exact hc0')
       (H.valid _ _ hc0') ?_
     simp only [Rv.exec, Rv.BrOp.taken, hget, Emit.zero, St.get_zero, hspc]
     by_cases hz : (R u).bits t.xlen = 0
@@ -561,7 +561,7 @@ theorem run_chain (H : Hyp t ctx c) {f : Stk.FunDef} {bf : Nat} (hp : Placed t c
     ∀ (cs : List (Nat × Nat)) (s : State),
       ItemsAt t ctx c f bf s.pc (chain t.xlen u cs ++ [jmp dflt]) →
       (∀ k ∈ cs, k.1 < 2 ^ t.xlen ∧ k.2 < f.body.code.size) → s.get (reg u) = b →
-      0 < s.pc → s.pc % 4 = 0 →
+      c.halt < s.pc → s.pc % 4 = 0 →
       ∃ n x, (Rv.lts (cfgOf t ctx c V)).run (n + 1) s =
         .ok { s.set Emit.t4 x with pc := nodeAddr t ctx f bf ((cs.lookup b).getD dflt) }
   | [], s, hi, _, _, hpos, _ => by
@@ -579,7 +579,7 @@ theorem run_chain (H : Hyp t ctx c) {f : Stk.FunDef} {bf : Nat} (hp : Placed t c
     have hlt := (hi'.drop 0 (by simp)).2
     simp only [List.length_map, Nat.mul_zero, Nat.add_zero] at hlt
     have h1 := run_seq (cfgOf t ctx c V) _ s hat (li_simple _ _ _) (clean_noMem _ _ (li_noMem _ _ _))
-      (by show _ < 2 ^ t.xlen; omega) (by show 0 < s.pc; exact hpos)
+      (by show _ < 2 ^ t.xlen; omega) (by show c.halt < s.pc; exact hpos)
     have hcx : (cfgOf t ctx c V).xlen = t.xlen := rfl
     rw [show (Emit.li t.xlen Emit.t4 k) = Emit.li (cfgOf t ctx c V).xlen Emit.t4 k from rfl,
       li_spec (cfgOf t ctx c V) t4_ne_zero, hcx, Nat.mod_eq_of_lt hk] at h1
@@ -597,7 +597,7 @@ theorem run_chain (H : Hyp t ctx c) {f : Stk.FunDef} {bf : Nat} (hp : Placed t c
       subst hbk
       have h2 : (Rv.lts (cfgOf t ctx c V)).run 1 { s.set Emit.t4 b with pc := s.pc + 4 * L } =
           .ok { s.set Emit.t4 b with pc := s.pc + 4 * L + 4 } := by
-        refine run_one (cfgOf t ctx c V) (by show s.pc + 4 * L ≠ 0; omega) hcb'
+        refine run_one (cfgOf t ctx c V) (by show s.pc + 4 * L ≠ c.halt; omega) hcb'
           (H.valid _ _ hcb') ?_
         show Rv.exec (cfgOf t ctx c V) { s.set Emit.t4 b with pc := s.pc + 4 * L } _ = _
         simp only [Rv.exec, Rv.BrOp.taken]
@@ -608,14 +608,14 @@ theorem run_chain (H : Hyp t ctx c) {f : Stk.FunDef} {bf : Nat} (hp : Placed t c
           push_cast; rfl, hcx, trunc_nat (by omega)]
       have h3 := run_jmp (V := V) H.valid hp hsk (s := { s.set Emit.t4 b with pc := s.pc + 4 * L + 4 })
         (by show c.code (s.pc + 4 * L + 4) = _; exact hcj)
-        (by show 0 < s.pc + 4 * L + 4; omega)
+        (by show c.halt < s.pc + 4 * L + 4; omega)
       refine ⟨L + 1, b, ?_⟩
       rw [show L + 1 + 1 = L + (1 + 1) by omega, LTS.run_add_ok h1, LTS.run_add_ok h2, h3]
       simp [List.lookup]
     · -- another case: skip to the next
       have h2 : (Rv.lts (cfgOf t ctx c V)).run 1 { s.set Emit.t4 k with pc := s.pc + 4 * L } =
           .ok { s.set Emit.t4 k with pc := s.pc + 4 * L + 8 } := by
-        refine run_one (cfgOf t ctx c V) (by show s.pc + 4 * L ≠ 0; omega) hcb'
+        refine run_one (cfgOf t ctx c V) (by show s.pc + 4 * L ≠ c.halt; omega) hcb'
           (H.valid _ _ hcb') ?_
         show Rv.exec (cfgOf t ctx c V) { s.set Emit.t4 k with pc := s.pc + 4 * L } _ = _
         simp only [Rv.exec, Rv.BrOp.taken]
@@ -631,7 +631,7 @@ theorem run_chain (H : Hyp t ctx c) {f : Stk.FunDef} {bf : Nat} (hp : Placed t c
       obtain ⟨n, x, h3⟩ := run_chain H hp hu hdf cs { s.set Emit.t4 k with pc := s.pc + 4 * L + 8 }
         (by show ItemsAt t ctx c f bf (s.pc + 4 * L + 8) _
             rw [show s.pc + 4 * L + 8 = s.pc + 4 * L + 4 * (0 + 1 + 1) by omega]; exact hi3)
-        (fun k hk => hcs k (by simp [hk])) hub (by show 0 < s.pc + 4 * L + 8; omega)
+        (fun k hk => hcs k (by simp [hk])) hub (by show c.halt < s.pc + 4 * L + 8; omega)
         (by show (s.pc + 4 * L + 8) % 4 = 0; omega)
       refine ⟨L + 1 + n, x, ?_⟩
       rw [show L + 1 + n + 1 = L + (1 + (n + 1)) by omega, LTS.run_add_ok h1, LTS.run_add_ok h2,

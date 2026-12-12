@@ -282,7 +282,7 @@ theorem sim_release (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t 
     unfold room at hfit hfrm; omega
   have hr : r < 2 ^ t.xlen := by
     rcases hrb with ⟨-, -, rfl, -⟩ | ⟨-, x, hrt⟩
-    · exact Nat.two_pow_pos _
+    · exact L.halt_lt hmi
     · have := hrt.2.2.2.1; omega
   -- the source
   simp only [Raw.Op.eval, view_low tp_lt, htpe] at hv

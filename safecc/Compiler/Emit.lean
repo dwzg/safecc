@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Compiler.Frame
 import safecc.Rv.Fetch
+import safecc.Rv.Start
 import safecc.Rv.Print
 
 /-!
@@ -441,6 +442,8 @@ structure Linked where
   TB : Nat
   text : List Instr
   tramps : List (Nat × Instr)
+  /-- The address `main` returns to, where the machine stops. -/
+  halt : Nat := 0
 
 /-- The instruction at address `a`. -/
 def Linked.code (c : Linked) (a : Nat) : Option Instr :=
@@ -450,12 +453,12 @@ def Linked.code (c : Linked) (a : Nat) : Option Instr :=
 /-- The read-only bytes of linked code: the 4 bytes of each instruction. -/
 def Linked.rom (c : Linked) (a : Nat) : Bool := (c.code (a / 4 * 4)).isSome
 
-/-- The machine that runs linked code `c` in context `ctx`: `main` returns
-to 0, the code is read-only, and the addresses `vacant` have no memory
-(by default none). -/
+/-- The machine that runs linked code `c` in context `ctx`: it stops where
+`main` returns to (`Linked.halt`), the code is read-only, and the
+addresses `vacant` have no memory (by default none). -/
 def Linked.cfg (t : safecc.Target) (ctx : Ctx Graph) (c : Linked)
     (vacant : Nat → Bool := fun _ => false) : Rv.Config :=
-  { xlen := t.xlen, code := c.code, platform := ctx.platform, halt := 0, rom := c.rom, vacant }
+  { xlen := t.xlen, code := c.code, platform := ctx.platform, halt := c.halt, rom := c.rom, vacant }
 
 /-- The environment of start-up's context `ctx` for target `t`. -/
 def envOf (t : safecc.Target) (ctx : Ctx Graph) : Env :=
@@ -472,8 +475,8 @@ not below the text, is at 0, is not at a multiple of 4, shares an
 address with another or is not within 8 bytes of a function's address;
 or if the text leaves the address space or does not start at a multiple
 of 4. -/
-def link (t : safecc.Target) (ctx : Ctx Graph) (base : Nat → Option Nat) (TB : Nat) :
-    Except String Linked :=
+def link (t : safecc.Target) (ctx : Ctx Graph) (base : Nat → Option Nat) (TB : Nat)
+    (halt : Nat := 0) : Except String Linked :=
   match layout t.xlen t.dataModel.sizeofPointer (envOf t ctx) base TB ctx.funcs with
   | .error e => .error e
   | .ok (text, tramps) =>
@@ -485,7 +488,7 @@ def link (t : safecc.Target) (ctx : Ctx Graph) (base : Nat → Option Nat) (TB :
       .error "emit: the trampolines overlap or are misaligned"
     else if 2 ^ t.xlen ≤ TB + 4 * text.length || TB % 4 != 0 then
       .error "emit: the text leaves the address space or is not aligned"
-    else .ok { TB, text, tramps }
+    else .ok { TB, text, tramps, halt }
 
 /-- The linked code as assembly text: the text from `TB`, then each
 trampoline at its address. -/
@@ -504,11 +507,13 @@ def funsClear (ctx : Ctx Graph) (m : safecc.C.Mem) (top q : Nat) : Bool :=
 /-- Check, start up and link a program the frames pass produced, with the
 stack below `top`, the buffers' first `B` bytes in use and the text from
 `TB`: start-up's context, memory and pointer to `main`, and the code.
-Fails if a function's trampoline would not be clear of the objects
-(`funsClear`), or if the stack pointer starts in the first page or below
-the platform's floor, where no object lies (`Mem.fits`). -/
+`main` returns to `halt` (by default 0). Fails if a function's trampoline
+would not be clear of the objects (`funsClear`), if the stack pointer
+starts in the first page or below the platform's floor, where no object
+lies (`Mem.fits`), or if `halt` is not a multiple of 4 below them: the
+proof uses that `main`'s return address lies below all the code. -/
 def linkProgram (t : safecc.Target) (prog : Stk.Program) (top B TB : Nat)
-    (pf : safecc.C.Platform) :
+    (pf : safecc.C.Platform) (halt : Nat := 0) :
     Except String (Ctx Graph × safecc.C.Mem × safecc.C.Pointer × Linked) := do
   match check t prog B pf.frame with
   | .error e => throw e
@@ -520,23 +525,52 @@ def linkProgram (t : safecc.Target) (prog : Stk.Program) (top B TB : Nat)
     throw "emit: a function's address is not clear of the objects"
   if safecc.C.Placement.sp top m.slots < max 4096 pf.floor then
     throw "emit: the stack starts in the first page or below the platform's memory"
+  if halt % 4 != 0 || max 4096 pf.floor ≤ halt then
+    throw "emit: main's return address is misaligned or not below the platform's memory"
   let base : Nat → Option Nat := fun id => m.slots[id]?.map (·.base)
-  let c ← link t ctx base TB
+  let c ← link t ctx base TB halt
   return (ctx, m, mainPtr, c)
 
 /-- The machine at start-up: at `pc`, `main`'s address, with the stack
 pointer, `gp` and `tp` as on the stack-pointer machine (`Stk.runProgram`),
-the other registers 0, the memory start-up `m` left with the code `c`
-loaded, and no events (§5.1.2). -/
+`main`'s return address in `ra`, the other registers 0, the memory
+start-up `m` left with the code `c` loaded, and no events (§5.1.2). -/
 def initState (m : safecc.C.Mem) (c : Linked) (top FB pc : Nat) : Rv.State :=
   { pc
     regs := fun r =>
       if r = reg Stk.sp then safecc.C.Placement.sp top m.slots
       else if r = reg Stk.gp then top
       else if r = reg Stk.tp then FB
+      else if r = ra then c.halt
       else 0
     mem := Rv.loadCode c.code (Stk.initMem m (safecc.C.Placement.sp top m.slots)).bytes
     events := [] }
+
+/-- The start-up code that calls `main` at `pc`: clear every register, set
+the stack pointer, `gp` and `tp`, and call `main` through `ra`. It brings
+the machine from any registers to those of `initState`, with the address
+after it as `main`'s return address (`EmitProof.start_run`).
+
+The psABI leaves the registers at the entry of a program unspecified but
+for `sp`; on hardware their reset values are too (Privileged ISA,
+"Reset"). The proof of the code assumes that a register without a value
+holds 0, so the start-up code makes it so. -/
+def startInstrs (X : Nat) (sp gp tp pc : Nat) : List Instr :=
+  (List.range 31).map (fun k => Instr.opimm .addi (reg (k + 1)) zero 0) ++
+    li X (reg Stk.sp) sp ++ li X (reg Stk.gp) gp ++ li X (reg Stk.tp) tp ++ li X ra pc ++
+    [.jalr ra ra 0]
+
+/-- The start-up code of a linked program with start-up memory `m`, the
+objects below `top`, the frames from `FB` and `main` at `pc`. -/
+def startOf (t : safecc.Target) (m : safecc.C.Mem) (top FB pc : Nat) : List Instr :=
+  startInstrs t.xlen (safecc.C.Placement.sp top m.slots) top FB pc
+
+/-- The machine that runs linked code `c` after the start-up code `is`,
+which ends where `main` returns to (`Linked.halt`): the machine of
+`Linked.cfg` with the start-up code as more read-only code. -/
+def Linked.startCfg (t : safecc.Target) (ctx : Ctx Graph) (c : Linked) (is : List Instr)
+    (vacant : Nat → Bool := fun _ => false) : Rv.Config :=
+  Rv.withCode (c.cfg t ctx vacant) (c.halt - 4 * is.length) is
 
 /-- Run `int main(void)` of a program the frames pass produced, as in
 `Stk.runProgram` with the stack below `top`, the buffers' first `B` bytes
@@ -548,7 +582,44 @@ def runProgram (t : safecc.Target) (prog : Stk.Program) (top B FB TB : Nat) (ste
     Except String (Int × List safecc.C.Event) := do
   let (ctx, m, mainPtr, c) ← linkProgram t prog top B TB pf
   match Rv.frun (c.cfg t ctx vacant) steps (initState m c top FB mainPtr.addr) with
-  | .ok s => if s.pc = 0 then return (Rv.exitStatus s, s.events.reverse) else throw "out of fuel"
+  | .ok s => if s.pc = c.halt then return (Rv.exitStatus s, s.events.reverse) else throw "out of fuel"
+  | .error e => throw s!"{repr e}"
+
+/-- Link a program as `linkProgram` does, with `main` returning to `halt`,
+and give its start-up code, which ends at `halt`. Fails if the start-up
+code does not fit below `halt` or has an immediate that does not fit. -/
+def linkStart (t : safecc.Target) (prog : Stk.Program) (top B FB TB : Nat)
+    (pf : safecc.C.Platform) (halt : Nat) :
+    Except String (Ctx Graph × safecc.C.Mem × safecc.C.Pointer × Linked × List Instr) := do
+  let (ctx, m, mainPtr, c) ← linkProgram t prog top B TB pf halt
+  let is := startOf t m top FB mainPtr.addr
+  if halt < 4 * is.length then
+    throw "emit: no room for the start-up code below main's return address"
+  if is.any (fun i => !i.valid t.xlen) then
+    throw "emit: an immediate of the start-up code does not fit its instruction"
+  return (ctx, m, mainPtr, c, is)
+
+/-- The machine where a platform starts it: at the start-up code `is`,
+with the registers `regs`, the memory of `initState` with the start-up
+code loaded as well, and no events. -/
+def startState (t : safecc.Target) (ctx : Ctx Graph) (m : safecc.C.Mem) (c : Linked)
+    (is : List Instr) (top : Nat) (regs : Reg → Nat) : Rv.State :=
+  { pc := c.halt - 4 * is.length
+    regs
+    mem := Rv.loadCode (c.startCfg t ctx is).code
+      (Stk.initMem m (safecc.C.Placement.sp top m.slots)).bytes
+    events := [] }
+
+/-- `runProgram` from the start-up code, which ends at `halt`, with the
+registers `regs` at the start: the machine runs the start-up code, then
+`main`, and stops at `halt`. -/
+def runStart (t : safecc.Target) (prog : Stk.Program) (top B FB TB : Nat) (steps : Nat)
+    (pf : safecc.C.Platform) (halt : Nat) (vacant : Nat → Bool := fun _ => false)
+    (regs : Reg → Nat := fun _ => 0) : Except String (Int × List safecc.C.Event) := do
+  let (ctx, m, _, c, is) ← linkStart t prog top B FB TB pf halt
+  match Rv.frun (c.startCfg t ctx is vacant) steps (startState t ctx m c is top regs) with
+  | .ok s =>
+    if s.pc = c.halt then return (Rv.exitStatus s, s.events.reverse) else throw "out of fuel"
   | .error e => throw s!"{repr e}"
 
 end safecc.Compiler.Emit

@@ -435,6 +435,18 @@ written for this project. `llvm-readelf` and `qemu-riscv64`/`qemu-riscv32`
 serve only as test tools, and no code of them was used.
 - **Added:** 2026-12-11.
 
+## Start-up code (`safecc/Rv/Start.lean`, `safecc/Compiler/EmitStart.lean`, `safecc/Compiler/EmitElfProof.lean`)
+
+The start-up code sets the registers the RISC-V ELF psABI gives a role
+at a function's entry (`sp`, `gp`, `tp`, `ra`) and calls `main` (C17
+§5.1.2.2.1). That the registers hold arbitrary values before it follows
+the RISC-V Privileged ISA, "Reset" (the state after reset is unspecified
+apart from the fields it names). The exit code that follows it passes
+`main`'s result to Linux's `exit`. The lemma that a machine with more
+code behaves as the smaller one from a state they share, and the proofs,
+were written for this project.
+- **Added:** 2026-12-12.
+
 ## Lexing: translation phases 1 to 3 (`safecc/Front/Regex.lean`, `safecc/Front/Lex.lean`)
 
 Trigraphs, line splicing and the end-of-file rule follow C17 §5.1.1.2 and

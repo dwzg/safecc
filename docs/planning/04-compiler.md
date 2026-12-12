@@ -644,8 +644,10 @@ output has been built with our toolchain; see `06-sail-bridge.md`.
     a load returns the platform's input, and both record an event. Every
     other access reads or writes memory.
   - *The end.* The machine stops when `pc` reaches the address that
-    start-up gives `main` as its return address. The exit status is then
-    in `a0`.
+    start-up gives `main` as its return address (`Config.halt`,
+    `Emit.Linked.halt`). The exit status is then in `a0`. The address
+    is a parameter of linking: a multiple of 4 below the platform's
+    memory, 0 by default.
 - **What the hardware observes.** The source records an event for every
   volatile access, but the machine sees only the accesses that reach a
   device. Its trace is therefore the source trace with device events only,
@@ -809,18 +811,44 @@ output has been built with our toolchain; see `06-sail-bridge.md`.
     (`Elf.parse`, `Image.mem`). Reading a written file gives the image
     back (`Elf.parse_write`).
     - `Emit.elfImage` builds the executable of a linked program. It has
-      three segments: the stack, the objects with the trampolines and
-      the frames (writable and executable), and the text with the
-      start-up code.
+      four segments: the start-up code with the exit code, the stack,
+      the objects with the trampolines and the frames (writable and
+      executable), and the text.
     - From the stack's base to the end of the code, the loaded bytes are
-      those of the start state `Emit.initState` (`Emit.elfFile_spec`).
-    - The start-up code is not proved. It sets `sp`, `gp` and `tp` as
-      the start state does, calls `main` and passes its result to
-      Linux's `exit`.
+      those of the start state `Emit.initState`, and the entry point
+      holds the start-up code (`Emit.elfImage_mem`, `elfImage_start`,
+      `elfImage_entry`, `elfFile_spec`).
+    - *The start-up code* (`Emit.startOf`, proved in
+      `safecc.Compiler.EmitStart`). It clears the integer registers,
+      sets `sp`, `gp` and `tp` as the start state has them and calls
+      `main`.
+      - It ends at the halt address, below the platform's memory. Its
+        addresses are vacant for loads and stores in the machine
+        (`Linked.startCfg`), so the program cannot read or change it.
+      - `start_run`: from any registers, the machine reaches `main`
+        with the registers of `Emit.initState`, memory and events
+        unchanged.
+      - `start_correct`: the conclusions of `emit_correct_fetch` hold
+        from the start-up code, on the machine with the start-up code.
+        The proof runs the prefix on the larger machine
+        (`Rv.prefix_preserves` in `safecc.Rv.Start`: a machine with
+        more code, which reaches a state of the smaller machine's,
+        behaves as the smaller from there).
+      - `toRv_start_correct` composes it with passes 1 to 9.
+    - *The loaded executable* (`safecc.Compiler.EmitElfProof`). A state
+      a loader makes from the image (`Loads`: at the entry point, with
+      the image's bytes in memory, any registers and any memory outside
+      the image) is a state `start_correct` covers (`elf_state`,
+      `elf_correct`). `toRv_elf_correct` is the theorem from the C
+      program to the machine loaded from the file `Emit.elfFile`
+      writes.
+    - *The exit code* follows the start-up code, where the machine
+      halts: it passes `a0` to Linux's `exit`. It is outside the proved
+      machine, which has no `ecall`.
     - The differential test runs every corpus executable under
       `qemu-riscv64` and `qemu-riscv32`, and checks its exit status.
-    - Still open: the bytes from `lo` up are proved, but the start-up
-      code and the loader's own placement are tested, not proved.
+    - Still open: the loader itself (that an operating system or
+      platform puts the segments where the file says) and `ecall`.
 
 ## Order of work
 
@@ -958,8 +986,9 @@ output has been built with our toolchain; see `06-sail-bridge.md`.
          `jalr` and the callee's trampoline; linking checks that
          trampolines are at nonzero multiples of 4), a `ret` node and the
          caller's resumption (`EmitCall`);
-       - the end (the machine halts at 0 exactly when the source returns
-         from `main`, with `a0`'s low 32 bits as the exit status), the
+       - the end (the machine halts at `main`'s return address exactly
+         when the source returns from `main`, with `a0`'s low 32 bits as
+         the exit status), the
          traces, and the forward simulation assembled
          (`EmitProof.sim`, `EmitProof.emit_preserves` in `EmitThm`);
        - start-up: the machine's initial state (`Emit.initState`, with
@@ -979,6 +1008,7 @@ output has been built with our toolchain; see `06-sail-bridge.md`.
        Next: the open points above. Function allocations are out of the
        access check, instructions have a proved encoding, and the
        theorem holds on a machine that fetches its read-only code from
-       memory. Linked programs are written as ELF executables, whose
-       loaded bytes are proved to be the start state, and they run
+       memory. Linked programs are written as ELF executables with
+       proved start-up code; the machine loaded from the file behaves
+       as the C program (`toRv_elf_correct`), and the executables run
        under QEMU. The Sail bridge remains.

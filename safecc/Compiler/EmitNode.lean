@@ -22,10 +22,10 @@ section Node
 
 variable {t : safecc.Target} {ctx : Ctx Graph} {c : Linked} {V : Nat → Bool}
 
-/-- The machine that runs linked code `c`: `main` returns to 0, the code
-is read-only, and the addresses `V` are vacant. -/
+/-- The machine that runs linked code `c`: it stops where `main` returns
+to, the code is read-only, and the addresses `V` are vacant. -/
 def cfgOf (t : safecc.Target) (ctx : Ctx Graph) (c : Linked) (V : Nat → Bool) : Config :=
-  { xlen := t.xlen, code := c.code, platform := ctx.platform, halt := 0, rom := c.rom,
+  { xlen := t.xlen, code := c.code, platform := ctx.platform, halt := c.halt, rom := c.rom,
     vacant := V }
 
 theorem cfgOf_eq : cfgOf t ctx c V = c.cfg t ctx V := rfl
@@ -44,7 +44,7 @@ theorem Placed.mod {f : Stk.FunDef} {bf : Nat} (hp : Placed t ctx c f bf) (n : N
   unfold nodeAddr; omega
 
 theorem Placed.pos {f : Stk.FunDef} {bf : Nat} (hp : Placed t ctx c f bf) (n : Nat) :
-    0 < nodeAddr t ctx f bf n := by
+    c.halt < nodeAddr t ctx f bf n := by
   have := hp.2.1
   unfold nodeAddr; omega
 
@@ -95,7 +95,7 @@ theorem placed_items (hv : Valid t c) {f : Stk.FunDef} {bf n : Nat} {i : Stk.Ins
 /-- The jump at the end of a node. -/
 theorem run_jmp (hv : Valid t c) {s : State} {f : Stk.FunDef} {bf s' : Nat}
     (hp : Placed t ctx c f bf) (hs' : s' < f.body.code.size)
-    (hc : c.code s.pc = some (jmp s' (nodeAddr t ctx f bf) s.pc)) (hpc : 0 < s.pc) :
+    (hc : c.code s.pc = some (jmp s' (nodeAddr t ctx f bf) s.pc)) (hpc : c.halt < s.pc) :
     (Rv.lts (cfgOf t ctx c V)).run 1 s = .ok { s with pc := nodeAddr t ctx f bf s' } := by
   refine run_one (cfgOf t ctx c V) (by simp [cfgOf]; omega) hc (hv _ _ hc) ?_
   simp only [Rv.exec, jmp, cfgOf, Rv.jumpTo]
@@ -119,11 +119,11 @@ theorem run_node (hv : Valid t c) {s : State} {f : Stk.FunDef} {bf n s' : Nat}
   simp only [Nat.add_zero, List.getElem_cons_zero] at hj hjx
   have h1 := run_seq (cfgOf t ctx c V) l s (by rw [hpc]; exact hat) hl hr
     (by show s.pc + 4 * l.length < 2 ^ t.xlen; rw [hpc]; omega)
-    (by show 0 < s.pc; rw [hpc]; exact hp.pos n)
+    (by show c.halt < s.pc; rw [hpc]; exact hp.pos n)
   rw [LTS.run_add_ok h1]
   have h2 := run_jmp (V := V) hv (s := { l.foldl (sexec (cfgOf t ctx c V)) s with pc := s.pc + 4 * l.length })
     hp hs' (by show c.code (s.pc + 4 * l.length) = _; rw [hpc]; exact hj)
-    (by show 0 < s.pc + 4 * l.length; have := hp.pos n; omega)
+    (by show c.halt < s.pc + 4 * l.length; have := hp.pos n; omega)
   rw [h2]
 
 end Node

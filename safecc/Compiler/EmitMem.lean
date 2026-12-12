@@ -410,7 +410,8 @@ return addresses or below the lowest address of an object, and the
 frames and return addresses below `2 ^ XLEN`. The machine has memory
 from the end of the first page, or from the platform's floor if that is
 higher, to the end of the return addresses: no address there is vacant
-(`V`). -/
+(`V`). `main` returns to a multiple of 4 below that memory, and so below
+all the code. -/
 structure Lay (t : safecc.Target) (ctx : Ctx Stk.Graph) (c : Emit.Linked) (V : Nat → Bool)
     (B FB top : Nat) : Prop where
   buf : top + B ≤ FB
@@ -419,6 +420,7 @@ structure Lay (t : safecc.Target) (ctx : Ctx Stk.Graph) (c : Emit.Linked) (V : N
     FB + 2 * room ctx ≤ d.1 ∨ d.1 + d.2 ≤ max 4096 ctx.platform.floor
   tb : FB + 2 * room ctx ≤ c.TB
   ram : ∀ a, max 4096 ctx.platform.floor ≤ a → a < FB + 2 * room ctx → V a = false
+  halt : c.halt % 4 = 0 ∧ c.halt < max 4096 ctx.platform.floor
 
 /-- Below the end of the return addresses, the code is the trampolines:
 an address clear of them is writable. -/
@@ -516,6 +518,15 @@ theorem Lay.not_dev {B FB top : Nat} (L : Lay t ctx c V B FB top) {a n : Nat} (h
   have := L.buf
   simp only [Bool.and_eq_true, decide_eq_true_eq, not_and, Nat.not_le]
   intro h1
+  omega
+
+/-- `main`'s return address is a word. -/
+theorem Lay.halt_lt {B FB top : Nat} (L : Lay t ctx c V B FB top) {S0 : List Slot} {M : Raw.Mem}
+    (hmi : MI ctx top S0 M) : c.halt < 2 ^ t.xlen := by
+  have := L.halt.2
+  have := hmi.floor
+  have := L.buf
+  have := L.fit
   omega
 
 end Regions
