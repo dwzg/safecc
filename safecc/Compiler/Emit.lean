@@ -326,6 +326,15 @@ def inBuf (B : Nat) (p : Place) (n : Nat) : Bool :=
 apart. -/
 def apart (a b : Int) (n : Nat) : Bool := a == b || a + n ≤ b || b + n ≤ a
 
+/-- The instruction leaves `sp` to `alloc` and the releases: no operation
+and no load from the frame writes it. The stack pointer then never drops
+below the first page (`Stk.alloc`), so the automatic objects stay above
+it. -/
+def keepsSp : Stk.Instr → Bool
+  | .op o _ => o.dest != some Stk.sp
+  | .ldf d _ _ => d != Stk.sp
+  | _ => true
+
 /-- What the translation of an instruction relies on, in a function whose
 frame takes `S` bytes, with the buffers' first `B` bytes in use: the
 program names no register of the pass and no slot; `tp` changes only at
@@ -333,10 +342,11 @@ the entry (the prologue, by `S`) and at the releases (by `-S`), and `gp`
 never; frame accesses stay in the frame and buffer accesses in the
 buffers; a copy is between places that are equal or apart, never two
 objects; loads and stores are of words; a jump table's values are
-`X`-bit words; a `ret` does not return `sp`, which it moves first. -/
+`X`-bit words; a `ret` does not return `sp`, which it moves first; and
+only `alloc` and the releases write `sp` (`keepsSp`). -/
 def instrOk (X : Nat) (dm : DataModel) (B : Nat) (S : Int) (entry : Bool) (i : Stk.Instr) :
     Bool :=
-  (regs i).all (fun l => l < 32 && !owned l) &&
+  (regs i).all (fun l => l < 32 && !owned l) && keepsSp i &&
   match i with
   | .op o _ =>
     (match o with
@@ -441,9 +451,11 @@ def Linked.code (c : Linked) (a : Nat) : Option Instr :=
 def Linked.rom (c : Linked) (a : Nat) : Bool := (c.code (a / 4 * 4)).isSome
 
 /-- The machine that runs linked code `c` in context `ctx`: `main` returns
-to 0, and the code is read-only. -/
-def Linked.cfg (t : safecc.Target) (ctx : Ctx Graph) (c : Linked) : Rv.Config :=
-  { xlen := t.xlen, code := c.code, platform := ctx.platform, halt := 0, rom := c.rom }
+to 0, the code is read-only, and the addresses `vacant` have no memory
+(by default none). -/
+def Linked.cfg (t : safecc.Target) (ctx : Ctx Graph) (c : Linked)
+    (vacant : Nat → Bool := fun _ => false) : Rv.Config :=
+  { xlen := t.xlen, code := c.code, platform := ctx.platform, halt := 0, rom := c.rom, vacant }
 
 /-- The environment of start-up's context `ctx` for target `t`. -/
 def envOf (t : safecc.Target) (ctx : Ctx Graph) : Env :=
@@ -493,7 +505,8 @@ def funsClear (ctx : Ctx Graph) (m : safecc.C.Mem) (top q : Nat) : Bool :=
 stack below `top`, the buffers' first `B` bytes in use and the text from
 `TB`: start-up's context, memory and pointer to `main`, and the code.
 Fails if a function's trampoline would not be clear of the objects
-(`funsClear`). -/
+(`funsClear`), or if the stack pointer starts in the first page, where no
+object lies (`Mem.fits`). -/
 def linkProgram (t : safecc.Target) (prog : Stk.Program) (top B TB : Nat)
     (pf : safecc.C.Platform) :
     Except String (Ctx Graph × safecc.C.Mem × safecc.C.Pointer × Linked) := do
@@ -505,6 +518,8 @@ def linkProgram (t : safecc.Target) (prog : Stk.Program) (top B TB : Nat)
     | .error e => throw s!"start-up: {repr e}"
   if !funsClear ctx m top (safecc.C.Placement.sp top m.slots) then
     throw "emit: a function's address is not clear of the objects"
+  if safecc.C.Placement.sp top m.slots < 4096 then
+    throw "emit: the stack starts in the first page"
   let base : Nat → Option Nat := fun id => m.slots[id]?.map (·.base)
   let c ← link t ctx base TB
   return (ctx, m, mainPtr, c)

@@ -20,9 +20,12 @@ PMA regions, which a step does not change:
   (`DataOk`). It is asked only of steps that `fstep` takes without a
   fault.
 
-Discharging `RunOk` for compiled programs, from the layout of their
-image and the compiler's guarantees about the addresses it accesses, is
-future work.
+`RunOk` follows from the memory map (`RunOk.of_memOk`): safecc's machine
+faults on an access to a vacant address, so a run without a fault
+accesses only addresses that are not vacant, and `MemOk` asks that those
+are readable and writable memory of the model. The compiler's theorem
+(`toRv_correct`) gives the run without a fault, on a machine whose memory
+is the program's own (`SailBridge.Map` has the model's side).
 -/
 
 set_option autoImplicit false
@@ -58,12 +61,48 @@ def RunOk (cfg : safecc.Rv.Config) (R : List PMA_Region) : Nat → safecc.Rv.Sta
       (∀ i, safecc.Rv.decode 64 (safecc.C.Mem.leValue (s.read s.pc 4)) = some i → DataOk cfg R s i) ∧
         RunOk cfg R n s'
 
-/-- A run without loads and stores outside what the step theorems cover:
-enough that every access of every state is covered. -/
-theorem RunOk.of_forall {cfg : safecc.Rv.Config} {R : List PMA_Region}
-    (h : ∀ s i, DataOk cfg R s i) : ∀ (n : Nat) (s : safecc.Rv.State), RunOk cfg R n s
+/-- safecc's memory is memory of the model: an access of 1, 2, 4 or 8
+bytes that safecc's machine performs without a fault (one that reaches no
+vacant byte, `vacantAccess`) is one the step theorems cover, as a load and
+as a store. An access to one of safecc's device regions never counts as
+vacant, so this asks that the platform has no device regions. -/
+def MemOk (cfg : safecc.Rv.Config) (R : List PMA_Region) : Prop :=
+  ∀ a n, (n = 1 ∨ n = 2 ∨ n = 4 ∨ n = 8) → safecc.Rv.vacantAccess cfg a n = false →
+    AccessOk cfg R (·.readable) a n ∧ AccessOk cfg R (·.writable) a n
+
+/-- **The run assumptions follow from the memory map.** safecc's machine
+faults on a load from or a store to a vacant address, so the loads and
+stores of the steps it takes are to addresses that are not vacant: with
+`MemOk`, the step theorems cover them. -/
+theorem RunOk.of_memOk {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) {R : List PMA_Region}
+    (hm : MemOk cfg R) : ∀ (n : Nat) (s : safecc.Rv.State), RunOk cfg R n s
   | 0, _ => trivial
-  | n + 1, _ => .inr fun s' _ => ⟨fun i _ => h _ i, RunOk.of_forall h n s'⟩
+  | n + 1, s => .inr fun s' hs => ⟨fun i hd => by
+      have he : safecc.Rv.exec cfg s i = .ok s' := by
+        unfold safecc.Rv.fstep at hs
+        rw [hX, hd] at hs
+        split at hs
+        · simp only at hs
+          split at hs
+          · exact hs
+          · cases hs
+        · cases hs
+      cases i <;> try trivial
+      case load o rd rs1 off =>
+        simp only [safecc.Rv.exec, hX] at he
+        split at he
+        · cases he
+        · rename_i hv
+          exact (hm _ _ (by cases o <;> simp [safecc.Rv.LdOp.bytes]) (by simpa using hv)).1
+      case store o rs1 rs2 off =>
+        simp only [safecc.Rv.exec, hX] at he
+        split at he
+        · cases he
+        · split at he
+          · cases he
+          · rename_i hv
+            exact (hm _ _ (by cases o <;> simp [safecc.Rv.StOp.bytes]) (by simpa using hv)).2,
+    RunOk.of_memOk hX hm n s'⟩
 
 /-- **A run agrees.** From states that agree, in the configuration
 `MConfig`, with the code where the model can fetch it (`CodeOk`): if

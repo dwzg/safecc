@@ -90,11 +90,13 @@ inductive SK (s : State) : Nat → Nat → Nat → List Activation → Prop
       RaAt t ctx s (e + fsz a.fd) r → RetTo t c r' (nodeAddr t ctx a.fd bf a.pc) →
       SK s (e + fsz a.fd) r' (q + ctx.platform.frame a.fd.name) (a :: stk)
 
-/-- The registers. -/
+/-- The registers. The stack pointer stays above the first page, where no
+object lies (`Mem.fits`, `Stk.alloc`). -/
 structure RG (R : Raw.Regs) (s : State) : Prop where
   regs : ∀ l < 32, owned l = false → s.get (reg l) = (R l).bits t.xlen
   bnd : ∀ l n, R l = .int n → n < 2 ^ t.xlen
   gp : R Stk.gp = .int top
+  sp : ∀ p, R Stk.sp = .int p → 4096 ≤ p
 
 /-- Address `y` is not among the 8 bytes from a function's address, which
 hold its trampoline. A function is not an object (§6.2.5p1): the source
@@ -108,7 +110,9 @@ def MR (M : Raw.Mem) (s : State) : Prop :=
 /-- Where the source's objects lie: its slots are those of start-up, below
 `top`, and so is its range of automatic objects; the frames in use fit
 the room. The 8 bytes from each function's address lie below `top`,
-above the automatic objects, and clear of the slots of objects. -/
+above the automatic objects, and clear of the slots of objects. The
+slots and the automatic objects lie above the first page (`Mem.fits`,
+`Stk.alloc`), and so does `top`. -/
 structure MI (S0 : List Slot) (M : Raw.Mem) : Prop where
   slots : M.slots = S0
   below : ∀ sl ∈ S0, sl.base + sl.size ≤ top
@@ -116,6 +120,9 @@ structure MI (S0 : List Slot) (M : Raw.Mem) : Prop where
   frames : M.frames ≤ room ctx
   fns : ∀ fp ∈ ctx.funPtrs, M.autoHi ≤ fp.2.addr ∧ fp.2.addr + 8 ≤ top ∧
     ∀ i sl, S0[i]? = some sl → i ∉ M.funs → sl.base + sl.size ≤ fp.2.addr ∨ fp.2.addr + 8 ≤ sl.base
+  low : ∀ sl ∈ S0, 4096 ≤ sl.base
+  autoLow : 4096 ≤ M.autoLo
+  floor : 4096 ≤ top
 
 /-- Where the machine is at a call: at the start, at `main`'s trampoline
 with return address 0; otherwise at the caller's `jalr` through the
@@ -204,7 +211,7 @@ end Good
 
 section SK
 
-variable {t : safecc.Target} {ctx : Ctx Graph} {c : Linked} {B FB : Nat}
+variable {t : safecc.Target} {ctx : Ctx Graph} {c : Linked} {V : Nat → Bool} {B FB : Nat}
 
 /-- The frames of suspended activations lie from `FB` up, within what the
 platform charges for them; the innermost resumes at a jump, or, with no

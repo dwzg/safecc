@@ -24,9 +24,15 @@ reference.
 * **Read-only memory.** A store to memory that reaches a byte of `rom`
   faults (an access fault: the memory does not permit writes). A store
   to a device goes to the device.
-* **Memory** is a byte at every address, little-endian (chapter "RV32I",
-  "Memory Model"). Misaligned accesses are performed byte by byte, which
-  the specification permits an execution environment to do.
+* **Memory** is a byte at every address that is not vacant, little-endian
+  (chapter "RV32I", "Memory Model"). Misaligned accesses are performed
+  byte by byte, which the specification permits an execution environment
+  to do.
+* **Vacant addresses.** A platform need not have memory at every address
+  (Privileged ISA, "Physical Memory Attributes": regions of the address
+  space may be vacant). A load from memory or a store to memory that
+  reaches a vacant byte (`vacant`) faults (an access fault). By default
+  no address is vacant.
 * **Devices.** An access inside a device region of the platform goes to
   the device: a load returns the bytes of the platform's input
   (`Interp.deviceBits`), and both loads and stores record an event, whose
@@ -107,17 +113,20 @@ def LdOp.extend (o : LdOp) (n : Nat) : Nat :=
   if o.signed then trunc X (asSigned (8 * o.bytes) n) else n
 
 /-- What the machine runs: the register width, the code, the platform's
-devices and input, the address `main` returns to, and the read-only bytes
+devices and input, the address `main` returns to, the read-only bytes
 (`rom`): the memory that holds the code, where a store faults, as in an
 embedded system whose code is in ROM or flash, or behind a physical memory
 protection entry without write permission (Privileged ISA, "Physical
-Memory Protection"). -/
+Memory Protection"); and the vacant addresses (`vacant`), where there is
+no memory: a load or store that reaches one outside the devices faults
+(Privileged ISA, "Physical Memory Attributes"). -/
 structure Config where
   xlen : Nat
   code : Nat → Option Instr
   platform : Platform
   halt : Nat
   rom : Nat → Bool := fun _ => false
+  vacant : Nat → Bool := fun _ => false
 
 /-- A machine state: the program counter, the registers, the memory and
 the observable events, most recent first. -/
@@ -167,6 +176,13 @@ def inRom (a n : Nat) : Bool := (List.range n).any fun k => cfg.rom (a + k)
 read-only byte. -/
 def romStore (a n : Nat) : Bool := !inDevice cfg.platform a n && inRom cfg a n
 
+/-- Whether one of the `n` bytes from `a` is vacant. -/
+def inVacant (a n : Nat) : Bool := (List.range n).any fun k => cfg.vacant (a + k)
+
+/-- An access to the `n` bytes at `a` faults: it goes to memory, and to a
+vacant byte. -/
+def vacantAccess (a n : Nat) : Bool := !inDevice cfg.platform a n && inVacant cfg a n
+
 /-- Store the low `n` bytes of `v` at `a`: to a device, or to memory. -/
 def storeBytes (s : State) (a n v : Nat) : State :=
   let v := v % 2 ^ (8 * n)
@@ -188,11 +204,15 @@ def exec (s : State) (i : Instr) : Except Fault State :=
     if op.taken X (s.get rs1) (s.get rs2) then jumpTo s (trunc X (s.pc + off))
     else .ok { s with pc := next }
   | .load op rd rs1 off =>
-    let (v, s') := loadBytes cfg s (trunc X (s.get rs1 + off)) op.bytes
-    .ok { s'.set rd (op.extend X v) with pc := next }
+    let a := trunc X (s.get rs1 + off)
+    if vacantAccess cfg a op.bytes then .error (.stuck "rv: load from vacant memory")
+    else
+      let (v, s') := loadBytes cfg s a op.bytes
+      .ok { s'.set rd (op.extend X v) with pc := next }
   | .store op rs1 rs2 off =>
     let a := trunc X (s.get rs1 + off)
     if romStore cfg a op.bytes then .error (.stuck "rv: store to read-only memory")
+    else if vacantAccess cfg a op.bytes then .error (.stuck "rv: store to vacant memory")
     else .ok { storeBytes cfg s a op.bytes (s.get rs2) with pc := next }
   | .opimm op rd rs1 imm => .ok { s.set rd (op.eval X (s.get rs1) imm) with pc := next }
   | .op op rd rs1 rs2 => .ok { s.set rd (op.eval X (s.get rs1) (s.get rs2)) with pc := next }

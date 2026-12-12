@@ -380,7 +380,10 @@ the buffers below `FB`, the frames and return addresses above it in the
 address space, and the devices and the text above them. The RISC-V
 machine fetches its instructions from memory (`Rv.flts`), where the code
 is loaded and read-only; it starts at `main`'s address (`Emit.initState`)
-and halts at address 0. If the C
+and halts at address 0. It has memory from the end of the first page to
+the end of the return addresses: no address there is vacant (`V`), and a
+load or store that reaches a vacant address outside the devices is a
+fault. If the C
 program does not fail, then neither does the machine; it halts exactly
 when the C program terminates, with the same exit status (§5.1.2.2.3) and,
 as its trace, the C program's accesses to devices (§5.1.2.3p6); it runs
@@ -389,7 +392,7 @@ of the C program's device events. -/
 theorem toRv_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
     {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB TB : Nat}
     {ctx : Ctx safecc.C.Stmt} {m : Mem} {p : Pointer} {ctx' : Ctx Stk.Graph} {m' : Mem}
-    {p' : Pointer} {c : Emit.Linked} (ht : t ∈ safecc.Target.all)
+    {p' : Pointer} {c : Emit.Linked} {V : Nat → Bool} (ht : t ∈ safecc.Target.all)
     (hsup : Select.supported t (toCfgReg prog) = true)
     (habi : toAbi t prog = .ok prog') (hstk : Stack.trProg t prog' = .ok prog'')
     (hagg : Agg.trProg t prog'' = .ok progA) (hfr : Frame.trProg t progA = .ok progF)
@@ -397,10 +400,11 @@ theorem toRv_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
     (hpf : pf.frame = Frame.sizes t progA) (hfb : top + Frame.bufEnd progA ≤ FB)
     (hbuf : top + B ≤ FB) (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
     (hdev : ∀ d ∈ pf.devices, FB + 2 * pf.frameRoom ≤ d.1) (htb : FB + 2 * pf.frameRoom ≤ TB)
+    (hram : ∀ a, 4096 ≤ a → a < FB + 2 * pf.frameRoom → V a = false)
     (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p))
     (hsafe : (cLTS ctx).Safe (.call mainType (.ptr p) [] [], m)) :
     let r0 := Emit.initState m' c top FB p'.addr
-    let L := Rv.flts (c.cfg t ctx')
+    let L := Rv.flts (c.cfg t ctx' V)
     L.Safe r0 ∧
     (∀ v tr, L.Terminates r0 v tr ↔
       ∃ tr0, (cLTS ctx).Terminates (.call mainType (.ptr p) [] [], m) v tr0 ∧
@@ -411,12 +415,12 @@ theorem toRv_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
         tr <+: deviceEvents pf tr0) := by
   obtain ⟨h1, s1, t1, d1, o1⟩ := toFrame_correct ht hsup habi hstk hagg hfr hpf hfb
     (by omega) h hsafe
-  obtain ⟨-, hst, -, -⟩ := EmitProof.linkProgram_ok hl
+  obtain ⟨-, hst, -, -, -⟩ := EmitProof.linkProgram_ok hl
   have hπ : deviceEvents ctx'.platform = deviceEvents pf := by
     rw [(FrameProof.start_platform hst).1]; rfl
   rw [h1] at hst
   cases hst
-  obtain ⟨es, et, ed, eo⟩ := EmitProof.emit_correct_fetch ht hl hbuf hfit hdev htb
+  obtain ⟨es, et, ed, eo⟩ := EmitProof.emit_correct_fetch ht hl hbuf hfit hdev htb hram
     (LTS.safe_mapEvents.2 s1)
   refine ⟨es, fun v tr => ?_, d1.trans (LTS.diverges_mapEvents.symm.trans ed), fun tr => ?_⟩
   · refine (et v tr).symm.trans (LTS.terminates_mapEvents.trans ?_)

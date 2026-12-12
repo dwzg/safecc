@@ -161,6 +161,8 @@ theorem try_step_store {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
   simp only [safecc.Rv.exec, hX, safecc.Rv.romStore, safecc.Rv.storeBytes, hdev, Bool.false_eq_true, ↓reduceIte] at hex
   split at hex
   · cases hex
+  split at hex
+  · cases hex
   simp only [Except.ok.injEq] at hex
   subst hex
   have := ExecOut.store hag hin (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes

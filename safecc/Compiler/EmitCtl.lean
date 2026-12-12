@@ -22,7 +22,7 @@ open StackProof (rbind_ok rpure_ok)
 
 section Line
 
-variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {B FB top : Nat} {S0 : List Slot}
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Nat → Bool} {B FB top : Nat} {S0 : List Slot}
 
 /-- A node of straight-line instructions `l` and a jump to its successor,
 at a node that is neither the prologue nor a release nor a `ret`: the
@@ -35,14 +35,14 @@ theorem sim_line (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List A
     (hrl : ∀ S, Emit.isRelease S i = false) (hnx : nx ∈ Emit.succs i)
     {l : List Instr}
     (he : Emit.trInstr t.xlen (Emit.envOf t ctx) (wb t) a.fd.ret i = l.map fixed ++ [jmp nx])
-    (hl : ∀ x ∈ l, simple x = true) (hcln : Clean (cfgOf t ctx c) s l) {R' sl : Raw.Regs}
-    {M' : Raw.Mem} (hmi : MI ctx top S0 M') (hmr : MR ctx FB M' (l.foldl (sexec (cfgOf t ctx c)) s))
-    (hev : (l.foldl (sexec (cfgOf t ctx c)) s).events =
+    (hl : ∀ x ∈ l, simple x = true) (hcln : Clean (cfgOf t ctx c V) s l) {R' sl : Raw.Regs}
+    {M' : Raw.Mem} (hmi : MI ctx top S0 M') (hmr : MR ctx FB M' (l.foldl (sexec (cfgOf t ctx c V)) s))
+    (hev : (l.foldl (sexec (cfgOf t ctx c V)) s).events =
       safecc.C.Interp.deviceEvents ctx.platform M'.events)
-    (hrg : RG t top R' (l.foldl (sexec (cfgOf t ctx c)) s)) (htp : R' Stk.tp = R Stk.tp)
+    (hrg : RG t top R' (l.foldl (sexec (cfgOf t ctx c V)) s)) (htp : R' Stk.tp = R Stk.tp)
     (hfr : M'.frames = M.frames)
-    (hmem : ∀ y, FB + room ctx ≤ y → (l.foldl (sexec (cfgOf t ctx c)) s).mem y = s.mem y) :
-    ∃ n s', (Rv.lts (cfgOf t ctx c)).run (n + 1) s = .ok s' ∧
+    (hmem : ∀ y, FB + room ctx ≤ y → (l.foldl (sexec (cfgOf t ctx c V)) s).mem y = s.mem y) :
+    ∃ n s', (Rv.lts (cfgOf t ctx c V)).run (n + 1) s = .ok s' ∧
       Rel t ctx c B FB top S0 (.run { a with pc := nx, slots := sl } R' stk, M') s' := by
   obtain ⟨-, -, -, hss⟩ := hrel
   cases hss with
@@ -50,7 +50,7 @@ theorem sim_line (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List A
   obtain ⟨hcl0, hsu⟩ := open_of hg hc hpro hret hrl
   obtain ⟨hnx', hclx⟩ := hsu nx hnx
   obtain ⟨htp0, hra⟩ := hop hcl0
-  have hrun := run_node H.valid hp hc he hnx' hl hcln hspc
+  have hrun := run_node (V := V) H.valid hp hc he hnx' hl hcln hspc
   exact ⟨l.length, _, hrun, rel_next hk hg hp hfr0 htp0 hra hnx' hclx hmi hmr hev (hrg.with_pc _)
     htp hfr rfl fun y h1 _ => hmem y h1⟩
 
@@ -65,7 +65,7 @@ end Line
 
 section Sp
 
-variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {B FB top : Nat} {S0 : List Slot}
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Nat → Bool} {B FB top : Nat} {S0 : List Slot}
 
 /-- `sp + n` in the source's words. -/
 theorem add_val {X p n : Nat} (h : p + n < 2 ^ X) :
@@ -78,7 +78,7 @@ theorem sim_jump (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List A
     {M : Raw.Mem} {s : State} (hrel : Rel t ctx c B FB top S0 (.run a R stk, M) s) {n nx : Nat}
     (hc : a.fd.body.code[a.pc]? = some (.jump n nx))
     {st' : Stk.State} {M' : Raw.Mem} (h : Stk.step ctx (.run a R stk) M = .ok (st', M')) :
-    ∃ n s', (Rv.lts (cfgOf t ctx c)).run (n + 1) s = .ok s' ∧
+    ∃ n s', (Rv.lts (cfgOf t ctx c V)).run (n + 1) s = .ok s' ∧
       Rel t ctx c B FB top S0 (st', M') s' := by
   simp only [Stk.step, hc] at h
   obtain ⟨R1, M1, h1, h2⟩ := rbind_ok h
@@ -90,23 +90,25 @@ theorem sim_jump (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List A
   | run hk hg hp' hpc hfr hrg hspc hcl hop =>
   have hX := H.xlen
   rw [hX] at hlt
-  have hcx : (cfgOf t ctx c).xlen = t.xlen := rfl
-  have hx12 : 12 ≤ (cfgOf t ctx c).xlen := by rw [hcx]; have := H.x32; omega
+  have hcx : (cfgOf t ctx c V).xlen = t.xlen := rfl
+  have hx12 : 12 ≤ (cfgOf t ctx c V).xlen := by rw [hcx]; have := H.x32; omega
   have hspv : s.get (reg Stk.sp) = p := by
     rw [hrg.regs _ sp_lt sp_owned, hp]; exact bits_int (by omega)
-  obtain ⟨v1, hv1⟩ := aluImm_spec (cfgOf t ctx c) hx12 .add (d := reg Stk.sp)
+  obtain ⟨v1, hv1⟩ := aluImm_spec (cfgOf t ctx c V) hx12 .add (d := reg Stk.sp)
     (reg_ne_t4 sp_lt sp_owned) (n : Int) s (by rw [hspv, hcx]; omega)
   rw [hspv, hcx, add_val hlt] at hv1
   have he : Emit.trInstr t.xlen (Emit.envOf t ctx) (wb t) a.fd.ret (.jump n nx) =
       (Emit.addSp t.xlen (n : Int)).map fixed ++ [jmp nx] := rfl
+  have hp4 := hrg.sp p hp
   have hrg' := (hrg.set_t4 v1).set sp_lt sp_owned sp_ne_gp (v := .int (p + n))
-    (fun m e => by cases e; omega)
+    (fun m e => by cases e; omega) (fun _ m e => by cases e; omega)
   rw [bits_int hlt] at hrg'
   refine sim_line H hrel (sl := a.slots) hc (fun _ _ e => by cases e) rfl (fun _ => rfl)
     (by simp [Emit.succs]) he (aluImm_simple _ _ _ _ _)
-    (clean_noStore _ _ (addSp_noStore _ _)) ?_ ?_ ?_ ?_ ?_ rfl ?_ <;>
+    (clean_noMem _ _ (addSp_noMem _ _)) ?_ ?_ ?_ ?_ ?_ rfl ?_ <;>
     (try rw [Emit.addSp, hv1])
-  · exact ⟨hmi.slots, hmi.below, hmi.auto, hmi.frames, hmi.fns⟩
+  · exact ⟨hmi.slots, hmi.below, hmi.auto, hmi.frames, hmi.fns, hmi.low,
+      by show 4096 ≤ p + n; omega, hmi.floor⟩
   · exact (hmr.set _ _).set _ _
   · rw [St.set_events, St.set_events]; exact hev
   · exact hrg'
@@ -119,7 +121,7 @@ theorem sim_alloc (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List 
     {M : Raw.Mem} {s : State} (hrel : Rel t ctx c B FB top S0 (.run a R stk, M) s) {n nx : Nat}
     (hc : a.fd.body.code[a.pc]? = some (.alloc n nx))
     {st' : Stk.State} {M' : Raw.Mem} (h : Stk.step ctx (.run a R stk) M = .ok (st', M')) :
-    ∃ n s', (Rv.lts (cfgOf t ctx c)).run (n + 1) s = .ok s' ∧
+    ∃ n s', (Rv.lts (cfgOf t ctx c V)).run (n + 1) s = .ok s' ∧
       Rel t ctx c B FB top S0 (st', M') s' := by
   simp only [Stk.step, hc] at h
   obtain ⟨R1, M1, h1, h2⟩ := rbind_ok h
@@ -129,12 +131,12 @@ theorem sim_alloc (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List 
   obtain ⟨hmi, hmr, hev, hss⟩ := hrel'
   cases hss with
   | run hk hg hp' hpc hfr hrg hspc hcl hop =>
-  have hcx : (cfgOf t ctx c).xlen = t.xlen := rfl
-  have hx12 : 12 ≤ (cfgOf t ctx c).xlen := by rw [hcx]; have := H.x32; omega
+  have hcx : (cfgOf t ctx c V).xlen = t.xlen := rfl
+  have hx12 : 12 ≤ (cfgOf t ctx c V).xlen := by rw [hcx]; have := H.x32; omega
   have hplt : p < 2 ^ t.xlen := hrg.bnd _ _ hp
   have hspv : s.get (reg Stk.sp) = p := by
     rw [hrg.regs _ sp_lt sp_owned, hp]; exact bits_int hplt
-  obtain ⟨v1, hv1⟩ := aluImm_spec (cfgOf t ctx c) hx12 .add (d := reg Stk.sp)
+  obtain ⟨v1, hv1⟩ := aluImm_spec (cfgOf t ctx c V) hx12 .add (d := reg Stk.sp)
     (reg_ne_t4 sp_lt sp_owned) (-(n : Int)) s (by rw [hspv, hcx]; omega)
   have hvn : Sel.AluOp.eval t.xlen .add p (ofInt t.xlen (-(n : Int))) = p - n := by
     have := release_val (X := t.xlen) (e := p - n) (f := n) (by omega)
@@ -143,13 +145,14 @@ theorem sim_alloc (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List 
   have he : Emit.trInstr t.xlen (Emit.envOf t ctx) (wb t) a.fd.ret (.alloc n nx) =
       (Emit.addSp t.xlen (-(n : Int))).map fixed ++ [jmp nx] := rfl
   have hrg' := (hrg.set_t4 v1).set sp_lt sp_owned sp_ne_gp (v := .int (p - n))
-    (fun m e => by cases e; omega)
+    (fun m e => by cases e; omega) (fun _ m e => by cases e; omega)
   rw [bits_int (by omega)] at hrg'
   refine sim_line H hrel (sl := a.slots) hc (fun _ _ e => by cases e) rfl (fun _ => rfl)
     (by simp [Emit.succs]) he (aluImm_simple _ _ _ _ _)
-    (clean_noStore _ _ (addSp_noStore _ _)) ?_ ?_ ?_ ?_ ?_ rfl ?_ <;>
+    (clean_noMem _ _ (addSp_noMem _ _)) ?_ ?_ ?_ ?_ ?_ rfl ?_ <;>
     (try rw [Emit.addSp, hv1])
-  · exact ⟨hmi.slots, hmi.below, hmi.auto, hmi.frames, hmi.fns⟩
+  · exact ⟨hmi.slots, hmi.below, hmi.auto, hmi.frames, hmi.fns, hmi.low,
+      by show 4096 ≤ p - n; omega, hmi.floor⟩
   · exact (hmr.set _ _).set _ _
   · rw [St.set_events, St.set_events]; exact hev
   · exact hrg'
@@ -162,7 +165,7 @@ end Sp
 
 section Fw
 
-variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {B FB top : Nat} {S0 : List Slot}
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Nat → Bool} {B FB top : Nat} {S0 : List Slot}
 
 theorem instrOk_ldf {X : Nat} {dm : DataModel} {B : Nat} {S : Int} {en : Bool} {d : Nat}
     {off : Int} {nx : Nat} (h : Emit.instrOk X dm B S en (.ldf d off nx) = true) :
@@ -183,7 +186,7 @@ theorem instrOk_stf {X : Nat} {dm : DataModel} {B : Nat} {S : Int} {en : Bool} {
 
 /-- Where the frame lies: from its suspended activations' end `e` up, below
 the return addresses. -/
-theorem frame_bounds (L : Lay t ctx c B FB top) {a : Activation} {M : Raw.Mem}
+theorem frame_bounds (L : Lay t ctx c V B FB top) {a : Activation} {M : Raw.Mem}
     {s : State} {e r q : Nat} {stk : List Activation} (hk : SK t ctx c B FB s e r q stk)
     (hg : Good t ctx B a.fd) (hmi : MI ctx top S0 M)
     (hfr : M.frames = q + ctx.platform.frame a.fd.name) :
@@ -209,12 +212,12 @@ theorem frame_addr {X e f W : Nat} {off : Int} (hlo : -(f : Int) ≤ off) (hhi :
 
 /-- `ldf` (§6.2.4p6: an object of the function's automatic storage): a
 word of the frame comes to a register. -/
-theorem sim_ldf (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx c B FB top)
+theorem sim_ldf (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx c V B FB top)
     {a : Activation} {R : Raw.Regs} {stk : List Activation} {M : Raw.Mem} {s : State}
     (hrel : Rel t ctx c B FB top S0 (.run a R stk, M) s) {d : Nat} {off : Int} {nx : Nat}
     (hc : a.fd.body.code[a.pc]? = some (.ldf d off nx))
     {st' : Stk.State} {M' : Raw.Mem} (h : Stk.step ctx (.run a R stk) M = .ok (st', M')) :
-    ∃ n s', (Rv.lts (cfgOf t ctx c)).run (n + 1) s = .ok s' ∧
+    ∃ n s', (Rv.lts (cfgOf t ctx c V)).run (n + 1) s = .ok s' ∧
       Rel t ctx c B FB top S0 (st', M') s' := by
   have hrel' := hrel
   obtain ⟨hmi, hmr, hev, hss⟩ := hrel'
@@ -258,11 +261,11 @@ theorem sim_ldf (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx 
     simp [Raw.write, hd]
   rw [hwr]
   -- the machine
-  have hcx : (cfgOf t ctx c).xlen = t.xlen := rfl
+  have hcx : (cfgOf t ctx c V).xlen = t.xlen := rfl
   have hWp : 0 < wb t := by have := H.x32; omega
   have htpv : s.get (reg Stk.tp) = e + fsz a.fd := by
     rw [hrg.regs _ tp_lt tp_owned, htpe]; exact bits_int (by omega)
-  obtain ⟨x, r', i, hfold, haddr⟩ := withOff_spec (cfgOf t ctx c) (reg_ne_t4 tp_lt tp_owned)
+  obtain ⟨x, r', i, hfold, haddr⟩ := withOff_spec (cfgOf t ctx c V) (reg_ne_t4 tp_lt tp_owned)
     off (fun r i => .load (Emit.ldw t.xlen) (reg d) r i) s
   rw [hcx] at hfold haddr
   have hA' : trunc t.xlen ((s.set Emit.t4 x).get r' + i) = A := by
@@ -275,13 +278,13 @@ theorem sim_ldf (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx 
   have hlt : safecc.C.Mem.leValue (M.read A (wb t)) < 2 ^ t.xlen := by
     have := leValue_read_lt M A (wb t); rwa [hwb] at this
   have hs : (Emit.withOff t.xlen (reg Stk.tp) off
-      fun r i => .load (Emit.ldw t.xlen) (reg d) r i).foldl (sexec (cfgOf t ctx c)) s =
+      fun r i => .load (Emit.ldw t.xlen) (reg d) r i).foldl (sexec (cfgOf t ctx c V)) s =
       (s.set Emit.t4 x).set (reg d) (safecc.C.Mem.leValue (M.read A (wb t))) := by
     rw [hfold]
     simp only [sexec]
     rw [hcx, hA']
     unfold Rv.loadBytes
-    rw [show (cfgOf t ctx c).platform = ctx.platform from rfl, hnd]
+    rw [show (cfgOf t ctx c V).platform = ctx.platform from rfl, hnd]
     simp only [Bool.false_eq_true, ↓reduceIte]
     rw [(word_ops ht).2.1, hrd, (word_ops ht).2.2 _ hlt]
   have he : Emit.trInstr t.xlen (Emit.envOf t ctx) (wb t) a.fd.ret (.ldf d off nx) =
@@ -289,11 +292,22 @@ theorem sim_ldf (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx 
         fun r i => .load (Emit.ldw t.xlen) (reg d) r i).map fixed ++ [jmp nx] := rfl
   have hb : Bnd t.xlen (.int (safecc.C.Mem.leValue (M.read A (wb t)))) :=
     fun n e' => by cases e'; exact hlt
-  have hrg' := (hrg.set_t4 x).set hd hdo hdgp hb
+  have hdsp : d ≠ Stk.sp := by
+    have := instrOk_keepsSp hok
+    simpa [Emit.keepsSp] using this
+  have hrg' := (hrg.set_t4 x).set hd hdo hdgp hb (fun e => absurd e hdsp)
   rw [bits_int hlt] at hrg'
+  have hcln : Clean (cfgOf t ctx c V) s (Emit.withOff t.xlen (reg Stk.tp) off
+      fun r i => .load (Emit.ldw t.xlen) (reg d) r i) := by
+    refine withOff_clean (cfgOf t ctx c V) (reg_ne_t4 tp_lt tp_owned) _ _ _ fun x' r'' i' h => ?_
+    show accessOk (cfgOf t ctx c V) false (trunc (cfgOf t ctx c V).xlen
+      ((s.set Emit.t4 x').get r'' + i')) (Emit.ldw t.xlen).bytes
+    rw [h, hcx, ← haddr, hA', (word_ops ht).2.1]
+    exact load_ok L fun k hk =>
+      ⟨by have := hmi.floor; have := L.buf; omega, by unfold room at *; omega⟩
   refine sim_line H hrel (sl := a.slots) hc (fun _ _ e => by cases e) rfl (fun _ => rfl)
     (by simp [Emit.succs]) he (withOff_simple _ _ _ _ fun _ _ => rfl)
-    (clean_noStore _ _ (withOff_noStore _ _ _ _ fun _ _ => rfl)) hmi ?_ ?_ ?_ ?_ rfl ?_ <;>
+    hcln hmi ?_ ?_ ?_ ?_ rfl ?_ <;>
     (try rw [hs])
   · exact (hmr.set _ _).set _ _
   · rw [St.set_events, St.set_events]; exact hev
@@ -303,12 +317,12 @@ theorem sim_ldf (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx 
 
 /-- `stf` (§6.2.4p6: an object of the function's automatic storage): a
 register's word goes to the frame, below the return addresses. -/
-theorem sim_stf (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx c B FB top)
+theorem sim_stf (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx c V B FB top)
     {a : Activation} {R : Raw.Regs} {stk : List Activation} {M : Raw.Mem} {s : State}
     (hrel : Rel t ctx c B FB top S0 (.run a R stk, M) s) {x : Nat} {off : Int} {nx : Nat}
     (hc : a.fd.body.code[a.pc]? = some (.stf off x nx))
     {st' : Stk.State} {M' : Raw.Mem} (h : Stk.step ctx (.run a R stk) M = .ok (st', M')) :
-    ∃ n s', (Rv.lts (cfgOf t ctx c)).run (n + 1) s = .ok s' ∧
+    ∃ n s', (Rv.lts (cfgOf t ctx c V)).run (n + 1) s = .ok s' ∧
       Rel t ctx c B FB top S0 (st', M') s' := by
   have hrel' := hrel
   obtain ⟨hmi, hmr, hev, hss⟩ := hrel'
@@ -347,37 +361,38 @@ theorem sim_stf (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx 
   subst st' M'
   rw [hW, hX, view_low hx]
   -- the machine
-  have hcx : (cfgOf t ctx c).xlen = t.xlen := rfl
+  have hcx : (cfgOf t ctx c V).xlen = t.xlen := rfl
   have hwb := H.wbx
   have hWp : 0 < wb t := by have := H.x32; omega
   have htpv : s.get (reg Stk.tp) = e + fsz a.fd := by
     rw [hrg.regs _ tp_lt tp_owned, htpe]; exact bits_int (by omega)
-  obtain ⟨y, r', i, hfold, haddr⟩ := withOff_spec (cfgOf t ctx c) (reg_ne_t4 tp_lt tp_owned)
+  obtain ⟨y, r', i, hfold, haddr⟩ := withOff_spec (cfgOf t ctx c V) (reg_ne_t4 tp_lt tp_owned)
     off (fun r i => .store (Emit.stw t.xlen) r (reg x) i) s
   rw [hcx] at hfold haddr
   have hA' : trunc t.xlen ((s.set Emit.t4 y).get r' + i) = A := by
     rw [haddr, htpv]; exact hAo
-  have hnd : safecc.C.Interp.inDevice (cfgOf t ctx c).platform A (Emit.stw t.xlen).bytes =
+  have hnd : safecc.C.Interp.inDevice (cfgOf t ctx c V).platform A (Emit.stw t.xlen).bytes =
       false := by
     rw [(word_ops ht).1]; exact L.not_dev' (by unfold room at *; omega) hWp
   have hs : (Emit.withOff t.xlen (reg Stk.tp) off
-      fun r i => .store (Emit.stw t.xlen) r (reg x) i).foldl (sexec (cfgOf t ctx c)) s =
+      fun r i => .store (Emit.stw t.xlen) r (reg x) i).foldl (sexec (cfgOf t ctx c V)) s =
       (s.set Emit.t4 y).write A (safecc.C.Mem.leBytes (wb t) ((R x).bits t.xlen)) := by
     rw [hfold]
     simp only [sexec]
-    rw [hcx, hA', storeBytes_low (cfgOf t ctx c) _ _ hnd, St.get_set_ne (reg_ne_t4 hx hxo),
+    rw [hcx, hA', storeBytes_low (cfgOf t ctx c V) _ _ hnd, St.get_set_ne (reg_ne_t4 hx hxo),
       hrg.regs x hx hxo, (word_ops ht).1, leBytes_mod]
   have he : Emit.trInstr t.xlen (Emit.envOf t ctx) (wb t) a.fd.ret (.stf off x nx) =
       (Emit.withOff t.xlen (reg Stk.tp) off
         fun r i => .store (Emit.stw t.xlen) r (reg x) i).map fixed ++ [jmp nx] := rfl
-  have hcln : Clean (cfgOf t ctx c) s (Emit.withOff t.xlen (reg Stk.tp) off
+  have hcln : Clean (cfgOf t ctx c V) s (Emit.withOff t.xlen (reg Stk.tp) off
       fun r i => .store (Emit.stw t.xlen) r (reg x) i) := by
-    refine withOff_clean (cfgOf t ctx c) (reg_ne_t4 tp_lt tp_owned) _ _ _ fun y' r i h => ?_
-    show Rv.romStore (cfgOf t ctx c) (trunc (cfgOf t ctx c).xlen ((s.set Emit.t4 y').get r + i))
-      (Emit.stw t.xlen).bytes = false
+    refine withOff_clean (cfgOf t ctx c V) (reg_ne_t4 tp_lt tp_owned) _ _ _ fun y' r i h => ?_
+    show accessOk (cfgOf t ctx c V) true
+      (trunc (cfgOf t ctx c V).xlen ((s.set Emit.t4 y').get r + i)) (Emit.stw t.xlen).bytes
     rw [h, hcx, ← haddr, hA', (word_ops ht).1]
-    exact romStore_clear H L fun k hk =>
-      ⟨by unfold room at *; omega, hmi.clear_high (by have := L.buf; omega)⟩
+    exact store_ok H L fun k hk =>
+      ⟨⟨by have := hmi.floor; have := L.buf; omega, by unfold room at *; omega⟩,
+        hmi.clear_high (by have := L.buf; omega)⟩
   refine sim_line H hrel (sl := a.slots) hc (fun _ _ e => by cases e) rfl (fun _ => rfl)
     (by simp [Emit.succs]) he (withOff_simple _ _ _ _ fun _ _ => rfl) hcln (hmi.write _ _) ?_ ?_
     ?_ rfl rfl ?_ <;> (try rw [hs])
@@ -394,7 +409,7 @@ end Fw
 
 section Cond
 
-variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {B FB top : Nat} {S0 : List Slot}
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Nat → Bool} {B FB top : Nat} {S0 : List Slot}
 
 /-- The machine at the `j`-th of a node's trailing jumps `rest`, after
 the node's straight-line code `l`, jumps to the successor. -/
@@ -403,8 +418,8 @@ theorem run_rest (H : Hyp t ctx c) {f : Stk.FunDef} {bf n : Nat} {i : Stk.Instr}
     (he : Emit.trInstr t.xlen (Emit.envOf t ctx) (wb t) f.ret i = rest)
     {j s' : Nat} (hj : j < rest.length) (hrj : rest[j] = jmp s') (hs' : s' < f.body.code.size)
     (s : State) (hpc : s.pc = nodeAddr t ctx f bf n + 4 * j) :
-    (Rv.lts (cfgOf t ctx c)).run 1 s = .ok { s with pc := nodeAddr t ctx f bf s' } := by
-  obtain ⟨-, hrest⟩ := placed_items (l := []) H.valid hp hi (by rw [he]; rfl)
+    (Rv.lts (cfgOf t ctx c V)).run 1 s = .ok { s with pc := nodeAddr t ctx f bf s' } := by
+  obtain ⟨-, hrest⟩ := placed_items (V := V) (l := []) H.valid hp hi (by rw [he]; rfl)
   obtain ⟨hc, -⟩ := hrest j hj
   simp only [List.length_nil, Nat.zero_add, hrj] at hc
   refine run_jmp H.valid hp hs' (by rw [hpc]; exact hc) ?_
@@ -417,7 +432,7 @@ theorem sim_cond (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List A
     {M : Raw.Mem} {s : State} (hrel : Rel t ctx c B FB top S0 (.run a R stk, M) s)
     {u s1 s2 : Nat} (hc : a.fd.body.code[a.pc]? = some (.cond u s1 s2))
     {st' : Stk.State} {M' : Raw.Mem} (h : Stk.step ctx (.run a R stk) M = .ok (st', M')) :
-    ∃ n s', (Rv.lts (cfgOf t ctx c)).run (n + 1) s = .ok s' ∧
+    ∃ n s', (Rv.lts (cfgOf t ctx c V)).run (n + 1) s = .ok s' ∧
       Rel t ctx c B FB top S0 (st', M') s' := by
   have hrel' := hrel
   obtain ⟨hmi, hmr, hev, hss⟩ := hrel'
@@ -435,7 +450,7 @@ theorem sim_cond (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List A
   rw [H.xlen]
   have he : Emit.trInstr t.xlen (Emit.envOf t ctx) (wb t) a.fd.ret (.cond u s1 s2) =
       [fixed (.branch .beq (reg u) Emit.zero 8), jmp s1, jmp s2] := rfl
-  obtain ⟨-, hrest⟩ := placed_items (l := []) H.valid hp hc (by rw [he]; rfl)
+  obtain ⟨-, hrest⟩ := placed_items (V := V) (l := []) H.valid hp hc (by rw [he]; rfl)
   obtain ⟨hc0, hb0⟩ := hrest 0 (by simp)
   obtain ⟨-, hb2⟩ := hrest 2 (by simp)
   simp only [List.length_nil, Nat.zero_add, Nat.mul_zero, Nat.add_zero] at hc0 hb0 hb2
@@ -444,9 +459,9 @@ theorem sim_cond (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List A
   have hget : s.get (reg u) = (R u).bits t.xlen := hrg.regs u hu huo
   -- the branch
   have hbr : ∀ p, (p = if (R u).bits t.xlen = 0 then 8 else 4) →
-      (Rv.lts (cfgOf t ctx c)).run 1 s = .ok { s with pc := nodeAddr t ctx a.fd bf a.pc + p } := by
+      (Rv.lts (cfgOf t ctx c V)).run 1 s = .ok { s with pc := nodeAddr t ctx a.fd bf a.pc + p } := by
     intro p hp'
-    refine run_one (cfgOf t ctx c) (by show s.pc ≠ 0; omega) (by rw [hspc]; exact hc0')
+    refine run_one (cfgOf t ctx c V) (by show s.pc ≠ 0; omega) (by rw [hspc]; exact hc0')
       (H.valid _ _ hc0') ?_
     simp only [Rv.exec, Rv.BrOp.taken, hget, Emit.zero, St.get_zero, hspc]
     by_cases hz : (R u).bits t.xlen = 0
@@ -455,7 +470,7 @@ theorem sim_cond (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List A
       simp only [beq_self_eq_true, ↓reduceIte, Rv.jumpTo]
       rw [show ((nodeAddr t ctx a.fd bf a.pc : Nat) : Int) + 8 =
         ((nodeAddr t ctx a.fd bf a.pc + 8 : Nat) : Int) by push_cast; rfl,
-        show (cfgOf t ctx c).xlen = t.xlen from rfl, trunc_nat (by omega)]
+        show (cfgOf t ctx c V).xlen = t.xlen from rfl, trunc_nat (by omega)]
       have := hp.mod a.pc
       simp only [show (nodeAddr t ctx a.fd bf a.pc + 8) % 4 = 0 by omega, ↓reduceIte]
     · simp only [hz, ↓reduceIte] at hp' ⊢
@@ -464,14 +479,14 @@ theorem sim_cond (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List A
         ↓reduceIte]
       rw [show ((nodeAddr t ctx a.fd bf a.pc : Nat) : Int) + 4 =
         ((nodeAddr t ctx a.fd bf a.pc + 4 : Nat) : Int) by push_cast; rfl,
-        show (cfgOf t ctx c).xlen = t.xlen from rfl, trunc_nat (by omega)]
+        show (cfgOf t ctx c V).xlen = t.xlen from rfl, trunc_nat (by omega)]
   -- the jump
   have hfin : ∀ nx ∈ Emit.succs (.cond u s1 s2), ∀ s' : State,
-      (Rv.lts (cfgOf t ctx c)).run 1 s = .ok s' →
+      (Rv.lts (cfgOf t ctx c V)).run 1 s = .ok s' →
       (∀ y, s'.mem y = s.mem y) → s'.events = s.events → s'.regs = s.regs →
       ∀ j, j < 3 → [fixed (.branch .beq (reg u) Emit.zero 8), jmp s1, jmp s2][j]! = jmp nx →
         s'.pc = nodeAddr t ctx a.fd bf a.pc + 4 * j →
-        ∃ n s'', (Rv.lts (cfgOf t ctx c)).run (n + 1) s = .ok s'' ∧
+        ∃ n s'', (Rv.lts (cfgOf t ctx c V)).run (n + 1) s = .ok s'' ∧
           Rel t ctx c B FB top S0 (.run { a with pc := nx } R stk, M) s'' := by
     intro nx hnx s' h1 hm hev' hrg' j hj hjx hpc'
     obtain ⟨hnx', hclx⟩ := hsu nx hnx
@@ -496,7 +511,7 @@ end Cond
 
 section Table
 
-variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {B FB top : Nat} {S0 : List Slot}
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Nat → Bool} {B FB top : Nat} {S0 : List Slot}
 
 /-- Items `its` of function `f`, placed at `bf`, lie from address `p`. -/
 def ItemsAt (t : safecc.Target) (ctx : Ctx Stk.Graph) (c : Linked) (f : Stk.FunDef) (bf p : Nat)
@@ -516,7 +531,7 @@ theorem ItemsAt.drop {f : Stk.FunDef} {bf p : Nat} {xs ys : List Emit.Item}
 
 theorem ItemsAt.fixed (H : Hyp t ctx c) {f : Stk.FunDef} {bf p : Nat} {l : List Instr}
     {ys : List Emit.Item} (h : ItemsAt t ctx c f bf p (l.map fixed ++ ys)) :
-    At (cfgOf t ctx c) p l := by
+    At (cfgOf t ctx c V) p l := by
   intro j hj
   have := (h j (by simp; omega)).1
   rw [List.getElem_append_left (by simpa using hj)] at this
@@ -544,7 +559,7 @@ theorem run_chain (H : Hyp t ctx c) {f : Stk.FunDef} {bf : Nat} (hp : Placed t c
       ItemsAt t ctx c f bf s.pc (chain t.xlen u cs ++ [jmp dflt]) →
       (∀ k ∈ cs, k.1 < 2 ^ t.xlen ∧ k.2 < f.body.code.size) → s.get (reg u) = b →
       0 < s.pc → s.pc % 4 = 0 →
-      ∃ n x, (Rv.lts (cfgOf t ctx c)).run (n + 1) s =
+      ∃ n x, (Rv.lts (cfgOf t ctx c V)).run (n + 1) s =
         .ok { s.set Emit.t4 x with pc := nodeAddr t ctx f bf ((cs.lookup b).getD dflt) }
   | [], s, hi, _, _, hpos, _ => by
     obtain ⟨hc, -⟩ := hi 0 (by simp)
@@ -557,14 +572,14 @@ theorem run_chain (H : Hyp t ctx c) {f : Stk.FunDef} {bf : Nat} (hp : Placed t c
     have hi' : ItemsAt t ctx c f bf s.pc ((Emit.li t.xlen Emit.t4 k).map fixed ++
         ([fixed (.branch .bne (reg u) Emit.t4 8), jmp sk] ++ (chain t.xlen u cs ++ [jmp dflt]))) := by
       simpa [chain, List.append_assoc] using hi
-    have hat := hi'.fixed H
+    have hat := (ItemsAt.fixed (V := V) H hi')
     have hlt := (hi'.drop 0 (by simp)).2
     simp only [List.length_map, Nat.mul_zero, Nat.add_zero] at hlt
-    have h1 := run_seq (cfgOf t ctx c) _ s hat (li_simple _ _ _) (clean_noStore _ _ (li_noStore _ _ _))
+    have h1 := run_seq (cfgOf t ctx c V) _ s hat (li_simple _ _ _) (clean_noMem _ _ (li_noMem _ _ _))
       (by show _ < 2 ^ t.xlen; omega) (by show 0 < s.pc; exact hpos)
-    have hcx : (cfgOf t ctx c).xlen = t.xlen := rfl
-    rw [show (Emit.li t.xlen Emit.t4 k) = Emit.li (cfgOf t ctx c).xlen Emit.t4 k from rfl,
-      li_spec (cfgOf t ctx c) t4_ne_zero, hcx, Nat.mod_eq_of_lt hk] at h1
+    have hcx : (cfgOf t ctx c V).xlen = t.xlen := rfl
+    rw [show (Emit.li t.xlen Emit.t4 k) = Emit.li (cfgOf t ctx c V).xlen Emit.t4 k from rfl,
+      li_spec (cfgOf t ctx c V) t4_ne_zero, hcx, Nat.mod_eq_of_lt hk] at h1
     have hi2 := hi'.drop
     rw [List.length_map] at hi2
     generalize hL : (Emit.li t.xlen Emit.t4 k).length = L at h1 hi2
@@ -577,29 +592,29 @@ theorem run_chain (H : Hyp t ctx c) {f : Stk.FunDef} {bf : Nat} (hp : Placed t c
     by_cases hbk : b = k
     · -- this case: fall through to its jump
       subst hbk
-      have h2 : (Rv.lts (cfgOf t ctx c)).run 1 { s.set Emit.t4 b with pc := s.pc + 4 * L } =
+      have h2 : (Rv.lts (cfgOf t ctx c V)).run 1 { s.set Emit.t4 b with pc := s.pc + 4 * L } =
           .ok { s.set Emit.t4 b with pc := s.pc + 4 * L + 4 } := by
-        refine run_one (cfgOf t ctx c) (by show s.pc + 4 * L ≠ 0; omega) hcb'
+        refine run_one (cfgOf t ctx c V) (by show s.pc + 4 * L ≠ 0; omega) hcb'
           (H.valid _ _ hcb') ?_
-        show Rv.exec (cfgOf t ctx c) { s.set Emit.t4 b with pc := s.pc + 4 * L } _ = _
+        show Rv.exec (cfgOf t ctx c V) { s.set Emit.t4 b with pc := s.pc + 4 * L } _ = _
         simp only [Rv.exec, Rv.BrOp.taken]
         rw [show ({ s.set Emit.t4 b with pc := s.pc + 4 * L } : State).get (reg u) = b from hub,
           show ({ s.set Emit.t4 b with pc := s.pc + 4 * L } : State).get Emit.t4 = b from hkk]
         simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte]
         rw [show ((s.pc + 4 * L : Nat) : Int) + 4 = ((s.pc + 4 * L + 4 : Nat) : Int) by
           push_cast; rfl, hcx, trunc_nat (by omega)]
-      have h3 := run_jmp H.valid hp hsk (s := { s.set Emit.t4 b with pc := s.pc + 4 * L + 4 })
+      have h3 := run_jmp (V := V) H.valid hp hsk (s := { s.set Emit.t4 b with pc := s.pc + 4 * L + 4 })
         (by show c.code (s.pc + 4 * L + 4) = _; exact hcj)
         (by show 0 < s.pc + 4 * L + 4; omega)
       refine ⟨L + 1, b, ?_⟩
       rw [show L + 1 + 1 = L + (1 + 1) by omega, LTS.run_add_ok h1, LTS.run_add_ok h2, h3]
       simp [List.lookup]
     · -- another case: skip to the next
-      have h2 : (Rv.lts (cfgOf t ctx c)).run 1 { s.set Emit.t4 k with pc := s.pc + 4 * L } =
+      have h2 : (Rv.lts (cfgOf t ctx c V)).run 1 { s.set Emit.t4 k with pc := s.pc + 4 * L } =
           .ok { s.set Emit.t4 k with pc := s.pc + 4 * L + 8 } := by
-        refine run_one (cfgOf t ctx c) (by show s.pc + 4 * L ≠ 0; omega) hcb'
+        refine run_one (cfgOf t ctx c V) (by show s.pc + 4 * L ≠ 0; omega) hcb'
           (H.valid _ _ hcb') ?_
-        show Rv.exec (cfgOf t ctx c) { s.set Emit.t4 k with pc := s.pc + 4 * L } _ = _
+        show Rv.exec (cfgOf t ctx c V) { s.set Emit.t4 k with pc := s.pc + 4 * L } _ = _
         simp only [Rv.exec, Rv.BrOp.taken]
         rw [show ({ s.set Emit.t4 k with pc := s.pc + 4 * L } : State).get (reg u) = b from hub,
           show ({ s.set Emit.t4 k with pc := s.pc + 4 * L } : State).get Emit.t4 = k from hkk]
@@ -629,7 +644,7 @@ theorem sim_jumpTable (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : L
     {u dflt : Nat} {cases : List (Nat × Nat)}
     (hc : a.fd.body.code[a.pc]? = some (.jumpTable u cases dflt))
     {st' : Stk.State} {M' : Raw.Mem} (h : Stk.step ctx (.run a R stk) M = .ok (st', M')) :
-    ∃ n s', (Rv.lts (cfgOf t ctx c)).run (n + 1) s = .ok s' ∧
+    ∃ n s', (Rv.lts (cfgOf t ctx c V)).run (n + 1) s = .ok s' ∧
       Rel t ctx c B FB top S0 (st', M') s' := by
   have hrel' := hrel
   obtain ⟨hmi, hmr, hev, hss⟩ := hrel'
@@ -658,7 +673,7 @@ theorem sim_jumpTable (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : L
   -- the machine
   have he : Emit.trInstr t.xlen (Emit.envOf t ctx) (wb t) a.fd.ret (.jumpTable u cases dflt) =
       chain t.xlen u cases ++ [jmp dflt] := rfl
-  obtain ⟨-, hrest⟩ := placed_items (l := []) H.valid hp hc (by rw [he]; rfl)
+  obtain ⟨-, hrest⟩ := placed_items (V := V) (l := []) H.valid hp hc (by rw [he]; rfl)
   have hia : ItemsAt t ctx c a.fd bf s.pc (chain t.xlen u cases ++ [jmp dflt]) := by
     intro j hj
     have := hrest j hj

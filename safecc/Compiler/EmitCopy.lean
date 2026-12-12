@@ -55,32 +55,32 @@ theorem viaRa_simple (rs : Reg) (off : Int) (k : Reg → Int → Instr)
       · rfl
       · exact hk _ _
 
-theorem viaRa_noStore (rs : Reg) (off : Int) (k : Reg → Int → Instr)
-    (hk : ∀ r i, isStore (k r i) = false) : ∀ i ∈ viaRa cfg.xlen rs off k, isStore i = false := by
+theorem viaRa_noMem (rs : Reg) (off : Int) (k : Reg → Int → Instr)
+    (hk : ∀ r i, isMem (k r i) = false) : ∀ i ∈ viaRa cfg.xlen rs off k, isMem i = false := by
   unfold viaRa
   split
   · simp [hk]
   · intro i hi
     rcases List.mem_append.1 hi with hi | hi
-    · exact li_noStore _ _ _ i hi
+    · exact li_noMem _ _ _ i hi
     · simp only [List.mem_cons, List.mem_nil_iff, or_false] at hi
       rcases hi with rfl | rfl
       · rfl
       · exact hk _ _
 
-/-- `viaRa` stores to read-only memory only through its last instruction,
-at the address `rs + off`. -/
+/-- `viaRa` reaches memory only through its last instruction, at the
+address `rs + off`: the instructions before it neither load nor store. -/
 theorem viaRa_clean {rs : Reg} (hrs : rs ≠ Emit.ra) (off : Int) (k : Reg → Int → Instr)
     (s : State)
     (hk : ∀ y r i, trunc cfg.xlen ((s.set Emit.ra y).get r + i) = trunc cfg.xlen (s.get rs + off) →
-      noRom cfg (s.set Emit.ra y) (k r i)) :
+      noFault cfg (s.set Emit.ra y) (k r i)) :
     Clean cfg s (viaRa cfg.xlen rs off k) := by
   unfold viaRa
   split
   · have := hk (s.get Emit.ra) rs off (by rw [set_get_self s ra_ne_zero])
     rw [set_get_self s ra_ne_zero] at this
     exact (clean_cons cfg).2 ⟨this, clean_nil cfg _⟩
-  · refine (clean_append cfg).2 ⟨clean_noStore cfg _ (li_noStore _ _ _), ?_⟩
+  · refine (clean_append cfg).2 ⟨clean_noMem cfg _ (li_noMem _ _ _), ?_⟩
     rw [li_spec cfg ra_ne_zero]
     refine (clean_cons cfg).2 ⟨trivial, (clean_cons cfg).2 ⟨?_, clean_nil cfg _⟩⟩
     have e : sexec cfg (s.set Emit.ra (ofInt cfg.xlen off % 2 ^ cfg.xlen))
@@ -126,7 +126,8 @@ theorem byte_spec (s : State) {bs bd : Reg} (hbs : bs ≠ Emit.ra) (hbd : bd ≠
     (hbd4 : bd ≠ Emit.t4) (os od : Int)
     (hs : safecc.C.Interp.inDevice cfg.platform (trunc cfg.xlen (s.get bs + os)) 1 = false)
     (hd : safecc.C.Interp.inDevice cfg.platform (trunc cfg.xlen (s.get bd + od)) 1 = false)
-    (hr : Rv.romStore cfg (trunc cfg.xlen (s.get bd + od)) 1 = false) :
+    (hl : accessOk cfg false (trunc cfg.xlen (s.get bs + os)) 1)
+    (hr : accessOk cfg true (trunc cfg.xlen (s.get bd + od)) 1) :
     Clean cfg s (viaRa cfg.xlen bs os (fun r i => .load .lbu Emit.t4 r i) ++
         viaRa cfg.xlen bd od (fun r i => .store .sb r Emit.t4 i)) ∧
     ∃ s1 : State, (viaRa cfg.xlen bs os (fun r i => .load .lbu Emit.t4 r i) ++
@@ -137,10 +138,13 @@ theorem byte_spec (s : State) {bs bd : Reg} (hbs : bs ≠ Emit.ra) (hbd : bd ≠
   obtain ⟨y1, r1, i1, hf1, ha1⟩ := viaRa_spec cfg hbs os (fun r i => .load .lbu Emit.t4 r i) s
   have hcl : Clean cfg s (viaRa cfg.xlen bs os (fun r i => .load .lbu Emit.t4 r i) ++
       viaRa cfg.xlen bd od (fun r i => .store .sb r Emit.t4 i)) := by
-    refine (clean_append cfg).2 ⟨clean_noStore cfg _ (viaRa_noStore cfg _ _ _ fun _ _ => rfl), ?_⟩
+    refine (clean_append cfg).2 ⟨?_, ?_⟩
+    · refine viaRa_clean cfg hbs _ _ _ fun y r i h => ?_
+      show accessOk cfg false (trunc cfg.xlen (_ + i)) 1
+      rw [h]; exact hl
     rw [hf1]
     refine viaRa_clean cfg hbd _ _ _ fun y r i h => ?_
-    show Rv.romStore cfg (trunc cfg.xlen (_ + i)) 1 = false
+    show accessOk cfg true (trunc cfg.xlen (_ + i)) 1
     rw [h]
     have : (sexec cfg (s.set Emit.ra y1) (.load .lbu Emit.t4 r1 i1)).get bd = s.get bd := by
       simp only [sexec]
@@ -191,7 +195,7 @@ theorem copy_spec (s : State) {bs bd : Reg} (hbs : bs ≠ Emit.ra) (hbs4 : bs �
     (hov : As = Ad ∨ As + n ≤ Ad ∨ Ad + n ≤ As)
     (hdev : ∀ j < n, safecc.C.Interp.inDevice cfg.platform (As + j) 1 = false ∧
       safecc.C.Interp.inDevice cfg.platform (Ad + j) 1 = false)
-    (hrom : ∀ j < n, Rv.romStore cfg (Ad + j) 1 = false) :
+    (hrom : ∀ j < n, accessOk cfg false (As + j) 1 ∧ accessOk cfg true (Ad + j) 1) :
     Clean cfg s ((List.range n).flatMap fun (j : Nat) =>
         viaRa cfg.xlen bs (os + (j : Int)) (fun r i => .load .lbu Emit.t4 r i) ++
           viaRa cfg.xlen bd (od + (j : Int)) (fun r i => .store .sb r Emit.t4 i)) ∧
@@ -235,7 +239,7 @@ theorem copy_spec (s : State) {bs bd : Reg} (hbs : bs ≠ Emit.ra) (hbs4 : bs �
     obtain ⟨hd1, hd2⟩ := hdev m (by omega)
     obtain ⟨hcl2, s2, hf2, hm2, he2, hp2, hr2⟩ := byte_spec cfg s1 hbs hbd hbd4 (os + (m : Int))
       (od + (m : Int)) (by rw [hAs']; exact hd1) (by rw [hAd']; exact hd2)
-      (by rw [hAd']; exact hrom m (by omega))
+      (by rw [hAs']; exact (hrom m (by omega)).1) (by rw [hAd']; exact (hrom m (by omega)).2)
     rw [hf2, hAs', hAd']
     refine ⟨⟨hcl1, hcl2⟩, _, rfl, fun y => ?_, by show s2.events = _; rw [he2, hev], ?_, ?_⟩
     · have hsrc : s1.mem (As + m) = s.mem (As + m) := by
@@ -401,7 +405,7 @@ end Check
 
 section Zones
 
-variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {B FB top : Nat} {S0 : List Slot}
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Nat → Bool} {B FB top : Nat} {S0 : List Slot}
 
 /-- Where the `n` bytes at `A` of a place lie: objects below `top`, the
 buffers from `top`, the frame of the running function, which ends at `E`,
@@ -412,14 +416,14 @@ def Zone (top FB e E : Nat) : Stk.Place → Nat → Nat → Prop
   | .frame off, n, A => (A : Int) = E + off ∧ e ≤ A ∧ A + n ≤ E
   | .slot _, _, _ => False
 
-theorem place_machine (H : Hyp t ctx c) (L : Lay t ctx c B FB top) {R sl : Raw.Regs} {M : Raw.Mem}
+theorem place_machine (H : Hyp t ctx c) (L : Lay t ctx c V B FB top) {R sl : Raw.Regs} {M : Raw.Mem}
     {s : State} {e f : Nat} (hmi : MI ctx top S0 M) (hrg : RG t top R s)
     (htp : R Stk.tp = .int (e + f)) (hef : e + f ≤ FB + room ctx)
     (he2 : e + f + room ctx < 2 ^ t.xlen) (hte : top ≤ e)
     {p : Stk.Place} {n A : Nat} (hok : PlaceOk f B p n) (hp : PlaceAt ctx (Raw.view R sl) M p n A) :
     (Emit.base p).1 ≠ Emit.ra ∧ (Emit.base p).1 ≠ Emit.t4 ∧
       trunc t.xlen (s.get (Emit.base p).1 + (Emit.base p).2) = A ∧ A + n ≤ FB + room ctx ∧
-      Zone top FB e (e + f) p n A ∧ ∀ k < n, Clear ctx (A + k) := by
+      4096 ≤ A ∧ Zone top FB e (e + f) p n A ∧ ∀ k < n, Clear ctx (A + k) := by
   have hfit := L.fit
   have hbuf := L.buf
   cases p with
@@ -427,7 +431,7 @@ theorem place_machine (H : Hyp t ctx c) (L : Lay t ctx c B FB top) {R sl : Raw.R
     obtain ⟨hu, huo⟩ := hok
     obtain ⟨rfl, hca⟩ := hp
     have hlt := hmi.access hca
-    refine ⟨reg_ne_ra hu huo, reg_ne_t4 hu huo, ?_, by omega, hlt,
+    refine ⟨reg_ne_ra hu huo, reg_ne_t4 hu huo, ?_, by omega, hmi.access_low hca, hlt,
       fun k hk => hmi.clear_access hca (by omega) (by omega)⟩
     show trunc t.xlen (s.get (reg u) + off) = _
     rw [hrg.regs u hu huo]
@@ -441,7 +445,7 @@ theorem place_machine (H : Hyp t ctx c) (L : Lay t ctx c B FB top) {R sl : Raw.R
     cases hg
     have htop : top < 2 ^ t.xlen := by omega
     refine ⟨show reg Stk.gp ≠ Emit.ra by decide, show reg Stk.gp ≠ Emit.t4 by decide, ?_,
-      by omega, ⟨rfl, by omega⟩, fun k _ => hmi.clear_high (by omega)⟩
+      by omega, by have := hmi.floor; omega, ⟨rfl, by omega⟩, fun k _ => hmi.clear_high (by omega)⟩
     show trunc t.xlen (s.get (reg Stk.gp) + (off : Int)) = _
     rw [hrg.regs _ (by decide) (by decide), hrg.gp, bits_int htop,
       show ((top : Nat) : Int) + (off : Int) = ((top + off : Nat) : Int) by push_cast; rfl]
@@ -458,7 +462,8 @@ theorem place_machine (H : Hyp t ctx c) (L : Lay t ctx c B FB top) {R sl : Raw.R
       unfold ofInt
       rw [Int.emod_eq_of_lt (by omega) hzl, Int.toNat_of_nonneg (by omega)]
     refine ⟨show reg Stk.tp ≠ Emit.ra by decide, show reg Stk.tp ≠ Emit.t4 by decide, ?_,
-      by omega, ⟨hA, by omega, by omega⟩, fun k _ => hmi.clear_high (by omega)⟩
+      by omega, by have := hmi.floor; omega, ⟨hA, by omega, by omega⟩,
+      fun k _ => hmi.clear_high (by omega)⟩
     show trunc t.xlen (s.get (reg Stk.tp) + off) = _
     rw [hrg.regs _ tp_lt tp_owned, htp, bits_int (by omega)]
     rfl
@@ -481,12 +486,12 @@ end Zones
 
 section Step
 
-variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {B FB top : Nat} {S0 : List Slot}
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Nat → Bool} {B FB top : Nat} {S0 : List Slot}
 
 theorem RG.of_get {R : Raw.Regs} {s s' : State} (h : RG t top R s)
     (hg : ∀ r, r ≠ Emit.ra → r ≠ Emit.t4 → s'.get r = s.get r) : RG t top R s' :=
   ⟨fun l hl ho => by rw [hg _ (reg_ne_ra hl ho) (reg_ne_t4 hl ho)]; exact h.regs l hl ho,
-    h.bnd, h.gp⟩
+    h.bnd, h.gp, h.sp⟩
 
 theorem read_getD (M : Raw.Mem) {A n i : Nat} (hi : i < n) :
     (M.read A n).getD i 0 = M.bytes (A + i) := by
@@ -494,12 +499,12 @@ theorem read_getD (M : Raw.Mem) {A n i : Nat} (hi : i < n) :
 
 /-- `copy` (§6.5.16.1p2, §6.7.9p13): the bytes of one place go to the
 other, one at a time. -/
-theorem sim_copy (H : Hyp t ctx c) (L : Lay t ctx c B FB top)
+theorem sim_copy (H : Hyp t ctx c) (L : Lay t ctx c V B FB top)
     {a : Activation} {R : Raw.Regs} {stk : List Activation} {M : Raw.Mem} {s : State}
     (hrel : Rel t ctx c B FB top S0 (.run a R stk, M) s) {dst src : Stk.Place} {n nx : Nat}
     (hc : a.fd.body.code[a.pc]? = some (.copy dst src n nx))
     {st' : Stk.State} {M' : Raw.Mem} (h : Stk.step ctx (.run a R stk) M = .ok (st', M')) :
-    ∃ n s', (Rv.lts (cfgOf t ctx c)).run (n + 1) s = .ok s' ∧
+    ∃ n s', (Rv.lts (cfgOf t ctx c V)).run (n + 1) s = .ok s' ∧
       Rel t ctx c B FB top S0 (st', M') s' := by
   have hrel' := hrel
   obtain ⟨hmi, hmr, hev, hss⟩ := hrel'
@@ -530,16 +535,19 @@ theorem sim_copy (H : Hyp t ctx c) (L : Lay t ctx c B FB top)
   rw [hlen] at hpd
   -- the machine
   have hte : top ≤ e := by have := L.buf; omega
-  obtain ⟨hsr, hs4, hAs, hAsn, hzs, hcs⟩ := place_machine H L hmi hrg htpe hef he2 hte hso hpa
-  obtain ⟨hdr, hd4, hAd, hAdn, hzd, hcd⟩ := place_machine H L hmi hrg htpe hef he2 hte hdo hpd
+  obtain ⟨hsr, hs4, hAs, hAsn, hAsl, hzs, hcs⟩ :=
+    place_machine H L hmi hrg htpe hef he2 hte hso hpa
+  obtain ⟨hdr, hd4, hAd, hAdn, hAdl, hzd, hcd⟩ :=
+    place_machine H L hmi hrg htpe hef he2 hte hdo hpd
   have hov := zones_apart (top := top) (by have := L.buf; omega) hFe hap hzd hzs
   have hfit := L.fit
-  obtain ⟨hcln, s', hf, hm, hev', -, hreg⟩ := copy_spec (cfgOf t ctx c) s hsr hs4 hdr hd4 _ _
+  obtain ⟨hcln, s', hf, hm, hev', -, hreg⟩ := copy_spec (cfgOf t ctx c V) s hsr hs4 hdr hd4 _ _
     hAs hAd (by show _ < 2 ^ t.xlen; omega) (by show _ < 2 ^ t.xlen; omega) hov
     (fun j hj => ⟨L.not_dev' (by omega) Nat.one_pos, L.not_dev' (by omega) Nat.one_pos⟩)
-    (fun j hj => romStore_clear H L fun k hk =>
-      ⟨by unfold room at *; omega, by have := hcd j hj; rwa [show Ad + j + k = Ad + j by omega]⟩)
-  rw [show (cfgOf t ctx c).xlen = t.xlen from rfl] at hf hcln
+    (fun j hj => ⟨load_ok L fun k hk => ⟨by omega, by unfold room at *; omega⟩,
+      store_ok H L fun k hk => ⟨⟨by omega, by unfold room at *; omega⟩,
+        by have := hcd j hj; rwa [show Ad + j + k = Ad + j by omega]⟩⟩)
+  rw [show (cfgOf t ctx c V).xlen = t.xlen from rfl] at hf hcln
   have he : Emit.trInstr t.xlen (Emit.envOf t ctx) (wb t) a.fd.ret (.copy dst src n nx) =
       (Emit.copyBytes t.xlen dst src n).map fixed ++ [jmp nx] := rfl
   rw [copyBytes_eq] at he
@@ -551,8 +559,8 @@ theorem sim_copy (H : Hyp t ctx c) (L : Lay t ctx c B FB top)
     intro x hx
     obtain ⟨j, -, hx⟩ := List.mem_flatMap.1 hx
     rcases List.mem_append.1 hx with hx | hx
-    · exact viaRa_simple (cfgOf t ctx c) _ _ _ (fun _ _ => rfl) x hx
-    · exact viaRa_simple (cfgOf t ctx c) _ _ _ (fun _ _ => rfl) x hx
+    · exact viaRa_simple (cfgOf t ctx c V) _ _ _ (fun _ _ => rfl) x hx
+    · exact viaRa_simple (cfgOf t ctx c V) _ _ _ (fun _ _ => rfl) x hx
   refine sim_line H hrel (sl := a.slots) hc (fun _ _ e => by cases e) rfl (fun _ => rfl)
     (by simp [Emit.succs]) he hl hcln (hmi.write _ _) ?_ ?_ ?_ rfl rfl ?_ <;> rw [hf]
   · intro y hy hcy

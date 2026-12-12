@@ -1,0 +1,143 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import SailBridge.Run
+
+/-!
+# The memory map
+
+The run theorem (`frun_agree`) assumes that safecc's code is where the
+model can fetch it (`CodeOk`) and that safecc's memory is memory of the
+model (`MemOk`). This file derives both from the two memory maps:
+- the model's: its PMA regions, of which a range `[lo, hi)` is main
+  memory (`MainAt`: readable, writable, executable, and permitting
+  misaligned loads and stores). `MainAt.head` and `MainAt.cons` find the
+  range in a list of regions;
+- safecc's: every address outside `[lo, hi)` is vacant, the code is inside
+  it, and the platform has no device regions.
+
+`frun_agree_main` is the run theorem with these assumptions in place of
+`CodeOk` and `RunOk`.
+-/
+
+set_option autoImplicit false
+
+namespace SailBridge
+
+open Sail Sail.ArchSem LeanRV64D LeanRV64D.Functions
+
+/-- `[lo, hi)` is main memory of the model: an access of 1, 2, 4 or 8
+bytes inside it matches a region of `R` that is readable, writable and
+executable and permits misaligned loads and stores. -/
+def MainAt (R : List PMA_Region) (lo hi : Nat) : Prop :=
+  ∀ a n, (n = 1 ∨ n = 2 ∨ n = 4 ∨ n = 8) → lo ≤ a → a + n ≤ hi →
+    ∃ reg, matching_pma_region R (.Physaddr (BitVec.ofNat 64 a)) n = some reg ∧
+      reg.attributes.readable = true ∧ reg.attributes.writable = true ∧
+      reg.attributes.executable = true ∧ reg.attributes.misaligned_exceptions.load_store = none
+
+/-- The region an access matches: the first that contains it. -/
+theorem matching_cons (r : PMA_Region) (R : List PMA_Region) (x : BitVec 64) (n : Nat) :
+    matching_pma_region (r :: R) (.Physaddr x) n =
+      if range_subset x (to_bits (l := 64) n) r.base r.size then some r
+      else matching_pma_region R (.Physaddr x) n := rfl
+
+/-- The width of an access, as the model passes it. -/
+theorem to_bits_width {n : Nat} (hn : n = 1 ∨ n = 2 ∨ n = 4 ∨ n = 8) :
+    (to_bits (l := 64) n).toNat = n := by
+  rcases hn with rfl | rfl | rfl | rfl <;> rfl
+
+/-- A range inside a region is a subset of it. -/
+theorem range_subset_in {x w b sz : BitVec 64} (h1 : b.toNat ≤ x.toNat)
+    (h2 : x.toNat + w.toNat ≤ b.toNat + sz.toNat) (h3 : b.toNat + sz.toNat ≤ 2 ^ 64) :
+    range_subset x w b sz = true := by
+  have := x.isLt; have := w.isLt; have := b.isLt; have := sz.isLt
+  simp only [range_subset, zopz0zIzJ_u, BitVec.toNatInt, Int.ofNat_eq_natCast, Int.ofNat_le,
+    BitVec.toNat_sub, BitVec.toNat_add, Bool.and_eq_true, decide_eq_true_eq]
+  omega
+
+/-- A range that starts at or after the end of a region is not a subset of
+it. -/
+theorem range_subset_out {x w b sz : BitVec 64} (h1 : b.toNat + sz.toNat ≤ x.toNat)
+    (h2 : 0 < w.toNat) (h3 : x.toNat + w.toNat ≤ 2 ^ 64) :
+    range_subset x w b sz = false := by
+  have := x.isLt; have := w.isLt; have := b.isLt; have := sz.isLt
+  rw [← Bool.not_eq_true]
+  simp only [range_subset, zopz0zIzJ_u, BitVec.toNatInt, Int.ofNat_eq_natCast, Int.ofNat_le,
+    BitVec.toNat_sub, BitVec.toNat_add, Bool.and_eq_true, decide_eq_true_eq]
+  omega
+
+/-- A region that is readable, writable and executable and permits
+misaligned loads and stores is main memory, when it is the first. -/
+theorem MainAt.head {r : PMA_Region} (R : List PMA_Region)
+    (hend : r.base.toNat + r.size.toNat ≤ 2 ^ 64)
+    (hr : r.attributes.readable = true) (hw : r.attributes.writable = true)
+    (hx : r.attributes.executable = true)
+    (hm : r.attributes.misaligned_exceptions.load_store = none) :
+    MainAt (r :: R) r.base.toNat (r.base.toNat + r.size.toNat) := by
+  intro a n hn hlo hhi
+  have ha : (BitVec.ofNat 64 a).toNat = a := by
+    rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (by omega)
+  refine ⟨r, ?_, hr, hw, hx, hm⟩
+  rw [matching_cons, range_subset_in (by rw [ha]; exact hlo)
+    (by rw [ha, to_bits_width hn]; exact hhi) hend]
+  rfl
+
+/-- Main memory stays main memory behind a region that ends at or below
+it. -/
+theorem MainAt.cons {R : List PMA_Region} {lo hi : Nat} (r : PMA_Region) (h : MainAt R lo hi)
+    (hend : r.base.toNat + r.size.toNat ≤ lo) (hhi : hi ≤ 2 ^ 64) : MainAt (r :: R) lo hi := by
+  intro a n hn hlo hhi'
+  have ha : (BitVec.ofNat 64 a).toNat = a := by
+    rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (by omega)
+  obtain ⟨reg, hreg, hattr⟩ := h a n hn hlo hhi'
+  refine ⟨reg, ?_, hattr⟩
+  rw [matching_cons, range_subset_out (by rw [ha]; omega)
+    (by rw [to_bits_width hn]; omega) (by rw [ha, to_bits_width hn]; omega)]
+  exact hreg
+
+/-- safecc's memory is memory of the model, when every address outside the
+model's main memory `[lo, hi)` is vacant and the platform has no device
+regions. -/
+theorem memOk_of_main {cfg : safecc.Rv.Config} {R : List PMA_Region} {lo hi : Nat}
+    (hmain : MainAt R lo hi) (hlo : 201326624 ≤ lo) (hhi : hi ≤ 2 ^ 64)
+    (hdev : cfg.platform.devices = [])
+    (hvac : ∀ a, a < lo ∨ hi ≤ a → cfg.vacant a = true) : MemOk cfg R := by
+  intro a n hn hv
+  have hd : safecc.C.Interp.inDevice cfg.platform a n = false := by
+    simp [safecc.C.Interp.inDevice, hdev]
+  simp only [safecc.Rv.vacantAccess, hd, Bool.not_false, Bool.true_and, safecc.Rv.inVacant,
+    List.any_eq_false, List.mem_range] at hv
+  have hin : ∀ k, k < n → lo ≤ a + k ∧ a + k < hi := fun k hk =>
+    Decidable.byContradiction fun hc => by
+      exact hv k hk (hvac (a + k) (by omega))
+  have h0 := hin 0 (by omega)
+  have h1 := hin (n - 1) (by omega)
+  obtain ⟨reg, hreg, hr, hw, -, hm⟩ := hmain a n hn (by omega) (by omega)
+  exact ⟨⟨hd, ⟨reg, hreg, hr, hm⟩, by omega, by omega⟩, ⟨hd, ⟨reg, hreg, hw, hm⟩, by omega, by omega⟩⟩
+
+/-- safecc's code is where the model can fetch it, when it is inside the
+model's main memory `[lo, hi)`. -/
+theorem codeOk_of_main {cfg : safecc.Rv.Config} {R : List PMA_Region} {lo hi : Nat}
+    (hmain : MainAt R lo hi) (hlo : 201326624 ≤ lo)
+    (hrom : ∀ a, a % 4 = 0 → cfg.rom a = true → lo ≤ a ∧ a + 4 ≤ hi) : CodeOk cfg R := by
+  intro a ha hr
+  obtain ⟨h1, h2⟩ := hrom a ha hr
+  obtain ⟨reg, hreg, -, -, hx, -⟩ := hmain a 4 (by omega) h1 h2
+  exact ⟨by omega, reg, hreg, hx⟩
+
+/-- **A run agrees, from the memory maps.** `frun_agree` with its
+assumptions on the code and on the loads and stores of the run replaced by
+assumptions on the two memory maps: `[lo, hi)` is main memory of the model,
+above its devices; in safecc's machine every address outside it is vacant,
+the code is inside it, and there are no device regions. -/
+theorem frun_agree_main {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) {lo hi : Nat} (n : Nat)
+    {s s' : safecc.Rv.State} {σ : SState} (hag : Agree s σ) (hc : MConfig σ)
+    (hmain : MainAt (σ.read .pma_regions) lo hi) (hlo : 201326624 ≤ lo) (hhi : hi ≤ 2 ^ 64)
+    (hdev : cfg.platform.devices = [])
+    (hvac : ∀ a, a < lo ∨ hi ≤ a → cfg.vacant a = true)
+    (hrom : ∀ a, a % 4 = 0 → cfg.rom a = true → lo ≤ a ∧ a + 4 ≤ hi)
+    (hrun : safecc.Rv.frun cfg n s = .ok s') :
+    ∃ σ', sailRun cfg.halt n σ = .ok σ' ∧ Agree s' σ' ∧ MConfig σ' := by
+  obtain ⟨σ', h, hag', hc', -⟩ := frun_agree hX _ (codeOk_of_main hmain hlo hrom) n hag hc rfl
+    (RunOk.of_memOk hX (memOk_of_main hmain hlo hhi hdev hvac) n s) hrun
+  exact ⟨σ', h, hag', hc'⟩
+
+end SailBridge

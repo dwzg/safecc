@@ -22,7 +22,7 @@ open StackProof (rbind_ok rpure_ok)
 
 section Resume
 
-variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {B FB top : Nat} {S0 : List Slot}
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Nat → Bool} {B FB top : Nat} {S0 : List Slot}
 
 theorem set_zero (s : State) (v : Nat) : s.set Emit.zero v = s := by
   simp [State.set, Emit.zero]
@@ -32,7 +32,7 @@ goes to its node. -/
 theorem sim_resume (H : Hyp t ctx c) {R : Raw.Regs} {a : Activation} {stk : List Activation}
     {M : Raw.Mem} {s : State} (hrel : Rel t ctx c B FB top S0 (.ret R (a :: stk), M) s)
     {st' : Stk.State} {M' : Raw.Mem} (h : Stk.step ctx (.ret R (a :: stk)) M = .ok (st', M')) :
-    ∃ n s', (Rv.lts (cfgOf t ctx c)).run (n + 1) s = .ok s' ∧
+    ∃ n s', (Rv.lts (cfgOf t ctx c V)).run (n + 1) s = .ok s' ∧
       Rel t ctx c B FB top S0 (st', M') s' := by
   simp only [Stk.step] at h
   obtain ⟨e1, e2⟩ := rpure_ok h
@@ -44,13 +44,13 @@ theorem sim_resume (H : Hyp t ctx c) {R : Raw.Regs} {a : Activation} {stk : List
   | @cons _ e r q _ bf r' hk hg hp hpc' hcl hra hrt =>
   subst hpc
   obtain ⟨hcode, hpos, h4, hlt, htg, htg4⟩ := hrt
-  have h1 : (Rv.lts (cfgOf t ctx c)).run 1 s = .ok { s with pc := nodeAddr t ctx a.fd bf a.pc } := by
-    refine run_one (cfgOf t ctx c) (by show s.pc ≠ 0; omega) hcode
+  have h1 : (Rv.lts (cfgOf t ctx c V)).run 1 s = .ok { s with pc := nodeAddr t ctx a.fd bf a.pc } := by
+    refine run_one (cfgOf t ctx c V) (by show s.pc ≠ 0; omega) hcode
       (H.valid _ _ hcode) ?_
     simp only [Rv.exec, set_zero, Rv.jumpTo]
     rw [show (s.pc : Int) + ((nodeAddr t ctx a.fd bf a.pc : Nat) - s.pc) =
       ((nodeAddr t ctx a.fd bf a.pc : Nat) : Int) by omega,
-      show (cfgOf t ctx c).xlen = t.xlen from rfl, trunc_nat htg]
+      show (cfgOf t ctx c V).xlen = t.xlen from rfl, trunc_nat htg]
     simp only [htg4, ↓reduceIte]
   refine ⟨0, _, h1, hmi, hmr, hev, .run (hk.mem fun _ _ _ => rfl) hg hp hpc' hfr (hrg.with_pc _)
     rfl (fun h => by rw [hcl] at h; cases h) fun _ => ⟨htp, hra⟩⟩
@@ -61,7 +61,7 @@ end Resume
 
 section CallNode
 
-variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {B FB top : Nat} {S0 : List Slot}
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Nat → Bool} {B FB top : Nat} {S0 : List Slot}
 
 /-- A call node (§6.5.2.2p10: the call is a sequence point; the callee's
 designator and arguments are evaluated): the source moves to its call
@@ -87,7 +87,8 @@ theorem sim_callNode (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : Li
   obtain ⟨hf, hfo⟩ := instrOk_regs hok (l := f) (by simp [Emit.regs, Allocate.Op.uses])
   have he : Emit.trInstr t.xlen (Emit.envOf t ctx) (wb t) a.fd.ret (.op (.call d fty f args) nx) =
       [fixed (.jalr Emit.ra (reg f) 0), jmp nx] := rfl
-  obtain ⟨-, hrest⟩ := placed_items (l := []) H.valid hp hc (by rw [he]; rfl)
+  obtain ⟨-, hrest⟩ := placed_items (V := fun _ => false) (l := []) H.valid hp hc
+    (by rw [he]; rfl)
   obtain ⟨hc0, -⟩ := hrest 0 (by simp)
   obtain ⟨hc1, hb1⟩ := hrest 1 (by simp)
   simp only [List.length_nil, Nat.zero_add, Nat.mul_zero, Nat.add_zero, Nat.mul_one] at hc0 hc1 hb1
@@ -105,7 +106,7 @@ end CallNode
 
 section RetVal
 
-variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked}
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Nat → Bool}
 
 /-- The bits `retVal` leaves in `a0`, from the bits `x` of the returned
 register, for a function returning `ret` (§6.8.6.4p3: converted as if by
@@ -128,9 +129,9 @@ theorem retBits_zero (X : Nat) (dm : safecc.C.DataModel) (ret : safecc.C.CType) 
 
 theorem retVal_some (ret : safecc.C.CType) {u : Nat} (s : State)
     (hx : s.get (reg u) < 2 ^ t.xlen) :
-    (Emit.retVal t.xlen (Emit.envOf t ctx) ret (some u)).foldl (sexec (cfgOf t ctx c)) s =
+    (Emit.retVal t.xlen (Emit.envOf t ctx) ret (some u)).foldl (sexec (cfgOf t ctx c V)) s =
       s.set Emit.a0 (retBits t.xlen t.dataModel ret (s.get (reg u))) := by
-  have hcx : (cfgOf t ctx c).xlen = t.xlen := rfl
+  have hcx : (cfgOf t ctx c V).xlen = t.xlen := rfl
   have ha0 : Emit.a0 ≠ 0 := by decide
   cases ret with
   | int k =>
@@ -139,7 +140,7 @@ theorem retVal_some (ret : safecc.C.CType) {u : Nat} (s : State)
       | (simp only [Emit.retVal, retBits, List.foldl_cons, List.foldl_nil, sexec, Rv.ROp.eval]
          rfl)
       | (simp only [Emit.retVal, retBits]
-         rw [show t.xlen = (cfgOf t ctx c).xlen from rfl,
+         rw [show t.xlen = (cfgOf t ctx c V).xlen from rfl,
            extend_spec _ ha0 _ _ _ (by rw [hcx]; exact hx)]
          rfl)
   | _ =>
@@ -148,7 +149,7 @@ theorem retVal_some (ret : safecc.C.CType) {u : Nat} (s : State)
     rw [hcx, trunc_natCast, Nat.mod_eq_of_lt hx]
 
 theorem retVal_none (ret : safecc.C.CType) (s : State) :
-    (Emit.retVal t.xlen (Emit.envOf t ctx) ret none).foldl (sexec (cfgOf t ctx c)) s =
+    (Emit.retVal t.xlen (Emit.envOf t ctx) ret none).foldl (sexec (cfgOf t ctx c V)) s =
       s.set Emit.a0 0 := by
   simp only [Emit.retVal, List.foldl_cons, List.foldl_nil, sexec_addi_zero]
   rfl
@@ -242,17 +243,17 @@ end RetVal
 
 section RetNode
 
-variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {B FB top : Nat} {S0 : List Slot}
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Nat → Bool} {B FB top : Nat} {S0 : List Slot}
 
-theorem retVal_noStore (X : Nat) (E : Emit.Env) (ret : safecc.C.CType) (tr : Option Nat) :
-    ∀ i ∈ Emit.retVal X E ret tr, isStore i = false := by
+theorem retVal_noMem (X : Nat) (E : Emit.Env) (ret : safecc.C.CType) (tr : Option Nat) :
+    ∀ i ∈ Emit.retVal X E ret tr, isMem i = false := by
   unfold Emit.retVal
   split
   · split
-    · simp [isStore]
-    · exact extend_noStore _ _ _ _ _
-    · simp [isStore]
-  · simp [isStore]
+    · simp [isMem]
+    · exact extend_noMem _ _ _ _ _
+    · simp [isMem]
+  · simp [isMem]
 
 theorem retVal_simple (X : Nat) (E : Emit.Env) (ret : safecc.C.CType) (tr : Option Nat) :
     ∀ i ∈ Emit.retVal X E ret tr, simple i = true := by
@@ -284,7 +285,7 @@ theorem sim_retNode (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : Lis
     {M : Raw.Mem} {s : State} (hrel : Rel t ctx c B FB top S0 (.run a R stk, M) s)
     {n : Nat} {tr : Option Nat} (hc : a.fd.body.code[a.pc]? = some (.ret n tr))
     {st' : Stk.State} {M' : Raw.Mem} (h : Stk.step ctx (.run a R stk) M = .ok (st', M')) :
-    ∃ m s', (Rv.lts (cfgOf t ctx c)).run (m + 1) s = .ok s' ∧
+    ∃ m s', (Rv.lts (cfgOf t ctx c V)).run (m + 1) s = .ok s' ∧
       Rel t ctx c B FB top S0 (st', M') s' := by
   obtain ⟨hmi, hmr, hev, hss⟩ := hrel
   cases hss with
@@ -312,17 +313,17 @@ theorem sim_retNode (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : Lis
       exact hrg.bnd _ _ hm)
   subst M2
   -- the machine: `addSp`
-  have hcx : (cfgOf t ctx c).xlen = t.xlen := rfl
-  have hx12 : 12 ≤ (cfgOf t ctx c).xlen := by rw [hcx]; have := H.x32; omega
+  have hcx : (cfgOf t ctx c V).xlen = t.xlen := rfl
+  have hx12 : 12 ≤ (cfgOf t ctx c V).xlen := by rw [hcx]; have := H.x32; omega
   have hplt : p < 2 ^ t.xlen := by omega
   have hspv : s.get (reg Stk.sp) = p := by
     rw [hrg.regs _ sp_lt sp_owned, hsp]; exact bits_int hplt
-  obtain ⟨v1, hv1⟩ := aluImm_spec (cfgOf t ctx c) hx12 .add (d := reg Stk.sp)
+  obtain ⟨v1, hv1⟩ := aluImm_spec (cfgOf t ctx c V) hx12 .add (d := reg Stk.sp)
     (reg_ne_t4 sp_lt sp_owned) (n : Int) s (by rw [hspv, hcx]; omega)
   rw [hspv, hcx, add_val hlt] at hv1
   generalize hs1 : (s.set Emit.t4 v1).set (reg Stk.sp) (p + n) = s1 at hv1
   -- the value
-  have hs2 : (Emit.retVal t.xlen (Emit.envOf t ctx) a.fd.ret tr).foldl (sexec (cfgOf t ctx c)) s1 =
+  have hs2 : (Emit.retVal t.xlen (Emit.envOf t ctx) a.fd.ret tr).foldl (sexec (cfgOf t ctx c V)) s1 =
       s1.set Emit.a0 (v.bits t.xlen) := by
     rw [hv]
     cases tr with
@@ -349,15 +350,15 @@ theorem sim_retNode (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : Lis
     · exact retVal_simple _ _ _ _ i hi
   have hpos := hp.pos a.pc
   have hns : ∀ i ∈ Emit.addSp t.xlen n ++ Emit.retVal t.xlen (Emit.envOf t ctx) a.fd.ret tr,
-      isStore i = false := by
+      isMem i = false := by
     intro i hi
     rcases List.mem_append.1 hi with hi | hi
-    · exact addSp_noStore _ _ i hi
-    · exact retVal_noStore _ _ _ _ i hi
-  have h1 := run_seq (cfgOf t ctx c) _ s (by rw [hspc]; exact hat) hl (clean_noStore _ s hns)
+    · exact addSp_noMem _ _ i hi
+    · exact retVal_noMem _ _ _ _ i hi
+  have h1 := run_seq (cfgOf t ctx c V) _ s (by rw [hspc]; exact hat) hl (clean_noMem _ s hns)
     (by show _ < 2 ^ t.xlen; rw [hspc]; omega) (by show 0 < s.pc; omega)
   have hfin : (Emit.addSp t.xlen n ++ Emit.retVal t.xlen (Emit.envOf t ctx) a.fd.ret tr).foldl
-      (sexec (cfgOf t ctx c)) s = s1.set Emit.a0 (v.bits t.xlen) := by
+      (sexec (cfgOf t ctx c V)) s = s1.set Emit.a0 (v.bits t.xlen) := by
     rw [List.foldl_append, show Emit.addSp t.xlen (n : Int) =
       Emit.aluImm t.xlen .add (reg Stk.sp) (reg Stk.sp) (n : Int) from rfl, hv1, hs2]
   generalize hL : (Emit.addSp t.xlen n ++
@@ -370,13 +371,13 @@ theorem sim_retNode (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : Lis
     · exact ⟨hrt.2.2.1, by have := hrt.2.2.2.1; omega⟩
   have hra1 : (s1.set Emit.a0 (v.bits t.xlen)).get Emit.ra = r := by
     rw [St.get_set_ne (by decide), ← hs1, St.get_set_ne (by decide), St.get_set_ne ra_ne_t4, hra]
-  have h2 : (Rv.lts (cfgOf t ctx c)).run 1
+  have h2 : (Rv.lts (cfgOf t ctx c V)).run 1
       { s1.set Emit.a0 (v.bits t.xlen) with
         pc := s.pc + 4 * L } =
       .ok { s1.set Emit.a0 (v.bits t.xlen) with pc := r } := by
     have hcj' : c.code (s.pc + 4 * L) = some (.jalr Emit.zero Emit.ra 0) := by
       rw [hspc]; exact hcj
-    refine run_one (cfgOf t ctx c) (by show s.pc + 4 * L ≠ 0; omega) hcj' (H.valid _ _ hcj') ?_
+    refine run_one (cfgOf t ctx c V) (by show s.pc + 4 * L ≠ 0; omega) hcj' (H.valid _ _ hcj') ?_
     have hra2 : ({ s1.set Emit.a0 (v.bits t.xlen) with pc := s.pc + 4 * L } : State).get Emit.ra =
         r := hra1
     simp only [Rv.exec, set_zero]
@@ -385,7 +386,7 @@ theorem sim_retNode (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : Lis
   refine ⟨_, _, by rw [LTS.run_add_ok h1]; exact h2, ?_, ?_, ?_, .ret (e := e) (r := r) (q := q)
     (hk.mem fun y _ _ => ?_) ?_ ?_ ?_ rfl⟩
   · exact ⟨hmi.slots, hmi.below, hmi.auto, by have := hmi.frames; simp only at this ⊢; omega,
-      hmi.fns⟩
+      hmi.fns, hmi.low, by show 4096 ≤ p + n; have := hrg.sp p hsp; omega, hmi.floor⟩
   · intro y hy hcy
     show (s1.set Emit.a0 (v.bits t.xlen)).mem y = _
     rw [St.set_mem, ← hs1, St.set_mem, St.set_mem]
@@ -398,8 +399,9 @@ theorem sim_retNode (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : Lis
   · show M.frames - ctx.platform.frame a.fd.name = q
     rw [hfr]; omega
   · have hb : Bnd t.xlen (.int (p + n)) := fun m e => by cases e; omega
-    have := (((hrg.set_t4 v1).set sp_lt sp_owned sp_ne_gp hb).set (d := Abi.argReg 0)
-      (by decide) (by decide) (by decide) hbv).with_pc r
+    have := (((hrg.set_t4 v1).set sp_lt sp_owned sp_ne_gp hb
+      (fun _ m e => by cases e; have := hrg.sp p hsp; omega)).set (d := Abi.argReg 0)
+      (by decide) (by decide) (by decide) hbv (fun e => absurd e (by decide))).with_pc r
     rw [bits_int hlt, a0_reg, hs1] at this
     exact this
   · simp only [Raw.Regs.set, show Stk.tp ≠ Abi.argReg 0 by decide,
@@ -412,29 +414,29 @@ end RetNode
 
 section CallState
 
-variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {B FB top : Nat} {S0 : List Slot}
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Nat → Bool} {B FB top : Nat} {S0 : List Slot}
 
 /-- A trampoline at `p` to `tg`: `auipc t4` and `jalr x0` reach `tg`,
 changing only `t4`. -/
 theorem run_tramp (H : Hyp t ctx c) (s : State) {p tg : Nat}
     (hc : ∀ e ∈ Emit.trampoline p tg, c.code e.1 = some e.2) (hpc : s.pc = p) (hp0 : 0 < p)
     (hp8 : p + 8 < 2 ^ t.xlen) (htg : tg < 2 ^ t.xlen) (htg4 : tg % 4 = 0) :
-    ∃ x, (Rv.lts (cfgOf t ctx c)).run 2 s = .ok { s.set Emit.t4 x with pc := tg } := by
+    ∃ x, (Rv.lts (cfgOf t ctx c V)).run 2 s = .ok { s.set Emit.t4 x with pc := tg } := by
   have hc0 := hc _ List.mem_cons_self
   have hc1 := hc _ (List.mem_cons_of_mem _ List.mem_cons_self)
   simp only at hc0 hc1
-  have hcx : (cfgOf t ctx c).xlen = t.xlen := rfl
+  have hcx : (cfgOf t ctx c V).xlen = t.xlen := rfl
   generalize hd : (tg : Int) - p = d at hc0 hc1
   generalize hx : trunc t.xlen ((p : Int) + (d - Int.bmod d 4096) / 4096 * 4096) = x
   refine ⟨x, ?_⟩
-  have h1 : (Rv.lts (cfgOf t ctx c)).run 1 s = .ok { s.set Emit.t4 x with pc := p + 4 } := by
-    refine run_one (cfgOf t ctx c) (by show s.pc ≠ 0; omega) (by rw [hpc]; exact hc0)
+  have h1 : (Rv.lts (cfgOf t ctx c V)).run 1 s = .ok { s.set Emit.t4 x with pc := p + 4 } := by
+    refine run_one (cfgOf t ctx c V) (by show s.pc ≠ 0; omega) (by rw [hpc]; exact hc0)
       (H.valid _ _ hc0) ?_
     simp only [Rv.exec, hpc, hcx, hx]
     rw [show ((p : Int) + 4) = ((p + 4 : Nat) : Int) by push_cast; rfl, trunc_nat (by omega)]
-  have h2 : (Rv.lts (cfgOf t ctx c)).run 1 { s.set Emit.t4 x with pc := p + 4 } =
+  have h2 : (Rv.lts (cfgOf t ctx c V)).run 1 { s.set Emit.t4 x with pc := p + 4 } =
       .ok { s.set Emit.t4 x with pc := tg } := by
-    refine run_one (cfgOf t ctx c) (by show p + 4 ≠ 0; omega) hc1 (H.valid _ _ hc1) ?_
+    refine run_one (cfgOf t ctx c V) (by show p + 4 ≠ 0; omega) hc1 (H.valid _ _ hc1) ?_
     have hg : ({ s.set Emit.t4 x with pc := p + 4 } : State).get Emit.t4 = x :=
       St.get_set_same (s := s) t4_ne_zero
     simp only [Rv.exec, set_zero]
@@ -474,7 +476,7 @@ theorem sim_callState (H : Hyp t ctx c) {base : Nat → Option Nat} {TB : Nat}
     {fty : safecc.C.CType} {fv : Raw.Val} {R : Raw.Regs} {stk : List Activation} {M : Raw.Mem}
     {s : State} (hrel : Rel t ctx c B FB top S0 (.call fty fv R stk, M) s)
     {st' : Stk.State} {M' : Raw.Mem} (h : Stk.step ctx (.call fty fv R stk) M = .ok (st', M')) :
-    ∃ n s', (Rv.lts (cfgOf t ctx c)).run (n + 1) s = .ok s' ∧
+    ∃ n s', (Rv.lts (cfgOf t ctx c V)).run (n + 1) s = .ok s' ∧
       Rel t ctx c B FB top S0 (st', M') s' := by
   obtain ⟨hmi, hmr, hev, hss⟩ := hrel
   cases hss with
@@ -522,11 +524,12 @@ theorem sim_callState (H : Hyp t ctx c) {base : Nat → Option Nat} {TB : Nat}
       Rel t ctx c B FB top S0 (.run { fd, pc := fd.body.entry, slots := Raw.Regs.init } R stk,
         { M with frames := M.frames + ctx.platform.frame fd.name }) s' := by
     intro s' hm he hr hra hpc
-    refine ⟨⟨hmi.slots, hmi.below, hmi.auto, by simp only; unfold room; omega, hmi.fns⟩,
+    refine ⟨⟨hmi.slots, hmi.below, hmi.auto, by simp only; unfold room; omega, hmi.fns, hmi.low,
+        hmi.autoLow, hmi.floor⟩,
       fun y hy hcy => by rw [hm]; exact hmr y hy hcy, by rw [he]; exact hev,
       .run (e := e) (r := r) (q := q) (hk.mem fun y _ _ => by rw [hm]) hg hpl hen
         (by simp only; rw [hfr]) ⟨fun l hl ho => by rw [hr l hl ho]; exact hrg.regs l hl ho,
-          hrg.bnd, hrg.gp⟩ hpc (fun _ => ⟨htp, hra⟩) (fun h => by simp [closed] at h)⟩
+          hrg.bnd, hrg.gp, hrg.sp⟩ hpc (fun _ => ⟨htp, hra⟩) (fun h => by simp [closed] at h)⟩
   rcases hca with ⟨rfl, rfl, hpc, hra⟩ | ⟨x, hx, hxo, hRx, hcj, rfl, hpos⟩
   · -- start-up: at `main`'s trampoline
     obtain ⟨y, hy⟩ := run_tramp H s htr hpc hp0 hp8' htg htg4
@@ -540,11 +543,11 @@ theorem sim_callState (H : Hyp t ctx c) {base : Nat → Option Nat} {TB : Nat}
       · omega
       · have := hrt.2.2.2.1; omega
     have hfx : s.get (reg x) = fv.bits t.xlen := by rw [hrg.regs x hx hxo, hRx]
-    have hj : (Rv.lts (cfgOf t ctx c)).run 1 s =
+    have hj : (Rv.lts (cfgOf t ctx c V)).run 1 s =
         .ok { s.set Emit.ra (s.pc + 4) with pc := fv.bits t.xlen } := by
-      refine run_one (cfgOf t ctx c) (by show s.pc ≠ 0; omega) hcj (H.valid _ _ hcj) ?_
+      refine run_one (cfgOf t ctx c V) (by show s.pc ≠ 0; omega) hcj (H.valid _ _ hcj) ?_
       simp only [Rv.exec]
-      rw [hfx, Int.add_zero, show (cfgOf t ctx c).xlen = t.xlen from rfl,
+      rw [hfx, Int.add_zero, show (cfgOf t ctx c V).xlen = t.xlen from rfl,
         trunc_nat (bits_lt _ _), show fv.bits t.xlen / 2 * 2 = fv.bits t.xlen by omega,
         show ((s.pc : Int) + 4) = ((s.pc + 4 : Nat) : Int) by push_cast; rfl, trunc_nat (by omega)]
       simp only [Rv.jumpTo, hp4, ↓reduceIte]

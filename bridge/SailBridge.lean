@@ -22,6 +22,7 @@ import SailBridge.Load
 import SailBridge.Store
 import SailBridge.Agree
 import SailBridge.Run
+import SailBridge.Map
 import SailBridge.Ends
 import SailBridge.Reset
 
@@ -266,6 +267,16 @@ namespace SailBridge
 #assert_std_axioms MemWritten.zero
 #assert_std_axioms MemWritten.write
 #assert_std_axioms MemWritten.eq
-#assert_std_axioms RunOk.of_forall
+#assert_std_axioms RunOk.of_memOk
+#assert_std_axioms matching_cons
+#assert_std_axioms to_bits_width
+#assert_std_axioms range_subset_in
+#assert_std_axioms range_subset_out
+#assert_std_axioms MainAt.head
+#assert_std_axioms MainAt.cons
+#assert_std_axioms memOk_of_main
+#assert_std_axioms codeOk_of_main
+#assert_std_axioms frun_agree_main
+#assert_std_axioms reset_frun_agree_main
 
 end SailBridge

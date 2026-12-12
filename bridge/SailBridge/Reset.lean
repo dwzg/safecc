@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import SailBridge.Ends
-import SailBridge.Run
+import SailBridge.Map
 
 /-!
 # Reset
@@ -8,7 +8,7 @@ import SailBridge.Run
 The step and run theorems assume the configuration `MConfig`. This module
 shows where it comes from: the model's `reset ()` establishes it
 (`run_reset`), so a run that starts with a reset agrees with safecc's
-(`reset_frun_agree`).
+(`reset_frun_agree`, and `reset_frun_agree_main` from the memory maps).
 
 Reset writes some sixty registers, many through functions that legalise a
 CSR against the extensions enabled. Most of that does not matter here:
@@ -439,5 +439,24 @@ theorem reset_frun_agree {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
   obtain ⟨σ1, hr, hc, hag, hR⟩ := reset_agree hcr hp hregs hpc hmem
   obtain ⟨σ', hrun', hag', hc', -⟩ := frun_agree hX _ (hR ▸ hcode) n hag hc hR (hR ▸ hok) hrun
   exact ⟨σ1, σ', hr, hrun', hag', hc'⟩
+
+/-- **Reset, then a run, from the memory maps.** `reset_frun_agree` with
+its assumptions on the code and on the loads and stores of the run
+replaced by assumptions on the two memory maps, as in `frun_agree_main`:
+`[lo, hi)` is main memory of the model, above its devices; in safecc's
+machine every address outside it is vacant, the code is inside it, and
+there are no device regions. -/
+theorem reset_frun_agree_main {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) {lo hi : Nat} (n : Nat)
+    {s s' : safecc.Rv.State} {σ : SState} (hcr : ReservationIdle) (hp : PreReset σ)
+    (hregs : RegsAgree s σ) (hpc : (σ.read .pc_reset_address).toNat = s.pc)
+    (hmem : ∀ a, (σ.mem a).toNat = (s.mem a).toNat)
+    (hmain : MainAt (σ.read .pma_regions) lo hi) (hlo : 201326624 ≤ lo) (hhi : hi ≤ 2 ^ 64)
+    (hdev : cfg.platform.devices = [])
+    (hvac : ∀ a, a < lo ∨ hi ≤ a → cfg.vacant a = true)
+    (hrom : ∀ a, a % 4 = 0 → cfg.rom a = true → lo ≤ a ∧ a + 4 ≤ hi)
+    (hrun : safecc.Rv.frun cfg n s = .ok s') :
+    ∃ σ1 σ', run (reset ()) σ = .ok ((), σ1) ∧ sailRun cfg.halt n σ1 = .ok σ' ∧ Agree s' σ' ∧ MConfig σ' :=
+  reset_frun_agree hX n hcr hp hregs hpc hmem (codeOk_of_main hmain hlo hrom)
+    (RunOk.of_memOk hX (memOk_of_main hmain hlo hhi hdev hvac) n s) hrun
 
 end SailBridge

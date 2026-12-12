@@ -176,7 +176,10 @@ theorem try_step_load {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
     (by rw [hrs1, ha, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt]; exact hdlo)
   rw [hrd, hrs1] at hex'
   refine ⟨hex', ?_⟩
-  simp only [safecc.Rv.exec, hX, safecc.Rv.loadBytes, hdev, Bool.false_eq_true, ↓reduceIte, Except.ok.injEq] at hex
+  simp only [safecc.Rv.exec, hX, safecc.Rv.loadBytes, hdev, Bool.false_eq_true, ↓reduceIte] at hex
+  split at hex
+  · cases hex
+  simp only [Except.ok.injEq] at hex
   subst hex
   have := ExecOut.fall_set hag hin rd (extend_value (!o.signed) (σ0.readMem (σ0.getX rs1.val +
     sign_extend (m := 64) (Sail.BitVec.extractLsb (σ.readMem (σ.read .PC).toNat 4) 31 20)).toNat o.bytes))

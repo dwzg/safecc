@@ -634,6 +634,10 @@ output has been built with our toolchain; see `06-sail-bridge.md`.
     ELF writer puts it in an executable (see "ELF executables" below).
   - *Read-only memory.* The configuration names read-only bytes; a store
     to one faults (an access fault).
+  - *Vacant addresses.* The configuration names the addresses without
+    memory (`vacant`; Privileged ISA, "Physical Memory Attributes"). A
+    load or store that reaches one, outside the devices, faults (an
+    access fault). By default no address is vacant.
   - *Misaligned accesses* are performed byte by byte, which the
     specification permits an execution environment to do.
   - *Devices.* A load or store inside a device region goes to the device:
@@ -689,6 +693,10 @@ output has been built with our toolchain; see `06-sail-bridge.md`.
       charges the function's calls.
     - Every other write to `tp` subtracts `S` and is followed by a `ret`.
     - Nothing writes `gp`.
+    - Only `alloc` and the releases write `sp` (`Emit.keepsSp`: no
+      operation and no load from the frame). `sp` then stays at or above
+      the end of the first page, where the C memory model's stack ends
+      (`Stk.alloc`), and `linkProgram` checks that it starts there.
     - Every frame access lies in `[tp - S, tp)` while the frame is open,
       and every buffer access in the first `B` bytes from `gp`.
     - Jump-table values are `XLEN`-bit words.
@@ -779,6 +787,15 @@ output has been built with our toolchain; see `06-sail-bridge.md`.
     from `top`, above the trampolines and below the text. Its theorem
     then holds on the machine that fetches from memory
     (`EmitProof.emit_correct_fetch`).
+  - *The program's memory.* The theorem holds on a machine with any
+    vacant addresses outside `[4096, E)`, where `E` is the end of the
+    return addresses (`Lay.ram`): compiled code loads from and stores to
+    this range and the devices only. The invariants say where things
+    are: every object's allocation and `sp` are at or above 4096
+    (`MI.low`, `MI.autoLow`, `RG.sp`), and the buffers, frames and return
+    addresses lie between `top` and `E`. The lower bound 4096 is the
+    constant of the C memory model; making it part of the layout is
+    open (see `06-sail-bridge.md`).
   - *ELF executables* (part of T1 in `01-foundations.md`). `safecc.Rv.Elf`
     writes an image (entry point and `PT_LOAD` segments) as an ELF file
     for RV32 or RV64, and states what a loader reads from a file

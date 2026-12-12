@@ -102,18 +102,25 @@ def sexec (s : State) (i : Instr) : State :=
   | .op op rd rs1 rs2 => s.set rd (op.eval cfg.xlen (s.get rs1) (s.get rs2))
   | _ => s
 
-/-- Instruction `i` does not store to read-only memory from `s`. -/
-def noRom (s : State) : Instr → Prop
-  | .store op rs1 _ off => Rv.romStore cfg (trunc cfg.xlen (s.get rs1 + off)) op.bytes = false
+/-- A load or store of `n` bytes at `a` does not reach vacant memory, and
+a store (`st`) does not reach read-only memory. -/
+def accessOk (st : Bool) (a n : Nat) : Prop :=
+  Rv.vacantAccess cfg a n = false ∧ (st = true → Rv.romStore cfg a n = false)
+
+/-- Instruction `i` does not fault from `s`: a load does not reach vacant
+memory, and a store neither vacant nor read-only memory. -/
+def noFault (s : State) : Instr → Prop
+  | .load op _ rs1 off => accessOk cfg false (trunc cfg.xlen (s.get rs1 + off)) op.bytes
+  | .store op rs1 _ off => accessOk cfg true (trunc cfg.xlen (s.get rs1 + off)) op.bytes
   | _ => True
 
-/-- No instruction of `is`, run from `s`, stores to read-only memory. (A
+/-- No instruction of `is`, run from `s`, faults at a load or a store. (A
 structure, so that elaboration does not unfold it.) -/
 structure Clean (s : State) (is : List Instr) : Prop where
-  at_ : ∀ k (h : k < is.length), noRom cfg ((is.take k).foldl (sexec cfg) s) is[k]
+  at_ : ∀ k (h : k < is.length), noFault cfg ((is.take k).foldl (sexec cfg) s) is[k]
 
 theorem clean_cons {s : State} {i : Instr} {is : List Instr} :
-    Clean cfg s (i :: is) ↔ noRom cfg s i ∧ Clean cfg (sexec cfg s i) is := by
+    Clean cfg s (i :: is) ↔ noFault cfg s i ∧ Clean cfg (sexec cfg s i) is := by
   constructor
   · intro ⟨h⟩
     refine ⟨h 0 (by simp), ⟨fun k hk => ?_⟩⟩
@@ -125,18 +132,25 @@ theorem clean_cons {s : State} {i : Instr} {is : List Instr} :
     | zero => simpa using h0
     | succ k => simpa using h1 k (by simp at hk; omega)
 
-theorem exec_simple (s : State) {i : Instr} (hi : simple i = true) (hr : noRom cfg s i) :
+theorem exec_simple (s : State) {i : Instr} (hi : simple i = true) (hr : noFault cfg s i) :
     Rv.exec cfg s i = .ok { sexec cfg s i with pc := trunc cfg.xlen (s.pc + 4) } := by
   cases i <;> simp [simple] at hi
-  case store => simp only [noRom] at hr; simp only [Rv.exec, hr]; rfl
+  case store =>
+    obtain ⟨h1, h2⟩ := hr
+    simp only [Rv.exec, h1, h2 rfl, Bool.false_eq_true, ↓reduceIte]; rfl
+  case load =>
+    obtain ⟨h1, -⟩ := hr
+    simp only [Rv.exec, h1, Bool.false_eq_true, ↓reduceIte]; rfl
   all_goals rfl
 
-theorem noRom_of (hr : ∀ a, cfg.rom a = false) (s : State) (i : Instr) : noRom cfg s i := by
-  cases i <;> simp [noRom, Rv.romStore, Rv.inRom, hr]
+theorem noFault_of (hr : ∀ a, cfg.rom a = false) (hv : ∀ a, cfg.vacant a = false) (s : State)
+    (i : Instr) : noFault cfg s i := by
+  cases i <;> simp [noFault, accessOk, Rv.romStore, Rv.inRom, Rv.vacantAccess, Rv.inVacant, hr, hv]
 
-/-- Nothing is read-only. -/
-theorem clean_of (hr : ∀ a, cfg.rom a = false) (s : State) (is : List Instr) : Clean cfg s is :=
-  ⟨fun _ _ => noRom_of cfg hr _ _⟩
+/-- Nothing is read-only or vacant. -/
+theorem clean_of (hr : ∀ a, cfg.rom a = false) (hv : ∀ a, cfg.vacant a = false) (s : State)
+    (is : List Instr) : Clean cfg s is :=
+  ⟨fun _ _ => noFault_of cfg hr hv _ _⟩
 
 theorem loadBytes_pc (s : State) (a n p : Nat) :
     Rv.loadBytes cfg { s with pc := p } a n =
@@ -185,28 +199,28 @@ theorem clean_append : ∀ {s : State} {l1 l2 : List Instr},
   | s, i :: l1, l2 => by
     rw [List.cons_append, clean_cons, clean_cons, clean_append, List.foldl_cons, and_assoc]
 
-/-- Whether an instruction is a store. -/
-def isStore : Instr → Bool
-  | .store .. => true
+/-- Whether an instruction is a load or a store. -/
+def isMem : Instr → Bool
+  | .load .. | .store .. => true
   | _ => false
 
-/-- A sequence without stores never stores to read-only memory. -/
-theorem clean_noStore (s : State) {is : List Instr} (h : ∀ i ∈ is, isStore i = false) :
+/-- A sequence without loads and stores does not fault at one. -/
+theorem clean_noMem (s : State) {is : List Instr} (h : ∀ i ∈ is, isMem i = false) :
     Clean cfg s is := by
   refine ⟨fun k hk => ?_⟩
   have := h is[k] (List.getElem_mem hk)
   revert this
-  cases is[k] <;> simp [isStore, noRom]
+  cases is[k] <;> simp [isMem, noFault]
 
-theorem noRom_pc (s : State) (i : Instr) (p : Nat) :
-    noRom cfg { s with pc := p } i ↔ noRom cfg s i := by
+theorem noFault_pc (s : State) (i : Instr) (p : Nat) :
+    noFault cfg { s with pc := p } i ↔ noFault cfg s i := by
   cases i <;> exact Iff.rfl
 
 theorem clean_pc (s : State) (is : List Instr) (p : Nat) :
     Clean cfg { s with pc := p } is ↔ Clean cfg s is := by
   constructor
-  · intro ⟨h⟩; exact ⟨fun k hk => by have := h k hk; rwa [foldl_sexec_pc, noRom_pc] at this⟩
-  · intro ⟨h⟩; exact ⟨fun k hk => by rw [foldl_sexec_pc, noRom_pc]; exact h k hk⟩
+  · intro ⟨h⟩; exact ⟨fun k hk => by have := h k hk; rwa [foldl_sexec_pc, noFault_pc] at this⟩
+  · intro ⟨h⟩; exact ⟨fun k hk => by rw [foldl_sexec_pc, noFault_pc]; exact h k hk⟩
 
 /-! ## Code -/
 

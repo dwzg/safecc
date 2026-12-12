@@ -59,23 +59,24 @@ theorem bits_lt (X : Nat) (v : Raw.Val) : v.bits X < 2 ^ X := by
 
 section Keep
 
-variable {t : safecc.Target} {ctx : Ctx Graph} {c : Linked} {B FB top : Nat}
+variable {t : safecc.Target} {ctx : Ctx Graph} {c : Linked} {V : Nat → Bool} {B FB top : Nat}
 
 theorem RG.set_t4 {R : Raw.Regs} {s : State} (h : RG t top R s) (v : Nat) :
     RG t top R (s.set Emit.t4 v) :=
-  ⟨fun l hl ho => by rw [St.get_set_ne (reg_ne_t4 hl ho)]; exact h.regs l hl ho, h.bnd, h.gp⟩
+  ⟨fun l hl ho => by rw [St.get_set_ne (reg_ne_t4 hl ho)]; exact h.regs l hl ho, h.bnd, h.gp, h.sp⟩
 
 theorem RG.set_ra {R : Raw.Regs} {s : State} (h : RG t top R s) (v : Nat) :
     RG t top R (s.set Emit.ra v) :=
-  ⟨fun l hl ho => by rw [St.get_set_ne (reg_ne_ra hl ho)]; exact h.regs l hl ho, h.bnd, h.gp⟩
+  ⟨fun l hl ho => by rw [St.get_set_ne (reg_ne_ra hl ho)]; exact h.regs l hl ho, h.bnd, h.gp, h.sp⟩
 
 /-- A word below `2 ^ XLEN`, or no word. -/
 def Bnd (X : Nat) (v : Raw.Val) : Prop := ∀ n, v = .int n → n < 2 ^ X
 
 theorem RG.set {R : Raw.Regs} {s : State} (h : RG t top R s) {d : Nat} (hd : d < 32)
-    (ho : owned d = false) (hg : d ≠ Stk.gp) {v : Raw.Val} (hb : Bnd t.xlen v) :
+    (ho : owned d = false) (hg : d ≠ Stk.gp) {v : Raw.Val} (hb : Bnd t.xlen v)
+    (hs : d = Stk.sp → ∀ n, v = .int n → 4096 ≤ n) :
     RG t top (R.set d v) (s.set (reg d) (v.bits t.xlen)) := by
-  refine ⟨fun l hl hol => ?_, fun l n e => ?_, ?_⟩
+  refine ⟨fun l hl hol => ?_, fun l n e => ?_, ?_, fun p e => ?_⟩
   · by_cases hld : l = d
     · subst hld
       rw [St.get_set_same (reg_ne_zero hd ho)]
@@ -88,9 +89,14 @@ theorem RG.set {R : Raw.Regs} {s : State} (h : RG t top R s) {d : Nat} (hd : d <
     · exact h.bnd l n e
   · simp only [Raw.Regs.set, show Stk.gp ≠ d from fun e => hg e.symm, ↓reduceIte]
     exact h.gp
+  · simp only [Raw.Regs.set] at e
+    split at e
+    · rename_i hd'
+      exact hs hd'.symm p e
+    · exact h.sp p e
 
 theorem RG.with_pc {R : Raw.Regs} {s : State} (h : RG t top R s) (p : Nat) :
-    RG t top R { s with pc := p } := ⟨h.regs, h.bnd, h.gp⟩
+    RG t top R { s with pc := p } := ⟨h.regs, h.bnd, h.gp, h.sp⟩
 
 theorem RG.bits_lt {R : Raw.Regs} {s : State} (h : RG t top R s) {l : Nat} (hl : l < 32)
     (ho : owned l = false) : s.get (reg l) < 2 ^ t.xlen := by

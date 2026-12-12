@@ -212,7 +212,7 @@ theorem mem_of_lookup {l : List (Nat × Instr)} {a : Nat} {i : Instr} (h : l.loo
 
 section Link
 
-variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {base : Nat → Option Nat} {TB : Nat} {c : Linked}
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {base : Nat → Option Nat} {TB : Nat} {c : Linked} {V : Nat → Bool}
 
 theorem link_eq (h : link t ctx base TB = .ok c) :
     ∃ text tr, layout t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) base TB ctx.funcs =

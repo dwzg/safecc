@@ -151,15 +151,15 @@ theorem withOff_simple (X : Nat) (rs : Reg) (off : Int) (k : Reg → Int → Ins
     · rfl
     · exact hk _ _
 
-theorem withOff_noStore (X : Nat) (rs : Reg) (off : Int) (k : Reg → Int → Instr)
-    (hk : ∀ r i, isStore (k r i) = false) : ∀ i ∈ Emit.withOff X rs off k, isStore i = false := by
+theorem withOff_noMem (X : Nat) (rs : Reg) (off : Int) (k : Reg → Int → Instr)
+    (hk : ∀ r i, isMem (k r i) = false) : ∀ i ∈ Emit.withOff X rs off k, isMem i = false := by
   unfold Emit.withOff
   split
   · simp [hk]
   · intro i hi
     simp only [List.mem_append, List.mem_cons, List.mem_nil_iff, or_false] at hi
     rcases hi with hi | rfl | rfl
-    · exact li_noStore X _ _ i hi
+    · exact li_noMem X _ _ i hi
     · rfl
     · exact hk _ _
 
@@ -184,19 +184,19 @@ theorem withOff_spec {rs : Reg} (hrs : rs ≠ Emit.t4) (off : Int) (k : Reg → 
         show ((ofInt cfg.xlen off : Nat) : Int) = (trunc cfg.xlen off : Nat) from rfl,
         trunc_add_trunc, Int.add_comm]
 
-/-- `withOff` stores to read-only memory only through its last
-instruction, at the address `rs + off`. -/
+/-- `withOff` reaches memory only through its last instruction, at the
+address `rs + off`: the instructions before it neither load nor store. -/
 theorem withOff_clean {rs : Reg} (hrs : rs ≠ Emit.t4) (off : Int) (k : Reg → Int → Instr)
     (s : State)
     (hk : ∀ x r i, trunc cfg.xlen ((s.set Emit.t4 x).get r + i) = trunc cfg.xlen (s.get rs + off) →
-      noRom cfg (s.set Emit.t4 x) (k r i)) :
+      noFault cfg (s.set Emit.t4 x) (k r i)) :
     Clean cfg s (Emit.withOff cfg.xlen rs off k) := by
   unfold Emit.withOff
   split
   · have := hk (s.get Emit.t4) rs off (by rw [set_get_self s t4_ne_zero])
     rw [set_get_self s t4_ne_zero] at this
     exact (clean_cons cfg).2 ⟨this, clean_nil cfg _⟩
-  · refine (clean_append cfg).2 ⟨clean_noStore cfg _ (li_noStore _ _ _), ?_⟩
+  · refine (clean_append cfg).2 ⟨clean_noMem cfg _ (li_noMem _ _ _), ?_⟩
     rw [li_spec cfg t4_ne_zero]
     refine (clean_cons cfg).2 ⟨trivial, (clean_cons cfg).2 ⟨?_, clean_nil cfg _⟩⟩
     have e : sexec cfg (s.set Emit.t4 (ofInt cfg.xlen off % 2 ^ cfg.xlen))
@@ -401,22 +401,25 @@ end Raw
 
 section Regions
 
-variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Emit.Linked}
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Emit.Linked} {V : Nat → Bool}
 
 /-- Where start-up puts things: the buffers' first `B` bytes above the
 objects, the frames above the buffers, the return addresses above the
 frames, every device and the text above the return addresses, and the
-frames and return addresses below `2 ^ XLEN`. -/
-structure Lay (t : safecc.Target) (ctx : Ctx Stk.Graph) (c : Emit.Linked) (B FB top : Nat) :
-    Prop where
+frames and return addresses below `2 ^ XLEN`. The machine has memory
+from the end of the first page to the end of the return addresses: no
+address there is vacant (`V`). -/
+structure Lay (t : safecc.Target) (ctx : Ctx Stk.Graph) (c : Emit.Linked) (V : Nat → Bool)
+    (B FB top : Nat) : Prop where
   buf : top + B ≤ FB
   fit : FB + 2 * room ctx < 2 ^ t.xlen
   dev : ∀ d ∈ ctx.platform.devices, FB + 2 * room ctx ≤ d.1
   tb : FB + 2 * room ctx ≤ c.TB
+  ram : ∀ a, 4096 ≤ a → a < FB + 2 * room ctx → V a = false
 
 /-- Below the end of the return addresses, the code is the trampolines:
 an address clear of them is writable. -/
-theorem rom_clear (H : Hyp t ctx c) {B FB top : Nat} (L : Lay t ctx c B FB top) {y : Nat}
+theorem rom_clear (H : Hyp t ctx c) {B FB top : Nat} (L : Lay t ctx c V B FB top) {y : Nat}
     (hy : y < FB + 2 * room ctx) (hc : Clear ctx y) : c.rom y = false := by
   cases h : c.rom y
   · rfl
@@ -425,14 +428,41 @@ theorem rom_clear (H : Hyp t ctx c) {B FB top : Nat} (L : Lay t ctx c B FB top) 
 
 /-- A store of `n` bytes from `a`, each clear of the trampolines and below
 the end of the return addresses, does not reach the code. -/
-theorem romStore_clear (H : Hyp t ctx c) {B FB top : Nat} (L : Lay t ctx c B FB top) {a n : Nat}
+theorem romStore_clear (H : Hyp t ctx c) {B FB top : Nat} (L : Lay t ctx c V B FB top) {a n : Nat}
     (h : ∀ k < n, a + k < FB + 2 * room ctx ∧ Clear ctx (a + k)) :
-    Rv.romStore (cfgOf t ctx c) a n = false := by
-  have : Rv.inRom (cfgOf t ctx c) a n = false := by
+    Rv.romStore (cfgOf t ctx c V) a n = false := by
+  have : Rv.inRom (cfgOf t ctx c V) a n = false := by
     simp only [Rv.inRom, List.any_eq_false, List.mem_range, Bool.not_eq_true]
     intro k hk
     exact rom_clear H L (h k hk).1 (h k hk).2
   simp [Rv.romStore, this]
+
+/-- An access of `n` bytes from `a`, each from the end of the first page to
+the end of the return addresses, does not reach vacant memory. -/
+theorem vacant_clear {B FB top : Nat} (L : Lay t ctx c V B FB top) {a n : Nat}
+    (h : ∀ k < n, 4096 ≤ a + k ∧ a + k < FB + 2 * room ctx) :
+    Rv.vacantAccess (cfgOf t ctx c V) a n = false := by
+  have : Rv.inVacant (cfgOf t ctx c V) a n = false := by
+    simp only [Rv.inVacant, List.any_eq_false, List.mem_range, Bool.not_eq_true]
+    intro k hk
+    exact L.ram _ (h k hk).1 (h k hk).2
+  simp [Rv.vacantAccess, this]
+
+/-- A load of `n` bytes from `a`, each from the end of the first page to the
+end of the return addresses, does not fault. -/
+theorem load_ok {B FB top : Nat} (L : Lay t ctx c V B FB top) {a n : Nat}
+    (h : ∀ k < n, 4096 ≤ a + k ∧ a + k < FB + 2 * room ctx) :
+    accessOk (cfgOf t ctx c V) false a n :=
+  ⟨vacant_clear L h, fun e => by cases e⟩
+
+/-- A store of `n` bytes from `a`, each from the end of the first page to
+the end of the return addresses and clear of the trampolines, does not
+fault. -/
+theorem store_ok (H : Hyp t ctx c) {B FB top : Nat} (L : Lay t ctx c V B FB top) {a n : Nat}
+    (h : ∀ k < n, (4096 ≤ a + k ∧ a + k < FB + 2 * room ctx) ∧ Clear ctx (a + k)) :
+    accessOk (cfgOf t ctx c V) true a n :=
+  ⟨vacant_clear L fun k hk => (h k hk).1, fun _ => romStore_clear H L fun k hk =>
+    ⟨(h k hk).1.2, (h k hk).2⟩⟩
 
 /-- Addresses from `top` up are clear of the trampolines. -/
 theorem MI.clear_high {top : Nat} {S0 : List Slot} {M : Raw.Mem} (h : MI ctx top S0 M) {y : Nat}
@@ -453,6 +483,14 @@ theorem MI.clear_access {top : Nat} {S0 : List Slot} {M : Raw.Mem} (h : MI ctx t
     · exact Or.inl (by omega)
     · exact Or.inr (by omega)
 
+/-- What the source may access lies above the first page. -/
+theorem MI.access_low {top : Nat} {S0 : List Slot} {M : Raw.Mem} (h : MI ctx top S0 M) {a n : Nat}
+    (hc : M.canAccess a n = true) : 4096 ≤ a := by
+  rcases Raw.Mem.canAccess_slot hc with ⟨-, h2, -⟩ | ⟨s, hs, -, h3, -⟩
+  · exact Nat.le_trans h.autoLow h2
+  · rw [h.slots] at hs
+    exact Nat.le_trans (h.low s hs) h3
+
 /-- What the source may access lies below `top`. -/
 theorem MI.access {top : Nat} {S0 : List Slot} {M : Raw.Mem} (h : MI ctx top S0 M) {a n : Nat}
     (hc : M.canAccess a n = true) : a + n ≤ top := by
@@ -462,7 +500,7 @@ theorem MI.access {top : Nat} {S0 : List Slot} {M : Raw.Mem} (h : MI ctx top S0 
     exact Nat.le_trans h4 (h.below s hs)
 
 /-- An access below `top` reaches no device. -/
-theorem Lay.not_dev {B FB top : Nat} (L : Lay t ctx c B FB top) {a n : Nat} (ha : a + n ≤ top)
+theorem Lay.not_dev {B FB top : Nat} (L : Lay t ctx c V B FB top) {a n : Nat} (ha : a + n ≤ top)
     (hn : 0 < n) : safecc.C.Interp.inDevice ctx.platform a n = false := by
   unfold safecc.C.Interp.inDevice
   rw [List.any_eq_false]
@@ -535,7 +573,7 @@ open Emit (reg owned Linked fixed jmp)
 open Stk (Activation)
 open Sel (Op)
 
-variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {B FB top : Nat} {S0 : List Slot}
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Nat → Bool} {B FB top : Nat} {S0 : List Slot}
 
 /-- An operation that is neither the prologue nor a release: the machine
 runs the node's straight-line instructions `l`, then jumps to the
@@ -547,14 +585,14 @@ theorem sim_gen (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List Ac
     (hpro : ∀ k, o ≠ .alui .add Stk.tp Stk.tp k) (hrl : ∀ S, Emit.isRelease S (.op o nx) = false)
     {l : List Instr}
     (he : Emit.trInstr t.xlen (Emit.envOf t ctx) (wb t) a.fd.ret (.op o nx) = l.map fixed ++ [jmp nx])
-    (hl : ∀ x ∈ l, simple x = true) (hcl : Clean (cfgOf t ctx c) s l) {R' sl : Raw.Regs}
-    {M' : Raw.Mem} (hmi : MI ctx top S0 M') (hmr : MR ctx FB M' (l.foldl (sexec (cfgOf t ctx c)) s))
-    (hev : (l.foldl (sexec (cfgOf t ctx c)) s).events =
+    (hl : ∀ x ∈ l, simple x = true) (hcl : Clean (cfgOf t ctx c V) s l) {R' sl : Raw.Regs}
+    {M' : Raw.Mem} (hmi : MI ctx top S0 M') (hmr : MR ctx FB M' (l.foldl (sexec (cfgOf t ctx c V)) s))
+    (hev : (l.foldl (sexec (cfgOf t ctx c V)) s).events =
       safecc.C.Interp.deviceEvents ctx.platform M'.events)
-    (hrg : RG t top R' (l.foldl (sexec (cfgOf t ctx c)) s)) (htp : R' Stk.tp = R Stk.tp)
+    (hrg : RG t top R' (l.foldl (sexec (cfgOf t ctx c V)) s)) (htp : R' Stk.tp = R Stk.tp)
     (hfr : M'.frames = M.frames)
-    (hmem : ∀ y, FB + room ctx ≤ y → (l.foldl (sexec (cfgOf t ctx c)) s).mem y = s.mem y) :
-    ∃ n s', (Rv.lts (cfgOf t ctx c)).run (n + 1) s = .ok s' ∧
+    (hmem : ∀ y, FB + room ctx ≤ y → (l.foldl (sexec (cfgOf t ctx c V)) s).mem y = s.mem y) :
+    ∃ n s', (Rv.lts (cfgOf t ctx c V)).run (n + 1) s = .ok s' ∧
       Rel t ctx c B FB top S0 (.run { a with pc := nx, slots := sl } R' stk, M') s' := by
   obtain ⟨-, -, -, hss⟩ := hrel
   cases hss with
@@ -562,7 +600,7 @@ theorem sim_gen (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List Ac
   obtain ⟨hcl0, hsu⟩ := open_of hg hc (fun k s' e => by injection e with e1; exact hpro k e1) rfl hrl
   obtain ⟨hnx, hclx⟩ := hsu nx (by simp [Emit.succs])
   obtain ⟨htp0, hra⟩ := hop hcl0
-  have hrun := run_node H.valid hp hc he hnx hl hcl hspc
+  have hrun := run_node (V := V) H.valid hp hc he hnx hl hcl hspc
   exact ⟨l.length, _, hrun, rel_next hk hg hp hfr0 htp0 hra hnx hclx hmi hmr hev (hrg.with_pc _)
     htp hfr rfl fun y h1 _ => hmem y h1⟩
 
@@ -577,7 +615,7 @@ open Stk (Activation)
 open Sel (Op)
 open StackProof (rbind_ok rpure_ok)
 
-variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {B FB top : Nat} {S0 : List Slot}
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Nat → Bool} {B FB top : Nat} {S0 : List Slot}
 
 theorem instrOk_ld {X : Nat} {dm : DataModel} {B : Nat} {S : Int} {en : Bool} {d u : Nat}
     {ty : CType} {off : Int} {nx : Nat}
@@ -598,12 +636,12 @@ theorem leValue_read_lt (M : Raw.Mem) (a n : Nat) :
 
 /-- A load from an object (§6.3.1.2p2): the machine reads the same bytes
 and puts in the destination the value the source reads. -/
-theorem sim_load (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx c B FB top)
+theorem sim_load (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx c V B FB top)
     {a : Activation} {R : Raw.Regs} {stk : List Activation} {M : Raw.Mem} {s : State}
     (hrel : Rel t ctx c B FB top S0 (.run a R stk, M) s) {d u : Nat} {ty : CType} {off : Int}
     {nx : Nat} (hc : a.fd.body.code[a.pc]? = some (.op (.load d ty u off) nx))
     {st' : Stk.State} {M' : Raw.Mem} (h : Stk.step ctx (.run a R stk) M = .ok (st', M')) :
-    ∃ n s', (Rv.lts (cfgOf t ctx c)).run (n + 1) s = .ok s' ∧
+    ∃ n s', (Rv.lts (cfgOf t ctx c V)).run (n + 1) s = .ok s' ∧
       Rel t ctx c B FB top S0 (st', M') s' := by
   obtain ⟨v, hv, rfl⟩ := FrameProof.step_op_inv hc trivial h
   have hrel' := hrel
@@ -652,26 +690,36 @@ theorem sim_load (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx
   rw [show Emit.trOp t.xlen (Emit.envOf t ctx) (.load d ty u off) =
     Emit.withOff t.xlen (reg u) off (fun r i => .load o (reg d) r i) by
       simp only [Emit.trOp]; rw [show (Emit.envOf t ctx).dm = t.dataModel from rfl, ho]] at he
-  obtain ⟨x, r, i, hfold, haddr⟩ := withOff_spec (cfgOf t ctx c) (reg_ne_t4 hu32 huo) off
+  obtain ⟨x, r, i, hfold, haddr⟩ := withOff_spec (cfgOf t ctx c V) (reg_ne_t4 hu32 huo) off
     (fun r i => .load o (reg d) r i) s
   have hA' : trunc t.xlen ((s.set Emit.t4 x).get r + i) = A := by
-    rw [show (cfgOf t ctx c).xlen = t.xlen from rfl] at haddr
+    rw [show (cfgOf t ctx c V).xlen = t.xlen from rfl] at haddr
     rw [haddr, hrg.regs u hu32 huo, ← hA, hX]; rfl
   have hs1 : (Emit.withOff t.xlen (reg u) off fun r i => .load o (reg d) r i).foldl
-      (sexec (cfgOf t ctx c)) s = (s.set Emit.t4 x).set (reg d) m := by
-    rw [show t.xlen = (cfgOf t ctx c).xlen from rfl, hfold]
+      (sexec (cfgOf t ctx c V)) s = (s.set Emit.t4 x).set (reg d) m := by
+    rw [show t.xlen = (cfgOf t ctx c V).xlen from rfl, hfold]
     simp only [sexec]
-    rw [show (cfgOf t ctx c).xlen = t.xlen from rfl, hA']
+    rw [show (cfgOf t ctx c V).xlen = t.xlen from rfl, hA']
     unfold Rv.loadBytes
-    rw [show (cfgOf t ctx c).platform = ctx.platform from rfl, hnd]
+    rw [show (cfgOf t ctx c V).platform = ctx.platform from rfl, hnd]
     simp only [Bool.false_eq_true, ↓reduceIte]
     rw [read_set, hmr.read (by have := L.buf; omega)
       (fun k hk => hmi.clear_access hca (by omega) (by omega)), hval]
   have hrg' := (hrg.set_t4 x).set hd32 hdo hdg (v := .int m) (fun n e => by cases e; exact hm)
+    (fun e => absurd e (instrOk_dest_sp hok rfl))
   rw [bits_int hm] at hrg'
+  have hlow := hmi.access_low hca
+  have hcl : Clean (cfgOf t ctx c V) s
+      (Emit.withOff t.xlen (reg u) off fun r i => .load o (reg d) r i) := by
+    refine withOff_clean (cfgOf t ctx c V) (reg_ne_t4 hu32 huo) off _ _ fun x' r' i' h => ?_
+    show accessOk (cfgOf t ctx c V) false
+      (trunc (cfgOf t ctx c V).xlen ((s.set Emit.t4 x').get r' + i')) o.bytes
+    have e : trunc (cfgOf t ctx c V).xlen (s.get (reg u) + off) = A := by
+      rw [hrg.regs u hu32 huo, ← hA, hX]; rfl
+    rw [h, e]
+    exact load_ok L fun k hk => ⟨by omega, by have := L.buf; omega⟩
   refine sim_gen H hrel hc (fun k e => by cases e) (fun S => rfl) he
-    (withOff_simple _ _ _ _ fun _ _ => rfl)
-    (clean_noStore _ _ (withOff_noStore _ _ _ _ fun _ _ => rfl)) ?_ ?_ ?_ ?_ ?_ rfl ?_ <;>
+    (withOff_simple _ _ _ _ fun _ _ => rfl) hcl ?_ ?_ ?_ ?_ ?_ rfl ?_ <;>
     (try rw [hs1])
   · exact hmi
   · exact (hmr.set _ _).set _ _
@@ -691,7 +739,7 @@ open Stk (Activation)
 open Sel (Op)
 open StackProof (rbind_ok rpure_ok)
 
-variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {B FB top : Nat} {S0 : List Slot}
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Nat → Bool} {B FB top : Nat} {S0 : List Slot}
 
 theorem instrOk_st {X : Nat} {dm : DataModel} {B : Nat} {S : Int} {en : Bool} {u b : Nat}
     {ty : CType} {off : Int} {nx : Nat}
@@ -714,10 +762,10 @@ theorem write_mem_out (s : State) {a y : Nat} (bs : List UInt8) (h : a + bs.leng
   · rfl
 
 theorem RG.write {R : Raw.Regs} {s : State} (h : RG t top R s) (a : Nat) (bs : List UInt8) :
-    RG t top R (s.write a bs) := ⟨fun l hl ho => h.regs l hl ho, h.bnd, h.gp⟩
+    RG t top R (s.write a bs) := ⟨fun l hl ho => h.regs l hl ho, h.bnd, h.gp, h.sp⟩
 
 theorem MI.write {M : Raw.Mem} (h : MI ctx top S0 M) (a : Nat) (bs : List UInt8) :
-    MI ctx top S0 (M.write a bs) := ⟨h.slots, h.below, h.auto, h.frames, h.fns⟩
+    MI ctx top S0 (M.write a bs) := ⟨h.slots, h.below, h.auto, h.frames, h.fns, h.low, h.autoLow, h.floor⟩
 
 theorem leBytes_mod : ∀ (n v : Nat),
     safecc.C.Mem.leBytes n (v % 2 ^ (8 * n)) = safecc.C.Mem.leBytes n v
@@ -733,12 +781,12 @@ theorem ra_ne_zero : Emit.ra ≠ 0 := by decide
 
 /-- A store to an object (§6.5.16.1p2): the machine writes the bytes the
 source writes, below `top`. -/
-theorem sim_store (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx c B FB top)
+theorem sim_store (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx c V B FB top)
     {a : Activation} {R : Raw.Regs} {stk : List Activation} {M : Raw.Mem} {s : State}
     (hrel : Rel t ctx c B FB top S0 (.run a R stk, M) s) {u b : Nat} {ty : CType} {off : Int}
     {nx : Nat} (hc : a.fd.body.code[a.pc]? = some (.op (.store ty u off b) nx))
     {st' : Stk.State} {M' : Raw.Mem} (h : Stk.step ctx (.run a R stk) M = .ok (st', M')) :
-    ∃ n s', (Rv.lts (cfgOf t ctx c)).run (n + 1) s = .ok s' ∧
+    ∃ n s', (Rv.lts (cfgOf t ctx c V)).run (n + 1) s = .ok s' ∧
       Rel t ctx c B FB top S0 (st', M') s' := by
   obtain ⟨v, hv, rfl⟩ := FrameProof.step_op_inv hc trivial h
   have hrel' := hrel
@@ -762,8 +810,8 @@ theorem sim_store (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ct
   have key : ∃ (pre : List Instr) (src : Reg) (y val : Nat),
       Emit.trOp t.xlen (Emit.envOf t ctx) (.store ty u off b) =
         pre ++ Emit.withOff t.xlen (reg u) off (fun r i => .store o r src i) ∧
-      (∀ i ∈ pre, simple i = true) ∧ (∀ i ∈ pre, isStore i = false) ∧
-      pre.foldl (sexec (cfgOf t ctx c)) s = s.set Emit.ra y ∧
+      (∀ i ∈ pre, simple i = true) ∧ (∀ i ∈ pre, isMem i = false) ∧
+      pre.foldl (sexec (cfgOf t ctx c V)) s = s.set Emit.ra y ∧
       src ≠ Emit.t4 ∧ (s.set Emit.ra y).get src = val ∧
       M' = M.write A (safecc.C.Mem.leBytes o.bytes (val % 2 ^ (8 * o.bytes))) ∧
       M.canAccess A o.bytes = true ∧ 0 < o.bytes := by
@@ -777,7 +825,7 @@ theorem sim_store (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ct
       by_cases hk : k = .bool
       · subst hk
         refine ⟨[.op .sltu Emit.ra Emit.zero (reg b)], Emit.ra, if 0 < n then 1 else 0,
-          if 0 < n then 1 else 0, ?_, by simp [simple], by simp [isStore], ?_, by decide,
+          if 0 < n then 1 else 0, ?_, by simp [simple], by simp [isMem], ?_, by decide,
           St.get_set_same ra_ne_zero, ?_, by rw [hb]; exact hca, by rw [hb]; exact Nat.one_pos⟩
         · simp only [Emit.trOp, show (Emit.envOf t ctx).dm = t.dataModel from rfl, ho, ↓reduceIte]
           rfl
@@ -817,36 +865,37 @@ theorem sim_store (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ct
   have he := trInstr_op (X := t.xlen) (E := Emit.envOf t ctx) (W := wb t) (ret := a.fd.ret)
     (o := .store ty u off b) (nx := nx) trivial (fun _ _ _ e => by cases e)
   rw [htr] at he
-  obtain ⟨x, r, i, hfold, haddr⟩ := withOff_spec (cfgOf t ctx c) (reg_ne_t4 hu32 huo) off
+  obtain ⟨x, r, i, hfold, haddr⟩ := withOff_spec (cfgOf t ctx c V) (reg_ne_t4 hu32 huo) off
     (fun r i => .store o r src i) (s.set Emit.ra y)
   have hA' : trunc t.xlen (((s.set Emit.ra y).set Emit.t4 x).get r + i) = A := by
-    rw [show (cfgOf t ctx c).xlen = t.xlen from rfl] at haddr
+    rw [show (cfgOf t ctx c V).xlen = t.xlen from rfl] at haddr
     rw [haddr, St.get_set_ne (reg_ne_ra hu32 huo), hrg.regs u hu32 huo, ← hA, hX]; rfl
   have hs1 : (pre ++ Emit.withOff t.xlen (reg u) off fun r i => .store o r src i).foldl
-      (sexec (cfgOf t ctx c)) s = ((s.set Emit.ra y).set Emit.t4 x).write A
+      (sexec (cfgOf t ctx c V)) s = ((s.set Emit.ra y).set Emit.t4 x).write A
         (safecc.C.Mem.leBytes o.bytes (val % 2 ^ (8 * o.bytes))) := by
-    rw [List.foldl_append, hfold0, show t.xlen = (cfgOf t ctx c).xlen from rfl, hfold]
+    rw [List.foldl_append, hfold0, show t.xlen = (cfgOf t ctx c V).xlen from rfl, hfold]
     simp only [sexec]
-    rw [show (cfgOf t ctx c).xlen = t.xlen from rfl, hA',
-      storeBytes_low (cfgOf t ctx c) _ _ hnd, St.get_set_ne hsrc, hval]
+    rw [show (cfgOf t ctx c V).xlen = t.xlen from rfl, hA',
+      storeBytes_low (cfgOf t ctx c V) _ _ hnd, St.get_set_ne hsrc, hval]
   have hl : ∀ x ∈ pre ++ Emit.withOff t.xlen (reg u) off (fun r i => .store o r src i),
       simple x = true := by
     intro x hx
     rcases List.mem_append.1 hx with hx | hx
     · exact hpre x hx
     · exact withOff_simple _ _ _ _ (fun _ _ => rfl) x hx
-  have hcl : Clean (cfgOf t ctx c) s
+  have hcl : Clean (cfgOf t ctx c V) s
       (pre ++ Emit.withOff t.xlen (reg u) off fun r i => .store o r src i) := by
-    refine (clean_append _).2 ⟨clean_noStore _ _ hpreS, ?_⟩
+    refine (clean_append _).2 ⟨clean_noMem _ _ hpreS, ?_⟩
     rw [hfold0]
-    refine withOff_clean (cfgOf t ctx c) (reg_ne_t4 hu32 huo) off _ _ fun x r i h => ?_
-    show Rv.romStore (cfgOf t ctx c)
-      (trunc (cfgOf t ctx c).xlen (((s.set Emit.ra y).set Emit.t4 x).get r + i)) o.bytes = false
-    have e : trunc (cfgOf t ctx c).xlen ((s.set Emit.ra y).get (reg u) + off) = A := by
+    refine withOff_clean (cfgOf t ctx c V) (reg_ne_t4 hu32 huo) off _ _ fun x r i h => ?_
+    show accessOk (cfgOf t ctx c V) true
+      (trunc (cfgOf t ctx c V).xlen (((s.set Emit.ra y).set Emit.t4 x).get r + i)) o.bytes
+    have e : trunc (cfgOf t ctx c V).xlen ((s.set Emit.ra y).get (reg u) + off) = A := by
       rw [St.get_set_ne (reg_ne_ra hu32 huo), hrg.regs u hu32 huo, ← hA, hX]; rfl
     rw [h, e]
-    exact romStore_clear H L fun k hk =>
-      ⟨by have := L.buf; omega, hmi.clear_access hca (by omega) (by omega)⟩
+    have hlow := hmi.access_low hca
+    exact store_ok H L fun k hk =>
+      ⟨⟨by omega, by have := L.buf; omega⟩, hmi.clear_access hca (by omega) (by omega)⟩
   refine sim_gen H hrel hc (fun k e => by cases e) (fun S => rfl) he hl hcl ?_ ?_ ?_ ?_ rfl rfl
     ?_ <;> (try rw [hs1])
   · exact hmi.write _ _
@@ -870,14 +919,14 @@ open Sel (Op)
 open StackProof (rbind_ok rpure_ok)
 open safecc.C.Interp (inDevice deviceEvents deviceBits)
 
-variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {B FB top : Nat} {S0 : List Slot}
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Nat → Bool} {B FB top : Nat} {S0 : List Slot}
 
 theorem RG.of_regs {R : Raw.Regs} {s s' : State} (h : RG t top R s) (e : s'.regs = s.regs) :
     RG t top R s' :=
   ⟨fun l hl ho => by
     have := h.regs l hl ho
     unfold State.get at this ⊢
-    rw [e]; exact this, h.bnd, h.gp⟩
+    rw [e]; exact this, h.bnd, h.gp, h.sp⟩
 
 theorem instrOk_vld {X : Nat} {dm : DataModel} {B : Nat} {S : Int} {en : Bool} {d u : Nat}
     {k : IntKind} {nx : Nat}
@@ -906,12 +955,12 @@ theorem vread_val {dm : DataModel} {k : IntKind} {n : Nat} (hn : n < 2 ^ (8 * dm
 
 /-- A volatile load (§6.7.3p7): from a device, the machine sees the
 same input and records the same event; from an object, the same bytes. -/
-theorem sim_vload (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx c B FB top)
+theorem sim_vload (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx c V B FB top)
     {a : Activation} {R : Raw.Regs} {stk : List Activation} {M : Raw.Mem} {s : State}
     (hrel : Rel t ctx c B FB top S0 (.run a R stk, M) s) {d u : Nat} {k : IntKind}
     {nx : Nat} (hc : a.fd.body.code[a.pc]? = some (.op (.vload d k u) nx))
     {st' : Stk.State} {M' : Raw.Mem} (h : Stk.step ctx (.run a R stk) M = .ok (st', M')) :
-    ∃ n s', (Rv.lts (cfgOf t ctx c)).run (n + 1) s = .ok s' ∧
+    ∃ n s', (Rv.lts (cfgOf t ctx c V)).run (n + 1) s = .ok s' ∧
       Rel t ctx c B FB top S0 (st', M') s' := by
   obtain ⟨v, hv, rfl⟩ := FrameProof.step_op_inv hc trivial h
   have hrel' := hrel
@@ -942,10 +991,24 @@ theorem sim_vload (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ct
     (o := .vload d k u) (nx := nx) trivial (fun _ _ _ e => by cases e)
   rw [show Emit.trOp t.xlen (Emit.envOf t ctx) (.vload d k u) = [.load o (reg d) (reg u) 0] by
       simp only [Emit.trOp]; rw [show (Emit.envOf t ctx).dm = t.dataModel from rfl, ho]] at he
-  have haddr : trunc (cfgOf t ctx c).xlen ((s.get (reg u) : Int) + 0) = A := by
+  have haddr : trunc (cfgOf t ctx c V).xlen ((s.get (reg u) : Int) + 0) = A := by
     rw [hAs, Int.add_zero]; exact trunc_nat (by rw [← hA]; exact bits_lt _ _)
+  -- the load is from a device or from an object
+  have hcl : Clean (cfgOf t ctx c V) s [Instr.load o (reg d) (reg u) 0] := by
+    refine (clean_cons _).2 ⟨?_, clean_nil _ _⟩
+    show accessOk (cfgOf t ctx c V) false
+      (trunc (cfgOf t ctx c V).xlen ((s.get (reg u) : Int) + 0)) o.bytes
+    rw [haddr]
+    cases hdv : inDevice ctx.platform A o.bytes
+    · simp only [hdv, Bool.false_eq_true, ↓reduceIte] at hsrc
+      obtain ⟨hca, -⟩ := hsrc
+      have hbelow := hmi.access hca
+      have hlow := hmi.access_low hca
+      exact load_ok L fun k hk => ⟨by omega, by have := L.buf; omega⟩
+    · exact ⟨by simp [Rv.vacantAccess, show (cfgOf t ctx c V).platform = ctx.platform from rfl, hdv],
+        fun e => by cases e⟩
   -- the state the load leaves, but for its destination
-  have key : ∃ s2 : State, [Instr.load o (reg d) (reg u) 0].foldl (sexec (cfgOf t ctx c)) s =
+  have key : ∃ s2 : State, [Instr.load o (reg d) (reg u) 0].foldl (sexec (cfgOf t ctx c V)) s =
       s2.set (reg d) (o.extend t.xlen n) ∧ s2.mem = s.mem ∧ s2.regs = s.regs ∧
       s2.events = deviceEvents ctx.platform
         (.vread A (ctx.dm.sizeOf k) (if k = .bool then (n : Int) else ctx.dm.convert k n) ::
@@ -953,7 +1016,7 @@ theorem sim_vload (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ct
     simp only [List.foldl_cons, List.foldl_nil, sexec]
     rw [haddr]
     unfold Rv.loadBytes
-    rw [show (cfgOf t ctx c).platform = ctx.platform from rfl, H.dm, ← hb]
+    rw [show (cfgOf t ctx c V).platform = ctx.platform from rfl, H.dm, ← hb]
     have hdb : deviceBits ctx.platform s.events.reverse A o.bytes =
         deviceBits ctx.platform M.events.reverse A o.bytes := by rw [hev, deviceBits_dev]
     split
@@ -982,12 +1045,12 @@ theorem sim_vload (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ct
     ofInt_lt _ _
   have hrg' := (hrg.of_regs hr2).set hd32 hdo hdg
     (v := .int (ofInt t.xlen (if k = .bool then (n : Int) else t.dataModel.convert k n)))
-    (fun m e => by cases e; exact hlt)
+    (fun m e => by cases e; exact hlt) (fun e => absurd e (instrOk_dest_sp hok rfl))
   rw [bits_int hlt] at hrg'
   rw [hX, H.dm]
   refine sim_gen H hrel hc (fun k e => by cases e) (fun S => rfl) he (by simp [simple])
-    (clean_noStore _ _ (by simp [isStore])) ?_ ?_ ?_ ?_ ?_ rfl ?_ <;> (try rw [hs1])
-  · exact ⟨hmi.slots, hmi.below, hmi.auto, hmi.frames, hmi.fns⟩
+    hcl ?_ ?_ ?_ ?_ ?_ rfl ?_ <;> (try rw [hs1])
+  · exact ⟨hmi.slots, hmi.below, hmi.auto, hmi.frames, hmi.fns, hmi.low, hmi.autoLow, hmi.floor⟩
   · intro y hy hcy; rw [St.set_mem, hm2]; exact hmr y hy hcy
   · rw [St.set_events, he2, H.dm]
   · rw [hval]; exact hrg'
@@ -1004,12 +1067,12 @@ theorem instrOk_vst {X : Nat} {dm : DataModel} {B : Nat} {S : Int} {en : Bool} {
 
 /-- A volatile store (§6.7.3p7): to a device, the machine records the same
 event; to an object, it writes the same bytes. -/
-theorem sim_vstore (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx c B FB top)
+theorem sim_vstore (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx c V B FB top)
     {a : Activation} {R : Raw.Regs} {stk : List Activation} {M : Raw.Mem} {s : State}
     (hrel : Rel t ctx c B FB top S0 (.run a R stk, M) s) {u b : Nat} {k : IntKind}
     {nx : Nat} (hc : a.fd.body.code[a.pc]? = some (.op (.vstore k u b) nx))
     {st' : Stk.State} {M' : Raw.Mem} (h : Stk.step ctx (.run a R stk) M = .ok (st', M')) :
-    ∃ n s', (Rv.lts (cfgOf t ctx c)).run (n + 1) s = .ok s' ∧
+    ∃ n s', (Rv.lts (cfgOf t ctx c V)).run (n + 1) s = .ok s' ∧
       Rel t ctx c B FB top S0 (st', M') s' := by
   obtain ⟨v, hv, rfl⟩ := FrameProof.step_op_inv hc trivial h
   have hrel' := hrel
@@ -1039,14 +1102,14 @@ theorem sim_vstore (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t c
   -- the conversion, and the register the machine stores
   have key : ∃ (pre : List Instr) (src : Reg) (y val : Nat),
       Emit.trOp t.xlen (Emit.envOf t ctx) (.vstore k u b) = pre ++ [.store o (reg u) src 0] ∧
-      (∀ i ∈ pre, simple i = true) ∧ (∀ i ∈ pre, isStore i = false) ∧
-      pre.foldl (sexec (cfgOf t ctx c)) s = s.set Emit.t4 y ∧ (s.set Emit.t4 y).get src = val ∧
+      (∀ i ∈ pre, simple i = true) ∧ (∀ i ∈ pre, isMem i = false) ∧
+      pre.foldl (sexec (cfgOf t ctx c V)) s = s.set Emit.t4 y ∧ (s.set Emit.t4 y).get src = val ∧
       t.dataModel.convert k (t.dataModel.convert k n) % (2 : Int) ^ (8 * o.bytes) =
         ((val % 2 ^ (8 * o.bytes) : Nat) : Int) := by
     by_cases hk : k = .bool
     · subst hk
       refine ⟨[.op .sltu Emit.t4 Emit.zero (reg b)], Emit.t4, if 0 < n then 1 else 0,
-        if 0 < n then 1 else 0, ?_, by simp [simple], by simp [isStore], ?_,
+        if 0 < n then 1 else 0, ?_, by simp [simple], by simp [isMem], ?_,
         St.get_set_same t4_ne_zero, ?_⟩
       · simp only [Emit.trOp, show (Emit.envOf t ctx).dm = t.dataModel from rfl, ho, ↓reduceIte]
         rfl
@@ -1066,11 +1129,11 @@ theorem sim_vstore (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t c
   have he := trInstr_op (X := t.xlen) (E := Emit.envOf t ctx) (W := wb t) (ret := a.fd.ret)
     (o := .vstore k u b) (nx := nx) trivial (fun _ _ _ e => by cases e)
   rw [htr] at he
-  have haddr : trunc (cfgOf t ctx c).xlen (((s.set Emit.t4 y).get (reg u) : Int) + 0) = A := by
+  have haddr : trunc (cfgOf t ctx c V).xlen (((s.set Emit.t4 y).get (reg u) : Int) + 0) = A := by
     rw [St.get_set_ne (reg_ne_t4 hu32 huo), hrg.regs u hu32 huo, hA, Int.add_zero]
     exact trunc_nat (by rw [← hA]; exact bits_lt _ _)
-  have hfold : (pre ++ [Instr.store o (reg u) src 0]).foldl (sexec (cfgOf t ctx c)) s =
-      Rv.storeBytes (cfgOf t ctx c) (s.set Emit.t4 y) A o.bytes val := by
+  have hfold : (pre ++ [Instr.store o (reg u) src 0]).foldl (sexec (cfgOf t ctx c V)) s =
+      Rv.storeBytes (cfgOf t ctx c V) (s.set Emit.t4 y) A o.bytes val := by
     rw [List.foldl_append, hfold0]
     simp only [List.foldl_cons, List.foldl_nil, sexec]
     rw [haddr, hval]
@@ -1080,17 +1143,17 @@ theorem sim_vstore (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t c
     · exact hpre x hx
     · simp at hx; subst hx; rfl
   -- the state the store leaves
-  have key2 : ∃ s2 : State, Rv.storeBytes (cfgOf t ctx c) (s.set Emit.t4 y) A o.bytes val = s2 ∧
+  have key2 : ∃ s2 : State, Rv.storeBytes (cfgOf t ctx c V) (s.set Emit.t4 y) A o.bytes val = s2 ∧
       MI ctx top S0 M' ∧ MR ctx FB M' s2 ∧ s2.events = deviceEvents ctx.platform M'.events ∧
       s2.regs = (s.set Emit.t4 y).regs ∧ M'.frames = M.frames ∧
       ∀ y', FB + room ctx ≤ y' → s2.mem y' = s.mem y' := by
     unfold Rv.storeBytes
-    rw [show (cfgOf t ctx c).platform = ctx.platform from rfl]
+    rw [show (cfgOf t ctx c V).platform = ctx.platform from rfl]
     split
     · next hdv =>
       simp only [hdv, ↓reduceIte] at hsrc
       subst hsrc
-      refine ⟨_, rfl, ⟨hmi.slots, hmi.below, hmi.auto, hmi.frames, hmi.fns⟩,
+      refine ⟨_, rfl, ⟨hmi.slots, hmi.below, hmi.auto, hmi.frames, hmi.fns, hmi.low, hmi.autoLow, hmi.floor⟩,
         fun y' hy' hc' => by rw [St.set_mem]; exact hmr y' hy' hc', ?_, rfl, rfl,
         fun y' _ => by rw [St.set_mem]⟩
       show _ :: (s.set Emit.t4 y).events = _
@@ -1103,32 +1166,29 @@ theorem sim_vstore (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t c
           (2 : Int) ^ (8 * o.bytes)).toNat = val % 2 ^ (8 * o.bytes) := by
         rw [hcv]; rfl
       rw [hbs]
-      refine ⟨_, rfl, ⟨hmi.slots, hmi.below, hmi.auto, hmi.frames, hmi.fns⟩,
+      refine ⟨_, rfl, ⟨hmi.slots, hmi.below, hmi.auto, hmi.frames, hmi.fns, hmi.low, hmi.autoLow, hmi.floor⟩,
         (hmr.set _ _).write _ _, ?_, rfl, rfl, ?_⟩
       · show (s.set Emit.t4 y).events = _
         rw [St.set_events, hev, dev_write_out (by simpa using hdv)]
       · intro y' hy'
         have := L.buf
         rw [write_mem_out _ _ (by rw [safecc.C.Mem.leBytes_length]; omega), St.set_mem]
-  have hcl : Clean (cfgOf t ctx c) s (pre ++ [Instr.store o (reg u) src 0]) := by
-    refine (clean_append _).2 ⟨clean_noStore _ _ hpreS, ?_⟩
+  have hcl : Clean (cfgOf t ctx c V) s (pre ++ [Instr.store o (reg u) src 0]) := by
+    refine (clean_append _).2 ⟨clean_noMem _ _ hpreS, ?_⟩
     rw [hfold0]
     refine (clean_cons _).2 ⟨?_, clean_nil _ _⟩
-    show Rv.romStore (cfgOf t ctx c)
-      (trunc (cfgOf t ctx c).xlen (((s.set Emit.t4 y).get (reg u) : Int) + 0)) o.bytes = false
+    show accessOk (cfgOf t ctx c V) true
+      (trunc (cfgOf t ctx c V).xlen (((s.set Emit.t4 y).get (reg u) : Int) + 0)) o.bytes
     rw [haddr]
-    unfold Rv.romStore
-    rw [show (cfgOf t ctx c).platform = ctx.platform from rfl]
     cases hdv : inDevice ctx.platform A o.bytes
     · simp only [hdv, Bool.false_eq_true, ↓reduceIte] at hsrc
       obtain ⟨hca, -⟩ := hsrc
       have hbelow := hmi.access hca
-      have := romStore_clear H L (a := A) (n := o.bytes) fun k hk =>
-        ⟨by have := L.buf; omega, hmi.clear_access hca (by omega) (by omega)⟩
-      unfold Rv.romStore at this
-      rw [show (cfgOf t ctx c).platform = ctx.platform from rfl, hdv] at this
-      exact this
-    · rfl
+      have hlow := hmi.access_low hca
+      exact store_ok H L fun k hk =>
+        ⟨⟨by omega, by have := L.buf; omega⟩, hmi.clear_access hca (by omega) (by omega)⟩
+    · exact ⟨by simp [Rv.vacantAccess, show (cfgOf t ctx c V).platform = ctx.platform from rfl, hdv],
+        fun _ => by simp [Rv.romStore, show (cfgOf t ctx c V).platform = ctx.platform from rfl, hdv]⟩
   obtain ⟨s2, hs2, hmi', hmr', hev', hr2, hfr', hmem'⟩ := key2
   rw [hs2] at hfold
   refine sim_gen H hrel hc (fun k e => by cases e) (fun S => rfl) he hl hcl ?_ ?_ ?_ ?_ rfl hfr'
@@ -1149,17 +1209,17 @@ open Emit (Linked)
 open Stk (Activation)
 open Sel (Op)
 
-variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {B FB top : Nat} {S0 : List Slot}
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Nat → Bool} {B FB top : Nat} {S0 : List Slot}
 
 /-- An operation other than a call and a change of `tp`: the relation
 holds after the machine runs its node. -/
-theorem sim_op (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx c B FB top)
+theorem sim_op (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx c V B FB top)
     {a : Activation} {R : Raw.Regs} {stk : List Activation} {M : Raw.Mem} {s : State}
     (hrel : Rel t ctx c B FB top S0 (.run a R stk, M) s) {o : Op} {nx : Nat}
     (hc : a.fd.body.code[a.pc]? = some (.op o nx)) (hnc : FrameProof.NotCall o)
     (htp : ∀ d a k, o = .alui .add d a k → d ≠ Stk.tp)
     {st' : Stk.State} {M' : Raw.Mem} (h : Stk.step ctx (.run a R stk) M = .ok (st', M')) :
-    ∃ n s', (Rv.lts (cfgOf t ctx c)).run (n + 1) s = .ok s' ∧
+    ∃ n s', (Rv.lts (cfgOf t ctx c V)).run (n + 1) s = .ok s' ∧
       Rel t ctx c B FB top S0 (st', M') s' := by
   cases o with
   | load => exact sim_load H ht L hrel hc h

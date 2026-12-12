@@ -20,14 +20,15 @@ open Stk (Graph Activation)
 
 section Node
 
-variable {t : safecc.Target} {ctx : Ctx Graph} {c : Linked}
+variable {t : safecc.Target} {ctx : Ctx Graph} {c : Linked} {V : Nat → Bool}
 
-/-- The machine that runs linked code `c`: `main` returns to 0, and the
-code is read-only. -/
-def cfgOf (t : safecc.Target) (ctx : Ctx Graph) (c : Linked) : Config :=
-  { xlen := t.xlen, code := c.code, platform := ctx.platform, halt := 0, rom := c.rom }
+/-- The machine that runs linked code `c`: `main` returns to 0, the code
+is read-only, and the addresses `V` are vacant. -/
+def cfgOf (t : safecc.Target) (ctx : Ctx Graph) (c : Linked) (V : Nat → Bool) : Config :=
+  { xlen := t.xlen, code := c.code, platform := ctx.platform, halt := 0, rom := c.rom,
+    vacant := V }
 
-theorem cfgOf_eq : cfgOf t ctx c = c.cfg t ctx := rfl
+theorem cfgOf_eq : cfgOf t ctx c V = c.cfg t ctx V := rfl
 
 /-- Every instruction of the code is valid. -/
 def Valid (t : safecc.Target) (c : Linked) : Prop :=
@@ -66,7 +67,7 @@ theorem placed_items (hv : Valid t c) {f : Stk.FunDef} {bf n : Nat} {i : Stk.Ins
     (hp : Placed t ctx c f bf) (hi : f.body.code[n]? = some i) {l : List Instr}
     {rest : List Emit.Item}
     (he : Emit.trInstr t.xlen (Emit.envOf t ctx) (wb t) f.ret i = l.map fixed ++ rest) :
-    EmitProof.At (cfgOf t ctx c) (nodeAddr t ctx f bf n) l ∧
+    EmitProof.At (cfgOf t ctx c V) (nodeAddr t ctx f bf n) l ∧
     ∀ j (hj : j < rest.length),
       c.code (nodeAddr t ctx f bf n + 4 * (l.length + j)) =
         some (rest[j] (nodeAddr t ctx f bf) (nodeAddr t ctx f bf n + 4 * (l.length + j))) ∧
@@ -95,8 +96,8 @@ theorem placed_items (hv : Valid t c) {f : Stk.FunDef} {bf n : Nat} {i : Stk.Ins
 theorem run_jmp (hv : Valid t c) {s : State} {f : Stk.FunDef} {bf s' : Nat}
     (hp : Placed t ctx c f bf) (hs' : s' < f.body.code.size)
     (hc : c.code s.pc = some (jmp s' (nodeAddr t ctx f bf) s.pc)) (hpc : 0 < s.pc) :
-    (Rv.lts (cfgOf t ctx c)).run 1 s = .ok { s with pc := nodeAddr t ctx f bf s' } := by
-  refine run_one (cfgOf t ctx c) (by simp [cfgOf]; omega) hc (hv _ _ hc) ?_
+    (Rv.lts (cfgOf t ctx c V)).run 1 s = .ok { s with pc := nodeAddr t ctx f bf s' } := by
+  refine run_one (cfgOf t ctx c V) (by simp [cfgOf]; omega) hc (hv _ _ hc) ?_
   simp only [Rv.exec, jmp, cfgOf, Rv.jumpTo]
   have hlt := hp.lt hs'
   have h4 := hp.mod s'
@@ -110,17 +111,17 @@ theorem run_node (hv : Valid t c) {s : State} {f : Stk.FunDef} {bf n s' : Nat}
     {i : Stk.Instr} (hp : Placed t ctx c f bf) (hi : f.body.code[n]? = some i) {l : List Instr}
     (he : Emit.trInstr t.xlen (Emit.envOf t ctx) (wb t) f.ret i = l.map fixed ++ [jmp s'])
     (hs' : s' < f.body.code.size) (hl : ∀ x ∈ l, simple x = true)
-    (hr : Clean (cfgOf t ctx c) s l) (hpc : s.pc = nodeAddr t ctx f bf n) :
-    (Rv.lts (cfgOf t ctx c)).run (l.length + 1) s =
-      .ok { l.foldl (sexec (cfgOf t ctx c)) s with pc := nodeAddr t ctx f bf s' } := by
+    (hr : Clean (cfgOf t ctx c V) s l) (hpc : s.pc = nodeAddr t ctx f bf n) :
+    (Rv.lts (cfgOf t ctx c V)).run (l.length + 1) s =
+      .ok { l.foldl (sexec (cfgOf t ctx c V)) s with pc := nodeAddr t ctx f bf s' } := by
   obtain ⟨hat, hrest⟩ := placed_items hv hp hi he
   obtain ⟨hj, hjx⟩ := hrest 0 (by simp)
   simp only [Nat.add_zero, List.getElem_cons_zero] at hj hjx
-  have h1 := run_seq (cfgOf t ctx c) l s (by rw [hpc]; exact hat) hl hr
+  have h1 := run_seq (cfgOf t ctx c V) l s (by rw [hpc]; exact hat) hl hr
     (by show s.pc + 4 * l.length < 2 ^ t.xlen; rw [hpc]; omega)
     (by show 0 < s.pc; rw [hpc]; exact hp.pos n)
   rw [LTS.run_add_ok h1]
-  have h2 := run_jmp hv (s := { l.foldl (sexec (cfgOf t ctx c)) s with pc := s.pc + 4 * l.length })
+  have h2 := run_jmp (V := V) hv (s := { l.foldl (sexec (cfgOf t ctx c V)) s with pc := s.pc + 4 * l.length })
     hp hs' (by show c.code (s.pc + 4 * l.length) = _; rw [hpc]; exact hj)
     (by show 0 < s.pc + 4 * l.length; have := hp.pos n; omega)
   rw [h2]

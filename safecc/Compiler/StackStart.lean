@@ -19,11 +19,12 @@ open safecc.C (Ident CType Ctx Slot Placement AllocId Fun Prog Mem MemByte Point
 /-! ## Start-up under the stack oracle -/
 
 /-- A memory of the stack oracle whose allocations lie at multiples of 16,
-below `top`. -/
+below `top` and above the first page (`Mem.fits`). -/
 structure AI (top : Nat) (m : Mem) : Prop where
   place : m.place = Placement.stack top
   align : ∀ s ∈ m.slots, s.base % 16 = 0
   below : ∀ s ∈ m.slots, s.base + s.size ≤ top
+  low : ∀ s ∈ m.slots, 4096 ≤ s.base
 
 theorem AI.alloc {top : Nat} {m m' : Mem} {kind : safecc.C.AllocKind} {s a : Nat}
     {ro : Bool} {init : List MemByte} {id : AllocId} (h : AI top m)
@@ -33,7 +34,16 @@ theorem AI.alloc {top : Nat} {m m' : Mem} {kind : safecc.C.AllocKind} {s a : Nat
   split at ha
   · rename_i hfit
     cases ha
-    refine ⟨h.place, fun x hx => ?_, fun x hx => ?_⟩
+    refine ⟨h.place, fun x hx => ?_, fun x hx => ?_, fun x hx => ?_⟩
+    rotate_right
+    · simp only [Mem.slots, List.map_append, List.map_cons, List.map_nil, List.mem_append,
+        List.mem_singleton] at hx
+      rcases hx with hx | hx
+      · exact h.low x hx
+      · subst hx
+        simp only [safecc.C.Allocation.slot]
+        simp only [Mem.fits, Bool.and_eq_true, decide_eq_true_eq] at hfit
+        exact hfit.1.1.2
     · simp only [Mem.slots, List.map_append, List.map_cons, List.map_nil, List.mem_append,
         List.mem_singleton] at hx
       rcases hx with hx | hx
@@ -75,11 +85,13 @@ theorem storeBytes_place {m m' : Mem} {p : Pointer} {bs : List MemByte} {al : Na
 theorem AI.store {top : Nat} {m m' : Mem} {p : Pointer} {bs : List MemByte} {al : Nat}
     (h : AI top m) (hs : m.storeBytes p bs al = .ok m') : AI top m' :=
   ⟨by rw [storeBytes_place hs]; exact h.place, by rw [Erase.storeBytes_slots hs]; exact h.align,
-    by rw [Erase.storeBytes_slots hs]; exact h.below⟩
+    by rw [Erase.storeBytes_slots hs]; exact h.below,
+    by rw [Erase.storeBytes_slots hs]; exact h.low⟩
 
 theorem AI.readOnly {top : Nat} {m : Mem} (h : AI top m) (id : AllocId) :
     AI top { m with allocs := m.allocs.modify id fun a => { a with readOnly := true } } :=
-  ⟨h.place, by rw [Erase.slots_readOnly]; exact h.align, by rw [Erase.slots_readOnly]; exact h.below⟩
+  ⟨h.place, by rw [Erase.slots_readOnly]; exact h.align, by rw [Erase.slots_readOnly]; exact h.below,
+    by rw [Erase.slots_readOnly]; exact h.low⟩
 
 /-- An invariant of start-up: one that holds of the empty memory and that
 allocation, stores and making objects read-only keep (§5.1.2, §6.7.9p10). -/
@@ -167,6 +179,7 @@ theorem startup_ai {dm : safecc.C.DataModel} {xlen : Nat} {cs : List safecc.C.Co
     (h : safecc.C.startup dm xlen cs gs fs pf = .ok r) : AI top r.mem :=
   startup_inv (AI top)
     (fun _ => ⟨hp, fun a ha => by simp [Mem.empty, Mem.slots] at ha,
+      fun a ha => by simp [Mem.empty, Mem.slots] at ha,
       fun a ha => by simp [Mem.empty, Mem.slots] at ha⟩)
     AI.alloc AI.store (fun id h => h.readOnly id) h
 

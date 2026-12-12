@@ -324,6 +324,23 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
       the model's devices and in executable regions.
     - `RunOk` collects `DataOk` along safecc's run, for the steps that
       `fstep` takes without a fault.
+    - `RunOk.of_memOk`: `RunOk` holds for every run when safecc's memory
+      is memory of the model (`MemOk`: an access that reaches no vacant
+      address of safecc's machine satisfies `AccessOk`). safecc's machine
+      faults on an access to a vacant address, so a step it takes
+      accesses none.
+  - `SailBridge.Map`: `CodeOk` and `MemOk` from the two memory maps.
+    - `MainAt R lo hi`: `[lo, hi)` is main memory in the PMA regions
+      `R` (readable, writable, executable, misaligned accesses
+      permitted). `MainAt.head` and `MainAt.cons` find it in a list of
+      regions; `range_subset_in` and `range_subset_out` are the model's
+      modular range test in terms of numbers.
+    - `memOk_of_main`, `codeOk_of_main`: when every address outside
+      `[lo, hi)` is vacant in safecc's machine, its code is inside, it
+      has no device regions and `lo` is above the model's devices.
+    - `frun_agree_main` and `reset_frun_agree_main` (in
+      `SailBridge.Reset`): the run theorems with these assumptions in
+      place of `CodeOk` and `RunOk`.
   - `SailBridge.Ends`: `Ends m σ Q`, the program `m` run in `σ` ends in
     a state that satisfies `Q`, with rules that follow the program and
     a tactic (`ends_walk`) that applies them. It is for long programs
@@ -422,20 +439,25 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
      `M` are not needed.
    - `ecall`: a trap in the model; see item 2.
    - Done: the step iterated (`frun_agree`).
-   - Discharge `CodeOk` and `RunOk` for compiled programs. `CodeOk`
-     follows from the image's layout once the code is linked inside the
-     model's main memory. `RunOk` needs more than the bridge:
-     - safecc's machine has a byte at every address, so nothing bounds
-       the addresses a compiled program accesses. Give `Rv.Config` a
-       RAM region, let an access outside RAM and the devices fault, and
-       prove again that compiled code does not fault (pass 10 already
-       bounds the addresses of stores, to keep them out of the code).
+   - Done: `CodeOk` and `RunOk` from the memory maps
+     (`frun_agree_main`).
+     - safecc's machine has vacant addresses (`Config.vacant`), where a
+       load or store faults.
+     - Pass 10 proves that compiled code runs without a fault when
+       `[4096, E)` is not vacant, `E` being the end of its return
+       addresses (`toRv_correct`, for any vacancy map `V` with this
+       property).
+     - The bridge asks that every address outside the model's main
+       memory is vacant.
+   - Join the two for compiled programs. Two things are in the way:
      - The C memory model places objects on a stack whose floor is the
-       constant 4096; the model's main memory starts at `0x80000000`.
-       Make the floor part of the layout.
-     - Then `RunOk` is: no fault, RAM inside the model's main memory,
-       and no access to safecc's device regions (until the devices
-       correspond).
+       constant 4096, and the model's main memory starts at
+       `0x80000000`: the two requirements on the vacant addresses
+       contradict each other. Make the floor part of the layout
+       (`Mem.fits`, `Stk.alloc`, the placement of pass 8), so that a
+       program's memory can lie in main memory.
+     - `frun_agree_main` asks for no device regions, until safecc's
+       devices correspond to the model's.
    - Done: the model's `reset ()` establishes `MConfig` (`run_reset`),
      and a reset followed by a run agrees with `frun`
      (`reset_frun_agree`).
