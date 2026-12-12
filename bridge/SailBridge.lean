@@ -18,6 +18,7 @@ import SailBridge.Utype
 import SailBridge.Jump
 import SailBridge.Vmem
 import SailBridge.Load
+import SailBridge.Store
 
 /-!
 # The Sail bridge
@@ -171,5 +172,30 @@ namespace SailBridge
 #assert_std_axioms try_step_load
 #assert_std_axioms ExecOut.fall_set
 #assert_std_axioms readMem_toNat
+#assert_std_axioms to_bytes_le_1
+#assert_std_axioms to_bytes_le_2
+#assert_std_axioms to_bytes_le_4
+#assert_std_axioms to_bytes_le_8
+#assert_std_axioms setWidth_extract_full
+#assert_std_axioms setWidth_extract_low
+#assert_std_axioms run_write_ram
+#assert_std_axioms run_write_ram_ea
+#assert_std_axioms run_pmaCheck_store
+#assert_std_axioms run_translate_store
+#assert_std_axioms run_mmio_writable
+#assert_std_axioms run_mem_write_ea
+#assert_std_axioms run_mem_write_value
+#assert_std_axioms run_translate_and_write_store
+#assert_std_axioms run_default_access_info_store
+#assert_std_axioms run_vmem_write_store
+#assert_std_axioms run_execute_store
+#assert_std_axioms st_backwards
+#assert_std_axioms run_decode_store
+#assert_std_axioms st_ofF3_f3
+#assert_std_axioms decode_store
+#assert_std_axioms try_step_store
+#assert_std_axioms leBytes_getD
+#assert_std_axioms MConfig.writeMem
+#assert_std_axioms ExecOut.store
 
 end SailBridge

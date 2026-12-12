@@ -13,11 +13,13 @@ state that keeps the integer registers `x1`–`x31` apart from the other
 registers, so that they can be indexed by number.
 
 The interpretation is total: an effect it does not handle (for now,
-memory writes, choices and the other effects of `ArchSem`) stops it with
+choices and the other effects of `ArchSem`) stops it with
 `Stop.unsupported`, and a Sail exception stops it with `Stop.error`.
 Memory reads read the bytes of `SState.mem`, little-endian (RISC-V
 Unprivileged ISA, "Memory": "the memory system ... little-endian"),
-and never abort. A
+and never abort; memory writes replace them (`SState.writeMem`), and the
+announcement of a write's address, which matters to a concurrency model
+only, does nothing. A
 theorem that a program runs to `.ok` therefore says, in particular, that
 it uses only the effects handled here.
 -/
@@ -66,6 +68,10 @@ def memValue (m : Nat → BitVec 8) (a : Nat) : Nat → Nat
 
 /-- The `n` bytes from address `a`, little-endian, as a bit vector. -/
 def readMem (σ : SState) (a n : Nat) : BitVec (8 * n) := BitVec.ofNat (8 * n) (memValue σ.mem a n)
+
+/-- Write the `n` bytes of `v`, little-endian, from address `a`. -/
+def writeMem (σ : SState) (a n : Nat) (v : BitVec (8 * n)) : SState :=
+  { σ with mem := fun x => if a ≤ x ∧ x < a + n then BitVec.ofNat 8 (v.toNat / 256 ^ (x - a)) else σ.mem x }
 
 /-- Read register `r` of the model. -/
 def read (σ : SState) : (r : Register) → RegisterType r
@@ -148,6 +154,9 @@ def handle : (e : Eff) → M (Effect.ret e)
   | .inl (.ok (.regWrite r _ v)) => fun σ => .ok ((), σ.write r v)
   | .inl (.ok (.memRead req)) => fun σ =>
     .ok (.ok (σ.readMem req.address.toNat req.size, 0), σ)
+  | .inl (.ok (.memWrite req v _)) => fun σ =>
+    .ok (.ok (), σ.writeMem req.address.toNat req.size v)
+  | .inl (.ok (.memWriteAnnounce _)) => fun σ => .ok ((), σ)
   | .inl (.error e) => fun _ => .error (.error e)
   | _ => fun _ => .error .unsupported
 

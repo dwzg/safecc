@@ -534,4 +534,39 @@ theorem readMem_toNat {s : safecc.Rv.State} {σ : SState} (h : ∀ a, (σ.mem a)
   rw [show 2 ^ (8 * n) = 256 ^ n by rw [Nat.pow_mul]]
   rw [Nat.mod_eq_of_lt this, memValue_eq_leValue _ s h]
 
+/-- Byte `i` of the little-endian bytes of `v`. -/
+theorem leBytes_getD (n v i : Nat) (h : i < n) :
+    ((safecc.C.Mem.leBytes n v).getD i 0).toNat = v / 256 ^ i % 256 := by
+  induction n generalizing v i with
+  | zero => omega
+  | succ n ih =>
+    cases i with
+    | zero => simp [safecc.C.Mem.leBytes]
+    | succ i =>
+      simp only [safecc.C.Mem.leBytes, List.getD_cons_succ]
+      rw [ih _ _ (by omega), Nat.div_div_eq_div_mul, Nat.pow_succ, Nat.mul_comm]
+
+/-- Writing memory keeps the configuration. -/
+theorem MConfig.writeMem {σ : SState} (h : MConfig σ) (a n : Nat) (v : BitVec (8 * n)) :
+    MConfig (σ.writeMem a n v) :=
+  ⟨h.priv, h.hart, h.mie, h.triggers, h.wti, h.elp, h.pmp, h.htif, h.misaM, h.mlpe, h.mprv, h.pmm⟩
+
+/-- Falling through to the next instruction after writing the bytes of
+`w` at `a`. -/
+theorem ExecOut.store {s : safecc.Rv.State} {σ σ0 : SState} (hag : Agree s σ) (hin : ExecIn s σ σ0)
+    (a n : Nat) (w : BitVec (8 * n)) :
+    ExecOut { s.write a (safecc.C.Mem.leBytes n w.toNat) with pc := safecc.Rv.trunc 64 (s.pc + 4) } σ
+      (σ0.writeMem a n w) := by
+  refine ⟨hin.conf.writeMem _ _ _, fun i => hin.regs i, ?_, ?_, hin.pma⟩
+  · show (σ0.read .nextPC).toNat = _
+    rw [hin.next, addInt_4_toNat, hag.pc]
+  · intro x
+    show (if a ≤ x ∧ x < a + n then BitVec.ofNat 8 (w.toNat / 256 ^ (x - a)) else σ0.mem x).toNat =
+      (if a ≤ x ∧ x < a + (safecc.C.Mem.leBytes n w.toNat).length then
+        (safecc.C.Mem.leBytes n w.toNat).getD (x - a) 0 else s.mem x).toNat
+    rw [safecc.C.Mem.leBytes_length]
+    split
+    · rw [leBytes_getD _ _ _ (by omega), BitVec.toNat_ofNat]
+    · rw [hin.mem]; exact hag.mem x
+
 end SailBridge
