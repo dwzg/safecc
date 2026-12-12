@@ -151,4 +151,10 @@ theorem run_bind {α β : Type} (x : SailM α) (f : α → SailM β) (σ : SStat
     | error _ => rfl
     | ok p => exact ih p.1 p.2
 
+theorem run_readReg (r : Register) (σ : SState) :
+    run (readReg r) σ = .ok (σ.read r, σ) := rfl
+
+theorem except_bind_ok {ε α β : Type} (a : α) (k : α → Except ε β) :
+    (Except.ok a).bind k = k a := rfl
+
 end SailBridge

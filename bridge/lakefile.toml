@@ -20,5 +20,8 @@ path = ".."
 name = "Lean_RV64D"
 path = ".model/Lean_RV64D"
 
+# The model's terms are deep: elaborating proofs about them needs the
+# stack the model's own build uses.
 [[lean_lib]]
 name = "SailBridge"
+moreLeanArgs = ["--tstack=400000"]

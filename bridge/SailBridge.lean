@@ -2,6 +2,8 @@
 import SailBridge.Axioms
 import SailBridge.Interp
 import SailBridge.Regs
+import SailBridge.Extensions
+import SailBridge.Decode
 import SailBridge.OpImm
 
 /-!
@@ -22,5 +24,14 @@ namespace SailBridge
 #assert_std_axioms run_execute_addi
 #assert_std_axioms addi_value
 #assert_std_axioms addi_agrees
+#assert_std_axioms run_readReg
+#assert_std_axioms run_zihintpause
+#assert_std_axioms run_zicfilp
+#assert_std_axioms beq_toNat
+#assert_std_axioms sail_extract_toNat
+#assert_std_axioms run_reg_backwards
+#assert_std_axioms run_decode_addi
+#assert_std_axioms decode_addi
+#assert_std_axioms addi_decode_execute
 
 end SailBridge

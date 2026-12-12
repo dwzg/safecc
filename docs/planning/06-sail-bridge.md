@@ -138,9 +138,28 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
     a monad morphism.
   - `SailBridge.Regs`: `rX_bits` and `wX_bits` are `getX` and `setX`.
     `RegsAgree` relates the registers to those of `safecc.Rv.State`.
-  - `SailBridge.OpImm`: the pilot. `run_execute_addi` computes Sail's
-    `execute` of `ADDI`, and `addi_agrees` proves it writes what safecc's
-    `IOp.eval` computes. Each proof takes about a second.
+  - `SailBridge.Extensions`: the extension checks the decoder makes
+    (`Zihintpause`, `Zicfilp`) read registers only and leave the state
+    alone.
+  - `SailBridge.Decode`: decoder tests as arithmetic on the word
+    (`beq_toNat`, `sail_extract_toNat`), and the decoders of the register
+    and `funct3` fields.
+  - `SailBridge.OpImm`: the pilot.
+    - `run_execute_addi` computes Sail's `execute` of `ADDI`, and
+      `addi_agrees` proves it writes what safecc's `IOp.eval` computes.
+      Each proof takes about a second.
+    - `run_decode_addi`: Sail's `ext_decode`, on any word with the
+      `OP-IMM` opcode and `funct3` 0, gives `ADDI` with the word's fields.
+      `decode_addi`: a word safecc's `decode` reads as `addi` is such a
+      word, with the same fields.
+    - `addi_decode_execute`: Sail decodes and executes such a word as
+      safecc does.
+    - The decode proof takes about 60 seconds. It unfolds the decoder's
+      chain of tries (`encdec_backwards`, 28.8k lines), splits the binds
+      with `run_bind`, and rewrites one try at a time (`conv` on the head
+      of the chain), so `simp` never sees the whole chain. The tries
+      before `ITYPE` are `ZICBOP`, `NTL`, the `PAUSE`/`LPAD`/`UTYPE`
+      block, `JAL`, `JALR` and `BTYPE`; later encodings cost more.
   - `SailBridge`: `#assert_std_axioms` on every theorem.
 - **CI.**
   - The `bridge` job of `.github/workflows/ci.yml` restores the unpacked
@@ -175,7 +194,10 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
      assumption is to be added to the safety manual.
 3. **Decode.**
    - Prove that, on the words our encoder produces, Sail's decoder gives
-     the instruction our decoder gives.
+     the instruction our decoder gives. `ADDI` is done.
+   - The cost grows with an encoding's place in the chain of tries. If
+     that is too slow for late encodings, prove once, per opcode, which
+     tries fail, rather than per instruction.
    - `bv_decide` cannot be used: it trusts `Lean.ofReduceBool`, as
      `native_decide` does. The proofs go by case analysis and `simp`, so
      their size is the main risk.
@@ -183,6 +205,6 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
    prove that Sail's `execute`, interpreted on our state, is our `step`.
    Loads and stores need `run` to interpret memory effects. `ADDI` is
    done.
-5. **Pilot first.** Take `ADDI` the rest of the way, through decode and
-   `try_step` under the configuration, to measure the cost before doing
-   the rest.
+5. **Pilot first.** Take `ADDI` the rest of the way: decode and execute
+   are done; `try_step` (fetch, the program counter, interrupts) under the
+   configuration is next, to measure the cost before doing the rest.
