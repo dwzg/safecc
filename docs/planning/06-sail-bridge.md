@@ -465,10 +465,10 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
        1 to 10, so the program's objects and stack lie in `[lo, hi)`.
      - The machine has no memory outside `[lo, hi)`
        (`SailBridge.outside`).
+     - The code lies in `[lo, hi)` when the text ends at or below `hi`:
+       it is the trampolines, at the functions' allocations, and the
+       text from `TB` (`EmitProof.linkProgram_rom`).
    - Open in `compiled_agree`:
-     - `hcode`, the code lies in `[lo, hi)`: it follows from the layout
-       (the trampolines are at the functions' allocations, the text from
-       `TB`), but is an assumption so far.
      - No device regions, until safecc's devices correspond to the
        model's. The C semantics also keeps allocations below the lowest
        device region, while the model's devices lie below its main

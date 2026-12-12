@@ -516,6 +516,35 @@ theorem linkProgram_ok {t : safecc.Target} {prog : Stk.Program} {top B TB : Nat}
         exact ⟨hc, hr, hf, hc', by omega⟩
   · cases h
 
+
+/-- Where the code of a linked program lies, when the text is above the
+stack: every word of it, a trampoline or in the text, is at or above the
+lowest address of an object and ends at or below the end of the text. -/
+theorem linkProgram_rom {t : safecc.Target} {prog : Stk.Program} {top B TB : Nat} {pf : Platform}
+    {ctx : Ctx Stk.Graph} {m : Mem} {p : Pointer} {c : Linked}
+    (h : Emit.linkProgram t prog top B TB pf = .ok (ctx, m, p, c)) (htop : top ≤ TB) {a : Nat}
+    (ha : a % 4 = 0) (hr : c.rom a = true) :
+    max 4096 pf.floor ≤ a ∧ a + 4 ≤ TB + 4 * c.text.length := by
+  obtain ⟨-, -, hfc, hlink, hsp4⟩ := linkProgram_ok h
+  have hsp : Placement.sp top m.slots ≤ top :=
+    Nat.le_trans (StackProof.low_le_init _ _) (Nat.div_mul_le_self top 16)
+  have hTB : c.TB = TB := by obtain ⟨_, _, _, rfl, _⟩ := link_eq hlink; rfl
+  have h4 : TB % 4 = 0 := by obtain ⟨_, _, _, _, _, _, _, _, _, h4⟩ := link_eq hlink; exact h4
+  by_cases hlt : a < TB
+  · obtain ⟨fp, hm, h1, -⟩ := link_tramps hlink (y := a) (by rw [hTB]; exact hlt) hr
+    have := (funsClear_fns hfc fp hm).1
+    exact ⟨by omega, by omega⟩
+  · unfold Linked.rom Linked.code at hr
+    rw [hTB, show a / 4 * 4 = a by omega] at hr
+    simp only [show TB ≤ a by omega, ↓reduceIte] at hr
+    split at hr
+    · have hlen : (a - TB) / 4 < c.text.length := by
+        cases e : c.text[(a - TB) / 4]? with
+        | none => rw [e] at hr; cases hr
+        | some i => exact (List.getElem?_eq_some_iff.1 e).1
+      exact ⟨by omega, by omega⟩
+    · cases hr
+
 /-- The check accepts every function of the program (§6.9.1). -/
 theorem check_ok {t : safecc.Target} {prog : Stk.Program} {B : Nat} {fr : safecc.C.Ident → Nat}
     (h : Emit.check t prog B fr = .ok ()) :

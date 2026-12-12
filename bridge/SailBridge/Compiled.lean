@@ -13,11 +13,11 @@ a run of that machine to the Sail model. This file joins the two.
 The machine is the one with memory in `[lo, hi)` only, a range of main
 memory of the model above its devices. The platform's floor
 (`Platform.floor`) puts the program's objects there, and the layout
-(`top`, `FB`, the text) the rest. The assumptions that remain are:
+(`top`, `FB`, the text from `TB`) the rest: the code is the trampolines,
+at the functions' addresses, and the text (`EmitProof.linkProgram_rom`).
+The assumptions that remain are:
 - the platform has no device regions (safecc's devices do not correspond
   to the model's yet);
-- the code lies in `[lo, hi)` (`hcode`; it follows from the layout, which
-  is not proved here);
 - the model starts in a state that agrees with the machine's initial
   state, in the configuration `MConfig` (the loader and `reset ()`).
 -/
@@ -57,8 +57,8 @@ theorem compiled_agree {t : Target} {prog : Program} {prog' : Sel.Program}
     (h64 : t.xlen = 64) (hnodev : pf.devices = [])
     -- the program's memory is main memory of the model
     (hlo : 201326624 ≤ lo) (hfl : lo ≤ max 4096 pf.floor) (hhi : FB + 2 * pf.frameRoom ≤ hi)
-    (hhi' : hi ≤ 2 ^ 64) (hmain : MainAt (σ.read .pma_regions) lo hi)
-    (hcode : ∀ a, a % 4 = 0 → c.rom a = true → lo ≤ a ∧ a + 4 ≤ hi)
+    (htext : TB + 4 * c.text.length ≤ hi) (hhi' : hi ≤ 2 ^ 64)
+    (hmain : MainAt (σ.read .pma_regions) lo hi)
     -- the model starts as the machine
     (hag : Agree (Emit.initState m' c top FB p'.addr) σ) (hc : MConfig σ) (n : Nat) :
     ∃ s' σ', safecc.Rv.frun (c.cfg t ctx' (outside lo hi)) n (Emit.initState m' c top FB p'.addr) =
@@ -84,7 +84,10 @@ theorem compiled_agree {t : Target} {prog : Program} {prog' : Sel.Program}
     (fun a ha => by
       show outside lo hi a = true
       simp only [outside, Bool.or_eq_true, decide_eq_true_eq]; exact ha)
-    hcode hs'
+    (fun a ha hr => by
+      have := EmitProof.linkProgram_rom hl (by omega) ha hr
+      omega)
+    hs'
   exact ⟨s', σ', hs', hσ, hag', hc'⟩
 
 end SailBridge
