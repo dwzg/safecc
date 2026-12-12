@@ -141,7 +141,17 @@ def usedBy (x : NT) : List NT :=
 #guard !ok "int x = a b;"
 #guard !ok "int x = f(a,);"
 #guard !ok "int x = a.1;"
-#guard !ok "int x = _Generic(a, int: 1);"
+#guard ex "_Generic(a, int: 1, default: b = 2)" =
+  some "(generic-selection _Generic ( (primary-expression a) , (generic-assoc-list \
+    (generic-association (type-specifier int) : (constant 1)) , (generic-association default : \
+    (assignment-expression (primary-expression b) (assignment-operator =) (constant 2)))) ))"
+#guard ok "int x = _Generic(a, int: 1);"
+#guard ok "int x = _Generic(a, const char *: 1, struct s { int m; }: 2)[0];"
+#guard !ok "int x = _Generic(a);"
+#guard !ok "int x = _Generic(a, int: 1,);"
+#guard !ok "int x = _Generic(a, b, int: 1);"
+#guard !ok "int x = _Generic(int, int: 1);"
+#guard !ok "int x = _Generic(a, 1: 1);"
 
 /-! ## Declarations (§6.7) -/
 

@@ -100,6 +100,8 @@ structure St where
   names of its objects, the declarations of the blocks around the current
   point (innermost first), and its labels: defined, and used by `goto`. -/
   fname : String := ""
+  /-- The line of the block item or external declaration being elaborated. -/
+  line : Nat := 0
   ret : CType := .void
   used : List Ident := []
   blocks : List (List (Ident × CType)) := []
@@ -114,10 +116,14 @@ structure St where
 
 abbrev E := StateT St (Except String)
 
+/-- Fuel for the recursion on syntax trees: more than their depth. -/
+def fuel : Nat := 100000
+
 /-- An error: a constraint violation, or something not supported. -/
 def err {α : Type} (msg : String) : E α := do
   let s ← get
-  throw (if s.fname.isEmpty then msg else s!"in function '{s.fname}': {msg}")
+  let msg := if s.fname.isEmpty then msg else s!"in function '{s.fname}': {msg}"
+  throw (if s.line == 0 then msg else s!"line {s.line}: {msg}")
 
 /-! ## Scopes -/
 

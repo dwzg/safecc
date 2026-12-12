@@ -2,24 +2,15 @@
 import safecc.Front.Elab.Expr
 
 /-!
-# Elaboration of initializers, declarations, statements and programs
+# Elaboration of declarations, statements and programs
 
-* **Initializers** (C17 §6.7.9). An initializer is read as a list of
-  leaves: a subobject, by its offset and its lvalue, with the value it
-  gets (`initObject`, with designators, §6.7.9p17, and elided braces,
-  §6.7.9p20). For an object with static storage duration the values are
-  constants (§6.7.9p4) and become `InitItem`s; for an automatic object
-  they become assignments at the declaration, after assignments of zero
-  to the scalars the initializer does not name (§6.7.9p19, p21). A later
-  leaf for the same subobject overrides an earlier one (§6.7.9p19), and
-  an initializer for another member of a union all that was listed for
-  the union (`resolveUnions`).
 * **Declarations** (§6.7). An object of a block gets a core name of its
   own (`localName`) and is declared at the head of the core block, which
   is where its lifetime starts (§6.2.4p6); a declaration without an
   initializer becomes `uninit`, which makes the value indeterminate each
   time it is reached (§6.8p3). An object of a block with `static` is an
-  object of the program under another name.
+  object of the program under another name; one with `extern` is the
+  object of the program of that name (§6.2.2p4).
 * **Statements** (§6.8) map to the core statements one to one; the
   clauses of `for` are a block (§6.8.5p5). The constraints on `case`,
   `default`, `break`, `continue`, `goto` and `return` are checked.
@@ -29,25 +20,12 @@ import safecc.Front.Elab.Expr
   is one translation unit: an object or function that is used has to be
   defined in it, and `main` is `int main(void)` (§5.1.2.2.1).
 
-Not supported yet: block-scope `extern` declarations of objects, and what
-`safecc.Front.Elab.Expr` lists.
+Not supported yet: what `safecc.Front.Elab.Expr` lists.
 -/
 
 namespace safecc.Front.Elab
 
 open safecc.C
-
-/-- A leaf of an initializer: the subobject at byte offset `off` of the
-object, designated by the core lvalue `lv`, of type `ty`, gets the value
-of `val` (already converted to `ty`). A leaf with `pick` is a mark, not a
-value: the union at `off` of type `ty` is initialized through its member
-number `pick` from here on (§6.7.9p17). -/
-structure Leaf where
-  off : Nat
-  ty : CType
-  lv : Expr
-  val : Expr
-  pick : Option Nat := none
 
 /-- A statement list as one statement. -/
 def seqs : List Stmt → Stmt
@@ -55,302 +33,18 @@ def seqs : List Stmt → Stmt
   | [s] => s
   | s :: ss => .seq s (seqs ss)
 
-/-- The string literal an initializer expression is, if it is one,
-perhaps in parentheses (§6.7.9p14). -/
-def asString : Ast.Expr → Option (IntKind × List Nat)
-  | .string (.str k vs) => some (k, vs)
-  | .paren e => asString e
-  | _ => none
-
-/-- Whether a string literal with elements of kind `k` may initialize an
-array with elements of kind `e` (§6.7.9p14–p15). -/
-def stringFits (dm : DataModel) (k e : IntKind) : Bool :=
-  if k == .char then e == .char || e == .schar || e == .uchar
-  else dm.sizeOf k == dm.sizeOf e && dm.isSigned k == dm.isSigned e && e != .bool
-
-/-- Element `i` of the array `lv` with elements of type `elem`. -/
-def elemLv (dm : DataModel) (elem : CType) (lv : Expr) (i : Nat) : Expr :=
-  .deref (.ptrAdd elem (.decay lv) (.intConst (ptrdiffKind dm) i))
-
-/-- The number of subobjects an aggregate or union type has for an
-initializer list: the elements, the members, or the first member of a
-union (§6.7.9p17). -/
-def subCount (t : CType) : E Nat := do
-  match t with
-  | .array _ n => return n
-  | .composite k tag =>
-    match (← get).tenv.find? k tag with
-    | some ci => return if k == .union then 1 else ci.decl.members.length
-    | none => err s!"an initializer for the incomplete type {t}"
-  | _ => return 0
-
-/-- Subobject `i` of the aggregate at `off`: its offset, type and lvalue. -/
-def subObject (t : CType) (off : Nat) (lv : Expr) (i : Nat) : E (Nat × CType × Expr) := do
-  let s ← get
-  match t with
-  | .array elem _ => return (off + i * (← sizeOf elem), elem, elemLv s.dm elem lv i)
-  | .composite k tag =>
-    match s.tenv.find? k tag with
-    | some ci =>
-      match ci.decl.members[i]?, ci.offsets[i]? with
-      | some m, some o => return (off + o, m.ty, .member lv k tag m.name)
-      | _, _ => err "elaboration: no such member"
-    | none => err s!"an initializer for the incomplete type {t}"
-  | _ => err "elaboration: not an aggregate"
-
-/-- The leaves of a string literal that initializes an array of `n`
-elements of kind `e` (`n` is 0 for an array of unknown size): one for each
-character, and the terminating zero if there is room (§6.7.9p14). Returns
-the number of elements with them. -/
-def stringLeaves (e : IntKind) (n : Nat) (off : Nat) (lv : Expr) (vs : List Nat) :
-    E (List Leaf × Nat) := do
-  let dm := (← get).dm
-  if n != 0 && vs.length > n then err "a string literal longer than the array it initializes (C17 6.7.9p2)"
-  let size := dm.sizeOf e
-  let all := if n == 0 || vs.length < n then vs ++ [0] else vs
-  let leaves := (List.range all.length).zip all |>.map fun (i, v) =>
-    { off := off + i * size, ty := .int e, lv := elemLv dm (.int e) lv i,
-      val := .intConst e (dm.convert e v) : Leaf }
-  return (leaves, all.length)
-
-mutual
-/-- The leaves of the initializer `i` for the object of type `t` at
-`off`. For an array of unknown size, also its number of elements. -/
-def initObject : Nat → CType → Nat → Expr → Ast.Init → E (List Leaf × Nat)
-  | 0, _, _, _, _ => err "elaboration: out of fuel"
-  | n + 1, t, off, lv, i => do
-    match t, i with
-    | .array (.int e) len, .expr x =>
-      match asString x with
-      | some (k, vs) =>
-        if !stringFits (← get).dm k e then err "a string literal of the wrong kind for the array"
-        stringLeaves e len off lv vs
-      | none => err "an array is initialized with an expression (C17 6.7.9p16)"
-    | .array (.int e) len, .list [.mk [] (.expr x)] _ =>
-      -- a string literal in braces (§6.7.9p14), or a list of one element
-      match asString x with
-      | some (k, vs) =>
-        if stringFits (← get).dm k e then stringLeaves e len off lv vs
-        else err "a string literal of the wrong kind for the array"
-      | none =>
-        let (ls, _, used) ← initList n t off lv [.mk [] (.expr x)] true true
-        return (ls, used)
-    | .array .., .expr _ => err "an array is initialized with an expression (C17 6.7.9p16)"
-    | .composite .., .expr x =>
-      let v ← rval (← elabExpr n x)
-      return ([{ off := off, ty := t, lv := lv, val := ← convertTo t v "initialization" }], 0)
-    | .array .., .list items _ | .composite .., .list items _ =>
-      let (ls, rest, used) ← initList n t off lv items true true
-      if !rest.isEmpty then err "too many initializers (C17 6.7.9p2)"
-      return (ls, used)
-    | _, .expr x =>
-      let v ← rval (← elabExpr n x)
-      return ([{ off := off, ty := t, lv := lv, val := ← convertTo t v "initialization" }], 0)
-    | _, .list [.mk [] i'] _ => initObject n t off lv i'   -- a scalar in braces (§6.7.9p11)
-    | _, .list .. => err "a scalar is initialized with a list of several initializers (C17 6.7.9p11)"
-
-/-- The leaves of the initializers `items` for the subobjects of the
-aggregate or union of type `t` at `off`, from subobject 0 on
-(§6.7.9p17–p22). `braced` says that the list has its own braces: then a
-designator is for this aggregate. Without, the list was started by an
-initializer of an enclosing list (§6.7.9p20) and takes only as many
-initializers as the aggregate has subobjects; `first` then says that a
-designator of the first item is for this aggregate. Returns the
-initializers left over, and the number of elements used. -/
-def initList : Nat → CType → Nat → Expr → List Ast.InitItem → Bool → Bool →
-    E (List Leaf × List Ast.InitItem × Nat)
-  | 0, _, _, _, _, _, _ => err "elaboration: out of fuel"
-  | n + 1, t, off, lv, items, braced, first => do
-    let count ← subCount t
-    let unbounded := isIncompleteArray t
-    initItems n t off lv items braced first 0 0 count unbounded []
-
-/-- The loop of `initList`: `idx` is the next subobject, `used` the
-number of elements so far. -/
-def initItems : Nat → CType → Nat → Expr → List Ast.InitItem → Bool → Bool → Nat → Nat → Nat →
-    Bool → List Leaf → E (List Leaf × List Ast.InitItem × Nat)
-  | 0, _, _, _, _, _, _, _, _, _, _, _ => err "elaboration: out of fuel"
-  | _, _, _, _, [], _, _, _, used, _, _, acc => return (acc, [], used)
-  | n + 1, t, off, lv, .mk desig i :: rest, braced, first, idx, used, count, unbounded, acc => do
-    -- a designator belongs to the innermost list with braces
-    if !desig.isEmpty && !(braced || first) then return (acc, .mk desig i :: rest, used)
-    let (idx, desig') ← (match desig with
-      | [] => pure (idx, [])
-      | .index e :: ds => do
-        match t with
-        | .array .. =>
-          let (_, v) ← elabICE n e "an array designator"
-          if v < 0 then err "a negative array designator (C17 6.7.9p6)"
-          pure (v.toNat, ds)
-        | _ => err "an array designator for an object that is not an array (C17 6.7.9p6)"
-      | .field f :: ds => do
-        match t with
-        | .composite k tag =>
-          match (← get).tenv.find? k tag with
-          | some ci =>
-            match ci.decl.members.findIdx? (·.name == f) with
-            | some j => pure (j, ds)
-            | none => err s!"a designator for '{f}', which is no member of {t} (C17 6.7.9p7)"
-          | none => err s!"an initializer for the incomplete type {t}"
-        | _ => err "a member designator for an object that is not a structure or union (C17 6.7.9p7)"
-      : E (Nat × List Ast.Designator))
-    -- a union takes one initializer, for its first member or a designated one
-    let isUnion := match t with
-      | .composite .union _ => true
-      | _ => false
-    let full := if isUnion then desig.isEmpty && idx ≥ 1 else !unbounded && idx ≥ count
-    if full then
-      if !desig.isEmpty then err "a designator for no subobject of the object (C17 6.7.9p6)"
-      else if braced then err "too many initializers (C17 6.7.9p2)"
-      else return (acc, .mk desig i :: rest, used)
-    let (soff, sty, slv) ← subObject t off lv idx
-    let acc := if isUnion then acc ++ [{ off := off, ty := t, lv := lv, val := lv, pick := some idx }]
-      else acc
-    let scalarOrWhole (x : Ast.Expr) : E Bool := do
-      -- whether the expression initializes the subobject as a whole
-      match sty with
-      | .array (.int _) _ => return (asString x).isSome
-      | .array .. => return false
-      | .composite .. =>
-        let s0 ← get
-        let v ← rval (← elabExpr n x)
-        set s0
-        return v.t == sty
-      | _ => return true
-    if !desig'.isEmpty then
-      -- the rest of the designator list is for the subobject (§6.7.9p18)
-      let (ls, rest', _) ← initList n sty soff slv (.mk desig' i :: rest) false true
-      initItems n t off lv rest' braced false (idx + 1) (max used (idx + 1)) count unbounded
-        (acc ++ ls)
-    else
-      match i with
-      | .list .. =>
-        let (ls, _) ← initObject n sty soff slv i
-        initItems n t off lv rest braced false (idx + 1) (max used (idx + 1)) count unbounded
-          (acc ++ ls)
-      | .expr x =>
-        if ← scalarOrWhole x then
-          let (ls, _) ← initObject n sty soff slv i
-          initItems n t off lv rest braced false (idx + 1) (max used (idx + 1)) count unbounded
-            (acc ++ ls)
-        else
-          -- braces are elided: the subobject takes the initializers it needs (§6.7.9p20)
-          let (ls, rest', _) ← initList n sty soff slv (.mk [] i :: rest) false false
-          if rest'.length ≥ (rest.length + 1) then
-            err s!"an initializer of the wrong type for a subobject of type {sty}"
-          initItems n t off lv rest' braced false (idx + 1) (max used (idx + 1)) count unbounded
-            (acc ++ ls)
-end
-
-/-- The members through which the unions of an object are initialized: by
-offset and type, the number of the member. -/
-abbrev Picks := List ((Nat × CType) × Nat)
-
-/-- Read the marks of the leaves (`Leaf.pick`): the leaves that give
-values, and the member each union is initialized through at the end. An
-initializer for another member of a union than the one before overrides
-what was listed for the union (§6.7.9p19): the leaves inside it are
-dropped, so that the rest of the new member is initialized implicitly
-(§6.7.9p21) and nothing of the old one stays. -/
-def resolveUnions (leaves : List Leaf) : E (List Leaf × Picks) := do
-  let mut out : Array Leaf := #[]
-  let mut picks : Picks := []
-  for l in leaves do
-    match l.pick with
-    | none => out := out.push l
-    | some j =>
-      match picks.lookup (l.off, l.ty) with
-      | some j' =>
-        if j' != j then
-          let size ← sizeOf l.ty
-          let mut kept : Array Leaf := #[]
-          for x in out do
-            if !(l.off ≤ x.off && x.off + (← sizeOf x.ty) ≤ l.off + size) then kept := kept.push x
-          out := kept
-          picks := picks.filter fun ((o, t), _) => !(l.off ≤ o && o < l.off + size) || (o, t) == (l.off, l.ty)
-      | none => pure ()
-      picks := ((l.off, l.ty), j) :: picks.filter (·.1 != (l.off, l.ty))
-  return (out.toList, picks)
-
-/-- The scalar subobjects of an object of type `t` at `off`, for implicit
-initialization (§6.7.9p10, p21): of a union, those of the member it is
-initialized through (`picks`), or of its first member. -/
-def scalarLeaves (picks : Picks) : Nat → CType → Nat → Expr → E (List (Nat × CType × Expr))
-  | 0, _, _, _ => err "elaboration: out of fuel"
-  | n + 1, t, off, lv => do
-    match t with
-    | .composite .union _ =>
-      let (soff, sty, slv) ← subObject t off lv ((picks.lookup (off, t)).getD 0)
-      scalarLeaves picks n sty soff slv
-    | .array _ _ | .composite .. =>
-      let count ← subCount t
-      let mut acc := []
-      for i in List.range count do
-        let (soff, sty, slv) ← subObject t off lv i
-        acc := acc ++ (← scalarLeaves picks n sty soff slv)
-      return acc
-    | _ => return [(off, t, lv)]
-
-/-- The type of an object once its initializer is known: an array of
-unknown size gets its size (§6.7.9p22). -/
-def completeArray (t : CType) (used : Nat) : CType :=
-  match t with
-  | .array elem 0 => .array elem used
-  | t => t
-
-/-- The zero of a scalar type (§6.7.9p10). -/
-def zeroOf (t : CType) : E Expr :=
-  match t with
-  | .int k => pure (.intConst k 0)
-  | .pointer .. => pure (.nullPtr t)
-  | _ => err "floating-point values are not supported"
-
 /-- The statements that initialize the automatic object `lv` of type `t`
 with `i`, and the completed type. -/
 def autoInit (t : QType) (lv : Expr) (i : Ast.Init) : E (List Stmt × CType) := do
   let (leaves, used) ← initObject fuel t.ty 0 lv i
-  let (leaves, picks) ← resolveUnions leaves
-  let ty := completeArray t.ty used
-  if ← hasVolatileMember ty then
-    err s!"an initializer for an automatic object of type {ty}, which has a volatile member, \
-      is not supported"
-  let store (ty : CType) (lv val : Expr) : E Stmt := do
-    let r ← assignEV { e := lv, t := ty, lv := true, volatile := t.volatile } val
-    return .expr r.e
-  let mut out : List Stmt := []
-  -- zero what the initializer leaves out, if it is a list for an aggregate
-  let aggregate := match ty with
-    | .array .. | .composite .. => true
-    | _ => false
-  let whole := leaves.any fun l => l.off == 0 && l.ty == ty
-  if aggregate && !whole then
-    let mut covered : List (Nat × Nat) := []
-    for l in leaves do covered := (l.off, ← sizeOf l.ty) :: covered
-    for (off, sty, slv) in ← scalarLeaves picks fuel ty 0 lv do
-      let size ← sizeOf sty
-      if !covered.any (fun (o, s) => o < off + size && off < o + s) then
-        out := out ++ [← store sty slv (← zeroOf sty)]
-  for l in leaves do out := out ++ [← store l.ty l.lv l.val]
-  return (out, ty)
+  let (es, ty) ← autoStores t lv leaves used
+  return (es.map Stmt.expr, ty)
 
 /-- The constant initializer of an object with static storage duration
 (§6.7.9p4), and the completed type. -/
 def staticInit (t : QType) (i : Ast.Init) : E (List InitItem × CType) := do
   let (leaves, used) ← initObject fuel t.ty 0 (.var "") i
-  let (leaves, _) ← resolveUnions leaves
-  let dm := (← get).dm
-  let mut items : List InitItem := []
-  for l in leaves do
-    match l.ty, ← cval l.val with
-    | .int k, some (.int _ v) => items := items ++ [.int l.off k v]
-    | .pointer .., some (.addr (some x) d) =>
-      if d < 0 then err "an address constant before the start of its object is not supported"
-      noteRef x
-      items := items ++ [.addr l.off x d.toNat]
-    | .pointer .., some (.addr none v) => items := items ++ [.int l.off (sizeKind dm) v]
-    | _, _ => err "the initializer of an object with static storage duration is not a constant \
-        expression (C17 6.7.9p4)"
-  return (items, completeArray t.ty used)
+  staticItems t leaves used
 
 /-- Declare a function of type `ty` (§6.7.6.3), or define it. -/
 def declareFun (x : String) (ty : CType) (define : Bool) : E Unit := do
@@ -450,7 +144,14 @@ def elabDecl (d : Ast.Decl) : E (List Stmt) := do
           let ty ← declareObj x di.ty none (info.storage != some "extern")
           bindId x (.var x ty true)
       else if info.storage == some "extern" then
-        err s!"the declaration of '{x}' in a block with extern is not supported"
+        -- §6.2.2p4: the object of the program with this name
+        if init.isSome then
+          err s!"'{x}' is declared in a block with extern and has an initializer (C17 6.7.9p5)"
+        checkFree x fun
+          | .var c _ true => c == x
+          | _ => false
+        let ty ← declareObj x di.ty none false
+        bindId x (.var x ty true)
       else if info.storage == some "static" then
         checkFree x
         let g ← globalName s!"{(← get).fname}.{x}"
@@ -568,6 +269,17 @@ def elabStmt : Nat → Ast.Stmt → E Stmt
       return seqs ((i.map Stmt.expr).toList ++ [.for c st b])
     | .forDecl d c st b =>
       inBlock do
+        -- §6.8.5p3: the declaration declares objects of storage class auto or register
+        match d with
+        | .decl specs _ =>
+          let other : Ast.Spec → Bool
+            | .storage "auto" | .storage "register" => false
+            | .storage _ => true
+            | _ => false
+          if specs.any other then
+            err "the declaration of a for statement has a storage-class specifier other than \
+              auto and register (C17 6.8.5p3)"
+        | .assert .. => pure ()
         let init ← elabDecl d
         let c ← c.mapM (elabCond · "the condition of a for statement")
         let st ← st.mapM elabEffect
@@ -600,12 +312,54 @@ def elabStmt : Nat → Ast.Stmt → E Stmt
 def elabItems : Nat → List Ast.BlockItem → E (List Stmt)
   | 0, _ => err "elaboration: out of fuel"
   | _, [] => return []
-  | n + 1, .decl d :: rest => do
+  | n + 1, .decl l d :: rest => do
+    modify fun s => { s with line := l }
     let s ← elabDecl d
     return s ++ (← elabItems n rest)
-  | n + 1, .stmt s :: rest => do
+  | n + 1, .stmt l s :: rest => do
+    modify fun st => { st with line := l }
     let s ← elabStmt n s
     return s :: (← elabItems n rest)
+end
+
+mutual
+/-- The identifier a declarator declares (§6.7.6), if any. -/
+def declaratorName : Ast.Declarator → Option String
+  | .mk _ d => directName d
+
+def directName : Ast.DirectDecl → Option String
+  | .none => none
+  | .ident x => some x
+  | .paren d => declaratorName d
+  | .array d _ _ => directName d
+  | .func d _ _ => directName d
+end
+
+/-- The identifiers a declaration declares with `extern`. -/
+def declExterns : Ast.Decl → List String
+  | .decl specs ds =>
+    let isExtern : Ast.Spec → Bool
+      | .storage "extern" => true
+      | _ => false
+    if specs.any isExtern then ds.filterMap fun d => declaratorName d.d else []
+  | .assert .. => []
+
+mutual
+/-- The identifiers that the blocks of a statement declare with `extern`
+(§6.2.2p4): they name objects of the program, so the objects of the
+function get other core names. -/
+def stmtExterns : Ast.Stmt → List String
+  | .labeled _ s | .case _ s | .default s | .ifThen _ s | .switch _ s | .while _ s
+  | .doWhile s _ | .for _ _ _ s => stmtExterns s
+  | .ifElse _ t e => stmtExterns t ++ stmtExterns e
+  | .forDecl d _ _ s => declExterns d ++ stmtExterns s
+  | .compound items => itemsExterns items
+  | .expr _ | .goto _ | .continue | .break | .return _ => []
+
+def itemsExterns : List Ast.BlockItem → List String
+  | [] => []
+  | .decl _ d :: rest => declExterns d ++ itemsExterns rest
+  | .stmt _ s :: rest => stmtExterns s ++ itemsExterns rest
 end
 
 /-- A function definition (§6.9.1). -/
@@ -627,7 +381,8 @@ def elabFun (specs : List Ast.Spec) (d : Ast.Declarator) (body : List Ast.BlockI
     | _ => false
   declareFun x di.ty.ty true
   bindId x (.func x di.ty.ty)
-  modify fun s => { s with fname := x, ret := ret, used := [], blocks := [[]], labels := [],
+  modify fun s => { s with fname := x, ret := ret, used := itemsExterns body, blocks := [[]],
+                           labels := [],
                            gotos := [], loops := 0, switches := [] }
   let (ps, stmts) ← inScope do
     let mut ps : List (Ident × CType) := []
@@ -652,8 +407,12 @@ def elabProgram (dm : DataModel) (tu : Ast.TransUnit) : Except String Program :=
   let run : E Unit := do
     for d in tu do
       match d with
-      | .fn specs d body => elabFun specs d body
-      | .decl d => let _ ← elabDecl d
+      | .fn l specs d body =>
+        modify fun s => { s with line := l }
+        elabFun specs d body
+      | .decl l d =>
+        modify fun s => { s with line := l }
+        let _ ← elabDecl d
   let ((), s) ← run.run { dm := dm }
   -- one translation unit: what is used is defined here
   for f in s.funSigs do

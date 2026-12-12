@@ -1,9 +1,8 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-import safecc.Front.Elab.Basic
-import safecc.Front.Parse
+import safecc.Front.Elab.Init
 
 /-!
-# Elaboration of types and expressions
+# Elaboration: values, conversions and operators
 
 The meaning of type names, declaration specifiers and declarators
 (C17 §6.7) as core types, and of expressions (§6.5) as core expressions
@@ -19,12 +18,11 @@ the functions are in one recursion, on fuel that bounds its depth.
 
 Not supported yet (an error says so): floating-point values (the types
 can be named: objects of them have a size, an alignment and no value that
-an expression could use), complex types, bit-fields, anonymous structure
-and union members, flexible array members, the value of a structure with
-a volatile member as a whole, variably modified types, compound literals,
-functions with a variable number of arguments or without a prototype
-(`()` declares no parameters), volatile objects that are not of integer
-type, and `_Alignas`, `_Atomic` and `_Thread_local`.
+an expression could use), complex types, bit-fields, flexible array
+members, the value of a structure with a volatile member as a whole,
+variably modified types, functions with a variable number of arguments or
+without a prototype (`()` declares no parameters), volatile objects that
+are not of integer type, and `_Alignas`, `_Atomic` and `_Thread_local`.
 
 Implementation-defined: an enumerated type is compatible with `int`
 (§6.7.2.2p4).
@@ -33,381 +31,6 @@ Implementation-defined: an enumerated type is compatible with `int`
 namespace safecc.Front.Elab
 
 open safecc.C
-
-/-- An elaborated expression: a core expression and its type. For an
-lvalue (`lv`), the core expression designates the object and `const` and
-`volatile` are the qualifiers of its type. For a function designator
-(`fn`), the core expression is the function's address and `t` the
-function type. `nullVoid` marks a null pointer constant of type `void *`
-(§6.3.2.3p3). `temp` marks a member of a structure value that is not an
-lvalue (§6.5.2.3p3): the core expression designates it in a temporary
-object (§6.2.4p8), but it is no lvalue for `&` or assignment. -/
-structure EV where
-  e : Expr
-  t : CType
-  lv : Bool := false
-  const : Bool := false
-  volatile : Bool := false
-  fn : Bool := false
-  nullVoid : Bool := false
-  temp : Bool := false
-  deriving Inhabited
-
-/-- The value of a core expression, if it is a constant expression. -/
-def cval (e : Expr) : E (Option CVal) := do
-  let s ← get
-  return constVal s.dm s.tenv (fun x => s.isGlobalName x) e
-
-/-- The value of an expression that is an integer constant expression. -/
-def intConstOf (v : EV) : E (Option Int) := do
-  if v.lv || v.fn || !isInt v.t then return none
-  match ← cval v.e with
-  | some (.int _ x) => return some x
-  | _ => return none
-
-/-- Whether an expression is a null pointer constant (§6.3.2.3p3). -/
-def isNullConst (v : EV) : E Bool := do
-  if v.nullVoid then return true
-  return (← intConstOf v) == some 0
-
-/-- Lvalue conversion, array-to-pointer conversion and
-function-to-pointer conversion (§6.3.2.1p2–p4). -/
-def rval (v : EV) : E EV := do
-  if v.fn then return { e := v.e, t := .pointer {} v.t }
-  if !v.lv then return v
-  match v.t with
-  | .array elem _ =>
-    return { e := .decay v.e, t := .pointer { const := v.const, volatile := v.volatile } elem }
-  | .int k => return { e := if v.volatile then .vload k v.e else .load v.t v.e, t := v.t }
-  | .pointer .. | .composite .. =>
-    if v.volatile then err "volatile objects that are not of integer type are not supported"
-    if !(← isComplete v.t) then err s!"an object of the incomplete type {v.t} has no value"
-    if ← hasVolatileMember v.t then
-      err s!"the value of an object of type {v.t}, which has a volatile member, is not supported"
-    return { e := .load v.t v.e, t := v.t }
-  | .float _ => err "floating-point values are not supported"
-  | _ => err s!"an object of type {v.t} has no value"
-
-/-- An integer expression converted to kind `k` (§6.3.1.3). -/
-def toKind (k : IntKind) (v : EV) : Expr :=
-  if v.t == .int k then v.e else .cast v.t (.int k) v.e
-
-def kindOf (v : EV) (what : String) : E IntKind :=
-  match v.t with
-  | .int k => pure k
-  | t => err s!"{what} has type {t}, not an integer type"
-
-/-- Whether two types are compatible (§6.2.7), as far as the core types
-tell: the same type, or arrays of compatible elements one of which has no
-known size. -/
-def compatible : CType → CType → Bool
-  | .array a n, .array b m => (n == m || n == 0 || m == 0) && compatible a b
-  | .pointer q a, .pointer r b => q == r && compatible a b
-  | a, b => a == b
-
-/-- Conversion as if by assignment to an object of type `dst`
-(§6.5.16.1p1–p2), of an expression that is not an lvalue. -/
-def convertTo (dst : CType) (v : EV) (what : String) : E Expr := do
-  match dst, v.t with
-  | .int k, .int _ => return toKind k v
-  | .int .bool, .pointer .. => return .cast v.t dst v.e
-  | .pointer q a, .pointer r b =>
-    -- a null pointer constant converts to any pointer type (§6.3.2.3p3)
-    if v.nullVoid then return .nullPtr dst
-    -- compatible types, or a pointer to an object type and a pointer to void
-    if !(compatible a b || (a == .void && !isFunc b) || (b == .void && !isFunc a)) then
-      err s!"{what}: the pointer types {v.t} and {dst} are not compatible (C17 6.5.16.1p1)"
-    if (r.const && !q.const) || (r.volatile && !q.volatile) then
-      err s!"{what}: the conversion from {v.t} to {dst} discards qualifiers (C17 6.5.16.1p1)"
-    return if v.t == dst then v.e else .cast v.t dst v.e
-  | .pointer .., .int _ =>
-    if ← isNullConst v then return .nullPtr dst
-    else err s!"{what}: an integer is converted to the pointer type {dst} without a cast"
-  | .composite k tag, .composite k' tag' =>
-    if k == k' && tag == tag' then return v.e
-    else err s!"{what}: the types {v.t} and {dst} are not compatible"
-  | _, _ => err s!"{what}: a value of type {v.t} is not converted to {dst} (C17 6.5.16.1p1)"
-
-/-- The type specifiers of §6.7.2p2 that are keywords, counted. -/
-structure PrimCount where
-  void : Nat := 0
-  char : Nat := 0
-  short : Nat := 0
-  int : Nat := 0
-  long : Nat := 0
-  signed : Nat := 0
-  unsigned : Nat := 0
-  bool : Nat := 0
-  float : Nat := 0
-  double : Nat := 0
-  other : Nat := 0
-
-def PrimCount.add (c : PrimCount) : String → PrimCount
-  | "void" => { c with void := c.void + 1 }
-  | "char" => { c with char := c.char + 1 }
-  | "short" => { c with short := c.short + 1 }
-  | "int" => { c with int := c.int + 1 }
-  | "long" => { c with long := c.long + 1 }
-  | "signed" => { c with signed := c.signed + 1 }
-  | "unsigned" => { c with unsigned := c.unsigned + 1 }
-  | "_Bool" => { c with bool := c.bool + 1 }
-  | "float" => { c with float := c.float + 1 }
-  | "double" => { c with double := c.double + 1 }
-  | _ => { c with other := c.other + 1 }
-
-def PrimCount.total (c : PrimCount) : Nat :=
-  c.void + c.char + c.short + c.int + c.long + c.signed + c.unsigned + c.bool + c.float +
-    c.double + c.other
-
-/-- The type a multiset of type specifier keywords names (§6.7.2p2). -/
-def PrimCount.type (c : PrimCount) : Except String CType :=
-  let u := c.unsigned == 1
-  let signOk := c.signed + c.unsigned ≤ 1
-  if c.other > 0 then .error "complex types are not supported"
-  else if c.void == 1 && c.total == 1 then .ok .void
-  else if c.bool == 1 && c.total == 1 then .ok (.int .bool)
-  else if c.float == 1 && c.total == 1 then .ok (.float .float)
-  else if c.double == 1 && c.total == 1 then .ok (.float .double)
-  else if c.double == 1 && c.long == 1 && c.total == 2 then .ok (.float .longDouble)
-  else if c.void > 0 || c.bool > 0 || c.float > 0 || c.double > 0 || !signOk || c.int > 1 then
-    .error "an invalid combination of type specifiers (C17 6.7.2p2)"
-  else if c.char == 1 && c.short + c.int + c.long == 0 then
-    .ok (.int (if u then .uchar else if c.signed == 1 then .schar else .char))
-  else if c.char > 0 then .error "an invalid combination of type specifiers (C17 6.7.2p2)"
-  else if c.short == 1 && c.long == 0 then .ok (.int (if u then .ushort else .short))
-  else if c.short > 0 then .error "an invalid combination of type specifiers (C17 6.7.2p2)"
-  else if c.long == 0 then .ok (.int (if u then .uint else .int))
-  else if c.long == 1 then .ok (.int (if u then .ulong else .long))
-  else if c.long == 2 then .ok (.int (if u then .ullong else .llong))
-  else .error "an invalid combination of type specifiers (C17 6.7.2p2)"
-
-/-- What declaration specifiers say (§6.7): the type, the storage-class
-specifier if any, and the function specifiers. -/
-structure SpecInfo where
-  ty : QType
-  storage : Option String := none
-  isInline : Bool := false
-  noreturn : Bool := false
-
-/-- An elaborated declarator: the identifier, if any, its type, and, if
-the identifier is declared as a function, its parameters. -/
-structure DeclInfo where
-  name : Option String
-  ty : QType
-  params : Option (List (Option String × QType)) := none
-
-/-- A new tag for the core program, for the source tag `x`. -/
-def newCoreTag (x : String) : E String := do
-  let s ← get
-  let c := freshName x (fun c => s.coreTags.contains c) (s.coreTags.length + 1) 0
-  set { s with coreTags := c :: s.coreTags }
-  return c
-
-/-- The member `f` of a structure or union type: its type. -/
-def memberType (k : CompositeKind) (tag f : String) : E CType := do
-  match memberOffset? (← get).tenv k tag f with
-  | some (_, t) => return t
-  | none =>
-    if ((← get).tenv.find? k tag).isNone then err s!"the type {CType.composite k tag} is incomplete"
-    else err s!"{CType.composite k tag} has no member '{f}'"
-
-/-- The parameter type for a declared type (§6.7.6.3p7–p8): an array
-becomes a pointer to its element, a function a pointer to it. -/
-def adjustParam (t : QType) : QType :=
-  match t.ty with
-  | .array elem _ => { ty := .pointer { const := t.const, volatile := t.volatile } elem }
-  | .function .. => { ty := .pointer {} t.ty }
-  | _ => t
-
-def arithOp : Ast.BinOp → Option DataModel.ArithOp
-  | .mul => some .mul | .div => some .div | .rem => some .rem | .add => some .add
-  | .sub => some .sub | .shl => some .shl | .shr => some .shr | .band => some .band
-  | .bxor => some .bxor | .bor => some .bor
-  | _ => none
-
-def cmpOp : Ast.BinOp → Option DataModel.CmpOp
-  | .lt => some .lt | .gt => some .gt | .le => some .le | .ge => some .ge
-  | .eq => some .eq | .ne => some .ne
-  | _ => none
-
-def assignArith : String → Option DataModel.ArithOp
-  | "*=" => some .mul | "/=" => some .div | "%=" => some .rem | "+=" => some .add
-  | "-=" => some .sub | "<<=" => some .shl | ">>=" => some .shr | "&=" => some .band
-  | "^=" => some .bxor | "|=" => some .bor
-  | _ => none
-
-/-- An integer operator on two integer operands (§6.5.5 to §6.5.12): the
-usual arithmetic conversions, or for a shift the promotions of each
-operand (§6.5.7p3). -/
-def intBinop (op : DataModel.ArithOp) (a b : EV) : E EV := do
-  let dm := (← get).dm
-  let ka ← kindOf a "an operand"
-  let kb ← kindOf b "an operand"
-  if op.isShift then
-    let k := dm.promote ka
-    return { e := .binop op k (toKind k a) (toKind (dm.promote kb) b), t := .int k }
-  else
-    let k := dm.commonKind ka kb
-    return { e := .binop op k (toKind k a) (toKind k b), t := .int k }
-
-/-- The element type of a pointer for arithmetic: a complete object type
-(§6.5.6p2–p3). -/
-def elemOf (v : EV) : E CType := do
-  match v.t with
-  | .pointer _ t =>
-    if !(← isComplete t) then err s!"arithmetic on a pointer to the incomplete type {t}"
-    return t
-  | t => err s!"expected a pointer, not {t}"
-
-/-- `p + n` or `p - n` for a pointer `p` (§6.5.6p8). For `-`, the integer
-is negated in `ptrdiff_t`: where that overflows, `p - n` is undefined as
-well. -/
-def ptrPlus (p n : EV) (neg : Bool) : E EV := do
-  let elem ← elemOf p
-  let _ ← kindOf n "the integer operand"
-  let pd := ptrdiffKind (← get).dm
-  let n' := if neg then .unop .neg pd (toKind pd n) else n.e
-  return { e := .ptrAdd elem p.e n', t := p.t }
-
-/-- `a + b` (§6.5.6). -/
-def addEV (a b : EV) : E EV := do
-  match a.t, b.t with
-  | .int _, .int _ => intBinop .add a b
-  | .pointer .., .int _ => ptrPlus a b false
-  | .int _, .pointer .. => ptrPlus b a false
-  | _, _ => err s!"invalid operands of +: {a.t} and {b.t}"
-
-/-- `*p` for a pointer value `p` (§6.5.3.2p4). -/
-def derefEV (p : EV) : E EV := do
-  match p.t with
-  | .pointer q t =>
-    if isFunc t then return { e := p.e, t := t, fn := true }
-    if t == .void then err "a pointer to void is dereferenced"
-    return { e := .deref p.e, t := t, lv := true, const := q.const, volatile := q.volatile }
-  | t => err s!"the operand of * has type {t}, not a pointer type"
-
-/-- A comparison (§6.5.8, §6.5.9). -/
-def cmpEV (op : DataModel.CmpOp) (a b : EV) : E EV := do
-  let eq := op == .eq || op == .ne
-  match a.t, b.t with
-  | .int ka, .int kb =>
-    let k := (← get).dm.commonKind ka kb
-    return { e := .cmp op k (toKind k a) (toKind k b), t := tInt }
-  | .pointer _ ta, .pointer _ tb =>
-    -- §6.5.8p2: pointers to compatible object types; §6.5.9p2: to compatible
-    -- types, or one to an object type and one to void, or one a null
-    -- pointer constant
-    let ok := if eq then
-        compatible ta tb || (ta == .void && !isFunc tb) || (tb == .void && !isFunc ta) ||
-          a.nullVoid || b.nullVoid
-      else compatible ta tb && !isFunc ta
-    if ok then return { e := .ptrCmp op a.e b.e, t := tInt }
-    else err s!"comparison of the pointer types {a.t} and {b.t} (C17 6.5.8p2, 6.5.9p2)"
-  | .pointer .., .int _ =>
-    if eq && (← isNullConst b) then return { e := .ptrCmp op a.e (.nullPtr a.t), t := tInt }
-    else err "comparison of a pointer and an integer"
-  | .int _, .pointer .. =>
-    if eq && (← isNullConst a) then return { e := .ptrCmp op (.nullPtr b.t) b.e, t := tInt }
-    else err "comparison of an integer and a pointer"
-  | _, _ => err s!"invalid operands of a comparison: {a.t} and {b.t}"
-
-def requireScalar (v : EV) (what : String) : E Unit :=
-  if v.t.isScalar then pure () else err s!"{what} has type {v.t}, not a scalar type"
-
-/-- Check that an lvalue can be assigned to (§6.3.2.1p1, §6.5.16p2). -/
-def requireModifiable (v : EV) : E Unit := do
-  if !v.lv || v.temp then err "the left operand of an assignment is not an lvalue (C17 6.5.16p2)"
-  if v.const then err "assignment to an object of const-qualified type (C17 6.5.16p2)"
-  match v.t with
-  | .array .. => err "assignment to an array (C17 6.5.16p2)"
-  | _ => pure ()
-  if !(← isComplete v.t) then err s!"assignment to an object of the incomplete type {v.t}"
-  if ← hasConstMember v.t then
-    err s!"assignment to an object of type {v.t}, which has a const member (C17 6.5.16p2)"
-
-/-- Simple assignment of a converted value (§6.5.16.1). -/
-def assignEV (l : EV) (r : Expr) : E EV := do
-  match l.t with
-  | .int k => return { e := if l.volatile then .vstore k l.e r else .assign l.t l.e r, t := l.t }
-  | _ =>
-    if l.volatile then err "volatile objects that are not of integer type are not supported"
-    return { e := .assign l.t l.e r, t := l.t }
-
-/-- A new object of the current function for a value the elaborator has
-to keep: declared in the innermost block. -/
-def tempVar (t : CType) : E Ident := do
-  let c ← localName "tmp"
-  let s ← get
-  match s.blocks with
-  | b :: bs => set { s with blocks := (b ++ [(c, t)]) :: bs }
-  | [] => err "an expression that needs a temporary object outside a function"
-  return c
-
-/-- Whether evaluating a core lvalue twice is the same as evaluating it
-once: it names an object, or a member of one. -/
-def simpleLv : Expr → Bool
-  | .var _ => true
-  | .member e _ _ _ => simpleLv e
-  | _ => false
-
-/-- `l op= r`, `++` and `--` for a volatile object of integer kind `lk`
-(§6.5.16.2p3): `l` is evaluated once, the object is read once and written
-once (§6.7.3p7). The address of `l` is kept in a temporary object if `l`
-is not simple, and so is the value read, for the result of the postfix
-operators (§6.5.2.4p2). -/
-def volatileOpEV (op : DataModel.ArithOp) (post : Bool) (lk : IntKind) (l r : EV) : E EV := do
-  let dm := (← get).dm
-  let rk ← kindOf r "the right operand"
-  let pt : CType := .pointer { volatile := true } l.t
-  let (pre, lv) ← (if simpleLv l.e then pure (none, l.e) else do
-    let c ← tempVar pt
-    pure (some (Expr.assign pt (.var c) (.addrOf l.e)), Expr.deref (.load pt (.var c)))
-    : E (Option Expr × Expr))
-  let old ← tempVar l.t
-  let cur : EV := { e := .load l.t (.var old), t := l.t }
-  let val : EV :=
-    if op.isShift then
-      let k := dm.promote lk
-      { e := .binop op k (toKind k cur) (toKind (dm.promote rk) r), t := .int k }
-    else
-      let k := dm.commonKind lk rk
-      { e := .binop op k (toKind k cur) (toKind k r), t := .int k }
-  let read := Expr.assign l.t (.var old) (.vload lk lv)
-  let write := Expr.vstore lk lv (toKind lk val)
-  let body := if post then Expr.comma read (.comma write cur.e) else .comma read write
-  return { e := match pre with
-                | some a => .comma a body
-                | none => body,
-           t := l.t }
-
-/-- `l op= r` (§6.5.16.2), and `++` and `--` with `r` 1 (§6.5.2.4,
-§6.5.3.1): `post` gives the value before the assignment. -/
-def assignOpEV (op : DataModel.ArithOp) (post : Bool) (l r : EV) : E EV := do
-  requireModifiable l
-  let dm := (← get).dm
-  match l.t with
-  | .int lk =>
-    if l.volatile then return ← volatileOpEV op post lk l r
-    let rk ← kindOf r "the right operand"
-    if op.isShift then
-      return { e := .assignOp lk op (dm.promote lk) post l.e (toKind (dm.promote rk) r), t := l.t }
-    else
-      let ck := dm.commonKind lk rk
-      return { e := .assignOp lk op ck post l.e (toKind ck r), t := l.t }
-  | .pointer _ elem =>
-    if l.volatile then err "volatile objects that are not of integer type are not supported"
-    if op != .add && op != .sub then err "invalid compound assignment to a pointer"
-    if !(← isComplete elem) then err s!"arithmetic on a pointer to the incomplete type {elem}"
-    let _ ← kindOf r "the right operand"
-    let pd := ptrdiffKind dm
-    let n := if op == .sub then .unop .neg pd (toKind pd r) else r.e
-    return { e := .ptrAssignAdd elem post l.e n, t := l.t }
-  | t => err s!"invalid compound assignment to an object of type {t}"
-
-/-- The characters of a string literal token, for a message. -/
-def strText : Token → String
-  | .str _ vs => String.ofList (vs.map fun v => Char.ofNat v)
-  | _ => ""
 
 mutual
 /-- The type declaration specifiers or a specifier-qualifier list give
@@ -521,12 +144,28 @@ def elabStruct : Nat → Bool → Option String → List Ast.StructDecl → E CT
           pure core
       | none => newCoreTag "anon" : E String)
     let mut ms : List Member := []
+    -- the names of the members, with those of anonymous structures and unions
+    let mut names : List String := []
     for m in members do
       match m with
       | .assert e msg => elabAssert n e msg
       | .field ss ds =>
         let info ← elabSpecs n ss
-        if ds.isEmpty then err "anonymous structure and union members are not supported"
+        if ds.isEmpty then
+          -- §6.7.2.1p13: an anonymous structure or union, a member that the
+          -- core type names `.i`; its members are members of this type
+          let anon : Ast.Spec → Bool
+            | .su _ none _ => true
+            | _ => false
+          if !ss.any anon then err "a member declaration that declares no member (C17 6.7.2.1p2)"
+          let x := s!".{ms.length}"
+          for f in memberNames (← get).tenv fuel info.ty.ty do
+            if names.contains f then err s!"the member '{f}' is declared twice (C17 6.7.2.1p13)"
+            names := f :: names
+          if info.ty.const || info.ty.volatile then
+            modify fun s => { s with memberQuals :=
+              ((kind, core, x), info.ty.const, info.ty.volatile) :: s.memberQuals }
+          ms := ms ++ [{ name := x, ty := info.ty.ty }]
         for d in ds do
           match d with
           | .mk _ (some _) => err "bit-fields are not supported"
@@ -535,7 +174,8 @@ def elabStruct : Nat → Bool → Option String → List Ast.StructDecl → E CT
             match di.name with
             | none => err "a member without a name"
             | some x =>
-              if ms.any (·.name == x) then err s!"the member '{x}' is declared twice (C17 6.7.2.1p13)"
+              if names.contains x then err s!"the member '{x}' is declared twice (C17 6.7.2.1p13)"
+              names := x :: names
               if !(← isComplete di.ty.ty) then
                 err s!"the member '{x}' has the incomplete or function type {di.ty.ty} \
                   (C17 6.7.2.1p3; flexible array members are not supported)"
@@ -704,21 +344,99 @@ def elabExpr : Nat → Ast.Expr → E EV
           pure { e := .deref (.comma (.assign v.t (.var c) v.e) (.addrOf (.var c))), t := v.t,
                  lv := true, temp := true }
         | _, _ => pure v : E EV)
-      match v.t with
-      | .composite k tag =>
-        let t ← memberType k tag f
-        -- the member has the qualifiers of the structure too (§6.5.2.3p3)
-        let (c, vol) ← memberQual k tag f
-        return { e := .member v.e k tag f, t := t, lv := true, const := v.const || c,
-                 volatile := v.volatile || vol, temp := v.temp }
-      | t => err s!"a member of an expression of type {t}, not a structure or union (C17 6.5.2.3p1)"
+      selectMember v f
     | .postfix dec e =>
       let l ← elabExpr n e
       assignOpEV (if dec then .sub else .add) true l { e := .intConst .int 1, t := tInt }
     | .prefix dec e =>
       let l ← elabExpr n e
       assignOpEV (if dec then .sub else .add) false l { e := .intConst .int 1, t := tInt }
-    | .compound .. => err "compound literals are not supported"
+    | .generic c assocs =>
+      -- §6.5.1.1p3: the controlling expression is not evaluated, and neither
+      -- are the expressions that are not selected: what they would add to the
+      -- program is dropped
+      let s0 ← get
+      let cv ← elabExpr n c
+      modify fun s => { s with objs := s0.objs, refs := s0.refs, blocks := s0.blocks }
+      -- §6.5.1.1p2: its type after lvalue conversion, array-to-pointer and
+      -- function-to-pointer conversion
+      let ct : CType :=
+        if cv.fn then .pointer {} cv.t
+        else match cv.lv, cv.t with
+          | true, .array elem _ => .pointer { const := cv.const, volatile := cv.volatile } elem
+          | _, t => t
+      let mut seen : List QType := []
+      let mut types : List (Option QType) := []
+      for a in assocs do
+        let .mk tn _ := a
+        match tn with
+        | some tn =>
+          let t ← elabTypeName n tn
+          if isFunc t.ty || !(← isComplete t.ty) then
+            err s!"the type {t.ty} in a generic association is not a complete object type \
+              (C17 6.5.1.1p2)"
+          if seen.any fun u => u.const == t.const && u.volatile == t.volatile &&
+              compatible u.ty t.ty then
+            err s!"two generic associations with compatible types: {t.ty} (C17 6.5.1.1p2)"
+          seen := t :: seen
+          types := types ++ [some t]
+        | none =>
+          if types.any (·.isNone) then err "two default generic associations (C17 6.5.1.1p2)"
+          types := types ++ [none]
+      -- the association of the compatible type, or else the default one
+      let fits (t : Option QType) : Bool := match t with
+        | some t => !t.const && !t.volatile && compatible t.ty ct
+        | none => false
+      let sel := match types.findIdx? fits with
+        | some i => some i
+        | none => types.findIdx? (·.isNone)
+      let mut result : Option EV := none
+      let mut i := 0
+      for a in assocs do
+        let .mk _ e := a
+        let s1 ← get
+        let v ← elabExpr n e
+        if sel == some i then result := some v
+        else modify fun s => { s with objs := s1.objs, refs := s1.refs, blocks := s1.blocks }
+        i := i + 1
+      match result with
+      | some v => return v
+      | none =>
+        err s!"no generic association for the type {ct} of the controlling expression \
+          (C17 6.5.1.1p2)"
+    | .compound tn items comma =>
+      -- §6.5.2.5: an unnamed object that the initializer list initializes
+      let t ← elabTypeName n tn
+      if isFunc t.ty then err "a compound literal of a function type (C17 6.5.2.5p1)"
+      let unknown := match t.ty with
+        | .array _ 0 => true
+        | _ => false
+      if !unknown && !(← isComplete t.ty) then
+        err s!"a compound literal of the incomplete type {t.ty} (C17 6.5.2.5p1)"
+      if (← get).blocks.isEmpty then
+        -- outside the body of a function: static storage duration (§6.5.2.5p5),
+        -- and the initializers are constant expressions (§6.5.2.5p3)
+        let name ← globalName ".lit"
+        modify fun s => { s with objs := s.objs.push { name := name, ty := t, tentative := true } }
+        let (leaves, used) ← initObject n t.ty 0 (.var name) (.list items comma)
+        let (inits, ty) ← staticItems t leaves used
+        modify fun s => { s with objs := s.objs.map fun o =>
+          if o.name == name then { o with ty := { t with ty := ty }, init := some inits,
+                                          tentative := false } else o }
+        noteRef name
+        return { e := .var name, t := ty, lv := true, const := t.const, volatile := t.volatile }
+      else
+        -- in a function: automatic storage duration of the enclosing block
+        -- (§6.5.2.5p5), initialized each time the literal is evaluated
+        let c ← localName "lit"
+        let (leaves, used) ← initObject n t.ty 0 (.var c) (.list items comma)
+        let (stores, ty) ← autoStores t (.var c) leaves used
+        modify fun s =>
+          match s.blocks with
+          | b :: bs => { s with blocks := (b ++ [(c, ty)]) :: bs }
+          | [] => s
+        let e := stores.foldr (fun st acc => Expr.comma st acc) (.addrOf (.var c))
+        return { e := .deref e, t := ty, lv := true, const := t.const, volatile := t.volatile }
     | .unary "&" e =>
       let v ← elabExpr n e
       if v.fn then return { e := v.e, t := .pointer {} v.t }
@@ -742,7 +460,7 @@ def elabExpr : Nat → Ast.Expr → E EV
       -- program (a string literal's array) is dropped
       let s0 ← get
       let v ← elabExpr n e
-      modify fun s => { s with objs := s0.objs, refs := s0.refs }
+      modify fun s => { s with objs := s0.objs, refs := s0.refs, blocks := s0.blocks }
       if v.fn then err "sizeof a function (C17 6.5.3.4p1)"
       return { e := .intConst (sizeKind dm) (← sizeOf v.t), t := .int (sizeKind dm) }
     | .sizeofT t =>
@@ -837,9 +555,138 @@ def elabExpr : Nat → Ast.Expr → E EV
       let a ← rval (← elabExpr n a)
       let b ← rval (← elabExpr n b)
       return { e := .comma a.e b.e, t := b.t }
-end
 
-/-- Fuel for the recursion on syntax trees: more than their depth. -/
-def fuel : Nat := 100000
+/-- The leaves of the initializer `i` for the object of type `t` at
+`off`. For an array of unknown size, also its number of elements. -/
+def initObject : Nat → CType → Nat → Expr → Ast.Init → E (List Leaf × Nat)
+  | 0, _, _, _, _ => err "elaboration: out of fuel"
+  | n + 1, t, off, lv, i => do
+    match t, i with
+    | .array (.int e) len, .expr x =>
+      match asString x with
+      | some (k, vs) =>
+        if !stringFits (← get).dm k e then err "a string literal of the wrong kind for the array"
+        stringLeaves e len off lv vs
+      | none => err "an array is initialized with an expression (C17 6.7.9p16)"
+    | .array (.int e) len, .list [.mk [] (.expr x)] _ =>
+      -- a string literal in braces (§6.7.9p14), or a list of one element
+      match asString x with
+      | some (k, vs) =>
+        if stringFits (← get).dm k e then stringLeaves e len off lv vs
+        else err "a string literal of the wrong kind for the array"
+      | none =>
+        let (ls, _, used) ← initList n t off lv [.mk [] (.expr x)] true true
+        return (ls, used)
+    | .array .., .expr _ => err "an array is initialized with an expression (C17 6.7.9p16)"
+    | .composite .., .expr x =>
+      let v ← rval (← elabExpr n x)
+      return ([{ off := off, ty := t, lv := lv, val := ← convertTo t v "initialization" }], 0)
+    | .array .., .list items _ | .composite .., .list items _ =>
+      let (ls, rest, used) ← initList n t off lv items true true
+      if !rest.isEmpty then err "too many initializers (C17 6.7.9p2)"
+      return (ls, used)
+    | _, .expr x =>
+      let v ← rval (← elabExpr n x)
+      return ([{ off := off, ty := t, lv := lv, val := ← convertTo t v "initialization" }], 0)
+    | _, .list [.mk [] i'] _ => initObject n t off lv i'   -- a scalar in braces (§6.7.9p11)
+    | _, .list .. => err "a scalar is initialized with a list of several initializers (C17 6.7.9p11)"
+
+/-- The leaves of the initializers `items` for the subobjects of the
+aggregate or union of type `t` at `off`, from subobject 0 on
+(§6.7.9p17–p22). `braced` says that the list has its own braces: then a
+designator is for this aggregate. Without, the list was started by an
+initializer of an enclosing list (§6.7.9p20) and takes only as many
+initializers as the aggregate has subobjects; `first` then says that a
+designator of the first item is for this aggregate. Returns the
+initializers left over, and the number of elements used. -/
+def initList : Nat → CType → Nat → Expr → List Ast.InitItem → Bool → Bool →
+    E (List Leaf × List Ast.InitItem × Nat)
+  | 0, _, _, _, _, _, _ => err "elaboration: out of fuel"
+  | n + 1, t, off, lv, items, braced, first => do
+    let count ← subCount t
+    let unbounded := isIncompleteArray t
+    initItems n t off lv items braced first 0 0 count unbounded []
+
+/-- The loop of `initList`: `idx` is the next subobject, `used` the
+number of elements so far. -/
+def initItems : Nat → CType → Nat → Expr → List Ast.InitItem → Bool → Bool → Nat → Nat → Nat →
+    Bool → List Leaf → E (List Leaf × List Ast.InitItem × Nat)
+  | 0, _, _, _, _, _, _, _, _, _, _, _ => err "elaboration: out of fuel"
+  | _, _, _, _, [], _, _, _, used, _, _, acc => return (acc, [], used)
+  | n + 1, t, off, lv, .mk desig i :: rest, braced, first, idx, used, count, unbounded, acc => do
+    -- a designator belongs to the innermost list with braces
+    if !desig.isEmpty && !(braced || first) then return (acc, .mk desig i :: rest, used)
+    let (idx, desig') ← (match desig with
+      | [] => pure (idx, [])
+      | .index e :: ds => do
+        match t with
+        | .array .. =>
+          let (_, v) ← elabICE n e "an array designator"
+          if v < 0 then err "a negative array designator (C17 6.7.9p6)"
+          pure (v.toNat, ds)
+        | _ => err "an array designator for an object that is not an array (C17 6.7.9p6)"
+      | .field f :: ds => do
+        match t with
+        | .composite k tag =>
+          match (← get).tenv.find? k tag with
+          | some ci =>
+            -- a member of an anonymous structure or union is designated
+            -- through it (§6.7.2.1p13)
+            match memberPath (← get).tenv fuel k tag f with
+            | some (g :: path) =>
+              match ci.decl.members.findIdx? (·.name == g) with
+              | some j => pure (j, path.map Ast.Designator.field ++ ds)
+              | none => err "elaboration: no such member"
+            | _ => err s!"a designator for '{f}', which is no member of {t} (C17 6.7.9p7)"
+          | none => err s!"an initializer for the incomplete type {t}"
+        | _ => err "a member designator for an object that is not a structure or union (C17 6.7.9p7)"
+      : E (Nat × List Ast.Designator))
+    -- a union takes one initializer, for its first member or a designated one
+    let isUnion := match t with
+      | .composite .union _ => true
+      | _ => false
+    let full := if isUnion then desig.isEmpty && idx ≥ 1 else !unbounded && idx ≥ count
+    if full then
+      if !desig.isEmpty then err "a designator for no subobject of the object (C17 6.7.9p6)"
+      else if braced then err "too many initializers (C17 6.7.9p2)"
+      else return (acc, .mk desig i :: rest, used)
+    let (soff, sty, slv) ← subObject t off lv idx
+    let acc := if isUnion then acc ++ [{ off := off, ty := t, lv := lv, val := lv, pick := some idx }]
+      else acc
+    let scalarOrWhole (x : Ast.Expr) : E Bool := do
+      -- whether the expression initializes the subobject as a whole
+      match sty with
+      | .array (.int _) _ => return (asString x).isSome
+      | .array .. => return false
+      | .composite .. =>
+        let s0 ← get
+        let v ← rval (← elabExpr n x)
+        set s0
+        return v.t == sty
+      | _ => return true
+    if !desig'.isEmpty then
+      -- the rest of the designator list is for the subobject (§6.7.9p18)
+      let (ls, rest', _) ← initList n sty soff slv (.mk desig' i :: rest) false true
+      initItems n t off lv rest' braced false (idx + 1) (max used (idx + 1)) count unbounded
+        (acc ++ ls)
+    else
+      match i with
+      | .list .. =>
+        let (ls, _) ← initObject n sty soff slv i
+        initItems n t off lv rest braced false (idx + 1) (max used (idx + 1)) count unbounded
+          (acc ++ ls)
+      | .expr x =>
+        if ← scalarOrWhole x then
+          let (ls, _) ← initObject n sty soff slv i
+          initItems n t off lv rest braced false (idx + 1) (max used (idx + 1)) count unbounded
+            (acc ++ ls)
+        else
+          -- braces are elided: the subobject takes the initializers it needs (§6.7.9p20)
+          let (ls, rest', _) ← initList n sty soff slv (.mk [] i :: rest) false false
+          if rest'.length ≥ (rest.length + 1) then
+            err s!"an initializer of the wrong type for a subobject of type {sty}"
+          initItems n t off lv rest' braced false (idx + 1) (max used (idx + 1)) count unbounded
+            (acc ++ ls)
+end
 
 end safecc.Front.Elab

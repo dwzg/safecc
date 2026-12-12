@@ -30,9 +30,9 @@ of C17 Annex A.2 (`safecc.Front.Grammar`).
   never fails on the parser's results, and that the parser accepts the
   programs it should, is tested (`safecc_tests/Parse.lean`).
 
-Not accepted yet (a syntax error says so): generic selections, `_Atomic (
-type-name )`, `static` and `*` in array declarators, identifier lists and declaration lists (functions without prototype,
-except `()`).
+Not accepted yet (a syntax error says so): `_Atomic ( type-name )`,
+`static` and `*` in array declarators, identifier lists and declaration
+lists (functions without prototype, except `()`).
 -/
 
 namespace safecc.Front.Parse
@@ -61,6 +61,11 @@ def advance : P Unit :=
     match s.toks with
     | t :: ts => { s with toks := ts, last := t.line }
     | [] => s
+
+/-- The line of the next token. -/
+def line : P Nat := do
+  let s ← get
+  return (s.toks.head?.map (·.line)).getD s.last
 
 /-- A syntax error at the next token. -/
 def fail {α : Type} (msg : String) : P α := do
@@ -358,8 +363,24 @@ def primary : Nat → P Expr
         let e ← expr n
         expectP ")"
         return .paren e
-    | some (.kw "_Generic") => fail "generic selections are not supported"
+    | some (.kw "_Generic") =>
+      advance
+      expectP "("
+      let c ← assign n
+      expectP ","
+      let assocs ← genericAssocs n []
+      expectP ")"
+      return .generic c assocs
     | _ => fail "expected an expression"
+
+/-- `generic-assoc-list` (§6.5.1.1). -/
+def genericAssocs : Nat → List GenericAssoc → P (List GenericAssoc)
+  | 0, _ => throw "parse: out of fuel"
+  | n + 1, acc => do
+    let t ← if ← eatK "default" then pure none else some <$> typeName n
+    expectP ":"
+    let acc := acc ++ [.mk t (← assign n)]
+    if ← eatP "," then genericAssocs n acc else return acc
 
 /-- `type-name` (§6.7.7). -/
 def typeName : Nat → P TypeName
@@ -770,17 +791,19 @@ def blockItems : Nat → List BlockItem → P (List BlockItem)
   | 0, _ => throw "parse: out of fuel"
   | n + 1, acc => do
     if ← eatP "}" then return acc
-    else if ← declNext then blockItems n (acc ++ [.decl (← declaration n)])
-    else blockItems n (acc ++ [.stmt (← stmt n)])
+    let l ← line
+    if ← declNext then blockItems n (acc ++ [.decl l (← declaration n)])
+    else blockItems n (acc ++ [.stmt l (← stmt n)])
 end
 
 /-- `external-declaration` (§6.9). After the first declarator, a brace
 starts the body of a function definition (§6.9.1): its parameters are in
 scope in the body. -/
 def external (n : Nat) : P ExtDecl := do
-  if ← isK "_Static_assert" then return .decl (← declaration n)
+  let l ← line
+  if ← isK "_Static_assert" then return .decl l (← declaration n)
   let ss ← specs n true false []
-  if ← eatP ";" then return .decl (.decl ss [])
+  if ← eatP ";" then return .decl l (.decl ss [])
   let d ← declarator n .concrete
   if ← eatP "{" then
     match declName d with
@@ -792,8 +815,8 @@ def external (n : Nat) : P ExtDecl := do
         | some x => declare x false
         | none => pure ()
       blockItems n []
-    return .fn ss d body
-  else return .decl (.decl ss (← initDeclarators n (isTypedefDecl ss) d []))
+    return .fn l ss d body
+  else return .decl l (.decl ss (← initDeclarators n (isTypedefDecl ss) d []))
 
 /-- `translation-unit` (§6.9): external declarations to the end of the
 tokens. -/

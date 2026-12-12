@@ -26,8 +26,7 @@ Not every syntax tree stands for a derivation: for example `a + b` as the
 left operand of `*` without parentheses does not. `Tree.check` tells, and
 the parser checks its result with it.
 
-Constructs of Annex A.2 that have no syntax tree yet: generic selections
-(§6.5.1.1), `_Atomic ( type-name )` (§6.7.2.4), `static` and `*` in
+Constructs of Annex A.2 that have no syntax tree yet: `_Atomic ( type-name )` (§6.7.2.4), `static` and `*` in
 array declarators (§6.7.6.2), and
 identifier lists and declaration lists in function declarators and
 definitions (§6.7.6.3, §6.9.1), except the empty list `()`.
@@ -90,6 +89,8 @@ inductive Expr where
   | string (t : Token)
   /-- `( e )` (§6.5.1). -/
   | paren (e : Expr)
+  /-- `_Generic ( c , assocs )` (§6.5.1.1). -/
+  | generic (c : Expr) (assocs : List GenericAssoc)
   /-- `a [ i ]` (§6.5.2.1). -/
   | index (a i : Expr)
   /-- `f ( args )` (§6.5.2.2). -/
@@ -121,6 +122,11 @@ inductive Expr where
   | assign (op : String) (l r : Expr)
   /-- `a , b` (§6.5.17). -/
   | comma (a b : Expr)
+
+/-- A generic association (§6.5.1.1): a type name, or `default`, and an
+expression. -/
+inductive GenericAssoc where
+  | mk (t : Option TypeName) (e : Expr)
 
 /-- A type name (§6.7.7): a specifier-qualifier list and an abstract
 declarator, which may be empty. -/
@@ -264,19 +270,21 @@ inductive Stmt where
   /-- `return e ;`, or `return ;` (§6.8.6.4). -/
   | return (e : Option Expr)
 
-/-- A block item (§6.8.2). -/
+/-- A block item (§6.8.2), with the line of its first token, for
+messages. -/
 inductive BlockItem where
-  | decl (d : Decl)
-  | stmt (s : Stmt)
+  | decl (line : Nat) (d : Decl)
+  | stmt (line : Nat) (s : Stmt)
 end
 
 instance : Inhabited Stmt := ⟨.break⟩
 
 /-- An external declaration (§6.9): a function definition, with the block
-items of its body (§6.9.1), or a declaration. -/
+items of its body (§6.9.1), or a declaration; with the line of its first
+token, for messages. -/
 inductive ExtDecl where
-  | fn (specs : List Spec) (d : Declarator) (body : List BlockItem)
-  | decl (d : Decl)
+  | fn (line : Nat) (specs : List Spec) (d : Declarator) (body : List BlockItem)
+  | decl (line : Nat) (d : Decl)
 
 /-- A translation unit (§6.9). -/
 abbrev TransUnit := List ExtDecl
@@ -320,7 +328,7 @@ def lift (lo hi : Nat) (t : Tree) : Tree := liftN (hi - lo) hi t
 
 /-- The level of the production an expression is made by. -/
 def Expr.level : Expr → Nat
-  | .ident _ | .const _ | .string _ | .paren _ => 16
+  | .ident _ | .const _ | .string _ | .paren _ | .generic .. => 16
   | .index .. | .call .. | .member .. | .postfix .. | .compound .. => 15
   | .prefix .. | .unary .. | .sizeofE _ | .sizeofT _ | .alignofT _ => 14
   | .cast .. => 13
@@ -383,6 +391,10 @@ def Expr.raw : Expr → Tree
     .node .postfixExpression [lift 15 e.level e.raw, pt (if arrow then "->" else "."), idt f]
   | .postfix dec e =>
     .node .postfixExpression [lift 15 e.level e.raw, pt (if dec then "--" else "++")]
+  | .generic c assocs =>
+    .node .primaryExpression [.node .genericSelection
+      [kw "_Generic", pt "(", lift 1 c.level c.raw, pt ",",
+        leftList .genericAssocList [pt ","] (single (GenericAssoc.trees assocs)), pt ")"]]
   | .compound t items comma =>
     .node .postfixExpression ([pt "(", t.tree, pt ")", pt "{",
       leftList .initializerList [pt ","] (InitItem.trees items)] ++ optIf comma (pt ",") ++ [pt "}"])
@@ -404,6 +416,15 @@ def Expr.raw : Expr → Tree
     .node .assignmentExpression
       [lift 14 l.level l.raw, .node .assignmentOperator [pt op], lift 1 r.level r.raw]
   | .comma a b => .node .expression [lift 0 a.level a.raw, pt ",", lift 1 b.level b.raw]
+
+/-- `generic-association` (§6.5.1.1). -/
+def GenericAssoc.tree : GenericAssoc → Tree
+  | .mk (some t) e => .node .genericAssociation [t.tree, pt ":", lift 1 e.level e.raw]
+  | .mk .none e => .node .genericAssociation [kw "default", pt ":", lift 1 e.level e.raw]
+
+def GenericAssoc.trees : List GenericAssoc → List Tree
+  | [] => []
+  | a :: as => a.tree :: GenericAssoc.trees as
 
 /-- The derivations of expressions from the nonterminal of level `lvl`. -/
 def Expr.raws (lvl : Nat) : List Expr → List Tree
@@ -636,8 +657,8 @@ def Stmt.tree : Stmt → Tree
 
 /-- `block-item` (§6.8.2). -/
 def BlockItem.tree : BlockItem → Tree
-  | .decl d => .node .blockItem [d.tree]
-  | .stmt s => .node .blockItem [s.tree]
+  | .decl _ d => .node .blockItem [d.tree]
+  | .stmt _ s => .node .blockItem [s.tree]
 
 def BlockItem.trees : List BlockItem → List Tree
   | [] => []
@@ -652,10 +673,10 @@ end
 
 /-- `external-declaration` (§6.9). -/
 def ExtDecl.tree : ExtDecl → Tree
-  | .fn specs d body =>
+  | .fn _ specs d body =>
     .node .externalDeclaration [.node .functionDefinition
       [Spec.list .declarationSpecifiers specs, d.tree, BlockItem.block body]]
-  | .decl d => .node .externalDeclaration [d.tree]
+  | .decl _ d => .node .externalDeclaration [d.tree]
 
 /-- `translation-unit` (§6.9). -/
 def TransUnit.tree (tu : TransUnit) : Tree :=

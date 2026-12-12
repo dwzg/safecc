@@ -146,8 +146,8 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      `scripts/difftest-run.sh` (`safecc --parse FILE` prints the
      derivations), and `safecc_tests/Parse.lean` has the cases of the
      typedef rule and the syntax errors.
-   - *Not accepted yet.* Generic selections (§6.5.1.1), `_Atomic (
-     type-name )` (§6.7.2.4), `static` and `*` in array declarators
+   - *Not accepted yet.* `_Atomic ( type-name )` (§6.7.2.4), `static`
+     and `*` in array declarators
      (§6.7.6.2), identifier lists and declaration lists (functions
      without a prototype, §6.7.6.3, §6.9.1; `()` is accepted), and the
      built-ins of `<stdarg.h>`, which are not in the grammar.
@@ -193,16 +193,29 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
    - *Members of structure values* (§6.5.2.3p3). The value of a call, an
      assignment, `?:` or a comma is no lvalue; it is kept in a temporary
      object of the block (§6.2.4p8), and the member is read from there.
+   - *Compound literals* (§6.5.2.5). Outside a function the literal is
+     an object of the program with a constant initializer (`.lit.1`). In
+     a function it is an object of the enclosing block that the
+     initializer's assignments fill each time the literal is evaluated.
+   - *Generic selections* (§6.5.1.1). The association is chosen by the
+     type of the controlling expression after lvalue conversion; the
+     controlling expression and the other associations are checked and
+     then dropped, with what they would have added to the program.
+   - *Anonymous structures and unions* (§6.7.2.1p13) are members the
+     core type names `.i`; a member name is looked up through them, in
+     expressions and in designators.
+   - *Declarations in a block with `extern`* (§6.2.2p4) name the object
+     of the program; the objects of the function are kept clear of its
+     name.
    - *Not supported yet*, each an error and never a wrong program:
      floating-point values (the types can be named, for `sizeof` and
-     `max_align_t`), complex types, bit-fields, anonymous structure and
-     union members, flexible array members, variable length arrays,
-     compound literals, functions with a variable number of arguments or
-     without a prototype, the value as a whole of a structure with a
-     volatile member, volatile objects that are not integers, block-scope
-     `extern` objects, `_Alignas`, `_Atomic`, `_Thread_local`, `_Generic`
-     and character constants of several characters. An enumerated type
-     is `int` (§6.7.2.2p4).
+     `max_align_t`), complex types, bit-fields, flexible array members,
+     variable length arrays, functions with a variable number of
+     arguments or without a prototype, the value as a whole of a
+     structure with a volatile member, volatile objects that are not
+     integers, `_Alignas`, `_Atomic`, `_Thread_local` and character
+     constants of several characters. An enumerated type is `int`
+     (§6.7.2.2p4).
    - *What is trusted.* The elaborator defines the meaning of the surface
      syntax, clause by clause; no theorem relates it to a formal
      semantics of the surface language, since there is none here. It is
@@ -213,10 +226,13 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      `tests/Run/ub` (undefined behaviour the interpreter has to report)
      and `tests/Run/reject` (constraint violations that safecc, gcc and
      clang all have to reject).
-   - *Open.* Messages name the function, not the line: syntax trees
-     carry no positions yet. Diagnostics the standard asks for are
-     missing in places (§5.1.1.3): for example linkage conflicts
-     (§6.2.2p7) and `&` on a `register` object are accepted.
+   - *Messages* name the line of the block item or external declaration
+     and the function. Syntax trees carry the line there and nowhere
+     else: there is no column, and an error in a statement of several
+     lines is reported at its first line.
+   - *Open.* Diagnostics the standard asks for are missing in places
+     (§5.1.1.3): for example linkage conflicts (§6.2.2p7) and `&` on a
+     `register` object are accepted.
 6. **The compiler as one function** (`safecc.Compiler.compile`). Done.
    - `compile` runs passes 1 to 10 on a core program and gives the ELF
      executable, laid out as the differential tests did before. Its
@@ -253,7 +269,9 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
    `safecc.Compiler.compile` (`compile_correct`), `safecc FILE -o OUT`
    and `safecc --run FILE`, unit tests, and `tests/Run` in
    `scripts/difftest-run.sh`.
-5. Next: source positions in syntax trees and messages; the corpus of
-   `tests/Difftest` as C source; the parts of the language listed as not
-   supported, bit-fields and variable argument lists first; the open
-   proofs of phase 4; the speed of the interpreter and of the linker.
+5. Lines in messages, compound literals, generic selections, anonymous
+   structures and unions, declarations in a block with `extern`. Done.
+6. Next: the parts of the language listed as not supported, bit-fields
+   and variable argument lists first; the corpus of `tests/Difftest` as
+   C source; the open proofs of phase 4; the speed of the interpreter
+   and of the linker.

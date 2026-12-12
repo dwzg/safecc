@@ -117,6 +117,8 @@ import safecc.Front.Grammar
 import safecc.Front.Ast
 import safecc.Front.Parse
 import safecc.Front.Elab.Basic
+import safecc.Front.Elab.Conv
+import safecc.Front.Elab.Init
 import safecc.Front.Elab.Expr
 import safecc.Front.Elab.Stmt
 import safecc.Compiler.Registerise

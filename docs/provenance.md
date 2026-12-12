@@ -534,12 +534,13 @@ were written for this project. `clang -fsyntax-only` serves only to
 check that the test inputs are C.
 - **Added:** 2026-12-12.
 
-## Elaboration (`safecc/Front/Elab/Basic.lean`, `Expr.lean`, `Stmt.lean`)
+## Elaboration (`safecc/Front/Elab/Basic.lean`, `Conv.lean`, `Init.lean`, `Expr.lean`, `Stmt.lean`)
 
 The elaborator follows C17 clause 6, read from the working draft N2176:
 scopes, name spaces, linkage and storage duration (§6.2.1 to §6.2.4),
 compatible and composite types (§6.2.7), conversions (§6.3), constants
-(§6.4.4), expressions with their constraints (§6.5), constant expressions
+(§6.4.4), expressions with their constraints (§6.5; generic selections
+§6.5.1.1, compound literals §6.5.2.5), constant expressions
 (§6.6), declarations, declarators and type names (§6.7 to §6.7.8),
 initialization (§6.7.9), statements (§6.8) and external definitions
 (§6.9). Writing out every implicit conversion in a typed core language is

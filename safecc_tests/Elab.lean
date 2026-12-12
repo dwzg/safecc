@@ -65,7 +65,7 @@ def rejects (src frag : String) : Bool :=
 #guard val "int i = -1; unsigned u = 1; return (i < u) + 2 * (i < 1);" = "exit 2"
 #guard val "unsigned u = 0; return u - 1 == 4294967295u;" = "exit 1"
 #guard val "return (1 ? -1 : 1u) > 0;" = "exit 1"
-#guard val "_Bool b = 256; return b + (_Bool)0.5f;" = "error: in function 'main': floating constants are not supported"
+#guard val "_Bool b = 256; return b + (_Bool)0.5f;" = "error: line 1: in function 'main': floating constants are not supported"
 #guard val "_Bool b = 256; int x = 0; _Bool p = &x; return b + p;" = "exit 2"
 #guard val "return (unsigned char)300 + (signed char)200 + 100;" = "exit 88"
 #guard val "return -7 / 2 + 10 + (-7 % 2 + 10) * 16;" = "exit 151"
@@ -223,14 +223,74 @@ def body (src : String) : String :=
 #guard rejects "int main(int argc, char **argv) { return 0; }" "int main(void)"
 #guard rejects "int f(void) { return 0; }" "no function 'main'"
 
+-- a message names the line of the block item or external declaration, and the function
+#guard run "int f(void) {\n  int x = 1;\n  return y;\n}\nint main(void) { return f(); }" =
+  "error: line 3: in function 'f': 'y' is not declared (C17 6.5.1p2)"
+#guard run "int x;\n\nlong x;\nint main(void) { return 0; }" =
+  "error: line 3: 'x' is declared with the types int and long (C17 6.7p4)"
+
+/-! ## Compound literals (§6.5.2.5) -/
+
+#guard val "return ((struct p){1, 2}).y + (int){3} + (int[]){4, 5, 6}[2];" "struct p { int x, y; };" = "exit 11"
+#guard val "int *p = (int[3]){1}; p[1] = 5; return p[0] + p[1] + p[2] + sizeof (char[]){\"ab\"};" = "exit 9"
+-- outside a function the object has static storage duration (§6.5.2.5p5)
+#guard val "q[1] += 1; return q[0] + q[1] + s->y;"
+  "struct p { int x, y; }; int *q = (int[]){1, 2}; struct p *s = &(struct p){.y = 4};" = "exit 8"
+-- in a function it is an object of the enclosing block, initialized each
+-- time the literal is evaluated
+#guard val "int r = 0; for (int i = 0; i < 3; i++) { int *p = (int[]){i, 0}; p[1] += 5; r += p[0] + p[1]; } return r;" = "exit 18"
+#guard val "int *p; { p = &(int){1}; } return *p;" = "UB deadObject"
+#guard rejects (mainOf "static int *p = (int[]){1}; return 0;") "not a constant expression (C17 6.7.9p4)"
+#guard rejects (mainOf "return sizeof (struct s){0};" "struct s;") "incomplete type struct s (C17 6.5.2.5p1)"
+#guard rejects (mainOf "return (int[1]){1, 2}[0];") "too many initializers (C17 6.7.9p2)"
+
+/-! ## Generic selections (§6.5.1.1) -/
+
+#guard val "char c = 0; const long l = 0; int a[2]; return _Generic(c, char: 1, default: 0) + \
+  _Generic(l, long: 2, const long: 100) + _Generic(a, int *: 4, int[2]: 100) + \
+  _Generic('a', char: 100, int: 8) + _Generic(main, int (*)(void): 16) + _Generic(&a, int (*)[2]: 32);" = "exit 63"
+-- the controlling expression and the other associations are not evaluated
+#guard val "int i = 1; return _Generic(i++, long: i++, default: i) + _Generic(i, int: 0, default: \"s\"[5]);" = "exit 1"
+#guard val "int i = 1; _Generic(i, int: i, default: 0) = 7; return i;" = "exit 7"
+#guard rejects (mainOf "return _Generic(1L, int: 1, char: 2);") "no generic association for the type long"
+#guard rejects (mainOf "return _Generic(1, int: 1, signed: 2);") "compatible types: int (C17 6.5.1.1p2)"
+#guard rejects (mainOf "return _Generic(1, default: 1, default: 2);") "two default generic associations"
+#guard rejects (mainOf "return _Generic(1, void: 1, default: 2);") "not a complete object type (C17 6.5.1.1p2)"
+#guard rejects (mainOf "int x = 0; return _Generic(x, int: 1, long: *x);") "the operand of *"
+
+/-! ## Anonymous structures and unions (§6.7.2.1p13) -/
+
+#guard val "struct v v = {1, {{2, 3}}, 4}; v.y += v.a[0]; return v.t + v.x + v.y * 10 + v.z * 20 + sizeof v;"
+  "struct v { int t; union { struct { int x, y; }; int a[2]; }; int z; };" = "exit 149"
+#guard val "struct v v = {.y = 2, .t = 1}; struct v *p = &v; return p->t + p->y + p->x + p->z;"
+  "struct v { int t; union { struct { int x, y; }; int a[2]; }; int z; };" = "exit 3"
+#guard val "return (unsigned long)&((struct v *)0)->y;"
+  "struct v { int t; union { struct { int x, y; }; int a[2]; }; int z; };" = "exit 8"
+#guard rejects "struct s { int a; struct { int b; int a; }; }; int main(void) { return 0; }"
+  "the member 'a' is declared twice (C17 6.7.2.1p13)"
+#guard rejects "struct s { int a; int; }; int main(void) { return 0; }" "declares no member (C17 6.7.2.1p2)"
+#guard rejects (mainOf "struct s v = {0}; return v.c;" "struct s { int a; struct { int b; }; };") "has no member 'c'"
+#guard rejects (mainOf "struct s v = {0}; v.b = 1; return 0;" "struct s { int a; const struct { int b; }; };")
+  "const-qualified type (C17 6.5.16p2)"
+
+/-! ## Declarations in a block with `extern` (§6.2.2p4) -/
+
+#guard run "int f(void); int main(void) { extern int n; n += 2; return n + f(); } \
+  int n = 1; int f(void) { return n * 10; }" = "exit 33"
+-- an object of the function does not take the name of the object of the program
+#guard run "int f(void); int main(void) { int n = 5; { extern int n; n += 1; } return n + f(); } \
+  int n = 1; int f(void) { return n * 10; }" = "exit 25"
+#guard rejects (mainOf "extern int x = 1; return x;") "has an initializer (C17 6.7.9p5)"
+#guard rejects (mainOf "int x = 0; extern int x; return x;") "declared twice in a scope (C17 6.7p3)"
+#guard rejects (mainOf "extern int x; return x;" "long x;") "with the types long and int (C17 6.7p4)"
+#guard rejects (mainOf "for (static int i = 0; i < 2; i++) { } return 0;") "(C17 6.8.5p3)"
+
 /-! ## Not supported yet: an error, never a wrong program -/
 
 #guard rejects (mainOf "double d = 1.5; return 0;") "floating constants are not supported"
 #guard rejects (mainOf "struct s v; return v.b;" "struct s { int b : 3; };") "bit-fields are not supported"
 #guard rejects (mainOf "int n = 2; int a[n]; return 0;") "variable length arrays are not supported"
 #guard rejects "int f(int x, ...); int main(void) { return 0; }" "variable number of arguments"
-#guard rejects (mainOf "return ((struct p){1, 2}).x;" "struct p { int x, y; };") "compound literals"
-#guard rejects (mainOf "extern int x; return x;") "in a block with extern is not supported"
 -- floating types can be named: they have a size and an alignment
 #guard val "return sizeof(double) + sizeof(float) + _Alignof(long double);" = "exit 28"
 
