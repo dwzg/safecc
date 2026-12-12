@@ -21,6 +21,7 @@ import SailBridge.Vmem
 import SailBridge.Load
 import SailBridge.Store
 import SailBridge.Agree
+import SailBridge.Run
 
 /-!
 # The Sail bridge
@@ -209,5 +210,6 @@ namespace SailBridge
 #assert_std_axioms run_decode_zicbop
 #assert_std_axioms cbop_matches_false
 #assert_std_axioms try_step_agree
+#assert_std_axioms frun_agree
 
 end SailBridge

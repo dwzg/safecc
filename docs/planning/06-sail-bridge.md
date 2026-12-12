@@ -301,6 +301,15 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
     instruction safecc decodes. A load or store adds `DataOk`: its
     address is outside safecc's device regions, aligned to the width,
     and in a readable or writable PMA region above the model's devices.
+  - `SailBridge.Run`: `frun_agree`, the step theorem iterated.
+    - `sailRun` steps the model as safecc's `frun` steps its machine:
+      until `pc` is the address `main` returns to, at most `n` times.
+    - If `frun` reaches `s'`, the model reaches a state that agrees
+      with `s'`.
+    - `RunOk` collects the step theorem's assumptions along safecc's
+      run: code in executable memory above the model's devices, and
+      every load and store aligned, outside safecc's device regions,
+      and in readable or writable memory.
   - Covered, through the whole step: all 45 of safecc's instructions (9
     register-immediate, 15 register-register, `lui`, `auipc`, `jal`,
     `jalr`, 6 branches, 7 loads, 4 stores), in every encoding safecc
@@ -372,4 +381,11 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
      `W` forms, so `ADDIW`, `RTYPEW`, `SHIFTIWOP` and the `W` forms of
      `M` are not needed.
    - `ecall`: a trap in the model; see item 2.
-   - Iterate the step: `frun` against repeated `try_step`.
+   - Done: the step iterated (`frun_agree`).
+   - Discharge `RunOk` for compiled programs: from the image's layout
+     (code and data inside the model's PMA regions, above its devices)
+     and from what the compiler guarantees about the addresses a
+     program accesses and their alignment.
+   - Establish `MConfig` and `Agree` for the initial states: the
+     model's state after reset and the loader, against safecc's initial
+     state.

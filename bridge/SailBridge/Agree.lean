@@ -28,18 +28,18 @@ open Sail Sail.ArchSem LeanRV64D LeanRV64D.Functions
 
 /-- An access of `n` bytes at `a` that the step theorems cover: outside
 safecc's device regions, aligned to its width, above the model's devices
-and in a PMA region with the attribute `attr`. -/
-def AccessOk (cfg : safecc.Rv.Config) (σ : SState) (attr : PMA → Bool) (a n : Nat) : Prop :=
+and in a region of the PMA regions `R` with the attribute `attr`. -/
+def AccessOk (cfg : safecc.Rv.Config) (R : List PMA_Region) (attr : PMA → Bool) (a n : Nat) : Prop :=
   safecc.C.Interp.inDevice cfg.platform a n = false ∧
-    (∃ reg, matching_pma_region (σ.read .pma_regions) (.Physaddr (BitVec.ofNat 64 a)) n = some reg ∧
+    (∃ reg, matching_pma_region R (.Physaddr (BitVec.ofNat 64 a)) n = some reg ∧
       attr reg.attributes = true) ∧
     a % n = 0 ∧ 201326624 ≤ a
 
 /-- What the step theorems assume of the address of a load or a store
 (`AccessOk`); nothing for another instruction. -/
-def DataOk (cfg : safecc.Rv.Config) (s : safecc.Rv.State) (σ : SState) : safecc.Rv.Instr → Prop
-  | .load o _ rs1 off => AccessOk cfg σ (·.readable) (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes
-  | .store o rs1 _ off => AccessOk cfg σ (·.writable) (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes
+def DataOk (cfg : safecc.Rv.Config) (R : List PMA_Region) (s : safecc.Rv.State) : safecc.Rv.Instr → Prop
+  | .load o _ rs1 off => AccessOk cfg R (·.readable) (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes
+  | .store o rs1 _ off => AccessOk cfg R (·.writable) (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes
   | _ => True
 
 /-- **The step agrees, for every instruction.** From states that agree
@@ -57,7 +57,7 @@ theorem try_step_agree {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
     (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (σ.read .PC)) 4 = some reg)
     (hx : reg.attributes.executable = true)
     (hlo : 201326624 ≤ s.pc)
-    (hdata : DataOk cfg s σ i) :
+    (hdata : DataOk cfg (σ.read .pma_regions) s i) :
     ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree s' σ' ∧ MConfig σ' ∧
       σ'.read .pma_regions = σ.read .pma_regions := by
   cases i with
