@@ -81,6 +81,21 @@ helpers (`I.ctorIdx`). Their implementation belongs to Lean's code generator,
 which is part of the documented trusted base; see the
 [safety manual](docs/safety-manual/README.md).
 
+### The Sail bridge
+
+`bridge/` proves that the RISC-V model of `safecc.Rv` agrees with the Sail
+RISC-V model. The model is generated (`scripts/sail-model.sh`) and uses
+`Float`, `partial` and `IO`, so the bridge is a separate package outside
+the linter. Instead:
+- every theorem of the bridge must be checked with `#assert_std_axioms`
+  in `bridge/SailBridge.lean`, which fails unless the theorem depends only
+  on the three axioms above;
+- the model's own axioms are replaced by unspecified definitions when it
+  is generated, and the generator fails if one is left.
+
+Never weaken this check, its self-test (`bridge/tests/AxiomCheck.lean`) or
+the generator's rewrite of the model's axioms.
+
 ## 4. Before you push
 
 ```
@@ -88,7 +103,10 @@ scripts/ci.sh
 ```
 
 This runs `lake build`, `lake test`, `lake lint`, the linter self-test, the
-SPDX header check and a driver smoke test. CI runs the same script.
+SPDX header check and a driver smoke test. CI runs the same script. Once
+you have generated the Sail model (`scripts/sail-model.sh`, which needs
+opam), it also builds the bridge; CI builds the bridge in a job of its
+own.
 
 ## 5. Layout
 
@@ -100,6 +118,7 @@ SPDX header check and a driver smoke test. CI runs the same script.
 | `safecc_tests/` | Unit tests (`lake test`). |
 | `Lint/Trust.lean` | Trust linter (`lake lint`). |
 | `tests/LintFixtures.lean` | Deliberate violations the linter must catch. |
+| `bridge/` | The Sail bridge: proofs against the generated Sail RISC-V model (a separate Lake package). |
 | `scripts/` | CI helper scripts. |
 | `docs/planning/` | Design decisions. |
 | `docs/safety-manual/` | IEC 61508-oriented safety manual (in progress). |

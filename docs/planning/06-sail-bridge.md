@@ -1,14 +1,17 @@
 # The Sail bridge: experiment and plan
 
-Status: experiment done (2026-12-11), bridge not started. This note
-records how the Lean output of the Sail RISC-V model was built with our
-toolchain, what it contains that matters for trust, and the plan for the
-milestone that proves our machine model (`safecc.Rv`) agrees with it.
+Status: started (2026-12-12). The model is generated and cached in CI, and
+the bridge package has its first instruction at the level of `execute`.
+This note records how the Lean output of the Sail RISC-V model is built
+with our toolchain, what it contains that matters for trust, and the plan
+for the milestone that proves our machine model (`safecc.Rv`) agrees
+with it.
 
 ## What was built
 
-Nothing here is in the repository yet: the experiment ran in scratch
-directories, by these steps.
+The first experiment (2026-12-11) took these steps by hand.
+`scripts/sail-model.sh` now takes them for RV64, at the versions pinned in
+`bridge/sail.env` (see "In the repository" below).
 
 1. **Sail from source.**
    - Commit `9bd2f40` of `rems-project/sail` (2026-12-11). It reports
@@ -30,7 +33,7 @@ directories, by these steps.
    `build/model/`.
 3. **Our toolchain.**
    - Each package pins Lean v4.34.1 and requires the support library
-     `rems-project/lean-sail` at tag `v10` (commit `e234ce9`), which also
+     `rems-project/lean-sail` at tag `v10` (commit `e4745c8`), which also
      pins v4.34.1.
    - We set `lean-toolchain` to v4.36.0 in a checkout of lean-sail `v10`
      and in each model, pointed the model's `Sail` requirement at that
@@ -84,12 +87,14 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
   - lean-sail's runner uses `IO`.
 - **Rule for the bridge.**
   - The bridge is a separate Lake package outside `safecc/`.
-  - Each of its theorems must print only the three standard axioms under
-    `#print axioms`, and a test checks that.
-  - For the platform stubs we would write our own handwritten file in
-    place of `RiscvExtras.lean`: each stub a `noncomputable def` whose
-    value is `Classical.ofNonempty`. The stubs then stay unspecified, as
-    the axioms leave them, but with no new axiom.
+  - Each of its theorems must depend only on the three standard axioms.
+    `#assert_std_axioms` checks each one, and a self-test checks that it
+    rejects `sorry` and `native_decide`.
+  - The platform stubs: `scripts/sail-model.sh` rewrites each `axiom` of
+    the generated `RiscvExtras.lean` to a `noncomputable def` whose value
+    is `Classical.ofNonempty`. The stubs then stay unspecified, as the
+    axioms leave them, but with no new axiom. With them, the whole step
+    `try_step` depends only on the standard three.
 
 ## Shape of the model
 
@@ -110,14 +115,38 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
   - compressed and misaligned fetch;
   - the platform configuration (`PlatformConfig.lean`, 12,000 lines).
 
+## In the repository
+
+- **`bridge/sail.env`** pins the commits of Sail, sail-riscv and
+  lean-sail, and the OCaml version.
+- **`scripts/sail-model.sh`** builds Sail with opam unless the pinned
+  Sail is on `PATH`. It then generates the RV64 model and writes it, with
+  lean-sail, to `bridge/.model` (not tracked), using our toolchain and our
+  stubs. A stamp file makes it a no-op when nothing changed.
+- **`bridge/`** is a Lake package that requires safecc and the model.
+  - `SailBridge.Interp`: `run` interprets the model's effects on a bridge
+    state `SState`, which keeps `x1`–`x31` by number. `run_bind`: `run` is
+    a monad morphism.
+  - `SailBridge.Regs`: `rX_bits` and `wX_bits` are `getX` and `setX`.
+    `RegsAgree` relates the registers to those of `safecc.Rv.State`.
+  - `SailBridge.OpImm`: the pilot. `run_execute_addi` computes Sail's
+    `execute` of `ADDI`, and `addi_agrees` proves it writes what safecc's
+    `IOp.eval` computes. Each proof takes about a second.
+  - `SailBridge`: `#assert_std_axioms` on every theorem.
+- **CI.**
+  - The `bridge` job of `.github/workflows/ci.yml` restores the generated
+    and built model from a cache keyed by `bridge/sail.env`, the generator
+    and `lean-toolchain`.
+  - On a miss it builds Sail (cached apart), generates and builds the
+    model, and saves the cache before it builds the bridge, so a failing
+    proof does not lose the model.
+  - `scripts/ci.sh` runs `scripts/bridge.sh` when `bridge/.model` exists,
+    and skips it otherwise.
+
 ## What remains
 
-1. **Packaging.** Either vendor the generated packages (about 183,000
-   lines each, BSD-2-Clause), or generate them in a CI job: build Sail at
-   a pinned commit, then generate the model at a pinned sail-riscv commit.
-   That costs about 15 minutes to set up opam and Sail, plus 6 minutes per
-   model to generate it and 7 minutes to build it, unless cached. This is
-   a maintainer decision.
+1. **Packaging.** Decided (2026-12-12): generate in CI and cache it. RV32
+   is added to the generator when the bridge reaches RV32.
 2. **Configuration.**
    - The bridge theorem holds for one machine configuration: memory as
      main memory, no address translation, PMP allowing every access, no
@@ -135,6 +164,8 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
      their size is the main risk.
 4. **Execute.** For each instruction we emit (RV64I, RV32I and `M`),
    prove that Sail's `execute`, interpreted on our state, is our `step`.
-5. **Pilot first.** Prove `ADDI` all the way, through decode, execute and
-   `try_step` under the configuration, to measure the cost before
-   committing to the rest.
+   Loads and stores need `run` to interpret memory effects. `ADDI` is
+   done.
+5. **Pilot first.** Take `ADDI` the rest of the way, through decode and
+   `try_step` under the configuration, to measure the cost before doing
+   the rest.

@@ -37,6 +37,80 @@ jobs:
       - name: Build, test, lint
         run: scripts/ci.sh
 
+  # The Sail bridge (bridge/), against the Sail RISC-V model generated at the
+  # versions in bridge/sail.env. The generated and built model is cached;
+  # only a change of those versions, of the generator or of the toolchain
+  # builds Sail and the model again.
+  bridge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install elan
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Cache Lean toolchain and build outputs
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.elan/toolchains
+            .lake
+            bridge/.lake
+          key: bridge-lean-${{ hashFiles('lean-toolchain') }}-${{ github.sha }}
+          restore-keys: |
+            bridge-lean-${{ hashFiles('lean-toolchain') }}-
+
+      # Restored and saved in separate steps, so that a model generated once is
+      # kept even when a later step (a proof) fails.
+      - name: Restore the generated Sail model
+        id: model
+        uses: actions/cache/restore@v4
+        with:
+          path: bridge/.model
+          key: sail-model-${{ hashFiles('bridge/sail.env', 'scripts/sail-model.sh', 'lean-toolchain') }}
+
+      - name: Install Sail's build dependencies
+        if: steps.model.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends opam z3 libgmp-dev pkg-config ninja-build m4
+
+      - name: Restore Sail
+        id: opam
+        if: steps.model.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.opam
+          key: sail-opam-${{ hashFiles('bridge/sail.env') }}
+
+      - name: Generate and build the Sail model
+        if: steps.model.outputs.cache-hit != 'true'
+        env:
+          SAIL_WORK: ${{ runner.temp }}/sail-work
+        run: |
+          scripts/sail-model.sh
+          (cd bridge/.model/Lean_RV64D && lake build)
+
+      - name: Save Sail
+        if: steps.model.outputs.cache-hit != 'true' && steps.opam.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.opam
+          key: sail-opam-${{ hashFiles('bridge/sail.env') }}
+
+      - name: Save the generated Sail model
+        if: steps.model.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: bridge/.model
+          key: sail-model-${{ hashFiles('bridge/sail.env', 'scripts/sail-model.sh', 'lean-toolchain') }}
+
+      - name: Build the bridge
+        run: scripts/bridge.sh
+
   dco:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest

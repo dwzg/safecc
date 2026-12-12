@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+#
+# The bridge: proofs that safecc's RISC-V model (safecc.Rv) agrees with the
+# Sail RISC-V model. A separate package, because the Sail model is
+# generated (scripts/sail-model.sh writes it to .model/) and is outside the
+# trust lint of safecc/; every theorem here is checked to use only the
+# standard axioms (SailBridge/Axioms.lean).
+name = "safecc_bridge"
+defaultTargets = ["SailBridge"]
+
+[leanOptions]
+autoImplicit = false
+relaxedAutoImplicit = false
+
+[[require]]
+name = "safecc"
+path = ".."
+
+[[require]]
+name = "Lean_RV64D"
+path = ".model/Lean_RV64D"
+
+[[lean_lib]]
+name = "SailBridge"
