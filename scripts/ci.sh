@@ -24,13 +24,13 @@ echo "== run-time differential test against gcc/clang"
 scripts/difftest-run.sh | grep -v "^native  ok"
 
 echo "== Sail bridge"
-# The bridge needs the generated Sail model (scripts/sail-model.sh, which
-# needs opam to build Sail); CI runs it in its own job. Locally it runs
-# once bridge/.model exists.
-if [ -d bridge/.model ]; then
-  scripts/bridge.sh
+# The first run unpacks and builds the committed Sail model (about 7
+# minutes); later runs reuse it. CI runs this step in a job of its own and
+# skips it here with SAFECC_SKIP_BRIDGE=1.
+if [ "${SAFECC_SKIP_BRIDGE:-}" = 1 ]; then
+  echo "bridge  skip SAFECC_SKIP_BRIDGE=1 (CI builds the bridge in its own job)"
 else
-  echo "bridge  skip bridge/.model not generated (run scripts/sail-model.sh)"
+  scripts/bridge.sh
 fi
 
 echo "== SPDX headers"

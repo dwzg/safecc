@@ -1,6 +1,7 @@
 # The Sail bridge: experiment and plan
 
-Status: started (2026-12-12). The model is generated and cached in CI, and
+Status: started (2026-12-12). The generated model is committed as an
+archive, checked against Sail in CI, and
 the bridge package has its first instruction at the level of `execute`.
 This note records how the Lean output of the Sail RISC-V model is built
 with our toolchain, what it contains that matters for trust, and the plan
@@ -10,8 +11,8 @@ with it.
 ## What was built
 
 The first experiment (2026-12-11) took these steps by hand.
-`scripts/sail-model.sh` now takes them for RV64, at the versions pinned in
-`bridge/sail.env` (see "In the repository" below).
+`scripts/sail-generate.sh` now takes them for RV64, at the versions pinned
+in `bridge/sail.env` (see "In the repository" below).
 
 1. **Sail from source.**
    - Commit `9bd2f40` of `rems-project/sail` (2026-12-11). It reports
@@ -118,11 +119,19 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
 ## In the repository
 
 - **`bridge/sail.env`** pins the commits of Sail, sail-riscv and
-  lean-sail, and the OCaml version.
-- **`scripts/sail-model.sh`** builds Sail with opam unless the pinned
-  Sail is on `PATH`. It then generates the RV64 model and writes it, with
-  lean-sail, to `bridge/.model` (not tracked), using our toolchain and our
-  stubs. A stamp file makes it a no-op when nothing changed.
+  lean-sail, the OCaml version, and `MODEL_SHA256`, the hash of the
+  committed model's files.
+- **`bridge/model/Lean_RV64D.tar.gz`** (830 KB; 52 MB unpacked) is the
+  model exactly as Sail writes it, with the licences of sail-riscv and
+  Sail. lean-sail has no licence file, so it is fetched, not stored.
+- **`scripts/sail-generate.sh`** builds Sail with opam unless the pinned
+  Sail is on `PATH`, and generates the model. `--check` fails unless the
+  result has hash `MODEL_SHA256`; `--update` replaces the archive and the
+  hash.
+- **`scripts/sail-model.sh`** checks the archive against `MODEL_SHA256`,
+  unpacks it to `bridge/.model` (not tracked), fetches lean-sail, and
+  applies our toolchain and our stubs. A stamp file makes it a no-op when
+  nothing changed. It needs no opam.
 - **`bridge/`** is a Lake package that requires safecc and the model.
   - `SailBridge.Interp`: `run` interprets the model's effects on a bridge
     state `SState`, which keeps `x1`–`x31` by number. `run_bind`: `run` is
@@ -134,19 +143,27 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
     `IOp.eval` computes. Each proof takes about a second.
   - `SailBridge`: `#assert_std_axioms` on every theorem.
 - **CI.**
-  - The `bridge` job of `.github/workflows/ci.yml` restores the generated
-    and built model from a cache keyed by `bridge/sail.env`, the generator
-    and `lean-toolchain`.
-  - On a miss it builds Sail (cached apart), generates and builds the
-    model, and saves the cache before it builds the bridge, so a failing
-    proof does not lose the model.
-  - `scripts/ci.sh` runs `scripts/bridge.sh` when `bridge/.model` exists,
-    and skips it otherwise.
+  - The `bridge` job of `.github/workflows/ci.yml` restores the unpacked
+    and built model from a cache keyed by the archive, `bridge/sail.env`,
+    `scripts/sail-model.sh` and `lean-toolchain`. On a miss it unpacks and
+    builds the model, and saves the cache before it builds the bridge, so
+    a failing proof does not lose the built model.
+  - `.github/workflows/sail-model.yml` runs `scripts/sail-generate.sh
+    --check` when the pins, the archive or the generator change, weekly,
+    and on demand. It caches Sail's opam switch.
+  - `scripts/ci.sh` builds the bridge (the first time, about 7 minutes to
+    build the model). The main CI job skips that with
+    `SAFECC_SKIP_BRIDGE=1`, as the `bridge` job covers it.
 
 ## What remains
 
-1. **Packaging.** Decided (2026-12-12): generate in CI and cache it. RV32
-   is added to the generator when the bridge reaches RV32.
+1. **Packaging.** Decided (2026-12-12): commit the generated model as an
+   archive with its hash, and check in CI that Sail regenerates it. Plain
+   files were rejected: `InstsEnd.lean` alone is 48.8 MB, close to
+   GitHub's 50 MB warning, and its diffs are unreadable. Generating on
+   every cache miss was rejected because opam resolves Sail's own
+   dependencies afresh, so the output the proofs are about would not be
+   recorded. RV32 is added when the bridge reaches RV32.
 2. **Configuration.**
    - The bridge theorem holds for one machine configuration: memory as
      main memory, no address translation, PMP allowing every access, no

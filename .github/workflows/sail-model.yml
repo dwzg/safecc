@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+#
+# Check that the committed Sail RISC-V model (bridge/model) is what the Sail
+# compiler generates from the sources pinned in bridge/sail.env: when those
+# pins, the archive or the generator change, weekly (to notice when the
+# sources or Sail's dependencies stop reproducing it), and on demand.
+name: Sail model
+
+on:
+  push:
+    paths:
+      - bridge/sail.env
+      - bridge/model/**
+      - scripts/sail-generate.sh
+      - .github/workflows/sail-model.yml
+  schedule:
+    - cron: "41 3 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  regenerate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Sail's build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends opam z3 libgmp-dev pkg-config ninja-build m4
+
+      - name: Restore Sail
+        id: opam
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.opam
+          key: sail-opam-${{ hashFiles('bridge/sail.env') }}
+
+      - name: Build Sail and generate the model
+        env:
+          SAIL_WORK: ${{ runner.temp }}/sail-work
+        run: scripts/sail-generate.sh --check
+
+      - name: Save Sail
+        if: always() && steps.opam.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.opam
+          key: sail-opam-${{ hashFiles('bridge/sail.env') }}
