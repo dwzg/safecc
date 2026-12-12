@@ -19,13 +19,12 @@ the functions are in one recursion, on fuel that bounds its depth.
 
 Not supported yet (an error says so): floating-point values (the types
 can be named: objects of them have a size, an alignment and no value that
-an expression could use), complex types, bit-fields,
-anonymous structure and union members, flexible array members, the value
-of a structure with a volatile member as a whole, variably
-modified types, compound literals, functions with a variable number of
-arguments or without a prototype (`()` declares no parameters), members
-of structure values that are not lvalues, volatile objects that are not
-of integer type, and `_Alignas`, `_Atomic` and `_Thread_local`.
+an expression could use), complex types, bit-fields, anonymous structure
+and union members, flexible array members, the value of a structure with
+a volatile member as a whole, variably modified types, compound literals,
+functions with a variable number of arguments or without a prototype
+(`()` declares no parameters), volatile objects that are not of integer
+type, and `_Alignas`, `_Atomic` and `_Thread_local`.
 
 Implementation-defined: an enumerated type is compatible with `int`
 (§6.7.2.2p4).
@@ -40,7 +39,9 @@ lvalue (`lv`), the core expression designates the object and `const` and
 `volatile` are the qualifiers of its type. For a function designator
 (`fn`), the core expression is the function's address and `t` the
 function type. `nullVoid` marks a null pointer constant of type `void *`
-(§6.3.2.3p3). -/
+(§6.3.2.3p3). `temp` marks a member of a structure value that is not an
+lvalue (§6.5.2.3p3): the core expression designates it in a temporary
+object (§6.2.4p8), but it is no lvalue for `&` or assignment. -/
 structure EV where
   e : Expr
   t : CType
@@ -49,6 +50,7 @@ structure EV where
   volatile : Bool := false
   fn : Bool := false
   nullVoid : Bool := false
+  temp : Bool := false
   deriving Inhabited
 
 /-- The value of a core expression, if it is a constant expression. -/
@@ -314,7 +316,7 @@ def requireScalar (v : EV) (what : String) : E Unit :=
 
 /-- Check that an lvalue can be assigned to (§6.3.2.1p1, §6.5.16p2). -/
 def requireModifiable (v : EV) : E Unit := do
-  if !v.lv then err "the left operand of an assignment is not an lvalue (C17 6.5.16p2)"
+  if !v.lv || v.temp then err "the left operand of an assignment is not an lvalue (C17 6.5.16p2)"
   if v.const then err "assignment to an object of const-qualified type (C17 6.5.16p2)"
   match v.t with
   | .array .. => err "assignment to an array (C17 6.5.16p2)"
@@ -691,14 +693,24 @@ def elabExpr : Nat → Ast.Expr → E EV
       | t => err s!"a call of an expression of type {t}, not a function (C17 6.5.2.2p1)"
     | .member e arrow f =>
       let v ← (if arrow then do derefEV (← rval (← elabExpr n e)) else elabExpr n e : E EV)
-      if !v.lv then err "a member of a structure value that is not an lvalue is not supported"
+      -- §6.5.2.3p3: a structure value that is not an lvalue (the result of a
+      -- call, an assignment, `?:` or a comma) is kept in a temporary object
+      -- (§6.2.4p8), whose member the expression designates
+      let v ← (match v.lv, v.t with
+        | false, .composite .. => do
+          if ← hasVolatileMember v.t then
+            err s!"the value of an object of type {v.t}, which has a volatile member, is not supported"
+          let c ← tempVar v.t
+          pure { e := .deref (.comma (.assign v.t (.var c) v.e) (.addrOf (.var c))), t := v.t,
+                 lv := true, temp := true }
+        | _, _ => pure v : E EV)
       match v.t with
       | .composite k tag =>
         let t ← memberType k tag f
         -- the member has the qualifiers of the structure too (§6.5.2.3p3)
         let (c, vol) ← memberQual k tag f
         return { e := .member v.e k tag f, t := t, lv := true, const := v.const || c,
-                 volatile := v.volatile || vol }
+                 volatile := v.volatile || vol, temp := v.temp }
       | t => err s!"a member of an expression of type {t}, not a structure or union (C17 6.5.2.3p1)"
     | .postfix dec e =>
       let l ← elabExpr n e
@@ -710,7 +722,7 @@ def elabExpr : Nat → Ast.Expr → E EV
     | .unary "&" e =>
       let v ← elabExpr n e
       if v.fn then return { e := v.e, t := .pointer {} v.t }
-      if !v.lv then err "the operand of & is not an lvalue (C17 6.5.3.2p1)"
+      if !v.lv || v.temp then err "the operand of & is not an lvalue (C17 6.5.3.2p1)"
       return { e := .addrOf v.e, t := .pointer { const := v.const, volatile := v.volatile } v.t }
     | .unary "*" e => derefEV (← rval (← elabExpr n e))
     | .unary "!" e =>

@@ -101,9 +101,17 @@ def rejects (src frag : String) : Bool :=
   "exit 16"
 #guard val "union u v; v.i = 0x0102; return v.c[0] + v.c[1] * 10 + sizeof v;"
   "union u { int i; unsigned char c[4]; };" = "exit 16"
+-- §6.5.2.3p3: a member of a structure value that is not an lvalue
 #guard val "return f(g(3)).y;" "struct p { int x, y; }; static struct p g(int v) { struct p r = {v, v + 1}; return r; } \
-  static struct p f(struct p a) { a.y += a.x; return a; }" =
-  "error: in function 'main': a member of a structure value that is not an lvalue is not supported"
+  static struct p f(struct p a) { a.y += a.x; return a; }" = "exit 7"
+#guard val "struct p a = {1, 2}, b = {3, 4}; int n = 0; return (n ? a : b).x + (a = b).y * 10 + (n, a).x * 100;"
+  "struct p { int x, y; };" = "exit 343"
+#guard val "return g().a[1] + *g().a + g().in.y;"
+  "struct q { int a[2]; struct { int x, y; } in; }; static struct q g(void) { struct q r = {{5, 6}, {7, 8}}; return r; }" =
+  "exit 19"
+#guard rejects (mainOf "g().x = 1; return 0;" "struct p { int x, y; }; struct p g(void);") "not an lvalue (C17 6.5.16p2)"
+#guard rejects (mainOf "int *q = &g().x; return 0;" "struct p { int x, y; }; struct p g(void);")
+  "not an lvalue (C17 6.5.3.2p1)"
 #guard val "struct p r = f(g(3)); return r.y;" "struct p { int x, y; }; static struct p g(int v) { struct p r = {v, v + 1}; return r; } \
   static struct p f(struct p a) { a.y += a.x; return a; }" = "exit 7"
 #guard val "enum e v = C; return A + B * 10 + v * 2 + sizeof v;" "enum e { A, B = 4, C };" = "exit 54"

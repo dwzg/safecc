@@ -190,13 +190,15 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      of the core language; `op=`, `++` and `--` read once and write once,
      through temporaries where the lvalue or the old value has to be
      kept.
+   - *Members of structure values* (§6.5.2.3p3). The value of a call, an
+     assignment, `?:` or a comma is no lvalue; it is kept in a temporary
+     object of the block (§6.2.4p8), and the member is read from there.
    - *Not supported yet*, each an error and never a wrong program:
      floating-point values (the types can be named, for `sizeof` and
      `max_align_t`), complex types, bit-fields, anonymous structure and
      union members, flexible array members, variable length arrays,
      compound literals, functions with a variable number of arguments or
-     without a prototype, members of structure values that are not
-     lvalues (`f().x`), the value as a whole of a structure with a
+     without a prototype, the value as a whole of a structure with a
      volatile member, volatile objects that are not integers, block-scope
      `extern` objects, `_Alignas`, `_Atomic`, `_Thread_local`, `_Generic`
      and character constants of several characters. An enumerated type
