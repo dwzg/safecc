@@ -16,6 +16,8 @@ import SailBridge.Op
 import SailBridge.Mul
 import SailBridge.Utype
 import SailBridge.Jump
+import SailBridge.Vmem
+import SailBridge.Load
 
 /-!
 # The Sail bridge
@@ -141,5 +143,33 @@ namespace SailBridge
 #assert_std_axioms run_decode_btype
 #assert_std_axioms decode_branch
 #assert_std_axioms try_step_branch
+#assert_std_axioms from_bytes_le_1
+#assert_std_axioms from_bytes_le_2
+#assert_std_axioms from_bytes_le_8
+#assert_std_axioms run_read_ram_plain
+#assert_std_axioms run_pmaCheck_load
+#assert_std_axioms run_translate_load
+#assert_std_axioms run_mem_read_data
+#assert_std_axioms run_default_access_info_load
+#assert_std_axioms run_transform_ea
+#assert_std_axioms and_page_mask
+#assert_std_axioms subInt_addInt_toNat
+#assert_std_axioms run_split_page
+#assert_std_axioms run_vmem_off
+#assert_std_axioms runE_forIn_01
+#assert_std_axioms run_match_mem_trigger_after
+#assert_std_axioms run_translate_and_read_load
+#assert_std_axioms updateSubrange_full
+#assert_std_axioms updateSubrange_full'
+#assert_std_axioms run_vmem_read_load
+#assert_std_axioms run_execute_load
+#assert_std_axioms ld_backwards
+#assert_std_axioms run_decode_load
+#assert_std_axioms ld_ofF3_f3
+#assert_std_axioms decode_load
+#assert_std_axioms extend_value_toNat
+#assert_std_axioms try_step_load
+#assert_std_axioms ExecOut.fall_set
+#assert_std_axioms readMem_toNat
 
 end SailBridge

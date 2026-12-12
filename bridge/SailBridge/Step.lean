@@ -138,8 +138,10 @@ theorem run_tick_pc (σ : SState) : run (tick_pc ()) σ = .ok ((), σ.write .PC 
 
 /-- The machine configuration safecc's programs run in: one active hart in
 machine mode, interrupts disabled, no triggers, no landing pad expected,
-no PMP entries, no HTIF, the `M` extension enabled in `misa`, and
-landing pads off (`mseccfg.MLPE` clear, as after reset). -/
+no PMP entries, no HTIF, the `M` extension enabled in `misa`,
+landing pads off (`mseccfg.MLPE` clear, as after reset), loads and stores
+at the hart's own privilege (`mstatus.MPRV` clear) and no pointer masking
+(`mseccfg.PMM` zero). -/
 structure MConfig (σ : SState) : Prop where
   priv : σ.read .cur_privilege = .Machine
   hart : σ.read .hart_state = .HART_ACTIVE ()
@@ -151,6 +153,8 @@ structure MConfig (σ : SState) : Prop where
   htif : σ.read .htif_tohost_base = none
   misaM : _get_Misa_M (σ.read .misa) = 1#1
   mlpe : _get_Seccfg_MLPE (σ.read .mseccfg) = 0#1
+  mprv : _get_Mstatus_MPRV (σ.read .mstatus) = 0#1
+  pmm : _get_Seccfg_PMM (σ.read .mseccfg) = 0#2
 
 /-- In machine mode with `mseccfg.MLPE` clear, landing pads (`Zicfilp`) are off. -/
 theorem run_zicfilp_off (σ : SState) (hp : σ.read .cur_privilege = .Machine)
@@ -227,15 +231,15 @@ end SState
 
 theorem MConfig.pre {σ : SState} (h : MConfig σ) (pc : BitVec 64) (v : RegisterType .mip) (b : Bool) :
     MConfig (σ.pre pc v b) :=
-  ⟨h.priv, h.hart, h.mie, h.triggers, h.wti, h.elp, h.pmp, h.htif, h.misaM, h.mlpe⟩
+  ⟨h.priv, h.hart, h.mie, h.triggers, h.wti, h.elp, h.pmp, h.htif, h.misaM, h.mlpe, h.mprv, h.pmm⟩
 
 theorem MConfig.post {σ : SState} (h : MConfig σ) : MConfig σ.post := by
   unfold SState.post
-  split <;> exact ⟨h.priv, h.hart, h.mie, h.triggers, h.wti, h.elp, h.pmp, h.htif, h.misaM, h.mlpe⟩
+  split <;> exact ⟨h.priv, h.hart, h.mie, h.triggers, h.wti, h.elp, h.pmp, h.htif, h.misaM, h.mlpe, h.mprv, h.pmm⟩
 
 theorem MConfig.setX {σ : SState} (h : MConfig σ) (i : Nat) (v : BitVec 64) : MConfig (σ.setX i v) := by
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩ := h
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> simp only [reduceReadSetX] <;> assumption
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12⟩ := h
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> simp only [reduceReadSetX] <;> assumption
 
 /-- **The whole step, for an instruction that retires.** In the
 configuration `MConfig`, if the word at `pc` decodes to `instr` (`hdec`)
@@ -258,8 +262,8 @@ theorem run_try_step_retire (n : Nat) (σ : SState) (pc : BitVec 64) (reg : PMA_
   obtain ⟨bm, hbm⟩ := (show ReadOnly (should_inc_minstret .Machine) by read_only).run_eq (σ.write .mip vmip)
   obtain ⟨info, hinfo⟩ := run_hart_active_retire n ((σ.write .mip vmip).write .minstret_increment bm) (E vmip bm)
     pc reg instr
-    ⟨hc.priv, hc.hart, hc.mie, hc.triggers, hc.wti, hc.elp, hc.pmp, hc.htif, hc.misaM, hc.mlpe⟩ hpc hpma hx hal hlo
-    hrvc (hdec _ ⟨hc.priv, hc.hart, hc.mie, hc.triggers, hc.wti, hc.elp, hc.pmp, hc.htif, hc.misaM, hc.mlpe⟩)
+    ⟨hc.priv, hc.hart, hc.mie, hc.triggers, hc.wti, hc.elp, hc.pmp, hc.htif, hc.misaM, hc.mlpe, hc.mprv, hc.pmm⟩ hpc hpma hx hal hlo
+    hrvc (hdec _ ⟨hc.priv, hc.hart, hc.mie, hc.triggers, hc.wti, hc.elp, hc.pmp, hc.htif, hc.misaM, hc.mlpe, hc.mprv, hc.pmm⟩)
     (hexec vmip bm)
   obtain ⟨-, hhart2, -, ht2, hwt2, -, -, -, -, -⟩ := hE vmip bm
   refine ⟨vmip, bm, ?_⟩
@@ -473,7 +477,7 @@ theorem try_step_exec {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
 /-- Writing `nextPC` keeps the configuration. -/
 theorem MConfig.write_nextPC {σ : SState} (h : MConfig σ) (v : BitVec 64) :
     MConfig (σ.write .nextPC v) :=
-  ⟨h.priv, h.hart, h.mie, h.triggers, h.wti, h.elp, h.pmp, h.htif, h.misaM, h.mlpe⟩
+  ⟨h.priv, h.hart, h.mie, h.triggers, h.wti, h.elp, h.pmp, h.htif, h.misaM, h.mlpe, h.mprv, h.pmm⟩
 
 /-- Falling through to the next instruction, with the registers and
 memory as before. -/
@@ -508,5 +512,26 @@ theorem ExecOut.jump_link {s : safecc.Rv.State} {σ σ0 : SState} (hag : Agree s
     split <;> rfl
   · simp only [reduceReadSetX]; exact hin.pma
 
+/-- Falling through to the next instruction after writing `v` to `rd`. -/
+theorem ExecOut.fall_set {s : safecc.Rv.State} {σ σ0 : SState} (hag : Agree s σ) (hin : ExecIn s σ σ0)
+    (rd : safecc.Rv.Reg) (v : BitVec 64) :
+    ExecOut { s.set rd v.toNat with pc := safecc.Rv.trunc 64 (s.pc + 4) } σ (σ0.setX rd.val v) := by
+  refine ⟨hin.conf.setX _ _, hin.regs.set rd v, ?_, ?_, ?_⟩
+  · simp only [reduceReadSetX]; rw [hin.next, addInt_4_toNat, hag.pc]
+  · intro a
+    rw [mem_setX]
+    show (σ0.mem a).toNat = ((s.set rd _).mem a).toNat
+    rw [hin.mem, hag.mem]
+    simp only [safecc.Rv.State.set]
+    split <;> rfl
+  · simp only [reduceReadSetX]; exact hin.pma
+
+/-- The model's memory, read as a word, is safecc's bytes as a number. -/
+theorem readMem_toNat {s : safecc.Rv.State} {σ : SState} (h : ∀ a, (σ.mem a).toNat = (s.mem a).toNat)
+    (a n : Nat) : (σ.readMem a n).toNat = safecc.C.Mem.leValue (s.read a n) := by
+  simp only [SState.readMem, BitVec.toNat_ofNat]
+  have := memValue_lt σ.mem a n
+  rw [show 2 ^ (8 * n) = 256 ^ n by rw [Nat.pow_mul]]
+  rw [Nat.mod_eq_of_lt this, memValue_eq_leValue _ s h]
 
 end SailBridge

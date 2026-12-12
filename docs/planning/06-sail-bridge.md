@@ -197,7 +197,9 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
     - `MConfig`: the configuration (one active hart in machine mode, `mie`
       zero, all triggers disabled, no landing pad expected, no PMP
       entries, no HTIF, `misa.M` set, `mseccfg.MLPE` clear so that
-      landing pads (`Zicfilp`) are off, as after reset).
+      landing pads (`Zicfilp`) are off, as after reset, `mstatus.MPRV`
+      clear and `mseccfg.PMM` zero so that loads and stores run at the
+      hart's privilege without pointer masking).
     - `run_hart_active_retire`: the step's core (pending triggers and
       interrupts, fetch, decode, the landing-pad check, execute), given
       what the decoder and `execute` do with the word.
@@ -250,9 +252,27 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
       the word's bits are safecc's `jImm` and `bImm`.
     - `jalr` runs `update_elp_state`, which does nothing with `Zicfilp`
       off.
-  - Covered so far, through the whole step: 34 of safecc's 45
+  - `SailBridge.Vmem`: the model's `vmem_read` for a load.
+    - Assumptions: the access is 1, 2, 4 or 8 bytes, aligned to its
+      width, in a readable PMA region above the model's devices.
+    - Then the access information is machine mode without pointer
+      masking, no trigger matches, the access does not cross a page,
+      translation is the identity, the PMA and PMP checks pass, and the
+      read returns the bridge memory's bytes (`run_vmem_read_load`).
+    - The model's loop over the two possible pieces of a split access
+      has conditions on a platform constant in the types of its terms;
+      the simproc `reduceIteClosed` evaluates them.
+  - `SailBridge.Load`: the seven loads, through `try_step_exec`.
+    - `try_step_load` assumes the address is outside safecc's device
+      regions and satisfies the assumptions of `SailBridge.Vmem`.
+    - `extend_value_toNat`: the model's sign or zero extension is
+      safecc's `LdOp.extend`.
+    - Open: misaligned loads (the model splits them into two accesses)
+      and loads from safecc's device regions (the model has other
+      devices there, or none).
+  - Covered so far, through the whole step: 41 of safecc's 45
     instructions (9 register-immediate, 15 register-register, `lui`,
-    `auipc`, `jal`, `jalr`, 6 branches). The 7 loads and 4 stores remain.
+    `auipc`, `jal`, `jalr`, 6 branches, 7 loads). The 4 stores remain.
     One encoding of a covered instruction is open: `ori` with `rd` zero
     and an immediate whose low five bits are 0, 1 or 3 (item 6).
   - The whole bridge checks in about 35 seconds once the model is built.
@@ -290,8 +310,8 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
      assumption is to be added to the safety manual.
 3. **Decode.**
    - Prove that, on the words our encoder produces, Sail's decoder gives
-     the instruction our decoder gives. Done for all but loads and
-     stores, and the prefetch hint encodings (item 6).
+     the instruction our decoder gives. Done for all but stores and
+     the prefetch hint encodings (item 6).
    - The cost no longer grows with an encoding's place in the chain of
      tries: `SailBridge.Clauses` proves once, per clause, on which
      words it fails.
@@ -302,7 +322,8 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
    prove that Sail's `execute`, interpreted on our state, is our `step`.
    Loads and stores need `run` to interpret memory effects. Done for
    the register-immediate and register-register instructions (`M`
-   included), `lui`, `auipc`, jumps and branches.
+   included), `lui`, `auipc`, jumps, branches and aligned loads from
+   RAM.
 5. **Pilot first.** Done: `addi` went through the whole step, and the
    step is now split into a part independent of the instruction
    (`run_try_step_retire`) and decoder and `execute` lemmas per
@@ -310,8 +331,11 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
    that grew with an encoding's place: the six `ITYPE` instructions
    check in seconds.
 6. **Next.**
-   - Loads and stores: memory writes in `run`, address translation and
-     the physical access checks for data, and the device ranges.
+   - Stores: memory writes in `run`, and the access checks of a write.
+   - Misaligned loads and stores, which the model splits.
+   - Loads and stores in safecc's device regions: the model's platform
+     has its own devices, so the statement needs a correspondence
+     between the two.
    - `ori` with `rd` zero and immediate bits 4–0 equal to 0, 1 or 3: the
      model decodes these as prefetch hints (`ZICBOP`; `Zicbop` is
      enabled). The hint computes an address and runs the access checks
@@ -319,7 +343,7 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
      which writes nothing. To prove: the checks change no state. That
      needs the same lemmas as loads.
    - Done: the shifts, `RTYPE`, `MUL`, `DIV`, `REM`, the `NTL` hints,
-     `LUI`, `AUIPC`, jumps and branches. safecc's instruction set has no
+     `LUI`, `AUIPC`, jumps, branches and aligned loads from RAM. safecc's instruction set has no
      `W` forms, so `ADDIW`, `RTYPEW`, `SHIFTIWOP` and the `W` forms of
      `M` are not needed.
    - `ecall`: a trap in the model; see item 2.
