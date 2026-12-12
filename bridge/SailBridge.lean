@@ -29,6 +29,7 @@ import SailBridge.Ends
 import SailBridge.Reset
 import SailBridge.Compiled
 import SailBridge.Clock
+import SailBridge.Ecall
 
 /-!
 # The Sail bridge
@@ -376,5 +377,31 @@ namespace SailBridge
 #assert_std_axioms trun_agree
 #assert_std_axioms compiled_reset_clock
 #assert_std_axioms compiled_elf_clock
+#assert_std_axioms run_reset_tvecs
+#assert_std_axioms tvec_direct
+#assert_std_axioms run_decode_ecall
+#assert_std_axioms run_execute_ecall
+#assert_std_axioms ReadOnly.run_unit
+#assert_std_axioms run_smdbltrp
+#assert_std_axioms run_machine_trap_set_mdt
+#assert_std_axioms run_exception_delegatee_M
+#assert_std_axioms run_clear_mcontrol6
+#assert_std_axioms run_match_etrigger
+#assert_std_axioms csr_name_trap
+#assert_std_axioms csr_mtval
+#assert_std_axioms csr_mepc
+#assert_std_axioms csr_mtval2
+#assert_std_axioms csr_mtinst
+#assert_std_axioms csr_tcontrol
+#assert_std_axioms run_track_trap
+#assert_std_axioms mcause_ecall
+#assert_std_axioms SState.write_write
+#assert_std_axioms run_exception_handler_ecall
+#assert_std_axioms tvec_addr_ecall
+#assert_std_axioms run_hart_active_ecall
+#assert_std_axioms run_try_step_ecall
+#assert_std_axioms SState.ecall_spec
+#assert_std_axioms decode_ecall
+#assert_std_axioms try_step_ecall
 
 end SailBridge

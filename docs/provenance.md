@@ -461,6 +461,10 @@ That returning from `main` is as calling `exit` with the returned value
 is C17 §5.1.2.2.3. The machine in an environment with `exit` (a state at
 the call is final), the simulation between the machine that halts and the
 machine that calls `exit`, and the proofs were written for this project.
+What the Sail model does at an `ecall` (`bridge/SailBridge/Ecall.lean`)
+is read off the model; the names of the trap's registers and fields
+follow the RISC-V Privileged ISA ("Machine Cause Register", "Machine
+Trap-Vector Base-Address Register", "Machine Status Register").
 - **Added:** 2026-12-12.
 
 ## Devices that change with time (`safecc/Rv/Timed.lean`, `safecc/Compiler/Input.lean`)

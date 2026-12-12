@@ -14,10 +14,12 @@ Reset writes some sixty registers, many through functions that legalise a
 CSR against the extensions enabled. Most of that does not matter here:
 the proof walks `reset` as a straight-line program (`SailBridge.Ends`),
 takes from each such function only which registers it may write (the
-frames below), and at the end reads the thirteen conditions of `MConfig`
-off the chain of writes. Two parts need more than a frame: `reset_pmp`, a
-loop that turns every PMP entry off (`Ends.reset_pmp`), and the update
-of `mseccfg`, which must keep the field `PMM` (`Ends.update_mseccfg`).
+frames below), and at the end reads the conditions of `MConfig` off the
+chain of writes. Three parts need more than a frame: `reset_pmp`, a
+loop that turns every PMP entry off (`Ends.reset_pmp`), the update of
+`mseccfg`, which must keep the field `PMM` (`Ends.update_mseccfg`), and
+`reset_tvecs`, which sets the mode of the trap vectors to direct
+(`run_reset_tvecs`).
 
 Two things reset does not decide are assumptions of the theorems:
 - `ReservationIdle`: the extern `cancel_reservation`, which the model
@@ -315,6 +317,20 @@ theorem Ends.update_mseccfg {σ : SState} {Q : Unit → SState → Prop}
   split <;> exact Ends.pure (h v hv)
 
 
+/-- `reset_tvecs` sets the mode of each trap vector to direct, and writes
+nothing else. -/
+theorem run_reset_tvecs (σ : SState) :
+    run (reset_tvecs ()) σ = .ok ((),
+      ((σ.write .mtvec (Sail.BitVec.updateSubrange (σ.read .mtvec) 1 0 0#2)).write
+        .stvec (Sail.BitVec.updateSubrange (σ.read .stvec) 1 0 0#2)).write
+        .vstvec (Sail.BitVec.updateSubrange (σ.read .vstvec) 1 0 0#2)) := by
+  sail_eval [reset_tvecs, plat_mtvec_direct_mode_supported, plat_stvec_direct_mode_supported,
+    plat_vstvec_direct_mode_supported, trapVectorMode_backwards, reduceReadWrite]
+
+/-- The direct mode of a trap vector is not a reserved one. -/
+theorem tvec_direct : trapVectorMode_forwards 0#2 ≠ .TV_Reserved :=
+  fun h => nomatch (show TrapVectorMode.TV_Direct = .TV_Reserved from h)
+
 /-! ### Reset -/
 
 /-- The reservation extern leaves the model's state alone. The model does
@@ -399,7 +415,7 @@ theorem run_reset (σ : SState) (hcr : ReservationIdle) (hp : PreReset σ) :
   ends_walk
   ends_frame fr_update_mip_misa
   ends_walk
-  ends_frame fr_reset_tvecs
+  refine Ends.of_run (run_reset_tvecs _) ?_
   ends_walk
   refine Ends.readOnly ro_read_mstatus ?_
   ends_walk
@@ -417,11 +433,11 @@ theorem run_reset (σ : SState) (hcr : ReservationIdle) (hp : PreReset σ) :
   ends_frame fr_reset_triggers
   ends_walk
   simp only [_get_Seccfg_PMM] at hv
-  refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_, ?_, ?_, ?_, ?_⟩ <;>
+  refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_, ?_, ?_, ?_, ?_⟩ <;>
     simp (config := {decide := true}) only [read_write_same, read_write_ne, getX_write, mem_write, clintOf,
-      _get_Mstatus_MIE, _get_Mstatus_MPRV, _get_Misa_M, _get_Seccfg_MLPE, _get_Seccfg_PMM,
+      _get_Mstatus_MIE, _get_Mstatus_MPRV, _get_Misa_M, _get_Seccfg_MLPE, _get_Seccfg_PMM, _get_Mtvec_Mode,
       extractLsb_updateSubrange_disjoint, extractLsb_updateSubrange_same, hartSupports, bool_to_bit,
-      ht, hw, hh, hid, hpv, hv, implies_true, eq_self]
+      ht, hw, hh, hid, hpv, hv, implies_true, eq_self, tvec_direct, ne_eq, not_false_eq_true]
 
 /-- Reset, for a safecc state: if the integer registers and the memory
 agree before the reset, safecc's `pc` is the reset address, and the

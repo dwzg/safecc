@@ -189,8 +189,10 @@ may hold anything), no triggers, no landing pad expected, every PMP entry
 off, no HTIF, the `M` extension enabled in `misa`,
 landing pads off (`mseccfg.MLPE` clear, as after reset), loads and stores
 at the hart's own privilege (`mstatus.MPRV` clear), no pointer masking
-(`mseccfg.PMM` zero), and hart number 0 (`mhartid`, which places the
-hart's registers in the CLINT). -/
+(`mseccfg.PMM` zero), hart number 0 (`mhartid`, which places the
+hart's registers in the CLINT), and a trap vector whose mode is not a
+reserved one (`mtvec`, direct after reset), so that a trap has an
+address to go to. -/
 structure MConfig (σ : SState) : Prop where
   priv : σ.read .cur_privilege = .Machine
   hart : σ.read .hart_state = .HART_ACTIVE ()
@@ -205,6 +207,7 @@ structure MConfig (σ : SState) : Prop where
   mprv : _get_Mstatus_MPRV (σ.read .mstatus) = 0#1
   pmm : _get_Seccfg_PMM (σ.read .mseccfg) = 0#2
   hartid : σ.read .mhartid = 0#64
+  tvec : trapVectorMode_forwards (_get_Mtvec_Mode (σ.read .mtvec)) ≠ .TV_Reserved
 
 /-- In machine mode with `mseccfg.MLPE` clear, landing pads (`Zicfilp`) are off. -/
 theorem run_zicfilp_off (σ : SState) (hp : σ.read .cur_privilege = .Machine)
@@ -290,15 +293,15 @@ end SState
 
 theorem MConfig.pre {σ : SState} (h : MConfig σ) (pc : BitVec 64) (v : RegisterType .mip) (b : Bool) :
     MConfig (σ.pre pc v b) :=
-  ⟨h.priv, h.hart, h.mie, h.triggers, h.wti, h.elp, h.pmp, h.htif, h.misaM, h.mlpe, h.mprv, h.pmm, h.hartid⟩
+  ⟨h.priv, h.hart, h.mie, h.triggers, h.wti, h.elp, h.pmp, h.htif, h.misaM, h.mlpe, h.mprv, h.pmm, h.hartid, h.tvec⟩
 
 theorem MConfig.post {σ : SState} (h : MConfig σ) : MConfig σ.post := by
   unfold SState.post
-  split <;> exact ⟨h.priv, h.hart, h.mie, h.triggers, h.wti, h.elp, h.pmp, h.htif, h.misaM, h.mlpe, h.mprv, h.pmm, h.hartid⟩
+  split <;> exact ⟨h.priv, h.hart, h.mie, h.triggers, h.wti, h.elp, h.pmp, h.htif, h.misaM, h.mlpe, h.mprv, h.pmm, h.hartid, h.tvec⟩
 
 theorem MConfig.setX {σ : SState} (h : MConfig σ) (i : Nat) (v : BitVec 64) : MConfig (σ.setX i v) := by
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13⟩ := h
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> simp only [reduceReadSetX] <;> assumption
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14⟩ := h
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> simp only [reduceReadSetX] <;> assumption
 
 /-- **The whole step, for an instruction that retires.** In the
 configuration `MConfig`, if the word at `pc` decodes to `instr` (`hdec`)
@@ -321,8 +324,8 @@ theorem run_try_step_retire (n : Nat) (σ : SState) (pc : BitVec 64) (reg : PMA_
   obtain ⟨bm, hbm⟩ := (show ReadOnly (should_inc_minstret .Machine) by read_only).run_eq (σ.write .mip vmip)
   obtain ⟨info, hinfo⟩ := run_hart_active_retire n ((σ.write .mip vmip).write .minstret_increment bm) (E vmip bm)
     pc reg instr
-    ⟨hc.priv, hc.hart, hc.mie, hc.triggers, hc.wti, hc.elp, hc.pmp, hc.htif, hc.misaM, hc.mlpe, hc.mprv, hc.pmm, hc.hartid⟩ hpc hpma hx hal hlo
-    hrvc (hdec _ ⟨hc.priv, hc.hart, hc.mie, hc.triggers, hc.wti, hc.elp, hc.pmp, hc.htif, hc.misaM, hc.mlpe, hc.mprv, hc.pmm, hc.hartid⟩)
+    ⟨hc.priv, hc.hart, hc.mie, hc.triggers, hc.wti, hc.elp, hc.pmp, hc.htif, hc.misaM, hc.mlpe, hc.mprv, hc.pmm, hc.hartid, hc.tvec⟩ hpc hpma hx hal hlo
+    hrvc (hdec _ ⟨hc.priv, hc.hart, hc.mie, hc.triggers, hc.wti, hc.elp, hc.pmp, hc.htif, hc.misaM, hc.mlpe, hc.mprv, hc.pmm, hc.hartid, hc.tvec⟩)
     (hexec vmip bm)
   obtain ⟨-, hhart2, -, ht2, hwt2, -, -, -, -, -⟩ := hE vmip bm
   refine ⟨vmip, bm, ?_⟩
@@ -553,7 +556,7 @@ theorem try_step_exec {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
 /-- Writing `nextPC` keeps the configuration. -/
 theorem MConfig.write_nextPC {σ : SState} (h : MConfig σ) (v : BitVec 64) :
     MConfig (σ.write .nextPC v) :=
-  ⟨h.priv, h.hart, h.mie, h.triggers, h.wti, h.elp, h.pmp, h.htif, h.misaM, h.mlpe, h.mprv, h.pmm, h.hartid⟩
+  ⟨h.priv, h.hart, h.mie, h.triggers, h.wti, h.elp, h.pmp, h.htif, h.misaM, h.mlpe, h.mprv, h.pmm, h.hartid, h.tvec⟩
 
 /-- Falling through to the next instruction, with the registers and
 memory as before. -/
@@ -636,7 +639,7 @@ theorem leBytes_getD (n v i : Nat) (h : i < n) :
 /-- Writing memory keeps the configuration. -/
 theorem MConfig.writeMem {σ : SState} (h : MConfig σ) (a n : Nat) (v : BitVec (8 * n)) :
     MConfig (σ.writeMem a n v) :=
-  ⟨h.priv, h.hart, h.mie, h.triggers, h.wti, h.elp, h.pmp, h.htif, h.misaM, h.mlpe, h.mprv, h.pmm, h.hartid⟩
+  ⟨h.priv, h.hart, h.mie, h.triggers, h.wti, h.elp, h.pmp, h.htif, h.misaM, h.mlpe, h.mprv, h.pmm, h.hartid, h.tvec⟩
 
 /-- Falling through to the next instruction after writing the bytes of
 `w` at `a`. -/

@@ -95,7 +95,7 @@ end SState
 
 theorem MConfig.tick {σ : SState} (h : MConfig σ) (b : Bool) : MConfig (σ.tick b) := by
   unfold SState.tick
-  split <;> exact ⟨h.priv, h.hart, h.mie, h.triggers, h.wti, h.elp, h.pmp, h.htif, h.misaM, h.mlpe, h.mprv, h.pmm, h.hartid⟩
+  split <;> exact ⟨h.priv, h.hart, h.mie, h.triggers, h.wti, h.elp, h.pmp, h.htif, h.misaM, h.mlpe, h.mprv, h.pmm, h.hartid, h.tvec⟩
 
 theorem Agree.tick {s : safecc.Rv.State} {σ : SState} (h : Agree s σ) (b : Bool) : Agree s (σ.tick b) :=
   ⟨fun i => by rw [SState.tick_getX]; exact h.regs i, by rw [SState.tick_PC]; exact h.pc,

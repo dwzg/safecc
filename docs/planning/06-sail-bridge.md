@@ -200,8 +200,9 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
       expected, every PMP entry off (`PmpOff`), no HTIF, `misa.M` set,
       `mseccfg.MLPE` clear so that landing pads (`Zicfilp`) are off,
       `mstatus.MPRV` clear and `mseccfg.PMM` zero so that loads and
-      stores run at the hart's privilege without pointer masking, and
-      hart number 0, which places the hart's registers in the CLINT). It is
+      stores run at the hart's privilege without pointer masking,
+      hart number 0, which places the hart's registers in the CLINT, and
+      a trap vector `mtvec` whose mode is not a reserved one). It is
       what reset establishes: `mie`, `mip` and `mideleg` are not
       constrained, as the model leaves them undefined, and the PMP
       configuration need not be zero.
@@ -409,6 +410,26 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
     without device regions and for one whose device is the CLINT
     (`DevicesOk`); from reset, the CLINT starts in the state the model
     has before the reset (`clintOf σ`).
+  - `SailBridge.Ecall`: the model's step at an `ecall`, where safecc's
+    machine stops.
+    - `try_step_ecall`: from states that agree, in `MConfig`, with the
+      word of `ecall` at `PC`, `try_step` takes the trap "environment
+      call from M-mode" (`EnvCall`). The integer registers (with them
+      `a7` and `a0`), the memory, the PMA regions and the CLINT are
+      unchanged; `mcause` is 11, `mepc` the address of the `ecall`,
+      `mtval` zero; `mstatus` has `MIE` clear and `MPP` machine mode;
+      `PC` is the base of `mtvec` (`trapBase`).
+    - The trap handler is evaluated to the exact state it leaves
+      (`SState.trap`, `run_exception_handler_ecall`): it also clears
+      `mstatus.MPELP`, `MPV` and `GVA`, `mtval2`, `mtinst` and
+      `tcontrol.mte`. With every trigger disabled the trigger loops do
+      nothing, an exception in machine mode is not delegated
+      (`run_exception_delegatee_M`), and the model has no `Smdbltrp`.
+    - `MConfig.tvec` is what makes the trap defined: with a reserved
+      mode in `mtvec` the model stops with an internal error. Reset
+      sets the mode to direct (`run_reset_tvecs`).
+    - What the handler at `mtvec` does with the call is the execution
+      environment's, as on safecc's side (`safecc.Rv.Exit`).
   - `SailBridge.Clock`: the same with the model's clock ticking.
     - The model's `loop` calls `tick_clock` every `plat_insns_per_tick`
       iterations; it adds one to `mtime` (`run_tick_clock`,
@@ -447,9 +468,10 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
     registers, the memory, the PMA regions and the CLINT's registers.
     - Reset writes some sixty registers. For most of the functions it
       calls only a frame is proved (which registers they may write);
-      `reset_pmp` (a loop that turns every PMP entry off) and the
-      update of `mseccfg` (which must keep `PMM`) get lemmas of their
-      own.
+      `reset_pmp` (a loop that turns every PMP entry off), the
+      update of `mseccfg` (which must keep `PMM`) and `reset_tvecs`
+      (which sets the trap vectors' mode to direct) get lemmas of
+      their own.
     - `PreReset`: what `MConfig` needs and reset does not touch
       (triggers disabled, no trigger written, no HTIF, `mseccfg.PMM`
       zero, hart number 0). The values `sail_model_init` assigns
@@ -505,7 +527,9 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
        `ecall` with 93 in `a7` and the exit status in `a0` exactly when
        the C program terminates (`04-compiler.md`, "The exit code").
      - The bridge's step theorem (`try_step_agree`) is about steps
-       safecc's machine takes, so it says nothing at the `ecall`.
+       safecc's machine takes, so it says nothing at the `ecall`;
+       `try_step_ecall` does: the model takes the trap "environment
+       call from M-mode" and leaves `a7` and `a0` to the handler.
 3. **Decode.**
    - Prove that, on the words our encoder produces, Sail's decoder gives
      the instruction our decoder gives, or a hint that does the same.
@@ -552,10 +576,12 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
      safecc's instruction set has no
      `W` forms, so `ADDIW`, `RTYPEW`, `SHIFTIWOP` and the `W` forms of
      `M` are not needed.
-   - `ecall`: a trap in the model; see item 2. Open: that the model's
-     step at the `ecall` takes the trap (cause 11 in machine mode,
-     `mepc` the address of the `ecall`) and leaves `a0` and `a7` as
-     they are.
+   - `ecall`: a trap in the model; see item 2. Done: the model's step
+     at the `ecall` takes the trap (cause 11 in machine mode, `mepc`
+     the address of the `ecall`) and leaves `a0` and `a7` as they are
+     (`try_step_ecall`). Open: the model's loop run through the exit
+     code of a compiled program, from reset to that trap, as one
+     theorem.
    - Done: the step iterated (`frun_agree`).
    - Done: `CodeOk` and `RunOk` from the memory maps
      (`frun_agree_main`).

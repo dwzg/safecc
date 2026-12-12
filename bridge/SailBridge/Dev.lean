@@ -486,6 +486,6 @@ theorem SState.clintOf_setClint (σ : SState) (c : Clint) : clintOf (σ.setClint
 
 /-- Writing the CLINT's registers keeps the configuration. -/
 theorem MConfig.setClint {σ : SState} (h : MConfig σ) (c : Clint) : MConfig (σ.setClint c) :=
-  ⟨h.priv, h.hart, h.mie, h.triggers, h.wti, h.elp, h.pmp, h.htif, h.misaM, h.mlpe, h.mprv, h.pmm, h.hartid⟩
+  ⟨h.priv, h.hart, h.mie, h.triggers, h.wti, h.elp, h.pmp, h.htif, h.misaM, h.mlpe, h.mprv, h.pmm, h.hartid, h.tvec⟩
 
 end SailBridge
