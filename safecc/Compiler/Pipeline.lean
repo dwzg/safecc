@@ -12,6 +12,7 @@ import safecc.Compiler.FrameStart
 import safecc.Compiler.EmitThm
 import safecc.Compiler.EmitStart
 import safecc.Compiler.EmitElfProof
+import safecc.Compiler.EmitExit
 
 /-!
 # The passes so far, composed
@@ -41,7 +42,10 @@ theorem holds when its check accepts every function, the code links, and
 the frames and the return addresses lie above the buffers in the address
 space, and every device above them or below the memory. The machine sees only the accesses that reach a device
 (`deviceEvents`), so the theorem of passes 1 to 10 relates its trace to the
-device events of the C program's.
+device events of the C program's. The last theorems are about the
+executable: the machine starts in any state a loader makes from the ELF
+file (`toRv_elf_correct`), and it ends by calling the execution
+environment's `exit` (`toRv_elf_exit_correct`).
 -/
 
 namespace safecc.Compiler.Pipeline
@@ -575,5 +579,50 @@ theorem toRv_elf_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Progr
   obtain ⟨hlen, hval, hvac, hpc, hmem, hcode⟩ := EmitProof.elf_state hl hbuf htb hi hlo hV hs
   exact toRv_start_correct ht hsup habi hstk hagg hfr hl hpf hfb hbuf hfit hdev htb hram rfl hlen
     hval hvac h hsafe hpc hs.events hmem hcode
+
+/-- **Passes 1 to 10, from the executable to its exit**: the C program
+against the process a loader makes from the ELF file. Under the
+hypotheses of `toRv_elf_correct`, the machine with the exit code
+(`Linked.exitCfg`), in an execution environment that provides the system
+call `exit` (`Rv.eflts`), starts where a loader leaves it. Then, if the C
+program does not fail, neither does the machine; it calls `exit` (it is at
+an `ecall` with 93 in `a7`) exactly when the C program terminates, with
+the C program's exit status as the argument in `a0` (§5.1.2.2.3) and its
+accesses to devices as the trace (§5.1.2.3p6); it runs forever exactly
+when the C program does; and its traces are the prefixes of the C
+program's device events. -/
+theorem toRv_elf_exit_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
+    {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB TB : Nat}
+    {ctx : Ctx safecc.C.Stmt} {m : Mem} {p : Pointer} {ctx' : Ctx Stk.Graph} {m' : Mem}
+    {p' : Pointer} {c : Emit.Linked} {V : Nat → Bool} {H lo : Nat} {f : List UInt8}
+    {img : Rv.Elf.Image} {s : Rv.State} (ht : t ∈ safecc.Target.all)
+    (hsup : Select.supported t (toCfgReg prog) = true)
+    (habi : toAbi t prog = .ok prog') (hstk : Stack.trProg t prog' = .ok prog'')
+    (hagg : Agg.trProg t prog'' = .ok progA) (hfr : Frame.trProg t progA = .ok progF)
+    (hl : Emit.linkProgram t progF top B TB pf H = .ok (ctx', m', p', c))
+    (hpf : pf.frame = Frame.sizes t progA) (hfb : top + Frame.bufEnd progA ≤ FB)
+    (hbuf : top + B ≤ FB) (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
+    (hdev : ∀ d ∈ pf.devices, FB + 2 * pf.frameRoom ≤ d.1 ∨ d.1 + d.2 ≤ max 4096 pf.floor)
+    (htb : FB + 2 * pf.frameRoom ≤ TB)
+    (hram : ∀ a, max 4096 pf.floor ≤ a → a < FB + 2 * pf.frameRoom → V a = false)
+    (hf : Emit.elfFile t m' c top FB p'.addr lo = .ok f) (hlo : lo ≤ max 4096 pf.floor)
+    (hV : ∀ a, V a = false → lo ≤ a ∧ a < TB + 4 * c.text.length)
+    (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p))
+    (hsafe : (cLTS ctx).Safe (.call mainType (.ptr p) [] [], m))
+    (hp : Rv.Elf.parse f = some img) (hs : EmitProof.Loads img s) :
+    let L := Rv.eflts (c.exitCfg t ctx' (Emit.startOf t m' top FB p'.addr) V)
+    L.Safe s ∧
+    (∀ v tr, L.Terminates s v tr ↔
+      ∃ tr0, (cLTS ctx).Terminates (.call mainType (.ptr p) [] [], m) v tr0 ∧
+        deviceEvents pf tr0 = tr) ∧
+    ((cLTS ctx).Diverges (.call mainType (.ptr p) [] [], m) ↔ L.Diverges s) ∧
+    (∀ tr, L.Observes s tr ↔
+      ∃ tr0, (cLTS ctx).Observes (.call mainType (.ptr p) [] [], m) tr0 ∧
+        tr <+: deviceEvents pf tr0) := by
+  obtain ⟨img', hp', hi⟩ := Emit.elfFile_spec hf
+  rw [hp] at hp'
+  cases hp'
+  exact toRv_of ht hsup habi hstk hagg hfr hl hpf hfb hfit h hsafe _ _ fun _ e hs' =>
+    e ▸ EmitProof.elf_exit_correct ht hl hbuf hfit hdev htb hram hi hlo hV (e ▸ hs') hs
 
 end safecc.Compiler.Pipeline

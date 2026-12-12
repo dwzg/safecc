@@ -98,6 +98,7 @@ theorem utype_value_auipc (imm : BitVec 20) (pc : BitVec 64) :
   simp only [uopValue, BitVec.toNat_add, uoff_toNat, safecc.Rv.trunc]
   omega
 
+set_option maxHeartbeats 800000 in
 /-- A word safecc's decoder reads as `lui` or `auipc` has that opcode, and
 Sail's fields of it are `rd` and the immediate. -/
 theorem decode_utype {w : BitVec 32} {rd : safecc.Rv.Reg} {imm : Int} (op : uop)

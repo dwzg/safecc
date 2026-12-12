@@ -48,5 +48,6 @@ def Instr.toAsm : Instr → String
   | .store o rs1 rs2 off => s!"{o.name} {regName rs2}, {off}({regName rs1})"
   | .opimm o rd rs1 imm => s!"{o.name} {regName rd}, {regName rs1}, {imm}"
   | .op o rd rs1 rs2 => s!"{o.name} {regName rd}, {regName rs1}, {regName rs2}"
+  | .ecall => "ecall"
 
 end safecc.Rv

@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Rv.Exec
 import safecc.Rv.Timed
+import safecc.Rv.Exit
 
 /-!
 # The RISC-V machine model
@@ -144,5 +145,38 @@ def readsOf (r : Except Fault State) : Option (Nat × Nat) :=
 #guard (let is := twoReads [.opimm .addi 0 0 0]
   let I := oracle (timedCfg is) stepClock 0 100 (timedStart is)
   readsOf (frun ((timedCfg is).withInput I) 100 (timedStart is)) = some (1, 3))
+
+/-! ## The environment call
+
+The machine stops at `ecall` (`exec`). In an execution environment with
+Linux's `exit` (`eflts`), the state at an `ecall` with 93 in `a7` is
+final, and the exit status is the value of `a0`. -/
+
+def exitProg : List Instr := [.opimm .addi 10 0 42, .opimm .addi sysReg 0 sysExit, .ecall]
+
+def exitRun : Except Fault State := frun (timedCfg exitProg) 2 (timedStart exitProg)
+
+def atExit (r : Except Fault State) : Option (Nat × Nat × Int) :=
+  match r with
+  | .ok s => some (s.pc, s.get sysReg, Rv.exitStatus s)
+  | .error _ => none
+
+-- two steps reach the `ecall`, with the system call's number and argument
+#guard atExit exitRun = some (0x1008, 93, 42)
+#guard (match exitRun with
+  | .ok s => decide ((eflts (timedCfg exitProg)).final s = some 42)
+  | .error _ => false)
+-- before it the state is not final
+#guard (match frun (timedCfg exitProg) 1 (timedStart exitProg) with
+  | .ok s => decide ((eflts (timedCfg exitProg)).final s = none)
+  | .error _ => false)
+-- another system call is not `exit`
+#guard (match frun (timedCfg exitProg) 2 (timedStart exitProg) with
+  | .ok s => decide ((eflts (timedCfg exitProg)).final (s.set sysReg 64) = none)
+  | .error _ => false)
+-- the machine itself does not execute it
+#guard (match frun (timedCfg exitProg) 3 (timedStart exitProg) with
+  | .ok _ => false
+  | .error _ => true)
 
 end RvTests

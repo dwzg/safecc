@@ -216,6 +216,7 @@ def exec (s : State) (i : Instr) : Except Fault State :=
     else .ok { storeBytes cfg s a op.bytes (s.get rs2) with pc := next }
   | .opimm op rd rs1 imm => .ok { s.set rd (op.eval X (s.get rs1) imm) with pc := next }
   | .op op rd rs1 rs2 => .ok { s.set rd (op.eval X (s.get rs1) (s.get rs2)) with pc := next }
+  | .ecall => .error (.stuck "rv: environment call")
 
 /-- One step: fetch the instruction at `pc` and execute it. -/
 def step (s : State) : Except Fault State :=

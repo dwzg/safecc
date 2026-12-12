@@ -450,6 +450,19 @@ code behaves as the smaller one from a state they share, and the proofs,
 were written for this project.
 - **Added:** 2026-12-12.
 
+## The exit code and `ecall` (`safecc/Rv/Exit.lean`, `safecc/Compiler/EmitExit.lean`)
+
+`ecall` and its encoding follow the RISC-V Unprivileged ISA, "Environment
+Call and Breakpoints": the instruction makes a service request to the
+execution environment, and the environment defines how parameters are
+passed. The number of the system call in `a7`, the argument in `a0` and
+the number 93 of `exit` follow Linux's system-call convention for RISC-V.
+That returning from `main` is as calling `exit` with the returned value
+is C17 §5.1.2.2.3. The machine in an environment with `exit` (a state at
+the call is final), the simulation between the machine that halts and the
+machine that calls `exit`, and the proofs were written for this project.
+- **Added:** 2026-12-12.
+
 ## Devices that change with time (`safecc/Rv/Timed.lean`, `safecc/Compiler/Input.lean`)
 
 A volatile object may be modified in ways unknown to the implementation

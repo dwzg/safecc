@@ -69,6 +69,7 @@ theorem exec_events (cfg : Config) {s s' : State} {i : Instr} (h : Rv.exec cfg s
     split
     · exact ⟨[_], rfl⟩
     · exact ⟨[], rfl⟩
+  | ecall => cases h
 
 theorem rv_eventsGrow (cfg : Config) : (Rv.lts cfg).EventsGrow := by
   intro s s' h

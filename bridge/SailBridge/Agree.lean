@@ -116,5 +116,6 @@ theorem try_step_agree {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
     · exact try_step_itype hX n hag hc hd ⟨fun h => hsh (.inl h), fun h => hsh (.inr (.inl h)),
         fun h => hsh (.inr (.inr h))⟩ hs hpma hx hlo
   | op o rd rs1 rs2 => exact try_step_op hX n hag hc hd hs hpma hx hlo
+  | ecall => exact nomatch (fstep_decoded hX hd hs).2
 
 end SailBridge

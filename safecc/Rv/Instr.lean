@@ -14,7 +14,8 @@ model of RISC-V is the reference for their meaning; `Rv.Exec` gives it.
 Immediates are kept as integers; `Instr.valid` says which ones an
 instruction can encode, so that a later encoder (and the bridge to the
 Sail model) has a total map. The word-sized `W` instructions of RV64 are
-not emitted, so they are not here.
+not emitted, so they are not here. `ecall` is here for the code that
+ends a program by a call of the execution environment.
 -/
 
 namespace safecc.Rv
@@ -70,6 +71,10 @@ inductive Instr where
   | store (op : StOp) (rs1 rs2 : Reg) (off : Int)
   | opimm (op : IOp) (rd rs1 : Reg) (imm : Int)
   | op (op : ROp) (rd rs1 rs2 : Reg)
+  /-- A service request to the execution environment (chapter "RV32I",
+  "Environment Call and Breakpoints"). What it does is the environment's
+  to say, so the machine of `Rv.Exec` stops at it. -/
+  | ecall
   deriving DecidableEq, Repr, Inhabited
 
 /-- The bytes a load reads. -/
@@ -110,5 +115,6 @@ def Instr.valid (X : Nat) : Instr → Bool
     | .slli | .srli | .srai => 0 ≤ imm && imm < X
     | _ => fits 12 imm)
   | .op .. => true
+  | .ecall => true
 
 end safecc.Rv

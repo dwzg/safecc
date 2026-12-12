@@ -36,6 +36,7 @@ users and assessors can see exactly where the proof stops.
 | `trustlint` (`Lint/Trust.lean`) | Enforces the coding discipline | Part of the review process; self-tested against `tests/LintFixtures.lean`. |
 | Assembler and linker (binutils/LLVM) | Assemble and link the output | **Temporary.** Removed by the verified encoder and ELF writer (planning note T1). |
 | Sail RISC-V model | Definition of the target ISA | Assumed to match the hardware; this is the official RISC-V formal model. |
+| Program loader and the `exit` system call | The loader puts the executable's segments at the addresses the file gives and starts at its entry point; the system call ends the process with the status in `a0` | Assumed of the execution environment (Linux, or a platform's start-up). The proof begins at any state a loader makes from the file (`EmitProof.Loads`) and ends at the `ecall` with 93 in `a7` (`Pipeline.toRv_elf_exit_correct`). The parent of a Linux process sees the low 8 bits of the status. |
 
 ## 4. Implementation-defined behaviour (C17 Annex J.3)
 *Generated from `safecc/C/ImplDefined.lean`.* Run

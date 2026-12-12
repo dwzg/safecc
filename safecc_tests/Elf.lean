@@ -53,6 +53,6 @@ def img32 : Image := { xlen := 32, entry := 0x10010, segs := [seg, bss] }
 #guard ((safecc.Compiler.Emit.startInstrs 64 0 0 0 0).flatMap Instr.bytes).drop (4 * 35) =
   [0xe7, 0x80, 0x00, 0x00]
 -- the exit code is `li a7, 93` and `ecall`
-#guard safecc.Compiler.Emit.exitCode 64 = [0x93, 0x08, 0xd0, 0x05, 0x73, 0x00, 0x00, 0x00]
+#guard safecc.Compiler.Emit.exitCode = [0x93, 0x08, 0xd0, 0x05, 0x73, 0x00, 0x00, 0x00]
 
 end ElfTests

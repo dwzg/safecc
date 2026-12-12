@@ -21,7 +21,10 @@ has:
   assembly printer;
 - an ELF writer, with the proof that a loader reads back the image it
   wrote, and the executable of a linked program, whose loaded bytes are
-  proved to be the start state of the last pass's theorem;
+  proved to be the start state of the last pass's theorem; from any
+  state a loader makes of it, the process calls Linux's `exit` exactly
+  when the C program terminates, with its exit status
+  (`toRv_elf_exit_correct`);
 - the start of the front end: translation phases 1 to 3 (trigraphs, line
   splices, preprocessing tokens), proved to produce the longest tokens of
   the grammar of §6.4 (`safecc --lex FILE`), and phase 4, the

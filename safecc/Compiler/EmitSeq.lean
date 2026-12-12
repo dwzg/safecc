@@ -179,6 +179,7 @@ theorem sexec_pc (s : State) (i : Instr) (p : Nat) :
   | jal => rfl
   | jalr => rfl
   | branch => rfl
+  | ecall => rfl
 
 theorem foldl_sexec_pc (is : List Instr) (s : State) (p : Nat) :
     is.foldl (sexec cfg) { s with pc := p } = { is.foldl (sexec cfg) s with pc := p } := by

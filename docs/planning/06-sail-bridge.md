@@ -498,8 +498,14 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
    - It must also fix the privilege mode.
    - Our executables run as Linux user processes, where `ecall` with
      `a7 = 93` is the `exit` system call. Sail models `ecall` as a trap,
-     so the end-to-end statement must assume the kernel's `exit`. That
-     assumption is to be added to the safety manual.
+     so the end-to-end statement must assume the kernel's `exit`. The
+     safety manual lists that assumption (section 3).
+     - safecc's side is done: its machine has `ecall` and stops at it,
+       and `toRv_elf_exit_correct` says the executable reaches the
+       `ecall` with 93 in `a7` and the exit status in `a0` exactly when
+       the C program terminates (`04-compiler.md`, "The exit code").
+     - The bridge's step theorem (`try_step_agree`) is about steps
+       safecc's machine takes, so it says nothing at the `ecall`.
 3. **Decode.**
    - Prove that, on the words our encoder produces, Sail's decoder gives
      the instruction our decoder gives, or a hint that does the same.
@@ -546,7 +552,10 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
      safecc's instruction set has no
      `W` forms, so `ADDIW`, `RTYPEW`, `SHIFTIWOP` and the `W` forms of
      `M` are not needed.
-   - `ecall`: a trap in the model; see item 2.
+   - `ecall`: a trap in the model; see item 2. Open: that the model's
+     step at the `ecall` takes the trap (cause 11 in machine mode,
+     `mepc` the address of the `ecall`) and leaves `a0` and `a7` as
+     they are.
    - Done: the step iterated (`frun_agree`).
    - Done: `CodeOk` and `RunOk` from the memory maps
      (`frun_agree_main`).

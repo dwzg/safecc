@@ -2,6 +2,7 @@
 import safecc.Compiler.Frame
 import safecc.Rv.Fetch
 import safecc.Rv.Start
+import safecc.Rv.Exit
 import safecc.Rv.Print
 
 /-!
@@ -571,6 +572,20 @@ which ends where `main` returns to (`Linked.halt`): the machine of
 def Linked.startCfg (t : safecc.Target) (ctx : Ctx Graph) (c : Linked) (is : List Instr)
     (vacant : Nat → Bool := fun _ => false) : Rv.Config :=
   Rv.withCode (c.cfg t ctx vacant) (c.halt - 4 * is.length) is
+
+/-- The exit code, where `main` returns to: the call of Linux's `exit`
+with `main`'s result, which is in `a0`, as its argument (C17 §5.1.2.2.3: a
+return from `main` is a call of `exit` with the value returned; Linux's
+convention for RISC-V: the system call's number in `a7`, here 93, and
+`ecall`). -/
+def exitInstrs : List Instr := [.opimm .addi Rv.sysReg 0 Rv.sysExit, .ecall]
+
+/-- The machine of `Linked.startCfg` with the exit code where `main`
+returns to (`Linked.halt`), as more read-only code. In an execution
+environment with `exit` (`Rv.eflts`) it ends at the exit code's `ecall`. -/
+def Linked.exitCfg (t : safecc.Target) (ctx : Ctx Graph) (c : Linked) (is : List Instr)
+    (vacant : Nat → Bool := fun _ => false) : Rv.Config :=
+  Rv.withCode (c.startCfg t ctx is vacant) c.halt exitInstrs
 
 /-- Run `int main(void)` of a program the frames pass produced, as in
 `Stk.runProgram` with the stack below `top`, the buffers' first `B` bytes

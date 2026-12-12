@@ -123,7 +123,8 @@ def ROp.ofF : Nat → Nat → Option ROp
 
 /-- The 32-bit word of an instruction (opcodes `LUI` 0x37, `AUIPC` 0x17,
 `JAL` 0x6f, `JALR` 0x67, `BRANCH` 0x63, `LOAD` 0x03, `STORE` 0x23,
-`OP-IMM` 0x13, `OP` 0x33). -/
+`OP-IMM` 0x13, `OP` 0x33; `ECALL` is the word 0x73, the opcode `SYSTEM`
+with every other field zero). -/
 def Instr.encode : Instr → Nat
   | .lui rd imm => uType 0x37 rd (field 20 imm)
   | .auipc rd imm => uType 0x17 rd (field 20 imm)
@@ -135,6 +136,7 @@ def Instr.encode : Instr → Nat
   | .store o rs1 rs2 off => rType 0x23 (field 12 off % 32) o.f3 rs1 rs2 (field 12 off / 32)
   | .opimm o rd rs1 imm => iType 0x13 rd o.f3 rs1 (o.imm imm)
   | .op o rd rs1 rs2 => rType 0x33 rd o.f3 rs1 rs2 o.f7
+  | .ecall => 0x73
 
 /-- The register-immediate operation of a `funct3` and immediate field at
 width `X`. -/
@@ -175,6 +177,7 @@ def decode (X : Nat) (w : Nat) : Option Instr :=
     (StOp.ofF3 X f3).map fun o => .store o rs1 rs2 (sext 12 (32 * f7 + rd))
   else if opc = 0x13 then decodeOpImm X (regOf rd) rs1 f3 imm
   else if opc = 0x33 then (ROp.ofF f7 f3).map fun o => .op o (regOf rd) rs1 rs2
+  else if opc = 0x73 then (if rd = 0 ∧ hi = 0 then some .ecall else none)
   else none
 
 /-! ## Every valid instruction decodes to itself -/
@@ -350,6 +353,7 @@ theorem decode_encode {X : Nat} (hX : X = 32 ∨ X = 64) {i : Instr} (h : i.vali
     have hb : rs2.val + 32 * o.f7 < 4096 := by omega
     simp (disch := omega) only [Instr.encode, rType, decode, mod_peel, div_peel, regOf_val,
       regOf_peel, Nat.reduceEqDiff, Nat.mod_eq_of_lt hb, ROp.ofF_f, Option.map_some, ↓reduceIte]
+  | ecall => rfl
 
 theorem rType_lt {opc rd f3 rs1 rs2 f7 : Nat} (h1 : opc < 128) (h2 : rd < 32) (h3 : f3 < 8)
     (h4 : rs1 < 32) (h5 : rs2 < 32) (h6 : f7 < 128) : rType opc rd f3 rs1 rs2 f7 < 2 ^ 32 := by
@@ -383,6 +387,7 @@ theorem encode_lt {X : Nat} (hX : X = 32 ∨ X = 64) {i : Instr} (h : i.valid X 
     cases o <;> simp only [Instr.valid, Bool.and_eq_true, decide_eq_true_eq] at h <;>
       simp only [IOp.imm] <;> first | exact field_lt 12 imm | omega
   | op o rd rs1 rs2 => exact rType_lt (by decide) rd.isLt o.f3_lt rs1.isLt rs2.isLt o.f7_lt
+  | ecall => decide
 
 /-- The four bytes of an instruction, little-endian, as it lies in memory
 (chapter "RV32I", "Memory"; instructions are stored as 16-bit parcels in

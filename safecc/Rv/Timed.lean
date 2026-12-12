@@ -127,6 +127,7 @@ theorem exec_events {s s' : State} {i : Instr} (h : exec cfg s i = .ok s') :
             List.filterMap_cons, hd, ↓reduceIte, List.filterMap_nil, List.length_append, List.length_cons,
             List.length_nil]
         · cases h; exact .inl rfl
+  | ecall => cases h
 
 /-- Executing an instruction with two inputs that agree on the device
 events so far gives the same. -/

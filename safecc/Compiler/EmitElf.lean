@@ -25,15 +25,18 @@ and the start state of the machine of `Emit.runProgram`
 
 The start-up code sets the registers as `initState` has them and calls
 `main` (`EmitProof.start_run`). `main` returns to the exit code
-(`exitCode`), which passes its result to the Linux system call `exit`
+(`exitInstrs`), which passes its result to the Linux system call `exit`
 (number 93 on RISC-V, with the exit status in `a0`), so that the
-executable runs under Linux or `qemu-riscv64`. The proved machine stops
-where the exit code begins, with the exit status in `a0`: the system call
-is the platform's.
+executable runs under Linux or `qemu-riscv64`. The machine of
+`Linked.startCfg` stops where the exit code begins, with the exit status
+in `a0`; the machine of `Linked.exitCfg` runs the exit code and stops at
+its `ecall` (`EmitProof.exit_correct`). The system call itself is the
+platform's.
 
 `elfImage_mem` proves that, from `lo` to the end of the text, the loaded
 image holds exactly the bytes of `initState`, and `elfImage_start` that it
-holds the start-up code. `EmitProof.elf_correct` joins them to the
+holds the start-up code, and `elfImage_exit` the exit code.
+`EmitProof.elf_correct` and `EmitProof.elf_exit_correct` join them to the
 theorem of pass 10.
 -/
 
@@ -41,12 +44,8 @@ namespace safecc.Compiler.Emit
 
 open safecc.Rv
 
-/-- `a7`, the register of the system call number. -/
-def a7 : Reg := 17
-
-/-- The exit code, where `main` returns to: exit with its result (Linux
-system call 93, `ecall`, encoded as 0x73). -/
-def exitCode (X : Nat) : List UInt8 := (li X a7 93).flatMap Instr.bytes ++ [0x73, 0, 0, 0]
+/-- The bytes of the exit code (`exitInstrs`), where `main` returns to. -/
+def exitCode : List UInt8 := exitInstrs.flatMap Instr.bytes
 
 /-- The executable of linked code `c` with start-up memory `m`, the
 objects below `top`, the frames from `FB` and `main` at `pc`, with the
@@ -59,15 +58,15 @@ def elfImage (t : safecc.Target) (m : safecc.C.Mem) (c : Linked) (top FB pc lo :
   let q := safecc.C.Placement.sp top m.slots
   let qp := q / Elf.page * Elf.page
   let is := startOf t m top FB pc
-  if 4 * is.length ≤ c.halt && c.halt + (exitCode t.xlen).length ≤ lo &&
+  if 4 * is.length ≤ c.halt && c.halt + exitCode.length ≤ lo &&
       is.all (fun i => i.valid t.xlen) &&
       lo ≤ qp && lo % Elf.page == 0 && qp ≤ top && top ≤ c.TB && c.TB % Elf.page == 0 &&
       m.allocs.all (fun x => !(x.live && x.kind == .object) || (qp ≤ x.base && x.base + x.size ≤ top)) &&
       c.tramps.all (fun p => qp ≤ p.1 && p.1 + 4 ≤ top) then
     .ok { xlen := t.xlen, entry := c.halt - 4 * is.length,
           segs := [
-            { vaddr := c.halt - 4 * is.length, data := is.flatMap Instr.bytes ++ exitCode t.xlen,
-              memsz := 4 * is.length + (exitCode t.xlen).length, flags := 5 },
+            { vaddr := c.halt - 4 * is.length, data := is.flatMap Instr.bytes ++ exitCode,
+              memsz := 4 * is.length + exitCode.length, flags := 5 },
             { vaddr := lo, data := [], memsz := qp - lo, flags := 6 },
             { vaddr := qp,
               data := (List.range (top - qp)).map fun k => loadCode c.code (Raw.byteAt m) (qp + k),
@@ -131,7 +130,7 @@ theorem elfImage_mem {t : safecc.Target} {m : safecc.C.Mem} {c : Linked} {top FB
     obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hsl, hse⟩, -⟩, hlo⟩, hlp⟩, hqt⟩, htop⟩, htb⟩, hobj⟩, htr⟩ := hc
     generalize hq : safecc.C.Placement.sp top m.slots / Elf.page * Elf.page = qp at *
     generalize startOf t m top FB pc = is at *
-    have hst : ¬ a < c.halt - 4 * is.length + (4 * is.length + (exitCode t.xlen).length) := by omega
+    have hst : ¬ a < c.halt - 4 * is.length + (4 * is.length + exitCode.length) := by omega
     have htb4 : c.TB % 4 = 0 := by unfold Elf.page at htb; omega
     -- the bytes of objects and trampolines lie in `[qp, top)`
     have hzero : ∀ y, (y < qp ∨ top ≤ y) → Raw.byteAt m y = 0 := by
@@ -221,11 +220,44 @@ theorem elfImage_start {t : safecc.Target} {m : safecc.C.Mem} {c : Linked} {top 
     simp only [Elf.Image.mem, Elf.Segment.byte?, List.findSome?,
       show c.halt - 4 * is.length ≤ c.halt - 4 * is.length + 4 * j + k by omega,
       show c.halt - 4 * is.length + 4 * j + k <
-        c.halt - 4 * is.length + (4 * is.length + (exitCode t.xlen).length) by omega, and_self,
+        c.halt - 4 * is.length + (4 * is.length + exitCode.length) by omega, and_self,
       ↓reduceIte, show c.halt - 4 * is.length + 4 * j + k - (c.halt - 4 * is.length) = 4 * j + k by omega]
     rw [List.getD_eq_getElem?_getD, List.getElem?_append_left (by rw [length_flatMap_bytes]; omega),
       flatMap_bytes _ _ (by omega), show (4 * j + k) / 4 = j by omega, show (4 * j + k) % 4 = k by omega,
       List.getElem?_eq_getElem hj]
+    simp [List.getD_eq_getElem?_getD]
+  · cases h
+
+/-- The loaded executable holds the exit code, which ends at or below
+`lo`. -/
+theorem elfImage_exit {t : safecc.Target} {m : safecc.C.Mem} {c : Linked} {top FB pc lo : Nat}
+    {img : Elf.Image} (h : elfImage t m c top FB pc lo = .ok img) :
+    c.halt + 4 * exitInstrs.length ≤ lo ∧
+      ∀ {j k : Nat} (hj : j < exitInstrs.length), k < 4 →
+        img.mem (c.halt + 4 * j + k) = some (exitInstrs[j].bytes.getD k 0) := by
+  unfold elfImage at h
+  dsimp only at h
+  split at h
+  · rename_i hc
+    cases h
+    simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at hc
+    have hlen : 4 * (startOf t m top FB pc).length ≤ c.halt := hc.1.1.1.1.1.1.1.1.1
+    have hex : c.halt + exitCode.length ≤ lo := hc.1.1.1.1.1.1.1.1.2
+    have hel : exitCode.length = 4 * exitInstrs.length := length_flatMap_bytes _
+    refine ⟨by omega, fun {j k} hj hk => ?_⟩
+    generalize startOf t m top FB pc = is at *
+    have hl : exitInstrs[j].bytes.length = 4 := safecc.C.Mem.leBytes_length _ _
+    simp only [Elf.Image.mem, Elf.Segment.byte?, List.findSome?,
+      show c.halt - 4 * is.length ≤ c.halt + 4 * j + k by omega,
+      show c.halt + 4 * j + k < c.halt - 4 * is.length + (4 * is.length + exitCode.length) by omega,
+      and_self, ↓reduceIte,
+      show c.halt + 4 * j + k - (c.halt - 4 * is.length) = 4 * is.length + (4 * j + k) by omega]
+    rw [List.getD_eq_getElem?_getD,
+      List.getElem?_append_right (by rw [length_flatMap_bytes]; omega), length_flatMap_bytes,
+      show 4 * is.length + (4 * j + k) - 4 * is.length = 4 * j + k by omega]
+    unfold exitCode
+    rw [flatMap_bytes _ _ (by omega), show (4 * j + k) / 4 = j by omega,
+      show (4 * j + k) % 4 = k by omega, List.getElem?_eq_getElem hj]
     simp [List.getD_eq_getElem?_getD]
   · cases h
 

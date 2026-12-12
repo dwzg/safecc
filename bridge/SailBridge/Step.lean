@@ -422,6 +422,7 @@ theorem decode_low {X w : Nat} {i : safecc.Rv.Instr} (h : safecc.Rv.decode X w =
   split at h; · omega
   split at h; · omega
   split at h; · omega
+  split at h; · omega
   cases h
 
 /-- **A step that writes one integer register.** Suppose safecc decodes

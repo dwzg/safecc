@@ -155,6 +155,7 @@ theorem exec_rom {s s' : State} {i : Instr} (h : exec cfg s i = .ok s') {x : Nat
           rw [show trunc cfg.xlen (s.get rs1 + off) + (x - trunc cfg.xlen (s.get rs1 + off)) = x
             by omega]; exact hx⟩
       · rfl
+  | ecall => cases h
 
 /-- Memory with the code loaded over it holds the code's encoding, when
 the code is at multiples of 4. -/

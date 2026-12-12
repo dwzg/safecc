@@ -181,8 +181,14 @@ open safecc.Rv
 #guard decode 32 0x03ceef33 == some (.op .rem 30 29 28)
 #guard decode 32 0x03ceff33 == some (.op .remu 30 29 28)
 
+-- the environment call
+#guard decode 64 0x00000073 == some .ecall
+#guard decode 32 0x00000073 == some .ecall
+#guard Instr.ecall.bytes = [0x73, 0, 0, 0]
+
 -- words this model does not have
-#guard decode 64 0x00000073 == none -- ecall
+#guard decode 64 0x00100073 == none -- ebreak
+#guard decode 64 0x00001073 == none -- csrrw x0, 0, x0
 #guard decode 32 0x0020b383 == none -- ld on RV32
 #guard decode 32 0x03f21193 == none -- slli by 63 on RV32
 #guard decode 64 0x0000003b == none -- addw x0, x0, x0, a W operation

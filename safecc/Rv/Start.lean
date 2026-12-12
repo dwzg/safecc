@@ -214,6 +214,7 @@ theorem exec_ext (hx : Extends cfg cfg') {s s' u : State} (h : EqV cfg s s') {i 
       refine ⟨h.pc, h.get, h.events, fun x hxv => ?_⟩
       show (if _ then _ else s'.mem x) = (if _ then _ else s.mem x)
       rw [h.mem x hxv]
+  | ecall => cases he
 
 /-- A step of the smaller machine is a step of the larger one. -/
 theorem step_ext (hx : Extends cfg cfg') {s s' u : State} (h : EqV cfg s s')

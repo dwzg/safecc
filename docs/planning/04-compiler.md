@@ -863,13 +863,34 @@ output has been built with our toolchain; see `06-sail-bridge.md`.
         with `J` does, for every number of steps, and behaves as the C
         program with `I`.
         The Sail bridge uses it for the model's clock.
-    - *The exit code* follows the start-up code, where the machine
-      halts: it passes `a0` to Linux's `exit`. It is outside the proved
-      machine, which has no `ecall`.
+    - *The exit code* (`Emit.exitInstrs`, proved in
+      `safecc.Compiler.EmitExit`) follows the start-up code, where
+      `main` returns to: it sets `a7` to 93, the number of Linux's
+      `exit`, and executes `ecall`, with `main`'s result still in `a0`
+      (C17 §5.1.2.2.3).
+      - The machine has the instruction `ecall` (`Instr.ecall`) and
+        stops at it: what a system call does is the execution
+        environment's.
+      - `Rv.elts` and `Rv.eflts` (`safecc.Rv.Exit`) are the machine in
+        an environment with `exit`: a state at an `ecall` with 93 in
+        `a7` is final, and the value of `a0` is the exit status. The
+        halt address plays no part in them.
+      - `Rv.exit_preserves`: a machine with these two instructions
+        where a smaller machine halts behaves, in that environment, as
+        the smaller machine does.
+      - `exit_correct`, `elf_exit_correct`, and from the C program
+        `toRv_elf_exit_correct`: the process a loader makes from the
+        file calls `exit` exactly when the C program terminates, with
+        the C program's exit status and its device accesses as the
+        trace; it runs forever exactly when the C program does.
+      - The environment's part is the system call: that Linux ends the
+        process with the status in `a0`, of which the parent sees the
+        low 8 bits.
     - The differential test runs every corpus executable under
       `qemu-riscv64` and `qemu-riscv32`, and checks its exit status.
     - Still open: the loader itself (that an operating system or
-      platform puts the segments where the file says) and `ecall`.
+      platform puts the segments where the file says) and the system
+      call `exit` in the kernel.
 
 ## Order of work
 
