@@ -36,6 +36,8 @@ namespace SailBridge
 
 open Sail Sail.ArchSem LeanRV64D LeanRV64D.Functions
 
+variable {c0 : Clint}
+
 /-- A bit of a word, as arithmetic. -/
 theorem access_eq_zero {w : Nat} (x : BitVec w) (i : Nat) (hi : i < w) (h : x.toNat / 2 ^ i % 2 = 0) :
     BitVec.access x i = 0#1 := by
@@ -131,13 +133,13 @@ theorem decode_jal {w : BitVec 32} {rd : safecc.Rv.Reg} {off : Int}
 succeeds only when the target is 4-aligned, so the model does not trap. -/
 theorem try_step_jal {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
     {s s' : safecc.Rv.State} {σ : SState} {rd : safecc.Rv.Reg} {off : Int}
-    {reg : PMA_Region} (hag : Agree s σ) (hc : MConfig σ)
+    {reg : PMA_Region} (hag : Agree c0 s σ) (hc : MConfig σ)
     (hd : safecc.Rv.decode 64 (safecc.C.Mem.leValue (s.read s.pc 4)) = some (.jal rd off))
     (hs : safecc.Rv.fstep cfg s = .ok s')
     (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (σ.read .PC)) 4 = some reg)
     (hx : reg.attributes.executable = true)
     (hlo : 201326624 ≤ s.pc) :
-    ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree s' σ' ∧ MConfig σ' ∧
+    ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree c0 s' σ' ∧ MConfig σ' ∧
       σ'.read .pma_regions = σ.read .pma_regions := by
   have hd' := hd
   rw [← hag.word] at hd'
@@ -227,13 +229,13 @@ theorem decode_jalr {w : BitVec 32} {rd rs1 : safecc.Rv.Reg} {off : Int}
 `rs1` before they write `rd`. -/
 theorem try_step_jalr {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
     {s s' : safecc.Rv.State} {σ : SState} {rd rs1 : safecc.Rv.Reg} {off : Int}
-    {reg : PMA_Region} (hag : Agree s σ) (hc : MConfig σ)
+    {reg : PMA_Region} (hag : Agree c0 s σ) (hc : MConfig σ)
     (hd : safecc.Rv.decode 64 (safecc.C.Mem.leValue (s.read s.pc 4)) = some (.jalr rd rs1 off))
     (hs : safecc.Rv.fstep cfg s = .ok s')
     (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (σ.read .PC)) 4 = some reg)
     (hx : reg.attributes.executable = true)
     (hlo : 201326624 ≤ s.pc) :
-    ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree s' σ' ∧ MConfig σ' ∧
+    ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree c0 s' σ' ∧ MConfig σ' ∧
       σ'.read .pma_regions = σ.read .pma_regions := by
   have hd' := hd
   rw [← hag.word] at hd'
@@ -387,13 +389,13 @@ theorem decode_branch {w : BitVec 32} {o : safecc.Rv.BrOp} {rs1 rs2 : safecc.Rv.
 4-aligned target, or not taken. -/
 theorem try_step_branch {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
     {s s' : safecc.Rv.State} {σ : SState} {o : safecc.Rv.BrOp} {rs1 rs2 : safecc.Rv.Reg} {off : Int}
-    {reg : PMA_Region} (hag : Agree s σ) (hc : MConfig σ)
+    {reg : PMA_Region} (hag : Agree c0 s σ) (hc : MConfig σ)
     (hd : safecc.Rv.decode 64 (safecc.C.Mem.leValue (s.read s.pc 4)) = some (.branch o rs1 rs2 off))
     (hs : safecc.Rv.fstep cfg s = .ok s')
     (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (σ.read .PC)) 4 = some reg)
     (hx : reg.attributes.executable = true)
     (hlo : 201326624 ≤ s.pc) :
-    ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree s' σ' ∧ MConfig σ' ∧
+    ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree c0 s' σ' ∧ MConfig σ' ∧
       σ'.read .pma_regions = σ.read .pma_regions := by
   have hd' := hd
   rw [← hag.word] at hd'

@@ -16,14 +16,15 @@ PMA regions, which a step does not change:
   the only memory its machine fetches from, is above the model's devices
   and in executable regions;
 - `RunOk`, along safecc's run: every load and store a step performs is
-  outside safecc's device regions and in readable or writable memory
-  (`DataOk`). It is asked only of steps that `fstep` takes without a
-  fault.
+  to readable or writable memory outside safecc's device regions, or to
+  a register of the CLINT (`DataOk`). It is asked only of steps that
+  `fstep` takes without a fault.
 
 `RunOk` follows from the memory map (`RunOk.of_memOk`): safecc's machine
 faults on an access to a vacant address, so a run without a fault
-accesses only addresses that are not vacant, and `MemOk` asks that those
-are readable and writable memory of the model. The compiler's theorem
+accesses only device registers and addresses that are not vacant, and
+`MemOk` asks that those are the CLINT's registers and readable and
+writable memory of the model. The compiler's theorem
 (`toRv_correct`) gives the run without a fault, on a machine whose memory
 is the program's own (`SailBridge.Map` has the model's side).
 -/
@@ -33,6 +34,8 @@ set_option autoImplicit false
 namespace SailBridge
 
 open Sail Sail.ArchSem LeanRV64D LeanRV64D.Functions
+
+variable {c0 : Clint}
 
 /-- The model, stepped at most `n` times, stopping when `PC` is `halt`:
 `frun`'s loop, on the model. The first argument of `try_step`, the number
@@ -55,27 +58,28 @@ def CodeOk (cfg : safecc.Rv.Config) (R : List PMA_Region) : Prop :=
 
 /-- Every load and store among the steps `frun` takes in at most `n` steps
 from `s` has an address the step theorems cover (`DataOk`). -/
-def RunOk (cfg : safecc.Rv.Config) (R : List PMA_Region) : Nat → safecc.Rv.State → Prop
+def RunOk (c0 : Clint) (cfg : safecc.Rv.Config) (R : List PMA_Region) : Nat → safecc.Rv.State → Prop
   | 0, _ => True
   | n + 1, s => s.pc = cfg.halt ∨ ∀ s', safecc.Rv.fstep cfg s = .ok s' →
-      (∀ i, safecc.Rv.decode 64 (safecc.C.Mem.leValue (s.read s.pc 4)) = some i → DataOk cfg R s i) ∧
-        RunOk cfg R n s'
+      (∀ i, safecc.Rv.decode 64 (safecc.C.Mem.leValue (s.read s.pc 4)) = some i → DataOk c0 cfg R s i) ∧
+        RunOk c0 cfg R n s'
 
-/-- safecc's memory is memory of the model: an access of 1, 2, 4 or 8
-bytes that safecc's machine performs without a fault (one that reaches no
-vacant byte, `vacantAccess`) is one the step theorems cover, as a load and
-as a store. An access to one of safecc's device regions never counts as
-vacant, so this asks that the platform has no device regions. -/
-def MemOk (cfg : safecc.Rv.Config) (R : List PMA_Region) : Prop :=
+/-- safecc's memory is memory of the model, and its device the model's
+CLINT: an access of 1, 2, 4 or 8 bytes that safecc's machine performs
+without a fault (one that reaches a device register, or no vacant byte,
+`vacantAccess`) is one the step theorems cover, as a load and as a store:
+memory (`AccessOk`) or a register of the CLINT (`DevOk`). -/
+def MemOk (c0 : Clint) (cfg : safecc.Rv.Config) (R : List PMA_Region) : Prop :=
   ∀ a n, (n = 1 ∨ n = 2 ∨ n = 4 ∨ n = 8) → safecc.Rv.vacantAccess cfg a n = false →
-    AccessOk cfg R (·.readable) a n ∧ AccessOk cfg R (·.writable) a n
+    (AccessOk cfg R (·.readable) a n ∨ DevOk c0 cfg R (·.readable) a n) ∧
+      (AccessOk cfg R (·.writable) a n ∨ DevOk c0 cfg R (·.writable) a n)
 
 /-- **The run assumptions follow from the memory map.** safecc's machine
 faults on a load from or a store to a vacant address, so the loads and
-stores of the steps it takes are to addresses that are not vacant: with
-`MemOk`, the step theorems cover them. -/
+stores of the steps it takes are to device registers or to addresses
+that are not vacant: with `MemOk`, the step theorems cover them. -/
 theorem RunOk.of_memOk {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) {R : List PMA_Region}
-    (hm : MemOk cfg R) : ∀ (n : Nat) (s : safecc.Rv.State), RunOk cfg R n s
+    (hm : MemOk c0 cfg R) : ∀ (n : Nat) (s : safecc.Rv.State), RunOk c0 cfg R n s
   | 0, _ => trivial
   | n + 1, s => .inr fun s' hs => ⟨fun i hd => by
       have he : safecc.Rv.exec cfg s i = .ok s' := by
@@ -112,9 +116,9 @@ way, reaches a state that agrees with `s'`, in the configuration
 `MConfig` and with the same PMA regions. -/
 theorem frun_agree {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (R : List PMA_Region)
     (hcode : CodeOk cfg R)
-    (n : Nat) : ∀ {s s' : safecc.Rv.State} {σ : SState}, Agree s σ → MConfig σ → σ.read .pma_regions = R →
-      RunOk cfg R n s → safecc.Rv.frun cfg n s = .ok s' →
-      ∃ σ', sailRun cfg.halt n σ = .ok σ' ∧ Agree s' σ' ∧ MConfig σ' ∧ σ'.read .pma_regions = R := by
+    (n : Nat) : ∀ {s s' : safecc.Rv.State} {σ : SState}, Agree c0 s σ → MConfig σ → σ.read .pma_regions = R →
+      RunOk c0 cfg R n s → safecc.Rv.frun cfg n s = .ok s' →
+      ∃ σ', sailRun cfg.halt n σ = .ok σ' ∧ Agree c0 s' σ' ∧ MConfig σ' ∧ σ'.read .pma_regions = R := by
   induction n with
   | zero =>
     intro s s' σ hag hc hR _ hrun

@@ -200,7 +200,8 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
       expected, every PMP entry off (`PmpOff`), no HTIF, `misa.M` set,
       `mseccfg.MLPE` clear so that landing pads (`Zicfilp`) are off,
       `mstatus.MPRV` clear and `mseccfg.PMM` zero so that loads and
-      stores run at the hart's privilege without pointer masking). It is
+      stores run at the hart's privilege without pointer masking, and
+      hart number 0, which places the hart's registers in the CLINT). It is
       what reset establishes: `mie`, `mip` and `mideleg` are not
       constrained, as the model leaves them undefined, and the PMP
       configuration need not be zero.
@@ -287,8 +288,10 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
       regions and satisfies the assumptions of `SailBridge.Vmem`.
     - `extend_value_toNat`: the model's sign or zero extension is
       safecc's `LdOp.extend`.
-    - Open: loads from safecc's device regions (the model has other
-      devices there, or none).
+    - `try_step_load_dev`: a load from a register of the CLINT (see
+      `SailBridge.Dev` below). safecc's machine takes the value from
+      the platform's input and records a read event; the model reads
+      the register.
   - `SailBridge.Store`: the four stores, through `try_step_exec`.
     - `try_step_store` has the assumptions of `try_step_load`, with a
       writable region.
@@ -297,7 +300,39 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
       model would write there unless the PMA region forbids it: the
       correspondence between `Config.rom` and the PMA regions belongs to
       the statement about whole programs.
-    - Open, as for loads: stores to safecc's device regions.
+    - `try_step_store_dev`: a store to a register of the CLINT. The
+      machine records a write event; the model changes the register.
+  - `SailBridge.Clint`: the model's CLINT as a device of safecc's
+    platforms.
+    - `Clint` is the state of `msip`, `mtimecmp` and `mtime` for hart
+      0. `Clint.accepts` lists the accesses the model implements: 4 or
+      8 bytes at a register, 4 bytes at the high half of `mtimecmp` or
+      `mtime`. `Clint.read` and `Clint.write` say what they do (a write
+      to `msip` sets bit 0 only).
+    - `Clint.run c0 evs` is the state after the device events `evs`
+      from `c0`; `Clint.input c0` is the read function of a platform
+      whose device starts in `c0` (`Platform.input`).
+    - `IsClint c0 pf`: the platform `pf` has the CLINT's region as its
+      only device region, accepts what the CLINT accepts and reads
+      what it returns. `Clint.platform` builds one.
+    - `Agree c0 s σ` now includes the device: the model's CLINT
+      registers are `c0.run` of the machine's events.
+  - `SailBridge.Dev`: the model's path for an access to the CLINT.
+    - `mem_read` and `mem_write_value` ask whether the address is a
+      device's (`is_mmio_readable`, `is_mmio_writable`) and hand the
+      access to `clint_load` and `clint_store`, which are `Clint.read`
+      and `Clint.write` (`run_clint_load`, `run_clint_store`).
+    - Every access the CLINT accepts is aligned, so the model never
+      splits it. The PMA region that holds it must be readable (load)
+      or writable (store); PMP is off.
+    - `run_vmem_read_clint`, `run_vmem_write_clint`: the whole access
+      of a load or store. `run_vmem_read_of` and `run_vmem_write_of`
+      (`SailBridge.Vmem`) are the part shared with RAM.
+    - Not covered: the model's other devices (the signature device at
+      `0xC000000` and HTIF, which `MConfig` turns off), and the clock.
+      `tick_clock` advances `mtime` between steps, outside `try_step`;
+      the bridge's run is `try_step` iterated, so `mtime` changes only
+      when the program writes it.
   - `SailBridge.Prefetch`: the prefetch hints.
     - The model decodes `ori` with `rd` zero and immediate bits 4–0
       equal to 0, 1 or 3 as `ZICBOP` (`Zicbop` is enabled); safecc
@@ -309,11 +344,14 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
       cache access (it reports an internal error otherwise).
     - `try_step_itype` now covers every encoding of the six operations.
   - `SailBridge.Agree`: `try_step_agree`, one theorem for every
-    instruction safecc decodes. A load or store adds `DataOk`: its
-    bytes are outside safecc's device regions and in a readable or
-    writable PMA region above the model's devices that permits
-    misaligned accesses, and the access does not wrap around the
-    address space.
+    instruction safecc decodes. A load or store adds `DataOk`, one of
+    two cases. Memory (`AccessOk`): its bytes are outside safecc's
+    device regions and in a readable or writable PMA region above the
+    model's devices that permits misaligned accesses, and the access
+    does not wrap around the address space. The CLINT (`DevOk`):
+    safecc's platform has the CLINT as its device (`IsClint`), the
+    access is one the CLINT accepts, and its PMA region is readable or
+    writable.
   - `SailBridge.Run`: `frun_agree`, the step theorem iterated.
     - `sailRun` steps the model as safecc's `frun` steps its machine:
       until `pc` is the address `main` returns to, at most `n` times.
@@ -325,19 +363,26 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
     - `RunOk` collects `DataOk` along safecc's run, for the steps that
       `fstep` takes without a fault.
     - `RunOk.of_memOk`: `RunOk` holds for every run when safecc's memory
-      is memory of the model (`MemOk`: an access that reaches no vacant
-      address of safecc's machine satisfies `AccessOk`). safecc's machine
-      faults on an access to a vacant address, so a step it takes
-      accesses none.
+      is memory of the model and its device the model's CLINT (`MemOk`:
+      an access that safecc's machine performs without a fault
+      satisfies `AccessOk` or `DevOk`). safecc's machine faults on an
+      access to a vacant address, so a step it takes accesses a device
+      register or no vacant address.
   - `SailBridge.Map`: `CodeOk` and `MemOk` from the two memory maps.
     - `MainAt R lo hi`: `[lo, hi)` is main memory in the PMA regions
       `R` (readable, writable, executable, misaligned accesses
       permitted). `MainAt.head` and `MainAt.cons` find it in a list of
       regions; `range_subset_in` and `range_subset_out` are the model's
       modular range test in terms of numbers.
+    - `ClintAt R`: every access the CLINT accepts matches a readable
+      and writable region of `R` (`ClintAt.head`, `ClintAt.cons`).
+    - `DevicesOk c0 pf R`: safecc's devices are devices of the model.
+      The platform has no device regions, or its device is the CLINT
+      (`IsClint c0 pf`) and `ClintAt R` holds.
     - `memOk_of_main`, `codeOk_of_main`: when every address outside
-      `[lo, hi)` is vacant in safecc's machine, its code is inside, it
-      has no device regions and `lo` is above the model's devices.
+      `[lo, hi)` is vacant in safecc's machine, its code is inside,
+      its devices are devices of the model (`DevicesOk`) and `lo` is
+      above the model's devices.
     - `frun_agree_main` and `reset_frun_agree_main` (in
       `SailBridge.Reset`): the run theorems with these assumptions in
       place of `CodeOk` and `RunOk`.
@@ -351,7 +396,10 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
     the start-up code; `ofSail` is safecc's machine state for it.
     `compiled_elf_agree` states it for the executable: the model's
     memory holds the bytes of the ELF file's segments, and its reset
-    address is the file's entry point.
+    address is the file's entry point. All three hold for a platform
+    without device regions and for one whose device is the CLINT
+    (`DevicesOk`); from reset, the CLINT starts in the state the model
+    has before the reset (`clintOf σ`).
   - `SailBridge.Ends`: `Ends m σ Q`, the program `m` run in `σ` ends in
     a state that satisfies `Q`, with rules that follow the program and
     a tactic (`ends_walk`) that applies them. It is for long programs
@@ -361,7 +409,7 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
     definition made the kernel unfold the whole chain.
   - `SailBridge.Reset`: `run_reset`, the model's `reset ()` establishes
     `MConfig`, sets `PC` to the reset address, and keeps the integer
-    registers, the memory and the PMA regions.
+    registers, the memory, the PMA regions and the CLINT's registers.
     - Reset writes some sixty registers. For most of the functions it
       calls only a frame is proved (which registers they may write);
       `reset_pmp` (a loop that turns every PMP entry off) and the
@@ -369,8 +417,9 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
       own.
     - `PreReset`: what `MConfig` needs and reset does not touch
       (triggers disabled, no trigger written, no HTIF, `mseccfg.PMM`
-      zero). The values `sail_model_init` assigns satisfy it
-      (`preReset_init`).
+      zero, hart number 0). The values `sail_model_init` assigns
+      satisfy the first four (`preReset_init`); the model never writes
+      `mhartid`, which is the platform's choice.
     - `ReservationIdle`: an assumption. `reset` calls the extern
       `cancel_reservation`, which the model leaves uninterpreted; the
       theorems assume that it runs and leaves the model's state alone.
@@ -440,9 +489,20 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
    check in seconds.
 6. **Next.**
    - Done: misaligned loads and stores, which the model splits.
-   - Loads and stores in safecc's device regions: the model's platform
-     has its own devices, so the statement needs a correspondence
-     between the two.
+   - Done: loads and stores in safecc's device regions, for the
+     model's CLINT (`SailBridge.Clint`, `SailBridge.Dev`,
+     `try_step_load_dev`, `try_step_store_dev`).
+     - safecc's `Platform` says which accesses its devices accept
+       (`Platform.accepts`), as the CLINT accepts only some widths at
+       some offsets.
+     - `Agree` relates the model's CLINT registers to the machine's
+       device events. The machine's trace is the trace of the C program
+       (`toRv_correct`), so a compiled program's volatile reads of
+       `mtime` return what the model's register holds, and its writes
+       reach the register.
+     - Open: the clock (`tick_clock` between steps, which changes
+       `mtime` without an event of the program), the model's signature
+       device and HTIF, and devices the model does not have (a UART).
    - Done: the shifts, `RTYPE`, `MUL`, `DIV`, `REM`, the `NTL` hints,
      `LUI`, `AUIPC`, jumps, branches, loads from and stores to RAM, and the prefetch hints, collected in `try_step_agree`.
      safecc's instruction set has no
@@ -475,12 +535,11 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
      - The code lies in `[lo, hi)` when the text ends at or below `hi`:
        it is the trampolines, at the functions' allocations, and the
        text from `TB` (`EmitProof.linkProgram_rom`).
-   - Open in `compiled_agree`:
-     - No device regions, until safecc's devices correspond to the
-       model's. Done on safecc's side: device regions may lie below the
-       platform's floor, as the model's devices lie below its main
-       memory (`Platform.limit`, and `toRv_correct` for such
-       platforms).
+   - Done in `compiled_agree`, `compiled_reset_agree` and
+     `compiled_elf_agree`: device regions. The platform has none, or
+     its device is the model's CLINT (`DevicesOk`), below the platform's
+     floor as the model's devices lie below its main memory
+     (`Platform.limit`, and `toRv_correct` for such platforms).
    - Done: the model's `reset ()` establishes `MConfig` (`run_reset`),
      and a reset followed by a run agrees with `frun`
      (`reset_frun_agree`).

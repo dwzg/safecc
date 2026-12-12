@@ -106,4 +106,27 @@ def uartBelow : Platform :=
   | .error .outOfMemory => true
   | _ => false
 
+/-! ## Accesses a device accepts
+
+A platform names the accesses its devices accept (`Platform.accepts`).
+This UART has its two registers at offsets 0 and 5, one byte each. The
+program above uses only those; an access at another offset of the region
+reaches no device, and is undefined. -/
+
+def uartRegs : Platform :=
+  { uart with accepts := fun a n => n == 1 && (a == uartBase || a == uartBase + 5) }
+
+#guard traceIs (runTrace Target.rv64 hello uartRegs 10000) 3 expectedTrace
+#guard traceIs (Machine.runTrace Target.rv64 hello uartRegs 10000) 3 expectedTrace
+
+def otherOffset : Program := { funs := [
+  mainFn [] (ret (.cast (.int .uchar) tInt (.vload .uchar (reg 1))))] }
+
+#guard match runProgram Target.rv64 otherOffset 1000 uart with
+  | .ok 0 => true
+  | _ => false
+#guard match runProgram Target.rv64 otherOffset 1000 uartRegs with
+  | .error (.ub .invalidDeref) => true
+  | _ => false
+
 end VolatileTests

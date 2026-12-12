@@ -12,7 +12,10 @@ model (`MemOk`). This file derives both from the two memory maps:
   misaligned loads and stores). `MainAt.head` and `MainAt.cons` find the
   range in a list of regions;
 - safecc's: every address outside `[lo, hi)` is vacant, the code is inside
-  it, and the platform has no device regions.
+  it, and the platform has no device regions, or its device is the CLINT
+  and the model may read and write the CLINT's registers (`DevicesOk`,
+  `ClintAt`; `ClintAt.head` and `ClintAt.cons` find them in a list of
+  regions).
 
 `frun_agree_main` is the run theorem with these assumptions in place of
 `CodeOk` and `RunOk`.
@@ -23,6 +26,8 @@ set_option autoImplicit false
 namespace SailBridge
 
 open Sail Sail.ArchSem LeanRV64D LeanRV64D.Functions
+
+variable {c0 : Clint}
 
 /-- `[lo, hi)` is main memory of the model: an access of 1, 2, 4 or 8
 bytes inside it matches a region of `R` that is readable, writable and
@@ -93,25 +98,78 @@ theorem MainAt.cons {R : List PMA_Region} {lo hi : Nat} (r : PMA_Region) (h : Ma
     (by rw [to_bits_width hn]; omega) (by rw [ha, to_bits_width hn]; omega)]
   exact hreg
 
+/-- The model may read and write the CLINT's registers: every access the
+CLINT accepts matches a region of `R` that is readable and writable. -/
+def ClintAt (R : List PMA_Region) : Prop :=
+  ∀ a n, Clint.accepts a n = true →
+    ∃ reg, matching_pma_region R (.Physaddr (BitVec.ofNat 64 a)) n = some reg ∧
+      reg.attributes.readable = true ∧ reg.attributes.writable = true
+
+/-- A readable and writable region that contains the CLINT's, when it is
+the first. -/
+theorem ClintAt.head {r : PMA_Region} (R : List PMA_Region)
+    (hbase : r.base.toNat ≤ clintBase) (hsize : clintBase + clintSize ≤ r.base.toNat + r.size.toNat)
+    (hend : r.base.toNat + r.size.toNat ≤ 2 ^ 64)
+    (hr : r.attributes.readable = true) (hw : r.attributes.writable = true) : ClintAt (r :: R) := by
+  intro a n hacc
+  obtain ⟨h1, h2, h3⟩ := Clint.accepts_in hacc
+  have ha : (BitVec.ofNat 64 a).toNat = a := by
+    rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (by omega)
+  have hn : n = 1 ∨ n = 2 ∨ n = 4 ∨ n = 8 := by omega
+  refine ⟨r, ?_, hr, hw⟩
+  rw [matching_cons, range_subset_in (by rw [ha]; omega) (by rw [ha, to_bits_width hn]; omega) hend]
+  rfl
+
+/-- The CLINT's registers stay behind a region that ends at or below
+them. -/
+theorem ClintAt.cons {R : List PMA_Region} (r : PMA_Region) (h : ClintAt R)
+    (hend : r.base.toNat + r.size.toNat ≤ clintBase) : ClintAt (r :: R) := by
+  intro a n hacc
+  obtain ⟨h1, h2, h3⟩ := Clint.accepts_in hacc
+  have e1 : clintBase = 33554432 := rfl
+  have e2 : clintSize = 49152 := rfl
+  have ha : (BitVec.ofNat 64 a).toNat = a := by
+    rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (by omega)
+  have hn : n = 1 ∨ n = 2 ∨ n = 4 ∨ n = 8 := by omega
+  obtain ⟨reg, hreg, hattr⟩ := h a n hacc
+  refine ⟨reg, ?_, hattr⟩
+  rw [matching_cons, range_subset_out (by rw [ha]; omega)
+    (by rw [to_bits_width hn]; omega) (by rw [ha, to_bits_width hn]; omega)]
+  exact hreg
+
+/-- safecc's devices are devices of the model: the platform has no device
+regions, or its device is the CLINT, with the registers `c0` at the
+start (`IsClint`), and the model may read and write the CLINT's registers
+(`ClintAt`). -/
+inductive DevicesOk (c0 : Clint) (pf : safecc.C.Platform) (R : List PMA_Region) : Prop
+  | none : pf.devices = [] → DevicesOk c0 pf R
+  | clint : IsClint c0 pf → ClintAt R → DevicesOk c0 pf R
+
 /-- safecc's memory is memory of the model, when every address outside the
-model's main memory `[lo, hi)` is vacant and the platform has no device
-regions. -/
+model's main memory `[lo, hi)` is vacant and safecc's devices are devices
+of the model (`DevicesOk`). -/
 theorem memOk_of_main {cfg : safecc.Rv.Config} {R : List PMA_Region} {lo hi : Nat}
     (hmain : MainAt R lo hi) (hlo : 201326624 ≤ lo) (hhi : hi ≤ 2 ^ 64)
-    (hdev : cfg.platform.devices = [])
-    (hvac : ∀ a, a < lo ∨ hi ≤ a → cfg.vacant a = true) : MemOk cfg R := by
+    (hdev : DevicesOk c0 cfg.platform R)
+    (hvac : ∀ a, a < lo ∨ hi ≤ a → cfg.vacant a = true) : MemOk c0 cfg R := by
   intro a n hn hv
-  have hd : safecc.C.Interp.inDevice cfg.platform a n = false := by
-    simp [safecc.C.Interp.inDevice, hdev]
-  simp only [safecc.Rv.vacantAccess, hd, Bool.not_false, Bool.true_and, safecc.Rv.inVacant,
-    List.any_eq_false, List.mem_range] at hv
-  have hin : ∀ k, k < n → lo ≤ a + k ∧ a + k < hi := fun k hk =>
-    Decidable.byContradiction fun hc => by
-      exact hv k hk (hvac (a + k) (by omega))
-  have h0 := hin 0 (by omega)
-  have h1 := hin (n - 1) (by omega)
-  obtain ⟨reg, hreg, hr, hw, -, hm⟩ := hmain a n hn (by omega) (by omega)
-  exact ⟨⟨hd, ⟨reg, hreg, hr, hm⟩, by omega, by omega⟩, ⟨hd, ⟨reg, hreg, hw, hm⟩, by omega, by omega⟩⟩
+  cases hd : safecc.C.Interp.inDevice cfg.platform a n with
+  | true =>
+    cases hdev with
+    | none h0 => simp [safecc.C.Interp.inDevice, h0] at hd
+    | clint hcl hat =>
+      obtain ⟨reg, hreg, hr, hw⟩ := hat a n (by rw [← hcl.inDevice]; exact hd)
+      exact ⟨.inr ⟨hcl, hd, reg, hreg, hr⟩, .inr ⟨hcl, hd, reg, hreg, hw⟩⟩
+  | false =>
+    simp only [safecc.Rv.vacantAccess, hd, Bool.not_false, Bool.true_and, safecc.Rv.inVacant,
+      List.any_eq_false, List.mem_range] at hv
+    have hin : ∀ k, k < n → lo ≤ a + k ∧ a + k < hi := fun k hk =>
+      Decidable.byContradiction fun hc => by
+        exact hv k hk (hvac (a + k) (by omega))
+    have h0 := hin 0 (by omega)
+    have h1 := hin (n - 1) (by omega)
+    obtain ⟨reg, hreg, hr, hw, -, hm⟩ := hmain a n hn (by omega) (by omega)
+    exact ⟨.inl ⟨hd, ⟨reg, hreg, hr, hm⟩, by omega, by omega⟩, .inl ⟨hd, ⟨reg, hreg, hw, hm⟩, by omega, by omega⟩⟩
 
 /-- safecc's code is where the model can fetch it, when it is inside the
 model's main memory `[lo, hi)`. -/
@@ -127,15 +185,16 @@ theorem codeOk_of_main {cfg : safecc.Rv.Config} {R : List PMA_Region} {lo hi : N
 assumptions on the code and on the loads and stores of the run replaced by
 assumptions on the two memory maps: `[lo, hi)` is main memory of the model,
 above its devices; in safecc's machine every address outside it is vacant,
-the code is inside it, and there are no device regions. -/
+the code is inside it, and the devices are devices of the model
+(`DevicesOk`: none, or the CLINT). -/
 theorem frun_agree_main {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) {lo hi : Nat} (n : Nat)
-    {s s' : safecc.Rv.State} {σ : SState} (hag : Agree s σ) (hc : MConfig σ)
+    {s s' : safecc.Rv.State} {σ : SState} (hag : Agree c0 s σ) (hc : MConfig σ)
     (hmain : MainAt (σ.read .pma_regions) lo hi) (hlo : 201326624 ≤ lo) (hhi : hi ≤ 2 ^ 64)
-    (hdev : cfg.platform.devices = [])
+    (hdev : DevicesOk c0 cfg.platform (σ.read .pma_regions))
     (hvac : ∀ a, a < lo ∨ hi ≤ a → cfg.vacant a = true)
     (hrom : ∀ a, a % 4 = 0 → cfg.rom a = true → lo ≤ a ∧ a + 4 ≤ hi)
     (hrun : safecc.Rv.frun cfg n s = .ok s') :
-    ∃ σ', sailRun cfg.halt n σ = .ok σ' ∧ Agree s' σ' ∧ MConfig σ' := by
+    ∃ σ', sailRun cfg.halt n σ = .ok σ' ∧ Agree c0 s' σ' ∧ MConfig σ' := by
   obtain ⟨σ', h, hag', hc', -⟩ := frun_agree hX _ (codeOk_of_main hmain hlo hrom) n hag hc rfl
     (RunOk.of_memOk hX (memOk_of_main hmain hlo hhi hdev hvac) n s) hrun
   exact ⟨σ', h, hag', hc'⟩

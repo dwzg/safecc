@@ -122,6 +122,14 @@ structure Platform where
   platform's memory or at or above it; allocations stay below the lowest
   one at or above the floor. -/
   devices : List (Nat × Nat) := []
+  /-- The accesses the devices accept: `accepts addr size` says that a
+  register of `size` bytes can be accessed at `addr`. Hardware answers an
+  access of another width or at another address inside a device region
+  with a fault (RISC-V Privileged ISA, "Physical Memory Attributes": the
+  access widths a region supports). Such an access reaches no device and
+  no object, so it is undefined (§6.5.3.2p4). By default a region accepts
+  every access inside it. -/
+  accepts : Nat → Nat → Bool := fun _ _ => true
   input : List Event → Nat → Nat → Int := fun _ _ _ => 0
   /-- The allocation oracle: where objects are placed (§6.2.4p2). -/
   place : Placement := Placement.bump
@@ -502,9 +510,11 @@ def leaveFun (ctx : Ctx B) (fd : Fun B) (ids : List AllocId) (out : Outcome) : A
   | .brk | .cont => stuck "break or continue outside a loop"
   | .goto l => stuck s!"goto to an undefined label {l}"
 
-/-- Whether `size` bytes at `addr` lie inside one device region. -/
+/-- Whether an access of `size` bytes at `addr` goes to a device: the bytes
+lie inside one device region, and the devices accept the access
+(`Platform.accepts`). -/
 def inDevice (pf : Platform) (addr size : Nat) : Bool :=
-  pf.devices.any fun (b, n) => b ≤ addr && addr + size ≤ b + n
+  (pf.devices.any fun (b, n) => b ≤ addr && addr + size ≤ b + n) && pf.accepts addr size
 
 /-- The events a device sees: the accesses that reach a device region
 (§5.1.2.3p6), each with the bytes it carried, as a value modulo
@@ -527,7 +537,7 @@ def emit (ev : Event) : Act Unit :=
 
 /-- Whether a volatile access of `size` bytes through `p` goes to a device
 register: `p` has no provenance (it came from an integer, §6.3.2.3p5) and
-its target lies in a device region. Device registers can only be reached by
+its target is a device register (`inDevice`). Device registers can only be reached by
 volatile accesses; any other access through such a pointer is UB. -/
 def isDeviceAccess (ctx : Ctx B) (p : Pointer) (size : Nat) : Bool :=
   p.prov == .empty && inDevice ctx.platform p.addr size

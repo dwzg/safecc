@@ -640,9 +640,10 @@ output has been built with our toolchain; see `06-sail-bridge.md`.
     access fault). By default no address is vacant.
   - *Misaligned accesses* are performed byte by byte, which the
     specification permits an execution environment to do.
-  - *Devices.* A load or store inside a device region goes to the device:
-    a load returns the platform's input, and both record an event. Every
-    other access reads or writes memory.
+  - *Devices.* A load or store inside a device region that the devices
+    accept (`Platform.accepts`) goes to the device: a load returns the
+    platform's input, and both record an event. Every other access reads
+    or writes memory.
   - *The end.* The machine stops when `pc` reaches the address that
     start-up gives `main` as its return address (`Config.halt`,
     `Emit.Linked.halt`). The exit status is then in `a0`. The address

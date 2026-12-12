@@ -24,9 +24,19 @@ the start-up code, and any integer registers. The compiler's theorem for
 that start (`toRv_start_correct`) and the model's reset (`run_reset`) give
 the rest.
 
+The platform's devices are devices of the model (`DevicesOk`): it has no
+device regions, or its device is the model's CLINT. In the second case
+the program's volatile accesses to the CLINT's registers are loads and
+stores of the model's CLINT, the values the machine reads are the
+registers' values, and at the end the registers hold what the machine's
+events leave (`Agree.clint`). From reset, the CLINT's state at the start
+is the one before the reset (`clintOf σ`).
+
 The assumptions that remain are:
-- the platform has no device regions (safecc's devices do not correspond
-  to the model's yet);
+- the platform's devices are none or the CLINT (`DevicesOk`), below the
+  program's memory; the model's clock does not tick between the steps
+  (`sailRun` steps `try_step` alone), so `mtime` changes only when the
+  program writes it;
 - before the reset, the model's state satisfies `PreReset`, and the
   reservation extern leaves the state alone (`ReservationIdle`).
 -/
@@ -38,13 +48,39 @@ namespace SailBridge
 open Sail Sail.ArchSem LeanRV64D LeanRV64D.Functions
 open safecc safecc.C safecc.C.Interp safecc.Compiler safecc.Compiler.Pipeline
 
+/-- The devices of the platform with the stack placement are the
+platform's. -/
+theorem DevicesOk.stack {c0 : Clint} {pf : Platform} {R : List PMA_Region} (h : DevicesOk c0 pf R)
+    (top : Nat) : DevicesOk c0 (Stk.stackPlatform pf top) R := by
+  cases h with
+  | none h0 => exact .none h0
+  | clint hcl hat => exact .clint ⟨hcl.devices, hcl.accepts, hcl.input⟩ hat
+
+/-- The devices the bridge covers end below any floor above the model's
+devices: the compiler's theorem asks that they do not meet the program's
+memory. -/
+theorem DevicesOk.below {c0 : Clint} {pf : Platform} {R : List PMA_Region} (h : DevicesOk c0 pf R)
+    (x : Nat) {fl : Nat} (hfl : 201326624 ≤ fl) : ∀ d ∈ pf.devices, x ≤ d.1 ∨ d.1 + d.2 ≤ fl := by
+  cases h with
+  | none h0 => simp [h0]
+  | clint hcl hat =>
+    intro d hd
+    rw [hcl.devices, List.mem_singleton] at hd
+    subst hd
+    have e1 : clintBase = 33554432 := rfl
+    have e2 : clintSize = 49152 := rfl
+    right
+    show clintBase + clintSize ≤ fl
+    omega
+
 /-- The vacant addresses of a machine whose memory is `[lo, hi)`. -/
 def outside (lo hi : Nat) : Nat → Bool := fun a => decide (a < lo) || decide (hi ≤ a)
 
 /-- **A compiled program runs on the Sail model as on safecc's machine.**
 Under the assumptions of the compiler's theorem (`toRv_correct`), for the
-64-bit target and a platform without device regions whose memory
-`[lo, hi)` is main memory of the model: if the C program does not fail,
+64-bit target and a platform whose devices are devices of the model
+(`DevicesOk`: none, or the CLINT) and whose memory `[lo, hi)` is main
+memory of the model: if the C program does not fail,
 then for every `n` safecc's machine takes `n` steps (or halts earlier)
 without a fault, and the Sail model, stepped the same way from a state
 that agrees with the machine's initial state, reaches a state that agrees
@@ -52,7 +88,7 @@ with the machine's. -/
 theorem compiled_agree {t : Target} {prog : Program} {prog' : Sel.Program}
     {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB TB : Nat}
     {ctx : Ctx safecc.C.Stmt} {m : Mem} {p : Pointer} {ctx' : Ctx Stk.Graph} {m' : Mem}
-    {p' : Pointer} {c : Emit.Linked} {lo hi H : Nat} {σ : SState} (ht : t ∈ Target.all)
+    {p' : Pointer} {c : Emit.Linked} {lo hi H : Nat} {σ : SState} {c0 : Clint} (ht : t ∈ Target.all)
     (hsup : Select.supported t (toCfgReg prog) = true)
     (habi : toAbi t prog = .ok prog') (hstk : Stack.trProg t prog' = .ok prog'')
     (hagg : Agg.trProg t prog'' = .ok progA) (hfr : Frame.trProg t progA = .ok progF)
@@ -62,22 +98,22 @@ theorem compiled_agree {t : Target} {prog : Program} {prog' : Sel.Program}
     (htb : FB + 2 * pf.frameRoom ≤ TB)
     (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p))
     (hsafe : (cLTS ctx).Safe (.call mainType (.ptr p) [] [], m))
-    -- the 64-bit target, without devices
-    (h64 : t.xlen = 64) (hnodev : pf.devices = [])
+    -- the 64-bit target; no devices, or the CLINT
+    (h64 : t.xlen = 64) (hdevs : DevicesOk c0 pf (σ.read .pma_regions))
     -- the program's memory is main memory of the model
     (hlo : 201326624 ≤ lo) (hfl : lo ≤ max 4096 pf.floor) (hhi : FB + 2 * pf.frameRoom ≤ hi)
     (htext : TB + 4 * c.text.length ≤ hi) (hhi' : hi ≤ 2 ^ 64)
     (hmain : MainAt (σ.read .pma_regions) lo hi)
     -- the model starts as the machine
-    (hag : Agree (Emit.initState m' c top FB p'.addr) σ) (hc : MConfig σ) (n : Nat) :
+    (hag : Agree c0 (Emit.initState m' c top FB p'.addr) σ) (hc : MConfig σ) (n : Nat) :
     ∃ s' σ', safecc.Rv.frun (c.cfg t ctx' (outside lo hi)) n (Emit.initState m' c top FB p'.addr) =
-        .ok s' ∧ sailRun H n σ = .ok σ' ∧ Agree s' σ' ∧ MConfig σ' := by
+        .ok s' ∧ sailRun H n σ = .ok σ' ∧ Agree c0 s' σ' ∧ MConfig σ' := by
   have hram : ∀ a, max 4096 pf.floor ≤ a → a < FB + 2 * pf.frameRoom → outside lo hi a = false := by
     intro a h1 h2
     simp only [outside, Bool.or_eq_false_iff, decide_eq_false_iff_not]
     omega
   obtain ⟨hs, -⟩ := toRv_correct ht hsup habi hstk hagg hfr hl hpf hfb hbuf hfit
-    (by simp [hnodev]) htb hram h hsafe
+    (hdevs.below _ (by omega)) htb hram h hsafe
   obtain ⟨-, hst, -, -, -, -, -⟩ := EmitProof.linkProgram_ok hl
   have hH : c.halt = H := EmitProof.linkProgram_halt hl
   have hplat : ctx'.platform = Stk.stackPlatform pf top := (FrameProof.start_platform hst).1
@@ -90,7 +126,7 @@ theorem compiled_agree {t : Target} {prog : Program} {prog' : Sel.Program}
     | error f => exact absurd e (hs n f)
   obtain ⟨s', hs'⟩ := hrun
   obtain ⟨σ', hσ, hag', hc'⟩ := frun_agree_main (cfg := c.cfg t ctx' (outside lo hi)) h64 n hag hc
-    hmain hlo hhi' (by show ctx'.platform.devices = []; rw [hplat]; exact hnodev)
+    hmain hlo hhi' (by show DevicesOk c0 ctx'.platform _; rw [hplat]; exact hdevs.stack top)
     (fun a ha => by
       show outside lo hi a = true
       simp only [outside, Bool.or_eq_true, decide_eq_true_eq]; exact ha)
@@ -120,8 +156,10 @@ theorem ofSail_regs (σ : SState) : RegsAgree (ofSail σ) σ := by
 
 /-- **A compiled program runs on the Sail model from reset.** Under the
 assumptions of the compiler's theorem with the start-up code
-(`toRv_start_correct`), for the 64-bit target and a platform without
-device regions: let `[lo, hi)` be main memory of the model that holds the
+(`toRv_start_correct`), for the 64-bit target and a platform whose
+devices are devices of the model (`DevicesOk`: none, or the CLINT with
+its registers as they are before the reset): let `[lo, hi)` be main
+memory of the model that holds the
 start-up code, which ends at `H` below the platform's memory, and, from
 the lowest address of an object to `E`, the bytes of the program's start
 state (`Emit.initState`: its objects and its code). safecc's machine has
@@ -147,8 +185,8 @@ theorem compiled_reset_agree {t : Target} {prog : Program} {prog' : Sel.Program}
     (htb : FB + 2 * pf.frameRoom ≤ TB)
     (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p))
     (hsafe : (cLTS ctx).Safe (.call mainType (.ptr p) [] [], m))
-    -- the 64-bit target, without devices
-    (h64 : t.xlen = 64) (hnodev : pf.devices = [])
+    -- the 64-bit target; no devices, or the CLINT
+    (h64 : t.xlen = 64) (hdevs : DevicesOk (clintOf σ) pf (σ.read .pma_regions))
     -- the start-up code, in main memory of the model
     (his : is = Emit.startOf t m' top FB p'.addr) (hlen : 4 * is.length ≤ H)
     (hval : ∀ i ∈ is, i.valid t.xlen = true)
@@ -167,7 +205,8 @@ theorem compiled_reset_agree {t : Target} {prog : Program} {prog' : Sel.Program}
     (n : Nat) :
     ∃ s' σ1 σ', safecc.Rv.frun (c.startCfg t ctx' is (outside (max 4096 pf.floor) E)) n
         (ofSail σ) = .ok s' ∧
-      run (reset ()) σ = .ok ((), σ1) ∧ sailRun H n σ1 = .ok σ' ∧ Agree s' σ' ∧ MConfig σ' := by
+      run (reset ()) σ = .ok ((), σ1) ∧ sailRun H n σ1 = .ok σ' ∧ Agree (clintOf σ) s' σ' ∧
+        MConfig σ' := by
   obtain ⟨-, hst, -, -, -, hH4, hHlt⟩ := EmitProof.linkProgram_ok hl
   have hH : c.halt = H := EmitProof.linkProgram_halt hl
   have hplat : ctx'.platform = Stk.stackPlatform pf top := (FrameProof.start_platform hst).1
@@ -197,7 +236,7 @@ theorem compiled_reset_agree {t : Target} {prog : Program} {prog' : Sel.Program}
         show UInt8.ofBitVec (σ.mem _) = _
         rw [hstart j k hj hk])
   obtain ⟨hs, -⟩ := toRv_start_correct ht hsup habi hstk hagg hfr hl hpf hfb hbuf hfit
-    (by simp [hnodev]) htb hram his hlen hval hvac h hsafe hentry rfl hm hcode
+    (hdevs.below _ (by have := EmitProof.main_addr hl; omega)) htb hram his hlen hval hvac h hsafe hentry rfl hm hcode
   have hrun : ∃ s', safecc.Rv.frun (c.startCfg t ctx' is (outside (max 4096 pf.floor) E)) n
       (ofSail σ) = .ok s' := by
     rw [safecc.Rv.frun_flts]
@@ -207,10 +246,11 @@ theorem compiled_reset_agree {t : Target} {prog : Program} {prog' : Sel.Program}
     | error f => exact absurd e (hs n f)
   obtain ⟨s', hs'⟩ := hrun
   -- the model resets, then runs alike
-  obtain ⟨σ1, hr, hc, hag, hR⟩ := reset_agree hcr hp (ofSail_regs σ) rfl (fun a => rfl)
+  obtain ⟨σ1, hr, hc, hag, hR⟩ := reset_agree (c0 := clintOf σ) hcr hp (ofSail_regs σ) rfl
+    (fun a => rfl) rfl
   obtain ⟨σ', hσ, hag', hc'⟩ := frun_agree_main
     (cfg := c.startCfg t ctx' is (outside (max 4096 pf.floor) E)) h64 n hag hc
-    (hR ▸ hmain) hlo hhi' (by show ctx'.platform.devices = []; rw [hplat]; exact hnodev)
+    (hR ▸ hmain) hlo hhi' (by show DevicesOk _ ctx'.platform _; rw [hplat, hR]; exact hdevs.stack top)
     (fun a ha => by
       show outside (max 4096 pf.floor) E a = true
       simp only [outside, Bool.or_eq_true, decide_eq_true_eq]
@@ -231,7 +271,9 @@ theorem compiled_reset_agree {t : Target} {prog : Program} {prog' : Sel.Program}
 
 /-- **A compiled executable runs on the Sail model from reset.** Under the
 assumptions of the compiler's theorem (`toRv_correct`), for the 64-bit
-target and a platform without device regions: let `f` be the executable
+target and a platform whose devices are devices of the model
+(`DevicesOk`: none, or the CLINT with its registers as they are before
+the reset): let `f` be the executable
 of the linked program (`Emit.elfFile`), with its stack from `sb`, at or
 below the platform's memory, and let `f` read as the image `img`
 (`Elf.parse`). Let `[lo, hi)` be main memory of the model that holds the
@@ -257,8 +299,8 @@ theorem compiled_elf_agree {t : Target} {prog : Program} {prog' : Sel.Program}
     (htb : FB + 2 * pf.frameRoom ≤ TB)
     (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p))
     (hsafe : (cLTS ctx).Safe (.call mainType (.ptr p) [] [], m))
-    -- the 64-bit target, without devices
-    (h64 : t.xlen = 64) (hnodev : pf.devices = [])
+    -- the 64-bit target; no devices, or the CLINT
+    (h64 : t.xlen = 64) (hdevs : DevicesOk (clintOf σ) pf (σ.read .pma_regions))
     -- the executable
     (hf : Emit.elfFile t m' c top FB p'.addr sb = .ok f) (hsb : sb ≤ max 4096 pf.floor)
     (himg : safecc.Rv.Elf.parse f = some img)
@@ -273,7 +315,8 @@ theorem compiled_elf_agree {t : Target} {prog : Program} {prog' : Sel.Program}
     (n : Nat) :
     ∃ s' σ1 σ', safecc.Rv.frun (c.startCfg t ctx' (Emit.startOf t m' top FB p'.addr)
         (outside (max 4096 pf.floor) (TB + 4 * c.text.length))) n (ofSail σ) = .ok s' ∧
-      run (reset ()) σ = .ok ((), σ1) ∧ sailRun H n σ1 = .ok σ' ∧ Agree s' σ' ∧ MConfig σ' := by
+      run (reset ()) σ = .ok ((), σ1) ∧ sailRun H n σ1 = .ok σ' ∧ Agree (clintOf σ) s' σ' ∧
+        MConfig σ' := by
   obtain ⟨img', hp', hi'⟩ := Emit.elfFile_spec hf
   rw [himg] at hp'
   cases hp'
@@ -282,7 +325,7 @@ theorem compiled_elf_agree {t : Target} {prog : Program} {prog' : Sel.Program}
   have hTB : c.TB = TB := by obtain ⟨_, _, _, rfl, _⟩ := EmitProof.link_eq hlink; rfl
   obtain ⟨-, hen, hle, hhl, hval⟩ := Emit.elfImage_entry hi'
   rw [hH] at hen hle hhl
-  exact compiled_reset_agree ht hsup habi hstk hagg hfr hl hpf hfb hbuf hfit htb h hsafe h64 hnodev
+  exact compiled_reset_agree ht hsup habi hstk hagg hfr hl hpf hfb hbuf hfit htb h hsafe h64 hdevs
     (E := TB + 4 * c.text.length) (hi := hi) rfl hle hval hlo (hen ▸ hent) (by omega)
     (Nat.le_refl _) htext hhi' hmain hcr hp (hentry.trans hen)
     (fun a h1 h2 => hld _ _ (Emit.elfImage_mem hi' (by omega) (by rw [hTB]; exact h2)))

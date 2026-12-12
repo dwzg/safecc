@@ -14,7 +14,7 @@ Reset writes some sixty registers, many through functions that legalise a
 CSR against the extensions enabled. Most of that does not matter here:
 the proof walks `reset` as a straight-line program (`SailBridge.Ends`),
 takes from each such function only which registers it may write (the
-frames below), and at the end reads the twelve conditions of `MConfig`
+frames below), and at the end reads the thirteen conditions of `MConfig`
 off the chain of writes. Two parts need more than a frame: `reset_pmp`, a
 loop that turns every PMP entry off (`Ends.reset_pmp`), and the update
 of `mseccfg`, which must keep the field `PMM` (`Ends.update_mseccfg`).
@@ -24,9 +24,13 @@ Two things reset does not decide are assumptions of the theorems:
   leaves uninterpreted (it clears the load reservation, which is kept
   outside the model's state), runs and leaves the model's state alone;
 - `PreReset`: what reset leaves as it finds it and `MConfig` needs:
-  every trigger disabled, no trigger written, no HTIF, and
-  `mseccfg.PMM` zero. The model's own initial values satisfy this
-  (`preReset_init`).
+  every trigger disabled, no trigger written, no HTIF, `mseccfg.PMM`
+  zero, and hart number 0. The model's own initial values satisfy the
+  first four (`preReset_init`); the hart's number is the platform's
+  choice, which the model never writes.
+
+Reset leaves the CLINT's registers (`msip`, `mtimecmp`, `mtime`) as it
+finds them: the device state a run starts from is the one before reset.
 
 Reset does not clear `mie`, `mip` or `mideleg`, whose initial values the
 model leaves undefined; it clears `mstatus.MIE`, which is why `MConfig`
@@ -43,6 +47,8 @@ set_option linter.unusedSimpArgs false
 namespace SailBridge
 
 open Sail Sail.ArchSem LeanRV64D LeanRV64D.Functions
+
+variable {c0 : Clint}
 
 /-! ### Names of CSRs -/
 
@@ -318,13 +324,15 @@ This is an assumption about that implementation. -/
 def ReservationIdle : Prop := ∀ σ : SState, run (cancel_reservation ()) σ = .ok ((), σ)
 
 /-- What `MConfig` needs and reset leaves as it finds it: every trigger
-disabled, no trigger written by the last instruction, no HTIF device, and
-no pointer masking in machine mode (`mseccfg.PMM` zero). -/
+disabled, no trigger written by the last instruction, no HTIF device, no
+pointer masking in machine mode (`mseccfg.PMM` zero), and hart number 0
+(`mhartid`, which the model never writes). -/
 structure PreReset (σ : SState) : Prop where
   triggers : TriggersOff (σ.read .triggers)
   wti : σ.read .written_trigger_index = none
   htif : σ.read .htif_tohost_base = none
   pmm : _get_Seccfg_PMM (σ.read .mseccfg) = 0#2
+  hartid : σ.read .mhartid = 0#64
 
 /-- The triggers the model starts with are disabled. -/
 theorem triggersOff_init : TriggersOff (vectorInit trig_reset_val) := by
@@ -343,12 +351,13 @@ theorem triggersOff_init : TriggersOff (vectorInit trig_reset_val) := by
 /-- The values the model gives these registers before it runs
 (`sail_model_init`: the triggers are `trig_reset_val`, no trigger is
 written, there is no HTIF, and `mseccfg` is zero legalised, in some state
-`τ`) satisfy `PreReset`. -/
+`τ`) satisfy `PreReset`, for hart 0. -/
 theorem preReset_init (σ τ τ' : SState) (ht : σ.read .triggers = vectorInit trig_reset_val)
     (hw : σ.read .written_trigger_index = none) (hh : σ.read .htif_tohost_base = none)
+    (hid : σ.read .mhartid = 0#64)
     (hs : run (legalize_mseccfg (Mk_Seccfg (zeros (n := 64))) (zeros (n := 64))) τ = .ok (σ.read .mseccfg, τ')) :
     PreReset σ := by
-  refine ⟨ht ▸ triggersOff_init, hw, hh, ?_⟩
+  refine ⟨ht ▸ triggersOff_init, hw, hh, ?_, hid⟩
   obtain ⟨v, hr, hv⟩ := legalize_mseccfg_pmm (zeros (n := 64)) τ
   have e : run (legalize_mseccfg (Mk_Seccfg (zeros (n := 64))) (zeros (n := 64))) τ = .ok (v, τ) := hr
   rw [e] at hs
@@ -359,13 +368,16 @@ theorem preReset_init (σ τ τ' : SState) (ht : σ.read .triggers = vectorInit 
 /-- **Reset establishes the configuration.** From a state that satisfies
 `PreReset`, the model's `reset ()` runs to a state in the configuration
 `MConfig`, with the program counter at the reset address, and with the
-integer registers, the memory and the PMA regions as they were. -/
+integer registers, the memory, the PMA regions and the CLINT's registers
+as they were. -/
 theorem run_reset (σ : SState) (hcr : ReservationIdle) (hp : PreReset σ) :
     ∃ σ', run (reset ()) σ = .ok ((), σ') ∧ MConfig σ' ∧ σ'.read .PC = σ.read .pc_reset_address ∧
-      (∀ i, σ'.getX i = σ.getX i) ∧ σ'.mem = σ.mem ∧ σ'.read .pma_regions = σ.read .pma_regions := by
-  obtain ⟨ht, hw, hh, hpmm⟩ := hp
+      (∀ i, σ'.getX i = σ.getX i) ∧ σ'.mem = σ.mem ∧ σ'.read .pma_regions = σ.read .pma_regions ∧
+      clintOf σ' = clintOf σ := by
+  obtain ⟨ht, hw, hh, hpmm, hid⟩ := hp
   suffices h : Ends (reset ()) σ (fun _ σ' => MConfig σ' ∧ σ'.read .PC = σ.read .pc_reset_address ∧
-      (∀ i, σ'.getX i = σ.getX i) ∧ σ'.mem = σ.mem ∧ σ'.read .pma_regions = σ.read .pma_regions) by
+      (∀ i, σ'.getX i = σ.getX i) ∧ σ'.mem = σ.mem ∧ σ'.read .pma_regions = σ.read .pma_regions ∧
+      clintOf σ' = clintOf σ) by
     obtain ⟨⟨⟩, σ', h1, h2⟩ := h
     exact ⟨σ', h1, h2⟩
   simp only [reset, reset_sys, reset_misa, update_csrs_for_misa, reset_elp, csr_misa, csr_mstatus, csr_mstatush,
@@ -405,22 +417,25 @@ theorem run_reset (σ : SState) (hcr : ReservationIdle) (hp : PreReset σ) :
   ends_frame fr_reset_triggers
   ends_walk
   simp only [_get_Seccfg_PMM] at hv
-  refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_, ?_, ?_, ?_⟩ <;>
-    simp (config := {decide := true}) only [read_write_same, read_write_ne, getX_write, mem_write,
+  refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_, ?_, ?_, ?_, ?_⟩ <;>
+    simp (config := {decide := true}) only [read_write_same, read_write_ne, getX_write, mem_write, clintOf,
       _get_Mstatus_MIE, _get_Mstatus_MPRV, _get_Misa_M, _get_Seccfg_MLPE, _get_Seccfg_PMM,
       extractLsb_updateSubrange_disjoint, extractLsb_updateSubrange_same, hartSupports, bool_to_bit,
-      ht, hw, hh, hpv, hv, implies_true, eq_self]
+      ht, hw, hh, hid, hpv, hv, implies_true, eq_self]
 
 /-- Reset, for a safecc state: if the integer registers and the memory
-agree before the reset, and safecc's `pc` is the reset address, the
+agree before the reset, safecc's `pc` is the reset address, and the
+CLINT's registers are those the machine's events so far leave (for a
+machine that starts, none: `c0` is then the CLINT before the reset), the
 states agree after it. -/
 theorem reset_agree {s : safecc.Rv.State} {σ : SState} (hcr : ReservationIdle) (hp : PreReset σ)
     (hregs : RegsAgree s σ) (hpc : (σ.read .pc_reset_address).toNat = s.pc)
-    (hmem : ∀ a, (σ.mem a).toNat = (s.mem a).toNat) :
-    ∃ σ', run (reset ()) σ = .ok ((), σ') ∧ MConfig σ' ∧ Agree s σ' ∧
+    (hmem : ∀ a, (σ.mem a).toNat = (s.mem a).toNat)
+    (hcl : clintOf σ = c0.run s.events.reverse) :
+    ∃ σ', run (reset ()) σ = .ok ((), σ') ∧ MConfig σ' ∧ Agree c0 s σ' ∧
       σ'.read .pma_regions = σ.read .pma_regions := by
-  obtain ⟨σ', hr, hc, hpc', hx, hm, hR⟩ := run_reset σ hcr hp
-  refine ⟨σ', hr, hc, ⟨fun i => ?_, ?_, fun a => ?_⟩, hR⟩
+  obtain ⟨σ', hr, hc, hpc', hx, hm, hR, hcl'⟩ := run_reset σ hcr hp
+  refine ⟨σ', hr, hc, ⟨fun i => ?_, ?_, fun a => ?_, hcl'.trans hcl⟩, hR⟩
   · rw [hx]; exact hregs i
   · rw [hpc']; exact hpc
   · rw [hm]; exact hmem a
@@ -433,10 +448,11 @@ theorem reset_frun_agree {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
     {s s' : safecc.Rv.State} {σ : SState} (hcr : ReservationIdle) (hp : PreReset σ)
     (hregs : RegsAgree s σ) (hpc : (σ.read .pc_reset_address).toNat = s.pc)
     (hmem : ∀ a, (σ.mem a).toNat = (s.mem a).toNat)
-    (hcode : CodeOk cfg (σ.read .pma_regions)) (hok : RunOk cfg (σ.read .pma_regions) n s)
+    (hcl : clintOf σ = c0.run s.events.reverse)
+    (hcode : CodeOk cfg (σ.read .pma_regions)) (hok : RunOk c0 cfg (σ.read .pma_regions) n s)
     (hrun : safecc.Rv.frun cfg n s = .ok s') :
-    ∃ σ1 σ', run (reset ()) σ = .ok ((), σ1) ∧ sailRun cfg.halt n σ1 = .ok σ' ∧ Agree s' σ' ∧ MConfig σ' := by
-  obtain ⟨σ1, hr, hc, hag, hR⟩ := reset_agree hcr hp hregs hpc hmem
+    ∃ σ1 σ', run (reset ()) σ = .ok ((), σ1) ∧ sailRun cfg.halt n σ1 = .ok σ' ∧ Agree c0 s' σ' ∧ MConfig σ' := by
+  obtain ⟨σ1, hr, hc, hag, hR⟩ := reset_agree hcr hp hregs hpc hmem hcl
   obtain ⟨σ', hrun', hag', hc', -⟩ := frun_agree hX _ (hR ▸ hcode) n hag hc hR (hR ▸ hok) hrun
   exact ⟨σ1, σ', hr, hrun', hag', hc'⟩
 
@@ -445,18 +461,20 @@ its assumptions on the code and on the loads and stores of the run
 replaced by assumptions on the two memory maps, as in `frun_agree_main`:
 `[lo, hi)` is main memory of the model, above its devices; in safecc's
 machine every address outside it is vacant, the code is inside it, and
-there are no device regions. -/
+the devices are devices of the model (`DevicesOk`: none, or the
+CLINT). -/
 theorem reset_frun_agree_main {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) {lo hi : Nat} (n : Nat)
     {s s' : safecc.Rv.State} {σ : SState} (hcr : ReservationIdle) (hp : PreReset σ)
     (hregs : RegsAgree s σ) (hpc : (σ.read .pc_reset_address).toNat = s.pc)
     (hmem : ∀ a, (σ.mem a).toNat = (s.mem a).toNat)
+    (hcl : clintOf σ = c0.run s.events.reverse)
     (hmain : MainAt (σ.read .pma_regions) lo hi) (hlo : 201326624 ≤ lo) (hhi : hi ≤ 2 ^ 64)
-    (hdev : cfg.platform.devices = [])
+    (hdev : DevicesOk c0 cfg.platform (σ.read .pma_regions))
     (hvac : ∀ a, a < lo ∨ hi ≤ a → cfg.vacant a = true)
     (hrom : ∀ a, a % 4 = 0 → cfg.rom a = true → lo ≤ a ∧ a + 4 ≤ hi)
     (hrun : safecc.Rv.frun cfg n s = .ok s') :
-    ∃ σ1 σ', run (reset ()) σ = .ok ((), σ1) ∧ sailRun cfg.halt n σ1 = .ok σ' ∧ Agree s' σ' ∧ MConfig σ' :=
-  reset_frun_agree hX n hcr hp hregs hpc hmem (codeOk_of_main hmain hlo hrom)
+    ∃ σ1 σ', run (reset ()) σ = .ok ((), σ1) ∧ sailRun cfg.halt n σ1 = .ok σ' ∧ Agree c0 s' σ' ∧ MConfig σ' :=
+  reset_frun_agree hX n hcr hp hregs hpc hmem hcl (codeOk_of_main hmain hlo hrom)
     (RunOk.of_memOk hX (memOk_of_main hmain hlo hhi hdev hvac) n s) hrun
 
 end SailBridge

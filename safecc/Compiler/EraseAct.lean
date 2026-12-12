@@ -410,7 +410,8 @@ devices lie below the floor or above every allocation. -/
 theorem not_inDevice {pf : Platform} {m : Mem} (hi : MInv X pf fs m) {a s : Nat}
     (h : m.floor ≤ a ∧ a + s < m.limit) (hs : 0 < s) : inDevice pf a s = false := by
   unfold inDevice
-  rw [List.any_eq_false]
+  rw [Bool.and_eq_false_iff, List.any_eq_false]
+  left
   intro d hd
   have := hi.devices d hd
   simp only [Bool.and_eq_true, decide_eq_true_eq, not_and]

@@ -528,6 +528,40 @@ theorem updateSubrange_full' (hi w : Nat) (h : hi + 1 = w) (v : BitVec w) :
   subst h
   exact updateSubrange_full hi v
 
+/-- The model's `vmem_read` on a load in machine mode, given what the
+translation and the read of its bytes return (`hrd`): RAM
+(`run_translate_and_read_load`) or a device. -/
+theorem run_vmem_read_of (rs1 : BitVec 5) (off : BitVec 64) (n : Nat) (σ : SState) (d : BitVec (8 * n))
+    (hn : n = 1 ∨ n = 2 ∨ n = 4 ∨ n = 8)
+    (hp : σ.read .cur_privilege = .Machine)
+    (hm : _get_Mstatus_MPRV (σ.read .mstatus) = 0#1)
+    (hpm : _get_Seccfg_PMM (σ.read .mseccfg) = 0#2)
+    (ht : TriggersOff (σ.read .triggers))
+    (hwrap : (σ.getX rs1.toNat + off).toNat + n ≤ 2 ^ 64)
+    (hrd : run (translate_and_read_value (.Virtaddr (σ.getX rs1.toNat + off)) n (.Load .Data)
+      { eff_privilege := .Machine, pmlen := 0, as_guest := false } false false false) σ =
+      .ok (.Ok (.Physaddr (σ.getX rs1.toNat + off), d), σ)) :
+    run (vmem_read (.Regidx rs1) off n (.Load .Data) false false false) σ = .ok (.Ok d, σ) := by
+  have hmisp : plat_misaligned_exception (.Load .Data) false = none := rfl
+  have ha : ∀ x : BitVec 64, BitVec.addInt x 0 = x := by simp [BitVec.addInt]
+  obtain ⟨p, q, hsp⟩ := run_split_page (σ.getX rs1.toNat + off) n σ hn hwrap
+  sail_eval [vmem_read, run_default_access_info_load σ hp hm hpm, vmem_read_explicit, get_transformed_data_addr,
+    ext_data_get_addr, run_rX_bits, run_transform_ea, vmem_read_addr, PreSail.sail_assert, is_load_reserved,
+    hp, run_match_mem_trigger_before _ _ _ σ ht, hmisp, ite_self, bits_of_virtaddr, hsp, run_vmem_off,
+    Bool.false_and, Bool.false_eq_true]
+  generalize hb : (false && decide (q > 0)) = b
+  obtain rfl : b = false := hb.symm
+  rcases hn with rfl | rfl | rfl | rfl <;>
+  · rw [runE_forIn_01 (σ1 := σ) (b1 := d)]
+    · sail_eval [hp, run_match_mem_trigger_after _ _ _ σ ht]
+      rfl
+    · dsimp only [reduceIteClosed, Bool.false_and, Int.toNat_natCast]
+      sail_eval [ha, run_transform_ea, hrd, Int.reduceBEq, Int.reduceGT]
+      congr 4
+      exact updateSubrange_full' _ _ (by decide) _
+    · dsimp only [reduceIteClosed, Bool.false_and, Int.toNat_natCast]
+      sail_eval [Int.reduceBEq, Int.reduceGT, Int.sub_self]
+
 /-- The model's `vmem_read` on a load of readable RAM above the devices,
 aligned or not: the bridge memory's bytes. -/
 theorem run_vmem_read_load (rs1 : BitVec 5) (off : BitVec 64) (n : Nat) (σ : SState) (reg : PMA_Region)
@@ -544,27 +578,9 @@ theorem run_vmem_read_load (rs1 : BitVec 5) (off : BitVec 64) (n : Nat) (σ : SS
     (hlo : 201326624 ≤ (σ.getX rs1.toNat + off).toNat)
     (hhtif : σ.read .htif_tohost_base = none) :
     run (vmem_read (.Regidx rs1) off n (.Load .Data) false false false) σ =
-      .ok (.Ok (σ.readMem (σ.getX rs1.toNat + off).toNat n), σ) := by
-  have hmisp : plat_misaligned_exception (.Load .Data) false = none := rfl
-  have ha : ∀ x : BitVec 64, BitVec.addInt x 0 = x := by simp [BitVec.addInt]
-  have hrd := run_translate_and_read_load _ n σ reg hn hp hpmp hpma hr hmis hwrap hlo hhtif
-  obtain ⟨p, q, hsp⟩ := run_split_page (σ.getX rs1.toNat + off) n σ hn hwrap
-  sail_eval [vmem_read, run_default_access_info_load σ hp hm hpm, vmem_read_explicit, get_transformed_data_addr,
-    ext_data_get_addr, run_rX_bits, run_transform_ea, vmem_read_addr, PreSail.sail_assert, is_load_reserved,
-    hp, run_match_mem_trigger_before _ _ _ σ ht, hmisp, ite_self, bits_of_virtaddr, hsp, run_vmem_off,
-    Bool.false_and, Bool.false_eq_true]
-  generalize hb : (false && decide (q > 0)) = b
-  obtain rfl : b = false := hb.symm
-  rcases hn with rfl | rfl | rfl | rfl <;>
-  · rw [runE_forIn_01 (σ1 := σ) (b1 := σ.readMem (σ.getX rs1.toNat + off).toNat _)]
-    · sail_eval [hp, run_match_mem_trigger_after _ _ _ σ ht]
-      rfl
-    · dsimp only [reduceIteClosed, Bool.false_and, Int.toNat_natCast]
-      sail_eval [ha, run_transform_ea, hrd, Int.reduceBEq, Int.reduceGT]
-      congr 4
-      exact updateSubrange_full' _ _ (by decide) _
-    · dsimp only [reduceIteClosed, Bool.false_and, Int.toNat_natCast]
-      sail_eval [Int.reduceBEq, Int.reduceGT, Int.sub_self]
+      .ok (.Ok (σ.readMem (σ.getX rs1.toNat + off).toNat n), σ) :=
+  run_vmem_read_of rs1 off n σ _ hn hp hm hpm ht hwrap
+    (run_translate_and_read_load _ n σ reg hn hp hpmp hpma hr hmis hwrap hlo hhtif)
 
 /-! ## A store's write -/
 
@@ -938,6 +954,40 @@ theorem run_default_access_info_store (σ : SState) (hp : σ.read .cur_privilege
     get_pmm, hpm, pmlen_of_mode]
   rfl
 
+/-- The model's `vmem_write` on a store in machine mode, given the state
+`T w` that translating and writing the bytes `w` leaves (`hwr`): RAM
+(`run_translate_and_write_store`) or a device. -/
+theorem run_vmem_write_of (rs1 : BitVec 5) (off : BitVec 64) (n : Nat) (v : BitVec (8 * n)) (σ : SState)
+    (T : BitVec (8 * n) → SState)
+    (hn : n = 1 ∨ n = 2 ∨ n = 4 ∨ n = 8)
+    (hp : σ.read .cur_privilege = .Machine)
+    (hm : _get_Mstatus_MPRV (σ.read .mstatus) = 0#1)
+    (hpm : _get_Seccfg_PMM (σ.read .mseccfg) = 0#2)
+    (ht : TriggersOff (σ.read .triggers))
+    (hwrap : (σ.getX rs1.toNat + off).toNat + n ≤ 2 ^ 64)
+    (hwr : ∀ w, run (translate_and_write_value (.Virtaddr (σ.getX rs1.toNat + off)) n w (.Store .Data)
+      { eff_privilege := .Machine, pmlen := 0, as_guest := false } false false false) σ =
+      .ok (.Ok true, T w)) :
+    run (vmem_write (.Regidx rs1) off n v (.Store .Data) false false false) σ = .ok (.Ok true, T v) := by
+  have hmisp : plat_misaligned_exception (.Store .Data) false = none := rfl
+  have ha : ∀ x : BitVec 64, BitVec.addInt x 0 = x := by simp [BitVec.addInt]
+  obtain ⟨p, q, hsp⟩ := run_split_page (σ.getX rs1.toNat + off) n σ hn hwrap
+  sail_eval [vmem_write, run_default_access_info_store σ hp hm hpm, vmem_write_explicit, get_transformed_data_addr,
+    ext_data_get_addr, run_rX_bits, run_transform_ea, vmem_write_addr, PreSail.sail_assert, is_store_conditional,
+    hp, run_match_mem_trigger_before _ _ _ σ ht, hmisp, ite_self, bits_of_virtaddr, hsp, run_vmem_off,
+    Bool.false_and, Bool.false_eq_true]
+  generalize hb : (false && decide (q > 0)) = b
+  obtain rfl : b = false := hb.symm
+  rcases hn with rfl | rfl | rfl | rfl <;>
+  · rw [runE_forIn_01 (σ1 := T v) (b1 := true)]
+    · rfl
+    · dsimp only [reduceIteClosed, Bool.false_and, Int.toNat_natCast]
+      sail_eval [ha, run_transform_ea, hwr, Int.reduceBEq, Int.reduceGT]
+      congr 2
+      exact congrArg T (setWidth_extract_full _ _ (by decide) _)
+    · dsimp only [reduceIteClosed, Bool.false_and, Int.toNat_natCast]
+      sail_eval [Int.reduceBEq, Int.reduceGT, Int.sub_self]
+
 /-- The model's `vmem_write` on a store to writable RAM above the devices,
 aligned or not: the bridge memory's bytes are replaced. -/
 theorem run_vmem_write_store (rs1 : BitVec 5) (off : BitVec 64) (n : Nat) (v : BitVec (8 * n)) (σ : SState)
@@ -955,25 +1005,8 @@ theorem run_vmem_write_store (rs1 : BitVec 5) (off : BitVec 64) (n : Nat) (v : B
     (hlo : 201326624 ≤ (σ.getX rs1.toNat + off).toNat)
     (hhtif : σ.read .htif_tohost_base = none) :
     run (vmem_write (.Regidx rs1) off n v (.Store .Data) false false false) σ =
-      .ok (.Ok true, σ.writeMem (σ.getX rs1.toNat + off).toNat n v) := by
-  have hmisp : plat_misaligned_exception (.Store .Data) false = none := rfl
-  have ha : ∀ x : BitVec 64, BitVec.addInt x 0 = x := by simp [BitVec.addInt]
-  have hwr := fun w => run_translate_and_write_store _ n w σ reg hn hp hpmp hpma hr hmis hwrap hlo hhtif
-  obtain ⟨p, q, hsp⟩ := run_split_page (σ.getX rs1.toNat + off) n σ hn hwrap
-  sail_eval [vmem_write, run_default_access_info_store σ hp hm hpm, vmem_write_explicit, get_transformed_data_addr,
-    ext_data_get_addr, run_rX_bits, run_transform_ea, vmem_write_addr, PreSail.sail_assert, is_store_conditional,
-    hp, run_match_mem_trigger_before _ _ _ σ ht, hmisp, ite_self, bits_of_virtaddr, hsp, run_vmem_off,
-    Bool.false_and, Bool.false_eq_true]
-  generalize hb : (false && decide (q > 0)) = b
-  obtain rfl : b = false := hb.symm
-  rcases hn with rfl | rfl | rfl | rfl <;>
-  · rw [runE_forIn_01 (σ1 := σ.writeMem (σ.getX rs1.toNat + off).toNat _ v) (b1 := true)]
-    · rfl
-    · dsimp only [reduceIteClosed, Bool.false_and, Int.toNat_natCast]
-      sail_eval [ha, run_transform_ea, hwr, Int.reduceBEq, Int.reduceGT]
-      congr 3
-      exact setWidth_extract_full _ _ (by decide) _
-    · dsimp only [reduceIteClosed, Bool.false_and, Int.toNat_natCast]
-      sail_eval [Int.reduceBEq, Int.reduceGT, Int.sub_self]
+      .ok (.Ok true, σ.writeMem (σ.getX rs1.toNat + off).toNat n v) :=
+  run_vmem_write_of rs1 off n v σ (fun w => σ.writeMem (σ.getX rs1.toNat + off).toNat n w) hn hp hm hpm ht hwrap
+    (fun w => run_translate_and_write_store _ n w σ reg hn hp hpmp hpma hr hmis hwrap hlo hhtif)
 
 end SailBridge

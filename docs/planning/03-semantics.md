@@ -213,6 +213,16 @@ stated against the semantics defined here.
      (`Platform.limit`), so devices may also lie below the memory, as a
      UART below the RAM does on many boards. (Since 2026-12-12: before,
      every device had to lie above the allocations.)
+   - A device need not answer every access inside its region: the
+     platform says which it accepts (`Platform.accepts`, by address and
+     size; every access by default). A register has a width, and
+     hardware may fault on an access of another width or between
+     registers (RISC-V Privileged ISA, physical memory attributes). An
+     access inside a device region that the devices do not accept is not
+     a device access (`inDevice`), so it is UB (§6.5.3.2p4), like an
+     access outside every object. On safecc's RISC-V machine it is an
+     access to memory, which faults when the address is vacant. (Since
+     2026-12-12.)
    - A volatile object that is ordinary memory is read and written as
      memory, and the access is still an event. Modification by the
      environment (interrupt handlers) is not modelled yet.

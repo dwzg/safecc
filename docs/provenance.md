@@ -115,6 +115,9 @@ Entry format:
   regions and an input oracle over the event history in a `Platform`;
   device registers reachable only by volatile accesses through pointers
   without provenance.
+  The accesses a device accepts (`Platform.accepts`, added 2026-12-12)
+  follow the RISC-V Privileged ISA's physical memory attributes: a region
+  supports some access widths and faults on the others.
 - **Validation:** kernel-checked traces of a polled UART program on both
   semantics (`safecc_tests/Volatile.lean`); a volatile program in the
   gcc/clang corpus; the trace clause of the equivalence theorem.
@@ -488,4 +491,8 @@ whose texts are stored beside it. The interpreter of the
 model's effects (`SailBridge.Interp`), the register lemmas, the pilot
 proofs and the generator script were written for this project from the
 generated code's interfaces and the RISC-V Unprivileged ISA.
+The CLINT (`SailBridge.Clint`, `SailBridge.Dev`) is stated from the
+model's `clint_load` and `clint_store` and its platform constants (the
+base address, the size and the offsets of `msip`, `mtimecmp` and
+`mtime`).
 - **Added:** 2026-12-12.

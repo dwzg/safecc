@@ -60,7 +60,8 @@ theorem Lay.not_dev' {B FB top : Nat} (L : Lay t ctx c V B FB top) {a n : Nat}
     (ha : a + n ≤ FB + 2 * room ctx) (hn : 0 < n) (hlo : max 4096 ctx.platform.floor ≤ a) :
     safecc.C.Interp.inDevice ctx.platform a n = false := by
   unfold safecc.C.Interp.inDevice
-  rw [List.any_eq_false]
+  rw [Bool.and_eq_false_iff, List.any_eq_false]
+  left
   intro d hd
   have := L.dev d hd
   simp only [Bool.and_eq_true, decide_eq_true_eq, not_and, Nat.not_le]
