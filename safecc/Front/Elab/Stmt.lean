@@ -174,7 +174,9 @@ def elabDecl (d : Ast.Decl) : E (List Stmt) := do
           out := out ++ stmts
           bindId x (.var c { di.ty with ty := ty' } false)
           ty := ty'
-        | none => out := out ++ [.uninit c di.ty.ty]
+        | none =>
+          out := out ++ [.uninit c di.ty.ty] ++
+            (← bitZero fuel di.ty.ty (.var c)).map fun e => Stmt.expr e
         if !(← isComplete ty) then
           err s!"the object '{x}' has the incomplete type {ty} (C17 6.7p7)"
         modify fun s =>

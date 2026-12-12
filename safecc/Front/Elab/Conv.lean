@@ -24,7 +24,10 @@ lvalue (`lv`), the core expression designates the object and `const` and
 function type. `nullVoid` marks a null pointer constant of type `void *`
 (§6.3.2.3p3). `temp` marks a member of a structure value that is not an
 lvalue (§6.5.2.3p3): the core expression designates it in a temporary
-object (§6.2.4p8), but it is no lvalue for `&` or assignment. -/
+object (§6.2.4p8), but it is no lvalue for `&` or assignment. For a
+bit-field (§6.7.2.1p10), `bits` has its first bit and its width in the
+array of `unsigned char` that the core expression designates
+(`BitField`), and `t` is its declared type. -/
 structure EV where
   e : Expr
   t : CType
@@ -34,7 +37,86 @@ structure EV where
   fn : Bool := false
   nullVoid : Bool := false
   temp : Bool := false
+  bits : Option (Nat × Nat) := none
   deriving Inhabited
+
+/-- Element `i` of the array `lv` with elements of type `elem`. -/
+def elemLv (dm : DataModel) (elem : CType) (lv : Expr) (i : Nat) : Expr :=
+  .deref (.ptrAdd elem (.decay lv) (.intConst (ptrdiffKind dm) i))
+
+/-! ## Bit-fields (§6.7.2.1)
+
+A bit-field of width `w` that starts at bit `bit` of an array of
+`unsigned char` lies in the bytes `bit / 8` to `(bit + w - 1) / 8`, at
+most eight (the layout keeps it inside a unit of its declared type). It is
+read by loading these bytes, and written by storing them: a byte it shares
+is loaded first, for the bits that stay. -/
+
+/-- The type of the value of a bit-field of declared kind `k` and width
+`w`. For a kind that the integer promotions change or leave at `int` or
+`unsigned int`, the promoted type (§6.3.1.1p2): `int` if it has all values
+of the bit-field, else `unsigned int`. A bit-field of a wider declared
+type has that type (implementation-defined, §6.7.2.1p5). -/
+def bitKind (dm : DataModel) (k : IntKind) (w : Nat) : IntKind :=
+  match dm.promote k with
+  | .int => .int
+  | .uint => if w < dm.width .int then .int else .uint
+  | _ => k
+
+/-- The unsigned kind in which the bytes of a bit-field are put together:
+`unsigned int` if it has room for them, else `unsigned long long`. -/
+def bitWork (dm : DataModel) (bit w : Nat) : IntKind :=
+  if bit % 8 + w ≤ dm.width .uint then .uint else .ullong
+
+/-- The value of a bit-field of declared kind `k` from its `w` bits `x`,
+an expression of kind `wk` less than `2 ^ w`: converted to `bitKind`,
+after sign extension if `k` is signed (two's complement, §6.2.6.2p2). -/
+def bitValue (dm : DataModel) (wk : IntKind) (x : Expr) (w : Nat) (k : IntKind) : Expr :=
+  let rk := bitKind dm k w
+  let to (src : IntKind) (e : Expr) : Expr := if src == rk then e else .cast (.int src) (.int rk) e
+  if !dm.isSigned k then to wk x
+  else
+    let sk : IntKind := if wk == .uint then .int else .llong
+    if w ≥ dm.width wk then to sk (.cast (.int wk) (.int sk) x)
+    else
+      let m : Int := 2 ^ (w - 1)
+      to sk (.binop .sub sk (.cast (.int wk) (.int sk) (.binop .bxor wk x (.intConst wk m)))
+        (.intConst sk m))
+
+/-- The bits of the bit-field at bit `bit`, of width `w`, in the bytes that
+`byte` designates: an expression of kind `bitWork` less than `2 ^ w`. -/
+def bitLoad (dm : DataModel) (byte : Nat → Expr) (bit w : Nat) : Expr :=
+  let wk := bitWork dm bit w
+  let sh := bit % 8
+  let n := (sh + w + 7) / 8
+  let part (i : Nat) : Expr :=
+    let b : Expr := .cast (.int .uchar) (.int wk) (.load (.int .uchar) (byte (bit / 8 + i)))
+    if i == 0 then b else .binop .shl wk b (.intConst .int (8 * i))
+  let raw := (List.range n).drop 1 |>.foldl (fun acc i => .binop .bor wk acc (part i)) (part 0)
+  let shifted := if sh == 0 then raw else .binop .shr wk raw (.intConst .int sh)
+  if sh + w == 8 * n && n * 8 == dm.width wk && sh == 0 then shifted
+  else .binop .band wk shifted (.intConst wk (2 ^ w - 1))
+
+/-- The assignments that store `us` in the bit-field at bit `bit`, of
+width `w`: `us` is an expression of kind `bitWork` without effects, the
+new bits at their place in the bytes of the bit-field (shifted left by
+`bit % 8`) and zero elsewhere. -/
+def bitStores (dm : DataModel) (byte : Nat → Expr) (bit w : Nat) (us : Expr) : List Expr :=
+  let wk := bitWork dm bit w
+  let sh := bit % 8
+  let n := (sh + w + 7) / 8
+  (List.range n).map fun i =>
+    let lo := max sh (8 * i) - 8 * i
+    let hi := min (sh + w) (8 * i + 8) - 8 * i
+    let lv := byte (bit / 8 + i)
+    let piece : Expr := if i == 0 then us else .binop .shr wk us (.intConst .int (8 * i))
+    let uc (e : Expr) : Expr := .cast (.int wk) (.int .uchar) e
+    if lo == 0 && hi == 8 then .assign (.int .uchar) lv (uc piece)
+    else
+      let mask : Int := 2 ^ hi - 2 ^ lo
+      let keep : Expr := .binop .band wk (.cast (.int .uchar) (.int wk) (.load (.int .uchar) lv))
+        (.intConst wk (255 - mask))
+      .assign (.int .uchar) lv (uc (.binop .bor wk keep (.binop .band wk piece (.intConst wk mask))))
 
 /-- The value of a core expression, if it is a constant expression. -/
 def cval (e : Expr) : E (Option CVal) := do
@@ -53,11 +135,57 @@ def isNullConst (v : EV) : E Bool := do
   if v.nullVoid then return true
   return (← intConstOf v) == some 0
 
+/-- A new object of the current function for a value the elaborator has
+to keep: declared in the innermost block. -/
+def tempVar (t : CType) : E Ident := do
+  let c ← localName "tmp"
+  let s ← get
+  match s.blocks with
+  | b :: bs => set { s with blocks := (b ++ [(c, t)]) :: bs }
+  | [] => err "an expression that needs a temporary object outside a function"
+  return c
+
+/-- Whether evaluating a core lvalue twice is the same as evaluating it
+once: it names an object, or a member of one. -/
+def simpleLv : Expr → Bool
+  | .var _ => true
+  | .member e _ _ _ => simpleLv e
+  | _ => false
+
+/-- Whether a core expression has no effects and calls no function, so
+that evaluating it again, with nothing stored in between, gives the same
+again. -/
+def effectFree : Expr → Bool
+  | .intConst .. | .nullPtr _ | .var _ | .funcAddr _ => true
+  | .deref e | .member e _ _ _ | .load _ e | .addrOf e | .decay e | .unop _ _ e | .lnot e
+  | .cast _ _ e => effectFree e
+  | .binop _ _ a b | .cmp _ _ a b | .ptrCmp _ a b | .ptrAdd _ a b | .ptrDiff _ a b
+  | .logAnd a b | .logOr a b => effectFree a && effectFree b
+  | .cond c a b => effectFree c && effectFree a && effectFree b
+  | _ => false
+
 /-- Lvalue conversion, array-to-pointer conversion and
 function-to-pointer conversion (§6.3.2.1p2–p4). -/
 def rval (v : EV) : E EV := do
   if v.fn then return { e := v.e, t := .pointer {} v.t }
   if !v.lv then return v
+  match v.bits, v.t with
+  | some (bit, w), .int k =>
+    let dm := (← get).dm
+    let uc : CType := .int .uchar
+    let rk := bitKind dm k w
+    if effectFree v.e || bit % 8 + w ≤ 8 then
+      let byte (i : Nat) : Expr := elemLv dm uc v.e i
+      return { e := bitValue dm (bitWork dm bit w) (bitLoad dm byte bit w) w k, t := .int rk }
+    else
+      -- the lvalue is evaluated once: the address of its bytes is kept
+      let pt : CType := .pointer {} uc
+      let c ← tempVar pt
+      let byte (i : Nat) : Expr :=
+        .deref (.ptrAdd uc (.load pt (.var c)) (.intConst (ptrdiffKind dm) i))
+      return { e := .comma (.assign pt (.var c) (.decay v.e))
+                 (bitValue dm (bitWork dm bit w) (bitLoad dm byte bit w) w k), t := .int rk }
+  | _, _ => pure ()
   match v.t with
   | .array elem _ =>
     return { e := .decay v.e, t := .pointer { const := v.const, volatile := v.volatile } elem }
@@ -197,31 +325,57 @@ def memberType (k : CompositeKind) (tag f : String) : E CType := do
 /-- Whether a member name is that of an anonymous structure or union
 (§6.7.2.1p13): the elaborator names such a member `.i`, which no member of
 the source is called. -/
-def isAnonMember (f : String) : Bool := f.startsWith "."
+def isAnonMember (f : String) : Bool := f.startsWith "." && !isRunMember f
+
+/-- A member of a structure or union type as the source has it: a member
+of the core type, with its number and its offset there, or a bit-field in
+such a member. -/
+inductive Field where
+  | plain (idx : Nat) (off : Nat) (m : Member)
+  | bits (idx : Nat) (off : Nat) (b : BitField)
+
+def Field.name : Field → String
+  | .plain _ _ m => m.name
+  | .bits _ _ b => b.name
+
+/-- The members of a complete structure or union type, in the order of
+their declarations; unnamed bit-fields are no members (§6.7.2.1p12). -/
+def St.fields (s : St) (k : CompositeKind) (tag : String) : Option (List Field) :=
+  match s.tenv.find? k tag with
+  | none => none
+  | some ci =>
+    let bfs := (s.bitFields.lookup (k, tag)).getD []
+    some ((List.range ci.decl.members.length).zip (ci.decl.members.zip ci.offsets) |>.flatMap
+      fun (i, m, off) =>
+        if isRunMember m.name then (bfs.filter (·.run == m.name)).map (Field.bits i off ·)
+        else [Field.plain i off m])
 
 /-- The path to the member `f` of a structure or union type: the members
 to select in turn, through anonymous structures and unions, whose members
 are members of the type that contains them (§6.7.2.1p13). -/
-def memberPath (tenv : TypeEnv) : Nat → CompositeKind → String → String → Option (List String)
+def memberPath (s : St) : Nat → CompositeKind → String → String → Option (List String)
   | 0, _, _, _ => none
   | n + 1, k, tag, f =>
-    match tenv.find? k tag with
+    match s.fields k tag with
     | none => none
-    | some ci =>
-      if ci.decl.members.any (·.name == f) then some [f]
-      else ci.decl.members.findSome? fun m =>
-        match isAnonMember m.name, m.ty with
-        | true, .composite k' tag' => (memberPath tenv n k' tag' f).map (m.name :: ·)
-        | _, _ => none
+    | some fields =>
+      if fields.any (·.name == f) then some [f]
+      else fields.findSome? fun
+        | .plain _ _ m =>
+          match isAnonMember m.name, m.ty with
+          | true, .composite k' tag' => (memberPath s n k' tag' f).map (m.name :: ·)
+          | _, _ => none
+        | .bits .. => none
 
 /-- The names of the members of a structure or union type, with those of
 its anonymous structures and unions (§6.7.2.1p13). -/
-def memberNames (tenv : TypeEnv) : Nat → CType → List String
+def memberNames (s : St) : Nat → CType → List String
   | n + 1, .composite k tag =>
-    match tenv.find? k tag with
+    match s.fields k tag with
     | none => []
-    | some ci => ci.decl.members.flatMap fun m =>
-        if isAnonMember m.name then memberNames tenv n m.ty else [m.name]
+    | some fields => fields.flatMap fun
+        | .plain _ _ m => if isAnonMember m.name then memberNames s n m.ty else [m.name]
+        | .bits _ _ b => [b.name]
   | _, _ => []
 
 /-- The member `f` of the structure or union `v` (§6.5.2.3): it has the
@@ -229,17 +383,23 @@ qualifiers of `v` too (§6.5.2.3p3). -/
 def selectMember (v : EV) (f : String) : E EV := do
   match v.t with
   | .composite k tag =>
-    let some path := memberPath (← get).tenv fuel k tag f
-      | do let _ ← memberType k tag f
+    let some path := memberPath (← get) fuel k tag f
+      | do if ((← get).tenv.find? k tag).isNone then err s!"the type {v.t} is incomplete"
            err s!"{v.t} has no member '{f}'"
     let mut v := v
     for g in path do
       match v.t with
       | .composite k tag =>
-        let t ← memberType k tag g
         let (c, vol) ← memberQual k tag g
-        v := { e := .member v.e k tag g, t := t, lv := true, const := v.const || c,
-               volatile := v.volatile || vol, temp := v.temp }
+        match ((← get).fields k tag).bind (·.find? (·.name == g)) with
+        | some (.plain _ _ m) =>
+          v := { e := .member v.e k tag g, t := m.ty, lv := true, const := v.const || c,
+                 volatile := v.volatile || vol, temp := v.temp }
+        | some (.bits _ _ b) =>
+          if v.volatile then err "volatile bit-fields are not supported"
+          v := { e := .member v.e k tag b.run, t := .int b.kind, lv := true, const := v.const || c,
+                 temp := v.temp, bits := some (b.bit, b.width) }
+        | none => err "elaboration: no such member"
       | _ => err "elaboration: a member of an object that is no structure"
     return v
   | t => err s!"a member of an expression of type {t}, not a structure or union (C17 6.5.2.3p1)"
@@ -358,30 +518,54 @@ def requireModifiable (v : EV) : E Unit := do
   if ← hasConstMember v.t then
     err s!"assignment to an object of type {v.t}, which has a const member (C17 6.5.16p2)"
 
+/-- An assignment to the bit-field `l` (§6.5.16, §6.5.2.4, §6.5.3.1):
+`new` gives the value to store, converted to the declared type, from the
+value the bit-field has. `l` is evaluated once: the address of its bytes
+is kept in a temporary object if `l` is not simple. The value of the
+expression is that of the bit-field after the assignment (§6.5.16p3), or
+with `post` the one before (§6.5.2.4p2). -/
+def bitAssign (l : EV) (new : EV → E Expr) (post : Bool) : E EV := do
+  let (some (bit, w), CType.int k) := (l.bits, l.t) | err "elaboration: not a bit-field"
+  let dm := (← get).dm
+  let uc : CType := .int .uchar
+  let wk := bitWork dm bit w
+  let rk := bitKind dm k w
+  let mut pre : List Expr := []
+  let mut byte : Nat → Expr := fun i => elemLv dm uc l.e i
+  if !simpleLv l.e then
+    let pt : CType := .pointer {} uc
+    let c ← tempVar pt
+    pre := [.assign pt (.var c) (.decay l.e)]
+    byte := fun i => .deref (.ptrAdd uc (.load pt (.var c)) (.intConst (ptrdiffKind dm) i))
+  let read := bitValue dm wk (bitLoad dm byte bit w) w k
+  let mut cur : EV := { e := read, t := .int rk }
+  if post then
+    let old ← tempVar (.int rk)
+    pre := pre ++ [.assign (.int rk) (.var old) read]
+    cur := { e := .load (.int rk) (.var old), t := .int rk }
+  let v ← new cur
+  -- the new bits, at their place in the bytes
+  let tmp ← tempVar (.int wk)
+  let u : Expr := if k == wk then v else .cast (.int k) (.int wk) v
+  let u := if w ≥ dm.width wk then u else .binop .band wk u (.intConst wk (2 ^ w - 1))
+  let us := if bit % 8 == 0 then u else .binop .shl wk u (.intConst .int (bit % 8))
+  let set := Expr.assign (.int wk) (.var tmp) us
+  let stored : Expr := .load (.int wk) (.var tmp)
+  let stores := bitStores dm byte bit w stored
+  let result :=
+    if post then cur.e
+    else bitValue dm wk (if bit % 8 == 0 then stored
+      else .binop .shr wk stored (.intConst .int (bit % 8))) w k
+  return { e := (pre ++ [set] ++ stores).foldr (fun a acc => Expr.comma a acc) result, t := .int rk }
+
 /-- Simple assignment of a converted value (§6.5.16.1). -/
 def assignEV (l : EV) (r : Expr) : E EV := do
+  if l.bits.isSome then return ← bitAssign l (fun _ => pure r) false
   match l.t with
   | .int k => return { e := if l.volatile then .vstore k l.e r else .assign l.t l.e r, t := l.t }
   | _ =>
     if l.volatile then err "volatile objects that are not of integer type are not supported"
     return { e := .assign l.t l.e r, t := l.t }
-
-/-- A new object of the current function for a value the elaborator has
-to keep: declared in the innermost block. -/
-def tempVar (t : CType) : E Ident := do
-  let c ← localName "tmp"
-  let s ← get
-  match s.blocks with
-  | b :: bs => set { s with blocks := (b ++ [(c, t)]) :: bs }
-  | [] => err "an expression that needs a temporary object outside a function"
-  return c
-
-/-- Whether evaluating a core lvalue twice is the same as evaluating it
-once: it names an object, or a member of one. -/
-def simpleLv : Expr → Bool
-  | .var _ => true
-  | .member e _ _ _ => simpleLv e
-  | _ => false
 
 /-- `l op= r`, `++` and `--` for a volatile object of integer kind `lk`
 (§6.5.16.2p3): `l` is evaluated once, the object is read once and written
@@ -420,6 +604,19 @@ def assignOpEV (op : DataModel.ArithOp) (post : Bool) (l r : EV) : E EV := do
   let dm := (← get).dm
   match l.t with
   | .int lk =>
+    if l.bits.isSome then
+      -- `l = l op r` with `l` evaluated once (§6.5.16.2p3)
+      let rk ← kindOf r "the right operand"
+      return ← bitAssign l (fun cur => do
+        let ck ← kindOf cur "the left operand"
+        let val : EV :=
+          if op.isShift then
+            let k := dm.promote ck
+            { e := .binop op k (toKind k cur) (toKind (dm.promote rk) r), t := .int k }
+          else
+            let k := dm.commonKind ck rk
+            { e := .binop op k (toKind k cur) (toKind k r), t := .int k }
+        return toKind lk val) post
     if l.volatile then return ← volatileOpEV op post lk l r
     let rk ← kindOf r "the right operand"
     if op.isShift then

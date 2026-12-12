@@ -152,6 +152,11 @@ structure CompositeDef where
   kind : CompositeKind
   tag : String
   members : List Member
+  /-- The least alignment of the type: 1, or more than its members ask
+  for. The front end sets it for a structure whose bit-fields (§6.7.2.1)
+  it keeps in members of character type: the type is aligned as the
+  declared types of the bit-fields are. -/
+  align : Nat := 1
   deriving Repr, Inhabited, DecidableEq
 
 /-- A composite definition together with its computed layout. -/
@@ -246,16 +251,19 @@ def unionSizeAlign (dm : DataModel) (env : TypeEnv) :
 
 /-- Add a composite definition to the environment, computing its layout.
 This fails if the tag is already defined, there are no members (§6.7.2.1p8
-makes an empty member list a constraint violation), member names repeat, or
-a member does not have complete object type. -/
+makes an empty member list a constraint violation), member names repeat,
+a member does not have complete object type, or the least alignment is not
+1, 2, 4, 8 or 16. The alignment of the type is the greatest of its
+members' alignments (§6.2.8p1) and its least alignment. -/
 def TypeEnv.define (dm : DataModel) (env : TypeEnv) (d : CompositeDef) : Option TypeEnv :=
   if (env.find? d.kind d.tag).isSome then none
   else if d.members.isEmpty then none
+  else if !(d.align ∈ [1, 2, 4, 8, 16]) then none
   else if (d.members.map (·.name)).eraseDups.length != d.members.length then none
   else
     match d.kind with
     | .struct =>
-      match structOffsets dm env d.members 0 1 with
+      match structOffsets dm env d.members 0 d.align with
       | none => none
       | some (offs, endOff, al) =>
         some ({ decl := d, size := alignUp endOff al, align := al, offsets := offs } :: env)
@@ -263,6 +271,7 @@ def TypeEnv.define (dm : DataModel) (env : TypeEnv) (d : CompositeDef) : Option 
       match unionSizeAlign dm env d.members with
       | none => none
       | some (s, al) =>
+        let al := max al d.align
         some ({ decl := d, size := alignUp s al, align := al,
                 offsets := d.members.map fun _ => 0 } :: env)
 

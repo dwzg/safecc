@@ -27,13 +27,23 @@ open safecc.C
 object, designated by the core lvalue `lv`, of type `ty`, gets the value
 of `val` (already converted to `ty`). A leaf with `pick` is a mark, not a
 value: the union at `off` of type `ty` is initialized through its member
-number `pick` from here on (§6.7.9p17). -/
+number `pick` (of the core type) from here on (§6.7.9p17). A leaf with
+`bits` is for a bit-field: `lv` is the array that holds it, at `off`, and
+`bits` its first bit there and its width (`BitField`). -/
 structure Leaf where
   off : Nat
   ty : CType
   lv : Expr
   val : Expr
   pick : Option Nat := none
+  bits : Option (Nat × Nat) := none
+
+/-- The bytes of the object that a leaf is for: the offset of the first
+and their number. -/
+def Leaf.extent (l : Leaf) : E (Nat × Nat) := do
+  match l.bits with
+  | some (bit, w) => return (l.off + bit / 8, (bit % 8 + w + 7) / 8)
+  | none => return (l.off, ← sizeOf l.ty)
 
 /-- The string literal an initializer expression is, if it is one,
 perhaps in parentheses (§6.7.9p14). -/
@@ -47,10 +57,6 @@ array with elements of kind `e` (§6.7.9p14–p15). -/
 def stringFits (dm : DataModel) (k e : IntKind) : Bool :=
   if k == .char then e == .char || e == .schar || e == .uchar
   else dm.sizeOf k == dm.sizeOf e && dm.isSigned k == dm.isSigned e && e != .bool
-
-/-- Element `i` of the array `lv` with elements of type `elem`. -/
-def elemLv (dm : DataModel) (elem : CType) (lv : Expr) (i : Nat) : Expr :=
-  .deref (.ptrAdd elem (.decay lv) (.intConst (ptrdiffKind dm) i))
 
 /-- The number of subobjects an aggregate or union type has for an
 initializer list: the elements, the members, or the first member of a
@@ -75,6 +81,38 @@ def subObject (t : CType) (off : Nat) (lv : Expr) (i : Nat) : E (Nat × CType ×
       match ci.decl.members[i]?, ci.offsets[i]? with
       | some m, some o => return (off + o, m.ty, .member lv k tag m.name)
       | _, _ => err "elaboration: no such member"
+    | none => err s!"an initializer for the incomplete type {t}"
+  | _ => err "elaboration: not an aggregate"
+
+/-- The number of subobjects an aggregate or union type has for an
+initializer list, as the source has them: the elements, the members
+without unnamed bit-fields (§6.7.9p9), or the first member of a union
+(§6.7.9p17). -/
+def fieldCount (t : CType) : E Nat := do
+  match t with
+  | .array _ n => return n
+  | .composite k tag =>
+    match (← get).fields k tag with
+    | some fs => return if k == .union then min 1 fs.length else fs.length
+    | none => err s!"an initializer for the incomplete type {t}"
+  | _ => return 0
+
+/-- Subobject `i` of the aggregate at `off`, as the source has them: its
+offset, type and lvalue, for a bit-field its bits in it (`Leaf.bits`), and
+for a member the number of the member of the core type. -/
+def fieldObject (t : CType) (off : Nat) (lv : Expr) (i : Nat) :
+    E (Nat × CType × Expr × Option (Nat × Nat) × Nat) := do
+  let s ← get
+  match t with
+  | .array elem _ => return (off + i * (← sizeOf elem), elem, elemLv s.dm elem lv i, none, i)
+  | .composite k tag =>
+    match s.fields k tag with
+    | some fs =>
+      match fs[i]? with
+      | some (.plain j o m) => return (off + o, m.ty, .member lv k tag m.name, none, j)
+      | some (.bits j o b) =>
+        return (off + o, .int b.kind, .member lv k tag b.run, some (b.bit, b.width), j)
+      | none => err "elaboration: no such member"
     | none => err s!"an initializer for the incomplete type {t}"
   | _ => err "elaboration: not an aggregate"
 
@@ -117,7 +155,8 @@ def resolveUnions (leaves : List Leaf) : E (List Leaf × Picks) := do
           let size ← sizeOf l.ty
           let mut kept : Array Leaf := #[]
           for x in out do
-            if !(l.off ≤ x.off && x.off + (← sizeOf x.ty) ≤ l.off + size) then kept := kept.push x
+            let (xo, xs) ← x.extent
+            if !(l.off ≤ xo && xo + xs ≤ l.off + size) then kept := kept.push x
           out := kept
           picks := picks.filter fun ((o, t), _) => !(l.off ≤ o && o < l.off + size) || (o, t) == (l.off, l.ty)
       | none => pure ()
@@ -157,6 +196,50 @@ def zeroOf (t : CType) : E Expr :=
   | .pointer .. => pure (.nullPtr t)
   | _ => err "floating-point values are not supported"
 
+/-- Whether an object of type `t` has bit-fields, at any depth. -/
+def hasBitFields (s : St) : Nat → CType → Bool
+  | n + 1, .array t _ => hasBitFields s n t
+  | n + 1, .composite k tag =>
+    match s.tenv.find? k tag with
+    | some ci => ci.decl.members.any fun m => isRunMember m.name || hasBitFields s n m.ty
+    | none => false
+  | _, _ => false
+
+/-- Assignments of zero to the bytes that hold the bit-fields of the
+object `lv` of type `t`. An automatic object without an initializer gets
+them where it is declared: its bit-fields are as indeterminate as before
+(§6.7.9p10), but a store to one of them loads the bytes it shares with
+others, which the core language allows for bytes with a value only. -/
+def bitZero : Nat → CType → Expr → E (List Expr)
+  | 0, _, _ => err "elaboration: out of fuel"
+  | n + 1, t, lv => do
+    let s ← get
+    if !hasBitFields s fuel t then return []
+    let uc : CType := .int .uchar
+    match t with
+    | .array elem len =>
+      let per ← bitZero n elem (elemLv s.dm elem lv 0)
+      if per.length * len > 4096 then
+        err "an automatic array without an initializer whose elements have bit-fields, of more \
+          than 4096 bytes of them, is not supported"
+      let mut out := []
+      for i in List.range len do out := out ++ (← bitZero n elem (elemLv s.dm elem lv i))
+      return out
+    | .composite k tag =>
+      match s.tenv.find? k tag with
+      | some ci =>
+        let mut out := []
+        for m in ci.decl.members do
+          let mlv : Expr := .member lv k tag m.name
+          match isRunMember m.name, m.ty with
+          | true, .array _ len =>
+            out := out ++ (List.range len).map fun i =>
+              Expr.assign uc (elemLv s.dm uc mlv i) (.intConst .uchar 0)
+          | _, _ => out := out ++ (← bitZero n m.ty mlv)
+        return out
+      | none => return []
+    | _ => return []
+
 /-- The assignments that initialize the automatic object `lv` of type `t`
 from the leaves of its initializer, in order, and the completed type
 (`used` is the number of elements of an array of unknown size). -/
@@ -167,8 +250,8 @@ def autoStores (t : QType) (lv : Expr) (leaves : List Leaf) (used : Nat) :
   if ← hasVolatileMember ty then
     err s!"an initializer for an automatic object of type {ty}, which has a volatile member, \
       is not supported"
-  let store (ty : CType) (lv val : Expr) : E Expr := do
-    return (← assignEV { e := lv, t := ty, lv := true, volatile := t.volatile } val).e
+  let store (ty : CType) (lv val : Expr) (bits : Option (Nat × Nat) := none) : E Expr := do
+    return (← assignEV { e := lv, t := ty, lv := true, volatile := t.volatile, bits := bits } val).e
   let mut out : List Expr := []
   -- zero what the initializer leaves out, if it is a list for an aggregate
   let aggregate := match ty with
@@ -176,13 +259,17 @@ def autoStores (t : QType) (lv : Expr) (leaves : List Leaf) (used : Nat) :
     | _ => false
   let whole := leaves.any fun l => l.off == 0 && l.ty == ty
   if aggregate && !whole then
+    -- the bytes of bit-fields are zeroed in any case, those of every
+    -- member of a union: storing a bit-field loads the bytes it shares
+    out := ← bitZero fuel ty lv
     let mut covered : List (Nat × Nat) := []
-    for l in leaves do covered := (l.off, ← sizeOf l.ty) :: covered
+    for l in leaves do
+      if l.bits.isNone then covered := (l.off, ← sizeOf l.ty) :: covered
     for (off, sty, slv) in ← scalarLeaves picks fuel ty 0 lv do
       let size ← sizeOf sty
       if !covered.any (fun (o, s) => o < off + size && off < o + s) then
         out := out ++ [← store sty slv (← zeroOf sty)]
-  for l in leaves do out := out ++ [← store l.ty l.lv l.val]
+  for l in leaves do out := out ++ [← store l.ty l.lv l.val l.bits]
   return (out, ty)
 
 /-- The constant initializer of an object with static storage duration
@@ -191,7 +278,26 @@ def staticItems (t : QType) (leaves : List Leaf) (used : Nat) : E (List InitItem
   let (leaves, _) ← resolveUnions leaves
   let dm := (← get).dm
   let mut items : List InitItem := []
+  -- the bytes that hold bit-fields: by offset, their value
+  let mut bytes : List (Nat × Nat) := []
   for l in leaves do
+    match l.bits, l.ty, ← cval l.val with
+    | some (bit, w), .int _, some (.int _ v) =>
+      -- the bits of the value (§6.7.2.1p10), each in its byte
+      let u := (v % 2 ^ w).toNat
+      for i in List.range ((bit % 8 + w + 7) / 8) do
+        let o := l.off + bit / 8 + i
+        let lo := max bit (8 * (bit / 8 + i)) - 8 * (bit / 8 + i)
+        let hi := min (bit + w) (8 * (bit / 8 + i) + 8) - 8 * (bit / 8 + i)
+        let mask := 2 ^ hi - 2 ^ lo
+        let piece := ((u <<< (bit % 8)) >>> (8 * i)) % 256 &&& mask
+        let old := (bytes.lookup o).getD 0
+        bytes := (o, (old &&& (255 - mask)) ||| piece) :: bytes.filter (·.1 != o)
+      continue
+    | some _, _, _ =>
+      err "the initializer of an object with static storage duration is not a constant \
+        expression (C17 6.7.9p4)"
+    | none, _, _ => pure ()
     match l.ty, ← cval l.val with
     | .int k, some (.int _ v) => items := items ++ [.int l.off k v]
     | .pointer .., some (.addr (some x) d) =>
@@ -201,6 +307,7 @@ def staticItems (t : QType) (leaves : List Leaf) (used : Nat) : E (List InitItem
     | .pointer .., some (.addr none v) => items := items ++ [.int l.off (sizeKind dm) v]
     | _, _ => err "the initializer of an object with static storage duration is not a constant \
         expression (C17 6.7.9p4)"
+  for (o, v) in bytes.reverse do items := items ++ [.int o .uchar v]
   return (items, completeArray t.ty used)
 
 end safecc.Front.Elab

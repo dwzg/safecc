@@ -419,6 +419,45 @@ def code (its : Array (List Item)) (b : Nat) : List Instr :=
   (List.range its.size).flatMap fun n =>
     ((its.getD n []).zipIdx).map fun (it, j) => it L (L n + 4 * j)
 
+/-- The running sums of a list from `acc`: before each element, and at the
+end. -/
+def sumsFrom : List Nat → Nat → List Nat
+  | [], acc => [acc]
+  | a :: l, acc => acc :: sumsFrom l (acc + a)
+
+theorem sumsFrom_getD (l : List Nat) (acc n : Nat) :
+    (sumsFrom l acc)[n]?.getD (acc + l.sum) = acc + (l.take n).sum := by
+  induction l generalizing acc n with
+  | nil => cases n <;> simp [sumsFrom]
+  | cons a l ih =>
+    cases n with
+    | zero => simp [sumsFrom]
+    | succ m =>
+      have := ih (acc + a) m
+      simp only [sumsFrom, List.getElem?_cons_succ, List.take_succ_cons, List.sum_cons] at this ⊢
+      rw [← Nat.add_assoc, this, Nat.add_assoc]
+
+/-- `code` with the offsets of the nodes computed once, for the compiled
+compiler: `code` itself takes time quadratic in the number of nodes. -/
+def codeFast (its : Array (List Item)) (b : Nat) : List Instr :=
+  let lens := its.toList.map List.length
+  let sums := (sumsFrom lens 0).toArray
+  let total := lens.sum
+  let L : Node → Nat := fun n => b + 4 * (sums[n]?.getD total)
+  (List.range its.size).flatMap fun n =>
+    ((its.getD n []).zipIdx).map fun (it, j) => it L (L n + 4 * j)
+
+@[csimp] theorem code_eq_codeFast : @code = @codeFast := by
+  funext its b
+  have hL : ∀ n, nodeOff its n =
+      4 * (((sumsFrom (its.toList.map List.length) 0).toArray)[n]?.getD
+        (its.toList.map List.length).sum) := by
+    intro n
+    have := sumsFrom_getD (its.toList.map List.length) 0 n
+    simp only [Nat.zero_add] at this
+    simp only [nodeOff, List.getElem?_toArray, this, List.map_take]
+  simp only [code, codeFast, hL]
+
 /-- A trampoline at `p` to code at `c`: `auipc t4` with the upper bits of
 the distance, `jalr x0` with the lower. -/
 def trampoline (p c : Nat) : List (Nat × Instr) :=

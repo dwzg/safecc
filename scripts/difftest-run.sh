@@ -162,7 +162,7 @@ echo "qemu    ok   $n executables exited as expected"
 # must be rejected by the compiler for RV32 (64-bit integers in registers).
 # tests/Run/ub has programs with undefined behaviour, which the interpreter
 # must report; tests/Run/reject has constraint violations, which safecc,
-# gcc and clang must all reject.
+# gcc and clang must all reject. tests/Layout is described below.
 hosts=()
 for c in gcc clang; do command -v "$c" >/dev/null 2>&1 && hosts+=("$c"); done
 n=0
@@ -229,6 +229,25 @@ for f in tests/Run/reject/*.c; do
   n=$((n + 1))
 done
 echo "source  ok   $n programs of tests/Run/reject: rejected by safecc${hosts[*]:+ and ${hosts[*]}}"
+
+# The layout of structures with bit-fields: tests/Layout has static
+# assertions for each target, which safecc must accept, and clang for that
+# target where it has it.
+for t in rv64 rv32; do
+  f="tests/Layout/$t.c"
+  if ! .lake/build/bin/safecc --run "$f" --target "$t" 2>"$dir/run.err"; then
+    echo "layout  FAIL $t: $(head -n 1 "$dir/run.err")"; exit 1
+  fi
+  triple="riscv${t#rv}-unknown-linux-gnu"
+  if command -v clang >/dev/null 2>&1 && clang --print-targets 2>/dev/null | grep -q "riscv${t#rv}"; then
+    if ! clang --target="$triple" -std=c17 -fsyntax-only "$f" 2>"$dir/run.err"; then
+      echo "layout  FAIL $t: clang disagrees: $(head -n 1 "$dir/run.err")"; exit 1
+    fi
+    echo "layout  ok   $t: safecc and clang agree on $(grep -c '^_Static_assert' "$f") assertions"
+  else
+    echo "layout  ok   $t: safecc accepts $(grep -c '^_Static_assert' "$f") assertions (no clang for the target)"
+  fi
+done
 
 compilers=()
 for c in gcc clang; do command -v "$c" >/dev/null 2>&1 && compilers+=("$c"); done

@@ -553,6 +553,21 @@ and the checks were written for this project. gcc and clang serve only
 as test oracles, on the programs of `tests/Run`.
 - **Added:** 2026-12-12.
 
+## Bit-fields (`safecc/Front/Elab/Conv.lean`, `Expr.lean`, `Init.lean`; `CompositeDef.align`)
+
+The layout of bit-fields is the rule of the System V ABI (the generic
+ABI's chapter on bit-fields in structures: allocation from the least
+significant bit on little-endian machines, a bit-field inside a storage
+unit of its declared type, zero-width bit-fields, the alignment of the
+structure), which the RISC-V ELF psABI takes over for its C types. The
+rule was checked on random structures against clang for `riscv64` and
+`riscv32` and against gcc and clang natively, as test oracles
+(`scripts/gen-layout-tests.py`, `tests/Layout`). Keeping the bit-fields in
+bytes of the core type, with loads, shifts, masks and stores, and the
+zeros for automatic objects were written for this project. The types and
+promotions follow C17 §6.7.2.1 and §6.3.1.1p2.
+- **Added:** 2026-12-12.
+
 ## The compiler as one function (`safecc/Compiler/Compile.lean`)
 
 `compile` chains the passes and lays the executable out as the pass 10

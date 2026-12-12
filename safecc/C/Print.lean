@@ -181,7 +181,10 @@ def program (dm : DataModel) (p : Program) : String := Id.run do
   let mut tenv : TypeEnv := []
   for d in p.composites do
     let kw := if d.kind == .struct then "struct" else "union"
-    let ms := String.join (d.members.map fun m => s!"  {declare m.ty m.name};\n")
+    -- the least alignment of the type is asked for at its first member (§6.7.5)
+    let ms := String.join ((List.range d.members.length).zip d.members |>.map fun (i, m) =>
+      let al := if i == 0 && d.align > 1 then s!"_Alignas({d.align}) " else ""
+      s!"  {al}{declare m.ty m.name};\n")
     out := out ++ s!"{kw} {d.tag} \{\n{ms}};\n"
     tenv := (TypeEnv.define dm tenv d).getD tenv
   for f in p.funs do

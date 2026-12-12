@@ -68,6 +68,23 @@ structure GlobalObj where
   tentative : Bool := false
   deriving Inhabited
 
+/-- A bit-field (§6.7.2.1p10) of declared integer kind `kind` and of
+`width` bits. The core type keeps the bit-fields that follow each other in
+a member `run`, an array of `unsigned char`; the bit-field starts at bit
+`bit` of it, where bit `8 * i + j` is bit `j` of byte `i`, counted from
+the least significant one. -/
+structure BitField where
+  name : String
+  run : String
+  bit : Nat
+  width : Nat
+  kind : IntKind
+  deriving Inhabited
+
+/-- Whether a member of a core type is one that holds bit-fields: the
+elaborator names it `.bfN`, which no member of the source is called. -/
+def isRunMember (f : String) : Bool := f.startsWith ".bf"
+
 /-- A function that is declared, and whether it is defined. -/
 structure FunSig where
   name : Ident
@@ -85,6 +102,9 @@ structure St where
   /-- The members with a qualified type (§6.7.3), which core types do not
   record: of which type, its name, and whether it is const and volatile. -/
   memberQuals : List ((CompositeKind × String × String) × Bool × Bool) := []
+  /-- The bit-fields of the structure and union types (§6.7.2.1), which
+  core types do not have (`BitField`). -/
+  bitFields : List ((CompositeKind × String) × List BitField) := []
   /-- The tags used in the core program. -/
   coreTags : List String := []
   /-- The scopes of tags, innermost first. -/

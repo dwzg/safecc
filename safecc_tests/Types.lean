@@ -42,6 +42,18 @@ private def listDef : CompositeDef :=
   { kind := .struct, tag := "L", members := [⟨"next", .pointer {} (.composite .struct "L")⟩] }
 
 #guard (TypeEnv.define dm [] emptyDef).isNone
+-- A least alignment: `struct A { _Alignas(4) char c; unsigned char b[2]; };`
+private def alignedDef (k : CompositeKind) (a : Nat) : CompositeDef :=
+  { kind := k, tag := "A", members := [⟨"c", .int .char⟩, ⟨"b", .array (.int .uchar) 2⟩], align := a }
+#guard ((TypeEnv.define dm [] (alignedDef .struct 4)).map fun e =>
+  (sizeOf? dm e (.composite .struct "A"), alignOf? dm e (.composite .struct "A"),
+    (memberOffset? e .struct "A" "b").map (·.1))) == some (some 4, some 4, some 1)
+#guard ((TypeEnv.define dm [] (alignedDef .union 8)).map fun e =>
+  (sizeOf? dm e (.composite .union "A"), alignOf? dm e (.composite .union "A"))) == some (some 8, some 8)
+#guard ((TypeEnv.define dm [] (alignedDef .struct 1)).map fun e =>
+  (sizeOf? dm e (.composite .struct "A"), alignOf? dm e (.composite .struct "A"))) == some (some 3, some 1)
+#guard (TypeEnv.define dm [] (alignedDef .struct 3)).isNone
+#guard (TypeEnv.define dm [] (alignedDef .struct 0)).isNone
 #guard (TypeEnv.define dm [] dupDef).isNone
 -- A struct cannot contain itself (incomplete type), but it can point to itself.
 #guard (TypeEnv.define dm [] selfDef).isNone

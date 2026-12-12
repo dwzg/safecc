@@ -18,8 +18,8 @@ the functions are in one recursion, on fuel that bounds its depth.
 
 Not supported yet (an error says so): floating-point values (the types
 can be named: objects of them have a size, an alignment and no value that
-an expression could use), complex types, bit-fields, flexible array
-members, the value of a structure with a volatile member as a whole,
+an expression could use), complex types, volatile bit-fields, flexible
+array members, the value of a structure with a volatile member as a whole,
 variably modified types, functions with a variable number of arguments or
 without a prototype (`()` declares no parameters), volatile objects that
 are not of integer type, and `_Alignas`, `_Atomic` and `_Thread_local`.
@@ -146,11 +146,40 @@ def elabStruct : Nat → Bool → Option String → List Ast.StructDecl → E CT
     let mut ms : List Member := []
     -- the names of the members, with those of anonymous structures and unions
     let mut names : List String := []
+    -- The layout of bit-fields (§6.7.2.1p11, implementation-defined; as the
+    -- psABI has it): they are allocated from the least significant bit of
+    -- the first byte on, each inside a unit of its declared type, which is
+    -- aligned as that type is; the structure is aligned as the declared
+    -- types of its named bit-fields are. The bit-fields that follow each
+    -- other are kept in one member of the core type, a run: an array of
+    -- unsigned char from the end of the member before (`start`) to the
+    -- byte of their last bit. `cur` is the end of the members so far and
+    -- `bitpos` the next bit, both from the start of the structure.
+    let mut cur := 0
+    let mut bitpos := 0
+    let mut start : Option Nat := none
+    let mut runs := 0
+    let mut bfs : List BitField := []
+    let mut pads : List Member := []
+    let mut minAlign := 1
     for m in members do
       match m with
       | .assert e msg => elabAssert n e msg
       | .field ss ds =>
         let info ← elabSpecs n ss
+        -- an ordinary member, after the bit-fields before it
+        let plain (ms : List Member) (cur bitpos : Nat) (start : Option Nat) (runs : Nat)
+            (x : String) (t : CType) : E (List Member × Nat × Nat) := do
+          let (ms, cur, runs) : List Member × Nat × Nat := match start with
+            | some st =>
+              let len := (bitpos + 7) / 8 - st
+              if len == 0 then (ms, cur, runs)
+              else (ms ++ [({ name := s!".bf{runs}", ty := .array (.int .uchar) len } : Member)],
+                    st + len, runs + 1)
+            | none => (ms, cur, runs)
+          let al ← alignOf t
+          let off := if u then 0 else alignUp cur al
+          return (ms ++ [({ name := x, ty := t } : Member)], off + (← sizeOf t), runs)
         if ds.isEmpty then
           -- §6.7.2.1p13: an anonymous structure or union, a member that the
           -- core type names `.i`; its members are members of this type
@@ -159,16 +188,68 @@ def elabStruct : Nat → Bool → Option String → List Ast.StructDecl → E CT
             | _ => false
           if !ss.any anon then err "a member declaration that declares no member (C17 6.7.2.1p2)"
           let x := s!".{ms.length}"
-          for f in memberNames (← get).tenv fuel info.ty.ty do
+          for f in memberNames (← get) fuel info.ty.ty do
             if names.contains f then err s!"the member '{f}' is declared twice (C17 6.7.2.1p13)"
             names := f :: names
           if info.ty.const || info.ty.volatile then
             modify fun s => { s with memberQuals :=
               ((kind, core, x), info.ty.const, info.ty.volatile) :: s.memberQuals }
-          ms := ms ++ [{ name := x, ty := info.ty.ty }]
+          let (ms', cur', runs') ← plain ms cur bitpos start runs x info.ty.ty
+          ms := ms'; cur := cur'; runs := runs'; start := none
         for d in ds do
           match d with
-          | .mk _ (some _) => err "bit-fields are not supported"
+          | .mk d (some width) =>
+            -- §6.7.2.1p4–p5: a bit-field of an integer type; its width is
+            -- an integer constant expression from 0 to the width of the type
+            let di ← elabDeclarator n info.ty d
+            let (.int k) := di.ty.ty
+              | err s!"a bit-field of type {di.ty.ty}, not an integer type (C17 6.7.2.1p5)"
+            let (_, wv) ← elabICE n width "the width of a bit-field"
+            let dm := (← get).dm
+            let bits := if k == .bool then 1 else dm.width k
+            if wv < 0 || wv > bits then
+              err s!"the width {wv} of a bit-field of type {di.ty.ty} (C17 6.7.2.1p4)"
+            let w := wv.toNat
+            if w == 0 && di.name.isSome then
+              err "a bit-field of width 0 with a declarator (C17 6.7.2.1p4)"
+            if di.ty.volatile then err "volatile bit-fields are not supported"
+            let unit := 8 * dm.sizeOf k
+            if u then
+              -- each member of a union starts at its first bit
+              if w > 0 then
+                let run := s!".bf{runs}"
+                runs := runs + 1
+                let mem : Member := { name := run, ty := .array (.int .uchar) ((w + 7) / 8) }
+                match di.name with
+                | some x =>
+                  if names.contains x then err s!"the member '{x}' is declared twice (C17 6.7.2.1p13)"
+                  names := x :: names
+                  bfs := bfs ++ [{ name := x, run := run, bit := 0, width := w, kind := k }]
+                  minAlign := max minAlign (dm.sizeOf k)
+                  ms := ms ++ [mem]
+                  if di.ty.const then
+                    modify fun s => { s with memberQuals :=
+                      ((kind, core, x), true, false) :: ((kind, core, run), true, false) :: s.memberQuals }
+                | none => pads := pads ++ [mem]
+            else
+              let st := start.getD cur
+              if start.isNone then bitpos := 8 * cur
+              start := some st
+              if w == 0 then bitpos := alignUp bitpos unit
+              else
+                if bitpos / unit != (bitpos + w - 1) / unit then bitpos := alignUp bitpos unit
+                match di.name with
+                | some x =>
+                  if names.contains x then err s!"the member '{x}' is declared twice (C17 6.7.2.1p13)"
+                  names := x :: names
+                  let run := s!".bf{runs}"
+                  bfs := bfs ++ [{ name := x, run := run, bit := bitpos - 8 * st, width := w, kind := k }]
+                  minAlign := max minAlign (dm.sizeOf k)
+                  if di.ty.const then
+                    modify fun s => { s with memberQuals :=
+                      ((kind, core, x), true, false) :: ((kind, core, run), true, false) :: s.memberQuals }
+                | none => pure ()
+                bitpos := bitpos + w
           | .mk d none =>
             let di ← elabDeclarator n info.ty d
             match di.name with
@@ -182,11 +263,22 @@ def elabStruct : Nat → Bool → Option String → List Ast.StructDecl → E CT
               if di.ty.const || di.ty.volatile then
                 modify fun s => { s with memberQuals :=
                   ((kind, core, x), di.ty.const, di.ty.volatile) :: s.memberQuals }
-              ms := ms ++ [{ name := x, ty := di.ty.ty }]
-    let d : CompositeDef := { kind := kind, tag := core, members := ms }
+              let (ms', cur', runs') ← plain ms cur bitpos start runs x di.ty.ty
+              ms := ms'; cur := cur'; runs := runs'; start := none
+    -- the bit-fields at the end
+    match start with
+    | some st =>
+      let len := (bitpos + 7) / 8 - st
+      if len > 0 then ms := ms ++ [{ name := s!".bf{runs}", ty := .array (.int .uchar) len }]
+    | none => pure ()
+    if names.isEmpty then
+      err s!"{CType.composite kind core} has no named member (C17 6.7.2.1p8)"
+    let d : CompositeDef := { kind := kind, tag := core, members := ms ++ pads, align := minAlign }
     let s ← get
     match TypeEnv.define s.dm s.tenv d with
-    | some tenv => set { s with tenv := tenv, composites := s.composites.push d }
+    | some tenv =>
+      set { s with tenv := tenv, composites := s.composites.push d,
+                   bitFields := if bfs.isEmpty then s.bitFields else ((kind, core), bfs) :: s.bitFields }
     | none => err s!"the definition of {CType.composite kind core} is not valid"
     return .composite kind core
 
@@ -440,6 +532,7 @@ def elabExpr : Nat → Ast.Expr → E EV
     | .unary "&" e =>
       let v ← elabExpr n e
       if v.fn then return { e := v.e, t := .pointer {} v.t }
+      if v.bits.isSome then err "the operand of & is a bit-field (C17 6.5.3.2p1)"
       if !v.lv || v.temp then err "the operand of & is not an lvalue (C17 6.5.3.2p1)"
       return { e := .addrOf v.e, t := .pointer { const := v.const, volatile := v.volatile } v.t }
     | .unary "*" e => derefEV (← rval (← elabExpr n e))
@@ -462,6 +555,7 @@ def elabExpr : Nat → Ast.Expr → E EV
       let v ← elabExpr n e
       modify fun s => { s with objs := s0.objs, refs := s0.refs, blocks := s0.blocks }
       if v.fn then err "sizeof a function (C17 6.5.3.4p1)"
+      if v.bits.isSome then err "sizeof a bit-field (C17 6.5.3.4p1)"
       return { e := .intConst (sizeKind dm) (← sizeOf v.t), t := .int (sizeKind dm) }
     | .sizeofT t =>
       let t ← elabTypeName n t
@@ -603,7 +697,7 @@ def initList : Nat → CType → Nat → Expr → List Ast.InitItem → Bool →
     E (List Leaf × List Ast.InitItem × Nat)
   | 0, _, _, _, _, _, _ => err "elaboration: out of fuel"
   | n + 1, t, off, lv, items, braced, first => do
-    let count ← subCount t
+    let count ← fieldCount t
     let unbounded := isIncompleteArray t
     initItems n t off lv items braced first 0 0 count unbounded []
 
@@ -628,13 +722,13 @@ def initItems : Nat → CType → Nat → Expr → List Ast.InitItem → Bool �
       | .field f :: ds => do
         match t with
         | .composite k tag =>
-          match (← get).tenv.find? k tag with
-          | some ci =>
+          match (← get).fields k tag with
+          | some fs =>
             -- a member of an anonymous structure or union is designated
             -- through it (§6.7.2.1p13)
-            match memberPath (← get).tenv fuel k tag f with
+            match memberPath (← get) fuel k tag f with
             | some (g :: path) =>
-              match ci.decl.members.findIdx? (·.name == g) with
+              match fs.findIdx? (·.name == g) with
               | some j => pure (j, path.map Ast.Designator.field ++ ds)
               | none => err "elaboration: no such member"
             | _ => err s!"a designator for '{f}', which is no member of {t} (C17 6.7.9p7)"
@@ -650,9 +744,13 @@ def initItems : Nat → CType → Nat → Expr → List Ast.InitItem → Bool �
       if !desig.isEmpty then err "a designator for no subobject of the object (C17 6.7.9p6)"
       else if braced then err "too many initializers (C17 6.7.9p2)"
       else return (acc, .mk desig i :: rest, used)
-    let (soff, sty, slv) ← subObject t off lv idx
-    let acc := if isUnion then acc ++ [{ off := off, ty := t, lv := lv, val := lv, pick := some idx }]
+    let (soff, sty, slv, bits, member) ← fieldObject t off lv idx
+    let acc := if isUnion then acc ++ [{ off := off, ty := t, lv := lv, val := lv, pick := some member }]
       else acc
+    -- the leaf of a bit-field says where its bits are
+    let mark (ls : List Leaf) : List Leaf := match bits with
+      | some b => ls.map fun l => { l with bits := some b }
+      | none => ls
     let scalarOrWhole (x : Ast.Expr) : E Bool := do
       -- whether the expression initializes the subobject as a whole
       match sty with
@@ -668,25 +766,25 @@ def initItems : Nat → CType → Nat → Expr → List Ast.InitItem → Bool �
       -- the rest of the designator list is for the subobject (§6.7.9p18)
       let (ls, rest', _) ← initList n sty soff slv (.mk desig' i :: rest) false true
       initItems n t off lv rest' braced false (idx + 1) (max used (idx + 1)) count unbounded
-        (acc ++ ls)
+        (acc ++ mark ls)
     else
       match i with
       | .list .. =>
         let (ls, _) ← initObject n sty soff slv i
         initItems n t off lv rest braced false (idx + 1) (max used (idx + 1)) count unbounded
-          (acc ++ ls)
+          (acc ++ mark ls)
       | .expr x =>
         if ← scalarOrWhole x then
           let (ls, _) ← initObject n sty soff slv i
           initItems n t off lv rest braced false (idx + 1) (max used (idx + 1)) count unbounded
-            (acc ++ ls)
+            (acc ++ mark ls)
         else
           -- braces are elided: the subobject takes the initializers it needs (§6.7.9p20)
           let (ls, rest', _) ← initList n sty soff slv (.mk [] i :: rest) false false
           if rest'.length ≥ (rest.length + 1) then
             err s!"an initializer of the wrong type for a subobject of type {sty}"
           initItems n t off lv rest' braced false (idx + 1) (max used (idx + 1)) count unbounded
-            (acc ++ ls)
+            (acc ++ mark ls)
 end
 
 end safecc.Front.Elab

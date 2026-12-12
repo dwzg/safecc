@@ -207,9 +207,39 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
    - *Declarations in a block with `extern`* (§6.2.2p4) name the object
      of the program; the objects of the function are kept clear of its
      name.
+   - *Bit-fields* (§6.7.2.1) are not in the core language. The
+     bit-fields that follow each other become one member of the core
+     type, an array of `unsigned char`; reading a bit-field loads the
+     bytes it lies in and shifts and masks, writing one stores them, a
+     byte it shares after loading it for the bits that stay.
+     - *Layout* (§6.7.2.1p11, implementation-defined) is that of the
+       psABI: from the least significant bit on, each bit-field inside a
+       unit of its declared type, a width of 0 ends the unit, and the
+       structure is aligned as the declared types of its named
+       bit-fields (`CompositeDef.align`). `tests/Layout` has it for
+       random structures; clang for RISC-V checks the same assertions.
+     - *Types* (§6.7.2.1p5, implementation-defined): every integer type
+       is allowed; plain `int` is signed. The value of a bit-field has
+       the promoted type (§6.3.1.1p2), `int` if it has all its values; a
+       bit-field declared with a type wider than `int` has that type,
+       as in clang (gcc gives it a type of its own width). `_Generic`
+       sees the declared type, as in clang.
+     - *Indeterminate bytes.* The core language makes loading a byte
+       without a value undefined, and a store to a bit-field loads the
+       bytes it shares. So an automatic object without an initializer
+       gets zeros in the bytes of its bit-fields where it is declared:
+       reading a bit-field that was never written gives 0 and is not
+       reported. Open: an object whose declaration a `goto` or `switch`
+       jumped over has no such zeros, and the interpreter reports a
+       store to its bit-fields as a read of an indeterminate value,
+       though the program is defined; and an automatic array without an
+       initializer is limited to 4096 bytes of bit-fields.
+     - Bit-fields of more than 32 bits use 64-bit arithmetic, which the
+       back end does not have on RV32 yet. Volatile bit-fields are not
+       supported.
    - *Not supported yet*, each an error and never a wrong program:
      floating-point values (the types can be named, for `sizeof` and
-     `max_align_t`), complex types, bit-fields, flexible array members,
+     `max_align_t`), complex types, flexible array members,
      variable length arrays, functions with a variable number of
      arguments or without a prototype, the value as a whole of a
      structure with a volatile member, volatile objects that are not
@@ -245,12 +275,17 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      file) and `safecc --run FILE` (elaborate, run the interpreter; the
      exit status is `main`'s, and undefined behaviour is reported with
      its clause).
+   - *Speed.* The kind analysis for struct values (pass 8) visits the
+     nodes from a worklist; its result is checked, so its order is free.
+     The linker's offsets of nodes are computed once in the compiled
+     compiler, by an equation proved for the definition the proofs use
+     (`Emit.code_eq_codeFast`, `@[csimp]`). A function of 18000
+     instructions compiles in half a second (2026-12-12; a minute
+     before).
    - *Open: speed.* The interpreter's memory keeps every allocation in a
      list, so a run is quadratic in the number of calls (20000 calls
-     take most of a minute). The compiler's kind analysis for struct
-     values (pass 8) and its linker are slow on functions of thousands
-     of instructions (seconds), and a struct value that is live across
-     calls is copied byte by byte around each of them.
+     take most of a minute). A struct value that is live across calls is
+     copied byte by byte around each of them.
 
 ## Order of work
 
@@ -270,8 +305,9 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
    and `safecc --run FILE`, unit tests, and `tests/Run` in
    `scripts/difftest-run.sh`.
 5. Lines in messages, compound literals, generic selections, anonymous
-   structures and unions, declarations in a block with `extern`. Done.
-6. Next: the parts of the language listed as not supported, bit-fields
-   and variable argument lists first; the corpus of `tests/Difftest` as
+   structures and unions, declarations in a block with `extern`,
+   bit-fields. Done.
+6. Next: the parts of the language listed as not supported, variable
+   argument lists first; the corpus of `tests/Difftest` as
    C source; the open proofs of phase 4; the speed of the interpreter
    and of the linker.

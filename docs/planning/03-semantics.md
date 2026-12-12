@@ -246,7 +246,10 @@ stated against the semantics defined here.
 The following items are deferred. All of them are needed for full C17
 conformance:
 - floating-point types (needs our own IEEE 754 model);
-- bit-fields;
+- bit-fields in the core language: the front end elaborates them to
+  members of character type and shifts and masks (05-frontend, stage 5),
+  for which a structure or union type has a least alignment
+  (`CompositeDef.align`, since 2026-12-12);
 - variadic functions;
 - `const`-object write detection for automatic objects;
 - `volatile` objects of non-integer type, and environment writes to

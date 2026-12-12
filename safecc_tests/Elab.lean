@@ -285,10 +285,51 @@ def body (src : String) : String :=
 #guard rejects (mainOf "extern int x; return x;" "long x;") "with the types long and int (C17 6.7p4)"
 #guard rejects (mainOf "for (static int i = 0; i < 2; i++) { } return 0;") "(C17 6.8.5p3)"
 
+/-! ## Bit-fields (§6.7.2.1) -/
+
+-- layout as the psABI has it: from the least significant bit, inside a
+-- unit of the declared type; the structure is aligned as the declared types
+#guard val "return sizeof(struct s) + 10 * _Alignof(struct s);" "struct s { char c; int b : 3; };" = "exit 44"
+#guard val "return sizeof(struct s) + 10 * (unsigned long)&((struct s *)0)->d;"
+  "struct s { char c; int a : 20; int b : 20; char d; };" = "exit 78"
+#guard val "return sizeof(struct s);" "struct s { char c; int : 0; char d; };" = "exit 5"
+#guard val "return sizeof(struct s) + sizeof(union u);"
+  "struct s { long long a : 33; char c; }; union u { int a : 9; char c; };" = "exit 12"
+#guard (val "return sizeof(struct s);" "struct s { long a : 33; char c; };" Target.rv32).startsWith "error"
+-- signed and unsigned, _Bool, storing wraps (§6.3.1.3), the value of an assignment
+#guard val "struct s v; v.u = 9; v.i = 5; v.b = 4; return v.u + (v.i == -3) * 10 + v.b * 20 + ((v.i = 7) == -1) * 40;"
+  "struct s { unsigned u : 3; int i : 3; _Bool b : 1; };" = "exit 71"
+-- the bits are in the bytes where the ABI has them
+#guard val "struct s v = {5, 1, 0x1ff}; unsigned char *p = (unsigned char *)&v; return p[0] - p[1];"
+  "struct s { unsigned a : 3, b : 1, c : 9; };" = "exit 222"
+-- §6.3.1.1p2: a bit-field narrower than int promotes to int
+#guard val "struct s v = {0, 0}; return (v.a - 1 < 0) + 2 * (v.w - 1 < 0) + 4 * (sizeof(v.a + 0) == 4);"
+  "struct s { unsigned a : 3; unsigned w : 32; };" = "exit 5"
+-- compound assignment, ++ and --: the lvalue is evaluated once
+#guard val "struct s a[2] = {{1, 2}, {3, 4}}; int i = 0; a[i++].x += 6; a[i].y--; return a[0].x + a[1].y * 10 + i * 100 + (a[1].x++ == 3) * 50;"
+  "struct s { unsigned x : 3; int y : 4; };" = "exit 187"
+-- initializers: unnamed bit-fields take none (§6.7.9p9), the rest is zero
+#guard val "struct s v = {1, 2}; struct s w = {.c = 3}; return v.a + v.c * 10 + w.a + w.c * 20 + g.c;"
+  "struct s { int a : 4; int : 3; int c : 5; }; struct s g = {7, -9};" = "exit 72"
+#guard val "union u v = {0x1ff}; int r = v.c; v.b = 2; return (r == 255) + v.c;"
+  "union u { unsigned a : 9; unsigned char c; int b : 4; };" = "exit 243"
+-- a structure with bit-fields as a value
+#guard val "struct s v = f(5); struct s w; w = v; return w.a + w.b + f(1).b;"
+  "struct s { int a : 4; unsigned b : 7; }; static struct s f(int n) { struct s r; r.a = -n; r.b = n * 20; return r; }" = "exit 115"
+#guard rejects (mainOf "return &v.b != 0;" "struct s { int b : 3; } v;") "the operand of & is a bit-field (C17 6.5.3.2p1)"
+#guard rejects (mainOf "return sizeof v.b;" "struct s { int b : 3; } v;") "sizeof a bit-field (C17 6.5.3.4p1)"
+#guard rejects (mainOf "return 0;" "struct s { int b : 33; };") "the width 33 of a bit-field of type int (C17 6.7.2.1p4)"
+#guard rejects (mainOf "return 0;" "struct s { _Bool b : 2; };") "the width 2 of a bit-field of type _Bool"
+#guard rejects (mainOf "return 0;" "struct s { int a; int b : 0; };") "width 0 with a declarator (C17 6.7.2.1p4)"
+#guard rejects (mainOf "return 0;" "struct s { int *b : 3; };") "not an integer type (C17 6.7.2.1p5)"
+#guard rejects (mainOf "v.b = 1; return 0;" "struct s { const int b : 3; } v;") "const-qualified type (C17 6.5.16p2)"
+#guard rejects (mainOf "v = w; return 0;" "struct s { const int b : 3; int c; } v, w;") "has a const member (C17 6.5.16p2)"
+#guard rejects (mainOf "return 0;" "struct s { int : 3; };") "has no named member (C17 6.7.2.1p8)"
+#guard rejects (mainOf "return v.b;" "struct s { volatile int b : 3; } v;") "volatile bit-fields are not supported"
+
 /-! ## Not supported yet: an error, never a wrong program -/
 
 #guard rejects (mainOf "double d = 1.5; return 0;") "floating constants are not supported"
-#guard rejects (mainOf "struct s v; return v.b;" "struct s { int b : 3; };") "bit-fields are not supported"
 #guard rejects (mainOf "int n = 2; int a[n]; return 0;") "variable length arrays are not supported"
 #guard rejects "int f(int x, ...); int main(void) { return 0; }" "variable number of arguments"
 -- floating types can be named: they have a size and an alignment

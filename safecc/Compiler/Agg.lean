@@ -191,35 +191,40 @@ def succKinds (ret : CType) (K : KMap) : Instr → Option (List (Node × KMap))
 /-- No instruction mentions `gp`, which holds the buffers' address. -/
 def noGp (g : Graph) : Bool := g.code.all fun i => !(Instr.temps i).contains Stk.gp
 
-/-- One round of the iteration: join each reached node's successors'
-kinds into theirs. -/
-def round (ret : CType) (g : Graph) (ks : Array (Option KMap)) : Array (Option KMap) :=
-  (List.range g.code.size).foldl (fun ks n =>
+/-- The iteration, with the nodes still to visit: the kinds of the first
+are joined into those of its successors, and a successor whose kinds
+change is visited again. Any result will do for the translation, since
+`check` checks it; this order visits a node about once. -/
+def iterate (ret : CType) (g : Graph) :
+    Nat → List Node → Array (Option KMap) → Array (Option KMap)
+  | 0, _, ks => ks
+  | _, [], ks => ks
+  | fuel + 1, n :: todo, ks =>
     match ks[n]?.join, g.code[n]? with
     | some K, some i =>
       match succKinds sz ret K i with
-      | some ss => ss.foldl (fun ks (s, K') =>
-          if s < ks.size then
-            ks.set! s (some (match ks[s]?.join with
-              | some K0 => K0.join K'
-              | none => K'))
-          else ks) ks
-      | none => ks
-    | _, _ => ks) ks
+      | some ss =>
+        match ss.foldl (fun (r : Array (Option KMap) × List Node) (p : Node × KMap) =>
+          match r, p with
+          | (ks, todo), (s, K') =>
+            if s < ks.size then
+              match ks[s]?.join with
+              | some K0 =>
+                let K1 := K0.join K'
+                if K1 == K0 then (ks, todo) else (ks.set! s (some K1), s :: todo)
+              | none => (ks.set! s (some K'), s :: todo)
+            else (ks, todo)) (ks, todo) with
+        | (ks, todo) => iterate ret g fuel todo ks
+      | none => iterate ret g fuel todo ks
+    | _, _ => iterate ret g fuel todo ks
 
-/-- Iterate at most `fuel` rounds, until nothing changes. -/
-def iterate (ret : CType) (g : Graph) : Nat → Array (Option KMap) → Array (Option KMap)
-  | 0, ks => ks
-  | fuel + 1, ks =>
-    let ks' := round sz ret g ks
-    if ks' == ks then ks else iterate ret g fuel ks'
-
-/-- The kinds of a function: at most two changes per location and node. -/
+/-- The kinds of a function. A node is visited again when its kinds have
+changed, at most twice per location, which bounds the visits. -/
 def kinds (f : Stk.FunDef) : Array (Option KMap) :=
   let N := width f.body
   let init : Array (Option KMap) := (Array.replicate f.body.code.size none).set!
     f.body.entry (some (entryKinds sz N (f.params.map (·.2))))
-  iterate sz f.ret f.body (2 * N * f.body.code.size + 1) init
+  iterate sz f.ret f.body ((2 * N + 2) * (f.body.code.size + 1)) [f.body.entry] init
 
 /-- A kind fits the buffers of `Z` bytes. -/
 def Kind.fits (Z : Nat) : Kind → Bool
