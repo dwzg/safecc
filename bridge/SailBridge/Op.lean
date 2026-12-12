@@ -16,8 +16,10 @@ decoder; see `SailBridge.Mul`.
   the `funct7` and `funct3` of an operation (`ropFields`), gives the
   `RTYPE` instruction with the word's fields. Each operation is a clause
   of its own (clauses 10 to 19). The word must not be a non-temporal
-  locality hint (`NTL`, encoded as `add` with `rd` and `rs1` zero), which
-  the decoder tries first.
+  locality hint (`NTL`: `add x0, x0, x2` to `add x0, x0, x5`), which the
+  decoder tries first.
+- `run_decode_ntl`, `run_execute_ntl`: the hints decode to `NTL`, which
+  does nothing, as does safecc's `add` to `x0`.
 - `decode_op`: a word safecc's decoder reads as a register-register
   operation has the `OP` opcode and the operation's `funct7` and `funct3`
   (`ofF_fields`), and the same register fields. `decode_rtype`: for one
@@ -116,7 +118,8 @@ clauses before the operation's own fail on the opcode, `funct7` or
 `funct3`. -/
 theorem run_decode_rtype (w : BitVec 32) (σ : SState) (op : rop) (hop : w.toNat % 128 = 51)
     (hf7 : w.toNat / 33554432 % 128 = (ropFields op).1) (hf3 : w.toNat / 4096 % 8 = (ropFields op).2)
-    (hntl : w.toNat % 1048576 ≠ 51 ∨ w.toNat / 33554432 % 128 ≠ 0) :
+    (hntl : w.toNat % 1048576 ≠ 51 ∨ w.toNat / 33554432 % 128 ≠ 0 ∨
+      w.toNat / 1048576 % 32 < 2 ∨ 5 < w.toNat / 1048576 % 32) :
     run (ext_decode w) σ = .ok (.Make_instruction_R (.RTYPE (.Regidx (Sail.BitVec.extractLsb w 24 20),
       .Regidx (Sail.BitVec.extractLsb w 19 15), .Regidx (Sail.BitVec.extractLsb w 11 7), op)), σ) := by
   rw [ext_decode_eq]
@@ -216,16 +219,60 @@ theorem try_step_op_of {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
   · have := hr.set rd (val (σ0.getX rs1.val) (σ0.getX rs2.val))
     rwa [hval, hr rs1, hr rs2] at this
 
+/-! ## The `NTL` hints
+
+`add x0, x0, x2` to `add x0, x0, x5` are the non-temporal locality hints
+of `Zihintntl`, which the model has enabled. It decodes them as `NTL`,
+which does nothing; safecc decodes them as `add`, which writes `x0`, that
+is, nothing. -/
+
+/-- `Zihintntl` is enabled. -/
+theorem run_zihintntl (σ : SState) : run (currentlyEnabled .Ext_Zihintntl) σ = .ok (true, σ) := by
+  simp only [currentlyEnabled, hartSupports]; rfl
+
+/-- The fields 2 to 5 are the four hints. -/
+theorem ntl_backwards (x : BitVec 5) (h : 2 ≤ x.toNat ∧ x.toNat ≤ 5) :
+    encdec_ntl_backwards_matches x = true ∧
+      ∃ op, ∀ σ : SState, run (encdec_ntl_backwards x) σ = .ok (op, σ) := by
+  obtain ⟨⟨n, hn⟩⟩ := x
+  simp only [BitVec.toNat_ofFin] at h
+  match n, hn, h with
+  | 2, _, _ => exact ⟨rfl, _, fun _ => rfl⟩
+  | 3, _, _ => exact ⟨rfl, _, fun _ => rfl⟩
+  | 4, _, _ => exact ⟨rfl, _, fun _ => rfl⟩
+  | 5, _, _ => exact ⟨rfl, _, fun _ => rfl⟩
+  | 0, _, h | 1, _, h => exact absurd h (by omega)
+  | n + 6, _, h => exact absurd h (by omega)
+
+/-- Sail's decoder on `add x0, x0, rs2` with `rs2` from 2 to 5: an `NTL`
+hint (clause 1). -/
+theorem run_decode_ntl (w : BitVec 32) (h20 : w.toNat % 1048576 = 51)
+    (hf7 : w.toNat / 33554432 % 128 = 0)
+    (hr : 2 ≤ w.toNat / 1048576 % 32 ∧ w.toNat / 1048576 % 32 ≤ 5) :
+    ∃ op, ∀ σ : SState, run (ext_decode w) σ = .ok (.Make_instruction_N (.NTL op), σ) := by
+  obtain ⟨hm, op, hop⟩ := ntl_backwards (Sail.BitVec.extractLsb w 24 20)
+    (by rw [sail_extract_toNat]; simpa using hr)
+  refine ⟨op, fun σ => ?_⟩
+  rw [ext_decode_eq]
+  dec_skip
+  apply run_orElseTry_some
+  dec_clause [decTry1, hm, hop σ, run_zihintntl]
+
+/-- The model's `NTL` does nothing. -/
+theorem run_execute_ntl (op : ntl_type) (σ : SState) :
+    run (execute (.Make_instruction_N (.NTL op))) σ = .ok (RETIRE_SUCCESS, σ) := by
+  sail_eval [execute, execute_Make_instruction_N]
+
 /-- **The step agrees.** On a word safecc decodes as one of the ten base
 register-register operations, from states that agree, the model's
 `try_step` and safecc's `fstep` reach states that agree, and the model's
-configuration holds again (`try_step_setX`). Not covered: `add` with
-`rd` and `rs1` zero, which the model may decode as an `NTL` hint. -/
+configuration holds again (`try_step_op_of`; for an `NTL` hint,
+`try_step_exec`). -/
 theorem try_step_rtype {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
     {s s' : safecc.Rv.State} {σ : SState} {o : safecc.Rv.ROp} {rd rs1 rs2 : safecc.Rv.Reg}
     {reg : PMA_Region} (hag : Agree s σ) (hc : MConfig σ)
     (hd : safecc.Rv.decode 64 (safecc.C.Mem.leValue (s.read s.pc 4)) = some (.op o rd rs1 rs2))
-    (hb : BaseROp o) (hz : ¬(o = .add ∧ rd = 0 ∧ rs1 = 0))
+    (hb : BaseROp o)
     (hs : safecc.Rv.fstep cfg s = .ok s')
     (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (σ.read .PC)) 4 = some reg)
     (hx : reg.attributes.executable = true)
@@ -235,18 +282,30 @@ theorem try_step_rtype {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
   have hd' := hd
   rw [← hag.word] at hd'
   obtain ⟨hop, hf7, hf3, hrd, hrs1, hrs2⟩ := decode_rtype hd' hb
-  have hntl : (σ.readMem (σ.read .PC).toNat 4).toNat % 1048576 ≠ 51 ∨
-      (σ.readMem (σ.read .PC).toNat 4).toNat / 33554432 % 128 ≠ 0 := by
-    rw [sail_extract_toNat] at hrd hrs1
-    simp only [Nat.reducePow, Nat.reduceSub, Nat.reduceAdd] at hrd hrs1
-    cases o <;> simp only [sailROp, ropFields] at hf7 hf3 <;> first
-      | omega
-      | (have h0 : ¬(rd = 0 ∧ rs1 = 0) := fun h => hz ⟨rfl, h⟩
-         simp only [Fin.ext_iff, Fin.val_zero] at h0
-         omega)
-      | (simp [BaseROp] at hb; done)
-  exact try_step_op_of hX n hag hc hd hs hpma hx hlo _ (ropValue (sailROp o))
-    (fun σ0 _ => run_decode_rtype _ σ0 _ hop hf7 hf3 hntl)
-    (fun σ0 => by rw [run_execute_rtype, hrd, hrs1, hrs2]) (rtype_value o hb)
+  by_cases hn : (σ.readMem (σ.read .PC).toNat 4).toNat % 1048576 = 51 ∧
+      (σ.readMem (σ.read .PC).toNat 4).toNat / 33554432 % 128 = 0 ∧
+      2 ≤ (σ.readMem (σ.read .PC).toNat 4).toNat / 1048576 % 32 ∧
+      (σ.readMem (σ.read .PC).toNat 4).toNat / 1048576 % 32 ≤ 5
+  · obtain ⟨h20, h7, hr⟩ := hn
+    have hrd0 : rd = 0 := by
+      rw [sail_extract_toNat] at hrd
+      simp only [Nat.reducePow, Nat.reduceSub, Nat.reduceAdd] at hrd
+      apply Fin.ext
+      simp only [Fin.val_zero]
+      omega
+    obtain ⟨op, hdecn⟩ := run_decode_ntl _ h20 h7 hr
+    refine try_step_exec hX n hag hc hd hs hpma hx hlo _ (fun σ0 => σ0) (fun σ0 _ => hdecn σ0)
+      (fun σ0 hin hex => ⟨run_execute_ntl op σ0, ?_⟩)
+    simp only [safecc.Rv.exec, hX, Except.ok.injEq] at hex
+    subst hex
+    subst hrd0
+    exact ExecOut.fall hag hin
+  · have hntl : (σ.readMem (σ.read .PC).toNat 4).toNat % 1048576 ≠ 51 ∨
+        (σ.readMem (σ.read .PC).toNat 4).toNat / 33554432 % 128 ≠ 0 ∨
+        (σ.readMem (σ.read .PC).toNat 4).toNat / 1048576 % 32 < 2 ∨
+        5 < (σ.readMem (σ.read .PC).toNat 4).toNat / 1048576 % 32 := by omega
+    exact try_step_op_of hX n hag hc hd hs hpma hx hlo _ (ropValue (sailROp o))
+      (fun σ0 _ => run_decode_rtype _ σ0 _ hop hf7 hf3 hntl)
+      (fun σ0 => by rw [run_execute_rtype, hrd, hrs1, hrs2]) (rtype_value o hb)
 
 end SailBridge

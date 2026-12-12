@@ -24,7 +24,7 @@ are the five operations of the extension safecc emits; `mulh`, `mulhsu`,
   only for `-2^63 / -1` (`tdiv_overflow`).
 - `try_step_op`: **the step agrees** for every register-register
   instruction safecc decodes, the base ones (`try_step_rtype`) and these
-  five, except the `NTL` hint encodings.
+  five.
 -/
 
 set_option autoImplicit false
@@ -262,13 +262,11 @@ theorem rem_value (u : Bool) (a b : BitVec 64) :
 /-- **The step agrees** for every register-register instruction: on a
 word safecc decodes as `.op`, from states that agree, the model's
 `try_step` and safecc's `fstep` reach states that agree, and the model's
-configuration holds again. Not covered: `add` with `rd` and `rs1` zero,
-which the model may decode as an `NTL` hint. -/
+configuration holds again. -/
 theorem try_step_op {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
     {s s' : safecc.Rv.State} {σ : SState} {o : safecc.Rv.ROp} {rd rs1 rs2 : safecc.Rv.Reg}
     {reg : PMA_Region} (hag : Agree s σ) (hc : MConfig σ)
     (hd : safecc.Rv.decode 64 (safecc.C.Mem.leValue (s.read s.pc 4)) = some (.op o rd rs1 rs2))
-    (hz : ¬(o = .add ∧ rd = 0 ∧ rs1 = 0))
     (hs : safecc.Rv.fstep cfg s = .ok s')
     (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (σ.read .PC)) 4 = some reg)
     (hx : reg.attributes.executable = true)
@@ -300,6 +298,6 @@ theorem try_step_op {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
     exact try_step_op_of hX n hag hc hd hs hpma hx hlo _ (remValue true)
       (fun σ0 h0 => run_decode_rem _ σ0 true h0.misaM hop h7 h3)
       (fun σ0 => by rw [run_execute_rem, hrd, hrs1, hrs2]) (rem_value true)
-  all_goals exact try_step_rtype hX n hag hc hd (by simp [BaseROp]) hz hs hpma hx hlo
+  all_goals exact try_step_rtype hX n hag hc hd (by simp [BaseROp]) hs hpma hx hlo
 
 end SailBridge

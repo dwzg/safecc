@@ -14,6 +14,8 @@ import SailBridge.Step
 import SailBridge.OpImm
 import SailBridge.Op
 import SailBridge.Mul
+import SailBridge.Utype
+import SailBridge.Jump
 
 /-!
 # The Sail bridge
@@ -93,6 +95,8 @@ namespace SailBridge
 #assert_std_axioms decode_op
 #assert_std_axioms ofF_fields
 #assert_std_axioms try_step_op_of
+#assert_std_axioms run_decode_ntl
+#assert_std_axioms run_execute_ntl
 #assert_std_axioms try_step_rtype
 #assert_std_axioms run_ext_M
 #assert_std_axioms run_decode_mul
@@ -106,5 +110,36 @@ namespace SailBridge
 #assert_std_axioms div_value
 #assert_std_axioms rem_value
 #assert_std_axioms try_step_op
+#assert_std_axioms run_execute_utype
+#assert_std_axioms run_decode_utype
+#assert_std_axioms uoff_toNat
+#assert_std_axioms utype_value_lui
+#assert_std_axioms utype_value_auipc
+#assert_std_axioms decode_utype
+#assert_std_axioms try_step_lui
+#assert_std_axioms try_step_auipc
+#assert_std_axioms run_zicfilp_off
+#assert_std_axioms try_step_exec
+#assert_std_axioms ExecOut.fall
+#assert_std_axioms ExecOut.jump
+#assert_std_axioms ExecOut.jump_link
+#assert_std_axioms run_jump_to
+#assert_std_axioms run_execute_jal
+#assert_std_axioms jalImm_toNat
+#assert_std_axioms add_signExtend_toNat
+#assert_std_axioms run_decode_jal
+#assert_std_axioms decode_jal
+#assert_std_axioms try_step_jal
+#assert_std_axioms update_zero_toNat
+#assert_std_axioms run_execute_jalr
+#assert_std_axioms run_decode_jalr
+#assert_std_axioms decode_jalr
+#assert_std_axioms try_step_jalr
+#assert_std_axioms run_execute_btype
+#assert_std_axioms br_taken
+#assert_std_axioms btypeImm_toNat
+#assert_std_axioms run_decode_btype
+#assert_std_axioms decode_branch
+#assert_std_axioms try_step_branch
 
 end SailBridge

@@ -196,7 +196,8 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
   - `SailBridge.Step`: the whole step, independent of the instruction.
     - `MConfig`: the configuration (one active hart in machine mode, `mie`
       zero, all triggers disabled, no landing pad expected, no PMP
-      entries, no HTIF, `misa.M` set).
+      entries, no HTIF, `misa.M` set, `mseccfg.MLPE` clear so that
+      landing pads (`Zicfilp`) are off, as after reset).
     - `run_hart_active_retire`: the step's core (pending triggers and
       interrupts, fetch, decode, the landing-pad check, execute), given
       what the decoder and `execute` do with the word.
@@ -214,10 +215,19 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
       states that agree, Sail's `try_step` and safecc's `fstep` reach
       states that agree, and `MConfig` holds again. The theorems per
       instruction below are instances.
+    - `try_step_exec`: the general form, for instructions that also
+      change `nextPC`. The instruction executes in a state that satisfies
+      `ExecIn` (the configuration, the registers of `s`, `PC` still the
+      instruction's address, `nextPC` the next one) and must reach one
+      that satisfies `ExecOut` for safecc's next state. `ExecOut.fall`,
+      `ExecOut.jump` and `ExecOut.jump_link` are the outcomes of jumps
+      and branches.
   - `SailBridge.Op`: the ten base register-register instructions
     (`RTYPE`: `add`, `sub`, `sll`, `slt`, `sltu`, `xor`, `srl`, `sra`,
     `or`, `and`): `run_decode_rtype`, `run_execute_rtype`, `rtype_value`,
-    `try_step_rtype`.
+    `try_step_rtype`. `add x0, x0, x2` to `add x0, x0, x5` are the `NTL`
+    hints of `Zihintntl`: the model decodes them as `NTL`, which does
+    nothing, as does safecc's `add` to `x0` (`run_decode_ntl`).
   - `SailBridge.Mul`: `mul`, `div`, `divu`, `rem`, `remu`.
     - The decoder clauses ask whether the `M` extension is enabled;
       `MConfig.misaM` answers.
@@ -227,9 +237,25 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
       (`tdiv_overflow`).
     - `try_step_op`: the step agrees for every register-register
       instruction safecc decodes.
-  - Covered so far, through the whole step: 24 of safecc's instructions
-    (9 register-immediate, 15 register-register).
-  - The whole bridge checks in about 20 seconds once the model is built.
+  - `SailBridge.Utype`: `lui` and `auipc`. `auipc` reads `PC`, which is
+    still the instruction's address while it executes. `auipc` with `rd`
+    zero has the encoding of the landing pad `LPAD`; with `Zicfilp` off
+    the model reads it as `auipc`.
+  - `SailBridge.Jump`: `jal`, `jalr` and the six branches, through
+    `try_step_exec`.
+    - The model's `jump_to` traps on a target that is not 4-aligned;
+      safecc's `jumpTo` faults there. The step theorems assume `fstep`
+      succeeds, so they never meet that case.
+    - `jalImm_toNat`, `btypeImm_toNat`: the offsets Sail assembles from
+      the word's bits are safecc's `jImm` and `bImm`.
+    - `jalr` runs `update_elp_state`, which does nothing with `Zicfilp`
+      off.
+  - Covered so far, through the whole step: 34 of safecc's 45
+    instructions (9 register-immediate, 15 register-register, `lui`,
+    `auipc`, `jal`, `jalr`, 6 branches). The 7 loads and 4 stores remain.
+    One encoding of a covered instruction is open: `ori` with `rd` zero
+    and an immediate whose low five bits are 0, 1 or 3 (item 6).
+  - The whole bridge checks in about 35 seconds once the model is built.
   - `SailBridge`: `#assert_std_axioms` on every theorem.
 - **CI.**
   - The `bridge` job of `.github/workflows/ci.yml` restores the unpacked
@@ -264,9 +290,8 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
      assumption is to be added to the safety manual.
 3. **Decode.**
    - Prove that, on the words our encoder produces, Sail's decoder gives
-     the instruction our decoder gives. The register-immediate and
-     register-register instructions are done, except the hint encodings
-     (item 6).
+     the instruction our decoder gives. Done for all but loads and
+     stores, and the prefetch hint encodings (item 6).
    - The cost no longer grows with an encoding's place in the chain of
      tries: `SailBridge.Clauses` proves once, per clause, on which
      words it fails.
@@ -275,9 +300,9 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
      their size is the main risk.
 4. **Execute.** For each instruction we emit (RV64I, RV32I and `M`),
    prove that Sail's `execute`, interpreted on our state, is our `step`.
-   Loads and stores need `run` to interpret memory effects. The
-   register-immediate and register-register instructions are done,
-   `M` included.
+   Loads and stores need `run` to interpret memory effects. Done for
+   the register-immediate and register-register instructions (`M`
+   included), `lui`, `auipc`, jumps and branches.
 5. **Pilot first.** Done: `addi` went through the whole step, and the
    step is now split into a part independent of the instruction
    (`run_try_step_retire`) and decoder and `execute` lemmas per
@@ -285,15 +310,17 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
    that grew with an encoding's place: the six `ITYPE` instructions
    check in seconds.
 6. **Next.**
-   - `ori` with `rd` zero: Sail decodes some of these words as prefetch
-     hints (`ZICBOP`), which execute as no-ops; safecc decodes them as
-     `ori`, which writes nothing. Likewise `add x0, x0, x2..x5` (`NTL`
-     hints). Both need their own decoder and `execute` lemmas.
-   - The shifts, `RTYPE`, `MUL`, `DIV` and `REM`: done. safecc's
-     instruction set has no `W` forms, so `ADDIW`, `RTYPEW`, `SHIFTIWOP`
-     and the `W` forms of `M` are not needed.
-   - `LUI`, `AUIPC`, jumps and branches: `execute` reads `PC` and writes
-     `nextPC`.
-   - Loads and stores: memory writes in `run`, and the device ranges.
+   - Loads and stores: memory writes in `run`, address translation and
+     the physical access checks for data, and the device ranges.
+   - `ori` with `rd` zero and immediate bits 4–0 equal to 0, 1 or 3: the
+     model decodes these as prefetch hints (`ZICBOP`; `Zicbop` is
+     enabled). The hint computes an address and runs the access checks
+     of a load, ignoring their result; safecc decodes `ori` to `x0`,
+     which writes nothing. To prove: the checks change no state. That
+     needs the same lemmas as loads.
+   - Done: the shifts, `RTYPE`, `MUL`, `DIV`, `REM`, the `NTL` hints,
+     `LUI`, `AUIPC`, jumps and branches. safecc's instruction set has no
+     `W` forms, so `ADDIW`, `RTYPEW`, `SHIFTIWOP` and the `W` forms of
+     `M` are not needed.
    - `ecall`: a trap in the model; see item 2.
    - Iterate the step: `frun` against repeated `try_step`.
