@@ -5,6 +5,7 @@
 #   1. runs in safecc's reference interpreter, which must give the expected
 #      outcome, and is lexed by safecc as clang lexes it (with tests/Lex);
 #      tests/Preprocess is preprocessed by safecc as clang preprocesses it;
+#      the program as printed in C, and tests/Parse, are parsed by safecc;
 #   2. has its RISC-V code (compiler pass 10) assembled by llvm-mc, if present,
 #      and its ELF executable run under qemu-riscv64 and qemu-riscv32, if
 #      present, which must exit with the expected status;
@@ -62,6 +63,35 @@ if command -v clang >/dev/null 2>&1; then
   echo "pp      ok   $n files preprocessed as clang does"
 else
   echo "pp      skip clang not found"
+fi
+
+# Translation phases 5 to 7 and the parser (safecc.Front.parse, `safecc
+# --parse`) must accept the corpus as the core language printer writes it,
+# and tests/Parse; the result is checked to be a derivation in the grammar of
+# C17 Annex A.2. Clang must accept tests/Parse as well, so that those files
+# are C.
+n=0
+for f in tests/Parse/*.c "$dir"/*.c; do
+  if ! .lake/build/bin/safecc --parse "$f" >/dev/null 2>"$dir/parse.err"; then
+    echo "parse   FAIL $f"
+    cat "$dir/parse.err"
+    exit 1
+  fi
+  n=$((n + 1))
+done
+echo "parse   ok   $n files parsed"
+if command -v clang >/dev/null 2>&1; then
+  for f in tests/Parse/*.c; do
+    if ! clang --target=riscv64-unknown-elf -ffreestanding -std=c17 -w -fsyntax-only "$f" \
+        2>"$dir/parse.err"; then
+      echo "parse   FAIL $f: clang rejects it"
+      cat "$dir/parse.err"
+      exit 1
+    fi
+  done
+  echo "parse   ok   clang accepts tests/Parse"
+else
+  echo "parse   skip clang not found"
 fi
 
 # The RISC-V code of pass 10 must assemble: every instruction exists and its

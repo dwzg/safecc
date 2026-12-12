@@ -1,0 +1,858 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.Front.Ast
+import safecc.Front.Preprocess
+
+/-!
+# Parsing
+
+The parser: from the tokens of a translation unit (`safecc.Front.Token`)
+to its syntax tree (`safecc.Front.Ast`), by the phrase structure grammar
+of C17 Annex A.2 (`safecc.Front.Grammar`).
+
+* **Method.** Recursive descent, one function for a nonterminal or a few;
+  the binary operators of §6.5.5 to §6.5.14 are read by their levels
+  (`binary`). The functions are structurally recursive on fuel, which
+  bounds the depth of the recursion; `parse` gives enough for any input.
+* **Typedef names.** `typedef-name: identifier` (§6.7.8) makes the
+  grammar ambiguous: `T * x;` declares `x` if `T` is a typedef name, and
+  is an expression if not. The parser keeps the scopes of the ordinary
+  identifiers (§6.2.1, §6.2.3) with, for each, whether it is declared as a
+  typedef name; an identifier is a typedef name where the innermost
+  declaration of it says so (§6.7.8p3), and, in declaration specifiers,
+  only if no type specifier came before (§6.7.2p2 allows a typedef name
+  only alone). In a parameter declaration, an identifier that can be a
+  typedef name or a parameter name is a typedef name (§6.7.6.3p11). A
+  declarator's identifier is in scope from the end of the declarator
+  (§6.2.1p7).
+* **Soundness.** `parse` checks that the syntax tree stands for a
+  derivation of the tokens from `translation-unit` (`Tree.check`), so
+  `parse_sound` holds whatever the functions here do. That the check
+  never fails on the parser's results, and that the parser accepts the
+  programs it should, is tested (`safecc_tests/Parse.lean`).
+
+Not accepted yet (a syntax error says so): generic selections, `_Atomic (
+type-name )`, `static` and `*` in array declarators, identifier lists and declaration lists (functions without prototype,
+except `()`).
+-/
+
+namespace safecc.Front.Parse
+
+open safecc.Front safecc.Front.Ast
+
+/-- The state of the parser: the tokens that remain, the scopes of
+ordinary identifiers (innermost first; `true` for a typedef name), and the
+line of the last token read. -/
+structure PState where
+  toks : List LTok
+  scopes : List (List (String × Bool))
+  last : Nat := 0
+
+abbrev P := StateT PState (Except String)
+
+/-- The next token. -/
+def peek : P (Option Token) := do return (← get).toks.head?.map (·.tok)
+
+/-- The token `i` places ahead. -/
+def peekAt (i : Nat) : P (Option Token) := do return (← get).toks[i]?.map (·.tok)
+
+/-- Read a token. -/
+def advance : P Unit :=
+  modify fun s =>
+    match s.toks with
+    | t :: ts => { s with toks := ts, last := t.line }
+    | [] => s
+
+/-- A syntax error at the next token. -/
+def fail {α : Type} (msg : String) : P α := do
+  let s ← get
+  match s.toks with
+  | t :: _ => throw s!"line {t.line}: syntax error at '{t.tok.show}': {msg}"
+  | [] => throw s!"line {s.last}: syntax error at the end of the input: {msg}"
+
+def isP (p : String) : P Bool := do return (← peek) == some (.punct p)
+def isK (k : String) : P Bool := do return (← peek) == some (.kw k)
+
+/-- Read the punctuator `p` if it is next. -/
+def eatP (p : String) : P Bool := do
+  if ← isP p then advance; return true else return false
+
+def eatK (k : String) : P Bool := do
+  if ← isK k then advance; return true else return false
+
+def expectP (p : String) : P Unit := do
+  if !(← eatP p) then fail s!"expected '{p}'"
+
+def expectK (k : String) : P Unit := do
+  if !(← eatK k) then fail s!"expected '{k}'"
+
+def expectIdent : P String := do
+  match ← peek with
+  | some (.ident x) => advance; return x
+  | _ => fail "expected an identifier"
+
+/-- Whether `x` is a typedef name here: what its innermost declaration says
+(§6.2.1p4, §6.7.8p3). -/
+def lookupTypedef (scopes : List (List (String × Bool))) (x : String) : Bool :=
+  match scopes.findSome? (·.lookup x) with
+  | some b => b
+  | none => false
+
+/-- Declare `x` in the innermost scope, as a typedef name or not. -/
+def declare (x : String) (td : Bool) : P Unit :=
+  modify fun s =>
+    match s.scopes with
+    | f :: fs => { s with scopes := ((x, td) :: f) :: fs }
+    | [] => { s with scopes := [[(x, td)]] }
+
+/-- Run `p` in a new scope (a block, §6.2.1p4, or a function prototype). -/
+def inScope {α : Type} (p : P α) : P α := do
+  modify fun s => { s with scopes := [] :: s.scopes }
+  let r ← p
+  modify fun s => { s with scopes := s.scopes.drop 1 }
+  return r
+
+def storageKws : List String := ["typedef", "extern", "static", "_Thread_local", "auto", "register"]
+def primKws : List String :=
+  ["void", "char", "short", "int", "long", "float", "double", "signed", "unsigned", "_Bool",
+   "_Complex"]
+def qualKws : List String := ["const", "restrict", "volatile", "_Atomic"]
+def funcKws : List String := ["inline", "_Noreturn"]
+def assignOps : List String := ["=", "*=", "/=", "%=", "+=", "-=", "<<=", ">>=", "&=", "^=", "|="]
+def unaryOps : List String := ["&", "*", "+", "-", "~", "!"]
+
+/-- Whether a token starts declaration specifiers or a type name. -/
+def startsType (scopes : List (List (String × Bool))) : Option Token → Bool
+  | some (.kw k) =>
+    k ∈ storageKws || k ∈ primKws || k ∈ qualKws || k ∈ funcKws ||
+      k ∈ ["struct", "union", "enum", "_Alignas"]
+  | some (.ident x) => lookupTypedef scopes x
+  | _ => false
+
+/-- Whether the token `i` places ahead starts a type. -/
+def typeAt (i : Nat) : P Bool := do return startsType (← get).scopes (← peekAt i)
+
+/-- How a declarator is read: with an identifier (§6.7.6), without
+(§6.7.7), or either way (a parameter declaration, §6.7.6.3). -/
+inductive DMode where
+  | concrete | abstract | either
+  deriving DecidableEq
+
+mutual
+/-- The identifier a declarator declares, if any. -/
+def declName : Declarator → Option String
+  | .mk _ d => directName d
+
+def directName : DirectDecl → Option String
+  | .none => none
+  | .ident x => some x
+  | .paren d => declName d
+  | .array d _ _ => directName d
+  | .func d _ _ => directName d
+end
+
+/-- Whether a direct declarator is just the identifier, perhaps in
+parentheses. -/
+def isJustName : DirectDecl → Bool
+  | .ident _ => true
+  | .paren (.mk [] (.ident _)) => true
+  | .paren (.mk [] (.paren (.mk [] (.ident _)))) => true
+  | _ => false
+
+mutual
+/-- The parameters of the function a declarator declares: those of the
+function declarator next to the identifier (§6.9.1p2). -/
+def declParams : Declarator → List Param
+  | .mk _ d => directParams d
+
+def directParams : DirectDecl → List Param
+  | .none | .ident _ => []
+  | .paren d => declParams d
+  | .array d _ _ => directParams d
+  | .func d ps _ => if isJustName d then ps else directParams d
+end
+
+/-- The identifier a parameter declares, if any. -/
+def paramName : Param → Option String
+  | .mk _ d => declName d
+
+/-- Type qualifiers, as many as follow. -/
+def quals : Nat → List String → P (List String)
+  | 0, _ => throw "parse: out of fuel"
+  | n + 1, acc => do
+    match ← peek with
+    | some (.kw k) =>
+      if k ∈ qualKws then advance; quals n (acc ++ [k]) else return acc
+    | _ => return acc
+
+/-- `pointer` (§6.7.6), if any: the qualifiers of each `*`. -/
+def pointers : Nat → List (List String) → P (List (List String))
+  | 0, _ => throw "parse: out of fuel"
+  | n + 1, acc => do
+    if ← eatP "*" then
+      let q ← quals n []
+      pointers n (acc ++ [q])
+    else return acc
+
+mutual
+/-- `expression` (§6.5.17). -/
+def expr : Nat → P Expr
+  | 0 => throw "parse: out of fuel"
+  | n + 1 => do exprRest n (← assign n)
+
+def exprRest : Nat → Expr → P Expr
+  | 0, _ => throw "parse: out of fuel"
+  | n + 1, e => do
+    if ← eatP "," then exprRest n (.comma e (← assign n)) else return e
+
+/-- `assignment-expression` (§6.5.16). The left operand of an assignment
+operator has to be a `unary-expression`. -/
+def assign : Nat → P Expr
+  | 0 => throw "parse: out of fuel"
+  | n + 1 => do
+    let c ← cond n
+    match ← peek with
+    | some (.punct p) =>
+      if p ∈ assignOps then
+        if c.level < 14 then fail "the left operand of an assignment is not a unary expression"
+        advance
+        return .assign p c (← assign n)
+      else return c
+    | _ => return c
+
+/-- `conditional-expression` (§6.5.15), which is also
+`constant-expression` (§6.6). -/
+def cond : Nat → P Expr
+  | 0 => throw "parse: out of fuel"
+  | n + 1 => do
+    let c ← binary n 3
+    if ← eatP "?" then
+      let a ← expr n
+      expectP ":"
+      return .cond c a (← cond n)
+    else return c
+
+/-- An expression of the binary operators of level `lvl` and tighter
+(§6.5.5 to §6.5.14). -/
+def binary : Nat → Nat → P Expr
+  | 0, _ => throw "parse: out of fuel"
+  | n + 1, lvl => do binaryRest n lvl (← cast n)
+
+/-- The operators that follow the left operand `l`: each takes a right
+operand of the next level, and operators associate to the left. -/
+def binaryRest : Nat → Nat → Expr → P Expr
+  | 0, _, _ => throw "parse: out of fuel"
+  | n + 1, lvl, l => do
+    match ← peek with
+    | some (.punct p) =>
+      match BinOp.all.find? (·.sym == p) with
+      | some op =>
+        if op.level ≥ lvl then
+          advance
+          let r ← binary n (op.level + 1)
+          binaryRest n lvl (.binary op l r)
+        else return l
+      | none => return l
+    | _ => return l
+
+/-- `cast-expression` (§6.5.4). A parenthesised type name starts a cast
+or, before a brace, a compound literal (§6.5.2.5). -/
+def cast : Nat → P Expr
+  | 0 => throw "parse: out of fuel"
+  | n + 1 => do
+    if (← isP "(") && (← typeAt 1) then
+      let t ← parenType n
+      if ← isP "{" then postfixRest n (← compoundLit n t)
+      else return .cast t (← cast n)
+    else unary n
+
+/-- `( type-name )`. -/
+def parenType : Nat → P TypeName
+  | 0 => throw "parse: out of fuel"
+  | n + 1 => do
+    expectP "("
+    let t ← typeName n
+    expectP ")"
+    return t
+
+/-- The braces of a compound literal of type `t` (§6.5.2.5). -/
+def compoundLit : Nat → TypeName → P Expr
+  | 0, _ => throw "parse: out of fuel"
+  | n + 1, t => do
+    expectP "{"
+    let (items, comma) ← initItems n []
+    return .compound t items comma
+
+/-- `unary-expression` (§6.5.3). -/
+def unary : Nat → P Expr
+  | 0 => throw "parse: out of fuel"
+  | n + 1 => do
+    match ← peek with
+    | some (.punct "++") => advance; return .prefix false (← unary n)
+    | some (.punct "--") => advance; return .prefix true (← unary n)
+    | some (.kw "sizeof") =>
+      advance
+      if (← isP "(") && (← typeAt 1) then
+        let t ← parenType n
+        if ← isP "{" then return .sizeofE (← postfixRest n (← compoundLit n t))
+        else return .sizeofT t
+      else return .sizeofE (← unary n)
+    | some (.kw "_Alignof") => advance; return .alignofT (← parenType n)
+    | some (.punct p) =>
+      if p ∈ unaryOps then advance; return .unary p (← cast n)
+      else postfixRest n (← primary n)
+    | _ => postfixRest n (← primary n)
+
+/-- The postfix operators after the postfix expression `e` (§6.5.2). -/
+def postfixRest : Nat → Expr → P Expr
+  | 0, _ => throw "parse: out of fuel"
+  | n + 1, e => do
+    match ← peek with
+    | some (.punct "[") =>
+      advance
+      let i ← expr n
+      expectP "]"
+      postfixRest n (.index e i)
+    | some (.punct "(") =>
+      advance
+      if ← eatP ")" then postfixRest n (.call e [])
+      else
+        let a ← args n []
+        postfixRest n (.call e a)
+    | some (.punct ".") => advance; postfixRest n (.member e false (← expectIdent))
+    | some (.punct "->") => advance; postfixRest n (.member e true (← expectIdent))
+    | some (.punct "++") => advance; postfixRest n (.postfix false e)
+    | some (.punct "--") => advance; postfixRest n (.postfix true e)
+    | _ => return e
+
+/-- `argument-expression-list` and the closing parenthesis (§6.5.2). -/
+def args : Nat → List Expr → P (List Expr)
+  | 0, _ => throw "parse: out of fuel"
+  | n + 1, acc => do
+    let a ← assign n
+    if ← eatP "," then args n (acc ++ [a])
+    else
+      expectP ")"
+      return acc ++ [a]
+
+/-- `primary-expression` (§6.5.1), and a compound literal where a cast
+cannot be. -/
+def primary : Nat → P Expr
+  | 0 => throw "parse: out of fuel"
+  | n + 1 => do
+    match ← peek with
+    | some (.ident x) =>
+      if lookupTypedef (← get).scopes x then fail "a type name where an expression is expected"
+      advance
+      return .ident x
+    | some (.int v k) => advance; return .const (.int v k)
+    | some (.float s) => advance; return .const (.float s)
+    | some (.char v k) => advance; return .const (.char v k)
+    | some (.str k vs) => advance; return .string (.str k vs)
+    | some (.punct "(") =>
+      if ← typeAt 1 then
+        let t ← parenType n
+        if ← isP "{" then compoundLit n t
+        else fail "a cast where a unary expression is expected"
+      else
+        advance
+        let e ← expr n
+        expectP ")"
+        return .paren e
+    | some (.kw "_Generic") => fail "generic selections are not supported"
+    | _ => fail "expected an expression"
+
+/-- `type-name` (§6.7.7). -/
+def typeName : Nat → P TypeName
+  | 0 => throw "parse: out of fuel"
+  | n + 1 => do
+    let ss ← specs n false false []
+    let d ← declarator n .abstract
+    return .mk ss d
+
+/-- `declaration-specifiers` (§6.7) if `decl`, else
+`specifier-qualifier-list` (§6.7.2.1): `seen` says whether a type
+specifier has been read. -/
+def specs : Nat → Bool → Bool → List Spec → P (List Spec)
+  | 0, _, _, _ => throw "parse: out of fuel"
+  | n + 1, decl, seen, acc => do
+    let stop : P (List Spec) := do
+      if acc.isEmpty then fail "expected a type" else return acc
+    match ← peek with
+    | some (.kw k) =>
+      if k ∈ storageKws then
+        if !decl then fail "a storage-class specifier in a type name or member declaration"
+        advance; specs n decl seen (acc ++ [.storage k])
+      else if k ∈ funcKws then
+        if !decl then fail "a function specifier in a type name or member declaration"
+        advance; specs n decl seen (acc ++ [.func k])
+      else if k ∈ primKws then advance; specs n decl true (acc ++ [.prim k])
+      else if k ∈ qualKws then
+        if k == "_Atomic" && (← peekAt 1) == some (.punct "(") then
+          fail "_Atomic ( type-name ) is not supported"
+        advance; specs n decl seen (acc ++ [.qual k])
+      else if k == "struct" || k == "union" then
+        advance
+        let s ← structSpec n (k == "union")
+        specs n decl true (acc ++ [s])
+      else if k == "enum" then
+        advance
+        let s ← enumSpec n
+        specs n decl true (acc ++ [s])
+      else if k == "_Alignas" then
+        advance
+        expectP "("
+        let s ← (do
+          if ← typeAt 0 then return .alignasT (← typeName n)
+          else return .alignasE (← cond n) : P Spec)
+        expectP ")"
+        specs n decl seen (acc ++ [s])
+      else stop
+    | some (.ident x) =>
+      if !seen && lookupTypedef (← get).scopes x then
+        advance; specs n decl true (acc ++ [.typedefName x])
+      else stop
+    | _ => stop
+
+/-- What follows `struct` or `union` (§6.7.2.1). -/
+def structSpec : Nat → Bool → P Spec
+  | 0, _ => throw "parse: out of fuel"
+  | n + 1, u => do
+    let tag ← (do
+      match ← peek with
+      | some (.ident x) => advance; return some x
+      | _ => return none : P (Option String))
+    if ← eatP "{" then
+      if ← isP "}" then fail "a structure or union without members (C17 6.7.2.1)"
+      return .su u tag (← structDecls n [])
+    else
+      match tag with
+      | some x => return .suRef u x
+      | none => fail "expected a tag or '{'"
+
+/-- `struct-declaration-list` and the closing brace (§6.7.2.1). -/
+def structDecls : Nat → List StructDecl → P (List StructDecl)
+  | 0, _ => throw "parse: out of fuel"
+  | n + 1, acc => do
+    if ← eatP "}" then return acc
+    else if ← eatK "_Static_assert" then
+      let (e, msg) ← assertRest n
+      structDecls n (acc ++ [.assert e msg])
+    else
+      let ss ← specs n false false []
+      if ← eatP ";" then structDecls n (acc ++ [.field ss []])
+      else
+        let ds ← structDeclarators n []
+        structDecls n (acc ++ [.field ss ds])
+
+/-- `struct-declarator-list` and the semicolon (§6.7.2.1). -/
+def structDeclarators : Nat → List StructDeclarator → P (List StructDeclarator)
+  | 0, _ => throw "parse: out of fuel"
+  | n + 1, acc => do
+    let d ← (do
+      if ← isP ":" then return .mk [] .none else declarator n .concrete : P Declarator)
+    let w ← (do
+      if ← eatP ":" then return some (← cond n) else return none : P (Option Expr))
+    if ← eatP "," then structDeclarators n (acc ++ [.mk d w])
+    else
+      expectP ";"
+      return acc ++ [.mk d w]
+
+/-- What follows `_Static_assert` (§6.7.10). -/
+def assertRest : Nat → P (Expr × Token)
+  | 0 => throw "parse: out of fuel"
+  | n + 1 => do
+    expectP "("
+    let e ← cond n
+    expectP ","
+    match ← peek with
+    | some (.str k vs) =>
+      advance
+      expectP ")"
+      expectP ";"
+      return (e, .str k vs)
+    | _ => fail "expected a string literal"
+
+/-- What follows `enum` (§6.7.2.2). -/
+def enumSpec : Nat → P Spec
+  | 0 => throw "parse: out of fuel"
+  | n + 1 => do
+    let tag ← (do
+      match ← peek with
+      | some (.ident x) => advance; return some x
+      | _ => return none : P (Option String))
+    if ← eatP "{" then
+      let (items, comma) ← enumerators n []
+      return .enum tag items comma
+    else
+      match tag with
+      | some x => return .enumRef x
+      | none => fail "expected a tag or '{'"
+
+/-- `enumerator-list`, a comma or none, and the closing brace (§6.7.2.2).
+An enumeration constant is in scope from the end of its enumerator
+(§6.2.1p7). -/
+def enumerators : Nat → List Enumerator → P (List Enumerator × Bool)
+  | 0, _ => throw "parse: out of fuel"
+  | n + 1, acc => do
+    let x ← expectIdent
+    let v ← (do
+      if ← eatP "=" then return some (← cond n) else return none : P (Option Expr))
+    declare x false
+    let acc := acc ++ [.mk x v]
+    if ← eatP "," then
+      if ← eatP "}" then return (acc, true) else enumerators n acc
+    else
+      expectP "}"
+      return (acc, false)
+
+/-- `declarator` (§6.7.6) or `abstract-declarator` (§6.7.7), by the mode;
+an abstract declarator may be empty. -/
+def declarator : Nat → DMode → P Declarator
+  | 0, _ => throw "parse: out of fuel"
+  | n + 1, mode => do
+    let ps ← pointers n []
+    let d ← directDecl n mode
+    return .mk ps d
+
+/-- `direct-declarator` or `direct-abstract-declarator`. In a declarator
+that may be abstract, a parenthesis before `)` or a type starts a
+parameter list (§6.7.6.3p11). -/
+def directDecl : Nat → DMode → P DirectDecl
+  | 0, _ => throw "parse: out of fuel"
+  | n + 1, mode => do
+    match ← peek with
+    | some (.ident x) =>
+      if mode == .abstract then fail "an identifier in a type name"
+      advance
+      declSuffix n (.ident x)
+    | some (.punct "(") =>
+      if mode != .concrete && ((← typeAt 1) || (← peekAt 1) == some (.punct ")")) then
+        declSuffix n .none
+      else
+        advance
+        let d ← declarator n mode
+        if d.isEmpty then fail "expected a declarator"
+        expectP ")"
+        declSuffix n (.paren d)
+    | _ =>
+      if mode == .concrete then fail "expected an identifier or '('"
+      else declSuffix n .none
+
+/-- The array and function declarators after the direct declarator `d`
+(§6.7.6.2, §6.7.6.3). -/
+def declSuffix : Nat → DirectDecl → P DirectDecl
+  | 0, _ => throw "parse: out of fuel"
+  | n + 1, d => do
+    if ← eatP "[" then
+      let q ← quals n []
+      if ← isK "static" then fail "'static' in an array declarator is not supported"
+      if (← isP "*") && (← peekAt 1) == some (.punct "]") then
+        fail "'*' in an array declarator is not supported"
+      if ← eatP "]" then declSuffix n (.array d q none)
+      else
+        let e ← assign n
+        expectP "]"
+        declSuffix n (.array d q (some e))
+    else if ← eatP "(" then
+      if ← eatP ")" then declSuffix n (.func d [] false)
+      else
+        if !(← typeAt 0) then
+          fail "expected a parameter declaration (identifier lists are not supported)"
+        -- a function prototype has its own scope (§6.2.1p4)
+        modify fun s => { s with scopes := [] :: s.scopes }
+        let (ps, v) ← params n []
+        modify fun s => { s with scopes := s.scopes.drop 1 }
+        declSuffix n (.func d ps v)
+    else return d
+
+/-- `parameter-type-list` and the closing parenthesis (§6.7.6). -/
+def params : Nat → List Param → P (List Param × Bool)
+  | 0, _ => throw "parse: out of fuel"
+  | n + 1, acc => do
+    let ss ← specs n true false []
+    let d ← declarator n .either
+    match declName d with
+    | some x => declare x false
+    | none => pure ()
+    let acc := acc ++ [.mk ss d]
+    if ← eatP "," then
+      if ← eatP "..." then
+        expectP ")"
+        return (acc, true)
+      else params n acc
+    else
+      expectP ")"
+      return (acc, false)
+
+/-- `initializer` (§6.7.9). -/
+def initializer : Nat → P Init
+  | 0 => throw "parse: out of fuel"
+  | n + 1 => do
+    if ← eatP "{" then
+      let (items, comma) ← initItems n []
+      return .list items comma
+    else return .expr (← assign n)
+
+/-- `initializer-list`, a comma or none, and the closing brace (§6.7.9). -/
+def initItems : Nat → List InitItem → P (List InitItem × Bool)
+  | 0, _ => throw "parse: out of fuel"
+  | n + 1, acc => do
+    let ds ← designators n []
+    if !ds.isEmpty then expectP "="
+    let i ← initializer n
+    let acc := acc ++ [.mk ds i]
+    if ← eatP "," then
+      if ← eatP "}" then return (acc, true) else initItems n acc
+    else
+      expectP "}"
+      return (acc, false)
+
+/-- `designator-list` (§6.7.9), if any. -/
+def designators : Nat → List Designator → P (List Designator)
+  | 0, _ => throw "parse: out of fuel"
+  | n + 1, acc => do
+    if ← eatP "[" then
+      let e ← cond n
+      expectP "]"
+      designators n (acc ++ [.index e])
+    else if ← eatP "." then
+      designators n (acc ++ [.field (← expectIdent)])
+    else return acc
+end
+
+/-- Whether declaration specifiers have `typedef` (§6.7.8). -/
+def isTypedefDecl (ss : List Spec) : Bool :=
+  ss.any fun
+    | .storage "typedef" => true
+    | _ => false
+
+/-- The rest of an `init-declarator-list` after the declarator `d`, and
+the semicolon (§6.7). The identifier is declared before its initializer
+is read (§6.2.1p7). -/
+def initDeclarators : Nat → Bool → Declarator → List InitDeclarator → P (List InitDeclarator)
+  | 0, _, _, _ => throw "parse: out of fuel"
+  | n + 1, td, d, acc => do
+    match declName d with
+    | some x => declare x td
+    | none => pure ()
+    let i ← (do
+      if ← eatP "=" then return some (← initializer n) else return none : P (Option Init))
+    let acc := acc ++ [{ d := d, init := i }]
+    if ← eatP "," then
+      let d' ← declarator n .concrete
+      initDeclarators n td d' acc
+    else
+      expectP ";"
+      return acc
+
+/-- `declaration` (§6.7). -/
+def declaration (n : Nat) : P Decl := do
+  if ← eatK "_Static_assert" then
+    let (e, msg) ← assertRest n
+    return .assert e msg
+  let ss ← specs n true false []
+  if ← eatP ";" then return .decl ss []
+  let d ← declarator n .concrete
+  return .decl ss (← initDeclarators n (isTypedefDecl ss) d [])
+
+/-- Whether a declaration starts here, and not a statement: declaration
+specifiers or `_Static_assert`, but not a label (§6.8.1). -/
+def declNext : P Bool := do
+  if (← isK "_Static_assert") then return true
+  if (← peekAt 1) == some (.punct ":") then return false
+  typeAt 0
+
+/-- `expression` if one is there: not before the token `stop`. -/
+def exprOpt (n : Nat) (stop : String) : P (Option Expr) := do
+  if ← isP stop then return none else return some (← expr n)
+
+mutual
+/-- `statement` (§6.8). A selection or iteration statement, and each of
+its substatements, is a block (§6.8.4p3, §6.8.5p5). -/
+def stmt : Nat → P Stmt
+  | 0 => throw "parse: out of fuel"
+  | n + 1 => do
+    match ← peek with
+    | some (.ident x) =>
+      if (← peekAt 1) == some (.punct ":") then
+        advance; advance
+        return .labeled x (← stmt n)
+      else exprStmt n
+    | some (.kw "case") =>
+      advance
+      let e ← cond n
+      expectP ":"
+      return .case e (← stmt n)
+    | some (.kw "default") =>
+      advance
+      expectP ":"
+      return .default (← stmt n)
+    | some (.punct "{") =>
+      advance
+      return .compound (← inScope (blockItems n []))
+    | some (.punct ";") => advance; return .expr none
+    | some (.kw "if") =>
+      advance
+      inScope do
+        expectP "("
+        let c ← expr n
+        expectP ")"
+        let t ← inScope (stmt n)
+        if ← eatK "else" then return .ifElse c t (← inScope (stmt n))
+        else return .ifThen c t
+    | some (.kw "switch") =>
+      advance
+      inScope do
+        expectP "("
+        let c ← expr n
+        expectP ")"
+        return .switch c (← inScope (stmt n))
+    | some (.kw "while") =>
+      advance
+      inScope do
+        expectP "("
+        let c ← expr n
+        expectP ")"
+        return .while c (← inScope (stmt n))
+    | some (.kw "do") =>
+      advance
+      inScope do
+        let s ← inScope (stmt n)
+        expectK "while"
+        expectP "("
+        let c ← expr n
+        expectP ")"
+        expectP ";"
+        return .doWhile s c
+    | some (.kw "for") =>
+      advance
+      inScope do
+        expectP "("
+        if ← declNext then
+          let d ← declaration n
+          let c ← exprOpt n ";"
+          expectP ";"
+          let st ← exprOpt n ")"
+          expectP ")"
+          return .forDecl d c st (← inScope (stmt n))
+        else
+          let i ← exprOpt n ";"
+          expectP ";"
+          let c ← exprOpt n ";"
+          expectP ";"
+          let st ← exprOpt n ")"
+          expectP ")"
+          return .for i c st (← inScope (stmt n))
+    | some (.kw "goto") =>
+      advance
+      let l ← expectIdent
+      expectP ";"
+      return .goto l
+    | some (.kw "continue") => advance; expectP ";"; return .continue
+    | some (.kw "break") => advance; expectP ";"; return .break
+    | some (.kw "return") =>
+      advance
+      let e ← exprOpt n ";"
+      expectP ";"
+      return .return e
+    | _ => exprStmt n
+
+/-- `expression ;` (§6.8.3). -/
+def exprStmt : Nat → P Stmt
+  | 0 => throw "parse: out of fuel"
+  | n + 1 => do
+    let e ← expr n
+    expectP ";"
+    return .expr (some e)
+
+/-- `block-item-list`, if any, and the closing brace (§6.8.2). -/
+def blockItems : Nat → List BlockItem → P (List BlockItem)
+  | 0, _ => throw "parse: out of fuel"
+  | n + 1, acc => do
+    if ← eatP "}" then return acc
+    else if ← declNext then blockItems n (acc ++ [.decl (← declaration n)])
+    else blockItems n (acc ++ [.stmt (← stmt n)])
+end
+
+/-- `external-declaration` (§6.9). After the first declarator, a brace
+starts the body of a function definition (§6.9.1): its parameters are in
+scope in the body. -/
+def external (n : Nat) : P ExtDecl := do
+  if ← isK "_Static_assert" then return .decl (← declaration n)
+  let ss ← specs n true false []
+  if ← eatP ";" then return .decl (.decl ss [])
+  let d ← declarator n .concrete
+  if ← eatP "{" then
+    match declName d with
+    | some x => declare x false
+    | none => pure ()
+    let body ← inScope do
+      for p in declParams d do
+        match paramName p with
+        | some x => declare x false
+        | none => pure ()
+      blockItems n []
+    return .fn ss d body
+  else return .decl (.decl ss (← initDeclarators n (isTypedefDecl ss) d []))
+
+/-- `translation-unit` (§6.9): external declarations to the end of the
+tokens. -/
+def transUnit : Nat → Nat → List ExtDecl → P (List ExtDecl)
+  | 0, _, _ => throw "parse: out of fuel"
+  | k + 1, n, acc => do
+    if (← peek).isNone then
+      if acc.isEmpty then fail "a translation unit needs a declaration (C17 6.9)"
+      return acc
+    else transUnit k n (acc ++ [← external n])
+
+/-- The identifiers declared before the translation unit starts:
+`__builtin_va_list`, the type of `va_list` in `<stdarg.h>` (§7.16). -/
+def initialScopes : List (List (String × Bool)) := [[("__builtin_va_list", true)]]
+
+/-- Parse, without the check. -/
+def parseRaw (ts : List LTok) : Except String TransUnit :=
+  let n := 64 + 32 * ts.length
+  (transUnit n n [] |>.run { toks := ts, scopes := initialScopes }).map (·.1)
+
+end safecc.Front.Parse
+
+namespace safecc.Front
+
+open Ast in
+/-- Parse the tokens of a translation unit (§6.9). The result is checked
+to stand for a derivation of the tokens. -/
+def parse (ts : List LTok) : Except String TransUnit := do
+  let tu ← Parse.parseRaw ts
+  let t := TransUnit.tree tu
+  if t.check (.n .translationUnit) && t.yield == ts.map (·.tok) then pure tu
+  else throw "parse: internal error: the syntax tree is not a derivation of the tokens"
+
+open Ast in
+/-- The parser is sound: the syntax tree it gives stands for a derivation
+of the tokens from `translation-unit` in the grammar of Annex A.2. -/
+theorem parse_sound {ts : List LTok} {tu : TransUnit} (h : parse ts = .ok tu) :
+    Derives (.n .translationUnit) (ts.map (·.tok)) (TransUnit.tree tu) := by
+  unfold parse at h
+  cases hr : Parse.parseRaw ts with
+  | error e => simp [hr, bind, Except.bind] at h
+  | ok tu' =>
+    simp only [hr, bind, Except.bind] at h
+    split at h
+    · rename_i hc
+      simp only [Bool.and_eq_true, beq_iff_eq] at hc
+      cases h
+      rw [← hc.2]
+      exact Tree.check_sound _ _ hc.1
+    · cases h
+
+open Ast in
+/-- Translation phases 1 to 7 on the file `path` with text `src`, for
+target `t` (§5.1.1.2p1): preprocess it, reading included files with
+`read`, convert the preprocessing tokens to tokens, and parse them. -/
+def parseFile {m : Type → Type} [Monad m] (t : Target) (read : String → m (Option String))
+    (path src : String) : m (Except String TransUnit) := do
+  match ← preprocess t read path src with
+  | .error e => pure (.error e)
+  | .ok pp => pure (tokens t.dataModel pp.toList >>= fun ts => parse ts.toList)
+
+end safecc.Front

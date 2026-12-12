@@ -14,7 +14,10 @@ def usage : String :=
   "       safecc --target-info <rv64|rv32>\n" ++
   "       safecc --lex FILE   (print the preprocessing tokens, one a line)\n" ++
   "       safecc -E FILE [--target rv64|rv32]   (preprocess)\n" ++
-  "(no compilation pipeline yet: the front end is being built)"
+  "       safecc --tokens FILE [--target rv64|rv32]   (print the tokens, one a line)\n" ++
+  "       safecc --parse FILE [--target rv64|rv32]   (print the derivation of each\n" ++
+  "                                                   external declaration)\n" ++
+  "(no compilation of source files yet: the elaborator is being built)"
 
 def printTargetInfo (t : Target) : IO Unit := do
   let dm := t.dataModel
@@ -34,6 +37,32 @@ def preprocessFile (t : Target) (file : String) : IO UInt32 := do
   | .ok ts => IO.print (Front.render ts); return 0
   | .error e => IO.eprintln s!"safecc: {file}: {e}"; return 1
 
+/-- Print the tokens of a file after translation phase 7 (`--tokens`). -/
+def tokensFile (t : Target) (file : String) : IO UInt32 := do
+  match ← Front.preprocess t readIfExists file (← IO.FS.readFile file) with
+  | .ok pp =>
+    match Front.tokens t.dataModel pp.toList with
+    | .ok ts =>
+      for k in ts do IO.println (reprStr k.tok)
+      return 0
+    | .error e => IO.eprintln s!"safecc: {file}: {e}"; return 1
+  | .error e => IO.eprintln s!"safecc: {file}: {e}"; return 1
+
+/-- Parse a file and print the derivation tree of each external
+declaration (`--parse`). -/
+def parseFile (t : Target) (file : String) : IO UInt32 := do
+  match ← Front.parseFile t readIfExists file (← IO.FS.readFile file) with
+  | .ok tu =>
+    for d in tu do IO.println d.tree.render
+    return 0
+  | .error e => IO.eprintln s!"safecc: {file}: {e}"; return 1
+
+/-- Run `f` for the target named `n`. -/
+def withTarget (n : String) (f : Target → IO UInt32) : IO UInt32 :=
+  match Target.byName? n with
+  | some t => f t
+  | none => do IO.eprintln s!"safecc: unknown target '{n}'"; return 1
+
 def main (args : List String) : IO UInt32 := do
   match args with
   | ["--version"] =>
@@ -52,10 +81,11 @@ def main (args : List String) : IO UInt32 := do
       return 0
     | .error e => IO.eprintln s!"safecc: {file}: {e}"; return 1
   | ["-E", file] => preprocessFile Target.rv64 file
-  | ["-E", file, "--target", n] =>
-    match Target.byName? n with
-    | some t => preprocessFile t file
-    | none => IO.eprintln s!"safecc: unknown target '{n}'"; return 1
+  | ["-E", file, "--target", n] => withTarget n (preprocessFile · file)
+  | ["--tokens", file] => tokensFile Target.rv64 file
+  | ["--tokens", file, "--target", n] => withTarget n (tokensFile · file)
+  | ["--parse", file] => parseFile Target.rv64 file
+  | ["--parse", file, "--target", n] => withTarget n (parseFile · file)
   | _ =>
     IO.eprintln usage
     return 2

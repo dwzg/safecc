@@ -505,6 +505,35 @@ paper 86-196, 1986), which implement the rule of §6.10.3.4p2. The code
 was written for this project; `clang -E` serves only as a test oracle.
 - **Added:** 2026-12-11.
 
+## Tokens: translation phases 5 to 7 (`safecc/Front/Token.lean`, `Literal.lean`)
+
+Keywords are those of C17 §6.4.1, the types of integer constants follow
+the table of §6.4.4.1p5, floating constants the grammar of §6.4.4.2,
+character constants §6.4.4.4, string literals and their concatenation
+§6.4.5, universal character names §6.4.3, and digraphs §6.4.6p3. The
+encodings are UTF-8 (RFC 3629) and UTF-16 (ISO/IEC 10646). The code was
+written for this project.
+- **Added:** 2026-12-12.
+
+## Parsing (`safecc/Front/Grammar.lean`, `Ast.lean`, `Parse.lean`)
+
+The table of productions transcribes C17 Annex A.2 (with `constant` and
+`enumeration-constant` of A.1.5), read from the working draft N2176, and
+§6.1p1 for optional symbols. The rules that tell a typedef name from
+another identifier are §6.7.8p3, §6.2.1p4 and p7, §6.2.3, §6.7.2p2 and
+§6.7.6.3p11. The parser is a recursive descent parser, with binary
+operators read by precedence levels (K. Clarke, "The Top-Down Parsing of
+Expressions", Queen Mary College, 1986). Its soundness is proved by
+checking each result against the grammar, the method of program result
+checking and certifying algorithms (M. Blum and S. Kannan, "Designing
+Programs that Check Their Work", JACM 42(1), 1995; R. M. McConnell,
+K. Mehlhorn, S. Näher and P. Schweitzer, "Certifying Algorithms",
+Computer Science Review 5(2), 2011). The grammar table, the derivation
+relation, the checker and its proof, the syntax trees and the parser
+were written for this project. `clang -fsyntax-only` serves only to
+check that the test inputs are C.
+- **Added:** 2026-12-12.
+
 ## The Sail bridge (`bridge/`, `scripts/sail-model.sh`, `scripts/sail-generate.sh`)
 
 The bridge is proved against the Lean output of the Sail RISC-V model

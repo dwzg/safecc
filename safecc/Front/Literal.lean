@@ -8,7 +8,8 @@ The value and form of an integer constant (C17 §6.4.4.1) from a pp-number,
 and the values of the characters of character constants and string
 literals (§6.4.4.4, §6.4.5), escape sequences and universal character
 names (§6.4.3) decoded. The preprocessor uses them in `#if` (§6.10.1);
-translation phases 5 to 7 will use them for the program's constants.
+translation phases 5 to 7 (`safecc.Front.Token`) use them for the program's
+constants.
 -/
 
 namespace safecc.Front
@@ -75,48 +76,82 @@ def simpleEscape : Char → Option Nat
   | 'r' => some 13 | 't' => some 9 | 'v' => some 11
   | _ => none
 
-/-- Decode the c-chars or s-chars between the quotes: each source character
-gives its code point, each escape sequence its value (§6.4.4.4p6–p9: an
-octal escape takes at most three digits, a hexadecimal one all the
-digits that follow), each universal character name its code point
-(§6.4.3). Fails on an invalid escape. -/
-def decodeChars : Nat → List Char → Except String (List Nat)
+/-- Whether a universal character name may name the code point `v`
+(§6.4.3p2): not below `00A0`, other than `$`, `@` and the grave accent,
+not a surrogate, and (ISO/IEC 10646) at most `10FFFF`. -/
+def ucnOk (v : Nat) : Bool :=
+  (v ≥ 0xA0 || v = 0x24 || v = 0x40 || v = 0x60) && !(0xD800 ≤ v && v ≤ 0xDFFF) && v ≤ 0x10FFFF
+
+/-- Decode the c-chars or s-chars between the quotes (§6.4.4.4p6–p9). Each
+gives a pair: `(false, c)` for a character with code point `c` (a source
+character, a simple escape sequence, or a universal character name,
+§6.4.3), and `(true, v)` for an octal or hexadecimal escape sequence
+with value `v` (an octal escape takes at most three digits, a
+hexadecimal one all the digits that follow). Fails on an invalid escape. -/
+def decodeUnits : Nat → List Char → Except String (List (Bool × Nat))
   | 0, _ => .error "literal: out of fuel"
   | _, [] => .ok []
   | n + 1, '\\' :: c :: r =>
     match simpleEscape c with
-    | some v => (decodeChars n r).map (v :: ·)
+    | some v => (decodeUnits n r).map ((false, v) :: ·)
     | none =>
       if c = 'x' then
         let ds := r.takeWhile fun d => (digitVal 16 d).isSome
         match digitsVal 16 ds with
         | some v => if ds.isEmpty then .error "literal: \\x without digits"
-            else (decodeChars n (r.drop ds.length)).map (v :: ·)
+            else (decodeUnits n (r.drop ds.length)).map ((true, v) :: ·)
         | none => .error "literal: bad hexadecimal escape"
       else if c = 'u' ∨ c = 'U' then
         let k := if c = 'u' then 4 else 8
         match digitsVal 16 (r.take k) with
-        | some v => if (r.take k).length = k then (decodeChars n (r.drop k)).map (v :: ·)
-            else .error "literal: short universal character name"
+        | some v =>
+          if (r.take k).length ≠ k then .error "literal: short universal character name"
+          else if !ucnOk v then
+            .error "literal: a universal character name for a character it may not name \
+              (C17 6.4.3p2)"
+          else (decodeUnits n (r.drop k)).map ((false, v) :: ·)
         | none => .error "literal: bad universal character name"
       else
         let ds := (c :: r).take 3 |>.takeWhile fun d => (digitVal 8 d).isSome
         match digitsVal 8 ds with
         | some v => if ds.isEmpty then .error s!"literal: unknown escape sequence \\{c}"
-            else (decodeChars n ((c :: r).drop ds.length)).map (v :: ·)
+            else (decodeUnits n ((c :: r).drop ds.length)).map ((true, v) :: ·)
         | none => .error "literal: bad octal escape"
-  | n + 1, c :: r => (decodeChars n r).map (c.toNat :: ·)
+  | n + 1, c :: r => (decodeUnits n r).map ((false, c.toNat) :: ·)
+
+/-- The values of the c-chars or s-chars between the quotes: the code
+point of each character, the value of each numeric escape sequence. -/
+def decodeChars (n : Nat) (s : List Char) : Except String (List Nat) :=
+  (decodeUnits n s).map (·.map (·.2))
 
 /-- A character constant (§6.4.4.4): its prefix (`""`, `"L"`, `"u"` or
-`"U"`) and the values of its c-chars. -/
-def charConst (s : List Char) : Except String (String × List Nat) :=
+`"U"`) and its c-chars, decoded (`decodeUnits`). -/
+def charUnits (s : List Char) : Except String (String × List (Bool × Nat)) :=
   let (pre, r) : String × List Char := match s with
     | 'L' :: r => ("L", r) | 'u' :: r => ("u", r) | 'U' :: r => ("U", r) | r => ("", r)
   match r with
   | '\'' :: body =>
     if body.getLast? = some '\'' then
-      (decodeChars (body.length + 1) body.dropLast).map (pre, ·)
+      (decodeUnits (body.length + 1) body.dropLast).map (pre, ·)
     else .error "literal: bad character constant"
   | _ => .error "literal: bad character constant"
+
+/-- A character constant (§6.4.4.4): its prefix and the values of its
+c-chars. -/
+def charConst (s : List Char) : Except String (String × List Nat) :=
+  (charUnits s).map fun (pre, us) => (pre, us.map (·.2))
+
+/-- A string literal (§6.4.5): its encoding prefix (`""`, `"u8"`, `"u"`,
+`"U"` or `"L"`) and its s-chars, decoded (`decodeUnits`). -/
+def stringUnits (s : List Char) : Except String (String × List (Bool × Nat)) :=
+  let (pre, r) : String × List Char := match s with
+    | 'u' :: '8' :: r => ("u8", r)
+    | 'L' :: r => ("L", r) | 'u' :: r => ("u", r) | 'U' :: r => ("U", r) | r => ("", r)
+  match r with
+  | '"' :: body =>
+    if body.getLast? = some '"' then
+      (decodeUnits (body.length + 1) body.dropLast).map (pre, ·)
+    else .error "literal: bad string literal"
+  | _ => .error "literal: bad string literal"
 
 end safecc.Front

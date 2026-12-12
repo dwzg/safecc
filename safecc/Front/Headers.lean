@@ -23,8 +23,12 @@ they agree with the implementation-defined values the semantics uses
 * `<float.h>` describes IEEE 754 binary32, binary64 and binary128 for
   `float`, `double` and `long double` (RISC-V psABI), with the limits as
   hexadecimal floating constants (§5.2.4.2.2).
-* `<stdarg.h>` and `offsetof` expand to built-ins (`__builtin_va_arg`,
-  `__builtin_offsetof`) that the elaborator will provide.
+* `offsetof(type, member)` (§7.19p3) expands to
+  `((size_t)&((type *)0)->member)`, which is in the grammar of
+  expressions; the elaborator has to take it as an integer constant
+  expression (§6.6p10 allows other forms of constant expressions).
+* `<stdarg.h>` expands to built-ins (`__builtin_va_arg` and the like)
+  that are not in the grammar: they are not parsed yet.
 -/
 
 namespace safecc.Front
@@ -119,7 +123,7 @@ def stddefH (dm : DataModel) : String :=
      "typedef struct { _Alignas(16) long long __safecc_max_align; } max_align_t;",
      "typedef int wchar_t;",
      "#define NULL ((void *)0)",
-     "#define offsetof(type, member) __builtin_offsetof(type, member)"]
+     "#define offsetof(type, member) ((size_t)&((type *)0)->member)"]
 
 /-- `<stdbool.h>` (§7.18). -/
 def stdboolH : String :=

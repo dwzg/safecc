@@ -29,7 +29,11 @@ has:
   splices, preprocessing tokens), proved to produce the longest tokens of
   the grammar of §6.4 (`safecc --lex FILE`), and phase 4, the
   preprocessor, with the freestanding headers built in (`safecc -E FILE`;
-  tested against clang, not yet proved).
+  tested against clang, not yet proved); phases 5 to 7, the tokens with
+  the values and types of their constants (`safecc --tokens FILE`); and
+  the parser, proved sound against a table of the grammar of C17
+  Annex A.2 (`safecc --parse FILE`, `parse_sound`). The elaborator, from
+  syntax trees to the core language, is next.
 
 The interpreter is differentially tested against gcc and clang, and the
 passes against the interpreter on that corpus, on RV64 and RV32. The
