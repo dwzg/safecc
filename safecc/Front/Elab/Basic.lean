@@ -127,6 +127,10 @@ structure St where
   blocks : List (List (Ident × CType)) := []
   labels : List String := []
   gotos : List String := []
+  /-- In a function with a variable number of arguments: the parameter
+  that points to the block of arguments, its type, and the slot of the
+  first argument after the named ones (`blockPtr`). -/
+  va : Option (Ident × CType × Nat) := none
   /-- How many loops are around the current point, inside the innermost
   `switch` or the function; and for each `switch` around it, innermost
   first: the promoted type of its expression, the values of its `case`

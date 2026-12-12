@@ -20,8 +20,8 @@ Not supported yet (an error says so): floating-point values (the types
 can be named: objects of them have a size, an alignment and no value that
 an expression could use), complex types, volatile bit-fields, flexible
 array members, the value of a structure with a volatile member as a whole,
-variably modified types, functions with a variable number of arguments or
-without a prototype (`()` declares no parameters), volatile objects that
+variably modified types, functions without a prototype (`()` declares no
+parameters), volatile objects that
 are not of integer type, and `_Alignas`, `_Atomic` and `_Thread_local`.
 
 Implementation-defined: an enumerated type is compatible with `int`
@@ -336,7 +336,6 @@ def elabDirect : Nat → QType → Ast.DirectDecl → E DeclInfo
         pure v.toNat : E Nat)
     elabDirect n { t with ty := .array t.ty len } d
   | n + 1, t, .func d ps variadic => do
-    if variadic then err "functions with a variable number of arguments are not supported"
     if isFunc t.ty then err "a function that returns a function (C17 6.7.6.3p1)"
     match t.ty with
     | .array .. => err "a function that returns an array (C17 6.7.6.3p1)"
@@ -351,7 +350,7 @@ def elabDirect : Nat → QType → Ast.DirectDecl → E DeclInfo
       | _ => false
     if isFloat t.ty || params.any (fun (_, pt) => isFloat pt.ty) then
       err "functions with floating-point parameters or results are not supported"
-    let fty : CType := .function t.ty (params.map (·.2.ty)) false
+    let fty : CType := .function t.ty (params.map (·.2.ty)) variadic
     let r ← elabDirect n { ty := fty } d
     return if Parse.isJustName d then { r with params := some params } else r
 
@@ -385,6 +384,16 @@ def elabExpr : Nat → Ast.Expr → E EV
   | n + 1, e => do
     let dm := (← get).dm
     match e with
+    | .ident "__safecc_va_start" =>
+      -- what `va_start` of `<stdarg.h>` assigns (§7.16.1.4): the address of
+      -- the first argument after the named ones, in the block of arguments
+      match (← get).va with
+      | some (bp, bt, off) =>
+        let base : Expr := .cast bt slotPtr (.load bt (.var bp))
+        return { e := if off == 0 then base
+                   else .ptrAdd (.int .ullong) base (.intConst (ptrdiffKind dm) off),
+                 t := slotPtr }
+      | none => err "va_start in a function without a variable number of arguments (C17 7.16.1.4)"
     | .ident x =>
       match ← lookupId x with
       | some (.var core t static) =>
@@ -419,9 +428,39 @@ def elabExpr : Nat → Ast.Expr → E EV
     | .call f args =>
       let f ← rval (← elabExpr n f)
       match f.t with
-      | .pointer _ (.function r ps false) =>
-        let as ← elabArgs n args ps 1
-        return { e := .call (.function r ps false) f.e as, t := r }
+      | .pointer _ (.function r ps variadic) =>
+        if args.length < ps.length then
+          err "a call with the wrong number of arguments (C17 6.5.2.2p2)"
+        let named ← elabArgs n (args.take ps.length) ps 1
+        -- the arguments after the named ones get the default argument
+        -- promotions (§6.5.2.2p7)
+        let mut extra : List (CType × Expr) := []
+        for a in args.drop ps.length do
+          if !variadic then err "a call with the wrong number of arguments (C17 6.5.2.2p2)"
+          let v ← rval (← elabExpr n a)
+          match v.t with
+          | .int k => extra := extra ++ [(.int (dm.promote k), toKind (dm.promote k) v)]
+          | .pointer .. | .composite .. => extra := extra ++ [(v.t, v.e)]
+          | t => err s!"an argument of type {t}"
+        let cty := coreFunType r ps variadic
+        if !hasBlock ps variadic then return { e := .call cty f.e named, t := r }
+        -- the arguments that are not passed in registers go into a block
+        -- of the caller (`Passing arguments`)
+        let k := regParams ps variadic
+        let inBlock := (ps.drop k).zip (named.drop k) ++ extra
+        let bt := blockPtr ps variadic
+        if inBlock.isEmpty then
+          return { e := .call cty f.e (named.take k ++ [.nullPtr bt]), t := r }
+        let mut total := 0
+        let mut placed : List (Nat × CType × Expr) := []
+        for (t, e) in inBlock do
+          placed := placed ++ [(total, t, e)]
+          total := total + (← slotsOf t)
+        let blk ← tempVar (.array (.int .ullong) total)
+        let base : Expr := .decay (.var blk)
+        let stores := placed.map fun (off, t, e) => Expr.assign t (slotLv dm t base off) e
+        let call : Expr := .call cty f.e (named.take k ++ [.cast slotPtr bt base])
+        return { e := stores.foldr (fun st acc => Expr.comma st acc) call, t := r }
       | t => err s!"a call of an expression of type {t}, not a function (C17 6.5.2.2p1)"
     | .member e arrow f =>
       let v ← (if arrow then do derefEV (← rval (← elabExpr n e)) else elabExpr n e : E EV)

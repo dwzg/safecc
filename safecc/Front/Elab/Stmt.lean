@@ -372,7 +372,8 @@ def elabFun (specs : List Ast.Spec) (d : Ast.Declarator) (body : List Ast.BlockI
   | some k => err s!"the storage-class specifier '{k}' in a function definition (C17 6.9.1p4)"
   let di ← elabDeclarator fuel info.ty d
   let some x := di.name | err "a function definition without a name"
-  let (.function ret _ _) := di.ty.ty | err s!"'{x}' is defined with a body but is not a function"
+  let (.function ret cps variadic) := di.ty.ty
+    | err s!"'{x}' is defined with a body but is not a function"
   let some params := di.params
     | err s!"the function '{x}' gets its type from a typedef (C17 6.9.1p2)"
   match ret with
@@ -385,17 +386,38 @@ def elabFun (specs : List Ast.Spec) (d : Ast.Declarator) (body : List Ast.BlockI
   bindId x (.func x di.ty.ty)
   modify fun s => { s with fname := x, ret := ret, used := itemsExterns body, blocks := [[]],
                            labels := [],
-                           gotos := [], loops := 0, switches := [] }
+                           gotos := [], loops := 0, switches := [], va := none }
+  let dm := (← get).dm
   let (ps, stmts) ← inScope do
+    -- The first parameters are those of the core function. The others
+    -- are objects of its outermost block, which get their values from
+    -- the block of arguments (`blockPtr`) at the start.
+    let k := regParams cps variadic
     let mut ps : List (Ident × CType) := []
+    let mut rest : List (Ident × CType) := []
     for (name, t) in params do
       let some p := name | err "a parameter without a name in a function definition (C17 6.9.1p5)"
       if !(← isComplete t.ty) then err s!"the parameter '{p}' has the incomplete type {t.ty}"
       checkFree p
       let c ← localName p
       bindId p (.var c t false)
-      ps := ps ++ [(c, t.ty)]
-    return (ps, ← elabItems fuel body)
+      if ps.length < k then ps := ps ++ [(c, t.ty)] else rest := rest ++ [(c, t.ty)]
+    let mut copies : List Stmt := []
+    if hasBlock cps variadic then
+      let bp ← localName "args"
+      let bt := blockPtr cps variadic
+      ps := ps ++ [(bp, bt)]
+      let mut off := 0
+      for (c, t) in rest do
+        copies := copies ++ [.expr (.assign t (.var c)
+          (.load t (slotLv dm t (.cast bt slotPtr (.load bt (.var bp))) off)))]
+        off := off + (← slotsOf t)
+      modify fun s =>
+        { s with va := if variadic then some (bp, bt, off) else none,
+                 blocks := match s.blocks with
+                   | b :: bs => (b ++ rest) :: bs
+                   | [] => [rest] }
+    return (ps, copies ++ (← elabItems fuel body))
   let s ← get
   for l in s.gotos do
     if !s.labels.contains l then err s!"goto to the label '{l}', which is not defined (C17 6.8.6.1p1)"

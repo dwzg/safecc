@@ -553,6 +553,18 @@ and the checks were written for this project. gcc and clang serve only
 as test oracles, on the programs of `tests/Run`.
 - **Added:** 2026-12-12.
 
+## Arguments in a block (`safecc/Front/Elab/Conv.lean`, `Expr.lean`, `Stmt.lean`; `<stdarg.h>` in `Headers.lean`)
+
+Passing the arguments after the seventh, and those of a variable argument
+list, in an array of the caller whose address is one more argument, and
+`va_list` as a pointer into that array, were written for this project from
+C17 §6.5.2.2, §6.7.6.3 and §7.16 (what `va_start`, `va_arg`, `va_copy` and
+`va_end` have to do; the default argument promotions). It is not the
+convention of the RISC-V ELF psABI, and no other compiler's `<stdarg.h>`
+was read for it. gcc and clang were used as test oracles on the programs
+of `tests/Run`.
+- **Added:** 2026-12-12.
+
 ## Bit-fields (`safecc/Front/Elab/Conv.lean`, `Expr.lean`, `Init.lean`; `CompositeDef.align`)
 
 The layout of bit-fields is the rule of the System V ABI (the generic

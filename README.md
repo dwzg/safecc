@@ -36,9 +36,9 @@ repository has:
   Annex A.2 (`safecc --parse FILE`, `parse_sound`);
 - the elaborator, from syntax trees to the core language, with every
   implicit conversion written out and the constraints of clause 6
-  checked (tested against gcc and clang, not proved; floating point,
-  variable argument lists and some more are not supported yet and are
-  rejected, with the line of the source);
+  checked (tested against gcc and clang, not proved; floating point
+  and some more are not supported yet and are rejected, with the line
+  of the source);
 - the compiler as one function from a core program to an ELF executable
   (`safecc.Compiler.compile`), with the theorem of the passes stated for
   it (`compile_correct`), and the driver: `safecc FILE -o OUT` compiles a

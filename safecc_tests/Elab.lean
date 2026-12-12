@@ -327,11 +327,89 @@ def body (src : String) : String :=
 #guard rejects (mainOf "return 0;" "struct s { int : 3; };") "has no named member (C17 6.7.2.1p8)"
 #guard rejects (mainOf "return v.b;" "struct s { volatile int b : 3; } v;") "volatile bit-fields are not supported"
 
+/-! ## Variable arguments and more than eight parameters (§6.5.2.2, §7.16) -/
+
+/-- A source text after `<stdarg.h>`. -/
+def va (src : String) : String := "#include <stdarg.h>\n" ++ src
+
+def sumSrc : String :=
+  "int sum(int n, ...) { va_list ap; int s = 0; va_start(ap, n); \
+   while (n--) s += va_arg(ap, int); va_end(ap); return s; } "
+
+#guard run (va (mainOf "return sum(0) + sum(1, 5) + sum(4, 1, 2, 3, 4);" sumSrc)) = "exit 15"
+#guard run (va (mainOf "return sum(2, 1, 2);" sumSrc)) Target.rv32 = "exit 3"
+-- nine arguments after the named one: all are in the block of arguments
+#guard run (va (mainOf "return sum(9, 1, 2, 3, 4, 5, 6, 7, 8, 9);" sumSrc)) = "exit 45"
+-- the default argument promotions (§6.5.2.2p6): char and short arrive as int
+#guard run (va (mainOf "signed char c = -3; unsigned short h = 65535; _Bool b = 1; \
+                        return sum(3, c, h, b) == 65533;" sumSrc)) = "exit 1"
+-- a call through a pointer, and an argument that is itself such a call
+#guard run (va (mainOf "int (*p)(int, ...) = sum; return p(2, sum(1, 4), p(2, 1, 2));" sumSrc))
+  = "exit 7"
+-- pointers, long long and structures as arguments; va_copy
+#guard run (va (mainOf "struct s v = { 1, 2 }; int i = 4; return f(0, &i, 8LL, v);"
+  "struct s { char a; long long b; }; \
+   int f(int n, ...) { va_list ap, aq; va_start(ap, n); va_copy(aq, ap); \
+     int *p = va_arg(ap, int *); long long l = va_arg(ap, long long); \
+     struct s v = va_arg(ap, struct s); va_end(ap); \
+     n = *va_arg(aq, int *); va_end(aq); return *p + (int)l + v.a + (int)v.b + n; }")) = "exit 19"
+-- the list goes on in another function (§7.16p3)
+#guard run (va (mainOf "return f(0, 4, 2);"
+  "int g(va_list *ap) { return va_arg(*ap, int); } \
+   int f(int n, ...) { va_list ap; va_start(ap, n); n = g(&ap); n = 10 * n + g(&ap); \
+     va_end(ap); return n; }")) = "exit 42"
+-- more named parameters than registers, then variable arguments
+#guard run (va (mainOf "return f(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11);"
+  "int f(int a, int b, int c, int d, int e, int g, int h, int i, int j, ...) { \
+     va_list ap; va_start(ap, j); int x = va_arg(ap, int); int y = va_arg(ap, int); \
+     va_end(ap); return a + i + j + x * y; }")) = "exit 128"
+-- va_arg without a next argument, and with another type (§7.16.1.1p2)
+#guard run (va (mainOf "return sum(2, 1);" sumSrc)) = "UB outOfBounds"
+#guard run (va (mainOf "return sum(1);" sumSrc)) = "UB arithNoObject"
+#guard run (va (mainOf "return f(0, 1);"
+  "int f(int n, ...) { va_list ap; va_start(ap, n); long l = va_arg(ap, long); \
+     va_end(ap); return (int)l; }")) = "UB uninitialized"
+#guard rejects (va (mainOf "return 0;" "int f(int n) { va_list ap; va_start(ap, n); return n; }"))
+  "va_start in a function without a variable number of arguments (C17 7.16.1.4)"
+#guard rejects (mainOf "return f();" "int f(int n, ...) { return n; }")
+  "wrong number of arguments (C17 6.5.2.2p2)"
+#guard rejects (mainOf "return 0;" "int f(int n, ...); int f(int n) { return n; }")
+  "is declared with the types"
+#guard rejects (mainOf "int (*p)(int) = f; return p(0);" "int f(int n, ...) { return n; }")
+  "are not compatible (C17 6.5.16.1p1)"
+
+/-- A function of nine `int` parameters that gives the weighted sum. -/
+def nineSrc : String :=
+  "int f(int a, int b, int c, int d, int e, int g, int h, int i, int j) { \
+     return a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * g + 7 * h + 8 * i + 9 * j; } "
+
+#guard val "return f(1, 1, 1, 1, 1, 1, 1, 1, 1) + f(0, 0, 0, 0, 0, 0, 0, 1, 2);" nineSrc = "exit 71"
+#guard val "return f(0, 0, 0, 0, 0, 0, 0, 1, 2);" nineSrc Target.rv32 = "exit 26"
+-- parameters in the block are objects of the function (§6.9.1p9)
+#guard val "return f(1, 2, 3, 4, 5, 6, 7, 8, 9, 10);"
+  "int f(int a, int b, int c, int d, int e, int g, int h, int i, int j, int k) { \
+     int *p = &k; *p += j; i = 3; return k + i + h; }" = "exit 29"
+-- structures among them, by value: the caller's object does not change
+#guard val "struct s v = { 1, { 2, 3, 4 } }; int r = f(0, 0, 0, 0, 0, 0, 0, 0, v, 5); \
+            return r + v.a;"
+  "struct s { char a; int b[3]; }; \
+   int f(int a, int b, int c, int d, int e, int g, int h, int i, struct s v, int k) { \
+     v.a = 9; return v.a + v.b[2] + k; }" = "exit 19"
+#guard rejects (mainOf "return f(1, 2, 3, 4, 5, 6, 7, 8);" nineSrc)
+  "wrong number of arguments (C17 6.5.2.2p2)"
+-- functions whose types differ only in the block keep different types
+-- in the core language (§6.5.2.2p9)
+#guard val "int (*p)(int, int, int, int, int, int, int, int, long) = \
+              (int (*)(int, int, int, int, int, int, int, int, long))f; \
+            return p(1, 2, 3, 4, 5, 6, 7, 8, 9);" nineSrc = "UB callMismatch"
+#guard val "int (*p)(int, int, int, int, int, int, int, ...) = \
+              (int (*)(int, int, int, int, int, int, int, ...))f; \
+            return p(1, 2, 3, 4, 5, 6, 7, 8, 9);" nineSrc = "UB callMismatch"
+
 /-! ## Not supported yet: an error, never a wrong program -/
 
 #guard rejects (mainOf "double d = 1.5; return 0;") "floating constants are not supported"
 #guard rejects (mainOf "int n = 2; int a[n]; return 0;") "variable length arrays are not supported"
-#guard rejects "int f(int x, ...); int main(void) { return 0; }" "variable number of arguments"
 -- floating types can be named: they have a size and an alignment
 #guard val "return sizeof(double) + sizeof(float) + _Alignof(long double);" = "exit 28"
 

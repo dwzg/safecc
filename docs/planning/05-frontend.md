@@ -67,8 +67,6 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      `safecc_tests/Preprocess.lean`.
    - *Not done.*
      - `_Pragma` (§6.10.9).
-     - `<stdarg.h>` names `__builtin_va_*`, which the parser and the
-       elaborator do not know yet.
      - Speed: the lexer runs on derivatives without caching, about
        0.6 MB of text a second.
    - *To prove.* Nothing about the preprocessor is proved yet: it ends
@@ -149,8 +147,7 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
    - *Not accepted yet.* `_Atomic ( type-name )` (§6.7.2.4), `static`
      and `*` in array declarators
      (§6.7.6.2), identifier lists and declaration lists (functions
-     without a prototype, §6.7.6.3, §6.9.1; `()` is accepted), and the
-     built-ins of `<stdarg.h>`, which are not in the grammar.
+     without a prototype, §6.7.6.3, §6.9.1; `()` is accepted).
    - *Headers.* `offsetof` is now `((size_t)&((type *)0)->member)`,
      which is in the grammar; the elaborator has to take it as an
      integer constant expression (§6.6p10).
@@ -237,12 +234,43 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      - Bit-fields of more than 32 bits use 64-bit arithmetic, which the
        back end does not have on RV32 yet. Volatile bit-fields are not
        supported.
+   - *Arguments* (§6.5.2.2, §6.7.6.3p9, §7.16; `Conv.lean`, "Passing
+     arguments"). The core language and the back end pass at most eight
+     arguments, in registers. The elaborator gives a function with more
+     parameters, or with a variable number of arguments, seven of them
+     and one more: a pointer to a *block*, an array of 8-byte slots that
+     is an object of the caller (of the block the call is in). The
+     caller stores the other arguments there, each in the slots its size
+     needs, the arguments after the named ones after their default
+     argument promotions (§6.5.2.2p7); the function copies the named
+     ones into objects of its own at its start.
+     - `<stdarg.h>`: `va_list` is a pointer to a slot. `va_start`
+       assigns the address of the first slot after the named
+       parameters, which the elaborator knows as `__safecc_va_start`;
+       `va_arg` steps over the slots of its type and reads the argument
+       there; `va_copy` is an assignment; `va_end` does nothing.
+     - The pointer to the block points to a structure without content
+       whose tag gives the types of the parameters in the block. So two
+       functions whose types are not compatible keep different types in
+       the core language, and the interpreter reports a call through a
+       pointer of the wrong type (§6.5.2.2p9) as before.
+     - This is not the calling convention of the psABI: it cannot be
+       seen while a program is one translation unit and nothing is
+       linked to it that safecc did not compile. It has to change with
+       separate compilation (phase 6).
+     - The interpreter reports `va_arg` without a next argument (the
+       block ends, or there is none) and with a type larger than the
+       argument's (bytes without a value). Open: it does not report
+       `va_arg` with a smaller type than the argument's (it gives the
+       low bytes), a second argument of `va_start` that is not the last
+       parameter (§7.16.1.4p4), or a `va_list` used after its function
+       returned while the block of the caller still lives.
    - *Not supported yet*, each an error and never a wrong program:
      floating-point values (the types can be named, for `sizeof` and
      `max_align_t`), complex types, flexible array members,
-     variable length arrays, functions with a variable number of
-     arguments or without a prototype, the value as a whole of a
-     structure with a volatile member, volatile objects that are not
+     variable length arrays, functions without a prototype, the value
+     as a whole of a structure with a volatile member, volatile objects
+     that are not
      integers, `_Alignas`, `_Atomic`, `_Thread_local` and character
      constants of several characters. An enumerated type is `int`
      (§6.7.2.2p4).
@@ -307,7 +335,9 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
 5. Lines in messages, compound literals, generic selections, anonymous
    structures and unions, declarations in a block with `extern`,
    bit-fields. Done.
-6. Next: the parts of the language listed as not supported, variable
-   argument lists first; the corpus of `tests/Difftest` as
-   C source; the open proofs of phase 4; the speed of the interpreter
-   and of the linker.
+6. Functions with a variable number of arguments and `<stdarg.h>`;
+   more than eight parameters. Done.
+7. Next: 64-bit integers on RV32 (back end), floating point, the other
+   parts of the language listed as not supported; the corpus of
+   `tests/Difftest` as C source; the open proofs of phase 4; the speed
+   of the interpreter.

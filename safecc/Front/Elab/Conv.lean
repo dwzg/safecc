@@ -404,6 +404,57 @@ def selectMember (v : EV) (f : String) : E EV := do
     return v
   | t => err s!"a member of an expression of type {t}, not a structure or union (C17 6.5.2.3p1)"
 
+/-! ## Passing arguments
+
+The core language and the compiler pass at most eight arguments, in
+registers. A function with more parameters, or with a variable number of
+arguments (§6.7.6.3p9), gets its first seven arguments so and the others
+in a block: an array of 8-byte slots in an object of the caller, whose
+address is the eighth argument. An argument takes the slots its size
+needs. This is not the calling convention of the psABI, which matters
+only once code that safecc did not compile is linked with the program. -/
+
+/-- The type of a pointer to a slot of a block of arguments: `va_list` in
+`<stdarg.h>`. -/
+def slotPtr : CType := .pointer {} (.int .ullong)
+
+/-- How many of the parameters `ps` of a function are parameters of the
+core function: all of up to eight, or seven and a block for the others
+and for the arguments after them (`variadic`). -/
+def regParams (ps : List CType) (variadic : Bool) : Nat :=
+  if !variadic && ps.length ≤ 8 then ps.length else 7
+
+/-- Whether a function takes a block of arguments. -/
+def hasBlock (ps : List CType) (variadic : Bool) : Bool := variadic || ps.length > 8
+
+/-- The type of the parameter that points to the block of arguments: a
+pointer to a structure without content whose tag, which no program can
+write, gives the types of the parameters in the block and says whether
+more arguments follow. So functions whose types are not compatible keep
+types that differ in the core language, and a call through a pointer of
+the wrong type stays the undefined behaviour that the interpreter reports
+(§6.5.2.2p9). -/
+def blockPtr (ps : List CType) (variadic : Bool) : CType :=
+  .pointer {} (.composite .struct
+    (".args(" ++ ", ".intercalate ((ps.drop 7).map toString ++ if variadic then ["..."] else [])
+      ++ ")"))
+
+/-- The type of the core function for a function type of the source. -/
+def coreFunType (r : CType) (ps : List CType) (variadic : Bool) : CType :=
+  .function r
+    (ps.take (regParams ps variadic) ++ if hasBlock ps variadic then [blockPtr ps variadic] else [])
+    false
+
+/-- The slots an argument of type `t` takes in a block. -/
+def slotsOf (t : CType) : E Nat := do return ((← sizeOf t) + 7) / 8
+
+/-- The object of type `t` at slot `off` of the block whose first slot
+`base` points to. -/
+def slotLv (dm : DataModel) (t : CType) (base : Expr) (off : Nat) : Expr :=
+  let p : Expr := if off == 0 then base
+    else .ptrAdd (.int .ullong) base (.intConst (ptrdiffKind dm) off)
+  .deref (if t == .int .ullong then p else .cast slotPtr (.pointer {} t) p)
+
 /-- The parameter type for a declared type (§6.7.6.3p7–p8): an array
 becomes a pointer to its element, a function a pointer to it. -/
 def adjustParam (t : QType) : QType :=

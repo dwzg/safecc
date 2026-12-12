@@ -371,7 +371,8 @@ one per activation; only stack slots belong to an activation.
   overwritten before it is read, whatever locations the arguments are in.
   The callee reads its parameters from the argument registers at entry.
   More than eight arguments (the psABI passes the rest on the stack) are
-  refused for now.
+  refused; the front end does not produce such calls (it passes the
+  other arguments in a block of the caller, 05-frontend, "Arguments").
 - **Callee-saved registers.** In `Loc` a call keeps every callee-saved
   register and slot of the caller by definition. In `Abi` nothing does:
   each function copies the registers among `s0`–`s11` that it mentions to

@@ -250,7 +250,9 @@ conformance:
   members of character type and shifts and masks (05-frontend, stage 5),
   for which a structure or union type has a least alignment
   (`CompositeDef.align`, since 2026-12-12);
-- variadic functions;
+- variadic functions in the core language: the front end elaborates
+  them, and functions with more than eight parameters, to functions that
+  take a pointer to a block of arguments (05-frontend, "Arguments");
 - `const`-object write detection for automatic objects;
 - `volatile` objects of non-integer type, and environment writes to
   ordinary volatile objects;

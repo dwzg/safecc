@@ -27,8 +27,11 @@ they agree with the implementation-defined values the semantics uses
   `((size_t)&((type *)0)->member)`, which is in the grammar of
   expressions; the elaborator has to take it as an integer constant
   expression (§6.6p10 allows other forms of constant expressions).
-* `<stdarg.h>` expands to built-ins (`__builtin_va_arg` and the like)
-  that are not in the grammar: they are not parsed yet.
+* `<stdarg.h>` (§7.16): the arguments after the named ones are in a block
+  of 8-byte slots (`safecc.Front.Elab.slotPtr`), and a `va_list` points
+  to the next one. `va_start` assigns the address of the first, which the
+  elaborator knows as `__safecc_va_start`; `va_arg` steps over the slots
+  of its type and reads the argument there.
 -/
 
 namespace safecc.Front
@@ -150,11 +153,11 @@ def iso646H : String :=
 /-- `<stdarg.h>` (§7.16). -/
 def stdargH : String :=
   mkHeader "__SAFECC_STDARG_H"
-    ["typedef __builtin_va_list va_list;",
-     "#define va_start(ap, parmN) __builtin_va_start(ap, parmN)",
-     "#define va_arg(ap, type) __builtin_va_arg(ap, type)",
-     "#define va_copy(dest, src) __builtin_va_copy(dest, src)",
-     "#define va_end(ap) __builtin_va_end(ap)"]
+    ["typedef unsigned long long *va_list;",
+     "#define va_start(ap, parmN) ((void)sizeof(parmN), (void)((ap) = __safecc_va_start))",
+     "#define va_arg(ap, type) (*(type *)(((ap) += (sizeof(type) + 7) / 8) - (sizeof(type) + 7) / 8))",
+     "#define va_copy(dest, src) ((void)((dest) = (src)))",
+     "#define va_end(ap) ((void)(ap))"]
 
 /-- `<float.h>` (§5.2.4.2.2) for IEEE 754 binary32, binary64 and binary128. -/
 def floatH : String :=
