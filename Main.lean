@@ -17,7 +17,9 @@ def usage : String :=
   "       safecc --tokens FILE [--target rv64|rv32]   (print the tokens, one a line)\n" ++
   "       safecc --parse FILE [--target rv64|rv32]   (print the derivation of each\n" ++
   "                                                   external declaration)\n" ++
-  "(no compilation of source files yet: the elaborator is being built)"
+  "       safecc --run FILE [--target rv64|rv32]   (run the program in the interpreter\n" ++
+  "                                                 of the C semantics)\n" ++
+  "       safecc FILE -o OUT [--target rv64|rv32]   (compile to an ELF executable)"
 
 def printTargetInfo (t : Target) : IO Unit := do
   let dm := t.dataModel
@@ -57,6 +59,36 @@ def parseFile (t : Target) (file : String) : IO UInt32 := do
     return 0
   | .error e => IO.eprintln s!"safecc: {file}: {e}"; return 1
 
+/-- Run the program of a file in the interpreter of the C semantics
+(`--run`): the exit status is `main`'s result (C17 §5.1.2.2.3). Undefined
+behaviour, and a run that does not finish, are reported with status 125. -/
+def runFile (t : Target) (file : String) : IO UInt32 := do
+  match ← Front.elabFile t readIfExists file (← IO.FS.readFile file) with
+  | .ok prog =>
+    match C.runProgram t prog (fuel := 100000000) with
+    | .ok v => return v.toNat.toUInt32
+    | .error (.ub u) =>
+      let name := ((reprStr u).splitOn ".").getLastD ""
+      IO.eprintln s!"safecc: {file}: undefined behaviour: {name} (C17 {u.clause})"; return 125
+    | .error .outOfFuel => IO.eprintln s!"safecc: {file}: the run did not finish"; return 125
+    | .error .outOfMemory => IO.eprintln s!"safecc: {file}: out of memory"; return 125
+    | .error (.stuck msg) => IO.eprintln s!"safecc: {file}: stuck: {msg}"; return 125
+  | .error e => IO.eprintln s!"safecc: {file}: {e}"; return 1
+
+/-- Compile a file to an ELF executable (`Compiler.compile`, which
+`Compiler.compile_correct` is about). -/
+def compileFile (t : Target) (file out : String) : IO UInt32 := do
+  match ← Front.elabFile t readIfExists file (← IO.FS.readFile file) with
+  | .ok prog =>
+    match Compiler.compile t prog with
+    | .ok o =>
+      IO.FS.writeBinFile out (ByteArray.mk o.file.toArray)
+      let rx : IO.AccessRight := { read := true, execution := true }
+      IO.setAccessRights out { user := { rx with write := true }, group := rx, other := rx }
+      return 0
+    | .error e => IO.eprintln s!"safecc: {file}: {e}"; return 1
+  | .error e => IO.eprintln s!"safecc: {file}: {e}"; return 1
+
 /-- Run `f` for the target named `n`. -/
 def withTarget (n : String) (f : Target → IO UInt32) : IO UInt32 :=
   match Target.byName? n with
@@ -86,6 +118,10 @@ def main (args : List String) : IO UInt32 := do
   | ["--tokens", file, "--target", n] => withTarget n (tokensFile · file)
   | ["--parse", file] => parseFile Target.rv64 file
   | ["--parse", file, "--target", n] => withTarget n (parseFile · file)
+  | ["--run", file] => runFile Target.rv64 file
+  | ["--run", file, "--target", n] => withTarget n (runFile · file)
+  | [file, "-o", out] => compileFile Target.rv64 file out
+  | [file, "-o", out, "--target", n] => withTarget n (compileFile · file out)
   | _ =>
     IO.eprintln usage
     return 2

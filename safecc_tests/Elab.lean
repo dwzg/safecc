@@ -1,0 +1,247 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.Front.Elab.Stmt
+import safecc.Compiler.Compile
+import safecc.C.Print
+
+/-!
+# Elaboration
+
+The elaborator (`safecc.Front.Elab`) on small translation units: the core
+program it gives for a source text, run in the interpreter of the
+semantics (`safecc.C.runProgram`), and the constraint violations it
+reports. `tests/Run` has longer programs, which `scripts/difftest-run.sh`
+also compiles with gcc and clang and runs as executables under qemu.
+
+The checks are on what the standard fixes: the types of expressions
+(through `sizeof`), the conversions, the meaning of initializers, scopes,
+and which programs are rejected with which clause.
+-/
+
+namespace ElabTests
+
+open safecc safecc.Front safecc.C
+
+/-- The core program of a source text. -/
+def core (src : String) (t : Target := Target.rv64) : Except String Program :=
+  Id.run (elabFile t (fun _ => (none : Option String)) "main.c" (src ++ "\n"))
+
+/-- What running a source text gives: `exit N`, `UB name`, or the error. -/
+def run (src : String) (t : Target := Target.rv64) : String :=
+  match core src t with
+  | .error e => s!"error: {e}"
+  | .ok prog =>
+    match runProgram t prog with
+    | .ok v => s!"exit {v}"
+    | .error (.ub u) => s!"UB {((reprStr u).splitOn ".").getLastD ""}"
+    | .error e => s!"stop: {reprStr e}"
+
+/-- `main` with the body `b`, after the declarations `pre`. -/
+def mainOf (b : String) (pre : String := "") : String := pre ++ " int main(void) { " ++ b ++ " }"
+
+/-- The exit status of `main` with body `b`. -/
+def val (b : String) (pre : String := "") (t : Target := Target.rv64) : String :=
+  run (mainOf b pre) t
+
+/-- Whether the program is rejected with a message that contains `frag`. -/
+def rejects (src frag : String) : Bool :=
+  match core src with
+  | .error e => (e.splitOn frag).length > 1
+  | .ok _ => false
+
+/-! ## The types of expressions (§6.3.1.1, §6.3.1.8, §6.4.4, §6.5) -/
+
+#guard val "return 1 + 2 * 3;" = "exit 7"
+#guard val "char c = 1; short s = 2; return sizeof(c + c) + sizeof(s + s) + sizeof(+c);" = "exit 12"
+#guard val "int i = 0; long l = 0; return sizeof(i + l);" = "exit 8"
+#guard val "int i = 0; long l = 0; return sizeof(i + l);" "" Target.rv32 = "exit 4"
+#guard val "return sizeof(void *) + sizeof(long) + sizeof(long long);" = "exit 24"
+#guard val "return sizeof(void *) + sizeof(long) + sizeof(long long);" "" Target.rv32 = "exit 16"
+#guard val "return sizeof 'a' + sizeof 1u + sizeof 1l + sizeof 1ll;" = "exit 24"
+-- §6.4.4.1p5: the first type of the list that represents the value
+#guard val "return sizeof 2147483647 + sizeof 2147483648 + sizeof 0x80000000;" = "exit 16"
+#guard val "return sizeof 2147483648;" "" Target.rv32 = "exit 8"
+#guard val "unsigned char c = 200; return (c + c) / 4;" = "exit 100"
+#guard val "unsigned char c = 200; c += c; return c;" = "exit 144"
+#guard val "int i = -1; unsigned u = 1; return (i < u) + 2 * (i < 1);" = "exit 2"
+#guard val "unsigned u = 0; return u - 1 == 4294967295u;" = "exit 1"
+#guard val "return (1 ? -1 : 1u) > 0;" = "exit 1"
+#guard val "_Bool b = 256; return b + (_Bool)0.5f;" = "error: in function 'main': floating constants are not supported"
+#guard val "_Bool b = 256; int x = 0; _Bool p = &x; return b + p;" = "exit 2"
+#guard val "return (unsigned char)300 + (signed char)200 + 100;" = "exit 88"
+#guard val "return -7 / 2 + 10 + (-7 % 2 + 10) * 16;" = "exit 151"
+#guard val "return (1 << 3) + (256 >> 4) + (5 & 3) + (5 | 3) * 2 + (5 ^ 3);" = "exit 45"
+#guard val "int x = 5; int a = x++; int b = ++x; int c = x--; return a + b * 2 + c * 3 + x * 4;" =
+  "exit 64"
+#guard val "int a, b; a = (b = 3, b + 1); return a * 10 + b;" = "exit 43"
+#guard val "int a = 0; return (0 && (a = 1)) + (1 || (a = 2)) + a;" = "exit 1"
+#guard val "int a = 0; return sizeof(a = 5) + a;" = "exit 4"
+
+/-! ## Pointers and arrays (§6.3.2.1, §6.5.2.1, §6.5.3.2, §6.5.6) -/
+
+#guard val "int a[4] = {1, 2, 3, 4}; int *p = a; return *(p + 2) + p[1] + 3[a] + (&a[3] - p);" = "exit 12"
+#guard val "int a[4]; return sizeof a / sizeof a[0] + sizeof(&a[0] - a);" = "exit 12"
+#guard val "int a[4]; return sizeof(&a[0] - a);" "" Target.rv32 = "exit 4"
+#guard val "int a[2][3] = {{1, 2, 3}, {4, 5, 6}}; int (*r)[3] = a + 1; return (*r)[1] * 10 + a[0][2];" =
+  "exit 53"
+#guard val "const char *s = \"abc\"; return s[1] + sizeof \"abc\" + *\"x\";" = "exit 222"
+#guard val "return f(3) + (*f)(4) + (&f)(5) + g(f, 6);"
+  "static int f(int x) { return x * 2; } static int g(int (*h)(int), int x) { return h(x); }" =
+  "exit 36"
+#guard val "int x = 1; int *p = &x, **q = &p; **q = 7; return x + (p == &x) + (q != 0);" = "exit 9"
+#guard val "int *p = 0; void *v = 0; char *c = (void *)0; return (p == 0) + (v == p) + !c;" = "exit 3"
+#guard val "int a[3] = {5, 6, 7}; int *p = a; p++; p += 1; return *p-- + *p;" = "exit 13"
+
+/-! ## Structures, unions and enumerations (§6.7.2) -/
+
+#guard val "struct p a = {1, 2}, b; b = a; b.x = 5; return a.x + b.x * 10 + b.y * 100;"
+  "struct p { int x, y; };" = "exit 251"
+#guard val "struct n b = {2, 0}, a = {1, &b}; return a.next->v + a.v * 10;"
+  "struct n { int v; struct n *next; };" = "exit 12"
+#guard val "return sizeof(struct s) + _Alignof(struct s);" "struct s { char c; int i; char d; };" =
+  "exit 16"
+#guard val "union u v; v.i = 0x0102; return v.c[0] + v.c[1] * 10 + sizeof v;"
+  "union u { int i; unsigned char c[4]; };" = "exit 16"
+#guard val "return f(g(3)).y;" "struct p { int x, y; }; static struct p g(int v) { struct p r = {v, v + 1}; return r; } \
+  static struct p f(struct p a) { a.y += a.x; return a; }" =
+  "error: in function 'main': a member of a structure value that is not an lvalue is not supported"
+#guard val "struct p r = f(g(3)); return r.y;" "struct p { int x, y; }; static struct p g(int v) { struct p r = {v, v + 1}; return r; } \
+  static struct p f(struct p a) { a.y += a.x; return a; }" = "exit 7"
+#guard val "enum e v = C; return A + B * 10 + v * 2 + sizeof v;" "enum e { A, B = 4, C };" = "exit 54"
+#guard val "return d.ctrl + d.data;" "struct dev { volatile int ctrl; const short data; }; static struct dev d = {10, 20};" =
+  "exit 30"
+
+/-! ## Initializers (§6.7.9) -/
+
+#guard val "return a[0] + a[1] + a[4] + sizeof a / sizeof a[0];" "static int a[] = {1, 2, [4] = 9};" = "exit 17"
+#guard val "int a[] = {1, 2, [4] = 9}; return a[0] + a[1] + a[3] + a[4] + sizeof a / sizeof a[0];" = "exit 17"
+#guard val "int a[2][2] = {1, 2, 3}; return a[0][1] * 10 + a[1][0] + a[1][1];" = "exit 23"
+#guard val "struct l v = {.b = {.y = 7}, 3}; return v.a.x + v.b.y + v.w;"
+  "struct p { int x, y; }; struct l { struct p a, b; int w; };" = "exit 10"
+#guard val "char s[] = \"ab\", t[2] = \"ab\", u[4] = \"ab\"; return sizeof s + sizeof t * 10 + u[2] + u[3];" =
+  "exit 23"
+#guard val "int a[3] = {[2] = 1, [0] = 2, [2] = 3}; return a[0] + a[1] + a[2];" = "exit 5"
+#guard val "return *p + q[1] + (r == &a[3]);"
+  "static int a[4] = {1, 2, 3, 4}; static int *p = &a[2], *q = a + 1, *r = a + 3;" = "exit 7"
+#guard val "return s[0][1] + s[1][0];" "static const char *s[] = {\"ab\", \"cd\"};" = "exit 197"
+#guard val "int n = 3; struct p a = {n, n + 1}, b = a; return b.x * b.y;" "struct p { int x, y; };" = "exit 12"
+#guard val "return x;" "static int x = {5};" = "exit 5"
+#guard val "return f() + f() + f();" "static int f(void) { static int n = 3; return n++; }" = "exit 12"
+
+/-! ## Statements and scopes (§6.8, §6.2.1) -/
+
+#guard val "int s = 0; for (int i = 0; i < 5; i++) { if (i == 3) continue; s += i; } return s;" = "exit 7"
+#guard val "int i = 0; do i += 3; while (i < 10); while (i) { if (i-- == 8) break; } return i;" = "exit 7"
+#guard val "return f(0) + f(1) * 10 + f(2) * 100;"
+  "static int f(int c) { switch (c) { case 0: c = 5; case 1: c++; break; default: c = 1; } return c; }" =
+  "exit 126"
+#guard val "int x = 1; { int x = 2; { int x = 3; } x += 10; } return x;" = "exit 1"
+#guard val "int r = 0; goto in; { int x; again: x = 2; r += x; in: if (r < 5) goto again; } return r;" = "exit 6"
+#guard val "T T = 3; return T + sizeof(T);" "typedef char T;" = "exit 4"
+#guard val "enum { A = 7 }; struct s { char c; } v; v.c = A; return v.c + sizeof(struct s);"
+  "enum { A = 1 }; struct s { int a, b; };" = "exit 8"
+#guard val "return x + y;" "int x; int x = 4; extern int y; int y; int y;" = "exit 4"
+
+/-! ## The core program -/
+
+/-- The body of `main` in the core program, printed as C. -/
+def body (src : String) : String :=
+  match core src with
+  | .ok prog =>
+    (prog.funs.find? (·.name == "main")).elim "" fun f =>
+      " ".intercalate (((Print.stmt 0 f.body).splitOn "\n").map
+        (fun l => String.ofList (l.toList.dropWhile (· == ' '))) |>.filter (· != ""))
+  | .error e => e
+
+-- §6.3.1.1p2: the operand of `+` is promoted, and the result converted back by the assignment
+#guard body "unsigned char c; int main(void) { c = c + 1; return 0; }" =
+  "{ (c = ((unsigned char)((((int)(c)) + ((int)1ULL))))); return ((int)0ULL); }"
+-- §6.3.1.8: the usual arithmetic conversions; §6.5.7p3: a shift promotes each operand
+#guard body "int i; unsigned u; long l; short s; int main(void) { l = i + u; l = s << i; return i < l; }" =
+  "{ (l = ((long)((((unsigned int)(i)) + u)))); (l = ((long)((((int)(s)) << i)))); \
+    return (((long)(i)) < l); }"
+-- §6.5.16.1: conversion as if by assignment, of arguments and results too
+#guard body "char c; static long f(short s) { return s; } int main(void) { c = f(c); return c; }" =
+  "{ (c = ((char)(((&f))(((short)(c)))))); return ((int)(c)); }"
+-- an object of an inner scope gets its own name; a static object and a string literal one
+-- that is no identifier
+#guard (core "int main(void) { int x = 1; { int x = 2; static int y; return x + y + *\"a\"; } }").toOption.map
+    (fun p => (p.globals.map (·.name), p.funs.map fun f => match f.body with
+      | .block ds _ => ds.map (·.1)
+      | _ => [])) ==
+  some (["main.y.1", ".str.1"], [["x"]])
+-- globals: read-only for const, and tentative definitions are zero-initialised
+#guard (core "const int k = 3; int t; extern int unused; static char s[] = \"hi\"; int main(void) { return k + t; }").toOption.map
+    (fun p => p.globals.map fun g => (g.name, g.readOnly, g.init.length)) ==
+  some [("k", true, 1), ("t", false, 0), ("s", false, 3)]
+
+/-! ## Undefined behaviour is that of the semantics -/
+
+#guard val "int x = 2147483647; return x + 1 > 0;" = "UB signedOverflow"
+#guard val "int a[2] = {1, 2}; return a[2];" = "UB outOfBounds"
+#guard val "int x; return x;" = "UB uninitialized"
+#guard val "int *p = 0; return *p;" = "UB invalidDeref"
+#guard val "char *s = \"abc\"; s[0] = 'x'; return 0;" = "UB writeReadOnly"
+#guard val "int z = 0; return 1 / z;" = "UB divByZero"
+
+/-! ## Constraint violations -/
+
+#guard rejects (mainOf "return x;") "'x' is not declared (C17 6.5.1p2)"
+#guard rejects (mainOf "const int k = 1; k = 2; return k;") "const-qualified type (C17 6.5.16p2)"
+#guard rejects (mainOf "int *p; p = 5; return 0;") "an integer is converted to the pointer type"
+#guard rejects (mainOf "int i; long *p = &i; return 0;") "are not compatible (C17 6.5.16.1p1)"
+#guard rejects (mainOf "const int k = 1; int *p = &k; return 0;") "discards qualifiers (C17 6.5.16.1p1)"
+#guard rejects (mainOf "void *v = 0; int (*g)(void) = v; return 0;") "are not compatible (C17 6.5.16.1p1)"
+#guard !rejects (mainOf "int (*g)(void) = (void *)0; return g == 0;") ""
+#guard rejects (mainOf "return f(1);" "static int f(int a, int b) { return a + b; }")
+  "wrong number of arguments (C17 6.5.2.2p2)"
+#guard rejects (mainOf "int x; long x; return 0;") "declared twice in a scope (C17 6.7p3)"
+#guard rejects "extern int x; long x; int main(void) { return 0; }" "(C17 6.7p4)"
+#guard rejects "int f(void) { return 1; } int f(void) { return 2; } int main(void) { return 0; }"
+  "defined twice (C17 6.9p3)"
+#guard rejects (mainOf "struct s v; return 0;" "struct s;") "incomplete type struct s (C17 6.7p7)"
+#guard rejects (mainOf "int a[2] = {1, 2, 3}; return 0;") "too many initializers (C17 6.7.9p2)"
+#guard rejects (mainOf "int a[][2] = {[0][5] = 1}; return 0;") "(C17 6.7.9p6)"
+#guard rejects "static int f(void) { return 1; } static int x = f(); int main(void) { return x; }"
+  "not a constant expression (C17 6.7.9p4)"
+#guard rejects (mainOf "switch (1) { case 1: case 2 - 1: ; } return 0;") "appears twice (C17 6.8.4.2p3)"
+#guard rejects (mainOf "break; return 0;") "(C17 6.8.6.3p1)"
+#guard rejects (mainOf "switch (1) { default: continue; } return 0;") "(C17 6.8.6.2p1)"
+#guard rejects (mainOf "goto l; return 0;") "is not defined (C17 6.8.6.1p1)"
+#guard rejects "_Static_assert(sizeof(int) == 3, \"three\"); int main(void) { return 0; }"
+  "static assertion failed: three"
+#guard rejects (mainOf "struct s v = {1}; v = v; return 0;" "struct s { const int x; };")
+  "has a const member (C17 6.5.16p2)"
+#guard rejects (mainOf "return f();" "int f(void);") "'f' is used but not defined"
+#guard rejects "int main(int argc, char **argv) { return 0; }" "int main(void)"
+#guard rejects "int f(void) { return 0; }" "no function 'main'"
+
+/-! ## Not supported yet: an error, never a wrong program -/
+
+#guard rejects (mainOf "double d = 1.5; return 0;") "floating constants are not supported"
+#guard rejects (mainOf "struct s v; return v.b;" "struct s { int b : 3; };") "bit-fields are not supported"
+#guard rejects (mainOf "int n = 2; int a[n]; return 0;") "variable length arrays are not supported"
+#guard rejects "int f(int x, ...); int main(void) { return 0; }" "variable number of arguments"
+#guard rejects (mainOf "return ((struct p){1, 2}).x;" "struct p { int x, y; };") "compound literals"
+#guard rejects (mainOf "extern int x; return x;") "in a block with extern is not supported"
+-- floating types can be named: they have a size and an alignment
+#guard val "return sizeof(double) + sizeof(float) + _Alignof(long double);" = "exit 28"
+
+/-! ## Compilation (`Compiler.compile`) -/
+
+/-- Whether a source text compiles to a file that starts as an ELF file
+does. -/
+def compiles (src : String) (t : Target) : Bool :=
+  match core src t with
+  | .ok prog =>
+    match Compiler.compile t prog with
+    | .ok o => o.file.take 4 == [0x7f, 0x45, 0x4c, 0x46]
+    | .error _ => false
+  | .error _ => false
+
+#guard compiles "static int f(int n) { return n <= 1 ? 1 : n * f(n - 1); } int main(void) { return f(5); }" Target.rv64
+#guard compiles "static int f(int n) { return n <= 1 ? 1 : n * f(n - 1); } int main(void) { return f(5); }" Target.rv32
+#guard compiles "int main(void) { long long x = 1; return (int)(x << 40 >> 40); }" Target.rv64
+-- 64-bit integers in registers are not supported on RV32 yet
+#guard !compiles "int main(void) { long long x = 1; return (int)(x << 40 >> 40); }" Target.rv32
+
+end ElabTests

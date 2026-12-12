@@ -154,15 +154,85 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
    - *Headers.* `offsetof` is now `((size_t)&((type *)0)->member)`,
      which is in the grammar; the elaborator has to take it as an
      integer constant expression (§6.6p10).
-5. **Elaboration.**
-   - The surface tree becomes the core language. Every implicit
-     conversion is made explicit (03-semantics, decision 1), constant
-     expressions are folded, and the constraints of clause 6 are
-     checked.
-   - The elaborator defines the meaning of the surface syntax, clause by
-     clause, so it is reviewed against the standard and tested
-     differentially (the interpreter against gcc and clang), as the
-     interpreter is.
+5. **Elaboration** (`safecc.Front.Elab`). Done for the language below,
+   tested, not proved.
+   - *What it does.* The syntax tree becomes a program of the core
+     language. Every conversion the standard performs implicitly is
+     written out (03-semantics, decision 1): lvalue conversion and the
+     conversions of arrays and function designators (§6.3.2.1), the
+     integer promotions (§6.3.1.1), the usual arithmetic conversions
+     (§6.3.1.8), and conversion as if by assignment (§6.5.16.1) of
+     operands, arguments, results and initializers. Constant expressions
+     (§6.6) are evaluated with the operations of the semantics; an
+     expression whose evaluation would be undefined is not constant. The
+     constraints of clause 6 are checked: a violation is an error that
+     names the clause.
+   - *Scopes and names* (§6.2.1, §6.2.3). The core language has one name
+     for each object of a function and no scopes for tags, so an object
+     or tag of an inner scope gets a name of its own when its source name
+     is taken. An object of a block with static storage duration and the
+     array of a string literal become objects of the program, under
+     names that are no identifiers (`f.x.1`, `.str.1`).
+   - *Initializers* (§6.7.9). An initializer is read as a list of leaves,
+     a subobject and its value, in the order of the list: designators,
+     elided braces, string literals for arrays, arrays of unknown size.
+     For static storage duration the leaves are constants and become the
+     `InitItem`s of a global, which start-up applies to zeroed bytes. For
+     an automatic object they become assignments at the declaration,
+     after assignments of zero to the scalars the list leaves out. An
+     initializer for another member of a union overrides what was listed
+     for the union before.
+   - *Declarations at file scope* (§6.9). One translation unit: a
+     function or object that is used has to be defined in it; tentative
+     definitions become zero-initialised objects; `main` is
+     `int main(void)`.
+   - *Volatile objects* (§6.7.3p7). An access is a `vload` or `vstore`
+     of the core language; `op=`, `++` and `--` read once and write once,
+     through temporaries where the lvalue or the old value has to be
+     kept.
+   - *Not supported yet*, each an error and never a wrong program:
+     floating-point values (the types can be named, for `sizeof` and
+     `max_align_t`), complex types, bit-fields, anonymous structure and
+     union members, flexible array members, variable length arrays,
+     compound literals, functions with a variable number of arguments or
+     without a prototype, members of structure values that are not
+     lvalues (`f().x`), the value as a whole of a structure with a
+     volatile member, volatile objects that are not integers, block-scope
+     `extern` objects, `_Alignas`, `_Atomic`, `_Thread_local`, `_Generic`
+     and character constants of several characters. An enumerated type
+     is `int` (§6.7.2.2p4).
+   - *What is trusted.* The elaborator defines the meaning of the surface
+     syntax, clause by clause; no theorem relates it to a formal
+     semantics of the surface language, since there is none here. It is
+     reviewed against the standard and tested: unit tests
+     (`safecc_tests/Elab.lean`), and the programs of `tests/Run`, on
+     which the interpreter of the semantics, gcc and clang natively, and
+     the executables under QEMU on RV64 and RV32 have to agree;
+     `tests/Run/ub` (undefined behaviour the interpreter has to report)
+     and `tests/Run/reject` (constraint violations that safecc, gcc and
+     clang all have to reject).
+   - *Open.* Messages name the function, not the line: syntax trees
+     carry no positions yet. Diagnostics the standard asks for are
+     missing in places (§5.1.1.3): for example linkage conflicts
+     (§6.2.2p7) and `&` on a `register` object are accepted.
+6. **The compiler as one function** (`safecc.Compiler.compile`). Done.
+   - `compile` runs passes 1 to 10 on a core program and gives the ELF
+     executable, laid out as the differential tests did before. Its
+     theorem `compile_correct` is `toRv_elf_exit_correct` with every
+     side condition about the layout discharged by `compile`'s own
+     checks: for a program that does not fail on the platform `compile`
+     reports, the process a loader makes from the file calls `exit`
+     exactly when the program terminates, with its exit status.
+   - The driver: `safecc FILE -o OUT` (elaborate, `compile`, write the
+     file) and `safecc --run FILE` (elaborate, run the interpreter; the
+     exit status is `main`'s, and undefined behaviour is reported with
+     its clause).
+   - *Open: speed.* The interpreter's memory keeps every allocation in a
+     list, so a run is quadratic in the number of calls (20000 calls
+     take most of a minute). The compiler's kind analysis for struct
+     values (pass 8) and its linker are slow on functions of thousands
+     of instructions (seconds), and a struct value that is live across
+     calls is copied byte by byte around each of them.
 
 ## Order of work
 
@@ -177,6 +247,11 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
    `safecc.Front.Ast`, `safecc.Front.Parse` (`parse_sound`), the
    driver's `safecc --tokens FILE` and `safecc --parse FILE`, unit tests
    and the corpus in `scripts/difftest-run.sh`.
-4. The elaborator. Then `safecc FILE.c` compiles a source file to an ELF
-   executable (`Emit.elfFile`), and the corpus is written as C source
-   instead of Lean terms.
+4. The elaborator and the driver. Done: `safecc.Front.Elab`,
+   `safecc.Compiler.compile` (`compile_correct`), `safecc FILE -o OUT`
+   and `safecc --run FILE`, unit tests, and `tests/Run` in
+   `scripts/difftest-run.sh`.
+5. Next: source positions in syntax trees and messages; the corpus of
+   `tests/Difftest` as C source; the parts of the language listed as not
+   supported, bit-fields and variable argument lists first; the open
+   proofs of phase 4; the speed of the interpreter and of the linker.

@@ -1,8 +1,9 @@
 # safecc
 
 A formally verified C17 compiler for RISC-V, written and proved in Lean 4.
-**Status: verified back end against a model of RISC-V.** The repository
-has:
+**Status: compiles C source files to RISC-V executables; the back end is
+verified against a model of RISC-V, the front end is tested.** The
+repository has:
 - C17 integer types and struct layout for RISC-V;
 - a provenance-based memory model (TS 6010);
 - an elaborated core language;
@@ -32,12 +33,23 @@ has:
   tested against clang, not yet proved); phases 5 to 7, the tokens with
   the values and types of their constants (`safecc --tokens FILE`); and
   the parser, proved sound against a table of the grammar of C17
-  Annex A.2 (`safecc --parse FILE`, `parse_sound`). The elaborator, from
-  syntax trees to the core language, is next.
+  Annex A.2 (`safecc --parse FILE`, `parse_sound`);
+- the elaborator, from syntax trees to the core language, with every
+  implicit conversion written out and the constraints of clause 6
+  checked (tested against gcc and clang, not proved; floating point,
+  bit-fields, variable argument lists and some more are not supported
+  yet and are rejected);
+- the compiler as one function from a core program to an ELF executable
+  (`safecc.Compiler.compile`), with the theorem of the passes stated for
+  it (`compile_correct`), and the driver: `safecc FILE -o OUT` compiles a
+  C source file, `safecc --run FILE` runs it in the interpreter of the
+  semantics, which reports undefined behaviour.
 
 The interpreter is differentially tested against gcc and clang, and the
 passes against the interpreter on that corpus, on RV64 and RV32. The
-executables of the corpus also run under QEMU's RISC-V emulation. The machine model
+executables of the corpus also run under QEMU's RISC-V emulation. The C
+programs of `tests/Run` go through the whole compiler from source: the
+interpreter, gcc, clang and the executables under QEMU have to agree. The machine model
 is our own; `bridge/` proves that it agrees with the Sail model of RISC-V
 on RV64, from the model's reset to the environment call that ends the
 program (`SailBridge.compiled_elf_exit`). The proof holds for programs

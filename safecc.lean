@@ -105,6 +105,7 @@ import safecc.Compiler.EmitStart
 import safecc.Compiler.EmitElf
 import safecc.Compiler.EmitElfProof
 import safecc.Compiler.EmitExit
+import safecc.Compiler.Compile
 import safecc.Front.Regex
 import safecc.Front.Lex
 import safecc.Front.Literal
@@ -115,6 +116,9 @@ import safecc.Front.Token
 import safecc.Front.Grammar
 import safecc.Front.Ast
 import safecc.Front.Parse
+import safecc.Front.Elab.Basic
+import safecc.Front.Elab.Expr
+import safecc.Front.Elab.Stmt
 import safecc.Compiler.Registerise
 import safecc.Compiler.RegMem
 import safecc.Compiler.RegAct

@@ -1,0 +1,376 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.Front.Ast
+import safecc.Front.Headers
+import safecc.C.Syntax
+
+/-!
+# Elaboration: environment, types and constant expressions
+
+What the elaborator (`safecc.Front.Elab`) keeps while it turns syntax trees
+(`safecc.Front.Ast`) into the core language (`safecc.C.Syntax`), and the
+helpers that do not depend on the syntax.
+
+* **Scopes** (C17 §6.2.1). Ordinary identifiers and tags have their own
+  name spaces (§6.2.3) and nested scopes. The core language has no scopes
+  for tags and one name for each object of a function, so the elaborator
+  gives a tag or an object of an inner scope a core name of its own when
+  the source name is taken (`freshName`); an object of a block with static
+  storage duration and the array of a string literal get a name that is
+  no identifier (`globalName`).
+* **Types.** A `QType` is a core type with the qualifiers of the object
+  (§6.7.3); core types keep qualifiers only on what pointers point to. An
+  array of unknown size (§6.7.6.2p4) is an array of 0 elements here; C has
+  no arrays of length 0 (§6.7.6.2p1).
+* **Constant expressions** (§6.6). `constVal` evaluates a core expression
+  that is an integer constant expression, an arithmetic constant
+  expression of integer type, or an address constant (§6.6p7–p9), with
+  the operations of the semantics (`DataModel.arith`): it gives no value
+  where the semantics has undefined behaviour.
+-/
+
+namespace safecc.Front.Elab
+
+open safecc.C
+
+/-- A type with the qualifiers of the object it is the type of (§6.7.3). -/
+structure QType where
+  ty : CType
+  const : Bool := false
+  volatile : Bool := false
+  deriving Inhabited
+
+/-- What an ordinary identifier stands for (§6.2.3). -/
+inductive Binding where
+  /-- A typedef name (§6.7.8). -/
+  | typedef (t : QType)
+  /-- An enumeration constant (§6.7.2.2). -/
+  | enumConst (v : Int)
+  /-- An object, with its name in the core program; `static` tells an
+  object with static storage duration. -/
+  | var (core : Ident) (t : QType) (static : Bool)
+  /-- A function, with its type. -/
+  | func (core : Ident) (t : CType)
+
+/-- A tag (§6.7.2.3): of an enumeration, or of a structure or union with
+its tag in the core program. -/
+structure TagInfo where
+  isEnum : Bool
+  kind : CompositeKind
+  core : String
+
+/-- An object with static storage duration (§6.2.4p3). `init` is its
+initializer, once it has a definition with one; `tentative` says that it
+has a definition without (§6.9.2p2); with neither it is only declared. -/
+structure GlobalObj where
+  name : Ident
+  ty : QType
+  init : Option (List InitItem) := none
+  tentative : Bool := false
+  deriving Inhabited
+
+/-- A function that is declared, and whether it is defined. -/
+structure FunSig where
+  name : Ident
+  ty : CType
+  defined : Bool
+  deriving Inhabited
+
+/-- The state of the elaborator. -/
+structure St where
+  dm : DataModel
+  /-- The layouts of the complete structure and union types. -/
+  tenv : TypeEnv := []
+  /-- Their definitions, in the order they were completed. -/
+  composites : Array CompositeDef := #[]
+  /-- The members with a qualified type (§6.7.3), which core types do not
+  record: of which type, its name, and whether it is const and volatile. -/
+  memberQuals : List ((CompositeKind × String × String) × Bool × Bool) := []
+  /-- The tags used in the core program. -/
+  coreTags : List String := []
+  /-- The scopes of tags, innermost first. -/
+  tags : List (List (String × TagInfo)) := [[]]
+  /-- The scopes of ordinary identifiers, innermost first. -/
+  ids : List (List (String × Binding)) := [[]]
+  objs : Array GlobalObj := #[]
+  funSigs : Array FunSig := #[]
+  funs : Array FunDef := #[]
+  /-- The objects and functions that expressions refer to. -/
+  refs : List Ident := []
+  /-- The function being elaborated: its name, its return type, the core
+  names of its objects, the declarations of the blocks around the current
+  point (innermost first), and its labels: defined, and used by `goto`. -/
+  fname : String := ""
+  ret : CType := .void
+  used : List Ident := []
+  blocks : List (List (Ident × CType)) := []
+  labels : List String := []
+  gotos : List String := []
+  /-- How many loops are around the current point, inside the innermost
+  `switch` or the function; and for each `switch` around it, innermost
+  first: the promoted type of its expression, the values of its `case`
+  labels, whether it has a `default` label, and the loop count outside. -/
+  loops : Nat := 0
+  switches : List (IntKind × List Int × Bool × Nat) := []
+
+abbrev E := StateT St (Except String)
+
+/-- An error: a constraint violation, or something not supported. -/
+def err {α : Type} (msg : String) : E α := do
+  let s ← get
+  throw (if s.fname.isEmpty then msg else s!"in function '{s.fname}': {msg}")
+
+/-! ## Scopes -/
+
+def lookupId (x : String) : E (Option Binding) := do
+  return (← get).ids.findSome? (·.lookup x)
+
+def lookupTag (x : String) : E (Option TagInfo) := do
+  return (← get).tags.findSome? (·.lookup x)
+
+/-- The binding of `x` in the innermost scope, if it has one there. -/
+def lookupIdHere (x : String) : E (Option Binding) := do
+  return (← get).ids.head?.bind (·.lookup x)
+
+def lookupTagHere (x : String) : E (Option TagInfo) := do
+  return (← get).tags.head?.bind (·.lookup x)
+
+def bindId (x : String) (b : Binding) : E Unit :=
+  modify fun s =>
+    match s.ids with
+    | f :: fs => { s with ids := ((x, b) :: f) :: fs }
+    | [] => { s with ids := [[(x, b)]] }
+
+def bindTag (x : String) (t : TagInfo) : E Unit :=
+  modify fun s =>
+    match s.tags with
+    | f :: fs => { s with tags := ((x, t) :: f) :: fs }
+    | [] => { s with tags := [[(x, t)]] }
+
+/-- Run `p` in a new scope (§6.2.1p4). -/
+def inScope {α : Type} (p : E α) : E α := do
+  modify fun s => { s with ids := [] :: s.ids, tags := [] :: s.tags }
+  let r ← p
+  modify fun s => { s with ids := s.ids.drop 1, tags := s.tags.drop 1 }
+  return r
+
+/-- Whether the current scope is file scope. -/
+def atFileScope : E Bool := do return (← get).ids.length ≤ 1
+
+/-- The first of `x`, `x__1`, `x__2`, ... that `taken` does not hold of. -/
+def freshName (x : String) (taken : String → Bool) : Nat → Nat → String
+  | 0, i => s!"{x}__{i}"
+  | fuel + 1, i =>
+    let c := if i = 0 then x else s!"{x}__{i}"
+    if taken c then freshName x taken fuel (i + 1) else c
+
+/-- Whether a name is that of an object with static storage duration or
+of a function in the core program. -/
+def St.isGlobalName (s : St) (x : Ident) : Bool :=
+  s.objs.any (·.name == x) || s.funSigs.any (·.name == x)
+
+/-- A core name for an object `x` of the current function: `x` itself
+unless an object of the function, or one of the program, has it. -/
+def localName (x : String) : E Ident := do
+  let s ← get
+  let c := freshName x (fun c => s.used.contains c || s.isGlobalName c) (s.used.length + 1) 0
+  set { s with used := c :: s.used }
+  return c
+
+/-- A core name for an object with static storage duration that the source
+does not name at file scope (an object of a block, §6.2.4p3, or the array
+of a string literal, §6.4.5p6): `x.1`, `x.2`, ... No identifier of the
+source has such a name (§6.4.2.1). -/
+def globalName (x : String) : E Ident := do
+  let s ← get
+  let rec go : Nat → Nat → String
+    | 0, i => s!"{x}.{i}"
+    | fuel + 1, i => if s.isGlobalName s!"{x}.{i}" then go fuel (i + 1) else s!"{x}.{i}"
+  return go (s.objs.size + 1) 1
+
+/-- Check that the identifier `x` can be declared in the current scope
+(§6.7p3: an identifier with no linkage has one declaration in a scope and
+name space, but for a typedef name declared again as the same type): it
+has no declaration there, or one that `again` holds of. -/
+def checkFree (x : String) (again : Binding → Bool := fun _ => false) : E Unit := do
+  match ← lookupIdHere x with
+  | some b => if again b then pure () else err s!"'{x}' is declared twice in a scope (C17 6.7p3)"
+  | none => pure ()
+
+def noteRef (x : Ident) : E Unit := modify fun s => { s with refs := x :: s.refs }
+
+/-! ## Types -/
+
+/-- The integer type of the size of a pointer: `ptrdiff_t` (§7.19), as
+`<stddef.h>` has it. -/
+def ptrdiffKind (dm : DataModel) : IntKind := ptrKind dm
+
+/-- `size_t` (§7.19), the type of `sizeof` (§6.5.3.4p5). -/
+def sizeKind (dm : DataModel) : IntKind := (ptrKind dm).toUnsigned
+
+def tInt : CType := .int .int
+
+def isInt : CType → Bool
+  | .int _ => true
+  | _ => false
+
+def isPtr : CType → Bool
+  | .pointer .. => true
+  | _ => false
+
+def isVoidPtr : CType → Bool
+  | .pointer _ .void => true
+  | _ => false
+
+def isFunc : CType → Bool
+  | .function .. => true
+  | _ => false
+
+/-- Whether an array type has an unknown size. -/
+def isIncompleteArray : CType → Bool
+  | .array _ 0 => true
+  | _ => false
+
+/-- `sizeof` of a complete object type. -/
+def sizeOf (t : CType) : E Nat := do
+  let s ← get
+  match sizeAlign s.dm s.tenv t with
+  | some (n, _) => return n
+  | none => err s!"the type {t} is incomplete or not an object type"
+
+def alignOf (t : CType) : E Nat := do
+  let s ← get
+  match sizeAlign s.dm s.tenv t with
+  | some (_, a) => return a
+  | none => err s!"the type {t} is incomplete or not an object type"
+
+/-- Whether a type is a complete object type (§6.2.5p1). -/
+def isComplete (t : CType) : E Bool := do
+  let s ← get
+  return (sizeAlign s.dm s.tenv t).isSome
+
+/-- The qualifiers of member `f` of a structure or union type: const and
+volatile. -/
+def memberQual (k : CompositeKind) (tag f : String) : E (Bool × Bool) := do
+  return ((← get).memberQuals.lookup (k, tag, f)).getD (false, false)
+
+/-- Whether an object of type `t` has a member, at any depth, that is
+const (`pick` the first) or volatile (the second) (§6.3.2.1p1). -/
+def hasQualMember (s : St) (pick : Bool × Bool → Bool) : Nat → CType → Bool
+  | 0, _ => true
+  | n + 1, .array t _ => hasQualMember s pick n t
+  | n + 1, .composite k tag =>
+    match s.tenv.find? k tag with
+    | some ci => ci.decl.members.any fun m =>
+        pick ((s.memberQuals.lookup (k, tag, m.name)).getD (false, false)) ||
+          hasQualMember s pick n m.ty
+    | none => false
+  | _, _ => false
+
+/-- Whether an object of type `t` has a volatile member: its value as a
+whole is not supported, since each access to the member is to be made
+(§6.7.3p7). -/
+def hasVolatileMember (t : CType) : E Bool := do
+  let s ← get
+  return hasQualMember s (·.2) (s.composites.size + 8) t
+
+def hasConstMember (t : CType) : E Bool := do
+  let s ← get
+  return hasQualMember s (·.1) (s.composites.size + 8) t
+
+/-! ## Constant expressions -/
+
+/-- The value of a constant expression: an integer of a kind, or an
+address: an object with static storage duration or a function, or no
+object (an integer converted to a pointer), and an offset in bytes
+(§6.6p7, p9). -/
+inductive CVal where
+  | int (k : IntKind) (v : Int)
+  | addr (base : Option Ident) (off : Int)
+  deriving Repr, Inhabited
+
+/-- Whether a constant is not 0, a null pointer or a null address. -/
+def CVal.truth : CVal → Option Bool
+  | .int _ v => some (v != 0)
+  | .addr none off => some (off != 0)
+  | .addr (some _) _ => none
+
+def okVal {α : Type} : Except UB α → Option α
+  | .ok v => some v
+  | .error _ => none
+
+mutual
+/-- The address an lvalue of a constant expression designates (§6.6p9):
+`static x` tells whether `x` has static storage duration. -/
+def constAddr (dm : DataModel) (tenv : TypeEnv) (static : Ident → Bool) :
+    Expr → Option (Option Ident × Int)
+  | .var x => if static x then some (some x, 0) else none
+  | .deref e =>
+    match constVal dm tenv static e with
+    | some (.addr b off) => some (b, off)
+    | _ => none
+  | .member e k tag f =>
+    match constAddr dm tenv static e, memberOffset? tenv k tag f with
+    | some (b, off), some (o, _) => some (b, off + o)
+    | _, _ => none
+  | _ => none
+
+/-- The value of a core expression that is a constant expression (§6.6). -/
+def constVal (dm : DataModel) (tenv : TypeEnv) (static : Ident → Bool) : Expr → Option CVal
+  | .intConst k v => if decide (dm.inRange k v) then some (.int k v) else none
+  | .nullPtr _ => some (.addr none 0)
+  | .addrOf e | .decay e => (constAddr dm tenv static e).map fun (b, off) => .addr b off
+  | .funcAddr f => some (.addr (some f) 0)
+  | .unop op k e =>
+    match constVal dm tenv static e with
+    | some (.int _ v) =>
+      match op with
+      | .neg => (okVal (dm.neg k v)).map (.int k)
+      | .bnot => some (.int k (dm.bnot k v))
+    | _ => none
+  | .lnot e =>
+    match (constVal dm tenv static e).bind CVal.truth with
+    | some b => some (.int .int (if b then 0 else 1))
+    | none => none
+  | .binop op k a b =>
+    match constVal dm tenv static a, constVal dm tenv static b with
+    | some (.int _ x), some (.int _ y) => (okVal (dm.arith op k x y)).map (.int k)
+    | _, _ => none
+  | .cmp op _ a b =>
+    match constVal dm tenv static a, constVal dm tenv static b with
+    | some (.int _ x), some (.int _ y) => some (.int .int (DataModel.cmp op x y))
+    | _, _ => none
+  | .ptrAdd elem p n =>
+    match constVal dm tenv static p, constVal dm tenv static n, sizeAlign dm tenv elem with
+    | some (.addr b off), some (.int _ i), some (s, _) => some (.addr b (off + i * s))
+    | _, _, _ => none
+  | .cast _ dst e =>
+    match dst, constVal dm tenv static e with
+    | .int k, some (.int _ v) => some (.int k (dm.convert k v))
+    | .int k, some (.addr none off) =>
+      if k = .bool then some (.int k (if off = 0 then 0 else 1))
+      else if decide (dm.inRange k off) then some (.int k off) else none
+    | .pointer .., some (.int _ v) =>
+      some (.addr none ((dm.convert (sizeKind dm) v)))
+    | .pointer .., some (.addr b off) => some (.addr b off)
+    | _, _ => none
+  | .logAnd a b =>
+    match (constVal dm tenv static a).bind CVal.truth with
+    | some false => some (.int .int 0)
+    | some true =>
+      ((constVal dm tenv static b).bind CVal.truth).map fun t => .int .int (if t then 1 else 0)
+    | none => none
+  | .logOr a b =>
+    match (constVal dm tenv static a).bind CVal.truth with
+    | some true => some (.int .int 1)
+    | some false =>
+      ((constVal dm tenv static b).bind CVal.truth).map fun t => .int .int (if t then 1 else 0)
+    | none => none
+  | .cond c a b =>
+    match (constVal dm tenv static c).bind CVal.truth with
+    | some true => constVal dm tenv static a
+    | some false => constVal dm tenv static b
+    | none => none
+  | _ => none
+end
+
+end safecc.Front.Elab

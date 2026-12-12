@@ -534,6 +534,31 @@ were written for this project. `clang -fsyntax-only` serves only to
 check that the test inputs are C.
 - **Added:** 2026-12-12.
 
+## Elaboration (`safecc/Front/Elab/Basic.lean`, `Expr.lean`, `Stmt.lean`)
+
+The elaborator follows C17 clause 6, read from the working draft N2176:
+scopes, name spaces, linkage and storage duration (§6.2.1 to §6.2.4),
+compatible and composite types (§6.2.7), conversions (§6.3), constants
+(§6.4.4), expressions with their constraints (§6.5), constant expressions
+(§6.6), declarations, declarators and type names (§6.7 to §6.7.8),
+initialization (§6.7.9), statements (§6.8) and external definitions
+(§6.9). Writing out every implicit conversion in a typed core language is
+the design of this project's semantics (`docs/planning/03-semantics.md`,
+decision 1, from the papers cited there). Reading an initializer as a
+sequence of subobjects with values follows the wording of §6.7.9p17 to
+p21. Renaming block-scoped objects apart is alpha-conversion. The
+environment, the elaboration of expressions, the reading of initializers
+and the checks were written for this project. gcc and clang serve only
+as test oracles, on the programs of `tests/Run`.
+- **Added:** 2026-12-12.
+
+## The compiler as one function (`safecc/Compiler/Compile.lean`)
+
+`compile` chains the passes and lays the executable out as the pass 10
+entries above describe; `compile_correct` instantiates
+`toRv_elf_exit_correct`. Written for this project.
+- **Added:** 2026-12-12.
+
 ## The Sail bridge (`bridge/`, `scripts/sail-model.sh`, `scripts/sail-generate.sh`)
 
 The bridge is proved against the Lean output of the Sail RISC-V model

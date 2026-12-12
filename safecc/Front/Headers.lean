@@ -120,7 +120,7 @@ def stddefH (dm : DataModel) : String :=
   let p := ptrKind dm
   mkHeader "__SAFECC_STDDEF_H"
     [s!"typedef {p.cName} ptrdiff_t;", s!"typedef {p.toUnsigned.cName} size_t;",
-     "typedef struct { _Alignas(16) long long __safecc_max_align; } max_align_t;",
+     "typedef struct { long long __safecc_ll; long double __safecc_ld; } max_align_t;",
      "typedef int wchar_t;",
      "#define NULL ((void *)0)",
      "#define offsetof(type, member) ((size_t)&((type *)0)->member)"]

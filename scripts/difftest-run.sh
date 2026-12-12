@@ -13,6 +13,9 @@
 #      (-O0 and -O2, -funsigned-char to match the RISC-V LP64 data model) and
 #      must exit with the same status. UB programs whose UB a sanitizer can see
 #      must fail under gcc -fsanitize=address,undefined.
+# Then the C programs of tests/Run are elaborated by safecc from source, run
+# in the interpreter, compiled to executables and compared with gcc and
+# clang.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -149,6 +152,83 @@ for pair in "rv64 qemu-riscv64" "rv32 qemu-riscv32"; do
   done < "$dir/expectations.txt"
 done
 echo "qemu    ok   $n executables exited as expected"
+
+# The programs of tests/Run, from C source. The interpreter of the C
+# semantics on the elaborated program (`safecc --run`) gives the exit
+# status. gcc and clang, natively at -O0 and -O2, must give the same; so
+# must the executables safecc compiles (`safecc FILE -o OUT`,
+# Compiler.compile), under qemu-riscv64 and qemu-riscv32, and the
+# interpreter for RV32. A file whose first line says `rv32: no executable`
+# must be rejected by the compiler for RV32 (64-bit integers in registers).
+# tests/Run/ub has programs with undefined behaviour, which the interpreter
+# must report; tests/Run/reject has constraint violations, which safecc,
+# gcc and clang must all reject.
+hosts=()
+for c in gcc clang; do command -v "$c" >/dev/null 2>&1 && hosts+=("$c"); done
+n=0
+for f in tests/Run/*.c; do
+  name="$(basename "$f" .c)"
+  set +e; .lake/build/bin/safecc --run "$f" 2>"$dir/run.err"; want=$?; set -e
+  if [ -s "$dir/run.err" ]; then
+    echo "source  FAIL $name: $(head -n 1 "$dir/run.err")"; exit 1
+  fi
+  set +e; .lake/build/bin/safecc --run "$f" --target rv32 2>/dev/null; status=$?; set -e
+  if [ "$status" -ne "$want" ]; then
+    echo "source  FAIL $name: the interpreter exits $status for rv32, $want for rv64"; exit 1
+  fi
+  for c in "${hosts[@]}"; do
+    for o in -O0 -O2; do
+      "$c" -std=c17 -funsigned-char -w "$o" "$f" -o "$dir/run.bin"
+      set +e; "$dir/run.bin"; status=$?; set -e
+      if [ "$status" -ne "$want" ]; then
+        echo "source  FAIL $name ($c $o): exit $status, the interpreter exits $want"; exit 1
+      fi
+    done
+  done
+  for pair in "rv64 qemu-riscv64" "rv32 qemu-riscv32"; do
+    set -- $pair
+    if [ "$1" = rv32 ] && head -n 1 "$f" | grep -q "rv32: no executable"; then
+      if .lake/build/bin/safecc "$f" -o "$dir/run.elf" --target rv32 2>/dev/null; then
+        echo "source  FAIL $name: compiled for rv32, but is marked as not supported there"; exit 1
+      fi
+      continue
+    fi
+    if ! .lake/build/bin/safecc "$f" -o "$dir/run.elf" --target "$1" 2>"$dir/run.err"; then
+      echo "source  FAIL $name ($1): $(head -n 1 "$dir/run.err")"; exit 1
+    fi
+    if command -v "$2" >/dev/null 2>&1; then
+      set +e; timeout 60 "$2" "$dir/run.elf"; status=$?; set -e
+      if [ "$status" -ne "$want" ]; then
+        echo "source  FAIL $name ($2): exit $status, the interpreter exits $want"; exit 1
+      fi
+    fi
+  done
+  n=$((n + 1))
+done
+echo "source  ok   $n programs of tests/Run: interpreter, ${hosts[*]:-no host compiler} and executables agree"
+n=0
+for f in tests/Run/ub/*.c; do
+  set +e; .lake/build/bin/safecc --run "$f" 2>"$dir/run.err"; status=$?; set -e
+  if [ "$status" -ne 125 ] || ! grep -q "undefined behaviour" "$dir/run.err"; then
+    echo "source  FAIL $f: the interpreter reports no undefined behaviour (exit $status)"; exit 1
+  fi
+  n=$((n + 1))
+done
+echo "source  ok   $n programs of tests/Run/ub: undefined behaviour reported"
+n=0
+for f in tests/Run/reject/*.c; do
+  set +e; .lake/build/bin/safecc --run "$f" 2>/dev/null; status=$?; set -e
+  if [ "$status" -ne 1 ]; then
+    echo "source  FAIL $f: safecc does not reject it (exit $status)"; exit 1
+  fi
+  for c in "${hosts[@]}"; do
+    if "$c" -std=c17 -pedantic-errors -fsyntax-only "$f" 2>/dev/null; then
+      echo "source  FAIL $f: $c accepts it"; exit 1
+    fi
+  done
+  n=$((n + 1))
+done
+echo "source  ok   $n programs of tests/Run/reject: rejected by safecc${hosts[*]:+ and ${hosts[*]}}"
 
 compilers=()
 for c in gcc clang; do command -v "$c" >/dev/null 2>&1 && compilers+=("$c"); done
