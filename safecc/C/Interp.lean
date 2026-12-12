@@ -123,6 +123,10 @@ structure Platform where
   input : List Event → Nat → Nat → Int := fun _ _ _ => 0
   /-- The allocation oracle: where objects are placed (§6.2.4p2). -/
   place : Placement := Placement.bump
+  /-- The lowest address of the platform's memory: allocations lie at or
+  above it, and above the first page (§6.2.4p2 leaves addresses to the
+  implementation; on hardware, memory need not start at address 0). -/
+  floor : Nat := 0
   /-- The bytes a call of each function takes besides its objects: the
   frame of its compiled code (stack slots, saved registers, return
   address). Recursive calls are permitted (§6.5.2.2p11), but an
@@ -874,7 +878,7 @@ def startup (dm : DataModel) (xlen : Nat) (composites : List CompositeDef)
     .error (.stuck "device regions must lie at or above address 4096")
   -- allocations stay below every device region
   let mut m := Mem.empty xlen pf.place
-  m := { m with limit := pf.devices.foldl (fun l (b, _) => min l b) m.limit }
+  m := { m with limit := pf.devices.foldl (fun l (b, _) => min l b) m.limit, floor := pf.floor }
   let mut globals : List (Ident × Pointer) := []
   let mut ids : List (Ident × AllocId) := []
   for g in globalVars do

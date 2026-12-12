@@ -380,7 +380,8 @@ the buffers below `FB`, the frames and return addresses above it in the
 address space, and the devices and the text above them. The RISC-V
 machine fetches its instructions from memory (`Rv.flts`), where the code
 is loaded and read-only; it starts at `main`'s address (`Emit.initState`)
-and halts at address 0. It has memory from the end of the first page to
+and halts at address 0. It has memory from the end of the first page, or
+from the platform's floor (`Platform.floor`) if that is higher, to
 the end of the return addresses: no address there is vacant (`V`), and a
 load or store that reaches a vacant address outside the devices is a
 fault. If the C
@@ -400,7 +401,7 @@ theorem toRv_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
     (hpf : pf.frame = Frame.sizes t progA) (hfb : top + Frame.bufEnd progA ≤ FB)
     (hbuf : top + B ≤ FB) (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
     (hdev : ∀ d ∈ pf.devices, FB + 2 * pf.frameRoom ≤ d.1) (htb : FB + 2 * pf.frameRoom ≤ TB)
-    (hram : ∀ a, 4096 ≤ a → a < FB + 2 * pf.frameRoom → V a = false)
+    (hram : ∀ a, max 4096 pf.floor ≤ a → a < FB + 2 * pf.frameRoom → V a = false)
     (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p))
     (hsafe : (cLTS ctx).Safe (.call mainType (.ptr p) [] [], m)) :
     let r0 := Emit.initState m' c top FB p'.addr

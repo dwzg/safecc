@@ -61,21 +61,21 @@ section Keep
 
 variable {t : safecc.Target} {ctx : Ctx Graph} {c : Linked} {V : Nat → Bool} {B FB top : Nat}
 
-theorem RG.set_t4 {R : Raw.Regs} {s : State} (h : RG t top R s) (v : Nat) :
-    RG t top R (s.set Emit.t4 v) :=
+theorem RG.set_t4 {R : Raw.Regs} {s : State} (h : RG t ctx top R s) (v : Nat) :
+    RG t ctx top R (s.set Emit.t4 v) :=
   ⟨fun l hl ho => by rw [St.get_set_ne (reg_ne_t4 hl ho)]; exact h.regs l hl ho, h.bnd, h.gp, h.sp⟩
 
-theorem RG.set_ra {R : Raw.Regs} {s : State} (h : RG t top R s) (v : Nat) :
-    RG t top R (s.set Emit.ra v) :=
+theorem RG.set_ra {R : Raw.Regs} {s : State} (h : RG t ctx top R s) (v : Nat) :
+    RG t ctx top R (s.set Emit.ra v) :=
   ⟨fun l hl ho => by rw [St.get_set_ne (reg_ne_ra hl ho)]; exact h.regs l hl ho, h.bnd, h.gp, h.sp⟩
 
 /-- A word below `2 ^ XLEN`, or no word. -/
 def Bnd (X : Nat) (v : Raw.Val) : Prop := ∀ n, v = .int n → n < 2 ^ X
 
-theorem RG.set {R : Raw.Regs} {s : State} (h : RG t top R s) {d : Nat} (hd : d < 32)
+theorem RG.set {R : Raw.Regs} {s : State} (h : RG t ctx top R s) {d : Nat} (hd : d < 32)
     (ho : owned d = false) (hg : d ≠ Stk.gp) {v : Raw.Val} (hb : Bnd t.xlen v)
-    (hs : d = Stk.sp → ∀ n, v = .int n → 4096 ≤ n) :
-    RG t top (R.set d v) (s.set (reg d) (v.bits t.xlen)) := by
+    (hs : d = Stk.sp → ∀ n, v = .int n → max 4096 ctx.platform.floor ≤ n) :
+    RG t ctx top (R.set d v) (s.set (reg d) (v.bits t.xlen)) := by
   refine ⟨fun l hl hol => ?_, fun l n e => ?_, ?_, fun p e => ?_⟩
   · by_cases hld : l = d
     · subst hld
@@ -95,15 +95,15 @@ theorem RG.set {R : Raw.Regs} {s : State} (h : RG t top R s) {d : Nat} (hd : d <
       exact hs hd'.symm p e
     · exact h.sp p e
 
-theorem RG.with_pc {R : Raw.Regs} {s : State} (h : RG t top R s) (p : Nat) :
-    RG t top R { s with pc := p } := ⟨h.regs, h.bnd, h.gp, h.sp⟩
+theorem RG.with_pc {R : Raw.Regs} {s : State} (h : RG t ctx top R s) (p : Nat) :
+    RG t ctx top R { s with pc := p } := ⟨h.regs, h.bnd, h.gp, h.sp⟩
 
-theorem RG.bits_lt {R : Raw.Regs} {s : State} (h : RG t top R s) {l : Nat} (hl : l < 32)
+theorem RG.bits_lt {R : Raw.Regs} {s : State} (h : RG t ctx top R s) {l : Nat} (hl : l < 32)
     (ho : owned l = false) : s.get (reg l) < 2 ^ t.xlen := by
   rw [h.regs l hl ho]
   exact EmitProof.bits_lt _ _
 
-theorem RG.word {R : Raw.Regs} {s : State} (h : RG t top R s) {l n : Nat} (hl : l < 32)
+theorem RG.word {R : Raw.Regs} {s : State} (h : RG t ctx top R s) {l n : Nat} (hl : l < 32)
     (ho : owned l = false) (hv : R l = .int n) : s.get (reg l) = n := by
   rw [h.regs l hl ho, hv]
   exact Nat.mod_eq_of_lt (h.bnd l n hv)
@@ -151,7 +151,7 @@ theorem rel_next {S0 : List Slot} {a : Activation} {R : Raw.Regs} {stk : List Ac
     (hra : RaAt t ctx s (e + fsz a.fd) r)
     {s' : State} {R' sl : Raw.Regs} {M' : Raw.Mem} {nx : Nat} (hnx : nx < a.fd.body.code.size)
     (hcl : closed a.fd nx = false) (hmi : MI ctx top S0 M') (hmr : MR ctx FB M' s')
-    (hev : s'.events = safecc.C.Interp.deviceEvents ctx.platform M'.events) (hrg : RG t top R' s')
+    (hev : s'.events = safecc.C.Interp.deviceEvents ctx.platform M'.events) (hrg : RG t ctx top R' s')
     (htp' : R' Stk.tp = R Stk.tp) (hfr' : M'.frames = M.frames)
     (hpc : s'.pc = nodeAddr t ctx a.fd bf nx)
     (hmem : ∀ y, FB + room ctx ≤ y → y < e + fsz a.fd + room ctx → s'.mem y = s.mem y) :

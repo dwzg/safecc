@@ -386,7 +386,7 @@ theorem sim_retNode (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : Lis
   refine ⟨_, _, by rw [LTS.run_add_ok h1]; exact h2, ?_, ?_, ?_, .ret (e := e) (r := r) (q := q)
     (hk.mem fun y _ _ => ?_) ?_ ?_ ?_ rfl⟩
   · exact ⟨hmi.slots, hmi.below, hmi.auto, by have := hmi.frames; simp only at this ⊢; omega,
-      hmi.fns, hmi.low, by show 4096 ≤ p + n; have := hrg.sp p hsp; omega, hmi.floor⟩
+      hmi.fns, hmi.low, by show max 4096 ctx.platform.floor ≤ p + n; have := hrg.sp p hsp; omega, hmi.floor, hmi.fl⟩
   · intro y hy hcy
     show (s1.set Emit.a0 (v.bits t.xlen)).mem y = _
     rw [St.set_mem, ← hs1, St.set_mem, St.set_mem]
@@ -525,7 +525,7 @@ theorem sim_callState (H : Hyp t ctx c) {base : Nat → Option Nat} {TB : Nat}
         { M with frames := M.frames + ctx.platform.frame fd.name }) s' := by
     intro s' hm he hr hra hpc
     refine ⟨⟨hmi.slots, hmi.below, hmi.auto, by simp only; unfold room; omega, hmi.fns, hmi.low,
-        hmi.autoLow, hmi.floor⟩,
+        hmi.autoLow, hmi.floor, hmi.fl⟩,
       fun y hy hcy => by rw [hm]; exact hmr y hy hcy, by rw [he]; exact hev,
       .run (e := e) (r := r) (q := q) (hk.mem fun y _ _ => by rw [hm]) hg hpl hen
         (by simp only; rw [hfr]) ⟨fun l hl ho => by rw [hr l hl ho]; exact hrg.regs l hl ho,

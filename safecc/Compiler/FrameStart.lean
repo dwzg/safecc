@@ -63,6 +63,24 @@ theorem start_platform {B : Type} {t : safecc.Target} {prog : safecc.C.Prog B} {
     exact ⟨rfl, startup_frames hsu⟩
   · cases h
 
+/-- Start-up gives the memory the platform's floor. -/
+theorem start_floor {B : Type} {t : safecc.Target} {prog : safecc.C.Prog B} {pf : Platform}
+    {ctx : Ctx B} {m : Mem} {p : Pointer} (h : startProgram t prog pf = .ok (ctx, m, p)) :
+    m.floor = pf.floor := by
+  unfold startProgram safecc.C.initProgram at h
+  simp only [bind, Except.bind] at h
+  split at h
+  · cases h
+  rename_i r hr
+  split at hr
+  · cases hr
+  rename_i su hsu
+  cases hr
+  split at h
+  · cases h
+    exact StackProof.startup_floor hsu
+  · cases h
+
 theorem mapCtx_fctx {ctx : Ctx Graph} (r : Nat) :
     Kit.mapCtx (trB (Stk.wordBytes ctx) r) ctx = fctx ctx r := rfl
 

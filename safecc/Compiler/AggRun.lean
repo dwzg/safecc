@@ -36,15 +36,15 @@ theorem free_ok {ctx' : Ctx Stk.Graph} {n : Nat} {R R' : Raw.Regs} {M M' : Raw.M
 
 theorem alloc_ok {n : Nat} {R R' : Raw.Regs} {M M' : Raw.Mem}
     (h : Stk.alloc n R M = .ok (R', M')) :
-    ∃ p, R Stk.sp = .int p ∧ n + 4096 ≤ p ∧ R' = R.set Stk.sp (.int (p - n)) ∧
+    ∃ p, R Stk.sp = .int p ∧ n + max 4096 M.floor ≤ p ∧ R' = R.set Stk.sp (.int (p - n)) ∧
       M' = { M with autoLo := p - n } := by
   cases e : R Stk.sp with
   | int p =>
-    by_cases hp : p < n + 4096
+    by_cases hp : p < n + max 4096 M.floor
     · unfold Stk.alloc at h; rw [e] at h
       simp only [hp, ↓reduceIte] at h
       cases h
-    · rw [StackProof.alloc_eq e (by omega)] at h; cases h
+    · rw [StackProof.alloc_eq e M (by omega)] at h; cases h
       exact ⟨p, rfl, by omega, rfl, rfl⟩
   | agg _ => unfold Stk.alloc at h; rw [e] at h; cases h
   | undef => unfold Stk.alloc at h; rw [e] at h; cases h
@@ -619,7 +619,7 @@ theorem step_run
     obtain ⟨R1, M1, h1, h2⟩ := rbind_ok h
     obtain ⟨rfl, rfl⟩ := rpure_ok h2
     obtain ⟨p, hp, hpn, rfl, rfl⟩ := alloc_ok h1
-    rw [rbind_of (StackProof.alloc_eq (hsp.trans hp) hpn _)]
+    rw [rbind_of (StackProof.alloc_eq (hsp.trans hp) (mixB top M B) hpn)]
     refine ⟨_, _, rfl, fits_autoLo hf _, ⟨B, mixB_autoLo _ _ _⟩, ?_⟩
     exact ss_next hok hKs hle ((hR.sp hspw _).high fun _ _ => rfl) hS hSK
   | cond t s1 s2 =>

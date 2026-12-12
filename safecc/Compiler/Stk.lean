@@ -83,7 +83,7 @@ inductive Instr where
   `t`, else at `dflt`. -/
   | jumpTable (t : Temp) (cases : List (Nat × Node)) (dflt : Node)
   /-- Allocate `n` bytes of the stack (§6.2.4p6); out of memory below the
-  first page. -/
+  first page or the floor of the platform's memory. -/
   | alloc (n : Nat) (s : Node)
   /-- Free `n` bytes of the stack and return the value in `t`. -/
   | ret (n : Nat) (t : Option Temp)
@@ -122,14 +122,13 @@ inductive State where
 
 /-- Allocate `n` bytes: move the stack pointer, and the low end of the range
 of automatic objects, down (§6.2.4p2), unless that leaves the address space
-(`Mem.fits`: no object in the first page). -/
+(`Mem.fits`: no object in the first page or below the floor). -/
 def alloc (n : Nat) (regs : Regs) : Act Regs :=
   match regs sp with
   | .int p =>
-    if p < n + 4096 then throw .outOfMemory
-    else do
-      modify fun m => { m with autoLo := p - n }
-      pure (regs.set sp (.int (p - n)))
+    fun m =>
+      if p < n + max 4096 m.floor then .error .outOfMemory
+      else .ok (regs.set sp (.int (p - n)), { m with autoLo := p - n })
   | _ => stuck "stk: no stack pointer"
 
 variable (ctx : Ctx Graph)

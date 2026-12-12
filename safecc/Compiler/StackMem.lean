@@ -223,7 +223,7 @@ theorem good_sp {top : Nat} {S0 : List Slot} {M : Raw.Mem} {bs : List Blk}
 
 /-- The bytes `Placement.stack` puts an object below a stack pointer that
 is a multiple of 16. -/
-theorem stack_base (q s : Nat) (hq : q % 16 = 0) (h : 4096 ≤ (q - s - 1) / 16 * 16) :
+theorem stack_base (q s F : Nat) (hq : q % 16 = 0) (h : max 4096 F ≤ (q - s - 1) / 16 * 16) :
     (q - s - 1) / 16 * 16 = q - Stack.room s ∧ Stack.room s ≤ q := by
   unfold Stack.room
   omega
@@ -239,7 +239,7 @@ below the last block, which grows down to it. -/
 theorem alloc_good {top : Nat} {S0 : List Slot} {M M' : Raw.Mem} {bs : List Blk} {b : Blk}
     {s a : Nat} {id base : Nat} (hp : M.place = Placement.stack top)
     (h : Good top S0 M (bs ++ [b])) (ha : M.alloc s a = some (M', id, base)) :
-    base = b.lo - Stack.room s ∧ Stack.room s ≤ b.lo ∧ 4096 ≤ base ∧
+    base = b.lo - Stack.room s ∧ Stack.room s ≤ b.lo ∧ max 4096 M.floor ≤ base ∧
       base + max s 1 + 1 ≤ M.limit ∧
       M' = { M with slots := M.slots ++ [⟨base, max s 1, true⟩] } ∧
       Good top S0 M' (bs ++ [⟨id :: b.ids, base, b.hi⟩]) := by
@@ -255,7 +255,7 @@ theorem alloc_good {top : Nat} {S0 : List Slot} {M M' : Raw.Mem} {bs : List Blk}
     simp only [Raw.Mem.fits, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hf
     obtain ⟨⟨⟨-, h4096⟩, hlim⟩, -⟩ := hf
     have hlo : b.lo % 16 = 0 := h.align b (by simp)
-    obtain ⟨eb, hr⟩ := stack_base b.lo (max s 1) hlo h4096
+    obtain ⟨eb, hr⟩ := stack_base b.lo (max s 1) M.floor hlo h4096
     have hroom : Stack.room (max s 1) = Stack.room s := by unfold Stack.room; omega
     rw [hroom] at eb hr
     have hlen : S0.length ≤ M.slots.length := by

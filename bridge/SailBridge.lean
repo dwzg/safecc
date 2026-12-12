@@ -25,6 +25,7 @@ import SailBridge.Run
 import SailBridge.Map
 import SailBridge.Ends
 import SailBridge.Reset
+import SailBridge.Compiled
 
 /-!
 # The Sail bridge
@@ -278,5 +279,6 @@ namespace SailBridge
 #assert_std_axioms codeOk_of_main
 #assert_std_axioms frun_agree_main
 #assert_std_axioms reset_frun_agree_main
+#assert_std_axioms compiled_agree
 
 end SailBridge

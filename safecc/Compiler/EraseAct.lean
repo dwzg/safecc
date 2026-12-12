@@ -407,7 +407,7 @@ theorem emit_ok {e : safecc.C.Event} {m m' : Mem} {u : Unit} (h : emit e m = .ok
 
 theorem emit_rel {m : Mem} {M : Raw.Mem} (hr : MR m M) (e : safecc.C.Event) :
     MR { m with events := e :: m.events } { M with events := e :: M.events } :=
-  ⟨hr.slots, hr.limit, by simp [hr.events], hr.place, hr.frames, hr.bytes, hr.funs⟩
+  ⟨hr.slots, hr.limit, by simp [hr.events], hr.place, hr.frames, hr.bytes, hr.funs, hr.floor⟩
 
 theorem emit_inv {m : Mem} (hi : MInv X pf fs m) (e : safecc.C.Event) :
     MInv X pf fs { m with events := e :: m.events } :=
@@ -699,7 +699,7 @@ theorem popFrame_sim {B : Type} (ctx : Ctx B) (fd : safecc.C.Fun B) :
   have := modify_ok h
   subst this
   exact ⟨(), _, rfl, trivial,
-    ⟨hr.slots, hr.limit, hr.events, hr.place, by simp [hr.frames], hr.bytes, hr.funs⟩,
+    ⟨hr.slots, hr.limit, hr.events, hr.place, by simp [hr.frames], hr.bytes, hr.funs, hr.floor⟩,
     ⟨hi.wf, hi.sep, hi.bounded, hi.limit, hi.devices, hi.funs⟩⟩
 
 theorem closeScopes_sim : ∀ (k : Nat) {env : Env} {sc : List Scope}, AddrsOK X env →
@@ -782,7 +782,7 @@ theorem exposeAddr_sim (p : Pointer) :
   have hpl : (m.ptrToInt p).1.place = m.place := by unfold Mem.ptrToInt; split <;> rfl
   have ha : (m.ptrToInt p).2 = p.addr := by unfold Mem.ptrToInt; split <;> rfl
   have hfr : (m.ptrToInt p).1.frames = m.frames := by unfold Mem.ptrToInt; split <;> rfl
-  exact ⟨(), M, rfl, ha, hs.rel hr hl he hpl hfr, hs.inv hi hl he⟩
+  exact ⟨(), M, rfl, ha, hs.rel hr hl he hpl hfr (by unfold Mem.ptrToInt; split <;> rfl), hs.inv hi hl he⟩
 
 theorem uninitVar_sim (ctx : Ctx Sel.Graph) (env : Env) (x : Ident) (t : CType) :
     Sim X pf fs (fun _ _ => True) (uninitVar ctx env x t) (Pure.pure ()) := by
@@ -883,7 +883,7 @@ theorem lookupFun_sim (ctx : Ctx Sel.Graph) (p : Pointer) :
           subst e5
           refine ⟨f, Raw.framed ctx f M, ?_, rfl,
             ⟨hr.slots, hr.limit, hr.events, hr.place, by simp [Raw.framed, hr.frames], hr.bytes,
-              hr.funs⟩,
+              hr.funs, hr.floor⟩,
             ⟨hi.wf, hi.sep, hi.bounded, hi.limit, hi.devices, hi.funs⟩⟩
           have hf := find_lookup (q := fun (x : AllocId × Sel.FunDef) =>
             (M.slots[x.1]?.map (·.base)) == some p.addr) (f := f) (fun e he => by

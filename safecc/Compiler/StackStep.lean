@@ -123,14 +123,13 @@ theorem free_eq {ctx' : Ctx Stk.Graph} {R : Raw.Regs} {p n : Nat} (h : R Stk.sp 
   simp only [hn, ↓reduceIte]
   rfl
 
-/-- `alloc` that stays above the first page. -/
-theorem alloc_eq {R : Raw.Regs} {p n : Nat} (h : R Stk.sp = .int p) (hn : n + 4096 ≤ p)
-    (M : Raw.Mem) :
+/-- `alloc` that stays above the first page and at or above the floor. -/
+theorem alloc_eq {R : Raw.Regs} {p n : Nat} (h : R Stk.sp = .int p) (M : Raw.Mem)
+    (hn : n + max 4096 M.floor ≤ p) :
     Stk.alloc n R M = .ok (R.set Stk.sp (.int (p - n)), { M with autoLo := p - n }) := by
   unfold Stk.alloc
   rw [h]
-  simp only [show ¬ p < n + 4096 by omega, ↓reduceIte]
-  rfl
+  simp only [show ¬ p < n + max 4096 M.floor by omega, ↓reduceIte]
 
 theorem chain_prefix {q : Nat} {bs : List Blk} : ∀ {cs : List Blk}, Chain q (bs ++ cs) → Chain q bs
   | [], h => by rwa [List.append_nil] at h
@@ -415,7 +414,8 @@ theorem step_run {bs : List Blk} {stk : List Raw.Activation} {STK : List Stk.Act
         have hlt : L.depth < (Stack.place sz decls L.env L.depth).2 := by
           simp only [Stack.Lay.enter] at hn; omega
         have h4 := i4 hlt
-        rw [rbind_of (alloc_eq hr.2 (by simp only [Stack.Lay.enter]; omega) _)]
+        rw [rbind_of (alloc_eq hr.2 (TM top S0 M)
+          (by show _ + max 4096 M.floor ≤ _; simp only [Stack.Lay.enter]; omega))]
         have hv : E - L.depth - ((L.enter sz decls).depth - L.depth) =
             E - (L.enter sz decls).depth := by simp only [Stack.Lay.enter]; omega
         rw [hv, tm_only i6 hsp']

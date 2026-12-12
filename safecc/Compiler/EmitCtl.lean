@@ -39,7 +39,7 @@ theorem sim_line (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List A
     {M' : Raw.Mem} (hmi : MI ctx top S0 M') (hmr : MR ctx FB M' (l.foldl (sexec (cfgOf t ctx c V)) s))
     (hev : (l.foldl (sexec (cfgOf t ctx c V)) s).events =
       safecc.C.Interp.deviceEvents ctx.platform M'.events)
-    (hrg : RG t top R' (l.foldl (sexec (cfgOf t ctx c V)) s)) (htp : R' Stk.tp = R Stk.tp)
+    (hrg : RG t ctx top R' (l.foldl (sexec (cfgOf t ctx c V)) s)) (htp : R' Stk.tp = R Stk.tp)
     (hfr : M'.frames = M.frames)
     (hmem : ∀ y, FB + room ctx ≤ y → (l.foldl (sexec (cfgOf t ctx c V)) s).mem y = s.mem y) :
     ∃ n s', (Rv.lts (cfgOf t ctx c V)).run (n + 1) s = .ok s' ∧
@@ -108,7 +108,7 @@ theorem sim_jump (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List A
     (clean_noMem _ _ (addSp_noMem _ _)) ?_ ?_ ?_ ?_ ?_ rfl ?_ <;>
     (try rw [Emit.addSp, hv1])
   · exact ⟨hmi.slots, hmi.below, hmi.auto, hmi.frames, hmi.fns, hmi.low,
-      by show 4096 ≤ p + n; omega, hmi.floor⟩
+      by show max 4096 ctx.platform.floor ≤ p + n; omega, hmi.floor, hmi.fl⟩
   · exact (hmr.set _ _).set _ _
   · rw [St.set_events, St.set_events]; exact hev
   · exact hrg'
@@ -129,6 +129,7 @@ theorem sim_alloc (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List 
   obtain ⟨p, hp, hle, rfl, rfl⟩ := AggProof.alloc_ok h1
   have hrel' := hrel
   obtain ⟨hmi, hmr, hev, hss⟩ := hrel'
+  rw [hmi.fl] at hle
   cases hss with
   | run hk hg hp' hpc hfr hrg hspc hcl hop =>
   have hcx : (cfgOf t ctx c V).xlen = t.xlen := rfl
@@ -152,7 +153,7 @@ theorem sim_alloc (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List 
     (clean_noMem _ _ (addSp_noMem _ _)) ?_ ?_ ?_ ?_ ?_ rfl ?_ <;>
     (try rw [Emit.addSp, hv1])
   · exact ⟨hmi.slots, hmi.below, hmi.auto, hmi.frames, hmi.fns, hmi.low,
-      by show 4096 ≤ p - n; omega, hmi.floor⟩
+      by show max 4096 ctx.platform.floor ≤ p - n; omega, hmi.floor, hmi.fl⟩
   · exact (hmr.set _ _).set _ _
   · rw [St.set_events, St.set_events]; exact hev
   · exact hrg'

@@ -116,7 +116,7 @@ theorem sim_alloc {a : Stk.Activation} {R RT : Raw.Regs}
   have hcode := code_TA' (ctx := ctx) (r := r) (j := 0) hc
     (f := fun _ => .alloc n (node s)) (by simp [trInstr])
   have e1 := step_alloc (c := fctx ctx r) (STK := STK) hcode
-    (StackProof.alloc_eq hpT hpn (mixB FB M F))
+    (StackProof.alloc_eq hpT (mixB FB M F) hpn)
   have hR1 := hR.set reserved_sp (v := .int (p - n)) (v' := .int (p - n))
     (fun m hm => by cases hm; omega) rfl (fun _ => rfl) rfl
   refine ⟨0, _, strict_cons e1 hR1.noAgg rfl, hfit, ⟨F, rfl⟩, hroom, ?_⟩

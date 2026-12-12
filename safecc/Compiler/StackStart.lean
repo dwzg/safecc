@@ -19,12 +19,12 @@ open safecc.C (Ident CType Ctx Slot Placement AllocId Fun Prog Mem MemByte Point
 /-! ## Start-up under the stack oracle -/
 
 /-- A memory of the stack oracle whose allocations lie at multiples of 16,
-below `top` and above the first page (`Mem.fits`). -/
+below `top`, above the first page and at or above the floor (`Mem.fits`). -/
 structure AI (top : Nat) (m : Mem) : Prop where
   place : m.place = Placement.stack top
   align : ∀ s ∈ m.slots, s.base % 16 = 0
   below : ∀ s ∈ m.slots, s.base + s.size ≤ top
-  low : ∀ s ∈ m.slots, 4096 ≤ s.base
+  low : ∀ s ∈ m.slots, max 4096 m.floor ≤ s.base
 
 theorem AI.alloc {top : Nat} {m m' : Mem} {kind : safecc.C.AllocKind} {s a : Nat}
     {ro : Bool} {init : List MemByte} {id : AllocId} (h : AI top m)
@@ -82,11 +82,24 @@ theorem storeBytes_place {m m' : Mem} {p : Pointer} {bs : List MemByte} {al : Na
   cases h
   rfl
 
+theorem storeBytes_floor {m m' : Mem} {p : Pointer} {bs : List MemByte} {al : Nat}
+    (h : m.storeBytes p bs al = .ok m') : m'.floor = m.floor := by
+  unfold Mem.storeBytes at h
+  simp only [bind, Except.bind] at h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  cases h
+  rfl
+
 theorem AI.store {top : Nat} {m m' : Mem} {p : Pointer} {bs : List MemByte} {al : Nat}
     (h : AI top m) (hs : m.storeBytes p bs al = .ok m') : AI top m' :=
   ⟨by rw [storeBytes_place hs]; exact h.place, by rw [Erase.storeBytes_slots hs]; exact h.align,
     by rw [Erase.storeBytes_slots hs]; exact h.below,
-    by rw [Erase.storeBytes_slots hs]; exact h.low⟩
+    by rw [Erase.storeBytes_slots hs, storeBytes_floor hs]; exact h.low⟩
 
 theorem AI.readOnly {top : Nat} {m : Mem} (h : AI top m) (id : AllocId) :
     AI top { m with allocs := m.allocs.modify id fun a => { a with readOnly := true } } :=
@@ -97,7 +110,8 @@ theorem AI.readOnly {top : Nat} {m : Mem} (h : AI top m) (id : AllocId) :
 allocation, stores and making objects read-only keep (§5.1.2, §6.7.9p10). -/
 theorem startup_inv {dm : safecc.C.DataModel} {xlen : Nat} {cs : List safecc.C.CompositeDef}
     {gs : List safecc.C.GlobalVar} {fs : List Ident} {pf : Platform} {r : safecc.C.Startup}
-    (P : Mem → Prop) (h0 : ∀ l, P { Mem.empty xlen pf.place with limit := l })
+    (P : Mem → Prop)
+    (h0 : ∀ l, P { Mem.empty xlen pf.place with limit := l, floor := pf.floor })
     (ha : ∀ {m m' : Mem} {kind : safecc.C.AllocKind} {s a : Nat} {ro : Bool}
       {init : List MemByte} {id : AllocId}, P m → m.alloc kind s a ro init = some (m', id) → P m')
     (hs : ∀ {m m' : Mem} {p : Pointer} {bs : List MemByte} {al : Nat},
@@ -182,6 +196,20 @@ theorem startup_ai {dm : safecc.C.DataModel} {xlen : Nat} {cs : List safecc.C.Co
       fun a ha => by simp [Mem.empty, Mem.slots] at ha,
       fun a ha => by simp [Mem.empty, Mem.slots] at ha⟩)
     AI.alloc AI.store (fun id h => h.readOnly id) h
+
+/-- Start-up gives the memory the platform's floor. -/
+theorem startup_floor {dm : safecc.C.DataModel} {xlen : Nat} {cs : List safecc.C.CompositeDef}
+    {gs : List safecc.C.GlobalVar} {fs : List Ident} {pf : Platform} {r : safecc.C.Startup}
+    (h : safecc.C.startup dm xlen cs gs fs pf = .ok r) : r.mem.floor = pf.floor := by
+  refine startup_inv (fun m => m.floor = pf.floor) (fun _ => rfl) ?_ ?_ (fun _ h => h) h
+  · intro m m' _ _ _ _ _ _ hm hal
+    unfold Mem.alloc at hal
+    dsimp only at hal
+    split at hal
+    · cases hal; exact hm
+    · cases hal
+  · intro m m' _ _ _ hm hst
+    rw [storeBytes_floor hst]; exact hm
 
 /-- Start-up leaves no frames in use (pass 9). -/
 theorem startup_frames {dm : safecc.C.DataModel} {xlen : Nat} {cs : List safecc.C.CompositeDef}

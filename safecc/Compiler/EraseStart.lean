@@ -201,7 +201,7 @@ theorem find_some_mem {α : Type} {p : α → Bool} {l : List α} {x : α} (h : 
 
 /-- The raw memory of a C memory represents it. -/
 theorem ofMem_rel {m : Mem} (hw : m.WF) (hs : m.Sep) : MR m (Raw.ofMem m) := by
-  refine ⟨rfl, rfl, rfl, rfl, rfl, fun id a ha hl hk i hi => ?_, fun i hi => ?_⟩
+  refine ⟨rfl, rfl, rfl, rfl, rfl, fun id a ha hl hk i hi => ?_, fun i hi => ?_, rfl⟩
   rotate_left
   · simp only [Raw.ofMem, Raw.funIds, List.mem_map, List.mem_filter] at hi
     obtain ⟨⟨a, j⟩, ⟨hm, hk⟩, rfl⟩ := hi

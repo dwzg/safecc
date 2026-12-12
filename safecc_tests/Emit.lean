@@ -52,4 +52,49 @@ def boolFarStore (t : Target) : Option UInt8 :=
 #guard boolFarStore Target.rv64 == some 1
 #guard boolFarStore Target.rv32 == some 1
 
+/-! ## Memory that does not start at address 0
+
+A platform whose memory is `[ramLo, ramHi)`, as the main memory of the Sail
+model's default platform: the floor of the platform's memory puts every
+object there (`Platform.floor`), the layout the rest, and the machine has
+no memory elsewhere (`Rv.Config.vacant`). -/
+
+def ramLo : Nat := 2 ^ 31
+def ramHi : Nat := 2 ^ 32
+
+/-- Compile `prog` for `t` and run its code with the stack below `top`, on
+a platform with floor `floor` and a machine without memory at the
+addresses `vacant`. -/
+def runAt (t : Target) (prog : Program) (top floor : Nat) (vacant : Nat → Bool) :
+    Except String (Int × List Event) := do
+  let ga ← Compiler.Pipeline.toAgg t prog
+  let fp ← Compiler.Frame.trProg t ga
+  let pf : Platform :=
+    { frame := Compiler.Frame.sizes t ga, frameRoom := frameRoom, floor := floor }
+  let fb := Compiler.Frame.roundUp 16 (top + Compiler.Frame.bufEnd ga)
+  Compiler.Emit.runProgram t fp top (Compiler.Frame.bufEnd fp) fb
+    (Compiler.Frame.roundUp 16 (fb + 2 * frameRoom)) 1000000 pf vacant
+
+def outside (lo hi : Nat) : Nat → Bool := fun a => decide (a < lo) || decide (hi ≤ a)
+
+-- In its memory, the program runs as before.
+#guard match runAt Target.rv64 Difftest.gcd.prog (ramLo + 2 ^ 26) ramLo (outside ramLo ramHi) with
+  | .ok (v, _) => v == 21
+  | .error _ => false
+
+#guard match runAt Target.rv64 Difftest.primes.prog (ramLo + 2 ^ 26) ramLo (outside ramLo ramHi) with
+  | .ok (v, _) => v == 155
+  | .error _ => false
+
+-- A stack that starts below the platform's memory is rejected at link time.
+#guard match runAt Target.rv64 Difftest.gcd.prog (2 ^ 26) ramLo (outside ramLo ramHi) with
+  | .ok _ => false
+  | .error _ => true
+
+-- Without the floor nothing keeps the program in the machine's memory: it
+-- faults at its first access to a vacant address.
+#guard match runAt Target.rv64 Difftest.gcd.prog (2 ^ 26) 0 (outside ramLo ramHi) with
+  | .ok _ => false
+  | .error _ => true
+
 end EmitTests

@@ -90,7 +90,9 @@ stated against the semantics defined here.
      the new one, and returns its base address. The standard leaves
      addresses to the implementation (§6.2.4p2, §6.3.2.3p5–6), so the
      semantics leaves them to the platform, as it does device input.
-   - An address that is misaligned, in the first page, past the limit,
+   - An address that is misaligned, in the first page, below the floor
+     of the platform's memory (`Platform.floor`, 0 by default: memory
+     need not start at address 0 on hardware), past the limit,
      or less than one byte away from a live allocation does not fit: the
      allocation fails with `outOfMemory`, a resource limit, not UB. Dead
      allocations' space may be reused (stack frames do).

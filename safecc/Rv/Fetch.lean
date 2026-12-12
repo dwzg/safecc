@@ -65,6 +65,26 @@ def flts : Compiler.LTS where
   final := (lts cfg).final
   events := (lts cfg).events
 
+/-- `frun` is the run of the transition system. -/
+theorem frun_flts : ∀ (n : Nat) (s : State), frun cfg n s = (flts cfg).run n s
+  | 0, _ => rfl
+  | n + 1, s => by
+    by_cases hp : s.pc = cfg.halt
+    · have hf : (flts cfg).final s = some (exitStatus s) := by simp [flts, lts, hp]
+      rw [Compiler.LTS.run_final hf]
+      simp only [frun, hp, ↓reduceIte]
+      rfl
+    · have hf : (flts cfg).final s = none := by simp [flts, lts, hp]
+      cases h : fstep cfg s with
+      | ok s' =>
+        rw [Compiler.LTS.run_succ (L := flts cfg) hf h]
+        simp only [frun, hp, ↓reduceIte, h]
+        exact frun_flts n s'
+      | error f =>
+        have h' : (flts cfg).step s = .error f := h
+        simp only [frun, hp, ↓reduceIte, h, Compiler.LTS.run, hf, h']
+        rfl
+
 /-- The read-only memory holds exactly the code, at multiples of 4, and
 the code is valid. -/
 structure Image : Prop where

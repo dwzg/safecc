@@ -405,7 +405,7 @@ theorem start_rel {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Na
     {m : Mem} {p : Pointer}
     (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p))
     (hfc : Emit.funsClear ctx m top (Placement.sp top m.slots) = true)
-    (hsp4 : 4096 ≤ Placement.sp top m.slots) :
+    (hsp4 : max 4096 ctx.platform.floor ≤ Placement.sp top m.slots) :
     Rel t ctx c B FB top m.slots
       (.call safecc.C.mainType (.int p.addr)
         (((Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))).set Stk.gp
@@ -414,12 +414,14 @@ theorem start_rel {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Na
       (Emit.initState m c top FB p.addr) := by
   obtain ⟨hev, hfr, hmain⟩ := start_emit h
   have hai := (StackProof.start_stack h).1
+  have hfl : m.floor = ctx.platform.floor := by
+    rw [(FrameProof.start_platform h).1]; exact FrameProof.start_floor h
   have hsp : Placement.sp top m.slots ≤ top :=
     Nat.le_trans (StackProof.low_le_init _ _) (Nat.div_mul_le_self top 16)
   have hb := L.buf
   have hf := L.fit
   have hp := H.funs _ _ hmain
-  refine ⟨⟨rfl, hai.below, hsp, ?_, funsClear_fns hfc, hai.low, hsp4, by omega⟩,
+  refine ⟨⟨rfl, hai.below, hsp, ?_, funsClear_fns hfc, hfl ▸ hai.low, hsp4, by omega, hfl⟩,
     fun y hy hcy => ?_, ?_, ?_⟩
   · show m.frames ≤ _
     rw [hfr]; exact Nat.zero_le _
@@ -481,7 +483,7 @@ open safecc.C (Mem Pointer Platform Placement startProgram)
 
 /-- What `linkProgram` did: the check passed, start-up succeeded, and the
 code linked with the slots' bases as the functions' addresses; the stack
-pointer starts above the first page. -/
+pointer starts above the first page and at or above the platform's floor. -/
 theorem linkProgram_ok {t : safecc.Target} {prog : Stk.Program} {top B TB : Nat} {pf : Platform}
     {ctx : Ctx Stk.Graph} {m : Mem} {p : Pointer} {c : Linked}
     (h : Emit.linkProgram t prog top B TB pf = .ok (ctx, m, p, c)) :
@@ -489,7 +491,7 @@ theorem linkProgram_ok {t : safecc.Target} {prog : Stk.Program} {top B TB : Nat}
     startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p) ∧
     Emit.funsClear ctx m top (Placement.sp top m.slots) = true ∧
     Emit.link t ctx (fun id => m.slots[id]?.map (·.base)) TB = .ok c ∧
-    4096 ≤ Placement.sp top m.slots := by
+    max 4096 pf.floor ≤ Placement.sp top m.slots := by
   unfold Emit.linkProgram at h
   simp only [bind, Except.bind, pure, Except.pure] at h
   split at h
@@ -502,7 +504,7 @@ theorem linkProgram_ok {t : safecc.Target} {prog : Stk.Program} {top B TB : Nat}
     | false => simp only [hf, Bool.not_false, ↓reduceIte, reduceCtorEq] at h
     | true =>
       simp only [hf, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
-      by_cases hs4 : Placement.sp top m'.slots < 4096
+      by_cases hs4 : Placement.sp top m'.slots < max 4096 pf.floor
       · simp only [hs4, ↓reduceIte] at h
         cases h
       simp only [hs4, ↓reduceIte] at h
@@ -530,7 +532,8 @@ theorem check_ok {t : safecc.Target} {prog : Stk.Program} {B : Nat} {fr : safecc
 succeeds (the check accepts every function, start-up succeeds and the code
 links), with the buffers' first `B` bytes below `FB`, the frames and the
 return addresses above `FB` in the address space, and the devices above
-them; the machine has memory from the end of the first page to the end of
+them; the machine has memory from the end of the first page, or from the
+platform's floor if that is higher, to the end of
 the return addresses (no address there is vacant, `V`), and faults when a
 load or store reaches a vacant address outside the devices. From `main`'s
 call on the stack-pointer machine, run strictly and
@@ -545,7 +548,7 @@ theorem emit_correct {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
     (hl : Emit.linkProgram t prog top B TB pf = .ok (ctx, m, p, c))
     (hbuf : top + B ≤ FB) (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
     (hdev : ∀ d ∈ pf.devices, FB + 2 * pf.frameRoom ≤ d.1) (htb : FB + 2 * pf.frameRoom ≤ TB)
-    (hram : ∀ a, 4096 ≤ a → a < FB + 2 * pf.frameRoom → V a = false)
+    (hram : ∀ a, max 4096 pf.floor ≤ a → a < FB + 2 * pf.frameRoom → V a = false)
     (hsafe : (srcLts ctx).Safe (.call safecc.C.mainType (.int p.addr)
       (((Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))).set Stk.gp
         (.int top)).set Stk.tp (.int FB)) [],
@@ -576,10 +579,12 @@ theorem emit_correct {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
     · exact hsb.addrs (x, q) (List.mem_append_left _ (RegSim.mem_of_lookup hq))
     · exact hsb.addrs (f, q) (List.mem_append_right _ (RegSim.mem_of_lookup hq))
   have L : Lay t ctx c V B FB top := by
-    refine ⟨hbuf, ?_, ?_, ?_, fun a h1 h2 => hram a h1 ?_⟩
+    refine ⟨hbuf, ?_, ?_, ?_, fun a h1 h2 => ?_⟩
     rotate_right
-    · have h2' : a < FB + 2 * ctx.platform.frameRoom := h2
-      rw [hpl] at h2'; exact h2'
+    · have h1' : max 4096 ctx.platform.floor ≤ a := h1
+      have h2' : a < FB + 2 * ctx.platform.frameRoom := h2
+      rw [hpl] at h1' h2'
+      exact hram a h1' h2'
     · show FB + 2 * ctx.platform.frameRoom < _
       rw [hpl]; exact hfit
     · intro d hd
@@ -592,7 +597,7 @@ theorem emit_correct {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
     have := check_ok hck f (hmem (id, f) hf)
     show Emit.funOk _ _ _ (ctx.platform.frame f.name) _ = true
     rw [hpl]; exact this
-  exact emit_preserves A (start_rel H L hst hfc hsp4) hsafe
+  exact emit_preserves A (start_rel H L hst hfc (by rw [hpl]; exact hsp4)) hsafe
 
 /-- The machine of linked code has the code as its read-only bytes, at
 multiples of 4. -/
@@ -619,7 +624,7 @@ theorem emit_correct_fetch {t : safecc.Target} {prog : Stk.Program} {pf : Platfo
     (hl : Emit.linkProgram t prog top B TB pf = .ok (ctx, m, p, c))
     (hbuf : top + B ≤ FB) (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
     (hdev : ∀ d ∈ pf.devices, FB + 2 * pf.frameRoom ≤ d.1) (htb : FB + 2 * pf.frameRoom ≤ TB)
-    (hram : ∀ a, 4096 ≤ a → a < FB + 2 * pf.frameRoom → V a = false)
+    (hram : ∀ a, max 4096 pf.floor ≤ a → a < FB + 2 * pf.frameRoom → V a = false)
     (hsafe : (srcLts ctx).Safe (.call safecc.C.mainType (.int p.addr)
       (((Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))).set Stk.gp
         (.int top)).set Stk.tp (.int FB)) [],

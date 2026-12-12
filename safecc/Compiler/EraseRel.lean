@@ -73,6 +73,7 @@ structure MR (m : safecc.C.Mem) (M : Raw.Mem) : Prop where
     ∀ (i : Nat) (hi : i < a.bytes.length), BR a.bytes[i] (M.bytes (a.base + i))
   /-- The raw memory's functions are allocations of functions (§6.2.5p1). -/
   funs : ∀ i ∈ M.funs, ∃ a, m.allocs[i]? = some a ∧ a.kind ≠ .object
+  floor : M.floor = m.floor
 
 /-- A change of the C memory that keeps every allocation and its kind keeps
 the functions of the raw memory functions. -/
@@ -191,7 +192,7 @@ theorem storeBytes_rel {X : Nat} {pf : Platform} {fs : List AllocId} {m m' : saf
   subst hoff
   have hlen : a.bytes.length = a.size := hi.wf a (List.mem_of_getElem? ha)
   have hid : id < m.allocs.length := (List.getElem?_eq_some_iff.1 ha).1
-  refine ⟨?_, hr.limit, hr.events, hr.place, hr.frames, ?_, funs_keep (fun j c hc => ?_) hr.funs⟩
+  refine ⟨?_, hr.limit, hr.events, hr.place, hr.frames, ?_, funs_keep (fun j c hc => ?_) hr.funs, hr.floor⟩
   rotate_right
   · simp only [List.getElem?_set]
     by_cases e : id = j
@@ -407,7 +408,7 @@ theorem Same.wf {m m' : safecc.C.Mem} (h : Same m m') (hw : m.WF) : m'.WF := by
 
 theorem Same.rel {m m' : safecc.C.Mem} {M : Raw.Mem} (h : Same m m') (hr : MR m M)
     (hl : m'.limit = m.limit) (he : m'.events = m.events) (hp : m'.place = m.place)
-    (hf : m'.frames = m.frames) : MR m' M :=
+    (hf : m'.frames = m.frames) (hfl : m'.floor = m.floor) : MR m' M :=
   ⟨by rw [h.slots]; exact hr.slots, by rw [hl]; exact hr.limit, by rw [he]; exact hr.events,
     by rw [hp]; exact hr.place, by rw [hf]; exact hr.frames, fun j b hb hl hk i hi => by
       obtain ⟨a, ha, e1, -, e3, e4, e5⟩ := h.2 j b hb
@@ -420,7 +421,7 @@ theorem Same.rel {m m' : safecc.C.Mem} {M : Raw.Mem} (h : Same m m') (hr : MR m 
       obtain ⟨a', ha', -, -, -, e4, -⟩ := h.2 j _ (List.getElem?_eq_getElem hj)
       rw [ha] at ha'
       cases ha'
-      exact ⟨_, List.getElem?_eq_getElem hj, e4.symm⟩) hr.funs⟩
+      exact ⟨_, List.getElem?_eq_getElem hj, e4.symm⟩) hr.funs, by rw [hfl]; exact hr.floor⟩
 
 theorem Same.inv {X : Nat} {pf : Platform} {fs : List AllocId} {m m' : safecc.C.Mem}
     (h : Same m m') (hi : MInv X pf fs m) (hl : m'.limit = m.limit) (he : m'.events = m.events) :
@@ -441,7 +442,7 @@ theorem same_expose (m : safecc.C.Mem) (ids : List AllocId) : Same m (m.expose i
 
 theorem fits_eq {m : safecc.C.Mem} {M : Raw.Mem} (hr : MR m M) (b s a : Nat) :
     M.fits b s a = m.fits b s a := by
-  simp only [Raw.Mem.fits, safecc.C.Mem.fits, hr.slots, hr.limit]
+  simp only [Raw.Mem.fits, safecc.C.Mem.fits, hr.slots, hr.limit, hr.floor]
 
 /-- Allocation places the object at the same address in both memories. -/
 theorem alloc_rel {m m' : safecc.C.Mem} {M : Raw.Mem} (hr : MR m M) {s al : Nat} {id : AllocId}
@@ -459,7 +460,7 @@ theorem alloc_rel {m m' : safecc.C.Mem} {M : Raw.Mem} (hr : MR m M) {s al : Nat}
     refine ⟨_, ⟨rfl, ?_, ?_⟩, ?_⟩
     · simp [safecc.C.Mem.slots]
     · simp
-    · refine ⟨?_, hr.limit, hr.events, rfl, hr.frames, ?_, funs_keep (fun j c hc => ?_) hr.funs⟩
+    · refine ⟨?_, hr.limit, hr.events, rfl, hr.frames, ?_, funs_keep (fun j c hc => ?_) hr.funs, hr.floor⟩
       rotate_right
       · exact ⟨c, by rw [List.getElem?_append_left (List.getElem?_eq_some_iff.1 hc).1]; exact hc,
           rfl⟩
@@ -486,7 +487,7 @@ theorem alloc_inv {X : Nat} {pf : Platform} {fs : List AllocId} {m m' : safecc.C
 
 theorem kill_rel {m : safecc.C.Mem} {M : Raw.Mem} (hr : MR m M) (id : AllocId) :
     MR (m.kill id) (M.kill id) := by
-  refine ⟨?_, hr.limit, hr.events, hr.place, hr.frames, ?_, funs_keep (fun j c hc => ?_) hr.funs⟩
+  refine ⟨?_, hr.limit, hr.events, hr.place, hr.frames, ?_, funs_keep (fun j c hc => ?_) hr.funs, hr.floor⟩
   rotate_right
   · simp only [safecc.C.Mem.kill, List.getElem?_modify, hc]
     exact ⟨_, rfl, by split <;> rfl⟩

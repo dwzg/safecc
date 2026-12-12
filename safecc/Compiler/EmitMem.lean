@@ -407,15 +407,16 @@ variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Emit.Linked} {V : Nat �
 objects, the frames above the buffers, the return addresses above the
 frames, every device and the text above the return addresses, and the
 frames and return addresses below `2 ^ XLEN`. The machine has memory
-from the end of the first page to the end of the return addresses: no
-address there is vacant (`V`). -/
+from the end of the first page, or from the platform's floor if that is
+higher, to the end of the return addresses: no address there is vacant
+(`V`). -/
 structure Lay (t : safecc.Target) (ctx : Ctx Stk.Graph) (c : Emit.Linked) (V : Nat → Bool)
     (B FB top : Nat) : Prop where
   buf : top + B ≤ FB
   fit : FB + 2 * room ctx < 2 ^ t.xlen
   dev : ∀ d ∈ ctx.platform.devices, FB + 2 * room ctx ≤ d.1
   tb : FB + 2 * room ctx ≤ c.TB
-  ram : ∀ a, 4096 ≤ a → a < FB + 2 * room ctx → V a = false
+  ram : ∀ a, max 4096 ctx.platform.floor ≤ a → a < FB + 2 * room ctx → V a = false
 
 /-- Below the end of the return addresses, the code is the trampolines:
 an address clear of them is writable. -/
@@ -437,10 +438,10 @@ theorem romStore_clear (H : Hyp t ctx c) {B FB top : Nat} (L : Lay t ctx c V B F
     exact rom_clear H L (h k hk).1 (h k hk).2
   simp [Rv.romStore, this]
 
-/-- An access of `n` bytes from `a`, each from the end of the first page to
-the end of the return addresses, does not reach vacant memory. -/
+/-- An access of `n` bytes from `a`, each from the lowest address of an
+object to the end of the return addresses, does not reach vacant memory. -/
 theorem vacant_clear {B FB top : Nat} (L : Lay t ctx c V B FB top) {a n : Nat}
-    (h : ∀ k < n, 4096 ≤ a + k ∧ a + k < FB + 2 * room ctx) :
+    (h : ∀ k < n, max 4096 ctx.platform.floor ≤ a + k ∧ a + k < FB + 2 * room ctx) :
     Rv.vacantAccess (cfgOf t ctx c V) a n = false := by
   have : Rv.inVacant (cfgOf t ctx c V) a n = false := by
     simp only [Rv.inVacant, List.any_eq_false, List.mem_range, Bool.not_eq_true]
@@ -448,18 +449,19 @@ theorem vacant_clear {B FB top : Nat} (L : Lay t ctx c V B FB top) {a n : Nat}
     exact L.ram _ (h k hk).1 (h k hk).2
   simp [Rv.vacantAccess, this]
 
-/-- A load of `n` bytes from `a`, each from the end of the first page to the
-end of the return addresses, does not fault. -/
+/-- A load of `n` bytes from `a`, each from the lowest address of an object
+to the end of the return addresses, does not fault. -/
 theorem load_ok {B FB top : Nat} (L : Lay t ctx c V B FB top) {a n : Nat}
-    (h : ∀ k < n, 4096 ≤ a + k ∧ a + k < FB + 2 * room ctx) :
+    (h : ∀ k < n, max 4096 ctx.platform.floor ≤ a + k ∧ a + k < FB + 2 * room ctx) :
     accessOk (cfgOf t ctx c V) false a n :=
   ⟨vacant_clear L h, fun e => by cases e⟩
 
-/-- A store of `n` bytes from `a`, each from the end of the first page to
-the end of the return addresses and clear of the trampolines, does not
-fault. -/
+/-- A store of `n` bytes from `a`, each from the lowest address of an
+object to the end of the return addresses and clear of the trampolines,
+does not fault. -/
 theorem store_ok (H : Hyp t ctx c) {B FB top : Nat} (L : Lay t ctx c V B FB top) {a n : Nat}
-    (h : ∀ k < n, (4096 ≤ a + k ∧ a + k < FB + 2 * room ctx) ∧ Clear ctx (a + k)) :
+    (h : ∀ k < n, (max 4096 ctx.platform.floor ≤ a + k ∧ a + k < FB + 2 * room ctx) ∧
+      Clear ctx (a + k)) :
     accessOk (cfgOf t ctx c V) true a n :=
   ⟨vacant_clear L fun k hk => (h k hk).1, fun _ => romStore_clear H L fun k hk =>
     ⟨(h k hk).1.2, (h k hk).2⟩⟩
@@ -483,9 +485,10 @@ theorem MI.clear_access {top : Nat} {S0 : List Slot} {M : Raw.Mem} (h : MI ctx t
     · exact Or.inl (by omega)
     · exact Or.inr (by omega)
 
-/-- What the source may access lies above the first page. -/
+/-- What the source may access lies above the first page and at or above
+the platform's floor. -/
 theorem MI.access_low {top : Nat} {S0 : List Slot} {M : Raw.Mem} (h : MI ctx top S0 M) {a n : Nat}
-    (hc : M.canAccess a n = true) : 4096 ≤ a := by
+    (hc : M.canAccess a n = true) : max 4096 ctx.platform.floor ≤ a := by
   rcases Raw.Mem.canAccess_slot hc with ⟨-, h2, -⟩ | ⟨s, hs, -, h3, -⟩
   · exact Nat.le_trans h.autoLow h2
   · rw [h.slots] at hs
@@ -589,7 +592,7 @@ theorem sim_gen (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List Ac
     {M' : Raw.Mem} (hmi : MI ctx top S0 M') (hmr : MR ctx FB M' (l.foldl (sexec (cfgOf t ctx c V)) s))
     (hev : (l.foldl (sexec (cfgOf t ctx c V)) s).events =
       safecc.C.Interp.deviceEvents ctx.platform M'.events)
-    (hrg : RG t top R' (l.foldl (sexec (cfgOf t ctx c V)) s)) (htp : R' Stk.tp = R Stk.tp)
+    (hrg : RG t ctx top R' (l.foldl (sexec (cfgOf t ctx c V)) s)) (htp : R' Stk.tp = R Stk.tp)
     (hfr : M'.frames = M.frames)
     (hmem : ∀ y, FB + room ctx ≤ y → (l.foldl (sexec (cfgOf t ctx c V)) s).mem y = s.mem y) :
     ∃ n s', (Rv.lts (cfgOf t ctx c V)).run (n + 1) s = .ok s' ∧
@@ -761,11 +764,11 @@ theorem write_mem_out (s : State) {a y : Nat} (bs : List UInt8) (h : a + bs.leng
   · omega
   · rfl
 
-theorem RG.write {R : Raw.Regs} {s : State} (h : RG t top R s) (a : Nat) (bs : List UInt8) :
-    RG t top R (s.write a bs) := ⟨fun l hl ho => h.regs l hl ho, h.bnd, h.gp, h.sp⟩
+theorem RG.write {R : Raw.Regs} {s : State} (h : RG t ctx top R s) (a : Nat) (bs : List UInt8) :
+    RG t ctx top R (s.write a bs) := ⟨fun l hl ho => h.regs l hl ho, h.bnd, h.gp, h.sp⟩
 
 theorem MI.write {M : Raw.Mem} (h : MI ctx top S0 M) (a : Nat) (bs : List UInt8) :
-    MI ctx top S0 (M.write a bs) := ⟨h.slots, h.below, h.auto, h.frames, h.fns, h.low, h.autoLow, h.floor⟩
+    MI ctx top S0 (M.write a bs) := ⟨h.slots, h.below, h.auto, h.frames, h.fns, h.low, h.autoLow, h.floor, h.fl⟩
 
 theorem leBytes_mod : ∀ (n v : Nat),
     safecc.C.Mem.leBytes n (v % 2 ^ (8 * n)) = safecc.C.Mem.leBytes n v
@@ -921,8 +924,8 @@ open safecc.C.Interp (inDevice deviceEvents deviceBits)
 
 variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Nat → Bool} {B FB top : Nat} {S0 : List Slot}
 
-theorem RG.of_regs {R : Raw.Regs} {s s' : State} (h : RG t top R s) (e : s'.regs = s.regs) :
-    RG t top R s' :=
+theorem RG.of_regs {R : Raw.Regs} {s s' : State} (h : RG t ctx top R s) (e : s'.regs = s.regs) :
+    RG t ctx top R s' :=
   ⟨fun l hl ho => by
     have := h.regs l hl ho
     unfold State.get at this ⊢
@@ -1050,7 +1053,7 @@ theorem sim_vload (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ct
   rw [hX, H.dm]
   refine sim_gen H hrel hc (fun k e => by cases e) (fun S => rfl) he (by simp [simple])
     hcl ?_ ?_ ?_ ?_ ?_ rfl ?_ <;> (try rw [hs1])
-  · exact ⟨hmi.slots, hmi.below, hmi.auto, hmi.frames, hmi.fns, hmi.low, hmi.autoLow, hmi.floor⟩
+  · exact ⟨hmi.slots, hmi.below, hmi.auto, hmi.frames, hmi.fns, hmi.low, hmi.autoLow, hmi.floor, hmi.fl⟩
   · intro y hy hcy; rw [St.set_mem, hm2]; exact hmr y hy hcy
   · rw [St.set_events, he2, H.dm]
   · rw [hval]; exact hrg'
@@ -1153,7 +1156,7 @@ theorem sim_vstore (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t c
     · next hdv =>
       simp only [hdv, ↓reduceIte] at hsrc
       subst hsrc
-      refine ⟨_, rfl, ⟨hmi.slots, hmi.below, hmi.auto, hmi.frames, hmi.fns, hmi.low, hmi.autoLow, hmi.floor⟩,
+      refine ⟨_, rfl, ⟨hmi.slots, hmi.below, hmi.auto, hmi.frames, hmi.fns, hmi.low, hmi.autoLow, hmi.floor, hmi.fl⟩,
         fun y' hy' hc' => by rw [St.set_mem]; exact hmr y' hy' hc', ?_, rfl, rfl,
         fun y' _ => by rw [St.set_mem]⟩
       show _ :: (s.set Emit.t4 y).events = _
@@ -1166,7 +1169,7 @@ theorem sim_vstore (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t c
           (2 : Int) ^ (8 * o.bytes)).toNat = val % 2 ^ (8 * o.bytes) := by
         rw [hcv]; rfl
       rw [hbs]
-      refine ⟨_, rfl, ⟨hmi.slots, hmi.below, hmi.auto, hmi.frames, hmi.fns, hmi.low, hmi.autoLow, hmi.floor⟩,
+      refine ⟨_, rfl, ⟨hmi.slots, hmi.below, hmi.auto, hmi.frames, hmi.fns, hmi.low, hmi.autoLow, hmi.floor, hmi.fl⟩,
         (hmr.set _ _).write _ _, ?_, rfl, rfl, ?_⟩
       · show (s.set Emit.t4 y).events = _
         rw [St.set_events, hev, dev_write_out (by simpa using hdv)]

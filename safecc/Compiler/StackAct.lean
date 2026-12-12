@@ -373,7 +373,8 @@ theorem allocObjects_good {B : Type} (ctx : Ctx B) (sz : CType → Nat)
     (hd : d ≤ E) (hx : Raw.allocObjects ctx (emap E Lenv) decls M = .ok (r, M')) :
     r.1 = emap E (Stack.place sz decls Lenv d).1 ∧ d ≤ (Stack.place sz decls Lenv d).2 ∧
       (Stack.place sz decls Lenv d).2 ≤ E ∧
-      (d < (Stack.place sz decls Lenv d).2 → 4096 ≤ E - (Stack.place sz decls Lenv d).2) ∧
+      (d < (Stack.place sz decls Lenv d).2 →
+        max 4096 M.floor ≤ E - (Stack.place sz decls Lenv d).2) ∧
       Good top S0 M' (bs ++ [⟨r.2, E - (Stack.place sz decls Lenv d).2, hi⟩]) ∧
       Only M M' := by
   unfold Raw.allocObjects at hx
@@ -413,13 +414,15 @@ theorem allocObjects_good {B : Type} (ctx : Ctx B) (sz : CType → Nat)
     obtain ⟨i1, i2, i3, i4, i5, i6⟩ := ih (Lenv := (x, d + Stack.room (sz t)) :: Lenv)
       (ids0 := q.1 :: ids0) (d := d + Stack.room (sz t)) (hp := hp') (hg := hg')
       (hd := by omega) (hx := h2)
+    have hfl : M1.floor = M.floor := by rw [eM]
+    rw [hfl] at i4
     refine ⟨i1, by simp only [Stack.place] at i2 ⊢; omega, i3, fun hlt => ?_, i5, ?_⟩
     · rcases Nat.lt_or_ge (d + Stack.room (sz t)) (Stack.place sz ds
         ((x, d + Stack.room (sz t)) :: Lenv) (d + Stack.room (sz t))).2 with h | h
       · exact i4 h
       · have : (Stack.place sz ds ((x, d + Stack.room (sz t)) :: Lenv)
             (d + Stack.room (sz t))).2 = d + Stack.room (sz t) := by omega
-        show 4096 ≤ E - (Stack.place sz ds ((x, d + Stack.room (sz t)) :: Lenv)
+        show max 4096 M.floor ≤ E - (Stack.place sz ds ((x, d + Stack.room (sz t)) :: Lenv)
           (d + Stack.room (sz t))).2
         rw [this, ← eb']
         exact h4096

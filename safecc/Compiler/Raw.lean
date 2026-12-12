@@ -84,6 +84,9 @@ structure Mem where
   /-- The allocations of functions, which cannot be accessed (§6.2.5p1,
   §6.5.3.2p4). Start-up makes them; later allocations are objects. -/
   funs : List AllocId := []
+  /-- The start of the address range available to allocations
+  (`safecc.C.Mem.floor`). -/
+  floor : Nat := 0
 
 instance : Inhabited Mem :=
   ⟨{ bytes := fun _ => 0, slots := [], limit := 0, events := [], place := Placement.bump }⟩
@@ -110,7 +113,7 @@ def write (m : Mem) (a : Nat) (bs : List UInt8) : Mem :=
 
 /-- An allocation fits, as in the C memory (`safecc.C.Mem.fits`). -/
 def fits (m : Mem) (base size align : Nat) : Bool :=
-  base % align == 0 && 4096 ≤ base && base + size + 1 ≤ m.limit &&
+  base % align == 0 && max 4096 m.floor ≤ base && base + size + 1 ≤ m.limit &&
     m.slots.all fun a => !a.live || base + size < a.base || a.base + a.size < base
 
 /-- A new allocation where the oracle puts it (§6.2.4p2), or `none` if it
@@ -498,7 +501,7 @@ def funIds (m : safecc.C.Mem) : List AllocId :=
 slots, and which of them are functions'. -/
 def ofMem (m : safecc.C.Mem) : Mem :=
   { bytes := byteAt m, slots := m.slots, limit := m.limit, events := m.events, place := m.place,
-    frames := m.frames, funs := funIds m }
+    frames := m.frames, funs := funIds m, floor := m.floor }
 
 /-- Run `int main(void)` for at most `steps` transitions: its exit status.
 The memory starts as the C memory after start-up, without provenance. -/

@@ -316,7 +316,8 @@ theorem step_call {bs : List Blk} {stk : List Raw.Activation} {STK : List Stk.Ac
       simp only [Stack.trFun]
       rw [hc0]
       dsimp only
-      rw [rbind_of (alloc_eq hr.2 (by omega) _), tm_only i6 hsp3]
+      rw [rbind_of (alloc_eq hr.2 (TM top S0 M1) (by show _ + max 4096 M1.floor ≤ _; omega)),
+        tm_only i6 hsp3]
       rfl
     have hcode : ∀ j, (Stack.trFun sz f).body.code[f.body.code.size + 1 + j]? =
         (Stack.chain ((f.params.zipIdx 0).map (storeOp (Stack.entryLay sz f.params).depth

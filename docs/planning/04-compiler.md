@@ -478,7 +478,7 @@ different machine:
   scope becomes `alui add d sp off`; a prologue allocates the parameters
   and stores the arguments from `a0`, `a1`, ….
 - **Out of memory.** `alloc` fails where the source does: when the lowest
-  object would lie in the first page. The frames' stack of pass 9 lies
+  object would lie in the first page or below the platform's floor. The frames' stack of pass 9 lies
   above the buffers of struct values, so this limit stays.
 - **Simulation.** Registers equal except `sp`, which holds the
   activation's frame base minus the depth of its layout; memory bytes and
@@ -695,8 +695,10 @@ output has been built with our toolchain; see `06-sail-bridge.md`.
     - Nothing writes `gp`.
     - Only `alloc` and the releases write `sp` (`Emit.keepsSp`: no
       operation and no load from the frame). `sp` then stays at or above
-      the end of the first page, where the C memory model's stack ends
-      (`Stk.alloc`), and `linkProgram` checks that it starts there.
+      the lowest address of an object (the end of the first page, or the
+      platform's floor if that is higher), where the C memory model's
+      stack ends (`Stk.alloc`), and `linkProgram` checks that it starts
+      there.
     - Every frame access lies in `[tp - S, tp)` while the frame is open,
       and every buffer access in the first `B` bytes from `gp`.
     - Jump-table values are `XLEN`-bit words.
@@ -788,14 +790,17 @@ output has been built with our toolchain; see `06-sail-bridge.md`.
     then holds on the machine that fetches from memory
     (`EmitProof.emit_correct_fetch`).
   - *The program's memory.* The theorem holds on a machine with any
-    vacant addresses outside `[4096, E)`, where `E` is the end of the
-    return addresses (`Lay.ram`): compiled code loads from and stores to
-    this range and the devices only. The invariants say where things
-    are: every object's allocation and `sp` are at or above 4096
-    (`MI.low`, `MI.autoLow`, `RG.sp`), and the buffers, frames and return
-    addresses lie between `top` and `E`. The lower bound 4096 is the
-    constant of the C memory model; making it part of the layout is
-    open (see `06-sail-bridge.md`).
+    vacant addresses outside `[F, E)`, where `F` is the lowest address
+    of an object, `max 4096 floor` for the platform's floor
+    (`Platform.floor`), and `E` is the end of the return addresses
+    (`Lay.ram`): compiled code loads from and stores to this range and
+    the devices only. The invariants say where things are: every
+    object's allocation and `sp` are at or above `F` (`MI.low`,
+    `MI.autoLow`, `RG.sp`), and the buffers, frames and return addresses
+    lie between `top` and `E`. The floor is a parameter of the C
+    semantics (`Mem.fits`), so "the program does not fail" includes that
+    its stack stays in the platform's memory; passes 1 to 9 carry it
+    along unchanged (`Raw.Mem.floor`, `Stk.alloc`).
   - *ELF executables* (part of T1 in `01-foundations.md`). `safecc.Rv.Elf`
     writes an image (entry point and `PT_LOAD` segments) as an ELF file
     for RV32 or RV64, and states what a loader reads from a file

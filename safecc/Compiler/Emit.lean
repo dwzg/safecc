@@ -328,8 +328,8 @@ def apart (a b : Int) (n : Nat) : Bool := a == b || a + n ≤ b || b + n ≤ a
 
 /-- The instruction leaves `sp` to `alloc` and the releases: no operation
 and no load from the frame writes it. The stack pointer then never drops
-below the first page (`Stk.alloc`), so the automatic objects stay above
-it. -/
+below the first page or the platform's floor (`Stk.alloc`), so the
+automatic objects stay above them. -/
 def keepsSp : Stk.Instr → Bool
   | .op o _ => o.dest != some Stk.sp
   | .ldf d _ _ => d != Stk.sp
@@ -505,8 +505,8 @@ def funsClear (ctx : Ctx Graph) (m : safecc.C.Mem) (top q : Nat) : Bool :=
 stack below `top`, the buffers' first `B` bytes in use and the text from
 `TB`: start-up's context, memory and pointer to `main`, and the code.
 Fails if a function's trampoline would not be clear of the objects
-(`funsClear`), or if the stack pointer starts in the first page, where no
-object lies (`Mem.fits`). -/
+(`funsClear`), or if the stack pointer starts in the first page or below
+the platform's floor, where no object lies (`Mem.fits`). -/
 def linkProgram (t : safecc.Target) (prog : Stk.Program) (top B TB : Nat)
     (pf : safecc.C.Platform) :
     Except String (Ctx Graph × safecc.C.Mem × safecc.C.Pointer × Linked) := do
@@ -518,8 +518,8 @@ def linkProgram (t : safecc.Target) (prog : Stk.Program) (top B TB : Nat)
     | .error e => throw s!"start-up: {repr e}"
   if !funsClear ctx m top (safecc.C.Placement.sp top m.slots) then
     throw "emit: a function's address is not clear of the objects"
-  if safecc.C.Placement.sp top m.slots < 4096 then
-    throw "emit: the stack starts in the first page"
+  if safecc.C.Placement.sp top m.slots < max 4096 pf.floor then
+    throw "emit: the stack starts in the first page or below the platform's memory"
   let base : Nat → Option Nat := fun id => m.slots[id]?.map (·.base)
   let c ← link t ctx base TB
   return (ctx, m, mainPtr, c)
@@ -541,12 +541,13 @@ def initState (m : safecc.C.Mem) (c : Linked) (top FB pc : Nat) : Rv.State :=
 /-- Run `int main(void)` of a program the frames pass produced, as in
 `Stk.runProgram` with the stack below `top`, the buffers' first `B` bytes
 in use and the frames from `FB`, as RISC-V code from `TB`, on the machine that fetches
-the code from memory (`Rv.flts`): the exit status and the device trace, or
-why it did not run. -/
+the code from memory (`Rv.flts`), where the addresses `vacant` have no
+memory: the exit status and the device trace, or why it did not run. -/
 def runProgram (t : safecc.Target) (prog : Stk.Program) (top B FB TB : Nat) (steps : Nat)
-    (pf : safecc.C.Platform) : Except String (Int × List safecc.C.Event) := do
+    (pf : safecc.C.Platform) (vacant : Nat → Bool := fun _ => false) :
+    Except String (Int × List safecc.C.Event) := do
   let (ctx, m, mainPtr, c) ← linkProgram t prog top B TB pf
-  match Rv.frun (c.cfg t ctx) steps (initState m c top FB mainPtr.addr) with
+  match Rv.frun (c.cfg t ctx vacant) steps (initState m c top FB mainPtr.addr) with
   | .ok s => if s.pc = 0 then return (Rv.exitStatus s, s.events.reverse) else throw "out of fuel"
   | .error e => throw s!"{repr e}"
 

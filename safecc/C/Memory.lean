@@ -28,8 +28,9 @@ decision 4.
 * Addresses are chosen by an **allocation oracle** (`Placement`), a
   parameter of the platform: the standard leaves them to the
   implementation (§6.2.4p2, §6.3.2.3p5–6). An answer that is misaligned,
-  in the first page, past the limit or overlapping a live allocation means
-  the address space is exhausted. The default oracle (`Placement.bump`)
+  in the first page, below the floor of the platform's memory, past the
+  limit or overlapping a live allocation means the address space is
+  exhausted. The default oracle (`Placement.bump`)
   places each allocation above the previous one.
 
 All values are little-endian, as on RISC-V.
@@ -107,7 +108,8 @@ abbrev Placement := List Slot → Nat → Nat → Nat
 
 /-- The default oracle: the first allocation at address 4096, each later one
 at the next suitably aligned address at least one byte past the end of the
-previous one. -/
+previous one. (A platform whose memory starts higher, `Platform.floor`,
+names an oracle that places objects there, as `Placement.stack`.) -/
 def Placement.bump : Placement := fun slots _ align =>
   alignUp (match slots.getLast? with
     | some s => s.base + s.size + 1
@@ -140,6 +142,9 @@ structure Mem where
   /-- The bytes of the frames of the calls in progress
   (`Interp.pushFrame`). -/
   frames : Nat := 0
+  /-- The start of the address range available to allocations: the lowest
+  address of the platform's memory (`Platform.floor`). -/
+  floor : Nat := 0
   deriving Inhabited
 
 instance : Repr Mem where
@@ -152,12 +157,13 @@ def slots (m : Mem) : List Slot := m.allocs.map Allocation.slot
 
 /-- An allocation of `size` bytes at `base` with alignment `align` fits: it
 is aligned, lies above the first page (so the null pointer is never a valid
-address) and below the limit, and is at least one byte away from every live
+address), at or above the floor and below the limit, and is at least one
+byte away from every live
 allocation, so that one-past-the-end of an object never lies in another
 (§6.5.9p6 permits but does not require adjacent objects; TS 6010 relies on
 the gap for unambiguous provenance recovery). -/
 def fits (m : Mem) (base size align : Nat) : Bool :=
-  base % align == 0 && 4096 ≤ base && base + size + 1 ≤ m.limit &&
+  base % align == 0 && max 4096 m.floor ≤ base && base + size + 1 ≤ m.limit &&
     m.slots.all fun a => !a.live || base + size < a.base || a.base + a.size < base
 
 /-- No allocations yet, with oracle `place`. -/

@@ -341,6 +341,10 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
     - `frun_agree_main` and `reset_frun_agree_main` (in
       `SailBridge.Reset`): the run theorems with these assumptions in
       place of `CodeOk` and `RunOk`.
+  - `SailBridge.Compiled`: `compiled_agree`, the compiler's theorem
+    (`safecc.Compiler.Pipeline.toRv_correct`) and `frun_agree_main`
+    joined: a compiled program runs on the Sail model as on safecc's
+    machine.
   - `SailBridge.Ends`: `Ends m σ Q`, the program `m` run in `σ` ends in
     a state that satisfies `Q`, with rules that follow the program and
     a tactic (`ends_walk`) that applies them. It is for long programs
@@ -449,15 +453,29 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
        property).
      - The bridge asks that every address outside the model's main
        memory is vacant.
-   - Join the two for compiled programs. Two things are in the way:
-     - The C memory model places objects on a stack whose floor is the
-       constant 4096, and the model's main memory starts at
-       `0x80000000`: the two requirements on the vacant addresses
-       contradict each other. Make the floor part of the layout
-       (`Mem.fits`, `Stk.alloc`, the placement of pass 8), so that a
-       program's memory can lie in main memory.
-     - `frun_agree_main` asks for no device regions, until safecc's
-       devices correspond to the model's.
+   - Done: the two joined for compiled programs
+     (`SailBridge.Compiled`, `compiled_agree`). Under the assumptions of
+     `toRv_correct`, on the 64-bit target, for a platform without device
+     regions whose memory `[lo, hi)` is main memory of the model: if the
+     C program does not fail, safecc's machine runs `n` steps without a
+     fault, and the model, from a state that agrees with the machine's
+     initial state, reaches a state that agrees with the machine's.
+     - The floor of the platform's memory is a parameter of the C
+       semantics (`Platform.floor`, `Mem.fits`), carried through passes
+       1 to 10, so the program's objects and stack lie in `[lo, hi)`.
+     - The machine has no memory outside `[lo, hi)`
+       (`SailBridge.outside`).
+   - Open in `compiled_agree`:
+     - `hcode`, the code lies in `[lo, hi)`: it follows from the layout
+       (the trampolines are at the functions' allocations, the text from
+       `TB`), but is an assumption so far.
+     - No device regions, until safecc's devices correspond to the
+       model's. The C semantics also keeps allocations below the lowest
+       device region, while the model's devices lie below its main
+       memory: the limit must become the lowest device above the floor.
+     - The initial state: the model must start in a state that agrees
+       with `Emit.initState` in the configuration `MConfig` (the loader,
+       then `reset ()`; see the next items).
    - Done: the model's `reset ()` establishes `MConfig` (`run_reset`),
      and a reset followed by a run agrees with `frun`
      (`reset_frun_agree`).

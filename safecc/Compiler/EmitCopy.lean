@@ -417,13 +417,13 @@ def Zone (top FB e E : Nat) : Stk.Place → Nat → Nat → Prop
   | .slot _, _, _ => False
 
 theorem place_machine (H : Hyp t ctx c) (L : Lay t ctx c V B FB top) {R sl : Raw.Regs} {M : Raw.Mem}
-    {s : State} {e f : Nat} (hmi : MI ctx top S0 M) (hrg : RG t top R s)
+    {s : State} {e f : Nat} (hmi : MI ctx top S0 M) (hrg : RG t ctx top R s)
     (htp : R Stk.tp = .int (e + f)) (hef : e + f ≤ FB + room ctx)
     (he2 : e + f + room ctx < 2 ^ t.xlen) (hte : top ≤ e)
     {p : Stk.Place} {n A : Nat} (hok : PlaceOk f B p n) (hp : PlaceAt ctx (Raw.view R sl) M p n A) :
     (Emit.base p).1 ≠ Emit.ra ∧ (Emit.base p).1 ≠ Emit.t4 ∧
       trunc t.xlen (s.get (Emit.base p).1 + (Emit.base p).2) = A ∧ A + n ≤ FB + room ctx ∧
-      4096 ≤ A ∧ Zone top FB e (e + f) p n A ∧ ∀ k < n, Clear ctx (A + k) := by
+      max 4096 ctx.platform.floor ≤ A ∧ Zone top FB e (e + f) p n A ∧ ∀ k < n, Clear ctx (A + k) := by
   have hfit := L.fit
   have hbuf := L.buf
   cases p with
@@ -488,8 +488,8 @@ section Step
 
 variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Nat → Bool} {B FB top : Nat} {S0 : List Slot}
 
-theorem RG.of_get {R : Raw.Regs} {s s' : State} (h : RG t top R s)
-    (hg : ∀ r, r ≠ Emit.ra → r ≠ Emit.t4 → s'.get r = s.get r) : RG t top R s' :=
+theorem RG.of_get {R : Raw.Regs} {s s' : State} (h : RG t ctx top R s)
+    (hg : ∀ r, r ≠ Emit.ra → r ≠ Emit.t4 → s'.get r = s.get r) : RG t ctx top R s' :=
   ⟨fun l hl ho => by rw [hg _ (reg_ne_ra hl ho) (reg_ne_t4 hl ho)]; exact h.regs l hl ho,
     h.bnd, h.gp, h.sp⟩
 

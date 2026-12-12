@@ -90,13 +90,14 @@ inductive SK (s : State) : Nat → Nat → Nat → List Activation → Prop
       RaAt t ctx s (e + fsz a.fd) r → RetTo t c r' (nodeAddr t ctx a.fd bf a.pc) →
       SK s (e + fsz a.fd) r' (q + ctx.platform.frame a.fd.name) (a :: stk)
 
-/-- The registers. The stack pointer stays above the first page, where no
-object lies (`Mem.fits`, `Stk.alloc`). -/
+/-- The registers. The stack pointer stays above the first page and at or
+above the platform's floor, where no object lies below (`Mem.fits`,
+`Stk.alloc`). -/
 structure RG (R : Raw.Regs) (s : State) : Prop where
   regs : ∀ l < 32, owned l = false → s.get (reg l) = (R l).bits t.xlen
   bnd : ∀ l n, R l = .int n → n < 2 ^ t.xlen
   gp : R Stk.gp = .int top
-  sp : ∀ p, R Stk.sp = .int p → 4096 ≤ p
+  sp : ∀ p, R Stk.sp = .int p → max 4096 ctx.platform.floor ≤ p
 
 /-- Address `y` is not among the 8 bytes from a function's address, which
 hold its trampoline. A function is not an object (§6.2.5p1): the source
@@ -111,8 +112,8 @@ def MR (M : Raw.Mem) (s : State) : Prop :=
 `top`, and so is its range of automatic objects; the frames in use fit
 the room. The 8 bytes from each function's address lie below `top`,
 above the automatic objects, and clear of the slots of objects. The
-slots and the automatic objects lie above the first page (`Mem.fits`,
-`Stk.alloc`), and so does `top`. -/
+slots and the automatic objects lie above the first page and at or above
+the platform's floor (`Mem.fits`, `Stk.alloc`), and so does `top`. -/
 structure MI (S0 : List Slot) (M : Raw.Mem) : Prop where
   slots : M.slots = S0
   below : ∀ sl ∈ S0, sl.base + sl.size ≤ top
@@ -120,9 +121,10 @@ structure MI (S0 : List Slot) (M : Raw.Mem) : Prop where
   frames : M.frames ≤ room ctx
   fns : ∀ fp ∈ ctx.funPtrs, M.autoHi ≤ fp.2.addr ∧ fp.2.addr + 8 ≤ top ∧
     ∀ i sl, S0[i]? = some sl → i ∉ M.funs → sl.base + sl.size ≤ fp.2.addr ∨ fp.2.addr + 8 ≤ sl.base
-  low : ∀ sl ∈ S0, 4096 ≤ sl.base
-  autoLow : 4096 ≤ M.autoLo
-  floor : 4096 ≤ top
+  low : ∀ sl ∈ S0, max 4096 ctx.platform.floor ≤ sl.base
+  autoLow : max 4096 ctx.platform.floor ≤ M.autoLo
+  floor : max 4096 ctx.platform.floor ≤ top
+  fl : M.floor = ctx.platform.floor
 
 /-- Where the machine is at a call: at the start, at `main`'s trampoline
 with return address 0; otherwise at the caller's `jalr` through the
@@ -137,15 +139,15 @@ inductive SS (M : Raw.Mem) (s : State) : Stk.State → Prop
   | run {a : Activation} {R : Raw.Regs} {stk : List Activation} {e r q bf : Nat} :
       SK t ctx c B FB s e r q stk → Good t ctx B a.fd → Placed t ctx c a.fd bf →
       a.pc < a.fd.body.code.size → M.frames = q + ctx.platform.frame a.fd.name →
-      RG t top R s → s.pc = nodeAddr t ctx a.fd bf a.pc →
+      RG t ctx top R s → s.pc = nodeAddr t ctx a.fd bf a.pc →
       (closed a.fd a.pc = true → R Stk.tp = .int e ∧ s.get Emit.ra = r) →
       (closed a.fd a.pc = false → R Stk.tp = .int (e + fsz a.fd) ∧ RaAt t ctx s (e + fsz a.fd) r) →
       SS M s (.run a R stk)
   | call {fty : safecc.C.CType} {fv : Raw.Val} {R : Raw.Regs} {stk : List Activation} {e r q : Nat} :
-      SK t ctx c B FB s e r q stk → M.frames = q → RG t top R s → R Stk.tp = .int e →
+      SK t ctx c B FB s e r q stk → M.frames = q → RG t ctx top R s → R Stk.tp = .int e →
       CallAt t c fv R stk r s → SS M s (.call fty fv R stk)
   | ret {R : Raw.Regs} {stk : List Activation} {e r q : Nat} :
-      SK t ctx c B FB s e r q stk → M.frames = q → RG t top R s → R Stk.tp = .int e →
+      SK t ctx c B FB s e r q stk → M.frames = q → RG t ctx top R s → R Stk.tp = .int e →
       s.pc = r → SS M s (.ret R stk)
 
 /-- The relation of pass 10, with start-up's slots `slots`. -/

@@ -28,7 +28,14 @@ open Raw
 
 theorem rg_free (ctx : Ctx Stk.Graph) (n : Nat) (R : Regs) : Raw.RG (Stk.free ctx n R) := by
   unfold Stk.free; rgrows
-theorem rg_alloc (n : Nat) (R : Regs) : Raw.RG (Stk.alloc n R) := by unfold Stk.alloc; rgrows
+theorem rg_alloc (n : Nat) (R : Regs) : Raw.RG (Stk.alloc n R) := by
+  unfold Stk.alloc
+  split
+  · refine ⟨fun M a M' h => ?_⟩
+    split at h
+    · cases h
+    · cases h; exact List.suffix_refl _
+  · rgrows
 
 macro_rules | `(tactic| rg_step) => `(tactic| with_reducible exact rg_free _ _ _)
 macro_rules | `(tactic| rg_step) => `(tactic| with_reducible exact rg_alloc _ _)
