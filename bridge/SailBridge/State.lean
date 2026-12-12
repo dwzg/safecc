@@ -17,6 +17,10 @@ of such a state to a read of `σ`:
 All but `reduceReadSetX` are definitional steps; `reduceReadSetX` proves
 its step with `read_setX`. The lemmas `readMem_setX`, `getX_setX` and
 `mem_setX` cover the integer register writes.
+
+`read_write_same`, `read_write_ne`, `getX_write` and `mem_write` say the
+same as rewriting lemmas, for states that are long chains of writes;
+`NonX` and `isX` single out the registers they apply to.
 -/
 
 namespace SailBridge
@@ -129,5 +133,58 @@ theorem memValue_lt (m : Nat → BitVec 8) (a n : Nat) : SState.memValue m a n <
     simp only [SState.memValue, Nat.pow_succ]
     have := (m a).isLt; have := ih (a + 1)
     omega
+
+/-! ### Rewriting reads through writes
+
+The procedures above reduce a read by definition, which the kernel checks
+by unfolding the state. That is fine for the few writes of a step, but
+not for the long chains of writes that reset leaves: there the lemmas
+below rewrite a read one write at a time, each step with its own small
+proof. Their side conditions (the registers are not integer registers,
+and differ) are closed terms that `decide` settles; use
+`simp (config := {decide := true}) only [read_write_same, read_write_ne]`.
+-/
+
+/-- Whether a register is one of the integer registers `x1`–`x31`, which
+`SState` keeps apart. -/
+def isX : Register → Bool
+  | .x1 | .x2 | .x3 | .x4 | .x5 | .x6 | .x7 | .x8 | .x9 | .x10 | .x11 | .x12 | .x13 | .x14 | .x15 | .x16
+  | .x17 | .x18 | .x19 | .x20 | .x21 | .x22 | .x23 | .x24 | .x25 | .x26 | .x27 | .x28 | .x29 | .x30 | .x31 => true
+  | _ => false
+
+/-- A register that `SState` keeps in `regs`: not an integer register. -/
+def NonX (r : Register) : Prop :=
+  (∀ (σ : SState) (v : RegisterType r), σ.write r v = σ.setReg r v) ∧ ∀ σ : SState, σ.read r = σ.regs r
+
+set_option maxHeartbeats 4000000 in
+set_option maxRecDepth 100000 in
+theorem nonX_of_isX (r : Register) (h : isX r = false) : NonX r := by
+  cases r <;> first | exact ⟨fun _ _ => rfl, fun _ => rfl⟩ | exact absurd h (by decide)
+
+theorem read_write_same (σ : SState) (r : Register) (v : RegisterType r) (h : isX r = false) :
+    (σ.write r v).read r = v := by
+  obtain ⟨hw, hrd⟩ := nonX_of_isX r h
+  rw [hw, hrd]
+  simp [SState.setReg]
+
+theorem read_write_ne (σ : SState) (r r' : Register) (v : RegisterType r) (h : isX r = false)
+    (h' : isX r' = false) (hne : r ≠ r') : (σ.write r v).read r' = σ.read r' := by
+  obtain ⟨hw, -⟩ := nonX_of_isX r h
+  obtain ⟨-, hrd⟩ := nonX_of_isX r' h'
+  rw [hw, hrd, hrd]
+  simp [SState.setReg, hne]
+
+theorem getX_write (σ : SState) (r : Register) (v : RegisterType r) (i : Nat) (h : isX r = false) :
+    (σ.write r v).getX i = σ.getX i := by
+  rw [(nonX_of_isX r h).1]; rfl
+
+theorem mem_write (σ : SState) (r : Register) (v : RegisterType r) (h : isX r = false) :
+    (σ.write r v).mem = σ.mem := by
+  rw [(nonX_of_isX r h).1]; rfl
+
+theorem nonX_list (ws : List Register) (h : ws.all (fun r => !isX r) = true) : ∀ r ∈ ws, NonX r := by
+  intro r hr
+  have := List.all_eq_true.mp h r hr
+  exact nonX_of_isX r (by simpa using this)
 
 end SailBridge

@@ -58,19 +58,16 @@ theorem run_pmaCheck_fetch (pc : BitVec 64) (σ : SState) (reg : PMA_Region)
   sail_eval [hpma, hx, h4, override_PMA, mag_pma_check, is_mag_applicable_access, is_aligned_paddr]
   rfl
 
-/-- An entry of the all-zero PMP configuration is zero. -/
-theorem rep0_get_nat (j : Nat) : (Vector.replicate 64 (0 : BitVec 8))[j]! = 0 := by
-  simp only [getElem!_def, Vector.getElem?_replicate]
-  split
-  · rename_i h; split at h <;> simp_all
-  · rfl
-theorem rep0_get_int (j : Int) : (Vector.replicate 64 (0 : BitVec 8))[j]! = 0 := by
-  have : (Vector.replicate 64 (0 : BitVec 8))[j]! = (Vector.replicate 64 (0 : BitVec 8))[j.toNat]! := rfl
-  rw [this, rep0_get_nat]
+/-- Every PMP entry is off: its address-matching mode `A` is `OFF`
+(Privileged ISA, "Physical Memory Protection CSRs"). This is what reset
+establishes: it clears `A` and `L` of each entry and leaves the other
+bits alone. -/
+def PmpOff (v : Vector (BitVec 8) 64) : Prop := ∀ i : Nat, _get_Pmpcfg_ent_A v[i]! = 0#2
 
-/-- A zero PMP configuration entry has address matching `OFF` (Privileged
-ISA, "Physical Memory Protection CSRs"). -/
-theorem pmp_A0 : _get_Pmpcfg_ent_A 0 = 0#2 := rfl
+/-- `PmpOff` at an `Int` index, as the model's loops use. -/
+theorem PmpOff.int {v : Vector (BitVec 8) 64} (h : PmpOff v) (i : Int) : _get_Pmpcfg_ent_A v[i]! = 0#2 :=
+  h i.toNat
+
 theorem pmp_A0_access : BitVec.access (0#2) 1 = 0#1 := rfl
 theorem pmp_off : pmpAddrMatchType_encdec_backwards 0#2 = .OFF := rfl
 
@@ -78,7 +75,7 @@ theorem pmp_off : pmpAddrMatchType_encdec_backwards 0#2 = .OFF := rfl
 (Privileged ISA, "Physical Memory Protection": with no matching entry,
 an M-mode access succeeds). -/
 theorem run_pmpCheck_M (a : BitVec 64) (w : Nat) (acc : MemoryAccessType mem_payload) (σ : SState)
-    (hpmp : σ.read .pmpcfg_n = Vector.replicate 64 0) :
+    (hpmp : PmpOff (σ.read .pmpcfg_n)) :
     run (pmpCheck (.Physaddr a) w acc .Machine) σ = .ok (none, σ) := by
   simp only [pmpCheck, run_SailME_run]
   sail_eval [sys_pmp_count]
@@ -87,7 +84,7 @@ theorem run_pmpCheck_M (a : BitVec 64) (w : Nat) (acc : MemoryAccessType mem_pay
   intro i hi
   have hi' : 0 ≤ i ∧ i ≤ 15 := by
     simp [Membership.mem] at hi; omega
-  split <;> sail_eval [pmpReadAddrReg, hpmp, pmpMatchAddr, rep0_get_nat, rep0_get_int, pmp_A0, pmp_A0_access, pmp_off]
+  split <;> sail_eval [pmpReadAddrReg, pmpMatchAddr, hpmp.int i, hpmp i.toNat, hpmp (i - 1).toNat, pmp_A0_access, pmp_off]
 
 /-- The model's platform: the CLINT at 0x2000000 (48 KiB) and the signature
 device at 0xC000000 (32 bytes). -/
@@ -174,7 +171,7 @@ mode with PMP off, reads them from the bridge memory and changes
 nothing. -/
 theorem run_fetch_bytes (pc : BitVec 64) (σ : SState) (reg : PMA_Region)
     (hp : σ.read .cur_privilege = .Machine)
-    (hpmp : σ.read .pmpcfg_n = Vector.replicate 64 0)
+    (hpmp : PmpOff (σ.read .pmpcfg_n))
     (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr pc) 4 = some reg)
     (hx : reg.attributes.executable = true)
     (hal : pc.toNat % 4 = 0)
@@ -207,7 +204,7 @@ Encoding"), the model fetches that word and changes nothing. -/
 theorem run_fetch (pc : BitVec 64) (σ : SState) (reg : PMA_Region)
     (hpc : σ.read .PC = pc)
     (hp : σ.read .cur_privilege = .Machine)
-    (hpmp : σ.read .pmpcfg_n = Vector.replicate 64 0)
+    (hpmp : PmpOff (σ.read .pmpcfg_n))
     (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr pc) 4 = some reg)
     (hx : reg.attributes.executable = true)
     (hal : pc.toNat % 4 = 0)

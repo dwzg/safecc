@@ -195,12 +195,15 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
     handle functions such as `update_mip`, whose result does not matter
     but whose case splits would multiply (a brute-force split timed out).
   - `SailBridge.Step`: the whole step, independent of the instruction.
-    - `MConfig`: the configuration (one active hart in machine mode, `mie`
-      zero, all triggers disabled, no landing pad expected, no PMP
-      entries, no HTIF, `misa.M` set, `mseccfg.MLPE` clear so that
-      landing pads (`Zicfilp`) are off, as after reset, `mstatus.MPRV`
-      clear and `mseccfg.PMM` zero so that loads and stores run at the
-      hart's privilege without pointer masking).
+    - `MConfig`: the configuration (one active hart in machine mode,
+      `mstatus.MIE` clear, all triggers disabled, no landing pad
+      expected, every PMP entry off (`PmpOff`), no HTIF, `misa.M` set,
+      `mseccfg.MLPE` clear so that landing pads (`Zicfilp`) are off,
+      `mstatus.MPRV` clear and `mseccfg.PMM` zero so that loads and
+      stores run at the hart's privilege without pointer masking). It is
+      what reset establishes: `mie`, `mip` and `mideleg` are not
+      constrained, as the model leaves them undefined, and the PMP
+      configuration need not be zero.
     - `run_hart_active_retire`: the step's core (pending triggers and
       interrupts, fetch, decode, the landing-pad check, execute), given
       what the decoder and `execute` do with the word.
@@ -310,11 +313,37 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
       run: code in executable memory above the model's devices, and
       every load and store aligned, outside safecc's device regions,
       and in readable or writable memory.
+  - `SailBridge.Ends`: `Ends m σ Q`, the program `m` run in `σ` ends in
+    a state that satisfies `Q`, with rules that follow the program and
+    a tactic (`ends_walk`) that applies them. It is for long programs
+    whose exact final state does not matter. The state becomes a chain
+    of register writes; reads of it are rewritten with lemmas
+    (`read_write_same`, `read_write_ne`), because reads reduced by
+    definition made the kernel unfold the whole chain.
+  - `SailBridge.Reset`: `run_reset`, the model's `reset ()` establishes
+    `MConfig`, sets `PC` to the reset address, and keeps the integer
+    registers, the memory and the PMA regions.
+    - Reset writes some sixty registers. For most of the functions it
+      calls only a frame is proved (which registers they may write);
+      `reset_pmp` (a loop that turns every PMP entry off) and the
+      update of `mseccfg` (which must keep `PMM`) get lemmas of their
+      own.
+    - `PreReset`: what `MConfig` needs and reset does not touch
+      (triggers disabled, no trigger written, no HTIF, `mseccfg.PMM`
+      zero). The values `sail_model_init` assigns satisfy it
+      (`preReset_init`).
+    - `ReservationIdle`: an assumption. `reset` calls the extern
+      `cancel_reservation`, which the model leaves uninterpreted; the
+      theorems assume that it runs and leaves the model's state alone.
+      It is a hypothesis of the theorems, not an axiom.
+    - `reset_frun_agree`: reset, then `sailRun`, agrees with `frun`
+      from a state with the same registers and memory whose `pc` is
+      the reset address.
   - Covered, through the whole step: all 45 of safecc's instructions (9
     register-immediate, 15 register-register, `lui`, `auipc`, `jal`,
     `jalr`, 6 branches, 7 loads, 4 stores), in every encoding safecc
     decodes.
-  - The whole bridge checks in about 35 seconds once the model is built.
+  - The whole bridge checks in about a minute once the model is built.
   - `SailBridge`: `#assert_std_axioms` on every theorem.
 - **CI.**
   - The `bridge` job of `.github/workflows/ci.yml` restores the unpacked
@@ -386,6 +415,11 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
      (code and data inside the model's PMA regions, above its devices)
      and from what the compiler guarantees about the addresses a
      program accesses and their alignment.
-   - Establish `MConfig` and `Agree` for the initial states: the
-     model's state after reset and the loader, against safecc's initial
-     state.
+   - Done: the model's `reset ()` establishes `MConfig` (`run_reset`),
+     and a reset followed by a run agrees with `frun`
+     (`reset_frun_agree`).
+   - What comes before reset: `init_model` asserts `config_is_valid ()`,
+     and `sail_model_init` writes undefined values (nondeterministic
+     choices, which `run` does not interpret) before the ones `PreReset`
+     is about. Then the loader: the image in memory and the reset
+     address, against safecc's initial state.

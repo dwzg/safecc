@@ -22,6 +22,8 @@ import SailBridge.Load
 import SailBridge.Store
 import SailBridge.Agree
 import SailBridge.Run
+import SailBridge.Ends
+import SailBridge.Reset
 
 /-!
 # The Sail bridge
@@ -211,5 +213,44 @@ namespace SailBridge
 #assert_std_axioms cbop_matches_false
 #assert_std_axioms try_step_agree
 #assert_std_axioms frun_agree
+#assert_std_axioms run_pmpCheck_M
+#assert_std_axioms run_getPendingSet_M
+#assert_std_axioms nonX_of_isX
+#assert_std_axioms read_write_same
+#assert_std_axioms read_write_ne
+#assert_std_axioms getX_write
+#assert_std_axioms mem_write
+#assert_std_axioms put_eq
+#assert_std_axioms Frame.put
+#assert_std_axioms Frame.forIn
+#assert_std_axioms Ends.bind
+#assert_std_axioms Ends.readOnly
+#assert_std_axioms Ends.frame
+#assert_std_axioms Ends.forIn_inv
+#assert_std_axioms csr_mie
+#assert_std_axioms ro_enabled
+#assert_std_axioms ro_legalize_menvcfg
+#assert_std_axioms ro_legalize_mie
+#assert_std_axioms fr_update_mstatus
+#assert_std_axioms fr_update_menvcfg
+#assert_std_axioms fr_update_mideleg
+#assert_std_axioms fr_update_medeleg
+#assert_std_axioms fr_update_mie
+#assert_std_axioms fr_update_mip_misa
+#assert_std_axioms fr_reset_tvecs
+#assert_std_axioms fr_reset_vmem
+#assert_std_axioms fr_reset_stateen
+#assert_std_axioms fr_reset_mideleg
+#assert_std_axioms fr_reset_triggers
+#assert_std_axioms extractLsb_updateSubrange_disjoint
+#assert_std_axioms extractLsb_updateSubrange_same
+#assert_std_axioms Ends.reset_pmp
+#assert_std_axioms legalize_mseccfg_pmm
+#assert_std_axioms Ends.update_mseccfg
+#assert_std_axioms triggersOff_init
+#assert_std_axioms preReset_init
+#assert_std_axioms run_reset
+#assert_std_axioms reset_agree
+#assert_std_axioms reset_frun_agree
 
 end SailBridge

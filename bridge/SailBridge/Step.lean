@@ -9,8 +9,8 @@ import safecc.Rv.Fetch
 
 The Sail model's step function `try_step`, for an instruction that
 retires, in the configuration safecc's programs run in (`MConfig`): one
-active hart in machine mode, interrupts disabled (`mie` zero), all
-triggers disabled, no landing pad expected, no PMP entries, no HTIF,
+active hart in machine mode, interrupts disabled (`mstatus.MIE` clear),
+all triggers disabled, no landing pad expected, every PMP entry off, no HTIF,
 `misa.M` set and `mseccfg.MLPE` clear. Around fetching, decoding and executing the instruction,
 `try_step` updates `mip`, decides whether to count the instruction
 (`minstret`), looks for pending triggers and interrupts, moves the
@@ -109,11 +109,56 @@ theorem run_update_triggers (σ : SState) (ht : TriggersOff (σ.read .triggers))
   obtain ⟨d, hd⟩ := ht.int i
   sail_eval [hd]
 
-/-- With `mie` zero, no interrupt is pending (Privileged ISA, "Machine
-Interrupt (`mip` and `mie`) Registers"). -/
-theorem run_dispatchInterrupt (p : Privilege) (σ : SState) (hmie : σ.read .mie = 0) :
-    run (dispatchInterrupt p) σ = .ok (none, σ) := by
-  sail_eval [dispatchInterrupt, getPendingSet, hmie]
+theorem ro_ssip : ReadOnly (supervisor_software_interrupt_pending ()) := by read_only
+theorem ro_ext_pending (v : BitVec 64) : ReadOnly (external_interrupts_pending v) := by read_only
+theorem ro_interrupts_mask (v : BitVec 64) : ReadOnly (supported_interrupts_mask v) := by read_only
+theorem ro_enabled_S : ReadOnly (currentlyEnabled .Ext_S) := by read_only
+theorem ro_enabled_H : ReadOnly (currentlyEnabled .Ext_H) := by read_only
+
+/-- Reading `mip`, with the platform's interrupt lines, changes nothing. -/
+theorem ro_read_mip : ReadOnly (read_mip .IncludePlatformInterrupts) := by
+  simp only [read_mip]
+  repeat' (first
+    | exact ReadOnly.pure _ | exact ReadOnly.readReg _ | exact ro_ssip | exact ro_ext_pending _
+    | exact ro_interrupts_mask _ | exact ro_enabled_S | apply ReadOnly.bind | apply ReadOnly.ite | intro _)
+
+theorem ite_ok {ε α σ : Type} (c : Prop) [Decidable c] (x y : α) (s : σ) :
+    (if c then (Except.ok (x, s) : Except ε (α × σ)) else .ok (y, s)) = .ok (if c then x else y, s) := by
+  split <;> rfl
+
+/-- In machine mode with `mstatus.MIE` clear, no interrupt is pending for
+any privilege, whatever `mip`, `mie` and the delegation registers hold. -/
+theorem run_getPendingSet_M (σ : SState) (hmie : _get_Mstatus_MIE (σ.read .mstatus) = 0#1) :
+    run (getPendingSet .Machine) σ = .ok (none, σ) := by
+  obtain ⟨m, hm⟩ := ro_read_mip.run_eq σ
+  obtain ⟨bs, hs⟩ := ro_enabled_S.run_eq σ
+  obtain ⟨bh, hh⟩ := ro_enabled_H.run_eq σ
+  have e1 : ∀ σ, run (readReg Register.mideleg : SailM (BitVec 64)) σ = .ok (σ.read .mideleg, σ) := fun _ => rfl
+  have e2 : ∀ σ, run (readReg Register.hideleg : SailM (BitVec 64)) σ = .ok (σ.read .hideleg, σ) := fun _ => rfl
+  have e3 : ∀ σ, run (readReg Register.mie : SailM (BitVec 64)) σ = .ok (σ.read .mie, σ) := fun _ => rfl
+  have e4 : ∀ σ, run (readReg Register.mstatus : SailM (BitVec 64)) σ = .ok (σ.read .mstatus, σ) := fun _ => rfl
+  have e5 : ∀ σ, run (readReg Register.vsstatus : SailM (BitVec 64)) σ = .ok (σ.read .vsstatus, σ) := fun _ => rfl
+  have b1 : (Privilege.Machine == Privilege.Machine) = true := rfl
+  have b2 : (Privilege.Machine == Privilege.Supervisor) = false := rfl
+  have b3 : (Privilege.Machine == Privilege.VirtualSupervisor) = false := rfl
+  have b4 : (Privilege.Machine == Privilege.User) = false := rfl
+  have b5 : (Privilege.Machine == Privilege.VirtualUser) = false := rfl
+  have b6 : (Privilege.Machine != Privilege.Machine) = false := rfl
+  have b7 : ((0#1 : BitVec 1) == 1#1) = false := rfl
+  by_cases hz : (σ.read Register.mie == zeros) = true
+  · simp only [getPendingSet, run_bind, e3, except_bind_ok, hz, ↓reduceIte, run_pure]
+  · simp only [getPendingSet, run_bind, run_pure, except_bind_ok, run_andM, run_ite, ite_ok, e1, e2, e3, e4, e5,
+      b1, b2, b3, b4, b5, b6, b7, hz, hs, hh, hm, hmie, ↓reduceIte, Bool.false_eq_true, Bool.or_false,
+      Bool.false_and, ite_self]
+
+/-- In machine mode with `mstatus.MIE` clear, no interrupt is taken
+(Privileged ISA, "Machine Status (`mstatus` and `mstatush`) Registers":
+while the hart runs in machine mode, interrupts are globally enabled
+only if `MIE` is set; an interrupt delegated to a lower privilege is not
+taken in machine mode either). -/
+theorem run_dispatchInterrupt (σ : SState) (hmie : _get_Mstatus_MIE (σ.read .mstatus) = 0#1) :
+    run (dispatchInterrupt .Machine) σ = .ok (none, σ) := by
+  sail_eval [dispatchInterrupt, run_getPendingSet_M σ hmie]
 
 /-- The breakpoint re-entrancy check reads registers only. -/
 theorem run_prevent_reentrance_M (σ : SState) :
@@ -137,19 +182,20 @@ theorem run_tick_pc (σ : SState) : run (tick_pc ()) σ = .ok ((), σ.write .PC 
   sail_eval [tick_pc]
 
 /-- The machine configuration safecc's programs run in: one active hart in
-machine mode, interrupts disabled, no triggers, no landing pad expected,
-no PMP entries, no HTIF, the `M` extension enabled in `misa`,
+machine mode, interrupts disabled (`mstatus.MIE` clear; `mie` and `mip`
+may hold anything), no triggers, no landing pad expected, every PMP entry
+off, no HTIF, the `M` extension enabled in `misa`,
 landing pads off (`mseccfg.MLPE` clear, as after reset), loads and stores
 at the hart's own privilege (`mstatus.MPRV` clear) and no pointer masking
 (`mseccfg.PMM` zero). -/
 structure MConfig (σ : SState) : Prop where
   priv : σ.read .cur_privilege = .Machine
   hart : σ.read .hart_state = .HART_ACTIVE ()
-  mie : σ.read .mie = 0
+  mie : _get_Mstatus_MIE (σ.read .mstatus) = 0#1
   triggers : TriggersOff (σ.read .triggers)
   wti : σ.read .written_trigger_index = none
   elp : σ.read .elp = 0#1
-  pmp : σ.read .pmpcfg_n = Vector.replicate 64 0
+  pmp : PmpOff (σ.read .pmpcfg_n)
   htif : σ.read .htif_tohost_base = none
   misaM : _get_Misa_M (σ.read .misa) = 1#1
   mlpe : _get_Seccfg_MLPE (σ.read .mseccfg) = 0#1
@@ -180,7 +226,7 @@ theorem run_hart_active_retire (n : Nat) (σ σ2 : SState) (pc : BitVec 64) (reg
     ∃ info, run (run_hart_active n) σ = .ok (.Step_Execute (.Retire_Success (), info), σ2) := by
   obtain ⟨hp, -, hmie, ht, -, help, hpmp, hhtif, -, -⟩ := hc
   obtain ⟨b, hb⟩ := run_prevent_reentrance_M σ
-  sail_eval [run_hart_active, hp, run_find_pending_trigger _ σ ht, run_dispatchInterrupt _ σ hmie,
+  sail_eval [run_hart_active, hp, run_find_pending_trigger _ σ ht, run_dispatchInterrupt σ hmie,
     run_match_mem_trigger_before _ _ _ σ ht, inVirtualPrivilege, privLevel_is_virtual, hpc, hb,
     run_fetch pc σ reg hpc hp hpmp hpma hx hal hlo hhtif hrvc, ext_fetch_hook,
     hdec, get_config_print_instr, run_lpad σ help]

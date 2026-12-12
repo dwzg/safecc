@@ -12,6 +12,10 @@ matter to a proof about a step, only what they leave alone:
 - `Frame ws m`: `m` runs to some result and changes no register outside
   `ws`, no integer register and no memory.
 
+`Frame.put` gives the state a framed program ends in: the one it started
+in, with the registers `ws` replaced (`SState.put`). `Frame.forIn` frames
+a loop.
+
 The tactics `read_only` and `frame` prove these by the structure of the
 program, unfolding the functions it calls (`sail_unfold`); this does not
 case-split on the values the program computes, which would multiply the
@@ -201,5 +205,59 @@ theorem Frame.single {α : Type} {r : Register} {m : SailM α} (h : Frame [r] m)
 theorem run_ite {α : Type} (c : Prop) [Decidable c] (a b : SailM α) (σ : SState) :
     run (if c then a else b) σ = if c then run a σ else run b σ := by
   split <;> rfl
+
+/-- `σ` with the registers `ws` taken from `τ`. -/
+def SState.put (σ τ : SState) : List Register → SState
+  | [] => σ
+  | r :: rs => (σ.write r (τ.read r)).put τ rs
+
+theorem put_eq (ws : List Register) : ∀ (σ τ : SState), (∀ r ∈ ws, NonX r) → τ.x = σ.x → τ.mem = σ.mem →
+    (∀ r, r ∉ ws → τ.regs r = σ.regs r) → σ.put τ ws = τ := by
+  induction ws with
+  | nil =>
+    intro σ τ _ hx hm hr
+    obtain ⟨x, regs, mem⟩ := σ
+    obtain ⟨x', regs', mem'⟩ := τ
+    simp only at hx hm hr
+    subst hx hm
+    have : regs' = regs := funext fun r => hr r (by simp)
+    subst this
+    rfl
+  | cons r rs ih =>
+    intro σ τ hn hx hm hr
+    obtain ⟨hw, hrd⟩ := hn r (by simp)
+    show (σ.write r (τ.read r)).put τ rs = τ
+    rw [hw, hrd]
+    refine ih _ τ (fun r' h' => hn r' (by simp [h'])) hx hm (fun r' h' => ?_)
+    simp only [SState.setReg]
+    split
+    · rename_i e; subst e; rfl
+    · rename_i e
+      exact hr r' (by simp [h', Ne.symm e])
+
+/-- A program that writes at most the registers `ws` ends in the state it
+started in, but for those registers. -/
+theorem Frame.put {α : Type} {ws : List Register} {m : SailM α} (h : Frame ws m)
+    (hn : ws.all (fun r => !isX r) = true) (σ : SState) : ∃ a τ, run m σ = .ok (a, σ.put τ ws) := by
+  obtain ⟨a, σ', h1, hx, hm, hregs⟩ := Frame.def_.mp h σ
+  exact ⟨a, σ', by rw [h1, put_eq ws σ σ' (nonX_list ws hn) hx hm hregs]⟩
+
+/-- A loop whose every iteration writes at most the registers `ws` does so
+too. -/
+theorem Frame.forIn {β : Type} {ws : List Register} (r : IntRange) (b : β) (f : Int → β → SailM (ForInStep β))
+    (hf : ∀ i b, Frame ws (f i b)) : Frame ws (forIn r b f) := by
+  show Frame ws (IntRange.forIn'.loop r (fun i _ b => f i b) b r.start _)
+  suffices key : ∀ b' i hs, Frame ws (IntRange.forIn'.loop r (fun i _ b => f i b) b' i hs) from key _ _ _
+  intro b' i hs
+  induction b', i, hs using IntRange.forIn'.loop.induct r with
+  | case1 b' i hs hi ih =>
+    rw [IntRange.forIn'.loop.eq_1, dite_eq_left_of_eq_true (eq_true hi)]
+    refine Frame.bind (hf i b') (fun s => ?_)
+    cases s with
+    | done b => exact Frame.pure b
+    | yield b => exact ih b
+  | case2 b' i hs hi =>
+    rw [IntRange.forIn'.loop.eq_1, dite_eq_right_of_eq_false (eq_false hi)]
+    exact Frame.pure _
 
 end SailBridge
