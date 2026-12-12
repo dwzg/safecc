@@ -5,10 +5,10 @@ import SailBridge.Frame
 import safecc.Rv.Fetch
 
 /-!
-# A whole step: `addi`
+# A whole step
 
-The Sail model's step function `try_step`, on a word safecc decodes as
-`addi`, in the configuration safecc's programs run in (`MConfig`): one
+The Sail model's step function `try_step`, for an instruction that
+retires, in the configuration safecc's programs run in (`MConfig`): one
 active hart in machine mode, interrupts disabled (`mie` zero), all
 triggers disabled, no landing pad expected, no PMP entries and no HTIF.
 Around fetching, decoding and executing the instruction, `try_step`
@@ -17,12 +17,19 @@ looks for pending triggers and interrupts, moves the program counter, and
 updates the triggers; with the configuration above none of this changes
 the registers safecc models, nor the configuration.
 
-- `run_hart_active_addi`: the step's core, `run_hart_active`;
-- `run_try_step_addi`: the whole step, on the model's state;
-- `try_step_addi`: the whole step agrees with safecc's `fstep`: from
-  states that agree (`Agree`: integer registers, program counter and
-  memory), both machines reach states that agree, and the model's
-  configuration holds again, so the next step can follow.
+This module is independent of the instruction:
+- `run_hart_active_retire`: the step's core, `run_hart_active`, given
+  what the decoder and `execute` do;
+- `run_try_step_retire`: the whole step. The instruction executes in the
+  state `σ.pre pc v b` and the step ends in the state `SState.post` of
+  the result;
+- `Agree`: a safecc state and a model state agree (integer registers,
+  program counter, memory); `fstep_decoded`, `readMem_toNat_4` and
+  `addInt_4_toNat` relate safecc's `fstep` to the model's fetch and
+  program counter.
+
+Each instruction then needs its decoder and `execute` lemmas only; see
+`SailBridge.OpImmStep`.
 -/
 
 namespace SailBridge
@@ -120,41 +127,9 @@ theorem run_should_inc_minstret (p : Privilege) (σ : SState) :
 theorem run_tick_pc (σ : SState) : run (tick_pc ()) σ = .ok ((), σ.write .PC (σ.read .nextPC)) := by
   sail_eval [tick_pc]
 
-/-- The core of the step, `run_hart_active`, on a word with the `OP-IMM`
-opcode and `funct3` 0: no trigger or interrupt is pending, the word is
-fetched, decoded as `ADDI` and executed; `nextPC` is `PC + 4`. -/
-theorem run_hart_active_addi (n : Nat) (σ : SState) (pc : BitVec 64) (reg : PMA_Region)
-    (hpc : σ.read .PC = pc)
-    (hp : σ.read .cur_privilege = .Machine)
-    (hmie : σ.read .mie = 0)
-    (ht : TriggersOff (σ.read .triggers))
-    (help : σ.read .elp = 0#1)
-    (hpmp : σ.read .pmpcfg_n = Vector.replicate 64 0)
-    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr pc) 4 = some reg)
-    (hx : reg.attributes.executable = true)
-    (hal : pc.toNat % 4 = 0)
-    (hlo : 201326624 ≤ pc.toNat)
-    (hhtif : σ.read .htif_tohost_base = none)
-    (hop : (σ.readMem pc.toNat 4).toNat % 128 = 19)
-    (hf3 : (σ.readMem pc.toNat 4).toNat / 4096 % 8 = 0) :
-    ∃ info, run (run_hart_active n) σ = .ok (.Step_Execute (.Retire_Success (), info),
-      (σ.write .nextPC (BitVec.addInt pc 4)).setX
-        (Sail.BitVec.extractLsb (σ.readMem pc.toNat 4) 11 7).toNat
-        (σ.getX (Sail.BitVec.extractLsb (σ.readMem pc.toNat 4) 19 15).toNat +
-          (Sail.BitVec.extractLsb (σ.readMem pc.toNat 4) 31 20).signExtend 64)) := by
-  have hrvc : Sail.BitVec.extractLsb (σ.readMem pc.toNat 4) 1 0 = 3#2 := by
-    apply BitVec.eq_of_toNat_eq; rw [sail_extract_toNat]; simp; omega
-  obtain ⟨b, hb⟩ := run_prevent_reentrance_M σ
-  sail_eval [run_hart_active, hp, run_find_pending_trigger _ σ ht, run_dispatchInterrupt _ σ hmie,
-    run_match_mem_trigger_before _ _ _ σ ht, inVirtualPrivilege, privLevel_is_virtual, hpc, hb,
-    run_fetch pc σ reg hpc hp hpmp hpma hx hal hlo hhtif hrvc, ext_fetch_hook,
-    run_decode_addi _ σ hop hf3, get_config_print_instr, run_lpad σ help, is_lpad_instruction]
-  sail_eval [run_execute_addi, RETIRE_SUCCESS]
-  exact ⟨_, rfl⟩
-
-/-- The machine configuration the pilot runs under: a single active hart in
-machine mode, interrupts disabled, no triggers, no landing pad expected, PMP
-off and no HTIF. -/
+/-- The machine configuration safecc's programs run in: one active hart in
+machine mode, interrupts disabled, no triggers, no landing pad expected,
+no PMP entries and no HTIF. -/
 structure MConfig (σ : SState) : Prop where
   priv : σ.read .cur_privilege = .Machine
   hart : σ.read .hart_state = .HART_ACTIVE ()
@@ -165,41 +140,118 @@ structure MConfig (σ : SState) : Prop where
   pmp : σ.read .pmpcfg_n = Vector.replicate 64 0
   htif : σ.read .htif_tohost_base = none
 
-/-- The whole step on such a word: `try_step` returns `false` (the hart
-is not waiting), writes the integer register and `PC + 4`, leaves the
-memory and the PMA regions alone, and keeps the configuration. -/
-theorem run_try_step_addi (n : Nat) (σ : SState) (pc : BitVec 64) (reg : PMA_Region)
+/-- The core of the step, `run_hart_active`, for an instruction that
+retires: no trigger or interrupt is pending, the word at `pc` is fetched
+and decoded (`hdec`), `nextPC` is set to `pc + 4`, and the instruction is
+executed (`hexec`). -/
+theorem run_hart_active_retire (n : Nat) (σ σ2 : SState) (pc : BitVec 64) (reg : PMA_Region)
+    (instr : instruction) (hc : MConfig σ) (hpc : σ.read .PC = pc)
+    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr pc) 4 = some reg)
+    (hx : reg.attributes.executable = true)
+    (hal : pc.toNat % 4 = 0)
+    (hlo : 201326624 ≤ pc.toNat)
+    (hrvc : Sail.BitVec.extractLsb (σ.readMem pc.toNat 4) 1 0 = 3#2)
+    (hdec : run (ext_decode (σ.readMem pc.toNat 4)) σ = .ok (instr, σ))
+    (hexec : run (execute instr) (σ.write .nextPC (BitVec.addInt pc 4)) = .ok (RETIRE_SUCCESS, σ2)) :
+    ∃ info, run (run_hart_active n) σ = .ok (.Step_Execute (.Retire_Success (), info), σ2) := by
+  obtain ⟨hp, -, hmie, ht, -, help, hpmp, hhtif⟩ := hc
+  obtain ⟨b, hb⟩ := run_prevent_reentrance_M σ
+  sail_eval [run_hart_active, hp, run_find_pending_trigger _ σ ht, run_dispatchInterrupt _ σ hmie,
+    run_match_mem_trigger_before _ _ _ σ ht, inVirtualPrivilege, privLevel_is_virtual, hpc, hb,
+    run_fetch pc σ reg hpc hp hpmp hpma hx hal hlo hhtif hrvc, ext_fetch_hook,
+    hdec, get_config_print_instr, run_lpad σ help]
+  sail_eval [hexec, RETIRE_SUCCESS]
+  exact ⟨_, rfl⟩
+
+namespace SState
+
+/-- The state in which the model executes the instruction at `pc`:
+`try_step` has updated `mip` (to some `v`), decided whether to count the
+instruction (some `b`), and set `nextPC` to `pc + 4`. -/
+def pre (σ : SState) (pc : BitVec 64) (v : RegisterType .mip) (b : Bool) : SState :=
+  ((σ.write .mip v).write .minstret_increment b).write .nextPC (BitVec.addInt pc 4)
+
+/-- The state `try_step` leaves after executing an instruction that
+retires: `nextPC` becomes `PC`, `minstret` counts the instruction if
+`minstret_increment` is set, and `written_event_index` is cleared. -/
+def post (σ : SState) : SState :=
+  (if σ.read .minstret_increment = true then
+      (σ.write .PC (σ.read .nextPC)).write .minstret (BitVec.addInt (σ.read .minstret) 1)
+    else σ.write .PC (σ.read .nextPC)).write .written_event_index none
+
+theorem pre_getX (σ : SState) (pc : BitVec 64) (v : RegisterType .mip) (b : Bool) (i : Nat) :
+    (σ.pre pc v b).getX i = σ.getX i := rfl
+
+theorem pre_mem (σ : SState) (pc : BitVec 64) (v : RegisterType .mip) (b : Bool) :
+    (σ.pre pc v b).mem = σ.mem := rfl
+
+theorem pre_read_nextPC (σ : SState) (pc : BitVec 64) (v : RegisterType .mip) (b : Bool) :
+    (σ.pre pc v b).read .nextPC = BitVec.addInt pc 4 := rfl
+
+theorem pre_read_pma_regions (σ : SState) (pc : BitVec 64) (v : RegisterType .mip) (b : Bool) :
+    (σ.pre pc v b).read .pma_regions = σ.read .pma_regions := rfl
+
+theorem post_read_PC (σ : SState) : σ.post.read .PC = σ.read .nextPC := by
+  unfold post; split <;> rfl
+
+theorem post_read_pma_regions (σ : SState) : σ.post.read .pma_regions = σ.read .pma_regions := by
+  unfold post; split <;> rfl
+
+theorem post_getX (σ : SState) (i : Nat) : σ.post.getX i = σ.getX i := by
+  unfold post; split <;> rfl
+
+theorem post_mem (σ : SState) : σ.post.mem = σ.mem := by
+  unfold post; split <;> rfl
+
+end SState
+
+theorem MConfig.pre {σ : SState} (h : MConfig σ) (pc : BitVec 64) (v : RegisterType .mip) (b : Bool) :
+    MConfig (σ.pre pc v b) :=
+  ⟨h.priv, h.hart, h.mie, h.triggers, h.wti, h.elp, h.pmp, h.htif⟩
+
+theorem MConfig.post {σ : SState} (h : MConfig σ) : MConfig σ.post := by
+  unfold SState.post
+  split <;> exact ⟨h.priv, h.hart, h.mie, h.triggers, h.wti, h.elp, h.pmp, h.htif⟩
+
+theorem MConfig.setX {σ : SState} (h : MConfig σ) (i : Nat) (v : BitVec 64) : MConfig (σ.setX i v) := by
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := h
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> simp only [reduceReadSetX] <;> assumption
+
+/-- **The whole step, for an instruction that retires.** In the
+configuration `MConfig`, if the word at `pc` decodes to `instr` (`hdec`)
+and `instr` executes from the state `σ.pre pc v b` to `E v b` (`hexec`),
+keeping the configuration (`hE`), then `try_step` returns `false` (the
+hart is not waiting) in the state `(E v b).post`, for some `v` and `b`. -/
+theorem run_try_step_retire (n : Nat) (σ : SState) (pc : BitVec 64) (reg : PMA_Region)
+    (instr : instruction) (E : RegisterType .mip → Bool → SState)
     (hc : MConfig σ) (hpc : σ.read .PC = pc)
     (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr pc) 4 = some reg)
     (hx : reg.attributes.executable = true)
     (hal : pc.toNat % 4 = 0)
     (hlo : 201326624 ≤ pc.toNat)
-    (hop : (σ.readMem pc.toNat 4).toNat % 128 = 19)
-    (hf3 : (σ.readMem pc.toNat 4).toNat / 4096 % 8 = 0) :
-    ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ MConfig σ' ∧
-      σ'.read .PC = BitVec.addInt pc 4 ∧
-      σ'.read .pma_regions = σ.read .pma_regions ∧
-      σ'.mem = σ.mem ∧
-      ∀ i, σ'.getX i = (σ.setX (Sail.BitVec.extractLsb (σ.readMem pc.toNat 4) 11 7).toNat
-        (σ.getX (Sail.BitVec.extractLsb (σ.readMem pc.toNat 4) 19 15).toNat +
-          (Sail.BitVec.extractLsb (σ.readMem pc.toNat 4) 31 20).signExtend 64)).getX i := by
-  obtain ⟨hp, hhart, hmie, ht, hwt, help, hpmp, hhtif⟩ := hc
+    (hrvc : Sail.BitVec.extractLsb (σ.readMem pc.toNat 4) 1 0 = 3#2)
+    (hdec : ∀ σ0, run (ext_decode (σ.readMem pc.toNat 4)) σ0 = .ok (instr, σ0))
+    (hexec : ∀ v b, run (execute instr) (σ.pre pc v b) = .ok (RETIRE_SUCCESS, E v b))
+    (hE : ∀ v b, MConfig (E v b)) :
+    ∃ v b, run (try_step n false) σ = .ok (false, (E v b).post) := by
   obtain ⟨_, vmip, hmip⟩ := fr_update_mip.single (fun _ _ => rfl) σ
   obtain ⟨bm, hbm⟩ := (show ReadOnly (should_inc_minstret .Machine) by read_only).run_eq (σ.write .mip vmip)
-  obtain ⟨info, hinfo⟩ := run_hart_active_addi n ((σ.write .mip vmip).write .minstret_increment bm) pc reg
-    hpc hp hmie ht help hpmp hpma hx hal hlo hhtif hop hf3
-  sail_eval [try_step, ext_pre_step_hook, hmip, reduceReadWrite, reduceReadSetX, hp, hbm, hhart, hinfo,
-    hart_is_active, PreSail.sail_assert, run_match_icount, ht, run_tick_pc, reduceReadMemWrite, reduceGetXWrite,
-    readMem_setX, dispatch_events, clear_written_event_index]
-  cases bm <;> sail_eval [run_ite, reduceReadWrite, reduceReadSetX]
+  obtain ⟨info, hinfo⟩ := run_hart_active_retire n ((σ.write .mip vmip).write .minstret_increment bm) (E vmip bm)
+    pc reg instr
+    ⟨hc.priv, hc.hart, hc.mie, hc.triggers, hc.wti, hc.elp, hc.pmp, hc.htif⟩ hpc hpma hx hal hlo hrvc (hdec _)
+    (hexec vmip bm)
+  obtain ⟨-, hhart2, -, ht2, hwt2, -, -, -⟩ := hE vmip bm
+  refine ⟨vmip, bm, ?_⟩
+  sail_eval [try_step, ext_pre_step_hook, hmip, reduceReadWrite, hc.priv, hbm, hc.hart, hinfo, hhart2,
+    hart_is_active, PreSail.sail_assert, run_match_icount, ht2, run_tick_pc, dispatch_events,
+    clear_written_event_index]
+  by_cases hmi : (E vmip bm).read .minstret_increment = true <;>
+    sail_eval [SState.post, run_ite, reduceReadWrite, hmi]
   all_goals
     rw [run_update_triggers]
-    rotate_left
-    · simp only [reduceReadWrite, reduceReadSetX, ht]
-    · simp only [reduceReadWrite, reduceReadSetX, hwt]
-    refine ⟨_, rfl, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_, ?_, ?_, ?_⟩ <;>
-      simp only [reduceReadWrite, reduceReadSetX, reduceGetXWrite, reduceMemWrite, getX_setX, mem_setX, hp, hhart, hmie, ht, hwt,
-        help, hpmp, hhtif, implies_true]
+    · rfl
+    · simp only [reduceReadWrite, ht2]
+    · simp only [reduceReadWrite, hwt2]
 
 /-- A safecc state (at `XLEN` 64) and a model state agree: the integer
 registers, the program counter and the memory. -/
@@ -207,6 +259,11 @@ structure Agree (s : safecc.Rv.State) (σ : SState) : Prop where
   regs : RegsAgree s σ
   pc : (σ.read .PC).toNat = s.pc
   mem : ∀ a, (σ.mem a).toNat = (s.mem a).toNat
+
+/-- The integer registers still agree in the state the instruction
+executes in. -/
+theorem RegsAgree.pre {s : safecc.Rv.State} {σ : SState} (h : RegsAgree s σ) (pc : BitVec 64)
+    (v : RegisterType .mip) (b : Bool) : RegsAgree s (σ.pre pc v b) := h
 
 /-- The model's memory, read as a number, is safecc's. -/
 theorem memValue_eq_leValue (m : Nat → BitVec 8) (s : safecc.Rv.State)
@@ -237,58 +294,22 @@ theorem addInt_4_toNat (pc : BitVec 64) :
   rw [show (BitVec.ofInt 64 4).toNat = 4 from rfl]
   omega
 
-/-- What safecc's `fstep` does with a word it decodes as `addi`. -/
-theorem fstep_addi {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) {s s' : safecc.Rv.State}
-    {rd rs1 : safecc.Rv.Reg} {imm : Int}
-    (hd : safecc.Rv.decode 64 (safecc.C.Mem.leValue (s.read s.pc 4)) = some (.opimm .addi rd rs1 imm))
+/-- safecc's `fstep`, on a word it decodes as `i`, executes `i` at an
+aligned program counter. -/
+theorem fstep_decoded {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) {s s' : safecc.Rv.State}
+    {i : safecc.Rv.Instr}
+    (hd : safecc.Rv.decode 64 (safecc.C.Mem.leValue (s.read s.pc 4)) = some i)
     (hs : safecc.Rv.fstep cfg s = .ok s') :
-    s.pc % 4 = 0 ∧
-      s' = { s.set rd (safecc.Rv.IOp.eval 64 .addi (s.get rs1) imm) with pc := safecc.Rv.trunc 64 (s.pc + 4) } := by
+    s.pc % 4 = 0 ∧ safecc.Rv.exec cfg s i = .ok s' := by
   unfold safecc.Rv.fstep at hs
   rw [hX, hd] at hs
   split at hs
   · rename_i h
     refine ⟨h.1, ?_⟩
-    simp only [safecc.Rv.exec, hX] at hs
+    simp only at hs
     split at hs
-    · simp only [Except.ok.injEq] at hs
-      exact hs.symm
+    · exact hs
     · cases hs
   · cases hs
-
-/-- **The step agrees.** On a word safecc decodes as `addi`, from states
-that agree, the model's `try_step` and safecc's `fstep` reach states that
-agree, and the model's configuration holds again. The code is in
-executable memory (`hpma`, `hx`) above the model's devices (`hlo`; below
-are the CLINT and the signature device). -/
-theorem try_step_addi {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
-    {s s' : safecc.Rv.State} {σ : SState} {rd rs1 : safecc.Rv.Reg} {imm : Int} {reg : PMA_Region}
-    (hag : Agree s σ) (hc : MConfig σ)
-    (hd : safecc.Rv.decode 64 (safecc.C.Mem.leValue (s.read s.pc 4)) = some (.opimm .addi rd rs1 imm))
-    (hs : safecc.Rv.fstep cfg s = .ok s')
-    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (σ.read .PC)) 4 = some reg)
-    (hx : reg.attributes.executable = true)
-    (hlo : 201326624 ≤ s.pc) :
-    ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree s' σ' ∧ MConfig σ' ∧
-      σ'.read .pma_regions = σ.read .pma_regions := by
-  obtain ⟨hal, rfl⟩ := fstep_addi hX hd hs
-  have hw := readMem_toNat_4 hag.mem (σ.read .PC).toNat
-  rw [hag.pc] at hw
-  rw [← hw] at hd
-  obtain ⟨hop, hf3, hrd, hrs1, himm⟩ := decode_addi hd
-  rw [← hag.pc] at hal hlo hop hf3 hrd hrs1 himm
-  obtain ⟨σ', hrun, hc', hpc', hpma', hmem', hx'⟩ :=
-    run_try_step_addi n σ _ reg hc rfl hpma hx hal hlo hop hf3
-  refine ⟨σ', hrun, ⟨?_, ?_, ?_⟩, hc', hpma'⟩
-  · intro i
-    have := addi_agrees hag.regs rd rs1 (Sail.BitVec.extractLsb (σ.readMem (σ.read .PC).toNat 4) 31 20)
-    rw [himm] at this
-    rw [hx', hrd, hrs1]
-    exact this i
-  · rw [hpc', addInt_4_toNat, hag.pc]
-  · intro a
-    rw [hmem', hag.mem]
-    simp only [safecc.Rv.State.set]
-    split <;> rfl
 
 end SailBridge

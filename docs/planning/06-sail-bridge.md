@@ -155,24 +155,32 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
     (`Zihintpause`, `Zicfilp`) read registers only and leave the state
     alone.
   - `SailBridge.Decode`: decoder tests as arithmetic on the word
-    (`beq_toNat`, `sail_extract_toNat`), and the decoders of the register
-    and `funct3` fields.
-  - `SailBridge.OpImm`: the pilot.
-    - `run_execute_addi` computes Sail's `execute` of `ADDI`, and
-      `addi_agrees` proves it writes what safecc's `IOp.eval` computes.
-      Each proof takes about a second.
-    - `run_decode_addi`: Sail's `ext_decode`, on any word with the
-      `OP-IMM` opcode and `funct3` 0, gives `ADDI` with the word's fields.
-      `decode_addi`: a word safecc's `decode` reads as `addi` is such a
-      word, with the same fields.
-    - `addi_decode_execute`: Sail decodes and executes such a word as
-      safecc does.
-    - The decode proof takes about 60 seconds. It unfolds the decoder's
-      chain of tries (`encdec_backwards`, 28.8k lines), splits the binds
-      with `run_bind`, and rewrites one try at a time (`conv` on the head
-      of the chain), so `simp` never sees the whole chain. The tries
-      before `ITYPE` are `ZICBOP`, `NTL`, the `PAUSE`/`LPAD`/`UTYPE`
-      block, `JAL`, `JALR` and `BTYPE`; later encodings cost more.
+    (`beq_toNat`, `sail_extract_toNat`), and the decoder of the register
+    fields.
+  - `SailBridge.Chain`: the decoder as a chain of clauses.
+    - `encdec_backwards` is one definition of 28.8k lines that tries the
+      model's encodings in turn, each nested in the `none` branch of the
+      one before. Rewriting that term costs its size at every step: the
+      first decoder proof took 60 seconds for the ninth clause.
+    - `peel_decoder 42` defines the first 42 clauses (`decTry0` …
+      `decTry41`, which cover RV64IM) and the decoder from each clause on
+      (`decRest0` … `decRest42`), and `encdec_backwards_eq` proves by
+      `rfl` that `decRest0` is the decoder. The split and its proof take
+      about a second.
+  - `SailBridge.Clauses`: `decTry k_none` for each clause: it fails on a
+    word that differs from its encoding in a fixed field (opcode,
+    `funct3`, `funct7`). `dec_skip` steps over a failing clause, with
+    `omega` proving the difference. All 42 lemmas check in 2 seconds.
+  - `SailBridge.OpImm`: the six `ITYPE` instructions (`addi`, `slti`,
+    `sltiu`, `xori`, `ori`, `andi`).
+    - `run_execute_itype` computes Sail's `execute`, and `itype_agrees`
+      proves it writes what safecc's `IOp.eval` computes.
+    - `run_decode_itype`: Sail's `ext_decode`, on a word with the
+      `OP-IMM` opcode and a `funct3` other than the shifts', gives the
+      `ITYPE` instruction with the word's fields. `decode_itype`: a word
+      safecc's `decode` reads as one of the six is such a word.
+    - The decode proof takes about a second: six `dec_skip` and one
+      clause evaluated.
   - `SailBridge.State`: reading a state after writes. Simplification
     procedures reduce `(σ.write r v).read r'`, reads through `setX`, and
     the memory and integer registers after a write to another register.
@@ -181,20 +189,25 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
     `read_only` and `frame` from the structure of the program. These
     handle functions such as `update_mip`, whose result does not matter
     but whose case splits would multiply (a brute-force split timed out).
-  - `SailBridge.Step`: the whole step for `ADDI`.
+  - `SailBridge.Step`: the whole step, independent of the instruction.
     - `MConfig`: the configuration (one active hart in machine mode, `mie`
       zero, all triggers disabled, no landing pad expected, no PMP
       entries, no HTIF).
-    - `run_hart_active_addi`: the step's core (pending triggers and
-      interrupts, fetch, decode, the landing-pad check, execute).
-    - `run_try_step_addi`: the whole of `try_step` (`mip`, `minstret`,
+    - `run_hart_active_retire`: the step's core (pending triggers and
+      interrupts, fetch, decode, the landing-pad check, execute), given
+      what the decoder and `execute` do with the word.
+    - `run_try_step_retire`: the whole of `try_step` (`mip`, `minstret`,
       icount triggers, the program counter, trigger updates) returns
-      `false`, writes the integer register and the next `PC`, leaves the
-      memory and the PMA regions alone, and keeps `MConfig`.
-    - `try_step_addi`: from states that agree (`Agree`: integer
-      registers, `PC` and memory), on a word safecc decodes as `addi`,
-      Sail's `try_step` and safecc's `fstep` reach states that agree.
-    - The module checks in about 9 seconds.
+      `false`. The instruction executes in the state `σ.pre pc v b`, and
+      the step ends in `SState.post` of the result: `nextPC` moved to
+      `PC`, `minstret` counted.
+    - `Agree`: a safecc state and a model state agree on the integer
+      registers, `PC` and memory.
+  - `SailBridge.OpImmStep`: `try_step_itype`: from states that agree, on
+    a word safecc decodes as one of the six `ITYPE` instructions, Sail's
+    `try_step` and safecc's `fstep` reach states that agree, and
+    `MConfig` holds again.
+  - The whole bridge checks in about 15 seconds once the model is built.
   - `SailBridge`: `#assert_std_axioms` on every theorem.
 - **CI.**
   - The `bridge` job of `.github/workflows/ci.yml` restores the unpacked
@@ -229,24 +242,33 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
      assumption is to be added to the safety manual.
 3. **Decode.**
    - Prove that, on the words our encoder produces, Sail's decoder gives
-     the instruction our decoder gives. `ADDI` is done.
-   - The cost grows with an encoding's place in the chain of tries. If
-     that is too slow for late encodings, prove once, per opcode, which
-     tries fail, rather than per instruction.
+     the instruction our decoder gives. The six `ITYPE` instructions are
+     done.
+   - The cost no longer grows with an encoding's place in the chain of
+     tries: `SailBridge.Clauses` proves once, per clause, on which
+     words it fails.
    - `bv_decide` cannot be used: it trusts `Lean.ofReduceBool`, as
      `native_decide` does. The proofs go by case analysis and `simp`, so
      their size is the main risk.
 4. **Execute.** For each instruction we emit (RV64I, RV32I and `M`),
    prove that Sail's `execute`, interpreted on our state, is our `step`.
-   Loads and stores need `run` to interpret memory effects. `ADDI` is
-   done.
-5. **Pilot first.** Done for `ADDI` (`try_step_addi`): the whole step
-   costs about a minute to check, almost all of it decoding. Next:
-   - split `try_step_addi` into an instruction-independent part (the step
-     around `execute`, given that decode and execute retire) and the
-     per-instruction part, so each further instruction needs only its
-     decode and execute lemmas;
-   - the remaining `OP-IMM` and `OP` instructions, then `LUI`, `AUIPC`,
-     jumps and branches (which write `nextPC`), then loads and stores
-     (which need memory writes in `run` and the device ranges);
-   - iterate the step: `frun` against repeated `try_step`.
+   Loads and stores need `run` to interpret memory effects. The six
+   `ITYPE` instructions are done.
+5. **Pilot first.** Done: `addi` went through the whole step, and the
+   step is now split into a part independent of the instruction
+   (`run_try_step_retire`) and decoder and `execute` lemmas per
+   instruction. The decoder chain (`SailBridge.Chain`) removed the cost
+   that grew with an encoding's place: the six `ITYPE` instructions
+   check in seconds.
+6. **Next.**
+   - `ori` with `rd` zero: Sail decodes some of these words as prefetch
+     hints (`ZICBOP`), which execute as no-ops; safecc decodes them as
+     `ori`, which writes nothing. Likewise `add x0, x0, x2..x5` (`NTL`
+     hints). Both need their own decoder and `execute` lemmas.
+   - The shifts, `RTYPE`, `ADDIW`, `RTYPEW`, `SHIFTIWOP`, `MUL`, `DIV`,
+     `REM` and their `W` forms: as `ITYPE`.
+   - `LUI`, `AUIPC`, jumps and branches: `execute` reads `PC` and writes
+     `nextPC`.
+   - Loads and stores: memory writes in `run`, and the device ranges.
+   - `ecall`: a trap in the model; see item 2.
+   - Iterate the step: `frun` against repeated `try_step`.

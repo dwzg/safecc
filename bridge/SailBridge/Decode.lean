@@ -71,11 +71,4 @@ theorem run_reg_backwards (x : BitVec 5) (σ : SState) :
   | 31, _ => rfl
   | n + 32, h => exact absurd h (by omega)
 
-theorem iop_matches_0 : encdec_iop_backwards_matches 0#3 = true := rfl
-
-theorem run_iop_backwards_0 (σ : SState) : run (encdec_iop_backwards 0#3) σ = .ok (.ADDI, σ) := rfl
-
-/-- `0010011` (`OP-IMM`) is not a `U`-type opcode. -/
-theorem uop_matches_19 : encdec_uop_backwards_matches 19#7 = false := rfl
-
 end SailBridge

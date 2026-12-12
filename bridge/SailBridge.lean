@@ -4,12 +4,15 @@ import SailBridge.Interp
 import SailBridge.Regs
 import SailBridge.Extensions
 import SailBridge.Decode
+import SailBridge.Chain
+import SailBridge.Clauses
 import SailBridge.Eval
 import SailBridge.Fetch
 import SailBridge.OpImm
 import SailBridge.State
 import SailBridge.Frame
 import SailBridge.Step
+import SailBridge.OpImmStep
 
 /-!
 # The Sail bridge
@@ -26,18 +29,25 @@ namespace SailBridge
 #assert_std_axioms run_rX_bits
 #assert_std_axioms run_wX_bits
 #assert_std_axioms RegsAgree.set
-#assert_std_axioms run_execute_addi
-#assert_std_axioms addi_value
-#assert_std_axioms addi_agrees
+#assert_std_axioms run_execute_itype
+#assert_std_axioms itype_value
+#assert_std_axioms itype_agrees
 #assert_std_axioms run_readReg
 #assert_std_axioms run_zihintpause
 #assert_std_axioms run_zicfilp
 #assert_std_axioms beq_toNat
 #assert_std_axioms sail_extract_toNat
 #assert_std_axioms run_reg_backwards
-#assert_std_axioms run_decode_addi
-#assert_std_axioms decode_addi
-#assert_std_axioms addi_decode_execute
+#assert_std_axioms encdec_backwards_eq
+#assert_std_axioms run_orElseTry_none
+#assert_std_axioms run_orElseTry_some
+#assert_std_axioms decTry0_none
+#assert_std_axioms decTry2_none
+#assert_std_axioms decTry5_none
+#assert_std_axioms decTry32_none
+#assert_std_axioms decTry41_none
+#assert_std_axioms run_decode_itype
+#assert_std_axioms decode_itype
 #assert_std_axioms run_SailME_run
 #assert_std_axioms runE_bind
 #assert_std_axioms runE_lift
@@ -59,12 +69,14 @@ namespace SailBridge
 #assert_std_axioms run_match_icount
 #assert_std_axioms run_update_triggers
 #assert_std_axioms run_dispatchInterrupt
-#assert_std_axioms run_hart_active_addi
-#assert_std_axioms run_try_step_addi
+#assert_std_axioms run_hart_active_retire
+#assert_std_axioms MConfig.post
+#assert_std_axioms MConfig.setX
+#assert_std_axioms run_try_step_retire
 #assert_std_axioms memValue_eq_leValue
 #assert_std_axioms readMem_toNat_4
 #assert_std_axioms addInt_4_toNat
-#assert_std_axioms fstep_addi
-#assert_std_axioms try_step_addi
+#assert_std_axioms fstep_decoded
+#assert_std_axioms try_step_itype
 
 end SailBridge
