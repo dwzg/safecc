@@ -886,6 +886,11 @@ output has been built with our toolchain; see `06-sail-bridge.md`.
       - The environment's part is the system call: that Linux ends the
         process with the status in `a0`, of which the parent sees the
         low 8 bits.
+      - On the Sail model, in machine mode, the `ecall` is the trap
+        "environment call from M-mode": the bridge's
+        `compiled_elf_exit` runs the model from reset to that trap,
+        with 93 in `a7` and the C program's exit status in `a0`
+        (`06-sail-bridge.md`).
     - The differential test runs every corpus executable under
       `qemu-riscv64` and `qemu-riscv32`, and checks its exit status.
     - Still open: the loader itself (that an operating system or

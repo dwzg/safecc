@@ -244,7 +244,8 @@ such that
   with `clockInput`);
 - for every `n`, the model, reset and then run by its loop (`sailLoop`:
   `try_step` and, every `plat_insns_per_tick` iterations, `tick_clock`)
-  for as many iterations, reaches a state that agrees with the machine's;
+  for as many iterations, reaches a state that agrees with the machine's,
+  in the configuration `MConfig` and with the PMA regions it started with;
 - the machine with the input `I` behaves as the C program with the input
   `I` (the conclusions of `toRv_start_correct`). -/
 theorem compiled_reset_clock {t : Target} {prog : Program} {prog' : Sel.Program}
@@ -286,7 +287,8 @@ theorem compiled_reset_clock {t : Target} {prog : Program} {prog' : Sel.Program}
       (∀ n, ∃ (s' : safecc.Rv.State) (σ' : SState),
         safecc.Rv.frun (c.startCfg t (ctx'.withInput I) is V) n (ofSail σ) = .ok s' ∧
         safecc.Rv.trun (c.startCfg t ctx' is V) (clockInput 0 0 σ1) 0 n (ofSail σ) = .ok s' ∧
-        sailLoop H n 0 0 σ1 = .ok σ' ∧ Agree s' σ' ∧ MConfig σ') ∧
+        sailLoop H n 0 0 σ1 = .ok σ' ∧ Agree s' σ' ∧ MConfig σ' ∧
+        σ'.read .pma_regions = σ.read .pma_regions) ∧
       L.Safe (ofSail σ) ∧
       (∀ v tr, L.Terminates (ofSail σ) v tr ↔
         ∃ tr0, (cLTS (ctx.withInput I)).Terminates (.call mainType (.ptr p) [] [], m) v tr0 ∧
@@ -341,7 +343,7 @@ theorem compiled_reset_clock {t : Target} {prog : Program} {prog' : Sel.Program}
   obtain ⟨s', hs'⟩ := hrun
   rw [hs'] at htr
   -- the model's loop runs alike
-  obtain ⟨σ', hσ, hag', hc', -⟩ := trun_agree
+  obtain ⟨σ', hσ, hag', hc', hR'⟩ := trun_agree
     (cfg := c.startCfg t ctx' is (outside (max 4096 pf.floor) E)) h64 _
     (codeOk_of_main (hR ▸ hmain) hlo (fun a ha hr => by
       have hr' : (decide (c.halt - 4 * is.length ≤ a ∧ a < c.halt - 4 * is.length + 4 * is.length) ||
@@ -361,7 +363,7 @@ theorem compiled_reset_clock {t : Target} {prog : Program} {prog' : Sel.Program}
         omega))
     0 0 σ1 n (k := 0) rfl hag.agree hc rfl htr
   have hhalt : (c.startCfg t ctx' is (outside (max 4096 pf.floor) E)).halt = H := hH
-  exact ⟨s', σ', hs', htr, hhalt ▸ hσ, hag', hc'⟩
+  exact ⟨s', σ', hs', htr, hhalt ▸ hσ, hag', hc', hR'.trans hR⟩
 
 /-- **A compiled executable runs on the Sail model from reset, with the
 model's clock ticking.** `compiled_reset_clock` for the executable of the
@@ -404,7 +406,8 @@ theorem compiled_elf_clock {t : Target} {prog : Program} {prog' : Sel.Program}
       (∀ n, ∃ (s' : safecc.Rv.State) (σ' : SState),
         safecc.Rv.frun (c.startCfg t (ctx'.withInput I) is V) n (ofSail σ) = .ok s' ∧
         safecc.Rv.trun (c.startCfg t ctx' is V) (clockInput 0 0 σ1) 0 n (ofSail σ) = .ok s' ∧
-        sailLoop H n 0 0 σ1 = .ok σ' ∧ Agree s' σ' ∧ MConfig σ') ∧
+        sailLoop H n 0 0 σ1 = .ok σ' ∧ Agree s' σ' ∧ MConfig σ' ∧
+        σ'.read .pma_regions = σ.read .pma_regions) ∧
       L.Safe (ofSail σ) ∧
       (∀ v tr, L.Terminates (ofSail σ) v tr ↔
         ∃ tr0, (cLTS (ctx.withInput I)).Terminates (.call mainType (.ptr p) [] [], m) v tr0 ∧

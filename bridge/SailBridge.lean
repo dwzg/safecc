@@ -30,6 +30,7 @@ import SailBridge.Reset
 import SailBridge.Compiled
 import SailBridge.Clock
 import SailBridge.Ecall
+import SailBridge.Exit
 
 /-!
 # The Sail bridge
@@ -403,5 +404,13 @@ namespace SailBridge
 #assert_std_axioms SState.ecall_spec
 #assert_std_axioms decode_ecall
 #assert_std_axioms try_step_ecall
+#assert_std_axioms sailLoop_at
+#assert_std_axioms SState.tick_mcause
+#assert_std_axioms SState.tick_mepc
+#assert_std_axioms SState.tick_mtvec
+#assert_std_axioms SState.tick_priv
+#assert_std_axioms ExitCall.tick
+#assert_std_axioms exit_code_trap
+#assert_std_axioms compiled_elf_exit
 
 end SailBridge

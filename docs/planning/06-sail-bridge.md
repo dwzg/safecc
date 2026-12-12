@@ -430,6 +430,24 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
       sets the mode to direct (`run_reset_tvecs`).
     - What the handler at `mtvec` does with the call is the execution
       environment's, as on safecc's side (`safecc.Rv.Exit`).
+  - `SailBridge.Exit`: the model run through a compiled program's exit
+    code, which safecc's machine of `Linked.startCfg` halts in front
+    of.
+    - `exit_code_trap`: from states that agree, with the bytes of
+      `addi a7, x0, 93` and `ecall` at `PC` in main memory, two more
+      iterations of the model's loop (ticks included) end in the trap
+      of the `ecall` (`ExitCall`): machine mode, `PC` at the base of
+      `mtvec`, `mcause` 11, `mepc` the address of the `ecall`, 93 in
+      `a7`, and the exit status in `a0`.
+    - `compiled_elf_exit`: the conclusions of `compiled_elf_clock`,
+      and for the same input: if the C program terminates with exit
+      status `v`, the model, from reset, is after some number of
+      iterations of its loop (`sailAt`) in that trap with `v` in `a0`.
+    - The exit code is still in memory when `main` returns: its
+      addresses are vacant for the compiled program, and a run leaves
+      vacant bytes alone (`safecc.Rv.frun_vacant`).
+    - What remains the execution environment's is the handler at
+      `mtvec`: that it ends the program with the status in `a0`.
   - `SailBridge.Clock`: the same with the model's clock ticking.
     - The model's `loop` calls `tick_clock` every `plat_insns_per_tick`
       iterations; it adds one to `mtime` (`run_tick_clock`,
@@ -579,9 +597,9 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
    - `ecall`: a trap in the model; see item 2. Done: the model's step
      at the `ecall` takes the trap (cause 11 in machine mode, `mepc`
      the address of the `ecall`) and leaves `a0` and `a7` as they are
-     (`try_step_ecall`). Open: the model's loop run through the exit
-     code of a compiled program, from reset to that trap, as one
-     theorem.
+     (`try_step_ecall`). Done: the model's loop run through the exit
+     code of a compiled program, from reset to that trap
+     (`compiled_elf_exit` in `SailBridge.Exit`).
    - Done: the step iterated (`frun_agree`).
    - Done: `CodeOk` and `RunOk` from the memory maps
      (`frun_agree_main`).

@@ -282,7 +282,7 @@ theorem run_try_step_ecall (n : Nat) (σ : SState) (pc epc : BitVec 64) (reg : P
 /-- What the model's step at an `ecall` leaves, from `σ` to `σ'`: the
 trap "environment call from M-mode" is taken. The integer registers
 (with them the system call's number and arguments), the memory, the PMA
-regions and the CLINT's registers are unchanged; `PC` is the trap
+regions, the CLINT's registers and `mtvec` are unchanged; `PC` is the trap
 handler's address `epc`; `mcause` is 11 with the interrupt bit clear,
 `mepc` the address of the `ecall` and `mtval` zero; the hart is in
 machine mode with interrupts disabled, and `mstatus` records machine
@@ -293,6 +293,7 @@ structure EnvCall (σ σ' : SState) (epc : BitVec 64) : Prop where
   mem : σ'.mem = σ.mem
   pma : σ'.read .pma_regions = σ.read .pma_regions
   clint : clintOf σ' = clintOf σ
+  tvec : σ'.read .mtvec = σ.read .mtvec
   pc : σ'.read .PC = epc
   cause : σ'.read .mcause = 11#64
   epc : σ'.read .mepc = σ.read .PC
@@ -308,11 +309,12 @@ theorem SState.ecall_spec (σ : SState) (epc : BitVec 64) (v : RegisterType .mip
     EnvCall σ (σ.ecall (σ.read .PC) epc v b) epc := by
   have hst : (σ.ecall (σ.read .PC) epc v b).read .mstatus = trapStatus (σ.read .mstatus) := by
     simp only [SState.ecall, SState.trap, SState.pre, reduceReadWrite]
-  refine ⟨fun i => ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨fun i => ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · simp only [SState.ecall, SState.trap, SState.pre, reduceGetXWrite]
   · simp only [SState.ecall, SState.trap, SState.pre, reduceMemWrite]
   · simp only [SState.ecall, SState.trap, SState.pre, reduceReadWrite]
   · simp only [clintOf, SState.ecall, SState.trap, SState.pre, reduceReadWrite]
+  · simp only [SState.ecall, SState.trap, SState.pre, reduceReadWrite]
   · simp only [SState.ecall, reduceReadWrite]
   · simp only [SState.ecall, SState.trap, SState.pre, reduceReadWrite]
   · simp only [SState.ecall, SState.trap, SState.pre, reduceReadWrite]

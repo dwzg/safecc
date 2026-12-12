@@ -34,8 +34,9 @@ has:
 The interpreter is differentially tested against gcc and clang, and the
 passes against the interpreter on that corpus, on RV64 and RV32. The
 executables of the corpus also run under QEMU's RISC-V emulation. The machine model
-is our own; proving it agrees with the Sail model of RISC-V is the next
-milestone. The proof holds for programs
+is our own; `bridge/` proves that it agrees with the Sail model of RISC-V
+on RV64, from the model's reset to the environment call that ends the
+program (`SailBridge.compiled_elf_exit`). The proof holds for programs
 that pass the compiler's checks and the selector's support test.
 
 **Goals:**

@@ -277,4 +277,138 @@ theorem exit_preserves (hx : Extends cfg cfg') (hg : (elts cfg').EventsGrow)
           exact absurd hf this }
   exact sim.preserves hg (.inl ⟨hpa, EqV.refl a⟩) hs
 
+/-! ## The exit code in memory
+
+What a machine does at the exit code when the code is only known as bytes
+in memory, as it is for a machine that ran another configuration to its
+halt (`Linked.startCfg`): vacant bytes are still what they were, and the
+machine at the bytes of a valid instruction executes it. The Sail bridge
+uses them to run the model through the exit code. -/
+
+/-- A step leaves vacant bytes as they were: a store that reaches one
+faults. -/
+theorem exec_vacant {s s' : State} {i : Instr} (h : exec cfg s i = .ok s') {x : Nat}
+    (hx : cfg.vacant x = true) : s'.mem x = s.mem x := by
+  cases i with
+  | lui | auipc | opimm | op =>
+    simp only [exec] at h; cases h; exact congrFun (set_mem' _ _ _) x
+  | jal => exact congrFun ((jumpTo_mem h).trans (set_mem' _ _ _)) x
+  | jalr => exact congrFun ((jumpTo_mem h).trans (set_mem' _ _ _)) x
+  | branch =>
+    simp only [exec] at h
+    split at h
+    · exact congrFun (jumpTo_mem h) x
+    · cases h; rfl
+  | load =>
+    simp only [exec] at h
+    split at h
+    · cases h
+    cases h
+    exact congrFun ((set_mem' _ _ _).trans (loadBytes_mem _ _ _)) x
+  | store op rs1 rs2 off =>
+    simp only [exec] at h
+    split at h
+    · cases h
+    split at h
+    · cases h
+    rename_i hr
+    cases h
+    show (storeBytes cfg s _ _ _).mem x = _
+    unfold storeBytes
+    split
+    · rfl
+    · rename_i hd
+      simp only [State.write, safecc.C.Mem.leBytes_length]
+      split
+      · rename_i hin
+        exfalso
+        apply hr
+        simp only [vacantAccess, hd, Bool.not_false, Bool.true_and, inVacant, List.any_eq_true,
+          List.mem_range]
+        exact ⟨x - trunc cfg.xlen (s.get rs1 + off), by omega, by
+          rw [show trunc cfg.xlen (s.get rs1 + off) + (x - trunc cfg.xlen (s.get rs1 + off)) = x
+            by omega]; exact hx⟩
+      · rfl
+  | ecall => cases h
+
+/-- A step of the machine that fetches from memory leaves vacant bytes as
+they were. -/
+theorem fstep_vacant {s s' : State} (h : fstep cfg s = .ok s') {x : Nat}
+    (hx : cfg.vacant x = true) : s'.mem x = s.mem x := by
+  unfold fstep at h
+  split at h
+  · split at h
+    · split at h
+      · exact exec_vacant h hx
+      · cases h
+    · cases h
+  · cases h
+
+/-- A run leaves vacant bytes as they were. -/
+theorem frun_vacant : ∀ (n : Nat) (s s' : State), frun cfg n s = .ok s' →
+    ∀ {x : Nat}, cfg.vacant x = true → s'.mem x = s.mem x
+  | 0, s, s', h, _, _ => by cases h; rfl
+  | n + 1, s, s', h, x, hx => by
+    unfold frun at h
+    split at h
+    · cases h; rfl
+    · split at h
+      · rename_i s1 hs
+        exact (frun_vacant n s1 s' h hx).trans (fstep_vacant hs hx)
+      · cases h
+
+/-- Four bytes of memory that are an instruction's, read as a word. -/
+theorem read_bytes {s : State} {a : Nat} {i : Instr}
+    (h : ∀ k, k < 4 → s.mem (a + k) = i.bytes.getD k 0) : s.read a 4 = i.bytes := by
+  have hl4 : i.bytes.length = 4 := safecc.C.Mem.leBytes_length _ _
+  apply List.ext_getElem (by simp [State.read, hl4])
+  intro k hk _
+  simp only [State.read, List.length_map, List.length_range] at hk
+  simp only [State.read, List.getElem_map, List.getElem_range, h k hk,
+    List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (show k < i.bytes.length by omega),
+    Option.getD_some]
+
+/-- The bytes of a valid instruction decode to it. -/
+theorem decode_instr_bytes {X : Nat} (hX : X = 32 ∨ X = 64) {i : Instr} (hv : i.valid X = true) :
+    decode X (safecc.C.Mem.leValue i.bytes) = some i := by
+  unfold Instr.bytes
+  rw [safecc.C.Mem.leValue_leBytes,
+    Nat.mod_eq_of_lt (by have := encode_lt hX hv; simpa using this)]
+  exact decode_encode hX hv
+
+/-- At the bytes of a valid instruction, in read-only memory at an
+aligned address, the machine that fetches from memory executes it. -/
+theorem fstep_bytes (hX : cfg.xlen = 32 ∨ cfg.xlen = 64) {s : State} {i : Instr}
+    (hal : s.pc % 4 = 0) (hrom : cfg.rom s.pc = true) (hb : s.read s.pc 4 = i.bytes)
+    (hv : i.valid cfg.xlen = true) : fstep cfg s = exec cfg s i := by
+  unfold fstep
+  simp only [hal, hrom, and_self, ↓reduceIte, hb, decode_instr_bytes hX hv, hv]
+
+/-- The first instruction of the exit code puts the number of `exit` in
+`a7` and goes on to the next instruction; the other registers, the memory
+and the events are as before. -/
+theorem exec_exit_set (hX : cfg.xlen = 32 ∨ cfg.xlen = 64) (s : State)
+    (hlt : s.pc + 4 < 2 ^ cfg.xlen) :
+    ∃ s', exec cfg s (.opimm .addi sysReg 0 sysExit) = .ok s' ∧ s'.pc = s.pc + 4 ∧
+      s'.get sysReg = sysExit ∧ (∀ r, r ≠ sysReg → s'.get r = s.get r) ∧ s'.mem = s.mem ∧
+      s'.events = s.events := by
+  have h93 : trunc cfg.xlen ((0 : Nat) + (sysExit : Int)) = sysExit := by
+    rcases hX with h | h <;> rw [h] <;> decide
+  refine ⟨{ s.set sysReg (trunc cfg.xlen (s.get 0 + (sysExit : Int))) with
+    pc := trunc cfg.xlen (s.pc + 4) }, rfl, ?_, ?_, fun r hr => ?_, ?_, ?_⟩
+  · show trunc cfg.xlen (s.pc + 4) = s.pc + 4
+    rw [show ((s.pc : Int) + 4) = ((s.pc + 4 : Nat) : Int) by omega]
+    exact trunc_ofNat hlt
+  · show (s.set sysReg (trunc cfg.xlen (s.get 0 + (sysExit : Int)))).get sysReg = sysExit
+    rw [State.get_set]
+    exact h93
+  · show (s.set sysReg (trunc cfg.xlen (s.get 0 + (sysExit : Int)))).get r = s.get r
+    rw [State.get_set]
+    simp only [hr, ↓reduceIte]
+    split
+    · rename_i h0; rw [h0]; rfl
+    · rfl
+  · exact set_mem' _ _ _
+  · exact State.set_events' _ _ _
+
 end safecc.Rv
