@@ -14,7 +14,8 @@ depend on time as well, such as a clock:
   executable serves every input. What a volatile read returns is unknown
   to the implementation (C17 §6.7.3p7);
 - a run of the machine in which every step has its own input is the run
-  of the machine with one input (`Rv.frun_oracle`).
+  of the machine with one input, for every number of steps
+  (`Rv.frun_limit`).
 
 `toRv_timed` and `toRv_start_timed` join them: if the C program is safe
 for every input, then the machine with a device that changes with time
@@ -77,9 +78,9 @@ theorem linkProgram_withInput {t : safecc.Target} {prog : Stk.Program} {top B TB
 /-- **Passes 1 to 10, for a device that changes with time.** Under the
 hypotheses of `toRv_correct`, with the C program safe for every input of
 the platform: let step `k` of the machine take its device reads from
-`J k`. Then there is an input `I` such that the `n` steps of that run are
-those of the machine whose platform has the input `I`, and the conclusions
-of `toRv_correct` hold for that platform. -/
+`J k`. Then there is an input `I` such that, for every `n`, the `n` steps
+of that run are those of the machine whose platform has the input `I`, and
+the conclusions of `toRv_correct` hold for that platform. -/
 theorem toRv_timed {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
     {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB TB : Nat}
     {ctx : Ctx safecc.C.Stmt} {m : Mem} {p : Pointer} {ctx' : Ctx Stk.Graph} {m' : Mem}
@@ -95,11 +96,11 @@ theorem toRv_timed {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
     (hram : ∀ a, max 4096 pf.floor ≤ a → a < FB + 2 * pf.frameRoom → V a = false)
     (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p))
     (hsafe : ∀ I, (cLTS (ctx.withInput I)).Safe (.call mainType (.ptr p) [] [], m))
-    (J : Nat → Rv.Input) (n : Nat) :
+    (J : Nat → Rv.Input) :
     ∃ I : Rv.Input,
       let r0 := Emit.initState m' c top FB p'.addr
       let L := Rv.flts (c.cfg t (ctx'.withInput I) V)
-      Rv.trun (c.cfg t ctx' V) J 0 n r0 = Rv.frun (c.cfg t (ctx'.withInput I) V) n r0 ∧
+      (∀ n, Rv.trun (c.cfg t ctx' V) J 0 n r0 = Rv.frun (c.cfg t (ctx'.withInput I) V) n r0) ∧
       L.Safe r0 ∧
       (∀ v tr, L.Terminates r0 v tr ↔
         ∃ tr0, (cLTS (ctx.withInput I)).Terminates (.call mainType (.ptr p) [] [], m) v tr0 ∧
@@ -108,10 +109,10 @@ theorem toRv_timed {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
       (∀ tr, L.Observes r0 tr ↔
         ∃ tr0, (cLTS (ctx.withInput I)).Observes (.call mainType (.ptr p) [] [], m) tr0 ∧
           tr <+: deviceEvents pf tr0) := by
-  generalize hI : Rv.oracle (c.cfg t ctx' V) J 0 n (Emit.initState m' c top FB p'.addr) = I
-  refine ⟨I, ?_, ?_⟩
+  generalize hI : Rv.limit (c.cfg t ctx' V) J (Emit.initState m' c top FB p'.addr) = I
+  refine ⟨I, fun n => ?_, ?_⟩
   · rw [← hI]
-    exact (Rv.frun_oracle (cfg := c.cfg t ctx' V) J n 0 _).symm
+    exact (Rv.frun_limit (cfg := c.cfg t ctx' V) J _ n).symm
   · exact toRv_correct (pf := pf.withInput I) (ctx := ctx.withInput I) (ctx' := ctx'.withInput I) ht hsup
       habi hstk hagg hfr (linkProgram_withInput I hl) hpf hfb hbuf hfit hdev htb hram
       (startProgram_withInput (pf := Stk.stackPlatform pf top) I h) (hsafe I)
@@ -141,10 +142,11 @@ theorem toRv_start_timed {t : safecc.Target} {prog : Program} {prog' : Sel.Progr
     {s : Rv.State} (hpc : s.pc = H - 4 * is.length) (hev : s.events = [])
     (hmem : ∀ a, V a = false → s.mem a = (Emit.initState m' c top FB p'.addr).mem a)
     (hcode : Rv.Loaded (c.startCfg t ctx' is V) s)
-    (J : Nat → Rv.Input) (n : Nat) :
+    (J : Nat → Rv.Input) :
     ∃ I : Rv.Input,
       let L := Rv.flts (c.startCfg t (ctx'.withInput I) is V)
-      Rv.trun (c.startCfg t ctx' is V) J 0 n s = Rv.frun (c.startCfg t (ctx'.withInput I) is V) n s ∧
+      (∀ n, Rv.trun (c.startCfg t ctx' is V) J 0 n s =
+        Rv.frun (c.startCfg t (ctx'.withInput I) is V) n s) ∧
       L.Safe s ∧
       (∀ v tr, L.Terminates s v tr ↔
         ∃ tr0, (cLTS (ctx.withInput I)).Terminates (.call mainType (.ptr p) [] [], m) v tr0 ∧
@@ -153,10 +155,10 @@ theorem toRv_start_timed {t : safecc.Target} {prog : Program} {prog' : Sel.Progr
       (∀ tr, L.Observes s tr ↔
         ∃ tr0, (cLTS (ctx.withInput I)).Observes (.call mainType (.ptr p) [] [], m) tr0 ∧
           tr <+: deviceEvents pf tr0) := by
-  generalize hI : Rv.oracle (c.startCfg t ctx' is V) J 0 n s = I
-  refine ⟨I, ?_, ?_⟩
+  generalize hI : Rv.limit (c.startCfg t ctx' is V) J s = I
+  refine ⟨I, fun n => ?_, ?_⟩
   · rw [← hI]
-    exact (Rv.frun_oracle (cfg := c.startCfg t ctx' is V) J n 0 _).symm
+    exact (Rv.frun_limit (cfg := c.startCfg t ctx' is V) J _ n).symm
   · exact toRv_start_correct (pf := pf.withInput I) (ctx := ctx.withInput I) (ctx' := ctx'.withInput I) ht
       hsup habi hstk hagg hfr (linkProgram_withInput I hl) hpf hfb hbuf hfit hdev htb hram his hlen hval
       hvac (startProgram_withInput (pf := Stk.stackPlatform pf top) I h) (hsafe I) hpc hev hmem hcode

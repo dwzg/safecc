@@ -209,11 +209,11 @@ stated against the semantics defined here.
      two reads after the same device events may differ. It is covered
      by quantifying over the oracle. `Platform.withInput` replaces it,
      and a run in which each step of the RISC-V machine has its own
-     oracle equals a run under one oracle (`safecc.Rv.frun_oracle` in
-     `safecc/Rv/Timed.lean`): the one that answers each read as the
-     step that performs it does. A program that is safe for every
-     oracle is then compiled correctly whatever a clock returns
-     (`toRv_timed`).
+     oracle equals a run under one oracle, for every number of steps
+     (`safecc.Rv.frun_limit` in `safecc/Rv/Timed.lean`): the one that
+     answers each read as the step that performs it does. A program
+     that is safe for every oracle is then compiled correctly whatever
+     a clock returns (`toRv_timed`).
    - Device registers are reached through pointers made from integers
      (no provenance, §6.3.2.3p5) and only by volatile accesses; any other
      access through such a pointer is UB. Device regions lie at or above

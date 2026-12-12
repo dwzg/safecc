@@ -22,6 +22,8 @@ This module shows that such devices are covered all the same.
   read does not consult the input.
 - `frun_oracle`: the run with the time-dependent device is the run of the
   machine with that one input.
+- `limit` is one input for runs of every length from a state, and
+  `frun_limit` the same statement for it.
 
 So a statement about every platform input, as the compiler's theorem is,
 is a statement about every device that changes with time, and about any
@@ -304,5 +306,167 @@ theorem frun_oracle (J : Nat → Input) : ∀ (n k : Nat) (s : State),
       simp only [trun, hp, ↓reduceIte, hJ, hstep]
       rw [hrest]
       exact frun_oracle J n (k + 1) s'
+
+/-! ## One input for a run of any length
+
+`oracle cfg J k n s` is an input for `n` steps. The inputs for different
+`n` agree on the reads the shorter run performs, so they have a limit:
+one input under which the machine runs as `trun` does for every number of
+steps. A program that does not halt then has one input for its whole
+run. -/
+
+/-- A step that faults does so with every input. -/
+theorem exec_error (I I' : Input) {s : State} {i : Instr} {f : Fault}
+    (h : exec (cfg.withInput I) s i = .error f) : exec (cfg.withInput I') s i = .error f := by
+  cases i with
+  | load op rd rs1 off =>
+    have hv : ∀ K : Input, vacantAccess (cfg.withInput K) (trunc cfg.xlen (s.get rs1 + off)) op.bytes =
+        vacantAccess cfg (trunc cfg.xlen (s.get rs1 + off)) op.bytes := fun _ => rfl
+    simp only [exec, Config.withInput_xlen, hv] at h ⊢
+    split at h
+    · rename_i hc
+      simp only [hc, ↓reduceIte]
+      exact h
+    · cases h
+  | _ => exact h
+
+/-- A step that faults does so with every input. -/
+theorem fstep_error (I I' : Input) {s : State} {f : Fault}
+    (h : fstep (cfg.withInput I) s = .error f) : fstep (cfg.withInput I') s = .error f := by
+  rcases fstep_cases (cfg := cfg) s with ⟨i, hi⟩ | ⟨f', hf⟩
+  · rw [hi] at h ⊢; exact exec_error I I' h
+  · rw [hf] at h ⊢; exact h
+
+/-- A step adds at most one device event. -/
+theorem fstep_devCount_cases {s s' : State} (h : fstep cfg s = .ok s') :
+    devCount cfg s' = devCount cfg s ∨ devCount cfg s' = devCount cfg s + 1 := by
+  unfold fstep at h
+  split at h
+  · split at h
+    · split at h
+      · rcases exec_events h with he | he
+        · left; simp only [devCount, he]
+        · exact .inr he
+      · cases h
+    · cases h
+  · cases h
+
+variable (cfg) in
+/-- The last state of the run `trun cfg J k n s`: the state it returns,
+or the one whose step faults. -/
+def tlast (J : Nat → Input) : Nat → Nat → State → State
+  | _, 0, s => s
+  | k, n + 1, s => if s.pc = cfg.halt then s else
+    match fstep (cfg.withInput (J k)) s with
+    | .ok s' => tlast J (k + 1) n s'
+    | .error _ => s
+
+/-- A run never removes device events. -/
+theorem tlast_devCount (J : Nat → Input) : ∀ (n k : Nat) (s : State),
+    devCount cfg s ≤ devCount cfg (tlast cfg J k n s)
+  | 0, _, _ => Nat.le_refl _
+  | n + 1, k, s => by
+    simp only [tlast]
+    split
+    · exact Nat.le_refl _
+    · split
+      · rename_i s' hs
+        exact Nat.le_trans (fstep_devCount (cfg := cfg.withInput (J k)) hs) (tlast_devCount J n (k + 1) s')
+      · exact Nat.le_refl _
+
+/-- **The inputs of longer runs agree with the shorter's on its reads.**
+On a list of device events that the run of `n` steps has passed (its last
+state has more), the input for `n + m` steps is the input for `n`. -/
+theorem oracle_stable (J : Nat → Input) (evs : List Event) : ∀ (n k : Nat) (s : State),
+    devCount cfg s ≤ evs.length → evs.length < devCount cfg (tlast cfg J k n s) →
+    ∀ m, oracle cfg J k (n + m) s evs = oracle cfg J k n s evs
+  | 0, _, _, h1, h2, _ => absurd h2 (by simp only [tlast]; omega)
+  | n + 1, k, s, h1, h2, m => by
+    rw [show n + 1 + m = (n + m) + 1 by omega]
+    simp only [tlast] at h2
+    by_cases hp : s.pc = cfg.halt
+    · simp only [hp, ↓reduceIte] at h2; omega
+    simp only [hp, ↓reduceIte] at h2
+    cases hJ : fstep (cfg.withInput (J k)) s with
+    | error f => simp only [hJ] at h2; omega
+    | ok s' =>
+      simp only [hJ] at h2
+      by_cases hc : devCount cfg s' = devCount cfg s
+      · simp only [oracle, hp, ↓reduceIte, hJ, hc]
+        exact oracle_stable J evs n (k + 1) s' (by omega) h2 m
+      · by_cases hl : evs.length ≤ devCount cfg s
+        · simp only [oracle, hp, ↓reduceIte, hJ, hc, hl]
+        · simp only [oracle, hp, ↓reduceIte, hJ, hc, hl]
+          have := fstep_devCount_cases (cfg := cfg.withInput (J k)) hJ
+          exact oracle_stable J evs n (k + 1) s'
+            (by rcases this with e | e
+                · exact absurd e hc
+                · have e' : devCount cfg s' = devCount cfg s + 1 := e
+                  omega) h2 m
+
+/-- The run of the machine with an input that answers as `oracle` does the
+reads the run `trun` passes is that run. -/
+theorem frun_of_oracle (J : Nat → Input) (I : Input) : ∀ (n k : Nat) (s : State),
+    (∀ evs, devCount cfg s ≤ evs.length → evs.length < devCount cfg (tlast cfg J k n s) →
+      I evs = oracle cfg J k n s evs) →
+    frun (cfg.withInput I) n s = trun cfg J k n s
+  | 0, _, _, _ => rfl
+  | n + 1, k, s, h => by
+    rw [frun_withInput_succ]
+    by_cases hp : s.pc = cfg.halt
+    · simp only [trun, hp, ↓reduceIte]
+    simp only [tlast, hp, ↓reduceIte] at h
+    cases hJ : fstep (cfg.withInput (J k)) s with
+    | error f => simp only [trun, hp, ↓reduceIte, hJ, fstep_error (J k) I hJ]
+    | ok s' =>
+      simp only [hJ] at h
+      have hmono : devCount cfg s ≤ devCount cfg s' := fstep_devCount (cfg := cfg.withInput (J k)) hJ
+      have hlast := tlast_devCount (cfg := cfg) J n (k + 1) s'
+      have hstep : fstep (cfg.withInput I) s = .ok s' := by
+        rcases fstep_input (J k) I s with he | he
+        · rw [← he]; exact hJ
+        · have hne : devCount cfg s' ≠ devCount cfg s := by have := he s' hJ; omega
+          rw [← hJ]
+          refine fstep_congr fun a sz => ?_
+          have hlen : (deviceEvents cfg.platform s.events.reverse).length = devCount cfg s := rfl
+          rw [h _ (by rw [hlen]; exact Nat.le_refl _) (by have := he s' hJ; omega)]
+          simp only [oracle, hp, ↓reduceIte, hJ, hne]
+          simp only [devCount, Nat.le_refl, ↓reduceIte]
+      simp only [trun, hp, ↓reduceIte, hJ, hstep]
+      refine frun_of_oracle J I n (k + 1) s' fun evs h1 h2 => ?_
+      rw [h evs (by omega) h2]
+      by_cases hc : devCount cfg s' = devCount cfg s
+      · simp only [oracle, hp, ↓reduceIte, hJ, hc]
+      · have hlt : ¬ evs.length ≤ devCount cfg s := by omega
+        simp only [oracle, hp, ↓reduceIte, hJ, hc, hlt]
+
+open Classical in
+variable (cfg) in
+/-- One input for the whole run from `s` in which step `k` takes its
+device reads from `J k`: a list of device events that the run passes
+after some number of steps is answered by the input for that many
+(`oracle`); which number does not matter (`oracle_stable`). A list the
+run never passes is never asked for. -/
+noncomputable def limit (J : Nat → Input) (s : State) : Input := fun evs =>
+  if h : ∃ n, evs.length < devCount cfg (tlast cfg J 0 n s) then oracle cfg J 0 (choose h) s evs
+  else J 0 evs
+
+/-- **A device that changes with time is a platform input, for a run of
+any length.** With the one input `limit cfg J s`, the machine runs from
+`s` as the run in which step `k` takes its device reads from `J k`, for
+every number of steps. -/
+theorem frun_limit (J : Nat → Input) (s : State) (n : Nat) :
+    frun (cfg.withInput (limit cfg J s)) n s = trun cfg J 0 n s := by
+  refine frun_of_oracle J _ n 0 s fun evs h1 h2 => ?_
+  have h : ∃ n, evs.length < devCount cfg (tlast cfg J 0 n s) := ⟨n, h2⟩
+  have hc := Classical.choose_spec h
+  simp only [limit, h, ↓reduceDIte]
+  rcases Nat.le_total (Classical.choose h) n with hle | hle
+  · obtain ⟨d, hd⟩ := Nat.exists_eq_add_of_le hle
+    rw [hd]
+    exact (oracle_stable J evs _ 0 s h1 hc d).symm
+  · obtain ⟨d, hd⟩ := Nat.exists_eq_add_of_le hle
+    rw [hd]
+    exact oracle_stable J evs n 0 s h1 h2 d
 
 end safecc.Rv

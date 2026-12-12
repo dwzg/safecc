@@ -851,11 +851,17 @@ output has been built with our toolchain; see `06-sail-bridge.md`.
         `startProgram_withInput`).
       - `Rv.trun` runs the machine with an oracle for each step;
         `Rv.frun_oracle` gives one oracle under which `frun` takes the
-        same steps.
+        same `n` steps.
+      - The oracles for different `n` agree on the reads the shorter
+        run performs (`Rv.oracle_stable`), so there is one for every
+        `n` (`Rv.limit`, `Rv.frun_limit`). It is defined with the
+        axiom of choice: no bound is known on the steps a run takes to
+        its next device read.
       - `toRv_timed`, `toRv_start_timed`: for a C program that is safe
         for every oracle, and any oracles `J` for the steps, there is
-        one oracle `I` such that the machine with `I` runs `n` steps as
-        `trun` with `J` does and behaves as the C program with `I`.
+        one oracle `I` such that the machine with `I` runs as `trun`
+        with `J` does, for every number of steps, and behaves as the C
+        program with `I`.
         The Sail bridge uses it for the model's clock.
     - *The exit code* follows the start-up code, where the machine
       halts: it passes `a0` to Linux's `exit`. It is outside the proved

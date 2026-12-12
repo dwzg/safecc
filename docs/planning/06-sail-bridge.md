@@ -427,15 +427,14 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
       it is what the model's CLINT holds after `k` iterations
       (`clockInput`). `trun_agree`: that run and the model's loop end
       in states that agree.
-    - `compiled_reset_clock`, `compiled_elf_clock`: for every `n` there
-      is one input `I` of the platform (from
-      `safecc.Rv.frun_oracle`) such that safecc's machine with `I`
-      takes `n` steps as the run above does, the model's loop reaches
-      a state that agrees, and the machine with `I` behaves as the C
-      program with `I` (`toRv_start_timed`). The C program is assumed
-      safe for every input.
-    - Open: one input for the whole run of a program that does not
-      halt (the theorems give one for every `n`).
+    - `compiled_reset_clock`, `compiled_elf_clock`: there is one input
+      `I` of the platform (`safecc.Rv.limit`) such that, for every `n`,
+      safecc's machine with `I` takes `n` steps as the run above does
+      and the model's loop reaches a state that agrees, and the machine
+      with `I` behaves as the C program with `I` (`toRv_start_timed`).
+      The C program is assumed safe for every input. The input does
+      not depend on `n`, so a program that does not halt runs on the
+      model, clock included, as one execution of the C program does.
   - `SailBridge.Ends`: `Ends m σ Q`, the program `m` run in `σ` ends in
     a state that satisfies `Q`, with rules that follow the program and
     a tactic (`ends_walk`) that applies them. It is for long programs
@@ -540,8 +539,7 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
        `mtime` without an event of the program), in
        `SailBridge.Clock`: `compiled_reset_clock` and
        `compiled_elf_clock` run the model's loop with its ticks.
-     - Open: one input for the whole run of a program that does not
-       halt, the model's signature device and HTIF, and devices the
+     - Open: the model's signature device and HTIF, and devices the
        model does not have (a UART).
    - Done: the shifts, `RTYPE`, `MUL`, `DIV`, `REM`, the `NTL` hints,
      `LUI`, `AUIPC`, jumps, branches, loads from and stores to RAM, and the prefetch hints, collected in `try_step_agree`.

@@ -16,8 +16,9 @@ function: two reads of `mtime` with the same events before them differ
 when a tick lies between them. The bridge therefore runs the machine with
 an input for each step (`safecc.Rv.trun`), which at step `k` returns what
 the model's CLINT holds after `k` iterations of the loop (`clockInput`).
-safecc's theorem `safecc.Rv.frun_oracle` turns that run into a run under
-one input, and the compiler's theorem holds for every input
+safecc's theorem `safecc.Rv.frun_limit` turns that run into a run under
+one input, for every number of steps, and the compiler's theorem holds
+for every input
 (`toRv_start_timed`): the C program is assumed safe whatever its devices
 return.
 
@@ -39,8 +40,8 @@ return.
 With `mstatus.MIE` clear (`MConfig`) the timer interrupt that the tick
 may make pending in `mip` is not taken.
 
-For every `n` the theorems give an input for the first `n` steps; one
-input for the whole run of a program that does not halt is open.
+The input is one for the whole run: a program that does not halt runs on
+the model, with its clock, as one execution of the C program does.
 -/
 
 set_option autoImplicit false
@@ -234,15 +235,16 @@ open safecc safecc.C safecc.C.Interp safecc.Compiler safecc.Compiler.Pipeline
 model's clock ticking.** Under the assumptions of `compiled_reset_agree`,
 with the C program safe for every input of the platform (a clock is not a
 function of the program's device accesses), and the platform's devices
-none or the CLINT (`DevicesAt`): for every `n` there is an input `I` of
-the platform such that
-- safecc's machine with the input `I`, started at the start-up code with
-  the model's registers and memory, takes `n` steps (or halts earlier, at
-  `H`) without a fault, and its device reads return what the model's
-  CLINT holds at the same step (it is the run `trun` with `clockInput`);
-- the model, reset and then run by its loop (`sailLoop`: `try_step` and,
-  every `plat_insns_per_tick` iterations, `tick_clock`), reaches a state
-  that agrees with the machine's;
+none or the CLINT (`DevicesAt`): there is an input `I` of the platform
+such that
+- for every `n`, safecc's machine with the input `I`, started at the
+  start-up code with the model's registers and memory, takes `n` steps
+  (or halts earlier, at `H`) without a fault, and its device reads return
+  what the model's CLINT holds at the same step (it is the run `trun`
+  with `clockInput`);
+- for every `n`, the model, reset and then run by its loop (`sailLoop`:
+  `try_step` and, every `plat_insns_per_tick` iterations, `tick_clock`)
+  for as many iterations, reaches a state that agrees with the machine's;
 - the machine with the input `I` behaves as the C program with the input
   `I` (the conclusions of `toRv_start_correct`). -/
 theorem compiled_reset_clock {t : Target} {prog : Program} {prog' : Sel.Program}
@@ -276,13 +278,15 @@ theorem compiled_reset_clock {t : Target} {prog : Program} {prog' : Sel.Program}
       σ.mem a = ((Emit.initState m' c top FB p'.addr).mem a).toBitVec)
     (hstart : ∀ j k (hj : j < is.length), k < 4 →
       σ.mem (H - 4 * is.length + 4 * j + k) = (is[j].bytes.getD k 0).toBitVec)
-    (n : Nat) :
-    ∃ (I : safecc.Rv.Input) (s' : safecc.Rv.State) (σ1 σ' : SState),
+    :
+    ∃ (σ1 : SState) (I : safecc.Rv.Input),
       let V := outside (max 4096 pf.floor) E
       let L := safecc.Rv.flts (c.startCfg t (ctx'.withInput I) is V)
-      safecc.Rv.frun (c.startCfg t (ctx'.withInput I) is V) n (ofSail σ) = .ok s' ∧
-      safecc.Rv.trun (c.startCfg t ctx' is V) (clockInput 0 0 σ1) 0 n (ofSail σ) = .ok s' ∧
-      run (reset ()) σ = .ok ((), σ1) ∧ sailLoop H n 0 0 σ1 = .ok σ' ∧ Agree s' σ' ∧ MConfig σ' ∧
+      run (reset ()) σ = .ok ((), σ1) ∧
+      (∀ n, ∃ (s' : safecc.Rv.State) (σ' : SState),
+        safecc.Rv.frun (c.startCfg t (ctx'.withInput I) is V) n (ofSail σ) = .ok s' ∧
+        safecc.Rv.trun (c.startCfg t ctx' is V) (clockInput 0 0 σ1) 0 n (ofSail σ) = .ok s' ∧
+        sailLoop H n 0 0 σ1 = .ok σ' ∧ Agree s' σ' ∧ MConfig σ') ∧
       L.Safe (ofSail σ) ∧
       (∀ v tr, L.Terminates (ofSail σ) v tr ↔
         ∃ tr0, (cLTS (ctx.withInput I)).Terminates (.call mainType (.ptr p) [] [], m) v tr0 ∧
@@ -324,7 +328,9 @@ theorem compiled_reset_clock {t : Target} {prog : Program} {prog' : Sel.Program}
   -- safecc's machine runs, with the model's clock as its input
   obtain ⟨I, htr, hs, hbeh⟩ := toRv_start_timed ht hsup habi hstk hagg hfr hl hpf hfb hbuf hfit
     (hdevs.below _ (by have := EmitProof.main_addr hl; omega)) htb hram his hlen hval hvac h hsafe
-    hentry rfl hm hcode (clockInput 0 0 σ1) n
+    hentry rfl hm hcode (clockInput 0 0 σ1)
+  refine ⟨σ1, I, hr, fun n => ?_, hs, hbeh⟩
+  have htr := htr n
   have hrun : ∃ s', safecc.Rv.frun (c.startCfg t (ctx'.withInput I) is
       (outside (max 4096 pf.floor) E)) n (ofSail σ) = .ok s' := by
     rw [safecc.Rv.frun_flts]
@@ -355,7 +361,7 @@ theorem compiled_reset_clock {t : Target} {prog : Program} {prog' : Sel.Program}
         omega))
     0 0 σ1 n (k := 0) rfl hag.agree hc rfl htr
   have hhalt : (c.startCfg t ctx' is (outside (max 4096 pf.floor) E)).halt = H := hH
-  exact ⟨I, s', σ1, σ', hs', htr, hr, hhalt ▸ hσ, hag', hc', hs, hbeh⟩
+  exact ⟨s', σ', hs', htr, hhalt ▸ hσ, hag', hc'⟩
 
 /-- **A compiled executable runs on the Sail model from reset, with the
 model's clock ticking.** `compiled_reset_clock` for the executable of the
@@ -389,14 +395,16 @@ theorem compiled_elf_clock {t : Target} {prog : Program} {prog' : Sel.Program}
     (hcr : ReservationIdle) (hp : PreReset σ)
     (hentry : (σ.read .pc_reset_address).toNat = img.entry)
     (hld : ∀ a b, img.mem a = some b → σ.mem a = b.toBitVec)
-    (n : Nat) :
-    ∃ (I : safecc.Rv.Input) (s' : safecc.Rv.State) (σ1 σ' : SState),
+    :
+    ∃ (σ1 : SState) (I : safecc.Rv.Input),
       let is := Emit.startOf t m' top FB p'.addr
       let V := outside (max 4096 pf.floor) (TB + 4 * c.text.length)
       let L := safecc.Rv.flts (c.startCfg t (ctx'.withInput I) is V)
-      safecc.Rv.frun (c.startCfg t (ctx'.withInput I) is V) n (ofSail σ) = .ok s' ∧
-      safecc.Rv.trun (c.startCfg t ctx' is V) (clockInput 0 0 σ1) 0 n (ofSail σ) = .ok s' ∧
-      run (reset ()) σ = .ok ((), σ1) ∧ sailLoop H n 0 0 σ1 = .ok σ' ∧ Agree s' σ' ∧ MConfig σ' ∧
+      run (reset ()) σ = .ok ((), σ1) ∧
+      (∀ n, ∃ (s' : safecc.Rv.State) (σ' : SState),
+        safecc.Rv.frun (c.startCfg t (ctx'.withInput I) is V) n (ofSail σ) = .ok s' ∧
+        safecc.Rv.trun (c.startCfg t ctx' is V) (clockInput 0 0 σ1) 0 n (ofSail σ) = .ok s' ∧
+        sailLoop H n 0 0 σ1 = .ok σ' ∧ Agree s' σ' ∧ MConfig σ') ∧
       L.Safe (ofSail σ) ∧
       (∀ v tr, L.Terminates (ofSail σ) v tr ↔
         ∃ tr0, (cLTS (ctx.withInput I)).Terminates (.call mainType (.ptr p) [] [], m) v tr0 ∧
@@ -420,6 +428,6 @@ theorem compiled_elf_clock {t : Target} {prog : Program} {prog' : Sel.Program}
     (fun j k hj hk => hld _ _ (by
       have := Emit.elfImage_start hi' hj hk
       rw [hH] at this
-      exact this)) n
+      exact this))
 
 end SailBridge
