@@ -1,28 +1,31 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-import SailBridge.Regs
 import SailBridge.Clauses
-import safecc.Rv.Exec
-import safecc.Rv.Encode
+import SailBridge.Step
 
 /-!
-# Register-immediate instructions (`ITYPE`)
+# Register-immediate instructions (`ITYPE`, `SHIFTIOP`)
 
-`addi`, `slti`, `sltiu`, `xori`, `ori` and `andi` (RISC-V Unprivileged
-ISA, "Integer Register-Immediate Instructions"), at `XLEN` 64. The
-shifts are another clause of the Sail decoder and are not covered here.
-- `run_execute_itype`: what the Sail model's `execute` does with an
-  `ITYPE` instruction on a bridge state: it writes `iopValue`.
-  `itype_value`, `itype_agrees`: that is the value safecc's `IOp.eval`
+`addi`, `slti`, `sltiu`, `xori`, `ori`, `andi`, `slli`, `srli` and `srai`
+(RISC-V Unprivileged ISA, "Integer Register-Immediate Instructions"), at
+`XLEN` 64. The first six are one clause of the Sail decoder (`ITYPE`);
+each shift is a clause of its own (`SHIFTIOP`).
+- `run_execute_itype`, `run_execute_shiftiop`: what the Sail model's
+  `execute` does on a bridge state: it writes `iopValue`, `sopValue`.
+  `itype_value`, `shift_value`: that is the value safecc's `IOp.eval`
   computes, so the integer registers stay in agreement.
-- `run_decode_itype`: Sail's decoder, on a word with the `OP-IMM` opcode
-  and a `funct3` other than the shifts', gives the `ITYPE` instruction
-  with the word's fields, and leaves the state alone. The word must not
-  be a prefetch hint (`ZICBOP`, encoded as `ori` with `rd` zero), which
-  the decoder tries first.
-- `decode_itype`: a word safecc's decoder reads as one of the six
-  operations is such a word, with the same fields.
+- `run_decode_itype`, `run_decode_shiftiop`: Sail's decoder, on a word
+  with the `OP-IMM` opcode and the operation's `funct3` (and `funct6`,
+  for a shift), gives the instruction with the word's fields, and leaves
+  the state alone. For `ITYPE` the word must not be a prefetch hint
+  (`ZICBOP`, encoded as `ori` with `rd` zero), which the decoder tries
+  first.
+- `decode_itype`, `decode_shift`: a word safecc's decoder reads as one of
+  the operations is such a word, with the same fields.
+- `try_step_itype`, `try_step_shift`: the whole step agrees. They
+  instantiate `try_step_setX` (`SailBridge.Step`) with the lemmas above.
 
-The step around decoding and executing is in `SailBridge.OpImmStep`.
+Not covered yet: `ori` with `rd` zero, which the Sail model may decode as
+a prefetch hint.
 -/
 
 namespace SailBridge
@@ -189,5 +192,168 @@ theorem decode_itype {w : BitVec 32} {op : safecc.Rv.IOp} {rd rs1 : safecc.Rv.Re
   split at h
   · simp [Option.map_eq_some_iff] at h
   · simp at h
+
+/-- **The step agrees.** On a word safecc decodes as a register-immediate
+operation other than a shift, from states that agree, the model's
+`try_step` and safecc's `fstep` reach states that agree, and the model's
+configuration holds again. The code is in executable memory (`hpma`,
+`hx`) above the model's devices (`hlo`; below are the CLINT and the
+signature device). -/
+theorem try_step_itype {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
+    {s s' : safecc.Rv.State} {σ : SState} {op : safecc.Rv.IOp} {rd rs1 : safecc.Rv.Reg} {imm : Int}
+    {reg : PMA_Region} (hag : Agree s σ) (hc : MConfig σ)
+    (hd : safecc.Rv.decode 64 (safecc.C.Mem.leValue (s.read s.pc 4)) = some (.opimm op rd rs1 imm))
+    (hsh : op ≠ .slli ∧ op ≠ .srli ∧ op ≠ .srai) (hz : ¬(op = .ori ∧ rd = 0))
+    (hs : safecc.Rv.fstep cfg s = .ok s')
+    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (σ.read .PC)) 4 = some reg)
+    (hx : reg.attributes.executable = true)
+    (hlo : 201326624 ≤ s.pc) :
+    ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree s' σ' ∧ MConfig σ' ∧
+      σ'.read .pma_regions = σ.read .pma_regions := by
+  have hd' := hd
+  rw [← hag.word] at hd'
+  obtain ⟨hop, h1, h5, hnz, hiop, hrd, hrs1, himm⟩ := decode_itype hd' hsh hz
+  refine try_step_setX hX n hag hc hd hs hpma hx hlo _ rd
+    (safecc.Rv.IOp.eval 64 op (s.get rs1) imm) rd.val
+    (fun σ0 => iopValue (sailIOp op) (σ0.getX rs1.val)
+      ((Sail.BitVec.extractLsb (σ.readMem (σ.read .PC).toNat 4) 31 20).signExtend 64))
+    (fun t ht => ?_) (fun σ0 _ => run_decode_itype _ σ0 hop h1 h5 hnz) (fun σ0 => ?_) (fun σ0 hr _ => ?_)
+  · simp only [safecc.Rv.exec, hX, Except.ok.injEq] at ht
+    exact ht.symm
+  · rw [run_execute_itype, hrd, hrs1, hiop]
+  · have := itype_agrees hr op hsh rd rs1 (Sail.BitVec.extractLsb (σ.readMem (σ.read .PC).toNat 4) 31 20)
+    rwa [himm] at this
+
+/-- Truncating a natural number. -/
+theorem trunc_natCast (n : Nat) : safecc.Rv.trunc 64 (n : Int) = n % 2 ^ 64 := by
+  simp only [safecc.Rv.trunc]; omega
+
+/-! ## Shifts by an immediate -/
+
+/-- The value the model's `SHIFTIOP` instruction writes. -/
+def sopValue (op : sop) (a : BitVec 64) (shamt : BitVec 6) : BitVec 64 :=
+  match op with
+  | .SLLI => shift_bits_left a (Sail.BitVec.extractLsb shamt (Functions.log2_xlen -i 1).toNat 0)
+  | .SRLI => shift_bits_right a (Sail.BitVec.extractLsb shamt (Functions.log2_xlen -i 1).toNat 0)
+  | .SRAI => shift_bits_right_arith a (Sail.BitVec.extractLsb shamt (Functions.log2_xlen -i 1).toNat 0)
+
+/-- What Sail's `execute` does with a shift by an immediate. -/
+theorem run_execute_shiftiop (shamt : BitVec 6) (rs1 rd : BitVec 5) (op : sop) (σ : SState) :
+    run (execute (.Make_instruction_S (.SHIFTIOP (shamt, .Regidx rs1, .Regidx rd, op)))) σ =
+      .ok (RETIRE_SUCCESS, σ.setX rd.toNat (sopValue op (σ.getX rs1.toNat) shamt)) := by
+  cases op <;>
+    (sail_eval [execute, execute_Make_instruction_S, run_rX_bits, run_wX_bits]; rfl)
+
+/-- The model's operation for safecc's shift. -/
+def sailSOp : safecc.Rv.IOp → sop
+  | .srli => .SRLI | .srai => .SRAI | _ => .SLLI
+
+/-- The six-bit shift amount is used whole at `XLEN` 64. -/
+theorem shamt6_toNat (shamt : BitVec 6) :
+    (Sail.BitVec.extractLsb shamt (Functions.log2_xlen -i 1).toNat 0).toNat = shamt.toNat := by
+  rw [sail_extract_toNat]; have := shamt.isLt; simp; exact Nat.mod_eq_of_lt this
+
+/-- Sail's value is safecc's `IOp.eval` on the shift amount. -/
+theorem shift_value (op : safecc.Rv.IOp) (hs : op = .slli ∨ op = .srli ∨ op = .srai) (a : BitVec 64)
+    (shamt : BitVec 6) :
+    (sopValue (sailSOp op) a shamt).toNat = safecc.Rv.IOp.eval 64 op a.toNat (shamt.toNat : Int) := by
+  rcases hs with rfl | rfl | rfl
+  · simp only [sailSOp, sopValue, safecc.Rv.IOp.eval, shift_bits_left, BitVec.shiftLeft_eq',
+      BitVec.toNat_shiftLeft, shamt6_toNat, Nat.shiftLeft_eq, Int.toNat_natCast]
+    rw [← trunc_natCast]; simp only [Int.natCast_mul, Int.natCast_pow]; rfl
+  · simp only [sailSOp, sopValue, safecc.Rv.IOp.eval, shift_bits_right, BitVec.ushiftRight_eq',
+      BitVec.toNat_ushiftRight, shamt6_toNat, Nat.shiftRight_eq_div_pow, Int.toNat_natCast]
+  · simp only [sailSOp, sopValue, safecc.Rv.IOp.eval, shift_bits_right_arith, BitVec.toNatInt,
+      Int.ofNat_eq_natCast, Int.toNat_natCast, shamt6_toNat, BitVec.sshiftRight, BitVec.toNat_ofInt,
+      safecc.Rv.trunc, toInt_asSigned]
+    rfl
+
+/-- The `funct6` and `funct3` of the model's shifts. -/
+def sopFields : sop → Nat × Nat
+  | .SLLI => (0, 1) | .SRLI => (0, 5) | .SRAI => (16, 5)
+
+/-- Sail's decoder on a word with the `OP-IMM` opcode and the `funct6`
+and `funct3` of a shift: the `SHIFTIOP` instruction with the word's
+fields (clauses 7 to 9). At `XLEN` 64 the shift amount has six bits. -/
+theorem run_decode_shiftiop (w : BitVec 32) (σ : SState) (op : sop) (hop : w.toNat % 128 = 19)
+    (hf6 : w.toNat / 67108864 % 64 = (sopFields op).1) (hf3 : w.toNat / 4096 % 8 = (sopFields op).2) :
+    run (ext_decode w) σ = .ok (.Make_instruction_S (.SHIFTIOP (Sail.BitVec.extractLsb w 25 20,
+      .Regidx (Sail.BitVec.extractLsb w 19 15), .Regidx (Sail.BitVec.extractLsb w 11 7), op)), σ) := by
+  rw [ext_decode_eq]
+  cases op <;> simp only [sopFields] at hf6 hf3 <;> (repeat dec_skip) <;> apply run_orElseTry_some <;>
+    dec_clause [decTry7, decTry8, decTry9, reduceGroundBEq, Bool.true_or]
+
+/-- A word safecc's decoder reads as a shift by an immediate has the
+`OP-IMM` opcode and the shift's `funct6` and `funct3`, and Sail's fields
+of it are `rd`, `rs1` and the shift amount. -/
+theorem decode_shift {w : BitVec 32} {op : safecc.Rv.IOp} {rd rs1 : safecc.Rv.Reg} {imm : Int}
+    (h : safecc.Rv.decode 64 w.toNat = some (.opimm op rd rs1 imm))
+    (hs : op = .slli ∨ op = .srli ∨ op = .srai) :
+    w.toNat % 128 = 19 ∧ w.toNat / 67108864 % 64 = (sopFields (sailSOp op)).1 ∧
+      w.toNat / 4096 % 8 = (sopFields (sailSOp op)).2 ∧
+      (Sail.BitVec.extractLsb w 11 7).toNat = rd.val ∧
+      (Sail.BitVec.extractLsb w 19 15).toNat = rs1.val ∧
+      ((Sail.BitVec.extractLsb w 25 20).toNat : Int) = imm := by
+  simp only [safecc.Rv.decode] at h
+  split at h
+  · simp at h
+  split at h
+  · simp at h
+  split at h
+  · simp at h
+  split at h
+  · split at h <;> simp at h
+  split at h
+  · simp [Option.map_eq_some_iff] at h
+  split at h
+  · simp [Option.map_eq_some_iff] at h
+  split at h
+  · simp [Option.map_eq_some_iff] at h
+  split at h
+  · rename_i hop
+    simp only [safecc.Rv.decodeOpImm] at h
+    have hw := w.isLt
+    repeat' split at h
+    all_goals first
+      | (simp only [Option.some.injEq, safecc.Rv.Instr.opimm.injEq] at h
+         obtain ⟨rfl, rfl, rfl, rfl⟩ := h
+         first
+          | (simp at hs; done)
+          | (refine ⟨hop, by simp only [sailSOp, sopFields]; omega, by simp only [sailSOp, sopFields]; omega,
+              ?_, ?_, ?_⟩
+             · rw [sail_extract_toNat]; simp [safecc.Rv.regOf]
+             · rw [sail_extract_toNat]; simp [safecc.Rv.regOf]; omega
+             · rw [sail_extract_toNat]; simp; omega))
+      | cases h
+  split at h
+  · simp [Option.map_eq_some_iff] at h
+  · simp at h
+
+/-- **The step agrees**, for the shifts by an immediate (`try_step_setX`). -/
+theorem try_step_shift {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
+    {s s' : safecc.Rv.State} {σ : SState} {op : safecc.Rv.IOp} {rd rs1 : safecc.Rv.Reg} {imm : Int}
+    {reg : PMA_Region} (hag : Agree s σ) (hc : MConfig σ)
+    (hd : safecc.Rv.decode 64 (safecc.C.Mem.leValue (s.read s.pc 4)) = some (.opimm op rd rs1 imm))
+    (hsh : op = .slli ∨ op = .srli ∨ op = .srai)
+    (hs : safecc.Rv.fstep cfg s = .ok s')
+    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (σ.read .PC)) 4 = some reg)
+    (hx : reg.attributes.executable = true)
+    (hlo : 201326624 ≤ s.pc) :
+    ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree s' σ' ∧ MConfig σ' ∧
+      σ'.read .pma_regions = σ.read .pma_regions := by
+  have hd' := hd
+  rw [← hag.word] at hd'
+  obtain ⟨hop, hf6, hf3, hrd, hrs1, himm⟩ := decode_shift hd' hsh
+  refine try_step_setX hX n hag hc hd hs hpma hx hlo _ rd
+    (safecc.Rv.IOp.eval 64 op (s.get rs1) imm) rd.val
+    (fun σ0 => sopValue (sailSOp op) (σ0.getX rs1.val)
+      (Sail.BitVec.extractLsb (σ.readMem (σ.read .PC).toNat 4) 25 20))
+    (fun t ht => ?_) (fun σ0 _ => run_decode_shiftiop _ σ0 _ hop hf6 hf3) (fun σ0 => ?_) (fun σ0 hr _ => ?_)
+  · simp only [safecc.Rv.exec, hX, Except.ok.injEq] at ht
+    exact ht.symm
+  · rw [run_execute_shiftiop, hrd, hrs1]
+  · have := hr.set rd (sopValue (sailSOp op) (σ0.getX rs1.val)
+      (Sail.BitVec.extractLsb (σ.readMem (σ.read .PC).toNat 4) 25 20))
+    rwa [shift_value op hsh, hr rs1, himm] at this
 
 end SailBridge

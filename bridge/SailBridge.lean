@@ -8,11 +8,12 @@ import SailBridge.Chain
 import SailBridge.Clauses
 import SailBridge.Eval
 import SailBridge.Fetch
-import SailBridge.OpImm
 import SailBridge.State
 import SailBridge.Frame
 import SailBridge.Step
-import SailBridge.OpImmStep
+import SailBridge.OpImm
+import SailBridge.Op
+import SailBridge.Mul
 
 /-!
 # The Sail bridge
@@ -77,6 +78,33 @@ namespace SailBridge
 #assert_std_axioms readMem_toNat_4
 #assert_std_axioms addInt_4_toNat
 #assert_std_axioms fstep_decoded
+#assert_std_axioms decode_low
+#assert_std_axioms try_step_setX
 #assert_std_axioms try_step_itype
+#assert_std_axioms run_execute_shiftiop
+#assert_std_axioms shift_value
+#assert_std_axioms run_decode_shiftiop
+#assert_std_axioms decode_shift
+#assert_std_axioms try_step_shift
+#assert_std_axioms run_execute_rtype
+#assert_std_axioms rtype_value
+#assert_std_axioms run_decode_rtype
+#assert_std_axioms decode_rtype
+#assert_std_axioms decode_op
+#assert_std_axioms ofF_fields
+#assert_std_axioms try_step_op_of
+#assert_std_axioms try_step_rtype
+#assert_std_axioms run_ext_M
+#assert_std_axioms run_decode_mul
+#assert_std_axioms run_decode_div
+#assert_std_axioms run_decode_rem
+#assert_std_axioms run_execute_mul
+#assert_std_axioms run_execute_div
+#assert_std_axioms run_execute_rem
+#assert_std_axioms tdiv_overflow
+#assert_std_axioms mul_value
+#assert_std_axioms div_value
+#assert_std_axioms rem_value
+#assert_std_axioms try_step_op
 
 end SailBridge

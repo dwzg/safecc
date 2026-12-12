@@ -169,10 +169,12 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
       about a second.
   - `SailBridge.Clauses`: `decTry k_none` for each clause: it fails on a
     word that differs from its encoding in a fixed field (opcode,
-    `funct3`, `funct7`). `dec_skip` steps over a failing clause, with
-    `omega` proving the difference. All 42 lemmas check in 2 seconds.
+    `funct3`, `funct7`). `dec_skip` reads the clause's number from the
+    goal and steps over it, with `omega` proving the difference. All 42
+    lemmas check in 2 seconds.
   - `SailBridge.OpImm`: the six `ITYPE` instructions (`addi`, `slti`,
-    `sltiu`, `xori`, `ori`, `andi`).
+    `sltiu`, `xori`, `ori`, `andi`) and the three shifts by an immediate
+    (`slli`, `srli`, `srai`; `SHIFTIOP`).
     - `run_execute_itype` computes Sail's `execute`, and `itype_agrees`
       proves it writes what safecc's `IOp.eval` computes.
     - `run_decode_itype`: Sail's `ext_decode`, on a word with the
@@ -181,6 +183,8 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
       safecc's `decode` reads as one of the six is such a word.
     - The decode proof takes about a second: six `dec_skip` and one
       clause evaluated.
+    - `try_step_itype`, `try_step_shift`: the whole step agrees with
+      safecc's `fstep`.
   - `SailBridge.State`: reading a state after writes. Simplification
     procedures reduce `(σ.write r v).read r'`, reads through `setX`, and
     the memory and integer registers after a write to another register.
@@ -192,7 +196,7 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
   - `SailBridge.Step`: the whole step, independent of the instruction.
     - `MConfig`: the configuration (one active hart in machine mode, `mie`
       zero, all triggers disabled, no landing pad expected, no PMP
-      entries, no HTIF).
+      entries, no HTIF, `misa.M` set).
     - `run_hart_active_retire`: the step's core (pending triggers and
       interrupts, fetch, decode, the landing-pad check, execute), given
       what the decoder and `execute` do with the word.
@@ -203,11 +207,29 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
       `PC`, `minstret` counted.
     - `Agree`: a safecc state and a model state agree on the integer
       registers, `PC` and memory.
-  - `SailBridge.OpImmStep`: `try_step_itype`: from states that agree, on
-    a word safecc decodes as one of the six `ITYPE` instructions, Sail's
-    `try_step` and safecc's `fstep` reach states that agree, and
-    `MConfig` holds again.
-  - The whole bridge checks in about 15 seconds once the model is built.
+    - `try_step_setX`: the step of any instruction that writes one
+      register and falls through. Given that the model decodes the word
+      as `instr`, that `execute instr` is `setX k (val σ)`, and that this
+      keeps the registers in agreement with safecc's `s.set rd v`: from
+      states that agree, Sail's `try_step` and safecc's `fstep` reach
+      states that agree, and `MConfig` holds again. The theorems per
+      instruction below are instances.
+  - `SailBridge.Op`: the ten base register-register instructions
+    (`RTYPE`: `add`, `sub`, `sll`, `slt`, `sltu`, `xor`, `srl`, `sra`,
+    `or`, `and`): `run_decode_rtype`, `run_execute_rtype`, `rtype_value`,
+    `try_step_rtype`.
+  - `SailBridge.Mul`: `mul`, `div`, `divu`, `rem`, `remu`.
+    - The decoder clauses ask whether the `M` extension is enabled;
+      `MConfig.misaM` answers.
+    - Sail computes on unbounded integers and truncates. `mul_value`,
+      `div_value` and `rem_value` prove the results are safecc's
+      `ROp.eval`, including division by zero and the signed overflow
+      (`tdiv_overflow`).
+    - `try_step_op`: the step agrees for every register-register
+      instruction safecc decodes.
+  - Covered so far, through the whole step: 24 of safecc's instructions
+    (9 register-immediate, 15 register-register).
+  - The whole bridge checks in about 20 seconds once the model is built.
   - `SailBridge`: `#assert_std_axioms` on every theorem.
 - **CI.**
   - The `bridge` job of `.github/workflows/ci.yml` restores the unpacked
@@ -242,8 +264,9 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
      assumption is to be added to the safety manual.
 3. **Decode.**
    - Prove that, on the words our encoder produces, Sail's decoder gives
-     the instruction our decoder gives. The six `ITYPE` instructions are
-     done.
+     the instruction our decoder gives. The register-immediate and
+     register-register instructions are done, except the hint encodings
+     (item 6).
    - The cost no longer grows with an encoding's place in the chain of
      tries: `SailBridge.Clauses` proves once, per clause, on which
      words it fails.
@@ -252,8 +275,9 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
      their size is the main risk.
 4. **Execute.** For each instruction we emit (RV64I, RV32I and `M`),
    prove that Sail's `execute`, interpreted on our state, is our `step`.
-   Loads and stores need `run` to interpret memory effects. The six
-   `ITYPE` instructions are done.
+   Loads and stores need `run` to interpret memory effects. The
+   register-immediate and register-register instructions are done,
+   `M` included.
 5. **Pilot first.** Done: `addi` went through the whole step, and the
    step is now split into a part independent of the instruction
    (`run_try_step_retire`) and decoder and `execute` lemmas per
@@ -265,8 +289,9 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
      hints (`ZICBOP`), which execute as no-ops; safecc decodes them as
      `ori`, which writes nothing. Likewise `add x0, x0, x2..x5` (`NTL`
      hints). Both need their own decoder and `execute` lemmas.
-   - The shifts, `RTYPE`, `ADDIW`, `RTYPEW`, `SHIFTIWOP`, `MUL`, `DIV`,
-     `REM` and their `W` forms: as `ITYPE`.
+   - The shifts, `RTYPE`, `MUL`, `DIV` and `REM`: done. safecc's
+     instruction set has no `W` forms, so `ADDIW`, `RTYPEW`, `SHIFTIWOP`
+     and the `W` forms of `M` are not needed.
    - `LUI`, `AUIPC`, jumps and branches: `execute` reads `PC` and writes
      `nextPC`.
    - Loads and stores: memory writes in `run`, and the device ranges.

@@ -16,7 +16,9 @@ word. The tactic `dec_skip` skips the next clause of the chain with
 these lemmas; `dec_clause` evaluates a clause by rewriting.
 
 The lemmas for clauses 2 and 31 to 35, which test several encodings or
-further fields, ask for a different opcode only.
+further fields, ask for a different opcode only. The `ITYPE` clause (6)
+also fails on the `funct3` of the shifts, and the `MUL` clause (36) on
+that of the divisions and remainders.
 -/
 
 namespace SailBridge
@@ -39,6 +41,25 @@ theorem uop_matches_false (x : BitVec 7) (h1 : x.toNat ≠ 55) (h2 : x.toNat ≠
     encdec_uop_backwards_matches x = false := by
   unfold encdec_uop_backwards_matches
   split <;> simp_all
+
+/-- `funct3` 1 and 5 are not `ITYPE` operations. -/
+theorem iop_matches_false (x : BitVec 3) (h : x.toNat = 1 ∨ x.toNat = 5) :
+    encdec_iop_backwards_matches x = false := by
+  obtain ⟨⟨n, hn⟩⟩ := x
+  simp only [BitVec.toNat_ofFin] at h
+  rcases h with rfl | rfl <;> rfl
+
+/-- `funct3` 4 to 7 are not multiplications. -/
+theorem mul_op_matches_false (x : BitVec 3) (h : 4 ≤ x.toNat) :
+    encdec_mul_op_backwards_matches x = false := by
+  obtain ⟨⟨n, hn⟩⟩ := x
+  simp only [BitVec.toNat_ofFin] at h
+  match n, hn, h with
+  | 4, _, _ => rfl
+  | 5, _, _ => rfl
+  | 6, _, _ => rfl
+  | 7, _, _ => rfl
+  | n + 8, hn, _ => exact absurd hn (by omega)
 
 theorem decTry2_none (w : BitVec 32) (σ : SState)
     (h : w.toNat % 128 ≠ 15 ∧ w.toNat % 128 ≠ 23 ∧ w.toNat % 128 ≠ 55) :
@@ -72,9 +93,16 @@ theorem decTry5_none (w : BitVec 32) (σ : SState) (h : w.toNat % 128 ≠ 99) :
     run (decTry5 w) σ = .ok (none, σ) := by
   dec_clause [decTry5]
 
-theorem decTry6_none (w : BitVec 32) (σ : SState) (h : w.toNat % 128 ≠ 19) :
+/-- The `ITYPE` clause fails on another opcode, and on the `funct3` of the
+shifts (1 and 5), which are clauses of their own. -/
+theorem decTry6_none (w : BitVec 32) (σ : SState)
+    (h : w.toNat % 128 ≠ 19 ∨ w.toNat / 4096 % 8 = 1 ∨ w.toNat / 4096 % 8 = 5) :
     run (decTry6 w) σ = .ok (none, σ) := by
-  dec_clause [decTry6]
+  rcases h with h | h
+  · dec_clause [decTry6]
+  · have hm : encdec_iop_backwards_matches (Sail.BitVec.extractLsb w 14 12) = false := by
+      apply iop_matches_false; rw [sail_extract_toNat]; simpa using h
+    dec_clause [decTry6, hm]
 
 theorem decTry7_none (w : BitVec 32) (σ : SState)
     (h : w.toNat / 67108864 % 64 ≠ 0 ∨ w.toNat / 4096 % 8 ≠ 1 ∨ w.toNat % 128 ≠ 19) :
@@ -238,11 +266,18 @@ theorem decTry35_none (w : BitVec 32) (σ : SState) (h : w.toNat % 128 ≠ 47) :
     run (decTry35 w) σ = .ok (none, σ) := by
   dec_clause [decTry35]
 
+/-- The `MUL` clause fails on another opcode or `funct7`, and on the
+`funct3` of the divisions and remainders (4 to 7), which are clauses of
+their own. -/
 theorem decTry36_none (w : BitVec 32) (σ : SState)
-    (h : w.toNat / 33554432 % 128 ≠ 1 ∨ w.toNat % 128 ≠ 51) :
+    (h : w.toNat / 33554432 % 128 ≠ 1 ∨ w.toNat % 128 ≠ 51 ∨ 4 ≤ w.toNat / 4096 % 8) :
     run (decTry36 w) σ = .ok (none, σ) := by
-  rcases h with h | h <;>
-    dec_clause [decTry36]
+  rcases h with h | h | h
+  · dec_clause [decTry36]
+  · dec_clause [decTry36]
+  · have hm : encdec_mul_op_backwards_matches (Sail.BitVec.extractLsb w 14 12) = false := by
+      apply mul_op_matches_false; rw [sail_extract_toNat]; simpa using h
+    dec_clause [decTry36, hm]
 
 theorem decTry37_none (w : BitVec 32) (σ : SState)
     (h : w.toNat / 33554432 % 128 ≠ 1 ∨ w.toNat / 8192 % 4 ≠ 2 ∨ w.toNat % 128 ≠ 51) :
@@ -274,52 +309,19 @@ theorem decTry41_none (w : BitVec 32) (σ : SState)
   rcases h with h | h | h <;>
     dec_clause [decTry41]
 
+open Lean Elab Tactic Meta in
 /-- Skip the next clause of the decoder chain: the goal
 `run (decRest k w) σ = r` becomes `run (decRest (k+1) w) σ = r`, if
-`omega` proves from the context that clause `k` fails on `w`. -/
-macro "dec_skip" : tactic =>
-  `(tactic| refine (run_orElseTry_none (by first
-    | exact decTry0_none _ _ (by omega)
-    | exact decTry1_none _ _ (by omega)
-    | exact decTry2_none _ _ (by omega)
-    | exact decTry3_none _ _ (by omega)
-    | exact decTry4_none _ _ (by omega)
-    | exact decTry5_none _ _ (by omega)
-    | exact decTry6_none _ _ (by omega)
-    | exact decTry7_none _ _ (by omega)
-    | exact decTry8_none _ _ (by omega)
-    | exact decTry9_none _ _ (by omega)
-    | exact decTry10_none _ _ (by omega)
-    | exact decTry11_none _ _ (by omega)
-    | exact decTry12_none _ _ (by omega)
-    | exact decTry13_none _ _ (by omega)
-    | exact decTry14_none _ _ (by omega)
-    | exact decTry15_none _ _ (by omega)
-    | exact decTry16_none _ _ (by omega)
-    | exact decTry17_none _ _ (by omega)
-    | exact decTry18_none _ _ (by omega)
-    | exact decTry19_none _ _ (by omega)
-    | exact decTry20_none _ _ (by omega)
-    | exact decTry21_none _ _ (by omega)
-    | exact decTry22_none _ _ (by omega)
-    | exact decTry23_none _ _ (by omega)
-    | exact decTry24_none _ _ (by omega)
-    | exact decTry25_none _ _ (by omega)
-    | exact decTry26_none _ _ (by omega)
-    | exact decTry27_none _ _ (by omega)
-    | exact decTry28_none _ _ (by omega)
-    | exact decTry29_none _ _ (by omega)
-    | exact decTry30_none _ _ (by omega)
-    | exact decTry31_none _ _ (by omega)
-    | exact decTry32_none _ _ (by omega)
-    | exact decTry33_none _ _ (by omega)
-    | exact decTry34_none _ _ (by omega)
-    | exact decTry35_none _ _ (by omega)
-    | exact decTry36_none _ _ (by omega)
-    | exact decTry37_none _ _ (by omega)
-    | exact decTry38_none _ _ (by omega)
-    | exact decTry39_none _ _ (by omega)
-    | exact decTry40_none _ _ (by omega)
-    | exact decTry41_none _ _ (by omega))).trans ?_)
+`omega` proves from the context that clause `k` fails on `w`
+(`decTry k_none`). -/
+elab "dec_skip" : tactic => withMainContext do
+  let t := (← instantiateMVars (← (← getMainGoal).getType)).cleanupAnnotations
+  let some (_, lhs, _) := t.eq? | throwError "dec_skip: the goal is not an equation"
+  unless lhs.isAppOfArity ``run 3 do throwError "dec_skip: the goal is not about `run`"
+  let some n := (lhs.getArg! 1).getAppFn.constName? | throwError "dec_skip: no decoder chain"
+  let str := n.getString!
+  unless str.startsWith "decRest" do throwError "dec_skip: no decoder chain"
+  let lemma := mkIdent (`SailBridge ++ Name.mkSimple s!"decTry{str.drop 7}_none")
+  evalTactic (← `(tactic| refine (run_orElseTry_none ($lemma _ _ (by omega))).trans ?_))
 
 end SailBridge
