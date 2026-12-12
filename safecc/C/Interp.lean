@@ -118,7 +118,9 @@ deterministic device, or any environment reacting to the program's output,
 can be described this way. -/
 structure Platform where
   /-- Device regions `(base, size)`. Their addresses must be at least 4096
-  (the first page stays unused); allocations stay below the lowest one. -/
+  (the first page stays unused), and each lies below the floor of the
+  platform's memory or at or above it; allocations stay below the lowest
+  one at or above the floor. -/
   devices : List (Nat × Nat) := []
   input : List Event → Nat → Nat → Int := fun _ _ _ => 0
   /-- The allocation oracle: where objects are placed (§6.2.4p2). -/
@@ -137,6 +139,12 @@ structure Platform where
   frameRoom : Nat := 0
 
 instance : Inhabited Platform := ⟨{}⟩
+
+/-- The end of the address range available to allocations, at most `top`:
+the lowest base of a device region at or above the floor of the platform's
+memory. Device regions below the floor do not bound it. -/
+def Platform.limit (pf : Platform) (top : Nat) : Nat :=
+  pf.devices.foldl (fun l d => if pf.floor ≤ d.1 then min l d.1 else l) top
 
 /-- Static context of an execution. -/
 structure Ctx (B : Type) where
@@ -874,11 +882,12 @@ def startup (dm : DataModel) (xlen : Nat) (composites : List CompositeDef)
     match TypeEnv.define dm env d with
     | some env' => .ok env'
     | none => .error (.stuck s!"invalid composite definition {d.tag}")
-  if pf.devices.any (fun (b, _) => b < 4096) then
-    .error (.stuck "device regions must lie at or above address 4096")
-  -- allocations stay below every device region
+  if pf.devices.any (fun (b, n) => b < 4096 || (b < pf.floor && pf.floor < b + n)) then
+    .error (.stuck
+      "device regions must lie at or above address 4096 and on one side of the floor")
+  -- allocations stay between the floor and the lowest device region above it
   let mut m := Mem.empty xlen pf.place
-  m := { m with limit := pf.devices.foldl (fun l (b, _) => min l b) m.limit, floor := pf.floor }
+  m := { m with limit := pf.limit m.limit, floor := pf.floor }
   let mut globals : List (Ident × Pointer) := []
   let mut ids : List (Ident × AllocId) := []
   for g in globalVars do

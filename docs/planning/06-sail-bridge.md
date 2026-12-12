@@ -470,9 +470,10 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
        text from `TB` (`EmitProof.linkProgram_rom`).
    - Open in `compiled_agree`:
      - No device regions, until safecc's devices correspond to the
-       model's. The C semantics also keeps allocations below the lowest
-       device region, while the model's devices lie below its main
-       memory: the limit must become the lowest device above the floor.
+       model's. Done on safecc's side: device regions may lie below the
+       platform's floor, as the model's devices lie below its main
+       memory (`Platform.limit`, and `toRv_correct` for such
+       platforms).
      - The initial state: the model must start in a state that agrees
        with `Emit.initState` in the configuration `MConfig` (the loader,
        then `reset ()`; see the next items).

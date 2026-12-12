@@ -405,7 +405,8 @@ variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Emit.Linked} {V : Nat �
 
 /-- Where start-up puts things: the buffers' first `B` bytes above the
 objects, the frames above the buffers, the return addresses above the
-frames, every device and the text above the return addresses, and the
+frames, the text above the return addresses, every device above the
+return addresses or below the lowest address of an object, and the
 frames and return addresses below `2 ^ XLEN`. The machine has memory
 from the end of the first page, or from the platform's floor if that is
 higher, to the end of the return addresses: no address there is vacant
@@ -414,7 +415,8 @@ structure Lay (t : safecc.Target) (ctx : Ctx Stk.Graph) (c : Emit.Linked) (V : N
     (B FB top : Nat) : Prop where
   buf : top + B ≤ FB
   fit : FB + 2 * room ctx < 2 ^ t.xlen
-  dev : ∀ d ∈ ctx.platform.devices, FB + 2 * room ctx ≤ d.1
+  dev : ∀ d ∈ ctx.platform.devices,
+    FB + 2 * room ctx ≤ d.1 ∨ d.1 + d.2 ≤ max 4096 ctx.platform.floor
   tb : FB + 2 * room ctx ≤ c.TB
   ram : ∀ a, max 4096 ctx.platform.floor ≤ a → a < FB + 2 * room ctx → V a = false
 
@@ -502,9 +504,11 @@ theorem MI.access {top : Nat} {S0 : List Slot} {M : Raw.Mem} (h : MI ctx top S0 
   · rw [h.slots] at hs
     exact Nat.le_trans h4 (h.below s hs)
 
-/-- An access below `top` reaches no device. -/
+/-- An access below `top`, at or above the lowest address of an object,
+reaches no device. -/
 theorem Lay.not_dev {B FB top : Nat} (L : Lay t ctx c V B FB top) {a n : Nat} (ha : a + n ≤ top)
-    (hn : 0 < n) : safecc.C.Interp.inDevice ctx.platform a n = false := by
+    (hn : 0 < n) (hlo : max 4096 ctx.platform.floor ≤ a) :
+    safecc.C.Interp.inDevice ctx.platform a n = false := by
   unfold safecc.C.Interp.inDevice
   rw [List.any_eq_false]
   intro d hd
@@ -686,7 +690,7 @@ theorem sim_load (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx
     | _ => simp [Emit.ldOp] at ho
   obtain ⟨m, rfl, rfl, hca, hpos, hval, hm⟩ := key
   have hbelow := hmi.access hca
-  have hnd := L.not_dev hbelow hpos
+  have hnd := L.not_dev hbelow hpos (hmi.access_low hca)
   -- the machine
   have he := trInstr_op (X := t.xlen) (E := Emit.envOf t ctx) (W := wb t) (ret := a.fd.ret)
     (o := .load d ty u off) (nx := nx) trivial (fun _ _ _ e => by cases e)
@@ -864,7 +868,7 @@ theorem sim_store (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ct
     | _ => simp [Emit.stOp] at ho
   obtain ⟨pre, src, y, val, htr, hpre, hpreS, hfold0, hsrc, hval, rfl, hca, hpos⟩ := key
   have hbelow := hmi.access hca
-  have hnd := L.not_dev hbelow hpos
+  have hnd := L.not_dev hbelow hpos (hmi.access_low hca)
   have he := trInstr_op (X := t.xlen) (E := Emit.envOf t ctx) (W := wb t) (ret := a.fd.ret)
     (o := .store ty u off b) (nx := nx) trivial (fun _ _ _ e => by cases e)
   rw [htr] at he

@@ -63,14 +63,14 @@ def ramLo : Nat := 2 ^ 31
 def ramHi : Nat := 2 ^ 32
 
 /-- Compile `prog` for `t` and run its code with the stack below `top`, on
-a platform with floor `floor` and a machine without memory at the
-addresses `vacant`. -/
-def runAt (t : Target) (prog : Program) (top floor : Nat) (vacant : Nat → Bool) :
-    Except String (Int × List Event) := do
+a platform with floor `floor`, the devices and input of `pf`, and a
+machine without memory at the addresses `vacant`. -/
+def runAt (t : Target) (prog : Program) (top floor : Nat) (vacant : Nat → Bool)
+    (pf : Platform := {}) : Except String (Int × List Event) := do
   let ga ← Compiler.Pipeline.toAgg t prog
   let fp ← Compiler.Frame.trProg t ga
   let pf : Platform :=
-    { frame := Compiler.Frame.sizes t ga, frameRoom := frameRoom, floor := floor }
+    { pf with frame := Compiler.Frame.sizes t ga, frameRoom := frameRoom, floor := floor }
   let fb := Compiler.Frame.roundUp 16 (top + Compiler.Frame.bufEnd ga)
   Compiler.Emit.runProgram t fp top (Compiler.Frame.bufEnd fp) fb
     (Compiler.Frame.roundUp 16 (fb + 2 * frameRoom)) 1000000 pf vacant
@@ -96,5 +96,15 @@ def outside (lo hi : Nat) : Nat → Bool := fun a => decide (a < lo) || decide (
 #guard match runAt Target.rv64 Difftest.gcd.prog (2 ^ 26) 0 (outside ramLo ramHi) with
   | .ok _ => false
   | .error _ => true
+
+-- The UART below the memory, as on many boards: the compiled program runs
+-- in `[ramLo, ramHi)` and reaches the device with the same trace.
+#guard match runAt Target.rv64 hello (ramLo + 2 ^ 26) ramLo (outside ramLo ramHi) uart with
+  | .ok (v, tr) => v == 3 && tr == expectedTrace
+  | .error _ => false
+
+#guard match runAt Target.rv32 hello (ramLo + 2 ^ 26) ramLo (outside ramLo ramHi) uart with
+  | .ok (v, tr) => v == 3 && tr == expectedTrace
+  | .error _ => false
 
 end EmitTests

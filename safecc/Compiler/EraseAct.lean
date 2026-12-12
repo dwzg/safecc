@@ -283,15 +283,15 @@ theorem loadVal_sim (ctx : Ctx Sel.Graph) (hX : Sel.xlen ctx = X) (t : CType) (p
   | _ => exact (stuck_ok h).elim
 
 theorem check_lt {m : Mem} {p : Pointer} {n al : Nat} {r : AllocId × Nat} (hb : m.Bounded)
-    (h : m.check p n al = .ok r) : p.addr + n < m.limit := by
+    (h : m.check p n al = .ok r) : m.floor ≤ p.addr ∧ p.addr + n < m.limit := by
   obtain ⟨id, off⟩ := r
-  obtain ⟨a, ha, -, -, -, -, h2, -⟩ := Mem.check_some h
+  obtain ⟨a, ha, -, -, -, h1, h2, -⟩ := Mem.check_some h
   have := hb (a.base, a.size) (List.mem_map.2 ⟨a, List.mem_of_getElem? ha, rfl⟩)
   simp only at this
   omega
 
 theorem loadBytes_lt {m : Mem} {p : Pointer} {n al : Nat} {bs : List MemByte} (hb : m.Bounded)
-    (h : m.loadBytes p n al = .ok bs) : p.addr + n < m.limit := by
+    (h : m.loadBytes p n al = .ok bs) : m.floor ≤ p.addr ∧ p.addr + n < m.limit := by
   unfold Mem.loadBytes at h
   simp only [bind, Except.bind] at h
   split at h
@@ -300,7 +300,8 @@ theorem loadBytes_lt {m : Mem} {p : Pointer} {n al : Nat} {bs : List MemByte} (h
     exact check_lt hb hc
 
 theorem storeBytes_lt {m m' : Mem} {p : Pointer} {bs : List MemByte} {al : Nat}
-    (hb : m.Bounded) (h : m.storeBytes p bs al = .ok m') : p.addr + bs.length < m.limit := by
+    (hb : m.Bounded) (h : m.storeBytes p bs al = .ok m') :
+    m.floor ≤ p.addr ∧ p.addr + bs.length < m.limit := by
   unfold Mem.storeBytes at h
   simp only [bind, Except.bind] at h
   split at h
@@ -324,7 +325,8 @@ theorem store_tail {p : Pointer} {al : Nat} {bs : List MemByte} {cs : List UInt8
     (hi : MInv X pf fs m)
     (h : (do let bs ← (pure bs : Act (List MemByte)); let m ← get
              let x ← liftUB (m.storeBytes p bs al); set x : Act PUnit) m = .ok (u, m')) :
-    MR m' (M.write p.addr cs) ∧ MInv X pf fs m' ∧ p.addr + bs.length < m.limit ∧
+    MR m' (M.write p.addr cs) ∧ MInv X pf fs m' ∧
+      (m.floor ≤ p.addr ∧ p.addr + bs.length < m.limit) ∧
       M.canAccess p.addr bs.length = true := by
   obtain ⟨b1, m1, h1, h2⟩ := bind_ok h
   clear h
@@ -389,10 +391,24 @@ theorem storeVal_sim (ctx : Ctx Sel.Graph) (t : CType) (p : Pointer) {v : Sel.Va
 
 /-! ## Volatile accesses -/
 
-/-- An access below the limit is not a device access: devices lie above
-every allocation. -/
+/-- An integer type takes at least one byte, when every width is positive. -/
+theorem int_size_pos {dm : safecc.C.DataModel} (hw : ∀ k, 0 < dm.width k) {env : safecc.C.TypeEnv}
+    {k : IntKind} {s al : Nat} (hs : safecc.C.sizeAlign dm env (.int k) = some (s, al)) :
+    0 < s := by
+  rw [safecc.C.sizeAlign_int] at hs
+  cases hs
+  have := hw k
+  cases k <;> first
+    | exact Nat.one_pos
+    | (refine Nat.pos_of_ne_zero fun h0 => ?_
+       have e : 0 < safecc.C.DataModel.charBit * dm.sizeOf _ := this
+       rw [h0] at e
+       exact absurd e (by decide))
+
+/-- An access between the floor and the limit is not a device access:
+devices lie below the floor or above every allocation. -/
 theorem not_inDevice {pf : Platform} {m : Mem} (hi : MInv X pf fs m) {a s : Nat}
-    (h : a + s < m.limit) : inDevice pf a s = false := by
+    (h : m.floor ≤ a ∧ a + s < m.limit) (hs : 0 < s) : inDevice pf a s = false := by
   unfold inDevice
   rw [List.any_eq_false]
   intro d hd
@@ -418,7 +434,7 @@ theorem loadVal_int_rel (ctx : Ctx Sel.Graph) {k : IntKind} {p : Pointer} {m m' 
     {M : Raw.Mem} {v : Value} (hr : MR m M) (hi : MInv X pf fs m)
     (h : loadVal ctx (.int k) p m = .ok (v, m')) :
     m' = m ∧ ∃ s al, safecc.C.sizeAlign ctx.dm ctx.tenv (.int k) = some (s, al) ∧
-      p.addr + s < m.limit ∧ M.canAccess p.addr s = true ∧
+      (m.floor ≤ p.addr ∧ p.addr + s < m.limit) ∧ M.canAccess p.addr s = true ∧
       v = .int k (if k = .bool then (Mem.leValue (M.read p.addr s) : Int)
         else ctx.dm.convert k (Mem.leValue (M.read p.addr s))) := by
   unfold loadVal at h
@@ -439,8 +455,8 @@ theorem loadVal_int_rel (ctx : Ctx Sel.Graph) {k : IntKind} {p : Pointer} {m m' 
   exact ⟨rfl, s, al, hs, loadBytes_lt hi.bounded hb, loadBytes_access hr hb,
     by rw [decodeInt_rel hx hbc]⟩
 
-theorem volatileLoad_sim (ctx : Ctx Sel.Graph) (hX : Sel.xlen ctx = X) (k : IntKind)
-    (p : Pointer) :
+theorem volatileLoad_sim (ctx : Ctx Sel.Graph) (hX : Sel.xlen ctx = X)
+    (hw : ∀ k, 0 < ctx.dm.width k) (k : IntKind) (p : Pointer) :
     Sim X ctx.platform fs (fun v V => VR X (Sel.ofValue X v) V) (volatileLoad ctx k p)
       (Raw.volatileLoad ctx k p.addr) := by
   intro m M v m' hr hi h
@@ -518,7 +534,7 @@ theorem volatileLoad_sim (ctx : Ctx Sel.Graph) (hX : Sel.xlen ctx = X) (k : IntK
     have := emit_ok h4
     subst this
     obtain ⟨rfl, rfl⟩ := pure_ok he
-    have hin := not_inDevice hi hlt
+    have hin := not_inDevice hi hlt (int_size_pos hw hs)
     refine ⟨.int (ofInt (Raw.xlen ctx) (if k = .bool then (Mem.leValue (M.read p.addr s) : Int)
         else ctx.dm.convert k (Mem.leValue (M.read p.addr s)))), _, ?_, ?_, emit_rel hr _,
       emit_inv hi _⟩
@@ -587,7 +603,7 @@ theorem volatileStore_sim (ctx : Ctx Sel.Graph) (hw : ∀ k, 0 < ctx.dm.width k)
       (cs := Mem.leBytes s (ctx.dm.convert k (ctx.dm.convert k n) % (2 : Int) ^ (8 * s)).toNat)
       (by simp only [Mem.encodeInt, cc]; exact leBytes_rel _ _ _) hr hi hst
     rw [Mem.encodeInt, List.length_map, Mem.leBytes_length] at hlt hacc
-    have hin := not_inDevice hi hlt
+    have hin := not_inDevice hi hlt (int_size_pos hw hs)
     obtain ⟨u', m6, h6, he'⟩ := bind_ok he
     have := emit_ok h6
     subst this
@@ -782,7 +798,8 @@ theorem exposeAddr_sim (p : Pointer) :
   have hpl : (m.ptrToInt p).1.place = m.place := by unfold Mem.ptrToInt; split <;> rfl
   have ha : (m.ptrToInt p).2 = p.addr := by unfold Mem.ptrToInt; split <;> rfl
   have hfr : (m.ptrToInt p).1.frames = m.frames := by unfold Mem.ptrToInt; split <;> rfl
-  exact ⟨(), M, rfl, ha, hs.rel hr hl he hpl hfr (by unfold Mem.ptrToInt; split <;> rfl), hs.inv hi hl he⟩
+  exact ⟨(), M, rfl, ha, hs.rel hr hl he hpl hfr (by unfold Mem.ptrToInt; split <;> rfl),
+    hs.inv hi hl he (by unfold Mem.ptrToInt; split <;> rfl)⟩
 
 theorem uninitVar_sim (ctx : Ctx Sel.Graph) (env : Env) (x : Ident) (t : CType) :
     Sim X pf fs (fun _ _ => True) (uninitVar ctx env x t) (Pure.pure ()) := by
@@ -1077,7 +1094,7 @@ theorem eval_sim (ctx : Ctx Sel.Graph) (hX : Sel.xlen ctx = X) (hw : ∀ k, 0 < 
         simp only [Raw.Val.bits, hX', Nat.mod_eq_of_lt hlt]
       rw [ea]
       rw [asPtr_ptr, cpure_bind_eq]
-      exact Sim.bind (volatileLoad_sim ctx hX k q) fun v V h => by
+      exact Sim.bind (volatileLoad_sim ctx hX hw k q) fun v V h => by
         rw [hX]
         exact Sim.pure h
     | _ => exact Sim.stuck_bind

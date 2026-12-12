@@ -273,6 +273,7 @@ theorem sim_ldf (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx 
     rw [haddr, htpv]; exact hAo
   have hnd : safecc.C.Interp.inDevice ctx.platform A (Emit.ldw t.xlen).bytes = false := by
     rw [(word_ops ht).2.1]; exact L.not_dev' (by unfold room at *; omega) hWp
+      (by have := hmi.floor; have := L.buf; omega)
   have hrd : (s.set Emit.t4 x).read A (wb t) = M.read A (wb t) := by
     rw [read_set]
     exact hmr.read (by omega) (fun k hk => hmi.clear_high (by have := L.buf; omega))
@@ -375,6 +376,7 @@ theorem sim_stf (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx 
   have hnd : safecc.C.Interp.inDevice (cfgOf t ctx c V).platform A (Emit.stw t.xlen).bytes =
       false := by
     rw [(word_ops ht).1]; exact L.not_dev' (by unfold room at *; omega) hWp
+      (by have := hmi.floor; have := L.buf; omega)
   have hs : (Emit.withOff t.xlen (reg Stk.tp) off
       fun r i => .store (Emit.stw t.xlen) r (reg x) i).foldl (sexec (cfgOf t ctx c V)) s =
       (s.set Emit.t4 y).write A (safecc.C.Mem.leBytes (wb t) ((R x).bits t.xlen)) := by

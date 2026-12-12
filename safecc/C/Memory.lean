@@ -133,7 +133,8 @@ def Placement.stack (top : Nat) : Placement := fun slots size _ =>
 structure Mem where
   allocs : List Allocation
   /-- The end of the address range available to allocations: `2^XLEN`, or
-  the lowest memory-mapped device address above it. -/
+  the lowest memory-mapped device address at or above the floor
+  (`Platform.limit`). -/
   limit : Nat
   /-- The observable events so far, most recent first. -/
   events : List Event := []

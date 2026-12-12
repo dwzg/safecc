@@ -960,7 +960,7 @@ theorem objectOf_lt {m : Mem} {p : Pointer} {i : AllocId} {a : safecc.C.Allocati
       · split at h
         · cases h
         · cases h
-          exact hb (a.base, a.size) (List.mem_map.2 ⟨a, List.mem_of_getElem? ha, rfl⟩)
+          exact (hb (a.base, a.size) (List.mem_map.2 ⟨a, List.mem_of_getElem? ha, rfl⟩)).2
 
 theorem ptrAdd_ok {m : Mem} {p q : Pointer} {n : Int} {sz : Nat} (hb : m.Bounded)
     (h : m.ptrAdd p n sz = .ok q) :

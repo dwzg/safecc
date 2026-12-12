@@ -560,8 +560,8 @@ theorem check_ok {t : safecc.Target} {prog : Stk.Program} {B : Nat} {fr : safecc
 /-- **Pass 10 is correct** on the supported targets, when `linkProgram`
 succeeds (the check accepts every function, start-up succeeds and the code
 links), with the buffers' first `B` bytes below `FB`, the frames and the
-return addresses above `FB` in the address space, and the devices above
-them; the machine has memory from the end of the first page, or from the
+return addresses above `FB` in the address space, and every device above
+them or below the memory; the machine has memory from the end of the first page, or from the
 platform's floor if that is higher, to the end of
 the return addresses (no address there is vacant, `V`), and faults when a
 load or store reaches a vacant address outside the devices. From `main`'s
@@ -576,7 +576,8 @@ theorem emit_correct {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
     {V : Nat → Bool} (ht : t ∈ safecc.Target.all)
     (hl : Emit.linkProgram t prog top B TB pf = .ok (ctx, m, p, c))
     (hbuf : top + B ≤ FB) (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
-    (hdev : ∀ d ∈ pf.devices, FB + 2 * pf.frameRoom ≤ d.1) (htb : FB + 2 * pf.frameRoom ≤ TB)
+    (hdev : ∀ d ∈ pf.devices, FB + 2 * pf.frameRoom ≤ d.1 ∨ d.1 + d.2 ≤ max 4096 pf.floor)
+    (htb : FB + 2 * pf.frameRoom ≤ TB)
     (hram : ∀ a, max 4096 pf.floor ≤ a → a < FB + 2 * pf.frameRoom → V a = false)
     (hsafe : (srcLts ctx).Safe (.call safecc.C.mainType (.int p.addr)
       (((Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))).set Stk.gp
@@ -617,7 +618,7 @@ theorem emit_correct {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
     · show FB + 2 * ctx.platform.frameRoom < _
       rw [hpl]; exact hfit
     · intro d hd
-      show FB + 2 * ctx.platform.frameRoom ≤ _
+      show FB + 2 * ctx.platform.frameRoom ≤ _ ∨ _ ≤ max 4096 ctx.platform.floor
       rw [hpl] at hd ⊢; exact hdev d hd
     · show FB + 2 * ctx.platform.frameRoom ≤ _
       rw [hpl, hTB]; exact htb
@@ -652,7 +653,8 @@ theorem emit_correct_fetch {t : safecc.Target} {prog : Stk.Program} {pf : Platfo
     {V : Nat → Bool} (ht : t ∈ safecc.Target.all)
     (hl : Emit.linkProgram t prog top B TB pf = .ok (ctx, m, p, c))
     (hbuf : top + B ≤ FB) (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
-    (hdev : ∀ d ∈ pf.devices, FB + 2 * pf.frameRoom ≤ d.1) (htb : FB + 2 * pf.frameRoom ≤ TB)
+    (hdev : ∀ d ∈ pf.devices, FB + 2 * pf.frameRoom ≤ d.1 ∨ d.1 + d.2 ≤ max 4096 pf.floor)
+    (htb : FB + 2 * pf.frameRoom ≤ TB)
     (hram : ∀ a, max 4096 pf.floor ≤ a → a < FB + 2 * pf.frameRoom → V a = false)
     (hsafe : (srcLts ctx).Safe (.call safecc.C.mainType (.int p.addr)
       (((Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))).set Stk.gp

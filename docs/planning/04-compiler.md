@@ -743,8 +743,10 @@ output has been built with our toolchain; see `06-sail-bridge.md`.
     which the tests assemble with `llvm-mc`. Symbolic assembly for a
     system linker comes later.
 - **Placement.** The buffers from `gp`, the frames from `FB` and the
-  return addresses from `FB + R` lie apart from the objects and below
-  every device region. The theorem assumes this of `top`, `B` and `FB`.
+  return addresses from `FB + R` lie apart from the objects; every device
+  region lies above them or below the memory (below the end of the first
+  page or the platform's floor). The theorem assumes this of `top`, `B`
+  and `FB`.
   The text from `TB` is in the code map, apart from the data memory;
   `link` checks that it does not overlap the trampolines or leave the
   address space.
@@ -754,7 +756,7 @@ output has been built with our toolchain; see `06-sail-bridge.md`.
     words are below `2^XLEN`, as in pass 9.
   - *Memory.* The machine's memory is the source's below the region of
     return addresses, `FB + R`. Below it lie the objects, the buffers and
-    the frames, all below every device region.
+    the frames; no device region meets them.
   - *Activations.* While a frame is open, its activation's return address
     is in the region of return addresses; while it is closed (at the
     entry and at a `ret`), it is in `ra`. `main`'s is 0.

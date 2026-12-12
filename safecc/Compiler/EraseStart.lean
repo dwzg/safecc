@@ -27,7 +27,7 @@ def Live (ids : List AllocId) (m : Mem) : Prop :=
 structure SI (pf : Platform) (m : Mem) : Prop where
   wf : m.WF
   sep : m.Sep
-  devices : ∀ d ∈ pf.devices, m.limit ≤ d.1
+  devices : ∀ d ∈ pf.devices, m.limit ≤ d.1 ∨ d.1 + d.2 ≤ m.floor
 
 theorem Live.of_slots {ids : List AllocId} {m m' : Mem} (h : Live ids m)
     (he : m'.slots = m.slots) : Live ids m' := by
@@ -61,12 +61,13 @@ theorem SI.alloc {pf : Platform} {m m' : Mem} {kind : safecc.C.AllocKind} {s a :
     {ro : Bool} {init : List MemByte} {id : AllocId} (h : SI pf m)
     (ha : m.alloc kind s a ro init = some (m', id)) : SI pf m' :=
   ⟨Mem.alloc_wf h.wf ha, Mem.alloc_sep h.sep ha, fun d hd => by
-    rw [(Mem.alloc_extends ha).limit]; exact h.devices d hd⟩
+    rw [(Mem.alloc_extends ha).limit, (Mem.alloc_extends ha).floor]; exact h.devices d hd⟩
 
 theorem SI.store {pf : Platform} {m m' : Mem} {p : Pointer} {bs : List MemByte} {al : Nat}
     (h : SI pf m) (hs : m.storeBytes p bs al = .ok m') : SI pf m' :=
   ⟨storeBytes_wf h.wf hs, h.sep.of_slots (storeBytes_slots hs), fun d hd => by
-    rw [(Mem.storeBytes_extends hs).limit]; exact h.devices d hd⟩
+    rw [(Mem.storeBytes_extends hs).limit, (Mem.storeBytes_extends hs).floor]
+    exact h.devices d hd⟩
 
 theorem slots_readOnly (m : Mem) (id : AllocId) :
     ({ m with allocs := m.allocs.modify id fun a => { a with readOnly := true } } : Mem).slots =
@@ -89,15 +90,17 @@ theorem SI.readOnly {pf : Platform} {m : Mem} (h : SI pf m) (id : AllocId) :
   · exact h.wf m.allocs[j] (List.getElem_mem hj')
   · exact h.wf _ (List.getElem_mem hj')
 
-theorem foldl_min_dev (l : List (Nat × Nat)) (a : Nat) :
-    ∀ d ∈ l, l.foldl (fun l (b, _) => min l b) a ≤ d.1 := by
+theorem foldl_min_dev (F : Nat) (l : List (Nat × Nat)) (a : Nat) :
+    ∀ d ∈ l, F ≤ d.1 → l.foldl (fun l d => if F ≤ d.1 then min l d.1 else l) a ≤ d.1 := by
   induction l generalizing a with
   | nil => intro d hd; cases hd
   | cons x l ih =>
-    intro d hd
+    intro d hd hF
     rcases List.mem_cons.1 hd with rfl | hd
-    · exact Nat.le_trans (SelStart.foldl_min_le l _) (Nat.min_le_right _ _)
-    · exact ih _ d hd
+    · refine Nat.le_trans (SelStart.foldl_min_le F l _) ?_
+      simp only [hF, ↓reduceIte]
+      exact Nat.min_le_right _ _
+    · exact ih _ d hd hF
 
 theorem startup_si {dm : DataModel} {xlen : Nat} {cs : List safecc.C.CompositeDef}
     {gs : List safecc.C.GlobalVar} {fs : List Ident} {pf : Platform} {r : safecc.C.Startup}
@@ -108,6 +111,7 @@ theorem startup_si {dm : DataModel} {xlen : Nat} {cs : List safecc.C.CompositeDe
   · cases h
   split at h
   · cases h
+  rename_i hchk
   split at h
   · cases h
   rename_i v1 hv1
@@ -115,7 +119,15 @@ theorem startup_si {dm : DataModel} {xlen : Nat} {cs : List safecc.C.CompositeDe
   have g1 : SI pf v1.1 := by
     refine forIn_inv gs (fun s => SI pf s.1) ?_ _ _
       ⟨fun a ha => by simp [Mem.empty] at ha, fun i _ _ _ _ ha => by simp [Mem.empty] at ha,
-        foldl_min_dev _ _⟩ hv1
+        fun d hd => by
+          by_cases hF : pf.floor ≤ d.1
+          · exact Or.inl (foldl_min_dev pf.floor pf.devices _ d hd hF)
+          · right
+            show d.1 + d.2 ≤ pf.floor
+            simp only [List.any_eq_true, not_exists, not_and, Bool.or_eq_true, Bool.and_eq_true,
+              decide_eq_true_eq, not_or] at hchk
+            have := (hchk d hd).2
+            omega⟩ hv1
     intro g s r hs hf
     split at hf
     · split at hf

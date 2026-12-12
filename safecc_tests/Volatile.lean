@@ -81,4 +81,29 @@ theorem volatile_without_device_is_ub :
   | .error (.stuck _) => true
   | _ => false
 
+/-! ## Devices below the memory
+
+On many boards the devices lie below the main memory. With the floor of
+the platform's memory above the UART (`Platform.floor`), the objects lie
+above the device and the program behaves as before. The allocation oracle
+is a stack in that memory, since the default one starts at the first
+page. -/
+
+def uartBelow : Platform :=
+  { uart with floor := 2 ^ 31, place := Placement.stack (2 ^ 31 + 2 ^ 26) }
+
+#guard traceIs (runTrace Target.rv64 hello uartBelow 10000) 3 expectedTrace
+#guard traceIs (Machine.runTrace Target.rv64 hello uartBelow 10000) 3 expectedTrace
+
+-- A device region that contains the floor is rejected.
+#guard match runProgram Target.rv64 hello 1000 { uartBelow with floor := uartBase + 4 } with
+  | .error (.stuck _) => true
+  | _ => false
+
+-- A device region may start at the floor: allocations then find no room,
+-- which is a resource limit and not undefined behaviour.
+#guard match runProgram Target.rv64 hello 1000 { uartBelow with floor := uartBase } with
+  | .error .outOfMemory => true
+  | _ => false
+
 end VolatileTests

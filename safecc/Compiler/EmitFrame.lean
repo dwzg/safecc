@@ -54,9 +54,10 @@ section Regions
 
 variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Emit.Linked} {V : Nat → Bool}
 
-/-- An access below the end of the return addresses reaches no device. -/
+/-- An access below the end of the return addresses, at or above the
+lowest address of an object, reaches no device. -/
 theorem Lay.not_dev' {B FB top : Nat} (L : Lay t ctx c V B FB top) {a n : Nat}
-    (ha : a + n ≤ FB + 2 * room ctx) (hn : 0 < n) :
+    (ha : a + n ≤ FB + 2 * room ctx) (hn : 0 < n) (hlo : max 4096 ctx.platform.floor ≤ a) :
     safecc.C.Interp.inDevice ctx.platform a n = false := by
   unfold safecc.C.Interp.inDevice
   rw [List.any_eq_false]
@@ -169,7 +170,7 @@ theorem sim_prologue (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t
     exact trunc_nat (by omega)
   have hnd : safecc.C.Interp.inDevice ctx.platform (e + fsz a.fd + room ctx - wb t)
       (Emit.stw t.xlen).bytes = false := by
-    rw [(word_ops ht).1]; exact L.not_dev' (by omega) hWp
+    rw [(word_ops ht).1]; exact L.not_dev' (by omega) hWp (by have := hmi.floor; have := L.buf; omega)
   have hs : (Emit.aluImm t.xlen .add (reg Stk.tp) (reg Stk.tp) k ++
       Emit.withOff t.xlen (reg Stk.tp) (Emit.raOff (Emit.envOf t ctx) (wb t))
         fun r i => .store (Emit.stw t.xlen) r Emit.ra i).foldl (sexec (cfgOf t ctx c V)) s =
@@ -320,7 +321,7 @@ theorem sim_release (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t 
     exact trunc_nat (by omega)
   have hnd : safecc.C.Interp.inDevice ctx.platform (e + fsz a.fd + room ctx - wb t)
       (Emit.ldw t.xlen).bytes = false := by
-    rw [(word_ops ht).2.1]; exact L.not_dev' (by omega) hWp
+    rw [(word_ops ht).2.1]; exact L.not_dev' (by omega) hWp (by have := hmi.floor; have := L.buf; omega)
   have hrd : (s.set Emit.t4 x).read (e + fsz a.fd + room ctx - wb t) (wb t) =
       safecc.C.Mem.leBytes (wb t) r := by
     rw [read_set]; exact hra

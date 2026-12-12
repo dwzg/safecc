@@ -543,7 +543,8 @@ theorem sim_copy (H : Hyp t ctx c) (L : Lay t ctx c V B FB top)
   have hfit := L.fit
   obtain ⟨hcln, s', hf, hm, hev', -, hreg⟩ := copy_spec (cfgOf t ctx c V) s hsr hs4 hdr hd4 _ _
     hAs hAd (by show _ < 2 ^ t.xlen; omega) (by show _ < 2 ^ t.xlen; omega) hov
-    (fun j hj => ⟨L.not_dev' (by omega) Nat.one_pos, L.not_dev' (by omega) Nat.one_pos⟩)
+    (fun j hj => ⟨L.not_dev' (by omega) Nat.one_pos (by omega),
+      L.not_dev' (by omega) Nat.one_pos (by omega)⟩)
     (fun j hj => ⟨load_ok L fun k hk => ⟨by omega, by unfold room at *; omega⟩,
       store_ok H L fun k hk => ⟨⟨by omega, by unfold room at *; omega⟩,
         by have := hcd j hj; rwa [show Ad + j + k = Ad + j by omega]⟩⟩)

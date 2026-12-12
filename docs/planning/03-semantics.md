@@ -208,7 +208,11 @@ stated against the semantics defined here.
    - Device registers are reached through pointers made from integers
      (no provenance, §6.3.2.3p5) and only by volatile accesses; any other
      access through such a pointer is UB. Device regions lie at or above
-     4096, and allocations stay below the lowest one.
+     4096, each on one side of the platform's floor: allocations stay
+     between the floor and the lowest device region above it
+     (`Platform.limit`), so devices may also lie below the memory, as a
+     UART below the RAM does on many boards. (Since 2026-12-12: before,
+     every device had to lie above the allocations.)
    - A volatile object that is ordinary memory is read and written as
      memory, and the access is still an event. Modification by the
      environment (interrupt handlers) is not modelled yet.

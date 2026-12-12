@@ -104,7 +104,7 @@ structure MInv (X : Nat) (pf : Platform) (fs : List AllocId) (m : safecc.C.Mem) 
   sep : m.Sep
   bounded : m.Bounded
   limit : m.limit ≤ 2 ^ X
-  devices : ∀ d ∈ pf.devices, m.limit ≤ d.1
+  devices : ∀ d ∈ pf.devices, m.limit ≤ d.1 ∨ d.1 + d.2 ≤ m.floor
   funs : FunsOK fs m
 
 /-! ## Writing bytes -/
@@ -275,7 +275,7 @@ theorem MInv.of_ext {X : Nat} {pf : Platform} {fs : List AllocId} {m m' : safecc
     (hi : MInv X pf fs m) (hx : safecc.C.Mem.Extends m m') (hw : m'.WF) (hs : m'.Sep) :
     MInv X pf fs m' :=
   ⟨hw, hs, hx.bounded hi.bounded, by rw [hx.limit]; exact hi.limit,
-    fun d hd => by rw [hx.limit]; exact hi.devices d hd, hi.funs.ext hx⟩
+    fun d hd => by rw [hx.limit, hx.floor]; exact hi.devices d hd, hi.funs.ext hx⟩
 
 theorem storeBytes_slots {m m' : safecc.C.Mem} {p : Pointer} {bs : List MemByte} {al : Nat}
     (h : m.storeBytes p bs al = .ok m') : m'.slots = m.slots := by
@@ -424,9 +424,9 @@ theorem Same.rel {m m' : safecc.C.Mem} {M : Raw.Mem} (h : Same m m') (hr : MR m 
       exact ⟨_, List.getElem?_eq_getElem hj, e4.symm⟩) hr.funs, by rw [hfl]; exact hr.floor⟩
 
 theorem Same.inv {X : Nat} {pf : Platform} {fs : List AllocId} {m m' : safecc.C.Mem}
-    (h : Same m m') (hi : MInv X pf fs m) (hl : m'.limit = m.limit) (he : m'.events = m.events) :
-    MInv X pf fs m' :=
-  hi.of_ext (safecc.C.Mem.Extends.of_eq he hl h.places) (h.wf hi.wf) (hi.sep.of_slots h.slots)
+    (h : Same m m') (hi : MInv X pf fs m) (hl : m'.limit = m.limit) (he : m'.events = m.events)
+    (hfl : m'.floor = m.floor) : MInv X pf fs m' :=
+  hi.of_ext (safecc.C.Mem.Extends.of_eq he hl h.places hfl) (h.wf hi.wf) (hi.sep.of_slots h.slots)
 
 theorem same_expose (m : safecc.C.Mem) (ids : List AllocId) : Same m (m.expose ids) := by
   refine ⟨by simp [safecc.C.Mem.expose], fun j b hb => ?_⟩
@@ -521,7 +521,7 @@ theorem kill_wf {m : safecc.C.Mem} (hw : m.WF) (id : AllocId) : (m.kill id).WF :
 
 theorem kill_inv {X : Nat} {pf : Platform} {fs : List AllocId} {m : safecc.C.Mem}
     (hi : MInv X pf fs m) (id : AllocId) : MInv X pf fs (m.kill id) :=
-  hi.of_ext (safecc.C.Mem.Extends.of_eq rfl rfl (safecc.C.Mem.kill_places m id))
+  hi.of_ext (safecc.C.Mem.Extends.of_eq rfl rfl (safecc.C.Mem.kill_places m id) rfl)
     (kill_wf hi.wf id) (safecc.C.Mem.kill_sep hi.sep id)
 
 theorem killAll_rel {X : Nat} {pf : Platform} {fs : List AllocId} (ids : List AllocId)

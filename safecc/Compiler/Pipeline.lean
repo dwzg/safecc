@@ -36,8 +36,8 @@ frame, on a stack from `tp`; its theorem holds when the platform charges
 every call its function's frame size (`Frame.sizes`), and the frames fit
 the address space. Pass 10 (`Emit`) emits RISC-V code and links it; its
 theorem holds when its check accepts every function, the code links, and
-the frames, the return addresses and the devices lie above the buffers in
-the address space. The machine sees only the accesses that reach a device
+the frames and the return addresses lie above the buffers in the address
+space, and every device above them or below the memory. The machine sees only the accesses that reach a device
 (`deviceEvents`), so the theorem of passes 1 to 10 relates its trace to the
 device events of the C program's.
 -/
@@ -377,7 +377,8 @@ pass 4 supports, when the checks of passes 5, 6, 8, 9 and 10 succeed and
 the code links (`Emit.linkProgram`), with the stack allocation oracle
 below `top`, the platform charging every call its function's frame size,
 the buffers below `FB`, the frames and return addresses above it in the
-address space, and the devices and the text above them. The RISC-V
+address space, the text above them, and every device above them or below
+the memory. The RISC-V
 machine fetches its instructions from memory (`Rv.flts`), where the code
 is loaded and read-only; it starts at `main`'s address (`Emit.initState`)
 and halts at address 0. It has memory from the end of the first page, or
@@ -400,7 +401,8 @@ theorem toRv_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
     (hl : Emit.linkProgram t progF top B TB pf = .ok (ctx', m', p', c))
     (hpf : pf.frame = Frame.sizes t progA) (hfb : top + Frame.bufEnd progA ≤ FB)
     (hbuf : top + B ≤ FB) (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
-    (hdev : ∀ d ∈ pf.devices, FB + 2 * pf.frameRoom ≤ d.1) (htb : FB + 2 * pf.frameRoom ≤ TB)
+    (hdev : ∀ d ∈ pf.devices, FB + 2 * pf.frameRoom ≤ d.1 ∨ d.1 + d.2 ≤ max 4096 pf.floor)
+    (htb : FB + 2 * pf.frameRoom ≤ TB)
     (hram : ∀ a, max 4096 pf.floor ≤ a → a < FB + 2 * pf.frameRoom → V a = false)
     (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p))
     (hsafe : (cLTS ctx).Safe (.call mainType (.ptr p) [] [], m)) :

@@ -44,11 +44,19 @@ theorem alloc_addr {m m' : Mem} {kind : safecc.C.AllocKind} {s a : Nat} {ro : Bo
   rw [(List.getElem?_eq_some_iff.1 ha).2]
   omega
 
-theorem foldl_min_le (l : List (Nat × Nat)) (a : Nat) :
-    l.foldl (fun l (b, _) => min l b) a ≤ a := by
+theorem foldl_min_le (F : Nat) (l : List (Nat × Nat)) (a : Nat) :
+    l.foldl (fun l d => if F ≤ d.1 then min l d.1 else l) a ≤ a := by
   induction l generalizing a with
   | nil => exact Nat.le_refl _
-  | cons x l ih => exact Nat.le_trans (ih _) (Nat.min_le_left _ _)
+  | cons x l ih =>
+    refine Nat.le_trans (ih _) ?_
+    show (if F ≤ x.1 then min a x.1 else a) ≤ a
+    split
+    · exact Nat.min_le_left _ _
+    · exact Nat.le_refl _
+
+/-- The limit of the platform is at most the end of the address space. -/
+theorem limit_le (pf : Platform) (a : Nat) : pf.limit a ≤ a := foldl_min_le _ _ _
 
 theorem places_readOnly (m : Mem) (id : AllocId) :
     ({ m with allocs := m.allocs.modify id fun a => { a with readOnly := true } } : Mem).places =
@@ -76,7 +84,7 @@ theorem startup_sb {dm : DataModel} {xlen : Nat} {cs : List safecc.C.CompositeDe
   -- the objects with static storage duration
   have g1 : SB xlen v1.1 v1.2.1 := by
     refine forIn_inv gs (fun s => SB xlen s.1 s.2.1) ?_ _ _
-      ⟨fun q hq => by simp [Mem.places, Mem.empty] at hq, foldl_min_le _ _, fun _ h => by
+      ⟨fun q hq => by simp [Mem.places, Mem.empty] at hq, limit_le _ _, fun _ h => by
         simp at h⟩ hv1
     intro g s r hs hf
     split at hf
