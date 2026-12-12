@@ -1,0 +1,149 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc
+
+/-!
+# Tests of 64-bit integers on RV32 (`safecc.Front.Wide`)
+
+The lowered program, in the interpreter of the C semantics, must give
+what the core program gives. (`scripts/difftest-run.sh` runs the
+executables of the lowered programs of `tests/Run`.)
+-/
+
+namespace WideTests
+
+open safecc safecc.Front safecc.C
+
+/-- The core program of a source text for RV32. -/
+def core (src : String) : Except String Program :=
+  Id.run (elabFile Target.rv32 (fun _ => (none : Option String)) "main.c" (src ++ "\n"))
+
+def outcome (r : Except Stop Int) : String :=
+  match r with
+  | .ok v => s!"exit {v}"
+  | .error (.ub u) => s!"UB {((reprStr u).splitOn ".").getLastD ""}"
+  | .error e => s!"stop: {reprStr e}"
+
+/-- What the core program of `main` with body `b` gives on RV32, if the
+lowered program gives the same and the compiler takes it. -/
+def val (b : String) (pre : String := "") : String :=
+  match core (pre ++ " int main(void) { " ++ b ++ " }") with
+  | .error e => s!"error: {e}"
+  | .ok prog =>
+    match Wide.lower Target.rv32 prog with
+    | .error e => s!"error: {e}"
+    | .ok low =>
+      let r := outcome (runProgram Target.rv32 prog)
+      let r' := outcome (runProgram Target.rv32 low)
+      if r != r' then s!"the core program: {r}, the lowered program: {r'}"
+      else if !Compiler.Select.supported Target.rv32 (Compiler.Pipeline.toCfgReg low) then
+        "the lowered program has 64-bit integers in registers"
+      else r
+
+/-- Whether lowering fails with a message that contains `frag`. -/
+def rejects (src frag : String) : Bool :=
+  match core src >>= Wide.lower Target.rv32 with
+  | .error e => (e.splitOn frag).length > 1
+  | .ok _ => false
+
+/-! ## Constants, conversions (§6.3.1.3), the unary operators (§6.5.3.3) -/
+
+#guard val "long long x = 0x123456789LL; return (int)(x >> 32) + (int)(x & 0xff);" = "exit 138"
+#guard val "long long x = -1; unsigned long long y = (unsigned long long)x; return y == 0xffffffffffffffffULL;"
+  = "exit 1"
+#guard val "int i = -2; long long x = i; unsigned u = 4000000000u; long long y = u; \
+            return x == -2 && y == 4000000000LL && (int)(y >> 31) == 1;" = "exit 1"
+#guard val "signed char c = -3; unsigned short h = 65535; _Bool b = 1; long long x = c; \
+            unsigned long long y = h; return (int)(x + (long long)y + b);" = "exit 65533"
+#guard val "long long x = 0x1ff00000080LL; return (unsigned char)x + (_Bool)x + (short)(x >> 32);"
+  = "exit 640"
+#guard val "long long x = 5; return (int)-x + (int)~x + !x + 12;" = "exit 1"
+#guard val "long long x = 0; return !x + (int)(-x == 0);" = "exit 2"
+
+/-! ## Arithmetic (§6.5.5, §6.5.6), shifts (§6.5.7), bits (§6.5.10–§6.5.12) -/
+
+#guard val "unsigned long long x = 0xffffffffULL; x = x + 1; return (int)(x >> 32) + (int)x;" = "exit 1"
+#guard val "long long x = 0x100000000LL; x = x - 1; return (int)(x >> 28);" = "exit 15"
+#guard val "unsigned long long x = 0xfedcba987ULL, y = 0x123456789ULL; x = x * y; \
+            return (int)(x % 1000);" = "exit 367"
+#guard val "long long x = -1000000000000LL, y = 7; return (int)(x / y % 1000) + (int)(x % y) + 900;"
+  = "exit 42"
+#guard val "unsigned long long x = 0xffffffffffffffffULL, y = 0x100000001ULL; \
+            return (int)(x / y == 0xffffffffULL) + (int)(x % y);" = "exit 1"
+#guard val "long long x = 1; x = x << 40; return (int)(x >> 38) + (int)(-x >> 62);" = "exit 3"
+#guard val "unsigned long long x = 0x8000000000000000ULL; return (int)(x >> 63) + (int)(x >> 32 >> 30);"
+  = "exit 3"
+#guard val "unsigned long long x = 0xf0f0f0f0f0f0f0f0ULL, y = 0x00ff00ff00ff00ffULL; \
+            return (int)((x & y) >> 56) + (int)((x | y) >> 60) + (int)((x ^ y) >> 48 & 0xff);" = "exit 30"
+
+/-! ## Comparisons (§6.5.8, §6.5.9) -/
+
+#guard val "long long a = -1, b = 1; unsigned long long c = a, d = b; \
+            return (a < b) + 2 * (c < d) + 4 * (a <= b) + 8 * (c >= d) + 16 * (a != b) + 32 * (a == b);"
+  = "exit 29"
+#guard val "long long a = 0x100000000LL, b = 0xffffffffLL; return (a > b) + 2 * (a >= b) + 4 * (b > a);"
+  = "exit 3"
+
+/-! ## Compound assignment (§6.5.16.2), increment and decrement -/
+
+-- the left operand is evaluated once
+#guard val "long long a[2] = { 1, 2 }; *f(a) += 5; *f(a + 1) <<= 33; \
+            return n * 100 + (int)a[0] + (int)(a[1] >> 33);"
+  "int n; long long *f(long long *p) { n++; return p; }" = "exit 208"
+#guard val "long long x = 7; long long y = x++; long long z = --x; return (int)(x + y + z);" = "exit 21"
+#guard val "int i = 3; i += 0x100000004LL; unsigned char c = 250; c += 0x100000007ULL; return i + c;"
+  = "exit 8"
+#guard val "unsigned long long u = 0; u--; u >>= 60; u *= 3; u /= 2; u %= 20; return (int)u;" = "exit 2"
+#guard val "int i = 1; i <<= 3LL; i >>= 1ULL; return i << 2LL;" = "exit 16"
+
+/-! ## Controlling expressions, `switch` (§6.8.4.2), pointers (§6.5.6p8) -/
+
+#guard val "long long x = 0x100000000LL; int r = 0; if (x) r += 1; while (x) { x >>= 16; r += 2; } \
+            return r + (x ? 100 : 0) + (x || r) + (x && r);" = "exit 8"
+#guard val "return f(0) + f(0x100000000LL) + f(-1) + f(1) + f(2) + f(77);"
+  "int f(long long x) { switch (x) { case 0: return 1; case 0x100000000LL: return 2; \
+     case -1: return 3; case 1: case 2: return 5; default: return 6; } }" = "exit 22"
+-- no default: no label matches
+#guard val "long long x = 9; int r = 1; switch (x) { case 8: r = 2; } return r;" = "exit 1"
+#guard val "int t[4] = { 1, 2, 3, 4 }; int *p = t; long long i = 2; p += i; \
+            return p[-1LL] + *(t + i) + t[i + 1];" = "exit 9"
+#guard val "int x = 5; unsigned long long u = (unsigned long long)&x; int *p = (int *)u; return *p;"
+  = "exit 5"
+
+/-! ## Objects: initializers (§6.7.9), structures, unions, calls -/
+
+#guard val "return (int)(g >> 32) + (int)t[1] + (int)(s.v >> 40) + (int)(s.v & 0xf);"
+  "long long g = 0x700000000LL; unsigned long long t[2] = { 1, 0xffffffff00000002ULL }; \
+   struct { char c; long long v; } s = { 1, 0x30000000005LL };" = "exit 17"
+#guard val "union { unsigned long long u; unsigned w[2]; unsigned char b[8]; } p; \
+            p.u = 0x0102030405060708ULL; return p.b[0] + p.b[7] + (p.w[1] == 0x01020304u);" = "exit 10"
+#guard val "return (int)(f(3, 0x100000000LL, -1) >> 32) + (int)g(f)(0, 1, 2);"
+  "long long f(int a, long long b, short c) { return a + b + c; } \
+   long long (*g(long long (*h)(int, long long, short)))(int, long long, short) { return h; }" = "exit 4"
+#guard val "return sizeof(long long) + _Alignof(long long) + sizeof(struct s);"
+  "struct s { char c; long long v; };" = "exit 32"
+
+/-! ## Undefined behaviour stays that of the core program -/
+
+-- the lowered program has some behaviour: only the core program is asked
+#guard outcome (match core "int main(void) { long long x = 0x7fffffffffffffffLL; x = x + 1; return 0; }" with
+  | .ok p => runProgram Target.rv32 p
+  | .error _ => .ok 0) = "UB signedOverflow"
+
+/-! ## The functions that are added -/
+
+#guard (Wide.closure ["divs"]).map (·.1) = ["sub", "neg", "ltu", "udm", "divs"]
+#guard (Wide.closure []).map (·.1) = []
+#guard (Wide.closure ["leu", "mk"]).map (·.1) = ["mk", "ltu", "leu"]
+-- a program without 64-bit integers gets no function
+#guard (match core "int main(void) { return 3; }" >>= Wide.lower Target.rv32 with
+  | .ok p => p.funs.length
+  | .error _ => 0) = 1
+
+/-! ## Refused -/
+
+#guard rejects "volatile long long v; int main(void) { return (int)v; }"
+  "volatile 64-bit integers are not supported"
+#guard rejects "int __safecc_ll_add(int x) { return x; } int main(void) { return __safecc_ll_add(1); }"
+  "is reserved"
+
+end WideTests

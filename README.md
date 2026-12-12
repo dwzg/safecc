@@ -43,7 +43,9 @@ repository has:
   (`safecc.Compiler.compile`), with the theorem of the passes stated for
   it (`compile_correct`), and the driver: `safecc FILE -o OUT` compiles a
   C source file, `safecc --run FILE` runs it in the interpreter of the
-  semantics, which reports undefined behaviour.
+  semantics, which reports undefined behaviour. On RV32 the compiler
+  takes the program after 64-bit integers have become pairs of words
+  (`safecc.Front.Wide`; tested, not proved).
 
 The interpreter is differentially tested against gcc and clang, and the
 passes against the interpreter on that corpus, on RV64 and RV32. The

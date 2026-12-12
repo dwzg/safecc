@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-import safecc.Front.Elab.Stmt
+import safecc.Front.Wide
 import safecc.Compiler.Compile
 import safecc.C.Print
 
@@ -413,12 +413,12 @@ def nineSrc : String :=
 -- floating types can be named: they have a size and an alignment
 #guard val "return sizeof(double) + sizeof(float) + _Alignof(long double);" = "exit 28"
 
-/-! ## Compilation (`Compiler.compile`) -/
+/-! ## Compilation (`Front.forTarget`, `Compiler.compile`) -/
 
 /-- Whether a source text compiles to a file that starts as an ELF file
 does. -/
 def compiles (src : String) (t : Target) : Bool :=
-  match core src t with
+  match core src t >>= forTarget t with
   | .ok prog =>
     match Compiler.compile t prog with
     | .ok o => o.file.take 4 == [0x7f, 0x45, 0x4c, 0x46]
@@ -428,7 +428,11 @@ def compiles (src : String) (t : Target) : Bool :=
 #guard compiles "static int f(int n) { return n <= 1 ? 1 : n * f(n - 1); } int main(void) { return f(5); }" Target.rv64
 #guard compiles "static int f(int n) { return n <= 1 ? 1 : n * f(n - 1); } int main(void) { return f(5); }" Target.rv32
 #guard compiles "int main(void) { long long x = 1; return (int)(x << 40 >> 40); }" Target.rv64
--- 64-bit integers in registers are not supported on RV32 yet
-#guard !compiles "int main(void) { long long x = 1; return (int)(x << 40 >> 40); }" Target.rv32
+-- on RV32 the compiler refuses 64-bit integers in registers; it takes the
+-- program in which they are pairs of words (`Front.Wide`)
+#guard compiles "int main(void) { long long x = 1; return (int)(x << 40 >> 40); }" Target.rv32
+#guard (match core "int main(void) { long long x = 1; return (int)(x << 40 >> 40); }" Target.rv32 with
+  | .ok prog => (Compiler.compile Target.rv32 prog).toOption.isNone
+  | .error _ => false)
 
 end ElabTests

@@ -1,4 +1,3 @@
-// rv32: no executable (64-bit integers in registers are not supported there)
 /* Functions with a variable number of arguments (C17 6.7.6.3p9, 6.5.2.2p7,
    7.16): the default argument promotions, arguments of integer, pointer
    and structure type, va_copy, a va_list passed on by value and by

@@ -19,6 +19,8 @@ def usage : String :=
   "                                                   external declaration)\n" ++
   "       safecc --run FILE [--target rv64|rv32]   (run the program in the interpreter\n" ++
   "                                                 of the C semantics)\n" ++
+  "       safecc --run-lowered FILE [--target rv64|rv32]   (run the program as the\n" ++
+  "                                                 compiler takes it for the target)\n" ++
   "       safecc FILE -o OUT [--target rv64|rv32]   (compile to an ELF executable)"
 
 def printTargetInfo (t : Target) : IO Unit := do
@@ -61,9 +63,12 @@ def parseFile (t : Target) (file : String) : IO UInt32 := do
 
 /-- Run the program of a file in the interpreter of the C semantics
 (`--run`): the exit status is `main`'s result (C17 §5.1.2.2.3). Undefined
-behaviour, and a run that does not finish, are reported with status 125. -/
-def runFile (t : Target) (file : String) : IO UInt32 := do
-  match ← Front.elabFile t readIfExists file (← IO.FS.readFile file) with
+behaviour, and a run that does not finish, are reported with status 125.
+With `lowered`, the program is the one the compiler takes for the target
+(`Front.forTarget`, `--run-lowered`). -/
+def runFile (t : Target) (file : String) (lowered : Bool := false) : IO UInt32 := do
+  let prog ← Front.elabFile t readIfExists file (← IO.FS.readFile file)
+  match if lowered then prog >>= Front.forTarget t else prog with
   | .ok prog =>
     match C.runProgram t prog (fuel := 100000000) with
     | .ok v => return v.toNat.toUInt32
@@ -76,9 +81,11 @@ def runFile (t : Target) (file : String) : IO UInt32 := do
   | .error e => IO.eprintln s!"safecc: {file}: {e}"; return 1
 
 /-- Compile a file to an ELF executable (`Compiler.compile`, which
-`Compiler.compile_correct` is about). -/
+`Compiler.compile_correct` is about), from the core program as the
+compiler takes it for the target (`Front.forTarget`). -/
 def compileFile (t : Target) (file out : String) : IO UInt32 := do
-  match ← Front.elabFile t readIfExists file (← IO.FS.readFile file) with
+  let prog ← Front.elabFile t readIfExists file (← IO.FS.readFile file)
+  match prog >>= Front.forTarget t with
   | .ok prog =>
     match Compiler.compile t prog with
     | .ok o =>
@@ -120,6 +127,8 @@ def main (args : List String) : IO UInt32 := do
   | ["--parse", file, "--target", n] => withTarget n (parseFile · file)
   | ["--run", file] => runFile Target.rv64 file
   | ["--run", file, "--target", n] => withTarget n (runFile · file)
+  | ["--run-lowered", file] => runFile Target.rv64 file true
+  | ["--run-lowered", file, "--target", n] => withTarget n (runFile · file true)
   | [file, "-o", out] => compileFile Target.rv64 file out
   | [file, "-o", out, "--target", n] => withTarget n (compileFile · file out)
   | _ =>

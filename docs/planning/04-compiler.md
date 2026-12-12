@@ -230,9 +230,9 @@ name refers to is decided by the enclosing blocks.
 Pass 4 replaces the C operations of the graph language by RISC-V
 operations on machine words. Its target, the selection language `Sel`,
 keeps the graph, the scopes and the abstract memory of pass 2; only the
-values in temporaries and the operations on them change. It runs on RV64
-first; on RV32 it refuses 64-bit integer operations until register pairs
-exist.
+values in temporaries and the operations on them change. On RV32 it
+refuses 64-bit integer operations: the front end gives the compiler a
+program without them (`safecc.Front.Wide`, 05-frontend, stage 7).
 
 - **Register values.** A temporary holds an *integer word* `int n`
   (`n < 2^XLEN`), a *pointer word* `ptr p` (the address with its TS 6010
@@ -302,7 +302,9 @@ exist.
   (pass 6).
 - **Supported programs.** On RV32 a 64-bit integer does not fit a
   register: `Select.funOk` refuses functions that compute with one or
-  take one as a parameter. `_Bool` complement keeps the low bit
+  take one as a parameter. The driver compiles the program in which such
+  integers are pairs of words (`Front.forTarget`), which is not proved
+  to behave as the core program does. `_Bool` complement keeps the low bit
   (`~1` is 0), not `~x ≠ 0`.
 
 ## Pass 5: Allocate

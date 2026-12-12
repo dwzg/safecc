@@ -121,6 +121,7 @@ import safecc.Front.Elab.Conv
 import safecc.Front.Elab.Init
 import safecc.Front.Elab.Expr
 import safecc.Front.Elab.Stmt
+import safecc.Front.Wide
 import safecc.Compiler.Registerise
 import safecc.Compiler.RegMem
 import safecc.Compiler.RegAct

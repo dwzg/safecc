@@ -231,9 +231,8 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
        store to its bit-fields as a read of an indeterminate value,
        though the program is defined; and an automatic array without an
        initializer is limited to 4096 bytes of bit-fields.
-     - Bit-fields of more than 32 bits use 64-bit arithmetic, which the
-       back end does not have on RV32 yet. Volatile bit-fields are not
-       supported.
+     - Bit-fields of more than 32 bits use 64-bit arithmetic (on RV32
+       that of stage 7). Volatile bit-fields are not supported.
    - *Arguments* (§6.5.2.2, §6.7.6.3p9, §7.16; `Conv.lean`, "Passing
      arguments"). The core language and the back end pass at most eight
      arguments, in registers. The elaborator gives a function with more
@@ -315,6 +314,54 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      take most of a minute). A struct value that is live across calls is
      copied byte by byte around each of them.
 
+7. **64-bit integers on RV32** (`safecc.Front.Wide`). Done, tested, not
+   proved.
+   - *Why here.* The compiler keeps an integer in one register and
+     refuses a program that computes with a wider one
+     (`Select.supported`). Pairs of registers in the proved passes would
+     change the relation between values of pass 4 and every proof after
+     it. Instead `Wide.lower` rewrites the core program into one without
+     such integers before the compiler sees it; `compile` and its
+     theorem are unchanged.
+   - *The type.* `long long` and `unsigned long long` become
+     `struct __safecc_ll { unsigned lo, hi; }`, aligned to 8 bytes as
+     the psABI aligns `long long` on ILP32 (`CompositeDef.align`). The
+     structure has the representation of the integer (little-endian,
+     §6.2.6.1), so objects, initializers, unions and accesses through
+     other types are unchanged.
+   - *The operations* are calls of functions on that structure: the
+     arithmetic and bitwise operators, shifts, comparisons, and the
+     conversions from and to the other scalar types. They are written in
+     C with `unsigned` arithmetic only (multiplication from 16-bit
+     halves; division one bit of the quotient at a time, or one division
+     of the machine when both operands fit a word) and elaborated like
+     any source. Only those a program uses are added to it.
+   - *Compound assignment* is written out with a temporary for the
+     address of the left operand, in the order of the core semantics
+     (address, old value, right operand, store). A *`switch`* becomes
+     one on the number of the `case` label whose constant the value
+     equals. A wide count of a shift and a wide integer added to a
+     pointer are narrowed.
+   - *Undefined behaviour.* Where the core program has undefined
+     behaviour (signed overflow, division by zero, a shift by too much)
+     the lowered program has some behaviour. The interpreter runs the
+     core program (`safecc --run`), so it reports as before;
+     `safecc --run-lowered` runs the program the compiler takes.
+   - *What is trusted.* The lowering and its functions are part of the
+     unproved front end: `compile_correct` is about the lowered program.
+     Tested: `safecc_tests/Wide.lean` (the lowered program in the
+     interpreter against the core program), `tests/Run` (the RV32
+     executables against the interpreter, gcc and clang; `wide_ops.c`
+     has every operator on pairs of values around the word boundaries),
+     and all operators on 100 × 100 values against gcc once
+     (2026-12-12).
+   - *To prove.* A simulation from the core program to the lowered one,
+     for programs without undefined behaviour: the functions against
+     `DataModel.arith`, and the translation of expressions.
+   - *Not supported.* Volatile 64-bit integers on RV32 (one access
+     would become two). *Open: speed.* Every operation and every
+     constant is a call that passes structures.
+
 ## Order of work
 
 1. Phases 1 to 3. Done: `safecc.Front.Regex`, `safecc.Front.Lex`
@@ -337,7 +384,8 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
    bit-fields. Done.
 6. Functions with a variable number of arguments and `<stdarg.h>`;
    more than eight parameters. Done.
-7. Next: 64-bit integers on RV32 (back end), floating point, the other
-   parts of the language listed as not supported; the corpus of
-   `tests/Difftest` as C source; the open proofs of phase 4; the speed
-   of the interpreter.
+7. 64-bit integers on RV32, by a lowering of the core program before
+   the compiler (stage 7). Done.
+8. Next: floating point, the other parts of the language listed as not
+   supported; the corpus of `tests/Difftest` as C source; the proof of
+   the lowering of stage 7; the speed of the interpreter.

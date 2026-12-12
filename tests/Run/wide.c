@@ -1,4 +1,3 @@
-// rv32: no executable (64-bit integers in registers are not supported there)
 /* 64-bit integers: long long on both targets (C17 5.2.4.2.1), the types of
    integer constants (6.4.4.1p5), and conversions between widths. */
 #include <limits.h>

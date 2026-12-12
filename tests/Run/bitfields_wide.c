@@ -1,4 +1,3 @@
-// rv32: no executable (64-bit integers in registers are not supported there)
 /* Bit-fields (C17 6.7.2.1), with some of more than 32 bits: layout,
    signedness, promotion (6.3.1.1p2), assignment, compound assignment,
    increment, initializers with designators, unions. */

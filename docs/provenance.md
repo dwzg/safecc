@@ -565,6 +565,23 @@ was read for it. gcc and clang were used as test oracles on the programs
 of `tests/Run`.
 - **Added:** 2026-12-12.
 
+## 64-bit integers on RV32 (`safecc/Front/Wide.lean`)
+
+Lowering the core program to one without 64-bit integers (a structure of
+two words, calls of functions, compound assignment and `switch` written
+out) was written for this project from C17 §6.3.1.3, §6.5.5–§6.5.12 and
+§6.5.16.2. The functions use the classical algorithms for numbers of
+several words: addition and subtraction with a carry or borrow,
+multiplication from partial products, and binary long division with a
+restoring step.
+- **Reference:** D. E. Knuth, *The Art of Computer Programming*, vol. 2,
+  *Seminumerical Algorithms*, 3rd ed., Addison-Wesley, 1997, §4.3.1
+  (the classical algorithms).
+- **Layout:** the alignment of `long long` on ILP32 is that of the RISC-V
+  ELF psABI. No run-time library of another compiler was read; gcc and
+  clang were used as test oracles.
+- **Added:** 2026-12-12.
+
 ## Bit-fields (`safecc/Front/Elab/Conv.lean`, `Expr.lean`, `Init.lean`; `CompositeDef.align`)
 
 The layout of bit-fields is the rule of the System V ABI (the generic

@@ -158,8 +158,7 @@ echo "qemu    ok   $n executables exited as expected"
 # status. gcc and clang, natively at -O0 and -O2, must give the same; so
 # must the executables safecc compiles (`safecc FILE -o OUT`,
 # Compiler.compile), under qemu-riscv64 and qemu-riscv32, and the
-# interpreter for RV32. A file whose first line says `rv32: no executable`
-# must be rejected by the compiler for RV32 (64-bit integers in registers).
+# interpreter for RV32.
 # tests/Run/ub has programs with undefined behaviour, which the interpreter
 # must report; tests/Run/reject has constraint violations, which safecc,
 # gcc and clang must all reject. tests/Layout is described below.
@@ -187,12 +186,6 @@ for f in tests/Run/*.c; do
   done
   for pair in "rv64 qemu-riscv64" "rv32 qemu-riscv32"; do
     set -- $pair
-    if [ "$1" = rv32 ] && head -n 1 "$f" | grep -q "rv32: no executable"; then
-      if .lake/build/bin/safecc "$f" -o "$dir/run.elf" --target rv32 2>/dev/null; then
-        echo "source  FAIL $name: compiled for rv32, but is marked as not supported there"; exit 1
-      fi
-      continue
-    fi
     if ! .lake/build/bin/safecc "$f" -o "$dir/run.elf" --target "$1" 2>"$dir/run.err"; then
       echo "source  FAIL $name ($1): $(head -n 1 "$dir/run.err")"; exit 1
     fi
