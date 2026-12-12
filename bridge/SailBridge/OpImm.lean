@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import SailBridge.Clauses
 import SailBridge.Step
+import SailBridge.Prefetch
 
 /-!
 # Register-immediate instructions (`ITYPE`, `SHIFTIOP`)
@@ -17,15 +18,14 @@ each shift is a clause of its own (`SHIFTIOP`).
   with the `OP-IMM` opcode and the operation's `funct3` (and `funct6`,
   for a shift), gives the instruction with the word's fields, and leaves
   the state alone. For `ITYPE` the word must not be a prefetch hint
-  (`ZICBOP`, encoded as `ori` with `rd` zero), which the decoder tries
-  first.
+  (`ZICBOP`, encoded as `ori` with `rd` zero and immediate bits 4–0 equal
+  to 0, 1 or 3), which the decoder tries first.
 - `decode_itype`, `decode_shift`: a word safecc's decoder reads as one of
   the operations is such a word, with the same fields.
 - `try_step_itype`, `try_step_shift`: the whole step agrees. They
   instantiate `try_step_setX` (`SailBridge.Step`) with the lemmas above.
-
-Not covered yet: `ori` with `rd` zero, which the Sail model may decode as
-a prefetch hint.
+  On a prefetch hint, which safecc reads as `ori` to `x0`, neither model
+  changes a register (`SailBridge.Prefetch`, `try_step_exec`).
 -/
 
 namespace SailBridge
@@ -124,7 +124,9 @@ theorem iop_backwards (x : BitVec 3) (h1 : x.toNat ≠ 1) (h5 : x.toNat ≠ 5) (
 the `ITYPE` instruction with the word's fields. Clauses 0 to 5 fail on
 the opcode or, for the hint, on `hz`. -/
 theorem run_decode_itype (w : BitVec 32) (σ : SState) (hop : w.toNat % 128 = 19)
-    (h1 : w.toNat / 4096 % 8 ≠ 1) (h5 : w.toNat / 4096 % 8 ≠ 5) (hz : w.toNat % 32768 ≠ 24595) :
+    (h1 : w.toNat / 4096 % 8 ≠ 1) (h5 : w.toNat / 4096 % 8 ≠ 5)
+    (hz : w.toNat % 32768 ≠ 24595 ∨ (w.toNat / 1048576 % 32 ≠ 0 ∧ w.toNat / 1048576 % 32 ≠ 1 ∧
+      w.toNat / 1048576 % 32 ≠ 3)) :
     run (ext_decode w) σ = .ok (.Make_instruction_I (.ITYPE (Sail.BitVec.extractLsb w 31 20,
       .Regidx (Sail.BitVec.extractLsb w 19 15), .Regidx (Sail.BitVec.extractLsb w 11 7),
       iopOf (w.toNat / 4096 % 8))), σ) := by
@@ -142,9 +144,9 @@ prefetch hint unless it is `ori` with `rd` zero, and Sail's fields of it
 are the operation, `rd`, `rs1` and `imm`. -/
 theorem decode_itype {w : BitVec 32} {op : safecc.Rv.IOp} {rd rs1 : safecc.Rv.Reg} {imm : Int}
     (h : safecc.Rv.decode 64 w.toNat = some (.opimm op rd rs1 imm))
-    (hs : op ≠ .slli ∧ op ≠ .srli ∧ op ≠ .srai) (hz : ¬(op = .ori ∧ rd = 0)) :
+    (hs : op ≠ .slli ∧ op ≠ .srli ∧ op ≠ .srai) :
     w.toNat % 128 = 19 ∧ w.toNat / 4096 % 8 ≠ 1 ∧ w.toNat / 4096 % 8 ≠ 5 ∧
-      w.toNat % 32768 ≠ 24595 ∧
+      (w.toNat % 32768 = 24595 → op = .ori ∧ rd = 0) ∧
       iopOf (w.toNat / 4096 % 8) = sailIOp op ∧
       (Sail.BitVec.extractLsb w 11 7).toNat = rd.val ∧
       (Sail.BitVec.extractLsb w 19 15).toNat = rs1.val ∧
@@ -176,10 +178,11 @@ theorem decode_itype {w : BitVec 32} {op : safecc.Rv.IOp} {rd rs1 : safecc.Rv.Re
         obtain ⟨rfl, rfl, rfl, rfl⟩ := h
         rw [e, hf3]
         refine ⟨hop, by omega, by omega, ?_, rfl, ?_, ?_, ?_⟩
-        · first
+        · intro hz
+          first
             | omega
-            | (simp only [safecc.Rv.regOf, Fin.ext_iff, true_and] at hz
-               simp only [Fin.val_zero] at hz
+            | (refine ⟨rfl, Fin.ext ?_⟩
+               simp only [safecc.Rv.regOf, Fin.val_zero]
                omega)
         · rw [sail_extract_toNat]; simp [safecc.Rv.regOf]
         · rw [sail_extract_toNat]; simp [safecc.Rv.regOf]; omega
@@ -198,12 +201,13 @@ operation other than a shift, from states that agree, the model's
 `try_step` and safecc's `fstep` reach states that agree, and the model's
 configuration holds again. The code is in executable memory (`hpma`,
 `hx`) above the model's devices (`hlo`; below are the CLINT and the
-signature device). -/
+signature device). The model reads some encodings of `ori` to `x0` as
+prefetch hints; those change nothing in either model. -/
 theorem try_step_itype {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
     {s s' : safecc.Rv.State} {σ : SState} {op : safecc.Rv.IOp} {rd rs1 : safecc.Rv.Reg} {imm : Int}
     {reg : PMA_Region} (hag : Agree s σ) (hc : MConfig σ)
     (hd : safecc.Rv.decode 64 (safecc.C.Mem.leValue (s.read s.pc 4)) = some (.opimm op rd rs1 imm))
-    (hsh : op ≠ .slli ∧ op ≠ .srli ∧ op ≠ .srai) (hz : ¬(op = .ori ∧ rd = 0))
+    (hsh : op ≠ .slli ∧ op ≠ .srli ∧ op ≠ .srai)
     (hs : safecc.Rv.fstep cfg s = .ok s')
     (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (σ.read .PC)) 4 = some reg)
     (hx : reg.attributes.executable = true)
@@ -212,17 +216,32 @@ theorem try_step_itype {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
       σ'.read .pma_regions = σ.read .pma_regions := by
   have hd' := hd
   rw [← hag.word] at hd'
-  obtain ⟨hop, h1, h5, hnz, hiop, hrd, hrs1, himm⟩ := decode_itype hd' hsh hz
-  refine try_step_setX hX n hag hc hd hs hpma hx hlo _ rd
-    (safecc.Rv.IOp.eval 64 op (s.get rs1) imm) rd.val
-    (fun σ0 => iopValue (sailIOp op) (σ0.getX rs1.val)
-      ((Sail.BitVec.extractLsb (σ.readMem (σ.read .PC).toNat 4) 31 20).signExtend 64))
-    (fun t ht => ?_) (fun σ0 _ => run_decode_itype _ σ0 hop h1 h5 hnz) (fun σ0 => ?_) (fun σ0 hr _ => ?_)
-  · simp only [safecc.Rv.exec, hX, Except.ok.injEq] at ht
-    exact ht.symm
-  · rw [run_execute_itype, hrd, hrs1, hiop]
-  · have := itype_agrees hr op hsh rd rs1 (Sail.BitVec.extractLsb (σ.readMem (σ.read .PC).toNat 4) 31 20)
-    rwa [himm] at this
+  obtain ⟨hop, h1, h5, hpf, hiop, hrd, hrs1, himm⟩ := decode_itype hd' hsh
+  by_cases hp : (σ.readMem (σ.read .PC).toNat 4).toNat % 32768 = 24595 ∧
+      ((σ.readMem (σ.read .PC).toNat 4).toNat / 1048576 % 32 = 0 ∨
+        (σ.readMem (σ.read .PC).toNat 4).toNat / 1048576 % 32 = 1 ∨
+        (σ.readMem (σ.read .PC).toNat 4).toNat / 1048576 % 32 = 3)
+  · obtain ⟨rfl, rfl⟩ := hpf hp.1
+    obtain ⟨p, hdecp⟩ := run_decode_zicbop _ hp.1 hp.2
+    refine try_step_exec hX n hag hc hd hs hpma hx hlo _ (fun σ0 => σ0) (fun σ0 _ => hdecp σ0)
+      (fun σ0 hin hex => ⟨run_execute_zicbop p _ _ σ0 hin.conf, ?_⟩)
+    simp only [safecc.Rv.exec, hX, Except.ok.injEq] at hex
+    subst hex
+    exact ExecOut.fall hag hin
+  · have hnz : (σ.readMem (σ.read .PC).toNat 4).toNat % 32768 ≠ 24595 ∨
+        ((σ.readMem (σ.read .PC).toNat 4).toNat / 1048576 % 32 ≠ 0 ∧
+          (σ.readMem (σ.read .PC).toNat 4).toNat / 1048576 % 32 ≠ 1 ∧
+          (σ.readMem (σ.read .PC).toNat 4).toNat / 1048576 % 32 ≠ 3) := by omega
+    refine try_step_setX hX n hag hc hd hs hpma hx hlo _ rd
+      (safecc.Rv.IOp.eval 64 op (s.get rs1) imm) rd.val
+      (fun σ0 => iopValue (sailIOp op) (σ0.getX rs1.val)
+        ((Sail.BitVec.extractLsb (σ.readMem (σ.read .PC).toNat 4) 31 20).signExtend 64))
+      (fun t ht => ?_) (fun σ0 _ => run_decode_itype _ σ0 hop h1 h5 hnz) (fun σ0 => ?_) (fun σ0 hr _ => ?_)
+    · simp only [safecc.Rv.exec, hX, Except.ok.injEq] at ht
+      exact ht.symm
+    · rw [run_execute_itype, hrd, hrs1, hiop]
+    · have := itype_agrees hr op hsh rd rs1 (Sail.BitVec.extractLsb (σ.readMem (σ.read .PC).toNat 4) 31 20)
+      rwa [himm] at this
 
 /-- Truncating a natural number. -/
 theorem trunc_natCast (n : Nat) : safecc.Rv.trunc 64 (n : Int) = n % 2 ^ 64 := by

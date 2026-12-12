@@ -49,6 +49,12 @@ theorem iop_matches_false (x : BitVec 3) (h : x.toNat = 1 ∨ x.toNat = 5) :
   simp only [BitVec.toNat_ofFin] at h
   rcases h with rfl | rfl <;> rfl
 
+/-- A 5-bit field other than 0, 1 and 3 is not a prefetch operation. -/
+theorem cbop_matches_false (x : BitVec 5) (h : x.toNat ≠ 0 ∧ x.toNat ≠ 1 ∧ x.toNat ≠ 3) :
+    encdec_cbop_zicbop_backwards_matches x = false := by
+  unfold encdec_cbop_zicbop_backwards_matches
+  split <;> simp_all
+
 /-- A 5-bit field outside 2 to 5 is not an `NTL` hint. -/
 theorem ntl_matches_false (x : BitVec 5) (h : x.toNat < 2 ∨ 5 < x.toNat) :
     encdec_ntl_backwards_matches x = false := by
@@ -75,9 +81,14 @@ theorem decTry2_none (w : BitVec 32) (σ : SState)
     apply uop_matches_false <;> rw [sail_extract_toNat] <;> simp <;> omega
   dec_clause [decTry2, hb, hu]
 
-theorem decTry0_none (w : BitVec 32) (σ : SState) (h : w.toNat % 32768 ≠ 24595) :
+theorem decTry0_none (w : BitVec 32) (σ : SState)
+    (h : w.toNat % 32768 ≠ 24595 ∨ (w.toNat / 1048576 % 32 ≠ 0 ∧ w.toNat / 1048576 % 32 ≠ 1 ∧
+      w.toNat / 1048576 % 32 ≠ 3)) :
     run (decTry0 w) σ = .ok (none, σ) := by
-  dec_clause [decTry0]
+  rcases h with h | h
+  · dec_clause [decTry0]
+  · have hm := cbop_matches_false (Sail.BitVec.extractLsb w 24 20) (by rw [sail_extract_toNat]; simpa using h)
+    dec_clause [decTry0, hm]
 
 theorem decTry1_none (w : BitVec 32) (σ : SState)
     (h : w.toNat / 33554432 % 128 ≠ 0 ∨ w.toNat % 1048576 ≠ 51 ∨

@@ -11,6 +11,7 @@ import SailBridge.Fetch
 import SailBridge.State
 import SailBridge.Frame
 import SailBridge.Step
+import SailBridge.Prefetch
 import SailBridge.OpImm
 import SailBridge.Op
 import SailBridge.Mul
@@ -19,6 +20,7 @@ import SailBridge.Jump
 import SailBridge.Vmem
 import SailBridge.Load
 import SailBridge.Store
+import SailBridge.Agree
 
 /-!
 # The Sail bridge
@@ -197,5 +199,15 @@ namespace SailBridge
 #assert_std_axioms leBytes_getD
 #assert_std_axioms MConfig.writeMem
 #assert_std_axioms ExecOut.store
+#assert_std_axioms run_default_access_info_prefetch
+#assert_std_axioms run_translate_prefetch
+#assert_std_axioms run_pmaCheck_prefetch
+#assert_std_axioms and_block_mask
+#assert_std_axioms run_execute_zicbop
+#assert_std_axioms run_zicbop
+#assert_std_axioms cbop_backwards
+#assert_std_axioms run_decode_zicbop
+#assert_std_axioms cbop_matches_false
+#assert_std_axioms try_step_agree
 
 end SailBridge

@@ -287,12 +287,24 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
       the statement about whole programs.
     - Open, as for loads: misaligned stores and stores to safecc's
       device regions.
+  - `SailBridge.Prefetch`: the prefetch hints.
+    - The model decodes `ori` with `rd` zero and immediate bits 4–0
+      equal to 0, 1 or 3 as `ZICBOP` (`Zicbop` is enabled); safecc
+      decodes `ori` to `x0`, which writes nothing.
+    - The hint computes the address of a cache block and runs a load's
+      translation and access checks on it, ignoring the result. In
+      `MConfig` this changes no state (`run_execute_zicbop`). The block
+      address is aligned, which the model's PMA check requires of a
+      cache access (it reports an internal error otherwise).
+    - `try_step_itype` now covers every encoding of the six operations.
+  - `SailBridge.Agree`: `try_step_agree`, one theorem for every
+    instruction safecc decodes. A load or store adds `DataOk`: its
+    address is outside safecc's device regions, aligned to the width,
+    and in a readable or writable PMA region above the model's devices.
   - Covered, through the whole step: all 45 of safecc's instructions (9
     register-immediate, 15 register-register, `lui`, `auipc`, `jal`,
-    `jalr`, 6 branches, 7 loads, 4 stores), each under the assumptions
-    of its theorem.
-    One encoding of a covered instruction is open: `ori` with `rd` zero
-    and an immediate whose low five bits are 0, 1 or 3 (item 6).
+    `jalr`, 6 branches, 7 loads, 4 stores), in every encoding safecc
+    decodes.
   - The whole bridge checks in about 35 seconds once the model is built.
   - `SailBridge`: `#assert_std_axioms` on every theorem.
 - **CI.**
@@ -328,8 +340,8 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
      assumption is to be added to the safety manual.
 3. **Decode.**
    - Prove that, on the words our encoder produces, Sail's decoder gives
-     the instruction our decoder gives. Done for all but the prefetch
-     hint encodings (item 6).
+     the instruction our decoder gives, or a hint that does the same.
+     Done for every word our decoder accepts.
    - The cost no longer grows with an encoding's place in the chain of
      tries: `SailBridge.Clauses` proves once, per clause, on which
      words it fails.
@@ -353,15 +365,10 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
    - Loads and stores in safecc's device regions: the model's platform
      has its own devices, so the statement needs a correspondence
      between the two.
-   - `ori` with `rd` zero and immediate bits 4–0 equal to 0, 1 or 3: the
-     model decodes these as prefetch hints (`ZICBOP`; `Zicbop` is
-     enabled). The hint computes an address and runs the access checks
-     of a load, ignoring their result; safecc decodes `ori` to `x0`,
-     which writes nothing. To prove: the checks change no state. That
-     needs the same lemmas as loads.
    - Done: the shifts, `RTYPE`, `MUL`, `DIV`, `REM`, the `NTL` hints,
-     `LUI`, `AUIPC`, jumps, branches, and aligned loads from and stores to
-     RAM. safecc's instruction set has no
+     `LUI`, `AUIPC`, jumps, branches, aligned loads from and stores to
+     RAM, and the prefetch hints, collected in `try_step_agree`.
+     safecc's instruction set has no
      `W` forms, so `ADDIW`, `RTYPEW`, `SHIFTIWOP` and the `W` forms of
      `M` are not needed.
    - `ecall`: a trap in the model; see item 2.
