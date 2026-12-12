@@ -57,13 +57,15 @@ def setX (σ : SState) (i : Nat) (v : BitVec 64) : SState :=
 def setReg (σ : SState) (r : Register) (v : RegisterType r) : SState :=
   { σ with regs := fun r' => if h : r = r' then h ▸ v else σ.regs r' }
 
-/-- The value of the `n` bytes from address `a`, little-endian. -/
-def memValue (σ : SState) (a : Nat) : Nat → Nat
+/-- The value of the `n` bytes of memory `m` from address `a`, little-endian.
+It takes the memory, not the whole state, so that a register write leaves a
+memory read unchanged by definition. -/
+def memValue (m : Nat → BitVec 8) (a : Nat) : Nat → Nat
   | 0 => 0
-  | n + 1 => (σ.mem a).toNat + 256 * σ.memValue (a + 1) n
+  | n + 1 => (m a).toNat + 256 * memValue m (a + 1) n
 
 /-- The `n` bytes from address `a`, little-endian, as a bit vector. -/
-def readMem (σ : SState) (a n : Nat) : BitVec (8 * n) := BitVec.ofNat (8 * n) (σ.memValue a n)
+def readMem (σ : SState) (a n : Nat) : BitVec (8 * n) := BitVec.ofNat (8 * n) (memValue σ.mem a n)
 
 /-- Read register `r` of the model. -/
 def read (σ : SState) : (r : Register) → RegisterType r

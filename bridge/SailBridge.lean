@@ -7,6 +7,9 @@ import SailBridge.Decode
 import SailBridge.Eval
 import SailBridge.Fetch
 import SailBridge.OpImm
+import SailBridge.State
+import SailBridge.Frame
+import SailBridge.Step
 
 /-!
 # The Sail bridge
@@ -46,5 +49,22 @@ namespace SailBridge
 #assert_std_axioms run_mmio_readable
 #assert_std_axioms from_bytes_le_4
 #assert_std_axioms run_fetch
+#assert_std_axioms read_setX
+#assert_std_axioms getX_setX
+#assert_std_axioms memValue_lt
+#assert_std_axioms Frame.single
+#assert_std_axioms fr_update_mip
+#assert_std_axioms run_find_pending_trigger
+#assert_std_axioms run_match_mem_trigger_before
+#assert_std_axioms run_match_icount
+#assert_std_axioms run_update_triggers
+#assert_std_axioms run_dispatchInterrupt
+#assert_std_axioms run_hart_active_addi
+#assert_std_axioms run_try_step_addi
+#assert_std_axioms memValue_eq_leValue
+#assert_std_axioms readMem_toNat_4
+#assert_std_axioms addInt_4_toNat
+#assert_std_axioms fstep_addi
+#assert_std_axioms try_step_addi
 
 end SailBridge

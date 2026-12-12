@@ -173,6 +173,28 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
       of the chain), so `simp` never sees the whole chain. The tries
       before `ITYPE` are `ZICBOP`, `NTL`, the `PAUSE`/`LPAD`/`UTYPE`
       block, `JAL`, `JALR` and `BTYPE`; later encodings cost more.
+  - `SailBridge.State`: reading a state after writes. Simplification
+    procedures reduce `(σ.write r v).read r'`, reads through `setX`, and
+    the memory and integer registers after a write to another register.
+  - `SailBridge.Frame`: `ReadOnly m` (runs and changes nothing) and
+    `Frame ws m` (changes only the registers `ws`), proved by the tactics
+    `read_only` and `frame` from the structure of the program. These
+    handle functions such as `update_mip`, whose result does not matter
+    but whose case splits would multiply (a brute-force split timed out).
+  - `SailBridge.Step`: the whole step for `ADDI`.
+    - `MConfig`: the configuration (one active hart in machine mode, `mie`
+      zero, all triggers disabled, no landing pad expected, no PMP
+      entries, no HTIF).
+    - `run_hart_active_addi`: the step's core (pending triggers and
+      interrupts, fetch, decode, the landing-pad check, execute).
+    - `run_try_step_addi`: the whole of `try_step` (`mip`, `minstret`,
+      icount triggers, the program counter, trigger updates) returns
+      `false`, writes the integer register and the next `PC`, leaves the
+      memory and the PMA regions alone, and keeps `MConfig`.
+    - `try_step_addi`: from states that agree (`Agree`: integer
+      registers, `PC` and memory), on a word safecc decodes as `addi`,
+      Sail's `try_step` and safecc's `fstep` reach states that agree.
+    - The module checks in about 9 seconds.
   - `SailBridge`: `#assert_std_axioms` on every theorem.
 - **CI.**
   - The `bridge` job of `.github/workflows/ci.yml` restores the unpacked
@@ -218,7 +240,13 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
    prove that Sail's `execute`, interpreted on our state, is our `step`.
    Loads and stores need `run` to interpret memory effects. `ADDI` is
    done.
-5. **Pilot first.** Take `ADDI` the rest of the way: fetch, decode and
-   execute are done; the rest of `try_step` (triggers, interrupts, the
-   program counter and counters) under the configuration is next, to
-   measure the cost before doing the rest.
+5. **Pilot first.** Done for `ADDI` (`try_step_addi`): the whole step
+   costs about a minute to check, almost all of it decoding. Next:
+   - split `try_step_addi` into an instruction-independent part (the step
+     around `execute`, given that decode and execute retire) and the
+     per-instruction part, so each further instruction needs only its
+     decode and execute lemmas;
+   - the remaining `OP-IMM` and `OP` instructions, then `LUI`, `AUIPC`,
+     jumps and branches (which write `nextPC`), then loads and stores
+     (which need memory writes in `run` and the device ranges);
+   - iterate the step: `frun` against repeated `try_step`.

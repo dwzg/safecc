@@ -21,7 +21,7 @@ Register-Immediate Instructions"), at `XLEN` 64:
   as safecc does.
 
 The step around decoding and executing (`try_step`: fetch, the program
-counter, interrupts) comes next (`docs/planning/06-sail-bridge.md`).
+counter, interrupts) is in `SailBridge.Step`.
 -/
 
 namespace SailBridge
