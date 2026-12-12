@@ -138,6 +138,19 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
     a monad morphism.
   - `SailBridge.Regs`: `rX_bits` and `wX_bits` are `getX` and `setX`.
     `RegsAgree` relates the registers to those of `safecc.Rv.State`.
+  - `SailBridge.Interp` also interprets memory reads (from `SState.mem`,
+    little-endian) and Sail's early-return monad `SailME` (`runE`).
+  - `SailBridge.Eval`: symbolic evaluation of model programs. `sail_eval`
+    splits a program at its effects and reduces known conditions;
+    `reduceRunReg` evaluates register reads and writes, `reduceGroundBEq`
+    comparisons of enumeration constants, and `run_forIn_yield` Sail
+    loops whose iterations change nothing.
+  - `SailBridge.Fetch`: `run_fetch`, the model's instruction fetch in
+    machine mode with PMP off, at a 4-aligned `PC` in executable RAM:
+    it reads the word from `SState.mem` and changes nothing. It goes
+    through address translation, the PMA and PMP checks (a loop over the
+    16 PMP entries) and the device test; each step is a lemma that checks
+    in about a second.
   - `SailBridge.Extensions`: the extension checks the decoder makes
     (`Zihintpause`, `Zicfilp`) read registers only and leave the state
     alone.
@@ -205,6 +218,7 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
    prove that Sail's `execute`, interpreted on our state, is our `step`.
    Loads and stores need `run` to interpret memory effects. `ADDI` is
    done.
-5. **Pilot first.** Take `ADDI` the rest of the way: decode and execute
-   are done; `try_step` (fetch, the program counter, interrupts) under the
-   configuration is next, to measure the cost before doing the rest.
+5. **Pilot first.** Take `ADDI` the rest of the way: fetch, decode and
+   execute are done; the rest of `try_step` (triggers, interrupts, the
+   program counter and counters) under the configuration is next, to
+   measure the cost before doing the rest.

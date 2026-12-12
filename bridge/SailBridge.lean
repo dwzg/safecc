@@ -4,6 +4,8 @@ import SailBridge.Interp
 import SailBridge.Regs
 import SailBridge.Extensions
 import SailBridge.Decode
+import SailBridge.Eval
+import SailBridge.Fetch
 import SailBridge.OpImm
 
 /-!
@@ -33,5 +35,16 @@ namespace SailBridge
 #assert_std_axioms run_decode_addi
 #assert_std_axioms decode_addi
 #assert_std_axioms addi_decode_execute
+#assert_std_axioms run_SailME_run
+#assert_std_axioms runE_bind
+#assert_std_axioms runE_lift
+#assert_std_axioms run_andM
+#assert_std_axioms runE_orM
+#assert_std_axioms run_forIn_yield
+#assert_std_axioms runE_forIn_yield
+#assert_std_axioms run_pmpCheck_M
+#assert_std_axioms run_mmio_readable
+#assert_std_axioms from_bytes_le_4
+#assert_std_axioms run_fetch
 
 end SailBridge

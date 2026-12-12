@@ -13,8 +13,11 @@ state that keeps the integer registers `x1`–`x31` apart from the other
 registers, so that they can be indexed by number.
 
 The interpretation is total: an effect it does not handle (for now,
-memory, choices and the other effects of `ArchSem`) stops it with
-`Stop.unsupported`, and a Sail exception stops it with `Stop.error`. A
+memory writes, choices and the other effects of `ArchSem`) stops it with
+`Stop.unsupported`, and a Sail exception stops it with `Stop.error`.
+Memory reads read the bytes of `SState.mem`, little-endian (RISC-V
+Unprivileged ISA, "Memory": "the memory system ... little-endian"),
+and never abort. A
 theorem that a program runs to `.ok` therefore says, in particular, that
 it uses only the effects handled here.
 -/
@@ -34,10 +37,12 @@ inductive Stop where
   | unsupported
 
 /-- A state of the Sail machine: the integer registers by number (`x 0` is
-never read), and every other register of the model. -/
+never read), every other register of the model, and the physical memory,
+by byte address. -/
 structure SState where
   x : Nat → BitVec 64
   regs : (r : Register) → RegisterType r
+  mem : Nat → BitVec 8
 
 namespace SState
 
@@ -51,6 +56,14 @@ def setX (σ : SState) (i : Nat) (v : BitVec 64) : SState :=
 /-- Write a register other than an integer register. -/
 def setReg (σ : SState) (r : Register) (v : RegisterType r) : SState :=
   { σ with regs := fun r' => if h : r = r' then h ▸ v else σ.regs r' }
+
+/-- The value of the `n` bytes from address `a`, little-endian. -/
+def memValue (σ : SState) (a : Nat) : Nat → Nat
+  | 0 => 0
+  | n + 1 => (σ.mem a).toNat + 256 * σ.memValue (a + 1) n
+
+/-- The `n` bytes from address `a`, little-endian, as a bit vector. -/
+def readMem (σ : SState) (a n : Nat) : BitVec (8 * n) := BitVec.ofNat (8 * n) (σ.memValue a n)
 
 /-- Read register `r` of the model. -/
 def read (σ : SState) : (r : Register) → RegisterType r
@@ -131,6 +144,8 @@ abbrev M := StateT SState (Except Stop)
 def handle : (e : Eff) → M (Effect.ret e)
   | .inl (.ok (.regRead r _)) => fun σ => .ok (σ.read r, σ)
   | .inl (.ok (.regWrite r _ v)) => fun σ => .ok ((), σ.write r v)
+  | .inl (.ok (.memRead req)) => fun σ =>
+    .ok (.ok (σ.readMem req.address.toNat req.size, 0), σ)
   | .inl (.error e) => fun _ => .error (.error e)
   | _ => fun _ => .error .unsupported
 
@@ -156,5 +171,81 @@ theorem run_readReg (r : Register) (σ : SState) :
 
 theorem except_bind_ok {ε α β : Type} (a : α) (k : α → Except ε β) :
     (Except.ok a).bind k = k a := rfl
+
+/-! ### Early return
+
+Sail compiles an early `return` to the monad `SailME ρ`, whose extra
+effect `.error r` returns `r` from the function at once; `SailME.run`
+turns it back into `SailM`. `runE` interprets it on the same state as
+`run`, giving `.error r` for a return of `r` and `.ok a` for a normal
+result `a`.
+-/
+
+/-- Interpret one effect of `SailME ρ`. -/
+def handleE {ρ : Type} : (e : Except ρ Eff) → ExceptT ρ M (Effect.ret e)
+  | .error r => throw r
+  | .ok e => ExceptT.lift (handle e)
+
+/-- Run a program of `SailME ρ`. -/
+def runE {ρ α : Type} (m : SailME ρ α) : M (Except ρ α) := (FreeM.liftM handleE m).run
+
+/-- The result of a program of `SailME α α`, returned early or not. -/
+def merge {α : Type} : Except α α → α
+  | .ok a => a
+  | .error a => a
+
+theorem run_SailME_run {α : Type} (m : SailME α α) (σ : SState) :
+    run (SailME.run m) σ = (runE m σ).map (fun p => (merge p.1, p.2)) := by
+  show run (PreSail.PreSailME.run m) σ = _
+  induction m generalizing σ with
+  | pure a => rfl
+  | impure e k ih =>
+    cases e with
+    | error r => rfl
+    | ok e =>
+      show (handle e >>= fun v => run (PreSail.PreSailME.run (k v))) σ =
+        ((ExceptT.lift (handle e) >>= fun v => FreeM.liftM handleE (k v)).run σ).map _
+      simp only [StateT.bind, bind, Except.bind, ExceptT.run, ExceptT.lift, ExceptT.bind,
+        ExceptT.mk, ExceptT.bindCont, Functor.map, StateT.map, Except.map]
+      cases handle e σ with
+      | error _ => rfl
+      | ok p => exact ih p.1 p.2
+
+theorem runE_pure {ρ α : Type} (a : α) (σ : SState) :
+    runE (pure a : SailME ρ α) σ = .ok (.ok a, σ) := rfl
+
+theorem runE_throw {ρ α : Type} (r : ρ) (σ : SState) :
+    runE (SailME.throw r : SailME ρ α) σ = .ok (.error r, σ) := rfl
+
+theorem runE_bind {ρ α β : Type} (x : SailME ρ α) (f : α → SailME ρ β) (σ : SState) :
+    runE (x >>= f) σ = (runE x σ).bind (fun p => match p.1 with
+      | .ok a => runE (f a) p.2
+      | .error r => .ok (.error r, p.2)) := by
+  induction x generalizing σ with
+  | pure a => rfl
+  | impure e k ih =>
+    cases e with
+    | error r => rfl
+    | ok e =>
+      show ((ExceptT.lift (handle e) >>= fun v => FreeM.liftM handleE (FreeM.bind (k v) f)).run σ) =
+        ((ExceptT.lift (handle e) >>= fun v => FreeM.liftM handleE (k v)).run σ).bind _
+      simp only [StateT.bind, bind, Except.bind, ExceptT.run, ExceptT.lift, ExceptT.bind,
+        ExceptT.mk, ExceptT.bindCont, Functor.map, StateT.map]
+      cases handle e σ with
+      | error _ => rfl
+      | ok p => exact ih p.1 p.2
+
+theorem runE_lift {ρ α : Type} (m : SailM α) (σ : SState) :
+    runE (liftM m : SailME ρ α) σ = (run m σ).map (fun p => (.ok p.1, p.2)) := by
+  induction m generalizing σ with
+  | pure a => rfl
+  | impure e k ih =>
+    show ((ExceptT.lift (handle e) >>= fun v => FreeM.liftM handleE (liftM (k v) : SailME ρ α)).run σ) =
+      ((handle e >>= fun v => run (k v)) σ).map _
+    simp only [StateT.bind, bind, Except.bind, ExceptT.run, ExceptT.lift, ExceptT.bind,
+      ExceptT.mk, ExceptT.bindCont, Functor.map, StateT.map, Except.map]
+    cases handle e σ with
+    | error _ => rfl
+    | ok p => exact ih p.1 p.2
 
 end SailBridge
