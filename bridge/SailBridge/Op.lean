@@ -34,7 +34,6 @@ namespace SailBridge
 
 open Sail Sail.ArchSem LeanRV64D LeanRV64D.Functions
 
-variable {c0 : Clint}
 
 /-- The value the model's `RTYPE` instruction writes. -/
 def ropValue (op : rop) (a b : BitVec 64) : BitVec 64 :=
@@ -198,7 +197,7 @@ decodes and executes it: if the model's decoder reads the word as `instr`,
 safecc's `ROp.eval`, the two steps agree (`try_step_setX`). -/
 theorem try_step_op_of {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
     {s s' : safecc.Rv.State} {σ : SState} {o : safecc.Rv.ROp} {rd rs1 rs2 : safecc.Rv.Reg}
-    {reg : PMA_Region} (hag : Agree c0 s σ) (hc : MConfig σ)
+    {reg : PMA_Region} (hag : Agree s σ) (hc : MConfig σ)
     (hd : safecc.Rv.decode 64 (safecc.C.Mem.leValue (s.read s.pc 4)) = some (.op o rd rs1 rs2))
     (hs : safecc.Rv.fstep cfg s = .ok s')
     (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (σ.read .PC)) 4 = some reg)
@@ -210,8 +209,8 @@ theorem try_step_op_of {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
     (hexec : ∀ σ0, run (execute instr) σ0 =
       .ok (RETIRE_SUCCESS, σ0.setX rd.val (val (σ0.getX rs1.val) (σ0.getX rs2.val))))
     (hval : ∀ a b, (val a b).toNat = safecc.Rv.ROp.eval 64 o a.toNat b.toNat) :
-    ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree c0 s' σ' ∧ MConfig σ' ∧
-      σ'.read .pma_regions = σ.read .pma_regions := by
+    ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree s' σ' ∧ MConfig σ' ∧
+      σ'.read .pma_regions = σ.read .pma_regions ∧ ClintStep s s' (clintOf σ) (clintOf σ') := by
   refine try_step_setX hX n hag hc hd hs hpma hx hlo instr rd
     (safecc.Rv.ROp.eval 64 o (s.get rs1) (s.get rs2)) rd.val
     (fun σ0 => val (σ0.getX rs1.val) (σ0.getX rs2.val))
@@ -272,15 +271,15 @@ configuration holds again (`try_step_op_of`; for an `NTL` hint,
 `try_step_exec`). -/
 theorem try_step_rtype {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
     {s s' : safecc.Rv.State} {σ : SState} {o : safecc.Rv.ROp} {rd rs1 rs2 : safecc.Rv.Reg}
-    {reg : PMA_Region} (hag : Agree c0 s σ) (hc : MConfig σ)
+    {reg : PMA_Region} (hag : Agree s σ) (hc : MConfig σ)
     (hd : safecc.Rv.decode 64 (safecc.C.Mem.leValue (s.read s.pc 4)) = some (.op o rd rs1 rs2))
     (hb : BaseROp o)
     (hs : safecc.Rv.fstep cfg s = .ok s')
     (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (σ.read .PC)) 4 = some reg)
     (hx : reg.attributes.executable = true)
     (hlo : 201326624 ≤ s.pc) :
-    ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree c0 s' σ' ∧ MConfig σ' ∧
-      σ'.read .pma_regions = σ.read .pma_regions := by
+    ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree s' σ' ∧ MConfig σ' ∧
+      σ'.read .pma_regions = σ.read .pma_regions ∧ ClintStep s s' (clintOf σ) (clintOf σ') := by
   have hd' := hd
   rw [← hag.word] at hd'
   obtain ⟨hop, hf7, hf3, hrd, hrs1, hrs2⟩ := decode_rtype hd' hb

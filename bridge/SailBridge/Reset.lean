@@ -432,10 +432,10 @@ theorem reset_agree {s : safecc.Rv.State} {σ : SState} (hcr : ReservationIdle) 
     (hregs : RegsAgree s σ) (hpc : (σ.read .pc_reset_address).toNat = s.pc)
     (hmem : ∀ a, (σ.mem a).toNat = (s.mem a).toNat)
     (hcl : clintOf σ = c0.run s.events.reverse) :
-    ∃ σ', run (reset ()) σ = .ok ((), σ') ∧ MConfig σ' ∧ Agree c0 s σ' ∧
+    ∃ σ', run (reset ()) σ = .ok ((), σ') ∧ MConfig σ' ∧ AgreeDev c0 s σ' ∧
       σ'.read .pma_regions = σ.read .pma_regions := by
   obtain ⟨σ', hr, hc, hpc', hx, hm, hR, hcl'⟩ := run_reset σ hcr hp
-  refine ⟨σ', hr, hc, ⟨fun i => ?_, ?_, fun a => ?_, hcl'.trans hcl⟩, hR⟩
+  refine ⟨σ', hr, hc, ⟨⟨fun i => ?_, ?_, fun a => ?_⟩, hcl'.trans hcl⟩, hR⟩
   · rw [hx]; exact hregs i
   · rw [hpc']; exact hpc
   · rw [hm]; exact hmem a
@@ -451,7 +451,7 @@ theorem reset_frun_agree {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
     (hcl : clintOf σ = c0.run s.events.reverse)
     (hcode : CodeOk cfg (σ.read .pma_regions)) (hok : RunOk c0 cfg (σ.read .pma_regions) n s)
     (hrun : safecc.Rv.frun cfg n s = .ok s') :
-    ∃ σ1 σ', run (reset ()) σ = .ok ((), σ1) ∧ sailRun cfg.halt n σ1 = .ok σ' ∧ Agree c0 s' σ' ∧ MConfig σ' := by
+    ∃ σ1 σ', run (reset ()) σ = .ok ((), σ1) ∧ sailRun cfg.halt n σ1 = .ok σ' ∧ AgreeDev c0 s' σ' ∧ MConfig σ' := by
   obtain ⟨σ1, hr, hc, hag, hR⟩ := reset_agree hcr hp hregs hpc hmem hcl
   obtain ⟨σ', hrun', hag', hc', -⟩ := frun_agree hX _ (hR ▸ hcode) n hag hc hR (hR ▸ hok) hrun
   exact ⟨σ1, σ', hr, hrun', hag', hc'⟩
@@ -473,8 +473,8 @@ theorem reset_frun_agree_main {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) {lo 
     (hvac : ∀ a, a < lo ∨ hi ≤ a → cfg.vacant a = true)
     (hrom : ∀ a, a % 4 = 0 → cfg.rom a = true → lo ≤ a ∧ a + 4 ≤ hi)
     (hrun : safecc.Rv.frun cfg n s = .ok s') :
-    ∃ σ1 σ', run (reset ()) σ = .ok ((), σ1) ∧ sailRun cfg.halt n σ1 = .ok σ' ∧ Agree c0 s' σ' ∧ MConfig σ' :=
+    ∃ σ1 σ', run (reset ()) σ = .ok ((), σ1) ∧ sailRun cfg.halt n σ1 = .ok σ' ∧ AgreeDev c0 s' σ' ∧ MConfig σ' :=
   reset_frun_agree hX n hcr hp hregs hpc hmem hcl (codeOk_of_main hmain hlo hrom)
-    (RunOk.of_memOk hX (memOk_of_main hmain hlo hhi hdev hvac) n s) hrun
+    (RunOk.of_memOk hX (memOk_of_main hmain hlo hhi hdev.at_ hvac) hdev.input n s) hrun
 
 end SailBridge

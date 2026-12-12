@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import SailBridge.Interp
 import safecc.C.Interp
+import safecc.Rv.Exec
 
 /-!
 # The CLINT as a device of safecc's platforms
@@ -19,12 +20,17 @@ hart 0:
 - `Clint.run c0 evs` is the state after the events `evs` from the state
   `c0`, and `Clint.input c0` the read function of a platform whose device
   starts in `c0`;
-- `IsClint c0 pf` says that the platform `pf` has this device and no
-  other.
+- `ClintDev pf` says that the platform `pf` has this device's region and
+  accesses and no other, `IsClint c0 pf` also that its reads return the
+  registers' values, from the state `c0`;
+- `ClintStep` relates the CLINT before and after a step of the machine:
+  it changes as the step's device events say.
 
 The model's clock (`tick_clock`) advances `mtime` between steps, outside
-`try_step`. The bridge's run is `try_step` iterated, so `mtime` changes
-here only when the program writes it.
+`try_step`. `SailBridge.Run` iterates `try_step` alone, so `mtime` changes
+there only when the program writes it, and the platform's input is the
+CLINT's (`IsClint`). `SailBridge.Clock` runs the model's loop with its
+ticks; the input then differs from step to step.
 -/
 
 set_option autoImplicit false
@@ -136,6 +142,9 @@ theorem write_mtime_hi (c : Clint) (v : Nat) :
 theorem run_snoc (c : Clint) (evs : List Event) (e : Event) : c.run (evs ++ [e]) = (c.run evs).step e := by
   simp [run]
 
+theorem run_append (c : Clint) (evs evs' : List Event) : c.run (evs ++ evs') = (c.run evs).run evs' := by
+  simp [run]
+
 /-- An accepted access lies in the CLINT's region and has 4 or 8 bytes. -/
 theorem accepts_iff {a n : Nat} : accepts a n = true ↔
     (((a = msipAt ∨ a = mtimecmpAt) ∨ a = mtimeAt) ∧ (n = 4 ∨ n = 8)) ∨
@@ -176,7 +185,24 @@ structure IsClint (c0 : Clint) (pf : Platform) : Prop where
   accepts : pf.accepts = Clint.accepts
   input : pf.input = Clint.input c0
 
+/-- The platform has the model's CLINT as its only device region, and
+accepts the accesses the CLINT does; what its reads return is left open. -/
+structure ClintDev (pf : Platform) : Prop where
+  devices : pf.devices = [(clintBase, clintSize)]
+  accepts : pf.accepts = Clint.accepts
+
+/-- A device access of such a platform is one the CLINT accepts. -/
+theorem ClintDev.inDevice {pf : Platform} (h : ClintDev pf) (a n : Nat) :
+    inDevice pf a n = Clint.accepts a n := by
+  cases hacc : Clint.accepts a n with
+  | false => simp [safecc.C.Interp.inDevice, h.accepts, hacc]
+  | true =>
+    obtain ⟨h1, h2, -⟩ := Clint.accepts_in hacc
+    simp [safecc.C.Interp.inDevice, h.devices, h.accepts, hacc, h1, h2]
+
 namespace IsClint
+
+theorem dev {c0 : Clint} {pf : Platform} (h : IsClint c0 pf) : ClintDev pf := ⟨h.devices, h.accepts⟩
 
 variable {c0 : Clint} {pf : Platform}
 
@@ -229,6 +255,21 @@ theorem deviceBits (h : IsClint c0 pf) (evs : List Event) {a n : Nat} (hacc : Cl
   rw [e, Int.emod_eq_of_lt (Int.natCast_nonneg _) (Int.ofNat_lt.mpr hlt), Int.toNat_natCast]
 
 end IsClint
+
+/-- What a step of safecc's machine from `s` to `s'` does to the CLINT:
+`c'` is `c` after the device events the step added. -/
+def ClintStep (s s' : safecc.Rv.State) (c c' : Clint) : Prop :=
+  ∃ es, s'.events = es ++ s.events ∧ c' = c.run es.reverse
+
+/-- A step that adds no event leaves the CLINT as it is. -/
+theorem ClintStep.same {s s' : safecc.Rv.State} {c c' : Clint} (he : s'.events = s.events) (hc : c' = c) :
+    ClintStep s s' c c' := ⟨[], he, hc⟩
+
+/-- A step keeps the CLINT as the machine's events leave it from `c0`. -/
+theorem ClintStep.run {s s' : safecc.Rv.State} {c c' c0 : Clint} (h : ClintStep s s' c c')
+    (hc : c = c0.run s.events.reverse) : c' = c0.run s'.events.reverse := by
+  obtain ⟨es, he, hc'⟩ := h
+  rw [hc', hc, he, List.reverse_append, Clint.run_append]
 
 /-- The platform `pf` with the CLINT as its device, its registers `c0` at
 the start. -/

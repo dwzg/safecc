@@ -33,7 +33,6 @@ namespace SailBridge
 
 open Sail Sail.ArchSem LeanRV64D LeanRV64D.Functions
 
-variable {c0 : Clint}
 
 /-- With `misa.M` set, the `M` extension is enabled. -/
 theorem run_ext_M (σ : SState) (h : _get_Misa_M (σ.read .misa) = 1#1) :
@@ -267,14 +266,14 @@ word safecc decodes as `.op`, from states that agree, the model's
 configuration holds again. -/
 theorem try_step_op {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
     {s s' : safecc.Rv.State} {σ : SState} {o : safecc.Rv.ROp} {rd rs1 rs2 : safecc.Rv.Reg}
-    {reg : PMA_Region} (hag : Agree c0 s σ) (hc : MConfig σ)
+    {reg : PMA_Region} (hag : Agree s σ) (hc : MConfig σ)
     (hd : safecc.Rv.decode 64 (safecc.C.Mem.leValue (s.read s.pc 4)) = some (.op o rd rs1 rs2))
     (hs : safecc.Rv.fstep cfg s = .ok s')
     (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (σ.read .PC)) 4 = some reg)
     (hx : reg.attributes.executable = true)
     (hlo : 201326624 ≤ s.pc) :
-    ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree c0 s' σ' ∧ MConfig σ' ∧
-      σ'.read .pma_regions = σ.read .pma_regions := by
+    ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree s' σ' ∧ MConfig σ' ∧
+      σ'.read .pma_regions = σ.read .pma_regions ∧ ClintStep s s' (clintOf σ) (clintOf σ') := by
   have hd' := hd
   rw [← hag.word] at hd'
   obtain ⟨hop, hof, hrd, hrs1, hrs2⟩ := decode_op hd'

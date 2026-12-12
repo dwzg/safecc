@@ -164,6 +164,16 @@ structure Ctx (B : Type) where
   funcs : List (AllocId × Fun B)
   mainName : Ident
 
+/-- The platform with the input `I` in place of its own: other devices'
+answers, on the same hardware. What a volatile read of a device register
+returns is unknown to the implementation (§6.7.3p7). -/
+def Platform.withInput (pf : Platform) (I : List Event → Nat → Nat → Int) : Platform :=
+  { pf with input := I }
+
+/-- The context with the input `I` in place of its platform's. -/
+def Ctx.withInput {B : Type} (ctx : Ctx B) (I : List Event → Nat → Nat → Int) : Ctx B :=
+  { ctx with platform := ctx.platform.withInput I }
+
 /-- Local variables in scope. -/
 abbrev Env := List (Ident × Pointer)
 

@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Rv.Exec
+import safecc.Rv.Timed
 
 /-!
 # The RISC-V machine model
@@ -103,5 +104,45 @@ def dev : Platform where
   | .ok s => s.events.reverse == [.vread 0x10000000 1 44, .vwrite 0x10000001 1 44,
       .vread 0x10000000 1 2] && s.get 10 == 44 && s.get 11 == 2
   | _ => false)
+
+/-! ## A device that changes with time
+
+The machine that fetches from memory, with an input for each step
+(`trun`): the device's register reads the number of the step, as a clock
+would. `oracle` is one input under which `frun` takes the same steps
+(`frun_oracle`). -/
+
+/-- A machine with the code `is` in read-only memory from 0x1000 and the
+device `dev`. -/
+def timedCfg (is : List Instr) : Config where
+  xlen := 64
+  code _ := none
+  platform := dev
+  halt := 0x2000
+  rom a := decide (0x1000 ≤ a ∧ a < 0x1000 + 4 * is.length)
+
+def timedStart (is : List Instr) : State :=
+  { pc := 0x1000, regs := fun r => if r = 1 then 0x2000 else 0, events := []
+    mem := fun a => (is[(a - 0x1000) / 4]?.map (·.bytes.getD ((a - 0x1000) % 4) 0)).getD 0 }
+
+/-- The input at step `k`: every register reads `k`. -/
+def stepClock : Nat → Input := fun k _ _ _ => k
+
+def twoReads (gap : List Instr) : List Instr :=
+  [.lui 5 0x10000, .load .lbu 10 5 0] ++ gap ++ [.load .lbu 11 5 0, .jalr 0 1 0]
+
+def readsOf (r : Except Fault State) : Option (Nat × Nat) :=
+  match r with
+  | .ok s => some (s.get 10, s.get 11)
+  | .error _ => none
+
+-- The reads are at steps 1 and 2, or 1 and 3 with an instruction between.
+#guard readsOf (trun (timedCfg (twoReads [])) stepClock 0 100 (timedStart (twoReads []))) = some (1, 2)
+#guard readsOf (trun (timedCfg (twoReads [.opimm .addi 0 0 0])) stepClock 0 100
+  (timedStart (twoReads [.opimm .addi 0 0 0]))) = some (1, 3)
+-- One input gives the same run.
+#guard (let is := twoReads [.opimm .addi 0 0 0]
+  let I := oracle (timedCfg is) stepClock 0 100 (timedStart is)
+  readsOf (frun ((timedCfg is).withInput I) 100 (timedStart is)) = some (1, 3))
 
 end RvTests

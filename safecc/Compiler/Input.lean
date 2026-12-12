@@ -1,0 +1,164 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.Compiler.Pipeline
+import safecc.Rv.Timed
+
+/-!
+# The compiler's theorem for devices that change with time
+
+The compiler's theorem (`toRv_correct`) is stated for a platform, whose
+input answers the reads of device registers as a function of the device
+events so far. Two facts make it a statement about devices whose answers
+depend on time as well, such as a clock:
+- the compiled code does not depend on the platform's input
+  (`linkProgram_withInput`): start-up and linking never consult it, so one
+  executable serves every input. What a volatile read returns is unknown
+  to the implementation (C17 §6.7.3p7);
+- a run of the machine in which every step has its own input is the run
+  of the machine with one input (`Rv.frun_oracle`).
+
+`toRv_timed` and `toRv_start_timed` join them: if the C program is safe
+for every input, then the machine with a device that changes with time
+runs as the machine of some platform input does, and for that input the
+conclusions of `toRv_correct` hold. So the run with the clock is free of
+faults, and what the machine does is what the C program does when its
+device reads return what the clock returned.
+-/
+
+namespace safecc.Compiler.Pipeline
+
+open safecc.C safecc.C.Interp safecc.Compiler
+
+/-- Start-up does not consult the platform's input. -/
+theorem startup_withInput (dm : DataModel) (xlen : Nat) (cs : List CompositeDef) (gs : List GlobalVar)
+    (fs : List Ident) (pf : Platform) (I : List Event → Nat → Nat → Int) :
+    startup dm xlen cs gs fs (pf.withInput I) = startup dm xlen cs gs fs pf := rfl
+
+/-- Start-up with another input: the same memory and pointer to `main`,
+and the context with that input. -/
+theorem startProgram_withInput {B : Type} {t : safecc.Target} {prog : Prog B} {pf : Platform}
+    {ctx : Ctx B} {m : Mem} {p : Pointer} (I : List Event → Nat → Nat → Int)
+    (h : startProgram t prog pf = .ok (ctx, m, p)) :
+    startProgram t prog (pf.withInput I) = .ok (ctx.withInput I, m, p) := by
+  have e : startProgram t prog (pf.withInput I) =
+      (startProgram t prog pf).map fun r => (r.1.withInput I, r.2.1, r.2.2) := by
+    simp only [startProgram, initProgram, startup_withInput, bind, Except.bind]
+    cases startup t.dataModel t.xlen prog.composites prog.globals (prog.funs.map (·.name)) pf with
+    | error e => rfl
+    | ok r =>
+      show (match List.lookup prog.main r.funPtrs with | some mp => _ | x => _) =
+        Except.map _ (match List.lookup prog.main r.funPtrs with | some mp => _ | x => _)
+      cases List.lookup prog.main r.funPtrs <;> rfl
+  rw [e, h]
+  rfl
+
+/-- **The compiled code does not depend on the platform's input.**
+Linking for the platform with another input succeeds with the same memory
+and the same code. -/
+theorem linkProgram_withInput {t : safecc.Target} {prog : Stk.Program} {top B TB H : Nat} {pf : Platform}
+    {ctx : Ctx Stk.Graph} {m : Mem} {p : Pointer} {c : Emit.Linked} (I : List Event → Nat → Nat → Int)
+    (h : Emit.linkProgram t prog top B TB pf H = .ok (ctx, m, p, c)) :
+    Emit.linkProgram t prog top B TB (pf.withInput I) H = .ok (ctx.withInput I, m, p, c) := by
+  obtain ⟨hc, hst, hf, hlk, hsp, hH4, hHlt⟩ := EmitProof.linkProgram_ok h
+  have hst' : startProgram t prog (Stk.stackPlatform (pf.withInput I) top) = .ok (ctx.withInput I, m, p) :=
+    startProgram_withInput (pf := Stk.stackPlatform pf top) I hst
+  have hc' : Emit.check t prog B (pf.withInput I).frame = .ok () := hc
+  have hf' : Emit.funsClear (ctx.withInput I) m top (Placement.sp top m.slots) = true := hf
+  have hlk' : Emit.link t (ctx.withInput I) (fun id => m.slots[id]?.map (·.base)) TB H = .ok c := hlk
+  have hfl : (pf.withInput I).floor = pf.floor := rfl
+  unfold Emit.linkProgram
+  simp only [bind, Except.bind, pure, Except.pure, hc', hst', hf', hlk', hfl, Bool.not_true,
+    Bool.false_eq_true, ↓reduceIte]
+  have h1 : ¬ Placement.sp top m.slots < max 4096 pf.floor := by omega
+  have h2 : (H % 4 != 0 || decide (max 4096 pf.floor ≤ H)) = false := by
+    simp only [Bool.or_eq_false_iff, bne_eq_false_iff_eq, decide_eq_false_iff_not]
+    omega
+  simp only [h1, h2, ↓reduceIte, Bool.false_eq_true]
+
+/-- **Passes 1 to 10, for a device that changes with time.** Under the
+hypotheses of `toRv_correct`, with the C program safe for every input of
+the platform: let step `k` of the machine take its device reads from
+`J k`. Then there is an input `I` such that the `n` steps of that run are
+those of the machine whose platform has the input `I`, and the conclusions
+of `toRv_correct` hold for that platform. -/
+theorem toRv_timed {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
+    {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB TB : Nat}
+    {ctx : Ctx safecc.C.Stmt} {m : Mem} {p : Pointer} {ctx' : Ctx Stk.Graph} {m' : Mem}
+    {p' : Pointer} {c : Emit.Linked} {V : Nat → Bool} {H : Nat} (ht : t ∈ safecc.Target.all)
+    (hsup : Select.supported t (toCfgReg prog) = true)
+    (habi : toAbi t prog = .ok prog') (hstk : Stack.trProg t prog' = .ok prog'')
+    (hagg : Agg.trProg t prog'' = .ok progA) (hfr : Frame.trProg t progA = .ok progF)
+    (hl : Emit.linkProgram t progF top B TB pf H = .ok (ctx', m', p', c))
+    (hpf : pf.frame = Frame.sizes t progA) (hfb : top + Frame.bufEnd progA ≤ FB)
+    (hbuf : top + B ≤ FB) (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
+    (hdev : ∀ d ∈ pf.devices, FB + 2 * pf.frameRoom ≤ d.1 ∨ d.1 + d.2 ≤ max 4096 pf.floor)
+    (htb : FB + 2 * pf.frameRoom ≤ TB)
+    (hram : ∀ a, max 4096 pf.floor ≤ a → a < FB + 2 * pf.frameRoom → V a = false)
+    (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p))
+    (hsafe : ∀ I, (cLTS (ctx.withInput I)).Safe (.call mainType (.ptr p) [] [], m))
+    (J : Nat → Rv.Input) (n : Nat) :
+    ∃ I : Rv.Input,
+      let r0 := Emit.initState m' c top FB p'.addr
+      let L := Rv.flts (c.cfg t (ctx'.withInput I) V)
+      Rv.trun (c.cfg t ctx' V) J 0 n r0 = Rv.frun (c.cfg t (ctx'.withInput I) V) n r0 ∧
+      L.Safe r0 ∧
+      (∀ v tr, L.Terminates r0 v tr ↔
+        ∃ tr0, (cLTS (ctx.withInput I)).Terminates (.call mainType (.ptr p) [] [], m) v tr0 ∧
+          deviceEvents pf tr0 = tr) ∧
+      ((cLTS (ctx.withInput I)).Diverges (.call mainType (.ptr p) [] [], m) ↔ L.Diverges r0) ∧
+      (∀ tr, L.Observes r0 tr ↔
+        ∃ tr0, (cLTS (ctx.withInput I)).Observes (.call mainType (.ptr p) [] [], m) tr0 ∧
+          tr <+: deviceEvents pf tr0) := by
+  generalize hI : Rv.oracle (c.cfg t ctx' V) J 0 n (Emit.initState m' c top FB p'.addr) = I
+  refine ⟨I, ?_, ?_⟩
+  · rw [← hI]
+    exact (Rv.frun_oracle (cfg := c.cfg t ctx' V) J n 0 _).symm
+  · exact toRv_correct (pf := pf.withInput I) (ctx := ctx.withInput I) (ctx' := ctx'.withInput I) ht hsup
+      habi hstk hagg hfr (linkProgram_withInput I hl) hpf hfb hbuf hfit hdev htb hram
+      (startProgram_withInput (pf := Stk.stackPlatform pf top) I h) (hsafe I)
+
+/-- **Passes 1 to 10 with the start-up code, for a device that changes
+with time**: `toRv_timed` for the machine that starts at the start-up
+code, under the hypotheses of `toRv_start_correct`. -/
+theorem toRv_start_timed {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
+    {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB TB : Nat}
+    {ctx : Ctx safecc.C.Stmt} {m : Mem} {p : Pointer} {ctx' : Ctx Stk.Graph} {m' : Mem}
+    {p' : Pointer} {c : Emit.Linked} {V : Nat → Bool} {H : Nat} {is : List Rv.Instr}
+    (ht : t ∈ safecc.Target.all)
+    (hsup : Select.supported t (toCfgReg prog) = true)
+    (habi : toAbi t prog = .ok prog') (hstk : Stack.trProg t prog' = .ok prog'')
+    (hagg : Agg.trProg t prog'' = .ok progA) (hfr : Frame.trProg t progA = .ok progF)
+    (hl : Emit.linkProgram t progF top B TB pf H = .ok (ctx', m', p', c))
+    (hpf : pf.frame = Frame.sizes t progA) (hfb : top + Frame.bufEnd progA ≤ FB)
+    (hbuf : top + B ≤ FB) (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
+    (hdev : ∀ d ∈ pf.devices, FB + 2 * pf.frameRoom ≤ d.1 ∨ d.1 + d.2 ≤ max 4096 pf.floor)
+    (htb : FB + 2 * pf.frameRoom ≤ TB)
+    (hram : ∀ a, max 4096 pf.floor ≤ a → a < FB + 2 * pf.frameRoom → V a = false)
+    (his : is = Emit.startOf t m' top FB p'.addr) (hlen : 4 * is.length ≤ H)
+    (hval : ∀ i ∈ is, i.valid t.xlen = true)
+    (hvac : ∀ a, H - 4 * is.length ≤ a → a < H → V a = true)
+    (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p))
+    (hsafe : ∀ I, (cLTS (ctx.withInput I)).Safe (.call mainType (.ptr p) [] [], m))
+    {s : Rv.State} (hpc : s.pc = H - 4 * is.length) (hev : s.events = [])
+    (hmem : ∀ a, V a = false → s.mem a = (Emit.initState m' c top FB p'.addr).mem a)
+    (hcode : Rv.Loaded (c.startCfg t ctx' is V) s)
+    (J : Nat → Rv.Input) (n : Nat) :
+    ∃ I : Rv.Input,
+      let L := Rv.flts (c.startCfg t (ctx'.withInput I) is V)
+      Rv.trun (c.startCfg t ctx' is V) J 0 n s = Rv.frun (c.startCfg t (ctx'.withInput I) is V) n s ∧
+      L.Safe s ∧
+      (∀ v tr, L.Terminates s v tr ↔
+        ∃ tr0, (cLTS (ctx.withInput I)).Terminates (.call mainType (.ptr p) [] [], m) v tr0 ∧
+          deviceEvents pf tr0 = tr) ∧
+      ((cLTS (ctx.withInput I)).Diverges (.call mainType (.ptr p) [] [], m) ↔ L.Diverges s) ∧
+      (∀ tr, L.Observes s tr ↔
+        ∃ tr0, (cLTS (ctx.withInput I)).Observes (.call mainType (.ptr p) [] [], m) tr0 ∧
+          tr <+: deviceEvents pf tr0) := by
+  generalize hI : Rv.oracle (c.startCfg t ctx' is V) J 0 n s = I
+  refine ⟨I, ?_, ?_⟩
+  · rw [← hI]
+    exact (Rv.frun_oracle (cfg := c.startCfg t ctx' is V) J n 0 _).symm
+  · exact toRv_start_correct (pf := pf.withInput I) (ctx := ctx.withInput I) (ctx' := ctx'.withInput I) ht
+      hsup habi hstk hagg hfr (linkProgram_withInput I hl) hpf hfb hbuf hfit hdev htb hram his hlen hval
+      hvac (startProgram_withInput (pf := Stk.stackPlatform pf top) I h) (hsafe I) hpc hev hmem hcode
+
+end safecc.Compiler.Pipeline

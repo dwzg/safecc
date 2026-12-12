@@ -450,6 +450,15 @@ code behaves as the smaller one from a state they share, and the proofs,
 were written for this project.
 - **Added:** 2026-12-12.
 
+## Devices that change with time (`safecc/Rv/Timed.lean`, `safecc/Compiler/Input.lean`)
+
+A volatile object may be modified in ways unknown to the implementation
+(C17 §6.7.3p7), so what a device read returns is a parameter of the
+semantics (`Platform.input`). The run with an input for each step, the
+single input that gives the same run (`frun_oracle`) and the statement of
+the compiler's theorem for every input were designed for this project.
+- **Added:** 2026-12-12.
+
 ## Lexing: translation phases 1 to 3 (`safecc/Front/Regex.lean`, `safecc/Front/Lex.lean`)
 
 Trigraphs, line splicing and the end-of-file rule follow C17 §5.1.1.2 and
@@ -494,5 +503,7 @@ generated code's interfaces and the RISC-V Unprivileged ISA.
 The CLINT (`SailBridge.Clint`, `SailBridge.Dev`) is stated from the
 model's `clint_load` and `clint_store` and its platform constants (the
 base address, the size and the offsets of `msip`, `mtimecmp` and
-`mtime`).
+`mtime`). The clock (`SailBridge.Clock`) follows the model's `loop` and
+`clint_tick_clock`; the oracle for a run whose steps have inputs of
+their own (`safecc/Rv/Timed.lean`) was designed for this project.
 - **Added:** 2026-12-12.

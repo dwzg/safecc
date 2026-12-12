@@ -29,14 +29,15 @@ device regions, or its device is the model's CLINT. In the second case
 the program's volatile accesses to the CLINT's registers are loads and
 stores of the model's CLINT, the values the machine reads are the
 registers' values, and at the end the registers hold what the machine's
-events leave (`Agree.clint`). From reset, the CLINT's state at the start
+events leave (`AgreeDev.clint`). From reset, the CLINT's state at the start
 is the one before the reset (`clintOf σ`).
 
 The assumptions that remain are:
 - the platform's devices are none or the CLINT (`DevicesOk`), below the
   program's memory; the model's clock does not tick between the steps
   (`sailRun` steps `try_step` alone), so `mtime` changes only when the
-  program writes it;
+  program writes it (`SailBridge.Clock` has the theorems with the clock
+  ticking);
 - before the reset, the model's state satisfies `PreReset`, and the
   reservation extern leaves the state alone (`ReservationIdle`).
 -/
@@ -56,10 +57,18 @@ theorem DevicesOk.stack {c0 : Clint} {pf : Platform} {R : List PMA_Region} (h : 
   | none h0 => exact .none h0
   | clint hcl hat => exact .clint ⟨hcl.devices, hcl.accepts, hcl.input⟩ hat
 
-/-- The devices the bridge covers end below any floor above the model's
-devices: the compiler's theorem asks that they do not meet the program's
-memory. -/
-theorem DevicesOk.below {c0 : Clint} {pf : Platform} {R : List PMA_Region} (h : DevicesOk c0 pf R)
+/-- The device regions of the platform with the stack placement are the
+platform's. -/
+theorem DevicesAt.stack {pf : Platform} {R : List PMA_Region} (h : DevicesAt pf R)
+    (top : Nat) : DevicesAt (Stk.stackPlatform pf top) R := by
+  cases h with
+  | none h0 => exact .none h0
+  | clint hcl hat => exact .clint ⟨hcl.devices, hcl.accepts⟩ hat
+
+/-- The device regions the bridge covers end below any floor above the
+model's devices: the compiler's theorem asks that they do not meet the
+program's memory. -/
+theorem DevicesAt.below {pf : Platform} {R : List PMA_Region} (h : DevicesAt pf R)
     (x : Nat) {fl : Nat} (hfl : 201326624 ≤ fl) : ∀ d ∈ pf.devices, x ≤ d.1 ∨ d.1 + d.2 ≤ fl := by
   cases h with
   | none h0 => simp [h0]
@@ -72,6 +81,10 @@ theorem DevicesOk.below {c0 : Clint} {pf : Platform} {R : List PMA_Region} (h : 
     right
     show clintBase + clintSize ≤ fl
     omega
+
+theorem DevicesOk.below {c0 : Clint} {pf : Platform} {R : List PMA_Region} (h : DevicesOk c0 pf R)
+    (x : Nat) {fl : Nat} (hfl : 201326624 ≤ fl) : ∀ d ∈ pf.devices, x ≤ d.1 ∨ d.1 + d.2 ≤ fl :=
+  h.at_.below x hfl
 
 /-- The vacant addresses of a machine whose memory is `[lo, hi)`. -/
 def outside (lo hi : Nat) : Nat → Bool := fun a => decide (a < lo) || decide (hi ≤ a)
@@ -105,9 +118,9 @@ theorem compiled_agree {t : Target} {prog : Program} {prog' : Sel.Program}
     (htext : TB + 4 * c.text.length ≤ hi) (hhi' : hi ≤ 2 ^ 64)
     (hmain : MainAt (σ.read .pma_regions) lo hi)
     -- the model starts as the machine
-    (hag : Agree c0 (Emit.initState m' c top FB p'.addr) σ) (hc : MConfig σ) (n : Nat) :
+    (hag : AgreeDev c0 (Emit.initState m' c top FB p'.addr) σ) (hc : MConfig σ) (n : Nat) :
     ∃ s' σ', safecc.Rv.frun (c.cfg t ctx' (outside lo hi)) n (Emit.initState m' c top FB p'.addr) =
-        .ok s' ∧ sailRun H n σ = .ok σ' ∧ Agree c0 s' σ' ∧ MConfig σ' := by
+        .ok s' ∧ sailRun H n σ = .ok σ' ∧ AgreeDev c0 s' σ' ∧ MConfig σ' := by
   have hram : ∀ a, max 4096 pf.floor ≤ a → a < FB + 2 * pf.frameRoom → outside lo hi a = false := by
     intro a h1 h2
     simp only [outside, Bool.or_eq_false_iff, decide_eq_false_iff_not]
@@ -205,7 +218,7 @@ theorem compiled_reset_agree {t : Target} {prog : Program} {prog' : Sel.Program}
     (n : Nat) :
     ∃ s' σ1 σ', safecc.Rv.frun (c.startCfg t ctx' is (outside (max 4096 pf.floor) E)) n
         (ofSail σ) = .ok s' ∧
-      run (reset ()) σ = .ok ((), σ1) ∧ sailRun H n σ1 = .ok σ' ∧ Agree (clintOf σ) s' σ' ∧
+      run (reset ()) σ = .ok ((), σ1) ∧ sailRun H n σ1 = .ok σ' ∧ AgreeDev (clintOf σ) s' σ' ∧
         MConfig σ' := by
   obtain ⟨-, hst, -, -, -, hH4, hHlt⟩ := EmitProof.linkProgram_ok hl
   have hH : c.halt = H := EmitProof.linkProgram_halt hl
@@ -315,7 +328,7 @@ theorem compiled_elf_agree {t : Target} {prog : Program} {prog' : Sel.Program}
     (n : Nat) :
     ∃ s' σ1 σ', safecc.Rv.frun (c.startCfg t ctx' (Emit.startOf t m' top FB p'.addr)
         (outside (max 4096 pf.floor) (TB + 4 * c.text.length))) n (ofSail σ) = .ok s' ∧
-      run (reset ()) σ = .ok ((), σ1) ∧ sailRun H n σ1 = .ok σ' ∧ Agree (clintOf σ) s' σ' ∧
+      run (reset ()) σ = .ok ((), σ1) ∧ sailRun H n σ1 = .ok σ' ∧ AgreeDev (clintOf σ) s' σ' ∧
         MConfig σ' := by
   obtain ⟨img', hp', hi'⟩ := Emit.elfFile_spec hf
   rw [himg] at hp'

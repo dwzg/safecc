@@ -843,6 +843,20 @@ output has been built with our toolchain; see `06-sail-bridge.md`.
       `elf_correct`). `toRv_elf_correct` is the theorem from the C
       program to the machine loaded from the file `Emit.elfFile`
       writes.
+    - *Devices that change with time* (`safecc.Compiler.Input`,
+      `safecc.Rv.Timed`).
+      - The compiler does not look at the platform's input oracle: the
+        linked program for the platform with another oracle is the
+        same code and memory (`linkProgram_withInput`,
+        `startProgram_withInput`).
+      - `Rv.trun` runs the machine with an oracle for each step;
+        `Rv.frun_oracle` gives one oracle under which `frun` takes the
+        same steps.
+      - `toRv_timed`, `toRv_start_timed`: for a C program that is safe
+        for every oracle, and any oracles `J` for the steps, there is
+        one oracle `I` such that the machine with `I` runs `n` steps as
+        `trun` with `J` does and behaves as the C program with `I`.
+        The Sail bridge uses it for the model's clock.
     - *The exit code* follows the start-up code, where the machine
       halts: it passes `a0` to Linux's `exit`. It is outside the proved
       machine, which has no `ecall`.

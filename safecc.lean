@@ -18,6 +18,7 @@ import safecc.Rv.Print
 import safecc.Rv.Encode
 import safecc.Rv.Fetch
 import safecc.Rv.Start
+import safecc.Rv.Timed
 import safecc.Rv.Elf
 import safecc.Compiler.Source
 import safecc.Compiler.Flat
@@ -28,6 +29,7 @@ import safecc.Compiler.CfgGen
 import safecc.Compiler.CfgSpec
 import safecc.Compiler.CfgProof
 import safecc.Compiler.Pipeline
+import safecc.Compiler.Input
 import safecc.Compiler.Sel
 import safecc.Compiler.Select
 import safecc.Compiler.SelSim

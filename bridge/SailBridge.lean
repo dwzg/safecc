@@ -28,6 +28,7 @@ import SailBridge.Map
 import SailBridge.Ends
 import SailBridge.Reset
 import SailBridge.Compiled
+import SailBridge.Clock
 
 /-!
 # The Sail bridge
@@ -339,8 +340,12 @@ namespace SailBridge
 #assert_std_axioms SState.setX_clint
 #assert_std_axioms events_set
 #assert_std_axioms run_execute_load_of
-#assert_std_axioms Agree.vread
-#assert_std_axioms ExecIn.vread
+#assert_std_axioms Clint.run_append
+#assert_std_axioms ClintDev.inDevice
+#assert_std_axioms IsClint.dev
+#assert_std_axioms ClintStep.same
+#assert_std_axioms ClintStep.run
+#assert_std_axioms ExecOut.fall_set_read
 #assert_std_axioms try_step_load_dev
 #assert_std_axioms run_execute_store_of
 #assert_std_axioms ExecOut.store_dev
@@ -353,5 +358,23 @@ namespace SailBridge
 #assert_std_axioms ofSail_regs
 #assert_std_axioms compiled_reset_agree
 #assert_std_axioms compiled_elf_agree
+#assert_std_axioms DevicesOk.at_
+#assert_std_axioms DevicesOk.input
+#assert_std_axioms DevicesAt.stack
+#assert_std_axioms DevicesAt.below
+#assert_std_axioms exec_of_fstep
+#assert_std_axioms DataOk.of_memOk
+#assert_std_axioms run_try_step_wait
+#assert_std_axioms run_tick_clock
+#assert_std_axioms SState.tick_getX
+#assert_std_axioms SState.tick_mem
+#assert_std_axioms SState.tick_PC
+#assert_std_axioms SState.tick_pma
+#assert_std_axioms SState.tick_clint
+#assert_std_axioms MConfig.tick
+#assert_std_axioms Agree.tick
+#assert_std_axioms trun_agree
+#assert_std_axioms compiled_reset_clock
+#assert_std_axioms compiled_elf_clock
 
 end SailBridge

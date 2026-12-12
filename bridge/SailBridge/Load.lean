@@ -31,7 +31,6 @@ namespace SailBridge
 
 open Sail Sail.ArchSem LeanRV64D LeanRV64D.Functions
 
-variable {c0 : Clint}
 
 /-- The model's `LOAD`, given what `vmem_read` returns (`hvm`): `rd`
 becomes the extended bytes. -/
@@ -149,7 +148,7 @@ readable RAM above the model's devices that permits misaligned loads,
 outside safecc's device regions. -/
 theorem try_step_load {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
     {s s' : safecc.Rv.State} {σ : SState} {o : safecc.Rv.LdOp} {rd rs1 : safecc.Rv.Reg} {off : Int}
-    {reg dreg : PMA_Region} (hag : Agree c0 s σ) (hc : MConfig σ)
+    {reg dreg : PMA_Region} (hag : Agree s σ) (hc : MConfig σ)
     (hd : safecc.Rv.decode 64 (safecc.C.Mem.leValue (s.read s.pc 4)) = some (.load o rd rs1 off))
     (hs : safecc.Rv.fstep cfg s = .ok s')
     (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (σ.read .PC)) 4 = some reg)
@@ -162,8 +161,8 @@ theorem try_step_load {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
     (hmis : dreg.attributes.misaligned_exceptions.load_store = none)
     (hdwrap : safecc.Rv.trunc 64 (s.get rs1 + off) + o.bytes ≤ 2 ^ 64)
     (hdlo : 201326624 ≤ safecc.Rv.trunc 64 (s.get rs1 + off)) :
-    ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree c0 s' σ' ∧ MConfig σ' ∧
-      σ'.read .pma_regions = σ.read .pma_regions := by
+    ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree s' σ' ∧ MConfig σ' ∧
+      σ'.read .pma_regions = σ.read .pma_regions ∧ ClintStep s s' (clintOf σ) (clintOf σ') := by
   have hd' := hd
   rw [← hag.word] at hd'
   obtain ⟨hop, hf3, hrd, hrs1, himm⟩ := decode_load hd'
@@ -204,45 +203,46 @@ theorem try_step_load {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
   rw [hv] at this
   exact this
 
-/-- A device read adds an event that leaves the CLINT as it is: the
-states still agree. -/
-theorem Agree.vread {s : safecc.Rv.State} {σ : SState} (hag : Agree c0 s σ) (a n : Nat) (x : Int) :
-    Agree c0 { s with events := .vread a n x :: s.events } σ :=
-  ⟨hag.regs, hag.pc, hag.mem, by
-    show clintOf σ = c0.run (.vread a n x :: s.events).reverse
-    rw [List.reverse_cons, Clint.run_snoc, ← hag.clint]; rfl⟩
+/-- Falling through to the next instruction after a device read whose
+value `v` is written to `rd`: the event leaves the CLINT as it is. -/
+theorem ExecOut.fall_set_read {s : safecc.Rv.State} {σ σ0 : SState} (hag : Agree s σ) (hin : ExecIn s σ σ0)
+    (rd : safecc.Rv.Reg) (v : BitVec 64) (a n : Nat) (x : Int) :
+    ExecOut s { ({ s with events := .vread a n x :: s.events } : safecc.Rv.State).set rd v.toNat with
+        pc := safecc.Rv.trunc 64 (s.pc + 4) } σ (σ0.setX rd.val v) := by
+  have h := ExecOut.fall_set (s := { s with events := .vread a n x :: s.events }) (σ := σ) (σ0 := σ0)
+    ⟨hag.regs, hag.pc, hag.mem⟩ ⟨hin.conf, hin.regs, hin.pc, hin.al, hin.next, hin.mem, hin.pma, hin.clint⟩
+    rd v
+  refine ⟨h.conf, h.regs, h.next, h.mem, h.pma, ⟨[.vread a n x], ?_, ?_⟩⟩
+  · show (safecc.Rv.State.set _ rd v.toNat).events = _
+    rw [events_set]; rfl
+  · rw [SState.setX_clint]; exact hin.clint
 
-/-- A device read's event does not change the state an instruction
-executes in. -/
-theorem ExecIn.vread {s : safecc.Rv.State} {σ σ0 : SState} (hin : ExecIn s σ σ0) (a n : Nat) (x : Int) :
-    ExecIn { s with events := .vread a n x :: s.events } σ σ0 :=
-  ⟨hin.conf, hin.regs, hin.pc, hin.al, hin.next, hin.mem, hin.pma, hin.clint⟩
-
-/-- **The step agrees** for a load from the CLINT: an access the CLINT
-accepts (`IsClint`, so `inDevice` holds of it), in a readable PMA
-region. safecc's machine takes the value from the platform's input,
-which for the CLINT is the register's value after the events so far, and
-records a read event; the model reads the register. -/
+/-- **The step agrees** for a load from the CLINT: a device access of
+safecc's platform that the CLINT accepts, in a readable PMA region, when
+the platform's input answers this read with the value of the model's
+register (`hbits`). safecc's machine takes that value and records a read
+event; the model reads the register. -/
 theorem try_step_load_dev {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
     {s s' : safecc.Rv.State} {σ : SState} {o : safecc.Rv.LdOp} {rd rs1 : safecc.Rv.Reg} {off : Int}
-    {reg dreg : PMA_Region} (hag : Agree c0 s σ) (hc : MConfig σ)
+    {reg dreg : PMA_Region} (hag : Agree s σ) (hc : MConfig σ)
     (hd : safecc.Rv.decode 64 (safecc.C.Mem.leValue (s.read s.pc 4)) = some (.load o rd rs1 off))
     (hs : safecc.Rv.fstep cfg s = .ok s')
     (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (σ.read .PC)) 4 = some reg)
     (hx : reg.attributes.executable = true)
     (hlo : 201326624 ≤ s.pc)
-    (hcl : IsClint c0 cfg.platform)
     (hdev : safecc.C.Interp.inDevice cfg.platform (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes = true)
+    (hacc : Clint.accepts (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes = true)
+    (hbits : safecc.C.Interp.deviceBits cfg.platform s.events.reverse
+      (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes =
+      (clintOf σ).read (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes)
     (hdpma : matching_pma_region (σ.read .pma_regions)
       (.Physaddr (BitVec.ofNat 64 (safecc.Rv.trunc 64 (s.get rs1 + off)))) o.bytes = some dreg)
     (hr : dreg.attributes.readable = true) :
-    ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree c0 s' σ' ∧ MConfig σ' ∧
-      σ'.read .pma_regions = σ.read .pma_regions := by
+    ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree s' σ' ∧ MConfig σ' ∧
+      σ'.read .pma_regions = σ.read .pma_regions ∧ ClintStep s s' (clintOf σ) (clintOf σ') := by
   have hd' := hd
   rw [← hag.word] at hd'
   obtain ⟨hop, hf3, hrd, hrs1, himm⟩ := decode_load hd'
-  have hacc : Clint.accepts (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes = true := by
-    rw [← hcl.inDevice]; exact hdev
   have hlt : safecc.Rv.trunc 64 (s.get rs1 + off) < 2 ^ 64 := by
     simp only [safecc.Rv.trunc]; omega
   have hbytes : ((o.bytes : Int)).toNat = o.bytes := rfl
@@ -251,7 +251,7 @@ theorem try_step_load_dev {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat
       run (vmem_read (.Regidx (Sail.BitVec.extractLsb (σ.readMem (σ.read .PC).toNat 4) 19 15))
         (sign_extend (m := 64) (Sail.BitVec.extractLsb (σ.readMem (σ.read .PC).toNat 4) 31 20)) o.bytes
         (.Load .Data) false false false) σ0 = .ok (.Ok d, σ0) ∧
-      d.toNat = (c0.run s.events.reverse).read (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes := by
+      d.toNat = (clintOf σ).read (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes := by
     intro σ0 hin
     have ha : σ0.getX (Sail.BitVec.extractLsb (σ.readMem (σ.read .PC).toNat 4) 19 15).toNat +
         sign_extend (m := 64) (Sail.BitVec.extractLsb (σ.readMem (σ.read .PC).toNat 4) 31 20) =
@@ -264,22 +264,22 @@ theorem try_step_load_dev {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat
       hin.conf (by rw [ha, hin.pma]; exact hdpma) hr
       (by rw [ha, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt]; exact hacc)
     refine ⟨d, hd, ?_⟩
-    rw [hv, ha, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt, hin.clint, hag.clint]
+    rw [hv, ha, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt, hin.clint]
   refine try_step_exec hX n hag hc hd hs hpma hx hlo _
     (fun σ0 => σ0.setX rd.val (BitVec.ofNat 64 (o.extend 64
-      ((c0.run s.events.reverse).read (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes))))
+      ((clintOf σ).read (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes))))
     (fun σ0 _ => run_decode_load _ σ0 o hop hf3) (fun σ0 hin hex => ?_)
   obtain ⟨d, hdr, hv⟩ := hvm σ0 hin
   have hex' := run_execute_load_of (Sail.BitVec.extractLsb (σ.readMem (σ.read .PC).toNat 4) 31 20)
     (Sail.BitVec.extractLsb (σ.readMem (σ.read .PC).toNat 4) 19 15)
     (Sail.BitVec.extractLsb (σ.readMem (σ.read .PC).toNat 4) 11 7) (!o.signed) (o.bytes : Int) σ0 d
     (by cases o <;> simp [safecc.Rv.LdOp.bytes]) hdr
-  have hlt' : o.extend 64 ((c0.run s.events.reverse).read (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes) <
+  have hlt' : o.extend 64 ((clintOf σ).read (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes) <
       2 ^ 64 := by
     rw [← hv, ← extend_value_toNat o _ rfl d]
     exact (extend_value (!o.signed) d).isLt
   have hval : extend_value (!o.signed) d = BitVec.ofNat 64 (o.extend 64
-      ((c0.run s.events.reverse).read (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes)) := by
+      ((clintOf σ).read (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes)) := by
     apply BitVec.eq_of_toNat_eq
     rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt', ← hv, extend_value_toNat o _ rfl d]
   rw [hrd, hval] at hex'
@@ -287,11 +287,11 @@ theorem try_step_load_dev {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat
   simp only [safecc.Rv.exec, hX, safecc.Rv.loadBytes, safecc.Rv.vacantAccess, hdev, Bool.not_true,
     Bool.false_and, Bool.false_eq_true, ↓reduceIte, Except.ok.injEq] at hex
   subst hex
-  rw [hcl.deviceBits _ hacc]
-  have := ExecOut.fall_set (hag.vread (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes
-      ((c0.run s.events.reverse).read (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes))
-    (hin.vread _ _ _) rd (BitVec.ofNat 64 (o.extend 64
-      ((c0.run s.events.reverse).read (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes)))
+  rw [hbits]
+  have := ExecOut.fall_set_read hag hin rd (BitVec.ofNat 64 (o.extend 64
+      ((clintOf σ).read (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes)))
+    (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes
+    ((clintOf σ).read (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes)
   rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt'] at this
   exact this
 

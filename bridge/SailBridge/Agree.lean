@@ -21,9 +21,14 @@ two cases:
   devices that permits misaligned accesses, and the access does not wrap
   around the address space. The address need not be aligned to the
   width;
-- the CLINT (`DevOk`): safecc's platform has the CLINT as its device
-  (`IsClint`), the access is one the CLINT accepts, and the PMA region
-  that holds it is readable (load) or writable (store).
+- the CLINT (`DevOk`): the access is a device access of safecc's
+  platform that the CLINT accepts, and the PMA region that holds it is
+  readable (load) or writable (store). For a load, the platform's input
+  answers the read with the value of the model's register.
+
+The conclusion says what the step does to the CLINT's registers
+(`ClintStep`): they are those before the step after the device events
+the step added.
 
 The other instructions need none.
 -/
@@ -34,7 +39,6 @@ namespace SailBridge
 
 open Sail Sail.ArchSem LeanRV64D LeanRV64D.Functions
 
-variable {c0 : Clint}
 
 /-- An access of `n` bytes at `a` that the step theorems cover: outside
 safecc's device regions, not wrapping around the address space, above the
@@ -48,25 +52,27 @@ def AccessOk (cfg : safecc.Rv.Config) (R : List PMA_Region) (attr : PMA → Bool
     a + n ≤ 2 ^ 64 ∧ 201326624 ≤ a
 
 /-- An access of `n` bytes at `a` to the CLINT that the step theorems
-cover: safecc's platform has the CLINT as its only device, with the
-registers `c0` at the start (`IsClint`); the access is a device access of
-the platform, so one the CLINT accepts; and it lies in a region of the PMA
-regions `R` that has the attribute `attr`. -/
-def DevOk (c0 : Clint) (cfg : safecc.Rv.Config) (R : List PMA_Region) (attr : PMA → Bool) (a n : Nat) : Prop :=
-  IsClint c0 cfg.platform ∧ safecc.C.Interp.inDevice cfg.platform a n = true ∧
+cover: it is a device access of safecc's platform, one the CLINT accepts,
+and it lies in a region of the PMA regions `R` that has the attribute
+`attr`. -/
+def DevOk (cfg : safecc.Rv.Config) (R : List PMA_Region) (attr : PMA → Bool) (a n : Nat) : Prop :=
+  safecc.C.Interp.inDevice cfg.platform a n = true ∧ Clint.accepts a n = true ∧
     ∃ reg, matching_pma_region R (.Physaddr (BitVec.ofNat 64 a)) n = some reg ∧ attr reg.attributes = true
 
 /-- What the step theorems assume of the address of a load or a store:
 memory (`AccessOk`) or the CLINT (`DevOk`); nothing for another
-instruction. -/
-def DataOk (c0 : Clint) (cfg : safecc.Rv.Config) (R : List PMA_Region) (s : safecc.Rv.State) :
+instruction. For a load from the CLINT, whose registers are `c`, the
+platform's input answers the read with the register's value. -/
+def DataOk (c : Clint) (cfg : safecc.Rv.Config) (R : List PMA_Region) (s : safecc.Rv.State) :
     safecc.Rv.Instr → Prop
   | .load o _ rs1 off =>
     AccessOk cfg R (·.readable) (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes ∨
-      DevOk c0 cfg R (·.readable) (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes
+      (DevOk cfg R (·.readable) (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes ∧
+        safecc.C.Interp.deviceBits cfg.platform s.events.reverse (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes =
+          c.read (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes)
   | .store o rs1 _ off =>
     AccessOk cfg R (·.writable) (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes ∨
-      DevOk c0 cfg R (·.writable) (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes
+      DevOk cfg R (·.writable) (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes
   | _ => True
 
 /-- **The step agrees, for every instruction.** From states that agree
@@ -76,18 +82,20 @@ memory above the model's devices: if safecc decodes the word at `pc` as
 one the theorems cover (`DataOk`: memory, or a register of the CLINT),
 then the Sail model's `try_step`
 returns `false` (the hart is not waiting) in a state that agrees with
-`s'`, the configuration holds again, and the PMA regions are unchanged. -/
+`s'`, the configuration holds again, the PMA regions are unchanged, and
+the CLINT's registers are those before the step after the device events
+the step added (`ClintStep`). -/
 theorem try_step_agree {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
     {s s' : safecc.Rv.State} {σ : SState} {i : safecc.Rv.Instr}
-    {reg : PMA_Region} (hag : Agree c0 s σ) (hc : MConfig σ)
+    {reg : PMA_Region} (hag : Agree s σ) (hc : MConfig σ)
     (hd : safecc.Rv.decode 64 (safecc.C.Mem.leValue (s.read s.pc 4)) = some i)
     (hs : safecc.Rv.fstep cfg s = .ok s')
     (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (σ.read .PC)) 4 = some reg)
     (hx : reg.attributes.executable = true)
     (hlo : 201326624 ≤ s.pc)
-    (hdata : DataOk c0 cfg (σ.read .pma_regions) s i) :
-    ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree c0 s' σ' ∧ MConfig σ' ∧
-      σ'.read .pma_regions = σ.read .pma_regions := by
+    (hdata : DataOk (clintOf σ) cfg (σ.read .pma_regions) s i) :
+    ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree s' σ' ∧ MConfig σ' ∧
+      σ'.read .pma_regions = σ.read .pma_regions ∧ ClintStep s s' (clintOf σ) (clintOf σ') := by
   cases i with
   | lui rd imm => exact try_step_lui hX n hag hc hd hs hpma hx hlo
   | auipc rd imm => exact try_step_auipc hX n hag hc hd hs hpma hx hlo
@@ -95,13 +103,13 @@ theorem try_step_agree {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
   | jalr rd rs1 off => exact try_step_jalr hX n hag hc hd hs hpma hx hlo
   | branch o rs1 rs2 off => exact try_step_branch hX n hag hc hd hs hpma hx hlo
   | load o rd rs1 off =>
-    rcases hdata with ⟨hdev, ⟨dreg, hdpma, hr, hmis⟩, hwrap, hdlo⟩ | ⟨hcl, hdev, dreg, hdpma, hr⟩
+    rcases hdata with ⟨hdev, ⟨dreg, hdpma, hr, hmis⟩, hwrap, hdlo⟩ | ⟨⟨hdev, hacc, dreg, hdpma, hr⟩, hbits⟩
     · exact try_step_load hX n hag hc hd hs hpma hx hlo hdev hdpma hr hmis hwrap hdlo
-    · exact try_step_load_dev hX n hag hc hd hs hpma hx hlo hcl hdev hdpma hr
+    · exact try_step_load_dev hX n hag hc hd hs hpma hx hlo hdev hacc hbits hdpma hr
   | store o rs1 rs2 off =>
-    rcases hdata with ⟨hdev, ⟨dreg, hdpma, hr, hmis⟩, hwrap, hdlo⟩ | ⟨hcl, hdev, dreg, hdpma, hr⟩
+    rcases hdata with ⟨hdev, ⟨dreg, hdpma, hr, hmis⟩, hwrap, hdlo⟩ | ⟨hdev, hacc, dreg, hdpma, hr⟩
     · exact try_step_store hX n hag hc hd hs hpma hx hlo hdev hdpma hr hmis hwrap hdlo
-    · exact try_step_store_dev hX n hag hc hd hs hpma hx hlo hcl hdev hdpma hr
+    · exact try_step_store_dev hX n hag hc hd hs hpma hx hlo hdev hacc hdpma hr
   | opimm o rd rs1 imm =>
     by_cases hsh : o = .slli ∨ o = .srli ∨ o = .srai
     · exact try_step_shift hX n hag hc hd hsh hs hpma hx hlo

@@ -25,8 +25,8 @@ This module is independent of the instruction:
   state `σ.pre pc v b` and the step ends in the state `SState.post` of
   the result;
 - `Agree`: a safecc state and a model state agree (integer registers,
-  program counter, memory, and the CLINT's registers as the device events
-  left them); `fstep_decoded`, `readMem_toNat_4` and
+  program counter, memory); a step theorem also says how the CLINT's
+  registers change (`ClintStep`); `fstep_decoded`, `readMem_toNat_4` and
   `addInt_4_toNat` relate safecc's `fstep` to the model's fetch and
   program counter.
 
@@ -338,16 +338,11 @@ theorem run_try_step_retire (n : Nat) (σ : SState) (pc : BitVec 64) (reg : PMA_
     · simp only [reduceReadWrite, hwt2]
 
 /-- A safecc state (at `XLEN` 64) and a model state agree: the integer
-registers, the program counter and the memory are the same, and the
-model's CLINT registers are those the machine's device events leave from
-the state `c0` (`Clint.run`). -/
-structure Agree (c0 : Clint) (s : safecc.Rv.State) (σ : SState) : Prop where
+registers, the program counter and the memory are the same. -/
+structure Agree (s : safecc.Rv.State) (σ : SState) : Prop where
   regs : RegsAgree s σ
   pc : (σ.read .PC).toNat = s.pc
   mem : ∀ a, (σ.mem a).toNat = (s.mem a).toNat
-  clint : clintOf σ = c0.run s.events.reverse
-
-variable {c0 : Clint}
 
 /-- Writing an integer register keeps the events. -/
 theorem events_set (s : safecc.Rv.State) (rd : safecc.Rv.Reg) (v : Nat) : (s.set rd v).events = s.events := by
@@ -382,7 +377,7 @@ theorem readMem_toNat_4 {s : safecc.Rv.State} {σ : SState} (h : ∀ a, (σ.mem 
 
 /-- From states that agree, the word the model fetches at its `PC` is the
 one safecc decodes. -/
-theorem Agree.word {s : safecc.Rv.State} {σ : SState} (h : Agree c0 s σ) :
+theorem Agree.word {s : safecc.Rv.State} {σ : SState} (h : Agree s σ) :
     (σ.readMem (σ.read .PC).toNat 4).toNat = safecc.C.Mem.leValue (s.read s.pc 4) := by
   rw [readMem_toNat_4 h.mem, h.pc]
 
@@ -434,13 +429,14 @@ the word at `pc` as `i`, which writes `v` to `rd` and goes to `pc + 4`
 (`hi`), and the model decodes it as `instr` (`hdec`), which writes
 `val σ0` to register `k` (`hexec`), and these writes keep the integer
 registers in agreement (`hreg`). Then, from states that agree, the
-model's `try_step` and safecc's `fstep` reach states that agree, and the
-model's configuration holds again. The code is in executable memory
-(`hpma`, `hx`) above the model's devices (`hlo`; below are the CLINT and
-the signature device). -/
+model's `try_step` and safecc's `fstep` reach states that agree, the
+model's configuration holds again, and the CLINT's registers are as they
+were (`ClintStep`). The code is in executable memory (`hpma`, `hx`) above
+the model's devices (`hlo`; below are the CLINT and the signature
+device). -/
 theorem try_step_setX {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
     {s s' : safecc.Rv.State} {σ : SState} {i : safecc.Rv.Instr} {reg : PMA_Region}
-    (hag : Agree c0 s σ) (hc : MConfig σ)
+    (hag : Agree s σ) (hc : MConfig σ)
     (hd : safecc.Rv.decode 64 (safecc.C.Mem.leValue (s.read s.pc 4)) = some i)
     (hs : safecc.Rv.fstep cfg s = .ok s')
     (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (σ.read .PC)) 4 = some reg)
@@ -454,8 +450,8 @@ theorem try_step_setX {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
     (hexec : ∀ σ0, run (execute instr) σ0 = .ok (RETIRE_SUCCESS, σ0.setX k (val σ0)))
     (hreg : ∀ σ0, RegsAgree s σ0 → σ0.read .PC = σ.read .PC →
       RegsAgree (s.set rd v) (σ0.setX k (val σ0))) :
-    ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree c0 s' σ' ∧ MConfig σ' ∧
-      σ'.read .pma_regions = σ.read .pma_regions := by
+    ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree s' σ' ∧ MConfig σ' ∧
+      σ'.read .pma_regions = σ.read .pma_regions ∧ ClintStep s s' (clintOf σ) (clintOf σ') := by
   obtain ⟨hal, hs⟩ := fstep_decoded hX hd hs
   obtain rfl := hi _ hs
   have hlow := decode_low hd
@@ -465,7 +461,7 @@ theorem try_step_setX {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
     apply BitVec.eq_of_toNat_eq; rw [sail_extract_toNat]; simp; omega
   obtain ⟨vm, b, hrun⟩ := run_try_step_retire n σ _ reg _ _ hc rfl hpma hx hal hlo hrvc hdec
     (fun vm b => hexec _) (fun vm b => (hc.pre _ vm b).setX _ _)
-  refine ⟨_, hrun, ⟨?_, ?_, ?_, ?_⟩, (hc.pre _ vm b).setX _ _ |>.post, ?_⟩
+  refine ⟨_, hrun, ⟨?_, ?_, ?_⟩, (hc.pre _ vm b).setX _ _ |>.post, ?_, ?_⟩
   · intro j
     rw [SState.post_getX]
     exact hreg _ (hag.regs.pre (σ.read .PC) vm b) rfl j
@@ -476,11 +472,12 @@ theorem try_step_setX {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
     rw [SState.post_mem, mem_setX, SState.pre_mem, hag.mem]
     simp only [safecc.Rv.State.set]
     split <;> rfl
-  · rw [SState.post_clint, SState.setX_clint, SState.pre_clint, hag.clint]
-    show _ = c0.run (s.set rd v).events.reverse
-    rw [events_set]
   · rw [SState.post_read_pma_regions]
     simp only [reduceReadSetX, SState.pre_read_pma_regions]
+  · refine ClintStep.same ?_ ?_
+    · show (s.set rd v).events = s.events
+      rw [events_set]
+    · rw [SState.post_clint, SState.setX_clint, SState.pre_clint]
 
 /-- The state an instruction executes in, during a step from `σ`: the
 configuration holds, the integer registers agree with `s`, `PC` is still
@@ -497,27 +494,29 @@ structure ExecIn (s : safecc.Rv.State) (σ σ0 : SState) : Prop where
   clint : clintOf σ0 = clintOf σ
 
 /-- What executing an instruction must establish for the step to agree
-with safecc's state `s'`: the configuration, the integer registers,
-`nextPC` (which the step moves to `PC`), memory, the PMA regions and the
-CLINT's registers. -/
-structure ExecOut (c0 : Clint) (s' : safecc.Rv.State) (σ τ : SState) : Prop where
+with safecc's state `s'`, reached from `s`: the configuration, the integer
+registers, `nextPC` (which the step moves to `PC`), memory, the PMA
+regions, and the CLINT's registers after the device events the step added
+(`ClintStep`). -/
+structure ExecOut (s s' : safecc.Rv.State) (σ τ : SState) : Prop where
   conf : MConfig τ
   regs : RegsAgree s' τ
   next : (τ.read .nextPC).toNat = s'.pc
   mem : ∀ a, (τ.mem a).toNat = (s'.mem a).toNat
   pma : τ.read .pma_regions = σ.read .pma_regions
-  clint : clintOf τ = c0.run s'.events.reverse
+  clint : ClintStep s s' (clintOf σ) (clintOf τ)
 
 /-- **A step, given what the instruction does.** Suppose safecc decodes
 the word at `pc` as `i` and the model as `instr` (`hdec`), and that in a
 state the instruction may execute in (`ExecIn`), where safecc's `exec`
 gives `s'`, the model's `execute` retires in a state `E σ0` that
 agrees with `s'` (`hexec`, `ExecOut`). Then, from states that agree, the
-model's `try_step` and safecc's `fstep` reach states that agree, and the
-model's configuration holds again. -/
+model's `try_step` and safecc's `fstep` reach states that agree, the
+model's configuration holds again, and the CLINT's registers are those
+before the step after the device events it added (`ClintStep`). -/
 theorem try_step_exec {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
     {s s' : safecc.Rv.State} {σ : SState} {i : safecc.Rv.Instr} {reg : PMA_Region}
-    (hag : Agree c0 s σ) (hc : MConfig σ)
+    (hag : Agree s σ) (hc : MConfig σ)
     (hd : safecc.Rv.decode 64 (safecc.C.Mem.leValue (s.read s.pc 4)) = some i)
     (hs : safecc.Rv.fstep cfg s = .ok s')
     (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (σ.read .PC)) 4 = some reg)
@@ -527,9 +526,9 @@ theorem try_step_exec {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
     (hdec : ∀ σ0, MConfig σ0 →
       run (ext_decode (σ.readMem (σ.read .PC).toNat 4)) σ0 = .ok (instr, σ0))
     (hexec : ∀ σ0, ExecIn s σ σ0 → safecc.Rv.exec cfg s i = .ok s' →
-      run (execute instr) σ0 = .ok (RETIRE_SUCCESS, E σ0) ∧ ExecOut c0 s' σ (E σ0)) :
-    ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree c0 s' σ' ∧ MConfig σ' ∧
-      σ'.read .pma_regions = σ.read .pma_regions := by
+      run (execute instr) σ0 = .ok (RETIRE_SUCCESS, E σ0) ∧ ExecOut s s' σ (E σ0)) :
+    ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree s' σ' ∧ MConfig σ' ∧
+      σ'.read .pma_regions = σ.read .pma_regions ∧ ClintStep s s' (clintOf σ) (clintOf σ') := by
   obtain ⟨hal, hs⟩ := fstep_decoded hX hd hs
   have hlow := decode_low hd
   rw [← hag.word] at hlow
@@ -542,12 +541,12 @@ theorem try_step_exec {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
     (fun vm b => E (σ.pre (σ.read .PC) vm b)) hc rfl hpma hx hal hlo hrvc hdec
     (fun vm b => (hexec _ (hin vm b) hs).1) (fun vm b => (hexec _ (hin vm b) hs).2.conf)
   have ho := (hexec _ (hin vm b) hs).2
-  refine ⟨_, hrun, ⟨?_, ?_, ?_, ?_⟩, ho.conf.post, ?_⟩
+  refine ⟨_, hrun, ⟨?_, ?_, ?_⟩, ho.conf.post, ?_, ?_⟩
   · intro j; rw [SState.post_getX]; exact ho.regs j
   · rw [SState.post_read_PC]; exact ho.next
   · intro a; rw [SState.post_mem]; exact ho.mem a
-  · rw [SState.post_clint]; exact ho.clint
   · rw [SState.post_read_pma_regions]; exact ho.pma
+  · rw [SState.post_clint]; exact ho.clint
 
 
 /-- Writing `nextPC` keeps the configuration. -/
@@ -557,27 +556,28 @@ theorem MConfig.write_nextPC {σ : SState} (h : MConfig σ) (v : BitVec 64) :
 
 /-- Falling through to the next instruction, with the registers and
 memory as before. -/
-theorem ExecOut.fall {s : safecc.Rv.State} {σ σ0 : SState} (hag : Agree c0 s σ) (hin : ExecIn s σ σ0) :
-    ExecOut c0 { s with pc := safecc.Rv.trunc 64 (s.pc + 4) } σ σ0 :=
+theorem ExecOut.fall {s : safecc.Rv.State} {σ σ0 : SState} (hag : Agree s σ) (hin : ExecIn s σ σ0) :
+    ExecOut s { s with pc := safecc.Rv.trunc 64 (s.pc + 4) } σ σ0 :=
   ⟨hin.conf, hin.regs, by rw [hin.next, addInt_4_toNat, hag.pc], fun a => by rw [hin.mem]; exact hag.mem a,
-    hin.pma, hin.clint.trans hag.clint⟩
+    hin.pma, .same rfl hin.clint⟩
 
 /-- Jumping to `tgt`. -/
-theorem ExecOut.jump {s : safecc.Rv.State} {σ σ0 : SState} (hag : Agree c0 s σ) (hin : ExecIn s σ σ0)
-    (tgt : BitVec 64) : ExecOut c0 { s with pc := tgt.toNat } σ (σ0.write .nextPC tgt) :=
+theorem ExecOut.jump {s : safecc.Rv.State} {σ σ0 : SState} (hag : Agree s σ) (hin : ExecIn s σ σ0)
+    (tgt : BitVec 64) : ExecOut s { s with pc := tgt.toNat } σ (σ0.write .nextPC tgt) :=
   ⟨hin.conf.write_nextPC tgt, hin.regs, rfl, fun a => by rw [← hag.mem a, ← hin.mem]; rfl, hin.pma,
-    hin.clint.trans hag.clint⟩
+    .same rfl hin.clint⟩
 
 /-- Jumping to `tgt` and writing the address of the next instruction to `rd`. -/
-theorem ExecOut.jump_link {s : safecc.Rv.State} {σ σ0 : SState} (hag : Agree c0 s σ)
+theorem ExecOut.jump_link {s : safecc.Rv.State} {σ σ0 : SState} (hag : Agree s σ)
     (hin : ExecIn s σ σ0) (rd : safecc.Rv.Reg) (tgt : BitVec 64) :
-    ExecOut c0 { s.set rd (safecc.Rv.trunc 64 (s.pc + 4)) with pc := tgt.toNat } σ
+    ExecOut s { s.set rd (safecc.Rv.trunc 64 (s.pc + 4)) with pc := tgt.toNat } σ
       ((σ0.write .nextPC tgt).setX rd.val (σ0.read .nextPC)) := by
   refine ⟨(hin.conf.write_nextPC tgt).setX _ _, ?_, ?_, ?_, ?_, ?_⟩
   rotate_right
-  · rw [SState.setX_clint]
-    show clintOf σ0 = c0.run (s.set rd _).events.reverse
-    rw [events_set, hin.clint, hag.clint]
+  · refine .same ?_ ?_
+    · show (s.set rd _).events = s.events
+      rw [events_set]
+    · rw [SState.setX_clint]; exact hin.clint
   · have h : RegsAgree s (σ0.write .nextPC tgt) := hin.regs
     have hv : (σ0.read .nextPC).toNat = safecc.Rv.trunc 64 (s.pc + 4) := by
       rw [hin.next, addInt_4_toNat, hag.pc]
@@ -594,14 +594,15 @@ theorem ExecOut.jump_link {s : safecc.Rv.State} {σ σ0 : SState} (hag : Agree c
   · simp only [reduceReadSetX]; exact hin.pma
 
 /-- Falling through to the next instruction after writing `v` to `rd`. -/
-theorem ExecOut.fall_set {s : safecc.Rv.State} {σ σ0 : SState} (hag : Agree c0 s σ) (hin : ExecIn s σ σ0)
+theorem ExecOut.fall_set {s : safecc.Rv.State} {σ σ0 : SState} (hag : Agree s σ) (hin : ExecIn s σ σ0)
     (rd : safecc.Rv.Reg) (v : BitVec 64) :
-    ExecOut c0 { s.set rd v.toNat with pc := safecc.Rv.trunc 64 (s.pc + 4) } σ (σ0.setX rd.val v) := by
+    ExecOut s { s.set rd v.toNat with pc := safecc.Rv.trunc 64 (s.pc + 4) } σ (σ0.setX rd.val v) := by
   refine ⟨hin.conf.setX _ _, hin.regs.set rd v, ?_, ?_, ?_, ?_⟩
   rotate_right
-  · rw [SState.setX_clint]
-    show clintOf σ0 = c0.run (s.set rd _).events.reverse
-    rw [events_set, hin.clint, hag.clint]
+  · refine .same ?_ ?_
+    · show (s.set rd _).events = s.events
+      rw [events_set]
+    · rw [SState.setX_clint]; exact hin.clint
   · simp only [reduceReadSetX]; rw [hin.next, addInt_4_toNat, hag.pc]
   · intro a
     rw [mem_setX]
@@ -638,11 +639,11 @@ theorem MConfig.writeMem {σ : SState} (h : MConfig σ) (a n : Nat) (v : BitVec 
 
 /-- Falling through to the next instruction after writing the bytes of
 `w` at `a`. -/
-theorem ExecOut.store {s : safecc.Rv.State} {σ σ0 : SState} (hag : Agree c0 s σ) (hin : ExecIn s σ σ0)
+theorem ExecOut.store {s : safecc.Rv.State} {σ σ0 : SState} (hag : Agree s σ) (hin : ExecIn s σ σ0)
     (a n : Nat) (w : BitVec (8 * n)) :
-    ExecOut c0 { s.write a (safecc.C.Mem.leBytes n w.toNat) with pc := safecc.Rv.trunc 64 (s.pc + 4) } σ
+    ExecOut s { s.write a (safecc.C.Mem.leBytes n w.toNat) with pc := safecc.Rv.trunc 64 (s.pc + 4) } σ
       (σ0.writeMem a n w) := by
-  refine ⟨hin.conf.writeMem _ _ _, fun i => hin.regs i, ?_, ?_, hin.pma, hin.clint.trans hag.clint⟩
+  refine ⟨hin.conf.writeMem _ _ _, fun i => hin.regs i, ?_, ?_, hin.pma, .same rfl hin.clint⟩
   · show (σ0.read .nextPC).toNat = _
     rw [hin.next, addInt_4_toNat, hag.pc]
   · intro x

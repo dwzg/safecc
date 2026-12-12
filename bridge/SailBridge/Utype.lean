@@ -28,7 +28,6 @@ namespace SailBridge
 
 open Sail Sail.ArchSem LeanRV64D LeanRV64D.Functions
 
-variable {c0 : Clint}
 
 /-- The value the model's `UTYPE` instruction writes. -/
 def uopValue (op : uop) (imm : BitVec 20) (pc : BitVec 64) : BitVec 64 :=
@@ -122,14 +121,14 @@ theorem decode_utype {w : BitVec 32} {rd : safecc.Rv.Reg} {imm : Int} (op : uop)
 /-- **The step agrees** for `lui` (`try_step_setX`). -/
 theorem try_step_lui {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
     {s s' : safecc.Rv.State} {σ : SState} {rd : safecc.Rv.Reg} {imm : Int}
-    {reg : PMA_Region} (hag : Agree c0 s σ) (hc : MConfig σ)
+    {reg : PMA_Region} (hag : Agree s σ) (hc : MConfig σ)
     (hd : safecc.Rv.decode 64 (safecc.C.Mem.leValue (s.read s.pc 4)) = some (.lui rd imm))
     (hs : safecc.Rv.fstep cfg s = .ok s')
     (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (σ.read .PC)) 4 = some reg)
     (hx : reg.attributes.executable = true)
     (hlo : 201326624 ≤ s.pc) :
-    ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree c0 s' σ' ∧ MConfig σ' ∧
-      σ'.read .pma_regions = σ.read .pma_regions := by
+    ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree s' σ' ∧ MConfig σ' ∧
+      σ'.read .pma_regions = σ.read .pma_regions ∧ ClintStep s s' (clintOf σ) (clintOf σ') := by
   have hd' := hd
   rw [← hag.word] at hd'
   obtain ⟨hop, hrd, himm⟩ := decode_utype .LUI hd'
@@ -148,14 +147,14 @@ theorem try_step_lui {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
 /-- **The step agrees** for `auipc` (`try_step_setX`). -/
 theorem try_step_auipc {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
     {s s' : safecc.Rv.State} {σ : SState} {rd : safecc.Rv.Reg} {imm : Int}
-    {reg : PMA_Region} (hag : Agree c0 s σ) (hc : MConfig σ)
+    {reg : PMA_Region} (hag : Agree s σ) (hc : MConfig σ)
     (hd : safecc.Rv.decode 64 (safecc.C.Mem.leValue (s.read s.pc 4)) = some (.auipc rd imm))
     (hs : safecc.Rv.fstep cfg s = .ok s')
     (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (σ.read .PC)) 4 = some reg)
     (hx : reg.attributes.executable = true)
     (hlo : 201326624 ≤ s.pc) :
-    ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree c0 s' σ' ∧ MConfig σ' ∧
-      σ'.read .pma_regions = σ.read .pma_regions := by
+    ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree s' σ' ∧ MConfig σ' ∧
+      σ'.read .pma_regions = σ.read .pma_regions ∧ ClintStep s s' (clintOf σ) (clintOf σ') := by
   have hd' := hd
   rw [← hag.word] at hd'
   obtain ⟨hop, hrd, himm⟩ := decode_utype .AUIPC hd'

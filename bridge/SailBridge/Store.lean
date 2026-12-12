@@ -28,7 +28,6 @@ namespace SailBridge
 
 open Sail Sail.ArchSem LeanRV64D LeanRV64D.Functions
 
-variable {c0 : Clint}
 
 /-- The model's `STORE`, given the state `T w` that `vmem_write` of the
 bytes `w` leaves (`hvm`): the low bytes of `rs2` are written. -/
@@ -129,7 +128,7 @@ safecc's device regions. safecc's `fstep` succeeds only when no byte is
 read-only. -/
 theorem try_step_store {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
     {s s' : safecc.Rv.State} {σ : SState} {o : safecc.Rv.StOp} {rs1 rs2 : safecc.Rv.Reg} {off : Int}
-    {reg dreg : PMA_Region} (hag : Agree c0 s σ) (hc : MConfig σ)
+    {reg dreg : PMA_Region} (hag : Agree s σ) (hc : MConfig σ)
     (hd : safecc.Rv.decode 64 (safecc.C.Mem.leValue (s.read s.pc 4)) = some (.store o rs1 rs2 off))
     (hs : safecc.Rv.fstep cfg s = .ok s')
     (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (σ.read .PC)) 4 = some reg)
@@ -142,8 +141,8 @@ theorem try_step_store {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
     (hmis : dreg.attributes.misaligned_exceptions.load_store = none)
     (hdwrap : safecc.Rv.trunc 64 (s.get rs1 + off) + o.bytes ≤ 2 ^ 64)
     (hdlo : 201326624 ≤ safecc.Rv.trunc 64 (s.get rs1 + off)) :
-    ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree c0 s' σ' ∧ MConfig σ' ∧
-      σ'.read .pma_regions = σ.read .pma_regions := by
+    ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree s' σ' ∧ MConfig σ' ∧
+      σ'.read .pma_regions = σ.read .pma_regions ∧ ClintStep s s' (clintOf σ) (clintOf σ') := by
   have hd' := hd
   rw [← hag.word] at hd'
   obtain ⟨hop, hf3, hrs1, hrs2, himm⟩ := decode_store hd'
@@ -187,50 +186,47 @@ theorem try_step_store {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
 
 /-- Falling through to the next instruction after a write to the CLINT:
 the machine records the event, the model changes the register. -/
-theorem ExecOut.store_dev {s : safecc.Rv.State} {σ σ0 : SState} (hag : Agree c0 s σ) (hin : ExecIn s σ σ0)
+theorem ExecOut.store_dev {s : safecc.Rv.State} {σ σ0 : SState} (hag : Agree s σ) (hin : ExecIn s σ σ0)
     (a n v : Nat) :
-    ExecOut c0 { s with events := .vwrite a n ((v % 2 ^ (8 * n) : Nat) : Int) :: s.events,
+    ExecOut s { s with events := .vwrite a n ((v % 2 ^ (8 * n) : Nat) : Int) :: s.events,
                         pc := safecc.Rv.trunc 64 (s.pc + 4) } σ
       (σ0.setClint ((clintOf σ0).write a n (v % 2 ^ (8 * n)))) := by
-  refine ⟨hin.conf.setClint _, fun i => hin.regs i, ?_, ?_, hin.pma, ?_⟩
+  refine ⟨hin.conf.setClint _, fun i => hin.regs i, ?_, ?_, hin.pma,
+    ⟨[.vwrite a n ((v % 2 ^ (8 * n) : Nat) : Int)], rfl, ?_⟩⟩
   · show (σ0.read .nextPC).toNat = _
     rw [hin.next, addInt_4_toNat, hag.pc]
   · intro x
     show (σ0.mem x).toNat = _
     rw [hin.mem]; exact hag.mem x
-  · rw [SState.clintOf_setClint]
-    show _ = c0.run (.vwrite a n ((v % 2 ^ (8 * n) : Nat) : Int) :: s.events).reverse
-    rw [List.reverse_cons, Clint.run_snoc, ← hag.clint, hin.clint]
+  · rw [SState.clintOf_setClint, hin.clint]
+    show _ = (clintOf σ).step (.vwrite a n ((v % 2 ^ (8 * n) : Nat) : Int))
     simp only [Clint.step]
     have e : ((2 : Int) ^ (8 * n)) = ((2 ^ (8 * n) : Nat) : Int) := by simp
     rw [e, Int.emod_eq_of_lt (Int.natCast_nonneg _) (Int.ofNat_lt.mpr (Nat.mod_lt _ (Nat.two_pow_pos _))),
       Int.toNat_natCast]
 
-/-- **The step agrees** for a store to the CLINT: an access the CLINT
-accepts (`IsClint`, so `inDevice` holds of it), in a writable PMA
-region. safecc's machine records a write event; the model changes the
+/-- **The step agrees** for a store to the CLINT: a device access of
+safecc's platform that the CLINT accepts, in a writable PMA region. safecc's machine records a write event; the model changes the
 register as `Clint.write` says, which is what `Clint.run` does with the
 event. -/
 theorem try_step_store_dev {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
     {s s' : safecc.Rv.State} {σ : SState} {o : safecc.Rv.StOp} {rs1 rs2 : safecc.Rv.Reg} {off : Int}
-    {reg dreg : PMA_Region} (hag : Agree c0 s σ) (hc : MConfig σ)
+    {reg dreg : PMA_Region} (hag : Agree s σ) (hc : MConfig σ)
     (hd : safecc.Rv.decode 64 (safecc.C.Mem.leValue (s.read s.pc 4)) = some (.store o rs1 rs2 off))
     (hs : safecc.Rv.fstep cfg s = .ok s')
     (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (σ.read .PC)) 4 = some reg)
     (hx : reg.attributes.executable = true)
     (hlo : 201326624 ≤ s.pc)
-    (hcl : IsClint c0 cfg.platform)
     (hdev : safecc.C.Interp.inDevice cfg.platform (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes = true)
+    (hacc : Clint.accepts (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes = true)
     (hdpma : matching_pma_region (σ.read .pma_regions)
       (.Physaddr (BitVec.ofNat 64 (safecc.Rv.trunc 64 (s.get rs1 + off)))) o.bytes = some dreg)
     (hr : dreg.attributes.writable = true) :
-    ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree c0 s' σ' ∧ MConfig σ' ∧
-      σ'.read .pma_regions = σ.read .pma_regions := by
+    ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree s' σ' ∧ MConfig σ' ∧
+      σ'.read .pma_regions = σ.read .pma_regions ∧ ClintStep s s' (clintOf σ) (clintOf σ') := by
   have hd' := hd
   rw [← hag.word] at hd'
   obtain ⟨hop, hf3, hrs1, hrs2, himm⟩ := decode_store hd'
-  have hacc : Clint.accepts (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes = true := by
-    rw [← hcl.inDevice]; exact hdev
   have hlt : safecc.Rv.trunc 64 (s.get rs1 + off) < 2 ^ 64 := by
     simp only [safecc.Rv.trunc]; omega
   refine try_step_exec hX n hag hc hd hs hpma hx hlo _
