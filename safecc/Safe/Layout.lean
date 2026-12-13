@@ -69,6 +69,14 @@ inductive Wf : CType → Prop
 
 variable {dm tenv}
 
+/-- A subobject of a subobject is a subobject, at the sum of the offsets. -/
+theorem Sub.trans {T U V : CType} {o o' : Nat} (h : Sub dm tenv T o U) (h' : Sub dm tenv U o' V) :
+    Sub dm tenv T (o + o') V := by
+  induction h' with
+  | root => exact h
+  | elem _ hs hi ih => rw [← Nat.add_assoc]; exact .elem ih hs hi
+  | mem _ hm ih => rw [← Nat.add_assoc]; exact .mem ih hm
+
 /-- A pointer has no subobject but itself (§6.2.5p20: a pointer type is
 not an aggregate type). -/
 theorem Sub.root_ne_pointer {T U : CType} {o : Nat} (h : Sub dm tenv T o U)

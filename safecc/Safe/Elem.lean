@@ -11,6 +11,8 @@ checked semantics ends the program at unless its value is an index of the
 array (§6.5.2.1p2, §6.5.6p8). This module shows what the semantics does
 with such a subobject: the pointer to it is formed, and an integer object
 of the aggregate is read and stored like an integer object of its own.
+The last section is about the objects that hold pointers, the parameters
+of pointer type (§6.9.1p10).
 -/
 
 namespace safecc.Safe
@@ -534,6 +536,121 @@ theorem constIndex_val {env : Env} {g : Expr} {c : Nat} (hc : constIndex g = som
       exact ⟨k, by rw [Int.toNat_of_nonneg h0]⟩
     · cases hc
   · cases hc
+
+end
+
+/-! ## Objects that hold pointers -/
+
+section
+
+variable {B : Type} {ctx : Ctx B}
+
+theorem cellP_check {dm : DataModel} {m : Mem} {id : AllocId} {p : Pointer}
+    (h : CellP dm m id p) :
+    m.check p dm.sizeofPointer dm.sizeofPointer = .ok (id, 0) := by
+  obtain ⟨a, ha, rfl, hl, hk, -, hs, -, hal⟩ := h
+  simp [Mem.check, ha, hl, hk, hs, hal]
+
+/-- Reading an object that holds a pointer gives the pointer
+(§6.3.2.1p2, §6.2.6.1p4). -/
+theorem loadVal_ptr (hptr : 0 < ctx.dm.sizeofPointer) {m : Mem} {id : AllocId} {p q0 : Pointer}
+    (q : Quals) (T : CType) (hc : CellP ctx.dm m id p) (hp : HoldsP ctx.dm m id q0) :
+    loadVal ctx (.pointer q T) p m = .ok (.ptr q0, m) := by
+  have hck := cellP_check hc
+  obtain ⟨a, ha, rfl, -, -, -, -, hbl, -⟩ := hc
+  obtain ⟨a', ha', hb, hlt⟩ := hp
+  rw [ha] at ha'
+  cases ha'
+  have hlb : m.loadBytes ⟨.alloc id, a.base⟩ ctx.dm.sizeofPointer ctx.dm.sizeofPointer =
+      .ok a.bytes := by
+    simp only [Mem.loadBytes, hck, bind, Except.bind, ha, List.drop_zero]
+    rw [← hbl, List.take_length]
+  have hd := decodePtr_encodePtr m hptr hlt
+  rw [← hb] at hd
+  simp [loadVal, sizeAlignOf, sizeAlign, hlb, hd, liftUB, bind, StateT.bind, Except.bind, get,
+    getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure]
+
+/-- A store of a pointer to an object of pointer type (§6.5.16.1p2,
+§6.9.1p10): the object holds the pointer, and no other allocation has
+changed. -/
+theorem storeVal_ptr {m : Mem} {id : AllocId} {p qv : Pointer} (q : Quals) (U : CType)
+    (hc : CellP ctx.dm m id p) (hlt : qv.addr < 2 ^ (8 * ctx.dm.sizeofPointer)) :
+    ∃ m', storeVal ctx (.pointer q U) p (.ptr qv) m = .ok ((), m') ∧ CellP ctx.dm m' id p ∧
+      HoldsP ctx.dm m' id qv ∧ Upd id m m' := by
+  have hck := cellP_check hc
+  obtain ⟨a, ha, rfl, hl, hk, hro, hs, hbl, hal⟩ := hc
+  obtain ⟨bs, hbse⟩ : ∃ bs, bs = Mem.encodePtr ctx.dm.sizeofPointer qv := ⟨_, rfl⟩
+  have hbs : bs.length = ctx.dm.sizeofPointer := by
+    simp [hbse, Mem.encodePtr, Mem.leBytes_length]
+  have hw : Mem.writeAt a.bytes 0 bs = bs := by simp [Mem.writeAt, hbs, hbl]
+  have hid : id < m.allocs.length := (List.getElem?_eq_some_iff.1 ha).1
+  have hst : m.storeBytes ⟨.alloc id, a.base⟩ bs ctx.dm.sizeofPointer =
+      .ok { m with allocs := m.allocs.set id { a with bytes := bs } } := by
+    simp only [Mem.storeBytes, hbs, hck, bind, Except.bind, ha, hro, hw]
+    rfl
+  refine ⟨{ m with allocs := m.allocs.set id { a with bytes := bs } }, ?_,
+    ⟨{ a with bytes := bs }, by simp [hid], rfl, hl, hk, hro, hs, hbs, hal⟩,
+    ⟨{ a with bytes := bs }, by simp [hid], hbse, hlt⟩,
+    ⟨by simp, fun j hj => by simp [List.getElem?_set_ne (Ne.symm hj)], rfl⟩⟩
+  simp [storeVal, sizeAlignOf, sizeAlign, ← hbse, hst, liftUB, bind, StateT.bind, Except.bind, get,
+    getThe, MonadStateOf.get, StateT.get, set, StateT.set, pure, StateT.pure, Except.pure]
+
+/-- A new object of pointer type: an allocation of its own with room for a
+pointer (§6.2.4p6), beyond every existing one. -/
+theorem allocObject_cell {dm : DataModel} (hptr : 0 < dm.sizeofPointer) (m : Mem) :
+    OkA (allocObject dm.sizeofPointer dm.sizeofPointer m) (fun r m' => r.1 = m.allocs.length ∧
+      CellP dm m' r.1 ⟨.alloc r.1, r.2⟩ ∧ m'.allocs.length = m.allocs.length + 1 ∧
+      (∀ j, j < m.allocs.length → m'.allocs[j]? = m.allocs[j]?) ∧ m'.limit = m.limit) := by
+  rw [allocObject_eq]
+  cases hal : m.alloc .object dm.sizeofPointer dm.sizeofPointer false with
+  | none => trivial
+  | some r =>
+    obtain ⟨m', id⟩ := r
+    obtain ⟨rfl, a, hm', hk, hl, hro, hs, hbl, hb⟩ := alloc_object hal
+    have hmax : max dm.sizeofPointer 1 = dm.sizeofPointer := by omega
+    rw [hmax] at hs hbl hb
+    have hget : m'.allocs[m.allocs.length]? = some a := by simp [hm']
+    have hget' : m'.allocs[m.allocs.length]! = a := by
+      simp [List.getElem!_eq_getElem?_getD, hget]
+    exact ⟨rfl, ⟨a, hget, by rw [hget'], hl, hk, hro, hs, hbl, hb⟩, by simp [hm'],
+      fun j hj => by simp [hm', List.getElem?_append_left hj], (alloc_limit hal).1⟩
+
+/-- A subobject of an object of the profile is aligned for its type
+(§6.2.8p1). -/
+theorem holdsG_sub_aligned {dm : DataModel} {tenv : TypeEnv} {m : Mem} {T U : CType}
+    {b : Nat → Bool} {ro : Bool} {id : AllocId} {base o s al : Nat}
+    (h : HoldsG dm tenv m T b ro id ⟨.alloc id, base⟩) (hs : Sub dm tenv T o U)
+    (hU : sizeAlign dm tenv U = some (s, al)) : (base + o) % al = 0 := by
+  have hw := h.wf
+  obtain ⟨a, S, A, -, hp, -, -, -, -, hS, -, -, hal, -⟩ := h
+  cases hp
+  obtain ⟨-, s', a', hU', -, ho, hA⟩ := hs.bounds hw hS
+  rw [hU] at hU'
+  cases hU'
+  have h1 : al ∣ a.base :=
+    Nat.dvd_trans (Nat.dvd_of_mod_eq_zero hA) (Nat.dvd_of_mod_eq_zero hal)
+  exact Nat.mod_eq_zero_of_dvd (Nat.dvd_add h1 (Nat.dvd_of_mod_eq_zero ho))
+
+/-- A pointer to an object of the profile is aligned for the object's
+type (§6.2.8p1). -/
+theorem Pointee.aligned {dm : DataModel} {tenv : TypeEnv} {Θ : Typing} {n : Nat} {m : Mem}
+    {U : CType} {c : Bool} {q : Pointer} {s al : Nat} (h : Pointee dm tenv Θ n m U c q)
+    (hU : sizeAlign dm tenv U = some (s, al)) : q.addr % al = 0 := by
+  obtain ⟨idt, base, o, -, rfl, hs, hh⟩ := h
+  exact holdsG_sub_aligned hh hs hU
+
+/-- A conversion of a pointer to a pointer type for which it is aligned
+gives the pointer (§6.3.2.3p7). -/
+theorem castVal_ptr {q : Quals} {U : CType} {p : Pointer} (m : Mem)
+    (h : ∀ s al, sizeAlign ctx.dm ctx.tenv U = some (s, al) → p.addr % al = 0) :
+    castVal ctx (.pointer q U) (.ptr p) m = .ok (.ptr p, m) := by
+  unfold castVal
+  cases hU : sizeAlign ctx.dm ctx.tenv U with
+  | none => simp [hU]; rfl
+  | some r =>
+    obtain ⟨s, al⟩ := r
+    simp [hU, h s al hU]
+    rfl
 
 end
 

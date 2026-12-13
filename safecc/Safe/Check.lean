@@ -14,15 +14,30 @@ program does not fail, comes down to not running out of memory
 (`docs/planning/07-safe-profile.md`).
 
 These are the first stages of the profile: programs of integer objects
-and of arrays and structures of them.
+and of arrays and structures of them, with parameters that point to such
+objects.
 
 * **Objects** are the parameters, the automatic objects and the objects
   of static storage duration of integer type, and the automatic objects
   and the objects of static storage duration that are *aggregates* of
   integers (§6.2.5p21): arrays and structures whose elements and members
-  are integers or such aggregates (`okType`). They are named directly: no
-  pointer to one is kept, so its lifetime (§6.2.4p2) and its bounds
-  (§6.5.6p8) cannot be violated.
+  are integers or such aggregates (`okType`). They are named directly, or
+  through a parameter that points to one (below).
+* **Pointers** are parameters of the type pointer to an integer type or
+  to an aggregate of the profile (§6.7.6.1). In the function, the object
+  a pointer points to is named by `*p` (§6.5.3.2p4), and its integer
+  objects by a path from there (`p->m` is `(*p).m`, §6.5.2.3p4). A
+  pointer is not assigned, compared, converted or moved, so it points to
+  one object for as long as it lives. An argument for a pointer
+  parameter (`chkPtr`) is the address of an object or of a subobject an
+  lvalue of the profile designates (§6.5.3.2p3), or a pointer parameter
+  of the calling function; so a pointer never outlives what it points to
+  (§6.2.4p2) and never leaves it (§6.5.6p8). The object is assigned as a
+  whole where the function is called (`Scope.rootsOk`): the function
+  reads it through the pointer without the check following what it has
+  assigned. A parameter that points to a const-qualified type
+  (§6.7.3p6) may point to a `const` object; another one may not, and the
+  check excludes the conversion that would let it (§6.3.2.3p2).
 * **Subobjects.** An integer object of an aggregate is named by a path
   from the aggregate's name (`chkLv`): a member of a structure
   (§6.5.2.3p3) or an element of an array (§6.5.2.1p2), one after the
@@ -33,7 +48,8 @@ and of arrays and structures of them.
   expression that has a value only if the value is an index of the
   array, because the arithmetic in it is undefined otherwise and the
   checked semantics ends the program there. So a subscript outside the
-  array (§6.5.2.1p2, §6.5.6p8) ends the program instead. The elaborator
+  array (§6.5.2.1p2, §6.5.6p8) ends the program instead, also where its
+  address is taken (`&a[i]`). The elaborator
   writes subscripts this way for the profile (`Front.Elab.guardIndex`);
   the check does not rely on it.
 * **Objects of static storage duration** are initialised before the
@@ -68,10 +84,10 @@ and of arrays and structures of them.
   object of an aggregate is read where it has been assigned; one at an
   offset the check does not know, from an aggregate that is assigned as a
   whole.
-* **Not in the profile yet:** pointers, structures as values (assigned,
-  passed or returned as a whole, §6.5.16.1p1), unions, floating types,
-  `goto`, volatile objects, functions with a variable number of
-  arguments.
+* **Not in the profile yet:** pointers that are not parameters, pointer
+  arithmetic, null pointers, structures as values (assigned, passed or
+  returned as a whole, §6.5.16.1p1), unions, floating types, `goto`,
+  volatile objects, functions with a variable number of arguments.
 -/
 
 namespace safecc.Safe
@@ -100,7 +116,10 @@ its type (`agg`: an array, §6.2.5p20, or a structure, §6.7.2.1); whether
 it has been assigned on every path to this point (§6.3.2.1p2); whether it
 is defined with a const-qualified type (§6.7.3p6): then the program does
 not assign it; and for an aggregate that is not assigned as a whole yet,
-the integer objects of it that are, by their offsets (`done`). -/
+the integer objects of it that are, by their offsets (`done`). A parameter
+of pointer type has that type as `agg` (§6.2.5p20), and `ro` says whether
+the type it points to is const-qualified: then the program does not
+assign the object it points to through it (§6.5.16p2, §6.7.3p6). -/
 structure Var where
   name : Ident
   kind : IntKind
@@ -141,6 +160,20 @@ def Var.mark (dm : DataModel) (tenv : TypeEnv) (v : Var) : Option Nat → Var
           (leaves dm tenv depth T).all (fun p => (v.add c).contains p.1) then
         { v with init := true, done := [] }
       else { v with done := v.add c }
+
+/-- The type of the object an lvalue that starts at the entry designates
+(`Place.root`): for an aggregate, its type; for a pointer that has been
+assigned, the type it points to (§6.5.3.2p4). -/
+def Var.obj (v : Var) : Option CType :=
+  match v.agg with
+  | some (.pointer _ U) => if v.init then some U else none
+  | a => a
+
+/-- The type of the object of an entry of a scope. -/
+def Var.ty (v : Var) : CType :=
+  match v.agg with
+  | none => .int v.kind
+  | some T => T
 
 /-- The objects in scope, the innermost declaration first: the static
 picture of the interpreter's environment (`Interp.Env`). -/
@@ -291,10 +324,16 @@ variable (dm : DataModel) (tenv : TypeEnv)
 
 /-- The object of the profile for a declaration of a parameter (`init`)
 or of an object of automatic storage duration of a block: an integer
-object, or in a block an aggregate of the profile (`okType`), no integer
-object of which is assigned yet (§6.2.4p6). -/
+object; for a parameter, a pointer to an integer object or to an
+aggregate of the profile, not volatile (§6.7.6.1); or in a block an
+aggregate of the profile (`okType`), no integer object of which is
+assigned yet (§6.2.4p6). -/
 def declVar (init : Bool) (x : Ident) : CType → Option Var
   | .int k => some { name := x, kind := k, init }
+  | .pointer q T =>
+    if init = true ∧ q.volatile = false ∧ okType dm tenv depth T = true then
+      some { name := x, kind := .int, init := true, agg := some (.pointer q T), ro := q.const }
+    else none
   | t =>
     if init = false ∧ okType dm tenv depth t = true then
       some { name := x, kind := .int, init := false, agg := some t }
@@ -313,6 +352,71 @@ def declVars (init : Bool) : List (Ident × CType) → Except String (List Var)
     | none => .error s!"object {x} of type {t} is not in the profile"
 
 end
+
+/-- The objects whose addresses the arguments of a call take, by name,
+each with whether the parameter points to a const-qualified type. -/
+abbrev Roots := List (Ident × Bool)
+
+/-- The address of the object named `x` as an argument for a parameter of
+the type pointer to `U` qualified `q` (§6.5.3.2p3, §6.5.2.2p4): `x` names
+an integer object or an aggregate of the type `U`. Whether the object is
+assigned is looked at where the function is called (`Scope.rootsOk`). -/
+def addrVar (Γ : Scope) (q : Quals) (U : CType) (x : Ident) : Except String (Scope × Roots) :=
+  match Γ.find x with
+  | some w =>
+    if w.ty = U ∧ isPtr U = false then .ok (Γ, [(x, q.const)])
+    else .error s!"the address of {x} is passed for a pointer to another type"
+  | none => .error s!"{x} is not an object"
+
+/-- The address of the subobject an lvalue of the profile designates
+(`Place`) as an argument for a parameter of the type pointer to `U`
+qualified `q` (§6.5.3.2p3). If the lvalue starts from a pointer, the
+subobject is in an object that is assigned, and the parameter points to
+a const-qualified type if that pointer does (§6.3.2.3p2). Otherwise the
+object the lvalue starts from is looked at where the function is called
+(`Scope.rootsOk`). -/
+def addrPlace (q : Quals) (U : CType) (r : Place) (Γ : Scope) : Except String (Scope × Roots) :=
+  match Γ.find r.root with
+  | some w =>
+    if r.sub = U ∧ w.obj = some r.ty then
+      if isPtr w.ty = true then
+        if q.const = true ∨ w.ro = false then .ok (Γ, [])
+        else .error s!"a pointer into a const object {r.root} points to is passed for a pointer \
+          to a type that is not const (C17 6.5.2.2p2, 6.5.16.1p1)"
+      else .ok (Γ, [(r.root, q.const)])
+    else .error s!"the address of a part of {r.root} is passed for a pointer to another type"
+  | none => .error s!"{r.root} is not an object"
+
+/-- The pointer the parameter `x` holds as an argument for a parameter of
+the type pointer to `U` qualified `q`: `x` points to `U`, and the
+parameter points to a const-qualified type if `x` does (§6.3.2.3p2). -/
+def passPtr (Γ : Scope) (q : Quals) (U : CType) (x : Ident) : Except String (Scope × Roots) :=
+  match Γ.find x with
+  | some w =>
+    if w.obj = some U ∧ isPtr w.ty = true ∧ (q.const = true ∨ w.ro = false) then .ok (Γ, [])
+    else .error s!"{x} is passed for a pointer to another type, or for a pointer to a type \
+      that is not const (C17 6.5.2.2p2, 6.5.16.1p1)"
+  | none => .error s!"{x} is not an object"
+
+/-- Whether a conversion from the type `src` to a pointer type qualified
+`q` keeps a `const` of the type pointed to (§6.3.2.3p2 adds qualifiers;
+taking one away lets the program assign an object defined `const`,
+§6.7.3p6). -/
+def constKept (src : CType) (q : Quals) : Bool :=
+  match src with
+  | .pointer qs _ => !qs.const || q.const
+  | _ => false
+
+/-- Whether the objects whose addresses the arguments of a call take are
+assigned as a whole where the function is called, and may be assigned by
+the program unless the parameter points to a const-qualified type
+(§6.7.3p6): the called function reads and assigns the object through the
+pointer as an object that is assigned. -/
+def Scope.rootsOk (Γ : Scope) (rs : Roots) : Bool :=
+  rs.all fun r =>
+    match Γ.find r.1 with
+    | some w => !isPtr w.ty && w.init && (r.2 || !w.ro)
+    | none => false
 
 section
 
@@ -340,7 +444,7 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
       -- the aggregate as the scope after the lvalue has it
       match r.2.find r.1.root with
       | some w =>
-        if r.1.sub = .int k ∧ w.agg = some r.1.ty then
+        if r.1.sub = .int k ∧ w.obj = some r.1.ty then
           if w.reads r.1.off = true then .ok (.int k, r.2)
           else .error s!"an element or a member of {r.1.root} may be read before it is assigned \
             (C17 6.3.2.1p2)"
@@ -412,7 +516,7 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
       -- assigns that one
       match r.2.find rl.1.root with
       | some w =>
-        if rl.1.sub = .int k ∧ w.agg = some rl.1.ty ∧ r.1.isInt = true then
+        if rl.1.sub = .int k ∧ w.obj = some rl.1.ty ∧ r.1.isInt = true then
           if w.ro = false then .ok (.int k, Scope.mark dm tenv r.2 rl.1.root rl.1.off)
           else .error s!"{rl.1.root} is const and is assigned (C17 6.5.16p2)"
         else .error s!"an assignment to an element or a member of {rl.1.root} that is not in \
@@ -439,11 +543,11 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
       let rl ← chkLv Γ lv
       match rl.2.find rl.1.root with
       | some w0 =>
-        if rl.1.sub = .int lk ∧ w0.agg = some rl.1.ty ∧ w0.reads rl.1.off = true then do
+        if rl.1.sub = .int lk ∧ w0.obj = some rl.1.ty ∧ w0.reads rl.1.off = true then do
           let r ← chkRv rl.2 rhs
           match r.2.find rl.1.root with
           | some w =>
-            if w.agg = some rl.1.ty ∧ w.ro = false ∧
+            if w.obj = some rl.1.ty ∧ w.ro = false ∧
                 (r.1 = .int ck ∨ (op.isShift = true ∧ r.1.isInt = true)) then
               .ok (.int lk, r.2)
             else .error s!"{rl.1.root} is const and is assigned (C17 6.5.16p2), or an operand \
@@ -463,8 +567,12 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
         if fd.type = fty then
           match Ty.ofCType fd.ret with
           | some τ => do
-            let Γ1 ← chkArgs Γ (fd.params.map (·.2)) args
-            if Scope.globsOk G Γ1 then .ok (τ, Γ1)
+            let r ← chkArgs Γ (fd.params.map (·.2)) args
+            if Scope.globsOk G r.1 then
+              if r.1.rootsOk r.2 then .ok (τ, r.1)
+              else .error s!"the address of an object that may be unassigned, or of a const \
+                object for a pointer to a type that is not const, is passed to {g} \
+                (C17 6.3.2.1p2, 6.7.3p6)"
             else .error s!"an object of static storage duration is unassigned where {g} is called"
           | none => .error s!"the return type of {g} is not in the profile"
         else .error s!"{g} is called with another type (C17 6.5.2.2p9)"
@@ -473,29 +581,71 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
   | _ => .error "an expression that is not in the profile (pointers, aggregates, volatile objects)"
 
 /-- Check the arguments of a call against the parameter types, left to
-right. -/
-def chkArgs (Γ : Scope) : List CType → List Expr → Except String Scope
-  | [], [] => .ok Γ
-  | t :: ts, e :: es => do
-    let r ← chkRv Γ e
+right (§6.5.2.2p2, p4): the scope after their evaluation, and the objects
+whose addresses they take (`Roots`). An argument for a parameter of
+pointer type may be converted to the parameter's type, if that takes no
+`const` away (§6.3.2.3p2, `constKept`). -/
+def chkArgs (Γ : Scope) : List CType → List Expr → Except String (Scope × Roots)
+  | [], [] => .ok (Γ, [])
+  | t :: ts, e :: es =>
     match t with
-    | .int _ => if r.1.isInt then chkArgs r.2 ts es else .error "argument of the wrong type"
+    | .int _ => do
+      let r ← chkRv Γ e
+      if r.1.isInt then chkArgs r.2 ts es else .error "argument of the wrong type"
+    | .pointer q U => do
+      let r ← (match e with
+        | .cast src dst e' =>
+          if dst = .pointer q U ∧ constKept src q = true then chkPtr Γ q U e'
+          else .error "an argument is converted to another type than the parameter's, or the \
+            conversion takes const away (C17 6.3.2.3p2, 6.7.3p6)"
+        | e' => chkPtr Γ q U e')
+      let rs ← chkArgs r.1 ts es
+      .ok (rs.1, r.2 ++ rs.2)
     | _ => .error s!"a parameter of type {t} is not in the profile"
   | _, _ => .error "wrong number of arguments (C17 6.5.2.2p2)"
 
-/-- Check the lvalue `lv` in scope `Γ`: the subobject of an aggregate it
-designates, and the scope after its evaluation. It is the name of an
-aggregate, a member of a structure such an lvalue designates (§6.5.2.3p3),
-or an element of an array such an lvalue designates, by a checked index
-(§6.5.2.1p2: `a[g]` is `*(a + g)`, and the array is converted to a pointer
-to its first element, §6.3.2.1p3). -/
+/-- Check the argument `e` for a parameter of the type pointer to `U`
+qualified `q`: the address of an object or of a subobject an lvalue of
+the profile designates (§6.5.3.2p3), or the pointer a parameter holds. -/
+def chkPtr (Γ : Scope) (q : Quals) (U : CType) : Expr → Except String (Scope × Roots)
+  | .addrOf lv =>
+    match lv with
+    | .var x => addrVar Γ q U x
+    | lv => do
+      let r ← chkLv Γ lv
+      addrPlace q U r.1 r.2
+  | .load t e =>
+    match t, e with
+    | .pointer _ _, .var x => passPtr Γ q U x
+    | _, _ => .error "an argument for a pointer that is not in the profile"
+  | _ => .error "an argument for a pointer that is not in the profile"
+
+/-- Check the lvalue `lv` in scope `Γ`: the subobject it designates of
+the object it starts from, and the scope after its evaluation. It is the
+name of an aggregate; the object a parameter of pointer type points to
+(§6.5.3.2p4); a member of a structure such an lvalue designates
+(§6.5.2.3p3; `p->f` is `(*p).f`, §6.5.2.3p4); or an element of an array
+such an lvalue designates, by a checked index (§6.5.2.1p2: `a[g]` is
+`*(a + g)`, and the array is converted to a pointer to its first element,
+§6.3.2.1p3). -/
 def chkLv (Γ : Scope) : Expr → Except String (Place × Scope)
   | .var x =>
     match Γ.find x with
     | some v =>
       match v.agg with
-      | some T => .ok ({ root := x, ty := T, sub := T, off := some 0 }, Γ)
+      | some T =>
+        if isPtr T = false then .ok ({ root := x, ty := T, sub := T, off := some 0 }, Γ)
+        else .error s!"{x} is a pointer"
       | none => .error s!"{x} is not an array or a structure"
+    | none => .error s!"{x} is not an object"
+  | .deref (.load (.pointer _ _) (.var x)) =>
+    match Γ.find x with
+    | some v =>
+      match v.obj with
+      | some T =>
+        if isPtr v.ty = true then .ok ({ root := x, ty := T, sub := T, off := some 0 }, Γ)
+        else .error s!"{x} is not a pointer"
+      | none => .error s!"{x} is not a pointer to an object of the profile"
     | none => .error s!"{x} is not an object"
   | .member lv .struct tag f => do
     let r ← chkLv Γ lv
@@ -511,7 +661,7 @@ def chkLv (Γ : Scope) : Expr → Except String (Place × Scope)
     -- the aggregate as the scope after the index has it
     match r.1.sub, guardBound dm g, sizeAlign dm tenv te, ri.2.find r.1.root with
     | .array te' n, some ub, some (s, _), some w =>
-      if te' = te ∧ ub < n ∧ w.agg = some r.1.ty then
+      if te' = te ∧ ub < n ∧ w.obj = some r.1.ty then
         .ok ({ r.1 with sub := te, off := offElem r.1.off (constIndex g) s }, ri.2)
       else .error s!"an index of {r.1.root} that may be outside the array"
     | .array _ _, none, _, _ => .error s!"an index of {r.1.root} that is not checked"

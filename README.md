@@ -65,7 +65,10 @@ repository has:
   arrays and structures of integers, nested in each other, of static and
   of automatic storage duration (`const` tables and strings among them),
   whose indices are checked at run time (an index outside its array ends
-  the program with status 134); without pointers or `goto`. A program the check accepts
+  the program with status 134), and parameters that point to such
+  objects (`T *p`, `const T *p`: the address of an assigned object, of a
+  member or of an element is passed); without other pointers or `goto`.
+  A program the check accepts
   fails in the checked semantics
   only by running out of memory (`safecc.Safe.checked_fault`), so the
   theorem of the compiler with run-time checks holds for it with that

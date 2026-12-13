@@ -523,14 +523,14 @@ def elabExpr : Nat → Ast.Expr → E EV
     | .string _ => err "elaboration: a string literal without its characters"
     | .paren e => elabExpr n e
     | .index a i =>
-      let skip := (← get).guardSkip
-      modify fun s => { s with guardSkip := false }
       let a0 ← elabExpr n a
       let a ← rval a0
       let i ← rval (← elabExpr n i)
-      -- for the safe profile, the index of an array is checked
+      -- for the safe profile, the index of an array is checked; also where
+      -- the subscript is the operand of `&` (§6.5.3.2p3), because a pointer
+      -- of the profile points to an object
       let i ← (match a0.t with
-        | .array _ len => do if (← get).guard && !skip then guardIndex len i else pure i
+        | .array _ len => do if (← get).guard then guardIndex len i else pure i
         | _ => pure i)
       derefEV (← addEV a i)
     | .call f args =>
@@ -695,12 +695,6 @@ def elabExpr : Nat → Ast.Expr → E EV
         let e := stores.foldr (fun st acc => Expr.comma st acc) (.addrOf (.var c))
         return { e := .deref e, t := ty, lv := true, const := t.const, volatile := t.volatile }
     | .unary "&" e =>
-      let rec isIndex : Ast.Expr → Bool
-        | .paren e => isIndex e
-        | .index .. => true
-        | _ => false
-      -- §6.5.3.2p3: `&a[i]` is `a + i`, and no element is designated
-      if isIndex e then modify fun s => { s with guardSkip := true }
       let v ← elabExpr n e
       if v.fn then return { e := v.e, t := .pointer {} v.t }
       if v.bits.isSome then err "the operand of & is a bit-field (C17 6.5.3.2p1)"

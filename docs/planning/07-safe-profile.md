@@ -1,9 +1,10 @@
 # The safe profile
 
-Status: stages 1 to 7 done (2026-12-13): programs of integer objects,
+Status: stages 1 to 8 done (2026-12-13): programs of integer objects,
 automatic and of static storage duration, `const` or not, with `switch`,
-and arrays and structures of integers, nested in each other, of either
-storage duration, with checked indices.
+arrays and structures of integers, nested in each other, of either
+storage duration, with checked indices, and parameters that point to
+such objects.
 The check, its
 theorem against the checked semantics of C, the corollary for the
 compiler with run-time checks, and the driver (`safecc --safe`, `safecc
@@ -38,12 +39,13 @@ frames of calls (`Platform.frameRoom`). It stays a hypothesis for now:
 a program in the profile may recurse without bound. The last of the
 later stages below is about it.
 
-## Stages 1 to 7: programs of integer objects, arrays and structures
+## Stages 1 to 8: programs of integer objects, arrays, structures and pointer parameters
 
 - **In the profile.**
   - Functions with parameters and a return type that are integer types
     (every kind, `_Bool` included) or, for the return type, `void`;
-    calls of them by name, recursion included.
+    calls of them by name, recursion included. Since stage 8 a parameter
+    may also be a pointer to an object (below).
   - Objects of automatic storage duration of integer types.
   - Objects of static storage duration of integer types (stage 2):
     file-scope objects and `static` objects of functions, without an
@@ -72,6 +74,20 @@ later stages below is about it.
     assignment to it where every index is a constant. Where an index of
     the read or of the assignment is not a constant, the read needs the
     whole aggregate assigned.
+  - Pointers to objects as parameters (stage 8, §6.7.6.1, §6.9.1p10):
+    `T *p` and `const T *p`, where `T` is an integer type or an aggregate
+    of the profile. In the function, `*p` is the object (§6.5.3.2p4),
+    and `p->m`, `p->a[i]`, `p->r.v[i]` name integer objects of it like a
+    path from an aggregate's name (§6.5.2.3p4), to read, assign,
+    compound-assign, increment and decrement; through a `const T *`,
+    to read. An argument for such a parameter is the address of an
+    object, of a member or of an element, `&x`, `&st`, `&st.m`,
+    `&a[i]`, `&p->m` (§6.5.3.2p3), or a pointer parameter of the calling
+    function, `p`; a conversion that adds `const` may stand around it
+    (§6.3.2.3p2). A pointer of the profile always points to an object
+    that is assigned as a whole and that lives longer than the call, so
+    the function reads and assigns through it without a check at run
+    time. Two parameters may point to one object.
   - Every arithmetic, bitwise, relational, equality and logical operator,
     the conditional operator and the comma operator; integer
     conversions; simple and compound assignment, increment and
@@ -82,8 +98,13 @@ later stages below is about it.
     is its body or in a compound statement of that one; fall through,
     `break`, and `continue` to an enclosing loop. Labels of `goto` may
     stand, as long as there is no `goto`.
-- **Not in it yet.** Pointers (an array is not converted to a pointer
-  except in a subscript of it), structures as values (assigned, passed
+- **Not in it yet.** Pointers that are not parameters (objects of
+  automatic or static storage duration of pointer type, members that are
+  pointers, pointers that are returned), pointers that are assigned,
+  compared, converted to another type or to an integer, null pointers,
+  pointer arithmetic and subscripts of pointers, pointers to pointers
+  (an array is not converted to a pointer except in a subscript of it);
+  structures as values (assigned, passed
   or returned as a whole, §6.5.16.1p1), unions, floating types, `volatile`
   objects, `goto`, labels of a `switch` inside a loop or a selection
   statement of its body, calls through pointers, variadic functions. On
@@ -122,12 +143,33 @@ later stages below is about it.
   - an assignment to a `const` object of static storage duration or to
     an integer object of one (§6.5.16p2, §6.7.3p6). Start-up makes these objects
     read-only, and a store into one would fail.
+  - passing the address of an object that is not assigned as a whole
+    where the function is called (`Scope.rootsOk`): the function would
+    read an indeterminate value through the pointer (§6.3.2.1p2). So an
+    object a function is to fill needs an initialiser first
+    (`int r = 0; f(&r);`). The check looks at the object after all
+    arguments have been evaluated, which is where the call happens
+    (§6.5.2.2p10).
+  - a conversion of an argument that takes `const` away from the type
+    pointed to (§6.3.2.3p2): the function could assign an object
+    defined `const` (§6.7.3p6). The check also excludes this where the
+    core program has no such conversion: the address of a `const` object
+    of static storage duration, a pointer to a `const` type, or the
+    address of a part of what such a pointer points to, for a parameter
+    that points to a type that is not `const`.
+  - passing a pointer for a parameter that points to another type
+    (§6.5p7).
 
   The elaborator has checked types before (§6.5 constraints); the check
   of the profile repeats what the proof needs on the core program, so
   the elaborator is not trusted for it.
 - **What it does not exclude**: the undefined behaviour of the
   arithmetic operators. Those are the run-time checks' part.
+- **`restrict`** (§6.7.3.1) has no meaning in this compiler: the front
+  end drops it, as §6.7.3.1p6 permits a translator to, and nothing
+  relies on it. Two pointer parameters may point to one object whether
+  they are `restrict`-qualified or not, and the program behaves as the
+  one without the qualifier.
 
 ## Checked indices (stage 4)
 
@@ -165,6 +207,12 @@ of its own array, so `m[0][3]` for `int m[2][3]` ends the program
 although the element lies inside `m` (§6.5.6p8, J.2). The proof is
 `ptrAddVal_sub`, for the array at any offset of the object.
 
+Since stage 8 the operand of `&` is checked the same way: `&a[i]` is
+elaborated for the profile with a checked index, and the check takes it
+as the address of an element only so. In C `&a[n]` is the pointer one
+past the last element (§6.5.3.2p3, §6.5.6p8); a pointer of the profile
+points to an object, so there the program ends with status 134.
+
 The cost is three checked operations for each subscript. A cheaper
 check, and leaving it out where the index is known to be in range, are
 optimisations for later; they are the compiler's business and do not
@@ -187,6 +235,12 @@ Three results are joined (`safecc.Safe.Thm`).
      is assigned (`Var.has`) holds an integer of its kind (`HoldsG`,
      `Slot`); a `const` object of static storage duration has the same
      without being writable (`HoldsR`), and it is always assigned;
+   - a parameter of pointer type has an allocation with the room for a
+     pointer, and it holds a pointer (`HoldsP`, `SlotP`) to a subobject
+     (`Sub`) of the right type of an object that was allocated before
+     the function's own objects and whose integer objects are all
+     assigned (`Pointee`); writable unless the parameter points to a
+     `const` type;
    - the functions are where the context says (`FunMem`);
    - every allocation has a type, the one it was allocated for (a ghost
      `Typing`; an object of the profile is only ever accessed with that
@@ -219,7 +273,22 @@ Three results are joined (`safecc.Safe.Thm`).
    evaluates to the pointer to the subobject the check has computed
    (`sound_lv`): the offsets add up without wrapping because the object
    ends below the end of the address space, which is why the invariant
-   bounds the memory's address range (`Good.limit`).
+   bounds the memory's address range (`Good.limit`). A path may start
+   from the object a pointer parameter points to; then it is a path in
+   the allocation the pointer points into, from the offset the pointer
+   has there (`RootPtr`, `Vars.find_obj`), and a store through it leaves
+   the caller's scope true because the allocation keeps what it held
+   (`Pres`): the caller's object was assigned as a whole and still is.
+
+   An argument that is the address of an object of the caller is first
+   only a pointer into the caller's allocation (`PtrOK`): arguments
+   evaluated after it may still assign the object. Where the function is
+   called, the check has seen the object assigned as a whole in the
+   scope after the arguments (`Scope.rootsOk`), and the invariant of
+   that scope makes the pointer one to an assigned object
+   (`argOK_valOK`). The callee's own objects start after every
+   allocation of the caller, so no pointer of the profile points to an
+   object whose lifetime ends before the pointer's does (§6.2.4p2).
 2. **The interpreter and the C machine agree**
    (`safecc.C.Machine.simAll`, from the semantics).
 3. **The C machine applies an arithmetic operator where it is undefined
@@ -267,10 +336,14 @@ in the profile, compiled with `--safe` and run; programs outside it).
    for each label that every `goto` to it keeps, as a loop keeps the
    scope of its condition.
 2. **More arrays.** A loop that assigns every element.
-3. **Structures as values** (assignment, parameters, results), unions,
-   and **pointers to single objects** whose lifetime the check can
-   follow (parameters that point to a caller's object).
-4. **A bound on memory.** For programs without recursion the frames of
+3. **Structures as values** (assignment, parameters, results), unions.
+4. **More pointers.** Objects of pointer type that are not parameters
+   and pointers that are returned, where the check can follow the
+   lifetime of what they point to; null pointers with a check at the
+   dereference; an object a function fills (a parameter that points to
+   an unassigned object and is assigned on every path); pointers to
+   arrays with a count.
+5. **A bound on memory.** For programs without recursion the frames of
    the calls in progress are bounded by the call graph; with that bound
    below the platform's room, the last hypothesis goes.
 

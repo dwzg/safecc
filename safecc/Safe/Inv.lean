@@ -18,6 +18,13 @@ Every allocation has a type, the one it was allocated for (`Typing`). What
 a computation leaves alone is said with it (`Frame`): an allocation its
 function did not make stays an object of its type, with what was assigned
 still assigned (`Pres`), whoever stores into it.
+
+A parameter of pointer type holds a pointer to an object of the type it
+points to (`SlotP`, `Pointee`, §6.5.3.2p4): a subobject of an allocation
+made before the function's own, every integer object of which is
+assigned. So the object is there for as long as the pointer lives
+(§6.2.4p2), and an lvalue that starts from it (`RootPtr`) is read and
+stored like one that starts from a name (`Vars.find_obj`).
 -/
 
 namespace safecc.Safe
@@ -245,18 +252,25 @@ def Pointee (Θ : Typing) (n : Nat) (m : Mem) (U : CType) (c : Bool) (q : Pointe
   ∃ idt base o, idt < n ∧ q = ⟨.alloc idt, base + o⟩ ∧ Sub dm tenv (Θ idt) o U ∧
     HoldsG dm tenv m (Θ idt) (fun _ => true) c idt ⟨.alloc idt, base⟩
 
-/-- Allocation `id` of `m` is a live object at `p` that holds the pointer
-`q` (§6.2.5p28, §6.2.6.1). -/
-def HoldsP (m : Mem) (id : AllocId) (p q : Pointer) : Prop :=
+/-- Allocation `id` of `m` is a live, writable object at `p` with the size
+and the alignment of a pointer (§6.2.5p28): a parameter of pointer type,
+before its argument is stored in it and after (§6.9.1p10). -/
+def CellP (m : Mem) (id : AllocId) (p : Pointer) : Prop :=
   ∃ a, m.allocs[id]? = some a ∧ p = ⟨.alloc id, a.base⟩ ∧ a.live = true ∧ a.kind = .object ∧
-    a.size = dm.sizeofPointer ∧ a.bytes = Mem.encodePtr dm.sizeofPointer q ∧
+    a.readOnly = false ∧ a.size = dm.sizeofPointer ∧ a.bytes.length = dm.sizeofPointer ∧
     a.base % dm.sizeofPointer = 0
 
-/-- The type of the object of an entry of a scope. -/
-def Var.ty (v : Var) : CType :=
-  match v.agg with
-  | none => .int v.kind
-  | some T => T
+/-- Allocation `id` of `m` holds the representation of the pointer `q`
+(§6.2.6.1), whose address is a value of a pointer. -/
+def HoldsP (m : Mem) (id : AllocId) (q : Pointer) : Prop :=
+  ∃ a, m.allocs[id]? = some a ∧ a.bytes = Mem.encodePtr dm.sizeofPointer q ∧
+    q.addr < 2 ^ (8 * dm.sizeofPointer)
+
+/-- An object of pointer type: the room for a pointer, and once it is
+assigned, a pointer to an object of type `U` in it. -/
+def SlotP (Θ : Typing) (n : Nat) (m : Mem) (U : CType) (init ro : Bool) (id : AllocId)
+    (p : Pointer) : Prop :=
+  CellP dm m id p ∧ (init = true → ∃ qv, HoldsP dm m id qv ∧ Pointee dm tenv Θ n m U ro qv)
 
 /-- Which integer objects of the object of an entry the scope says are
 assigned. -/
@@ -267,12 +281,13 @@ def Var.ini (v : Var) : Nat → Bool :=
 
 /-- The object of an entry of a scope: allocated for the entry's type
 (`Typing`), and an integer object or an aggregate of them, writable unless
-the entry is `const`; or a pointer to an object of the profile
-(`Pointee`). -/
+the entry is `const`; or a pointer to an object of the profile, writable
+through the pointer unless the entry says the pointer points to a `const`
+type (`SlotP`). -/
 def Slot (Θ : Typing) (n : Nat) (m : Mem) (v : Var) (id : AllocId) (p : Pointer) : Prop :=
   Θ id = v.ty ∧
     match v.agg with
-    | some (.pointer q U) => ∃ qv, HoldsP dm m id p qv ∧ Pointee dm tenv Θ n m U q.const qv
+    | some (.pointer _ U) => SlotP dm tenv Θ n m U v.init v.ro id p
     | _ => HoldsG dm tenv m v.ty v.ini v.ro id p
 
 /-- The allocations of the objects of an environment. -/
@@ -332,6 +347,14 @@ theorem HoldsG.toR {m : Mem} {T : CType} {b : Nat → Bool} {ro : Bool} {id : Al
     {p : Pointer} (h : HoldsG dm tenv m T b ro id p) : HoldsG dm tenv m T b true id p := by
   obtain ⟨a, S, A, h1, h2, h3, h4, -, h6⟩ := h
   exact ⟨a, S, A, h1, h2, h3, h4, nofun, h6⟩
+
+/-- An object the program may assign is one it may leave alone
+(§6.3.2.3p2). -/
+theorem HoldsG.mono_ro {m : Mem} {T : CType} {b : Nat → Bool} {ro ro' : Bool} {id : AllocId}
+    {p : Pointer} (h : HoldsG dm tenv m T b ro id p) (hr : ro' = false → ro = false) :
+    HoldsG dm tenv m T b ro' id p := by
+  obtain ⟨a, S, A, h1, h2, h3, h4, h5, h6⟩ := h
+  exact ⟨a, S, A, h1, h2, h3, h4, fun e => h5 (hr e), h6⟩
 
 theorem HoldsG.of_eq {m m' : Mem} {T : CType} {b : Nat → Bool} {ro : Bool} {id : AllocId}
     {p : Pointer} (h : HoldsG dm tenv m T b ro id p) (he : m'.allocs[id]? = m.allocs[id]?) :
@@ -454,10 +477,45 @@ theorem Pres.of_holds {m m' : Mem} {k : IntKind} {b0 : Nat → Bool} {ro0 : Bool
   cases ha
   exact g5
 
-theorem HoldsP.of_eq {m m' : Mem} {id : AllocId} {p q : Pointer} (h : HoldsP dm m id p q)
-    (he : m'.allocs[id]? = m.allocs[id]?) : HoldsP dm m' id p q := by
+theorem CellP.of_eq {m m' : Mem} {id : AllocId} {p : Pointer} (h : CellP dm m id p)
+    (he : m'.allocs[id]? = m.allocs[id]?) : CellP dm m' id p := by
   obtain ⟨a, h1, h2⟩ := h
   exact ⟨a, by rw [he]; exact h1, h2⟩
+
+theorem HoldsP.of_eq {m m' : Mem} {id : AllocId} {q : Pointer} (h : HoldsP dm m id q)
+    (he : m'.allocs[id]? = m.allocs[id]?) : HoldsP dm m' id q := by
+  obtain ⟨a, h1, h2⟩ := h
+  exact ⟨a, by rw [he]; exact h1, h2⟩
+
+/-- The representation of a pointer whose address is a value of a pointer
+is read as that pointer (§6.2.6.1p4). -/
+theorem decodePtr_encodePtr (m : Mem) {s : Nat} {q : Pointer} (hs : 0 < s)
+    (h : q.addr < 2 ^ (8 * s)) : m.decodePtr (Mem.encodePtr s q) = .ok q := by
+  have h' : q.addr < 256 ^ s := by
+    rw [show (256 : Nat) = 2 ^ 8 from rfl, ← Nat.pow_mul]; exact h
+  obtain ⟨s', rfl⟩ : ∃ s', s = s' + 1 := ⟨s - 1, by omega⟩
+  unfold Mem.decodePtr Mem.encodePtr
+  rw [Mem.byteValues_map]
+  have hl : Mem.leValue (Mem.leBytes (s' + 1) q.addr) = q.addr := by
+    rw [Mem.leValue_leBytes, Nat.mod_eq_of_lt h']
+  simp only [bind, Except.bind, hl, pure, Except.pure]
+  rw [show Mem.leBytes (s' + 1) q.addr = UInt8.ofNat (q.addr % 256) :: Mem.leBytes s' (q.addr / 256)
+    from rfl]
+  simp
+
+/-- An allocation holds the representation of one pointer. -/
+theorem HoldsP.unique (hptr : 0 < dm.sizeofPointer) {m : Mem} {id : AllocId} {q q' : Pointer}
+    (h : HoldsP dm m id q) (h' : HoldsP dm m id q') : q = q' := by
+  obtain ⟨a, h1, h2, h3⟩ := h
+  obtain ⟨a', h1', h2', h3'⟩ := h'
+  rw [h1] at h1'
+  cases h1'
+  have e1 := decodePtr_encodePtr m hptr h3
+  have e2 := decodePtr_encodePtr m hptr h3'
+  rw [← h2] at e1
+  rw [← h2', e1] at e2
+  cases e2
+  rfl
 
 /-- The object a pointer points to, when one allocation has changed: an
 allocation of the function's own (from `n` on), which no pointer points
@@ -491,6 +549,59 @@ theorem Pointee.mono_n {m : Mem} {U : CType} {c : Bool} {q : Pointer}
   obtain ⟨idt, base, o, hlt, rfl, hs, hh⟩ := h
   exact ⟨idt, base, o, Nat.lt_of_lt_of_le hlt hn, rfl, hs, hh⟩
 
+/-- A pointer to a non-`const` type is one to a `const` type
+(§6.3.2.3p2). -/
+theorem Pointee.mono_ro {m : Mem} {U : CType} {c c' : Bool} {q : Pointer}
+    (h : Pointee dm tenv Θ n m U c q) (hc : c' = false → c = false) :
+    Pointee dm tenv Θ n m U c' q := by
+  obtain ⟨idt, base, o, hlt, rfl, hs, a, S, A, h1, h2, h3, h4, h5, h6⟩ := h
+  exact ⟨idt, base, o, hlt, rfl, hs, a, S, A, h1, h2, h3, h4, fun e => h5 (hc e), h6⟩
+
+/-- The pointer to a subobject of the object a pointer points to
+(§6.5.2.3p4, §6.5.2.1p2). -/
+theorem Pointee.sub {m : Mem} {T U : CType} {c : Bool} {q : Pointer} {o : Nat}
+    (h : Pointee dm tenv Θ n m T c q) (hs : Sub dm tenv T o U) :
+    Pointee dm tenv Θ n m U c ⟨q.prov, q.addr + o⟩ := by
+  obtain ⟨idt, base, o0, hlt, rfl, hs0, hh⟩ := h
+  exact ⟨idt, base, o0 + o, hlt, by rw [Nat.add_assoc], hs0.trans hs, hh⟩
+
+/-- The address of the object a pointer points to is a value of a pointer
+(§6.2.5p28): the object lies below the end of the address range. -/
+theorem Pointee.addr_lt {m : Mem} {U : CType} {c : Bool} {q : Pointer}
+    (h : Pointee dm tenv Θ n m U c q) : q.addr < 2 ^ (8 * dm.sizeofPointer) := by
+  obtain ⟨idt, base, o, hlt, rfl, hs, hh⟩ := h
+  have hw := hh.wf
+  obtain ⟨a, S, A, -, hp, -, -, -, -, hS, -, -, -, hlim, -⟩ := hh
+  cases hp
+  obtain ⟨-, s', a', -, hle, -, -⟩ := hs.bounds hw hS
+  show a.base + o < _
+  omega
+
+theorem SlotP.upd {m m' : Mem} {U : CType} {b ro : Bool} {j id : AllocId} {p : Pointer}
+    (h : SlotP dm tenv Θ n m U b ro j p) (he : m'.allocs[j]? = m.allocs[j]?)
+    (ho : ∀ i, i ≠ id → m'.allocs[i]? = m.allocs[i]?)
+    (hp : n ≤ id ∨ Pres dm tenv (Θ id) id m m') : SlotP dm tenv Θ n m' U b ro j p :=
+  ⟨h.1.of_eq he, fun e => (h.2 e).elim fun qv hq => ⟨qv, hq.1.of_eq he, hq.2.upd ho hp⟩⟩
+
+theorem SlotP.pres {m m' : Mem} {U : CType} {b ro : Bool} {id : AllocId} {p : Pointer}
+    (h : SlotP dm tenv Θ n m U b ro id p) (he : m'.allocs[id]? = m.allocs[id]?)
+    (hn : ∀ j, j < n → Pres dm tenv (Θ j) j m m') : SlotP dm tenv Θ n m' U b ro id p :=
+  ⟨h.1.of_eq he, fun e => (h.2 e).elim fun qv hq => ⟨qv, hq.1.of_eq he, hq.2.pres hn⟩⟩
+
+theorem SlotP.retype {m : Mem} {U : CType} {b ro : Bool} {id : AllocId} {p : Pointer}
+    (h : SlotP dm tenv Θ n m U b ro id p) (hn : ∀ i, i < n → Θ' i = Θ i) :
+    SlotP dm tenv Θ' n m U b ro id p :=
+  ⟨h.1, fun e => (h.2 e).elim fun qv hq => ⟨qv, hq.1, hq.2.retype hn⟩⟩
+
+theorem SlotP.mono_n {m : Mem} {U : CType} {b ro : Bool} {id : AllocId} {p : Pointer}
+    (h : SlotP dm tenv Θ n m U b ro id p) (hn : n ≤ n') : SlotP dm tenv Θ n' m U b ro id p :=
+  ⟨h.1, fun e => (h.2 e).elim fun qv hq => ⟨qv, hq.1, hq.2.mono_n hn⟩⟩
+
+theorem SlotP.weaken {m : Mem} {U : CType} {b b' ro : Bool} {id : AllocId} {p : Pointer}
+    (h : SlotP dm tenv Θ n m U b ro id p) (hb : b' = true → b = true) :
+    SlotP dm tenv Θ n m U b' ro id p :=
+  ⟨h.1, fun e => h.2 (hb e)⟩
+
 /-! ### The object of an entry -/
 
 /-- An entry is a pointer, or it is not. -/
@@ -505,8 +616,7 @@ theorem Var.ptr_cases (v : Var) :
 
 theorem Slot.ptr_iff {m : Mem} {v : Var} {id : AllocId} {p : Pointer} {q : Quals} {U : CType}
     (hl : v.agg = some (.pointer q U)) :
-    Slot dm tenv Θ n m v id p ↔
-      Θ id = v.ty ∧ ∃ qv, HoldsP dm m id p qv ∧ Pointee dm tenv Θ n m U q.const qv := by
+    Slot dm tenv Θ n m v id p ↔ Θ id = v.ty ∧ SlotP dm tenv Θ n m U v.init v.ro id p := by
   simp only [Slot, hl]
 
 theorem Slot.obj_iff {m : Mem} {v : Var} {id : AllocId} {p : Pointer}
@@ -523,7 +633,7 @@ theorem Slot.alloc {m : Mem} {v : Var} {id : AllocId} {p : Pointer}
     (h : Slot dm tenv Θ n m v id p) :
     ∃ a, m.allocs[id]? = some a ∧ p = ⟨.alloc id, a.base⟩ ∧ a.kind = .object := by
   rcases v.ptr_cases with ⟨q, U, hl⟩ | hnp
-  · obtain ⟨-, qv, ⟨a, h1, h2, -, h4, -⟩, -⟩ := (Slot.ptr_iff hl).1 h
+  · obtain ⟨-, ⟨a, h1, h2, -, h4, -⟩, -⟩ := (Slot.ptr_iff hl).1 h
     exact ⟨a, h1, h2, h4⟩
   · obtain ⟨-, a, S, A, h1, h2, -, h4, -⟩ := (Slot.obj_iff hnp).1 h
     exact ⟨a, h1, h2, h4⟩
@@ -539,8 +649,8 @@ theorem Slot.upd {m m' : Mem} {v : Var} {j id : AllocId} {p : Pointer}
     (ho : ∀ i, i ≠ id → m'.allocs[i]? = m.allocs[i]?)
     (hp : n ≤ id ∨ Pres dm tenv (Θ id) id m m') : Slot dm tenv Θ n m' v j p := by
   rcases v.ptr_cases with ⟨q, U, hl⟩ | hnp
-  · obtain ⟨hs, qv, h1, h2⟩ := (Slot.ptr_iff hl).1 h
-    exact (Slot.ptr_iff hl).2 ⟨hs, qv, h1.of_eq (ho j hj), h2.upd ho hp⟩
+  · obtain ⟨hs, h1⟩ := (Slot.ptr_iff hl).1 h
+    exact (Slot.ptr_iff hl).2 ⟨hs, h1.upd (ho j hj) ho hp⟩
   · obtain ⟨hs, h1⟩ := (Slot.obj_iff hnp).1 h
     exact (Slot.obj_iff hnp).2 ⟨hs, h1.of_eq (ho j hj)⟩
 
@@ -551,10 +661,10 @@ theorem Slot.pres {m m' : Mem} {v : Var} {id : AllocId} {p : Pointer}
     (hptr : okType dm tenv depth (Θ id) = false → m'.allocs[id]? = m.allocs[id]?)
     (hn : ∀ j, j < n → Pres dm tenv (Θ j) j m m') : Slot dm tenv Θ n m' v id p := by
   rcases v.ptr_cases with ⟨q, U, hl⟩ | hnp
-  · obtain ⟨hs, qv, h1, h2⟩ := (Slot.ptr_iff hl).1 h
+  · obtain ⟨hs, h1⟩ := (Slot.ptr_iff hl).1 h
     have hty : v.ty = .pointer q U := by simp only [Var.ty, hl]
-    exact (Slot.ptr_iff hl).2 ⟨hs, qv,
-      h1.of_eq (hptr (by rw [hs, hty]; exact okType_pointer q U)), h2.pres hn⟩
+    exact (Slot.ptr_iff hl).2 ⟨hs,
+      h1.pres (hptr (by rw [hs, hty]; exact okType_pointer q U)) hn⟩
   · obtain ⟨hs, h1⟩ := (Slot.obj_iff hnp).1 h
     have h1' := hp _ _ _ (by rw [hs]; exact h1)
     rw [hs] at h1'
@@ -571,16 +681,16 @@ theorem Slot.retype {m : Mem} {v : Var} {id : AllocId} {p : Pointer}
     (h : Slot dm tenv Θ n m v id p) (he : Θ' id = Θ id) (hn : ∀ i, i < n → Θ' i = Θ i) :
     Slot dm tenv Θ' n m v id p := by
   rcases v.ptr_cases with ⟨q, U, hl⟩ | hnp
-  · obtain ⟨hs, qv, h1, h2⟩ := (Slot.ptr_iff hl).1 h
-    exact (Slot.ptr_iff hl).2 ⟨he.trans hs, qv, h1, h2.retype hn⟩
+  · obtain ⟨hs, h1⟩ := (Slot.ptr_iff hl).1 h
+    exact (Slot.ptr_iff hl).2 ⟨he.trans hs, h1.retype hn⟩
   · obtain ⟨hs, h1⟩ := (Slot.obj_iff hnp).1 h
     exact (Slot.obj_iff hnp).2 ⟨he.trans hs, h1⟩
 
 theorem Slot.mono_n {m : Mem} {v : Var} {id : AllocId} {p : Pointer}
     (h : Slot dm tenv Θ n m v id p) (hn : n ≤ n') : Slot dm tenv Θ n' m v id p := by
   rcases v.ptr_cases with ⟨q, U, hl⟩ | hnp
-  · obtain ⟨hs, qv, h1, h2⟩ := (Slot.ptr_iff hl).1 h
-    exact (Slot.ptr_iff hl).2 ⟨hs, qv, h1, h2.mono_n hn⟩
+  · obtain ⟨hs, h1⟩ := (Slot.ptr_iff hl).1 h
+    exact (Slot.ptr_iff hl).2 ⟨hs, h1.mono_n hn⟩
   · exact (Slot.obj_iff hnp).2 ((Slot.obj_iff hnp).1 h)
 
 /-- The object of an entry of a scope may be read. -/
@@ -670,7 +780,8 @@ theorem Slot.weaken {m : Mem} {v w : Var} {id : AllocId} {p : Pointer}
     Slot dm tenv Θ n m v id p := by
   have hty : v.ty = w.ty := by simp only [Var.ty, hl, hk]
   rcases w.ptr_cases with ⟨q, U, hw⟩ | hnp
-  · exact (Slot.ptr_iff (hl.trans hw)).2 (by rw [hty]; exact (Slot.ptr_iff hw).1 h)
+  · obtain ⟨hs, h1⟩ := (Slot.ptr_iff hw).1 h
+    exact (Slot.ptr_iff (hl.trans hw)).2 ⟨hs.trans hty.symm, by rw [hr]; exact h1.weaken hi⟩
   · obtain ⟨hs, h1⟩ := (Slot.obj_iff hnp).1 h
     refine (Slot.obj_iff fun q U e => hnp q U (hl.symm.trans e)).2 ⟨hs.trans hty.symm, ?_⟩
     rw [hty, hr]
@@ -1063,6 +1174,235 @@ theorem Vars.find_agg {m : Mem} {Γ : Scope} {env : Env} {x : Ident} {w : Var} {
   refine Slot.ofHoldsG ((Var.mark_agg w c).trans hl) hnp hs ?_
   rw [Var.mark_ro]
   exact hh
+
+/-! ## The object an lvalue starts from -/
+
+theorem Var.obj_np {v : Var} (h : ∀ q U, v.agg ≠ some (.pointer q U)) : v.obj = v.agg := by
+  unfold Var.obj
+  split
+  · rename_i q U e
+    exact absurd e (h q U)
+  · rfl
+
+theorem Var.obj_ptr {v : Var} {q : Quals} {U T : CType} (h : v.agg = some (.pointer q U))
+    (ho : v.obj = some T) : v.init = true ∧ U = T := by
+  simp only [Var.obj, h] at ho
+  split at ho
+  · rename_i hi
+    exact ⟨hi, Option.some.inj ho⟩
+  · cases ho
+
+theorem Var.mark_init (v : Var) (c : Option Nat) (h : v.init = true) : v.mark dm tenv c = v := by
+  cases c with
+  | none => rfl
+  | some c =>
+    simp only [Var.mark, h, ↓reduceIte]
+    split <;> rfl
+
+theorem Scope.mark_init : ∀ {Γ : Scope} {x : Ident} {w : Var} (c : Option Nat),
+    Γ.find x = some w → w.init = true → Scope.mark dm tenv Γ x c = Γ
+  | [], _, _, _, hf, _ => by simp [Scope.find] at hf
+  | v :: Γ, x, w, c, hf, hi => by
+    simp only [Scope.find, List.find?_cons] at hf
+    by_cases hvx : (v.name == x) = true
+    · rw [hvx] at hf
+      cases hf
+      simp only [Scope.mark, hvx, ↓reduceIte, Var.mark_init _ c hi]
+    · have hvx' : (v.name == x) = false := by simpa using hvx
+      rw [hvx'] at hf
+      simp only [Scope.mark, hvx', Bool.false_eq_true, ↓reduceIte, Scope.mark_init c hf hi]
+
+/-- The pointer `q0` to the object an lvalue of the profile starts from
+(`Place.root`): the object the name denotes, if the name denotes an
+integer object or an aggregate; what the object holds, if it is a pointer
+(§6.5.3.2p4). -/
+def RootPtr (dm : DataModel) (tenv : TypeEnv) (Θ : Typing) (env : Env) (m : Mem) (x : Ident)
+    (q0 : Pointer) : Prop :=
+  ∃ px id, env.lookup x = some px ∧ px.prov = .alloc id ∧
+    ((okType dm tenv depth (Θ id) = true ∧ q0 = px) ∨
+      (okType dm tenv depth (Θ id) = false ∧ id < m.allocs.length ∧ HoldsP dm m id q0))
+
+theorem Var.isPtr_ty {v : Var} (h : isPtr v.ty = true) : ∃ q U, v.agg = some (.pointer q U) := by
+  unfold Var.ty at h
+  split at h
+  · cases h
+  · rename_i T hT
+    cases T with
+    | pointer q U => exact ⟨q, U, hT⟩
+    | _ => cases h
+
+theorem Var.not_isPtr_ty {v : Var} (h : isPtr v.ty = false) :
+    ∀ q U, v.agg ≠ some (.pointer q U) := fun q U e => by
+  simp [Var.ty, e, isPtr] at h
+
+/-- The object a name denotes that is not a pointer: an object of the
+entry's type, as the scope says. -/
+theorem Vars.find_root {m : Mem} {Γ : Scope} {env : Env} {x : Ident} {w : Var}
+    (h : Vars dm tenv Θ n m Γ env) (hf : Γ.find x = some w) (hnp : isPtr w.ty = false) :
+    ∃ id base, env.lookup x = some ⟨.alloc id, base⟩ ∧ Θ id = w.ty ∧
+      HoldsG dm tenv m w.ty w.ini w.ro id ⟨.alloc id, base⟩ := by
+  obtain ⟨id, p, h1, h2, -⟩ := h.find hf
+  obtain ⟨hs, hG⟩ := (Slot.obj_iff (Var.not_isPtr_ty hnp)).1 h2
+  have ⟨a, S, A, ha, hp, _⟩ := hG
+  subst hp
+  exact ⟨id, a.base, h1, hs, hG⟩
+
+theorem Var.ty_of_obj {v : Var} {T : CType} (hnp : isPtr v.ty = false) (ho : v.obj = some T) :
+    v.ty = T := by
+  rw [Var.obj_np (Var.not_isPtr_ty hnp)] at ho
+  simp only [Var.ty, ho]
+
+theorem Var.ini_init {v : Var} (h : v.init = true) (o : Nat) : v.ini o = true := by
+  cases ha : v.agg with
+  | none => simpa only [Var.ini, ha] using h
+  | some T => simpa only [Var.ini, ha] using Var.has_init h o
+
+/-- The object a name denotes is where an lvalue that is the name starts
+from. -/
+theorem RootPtr.of_obj {env : Env} {m : Mem} {x : Ident} {id : AllocId} {base : Nat}
+    (hl : env.lookup x = some ⟨.alloc id, base⟩) (hok : okType dm tenv depth (Θ id) = true) :
+    RootPtr dm tenv Θ env m x ⟨.alloc id, base⟩ :=
+  ⟨_, id, hl, rfl, .inl ⟨hok, rfl⟩⟩
+
+theorem RootPtr.obj {env : Env} {m : Mem} {x : Ident} {q0 : Pointer} {id : AllocId} {base : Nat}
+    (h : RootPtr dm tenv Θ env m x q0) (hl : env.lookup x = some ⟨.alloc id, base⟩)
+    (hok : okType dm tenv depth (Θ id) = true) : q0 = ⟨.alloc id, base⟩ := by
+  obtain ⟨px, id', h1, h2, h3⟩ := h
+  rw [hl] at h1
+  cases h1
+  cases h2
+  rcases h3 with ⟨-, rfl⟩ | ⟨hk, -⟩
+  · rfl
+  · rw [hok] at hk
+    cases hk
+
+theorem RootPtr.unique (hptr : 0 < dm.sizeofPointer) {env : Env} {m : Mem} {x : Ident}
+    {q0 q1 : Pointer} (h0 : RootPtr dm tenv Θ env m x q0) (h1 : RootPtr dm tenv Θ env m x q1) :
+    q0 = q1 := by
+  obtain ⟨px, id, hl, hp, hc⟩ := h0
+  obtain ⟨px', id', hl', hp', hc'⟩ := h1
+  rw [hl] at hl'
+  cases hl'
+  rw [hp] at hp'
+  cases hp'
+  rcases hc with ⟨hk, rfl⟩ | ⟨hk, -, hP⟩
+  · rcases hc' with ⟨-, rfl⟩ | ⟨hk', -⟩
+    · rfl
+    · rw [hk] at hk'
+      cases hk'
+  · rcases hc' with ⟨hk', -⟩ | ⟨-, -, hP'⟩
+    · rw [hk] at hk'
+      cases hk'
+    · exact HoldsP.unique hptr hP hP'
+
+/-- The pointer a name denotes that has been assigned: the object is the
+room for a pointer and holds one, to an object of the type the entry says
+(§6.5.3.2p4). -/
+theorem Vars.find_ptr {m : Mem} {Γ : Scope} {env : Env} {x : Ident} {w : Var} {T : CType}
+    (h : Vars dm tenv Θ n m Γ env) (hf : Γ.find x = some w) (hp : isPtr w.ty = true)
+    (ho : w.obj = some T) :
+    ∃ id p qv, env.lookup x = some p ∧ CellP dm m id p ∧ HoldsP dm m id qv ∧
+      Pointee dm tenv Θ n m T w.ro qv ∧ RootPtr dm tenv Θ env m x qv := by
+  obtain ⟨id, p, h1, h2, -⟩ := h.find hf
+  obtain ⟨q, U, hl⟩ := Var.isPtr_ty hp
+  obtain ⟨hs, hcell, hval⟩ := (Slot.ptr_iff hl).1 h2
+  obtain ⟨hinit, rfl⟩ := Var.obj_ptr hl ho
+  obtain ⟨qv, hP, hPt⟩ := hval hinit
+  have hlt : id < m.allocs.length := by
+    obtain ⟨a, ha, -⟩ := hcell
+    exact (List.getElem?_eq_some_iff.1 ha).1
+  refine ⟨id, p, qv, h1, hcell, hP, hPt, p, id, h1, h2.prov, .inr ⟨?_, hlt, hP⟩⟩
+  rw [hs]
+  simp only [Var.ty, hl]
+  exact okType_pointer q U
+
+/-- No computation moves the object an lvalue starts from: the objects
+that hold pointers are as they were (`Frame.ptr`). -/
+theorem RootPtr.frame {env : Env} {m m' : Mem} {x : Ident} {q0 : Pointer}
+    (h : RootPtr dm tenv Θ env m x q0) (hf : Frame dm tenv Θ n m m') :
+    RootPtr dm tenv Θ env m' x q0 := by
+  obtain ⟨px, id, h1, h2, h3⟩ := h
+  refine ⟨px, id, h1, h2, ?_⟩
+  rcases h3 with h3 | ⟨hk, hlt, hp⟩
+  · exact .inl h3
+  · exact .inr ⟨hk, Nat.lt_of_lt_of_le hlt hf.1, hp.of_eq (hf.ptr id hlt hk)⟩
+
+/-- The object an lvalue of the profile starts from, in the allocation it
+lies in: an object of that allocation's type, at an offset of it, with
+the integer objects assigned that the scope says are; and the scope and
+the frame after a store into an integer object of it (`Var.mark`), in a
+memory where no other allocation changed and the allocation kept what it
+held. -/
+theorem Vars.find_obj (hptr : 0 < dm.sizeofPointer) {m : Mem} {Γ : Scope} {env : Env} {x : Ident}
+    {w : Var} {T : CType} {q0 : Pointer} (h : Vars dm tenv Θ n m Γ env) (hf : Γ.find x = some w)
+    (ho : w.obj = some T) (hr : RootPtr dm tenv Θ env m x q0) :
+    ∃ id base o0 B, q0 = ⟨.alloc id, base + o0⟩ ∧ Sub dm tenv (Θ id) o0 T ∧
+      HoldsG dm tenv m (Θ id) B w.ro id ⟨.alloc id, base⟩ ∧
+      (∀ o, w.has o = true → B (o0 + o) = true) ∧
+      ∀ (m' : Mem) (c : Option Nat) (o : Nat) (k : IntKind), Leaf dm tenv T o k →
+        (∀ c', c = some c' → o = c') → Upd id m m' → Pres dm tenv (Θ id) id m m' →
+        HoldsG dm tenv m' (Θ id) (fun j => decide (j = o0 + o) || B j) w.ro id
+          ⟨.alloc id, base⟩ →
+        Vars dm tenv Θ n m' (Scope.mark dm tenv Γ x c) env ∧ Frame dm tenv Θ n m m' := by
+  obtain ⟨idx, px, h1, h2, h3, h4⟩ := h.find_mark hf
+  obtain ⟨px', idx', hl', hprov', hcase⟩ := hr
+  rw [h1] at hl'
+  cases hl'
+  have e : idx' = idx := by
+    have := h2.prov
+    rw [hprov'] at this
+    cases this
+    rfl
+  subst e
+  rcases w.ptr_cases with ⟨q, U, hl⟩ | hnp
+  · -- a pointer: the object it points to
+    obtain ⟨hs, hcell, hval⟩ := (Slot.ptr_iff hl).1 h2
+    have hty : Θ idx' = .pointer q U := by rw [hs]; simp only [Var.ty, hl]
+    obtain ⟨hinit, rfl⟩ := Var.obj_ptr hl ho
+    rcases hcase with ⟨hk, -⟩ | ⟨-, -, hp0⟩
+    · rw [hty, okType_pointer] at hk
+      cases hk
+    obtain ⟨qv, hP, hPt⟩ := hval hinit
+    have e := HoldsP.unique hptr hP hp0
+    subst e
+    obtain ⟨idt, base, o0, hlt, rfl, hsub, hh⟩ := hPt
+    refine ⟨idt, base, o0, fun _ => true, rfl, hsub, hh, fun _ _ => rfl,
+      fun m' c o k _ _ hu hpr _ => ?_⟩
+    have hpres : ∀ j, Pres dm tenv (Θ j) j m m' := fun j => by
+      by_cases ej : j = idt
+      · subst ej; exact hpr
+      · exact Pres.of_eq (hu.2 j ej)
+    have hv : Vars dm tenv Θ n m' Γ env :=
+      h.pres (fun i _ => hpres i) (fun i _ hk => hu.2 i fun ei => by
+        rw [ei, hh.ok] at hk
+        cases hk) fun j _ => hpres j
+    have hok := hh.ok
+    obtain ⟨a, S, A, ha, -, -, hka, -⟩ := hh
+    rw [Scope.mark_init c hf hinit]
+    exact ⟨hv, hu.frame (.inr hpr) hok ⟨a, ha, hka⟩⟩
+  · -- an integer object or an aggregate: the object itself
+    have hl : w.agg = some T := by rw [← Var.obj_np hnp]; exact ho
+    have hnp' : ∀ q U, T ≠ .pointer q U := fun q U e => hnp q U (by rw [hl, e])
+    obtain ⟨hs, hG⟩ := h2.toG hl hnp'
+    rcases hcase with ⟨-, rfl⟩ | ⟨hk, -⟩
+    · have ⟨a, S, A, ha, hp, _, hka, _⟩ := hG
+      subst hp
+      refine ⟨idx', a.base, 0, w.has, rfl, by rw [hs]; exact Sub.root, by rw [hs]; exact hG,
+        fun o ho => by rw [Nat.zero_add]; exact ho, fun m' c o k hlf hc hu hpr hh => ?_⟩
+      have hpr' := hpr
+      rw [hs] at hh
+      have hslot : Slot dm tenv Θ n m' (w.mark dm tenv c) idx' ⟨.alloc idx', a.base⟩ := by
+        refine Slot.ofHoldsG ((Var.mark_agg w c).trans hl) hnp' hs ?_
+        rw [Var.mark_ro]
+        refine hh.mono fun j kj hlj e => ?_
+        rcases Var.mark_has hl hc (hlj.mem_leaves _ hG.ok) e with rfl | e'
+        · simp
+        · simp [e']
+      exact ⟨h4 m' c hu.2 (.inr hpr') hslot,
+        hu.frame (.inr hpr') (by rw [hs]; exact hG.ok) ⟨a, ha, hka⟩⟩
+    · rw [hs, hG.ok] at hk
+      cases hk
+
 
 /-! ## Objects of static storage duration
 

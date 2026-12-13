@@ -148,12 +148,13 @@ structure St where
   multi : Bool := false
   /-- Whether the index of an array is checked where the array is
   subscripted (`guardIndex`): the program is elaborated for the safe
-  profile (`safecc.Safe.check`). -/
+  profile (`safecc.Safe.check`). That includes a subscript that is the
+  operand of `&`: in the profile a pointer points to an object, so
+  `&a[i]` is the address of an element. The pointer one past the last
+  element, which `&a[len]` is in C (§6.5.3.2p3, §6.5.6p8), is not a
+  pointer of the profile, and the checked semantics ends the program
+  there. -/
   guard : Bool := false
-  /-- The subscript elaborated next is the operand of `&`: `&a[i]` is
-  `a + i` and designates no element (§6.5.3.2p3), so its index is not
-  checked. -/
-  guardSkip : Bool := false
   /-- The names of the files of the translation units, for messages. -/
   files : Array String := #[]
   /-- The identifiers with linkage that the translation unit has declared

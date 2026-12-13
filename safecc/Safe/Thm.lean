@@ -692,6 +692,10 @@ theorem checked_fault {t : safecc.Target} {prog : Program} {pf : Platform} {ctx 
   rw [← hdm, ← hte] at hvars
   rw [← hdm] at hlim
   have hpos : ∀ k, 0 < ctx.dm.sizeOf k := by rw [hdm]; exact hpos'
+  have hptr : 0 < ctx.dm.sizeofPointer := by
+    rw [hdm]
+    simp only [safecc.Target.all, List.mem_cons, List.mem_nil_iff, or_false] at ht
+    rcases ht with rfl | rfl <;> decide
   have hchk : ∀ fd ∈ prog.funs, chkFun ctx.dm ctx.tenv prog.funs G ctx.mainName fd = .ok () := by
     rw [hdm, hte, hmain]; exact hall
   obtain ⟨hret, hpar⟩ : fd.ret = .int .int ∧ fd.params = [] := by
@@ -714,8 +718,9 @@ theorem checked_fault {t : safecc.Target} {prog : Program} {pf : Platform} {ctx 
       | _ => cases ht) n _ f hr
   have hm := machine_of_lts k _ _ _ _ hk
   have hstep : Machine.step ctx s' m' = .error f := hstep
-  have hsound := (soundAll hpos hvars.length hchk (k + 2)).call Θ 0 prog.main fd p [] m hfind
-    hlook hfm hvars (Nat.zero_le _) hlim (by rw [hpar]; rfl) (by intro v hv; cases hv) (.int .int) (by rw [hret]; rfl)
+  have hsound := (soundAll hpos hptr hvars.length hchk (k + 2)).call Θ 0 prog.main fd p [] m hfind
+    hlook hfm hvars (Nat.zero_le _) hlim (by rw [hpar]; rfl)
+    (by intro e he; rw [List.zip_nil_right] at he; cases he) (.int .int) (by rw [hret]; rfl)
   rw [hty] at hsound
   have hsim := (Machine.simAll (ctx := ctx) (k + 2)).call mainType (.ptr p) [] [] m
   cases hF : s'.isFinal with

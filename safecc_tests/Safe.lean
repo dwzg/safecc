@@ -264,8 +264,51 @@ def frozen (src : String) : String :=
 #guard ((prof "struct s { int a; long b[2]; }; struct s h; int main(void) { return (int)h.b[2]; }" (guard := false)).splitOn "an index of h that may be outside the array").length > 1
 -- bit-fields (C17 6.7.2.1p10) are bits of members of character type
 #guard body "struct s { int a; unsigned b : 3; } v = {1, 2}; v.b = 5; return v.b + v.a;" = "in"
+-- pointers to objects as parameters (C17 6.5.3.2, 6.5.2.3p4, 6.9.1p10): the
+-- address of an assigned object, of a member or of an element is passed,
+-- or the pointer a parameter holds
+#guard prof "static void set(int *p, int v) { *p = v; } int main(void) { int x = 0; set(&x, 3); return x; }" = "in"
+#guard prof "static void set(int *p, int v) { *p = v; } int main(void) { int x = 0; set(&x, 3); return x; }" Target.rv32 = "in"
+#guard prof "static int get(const int *p) { return *p; } int main(void) { int x = 2; return get(&x); }" = "in"
+#guard prof "struct s { int a; int b[3]; }; static void f(struct s *p, int i) { p->a += p->b[i]; p->b[0] = p->a; } int main(void) { struct s v = {1, {2, 3, 4}}; f(&v, 2); return v.a + v.b[0]; }" = "in"
+#guard prof "static void set(int *p, int v) { *p = v; } static void two(int *p) { set(p, 4); } int main(void) { int x = 0; two(&x); return x; }" = "in"
+#guard prof "static void set(int *p, int v) { *p = v; } int main(void) { int a[3] = {1, 2, 3}; int i = 1; set(&a[i], 7); return a[1]; }" = "in"
+#guard prof "struct s { int a; int b[3]; }; static const struct s k = {1, {2, 3, 4}}; static int g(const struct s *p) { return p->a + p->b[2]; } int main(void) { return g(&k); }" = "in"
+#guard prof "struct s { int a; int b[3]; }; static int rd(const int *p) { return *p; } static int g(struct s *p) { return rd(&p->b[1]) + rd(&p->a); } int main(void) { struct s v = {1, {2, 3, 4}}; return g(&v); }" Target.rv32 = "in"
+-- the object is assigned where the function is called, after the arguments
+#guard prof "static int get(const int *p, int v) { return *p + v; } int main(void) { int x; return get(&x, x = 3); }" = "in"
+-- two pointers to one object
+#guard prof "static void sw(long *a, long *b) { long t = *a; *a = *b; *b = t; } int main(void) { long x = 1; sw(&x, &x); return (int)x; }" = "in"
+-- the object must be assigned as a whole (C17 6.3.2.1p2)
+#guard out "static int get(const int *p) { return *p; } int main(void) { int x; return get(&x); }" "the address of an object that may be unassigned"
+#guard out "struct s { int a; int b[3]; }; static int get(const struct s *p) { return p->a; } int main(void) { struct s v; v.a = 1; return get(&v); }" "the address of an object that may be unassigned"
+#guard out "static void set(int *p, int v) { *p = v; } int main(void) { int a[2]; a[0] = 1; set(&a[0], 2); return a[0]; }" "the address of an object that may be unassigned"
+-- a const object is not assigned through a pointer (C17 6.7.3p6): a
+-- conversion of an argument does not take const away (C17 6.3.2.3p2)
+#guard out "static const int c = 1; static void set(int *p, int v) { *p = v; } int main(void) { set((int *)&c, 2); return c; }" "the conversion takes const away"
+#guard out "static void set(int *p, int v) { *p = v; } int main(void) { const int c = 1; set((int *)&c, 2); return c; }" "the conversion takes const away"
+#guard out "static int set(int *p) { *p = 1; return 0; } static int f(const int *p) { return set((int *)p); } int main(void) { int x = 1; return f(&x); }" "the conversion takes const away"
+#guard out "struct s { int a; }; static const struct s k = {1}; static void set(int *p) { *p = 1; } static void f(const struct s *p) { set((int *)&p->a); } int main(void) { f(&k); return 0; }" "the conversion takes const away"
+#guard prof "static int get(const int *p) { return *p; } int main(void) { const int c = 4; int x = 1; return get(&c) + get((const int *)&x); }" = "in"
+#guard out "static int f(const int *p) { *(int *)p = 2; return *p; } int main(void) { int x = 1; return f(&x); }" "an lvalue that is not in the profile"
+-- an object is accessed with its type (C17 6.5p7)
+#guard out "static int f(long *p) { return (int)*p; } int main(void) { int x = 1; return f((long *)&x); }" "for a pointer to another type"
+#guard out "static int f(unsigned char *p) { return *p; } int main(void) { int x = 1; return f((unsigned char *)&x); }" "for a pointer to another type"
+-- a pointer points to one object: no arithmetic, no subscript (C17 6.5.6p8)
+#guard out "static int f(int *p) { return p[1]; } int main(void) { int a[2] = {1, 2}; return f(&a[0]); }" "an lvalue that is not in the profile"
+#guard out "static int f(int *p) { return *(p + 1); } int main(void) { int a[2] = {1, 2}; return f(&a[0]); }" "an lvalue that is not in the profile"
+#guard out "static int f(int *p) { p++; return *p; } int main(void) { int a[2] = {1, 2}; return f(&a[0]); }" "not in the profile"
+-- not in the profile yet: pointers that are not parameters, pointers that
+-- are returned, assigned or compared, null pointers, pointers to pointers
+#guard out "static int f(int *p) { int *q = p; return *q; } int main(void) { int x = 1; return f(&x); }" "object q of type int * is not in the profile"
+#guard out "static int *f(int *p) { return p; } int main(void) { int x = 1; return *f(&x); }" "the return type int * is not in the profile"
+#guard out "static int f(int *p) { return p == 0; } int main(void) { int x = 1; return f(&x); }" "not in the profile"
+#guard out "static int f(int *p, int *q) { p = q; return *p; } int main(void) { int x = 1; return f(&x, &x); }" "only integer objects are assigned"
+#guard out "static int f(int **p) { return 1; } int main(void) { return f(0); }" "object p of type int * * is not in the profile"
+#guard out "static int f(volatile int *p) { return *p; } int main(void) { int x = 1; return f(&x); }" "is not in the profile"
+#guard out "int a[3]; static int first(int *p) { return *p; } int main(void) { return first(a); }" "an argument for a pointer that is not in the profile"
 -- not in the profile yet: a structure as a value (C17 6.5.16.1p1), unions,
--- members that are pointers, pointers to structures
+-- members that are pointers, pointers to structures that are not parameters
 #guard outBody "struct s { int a; int b[3]; } v = {1, {2, 3, 4}}; struct s w; w = v; return w.a;" "only integer objects are assigned"
 #guard outBody "union u { int a; unsigned b; } v; v.a = 1; return v.a;" "object v of type union u is not in the profile"
 #guard outBody "struct s { int a; int *p; } v; v.a = 1; return v.a;" "object v of type struct s is not in the profile"
@@ -275,7 +318,7 @@ def frozen (src : String) : String :=
 #guard out "static int f(int a[2]) { return 0; } int main(void) { return f(0); }" "is not in the profile"
 #guard body "int a[300] = {0}; return a[299];" = "in"
 #guard outBody "int x = 1; int *p = &x; return *p;" "is not in the profile"
-#guard outBody "double d = 1.5; return (int)d;" "is not in the profile"
+#guard outBody "double d = 1.5; return (int)d;" "__safecc_fp_"
 #guard outBody "int x = 0; l: x++; if (x < 3) goto l; return x;" "not in the profile (goto)"
 #guard outBody "volatile int x = 1; return x;" "is not in the profile"
 #guard out "static int f(int *p) { return 0; } int main(void) { return f(0); }" "is not in the profile"

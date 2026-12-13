@@ -731,7 +731,7 @@ left shift would lose; they were compared with gcc's overflow built-ins
 as a test, and no code was taken from gcc or its libraries.
 - **Added:** 2026-12-13.
 
-## The safe profile, stages 1 to 7 (`safecc/Safe/`, `Front.Elab.guardIndex`)
+## The safe profile, stages 1 to 8 (`safecc/Safe/`, `Front.Elab.guardIndex`)
 - **Sources:**
   - C17 §5.1.2 (start-up), §5.1.2.2.1 and §5.1.2.2.3 (`main`), §5.2.4.1
     (limits), §6.2.1p4 (scopes), §6.2.4p3 (static storage duration),
@@ -741,7 +741,7 @@ as a test, and no code was taken from gcc or its libraries.
     §6.3.1.3p3 (conversion to a signed type),
     §6.3.2.1p2 (lvalue conversion), §6.5p5 (exceptional conditions),
     §6.5.2.1p2 and p3 (subscripts), §6.5.2.2 (calls), §6.5.2.3
-    (members), §6.5.6p8 (pointer addition), §6.5.7p4 (left shift),
+    (members), §6.5.3.2 (`&` and `*`), §6.5.6p8 (pointer addition), §6.5.7p4 (left shift),
     §6.7.2.1 (structures and their layout), §6.5.16
     (assignment), §6.7.3p6 (`const` objects), §6.8 (statements), §6.8.4.2 (`switch`), §6.8.6.4
     (`return`), §6.9.1
@@ -780,7 +780,21 @@ as a test, and no code was taken from gcc or its libraries.
   §6.5.2.1p3), and the invariant is about the integer objects of the
   aggregate with their offsets. The layout relations and the proof that
   the integer objects of a type do not overlap were designed for this
-  project from those clauses.
+  project from those clauses. Stage 8 (pointers to objects as
+  parameters) takes the rule that a pointer without an annotation points
+  to one object from this project's decisions
+  (`docs/planning/02-decisions.md`, section 3), and was designed from
+  §6.2.4p2 (lifetimes), §6.2.8p1 (alignment), §6.3.2.3p2 and p7
+  (conversions of pointers), §6.5p7 (the type an object is accessed
+  with), §6.5.2.2p4 and p10 (arguments), §6.5.2.3p4 (`->`), §6.5.3.2p3
+  and p4 (`&` and `*`), §6.7.3p6 (`const` objects), §6.7.6.1 (pointer
+  declarators) and §6.9.1p10 (parameters). The invariant gives every
+  allocation the type it was allocated for and lets a pointer point
+  only to an assigned object allocated before the function's own; no
+  paper and no other compiler or verifier was consulted for it.
+  Ownership and borrowing disciplines for pointers (Rust, Cyclone,
+  Checked C) are known in general terms; none of their descriptions was
+  read for this.
 - **Added:** 2026-12-13.
 
 ## The Sail bridge (`bridge/`, `scripts/sail-model.sh`, `scripts/sail-generate.sh`)
