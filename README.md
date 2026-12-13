@@ -62,10 +62,10 @@ repository has:
 - the first stages of the safe profile (`safecc --safe FILE... -o OUT`,
   `safecc.Safe.check`): programs of functions and objects of integer
   types, automatic or of static storage duration, with `switch`, and
-  arrays of integers of static and of automatic storage duration (`const`
-  tables and strings among them), whose indices are
-  checked at run time (an index outside the array ends the program with
-  status 134); without pointers or `goto`. A program the check accepts
+  arrays and structures of integers, nested in each other, of static and
+  of automatic storage duration (`const` tables and strings among them),
+  whose indices are checked at run time (an index outside its array ends
+  the program with status 134); without pointers or `goto`. A program the check accepts
   fails in the checked semantics
   only by running out of memory (`safecc.Safe.checked_fault`), so the
   theorem of the compiler with run-time checks holds for it with that

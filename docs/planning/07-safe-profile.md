@@ -1,8 +1,9 @@
 # The safe profile
 
-Status: stages 1 to 6 done (2026-12-13): programs of integer objects,
+Status: stages 1 to 7 done (2026-12-13): programs of integer objects,
 automatic and of static storage duration, `const` or not, with `switch`,
-and arrays of integers of either storage duration with checked indices.
+and arrays and structures of integers, nested in each other, of either
+storage duration, with checked indices.
 The check, its
 theorem against the checked semantics of C, the corollary for the
 compiler with run-time checks, and the driver (`safecc --safe`, `safecc
@@ -37,7 +38,7 @@ frames of calls (`Platform.frameRoom`). It stays a hypothesis for now:
 a program in the profile may recurse without bound. The last of the
 later stages below is about it.
 
-## Stages 1 to 6: programs of integer objects and arrays of them
+## Stages 1 to 7: programs of integer objects, arrays and structures
 
 - **In the profile.**
   - Functions with parameters and a return type that are integer types
@@ -55,10 +56,22 @@ later stages below is about it.
     §6.7.3p6), tables and strings in arrays of a character type among
     them: they are read and never assigned.
   - Arrays of integers of automatic storage duration (stage 6, §6.2.4p6),
-    subscripted like the others. An element is read once every element
-    has been assigned: by an initialiser (§6.7.9p19 and p21: the elements
-    it leaves out are zero), or by an assignment to each element with a
-    constant index.
+    subscripted like the others, with an initialiser (§6.7.9p19 and p21:
+    the elements it leaves out are zero) or without one.
+  - Aggregates (stage 7, §6.2.5p21): arrays of arrays (§6.5.2.1p3),
+    structures (§6.7.2.1) whose members are integers, arrays or
+    structures, and arrays of structures, of either storage duration,
+    `const` or not. An integer object of one is named by members and
+    subscripts from the aggregate's name, `r.at.x`, `m[i][j]`,
+    `recs[i].v[j + 1]`, with every index checked for its own array, and
+    read, assigned, compound-assigned, incremented and decremented.
+    Bit-fields (§6.7.2.1p10), which the front end keeps as bits of
+    members of character type, come with that.
+  - An integer object of an aggregate of automatic storage duration is
+    read once it has been assigned: by an initialiser, or by an
+    assignment to it where every index is a constant. Where an index of
+    the read or of the assignment is not a constant, the read needs the
+    whole aggregate assigned.
   - Every arithmetic, bitwise, relational, equality and logical operator,
     the conditional operator and the comma operator; integer
     conversions; simple and compound assignment, increment and
@@ -70,8 +83,8 @@ later stages below is about it.
     `break`, and `continue` to an enclosing loop. Labels of `goto` may
     stand, as long as there is no `goto`.
 - **Not in it yet.** Pointers (an array is not converted to a pointer
-  except in a subscript of it), arrays of arrays,
-  structures and unions, floating types, `volatile`
+  except in a subscript of it), structures as values (assigned, passed
+  or returned as a whole, §6.5.16.1p1), unions, floating types, `volatile`
   objects, `goto`, labels of a `switch` inside a loop or a selection
   statement of its body, calls through pointers, variadic functions. On
   RV32, 64-bit integers, as objects and as indices: there the front end
@@ -97,16 +110,17 @@ later stages below is about it.
     name (§6.9.1p6), and a `main` that is not `int main(void)`
     (§5.1.2.2.1).
   - an initialiser of an object of static storage duration that is not
-    one integer for the whole object, or for a whole element of an array
-    (§6.7.9p11), as the core program has it.
+    one integer for the whole object, or for a whole integer object of
+    an aggregate (§6.7.9p11), as the core program has it.
   - a subscript of an array whose index is not checked (below), and any
-    other use of an array.
-  - reading an element of an array of automatic storage duration before
-    every element is assigned. The check knows the elements assigned by
-    constant indices (`Var.done`); a loop that fills an array does not
-    count, so such an array needs an initialiser (`int a[8] = {0};`).
+    other use of an array or of a structure.
+  - reading an integer object of an aggregate of automatic storage
+    duration before it is assigned. The check knows the ones assigned
+    at constant offsets (`Var.done`); a loop that fills an array does
+    not count, so such an array needs an initialiser
+    (`int a[8] = {0};`).
   - an assignment to a `const` object of static storage duration or to
-    an element of one (§6.5.16p2, §6.7.3p6). Start-up makes these objects
+    an integer object of one (§6.5.16p2, §6.7.3p6). Start-up makes these objects
     read-only, and a store into one would fail.
 
   The elaborator has checked types before (§6.5 constraints); the check
@@ -145,6 +159,12 @@ checks: no new instruction, and the checked semantics is as it was.
   allocation of `n` times the element's size, each element holding an
   integer.
 
+Since stage 7 the array of a subscript is any array on a path from an
+aggregate's name: `m[i][j]` has two checked indices, each with the bound
+of its own array, so `m[0][3]` for `int m[2][3]` ends the program
+although the element lies inside `m` (§6.5.6p8, J.2). The proof is
+`ptrAddVal_sub`, for the array at any offset of the object.
+
 The cost is three checked operations for each subscript. A cheaper
 check, and leaving it out where the index is known to be in range, are
 optimisations for later; they are the compiler's business and do not
@@ -161,12 +181,12 @@ Three results are joined (`safecc.Safe.Thm`).
    statements entered at a label, at once. The invariant (`safecc.Safe.Inv`):
    - each variable in scope has an allocation of its own, live, writable,
      of its type's size and alignment, and it holds an integer of its
-     kind if the scope says it is assigned (`Holds`, `Vars`); an array
-     has one of its elements' sizes together, each holding an integer
-     (`HoldsA`, `Slot`), for an array that is not assigned as a whole
-     those elements the scope lists (`Var.has`); a `const` object of
-     static storage duration has the same without being writable
-     (`HoldsR`, `HoldsAR`), and it is always assigned;
+     kind if the scope says it is assigned (`Holds`, `Vars`); an
+     aggregate has one of its type's size, below the end of the address
+     space, and each integer object of it (`Leaf`) that the scope says
+     is assigned (`Var.has`) holds an integer of its kind (`HoldsG`,
+     `Slot`); a `const` object of static storage duration has the same
+     without being writable (`HoldsR`), and it is always assigned;
    - the functions are where the context says (`FunMem`);
    - a computation changes only the objects in its environment and
      adds allocations (`Frame`), which is what lets a caller's scope
@@ -182,10 +202,20 @@ Three results are joined (`safecc.Safe.Thm`).
      duration as the callee left them (`Vars.splice`).
 
    The primitive actions on such objects are in `safecc.Safe.Act`, those
-   on elements of arrays in `safecc.Safe.Elem`, calls and returns in
-   `safecc.Safe.Call`. A subscript is evaluated at a lower fuel than the
-   expression around it, so the induction is on all fuels up to the
-   current one (`soundAll_le`).
+   on integer objects of aggregates in `safecc.Safe.Elem`, calls and
+   returns in `safecc.Safe.Call`. A subscript is evaluated at a lower
+   fuel than the expression around it, so the induction is on all fuels
+   up to the current one (`soundAll_le`).
+
+   The layout of the aggregates is in `safecc.Safe.Layout`: which
+   integer objects a type has and where (`Leaf`), which subobjects
+   (`Sub`), and that two integer objects of a type the check accepts
+   (`okType`, `Wf`) do not overlap (`Leaf.apart`), so a store into one
+   leaves the others as they are. A path of members and subscripts
+   evaluates to the pointer to the subobject the check has computed
+   (`sound_lv`): the offsets add up without wrapping because the object
+   ends below the end of the address space, which is why the invariant
+   bounds the memory's address range (`Good.limit`).
 2. **The interpreter and the C machine agree**
    (`safecc.C.Machine.simAll`, from the semantics).
 3. **The C machine applies an arithmetic operator where it is undefined
@@ -206,7 +236,9 @@ Start-up (§5.1.2) gives the invariant for the call of `main`
 with zero bytes (§6.7.9p10), which every integer type reads as a value,
 allocates the functions, and stores the initialisers, each into the
 object of its name (the names are distinct) with the bytes of an integer
-of the object's type, for an array into one whole element of it. Then it
+of the object's type, for an aggregate into one whole integer object of
+it. The types of the structures are laid out by the check as start-up
+lays them out (`typeEnv_go`). Then it
 makes the `const` objects read-only (§6.7.3p6), which leaves them
 readable with the values they have.
 
@@ -230,11 +262,10 @@ in the profile, compiled with `--safe` and run; programs outside it).
 1. **`goto`.** The flow analysis has to follow jumps backwards: a scope
    for each label that every `goto` to it keeps, as a loop keeps the
    scope of its condition.
-2. **More arrays.** Arrays of arrays, and arrays as members; reading an
-   element of an array of automatic storage duration that has been
-   assigned while others have not; a loop that assigns every element.
-3. **Structures, and pointers to single objects** whose lifetime the
-   check can follow (parameters that point to a caller's object).
+2. **More arrays.** A loop that assigns every element.
+3. **Structures as values** (assignment, parameters, results), unions,
+   and **pointers to single objects** whose lifetime the check can
+   follow (parameters that point to a caller's object).
 4. **A bound on memory.** For programs without recursion the frames of
    the calls in progress are bounded by the call graph; with that bound
    below the platform's room, the last hypothesis goes.

@@ -334,7 +334,7 @@ theorem holds_set {dm : DataModel} {m : Mem} {k : IntKind} {b b' : Bool} {id : A
   cases ha0
   have hid : id < m.allocs.length := (List.getElem?_eq_some_iff.1 ha).1
   exact ⟨⟨{ a with bytes := bs }, by simp [hid], rfl, hl, hk, hro, hs, hbs, hal, hd⟩,
-    by simp, fun j hj => by simp [List.getElem?_set_ne (Ne.symm hj)]⟩
+    ⟨by simp, fun j hj => by simp [List.getElem?_set_ne (Ne.symm hj)], rfl⟩⟩
 
 theorem holdsR_set {dm : DataModel} {m : Mem} {k : IntKind} {b b' : Bool} {id : AllocId}
     {p : Pointer} {a : Allocation} {bs : List MemByte} (h : HoldsR dm m k b id p)
@@ -347,7 +347,7 @@ theorem holdsR_set {dm : DataModel} {m : Mem} {k : IntKind} {b b' : Bool} {id : 
   cases ha0
   have hid : id < m.allocs.length := (List.getElem?_eq_some_iff.1 ha).1
   exact ⟨⟨{ a with bytes := bs }, by simp [hid], rfl, hl, hk, hs, hbs, hal, hd⟩,
-    by simp, fun j hj => by simp [List.getElem?_set_ne (Ne.symm hj)]⟩
+    ⟨by simp, fun j hj => by simp [List.getElem?_set_ne (Ne.symm hj)], rfl⟩⟩
 
 /-- What a store that succeeded did (`Mem.storeBytes`). -/
 theorem storeBytes_inv {m m' : Mem} {p : Pointer} {bs : List MemByte} {al : Nat}
@@ -373,10 +373,10 @@ theorem storeBytes_inv {m m' : Mem} {p : Pointer} {bs : List MemByte} {al : Nat}
 scope, if it succeeds, leaves it the object of the entry and changes no
 other allocation. Start-up stores the initialisers so (`startup`,
 §6.7.9p11), before the `const` objects are read-only. -/
-theorem slot_store {dm : DataModel} {m m' : Mem} {v : Var} {id : AllocId} {p : Pointer}
-    {bs : List MemByte} {al : Nat} (h : Slot dm m v id p) (hl : v.len = none)
+theorem slot_store {dm : DataModel} {tenv : TypeEnv} {m m' : Mem} {v : Var} {id : AllocId} {p : Pointer}
+    {bs : List MemByte} {al : Nat} (h : Slot dm tenv m v id p) (hl : v.agg = none)
     (hst : m.storeBytes ⟨p.prov, p.addr + 0⟩ bs al = .ok m') (hbs : bs.length = dm.sizeOf v.kind)
-    (hdec : ∃ x, Mem.decodeInt dm v.kind bs = .ok x) : Slot dm m' v id p ∧ Upd id m m' := by
+    (hdec : ∃ x, Mem.decodeInt dm v.kind bs = .ok x) : Slot dm tenv m' v id p ∧ Upd id m m' := by
   obtain ⟨id', off, a, hc, ha, rfl⟩ := storeBytes_inv hst
   obtain ⟨a', ha', hp, -, -, -, -, -, hoff⟩ := Mem.check_some hc
   have hR := h.toR hl
@@ -556,6 +556,23 @@ theorem alloc_object_init {m m' : Mem} {s al : Nat} {init : List MemByte} {id : 
     exact hf.1.1.1
   · cases h
 
+/-- A new allocation ends below the end of the address range, which stays
+where it is (`Mem.fits`). -/
+theorem alloc_limit {m m' : Mem} {kind : AllocKind} {s al : Nat} {ro : Bool} {init : List MemByte}
+    {id : AllocId} (h : m.alloc kind s al ro init = some (m', id)) :
+    m'.limit = m.limit ∧ ∃ a, m'.allocs = m.allocs ++ [a] ∧ a.base + a.size < m.limit := by
+  unfold Mem.alloc at h
+  dsimp only at h
+  split at h
+  · rename_i hf
+    cases h
+    refine ⟨rfl, _, rfl, ?_⟩
+    simp only [Mem.fits, Bool.and_eq_true, decide_eq_true_eq] at hf
+    have := hf.1.2
+    show m.place m.slots (max s 1) (max al 1) + max s 1 < m.limit
+    omega
+  · cases h
+
 theorem allocObject_eq (s a : Nat) (m : Mem) :
     allocObject s a m = match m.alloc .object s a false with
       | some (m', id) => .ok ((id, m'.allocs[id]!.base), m')
@@ -572,7 +589,7 @@ theorem allocObject_eq (s a : Nat) (m : Mem) :
 theorem allocObject_int {dm : DataModel} {k : IntKind} (hpos : 0 < dm.sizeOf k) (m : Mem) :
     OkA (allocObject (dm.sizeOf k) (dm.sizeOf k) m) (fun r m' => r.1 = m.allocs.length ∧
       Holds dm m' k false r.1 ⟨.alloc r.1, r.2⟩ ∧ m'.allocs.length = m.allocs.length + 1 ∧
-      ∀ j, j < m.allocs.length → m'.allocs[j]? = m.allocs[j]?) := by
+      (∀ j, j < m.allocs.length → m'.allocs[j]? = m.allocs[j]?) ∧ m'.limit = m.limit) := by
   rw [allocObject_eq]
   cases hal : m.alloc .object (dm.sizeOf k) (dm.sizeOf k) false with
   | none => trivial
@@ -585,6 +602,6 @@ theorem allocObject_int {dm : DataModel} {k : IntKind} (hpos : 0 < dm.sizeOf k) 
     have hget' : m'.allocs[m.allocs.length]! = a := by
       simp [List.getElem!_eq_getElem?_getD, hget]
     refine ⟨rfl, ⟨a, hget, by rw [hget'], hl, hk, hro, hs, hbl, hb, nofun⟩, by simp [hm'],
-      fun j hj => by simp [hm', List.getElem?_append_left hj]⟩
+      fun j hj => by simp [hm', List.getElem?_append_left hj], (alloc_limit hal).1⟩
 
 end safecc.Safe

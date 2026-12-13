@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-import safecc.C.Interp
+import safecc.Safe.Layout
 
 /-!
 # The safe profile: the check
@@ -14,14 +14,22 @@ program does not fail, comes down to not running out of memory
 (`docs/planning/07-safe-profile.md`).
 
 These are the first stages of the profile: programs of integer objects
-and of arrays of them.
+and of arrays and structures of them.
 
 * **Objects** are the parameters, the automatic objects and the objects
-  of static storage duration of integer type. They are named directly: no
-  pointer to one is formed, so its lifetime (§6.2.4p2) and its bounds
+  of static storage duration of integer type, and the automatic objects
+  and the objects of static storage duration that are *aggregates* of
+  integers (§6.2.5p21): arrays and structures whose elements and members
+  are integers or such aggregates (`okType`). They are named directly: no
+  pointer to one is kept, so its lifetime (§6.2.4p2) and its bounds
   (§6.5.6p8) cannot be violated.
-* **Arrays** of integers (§6.2.5p20), of static or of automatic storage
-  duration, are subscripted by name, with a *checked index* (`guardBound`): an
+* **Subobjects.** An integer object of an aggregate is named by a path
+  from the aggregate's name (`chkLv`): a member of a structure
+  (§6.5.2.3p3) or an element of an array (§6.5.2.1p2), one after the
+  other. The check follows the path through the layout of the types
+  (`safecc.Safe.Layout`), so it knows the integer object's type and,
+  where every index of the path is a constant, its offset (`Place`).
+* **Subscripts** have a *checked index* (`guardBound`): an
   expression that has a value only if the value is an index of the
   array, because the arithmetic in it is undefined otherwise and the
   checked semantics ends the program there. So a subscript outside the
@@ -52,15 +60,18 @@ and of arrays of them.
   and not assigned: the check excludes an assignment to one (§6.5.16p2)
   itself, because the semantics makes them read-only after start-up and
   a store into one would fail.
-* **Arrays of automatic storage duration** (§6.2.4p6) start with no
-  element assigned. An assignment to an element by a constant index
-  assigns that element (`Var.done`), and when every element has been
-  assigned the array is (`Var.mark`): that is how an initialiser reaches
-  the check, element by element (§6.7.9p19, p21). An element is read only
-  from an array that is assigned as a whole.
-* **Not in the profile yet:** pointers, arrays of arrays, structures and
-  unions, floating types, `goto`, volatile objects, functions with a
-  variable number of arguments.
+* **Aggregates of automatic storage duration** (§6.2.4p6) start with no
+  integer object assigned. An assignment to one at an offset the check
+  knows assigns that one (`Var.done`), and when every one has been
+  assigned the aggregate is (`Var.mark`): that is how an initialiser
+  reaches the check, subobject by subobject (§6.7.9p19, p21). An integer
+  object of an aggregate is read where it has been assigned; one at an
+  offset the check does not know, from an aggregate that is assigned as a
+  whole.
+* **Not in the profile yet:** pointers, structures as values (assigned,
+  passed or returned as a whole, §6.5.16.1p1), unions, floating types,
+  `goto`, volatile objects, functions with a variable number of
+  arguments.
 -/
 
 namespace safecc.Safe
@@ -84,39 +95,50 @@ def Ty.isInt : Ty → Bool
   | .int _ => true
   | .void => false
 
-/-- An object in scope: its name, its integer type or the integer type of
-its elements, whether it has been assigned on every path to this point
-(§6.3.2.1p2), for an array the number of its elements (§6.2.5p20),
-whether it is defined with a const-qualified type (§6.7.3p6): then the
-program does not assign it; and for an array that is not assigned as a
-whole yet, the elements that are (`done`). -/
+/-- An object in scope: its name; its integer type, or for an aggregate
+its type (`agg`: an array, §6.2.5p20, or a structure, §6.7.2.1); whether
+it has been assigned on every path to this point (§6.3.2.1p2); whether it
+is defined with a const-qualified type (§6.7.3p6): then the program does
+not assign it; and for an aggregate that is not assigned as a whole yet,
+the integer objects of it that are, by their offsets (`done`). -/
 structure Var where
   name : Ident
   kind : IntKind
   init : Bool
-  len : Option Nat := none
+  agg : Option CType := none
   ro : Bool := false
   done : List Nat := []
   deriving DecidableEq, Repr, Inhabited
 
-/-- Whether element `i` of the array has been assigned on every path. -/
-def Var.has (v : Var) (i : Nat) : Bool := v.init || v.done.contains i
+/-- Whether the integer object at offset `o` of the aggregate has been
+assigned on every path. -/
+def Var.has (v : Var) (o : Nat) : Bool := v.init || v.done.contains o
 
-/-- The elements of the array that are assigned once element `c` is. -/
+/-- Whether the integer object of the aggregate at an offset the check
+knows, or at one it does not know (`none`), has been assigned on every
+path. -/
+def Var.reads (v : Var) : Option Nat → Bool
+  | some o => v.has o
+  | none => v.init
+
+/-- The integer objects of the aggregate that are assigned once the one
+at offset `c` is. -/
 def Var.add (v : Var) (c : Nat) : List Nat := if v.done.contains c then v.done else c :: v.done
 
-/-- The array once its element `c` has been assigned, if the check knows
-which element that is (`c` is `none` otherwise): when every element has
-been, the array is assigned (§6.7.9p19: the elements of an array of
-automatic storage duration are initialised one after the other). -/
-def Var.mark (v : Var) : Option Nat → Var
+/-- The aggregate once its integer object at offset `c` has been assigned,
+if the check knows which one that is (`c` is `none` otherwise): when every
+integer object of it has been, the aggregate is assigned (§6.7.9p19: the
+subobjects of an object of automatic storage duration are initialised one
+after the other). -/
+def Var.mark (dm : DataModel) (tenv : TypeEnv) (v : Var) : Option Nat → Var
   | none => v
   | some c =>
-    match v.len with
+    match v.agg with
     | none => v
-    | some n =>
+    | some T =>
       if v.init then v
-      else if n ≤ (v.add c).length ∧ (List.range n).all (fun i => (v.add c).contains i) then
+      else if leafCount tenv depth T ≤ (v.add c).length ∧
+          (leaves dm tenv depth T).all (fun p => (v.add c).contains p.1) then
         { v with init := true, done := [] }
       else { v with done := v.add c }
 
@@ -129,31 +151,10 @@ declaration). -/
 def Scope.find (Γ : Scope) (x : Ident) : Option Var := List.find? (fun v => v.name == x) Γ
 
 /-- The integer object the name `x` denotes, if it denotes one and not an
-array. -/
+aggregate. -/
 def Scope.scalar (Γ : Scope) (x : Ident) : Option Var :=
   match Γ.find x with
-  | some v => if v.len = none then some v else none
-  | none => none
-
-/-- The number of elements of the array the name `a` denotes, if it
-denotes an array of integers of kind `k` whose elements are assigned. -/
-def Scope.arr (Γ : Scope) (a : Ident) (k : IntKind) : Option Nat :=
-  match Γ.find a with
-  | some v => if v.kind = k ∧ v.init = true then v.len else none
-  | none => none
-
-/-- The number of elements of the array the name `a` denotes, if it
-denotes an array of integers of kind `k`, assigned or not. -/
-def Scope.arrN (Γ : Scope) (a : Ident) (k : IntKind) : Option Nat :=
-  match Γ.find a with
-  | some v => if v.kind = k then v.len else none
-  | none => none
-
-/-- The same if the array is not `const`: its elements may be assigned
-(§6.7.3p6). -/
-def Scope.arrW (Γ : Scope) (a : Ident) (k : IntKind) : Option Nat :=
-  match Γ.find a with
-  | some v => if v.kind = k ∧ v.init = true ∧ v.ro = false then v.len else none
+  | some v => if v.agg = none then some v else none
   | none => none
 
 /-- The bound of a checked index. In the safe profile the elaborator
@@ -185,11 +186,12 @@ def constIndex : Expr → Option Nat
   | .intConst _ c => if 0 ≤ c then some c.toNat else none
   | _ => none
 
-/-- The scope once an element of the array named `a` has been assigned
-(`Var.mark`). -/
-def Scope.mark : Scope → Ident → Option Nat → Scope
+/-- The scope once an integer object of the aggregate named `a` has been
+assigned (`Var.mark`). -/
+def Scope.mark (dm : DataModel) (tenv : TypeEnv) : Scope → Ident → Option Nat → Scope
   | [], _, _ => []
-  | v :: Γ, a, c => if v.name == a then v.mark c :: Γ else v :: Scope.mark Γ a c
+  | v :: Γ, a, c =>
+    if v.name == a then v.mark dm tenv c :: Γ else v :: Scope.mark dm tenv Γ a c
 
 /-- The scope where two paths meet: an object is assigned if it is on
 both, and an element of an array if it is on both. The scopes must list
@@ -197,7 +199,7 @@ the same objects. -/
 def Scope.meet : Scope → Scope → Option Scope
   | [], [] => some []
   | v :: Γ, w :: Δ =>
-    if v.name = w.name ∧ v.kind = w.kind ∧ v.len = w.len ∧ v.ro = w.ro then
+    if v.name = w.name ∧ v.kind = w.kind ∧ v.agg = w.agg ∧ v.ro = w.ro then
       (Scope.meet Γ Δ).map fun M =>
         { v with init := v.init && w.init, done := v.done.filter fun i => w.done.contains i } :: M
     else none
@@ -208,7 +210,7 @@ is assigned in `Γ`: what holds of `Γ` holds of `Δ`. -/
 def Scope.le : Scope → Scope → Bool
   | [], [] => true
   | v :: Γ, w :: Δ =>
-    decide (v.name = w.name ∧ v.kind = w.kind ∧ v.len = w.len ∧ v.ro = w.ro) &&
+    decide (v.name = w.name ∧ v.kind = w.kind ∧ v.agg = w.agg ∧ v.ro = w.ro) &&
       (!v.init || w.init) && v.done.all (fun i => w.init || w.done.contains i) &&
       Scope.le Γ Δ
   | _, _ => false
@@ -261,16 +263,37 @@ def Out.join (a b : Out) : Except String Out := do
 def switchLabels (s : Stmt) : List Label :=
   s.caseLabels.map .caseOf ++ (if s.hasLabel .defaultCase then [.defaultCase] else [])
 
+/-- A subobject an lvalue of the profile designates (§6.5.2.1p2,
+§6.5.2.3p3): the name of the object it is in and the type of that object,
+its own type, and its offset in the object where the check knows it. -/
+structure Place where
+  root : Ident
+  ty : CType
+  sub : CType
+  off : Option Nat
+  deriving Inhabited
+
+/-- The offset of element `c` of `s` bytes of an array at offset `o`,
+where the check knows both. -/
+def offElem (o c : Option Nat) (s : Nat) : Option Nat :=
+  match o, c with
+  | some o, some c => some (o + c * s)
+  | _, _ => none
+
+section
+
+variable (dm : DataModel) (tenv : TypeEnv)
+
 /-- The object of the profile for a declaration of a parameter (`init`)
 or of an object of automatic storage duration of a block: an integer
-object, or in a block an array of integers with at least one element
-(§6.2.5p20), no element of which is assigned yet (§6.2.4p6). -/
+object, or in a block an aggregate of the profile (`okType`), no integer
+object of which is assigned yet (§6.2.4p6). -/
 def declVar (init : Bool) (x : Ident) : CType → Option Var
   | .int k => some { name := x, kind := k, init }
-  | .array (.int k) n =>
-    if init = false ∧ 0 < n then some { name := x, kind := k, init := false, len := some n }
+  | t =>
+    if init = false ∧ okType dm tenv depth t = true then
+      some { name := x, kind := .int, init := false, agg := some t }
     else none
-  | _ => none
 
 /-- The parameters of a function of the profile, all assigned, or the
 objects a block declares, all unassigned: in the order of the
@@ -278,15 +301,17 @@ interpreter's environment (the last one first). -/
 def declVars (init : Bool) : List (Ident × CType) → Except String (List Var)
   | [] => .ok []
   | (x, t) :: ds =>
-    match declVar init x t with
+    match declVar dm tenv init x t with
     | some v => do
       let vs ← declVars init ds
       .ok (vs ++ [v])
     | none => .error s!"object {x} of type {t} is not in the profile"
 
+end
+
 section
 
-variable (dm : DataModel) (funs : List FunDef) (G : Scope)
+variable (dm : DataModel) (tenv : TypeEnv) (funs : List FunDef) (G : Scope)
 
 mutual
 
@@ -304,21 +329,19 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
         else if v.kind = k then .error s!"{x} may be read before it is assigned (C17 6.3.2.1p2)"
         else .error s!"{x} is read with another type"
       | none => .error s!"{x} is not an integer object"
-    -- an element of an array, by a checked index (§6.5.2.1p2)
-    | .int k, .deref (.ptrAdd (.int k') (.decay (.var a)) g) =>
-      if k' = k ∧ (Γ.arrN a k).isSome = true then do
-        let r ← chkRv Γ g
-        -- the array as the scope after the index has it
-        match guardBound dm g, r.2.arr a k with
-        | some ub, some n =>
-          if ub < n then .ok (.int k, r.2)
-          else .error s!"an index of {a} that may be outside it"
-        | none, _ => .error s!"an index of {a} that is not checked"
-        | _, none =>
-          .error s!"{a} is not an array of integers, or an element of it may be read before \
-            every element is assigned (C17 6.3.2.1p2)"
-      else .error s!"{a} is not an array of integers"
-    | _, _ => .error "only integer objects and elements of arrays of integers are read"
+    -- an integer object of an aggregate (§6.5.2.1p2, §6.5.2.3p3)
+    | .int k, lv => do
+      let r ← chkLv Γ lv
+      -- the aggregate as the scope after the lvalue has it
+      match r.2.find r.1.root with
+      | some w =>
+        if r.1.sub = .int k ∧ w.agg = some r.1.ty then
+          if w.reads r.1.off = true then .ok (.int k, r.2)
+          else .error s!"an element or a member of {r.1.root} may be read before it is assigned \
+            (C17 6.3.2.1p2)"
+        else .error s!"an element or a member of {r.1.root} is read with another type"
+      | none => .error s!"{r.1.root} is not an object"
+    | _, _ => .error "only integer objects are read"
   | .unop _ k e => do
     let r ← chkRv Γ e
     if r.1 = .int k then .ok (.int k, r.2) else .error "operand of the wrong type"
@@ -375,24 +398,22 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
           else .error s!"{x} is assigned with another type"
         | none => .error s!"{x} is not an integer object"
       | none => .error s!"{x} is not an integer object"
-    | .int k, .deref (.ptrAdd (.int k') (.decay (.var a)) g) =>
-      if k' = k ∧ (Γ.arrN a k).isSome = true then do
-        let ri ← chkRv Γ g
-        let r ← chkRv ri.2 rhs
-        -- the array as the scope has it after the index, where the element
-        -- is designated, and after the right operand, where it is stored;
-        -- the array need not be assigned yet, and a store to an element
-        -- the check knows assigns that element
-        match guardBound dm g, ri.2.arrN a k, r.2.find a with
-        | some ub, some n, some w =>
-          if ub < n ∧ w.kind = k ∧ w.len = some n ∧ w.ro = false ∧ r.1.isInt = true then
-            .ok (.int k, r.2.mark a (constIndex g))
-          else .error s!"{a} is not an array of integers that may be assigned, or the \
-            assignment is not in the profile"
-        | none, _, _ => .error s!"an index of {a} that is not checked"
-        | _, _, _ => .error s!"{a} is not an array of integers that may be assigned"
-      else .error s!"{a} is not an array of integers"
-    | _, _ => .error "only integer objects and elements of arrays of integers are assigned"
+    | .int k, lv => do
+      let rl ← chkLv Γ lv
+      let r ← chkRv rl.2 rhs
+      -- the aggregate as the scope has it after the right operand, where
+      -- the integer object is stored; the aggregate need not be assigned
+      -- yet, and a store to an integer object of it the check knows
+      -- assigns that one
+      match r.2.find rl.1.root with
+      | some w =>
+        if rl.1.sub = .int k ∧ w.agg = some rl.1.ty ∧ r.1.isInt = true then
+          if w.ro = false then .ok (.int k, Scope.mark dm tenv r.2 rl.1.root rl.1.off)
+          else .error s!"{rl.1.root} is const and is assigned (C17 6.5.16p2)"
+        else .error s!"an assignment to an element or a member of {rl.1.root} that is not in \
+          the profile"
+      | none => .error s!"{rl.1.root} is not an object"
+    | _, _ => .error "only integer objects are assigned"
   | .assignOp lk op ck _ lhs rhs =>
     match lhs with
     | .var x =>
@@ -409,19 +430,23 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
           | none => .error s!"{x} is not an integer object"
         else .error s!"{x} may be read before it is assigned (C17 6.3.2.1p2)"
       | none => .error s!"{x} is not an integer object"
-    | .deref (.ptrAdd (.int k') (.decay (.var a)) g) =>
-      if k' = lk ∧ (Γ.arrN a lk).isSome = true then do
-        let ri ← chkRv Γ g
-        let r ← chkRv ri.2 rhs
-        match guardBound dm g, ri.2.arr a lk, r.2.arrW a lk with
-        | some ub, some n, some n' =>
-          if ub < n ∧ n' = n ∧ (r.1 = .int ck ∨ (op.isShift = true ∧ r.1.isInt = true)) then
-            .ok (.int lk, r.2)
-          else .error s!"an assignment to an element of {a} that is not in the profile"
-        | none, _, _ => .error s!"an index of {a} that is not checked"
-        | _, _, _ => .error s!"{a} is not an array of integers that may be assigned"
-      else .error s!"{a} is not an array of integers"
-    | _ => .error "only integer objects and elements of arrays of integers are assigned"
+    | lv => do
+      let rl ← chkLv Γ lv
+      match rl.2.find rl.1.root with
+      | some w0 =>
+        if rl.1.sub = .int lk ∧ w0.agg = some rl.1.ty ∧ w0.reads rl.1.off = true then do
+          let r ← chkRv rl.2 rhs
+          match r.2.find rl.1.root with
+          | some w =>
+            if w.agg = some rl.1.ty ∧ w.ro = false ∧
+                (r.1 = .int ck ∨ (op.isShift = true ∧ r.1.isInt = true)) then
+              .ok (.int lk, r.2)
+            else .error s!"{rl.1.root} is const and is assigned (C17 6.5.16p2), or an operand \
+              has the wrong type"
+          | none => .error s!"{rl.1.root} is not an object"
+        else .error s!"an element or a member of {rl.1.root} may be read before it is assigned \
+          (C17 6.3.2.1p2), or it is read with another type"
+      | none => .error s!"{rl.1.root} is not an object"
   | .comma e1 e2 => do
     let r1 ← chkRv Γ e1
     chkRv r1.2 e2
@@ -453,13 +478,48 @@ def chkArgs (Γ : Scope) : List CType → List Expr → Except String Scope
     | _ => .error s!"a parameter of type {t} is not in the profile"
   | _, _ => .error "wrong number of arguments (C17 6.5.2.2p2)"
 
+/-- Check the lvalue `lv` in scope `Γ`: the subobject of an aggregate it
+designates, and the scope after its evaluation. It is the name of an
+aggregate, a member of a structure such an lvalue designates (§6.5.2.3p3),
+or an element of an array such an lvalue designates, by a checked index
+(§6.5.2.1p2: `a[g]` is `*(a + g)`, and the array is converted to a pointer
+to its first element, §6.3.2.1p3). -/
+def chkLv (Γ : Scope) : Expr → Except String (Place × Scope)
+  | .var x =>
+    match Γ.find x with
+    | some v =>
+      match v.agg with
+      | some T => .ok ({ root := x, ty := T, sub := T, off := some 0 }, Γ)
+      | none => .error s!"{x} is not an array or a structure"
+    | none => .error s!"{x} is not an object"
+  | .member lv .struct tag f => do
+    let r ← chkLv Γ lv
+    match memberOffset? tenv .struct tag f with
+    | some (mo, tm) =>
+      if r.1.sub = .composite .struct tag then
+        .ok ({ r.1 with sub := tm, off := r.1.off.map (· + mo) }, r.2)
+      else .error s!"a member {f} of an object that is not a struct {tag}"
+    | none => .error s!"struct {tag} has no member {f}"
+  | .deref (.ptrAdd te (.decay lv) g) => do
+    let r ← chkLv Γ lv
+    let ri ← chkRv r.2 g
+    -- the aggregate as the scope after the index has it
+    match r.1.sub, guardBound dm g, sizeAlign dm tenv te, ri.2.find r.1.root with
+    | .array te' n, some ub, some (s, _), some w =>
+      if te' = te ∧ ub < n ∧ w.agg = some r.1.ty then
+        .ok ({ r.1 with sub := te, off := offElem r.1.off (constIndex g) s }, ri.2)
+      else .error s!"an index of {r.1.root} that may be outside the array"
+    | .array _ _, none, _, _ => .error s!"an index of {r.1.root} that is not checked"
+    | _, _, _, _ => .error s!"a subscript of {r.1.root} that is not in the profile"
+  | _ => .error "an lvalue that is not in the profile (pointers, unions)"
+
 end
 
 /-- Check the controlling expression of a loop, if it has one: the scope
 after its evaluation (§6.8.5p2). -/
 def chkCond (Γ : Scope) : Option Expr → Except String Scope
   | some c => do
-    let rc ← chkRv dm funs G Γ c
+    let rc ← chkRv dm tenv funs G Γ c
     if rc.1.isInt then .ok rc.2 else .error "controlling expression of the wrong type"
   | none => .ok Γ
 
@@ -468,7 +528,7 @@ with the flow `f`, back to its controlling expression, through its third
 expression if it has one (§6.8.5.3p1). The loop was checked from `Γ`. -/
 def chkStep (Γ : Scope) : Option Expr → Flow → Except String Unit
   | some st, some Γs => do
-    let rs ← chkRv dm funs G Γs st
+    let rs ← chkRv dm tenv funs G Γs st
     Flow.back Γ (some rs.2)
   | none, f => Flow.back Γ f
   | some _, none => .ok ()
@@ -480,7 +540,7 @@ how control leaves it. -/
 def chkStmt (ret : Ty) (Γ : Scope) : Stmt → Except String Out
   | .skip => .ok { norm := some Γ }
   | .expr e => do
-    let r ← chkRv dm funs G Γ e
+    let r ← chkRv dm tenv funs G Γ e
     .ok { norm := some r.2 }
   | .seq s1 s2 => do
     let o1 ← chkStmt ret Γ s1
@@ -490,7 +550,7 @@ def chkStmt (ret : Ty) (Γ : Scope) : Stmt → Except String Out
       let o2 ← chkStmt ret Γ1 s2
       .ok { norm := o2.norm, brk := ← Flow.meet o1.brk o2.brk, cont := ← Flow.meet o1.cont o2.cont }
   | .ite c s1 s2 => do
-    let rc ← chkRv dm funs G Γ c
+    let rc ← chkRv dm tenv funs G Γ c
     if rc.1.isInt then do
       let o1 ← chkStmt ret rc.2 s1
       let o2 ← chkStmt ret rc.2 s2
@@ -498,7 +558,7 @@ def chkStmt (ret : Ty) (Γ : Scope) : Stmt → Except String Out
             cont := ← Flow.meet o1.cont o2.cont }
     else .error "controlling expression of the wrong type"
   | .while c body => do
-    let rc ← chkRv dm funs G Γ c
+    let rc ← chkRv dm tenv funs G Γ c
     if rc.1.isInt then do
       let ob ← chkStmt ret rc.2 body
       Flow.back Γ ob.norm
@@ -510,17 +570,17 @@ def chkStmt (ret : Ty) (Γ : Scope) : Stmt → Except String Out
     match ← Flow.meet ob.norm ob.cont with
     | none => .ok { norm := ob.brk }
     | some Γk => do
-      let rc ← chkRv dm funs G Γk c
+      let rc ← chkRv dm tenv funs G Γk c
       if rc.1.isInt then do
         Flow.back Γ (some rc.2)
         .ok { norm := ← Flow.meet (some rc.2) ob.brk }
       else .error "controlling expression of the wrong type"
   | .for cond step body => do
-    let Γc ← chkCond dm funs G Γ cond
+    let Γc ← chkCond dm tenv funs G Γ cond
     let ob ← chkStmt ret Γc body
     -- the flow into the third expression, and from it back to the second
     let f ← Flow.meet ob.norm ob.cont
-    chkStep dm funs G Γ step f
+    chkStep dm tenv funs G Γ step f
     match cond with
     | some _ => .ok { norm := ← Flow.meet (some Γc) ob.brk }
     | none => .ok { norm := ob.brk }
@@ -532,32 +592,33 @@ def chkStmt (ret : Ty) (Γ : Scope) : Stmt → Except String Out
       else .error "an object of static storage duration is unassigned at a return"
     else .error "return without a value in a function that returns one (C17 6.8.6.4p1)"
   | .return (some e) => do
-    let r ← chkRv dm funs G Γ e
+    let r ← chkRv dm tenv funs G Γ e
     if r.1 = ret ∧ ret ≠ .void then
       if Scope.globsOk G r.2 then .ok { norm := none }
       else .error "an object of static storage duration is unassigned at a return"
     else .error "return of a value of another type (C17 6.8.6.4p1)"
   | .block decls body => do
-    let vs ← declVars false decls
+    let vs ← declVars dm tenv false decls
     let o ← chkStmt ret (vs ++ Γ) body
     .ok (o.pop decls.length)
   | .uninit x t =>
-    match t, Γ.find x with
-    | .int k, some v =>
-      if v.kind = k ∧ v.len = none ∧ v.init = false ∧ v.ro = false then .ok { norm := some Γ }
-      else .error s!"the declaration of {x} is reached again"
-    | .array (.int k) n, some v =>
-      if v.kind = k ∧ v.len = some n ∧ 0 < n ∧ v.init = false ∧ v.done = [] ∧ v.ro = false then
-        .ok { norm := some Γ }
-      else .error s!"the declaration of {x} is reached again"
-    | _, _ => .error s!"object {x} is not in the profile"
+    match Γ.find x with
+    | some v =>
+      match v.agg with
+      | none =>
+        if t = .int v.kind ∧ v.init = false ∧ v.ro = false then .ok { norm := some Γ }
+        else .error s!"the declaration of {x} is reached again"
+      | some T =>
+        if t = T ∧ v.init = false ∧ v.done = [] ∧ v.ro = false then .ok { norm := some Γ }
+        else .error s!"the declaration of {x} is reached again"
+    | none => .error s!"object {x} is not in the profile"
   -- a label does nothing where control reaches it (§6.8.1p4)
   | .labeled _ s => chkStmt ret Γ s
   -- §6.8.4.2: control jumps to one of the labels of the body, or past the
   -- body if no label matches and there is no `default`; a `break` in the
   -- body ends the `switch`
   | .switch _ e body => do
-    let r ← chkRv dm funs G Γ e
+    let r ← chkRv dm tenv funs G Γ e
     match r.1 with
     | .int k =>
       if body.caseLabels.all (fun c => decide (dm.inRange k c)) then do
@@ -587,7 +648,7 @@ def chkJump (ret : Ty) (l : Label) (Γ : Scope) : Stmt → Except String Out
     else chkJump ret l Γ s2
   | .labeled l' s => if l' == l then chkStmt ret Γ s else chkJump ret l Γ s
   | .block decls body => do
-    let vs ← declVars false decls
+    let vs ← declVars dm tenv false decls
     let o ← chkJump ret l (vs ++ Γ) body
     .ok (o.pop decls.length)
   | _ => .error "a case label inside a loop or a selection statement is not in the profile"
@@ -607,8 +668,8 @@ def chkFun (main : Ident) (fd : FunDef) : Except String Unit := do
     | .error s!"{fd.name}: the return type {fd.ret} is not in the profile"
   if !decide (fd.params.map (·.1)).Nodup then
     .error s!"{fd.name}: two parameters have one name (C17 6.9.1p6)"
-  let ps ← (declVars true fd.params).mapError fun e => s!"{fd.name}: {e}"
-  let o ← (chkStmt dm funs G ret (ps ++ G) fd.body).mapError fun e => s!"{fd.name}: {e}"
+  let ps ← (declVars dm tenv true fd.params).mapError fun e => s!"{fd.name}: {e}"
+  let o ← (chkStmt dm tenv funs G ret (ps ++ G) fd.body).mapError fun e => s!"{fd.name}: {e}"
   if o.brk.isSome || o.cont.isSome then
     .error s!"{fd.name}: break or continue outside a loop (C17 6.8.6.2p1, 6.8.6.3p1)"
   if !chkEnd G o.norm then
@@ -620,11 +681,11 @@ def chkFun (main : Ident) (fd : FunDef) : Except String Unit := do
 end
 
 /-- The object of the profile for an object of static storage duration
-(§6.2.4p3): of integer type or an array of integers, with no initialiser
-(§6.7.9p10: it is zero) or initialisers for whole elements of it. It is
-assigned from the start, and if it is `const` it stays as it is
-(§6.7.3p6). -/
-def globVar (dm : DataModel) (g : GlobalVar) : Except String Var :=
+(§6.2.4p3): of integer type or an aggregate of the profile (`okType`),
+with no initialiser (§6.7.9p10: it is zero) or initialisers for whole
+integer objects of it. It is assigned from the start, and if it is `const`
+it stays as it is (§6.7.3p6). -/
+def globVar (dm : DataModel) (tenv : TypeEnv) (g : GlobalVar) : Except String Var :=
   match g.ty with
   | .int k =>
     if g.init.all (fun i => match i with
@@ -632,38 +693,48 @@ def globVar (dm : DataModel) (g : GlobalVar) : Except String Var :=
         | _ => false) then
       .ok { name := g.name, kind := k, init := true, ro := g.readOnly }
     else .error s!"{g.name}: an initialiser that is not in the profile"
-  | .array (.int k) n =>
-    if g.init.all (fun i => match i with
-        | .int off k' _ => decide (k' = k ∧ off % dm.sizeOf k = 0 ∧ off < n * dm.sizeOf k)
-        | _ => false) then
-      .ok { name := g.name, kind := k, init := true, len := some n, ro := g.readOnly }
-    else .error s!"{g.name}: an initialiser that is not in the profile"
-  | t => .error s!"object {g.name} of type {t} is not in the profile"
+  | t =>
+    if okType dm tenv depth t = true then
+      if g.init.all (fun i => match i with
+          | .int off k _ => leafKind dm tenv depth t off == some k
+          | _ => false) then
+        .ok { name := g.name, kind := .int, init := true, agg := some t, ro := g.readOnly }
+      else .error s!"{g.name}: an initialiser that is not in the profile"
+    else .error s!"object {g.name} of type {t} is not in the profile"
 
 /-- The scope of a list of objects of static storage duration (§6.2.1p4),
 in the order of the list. -/
-def globVars (dm : DataModel) : List GlobalVar → Except String Scope
+def globVars (dm : DataModel) (tenv : TypeEnv) : List GlobalVar → Except String Scope
   | [] => .ok []
   | g :: gs => do
-    let v ← globVar dm g
-    let Γ ← globVars dm gs
+    let v ← globVar dm tenv g
+    let Γ ← globVars dm tenv gs
     .ok (v :: Γ)
 
 /-- The objects of static storage duration of a program, as a scope: the
 last one first, as start-up lists them (`startup`). -/
-def globScope (dm : DataModel) (gs : List GlobalVar) : Except String Scope :=
-  globVars dm gs.reverse
+def globScope (dm : DataModel) (tenv : TypeEnv) (gs : List GlobalVar) : Except String Scope :=
+  globVars dm tenv gs.reverse
+
+/-- The structure and union types of a program (§6.7.2.1), laid out one
+after the other, as start-up lays them out (`startup`). -/
+def typeEnv (dm : DataModel) (cs : List CompositeDef) : Except String TypeEnv :=
+  cs.foldlM (init := ([] : TypeEnv)) fun env d =>
+    match TypeEnv.define dm env d with
+    | some env' => .ok env'
+    | none => .error s!"invalid composite definition {d.tag}"
 
 /-- Check a program for target `t`: its objects of static storage
 duration and its functions are in the profile, their names are distinct
 (§6.9p3, §6.9p5), and `main` is `int main(void)` (§5.1.2.2.1). -/
 def check (t : safecc.Target) (prog : Program) : Except String Unit := do
-  let G ← globScope t.dataModel prog.globals
+  let tenv ← typeEnv t.dataModel prog.composites
+  let G ← globScope t.dataModel tenv prog.globals
   if !decide (prog.globals.map (·.name)).Nodup then
     .error "two objects of static storage duration have one name"
   if !decide (prog.funs.map (·.name)).Nodup then
     .error "two functions have one name"
-  prog.funs.forM (chkFun t.dataModel prog.funs G prog.main)
+  prog.funs.forM (chkFun t.dataModel tenv prog.funs G prog.main)
   match prog.funs.find? (fun fd => fd.name == prog.main) with
   | some fd =>
     if fd.type = mainType then .ok () else .error "main is not int main(void) (C17 5.1.2.2.1)"

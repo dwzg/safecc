@@ -731,16 +731,18 @@ left shift would lose; they were compared with gcc's overflow built-ins
 as a test, and no code was taken from gcc or its libraries.
 - **Added:** 2026-12-13.
 
-## The safe profile, stages 1 to 6 (`safecc/Safe/`, `Front.Elab.guardIndex`)
+## The safe profile, stages 1 to 7 (`safecc/Safe/`, `Front.Elab.guardIndex`)
 - **Sources:**
   - C17 §5.1.2 (start-up), §5.1.2.2.1 and §5.1.2.2.3 (`main`), §5.2.4.1
     (limits), §6.2.1p4 (scopes), §6.2.4p3 (static storage duration),
     §6.2.4p6 and §6.7.9p10 (objects with indeterminate values, and the
     zero of objects of static storage duration),
-    §6.2.5p20 (array types), §6.3.1.3p3 (conversion to a signed type),
+    §6.2.5p20 and p21 (array, structure and aggregate types),
+    §6.3.1.3p3 (conversion to a signed type),
     §6.3.2.1p2 (lvalue conversion), §6.5p5 (exceptional conditions),
-    §6.5.2.1p2 (subscripts), §6.5.2.2 (calls), §6.5.6p8 (pointer
-    addition), §6.5.7p4 (left shift), §6.5.16
+    §6.5.2.1p2 and p3 (subscripts), §6.5.2.2 (calls), §6.5.2.3
+    (members), §6.5.6p8 (pointer addition), §6.5.7p4 (left shift),
+    §6.7.2.1 (structures and their layout), §6.5.16
     (assignment), §6.7.3p6 (`const` objects), §6.8 (statements), §6.8.4.2 (`switch`), §6.8.6.4
     (`return`), §6.9.1
     (function definitions), read via draft N2310.
@@ -771,7 +773,14 @@ as a test, and no code was taken from gcc or its libraries.
   §6.5.16p2 and §6.7.3p6. Stage 6 (arrays of automatic storage duration)
   extends the definite-assignment analysis to the elements of an array
   that constant indices designate, from §6.2.4p6 and §6.7.9p19 and p21
-  (the order and the completeness of an initialiser).
+  (the order and the completeness of an initialiser). Stage 7
+  (structures and arrays of arrays) replaces the array of integers by
+  any aggregate of integers: the check follows a path of members and
+  subscripts through the layout of the types (§6.7.2.1p15, §6.5.2.3p3,
+  §6.5.2.1p3), and the invariant is about the integer objects of the
+  aggregate with their offsets. The layout relations and the proof that
+  the integer objects of a type do not overlap were designed for this
+  project from those clauses.
 - **Added:** 2026-12-13.
 
 ## The Sail bridge (`bridge/`, `scripts/sail-model.sh`, `scripts/sail-generate.sh`)

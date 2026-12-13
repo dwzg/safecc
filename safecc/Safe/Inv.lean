@@ -23,11 +23,11 @@ open safecc.C.Interp
 /-! ## Scopes -/
 
 /-- What holds of `Γ` holds of `Δ`: the same objects, and every object
-and every element of an array assigned that is assigned in `Γ`. -/
+and every integer object of an aggregate assigned that is assigned in `Γ`. -/
 def Le : Scope → Scope → Prop
   | [], [] => True
   | v :: Γ, w :: Δ =>
-    v.name = w.name ∧ v.kind = w.kind ∧ v.len = w.len ∧ v.ro = w.ro ∧
+    v.name = w.name ∧ v.kind = w.kind ∧ v.agg = w.agg ∧ v.ro = w.ro ∧
       (v.init = true → w.init = true) ∧ (∀ i, v.has i = true → w.has i = true) ∧ Le Γ Δ
   | _, _ => False
 
@@ -189,7 +189,7 @@ theorem fold_join {f : Label → Except String Out} : ∀ (ls : List Label) (o0 
 
 section
 
-variable (dm : DataModel)
+variable (dm : DataModel) (tenv : TypeEnv)
 
 /-- Allocation `id` of `m` is a live, writable object of the integer type
 `k`, at `p`; it holds an integer if `init`. -/
@@ -197,17 +197,6 @@ def Holds (m : Mem) (k : IntKind) (init : Bool) (id : AllocId) (p : Pointer) : P
   ∃ a, m.allocs[id]? = some a ∧ p = ⟨.alloc id, a.base⟩ ∧ a.live = true ∧ a.kind = .object ∧
     a.readOnly = false ∧ a.size = dm.sizeOf k ∧ a.bytes.length = dm.sizeOf k ∧
     a.base % dm.sizeOf k = 0 ∧ (init = true → ∃ v, Mem.decodeInt dm k a.bytes = .ok v)
-
-/-- Allocation `id` of `m` is a live, writable array of `n` objects of the
-integer type `k`, at `p`, one after the other (§6.2.5p20); element `i`
-holds an integer if `init i`. -/
-def HoldsA (m : Mem) (k : IntKind) (n : Nat) (init : Nat → Bool) (id : AllocId) (p : Pointer) :
-    Prop :=
-  ∃ a, m.allocs[id]? = some a ∧ p = ⟨.alloc id, a.base⟩ ∧ a.live = true ∧ a.kind = .object ∧
-    a.readOnly = false ∧ a.size = n * dm.sizeOf k ∧ a.bytes.length = n * dm.sizeOf k ∧
-    a.base % dm.sizeOf k = 0 ∧
-    (∀ i, i < n → init i = true → ∃ v, Mem.decodeInt dm k
-      ((a.bytes.drop (i * dm.sizeOf k)).take (dm.sizeOf k)) = .ok v)
 
 /-- Allocation `id` of `m` is a live object of the integer type `k`, at
 `p`, which the program does not assign: it may be read-only (§6.7.3p6).
@@ -217,25 +206,30 @@ def HoldsR (m : Mem) (k : IntKind) (init : Bool) (id : AllocId) (p : Pointer) : 
     a.size = dm.sizeOf k ∧ a.bytes.length = dm.sizeOf k ∧
     a.base % dm.sizeOf k = 0 ∧ (init = true → ∃ v, Mem.decodeInt dm k a.bytes = .ok v)
 
-/-- Allocation `id` of `m` is a live array of `n` objects of the integer
-type `k`, at `p`, which the program does not assign: it may be read-only
-(§6.7.3p6). Element `i` holds an integer if `init i`. -/
-def HoldsAR (m : Mem) (k : IntKind) (n : Nat) (init : Nat → Bool) (id : AllocId) (p : Pointer) :
+/-- Allocation `id` of `m` is a live object of the aggregate type `T` of
+the profile (`okType`), at `p`: of the size of the type, aligned as the
+type requires (§6.2.8p1), and below the end of the address range, so that
+the address of every byte of it is the value of a pointer. It is writable
+unless `ro`: then it may be read-only (§6.7.3p6). The integer object at
+offset `o` of it (`Leaf`) holds an integer if `init o`. -/
+def HoldsG (m : Mem) (T : CType) (init : Nat → Bool) (ro : Bool) (id : AllocId) (p : Pointer) :
     Prop :=
-  ∃ a, m.allocs[id]? = some a ∧ p = ⟨.alloc id, a.base⟩ ∧ a.live = true ∧ a.kind = .object ∧
-    a.size = n * dm.sizeOf k ∧ a.bytes.length = n * dm.sizeOf k ∧
-    a.base % dm.sizeOf k = 0 ∧
-    (∀ i, i < n → init i = true → ∃ v, Mem.decodeInt dm k
-      ((a.bytes.drop (i * dm.sizeOf k)).take (dm.sizeOf k)) = .ok v)
+  ∃ a S A, m.allocs[id]? = some a ∧ p = ⟨.alloc id, a.base⟩ ∧ a.live = true ∧ a.kind = .object ∧
+    (ro = false → a.readOnly = false) ∧ okType dm tenv depth T = true ∧
+    sizeAlign dm tenv T = some (S, A) ∧ a.size = S ∧ a.bytes.length = S ∧ a.base % A = 0 ∧
+    a.base + S < 2 ^ (8 * dm.sizeofPointer) ∧
+    ∀ o k, Leaf dm tenv T o k → init o = true →
+      ∃ v, Mem.decodeInt dm k ((a.bytes.drop o).take (dm.sizeOf k)) = .ok v
 
-/-- The object of an entry of a scope: an integer object, or an array of
-them; writable, unless the entry is `const`. -/
+/-- The object of an entry of a scope: an integer object, or an
+aggregate of them; writable, unless the entry is `const`. -/
 def Slot (m : Mem) (v : Var) (id : AllocId) (p : Pointer) : Prop :=
-  match v.ro, v.len with
-  | false, none => Holds dm m v.kind v.init id p
-  | false, some n => HoldsA dm m v.kind n v.has id p
-  | true, none => HoldsR dm m v.kind v.init id p
-  | true, some n => HoldsAR dm m v.kind n v.has id p
+  match v.agg with
+  | none =>
+    match v.ro with
+    | false => Holds dm m v.kind v.init id p
+    | true => HoldsR dm m v.kind v.init id p
+  | some T => HoldsG dm tenv m T v.has v.ro id p
 
 /-- The allocations of the objects of an environment. -/
 def ids : Env → List AllocId
@@ -251,10 +245,10 @@ objects are distinct allocations. -/
 def Vars (m : Mem) : Scope → Env → Prop
   | [], [] => True
   | v :: Γ, (x, p) :: env =>
-    v.name = x ∧ (∃ id, Slot dm m v id p ∧ id ∉ ids env) ∧ Vars m Γ env
+    v.name = x ∧ (∃ id, Slot dm tenv m v id p ∧ id ∉ ids env) ∧ Vars m Γ env
   | _, _ => False
 
-variable {dm}
+variable {dm tenv}
 
 theorem Holds.weaken {m : Mem} {k : IntKind} {b : Bool} {id : AllocId} {p : Pointer}
     (h : Holds dm m k true id p) : Holds dm m k b id p := by
@@ -280,20 +274,40 @@ theorem Holds.mono {m : Mem} {k : IntKind} {b b' : Bool} {id : AllocId} {p : Poi
   obtain ⟨a, h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := h
   exact ⟨a, h1, h2, h3, h4, h5, h6, h7, h8, fun e => h9 (hb e)⟩
 
-theorem HoldsA.mono {m : Mem} {k : IntKind} {n : Nat} {b b' : Nat → Bool} {id : AllocId}
-    {p : Pointer} (h : HoldsA dm m k n b id p) (hb : ∀ i, i < n → b' i = true → b i = true) :
-    HoldsA dm m k n b' id p := by
-  obtain ⟨a, h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := h
-  exact ⟨a, h1, h2, h3, h4, h5, h6, h7, h8, fun i hi e => h9 i hi (hb i hi e)⟩
+theorem HoldsG.mono {m : Mem} {T : CType} {b b' : Nat → Bool} {ro : Bool} {id : AllocId}
+    {p : Pointer} (h : HoldsG dm tenv m T b ro id p)
+    (hb : ∀ o k, Leaf dm tenv T o k → b' o = true → b o = true) :
+    HoldsG dm tenv m T b' ro id p := by
+  obtain ⟨a, S, A, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12⟩ := h
+  exact ⟨a, S, A, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11,
+    fun o k hl e => h12 o k hl (hb o k hl e)⟩
+
+/-- An aggregate may be read whether it is writable or not. -/
+theorem HoldsG.toR {m : Mem} {T : CType} {b : Nat → Bool} {ro : Bool} {id : AllocId}
+    {p : Pointer} (h : HoldsG dm tenv m T b ro id p) : HoldsG dm tenv m T b true id p := by
+  obtain ⟨a, S, A, h1, h2, h3, h4, -, h6⟩ := h
+  exact ⟨a, S, A, h1, h2, h3, h4, nofun, h6⟩
+
+theorem HoldsG.of_eq {m m' : Mem} {T : CType} {b : Nat → Bool} {ro : Bool} {id : AllocId}
+    {p : Pointer} (h : HoldsG dm tenv m T b ro id p) (he : m'.allocs[id]? = m.allocs[id]?) :
+    HoldsG dm tenv m' T b ro id p := by
+  obtain ⟨a, S, A, h1, h2⟩ := h
+  exact ⟨a, S, A, by rw [he]; exact h1, h2⟩
+
+theorem HoldsG.ok {m : Mem} {T : CType} {b : Nat → Bool} {ro : Bool} {id : AllocId}
+    {p : Pointer} (h : HoldsG dm tenv m T b ro id p) : okType dm tenv depth T = true := by
+  obtain ⟨a, S, A, -, -, -, -, -, h6, -⟩ := h
+  exact h6
+
+/-- The type of an aggregate of the profile is one of the profile. -/
+theorem HoldsG.wf {m : Mem} {T : CType} {b : Nat → Bool} {ro : Bool} {id : AllocId}
+    {p : Pointer} (h : HoldsG dm tenv m T b ro id p) : Wf dm tenv T := by
+  obtain ⟨a, S, A, -, -, -, -, -, h6, -⟩ := h
+  exact okType_wf _ _ h6
 
 /-- A writable object may be read. -/
 theorem Holds.toR {m : Mem} {k : IntKind} {b : Bool} {id : AllocId} {p : Pointer}
     (h : Holds dm m k b id p) : HoldsR dm m k b id p := by
-  obtain ⟨a, h1, h2, h3, h4, -, h6, h7, h8, h9⟩ := h
-  exact ⟨a, h1, h2, h3, h4, h6, h7, h8, h9⟩
-
-theorem HoldsA.toR {m : Mem} {k : IntKind} {n : Nat} {b : Nat → Bool} {id : AllocId} {p : Pointer}
-    (h : HoldsA dm m k n b id p) : HoldsAR dm m k n b id p := by
   obtain ⟨a, h1, h2, h3, h4, -, h6, h7, h8, h9⟩ := h
   exact ⟨a, h1, h2, h3, h4, h6, h7, h8, h9⟩
 
@@ -302,77 +316,62 @@ theorem HoldsR.mono {m : Mem} {k : IntKind} {b b' : Bool} {id : AllocId} {p : Po
   obtain ⟨a, h1, h2, h3, h4, h6, h7, h8, h9⟩ := h
   exact ⟨a, h1, h2, h3, h4, h6, h7, h8, fun e => h9 (hb e)⟩
 
-theorem HoldsAR.mono {m : Mem} {k : IntKind} {n : Nat} {b b' : Nat → Bool} {id : AllocId}
-    {p : Pointer} (h : HoldsAR dm m k n b id p) (hb : ∀ i, i < n → b' i = true → b i = true) :
-    HoldsAR dm m k n b' id p := by
-  obtain ⟨a, h1, h2, h3, h4, h6, h7, h8, h9⟩ := h
-  exact ⟨a, h1, h2, h3, h4, h6, h7, h8, fun i hi e => h9 i hi (hb i hi e)⟩
-
 /-- The allocation of an object of a scope. -/
-theorem Slot.alloc {m : Mem} {v : Var} {id : AllocId} {p : Pointer} (h : Slot dm m v id p) :
+theorem Slot.alloc {m : Mem} {v : Var} {id : AllocId} {p : Pointer} (h : Slot dm tenv m v id p) :
     ∃ a, m.allocs[id]? = some a ∧ p = ⟨.alloc id, a.base⟩ ∧ a.kind = .object := by
   unfold Slot at h
   split at h
-  · obtain ⟨a, h1, h2, -, h4, -⟩ := h
-    exact ⟨a, h1, h2, h4⟩
-  · obtain ⟨a, h1, h2, -, h4, -⟩ := h
-    exact ⟨a, h1, h2, h4⟩
-  · obtain ⟨a, h1, h2, -, h4, -⟩ := h
-    exact ⟨a, h1, h2, h4⟩
-  · obtain ⟨a, h1, h2, -, h4, -⟩ := h
+  · split at h
+    · obtain ⟨a, h1, h2, -, h4, -⟩ := h
+      exact ⟨a, h1, h2, h4⟩
+    · obtain ⟨a, h1, h2, -, h4, -⟩ := h
+      exact ⟨a, h1, h2, h4⟩
+  · obtain ⟨a, S, A, h1, h2, -, h4, -⟩ := h
     exact ⟨a, h1, h2, h4⟩
 
-theorem Slot.of_eq {m m' : Mem} {v : Var} {id : AllocId} {p : Pointer} (h : Slot dm m v id p)
-    (he : m'.allocs[id]? = m.allocs[id]?) : Slot dm m' v id p := by
+theorem Slot.of_eq {m m' : Mem} {v : Var} {id : AllocId} {p : Pointer} (h : Slot dm tenv m v id p)
+    (he : m'.allocs[id]? = m.allocs[id]?) : Slot dm tenv m' v id p := by
   unfold Slot at h ⊢
   split at h
-  · obtain ⟨a, h1, h2⟩ := h
-    exact ⟨a, by rw [he]; exact h1, h2⟩
-  · obtain ⟨a, h1, h2⟩ := h
-    exact ⟨a, by rw [he]; exact h1, h2⟩
-  · obtain ⟨a, h1, h2⟩ := h
-    exact ⟨a, by rw [he]; exact h1, h2⟩
-  · obtain ⟨a, h1, h2⟩ := h
-    exact ⟨a, by rw [he]; exact h1, h2⟩
+  · split at h
+    · obtain ⟨a, h1, h2⟩ := h
+      exact ⟨a, by rw [he]; exact h1, h2⟩
+    · obtain ⟨a, h1, h2⟩ := h
+      exact ⟨a, by rw [he]; exact h1, h2⟩
+  · exact h.of_eq he
 
 /-- The object of an entry of a scope may be read. -/
-theorem Slot.toR {m : Mem} {v : Var} {id : AllocId} {p : Pointer} (h : Slot dm m v id p)
-    (hl : v.len = none) : HoldsR dm m v.kind v.init id p := by
+theorem Slot.toR {m : Mem} {v : Var} {id : AllocId} {p : Pointer} (h : Slot dm tenv m v id p)
+    (hl : v.agg = none) : HoldsR dm m v.kind v.init id p := by
   unfold Slot at h
   rw [hl] at h
+  dsimp only at h
   split at h
   · exact h.toR
-  · rename_i e; cases e
   · exact h
-  · rename_i e; cases e
 
-theorem Slot.toAR {m : Mem} {v : Var} {id : AllocId} {p : Pointer} {n : Nat}
-    (h : Slot dm m v id p) (hl : v.len = some n) : HoldsAR dm m v.kind n v.has id p := by
+/-- The aggregate of an entry of a scope. -/
+theorem Slot.toG {m : Mem} {v : Var} {id : AllocId} {p : Pointer} {T : CType}
+    (h : Slot dm tenv m v id p) (hl : v.agg = some T) : HoldsG dm tenv m T v.has v.ro id p := by
   unfold Slot at h
   rw [hl] at h
-  split at h
-  · rename_i e; cases e
-  · rename_i e; cases e; exact h.toR
-  · rename_i e; cases e
-  · rename_i e; cases e; exact h
+  exact h
 
-theorem Slot.prov {m : Mem} {v : Var} {id : AllocId} {p : Pointer} (h : Slot dm m v id p) :
+theorem Slot.prov {m : Mem} {v : Var} {id : AllocId} {p : Pointer} (h : Slot dm tenv m v id p) :
     p.prov = .alloc id := by
   obtain ⟨a, -, rfl, -⟩ := h.alloc; rfl
 
 /-- A writable object is the object of an entry of its type, `const` or
 not. -/
-theorem Slot.ofHolds {m : Mem} {v : Var} {id : AllocId} {p : Pointer} (hl : v.len = none)
-    (h : Holds dm m v.kind v.init id p) : Slot dm m v id p := by
+theorem Slot.ofHolds {m : Mem} {v : Var} {id : AllocId} {p : Pointer} (hl : v.agg = none)
+    (h : Holds dm m v.kind v.init id p) : Slot dm tenv m v id p := by
   cases hro : v.ro
   · simpa only [Slot, hl, hro] using h
   · simpa only [Slot, hl, hro] using h.toR
 
-theorem Slot.ofHoldsA {m : Mem} {v : Var} {id : AllocId} {p : Pointer} {n : Nat}
-    (hl : v.len = some n) (h : HoldsA dm m v.kind n v.has id p) : Slot dm m v id p := by
-  cases hro : v.ro
-  · simpa only [Slot, hl, hro] using h
-  · simpa only [Slot, hl, hro] using h.toR
+theorem Slot.ofHoldsG {m : Mem} {v : Var} {id : AllocId} {p : Pointer} {T : CType}
+    (hl : v.agg = some T) (h : HoldsG dm tenv m T v.has v.ro id p) : Slot dm tenv m v id p := by
+  simpa only [Slot, hl] using h
 
 /-- A readable object that is writable. -/
 theorem Holds.ofR {m : Mem} {k : IntKind} {b : Bool} {id : AllocId} {p : Pointer}
@@ -381,18 +380,12 @@ theorem Holds.ofR {m : Mem} {k : IntKind} {b : Bool} {id : AllocId} {p : Pointer
   obtain ⟨a, h1, h2, h3, h4, h6, h7, h8, h9⟩ := h
   exact ⟨a, h1, h2, h3, h4, hro a h1, h6, h7, h8, h9⟩
 
-theorem HoldsA.ofR {m : Mem} {k : IntKind} {n : Nat} {b : Nat → Bool} {id : AllocId} {p : Pointer}
-    (h : HoldsAR dm m k n b id p) (hro : ∀ a, m.allocs[id]? = some a → a.readOnly = false) :
-    HoldsA dm m k n b id p := by
-  obtain ⟨a, h1, h2, h3, h4, h6, h7, h8, h9⟩ := h
-  exact ⟨a, h1, h2, h3, h4, hro a h1, h6, h7, h8, h9⟩
-
 /-- An object the program does not assign, made read-only (§6.7.3p6): it
 is the object of its entry as before. -/
 theorem Slot.readOnly {m m' : Mem} {v : Var} {id : AllocId} {p : Pointer} {a : Allocation}
-    (h : Slot dm m v id p) (hro : v.ro = true) (ha : m.allocs[id]? = some a)
-    (ha' : m'.allocs[id]? = some { a with readOnly := true }) : Slot dm m' v id p := by
-  cases hl : v.len with
+    (h : Slot dm tenv m v id p) (hro : v.ro = true) (ha : m.allocs[id]? = some a)
+    (ha' : m'.allocs[id]? = some { a with readOnly := true }) : Slot dm tenv m' v id p := by
+  cases hl : v.agg with
   | none =>
     have h : HoldsR dm m v.kind v.init id p := by simpa only [Slot, hl, hro] using h
     obtain ⟨a0, h1, h2, h3, h4, h6, h7, h8, h9⟩ := h
@@ -400,29 +393,28 @@ theorem Slot.readOnly {m m' : Mem} {v : Var} {id : AllocId} {p : Pointer} {a : A
     cases h1
     have hnew : HoldsR dm m' v.kind v.init id p := ⟨_, ha', h2, h3, h4, h6, h7, h8, h9⟩
     simpa only [Slot, hl, hro] using hnew
-  | some n =>
-    have h : HoldsAR dm m v.kind n v.has id p := by simpa only [Slot, hl, hro] using h
-    obtain ⟨a0, h1, h2, h3, h4, h6, h7, h8, h9⟩ := h
+  | some T =>
+    have h := h.toG hl
+    obtain ⟨a0, S, A, h1, h2, h3, h4, -, h6⟩ := h
     rw [ha] at h1
     cases h1
-    have hnew : HoldsAR dm m' v.kind n v.has id p := ⟨_, ha', h2, h3, h4, h6, h7, h8, h9⟩
-    simpa only [Slot, hl, hro] using hnew
+    exact Slot.ofHoldsG hl ⟨_, S, A, ha', h2, h3, h4, (fun e => by rw [hro] at e; cases e), h6⟩
 
 /-- An entry with the same type that claims no more. -/
-theorem Slot.weaken {m : Mem} {v w : Var} {id : AllocId} {p : Pointer} (h : Slot dm m w id p)
-    (hk : v.kind = w.kind) (hl : v.len = w.len) (hr : v.ro = w.ro)
+theorem Slot.weaken {m : Mem} {v w : Var} {id : AllocId} {p : Pointer} (h : Slot dm tenv m w id p)
+    (hk : v.kind = w.kind) (hl : v.agg = w.agg) (hr : v.ro = w.ro)
     (hi : v.init = true → w.init = true) (hd : ∀ i, v.has i = true → w.has i = true) :
-    Slot dm m v id p := by
+    Slot dm tenv m v id p := by
   unfold Slot at h ⊢
   rw [hl, hk, hr]
   split at h
-  · exact h.mono hi
-  · exact h.mono fun i _ => hd i
-  · exact h.mono hi
-  · exact h.mono fun i _ => hd i
+  · split at h
+    · exact h.mono hi
+    · exact h.mono hi
+  · exact h.mono fun o _ _ => hd o
 
-theorem Vars.weaken {m : Mem} : ∀ {Γ Δ : Scope} {env : Env}, Le Γ Δ → Vars dm m Δ env →
-    Vars dm m Γ env
+theorem Vars.weaken {m : Mem} : ∀ {Γ Δ : Scope} {env : Env}, Le Γ Δ → Vars dm tenv m Δ env →
+    Vars dm tenv m Γ env
   | [], [], [], _, _ => trivial
   | [], [], _ :: _, _, h => h.elim
   | [], _ :: _, _, h, _ => h.elim
@@ -434,8 +426,8 @@ theorem Vars.weaken {m : Mem} : ∀ {Γ Δ : Scope} {env : Env}, Le Γ Δ → Va
     exact ⟨hn.trans hx, ⟨id, hh.weaken hk hlen hro hi hd, hid⟩, Vars.weaken hl' ht⟩
 
 /-- A memory that agrees on the objects of the environment. -/
-theorem Vars.of_eq {m m' : Mem} : ∀ {Γ : Scope} {env : Env}, Vars dm m Γ env →
-    (∀ i ∈ ids env, m'.allocs[i]? = m.allocs[i]?) → Vars dm m' Γ env
+theorem Vars.of_eq {m m' : Mem} : ∀ {Γ : Scope} {env : Env}, Vars dm tenv m Γ env →
+    (∀ i ∈ ids env, m'.allocs[i]? = m.allocs[i]?) → Vars dm tenv m' Γ env
   | [], [], _, _ => trivial
   | [], _ :: _, h, _ => h.elim
   | _ :: _, [], h, _ => h.elim
@@ -446,7 +438,7 @@ theorem Vars.of_eq {m m' : Mem} : ∀ {Γ : Scope} {env : Env}, Vars dm m Γ env
     · simp only [ids, hp]; exact List.mem_cons_self
     · simp only [ids, hp]; exact List.mem_cons_of_mem _ hi
 
-theorem Vars.kind {m : Mem} : ∀ {Γ : Scope} {env : Env}, Vars dm m Γ env →
+theorem Vars.kind {m : Mem} : ∀ {Γ : Scope} {env : Env}, Vars dm tenv m Γ env →
     ∀ i ∈ ids env, ∃ a, m.allocs[i]? = some a ∧ a.kind = .object
   | [], [], _, _, hi => by simp [ids] at hi
   | [], _ :: _, h, _, _ => h.elim
@@ -459,15 +451,15 @@ theorem Vars.kind {m : Mem} : ∀ {Γ : Scope} {env : Env}, Vars dm m Γ env →
       exact ⟨a, h1, h4⟩
     · exact Vars.kind ht i hi
 
-theorem Vars.ids_lt {m : Mem} {Γ : Scope} {env : Env} (h : Vars dm m Γ env) (i : Nat)
+theorem Vars.ids_lt {m : Mem} {Γ : Scope} {env : Env} (h : Vars dm tenv m Γ env) (i : Nat)
     (hi : i ∈ ids env) : i < m.allocs.length := by
   obtain ⟨a, ha, -⟩ := h.kind i hi
   exact (List.getElem?_eq_some_iff.1 ha).1
 
 /-- Leaving a block: the scope without the block's objects holds of the
 environment without them. -/
-theorem Vars.drop {m : Mem} : ∀ {news : Env} {Γ : Scope} {env : Env}, Vars dm m Γ (news ++ env) →
-    Vars dm m (Γ.drop news.length) env
+theorem Vars.drop {m : Mem} : ∀ {news : Env} {Γ : Scope} {env : Env}, Vars dm tenv m Γ (news ++ env) →
+    Vars dm tenv m (Γ.drop news.length) env
   | [], _, _, h => h
   | _ :: _, [], _, h => h.elim
   | (_, _) :: news, _ :: _, _, h => Vars.drop (news := news) h.2.2
@@ -477,11 +469,11 @@ meaning: in a memory where every other allocation is as before, the scope
 with the name assigned holds if that object is assigned, and the scope
 itself if the object is as the scope says. -/
 theorem Vars.find {m : Mem} : ∀ {Γ : Scope} {env : Env} {x : Ident} {v : Var},
-    Vars dm m Γ env → Γ.find x = some v →
-    ∃ id p, env.lookup x = some p ∧ Slot dm m v id p ∧ id ∈ ids env ∧
+    Vars dm tenv m Γ env → Γ.find x = some v →
+    ∃ id p, env.lookup x = some p ∧ Slot dm tenv m v id p ∧ id ∈ ids env ∧
       ∀ m' : Mem, (∀ j, j ≠ id → m'.allocs[j]? = m.allocs[j]?) →
-        (Slot dm m' { v with init := true } id p → Vars dm m' (Γ.assign x) env) ∧
-        (Slot dm m' v id p → Vars dm m' Γ env)
+        (Slot dm tenv m' { v with init := true } id p → Vars dm tenv m' (Γ.assign x) env) ∧
+        (Slot dm tenv m' v id p → Vars dm tenv m' Γ env)
   | [], _, _, _, _, hf => by simp [Scope.find] at hf
   | _ :: _, [], _, _, h, _ => h.elim
   | w :: Γ, (y, p) :: env, x, v, h, hf => by
@@ -512,11 +504,11 @@ theorem Vars.find {m : Mem} : ∀ {Γ : Scope} {env : Env} {x : Ident} {v : Var}
 /-- The integer object a name denotes, if the program may assign it
 (`Vars.find`). -/
 theorem Vars.find_scalar {m : Mem} {Γ : Scope} {env : Env} {x : Ident} {v : Var}
-    (h : Vars dm m Γ env) (hf : Γ.scalar x = some v) (hro : v.ro = false) :
+    (h : Vars dm tenv m Γ env) (hf : Γ.scalar x = some v) (hro : v.ro = false) :
     ∃ id p, env.lookup x = some p ∧ Holds dm m v.kind v.init id p ∧ id ∈ ids env ∧
       ∀ m' : Mem, (∀ j, j ≠ id → m'.allocs[j]? = m.allocs[j]?) →
-        (Holds dm m' v.kind true id p → Vars dm m' (Γ.assign x) env) ∧
-        (Holds dm m' v.kind v.init id p → Vars dm m' Γ env) := by
+        (Holds dm m' v.kind true id p → Vars dm tenv m' (Γ.assign x) env) ∧
+        (Holds dm m' v.kind v.init id p → Vars dm tenv m' Γ env) := by
   unfold Scope.scalar at hf
   split at hf
   · rename_i w hw
@@ -524,7 +516,7 @@ theorem Vars.find_scalar {m : Mem} {Γ : Scope} {env : Env} {x : Ident} {v : Var
     · rename_i hlen
       cases hf
       obtain ⟨id, p, h1, h2, h3, h4⟩ := h.find hw
-      have e : ∀ (m' : Mem) (b : Bool), Slot dm m' { v with init := b } id p =
+      have e : ∀ (m' : Mem) (b : Bool), Slot dm tenv m' { v with init := b } id p =
           Holds dm m' v.kind b id p := fun m' b => by simp only [Slot, hlen, hro]
       refine ⟨id, p, h1, (e m v.init).mp h2, h3, fun m' ho => ⟨fun hh => ?_, fun hh => ?_⟩⟩
       · exact (h4 m' ho).1 ((e m' true).mpr hh)
@@ -534,7 +526,7 @@ theorem Vars.find_scalar {m : Mem} {Γ : Scope} {env : Env} {x : Ident} {v : Var
 
 /-- The integer object a name denotes, to read. -/
 theorem Vars.read_scalar {m : Mem} {Γ : Scope} {env : Env} {x : Ident} {v : Var}
-    (h : Vars dm m Γ env) (hf : Γ.scalar x = some v) :
+    (h : Vars dm tenv m Γ env) (hf : Γ.scalar x = some v) :
     ∃ id p, env.lookup x = some p ∧ HoldsR dm m v.kind v.init id p := by
   unfold Scope.scalar at hf
   split at hf
@@ -547,37 +539,43 @@ theorem Vars.read_scalar {m : Mem} {Γ : Scope} {env : Env} {x : Ident} {v : Var
     · cases hf
   · cases hf
 
-/-- An array every element of which is assigned. -/
-abbrev allOf : Nat → Bool := fun _ => true
-
 theorem Var.has_init {v : Var} (h : v.init = true) (i : Nat) : v.has i = true := by
   simp [Var.has, h]
 
-theorem Var.mark_name (v : Var) (c : Option Nat) : (v.mark c).name = v.name := by
+theorem Var.mark_name (v : Var) (c : Option Nat) : (v.mark dm tenv c).name = v.name := by
   unfold Var.mark
   repeat' split
   all_goals rfl
 
-theorem Var.mark_kind (v : Var) (c : Option Nat) : (v.mark c).kind = v.kind := by
+theorem Var.mark_kind (v : Var) (c : Option Nat) : (v.mark dm tenv c).kind = v.kind := by
   unfold Var.mark
   repeat' split
   all_goals rfl
 
-theorem Var.mark_len (v : Var) (c : Option Nat) : (v.mark c).len = v.len := by
+theorem Var.mark_agg (v : Var) (c : Option Nat) : (v.mark dm tenv c).agg = v.agg := by
   unfold Var.mark
   repeat' split
   all_goals rfl
 
-theorem Var.mark_ro (v : Var) (c : Option Nat) : (v.mark c).ro = v.ro := by
+theorem Var.mark_ro (v : Var) (c : Option Nat) : (v.mark dm tenv c).ro = v.ro := by
   unfold Var.mark
   repeat' split
   all_goals rfl
 
-/-- The elements of an array that count as assigned after a store to
-element `i`, which the check knows if `c` is not `none`: `i`, and those
-that were. -/
-theorem Var.mark_has {v : Var} {c : Option Nat} {n i j : Nat} (hl : v.len = some n)
-    (hc : ∀ c', c = some c' → i = c') (hj : j < n) (h : (v.mark c).has j = true) :
+theorem Scope.mark_none : ∀ (Γ : Scope) (x : Ident), Scope.mark dm tenv Γ x none = Γ
+  | [], _ => rfl
+  | v :: Γ, x => by
+    simp only [Scope.mark]
+    split
+    · rfl
+    · rw [Scope.mark_none Γ x]
+
+/-- The integer objects of an aggregate that count as assigned after a
+store to the one at offset `i`, which the check knows if `c` is not
+`none`: that one, and those that were. -/
+theorem Var.mark_has {v : Var} {c : Option Nat} {T : CType} {i j : Nat} {k : IntKind}
+    (hl : v.agg = some T) (hc : ∀ c', c = some c' → i = c')
+    (hj : (j, k) ∈ leaves dm tenv depth T) (h : (v.mark dm tenv c).has j = true) :
     j = i ∨ v.has j = true := by
   cases c with
   | none => exact .inr h
@@ -596,19 +594,19 @@ theorem Var.mark_has {v : Var} {c : Option Nat} {n i j : Nat} (hl : v.len = some
     · exact .inr h
     · split at h
       · rename_i hall
-        exact hadd (List.all_eq_true.mp hall.2 j (List.mem_range.mpr hj))
+        exact hadd (List.all_eq_true.mp hall.2 (j, k) hj)
       · simp only [Var.has, Bool.or_eq_true] at h
         rcases h with h | h
         · exact .inr (by simp only [Var.has, Bool.or_eq_true]; exact .inl h)
         · exact hadd h
 
-/-- The object a name denotes, and what assigning an element of it does
-to the scope's meaning (`Vars.find`). -/
+/-- The object a name denotes, and what assigning an integer object of it
+does to the scope's meaning (`Vars.find`). -/
 theorem Vars.find_mark {m : Mem} : ∀ {Γ : Scope} {env : Env} {x : Ident} {v : Var},
-    Vars dm m Γ env → Γ.find x = some v →
-    ∃ id p, env.lookup x = some p ∧ Slot dm m v id p ∧ id ∈ ids env ∧
+    Vars dm tenv m Γ env → Γ.find x = some v →
+    ∃ id p, env.lookup x = some p ∧ Slot dm tenv m v id p ∧ id ∈ ids env ∧
       ∀ (m' : Mem) (c : Option Nat), (∀ j, j ≠ id → m'.allocs[j]? = m.allocs[j]?) →
-        Slot dm m' (v.mark c) id p → Vars dm m' (Γ.mark x c) env
+        Slot dm tenv m' (v.mark dm tenv c) id p → Vars dm tenv m' (Scope.mark dm tenv Γ x c) env
   | [], _, _, _, _, hf => by simp [Scope.find] at hf
   | _ :: _, [], _, _, h, _ => h.elim
   | w :: Γ, (y, p) :: env, x, v, h, hf => by
@@ -635,109 +633,54 @@ theorem Vars.find_mark {m : Mem} : ∀ {Γ : Scope} {env : Env} {x : Ident} {v :
       simp only [Scope.mark, hwx', Bool.false_eq_true, ↓reduceIte]
       exact ⟨hy, ⟨id, hh.of_eq (ho id hne.symm), hid⟩, hm m' c ho hm'⟩
 
-/-- The array a name denotes, if the program may assign its elements, and
-the scope in a memory where the array is still one and every other
-allocation is as before. -/
-theorem Vars.find_arr {m : Mem} {Γ : Scope} {env : Env} {a : Ident} {k : IntKind} {n : Nat}
-    (h : Vars dm m Γ env) (hf : Γ.arrW a k = some n) :
-    ∃ id p, env.lookup a = some p ∧ HoldsA dm m k n allOf id p ∧ id ∈ ids env ∧
-      ∀ m' : Mem, (∀ j, j ≠ id → m'.allocs[j]? = m.allocs[j]?) →
-        HoldsA dm m' k n allOf id p → Vars dm m' Γ env := by
-  unfold Scope.arrW at hf
-  split at hf
-  · rename_i w hw
-    split at hf
-    · rename_i hc
-      obtain ⟨id, p, h1, h2, h3, h4⟩ := h.find hw
-      have e1 : ∀ m' : Mem, Slot dm m' w id p → HoldsA dm m' k n allOf id p := fun m' hs => by
-        have : HoldsA dm m' k n w.has id p := by simpa only [Slot, hf, hc.1, hc.2.2] using hs
-        exact this.mono fun i _ _ => Var.has_init hc.2.1 i
-      have e2 : ∀ m' : Mem, HoldsA dm m' k n allOf id p → Slot dm m' w id p := fun m' hh => by
-        have : HoldsA dm m' k n w.has id p := hh.mono fun _ _ _ => rfl
-        simpa only [Slot, hf, hc.1, hc.2.2] using this
-      exact ⟨id, p, h1, e1 m h2, h3, fun m' ho hh => (h4 m' ho).2 (e2 m' hh)⟩
-    · cases hf
-  · cases hf
-
-/-- The array a name denotes, to read. -/
-theorem Vars.read_arr {m : Mem} {Γ : Scope} {env : Env} {a : Ident} {k : IntKind} {n : Nat}
-    (h : Vars dm m Γ env) (hf : Γ.arr a k = some n) :
-    ∃ id p, env.lookup a = some p ∧ HoldsAR dm m k n allOf id p := by
-  unfold Scope.arr at hf
-  split at hf
-  · rename_i w hw
-    split at hf
-    · rename_i hc
-      obtain ⟨id, p, h1, h2, -, -⟩ := h.find hw
-      have h3 := h2.toAR hf
-      rw [hc.1] at h3
-      exact ⟨id, p, h1, h3.mono fun i _ _ => Var.has_init hc.2 i⟩
-    · cases hf
-  · cases hf
-
-/-- The array a name denotes, assigned or not. -/
-theorem Vars.any_arr {m : Mem} {Γ : Scope} {env : Env} {a : Ident} {k : IntKind} {n : Nat}
-    (h : Vars dm m Γ env) (hf : Γ.arrN a k = some n) :
-    ∃ id p f, env.lookup a = some p ∧ HoldsAR dm m k n f id p := by
-  unfold Scope.arrN at hf
-  split at hf
-  · rename_i w hw
-    split at hf
-    · rename_i hc
-      obtain ⟨id, p, h1, h2, -, -⟩ := h.find hw
-      have h3 := h2.toAR hf
-      rw [hc] at h3
-      exact ⟨id, p, _, h1, h3⟩
-    · cases hf
-  · cases hf
-
-theorem arr_arrN {Γ : Scope} {a : Ident} {k : IntKind} {n : Nat} (h : Γ.arr a k = some n) :
-    Γ.arrN a k = some n := by
-  unfold Scope.arr at h
-  unfold Scope.arrN
-  split at h
-  · rename_i w hw
-    split at h
-    · rename_i hc; simp only [hc.1, ↓reduceIte]; exact h
-    · cases h
-  · cases h
-
-/-- The name of an array denotes an object. -/
-theorem Vars.lookup_arr {m : Mem} {Γ : Scope} {env : Env} {a : Ident} {k : IntKind}
-    (h : Vars dm m Γ env) (hf : (Γ.arrN a k).isSome = true) : ∃ p, env.lookup a = some p := by
-  obtain ⟨n, hn⟩ := Option.isSome_iff_exists.mp hf
-  obtain ⟨id, p, f, h1, -⟩ := h.any_arr hn
-  exact ⟨p, h1⟩
+/-- The aggregate a name denotes, and the scope in a memory where it is
+still one, with an integer object of it assigned (`Var.mark`), and every
+other allocation is as before. -/
+theorem Vars.find_agg {m : Mem} {Γ : Scope} {env : Env} {x : Ident} {w : Var} {T : CType}
+    (h : Vars dm tenv m Γ env) (hf : Γ.find x = some w) (hl : w.agg = some T) :
+    ∃ id p, env.lookup x = some p ∧ HoldsG dm tenv m T w.has w.ro id p ∧ id ∈ ids env ∧
+      ∀ (m' : Mem) (c : Option Nat), (∀ j, j ≠ id → m'.allocs[j]? = m.allocs[j]?) →
+        HoldsG dm tenv m' T (w.mark dm tenv c).has w.ro id p →
+        Vars dm tenv m' (Scope.mark dm tenv Γ x c) env := by
+  obtain ⟨id, p, h1, h2, h3, h4⟩ := h.find_mark hf
+  refine ⟨id, p, h1, h2.toG hl, h3, fun m' c ho hh => h4 m' c ho ?_⟩
+  refine Slot.ofHoldsG ((Var.mark_agg w c).trans hl) ?_
+  rw [Var.mark_ro]
+  exact hh
 
 /-! ## What a computation leaves alone -/
 
-/-- From `m` to `m'`, no allocation went away, and those of `m` outside
-the environment are as they were. -/
-def Frame (env : Env) (m m' : Mem) : Prop :=
-  m.allocs.length ≤ m'.allocs.length ∧
-    ∀ j, j < m.allocs.length → j ∉ ids env → m'.allocs[j]? = m.allocs[j]?
+/-- From `m` to `m'`, no allocation went away, those of `m` outside the
+environment are as they were, and the end of the address range is where
+it was (`Mem.limit`). -/
+structure Frame (env : Env) (m m' : Mem) : Prop where
+  len : m.allocs.length ≤ m'.allocs.length
+  same : ∀ j, j < m.allocs.length → j ∉ ids env → m'.allocs[j]? = m.allocs[j]?
+  limit : m'.limit = m.limit
 
-theorem Frame.refl (env : Env) (m : Mem) : Frame env m m := ⟨Nat.le_refl _, fun _ _ _ => rfl⟩
+theorem Frame.refl (env : Env) (m : Mem) : Frame env m m := ⟨Nat.le_refl _, fun _ _ _ => rfl, rfl⟩
 
 theorem Frame.trans {env : Env} {m m1 m2 : Mem} (h1 : Frame env m m1) (h2 : Frame env m1 m2) :
     Frame env m m2 :=
   ⟨Nat.le_trans h1.1 h2.1, fun j hj hn =>
-    (h2.2 j (Nat.lt_of_lt_of_le hj h1.1) hn).trans (h1.2 j hj hn)⟩
+    (h2.2 j (Nat.lt_of_lt_of_le hj h1.1) hn).trans (h1.2 j hj hn), h2.3.trans h1.3⟩
 
 theorem Frame.of_nil {env : Env} {m m' : Mem} (h : Frame [] m m') : Frame env m m' :=
-  ⟨h.1, fun j hj _ => h.2 j hj (by simp [ids])⟩
+  ⟨h.1, fun j hj _ => h.2 j hj (by simp [ids]), h.3⟩
 
 /-- One allocation changed. -/
-def Upd (id : AllocId) (m m' : Mem) : Prop :=
-  m'.allocs.length = m.allocs.length ∧ ∀ j, j ≠ id → m'.allocs[j]? = m.allocs[j]?
+structure Upd (id : AllocId) (m m' : Mem) : Prop where
+  len : m'.allocs.length = m.allocs.length
+  same : ∀ j, j ≠ id → m'.allocs[j]? = m.allocs[j]?
+  limit : m'.limit = m.limit
 
 theorem Upd.frame {env : Env} {id : AllocId} {m m' : Mem} (h : Upd id m m') (hid : id ∈ ids env) :
     Frame env m m' :=
-  ⟨Nat.le_of_eq h.1.symm, fun j _ hn => h.2 j fun e => hn (e ▸ hid)⟩
+  ⟨Nat.le_of_eq h.1.symm, fun j _ hn => h.2 j fun e => hn (e ▸ hid), h.3⟩
 
 /-- What a caller's objects see of a call: nothing. -/
-theorem Vars.frame_nil {m m' : Mem} {Γ : Scope} {env : Env} (h : Vars dm m Γ env)
-    (hf : Frame [] m m') : Vars dm m' Γ env :=
+theorem Vars.frame_nil {m m' : Mem} {Γ : Scope} {env : Env} (h : Vars dm tenv m Γ env)
+    (hf : Frame [] m m') : Vars dm tenv m' Γ env :=
   h.of_eq fun i hi => hf.2 i (h.ids_lt i hi) (by simp [ids])
 
 /-! ## Objects of static storage duration
@@ -751,7 +694,7 @@ theorem ids_append : ∀ (a b : Env), ids (a ++ b) = ids a ++ ids b
     simp only [List.cons_append, ids]
     split <;> simp [ids_append a b]
 
-theorem Vars.length {m : Mem} : ∀ {Γ : Scope} {env : Env}, Vars dm m Γ env →
+theorem Vars.length {m : Mem} : ∀ {Γ : Scope} {env : Env}, Vars dm tenv m Γ env →
     Γ.length = env.length
   | [], [], _ => rfl
   | [], _ :: _, h => h.elim
@@ -760,7 +703,7 @@ theorem Vars.length {m : Mem} : ∀ {Γ : Scope} {env : Env}, Vars dm m Γ env �
 
 /-- Two environments with distinct objects, one after the other. -/
 theorem Vars.append {m : Mem} {Δ : Scope} {tl : Env} : ∀ {Γ : Scope} {env : Env},
-    Vars dm m Γ env → Vars dm m Δ tl → (∀ i ∈ ids env, i ∉ ids tl) → Vars dm m (Γ ++ Δ) (env ++ tl)
+    Vars dm tenv m Γ env → Vars dm tenv m Δ tl → (∀ i ∈ ids env, i ∉ ids tl) → Vars dm tenv m (Γ ++ Δ) (env ++ tl)
   | [], [], _, ht, _ => ht
   | [], _ :: _, h, _, _ => h.elim
   | _ :: _, [], h, _, _ => h.elim
@@ -777,7 +720,7 @@ theorem Vars.append {m : Mem} {Δ : Scope} {tl : Env} : ∀ {Γ : Scope} {env : 
 
 /-- The objects of an environment are not among those after it. -/
 theorem Vars.disjoint {m : Mem} {tl : Env} : ∀ {Γ : Scope} {env : Env},
-    Vars dm m Γ (env ++ tl) → ∀ i ∈ ids env, i ∉ ids tl
+    Vars dm tenv m Γ (env ++ tl) → ∀ i ∈ ids env, i ∉ ids tl
   | _, [], _, _, hi => by simp [ids] at hi
   | [], _ :: _, h, _, _ => h.elim
   | v :: Γ, (x, p) :: env, h, i, hi => by
@@ -791,7 +734,7 @@ theorem Vars.disjoint {m : Mem} {tl : Env} : ∀ {Γ : Scope} {env : Env},
 
 /-- The scope without the objects of the environment is the scope of the
 objects of static storage duration, where the check has seen that. -/
-theorem Vars.drop_eq {m : Mem} {Γ G : Scope} {env tl : Env} (h : Vars dm m Γ (env ++ tl))
+theorem Vars.drop_eq {m : Mem} {Γ G : Scope} {env tl : Env} (h : Vars dm tenv m Γ (env ++ tl))
     (hl : G.length = tl.length) (hg : Scope.globsOk G Γ = true) : Γ.drop env.length = G := by
   have hlen := h.length
   rw [List.length_append] at hlen
@@ -801,16 +744,16 @@ theorem Vars.drop_eq {m : Mem} {Γ G : Scope} {env tl : Env} (h : Vars dm m Γ (
 
 /-- The objects of static storage duration of a scope whose tail they
 are. -/
-theorem Vars.tail {m : Mem} {Γ G : Scope} {env tl : Env} (h : Vars dm m Γ (env ++ tl))
-    (hl : G.length = tl.length) (hg : Scope.globsOk G Γ = true) : Vars dm m G tl := by
+theorem Vars.tail {m : Mem} {Γ G : Scope} {env tl : Env} (h : Vars dm tenv m Γ (env ++ tl))
+    (hl : G.length = tl.length) (hg : Scope.globsOk G Γ = true) : Vars dm tenv m G tl := by
   have hd := Vars.drop (news := env) h
   rwa [h.drop_eq hl hg] at hd
 
 /-- After a call: the caller's own objects are as before, and the objects
 of static storage duration as the callee left them. -/
 theorem Vars.splice {m m' : Mem} {G : Scope} {tl : Env} : ∀ {Γ : Scope} {env : Env},
-    Vars dm m Γ (env ++ tl) → (∀ i ∈ ids env, m'.allocs[i]? = m.allocs[i]?) → Vars dm m' G tl →
-    Γ.drop env.length = G → Vars dm m' Γ (env ++ tl)
+    Vars dm tenv m Γ (env ++ tl) → (∀ i ∈ ids env, m'.allocs[i]? = m.allocs[i]?) → Vars dm tenv m' G tl →
+    Γ.drop env.length = G → Vars dm tenv m' Γ (env ++ tl)
   | _, [], _, _, hG, hl => by subst hl; exact hG
   | [], _ :: _, h, _, _, _ => h.elim
   | v :: Γ, (x, p) :: env, h, he, hG, hl => by
@@ -823,7 +766,8 @@ theorem Vars.splice {m m' : Mem} {G : Scope} {tl : Env} : ∀ {Γ : Scope} {env 
 /-- A computation on the objects of static storage duration is one on
 any environment. -/
 theorem Frame.of_tail {env tl : Env} {m m' : Mem} (h : Frame tl m m') : Frame (env ++ tl) m m' :=
-  ⟨h.1, fun j hj hn => h.2 j hj fun hi => hn (by rw [ids_append]; exact List.mem_append_right _ hi)⟩
+  ⟨h.1, fun j hj hn => h.2 j hj fun hi => hn (by rw [ids_append]; exact List.mem_append_right _ hi),
+    h.3⟩
 
 end
 
@@ -845,7 +789,7 @@ variable {ctx funs}
 
 /-- Functions are not objects, so no computation on objects moves them. -/
 theorem FunMem.frame {m m' : Mem} {Γ : Scope} {env : Env} (h : FunMem ctx funs m)
-    (hv : Vars ctx.dm m Γ env) (hf : Frame env m m') : FunMem ctx funs m' := by
+    (hv : Vars ctx.dm ctx.tenv m Γ env) (hf : Frame env m m') : FunMem ctx funs m' := by
   intro g fd hg
   obtain ⟨p, id, a, h1, h2, h3, h4, h5, h6⟩ := h g fd hg
   refine ⟨p, id, a, h1, h2, h3, ?_, h5, h6⟩
@@ -857,19 +801,22 @@ theorem FunMem.frame {m m' : Mem} {Γ : Scope} {env : Env} (h : FunMem ctx funs 
     exact h6 hk
 
 /-- The scope holds of the environment, whose outermost objects are those
-of static storage duration (`lookupVar`, §6.2.1p4), and the functions are
-in place. -/
-def Good (ctx : Ctx Stmt) (funs : List FunDef) (m : Mem) (Γ : Scope) (env : Env) : Prop :=
-  Vars ctx.dm m Γ (env ++ ctx.globals) ∧ FunMem ctx funs m
+of static storage duration (`lookupVar`, §6.2.1p4), the functions are in
+place, and every address below the end of the address range is the value
+of a pointer (§6.2.5p28). -/
+structure Good (ctx : Ctx Stmt) (funs : List FunDef) (m : Mem) (Γ : Scope) (env : Env) : Prop where
+  vars : Vars ctx.dm ctx.tenv m Γ (env ++ ctx.globals)
+  funMem : FunMem ctx funs m
+  limit : m.limit ≤ 2 ^ (8 * ctx.dm.sizeofPointer)
 
 theorem Good.frame {m m' : Mem} {Γ Δ : Scope} {env : Env} (h : Good ctx funs m Γ env)
-    (hf : Frame (env ++ ctx.globals) m m') (hv : Vars ctx.dm m' Δ (env ++ ctx.globals)) :
+    (hf : Frame (env ++ ctx.globals) m m') (hv : Vars ctx.dm ctx.tenv m' Δ (env ++ ctx.globals)) :
     Good ctx funs m' Δ env :=
-  ⟨hv, h.2.frame h.1 hf⟩
+  ⟨hv, h.2.frame h.1 hf, by rw [hf.3]; exact h.3⟩
 
 theorem Good.weaken {m : Mem} {Γ Δ : Scope} {env : Env} (h : Good ctx funs m Δ env)
     (hl : Le Γ Δ) : Good ctx funs m Γ env :=
-  ⟨h.1.weaken hl, h.2⟩
+  ⟨h.1.weaken hl, h.2, h.3⟩
 
 end
 

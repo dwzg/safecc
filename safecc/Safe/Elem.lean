@@ -2,14 +2,15 @@
 import safecc.Safe.Act
 
 /-!
-# The safe profile: elements of arrays
+# The safe profile: the integer objects of aggregates
 
-An array of integers is reached only by subscripting it with a *checked
-index* (`guardBound`): an expression the checked semantics ends the
-program at unless its value is an index of the array (§6.5.2.1p2,
-§6.5.6p8). This module shows what the semantics does with such an
-element: the pointer to it is formed, and it is read and stored like an
-integer object.
+An aggregate is reached only through the subobjects of it that member
+accesses (§6.5.2.3p3) and subscripts designate, and an array only by
+subscripting it with a *checked index* (`guardBound`): an expression the
+checked semantics ends the program at unless its value is an index of the
+array (§6.5.2.1p2, §6.5.6p8). This module shows what the semantics does
+with such a subobject: the pointer to it is formed, and an integer object
+of the aggregate is read and stored like an integer object of its own.
 -/
 
 namespace safecc.Safe
@@ -38,178 +39,185 @@ theorem readAt_writeAt_other (l bs : List MemByte) (off off' n : Nat)
       omega
   · rfl
 
-/-- Element `i` of `n` elements of `s` bytes ends within them. -/
-theorem elem_le {i n : Nat} (s : Nat) (h : i < n) : i * s + s ≤ n * s := by
-  have := Nat.mul_le_mul_right s (Nat.succ_le_of_lt h)
-  rwa [Nat.succ_mul] at this
-
 section
 
 variable {ctx : Ctx Stmt}
 
-/-! ## Elements -/
+/-! ## Integer objects of aggregates -/
 
-/-- The access to element `i` of an array is within it and aligned
-(§6.5.6p8, §6.2.8). -/
-theorem holdsA_check {dm : DataModel} {m : Mem} {k : IntKind} {n : Nat} {b : Nat → Bool}
-    {id : AllocId} {p : Pointer} (h : HoldsAR dm m k n b id p) {i : Nat} (hi : i < n) :
-    m.check ⟨p.prov, p.addr + i * dm.sizeOf k⟩ (dm.sizeOf k) (dm.sizeOf k) =
-      .ok (id, i * dm.sizeOf k) := by
-  obtain ⟨a, ha, rfl, hl, hk, hs, hbl, hal, hd⟩ := h
-  have := elem_le (dm.sizeOf k) hi
-  have h1 : ¬ (a.base + a.size < a.base + i * dm.sizeOf k + dm.sizeOf k) := by omega
-  have h2 : (a.base + i * dm.sizeOf k) % dm.sizeOf k = 0 := by
-    rw [Nat.add_mul_mod_self_right]; exact hal
-  simp [Mem.check, ha, hl, hk, h1, h2]
+/-- An integer object of an aggregate lies inside it and is aligned as
+its type requires (§6.2.8p1), and it holds an integer where the aggregate
+is assigned. -/
+theorem HoldsG.leaf {dm : DataModel} {tenv : TypeEnv} {m : Mem} {T : CType} {b : Nat → Bool}
+    {ro : Bool} {id : AllocId} {p : Pointer} (h : HoldsG dm tenv m T b ro id p) {o : Nat}
+    {k : IntKind} (hl : Leaf dm tenv T o k) :
+    ∃ a, m.allocs[id]? = some a ∧ p = ⟨.alloc id, a.base⟩ ∧ a.live = true ∧ a.kind = .object ∧
+      (ro = false → a.readOnly = false) ∧ o + dm.sizeOf k ≤ a.size ∧ a.bytes.length = a.size ∧
+      (a.base + o) % dm.sizeOf k = 0 ∧
+      (b o = true → ∃ v, Mem.decodeInt dm k ((a.bytes.drop o).take (dm.sizeOf k)) = .ok v) := by
+  have hw := h.wf
+  obtain ⟨a, S, A, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12⟩ := h
+  obtain ⟨b1, b2, b3⟩ := hl.bounds hw h7
+  exact ⟨a, h1, h2, h3, h4, h5, by omega, by omega, mod_add (mod_trans h10 b3) b2, h12 o k hl⟩
 
-/-- The pointer to element `i` of an array (§6.5.6p8). -/
-theorem ptrAddVal_elem {m : Mem} {k : IntKind} {n : Nat} {b : Nat → Bool} {id : AllocId}
-    {p : Pointer} (h : HoldsAR ctx.dm m k n b id p) {i : Nat} (hi : i < n) (k' : IntKind) :
-    ptrAddVal ctx (.int k) p (.int k' (i : Int)) m =
-      .ok (.ptr ⟨p.prov, p.addr + i * ctx.dm.sizeOf k⟩, m) := by
-  obtain ⟨a, ha, rfl, hl, hk, hs, hbl, hal, hd⟩ := h
-  have := elem_le (ctx.dm.sizeOf k) hi
-  have ho : m.objectOf ⟨.alloc id, a.base⟩ = .ok (id, a) := by
+/-- The access to an integer object of an aggregate is within it and
+aligned (§6.5.6p8, §6.2.8). -/
+theorem holdsG_check {dm : DataModel} {tenv : TypeEnv} {m : Mem} {T : CType} {b : Nat → Bool}
+    {ro : Bool} {id : AllocId} {p : Pointer} (h : HoldsG dm tenv m T b ro id p) {o : Nat}
+    {k : IntKind} (hl : Leaf dm tenv T o k) :
+    m.check ⟨p.prov, p.addr + o⟩ (dm.sizeOf k) (dm.sizeOf k) = .ok (id, o) := by
+  obtain ⟨a, ha, rfl, hlv, hk, -, hle, -, hal, -⟩ := h.leaf hl
+  have h1 : ¬ (a.base + a.size < a.base + o + dm.sizeOf k) := by omega
+  simp [Mem.check, ha, hlv, hk, h1, hal]
+
+/-- The same access at start-up (`startup`, §6.7.9p11), which asks for no
+alignment. -/
+theorem holdsG_check1 {dm : DataModel} {tenv : TypeEnv} {m : Mem} {T : CType} {b : Nat → Bool}
+    {ro : Bool} {id : AllocId} {p : Pointer} (h : HoldsG dm tenv m T b ro id p) {o : Nat}
+    {k : IntKind} (hl : Leaf dm tenv T o k) :
+    m.check ⟨p.prov, p.addr + o⟩ (dm.sizeOf k) 1 = .ok (id, o) := by
+  obtain ⟨a, ha, rfl, hlv, hk, -, hle, -, hal, -⟩ := h.leaf hl
+  have h1 : ¬ (a.base + a.size < a.base + o + dm.sizeOf k) := by omega
+  simp [Mem.check, ha, hlv, hk, h1, Nat.mod_one]
+
+/-- The pointer to element `i` of an array that is a subobject of an
+aggregate (§6.5.6p8, §6.5.2.1p2). -/
+theorem ptrAddVal_sub {m : Mem} {T : CType} {b : Nat → Bool} {ro : Bool} {id : AllocId}
+    {p : Pointer} (h : HoldsG ctx.dm ctx.tenv m T b ro id p) {o n s al : Nat} {te : CType}
+    (hs : Sub ctx.dm ctx.tenv T o (.array te n))
+    (hsz : sizeAlign ctx.dm ctx.tenv te = some (s, al)) {i : Nat} (hi : i < n) (k' : IntKind) :
+    ptrAddVal ctx te ⟨p.prov, p.addr + o⟩ (.int k' (i : Int)) m =
+      .ok (.ptr ⟨p.prov, p.addr + (o + i * s)⟩, m) := by
+  have hw := h.wf
+  obtain ⟨a, S, A, ha, rfl, hl, hk, -, -, hS, hsize, -, -, -, -⟩ := h
+  obtain ⟨-, s', a', hs', hle, -, -⟩ := (Sub.elem hs hsz hi).bounds hw hS
+  rw [hsz] at hs'
+  cases hs'
+  have ho : m.objectOf ⟨.alloc id, a.base + o⟩ = .ok (id, a) := by
     simp [Mem.objectOf, ha, hl, hk]
-  have e : ((a.base : Int) + (i : Int) * (ctx.dm.sizeOf k : Int)).toNat =
-      a.base + i * ctx.dm.sizeOf k := by
-    rw [← Int.natCast_mul, ← Int.natCast_add, Int.toNat_natCast]
-  have h1 : ¬ ((a.base : Int) + (i : Int) * (ctx.dm.sizeOf k : Int) < a.base) := by
-    have : (0 : Int) ≤ (i : Int) * (ctx.dm.sizeOf k : Int) :=
-      Int.mul_nonneg (Int.natCast_nonneg _) (Int.natCast_nonneg _)
+  have e : (((a.base + o : Nat) : Int) + (i : Int) * (s : Int)).toNat = a.base + (o + i * s) := by
+    rw [← Int.natCast_mul, ← Int.natCast_add, Int.toNat_natCast, Nat.add_assoc]
+  have h0 : ¬ (a.base + o < a.base ∨ a.base + a.size < a.base + o) := by omega
+  have h1 : ¬ (((a.base + o : Nat) : Int) + (i : Int) * (s : Int) < a.base ∨
+      (a.base : Int) + a.size < ((a.base + o : Nat) : Int) + (i : Int) * (s : Int)) := by
+    rw [← Int.natCast_mul]
     omega
-  have h2 : ¬ ((a.base : Int) + a.size < (a.base : Int) + (i : Int) * (ctx.dm.sizeOf k : Int)) := by
-    rw [hs, ← Int.natCast_mul]
-    omega
-  have hp : m.ptrAdd ⟨.alloc id, a.base⟩ (i : Int) (ctx.dm.sizeOf k) =
-      .ok ⟨.alloc id, a.base + i * ctx.dm.sizeOf k⟩ := by
-    simp [Mem.ptrAdd, ho, bind, Except.bind, h1, h2, e, pure, Except.pure]
-  simp [ptrAddVal, asInt, sizeAlignOf, sizeAlign, hp, liftUB, bind, StateT.bind, Except.bind, get,
+  have hp : m.ptrAdd ⟨.alloc id, a.base + o⟩ (i : Int) s = .ok ⟨.alloc id, a.base + (o + i * s)⟩ := by
+    simp only [Mem.ptrAdd, ho, bind, Except.bind, h0, h1, ↓reduceIte, e, pure, Except.pure]
+  simp [ptrAddVal, asInt, sizeAlignOf, hsz, hp, liftUB, bind, StateT.bind, Except.bind, get,
     getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure]
 
-/-- Reading an element of an array of assigned integers gives an integer
+/-- The pointer to a member of a structure that is a subobject of an
+aggregate (§6.5.2.3p3): it is the value of a pointer, since the aggregate
+ends below the end of the address range. -/
+theorem memberPtr_sub {m : Mem} {T : CType} {b : Nat → Bool} {ro : Bool} {id : AllocId}
+    {p : Pointer} (h : HoldsG ctx.dm ctx.tenv m T b ro id p) {o mo : Nat} {tag f : String}
+    {tm : CType} (hs : Sub ctx.dm ctx.tenv T o (.composite .struct tag))
+    (hm : memberOffset? ctx.tenv .struct tag f = some (mo, tm)) :
+    memberPtr ctx ⟨p.prov, p.addr + o⟩ .struct tag f m = .ok (⟨p.prov, p.addr + (o + mo)⟩, m) := by
+  have hw := h.wf
+  obtain ⟨a, S, A, ha, rfl, hl, hk, -, -, hS, hsize, -, -, hlim, -⟩ := h
+  obtain ⟨-, s', a', hs', hle, -, -⟩ := (Sub.mem hs hm).bounds hw hS
+  have hlt : a.base + (o + mo) < 2 ^ (8 * ctx.dm.sizeofPointer) := by omega
+  simp only [memberPtr, hm, Nat.add_assoc, Nat.mod_eq_of_lt hlt]
+  rfl
+
+/-- Reading an assigned integer object of an aggregate gives an integer
 (§6.3.2.1p2). -/
-theorem loadVal_elem {m : Mem} {k : IntKind} {n : Nat} {b : Nat → Bool} {id : AllocId}
-    {p : Pointer} (h : HoldsAR ctx.dm m k n b id p) {i : Nat} (hi : i < n) (hb : b i = true) :
-    ∃ x, loadVal ctx (.int k) ⟨p.prov, p.addr + i * ctx.dm.sizeOf k⟩ m = .ok (.int k x, m) := by
-  have hc := holdsA_check h hi
-  obtain ⟨a, ha, rfl, hl, hk, hs, hbl, hal, hd⟩ := h
-  obtain ⟨x, hx⟩ := hd i hi hb
-  have hlb : m.loadBytes ⟨.alloc id, a.base + i * ctx.dm.sizeOf k⟩ (ctx.dm.sizeOf k)
-      (ctx.dm.sizeOf k) = .ok ((a.bytes.drop (i * ctx.dm.sizeOf k)).take (ctx.dm.sizeOf k)) := by
+theorem loadVal_leaf {m : Mem} {T : CType} {b : Nat → Bool} {ro : Bool} {id : AllocId}
+    {p : Pointer} (h : HoldsG ctx.dm ctx.tenv m T b ro id p) {o : Nat} {k : IntKind}
+    (hl : Leaf ctx.dm ctx.tenv T o k) (hb : b o = true) :
+    ∃ x, loadVal ctx (.int k) ⟨p.prov, p.addr + o⟩ m = .ok (.int k x, m) := by
+  have hc := holdsG_check h hl
+  obtain ⟨a, ha, rfl, -, -, -, -, -, -, hd⟩ := h.leaf hl
+  obtain ⟨x, hx⟩ := hd hb
+  have hlb : m.loadBytes ⟨.alloc id, a.base + o⟩ (ctx.dm.sizeOf k) (ctx.dm.sizeOf k) =
+      .ok ((a.bytes.drop o).take (ctx.dm.sizeOf k)) := by
     simp only [Mem.loadBytes, hc, bind, Except.bind, ha]
   refine ⟨x, ?_⟩
   simp [loadVal, sizeAlignOf, sizeAlign, hlb, hx, liftUB, bind, StateT.bind, Except.bind, get, getThe,
     MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure]
 
-theorem loadInt_elem {m : Mem} {k : IntKind} {n : Nat} {b : Nat → Bool} {id : AllocId}
-    {p : Pointer} (h : HoldsAR ctx.dm m k n b id p) {i : Nat} (hi : i < n) (hb : b i = true) :
-    ∃ x, loadInt ctx k ⟨p.prov, p.addr + i * ctx.dm.sizeOf k⟩ m = .ok (x, m) := by
-  obtain ⟨x, hx⟩ := loadVal_elem h hi hb
+theorem loadInt_leaf {m : Mem} {T : CType} {b : Nat → Bool} {ro : Bool} {id : AllocId}
+    {p : Pointer} (h : HoldsG ctx.dm ctx.tenv m T b ro id p) {o : Nat} {k : IntKind}
+    (hl : Leaf ctx.dm ctx.tenv T o k) (hb : b o = true) :
+    ∃ x, loadInt ctx k ⟨p.prov, p.addr + o⟩ m = .ok (x, m) := by
+  obtain ⟨x, hx⟩ := loadVal_leaf h hl hb
   exact ⟨x, by unfold loadInt; rw [Act_bind_apply, hx]; rfl⟩
 
-/-- The access to element `i` of an array at start-up (`startup`,
-§6.7.9p11), which asks for no alignment. -/
-theorem holdsA_check1 {dm : DataModel} {m : Mem} {k : IntKind} {n : Nat} {b : Nat → Bool}
-    {id : AllocId} {p : Pointer} (h : HoldsAR dm m k n b id p) {i : Nat} (hi : i < n) :
-    m.check ⟨p.prov, p.addr + i * dm.sizeOf k⟩ (dm.sizeOf k) 1 = .ok (id, i * dm.sizeOf k) := by
-  obtain ⟨a, ha, rfl, hl, hk, hs, hbl, hal, hd⟩ := h
-  have := elem_le (dm.sizeOf k) hi
-  have h1 : ¬ (a.base + a.size < a.base + i * dm.sizeOf k + dm.sizeOf k) := by omega
-  simp [Mem.check, ha, hl, hk, h1, Nat.mod_one]
-
-/-- An array with the bytes of an integer written to element `i`: it is
-an array of integers as before, with element `i` assigned, and no other
-allocation has changed. -/
-theorem holdsAR_setElem {dm : DataModel} {m : Mem} {k : IntKind} {n : Nat} {b b' : Nat → Bool}
-    {id : AllocId} {p : Pointer} {a : Allocation} (h : HoldsAR dm m k n b id p)
-    (ha : m.allocs[id]? = some a) {i : Nat} (hi : i < n) {bs : List MemByte}
-    (hbs : bs.length = dm.sizeOf k) (hdec : ∃ v, Mem.decodeInt dm k bs = .ok v)
-    (hb' : ∀ j, j < n → b' j = true → j = i ∨ b j = true) :
-    HoldsAR dm
-        { m with
-          allocs := m.allocs.set id { a with bytes := Mem.writeAt a.bytes (i * dm.sizeOf k) bs } }
-        k n b' id p ∧
+/-- An aggregate with the bytes of an integer written to an integer
+object of it: it is the aggregate as before, with that integer object
+assigned, and no other allocation has changed. -/
+theorem holdsG_setLeaf {dm : DataModel} {tenv : TypeEnv} (hpos : ∀ k, 0 < dm.sizeOf k) {m : Mem}
+    {T : CType} {b b' : Nat → Bool} {ro : Bool} {id : AllocId} {p : Pointer} {a : Allocation} (h : HoldsG dm tenv m T b ro id p)
+    (ha : m.allocs[id]? = some a) {o : Nat} {k : IntKind} (hl : Leaf dm tenv T o k)
+    {bs : List MemByte} (hbs : bs.length = dm.sizeOf k) (hdec : ∃ v, Mem.decodeInt dm k bs = .ok v)
+    (hb' : ∀ j kj, Leaf dm tenv T j kj → b' j = true → j = o ∨ b j = true) :
+    HoldsG dm tenv
+        { m with allocs := m.allocs.set id { a with bytes := Mem.writeAt a.bytes o bs } }
+        T b' ro id p ∧
       Upd id m
-        { m with
-          allocs := m.allocs.set id { a with bytes := Mem.writeAt a.bytes (i * dm.sizeOf k) bs } } := by
-  obtain ⟨a0, ha0, rfl, hl, hk, hs, hbl, hal, hd⟩ := h
+        { m with allocs := m.allocs.set id { a with bytes := Mem.writeAt a.bytes o bs } } := by
+  have hw := h.wf
+  obtain ⟨a0, S, A, ha0, rfl, hlv, hk, hro, hok, hS, hsize, hbl, hal, hlim, hd⟩ := h
   rw [ha] at ha0
   cases ha0
-  have hle := elem_le (dm.sizeOf k) hi
+  obtain ⟨b1, -, -⟩ := hl.bounds hw hS
   have hid : id < m.allocs.length := (List.getElem?_eq_some_iff.1 ha).1
-  refine ⟨?_, by simp, fun j hj => by simp [List.getElem?_set_ne (Ne.symm hj)]⟩
-  refine ⟨{ a with bytes := Mem.writeAt a.bytes (i * dm.sizeOf k) bs }, by simp [hid], rfl, hl,
-    hk, hs, ?_, hal, fun j hj hb => ?_⟩
-  · show (Mem.writeAt a.bytes (i * dm.sizeOf k) bs).length = _
+  refine ⟨?_, by simp, fun j hj => by simp [List.getElem?_set_ne (Ne.symm hj)], rfl⟩
+  refine ⟨{ a with bytes := Mem.writeAt a.bytes o bs }, S, A, by simp [hid], rfl, hlv, hk, hro, hok,
+    hS, hsize, ?_, hal, hlim, fun j kj hlj hb => ?_⟩
+  · show (Mem.writeAt a.bytes o bs).length = _
     rw [Mem.writeAt_length _ _ _ (by omega)]; exact hbl
-  · show ∃ v, Mem.decodeInt dm k (((Mem.writeAt a.bytes (i * dm.sizeOf k) bs).drop
-      (j * dm.sizeOf k)).take (dm.sizeOf k)) = .ok v
-    by_cases hji : j = i
-    · subst hji
-      have := Mem.readAt_writeAt a.bytes bs (j * dm.sizeOf k) (by omega)
+  · show ∃ v, Mem.decodeInt dm kj (((Mem.writeAt a.bytes o bs).drop j).take (dm.sizeOf kj)) = .ok v
+    obtain ⟨b2, -, -⟩ := hlj.bounds hw hS
+    rcases hlj.apart hw hl with ⟨rfl, rfl⟩ | hlt | hgt
+    · have := Mem.readAt_writeAt a.bytes bs j (by omega)
       rw [hbs] at this
       rw [this]
       exact hdec
-    · rw [readAt_writeAt_other _ _ _ _ _ ?_ (by omega)]
-      · exact hd j hj ((hb' j hj hb).resolve_left hji)
-      · rw [hbs]
-        rcases Nat.lt_or_gt_of_ne hji with hlt | hgt
-        · exact .inl (elem_le (dm.sizeOf k) hlt)
-        · exact .inr (elem_le (dm.sizeOf k) hgt)
+    · rw [readAt_writeAt_other _ _ _ _ _ (.inl hlt) (by omega)]
+      refine hd j kj hlj ((hb' j kj hlj hb).resolve_left fun e => ?_)
+      subst e
+      have := hpos kj
+      omega
+    · rw [readAt_writeAt_other _ _ _ _ _ (.inr (by omega)) (by omega)]
+      refine hd j kj hlj ((hb' j kj hlj hb).resolve_left fun e => ?_)
+      subst e
+      have := hpos k
+      omega
 
-theorem holdsA_setElem {dm : DataModel} {m : Mem} {k : IntKind} {n : Nat} {b b' : Nat → Bool}
-    {id : AllocId} {p : Pointer} {a : Allocation} (h : HoldsA dm m k n b id p)
-    (ha : m.allocs[id]? = some a) {i : Nat} (hi : i < n) {bs : List MemByte}
-    (hbs : bs.length = dm.sizeOf k) (hdec : ∃ v, Mem.decodeInt dm k bs = .ok v)
-    (hb' : ∀ j, j < n → b' j = true → j = i ∨ b j = true) :
-    HoldsA dm
-        { m with
-          allocs := m.allocs.set id { a with bytes := Mem.writeAt a.bytes (i * dm.sizeOf k) bs } }
-        k n b' id p ∧
-      Upd id m
-        { m with
-          allocs := m.allocs.set id { a with bytes := Mem.writeAt a.bytes (i * dm.sizeOf k) bs } } := by
-  obtain ⟨h1, h2⟩ := holdsAR_setElem h.toR ha hi hbs hdec hb'
-  refine ⟨HoldsA.ofR h1 fun a' ha' => ?_, h2⟩
-  obtain ⟨a0, ha0, -, -, -, hro, -⟩ := h
-  rw [ha] at ha0
-  cases ha0
-  have hid : id < m.allocs.length := (List.getElem?_eq_some_iff.1 ha).1
-  simp only [List.getElem?_set_self hid, Option.some.injEq] at ha'
-  rw [← ha']
-  exact hro
-
-/-- A store of the bytes of an integer to an element of an array leaves
-it an array of integers, with that element assigned, and changes no other
-allocation. -/
-theorem storeBytes_elem {dm : DataModel} {m : Mem} {k : IntKind} {n : Nat} {b : Nat → Bool}
-    {id : AllocId} {p : Pointer} (h : HoldsA dm m k n b id p) {i : Nat} (hi : i < n) {al : Nat}
-    (hc : m.check ⟨p.prov, p.addr + i * dm.sizeOf k⟩ (dm.sizeOf k) al =
-      .ok (id, i * dm.sizeOf k))
+/-- A store of the bytes of an integer to an integer object of an
+aggregate leaves it the aggregate, with that integer object assigned, and
+changes no other allocation. -/
+theorem storeBytes_leaf {dm : DataModel} {tenv : TypeEnv} (hpos : ∀ k, 0 < dm.sizeOf k) {m : Mem}
+    {T : CType} {b : Nat → Bool} {id : AllocId} {p : Pointer} (h : HoldsG dm tenv m T b false id p) {o : Nat} {k : IntKind}
+    (hl : Leaf dm tenv T o k) {al : Nat}
+    (hc : m.check ⟨p.prov, p.addr + o⟩ (dm.sizeOf k) al = .ok (id, o))
     {bs : List MemByte} (hbs : bs.length = dm.sizeOf k)
     (hdec : ∃ v, Mem.decodeInt dm k bs = .ok v) :
-    ∃ m', m.storeBytes ⟨p.prov, p.addr + i * dm.sizeOf k⟩ bs al = .ok m' ∧
-      HoldsA dm m' k n (fun j => decide (j = i) || b j) id p ∧ Upd id m m' := by
+    ∃ m', m.storeBytes ⟨p.prov, p.addr + o⟩ bs al = .ok m' ∧
+      HoldsG dm tenv m' T (fun j => decide (j = o) || b j) false id p ∧ Upd id m m' := by
   obtain ⟨a, ha, hro⟩ : ∃ a, m.allocs[id]? = some a ∧ a.readOnly = false := by
-    obtain ⟨a, ha, -, -, -, hro, -⟩ := h
-    exact ⟨a, ha, hro⟩
-  obtain ⟨h1, h2⟩ := holdsA_setElem (b' := fun j => decide (j = i) || b j) h ha hi hbs hdec
-    (fun j _ hj => by simpa using hj)
+    obtain ⟨a, S, A, ha, -, -, -, hro, -⟩ := h
+    exact ⟨a, ha, hro rfl⟩
+  obtain ⟨h1, h2⟩ := holdsG_setLeaf hpos (b' := fun j => decide (j = o) || b j) h ha hl hbs hdec
+    (fun j _ _ hj => by simpa using hj)
   refine ⟨_, ?_, h1, h2⟩
   simp only [Mem.storeBytes, hbs, hc, bind, Except.bind, ha]
   split
   · rename_i e; rw [hro] at e; cases e
   · rfl
 
-/-- A store of the bytes of an integer to an element of the array of an
-entry of a scope, if it succeeds, leaves it the array of the entry and
-changes no other allocation (`slot_store`). -/
-theorem slot_storeA {dm : DataModel} {m m' : Mem} {v : Var} {id : AllocId} {p : Pointer}
-    {bs : List MemByte} {al n j : Nat} (h : Slot dm m v id p) (hl : v.len = some n) (hj : j < n)
-    (hst : m.storeBytes ⟨p.prov, p.addr + j * dm.sizeOf v.kind⟩ bs al = .ok m')
-    (hbs : bs.length = dm.sizeOf v.kind) (hdec : ∃ x, Mem.decodeInt dm v.kind bs = .ok x) :
-    Slot dm m' v id p ∧ Upd id m m' := by
+/-- A store of the bytes of an integer to an integer object of the
+aggregate of an entry of a scope, if it succeeds, leaves it the aggregate
+of the entry and changes no other allocation (`slot_store`). -/
+theorem slot_storeG {dm : DataModel} {tenv : TypeEnv} (hpos : ∀ k, 0 < dm.sizeOf k) {m m' : Mem} {v : Var} {id : AllocId}
+    {p : Pointer} {bs : List MemByte} {al o : Nat} {T : CType} {k : IntKind}
+    (h : Slot dm tenv m v id p) (hl : v.agg = some T) (hlf : Leaf dm tenv T o k)
+    (hst : m.storeBytes ⟨p.prov, p.addr + o⟩ bs al = .ok m')
+    (hbs : bs.length = dm.sizeOf k) (hdec : ∃ x, Mem.decodeInt dm k bs = .ok x) :
+    Slot dm tenv m' v id p ∧ Upd id m m' := by
   obtain ⟨id', off, a, hc, ha, rfl⟩ := storeBytes_inv hst
   obtain ⟨a', ha', hp, -, -, -, -, -, hoff⟩ := Mem.check_some hc
   obtain ⟨a0, ha0, rfl, -⟩ := h.alloc
@@ -217,50 +225,47 @@ theorem slot_storeA {dm : DataModel} {m m' : Mem} {v : Var} {id : AllocId} {p : 
   rw [ha0] at ha ha'
   cases ha
   cases ha'
-  have hoff' : off = j * dm.sizeOf v.kind := by
+  have hoff' : off = o := by
     rw [hoff]
     exact Nat.add_sub_cancel_left _ _
   subst hoff'
-  cases hro : v.ro
-  · have hh : HoldsA dm m v.kind n v.has id ⟨.alloc id, a.base⟩ := by
-      simpa only [Slot, hl, hro] using h
-    obtain ⟨h1, h2⟩ := holdsA_setElem (b' := v.has) hh ha0 hj hbs hdec (fun _ _ e => .inr e)
-    exact ⟨by simpa only [Slot, hl, hro] using h1, h2⟩
-  · have hh : HoldsAR dm m v.kind n v.has id ⟨.alloc id, a.base⟩ := by
-      simpa only [Slot, hl, hro] using h
-    obtain ⟨h1, h2⟩ := holdsAR_setElem (b' := v.has) hh ha0 hj hbs hdec (fun _ _ e => .inr e)
-    exact ⟨by simpa only [Slot, hl, hro] using h1, h2⟩
+  obtain ⟨h1, h2⟩ := holdsG_setLeaf hpos (b' := v.has) (h.toG hl) ha0 hlf hbs hdec (fun _ _ _ e => .inr e)
+  exact ⟨Slot.ofHoldsG hl h1, h2⟩
 
-/-- A store to an element of an array (§6.5.16.1p2). -/
-theorem storeVal_elem {m : Mem} {k k' : IntKind} {n : Nat} {b : Nat → Bool} {id : AllocId}
-    {p : Pointer} (x : Int) (h : HoldsA ctx.dm m k n b id p) {i : Nat} (hi : i < n) :
-    ∃ m', storeVal ctx (.int k) ⟨p.prov, p.addr + i * ctx.dm.sizeOf k⟩ (.int k' x) m = .ok ((), m') ∧
-      HoldsA ctx.dm m' k n (fun j => decide (j = i) || b j) id p ∧ Upd id m m' := by
+/-- A store to an integer object of an aggregate (§6.5.16.1p2). -/
+theorem storeVal_leaf (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m : Mem} {T : CType} {b : Nat → Bool} {id : AllocId} {p : Pointer}
+    {k k' : IntKind} (x : Int) (h : HoldsG ctx.dm ctx.tenv m T b false id p) {o : Nat}
+    (hl : Leaf ctx.dm ctx.tenv T o k) :
+    ∃ m', storeVal ctx (.int k) ⟨p.prov, p.addr + o⟩ (.int k' x) m = .ok ((), m') ∧
+      HoldsG ctx.dm ctx.tenv m' T (fun j => decide (j = o) || b j) false id p ∧ Upd id m m' := by
   have hbs : (Mem.encodeInt (ctx.dm.sizeOf k) (ctx.dm.convert k x)).length = ctx.dm.sizeOf k := by
     simp [Mem.encodeInt, Mem.leBytes_length]
-  obtain ⟨m', hst, hh, hu⟩ := storeBytes_elem h hi (holdsA_check h.toR hi) hbs
+  obtain ⟨m', hst, hh, hu⟩ := storeBytes_leaf hpos h hl (holdsG_check h hl) hbs
     (decode_encode ctx.dm k _ x)
   refine ⟨m', ?_, hh, hu⟩
   simp [storeVal, sizeAlignOf, sizeAlign, hst, liftUB, bind, StateT.bind, Except.bind, get, getThe,
     MonadStateOf.get, StateT.get, set, StateT.set, pure, StateT.pure, Except.pure]
 
-/-- Simple assignment to an element of an array (§6.5.16.1): the element
-is assigned from then on, whatever the others are. -/
-theorem assignVal_elem {m : Mem} {k k' : IntKind} {n : Nat} {b : Nat → Bool} {id : AllocId}
-    {p : Pointer} (x : Int) (h : HoldsA ctx.dm m k n b id p) {i : Nat} (hi : i < n) :
-    ∃ y m', assignVal ctx (.int k) ⟨p.prov, p.addr + i * ctx.dm.sizeOf k⟩ (.int k' x) m =
-        .ok (.int k y, m') ∧ HoldsA ctx.dm m' k n (fun j => decide (j = i) || b j) id p ∧
-        Upd id m m' := by
-  obtain ⟨m', hs, hh, hu⟩ := storeVal_elem (k' := k') x h hi
-  obtain ⟨y, hy⟩ := loadVal_elem hh.toR hi (by simp)
+/-- Simple assignment to an integer object of an aggregate (§6.5.16.1):
+it is assigned from then on, whatever the others are. -/
+theorem assignVal_leaf (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m : Mem} {T : CType} {b : Nat → Bool} {id : AllocId} {p : Pointer}
+    {k k' : IntKind} (x : Int) (h : HoldsG ctx.dm ctx.tenv m T b false id p) {o : Nat}
+    (hl : Leaf ctx.dm ctx.tenv T o k) :
+    ∃ y m', assignVal ctx (.int k) ⟨p.prov, p.addr + o⟩ (.int k' x) m = .ok (.int k y, m') ∧
+      HoldsG ctx.dm ctx.tenv m' T (fun j => decide (j = o) || b j) false id p ∧ Upd id m m' := by
+  obtain ⟨m', hs, hh, hu⟩ := storeVal_leaf hpos (k' := k') x h hl
+  obtain ⟨y, hy⟩ := loadVal_leaf hh hl (by simp)
   exact ⟨y, m', by unfold assignVal; rw [Act_bind_apply, hs]; exact hy, hh, hu⟩
 
-/-- Compound assignment to an element of an array (§6.5.16.2p3). -/
-theorem assignOpVal_elem {m : Mem} {lk ck : IntKind} {op : DataModel.ArithOp} {post : Bool}
-    {n : Nat} {id : AllocId} {p : Pointer} {old : Int} {v : Value}
-    (h : HoldsA ctx.dm m lk n allOf id p) {i : Nat} (hi : i < n) (hv : Operand op ck v) :
-    OkA (assignOpVal ctx lk op ck post ⟨p.prov, p.addr + i * ctx.dm.sizeOf lk⟩ old v m)
-      (fun r m' => (∃ y, r = .int lk y) ∧ HoldsA ctx.dm m' lk n allOf id p ∧ Upd id m m') := by
+/-- Compound assignment to an integer object of an aggregate
+(§6.5.16.2p3). -/
+theorem assignOpVal_leaf (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m : Mem} {lk ck : IntKind} {op : DataModel.ArithOp} {post : Bool}
+    {T : CType} {b : Nat → Bool} {id : AllocId} {p : Pointer} {old : Int} {v : Value}
+    (h : HoldsG ctx.dm ctx.tenv m T b false id p) {o : Nat} (hl : Leaf ctx.dm ctx.tenv T o lk)
+    (hv : Operand op ck v) :
+    OkA (assignOpVal ctx lk op ck post ⟨p.prov, p.addr + o⟩ old v m)
+      (fun r m' => (∃ y, r = .int lk y) ∧
+        HoldsG ctx.dm ctx.tenv m' T (fun j => decide (j = o) || b j) false id p ∧ Upd id m m') := by
   obtain ⟨y, hy⟩ := operand_ok hv m
   unfold assignOpVal
   refine OkA.eq_bind hy ?_
@@ -271,74 +276,69 @@ theorem assignOpVal_elem {m : Mem} {lk ck : IntKind} {op : DataModel.ArithOp} {p
     exact arith_err hn
   | ok z =>
     refine OkA.eq_bind (a := z) (m1 := m) rfl ?_
-    obtain ⟨m', hs, hh, hu⟩ := storeVal_elem (k' := lk) (ctx.dm.convert lk z) h hi
-    exact OkA.eq_bind hs ⟨⟨_, rfl⟩, hh.mono fun _ _ _ => by simp, hu⟩
+    obtain ⟨m', hs, hh, hu⟩ := storeVal_leaf hpos (k' := lk) (ctx.dm.convert lk z) h hl
+    exact OkA.eq_bind hs ⟨⟨_, rfl⟩, hh, hu⟩
 
-/-! ## Arrays of automatic storage duration -/
+/-! ## Aggregates of automatic storage duration -/
 
-/-- The size and alignment of an array of integers (§6.5.3.4p4). -/
-theorem sizeAlign_arr (dm : DataModel) (tenv : TypeEnv) (k : IntKind) {n : Nat} (hn : 0 < n) :
-    sizeAlign dm tenv (.array (.int k) n) = some (n * dm.sizeOf k, dm.sizeOf k) := by
-  simp [sizeAlign, Nat.pos_iff_ne_zero.mp hn]
-
-/-- A new array of integers: an allocation of its own, no element of it
-assigned (§6.2.4p6), beyond every existing one. -/
-theorem allocObject_arr {dm : DataModel} {k : IntKind} (hpos : 0 < dm.sizeOf k) {n : Nat}
-    (hn : 0 < n) (m : Mem) :
-    OkA (allocObject (n * dm.sizeOf k) (dm.sizeOf k) m) (fun r m' => r.1 = m.allocs.length ∧
-      HoldsA dm m' k n (fun _ => false) r.1 ⟨.alloc r.1, r.2⟩ ∧
+/-- A new aggregate: an allocation of its own, no integer object of it
+assigned (§6.2.4p6), beyond every existing one and below the end of the
+address range. -/
+theorem allocObject_agg {dm : DataModel} {tenv : TypeEnv} (hpos : ∀ k, 0 < dm.sizeOf k)
+    {T : CType} {S A : Nat} (hok : okType dm tenv depth T = true)
+    (hS : sizeAlign dm tenv T = some (S, A)) (m : Mem)
+    (hlim : m.limit ≤ 2 ^ (8 * dm.sizeofPointer)) :
+    OkA (allocObject S A m) (fun r m' => r.1 = m.allocs.length ∧
+      HoldsG dm tenv m' T (fun _ => false) false r.1 ⟨.alloc r.1, r.2⟩ ∧
       m'.allocs.length = m.allocs.length + 1 ∧
-      ∀ j, j < m.allocs.length → m'.allocs[j]? = m.allocs[j]?) := by
+      (∀ j, j < m.allocs.length → m'.allocs[j]? = m.allocs[j]?) ∧ m'.limit = m.limit) := by
   rw [allocObject_eq]
-  cases hal : m.alloc .object (n * dm.sizeOf k) (dm.sizeOf k) false with
+  cases hal : m.alloc .object S A false with
   | none => trivial
   | some r =>
     obtain ⟨m', id⟩ := r
     obtain ⟨rfl, a, hm', hk, hl, hro, hs, hbl, hb⟩ := alloc_object hal
-    have hmax : max (dm.sizeOf k) 1 = dm.sizeOf k := by omega
-    have hmax' : max (n * dm.sizeOf k) 1 = n * dm.sizeOf k := by
-      have := Nat.mul_pos hn hpos
-      omega
-    rw [hmax] at hb
-    rw [hmax'] at hs hbl
+    obtain ⟨hl', a', hm'', hfit⟩ := alloc_limit hal
+    rw [hm'] at hm''
+    cases List.append_cancel_left hm''
+    obtain ⟨hSpos, hApos⟩ := (okType_wf _ _ hok).pos hpos hS
+    have hmax : max S 1 = S := by omega
+    have hmax' : max A 1 = A := by omega
+    rw [hmax] at hs hbl
+    rw [hmax'] at hb
     have hget : m'.allocs[m.allocs.length]? = some a := by simp [hm']
     have hget' : m'.allocs[m.allocs.length]! = a := by
       simp [List.getElem!_eq_getElem?_getD, hget]
-    refine ⟨rfl, ⟨a, hget, by rw [hget'], hl, hk, hro, hs, hbl, hb, nofun⟩, by simp [hm'],
-      fun j hj => by simp [hm', List.getElem?_append_left hj]⟩
+    refine ⟨rfl, ⟨a, S, A, hget, by rw [hget'], hl, hk, fun _ => hro, hok, hS, hs, hbl, hb,
+      by omega, nofun⟩, by simp [hm'], fun j hj => by simp [hm', List.getElem?_append_left hj], hl'⟩
 
-/-- The declaration of an array reached again makes its elements
-indeterminate (§6.2.4p6); the array stays one. -/
-theorem uninitAt_arr {m : Mem} {k : IntKind} {n : Nat} {b : Nat → Bool} {id : AllocId}
-    {p : Pointer} (h : HoldsA ctx.dm m k n b id p) (hn : 0 < n) :
-    ∃ m', uninitAt ctx p (.array (.int k) n) m = .ok ((), m') ∧
-      HoldsA ctx.dm m' k n (fun _ => false) id p ∧ Upd id m m' := by
-  obtain ⟨a, ha, rfl, hl, hk, hro, hs, hbl, hal, hi⟩ := h
+/-- The declaration of an aggregate reached again makes its integer
+objects indeterminate (§6.2.4p6); the aggregate stays one. -/
+theorem uninitAt_agg {m : Mem} {T : CType} {b : Nat → Bool} {id : AllocId} {p : Pointer}
+    (h : HoldsG ctx.dm ctx.tenv m T b false id p) :
+    ∃ m', uninitAt ctx p T m = .ok ((), m') ∧
+      HoldsG ctx.dm ctx.tenv m' T (fun _ => false) false id p ∧ Upd id m m' := by
+  obtain ⟨a, S, A, ha, rfl, hl, hk, hro, hok, hS, hs, hbl, hal, hlim, hi⟩ := h
+  have hro := hro rfl
   have hid : id < m.allocs.length := (List.getElem?_eq_some_iff.1 ha).1
-  have hc : m.check ⟨.alloc id, a.base⟩ (n * ctx.dm.sizeOf k) (ctx.dm.sizeOf k) = .ok (id, 0) := by
+  have hc : m.check ⟨.alloc id, a.base⟩ S A = .ok (id, 0) := by
     simp [Mem.check, ha, hl, hk, hs, hal]
-  have hw : Mem.writeAt a.bytes 0 (List.replicate (n * ctx.dm.sizeOf k) MemByte.uninit) =
-      List.replicate (n * ctx.dm.sizeOf k) MemByte.uninit := by simp [Mem.writeAt, hbl]
-  have hst : m.storeBytes ⟨.alloc id, a.base⟩
-      (List.replicate (n * ctx.dm.sizeOf k) MemByte.uninit) (ctx.dm.sizeOf k) =
-      .ok { m with
-            allocs := m.allocs.set id
-              { a with bytes := List.replicate (n * ctx.dm.sizeOf k) MemByte.uninit } } := by
+  have hw : Mem.writeAt a.bytes 0 (List.replicate S MemByte.uninit) =
+      List.replicate S MemByte.uninit := by simp [Mem.writeAt, hbl]
+  have hst : m.storeBytes ⟨.alloc id, a.base⟩ (List.replicate S MemByte.uninit) A =
+      .ok { m with allocs := m.allocs.set id { a with bytes := List.replicate S MemByte.uninit } } := by
     simp only [Mem.storeBytes, List.length_replicate, hc, bind, Except.bind, ha, hro, hw]
     rfl
-  have key : HoldsA ctx.dm
-        { m with
-          allocs := m.allocs.set id
-            { a with bytes := List.replicate (n * ctx.dm.sizeOf k) MemByte.uninit } }
-        k n (fun _ => false) id ⟨.alloc id, a.base⟩ ∧
+  have key : HoldsG ctx.dm ctx.tenv
+        { m with allocs := m.allocs.set id { a with bytes := List.replicate S MemByte.uninit } }
+        T (fun _ => false) false id ⟨.alloc id, a.base⟩ ∧
       Upd id m
-        { m with
-          allocs := m.allocs.set id
-            { a with bytes := List.replicate (n * ctx.dm.sizeOf k) MemByte.uninit } } :=
-    ⟨⟨_, List.getElem?_set_self hid, rfl, hl, hk, hro, hs, List.length_replicate, hal, nofun⟩,
-      List.length_set, fun j hj => List.getElem?_set_ne (Ne.symm hj)⟩
+        { m with allocs := m.allocs.set id { a with bytes := List.replicate S MemByte.uninit } } :=
+    ⟨⟨_, S, A, List.getElem?_set_self hid, rfl, hl, hk, fun _ => hro, hok, hS, hs,
+        List.length_replicate, hal, hlim, nofun⟩,
+      List.length_set, fun j hj => List.getElem?_set_ne (Ne.symm hj), rfl⟩
   refine ⟨_, ?_, key.1, key.2⟩
-  simp [uninitAt, sizeAlignOf, sizeAlign_arr _ _ _ hn, hst, liftUB, bind, StateT.bind, Except.bind,
+  simp [uninitAt, sizeAlignOf, hS, hst, liftUB, bind, StateT.bind, Except.bind,
     get, getThe, MonadStateOf.get, StateT.get, set, StateT.set, pure, StateT.pure, Except.pure]
 
 end
