@@ -120,6 +120,11 @@ theorem final_eq {s : Raw.State} {S : Stk.State} {bs : List Blk} {q : Nat}
       rw [h0]
       rfl
     | cons => rfl
+  | halt hr =>
+    have h0 := hr.1 (Abi.argReg 0) (by simp [Abi.argReg, Stk.sp])
+    simp only [Raw.lts, Stk.lts]
+    rw [h0]
+    rfl
 
 /-- The matching relation of whole states. -/
 def SR (sz : CType → Nat) (top : Nat) (S0 : List Slot) (a : Raw.State × Raw.Mem)
@@ -158,7 +163,8 @@ def stackSim : FwdSim (Raw.lts ctx) (Stk.lts (tctx sz ctx)) where
       exact ⟨n, (S', _), e, bs', n1, n2, n3, rfl⟩
     | ret hfr hr =>
       obtain ⟨S', e, bs', n1, n2, n3⟩ := step_retS hfr hr h2 h3 hs'
-      exact ⟨0, (S', _), by rw [run_one hfb e]; rfl, bs', n1, n2, n3, rfl⟩)
+      exact ⟨0, (S', _), by rw [run_one hfb e]; rfl, bs', n1, n2, n3, rfl⟩
+    | halt hr => cases hs')
 
 end Sim
 

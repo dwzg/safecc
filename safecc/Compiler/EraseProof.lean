@@ -307,6 +307,17 @@ theorem step_run {a : Abi.Activation} {A : Raw.Activation} {regs : Sel.Regs} {R 
         exact ofValue_ptr (hnp hb) p
       | cons b s' => exact hb
     | unreachable => exact Sim.stuck
+    | exit t =>
+      have hvt := hv t
+      simp only []
+      generalize Abi.view regs a.slots t = x at hvt ⊢
+      generalize Raw.view R slots t = y at hvt ⊢
+      cases hvt with
+      | int n =>
+        exact Sim.pure ⟨.ret (hr.set _ (.int n)) .nil, fun p => by simp [Sel.Regs.set]⟩
+      | ptr p h => exact Sim.stuck
+      | agg h => exact Sim.stuck
+      | undef => exact Sim.stuck
 
 theorem step_call {fty : CType} {fv : Sel.Val} {FV : Raw.Val} {regs : Sel.Regs} {R : Raw.Regs}
     {stk : List Abi.Activation} {STK : List Raw.Activation}

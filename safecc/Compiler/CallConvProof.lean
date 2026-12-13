@@ -289,6 +289,35 @@ theorem step_run {a : Sel.Activation} {S R E : Regs} {stk : Sel.Stack}
     simp only [Abi.step, hc]
     exact bind_ok_of h1 rfl
   | unreachable => simp only [Sel.step, hi] at hs; exact (stuck_ok hs).elim
+  | exit t =>
+    cases hw : a.regs t with
+    | int n =>
+      simp only [Sel.step, hi, hw] at hs
+      obtain ⟨rfl, rfl⟩ := pure_ok hs
+      have ht : Abi.view R S t = .int n :=
+        ((inv.ld t).resolve_left (by rw [hw]; nofun)).symm.trans hw
+      obtain ⟨e, hch, he⟩ : ∃ e, Chain (trBody a.fd.body).code a.pc
+          ([(Abi.argReg 0, t)].map mvOp) e ∧
+          (trBody a.fd.body).code[e]? = some (.exit (Abi.argReg 0)) :=
+        layout_chain [.mv (Abi.argReg 0) t] (.exit (Abi.argReg 0)) next a.pc hn hx
+      let W := execMv [(Abi.argReg 0, t)] (R, S)
+      have hstar := chain_mv (tctx ctx) _ (bact a S) R bstk m e hch
+      let A : Abi.Activation := { bact a S with pc := e, slots := W.2 }
+      have hW : Abi.view W.1 W.2 (Abi.argReg 0) = .int n := by
+        show Abi.view (Abi.write R S (Abi.argReg 0) (Abi.view R S t)).1
+          (Abi.write R S (Abi.argReg 0) (Abi.view R S t)).2 (Abi.argReg 0) = _
+        rw [view_write]
+        simp only [↓reduceIte]
+        exact ht
+      have hstep : Abi.step (tctx ctx) (.run A W.1 bstk) m =
+          .ok (.ret (W.1.set (Abi.argReg 0) (.int n)) [], m) := by
+        have hA : A.fd.body.code[A.pc]? = some (.exit (Abi.argReg 0)) := he
+        have hAs : Abi.view W.1 A.slots (Abi.argReg 0) = .int n := hW
+        simp only [Abi.step, hA, hAs]
+        rfl
+      exact ⟨_, star_plus _ hstar (plus_step _ rfl hstep (star_refl _ _)),
+        .ret (by simp [Sel.Regs.set]) (.nil _)⟩
+    | _ => simp only [Sel.step, hi, hw] at hs; exact (stuck_ok hs).elim
   | ret t =>
     simp only [Sel.step, hi] at hs
     obtain ⟨c, m1, h1, h⟩ := bind_ok hs

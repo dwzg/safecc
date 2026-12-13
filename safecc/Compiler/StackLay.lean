@@ -42,7 +42,19 @@ theorem check_sp {g : Graph} {ps : List (Ident × CType)} {lay : Array (Option L
   obtain ⟨hn, e⟩ := Array.getElem?_eq_some_iff.1 hi
   have := h.2 n hn
   rw [e] at this
-  simpa using this
+  simp only [List.all_eq_true, bne_iff_ne, ne_eq] at this
+  exact this.1
+
+/-- An `exit` takes its status from `a0`. -/
+theorem check_exit {g : Graph} {ps : List (Ident × CType)} {lay : Array (Option Lay)}
+    (h : Stack.check sz g ps lay = true) {n : Nat} {t : Nat} (hi : g.code[n]? = some (.exit t)) :
+    t = Abi.argReg 0 := by
+  simp only [Stack.check, Bool.and_eq_true, Array.all_eq_true] at h
+  obtain ⟨hn, e⟩ := Array.getElem?_eq_some_iff.1 hi
+  have := h.2 n hn
+  rw [e] at this
+  simp only [beq_iff_eq] at this
+  exact this.2
 
 /-! ## The translated body -/
 

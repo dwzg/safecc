@@ -78,6 +78,8 @@ def trNode (g : Graph) (next : Nat) : Instr → Instr × List Instr
   | .op (.call d fty f args) s => Select.expand (callOps g d fty f args) s next
   | .ret (some t) => layout (.mv (Abi.argReg 0) t :: restoreOps g) (.ret (some (Abi.argReg 0))) next
   | .ret none => layout (restoreOps g) (.ret none) next
+  -- the status goes to `a0`; nothing is restored, since nothing returns
+  | .exit t => layout [.mv (Abi.argReg 0) t] (.exit (Abi.argReg 0)) next
   | i => (i, [])
 
 /-- The instructions for the nodes `is`: those at their own nodes, and the
@@ -121,6 +123,7 @@ def trNodeAt (b : Nat) (restore : List Op) (next : Nat) : Instr → Instr × Lis
   | .op (.call d fty f args) s => Select.expand (callOpsAt b d fty f args) s next
   | .ret (some t) => layout (.mv (Abi.argReg 0) t :: restore) (.ret (some (Abi.argReg 0))) next
   | .ret none => layout restore (.ret none) next
+  | .exit t => layout [.mv (Abi.argReg 0) t] (.exit (Abi.argReg 0)) next
   | i => (i, [])
 
 /-- `build` with `trNodeAt`. -/

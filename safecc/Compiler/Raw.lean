@@ -439,6 +439,10 @@ def step : State → Act State
         let _ ← closeScopes a.scopes.length a.env a.scopes
         let v ← leaveFun ctx a.fd a.params (t.map r)
         pure (.ret (regs.set (Abi.argReg 0) v) stk)
+      | .exit t =>
+        match r t with
+        | .int n => pure (.ret (regs.set (Abi.argReg 0) (.int n)) [])
+        | _ => stuck "raw: the status is not an integer"
       | .unreachable => stuck "raw: unreachable"
   | .call fty fv regs stk =>
     -- the called expression is a pointer (§6.5.2.2p1), so a word

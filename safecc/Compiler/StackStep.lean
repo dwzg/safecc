@@ -72,6 +72,10 @@ inductive SS (q : Nat) : Raw.State → Stk.State → List Blk → Prop
   | ret {bs : List Blk} {stk : List Raw.Activation} {STK : List Stk.Activation}
       {R R' : Raw.Regs} :
       FR sz q bs stk STK → RG R R' (topOf q bs) → SS q (.ret R stk) (.ret R' STK) bs
+  /-- The program has ended inside a call: the frames in progress are
+  abandoned. -/
+  | halt {bs : List Blk} {R R' : Raw.Regs} {p : Nat} :
+      RG R R' p → SS q (.ret R []) (.ret R' []) bs
 
 /-! ## Registers -/
 
@@ -464,6 +468,26 @@ theorem step_run {bs : List Blk} {stk : List Raw.Activation} {STK : List Stk.Act
         exact rg_set (rg_sp hr E) (by simp [Abi.argReg, Stk.sp]) v
       · rw [kills_only a.params M1, j4]
         exact hp
+    | exit t =>
+      dsimp only [Stack.trInstr] at h ⊢
+      have ht := check_exit sz hok hi
+      subst ht
+      have hv : Raw.view R a.slots (Abi.argReg 0) = R (Abi.argReg 0) := by
+        simp [Raw.view, Abi.argReg]
+      rw [hv] at h
+      cases hw : R (Abi.argReg 0) with
+      | int n =>
+        rw [hw] at h
+        obtain ⟨e1, e2⟩ := rpure_ok h
+        subst e1 e2
+        refine ⟨_, rfl, _, .halt (p := E - L.depth) ⟨fun l hl => ?_, hr.2⟩, hg, hp⟩
+        rw [hr.1 l hl]
+        simp only [Raw.Regs.set]
+        split
+        · rename_i e
+          rw [e, hw]
+        · rfl
+      | _ => rw [hw] at h; cases h
     | unreachable => cases h
 
 end Steps

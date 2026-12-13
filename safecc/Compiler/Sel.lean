@@ -182,6 +182,9 @@ inductive Instr where
   | enter (decls : List (Ident × CType)) (s : Node)
   | uninit (x : Ident) (t : CType) (s : Node)
   | ret (t : Option Temp)
+  /-- End the program with the status in `t`: the calls in progress are
+  abandoned, as if `main` had returned it (§5.1.2.2.3). -/
+  | exit (t : Temp)
   | unreachable
   deriving Inhabited
 
@@ -320,6 +323,10 @@ def step : State → Act State
         let _ ← Cfg.closeScopes a.scopes.length a.env a.scopes
         let v ← leaveFun ctx a.fd a.params (.ret (t.map fun t => toValue ctx.dm a.fd.ret (a.regs t)))
         pure (.ret (ofValue (xlen ctx) v) stk)
+      | .exit t =>
+        match a.regs t with
+        | .int n => pure (.ret (.int n) [])
+        | _ => stuck "sel: the status is not an integer"
       | .unreachable => stuck "sel: unreachable"
   | .call fty fv vs stk => do
     let fd ← lookupFun ctx (← asPtr fv)

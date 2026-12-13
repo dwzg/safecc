@@ -263,6 +263,16 @@ theorem step_run {a : Sel.Activation} {r' : Regs} {stk stk' : Sel.Stack}
     simp only [Loc.step, Sel.step, hc, Allocate.Instr.rename]
     exact bind_ok_of h1 rfl
   | unreachable => simp only [Sel.step, hi] at hs; exact (stuck_ok hs).elim
+  | exit t =>
+    cases hw : a.regs t with
+    | int n =>
+      simp only [Sel.step, hi, hw] at hs
+      obtain ⟨rfl, rfl⟩ := pure_ok hs
+      refine ⟨.ret (.int n) [], ?_, .ret .nil⟩
+      simp only [Loc.step, Sel.step, hc, Allocate.Instr.rename, tact_regs,
+        ← hu t (by simp [Allocate.Instr.uses]), hw]
+      rfl
+    | _ => simp only [Sel.step, hi, hw] at hs; exact (stuck_ok hs).elim
   | ret t =>
     simp only [Sel.step, hi] at hs
     obtain ⟨r, m1, h1, h⟩ := bind_ok hs

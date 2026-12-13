@@ -98,6 +98,7 @@ def Instr.uses : Instr → List Temp
   | .op o _ => Op.uses o
   | .cond t .. | .jumpTable t .. => [t]
   | .ret (some t) => [t]
+  | .exit t => [t]
   | _ => []
 
 /-- The temporary an instruction writes. -/
@@ -110,7 +111,7 @@ def Instr.succs : Instr → List Nat
   | .jump _ s | .op _ s | .enter _ s | .uninit _ _ s => [s]
   | .cond _ s1 s2 => [s1, s2]
   | .jumpTable _ cases dflt => cases.map (·.2) ++ [dflt]
-  | .ret _ | .unreachable => []
+  | .ret _ | .exit _ | .unreachable => []
 
 /-- Every temporary an instruction mentions. -/
 def Instr.temps (i : Instr) : List Temp := (Instr.uses i) ++ (Instr.dest i).toList
@@ -303,6 +304,7 @@ def Instr.rename (φ : Temp → Loc) : Instr → Instr
   | .enter decls s => .enter decls s
   | .uninit x t s => .uninit x t s
   | .ret t => .ret (t.map φ)
+  | .exit t => .exit (φ t)
   | .unreachable => .unreachable
 
 /-- A graph with its temporaries renamed. -/

@@ -935,7 +935,15 @@ had returned the status (§5.1.2.2.3).
      `Stk.Instr.exit`, `AggProof` (the status has kind `word`),
      `FrameProof.sim_exit`, `EmitProof.sim_exit`.
   2. `Sel`'s instructions with the semantics of `Raw` (pass 8), `Abi`
-     (pass 7), `Loc` (pass 6) and `Sel` (pass 5).
+     (pass 7), `Loc` (pass 6) and `Sel` (pass 5). Done:
+     `Sel.Instr.exit t`. The status is the value of `t`, which must be
+     an integer: a final state's value is compared exactly by pass 7 and
+     must not be a pointer for pass 8a, and an `int` is neither undefined
+     nor a pointer in a program that does not fail. Pass 7 moves the
+     status to `a0` (`mv a0, t; exit a0`), and `Stack.check` rejects an
+     `exit` of any other location, so pass 8 translates it to `Stk`'s
+     `exit` alone. Relations with a case for the ended program:
+     `StackProof.SS.halt`.
   3. `Cfg` (pass 4), `Flat` (passes 2 and 3).
   4. The core language, the abstract machine and the interpreter
      (pass 1), and a way to write it in C.

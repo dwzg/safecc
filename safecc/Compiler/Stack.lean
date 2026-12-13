@@ -93,7 +93,7 @@ def succs (L : Lay) : Instr → List (Node × Lay)
   | .jumpTable _ cases dflt => cases.map (fun c => (c.2, L)) ++ [(dflt, L)]
   | .enter decls s => [(s, L.enter sz decls)]
   | .uninit _ _ s => [(s, L)]
-  | .ret _ => []
+  | .ret _ | .exit _ => []
   | .unreachable => []
 
 /-- Give the unvisited successors of the nodes in `work` their layouts,
@@ -119,14 +119,18 @@ def layouts (g : Graph) (params : List (Ident × CType)) : Array (Option Lay) :=
 
 /-- The check of the layouts: the entry has the layout of the parameters,
 every successor of a node with a layout has the layout the node's
-instruction leads to, and no instruction mentions the stack pointer. -/
+instruction leads to, no instruction mentions the stack pointer, and an
+`exit` takes its status from `a0`, where pass 6 puts it. -/
 def check (g : Graph) (params : List (Ident × CType)) (lay : Array (Option Lay)) : Bool :=
   lay[g.entry]?.join == some (entryLay sz params) &&
   ((List.range g.code.size).all fun n =>
     match lay[n]?.join, g.code[n]? with
     | some L, some i => (succs sz L i).all fun e => lay[e.1]?.join == some e.2
     | _, _ => true) &&
-  g.code.all fun i => (Allocate.Instr.temps i).all (· != Stk.sp)
+  g.code.all fun i => (Allocate.Instr.temps i).all (· != Stk.sp) &&
+    match i with
+    | .exit t => t == Abi.argReg 0
+    | _ => true
 
 /-- Translate the instruction at a node with layout `L`. -/
 def trInstr (L : Lay) : Instr → Stk.Instr
@@ -143,6 +147,8 @@ def trInstr (L : Lay) : Instr → Stk.Instr
     if n = 0 then .jump 0 s else .alloc n s
   | .uninit _ _ s => .jump 0 s
   | .ret t => .ret L.depth t
+  -- the status is in `a0` (`check`)
+  | .exit _ => .exit
   | .unreachable => .unreachable
 
 /-- Operations in sequence from node `next` on, ending at `s`. -/

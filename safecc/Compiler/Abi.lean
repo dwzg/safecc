@@ -117,6 +117,10 @@ def step : State → Act State
         let v ← leaveFun ctx a.fd a.params
           (.ret (t.map fun t => Sel.toValue ctx.dm a.fd.ret (r t)))
         pure (.ret (regs.set (argReg 0) (Sel.ofValue (Sel.xlen ctx) v)) stk)
+      | .exit t =>
+        match r t with
+        | .int n => pure (.ret (regs.set (argReg 0) (.int n)) [])
+        | _ => stuck "abi: the status is not an integer"
       | .unreachable => stuck "abi: unreachable"
   | .call fty fv regs stk => do
     let fd ← lookupFun ctx (← Sel.asPtr fv)
