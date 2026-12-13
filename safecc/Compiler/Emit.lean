@@ -31,10 +31,12 @@ RISC-V code for the machine model `safecc.Rv`
 * **Function addresses.** A function's address (its one-byte allocation,
   §6.3.2.1p4) holds a *trampoline*, `auipc t4` and `jalr x0`, to its code:
   a call is `jalr ra, 0(f)`.
-* **Control.** A function's nodes lie in descending order (`code`). A
-  node that continues at the node that lies next ends without a jump
-  (`fallsTo`, `seq`); a conditional node skips its one jump when either
-  successor lies next. A jump is `jal x0`, which reaches 1 MiB; in a
+* **Control.** A function's nodes lie in the order of a depth-first walk
+  from its entry (`orderOf`, `code`), so that most nodes are followed by
+  their successor. A node that continues at the node that lies next ends
+  without a jump (`fallsTo`, `seq`); a conditional node skips its one
+  jump when either successor lies next. The order is not trusted:
+  `fallsTo` and `covers` check the places they use. A jump is `jal x0`, which reaches 1 MiB; in a
   function whose code may be longer (`isFar`) every jump is `auipc t4`
   and `jalr x0` (`goto`).
 * **Linking** (`link`) resolves the addresses of objects and functions from
@@ -453,22 +455,50 @@ def check (t : safecc.Target) (prog : Stk.Program) (B : Nat) (frame : Ident → 
 
 /-! ## Layout and linking -/
 
-/-- Whether the `k` nodes from `m` are all unreachable: they have no
-instructions. -/
-def clearFrom (g : Graph) : Nat → Nat → Bool
-  | 0, _ => true
-  | k + 1, m =>
-    (match g.code[m]? with
-      | some .unreachable => true
-      | _ => false) && clearFrom g k (m + 1)
+/-- The order in which a function's nodes are laid: `ord` lists the nodes,
+`pos` gives each node's place in the list. -/
+structure Order where
+  ord : Array Node
+  pos : Array Nat
 
-/-- Whether node `s` lies next after node `n` in the code: it has a lower
-number and the nodes between have no instructions. -/
-def fallsTo (g : Graph) (n s : Nat) : Bool := decide (s < n) && clearFrom g (n - s - 1) (s + 1)
+/-- The place of node `n`. -/
+def Order.posOf (o : Order) (n : Nat) : Nat := o.pos.getD n 0
+
+/-- Whether node `n` lies at its place. -/
+def Order.placed (o : Order) (n : Nat) : Bool := o.ord[o.posOf n]? == some n
+
+/-- Nodes in the order a depth-first walk from the nodes of `work` first
+meets them, without the nodes already `seen` and those without code. A
+node's first successor follows it at once, unless it was met before. -/
+def trace (g : Graph) : Nat → List Node → Array Bool → Array Node → Array Node
+  | 0, _, _, acc => acc
+  | _ + 1, [], _, acc => acc
+  | fuel + 1, n :: work, seen, acc =>
+    if seen.getD n true then trace g fuel work seen acc
+    else
+      match g.code.getD n .unreachable with
+      | .unreachable => trace g fuel work (seen.setIfInBounds n true) acc
+      | i => trace g fuel (succs i ++ work) (seen.setIfInBounds n true) (acc.push n)
+
+/-- The order of a function's nodes: depth first from the entry, so that
+a node is followed by its successor where that is still free; then the
+nodes the entry does not reach. The walk meets every node with code: each
+step takes a node off the work list, which holds every node at the start
+and gets a node's successors once. No proof looks into the order
+(`fallsTo` and `covers` check what they use), so it does not unfold. -/
+@[irreducible] def orderOf (g : Graph) : Order :=
+  let n := g.code.size
+  let fuel := n + 2 + (g.code.toList.map fun i => (succs i).length).sum
+  let ord := trace g fuel (g.entry :: (List.range n).reverse) (Array.replicate n false) #[]
+  { ord, pos := ord.zipIdx.foldl (fun p (m, k) => p.setIfInBounds m k) (Array.replicate n 0) }
+
+/-- Whether node `s` lies next after node `n` in the code. -/
+def fallsTo (o : Order) (n s : Nat) : Bool := o.placed n && o.posOf s == o.posOf n + 1
 
 /-- The items of each node of a function that jumps as `far` says. -/
 def itemsWith (X W : Nat) (E : Env) (f : Stk.FunDef) (far : Bool) : Array (List Item) :=
-  f.body.code.mapIdx fun n i => trInstr X E W f.ret far (fallsTo f.body n) i
+  let o := orderOf f.body
+  f.body.code.mapIdx fun n i => trInstr X E W f.ret far (fallsTo o n) i
 
 /-- Whether a function's code, with one instruction to a jump, may be
 longer than a `jal` reaches (1 MiB, the RISC-V Unprivileged
@@ -480,19 +510,25 @@ def isFar (X W : Nat) (E : Env) (f : Stk.FunDef) : Bool :=
 def items (X W : Nat) (E : Env) (f : Stk.FunDef) : Array (List Item) :=
   itemsWith X W E f (isFar X W E f)
 
-/-- The offset of node `n` from the function's start. The nodes lie in
-descending order, the last node first: the passes before number a node
-after its successor, so that most nodes are followed by the node they
-continue at. -/
-def nodeOff (its : Array (List Item)) (n : Nat) : Nat :=
-  4 * ((its.toList.drop (n + 1)).map List.length).sum
+/-- The lengths of the nodes' code, in the order they are laid. -/
+def lens (o : Order) (its : Array (List Item)) : List Nat :=
+  o.ord.toList.map fun m => (its.getD m []).length
 
-/-- A function's code from address `b`: its nodes in descending order. -/
-def code (its : Array (List Item)) (b : Nat) : List Instr :=
-  let L : Node → Nat := fun n => b + nodeOff its n
-  (List.range its.size).flatMap fun k =>
-    ((its.getD (its.size - 1 - k) []).zipIdx).map fun (it, j) =>
-      it L (L (its.size - 1 - k) + 4 * j)
+/-- The offset of the `k`th node laid from the function's start. -/
+def segOff (o : Order) (its : Array (List Item)) (k : Nat) : Nat := 4 * ((lens o its).take k).sum
+
+/-- The offset of node `n` from the function's start. -/
+def nodeOff (o : Order) (its : Array (List Item)) (n : Nat) : Nat := segOff o its (o.posOf n)
+
+/-- Whether every node with code lies at its place in the order. -/
+def covers (o : Order) (its : Array (List Item)) : Bool :=
+  (List.range its.size).all fun n => (its.getD n []).isEmpty || o.placed n
+
+/-- A function's code from address `b`: its nodes in order. -/
+def code (o : Order) (its : Array (List Item)) (b : Nat) : List Instr :=
+  let L : Node → Nat := fun n => b + nodeOff o its n
+  (List.range o.ord.size).flatMap fun k =>
+    ((its.getD (o.ord.getD k 0) []).zipIdx).map fun (it, j) => it L (b + segOff o its k + 4 * j)
 
 /-- The running sums of a list from `acc`: before each element, and at the
 end. -/
@@ -512,34 +548,26 @@ theorem sumsFrom_getD (l : List Nat) (acc n : Nat) :
       simp only [sumsFrom, List.getElem?_cons_succ, List.take_succ_cons, List.sum_cons] at this ⊢
       rw [← Nat.add_assoc, this, Nat.add_assoc]
 
-theorem sum_drop (l : List Nat) (n : Nat) : (l.drop n).sum = l.sum - (l.take n).sum := by
-  have := congrArg List.sum (List.take_append_drop n l)
-  rw [List.sum_append] at this
-  omega
-
 /-- `code` with the offsets of the nodes computed once, for the compiled
 compiler: `code` itself takes time quadratic in the number of nodes. -/
-def codeFast (its : Array (List Item)) (b : Nat) : List Instr :=
-  let lens := its.toList.map List.length
-  let sums := (sumsFrom lens 0).toArray
-  let total := lens.sum
-  let L : Node → Nat := fun n => b + 4 * (total - sums[n + 1]?.getD total)
-  (List.range its.size).flatMap fun k =>
-    ((its.getD (its.size - 1 - k) []).zipIdx).map fun (it, j) =>
-      it L (L (its.size - 1 - k) + 4 * j)
+def codeFast (o : Order) (its : Array (List Item)) (b : Nat) : List Instr :=
+  let ls := lens o its
+  let sums := (sumsFrom ls 0).toArray
+  let total := ls.sum
+  let seg : Nat → Nat := fun k => 4 * sums[k]?.getD total
+  let L : Node → Nat := fun n => b + seg (o.posOf n)
+  (List.range o.ord.size).flatMap fun k =>
+    ((its.getD (o.ord.getD k 0) []).zipIdx).map fun (it, j) => it L (b + seg k + 4 * j)
 
 @[csimp] theorem code_eq_codeFast : @code = @codeFast := by
-  funext its b
-  have hL : ∀ n, nodeOff its n =
-      4 * ((its.toList.map List.length).sum -
-        ((sumsFrom (its.toList.map List.length) 0).toArray)[n + 1]?.getD
-          (its.toList.map List.length).sum) := by
-    intro n
-    have := sumsFrom_getD (its.toList.map List.length) 0 (n + 1)
+  funext o its b
+  have hS : ∀ k, segOff o its k =
+      4 * ((sumsFrom (lens o its) 0).toArray)[k]?.getD (lens o its).sum := by
+    intro k
+    have := sumsFrom_getD (lens o its) 0 k
     simp only [Nat.zero_add] at this
-    simp only [nodeOff, List.getElem?_toArray, this]
-    rw [List.map_drop, sum_drop]
-  simp only [code, codeFast, hL]
+    simp only [segOff, List.getElem?_toArray, this]
+  simp only [code, codeFast, nodeOff, hS]
 
 /-- A trampoline at `p` to code at `c`: `auipc t4` with the upper bits of
 the distance, `jalr x0` with the lower. -/
@@ -555,9 +583,12 @@ def layout (X W : Nat) (E : Env) (base : Nat → Option Nat) :
   | _, [] => .ok ([], [])
   | b, (id, f) :: fs => do
     let its := items X W E f
+    let o := orderOf f.body
     let some p := base id | .error s!"emit: no address for {f.name}"
-    let (text, tr) ← layout X W E base (b + 4 * (code its b).length) fs
-    return (code its b ++ text, trampoline p (b + nodeOff its f.body.entry) ++ tr)
+    if !covers o its then .error s!"emit: a node of {f.name} has no place"
+    else
+      let (text, tr) ← layout X W E base (b + 4 * (code o its b).length) fs
+      return (code o its b ++ text, trampoline p (b + nodeOff o its f.body.entry) ++ tr)
 
 /-- Linked code: the text from `TB`, one instruction every 4 bytes, and the
 trampolines below it. -/

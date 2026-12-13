@@ -161,7 +161,7 @@ In a function over 1 MiB of code, pass 10 jumps with `auipc t4` and
 `jalr x0, t4` (RISC-V Unprivileged ISA, "Unconditional Jumps" and
 "Integer Register-Immediate Instructions"): the two immediates add up to
 the distance, the low one within 12 signed bits. A node falls through to
-its successor only where every node laid between them is empty. -/
+its successor only where the order of the nodes puts it next. -/
 
 /-- The immediates of the far jump at address `a` to a node at `tgt`. -/
 def farPair (a tgt : Nat) : Option (Int × Int) :=
@@ -182,12 +182,25 @@ def farPair (a tgt : Nat) : Option (Int × Int) :=
 
 #guard (Compiler.Emit.goto false 0).length == 1 && Compiler.Emit.gotoLen true == 2
 
-/-- A graph of five nodes, of which 1 and 2 are empty. -/
-def gaps : Compiler.Stk.Graph :=
-  { entry := 4, code := #[.exit, .unreachable, .unreachable, .jump 0 0, .jump 0 3] }
+/-- A graph whose entry 0 continues at node 3, which branches to 1 and 4;
+node 2 has no code and node 5 is not reached. -/
+def walk : Compiler.Stk.Graph :=
+  { entry := 0,
+    code := #[.jump 0 3, .jump 0 4, .unreachable, .cond 5 1 4, .exit, .jump 0 5] }
 
-#guard Compiler.Emit.fallsTo gaps 4 3 && Compiler.Emit.fallsTo gaps 3 0
-#guard !Compiler.Emit.fallsTo gaps 4 0 && !Compiler.Emit.fallsTo gaps 0 3 &&
-  !Compiler.Emit.fallsTo gaps 3 3
+-- Depth first from the entry: 0, 3, 1, 4; then node 5. Node 2 has no place.
+#guard (Compiler.Emit.orderOf walk).ord == #[0, 3, 1, 4, 5]
+#guard (Compiler.Emit.orderOf walk).pos == #[0, 2, 0, 1, 3, 4]
+#guard [0, 1, 3, 4, 5].all (Compiler.Emit.orderOf walk).placed &&
+  !(Compiler.Emit.orderOf walk).placed 2
+#guard Compiler.Emit.fallsTo (Compiler.Emit.orderOf walk) 0 3 &&
+  Compiler.Emit.fallsTo (Compiler.Emit.orderOf walk) 3 1 &&
+  Compiler.Emit.fallsTo (Compiler.Emit.orderOf walk) 1 4
+#guard !Compiler.Emit.fallsTo (Compiler.Emit.orderOf walk) 3 4 &&
+  !Compiler.Emit.fallsTo (Compiler.Emit.orderOf walk) 0 1 &&
+  !Compiler.Emit.fallsTo (Compiler.Emit.orderOf walk) 2 0 &&
+  !Compiler.Emit.fallsTo (Compiler.Emit.orderOf walk) 4 4
+-- An order that does not hold a node at its place gives no fall-through.
+#guard !Compiler.Emit.fallsTo { ord := #[1, 0], pos := #[0, 1] } 0 1
 
 end EmitTests

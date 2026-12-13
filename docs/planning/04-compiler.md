@@ -726,9 +726,15 @@ output has been built with our toolchain; see `06-sail-bridge.md`.
   does not fit in 12 bits needs `t4` for the address; a volatile store has
   no offset and uses `t4`.
 - **The translation.** Each node becomes a short sequence of instructions,
-  and each function's nodes lie one after another in the text region, the
-  last node first: the passes before number a node's successor below it,
-  so control mostly runs to the node laid next.
+  and each function's nodes lie one after another in the text region, in
+  the order of a depth-first walk from the entry (`Emit.orderOf`): a node
+  is followed by its first successor where that has no place yet, so
+  control mostly runs to the node laid next. Nodes without code
+  (`unreachable`) get no place; nodes the entry does not reach follow.
+  The order is computed, not proved: a node falls through only where the
+  order holds it at its place and its successor at the next
+  (`Emit.fallsTo`), and `Emit.layout` refuses a function with a node
+  that has code but no place (`Emit.covers`; the walk leaves none).
   - *Operations.*
     - `li` builds the constant in its destination.
     - `alu` and `alui` become one R- or I-type instruction, with `t4`
@@ -738,10 +744,9 @@ output has been built with our toolchain; see `06-sail-bridge.md`.
     - Loads and stores pick the width and the sign from the type.
   - *Control.*
     - *Fall-through.* A node ends with a jump to its successor, unless
-      the successor lies next: every node laid between the two is empty
-      (`Emit.fallsTo`; `unreachable` nodes have no code). A node without
-      instructions of its own keeps its jump, so every node takes a step
-      of the machine and the simulation needs no stuttering there.
+      the successor lies next. A node without instructions of its own
+      keeps its jump, so every node takes a step of the machine and the
+      simulation needs no stuttering there.
     - *Far jumps.* `jal` reaches ±1 MiB. In a function whose code is
       longer (`Emit.isFar`, measured with short jumps), every jump
       between nodes is `auipc t4` and `jalr x0, t4` instead, which reach

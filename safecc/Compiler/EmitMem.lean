@@ -706,7 +706,7 @@ theorem sim_load (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx
   have hnd := L.not_dev hbelow hpos (hmi.access_low hca)
   -- the machine
   have he := trInstr_op (X := t.xlen) (E := Emit.envOf t ctx) (W := wb t) (ret := a.fd.ret)
-    (fr := far t ctx a.fd) (ft := Emit.fallsTo a.fd.body a.pc)
+    (fr := far t ctx a.fd) (ft := Emit.fallsTo (Emit.orderOf a.fd.body) a.pc)
     (o := .load d ty u off) (nx := nx) trivial (fun _ _ _ e => by cases e)
   rw [show Emit.trOp t.xlen (Emit.envOf t ctx) (.load d ty u off) =
     Emit.withOff t.xlen (reg u) off (fun r i => .load o (reg d) r i) by
@@ -884,7 +884,7 @@ theorem sim_store (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ct
   have hbelow := hmi.access hca
   have hnd := L.not_dev hbelow hpos (hmi.access_low hca)
   have he := trInstr_op (X := t.xlen) (E := Emit.envOf t ctx) (W := wb t) (ret := a.fd.ret)
-    (fr := far t ctx a.fd) (ft := Emit.fallsTo a.fd.body a.pc)
+    (fr := far t ctx a.fd) (ft := Emit.fallsTo (Emit.orderOf a.fd.body) a.pc)
     (o := .store ty u off b) (nx := nx) trivial (fun _ _ _ e => by cases e)
   rw [htr] at he
   obtain ⟨x, r, i, hfold, haddr⟩ := withOff_spec (cfgOf t ctx c V) (reg_ne_t4 hu32 huo) off
@@ -1010,7 +1010,7 @@ theorem sim_vload (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ct
   obtain ⟨n, hsrc, rfl, rfl⟩ := volatileLoad_inv h1
   rw [H.dm, ← hb] at hsrc
   have he := trInstr_op (X := t.xlen) (E := Emit.envOf t ctx) (W := wb t) (ret := a.fd.ret)
-    (fr := far t ctx a.fd) (ft := Emit.fallsTo a.fd.body a.pc)
+    (fr := far t ctx a.fd) (ft := Emit.fallsTo (Emit.orderOf a.fd.body) a.pc)
     (o := .vload d k u) (nx := nx) trivial (fun _ _ _ e => by cases e)
   rw [show Emit.trOp t.xlen (Emit.envOf t ctx) (.vload d k u) = [.load o (reg d) (reg u) 0] by
       simp only [Emit.trOp]; rw [show (Emit.envOf t ctx).dm = t.dataModel from rfl, ho]] at he
@@ -1150,7 +1150,7 @@ theorem sim_vstore (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t c
       · rw [hb, convert_convert_mod hk]; push_cast; rfl
   obtain ⟨pre, src, y, val, htr, hpre, hpreS, hfold0, hval, hcv⟩ := key
   have he := trInstr_op (X := t.xlen) (E := Emit.envOf t ctx) (W := wb t) (ret := a.fd.ret)
-    (fr := far t ctx a.fd) (ft := Emit.fallsTo a.fd.body a.pc)
+    (fr := far t ctx a.fd) (ft := Emit.fallsTo (Emit.orderOf a.fd.body) a.pc)
     (o := .vstore k u b) (nx := nx) trivial (fun _ _ _ e => by cases e)
   rw [htr] at he
   have haddr : trunc (cfgOf t ctx c V).xlen (((s.set Emit.t4 y).get (reg u) : Int) + 0) = A := by

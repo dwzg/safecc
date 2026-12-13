@@ -39,7 +39,8 @@ abbrev its (f : Stk.FunDef) : Array (List Emit.Item) :=
   items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f
 
 /-- The address of node `n` of `f`, placed at `bf`. -/
-def nodeAddr (f : Stk.FunDef) (bf n : Nat) : Nat := bf + nodeOff (its t ctx f) n
+def nodeAddr (f : Stk.FunDef) (bf n : Nat) : Nat :=
+  bf + nodeOff (Emit.orderOf f.body) (its t ctx f) n
 
 /-- Function `f` is placed at `bf`: each node's items at its address. -/
 def Placed (f : Stk.FunDef) (bf : Nat) : Prop :=
@@ -81,12 +82,12 @@ abbrev far (f : Stk.FunDef) : Bool :=
 
 /-- The items of node `n` of `f`, which holds `i`. -/
 abbrev trI (f : Stk.FunDef) (n : Nat) (i : Stk.Instr) : List Emit.Item :=
-  Emit.trInstr t.xlen (Emit.envOf t ctx) (wb t) f.ret (far t ctx f) (Emit.fallsTo f.body n) i
+  Emit.trInstr t.xlen (Emit.envOf t ctx) (wb t) f.ret (far t ctx f) (Emit.fallsTo (Emit.orderOf f.body) n) i
 
 /-- The items of a node `n` of `f` with straight-line instructions `l`
 that continues at `s` (`Emit.seq`). -/
 abbrev sq (f : Stk.FunDef) (n : Nat) (l : List Instr) (s : Nat) : List Emit.Item :=
-  Emit.seq (far t ctx f) (Emit.fallsTo f.body n) l s
+  Emit.seq (far t ctx f) (Emit.fallsTo (Emit.orderOf f.body) n) l s
 
 /-- Address `r` holds a jump to `target` (`Emit.goto`): a `jal`, or
 `auipc t4` and `jalr x0`, which are the instructions of a trampoline. -/

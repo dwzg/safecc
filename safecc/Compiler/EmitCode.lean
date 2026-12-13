@@ -5,9 +5,11 @@ import safecc.Compiler.EmitOps
 # Pass 10, emit: where the code lies
 
 Linked code holds, from each function's start `b`, the items of node `n`
-at `b + nodeOff its n`, one instruction every 4 bytes, each resolved with
-the function's node addresses and its own address (`code_node`); each
-function's trampoline lies at the base of its allocation (`link_fun`).
+at `b + nodeOff o its n`, one instruction every 4 bytes, each resolved
+with the function's node addresses and its own address (`code_node`), for
+every node the order `o` holds at its place; a node that falls through is
+followed by its successor (`nodeOff_fall`). Each function's trampoline
+lies at the base of its allocation (`link_fun`).
 Every instruction of linked code is valid (`link_valid`).
 -/
 
@@ -15,7 +17,7 @@ namespace safecc.Compiler.EmitProof
 
 open safecc.C (Ctx)
 open Rv (Instr Reg State Config)
-open Emit (Item items nodeOff code layout trampoline Linked link Env)
+open Emit (Item items nodeOff segOff code layout trampoline Linked link Env Order orderOf covers)
 
 /-! ## Lists -/
 
@@ -60,80 +62,93 @@ end Lists
 
 /-! ## A function's code -/
 
-/-- The items of the `k`th node of the code, which is node
-`its.size - 1 - k`. -/
-abbrev rev (its : Array (List Item)) (k : Nat) : List Item := its.getD (its.size - 1 - k) []
+/-- The items of the `k`th node laid. -/
+abbrev seg (o : Order) (its : Array (List Item)) (k : Nat) : List Item :=
+  its.getD (o.ord.getD k 0) []
 
-theorem nodeOff_eq (its : Array (List Item)) {n : Nat} (hn : n < its.size) :
-    nodeOff its n = 4 * lenSum (rev its) (its.size - 1 - n) := by
-  unfold nodeOff lenSum
-  congr 1
-  have h1 : (List.range (its.size - 1 - n)).map (fun m => (rev its m).length) =
-      ((its.toList.reverse.take (its.size - 1 - n)).map List.length) := by
-    apply List.ext_getElem
-    · simp; omega
-    · intro i h1 h2
-      simp at h1
-      simp only [List.getElem_map, List.getElem_take, List.getElem_range, rev,
-        Array.getD_eq_getD_getElem?, List.getElem_reverse, Array.length_toList]
-      rw [Array.getElem?_eq_getElem (by omega)]
-      simp
-  rw [h1, List.take_reverse, List.map_reverse, List.sum_reverse]
-  simp only [Array.length_toList]
-  rw [show its.size - (its.size - 1 - n) = n + 1 by omega]
+theorem segOff_eq (o : Order) (its : Array (List Item)) {k : Nat} (hk : k ≤ o.ord.size) :
+    segOff o its k = 4 * lenSum (seg o its) k := by
+  unfold segOff lenSum
+  congr 2
+  apply List.ext_getElem
+  · simp [Emit.lens]; omega
+  · intro i h1 h2
+    simp [Emit.lens] at h1
+    simp only [Emit.lens, List.getElem_take, List.getElem_map, List.getElem_range, seg,
+      Array.getElem_toList, Array.getD_eq_getD_getElem?]
+    rw [Array.getElem?_eq_getElem (xs := o.ord) (by omega)]
+    simp
+
+theorem sum_take_le (l : List Nat) (k : Nat) : (l.take k).sum ≤ l.sum := by
+  have := congrArg List.sum (List.take_append_drop k l)
+  rw [List.sum_append] at this
+  omega
+
+/-- A node that lies at its place. -/
+theorem placed_spec {o : Order} {n : Nat} (hp : o.placed n = true) :
+    o.posOf n < o.ord.size ∧ o.ord.getD (o.posOf n) 0 = n := by
+  unfold Order.placed at hp
+  have h : o.ord[o.posOf n]? = some n := by simpa using hp
+  obtain ⟨hlt, he⟩ := Array.getElem?_eq_some_iff.1 h
+  exact ⟨hlt, by rw [Array.getD_eq_getD_getElem?, h]; rfl⟩
 
 /-- The instruction `j` of node `n` of a function whose code starts at
 `b`. -/
-theorem code_node (its : Array (List Item)) (b : Nat) {n j : Nat} (hn : n < its.size)
-    (hj : j < its[n].length) :
-    (code its b)[nodeOff its n / 4 + j]? =
-      some (its[n][j] (fun m => b + nodeOff its m) (b + nodeOff its n + 4 * j)) := by
-  unfold code
-  rw [nodeOff_eq its hn]
-  rw [show 4 * lenSum (rev its) (its.size - 1 - n) / 4 = lenSum (rev its) (its.size - 1 - n) by omega]
-  have hl : ∀ k, (((its.getD (its.size - 1 - k) []).zipIdx).map fun (p : Item × Nat) =>
-      p.1 (fun m => b + nodeOff its m) (b + nodeOff its (its.size - 1 - k) + 4 * p.2)).length =
-      (rev its k).length := by intro m; simp
-  have hk : its.size - 1 - (its.size - 1 - n) = n := by omega
-  have := getElem?_flatMap_range (fun k => ((its.getD (its.size - 1 - k) []).zipIdx).map
+theorem code_node (o : Order) (its : Array (List Item)) (b : Nat) {n j : Nat}
+    (hp : o.placed n = true) (hn : n < its.size) (hj : j < its[n].length) :
+    (code o its b)[nodeOff o its n / 4 + j]? =
+      some (its[n][j] (fun m => b + nodeOff o its m) (b + nodeOff o its n + 4 * j)) := by
+  obtain ⟨hlt, hk⟩ := placed_spec hp
+  unfold code nodeOff
+  rw [segOff_eq o its (Nat.le_of_lt hlt)]
+  rw [show 4 * lenSum (seg o its) (o.posOf n) / 4 = lenSum (seg o its) (o.posOf n) by omega]
+  have hl : ∀ k, (((its.getD (o.ord.getD k 0) []).zipIdx).map fun (p : Item × Nat) =>
+      p.1 (fun m => b + segOff o its (o.posOf m)) (b + segOff o its k + 4 * p.2)).length =
+      (seg o its k).length := by intro m; simp
+  have := getElem?_flatMap_range (fun k => ((its.getD (o.ord.getD k 0) []).zipIdx).map
       fun (p : Item × Nat) =>
-        p.1 (fun m => b + nodeOff its m) (b + nodeOff its (its.size - 1 - k) + 4 * p.2))
-    its.size (its.size - 1 - n) j (by omega)
-    (by rw [hl]; simp [rev, hk, Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hn]; exact hj)
-  have hls : lenSum (fun k => ((its.getD (its.size - 1 - k) []).zipIdx).map
+        p.1 (fun m => b + segOff o its (o.posOf m)) (b + segOff o its k + 4 * p.2))
+    o.ord.size (o.posOf n) j hlt
+    (by rw [hl]; simp [seg, hk, Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hn]; exact hj)
+  have hls : lenSum (fun k => ((its.getD (o.ord.getD k 0) []).zipIdx).map
       fun (p : Item × Nat) =>
-        p.1 (fun m => b + nodeOff its m) (b + nodeOff its (its.size - 1 - k) + 4 * p.2))
-      (its.size - 1 - n) = lenSum (rev its) (its.size - 1 - n) := by
+        p.1 (fun m => b + segOff o its (o.posOf m)) (b + segOff o its k + 4 * p.2))
+      (o.posOf n) = lenSum (seg o its) (o.posOf n) := by
     unfold lenSum; simp only [hl]
   rw [hls] at this
   rw [this]
-  simp [hk, Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hn, hj, nodeOff_eq its hn]
+  simp [hk, Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hn, hj,
+    segOff_eq o its (Nat.le_of_lt hlt)]
 
-theorem lenSum_le {α : Type} (g : Nat → List α) {n N : Nat} (h : n ≤ N) : lenSum g n ≤ lenSum g N := by
-  induction N with
-  | zero => rw [Nat.le_zero.1 h]; exact Nat.le_refl _
-  | succ N ih =>
-    by_cases hn : n = N + 1
-    · subst hn; exact Nat.le_refl _
-    · rw [lenSum_succ]; have := ih (by omega); omega
-
-theorem length_code (its : Array (List Item)) (b : Nat) :
-    (code its b).length = lenSum (rev its) its.size := by
+theorem length_code (o : Order) (its : Array (List Item)) (b : Nat) :
+    (code o its b).length = lenSum (seg o its) o.ord.size := by
   unfold code
   rw [length_flatMap_range]
   unfold lenSum
   simp
 
 /-- Every node lies in the code. -/
-theorem nodeOff_le (its : Array (List Item)) (b n : Nat) :
-    nodeOff its n ≤ 4 * (code its b).length := by
-  by_cases hn : n < its.size
-  · rw [nodeOff_eq its hn, length_code]
-    have := lenSum_le (rev its) (show its.size - 1 - n ≤ its.size by omega)
-    omega
-  · unfold nodeOff
-    rw [List.drop_eq_nil_of_le (by simp; omega)]
-    simp
+theorem nodeOff_le (o : Order) (its : Array (List Item)) (b n : Nat) :
+    nodeOff o its n ≤ 4 * (code o its b).length := by
+  rw [length_code, ← segOff_eq o its (Nat.le_refl _)]
+  unfold nodeOff segOff
+  have h1 := sum_take_le (Emit.lens o its) (o.posOf n)
+  have h2 : (Emit.lens o its).take o.ord.size = Emit.lens o its :=
+    List.take_of_length_le (by simp [Emit.lens])
+  rw [h2]
+  omega
+
+/-- A node that falls through to `s` is followed by it. -/
+theorem nodeOff_fall {o : Order} (its : Array (List Item)) {n s : Nat}
+    (h : Emit.fallsTo o n s = true) :
+    nodeOff o its s = nodeOff o its n + 4 * (its.getD n []).length := by
+  simp only [Emit.fallsTo, Bool.and_eq_true, beq_iff_eq] at h
+  obtain ⟨hlt, hk⟩ := placed_spec h.1
+  unfold nodeOff
+  rw [h.2, segOff_eq o its (show o.posOf n + 1 ≤ o.ord.size by omega),
+    segOff_eq o its (Nat.le_of_lt hlt), lenSum_succ]
+  simp only [seg, hk]
+  omega
 
 /-! ## Layout -/
 
@@ -142,15 +157,17 @@ section Layout
 variable {X W : Nat} {E : Env} {base : Nat → Option Nat}
 
 /-- Where `layout` put a function: its code from text index `k`, its
-trampoline at `p`. -/
+trampoline at `p`; every node with code lies at its place. -/
 theorem layout_fun : ∀ {b : Nat} {fs : List (Nat × Stk.FunDef)} {text : List Instr}
     {tr : List (Nat × Instr)}, layout X W E base b fs = .ok (text, tr) →
     ∀ {id : Nat} {f : Stk.FunDef}, (id, f) ∈ fs →
     ∃ k p, base id = some p ∧
-      (∀ i, i < (code (items X W E f) (b + 4 * k)).length →
-        text[k + i]? = (code (items X W E f) (b + 4 * k))[i]?) ∧
-      k + (code (items X W E f) (b + 4 * k)).length ≤ text.length ∧
-      (∀ e ∈ trampoline p (b + 4 * k + nodeOff (items X W E f) f.body.entry), e ∈ tr)
+      (∀ i, i < (code (orderOf f.body) (items X W E f) (b + 4 * k)).length →
+        text[k + i]? = (code (orderOf f.body) (items X W E f) (b + 4 * k))[i]?) ∧
+      k + (code (orderOf f.body) (items X W E f) (b + 4 * k)).length ≤ text.length ∧
+      (∀ e ∈ trampoline p (b + 4 * k + nodeOff (orderOf f.body) (items X W E f) f.body.entry),
+        e ∈ tr) ∧
+      covers (orderOf f.body) (items X W E f) = true
   | b, [], text, tr, _, id, f, hm => by simp at hm
   | b, (id', f') :: fs, text, tr, h, id, f, hm => by
     simp only [layout] at h
@@ -159,7 +176,13 @@ theorem layout_fun : ∀ {b : Nat} {fs : List (Nat × Stk.FunDef)} {text : List 
     | some p' =>
       rw [hb] at h
       simp only at h
-      cases hl : layout X W E base (b + 4 * (code (items X W E f') b).length) fs with
+      cases hcv : covers (orderOf f'.body) (items X W E f') with
+      | false => rw [hcv] at h; cases h
+      | true =>
+      rw [hcv] at h
+      simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+      cases hl : layout X W E base
+          (b + 4 * (code (orderOf f'.body) (items X W E f') b).length) fs with
       | error e => rw [hl] at h; cases h
       | ok r =>
         rw [hl] at h
@@ -168,27 +191,24 @@ theorem layout_fun : ∀ {b : Nat} {fs : List (Nat × Stk.FunDef)} {text : List 
         obtain ⟨rfl, rfl⟩ := h
         simp only [List.mem_cons, Prod.mk.injEq] at hm
         rcases hm with ⟨rfl, rfl⟩ | hm
-        · refine ⟨0, p', hb, fun i hi => ?_, by simp, fun e he => ?_⟩
+        · refine ⟨0, p', hb, fun i hi => ?_, by simp, fun e he => ?_, hcv⟩
           · simp only [Nat.mul_zero, Nat.add_zero, Nat.zero_add] at hi ⊢
             rw [List.getElem?_append_left hi]
           · simp only [Nat.mul_zero, Nat.add_zero] at he
             exact List.mem_append_left _ he
-        · obtain ⟨k, p, hp, hc, hk, ht⟩ := layout_fun hl hm
-          refine ⟨(code (items X W E f') b).length + k, p, hp, fun i hi => ?_, ?_, fun e he => ?_⟩
-          · rw [show b + 4 * ((code (items X W E f') b).length + k) =
-              b + 4 * (code (items X W E f') b).length + 4 * k by omega] at hi ⊢
-            rw [show (code (items X W E f') b).length + k + i =
-              (code (items X W E f') b).length + (k + i) by omega,
-              List.getElem?_append_right (by omega), Nat.add_sub_cancel_left]
+        · obtain ⟨k, p, hp, hc, hk, ht, hcv'⟩ := layout_fun hl hm
+          generalize hL : (code (orderOf f'.body) (items X W E f') b).length = L at *
+          refine ⟨L + k, p, hp, fun i hi => ?_, ?_, fun e he => ?_, hcv'⟩
+          · rw [show b + 4 * (L + k) = b + 4 * L + 4 * k by omega] at hi ⊢
+            rw [show L + k + i = L + (k + i) by omega,
+              List.getElem?_append_right (by omega), hL, Nat.add_sub_cancel_left]
             exact hc i hi
-          · rw [show b + 4 * ((code (items X W E f') b).length + k) =
-              b + 4 * (code (items X W E f') b).length + 4 * k by omega]
+          · rw [show b + 4 * (L + k) = b + 4 * L + 4 * k by omega]
             simp only [List.length_append]
             omega
           · apply List.mem_append_right
             apply ht
-            rw [show b + 4 * (code (items X W E f') b).length + 4 * k =
-              b + 4 * ((code (items X W E f') b).length + k) by omega]
+            rw [show b + 4 * L + 4 * k = b + 4 * (L + k) by omega]
             exact he
 
 end Layout
@@ -341,49 +361,57 @@ theorem link_fun (h : link t ctx base TB H = .ok c) {id : Nat} {f : Stk.FunDef}
     ∃ bf p, base id = some p ∧ 0 < p ∧ p % 4 = 0 ∧ p + 8 < TB ∧ TB ≤ bf ∧
       (∀ n (hn : n < (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f).size) j
         (hj : j < (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f)[n].length),
-        c.code (bf + nodeOff (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) n +
+        c.code (bf + nodeOff (orderOf f.body) (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) n +
             4 * j) =
           some ((items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f)[n][j]
-            (fun m => bf + nodeOff (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) m)
-            (bf + nodeOff (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) n +
+            (fun m => bf + nodeOff (orderOf f.body) (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) m)
+            (bf + nodeOff (orderOf f.body) (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) n +
               4 * j)) ∧
-        bf + nodeOff (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) n + 4 * j + 4 <
+        bf + nodeOff (orderOf f.body) (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) n + 4 * j + 4 <
           2 ^ t.xlen) ∧
       (∀ n, n ≤ (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f).size →
-        bf + nodeOff (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) n < 2 ^ t.xlen) ∧
+        bf + nodeOff (orderOf f.body) (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) n < 2 ^ t.xlen) ∧
       bf % 4 = 0 ∧
       (∀ e ∈ trampoline p
-          (bf + nodeOff (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) f.body.entry),
+          (bf + nodeOff (orderOf f.body) (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) f.body.entry),
         c.code e.1 = some e.2) := by
   obtain ⟨text, tr, hl, rfl, -, -, hlo, hnd, hx, h4⟩ := link_eq h
-  obtain ⟨k, p, hp, hc, hk, ht⟩ := layout_fun hl hm
+  obtain ⟨k, p, hp, hc, hk, ht, hcv⟩ := layout_fun hl hm
   have hp0 := hlo _ (ht _ (List.mem_cons_self))
   have hp4 := hlo _ (ht _ (List.mem_cons_of_mem _ List.mem_cons_self))
   simp only at hp0 hp4
   have hp4t := hp4.2.2.1
   refine ⟨TB + 4 * k, p, hp, hp0.1, hp0.2.1, by omega, by omega, fun n hn j hj => ?_,
     fun n hn => ?_, by omega, fun e he => ?_⟩
-  · have hcn := code_node (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f)
-      (TB + 4 * k) hn hj
-    have hi : nodeOff (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) n / 4 + j <
-        (code (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) (TB + 4 * k)).length :=
+  · have hpl : (orderOf f.body).placed n = true := by
+      have := List.all_eq_true.1 hcv n (List.mem_range.2 hn)
+      rw [Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hn] at this
+      rcases Bool.or_eq_true _ _ ▸ this with he | hpl
+      · have : (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f)[n] = [] := by
+          simpa using he
+        rw [this] at hj; cases hj
+      · exact hpl
+    have hcn := code_node (orderOf f.body)
+      (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) (TB + 4 * k) hpl hn hj
+    have hi : nodeOff (orderOf f.body) (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) n / 4 + j <
+        (code (orderOf f.body) (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) (TB + 4 * k)).length :=
       (List.getElem?_eq_some_iff.1 hcn).1
     have htx := hc _ hi
     rw [hcn] at htx
-    have h4 : nodeOff (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) n % 4 = 0 := by
-      unfold nodeOff; omega
-    have hlt : k + (nodeOff (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) n / 4 + j)
+    have h4 : nodeOff (orderOf f.body) (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) n % 4 = 0 := by
+      unfold nodeOff segOff; omega
+    have hlt : k + (nodeOff (orderOf f.body) (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) n / 4 + j)
         < text.length := (List.getElem?_eq_some_iff.1 htx).1
     refine ⟨?_, by omega⟩
     unfold Linked.code
     simp only
     rw [ite_eq_left_of_eq_true _ _ (eq_true (by omega)), ite_eq_left_of_eq_true _ _ (eq_true (by omega))]
-    rw [show (TB + 4 * k + nodeOff (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) n +
+    rw [show (TB + 4 * k + nodeOff (orderOf f.body) (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) n +
         4 * j - TB) / 4 =
-        k + (nodeOff (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) n / 4 + j) by omega]
+        k + (nodeOff (orderOf f.body) (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) n / 4 + j) by omega]
     exact htx
-  · have h1 := nodeOff_le (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f)
-      (TB + 4 * k) n
+  · have h1 := nodeOff_le (orderOf f.body)
+      (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) (TB + 4 * k) n
     omega
   · have hmem := ht e he
     have hlt := (hlo e hmem).2.2

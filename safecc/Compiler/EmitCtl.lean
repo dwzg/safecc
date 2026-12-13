@@ -543,7 +543,7 @@ theorem sim_cond (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List A
     exact ⟨k + 1, _, by rw [show k + 1 + 1 = 1 + (k + 1) by omega, LTS.run_add_ok h1]; exact h2,
       hfin nx hnx x⟩
   generalize hgl : Emit.gotoLen (far t ctx a.fd) = g at *
-  cases hf1 : Emit.fallsTo a.fd.body a.pc s1 with
+  cases hf1 : Emit.fallsTo (Emit.orderOf a.fd.body) a.pc s1 with
   | true =>
     -- the first successor lies next: `bne` skips the jump to the second
     have htr : trI t ctx a.fd a.pc (.cond u s1 s2) =
@@ -554,7 +554,7 @@ theorem sim_cond (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List A
     have hlen : ((its t ctx a.fd).getD a.pc []).length = 1 + g := by
       rw [Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hnn, hits]
       simp [goto_length, hgl]; omega
-    have hfall := nodeAddr_fall (t := t) (ctx := ctx) bf hpc hf1
+    have hfall := nodeAddr_fall (t := t) (ctx := ctx) bf hf1
     rw [hlen] at hfall
     obtain ⟨hc0, -⟩ := hia 0 (by simp)
     obtain ⟨-, hbg⟩ := hia g (by simp [goto_length, hgl])
@@ -575,7 +575,7 @@ theorem sim_cond (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List A
     have htr : trI t ctx a.fd a.pc (.cond u s1 s2) =
         fixed (.branch .beq (reg u) Emit.zero (4 + 4 * (g : Int))) ::
           (Emit.goto (far t ctx a.fd) s1 ++
-            Emit.tail (far t ctx a.fd) (Emit.fallsTo a.fd.body a.pc) s2) := by
+            Emit.tail (far t ctx a.fd) (Emit.fallsTo (Emit.orderOf a.fd.body) a.pc) s2) := by
       simp only [trI, Emit.trInstr, hf1, Bool.false_eq_true, ↓reduceIte, hgl]
     rw [htr] at hia hits
     obtain ⟨hc0, -⟩ := hia 0 (by simp)
@@ -585,12 +585,12 @@ theorem sim_cond (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List A
     simp only [Rv.BrOp.taken, hget, Emit.zero, St.get_zero] at h1
     by_cases hz : (R u).bits t.xlen = 0
     · simp only [hz, beq_self_eq_true, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at h1 ⊢
-      cases hf2 : Emit.fallsTo a.fd.body a.pc s2 with
+      cases hf2 : Emit.fallsTo (Emit.orderOf a.fd.body) a.pc s2 with
       | true =>
         have hlen : ((its t ctx a.fd).getD a.pc []).length = 1 + g := by
           rw [Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hnn, hits]
           simp [goto_length, hgl, Emit.tail, hf2]; omega
-        have hfall := nodeAddr_fall (t := t) (ctx := ctx) bf hpc hf2
+        have hfall := nodeAddr_fall (t := t) (ctx := ctx) bf hf2
         rw [hlen] at hfall
         exact hnext s2 (by simp [Emit.succs]) _ h1 (by rw [hspc, hfall]; omega)
       | false =>
@@ -606,7 +606,7 @@ theorem sim_cond (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List A
         show ((R u).bits t.xlen != 0) = true by simpa using hz, Bool.false_eq_true,
         ↓reduceIte] at h1 ⊢
       refine hjump s1 (by simp [Emit.succs]) _
-        (Emit.tail (far t ctx a.fd) (Emit.fallsTo a.fd.body a.pc) s2) h1 (by omega) ?_
+        (Emit.tail (far t ctx a.fd) (Emit.fallsTo (Emit.orderOf a.fd.body) a.pc) s2) h1 (by omega) ?_
       have := hia.drop (xs := [fixed (.branch .beq (reg u) Emit.zero (4 + 4 * (g : Int)))])
       simp only [List.length_cons, List.length_nil, Nat.zero_add, Nat.mul_one] at this
       rw [hspc]

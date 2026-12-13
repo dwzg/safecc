@@ -40,12 +40,13 @@ def Valid (t : safecc.Target) (c : Linked) : Prop :=
 theorem its_size (f : Stk.FunDef) : (its t ctx f).size = f.body.code.size := by
   simp [its, items, Emit.itemsWith]
 
-theorem nodeOff_mod (its : Array (List Emit.Item)) (n : Nat) : nodeOff its n % 4 = 0 := by
-  unfold nodeOff; omega
+theorem nodeOff_mod (o : Emit.Order) (its : Array (List Emit.Item)) (n : Nat) :
+    nodeOff o its n % 4 = 0 := by
+  unfold nodeOff Emit.segOff; omega
 
 theorem Placed.mod {f : Stk.FunDef} {bf : Nat} (hp : Placed t ctx c f bf) (n : Nat) :
     nodeAddr t ctx f bf n % 4 = 0 := by
-  have := nodeOff_mod (its t ctx f) n
+  have := nodeOff_mod (Emit.orderOf f.body) (its t ctx f) n
   have := hp.1
   unfold nodeAddr; omega
 
@@ -69,55 +70,14 @@ theorem its_get {f : Stk.FunDef} {n : Nat} {i : Stk.Instr} (hi : f.body.code[n]?
 
 /-! ## A successor that lies next -/
 
-theorem clearFrom_spec {g : Graph} : ∀ {k m : Nat}, Emit.clearFrom g k m = true →
-    ∀ j, j < k → g.code[m + j]? = some .unreachable
-  | 0, _, _, j, hj => by omega
-  | k + 1, m, h, j, hj => by
-    simp only [Emit.clearFrom, Bool.and_eq_true] at h
-    cases j with
-    | zero =>
-      have h1 := h.1
-      split at h1
-      · rename_i e; simpa using e
-      · cases h1
-    | succ j =>
-      have := clearFrom_spec h.2 j (by omega)
-      rw [show m + (j + 1) = m + 1 + j by omega]; exact this
-
-theorem lenSum_gap {α : Type} (g : Nat → List α) {K : Nat} : ∀ {N : Nat}, K < N →
-    (∀ k, K < k → k < N → g k = []) → lenSum g N = lenSum g K + (g K).length
-  | 0, h, _ => by omega
-  | N + 1, h, he => by
-    rw [lenSum_succ]
-    by_cases hk : K = N
-    · subst hk; rfl
-    · rw [lenSum_gap g (show K < N by omega) fun k h1 h2 => he k h1 (by omega),
-        he N (by omega) (by omega)]
-      simp
-
 /-- A node that lies next after node `n` starts where the items of `n`
 end. -/
-theorem nodeAddr_fall {f : Stk.FunDef} {n s' : Nat} (bf : Nat) (hn : n < f.body.code.size)
-    (hf : Emit.fallsTo f.body n s' = true) :
+theorem nodeAddr_fall {f : Stk.FunDef} {n s' : Nat} (bf : Nat)
+    (hf : Emit.fallsTo (Emit.orderOf f.body) n s' = true) :
     nodeAddr t ctx f bf s' = nodeAddr t ctx f bf n + 4 * ((its t ctx f).getD n []).length := by
-  simp only [Emit.fallsTo, Bool.and_eq_true, decide_eq_true_eq] at hf
-  obtain ⟨hlt, hcl⟩ := hf
-  have hsz := its_size (t := t) (ctx := ctx) f
   unfold nodeAddr
-  rw [nodeOff_eq _ (show s' < (its t ctx f).size by omega),
-    nodeOff_eq _ (show n < (its t ctx f).size by omega)]
-  rw [lenSum_gap (rev (its t ctx f)) (K := (its t ctx f).size - 1 - n)
-    (N := (its t ctx f).size - 1 - s') (by omega) fun k h1 h2 => ?_]
-  · rw [show rev (its t ctx f) ((its t ctx f).size - 1 - n) = (its t ctx f).getD n [] by
-      unfold rev; congr 1; omega]
-    omega
-  · have hm := clearFrom_spec hcl ((its t ctx f).size - 1 - k - (s' + 1)) (by omega)
-    rw [show s' + 1 + ((its t ctx f).size - 1 - k - (s' + 1)) = (its t ctx f).size - 1 - k by omega]
-      at hm
-    obtain ⟨hk, hits⟩ := its_get (t := t) (ctx := ctx) hm
-    unfold rev
-    rw [Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hk, hits]
-    rfl
+  rw [nodeOff_fall _ hf]
+  omega
 
 /-- The items of node `n`, as straight-line instructions `l` and the rest. -/
 theorem placed_items (hv : Valid t c) {f : Stk.FunDef} {bf n : Nat} {i : Stk.Instr}
@@ -237,7 +197,7 @@ theorem run_node (hv : Valid t c) {s : State} {f : Stk.FunDef} {bf n s' : Nat}
   have hpos := hp.pos n
   -- the jump, where the node has one
   have hjump : ∀ (hg : (if l.isEmpty then Emit.goto (far t ctx f) s'
-        else Emit.tail (far t ctx f) (Emit.fallsTo f.body n) s') = Emit.goto (far t ctx f) s'),
+        else Emit.tail (far t ctx f) (Emit.fallsTo (Emit.orderOf f.body) n) s') = Emit.goto (far t ctx f) s'),
       ∃ k x, (Rv.lts (cfgOf t ctx c V)).run (l.length + (k + 1)) s =
         .ok (({ l.foldl (sexec (cfgOf t ctx c V)) s with pc := nodeAddr t ctx f bf s' } : State).set
           Emit.t4 x) := by
@@ -264,7 +224,7 @@ theorem run_node (hv : Valid t c) {s : State} {f : Stk.FunDef} {bf n s' : Nat}
     subst this
     exact ⟨k, x, by simpa using h⟩
   | false =>
-    cases hft : Emit.fallsTo f.body n s' with
+    cases hft : Emit.fallsTo (Emit.orderOf f.body) n s' with
     | false =>
       obtain ⟨k, x, h⟩ := hjump (by rw [hle]; simp [Emit.tail, hft])
       exact ⟨l.length + k, x, by rw [show l.length + k + 1 = l.length + (k + 1) by omega]; exact h⟩
@@ -274,7 +234,7 @@ theorem run_node (hv : Valid t c) {s : State} {f : Stk.FunDef} {bf n s' : Nat}
       have hlen : ((its t ctx f).getD n []).length = l.length := by
         rw [Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hnn, hits, he]
         simp [sq, Emit.seq, hle, Emit.tail, hft]
-      have hfall := nodeAddr_fall (t := t) (ctx := ctx) bf hn hft
+      have hfall := nodeAddr_fall (t := t) (ctx := ctx) bf hft
       rw [hlen] at hfall
       have hlt := hp.lt hs'
       have h1' := h1 (by show s.pc + 4 * l.length < 2 ^ t.xlen; rw [hpc]; omega)

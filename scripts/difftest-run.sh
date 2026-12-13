@@ -304,7 +304,7 @@ echo "trap    ok   $n programs of tests/Run/trap: status 134 in the checked sema
   echo 'unsigned f(unsigned s, unsigned n) {'
   echo '  for (unsigned i = 0; i < n; i++) {'
   echo '    if (s & 1) s = s * 3 + 1; else s = s / 2 + 7;'
-  for k in $(seq 1 7000); do
+  for k in $(seq 1 10000); do
     echo "    s = s * 5 + (s >> 3) + $k; if (s % 7 == 3) s ^= $k;"
   done
   echo '  }'
