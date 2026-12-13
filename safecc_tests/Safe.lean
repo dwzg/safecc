@@ -296,8 +296,8 @@ def frozen (src : String) : String :=
 #guard out "static int f(long *p) { return (int)*p; } int main(void) { int x = 1; return f((long *)&x); }" "for a pointer to another type"
 #guard out "static int f(unsigned char *p) { return *p; } int main(void) { int x = 1; return f((unsigned char *)&x); }" "for a pointer to another type"
 -- a pointer points to one object: no arithmetic, no subscript (C17 6.5.6p8)
-#guard out "static int f(int *p) { return p[1]; } int main(void) { int a[2] = {1, 2}; return f(&a[0]); }" "an lvalue that is not in the profile"
-#guard out "static int f(int *p) { return *(p + 1); } int main(void) { int a[2] = {1, 2}; return f(&a[0]); }" "an lvalue that is not in the profile"
+#guard out "static int f(int *p) { return p[1]; } int main(void) { int a[2] = {1, 2}; return f(&a[0]); }" "a subscript of the pointer p that is not in the profile"
+#guard out "static int f(int *p) { return *(p + 1); } int main(void) { int a[2] = {1, 2}; return f(&a[0]); }" "a subscript of the pointer p that is not in the profile"
 #guard out "static int f(int *p) { p++; return *p; } int main(void) { int a[2] = {1, 2}; return f(&a[0]); }" "not in the profile"
 -- not in the profile yet: pointers that are not parameters, pointers that
 -- are returned, assigned or compared, null pointers, pointers to pointers
@@ -307,7 +307,54 @@ def frozen (src : String) : String :=
 #guard out "static int f(int *p, int *q) { p = q; return *p; } int main(void) { int x = 1; return f(&x, &x); }" "only integer objects and structures are assigned"
 #guard out "static int f(int **p) { return 1; } int main(void) { return f(0); }" "object p of type int * * is not in the profile"
 #guard out "static int f(volatile int *p) { return *p; } int main(void) { int x = 1; return f(&x); }" "is not in the profile"
-#guard out "int a[3]; static int first(int *p) { return *p; } int main(void) { return first(a); }" "an argument for a pointer that is not in the profile"
+-- an array is passed as a pointer to its first element (C17 6.3.2.1p3)
+#guard prof "int a[3]; static int first(int *p) { return *p; } int main(void) { return first(a); }" = "in"
+#guard prof "struct s { int v[2]; }; static int first(const int *p) { return *p; } int main(void) { struct s x = {{4, 5}}; return first(x.v); }" Target.rv32 = "in"
+#guard out "static int first(int *p) { return *p; } int main(void) { int a[3]; a[0] = 1; return first(a); }" "may be unassigned"
+#guard out "static const int a[3] = {1, 2, 3}; static void set(int *p) { *p = 1; } int main(void) { set((int *)a); return 0; }" "the conversion takes const away"
+-- counted pointers: a parameter declared with `__counted_by(n)` points to
+-- the first of n elements, and `p[i]` is checked against n
+#guard prof "static int f(int *__counted_by(n) p, int n) { int s = 0; for (int i = 0; i < n; i++) s += p[i]; return s; } int main(void) { int a[3] = {1, 2, 3}; return f(a, 3); }" = "in"
+#guard prof "static int f(int *__counted_by(n) p, int n) { int s = 0; for (int i = 0; i < n; i++) s += p[i]; return s; } int main(void) { int a[3] = {1, 2, 3}; return f(a, 3); }" Target.rv32 = "in"
+#guard prof "static void fill(int *__counted_by(n) p, int n, int v) { for (int i = 0; i < n; i++) p[i] = v; } int main(void) { int a[3] = {1, 2, 3}; fill(a, 3, 7); return a[2]; }" = "in"
+#guard prof "static long f(const long *__counted_by(n) p, unsigned char n) { long s = 0; for (int i = 0; i < n; i++) s += p[i]; return s; } int main(void) { long a[3] = {1, 2, 3}; return (int)f(a, 3); }" = "in"
+#guard prof "static int f(int *__counted_by(n) p, int n, int i) { return p[i++]; } int main(void) { int a[3] = {1, 2, 3}; return f(a, 3, 1); }" = "in"
+-- the count of the call is checked where the function is called: these
+-- are in the profile and stop when they run
+#guard prof "static int f(int *__counted_by(n) p, int n) { return p[0]; } int main(void) { int a[3] = {1, 2, 3}; return f(a, 4); }" = "in"
+#guard prof "static int f(int *__counted_by(n) p, int n) { return p[0]; } int main(void) { int a[3] = {1, 2, 3}; int k = 2; return f(a, k); }" = "in"
+#guard prof "static int f(int *__counted_by(n) p, int n) { return p[0]; } int main(void) { int a[3] = {1, 2, 3}; return f(a, -1); }" = "in"
+#guard prof "static int f(int *__counted_by(n) p, unsigned n) { return p[0]; } int main(void) { int a[3] = {1, 2, 3}; return f(a, -1); }" = "in"
+#guard prof "static int f(int *__counted_by(n) p, int n) { p[n] = 1; return 0; } int main(void) { int a[3] = {1, 2, 3}; return f(a, 3); }" = "in"
+-- a counted pointer is passed on with a count that is no larger; the
+-- array of a member; one object for one element
+#guard prof "static int f(int *__counted_by(n) p, int n) { return p[0]; } static int g(int *__counted_by(m) p, int m) { return f(p, m); } int main(void) { int a[3] = {1, 2, 3}; return g(a, 3); }" = "in"
+#guard prof "static int f(int *__counted_by(n) p, int n) { return p[0]; } static int g(int *__counted_by(m) p, int m) { return f(p, m + 1); } int main(void) { int a[3] = {1, 2, 3}; return g(a, 3); }" = "in"
+#guard prof "struct s { int v[4]; int k; }; static int f(const int *__counted_by(n) p, int n) { return p[n - 1]; } static int g(const struct s *q) { return f(q->v, 4); } int main(void) { struct s x = {{1, 2, 3, 4}, 5}; return g(&x); }" = "in"
+#guard prof "static int f(int *__counted_by(n) p, int n) { return p[0]; } int main(void) { int x = 1; return f(&x, 1); }" = "in"
+#guard prof "static int f(int *__counted_by(n) p, int n) { return p[0]; } static int g(int *p) { return f(p, 1); } int main(void) { int a[3] = {1, 2, 3}; return g(a); }" = "in"
+#guard out "static int f(int *__counted_by(n) p, int n) { return p[0]; } int main(void) { int x = 1; return f(&x, 2); }" "the address of one object is passed for more elements than one"
+#guard out "static int f(int *__counted_by(n) p, int n) { return p[0]; } static int g(int *p) { return f(p, 2); } int main(void) { int a[3] = {1, 2, 3}; return g(a); }" "g: p is passed for more elements than it is known to point to"
+-- elements that are structures; the address of an element is a pointer
+-- to one object
+#guard prof "struct r { int x; int y; }; static int f(struct r *__counted_by(n) p, int n) { int s = 0; for (int i = 0; i < n; i++) { p[i].x += 1; s += p[i].x + p[i].y; } return s; } int main(void) { struct r a[2] = {{1, 2}, {3, 4}}; return f(a, 2); }" = "in"
+#guard prof "static void set(int *q) { *q = 9; } static int g(const int *__counted_by(n) q, int n) { return q[0]; } static int f(int *__counted_by(n) p, int n) { set(&p[1]); return g(&p[1], 1); } int main(void) { int a[3] = {1, 2, 3}; return f(a, 3); }" Target.rv32 = "in"
+-- a counted pointer is not moved (C17 6.5.6p8)
+#guard out "static int g(const int *__counted_by(n) q, int n) { return q[0]; } static int f(int *__counted_by(n) p, int n) { return g(p + 1, n - 1); } int main(void) { int a[3] = {1, 2, 3}; return f(a, 3); }" "an argument for a pointer that is not in the profile"
+-- the array has to be assigned, and a const array stays const
+#guard out "static int f(int *__counted_by(n) p, int n) { return p[0]; } int main(void) { int a[2]; a[0] = 1; return f(a, 1); }" "may be unassigned"
+#guard prof "static int f(const char *__counted_by(n) p, int n) { return p[n - 1]; } static const int k[2] = {1, 2}; static int g(const int *__counted_by(n) p, int n) { return p[0]; } int main(void) { return f(\"ab\", 3) + g(k, 2); }" = "in"
+-- an object of the function with the name of the count is another object
+#guard prof "static int f(int *__counted_by(n) p, int n) { { int n = 100; return p[n - 1]; } } int main(void) { int a[2] = {1, 2}; return f(a, 2); }" = "in"
+-- a count of a type the target has no register for
+#guard out "static int f(int *__counted_by(n) p, long long n) { return p[0]; } int main(void) { int a[2] = {1, 2}; return f(a, 2); }" "an integer type the target has in a register" Target.rv32
+#guard prof "static int f(int *__counted_by(n) p, long long n) { return p[0]; } int main(void) { int a[2] = {1, 2}; return f(a, 2); }" = "in"
+-- the program elaborated as for the plain compiler has no checked index
+#guard ((prof "static int f(int *__counted_by(n) p, int n) { return p[0]; } int main(void) { int a[2] = {1, 2}; return f(a, 2); }" Target.rv64 false).splitOn "the index is not checked").length > 1
+-- the count stays what it was when the function was called
+#guard out "static int f(int *__counted_by(n) p, int n) { n = 5; return p[0]; } int main(void) { int a[3] = {1, 2, 3}; return f(a, 3); }" "n says how many elements a parameter points to (__counted_by) and is assigned"
+#guard out "static int f(int *__counted_by(n) p, int n) { n++; return p[0]; } int main(void) { int a[3] = {1, 2, 3}; return f(a, 3); }" "__counted_by"
+#guard out "static void g(int *q) { *q = 1; } static int f(int *__counted_by(n) p, int n) { g(&n); return p[0]; } int main(void) { int a[3] = {1, 2, 3}; return f(a, 3); }" "the address of n is passed, and n says how many elements a parameter points to"
 -- structures as values: assigned as a whole (C17 6.5.16.1p1, p2), passed
 -- (6.5.2.2p4), returned (6.8.6.4p3); a member of the value of a call
 -- (6.5.2.3p3)

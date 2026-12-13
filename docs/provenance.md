@@ -731,7 +731,7 @@ left shift would lose; they were compared with gcc's overflow built-ins
 as a test, and no code was taken from gcc or its libraries.
 - **Added:** 2026-12-13.
 
-## The safe profile, stages 1 to 10 (`safecc/Safe/`, `Front.Elab.guardIndex`)
+## The safe profile, stages 1 to 11 (`safecc/Safe/`, `Front.Elab.guardIndex`, `Front.Elab.guardCount`)
 - **Sources:**
   - C17 §5.1.2 (start-up), §5.1.2.2.1 and §5.1.2.2.3 (`main`), §5.2.4.1
     (limits), §6.2.1p4 (scopes), §6.2.4p3 (static storage duration),
@@ -739,13 +739,15 @@ as a test, and no code was taken from gcc or its libraries.
     zero of objects of static storage duration),
     §6.2.5p20 and p21 (array, structure and aggregate types),
     §6.3.1.3p3 (conversion to a signed type),
-    §6.3.2.1p2 (lvalue conversion), §6.5p5 (exceptional conditions),
+    §6.3.2.1p2 (lvalue conversion), §6.3.2.1p3 (arrays converted to
+    pointers), §6.5p5 (exceptional conditions),
     §6.5.2.1p2 and p3 (subscripts), §6.5.2.2 (calls), §6.5.2.3
     (members), §6.5.3.2 (`&` and `*`), §6.5.6p8 (pointer addition), §6.5.7p4 (left shift),
     §6.7.2.1 (structures and their layout), §6.5.16
     (assignment), §6.7.3p6 (`const` objects), §6.8 (statements), §6.8.4.2 (`switch`), §6.8.6.4
     (`return`), §6.9.1
-    (function definitions), read via draft N2310.
+    (function definitions), §7.1.3p1 (reserved identifiers), §J.5
+    (extensions), read via draft N2310.
   - The semantics of this project (`safecc/C/Interp.lean`,
     `safecc/C/Machine.lean`) and its checked variant
     (`safecc/Compiler/Checked.lean`).
@@ -825,7 +827,21 @@ as a test, and no code was taken from gcc or its libraries.
   computation leaves no object live that was not live before) are this
   project's own. No paper, no such tool and no other compiler or
   verifier was consulted; in particular no work on verified stack bounds
-  for other verified compilers was read.
+  for other verified compilers was read. Stage 11 (counted pointers)
+  takes the spelling `__counted_by(n)` from clang's `-fbounds-safety`,
+  as `docs/planning/02-decisions.md` decided, so that one source text
+  can be checked by both; that an annotation on a pointer parameter
+  names the parameter that counts its elements is all that was taken,
+  and it is known from that extension's public description. Neither
+  clang's sources nor its documentation were read for this stage. What
+  the annotation means here (the count is fixed for the call, the
+  subscript is checked against it through the arithmetic checks, the
+  caller's count is checked where the elaborator sees the number of
+  elements, and the three kinds of argument the check takes), the check
+  and its proof (a ghost value for each count, the invariant that a
+  counted pointer points to that many elements of an assigned object)
+  are this project's own, from §6.3.2.1p3, §6.5.2.1p2, §6.5.2.2p7 and
+  §6.5.6p8. No paper and no other compiler or verifier was consulted.
 - **Added:** 2026-12-13.
 
 ## The Sail bridge (`bridge/`, `scripts/sail-model.sh`, `scripts/sail-generate.sh`)

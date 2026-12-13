@@ -117,6 +117,10 @@ structure FunSig where
   /-- What an inline definition with external linkage may not have and
   the body of the definition has (§6.7.4p3). -/
   inlBad : Option String := none
+  /-- The parameters declared with `__counted_by`, by their positions:
+  that of the pointer, and that of the parameter that says how many
+  elements it points to. -/
+  counts : List (Nat × Nat) := []
   deriving Inhabited
 
 /-- The state of the elaborator. -/
@@ -155,6 +159,11 @@ structure St where
   pointer of the profile, and the checked semantics ends the program
   there. -/
   guard : Bool := false
+  /-- The parameters of the function being elaborated that are declared
+  with `__counted_by`, by their names in the core program: the pointer,
+  the parameter that says how many elements it points to, and the type of
+  that one. -/
+  counts : List (Ident × Ident × IntKind) := []
   /-- The names of the files of the translation units, for messages. -/
   files : Array String := #[]
   /-- The identifiers with linkage that the translation unit has declared

@@ -81,7 +81,8 @@ def parseFile (t : Target) (file : String) : IO UInt32 := do
 /-- The core program of the files, each a translation unit (C17
 §5.1.1.1), and what a message about the program starts with: the name of
 the file if it is one. With `guard`, the program is elaborated for the
-safe profile: the indices of arrays are checked (`Front.Elab.guardIndex`). -/
+safe profile: the indices of arrays and of counted pointers are checked,
+and the counts of calls (`Front.Elab.guardIndex`, `Front.Elab.guardCount`). -/
 def elabFiles (t : Target) (files : List String) (guard : Bool := false) :
     IO (Except String C.Program × String) := do
   let mut srcs : List (String × String) := []

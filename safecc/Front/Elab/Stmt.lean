@@ -113,7 +113,7 @@ composite of the types of its declarations in the translation unit
 (§6.2.7p4). -/
 def declareFun (x : String) (c : Ident) (ty : CType) (define : Bool)
     (old : Option (List CType) := none) (file : Bool := true) (inl : Bool := false)
-    (ext : Bool := false) : E CType := do
+    (ext : Bool := false) (counts : List (Nat × Nat) := []) : E CType := do
   let s ← get
   if (s.objIdx c).isSome then err s!"'{x}' is declared as an object and as a function"
   let only := !file || (inl && !ext)
@@ -125,16 +125,20 @@ def declareFun (x : String) (c : Ident) (ty : CType) (define : Bool)
     if f.defined && define then err s!"the function '{x}' is defined twice (C17 6.9p3)"
     -- the composite type (§6.2.7p3) is the one with the prototype
     let ty' := if isNoProto f.ty then ty else f.ty
+    -- the declarations that say which parameters count which say the same
+    if !f.counts.isEmpty && !counts.isEmpty && f.counts != counts then
+      err s!"'{x}' is declared with __counted_by for other parameters than before"
     let f' : FunSig :=
       { f with ty := ty', defined := f.defined || define, old := f.old <|> old,
-               inlineOnly := f.inlineOnly && only, anyInline := f.anyInline || inl }
+               inlineOnly := f.inlineOnly && only, anyInline := f.anyInline || inl,
+               counts := if counts.isEmpty then f.counts else counts }
     set { s with funSigs := s.funSigs.set! i f' }
     return ty'
   | none =>
     let f : FunSig :=
       { name := c, ty := ty, defined := define, old := old, unit := s.unit,
         internal := s.links.any fun l => l.2.1 == c && l.2.2,
-        inlineOnly := only, anyInline := inl }
+        inlineOnly := only, anyInline := inl, counts := counts }
     set { s with funSigs := s.funSigs.push f }
     return ty
 
@@ -246,7 +250,7 @@ def elabDecl (d : Ast.Decl) : E (List Stmt) := do
         checkFree x isFun
         let c ← linkName x info.storage true
         let ext := info.storage == some "extern"
-        bindId x (.func c (← declareFun x c di.ty.ty false none file info.isInline ext))
+        bindId x (.func c (← declareFun x c di.ty.ty false none file info.isInline ext di.counts))
       else if file then
         if info.storage == some "auto" || info.storage == some "register" then
           err s!"'{x}' is declared at file scope with '{info.storage.getD ""}' (C17 6.9p2)"
@@ -571,13 +575,16 @@ def elabFun (specs : List Ast.Spec) (d : Ast.Declarator) (kr : List Ast.Decl)
     | .func .. => true
     | _ => false
   let c ← linkName x info.storage true
+  if !di.counts.isEmpty && (old || hasBlock cps variadic) then
+    err s!"the function '{x}' has parameters declared with __counted_by, and more parameters \
+      than are passed in registers, or a variable number of them"
   bindId x (.func c (← declareFun x c di.ty.ty true (if old then some cps else none) true
-    info.isInline (info.storage == some "extern")))
+    info.isInline (info.storage == some "extern") di.counts))
   let refs0 := (← get).refs.length
   modify fun s => { s with fname := x, ret := ret, used := itemsExterns body, blocks := [[]],
                            labels := [],
                            gotos := [], loops := 0, switches := [], va := none, registers := [],
-                           inlBad := none }
+                           inlBad := none, counts := [] }
   let (ps, stmts) ← inScope do
     -- The first parameters are those of the core function. The others
     -- are objects of its outermost block, which get their values from
@@ -603,6 +610,12 @@ def elabFun (specs : List Ast.Spec) (d : Ast.Declarator) (kr : List Ast.Decl)
         if regs.contains p then modify fun s => { s with registers := o :: s.registers }
         narrow := narrow ++ [(o, t.ty, c, pt)]
       if ps.length < k then ps := ps ++ [(c, pt)] else rest := rest ++ [(c, pt)]
+    -- the parameters declared with `__counted_by`, for the subscripts of
+    -- the body and for the check of the safe profile
+    modify fun s => { s with counts := di.counts.filterMap fun (i, j) =>
+      match ps[i]?, ps[j]? with
+      | some (p, _), some (cn, .int kn) => some (p, cn, kn)
+      | _, _ => none }
     let mut copies : List Stmt := []
     if hasBlock cps variadic then
       let bp ← localName "args"
@@ -631,7 +644,8 @@ def elabFun (specs : List Ast.Spec) (d : Ast.Declarator) (kr : List Ast.Decl)
   for l in s.gotos do
     if !s.labels.contains l then err s!"goto to the label '{l}', which is not defined (C17 6.8.6.1p1)"
   let decls := s.blocks.head?.getD []
-  let f : FunDef := { name := c, ret := ret, params := ps, body := .block decls (seqs stmts) }
+  let f : FunDef := { name := c, ret := ret, params := ps, body := .block decls (seqs stmts),
+                      counts := s.counts.map fun (p, cn, _) => (p, cn) }
   -- §6.7.4p3: what an inline definition with external linkage may not have
   let used := s.refs.take (s.refs.length - refs0)
   let bad := s.inlBad <|> (s.links.reverse.find? fun l => l.2.2 && used.contains l.2.1).map fun l =>

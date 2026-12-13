@@ -7,6 +7,9 @@ storage duration, with checked indices, parameters that point to
 such objects, and structures as values. With the last, 64-bit integers
 are in the profile on RV32. Stage 10 is a bound on the memory a program
 takes: with it the theorem has no hypothesis on the execution left.
+Stage 11 is counted pointers: a parameter declared with
+`__counted_by(n)` points to the first of `n` elements, and its
+subscripts are checked against `n`.
 The check, its
 theorem against the checked semantics of C, the corollary for the
 compiler with run-time checks, the bound on memory and its theorem, and
@@ -101,7 +104,13 @@ the last hypothesis goes (`safecc.Safe.compileBounded_correct`):
     (§6.3.2.3p2). A pointer of the profile always points to an object
     that is assigned as a whole and that lives longer than the call, so
     the function reads and assigns through it without a check at run
-    time. Two parameters may point to one object.
+    time. Two parameters may point to one object. Since stage 11 an
+    argument may also be an array, `a`, `st.v`, `m[i]`, `p->v`, which is
+    converted to the pointer to its first element (§6.3.2.1p3).
+  - Counted pointers (stage 11, below): a parameter declared
+    `T *__counted_by(n) p` points to the first of `n` elements, and
+    `p[i]` names an element like a subscript of an array, with the index
+    checked against `n`.
   - Structures as values (stage 9): a structure of the profile is
     assigned as a whole, `a = b`, `t[i] = a`, `*p = a`, `q->m = f(x)`
     (§6.5.16.1p1, p2); it is passed to a function, whose parameter is an
@@ -127,8 +136,9 @@ the last hypothesis goes (`safecc.Safe.compileBounded_correct`):
   automatic or static storage duration of pointer type, members that are
   pointers, pointers that are returned), pointers that are assigned,
   compared, converted to another type or to an integer, null pointers,
-  pointer arithmetic and subscripts of pointers, pointers to pointers
-  (an array is not converted to a pointer except in a subscript of it);
+  pointer arithmetic, subscripts of pointers that are not declared with
+  `__counted_by`, pointers to pointers (an array is not converted to a
+  pointer except in a subscript of it or as an argument);
   unions, structures with members that are pointers, floating types,
   `volatile` objects, `goto`, labels of a `switch` inside a loop or a
   selection statement of its body, calls through pointers, variadic
@@ -183,6 +193,12 @@ the last hypothesis goes (`safecc.Safe.compileBounded_correct`):
     that points to a type that is not `const`.
   - passing a pointer for a parameter that points to another type
     (§6.5p7).
+  - an assignment to a parameter that says how many elements another
+    points to (`__counted_by`), and its address: the count is what it
+    was when the function was called, as long as the function runs.
+  - passing a pointer for more elements than the check knows it to
+    point to: the address of one object, or a pointer that is not
+    counted, for a count that is not a constant below 2.
 
   The elaborator has checked types before (§6.5 constraints); the check
   of the profile repeats what the proof needs on the core program, so
@@ -344,6 +360,93 @@ check, and leaving it out where the index is known to be in range, are
 optimisations for later; they are the compiler's business and do not
 touch the profile.
 
+## Counted pointers (stage 11)
+
+A pointer of the profile points to one object. A function that works on
+an array of any length needs more: the pointer to the first element and
+the number of elements. The profile takes the two as two parameters and
+an annotation that ties them together:
+
+```c
+#include <safecc.h>
+int sum(const int *__counted_by(n) p, int n);
+```
+
+`p` points to the first of `n` elements. The spelling is that of clang's
+`-fbounds-safety`. The pointer is a pointer as before: the annotation
+changes neither its type nor how it is passed, and the program means
+what it means without it (`Fun.counts` records it for the check; the
+semantics does not read it).
+
+- **The language.** `__counted_by ( identifier )` is a keyword of safecc
+  that stands among the qualifiers of a `*` (`Front.Grammar`,
+  `type-qualifier`; an extension, §J.5, in the names §7.1.3p1 reserves).
+  The elaborator takes it for the pointer a parameter is, where the
+  identifier names a parameter of an integer type of the same function,
+  declared before or after, and the pointer points to an object type.
+  It rejects it anywhere else: on an object, a member, a return type, a
+  pointer to a pointer. Declarations of one function agree on it or
+  leave it out. A function with it has its parameters in registers and
+  no variable number of them.
+- **`<safecc.h>`** is built in and declares nothing for safecc, which
+  defines `__safecc__`. `include/safecc.h` is the header for other
+  compilers: there `__counted_by(n)` is a macro that expands to nothing,
+  unless it is defined already (as it is for clang with
+  `-fbounds-safety`), and the program is one of the standard.
+- **In the function**, `p[i]` (which is `*(p + i)`, §6.5.2.1p2) names
+  the element `i`, an integer or an aggregate of the profile, as a
+  subscript of an array does; `p[i].m` and `p[i].v[j]` go on from it,
+  and `&p[i]` is a pointer to one object. The index is checked against
+  `n` as an index of an array is against its length (stage 4), through
+  the arithmetic checks: the elaborator writes `((i << 0) + c) - c` in
+  `ptrdiff_t`, where `c` is `max - (n - 1)` and `n` is read from the
+  parameter (`Front.Elab.guardCount`). The program ends with status 134
+  for a negative `i`, for `i` not less than `n`, and for an `n` that is
+  not positive. `*p` and `p->m` are the object `p` points to, as for
+  any pointer, without a check: a pointer of the profile always points
+  to an object, also where it is passed for no elements (an array has
+  at least one).
+- **The count stays.** The function does not assign `n` and does not
+  pass its address (the check, `Var.frozen`). So `n` is the count of the
+  call at every subscript, and the check of the index needs no more
+  than a read of it. A function that wants to count down copies it.
+- **At a call**, the argument for a counted pointer has as many elements
+  as the argument for its count says, after the conversion to the type
+  of the count (§6.5.2.2p7). The elaborator sees the number of elements
+  where the argument is
+  - an array of `len` elements (`a`, `st.v`, `m[i]`, `p->v`, a string):
+    the count is a constant from 0 to `len`, or it is checked to be one
+    (`guardIndex` with `len + 1`);
+  - a counted pointer of the calling function, `p`: the count is the
+    very parameter that counts `p`, or it is checked to be from 0 to
+    that (`guardCount`);
+  - the address of one object, `&x`, `&a[i]`, `&p[i]`, or a pointer
+    that is not counted: the count is a constant that is not more than
+    1.
+
+  A count that is checked and too large, or negative, ends the program
+  with status 134 where the function is called, whether or not the
+  function would have used the elements. What the count has been
+  checked against is the number of elements of *that* array: the array
+  of a member is not passed for the members after it (§6.5.6p8).
+- **The check** does not trust the elaborator. It takes a subscript of a
+  pointer only where the pointer is a parameter with a count and the
+  index has the shape of the checked one, against that count
+  (`cguard`); and an argument for a counted pointer only where it finds
+  a bound on the argument for the count (`cbound`, `argNeeds`) that the
+  argument for the pointer is good for (`Bound.fits`, `Bound.pass`,
+  `Bound.one`). The count is of an integer type that is not longer than
+  `ptrdiff_t`: on RV32 not `long long`.
+- **Not yet.** A counted pointer is not moved: `p + k` with the count
+  `n - k` is not in the profile, and neither are counted pointers that
+  are not parameters (members, objects, return values), a count that is
+  an expression, or the other annotations of `-fbounds-safety`
+  (`__sized_by`, `__ended_by`).
+
+The cost is that of a checked index and a read of the count for each
+subscript, and nothing for a call with a constant count or with the
+caller's own.
+
 ## The proof
 
 Three results are joined (`safecc.Safe.Thm`).
@@ -428,6 +531,23 @@ Three results are joined (`safecc.Safe.Thm`).
    one of the subobject or does not overlap it (`Sub.leaf_cases`). The
    scope then has every integer object of the subobject assigned
    (`Scope.fill`, `Vars.find_objs`), where the check knows the offset.
+
+   For counted pointers the ghost state also has the value of each
+   count of the running function (`Typing.cnt`). The parameter that is
+   the count holds that value as long as the function runs: no store
+   goes to it (`Var.frozen`, `count_load`). The pointer it counts points
+   to the first of that many elements, each a subobject of an object
+   that is assigned as a whole, at the pointer's address plus a multiple
+   of the element's size (`Vars.elems_of`). A checked index that has a
+   value has one from 0 to below the count (`cguard_inv`, by inversion
+   of the three operators and of the reads of the count), so the pointer
+   to the element is formed within the array (`ptrAddVal_elem`), and the
+   path goes on from the element (`RootPtr`). At a call, each argument
+   for a pointer is good for every count its bound allows (`PtrArg`,
+   `Bound.le`), the value of the argument for the count is within that
+   bound after its conversion (`cbound_le`), and so the callee starts
+   with its counted pointers pointing to as many elements as its counts
+   say (`CntArgs`, `CntPre`).
 2. **The interpreter and the C machine agree**
    (`safecc.C.Machine.simAll`, from the semantics).
 3. **The C machine applies an arithmetic operator where it is undefined
@@ -468,13 +588,14 @@ readable with the values they have.
 - `safecc --run --safe FILE...` runs the program in the checked
   semantics if it is in the profile.
 
-All three elaborate the program for the profile: the indices of arrays
-are checked.
+All of them elaborate the program for the profile: the indices of arrays
+and of counted pointers are checked, and the counts of calls.
 
 Tests: `safecc_tests/Safe.lean` (the check), `safecc_tests/Bound.lean`
 (the bound), `tests/Run/safe` (programs in the profile, compiled with
 `--safe` and `--bounded` and run; programs in the profile without a
-bound, in `recursive`; programs outside it).
+bound, in `recursive`; programs that end with status 134, in `trap`;
+programs outside it, in `reject`).
 
 ## Later stages
 
@@ -487,8 +608,9 @@ bound, in `recursive`; programs outside it).
    and pointers that are returned, where the check can follow the
    lifetime of what they point to; null pointers with a check at the
    dereference; an object a function fills (a parameter that points to
-   an unassigned object and is assigned on every path); pointers to
-   arrays with a count.
+   an unassigned object and is assigned on every path); counted
+   pointers that are moved (`p + k` for `n - k` elements) and counted
+   pointers that are members.
 5. **Bounds for recursion.** A function that calls itself with a
    measure that decreases has a bound too; the check would have to find
    the measure and its greatest value.

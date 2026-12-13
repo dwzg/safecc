@@ -180,13 +180,21 @@ end
 def paramName : Param → Option String
   | .mk _ d => declName d
 
-/-- Type qualifiers, as many as follow. -/
+/-- Type qualifiers, as many as follow; `__counted_by ( n )` among them
+(`Ast.countedQual`). -/
 def quals : Nat → List String → P (List String)
   | 0, _ => throw "parse: out of fuel"
   | n + 1, acc => do
     match ← peek with
     | some (.kw k) =>
-      if k ∈ qualKws then advance; quals n (acc ++ [k]) else return acc
+      if k ∈ qualKws then advance; quals n (acc ++ [k])
+      else if k = "__counted_by" then
+        advance
+        expectP "("
+        let x ← expectIdent
+        expectP ")"
+        quals n (acc ++ [countedQual x])
+      else return acc
     | _ => return acc
 
 /-- `pointer` (§6.7.6), if any: the qualifiers of each `*`. -/

@@ -30,7 +30,7 @@ other files, which go through phases 1 to 4 in turn.
   `__STDC_HOSTED__` (0: freestanding), `__STDC_VERSION__`, `__DATE__` and
   `__TIME__` (a fixed date and time: the translator has no clock, which
   §6.10.8.1 allows), the conditional feature macros of §6.10.8.3 for
-  what safecc lacks, and `__riscv` and `__riscv_xlen`.
+  what safecc lacks, `__riscv` and `__riscv_xlen`, and `__safecc__`.
 * **Files.** `preprocess` reads files through a function in any monad,
   so the library does no I/O; `#include <...>` finds the freestanding
   headers (`safecc.Front.builtinHeader`), `#include "..."` the file
@@ -512,7 +512,8 @@ def predefined (t : Target) : List (String × Macro) :=
    ("__STDC_UTF_16__", obj "1" .ppNumber), ("__STDC_UTF_32__", obj "1" .ppNumber),
    ("__STDC_NO_ATOMICS__", obj "1" .ppNumber), ("__STDC_NO_COMPLEX__", obj "1" .ppNumber),
    ("__STDC_NO_THREADS__", obj "1" .ppNumber), ("__STDC_NO_VLA__", obj "1" .ppNumber),
-   ("__riscv", obj "1" .ppNumber), ("__riscv_xlen", obj (toString t.xlen) .ppNumber)]
+   ("__riscv", obj "1" .ppNumber), ("__riscv_xlen", obj (toString t.xlen) .ppNumber),
+   ("__safecc__", obj "1" .ppNumber)]
 
 /-- The names a program must not define or undefine (§6.10.8p2). -/
 def reserved : List String :=

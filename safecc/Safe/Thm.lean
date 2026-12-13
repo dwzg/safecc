@@ -177,6 +177,37 @@ theorem globVar_ok {dm : DataModel} {tenv : TypeEnv} {g : GlobalVar} {v : Var}
       · cases h
     · cases h
 
+/-- `__counted_by` says nothing of an object of static storage duration. -/
+theorem globVar_plain {dm : DataModel} {tenv : TypeEnv} {g : GlobalVar} {v : Var}
+    (h : globVar dm tenv g = .ok v) : v.fix = false ∧ v.cnt = none := by
+  unfold globVar at h
+  split at h
+  · split at h
+    · cases h; exact ⟨rfl, rfl⟩
+    · cases h
+  · split at h
+    · split at h
+      · cases h; exact ⟨rfl, rfl⟩
+      · cases h
+    · cases h
+
+theorem globVars_noCounts {dm : DataModel} {tenv : TypeEnv} : ∀ {l : List GlobalVar} {Γ : Scope},
+    globVars dm tenv l = .ok Γ → NoCounts Γ
+  | [], _, h => by cases h; exact nofun
+  | g :: l, Γ, h => by
+    simp only [globVars, bind, Except.bind] at h
+    split at h
+    · cases h
+    · rename_i v hv
+      split at h
+      · cases h
+      · rename_i Γ' hΓ'
+        cases h
+        intro w hw
+        rcases List.mem_cons.1 hw with rfl | hw
+        · exact globVar_plain hv
+        · exact globVars_noCounts hΓ' w hw
+
 /-- Each object of a checked list with distinct names (§6.9p5) is found in
 the list's scope by its name. -/
 theorem globVars_spec {dm : DataModel} {tenv : TypeEnv} : ∀ {l : List GlobalVar} {Γ : Scope},
@@ -294,7 +325,7 @@ theorem startup_good {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs 
         s.1.limit ≤ 2 ^ (8 * dm.sizeofPointer))
       (Q := fun g => ∃ v, globVar dm tenv' g = .ok v) ?_ gs
       (fun g hg => (hspec g hg).elim fun v hv => ⟨v, hv.1⟩) [] _ _
-      (by exact ⟨[], fun _ => .void, rfl, trivial, (fun x id h => by cases h), hlim0⟩) hv1
+      (by exact ⟨[], ⟨fun _ => .void, fun _ => 0⟩, rfl, trivial, (fun x id h => by cases h), hlim0⟩) hv1
     rintro done g s r ⟨v, hv⟩ ⟨Γ, Θ, hΓ, hvars, hids, hlim⟩ hf
     obtain ⟨-, hname, hinit, hcase⟩ := globVar_ok hv
     -- the names of the objects, with their pointers and with their allocations
@@ -337,7 +368,8 @@ theorem startup_good {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs 
       have hget : m'.allocs[id]? = some a := by rw [hm', hid]; simp
       have hget' : m'.allocs[id]! = a := by rw [hm', hid]; simp
       have hslot : Slot dm tenv' (setTy Θ id v.ty) 0 m' v id ⟨.alloc id, m'.allocs[id]!.base⟩ := by
-        refine (Slot.obj_iff hnp).2 ⟨setTy_self _ _ _, ?_⟩
+        refine (Slot.obj_iff hnp (Var.not_frozen_fix (globVar_plain hv).1)).2
+          ⟨setTy_self _ _ _, ?_⟩
         rw [hvt]
         refine ⟨a, S, A, hget, by rw [hget'], hl, hk, fun _ => hro, hok, hS, hs,
           by rw [hb']; simp, hbase, by omega, fun o k hlf _ => ?_⟩
@@ -352,7 +384,8 @@ theorem startup_good {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs 
       refine ⟨_, rfl, v :: Γ, setTy Θ id v.ty, by simp [globVars, hv, hΓ, bind, Except.bind],
         ⟨hname, ⟨id, hslot, fun hmem => ?_⟩,
           (hvars.of_eq (fun i hi => ?_) fun i hi => absurd hi (Nat.not_lt_zero i)).retype
-            (fun i hi => setTy_ne Θ v.ty fun e => ?_) fun i hi => absurd hi (Nat.not_lt_zero i)⟩,
+            (fun i hi => setTy_ne Θ v.ty fun e => ?_) (fun i hi => absurd hi (Nat.not_lt_zero i))
+            fun _ => rfl⟩,
         hids' id _, by rw [hl']; exact hlim⟩
       · exact absurd (hid ▸ hvars.ids_lt id hmem) (Nat.lt_irrefl _)
       · rw [hm', List.getElem?_append_left (hvars.ids_lt i hi)]
@@ -431,7 +464,7 @@ theorem startup_good {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs 
         | ok m2 =>
           simp only [hst] at hf
           cases hf
-          obtain ⟨hsl', hu⟩ := slot_store hsl hlen hst (hbs _ x) (decode_encode dm v.kind _ x)
+          obtain ⟨hsl', hu⟩ := slot_store hsl hlen (Var.not_frozen_fix (globVar_plain hv).1) hst (hbs _ x) (decode_encode dm v.kind _ x)
           exact ⟨_, rfl, hkeep s m2 id hfa hsl hu, (hcont _ hu.2 (.inl (Nat.zero_le _))).2 hsl', by rw [hu.3]; exact hlim⟩
       · refine forIn_rel
           (P := fun _ s => FunsAt s (fs.reverse ++ []) v2.2.1 v2.2.2 ∧ Vars dm tenv' Θ 0 s G v1.2.1 ∧
@@ -722,9 +755,12 @@ theorem checked_fault_call {t : safecc.Target} {prog : Program} {pf : Platform} 
       | _ => cases ht) n _ f hr
   have hm := machine_of_lts k _ _ _ _ hk
   have hstep : Machine.step ctx s' m' = .error f := hstep
-  have hsound := (soundAll hpos hptr hvars.length hchk (k + 2)).call Θ 0 prog.main fd p [] m hfind
+  have hsound := (soundAll hpos hptr hvars.length (globVars_noCounts hG) hchk (k + 2)).call Θ 0
+    prog.main fd p [] m hfind
     hlook hfm hvars (Nat.zero_le _) hlim (by rw [hpar]; rfl)
-    (by intro e he; rw [List.zip_nil_right] at he; cases he) (.int .int) (by rw [hret]; rfl)
+    (by intro e he; rw [List.zip_nil_right] at he; cases he)
+    (by intro a c q U qv kc k y hc hma; rw [List.zip_nil_right] at hma; cases hma)
+    (.int .int) (by rw [hret]; rfl)
   rw [hty] at hsound
   have hsim := (Machine.simAll (ctx := ctx) (k + 2)).call mainType (.ptr p) [] [] m
   cases hF : s'.isFinal with

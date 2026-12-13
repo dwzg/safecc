@@ -202,12 +202,19 @@ end Stmt
 
 /-- A function definition (§6.9.1), with a body of type `B`: `Stmt` for
 the core language; the compiler's intermediate languages reuse the
-structure with their own bodies. -/
+structure with their own bodies.
+
+`counts` records the parameters the source declares with
+`__counted_by`: a parameter of pointer type, and the parameter that says
+how many elements it points to. It is an annotation, not a part of the
+language of the standard, and it has no meaning in the semantics: the
+check of the safe profile (`safecc.Safe.check`) reads it. -/
 structure Fun (B : Type) where
   name : Ident
   ret : CType
   params : List (Ident × CType)
   body : B
+  counts : List (Ident × Ident) := []
   deriving Inhabited
 
 /-- A function definition of the core language. -/

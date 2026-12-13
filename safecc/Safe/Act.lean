@@ -313,6 +313,22 @@ theorem loadVal_r {m : Mem} {k : IntKind} {id : AllocId} {p : Pointer}
   simp [loadVal, sizeAlignOf, sizeAlign, hlb, hx, liftUB, bind, StateT.bind, Except.bind, get, getThe,
     MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure]
 
+/-- Reading an integer object gives the integer its bytes represent
+(§6.2.6.2). -/
+theorem loadVal_dec {m : Mem} {k : IntKind} {b : Bool} {id : AllocId} {p : Pointer}
+    {a : Allocation} {x : Int} (h : HoldsR ctx.dm m k b id p) (ha0 : m.allocs[id]? = some a)
+    (hx : Mem.decodeInt ctx.dm k a.bytes = .ok x) :
+    loadVal ctx (.int k) p m = .ok (.int k x, m) := by
+  have hc := holdsR_check h
+  obtain ⟨a', ha, rfl, hl, hk, hs, hbl, hal, hi⟩ := h
+  rw [ha0] at ha
+  cases ha
+  have hlb : m.loadBytes ⟨.alloc id, a.base⟩ (ctx.dm.sizeOf k) (ctx.dm.sizeOf k) = .ok a.bytes := by
+    simp only [Mem.loadBytes, hc, bind, Except.bind, ha0, List.drop_zero]
+    rw [← hbl, List.take_length]
+  simp [loadVal, sizeAlignOf, sizeAlign, hlb, hx, liftUB, bind, StateT.bind, Except.bind, get, getThe,
+    MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure]
+
 theorem loadVal_int {m : Mem} {k : IntKind} {id : AllocId} {p : Pointer}
     (h : Holds ctx.dm m k true id p) : ∃ x, loadVal ctx (.int k) p m = .ok (.int k x, m) :=
   loadVal_r h.toR
@@ -375,13 +391,14 @@ other allocation. Start-up stores the initialisers so (`startup`,
 §6.7.9p11), before the `const` objects are read-only. -/
 theorem slot_store {dm : DataModel} {tenv : TypeEnv} {Θ : Typing} {n : Nat} {m m' : Mem} {v : Var}
     {id : AllocId} {p : Pointer} {bs : List MemByte} {al : Nat} (h : Slot dm tenv Θ n m v id p)
-    (hl : v.agg = none) (hst : m.storeBytes ⟨p.prov, p.addr + 0⟩ bs al = .ok m')
+    (hl : v.agg = none) (hfz : v.frozen = false)
+    (hst : m.storeBytes ⟨p.prov, p.addr + 0⟩ bs al = .ok m')
     (hbs : bs.length = dm.sizeOf v.kind) (hdec : ∃ x, Mem.decodeInt dm v.kind bs = .ok x) :
     Slot dm tenv Θ n m' v id p ∧ Upd id m m' := by
   obtain ⟨id', off, a, hc, ha, rfl⟩ := storeBytes_inv hst
   obtain ⟨a', ha', hp, -, -, -, -, -, hoff⟩ := Mem.check_some hc
   have hnp : ∀ q U, v.agg ≠ some (.pointer q U) := fun q U e => by rw [hl] at e; cases e
-  obtain ⟨hs, hG⟩ := (Slot.obj_iff hnp).1 h
+  obtain ⟨hs, hG⟩ := (Slot.obj_iff hnp hfz).1 h
   simp only [Var.ty, Var.ini, hl] at hs hG
   have hR := h.toR hl
   have ⟨a0, ha0, hp0, _, _, _, hlen, _⟩ := hR
@@ -395,7 +412,7 @@ theorem slot_store {dm : DataModel} {tenv : TypeEnv} {Θ : Typing} {n : Nat} {m 
     simp [Mem.writeAt, hbs, hlen]
   rw [hw]
   obtain ⟨h1, h2⟩ := holdsR_set (b' := v.init) hR ha0 hbs fun _ => hdec
-  refine ⟨Slot.ofInt hl hs (HoldsG.ofHoldsR hG h1 fun hro a1 ha1 => ?_), h2⟩
+  refine ⟨Slot.ofInt hl hfz hs (HoldsG.ofHoldsR hG h1 fun hro a1 ha1 => ?_), h2⟩
   obtain ⟨a2, S, A, g1, -, -, -, g5, -⟩ := hG
   rw [ha0] at g1
   cases g1
@@ -473,6 +490,63 @@ theorem decode_encode (dm : DataModel) (k : IntKind) (s : Nat) (x : Int) :
   · simp only [hb, ↓reduceIte]
     exact ⟨_, rfl⟩
 
+/-- Every integer type has a width, as it has a size (§6.2.6.2). -/
+theorem width_pos {dm : DataModel} {k : IntKind} (h : 0 < dm.sizeOf k) : 0 < dm.width k := by
+  cases k <;> simp_all [DataModel.width, DataModel.charBit]
+
+/-- What a store of an integer leaves in an object is read as the integer
+converted to the type of the object (§6.5.16.1p2, §6.3.1.3). -/
+theorem decode_encode_val (dm : DataModel) (k : IntKind) (x : Int) (hw : 0 < dm.width k) :
+    Mem.decodeInt dm k (Mem.encodeInt (dm.sizeOf k) (dm.convert k x)) = .ok (dm.convert k x) := by
+  by_cases hb : k = .bool
+  · subst hb
+    have hc : dm.convert .bool x = 0 ∨ dm.convert .bool x = 1 := by
+      unfold DataModel.convert; simp only [↓reduceIte]; split <;> simp
+    unfold Mem.decodeInt Mem.encodeInt
+    rw [Mem.byteValues_map]
+    simp only [bind, Except.bind, ↓reduceIte, pure, Except.pure, Mem.leValue_leBytes]
+    rcases hc with h0 | h0 <;> rw [h0] <;> simp [DataModel.sizeOf]
+  · exact Mem.decodeInt_encodeInt dm k _ hb hw (dm.convert_inRange k x hw)
+
+/-- An integer read from an object is a value of the object's type
+(§6.2.6.2). -/
+theorem decodeInt_inRange {dm : DataModel} {k : IntKind} {bs : List MemByte} {x : Int}
+    (hw : 0 < dm.width k) (h : Mem.decodeInt dm k bs = .ok x) : dm.inRange k x := by
+  unfold Mem.decodeInt at h
+  simp only [bind, Except.bind] at h
+  split at h
+  · cases h
+  · split at h
+    · rename_i hb
+      subst hb
+      split at h
+      · cases h
+        unfold DataModel.inRange DataModel.minValue DataModel.maxValue
+        simp [DataModel.isSigned, DataModel.width]; omega
+      · cases h
+    · cases h; exact dm.convert_inRange k _ hw
+
+theorem minValue_nonpos (dm : DataModel) (k : IntKind) : dm.minValue k ≤ 0 := by
+  unfold DataModel.minValue
+  split
+  · have : (0 : Int) < 2 ^ (dm.width k - 1) := Int.pow_pos (by decide)
+    omega
+  · exact Int.le_refl 0
+
+/-- A conversion to an integer type makes a value no greater, unless the
+value is less than every value of the type (§6.3.1.3). -/
+theorem convert_le (dm : DataModel) (k : IntKind) (x : Int) (hw : 0 < dm.width k)
+    (h : dm.minValue k ≤ x) : dm.convert k x ≤ x := by
+  by_cases hx : x ≤ dm.maxValue k
+  · rw [dm.convert_of_inRange k x hw ⟨h, hx⟩]
+    exact Int.le_refl _
+  · have := (dm.convert_inRange k x hw).2
+    omega
+
+theorem convert_idem (dm : DataModel) (k : IntKind) (x : Int) (hw : 0 < dm.width k) :
+    dm.convert k (dm.convert k x) = dm.convert k x :=
+  dm.convert_of_inRange k _ hw (dm.convert_inRange k x hw)
+
 /-- A store to an integer object assigns it (§6.5.16.1p2) and changes no
 other allocation. -/
 theorem storeVal_int {m : Mem} {k k' : IntKind} {b : Bool} {id : AllocId} {p : Pointer}
@@ -486,6 +560,24 @@ theorem storeVal_int {m : Mem} {k k' : IntKind} {b : Bool} {id : AllocId} {p : P
   refine ⟨_, ?_, h1, h2⟩
   simp [storeVal, sizeAlignOf, sizeAlign, hst, liftUB, bind, StateT.bind, Except.bind, get, getThe,
     MonadStateOf.get, StateT.get, set, StateT.set, pure, StateT.pure, Except.pure]
+
+/-- After a store to an integer object the object holds the value,
+converted to its type (§6.5.16.1p2). -/
+theorem storeVal_int_fixed {m : Mem} {k k' : IntKind} {b : Bool} {id : AllocId} {p : Pointer}
+    (hw : 0 < ctx.dm.width k) (x : Int) (h : Holds ctx.dm m k b id p) :
+    ∃ m', storeVal ctx (.int k) p (.int k' x) m = .ok ((), m') ∧ Holds ctx.dm m' k true id p ∧
+      Upd id m m' ∧ Fixed ctx.dm m' k (ctx.dm.convert k x) id := by
+  have hbs : (Mem.encodeInt (ctx.dm.sizeOf k) (ctx.dm.convert k x)).length = ctx.dm.sizeOf k := by
+    simp [Mem.encodeInt, Mem.leBytes_length]
+  obtain ⟨a, ha, hst⟩ := storeBytes_holds h hbs
+  obtain ⟨h1, h2⟩ := holds_set (b' := true) h ha hbs fun _ => decode_encode ctx.dm k _ x
+  refine ⟨_, ?_, h1, h2,
+    { a with bytes := Mem.encodeInt (ctx.dm.sizeOf k) (ctx.dm.convert k x) }, ?_,
+    decode_encode_val ctx.dm k x hw⟩
+  · simp [storeVal, sizeAlignOf, sizeAlign, hst, liftUB, bind, StateT.bind, Except.bind, get, getThe,
+      MonadStateOf.get, StateT.get, set, StateT.set, pure, StateT.pure, Except.pure]
+  · have hid : id < m.allocs.length := (List.getElem?_eq_some_iff.1 ha).1
+    simp [hid]
 
 /-- A declaration reached again makes its object indeterminate (§6.2.4p6);
 the object stays an object of its type. -/

@@ -624,4 +624,38 @@ def compiles (src : String) (t : Target) : Bool :=
   | .ok prog => (Compiler.compile Target.rv32 prog).toOption.isNone
   | .error _ => false)
 
+/-! ## `__counted_by`
+
+A parameter of pointer type that is declared with `__counted_by(n)` points
+to the first of `n` elements, where `n` is a parameter of an integer type.
+It is an annotation for the safe profile (`safecc.Safe`): the program
+means what it means without it. -/
+
+#guard run "static int f(int *__counted_by(n) p, int n) { return p[n - 1]; } int main(void) { int a[3] = {1, 2, 3}; return f(a, 3); }" = "exit 3"
+#guard run "#include <safecc.h>\nstatic int f(const int *__counted_by(n) p, unsigned char n) { return p[n - 1]; } int main(void) { int a[3] = {1, 2, 3}; return f(a, 2); }" Target.rv32 = "exit 2"
+-- the count may be declared after the pointer, and count two pointers; a
+-- declaration without it is compatible with one that has it
+#guard run "static int f(int n, int *__counted_by(n) p, int *__counted_by(n) q) { return p[n - 1] + q[0]; } int main(void) { int a[3] = {1, 2, 3}; return f(3, a, a); }" = "exit 4"
+#guard run "static int f(int *p, int n); static int f(int *__counted_by(n) p, int n) { return p[0]; } int main(void) { int a[2] = {1, 2}; return f(a, 2); }" = "exit 1"
+#guard run "static int f(int *__counted_by(n), int n); static int f(int *__counted_by(k) p, int k) { return p[0]; } int main(void) { int a[2] = {1, 2}; return f(a, 2); }" = "exit 1"
+-- the plain compiler does not check the count
+#guard run "static int f(int *__counted_by(n) p, int n) { return p[0]; } int main(void) { int a[2] = {1, 2}; return f(a, 5); }" = "exit 1"
+#guard (match core "static int f(int *__counted_by(n) p, int n) { return p[0]; } int main(void) { int a[2] = {1, 2}; return f(a, 2); }" with
+  | .ok prog => prog.funs.map (·.counts) == [[("p", "n")], []]
+  | .error _ => false)
+#guard rejects "static int f(int *__counted_by(m) p, int n) { return p[0]; } int main(void) { return 0; }" "'m' is not a parameter of the function"
+#guard rejects "static int f(int *__counted_by(q) p, int *q) { return p[0]; } int main(void) { return 0; }" "'q' has to be a parameter of an integer type"
+#guard rejects "static int f(void *__counted_by(n) p, int n) { return 0; } int main(void) { return 0; }" "a pointer that does not point to objects"
+#guard rejects "static int f(int (*__counted_by(n) p)(void), int n) { return 0; } int main(void) { return 0; }" "__counted_by"
+#guard rejects "static int f(int __counted_by(n) p, int n) { return p; } int main(void) { return 0; }" "syntax error"
+#guard rejects "static int f(int *__counted_by(n) *p, int n) { return 0; } int main(void) { return 0; }" "__counted_by is for a parameter of pointer type"
+#guard rejects "static int f(int *__counted_by(n) p[2], int n) { return 0; } int main(void) { return 0; }" "__counted_by is for a parameter of pointer type"
+#guard rejects "int main(void) { int n = 1; int *__counted_by(n) p = 0; return 0; }" "__counted_by is for a parameter of pointer type"
+#guard rejects "int n; int *__counted_by(n) g; int main(void) { return 0; }" "__counted_by is for a parameter of pointer type"
+#guard rejects "struct s { int n; int *__counted_by(n) p; }; int main(void) { return 0; }" "__counted_by is for a parameter of pointer type"
+#guard rejects "static int *__counted_by(n) f(int n) { return 0; } int main(void) { return 0; }" "__counted_by is for a parameter of pointer type"
+#guard rejects "static int f(int *__counted_by(n) p, int n, int m); static int f(int *__counted_by(m) p, int n, int m) { return p[0]; } int main(void) { return 0; }" "declared with __counted_by for other parameters than before"
+#guard rejects "static int f(int *__counted_by(n) p, int n, ...) { return p[0]; } int main(void) { return 0; }" "a variable number of them"
+#guard rejects "static int f(int *__counted_by(n) p, int n, int a1, int a2, int a3, int a4, int a5, int a6, int a7) { return p[0]; } int main(void) { return 0; }" "more parameters than are passed in registers"
+
 end ElabTests

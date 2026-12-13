@@ -308,7 +308,10 @@ echo "trap    ok   $n programs of tests/Run/trap: status 134 in the checked sema
 # executable. Those of tests/Run/safe/rv64 use 64-bit integers as indices:
 # they are in the profile for RV64 only. Those of tests/Run/safe/trap are in the
 # profile and apply an arithmetic operator where it is undefined, or
-# subscript an array outside it: status 134. Those of
+# subscript an array outside it, or a pointer declared with __counted_by
+# outside its count, or pass such a pointer for more elements than there
+# are: status 134. The host compilers read include/safecc.h, where
+# __counted_by is nothing. Those of
 # tests/Run/safe/reject are not in the profile: `--profile` and `--safe`
 # must reject them, and `--safe` must write no executable.
 n=0
@@ -324,7 +327,7 @@ for f in tests/Run/safe/*.c tests/Run/safe/recursive/*.c tests/Run/safe/rv64/*.c
         echo "safe    FAIL $name: $(head -n 1 "$dir/run.err")"; exit 1
       fi
       for c in "${hosts[@]}"; do
-        "$c" -std=c17 -funsigned-char -w -O0 "$f" -o "$dir/run.bin"
+        "$c" -std=c17 -funsigned-char -w -O0 -I include "$f" -o "$dir/run.bin"
         set +e; "$dir/run.bin"; status=$?; set -e
         if [ "$status" -ne "$want" ]; then
           echo "safe    FAIL $name ($c): exit $status, the interpreter exits $want"; exit 1

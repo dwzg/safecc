@@ -72,6 +72,12 @@ def keywords : List String :=
    "union", "unsigned", "void", "volatile", "while", "_Alignas", "_Alignof", "_Atomic", "_Bool",
    "_Complex", "_Generic", "_Imaginary", "_Noreturn", "_Static_assert", "_Thread_local"]
 
+/-- The keywords safecc adds, among the identifiers §7.1.3p1 reserves for
+the implementation: `__counted_by`, which says of a parameter of pointer
+type how many elements it points to (`safecc.Front.Grammar`,
+`type-qualifier`). -/
+def extKeywords : List String := ["__counted_by"]
+
 /-- A token as the user wrote it, more or less, for diagnostics. -/
 def Token.show : Token → String
   | .kw s | .ident s | .float s | .punct s => s
@@ -210,7 +216,7 @@ def tokensAux (dm : DataModel) : Nat → List Tok → Array LTok → Except Stri
     let fail {α : Type} (msg : String) : Except String α := .error s!"line {t.line}: {msg}"
     let emit (k : Token) := tokensAux dm n ts (out.push { tok := k, line := t.line })
     match t.kind with
-    | .ident => emit (if t.s ∈ keywords then .kw t.s else .ident t.s)
+    | .ident => emit (if t.s ∈ keywords ∨ t.s ∈ extKeywords then .kw t.s else .ident t.s)
     | .ppNumber =>
       match intConst t.s.toList with
       | some c =>

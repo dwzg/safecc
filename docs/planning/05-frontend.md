@@ -51,14 +51,19 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      `__STDC_VERSION__` (`201710L`), `__LINE__`, `__FILE__`, `__DATE__`
      and `__TIME__` (fixed, so builds are reproducible),
      `__STDC_UTF_16__`, `__STDC_UTF_32__`, the `__STDC_NO_*__` macros
-     for atomics, complex, threads and VLAs, and `__riscv` and
-     `__riscv_xlen`.
+     for atomics, complex, threads and VLAs, `__riscv` and
+     `__riscv_xlen`, and `__safecc__`.
    - *Headers.* The freestanding headers of §4p6 (`<float.h>`,
      `<iso646.h>`, `<limits.h>`, `<stdalign.h>`, `<stdarg.h>`,
      `<stdbool.h>`, `<stddef.h>`, `<stdint.h>`, `<stdnoreturn.h>`) are
      built in (`safecc.Front.Headers`). They are generated from the
      target's data model, so they agree with the J.3 profile. A quoted
      `#include` is looked up first next to the including file.
+     `<safecc.h>` is built in too: it is for what safecc adds to the
+     language, the keyword `__counted_by` of the safe profile
+     (`07-safe-profile.md`), and for safecc it declares nothing;
+     `include/safecc.h` makes the keyword a macro that expands to
+     nothing for another compiler.
    - *Header names* (§6.4.7) are read from the spelling of the tokens
      after `#include`, or from their replacement (§6.10.2p4).
    - *Tested.* `safecc -E FILE` prints the result. `scripts/difftest-run.sh`

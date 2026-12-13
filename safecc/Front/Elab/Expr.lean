@@ -386,6 +386,10 @@ def elabDeclarator : Nat → QType → Ast.Declarator → E DeclInfo
     let mut t := base
     for q in ptrs do
       if q.contains "_Atomic" then err "_Atomic is not supported"
+      -- `__counted_by ( n )` is for the pointer a parameter is
+      -- (`paramCounts`, `stripCount`)
+      if (Ast.countOf q).isSome then
+        err "__counted_by is for a parameter of pointer type"
       t := { ty := .pointer { const := t.const, volatile := t.volatile } t.ty,
              const := q.contains "const", volatile := q.contains "volatile" }
     elabDirect n t d
@@ -430,7 +434,33 @@ def elabDirect : Nat → QType → Ast.DirectDecl → E DeclInfo
     if params.any fun (_, pt) => pt.ty == .void then err "a parameter of type void (C17 6.7.6.3p10)"
     let fty : CType := .function t.ty (params.map (·.2.ty)) variadic
     let r ← elabDirect n { ty := fty } d
-    return if Parse.isJustName d then { r with params := some params } else r
+    if Parse.isJustName d then
+      return { r with params := some params, counts := ← paramCounts ps params }
+    else return r
+
+/-- The parameters a function declarator declares with `__counted_by`,
+by their positions: `T *__counted_by(n) p` says that `p` points to the
+first of `n` elements, where `n` is a parameter of an integer type. -/
+def paramCounts (ps : List Ast.Param) (params : List (Option String × QType)) :
+    E (List (Nat × Nat)) := do
+  let mut out : List (Nat × Nat) := []
+  for (p, i) in ps.zipIdx do
+    match p with
+    | .mk _ (.mk ptrs _) =>
+      match ptrs.getLast?.bind Ast.countOf with
+      | none => pure ()
+      | some x =>
+        let some j := params.findIdx? (·.1 == some x)
+          | err s!"__counted_by({x}): '{x}' is not a parameter of the function"
+        match params[i]?, params[j]? with
+        | some (_, { ty := .pointer _ te, .. }), some (_, { ty := .int _, .. }) =>
+          if isFunc te || te == .void then
+            err s!"__counted_by({x}) for a pointer that does not point to objects"
+          out := out ++ [(i, j)]
+        | _, _ =>
+          err s!"__counted_by({x}) is for a parameter of pointer type, and '{x}' has to be a \
+            parameter of an integer type"
+  return out
 
 /-- The parameters of a function declarator, their types adjusted
 (§6.7.6.3p7–p8). -/
@@ -451,7 +481,8 @@ def elabParams : Nat → List Ast.Param → E (List (Option String × QType))
     -- those of the pointer; `static` promises elements, and changes nothing
     let (d, q) := stripArrayQuals d
     if q.contains "_Atomic" then err "_Atomic is not supported"
-    let di ← elabDeclarator n info.ty d
+    if (Ast.countOf q).isSome then err "__counted_by is for a parameter of pointer type"
+    let di ← elabDeclarator n info.ty (stripCount d)
     let t := adjustParam di.ty
     let t := if q.isEmpty then t
       else { t with const := q.contains "const", volatile := q.contains "volatile" }
@@ -467,6 +498,63 @@ def elabArgs : Nat → List Ast.Expr → List CType → Nat → E (List Expr)
     let e ← convertTo p v s!"argument {i}"
     return e :: (← elabArgs n as ps (i + 1))
   | _, _, _, _ => err "a call with the wrong number of arguments (C17 6.5.2.2p2)"
+
+/-- The arguments of a call of a function with parameters declared with
+`__counted_by` (`counts`, by their positions), for the safe profile:
+converted like the others (`elabArgs`), and the argument for a count is
+checked (`guardIndex`, `guardCount`) not to be more than the number of
+elements the argument for its pointer points to, where the elaborator
+sees that number: the pointer is an array (§6.3.2.1p3), which has as many
+elements as its type says, or a parameter of the calling function that is
+declared with `__counted_by` itself. A count that is a constant within
+the array, or the very parameter that counts the pointer passed on, needs
+no check. -/
+def elabCounted : Nat → List Ast.Expr → List CType → List (Nat × Nat) → E (List Expr)
+  | 0, _, _, _ => err "elaboration: out of fuel"
+  | n + 1, as, ps, counts => do
+    if as.length != ps.length then err "a call with the wrong number of arguments (C17 6.5.2.2p2)"
+    -- each argument: its type before lvalue conversion, its value, and
+    -- the value converted to the type of the parameter
+    let mut pre : Array (CType × Expr × Expr) := #[]
+    for ((a, p), i) in (as.zip ps).zipIdx do
+      let a0 ← elabExpr n a
+      let v ← rval a0
+      pre := pre.push (a0.t, v.e, ← convertTo p v s!"argument {i + 1}")
+    let s ← get
+    let mut out := pre.map (·.2.2)
+    for j in (counts.map (·.2)).eraseDups do
+      let some (CType.int kc) := ps[j]? | continue
+      let some (_, _, ej) := pre[j]? | continue
+      -- the elements the pointers this parameter counts point to
+      let mut lens : List Nat := []
+      let mut vars : List (Ident × IntKind) := []
+      let mut known := true
+      for (i, j') in counts do
+        if j' == j then
+          match pre[i]? with
+          | some (.array _ len, _, _) => lens := len :: lens
+          | some (_, .load _ (.var q), _) =>
+            match s.counts.lookup q with
+            | some c => vars := c :: vars
+            | none => known := false
+          | _ => known := false
+      let cnt : EV := { e := ej, t := .int kc }
+      match known, lens, vars with
+      | true, len :: more, [] =>
+        let len := more.foldl min len
+        match ← intConstOf cnt with
+        | some c =>
+          if 0 ≤ c ∧ c ≤ len then out := out.set! j (.intConst kc c)
+          else out := out.set! j (toKind kc (← guardIndex (len + 1) cnt))
+        | none => out := out.set! j (toKind kc (← guardIndex (len + 1) cnt))
+      | true, [], (cn, kn) :: more =>
+        if more.all (· == (cn, kn)) then
+          let same := match ej with
+            | .load (.int k') (.var c') => k' == kn && c' == cn
+            | _ => false
+          if !same then out := out.set! j (toKind kc (← guardCount cn kn false cnt))
+      | _, _, _ => pure ()
+    return out.toList
 
 /-- An expression (§6.5), before lvalue conversion. -/
 def elabExpr : Nat → Ast.Expr → E EV
@@ -529,9 +617,16 @@ def elabExpr : Nat → Ast.Expr → E EV
       -- for the safe profile, the index of an array is checked; also where
       -- the subscript is the operand of `&` (§6.5.3.2p3), because a pointer
       -- of the profile points to an object
-      let i ← (match a0.t with
-        | .array _ len => do if (← get).guard then guardIndex len i else pure i
-        | _ => pure i)
+      let i ← (match a0.t, a.e with
+        | .array _ len, _ => do if (← get).guard then guardIndex len i else pure i
+        -- a parameter declared with `__counted_by`: the index is checked
+        -- against the parameter that says how many elements there are
+        | .pointer .., .load _ (.var p) => do
+          let s ← get
+          match s.counts.lookup p with
+          | some (cn, kn) => if s.guard then guardCount cn kn true i else pure i
+          | none => pure i
+        | _, _ => pure i)
       derefEV (← addEV a i)
     | .call f args =>
       let f ← rval (← elabExpr n f)
@@ -544,7 +639,16 @@ def elabExpr : Nat → Ast.Expr → E EV
         let none := ps.isEmpty && variadic
         if args.length < ps.length then
           err "a call with the wrong number of arguments (C17 6.5.2.2p2)"
-        let named ← elabArgs n (args.take ps.length) ps 1
+        -- the parameters of the function that are declared with
+        -- `__counted_by`, if the call names it
+        let counts ← (match f.e with
+          | .funcAddr c => do
+            let s ← get
+            pure (((s.funIdx c).map fun i => s.funSigs[i]!.counts).getD [])
+          | _ => pure [] : E (List (Nat × Nat)))
+        let named ← (if (← get).guard && !counts.isEmpty && !variadic then
+            elabCounted n args ps counts
+          else elabArgs n (args.take ps.length) ps 1)
         -- the arguments after the named ones get the default argument
         -- promotions (§6.5.2.2p7)
         let mut extra : List (CType × Expr) := []

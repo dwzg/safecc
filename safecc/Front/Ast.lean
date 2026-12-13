@@ -352,10 +352,31 @@ def Param.ident? : Param → Option String
 def identList? (ps : List Param) : Option (List String) :=
   if ps.isEmpty then none else ps.mapM Param.ident?
 
+/-- How the qualifier `__counted_by ( n )` stands among the qualifiers of
+a `*`, which are keywords otherwise: the keyword, a space, which no
+keyword has, and the identifier. -/
+def countedQual (n : String) : String := "__counted_by " ++ n
+
+/-- The identifier of the qualifier `__counted_by ( n )`
+(`countedQual`). -/
+def countedBy? (q : String) : Option String :=
+  if q.startsWith "__counted_by " then some (String.ofList (q.toList.drop "__counted_by ".length))
+  else none
+
+/-- The parameter that says how many elements the pointer of these
+qualifiers points to, if they say so. -/
+def countOf (qs : List String) : Option String := qs.findSome? countedBy?
+
+/-- `type-qualifier` (§6.7.3): a keyword, or `__counted_by ( n )`. -/
+def qualTree (q : String) : Tree :=
+  match countedBy? q with
+  | some n => .node .typeQualifier [kw "__counted_by", pt "(", idt n, pt ")"]
+  | none => .node .typeQualifier [kw q]
+
 /-- `type-qualifier-list` (§6.7.6), if there are qualifiers. -/
 def qualList (qs : List String) : List Tree :=
   if qs.isEmpty then []
-  else [leftList .typeQualifierList [] (single (qs.map fun q => .node .typeQualifier [kw q]))]
+  else [leftList .typeQualifierList [] (single (qs.map qualTree))]
 
 /-- What stands before the size in an array declarator (§6.7.6.2p1):
 type qualifiers, with `static` before or after them where the parser

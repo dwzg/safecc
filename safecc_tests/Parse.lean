@@ -311,6 +311,16 @@ def usedBy (x : NT) : List NT :=
 #guard !ok "void f(void) { void g(void) { } }"   -- no nested function definitions
 #guard !ok "void f(void) { return 1 }"
 
+-- `__counted_by ( identifier )` among the qualifiers of a `*`
+#guard ok "int f(int *__counted_by(n) p, int n);"
+#guard ok "int f(const int *const __counted_by(n) restrict p, unsigned n) { return p[0]; }"
+#guard ok "int f(int *__counted_by(n), int n);"
+#guard !ok "int f(int *__counted_by(n + 1) p, int n);"
+#guard !ok "int f(int *__counted_by p, int n);"
+#guard !ok "int f(int *__counted_by() p, int n);"
+#guard !ok "int f(int __counted_by(n) p, int n);"
+#guard !ok "int __counted_by;"
+
 /-! ## Soundness -/
 
 open Ast in

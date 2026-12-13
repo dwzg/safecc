@@ -148,7 +148,10 @@ def stmt (n : Nat) (s : Stmt) : String :=
 
 def funHeader (f : FunDef) : String :=
   let ps := if f.params.isEmpty then "void"
-    else ", ".intercalate (f.params.map fun (x, t) => declare t x)
+    else ", ".intercalate (f.params.map fun (x, t) =>
+      match f.counts.lookup x with
+      | some n => declare t x ++ s!" /* __counted_by({n}) */"
+      | none => declare t x)
   declare f.ret s!"{f.name}({ps})"
 
 /-- A designated initialiser for a global, if it can be expressed. -/

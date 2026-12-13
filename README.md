@@ -69,7 +69,11 @@ repository has:
   objects (`T *p`, `const T *p`: the address of an assigned object, of a
   member or of an element is passed), and structures assigned, passed
   and returned as values, which brings the 64-bit integers of RV32 into
-  the profile; without other pointers or `goto`.
+  the profile, and counted pointers (`T *__counted_by(n) p`, from
+  `<safecc.h>`: a parameter that points to the first of `n` elements,
+  whose subscripts are checked against `n`, and whose callers pass an
+  array or another counted pointer with a count that is checked where
+  it is not known); without other pointers or `goto`.
   A program the check accepts
   fails in the checked semantics
   only by running out of memory (`safecc.Safe.checked_fault`), so the

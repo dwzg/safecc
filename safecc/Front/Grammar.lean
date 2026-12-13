@@ -277,7 +277,13 @@ def rules : NT → List (List RhsItem)
   -- §6.7.2.4
   | .atomicTypeSpecifier => [[K "_Atomic", P "(", N .typeName, P ")"]]
   -- §6.7.3
-  | .typeQualifier => oneOfK ["const", "restrict", "volatile", "_Atomic"]
+  -- `__counted_by ( identifier )` is safecc's: it says of a parameter of
+  -- pointer type that it points to as many elements as the parameter
+  -- named (an extension, §J.5; the spelling is that of clang's
+  -- `-fbounds-safety`)
+  | .typeQualifier =>
+    oneOfK ["const", "restrict", "volatile", "_Atomic"] ++
+      [[K "__counted_by", P "(", T .ident, P ")"]]
   -- §6.7.4
   | .functionSpecifier => oneOfK ["inline", "_Noreturn"]
   -- §6.7.5

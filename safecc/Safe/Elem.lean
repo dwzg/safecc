@@ -17,6 +17,12 @@ stored as a whole (§6.3.2.1p2, §6.5.16.1p2): the value read from a
 structure whose integer objects are all assigned is a value of its type
 (`loadVal_agg`), and a store of such a value leaves the integer objects
 outside the structure as they were (`storeVal_agg`, `Sub.leaf_cases`).
+The last section is about counted pointers: an index checked against a
+count has a value only from 0 to below the count (`cguard_inv`), the
+count is read as the value the call gave it (`count_load`), an argument
+for a count is within the bound the check found for it (`cbound_le`,
+`Bound.le`), and the pointer to an element of a counted pointer is formed
+(`ptrAddVal_elem`, §6.5.6p8).
 -/
 
 namespace safecc.Safe
@@ -635,6 +641,25 @@ theorem holdsG_sub_aligned {dm : DataModel} {tenv : TypeEnv} {m : Mem} {T U : CT
     Nat.dvd_trans (Nat.dvd_of_mod_eq_zero hA) (Nat.dvd_of_mod_eq_zero hal)
   exact Nat.mod_eq_zero_of_dvd (Nat.dvd_add h1 (Nat.dvd_of_mod_eq_zero ho))
 
+/-- A subobject of an object of the profile has a type of the profile. -/
+theorem holdsG_sub_wf {dm : DataModel} {tenv : TypeEnv} {m : Mem} {T U : CType}
+    {b : Nat → Bool} {ro : Bool} {id : AllocId} {p : Pointer} {o : Nat}
+    (h : HoldsG dm tenv m T b ro id p) (hs : Sub dm tenv T o U) : Wf dm tenv U := by
+  have hw := h.wf
+  obtain ⟨a, S, A, -, -, -, -, -, -, hS, -⟩ := h
+  exact (hs.bounds hw hS).1
+
+theorem Pointee.wf {dm : DataModel} {tenv : TypeEnv} {Θ : Typing} {n : Nat} {m : Mem}
+    {U : CType} {c : Bool} {q : Pointer} (h : Pointee dm tenv Θ n m U c q) : Wf dm tenv U := by
+  obtain ⟨idt, base, o, -, -, hs, hh⟩ := h
+  exact holdsG_sub_wf hh hs
+
+/-- The element type of an array type of the profile has a size. -/
+theorem Wf.elem_size {dm : DataModel} {tenv : TypeEnv} {t : CType} {n : Nat}
+    (h : Wf dm tenv (.array t n)) : ∃ s a, sizeAlign dm tenv t = some (s, a) := by
+  cases h with
+  | arr _ hs _ _ => exact ⟨_, _, hs⟩
+
 /-- A pointer to an object of the profile is aligned for the object's
 type (§6.2.8p1). -/
 theorem Pointee.aligned {dm : DataModel} {tenv : TypeEnv} {Θ : Typing} {n : Nat} {m : Mem}
@@ -834,6 +859,442 @@ theorem assignVal_agg (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m : Mem} {T : CType} 
       Upd id m m' ∧ Pres ctx.dm ctx.tenv T id m m' := by
   obtain ⟨m', hst, hh, hu, hpr, hld⟩ := storeVal_agg hpos h hs hv
   exact ⟨m', by unfold assignVal; rw [Act_bind_apply, hst]; exact hld, hh, hu, hpr⟩
+
+end
+
+/-! ## Counted pointers -/
+
+/-- What the check knows of an argument for a count (`Bound`) holds of the
+value `K`, under the counts of the running function (`Typing.cnt`). -/
+def Bound.le (Θ : Typing) : Bound → Int → Prop
+  | .any, _ => True
+  | .lit n, K => K ≤ n
+  | .cnt c _, K => K ≤ Θ.cnt c
+
+/-- A bound by a count holds in a scope (`Scope.boundOk`) where the name
+is a count of that type. -/
+theorem boundOk_cnt {Γ : Scope} {c : Ident} {k : IntKind} (h : Γ.boundOk (.cnt c k) = true) :
+    ∃ w, Γ.find c = some w ∧ w.frozen = true ∧ w.kind = k := by
+  simp only [Scope.boundOk] at h
+  split at h
+  · rename_i w hw
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    exact ⟨w, hw, h.1, h.2⟩
+  · cases h
+
+section
+
+variable {ctx : Ctx Stmt}
+
+/-- Subtraction in a signed type that has a value: the difference, which
+the type represents (§6.5p5). -/
+theorem arith_sub_signed {dm : DataModel} {k : IntKind} {a b r : Int}
+    (hsg : dm.isSigned k = true) (h : dm.arith .sub k a b = .ok r) :
+    r = a - b ∧ dm.inRange k (a - b) := by
+  simp only [DataModel.arith, DataModel.wrapOrOverflow, hsg, ↓reduceIte] at h
+  split at h
+  · rename_i hin
+    cases h
+    exact ⟨rfl, of_decide_eq_true hin⟩
+  · cases h
+
+/-- Addition in a signed type that has a value: the sum, which the type
+represents (§6.5p5). -/
+theorem arith_add_signed {dm : DataModel} {k : IntKind} {a b r : Int}
+    (hsg : dm.isSigned k = true) (h : dm.arith .add k a b = .ok r) :
+    r = a + b ∧ dm.inRange k (a + b) := by
+  simp only [DataModel.arith, DataModel.wrapOrOverflow, hsg, ↓reduceIte] at h
+  split at h
+  · rename_i hin
+    cases h
+    exact ⟨rfl, of_decide_eq_true hin⟩
+  · cases h
+
+/-- A shift to the left by no bits in a signed type that has a value: the
+operand, which is not negative (§6.5.7p4). -/
+theorem arith_shl0_signed {dm : DataModel} {k : IntKind} {a r : Int}
+    (hsg : dm.isSigned k = true) (h : dm.arith .shl k a 0 = .ok r) : r = a ∧ 0 ≤ a := by
+  simp only [DataModel.arith, hsg, ↓reduceIte, Int.toNat_zero, Int.pow_zero, Int.mul_one] at h
+  split at h
+  · cases h
+  · split at h
+    · rename_i hs
+      cases h
+      exact ⟨rfl, hs.1⟩
+    · cases h
+
+theorem evalRv_const_mem {env : Env} {fuel : Nat} {k : IntKind} {c : Int} {m m' : Mem} {v : Value}
+    (h : evalRv ctx env fuel (.intConst k c) m = .ok (v, m')) : m' = m := by
+  cases fuel with
+  | zero => cases h
+  | succ f =>
+    have h := act_ok (x := constVal ctx k c) h
+    unfold constVal at h
+    split at h
+    · cases h; rfl
+    · cases h
+
+/-- Reading an integer object gives an integer and leaves the memory as
+it is (§6.3.2.1p2). -/
+theorem loadVal_int_inv {k : IntKind} {p : Pointer} {m m' : Mem} {v : Value}
+    (h : loadVal ctx (.int k) p m = .ok (v, m')) : (∃ x, v = .int k x) ∧ m' = m := by
+  unfold loadVal at h
+  obtain ⟨⟨s, a⟩, m1, h1, h2⟩ := Act_bind_ok h
+  have e1 : m1 = m := by
+    unfold sizeAlignOf at h1
+    cases hs : sizeAlign ctx.dm ctx.tenv (.int k) with
+    | none => rw [hs] at h1; cases h1
+    | some p => rw [hs] at h1; cases h1; rfl
+  subst e1
+  obtain ⟨mm, m2, hget, h3⟩ := Act_bind_ok h2
+  have e2 : mm = m1 ∧ m2 = m1 := by cases hget; exact ⟨rfl, rfl⟩
+  obtain ⟨rfl, rfl⟩ := e2
+  obtain ⟨bs, m3, h4, h5⟩ := Act_bind_ok h3
+  obtain ⟨-, rfl⟩ := liftUB_inv h4
+  obtain ⟨x, m4, h6, h7⟩ := Act_bind_ok h5
+  obtain ⟨-, rfl⟩ := liftUB_inv h6
+  cases h7
+  exact ⟨⟨x, rfl⟩, rfl⟩
+
+/-- The value of an integer object named in the scope (§6.5.1p2,
+§6.3.2.1p2): what is read from where the name is, in a memory the read
+leaves as it is. -/
+theorem evalRv_loadVar_inv {env : Env} {fuel : Nat} {k : IntKind} {c : Ident} {m m' : Mem}
+    {v : Value} (h : evalRv ctx env fuel (.load (.int k) (.var c)) m = .ok (v, m')) :
+    ∃ pc K, lookupVar ctx env c m = .ok (pc, m) ∧
+      loadVal ctx (.int k) pc m = .ok (.int k K, m) ∧ v = .int k K ∧ m' = m := by
+  cases fuel with
+  | zero => cases h
+  | succ f =>
+    have h0 : (evalLv ctx env f (.var c) >>= fun p => act (loadVal ctx (.int k) p)) m =
+        .ok (v, m') := h
+    obtain ⟨pc, m1, h1, h2⟩ := M_bind_ok h0
+    cases f with
+    | zero => cases h1
+    | succ f' =>
+      have h1' := act_ok (x := lookupVar ctx env c) h1
+      have e : m1 = m := by
+        unfold lookupVar at h1'
+        cases hs : (env.lookup c <|> ctx.globals.lookup c) with
+        | none => rw [hs] at h1'; cases h1'
+        | some p => rw [hs] at h1'; cases h1'; rfl
+      subst e
+      have h2' := act_ok h2
+      obtain ⟨⟨K, rfl⟩, rfl⟩ := loadVal_int_inv h2'
+      exact ⟨pc, K, h1', h2', rfl, rfl⟩
+
+theorem evalRv_cast_inv {env : Env} {fuel : Nat} {t t' : CType} {e : Expr} {m m' : Mem}
+    {v : Value} (h : evalRv ctx env fuel (.cast t t' e) m = .ok (v, m')) :
+    ∃ f v1 m1, fuel = f + 1 ∧ evalRv ctx env f e m = .ok (v1, m1) ∧
+      castVal ctx t' v1 m1 = .ok (v, m') := by
+  cases fuel with
+  | zero => cases h
+  | succ f =>
+    have h0 : (evalRv ctx env f e >>= fun v => act (castVal ctx t' v)) m = .ok (v, m') := h
+    obtain ⟨v1, m1, h1, h2⟩ := M_bind_ok h0
+    exact ⟨f, v1, m1, rfl, h1, act_ok h2⟩
+
+/-- A count as the check reads it (`cntRead`): the value of the parameter,
+converted where the expression converts it, in a memory the read leaves
+as it is. -/
+theorem cntRead_inv {env : Env} {k : IntKind} {e : Expr} {c : Ident} {kc : IntKind} {cast : Bool}
+    (hr : cntRead ctx.dm k e = some (c, kc, cast)) {fuel : Nat} {m m' : Mem} {v : Value}
+    (h : evalRv ctx env fuel e m = .ok (v, m')) :
+    m' = m ∧ ∃ pc K, lookupVar ctx env c m = .ok (pc, m) ∧
+      loadVal ctx (.int kc) pc m = .ok (.int kc K, m) ∧
+      (cast = true → ctx.dm.minValue k ≤ ctx.dm.minValue kc) ∧
+      v = .int k (if cast = true then ctx.dm.convert k K else K) := by
+  unfold cntRead at hr
+  split at hr
+  · rename_i kc' c'
+    split at hr
+    · rename_i hk
+      cases hr
+      subst hk
+      obtain ⟨pc, K, hl, hv, rfl, rfl⟩ := evalRv_loadVar_inv h
+      exact ⟨rfl, pc, K, hl, hv, fun h => (by cases h), rfl⟩
+    · cases hr
+  · rename_i kc0 k' kc' c'
+    split at hr
+    · rename_i hcond
+      obtain ⟨rfl, rfl, hmin⟩ := hcond
+      cases hr
+      obtain ⟨f, v1, m1, rfl, h1, h2⟩ := evalRv_cast_inv h
+      obtain ⟨pc, K, hl, hv, rfl, rfl⟩ := evalRv_loadVar_inv h1
+      cases (castVal_int (ctx := ctx) _ _ _ _).symm.trans h2
+      exact ⟨rfl, pc, K, hl, hv, fun _ => hmin, rfl⟩
+    · cases hr
+  · cases hr
+
+/-- What a value is checked against (`cntTop`): the largest value of the
+type less the count, or less one less than the count, in a memory the
+evaluation leaves as it is. -/
+theorem cntTop_inv {env : Env} {k : IntKind} {t : Expr} {c : Ident} {kc : IntKind}
+    {cast strict : Bool} (ht : cntTop ctx.dm k t = some ((c, kc, cast), strict))
+    (hsg : ctx.dm.isSigned k = true) {fuel : Nat} {m m' : Mem} {v : Value}
+    (h : evalRv ctx env fuel t m = .ok (v, m')) :
+    m' = m ∧ ∃ pc K, lookupVar ctx env c m = .ok (pc, m) ∧
+      loadVal ctx (.int kc) pc m = .ok (.int kc K, m) ∧
+      (cast = true → ctx.dm.minValue k ≤ ctx.dm.minValue kc) ∧
+      v = .int k (ctx.dm.maxValue k - ((if cast = true then ctx.dm.convert k K else K) -
+        (if strict = true then 1 else 0))) := by
+  unfold cntTop at ht
+  split at ht
+  · rename_i k1 k2 mx r
+    split at ht
+    · rename_i hcond
+      obtain ⟨rfl, rfl, rfl⟩ := hcond
+      obtain ⟨f, a, m1, kb, b, r0, rfl, h1, h2, hr, rfl⟩ := evalRv_binop_inv h
+      cases evalRv_const_inv h1
+      cases evalRv_const_mem h1
+      split at ht
+      · rename_i k3 r' k4 one
+        split at ht
+        · rename_i hcond
+          obtain ⟨rfl, rfl, rfl⟩ := hcond
+          obtain ⟨p, hp, e⟩ := Option.map_eq_some_iff.1 ht
+          cases e
+          obtain ⟨f, a2, m2, kb2, b2, r2, rfl, h3, h4, hr2, e⟩ := evalRv_binop_inv h2
+          cases e
+          cases evalRv_const_inv h4
+          cases evalRv_const_mem h4
+          obtain ⟨rfl, pc, K, hl, hv, hmin, e⟩ := cntRead_inv hp h3
+          cases e
+          refine ⟨rfl, pc, K, hl, hv, hmin, ?_⟩
+          obtain ⟨rfl, -⟩ := arith_sub_signed hsg hr2
+          obtain ⟨rfl, -⟩ := arith_sub_signed hsg hr
+          rfl
+        · cases ht
+      · obtain ⟨p, hp, e⟩ := Option.map_eq_some_iff.1 ht
+        cases e
+        obtain ⟨rfl, pc, K, hl, hv, hmin, e⟩ := cntRead_inv hp h2
+        cases e
+        refine ⟨rfl, pc, K, hl, hv, hmin, ?_⟩
+        obtain ⟨rfl, -⟩ := arith_sub_signed hsg hr
+        simp
+    · cases ht
+  · cases ht
+
+/-- A value checked against a count that is a parameter (`cguard`): if
+the expression has a value, the value is not negative, and it is less
+than the count, or not greater than it. The shift is undefined for a
+negative operand (§6.5.7p4), and the addition where the sum exceeds the
+largest value of the type (§6.5p5). -/
+theorem cguard_inv (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {env : Env} {g : Expr} {c : Ident}
+    {kc : IntKind} {strict : Bool} (hg : cguard ctx.dm g = some (c, kc, strict)) {fuel : Nat}
+    {m m' : Mem} {v : Value} (h : evalRv ctx env fuel g m = .ok (v, m')) :
+    ∃ k x, v = .int k x ∧ 0 ≤ x ∧ ∀ pc K, lookupVar ctx env c m' = .ok (pc, m') →
+      loadVal ctx (.int kc) pc m' = .ok (.int kc K, m') → ctx.dm.inRange kc K →
+      x + (if strict = true then 1 else 0) ≤ K := by
+  unfold cguard at hg
+  split at hg
+  · rename_i k k1 k2 ei kz z t t'
+    split at hg
+    · rename_i hcond
+      obtain ⟨rfl, rfl, hsg, rfl⟩ := hcond
+      split at hg
+      · rename_i r r' ht ht'
+        split at hg
+        · rename_i hrr
+          subst hrr
+          obtain ⟨⟨c0, kc0, cast⟩, st⟩ := r
+          cases hg
+          obtain ⟨f, a, m1, kb, b, r, rfl, h1, h2, hr, rfl⟩ := evalRv_binop_inv h
+          obtain ⟨f, a1, m2, kb1, b1, r1, rfl, h3, h4, hr1, ha⟩ := evalRv_binop_inv h1
+          obtain ⟨f, a2, m3, kb2, b2, r2, rfl, h5, h6, hr2, ha1⟩ := evalRv_binop_inv h3
+          cases ha
+          cases ha1
+          cases evalRv_const_inv h6
+          obtain ⟨rfl, pc1, K1, hl1, hv1, hmin1, e1⟩ := cntTop_inv ht hsg h4
+          obtain ⟨rfl, pc2, K2, hl2, hv2, hmin2, e2⟩ := cntTop_inv ht' hsg h2
+          cases e1
+          cases e2
+          cases hl1.symm.trans hl2
+          cases hv1.symm.trans hv2
+          have hN : ctx.dm.inRange kc0 K1 →
+              (if cast = true then ctx.dm.convert k2 K1 else K1) ≤ K1 := by
+            intro hrange
+            split
+            · rename_i hc
+              exact convert_le _ _ _ (width_pos (hpos k2))
+                (Int.le_trans (hmin1 hc) hrange.1)
+            · exact Int.le_refl _
+          generalize (if cast = true then ctx.dm.convert k2 K1 else K1) = N at *
+          generalize (if st = true then (1 : Int) else 0) = s at *
+          obtain ⟨rfl, hs0⟩ := arith_shl0_signed hsg hr2
+          obtain ⟨rfl, hin⟩ := arith_add_signed hsg hr1
+          obtain ⟨rfl, -⟩ := arith_sub_signed hsg hr
+          unfold DataModel.inRange at hin
+          refine ⟨_, _, rfl, by omega, fun pc K hl hv hrange => ?_⟩
+          cases hl1.symm.trans hl
+          cases hv1.symm.trans hv
+          have := hN hrange
+          omega
+        · cases hg
+      · cases hg
+    · cases hg
+  · cases hg
+
+end
+
+section
+
+variable {ctx : Ctx Stmt} {Θ : Typing} {n : Nat}
+
+/-- A count of the running function: reading the parameter gives the
+value the call gave it (`Typing.cnt`), a value of its type. -/
+theorem count_load (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m : Mem} {Γ : Scope} {env : Env}
+    {c : Ident} {w : Var} (hv : Vars ctx.dm ctx.tenv Θ n m Γ (env ++ ctx.globals))
+    (hf : Γ.find c = some w) (hfz : w.frozen = true) :
+    ∃ pc, lookupVar ctx env c m = .ok (pc, m) ∧
+      loadVal ctx (.int w.kind) pc m = .ok (.int w.kind (Θ.cnt c), m) ∧
+      ctx.dm.inRange w.kind (Θ.cnt c) := by
+  obtain ⟨id, p, h1, h2, -⟩ := hv.find hf
+  have hagg := Var.frozen_agg hfz
+  have hnp : ∀ q U, w.agg ≠ some (.pointer q U) := by
+    rw [hagg]
+    intro q U h
+    cases h
+  obtain ⟨⟨-, hh⟩, hx⟩ := (Slot.obj_iffx hnp).1 h2
+  obtain ⟨a, ha, hd⟩ := hx.1 hfz
+  have hname : w.name = c := by
+    have := List.find?_some hf
+    simpa using this
+  rw [hname] at hd
+  have hty : w.ty = .int w.kind := by simp only [Var.ty, hagg]
+  rw [hty] at hh
+  exact ⟨p, lookupVar_ok h1 m, loadVal_dec hh.toHoldsR ha hd,
+    decodeInt_inRange (width_pos (hpos w.kind)) hd⟩
+
+/-- The bound of a checked value (`gbound`) holds of the value the
+expression has, which is not negative, in a scope where the bound means
+something (`Scope.boundOk`). -/
+theorem gbound_le (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m m' : Mem} {env : Env}
+    {g : Expr} {fuel : Nat} {v : Value} (h : evalRv ctx env fuel g m = .ok (v, m')) :
+    gbound ctx.dm g = .any ∨ ∃ k x, v = .int k x ∧ 0 ≤ x ∧
+      ∀ {Γ : Scope}, Vars ctx.dm ctx.tenv Θ n m' Γ (env ++ ctx.globals) →
+        Γ.boundOk (gbound ctx.dm g) = true → (gbound ctx.dm g).le Θ x := by
+  unfold gbound
+  split
+  · rename_i ub hub
+    obtain ⟨k, x, rfl, h0, hx⟩ := guard_bound hub h
+    exact .inr ⟨k, x, rfl, h0, fun _ _ => hx⟩
+  · split
+    · rename_i c kc hcg
+      obtain ⟨k, x, rfl, h0, hx⟩ := cguard_inv hpos hcg h
+      refine .inr ⟨k, x, rfl, h0, fun {Γ} hv hok => ?_⟩
+      obtain ⟨w, hw, hfz, rfl⟩ := boundOk_cnt hok
+      obtain ⟨pc, hl, hld, hin⟩ := count_load hpos hv hw hfz
+      have := hx pc _ hl hld hin
+      simpa [Bound.le] using this
+    · exact .inl rfl
+
+/-- The bound of an argument for a count of the type `kp` (`cbound`)
+holds of the value the parameter gets: the argument converted to the
+type of the parameter (§6.5.2.2p7, §6.3.1.3). -/
+theorem cbound_le (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m m' : Mem} {Γ : Scope} {env : Env}
+    {e : Expr} {kp : IntKind} {fuel : Nat} {k : IntKind} {y : Int}
+    (hv : Vars ctx.dm ctx.tenv Θ n m' Γ (env ++ ctx.globals))
+    (hok : Γ.boundOk (cbound ctx.dm kp e) = true)
+    (h : evalRv ctx env fuel e m = .ok (.int k y, m')) :
+    (cbound ctx.dm kp e).le Θ (ctx.dm.convert kp y) := by
+  have hg : ∀ {g : Expr} {f : Nat} {m0 m1 : Mem} {v : Value} {x : Int},
+      Γ.boundOk (gbound ctx.dm g) = true → evalRv ctx env f g m0 = .ok (v, m1) →
+      (∀ k x', v = .int k x' → m1 = m' ∧ ctx.dm.convert kp x' = ctx.dm.convert kp x) →
+      (gbound ctx.dm g).le Θ (ctx.dm.convert kp x) := by
+    intro g f m0 m1 v x hok hev hval
+    rcases gbound_le (Θ := Θ) (n := n) hpos hev with ha | ⟨k', x', rfl, h0, hx⟩
+    · rw [ha]
+      exact True.intro
+    · obtain ⟨rfl, e⟩ := hval _ _ rfl
+      rw [← e]
+      have hx := hx hv hok
+      have hle : ctx.dm.convert kp x' ≤ x' :=
+        convert_le _ _ _ (width_pos (hpos kp))
+          (Int.le_trans (minValue_nonpos ctx.dm kp) h0)
+      generalize gbound ctx.dm g = b at hx ⊢
+      cases b with
+      | any => exact True.intro
+      | lit ub => exact Int.le_trans hle hx
+      | cnt c kc => exact Int.le_trans hle hx
+  unfold cbound at hok ⊢
+  split at hok
+  · rename_i k0 c
+    split at hok
+    · rename_i hk
+      subst hk
+      simp only [↓reduceIte]
+      obtain ⟨pc, K, hl, hld, e, rfl⟩ := evalRv_loadVar_inv h
+      cases e
+      obtain ⟨w, hw, hfz, rfl⟩ := boundOk_cnt hok
+      obtain ⟨pc', hl', hld', hin⟩ := count_load hpos hv hw hfz
+      cases hl.symm.trans hl'
+      cases hld.symm.trans hld'
+      show ctx.dm.convert w.kind (Θ.cnt c) ≤ Θ.cnt c
+      rw [ctx.dm.convert_of_inRange _ _ (width_pos (hpos w.kind)) hin]
+      exact Int.le_refl _
+    · rename_i hk
+      simp only [hk, ↓reduceIte]
+      exact True.intro
+  · rename_i t0 k2 g
+    split at hok
+    · rename_i hk
+      subst hk
+      simp only [↓reduceIte]
+      obtain ⟨f, v1, m1, rfl, h1, h2⟩ := evalRv_cast_inv h
+      refine hg hok h1 fun k' x' e => ?_
+      subst e
+      cases (castVal_int (ctx := ctx) _ _ _ _).symm.trans h2
+      exact ⟨rfl, (convert_idem _ _ _ (width_pos (hpos k))).symm⟩
+    · rename_i hk
+      simp only [hk, ↓reduceIte]
+      exact True.intro
+  · exact hg hok h fun k' x' e => by cases e; exact ⟨rfl, rfl⟩
+
+end
+
+section
+
+variable {B : Type} {ctx : Ctx B}
+
+/-- The pointer to element `i` of what a pointer declared with
+`__counted_by` points to, where that element and the first are objects
+of one allocation (`Pointee`): the sum is formed (§6.5.6p8). -/
+theorem ptrAddVal_elem {Θ : Typing} {n : Nat} {m : Mem} {U : CType} {c : Bool} {qv : Pointer}
+    {s al i : Nat} (h0 : Pointee ctx.dm ctx.tenv Θ n m U c ⟨qv.prov, qv.addr + 0 * s⟩)
+    (hi : Pointee ctx.dm ctx.tenv Θ n m U c ⟨qv.prov, qv.addr + i * s⟩)
+    (hsz : sizeAlign ctx.dm ctx.tenv U = some (s, al)) (k' : IntKind) :
+    ptrAddVal ctx U qv (.int k' (i : Int)) m = .ok (.ptr ⟨qv.prov, qv.addr + i * s⟩, m) := by
+  obtain ⟨id0, base0, o0, -, e0, hs0, hh0⟩ := h0
+  obtain ⟨id1, base1, o1, -, e1, hs1, hh1⟩ := hi
+  obtain ⟨prov, addr⟩ := qv
+  simp only [Nat.zero_mul, Nat.add_zero, Pointer.mk.injEq] at e0 e1
+  obtain ⟨rfl, rfl⟩ := e0
+  obtain ⟨e1p, e1a⟩ := e1
+  cases e1p
+  have hw0 := hh0.wf
+  obtain ⟨a, S, A, ha, ep, hl, hk, -, -, hS, hsize, -, -, -, -⟩ := hh0
+  cases ep
+  obtain ⟨a', S', A', ha', ep', -⟩ := hh1
+  rw [ha] at ha'
+  cases ha'
+  cases ep'
+  obtain ⟨-, s0, a0, -, hle0, -, -⟩ := hs0.bounds hw0 hS
+  obtain ⟨-, s1, a1, -, hle1, -, -⟩ := hs1.bounds hw0 hS
+  have ho : m.objectOf ⟨.alloc id0, a.base + o0⟩ = .ok (id0, a) := by
+    simp [Mem.objectOf, ha, hl, hk]
+  have e : (((a.base + o0 : Nat) : Int) + (i : Int) * (s : Int)).toNat = a.base + o0 + i * s := by
+    rw [← Int.natCast_mul, ← Int.natCast_add, Int.toNat_natCast]
+  have h0' : ¬ (a.base + o0 < a.base ∨ a.base + a.size < a.base + o0) := by omega
+  have h1' : ¬ (((a.base + o0 : Nat) : Int) + (i : Int) * (s : Int) < a.base ∨
+      (a.base : Int) + a.size < ((a.base + o0 : Nat) : Int) + (i : Int) * (s : Int)) := by
+    rw [← Int.natCast_mul]
+    omega
+  have hp : m.ptrAdd ⟨.alloc id0, a.base + o0⟩ (i : Int) s =
+      .ok ⟨.alloc id0, a.base + o0 + i * s⟩ := by
+    simp only [Mem.ptrAdd, ho, bind, Except.bind, h0', h1', ↓reduceIte, e, pure, Except.pure]
+  simp [ptrAddVal, asInt, sizeAlignOf, hsz, hp, liftUB, bind, StateT.bind, Except.bind, get,
+    getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure]
 
 end
 

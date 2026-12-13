@@ -90,4 +90,12 @@ def rv32 := Target.rv32
 #guard pp rv64 "x _Pragma(\"once\"\n" = none
 #guard pp rv64 "#if 0\n#unknown\n#error no\n#endif\n" = some []
 
+-- `<safecc.h>`: `__counted_by` is a keyword of safecc, which says so with
+-- `__safecc__`; the header leaves it alone here
+#guard pp rv64 "__safecc__\n" = some ["1"]
+#guard pp rv32 "#include <safecc.h>\nint *__counted_by(n) p\n" =
+  some ["int", "*", "__counted_by", "(", "n", ")", "p"]
+#guard pp rv64 "#undef __safecc__\n#include <safecc.h>\nint *__counted_by(n) p\n" =
+  some ["int", "*", "p"]
+
 end PreprocessTests

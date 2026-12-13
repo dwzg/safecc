@@ -186,8 +186,18 @@ def floatH : String :=
      "#define FLT_TRUE_MIN 0x1p-149F", "#define DBL_TRUE_MIN 0x1p-1074",
      "#define LDBL_TRUE_MIN 0x1p-16494L"]
 
+/-- `<safecc.h>`: what safecc adds to the language. `__counted_by(n)` is
+a keyword of safecc; for another compiler the header makes it a macro
+that expands to nothing, so that a program with it is a program of the
+standard there (`include/safecc.h` has these lines as a file, for such a
+compiler). -/
+def safeccH : String :=
+  "\n".intercalate
+    ["#ifndef __safecc__", "#ifndef __counted_by", "#define __counted_by(n)", "#endif", "#endif", ""]
+
 /-- The built-in header of a name, for target `t`. -/
 def builtinHeader (t : Target) : String → Option String
+  | "safecc.h" => some safeccH
   | "limits.h" => some (limitsH t.dataModel)
   | "stdint.h" => some (stdintH t.dataModel)
   | "stddef.h" => some (stddefH t.dataModel)

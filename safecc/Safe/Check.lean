@@ -16,7 +16,8 @@ memory does not do (`safecc.Safe.memBound`).
 
 These are the first stages of the profile: programs of integer objects
 and of arrays and structures of them, with parameters that point to such
-objects, and with structures as values.
+objects or to the first of a number of them, and with structures as
+values.
 
 * **Objects** are the parameters, the automatic objects and the objects
   of static storage duration of integer type, and the automatic objects
@@ -48,6 +49,20 @@ objects, and with structures as values.
   assigned. A parameter that points to a const-qualified type
   (§6.7.3p6) may point to a `const` object; another one may not, and the
   check excludes the conversion that would let it (§6.3.2.3p2).
+* **Counted pointers.** A parameter declared with `__counted_by(n)`
+  (`FunDef.counts`, `Var.cnt`) points to the first of `n` elements,
+  where `n` is a parameter of an integer type that the function neither
+  assigns nor passes the address of (`Var.frozen`), so it is the count
+  of the call for as long as the function runs. A subscript of the
+  pointer (§6.5.2.1p2) names an element where its index is checked
+  against `n` (`cguard`): it has a value only if the value is from 0 to
+  below `n`. An argument for such a parameter is an array, for its first
+  element (§6.3.2.1p3, `decayPlace`), a counted pointer of the calling
+  function (`passPtr`), or the address of one object, and the argument
+  for its count has a bound (`cbound`, `argNeeds`) that the argument for
+  the pointer has the elements for (`Bound.fits`, `Bound.pass`,
+  `Bound.one`). A pointer of the profile points to an object whatever
+  its count is, so `*p` needs no check.
 * **Subobjects.** An integer object of an aggregate is named by a path
   from the aggregate's name (`chkLv`): a member of a structure
   (§6.5.2.3p3) or an element of an array (§6.5.2.1p2), one after the
@@ -95,7 +110,7 @@ objects, and with structures as values.
   offset the check does not know, from an aggregate that is assigned as a
   whole.
 * **Not in the profile yet:** pointers that are not parameters, pointer
-  arithmetic, null pointers, unions, floating types, `goto`, volatile
+  arithmetic other than the subscript of a counted pointer, null pointers, unions, floating types, `goto`, volatile
   objects, functions with a variable number of arguments.
 -/
 
@@ -139,7 +154,28 @@ structure Var where
   agg : Option CType := none
   ro : Bool := false
   done : List Nat := []
+  /-- The parameter says how many elements another parameter points to
+  (`__counted_by`). -/
+  fix : Bool := false
+  /-- The parameter of pointer type points to as many elements as the
+  parameter of this name says (`__counted_by`). -/
+  cnt : Option Ident := none
   deriving DecidableEq, Repr, Inhabited
+
+/-- What a scope says of an object besides its type, and what no path
+changes: whether the program may assign it, and what `__counted_by` says
+of it. -/
+def Var.rof (v : Var) : Bool × Bool × Option Ident := (v.ro, v.fix, v.cnt)
+
+/-- Why the program may not assign the object, for a message. -/
+def Var.roWhy (v : Var) : String :=
+  if v.fix then "says how many elements a parameter points to (__counted_by)" else "is const"
+
+/-- Whether the entry is a count: the parameter of an integer type that
+says how many elements a parameter declared with `__counted_by` points
+to. The function does not assign it and does not take its address, so it
+keeps the value the call gave it (§6.9.1p10). -/
+def Var.frozen (v : Var) : Bool := v.fix && v.ro && v.agg.isNone
 
 /-- Whether the integer object at offset `o` of the aggregate has been
 assigned on every path. -/
@@ -259,6 +295,95 @@ def constIndex : Expr → Option Nat
   | .intConst _ c => if 0 ≤ c then some c.toNat else none
   | _ => none
 
+/-- The parameter `c` of type `kc` as a count, read in the signed type
+`k`: `c` itself if that is its type (`false`), or `c` converted to it
+(`true`). The type has every negative value of the type of `c`, so the
+conversion makes the value no greater (§6.3.1.3). -/
+def cntRead (dm : DataModel) (k : IntKind) : Expr → Option (Ident × IntKind × Bool)
+  | .load (.int kc) (.var c) => if kc = k then some (c, kc, false) else none
+  | .cast (.int kc) (.int k') (.load (.int kc') (.var c)) =>
+    if k' = k ∧ kc' = kc ∧ dm.minValue k ≤ dm.minValue kc then some (c, kc, true) else none
+  | _ => none
+
+/-- What a value is checked against where the count is a parameter:
+`max - (c - 1)` for an index (`true`: it has to be less than the count
+`c`), `max - c` for a count that is passed on (`false`: it may be `c`),
+in the signed type `k` with the largest value `max`. With the count as
+`cntRead` has it. -/
+def cntTop (dm : DataModel) (k : IntKind) : Expr → Option ((Ident × IntKind × Bool) × Bool)
+  | .binop .sub k1 (.intConst k2 mx) r =>
+    if k1 = k ∧ k2 = k ∧ mx = dm.maxValue k then
+      match r with
+      | .binop .sub k3 r' (.intConst k4 one) =>
+        if k3 = k ∧ k4 = k ∧ one = 1 then (cntRead dm k r').map fun p => (p, true)
+        else none
+      | r => (cntRead dm k r).map fun p => (p, false)
+    else none
+  | _ => none
+
+/-- A value checked against a count that is a parameter (`__counted_by`).
+The elaborator writes it `((i << 0) + t) - t` in a signed type, with `t`
+as `cntTop` has it (`Front.Elab.guardCount`). The shift is undefined for
+a negative `i` (§6.5.7p4), the addition where `i` is not less than the
+count, or is greater than it (§6.5p5), and `t` itself where the count is
+too small for it; the checked semantics ends the program there, and
+otherwise the value is `i`. The result is the parameter, its type, and
+whether the value is less than the count (or may be equal to it). -/
+def cguard (dm : DataModel) : Expr → Option (Ident × IntKind × Bool)
+  | .binop .sub k (.binop .add k1 (.binop .shl k2 _ (.intConst _ z)) t) t' =>
+    if k1 = k ∧ k2 = k ∧ dm.isSigned k = true ∧ z = 0 then
+      match cntTop dm k t, cntTop dm k t' with
+      | some r, some r' => if r = r' then some (r.1.1, r.1.2.1, r.2) else none
+      | _, _ => none
+    else none
+  | _ => none
+
+/-- What the check knows of the value of an argument for a count: nothing;
+that it is not greater than a number; or that it is not greater than the
+count the parameter `c` of type `k` of the calling function is. -/
+inductive Bound where
+  | any
+  | lit (n : Int)
+  | cnt (c : Ident) (k : IntKind)
+  deriving DecidableEq, Repr, Inhabited
+
+/-- The bound of a checked value: of a checked index (`guardBound`), which
+a constant is too, or of a value checked against a count (`cguard`). -/
+def gbound (dm : DataModel) (g : Expr) : Bound :=
+  match guardBound dm g with
+  | some ub => .lit ub
+  | none =>
+    match cguard dm g with
+    | some (c, kc, false) => .cnt c kc
+    | _ => .any
+
+/-- Whether a bound holds in the scope: the parameter it names is a count
+of that type there (`Var.frozen`). -/
+def Scope.boundOk (Γ : Scope) : Bound → Bool
+  | .cnt c k =>
+    match Γ.find c with
+    | some w => w.frozen && decide (w.kind = k)
+    | none => false
+  | _ => true
+
+/-- The bound of an argument for a count of the type `kp` (`Bound`), that
+is, of the value the parameter gets (§6.5.2.2p7): a count of the calling
+function of that type, passed on as it is; or a checked value, which a
+constant that is not negative is too, also converted to the type of the
+parameter. The conversion makes a value that is not negative no greater
+(§6.3.1.3). -/
+def cbound (dm : DataModel) (kp : IntKind) : Expr → Bound
+  | .load (.int k) (.var c) => if k = kp then .cnt c k else .any
+  | .cast (.int _) (.int k2) g => if k2 = kp then gbound dm g else .any
+  | g => gbound dm g
+
+/-- Whether the argument `e` for a parameter of the type `kp` is as
+`__counted_by` asks (`need`): its bound is the one the check uses for the
+pointer it counts, and it holds in the scope (`Scope.boundOk`). -/
+def Scope.cntArg (Γ : Scope) (dm : DataModel) (kp : IntKind) (e : Expr) : Option Bound → Bool
+  | none => true
+  | some b => decide (cbound dm kp e = b) && Γ.boundOk b
+
 /-- The scope once an integer object of the aggregate named `a` has been
 assigned (`Var.mark`). -/
 def Scope.mark (dm : DataModel) (tenv : TypeEnv) : Scope → Ident → Option Nat → Scope
@@ -279,7 +404,7 @@ the same objects. -/
 def Scope.meet : Scope → Scope → Option Scope
   | [], [] => some []
   | v :: Γ, w :: Δ =>
-    if v.name = w.name ∧ v.kind = w.kind ∧ v.agg = w.agg ∧ v.ro = w.ro then
+    if v.name = w.name ∧ v.kind = w.kind ∧ v.agg = w.agg ∧ v.rof = w.rof then
       (Scope.meet Γ Δ).map fun M =>
         { v with init := v.init && w.init, done := v.done.filter fun i => w.done.contains i } :: M
     else none
@@ -290,7 +415,7 @@ is assigned in `Γ`: what holds of `Γ` holds of `Δ`. -/
 def Scope.le : Scope → Scope → Bool
   | [], [] => true
   | v :: Γ, w :: Δ =>
-    decide (v.name = w.name ∧ v.kind = w.kind ∧ v.agg = w.agg ∧ v.ro = w.ro) &&
+    decide (v.name = w.name ∧ v.kind = w.kind ∧ v.agg = w.agg ∧ v.rof = w.rof) &&
       (!v.init || w.init) && v.done.all (fun i => w.init || w.done.contains i) &&
       Scope.le Γ Δ
   | _, _ => false
@@ -394,11 +519,54 @@ def declVars (init : Bool) : List (Ident × CType) → Except String (List Var)
       .ok (vs ++ [v])
     | none => .error s!"object {x} of type {t} is not in the profile"
 
+/-- The parameter as `__counted_by` has it (`cs`: each pointer with its
+count): a parameter of pointer type that points to as many elements as
+another says; and a parameter of an integer type that says so, which the
+function does not assign. -/
+def Var.count (cs : List (Ident × Ident)) (v : Var) : Var :=
+  match v.agg with
+  | none => if cs.any (fun p => p.2 == v.name) then { v with fix := true, ro := true } else v
+  | some (.pointer _ _) => { v with cnt := cs.lookup v.name }
+  | some _ => v
+
+/-- Whether the parameters are as `__counted_by` says (`cs`): each pair
+names a parameter of pointer type and a parameter of an integer type. -/
+def countsOk (cs : List (Ident × Ident)) (ps : List Var) : Bool :=
+  cs.all fun p =>
+    (match ps.find? (fun v => v.name == p.1) with
+      | some v => isPtr v.ty && decide (v.cnt = some p.2)
+      | none => false) &&
+    (match ps.find? (fun v => v.name == p.2) with
+      | some w => w.frozen
+      | none => false)
+
 end
 
 /-- The objects whose addresses the arguments of a call take, by name,
 each with whether the parameter points to a const-qualified type. -/
 abbrev Roots := List (Ident × Bool)
+
+/-- Whether an argument that points to one object will do for a parameter
+declared with `__counted_by` whose count the check knows as `nd`: the
+count is not greater than one. -/
+def Bound.one : Option Bound → Bool
+  | none => true
+  | some (.lit n) => decide (n ≤ 1)
+  | some _ => false
+
+/-- Whether an array of `n` elements will do for such a parameter: the
+count is a number that is not greater than `n`. -/
+def Bound.fits : Option Bound → Nat → Bool
+  | none, _ => true
+  | some (.lit c), n => decide (c ≤ n)
+  | some _, _ => false
+
+/-- Whether a pointer of the calling function will do for such a
+parameter, where `own` is the count of that pointer if it has one: the
+count is not greater than that one, or than one. -/
+def Bound.pass : Option Bound → Option Ident → Bool
+  | some (.cnt c _), own => decide (own = some c)
+  | nd, _ => Bound.one nd
 
 /-- The address of the object named `x` as an argument for a parameter of
 the type pointer to `U` qualified `q` (§6.5.3.2p3, §6.5.2.2p4): `x` names
@@ -407,8 +575,11 @@ assigned is looked at where the function is called (`Scope.rootsOk`). -/
 def addrVar (Γ : Scope) (q : Quals) (U : CType) (x : Ident) : Except String (Scope × Roots) :=
   match Γ.find x with
   | some w =>
-    if w.ty = U ∧ isPtr U = false then .ok (Γ, [(x, q.const)])
-    else .error s!"the address of {x} is passed for a pointer to another type"
+    if w.ty = U ∧ isPtr U = false ∧ w.frozen = false then .ok (Γ, [(x, q.const)])
+    else .error (if w.frozen = true then
+      s!"the address of {x} is passed, and {x} says how many elements a parameter points \
+        to (__counted_by)"
+      else s!"the address of {x} is passed for a pointer to another type")
   | none => .error s!"{x} is not an object"
 
 /-- The address of the subobject an lvalue of the profile designates
@@ -430,15 +601,44 @@ def addrPlace (q : Quals) (U : CType) (r : Place) (Γ : Scope) : Except String (
     else .error s!"the address of a part of {r.root} is passed for a pointer to another type"
   | none => .error s!"{r.root} is not an object"
 
+/-- The first element of the array an lvalue of the profile designates
+(`Place`), as an argument for a parameter of the type pointer to `U`
+qualified `q` (§6.3.2.1p3: the array is converted to a pointer to its
+first element). Where the parameter is declared with `__counted_by` and
+the check knows its count as `nd`, the count is a number that is not
+greater than the number of elements of the array. The rest is as for the
+address of a subobject (`addrPlace`). -/
+def decayPlace (q : Quals) (U : CType) (nd : Option Bound) (r : Place) (Γ : Scope) :
+    Except String (Scope × Roots) :=
+  match Γ.find r.root, r.sub with
+  | some w, .array te n =>
+    if te = U ∧ w.obj = some r.ty ∧ 0 < n ∧ Bound.fits nd n = true then
+      if isPtr w.ty = true then
+        if q.const = true ∨ w.ro = false then .ok (Γ, [])
+        else .error s!"an array of a const object {r.root} points to is passed for a pointer \
+          to a type that is not const (C17 6.5.2.2p2, 6.5.16.1p1)"
+      else .ok (Γ, [(r.root, q.const)])
+    else .error s!"an array of {r.root} is passed for a pointer to another type, or for more \
+      elements than it has"
+  | some _, _ => .error s!"a part of {r.root} that is not an array is passed as one"
+  | none, _ => .error s!"{r.root} is not an object"
+
 /-- The pointer the parameter `x` holds as an argument for a parameter of
 the type pointer to `U` qualified `q`: `x` points to `U`, and the
-parameter points to a const-qualified type if `x` does (§6.3.2.3p2). -/
-def passPtr (Γ : Scope) (q : Quals) (U : CType) (x : Ident) : Except String (Scope × Roots) :=
+parameter points to a const-qualified type if `x` does (§6.3.2.3p2).
+Where the parameter is declared with `__counted_by` and the check knows
+its count as `nd`, the count is not greater than the count of `x`, or
+than one. -/
+def passPtr (Γ : Scope) (q : Quals) (U : CType) (nd : Option Bound) (x : Ident) :
+    Except String (Scope × Roots) :=
   match Γ.find x with
   | some w =>
-    if w.obj = some U ∧ isPtr w.ty = true ∧ (q.const = true ∨ w.ro = false) then .ok (Γ, [])
-    else .error s!"{x} is passed for a pointer to another type, or for a pointer to a type \
-      that is not const (C17 6.5.2.2p2, 6.5.16.1p1)"
+    if w.obj = some U ∧ isPtr w.ty = true ∧ (q.const = true ∨ w.ro = false) ∧
+        Bound.pass nd w.cnt = true then .ok (Γ, [])
+    else .error (if w.obj = some U ∧ isPtr w.ty = true ∧ (q.const = true ∨ w.ro = false) then
+      s!"{x} is passed for more elements than it is known to point to (__counted_by)"
+      else s!"{x} is passed for a pointer to another type, or for a pointer to a type that \
+        is not const (C17 6.5.2.2p2, 6.5.16.1p1)")
   | none => .error s!"{x} is not an object"
 
 /-- Whether a conversion from the type `src` to a pointer type qualified
@@ -458,8 +658,35 @@ pointer as an object that is assigned. -/
 def Scope.rootsOk (Γ : Scope) (rs : Roots) : Bool :=
   rs.all fun r =>
     match Γ.find r.1 with
-    | some w => !isPtr w.ty && w.init && (r.2 || !w.ro)
+    | some w => !isPtr w.ty && w.init && (r.2 || !w.ro) && !w.frozen
     | none => false
+
+/-- The bound of the argument of a call of `fd` with the arguments `args`
+for the parameter `c` of an integer type (`cbound`). -/
+def argBound (dm : DataModel) (fd : FunDef) (args : List Expr) (c : Ident) : Bound :=
+  match fd.params.findIdx? (fun r => r.1 == c) with
+  | some j =>
+    match fd.params[j]?, args[j]? with
+    | some (_, .int kp), some e => cbound dm kp e
+    | _, _ => .any
+  | none => .any
+
+/-- What `__counted_by` asks of the argument for the parameter `p` of
+`fd` in a call with the arguments `args`: for a parameter of pointer type
+that is declared with it, and for the parameter that is its count, the
+bound of the argument for the count (`argBound`). The argument for the
+pointer has to point to as many elements as that bound allows, and the
+argument for the count has to have that bound. -/
+def argNeed (dm : DataModel) (fd : FunDef) (args : List Expr) (p : Ident × CType) :
+    Option Bound :=
+  match p.2 with
+  | .pointer _ _ => (fd.counts.lookup p.1).map (argBound dm fd args)
+  | _ => if fd.counts.any (fun r => r.2 == p.1) then some (argBound dm fd args p.1) else none
+
+/-- The parameters of `fd` for the arguments `args` of a call: their
+types, each with what `__counted_by` asks of its argument (`argNeed`). -/
+def argNeeds (dm : DataModel) (fd : FunDef) (args : List Expr) : List (CType × Option Bound) :=
+  fd.params.map fun p => (p.2, argNeed dm fd args p)
 
 section
 
@@ -558,7 +785,7 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
         | some v =>
           if v.kind = k ∧ v.ro = false then
             if r.1.isInt then .ok (.int k, r.2.assign x) else .error "assignment of a void expression"
-          else if v.kind = k then .error s!"{x} is const and is assigned (C17 6.5.16p2)"
+          else if v.kind = k then .error s!"{x} {v.roWhy} and is assigned (C17 6.5.16p2)"
           else .error s!"{x} is assigned with another type"
         | none => .error s!"{x} is not an integer object"
       | none => .error s!"{x} is not an integer object"
@@ -605,7 +832,7 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
             if w.kind = lk ∧ w.ro = false ∧
                 (r.1 = .int ck ∨ (op.isShift = true ∧ r.1.isInt = true)) then
               .ok (.int lk, r.2.assign x)
-            else .error s!"{x} is const and is assigned (C17 6.5.16p2), or an operand has the wrong type"
+            else .error s!"{x} {w.roWhy} and is assigned (C17 6.5.16p2), or an operand has the wrong type"
           | none => .error s!"{x} is not an integer object"
         else .error s!"{x} may be read before it is assigned (C17 6.3.2.1p2)"
       | none => .error s!"{x} is not an integer object"
@@ -637,7 +864,7 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
         if fd.type = fty then
           match Ty.ofCType fd.ret with
           | some τ => do
-            let r ← chkArgs Γ (fd.params.map (·.2)) args
+            let r ← chkArgs Γ (argNeeds dm fd args) args
             if Scope.globsOk G r.1 then
               if r.1.rootsOk r.2 then .ok (τ, r.1)
               else .error s!"the address of an object that may be unassigned, or of a const \
@@ -655,20 +882,22 @@ right (§6.5.2.2p2, p4): the scope after their evaluation, and the objects
 whose addresses they take (`Roots`). An argument for a parameter of
 pointer type may be converted to the parameter's type, if that takes no
 `const` away (§6.3.2.3p2, `constKept`). -/
-def chkArgs (Γ : Scope) : List CType → List Expr → Except String (Scope × Roots)
+def chkArgs (Γ : Scope) : List (CType × Option Bound) → List Expr → Except String (Scope × Roots)
   | [], [] => .ok (Γ, [])
-  | t :: ts, e :: es =>
+  | (t, nd) :: ts, e :: es =>
     match t with
-    | .int _ => do
+    | .int kp => do
       let r ← chkRv Γ e
-      if r.1.isInt then chkArgs r.2 ts es else .error "argument of the wrong type"
+      -- an argument for a count: what bounds it holds where it is passed
+      if r.1.isInt ∧ r.2.cntArg dm kp e nd = true then chkArgs r.2 ts es
+      else .error "argument of the wrong type, or a count that is not checked"
     | .pointer q U => do
       let r ← (match e with
         | .cast src dst e' =>
-          if dst = .pointer q U ∧ constKept src q = true then chkPtr Γ q U e'
+          if dst = .pointer q U ∧ constKept src q = true then chkPtr Γ q U nd e'
           else .error "an argument is converted to another type than the parameter's, or the \
             conversion takes const away (C17 6.3.2.3p2, 6.7.3p6)"
-        | e' => chkPtr Γ q U e')
+        | e' => chkPtr Γ q U nd e')
       let rs ← chkArgs r.1 ts es
       .ok (rs.1, r.2 ++ rs.2)
     | .composite .struct tag => do
@@ -681,16 +910,23 @@ def chkArgs (Γ : Scope) : List CType → List Expr → Except String (Scope × 
 /-- Check the argument `e` for a parameter of the type pointer to `U`
 qualified `q`: the address of an object or of a subobject an lvalue of
 the profile designates (§6.5.3.2p3), or the pointer a parameter holds. -/
-def chkPtr (Γ : Scope) (q : Quals) (U : CType) : Expr → Except String (Scope × Roots)
+def chkPtr (Γ : Scope) (q : Quals) (U : CType) (nd : Option Bound) :
+    Expr → Except String (Scope × Roots)
   | .addrOf lv =>
-    match lv with
-    | .var x => addrVar Γ q U x
-    | lv => do
-      let r ← chkLv Γ lv
-      addrPlace q U r.1 r.2
+    if Bound.one nd = true then
+      match lv with
+      | .var x => addrVar Γ q U x
+      | lv => do
+        let r ← chkLv Γ lv
+        addrPlace q U r.1 r.2
+    else .error "the address of one object is passed for more elements than one"
+  -- an array, for its first element (§6.3.2.1p3)
+  | .decay lv => do
+    let r ← chkLv Γ lv
+    decayPlace q U nd r.1 r.2
   | .load t e =>
     match t, e with
-    | .pointer _ _, .var x => passPtr Γ q U x
+    | .pointer _ _, .var x => passPtr Γ q U nd x
     | _, _ => .error "an argument for a pointer that is not in the profile"
   | _ => .error "an argument for a pointer that is not in the profile"
 
@@ -730,6 +966,20 @@ def chkLv (Γ : Scope) : Expr → Except String (Place × Scope)
         .ok ({ r.1 with sub := tm, off := r.1.off.map (· + mo) }, r.2)
       else .error s!"a member {f} of an object that is not a struct {tag}"
     | none => .error s!"struct {tag} has no member {f}"
+  -- an element of what a parameter declared with `__counted_by` points
+  -- to, by an index checked against its count (`cguard`)
+  | .deref (.ptrAdd te (.load (.pointer _ _) (.var x)) g) => do
+    let ri ← chkRv Γ g
+    -- the pointer is read before the index is evaluated (§6.5.2.1p2)
+    match cguard dm g, Γ.find x, ri.2.find x with
+    | some (c, kc, true), some v0, some v =>
+      if v0.obj = some te ∧ isPtr v0.ty = true ∧ v.cnt = some c ∧ v.obj = some te ∧
+          isPtr v.ty = true ∧ ri.2.boundOk (.cnt c kc) = true then
+        .ok ({ root := x, ty := te, sub := te, off := some 0 }, ri.2)
+      else .error s!"a subscript of {x} that is not checked against the parameter that says \
+        how many elements it points to (__counted_by)"
+    | _, _, _ => .error s!"a subscript of the pointer {x} that is not in the profile: {x} is not \
+      declared with __counted_by, or the index is not checked"
   | .deref (.ptrAdd te (.decay lv) g) => do
     let r ← chkLv Γ lv
     let ri ← chkRv r.2 g
@@ -908,6 +1158,10 @@ def chkFun (main : Ident) (fd : FunDef) : Except String Unit := do
   if !decide (fd.params.map (·.1)).Nodup then
     .error s!"{fd.name}: two parameters have one name (C17 6.9.1p6)"
   let ps ← (declVars dm tenv true fd.params).mapError fun e => s!"{fd.name}: {e}"
+  let ps := ps.map (Var.count fd.counts)
+  if !countsOk fd.counts ps then
+    .error s!"{fd.name}: __counted_by is for a parameter of pointer type, with a parameter of \
+      an integer type the target has in a register as its count"
   let o ← (chkStmt dm tenv funs G ret (ps ++ G) fd.body).mapError fun e => s!"{fd.name}: {e}"
   if o.brk.isSome || o.cont.isSome then
     .error s!"{fd.name}: break or continue outside a loop (C17 6.8.6.2p1, 6.8.6.3p1)"

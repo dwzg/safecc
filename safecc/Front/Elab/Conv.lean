@@ -527,6 +527,9 @@ structure DeclInfo where
   name : Option String
   ty : QType
   params : Option (List (Option String × QType)) := none
+  /-- The parameters declared with `__counted_by`, by their positions
+  (`FunSig.counts`). -/
+  counts : List (Nat × Nat) := []
 
 /-- A new tag for the core program, for a type of kind `kind` with the
 source tag `x`. -/
@@ -785,6 +788,15 @@ def stripDirectQuals : Ast.DirectDecl → Ast.DirectDecl × List String
   | d => (d, [])
 end
 
+/-- A parameter's declarator without the `__counted_by ( n )` of the
+pointer the parameter is, which `paramCounts` reads. Elsewhere it stays,
+and is an error: only a parameter is declared so. -/
+def stripCount : Ast.Declarator → Ast.Declarator
+  | .mk ptrs d =>
+    match bareDecl d, ptrs.reverse with
+    | true, q :: rest => .mk ((q.filter fun k => (Ast.countedBy? k).isNone) :: rest).reverse d
+    | _, _ => .mk ptrs d
+
 def arithOp : Ast.BinOp → Option DataModel.ArithOp
   | .mul => some .mul | .div => some .div | .rem => some .rem | .add => some .add
   | .sub => some .sub | .shl => some .shl | .shr => some .shr | .band => some .band
@@ -880,6 +892,32 @@ def guardIndex (len : Nat) (i : EV) : E EV := do
     return { e := .binop .sub k (.binop .add k (.binop .shl k (toKind k i) (.intConst .int 0))
                (.intConst k c)) (.intConst k c),
              t := .int k }
+  | _ => return i
+
+/-- The value `i` checked against the parameter `cn` of type `kn`, which
+says how many elements a parameter declared with `__counted_by` points
+to: the safe profile (`safecc.Safe.cguard`) takes a subscript of such a
+pointer, and a count that is passed on with it, only so. It is
+`((i << 0) + c) - c` in `ptrdiff_t`, where `c` is `max - (cn - 1)` for an
+index (`strict`), which has to be less than `cn`, and `max - cn` for a
+count, which may be `cn`. The shift is undefined for a negative `i`
+(§6.5.7p4), the addition where `i` is too large (§6.5p5), and `c` itself
+where `cn` is less than that; there the checked semantics ends the
+program. Otherwise the value is `i`. An index of a type longer than
+`ptrdiff_t` stays as it is, and is not in the profile. -/
+def guardCount (cn : Ident) (kn : IntKind) (strict : Bool) (i : EV) : E EV := do
+  let dm := (← get).dm
+  match i.t with
+  | .int ki =>
+    let pd := ptrdiffKind dm
+    if dm.sizeOf pd < dm.sizeOf ki ∨ dm.sizeOf pd < dm.sizeOf kn then return i
+    let n := toKind pd { e := .load (.int kn) (.var cn), t := .int kn }
+    let top : Expr := .intConst pd (dm.maxValue pd)
+    let c : Expr :=
+      if strict then .binop .sub pd top (.binop .sub pd n (.intConst pd 1))
+      else .binop .sub pd top n
+    return { e := .binop .sub pd (.binop .add pd (.binop .shl pd (toKind pd i) (.intConst .int 0)) c) c,
+             t := .int pd }
   | _ => return i
 
 /-- `a + b` (§6.5.6). -/
