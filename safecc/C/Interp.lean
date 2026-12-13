@@ -388,8 +388,11 @@ def funcVal (ctx : Ctx B) (f : Ident) : Act Value :=
   | some p => pure (.ptr p)
   | none => stuck s!"unknown function {f}"
 
+/-- Unary `-` and `~` of kind `k` (§6.5.3.3p3, §6.5.3.3p4). The operand has
+kind `k` already: the integer promotions are performed on it and the result
+has the promoted type, and the elaborator makes the promotion explicit. -/
 def unopVal (ctx : Ctx B) (op : UnOp) (k : IntKind) (v : Value) : Act Value := do
-  let x ← asInt v
+  let x ← asIntOf k v
   match op with
   | .neg => return .int k (← liftUB (ctx.dm.neg k x))
   | .bnot => return .int k (ctx.dm.bnot k x)

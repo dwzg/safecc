@@ -41,6 +41,9 @@ import safecc.Compiler.SelInstrCases
 import safecc.Compiler.SelInstr
 import safecc.Compiler.SelCorrect
 import safecc.Compiler.SelStart
+import safecc.Compiler.Checked
+import safecc.Compiler.Harden
+import safecc.Compiler.HardenProof
 import safecc.Compiler.Loc
 import safecc.Compiler.Allocate
 import safecc.Compiler.AllocLive

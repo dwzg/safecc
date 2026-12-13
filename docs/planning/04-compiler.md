@@ -961,8 +961,12 @@ far: `exit` in every language below C; `LTS.withTraps` and
 `FwdSim.withTraps` (`safecc.Compiler.Behaviour`); the test instruction
 `arithOk` of the flat language, its selection (`Select.arithOk`) and the
 proof that the selected operations compute it (`safecc.Compiler.SelCheck`,
-`SelInstrCases.sel_arithOk`). Not built yet: the pass that inserts the
-tests, the trap-preservation proofs, and the driver.
+`SelInstrCases.sel_arithOk`); the checked semantics of the graph language
+(`safecc.Compiler.Checked`); the pass that inserts the tests
+(`safecc.Compiler.Harden`) and its proof
+(`HardenProof.harden_sim_correct`). Not built yet: the checked semantics
+of C and of the flat language, the trap-preservation proofs, and the
+driver.
 
 - **Which behaviour.** The five kinds an arithmetic operator raises
   (`DataModel.arith`, `DataModel.neg`): signed overflow (§6.5p5),
@@ -978,16 +982,23 @@ tests, the trap-preservation proofs, and the driver.
   the state is one that applies an arithmetic operator, the fault one of
   the five kinds, and the final state that of `main` returning the trap
   status. Nothing else of the semantics changes, so a program without
-  these faults behaves as before.
+  these faults behaves as before. Which states trap is decided from the
+  state alone (`Flat.Instr.traps`): the next step applies the operator to
+  integers of the kinds it expects and the operation is not defined on
+  them. The trap status is 134 (`trapStatus`).
 - **Where the checks are added.** In the graph language, after
-  registerisation (pass 4b, `Harden`): there a compound assignment to a
+  registerisation (pass 3b, `Harden`): there a compound assignment to a
   variable kept in a temporary is already an ordinary binary operator,
   and the checks do not disturb the patterns pass 3 recognises. An
   instruction that can raise one of the five kinds gets a test before
-  it and a branch to `exit`.
+  it and a branch to the function's two trap nodes, which leave the
+  program with the trap status (`exit`). Unary minus of `a` is tested as
+  `0 - a`; a compound assignment converts the old value first, as the
+  instruction does. The tests use the scratch temporaries of pass 4,
+  which no instruction of the function reads.
 - **The test** is one new instruction of the flat language,
   `arithOk d op k a b`: `d` is 1 if `a op b` is defined in kind `k`, and
-  0 otherwise. It never fails on integers of the right kinds. Pass 5
+  0 otherwise. It never fails on integers of the right kinds. Pass 4
   selects machine operations for it, so the arithmetic of the check is
   proved once, on words, where the operators are selected:
   - a shift: the count is below the width (one unsigned comparison,
@@ -1007,14 +1018,14 @@ tests, the trap-preservation proofs, and the driver.
     be cheaper; that needs a new machine operation and is left for
     later.)
 - **Proofs.**
-  1. Passes 1, 3 and 4 keep traps: when the source fails with a trap
+  1. Passes 1, 3 and 2 keep traps: when the source fails with a trap
      fault at an arithmetic operator, so does the target, at the
      instruction for that operator. With their simulations this gives
      simulations between the checked semantics
      (`FwdSim.withTraps`).
-  2. Pass 4b is a simulation from the checked semantics of the graph
+  2. Pass 3b is a simulation from the checked semantics of the graph
      language into its plain semantics: the test decides exactly whether
-     the instruction fails with a trap fault.
+     the instruction traps (`HardenProof.traps_tests`). Done.
   3. From there on the proved passes apply unchanged.
 - **Open.** On RV32, arithmetic on 64-bit integers is expanded by the
   front end before the compiler sees it, so it is not checked yet.

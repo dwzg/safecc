@@ -430,7 +430,7 @@ theorem sel_neg {d a : Temp} {k : IntKind} {s : Temp}
   have hX := hdm.pos
   simp only [Flat.Instr.eval, unopVal] at h
   obtain ⟨x, m1, hx1, h1⟩ := bind_ok h
-  obtain ⟨⟨k', hta⟩, hm⟩ := asInt_ok hx1
+  obtain ⟨hta, hm⟩ := asIntOf_ok hx1
   subst hm
   obtain ⟨hra, hxr, hwx⟩ := VM.int_inv (hta ▸ hrm a)
   obtain ⟨z, m2, hz1, h2⟩ := bind_ok h1
@@ -471,7 +471,7 @@ theorem sel_bnot {d a : Temp} {k : IntKind} {s : Temp}
   have hX := hdm.pos
   simp only [Flat.Instr.eval, unopVal] at h
   obtain ⟨x, m1, hx1, h1⟩ := bind_ok h
-  obtain ⟨⟨k', hta⟩, hm⟩ := asInt_ok hx1
+  obtain ⟨hta, hm⟩ := asIntOf_ok hx1
   subst hm
   obtain ⟨hra, hxr, hwx⟩ := VM.int_inv (hta ▸ hrm a)
   obtain ⟨rfl, rfl⟩ := pure_ok h1
