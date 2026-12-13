@@ -16,6 +16,7 @@ import safecc_tests.Preprocess
 import safecc_tests.Token
 import safecc_tests.Parse
 import safecc_tests.Elab
+import safecc_tests.Checked
 import safecc_tests.Wide
 import safecc_tests.Link
 import safecc_tests.Ieee

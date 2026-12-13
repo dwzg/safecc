@@ -689,8 +689,27 @@ store the bytes it shares first) was chosen for this project under
 
 `compile` chains the passes and lays the executable out as the pass 10
 entries above describe; `compile_correct` instantiates
-`toRv_elf_exit_correct`. Written for this project.
+`toRv_elf_exit_correct`. `compileChecked` is the same behind the front
+with run-time checks. Written for this project.
 - **Added:** 2026-12-12.
+
+## Run-time checks (`safecc/Compiler/Checked.lean`, `Harden.lean`, `HardenProof.lean`, `CheckedProof.lean`, `SelCheck.lean`, `Back.lean`)
+
+Which operations are checked is read off the C standard: C17 §6.5p5
+(overflow), §6.5.5p5 and §6.5.5p6 (division and remainder), §6.5.7p3 and
+§6.5.7p4 (shifts), §6.5.3.3p3 (unary minus), §6.5.16.2p3 (compound
+assignment); ending the program with a status follows §5.1.2.2.3. The
+checked semantics as the plain one with some faults made transitions
+(`LTS.withTraps`), the lifting of a forward simulation to it
+(`FwdSim.withTraps`), the tests on machine words (`Select.arithOk`: the
+comparison of a sum with its operand, of a product with its quotient, of
+an exact result with its sign-extended low part) and their proofs, the
+insertion pass and the split of the pipeline into a front and a back end
+were written for this project, from the semantics of
+`safecc/C/Integers.lean` and the RISC-V specification of the operations
+used. No paper was used for them. The exit status 134 is a choice of this
+project (it is what a shell reports for a process ended by `SIGABRT`).
+- **Added:** 2026-12-13.
 
 ## The Sail bridge (`bridge/`, `scripts/sail-model.sh`, `scripts/sail-generate.sh`)
 

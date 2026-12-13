@@ -11,6 +11,11 @@ linked code. `compile_correct` is `Pipeline.toRv_elf_exit_correct` for it:
 every side condition of that theorem about the layout is checked by
 `compile` or holds by its choice of addresses.
 
+`compileChecked` is the compiler with run-time checks: it adds pass 3b
+(`Harden`), and `compileChecked_correct` is its theorem, against the
+checked semantics of the C program (`cChecked`). Both compilers share
+passes 4 to 10 (`compileCfg`, `compileCfg_correct`).
+
 The layout (`Layout`), from low to high addresses: the start-up and exit
 code in the page below `lo`; the stack of the objects whose address is
 taken, down from the globals to `lo`; the globals and the trampolines of
@@ -69,12 +74,14 @@ and exit code, and memory only where the executable has it. -/
 def Compiled.cfg (t : safecc.Target) (o : Compiled) : Rv.Config :=
   o.code.exitCfg t o.ctx (Emit.startOf t o.mem o.top o.FB o.main.addr) o.vacant
 
-/-- Compile a program to an executable for the target `t`. Fails if the
-program is not supported on the target (64-bit integers in registers on
-RV32), if a check of a pass fails, or if the layout has no room. -/
-def compile (t : safecc.Target) (prog : Program) (ly : Layout := {}) : Except String Compiled :=
-  if Select.supported t (Pipeline.toCfgReg prog) = true then
-    match Pipeline.toAbi t prog with
+/-- Passes 4 to 10 and the executable, from a program of control-flow
+graphs. Fails if the program is not supported on the target (64-bit
+integers in registers on RV32), if a check of a pass fails, or if the
+layout has no room. -/
+def compileCfg (t : safecc.Target) (cp : Cfg.Program) (ly : Layout := {}) :
+    Except String Compiled :=
+  if Select.supported t cp = true then
+    match Back.toAbi t cp with
     | .error e => .error e
     | .ok ap =>
     match Stack.trProg t ap with
@@ -111,12 +118,25 @@ def compile (t : safecc.Target) (prog : Program) (ly : Layout := {}) : Except St
           else .error "the layout does not fit the address space"
   else .error "the program uses 64-bit integers in registers, which is not supported on this target"
 
+/-- Compile a program to an executable for the target `t`: passes 1, 3
+and 2, then `compileCfg`. -/
+def compile (t : safecc.Target) (prog : Program) (ly : Layout := {}) : Except String Compiled :=
+  compileCfg t (Pipeline.toCfgReg prog) ly
+
+/-- Compile a program with run-time checks: an arithmetic operator applied
+to operands on which its behaviour is undefined (§6.5p5, §6.5.5p5,
+§6.5.5p6, §6.5.7p3, §6.5.7p4) ends the program with `trapStatus`. Passes
+1, 3, 2 and 3b, then `compileCfg`. -/
+def compileChecked (t : safecc.Target) (prog : Program) (ly : Layout := {}) :
+    Except String Compiled :=
+  compileCfg t (Pipeline.toCfgChecked t prog) ly
+
 /-- The platform of a compiled program has no devices, the room of the
 layout for frames, and memory from the end of the stack. -/
-theorem compile_platform {t : safecc.Target} {prog : Program} {ly : Layout} {o : Compiled}
-    (hc : compile t prog ly = .ok o) :
+theorem compileCfg_platform {t : safecc.Target} {cp : Cfg.Program} {ly : Layout} {o : Compiled}
+    (hc : compileCfg t cp ly = .ok o) :
     o.pf.devices = [] ∧ o.pf.frameRoom = ly.frameRoom ∧ o.pf.floor = o.lo ∧ o.top = ly.top := by
-  unfold compile at hc
+  unfold compileCfg at hc
   split at hc <;> try cases hc
   split at hc <;> try cases hc
   split at hc <;> try cases hc
@@ -128,6 +148,67 @@ theorem compile_platform {t : safecc.Target} {prog : Program} {ly : Layout} {o :
   split at hc <;> try cases hc
   split at hc <;> try cases hc
   exact ⟨rfl, rfl, rfl, rfl⟩
+
+/-- As `compileCfg_platform`, for `compile`. -/
+theorem compile_platform {t : safecc.Target} {prog : Program} {ly : Layout} {o : Compiled}
+    (hc : compile t prog ly = .ok o) :
+    o.pf.devices = [] ∧ o.pf.frameRoom = ly.frameRoom ∧ o.pf.floor = o.lo ∧ o.top = ly.top :=
+  compileCfg_platform hc
+
+/-- **Passes 4 to 10 and the executable are correct** behind any front
+(`Back.Front`): let `compileCfg` give `o` for a graph program that
+starts on the platform `o.pf`, with the stack allocation oracle below
+`o.top`, and that refines `A` from `a`. Let the file `o.file` read as the
+image `img`, and let the machine `o.cfg` start in a state a loader makes
+from it. Then the machine does not fail; it calls `exit` exactly when `A`
+terminates from `a`, with the same exit status (§5.1.2.2.3) and the
+accesses to devices as the trace (§5.1.2.3p6); it runs forever exactly
+when `A` does; and its traces are the prefixes of the device events of
+`A`. -/
+theorem compileCfg_correct {A : LTS} {a : A.S} {t : safecc.Target} {cp : Cfg.Program}
+    {ly : Layout} {o : Compiled} {ctx : Ctx Cfg.Graph} {m : Mem} {p : Pointer}
+    {img : Rv.Elf.Image} {s : Rv.State}
+    (ht : t ∈ safecc.Target.all) (hc : compileCfg t cp ly = .ok o)
+    (h : startProgram t cp (Stk.stackPlatform o.pf o.top) = .ok (ctx, m, p))
+    (hfront : Back.Front A a (Cfg.lts ctx) (.call mainType (.ptr p) [] [], m))
+    (hp : Rv.Elf.parse o.file = some img) (hs : EmitProof.Loads img s) :
+    let L := Rv.eflts (o.cfg t)
+    L.Safe s ∧
+    (∀ v tr, L.Terminates s v tr ↔ ∃ tr0, A.Terminates a v tr0 ∧ deviceEvents o.pf tr0 = tr) ∧
+    (A.Diverges a ↔ L.Diverges s) ∧
+    (∀ tr, L.Observes s tr ↔ ∃ tr0, A.Observes a tr0 ∧ tr <+: deviceEvents o.pf tr0) := by
+  unfold compileCfg at hc
+  split at hc <;> try cases hc
+  rename_i hsup
+  split at hc <;> try cases hc
+  rename_i ap habi
+  split at hc <;> try cases hc
+  rename_i kp hstk
+  split at hc <;> try cases hc
+  rename_i gp hagg
+  split at hc <;> try cases hc
+  rename_i fp hfr
+  simp only at hc
+  split at hc <;> try cases hc
+  rename_i c0 m0 p0 hst
+  split at hc <;> try cases hc
+  rename_i ctx' m' p' c hl
+  split at hc <;> try cases hc
+  rename_i hlay
+  split at hc <;> try cases hc
+  rename_i f hf
+  obtain ⟨hfb, hbuf, hfit, htb⟩ := hlay
+  exact Back.toRv_elf_exit_correct (V := Compiled.vacant _) ht hsup habi hstk hagg hfr hl rfl
+    hfb hbuf hfit (fun d hd => by cases hd) htb
+    (fun a ha hb => by
+      simp only [Compiled.vacant, Bool.not_eq_false', Bool.and_eq_true, decide_eq_true_eq]
+      dsimp only at ha hb ⊢
+      exact ⟨by omega, by omega⟩)
+    hf (Nat.le_max_right _ _)
+    (fun a ha => by
+      simpa only [Compiled.vacant, Bool.not_eq_false', Bool.and_eq_true, decide_eq_true_eq]
+        using ha)
+    h hfront hp hs
 
 /-- **The compiler is correct**, from the core language to the executable.
 Let `compile` give `o` for a program on a supported target, let the C
@@ -156,37 +237,38 @@ theorem compile_correct {t : safecc.Target} {prog : Program} {ly : Layout} {o : 
     (∀ tr, L.Observes s tr ↔
       ∃ tr0, (cLTS ctx).Observes (.call mainType (.ptr p) [] [], m) tr0 ∧
         tr <+: deviceEvents o.pf tr0) := by
-  unfold compile at hc
-  split at hc <;> try cases hc
-  rename_i hsup
-  split at hc <;> try cases hc
-  rename_i ap habi
-  split at hc <;> try cases hc
-  rename_i kp hstk
-  split at hc <;> try cases hc
-  rename_i gp hagg
-  split at hc <;> try cases hc
-  rename_i fp hfr
-  simp only at hc
-  split at hc <;> try cases hc
-  rename_i c0 m0 p0 hst
-  split at hc <;> try cases hc
-  rename_i ctx' m' p' c hl
-  split at hc <;> try cases hc
-  rename_i hlay
-  split at hc <;> try cases hc
-  rename_i f hf
-  obtain ⟨hfb, hbuf, hfit, htb⟩ := hlay
-  exact Pipeline.toRv_elf_exit_correct (V := Compiled.vacant _) ht hsup habi hstk hagg hfr hl rfl
-    hfb hbuf hfit (fun d hd => by cases hd) htb
-    (fun a ha hb => by
-      simp only [Compiled.vacant, Bool.not_eq_false', Bool.and_eq_true, decide_eq_true_eq]
-      dsimp only at ha hb ⊢
-      exact ⟨by omega, by omega⟩)
-    hf (Nat.le_max_right _ _)
-    (fun a ha => by
-      simpa only [Compiled.vacant, Bool.not_eq_false', Bool.and_eq_true, decide_eq_true_eq]
-        using ha)
-    h hsafe hp hs
+  obtain ⟨h1, hF⟩ := Pipeline.toCfgReg_correct ht h hsafe
+  exact compileCfg_correct ht hc h1 hF hp hs
+
+/-- **The compiler with run-time checks is correct**, from the core
+language to the executable. As `compile_correct`, for `compileChecked`
+and the checked semantics of the C program (`cChecked`): there an
+arithmetic operator applied to operands on which its behaviour is
+undefined (§6.5p5, §6.5.5p5, §6.5.5p6, §6.5.7p3, §6.5.7p4) is not a
+failure; the program ends with the exit status `trapStatus` and the trace
+it has produced. So let the C program not fail in the checked semantics:
+every other undefined behaviour is still excluded. Then the machine does
+not fail; it calls `exit` exactly when the C program terminates in the
+checked semantics, with its exit status, which is `trapStatus` after a
+trap, and its accesses to devices as the trace; it runs forever exactly
+when the C program does; and its traces are the prefixes of the C
+program's device events. -/
+theorem compileChecked_correct {t : safecc.Target} {prog : Program} {ly : Layout} {o : Compiled}
+    {ctx : Ctx safecc.C.Stmt} {m : Mem} {p : Pointer} {img : Rv.Elf.Image} {s : Rv.State}
+    (ht : t ∈ safecc.Target.all) (hc : compileChecked t prog ly = .ok o)
+    (h : startProgram t prog (Stk.stackPlatform o.pf o.top) = .ok (ctx, m, p))
+    (hsafe : (cChecked ctx).Safe (.call mainType (.ptr p) [] [], m))
+    (hp : Rv.Elf.parse o.file = some img) (hs : EmitProof.Loads img s) :
+    let L := Rv.eflts (o.cfg t)
+    L.Safe s ∧
+    (∀ v tr, L.Terminates s v tr ↔
+      ∃ tr0, (cChecked ctx).Terminates (.call mainType (.ptr p) [] [], m) v tr0 ∧
+        deviceEvents o.pf tr0 = tr) ∧
+    ((cChecked ctx).Diverges (.call mainType (.ptr p) [] [], m) ↔ L.Diverges s) ∧
+    (∀ tr, L.Observes s tr ↔
+      ∃ tr0, (cChecked ctx).Observes (.call mainType (.ptr p) [] [], m) tr0 ∧
+        tr <+: deviceEvents o.pf tr0) := by
+  obtain ⟨h1, hF⟩ := Pipeline.toCfgChecked_correct ht h hsafe
+  exact compileCfg_correct ht hc h1 hF hp hs
 
 end safecc.Compiler

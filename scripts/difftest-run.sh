@@ -190,9 +190,14 @@ echo "qemu    ok   $n executables exited as expected"
 # must the executables safecc compiles (`safecc FILE -o OUT`,
 # Compiler.compile), under qemu-riscv64 and qemu-riscv32, and the
 # interpreter for RV32.
+# The executables safecc compiles with run-time checks (`--checked`,
+# Compiler.compileChecked) must give that status too: a check never ends a
+# program without undefined behaviour.
 # tests/Run/ub has programs with undefined behaviour, which the interpreter
 # must report; tests/Run/reject has constraint violations, which safecc,
-# gcc and clang must all reject. tests/Layout is described below.
+# gcc and clang must all reject. tests/Run/trap has programs whose
+# undefined behaviour the run-time checks catch. tests/Layout is described
+# below.
 hosts=()
 for c in gcc clang; do command -v "$c" >/dev/null 2>&1 && hosts+=("$c"); done
 n=0
@@ -217,19 +222,21 @@ for f in tests/Run/*.c; do
   done
   for pair in "rv64 qemu-riscv64" "rv32 qemu-riscv32"; do
     set -- $pair
-    if ! .lake/build/bin/safecc "$f" -o "$dir/run.elf" --target "$1" 2>"$dir/run.err"; then
-      echo "source  FAIL $name ($1): $(head -n 1 "$dir/run.err")"; exit 1
-    fi
-    if command -v "$2" >/dev/null 2>&1; then
-      set +e; timeout 60 "$2" "$dir/run.elf"; status=$?; set -e
-      if [ "$status" -ne "$want" ]; then
-        echo "source  FAIL $name ($2): exit $status, the interpreter exits $want"; exit 1
+    for mode in "" --checked; do
+      if ! .lake/build/bin/safecc "$f" -o "$dir/run.elf" --target "$1" $mode 2>"$dir/run.err"; then
+        echo "source  FAIL $name ($1 $mode): $(head -n 1 "$dir/run.err")"; exit 1
       fi
-    fi
+      if command -v "$2" >/dev/null 2>&1; then
+        set +e; timeout 60 "$2" "$dir/run.elf"; status=$?; set -e
+        if [ "$status" -ne "$want" ]; then
+          echo "source  FAIL $name ($2 $mode): exit $status, the interpreter exits $want"; exit 1
+        fi
+      fi
+    done
   done
   n=$((n + 1))
 done
-echo "source  ok   $n programs of tests/Run: interpreter, ${hosts[*]:-no host compiler} and executables agree"
+echo "source  ok   $n programs of tests/Run: interpreter, ${hosts[*]:-no host compiler} and executables, with and without run-time checks, agree"
 n=0
 for f in tests/Run/ub/*.c; do
   set +e; .lake/build/bin/safecc --run "$f" 2>"$dir/run.err"; status=$?; set -e
@@ -239,6 +246,59 @@ for f in tests/Run/ub/*.c; do
   n=$((n + 1))
 done
 echo "source  ok   $n programs of tests/Run/ub: undefined behaviour reported"
+
+# The programs of tests/Run/trap apply an arithmetic operator to operands
+# on which it is undefined (C17 6.5p5, 6.5.5p5, 6.5.5p6, 6.5.7p3, 6.5.7p4).
+# The interpreter must report that. In the checked semantics (`safecc --run
+# --checked`, Compiler.runChecked) the program must end with status 134,
+# and so must the executable compiled with run-time checks (`--checked`),
+# for RV64 and RV32. Where gcc has its sanitizer, the program built with
+# -fsanitize=undefined must fail, so that the behaviour is undefined for an
+# independent implementation as well. tests/Run/trap/rv64 has the programs
+# with 64-bit arithmetic, which is not checked on RV32 yet.
+san=""
+if command -v gcc >/dev/null 2>&1 && echo 'int main(void) { return 0; }' >"$dir/san.c" &&
+    gcc -fsanitize=undefined -fno-sanitize-recover=all "$dir/san.c" -o "$dir/san.bin" 2>/dev/null &&
+    "$dir/san.bin"; then
+  san=gcc
+fi
+n=0
+for f in tests/Run/trap/*.c tests/Run/trap/rv64/*.c; do
+  set +e; .lake/build/bin/safecc --run "$f" 2>"$dir/run.err"; status=$?; set -e
+  if [ "$status" -ne 125 ] || ! grep -q "undefined behaviour" "$dir/run.err"; then
+    echo "trap    FAIL $f: the interpreter reports no undefined behaviour (exit $status)"; exit 1
+  fi
+  case "$f" in
+    */rv64/*) pairs=("rv64 qemu-riscv64") ;;
+    *) pairs=("rv64 qemu-riscv64" "rv32 qemu-riscv32") ;;
+  esac
+  for pair in "${pairs[@]}"; do
+    set -- $pair
+    set +e; .lake/build/bin/safecc --run --checked "$f" --target "$1" 2>"$dir/run.err"; status=$?; set -e
+    if [ "$status" -ne 134 ] || [ -s "$dir/run.err" ]; then
+      echo "trap    FAIL $f ($1): the checked semantics exits $status, expected 134"; exit 1
+    fi
+    if ! .lake/build/bin/safecc "$f" -o "$dir/run.elf" --target "$1" --checked 2>"$dir/run.err"; then
+      echo "trap    FAIL $f ($1): $(head -n 1 "$dir/run.err")"; exit 1
+    fi
+    if command -v "$2" >/dev/null 2>&1; then
+      set +e; timeout 60 "$2" "$dir/run.elf"; status=$?; set -e
+      if [ "$status" -ne 134 ]; then
+        echo "trap    FAIL $f ($2): exit $status, expected 134"; exit 1
+      fi
+    fi
+  done
+  if [ -n "$san" ]; then
+    gcc -std=c17 -funsigned-char -w -fsanitize=undefined -fno-sanitize-recover=all "$f" -o "$dir/run.bin"
+    if "$dir/run.bin" 2>/dev/null; then
+      echo "trap    FAIL $f: gcc's sanitizer sees no undefined behaviour"; exit 1
+    fi
+  fi
+  n=$((n + 1))
+done
+note=""
+if [ -n "$san" ]; then note=", undefined for the sanitizer of gcc"; fi
+echo "trap    ok   $n programs of tests/Run/trap: status 134 in the checked semantics and from the checked executables$note"
 n=0
 for f in tests/Run/reject/*.c; do
   set +e; .lake/build/bin/safecc --run "$f" 2>/dev/null; status=$?; set -e

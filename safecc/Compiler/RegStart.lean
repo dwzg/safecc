@@ -229,6 +229,17 @@ theorem dmPos_all : ∀ t ∈ safecc.Target.all, RegProof.DMPos t.dataModel := b
 
 theorem trProg_eq (prog : Flat.Program) : Registerise.trProg prog = Kit.mapProg tb prog := rfl
 
+/-- The initial states correspond: the call of `main` in the memory of
+start-up. -/
+theorem match_start {t : safecc.Target} {prog : Flat.Program} {pf : Platform}
+    {ctx : Ctx Stmt} {m : Mem} {p : Pointer} (h : startProgram t prog pf = .ok (ctx, m, p)) :
+    RS ctx (.call mainType (.ptr p) [] [], m) (.call mainType (.ptr p) [] [], m) := by
+  obtain ⟨-, hg, x, hp⟩ := start_good h
+  exact ⟨R0, hg.ok, (erase_empty m).symm,
+    ⟨fun x q hq => hg.ptrs x q (List.mem_append_right _ hq),
+      fun x q hq => hg.ptrs x q (List.mem_append_left _ hq)⟩,
+    .call .nil (Nat.zero_le _) (hg.ptrs x p (List.mem_append_right _ hp)) nofun⟩
+
 /-- **Pass 3 is correct.** If the flat program starts up, so does its
 registerised form, with the same memory; and if the flat program does not
 fail, then neither does the registerised program, which terminates exactly
@@ -249,12 +260,7 @@ theorem reg_correct {t : safecc.Target} {prog : Flat.Program} {pf : Platform}
     (∀ tr, (Flat.lts ctx).Observes (.call mainType (.ptr p) [] [], m) tr ↔
       (Flat.lts (tctx ctx)).Observes (.call mainType (.ptr p) [] [], m) tr) := by
   refine ⟨by rw [trProg_eq, Kit.startProgram_map, h]; rfl, ?_⟩
-  obtain ⟨hd, hg, x, hp⟩ := start_good h
-  have hab : RS ctx (.call mainType (.ptr p) [] [], m) (.call mainType (.ptr p) [] [], m) :=
-    ⟨R0, hg.ok, (erase_empty m).symm,
-      ⟨fun x q hq => hg.ptrs x q (List.mem_append_right _ hq),
-        fun x q hq => hg.ptrs x q (List.mem_append_left _ hq)⟩,
-      .call .nil (Nat.zero_le _) (hg.ptrs x p (List.mem_append_right _ hp)) nofun⟩
-  exact (sim (hd ▸ hdm)).preserves (Flat.lts_eventsGrow _) hab hsafe
+  obtain ⟨hd, -, -⟩ := start_good h
+  exact (sim (hd ▸ hdm)).preserves (Flat.lts_eventsGrow _) (match_start h) hsafe
 
 end safecc.Compiler.RegStart

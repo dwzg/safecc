@@ -19,10 +19,15 @@ def usage : String :=
   "                                                   external declaration)\n" ++
   "       safecc --run FILE... [--target rv64|rv32]   (run the program in the interpreter\n" ++
   "                                                    of the C semantics)\n" ++
+  "       safecc --run --checked FILE... [--target rv64|rv32]   (run the program in the\n" ++
+  "                                                    checked semantics)\n" ++
   "       safecc --run-lowered FILE... [--target rv64|rv32]   (run the program as the\n" ++
   "                                                    compiler takes it for the target)\n" ++
-  "       safecc FILE... -o OUT [--target rv64|rv32]   (compile to an ELF executable;\n" ++
-  "                                                     each file is a translation unit)"
+  "       safecc FILE... -o OUT [--target rv64|rv32] [--checked]   (compile to an ELF\n" ++
+  "                                                     executable; each file is a\n" ++
+  "                                                     translation unit; with --checked,\n" ++
+  "                                                     undefined integer arithmetic ends\n" ++
+  "                                                     the program with status 134)"
 
 def printTargetInfo (t : Target) : IO Unit := do
   let dm := t.dataModel
@@ -77,12 +82,16 @@ def elabFiles (t : Target) (files : List String) : IO (Except String C.Program �
 (`--run`): the exit status is `main`'s result (C17 §5.1.2.2.3). Undefined
 behaviour, and a run that does not finish, are reported with status 125.
 With `lowered`, the program is the one the compiler takes for the target
-(`Front.forTarget`, `--run-lowered`). -/
-def runFiles (t : Target) (files : List String) (lowered : Bool := false) : IO UInt32 := do
+(`Front.forTarget`, `--run-lowered`). With `checked`, that program runs in
+the checked semantics (`Compiler.runChecked`, `--run --checked`): undefined
+integer arithmetic ends it with status 134. -/
+def runFiles (t : Target) (files : List String) (lowered : Bool := false)
+    (checked : Bool := false) : IO UInt32 := do
   let (prog, label) ← elabFiles t files
-  match if lowered then prog >>= Front.forTarget t else prog with
+  match if lowered || checked then prog >>= Front.forTarget t else prog with
   | .ok prog =>
-    match C.runProgram t prog (fuel := 100000000) with
+    match if checked then Compiler.runChecked t prog (steps := 4000000000)
+        else C.runProgram t prog (fuel := 100000000) with
     | .ok v => return v.toNat.toUInt32
     | .error (.ub u) =>
       let name := ((reprStr u).splitOn ".").getLastD ""
@@ -94,12 +103,15 @@ def runFiles (t : Target) (files : List String) (lowered : Bool := false) : IO U
 
 /-- Compile the files to an ELF executable (`Compiler.compile`, which
 `Compiler.compile_correct` is about), from the core program as the
-compiler takes it for the target (`Front.forTarget`). -/
-def compileFiles (t : Target) (files : List String) (out : String) : IO UInt32 := do
+compiler takes it for the target (`Front.forTarget`). With `checked`, the
+compiler is `Compiler.compileChecked`, which `Compiler.compileChecked_correct`
+is about. -/
+def compileFiles (t : Target) (files : List String) (out : String) (checked : Bool := false) :
+    IO UInt32 := do
   let (prog, label) ← elabFiles t files
   match prog >>= Front.forTarget t with
   | .ok prog =>
-    match Compiler.compile t prog with
+    match if checked then Compiler.compileChecked t prog else Compiler.compile t prog with
     | .ok o =>
       IO.FS.writeBinFile out (ByteArray.mk o.file.toArray)
       let rx : IO.AccessRight := { read := true, execution := true }
@@ -113,14 +125,16 @@ structure Opts where
   files : List String := []
   out : Option String := none
   target : String := "rv64"
+  checked : Bool := false
 
 /-- Read the arguments of a run or a compilation: files, `-o OUT` and
-`--target NAME` in any order. -/
+`--target NAME` and `--checked` in any order. -/
 def parseOpts : List String → Opts → Option Opts
   | [], o => some o
   | "-o" :: out :: rest, o =>
     if o.out.isSome then none else parseOpts rest { o with out := some out }
   | "--target" :: n :: rest, o => parseOpts rest { o with target := n }
+  | "--checked" :: rest, o => parseOpts rest { o with checked := true }
   | a :: rest, o =>
     if a.startsWith "-" then none else parseOpts rest { o with files := o.files ++ [a] }
 
@@ -155,15 +169,16 @@ def main (args : List String) : IO UInt32 := do
   | ["--parse", file, "--target", n] => withTarget n (parseFile · file)
   | "--run" :: rest =>
     match parseOpts rest {} with
-    | some { files := f :: fs, out := none, target := n } => withTarget n (runFiles · (f :: fs))
+    | some { files := f :: fs, out := none, target := n, checked := c } =>
+      withTarget n (runFiles · (f :: fs) false c)
     | _ => IO.eprintln usage; return 2
   | "--run-lowered" :: rest =>
     match parseOpts rest {} with
-    | some { files := f :: fs, out := none, target := n } =>
+    | some { files := f :: fs, out := none, target := n, checked := false } =>
       withTarget n (runFiles · (f :: fs) true)
     | _ => IO.eprintln usage; return 2
   | rest =>
     match parseOpts rest {} with
-    | some { files := f :: fs, out := some out, target := n } =>
-      withTarget n (compileFiles · (f :: fs) out)
+    | some { files := f :: fs, out := some out, target := n, checked := c } =>
+      withTarget n (compileFiles · (f :: fs) out c)
     | _ => IO.eprintln usage; return 2

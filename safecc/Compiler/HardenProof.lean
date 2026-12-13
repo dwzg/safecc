@@ -33,18 +33,18 @@ section Layout
 
 variable (dm : DataModel)
 
-theorem build_length (c T n : Nat) :
-    ∀ (is : List Cfg.Instr) (off : Nat), (Harden.build dm c T n is off).1.length = is.length
+theorem build_length (c n : Nat) :
+    ∀ (is : List Cfg.Instr) (off : Nat), (Harden.build dm c n is off).1.length = is.length
   | [], _ => rfl
-  | _ :: is, off => by simp [Harden.build, build_length c T n is]
+  | _ :: is, off => by simp [Harden.build, build_length c n is]
 
-theorem build_spec (c T n : Nat) :
+theorem build_spec (c n : Nat) :
     ∀ (is : List Cfg.Instr) (off i : Nat) (ins : Cfg.Instr), is[i]? = some ins →
-      ∃ q, (Harden.build dm c T n is off).1[i]? =
-          some (Harden.hardenNode dm c T (n + off + q) ins).1 ∧
-        ∀ j (h : j < (Harden.hardenNode dm c T (n + off + q) ins).2.length),
-          (Harden.build dm c T n is off).2[q + j]? =
-            some ((Harden.hardenNode dm c T (n + off + q) ins).2[j])
+      ∃ q, (Harden.build dm c n is off).1[i]? =
+          some (Harden.hardenNode dm c (n + off + q) ins).1 ∧
+        ∀ j (h : j < (Harden.hardenNode dm c (n + off + q) ins).2.length),
+          (Harden.build dm c n is off).2[q + j]? =
+            some ((Harden.hardenNode dm c (n + off + q) ins).2[j])
   | [], _, _, _, h => by simp at h
   | i0 :: is, off, 0, ins, h => by
     simp only [List.getElem?_cons_zero, Option.some.injEq] at h
@@ -56,8 +56,8 @@ theorem build_spec (c T n : Nat) :
   | i0 :: is, off, i + 1, ins, h => by
     simp only [List.getElem?_cons_succ] at h
     obtain ⟨q, h1, h2⟩ :=
-      build_spec c T n is (off + (Harden.hardenNode dm c T (n + off) i0).2.length) i ins h
-    let L := (Harden.hardenNode dm c T (n + off) i0).2.length
+      build_spec c n is (off + (Harden.hardenNode dm c (n + off) i0).2.length) i ins h
+    let L := (Harden.hardenNode dm c (n + off) i0).2.length
     refine ⟨L + q, ?_, fun j hj => ?_⟩
     · simp only [Harden.build, List.getElem?_cons_succ]
       rw [h1]; congr 3; omega
@@ -72,41 +72,141 @@ theorem build_spec (c T n : Nat) :
 from some node `next` on. -/
 theorem trBody_node (g : Cfg.Graph) {i : Nat} {ins : Cfg.Instr} (h : g.code[i]? = some ins) :
     ∃ next, (Harden.trBody dm g).code[i]? =
-        some (Harden.hardenNode dm (Select.scratch g) g.code.size next ins).1 ∧
-      ∀ j (hj : j < (Harden.hardenNode dm (Select.scratch g) g.code.size next ins).2.length),
+        some (Harden.hardenNode dm (Select.scratch g) next ins).1 ∧
+      ∀ j (hj : j < (Harden.hardenNode dm (Select.scratch g) next ins).2.length),
         (Harden.trBody dm g).code[next + j]? =
-          some ((Harden.hardenNode dm (Select.scratch g) g.code.size next ins).2[j]) := by
+          some ((Harden.hardenNode dm (Select.scratch g) next ins).2[j]) := by
   have hl : g.code.toList[i]? = some ins := by simpa using h
-  obtain ⟨q, h1, h2⟩ := build_spec dm (Select.scratch g) g.code.size (g.code.size + 2)
-    g.code.toList 0 i ins hl
-  have hlen := build_length dm (Select.scratch g) g.code.size (g.code.size + 2) g.code.toList 0
+  obtain ⟨q, h1, h2⟩ := build_spec dm (Select.scratch g) g.code.size g.code.toList 0 i ins hl
+  have hlen := build_length dm (Select.scratch g) g.code.size g.code.toList 0
   have hs : g.code.toList.length = g.code.size := by simp
   have hi : i < g.code.size := by
     have := (List.getElem?_eq_some_iff.1 hl).1; simpa using this
-  refine ⟨g.code.size + 2 + 0 + q, ?_, fun j hj => ?_⟩
-  · simp only [Harden.trBody, List.getElem?_toArray, List.append_assoc]
+  refine ⟨g.code.size + 0 + q, ?_, fun j hj => ?_⟩
+  · simp only [Harden.trBody, List.getElem?_toArray]
     rw [List.getElem?_append_left (by rw [hlen]; simpa using hi), h1]
-  · simp only [Harden.trBody, List.getElem?_toArray, List.append_assoc]
-    rw [List.getElem?_append_right (by rw [hlen, hs]; omega),
-      List.getElem?_append_right (by rw [hlen, hs]; simp [Harden.trapNodes]; omega)]
-    rw [hlen, hs, show g.code.size + 2 + 0 + q + j - g.code.size -
-      (Harden.trapNodes (Select.scratch g) g.code.size).length = q + j by
-        simp [Harden.trapNodes]; omega]
+  · simp only [Harden.trBody, List.getElem?_toArray]
+    rw [List.getElem?_append_right (by rw [hlen, hs]; omega), hlen, hs,
+      show g.code.size + 0 + q + j - g.code.size = q + j by omega]
     exact h2 j hj
 
-/-- The trap nodes follow the function's own nodes. -/
-theorem trBody_trap (g : Cfg.Graph) :
-    (Harden.trBody dm g).code[g.code.size]? =
-        some (.op (.const (Select.scratch g) .int trapStatus) (g.code.size + 1)) ∧
-      (Harden.trBody dm g).code[g.code.size + 1]? = some (.exit (Select.scratch g)) := by
-  have hlen := build_length dm (Select.scratch g) g.code.size (g.code.size + 2) g.code.toList 0
-  have hs : g.code.toList.length = g.code.size := by simp
-  constructor <;>
-  · simp only [Harden.trBody, List.getElem?_toArray, List.append_assoc]
-    rw [List.getElem?_append_right (by rw [hlen, hs]; omega), hlen, hs]
-    simp [Harden.trapNodes]
-
 end Layout
+
+/-! ## The operands of an instruction that is evaluated or traps -/
+
+section Operands
+
+variable {B : Type} {ctx : Ctx B}
+
+/-- The operands of unary minus, when it is evaluated (`b`) or traps. -/
+theorem neg_operand {env : Env} {tmp : Temps} {d a : Temp} {k : IntKind} {b : Bool} {m : Mem}
+    (hb : (b = true ∧ ∃ v m', (Flat.Instr.unop d .neg k a).eval ctx env tmp m = .ok (v, m')) ∨
+      (b = false ∧ (Flat.Instr.unop d .neg k a).traps ctx.dm tmp = true)) :
+    ∃ x, tmp a = .int k x ∧ (ctx.dm.neg k x).isOk = b := by
+  rcases hb with ⟨rfl, v, m', h⟩ | ⟨rfl, h⟩
+  · simp only [Flat.Instr.eval, unopVal] at h
+    obtain ⟨x, m1, hx1, h1⟩ := bind_ok h
+    obtain ⟨hta, -⟩ := asIntOf_ok hx1
+    obtain ⟨z, m2, hz1, -⟩ := bind_ok h1
+    obtain ⟨hz, -⟩ := liftUB_ok hz1
+    exact ⟨x, hta, by rw [hz]; rfl⟩
+  · simp only [Flat.Instr.traps] at h
+    split at h
+    · next k' x e =>
+      simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at h
+      obtain ⟨rfl, h⟩ := h
+      exact ⟨x, e, h⟩
+    · cases h
+
+/-- The operands of a binary operator, when it is evaluated (`b`) or
+traps. -/
+theorem binop_operands {env : Env} {tmp : Temps} {d a c : Temp} {op : DataModel.ArithOp}
+    {k : IntKind} {b : Bool} {m : Mem}
+    (hb : (b = true ∧ ∃ v m', (Flat.Instr.binop d op k a c).eval ctx env tmp m = .ok (v, m')) ∨
+      (b = false ∧ (Flat.Instr.binop d op k a c).traps ctx.dm tmp = true)) :
+    ∃ x ky y, tmp a = .int k x ∧ tmp c = .int ky y ∧ (op.isShift = false → ky = k) ∧
+      (ctx.dm.arith op k x y).isOk = b := by
+  rcases hb with ⟨rfl, v, m', h⟩ | ⟨rfl, h⟩
+  · simp only [Flat.Instr.eval] at h
+    obtain ⟨x, m1, hx1, h1⟩ := bind_ok h
+    obtain ⟨hta, -⟩ := asIntOf_ok hx1
+    unfold binopVal at h1
+    obtain ⟨y, m2, hy1, h2⟩ := bind_ok h1
+    obtain ⟨ky, htb, hky, -⟩ := shiftOperand_ok hy1
+    obtain ⟨z, m3, hz1, -⟩ := bind_ok h2
+    obtain ⟨hz, -⟩ := liftUB_ok hz1
+    exact ⟨x, ky, y, hta, htb, hky, by rw [hz]; rfl⟩
+  · simp only [Flat.Instr.traps] at h
+    split at h
+    · next ka x kb y ea eb =>
+      simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true', Bool.or_eq_true] at h
+      obtain ⟨⟨rfl, hk⟩, h⟩ := h
+      refine ⟨x, kb, y, ea, eb, fun e => ?_, h⟩
+      rcases hk with hk | hk
+      · rw [e] at hk; cases hk
+      · exact hk
+    · cases h
+
+/-- The operands of the operator of a compound assignment, when it is
+evaluated (`b`) or traps. -/
+theorem assignOp_operands {env : Env} {tmp : Temps} {d a old c : Temp} {op : DataModel.ArithOp}
+    {lk ck : IntKind} {post : Bool} {b : Bool} {m : Mem}
+    (hb : (b = true ∧ ∃ v m',
+        (Flat.Instr.assignOp d lk op ck post a old c).eval ctx env tmp m = .ok (v, m')) ∨
+      (b = false ∧ (Flat.Instr.assignOp d lk op ck post a old c).traps ctx.dm tmp = true)) :
+    ∃ o ky y, tmp old = .int lk o ∧ tmp c = .int ky y ∧ (op.isShift = false → ky = ck) ∧
+      (ctx.dm.arith op ck (ctx.dm.convert ck o) y).isOk = b := by
+  rcases hb with ⟨rfl, v, m', h⟩ | ⟨rfl, h⟩
+  · simp only [Flat.Instr.eval] at h
+    obtain ⟨p, m1, -, h1⟩ := bind_ok h
+    obtain ⟨o, m2, ho1, h2⟩ := bind_ok h1
+    obtain ⟨hto, -⟩ := asIntOf_ok ho1
+    unfold assignOpVal at h2
+    obtain ⟨y, m3, hy1, h3⟩ := bind_ok h2
+    obtain ⟨ky, htb, hky, -⟩ := shiftOperand_ok hy1
+    obtain ⟨z, m4, hz1, -⟩ := bind_ok h3
+    obtain ⟨hz, -⟩ := liftUB_ok hz1
+    exact ⟨o, ky, y, hto, htb, hky, by rw [hz]; rfl⟩
+  · simp only [Flat.Instr.traps] at h
+    split at h
+    · next ko o kb y eo eb =>
+      simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true', Bool.or_eq_true] at h
+      obtain ⟨⟨rfl, hk⟩, h⟩ := h
+      refine ⟨o, kb, y, eo, eb, fun e => ?_, h⟩
+      rcases hk with hk | hk
+      · rw [e] at hk; cases hk
+      · exact hk
+    · cases h
+
+/-- An instruction that traps fails in the plain semantics. -/
+theorem traps_fails (env : Env) {tmp : Temps} {i : Flat.Instr} (m : Mem)
+    (h : i.traps ctx.dm tmp = true) : ∃ f, i.eval ctx env tmp m = .error f := by
+  cases he : i.eval ctx env tmp m with
+  | error f => exact ⟨f, rfl⟩
+  | ok r =>
+    obtain ⟨v, m'⟩ := r
+    exfalso
+    cases i with
+    | unop d op k a =>
+      cases op with
+      | bnot => cases h
+      | neg =>
+        obtain ⟨x, hx, h1⟩ := neg_operand (b := true) (.inl ⟨rfl, v, m', he⟩)
+        obtain ⟨x', hx', h2⟩ := neg_operand (b := false) (env := env) (m := m) (.inr ⟨rfl, h⟩)
+        rw [hx] at hx'; cases hx'; rw [h1] at h2; cases h2
+    | binop d op k a c =>
+      obtain ⟨x, ky, y, hx, hy, -, h1⟩ := binop_operands (b := true) (.inl ⟨rfl, v, m', he⟩)
+      obtain ⟨x', ky', y', hx', hy', -, h2⟩ :=
+        binop_operands (b := false) (env := env) (m := m) (.inr ⟨rfl, h⟩)
+      rw [hx] at hx'; cases hx'; rw [hy] at hy'; cases hy'; rw [h1] at h2; cases h2
+    | assignOp d lk op ck post a old c =>
+      obtain ⟨o, ky, y, ho, hy, -, h1⟩ := assignOp_operands (b := true) (.inl ⟨rfl, v, m', he⟩)
+      obtain ⟨o', ky', y', ho', hy', -, h2⟩ :=
+        assignOp_operands (b := false) (env := env) (m := m) (.inr ⟨rfl, h⟩)
+      rw [ho] at ho'; cases ho'; rw [hy] at hy'; cases hy'; rw [h1] at h2; cases h2
+    | _ => cases h
+
+end Operands
 
 /-! ## The tests -/
 
@@ -204,86 +304,6 @@ theorem arith_isOk {dm : DataModel} {op : DataModel.ArithOp} {k : IntKind} (x y 
 theorem neg_isOk {dm : DataModel} {k : IntKind} (x : Int) (h : dm.isSigned k = false) :
     (dm.neg k x).isOk = true := by
   simp [DataModel.neg, DataModel.wrapOrOverflow, h, Except.isOk, Except.toBool]
-
-/-- The operands of unary minus, when it is evaluated (`b`) or traps. -/
-theorem neg_operand {env : Env} {tmp : Temps} {d a : Temp} {k : IntKind} {b : Bool} {m : Mem}
-    (hb : (b = true ∧ ∃ v m', (Flat.Instr.unop d .neg k a).eval ctx env tmp m = .ok (v, m')) ∨
-      (b = false ∧ (Flat.Instr.unop d .neg k a).traps ctx.dm tmp = true)) :
-    ∃ x, tmp a = .int k x ∧ (ctx.dm.neg k x).isOk = b := by
-  rcases hb with ⟨rfl, v, m', h⟩ | ⟨rfl, h⟩
-  · simp only [Flat.Instr.eval, unopVal] at h
-    obtain ⟨x, m1, hx1, h1⟩ := bind_ok h
-    obtain ⟨hta, -⟩ := asIntOf_ok hx1
-    obtain ⟨z, m2, hz1, -⟩ := bind_ok h1
-    obtain ⟨hz, -⟩ := liftUB_ok hz1
-    exact ⟨x, hta, by rw [hz]; rfl⟩
-  · simp only [Flat.Instr.traps] at h
-    split at h
-    · next k' x e =>
-      simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at h
-      obtain ⟨rfl, h⟩ := h
-      exact ⟨x, e, h⟩
-    · cases h
-
-/-- The operands of a binary operator, when it is evaluated (`b`) or
-traps. -/
-theorem binop_operands {env : Env} {tmp : Temps} {d a c : Temp} {op : DataModel.ArithOp}
-    {k : IntKind} {b : Bool} {m : Mem}
-    (hb : (b = true ∧ ∃ v m', (Flat.Instr.binop d op k a c).eval ctx env tmp m = .ok (v, m')) ∨
-      (b = false ∧ (Flat.Instr.binop d op k a c).traps ctx.dm tmp = true)) :
-    ∃ x ky y, tmp a = .int k x ∧ tmp c = .int ky y ∧ (op.isShift = false → ky = k) ∧
-      (ctx.dm.arith op k x y).isOk = b := by
-  rcases hb with ⟨rfl, v, m', h⟩ | ⟨rfl, h⟩
-  · simp only [Flat.Instr.eval] at h
-    obtain ⟨x, m1, hx1, h1⟩ := bind_ok h
-    obtain ⟨hta, -⟩ := asIntOf_ok hx1
-    unfold binopVal at h1
-    obtain ⟨y, m2, hy1, h2⟩ := bind_ok h1
-    obtain ⟨ky, htb, hky, -⟩ := shiftOperand_ok hy1
-    obtain ⟨z, m3, hz1, -⟩ := bind_ok h2
-    obtain ⟨hz, -⟩ := liftUB_ok hz1
-    exact ⟨x, ky, y, hta, htb, hky, by rw [hz]; rfl⟩
-  · simp only [Flat.Instr.traps] at h
-    split at h
-    · next ka x kb y ea eb =>
-      simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true', Bool.or_eq_true] at h
-      obtain ⟨⟨rfl, hk⟩, h⟩ := h
-      refine ⟨x, kb, y, ea, eb, fun e => ?_, h⟩
-      rcases hk with hk | hk
-      · rw [e] at hk; cases hk
-      · exact hk
-    · cases h
-
-/-- The operands of the operator of a compound assignment, when it is
-evaluated (`b`) or traps. -/
-theorem assignOp_operands {env : Env} {tmp : Temps} {d a old c : Temp} {op : DataModel.ArithOp}
-    {lk ck : IntKind} {post : Bool} {b : Bool} {m : Mem}
-    (hb : (b = true ∧ ∃ v m',
-        (Flat.Instr.assignOp d lk op ck post a old c).eval ctx env tmp m = .ok (v, m')) ∨
-      (b = false ∧ (Flat.Instr.assignOp d lk op ck post a old c).traps ctx.dm tmp = true)) :
-    ∃ o ky y, tmp old = .int lk o ∧ tmp c = .int ky y ∧ (op.isShift = false → ky = ck) ∧
-      (ctx.dm.arith op ck (ctx.dm.convert ck o) y).isOk = b := by
-  rcases hb with ⟨rfl, v, m', h⟩ | ⟨rfl, h⟩
-  · simp only [Flat.Instr.eval] at h
-    obtain ⟨p, m1, -, h1⟩ := bind_ok h
-    obtain ⟨o, m2, ho1, h2⟩ := bind_ok h1
-    obtain ⟨hto, -⟩ := asIntOf_ok ho1
-    unfold assignOpVal at h2
-    obtain ⟨y, m3, hy1, h3⟩ := bind_ok h2
-    obtain ⟨ky, htb, hky, -⟩ := shiftOperand_ok hy1
-    obtain ⟨z, m4, hz1, -⟩ := bind_ok h3
-    obtain ⟨hz, -⟩ := liftUB_ok hz1
-    exact ⟨o, ky, y, hto, htb, hky, by rw [hz]; rfl⟩
-  · simp only [Flat.Instr.traps] at h
-    split at h
-    · next ko o kb y eo eb =>
-      simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true', Bool.or_eq_true] at h
-      obtain ⟨⟨rfl, hk⟩, h⟩ := h
-      refine ⟨o, kb, y, eo, eb, fun e => ?_, h⟩
-      rcases hk with hk | hk
-      · rw [e] at hk; cases hk
-      · exact hk
-    · cases h
 
 /-- An instruction that traps has tests. -/
 theorem traps_tests {tmp : Temps} {i : Flat.Instr} (c : Temp)
@@ -393,24 +413,32 @@ theorem run1 {c : Ctx Cfg.Graph} {s s' : Cfg.State} {m m' : Mem}
   rw [run_step hs hf 0]; rfl
 
 /-- The nodes `Harden.guard` lays out run the remaining tests and branch on
-the result: to the instruction if it is 1, to the trap node if it is 0. -/
-theorem guard_run {c : Ctx Cfg.Graph} {sc : Temp} {T : Nat} {i : Flat.Instr} {s : Nat}
+the result: to the instruction if it is 1, to the trap nodes after it if
+it is 0. -/
+theorem guard_run {c : Ctx Cfg.Graph} {sc : Temp} {i : Flat.Instr} {s : Nat}
     {stk : Cfg.Stack} {b : Bool} :
     ∀ (ts : List Flat.Instr) (a : Cfg.Activation) (next : Nat) (tmp1 : Temps) (m m1 : Mem),
       (∀ t ∈ ts, ∀ d fty f args, t ≠ .call d fty f args) →
-      (∀ j (h : j < (Harden.guard sc T i s ts next).length),
-        a.fd.body.code[next + j]? = some ((Harden.guard sc T i s ts next)[j])) →
+      (∀ j (h : j < (Harden.guard sc i s ts next).length),
+        a.fd.body.code[next + j]? = some ((Harden.guard sc i s ts next)[j])) →
       a.pc = next →
       runTests c a.env ts a.tmp m = .ok (tmp1, m1) → tmp1 sc = intVal b →
       (∃ n, (Cfg.lts c).run (n + 1) (.run a stk, m) =
-        .ok (.run { a with pc := if b then next + ts.length + 1 else T, tmp := tmp1 } stk, m1)) ∧
-      a.fd.body.code[next + ts.length + 1]? = some (.op i s)
+        .ok (.run { a with pc := if b then next + ts.length + 1 else next + ts.length + 1 + 1,
+                           tmp := tmp1 } stk, m1)) ∧
+      a.fd.body.code[next + ts.length + 1]? = some (.op i s) ∧
+      a.fd.body.code[next + ts.length + 1 + 1]? =
+        some (.op (.const sc .int trapStatus) (next + ts.length + 1 + 2)) ∧
+      a.fd.body.code[next + ts.length + 1 + 2]? = some (.exit sc)
   | [], a, next, tmp1, m, m1, _, ht, hpc, hr, hb => by
     obtain ⟨rfl, rfl⟩ := pure_ok hr
     have h0 := ht 0 (by simp [Harden.guard])
     have h1 := ht 1 (by simp [Harden.guard])
-    simp only [Harden.guard, Nat.add_zero, List.getElem_cons_zero, List.getElem_cons_succ] at h0 h1
-    refine ⟨⟨0, run1 rfl ?_⟩, h1⟩
+    have h2 := ht 2 (by simp [Harden.guard])
+    have h3 := ht 3 (by simp [Harden.guard])
+    simp only [Harden.guard, Nat.add_zero, List.getElem_cons_zero, List.getElem_cons_succ]
+      at h0 h1 h2 h3
+    refine ⟨⟨0, run1 rfl ?_⟩, h1, h2, h3⟩
     simp only [Cfg.step, hpc, h0, hb]
     exact bind_ok_of (truth_intVal b _) rfl
   | t :: ts, a, next, tmp1, m, m1, hnc, ht, hpc, hr, hb => by
@@ -419,18 +447,18 @@ theorem guard_run {c : Ctx Cfg.Graph} {sc : Temp} {T : Nat} {i : Flat.Instr} {s 
     have h0 := ht 0 (by simp [Harden.guard])
     simp only [Harden.guard, Nat.add_zero, List.getElem_cons_zero] at h0
     let a1 : Cfg.Activation := { a with pc := next + 1, tmp := a.tmp.set t.dest v }
-    have ht1 : ∀ j (h : j < (Harden.guard sc T i s ts (next + 1)).length),
-        a1.fd.body.code[next + 1 + j]? = some ((Harden.guard sc T i s ts (next + 1))[j]) := by
+    have ht1 : ∀ j (h : j < (Harden.guard sc i s ts (next + 1)).length),
+        a1.fd.body.code[next + 1 + j]? = some ((Harden.guard sc i s ts (next + 1))[j]) := by
       intro j h
       have := ht (j + 1) (by simp only [Harden.guard, List.length_cons]; omega)
       rw [show next + (j + 1) = next + 1 + j by omega] at this
       simpa [Harden.guard] using this
-    obtain ⟨⟨n, hn⟩, hcode⟩ := guard_run (stk := stk) ts a1 (next + 1) tmp1 m2 m1
+    obtain ⟨⟨n, hn⟩, hc1, hc2, hc3⟩ := guard_run (stk := stk) ts a1 (next + 1) tmp1 m2 m1
       (fun t' h => hnc t' (List.mem_cons_of_mem _ h)) ht1 rfl hr hb
     have e : next + 1 + ts.length + 1 = next + (t :: ts).length + 1 := by
       simp only [List.length_cons]; omega
-    rw [e] at hn hcode
-    refine ⟨⟨n + 1, ?_⟩, hcode⟩
+    rw [e] at hn hc1 hc2 hc3
+    refine ⟨⟨n + 1, ?_⟩, hc1, hc2, hc3⟩
     rw [run_step (s' := .run a1 stk) (m' := m2) ?_ rfl]
     · exact hn
     · rw [cfg_step_op (by rw [hpc]; exact h0) (hnc t List.mem_cons_self)]
@@ -489,7 +517,7 @@ theorem tests_noCall (dm : DataModel) (c : Temp) (i : Flat.Instr) :
   | _ => simp [Harden.tests] at ht
 
 /-- A check runs to its instruction where the instruction is evaluated,
-and to the trap node where it traps. -/
+and to the trap nodes after it where it traps. -/
 theorem check_run {a : Cfg.Activation} {tmp' : Temps} {stk' : Cfg.Stack} {ins : Flat.Instr}
     {s : Nat} {b : Bool} {m : Mem}
     (hag : Agree (Select.scratch a.fd.body) a.tmp tmp')
@@ -498,10 +526,14 @@ theorem check_run {a : Cfg.Activation} {tmp' : Temps} {stk' : Cfg.Stack} {ins : 
     (hb : (b = true ∧ ∃ v m', ins.eval ctx a.env a.tmp m = .ok (v, m')) ∨
       (b = false ∧ ins.traps ctx.dm a.tmp = true)) :
     ∃ n q tmp'', (Cfg.lts (hctx ctx)).run (n + 1) (.run (hAct ctx a tmp') stk', m) =
-        .ok (.run { hAct ctx a tmp'' with pc := if b then q else a.fd.body.code.size } stk', m) ∧
+        .ok (.run { hAct ctx a tmp'' with pc := if b then q else q + 1 } stk', m) ∧
       Agree (Select.scratch a.fd.body) a.tmp tmp'' ∧
       tmp'' (Select.scratch a.fd.body) = intVal b ∧
-      (Harden.trBody ctx.dm a.fd.body).code[q]? = some (.op ins s) := by
+      (Harden.trBody ctx.dm a.fd.body).code[q]? = some (.op ins s) ∧
+      (Harden.trBody ctx.dm a.fd.body).code[q + 1]? =
+        some (.op (.const (Select.scratch a.fd.body) .int trapStatus) (q + 2)) ∧
+      (Harden.trBody ctx.dm a.fd.body).code[q + 2]? =
+        some (.exit (Select.scratch a.fd.body)) := by
   obtain ⟨next, hh, ht⟩ := trBody_node ctx.dm a.fd.body hi
   obtain ⟨tmp'', hr, hag', hc⟩ := tests_run _ a.env m hag (lt_scratch hi) hne hb
   have hnc := tests_noCall ctx.dm (Select.scratch a.fd.body) ins
@@ -513,10 +545,11 @@ theorem check_run {a : Cfg.Activation} {tmp' : Temps} {stk' : Cfg.Stack} {ins : 
     simp only [runTests] at hr
     obtain ⟨v1, m2, hv1, hr⟩ := bind_ok hr
     let a1 : Cfg.Activation := { hAct ctx a tmp' with pc := next, tmp := tmp'.set t.dest v1 }
-    obtain ⟨⟨n, hn⟩, hcode⟩ := guard_run (c := hctx ctx) (stk := stk') ts a1 next tmp'' m2 m
-      (fun t' h => hnc t' (List.mem_cons_of_mem _ h)) ht rfl
-      (by rw [runTests_map]; exact hr) hc
-    refine ⟨n + 1, next + ts.length + 1, tmp'', ?_, hag', hc, hcode⟩
+    obtain ⟨⟨n, hn⟩, hc1, hc2, hc3⟩ :=
+      guard_run (c := hctx ctx) (stk := stk') ts a1 next tmp'' m2 m
+        (fun t' h => hnc t' (List.mem_cons_of_mem _ h)) ht rfl
+        (by rw [runTests_map]; exact hr) hc
+    refine ⟨n + 1, next + ts.length + 1, tmp'', ?_, hag', hc, hc1, hc2, hc3⟩
     rw [run_step (s' := .run a1 stk') (m' := m2) ?_ rfl]
     · exact hn
     · rw [cfg_step_op (ctx := hctx ctx) (a := hAct ctx a tmp') hh (hnc t List.mem_cons_self)]
@@ -533,7 +566,7 @@ theorem step_run {a : Cfg.Activation} {tmp' : Temps} {stk stk' : Cfg.Stack}
   | some i =>
   obtain ⟨next, hh, -⟩ := trBody_node ctx.dm a.fd.body hi
   have hh' : (hAct ctx a tmp').fd.body.code[(hAct ctx a tmp').pc]? =
-      some (Harden.hardenNode ctx.dm (Select.scratch a.fd.body) a.fd.body.code.size next i).1 := hh
+      some (Harden.hardenNode ctx.dm (Select.scratch a.fd.body) next i).1 := hh
   have hlt := lt_scratch hi
   cases i with
   | jump k s =>
@@ -647,7 +680,7 @@ theorem step_run {a : Cfg.Activation} {tmp' : Temps} {stk stk' : Cfg.Stack}
         rw [eval_map]
         exact (congrFun (eval_congr a.env ins (fun t ht => hag t (hlt t ht))) m).trans h1
       | cons t ts =>
-        obtain ⟨n, q, tmp'', hn, hag', -, hq⟩ := check_run (stk' := stk') (b := true) hag hi
+        obtain ⟨n, q, tmp'', hn, hag', -, hq, -, -⟩ := check_run (stk' := stk') (b := true) hag hi
           (by rw [htst]; exact List.cons_ne_nil _ _) (.inl ⟨rfl, v, _, h1⟩)
         refine ⟨n + 1, _, ?_, .run (a := { a with pc := s, tmp := a.tmp.set ins.dest v })
           (hag'.set _ _) hst⟩
@@ -696,14 +729,12 @@ theorem step_trap (hdm : ctx.dm.inRange .int trapStatus) {a : Cfg.Activation} {t
     split at htr
     · next htraps =>
       cases htr
-      obtain ⟨n, q, tmp'', hn, -, hc, -⟩ := check_run (stk' := stk') (b := false) hag hi
-        (traps_tests _ htraps) (.inr ⟨rfl, htraps⟩)
-      obtain ⟨hT0, hT1⟩ := trBody_trap ctx.dm a.fd.body
+      obtain ⟨n, q, tmp'', hn, -, hc, -, hT0, hT1⟩ :=
+        check_run (stk' := stk') (b := false) hag hi (traps_tests _ htraps) (.inr ⟨rfl, htraps⟩)
       let c := Select.scratch a.fd.body
-      let T := a.fd.body.code.size
-      let a2 : Cfg.Activation := { hAct ctx a tmp'' with pc := T }
+      let a2 : Cfg.Activation := { hAct ctx a tmp'' with pc := q + 1 }
       let a3 : Cfg.Activation :=
-        { a2 with pc := T + 1, tmp := tmp''.set c (.int .int trapStatus) }
+        { a2 with pc := q + 2, tmp := tmp''.set c (.int .int trapStatus) }
       refine ⟨n + 2, .ret (.int .int trapStatus) [], ?_, .ret .nil⟩
       rw [show n + 2 + 1 = n + 1 + 2 by omega, (Cfg.lts (hctx ctx)).run_add_ok hn]
       show (Cfg.lts (hctx ctx)).run (1 + 1) (.run a2 stk', m) = _

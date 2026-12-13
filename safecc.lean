@@ -44,6 +44,8 @@ import safecc.Compiler.SelStart
 import safecc.Compiler.Checked
 import safecc.Compiler.Harden
 import safecc.Compiler.HardenProof
+import safecc.Compiler.CheckedProof
+import safecc.Compiler.Back
 import safecc.Compiler.Loc
 import safecc.Compiler.Allocate
 import safecc.Compiler.AllocLive

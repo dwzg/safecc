@@ -20,9 +20,10 @@ An instruction that applies such an operator becomes
 where the tests leave 1 in the temporary `c` if the operator is defined
 (`Flat.Instr.arithOk`). The first test stays at the instruction's node,
 the rest goes to new nodes at the end of the code array, as in pass 4.
-The two trap nodes are shared by the function: they put `trapStatus` in
-`c` and end the program. `c` and `c + 1` are temporaries above every
-temporary the function uses.
+Every check has its own two trap nodes, which put `trapStatus` in `c` and
+end the program: a node of the graph then still has one static nesting of
+scopes, which pass 8 relies on. `c` and `c + 1` are temporaries above
+every temporary the function uses.
 -/
 
 namespace safecc.Compiler.Harden
@@ -59,40 +60,38 @@ def tests (c : Temp) : Flat.Instr → List Flat.Instr
   | _ => []
 
 /-- The nodes from `next` on for the rest of a check: the remaining tests,
-the branch on `c` to the instruction or to the trap node `T`, and the
-instruction `i`, which continues at `s`. -/
-def guard (c : Temp) (T : Node) (i : Flat.Instr) (s : Node) : List Flat.Instr → Nat → List Cfg.Instr
-  | [], next => [.cond c (next + 1) T, .op i s]
-  | t :: ts, next => .op t (next + 1) :: guard c T i s ts (next + 1)
+the branch on `c` to the instruction or to the trap nodes, the instruction
+`i`, which continues at `s`, and the trap nodes, where `main` returns
+`trapStatus` (§5.1.2.2.3). -/
+def guard (c : Temp) (i : Flat.Instr) (s : Node) : List Flat.Instr → Nat → List Cfg.Instr
+  | [], next =>
+    [.cond c (next + 1) (next + 1 + 1), .op i s,
+      .op (.const c .int trapStatus) (next + 1 + 2), .exit c]
+  | t :: ts, next => .op t (next + 1) :: guard c i s ts (next + 1)
 
 /-- Translate one graph instruction; extra nodes go from `next` on. -/
-def hardenNode (c : Temp) (T next : Nat) : Cfg.Instr → Cfg.Instr × List Cfg.Instr
+def hardenNode (c : Temp) (next : Nat) : Cfg.Instr → Cfg.Instr × List Cfg.Instr
   | .op i s =>
     match tests dm c i with
     | [] => (.op i s, [])
-    | t :: ts => (.op t next, guard c T i s ts next)
+    | t :: ts => (.op t next, guard c i s ts next)
   | i => (i, [])
 
 /-- The instructions for the graph instructions `is`: those at their own
 nodes, and the extra ones, which go from node `n + off` on. -/
-def build (c : Temp) (T n : Nat) : List Cfg.Instr → Nat → List Cfg.Instr × List Cfg.Instr
+def build (c : Temp) (n : Nat) : List Cfg.Instr → Nat → List Cfg.Instr × List Cfg.Instr
   | [], _ => ([], [])
   | i :: is, off =>
-    let r := hardenNode dm c T (n + off) i
-    let rest := build c T n is (off + r.2.length)
+    let r := hardenNode dm c (n + off) i
+    let rest := build c n is (off + r.2.length)
     (r.1 :: rest.1, r.2 ++ rest.2)
 
-/-- The trap nodes: `main` returns `trapStatus` (§5.1.2.2.3). -/
-def trapNodes (c : Temp) (T : Nat) : List Cfg.Instr :=
-  [.op (.const c .int trapStatus) (T + 1), .exit c]
-
-/-- Translate a function body. The trap nodes follow the function's own
-nodes; the extra nodes of the checks follow them. -/
+/-- Translate a function body. The extra nodes of the checks follow the
+function's own nodes. -/
 def trBody (g : Cfg.Graph) : Cfg.Graph :=
   let c := Select.scratch g
-  let T := g.code.size
-  let r := build dm c T (T + 2) g.code.toList 0
-  { code := (r.1 ++ trapNodes c T ++ r.2).toArray, entry := g.entry }
+  let r := build dm c g.code.size g.code.toList 0
+  { code := (r.1 ++ r.2).toArray, entry := g.entry }
 
 /-- Translate a program for target `t`. -/
 def trProg (t : safecc.Target) (prog : Cfg.Program) : Cfg.Program :=

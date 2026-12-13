@@ -13,6 +13,8 @@ import safecc.Compiler.EmitThm
 import safecc.Compiler.EmitStart
 import safecc.Compiler.EmitElfProof
 import safecc.Compiler.EmitExit
+import safecc.Compiler.Back
+import safecc.Compiler.CheckedProof
 
 /-!
 # The passes so far, composed
@@ -46,6 +48,14 @@ device events of the C program's. The last theorems are about the
 executable: the machine starts in any state a loader makes from the ELF
 file (`toRv_elf_correct`), and it ends by calling the execution
 environment's `exit` (`toRv_elf_exit_correct`).
+
+Passes 4 to 10 are composed in `safecc.Compiler.Back`, behind any front
+that produces the graphs; the theorems here put passes 1, 3 and 2 before
+them. The second front, with the run-time checks of pass 3b (`Harden`),
+is `toCfgChecked`: its theorem `toCfgChecked_correct` starts from the C
+machine with the checked semantics (`cChecked`), where an arithmetic
+operator applied to operands on which it is undefined ends the program
+with `trapStatus`.
 -/
 
 namespace safecc.Compiler.Pipeline
@@ -115,13 +125,65 @@ theorem toCfgReg_correct {t : safecc.Target} {prog : Program} {pf : Platform}
     fun tr => ((o1 tr).trans (o2 tr)).trans (o3 tr)⟩
 
 
+/-- Passes 1, 3, 2 and 3b: the graphs of `toCfgReg` with a run-time check
+before every arithmetic operator that can be undefined. -/
+def toCfgChecked (t : safecc.Target) (prog : Program) : Cfg.Program :=
+  Harden.trProg t (toCfgReg prog)
+
+/-- The context the program of `toCfgChecked` runs in. -/
+def cfgCheckedCtx (ctx : Ctx safecc.C.Stmt) : Ctx Cfg.Graph :=
+  HardenProof.hctx (cfgRegCtx ctx)
+
+/-- **Passes 1, 3, 2 and 3b are correct** on the supported targets, for
+the checked semantics: if the C program starts up, so does its
+translation, with the same memory; and if the C program does not fail in
+the checked semantics (`cChecked`: an arithmetic operator applied to
+operands on which it is undefined, §6.5p5, §6.5.5p5, §6.5.5p6, §6.5.7p3,
+§6.5.7p4, ends the program with `trapStatus`; every other undefined
+behaviour is still a failure), then the translation does not fail in the
+plain semantics of the graphs, where it terminates exactly when the C
+program does in the checked semantics, with the same exit status and
+trace, and otherwise produces the same trace prefixes. -/
+theorem toCfgChecked_correct {t : safecc.Target} {prog : Program} {pf : Platform}
+    {ctx : Ctx safecc.C.Stmt} {m : Mem} {p : Pointer} (ht : t ∈ safecc.Target.all)
+    (h : startProgram t prog pf = .ok (ctx, m, p))
+    (hsafe : (cChecked ctx).Safe (.call mainType (.ptr p) [] [], m)) :
+    startProgram t (toCfgChecked t prog) pf = .ok (cfgCheckedCtx ctx, m, p) ∧
+    (Cfg.lts (cfgCheckedCtx ctx)).Safe (.call mainType (.ptr p) [] [], m) ∧
+    (∀ v tr, (cChecked ctx).Terminates (.call mainType (.ptr p) [] [], m) v tr ↔
+      (Cfg.lts (cfgCheckedCtx ctx)).Terminates (.call mainType (.ptr p) [] [], m) v tr) ∧
+    ((cChecked ctx).Diverges (.call mainType (.ptr p) [] [], m) ↔
+      (Cfg.lts (cfgCheckedCtx ctx)).Diverges (.call mainType (.ptr p) [] [], m)) ∧
+    (∀ tr, (cChecked ctx).Observes (.call mainType (.ptr p) [] [], m) tr ↔
+      (Cfg.lts (cfgCheckedCtx ctx)).Observes (.call mainType (.ptr p) [] [], m) tr) := by
+  have h1 : startProgram t (Flatten.trProg prog) pf = .ok (FlattenProof.mapCtx ctx, m, p) := by
+    rw [FlattenProof.startProgram_trProg, h]; rfl
+  have h2 : startProgram t (Registerise.trProg (Flatten.trProg prog)) pf =
+      .ok (RegStep.tctx (FlattenProof.mapCtx ctx), m, p) := by
+    rw [RegStart.trProg_eq, Kit.startProgram_map, h1]; rfl
+  have h3 : startProgram t (toCfgReg prog) pf = .ok (cfgRegCtx ctx, m, p) :=
+    (CfgProof.cfg_start h2)
+  obtain ⟨hd, -, -⟩ := RegStart.start_good h1
+  obtain ⟨s1, t1, d1, o1⟩ := (CheckedProof.flattenSim ctx).preserves
+    (CheckedProof.flat_checked_eventsGrow _) (FlattenProof.match_start ctx p m) hsafe
+  obtain ⟨s2, t2, d2, o2⟩ := (CheckedProof.regSim (hd ▸ RegStart.dmPos_all t ht)).preserves
+    (CheckedProof.flat_checked_eventsGrow _) (RegStart.match_start h1) s1
+  obtain ⟨s3, t3, d3, o3⟩ :=
+    (CheckedProof.cfgSim (RegStep.tctx (FlattenProof.mapCtx ctx))).preserves
+      (b := (.call mainType (.ptr p) [] [], m)) (CheckedProof.cfg_checked_eventsGrow _)
+      ⟨rfl, .call .nil⟩ s2
+  obtain ⟨h4, s4, t4, d4, o4⟩ := CheckedProof.harden_correct ht h3 s3
+  exact ⟨h4, s4, fun v tr => (((t1 v tr).trans (t2 v tr)).trans (t3 v tr)).trans (t4 v tr),
+    ((d1.trans d2).trans d3).trans d4,
+    fun tr => (((o1 tr).trans (o2 tr)).trans (o3 tr)).trans (o4 tr)⟩
+
 /-- Passes 1, 3, 2 and 4: from C to the selection language. -/
 def toSel (t : safecc.Target) (prog : Program) : Sel.Program :=
-  Select.trProg t (toCfgReg prog)
+  Back.toSel t (toCfgReg prog)
 
 /-- The context the program of `toSel` runs in. -/
 def selCtx (t : safecc.Target) (ctx : Ctx safecc.C.Stmt) : Ctx Sel.Graph :=
-  SelCorrect.sctx (cfgRegCtx ctx) t.xlen
+  Back.selCtx t (cfgRegCtx ctx)
 
 /-- **Passes 1, 3, 2 and 4 are correct** on the supported targets, for
 programs pass 4 supports: if the C program starts up, so does its
@@ -142,19 +204,17 @@ theorem toSel_correct {t : safecc.Target} {prog : Program} {pf : Platform}
       (Sel.lts (selCtx t ctx)).Diverges (.call mainType (.ptr p) [] [], m)) ∧
     (∀ tr, (cLTS ctx).Observes (.call mainType (.ptr p) [] [], m) tr ↔
       (Sel.lts (selCtx t ctx)).Observes (.call mainType (.ptr p) [] [], m) tr) := by
-  obtain ⟨h1, s1, t1, d1, o1⟩ := toCfgReg_correct ht h hsafe
-  obtain ⟨h2, s2, t2, d2, o2⟩ := SelStart.sel_correct ht hsup h1 s1
-  exact ⟨h2, s2, fun v tr => (t1 v tr).trans (t2 v tr), d1.trans d2,
-    fun tr => (o1 tr).trans (o2 tr)⟩
+  obtain ⟨h1, hF⟩ := toCfgReg_correct ht h hsafe
+  exact Back.toSel_correct ht hsup h1 hF
 
 /-- Passes 1, 3, 2, 4 and 5: from C to the location language. Fails if the
 allocation of some function does not pass its check. -/
 def toLoc (t : safecc.Target) (prog : Program) : Except String Sel.Program :=
-  Allocate.trProg (toSel t prog)
+  Back.toLoc t (toCfgReg prog)
 
 /-- The context the program of `toLoc` runs in. -/
 def locCtx (t : safecc.Target) (ctx : Ctx safecc.C.Stmt) : Ctx Sel.Graph :=
-  AllocProof.tctx (selCtx t ctx)
+  Back.locCtx t (cfgRegCtx ctx)
 
 /-- **Passes 1, 3, 2, 4 and 5 are correct** on the supported targets, for
 programs pass 4 supports, when register allocation succeeds: if the C
@@ -176,20 +236,18 @@ theorem toLoc_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
       (Loc.lts (locCtx t ctx)).Diverges (.call mainType (.ptr p) [] [], m)) ∧
     (∀ tr, (cLTS ctx).Observes (.call mainType (.ptr p) [] [], m) tr ↔
       (Loc.lts (locCtx t ctx)).Observes (.call mainType (.ptr p) [] [], m) tr) := by
-  obtain ⟨h1, s1, t1, d1, o1⟩ := toSel_correct ht hsup h hsafe
-  obtain ⟨h2, s2, t2, d2, o2⟩ := AllocProof.alloc_correct hloc h1 s1
-  exact ⟨h2, s2, fun v tr => (t1 v tr).trans (t2 v tr), d1.trans d2,
-    fun tr => (o1 tr).trans (o2 tr)⟩
+  obtain ⟨h1, hF⟩ := toCfgReg_correct ht h hsafe
+  exact Back.toLoc_correct ht hsup hloc h1 hF
 
 /-- Passes 1, 3, 2, 4, 5 and 6: from C to the calling-convention language.
 Fails if the allocation or the calling convention of some function fails
 its check. -/
 def toAbi (t : safecc.Target) (prog : Program) : Except String Sel.Program :=
-  toLoc t prog >>= CallConv.trProg
+  Back.toAbi t (toCfgReg prog)
 
 /-- The context the program of `toAbi` runs in. -/
 def abiCtx (t : safecc.Target) (ctx : Ctx safecc.C.Stmt) : Ctx Sel.Graph :=
-  CallConvProof.tctx (locCtx t ctx)
+  Back.abiCtx t (cfgRegCtx ctx)
 
 /-- **Passes 1, 3, 2, 4, 5 and 6 are correct** on the supported targets,
 for programs pass 4 supports, when register allocation and the calling
@@ -212,15 +270,8 @@ theorem toAbi_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
       (Abi.lts (abiCtx t ctx)).Diverges (.call mainType (.ptr p) Sel.Regs.init [], m)) ∧
     (∀ tr, (cLTS ctx).Observes (.call mainType (.ptr p) [] [], m) tr ↔
       (Abi.lts (abiCtx t ctx)).Observes (.call mainType (.ptr p) Sel.Regs.init [], m) tr) := by
-  unfold toAbi at habi
-  cases hloc : toLoc t prog with
-  | error e => rw [hloc] at habi; cases habi
-  | ok lprog =>
-  rw [hloc] at habi
-  obtain ⟨h1, s1, t1, d1, o1⟩ := toLoc_correct ht hsup hloc h hsafe
-  obtain ⟨h2, s2, t2, d2, o2⟩ := CallConvProof.callconv_correct habi h1 s1
-  exact ⟨h2, s2, fun v tr => (t1 v tr).trans (t2 v tr), d1.trans d2,
-    fun tr => (o1 tr).trans (o2 tr)⟩
+  obtain ⟨h1, hF⟩ := toCfgReg_correct ht h hsafe
+  exact Back.toAbi_correct ht hsup habi h1 hF
 
 /-- **Passes 1 to 7 are correct** on the supported targets, for programs
 pass 4 supports, when register allocation and the calling convention
@@ -245,16 +296,14 @@ theorem toRaw_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
     (∀ tr, (cLTS ctx).Observes (.call mainType (.ptr p) [] [], m) tr ↔
       (Raw.lts (abiCtx t ctx)).Observes (.call mainType (.int p.addr) Raw.Regs.init [], Raw.ofMem m)
         tr) := by
-  obtain ⟨h1, s1, t1, d1, o1⟩ := toAbi_correct ht hsup habi h hsafe
-  obtain ⟨s2, t2, d2, o2⟩ := Erase.erase_correct ht h1 s1
-  exact ⟨h1, s2, fun v tr => (t1 v tr).trans (t2 v tr), d1.trans d2,
-    fun tr => (o1 tr).trans (o2 tr)⟩
+  obtain ⟨h1, hF⟩ := toCfgReg_correct ht h hsafe
+  exact Back.toRaw_correct ht hsup habi h1 hF
 
 /-- Passes 1 to 8: from C to the stack-pointer language. Fails if the
 allocation, the calling convention or the layout of some function fails its
 check. -/
 def toStk (t : safecc.Target) (prog : Program) : Except String Stk.Program :=
-  toAbi t prog >>= Stack.trProg t
+  Back.toStk t (toCfgReg prog)
 
 /-- **Passes 1 to 8 are correct** on the supported targets, for programs
 pass 4 supports, when the checks of passes 5, 6 and 8 succeed, with the
@@ -288,15 +337,13 @@ theorem toStk_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
       (Stk.lts (StackProof.tctx (Stack.sizeOf t prog'.composites) (abiCtx t ctx))).Observes
         (.call mainType (.int p.addr) (Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))) [],
           Stk.initMem m (Placement.sp top m.slots)) tr) := by
-  obtain ⟨h1, s1, t1, d1, o1⟩ := toRaw_correct ht hsup habi h hsafe
-  obtain ⟨h2, s2, t2, d2, o2⟩ := StackProof.stack_correct hstk h1 s1
-  exact ⟨h2, s2, fun v tr => (t1 v tr).trans (t2 v tr), d1.trans d2,
-    fun tr => (o1 tr).trans (o2 tr)⟩
+  obtain ⟨h1, hF⟩ := toCfgReg_correct ht h hsafe
+  exact Back.toStk_correct ht hsup habi hstk h1 hF
 
 /-- Passes 1 to 8 with its second part: struct values out of registers.
 Fails if a check of passes 5, 6 or 8 fails. -/
 def toAgg (t : safecc.Target) (prog : Program) : Except String Stk.Program :=
-  toStk t prog >>= Agg.trProg t
+  Back.toAgg t (toCfgReg prog)
 
 /-- **Passes 1 to 8 are correct, struct values included,** on the
 supported targets, for programs pass 4 supports, when the checks of passes
@@ -329,15 +376,13 @@ theorem toAgg_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
     ((cLTS ctx).Diverges (.call mainType (.ptr p) [] [], m) ↔ (Stk.strictLts actx).Diverges s0) ∧
     (∀ tr, (cLTS ctx).Observes (.call mainType (.ptr p) [] [], m) tr ↔
       (Stk.strictLts actx).Observes s0 tr) := by
-  obtain ⟨h1, s1, t1, d1, o1⟩ := toStk_correct ht hsup habi hstk h hsafe
-  obtain ⟨h2, s2, t2, d2, o2⟩ := AggProof.agg_correct hagg h1 s1
-  exact ⟨h2, s2, fun v tr => (t1 v tr).trans (t2 v tr), d1.trans d2,
-    fun tr => (o1 tr).trans (o2 tr)⟩
+  obtain ⟨h1, hF⟩ := toCfgReg_correct ht h hsafe
+  exact Back.toAgg_correct ht hsup habi hstk hagg h1 hF
 
 /-- Passes 1 to 9: the slots of every activation in its frame. Fails if a
 check of passes 5, 6, 8 or 9 fails. -/
 def toFrame (t : safecc.Target) (prog : Program) : Except String Stk.Program :=
-  toAgg t prog >>= Frame.trProg t
+  Back.toFrame t (toCfgReg prog)
 
 /-- **Passes 1 to 9 are correct** on the supported targets, for programs
 pass 4 supports, when the checks of passes 5, 6, 8 and 9 succeed, with the
@@ -373,10 +418,8 @@ theorem toFrame_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Progra
     ((cLTS ctx).Diverges (.call mainType (.ptr p) [] [], m) ↔ (Stk.strictLts fctx).Diverges s0) ∧
     (∀ tr, (cLTS ctx).Observes (.call mainType (.ptr p) [] [], m) tr ↔
       (Stk.strictLts fctx).Observes s0 tr) := by
-  obtain ⟨h1, s1, t1, d1, o1⟩ := toAgg_correct ht hsup habi hstk hagg h hsafe
-  obtain ⟨h2, s2, t2, d2, o2⟩ := FrameProof.frame_correct ht hfr hpf hfb hX h1 s1
-  exact ⟨h2, s2, fun v tr => (t1 v tr).trans (t2 v tr), d1.trans d2,
-    fun tr => (o1 tr).trans (o2 tr)⟩
+  obtain ⟨h1, hF⟩ := toCfgReg_correct ht h hsafe
+  exact Back.toFrame_correct ht hsup habi hstk hagg hfr hpf hfb hX h1 hF
 
 /-- Passes 1 to 9 put before a machine `L` that behaves as the output of
 pass 9 (as `EmitProof.emit_correct_fetch` and `EmitProof.start_correct`
@@ -412,31 +455,8 @@ theorem toRv_of {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
     (∀ tr, L.Observes r0 tr ↔
       ∃ tr0, (cLTS ctx).Observes (.call mainType (.ptr p) [] [], m) tr0 ∧
         tr <+: deviceEvents pf tr0) := by
-  obtain ⟨h1, s1, t1, d1, o1⟩ := toFrame_correct ht hsup habi hstk hagg hfr hpf hfb
-    (by omega) h hsafe
-  obtain ⟨-, hst, -, -, -, -, -⟩ := EmitProof.linkProgram_ok hl
-  have hπ : deviceEvents ctx'.platform = deviceEvents pf := by
-    rw [(FrameProof.start_platform hst).1]; rfl
-  rw [h1] at hst
-  cases hst
-  obtain ⟨es, et, ed, eo⟩ := hE _ rfl (LTS.safe_mapEvents.2 s1)
-  refine ⟨es, fun v tr => ?_, d1.trans (LTS.diverges_mapEvents.symm.trans ed), fun tr => ?_⟩
-  · refine (et v tr).symm.trans (LTS.terminates_mapEvents.trans ?_)
-    rw [hπ]
-    exact ⟨fun ⟨tr0, h0, he⟩ => ⟨tr0, (t1 v tr0).2 h0, he⟩,
-      fun ⟨tr0, h0, he⟩ => ⟨tr0, (t1 v tr0).1 h0, he⟩⟩
-  · refine (eo tr).symm.trans (LTS.observes_mapEvents.trans ?_)
-    rw [hπ]
-    constructor
-    · rintro ⟨n, s', hr, hp⟩
-      exact ⟨_, (o1 _).2 ⟨n, s', hr, List.prefix_refl _⟩, hp⟩
-    · rintro ⟨tr0, ho, hp⟩
-      obtain ⟨n, s', hr, l, hl'⟩ := (o1 tr0).1 ho
-      refine ⟨n, s', hr, hp.trans ?_⟩
-      rw [← hl']
-      unfold deviceEvents
-      rw [List.filterMap_append]
-      exact List.prefix_append _ _
+  obtain ⟨h1, hF⟩ := toCfgReg_correct ht h hsafe
+  exact Back.toRv_of ht hsup habi hstk hagg hfr hl hpf hfb hfit h1 hF L r0 hE
 
 /-- **Passes 1 to 10 are correct** on the supported targets, for programs
 pass 4 supports, when the checks of passes 5, 6, 8, 9 and 10 succeed and
@@ -482,9 +502,9 @@ theorem toRv_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
     ((cLTS ctx).Diverges (.call mainType (.ptr p) [] [], m) ↔ L.Diverges r0) ∧
     (∀ tr, L.Observes r0 tr ↔
       ∃ tr0, (cLTS ctx).Observes (.call mainType (.ptr p) [] [], m) tr0 ∧
-        tr <+: deviceEvents pf tr0) :=
-  toRv_of ht hsup habi hstk hagg hfr hl hpf hfb hfit h hsafe _ _ fun _ e hs =>
-    e ▸ EmitProof.emit_correct_fetch ht hl hbuf hfit hdev htb hram (e ▸ hs)
+        tr <+: deviceEvents pf tr0) := by
+  obtain ⟨h1, hF⟩ := toCfgReg_correct ht h hsafe
+  exact Back.toRv_correct ht hsup habi hstk hagg hfr hl hpf hfb hbuf hfit hdev htb hram h1 hF
 
 /-- **Passes 1 to 10 with the start-up code**: `toRv_correct` for the
 machine that starts where a platform starts it, at the start-up code
@@ -528,10 +548,10 @@ theorem toRv_start_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Pro
     ((cLTS ctx).Diverges (.call mainType (.ptr p) [] [], m) ↔ L.Diverges s) ∧
     (∀ tr, L.Observes s tr ↔
       ∃ tr0, (cLTS ctx).Observes (.call mainType (.ptr p) [] [], m) tr0 ∧
-        tr <+: deviceEvents pf tr0) :=
-  toRv_of ht hsup habi hstk hagg hfr hl hpf hfb hfit h hsafe _ _ fun _ e hs =>
-    e ▸ EmitProof.start_correct ht hl hbuf hfit hdev htb hram his hlen hval hvac (e ▸ hs) hpc hev
-      hmem hcode
+        tr <+: deviceEvents pf tr0) := by
+  obtain ⟨h1, hF⟩ := toCfgReg_correct ht h hsafe
+  exact Back.toRv_start_correct ht hsup habi hstk hagg hfr hl hpf hfb hbuf hfit hdev htb hram his hlen hval hvac
+    h1 hF hpc hev hmem hcode
 
 /-- **Passes 1 to 10 and the executable**: the C program against the
 machine a loader makes from the ELF file. Under the hypotheses of
@@ -573,12 +593,9 @@ theorem toRv_elf_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Progr
     (∀ tr, L.Observes s tr ↔
       ∃ tr0, (cLTS ctx).Observes (.call mainType (.ptr p) [] [], m) tr0 ∧
         tr <+: deviceEvents pf tr0) := by
-  obtain ⟨img', hp', hi⟩ := Emit.elfFile_spec hf
-  rw [hp] at hp'
-  cases hp'
-  obtain ⟨hlen, hval, hvac, hpc, hmem, hcode⟩ := EmitProof.elf_state hl hbuf htb hi hlo hV hs
-  exact toRv_start_correct ht hsup habi hstk hagg hfr hl hpf hfb hbuf hfit hdev htb hram rfl hlen
-    hval hvac h hsafe hpc hs.events hmem hcode
+  obtain ⟨h1, hF⟩ := toCfgReg_correct ht h hsafe
+  exact Back.toRv_elf_correct ht hsup habi hstk hagg hfr hl hpf hfb hbuf hfit hdev htb hram hf hlo hV
+    h1 hF hp hs
 
 /-- **Passes 1 to 10, from the executable to its exit**: the C program
 against the process a loader makes from the ELF file. Under the
@@ -619,10 +636,8 @@ theorem toRv_elf_exit_correct {t : safecc.Target} {prog : Program} {prog' : Sel.
     (∀ tr, L.Observes s tr ↔
       ∃ tr0, (cLTS ctx).Observes (.call mainType (.ptr p) [] [], m) tr0 ∧
         tr <+: deviceEvents pf tr0) := by
-  obtain ⟨img', hp', hi⟩ := Emit.elfFile_spec hf
-  rw [hp] at hp'
-  cases hp'
-  exact toRv_of ht hsup habi hstk hagg hfr hl hpf hfb hfit h hsafe _ _ fun _ e hs' =>
-    e ▸ EmitProof.elf_exit_correct ht hl hbuf hfit hdev htb hram hi hlo hV (e ▸ hs') hs
+  obtain ⟨h1, hF⟩ := toCfgReg_correct ht h hsafe
+  exact Back.toRv_elf_exit_correct ht hsup habi hstk hagg hfr hl hpf hfb hbuf hfit hdev htb hram hf hlo
+    hV h1 hF hp hs
 
 end safecc.Compiler.Pipeline

@@ -956,17 +956,20 @@ had returned the status (§5.1.2.2.3).
 ## Run-time checks (the checked semantics)
 
 The first part of the safe profile's run-time checks: undefined behaviour
-of integer arithmetic becomes a trap. This section is the plan. Built so
-far: `exit` in every language below C; `LTS.withTraps` and
-`FwdSim.withTraps` (`safecc.Compiler.Behaviour`); the test instruction
-`arithOk` of the flat language, its selection (`Select.arithOk`) and the
-proof that the selected operations compute it (`safecc.Compiler.SelCheck`,
-`SelInstrCases.sel_arithOk`); the checked semantics of the graph language
-(`safecc.Compiler.Checked`); the pass that inserts the tests
-(`safecc.Compiler.Harden`) and its proof
-(`HardenProof.harden_sim_correct`). Not built yet: the checked semantics
-of C and of the flat language, the trap-preservation proofs, and the
-driver.
+of integer arithmetic becomes a trap. Built: `exit` in every language
+below C; `LTS.withTraps` and `FwdSim.withTraps`
+(`safecc.Compiler.Behaviour`); the test instruction `arithOk` of the flat
+language, its selection (`Select.arithOk`) and the proof that the selected
+operations compute it (`safecc.Compiler.SelCheck`,
+`SelInstrCases.sel_arithOk`); the checked semantics of the C machine, the
+flat machine and the graph machine (`safecc.Compiler.Checked`); the pass
+that inserts the tests (`safecc.Compiler.Harden`) and its proof
+(`HardenProof.harden_sim_correct`); the proofs that passes 1, 3 and 2
+keep traps (`safecc.Compiler.CheckedProof`); the front with checks
+(`Pipeline.toCfgChecked_correct`); the compiler with checks and its
+theorem (`Compiler.compileChecked`, `compileChecked_correct`); the driver
+(`safecc --checked`, `safecc --run --checked`); and tests
+(`tests/Run/trap`, and every program of `tests/Run` compiled with checks).
 
 - **Which behaviour.** The five kinds an arithmetic operator raises
   (`DataModel.arith`, `DataModel.neg`): signed overflow (§6.5p5),
@@ -991,11 +994,13 @@ driver.
   variable kept in a temporary is already an ordinary binary operator,
   and the checks do not disturb the patterns pass 3 recognises. An
   instruction that can raise one of the five kinds gets a test before
-  it and a branch to the function's two trap nodes, which leave the
-  program with the trap status (`exit`). Unary minus of `a` is tested as
-  `0 - a`; a compound assignment converts the old value first, as the
-  instruction does. The tests use the scratch temporaries of pass 4,
-  which no instruction of the function reads.
+  it and a branch to two trap nodes of its own, which leave the program
+  with the trap status (`exit`). (The trap nodes are not shared by the
+  function: every node of a graph must have one static nesting of
+  scopes for pass 8, and checks sit at different depths.) Unary minus of
+  `a` is tested as `0 - a`; a compound assignment converts the old value
+  first, as the instruction does. The tests use the scratch temporaries
+  of pass 4, which no instruction of the function reads.
 - **The test** is one new instruction of the flat language,
   `arithOk d op k a b`: `d` is 1 if `a op b` is defined in kind `k`, and
   0 otherwise. It never fails on integers of the right kinds. Pass 4
@@ -1018,17 +1023,37 @@ driver.
     be cheaper; that needs a new machine operation and is left for
     later.)
 - **Proofs.**
-  1. Passes 1, 3 and 2 keep traps: when the source fails with a trap
-     fault at an arithmetic operator, so does the target, at the
-     instruction for that operator. With their simulations this gives
-     simulations between the checked semantics
-     (`FwdSim.withTraps`).
+  1. Passes 1, 3 and 2 keep traps: from a state related to one in which
+     the source traps, the target reaches a state in which it traps, at
+     the instruction for that operator (`CheckedProof.flatten_keep`,
+     `reg_keep`, `cfg_keep`). With their simulations this gives
+     simulations between the checked semantics (`FwdSim.withTraps`).
+     Pass 3 is the one case with work: the compound assignment to a
+     variable kept in a temporary has become a conversion and a binary
+     operator, and the target traps at that operator. Done.
   2. Pass 3b is a simulation from the checked semantics of the graph
      language into its plain semantics: the test decides exactly whether
      the instruction traps (`HardenProof.traps_tests`). Done.
-  3. From there on the proved passes apply unchanged.
+  3. From there on the proved passes apply unchanged. Passes 4 to 10
+     are composed once, behind any front that produces the graphs
+     (`safecc.Compiler.Back`, `Back.Front`); the plain compiler puts
+     passes 1, 3 and 2 before them, the compiler with checks passes 1,
+     3, 2 and 3b. Done: `compileCfg_correct`, and from it
+     `compile_correct` and `compileChecked_correct`.
+- **The theorem** (`compileChecked_correct`). If the C program does not
+  fail in the checked semantics, the executable does not fail, and it
+  terminates, diverges and produces traces exactly as the C program does
+  in the checked semantics: where an arithmetic operator is undefined,
+  both end with status 134 and the trace so far. The hypothesis still
+  excludes every other undefined behaviour.
+- **Running the checked semantics.** `Compiler.runChecked` steps the C
+  machine with traps; `safecc --run --checked` prints what it gives. It
+  takes the program as the compiler does (`Front.forTarget`).
 - **Open.** On RV32, arithmetic on 64-bit integers is expanded by the
-  front end before the compiler sees it, so it is not checked yet.
+  front end before the compiler sees it, so it is not checked yet
+  (`tests/Run/trap/rv64`). The checks are not optimised: every operator
+  that can be undefined is tested, also where the operands are constants
+  or the test was made before.
 
 ## Order of work
 

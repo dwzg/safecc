@@ -964,6 +964,14 @@ def sim (ctx : Ctx Flat.Stmt) : FwdSim (Flat.lts ctx) (Cfg.lts (cctx ctx)) where
 
 theorem trProg_eq (prog : Flat.Program) : CfgGen.trProg prog = mapProg trBody prog := rfl
 
+/-- The translated program starts up as the flat program does, with the
+same memory. -/
+theorem cfg_start {t : safecc.Target} {prog : Flat.Program} {pf : Platform}
+    {ctx : Ctx Flat.Stmt} {m : Mem} {p : Pointer}
+    (h : startProgram t prog pf = .ok (ctx, m, p)) :
+    startProgram t (CfgGen.trProg prog) pf = .ok (cctx ctx, m, p) := by
+  rw [trProg_eq, startProgram_map, h]; rfl
+
 /-- **Pass 2 is correct.** If the flat program starts up, so does the
 translated program, with the same memory; and if the flat program does not
 fail, then neither does the translated program, which terminates exactly
@@ -981,7 +989,6 @@ theorem cfg_correct {t : safecc.Target} {prog : Flat.Program} {pf : Platform}
       (Cfg.lts (cctx ctx)).Diverges (.call mainType (.ptr p) [] [], m)) ∧
     (∀ tr, (Flat.lts ctx).Observes (.call mainType (.ptr p) [] [], m) tr ↔
       (Cfg.lts (cctx ctx)).Observes (.call mainType (.ptr p) [] [], m) tr) := by
-  refine ⟨by rw [trProg_eq, startProgram_map, h]; rfl, ?_⟩
-  exact (sim ctx).preserves (Cfg.lts_eventsGrow _) ⟨rfl, .call .nil⟩ hsafe
+  exact ⟨cfg_start h, (sim ctx).preserves (Cfg.lts_eventsGrow _) ⟨rfl, .call .nil⟩ hsafe⟩
 
 end safecc.Compiler.CfgProof

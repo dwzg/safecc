@@ -47,7 +47,17 @@ repository has:
   `safecc --run FILE...` runs the program in the interpreter of the
   semantics, which reports undefined behaviour. On RV32 the compiler
   takes the program after 64-bit integers have become pairs of words
-  (`safecc.Front.Wide`; tested, not proved).
+  (`safecc.Front.Wide`; tested, not proved);
+- run-time checks for integer arithmetic (`safecc --checked FILE... -o
+  OUT`, `safecc.Compiler.compileChecked`): where an arithmetic operator
+  is applied to operands on which the standard leaves it undefined
+  (signed overflow, division by zero, a quotient or shift that is not
+  representable, a shift count out of range), the program ends with
+  exit status 134 instead. The theorem (`compileChecked_correct`) is
+  that of the compiler, for the C semantics in which these operations
+  end the program (`cChecked`); every other undefined behaviour is still
+  excluded by its hypothesis. `safecc --run --checked FILE...` runs that
+  semantics. Not yet checked: 64-bit arithmetic on RV32.
 
 The interpreter is differentially tested against gcc and clang, and the
 passes against the interpreter on that corpus, on RV64 and RV32. The
