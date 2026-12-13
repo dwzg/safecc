@@ -183,15 +183,15 @@ theorem globVar_ok {dm : DataModel} {tenv : TypeEnv} {g : GlobalVar} {v : Var}
 
 /-- `__counted_by` says nothing of an object of static storage duration. -/
 theorem globVar_plain {dm : DataModel} {tenv : TypeEnv} {g : GlobalVar} {v : Var}
-    (h : globVar dm tenv g = .ok v) : v.fix = false ∧ v.cnt = none := by
+    (h : globVar dm tenv g = .ok v) : v.fix = false ∧ v.cnt = none ∧ v.out = false := by
   unfold globVar at h
   split at h
   · split at h
-    · cases h; exact ⟨rfl, rfl⟩
+    · cases h; exact ⟨rfl, rfl, rfl⟩
     · cases h
   · split at h
     · split at h
-      · cases h; exact ⟨rfl, rfl⟩
+      · cases h; exact ⟨rfl, rfl, rfl⟩
       · cases h
     · cases h
 
@@ -329,7 +329,7 @@ theorem startup_good {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs 
         s.1.limit ≤ 2 ^ (8 * dm.sizeofPointer))
       (Q := fun g => ∃ v, globVar dm tenv' g = .ok v) ?_ gs
       (fun g hg => (hspec g hg).elim fun v hv => ⟨v, hv.1⟩) [] _ _
-      (by exact ⟨[], ⟨fun _ => .void, fun _ => 0⟩, rfl, trivial, (fun x id h => by cases h), hlim0⟩) hv1
+      (by exact ⟨[], ⟨fun _ => .void, fun _ => 0, fun _ => Pointer.null⟩, rfl, trivial, (fun x id h => by cases h), hlim0⟩) hv1
     rintro done g s r ⟨v, hv⟩ ⟨Γ, Θ, hΓ, hvars, hids, hlim⟩ hf
     obtain ⟨-, hname, hinit, hcase⟩ := globVar_ok hv
     -- the names of the objects, with their pointers and with their allocations
@@ -389,7 +389,7 @@ theorem startup_good {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs 
         ⟨hname, ⟨id, hslot, fun hmem => ?_⟩,
           (hvars.of_eq (fun i hi => ?_) fun i hi => absurd hi (Nat.not_lt_zero i)).retype
             (fun i hi => setTy_ne Θ v.ty fun e => ?_) (fun i hi => absurd hi (Nat.not_lt_zero i))
-            fun _ => rfl⟩,
+            (fun _ => rfl) rfl⟩,
         hids' id _, by rw [hl']; exact hlim⟩
       · exact absurd (hid ▸ hvars.ids_lt id hmem) (Nat.lt_irrefl _)
       · rw [hm', List.getElem?_append_left (hvars.ids_lt i hi)]

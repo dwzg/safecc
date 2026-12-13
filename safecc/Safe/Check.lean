@@ -221,12 +221,20 @@ structure Var where
   check follows iteration by iteration (`unroll`), which an iteration
   does not assign. -/
   val : Option Int := none
+  /-- The parameter of pointer type is an *out-parameter*: it points to
+  an object the function fills, or it is a null pointer. The function
+  assigns the object through it before it reads it, and all of it on
+  every path to its end (§6.3.2.1p2); `done` has the integer objects of
+  the object it has assigned, by their offsets, and `init` is false. -/
+  out : Bool := false
   deriving DecidableEq, Repr, Inhabited
 
 /-- What a scope says of an object besides its type, and what no path
 changes: whether the program may assign it, and what `__counted_by` says
-of it, and the value of a count where the check knows it. -/
-def Var.rof (v : Var) : Bool × Bool × Option Ident × Option Int := (v.ro, v.fix, v.cnt, v.val)
+of it, and the value of a count where the check knows it, and whether it
+is an out-parameter. -/
+def Var.rof (v : Var) : Bool × Bool × Option Ident × Option Int × Bool :=
+  (v.ro, v.fix, v.cnt, v.val, v.out)
 
 /-- Why the program may not assign the object, for a message. -/
 def Var.roWhy (v : Var) : String :=
@@ -257,12 +265,14 @@ def Var.add (v : Var) (c : Nat) : List Nat := if v.done.contains c then v.done e
 if the check knows which one that is (`c` is `none` otherwise): when every
 integer object of it has been, the aggregate is assigned (§6.7.9p19: the
 subobjects of an object of automatic storage duration are initialised one
-after the other). -/
+after the other). For an out-parameter (`Var.out`), the integer objects
+of the object it points to that are assigned, by their offsets in it. -/
 def Var.mark (dm : DataModel) (tenv : TypeEnv) (v : Var) : Option Nat → Var
   | none => v
   | some c =>
     match v.agg with
     | none => v
+    | some (.pointer _ _) => if v.init then v else { v with done := v.add c }
     | some T =>
       if v.init then v
       else if leafCount tenv depth T ≤ (v.add c).length ∧
@@ -290,10 +300,10 @@ def Var.fill (dm : DataModel) (tenv : TypeEnv) (v : Var) : Option Nat → CType 
 
 /-- The type of the object an lvalue that starts at the entry designates
 (`Place.root`): for an aggregate, its type; for a pointer that has been
-assigned, the type it points to (§6.5.3.2p4). -/
+assigned, or an out-parameter, the type it points to (§6.5.3.2p4). -/
 def Var.obj (v : Var) : Option CType :=
   match v.agg with
-  | some (.pointer _ U) => if v.init then some U else none
+  | some (.pointer _ U) => if v.init || v.out then some U else none
   | a => a
 
 /-- The type of the object of an entry of a scope. -/
@@ -563,13 +573,16 @@ a `continue`, each with the scope on every such path, or by a `goto` to a
 label outside it (§6.8.6.1), with the scope of each (`gotos`). `labs` has
 the scope each named label inside the statement is checked from, as seen
 from where the statement starts: a jump into the statement to the label
-must arrive with at least that (`none`: no jump from outside may). -/
+must arrive with at least that (`none`: no jump from outside may). `rets`
+has the scope of each `return` in it (§6.8.6.4), where the function is
+left. -/
 structure Out where
   norm : Flow
   brk : Flow := none
   cont : Flow := none
   gotos : List (Ident × Scope) := []
   labs : List (Ident × Option Scope) := []
+  rets : List Scope := []
   deriving Inhabited
 
 /-- Leave a block that declared the `n` objects `vs` (§6.2.4p6: their
@@ -580,13 +593,15 @@ def Out.pop (o : Out) (n : Nat) (vs : Scope) : Out :=
   { norm := o.norm.map (List.drop n), brk := o.brk.map (List.drop n),
     cont := o.cont.map (List.drop n), gotos := o.gotos.map fun g => (g.1, g.2.drop n),
     labs := o.labs.map fun g => (g.1, g.2.bind fun e =>
-      if Scope.le (e.take n) vs then some (e.drop n) else none) }
+      if Scope.le (e.take n) vs then some (e.drop n) else none),
+    rets := o.rets.map (List.drop n) }
 
 /-- Where two ways of leaving a statement meet, way by way; the `goto`s
 and labels of both. -/
 def Out.join (a b : Out) : Except String Out := do
   .ok { norm := ← Flow.meet a.norm b.norm, brk := ← Flow.meet a.brk b.brk,
-        cont := ← Flow.meet a.cont b.cont, gotos := a.gotos ++ b.gotos, labs := a.labs ++ b.labs }
+        cont := ← Flow.meet a.cont b.cont, gotos := a.gotos ++ b.gotos, labs := a.labs ++ b.labs,
+        rets := a.rets ++ b.rets }
 
 /-- Whether a `goto l` that arrives with `Δ` may jump to `l`: the entry of
 `l` in `labs` asks at most what `Δ` holds. -/
@@ -762,7 +777,9 @@ def addrPlace (q : Quals) (U : CType) (r : Place) (Γ : Scope) : Except String (
   | some w =>
     if r.sub = U ∧ w.obj = some r.ty then
       if isPtr w.ty = true then
-        if q.const = true ∨ w.ro = false then .ok (Γ, [])
+        if w.out = true then .error s!"{r.root} is an out-parameter, and a pointer into what it \
+          points to is passed on"
+        else if q.const = true ∨ w.ro = false then .ok (Γ, [])
         else .error s!"a pointer into a const object {r.root} points to is passed for a pointer \
           to a type that is not const (C17 6.5.2.2p2, 6.5.16.1p1)"
       else .ok (Γ, [(r.root, q.const)])
@@ -782,7 +799,9 @@ def decayPlace (q : Quals) (U : CType) (nd : Option Bound) (r : Place) (Γ : Sco
   | some w, .array te n =>
     if te = U ∧ w.obj = some r.ty ∧ 0 < n ∧ Bound.fits nd n = true then
       if isPtr w.ty = true then
-        if q.const = true ∨ w.ro = false then .ok (Γ, [])
+        if w.out = true then .error s!"{r.root} is an out-parameter, and an array of what it \
+          points to is passed on"
+        else if q.const = true ∨ w.ro = false then .ok (Γ, [])
         else .error s!"an array of a const object {r.root} points to is passed for a pointer \
           to a type that is not const (C17 6.5.2.2p2, 6.5.16.1p1)"
       else .ok (Γ, [(r.root, q.const)])
@@ -803,8 +822,9 @@ def passPtr (dm : DataModel) (tenv : TypeEnv) (Γ : Scope) (q : Quals) (U : CTyp
   match Γ.find x with
   | some w =>
     if w.obj = some U ∧ isPtr w.ty = true ∧ (q.const = true ∨ w.ro = false) ∧
-        Bound.pass nd w.cnt = true ∧ okType dm tenv depth U = true then .ok (Γ, [])
-    else .error (if w.obj = some U ∧ isPtr w.ty = true ∧ (q.const = true ∨ w.ro = false) then
+        Bound.pass nd w.cnt = true ∧ okType dm tenv depth U = true ∧ w.out = false then .ok (Γ, [])
+    else .error (if w.out = true then s!"{x} is an out-parameter and is passed on"
+      else if w.obj = some U ∧ isPtr w.ty = true ∧ (q.const = true ∨ w.ro = false) then
       s!"{x} is passed for more elements than it is known to point to, or it may be a null \
         pointer (__counted_by)"
       else s!"{x} is passed for a pointer to another type, or for a pointer to a type that \
@@ -907,7 +927,7 @@ def ptrHeld (Γ : Scope) : Option Ident → Bool
   | none => true
   | some x =>
     match Γ.find x with
-    | some w => isPtr w.ty && w.init
+    | some w => isPtr w.ty && w.init && !w.out
     | none => false
 
 /-- Whether `e` is a pointer an object of pointer type to `U` qualified
@@ -919,7 +939,7 @@ def ptrSrc (Γ : Scope) (q : Quals) (U : CType) : Expr → Bool
   | .nullPtr _ => true
   | .load (.pointer _ _) (.var y) =>
     match Γ.find y with
-    | some w => isPtr w.ty && decide (w.obj = some U) && (q.const || !w.ro)
+    | some w => isPtr w.ty && decide (w.obj = some U) && (q.const || !w.ro) && !w.out
     | none => false
   | .cast src dst e => decide (dst = .pointer q U) && constKept src q && ptrSrc Γ q U e
   | _ => false
@@ -1265,8 +1285,8 @@ def chkLv (Γ : Scope) : Expr → Except String (Place × Scope)
     -- the pointer is read before the index is evaluated (§6.5.2.1p2)
     match cguard dm g, Γ.find x, ri.2.find x with
     | some (c, kc, true), some v0, some v =>
-      if v0.obj = some te ∧ isPtr v0.ty = true ∧ v.cnt = some c ∧ v.obj = some te ∧
-          isPtr v.ty = true ∧ ri.2.boundOk (.cnt c kc) = true then
+      if v0.obj = some te ∧ isPtr v0.ty = true ∧ v0.out = false ∧ v.cnt = some c ∧
+          v.obj = some te ∧ isPtr v.ty = true ∧ v.out = false ∧ ri.2.boundOk (.cnt c kc) = true then
         .ok ({ root := x, ty := te, sub := te, off := some 0 }, ri.2)
       else .error s!"a subscript of {x} that is not checked against the parameter that says \
         how many elements it points to (__counted_by)"
@@ -1355,9 +1375,10 @@ def unroll (body : Scope → Except String Out) (c st : Expr) (vi : Var) :
             let ob ← body rc.2
             let _ ← noGotos ob
             let brk ← unpinF vi K ob.brk
+            let rets ← ob.rets.mapM (unpin vi K)
             let f ← Flow.meet ob.norm ob.cont
             match f with
-            | none => .ok { norm := brk }
+            | none => .ok { norm := brk, rets }
             | some Γs => do
               let Γs' ← unpin vi K Γs
               match stepVal dm vi.name vi.kind K st with
@@ -1365,7 +1386,7 @@ def unroll (body : Scope → Except String Out) (c st : Expr) (vi : Var) :
                 let rs ← chkRv dm tenv funs G dev Γs' st
                 let o ← unroll body c st vi b rs.2 K'
                 let n ← Flow.meet o.norm brk
-                .ok { norm := n }
+                .ok { norm := n, rets := rets ++ o.rets }
               | none => .error "the third expression of a loop is not one the check follows"
         else .error "controlling expression of the wrong type"
       | none => .error "a loop whose controlling expression the check does not know"
@@ -1403,9 +1424,11 @@ def chkStmt (ret : Ty) (P : List (Ident × Scope)) (Γ : Scope) : Stmt → Excep
     | some (x, q, U, rhs) =>
       match Scope.find (Γ.take (Γ.length - G.length)) x with
       | some w =>
-        if w.agg = some (.pointer q U) ∧ w.ro = q.const ∧ w.cnt = none ∧ ptrSrc Γ q U rhs = true then
+        if w.agg = some (.pointer q U) ∧ w.ro = q.const ∧ w.cnt = none ∧ w.out = false ∧
+            ptrSrc Γ q U rhs = true then
           .ok { norm := some (Γ.assign x) }
-        else .error (if w.cnt = none then
+        else .error (if w.out = true then s!"{x} is an out-parameter and is assigned"
+          else if w.cnt = none then
           s!"{x} is assigned a pointer that is not in the profile: one that does not point to an \
             object the function holds a pointer to, or to an object of another type, or that \
             takes const away (C17 6.5.16.1p1)"
@@ -1427,7 +1450,7 @@ def chkStmt (ret : Ty) (P : List (Ident × Scope)) (Γ : Scope) : Stmt → Excep
         Out.catch (.seq s1 s2)
           { norm := o2.norm, brk := ← Flow.meet o1.brk o2.brk,
             cont := ← Flow.meet o1.cont o2.cont, gotos := o1.gotos ++ o2.gotos,
-            labs := o1.labs ++ o2.labs }
+            labs := o1.labs ++ o2.labs, rets := o1.rets ++ o2.rets }
     -- a loop the check follows iteration by iteration (`loopFrom`), else
     -- as any other
     match s1, s2 with
@@ -1446,7 +1469,7 @@ def chkStmt (ret : Ty) (P : List (Ident × Scope)) (Γ : Scope) : Stmt → Excep
       Out.catch (.ite c s1 s2)
         { norm := ← Flow.meet o1.norm o2.norm, brk := ← Flow.meet o1.brk o2.brk,
           cont := ← Flow.meet o1.cont o2.cont, gotos := o1.gotos ++ o2.gotos,
-          labs := o1.labs ++ o2.labs }
+          labs := o1.labs ++ o2.labs, rets := o1.rets ++ o2.rets }
     else .error "controlling expression of the wrong type"
   | .while c body => do
     let rc ← chkRv dm tenv funs G dev Γ c
@@ -1454,17 +1477,17 @@ def chkStmt (ret : Ty) (P : List (Ident × Scope)) (Γ : Scope) : Stmt → Excep
       let ob ← chkStmt ret P rc.2 body
       Flow.back Γ ob.norm
       Flow.back Γ ob.cont
-      .ok { norm := ← Flow.meet (some rc.2) ob.brk, gotos := ob.gotos, labs := ob.labs }
+      .ok { norm := ← Flow.meet (some rc.2) ob.brk, gotos := ob.gotos, labs := ob.labs, rets := ob.rets }
     else .error "controlling expression of the wrong type"
   | .doWhile body c => do
     let ob ← chkStmt ret P Γ body
     match ← Flow.meet ob.norm ob.cont with
-    | none => .ok { norm := ob.brk, gotos := ob.gotos, labs := ob.labs }
+    | none => .ok { norm := ob.brk, gotos := ob.gotos, labs := ob.labs, rets := ob.rets }
     | some Γk => do
       let rc ← chkRv dm tenv funs G dev Γk c
       if rc.1.isInt then do
         Flow.back Γ (some rc.2)
-        .ok { norm := ← Flow.meet (some rc.2) ob.brk, gotos := ob.gotos, labs := ob.labs }
+        .ok { norm := ← Flow.meet (some rc.2) ob.brk, gotos := ob.gotos, labs := ob.labs, rets := ob.rets }
       else .error "controlling expression of the wrong type"
   | .for cond step body => do
     let Γc ← chkCond dm tenv funs G dev Γ cond
@@ -1473,19 +1496,19 @@ def chkStmt (ret : Ty) (P : List (Ident × Scope)) (Γ : Scope) : Stmt → Excep
     let f ← Flow.meet ob.norm ob.cont
     chkStep dm tenv funs G dev Γ step f
     match cond with
-    | some _ => .ok { norm := ← Flow.meet (some Γc) ob.brk, gotos := ob.gotos, labs := ob.labs }
-    | none => .ok { norm := ob.brk, gotos := ob.gotos, labs := ob.labs }
+    | some _ => .ok { norm := ← Flow.meet (some Γc) ob.brk, gotos := ob.gotos, labs := ob.labs, rets := ob.rets }
+    | none => .ok { norm := ob.brk, gotos := ob.gotos, labs := ob.labs, rets := ob.rets }
   | .break => .ok { norm := none, brk := some Γ }
   | .continue => .ok { norm := none, cont := some Γ }
   | .return none =>
     if ret = .void then
-      if Scope.globsOk G Γ then .ok { norm := none }
+      if Scope.globsOk G Γ then .ok { norm := none, rets := [Γ] }
       else .error "an object of static storage duration is unassigned at a return"
     else .error "return without a value in a function that returns one (C17 6.8.6.4p1)"
   | .return (some e) => do
     let r ← chkRv dm tenv funs G dev Γ e
     if r.1 = ret ∧ ret ≠ .void then
-      if Scope.globsOk G r.2 then .ok { norm := none }
+      if Scope.globsOk G r.2 then .ok { norm := none, rets := [r.2] }
       else .error "an object of static storage duration is unassigned at a return"
     else .error "return of a value of another type (C17 6.8.6.4p1)"
   | .block decls body => do
@@ -1504,7 +1527,7 @@ def chkStmt (ret : Ty) (P : List (Ident × Scope)) (Γ : Scope) : Stmt → Excep
       | some T =>
         if t = T ∧ isPtr T = false ∧ v.init = false ∧ v.done = [] ∧ v.ro = false then
           .ok { norm := some Γ }
-        else if t = T ∧ isPtr T = true ∧ v.init = false then .ok { norm := some Γ }
+        else if t = T ∧ isPtr T = true ∧ v.init = false ∧ v.out = false then .ok { norm := some Γ }
         else .error s!"the declaration of {x} is reached again"
     | none => .error s!"object {x} is not in the profile"
   -- a label does nothing where control reaches it (§6.8.1p4); a statement
@@ -1529,7 +1552,7 @@ def chkStmt (ret : Ty) (P : List (Ident × Scope)) (Γ : Scope) : Stmt → Excep
         let o ← (switchLabels body).foldlM (init := o0) fun acc l => do
           let ol ← chkJump ret l r.2 body
           acc.join ol
-        .ok { norm := ← Flow.meet o.norm o.brk, cont := o.cont, gotos := o.gotos }
+        .ok { norm := ← Flow.meet o.norm o.brk, cont := o.cont, gotos := o.gotos, rets := o.rets }
       else .error "a case constant outside the type of the controlling expression (C17 6.8.4.2p5), \
         or a named label in the body of a switch"
     | _ => .error "controlling expression of the wrong type"
@@ -1551,7 +1574,7 @@ def chkJump (ret : Ty) (l : Label) (Γ : Scope) : Stmt → Except String Out
       | some Γ1 => do
         let o2 ← chkStmt ret [] Γ1 s2
         .ok { norm := o2.norm, brk := ← Flow.meet o1.brk o2.brk, cont := ← Flow.meet o1.cont o2.cont,
-              gotos := o1.gotos ++ o2.gotos, labs := o1.labs ++ o2.labs }
+              gotos := o1.gotos ++ o2.gotos, labs := o1.labs ++ o2.labs, rets := o1.rets ++ o2.rets }
     else chkJump ret l Γ s2
   | .labeled l' s => if l' == l then chkStmt ret [] Γ s else chkJump ret l Γ s
   | .block decls body => do
