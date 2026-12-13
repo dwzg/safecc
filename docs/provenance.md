@@ -229,7 +229,9 @@ The register classes (caller-saved `ra`, `t0`–`t6`, `a0`–`a7`;
 callee-saved `s0`–`s11`) follow the RISC-V ELF psABI, integer calling
 convention. Allocation by colouring an interference graph follows Chaitin,
 "Register Allocation and Spilling via Graph Coloring" (SIGPLAN 1982), and
-the liveness analysis is the standard backward data-flow analysis.
+the liveness analysis is the standard backward data-flow analysis,
+solved with a worklist as in Kildall, "A unified approach to global
+program optimization" (POPL 1973).
 Checking the allocator's result with a verified validator instead of
 proving the allocator follows the idea of Rideau and Leroy, "Validating
 Register Allocation and Spilling" (CC 2010), as described in the paper's

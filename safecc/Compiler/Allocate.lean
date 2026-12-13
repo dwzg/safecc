@@ -61,8 +61,20 @@ def eraseOpt (s : TSet) : Option Temp → TSet
 
 def subset (a b : TSet) : Bool := a ||| b == b
 
+/-- The elements of `s` plus `base`, in increasing order, if `s` has at
+most `64 * fuel` bits: those of the lowest 64 bits, then those of the
+rest. (Testing every bit of a large number takes time quadratic in its
+size.) -/
+def elemsFrom (base : Nat) : Nat → TSet → List Temp
+  | 0, _ => []
+  | fuel + 1, s =>
+    if s = 0 then []
+    else
+      let w := s % 2 ^ 64
+      ((List.range 64).filter w.testBit).map (base + ·) ++ elemsFrom (base + 64) fuel (s >>> 64)
+
 /-- The elements, in increasing order. -/
-def elems (s : TSet) : List Temp := (List.range (s.log2 + 1)).filter s.testBit
+def elems (s : TSet) : List Temp := elemsFrom 0 (s.log2 / 64 + 1) s
 
 end TSet
 
@@ -115,27 +127,45 @@ and those live after it that it does not write. -/
 def transfer (live : Array TSet) (i : Instr) : TSet :=
   TSet.ofList (Instr.uses i) ||| TSet.eraseOpt (liveOut live i) (Instr.dest i)
 
-/-- One round of the liveness equations, from the last node backwards. -/
-def liveRound (code : Array Instr) (live : Array TSet) : Array TSet :=
-  (List.range code.size).reverse.foldl
-    (fun live n => live.set! n (live.getD n 0 ||| transfer live code[n]!)) live
+/-- The nodes that each node is a successor of. -/
+def preds (code : Array Instr) : Array (List Nat) :=
+  (List.range code.size).foldl
+    (fun ps n => (Instr.succs code[n]!).foldl (fun ps s => ps.modify s (n :: ·)) ps)
+    (Array.replicate code.size [])
 
-/-- Iterate rounds until nothing changes (at most `fuel` rounds). -/
-def solve (code : Array Instr) : Nat → Array TSet → Array TSet
-  | 0, live => live
-  | n + 1, live =>
-    let live' := liveRound code live
-    if live' == live then live else solve code n live'
+/-- Solve the liveness equations with a worklist: take a node, add what
+its instruction needs live before it, and if that grew the set, take up
+again the nodes that it is a successor of (`ps`). `queued` tells the nodes
+in the worklist. At most `fuel` nodes are taken. -/
+def solve (code : Array Instr) (ps : Array (List Nat)) :
+    Nat → List Nat → Array Bool → Array TSet → Array TSet
+  | 0, _, _, live => live
+  | _, [], _, live => live
+  | fuel + 1, n :: work, queued, live =>
+    let old := live.getD n 0
+    let new := old ||| transfer live code[n]!
+    let queued := queued.setIfInBounds n false
+    if new == old then solve code ps fuel work queued live
+    else
+      let (work, queued) := (ps.getD n []).foldl
+        (fun (acc : List Nat × Array Bool) p =>
+          if acc.2.getD p true then acc else (p :: acc.1, acc.2.setIfInBounds p true))
+        (work, queued)
+      solve code ps fuel work queued (live.setIfInBounds n new)
 
 /-- The largest temporary of a graph, plus one. -/
 def tempBound (g : Graph) : Nat :=
   g.code.foldl (fun m i => (Instr.temps i).foldl (fun m t => max m (t + 1)) m) 0
 
-/-- Liveness at the start of each node. Each round that changes something
-adds at least one temporary to one node, so the bound on the rounds is
-never reached; the result is checked anyway (`liveOk`). -/
+/-- Liveness at the start of each node. A node is taken up again only
+when a set of a successor grew, by at least one temporary, so the bound
+on the nodes taken is never reached; the result is checked anyway
+(`liveOk`). -/
 def liveness (g : Graph) : Array TSet :=
-  solve g.code (g.code.size * tempBound g + 1) (Array.replicate g.code.size 0)
+  let n := g.code.size
+  let edges := g.code.foldl (fun e i => e + (Instr.succs i).length) 0
+  solve g.code (preds g.code) (n + edges * tempBound g + 1) (List.range n)
+    (Array.replicate n true) (Array.replicate n 0)
 
 /-! ## The check -/
 
@@ -216,7 +246,13 @@ def aggTemps (g : Graph) : TSet :=
   let mv := moves g
   let grow (s : TSet) : TSet := mv.foldl (init := s) fun s (d, a) =>
     if s.mem d || s.mem a then s ||| TSet.single d ||| TSet.single a else s
-  (List.range (mv.length + 1)).foldl (fun s _ => grow s) direct
+  -- until nothing changes: each round but the last adds a temporary of a move
+  let rec fix : Nat → TSet → TSet
+    | 0, s => s
+    | n + 1, s =>
+      let s' := grow s
+      if s' == s then s else fix n s'
+  if direct == 0 then 0 else fix (2 * mv.length + 1) direct
 
 /-- Greedy colouring, temporaries in increasing order: the first location
 not used by an interfering temporary already placed, preferring the

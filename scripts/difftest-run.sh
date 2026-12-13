@@ -13,9 +13,10 @@
 #      (-O0 and -O2, -funsigned-char to match the RISC-V LP64 data model) and
 #      must exit with the same status. UB programs whose UB a sanitizer can see
 #      must fail under gcc -fsanitize=address,undefined.
-# Then the C programs of tests/Run are elaborated by safecc from source, run
-# in the interpreter, compiled to executables and compared with gcc and
-# clang.
+# The printed programs also go through safecc's front end. Then the C
+# programs of tests/Run, and those of several translation units of
+# tests/Link, are elaborated by safecc from source, run in the interpreter,
+# compiled to executables and compared with gcc and clang.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -96,6 +97,36 @@ if command -v clang >/dev/null 2>&1; then
 else
   echo "parse   skip clang not found"
 fi
+
+# The corpus from source: the program as the core language printer writes it
+# goes through the front end (`safecc --run`, for RV64, whose data model the
+# printed types are for) and must give the expected outcome in the
+# interpreter, and as an executable under qemu-riscv64. One program is left
+# out: the printer writes the core statement that makes an object
+# indeterminate as a comment, so the C text of ub_goto_uninit is defined.
+n=0
+while read -r name kind a b; do
+  [ "$name" = ub_goto_uninit ] && continue
+  set +e; .lake/build/bin/safecc --run "$dir/$name.c" 2>"$dir/run.err"; status=$?; set -e
+  if [ "$kind" = exit ]; then
+    if [ "$status" -ne "$a" ] || [ -s "$dir/run.err" ]; then
+      echo "corpus  FAIL $name: from source the interpreter exits $status, expected $a"; exit 1
+    fi
+    if ! .lake/build/bin/safecc "$dir/$name.c" -o "$dir/run.elf" 2>"$dir/run.err"; then
+      echo "corpus  FAIL $name: $(head -n 1 "$dir/run.err")"; exit 1
+    fi
+    if command -v qemu-riscv64 >/dev/null 2>&1; then
+      set +e; timeout 60 qemu-riscv64 "$dir/run.elf"; status=$?; set -e
+      if [ "$status" -ne "$a" ]; then
+        echo "corpus  FAIL $name (qemu-riscv64): from source exit $status, expected $a"; exit 1
+      fi
+    fi
+  elif [ "$status" -ne 125 ] || ! grep -q "undefined behaviour: ${a##*.} " "$dir/run.err"; then
+    echo "corpus  FAIL $name: from source the interpreter does not report ${a##*.}"; exit 1
+  fi
+  n=$((n + 1))
+done < "$dir/expectations.txt"
+echo "corpus  ok   $n programs of the corpus give the expected outcome from their C text"
 
 # The RISC-V code of pass 10 must assemble: every instruction exists and its
 # immediates fit their fields. Where llvm-objcopy is present, the assembler's

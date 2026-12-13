@@ -332,14 +332,17 @@ syntax, values, memory and every instruction stay the same.
   whole function (no live-range splitting); a temporary that does not fit
   in a register lives in a slot throughout. Moves between temporaries are
   kept, and become no-ops when both sides get the same location.
-- **Allocator (unverified).** Liveness by backward iteration to a fixed
-  point over bit sets; an interference graph (temporaries live where
-  another is written, except the source of a move into it); greedy
+- **Allocator (unverified).** Liveness by a worklist over the nodes to
+  a fixed point over bit sets (a node is taken up again when the set of
+  one of its successors grew; rounds over all nodes in a fixed order
+  took time quadratic in the size of a function); an interference graph
+  (temporaries live where another is written, except the source of a
+  move into it); greedy
   colouring in order of temporaries, preferring a move partner's
   location, callee-saved registers for temporaries live across a call,
   and a fresh slot when no register is free.
 - **Validator (verified).** `Allocate.check` computes liveness
-  itself, by an iteration with bounded fuel that the proof need not
+  itself, by the worklist with bounded fuel, which the proof need not
   trust, and checks that (1) the sets are a post-fixpoint of the liveness equations at every node,
   (2) at every node that writes `d`, every temporary live after it is `d`,
   the source of a move into `d`, or in another location than `d`, (3)

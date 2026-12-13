@@ -76,13 +76,38 @@ theorem subset_mem {a b : TSet} (h : subset a b) {t : Temp} (ht : mem a t) : mem
   simp only [subset, beq_iff_eq] at h
   rw [← h, mem_or, ht, Bool.true_or]
 
+theorem mem_elemsFrom (fuel : Nat) : ∀ (base s t : Nat),
+    s.testBit t = true → t < 64 * fuel → base + t ∈ elemsFrom base fuel s := by
+  induction fuel with
+  | zero => intro base s t _ ht; omega
+  | succ fuel ih =>
+    intro base s t h ht
+    have hs : s ≠ 0 := fun e => by
+      subst e; simp at h
+    simp only [elemsFrom, hs, ↓reduceIte, List.mem_append, List.mem_map, List.mem_filter,
+      List.mem_range]
+    by_cases h64 : t < 64
+    · refine .inl ⟨t, ⟨h64, ?_⟩, rfl⟩
+      rw [Nat.testBit_mod_two_pow]
+      simp [h64, h]
+    · refine .inr ?_
+      have ht' : 64 + (t - 64) = t := by omega
+      have hb : (s >>> 64).testBit (t - 64) = true := by
+        rw [Nat.testBit_shiftRight, ht']; exact h
+      have := ih (base + 64) (s >>> 64) (t - 64) hb (by omega)
+      have e : base + 64 + (t - 64) = base + t := by omega
+      rw [e] at this
+      exact this
+
 theorem mem_elems {s : TSet} {t : Temp} (h : mem s t) : t ∈ elems s := by
-  simp only [elems, List.mem_filter, List.mem_range]
-  refine ⟨?_, h⟩
   have h2 := Nat.ge_two_pow_of_testBit h
   have hs : s ≠ 0 := fun e => by
     subst e; exact Nat.lt_irrefl _ (Nat.lt_of_lt_of_le (Nat.two_pow_pos t) h2)
-  exact Nat.lt_succ_of_le ((Nat.le_log2 hs).2 h2)
+  have hl : t ≤ s.log2 := (Nat.le_log2 hs).2 h2
+  have hlt : t < 64 * (s.log2 / 64 + 1) := Nat.lt_of_le_of_lt hl (by omega)
+  have := mem_elemsFrom (s.log2 / 64 + 1) 0 s t h hlt
+  rw [Nat.zero_add] at this
+  exact this
 
 end TSet
 

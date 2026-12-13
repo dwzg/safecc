@@ -100,6 +100,65 @@ def trBody (g : Graph) : Graph :=
     let pro := Select.expand ops g.entry (p + 1)
     { code := (r.1 ++ r.2 ++ pro.1 :: pro.2).toArray, entry := p }
 
+/-! ## The same, for the compiled compiler
+
+`trBody` computes the first free location (`slotBase`) at every call and
+the operations that restore the saved registers at every return, each in
+time linear in the function. `trBodyFast` computes them once. -/
+
+/-- `callOps` with the first free location `b`. -/
+def callOpsAt (b : Nat) (d : Loc) (fty : safecc.C.CType) (f : Loc) (args : List Loc) :
+    List Op :=
+  let stage (i : Nat) : Nat := b + Loc.calleeRegs.length + i
+  args.zipIdx.map (fun (a, i) => .mv (stage i) a) ++
+    [.mv (stage args.length) f] ++
+    (List.range args.length).map (fun i => .mv (Abi.argReg i) (stage i)) ++
+    [.call (Abi.argReg 0) fty (stage args.length) [], .mv d (Abi.argReg 0)]
+
+/-- `trNode` with the first free location `b` and the operations
+`restore` that restore the saved registers. -/
+def trNodeAt (b : Nat) (restore : List Op) (next : Nat) : Instr → Instr × List Instr
+  | .op (.call d fty f args) s => Select.expand (callOpsAt b d fty f args) s next
+  | .ret (some t) => layout (.mv (Abi.argReg 0) t :: restore) (.ret (some (Abi.argReg 0))) next
+  | .ret none => layout restore (.ret none) next
+  | i => (i, [])
+
+/-- `build` with `trNodeAt`. -/
+def buildAt (b : Nat) (restore : List Op) (n : Nat) : List Instr → Nat → List Instr × List Instr
+  | [], _ => ([], [])
+  | i :: is, off =>
+    let r := trNodeAt b restore (n + off) i
+    let rest := buildAt b restore n is (off + r.2.length)
+    (r.1 :: rest.1, r.2 ++ rest.2)
+
+/-- `trBody` with the first free location and the restoring operations
+computed once. -/
+def trBodyFast (g : Graph) : Graph :=
+  let r := buildAt (slotBase g) (restoreOps g) g.code.size g.code.toList 0
+  let p := g.code.size + r.2.length
+  match saveOps g with
+  | [] => { code := (r.1 ++ r.2).toArray, entry := g.entry }
+  | ops =>
+    let pro := Select.expand ops g.entry (p + 1)
+    { code := (r.1 ++ r.2 ++ pro.1 :: pro.2).toArray, entry := p }
+
+theorem trNodeAt_eq (g : Graph) (next : Nat) (i : Instr) :
+    trNodeAt (slotBase g) (restoreOps g) next i = trNode g next i := by
+  cases i with
+  | op o s => cases o <;> rfl
+  | ret t => cases t <;> rfl
+  | _ => rfl
+
+theorem buildAt_eq (g : Graph) (n : Nat) (is : List Instr) (off : Nat) :
+    buildAt (slotBase g) (restoreOps g) n is off = build g n is off := by
+  induction is generalizing off with
+  | nil => rfl
+  | cons i is ih => simp only [buildAt, build, trNodeAt_eq, ih]
+
+@[csimp] theorem trBody_eq_trBodyFast : @trBody = @trBodyFast := by
+  funext g
+  simp only [trBody, trBodyFast, buildAt_eq]
+
 /-! ## Supported functions -/
 
 /-- Whether a function body can be translated: every location it mentions

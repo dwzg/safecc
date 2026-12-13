@@ -441,7 +441,12 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      compiler, by an equation proved for the definition the proofs use
      (`Emit.code_eq_codeFast`, `@[csimp]`). A function of 18000
      instructions compiles in half a second (2026-12-12; a minute
-     before).
+     before). The register allocator's liveness (pass 5) is solved from
+     a worklist too, and the staging of calls (pass 6) computes what
+     depends on the function alone once (`CallConv.trBody_eq_trBodyFast`,
+     `@[csimp]`): a generated program of 1300 lines with functions of
+     many hundred temporaries compiles in three seconds (2026-12-13;
+     minutes before), to the same code.
    - *Open: speed.* The interpreter's memory keeps every allocation in a
      list, so a run is quadratic in the number of calls (20000 calls
      take most of a minute). A struct value that is live across calls is
@@ -649,6 +654,9 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
 14. Programs of several translation units: linkage, compatible types
     of two units, inline definitions (`safecc.Front.Elab.Link`,
     `tests/Link`). Done.
-15. Next: the speed of the interpreter (its memory) and of the code
-    for 64-bit integers on RV32; the corpus of `tests/Difftest` as C
-    source; the proofs of stages 7 and 8.
+15. The corpus of `tests/Difftest` from its C text: the programs as the
+    core language printer writes them go through the front end, and
+    give the expected outcome in the interpreter and as executables
+    (`scripts/difftest-run.sh`). Done.
+16. Next: the speed of the interpreter (its memory) and of the code
+    for 64-bit integers on RV32; the proofs of stages 7 and 8.
