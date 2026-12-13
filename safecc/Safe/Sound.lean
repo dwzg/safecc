@@ -528,7 +528,7 @@ theorem sound_lv (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPo
           · cases hc
         · cases hc
       · -- a member (§6.5.2.3p3)
-        rename_i lv' tag f
+        rename_i lv' ck tag f
         obtain ⟨⟨pl0, Γ0⟩, hr, hc⟩ := exc_bind hc
         dsimp only at hc
         split at hc
@@ -536,13 +536,13 @@ theorem sound_lv (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPo
           split at hc
           · rename_i hsub
             cases hc
-            show OkM ((evalLv ctx env F lv' >>= fun p => act (memberPtr ctx p .struct tag f)) m) _
+            show OkM ((evalLv ctx env F lv' >>= fun p => act (memberPtr ctx p ck tag f)) m) _
             refine OkM.bind (IH F (Nat.lt_succ_self F) (fun f hf => ihs f (by omega)) lv' env m Γ _
               pl0 hg hr) ?_
             rintro q m1 ⟨hg1, hf1, q0, o, w, hw, hwa, hroot, hs, rfl, hoff⟩
             rw [hsub] at hs
             obtain ⟨id, base, o0, B, rfl, hs0, hh, -, -⟩ := hg1.1.find_obj hptr hw hwa hroot
-            have hmp : memberPtr ctx ⟨.alloc id, base + o0 + o⟩ .struct tag f m1 =
+            have hmp : memberPtr ctx ⟨.alloc id, base + o0 + o⟩ ck tag f m1 =
                 .ok (⟨.alloc id, base + o0 + (o + mo)⟩, m1) := by
               have := memberPtr_sub hh (hs0.trans hs) hmo
               simpa only [Nat.add_assoc] using this

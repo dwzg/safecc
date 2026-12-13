@@ -88,7 +88,8 @@ repository has:
   device), and arrays of automatic storage duration that a `for` loop
   fills before they are read (the check follows the loop iteration by
   iteration), and `goto` (each label checked from what every jump to it
-  brings); without other pointers.
+  brings), and unions whose members overlap only where they have integer
+  objects of one size; without other pointers.
   A program the check accepts
   fails in the checked semantics
   only by running out of memory (`safecc.Safe.checked_fault`), so the

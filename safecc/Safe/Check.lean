@@ -15,9 +15,9 @@ program does not fail, comes down to not running out of memory
 memory does not do (`safecc.Safe.memBound`).
 
 These are the first stages of the profile: programs of integer objects
-and of arrays and structures of them, with parameters that point to such
-objects or to the first of a number of them, and with structures as
-values.
+and of arrays, structures and unions of them, with parameters that point
+to such objects or to the first of a number of them, and with structures
+as values.
 
 * **Objects** are the parameters, the automatic objects and the objects
   of static storage duration of integer type, and the automatic objects
@@ -26,6 +26,14 @@ values.
   are integers or such aggregates (`okType`). A parameter may be such a
   structure. They are named directly, or through a parameter that points
   to one (below).
+* **Unions** (§6.7.2.1p16) whose members are of the profile and overlap
+  only where they have integer objects at one offset and of one size,
+  of types other than `_Bool` (`okUnion`, `Wf.union`). A store to a
+  member writes every byte of the integer objects it overlaps, whose
+  bytes are then a value of their type too (§6.5.2.3p3 footnote 95,
+  §6.2.6.2); so the marks of `Var.done` are by offset, and a member is
+  read where any member at its offset was stored. A union is not a
+  value of the profile yet.
 * **Structures as values** (`Ty.agg`). A structure of the profile is
   read as a whole where every integer object of it has been assigned
   (§6.3.2.1p2, `Var.holds`), and such a value is assigned to a structure
@@ -135,7 +143,7 @@ values.
   device and no object.
 * **Not in the profile yet:** pointers that are not parameters, pointer
   arithmetic other than the subscript of a counted pointer, null
-  pointers, unions, floating types, volatile objects that are not
+  pointers, unions as values, floating types, volatile objects that are not
   device registers, functions with a variable number of arguments.
 -/
 
@@ -1109,11 +1117,16 @@ def chkPtr (Γ : Scope) (q : Quals) (U : CType) (nd : Option Bound) :
     | _, _ => .error "an argument for a pointer that is not in the profile"
   | _ => .error "an argument for a pointer that is not in the profile"
 
+/-- The keyword of a structure or union type, for a message. -/
+def ckName : CompositeKind → String
+  | .struct => "struct"
+  | .union => "union"
+
 /-- Check the lvalue `lv` in scope `Γ`: the subobject it designates of
 the object it starts from, and the scope after its evaluation. It is the
 name of an aggregate; the object a parameter of pointer type points to
-(§6.5.3.2p4); a member of a structure such an lvalue designates
-(§6.5.2.3p3; `p->f` is `(*p).f`, §6.5.2.3p4); or an element of an array
+(§6.5.3.2p4); a member of a structure or a union such an lvalue
+designates (§6.5.2.3p3; `p->f` is `(*p).f`, §6.5.2.3p4); or an element of an array
 such an lvalue designates, by a checked index (§6.5.2.1p2: `a[g]` is
 `*(a + g)`, and the array is converted to a pointer to its first element,
 §6.3.2.1p3); or such an lvalue after an expression that is evaluated
@@ -1137,14 +1150,14 @@ def chkLv (Γ : Scope) : Expr → Except String (Place × Scope)
         else .error s!"{x} is not a pointer"
       | none => .error s!"{x} is not a pointer to an object of the profile"
     | none => .error s!"{x} is not an object"
-  | .member lv .struct tag f => do
+  | .member lv ck tag f => do
     let r ← chkLv Γ lv
-    match memberOffset? tenv .struct tag f with
+    match memberOffset? tenv ck tag f with
     | some (mo, tm) =>
-      if r.1.sub = .composite .struct tag then
+      if r.1.sub = .composite ck tag then
         .ok ({ r.1 with sub := tm, off := r.1.off.map (· + mo) }, r.2)
-      else .error s!"a member {f} of an object that is not a struct {tag}"
-    | none => .error s!"struct {tag} has no member {f}"
+      else .error s!"a member {f} of an object that is not a {ckName ck} {tag}"
+    | none => .error s!"{ckName ck} {tag} has no member {f}"
   -- an element of what a parameter declared with `__counted_by` points
   -- to, by an index checked against its count (`cguard`)
   | .deref (.ptrAdd te (.load (.pointer _ _) (.var x)) g) => do
@@ -1176,7 +1189,7 @@ def chkLv (Γ : Scope) : Expr → Except String (Place × Scope)
   | .deref (.comma e (.addrOf lv)) => do
     let r ← chkRv Γ e
     chkLv r.2 lv
-  | _ => .error "an lvalue that is not in the profile (pointers, unions)"
+  | _ => .error "an lvalue that is not in the profile (pointers)"
 
 end
 

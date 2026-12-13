@@ -389,11 +389,10 @@ def frozen (src : String) : String :=
 #guard out "struct p { int x, y; }; static void set(const struct p *q, struct p v) { *(struct p *)q = v; } int main(void) { struct p a = {1, 2}; set(&a, a); return a.y; }" "not in the profile"
 -- a structure of another type
 #guard out "struct p { int x, y; }; struct r { int x, y; }; static int f(struct p v) { return v.x; } int main(void) { struct r a = {1, 2}; return f(*(struct p *)&a); }" "not in the profile"
--- not in the profile yet: unions, members that are pointers, pointers to
--- structures that are not parameters
+-- not in the profile yet: unions as values, members that are pointers,
+-- pointers to structures that are not parameters
 #guard out "union u { int a; unsigned b; }; static union u f(union u v) { return v; } int main(void) { union u v; v.a = 1; return f(v).a; }" "is not in the profile"
 #guard out "struct s { int a; int *p; }; static int f(struct s v) { return v.a; } int main(void) { struct s v; v.a = 1; v.p = &v.a; return f(v); }" "is not in the profile"
-#guard outBody "union u { int a; unsigned b; } v; v.a = 1; return v.a;" "object v of type union u is not in the profile"
 #guard outBody "struct s { int a; int *p; } v; v.a = 1; return v.a;" "object v of type struct s is not in the profile"
 #guard outBody "struct s { int a; int b[3]; } v = {1, {2, 3, 4}}; return (&v)->a;" "an lvalue that is not in the profile"
 #guard outBody "struct s { int a; int b[3]; } v = {1, {2, 3, 4}}; return *v.b;" "an lvalue that is not in the profile"
@@ -412,6 +411,20 @@ def frozen (src : String) : String :=
 #guard outBody "goto in; { int x = 5; in: x++; return x; } return 0;" "x may be read before it is assigned"
 #guard outBody "int x = 1; switch (x) { case 1: l: return 1; } goto l;" "a named label in the body of a switch"
 #guard body "int i = 0; goto mid; while (i < 10) { i += 2; mid: i++; } return i;" = "in"
+-- unions (stage 16): members at the start, overlapping ones at one offset
+-- and of one size, no _Bool; a member is read where any member of the
+-- same offset was stored
+#guard body "union u { int a; unsigned b; } v; v.a = 1; return v.a;" = "in"
+#guard body "union u { int a; unsigned b; } v; v.a = -1; return v.b == 4294967295u;" = "in"
+#guard body "struct s { int a; int b; }; union u { struct s s; int x; } v; v.x = 4; return v.s.a;" = "in"
+#guard outBody "struct s { int a; int b; }; union u { struct s s; int x; } v; v.x = 4; return v.s.b;" "may be read before it is assigned"
+#guard outBody "union u { int a; unsigned b; } v; return v.b;" "may be read before it is assigned"
+#guard outBody "union u { unsigned char c; _Bool b; } v; v.c = 2; return v.b;" "object v of type union u is not in the profile"
+#guard outBody "union u { long long l; int i; } v; v.i = 1; return (int)v.l;" "object v of type union u is not in the profile"
+#guard outBody "union u { int i; unsigned char c[4]; } v; v.i = 1; return v.c[0];" "object v of type union u is not in the profile"
+#guard body "union u { int a; unsigned b; }; struct t { int k; union u v; } x, y; x.k = 0; x.v.b = 3; y = x; return y.v.a;" = "in"
+#guard prof "union u { int a; unsigned b; }; union u g; int main(void) { return g.a; }" = "in"
+#guard prof "union u { int a; unsigned b; }; static int f(union u *p) { return p->a; } int main(void) { union u v; v.b = 2; return f(&v); }" = "in"
 #guard outBody "volatile int x = 1; return x;" "that is not of a device register: a volatile object"
 #guard out "static int f(int *p) { return 0; } int main(void) { return f(0); }" "is not in the profile"
 -- on RV32 a 64-bit integer is a pair of words (`Front.Wide`): a structure

@@ -757,7 +757,7 @@ left shift would lose; they were compared with gcc's overflow built-ins
 as a test, and no code was taken from gcc or its libraries.
 - **Added:** 2026-12-13.
 
-## The safe profile, stages 1 to 15 (`safecc/Safe/`, `Front.Elab.guardIndex`, `Front.Elab.guardCount`)
+## The safe profile, stages 1 to 16 (`safecc/Safe/`, `Front.Elab.guardIndex`, `Front.Elab.guardCount`)
 - **Sources:**
   - C17 §5.1.2 (start-up), §5.1.2.2.1 and §5.1.2.2.3 (`main`), §5.2.4.1
     (limits), §6.2.1p4 (scopes), §6.2.4p3 (static storage duration),
@@ -898,6 +898,15 @@ as a test, and no code was taken from gcc or its libraries.
   `Out.catch`), the rule for labels in blocks (`Out.pop`) and the proof
   (`sound_goto`, `sound_catch`, `chk_labs`) are this project's own. No
   paper and no other compiler or verifier was consulted.
+  Stage 16 (unions) is from C17 §6.7.2.1p16 (the members of a union at
+  its start), §6.5.2.3p3 and footnote 95 (a member read after another
+  was stored reinterprets the bytes), §6.2.6.1p5 and p7 (values that are
+  not of the type; the bytes a store writes) and §6.2.6.2 (every bit
+  pattern of an integer type other than `_Bool` is a value of it). The
+  rule on overlapping members (`Wf.union`, `okUnion`, `KSame`) and its
+  proof (`Leaf.apart`, `Sub.leaf_cases`, `decodeInt_ksame`) are this
+  project's own; no paper and no other compiler or verifier was
+  consulted.
 - **Added:** 2026-12-13.
 
 ## The Sail bridge (`bridge/`, `scripts/sail-model.sh`, `scripts/sail-generate.sh`)

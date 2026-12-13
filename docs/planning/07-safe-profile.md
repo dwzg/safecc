@@ -135,6 +135,9 @@ the last hypothesis goes (`safecc.Safe.compileBounded_correct`):
     body.
   - `goto` (stage 15), forwards and backwards, out of and into loops,
     blocks and the branches of an `if` (below).
+  - Unions (stage 16) whose members overlap only where they have integer
+    objects of one size (below), as objects, members and elements, and
+    through pointer parameters; not as values.
 - **Not in it yet.** Pointers that are not parameters (objects of
   automatic or static storage duration of pointer type, members that are
   pointers, pointers that are returned), pointers that are assigned,
@@ -142,7 +145,9 @@ the last hypothesis goes (`safecc.Safe.compileBounded_correct`):
   pointer arithmetic, subscripts of pointers that are not declared with
   `__counted_by`, pointers to pointers (an array is not converted to a
   pointer except in a subscript of it or as an argument);
-  unions, structures with members that are pointers, floating types,
+  unions as values (read, assigned, passed or returned as a whole),
+  unions whose members overlap in part or have a `_Bool`, structures with
+  members that are pointers, floating types,
   `volatile` objects (device registers are in it: stage 13), labels of a `switch` inside a loop or a
   selection statement of its body, named labels in the body of a
   `switch`, `goto` out of a loop the check follows iteration by
@@ -607,6 +612,45 @@ statement after the label from it:
 
 The executable is the same: the compiler took `goto` before.
 
+## Unions (stage 16)
+
+The members of a union lie at its start and overlap (§6.7.2.1p16). A
+store to a member writes the bytes of its integer objects, and a read of
+another member reads its own from the bytes there (§6.5.2.3p3, footnote
+95). The profile takes a union in which that read gives a value:
+
+- **The type** (`Wf.union`, checked by `okUnion`). Every member is a type
+  of the profile, at offset 0, inside the union and aligned for it. No
+  member has an integer object of type `_Bool`, whose bytes may not be a
+  value (§6.2.6.1p5). And an integer object of one member that starts
+  inside another member is an integer object of that one too, at the
+  same offset and of the same size: `union { int i; unsigned u; }`,
+  `union { struct { int a, b; } s; int x; }` and
+  `union { unsigned w[2]; int s[2]; }` are in the profile;
+  `union { long long l; int i; }` and `union { int i; unsigned char c[4]; }`
+  are not.
+- **Overlap.** So two integer objects of an aggregate of the profile
+  that overlap are at one offset, of one size, and either of one type
+  or of two that are not `_Bool` (`Leaf.apart`, `KSame`). A store to one
+  writes every byte of the other, and every pattern of those bytes is a
+  value of either type (§6.2.6.2). The invariant of an aggregate
+  (`HoldsG`) is unchanged: an integer object whose offset is marked
+  assigned reads as a value; marking the offset of a store marks every
+  integer object there, of whichever member (`decodeInt_ksame`).
+- **The check.** `chkLv` takes a member of a union as one of a
+  structure (§6.5.2.3p3), and the marks are by offset, so a member is
+  read where a member at its offset was stored, as `v.x = 4; return
+  v.s.a;`, and not where none was, as `v.x = 4; return v.s.b;`. An
+  object of static storage duration of a union type is zero, which
+  every member reads as a value (§6.7.9p10), and its initialiser
+  initialises its first member.
+- **Values.** A structure with a union in it is a value of the profile
+  (stage 9): it is read as a whole where every integer object of every
+  member is assigned, and its bytes are copied. A union itself is not
+  read, assigned, passed or returned as a whole yet.
+
+The executable is the same: the compiler took unions before.
+
 ## The proof
 
 Three results are joined (`safecc.Safe.Thm`).
@@ -762,15 +806,14 @@ UART, in the profile with the device).
 
 ## Later stages
 
-1. **Unions.**
-2. **More pointers.** Objects of pointer type that are not parameters
+1. **More pointers.** Objects of pointer type that are not parameters
    and pointers that are returned, where the check can follow the
    lifetime of what they point to; null pointers with a check at the
    dereference; an object a function fills (a parameter that points to
    an unassigned object and is assigned on every path); counted
    pointers that are moved (`p + k` for `n - k` elements) and counted
    pointers that are members.
-3. **Bounds for recursion.** A function that calls itself with a
+2. **Bounds for recursion.** A function that calls itself with a
    measure that decreases has a bound too; the check would have to find
    the measure and its greatest value.
 

@@ -119,14 +119,14 @@ theorem ptrAddVal_sub {m : Mem} {T : CType} {b : Nat → Bool} {ro : Bool} {id :
   simp [ptrAddVal, asInt, sizeAlignOf, hsz, hp, liftUB, bind, StateT.bind, Except.bind, get,
     getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure]
 
-/-- The pointer to a member of a structure that is a subobject of an
+/-- The pointer to a member of a structure or a union that is a subobject of an
 aggregate (§6.5.2.3p3): it is the value of a pointer, since the aggregate
 ends below the end of the address range. -/
 theorem memberPtr_sub {m : Mem} {T : CType} {b : Nat → Bool} {ro : Bool} {id : AllocId}
-    {p : Pointer} (h : HoldsG ctx.dm ctx.tenv m T b ro id p) {o mo : Nat} {tag f : String}
-    {tm : CType} (hs : Sub ctx.dm ctx.tenv T o (.composite .struct tag))
-    (hm : memberOffset? ctx.tenv .struct tag f = some (mo, tm)) :
-    memberPtr ctx ⟨p.prov, p.addr + o⟩ .struct tag f m = .ok (⟨p.prov, p.addr + (o + mo)⟩, m) := by
+    {p : Pointer} (h : HoldsG ctx.dm ctx.tenv m T b ro id p) {o mo : Nat} {ck : CompositeKind}
+    {tag f : String} {tm : CType} (hs : Sub ctx.dm ctx.tenv T o (.composite ck tag))
+    (hm : memberOffset? ctx.tenv ck tag f = some (mo, tm)) :
+    memberPtr ctx ⟨p.prov, p.addr + o⟩ ck tag f m = .ok (⟨p.prov, p.addr + (o + mo)⟩, m) := by
   have hw := h.wf
   obtain ⟨a, S, A, ha, rfl, hl, hk, -, -, hS, hsize, -, -, hlim, -⟩ := h
   obtain ⟨-, s', a', hs', hle, -, -⟩ := (Sub.mem hs hm).bounds hw hS
@@ -157,6 +157,21 @@ theorem loadInt_leaf {m : Mem} {T : CType} {b : Nat → Bool} {ro : Bool} {id : 
   obtain ⟨x, hx⟩ := loadVal_leaf h hl hb
   exact ⟨x, by unfold loadInt; rw [Act_bind_apply, hx]; rfl⟩
 
+/-- Bytes that decode as one integer type decode as any other that one
+object of the profile may be read as (`KSame`): every byte pattern of
+the size is a value of a type other than `_Bool` (§6.2.6.2,
+§6.5.2.3p3 footnote 95). -/
+theorem decodeInt_ksame {dm : DataModel} {k k' : IntKind} {bs : List MemByte}
+    (hks : KSame dm k k') (h : ∃ v, Mem.decodeInt dm k bs = .ok v) :
+    ∃ v, Mem.decodeInt dm k' bs = .ok v := by
+  rcases hks.2 with rfl | ⟨-, h2⟩
+  · exact h
+  · obtain ⟨v, hv⟩ := h
+    unfold Mem.decodeInt at hv ⊢
+    cases hb : Mem.byteValues bs with
+    | error e => rw [hb] at hv; cases hv
+    | ok vs => simp [h2, bind, Except.bind, pure, Except.pure]
+
 /-- An aggregate with the bytes of an integer written to an integer
 object of it: it is the aggregate as before, with that integer object
 assigned, and no other allocation has changed. -/
@@ -183,11 +198,11 @@ theorem holdsG_setLeaf {dm : DataModel} {tenv : TypeEnv} (hpos : ∀ k, 0 < dm.s
     rw [Mem.writeAt_length _ _ _ (by omega)]; exact hbl
   · show ∃ v, Mem.decodeInt dm kj (((Mem.writeAt a.bytes o bs).drop j).take (dm.sizeOf kj)) = .ok v
     obtain ⟨b2, -, -⟩ := hlj.bounds hw hS
-    rcases hlj.apart hw hl with ⟨rfl, rfl⟩ | hlt | hgt
+    rcases hlj.apart hw hl with ⟨rfl, hks⟩ | hlt | hgt
     · have := Mem.readAt_writeAt a.bytes bs j (by omega)
       rw [hbs] at this
-      rw [this]
-      exact hdec
+      rw [hks.1, this]
+      exact decodeInt_ksame hks.symm hdec
     · rw [readAt_writeAt_other _ _ _ _ _ (.inl hlt) (by omega)]
       refine hd j kj hlj ((hb' j kj hlj hb).resolve_left fun e => ?_)
       subst e
@@ -709,7 +724,7 @@ theorem holdsG_setSub {dm : DataModel} {tenv : TypeEnv} (hpos : ∀ k, 0 < dm.si
     (h : HoldsG dm tenv m T b ro id p) (ha : m.allocs[id]? = some a) {o : Nat}
     (hs : Sub dm tenv T o U) {bs : List MemByte} (hv : AggVal dm tenv U bs)
     (hb' : ∀ j kj, Leaf dm tenv T j kj → b' j = true →
-      (∃ j', j = o + j' ∧ Leaf dm tenv U j' kj) ∨ b j = true) :
+      (∃ j' k', j = o + j' ∧ Leaf dm tenv U j' k' ∧ KSame dm k' kj) ∨ b j = true) :
     HoldsG dm tenv
         { m with allocs := m.allocs.set id { a with bytes := Mem.writeAt a.bytes o bs } }
         T b' ro id p ∧
@@ -730,18 +745,19 @@ theorem holdsG_setSub {dm : DataModel} {tenv : TypeEnv} (hpos : ∀ k, 0 < dm.si
     rw [Mem.writeAt_length _ _ _ (by omega)]; exact hbl
   · show ∃ v, Mem.decodeInt dm kj (((Mem.writeAt a.bytes o bs).drop j).take (dm.sizeOf kj)) = .ok v
     obtain ⟨b2, -, -⟩ := hlj.bounds hw hS
-    rcases hs.leaf_cases hw hS hU hlj with ⟨j', rfl, hl'⟩ | hlt | hgt
+    rcases hs.leaf_cases hw hS hU hlj with ⟨j', k', rfl, hl', hks⟩ | hlt | hgt
     · obtain ⟨b3, -, -⟩ := hl'.bounds hwU hU
-      rw [readAt_writeAt_inside _ _ _ _ _ (by omega) (by omega)]
-      exact hdv j' kj hl'
+      rw [← hks.1, readAt_writeAt_inside _ _ _ _ _ (by omega) (by omega)]
+      exact decodeInt_ksame hks (hdv j' k' hl')
     · rw [readAt_writeAt_other _ _ _ _ _ (.inl hlt) (by omega)]
-      refine hd j kj hlj ((hb' j kj hlj hb).resolve_left fun ⟨j', e, hl'⟩ => ?_)
+      refine hd j kj hlj ((hb' j kj hlj hb).resolve_left fun ⟨j', k', e, hl', hks⟩ => ?_)
       have := hpos kj
       omega
     · rw [readAt_writeAt_other _ _ _ _ _ (.inr (by omega)) (by omega)]
-      refine hd j kj hlj ((hb' j kj hlj hb).resolve_left fun ⟨j', e, hl'⟩ => ?_)
+      refine hd j kj hlj ((hb' j kj hlj hb).resolve_left fun ⟨j', k', e, hl', hks⟩ => ?_)
       obtain ⟨b3, -, -⟩ := hl'.bounds hwU hU
       have := hpos kj
+      have := hks.1
       omega
 
 /-- The access to a subobject of an aggregate is within it and aligned
@@ -810,8 +826,8 @@ theorem storeVal_agg (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m : Mem} {T : CType} {
       simp only [Bool.or_eq_true, List.any_eq_true, beq_iff_eq] at hj
       rcases hj with ⟨l, hl, rfl⟩ | hj
       · have hl2 := leaves_leaf _ _ _ _ hl
-        rcases hlj.apart hw (hs.leaf hl2) with ⟨-, rfl⟩ | hlt | hgt
-        · exact .inl ⟨l.1, rfl, hl2⟩
+        rcases hlj.apart hw (hs.leaf hl2) with ⟨-, hks⟩ | hlt | hgt
+        · exact .inl ⟨l.1, l.2, rfl, hl2, hks.symm⟩
         · have := hpos kj
           omega
         · have := hpos l.2
