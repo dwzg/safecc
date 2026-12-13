@@ -392,12 +392,78 @@ def frozen (src : String) : String :=
 #guard outBody "int x = 1; int *p = &x; return *p;" "is not in the profile"
 #guard outBody "double d = 1.5; return (int)d;" "__safecc_fp_"
 #guard outBody "int x = 0; l: x++; if (x < 3) goto l; return x;" "not in the profile (goto)"
-#guard outBody "volatile int x = 1; return x;" "is not in the profile"
+#guard outBody "volatile int x = 1; return x;" "that is not of a device register: a volatile object"
 #guard out "static int f(int *p) { return 0; } int main(void) { return f(0); }" "is not in the profile"
 -- on RV32 a 64-bit integer is a pair of words (`Front.Wide`): a structure
 -- that the functions on it take and return as values
 #guard prof "int main(void) { long long x = 1; return (int)x; }" Target.rv32 = "in"
 #guard prof "static long long g = -5; static unsigned long long f(unsigned long long a, long long b) { a += (unsigned long long)b; a *= 3; a <<= 5; return a / 7 + a % 9; } int main(void) { long long x = 100000; x = x * x - g; g += x / 3; x++; --g; return (int)(f(1, x) >> 3) + (x < g) + (x == g); }" Target.rv32 = "in"
 #guard prof "static long long t[3] = {1, 2, 3}; int main(void) { int i = 1; t[i] += t[i - 1]; t[2]++; return (int)(t[1] + t[2]); }" Target.rv32 = "in"
+
+/-! ## Device registers
+
+A volatile access through a pointer made from an integer constant is an
+access to a device register (C17 6.3.2.3p5, 6.7.3p7): in the profile if
+the platform has a device there that accepts it (`inDevice`), aligned for
+the type. -/
+
+/-- `in` if the program is in the profile for a platform with a device of
+`n` bytes at `base` that accepts accesses of `w` bytes at multiples of
+`w` (any if `w` is 0), else the reason. -/
+def profDev (src : String) (base n : Nat) (w : Nat := 0) (t : Target := Target.rv64) : String :=
+  match core src t >>= (forTarget t · true) with
+  | .error e => s!"error: {e}"
+  | .ok prog =>
+    let acc : Nat → Nat → Bool := fun a s => w == 0 || (s == w && a % w == 0)
+    let pf : Platform := { devices := [(base, n)], accepts := acc }
+    match Safe.check t prog (Interp.inDevice pf) with
+    | .ok () => "in"
+    | .error e => e
+
+/-- The same for `main` with the body `b`, a UART of 8 bytes at
+0x10000000. -/
+def devBody (b : String) (pre : String := "") (w : Nat := 0) (t : Target := Target.rv64) :
+    String :=
+  profDev (ElabTests.mainOf b pre) 0x10000000 8 w t
+
+def uartPre : String :=
+  "struct uart { unsigned char thr, ier, fcr, lcr, mcr, lsr, msr, scr; };\n" ++
+  "#define UART ((volatile struct uart *)0x10000000)\n" ++
+  "#define THR (*(volatile unsigned char *)0x10000000)\n"
+
+def devOut (b frag : String) (w : Nat := 0) : Bool :=
+  let r := devBody b uartPre w
+  r != "in" && (r.splitOn frag).length > 1
+
+#guard devBody "THR = 'h'; return 0;" uartPre = "in"
+#guard devBody "unsigned char c = *(volatile unsigned char *)0x10000005; return c;" uartPre = "in"
+#guard devBody "UART->thr = 'a'; return UART->lsr;" uartPre = "in"
+#guard devBody "UART->scr = UART->lsr; return 0;" uartPre = "in"
+#guard devBody "while (!(UART->lsr & 0x20)) { } UART->thr = 'x'; return 0;" uartPre = "in"
+#guard devBody "*(volatile unsigned int *)0x10000004 = 1u; return 0;" uartPre = "in"
+#guard devBody "return *(volatile unsigned long *)0x10000000 != 0;" uartPre = "in"
+#guard devBody "return *(volatile unsigned long *)0x10000000 != 0;" uartPre (t := Target.rv32) = "in"
+#guard profDev ("static void put(int c) { *(volatile unsigned char *)0x10000000 = (unsigned char)c; }\n" ++
+  "int main(void) { put('a'); put('b'); return 0; }") 0x10000000 8 = "in"
+-- the program is checked for the platform: without the device, or
+-- outside it, the access is not in the profile
+#guard outBody "THR = 'h'; return 0;" "not of a device register of the platform" uartPre
+#guard devOut "*(volatile unsigned char *)0x10000008 = 1; return 0;" "at 0x10000008 that is not of a device register"
+#guard devOut "return *(volatile unsigned int *)0x10000006;" "that is not of a device register"
+#guard devOut "*(volatile unsigned char *)0x0 = 1; return 0;" "a volatile write that is not of a device register"
+-- aligned for the type (C17 6.2.8p1), and as the device accepts it
+#guard devOut "*(volatile unsigned short *)0x10000001 = 1; return 0;" "aligned for its type"
+#guard devOut "return *(volatile unsigned int *)0x10000000;" "not of a device register" (w := 1)
+#guard devBody "return THR;" uartPre (w := 1) = "in"
+-- a register read as _Bool may hold another value than 0 or 1
+#guard devOut "_Bool b = *(volatile _Bool *)0x10000000; return b;" "_Bool"
+#guard devBody "*(volatile _Bool *)0x10000000 = 1; return 0;" uartPre = "in"
+-- registers are reached by *(volatile T *)ADDRESS and members only: not
+-- by a subscript, not through a pointer object, and not as an object
+#guard devOut "((volatile unsigned char *)0x10000000)[1] = 1; return 0;" "is not of a device register"
+#guard devOut "volatile unsigned char *u = (volatile unsigned char *)0x10000000; *u = 1; return 0;" "not in the profile"
+#guard devOut "volatile int x = 1; return x;" "a volatile object"
+-- the value written is an integer
+#guard devOut "THR = (void)0; return 0;" "void"
 
 end SafeTests

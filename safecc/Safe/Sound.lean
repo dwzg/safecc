@@ -26,6 +26,11 @@ A value of a structure type is the bytes of an object of the type with an
 integer in every integer object (`HasTy`, `AggVal`): what a read of an
 assigned structure gives, and what a store, a parameter and a `return`
 take.
+An access to a device register that the check allows is one to a device
+of the platform (`DevOK`): no allocation is exposed (`Hid`, part of
+`FunMem`), so the pointer made from the constant has no provenance
+(§6.3.2.3p5) and the access reaches the device (`volatileLoad_dev`,
+`volatileStore_dev`); it changes only the trace of the memory.
 -/
 
 namespace safecc.Safe
@@ -75,12 +80,13 @@ theorem ofCType_cases {t : CType} {τ : Ty} (h : Ty.ofCType t = some τ) :
   | _ => simp [Ty.ofCType] at h
 
 /-- What the check of a function establishes (§6.9.1). -/
-theorem chkFun_ok {dm : DataModel} {tenv : TypeEnv} {funs : List FunDef} {G : Scope} {main : Ident} {fd : FunDef}
-    (h : chkFun dm tenv funs G main fd = .ok ()) :
+theorem chkFun_ok {dm : DataModel} {tenv : TypeEnv} {funs : List FunDef} {G : Scope}
+    {dev : Nat → Nat → Bool} {main : Ident} {fd : FunDef}
+    (h : chkFun dm tenv funs G dev main fd = .ok ()) :
     ∃ ret ps o, Ty.ofCType fd.ret = some ret ∧ (fd.params.map (·.1)).Nodup ∧
       declVars dm tenv true fd.params = .ok ps ∧
       countsOk fd.counts (ps.map (Var.count fd.counts)) = true ∧
-      chkStmt dm tenv funs G ret (ps.map (Var.count fd.counts) ++ G) fd.body = .ok o ∧
+      chkStmt dm tenv funs G dev ret (ps.map (Var.count fd.counts) ++ G) fd.body = .ok o ∧
       o.brk = none ∧ o.cont = none ∧
       (∀ Δ, o.norm = some Δ → Scope.globsOk G Δ = true ∧
         (ret = .void ∨ (fd.name = main ∧ ret = .int .int))) := by
@@ -97,7 +103,7 @@ theorem chkFun_ok {dm : DataModel} {tenv : TypeEnv} {funs : List FunDef} {G : Sc
         cases hco : countsOk fd.counts (ps.map (Var.count fd.counts)) with
         | false => simp [Except.mapError, hps, hco] at h
         | true =>
-        cases hb : chkStmt dm tenv funs G ret (ps.map (Var.count fd.counts) ++ G) fd.body with
+        cases hb : chkStmt dm tenv funs G dev ret (ps.map (Var.count fd.counts) ++ G) fd.body with
         | error e => simp [Except.mapError, hps, hco, hb] at h
         | ok o =>
           simp only [Except.mapError, hps, hco, hb, Bool.not_true, Bool.false_eq_true,
@@ -127,9 +133,14 @@ theorem chkFun_ok {dm : DataModel} {tenv : TypeEnv} {funs : List FunDef} {G : Sc
 
 /-! ## The statement of soundness -/
 
+/-- The accesses to device registers that the check allows (`dev`) are
+accesses to device registers of the platform (`inDevice`). -/
+def DevOK (ctx : Ctx Stmt) (dev : Nat → Nat → Bool) : Prop :=
+  ∀ a s, dev a s = true → inDevice ctx.platform a s = true
+
 section
 
-variable (ctx : Ctx Stmt) (funs : List FunDef) (G : Scope)
+variable (ctx : Ctx Stmt) (funs : List FunDef) (G : Scope) (dev : Nat → Nat → Bool)
 
 /-- After an expression of type `τ`: its value has the type, the scope
 the check returned holds, and what the function did not allocate itself
@@ -155,7 +166,7 @@ abbrev StmtPost (Θ : Typing) (n : Nat) (env : Env) (m : Mem) (ret : Ty) (o : Ou
     (out : Outcome) (m' : Mem) : Prop :=
   Frame ctx.dm ctx.tenv Θ n m m' ∧ OutOK ctx funs Θ n ret o env out m'
 
-variable {ctx funs G}
+variable {ctx funs G dev}
 variable {Θ : Typing} {N : Nat}
 
 theorem OutOK.normal {ret : Ty} {o : Out} {env : Env} {m : Mem} {Δ : Scope} (h : o.norm = some Δ)
@@ -271,7 +282,7 @@ theorem ArgOK.frame {env : Env} {m m' : Mem} {roots roots' : Roots} {t : CType �
   · exact h
   · exact h
 
-variable (ctx funs G)
+variable (ctx funs G dev)
 
 /-- Soundness of the check for every evaluation function at one fuel,
 under every typing of the allocations and for every function's share of
@@ -279,10 +290,10 @@ them. A call leaves every allocation there was as an object of its type
 (`Frame`, up to the allocations of the memory it starts in). -/
 structure SoundAll (fuel : Nat) : Prop where
   rv : ∀ (Θ : Typing) (n : Nat) env e m Γ τ Γ', Good ctx funs Θ n m Γ env →
-    chkRv ctx.dm ctx.tenv funs G Γ e = .ok (τ, Γ') →
+    chkRv ctx.dm ctx.tenv funs G dev Γ e = .ok (τ, Γ') →
     OkM (evalRv ctx env fuel e m) (RvPost ctx funs Θ n env m τ Γ')
   args : ∀ (Θ : Typing) (n : Nat) env es m Γ ts Γ' roots, Good ctx funs Θ n m Γ env →
-    chkArgs ctx.dm ctx.tenv funs G Γ ts es = .ok (Γ', roots) →
+    chkArgs ctx.dm ctx.tenv funs G dev Γ ts es = .ok (Γ', roots) →
     OkM (evalArgs ctx env fuel es m) (fun vs m' => vs.length = ts.length ∧
       (∀ e ∈ ts.zip vs, ArgOK ctx Θ n env m' roots e.1 e.2) ∧ Good ctx funs Θ n m' Γ' env ∧
       Frame ctx.dm ctx.tenv Θ n m m')
@@ -296,15 +307,15 @@ structure SoundAll (fuel : Nat) : Prop where
     OkM (callFun ctx fuel fd.type (.ptr p) args m) (fun v m' => HasTy ctx τ v ∧
       Frame ctx.dm ctx.tenv Θ m.allocs.length m m')
   stmt : ∀ (Θ : Typing) (n : Nat) env s m Γ ret o, Good ctx funs Θ n m Γ env →
-    chkStmt ctx.dm ctx.tenv funs G ret Γ s = .ok o →
+    chkStmt ctx.dm ctx.tenv funs G dev ret Γ s = .ok o →
     OkM (execStmt ctx env fuel s none m) (StmtPost ctx funs Θ n env m ret o)
   jump : ∀ (Θ : Typing) (n : Nat) env s l m Γ ret o, Good ctx funs Θ n m Γ env →
-    chkJump ctx.dm ctx.tenv funs G ret l Γ s = .ok o →
+    chkJump ctx.dm ctx.tenv funs G dev ret l Γ s = .ok o →
     OkM (execStmt ctx env fuel s (some l) m) (StmtPost ctx funs Θ n env m ret o)
 
-variable {ctx funs G}
+variable {ctx funs G dev}
 
-theorem soundAll_zero : SoundAll ctx funs G 0 :=
+theorem soundAll_zero : SoundAll ctx funs G dev 0 :=
   ⟨fun _ _ _ _ _ _ _ _ _ _ => OkM.fuel, fun _ _ _ _ _ _ _ _ _ _ _ => OkM.fuel,
    fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => OkM.fuel, fun _ _ _ _ _ _ _ _ _ _ => OkM.fuel,
    fun _ _ _ _ _ _ _ _ _ _ _ => OkM.fuel⟩
@@ -322,6 +333,84 @@ theorem evalRv_funcAddr {env : Env} {g : Ident} {p : Pointer} (h : ctx.funPtrs.l
   cases fuel with
   | zero => exact OkM.fuel
   | succ n => exact OkM.act (OkA.of_eq (funcVal_ok h m) ⟨rfl, rfl⟩)
+
+
+/-! ## Device registers -/
+
+/-- An integer converted to a pointer (§6.3.2.3p5). -/
+theorem castVal_int_ptr (q : Quals) (t : CType) (k : IntKind) (A : Int) (m : Mem) :
+    castVal ctx (.pointer q t) (.int k A) m =
+      .ok (.ptr (m.intToPtr (ctx.dm.convert .ulong A).toNat), m) := rfl
+
+/-- The lvalue of a device register (`devAddr`) designates its address,
+with no provenance, where no object is exposed (`Hid`, §6.3.2.3p5); its
+evaluation changes nothing. -/
+theorem evalLv_dev {env : Env} {m : Mem} (hh : Hid m) :
+    ∀ (fuel : Nat) (lv : Expr) (a : Nat), devAddr ctx.dm ctx.tenv lv = some a →
+    OkM (evalLv ctx env fuel lv m) (fun p m' => p = ⟨.empty, a⟩ ∧ m' = m)
+  | 0, _, _, _ => OkM.fuel
+  | F + 1, lv, a, h => by
+    unfold devAddr at h
+    split at h
+    · rename_i c q t k A
+      split at h
+      · rename_i hc
+        cases h
+        simp only [Bool.and_eq_true, decide_eq_true_eq, bne_iff_ne, ne_eq] at hc
+        show OkM ((evalRv ctx env F (.cast c (.pointer q t) (.intConst k A)) >>= fun v =>
+          act (asPtr v)) m) _
+        refine OkM.bind (P := fun v m1 =>
+          v = .ptr ⟨.empty, (ctx.dm.convert .ulong A).toNat⟩ ∧ m1 = m) ?_ ?_
+        · cases F with
+          | zero => exact OkM.fuel
+          | succ F1 =>
+            show OkM ((evalRv ctx env F1 (.intConst k A) >>= fun v =>
+              act (castVal ctx (.pointer q t) v)) m) _
+            refine OkM.bind (P := fun v m1 => v = .int k A ∧ m1 = m) ?_ ?_
+            · cases F1 with
+              | zero => exact OkM.fuel
+              | succ F2 => exact OkM.act (OkA.of_eq (constVal_ok hc.1 m) ⟨rfl, rfl⟩)
+            · rintro _ _ ⟨rfl, rfl⟩
+              refine OkM.act (OkA.of_eq (castVal_int_ptr q t k A _) ⟨?_, rfl⟩)
+              rw [hh.intToPtr hc.2]
+        · rintro _ _ ⟨rfl, rfl⟩
+          exact OkM.act (OkA.of_eq rfl ⟨rfl, rfl⟩)
+      · cases h
+    · rename_i lv' tag f
+      split at h
+      · rename_i a0 o tm h0 hmo
+        cases h
+        show OkM ((evalLv ctx env F lv' >>= fun p => act (memberPtr ctx p .struct tag f)) m) _
+        refine OkM.bind (evalLv_dev hh F lv' a0 h0) ?_
+        rintro _ _ ⟨rfl, rfl⟩
+        exact OkM.act (OkA.of_eq (by simp [memberPtr, hmo]; rfl) ⟨rfl, rfl⟩)
+      · cases h
+    · cases h
+
+/-- A read of a device register (§6.7.3p7): the value the platform gives,
+recorded as an event (§5.1.2.3p6). -/
+theorem volatileLoad_dev {k : IntKind} {a : Nat}
+    (hd : inDevice ctx.platform a (ctx.dm.sizeOf k) = true) (hal : a % ctx.dm.sizeOf k = 0)
+    (hk : k ≠ .bool) (m : Mem) :
+    ∃ x, volatileLoad ctx k ⟨.empty, a⟩ m =
+      .ok (.int k x, { m with events := .vread a (ctx.dm.sizeOf k) x :: m.events }) := by
+  refine ⟨ctx.dm.convert k (deviceBits ctx.platform m.events.reverse a (ctx.dm.sizeOf k)), ?_⟩
+  simp [volatileLoad, sizeAlignOf, sizeAlign, isDeviceAccess, hd, hal, hk, bind, StateT.bind,
+    Except.bind, pure, StateT.pure, Except.pure, emit, modify, modifyGet, MonadStateOf.modifyGet,
+    StateT.modifyGet]
+  rfl
+
+/-- A write of a device register: the value converted to the kind of the
+register (§6.5.16.1p2), recorded as an event (§5.1.2.3p6). -/
+theorem volatileStore_dev {k : IntKind} {a : Nat}
+    (hd : inDevice ctx.platform a (ctx.dm.sizeOf k) = true) (hal : a % ctx.dm.sizeOf k = 0)
+    (k' : IntKind) (y : Int) (m : Mem) :
+    volatileStore ctx k ⟨.empty, a⟩ (.int k' y) m =
+      .ok (.int k (ctx.dm.convert k y),
+        { m with events := .vwrite a (ctx.dm.sizeOf k) (ctx.dm.convert k y) :: m.events }) := by
+  simp [volatileStore, sizeAlignOf, sizeAlign, isDeviceAccess, hd, hal, bind, StateT.bind,
+    Except.bind, pure, StateT.pure, Except.pure, emit, modify, modifyGet, MonadStateOf.modifyGet,
+    StateT.modifyGet, asInt]
 
 /-! ## Expressions -/
 
@@ -347,9 +436,9 @@ index is evaluated; if it has a value, the value is an index of the array
 `ptrAddVal_sub`). -/
 theorem sound_lv (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPointer) :
     ∀ (fuel : Nat),
-    (∀ f, f ≤ fuel → SoundAll ctx funs G f) → ∀ (lv : Expr)
+    (∀ f, f ≤ fuel → SoundAll ctx funs G dev f) → ∀ (lv : Expr)
     (env : Env) (m : Mem) (Γ Γ1 : Scope) (pl : Place), Good ctx funs Θ N m Γ env →
-    chkLv ctx.dm ctx.tenv funs G Γ lv = .ok (pl, Γ1) →
+    chkLv ctx.dm ctx.tenv funs G dev Γ lv = .ok (pl, Γ1) →
     OkM (evalLv ctx env fuel lv m) (LvPost ctx funs Θ N env m pl Γ1) := by
   intro fuel
   induction fuel using Nat.strongRecOn with
@@ -663,10 +752,10 @@ with `__counted_by`, it points to the first of as many objects as the
 bound of the count allows (`PtrArg`). -/
 theorem sound_ptr (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPointer)
     (fuel : Nat)
-    (ihs : ∀ f, f ≤ fuel → SoundAll ctx funs G f) (e : Expr) (env : Env) (m : Mem) (Γ : Scope)
+    (ihs : ∀ f, f ≤ fuel → SoundAll ctx funs G dev f) (e : Expr) (env : Env) (m : Mem) (Γ : Scope)
     (q : Quals) (U : CType) (nd : Option Bound) (Γ1 : Scope) (r1 : Roots)
     (hg : Good ctx funs Θ N m Γ env)
-    (hc : chkPtr ctx.dm ctx.tenv funs G Γ q U nd e = .ok (Γ1, r1)) :
+    (hc : chkPtr ctx.dm ctx.tenv funs G dev Γ q U nd e = .ok (Γ1, r1)) :
     OkM (evalRv ctx env fuel e m) (fun v m1 =>
       (∃ qv, v = .ptr qv ∧ PtrArg ctx Θ N env m1 r1 q U nd qv ∧
         ∀ s al, sizeAlign ctx.dm ctx.tenv U = some (s, al) → qv.addr % al = 0) ∧
@@ -850,10 +939,10 @@ theorem sound_ptr (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofP
       · cases hc
     · cases hc
 
-theorem sound_rv (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPointer)
-    (hG : G.length = ctx.globals.length) {fuel : Nat} (ih : SoundAll ctx funs G fuel)
-    (ihs : ∀ f, f ≤ fuel → SoundAll ctx funs G f) (env : Env) (e : Expr) (m : Mem) (Γ : Scope) (τ : Ty) (Γ' : Scope)
-    (hg : Good ctx funs Θ N m Γ env) (hc : chkRv ctx.dm ctx.tenv funs G Γ e = .ok (τ, Γ')) :
+theorem sound_rv (hdev : DevOK ctx dev) (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPointer)
+    (hG : G.length = ctx.globals.length) {fuel : Nat} (ih : SoundAll ctx funs G dev fuel)
+    (ihs : ∀ f, f ≤ fuel → SoundAll ctx funs G dev f) (env : Env) (e : Expr) (m : Mem) (Γ : Scope) (τ : Ty) (Γ' : Scope)
+    (hg : Good ctx funs Θ N m Γ env) (hc : chkRv ctx.dm ctx.tenv funs G dev Γ e = .ok (τ, Γ')) :
     OkM (evalRv ctx env (fuel + 1) e m) (RvPost ctx funs Θ N env m τ Γ') := by
   cases e with
   | intConst k v =>
@@ -1307,7 +1396,7 @@ theorem sound_rv (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPo
               · rename_i hroots
                 cases hc
                 subst hty
-                obtain ⟨p, id, a, hp, -⟩ := hg.2 g fd hfd
+                obtain ⟨p, id, a, hp, -⟩ := hg.2.1 g fd hfd
                 refine OkM.bind (evalRv_funcAddr hp fuel m) ?_
                 rintro _ _ ⟨rfl, rfl⟩
                 refine OkM.bind (ih.args _ _ _ _ _ _ _ _ _ hg hca) ?_
@@ -1361,14 +1450,49 @@ theorem sound_rv (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPo
         · cases hc
       · cases hc
     · cases hc
+  | vload k lv =>
+    simp only [chkRv] at hc
+    split at hc
+    · rename_i a ha
+      split at hc
+      · rename_i hacc
+        cases hc
+        obtain ⟨hacc, hk⟩ := hacc
+        simp only [devAcc, Bool.and_eq_true, beq_iff_eq] at hacc
+        obtain ⟨x, hx⟩ := volatileLoad_dev (hdev _ _ hacc.1) hacc.2 hk m
+        refine OkM.bind (evalLv_dev hg.2.2 fuel lv a ha) ?_
+        rintro _ _ ⟨rfl, rfl⟩
+        exact OkM.act (OkA.of_eq hx ⟨.mk_int k x, hg.events _, Frame.events _ _ _ _⟩)
+      · cases hc
+    · cases hc
+  | vstore k lv rhs =>
+    simp only [chkRv] at hc
+    split at hc
+    · rename_i a ha
+      obtain ⟨⟨τ1, Γ1⟩, hr, hc⟩ := exc_bind hc
+      dsimp only at hc
+      split at hc
+      · rename_i hacc
+        cases hc
+        obtain ⟨hi, hacc⟩ := hacc
+        simp only [devAcc, Bool.and_eq_true, beq_iff_eq] at hacc
+        refine OkM.bind (evalLv_dev hg.2.2 fuel lv a ha) ?_
+        rintro _ _ ⟨rfl, rfl⟩
+        refine OkM.bind (ih.rv _ _ _ _ _ _ _ _ hg hr) ?_
+        rintro v m1 ⟨hv, hg1, hf1⟩
+        obtain ⟨k', y, rfl⟩ := hv.int hi
+        exact OkM.act (OkA.of_eq (volatileStore_dev (hdev _ _ hacc.1) hacc.2 k' y m1)
+          ⟨.mk_int _ _, hg1.events _, hf1.trans (Frame.events _ _ _ _)⟩)
+      · cases hc
+    · cases hc
   | _ => simp [chkRv] at hc
 
 theorem sound_args (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPointer)
-    {fuel : Nat} (ih : SoundAll ctx funs G fuel)
-    (ihs : ∀ f, f ≤ fuel → SoundAll ctx funs G f) (env : Env) (es : List Expr)
+    {fuel : Nat} (ih : SoundAll ctx funs G dev fuel)
+    (ihs : ∀ f, f ≤ fuel → SoundAll ctx funs G dev f) (env : Env) (es : List Expr)
     (m : Mem) (Γ : Scope) (ts : List (CType × Option Bound)) (Γ' : Scope) (roots : Roots)
     (hg : Good ctx funs Θ N m Γ env)
-    (hc : chkArgs ctx.dm ctx.tenv funs G Γ ts es = .ok (Γ', roots)) :
+    (hc : chkArgs ctx.dm ctx.tenv funs G dev Γ ts es = .ok (Γ', roots)) :
     OkM (evalArgs ctx env (fuel + 1) es m) (fun vs m' => vs.length = ts.length ∧
       (∀ e ∈ ts.zip vs, ArgOK ctx Θ N env m' roots e.1 e.2) ∧ Good ctx funs Θ N m' Γ' env ∧
       Frame ctx.dm ctx.tenv Θ N m m') := by
@@ -1413,7 +1537,7 @@ theorem sound_args (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
         · cases hc
       | pointer q U =>
         -- a parameter of pointer type
-        have key : ∃ Γ1 r1 r2, chkArgs ctx.dm ctx.tenv funs G Γ1 ts es = .ok (Γ', r2) ∧
+        have key : ∃ Γ1 r1 r2, chkArgs ctx.dm ctx.tenv funs G dev Γ1 ts es = .ok (Γ', r2) ∧
             roots = r1 ++ r2 ∧ OkM (evalRv ctx env fuel e m) (fun v m1 =>
               (∃ qv, v = .ptr qv ∧ PtrArg ctx Θ N env m1 r1 q U nd qv ∧
                 ∀ s al, sizeAlign ctx.dm ctx.tenv U = some (s, al) → qv.addr % al = 0) ∧
@@ -1484,8 +1608,8 @@ theorem sound_args (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
 
 theorem sound_call (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPointer)
     (hplain : NoCounts G)
-    (hchk : ∀ fd ∈ funs, chkFun ctx.dm ctx.tenv funs G ctx.mainName fd = .ok ()) {fuel : Nat}
-    (ih : SoundAll ctx funs G fuel) (Θ : Typing) (N : Nat) (g : Ident) (fd : FunDef) (p : Pointer)
+    (hchk : ∀ fd ∈ funs, chkFun ctx.dm ctx.tenv funs G dev ctx.mainName fd = .ok ()) {fuel : Nat}
+    (ih : SoundAll ctx funs G dev fuel) (Θ : Typing) (N : Nat) (g : Ident) (fd : FunDef) (p : Pointer)
     (args : List Value)
     (m : Mem) (hfd : funs.find? (fun fd => fd.name == g) = some fd)
     (hp : ctx.funPtrs.lookup g = some p) (hfm : FunMem ctx funs m)
@@ -1497,7 +1621,7 @@ theorem sound_call (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
     (τ : Ty) (hτ : Ty.ofCType fd.ret = some τ) :
     OkM (callFun ctx (fuel + 1) fd.type (.ptr p) args m) (fun v m' => HasTy ctx τ v ∧
       Frame ctx.dm ctx.tenv Θ m.allocs.length m m') := by
-  obtain ⟨p', id, a, hp', hprov, hfun, ha, hbase, -⟩ := hfm g fd hfd
+  obtain ⟨p', id, a, hp', hprov, hfun, ha, hbase, -⟩ := hfm.1 g fd hfd
   rw [hp] at hp'
   cases hp'
   obtain ⟨ret, ps, o, hret, hnd, hps, hco, hbody, hbrk, hcont, hnorm⟩ :=
@@ -1647,9 +1771,9 @@ theorem sound_block (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeo
   | goto l => exact False.elim ho
 
 theorem sound_stmt (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPointer) (hG : G.length = ctx.globals.length)
-    {fuel : Nat} (ih : SoundAll ctx funs G fuel)
+    {fuel : Nat} (ih : SoundAll ctx funs G dev fuel)
     (env : Env) (s : Stmt) (m : Mem) (Γ : Scope) (ret : Ty) (o : Out)
-    (hg : Good ctx funs Θ N m Γ env) (hc : chkStmt ctx.dm ctx.tenv funs G ret Γ s = .ok o) :
+    (hg : Good ctx funs Θ N m Γ env) (hc : chkStmt ctx.dm ctx.tenv funs G dev ret Γ s = .ok o) :
     OkM (execStmt ctx env (fuel + 1) s none m) (StmtPost ctx funs Θ N env m ret o) := by
   cases s with
   | skip =>
@@ -2097,9 +2221,9 @@ theorem sound_stmt (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
 
 /-- The check is sound for a statement entered by a jump to one of its
 labels (§6.8.4.2p5). -/
-theorem sound_jump (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPointer) {fuel : Nat} (ih : SoundAll ctx funs G fuel)
+theorem sound_jump (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPointer) {fuel : Nat} (ih : SoundAll ctx funs G dev fuel)
     (env : Env) (s : Stmt) (l : Label) (m : Mem) (Γ : Scope) (ret : Ty) (o : Out)
-    (hg : Good ctx funs Θ N m Γ env) (hc : chkJump ctx.dm ctx.tenv funs G ret l Γ s = .ok o) :
+    (hg : Good ctx funs Θ N m Γ env) (hc : chkJump ctx.dm ctx.tenv funs G dev ret l Γ s = .ok o) :
     OkM (execStmt ctx env (fuel + 1) s (some l) m) (StmtPost ctx funs Θ N env m ret o) := by
   cases s with
   | seq s1 s2 =>
@@ -2164,30 +2288,30 @@ theorem sound_jump (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
 /-- The check is sound for the interpreter, at every fuel up to a bound:
 an element of an array is designated at a lower fuel than the one
 before. -/
-theorem soundAll_le (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPointer)
+theorem soundAll_le (hdev : DevOK ctx dev) (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPointer)
     (hG : G.length = ctx.globals.length) (hplain : NoCounts G)
-    (hchk : ∀ fd ∈ funs, chkFun ctx.dm ctx.tenv funs G ctx.mainName fd = .ok ()) :
-    ∀ fuel f, f ≤ fuel → SoundAll ctx funs G f
+    (hchk : ∀ fd ∈ funs, chkFun ctx.dm ctx.tenv funs G dev ctx.mainName fd = .ok ()) :
+    ∀ fuel f, f ≤ fuel → SoundAll ctx funs G dev f
   | 0, f, h => by
     cases Nat.le_zero.mp h
     exact soundAll_zero
   | fuel + 1, f, h => by
-    have ihs := soundAll_le hpos hptr hG hplain hchk fuel
+    have ihs := soundAll_le hdev hpos hptr hG hplain hchk fuel
     rcases Nat.lt_or_ge f (fuel + 1) with hlt | hge
     · exact ihs f (by omega)
     · have e : f = fuel + 1 := by omega
       subst e
       have ih := ihs fuel (Nat.le_refl _)
-      exact ⟨fun _ _ => sound_rv hpos hptr hG ih ihs, fun _ _ => sound_args hpos hptr ih ihs,
+      exact ⟨fun _ _ => sound_rv hdev hpos hptr hG ih ihs, fun _ _ => sound_args hpos hptr ih ihs,
         sound_call hpos hptr hplain hchk ih, fun _ _ => sound_stmt hpos hptr hG ih,
         fun _ _ => sound_jump hpos hptr ih⟩
 
 /-- The check is sound for the interpreter, at every fuel. -/
-theorem soundAll (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPointer)
+theorem soundAll (hdev : DevOK ctx dev) (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPointer)
     (hG : G.length = ctx.globals.length) (hplain : NoCounts G)
-    (hchk : ∀ fd ∈ funs, chkFun ctx.dm ctx.tenv funs G ctx.mainName fd = .ok ()) (fuel : Nat) :
-    SoundAll ctx funs G fuel :=
-  soundAll_le hpos hptr hG hplain hchk fuel fuel (Nat.le_refl _)
+    (hchk : ∀ fd ∈ funs, chkFun ctx.dm ctx.tenv funs G dev ctx.mainName fd = .ok ()) (fuel : Nat) :
+    SoundAll ctx funs G dev fuel :=
+  soundAll_le hdev hpos hptr hG hplain hchk fuel fuel (Nat.le_refl _)
 
 end
 

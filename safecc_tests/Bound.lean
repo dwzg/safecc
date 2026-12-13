@@ -83,4 +83,21 @@ def none (src frag : String) (t : Target := Target.rv64) : Bool :=
 #guard none "int main(void) { int a[8000000]; a[0] = 1; return a[0]; }" "takes up to 32000016 bytes of automatic objects"
 #guard objs "int main(void) { int a[4000000]; a[0] = 1; return a[0]; }" = some 16000016
 
+-- The theorem is for any accesses `dev` that the platform has registers
+-- for: the theorem without devices (`check t prog`) and the one for the
+-- platform's devices (`inDevice pf`) are instances of it.
+example {t : Target} {prog : Program} {pf : Platform} {ctx : Ctx Stmt} {m : Mem} {p : Pointer}
+    (ht : t ∈ Target.all) (hc : Safe.check t prog = .ok ())
+    (h : startProgram t prog pf = .ok (ctx, m, p)) {n : Nat} {f : Fault}
+    (hr : (Compiler.cChecked ctx).run n (.call mainType (.ptr p) [] [], m) = .error f) :
+    f = .outOfMemory :=
+  Safe.checked_fault ht hc (fun _ _ h => Bool.noConfusion h) h hr
+
+example {t : Target} {prog : Program} {pf : Platform} {ctx : Ctx Stmt} {m : Mem} {p : Pointer}
+    (ht : t ∈ Target.all) (hc : Safe.check t prog (Interp.inDevice pf) = .ok ())
+    (h : startProgram t prog pf = .ok (ctx, m, p)) {n : Nat} {f : Fault}
+    (hr : (Compiler.cChecked ctx).run n (.call mainType (.ptr p) [] [], m) = .error f) :
+    f = .outOfMemory :=
+  Safe.checked_fault ht hc (fun _ _ h => h) h hr
+
 end BoundTests

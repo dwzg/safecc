@@ -752,7 +752,7 @@ left shift would lose; they were compared with gcc's overflow built-ins
 as a test, and no code was taken from gcc or its libraries.
 - **Added:** 2026-12-13.
 
-## The safe profile, stages 1 to 11 (`safecc/Safe/`, `Front.Elab.guardIndex`, `Front.Elab.guardCount`)
+## The safe profile, stages 1 to 13 (`safecc/Safe/`, `Front.Elab.guardIndex`, `Front.Elab.guardCount`)
 - **Sources:**
   - C17 §5.1.2 (start-up), §5.1.2.2.1 and §5.1.2.2.3 (`main`), §5.2.4.1
     (limits), §6.2.1p4 (scopes), §6.2.4p3 (static storage duration),
@@ -863,6 +863,15 @@ as a test, and no code was taken from gcc or its libraries.
   counted pointer points to that many elements of an assigned object)
   are this project's own, from §6.3.2.1p3, §6.5.2.1p2, §6.5.2.2p7 and
   §6.5.6p8. No paper and no other compiler or verifier was consulted.
+  Stage 13 (device registers) is from C17 §6.3.2.3p3, p5 and p6 (null
+  pointers, integers converted to pointers, pointers converted to
+  integers), §6.2.6.1p5 (a `_Bool` register), §6.2.8p1 (alignment),
+  §6.5.2.3p4 (`->`), §6.7.3p7 (volatile) and §5.1.2.3p6, and from
+  TS 6010 for the provenance of a pointer made from an integer (that of
+  an exposed object at the address, and none if there is none). The
+  invariant that no allocation is exposed, the shapes of lvalue the check
+  takes and its proof are this project's own; no paper and no other
+  compiler or verifier was consulted.
 - **Added:** 2026-12-13.
 
 ## The Sail bridge (`bridge/`, `scripts/sail-model.sh`, `scripts/sail-generate.sh`)

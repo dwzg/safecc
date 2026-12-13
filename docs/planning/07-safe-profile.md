@@ -140,7 +140,7 @@ the last hypothesis goes (`safecc.Safe.compileBounded_correct`):
   `__counted_by`, pointers to pointers (an array is not converted to a
   pointer except in a subscript of it or as an argument);
   unions, structures with members that are pointers, floating types,
-  `volatile` objects, `goto`, labels of a `switch` inside a loop or a
+  `volatile` objects (device registers are in it: stage 13), `goto`, labels of a `switch` inside a loop or a
   selection statement of its body, calls through pointers, variadic
   functions. On RV32, a 64-bit integer as an index, and a compound
   assignment, an increment or a decrement of a 64-bit integer that is
@@ -447,6 +447,67 @@ The cost is that of a checked index and a read of the count for each
 subscript, and nothing for a call with a constant count or with the
 caller's own.
 
+## Device registers (stage 13)
+
+A program for a bare-metal platform talks to its devices through their
+registers, which it reaches by volatile accesses through pointers made
+from integers (C17 §6.3.2.3p5, §6.7.3p7). The platform says where its
+devices are (`Platform.devices`, `--device`), and the accesses to them
+are the observable behaviour (§5.1.2.3p6) that the theorem of the
+compiler is about. The check takes the platform's devices as a
+parameter: `check t prog (inDevice pf)`.
+
+```c
+struct uart { unsigned char thr, ier, fcr, lcr, mcr, lsr, msr, scr; };
+#define UART ((volatile struct uart *)0x10000000)
+static void put(unsigned char c) {
+  while (!(UART->lsr & 0x20)) { }
+  UART->thr = c;
+}
+```
+
+- **The lvalues.** `*(volatile T *)A` with `A` an integer constant, and
+  the members of a structure such an lvalue designates (`U->f`, which
+  is `(*U).f`, §6.5.2.3p4). The check computes the address from the
+  constant: the conversion is modulo the address space, and a member is
+  at its offset, also modulo the address space (`devAddr`). The address
+  0 is the null pointer and is not one (§6.3.2.3p3).
+- **The access** is a read or a write of an integer type. It is in the
+  profile if the platform has a device register there that accepts an
+  access of that size (`inDevice`, `Platform.accepts`), at an address
+  aligned for the type (§6.2.8p1). A read as `_Bool` is not: a register
+  may hold another value than 0 or 1 (§6.2.6.1p5). The value written is
+  an integer, converted to the type of the register (§6.5.16.1p2).
+- **Why the pointer reaches the device.** A pointer made from an integer
+  has the provenance of an exposed object that holds the address, and
+  none otherwise (§6.3.2.3p5, TS 6010). A program of the profile never
+  converts a pointer to an integer (§6.3.2.3p6), so no allocation is
+  exposed (`Hid`, kept by every step: `Frame.hid`, `Upd.hid`, start-up)
+  and the pointer has no provenance: an access through it goes to the
+  device (`isDeviceAccess`). Without a device there, or misaligned, the
+  access would be undefined; the check rejects it.
+- **Not in it.** A subscript of such a pointer (`UART[5]`, pointer
+  arithmetic on a pointer that points to no object is undefined in the
+  semantics), a pointer object that holds such a pointer, volatile
+  objects that are not device registers, and an access whose address
+  the check cannot compute.
+- **The driver.** `--profile`, `--run --safe`, `--safe` and `--bounded`
+  take `--device`: the check allows accesses to those devices.
+  `tests/Device` has programs in the profile, which the differential
+  test also runs and compiles with `--safe` and, if bounded, with
+  `--bounded`, under qemu-system on the `virt` machine; without the
+  device the profile rejects them.
+
+The theorems keep their form. The check accepts the program for a set of
+accesses `dev` (`check t prog dev`), and a new hypothesis says the
+platform has a device register for each of them (`dev a s → inDevice pf
+a s`, with `o.pf` in `compileSafe_correct` and
+`compileBounded_correct`). With `dev := inDevice pf` it holds by
+`id`; with no accesses (`check t prog`, the default) it holds
+trivially, and that is the theorem of before. The driver checks for the
+devices of the layout, which are those of the executable's platform
+(`compileChecked_inDevice`).
+
 ## The proof
 
 Three results are joined (`safecc.Safe.Thm`).
@@ -587,6 +648,8 @@ readable with the values they have.
   what `compileBounded_correct` is about.
 - `safecc --run --safe FILE...` runs the program in the checked
   semantics if it is in the profile.
+- `--device BASE:SIZE[:WIDTH]` with any of them: the platform has that
+  device, and the check allows accesses to its registers (stage 13).
 
 All of them elaborate the program for the profile: the indices of arrays
 and of counted pointers are checked, and the counts of calls.
@@ -595,7 +658,8 @@ Tests: `safecc_tests/Safe.lean` (the check), `safecc_tests/Bound.lean`
 (the bound), `tests/Run/safe` (programs in the profile, compiled with
 `--safe` and `--bounded` and run; programs in the profile without a
 bound, in `recursive`; programs that end with status 134, in `trap`;
-programs outside it, in `reject`).
+programs outside it, in `reject`), `tests/Device` (programs that drive a
+UART, in the profile with the device).
 
 ## Later stages
 

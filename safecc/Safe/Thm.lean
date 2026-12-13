@@ -7,9 +7,11 @@ import safecc.Compiler.Compile
 /-!
 # The safe profile: the theorem
 
-A program the check accepts (`safecc.Safe.check`) fails in the checked
-semantics of C (`safecc.Compiler.cChecked`) only by running out of memory
-(§5.2.4.1): `checked_fault`. Every other undefined behaviour is excluded
+A program the check accepts (`safecc.Safe.check`) for accesses to device
+registers that the platform has (`dev`, with every access it allows one
+`inDevice` allows) fails in the checked semantics of C
+(`safecc.Compiler.cChecked`) only by running out of memory (§5.2.4.1):
+`checked_fault`. Every other undefined behaviour is excluded
 by the check, and the arithmetic operators applied where they are
 undefined end the program with the status `trapStatus`.
 
@@ -25,8 +27,10 @@ memory (`checked_room`), and no assumption on its execution is left:
 
 Start-up (§5.1.2) gives the invariant of the proof for the call of `main`
 (`startup_good`): the objects of static storage duration are objects of
-their types, zero (§6.7.9p10) or with their initialisers stored, and the
-functions are allocated.
+their types, zero (§6.7.9p10) or with their initialisers stored, the
+functions are allocated, and no allocation is exposed (`Hid`), so that a
+pointer the program makes from an integer reaches a device and no object
+(§6.3.2.3p5).
 
 The proof joins three results. The interpreter stops a checked program
 only for a permitted reason (`soundAll`). The interpreter and the C machine
@@ -573,7 +577,11 @@ theorem start_good {t : safecc.Target} {prog : Program} {pf : Platform} {ctx : C
   · rename_i hm
     cases h
     obtain ⟨hte, hfa, hvars, hlim⟩ := startup_good hpos hx hT hG hgn hsu
-    refine ⟨rfl, hte, rfl, hm, fun g fd hfind => ?_, hvars, hlim⟩
+    have hhid : Hid su.mem :=
+      safecc.Compiler.StackProof.startup_inv Hid (fun _ => fun _ hx => by simp [Mem.empty] at hx)
+        (fun hm hal => Hid.alloc hal hm) (fun hm hst => Hid.storeBytes hst hm)
+        (fun id hm => Hid.readOnly id hm) hsu
+    refine ⟨rfl, hte, rfl, hm, ⟨fun g fd hfind => ?_, hhid⟩, hvars, hlim⟩
     have hmem : fd ∈ prog.funs.reverse := List.mem_reverse.2 (List.mem_of_find?_eq_some hfind)
     have hname : fd.name = g := by simpa using List.find?_some hfind
     obtain ⟨q, id, a, h1, h2, h3, -, h5, h6, h7⟩ := hfa.find prog.funs.reverse
@@ -597,11 +605,12 @@ theorem forM_ok {α : Type} {f : α → Except String Unit} :
       · exact forM_ok h a ha
 
 /-- What the check of a program establishes. -/
-theorem check_ok {t : safecc.Target} {prog : Program} (h : check t prog = .ok ()) :
+theorem check_ok {t : safecc.Target} {prog : Program} {dev : Nat → Nat → Bool}
+    (h : check t prog dev = .ok ()) :
     ∃ tenv G, typeEnv t.dataModel prog.composites = .ok tenv ∧
       globScope t.dataModel tenv prog.globals = .ok G ∧ (prog.globals.map (·.name)).Nodup ∧
       (prog.funs.map (·.name)).Nodup ∧
-      (∀ fd ∈ prog.funs, chkFun t.dataModel tenv prog.funs G prog.main fd = .ok ()) ∧
+      (∀ fd ∈ prog.funs, chkFun t.dataModel tenv prog.funs G dev prog.main fd = .ok ()) ∧
       ∃ fd, prog.funs.find? (fun fd => fd.name == prog.main) = some fd ∧ fd.type = mainType := by
   unfold check at h
   simp only [bind, Except.bind] at h
@@ -708,13 +717,42 @@ theorem withTraps_error {L : LTS} {trap : L.S → Fault → Option L.S}
           cases h
           exact ⟨0, s, rfl, hf, hs, ht⟩
 
+/-- Start-up gives the memory the platform's allocation oracle, and the
+context the platform. -/
+theorem start_place {t : safecc.Target} {prog : Program} {pf : Platform} {ctx : Ctx Stmt}
+    {m : Mem} {p : Pointer} (h : startProgram t prog pf = .ok (ctx, m, p)) :
+    m.place = pf.place ∧ ctx.platform = pf := by
+  unfold startProgram initProgram at h
+  simp only [bind, Except.bind] at h
+  split at h
+  · cases h
+  rename_i r hr
+  split at hr
+  · cases hr
+  rename_i su hsu
+  cases hr
+  split at h
+  · cases h
+    refine ⟨?_, rfl⟩
+    refine safecc.Compiler.StackProof.startup_inv (fun m => m.place = pf.place) (fun _ => rfl)
+      (fun hm hal => ?_)
+      (fun hm hst => (safecc.Compiler.StackProof.storeBytes_place hst).trans hm)
+      (fun _ hm => hm) hsu
+    unfold Mem.alloc at hal
+    dsimp only at hal
+    split at hal
+    · cases hal; exact hm
+    · cases hal
+  · cases h
+
 /-! ## The theorem -/
 
 /-- A failure of a program in the safe profile in the checked semantics
 is running out of memory, and the call of `main` in the interpreter runs
 out of memory too. -/
 theorem checked_fault_call {t : safecc.Target} {prog : Program} {pf : Platform} {ctx : Ctx Stmt}
-    {m : Mem} {p : Pointer} (ht : t ∈ safecc.Target.all) (hc : check t prog = .ok ())
+    {m : Mem} {p : Pointer} {dev : Nat → Nat → Bool} (ht : t ∈ safecc.Target.all)
+    (hc : check t prog dev = .ok ()) (hdev : ∀ a s, dev a s = true → inDevice pf a s = true)
     (h : startProgram t prog pf = .ok (ctx, m, p)) {n : Nat} {f : Fault}
     (hr : (cChecked ctx).run n (.call mainType (.ptr p) [] [], m) = .error f) :
     f = .outOfMemory ∧ ∃ k, callFun ctx k mainType (.ptr p) [] m = .error .outOfMemory := by
@@ -733,8 +771,10 @@ theorem checked_fault_call {t : safecc.Target} {prog : Program} {pf : Platform} 
     rw [hdm]
     simp only [safecc.Target.all, List.mem_cons, List.mem_nil_iff, or_false] at ht
     rcases ht with rfl | rfl <;> decide
-  have hchk : ∀ fd ∈ prog.funs, chkFun ctx.dm ctx.tenv prog.funs G ctx.mainName fd = .ok () := by
+  have hchk : ∀ fd ∈ prog.funs,
+      chkFun ctx.dm ctx.tenv prog.funs G dev ctx.mainName fd = .ok () := by
     rw [hdm, hte, hmain]; exact hall
+  have hdev : DevOK ctx dev := fun a s hd => by rw [(start_place h).2]; exact hdev a s hd
   obtain ⟨hret, hpar⟩ : fd.ret = .int .int ∧ fd.params = [] := by
     have := hty
     simp only [Fun.type, mainType, CType.function.injEq, List.map_eq_nil_iff] at this
@@ -755,7 +795,7 @@ theorem checked_fault_call {t : safecc.Target} {prog : Program} {pf : Platform} 
       | _ => cases ht) n _ f hr
   have hm := machine_of_lts k _ _ _ _ hk
   have hstep : Machine.step ctx s' m' = .error f := hstep
-  have hsound := (soundAll hpos hptr hvars.length (globVars_noCounts hG) hchk (k + 2)).call Θ 0
+  have hsound := (soundAll hdev hpos hptr hvars.length (globVars_noCounts hG) hchk (k + 2)).call Θ 0
     prog.main fd p [] m hfind
     hlook hfm hvars (Nat.zero_le _) hlim (by rw [hpar]; rfl)
     (by intro e he; rw [List.zip_nil_right] at he; cases he)
@@ -813,34 +853,39 @@ theorem checked_fault_call {t : safecc.Target} {prog : Program} {pf : Platform} 
     · obtain ⟨n', hn'⟩ := hsim.1 v' m'' hcall
       exact (Machine.run_final_error rfl hn' hrun).elim
 
-/-- A program in the safe profile fails in the checked semantics only by
+/-- A program in the safe profile, for accesses to device registers that
+the platform `pf` has (`dev`: every access it allows, `inDevice` allows;
+`inDevice pf` itself, or none), fails in the checked semantics only by
 running out of memory (§5.2.4.1): the room for its objects, or for the
 frames of its calls. No behaviour of it is undefined, except that of an
 arithmetic operator (§6.5p5, §6.5.5p5, §6.5.5p6, §6.5.7p3, §6.5.7p4),
 where the checked semantics ends the program with the status
 `trapStatus`. -/
 theorem checked_fault {t : safecc.Target} {prog : Program} {pf : Platform} {ctx : Ctx Stmt}
-    {m : Mem} {p : Pointer} (ht : t ∈ safecc.Target.all) (hc : check t prog = .ok ())
+    {m : Mem} {p : Pointer} {dev : Nat → Nat → Bool} (ht : t ∈ safecc.Target.all)
+    (hc : check t prog dev = .ok ()) (hdev : ∀ a s, dev a s = true → inDevice pf a s = true)
     (h : startProgram t prog pf = .ok (ctx, m, p)) {n : Nat} {f : Fault}
     (hr : (cChecked ctx).run n (.call mainType (.ptr p) [] [], m) = .error f) :
     f = .outOfMemory :=
-  (checked_fault_call ht hc h hr).1
+  (checked_fault_call ht hc hdev h hr).1
 
 /-- A program in the safe profile that does not run out of memory does not
 fail in the checked semantics. -/
 theorem checked_safe {t : safecc.Target} {prog : Program} {pf : Platform} {ctx : Ctx Stmt}
-    {m : Mem} {p : Pointer} (ht : t ∈ safecc.Target.all) (hc : check t prog = .ok ())
+    {m : Mem} {p : Pointer} {dev : Nat → Nat → Bool} (ht : t ∈ safecc.Target.all)
+    (hc : check t prog dev = .ok ()) (hdev : ∀ a s, dev a s = true → inDevice pf a s = true)
     (h : startProgram t prog pf = .ok (ctx, m, p))
     (hroom : ∀ n, (cChecked ctx).run n (.call mainType (.ptr p) [] [], m) ≠ .error .outOfMemory) :
     (cChecked ctx).Safe (.call mainType (.ptr p) [] [], m) := by
   intro n f hr
-  have := checked_fault ht hc h hr
+  have := checked_fault ht hc hdev h hr
   subst this
   exact hroom n hr
 
 open safecc.Compiler in
 /-- **The safe profile, from C to the executable.** Let the check accept
-the program (`check`), and let its execution in the checked semantics not
+the program for accesses to device registers that the executable's
+platform has (`check`, `dev`, `inDevice`), and let its execution in the checked semantics not
 run out of memory (§5.2.4.1). Then the conclusion of
 `compileChecked_correct` holds with no assumption on the behaviour of the
 program: the machine running the executable of `compileChecked` does not
@@ -851,7 +896,8 @@ program does; and its traces are the prefixes of the C program's device
 events. -/
 theorem compileSafe_correct {t : safecc.Target} {prog : Program} {ly : Layout} {o : Compiled}
     {ctx : Ctx Stmt} {m : Mem} {p : Pointer} {img : Rv.Elf.Image} {s : Rv.State}
-    (ht : t ∈ safecc.Target.all) (hchk : check t prog = .ok ())
+    {dev : Nat → Nat → Bool} (ht : t ∈ safecc.Target.all) (hchk : check t prog dev = .ok ())
+    (hdev : ∀ a s, dev a s = true → inDevice o.pf a s = true)
     (hc : compileChecked t prog ly = .ok o)
     (h : startProgram t prog (Stk.stackPlatform o.pf o.top) = .ok (ctx, m, p))
     (hroom : ∀ n, (cChecked ctx).run n (.call mainType (.ptr p) [] [], m) ≠ .error .outOfMemory)
@@ -865,37 +911,21 @@ theorem compileSafe_correct {t : safecc.Target} {prog : Program} {ly : Layout} {
     (∀ tr, L.Observes s tr ↔
       ∃ tr0, (cChecked ctx).Observes (.call mainType (.ptr p) [] [], m) tr0 ∧
         tr <+: deviceEvents o.pf tr0) :=
-  compileChecked_correct ht hc h (checked_safe ht hchk h hroom) hp hs
+  compileChecked_correct ht hc h (checked_safe ht (pf := Stk.stackPlatform o.pf o.top) hchk hdev h hroom)
+    hp hs
+
+open safecc.Compiler in
+/-- The devices of the layout are those of the executable's platform: a
+check for the layout's devices (`inDevice` of `Layout.platform`, as the
+driver makes it) gives the hypothesis on `dev` of `compileSafe_correct`
+and `compileBounded_correct`. -/
+theorem compileChecked_inDevice {t : safecc.Target} {prog : Program} {ly : Layout}
+    {o : Compiled} (hc : compileChecked t prog ly = .ok o) (fr : Ident → Nat) (a s : Nat)
+    (h : inDevice (ly.platform fr) a s = true) : inDevice o.pf a s = true := by
+  obtain ⟨hd, ha, -⟩ := compileCfg_platform hc
+  simpa [inDevice, hd, ha, Layout.platform] using h
 
 /-! ## The bound on memory -/
-
-/-- Start-up gives the memory the platform's allocation oracle, and the
-context the platform. -/
-theorem start_place {t : safecc.Target} {prog : Program} {pf : Platform} {ctx : Ctx Stmt}
-    {m : Mem} {p : Pointer} (h : startProgram t prog pf = .ok (ctx, m, p)) :
-    m.place = pf.place ∧ ctx.platform = pf := by
-  unfold startProgram initProgram at h
-  simp only [bind, Except.bind] at h
-  split at h
-  · cases h
-  rename_i r hr
-  split at hr
-  · cases hr
-  rename_i su hsu
-  cases hr
-  split at h
-  · cases h
-    refine ⟨?_, rfl⟩
-    refine safecc.Compiler.StackProof.startup_inv (fun m => m.place = pf.place) (fun _ => rfl)
-      (fun hm hal => ?_)
-      (fun hm hst => (safecc.Compiler.StackProof.storeBytes_place hst).trans hm)
-      (fun _ hm => hm) hsu
-    unfold Mem.alloc at hal
-    dsimp only at hal
-    split at hal
-    · cases hal; exact hm
-    · cases hal
-  · cases h
 
 /-- What the program takes at most, from the call of `main` on: bytes of
 objects with automatic storage duration below the stack pointer, and
@@ -940,12 +970,12 @@ open safecc.Compiler in
 memory** in the checked semantics. -/
 theorem checked_room {t : safecc.Target} {prog : Program} {pf : Platform} {top : Nat}
     {ctx : Ctx Stmt} {m : Mem} {p : Pointer} (ht : t ∈ safecc.Target.all)
-    (hc : check t prog = .ok ())
+    {dev : Nat → Nat → Bool} (hc : check t prog dev = .ok ()) (hdev : ∀ a s, dev a s = true → inDevice pf a s = true)
     (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p))
     (hb : bounded t prog pf top = true) (n : Nat) :
     (cChecked ctx).run n (.call mainType (.ptr p) [] [], m) ≠ .error .outOfMemory := by
   intro hr
-  obtain ⟨-, k, hcall⟩ := checked_fault_call ht hc h hr
+  obtain ⟨-, k, hcall⟩ := checked_fault_call ht (pf := Stk.stackPlatform pf top) hc hdev h hr
   obtain ⟨tenv, G, hT, hG, hgn, hnd, -, -, -, -⟩ := check_ok hc
   have hpos' : ∀ k, 0 < t.dataModel.sizeOf k := by
     simp only [safecc.Target.all, List.mem_cons, List.mem_nil_iff, or_false] at ht
@@ -956,7 +986,7 @@ theorem checked_room {t : safecc.Target} {prog : Program} {pf : Platform} {top :
   obtain ⟨-, -, -, hlook, hfm, -, -⟩ := start_good hpos' hx hT hG hgn hnd h
   obtain ⟨hplace, hpf⟩ := start_place h
   have htab : FunTable ctx prog.funs := fun g fd hfind => by
-    obtain ⟨q, id, a, h1, h2, h3, -⟩ := hfm g fd hfind
+    obtain ⟨q, id, a, h1, h2, h3, -⟩ := hfm.1 g fd hfind
     exact ⟨q, id, h1, h2, h3⟩
   unfold bounded memBound at hb
   rw [h] at hb
@@ -978,7 +1008,8 @@ theorem checked_room {t : safecc.Target} {prog : Program} {pf : Platform} {top :
 
 open safecc.Compiler in
 /-- **The safe profile within its bound, from C to the executable.** Let
-the check accept the program (`check`), and let the program have a bound
+the check accept the program for accesses to device registers that the
+executable's platform has (`check`, `dev`, `inDevice`), and let the program have a bound
 on its memory that the layout has room for (`bounded`). Then the
 conclusion of `compileChecked_correct` holds with no assumption on the
 behaviour of the program at all: the machine running the executable of
@@ -989,7 +1020,8 @@ it runs forever exactly when the C program does; and its traces are the
 prefixes of the C program's device events. -/
 theorem compileBounded_correct {t : safecc.Target} {prog : Program} {ly : Layout} {o : Compiled}
     {ctx : Ctx Stmt} {m : Mem} {p : Pointer} {img : Rv.Elf.Image} {s : Rv.State}
-    (ht : t ∈ safecc.Target.all) (hchk : check t prog = .ok ())
+    {dev : Nat → Nat → Bool} (ht : t ∈ safecc.Target.all) (hchk : check t prog dev = .ok ())
+    (hdev : ∀ a s, dev a s = true → inDevice o.pf a s = true)
     (hc : compileChecked t prog ly = .ok o)
     (hb : bounded t prog o.pf o.top = true)
     (h : startProgram t prog (Stk.stackPlatform o.pf o.top) = .ok (ctx, m, p))
@@ -1003,6 +1035,6 @@ theorem compileBounded_correct {t : safecc.Target} {prog : Program} {ly : Layout
     (∀ tr, L.Observes s tr ↔
       ∃ tr0, (cChecked ctx).Observes (.call mainType (.ptr p) [] [], m) tr0 ∧
         tr <+: deviceEvents o.pf tr0) :=
-  compileSafe_correct ht hchk hc h (checked_room ht hchk h hb) hp hs
+  compileSafe_correct ht hchk hdev hc h (checked_room ht hchk hdev h hb) hp hs
 
 end safecc.Safe

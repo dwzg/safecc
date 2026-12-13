@@ -413,18 +413,36 @@ echo "safe    ok   $n programs in the safe profile run as in the checked semanti
 # execution environment: the output of the UART and the exit status.
 # Those of tests/Device/trap apply an arithmetic operator where it is
 # undefined: with the run-time checks, the output up to there and status
-# 134.
+# 134. A program the safe profile accepts for that platform (`--profile
+# --device`) is also run and compiled with --safe, and one with a bound on
+# its memory with --bounded; the profile rejects it without the device.
 dev=(--device 0x10000000:8:1)
 uart_out() { awk '$1 == "write" && $2 == 268435456 { printf "%c", $4 }'; }
 n=0
+ns=0
+nb=0
 for f in tests/Device/*.c tests/Device/trap/*.c; do
   name="$(basename "$f" .c)"
   modes=("" "--checked")
   case "$f" in tests/Device/trap/*) modes=("--checked") ;; esac
+  if .lake/build/bin/safecc --profile "$f" "${dev[@]}" --top 0x82000000 >"$dir/prof.out" 2>&1; then
+    modes+=("--safe")
+    ns=$((ns + 1))
+    if grep -q ": bounded:" "$dir/prof.out"; then
+      modes+=("--bounded")
+      nb=$((nb + 1))
+    fi
+    if .lake/build/bin/safecc --profile "$f" >/dev/null 2>&1; then
+      echo "device  FAIL $name: the safe profile accepts it without the device"; exit 1
+    fi
+  fi
   for mode in "${modes[@]}"; do
+    # the interpreter has no --bounded: the bound is about the executable
+    runmode="$mode"
+    if [ "$mode" = "--bounded" ]; then runmode="--safe"; fi
     for t in rv64 rv32; do
       set +e
-      .lake/build/bin/safecc --run $mode "$f" --target "$t" "${dev[@]}" --reads 0x60 --trace \
+      .lake/build/bin/safecc --run $runmode "$f" --target "$t" "${dev[@]}" --reads 0x60 --trace \
         >"$dir/dev.trace" 2>"$dir/run.err"
       want=$?
       set -e
@@ -470,13 +488,16 @@ if .lake/build/bin/safecc tests/Device/hello.c -o "$dir/dev.elf" --device 0x7ff0
     2>"$dir/run.err" || ! grep -q "overlaps the memory" "$dir/run.err"; then
   echo "device  FAIL a device region inside the memory of the executable is not rejected"; exit 1
 fi
+if [ "$ns" -lt 3 ] || [ "$nb" -lt 2 ]; then
+  echo "device  FAIL only $ns programs of tests/Device are in the safe profile, $nb bounded"; exit 1
+fi
 if command -v qemu-system-riscv64 >/dev/null 2>&1 && command -v qemu-system-riscv32 >/dev/null 2>&1; then
-  echo "device  ok   $n programs write to a UART as in the interpreter, on RV64 and RV32 under qemu-system"
+  echo "device  ok   $n programs write to a UART as in the interpreter, on RV64 and RV32 under qemu-system; $ns of them in the safe profile, $nb bounded"
 else
-  echo "device  ok   $n programs write to a UART in the interpreter (qemu-system-riscv64 and qemu-system-riscv32 not found: the executables did not run)"
+  echo "device  ok   $n programs write to a UART in the interpreter (qemu-system-riscv64 and qemu-system-riscv32 not found: the executables did not run); $ns of them in the safe profile, $nb bounded"
 fi
 
-# A function of more than 1 MiB of code, on both targets: its jumps are out# A function of more than 1 MiB of code, on both targets: its jumps are out
+# A function of more than 1 MiB of code, on both targets: its jumps are out
 # of the reach of `jal` (RISC-V Unprivileged ISA, "Unconditional Jumps":
 # ±1 MiB), so pass 10 jumps with `auipc` and `jalr`. The loop's back edge
 # and its exit cross the whole body.

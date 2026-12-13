@@ -82,7 +82,10 @@ repository has:
   `<safecc.h>`: a parameter that points to the first of `n` elements,
   whose subscripts are checked against `n`, and whose callers pass an
   array or another counted pointer with a count that is checked where
-  it is not known); without other pointers or `goto`.
+  it is not known), and the registers of the platform's devices
+  (`*(volatile T *)ADDRESS` and the members of a structure there, with
+  `--device`: the check knows each access goes to a register of a
+  device); without other pointers or `goto`.
   A program the check accepts
   fails in the checked semantics
   only by running out of memory (`safecc.Safe.checked_fault`), so the

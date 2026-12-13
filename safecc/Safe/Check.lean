@@ -109,9 +109,17 @@ values.
   object of an aggregate is read where it has been assigned; one at an
   offset the check does not know, from an aggregate that is assigned as a
   whole.
+* **Device registers** (§6.3.2.3p5, §6.7.3p7) are read and written
+  through `*(volatile T *)A`, `A` an integer constant, and the members of
+  a structure there (`devAddr`), where the platform has a device that
+  accepts the access (`dev`, which is `inDevice` of the platform), at an
+  address aligned for the type (`devAcc`). The check computes the
+  address; the program exposes no object, so the pointer reaches the
+  device and no object.
 * **Not in the profile yet:** pointers that are not parameters, pointer
-  arithmetic other than the subscript of a counted pointer, null pointers, unions, floating types, `goto`, volatile
-  objects, functions with a variable number of arguments.
+  arithmetic other than the subscript of a counted pointer, null
+  pointers, unions, floating types, `goto`, volatile objects that are not
+  device registers, functions with a variable number of arguments.
 -/
 
 namespace safecc.Safe
@@ -688,9 +696,40 @@ types, each with what `__counted_by` asks of its argument (`argNeed`). -/
 def argNeeds (dm : DataModel) (fd : FunDef) (args : List Expr) : List (CType × Option Bound) :=
   fd.params.map fun p => (p.2, argNeed dm fd args p)
 
+/-- The address of a device register that the lvalue `lv` designates:
+`*(volatile T *)A`, the object a pointer made from the integer constant
+`A` points to (§6.5.3.2p4), or a member of a structure such an lvalue
+designates (§6.5.2.3p3, `U->f` with `U` such a pointer). A pointer made
+from an integer has the provenance of an exposed object at its address
+(§6.3.2.3p5, TS 6010), and a program of the profile exposes none
+(§6.3.2.3p6), so the pointer designates no object: an access through it
+goes to a device, if the platform has one there (`inDevice`), and is
+undefined otherwise. The address is not 0, the null pointer
+(§6.3.2.3p3). -/
+def devAddr (dm : DataModel) (tenv : TypeEnv) : Expr → Option Nat
+  | .deref (.cast _ (.pointer _ _) (.intConst k A)) =>
+    if decide (dm.inRange k A) && (dm.convert .ulong A).toNat != 0 then
+      some (dm.convert .ulong A).toNat
+    else none
+  | .member lv .struct tag f =>
+    match devAddr dm tenv lv, memberOffset? tenv .struct tag f with
+    | some a, some (o, _) => some ((a + o) % 2 ^ (8 * dm.sizeofPointer))
+    | _, _ => none
+  | _ => none
+
+/-- An address in hexadecimal, for a message. -/
+def hexAddr (a : Nat) : String := "0x" ++ String.ofList (Nat.toDigits 16 a)
+
+/-- Whether an access to an integer object of kind `k` at `a` reaches a
+device register the platform has (`dev`, `inDevice`), at an address
+aligned for the kind (§6.2.8p1). -/
+def devAcc (dm : DataModel) (dev : Nat → Nat → Bool) (k : IntKind) (a : Nat) : Bool :=
+  dev a (dm.sizeOf k) && a % dm.sizeOf k == 0
+
 section
 
 variable (dm : DataModel) (tenv : TypeEnv) (funs : List FunDef) (G : Scope)
+  (dev : Nat → Nat → Bool)
 
 mutual
 
@@ -875,6 +914,27 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
         else .error s!"{g} is called with another type (C17 6.5.2.2p9)"
       | none => .error s!"{g} is not defined in the program"
     | _ => .error "calls through pointers are not in the profile"
+  -- a read of a device register (§6.7.3p7, §5.1.2.3p6); a register read
+  -- as `_Bool` may hold another value than 0 or 1 (§6.2.6.1p5)
+  | .vload k lv =>
+    match devAddr dm tenv lv with
+    | some a =>
+      if devAcc dm dev k a = true ∧ k ≠ .bool then .ok (.int k, Γ)
+      else .error s!"a volatile read at {hexAddr a} that is not of a device register of the platform, \
+        aligned for its type, or that is of a _Bool (C17 6.7.3p7)"
+    | none => .error "a volatile read that is not of a device register: a volatile object, or \
+      a register reached by another way than *(volatile T *)ADDRESS and its members"
+  -- a write of a device register: the lvalue, then the value
+  -- (§6.5.16p3)
+  | .vstore k lv rhs =>
+    match devAddr dm tenv lv with
+    | some a => do
+      let r ← chkRv Γ rhs
+      if r.1.isInt ∧ devAcc dm dev k a = true then .ok (.int k, r.2)
+      else .error s!"a volatile write at {hexAddr a} that is not of a device register of the platform, \
+        aligned for its type, or of a void expression (C17 6.7.3p7)"
+    | none => .error "a volatile write that is not of a device register: a volatile object, or \
+      a register reached by another way than *(volatile T *)ADDRESS and its members"
   | _ => .error "an expression that is not in the profile (pointers, aggregates, volatile objects)"
 
 /-- Check the arguments of a call against the parameter types, left to
@@ -1005,7 +1065,7 @@ end
 after its evaluation (§6.8.5p2). -/
 def chkCond (Γ : Scope) : Option Expr → Except String Scope
   | some c => do
-    let rc ← chkRv dm tenv funs G Γ c
+    let rc ← chkRv dm tenv funs G dev Γ c
     if rc.1.isInt then .ok rc.2 else .error "controlling expression of the wrong type"
   | none => .ok Γ
 
@@ -1014,7 +1074,7 @@ with the flow `f`, back to its controlling expression, through its third
 expression if it has one (§6.8.5.3p1). The loop was checked from `Γ`. -/
 def chkStep (Γ : Scope) : Option Expr → Flow → Except String Unit
   | some st, some Γs => do
-    let rs ← chkRv dm tenv funs G Γs st
+    let rs ← chkRv dm tenv funs G dev Γs st
     Flow.back Γ (some rs.2)
   | none, f => Flow.back Γ f
   | some _, none => .ok ()
@@ -1026,7 +1086,7 @@ how control leaves it. -/
 def chkStmt (ret : Ty) (Γ : Scope) : Stmt → Except String Out
   | .skip => .ok { norm := some Γ }
   | .expr e => do
-    let r ← chkRv dm tenv funs G Γ e
+    let r ← chkRv dm tenv funs G dev Γ e
     .ok { norm := some r.2 }
   | .seq s1 s2 => do
     let o1 ← chkStmt ret Γ s1
@@ -1036,7 +1096,7 @@ def chkStmt (ret : Ty) (Γ : Scope) : Stmt → Except String Out
       let o2 ← chkStmt ret Γ1 s2
       .ok { norm := o2.norm, brk := ← Flow.meet o1.brk o2.brk, cont := ← Flow.meet o1.cont o2.cont }
   | .ite c s1 s2 => do
-    let rc ← chkRv dm tenv funs G Γ c
+    let rc ← chkRv dm tenv funs G dev Γ c
     if rc.1.isInt then do
       let o1 ← chkStmt ret rc.2 s1
       let o2 ← chkStmt ret rc.2 s2
@@ -1044,7 +1104,7 @@ def chkStmt (ret : Ty) (Γ : Scope) : Stmt → Except String Out
             cont := ← Flow.meet o1.cont o2.cont }
     else .error "controlling expression of the wrong type"
   | .while c body => do
-    let rc ← chkRv dm tenv funs G Γ c
+    let rc ← chkRv dm tenv funs G dev Γ c
     if rc.1.isInt then do
       let ob ← chkStmt ret rc.2 body
       Flow.back Γ ob.norm
@@ -1056,17 +1116,17 @@ def chkStmt (ret : Ty) (Γ : Scope) : Stmt → Except String Out
     match ← Flow.meet ob.norm ob.cont with
     | none => .ok { norm := ob.brk }
     | some Γk => do
-      let rc ← chkRv dm tenv funs G Γk c
+      let rc ← chkRv dm tenv funs G dev Γk c
       if rc.1.isInt then do
         Flow.back Γ (some rc.2)
         .ok { norm := ← Flow.meet (some rc.2) ob.brk }
       else .error "controlling expression of the wrong type"
   | .for cond step body => do
-    let Γc ← chkCond dm tenv funs G Γ cond
+    let Γc ← chkCond dm tenv funs G dev Γ cond
     let ob ← chkStmt ret Γc body
     -- the flow into the third expression, and from it back to the second
     let f ← Flow.meet ob.norm ob.cont
-    chkStep dm tenv funs G Γ step f
+    chkStep dm tenv funs G dev Γ step f
     match cond with
     | some _ => .ok { norm := ← Flow.meet (some Γc) ob.brk }
     | none => .ok { norm := ob.brk }
@@ -1078,7 +1138,7 @@ def chkStmt (ret : Ty) (Γ : Scope) : Stmt → Except String Out
       else .error "an object of static storage duration is unassigned at a return"
     else .error "return without a value in a function that returns one (C17 6.8.6.4p1)"
   | .return (some e) => do
-    let r ← chkRv dm tenv funs G Γ e
+    let r ← chkRv dm tenv funs G dev Γ e
     if r.1 = ret ∧ ret ≠ .void then
       if Scope.globsOk G r.2 then .ok { norm := none }
       else .error "an object of static storage duration is unassigned at a return"
@@ -1107,7 +1167,7 @@ def chkStmt (ret : Ty) (Γ : Scope) : Stmt → Except String Out
   -- body if no label matches and there is no `default`; a `break` in the
   -- body ends the `switch`
   | .switch _ e body => do
-    let r ← chkRv dm tenv funs G Γ e
+    let r ← chkRv dm tenv funs G dev Γ e
     match r.1 with
     | .int k =>
       if body.caseLabels.all (fun c => decide (dm.inRange k c)) then do
@@ -1162,7 +1222,7 @@ def chkFun (main : Ident) (fd : FunDef) : Except String Unit := do
   if !countsOk fd.counts ps then
     .error s!"{fd.name}: __counted_by is for a parameter of pointer type, with a parameter of \
       an integer type the target has in a register as its count"
-  let o ← (chkStmt dm tenv funs G ret (ps ++ G) fd.body).mapError fun e => s!"{fd.name}: {e}"
+  let o ← (chkStmt dm tenv funs G dev ret (ps ++ G) fd.body).mapError fun e => s!"{fd.name}: {e}"
   if o.brk.isSome || o.cont.isSome then
     .error s!"{fd.name}: break or continue outside a loop (C17 6.8.6.2p1, 6.8.6.3p1)"
   if !chkEnd G o.norm then
@@ -1219,15 +1279,19 @@ def typeEnv (dm : DataModel) (cs : List CompositeDef) : Except String TypeEnv :=
 
 /-- Check a program for target `t`: its objects of static storage
 duration and its functions are in the profile, their names are distinct
-(§6.9p3, §6.9p5), and `main` is `int main(void)` (§5.1.2.2.1). -/
-def check (t : safecc.Target) (prog : Program) : Except String Unit := do
+(§6.9p3, §6.9p5), and `main` is `int main(void)` (§5.1.2.2.1). The
+accesses to device registers it may make are those `dev` allows: `dev a s`
+for an access of `s` bytes at `a`; by default none. For a platform the
+platform's devices (`inDevice`) are the ones to give. -/
+def check (t : safecc.Target) (prog : Program) (dev : Nat → Nat → Bool := fun _ _ => false) :
+    Except String Unit := do
   let tenv ← typeEnv t.dataModel prog.composites
   let G ← globScope t.dataModel tenv prog.globals
   if !decide (prog.globals.map (·.name)).Nodup then
     .error "two objects of static storage duration have one name"
   if !decide (prog.funs.map (·.name)).Nodup then
     .error "two functions have one name"
-  prog.funs.forM (chkFun t.dataModel tenv prog.funs G prog.main)
+  prog.funs.forM (chkFun t.dataModel tenv prog.funs G dev prog.main)
   match prog.funs.find? (fun fd => fd.name == prog.main) with
   | some fd =>
     if fd.type = mainType then .ok () else .error "main is not int main(void) (C17 5.1.2.2.1)"

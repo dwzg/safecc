@@ -42,15 +42,16 @@ def usage : String :=
   "                                                     with --bounded, it must also have\n" ++
   "                                                     a bound on its memory: no call\n" ++
   "                                                     through a pointer, no recursion)\n" ++
-  "       --device BASE:SIZE[:WIDTH]   (with --run or -o, as often as needed: the platform\n" ++
-  "                                     has a device with SIZE bytes of registers at the\n" ++
-  "                                     address BASE, which a volatile access through a\n" ++
-  "                                     pointer made from an integer reaches; with WIDTH,\n" ++
-  "                                     the device accepts accesses of WIDTH bytes at\n" ++
-  "                                     multiples of WIDTH only)\n" ++
-  "       --top ADDR   (with -o: the objects of static storage duration end at ADDR, the\n" ++
-  "                     stack lies below them, and the frames and the code above; 0x80000000\n" ++
-  "                     if not given)"
+  "       --device BASE:SIZE[:WIDTH]   (with --run, --profile or -o, as often as needed:\n" ++
+  "                                     the platform has a device with SIZE bytes of\n" ++
+  "                                     registers at the address BASE, which a volatile\n" ++
+  "                                     access through a pointer made from an integer\n" ++
+  "                                     reaches, also in the safe profile; with WIDTH, the\n" ++
+  "                                     device accepts accesses of WIDTH bytes at multiples\n" ++
+  "                                     of WIDTH only)\n" ++
+  "       --top ADDR   (with -o or --profile: the objects of static storage duration end\n" ++
+  "                     at ADDR, the stack lies below them, and the frames and the code\n" ++
+  "                     above; 0x80000000 if not given)"
 
 def printTargetInfo (t : Target) : IO Unit := do
   let dm := t.dataModel
@@ -165,7 +166,7 @@ def runFiles (t : Target) (files : List String) (lowered : Bool := false)
   match if lowered || checked then prog >>= (Front.forTarget t · checked) else prog with
   | .ok prog =>
     if safe then
-      if let .error e := Safe.check t prog then
+      if let .error e := Safe.check t prog (C.Interp.inDevice pf) then
         IO.eprintln s!"{label}not in the safe profile: {e}"
         return 1
     match if checked then Compiler.runCheckedTrace t prog (steps := 4000000000) pf
@@ -184,16 +185,19 @@ def runFiles (t : Target) (files : List String) (lowered : Bool := false)
 
 /-- Say whether the program of the files is in the safe profile
 (`Safe.check`, `--profile`), elaborated for the profile and as the
-compiler with run-time checks takes it for the target: status 0 if it is,
-1 with the reason if not. -/
-def profileFiles (t : Target) (files : List String) : IO UInt32 := do
+compiler with run-time checks takes it for the target, for a platform
+with the devices of `ly` (`--device`): status 0 if it is, 1 with the
+reason if not. Then whether it has a bound on its memory that the layout
+`ly` has room for (`--top`). -/
+def profileFiles (t : Target) (files : List String) (ly : Compiler.Layout := {}) :
+    IO UInt32 := do
   let (prog, label) ← elabFiles t files true
   match prog >>= (Front.forTarget t · true) with
   | .ok prog =>
-    match Safe.check t prog with
+    match Safe.check t prog (C.Interp.inDevice (ly.platform fun _ => 0)) with
     | .ok () =>
       IO.println s!"{label}in the safe profile"
-      match Compiler.compileChecked t prog with
+      match Compiler.compileChecked t prog ly with
       | .ok o =>
         match Safe.memBound t prog o.pf o.top with
         | .ok n =>
@@ -213,14 +217,16 @@ must also be in it (`Safe.check`), which `Safe.compileSafe_correct` is
 about. With `bounded`, it must also have a bound on its memory that the
 layout has room for (`Safe.bounded`), which `Safe.compileBounded_correct`
 is about. The executable is laid out as `ly` says, for a platform with the
-devices of `ly` (`--top`, `--device`). -/
+devices of `ly` (`--top`, `--device`); the check of the profile allows
+accesses to those devices (`inDevice`), which are the devices of the
+executable's platform (`Safe.compileChecked_inDevice`). -/
 def compileFiles (t : Target) (files : List String) (out : String) (checked : Bool := false)
     (safe : Bool := false) (bounded : Bool := false) (ly : Compiler.Layout := {}) : IO UInt32 := do
   let (prog, label) ← elabFiles t files safe
   match prog >>= (Front.forTarget t · checked) with
   | .ok prog =>
     if safe then
-      if let .error e := Safe.check t prog then
+      if let .error e := Safe.check t prog (C.Interp.inDevice (ly.platform fun _ => 0)) then
         IO.eprintln s!"{label}not in the safe profile: {e}"
         return 1
     match if checked then Compiler.compileChecked t prog ly else Compiler.compile t prog ly with
@@ -328,9 +334,12 @@ def main (args : List String) : IO UInt32 := do
     | _ => IO.eprintln usage; return 2
   | "--profile" :: rest =>
     match parseOpts rest {} with
-    | some { files := f :: fs, out := none, target := n, checked := false, safe := false,
-             bounded := false, devices := [], top := none, reads := 0, trace := false } =>
-      withTarget n (profileFiles · (f :: fs))
+    | some o =>
+      match o with
+      | { files := f :: fs, out := none, target := n, checked := false, safe := false,
+          bounded := false, reads := 0, trace := false, .. } =>
+        withTarget n (profileFiles · (f :: fs) o.layout)
+      | _ => IO.eprintln usage; return 2
     | _ => IO.eprintln usage; return 2
   | "--run-lowered" :: rest =>
     match parseOpts rest {} with

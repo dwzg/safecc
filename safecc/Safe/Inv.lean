@@ -1337,6 +1337,31 @@ theorem Hid.kill {m : Mem} (id : AllocId) (h : Hid m) : Hid (m.kill id) := by
   have := h (m.allocs[i]'(by simpa using hi)) (List.getElem_mem _)
   split <;> simpa using this
 
+theorem Hid.storeBytes {m m' : Mem} {p : Pointer} {bs : List MemByte} {al : Nat}
+    (hs : m.storeBytes p bs al = .ok m') (h : Hid m) : Hid m' := by
+  unfold Mem.storeBytes at hs
+  cases hc : m.check p bs.length al with
+  | error e => simp [hc, bind, Except.bind] at hs
+  | ok r =>
+    obtain ⟨id, off⟩ := r
+    simp only [hc, bind, Except.bind] at hs
+    cases ha : m.allocs[id]? with
+    | none => simp [ha] at hs
+    | some a =>
+      simp only [ha] at hs
+      split at hs
+      · cases hs
+      · cases hs
+        exact Hid.set ha _ h
+
+theorem Hid.readOnly {m : Mem} (id : AllocId) (h : Hid m) :
+    Hid { m with allocs := m.allocs.modify id fun a => { a with readOnly := true } } := by
+  intro x hx
+  obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hx
+  rw [List.getElem_modify]
+  have := h (m.allocs[i]'(by simpa using hi)) (List.getElem_mem _)
+  split <;> simpa using this
+
 /-- From `m` to `m'`: no allocation went away, the end of the address
 range is where it was (`Mem.limit`), every allocation before `n` keeps
 what it held as an object of its type (`Pres`), the allocations that
@@ -2113,11 +2138,13 @@ variable (ctx : Ctx Stmt) (funs : List FunDef)
 
 /-- The functions of the program are where the context says: the name of
 each designates an allocation that is the function's (§6.3.2.1p4,
-§6.5.2.2p1). -/
+§6.5.2.2p1). And no allocation is exposed (`Hid`): the profile converts
+no pointer to an integer (§6.3.2.3p6). -/
 def FunMem (m : Mem) : Prop :=
-  ∀ g fd, funs.find? (fun fd => fd.name == g) = some fd →
+  (∀ g fd, funs.find? (fun fd => fd.name == g) = some fd →
     ∃ p id a, ctx.funPtrs.lookup g = some p ∧ p.prov = .alloc id ∧
-      ctx.funcs.lookup id = some fd ∧ m.allocs[id]? = some a ∧ a.base = p.addr ∧ a.kind ≠ .object
+      ctx.funcs.lookup id = some fd ∧ m.allocs[id]? = some a ∧ a.base = p.addr ∧ a.kind ≠ .object) ∧
+    Hid m
 
 variable {ctx funs}
 variable {Θ : Typing} {n : Nat}
@@ -2125,8 +2152,8 @@ variable {Θ : Typing} {n : Nat}
 /-- Functions are not objects, so no computation on objects moves them. -/
 theorem FunMem.frame {m m' : Mem} (h : FunMem ctx funs m)
     (hf : Frame ctx.dm ctx.tenv Θ n m m') : FunMem ctx funs m' := by
-  intro g fd hg
-  obtain ⟨p, id, a, h1, h2, h3, h4, h5, h6⟩ := h g fd hg
+  refine ⟨fun g fd hg => ?_, hf.hid h.2⟩
+  obtain ⟨p, id, a, h1, h2, h3, h4, h5, h6⟩ := h.1 g fd hg
   exact ⟨p, id, a, h1, h2, h3, hf.fn id a h4 h6, h5, h6⟩
 
 /-- The scope holds of the environment, whose outermost objects are those
@@ -2146,6 +2173,14 @@ theorem Good.frame {m m' : Mem} {Γ Δ : Scope} {env : Env} (h : Good ctx funs �
     (hf : Frame ctx.dm ctx.tenv Θ n m m')
     (hv : Vars ctx.dm ctx.tenv Θ n m' Δ (env ++ ctx.globals)) : Good ctx funs Θ n m' Δ env :=
   ⟨hv, h.2.frame hf, by rw [hf.3]; exact h.3, h.own, Nat.le_trans h.bound hf.1⟩
+
+/-- The same memory with another trace of device accesses
+(§5.1.2.3p6). -/
+theorem Good.events {m : Mem} {Γ : Scope} {env : Env}
+    (hg : Good ctx funs Θ n m Γ env) (evs : List Event) :
+    Good ctx funs Θ n { m with events := evs } Γ env :=
+  hg.frame (Frame.events Θ n m evs)
+    (hg.1.pres (fun _ _ _ _ _ h => h) (fun _ _ _ => rfl) (Frame.events Θ n m evs).2)
 
 theorem Good.weaken {m : Mem} {Γ Δ : Scope} {env : Env} (h : Good ctx funs Θ n m Δ env)
     (hl : Le Γ Δ) : Good ctx funs Θ n m Γ env :=
