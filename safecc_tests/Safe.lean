@@ -149,8 +149,9 @@ def outBody (b frag : String) (pre : String := "") : Bool := out (ElabTests.main
 #guard ((prof "int a[3]; int main(void) { return a[3]; }" (guard := false)).splitOn "may be outside the array").length > 1
 #guard ((prof "int a[3]; int main(void) { return a[-1]; }" (guard := false)).splitOn "is not checked").length > 1
 #guard prof "int a[3]; int main(void) { return a[3]; }" = "in"
--- on RV32 an index of 64 bits is checked in 64 bits, a pair of words
-#guard out "int a[3]; int main(void) { long long i = 1; return a[i]; }" "is not in the profile" Target.rv32
+-- on RV32 an index of 64 bits is checked in 64 bits, a pair of words,
+-- which the check of the profile does not take for a checked index
+#guard out "int a[3]; int main(void) { long long i = 1; return a[i]; }" "an index of a that is not checked" Target.rv32
 #guard out "int a[3]; int main(void) { int *p = a; return 0; }" "not in the profile"
 #guard prof "int a[3]; int main(void) { return (int)sizeof a + a[0]; }" = "in"
 #guard prof "int m[2][2]; int main(void) { return m[1][1]; }" = "in"
@@ -208,7 +209,7 @@ def frozen (src : String) : String :=
 #guard ((shrunk "int a[4]; int main(void) { a[3]++; return 0; }" 3).splitOn "may be outside the array").length > 1
 #guard out "int x; int *p = &x; int main(void) { return 0; }" "object p of type"
 #guard out "int g; int main(void) { int x; g = x; return 0; }" "x may be read before"
-#guard out "long long g = 5; int main(void) { return (int)g; }" "is not in the profile" Target.rv32
+#guard prof "long long g = 5; int main(void) { return (int)g; }" Target.rv32 = "in"
 -- arrays of automatic storage duration (C17 6.2.4p6): an element is read
 -- once it has been assigned, by an initialiser (6.7.9p19, p21) or by an
 -- assignment to it that the check knows; an element whose index is not a
@@ -303,13 +304,37 @@ def frozen (src : String) : String :=
 #guard out "static int f(int *p) { int *q = p; return *q; } int main(void) { int x = 1; return f(&x); }" "object q of type int * is not in the profile"
 #guard out "static int *f(int *p) { return p; } int main(void) { int x = 1; return *f(&x); }" "the return type int * is not in the profile"
 #guard out "static int f(int *p) { return p == 0; } int main(void) { int x = 1; return f(&x); }" "not in the profile"
-#guard out "static int f(int *p, int *q) { p = q; return *p; } int main(void) { int x = 1; return f(&x, &x); }" "only integer objects are assigned"
+#guard out "static int f(int *p, int *q) { p = q; return *p; } int main(void) { int x = 1; return f(&x, &x); }" "only integer objects and structures are assigned"
 #guard out "static int f(int **p) { return 1; } int main(void) { return f(0); }" "object p of type int * * is not in the profile"
 #guard out "static int f(volatile int *p) { return *p; } int main(void) { int x = 1; return f(&x); }" "is not in the profile"
 #guard out "int a[3]; static int first(int *p) { return *p; } int main(void) { return first(a); }" "an argument for a pointer that is not in the profile"
--- not in the profile yet: a structure as a value (C17 6.5.16.1p1), unions,
--- members that are pointers, pointers to structures that are not parameters
-#guard outBody "struct s { int a; int b[3]; } v = {1, {2, 3, 4}}; struct s w; w = v; return w.a;" "only integer objects are assigned"
+-- structures as values: assigned as a whole (C17 6.5.16.1p1, p2), passed
+-- (6.5.2.2p4), returned (6.8.6.4p3); a member of the value of a call
+-- (6.5.2.3p3)
+#guard body "struct s { int a; int b[3]; } v = {1, {2, 3, 4}}; struct s w; w = v; return w.a;" = "in"
+#guard body "struct s { int a; int b[3]; } v = {1, {2, 3, 4}}; struct s w; w = v; return w.a;" (t := Target.rv32) = "in"
+#guard body "struct s { int a; int b[3]; } v = {1, {2, 3, 4}}, w, x; x = w = v; return x.b[2];" = "in"
+#guard body "struct p { int x, y; }; struct q { struct p a; struct p t[2]; } v; struct p k = {1, 2}; v.a = k; v.t[0] = v.a; v.t[1] = k; struct q w = v; return w.t[1].y;" = "in"
+#guard body "struct p { int x, y; }; struct p t[3] = {{1, 2}}; int i = 2; t[i] = t[i - 2]; return t[2].y;" = "in"
+#guard prof "struct p { int x, y; }; static struct p mk(int x, int y) { struct p r; r.x = x; r.y = y; return r; } static int sum(struct p v) { v.x += 1; return v.x + v.y; } int main(void) { struct p a = mk(1, 2); return sum(a) + sum(mk(3, 4)) + mk(5, 6).y; }" = "in"
+#guard prof "struct p { int x, y; }; static struct p mk(int x, int y) { struct p r; r.x = x; r.y = y; return r; } static int sum(struct p v) { v.x += 1; return v.x + v.y; } int main(void) { struct p a = mk(1, 2); return sum(a) + sum(mk(3, 4)) + mk(5, 6).y; }" Target.rv32 = "in"
+#guard prof "struct p { int x, y; }; static struct p g; static void set(struct p *q, struct p v) { *q = v; } static struct p get(const struct p *q) { return *q; } int main(void) { struct p a = {1, 2}; set(&g, a); a = get(&g); return a.y; }" = "in"
+#guard prof "struct p { int x, y; }; static struct p f(int k) { struct p r; if (k) { r.x = 1; r.y = 2; } else { r.y = 3; r.x = 4; } return r; } int main(void) { int k = 1; struct p a = k ? f(0) : f(1); return a.x; }" = "in"
+-- the value of a structure that is not assigned on every path, or not as
+-- a whole (C17 6.3.2.1p2)
+#guard outBody "struct p { int x, y; } a, b; a.x = 1; b = a; return b.x;" "a structure of a may be read before it is assigned"
+#guard out "struct p { int x, y; }; static struct p f(int k) { struct p r; if (k) { r.x = 1; r.y = 2; } return r; } int main(void) { return f(1).x; }" "a structure of r may be read before it is assigned"
+#guard out "struct p { int x, y; }; static int sum(struct p v) { return v.x + v.y; } int main(void) { struct p a; a.y = 1; return sum(a); }" "a structure of a may be read before it is assigned"
+#guard outBody "struct p { int x, y; }; struct q { struct p a; struct p b; } v; struct p k = {1, 2}; v.a = k; struct q w = v; return w.a.x;" "a structure of v may be read before it is assigned"
+#guard body "struct p { int x, y; }; struct q { struct p a; struct p b; } v; struct p k = {1, 2}; v.a = k; k = v.a; return k.x;" = "in"
+-- the object a pointer to a const type points to is not assigned as a whole
+#guard out "struct p { int x, y; }; static void set(const struct p *q, struct p v) { *(struct p *)q = v; } int main(void) { struct p a = {1, 2}; set(&a, a); return a.y; }" "not in the profile"
+-- a structure of another type
+#guard out "struct p { int x, y; }; struct r { int x, y; }; static int f(struct p v) { return v.x; } int main(void) { struct r a = {1, 2}; return f(*(struct p *)&a); }" "not in the profile"
+-- not in the profile yet: unions, members that are pointers, pointers to
+-- structures that are not parameters
+#guard out "union u { int a; unsigned b; }; static union u f(union u v) { return v; } int main(void) { union u v; v.a = 1; return f(v).a; }" "is not in the profile"
+#guard out "struct s { int a; int *p; }; static int f(struct s v) { return v.a; } int main(void) { struct s v; v.a = 1; v.p = &v.a; return f(v); }" "is not in the profile"
 #guard outBody "union u { int a; unsigned b; } v; v.a = 1; return v.a;" "object v of type union u is not in the profile"
 #guard outBody "struct s { int a; int *p; } v; v.a = 1; return v.a;" "object v of type struct s is not in the profile"
 #guard outBody "struct s { int a; int b[3]; } v = {1, {2, 3, 4}}; return (&v)->a;" "an lvalue that is not in the profile"
@@ -322,7 +347,10 @@ def frozen (src : String) : String :=
 #guard outBody "int x = 0; l: x++; if (x < 3) goto l; return x;" "not in the profile (goto)"
 #guard outBody "volatile int x = 1; return x;" "is not in the profile"
 #guard out "static int f(int *p) { return 0; } int main(void) { return f(0); }" "is not in the profile"
--- on RV32 a 64-bit integer is a pair of words (`Front.Wide`)
-#guard out "int main(void) { long long x = 1; return (int)x; }" "is not in the profile" Target.rv32
+-- on RV32 a 64-bit integer is a pair of words (`Front.Wide`): a structure
+-- that the functions on it take and return as values
+#guard prof "int main(void) { long long x = 1; return (int)x; }" Target.rv32 = "in"
+#guard prof "static long long g = -5; static unsigned long long f(unsigned long long a, long long b) { a += (unsigned long long)b; a *= 3; a <<= 5; return a / 7 + a % 9; } int main(void) { long long x = 100000; x = x * x - g; g += x / 3; x++; --g; return (int)(f(1, x) >> 3) + (x < g) + (x == g); }" Target.rv32 = "in"
+#guard prof "static long long t[3] = {1, 2, 3}; int main(void) { int i = 1; t[i] += t[i - 1]; t[2]++; return (int)(t[1] + t[2]); }" Target.rv32 = "in"
 
 end SafeTests

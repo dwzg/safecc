@@ -1,10 +1,11 @@
 # The safe profile
 
-Status: stages 1 to 8 done (2026-12-13): programs of integer objects,
+Status: stages 1 to 9 done (2026-12-13): programs of integer objects,
 automatic and of static storage duration, `const` or not, with `switch`,
 arrays and structures of integers, nested in each other, of either
-storage duration, with checked indices, and parameters that point to
-such objects.
+storage duration, with checked indices, parameters that point to
+such objects, and structures as values. With the last, 64-bit integers
+are in the profile on RV32.
 The check, its
 theorem against the checked semantics of C, the corollary for the
 compiler with run-time checks, and the driver (`safecc --safe`, `safecc
@@ -39,13 +40,14 @@ frames of calls (`Platform.frameRoom`). It stays a hypothesis for now:
 a program in the profile may recurse without bound. The last of the
 later stages below is about it.
 
-## Stages 1 to 8: programs of integer objects, arrays, structures and pointer parameters
+## Stages 1 to 9: programs of integer objects, arrays, structures, pointer parameters and structure values
 
 - **In the profile.**
   - Functions with parameters and a return type that are integer types
     (every kind, `_Bool` included) or, for the return type, `void`;
     calls of them by name, recursion included. Since stage 8 a parameter
-    may also be a pointer to an object (below).
+    may also be a pointer to an object, and since stage 9 a parameter
+    and the return type may be a structure (below).
   - Objects of automatic storage duration of integer types.
   - Objects of static storage duration of integer types (stage 2):
     file-scope objects and `static` objects of functions, without an
@@ -88,6 +90,17 @@ later stages below is about it.
     that is assigned as a whole and that lives longer than the call, so
     the function reads and assigns through it without a check at run
     time. Two parameters may point to one object.
+  - Structures as values (stage 9): a structure of the profile is
+    assigned as a whole, `a = b`, `t[i] = a`, `*p = a`, `q->m = f(x)`
+    (§6.5.16.1p1, p2); it is passed to a function, whose parameter is an
+    object of its own (§6.5.2.2p4, §6.9.1p10), and returned
+    (§6.8.6.4p3); a conditional expression and a comma expression may
+    have such a value; and `f(x).m` is a member of the value of a call
+    (§6.5.2.3p3). The value of a structure is read where every integer
+    object of it is assigned (§6.3.2.1p2): after an assignment to it as
+    a whole, or after assignments to each of them on every path. What
+    the padding holds does not matter (§6.2.6.1p6).
+  - 64-bit integers on RV32, with that (below).
   - Every arithmetic, bitwise, relational, equality and logical operator,
     the conditional operator and the comma operator; integer
     conversions; simple and compound assignment, increment and
@@ -104,13 +117,12 @@ later stages below is about it.
   compared, converted to another type or to an integer, null pointers,
   pointer arithmetic and subscripts of pointers, pointers to pointers
   (an array is not converted to a pointer except in a subscript of it);
-  structures as values (assigned, passed
-  or returned as a whole, §6.5.16.1p1), unions, floating types, `volatile`
-  objects, `goto`, labels of a `switch` inside a loop or a selection
-  statement of its body, calls through pointers, variadic functions. On
-  RV32, 64-bit integers, as objects and as indices: there the front end
-  makes them pairs of words before the compiler sees them
-  (`Front.Wide`), and the check is on the program the compiler takes.
+  unions, structures with members that are pointers, floating types,
+  `volatile` objects, `goto`, labels of a `switch` inside a loop or a
+  selection statement of its body, calls through pointers, variadic
+  functions. On RV32, a 64-bit integer as an index, and a compound
+  assignment, an increment or a decrement of a 64-bit integer that is
+  named by an expression with a call or an assignment in it (below).
 - **What the check excludes**, besides the constructs above:
   - reading an object before it is assigned (§6.3.2.1p2, §6.7.9p10):
     a flow analysis on the scopes, which records for each variable in
@@ -170,6 +182,38 @@ later stages below is about it.
   relies on it. Two pointer parameters may point to one object whether
   they are `restrict`-qualified or not, and the program behaves as the
   one without the qualifier.
+
+## 64-bit integers on RV32
+
+On RV32 the front end makes a 64-bit integer a pair of words before the
+compiler sees it (`Front.Wide`): a structure of two `unsigned`, and each
+operation on it a call of a function that takes and returns such
+structures. The check is on the program the compiler takes, so these
+programs came into the profile with structures as values, and the
+theorem is about them as it is about any program: the functions on pairs
+of words are C functions of the program, checked like the others.
+
+Three things in `Front.Wide` are as they are for the profile:
+
+- The functions for division pass the address of the object the
+  remainder goes to; they assign it first, since the profile passes the
+  addresses of assigned objects only.
+- A compound assignment, an increment or a decrement evaluates its left
+  operand once (§6.5.16.2p3). For 64 bits the front end kept a pointer to
+  the object in a temporary, which the profile does not have. Where
+  evaluating the left operand changes nothing (names, members, elements
+  with indices free of calls and assignments, objects pointers point
+  to), it is now evaluated twice instead, both times before the right
+  operand; the pointer remains for the other left operands, and those
+  are outside the profile.
+- The operations that are undefined for some operands (§6.5p5, §6.5.5p5,
+  §6.5.7p3) call a function that divides by zero where they are, as
+  before: the checked semantics ends the program there.
+
+An index of a 64-bit type is checked in 64 bits, by calls, which the
+check of the profile does not take for a checked index: such a subscript
+is outside the profile on RV32. An index of type `int` or `long` is the
+usual case.
 
 ## Checked indices (stage 4)
 
@@ -241,6 +285,10 @@ Three results are joined (`safecc.Safe.Thm`).
      the function's own objects and whose integer objects are all
      assigned (`Pointee`); writable unless the parameter points to a
      `const` type;
+   - a value of a structure type is the bytes of an object of the type,
+     with the representation of an integer where each integer object of
+     the type lies (`AggVal`, `HasTy`); a parameter of structure type
+     takes such a value (`ValOK`);
    - the functions are where the context says (`FunMem`);
    - every allocation has a type, the one it was allocated for (a ghost
      `Typing`; an object of the profile is only ever accessed with that
@@ -289,6 +337,15 @@ Three results are joined (`safecc.Safe.Thm`).
    (`argOK_valOK`). The callee's own objects start after every
    allocation of the caller, so no pointer of the profile points to an
    object whose lifetime ends before the pointer's does (§6.2.4p2).
+
+   A structure is read as a whole from a subobject every integer object
+   of which is assigned, which gives a value of its type
+   (`loadVal_agg`). A store of such a value to a subobject
+   (`storeVal_agg`) assigns the integer objects of the subobject and
+   leaves the others as they were: an integer object of the object is
+   one of the subobject or does not overlap it (`Sub.leaf_cases`). The
+   scope then has every integer object of the subobject assigned
+   (`Scope.fill`, `Vars.find_objs`), where the check knows the offset.
 2. **The interpreter and the C machine agree**
    (`safecc.C.Machine.simAll`, from the semantics).
 3. **The C machine applies an arithmetic operator where it is undefined
@@ -336,7 +393,7 @@ in the profile, compiled with `--safe` and run; programs outside it).
    for each label that every `goto` to it keeps, as a loop keeps the
    scope of its condition.
 2. **More arrays.** A loop that assigns every element.
-3. **Structures as values** (assignment, parameters, results), unions.
+3. **Unions.**
 4. **More pointers.** Objects of pointer type that are not parameters
    and pointers that are returned, where the check can follow the
    lifetime of what they point to; null pointers with a check at the

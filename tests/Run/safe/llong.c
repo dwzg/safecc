@@ -1,5 +1,6 @@
-/* 64-bit integers: in the profile for RV64. For RV32 they are pairs of
-   words (Front.Wide), which the profile does not have. */
+/* 64-bit integers. For RV32 they are pairs of words, structures that the
+   functions of Front.Wide take and return as values (C17 6.5.2.2p4,
+   6.8.6.4p3). */
 static long long mix(long long a, unsigned long long b) { return a * 3 + (long long)(b >> 33); }
 int main(void) {
   unsigned long long w = 1;

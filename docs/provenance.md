@@ -731,7 +731,7 @@ left shift would lose; they were compared with gcc's overflow built-ins
 as a test, and no code was taken from gcc or its libraries.
 - **Added:** 2026-12-13.
 
-## The safe profile, stages 1 to 8 (`safecc/Safe/`, `Front.Elab.guardIndex`)
+## The safe profile, stages 1 to 9 (`safecc/Safe/`, `Front.Elab.guardIndex`)
 - **Sources:**
   - C17 §5.1.2 (start-up), §5.1.2.2.1 and §5.1.2.2.3 (`main`), §5.2.4.1
     (limits), §6.2.1p4 (scopes), §6.2.4p3 (static storage duration),
@@ -794,7 +794,23 @@ as a test, and no code was taken from gcc or its libraries.
   paper and no other compiler or verifier was consulted for it.
   Ownership and borrowing disciplines for pointers (Rust, Cyclone,
   Checked C) are known in general terms; none of their descriptions was
-  read for this.
+  read for this. Stage 9 (structures as values) was designed from
+  §6.2.6.1 (representations of types; p6 for padding), §6.3.2.1p2
+  (lvalue conversion), §6.5.2.2p4 (arguments), §6.5.2.3p3 (a member of
+  a value), §6.5.16.1p1 and p2 (simple assignment), §6.5.17p2 (the
+  comma operator), §6.8.6.4p3 (`return`) and §6.9.1p10 (parameters),
+  and from the semantics of this project, in which the value of a
+  structure is its bytes: the proof shows that the bytes read from a
+  structure whose integer objects are assigned hold integers there, and
+  that a store of them assigns the integer objects of the structure
+  stored to and no other (an integer object of an object is one of a
+  given subobject or does not overlap it, from §6.5.2.1p2 and
+  §6.7.2.1p15). No paper and no other compiler or verifier was
+  consulted. The changes to the lowering of 64-bit integers on RV32
+  that bring its programs into the profile (`Front.Wide`: the left
+  operand of a compound assignment evaluated twice where that changes
+  nothing, §6.5.16.2p3; the object for a remainder assigned before its
+  address is passed) are this project's own.
 - **Added:** 2026-12-13.
 
 ## The Sail bridge (`bridge/`, `scripts/sail-model.sh`, `scripts/sail-generate.sh`)

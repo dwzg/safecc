@@ -16,6 +16,10 @@ return type and leaves every object there was an object of its type, with
 what was assigned still assigned. An argument for a parameter of pointer
 type evaluates to a pointer to an object of the caller (`sound_ptr`,
 `PtrOK`), which is assigned where the function is called (`argOK_valOK`).
+A value of a structure type is the bytes of an object of the type with an
+integer in every integer object (`HasTy`, `AggVal`): what a read of an
+assigned structure gives, and what a store, a parameter and a `return`
+take.
 -/
 
 namespace safecc.Safe
@@ -32,27 +36,36 @@ theorem exc_bind {ε α β : Type} {x : Except ε α} {f : α → Except ε β} 
 
 /-! ## Values and types -/
 
-/-- The value `v` has the type `τ` of the profile. -/
-def HasTy : Ty → Value → Prop
+/-- The value `v` has the type `τ` of the profile: an integer of the
+kind, or the bytes of a value of the structure type (`AggVal`). -/
+def HasTy (ctx : Ctx Stmt) : Ty → Value → Prop
   | .int k, v => ∃ x, v = .int k x
   | .void, _ => True
+  | .agg T, v => ∃ bs, v = .agg bs ∧ AggVal ctx.dm ctx.tenv T bs
 
-theorem HasTy.mk_int (k : IntKind) (x : Int) : HasTy (.int k) (.int k x) :=
+theorem HasTy.mk_int {ctx : Ctx Stmt} (k : IntKind) (x : Int) : HasTy ctx (.int k) (.int k x) :=
   show ∃ y, Value.int k x = .int k y from ⟨x, rfl⟩
 
-theorem HasTy.elim_int {k : IntKind} {v : Value} (h : HasTy (.int k) v) : ∃ x, v = .int k x := h
+theorem HasTy.elim_int {ctx : Ctx Stmt} {k : IntKind} {v : Value} (h : HasTy ctx (.int k) v) :
+    ∃ x, v = .int k x := h
 
-theorem HasTy.int {τ : Ty} {v : Value} (h : HasTy τ v) (hi : τ.isInt = true) :
-    ∃ k x, v = .int k x := by
+theorem HasTy.int {ctx : Ctx Stmt} {τ : Ty} {v : Value} (h : HasTy ctx τ v)
+    (hi : τ.isInt = true) : ∃ k x, v = .int k x := by
   cases τ with
   | int k => exact ⟨k, h⟩
   | void => cases hi
+  | agg T => cases hi
 
 theorem ofCType_cases {t : CType} {τ : Ty} (h : Ty.ofCType t = some τ) :
-    (∃ k, t = .int k ∧ τ = .int k) ∨ (t = .void ∧ τ = .void) := by
+    (∃ k, t = .int k ∧ τ = .int k) ∨ (t = .void ∧ τ = .void) ∨
+      ∃ tag, t = .composite .struct tag ∧ τ = .agg (.composite .struct tag) := by
   cases t with
   | int k => cases h; exact .inl ⟨k, rfl, rfl⟩
-  | void => cases h; exact .inr ⟨rfl, rfl⟩
+  | void => cases h; exact .inr (.inl ⟨rfl, rfl⟩)
+  | composite ck tag =>
+    cases ck with
+    | struct => cases h; exact .inr (.inr ⟨tag, rfl, rfl⟩)
+    | union => simp [Ty.ofCType] at h
   | _ => simp [Ty.ofCType] at h
 
 /-- What the check of a function establishes (§6.9.1). -/
@@ -110,7 +123,7 @@ the check returned holds, and what the function did not allocate itself
 is as it was (`Frame`). -/
 abbrev RvPost (Θ : Typing) (n : Nat) (env : Env) (m : Mem) (τ : Ty) (Γ' : Scope) (v : Value)
     (m' : Mem) : Prop :=
-  HasTy τ v ∧ Good ctx funs Θ n m' Γ' env ∧ Frame ctx.dm ctx.tenv Θ n m m'
+  HasTy ctx τ v ∧ Good ctx funs Θ n m' Γ' env ∧ Frame ctx.dm ctx.tenv Θ n m m'
 
 /-- A statement left by a way the check foresaw: completing, by `break`
 or by `continue` with that way's scope, or by a `return` of the function's
@@ -122,7 +135,7 @@ def OutOK (Θ : Typing) (n : Nat) (ret : Ty) (o : Out) (env : Env) (out : Outcom
   | .brk => ∃ Δ, o.brk = some Δ ∧ Good ctx funs Θ n m Δ env
   | .cont => ∃ Δ, o.cont = some Δ ∧ Good ctx funs Θ n m Δ env
   | .ret none => ret = .void
-  | .ret (some v) => ret ≠ .void ∧ HasTy ret v
+  | .ret (some v) => ret ≠ .void ∧ HasTy ctx ret v
   | .goto _ => False
 
 abbrev StmtPost (Θ : Typing) (n : Nat) (env : Env) (m : Mem) (ret : Ty) (o : Out)
@@ -148,8 +161,8 @@ theorem OutOK.ret_none {ret : Ty} {o : Out} {env : Env} {m : Mem} (h : ret = .vo
     OutOK ctx funs Θ N ret o env (.ret none) m := h
 
 theorem OutOK.ret_some {ret : Ty} {o : Out} {env : Env} {m : Mem} {v : Value} (h : ret ≠ .void)
-    (hv : HasTy ret v) : OutOK ctx funs Θ N ret o env (.ret (some v)) m :=
-  show ret ≠ .void ∧ HasTy ret v from ⟨h, hv⟩
+    (hv : HasTy ctx ret v) : OutOK ctx funs Θ N ret o env (.ret (some v)) m :=
+  show ret ≠ .void ∧ HasTy ctx ret v from ⟨h, hv⟩
 
 /-- A `return` is the same outcome in every memory and scope. -/
 theorem OutOK.ret_mem {Θ' : Typing} {n' : Nat} {ret : Ty} {o o' : Out} {env env' : Env}
@@ -197,6 +210,8 @@ def PtrOK (Θ : Typing) (n : Nat) (env : Env) (m : Mem) (roots : Roots) (q : Qua
 /-- The value of an argument for a parameter of type `t` (§6.5.2.2p4). -/
 def ArgOK (Θ : Typing) (n : Nat) (env : Env) (m : Mem) (roots : Roots) : CType → Value → Prop
   | .pointer q U, v => ∃ qv, v = .ptr qv ∧ PtrOK ctx Θ n env m roots q U qv
+  | .composite .struct tag, v =>
+    ∃ bs, v = .agg bs ∧ AggVal ctx.dm ctx.tenv (.composite .struct tag) bs
   | _, v => ∃ k y, v = Value.int k y
 
 variable {ctx}
@@ -215,6 +230,7 @@ theorem ArgOK.frame {env : Env} {m m' : Mem} {roots roots' : Roots} {t : CType} 
   split at h
   · obtain ⟨qv, rfl, hp⟩ := h
     exact ⟨qv, rfl, hp.frame hf hr⟩
+  · exact h
   · exact h
 
 variable (ctx funs G)
@@ -238,7 +254,7 @@ structure SoundAll (fuel : Nat) : Prop where
     m.limit ≤ 2 ^ (8 * ctx.dm.sizeofPointer) → args.length = fd.params.length →
     (∀ e ∈ fd.params.zip args, ValOK ctx.dm ctx.tenv Θ m.allocs.length m e.1.2 e.2) →
     ∀ τ, Ty.ofCType fd.ret = some τ →
-    OkM (callFun ctx fuel fd.type (.ptr p) args m) (fun v m' => HasTy τ v ∧
+    OkM (callFun ctx fuel fd.type (.ptr p) args m) (fun v m' => HasTy ctx τ v ∧
       Frame ctx.dm ctx.tenv Θ m.allocs.length m m')
   stmt : ∀ (Θ : Typing) (n : Nat) env s m Γ ret o, Good ctx funs Θ n m Γ env →
     chkStmt ctx.dm ctx.tenv funs G ret Γ s = .ok o →
@@ -442,6 +458,30 @@ theorem sound_lv (hptr : 0 < ctx.dm.sizeofPointer) : ∀ (fuel : Nat),
           · cases hc
         · cases hc
         · cases hc
+      · -- an lvalue after an expression that is evaluated first (§6.5.17p2)
+        rename_i e lv'
+        obtain ⟨⟨τe, Γe⟩, hre, hc⟩ := exc_bind hc
+        dsimp only at hc
+        cases F with
+        | zero => exact OkM.bind (P := fun _ _ => False) OkM.fuel fun _ _ h => h.elim
+        | succ F1 =>
+          show OkM ((evalRv ctx env (F1 + 1) (.comma e (.addrOf lv')) >>= fun v =>
+            act (asPtr v)) m) _
+          refine OkM.bind (P := fun v m2 => ∃ q, v = .ptr q ∧
+            LvPost ctx funs Θ N env m pl Γ1 q m2) ?_ ?_
+          · show OkM ((evalRv ctx env F1 e >>= fun _ => evalRv ctx env F1 (.addrOf lv')) m) _
+            refine OkM.bind ((ihs F1 (by omega)).rv _ _ _ _ _ _ _ _ hg hre) ?_
+            rintro _ m1 ⟨-, hg1, hf1⟩
+            cases F1 with
+            | zero => exact OkM.fuel
+            | succ F2 =>
+              show OkM ((evalLv ctx env F2 lv' >>= fun q => pure (Value.ptr q)) m1) _
+              refine OkM.bind (IH F2 (by omega) (fun f hf => ihs f (by omega)) lv' env m1 Γe Γ1
+                pl hg1 hc) ?_
+              rintro q m2 ⟨hg2, hf2, h⟩
+              exact OkM.pure ⟨q, rfl, hg2, hf1.trans hf2, h⟩
+          · rintro v m2 ⟨q, rfl, h⟩
+            exact OkM.act (OkA.of_eq (a := q) (m' := m2) rfl h)
       · cases hc
 
 /-- The arguments where the function is called (§6.5.2.2p4): an object
@@ -474,6 +514,7 @@ theorem argOK_valOK {env : Env} {m : Mem} {Γ : Scope} {roots : Roots} {t : CTyp
         exact (hh.mono fun j _ _ _ => Var.ini_init hinit j).mono_ro fun e =>
           hro.resolve_left (by rw [e]; exact Bool.false_ne_true)
       · cases hx
+  | composite ck tag => cases ck <;> exact h
   | _ => exact h
 
 /-- An argument for a parameter of pointer type (`chkPtr`): the address of
@@ -629,6 +670,31 @@ theorem sound_rv (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPo
             obtain ⟨y, hy⟩ := loadVal_leaf hh (hs0.trans hs).leaf_int (hB o hb)
             rw [← Nat.add_assoc] at hy
             exact OkM.act (OkA.of_eq hy ⟨.mk_int _ y, hg1, hf1⟩)
+          · cases hc
+        · cases hc
+      · cases hc
+    · -- the value of a structure (§6.3.2.1p2)
+      rename_i tag lv
+      obtain ⟨⟨pl, Γ1⟩, hr, hc⟩ := exc_bind hc
+      dsimp only at hc
+      split at hc
+      · rename_i w hw
+        split at hc
+        · rename_i hcond
+          obtain ⟨hsub, hwa⟩ := hcond
+          split at hc
+          · rename_i hrd
+            cases hc
+            refine OkM.bind (sound_lv hptr fuel ihs _ _ _ _ _ _ hg hr) ?_
+            rintro q m1 ⟨hg1, hf1, q0, o, w', hw', -, hroot, hs, rfl, hoff⟩
+            rw [hw] at hw'
+            cases hw'
+            rw [hsub] at hs hrd
+            obtain ⟨id, base, o0, B, rfl, hs0, hh, hB, -⟩ := hg1.1.find_obj hptr hw hwa hroot
+            obtain ⟨bs, hy, hbv⟩ := loadVal_agg hh (hs0.trans hs)
+              (fun j k hl => by rw [Nat.add_assoc]; exact hB _ (Var.holds_has hoff hrd hl))
+            rw [← Nat.add_assoc] at hy
+            exact OkM.act (OkA.of_eq hy ⟨⟨bs, rfl, hbv⟩, hg1, hf1⟩)
           · cases hc
         · cases hc
       · cases hc
@@ -848,6 +914,37 @@ theorem sound_rv (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPo
             rw [← Nat.add_assoc] at has
             obtain ⟨hv3, hfr⟩ := hm m3 pl.off o _ hs.leaf_int hoff hu hpr (by rw [hro]; exact hh3)
             exact OkM.act (OkA.of_eq has ⟨.mk_int _ _, hg2.frame hfr hv3,
+              (hf1.trans hf2).trans hfr⟩)
+          · cases hc
+        · cases hc
+      · cases hc
+    · -- a structure is assigned as a whole (§6.5.16.1p2)
+      rename_i tag lv
+      obtain ⟨⟨pl, Γl⟩, hrl, hc⟩ := exc_bind hc
+      obtain ⟨⟨τ1, Γ1⟩, hr, hc⟩ := exc_bind hc
+      dsimp only at hr hc
+      split at hc
+      · rename_i w hw
+        split at hc
+        · rename_i hcond
+          obtain ⟨hsub, hwa, hτ1⟩ := hcond
+          split at hc
+          · rename_i hro
+            cases hc
+            refine OkM.bind (sound_lv hptr fuel ihs _ _ _ _ _ _ hg hrl) ?_
+            rintro q m1 ⟨hg1, hf1, q0, o, w1, -, -, hroot, hs, rfl, hoff⟩
+            refine OkM.bind (ih.rv _ _ _ _ _ _ _ _ hg1 hr) ?_
+            rintro u m2 ⟨hu1, hg2, hf2⟩
+            rw [hτ1] at hu1
+            obtain ⟨bs, rfl, hbv⟩ := hu1
+            rw [hsub] at hs
+            obtain ⟨id, base, o0, B, rfl, hs0, hh, -, hm⟩ :=
+              hg2.1.find_objs hptr hw hwa (hroot.frame hf2)
+            rw [hro] at hh
+            obtain ⟨m3, has, hh3, hu, hpr⟩ := assignVal_agg hpos hh (hs0.trans hs) hbv
+            rw [← Nat.add_assoc] at has
+            obtain ⟨hv3, hfr⟩ := hm m3 pl.off o _ hoff hu hpr (by rw [hro]; exact hh3)
+            exact OkM.act (OkA.of_eq has ⟨⟨bs, rfl, hbv⟩, hg2.frame hfr hv3,
               (hf1.trans hf2).trans hfr⟩)
           · cases hc
         · cases hc
@@ -1084,6 +1181,27 @@ theorem sound_args (hptr : 0 < ctx.dm.sizeofPointer) {fuel : Nat} (ih : SoundAll
         rcases ha with rfl | ha
         · exact ⟨qv, rfl, hok.frame hf2 fun r hr => List.mem_append_left _ hr⟩
         · exact (hargs a ha).frame (Frame.refl _ _ _) fun r hr => List.mem_append_right _ hr
+      | composite ck tag =>
+        cases ck with
+        | union => simp [chkArgs] at hc
+        | struct =>
+          -- a parameter of structure type
+          rw [chkArgs] at hc
+          obtain ⟨⟨τ1, Γ1⟩, hr, hc⟩ := exc_bind hc
+          dsimp only at hc
+          split at hc
+          · rename_i hi
+            refine OkM.bind (ih.rv _ _ _ _ _ _ _ _ hg hr) ?_
+            rintro v m1 ⟨hv, hg1, hf1⟩
+            refine OkM.bind (ih.args _ _ _ _ _ _ _ _ _ hg1 hc) ?_
+            rintro vs m2 ⟨hlen, hargs, hg2, hf2⟩
+            refine OkM.pure ⟨by simp [hlen], fun a ha => ?_, hg2, hf1.trans hf2⟩
+            simp only [List.zip_cons_cons, List.mem_cons] at ha
+            rcases ha with rfl | ha
+            · rw [hi] at hv
+              exact hv
+            · exact hargs a ha
+          · cases hc
       | _ => simp [chkArgs] at hc
 
 /-! ## Calls -/
@@ -1099,7 +1217,7 @@ theorem sound_call (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
     (hlen : args.length = fd.params.length)
     (hargs : ∀ e ∈ fd.params.zip args, ValOK ctx.dm ctx.tenv Θ m.allocs.length m e.1.2 e.2)
     (τ : Ty) (hτ : Ty.ofCType fd.ret = some τ) :
-    OkM (callFun ctx (fuel + 1) fd.type (.ptr p) args m) (fun v m' => HasTy τ v ∧
+    OkM (callFun ctx (fuel + 1) fd.type (.ptr p) args m) (fun v m' => HasTy ctx τ v ∧
       Frame ctx.dm ctx.tenv Θ m.allocs.length m m') := by
   obtain ⟨p', id, a, hp', hprov, hfun, ha, hbase, -⟩ := hfm g fd hfd
   rw [hp] at hp'
@@ -1137,13 +1255,15 @@ theorem sound_call (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
     obtain ⟨-, hcase⟩ := hnorm Δ hΔ
     rcases hcase with rfl | ⟨hname, rfl⟩
     · have hv : fd'.ret = .void := by
-        rcases ofCType_cases hτ with ⟨k, -, h⟩ | ⟨h, -⟩
+        rcases ofCType_cases hτ with ⟨k, -, h⟩ | ⟨h, -⟩ | ⟨tag, -, h⟩
         · cases h
         · exact h
+        · cases h
       exact OkM.act (OkA.of_eq (leaveFun_void (by rw [hv]; rfl) (.inl rfl)) ⟨trivial, hfr⟩)
     · have hv : fd'.ret = .int .int := by
-        rcases ofCType_cases hτ with ⟨k, h, h'⟩ | ⟨-, h⟩
+        rcases ofCType_cases hτ with ⟨k, h, h'⟩ | ⟨-, h⟩ | ⟨tag, -, h⟩
         · cases h'; exact h
+        · cases h
         · cases h
       exact OkM.act (OkA.of_eq (leaveFun_main (by rw [hv]; rfl) (by rw [hname]; exact beq_self_eq_true _))
         ⟨.mk_int _ _, hfr⟩)
@@ -1161,16 +1281,19 @@ theorem sound_call (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
       have hτv : τ = .void := hout
       subst hτv
       have hv : fd'.ret = .void := by
-        rcases ofCType_cases hτ with ⟨k, -, h⟩ | ⟨h, -⟩
+        rcases ofCType_cases hτ with ⟨k, -, h⟩ | ⟨h, -⟩ | ⟨tag, -, h⟩
         · cases h
         · exact h
+        · cases h
       exact OkM.act (OkA.of_eq (leaveFun_void (by rw [hv]; rfl) (.inr rfl)) ⟨trivial, hfr⟩)
     | some v =>
-      obtain ⟨hne, hv⟩ : τ ≠ .void ∧ HasTy τ v := hout
-      rcases ofCType_cases hτ with ⟨k, h, rfl⟩ | ⟨-, h⟩
+      obtain ⟨hne, hv⟩ : τ ≠ .void ∧ HasTy ctx τ v := hout
+      rcases ofCType_cases hτ with ⟨k, h, rfl⟩ | ⟨-, h⟩ | ⟨tag, h, rfl⟩
       · obtain ⟨x, rfl⟩ := hv.elim_int
         exact OkM.act (OkA.of_eq (leaveFun_ret x h) ⟨.mk_int _ _, hfr⟩)
       · exact absurd h hne
+      · obtain ⟨bs, rfl, hbv⟩ := hv
+        exact OkM.act (OkA.of_eq (leaveFun_agg bs h) ⟨⟨bs, rfl, hbv⟩, hfr⟩)
   | goto l => exact False.elim hout
 
 /-! ## Statements -/

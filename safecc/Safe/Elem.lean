@@ -11,8 +11,12 @@ checked semantics ends the program at unless its value is an index of the
 array (§6.5.2.1p2, §6.5.6p8). This module shows what the semantics does
 with such a subobject: the pointer to it is formed, and an integer object
 of the aggregate is read and stored like an integer object of its own.
-The last section is about the objects that hold pointers, the parameters
-of pointer type (§6.9.1p10).
+The last sections are about the objects that hold pointers, the
+parameters of pointer type (§6.9.1p10), and about structures read and
+stored as a whole (§6.3.2.1p2, §6.5.16.1p2): the value read from a
+structure whose integer objects are all assigned is a value of its type
+(`loadVal_agg`), and a store of such a value leaves the integer objects
+outside the structure as they were (`storeVal_agg`, `Sub.leaf_cases`).
 -/
 
 namespace safecc.Safe
@@ -651,6 +655,185 @@ theorem castVal_ptr {q : Quals} {U : CType} {p : Pointer} (m : Mem)
     obtain ⟨s, al⟩ := r
     simp [hU, h s al hU]
     rfl
+
+/-! ## Structures as values -/
+
+/-- A read inside the range of a write gives the bytes written. -/
+theorem readAt_writeAt_inside (l bs : List MemByte) (off j n : Nat) (h : j + n ≤ bs.length)
+    (hlen : off + bs.length ≤ l.length) :
+    ((Mem.writeAt l off bs).drop (off + j)).take n = (bs.drop j).take n := by
+  apply List.ext_getElem?
+  intro t
+  simp only [List.getElem?_take, List.getElem?_drop, Mem.writeAt]
+  split
+  · rename_i ht
+    rw [List.getElem?_append_left (by simp; omega), List.getElem?_append_right (by simp; omega)]
+    congr 1
+    simp
+    omega
+  · rfl
+
+/-- A read inside a range of bytes that were read is a read of those
+bytes. -/
+theorem take_drop_sub (l : List MemByte) (o s j n : Nat) (h : j + n ≤ s) :
+    (((l.drop o).take s).drop j).take n = (l.drop (o + j)).take n := by
+  apply List.ext_getElem?
+  intro t
+  simp only [List.getElem?_take, List.getElem?_drop]
+  split
+  · rename_i ht
+    simp only [show j + t < s by omega, ↓reduceIte]
+    congr 1
+    omega
+  · rfl
+
+/-- An aggregate with a value of the type of a subobject of it written
+there: it is the aggregate as before, with the integer objects of the
+subobject assigned, and no other allocation has changed. -/
+theorem holdsG_setSub {dm : DataModel} {tenv : TypeEnv} (hpos : ∀ k, 0 < dm.sizeOf k) {m : Mem}
+    {T U : CType} {b b' : Nat → Bool} {ro : Bool} {id : AllocId} {p : Pointer} {a : Allocation}
+    (h : HoldsG dm tenv m T b ro id p) (ha : m.allocs[id]? = some a) {o : Nat}
+    (hs : Sub dm tenv T o U) {bs : List MemByte} (hv : AggVal dm tenv U bs)
+    (hb' : ∀ j kj, Leaf dm tenv T j kj → b' j = true →
+      (∃ j', j = o + j' ∧ Leaf dm tenv U j' kj) ∨ b j = true) :
+    HoldsG dm tenv
+        { m with allocs := m.allocs.set id { a with bytes := Mem.writeAt a.bytes o bs } }
+        T b' ro id p ∧
+      Upd id m
+        { m with allocs := m.allocs.set id { a with bytes := Mem.writeAt a.bytes o bs } } := by
+  have hw := h.wf
+  obtain ⟨a0, S, A, ha0, rfl, hlv, hk, hro, hok, hS, hsize, hbl, hal, hlim, hd⟩ := h
+  rw [ha] at ha0
+  cases ha0
+  obtain ⟨s, al, hU, hbs, hdv⟩ := hv
+  obtain ⟨hwU, s', al', hU', hle, -, -⟩ := hs.bounds hw hS
+  have hss : s = s' := congrArg Prod.fst (Option.some.inj (hU.symm.trans hU'))
+  have hid : id < m.allocs.length := (List.getElem?_eq_some_iff.1 ha).1
+  refine ⟨?_, by simp, fun j hj => by simp [List.getElem?_set_ne (Ne.symm hj)], rfl⟩
+  refine ⟨{ a with bytes := Mem.writeAt a.bytes o bs }, S, A, by simp [hid], rfl, hlv, hk, hro, hok,
+    hS, hsize, ?_, hal, hlim, fun j kj hlj hb => ?_⟩
+  · show (Mem.writeAt a.bytes o bs).length = _
+    rw [Mem.writeAt_length _ _ _ (by omega)]; exact hbl
+  · show ∃ v, Mem.decodeInt dm kj (((Mem.writeAt a.bytes o bs).drop j).take (dm.sizeOf kj)) = .ok v
+    obtain ⟨b2, -, -⟩ := hlj.bounds hw hS
+    rcases hs.leaf_cases hw hS hU hlj with ⟨j', rfl, hl'⟩ | hlt | hgt
+    · obtain ⟨b3, -, -⟩ := hl'.bounds hwU hU
+      rw [readAt_writeAt_inside _ _ _ _ _ (by omega) (by omega)]
+      exact hdv j' kj hl'
+    · rw [readAt_writeAt_other _ _ _ _ _ (.inl hlt) (by omega)]
+      refine hd j kj hlj ((hb' j kj hlj hb).resolve_left fun ⟨j', e, hl'⟩ => ?_)
+      have := hpos kj
+      omega
+    · rw [readAt_writeAt_other _ _ _ _ _ (.inr (by omega)) (by omega)]
+      refine hd j kj hlj ((hb' j kj hlj hb).resolve_left fun ⟨j', e, hl'⟩ => ?_)
+      obtain ⟨b3, -, -⟩ := hl'.bounds hwU hU
+      have := hpos kj
+      omega
+
+/-- The access to a subobject of an aggregate is within it and aligned
+(§6.5.6p8, §6.2.8p1). -/
+theorem holdsG_checkSub {dm : DataModel} {tenv : TypeEnv} {m : Mem} {T U : CType}
+    {b : Nat → Bool} {ro : Bool} {id : AllocId} {p : Pointer} (h : HoldsG dm tenv m T b ro id p)
+    {o s al : Nat} (hs : Sub dm tenv T o U) (hU : sizeAlign dm tenv U = some (s, al)) :
+    m.check ⟨p.prov, p.addr + o⟩ s al = .ok (id, o) := by
+  have hw := h.wf
+  obtain ⟨a, S, A, ha, rfl, hlv, hk, hro, hok, hS, hsize, hbl, hal, hlim, hd⟩ := h
+  have hmod := holdsG_sub_aligned
+    (⟨a, S, A, ha, rfl, hlv, hk, hro, hok, hS, hsize, hbl, hal, hlim, hd⟩ :
+      HoldsG dm tenv m T b ro id ⟨.alloc id, a.base⟩) hs hU
+  obtain ⟨-, s', al', hU', hle, -, -⟩ := hs.bounds hw hS
+  have hss : s = s' := congrArg Prod.fst (Option.some.inj (hU.symm.trans hU'))
+  have h1 : ¬ (a.base + a.size < a.base + o + s) := by omega
+  simp [Mem.check, ha, hlv, hk, h1, hmod]
+
+/-- Reading a structure that is a subobject of an aggregate, every
+integer object of which is assigned, gives a value of its type
+(§6.3.2.1p2). -/
+theorem loadVal_agg {m : Mem} {T : CType} {b : Nat → Bool} {ro : Bool} {id : AllocId}
+    {p : Pointer} (h : HoldsG ctx.dm ctx.tenv m T b ro id p) {o : Nat} {tag : String}
+    (hs : Sub ctx.dm ctx.tenv T o (.composite .struct tag))
+    (hb : ∀ j k, Leaf ctx.dm ctx.tenv (.composite .struct tag) j k → b (o + j) = true) :
+    ∃ bs, loadVal ctx (.composite .struct tag) ⟨p.prov, p.addr + o⟩ m = .ok (.agg bs, m) ∧
+      AggVal ctx.dm ctx.tenv (.composite .struct tag) bs := by
+  have hw := h.wf
+  have ⟨a, S, A, ha, hp, hlv, hk, hro, hok, hS, hsize, hbl, hal, hlim, hd⟩ := h
+  obtain ⟨hwU, s, al, hU, hle, -, -⟩ := hs.bounds hw hS
+  have hc := holdsG_checkSub h hs hU
+  subst hp
+  have hlb : m.loadBytes ⟨.alloc id, a.base + o⟩ s al = .ok ((a.bytes.drop o).take s) := by
+    simp only [Mem.loadBytes, hc, bind, Except.bind, ha]
+  refine ⟨(a.bytes.drop o).take s, ?_, s, al, hU, by simp; omega, fun j k hl => ?_⟩
+  · simp [loadVal, sizeAlignOf, hU, hlb, liftUB, bind, StateT.bind, Except.bind, get, getThe,
+      MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure]
+  · obtain ⟨b3, -, -⟩ := hl.bounds hwU hU
+    rw [take_drop_sub _ _ _ _ _ b3]
+    exact hd (o + j) k (hs.leaf hl) (hb j k hl)
+
+/-- A store of a value of a structure type to a subobject of an aggregate
+(§6.5.16.1p2, §6.9.1p10): the integer objects of the subobject are
+assigned, the others are as they were, no other allocation has changed,
+and the subobject holds the value. -/
+theorem storeVal_agg (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m : Mem} {T : CType} {b : Nat → Bool}
+    {id : AllocId} {p : Pointer} (h : HoldsG ctx.dm ctx.tenv m T b false id p) {o : Nat}
+    {tag : String} (hs : Sub ctx.dm ctx.tenv T o (.composite .struct tag)) {bs : List MemByte}
+    (hv : AggVal ctx.dm ctx.tenv (.composite .struct tag) bs) :
+    ∃ m', storeVal ctx (.composite .struct tag) ⟨p.prov, p.addr + o⟩ (.agg bs) m = .ok ((), m') ∧
+      HoldsG ctx.dm ctx.tenv m' T
+        (fun j => (leaves ctx.dm ctx.tenv depth (.composite .struct tag)).any
+          (fun l => j == o + l.1) || b j) false id p ∧
+      Upd id m m' ∧ Pres ctx.dm ctx.tenv T id m m' ∧
+      loadVal ctx (.composite .struct tag) ⟨p.prov, p.addr + o⟩ m' = .ok (.agg bs, m') := by
+  have hw := h.wf
+  have ⟨a, S, A, ha, hp, hlv, hk, hro, hok, hS, hsize, hbl, hal, hlim, hd⟩ := h
+  have ⟨s, al, hU, hbs, hdv⟩ := hv
+  obtain ⟨hwU, s', al', hU', hle, -, -⟩ := hs.bounds hw hS
+  have hss : s = s' := congrArg Prod.fst (Option.some.inj (hU.symm.trans hU'))
+  have hc := holdsG_checkSub h hs hU
+  have hid : id < m.allocs.length := (List.getElem?_eq_some_iff.1 ha).1
+  obtain ⟨h1, h2⟩ := holdsG_setSub hpos
+    (b' := fun j => (leaves ctx.dm ctx.tenv depth (.composite .struct tag)).any
+      (fun l => j == o + l.1) || b j) h ha hs hv (fun j kj hlj hj => by
+      simp only [Bool.or_eq_true, List.any_eq_true, beq_iff_eq] at hj
+      rcases hj with ⟨l, hl, rfl⟩ | hj
+      · have hl2 := leaves_leaf _ _ _ _ hl
+        rcases hlj.apart hw (hs.leaf hl2) with ⟨-, rfl⟩ | hlt | hgt
+        · exact .inl ⟨l.1, rfl, hl2⟩
+        · have := hpos kj
+          omega
+        · have := hpos l.2
+          omega
+      · exact .inr hj)
+  have hc' : Mem.check
+      { m with allocs := m.allocs.set id { a with bytes := Mem.writeAt a.bytes o bs } }
+      ⟨p.prov, p.addr + o⟩ s al = .ok (id, o) := holdsG_checkSub h1 hs hU
+  subst hp
+  refine ⟨_, ?_, h1, h2, fun b0 ro0 p0 h' =>
+    (holdsG_setSub hpos (b' := b0) h' ha hs hv (fun _ _ _ e => .inr e)).1, ?_⟩
+  · have hst : m.storeBytes ⟨.alloc id, a.base + o⟩ bs al =
+        .ok { m with allocs := m.allocs.set id { a with bytes := Mem.writeAt a.bytes o bs } } := by
+      simp only [Mem.storeBytes, hbs, hc, bind, Except.bind, ha, hro rfl]
+      rfl
+    simp [storeVal, sizeAlignOf, hU, hbs, hst, liftUB, bind, StateT.bind, Except.bind, get, getThe,
+      MonadStateOf.get, StateT.get, set, StateT.set, pure, StateT.pure, Except.pure]
+  · have hrd := Mem.readAt_writeAt a.bytes bs o (by omega)
+    rw [hbs] at hrd
+    simp [loadVal, sizeAlignOf, hU, Mem.loadBytes, hc', hid, hrd, liftUB, bind, StateT.bind,
+      Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure]
+
+/-- Simple assignment to a structure that is a subobject of an aggregate
+(§6.5.16.1): its value is the value stored (§6.5.16p3). -/
+theorem assignVal_agg (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m : Mem} {T : CType} {b : Nat → Bool}
+    {id : AllocId} {p : Pointer} (h : HoldsG ctx.dm ctx.tenv m T b false id p) {o : Nat}
+    {tag : String} (hs : Sub ctx.dm ctx.tenv T o (.composite .struct tag)) {bs : List MemByte}
+    (hv : AggVal ctx.dm ctx.tenv (.composite .struct tag) bs) :
+    ∃ m', assignVal ctx (.composite .struct tag) ⟨p.prov, p.addr + o⟩ (.agg bs) m =
+        .ok (.agg bs, m') ∧
+      HoldsG ctx.dm ctx.tenv m' T
+        (fun j => (leaves ctx.dm ctx.tenv depth (.composite .struct tag)).any
+          (fun l => j == o + l.1) || b j) false id p ∧
+      Upd id m m' ∧ Pres ctx.dm ctx.tenv T id m m' := by
+  obtain ⟨m', hst, hh, hu, hpr, hld⟩ := storeVal_agg hpos h hs hv
+  exact ⟨m', by unfold assignVal; rw [Act_bind_apply, hst]; exact hld, hh, hu, hpr⟩
 
 end
 

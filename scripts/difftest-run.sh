@@ -301,8 +301,8 @@ echo "trap    ok   $n programs of tests/Run/trap: status 134 in the checked sema
 # --profile`), and the checked semantics on the program elaborated for the
 # profile (`safecc --run --safe`) and their executables compiled with
 # `--safe` must give the status of the interpreter and of the host
-# compilers. Those of tests/Run/safe/rv64 use 64-bit integers: they are in
-# the profile for RV64 only. Those of tests/Run/safe/trap are in the
+# compilers. Those of tests/Run/safe/rv64 use 64-bit integers as indices:
+# they are in the profile for RV64 only. Those of tests/Run/safe/trap are in the
 # profile and apply an arithmetic operator where it is undefined, or
 # subscript an array outside it: status 134. Those of
 # tests/Run/safe/reject are not in the profile: `--profile` and `--safe`

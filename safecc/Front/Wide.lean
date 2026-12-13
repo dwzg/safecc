@@ -120,7 +120,10 @@ def helpers : List (String × String) := [
   ("gts", "static int __safecc_ll_gts(L a, L b) { return __safecc_ll_lts(b, a); }"),
   ("ges", "static int __safecc_ll_ges(L a, L b) { return !__safecc_ll_lts(a, b); }"),
   -- quotient and remainder, one bit of the quotient at a time; one
-  -- division of the machine when both operands fit a word
+  -- division of the machine when both operands fit a word. The callers
+  -- assign the object the remainder goes to before the call, so that the
+  -- functions are in the safe profile (`safecc.Safe.Check`), which passes
+  -- the addresses of assigned objects only
   ("udm", "static L __safecc_ll_udm(L n, L d, L *rem) { L q, r; int i;\n\
      q.lo = 0; q.hi = 0; r.lo = 0; r.hi = 0;\n\
      if (n.hi == 0 && d.hi == 0 && d.lo != 0) { q.lo = n.lo / d.lo; r.lo = n.lo % d.lo; *rem = r; return q; }\n\
@@ -135,14 +138,18 @@ def helpers : List (String × String) := [
        }\n\
      }\n\
      *rem = r; return q; }"),
-  ("divu", "static L __safecc_ll_divu(L a, L b) { L r; return __safecc_ll_udm(a, b, &r); }"),
-  ("remu", "static L __safecc_ll_remu(L a, L b) { L r; __safecc_ll_udm(a, b, &r); return r; }"),
+  ("divu", "static L __safecc_ll_divu(L a, L b) { L r; r.lo = 0; r.hi = 0;\n\
+     return __safecc_ll_udm(a, b, &r); }"),
+  ("remu", "static L __safecc_ll_remu(L a, L b) { L r; r.lo = 0; r.hi = 0;\n\
+     __safecc_ll_udm(a, b, &r); return r; }"),
   ("divs", "static L __safecc_ll_divs(L a, L b) { L r; unsigned na = a.hi >> 31, nb = b.hi >> 31;\n\
+     r.lo = 0; r.hi = 0;\n\
      if (na) a = __safecc_ll_neg(a);\n\
      if (nb) b = __safecc_ll_neg(b);\n\
      a = __safecc_ll_udm(a, b, &r);\n\
      return na != nb ? __safecc_ll_neg(a) : a; }"),
   ("rems", "static L __safecc_ll_rems(L a, L b) { L r; unsigned na = a.hi >> 31;\n\
+     r.lo = 0; r.hi = 0;\n\
      if (na) a = __safecc_ll_neg(a);\n\
      if (b.hi >> 31) b = __safecc_ll_neg(b);\n\
      __safecc_ll_udm(a, b, &r);\n\
@@ -328,6 +335,25 @@ def temp (t : CType) : M Ident := do
   set { s with temps := s.temps ++ [(x, t)] }
   return x
 
+/-- Whether evaluating an expression changes nothing and gives the same
+result, or fails the same way, whenever nothing has changed in between:
+it is made of names, members (§6.5.2.3p3), elements (§6.5.2.1p2), objects
+pointers point to, values of objects that are not volatile, constants and
+integer arithmetic. Such an lvalue may be evaluated where its object is
+read and again where it is assigned. -/
+def simpleLv : Expr → Bool
+  | .var _ => true
+  | .intConst _ _ => true
+  | .member e _ _ _ => simpleLv e
+  | .deref e => simpleLv e
+  | .load _ e => simpleLv e
+  | .decay e => simpleLv e
+  | .ptrAdd _ e g => simpleLv e && simpleLv g
+  | .unop _ _ e => simpleLv e
+  | .binop _ _ a b => simpleLv a && simpleLv b
+  | .cast (.int _) (.int _) e => simpleLv e
+  | _ => false
+
 /-- The low word of a translated wide integer. -/
 def lo (e : Expr) : M Expr := callH "lo" U [S] [e]
 
@@ -500,13 +526,25 @@ def expr : Expr → M Expr
     -- operand, the operation at `ck` and the store, as the core
     -- semantics orders them
     let T := ty dm (.int lk)
+    let new (old : Expr) : M Expr := do
+      let a ← cast dm (.int lk) (.int ck) old
+      cast dm (.int ck) (.int lk) (← arith dm op ck a r' r)
+    -- an lvalue whose evaluation changes nothing needs no pointer to its
+    -- object: it is evaluated twice, both times before the right operand,
+    -- and the old value is still read before the right operand is
+    -- evaluated
+    if simpleLv l' then
+      if post then
+        let o ← temp T
+        let n ← new (.load T (.var o))
+        return .comma (.assign T (.var o) (.load T l'))
+          (.comma (.assign T l' n) (.load T (.var o)))
+      else
+        return .assign T l' (← new (.load T l'))
     let pt : CType := .pointer {} T
     let p ← temp pt
     let obj : Expr := .deref (.load pt (.var p))
     let setp : Expr := .assign pt (.var p) (.addrOf l')
-    let new (old : Expr) : M Expr := do
-      let a ← cast dm (.int lk) (.int ck) old
-      cast dm (.int ck) (.int lk) (← arith dm op ck a r' r)
     if post then
       let o ← temp T
       let n ← new (.load T (.var o))

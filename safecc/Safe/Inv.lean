@@ -25,6 +25,11 @@ made before the function's own, every integer object of which is
 assigned. So the object is there for as long as the pointer lives
 (§6.2.4p2), and an lvalue that starts from it (`RootPtr`) is read and
 stored like one that starts from a name (`Vars.find_obj`).
+
+The value of a structure is the bytes of an object of its type, with an
+integer where each integer object of the type lies (`AggVal`, §6.2.6.1).
+A store of such a value to a subobject assigns the integer objects of the
+subobject (`Var.fill`, `Vars.find_objs`).
 -/
 
 namespace safecc.Safe
@@ -232,6 +237,15 @@ def HoldsG (m : Mem) (T : CType) (init : Nat → Bool) (ro : Bool) (id : AllocId
     a.base + S < 2 ^ (8 * dm.sizeofPointer) ∧
     ∀ o k, Leaf dm tenv T o k → init o = true →
       ∃ v, Mem.decodeInt dm k ((a.bytes.drop o).take (dm.sizeOf k)) = .ok v
+
+/-- The bytes `bs` are a value of the type `T` of the profile (§6.2.6.1):
+as many as an object of the type has, and where an integer object of the
+type lies they represent an integer. What the other bytes are, the
+padding of a structure, does not matter (§6.2.6.1p6). -/
+def AggVal (T : CType) (bs : List MemByte) : Prop :=
+  ∃ S A, sizeAlign dm tenv T = some (S, A) ∧ bs.length = S ∧
+    ∀ o k, Leaf dm tenv T o k →
+      ∃ v, Mem.decodeInt dm k ((bs.drop o).take (dm.sizeOf k)) = .ok v
 
 /-- The ghost typing of the allocations: the type of the object each was
 allocated for. An object of the profile is accessed with that type only
@@ -1212,6 +1226,121 @@ theorem Scope.mark_init : ∀ {Γ : Scope} {x : Ident} {w : Var} (c : Option Nat
       rw [hvx'] at hf
       simp only [Scope.mark, hvx', Bool.false_eq_true, ↓reduceIte, Scope.mark_init c hf hi]
 
+/-- What holds of an aggregate and stays so when an integer object of it
+is assigned holds once a subobject of it is assigned as a whole. -/
+theorem Var.fill_ind {P : Var → Prop} (hP : ∀ (v : Var) (c : Option Nat), P v → P (v.mark dm tenv c))
+    (v : Var) (o : Option Nat) (U : CType) (h : P v) : P (v.fill dm tenv o U) := by
+  cases o with
+  | none => exact h
+  | some o =>
+    simp only [Var.fill]
+    generalize leaves dm tenv depth U = L
+    induction L generalizing v with
+    | nil => exact h
+    | cons l L ih => exact ih _ (hP v _ h)
+
+theorem Var.fill_name (v : Var) (o : Option Nat) (U : CType) :
+    (v.fill dm tenv o U).name = v.name :=
+  Var.fill_ind (P := fun w => w.name = v.name) (fun w c e => (Var.mark_name w c).trans e) v o U rfl
+
+theorem Var.fill_agg (v : Var) (o : Option Nat) (U : CType) :
+    (v.fill dm tenv o U).agg = v.agg :=
+  Var.fill_ind (P := fun w => w.agg = v.agg) (fun w c e => (Var.mark_agg w c).trans e) v o U rfl
+
+theorem Var.fill_ro (v : Var) (o : Option Nat) (U : CType) :
+    (v.fill dm tenv o U).ro = v.ro :=
+  Var.fill_ind (P := fun w => w.ro = v.ro) (fun w c e => (Var.mark_ro w c).trans e) v o U rfl
+
+theorem Var.fill_init (v : Var) (o : Option Nat) (U : CType) (h : v.init = true) :
+    v.fill dm tenv o U = v :=
+  Var.fill_ind (P := fun w => w = v) (fun w c e => by rw [e]; exact Var.mark_init v c h) v o U rfl
+
+theorem Scope.fill_init : ∀ {Γ : Scope} {x : Ident} {w : Var} (c : Option Nat) (U : CType),
+    Γ.find x = some w → w.init = true → Scope.fill dm tenv Γ x c U = Γ
+  | [], _, _, _, _, hf, _ => by simp [Scope.find] at hf
+  | v :: Γ, x, w, c, U, hf, hi => by
+    simp only [Scope.find, List.find?_cons] at hf
+    by_cases hvx : (v.name == x) = true
+    · rw [hvx] at hf
+      cases hf
+      simp only [Scope.fill, hvx, ↓reduceIte, Var.fill_init _ c U hi]
+    · have hvx' : (v.name == x) = false := by simpa using hvx
+      rw [hvx'] at hf
+      simp only [Scope.fill, hvx', Bool.false_eq_true, ↓reduceIte, Scope.fill_init c U hf hi]
+
+/-- The integer objects of an aggregate that count as assigned after a
+store to its subobject of type `U` at offset `o`, which the check knows if
+`c` is not `none`: those of the subobject, and those that were. -/
+theorem Var.fill_has {v : Var} {c : Option Nat} {U T : CType} {o j : Nat} {k : IntKind}
+    (hl : v.agg = some T) (hc : ∀ c', c = some c' → o = c')
+    (hj : (j, k) ∈ leaves dm tenv depth T) (h : (v.fill dm tenv c U).has j = true) :
+    (∃ l ∈ leaves dm tenv depth U, j = o + l.1) ∨ v.has j = true := by
+  cases c with
+  | none => exact .inr h
+  | some c =>
+    rw [hc c rfl]
+    simp only [Var.fill] at h
+    generalize leaves dm tenv depth U = L at h ⊢
+    induction L generalizing v with
+    | nil => exact .inr h
+    | cons l L ih =>
+      rcases ih ((Var.mark_agg v _).trans hl) h with ⟨l', hl', e⟩ | h'
+      · exact .inl ⟨l', List.mem_cons_of_mem _ hl', e⟩
+      · rcases Var.mark_has hl (fun _ e => Option.some.inj e) hj h' with e | e
+        · exact .inl ⟨l, List.mem_cons_self, e⟩
+        · exact .inr e
+
+/-- Where the scope says that a subobject of type `U` at offset `o` has a
+value (`Var.holds`), every integer object of the subobject is assigned. -/
+theorem Var.holds_has {v : Var} {c : Option Nat} {U : CType} {o j : Nat} {k : IntKind}
+    (hc : ∀ c', c = some c' → o = c') (h : v.holds dm tenv c U = true)
+    (hl : Leaf dm tenv U j k) : v.has (o + j) = true := by
+  simp only [Var.holds, Bool.or_eq_true] at h
+  rcases h with h | h
+  · exact Var.has_init h _
+  · cases c with
+    | none => cases h
+    | some c =>
+      rw [hc c rfl]
+      simp only [Bool.and_eq_true, List.all_eq_true] at h
+      simp only [Var.has, Bool.or_eq_true]
+      exact .inr (h.2 (j, k) (hl.mem_leaves _ h.1))
+
+/-- The object a name denotes, and what assigning a subobject of it as a
+whole does to the scope's meaning (`Vars.find_mark`). -/
+theorem Vars.find_fill {m : Mem} : ∀ {Γ : Scope} {env : Env} {x : Ident} {v : Var},
+    Vars dm tenv Θ n m Γ env → Γ.find x = some v →
+    ∃ id p, env.lookup x = some p ∧ Slot dm tenv Θ n m v id p ∧ id ∈ ids env ∧
+      ∀ (m' : Mem) (c : Option Nat) (U : CType), (∀ j, j ≠ id → m'.allocs[j]? = m.allocs[j]?) →
+        (n ≤ id ∨ Pres dm tenv (Θ id) id m m') →
+        Slot dm tenv Θ n m' (v.fill dm tenv c U) id p →
+        Vars dm tenv Θ n m' (Scope.fill dm tenv Γ x c U) env
+  | [], _, _, _, _, hf => by simp [Scope.find] at hf
+  | _ :: _, [], _, _, h, _ => h.elim
+  | w :: Γ, (y, p) :: env, x, v, h, hf => by
+    obtain ⟨hy, ⟨id, hh, hid⟩, ht⟩ := h
+    simp only [Scope.find, List.find?_cons] at hf
+    by_cases hwx : (w.name == x) = true
+    · rw [hwx] at hf
+      cases hf
+      have hxy : (x == y) = true := by rw [← hy]; exact beq_iff_eq.2 (beq_iff_eq.1 hwx).symm
+      refine ⟨id, p, by simp only [List.lookup, hxy], hh,
+        by simp only [ids, hh.prov]; exact List.mem_cons_self, fun m' c U ho hp hm' => ?_⟩
+      have ht' := Vars.upd ht hid ho hp
+      simp only [Scope.fill, hwx, ↓reduceIte]
+      exact ⟨(Var.fill_name _ c U).trans hy, ⟨id, hm', hid⟩, ht'⟩
+    · have hwx' : (w.name == x) = false := by simpa using hwx
+      rw [hwx'] at hf
+      obtain ⟨id', p', hl, hh', hid', hm⟩ := Vars.find_fill ht hf
+      have hne : id' ≠ id := fun e => hid (e ▸ hid')
+      have hxy : (x == y) = false := by
+        rw [← hy, beq_eq_false_iff_ne]
+        exact fun e => (beq_eq_false_iff_ne.1 hwx') e.symm
+      refine ⟨id', p', by simp only [List.lookup, hxy]; exact hl, hh',
+        by simp only [ids, hh.prov]; exact List.mem_cons_of_mem _ hid', fun m' c U ho hp hm' => ?_⟩
+      simp only [Scope.fill, hwx', Bool.false_eq_true, ↓reduceIte]
+      exact ⟨hy, ⟨id, hh.upd hne.symm ho hp, hid⟩, hm m' c U ho hp hm'⟩
+
 /-- The pointer `q0` to the object an lvalue of the profile starts from
 (`Place.root`): the object the name denotes, if the name denotes an
 integer object or an aggregate; what the object holds, if it is a pointer
@@ -1403,6 +1532,81 @@ theorem Vars.find_obj (hptr : 0 < dm.sizeofPointer) {m : Mem} {Γ : Scope} {env 
     · rw [hs, hG.ok] at hk
       cases hk
 
+
+/-- The same for a subobject assigned as a whole (`Scope.fill`): the
+integer objects of the subobject of type `U` at offset `o` are assigned
+after the store. -/
+theorem Vars.find_objs (hptr : 0 < dm.sizeofPointer) {m : Mem} {Γ : Scope} {env : Env} {x : Ident}
+    {w : Var} {T : CType} {q0 : Pointer} (h : Vars dm tenv Θ n m Γ env) (hf : Γ.find x = some w)
+    (ho : w.obj = some T) (hr : RootPtr dm tenv Θ env m x q0) :
+    ∃ id base o0 B, q0 = ⟨.alloc id, base + o0⟩ ∧ Sub dm tenv (Θ id) o0 T ∧
+      HoldsG dm tenv m (Θ id) B w.ro id ⟨.alloc id, base⟩ ∧
+      (∀ o, w.has o = true → B (o0 + o) = true) ∧
+      ∀ (m' : Mem) (c : Option Nat) (o : Nat) (U : CType),
+        (∀ c', c = some c' → o = c') → Upd id m m' → Pres dm tenv (Θ id) id m m' →
+        HoldsG dm tenv m' (Θ id)
+          (fun j => (leaves dm tenv depth U).any (fun l => j == o0 + o + l.1) || B j) w.ro id
+          ⟨.alloc id, base⟩ →
+        Vars dm tenv Θ n m' (Scope.fill dm tenv Γ x c U) env ∧ Frame dm tenv Θ n m m' := by
+  obtain ⟨idx, px, h1, h2, h3, h4⟩ := h.find_fill hf
+  obtain ⟨px', idx', hl', hprov', hcase⟩ := hr
+  rw [h1] at hl'
+  cases hl'
+  have e : idx' = idx := by
+    have := h2.prov
+    rw [hprov'] at this
+    cases this
+    rfl
+  subst e
+  rcases w.ptr_cases with ⟨q, U, hl⟩ | hnp
+  · -- a pointer: the object it points to
+    obtain ⟨hs, hcell, hval⟩ := (Slot.ptr_iff hl).1 h2
+    have hty : Θ idx' = .pointer q U := by rw [hs]; simp only [Var.ty, hl]
+    obtain ⟨hinit, rfl⟩ := Var.obj_ptr hl ho
+    rcases hcase with ⟨hk, -⟩ | ⟨-, -, hp0⟩
+    · rw [hty, okType_pointer] at hk
+      cases hk
+    obtain ⟨qv, hP, hPt⟩ := hval hinit
+    have e := HoldsP.unique hptr hP hp0
+    subst e
+    obtain ⟨idt, base, o0, hlt, rfl, hsub, hh⟩ := hPt
+    refine ⟨idt, base, o0, fun _ => true, rfl, hsub, hh, fun _ _ => rfl,
+      fun m' c o U _ hu hpr _ => ?_⟩
+    have hpres : ∀ j, Pres dm tenv (Θ j) j m m' := fun j => by
+      by_cases ej : j = idt
+      · subst ej; exact hpr
+      · exact Pres.of_eq (hu.2 j ej)
+    have hv : Vars dm tenv Θ n m' Γ env :=
+      h.pres (fun i _ => hpres i) (fun i _ hk => hu.2 i fun ei => by
+        rw [ei, hh.ok] at hk
+        cases hk) fun j _ => hpres j
+    have hok := hh.ok
+    obtain ⟨a, S, A, ha, -, -, hka, -⟩ := hh
+    rw [Scope.fill_init c U hf hinit]
+    exact ⟨hv, hu.frame (.inr hpr) hok ⟨a, ha, hka⟩⟩
+  · -- an integer object or an aggregate: the object itself
+    have hl : w.agg = some T := by rw [← Var.obj_np hnp]; exact ho
+    have hnp' : ∀ q U, T ≠ .pointer q U := fun q U e => hnp q U (by rw [hl, e])
+    obtain ⟨hs, hG⟩ := h2.toG hl hnp'
+    rcases hcase with ⟨-, rfl⟩ | ⟨hk, -⟩
+    · have ⟨a, S, A, ha, hp, _, hka, _⟩ := hG
+      subst hp
+      refine ⟨idx', a.base, 0, w.has, rfl, by rw [hs]; exact Sub.root, by rw [hs]; exact hG,
+        fun o ho => by rw [Nat.zero_add]; exact ho, fun m' c o U hc hu hpr hh => ?_⟩
+      have hpr' := hpr
+      rw [hs] at hh
+      have hslot : Slot dm tenv Θ n m' (w.fill dm tenv c U) idx' ⟨.alloc idx', a.base⟩ := by
+        refine Slot.ofHoldsG ((Var.fill_agg w c U).trans hl) hnp' hs ?_
+        rw [Var.fill_ro]
+        refine hh.mono fun j kj hlj e => ?_
+        rcases Var.fill_has hl hc (hlj.mem_leaves _ hG.ok) e with ⟨l, hl', rfl⟩ | e'
+        · simp only [Bool.or_eq_true, List.any_eq_true, beq_iff_eq]
+          exact .inl ⟨l, hl', by omega⟩
+        · simp [e']
+      exact ⟨h4 m' c U hu.2 (.inr hpr') hslot,
+        hu.frame (.inr hpr') (by rw [hs]; exact hG.ok) ⟨a, ha, hka⟩⟩
+    · rw [hs, hG.ok] at hk
+      cases hk
 
 /-! ## Objects of static storage duration
 

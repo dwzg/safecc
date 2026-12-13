@@ -1,5 +1,6 @@
 /* Arrays of 64-bit integers, and indices of 64-bit types (C17 6.5.2.1p2):
-   on RV32 these are pairs of words, outside the profile. */
+   on RV32 such an index is a pair of words, and its check is not one the
+   profile takes. */
 static long long fib[40];
 unsigned long long mask[3] = {0xff00ff00ff00ff00, 1};
 

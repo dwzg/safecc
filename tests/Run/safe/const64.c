@@ -1,5 +1,6 @@
 /* `const` objects of 64-bit integer types (C17 6.7.3p6). On RV32 the
-   front end makes them pairs of words, which are not in the profile. */
+   front end makes them pairs of words, structures that are read as
+   values. */
 static const unsigned long long powers[5] = {
     1ULL, 1000ULL, 1000000ULL, 1000000000ULL, 1000000000000ULL
 };

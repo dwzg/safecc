@@ -278,6 +278,64 @@ theorem Sub.bounds {T t : CType} {o : Nat} (h : Sub dm tenv T o t) : Wf dm tenv 
       exact ⟨hwm f mo tm hm, s, a, hsm, by omega, mod_add (mod_trans hmod hala) hmo,
         mod_trans hal hala⟩
 
+/-- An integer object of an object is one of a given subobject of it, or
+it does not overlap the subobject (§6.5.2.1p2, §6.7.2.1p15: the elements
+of an array and the members of a structure lie one after the other). -/
+theorem Sub.leaf_cases {T U : CType} {o : Nat} (h : Sub dm tenv T o U) (hw : Wf dm tenv T)
+    {S0 A0 : Nat} (hS0 : sizeAlign dm tenv T = some (S0, A0)) :
+    ∀ {S A : Nat}, sizeAlign dm tenv U = some (S, A) → ∀ {j : Nat} {k : IntKind},
+      Leaf dm tenv T j k →
+      (∃ j', j = o + j' ∧ Leaf dm tenv U j' k) ∨ j + dm.sizeOf k ≤ o ∨ o + S ≤ j := by
+  induction h with
+  | root =>
+    intro S A _ j k hl
+    exact .inl ⟨j, (Nat.zero_add j).symm, hl⟩
+  | @elem t n s a i o hsub hs hi ih =>
+    intro S A hS j k hl
+    rw [hs] at hS
+    cases hS
+    obtain ⟨hwa, -⟩ := hsub.bounds hw hS0
+    cases hwa with
+    | arr hwt hst hn hsa =>
+      rcases ih (sizeAlign_array hs hn) hl with ⟨j', rfl, hl'⟩ | h | h
+      · cases hl' with
+        | @elem _ _ s2 a2 i2 o2 _ hs2 hi2 hl2 =>
+          rw [hs] at hs2
+          cases hs2
+          have b := (hl2.bounds hwt hs).1
+          rcases Nat.lt_trichotomy i2 i with hlt | heq | hgt
+          · have := Nat.mul_le_mul_right s (Nat.succ_le_of_lt hlt)
+            rw [Nat.succ_mul] at this
+            exact .inr (.inl (by omega))
+          · subst heq
+            exact .inl ⟨o2, by omega, hl2⟩
+          · have := Nat.mul_le_mul_right s (Nat.succ_le_of_lt hgt)
+            rw [Nat.succ_mul] at this
+            exact .inr (.inr (by omega))
+      · exact .inr (.inl (by omega))
+      · have := elem_le s hi
+        exact .inr (.inr (by omega))
+  | @mem tag f mo o tm hsub hm ih =>
+    intro S A hS j k hl
+    obtain ⟨hwa, -⟩ := hsub.bounds hw hS0
+    cases hwa with
+    | struct hf _ _ _ hwm hnum hdis =>
+      obtain ⟨s, a, hsm, -, -, hle⟩ := hnum f mo tm hm
+      have hsS : s = S := congrArg Prod.fst (Option.some.inj (hsm.symm.trans hS))
+      rcases ih (sizeAlign_struct hf) hl with ⟨j', rfl, hl'⟩ | h | h
+      · cases hl' with
+        | @mem _ f2 mo2 o2 tm2 _ hm2 hl2 =>
+          obtain ⟨s2, a2, hs2, -, -, -⟩ := hnum f2 mo2 tm2 hm2
+          have b := (hl2.bounds (hwm f2 mo2 tm2 hm2) hs2).1
+          rcases hdis f f2 mo tm mo2 tm2 s a s2 a2 hm hm2 hsm hs2 with rfl | h | h
+          · rw [hm] at hm2
+            cases hm2
+            exact .inl ⟨o2, by omega, hl2⟩
+          · exact .inr (.inr (by omega))
+          · exact .inr (.inl (by omega))
+      · exact .inr (.inl (by omega))
+      · exact .inr (.inr (by omega))
+
 end
 
 /-! ## The check of a type -/
@@ -525,6 +583,44 @@ theorem leafKind_leaf : ∀ (f : Nat) (t : CType) (o : Nat) (k : IntKind),
   | _, .float _, _, _, h => by simp [leafKind] at h
   | _, .pointer _ _, _, _, h => by simp [leafKind] at h
   | _, .function _ _ _, _, _, h => by simp [leafKind] at h
+
+/-- What `leaves` lists is an integer object of the type. -/
+theorem leaves_leaf : ∀ (f : Nat) (t : CType) (o : Nat) (k : IntKind),
+    (o, k) ∈ leaves dm tenv f t → Leaf dm tenv t o k
+  | _, .int k', o, k, h => by
+    simp only [leaves, List.mem_singleton, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact Leaf.int _
+  | 0, .array _ _, _, _, h => by simp [leaves] at h
+  | 0, .composite _ _, _, _, h => by
+    rename_i ck _
+    cases ck <;> simp [leaves] at h
+  | f + 1, .array t n, o, k, h => by
+    simp only [leaves] at h
+    split at h
+    · rename_i s a hs
+      simp only [List.mem_flatMap, List.mem_range, List.mem_map, Prod.mk.injEq] at h
+      obtain ⟨i, hi, p, hp, rfl, rfl⟩ := h
+      exact Leaf.elem hs hi (leaves_leaf f t p.1 p.2 hp)
+    · cases h
+  | f + 1, .composite .struct tag, o, k, h => by
+    simp only [leaves] at h
+    split at h
+    · rename_i ci hf
+      simp only [List.mem_flatMap] at h
+      obtain ⟨m, -, hm⟩ := h
+      split at hm
+      · rename_i off tm hmo
+        simp only [List.mem_map, Prod.mk.injEq] at hm
+        obtain ⟨p, hp, rfl, rfl⟩ := hm
+        exact Leaf.mem hmo (leaves_leaf f tm p.1 p.2 hp)
+      · cases hm
+    · cases h
+  | _ + 1, .composite .union _, _, _, h => by simp [leaves] at h
+  | _, .void, _, _, h => by simp [leaves] at h
+  | _, .float _, _, _, h => by simp [leaves] at h
+  | _, .pointer _ _, _, _, h => by simp [leaves] at h
+  | _, .function _ _ _, _, _, h => by simp [leaves] at h
 
 /-- The member a name designates is in the list of members. -/
 theorem go_mem {f : String} : ∀ {ms : List Member} {os : List Nat} {r : Nat × CType},

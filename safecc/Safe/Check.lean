@@ -15,14 +15,23 @@ program does not fail, comes down to not running out of memory
 
 These are the first stages of the profile: programs of integer objects
 and of arrays and structures of them, with parameters that point to such
-objects.
+objects, and with structures as values.
 
 * **Objects** are the parameters, the automatic objects and the objects
   of static storage duration of integer type, and the automatic objects
   and the objects of static storage duration that are *aggregates* of
   integers (§6.2.5p21): arrays and structures whose elements and members
-  are integers or such aggregates (`okType`). They are named directly, or
-  through a parameter that points to one (below).
+  are integers or such aggregates (`okType`). A parameter may be such a
+  structure. They are named directly, or through a parameter that points
+  to one (below).
+* **Structures as values** (`Ty.agg`). A structure of the profile is
+  read as a whole where every integer object of it has been assigned
+  (§6.3.2.1p2, `Var.holds`), and such a value is assigned to a structure
+  of its type (§6.5.16.1p1, p2), which assigns every integer object of
+  that one (`Scope.fill`); it is an argument for a parameter of the type
+  (§6.5.2.2p4), and what a function of the type returns (§6.8.6.4p3). A
+  member of the value of a call (§6.5.2.3p3) is a member of the object
+  the elaborator stores the value in first (§6.5.17p2, `chkLv`).
 * **Pointers** are parameters of the type pointer to an integer type or
   to an aggregate of the profile (§6.7.6.1). In the function, the object
   a pointer points to is named by `*p` (§6.5.3.2p4), and its integer
@@ -85,31 +94,33 @@ objects.
   offset the check does not know, from an aggregate that is assigned as a
   whole.
 * **Not in the profile yet:** pointers that are not parameters, pointer
-  arithmetic, null pointers, structures as values (assigned, passed or
-  returned as a whole, §6.5.16.1p1), unions, floating types, `goto`,
-  volatile objects, functions with a variable number of arguments.
+  arithmetic, null pointers, unions, floating types, `goto`, volatile
+  objects, functions with a variable number of arguments.
 -/
 
 namespace safecc.Safe
 
 open safecc.C
 
-/-- The type of an expression of the profile: an integer type, or `void`
-(§6.2.5). -/
+/-- The type of an expression of the profile: an integer type, a
+structure type (§6.2.5p20: the value of an object of the type, §6.2.6.1),
+or `void` (§6.2.5). -/
 inductive Ty where
   | int (k : IntKind)
   | void
+  | agg (T : CType)
   deriving DecidableEq, Repr, Inhabited
 
 /-- The type of the profile for a type of the core language. -/
 def Ty.ofCType : CType → Option Ty
   | .int k => some (.int k)
   | .void => some .void
+  | .composite .struct tag => some (.agg (.composite .struct tag))
   | _ => none
 
 def Ty.isInt : Ty → Bool
   | .int _ => true
-  | .void => false
+  | _ => false
 
 /-- An object in scope: its name; its integer type, or for an aggregate
 its type (`agg`: an array, §6.2.5p20, or a structure, §6.7.2.1); whether
@@ -161,6 +172,24 @@ def Var.mark (dm : DataModel) (tenv : TypeEnv) (v : Var) : Option Nat → Var
         { v with init := true, done := [] }
       else { v with done := v.add c }
 
+/-- Whether every integer object of the subobject of type `U` of the
+aggregate, at an offset the check knows or at one it does not know
+(`none`), has been assigned on every path: then the subobject has a value
+to read as a whole (§6.3.2.1p2). -/
+def Var.holds (dm : DataModel) (tenv : TypeEnv) (v : Var) (o : Option Nat) (U : CType) : Bool :=
+  v.init ||
+    match o with
+    | some o =>
+      okType dm tenv depth U && (leaves dm tenv depth U).all fun l => v.done.contains (o + l.1)
+    | none => false
+
+/-- The aggregate once its subobject of type `U` at offset `o` has been
+assigned as a whole (§6.5.16.1p2), if the check knows the offset: every
+integer object of the subobject is assigned (`Var.mark`). -/
+def Var.fill (dm : DataModel) (tenv : TypeEnv) (v : Var) : Option Nat → CType → Var
+  | none, _ => v
+  | some o, U => (leaves dm tenv depth U).foldl (fun v l => v.mark dm tenv (some (o + l.1))) v
+
 /-- The type of the object an lvalue that starts at the entry designates
 (`Place.root`): for an aggregate, its type; for a pointer that has been
 assigned, the type it points to (§6.5.3.2p4). -/
@@ -182,6 +211,11 @@ abbrev Scope := List Var
 /-- Whether a type is a pointer type (§6.2.5p20). -/
 def isPtr : CType → Bool
   | .pointer _ _ => true
+  | _ => false
+
+/-- Whether a type is a structure type (§6.2.5p20). -/
+def isStruct : CType → Bool
+  | .composite .struct _ => true
   | _ => false
 
 /-- The object the name `x` denotes (§6.2.1p4: the innermost
@@ -230,6 +264,13 @@ def Scope.mark (dm : DataModel) (tenv : TypeEnv) : Scope → Ident → Option Na
   | [], _, _ => []
   | v :: Γ, a, c =>
     if v.name == a then v.mark dm tenv c :: Γ else v :: Scope.mark dm tenv Γ a c
+
+/-- The scope once a subobject of type `U` of the aggregate named `a` has
+been assigned as a whole (`Var.fill`). -/
+def Scope.fill (dm : DataModel) (tenv : TypeEnv) : Scope → Ident → Option Nat → CType → Scope
+  | [], _, _, _ => []
+  | v :: Γ, a, c, U =>
+    if v.name == a then v.fill dm tenv c U :: Γ else v :: Scope.fill dm tenv Γ a c U
 
 /-- The scope where two paths meet: an object is assigned if it is on
 both, and an element of an array if it is on both. The scopes must list
@@ -325,9 +366,10 @@ variable (dm : DataModel) (tenv : TypeEnv)
 /-- The object of the profile for a declaration of a parameter (`init`)
 or of an object of automatic storage duration of a block: an integer
 object; for a parameter, a pointer to an integer object or to an
-aggregate of the profile, not volatile (§6.7.6.1); or in a block an
-aggregate of the profile (`okType`), no integer object of which is
-assigned yet (§6.2.4p6). -/
+aggregate of the profile, not volatile (§6.7.6.1), or a structure of the
+profile, which the call assigns as a whole (§6.5.2.2p4, §6.9.1p10); or in
+a block an aggregate of the profile (`okType`), no integer object of
+which is assigned yet (§6.2.4p6). -/
 def declVar (init : Bool) (x : Ident) : CType → Option Var
   | .int k => some { name := x, kind := k, init }
   | .pointer q T =>
@@ -335,8 +377,8 @@ def declVar (init : Bool) (x : Ident) : CType → Option Var
       some { name := x, kind := .int, init := true, agg := some (.pointer q T), ro := q.const }
     else none
   | t =>
-    if init = false ∧ okType dm tenv depth t = true then
-      some { name := x, kind := .int, init := false, agg := some t }
+    if okType dm tenv depth t = true ∧ (init = false ∨ isStruct t = true) then
+      some { name := x, kind := .int, init, agg := some t }
     else none
 
 /-- The parameters of a function of the profile, all assigned, or the
@@ -450,7 +492,19 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
             (C17 6.3.2.1p2)"
         else .error s!"an element or a member of {r.1.root} is read with another type"
       | none => .error s!"{r.1.root} is not an object"
-    | _, _ => .error "only integer objects are read"
+    -- the value of a structure (§6.3.2.1p2): every integer object of it
+    -- has been assigned
+    | .composite .struct tag, lv => do
+      let r ← chkLv Γ lv
+      match r.2.find r.1.root with
+      | some w =>
+        if r.1.sub = .composite .struct tag ∧ w.obj = some r.1.ty then
+          if w.holds dm tenv r.1.off r.1.sub = true then .ok (.agg (.composite .struct tag), r.2)
+          else .error s!"a structure of {r.1.root} may be read before it is assigned \
+            (C17 6.3.2.1p2)"
+        else .error s!"a structure of {r.1.root} is read with another type"
+      | none => .error s!"{r.1.root} is not an object"
+    | _, _ => .error "only integer objects and structures are read"
   | .unop _ k e => do
     let r ← chkRv Γ e
     if r.1 = .int k then .ok (.int k, r.2) else .error "operand of the wrong type"
@@ -522,7 +576,22 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
         else .error s!"an assignment to an element or a member of {rl.1.root} that is not in \
           the profile"
       | none => .error s!"{rl.1.root} is not an object"
-    | _, _ => .error "only integer objects are assigned"
+    -- a structure is assigned as a whole (§6.5.16.1p1, p2): every integer
+    -- object of it is assigned after that
+    | .composite .struct tag, lv => do
+      let rl ← chkLv Γ lv
+      let r ← chkRv rl.2 rhs
+      match r.2.find rl.1.root with
+      | some w =>
+        if rl.1.sub = .composite .struct tag ∧ w.obj = some rl.1.ty ∧
+            r.1 = .agg (.composite .struct tag) then
+          if w.ro = false then
+            .ok (.agg (.composite .struct tag),
+              Scope.fill dm tenv r.2 rl.1.root rl.1.off (.composite .struct tag))
+          else .error s!"{rl.1.root} is const and is assigned (C17 6.5.16p2)"
+        else .error s!"an assignment to a structure of {rl.1.root} that is not in the profile"
+      | none => .error s!"{rl.1.root} is not an object"
+    | _, _ => .error "only integer objects and structures are assigned"
   | .assignOp lk op ck _ lhs rhs =>
     match lhs with
     | .var x =>
@@ -601,6 +670,10 @@ def chkArgs (Γ : Scope) : List CType → List Expr → Except String (Scope × 
         | e' => chkPtr Γ q U e')
       let rs ← chkArgs r.1 ts es
       .ok (rs.1, r.2 ++ rs.2)
+    | .composite .struct tag => do
+      let r ← chkRv Γ e
+      if r.1 = .agg (.composite .struct tag) then chkArgs r.2 ts es
+      else .error "argument of the wrong type"
     | _ => .error s!"a parameter of type {t} is not in the profile"
   | _, _ => .error "wrong number of arguments (C17 6.5.2.2p2)"
 
@@ -627,7 +700,8 @@ name of an aggregate; the object a parameter of pointer type points to
 (§6.5.2.3p3; `p->f` is `(*p).f`, §6.5.2.3p4); or an element of an array
 such an lvalue designates, by a checked index (§6.5.2.1p2: `a[g]` is
 `*(a + g)`, and the array is converted to a pointer to its first element,
-§6.3.2.1p3). -/
+§6.3.2.1p3); or such an lvalue after an expression that is evaluated
+first (§6.5.17p2). -/
 def chkLv (Γ : Scope) : Expr → Except String (Place × Scope)
   | .var x =>
     match Γ.find x with
@@ -666,6 +740,12 @@ def chkLv (Γ : Scope) : Expr → Except String (Place × Scope)
       else .error s!"an index of {r.1.root} that may be outside the array"
     | .array _ _, none, _, _ => .error s!"an index of {r.1.root} that is not checked"
     | _, _, _, _ => .error s!"a subscript of {r.1.root} that is not in the profile"
+  -- an object the expression before the comma has assigned (§6.5.17p2):
+  -- so the elaborator designates a member of the value of a call
+  -- (§6.5.2.3p3), which it has stored in an object of its own
+  | .deref (.comma e (.addrOf lv)) => do
+    let r ← chkRv Γ e
+    chkLv r.2 lv
   | _ => .error "an lvalue that is not in the profile (pointers, unions)"
 
 end
@@ -786,7 +866,7 @@ def chkStmt (ret : Ty) (Γ : Scope) : Stmt → Except String Out
           acc.join ol
         .ok { norm := ← Flow.meet o.norm o.brk, cont := o.cont }
       else .error "a case constant outside the type of the controlling expression (C17 6.8.4.2p5)"
-    | .void => .error "controlling expression of the wrong type"
+    | _ => .error "controlling expression of the wrong type"
   | .goto _ => .error "a statement that is not in the profile (goto)"
 
 /-- Check the statement `s` entered by a jump to its label `l` (§6.8.4.2p5,

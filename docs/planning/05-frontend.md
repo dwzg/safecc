@@ -473,10 +473,19 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      C with `unsigned` arithmetic only (multiplication from 16-bit
      halves; division one bit of the quotient at a time, or one division
      of the machine when both operands fit a word) and elaborated like
-     any source. Only those a program uses are added to it.
-   - *Compound assignment* is written out with a temporary for the
-     address of the left operand, in the order of the core semantics
-     (address, old value, right operand, store). A *`switch`* becomes
+     any source. Only those a program uses are added to it. They are in
+     the safe profile: they pass the address of an assigned object
+     only, which is why the functions for division assign the object
+     the remainder goes to before they pass its address.
+   - *Compound assignment* is written out in the order of the core
+     semantics (address, old value, right operand, store). Where
+     evaluating the left operand changes nothing (`Wide.simpleLv`: names,
+     members, elements, objects pointers point to, with integer
+     arithmetic in the indices) it is evaluated twice, both times before
+     the right operand; otherwise a temporary holds its address. The
+     first form keeps such programs in the safe profile
+     (`07-safe-profile.md`), which has no objects of pointer type other
+     than parameters. A *`switch`* becomes
      one on the number of the `case` label whose constant the value
      equals. A wide count of a shift and a wide integer added to a
      pointer are narrowed.

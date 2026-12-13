@@ -9,9 +9,9 @@ The objects a block declares and the parameters a call binds, against the
 scopes the check gives them (`declVars`): a declaration gives the block
 unassigned objects of their own (§6.2.4p6), and a call gives the function
 its parameters, each assigned the value of its argument (§6.5.2.2p4,
-§6.9.1p10): an integer, or a pointer to an assigned object there was
-before the call (`ValOK`). Leaving either ends the lifetime of these
-objects only.
+§6.9.1p10): an integer, a pointer to an assigned object there was
+before the call, or the value of a structure (`ValOK`). Leaving either
+ends the lifetime of these objects only.
 -/
 
 namespace safecc.Safe
@@ -68,8 +68,8 @@ theorem declVar_cases {b : Bool} {x : Ident} {t : CType} {v : Var}
     (∃ k, t = .int k ∧ v = { name := x, kind := k, init := b }) ∨
       (∃ q U, b = true ∧ t = .pointer q U ∧
         v = { name := x, kind := .int, init := true, agg := some (.pointer q U), ro := q.const }) ∨
-      (b = false ∧ okType dm tenv depth t = true ∧ (∀ q U, t ≠ .pointer q U) ∧
-        v = { name := x, kind := .int, init := false, agg := some t }) := by
+      (okType dm tenv depth t = true ∧ (b = false ∨ isStruct t = true) ∧
+        (∀ q U, t ≠ .pointer q U) ∧ v = { name := x, kind := .int, init := b, agg := some t }) := by
   unfold declVar at h
   split at h
   · cases h; exact .inl ⟨_, rfl, rfl⟩
@@ -81,7 +81,7 @@ theorem declVar_cases {b : Bool} {x : Ident} {t : CType} {v : Var}
       cases h
       refine .inr (.inr ⟨hc.1, hc.2, fun q U e => ?_, rfl⟩)
       rw [e, okType_pointer] at hc
-      exact absurd hc.2 (by simp)
+      exact absurd hc.1 (by simp)
     · cases h
 
 theorem declVars_cons {b : Bool} {x : Ident} {t : CType} {ds : List (Ident × CType)} {vs : List Var}
@@ -97,11 +97,12 @@ theorem declVars_cons {b : Bool} {x : Ident} {t : CType} {ds : List (Ident × CT
     | ok vs' => rw [hd] at h; cases h; exact ⟨v, vs', hv, rfl, rfl⟩
   · cases h
 
-/-- The type of a parameter of the profile: an integer type or a pointer
-type (§6.9.1p7). -/
+/-- The type of a parameter of the profile: an integer type, a pointer
+type or a structure type (§6.9.1p7). -/
 def ParamTy : CType → Prop
   | .int _ => True
   | .pointer _ _ => True
+  | .composite .struct _ => True
   | _ => False
 
 /-- The objects a block declares: of the types of the profile, with
@@ -113,7 +114,7 @@ theorem declVars_block : ∀ {ds : List (Ident × CType)} {vs : List Var},
   | (x, t) :: ds, vs, h => by
     obtain ⟨v, vs', hv, hd, rfl⟩ := declVars_cons h
     obtain ⟨rfl, hok⟩ := declVars_block hd
-    rcases declVar_cases hv with ⟨k, rfl, rfl⟩ | ⟨q, U, hb, -⟩ | ⟨-, hok', hnp, rfl⟩
+    rcases declVar_cases hv with ⟨k, rfl, rfl⟩ | ⟨q, U, hb, -⟩ | ⟨hok', -, hnp, rfl⟩
     · refine ⟨rfl, fun d hm => ?_⟩
       rcases List.mem_cons.1 hm with rfl | hm
       · exact okType_int k
@@ -134,25 +135,35 @@ theorem declVars_block : ∀ {ds : List (Ident × CType)} {vs : List Var},
 /-- The scope with every object assigned. -/
 def allInit (Γ : Scope) : Scope := Γ.map fun v => { v with init := true }
 
-/-- The parameters of a function: objects of integer and pointer types,
-which the call assigns (§6.9.1p10). -/
+/-- The parameters of a function: objects of integer, pointer and
+structure types, which the call assigns (§6.9.1p10). -/
 theorem declVars_params : ∀ {ds : List (Ident × CType)} {ps : List Var},
     declVars dm tenv true ds = .ok ps →
-    ps = allInit (freshVars ds) ∧ ∀ d ∈ ds, ParamTy d.2
+    ps = allInit (freshVars ds) ∧ ∀ d ∈ ds, ParamTy d.2 ∧
+      (okType dm tenv depth d.2 = true ∨ ∃ q U, d.2 = .pointer q U)
   | [], _, h => by cases h; exact ⟨rfl, nofun⟩
   | (x, t) :: ds, vs, h => by
     obtain ⟨v, vs', hv, hd, rfl⟩ := declVars_cons h
     obtain ⟨rfl, hok⟩ := declVars_params hd
-    rcases declVar_cases hv with ⟨k, rfl, rfl⟩ | ⟨q, U, -, rfl, rfl⟩ | ⟨hb, -⟩
+    rcases declVar_cases hv with ⟨k, rfl, rfl⟩ | ⟨q, U, -, rfl, rfl⟩ | ⟨hok', hb, -, rfl⟩
     · refine ⟨by simp [freshVars, freshVar, allInit], fun d hm => ?_⟩
       rcases List.mem_cons.1 hm with rfl | hm
-      · trivial
+      · exact ⟨trivial, .inl (okType_int k)⟩
       · exact hok d hm
     · refine ⟨by simp [freshVars, freshVar, allInit], fun d hm => ?_⟩
       rcases List.mem_cons.1 hm with rfl | hm
-      · trivial
+      · exact ⟨trivial, .inr ⟨_, _, rfl⟩⟩
       · exact hok d hm
-    · cases hb
+    · have hst : isStruct t = true := hb.resolve_left (by simp)
+      obtain ⟨tag, rfl⟩ : ∃ tag, t = .composite .struct tag := by
+        unfold isStruct at hst
+        split at hst
+        · exact ⟨_, rfl⟩
+        · cases hst
+      refine ⟨by simp [freshVars, freshVar, allInit], fun d hm => ?_⟩
+      rcases List.mem_cons.1 hm with rfl | hm
+      · exact ⟨trivial, .inl hok'⟩
+      · exact hok d hm
 
 /-- A declared name denotes the object of its declaration. -/
 theorem freshVars_find : ∀ {ds : List (Ident × CType)} {x : Ident} {t : CType},
@@ -447,12 +458,14 @@ theorem lookupFun_spec {p : Pointer} {id : AllocId} {fd : Fun B} {a : Allocation
   · simp only [hroom, ↓reduceIte]
     exact (⟨rfl, rfl⟩ : m.allocs = m.allocs ∧ m.limit = m.limit)
 
-/-- A value a parameter of type `t` takes (§6.5.2.2p4): an integer, or a
+/-- A value a parameter of type `t` takes (§6.5.2.2p4): an integer, a
 pointer to an assigned object of the type the parameter points to,
-allocated before the call (`Pointee`). -/
+allocated before the call (`Pointee`), or a value of the structure type
+(`AggVal`). -/
 def ValOK (dm : DataModel) (tenv : TypeEnv) (Θ : Typing) (n : Nat) (m : Mem) :
     CType → Value → Prop
   | .pointer q U, v => ∃ qv, v = .ptr qv ∧ Pointee dm tenv Θ n m U q.const qv
+  | .composite .struct tag, v => ∃ bs, v = .agg bs ∧ AggVal dm tenv (.composite .struct tag) bs
   | _, v => ∃ k y, v = Value.int k y
 
 theorem ValOK.upd {dm : DataModel} {tenv : TypeEnv} {Θ : Typing} {n : Nat} {m m' : Mem}
@@ -464,18 +477,24 @@ theorem ValOK.upd {dm : DataModel} {tenv : TypeEnv} {Θ : Typing} {n : Nat} {m m
   · obtain ⟨qv, rfl, hp⟩ := h
     exact ⟨qv, rfl, hp.upd ho (.inl hn)⟩
   · exact h
+  · exact h
 
 /-- The entry of a parameter of type `t`. -/
 def ParamVar (t : CType) (w : Var) : Prop :=
   match t with
   | .int k => w.kind = k ∧ w.agg = none ∧ w.ro = false
   | .pointer q U => w.agg = some (.pointer q U) ∧ w.ro = q.const
+  | .composite .struct tag => w.agg = some (.composite .struct tag) ∧ w.ro = false
   | _ => False
 
 theorem paramVar_fresh (x : Ident) {t : CType} (h : ParamTy t) : ParamVar t (freshVar x t) := by
   cases t with
   | int k => exact ⟨rfl, rfl, rfl⟩
   | pointer q U => exact ⟨rfl, rfl⟩
+  | composite ck tag =>
+    cases ck with
+    | struct => exact ⟨rfl, rfl⟩
+    | union => exact h.elim
   | _ => exact h.elim
 
 theorem ParamVar.of_eq {t : CType} {w w' : Var} (h : ParamVar t w) (hk : w'.kind = w.kind)
@@ -484,11 +503,12 @@ theorem ParamVar.of_eq {t : CType} {w w' : Var} (h : ParamVar t w) (hk : w'.kind
   split at h
   · exact ⟨hk.trans h.1, ha.trans h.2.1, hr.trans h.2.2⟩
   · exact ⟨ha.trans h.1, hr.trans h.2⟩
+  · exact ⟨ha.trans h.1, hr.trans h.2⟩
   · exact h
 
 /-- Storing the arguments in the parameters, one after the other
 (§6.9.1p10). -/
-theorem bindLoop {env : Env} {Θ : Typing} {n : Nat}
+theorem bindLoop (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {env : Env} {Θ : Typing} {n : Nat}
     (f : (Ident × CType) × Value → PUnit → Act (ForInStep PUnit))
     (hf : ∀ x t v p r m, env.lookup x = some p → f ((x, t), v) r m =
       (storeVal ctx t p v >>= fun _ => pure (ForInStep.yield PUnit.unit)) m)
@@ -528,10 +548,27 @@ theorem bindLoop {env : Env} {Θ : Typing} {n : Nat}
         refine (Slot.ptr_iff (v := { w with init := true }) hagg).2 ⟨hty, hcell1, fun _ => ⟨qv, hP, ?_⟩⟩
         rw [hro]
         exact hpt.upd hu.2 (.inl (hown id hid))
+      | composite ck tag =>
+        cases ck with
+        | union => exact hpv.elim
+        | struct =>
+          obtain ⟨hagg, hro⟩ := hpv
+          obtain ⟨bs, rfl, hbv⟩ := hval
+          obtain ⟨id, p, hlk, hslot, hid, hm⟩ := hv.find hfind
+          obtain ⟨hty, hG⟩ := hslot.toG hagg nofun
+          rw [hro] at hG
+          obtain ⟨m1, hs, hh1, hu, -, -⟩ := storeVal_agg (ctx := ctx) hpos hG Sub.root hbv
+          rw [Nat.add_zero] at hs
+          refine ⟨id, p, m1, hlk, hid, hs, hu, (hm m1 hu.2 (.inl (hown id hid))).1 ?_⟩
+          refine Slot.ofHoldsG (v := { w with init := true }) hagg nofun hty ?_
+          rw [show ({ w with init := true } : Var).ro = false from hro]
+          refine hh1.mono fun j kj hlj _ => ?_
+          simp only [Bool.or_eq_true, List.any_eq_true, beq_iff_eq]
+          exact .inl ⟨(j, kj), hlj.mem_leaves _ hG.ok, (Nat.zero_add j).symm⟩
       | _ => exact hpv.elim
     obtain ⟨id, p, m1, hlk, hid, hs, hu, hv1⟩ := hstep
     rw [List.forIn_cons, Act_bind_apply, hf x _ _ p _ m hlk, Act_bind_apply, hs]
-    refine (bindLoop f hf hown l (Δ.assign x) m1 hv1 (fun e he => ?_) fun e he =>
+    refine (bindLoop hpos f hf hown l (Δ.assign x) m1 hv1 (fun e he => ?_) fun e he =>
       (hvals e (List.mem_cons_of_mem _ he)).upd hu.2 (hown id hid)).mono ?_
     · obtain ⟨w', h3, h4⟩ := hl e (List.mem_cons_of_mem _ he)
       obtain ⟨w'', hw'', hk', hl', hr'⟩ := find_assign (y := x) h3
@@ -550,6 +587,7 @@ theorem ValOK.of_eq {dm : DataModel} {tenv : TypeEnv} {Θ Θ' : Typing} {n : Nat
   split at h
   · obtain ⟨qv, rfl, hp⟩ := h
     exact ⟨qv, rfl, (hp.pres fun j hj => Pres.of_eq (hm j hj)).retype hΘ⟩
+  · exact h
   · exact h
 
 /-- Entering a function of the profile: its parameters are assigned
@@ -574,15 +612,13 @@ theorem bindParams_spec (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.s
   simp only [bne_self_eq_false, Bool.false_eq_true, hlen, false_or, ↓reduceIte]
   refine OkA.bind (allocObjects_fresh (Γ := []) (tl := []) (Θ := Θ) (n := m.allocs.length) hpos hptr
     (fun d hd => ?_) trivial (Nat.le_refl _) hlim) ?_
-  · have := hpt d hd
-    rcases hdt : d.2 with _ | k | _ | _ | _ | _ | _ <;> rw [hdt] at this <;>
-      first | exact this.elim | exact .inl (okType_int _) | exact .inr ⟨_, _, rfl⟩
+  · exact (hpt d hd).2
   rintro ⟨env, ids1⟩ m1 ⟨Θ1, news, hΘ1, hr, hnl, hvs, hle, hsame, hlim1, hids, henv⟩
   dsimp only at hr hvs hids henv ⊢
   rw [List.append_nil, List.append_nil] at hvs
   have hown : ∀ i ∈ ids env, m.allocs.length ≤ i := fun i hi =>
     (henv i hi).resolve_left (by simp [ids])
-  have hloop := bindLoop (ctx := ctx) (env := env)
+  have hloop := bindLoop (ctx := ctx) hpos (env := env)
     (fun x _ => match List.lookup x.1.fst env with
       | some p => do
         storeVal ctx x.1.snd p x.snd
@@ -593,7 +629,7 @@ theorem bindParams_spec (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.s
     (fun x t v p r m hl => by simp only [hl]) hown (params.zip args) _ m1 hvs (fun e he => by
       obtain ⟨⟨x, t⟩, v⟩ := e
       have hp := (List.of_mem_zip he).1
-      exact ⟨_, freshVars_find hnd hp, paramVar_fresh x (hpt _ hp)⟩) fun e he =>
+      exact ⟨_, freshVars_find hnd hp, paramVar_fresh x (hpt _ hp).1⟩) fun e he =>
         (hargs e he).of_eq hsame hΘ1
   refine OkA.bind hloop ?_
   rintro _ m2 ⟨h1, h2, h3, h4⟩
@@ -691,6 +727,16 @@ theorem leaveFun_ret {fd : Fun B} {ids : List AllocId} {m : Mem} {k : IntKind} (
   rw [bind_eq (popFrame_eq fd m), bind_eq (killAll_eq ids _)]
   simp only [h]
   rw [bind_eq (retCheck_int k x _)]
+  rfl
+
+/-- A function returns a value of the structure type it returns
+(§6.8.6.4p3). -/
+theorem leaveFun_agg {fd : Fun B} {ids : List AllocId} {m : Mem} {tag : String}
+    (bs : List MemByte) (h : fd.ret = .composite .struct tag) :
+    leaveFun ctx fd ids (.ret (some (.agg bs))) m = .ok (.agg bs, leaveMem ctx fd ids m) := by
+  unfold leaveFun
+  rw [bind_eq (popFrame_eq fd m), bind_eq (killAll_eq ids _)]
+  simp only [h]
   rfl
 
 end safecc.Safe
