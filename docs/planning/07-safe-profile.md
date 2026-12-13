@@ -141,11 +141,13 @@ the last hypothesis goes (`safecc.Safe.compileBounded_correct`):
   - Null pointers (stage 17): a pointer parameter may be a null pointer,
     is compared with one and is a condition, and `*p` is checked
     (below).
+  - Pointers compared with each other by `==` and `!=` (stage 18,
+    below).
 - **Not in it yet.** Pointers that are not parameters (objects of
   automatic or static storage duration of pointer type, members that are
   pointers, pointers that are returned), pointers that are assigned,
-  compared with each other, converted to another type or to an integer,
-  pointer arithmetic, subscripts of pointers that are not declared with
+  compared by `<` and the like, or with the address of an object,
+  converted to another type or to an integer, pointer arithmetic, subscripts of pointers that are not declared with
   `__counted_by`, pointers to pointers (an array is not converted to a
   pointer except in a subscript of it or as an argument);
   unions as values (read, assigned, passed or returned as a whole),
@@ -666,11 +668,10 @@ so (`PointeeN`, `SlotP`), and so does the one of an argument (`ValOK`,
   pointer as a condition (`if (p)`, `while (p)`, `p && …`, `!p`:
   §6.8.4.1p2, §6.5.13p3, §6.5.3.3p5), which the elaborator writes as
   `p != 0` (`truth`). The check takes a comparison of a pointer the
-  function holds with a null pointer constant (`nullTest`), and its
-  value is 1 where the pointer is null and 0 otherwise, or the other
-  way round (`evalRv_nullTest`): a pointer the profile holds is null or
-  the address of an object, which is not 0. Two pointers are not
-  compared with each other yet.
+  function holds with a null pointer constant, and its value is 1 where
+  the pointer is null and 0 otherwise, or the other way round
+  (`evalRv_ptrEqs`, stage 18): a pointer the profile holds is null or
+  the address of an object, which is not 0.
 - **Indirection.** `*p` where `p` is a null pointer is undefined
   (§6.5.3.2p4). The elaborator writes `*p` and `p->m` as
   `*(1 / (p != 0), p)` (`nullGuard`): the division is undefined where
@@ -692,6 +693,30 @@ so (`PointeeN`, `SlotP`), and so does the one of an argument (`ValOK`,
 
 The executable has one division more for each `*p` of `--safe`, as the
 checked indices do (stage 4).
+
+## Equality of pointers (stage 18)
+
+Two pointers are compared by `==` and `!=` (§6.5.9p6): they are equal
+where both are null, or both point to one object, or one points just
+past an object and the other to the start of an object that follows it.
+The profile takes such a comparison where each operand is a pointer the
+function holds or a null pointer constant (`ptrOpd`, `ptrHeld`), as
+`if (p != q)` in a function that swaps what two pointers point to, or
+`dst == src` where one may be passed for both.
+
+- **The semantics** compares the addresses (`Mem.ptrEq`) where neither
+  pointer is to an object whose lifetime has ended, whose value is then
+  indeterminate (§6.2.4p2). A pointer of the profile is null or points
+  to an object allocated before the function's own, which is live
+  (`PointeeN`, `LiveP`), so the comparison has a value, 1 or 0 (`int`,
+  §6.5.9p3; `ptrEq_live`, `evalRv_ptrEqs`).
+- **Not yet.** `<`, `<=`, `>`, `>=` of pointers are defined only for
+  pointers into one object (§6.5.8p5), which the check does not know;
+  and a pointer is not compared with the address of an object (`p ==
+  &x`), only with what the function holds.
+
+The executable is the same: the compiler took equality of pointers
+before.
 
 ## The proof
 
@@ -850,8 +875,8 @@ UART, in the profile with the device).
 
 1. **More pointers.** Objects of pointer type that are not parameters
    and pointers that are returned, where the check can follow the
-   lifetime of what they point to; pointers compared with each other;
-   an object a function fills (a parameter that points to
+   lifetime of what they point to; pointers compared with the address
+   of an object; an object a function fills (a parameter that points to
    an unassigned object and is assigned on every path); counted
    pointers that are moved (`p + k` for `n - k` elements) and counted
    pointers that are members.

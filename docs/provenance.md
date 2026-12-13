@@ -757,7 +757,7 @@ left shift would lose; they were compared with gcc's overflow built-ins
 as a test, and no code was taken from gcc or its libraries.
 - **Added:** 2026-12-13.
 
-## The safe profile, stages 1 to 17 (`safecc/Safe/`, `Front.Elab.guardIndex`, `Front.Elab.guardCount`)
+## The safe profile, stages 1 to 18 (`safecc/Safe/`, `Front.Elab.guardIndex`, `Front.Elab.guardCount`)
 - **Sources:**
   - C17 §5.1.2 (start-up), §5.1.2.2.1 and §5.1.2.2.3 (`main`), §5.2.4.1
     (limits), §6.2.1p4 (scopes), §6.2.4p3 (static storage duration),
@@ -914,8 +914,15 @@ as a test, and no code was taken from gcc or its libraries.
   is undefined), §6.8.4.1p2 and §6.5.3.3p5 (a pointer as a condition and
   the operand of `!`). The check through a division (`nullGuard`), the
   invariant of a pointer that may be null (`PointeeN`) and the proof
-  (`evalRv_nullTest`, `evalRv_nullGuard`) are this project's own; no
+  (`evalRv_ptrEqs`, `evalRv_nullGuard`) are this project's own; no
   paper and no other compiler or verifier was consulted.
+  Stage 18 (equality of pointers) is from C17 §6.5.9p3 and p6 (the
+  result of `==` and `!=` of pointers), §6.5.8p5 (relational
+  comparisons only within one object) and §6.2.4p2 (a pointer to an
+  object whose lifetime has ended is indeterminate). The rule
+  (`ptrOpd`, `ptrHeld`) and its proof (`LiveP`, `ptrEq_live`) are this
+  project's own; no paper and no other compiler or verifier was
+  consulted.
 - **Added:** 2026-12-13.
 
 ## The Sail bridge (`bridge/`, `scripts/sail-model.sh`, `scripts/sail-generate.sh`)

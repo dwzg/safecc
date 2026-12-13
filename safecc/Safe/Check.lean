@@ -55,8 +55,12 @@ as values.
   and never leaves it (§6.5.6p8).
 * **Null pointers.** A pointer is compared with a null pointer (`p ==
   0`, `p != NULL`, §6.5.9p3, p5, p6) and is a condition (`if (p)`,
-  `!p`, §6.8.4.1p2, §6.5.3.3p5), which is that comparison (`nullTest`);
-  it is not compared with another pointer. The elaborator writes `*p`
+  `!p`, §6.8.4.1p2, §6.5.3.3p5), which is that comparison.
+* **Equality of pointers.** Two pointers the function holds, or null
+  pointers, are compared by `==` and `!=` (§6.5.9p6, `ptrOpd`,
+  `ptrHeld`): each is null or points to an object that is live, so the
+  comparison has a value. Not by `<` and the like, which are defined
+  only for pointers into one object (§6.5.8p5). The elaborator writes `*p`
   (and `p->m`) as `*(1 / (p != 0), p)` for the profile (`nullGuard`):
   the division is undefined where `p` is a null pointer (§6.5.5p5), so
   the checked semantics ends the program there instead of the
@@ -152,8 +156,8 @@ as values.
   address; the program exposes no object, so the pointer reaches the
   device and no object.
 * **Not in the profile yet:** pointers that are not parameters, pointer
-  arithmetic other than the subscript of a counted pointer, pointers
-  compared with each other, unions as values, floating types, volatile objects that are not
+  arithmetic other than the subscript of a counted pointer, relational
+  comparisons of pointers, unions as values, floating types, volatile objects that are not
   device registers, functions with a variable number of arguments.
 -/
 
@@ -879,14 +883,31 @@ section
 variable (dm : DataModel) (tenv : TypeEnv) (funs : List FunDef) (G : Scope)
   (dev : Nat → Nat → Bool)
 
-/-- The pointer `x` the comparison `e1 op e2` compares with a null pointer
-for equality (§6.5.9), if it is one. -/
-def nullTest : DataModel.CmpOp → Expr → Expr → Option Ident
-  | .eq, .load (.pointer _ _) (.var x), .nullPtr _ => some x
-  | .ne, .load (.pointer _ _) (.var x), .nullPtr _ => some x
-  | .eq, .nullPtr _, .load (.pointer _ _) (.var x) => some x
-  | .ne, .nullPtr _, .load (.pointer _ _) (.var x) => some x
-  | _, _, _ => none
+/-- An operand of an equality of pointers (§6.5.9p2) the check takes: the
+pointer an object of the function holds, `some x`, or a null pointer
+constant (§6.3.2.3p3), `none`. -/
+def ptrOpd : Expr → Option (Option Ident)
+  | .load (.pointer _ _) (.var x) => some (some x)
+  | .nullPtr _ => some none
+  | _ => none
+
+/-- Whether the operand `o` (`ptrOpd`) is a null pointer constant or an
+object of pointer type that has been assigned (§6.3.2.1p2). -/
+def ptrHeld (Γ : Scope) : Option Ident → Bool
+  | none => true
+  | some x =>
+    match Γ.find x with
+    | some w => isPtr w.ty && w.init
+    | none => false
+
+/-- Why an equality of the pointers `o1` and `o2` (`ptrOpd`) is not in the
+profile. -/
+def ptrCmpMsg (Γ : Scope) (op : DataModel.CmpOp) (o1 o2 : Option Ident) : String :=
+  if op = .eq ∨ op = .ne then
+    match (if ptrHeld Γ o1 then o2 else o1) with
+    | some x => s!"{x} is not a pointer that has been assigned"
+    | none => "a comparison of pointers"
+  else "a relational comparison of pointers (§6.5.8p5)"
 
 mutual
 
@@ -946,17 +967,16 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
     let r2 ← chkRv r1.2 e2
     if r1.1 = .int k ∧ r2.1 = .int k then .ok (.int .int, r2.2)
     else .error "operand of the wrong type"
-  -- a pointer the function holds compared with a null pointer (§6.5.9p5,
-  -- p6); a pointer as a condition is that too (§6.8.4.1p2, `Front.Elab.truth`)
+  -- pointers the function holds and null pointers compared for equality
+  -- (§6.5.9p5, p6); a pointer as a condition is that too (§6.8.4.1p2,
+  -- `Front.Elab.truth`)
   | .ptrCmp op e1 e2 =>
-    match nullTest op e1 e2 with
-    | some x =>
-      match Γ.find x with
-      | some w =>
-        if isPtr w.ty = true ∧ w.init = true then .ok (.int .int, Γ)
-        else .error s!"{x} is not a pointer that has been assigned"
-      | none => .error s!"{x} is not an object"
-    | none => .error "a comparison of pointers that is not of a pointer with a null pointer"
+    match ptrOpd e1, ptrOpd e2 with
+    | some o1, some o2 =>
+      if (op = .eq ∨ op = .ne) ∧ ptrHeld Γ o1 = true ∧ ptrHeld Γ o2 = true then
+        .ok (.int .int, Γ)
+      else .error (ptrCmpMsg Γ op o1 o2)
+    | _, _ => .error "a comparison of pointers other than pointers the function holds and null pointers"
   | .cast _ dst e => do
     let r ← chkRv Γ e
     match dst with
