@@ -223,6 +223,8 @@ def elabDecl (d : Ast.Decl) : E (List Stmt) := do
         checkFree x
         let c ← localName x
         bindId x (.var c di.ty false)
+        if info.storage == some "register" then
+          modify fun s => { s with registers := c :: s.registers }
         let mut ty := di.ty.ty
         match init with
         | some i =>
@@ -449,6 +451,11 @@ def elabFun (specs : List Ast.Spec) (d : Ast.Declarator) (kr : List Ast.Decl)
   let old := isNoProto di.ty.ty
   let dm := (← get).dm
   let mut params := params
+  -- the parameters that are declared with `register` (§6.7.6.3p2)
+  let mut regs : List String := (Parse.declParams d).filterMap fun p =>
+    match p with
+    | .mk ss _ => if ss.any (fun s => match s with | .storage "register" => true | _ => false)
+                  then Parse.paramName p else none
   if old then
     let ids := ids.getD []
     let mut declared : List (String × QType) := []
@@ -465,6 +472,7 @@ def elabFun (specs : List Ast.Spec) (d : Ast.Declarator) (kr : List Ast.Decl)
           if init.isSome then err "the declaration of a parameter has an initializer (C17 6.9.1p6)"
           let pdi ← elabDeclarator fuel pinfo.ty pd
           let some p := pdi.name | err "a declarator without an identifier"
+          if pinfo.storage.isSome then regs := p :: regs
           if !ids.contains p then
             err s!"'{p}' is declared as a parameter and is not in the identifier list (C17 6.9.1p6)"
           if declared.any (·.1 == p) then err s!"the parameter '{p}' is declared twice"
@@ -485,7 +493,7 @@ def elabFun (specs : List Ast.Spec) (d : Ast.Declarator) (kr : List Ast.Decl)
   bindId x (.func x (← declareFun x di.ty.ty true (if old then some cps else none)))
   modify fun s => { s with fname := x, ret := ret, used := itemsExterns body, blocks := [[]],
                            labels := [],
-                           gotos := [], loops := 0, switches := [], va := none }
+                           gotos := [], loops := 0, switches := [], va := none, registers := [] }
   let (ps, stmts) ← inScope do
     -- The first parameters are those of the core function. The others
     -- are objects of its outermost block, which get their values from
@@ -502,10 +510,13 @@ def elabFun (specs : List Ast.Spec) (d : Ast.Declarator) (kr : List Ast.Decl)
       checkFree p
       let c ← localName p
       let pt := if old then promoteArg dm t.ty else t.ty
-      if pt == t.ty then bindId p (.var c t false)
+      if pt == t.ty then
+        bindId p (.var c t false)
+        if regs.contains p then modify fun s => { s with registers := c :: s.registers }
       else
         let o ← localName p
         bindId p (.var o t false)
+        if regs.contains p then modify fun s => { s with registers := o :: s.registers }
         narrow := narrow ++ [(o, t.ty, c, pt)]
       if ps.length < k then ps := ps ++ [(c, pt)] else rest := rest ++ [(c, pt)]
     let mut copies : List Stmt := []

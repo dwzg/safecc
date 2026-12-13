@@ -43,8 +43,11 @@ of arguments (§6.10.3p4), a paste or stringizing that does not give a
 valid token (§6.10.3.2p2, §6.10.3.3p3), `defined` produced by macro
 replacement in `#if` (§6.10.1p4), and unbalanced conditionals.
 
-Not yet: the `_Pragma` operator (§6.10.9), and `#include` of computed
-forms other than a string literal or `<` ... `>`.
+The `_Pragma` operator (§6.10.9) is removed with its operand, like the
+directive it stands for (`dropPragmas`).
+
+Not yet: `#include` of computed forms other than a string literal or
+`<` ... `>`.
 -/
 
 namespace safecc.Front
@@ -422,14 +425,35 @@ inductive Work where
   | line (l : Line)
   | leave (file : String) (delta : Int) (conds : Nat) (depth : Nat)
 
+/-- The `_Pragma` operator (§6.10.9): the four tokens
+`_Pragma ( string-literal )` in text after macro replacement stand for a
+`#pragma` directive with the content of the string literal, and are
+removed. Every pragma is ignored (§6.10.6p1 leaves all but the `STDC`
+ones to the implementation, and those ask for what is the case here: no
+contraction, no access to the floating-point environment), so nothing is
+put in their place. -/
+def dropPragmas (ts : Array Tok) : Except String (Array Tok) := do
+  let bad : Except String (Array Tok × Nat) :=
+    throw "preprocess: _Pragma is not followed by ( string-literal ) (C17 6.10.9)"
+  -- how many tokens of the operator have been seen
+  let (out, seen) ← ts.foldlM (init := ((#[] : Array Tok), 0)) fun (out, seen) t =>
+    match seen with
+    | 0 => if t.kind = .ident ∧ t.s = "_Pragma" then pure (out, 1) else pure (out.push t, 0)
+    | 1 => if t.kind = .punct ∧ t.s = "(" then pure (out, 2) else bad
+    | 2 => if t.kind = .stringLit then pure (out, 3) else bad
+    | _ => if t.kind = .punct ∧ t.s = ")" then pure (out, 0) else bad
+  if seen != 0 then
+    throw "preprocess: _Pragma is not followed by ( string-literal ) (C17 6.10.9)"
+  return out
+
 /-- Replace the pending text lines' macros (§6.10.3.4: a macro's
 arguments may span lines, so lines are replaced together, up to the next
 directive). -/
 def St.flush (st : St) : Except String St := do
   if st.pending.isEmpty then pure st
   else
-    let out ← expand st.env (fuelFor st.pending.size) st.pending.toList st.out
-    pure { st with pending := #[], out }
+    let out ← expand st.env (fuelFor st.pending.size) st.pending.toList #[]
+    pure { st with pending := #[], out := st.out ++ (← dropPragmas out) }
 
 /-- Whether the lines are being processed: every group around them is. -/
 def St.active (st : St) : Bool := st.conds.all (·.on)

@@ -143,6 +143,10 @@ structure St where
   /-- Whether the type `long double` occurs: the core program then has
   the structure that holds its values (`Fp.ldDef`). -/
   ld : Bool := false
+  /-- The objects of the function being elaborated that are declared with
+  `register` (§6.7.1p6), by their names in the core program: `&` takes
+  no address of them (§6.5.3.2p1). -/
+  registers : List Ident := []
   /-- The flexible array member (§6.7.2.1p18) of the structure types
   that have one: its name, its element type, whether that is const and
   volatile, and its offset. The core type has no such member. -/

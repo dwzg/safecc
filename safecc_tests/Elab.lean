@@ -442,6 +442,13 @@ def nineSrc : String :=
               (int (*)(int, int, int, int, int, int, int, ...))f; \
             return p(1, 2, 3, 4, 5, 6, 7, 8, 9);" nineSrc = "UB callMismatch"
 
+-- §6.5.3.2p1: no address of an object declared with register, or of a member of one
+#guard rejects (mainOf "register int r = 1; return *&r;") "declared with register (C17 6.5.3.2p1)"
+#guard rejects (mainOf "register struct { int a; } v = { 1 }; return *&v.a;") "declared with register (C17 6.5.3.2p1)"
+#guard rejects "int f(register int a) { return *&a; } int main(void) { return f(0); }" "declared with register"
+#guard val "register int r = 1; int q = 2; { int r = 5; q += *&r; } return q + r + sizeof r;" = "exit 12"
+#guard val "_Pragma(\"STDC FP_CONTRACT OFF\") return 7;" = "exit 7"
+
 /-! ## Not supported yet: an error, never a wrong program -/
 
 #guard rejects (mainOf "int n = 2; int a[n]; return 0;") "variable length arrays are not supported"

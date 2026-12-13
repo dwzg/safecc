@@ -65,8 +65,11 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      checks that its tokens are clang's on `tests/Preprocess`, which has
      the examples of §6.10.3.5. Unit tests are in
      `safecc_tests/Preprocess.lean`.
+   - *Pragmas.* Every `#pragma` is ignored, and the `_Pragma` operator
+     (§6.10.9) is removed with its operand after macro replacement. The
+     `STDC` pragmas ask for what is the case: no contraction of
+     floating expressions, no access to the floating-point environment.
    - *Not done.*
-     - `_Pragma` (§6.10.9).
      - Speed: the lexer runs on derivatives without caching, about
        0.6 MB of text a second.
    - *To prove.* Nothing about the preprocessor is proved yet: it ends
@@ -361,9 +364,10 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      and the function. Syntax trees carry the line there and nowhere
      else: there is no column, and an error in a statement of several
      lines is reported at its first line.
-   - *Open.* Diagnostics the standard asks for are missing in places
-     (§5.1.1.3): for example linkage conflicts (§6.2.2p7) and `&` on a
-     `register` object are accepted.
+   - *Open.* Diagnostics are missing in places: for example linkage
+     conflicts (§6.2.2p7, undefined behaviour) are accepted, and so is
+     the use of an array that is declared with `register` (§6.3.2.1p3,
+     undefined behaviour).
 6. **The compiler as one function** (`safecc.Compiler.compile`). Done.
    - `compile` runs passes 1 to 10 on a core program and gives the ELF
      executable, laid out as the differential tests did before. Its

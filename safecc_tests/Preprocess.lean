@@ -80,6 +80,14 @@ def rv32 := Target.rv32
 #guard pp rv64 "#error stop\n" = none
 #guard pp rv64 "#pragma STDC FP_CONTRACT ON\n#\nx\n" = some ["x"]
 #guard pp rv64 "#unknown\n" = none
+-- §6.10.9: the _Pragma operator, also from a macro's replacement (as in
+-- the example of §6.10.9p2), and over lines
+#guard pp rv64 "a _Pragma(\"STDC FP_CONTRACT OFF\") b\n" = some ["a", "b"]
+#guard pp rv64 "#define LISTING(x) PRAGMA(listing on #x)\n#define PRAGMA(x) _Pragma(#x)\nLISTING(../listing.dir) x\n" = some ["x"]
+#guard pp rv64 "_Pragma\n(\n\"once\"\n)\ny _Pragma(L\"wide\")\n" = some ["y"]
+#guard pp rv64 "_Pragma(once)\n" = none
+#guard pp rv64 "_Pragma \"once\"\n" = none
+#guard pp rv64 "x _Pragma(\"once\"\n" = none
 #guard pp rv64 "#if 0\n#unknown\n#error no\n#endif\n" = some []
 
 end PreprocessTests

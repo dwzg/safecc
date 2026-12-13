@@ -688,6 +688,13 @@ def elabExpr : Nat → Ast.Expr → E EV
       if v.fn then return { e := v.e, t := .pointer {} v.t }
       if v.bits.isSome then err "the operand of & is a bit-field (C17 6.5.3.2p1)"
       if !v.lv || v.temp then err "the operand of & is not an lvalue (C17 6.5.3.2p1)"
+      -- the object, or the one a member of which is designated
+      let rec root : Expr → Option Ident
+        | .var x => some x
+        | .member e _ _ _ => root e
+        | _ => none
+      if (root v.e).any (← get).registers.contains then
+        err "the operand of & designates an object that is declared with register (C17 6.5.3.2p1)"
       return { e := .addrOf v.e, t := .pointer { const := v.const, volatile := v.volatile } v.t }
     | .unary "*" e => derefEV (← rval (← elabExpr n e))
     | .unary "!" e =>
