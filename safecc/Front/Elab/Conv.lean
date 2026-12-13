@@ -528,11 +528,14 @@ structure DeclInfo where
   ty : QType
   params : Option (List (Option String × QType)) := none
 
-/-- A new tag for the core program, for the source tag `x`. -/
-def newCoreTag (x : String) : E String := do
+/-- A new tag for the core program, for a type of kind `kind` with the
+source tag `x`. -/
+def newCoreTag (x : String) (kind : CompositeKind := .struct) : E String := do
   let s ← get
-  let c := freshName x (fun c => s.coreTags.contains c) (s.coreTags.length + 1) 0
-  set { s with coreTags := c :: s.coreTags }
+  let (c, i) := freshFrom x (fun c => s.coreTags.contains c) (s.coreTags.length + 1)
+    ((s.tagNext.lookup x).getD 0)
+  set { s with coreTags := c :: s.coreTags, tagSrc := (c, kind, x, s.unit) :: s.tagSrc,
+               tagNext := (x, i + 1) :: s.tagNext.filter (·.1 != x) }
   return c
 
 /-- The type of the core object for an object of type `t` that is

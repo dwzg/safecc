@@ -95,7 +95,7 @@ def elabSpecs : Nat → List Ast.Spec → E SpecInfo
           if ti.isEnum || ti.kind != kind then err s!"the tag '{tag}' is of another kind (C17 6.7.2.3p2)"
           ty := some { ty := .composite kind ti.core }
         | none =>
-          let core ← newCoreTag tag
+          let core ← newCoreTag tag kind
           bindTag tag { isEnum := false, kind := kind, core := core }
           ty := some { ty := .composite kind core }
       | .enum tag items _ =>
@@ -160,10 +160,10 @@ def elabStruct : Nat → Bool → Option String → List Ast.StructDecl → E CT
             err s!"the type {CType.composite kind ti.core} is defined again (C17 6.7.2.3p1)"
           pure ti.core
         | none =>
-          let core ← newCoreTag x
+          let core ← newCoreTag x kind
           bindTag x { isEnum := false, kind := kind, core := core }
           pure core
-      | none => newCoreTag "anon" : E String)
+      | none => newCoreTag ".anon" kind : E String)
     let mut ms : List Member := []
     -- the names of the members, with those of anonymous structures and unions
     let mut names : List String := []
@@ -442,6 +442,8 @@ def elabParams : Nat → List Ast.Param → E (List (Option String × QType))
     if info.threadLocal then
       err "the storage-class specifier '_Thread_local' in a parameter declaration (C17 6.7.6.3p2)"
     if info.align != 0 then err "an alignment specifier for a parameter (C17 6.7.5p2)"
+    if info.isInline || info.noreturn then
+      err "a function specifier in a parameter declaration (C17 6.7.4p2)"
     match info.storage with
     | none | some "register" => pure ()
     | some k => err s!"the storage-class specifier '{k}' in a parameter declaration (C17 6.7.6.3p2)"
@@ -513,8 +515,9 @@ def elabExpr : Nat → Ast.Expr → E EV
       let items := (List.range vals.length).zip vals |>.map fun (i, v) =>
         InitItem.int (i * size) k (dm.convert k v)
       let ty : CType := .array (.int k) (vals.length + 1)
-      modify fun s => { s with
-        objs := s.objs.push { name := name, ty := { ty := ty, const := true }, init := some items } }
+      let o : GlobalObj :=
+        { name := name, ty := { ty := ty, const := true }, init := some items, unit := (← get).unit }
+      modify fun s => { s with objs := s.objs.push o }
       noteRef name
       return { e := .var name, t := ty, lv := true }
     | .string _ => err "elaboration: a string literal without its characters"
@@ -662,7 +665,8 @@ def elabExpr : Nat → Ast.Expr → E EV
         -- outside the body of a function: static storage duration (§6.5.2.5p5),
         -- and the initializers are constant expressions (§6.5.2.5p3)
         let name ← globalName ".lit"
-        modify fun s => { s with objs := s.objs.push { name := name, ty := t, tentative := true } }
+        let o : GlobalObj := { name := name, ty := t, tentative := true, unit := (← get).unit }
+        modify fun s => { s with objs := s.objs.push o }
         let (leaves, used) ← initObject n t.ty 0 (.var name) (.list items comma)
         let (inits, ty) ← staticItems t leaves used
         modify fun s => { s with objs := s.objs.map fun o =>

@@ -78,64 +78,82 @@ where
     | [] => []
     | t :: ts => coreTy t :: coreTys ts
 
+/-- A type with `tag` of every tag in it. -/
+def tagTy (tag : String → String) : CType → CType
+  | .pointer q t => .pointer q (tagTy tag t)
+  | .array t n => .array (tagTy tag t) n
+  | .function r ps v => .function (tagTy tag r) (tagTys ps) v
+  | .composite k t => .composite k (tag t)
+  | t => t
+where
+  tagTys : List CType → List CType
+    | [] => []
+    | t :: ts => tagTy tag t :: tagTys ts
+
 mutual
-/-- An expression with `coreTy` of every type in it. -/
-def coreExpr : Expr → Expr
-  | .nullPtr t => .nullPtr (coreTy t)
-  | .deref e => .deref (coreExpr e)
-  | .member e k t f => .member (coreExpr e) k t f
-  | .load t e => .load (coreTy t) (coreExpr e)
-  | .addrOf e => .addrOf (coreExpr e)
-  | .decay e => .decay (coreExpr e)
-  | .unop op k e => .unop op k (coreExpr e)
-  | .lnot e => .lnot (coreExpr e)
-  | .binop op k a b => .binop op k (coreExpr a) (coreExpr b)
-  | .cmp op k a b => .cmp op k (coreExpr a) (coreExpr b)
-  | .ptrCmp op a b => .ptrCmp op (coreExpr a) (coreExpr b)
-  | .ptrAdd elem p n => .ptrAdd (coreTy elem) (coreExpr p) (coreExpr n)
-  | .ptrDiff elem p q => .ptrDiff (coreTy elem) (coreExpr p) (coreExpr q)
-  | .cast src dst e => .cast (coreTy src) (coreTy dst) (coreExpr e)
-  | .logAnd a b => .logAnd (coreExpr a) (coreExpr b)
-  | .logOr a b => .logOr (coreExpr a) (coreExpr b)
-  | .cond c a b => .cond (coreExpr c) (coreExpr a) (coreExpr b)
-  | .assign t l r => .assign (coreTy t) (coreExpr l) (coreExpr r)
-  | .assignOp lk op ck post l r => .assignOp lk op ck post (coreExpr l) (coreExpr r)
-  | .ptrAssignAdd elem post l n => .ptrAssignAdd (coreTy elem) post (coreExpr l) (coreExpr n)
-  | .vload k e => .vload k (coreExpr e)
-  | .vstore k l r => .vstore k (coreExpr l) (coreExpr r)
-  | .comma a b => .comma (coreExpr a) (coreExpr b)
-  | .call fty f args => .call (coreTy fty) (coreExpr f) (coreExprs args)
+/-- An expression with `ty` of every type in it and `tag` of the tag of
+every member access. -/
+def mapExpr (ty : CType → CType) (tag : String → String) : Expr → Expr
+  | .nullPtr t => .nullPtr (ty t)
+  | .deref e => .deref (mapExpr ty tag e)
+  | .member e k t f => .member (mapExpr ty tag e) k (tag t) f
+  | .load t e => .load (ty t) (mapExpr ty tag e)
+  | .addrOf e => .addrOf (mapExpr ty tag e)
+  | .decay e => .decay (mapExpr ty tag e)
+  | .unop op k e => .unop op k (mapExpr ty tag e)
+  | .lnot e => .lnot (mapExpr ty tag e)
+  | .binop op k a b => .binop op k (mapExpr ty tag a) (mapExpr ty tag b)
+  | .cmp op k a b => .cmp op k (mapExpr ty tag a) (mapExpr ty tag b)
+  | .ptrCmp op a b => .ptrCmp op (mapExpr ty tag a) (mapExpr ty tag b)
+  | .ptrAdd elem p n => .ptrAdd (ty elem) (mapExpr ty tag p) (mapExpr ty tag n)
+  | .ptrDiff elem p q => .ptrDiff (ty elem) (mapExpr ty tag p) (mapExpr ty tag q)
+  | .cast src dst e => .cast (ty src) (ty dst) (mapExpr ty tag e)
+  | .logAnd a b => .logAnd (mapExpr ty tag a) (mapExpr ty tag b)
+  | .logOr a b => .logOr (mapExpr ty tag a) (mapExpr ty tag b)
+  | .cond c a b => .cond (mapExpr ty tag c) (mapExpr ty tag a) (mapExpr ty tag b)
+  | .assign t l r => .assign (ty t) (mapExpr ty tag l) (mapExpr ty tag r)
+  | .assignOp lk op ck post l r => .assignOp lk op ck post (mapExpr ty tag l) (mapExpr ty tag r)
+  | .ptrAssignAdd elem post l n => .ptrAssignAdd (ty elem) post (mapExpr ty tag l) (mapExpr ty tag n)
+  | .vload k e => .vload k (mapExpr ty tag e)
+  | .vstore k l r => .vstore k (mapExpr ty tag l) (mapExpr ty tag r)
+  | .comma a b => .comma (mapExpr ty tag a) (mapExpr ty tag b)
+  | .call fty f args => .call (ty fty) (mapExpr ty tag f) (mapExprs ty tag args)
   | e => e
-def coreExprs : List Expr → List Expr
+def mapExprs (ty : CType → CType) (tag : String → String) : List Expr → List Expr
   | [] => []
-  | e :: es => coreExpr e :: coreExprs es
+  | e :: es => mapExpr ty tag e :: mapExprs ty tag es
 end
 
-/-- A statement with `coreTy` of every type in it. -/
-def coreStmt : Stmt → Stmt
-  | .expr e => .expr (coreExpr e)
-  | .seq a b => .seq (coreStmt a) (coreStmt b)
-  | .ite c a b => .ite (coreExpr c) (coreStmt a) (coreStmt b)
-  | .while c b => .while (coreExpr c) (coreStmt b)
-  | .doWhile b c => .doWhile (coreStmt b) (coreExpr c)
-  | .for c s b => .for (c.map coreExpr) (s.map coreExpr) (coreStmt b)
-  | .return e => .return (e.map coreExpr)
-  | .block ds b => .block (ds.map fun d => (d.1, coreTy d.2)) (coreStmt b)
-  | .labeled l s => .labeled l (coreStmt s)
-  | .switch k e b => .switch k (coreExpr e) (coreStmt b)
-  | .uninit x t => .uninit x (coreTy t)
+/-- A statement with `ty` of every type in it and `tag` of the tag of
+every member access. -/
+def mapStmt (ty : CType → CType) (tag : String → String) : Stmt → Stmt
+  | .expr e => .expr (mapExpr ty tag e)
+  | .seq a b => .seq (mapStmt ty tag a) (mapStmt ty tag b)
+  | .ite c a b => .ite (mapExpr ty tag c) (mapStmt ty tag a) (mapStmt ty tag b)
+  | .while c b => .while (mapExpr ty tag c) (mapStmt ty tag b)
+  | .doWhile b c => .doWhile (mapStmt ty tag b) (mapExpr ty tag c)
+  | .for c s b => .for (c.map (mapExpr ty tag)) (s.map (mapExpr ty tag)) (mapStmt ty tag b)
+  | .return e => .return (e.map (mapExpr ty tag))
+  | .block ds b => .block (ds.map fun d => (d.1, ty d.2)) (mapStmt ty tag b)
+  | .labeled l s => .labeled l (mapStmt ty tag s)
+  | .switch k e b => .switch k (mapExpr ty tag e) (mapStmt ty tag b)
+  | .uninit x t => .uninit x (ty t)
   | s => s
+
+/-- A program with `ty` of every type in it and `tag` of every tag of a
+definition and of a member access. -/
+def mapProgram (ty : CType → CType) (tag : String → String) (p : Program) : Program :=
+  { p with
+    composites := p.composites.map fun d =>
+      { d with tag := tag d.tag, members := d.members.map fun m => { m with ty := ty m.ty } },
+    globals := p.globals.map fun g => { g with ty := ty g.ty },
+    funs := p.funs.map fun f =>
+      { f with ret := ty f.ret, params := f.params.map fun q => (q.1, ty q.2),
+               body := mapStmt ty tag f.body } }
 
 /-- A program with `coreTy` of every type in it: no floating type is
 left. -/
-def coreProgram (p : Program) : Program :=
-  { p with
-    composites := p.composites.map fun d =>
-      { d with members := d.members.map fun m => { m with ty := coreTy m.ty } },
-    globals := p.globals.map fun g => { g with ty := coreTy g.ty },
-    funs := p.funs.map fun f =>
-      { f with ret := coreTy f.ret, params := f.params.map fun q => (q.1, coreTy q.2),
-               body := coreStmt f.body } }
+def coreProgram (p : Program) : Program := mapProgram coreTy id p
 
 /-- The functions, in C, on the encodings as integers: the short name of
 each and its text. A function may call those before it. `U` is

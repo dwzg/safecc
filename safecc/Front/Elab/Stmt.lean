@@ -14,11 +14,12 @@ import safecc.Front.Elab.Expr
 * **Statements** (§6.8) map to the core statements one to one; the
   clauses of `for` are a block (§6.8.5p5). The constraints on `case`,
   `default`, `break`, `continue`, `goto` and `return` are checked.
-* **Programs** (§6.9). Declarations of the same object or function have
-  to give it the same type (§6.2.7p2 leaves other cases undefined);
-  tentative definitions (§6.9.2p2) become zero-initialised objects. There
-  is one translation unit: an object or function that is used has to be
-  defined in it, and `main` is `int main(void)` (§5.1.2.2.1).
+* **External declarations** (§6.9). Declarations of the same object or
+  function in a translation unit have to give it the same type (§6.2.7p2
+  leaves other cases undefined); each identifier with linkage has a name
+  in the core program that tells which object or function of the program
+  it is (`linkName`, §6.2.2). `safecc.Front.Elab.Link` puts the
+  translation units together.
 
 Not supported yet: what `safecc.Front.Elab.Expr` lists.
 -/
@@ -46,68 +47,122 @@ def staticInit (t : QType) (i : Ast.Init) : E (List InitItem × CType) := do
   let (leaves, used) ← initObject fuel t.ty 0 (.var "") i
   staticItems t leaves used
 
-/-- Declare a function of type `ty` (§6.7.6.3), or define it; `old` gives
-the promoted types of the parameters of a definition without a prototype.
-Returns its type after this declaration, the composite of the types of
-its declarations (§6.2.7p4). -/
-def declareFun (x : String) (ty : CType) (define : Bool) (old : Option (List CType) := none) :
-    E CType := do
+/-- The linkage that a declaration gives the identifier `x` (§6.2.2p3–p5),
+as the name of the object or function in the core program: `storage` is
+the storage-class specifier of the declaration, which is at file scope or
+has `extern` or declares a function, and `isFun` tells a function. An
+identifier with external linkage has its own name there. So has one with
+internal linkage if the program is one translation unit; in a program of
+several its name tells the unit, as it is an object or function of its
+own in each (§6.2.2p2). A unit that has the identifier with both linkages
+is undefined (§6.2.2p7) and rejected. -/
+def linkName (x : String) (storage : Option String) (isFun : Bool) : E Ident := do
   let s ← get
-  if s.objs.any (·.name == x) then err s!"'{x}' is declared as an object and as a function"
-  match s.funSigs.findIdx? (·.name == x) with
+  let prior := s.links.lookup x
+  -- §6.2.2p4, p5: with `extern`, and for a function without a storage-class
+  -- specifier, the linkage of a prior declaration that is visible
+  let bound : Option Binding := s.ids.findSome? (·.lookup x)
+  let visible : Option Bool :=
+    match prior, bound with
+    | some (c, i), some (.var c' _ true) => if c == c' then some i else none
+    | some (c, i), some (.func c' _) => if c == c' then some i else none
+    | _, _ => none
+  let internal :=
+    if storage == some "static" then true
+    else if storage == some "extern" || isFun then visible.getD false
+    else false
+  match prior with
+  | some (c, i) =>
+    if i != internal then
+      err s!"'{x}' is declared with internal and with external linkage (C17 6.2.2p7)"
+    return c
+  | none =>
+    let c := if internal && s.multi then s!"{x}.u{s.unit}" else x
+    set { s with links := (x, c, internal) :: s.links }
+    return c
+
+/-- Whether two declarations of a function give it compatible types
+(§6.2.7p2, §6.7.6.3p15): the type of each and, if it is of a definition
+without a prototype, the promoted types of the parameters. -/
+def funCompatible (t : CType) (told : Option (List CType)) (u : CType)
+    (uold : Option (List CType)) : Bool :=
+  -- a type without a prototype and one with: the parameters are their own
+  -- promotions, or, if the first is that of a definition, the promoted
+  -- types of its parameters
+  let fits (proto : CType) (old : Option (List CType)) : Bool :=
+    match proto, old with
+    | .function _ ps v, some qs => !v && ps == qs
+    | .function _ ps v, none => protoFitsNone ps v
+    | _, _ => false
+  let ret : CType → CType
+    | .function r _ _ => r
+    | t => t
+  if ret t != ret u then false
+  else match isNoProto t, isNoProto u with
+    | true, true => true
+    | true, false => fits u told
+    | false, true => fits t uold
+    | false, false => t == u
+
+/-- Declare the function `x` with the type `ty` (§6.7.6.3), or define it;
+`c` is its name in the core program, and `old` gives the promoted types
+of the parameters of a definition without a prototype. `file` tells a
+declaration at file scope, `inl` one with `inline`, and `ext` one with
+`extern` (§6.7.4p7). Returns the type after this declaration, the
+composite of the types of its declarations in the translation unit
+(§6.2.7p4). -/
+def declareFun (x : String) (c : Ident) (ty : CType) (define : Bool)
+    (old : Option (List CType) := none) (file : Bool := true) (inl : Bool := false)
+    (ext : Bool := false) : E CType := do
+  let s ← get
+  if (s.objIdx c).isSome then err s!"'{x}' is declared as an object and as a function"
+  let only := !file || (inl && !ext)
+  match s.funIdx c with
   | some i =>
     let f := s.funSigs[i]!
-    -- §6.7.6.3p15: a type without a prototype and one with: the parameters
-    -- are their own promotions, or, if the first is that of a definition,
-    -- the promoted types of its parameters
-    let fits (proto : CType) (old : Option (List CType)) : Bool :=
-      match proto, old with
-      | .function _ ps v, some qs => !v && ps == qs
-      | .function _ ps v, none => protoFitsNone ps v
-      | _, _ => false
-    let ret : CType → CType
-      | .function r _ _ => r
-      | t => t
-    let ok :=
-      if ret f.ty != ret ty then false
-      else match isNoProto f.ty, isNoProto ty with
-        | true, true => true
-        | true, false => fits ty f.old
-        | false, true => fits f.ty old
-        | false, false => f.ty == ty
-    if !ok then
+    if !funCompatible f.ty f.old ty old then
       err s!"'{x}' is declared with the types {f.ty} and {ty} (C17 6.7p4)"
     if f.defined && define then err s!"the function '{x}' is defined twice (C17 6.9p3)"
     -- the composite type (§6.2.7p3) is the one with the prototype
     let ty' := if isNoProto f.ty then ty else f.ty
-    let f' : FunSig := { f with ty := ty', defined := f.defined || define, old := f.old <|> old }
+    let f' : FunSig :=
+      { f with ty := ty', defined := f.defined || define, old := f.old <|> old,
+               inlineOnly := f.inlineOnly && only, anyInline := f.anyInline || inl }
     set { s with funSigs := s.funSigs.set! i f' }
     return ty'
   | none =>
-    set { s with funSigs := s.funSigs.push { name := x, ty := ty, defined := define, old := old } }
+    let f : FunSig :=
+      { name := c, ty := ty, defined := define, old := old, unit := s.unit,
+        internal := s.links.any fun l => l.2.1 == c && l.2.2,
+        inlineOnly := only, anyInline := inl }
+    set { s with funSigs := s.funSigs.push f }
     return ty
 
-/-- Declare or define the object `name` with static storage duration
-(§6.9.2): `init` is the initializer of a definition, `tentative` tells a
-definition without one. Returns its type after this declaration, the
-composite of the types of its declarations (§6.2.7p4). -/
-def declareObj (name : Ident) (ty : QType) (init : Option (List InitItem)) (tentative : Bool) :
-    E QType := do
+/-- Declare or define the object `x` with static storage duration
+(§6.9.2), whose name in the core program is `name`: `init` is the
+initializer of a definition, `tentative` tells a definition without one.
+Returns its type after this declaration, the composite of the types of
+its declarations in the translation unit (§6.2.7p4). -/
+def declareObj (x : String) (name : Ident) (ty : QType) (init : Option (List InitItem))
+    (tentative : Bool) : E QType := do
   let s ← get
-  if s.funSigs.any (·.name == name) then err s!"'{name}' is declared as a function and as an object"
-  match s.objs.findIdx? (·.name == name) with
+  if (s.funIdx name).isSome then err s!"'{x}' is declared as a function and as an object"
+  match s.objIdx name with
   | some i =>
     let o := s.objs[i]!
     if !compatible o.ty.ty ty.ty || o.ty.const != ty.const || o.ty.volatile != ty.volatile then
-      err s!"'{name}' is declared with the types {o.ty.ty} and {ty.ty} (C17 6.7p4)"
-    if o.init.isSome && init.isSome then err s!"the object '{name}' is defined twice (C17 6.9p5)"
+      err s!"'{x}' is declared with the types {o.ty.ty} and {ty.ty} (C17 6.7p4)"
+    if o.init.isSome && init.isSome then err s!"the object '{x}' is defined twice (C17 6.9p5)"
     -- the composite type (§6.2.7p3): the size of the array, if one declaration has it
     let ty' := if isIncompleteArray o.ty.ty then ty else o.ty
     let o' := { o with ty := ty', init := init <|> o.init, tentative := o.tentative || tentative }
     set { s with objs := s.objs.set! i o' }
     return ty'
   | none =>
-    set { s with objs := s.objs.push { name := name, ty := ty, init := init, tentative := tentative } }
+    let o : GlobalObj :=
+      { name := name, ty := ty, init := init, tentative := tentative, unit := s.unit,
+        internal := s.links.any fun l => l.2.1 == name && l.2.2 }
+    set { s with objs := s.objs.push o }
     return ty
 
 /-- A declaration (§6.7), at file scope or in a block: the statements
@@ -121,8 +176,9 @@ def elabDecl (d : Ast.Decl) : E (List Stmt) := do
     match specs, ds with
     | [.suRef u tag], [] =>
       if (← lookupTagHere tag).isNone then
-        let core ← newCoreTag tag
-        bindTag tag { isEnum := false, kind := if u then .union else .struct, core := core }
+        let kind : CompositeKind := if u then .union else .struct
+        let core ← newCoreTag tag kind
+        bindTag tag { isEnum := false, kind := kind, core := core }
       return []
     | _, _ => pure ()
     -- §6.7p2: a declaration declares a declarator, a tag or enumeration constants
@@ -131,10 +187,18 @@ def elabDecl (d : Ast.Decl) : E (List Stmt) := do
       | _ => false
     if ds.isEmpty && !specs.any declares then err "a declaration that declares nothing (C17 6.7p2)"
     let info ← elabSpecs fuel specs
+    if ds.isEmpty && (info.isInline || info.noreturn) then
+      err "a function specifier in a declaration that declares no function (C17 6.7.4p2)"
     let mut out : List Stmt := []
     for ⟨d, init⟩ in ds do
       let di ← elabDeclarator fuel info.ty d
       let some x := di.name | err "a declarator without an identifier"
+      -- §6.7.4p2, p4: function specifiers are for functions, and not for `main`
+      if info.isInline || info.noreturn then
+        if info.storage == some "typedef" || !isFunc di.ty.ty then
+          err s!"'{x}' is declared with a function specifier and is not a function (C17 6.7.4p2)"
+        if x == "main" && info.storage != some "static" then
+          err "a declaration of main has a function specifier (C17 6.7.4p4)"
       let isVar : Binding → Bool
         | .var _ _ true => true
         | _ => false
@@ -149,13 +213,12 @@ def elabDecl (d : Ast.Decl) : E (List Stmt) := do
         if !file && info.storage.isNone then
           err s!"'{x}' is declared in a block with _Thread_local and neither static nor extern \
             (C17 6.7.1p3)"
-      if (file || info.storage == some "extern") && info.storage != some "typedef"
-          && !isFunc di.ty.ty then
-        match (← get).threads.lookup x with
+      let noteThread (c : Ident) : E Unit := do
+        match (← get).threads.lookup c with
         | some tl =>
           if tl != info.threadLocal then
             err s!"'{x}' is declared with _Thread_local and without it (C17 6.7.1p3)"
-        | none => modify fun s => { s with threads := (x, info.threadLocal) :: s.threads }
+        | none => modify fun s => { s with threads := (c, info.threadLocal) :: s.threads }
       -- §6.7.5p2, p4: an alignment specifier is for an object that is not
       -- declared with register, and asks for no less than its type needs
       if info.align != 0 then
@@ -166,7 +229,8 @@ def elabDecl (d : Ast.Decl) : E (List Stmt) := do
       -- the alignment of an object with static storage duration
       let setAlign (name : Ident) : E Unit :=
         modify fun s => { s with objs := s.objs.map fun o =>
-          if o.name == name then { o with align := max o.align info.align } else o }
+          if o.name == name && o.unit == s.unit then { o with align := max o.align info.align }
+          else o }
       if info.storage == some "typedef" then
         if init.isSome then err s!"the typedef '{x}' has an initializer (C17 6.7.9p3)"
         -- §6.7p3: a typedef name may be declared again as the same type
@@ -180,42 +244,54 @@ def elabDecl (d : Ast.Decl) : E (List Stmt) := do
           err s!"the function '{x}' is declared in a block with a storage-class specifier \
             other than extern (C17 6.7.1p7)"
         checkFree x isFun
-        bindId x (.func x (← declareFun x di.ty.ty false))
+        let c ← linkName x info.storage true
+        let ext := info.storage == some "extern"
+        bindId x (.func c (← declareFun x c di.ty.ty false none file info.isInline ext))
       else if file then
         if info.storage == some "auto" || info.storage == some "register" then
           err s!"'{x}' is declared at file scope with '{info.storage.getD ""}' (C17 6.9p2)"
         checkFree x isVar
+        let c ← linkName x info.storage false
+        noteThread c
         match init with
         | some i =>
           -- the object is in scope in its initializer (§6.2.1p7)
-          let ty ← declareObj x di.ty none false
-          bindId x (.var x ty true)
+          let ty ← declareObj x c di.ty none false
+          bindId x (.var c ty true)
           let (items, ty) ← staticInit di.ty i
-          let ty ← declareObj x { di.ty with ty := ty } (some items) false
-          bindId x (.var x ty true)
+          let ty ← declareObj x c { di.ty with ty := ty } (some items) false
+          bindId x (.var c ty true)
         | none =>
-          let ty ← declareObj x di.ty none (info.storage != some "extern")
-          bindId x (.var x ty true)
-        setAlign x
+          let ty ← declareObj x c di.ty none (info.storage != some "extern")
+          bindId x (.var c ty true)
+        setAlign c
       else if info.storage == some "extern" then
-        -- §6.2.2p4: the object of the program with this name
+        -- §6.2.2p4: the object of the program with this name, or the one
+        -- of the translation unit if a declaration with internal linkage
+        -- is visible
         if init.isSome then
           err s!"'{x}' is declared in a block with extern and has an initializer (C17 6.7.9p5)"
+        let c ← linkName x info.storage false
         checkFree x fun
-          | .var c _ true => c == x
+          | .var c' _ true => c' == c
           | _ => false
-        let ty ← declareObj x di.ty none false
-        bindId x (.var x ty true)
-        setAlign x
+        noteThread c
+        let ty ← declareObj x c di.ty none false
+        bindId x (.var c ty true)
+        setAlign c
       else if info.storage == some "static" then
         checkFree x
         let g ← globalName s!"{(← get).fname}.{x}"
-        let _ ← declareObj g di.ty none true
+        let _ ← declareObj x g di.ty none true
         bindId x (.var g di.ty true)
+        -- §6.7.4p3: not in an inline definition with external linkage
+        if !di.ty.const then
+          let bad := s!"defines the object '{x}' with static storage duration"
+          modify fun s => { s with inlBad := s.inlBad <|> some bad }
         match init with
         | some i =>
           let (items, ty) ← staticInit di.ty i
-          let ty ← declareObj g { di.ty with ty := ty } (some items) false
+          let ty ← declareObj x g { di.ty with ty := ty } (some items) false
           bindId x (.var g ty true)
         | none => pure ()
         setAlign g
@@ -438,6 +514,8 @@ def elabFun (specs : List Ast.Spec) (d : Ast.Declarator) (kr : List Ast.Decl)
   let some x := di.name | err "a function definition without a name"
   let (.function ret cps variadic) := di.ty.ty
     | err s!"'{x}' is defined with a body but is not a function"
+  if x == "main" && info.storage != some "static" && (info.isInline || info.noreturn) then
+    err "a declaration of main has a function specifier (C17 6.7.4p4)"
   let some params := di.params
     | err s!"the function '{x}' gets its type from a typedef (C17 6.9.1p2)"
   match ret with
@@ -464,6 +542,8 @@ def elabFun (specs : List Ast.Spec) (d : Ast.Declarator) (kr : List Ast.Decl)
       | .assert .. => err "a static assertion among the declarations of parameters (C17 6.9.1p6)"
       | .decl ss ds =>
         let pinfo ← elabSpecs fuel ss
+        if pinfo.isInline || pinfo.noreturn then
+          err "a function specifier in the declaration of a parameter (C17 6.7.4p2)"
         if pinfo.threadLocal || pinfo.align != 0 || (pinfo.storage.isSome && pinfo.storage != some "register") then
           err "the declaration of a parameter has a storage-class specifier other than register \
             or an alignment specifier (C17 6.9.1p6)"
@@ -490,10 +570,14 @@ def elabFun (specs : List Ast.Spec) (d : Ast.Declarator) (kr : List Ast.Decl)
   checkFree x fun
     | .func .. => true
     | _ => false
-  bindId x (.func x (← declareFun x di.ty.ty true (if old then some cps else none)))
+  let c ← linkName x info.storage true
+  bindId x (.func c (← declareFun x c di.ty.ty true (if old then some cps else none) true
+    info.isInline (info.storage == some "extern")))
+  let refs0 := (← get).refs.length
   modify fun s => { s with fname := x, ret := ret, used := itemsExterns body, blocks := [[]],
                            labels := [],
-                           gotos := [], loops := 0, switches := [], va := none, registers := [] }
+                           gotos := [], loops := 0, switches := [], va := none, registers := [],
+                           inlBad := none }
   let (ps, stmts) ← inScope do
     -- The first parameters are those of the core function. The others
     -- are objects of its outermost block, which get their values from
@@ -547,107 +631,15 @@ def elabFun (specs : List Ast.Spec) (d : Ast.Declarator) (kr : List Ast.Decl)
   for l in s.gotos do
     if !s.labels.contains l then err s!"goto to the label '{l}', which is not defined (C17 6.8.6.1p1)"
   let decls := s.blocks.head?.getD []
-  let f : FunDef := { name := x, ret := ret, params := ps, body := .block decls (seqs stmts) }
-  set { s with funs := s.funs.push f, fname := "", blocks := [] }
-
-/-- The core program of a translation unit (§6.9), for the data model
-`dm`. -/
-def elabUnit (dm : DataModel) (tu : Ast.TransUnit) : Except String (Program × List String) := do
-  let run : E Unit := do
-    for d in tu do
-      match d with
-      | .fn l specs d kr body =>
-        modify fun s => { s with line := l }
-        elabFun specs d kr body
-      | .decl l d =>
-        modify fun s => { s with line := l }
-        let _ ← elabDecl d
-    -- the core types of the objects that are declared with an alignment
-    for o in (← get).objs do
-      if o.align != 0 && (sizeAlign dm (← get).tenv o.ty.ty).isSome then
-        let cty ← alignedType o.ty.ty o.align
-        modify fun s => { s with objs := s.objs.map fun o' =>
-          if o'.name == o.name then { o' with ty := { o'.ty with ty := cty } } else o' }
-  let ((), s) ← run.run { dm := dm }
-  -- one translation unit: what is used is defined here
-  for f in s.funSigs do
-    if !f.defined && s.refs.contains f.name then
-      throw s!"the function '{f.name}' is used but not defined"
-  -- §5.1.2.2.1: `int main(void)` or `int main(int argc, char *argv[])`
-  let argvT : CType := .pointer {} (.pointer {} (.int .char))
-  let mainArgs : CType := .function (.int .int) [.int .int, argvT] false
-  let withArgs ← (match s.funSigs.find? (·.name == "main") with
-    | some f =>
-      -- a definition without a prototype has the type of its parameters
-      let ty := match f.old, f.ty with
-        | some ps, .function r _ _ => if isNoProto f.ty then .function r ps false else f.ty
-        | _, t => t
-      if !f.defined then throw "the function 'main' is not defined"
-      else if ty == .function (.int .int) [] false then pure false
-      else if ty == mainArgs then pure true
-      else throw "main is not defined as int main(void) or int main(int, char **) \
-        (C17 5.1.2.2.1)"
-    | none => throw "the program has no function 'main' (C17 5.1.2.2.1)" : Except String Bool)
-  let mut globals : List GlobalVar := []
-  for o in s.objs do
-    if o.init.isNone && !o.tentative then
-      if s.refs.contains o.name then
-        throw s!"the object '{o.name}' is used but not defined"
-    else
-      if (sizeAlign dm s.tenv o.ty.ty).isNone then
-        throw s!"the object '{o.name}' has the incomplete type {o.ty.ty} (C17 6.9.2p3)"
-      globals := globals ++
-        [{ name := o.name, ty := o.ty.ty, readOnly := o.ty.const, init := o.init.getD [] }]
-  -- the structure that holds a `long double`, before the types that have
-  -- a member of it
-  let composites := (if s.ld then [Fp.ldDef] else []) ++ s.composites.toList
-  if !withArgs then
-    return ({ composites := composites, globals := globals, funs := s.funs.toList,
-              main := "main" }, s.fpUsed)
-  -- The program is started without arguments: `argc` is 0 and `argv[0]` a
-  -- null pointer (§5.1.2.2.1p2). The entry point is a function that calls
-  -- `main` so; reaching the end of `main` returns 0 (§5.1.2.2.3).
-  let argv : GlobalVar := { name := ".argv", ty := .array (.pointer {} (.int .char)) 1 }
-  let call : Expr := .call mainArgs (.funcAddr "main") [.intConst .int 0, .decay (.var ".argv")]
-  let entry : FunDef :=
-    { name := ".start", ret := .int .int, params := [], body := Stmt.return (some call) }
-  let ret0 : Stmt := Stmt.return (some (.intConst .int 0))
-  let funs := s.funs.toList.map fun f =>
-    if f.name == "main" then { f with body := .seq f.body ret0 } else f
-  return ({ composites := composites, globals := globals ++ [argv],
-            funs := funs ++ [entry], main := ".start" }, s.fpUsed)
-
-/-- The core program of a translation unit for the target `t`: floating
-values are the integers of their encodings, or structures of two for
-`long double`, and the functions for floating arithmetic that the
-program calls are part of it (`safecc.Front.Elab.Fp`). -/
-def elabProgram (t : Target) (tu : Ast.TransUnit) : Except String Program := do
-  let (p, used) ← elabUnit t.dataModel tu
-  let p := Fp.coreProgram p
-  if used.isEmpty then return p
-  if p.funs.any (·.name.startsWith Fp.pre) then
-    throw s!"an identifier that starts with {Fp.pre} is reserved for floating-point arithmetic"
-  let fail {α : Type} (e : String) : Except String α :=
-    throw s!"the functions for floating-point arithmetic: {e}"
-  match Id.run (parseFile t (fun _ => (none : Option String)) "<floating-point arithmetic>"
-      (Fp.source used)) with
-  | .error e => fail e
-  | .ok rtu =>
-    match elabUnit t.dataModel rtu with
-    | .error e => fail e
-    | .ok (rt, _) =>
-      return { p with funs := (Fp.coreProgram rt).funs.filter (·.name != "main") ++ p.funs }
+  let f : FunDef := { name := c, ret := ret, params := ps, body := .block decls (seqs stmts) }
+  -- §6.7.4p3: what an inline definition with external linkage may not have
+  let used := s.refs.take (s.refs.length - refs0)
+  let bad := s.inlBad <|> (s.links.reverse.find? fun l => l.2.2 && used.contains l.2.1).map fun l =>
+    s!"refers to '{l.1}', which has internal linkage"
+  let sigs := match s.funIdx c with
+    | some i => s.funSigs.modify i fun g => { g with inlBad := bad }
+    | none => s.funSigs
+  set { s with funs := s.funs.push f, funUnits := s.funUnits.push s.unit, funSigs := sigs,
+               fname := "", blocks := [] }
 
 end safecc.Front.Elab
-
-namespace safecc.Front
-
-/-- The core program of the file `path` with text `src`, for target `t`:
-translation phases 1 to 7 (`parseFile`), then elaboration. -/
-def elabFile {m : Type → Type} [Monad m] (t : Target) (read : String → m (Option String))
-    (path src : String) : m (Except String safecc.C.Program) := do
-  match ← parseFile t read path src with
-  | .error e => pure (.error e)
-  | .ok tu => pure (Elab.elabProgram t tu)
-
-end safecc.Front

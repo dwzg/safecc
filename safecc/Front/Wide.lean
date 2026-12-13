@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-import safecc.Front.Elab.Stmt
+import safecc.Front.Elab.Link
 
 /-!
 # 64-bit integers on a target with 32-bit registers

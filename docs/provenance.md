@@ -582,6 +582,27 @@ types with and without a prototype, and their composite type). gcc and
 clang serve only as test oracles.
 - **Added:** 2026-12-13.
 
+## Translation units and linkage (`safecc/Front/Elab/Link.lean`, `Stmt.lean`)
+
+Programs of several translation units were written for this project from
+C17 §5.1.1.1 and §5.1.1.2 (phase 8: references to objects and functions
+of other units are resolved), §6.2.2 (linkage; which declaration `extern`
+follows, and the undefined case of both linkages in a unit), §6.2.7p1 and
+p2 (when structure and union types of two units are compatible, and that
+the declarations of an object or function have compatible types), §6.7.4
+(inline definitions, the constraints on them, and that a call may use the
+external definition), §6.9p3 and p5 and §6.9.2 (one external definition;
+tentative definitions). Types of two units that refer to each other are
+compared by refining a partition of the types until it is stable, the
+textbook way to find the states of an automaton that behave alike (E. F.
+Moore, "Gedanken-experiments on Sequential Machines", Automata Studies,
+Princeton University Press, 1956); the simple quadratic form is used.
+Giving an identifier with internal linkage a name that tells its unit is
+renaming apart. No linker and no other compiler's handling of linkage was
+read. gcc and clang serve only as test oracles, on the programs of
+`tests/Link`.
+- **Added:** 2026-12-13.
+
 ## Arguments in a block (`safecc/Front/Elab/Conv.lean`, `Expr.lean`, `Stmt.lean`; `<stdarg.h>` in `Headers.lean`)
 
 Passing the arguments after the seventh, and those of a variable argument

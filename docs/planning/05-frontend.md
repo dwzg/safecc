@@ -184,9 +184,59 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      after assignments of zero to the scalars the list leaves out. An
      initializer for another member of a union overrides what was listed
      for the union before.
-   - *Declarations at file scope* (§6.9). One translation unit: a
-     function or object that is used has to be defined in it; tentative
-     definitions become zero-initialised objects.
+   - *Declarations at file scope* (§6.9). Tentative definitions become
+     zero-initialised objects; a function or object that is used has to
+     be defined in the program.
+   - *Translation units* (§5.1.1.1, phase 8 of §5.1.1.2;
+     `safecc.Front.Elab.Link`). A program is the files the driver is
+     given, each a translation unit. Each is preprocessed and parsed
+     alone and elaborated with its own file scope; then the units are
+     put together into one core program.
+     - *Linkage* (§6.2.2). An identifier with external linkage keeps its
+       name in the core program and is one object or function for all
+       units. One with internal linkage is an object or function of its
+       unit: in a program of several units its core name tells the unit
+       (`x.u1`; no identifier of the source has such a name). `extern`,
+       and a function declared without a storage-class specifier, take
+       the linkage of a declaration that is visible (§6.2.2p4, p5). A
+       unit that has an identifier with both linkages (§6.2.2p7,
+       undefined) is rejected.
+     - *Types.* A structure or union type that two units declare is two
+       types, which are compatible if the tags are the same and, when
+       both are complete, the members correspond (§6.2.7p1). The core
+       program has one type for them: `mergeTags` starts from the types
+       with the same kind and tag (or none) and tells apart those whose
+       members, bit-fields, alignments or qualifiers differ, until
+       nothing changes, so types that refer to each other are handled;
+       a type that a unit leaves incomplete goes with the complete type
+       of that tag. The tags are then renamed in the whole program.
+       Where the standard asks for less than equal members (member
+       types that are compatible and not the same; the members of a
+       union in another order; an incomplete type whose tag two other
+       units complete differently), the types stay two.
+     - *Declarations in two units* (§6.2.7p2). The types that the units
+       give an object or function have to be compatible after that.
+       Otherwise the program is undefined, and it is rejected; the
+       message names both files. gcc and clang do not look.
+     - *Definitions* (§6.9p5, §6.9.2p2). A tentative definition is a
+       definition of its unit; an object or function with external
+       linkage has at most one definition in the program, and one if it
+       is used.
+     - *Inline functions* (§6.7.4). If every declaration of a function
+       with external linkage at file scope in a unit has `inline`
+       without `extern`, the definition of the unit is an inline
+       definition, which is no external definition (§6.7.4p7). Whether
+       a call uses it or the external definition is unspecified: every
+       call uses the external definition, and inline definitions are
+       not part of the core program. So a function that is used and has
+       inline definitions only is rejected (§6.9p5, undefined; gcc and
+       clang at `-O0` fail to link it). The constraints of §6.7.4p3 on
+       an inline definition with external linkage are checked (no
+       modifiable object with static storage duration, no reference to
+       an identifier with internal linkage), and a function declared
+       with `inline` has to be defined in the unit (§6.7.4p7). Function
+       specifiers are for functions (§6.7.4p2) and not for `main`
+       (§6.7.4p4).
    - *`main`* (§5.1.2.2.1) is `int main(void)` or
      `int main(int argc, char *argv[])`. The second is called by a
      function the elaborator adds as the entry point, with `argc` 0 and
@@ -314,9 +364,9 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
        the core language, and the interpreter reports a call through a
        pointer of the wrong type (§6.5.2.2p9) as before.
      - This is not the calling convention of the psABI: it cannot be
-       seen while a program is one translation unit and nothing is
-       linked to it that safecc did not compile. It has to change with
-       separate compilation (phase 6).
+       seen while safecc compiles every translation unit of a program
+       in one run and nothing is linked to it that safecc did not
+       compile. It has to change with separate compilation (phase 6).
      - The interpreter reports `va_arg` without a next argument (the
        block ends, or there is none) and with a type larger than the
        argument's (bytes without a value). Open: it does not report
@@ -352,22 +402,26 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      syntax, clause by clause; no theorem relates it to a formal
      semantics of the surface language, since there is none here. It is
      reviewed against the standard and tested: unit tests
-     (`safecc_tests/Elab.lean`), and the programs of `tests/Run`, on
-     which the interpreter of the semantics, gcc and clang natively, and
-     the executables under QEMU on RV64 and RV32 have to agree;
+     (`safecc_tests/Elab.lean`, `safecc_tests/Link.lean`), and the
+     programs of `tests/Run` and, with several translation units,
+     `tests/Link`, on which the interpreter of the semantics, gcc and
+     clang natively, and the executables under QEMU on RV64 and RV32
+     have to agree;
      `tests/Run/ub` (undefined behaviour the interpreter has to report),
      `tests/Run/reject` (constraint violations that safecc, gcc and
      clang all have to reject), and `tests/Exec` (programs too long for
      the interpreter: gcc and clang natively and the executables under
-     QEMU have to agree).
+     QEMU have to agree). `tests/Link/reject` has programs of several
+     units that safecc, gcc and clang reject, and `tests/Link/undefined`
+     programs whose units do not agree on a type, which safecc rejects.
    - *Messages* name the line of the block item or external declaration
      and the function. Syntax trees carry the line there and nowhere
      else: there is no column, and an error in a statement of several
      lines is reported at its first line.
-   - *Open.* Diagnostics are missing in places: for example linkage
-     conflicts (§6.2.2p7, undefined behaviour) are accepted, and so is
-     the use of an array that is declared with `register` (§6.3.2.1p3,
-     undefined behaviour).
+   - *Open.* Diagnostics are missing in places: for example the use of
+     an array that is declared with `register` (§6.3.2.1p3, undefined
+     behaviour) is accepted, and enumerated types of two translation
+     units are not compared (they are `int`).
 6. **The compiler as one function** (`safecc.Compiler.compile`). Done.
    - `compile` runs passes 1 to 10 on a core program and gives the ELF
      executable, laid out as the differential tests did before. Its
@@ -376,8 +430,9 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      checks: for a program that does not fail on the platform `compile`
      reports, the process a loader makes from the file calls `exit`
      exactly when the program terminates, with its exit status.
-   - The driver: `safecc FILE -o OUT` (elaborate, `compile`, write the
-     file) and `safecc --run FILE` (elaborate, run the interpreter; the
+   - The driver: `safecc FILE... -o OUT` (elaborate the files, each a
+     translation unit, `compile`, write the file) and
+     `safecc --run FILE...` (elaborate, run the interpreter; the
      exit status is `main`'s, and undefined behaviour is reported with
      its clause).
    - *Speed.* The kind analysis for struct values (pass 8) visits the
@@ -589,6 +644,11 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
     list. Done.
 11. `long double` as binary128 (stage 8). Done.
 12. Volatile bit-fields. Done.
-13. Next: the speed of the interpreter (its memory) and of the code
+13. The `_Pragma` operator; no address of an object declared with
+    `register`. Done.
+14. Programs of several translation units: linkage, compatible types
+    of two units, inline definitions (`safecc.Front.Elab.Link`,
+    `tests/Link`). Done.
+15. Next: the speed of the interpreter (its memory) and of the code
     for 64-bit integers on RV32; the corpus of `tests/Difftest` as C
     source; the proofs of stages 7 and 8.

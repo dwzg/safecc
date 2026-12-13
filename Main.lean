@@ -17,11 +17,12 @@ def usage : String :=
   "       safecc --tokens FILE [--target rv64|rv32]   (print the tokens, one a line)\n" ++
   "       safecc --parse FILE [--target rv64|rv32]   (print the derivation of each\n" ++
   "                                                   external declaration)\n" ++
-  "       safecc --run FILE [--target rv64|rv32]   (run the program in the interpreter\n" ++
-  "                                                 of the C semantics)\n" ++
-  "       safecc --run-lowered FILE [--target rv64|rv32]   (run the program as the\n" ++
-  "                                                 compiler takes it for the target)\n" ++
-  "       safecc FILE -o OUT [--target rv64|rv32]   (compile to an ELF executable)"
+  "       safecc --run FILE... [--target rv64|rv32]   (run the program in the interpreter\n" ++
+  "                                                    of the C semantics)\n" ++
+  "       safecc --run-lowered FILE... [--target rv64|rv32]   (run the program as the\n" ++
+  "                                                    compiler takes it for the target)\n" ++
+  "       safecc FILE... -o OUT [--target rv64|rv32]   (compile to an ELF executable;\n" ++
+  "                                                     each file is a translation unit)"
 
 def printTargetInfo (t : Target) : IO Unit := do
   let dm := t.dataModel
@@ -61,30 +62,41 @@ def parseFile (t : Target) (file : String) : IO UInt32 := do
     return 0
   | .error e => IO.eprintln s!"safecc: {file}: {e}"; return 1
 
-/-- Run the program of a file in the interpreter of the C semantics
+/-- The core program of the files, each a translation unit (C17
+§5.1.1.1), and what a message about the program starts with: the name of
+the file if it is one. -/
+def elabFiles (t : Target) (files : List String) : IO (Except String C.Program × String) := do
+  let mut srcs : List (String × String) := []
+  for f in files do srcs := srcs ++ [(f, ← IO.FS.readFile f)]
+  let label := match files with
+    | [f] => s!"safecc: {f}: "
+    | _ => "safecc: "
+  return (← Front.elabFiles t readIfExists srcs, label)
+
+/-- Run the program of the files in the interpreter of the C semantics
 (`--run`): the exit status is `main`'s result (C17 §5.1.2.2.3). Undefined
 behaviour, and a run that does not finish, are reported with status 125.
 With `lowered`, the program is the one the compiler takes for the target
 (`Front.forTarget`, `--run-lowered`). -/
-def runFile (t : Target) (file : String) (lowered : Bool := false) : IO UInt32 := do
-  let prog ← Front.elabFile t readIfExists file (← IO.FS.readFile file)
+def runFiles (t : Target) (files : List String) (lowered : Bool := false) : IO UInt32 := do
+  let (prog, label) ← elabFiles t files
   match if lowered then prog >>= Front.forTarget t else prog with
   | .ok prog =>
     match C.runProgram t prog (fuel := 100000000) with
     | .ok v => return v.toNat.toUInt32
     | .error (.ub u) =>
       let name := ((reprStr u).splitOn ".").getLastD ""
-      IO.eprintln s!"safecc: {file}: undefined behaviour: {name} (C17 {u.clause})"; return 125
-    | .error .outOfFuel => IO.eprintln s!"safecc: {file}: the run did not finish"; return 125
-    | .error .outOfMemory => IO.eprintln s!"safecc: {file}: out of memory"; return 125
-    | .error (.stuck msg) => IO.eprintln s!"safecc: {file}: stuck: {msg}"; return 125
-  | .error e => IO.eprintln s!"safecc: {file}: {e}"; return 1
+      IO.eprintln s!"{label}undefined behaviour: {name} (C17 {u.clause})"; return 125
+    | .error .outOfFuel => IO.eprintln s!"{label}the run did not finish"; return 125
+    | .error .outOfMemory => IO.eprintln s!"{label}out of memory"; return 125
+    | .error (.stuck msg) => IO.eprintln s!"{label}stuck: {msg}"; return 125
+  | .error e => IO.eprintln s!"{label}{e}"; return 1
 
-/-- Compile a file to an ELF executable (`Compiler.compile`, which
+/-- Compile the files to an ELF executable (`Compiler.compile`, which
 `Compiler.compile_correct` is about), from the core program as the
 compiler takes it for the target (`Front.forTarget`). -/
-def compileFile (t : Target) (file out : String) : IO UInt32 := do
-  let prog ← Front.elabFile t readIfExists file (← IO.FS.readFile file)
+def compileFiles (t : Target) (files : List String) (out : String) : IO UInt32 := do
+  let (prog, label) ← elabFiles t files
   match prog >>= Front.forTarget t with
   | .ok prog =>
     match Compiler.compile t prog with
@@ -93,8 +105,24 @@ def compileFile (t : Target) (file out : String) : IO UInt32 := do
       let rx : IO.AccessRight := { read := true, execution := true }
       IO.setAccessRights out { user := { rx with write := true }, group := rx, other := rx }
       return 0
-    | .error e => IO.eprintln s!"safecc: {file}: {e}"; return 1
-  | .error e => IO.eprintln s!"safecc: {file}: {e}"; return 1
+    | .error e => IO.eprintln s!"{label}{e}"; return 1
+  | .error e => IO.eprintln s!"{label}{e}"; return 1
+
+/-- The files, the output and the target that the arguments name. -/
+structure Opts where
+  files : List String := []
+  out : Option String := none
+  target : String := "rv64"
+
+/-- Read the arguments of a run or a compilation: files, `-o OUT` and
+`--target NAME` in any order. -/
+def parseOpts : List String → Opts → Option Opts
+  | [], o => some o
+  | "-o" :: out :: rest, o =>
+    if o.out.isSome then none else parseOpts rest { o with out := some out }
+  | "--target" :: n :: rest, o => parseOpts rest { o with target := n }
+  | a :: rest, o =>
+    if a.startsWith "-" then none else parseOpts rest { o with files := o.files ++ [a] }
 
 /-- Run `f` for the target named `n`. -/
 def withTarget (n : String) (f : Target → IO UInt32) : IO UInt32 :=
@@ -125,12 +153,17 @@ def main (args : List String) : IO UInt32 := do
   | ["--tokens", file, "--target", n] => withTarget n (tokensFile · file)
   | ["--parse", file] => parseFile Target.rv64 file
   | ["--parse", file, "--target", n] => withTarget n (parseFile · file)
-  | ["--run", file] => runFile Target.rv64 file
-  | ["--run", file, "--target", n] => withTarget n (runFile · file)
-  | ["--run-lowered", file] => runFile Target.rv64 file true
-  | ["--run-lowered", file, "--target", n] => withTarget n (runFile · file true)
-  | [file, "-o", out] => compileFile Target.rv64 file out
-  | [file, "-o", out, "--target", n] => withTarget n (compileFile · file out)
-  | _ =>
-    IO.eprintln usage
-    return 2
+  | "--run" :: rest =>
+    match parseOpts rest {} with
+    | some { files := f :: fs, out := none, target := n } => withTarget n (runFiles · (f :: fs))
+    | _ => IO.eprintln usage; return 2
+  | "--run-lowered" :: rest =>
+    match parseOpts rest {} with
+    | some { files := f :: fs, out := none, target := n } =>
+      withTarget n (runFiles · (f :: fs) true)
+    | _ => IO.eprintln usage; return 2
+  | rest =>
+    match parseOpts rest {} with
+    | some { files := f :: fs, out := some out, target := n } =>
+      withTarget n (compileFiles · (f :: fs) out)
+    | _ => IO.eprintln usage; return 2

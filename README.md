@@ -42,8 +42,9 @@ repository has:
   their IEEE 754 encodings, after a model in Lean (`safecc.C.Ieee`);
 - the compiler as one function from a core program to an ELF executable
   (`safecc.Compiler.compile`), with the theorem of the passes stated for
-  it (`compile_correct`), and the driver: `safecc FILE -o OUT` compiles a
-  C source file, `safecc --run FILE` runs it in the interpreter of the
+  it (`compile_correct`), and the driver: `safecc FILE... -o OUT` compiles
+  C source files, each a translation unit of the program, and
+  `safecc --run FILE...` runs the program in the interpreter of the
   semantics, which reports undefined behaviour. On RV32 the compiler
   takes the program after 64-bit integers have become pairs of words
   (`safecc.Front.Wide`; tested, not proved).
@@ -51,7 +52,8 @@ repository has:
 The interpreter is differentially tested against gcc and clang, and the
 passes against the interpreter on that corpus, on RV64 and RV32. The
 executables of the corpus also run under QEMU's RISC-V emulation. The C
-programs of `tests/Run` go through the whole compiler from source: the
+programs of `tests/Run` and, with several translation units, of
+`tests/Link` go through the whole compiler from source: the
 interpreter, gcc, clang and the executables under QEMU have to agree. The machine model
 is our own; `bridge/` proves that it agrees with the Sail model of RISC-V
 on RV64, from the model's reset to the environment call that ends the

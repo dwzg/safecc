@@ -69,6 +69,13 @@ structure GlobalObj where
   tentative : Bool := false
   /-- The alignment its declarations ask for (`_Alignas`, §6.7.5), or 0. -/
   align : Nat := 0
+  /-- The translation unit of these declarations (§5.1.1.1): an object
+  with external linkage has an entry for each unit that declares it. -/
+  unit : Nat := 0
+  /-- Whether the identifier has internal linkage (§6.2.2p3). -/
+  internal : Bool := false
+  /-- The type of the core object, if it is not `ty` (`alignedType`). -/
+  cty : Option CType := none
   deriving Inhabited
 
 /-- A bit-field (§6.7.2.1p10) of declared integer kind `kind` and of
@@ -82,13 +89,14 @@ structure BitField where
   bit : Nat
   width : Nat
   kind : IntKind
-  deriving Inhabited
+  deriving Inhabited, DecidableEq
 
 /-- Whether a member of a core type is one that holds bit-fields: the
 elaborator names it `.bfN`, which no member of the source is called. -/
 def isRunMember (f : String) : Bool := f.startsWith ".bf"
 
-/-- A function that is declared, and whether it is defined. -/
+/-- A function as a translation unit declares it, and whether the unit
+defines it. -/
 structure FunSig where
   name : Ident
   ty : CType
@@ -96,6 +104,19 @@ structure FunSig where
   /-- If the function is defined without a prototype (§6.9.1p6): the
   types of its parameters after the default argument promotions. -/
   old : Option (List CType) := none
+  /-- The translation unit of these declarations (§5.1.1.1): a function
+  with external linkage has an entry for each unit that declares it. -/
+  unit : Nat := 0
+  /-- Whether the identifier has internal linkage (§6.2.2p3). -/
+  internal : Bool := false
+  /-- Whether every declaration at file scope so far has `inline` and not
+  `extern`: then a definition is an inline definition (§6.7.4p7); and
+  whether one has `inline`. -/
+  inlineOnly : Bool := true
+  anyInline : Bool := false
+  /-- What an inline definition with external linkage may not have and
+  the body of the definition has (§6.7.4p3). -/
+  inlBad : Option String := none
   deriving Inhabited
 
 /-- The state of the elaborator. -/
@@ -113,6 +134,24 @@ structure St where
   bitFields : List ((CompositeKind × String) × List BitField) := []
   /-- The tags used in the core program. -/
   coreTags : List String := []
+  /-- For each of them: the kind of the type, the tag in the source or
+  what stands for none, and the translation unit. -/
+  tagSrc : List (String × CompositeKind × String × Nat) := []
+  /-- Where the search for a new name starts (`newCoreTag`, `globalName`):
+  for a tag of the source, and for the name of an object, the number
+  after the last one that was given. -/
+  tagNext : List (String × Nat) := []
+  nameNext : List (String × Nat) := []
+  /-- The number of the translation unit being elaborated, and whether
+  the program has more than one. -/
+  unit : Nat := 0
+  multi : Bool := false
+  /-- The names of the files of the translation units, for messages. -/
+  files : Array String := #[]
+  /-- The identifiers with linkage that the translation unit has declared
+  (§6.2.2): the name in the core program, and whether the linkage is
+  internal. -/
+  links : List (String × Ident × Bool) := []
   /-- The scopes of tags, innermost first. -/
   tags : List (List (String × TagInfo)) := [[]]
   /-- The scopes of ordinary identifiers, innermost first. -/
@@ -120,6 +159,8 @@ structure St where
   objs : Array GlobalObj := #[]
   funSigs : Array FunSig := #[]
   funs : Array FunDef := #[]
+  /-- The translation unit of each of `funs`. -/
+  funUnits : Array Nat := #[]
   /-- The objects and functions that expressions refer to. -/
   refs : List Ident := []
   /-- The function being elaborated: its name, its return type, the core
@@ -147,6 +188,9 @@ structure St where
   `register` (§6.7.1p6), by their names in the core program: `&` takes
   no address of them (§6.5.3.2p1). -/
   registers : List Ident := []
+  /-- What the body of the function being elaborated has that an inline
+  definition with external linkage may not have (§6.7.4p3). -/
+  inlBad : Option String := none
   /-- The flexible array member (§6.7.2.1p18) of the structure types
   that have one: its name, its element type, whether that is const and
   volatile, and its offset. The core type has no such member. -/
@@ -219,6 +263,13 @@ def freshName (x : String) (taken : String → Bool) : Nat → Nat → String
     let c := if i = 0 then x else s!"{x}__{i}"
     if taken c then freshName x taken fuel (i + 1) else c
 
+/-- As `freshName`, from `i` on, and with the number of the name. -/
+def freshFrom (x : String) (taken : String → Bool) : Nat → Nat → String × Nat
+  | 0, i => (s!"{x}__{i}", i)
+  | fuel + 1, i =>
+    let c := if i = 0 then x else s!"{x}__{i}"
+    if taken c then freshFrom x taken fuel (i + 1) else (c, i)
+
 /-- Whether a name is that of an object with static storage duration or
 of a function in the core program. -/
 def St.isGlobalName (s : St) (x : Ident) : Bool :=
@@ -238,10 +289,13 @@ of a string literal, §6.4.5p6): `x.1`, `x.2`, ... No identifier of the
 source has such a name (§6.4.2.1). -/
 def globalName (x : String) : E Ident := do
   let s ← get
-  let rec go : Nat → Nat → String
-    | 0, i => s!"{x}.{i}"
-    | fuel + 1, i => if s.isGlobalName s!"{x}.{i}" then go fuel (i + 1) else s!"{x}.{i}"
-  return go (s.objs.size + 1) 1
+  let rec go : Nat → Nat → String × Nat
+    | 0, i => (s!"{x}.{i}", i)
+    | fuel + 1, i => if s.isGlobalName s!"{x}.{i}" then go fuel (i + 1) else (s!"{x}.{i}", i)
+  -- the search starts after the last name that was given for `x`
+  let (c, i) := go (s.objs.size + 1) ((s.nameNext.lookup x).getD 1)
+  set { s with nameNext := (x, i + 1) :: s.nameNext.filter (·.1 != x) }
+  return c
 
 /-- Check that the identifier `x` can be declared in the current scope
 (§6.7p3: an identifier with no linkage has one declaration in a scope and
@@ -251,6 +305,16 @@ def checkFree (x : String) (again : Binding → Bool := fun _ => false) : E Unit
   match ← lookupIdHere x with
   | some b => if again b then pure () else err s!"'{x}' is declared twice in a scope (C17 6.7p3)"
   | none => pure ()
+
+/-- The declarations of the current translation unit of the object with
+the core name `name`: their place in `objs`. -/
+def St.objIdx (s : St) (name : Ident) : Option Nat :=
+  s.objs.findIdx? fun o => o.name == name && o.unit == s.unit
+
+/-- The declarations of the current translation unit of the function
+with the core name `name`: their place in `funSigs`. -/
+def St.funIdx (s : St) (name : Ident) : Option Nat :=
+  s.funSigs.findIdx? fun f => f.name == name && f.unit == s.unit
 
 def noteRef (x : Ident) : E Unit := modify fun s => { s with refs := x :: s.refs }
 

@@ -223,6 +223,76 @@ for f in tests/Run/reject/*.c; do
 done
 echo "source  ok   $n programs of tests/Run/reject: rejected by safecc${hosts[*]:+ and ${hosts[*]}}"
 
+# The programs of tests/Link have several translation units: the .c files
+# of a directory. They are run as those of tests/Run are. tests/Link/reject
+# has programs that safecc, gcc and clang must all reject, the host
+# compilers when they compile and link; tests/Link/undefined has programs
+# whose units declare an object or function with types that are not
+# compatible (C17 6.2.7p2), which is undefined and which safecc must reject
+# for that reason.
+n=0
+for d in tests/Link/*/; do
+  name="$(basename "$d")"
+  case "$name" in reject|undefined) continue ;; esac
+  files=("$d"*.c)
+  set +e; .lake/build/bin/safecc --run "${files[@]}" 2>"$dir/run.err"; want=$?; set -e
+  if [ -s "$dir/run.err" ]; then
+    echo "link    FAIL $name: $(head -n 1 "$dir/run.err")"; exit 1
+  fi
+  set +e; .lake/build/bin/safecc --run "${files[@]}" --target rv32 2>/dev/null; status=$?; set -e
+  if [ "$status" -ne "$want" ]; then
+    echo "link    FAIL $name: the interpreter exits $status for rv32, $want for rv64"; exit 1
+  fi
+  for c in "${hosts[@]}"; do
+    for o in -O0 -O2; do
+      "$c" -std=c17 -funsigned-char -w "$o" "${files[@]}" -o "$dir/run.bin"
+      set +e; "$dir/run.bin"; status=$?; set -e
+      if [ "$status" -ne "$want" ]; then
+        echo "link    FAIL $name ($c $o): exit $status, the interpreter exits $want"; exit 1
+      fi
+    done
+  done
+  for pair in "rv64 qemu-riscv64" "rv32 qemu-riscv32"; do
+    set -- $pair
+    if ! .lake/build/bin/safecc "${files[@]}" -o "$dir/run.elf" --target "$1" 2>"$dir/run.err"; then
+      echo "link    FAIL $name ($1): $(head -n 1 "$dir/run.err")"; exit 1
+    fi
+    if command -v "$2" >/dev/null 2>&1; then
+      set +e; timeout 60 "$2" "$dir/run.elf"; status=$?; set -e
+      if [ "$status" -ne "$want" ]; then
+        echo "link    FAIL $name ($2): exit $status, the interpreter exits $want"; exit 1
+      fi
+    fi
+  done
+  n=$((n + 1))
+done
+echo "link    ok   $n programs of tests/Link: interpreter, ${hosts[*]:-no host compiler} and executables agree"
+n=0
+for d in tests/Link/reject/*/; do
+  files=("$d"*.c)
+  set +e; .lake/build/bin/safecc --run "${files[@]}" 2>/dev/null; status=$?; set -e
+  if [ "$status" -ne 1 ]; then
+    echo "link    FAIL $d: safecc does not reject it (exit $status)"; exit 1
+  fi
+  for c in "${hosts[@]}"; do
+    if "$c" -std=c17 -pedantic-errors "${files[@]}" -o "$dir/run.bin" 2>/dev/null; then
+      echo "link    FAIL $d: $c accepts it"; exit 1
+    fi
+  done
+  n=$((n + 1))
+done
+echo "link    ok   $n programs of tests/Link/reject: rejected by safecc${hosts[*]:+ and ${hosts[*]}}"
+n=0
+for d in tests/Link/undefined/*/; do
+  files=("$d"*.c)
+  set +e; .lake/build/bin/safecc --run "${files[@]}" 2>"$dir/run.err"; status=$?; set -e
+  if [ "$status" -ne 1 ] || ! grep -q "(C17 6.2.7p2)" "$dir/run.err"; then
+    echo "link    FAIL $d: safecc does not reject it for C17 6.2.7p2 (exit $status)"; exit 1
+  fi
+  n=$((n + 1))
+done
+echo "link    ok   $n programs of tests/Link/undefined: rejected by safecc"
+
 # The programs of tests/Exec are too long for the interpreter: gcc and
 # clang, natively at -O0 and -O2, give the exit status, and the executables
 # safecc compiles must give the same under qemu-riscv64 and qemu-riscv32.
