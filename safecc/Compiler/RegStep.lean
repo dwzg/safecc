@@ -50,6 +50,10 @@ theorem mentions_lt {c : Code} {t : Temp} (h : c.mentions t = true) : t < c.boun
         (Nat.le_trans (Nat.le_max_left _ _) (Nat.le_max_right _ _))
     · exact Nat.lt_of_lt_of_le (ih2 h)
         (Nat.le_trans (Nat.le_max_right _ _) (Nat.le_max_right _ _))
+  | exit u =>
+    simp only [Code.mentions, beq_iff_eq] at h
+    subst h
+    exact Nat.lt_succ_self _
 
 /-- The first part of code, not a registerised variable's address. -/
 def NotReg (σ : Subst) (c : Code) : Prop := ∀ d x, c = .instr (.addrOf d x) → σ.find x = none
@@ -517,6 +521,24 @@ theorem sim_code {m : Mem} {fd : Flat.FunDef} {L : Nat} {σ : Subst} {env : Env}
           .out (hcur.set hk1 hl1 hd.1 hd.2 hv1) (.inr rfl) trivial⟩
       rw [trCode_instr, step_instr _ env tmp' k' hcall', eval_tctx]
       exact bind_ok_of e1 rfl
+  | exit u =>
+    have hu : u < fd.body.bound := Nat.lt_of_lt_of_le (Nat.lt_succ_self _) hok.1
+    have hh : ¬ Hides H u := hok.2.1 u (by simp [Code.mentions])
+    have hu' : tmp' u = tmp u := hcur.2.1.temps u hu (not_mem_fst hh)
+    simp only [Flat.step] at hs
+    cases hw : tmp u with
+    | int k x =>
+      cases k with
+      | int =>
+        rw [hw] at hs
+        obtain ⟨rfl, rfl⟩ := pure_ok hs
+        refine .step (.one (b' := (.ret (.int .int x) [], erase R m)) ?_ rfl)
+          ⟨R, ho, rfl, hc, .ret (U := 0) .nil (Nat.zero_le _) trivial⟩
+        show Flat.step (tctx ctx) (.code env (.exit u) tmp' k') (erase R m) = _
+        simp only [Flat.step, hu', hw]
+        rfl
+      | _ => rw [hw] at hs; cases hs
+    | _ => rw [hw] at hs; cases hs
 
 /-! ## Patterns -/
 

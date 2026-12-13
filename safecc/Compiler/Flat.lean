@@ -120,6 +120,10 @@ inductive Code where
   | seq (c1 c2 : Code)
   /-- Run `c1` if the scalar in `t` is non-zero, `c2` otherwise. -/
   | ite (t : Temp) (c1 c2 : Code)
+  /-- End the program with the `int` in `t` as its status, as if `main`
+  had returned it (§5.1.2.2.3): the calls in progress are abandoned, and
+  no object is released. -/
+  | exit (t : Temp)
   deriving Inhabited
 
 /-- Statements: those of the core language, with code in place of
@@ -286,6 +290,10 @@ def step (ctx : Ctx Stmt) : State → Act State
     | .ite t c1 c2 => do
       let b ← truth (tmp t)
       pure (.code env (if b then c1 else c2) tmp k)
+    | .exit t =>
+      match tmp t with
+      | .int .int x => pure (.ret (.int .int x) [])
+      | _ => stuck "flat: the status is not an int"
     | .instr (.call d fty f args) => pure (.call fty (tmp f) (args.map tmp) (.resumeF d tmp :: k))
     | .instr i => do
       let v ← i.eval ctx env tmp

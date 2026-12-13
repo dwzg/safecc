@@ -691,6 +691,26 @@ theorem step_run (hc : CtxOK ctx X) {a : Cfg.Activation} {r : Regs} {stk : Cfg.S
     simp only [Select.selNode] at hh'
     simp only [Sel.step, hh', hX]
     exact bind_ok_of h1 (bind_ok_of h2' rfl)
+  | exit t =>
+    simp only [Cfg.step, hi] at hs
+    have hv := ha.regs t
+    cases hw : a.tmp t with
+    | int k x =>
+      cases k with
+      | int =>
+        rw [hw] at hs hv
+        obtain ⟨rfl, rfl⟩ := pure_ok hs
+        generalize e : r t = w at hv
+        cases hv with
+        | int hr hwd =>
+          refine ⟨0, _, sel_run1 rfl ?_, .ret (.int hr hwd) .nil
+            (by unfold Bot; exact .inr ⟨x, rfl⟩)⟩
+          simp only [Select.selNode] at hh'
+          simp only [Sel.step, hh']
+          rw [show (selAct ctx X a r).regs t = r t from rfl, e]
+          rfl
+      | _ => rw [hw] at hs; exact (stuck_ok hs).elim
+    | _ => rw [hw] at hs; exact (stuck_ok hs).elim
   | unreachable =>
     simp only [Cfg.step, hi] at hs
     exact (stuck_ok hs).elim

@@ -526,7 +526,7 @@ inductive RSt (R : AllocId → Bool) (ctx : Ctx Stmt) (m : Mem) : State → Stat
 /-! ## The measure: the source's steps inside a pattern -/
 
 def csz : Code → Nat
-  | .skip | .instr _ => 1
+  | .skip | .instr _ | .exit _ => 1
   | .seq c1 c2 => csz c1 + csz c2 + 2
   | .ite _ c1 c2 => csz c1 + csz c2 + 1
 

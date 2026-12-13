@@ -54,6 +54,7 @@ inductive TrC (g : Nodes) : Code → Node → Node → Prop
       TrC g (.seq c1 c2) nxt n1
   | ite {t : Temp} {c1 c2 : Code} {nxt n1 n2 n : Node} : TrC g c1 nxt n1 → TrC g c2 nxt n2 →
       g[n]? = some (.cond t n1 n2) → TrC g (.ite t c1 c2) nxt n
+  | exit {t : Temp} {nxt n : Node} : g[n]? = some (.exit t) → TrC g (.exit t) nxt n
 
 /-- The `goto` targets of a statement catching the labels `ls`: one per
 label, each a jump to the seek point of its label. -/
@@ -294,6 +295,7 @@ theorem TrC.le {g g' : Nodes} (hg : Le g g') {c : Code} {nxt n : Node} (h : TrC 
   | instr h => exact .instr (hg.get h)
   | seq _ _ ih2 ih1 => exact .seq ih2 ih1
   | ite _ _ h ih1 ih2 => exact .ite ih1 ih2 (hg.get h)
+  | exit h => exact .exit (hg.get h)
 
 theorem CatchTs.le {g g' : Nodes} (hg : Le g g') {ls : List Ident} {ts : List (Ident × Node)}
     {ks : List (Label × Node)} (h : CatchTs g ls ts ks) : CatchTs g' ls ts ks where
@@ -440,6 +442,7 @@ theorem trCode_spec (c : Code) (nxt : Node) (a : Nodes) :
     have e3 := Ext.push a2 (.cond t n1 n2)
     exact ⟨(e1.trans e2).trans e3,
       .ite (t1.le (e2.trans e3).le) (t2.le e3.le) (get_push_size _ _)⟩
+  | exit t => exact ⟨.push _ _, .exit (get_push_size _ _)⟩
 
 theorem trCond_spec (c : Code) (t : Temp) (s1 s2 : Node) (a : Nodes) :
     Ext a ((trCond c t s1 s2).run a).2 ∧

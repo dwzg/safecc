@@ -242,7 +242,7 @@ end
 /-! ## The measure -/
 
 def csz : Code → Nat
-  | .skip | .instr _ => 1
+  | .skip | .instr _ | .exit _ => 1
   | .seq c1 c2 => csz c1 + csz c2 + 2
   | .ite _ c1 c2 => csz c1 + csz c2 + 1
 
@@ -343,6 +343,14 @@ theorem cstep_cond {fd ids n t s1 s2 env scopes tmp stk m m' b}
       .ok (.run (act fd ids (if b then s1 else s2) env scopes tmp) stk, m') := by
   simp only [Cfg.step, code_trFun, h]
   rw [Act_bind_apply, hb]
+  rfl
+
+theorem cstep_exit {fd ids n t env scopes tmp stk m x}
+    (h : (gr fd)[n]? = some (.exit t)) (hw : tmp t = .int .int x) :
+    Cfg.step (cctx ctx) (.run (act fd ids n env scopes tmp) stk) m =
+      .ok (.ret (.int .int x) [], m) := by
+  simp only [Cfg.step, code_trFun, h]
+  rw [hw]
   rfl
 
 theorem cstep_table {fd ids n t cases dflt env scopes tmp stk m m' x}
@@ -583,6 +591,17 @@ theorem sim_code {fd ids stk tc nxt env c n tmp scopes k s' m m'}
     cases b
     · exact .code h2 hk
     · exact .code h1 hk
+  | @exit t _ _ he =>
+    simp only [Flat.step] at hs
+    cases hw : tmp t with
+    | int k x =>
+      cases k with
+      | int =>
+        rw [hw] at hs
+        obtain ⟨rfl, rfl⟩ := pure_ok hs
+        exact matched (cstep_exit he hw) (.ret .nil)
+      | _ => rw [hw] at hs; cases hs
+    | _ => rw [hw] at hs; cases hs
 
 /-! ### Passing outcomes outwards -/
 

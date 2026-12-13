@@ -144,7 +144,7 @@ def instrTemps : Flat.Instr → List Temp
 /-- The temporaries a graph instruction mentions. -/
 def temps : Cfg.Instr → List Temp
   | .op i _ => instrTemps i
-  | .cond t .. | .jumpTable t .. => [t]
+  | .cond t .. | .jumpTable t .. | .exit t => [t]
   | .ret (some t) => [t]
   | _ => []
 
@@ -161,6 +161,7 @@ def selNode (s : Temp) (next : Nat) : Cfg.Instr → Sel.Instr × List Sel.Instr
   | .enter decls n => (.enter decls n, [])
   | .uninit x t n => (.uninit x t n, [])
   | .ret t => (.ret t, [])
+  | .exit t => (.exit t, [])
   | .unreachable => (.unreachable, [])
 
 /-- The instructions for the graph instructions `is`: those at their own

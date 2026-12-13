@@ -53,6 +53,9 @@ inductive Instr where
   | uninit (x : Ident) (t : CType) (s : Node)
   /-- Close every scope and return, with the value in `t` if present. -/
   | ret (t : Option Temp)
+  /-- End the program with the `int` in `t` as its status, as if `main`
+  had returned it (§5.1.2.2.3): the calls in progress are abandoned. -/
+  | exit (t : Temp)
   /-- A point no execution of a correct program reaches (a `goto` without
   a target, `break` outside a loop). -/
   | unreachable
@@ -139,6 +142,10 @@ def step (ctx : Ctx Graph) : State → Act State
         let _ ← closeScopes a.scopes.length a.env a.scopes
         let v ← leaveFun ctx a.fd a.params (.ret (t.map a.tmp))
         pure (.ret v stk)
+      | .exit t =>
+        match a.tmp t with
+        | .int .int x => pure (.ret (.int .int x) [])
+        | _ => stuck "cfg: the status is not an int"
       | .unreachable => stuck "cfg: unreachable"
   | .call fty fv vs stk => do
     let r ← enterFun ctx fty fv vs

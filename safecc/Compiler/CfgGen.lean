@@ -112,6 +112,7 @@ def trCode (c : Code) (nxt : Node) : M Node :=
     let n1 ← trCode c1 nxt
     let n2 ← trCode c2 nxt
     emit (.cond t n1 n2)
+  | .exit t => emit (.exit t)
 
 /-- Code testing the temporary `t`: run `c`, then continue at `s1` if `t`
 is non-zero, else at `s2`. Its entry node. -/

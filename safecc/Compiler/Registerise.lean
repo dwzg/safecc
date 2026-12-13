@@ -74,6 +74,7 @@ def _root_.safecc.Compiler.Flat.Code.mentions (t : Temp) : Code → Bool
   | .instr i => i.temps.contains t
   | .seq c1 c2 => c1.mentions t || c2.mentions t
   | .ite u c1 c2 => u == t || c1.mentions t || c2.mentions t
+  | .exit u => u == t
 
 /-- One more than the largest temporary in a list. -/
 def boundList (l : List Temp) : Nat := l.foldr (fun t n => max (t + 1) n) 0
@@ -84,6 +85,7 @@ def _root_.safecc.Compiler.Flat.Code.bound : Code → Nat
   | .instr i => boundList i.temps
   | .seq c1 c2 => max c1.bound c2.bound
   | .ite u c1 c2 => max (u + 1) (max c1.bound c2.bound)
+  | .exit u => u + 1
 
 /-- One more than the largest temporary of an optional test. -/
 def testBound : Option (Code × Temp) → Nat
@@ -128,7 +130,7 @@ def okCode (x : Ident) (t : CType) : Code → Bool
   | .seq c1 c2 => okCode x t c1 && okCode x t c2
   | .ite _ c1 c2 => okCode x t c1 && okCode x t c2
   | .instr (.addrOf _ y) => y != x
-  | .instr _ | .skip => true
+  | .instr _ | .skip | .exit _ => true
 
 /-- `okCode` for an optional test. -/
 def okTest (x : Ident) (t : CType) : Option (Code × Temp) → Bool

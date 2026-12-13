@@ -944,9 +944,14 @@ had returned the status (§5.1.2.2.3).
      `exit` of any other location, so pass 8 translates it to `Stk`'s
      `exit` alone. Relations with a case for the ended program:
      `StackProof.SS.halt`.
-  3. `Cfg` (pass 4), `Flat` (passes 2 and 3).
-  4. The core language, the abstract machine and the interpreter
-     (pass 1), and a way to write it in C.
+  3. `Cfg` (pass 4), `Flat` (passes 2 and 3). Done: `Cfg.Instr.exit t`
+     and `Flat.Code.exit t`, whose status is the `int` in the temporary
+     `t`. In the flat language `exit` is code, not a statement, so that
+     a check can end the program in the middle of an expression. Pass 3
+     keeps it, pass 4 makes it a node, pass 5 an instruction.
+  4. The core language has no `exit`: C has no such construct, and the
+     checks of the safe profile are added to flat code (see "Run-time
+     checks" below), so no pass above the flat language needs one.
 
 ## Order of work
 
