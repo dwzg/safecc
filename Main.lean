@@ -23,11 +23,15 @@ def usage : String :=
   "                                                    checked semantics)\n" ++
   "       safecc --run-lowered FILE... [--target rv64|rv32]   (run the program as the\n" ++
   "                                                    compiler takes it for the target)\n" ++
-  "       safecc FILE... -o OUT [--target rv64|rv32] [--checked]   (compile to an ELF\n" ++
-  "                                                     executable; each file is a\n" ++
+  "       safecc --profile FILE... [--target rv64|rv32]   (say whether the program is in\n" ++
+  "                                                    the safe profile)\n" ++
+  "       safecc FILE... -o OUT [--target rv64|rv32] [--checked|--safe]   (compile to an\n" ++
+  "                                                     ELF executable; each file is a\n" ++
   "                                                     translation unit; with --checked,\n" ++
   "                                                     undefined integer arithmetic ends\n" ++
-  "                                                     the program with status 134)"
+  "                                                     the program with status 134; with\n" ++
+  "                                                     --safe, the program must also be\n" ++
+  "                                                     in the safe profile)"
 
 def printTargetInfo (t : Target) : IO Unit := do
   let dm := t.dataModel
@@ -101,16 +105,33 @@ def runFiles (t : Target) (files : List String) (lowered : Bool := false)
     | .error (.stuck msg) => IO.eprintln s!"{label}stuck: {msg}"; return 125
   | .error e => IO.eprintln s!"{label}{e}"; return 1
 
+/-- Say whether the program of the files is in the safe profile
+(`Safe.check`, `--profile`), as the compiler with run-time checks takes it
+for the target: status 0 if it is, 1 with the reason if not. -/
+def profileFiles (t : Target) (files : List String) : IO UInt32 := do
+  let (prog, label) ← elabFiles t files
+  match prog >>= (Front.forTarget t · true) with
+  | .ok prog =>
+    match Safe.check t prog with
+    | .ok () => IO.println s!"{label}in the safe profile"; return 0
+    | .error e => IO.eprintln s!"{label}not in the safe profile: {e}"; return 1
+  | .error e => IO.eprintln s!"{label}{e}"; return 1
+
 /-- Compile the files to an ELF executable (`Compiler.compile`, which
 `Compiler.compile_correct` is about), from the core program as the
 compiler takes it for the target (`Front.forTarget`). With `checked`, the
 compiler is `Compiler.compileChecked`, which `Compiler.compileChecked_correct`
-is about. -/
-def compileFiles (t : Target) (files : List String) (out : String) (checked : Bool := false) :
-    IO UInt32 := do
+is about. With `safe`, the program must also be in the safe profile
+(`Safe.check`), which `Safe.compileSafe_correct` is about. -/
+def compileFiles (t : Target) (files : List String) (out : String) (checked : Bool := false)
+    (safe : Bool := false) : IO UInt32 := do
   let (prog, label) ← elabFiles t files
   match prog >>= (Front.forTarget t · checked) with
   | .ok prog =>
+    if safe then
+      if let .error e := Safe.check t prog then
+        IO.eprintln s!"{label}not in the safe profile: {e}"
+        return 1
     match if checked then Compiler.compileChecked t prog else Compiler.compile t prog with
     | .ok o =>
       IO.FS.writeBinFile out (ByteArray.mk o.file.toArray)
@@ -126,15 +147,18 @@ structure Opts where
   out : Option String := none
   target : String := "rv64"
   checked : Bool := false
+  safe : Bool := false
 
-/-- Read the arguments of a run or a compilation: files, `-o OUT` and
-`--target NAME` and `--checked` in any order. -/
+/-- Read the arguments of a run or a compilation: files, `-o OUT`,
+`--target NAME`, `--checked` and `--safe` in any order. `--safe` asks for
+the run-time checks too. -/
 def parseOpts : List String → Opts → Option Opts
   | [], o => some o
   | "-o" :: out :: rest, o =>
     if o.out.isSome then none else parseOpts rest { o with out := some out }
   | "--target" :: n :: rest, o => parseOpts rest { o with target := n }
   | "--checked" :: rest, o => parseOpts rest { o with checked := true }
+  | "--safe" :: rest, o => parseOpts rest { o with checked := true, safe := true }
   | a :: rest, o =>
     if a.startsWith "-" then none else parseOpts rest { o with files := o.files ++ [a] }
 
@@ -169,16 +193,21 @@ def main (args : List String) : IO UInt32 := do
   | ["--parse", file, "--target", n] => withTarget n (parseFile · file)
   | "--run" :: rest =>
     match parseOpts rest {} with
-    | some { files := f :: fs, out := none, target := n, checked := c } =>
+    | some { files := f :: fs, out := none, target := n, checked := c, safe := false } =>
       withTarget n (runFiles · (f :: fs) false c)
+    | _ => IO.eprintln usage; return 2
+  | "--profile" :: rest =>
+    match parseOpts rest {} with
+    | some { files := f :: fs, out := none, target := n, checked := false, safe := false } =>
+      withTarget n (profileFiles · (f :: fs))
     | _ => IO.eprintln usage; return 2
   | "--run-lowered" :: rest =>
     match parseOpts rest {} with
-    | some { files := f :: fs, out := none, target := n, checked := false } =>
+    | some { files := f :: fs, out := none, target := n, checked := false, safe := false } =>
       withTarget n (runFiles · (f :: fs) true)
     | _ => IO.eprintln usage; return 2
   | rest =>
     match parseOpts rest {} with
-    | some { files := f :: fs, out := some out, target := n, checked := c } =>
-      withTarget n (compileFiles · (f :: fs) out c)
+    | some { files := f :: fs, out := some out, target := n, checked := c, safe := sf } =>
+      withTarget n (compileFiles · (f :: fs) out c sf)
     | _ => IO.eprintln usage; return 2

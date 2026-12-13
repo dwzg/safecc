@@ -1,0 +1,91 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc_tests.Elab
+import safecc.Safe.Check
+
+/-!
+# The safe profile
+
+The check of the safe profile (`safecc.Safe.check`) on small translation
+units, as the compiler with run-time checks takes them for the target
+(`Front.forTarget`): what is in the profile, and the reason for what is
+not. `safecc.Safe.checked_fault` is the theorem about the programs it
+accepts; `tests/Run/safe` has the programs that `scripts/difftest-run.sh`
+also compiles with `--safe` and runs.
+-/
+
+namespace SafeTests
+
+open safecc safecc.Front safecc.C
+
+/-- `in` if the program is in the profile, else the reason. -/
+def prof (src : String) (t : Target := Target.rv64) : String :=
+  match ElabTests.core src t >>= (forTarget t · true) with
+  | .error e => s!"error: {e}"
+  | .ok prog =>
+    match Safe.check t prog with
+    | .ok () => "in"
+    | .error e => e
+
+/-- The same for `main` with the body `b`. -/
+def body (b : String) (pre : String := "") (t : Target := Target.rv64) : String :=
+  prof (ElabTests.mainOf b pre) t
+
+/-- Whether the program is outside the profile for a reason that contains
+`frag`. -/
+def out (src frag : String) (t : Target := Target.rv64) : Bool :=
+  let r := prof src t
+  r != "in" && (r.splitOn frag).length > 1
+
+/-- The same for `main` with the body `b`. -/
+def outBody (b frag : String) (pre : String := "") : Bool := out (ElabTests.mainOf b pre) frag
+
+/-! ## In the profile -/
+
+#guard body "return 0;" = "in"
+-- reaching the closing brace of `main` returns 0 (C17 5.1.2.2.3)
+#guard body "int x = 1; x++;" = "in"
+#guard body "int x; x = 2; return x;" = "in"
+#guard body "int x; int n = 3; if (n > 2) x = 1; else x = 2; return x;" = "in"
+#guard body "int x; int y = ((x = 2) && 1); return x + y;" = "in"
+#guard body "int x; for (;;) { x = 1; break; } return x;" = "in"
+#guard body "int x; do { x = 1; } while (x < 0); return x;" = "in"
+#guard body "int s = 0; for (int i = 0; i < 9; i++) { if (i == 2) continue; s += i; } return s;" = "in"
+#guard body "unsigned char c = 250; c += 10; short s = (short)c; long l = s; return (int)l;" = "in"
+#guard body "_Bool b = 3; unsigned u = ~0u; return b + (u >> 31) + (1 << 3) + (-b);" = "in"
+#guard body "int n = 0; return n != 0 && 1 / n > 0 ? 1 : 2;" = "in"
+#guard body "return f(3) + g();" "static int g(void) { return 1; } static int f(int a) { return a + g(); }" = "in"
+#guard body "nop(1); return 0;" "static void nop(int a) { if (a) return; a = 2; }" = "in"
+#guard body "return fib(10);" "static int fib(int n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }" = "in"
+#guard body "long long x = 1; x <<= 40; return (int)(x >> 40);" = "in"
+#guard body "int x = 2147483647; return x + 1;" = "in"
+#guard body "int s = 0; for (int i = 0; i < 9; i++) s += i; return s;" "" Target.rv32 = "in"
+
+/-! ## Outside the profile -/
+
+-- C17 6.3.2.1p2: an object is read before it is assigned
+#guard outBody "int x; return x;" "x may be read before it is assigned"
+#guard outBody "int x; int n = 3; if (n > 2) x = 1; return x;" "may be read before"
+#guard outBody "int x; x += 1; return x;" "may be read before"
+#guard outBody "int x; x++; return x;" "may be read before"
+#guard outBody "int x; int n = 0; int y = (n && (x = 2)); return x + y;" "may be read before"
+#guard outBody "int x; for (int i = 0; i < 3; i++) x = i; return x;" "may be read before"
+#guard outBody "int x; int n = 2; while (n > 0) { x = n; n--; } return x;" "may be read before"
+#guard out "static int f(void) { int x; return x; } int main(void) { return f(); }" "f: x may be read"
+-- C17 6.9.1p12: the value of a call that reached the closing brace
+#guard out "static int f(int a) { if (a) return 1; } int main(void) { return f(0); }"
+  "f: control may reach the end"
+-- what the profile does not have yet
+#guard out "int g; int main(void) { return g; }" "static storage duration"
+#guard out "int main(void) { static int s; s = 1; return s; }" "static storage duration"
+#guard outBody "int a[2]; a[0] = 1; return a[0];" "int[2] is not in the profile"
+#guard outBody "int x = 1; int *p = &x; return *p;" "is not in the profile"
+#guard outBody "struct s { int a; } v; v.a = 1; return v.a;" "is not in the profile"
+#guard outBody "double d = 1.5; return (int)d;" "is not in the profile"
+#guard outBody "int x = 1; switch (x) { case 1: return 0; } return 1;" "switch, goto, labels"
+#guard outBody "int x = 0; l: x++; if (x < 3) goto l; return x;" "switch, goto, labels"
+#guard outBody "volatile int x = 1; return x;" "is not in the profile"
+#guard out "static int f(int *p) { return 0; } int main(void) { return f(0); }" "is not in the profile"
+-- on RV32 a 64-bit integer is a pair of words (`Front.Wide`)
+#guard out "int main(void) { long long x = 1; return (int)x; }" "is not in the profile" Target.rv32
+
+end SafeTests

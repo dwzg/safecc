@@ -25,8 +25,9 @@ The theorem for the whole compiler, and for every pass, has this form:
 > same trace prefixes.
 
 Programs with undefined behaviour get no guarantee, as the standard allows.
-The *safe profile* (a later phase) is what lets users establish the
-hypothesis: accepted programs are proved not to fail.
+The *safe profile* is what lets users establish the hypothesis: accepted
+programs are proved not to fail, except by running out of memory. Its
+first stage is done (`07-safe-profile.md`).
 
 ## Proof method: forward simulation plus determinism
 
@@ -1000,7 +1001,8 @@ theorem (`Compiler.compileChecked`, `compileChecked_correct`); the driver
   a negative value or with a result that is not representable (§6.5.7p4).
   They arise in three places: unary minus, a binary operator, and a
   compound assignment. Every other undefined behaviour stays undefined;
-  excluding it statically is the rest of the safe profile.
+  excluding it statically is the rest of the safe profile
+  (`07-safe-profile.md`).
 - **The checked semantics.** A transition system with some of its faults
   made defined (`LTS.withTraps`): where a step fails and the fault is a
   trap in that state, the system moves to a final state instead. For C

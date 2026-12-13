@@ -731,6 +731,27 @@ left shift would lose; they were compared with gcc's overflow built-ins
 as a test, and no code was taken from gcc or its libraries.
 - **Added:** 2026-12-13.
 
+## The safe profile, stage 1 (`safecc/Safe/`)
+- **Sources:**
+  - C17 §5.1.2.2.1 and §5.1.2.2.3 (`main`), §5.2.4.1 (limits),
+    §6.2.4p6 and §6.7.9p10 (objects with indeterminate values),
+    §6.3.2.1p2 (lvalue conversion), §6.5.2.2 (calls), §6.5.16
+    (assignment), §6.8 (statements), §6.8.6.4 (`return`), §6.9.1
+    (function definitions), read via draft N2310.
+  - The semantics of this project (`safecc/C/Interp.lean`,
+    `safecc/C/Machine.lean`) and its checked variant
+    (`safecc/Compiler/Checked.lean`).
+- **Notes:** The check is a definite-assignment analysis over the
+  structured statements of the core language, with a summary of the ways
+  a statement is left (normally, by `break`, by `continue`). It and its
+  soundness proof (a fuel induction over the interpreter with an
+  invariant on the objects in scope, and a frame condition for calls)
+  were designed for this project from the clauses above; no paper and
+  no other compiler or verifier was consulted. Definite assignment as a
+  rule of a language is known from Java and C#; their specifications
+  were not read for this.
+- **Added:** 2026-12-13.
+
 ## The Sail bridge (`bridge/`, `scripts/sail-model.sh`, `scripts/sail-generate.sh`)
 
 The bridge is proved against the Lean output of the Sail RISC-V model

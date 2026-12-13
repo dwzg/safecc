@@ -296,6 +296,81 @@ note=""
 if [ -n "$san" ]; then note=", undefined for the sanitizer of gcc"; fi
 echo "trap    ok   $n programs of tests/Run/trap: status 134 in the checked semantics and from the checked executables$note"
 
+# The safe profile (Safe.check, docs/planning/07-safe-profile.md). The
+# programs of tests/Run/safe are in it for both targets (`safecc
+# --profile`), and their executables compiled with `--safe` must give the
+# status of the interpreter and of the host compilers. Those of
+# tests/Run/safe/rv64 use 64-bit integers: they are in the profile for
+# RV64 only. Those of tests/Run/safe/trap are in the profile and apply an
+# arithmetic operator where it is undefined: status 134. Those of
+# tests/Run/safe/reject are not in the profile: `--profile` and `--safe`
+# must reject them, and `--safe` must write no executable.
+n=0
+for f in tests/Run/safe/*.c tests/Run/safe/rv64/*.c tests/Run/safe/trap/*.c; do
+  name="$(basename "$f" .c)"
+  want=134
+  pairs=("rv64 qemu-riscv64" "rv32 qemu-riscv32")
+  case "$f" in
+    tests/Run/safe/trap/*) ;;
+    *)
+      set +e; .lake/build/bin/safecc --run "$f" 2>"$dir/run.err"; want=$?; set -e
+      if [ -s "$dir/run.err" ]; then
+        echo "safe    FAIL $name: $(head -n 1 "$dir/run.err")"; exit 1
+      fi
+      for c in "${hosts[@]}"; do
+        "$c" -std=c17 -funsigned-char -w -O0 "$f" -o "$dir/run.bin"
+        set +e; "$dir/run.bin"; status=$?; set -e
+        if [ "$status" -ne "$want" ]; then
+          echo "safe    FAIL $name ($c): exit $status, the interpreter exits $want"; exit 1
+        fi
+      done ;;
+  esac
+  case "$f" in
+    tests/Run/safe/rv64/*)
+      pairs=("rv64 qemu-riscv64")
+      if .lake/build/bin/safecc --profile "$f" --target rv32 >/dev/null 2>&1; then
+        echo "safe    FAIL $name: in the profile for rv32"; exit 1
+      fi ;;
+  esac
+  for pair in "${pairs[@]}"; do
+    set -- $pair
+    if ! .lake/build/bin/safecc --profile "$f" --target "$1" >/dev/null 2>"$dir/run.err"; then
+      echo "safe    FAIL $name ($1): $(head -n 1 "$dir/run.err")"; exit 1
+    fi
+    set +e; .lake/build/bin/safecc --run --checked "$f" --target "$1" 2>"$dir/run.err"; status=$?; set -e
+    if [ "$status" -ne "$want" ] || [ -s "$dir/run.err" ]; then
+      echo "safe    FAIL $name ($1): the checked semantics exits $status, expected $want"; exit 1
+    fi
+    if ! .lake/build/bin/safecc "$f" -o "$dir/run.elf" --target "$1" --safe 2>"$dir/run.err"; then
+      echo "safe    FAIL $name ($1): $(head -n 1 "$dir/run.err")"; exit 1
+    fi
+    if command -v "$2" >/dev/null 2>&1; then
+      set +e; timeout 60 "$2" "$dir/run.elf"; status=$?; set -e
+      if [ "$status" -ne "$want" ]; then
+        echo "safe    FAIL $name ($2): exit $status, expected $want"; exit 1
+      fi
+    fi
+  done
+  n=$((n + 1))
+done
+r=0
+for f in tests/Run/safe/reject/*.c; do
+  name="$(basename "$f" .c)"
+  for t in rv64 rv32; do
+    set +e; .lake/build/bin/safecc --profile "$f" --target "$t" >/dev/null 2>"$dir/run.err"; status=$?; set -e
+    if [ "$status" -ne 1 ] || ! grep -q "not in the safe profile" "$dir/run.err"; then
+      echo "safe    FAIL $name ($t): --profile does not reject it (exit $status)"; exit 1
+    fi
+    rm -f "$dir/safe.elf"
+    set +e; .lake/build/bin/safecc "$f" -o "$dir/safe.elf" --target "$t" --safe 2>"$dir/run.err"; status=$?; set -e
+    if [ "$status" -ne 1 ] || ! grep -q "not in the safe profile" "$dir/run.err" || [ -e "$dir/safe.elf" ]; then
+      echo "safe    FAIL $name ($t): --safe does not reject it (exit $status)"; exit 1
+    fi
+  done
+  r=$((r + 1))
+done
+echo "safe    ok   $n programs in the safe profile run as in the checked semantics, $r programs outside it are rejected"
+
 # A function of more than 1 MiB of code, on both targets: its jumps are out
 # of the reach of `jal` (RISC-V Unprivileged ISA, "Unconditional Jumps":
 # ±1 MiB), so pass 10 jumps with `auipc` and `jalr`. The loop's back edge

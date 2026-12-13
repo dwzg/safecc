@@ -1,0 +1,384 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.C.Interp
+
+/-!
+# The safe profile: the check
+
+A program of the core language is *in the profile* when `check` accepts
+it. The theorem of the profile (`safecc.Safe.Thm`) is that such a program
+has no undefined behaviour other than the arithmetic operations the
+checked semantics ends the program at (`safecc.Compiler.cChecked`), and
+that it never asks the semantics for something the core language gives no
+meaning to. So the hypothesis of the compiler's theorem, that the source
+program does not fail, comes down to not running out of memory
+(`docs/planning/07-safe-profile.md`).
+
+This is the first stage of the profile: programs of integer objects.
+
+* **Objects** are the parameters and the automatic objects of integer
+  type. They are named directly: no pointer to one is formed, so its
+  lifetime (§6.2.4p2) and its bounds (§6.5.6p8) cannot be violated.
+* **Definite assignment.** An object is read only where every path to
+  the read has assigned it (§6.3.2.1p2, §6.2.4p6: the value of an
+  automatic object without an initialiser is indeterminate). The check
+  follows the flow of control: each object in scope carries a flag, and
+  where two paths meet, the flags that hold on both remain (`Scope.meet`).
+* **Calls** name the called function, whose type is the type of the call
+  (§6.5.2.2p9), with as many arguments as parameters.
+* **Returns.** A function with a return type other than `void` cannot
+  reach its closing brace, unless it is `main` (§6.9.1p12, §5.1.2.2.3).
+* **Not in the profile yet:** objects with static storage duration,
+  pointers, arrays, structures and unions, floating types, `switch`,
+  `goto` and labels, volatile objects, functions with a variable number
+  of arguments.
+-/
+
+namespace safecc.Safe
+
+open safecc.C
+
+/-- The type of an expression of the profile: an integer type, or `void`
+(§6.2.5). -/
+inductive Ty where
+  | int (k : IntKind)
+  | void
+  deriving DecidableEq, Repr, Inhabited
+
+/-- The type of the profile for a type of the core language. -/
+def Ty.ofCType : CType → Option Ty
+  | .int k => some (.int k)
+  | .void => some .void
+  | _ => none
+
+def Ty.isInt : Ty → Bool
+  | .int _ => true
+  | .void => false
+
+/-- An object in scope: its name, its integer type, and whether it has
+been assigned on every path to this point (§6.3.2.1p2). -/
+structure Var where
+  name : Ident
+  kind : IntKind
+  init : Bool
+  deriving DecidableEq, Repr, Inhabited
+
+/-- The objects in scope, the innermost declaration first: the static
+picture of the interpreter's environment (`Interp.Env`). -/
+abbrev Scope := List Var
+
+/-- The object the name `x` denotes (§6.2.1p4: the innermost
+declaration). -/
+def Scope.find (Γ : Scope) (x : Ident) : Option Var := List.find? (fun v => v.name == x) Γ
+
+/-- The scope once the object named `x` has been assigned. -/
+def Scope.assign : Scope → Ident → Scope
+  | [], _ => []
+  | v :: Γ, x => if v.name == x then { v with init := true } :: Γ else v :: Scope.assign Γ x
+
+/-- The scope where two paths meet: an object is assigned if it is on
+both. The scopes must list the same objects. -/
+def Scope.meet : Scope → Scope → Option Scope
+  | [], [] => some []
+  | v :: Γ, w :: Δ =>
+    if v.name = w.name ∧ v.kind = w.kind then
+      (Scope.meet Γ Δ).map fun M => { v with init := v.init && w.init } :: M
+    else none
+  | _, _ => none
+
+/-- Whether `Δ` lists the objects of `Γ`, with every object assigned that
+is assigned in `Γ`: what holds of `Γ` holds of `Δ`. -/
+def Scope.le : Scope → Scope → Bool
+  | [], [] => true
+  | v :: Γ, w :: Δ =>
+    decide (v.name = w.name ∧ v.kind = w.kind) && (!v.init || w.init) && Scope.le Γ Δ
+  | _, _ => false
+
+/-- What is known where control arrives: the scope, or nothing if control
+does not arrive. -/
+abbrev Flow := Option Scope
+
+/-- Where two flows meet. -/
+def Flow.meet : Flow → Flow → Except String Flow
+  | none, f => .ok f
+  | f, none => .ok f
+  | some Γ, some Δ =>
+    match Scope.meet Γ Δ with
+    | some M => .ok (some M)
+    | none => .error "the scopes of two paths differ"
+
+/-- Whether the flow `f` arrives with at least what `Γ` holds: a loop is
+entered again from `f` (§6.8.5p4) and was checked from `Γ`. -/
+def Flow.back (Γ : Scope) : Flow → Except String Unit
+  | none => .ok ()
+  | some Δ =>
+    if Γ.le Δ then .ok () else .error "an object is assigned before a loop and not at its end"
+
+/-- How control leaves a statement (§6.8): by completing, by a `break`, or
+by a `continue`, each with the scope on every such path. -/
+structure Out where
+  norm : Flow
+  brk : Flow := none
+  cont : Flow := none
+  deriving Inhabited
+
+/-- Leave a block that declared `n` objects (§6.2.4p6: their lifetime
+ends). -/
+def Out.pop (o : Out) (n : Nat) : Out :=
+  { norm := o.norm.map (List.drop n), brk := o.brk.map (List.drop n),
+    cont := o.cont.map (List.drop n) }
+
+/-- The parameters of a function of the profile: integer objects, in the
+order of the interpreter's environment (the last parameter first), all
+assigned or all unassigned. -/
+def declVars (init : Bool) : List (Ident × CType) → Except String (List Var)
+  | [] => .ok []
+  | (x, .int k) :: ds => do
+    let vs ← declVars init ds
+    .ok (vs ++ [{ name := x, kind := k, init }])
+  | (x, t) :: _ => .error s!"object {x} of type {t} is not in the profile"
+
+section
+
+variable (dm : DataModel) (funs : List FunDef)
+
+mutual
+
+/-- Check the rvalue `e` in scope `Γ`: its type and the scope after its
+evaluation. -/
+def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
+  | .intConst k v =>
+    if decide (dm.inRange k v) then .ok (.int k, Γ) else .error "constant out of range"
+  | .load t e =>
+    match t, e with
+    | .int k, .var x =>
+      match Γ.find x with
+      | some v =>
+        if v.kind = k ∧ v.init = true then .ok (.int k, Γ)
+        else if v.kind = k then .error s!"{x} may be read before it is assigned (C17 6.3.2.1p2)"
+        else .error s!"{x} is read with another type"
+      | none => .error s!"{x} is not an automatic integer object"
+    | _, _ => .error "only automatic integer objects are read"
+  | .unop _ k e => do
+    let r ← chkRv Γ e
+    if r.1 = .int k then .ok (.int k, r.2) else .error "operand of the wrong type"
+  | .lnot e => do
+    let r ← chkRv Γ e
+    if r.1.isInt then .ok (.int .int, r.2) else .error "operand of the wrong type"
+  | .binop op k e1 e2 => do
+    let r1 ← chkRv Γ e1
+    let r2 ← chkRv r1.2 e2
+    if r1.1 = .int k ∧ (r2.1 = .int k ∨ (op.isShift = true ∧ r2.1.isInt = true)) then
+      .ok (.int k, r2.2)
+    else .error "operand of the wrong type"
+  | .cmp _ k e1 e2 => do
+    let r1 ← chkRv Γ e1
+    let r2 ← chkRv r1.2 e2
+    if r1.1 = .int k ∧ r2.1 = .int k then .ok (.int .int, r2.2)
+    else .error "operand of the wrong type"
+  | .cast _ dst e => do
+    let r ← chkRv Γ e
+    match dst with
+    | .void => .ok (.void, r.2)
+    | .int k => if r.1.isInt then .ok (.int k, r.2) else .error "conversion of a void expression"
+    | _ => .error s!"conversion to {dst} is not in the profile"
+  | .logAnd e1 e2 | .logOr e1 e2 => do
+    let r1 ← chkRv Γ e1
+    let r2 ← chkRv r1.2 e2
+    -- the second operand may not be evaluated (§6.5.13p4, §6.5.14p4)
+    if r1.1.isInt ∧ r2.1.isInt then
+      match Scope.meet r1.2 r2.2 with
+      | some M => .ok (.int .int, M)
+      | none => .error "the scopes of two paths differ"
+    else .error "operand of the wrong type"
+  | .cond c e1 e2 => do
+    let rc ← chkRv Γ c
+    let r1 ← chkRv rc.2 e1
+    let r2 ← chkRv rc.2 e2
+    if rc.1.isInt ∧ r1.1 = r2.1 then
+      match Scope.meet r1.2 r2.2 with
+      | some M => .ok (r1.1, M)
+      | none => .error "the scopes of two paths differ"
+    else .error "operand of the wrong type"
+  | .assign t lhs rhs =>
+    match t, lhs with
+    | .int k, .var x =>
+      match Γ.find x with
+      | some _ => do
+        let r ← chkRv Γ rhs
+        -- the object as the scope after the right operand has it
+        match r.2.find x with
+        | some v =>
+          if v.kind = k then
+            if r.1.isInt then .ok (.int k, r.2.assign x) else .error "assignment of a void expression"
+          else .error s!"{x} is assigned with another type"
+        | none => .error s!"{x} is not an automatic integer object"
+      | none => .error s!"{x} is not an automatic integer object"
+    | _, _ => .error "only automatic integer objects are assigned"
+  | .assignOp lk op ck _ lhs rhs =>
+    match lhs with
+    | .var x =>
+      match Γ.find x with
+      | some v =>
+        if v.kind = lk ∧ v.init = true then do
+          let r ← chkRv Γ rhs
+          match r.2.find x with
+          | some w =>
+            if w.kind = lk ∧ (r.1 = .int ck ∨ (op.isShift = true ∧ r.1.isInt = true)) then
+              .ok (.int lk, r.2.assign x)
+            else .error "operand of the wrong type"
+          | none => .error s!"{x} is not an automatic integer object"
+        else .error s!"{x} may be read before it is assigned (C17 6.3.2.1p2)"
+      | none => .error s!"{x} is not an automatic integer object"
+    | _ => .error "only automatic integer objects are assigned"
+  | .comma e1 e2 => do
+    let r1 ← chkRv Γ e1
+    chkRv r1.2 e2
+  | .call fty f args =>
+    match f with
+    | .funcAddr g =>
+      match funs.find? (fun fd => fd.name == g) with
+      | some fd =>
+        if fd.type = fty then
+          match Ty.ofCType fd.ret with
+          | some τ => do
+            let Γ1 ← chkArgs Γ (fd.params.map (·.2)) args
+            .ok (τ, Γ1)
+          | none => .error s!"the return type of {g} is not in the profile"
+        else .error s!"{g} is called with another type (C17 6.5.2.2p9)"
+      | none => .error s!"{g} is not defined in the program"
+    | _ => .error "calls through pointers are not in the profile"
+  | _ => .error "an expression that is not in the profile (pointers, aggregates, volatile objects)"
+
+/-- Check the arguments of a call against the parameter types, left to
+right. -/
+def chkArgs (Γ : Scope) : List CType → List Expr → Except String Scope
+  | [], [] => .ok Γ
+  | t :: ts, e :: es => do
+    let r ← chkRv Γ e
+    match t with
+    | .int _ => if r.1.isInt then chkArgs r.2 ts es else .error "argument of the wrong type"
+    | _ => .error s!"a parameter of type {t} is not in the profile"
+  | _, _ => .error "wrong number of arguments (C17 6.5.2.2p2)"
+
+end
+
+/-- Check the controlling expression of a loop, if it has one: the scope
+after its evaluation (§6.8.5p2). -/
+def chkCond (Γ : Scope) : Option Expr → Except String Scope
+  | some c => do
+    let rc ← chkRv dm funs Γ c
+    if rc.1.isInt then .ok rc.2 else .error "controlling expression of the wrong type"
+  | none => .ok Γ
+
+/-- Check the way from the end of the body of a `for` statement, reached
+with the flow `f`, back to its controlling expression, through its third
+expression if it has one (§6.8.5.3p1). The loop was checked from `Γ`. -/
+def chkStep (Γ : Scope) : Option Expr → Flow → Except String Unit
+  | some st, some Γs => do
+    let rs ← chkRv dm funs Γs st
+    Flow.back Γ (some rs.2)
+  | none, f => Flow.back Γ f
+  | some _, none => .ok ()
+
+/-- Check the statement `s` of a function returning `ret`, in scope `Γ`:
+how control leaves it. -/
+def chkStmt (ret : Ty) (Γ : Scope) : Stmt → Except String Out
+  | .skip => .ok { norm := some Γ }
+  | .expr e => do
+    let r ← chkRv dm funs Γ e
+    .ok { norm := some r.2 }
+  | .seq s1 s2 => do
+    let o1 ← chkStmt ret Γ s1
+    match o1.norm with
+    | none => .ok o1
+    | some Γ1 => do
+      let o2 ← chkStmt ret Γ1 s2
+      .ok { norm := o2.norm, brk := ← Flow.meet o1.brk o2.brk, cont := ← Flow.meet o1.cont o2.cont }
+  | .ite c s1 s2 => do
+    let rc ← chkRv dm funs Γ c
+    if rc.1.isInt then do
+      let o1 ← chkStmt ret rc.2 s1
+      let o2 ← chkStmt ret rc.2 s2
+      .ok { norm := ← Flow.meet o1.norm o2.norm, brk := ← Flow.meet o1.brk o2.brk,
+            cont := ← Flow.meet o1.cont o2.cont }
+    else .error "controlling expression of the wrong type"
+  | .while c body => do
+    let rc ← chkRv dm funs Γ c
+    if rc.1.isInt then do
+      let ob ← chkStmt ret rc.2 body
+      Flow.back Γ ob.norm
+      Flow.back Γ ob.cont
+      .ok { norm := ← Flow.meet (some rc.2) ob.brk }
+    else .error "controlling expression of the wrong type"
+  | .doWhile body c => do
+    let ob ← chkStmt ret Γ body
+    match ← Flow.meet ob.norm ob.cont with
+    | none => .ok { norm := ob.brk }
+    | some Γk => do
+      let rc ← chkRv dm funs Γk c
+      if rc.1.isInt then do
+        Flow.back Γ (some rc.2)
+        .ok { norm := ← Flow.meet (some rc.2) ob.brk }
+      else .error "controlling expression of the wrong type"
+  | .for cond step body => do
+    let Γc ← chkCond dm funs Γ cond
+    let ob ← chkStmt ret Γc body
+    -- the flow into the third expression, and from it back to the second
+    let f ← Flow.meet ob.norm ob.cont
+    chkStep dm funs Γ step f
+    match cond with
+    | some _ => .ok { norm := ← Flow.meet (some Γc) ob.brk }
+    | none => .ok { norm := ob.brk }
+  | .break => .ok { norm := none, brk := some Γ }
+  | .continue => .ok { norm := none, cont := some Γ }
+  | .return none =>
+    if ret = .void then .ok { norm := none }
+    else .error "return without a value in a function that returns one (C17 6.8.6.4p1)"
+  | .return (some e) => do
+    let r ← chkRv dm funs Γ e
+    if r.1 = ret ∧ ret ≠ .void then .ok { norm := none }
+    else .error "return of a value of another type (C17 6.8.6.4p1)"
+  | .block decls body => do
+    let vs ← declVars false decls
+    let o ← chkStmt ret (vs ++ Γ) body
+    .ok (o.pop decls.length)
+  | .uninit x t =>
+    match t, Γ.find x with
+    | .int k, some v =>
+      if v.kind = k ∧ v.init = false then .ok { norm := some Γ }
+      else .error s!"the declaration of {x} is reached again"
+    | _, _ => .error s!"object {x} is not in the profile"
+  | _ => .error "a statement that is not in the profile (switch, goto, labels)"
+
+/-- Check a function definition (§6.9.1). -/
+def chkFun (main : Ident) (fd : FunDef) : Except String Unit := do
+  let some ret := Ty.ofCType fd.ret
+    | .error s!"{fd.name}: the return type {fd.ret} is not in the profile"
+  if !decide (fd.params.map (·.1)).Nodup then
+    .error s!"{fd.name}: two parameters have one name (C17 6.9.1p6)"
+  let ps ← (declVars true fd.params).mapError fun e => s!"{fd.name}: {e}"
+  let o ← (chkStmt dm funs ret ps fd.body).mapError fun e => s!"{fd.name}: {e}"
+  if o.brk.isSome || o.cont.isSome then
+    .error s!"{fd.name}: break or continue outside a loop (C17 6.8.6.2p1, 6.8.6.3p1)"
+  -- reaching the closing brace of `main` returns 0 (§5.1.2.2.3)
+  if o.norm.isSome && ret != .void && !(fd.name == main && ret == .int .int) then
+    .error s!"{fd.name}: control may reach the end of the function without a return (C17 6.9.1p12)"
+
+end
+
+/-- Check a program for target `t`: every function is in the profile,
+function names are distinct (§6.9p3), there are no objects with static
+storage duration (not in the profile yet), and `main` is `int main(void)`
+(§5.1.2.2.1). -/
+def check (t : safecc.Target) (prog : Program) : Except String Unit := do
+  if !prog.globals.isEmpty then
+    .error "objects with static storage duration are not in the profile yet"
+  if !decide (prog.funs.map (·.name)).Nodup then
+    .error "two functions have one name"
+  prog.funs.forM (chkFun t.dataModel prog.funs prog.main)
+  match prog.funs.find? (fun fd => fd.name == prog.main) with
+  | some fd =>
+    if fd.type = mainType then .ok () else .error "main is not int main(void) (C17 5.1.2.2.1)"
+  | none => .error "the program has no main function"
+
+end safecc.Safe

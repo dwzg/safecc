@@ -1,0 +1,422 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.Safe.Inv
+import safecc.C.MachineEquiv
+
+/-!
+# The safe profile: the primitive actions
+
+What the interpreter's primitive actions do on the objects of the profile
+(`Holds`): a read of an assigned integer object gives an integer
+(§6.3.2.1p2), a write assigns it (§6.5.16p3), a declaration gives an
+unassigned object of its own (§6.2.4p6), and a call binds assigned
+parameters (§6.9.1p10). Where an action can stop, it stops for a reason the
+profile permits (`BenignF`): no room, or an arithmetic operator applied
+where it is undefined, which the checked semantics ends the program at.
+-/
+
+namespace safecc.Safe
+
+open safecc.C
+open safecc.C.Interp
+open safecc.C.Machine (act_bind_apply M_bind_apply Act_bind_apply)
+
+/-! ## Results -/
+
+/-- The undefined behaviours of the arithmetic operators (§6.5p5,
+§6.5.5p5, §6.5.5p6, §6.5.7p3, §6.5.7p4): those the checked semantics ends
+the program at (`safecc.Compiler.cChecked`). -/
+def arith : UB → Bool
+  | .signedOverflow | .divByZero | .divOverflow | .shiftCount | .shiftOverflow => true
+  | _ => false
+
+/-- A fault the profile permits: no room (§5.2.4.1), or an arithmetic
+operator applied where it is undefined. -/
+def BenignF : Fault → Prop
+  | .ub u => arith u = true
+  | .outOfMemory => True
+  | .stuck _ => False
+
+/-- A stop the profile permits: a permitted fault, or the interpreter's
+fuel running out. -/
+def BenignS : Stop → Prop
+  | .ub u => arith u = true
+  | .outOfFuel | .outOfMemory => True
+  | .stuck _ => False
+
+theorem BenignF.toStop {f : Fault} (h : BenignF f) : BenignS f.toStop := by
+  cases f <;> exact h
+
+/-- The action's result satisfies `P`, or it stopped for a permitted
+reason. -/
+def OkA {α : Type} (r : Except Fault (α × Mem)) (P : α → Mem → Prop) : Prop :=
+  match r with
+  | .ok (a, m) => P a m
+  | .error f => BenignF f
+
+/-- The computation's result satisfies `P`, or it stopped for a permitted
+reason. -/
+def OkM {α : Type} (r : Except Stop (α × Mem)) (P : α → Mem → Prop) : Prop :=
+  match r with
+  | .ok (a, m) => P a m
+  | .error e => BenignS e
+
+section
+
+variable {α β : Type}
+
+theorem OkA.mono {r : Except Fault (α × Mem)} {P Q : α → Mem → Prop} (h : OkA r P)
+    (hpq : ∀ a m, P a m → Q a m) : OkA r Q := by
+  cases r with
+  | error f => exact h
+  | ok r => exact hpq r.1 r.2 h
+
+theorem OkA.of_eq {x : Act α} {m m' : Mem} {a : α} {P : α → Mem → Prop} (h : x m = .ok (a, m'))
+    (hp : P a m') : OkA (x m) P := by
+  rw [h]; exact hp
+
+theorem OkA.bind {x : Act α} {f : α → Act β} {m : Mem} {P : α → Mem → Prop}
+    {Q : β → Mem → Prop} (h : OkA (x m) P) (hf : ∀ a m', P a m' → OkA (f a m') Q) :
+    OkA ((x >>= f) m) Q := by
+  rw [Act_bind_apply]
+  cases hx : x m with
+  | error e => rw [hx] at h; exact h
+  | ok r => rw [hx] at h; exact hf r.1 r.2 h
+
+/-- An action that succeeds, then the rest. -/
+theorem OkA.eq_bind {x : Act α} {f : α → Act β} {m m1 : Mem} {a : α} {Q : β → Mem → Prop}
+    (h : x m = .ok (a, m1)) (hf : OkA (f a m1) Q) : OkA ((x >>= f) m) Q := by
+  rw [Act_bind_apply, h]; exact hf
+
+theorem OkA.pure {a : α} {m : Mem} {P : α → Mem → Prop} (h : P a m) :
+    OkA ((pure a : Act α) m) P := h
+
+theorem OkM.mono {r : Except Stop (α × Mem)} {P Q : α → Mem → Prop} (h : OkM r P)
+    (hpq : ∀ a m, P a m → Q a m) : OkM r Q := by
+  cases r with
+  | error f => exact h
+  | ok r => exact hpq r.1 r.2 h
+
+theorem OkM.bind {c : M α} {d : α → M β} {m : Mem} {P : α → Mem → Prop} {Q : β → Mem → Prop}
+    (h : OkM (c m) P) (hd : ∀ a m', P a m' → OkM (d a m') Q) : OkM ((c >>= d) m) Q := by
+  rw [M_bind_apply]
+  cases hc : c m with
+  | error e => rw [hc] at h; exact h
+  | ok r => rw [hc] at h; exact hd r.1 r.2 h
+
+theorem OkM.act {x : Act α} {m : Mem} {P : α → Mem → Prop} (h : OkA (x m) P) :
+    OkM (act x m) P := by
+  unfold C.act
+  cases hx : x m with
+  | error e => rw [hx] at h; exact BenignF.toStop h
+  | ok r => rw [hx] at h; exact h
+
+theorem OkM.abind {x : Act α} {d : α → M β} {m : Mem} {P : α → Mem → Prop}
+    {Q : β → Mem → Prop} (h : OkA (x m) P) (hd : ∀ a m', P a m' → OkM (d a m') Q) :
+    OkM ((C.act x >>= d) m) Q :=
+  OkM.bind (OkM.act h) hd
+
+theorem OkM.eq_abind {x : Act α} {d : α → M β} {m m1 : Mem} {a : α} {Q : β → Mem → Prop}
+    (h : x m = .ok (a, m1)) (hd : OkM (d a m1) Q) : OkM ((C.act x >>= d) m) Q := by
+  rw [act_bind_apply, h]; exact hd
+
+theorem OkM.pure {a : α} {m : Mem} {P : α → Mem → Prop} (h : P a m) :
+    OkM ((pure a : M α) m) P := h
+
+theorem OkM.fuel {m : Mem} {P : α → Mem → Prop} : OkM ((throw Stop.outOfFuel : M α) m) P :=
+  trivial
+
+/-- A loop over a list keeps an invariant of what remains. -/
+theorem okA_forIn (f : α → PUnit → Act (ForInStep PUnit)) (I : List α → Mem → Prop)
+    (hf : ∀ a rest m, I (a :: rest) m → OkA (f a ⟨⟩ m) (fun r m' => r = .yield ⟨⟩ ∧ I rest m')) :
+    ∀ (l : List α) (m : Mem), I l m → OkA (forIn l ⟨⟩ f m) (fun _ m' => I [] m')
+  | [], _, h => h
+  | a :: l, m, h => by
+    rw [List.forIn_cons]
+    refine OkA.bind (hf a l m h) fun r m' hr => ?_
+    obtain ⟨rfl, hI⟩ := hr
+    exact okA_forIn f I hf l m' hI
+
+end
+
+/-! ## Arithmetic -/
+
+theorem wrap_err {dm : DataModel} {k : IntKind} {r : Int} {u : UB}
+    (h : dm.wrapOrOverflow k r = .error u) : arith u = true := by
+  unfold DataModel.wrapOrOverflow at h
+  split at h
+  · split at h
+    · cases h
+    · cases h; rfl
+  · cases h
+
+theorem arith_err {dm : DataModel} {op : DataModel.ArithOp} {k : IntKind} {a b : Int} {u : UB}
+    (h : dm.arith op k a b = .error u) : arith u = true := by
+  unfold DataModel.arith at h
+  cases op <;> dsimp only at h
+  case add => exact wrap_err h
+  case sub => exact wrap_err h
+  case mul => exact wrap_err h
+  all_goals
+    repeat' split at h
+    all_goals first | (cases h; rfl) | cases h
+
+theorem neg_err {dm : DataModel} {k : IntKind} {a : Int} {u : UB}
+    (h : dm.neg k a = .error u) : arith u = true := wrap_err h
+
+/-! ## Values -/
+
+variable {B : Type} {ctx : Ctx B}
+
+theorem constVal_ok {k : IntKind} {v : Int} (h : ctx.dm.inRange k v) (m : Mem) :
+    constVal ctx k v m = .ok (.int k v, m) := by
+  simp [constVal, h]; rfl
+
+theorem funcVal_ok {g : Ident} {p : Pointer} (h : ctx.funPtrs.lookup g = some p) (m : Mem) :
+    funcVal ctx g m = .ok (.ptr p, m) := by
+  simp [funcVal, h]; rfl
+
+theorem asIntOf_ok (k : IntKind) (x : Int) (m : Mem) : asIntOf k (.int k x) m = .ok (x, m) := by
+  simp [asIntOf]; rfl
+
+theorem truth_int (k : IntKind) (x : Int) (m : Mem) : truth (.int k x) m = .ok (x != 0, m) := rfl
+
+theorem lnotVal_int (k : IntKind) (x : Int) (m : Mem) :
+    lnotVal (.int k x) m = .ok (intVal !(x != 0), m) := rfl
+
+theorem truthVal_int (k : IntKind) (x : Int) (m : Mem) :
+    truthVal (.int k x) m = .ok (intVal (x != 0), m) := rfl
+
+theorem castVal_int (k k' : IntKind) (x : Int) (m : Mem) :
+    castVal ctx (.int k) (.int k' x) m = .ok (.int k (ctx.dm.convert k x), m) := by
+  cases k <;> rfl
+
+theorem castVal_void (v : Value) (m : Mem) : castVal ctx .void v m = .ok (.void, m) := by
+  cases v <;> rfl
+
+theorem unopVal_int (op : UnOp) (k : IntKind) (x : Int) (m : Mem) :
+    OkA (unopVal ctx op k (.int k x) m) (fun v m' => (∃ y, v = .int k y) ∧ m' = m) := by
+  unfold unopVal
+  refine OkA.eq_bind (asIntOf_ok k x m) ?_
+  cases op with
+  | bnot => exact ⟨⟨_, rfl⟩, rfl⟩
+  | neg =>
+    dsimp only
+    cases hn : ctx.dm.neg k x with
+    | error u => exact neg_err hn
+    | ok y => exact ⟨⟨y, rfl⟩, rfl⟩
+
+/-- The right operand of an operator of kind `k`: of kind `k`, or any
+integer if the operator is a shift (§6.5.7p3). -/
+def Operand (op : DataModel.ArithOp) (k : IntKind) (v : Value) : Prop :=
+  (∃ y, v = .int k y) ∨ (op.isShift = true ∧ ∃ k' y, v = .int k' y)
+
+theorem operand_ok {op : DataModel.ArithOp} {k : IntKind} {v : Value} (h : Operand op k v)
+    (m : Mem) : ∃ y, (if op.isShift then asInt v else asIntOf k v) m = .ok (y, m) := by
+  rcases h with ⟨y, rfl⟩ | ⟨hs, k', y, rfl⟩
+  · refine ⟨y, ?_⟩
+    split
+    · rfl
+    · exact asIntOf_ok k y m
+  · exact ⟨y, by simp only [hs, ↓reduceIte]; rfl⟩
+
+theorem binopVal_int {op : DataModel.ArithOp} {k : IntKind} {a : Int} {v : Value}
+    (h : Operand op k v) (m : Mem) :
+    OkA (binopVal ctx op k a v m) (fun r m' => (∃ y, r = .int k y) ∧ m' = m) := by
+  obtain ⟨y, hy⟩ := operand_ok h m
+  unfold binopVal
+  refine OkA.eq_bind hy ?_
+  cases hn : ctx.dm.arith op k a y with
+  | error u => exact arith_err hn
+  | ok z => exact ⟨⟨z, rfl⟩, rfl⟩
+
+theorem cmpVal_int (op : DataModel.CmpOp) (k : IntKind) (a y : Int) (m : Mem) :
+    cmpVal op k a (.int k y) m = .ok (.int .int (DataModel.cmp op a y), m) := by
+  unfold cmpVal
+  rw [Act_bind_apply, asIntOf_ok]; rfl
+
+theorem retCheck_int (k : IntKind) (x : Int) (m : Mem) :
+    retCheck (.int k) (.int k x) m = .ok ((), m) := by
+  simp [retCheck]; rfl
+
+/-! ## Objects -/
+
+theorem holds_check {dm : DataModel} {m : Mem} {k : IntKind} {b : Bool} {id : AllocId}
+    {p : Pointer} (h : Holds dm m k b id p) :
+    m.check p (dm.sizeOf k) (dm.sizeOf k) = .ok (id, 0) := by
+  obtain ⟨a, ha, rfl, hl, hk, hro, hs, hbl, hal, hi⟩ := h
+  simp [Mem.check, ha, hl, hk, hs, hal]
+
+theorem lookupVar_ok {env : Env} {x : Ident} {p : Pointer} (h : env.lookup x = some p) (m : Mem) :
+    lookupVar ctx env x m = .ok (p, m) := by
+  simp [lookupVar, h]; rfl
+
+/-- Reading an assigned integer object gives an integer (§6.3.2.1p2). -/
+theorem loadVal_int {m : Mem} {k : IntKind} {id : AllocId} {p : Pointer}
+    (h : Holds ctx.dm m k true id p) : ∃ x, loadVal ctx (.int k) p m = .ok (.int k x, m) := by
+  have hc := holds_check h
+  obtain ⟨a, ha, rfl, hl, hk, hro, hs, hbl, hal, hi⟩ := h
+  obtain ⟨x, hx⟩ := hi rfl
+  have hlb : m.loadBytes ⟨.alloc id, a.base⟩ (ctx.dm.sizeOf k) (ctx.dm.sizeOf k) = .ok a.bytes := by
+    simp only [Mem.loadBytes, hc, bind, Except.bind, ha, List.drop_zero]
+    rw [← hbl, List.take_length]
+  refine ⟨x, ?_⟩
+  simp [loadVal, sizeAlignOf, sizeAlign, hlb, hx, liftUB, bind, StateT.bind, Except.bind, get, getThe,
+    MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure]
+
+theorem loadInt_ok {m : Mem} {k : IntKind} {id : AllocId} {p : Pointer}
+    (h : Holds ctx.dm m k true id p) : ∃ x, loadInt ctx k p m = .ok (x, m) := by
+  obtain ⟨x, hx⟩ := loadVal_int h
+  exact ⟨x, by unfold loadInt; rw [Act_bind_apply, hx]; rfl⟩
+
+/-- The object with other contents of its size. -/
+theorem holds_set {dm : DataModel} {m : Mem} {k : IntKind} {b b' : Bool} {id : AllocId}
+    {p : Pointer} {a : Allocation} {bs : List MemByte} (h : Holds dm m k b id p)
+    (ha : m.allocs[id]? = some a) (hbs : bs.length = dm.sizeOf k)
+    (hd : b' = true → ∃ v, Mem.decodeInt dm k bs = .ok v) :
+    Holds dm { m with allocs := m.allocs.set id { a with bytes := bs } } k b' id p ∧
+      Upd id m { m with allocs := m.allocs.set id { a with bytes := bs } } := by
+  obtain ⟨a0, ha0, rfl, hl, hk, hro, hs, hbl, hal, -⟩ := h
+  rw [ha] at ha0
+  cases ha0
+  have hid : id < m.allocs.length := (List.getElem?_eq_some_iff.1 ha).1
+  exact ⟨⟨{ a with bytes := bs }, by simp [hid], rfl, hl, hk, hro, hs, hbs, hal, hd⟩,
+    by simp, fun j hj => by simp [List.getElem?_set_ne (Ne.symm hj)]⟩
+
+theorem storeBytes_holds {dm : DataModel} {m : Mem} {k : IntKind} {b : Bool} {id : AllocId}
+    {p : Pointer} {bs : List MemByte} (h : Holds dm m k b id p) (hbs : bs.length = dm.sizeOf k) :
+    ∃ a, m.allocs[id]? = some a ∧ m.storeBytes p bs (dm.sizeOf k) =
+      .ok { m with allocs := m.allocs.set id { a with bytes := bs } } := by
+  have hc := holds_check h
+  obtain ⟨a, ha, rfl, hl, hk, hro, hs, hbl, hal, hi⟩ := h
+  refine ⟨a, ha, ?_⟩
+  have hw : Mem.writeAt a.bytes 0 bs = bs := by simp [Mem.writeAt, hbs, hbl]
+  simp only [Mem.storeBytes, hbs, hc, bind, Except.bind, ha, hro, hw]
+  rfl
+
+/-- What a store of an integer leaves in an object can be read as an
+integer of its type: of `_Bool`, 0 or 1 (§6.3.1.2, §6.2.6.1). -/
+theorem decode_encode (dm : DataModel) (k : IntKind) (s : Nat) (x : Int) :
+    ∃ v, Mem.decodeInt dm k (Mem.encodeInt s (dm.convert k x)) = .ok v := by
+  unfold Mem.decodeInt Mem.encodeInt
+  rw [Mem.byteValues_map]
+  simp only [bind, Except.bind]
+  by_cases hb : k = .bool
+  · subst hb
+    simp only [↓reduceIte, Mem.leValue_leBytes]
+    have hle : ((dm.convert .bool x % (2 : Int) ^ (8 * s)).toNat) % 256 ^ s ≤ 1 := by
+      refine Nat.le_trans (Nat.mod_le _ _) ?_
+      have hp : (0 : Int) < (2 : Int) ^ (8 * s) := Int.pow_pos (by decide)
+      unfold DataModel.convert
+      simp only [↓reduceIte]
+      split
+      · simp
+      · by_cases h1 : (2 : Int) ^ (8 * s) = 1
+        · rw [h1]; simp
+        · rw [Int.emod_eq_of_lt (by decide) (by omega)]; decide
+    rw [ite_eq_left_of_eq_true _ _ (eq_true hle)]
+    exact ⟨_, rfl⟩
+  · simp only [hb, ↓reduceIte]
+    exact ⟨_, rfl⟩
+
+/-- A store to an integer object assigns it (§6.5.16.1p2) and changes no
+other allocation. -/
+theorem storeVal_int {m : Mem} {k k' : IntKind} {b : Bool} {id : AllocId} {p : Pointer}
+    (x : Int) (h : Holds ctx.dm m k b id p) :
+    ∃ m', storeVal ctx (.int k) p (.int k' x) m = .ok ((), m') ∧ Holds ctx.dm m' k true id p ∧
+      Upd id m m' := by
+  have hbs : (Mem.encodeInt (ctx.dm.sizeOf k) (ctx.dm.convert k x)).length = ctx.dm.sizeOf k := by
+    simp [Mem.encodeInt, Mem.leBytes_length]
+  obtain ⟨a, ha, hst⟩ := storeBytes_holds h hbs
+  obtain ⟨h1, h2⟩ := holds_set (b' := true) h ha hbs fun _ => decode_encode ctx.dm k _ x
+  refine ⟨_, ?_, h1, h2⟩
+  simp [storeVal, sizeAlignOf, sizeAlign, hst, liftUB, bind, StateT.bind, Except.bind, get, getThe,
+    MonadStateOf.get, StateT.get, set, StateT.set, pure, StateT.pure, Except.pure]
+
+/-- A declaration reached again makes its object indeterminate (§6.2.4p6);
+the object stays an object of its type. -/
+theorem uninitAt_int {m : Mem} {k : IntKind} {b : Bool} {id : AllocId} {p : Pointer}
+    (h : Holds ctx.dm m k b id p) :
+    ∃ m', uninitAt ctx p (.int k) m = .ok ((), m') ∧ Holds ctx.dm m' k false id p ∧ Upd id m m' := by
+  have hbs : (List.replicate (ctx.dm.sizeOf k) MemByte.uninit).length = ctx.dm.sizeOf k := by simp
+  obtain ⟨a, ha, hst⟩ := storeBytes_holds h hbs
+  obtain ⟨h1, h2⟩ := holds_set (b' := false) h ha hbs nofun
+  refine ⟨_, ?_, h1, h2⟩
+  simp [uninitAt, sizeAlignOf, sizeAlign, hst, liftUB, bind, StateT.bind, Except.bind, get, getThe,
+    MonadStateOf.get, StateT.get, set, StateT.set, pure, StateT.pure, Except.pure]
+
+/-- Simple assignment to an integer object (§6.5.16.1). -/
+theorem assignVal_int {m : Mem} {k k' : IntKind} {b : Bool} {id : AllocId} {p : Pointer}
+    (x : Int) (h : Holds ctx.dm m k b id p) :
+    ∃ y m', assignVal ctx (.int k) p (.int k' x) m = .ok (.int k y, m') ∧
+      Holds ctx.dm m' k true id p ∧ Upd id m m' := by
+  obtain ⟨m', hs, hh, hu⟩ := storeVal_int (k' := k') x h
+  obtain ⟨y, hy⟩ := loadVal_int hh
+  exact ⟨y, m', by unfold assignVal; rw [Act_bind_apply, hs]; exact hy, hh, hu⟩
+
+/-- Compound assignment to an integer object (§6.5.16.2p3). -/
+theorem assignOpVal_int {m : Mem} {lk ck : IntKind} {op : DataModel.ArithOp} {post b : Bool}
+    {id : AllocId} {p : Pointer} {old : Int} {v : Value} (h : Holds ctx.dm m lk b id p)
+    (hv : Operand op ck v) :
+    OkA (assignOpVal ctx lk op ck post p old v m) (fun r m' => (∃ y, r = .int lk y) ∧
+      Holds ctx.dm m' lk true id p ∧ Upd id m m') := by
+  obtain ⟨y, hy⟩ := operand_ok hv m
+  unfold assignOpVal
+  refine OkA.eq_bind hy ?_
+  cases hn : ctx.dm.arith op ck (ctx.dm.convert ck old) y with
+  | error u =>
+    refine OkA.bind (P := fun _ _ => False) ?_ (fun _ _ hf => hf.elim)
+    show BenignF (.ub u)
+    exact arith_err hn
+  | ok z =>
+    refine OkA.eq_bind (a := z) (m1 := m) rfl ?_
+    obtain ⟨m', hs, hh, hu⟩ := storeVal_int (k' := lk) (ctx.dm.convert lk z) h
+    exact OkA.eq_bind hs ⟨⟨_, rfl⟩, hh, hu⟩
+
+/-! ## Declarations -/
+
+theorem alloc_object {m m' : Mem} {s al : Nat} {id : AllocId}
+    (h : m.alloc .object s al false = some (m', id)) :
+    id = m.allocs.length ∧ ∃ a, m'.allocs = m.allocs ++ [a] ∧ a.kind = .object ∧ a.live = true ∧
+      a.readOnly = false ∧ a.size = max s 1 ∧ a.bytes.length = max s 1 ∧ a.base % max al 1 = 0 := by
+  unfold Mem.alloc at h
+  dsimp only at h
+  split at h
+  · rename_i hf
+    cases h
+    refine ⟨rfl, _, rfl, rfl, rfl, rfl, rfl, by simp, ?_⟩
+    simp only [Mem.fits, Bool.and_eq_true, beq_iff_eq] at hf
+    exact hf.1.1.1
+  · cases h
+
+theorem allocObject_eq (s a : Nat) (m : Mem) :
+    allocObject s a m = match m.alloc .object s a false with
+      | some (m', id) => .ok ((id, m'.allocs[id]!.base), m')
+      | none => .error .outOfMemory := by
+  change (match m.alloc .object s a false with
+    | some (m', id) => (set m' >>= fun _ => pure (id, m'.allocs[id]!.base) : Act (AllocId × Nat))
+    | none => throw Fault.outOfMemory) m = _
+  cases m.alloc .object s a false with
+  | none => rfl
+  | some r => obtain ⟨m', id⟩ := r; rfl
+
+/-- A new integer object: an allocation of its own, unassigned
+(§6.2.4p6), beyond every existing one. -/
+theorem allocObject_int {dm : DataModel} {k : IntKind} (hpos : 0 < dm.sizeOf k) (m : Mem) :
+    OkA (allocObject (dm.sizeOf k) (dm.sizeOf k) m) (fun r m' => r.1 = m.allocs.length ∧
+      Holds dm m' k false r.1 ⟨.alloc r.1, r.2⟩ ∧ m'.allocs.length = m.allocs.length + 1 ∧
+      ∀ j, j < m.allocs.length → m'.allocs[j]? = m.allocs[j]?) := by
+  rw [allocObject_eq]
+  cases hal : m.alloc .object (dm.sizeOf k) (dm.sizeOf k) false with
+  | none => trivial
+  | some r =>
+    obtain ⟨m', id⟩ := r
+    obtain ⟨rfl, a, hm', hk, hl, hro, hs, hbl, hb⟩ := alloc_object hal
+    have hmax : max (dm.sizeOf k) 1 = dm.sizeOf k := by omega
+    rw [hmax] at hs hbl hb
+    have hget : m'.allocs[m.allocs.length]? = some a := by simp [hm']
+    have hget' : m'.allocs[m.allocs.length]! = a := by
+      simp [List.getElem!_eq_getElem?_getD, hget]
+    refine ⟨rfl, ⟨a, hget, by rw [hget'], hl, hk, hro, hs, hbl, hb, nofun⟩, by simp [hm'],
+      fun j hj => by simp [hm', List.getElem?_append_left hj]⟩
+
+end safecc.Safe

@@ -58,7 +58,16 @@ repository has:
   end the program (`cChecked`); every other undefined behaviour is still
   excluded by its hypothesis. `safecc --run --checked FILE...` runs that
   semantics. On RV32 the checks of 64-bit arithmetic are in the
-  functions it is lowered to (tested, not proved).
+  functions it is lowered to (tested, not proved);
+- the first stage of the safe profile (`safecc --safe FILE... -o OUT`,
+  `safecc.Safe.check`): programs of functions and local variables of
+  integer types, without pointers, arrays or objects of static storage
+  duration. A program the check accepts fails in the checked semantics
+  only by running out of memory (`safecc.Safe.checked_fault`), so the
+  theorem of the compiler with run-time checks holds for it with that
+  one assumption on its execution (`compileSafe_correct`): no reasoning
+  about undefined behaviour is left to the user. `safecc --profile
+  FILE...` says whether a program is in the profile.
 
 The interpreter is differentially tested against gcc and clang, and the
 passes against the interpreter on that corpus, on RV64 and RV32. The
@@ -109,6 +118,9 @@ lake exe safecc --target-info rv64 # show the RV64 data model
 - [The Sail bridge](docs/planning/06-sail-bridge.md): the Sail model built
   with our toolchain (`scripts/sail-model.sh`), its trust, and the proofs
   that our machine model agrees with it (`bridge/`).
+- [The safe profile](docs/planning/07-safe-profile.md): the subset of C
+  whose programs need no hypothesis about undefined behaviour, its
+  check, the proof, and the stages to come.
 - [Contributing](CONTRIBUTING.md): DCO, clean-room rule, trust discipline.
 - [Safety manual](docs/safety-manual/README.md): outline and trusted base.
 - [Provenance log](docs/provenance.md).

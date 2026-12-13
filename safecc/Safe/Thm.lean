@@ -1,0 +1,443 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.Safe.Sound
+import safecc.Safe.Trap
+import safecc.Compiler.Compile
+
+/-!
+# The safe profile: the theorem
+
+A program the check accepts (`safecc.Safe.check`) fails in the checked
+semantics of C (`safecc.Compiler.cChecked`) only by running out of memory
+(§5.2.4.1): `checked_fault`. Every other undefined behaviour is excluded
+by the check, and the arithmetic operators applied where they are
+undefined end the program with the status `trapStatus`.
+
+So the theorem of the checked compiler (`compileChecked_correct`) holds
+for such a program under one assumption on its execution, that it does not
+run out of memory: `compileSafe_correct`.
+
+The proof joins three results. The interpreter stops a checked program
+only for a permitted reason (`soundAll`). The interpreter and the C machine
+agree (`safecc.C.Machine.simAll`). And the machine applies an arithmetic
+operator where it is undefined only where the checked semantics ends the
+program (`step_traps`).
+-/
+
+namespace safecc.Safe
+
+open safecc.C
+open safecc.C.Interp
+open safecc.C.Machine (State)
+open safecc.Compiler (LTS cLTS cChecked cTrap frameTraps)
+
+/-! ## Program start-up -/
+
+/-- A loop over a list keeps a relation between the elements seen, last
+first, and the state. -/
+theorem forIn_rel {α σ ε : Type} {f : α → σ → Except ε (ForInStep σ)} (P : List α → σ → Prop)
+    (hf : ∀ done a s r, P done s → f a s = .ok r → ∃ s', r = .yield s' ∧ P (a :: done) s') :
+    ∀ (l : List α) done s0 s, P done s0 → forIn l s0 f = .ok s → P (l.reverse ++ done) s := by
+  intro l
+  induction l with
+  | nil => intro done s0 s h e; cases e; exact h
+  | cons a l ih =>
+    intro done s0 s h e
+    rw [List.forIn_cons] at e
+    cases hfa : f a s0 with
+    | error err => rw [hfa] at e; cases e
+    | ok r =>
+      rw [hfa] at e
+      obtain ⟨s', rfl, hp⟩ := hf done a s0 r h hfa
+      have := ih (a :: done) s' s hp e
+      rwa [List.reverse_cons, List.append_assoc]
+
+/-- A new allocation is the last one, of the kind asked for (§6.2.4). -/
+theorem alloc_last {m m' : Mem} {kind : AllocKind} {s al : Nat} {ro : Bool}
+    {init : List MemByte} {id : AllocId} (h : m.alloc kind s al ro init = some (m', id)) :
+    id = m.allocs.length ∧ ∃ a, m'.allocs = m.allocs ++ [a] ∧ a.kind = kind := by
+  unfold Mem.alloc at h
+  dsimp only at h
+  split at h
+  · cases h; exact ⟨rfl, _, rfl, rfl⟩
+  · cases h
+
+/-- The functions start-up has allocated (§6.3.2.1p4): their names, last
+first, with the pointer and the allocation of each. -/
+inductive FunsAt (m : Mem) : List Ident → List (Ident × Pointer) → List AllocId → Prop
+  | nil : FunsAt m [] [] []
+  | cons {f : Ident} {ns : List Ident} {ptrs : List (Ident × Pointer)} {ids : List AllocId}
+      {id : AllocId} {a : Allocation} : FunsAt m ns ptrs ids → m.allocs[id]? = some a →
+      a.kind = .function f → id ∉ ids →
+      FunsAt m (f :: ns) ((f, ⟨.alloc id, a.base⟩) :: ptrs) (id :: ids)
+
+theorem FunsAt.mono {m m' : Mem} {ns : List Ident} {ptrs : List (Ident × Pointer)}
+    {ids : List AllocId} (h : FunsAt m ns ptrs ids)
+    (hm : ∀ (id : Nat) a, m.allocs[id]? = some a → m'.allocs[id]? = some a) :
+    FunsAt m' ns ptrs ids := by
+  induction h with
+  | nil => exact .nil
+  | cons _ ha hk hn ih => exact .cons ih (hm _ _ ha) hk hn
+
+theorem FunsAt.lt {m : Mem} {ns : List Ident} {ptrs : List (Ident × Pointer)}
+    {ids : List AllocId} (h : FunsAt m ns ptrs ids) : ∀ id ∈ ids, id < m.allocs.length := by
+  induction h with
+  | nil => intro id hid; cases hid
+  | cons _ ha _ _ ih =>
+    intro id hid
+    rcases List.mem_cons.mp hid with rfl | hid
+    · exact (List.getElem?_eq_some_iff.1 ha).1
+    · exact ih id hid
+
+/-- Each function of a list with the names start-up has seen is where the
+context says. -/
+theorem FunsAt.find {m : Mem} {ns : List Ident} {ptrs : List (Ident × Pointer)}
+    {ids : List AllocId} (h : FunsAt m ns ptrs ids) :
+    ∀ fl : List FunDef, fl.map (·.name) = ns → ns.Nodup → ∀ fd ∈ fl,
+      ∃ p id a, ptrs.lookup fd.name = some p ∧ p.prov = .alloc id ∧
+        (ids.zip fl).lookup id = some fd ∧ id ∈ ids ∧ m.allocs[id]? = some a ∧
+        a.base = p.addr ∧ a.kind ≠ .object := by
+  induction h with
+  | nil => intro fl hfl _ fd hfd; cases fl <;> simp_all
+  | @cons f ns ptrs ids id a _ ha hk hn ih =>
+    intro fl hfl hnd fd hfd
+    cases fl with
+    | nil => cases hfd
+    | cons fd0 fl =>
+      simp only [List.map_cons, List.cons.injEq] at hfl
+      obtain ⟨hname, hrest⟩ := hfl
+      obtain ⟨hfn, hnd'⟩ := List.nodup_cons.mp hnd
+      rcases List.mem_cons.mp hfd with rfl | hfd
+      · refine ⟨⟨.alloc id, a.base⟩, id, a, ?_, rfl, ?_, List.mem_cons_self, ha, rfl, by rw [hk]; nofun⟩
+        · simp [List.lookup, hname]
+        · simp
+      · obtain ⟨p, id', a', h1, h2, h3, h4, h5, h6, h7⟩ := ih fl hrest hnd' fd hfd
+        have hne : (fd.name == f) = false := by
+          apply beq_false_of_ne
+          intro e
+          exact hfn (by rw [← e, ← hrest]; exact List.mem_map_of_mem hfd)
+        have hid : (id' == id) = false := by
+          apply beq_false_of_ne
+          intro e
+          exact hn (e ▸ h4)
+        refine ⟨p, id', a', ?_, h2, ?_, List.mem_cons_of_mem _ h4, h5, h6, h7⟩
+        · simp only [List.lookup, hne]; exact h1
+        · simp only [List.zip_cons_cons, List.lookup, hid]; exact h3
+
+/-- Start-up of a program with no objects of static storage duration
+allocates its functions and nothing else (§5.1.2). -/
+theorem startup_funs {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {fs : List Ident}
+    {pf : Platform} {r : Startup} (h : startup dm xlen cs [] fs pf = .ok r) :
+    FunsAt r.mem fs.reverse r.funPtrs r.funIds := by
+  unfold startup at h
+  simp only [bind, Except.bind, List.forIn_nil, pure, Except.pure] at h
+  split at h
+  · cases h
+  rename_i tenv _
+  split at h
+  · cases h
+  split at h
+  · cases h
+  rename_i v hv
+  cases h
+  have := forIn_rel (P := fun done s => FunsAt s.1 done s.2.1 s.2.2) ?_ fs [] _ _ .nil hv
+  · simpa using this
+  intro done f s r hs hf
+  split at hf
+  · rename_i m' id hal
+    cases hf
+    obtain ⟨hid, a, hm', hk⟩ := alloc_last hal
+    refine ⟨_, rfl, ?_⟩
+    have hget : m'.allocs[id]? = some a := by rw [hm', hid]; simp
+    have hb : m'.allocs[id]! = a := by rw [hm', hid]; simp
+    show FunsAt m' (f :: done) ((f, ⟨.alloc id, m'.allocs[id]!.base⟩) :: s.2.1) (id :: s.2.2)
+    rw [hb]
+    refine .cons (hs.mono fun j b hj => ?_) hget hk fun hmem => ?_
+    · rw [hm', List.getElem?_append_left (List.getElem?_eq_some_iff.1 hj).1]; exact hj
+    · exact absurd (hid ▸ hs.lt id hmem) (Nat.lt_irrefl _)
+  · cases hf
+
+/-- What start-up gives a program with no objects of static storage
+duration and distinct function names (§6.9p3): the target's data model,
+the pointer to `main`, and every function where the context says. -/
+theorem start_funMem {t : safecc.Target} {prog : Program} {pf : Platform} {ctx : Ctx Stmt}
+    {m : Mem} {p : Pointer} (hg : prog.globals = []) (hnd : (prog.funs.map (·.name)).Nodup)
+    (h : startProgram t prog pf = .ok (ctx, m, p)) :
+    ctx.dm = t.dataModel ∧ ctx.mainName = prog.main ∧ ctx.funPtrs.lookup prog.main = some p ∧
+      FunMem ctx prog.funs m := by
+  unfold startProgram initProgram at h
+  simp only [bind, Except.bind] at h
+  split at h
+  · cases h
+  rename_i r hr
+  split at hr
+  · cases hr
+  rename_i su hsu
+  cases hr
+  split at h
+  · rename_i hm
+    cases h
+    refine ⟨rfl, rfl, hm, fun g fd hfind => ?_⟩
+    rw [hg] at hsu
+    have hmem : fd ∈ prog.funs.reverse := List.mem_reverse.2 (List.mem_of_find?_eq_some hfind)
+    have hname : fd.name = g := by simpa using List.find?_some hfind
+    obtain ⟨q, id, a, h1, h2, h3, -, h5, h6, h7⟩ := (startup_funs hsu).find prog.funs.reverse
+      (by rw [List.map_reverse]) (List.pairwise_reverse.2 (List.Pairwise.imp Ne.symm hnd)) fd hmem
+    exact ⟨q, id, a, hname ▸ h1, h2, h3, h5, h6, h7⟩
+  · cases h
+
+/-! ## The check -/
+
+theorem forM_ok {α : Type} {f : α → Except String Unit} :
+    ∀ {l : List α}, l.forM f = .ok () → ∀ a ∈ l, f a = .ok ()
+  | [], _, _, ha => by cases ha
+  | b :: l, h, a, ha => by
+    have h : (f b >>= fun _ => l.forM f) = .ok () := h
+    cases hb : f b with
+    | error e => rw [hb] at h; cases h
+    | ok u =>
+      rw [hb] at h
+      rcases List.mem_cons.mp ha with rfl | ha
+      · exact hb
+      · exact forM_ok h a ha
+
+/-- What the check of a program establishes. -/
+theorem check_ok {t : safecc.Target} {prog : Program} (h : check t prog = .ok ()) :
+    prog.globals = [] ∧ (prog.funs.map (·.name)).Nodup ∧
+      (∀ fd ∈ prog.funs, chkFun t.dataModel prog.funs prog.main fd = .ok ()) ∧
+      ∃ fd, prog.funs.find? (fun fd => fd.name == prog.main) = some fd ∧ fd.type = mainType := by
+  unfold check at h
+  simp only [bind, Except.bind] at h
+  split at h
+  · cases h
+  rename_i hg
+  split at h
+  · cases h
+  rename_i hnd
+  split at h
+  · cases h
+  rename_i hall
+  split at h
+  · rename_i fd hfind
+    split at h
+    · rename_i hty
+      exact ⟨by simpa using hg, by simpa using hnd, forM_ok hall, fd, hfind, hty⟩
+    · cases h
+  · cases h
+
+/-! ## The C machine and its labelled transition system -/
+
+theorem final_isFinal {ctx : Ctx Stmt} {s : State} {m : Mem} {v : Int}
+    (h : (cLTS ctx).final (s, m) = some v) : s.isFinal = true := by
+  cases s with
+  | retRv w k =>
+    cases k with
+    | nil => rfl
+    | cons _ _ => cases h
+  | _ => cases h
+
+theorem step_final {ctx : Ctx Stmt} {s : State} (h : s.isFinal = true) (m : Mem) :
+    Machine.step ctx s m = .error (.stuck "machine: empty continuation") := by
+  obtain ⟨v, rfl⟩ := Machine.State.isFinal_iff.mp h
+  rfl
+
+/-- A run of the transition system is a run of the machine. -/
+theorem machine_of_lts {ctx : Ctx Stmt} : ∀ (k : Nat) (s : State) (m : Mem) (s' : State)
+    (m' : Mem), (cLTS ctx).run k (s, m) = .ok (s', m') → Machine.run ctx k s m = .ok (s', m') := by
+  intro k
+  induction k with
+  | zero => intro s m s' m' h; cases h; rfl
+  | succ k ih =>
+    intro s m s' m' h
+    cases hfin : (cLTS ctx).final (s, m) with
+    | some v =>
+      rw [LTS.run_final hfin] at h
+      cases h
+      exact Machine.run_final ctx (final_isFinal hfin) _ _
+    | none =>
+      cases hs : Machine.step ctx s m with
+      | error f =>
+        have hs' : (cLTS ctx).step (s, m) = .error f := hs
+        simp [LTS.run, hfin, hs'] at h
+      | ok r =>
+        obtain ⟨s1, m1⟩ := r
+        have hs' : (cLTS ctx).step (s, m) = .ok (s1, m1) := hs
+        rw [LTS.run_succ hfin hs'] at h
+        have hnf : s.isFinal = false := by
+          cases hf : s.isFinal with
+          | false => rfl
+          | true => rw [step_final hf] at hs; cases hs
+        rw [Machine.run_step ctx hnf hs]
+        exact ih s1 m1 s' m' h
+
+/-- A fault of a system with traps that lead to final states is a fault of
+the system itself, at a state from which no trap leads on. -/
+theorem withTraps_error {L : LTS} {trap : L.S → Fault → Option L.S}
+    (hfin : ∀ s f t, trap s f = some t → ∃ v, L.final t = some v) :
+    ∀ (n : Nat) (s : L.S) (f : Fault), (L.withTraps trap).run n s = .error f →
+      ∃ k s', L.run k s = .ok s' ∧ L.final s' = none ∧ L.step s' = .error f ∧
+        trap s' f = none := by
+  intro n
+  induction n with
+  | zero => intro s f h; cases h
+  | succ n ih =>
+    intro s f h
+    cases hf : L.final s with
+    | some v => rw [LTS.run_final (L := L.withTraps trap) hf] at h; cases h
+    | none =>
+      cases hs : L.step s with
+      | ok s1 =>
+        rw [LTS.run_succ (L := L.withTraps trap) hf (LTS.withTraps_step_ok hs)] at h
+        obtain ⟨k, s', hk, h1, h2, h3⟩ := ih s1 f h
+        exact ⟨k + 1, s', by rw [LTS.run_succ hf hs]; exact hk, h1, h2, h3⟩
+      | error g =>
+        cases ht : trap s g with
+        | some t =>
+          rw [LTS.run_succ (L := L.withTraps trap) hf (LTS.withTraps_step_trap hs ht)] at h
+          obtain ⟨v, hv⟩ := hfin s g t ht
+          rw [LTS.run_final (L := L.withTraps trap) hv] at h
+          cases h
+        | none =>
+          have : (L.withTraps trap).step s = .error g := by simp only [LTS.withTraps, hs, ht]
+          have e : (L.withTraps trap).run (n + 1) s = .error g := by
+            simp [LTS.run, show (L.withTraps trap).final s = none from hf, this]
+          rw [e] at h
+          cases h
+          exact ⟨0, s, rfl, hf, hs, ht⟩
+
+/-! ## The theorem -/
+
+/-- A program in the safe profile fails in the checked semantics only by
+running out of memory (§5.2.4.1): the room for its objects, or for the
+frames of its calls. No behaviour of it is undefined, except that of an
+arithmetic operator (§6.5p5, §6.5.5p5, §6.5.5p6, §6.5.7p3, §6.5.7p4),
+where the checked semantics ends the program with the status
+`trapStatus`. -/
+theorem checked_fault {t : safecc.Target} {prog : Program} {pf : Platform} {ctx : Ctx Stmt}
+    {m : Mem} {p : Pointer} (ht : t ∈ safecc.Target.all) (hc : check t prog = .ok ())
+    (h : startProgram t prog pf = .ok (ctx, m, p)) {n : Nat} {f : Fault}
+    (hr : (cChecked ctx).run n (.call mainType (.ptr p) [] [], m) = .error f) :
+    f = .outOfMemory := by
+  obtain ⟨hg, hnd, hall, fd, hfind, hty⟩ := check_ok hc
+  obtain ⟨hdm, hmain, hlook, hfm⟩ := start_funMem hg hnd h
+  have hpos : ∀ k, 0 < ctx.dm.sizeOf k := by
+    rw [hdm]
+    simp only [safecc.Target.all, List.mem_cons, List.mem_nil_iff, or_false] at ht
+    rcases ht with rfl | rfl <;> intro k <;> cases k <;> decide
+  have hchk : ∀ fd ∈ prog.funs, chkFun ctx.dm prog.funs ctx.mainName fd = .ok () := by
+    rw [hdm, hmain]; exact hall
+  obtain ⟨hret, hpar⟩ : fd.ret = .int .int ∧ fd.params = [] := by
+    have := hty
+    simp only [Fun.type, mainType, CType.function.injEq, List.map_eq_nil_iff] at this
+    exact ⟨this.1, this.2.1⟩
+  obtain ⟨k, ⟨s', m'⟩, hk, hfin, hstep, htrap⟩ := withTraps_error (L := cLTS ctx)
+    (trap := cTrap ctx) (fun s f t ht => by
+      obtain ⟨s, m⟩ := s
+      cases s with
+      | retRv v c =>
+        cases c with
+        | nil => cases ht
+        | cons fr c =>
+          have ht' : (if frameTraps ctx.dm v fr then some (safecc.Compiler.cTrapped m) else none)
+            = some t := ht
+          split at ht'
+          · cases ht'; exact ⟨_, rfl⟩
+          · cases ht'
+      | _ => cases ht) n _ f hr
+  have hm := machine_of_lts k _ _ _ _ hk
+  have hstep : Machine.step ctx s' m' = .error f := hstep
+  have hsound := (soundAll hpos hchk (k + 2)).call prog.main fd p [] m hfind hlook hfm
+    (by rw [hpar]; rfl) (by intro v hv; cases hv) (.int .int) (by rw [hret]; rfl)
+  rw [hty] at hsound
+  have hsim := (Machine.simAll (ctx := ctx) (k + 2)).call mainType (.ptr p) [] [] m
+  cases hF : s'.isFinal with
+  | true =>
+    obtain ⟨v, rfl⟩ := Machine.State.isFinal_iff.mp hF
+    rcases hcall : callFun ctx (k + 2) mainType (.ptr p) [] m with e | ⟨v', m''⟩
+    · by_cases he : e = .outOfFuel
+      · subst he
+        obtain ⟨n', s1, m1, hn', hr', hs'⟩ := hsim.2.2 hcall
+        exact (Machine.run_ended_longer hr' hs' (by omega) (Or.inl ⟨_, m', rfl, hm⟩)).elim
+      · obtain ⟨g, rfl⟩ := Stop.eq_toStop e he
+        obtain ⟨n', hn'⟩ := hsim.2.1 g hcall
+        exact (Machine.run_final_error rfl hm hn').elim
+    · obtain ⟨n', hn'⟩ := hsim.1 v' m'' hcall
+      obtain ⟨he, -⟩ := Machine.run_final_unique rfl rfl hm hn'
+      cases he
+      rw [hcall] at hsound
+      obtain ⟨x, rfl⟩ := hsound.1.elim_int
+      cases hfin
+  | false =>
+    have hrun : Machine.run ctx (k + 1) (.call mainType (.ptr p) [] []) m = .error f := by
+      rw [Machine.run_add_ok ctx hm]
+      exact Machine.run_step_error ctx hF hstep 0
+    rcases hcall : callFun ctx (k + 2) mainType (.ptr p) [] m with e | ⟨v', m''⟩
+    · by_cases he : e = .outOfFuel
+      · subst he
+        obtain ⟨n', s1, m1, hn', hr', hs'⟩ := hsim.2.2 hcall
+        exact (Machine.run_ended_longer hr' hs' (by omega) (Or.inr ⟨f, hrun⟩)).elim
+      · obtain ⟨g, rfl⟩ := Stop.eq_toStop e he
+        obtain ⟨n', hn'⟩ := hsim.2.1 g hcall
+        have := Machine.run_error_unique hrun hn'
+        subst this
+        rw [hcall] at hsound
+        have hb : BenignS f.toStop := hsound
+        cases f with
+        | outOfMemory => rfl
+        | stuck msg => exact hb.elim
+        | ub u =>
+          have htr := step_traps hstep hb
+          cases s' with
+          | retRv v c =>
+            cases c with
+            | nil => cases hF
+            | cons fr c =>
+              have ht' : (if frameTraps ctx.dm v fr then some (safecc.Compiler.cTrapped m')
+                else none) = none := htrap
+              rw [show frameTraps ctx.dm v fr = true from htr] at ht'
+              cases ht'
+          | _ => exact htr.elim
+    · obtain ⟨n', hn'⟩ := hsim.1 v' m'' hcall
+      exact (Machine.run_final_error rfl hn' hrun).elim
+
+/-- A program in the safe profile that does not run out of memory does not
+fail in the checked semantics. -/
+theorem checked_safe {t : safecc.Target} {prog : Program} {pf : Platform} {ctx : Ctx Stmt}
+    {m : Mem} {p : Pointer} (ht : t ∈ safecc.Target.all) (hc : check t prog = .ok ())
+    (h : startProgram t prog pf = .ok (ctx, m, p))
+    (hroom : ∀ n, (cChecked ctx).run n (.call mainType (.ptr p) [] [], m) ≠ .error .outOfMemory) :
+    (cChecked ctx).Safe (.call mainType (.ptr p) [] [], m) := by
+  intro n f hr
+  have := checked_fault ht hc h hr
+  subst this
+  exact hroom n hr
+
+open safecc.Compiler in
+/-- **The safe profile, from C to the executable.** Let the check accept
+the program (`check`), and let its execution in the checked semantics not
+run out of memory (§5.2.4.1). Then the conclusion of
+`compileChecked_correct` holds with no assumption on the behaviour of the
+program: the machine running the executable of `compileChecked` does not
+fail; it calls `exit` exactly when the C program terminates in the checked
+semantics, with its exit status, which is `trapStatus` after a trap, and
+its accesses to devices as the trace; it runs forever exactly when the C
+program does; and its traces are the prefixes of the C program's device
+events. -/
+theorem compileSafe_correct {t : safecc.Target} {prog : Program} {ly : Layout} {o : Compiled}
+    {ctx : Ctx Stmt} {m : Mem} {p : Pointer} {img : Rv.Elf.Image} {s : Rv.State}
+    (ht : t ∈ safecc.Target.all) (hchk : check t prog = .ok ())
+    (hc : compileChecked t prog ly = .ok o)
+    (h : startProgram t prog (Stk.stackPlatform o.pf o.top) = .ok (ctx, m, p))
+    (hroom : ∀ n, (cChecked ctx).run n (.call mainType (.ptr p) [] [], m) ≠ .error .outOfMemory)
+    (hp : Rv.Elf.parse o.file = some img) (hs : EmitProof.Loads img s) :
+    let L := Rv.eflts (o.cfg t)
+    L.Safe s ∧
+    (∀ v tr, L.Terminates s v tr ↔
+      ∃ tr0, (cChecked ctx).Terminates (.call mainType (.ptr p) [] [], m) v tr0 ∧
+        deviceEvents o.pf tr0 = tr) ∧
+    ((cChecked ctx).Diverges (.call mainType (.ptr p) [] [], m) ↔ L.Diverges s) ∧
+    (∀ tr, L.Observes s tr ↔
+      ∃ tr0, (cChecked ctx).Observes (.call mainType (.ptr p) [] [], m) tr0 ∧
+        tr <+: deviceEvents o.pf tr0) :=
+  compileChecked_correct ht hc h (checked_safe ht hchk h hroom) hp hs
+
+end safecc.Safe

@@ -1,0 +1,1010 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.Safe.Call
+
+/-!
+# The safe profile: the check is sound for the interpreter
+
+A program the check accepts stops only for a reason the profile permits
+(`BenignS`): out of fuel, out of room, or at an arithmetic operator
+applied where it is undefined. The proof follows the interpreter, by
+induction on its fuel (`SoundAll`): an expression of type `τ` checked in a
+scope that holds evaluates to a value of type `τ` in a memory of which the
+scope the check returns holds; a statement leaves by a way the check
+foresaw, with that way's scope; a call returns a value of the function's
+return type and leaves the caller's objects alone.
+-/
+
+namespace safecc.Safe
+
+open safecc.C
+open safecc.C.Interp
+open safecc.C.Machine (act_bind_apply M_bind_apply Act_bind_apply)
+
+theorem exc_bind {ε α β : Type} {x : Except ε α} {f : α → Except ε β} {b : β}
+    (h : x >>= f = .ok b) : ∃ a, x = .ok a ∧ f a = .ok b := by
+  cases x with
+  | error e => cases h
+  | ok a => exact ⟨a, rfl, h⟩
+
+/-! ## Values and types -/
+
+/-- The value `v` has the type `τ` of the profile. -/
+def HasTy : Ty → Value → Prop
+  | .int k, v => ∃ x, v = .int k x
+  | .void, _ => True
+
+theorem HasTy.mk_int (k : IntKind) (x : Int) : HasTy (.int k) (.int k x) :=
+  show ∃ y, Value.int k x = .int k y from ⟨x, rfl⟩
+
+theorem HasTy.elim_int {k : IntKind} {v : Value} (h : HasTy (.int k) v) : ∃ x, v = .int k x := h
+
+theorem HasTy.int {τ : Ty} {v : Value} (h : HasTy τ v) (hi : τ.isInt = true) :
+    ∃ k x, v = .int k x := by
+  cases τ with
+  | int k => exact ⟨k, h⟩
+  | void => cases hi
+
+theorem ofCType_cases {t : CType} {τ : Ty} (h : Ty.ofCType t = some τ) :
+    (∃ k, t = .int k ∧ τ = .int k) ∨ (t = .void ∧ τ = .void) := by
+  cases t with
+  | int k => cases h; exact .inl ⟨k, rfl, rfl⟩
+  | void => cases h; exact .inr ⟨rfl, rfl⟩
+  | _ => simp [Ty.ofCType] at h
+
+/-- What the check of a function establishes (§6.9.1). -/
+theorem chkFun_ok {dm : DataModel} {funs : List FunDef} {main : Ident} {fd : FunDef}
+    (h : chkFun dm funs main fd = .ok ()) :
+    ∃ ret ps o, Ty.ofCType fd.ret = some ret ∧ (fd.params.map (·.1)).Nodup ∧
+      declVars true fd.params = .ok ps ∧ chkStmt dm funs ret ps fd.body = .ok o ∧
+      o.brk = none ∧ o.cont = none ∧
+      (∀ Δ, o.norm = some Δ → ret = .void ∨ (fd.name = main ∧ ret = .int .int)) := by
+  unfold chkFun at h
+  simp only [bind, Except.bind] at h
+  split at h
+  · rename_i ret hret
+    split at h
+    · cases h
+    · rename_i hnd
+      cases hps : declVars true fd.params with
+      | error e => simp [Except.mapError, hps] at h
+      | ok ps =>
+        cases hb : chkStmt dm funs ret ps fd.body with
+        | error e => simp [Except.mapError, hps, hb] at h
+        | ok o =>
+          simp only [Except.mapError, hps, hb] at h
+          split at h
+          · cases h
+          · rename_i hbc
+            split at h
+            · cases h
+            · rename_i hn
+              refine ⟨ret, ps, o, hret, by simpa using hnd, rfl, hb, ?_, ?_, fun Δ hΔ => ?_⟩
+              · cases hbr : o.brk with
+                | none => rfl
+                | some _ => simp [hbr] at hbc
+              · cases hco : o.cont with
+                | none => rfl
+                | some _ => simp [hco] at hbc
+              · by_cases hv : ret = .void
+                · exact .inl hv
+                · exact .inr (by simpa [hΔ, hv] using hn)
+  · cases h
+
+/-! ## The statement of soundness -/
+
+section
+
+variable (ctx : Ctx Stmt) (funs : List FunDef)
+
+/-- After an expression of type `τ`: its value has the type, the scope
+the check returned holds, and no allocation outside the environment has
+changed. -/
+abbrev RvPost (env : Env) (m : Mem) (τ : Ty) (Γ' : Scope) (v : Value) (m' : Mem) : Prop :=
+  HasTy τ v ∧ Good ctx funs m' Γ' env ∧ Frame env m m'
+
+/-- A statement left by a way the check foresaw: completing, by `break`
+or by `continue` with that way's scope, or by a `return` of the function's
+type (§6.8.6.4p1). -/
+def OutOK (ret : Ty) (o : Out) (env : Env) (out : Outcome) (m : Mem) : Prop :=
+  match out with
+  | .normal => ∃ Δ, o.norm = some Δ ∧ Good ctx funs m Δ env
+  | .brk => ∃ Δ, o.brk = some Δ ∧ Good ctx funs m Δ env
+  | .cont => ∃ Δ, o.cont = some Δ ∧ Good ctx funs m Δ env
+  | .ret none => ret = .void
+  | .ret (some v) => ret ≠ .void ∧ HasTy ret v
+  | .goto _ => False
+
+abbrev StmtPost (env : Env) (m : Mem) (ret : Ty) (o : Out) (out : Outcome) (m' : Mem) : Prop :=
+  Frame env m m' ∧ OutOK ctx funs ret o env out m'
+
+variable {ctx funs}
+
+theorem OutOK.normal {ret : Ty} {o : Out} {env : Env} {m : Mem} {Δ : Scope} (h : o.norm = some Δ)
+    (hg : Good ctx funs m Δ env) : OutOK ctx funs ret o env .normal m :=
+  show ∃ Δ, o.norm = some Δ ∧ Good ctx funs m Δ env from ⟨Δ, h, hg⟩
+
+theorem OutOK.brk {ret : Ty} {o : Out} {env : Env} {m : Mem} {Δ : Scope} (h : o.brk = some Δ)
+    (hg : Good ctx funs m Δ env) : OutOK ctx funs ret o env .brk m :=
+  show ∃ Δ, o.brk = some Δ ∧ Good ctx funs m Δ env from ⟨Δ, h, hg⟩
+
+theorem OutOK.cont {ret : Ty} {o : Out} {env : Env} {m : Mem} {Δ : Scope} (h : o.cont = some Δ)
+    (hg : Good ctx funs m Δ env) : OutOK ctx funs ret o env .cont m :=
+  show ∃ Δ, o.cont = some Δ ∧ Good ctx funs m Δ env from ⟨Δ, h, hg⟩
+
+theorem OutOK.ret_some {ret : Ty} {o : Out} {env : Env} {m : Mem} {v : Value} (h : ret ≠ .void)
+    (hv : HasTy ret v) : OutOK ctx funs ret o env (.ret (some v)) m :=
+  show ret ≠ .void ∧ HasTy ret v from ⟨h, hv⟩
+
+/-- The outcome under another summary that foresees it. -/
+theorem OutOK.mono {ret : Ty} {o o' : Out} {env : Env} {out : Outcome} {m : Mem}
+    (h : OutOK ctx funs ret o env out m)
+    (hn : out = .normal → ∀ Δ, o.norm = some Δ → ∃ M, o'.norm = some M ∧ Le M Δ)
+    (hb : out = .brk → ∀ Δ, o.brk = some Δ → ∃ M, o'.brk = some M ∧ Le M Δ)
+    (hc : out = .cont → ∀ Δ, o.cont = some Δ → ∃ M, o'.cont = some M ∧ Le M Δ) :
+    OutOK ctx funs ret o' env out m := by
+  cases out with
+  | normal =>
+    obtain ⟨Δ, h1, h2⟩ := h
+    obtain ⟨M, hM, hl⟩ := hn rfl Δ h1
+    exact OutOK.normal hM (h2.weaken hl)
+  | brk =>
+    obtain ⟨Δ, h1, h2⟩ := h
+    obtain ⟨M, hM, hl⟩ := hb rfl Δ h1
+    exact OutOK.brk hM (h2.weaken hl)
+  | cont =>
+    obtain ⟨Δ, h1, h2⟩ := h
+    obtain ⟨M, hM, hl⟩ := hc rfl Δ h1
+    exact OutOK.cont hM (h2.weaken hl)
+  | ret v => cases v <;> exact h
+  | goto l => exact h
+
+variable (ctx funs)
+
+/-- Soundness of the check for every evaluation function at one fuel. -/
+structure SoundAll (fuel : Nat) : Prop where
+  rv : ∀ env e m Γ τ Γ', Good ctx funs m Γ env → chkRv ctx.dm funs Γ e = .ok (τ, Γ') →
+    OkM (evalRv ctx env fuel e m) (RvPost ctx funs env m τ Γ')
+  args : ∀ env es m Γ ts Γ', Good ctx funs m Γ env → chkArgs ctx.dm funs Γ ts es = .ok Γ' →
+    OkM (evalArgs ctx env fuel es m) (fun vs m' => vs.length = ts.length ∧
+      (∀ v ∈ vs, ∃ k x, v = Value.int k x) ∧ Good ctx funs m' Γ' env ∧ Frame env m m')
+  call : ∀ g fd p args m, funs.find? (fun fd => fd.name == g) = some fd →
+    ctx.funPtrs.lookup g = some p → FunMem ctx funs m → args.length = fd.params.length →
+    (∀ v ∈ args, ∃ k x, v = Value.int k x) → ∀ τ, Ty.ofCType fd.ret = some τ →
+    OkM (callFun ctx fuel fd.type (.ptr p) args m) (fun v m' => HasTy τ v ∧ Frame [] m m')
+  stmt : ∀ env s m Γ ret o, Good ctx funs m Γ env → chkStmt ctx.dm funs ret Γ s = .ok o →
+    OkM (execStmt ctx env fuel s none m) (StmtPost ctx funs env m ret o)
+
+variable {ctx funs}
+
+theorem soundAll_zero : SoundAll ctx funs 0 :=
+  ⟨fun _ _ _ _ _ _ _ _ => OkM.fuel, fun _ _ _ _ _ _ _ _ => OkM.fuel,
+   fun _ _ _ _ _ _ _ _ _ _ _ _ => OkM.fuel, fun _ _ _ _ _ _ _ _ => OkM.fuel⟩
+
+theorem evalLv_var {env : Env} {x : Ident} {p : Pointer} (h : env.lookup x = some p) (fuel : Nat)
+    (m : Mem) : OkM (evalLv ctx env fuel (.var x) m) (fun q m' => q = p ∧ m' = m) := by
+  cases fuel with
+  | zero => exact OkM.fuel
+  | succ n => exact OkM.act (OkA.of_eq (lookupVar_ok h m) ⟨rfl, rfl⟩)
+
+theorem evalRv_funcAddr {env : Env} {g : Ident} {p : Pointer} (h : ctx.funPtrs.lookup g = some p)
+    (fuel : Nat) (m : Mem) :
+    OkM (evalRv ctx env fuel (.funcAddr g) m) (fun v m' => v = .ptr p ∧ m' = m) := by
+  cases fuel with
+  | zero => exact OkM.fuel
+  | succ n => exact OkM.act (OkA.of_eq (funcVal_ok h m) ⟨rfl, rfl⟩)
+
+/-! ## Expressions -/
+
+theorem sound_rv {fuel : Nat} (ih : SoundAll ctx funs fuel) (env : Env) (e : Expr) (m : Mem)
+    (Γ : Scope) (τ : Ty) (Γ' : Scope) (hg : Good ctx funs m Γ env)
+    (hc : chkRv ctx.dm funs Γ e = .ok (τ, Γ')) :
+    OkM (evalRv ctx env (fuel + 1) e m) (RvPost ctx funs env m τ Γ') := by
+  cases e with
+  | intConst k v =>
+    simp only [chkRv] at hc
+    split at hc
+    · rename_i hr
+      cases hc
+      exact OkM.act (OkA.of_eq (constVal_ok (of_decide_eq_true hr) m)
+        ⟨.mk_int k v, hg, Frame.refl _ _⟩)
+    · cases hc
+  | load t e =>
+    simp only [chkRv] at hc
+    split at hc
+    · rename_i k x
+      split at hc
+      · rename_i v hfind
+        split at hc
+        · rename_i hcond
+          cases hc
+          obtain ⟨id, p, hl, hh, -, -⟩ := hg.1.find hfind
+          obtain ⟨hk, hi⟩ := hcond
+          subst hk
+          rw [hi] at hh
+          obtain ⟨y, hy⟩ := loadVal_int hh
+          refine OkM.bind (evalLv_var hl fuel m) ?_
+          rintro _ _ ⟨rfl, rfl⟩
+          exact OkM.act (OkA.of_eq hy ⟨.mk_int _ y, hg, Frame.refl _ _⟩)
+        · split at hc <;> cases hc
+      · cases hc
+    · cases hc
+  | unop op k e =>
+    simp only [chkRv] at hc
+    obtain ⟨⟨τ1, Γ1⟩, hr, hc⟩ := exc_bind hc
+    dsimp only at hc
+    split at hc
+    · rename_i ht
+      cases hc
+      subst ht
+      refine OkM.bind (ih.rv _ _ _ _ _ _ hg hr) ?_
+      rintro v m1 ⟨hv, hg1, hf1⟩
+      obtain ⟨x, rfl⟩ := hv.elim_int
+      exact OkM.act ((unopVal_int op k x m1).mono fun r m' h => by
+        obtain ⟨⟨y, rfl⟩, rfl⟩ := h
+        exact ⟨.mk_int k y, hg1, hf1⟩)
+    · cases hc
+  | lnot e =>
+    simp only [chkRv] at hc
+    obtain ⟨⟨τ1, Γ1⟩, hr, hc⟩ := exc_bind hc
+    dsimp only at hc
+    split at hc
+    · rename_i hi
+      cases hc
+      refine OkM.bind (ih.rv _ _ _ _ _ _ hg hr) ?_
+      rintro v m1 ⟨hv, hg1, hf1⟩
+      obtain ⟨k, x, rfl⟩ := hv.int hi
+      exact OkM.act (OkA.of_eq (lnotVal_int k x m1) ⟨.mk_int _ _, hg1, hf1⟩)
+    · cases hc
+  | binop op k e1 e2 =>
+    simp only [chkRv] at hc
+    obtain ⟨⟨τ1, Γ1⟩, hr1, hc⟩ := exc_bind hc
+    obtain ⟨⟨τ2, Γ2⟩, hr2, hc⟩ := exc_bind hc
+    dsimp only at hr2 hc
+    split at hc
+    · rename_i hcond
+      cases hc
+      obtain ⟨rfl, h2⟩ := hcond
+      refine OkM.bind (ih.rv _ _ _ _ _ _ hg hr1) ?_
+      rintro v1 m1 ⟨hv1, hg1, hf1⟩
+      obtain ⟨x, rfl⟩ := hv1.elim_int
+      refine OkM.eq_abind (asIntOf_ok k x m1) ?_
+      refine OkM.bind (ih.rv _ _ _ _ _ _ hg1 hr2) ?_
+      rintro v2 m2 ⟨hv2, hg2, hf2⟩
+      have hop : Operand op k v2 := by
+        rcases h2 with rfl | ⟨hs, hi⟩
+        · exact .inl hv2.elim_int
+        · exact .inr ⟨hs, hv2.int hi⟩
+      exact OkM.act ((binopVal_int hop m2).mono fun r m' h => by
+        obtain ⟨⟨y, rfl⟩, rfl⟩ := h
+        exact ⟨.mk_int k y, hg2, hf1.trans hf2⟩)
+    · cases hc
+  | cmp op k e1 e2 =>
+    simp only [chkRv] at hc
+    obtain ⟨⟨τ1, Γ1⟩, hr1, hc⟩ := exc_bind hc
+    obtain ⟨⟨τ2, Γ2⟩, hr2, hc⟩ := exc_bind hc
+    dsimp only at hr2 hc
+    split at hc
+    · rename_i hcond
+      cases hc
+      obtain ⟨rfl, rfl⟩ := hcond
+      refine OkM.bind (ih.rv _ _ _ _ _ _ hg hr1) ?_
+      rintro v1 m1 ⟨hv1, hg1, hf1⟩
+      obtain ⟨x, rfl⟩ := hv1.elim_int
+      refine OkM.eq_abind (asIntOf_ok k x m1) ?_
+      refine OkM.bind (ih.rv _ _ _ _ _ _ hg1 hr2) ?_
+      rintro v2 m2 ⟨hv2, hg2, hf2⟩
+      obtain ⟨y, rfl⟩ := hv2.elim_int
+      exact OkM.act (OkA.of_eq (cmpVal_int op k x y m2) ⟨.mk_int _ _, hg2, hf1.trans hf2⟩)
+    · cases hc
+  | cast t dst e =>
+    simp only [chkRv] at hc
+    obtain ⟨⟨τ1, Γ1⟩, hr, hc⟩ := exc_bind hc
+    dsimp only at hc
+    refine OkM.bind (ih.rv _ _ _ _ _ _ hg hr) ?_
+    rintro v m1 ⟨hv, hg1, hf1⟩
+    split at hc
+    · cases hc
+      exact OkM.act (OkA.of_eq (castVal_void v m1) ⟨trivial, hg1, hf1⟩)
+    · split at hc
+      · rename_i hi
+        cases hc
+        obtain ⟨k', x, rfl⟩ := hv.int hi
+        exact OkM.act (OkA.of_eq (castVal_int _ k' x m1) ⟨.mk_int _ _, hg1, hf1⟩)
+      · cases hc
+    · cases hc
+  | logAnd e1 e2 =>
+    simp only [chkRv] at hc
+    obtain ⟨⟨τ1, Γ1⟩, hr1, hc⟩ := exc_bind hc
+    obtain ⟨⟨τ2, Γ2⟩, hr2, hc⟩ := exc_bind hc
+    dsimp only at hr2 hc
+    split at hc
+    · rename_i hcond
+      split at hc
+      · rename_i M hM
+        cases hc
+        obtain ⟨hl1, hl2⟩ := meet_le hM
+        refine OkM.bind (ih.rv _ _ _ _ _ _ hg hr1) ?_
+        rintro v1 m1 ⟨hv1, hg1, hf1⟩
+        obtain ⟨k1, x, rfl⟩ := hv1.int hcond.1
+        refine OkM.eq_abind (truth_int k1 x m1) ?_
+        cases hb : (x != 0)
+        · exact OkM.pure ⟨.mk_int _ _, hg1.weaken hl1, hf1⟩
+        · refine OkM.bind (ih.rv _ _ _ _ _ _ hg1 hr2) ?_
+          rintro v2 m2 ⟨hv2, hg2, hf2⟩
+          obtain ⟨k2, y, rfl⟩ := hv2.int hcond.2
+          exact OkM.act (OkA.of_eq (truthVal_int k2 y m2)
+            ⟨.mk_int _ _, hg2.weaken hl2, hf1.trans hf2⟩)
+      · cases hc
+    · cases hc
+  | logOr e1 e2 =>
+    simp only [chkRv] at hc
+    obtain ⟨⟨τ1, Γ1⟩, hr1, hc⟩ := exc_bind hc
+    obtain ⟨⟨τ2, Γ2⟩, hr2, hc⟩ := exc_bind hc
+    dsimp only at hr2 hc
+    split at hc
+    · rename_i hcond
+      split at hc
+      · rename_i M hM
+        cases hc
+        obtain ⟨hl1, hl2⟩ := meet_le hM
+        refine OkM.bind (ih.rv _ _ _ _ _ _ hg hr1) ?_
+        rintro v1 m1 ⟨hv1, hg1, hf1⟩
+        obtain ⟨k1, x, rfl⟩ := hv1.int hcond.1
+        refine OkM.eq_abind (truth_int k1 x m1) ?_
+        cases hb : (x != 0)
+        · refine OkM.bind (ih.rv _ _ _ _ _ _ hg1 hr2) ?_
+          rintro v2 m2 ⟨hv2, hg2, hf2⟩
+          obtain ⟨k2, y, rfl⟩ := hv2.int hcond.2
+          exact OkM.act (OkA.of_eq (truthVal_int k2 y m2)
+            ⟨.mk_int _ _, hg2.weaken hl2, hf1.trans hf2⟩)
+        · exact OkM.pure ⟨.mk_int _ _, hg1.weaken hl1, hf1⟩
+      · cases hc
+    · cases hc
+  | cond c e1 e2 =>
+    simp only [chkRv] at hc
+    obtain ⟨⟨τc, Γc⟩, hrc, hc⟩ := exc_bind hc
+    obtain ⟨⟨τ1, Γ1⟩, hr1, hc⟩ := exc_bind hc
+    obtain ⟨⟨τ2, Γ2⟩, hr2, hc⟩ := exc_bind hc
+    dsimp only at hr1 hr2 hc
+    split at hc
+    · rename_i hcond
+      split at hc
+      · rename_i M hM
+        cases hc
+        obtain ⟨hl1, hl2⟩ := meet_le hM
+        obtain ⟨hci, rfl⟩ := hcond
+        refine OkM.bind (ih.rv _ _ _ _ _ _ hg hrc) ?_
+        rintro v m1 ⟨hv, hg1, hf1⟩
+        obtain ⟨k1, x, rfl⟩ := hv.int hci
+        refine OkM.eq_abind (truth_int k1 x m1) ?_
+        cases hb : (x != 0)
+        · exact (ih.rv _ _ _ _ _ _ hg1 hr2).mono fun v m' h =>
+            ⟨h.1, h.2.1.weaken hl2, hf1.trans h.2.2⟩
+        · exact (ih.rv _ _ _ _ _ _ hg1 hr1).mono fun v m' h =>
+            ⟨h.1, h.2.1.weaken hl1, hf1.trans h.2.2⟩
+      · cases hc
+    · cases hc
+  | assign t lhs rhs =>
+    simp only [chkRv] at hc
+    split at hc
+    · rename_i k x
+      split at hc
+      · rename_i v0 hfind0
+        obtain ⟨⟨τ1, Γ1⟩, hr, hc⟩ := exc_bind hc
+        dsimp only at hc
+        split at hc
+        · rename_i v hfind
+          split at hc
+          · rename_i hk
+            split at hc
+            · rename_i hi
+              cases hc
+              subst hk
+              obtain ⟨_, p, hl, -, -, -⟩ := hg.1.find hfind0
+              refine OkM.bind (evalLv_var hl fuel m) ?_
+              rintro _ _ ⟨rfl, rfl⟩
+              refine OkM.bind (ih.rv _ _ _ _ _ _ hg hr) ?_
+              rintro w m1 ⟨hw, hg1, hf1⟩
+              obtain ⟨k', y, rfl⟩ := hw.int hi
+              obtain ⟨id, p', hl', hh, hid, hm⟩ := hg1.1.find hfind
+              rw [hl] at hl'
+              cases hl'
+              obtain ⟨z, m2, has, hh2, hu⟩ := assignVal_int (k' := k') y hh
+              exact OkM.act (OkA.of_eq has ⟨.mk_int _ _,
+                hg1.frame (hu.frame hid) ((hm m2 hu.2).1 hh2), hf1.trans (hu.frame hid)⟩)
+            · cases hc
+          · cases hc
+        · cases hc
+      · cases hc
+    · cases hc
+  | assignOp lk op ck post lhs rhs =>
+    simp only [chkRv] at hc
+    split at hc
+    · rename_i x
+      split at hc
+      · rename_i v0 hfind0
+        split at hc
+        · rename_i hcond0
+          obtain ⟨⟨τ1, Γ1⟩, hr, hc⟩ := exc_bind hc
+          dsimp only at hc
+          split at hc
+          · rename_i w hfind
+            split at hc
+            · rename_i hcond
+              cases hc
+              obtain ⟨hk0, hi0⟩ := hcond0
+              obtain ⟨hk, hty⟩ := hcond
+              subst hk
+              obtain ⟨_, p, hl, hh0, -, -⟩ := hg.1.find hfind0
+              rw [hk0, hi0] at hh0
+              obtain ⟨old, hold⟩ := loadInt_ok hh0
+              refine OkM.bind (evalLv_var hl fuel m) ?_
+              rintro _ _ ⟨rfl, rfl⟩
+              refine OkM.eq_abind hold ?_
+              refine OkM.bind (ih.rv _ _ _ _ _ _ hg hr) ?_
+              rintro u m1 ⟨hu1, hg1, hf1⟩
+              have hop : Operand op ck u := by
+                rcases hty with rfl | ⟨hs, hi⟩
+                · exact .inl hu1.elim_int
+                · exact .inr ⟨hs, hu1.int hi⟩
+              obtain ⟨id, p', hl', hh, hid, hm⟩ := hg1.1.find hfind
+              rw [hl] at hl'
+              cases hl'
+              exact OkM.act ((assignOpVal_int hh hop).mono fun r m' h => by
+                obtain ⟨⟨y, rfl⟩, hh2, hu⟩ := h
+                exact ⟨.mk_int _ _, hg1.frame (hu.frame hid) ((hm m' hu.2).1 hh2),
+                  hf1.trans (hu.frame hid)⟩)
+            · cases hc
+          · cases hc
+        · cases hc
+      · cases hc
+    · cases hc
+  | comma e1 e2 =>
+    simp only [chkRv] at hc
+    obtain ⟨⟨τ1, Γ1⟩, hr1, hc⟩ := exc_bind hc
+    dsimp only at hc
+    refine OkM.bind (ih.rv _ _ _ _ _ _ hg hr1) ?_
+    rintro v1 m1 ⟨-, hg1, hf1⟩
+    exact (ih.rv _ _ _ _ _ _ hg1 hc).mono fun v m' h => ⟨h.1, h.2.1, hf1.trans h.2.2⟩
+  | call fty f args =>
+    simp only [chkRv] at hc
+    split at hc
+    · rename_i g
+      split at hc
+      · rename_i fd hfd
+        split at hc
+        · rename_i hty
+          split at hc
+          · rename_i τ' hτ
+            obtain ⟨Γ1, hca, hc⟩ := exc_bind hc
+            cases hc
+            subst hty
+            obtain ⟨p, id, a, hp, -⟩ := hg.2 g fd hfd
+            refine OkM.bind (evalRv_funcAddr hp fuel m) ?_
+            rintro _ _ ⟨rfl, rfl⟩
+            refine OkM.bind (ih.args _ _ _ _ _ _ hg hca) ?_
+            rintro vs m1 ⟨hlen, hints, hg1, hf1⟩
+            refine (ih.call g fd p vs m1 hfd hp hg1.2 (by simpa using hlen) hints _ hτ).mono ?_
+            rintro v m2 ⟨hv, hf2⟩
+            exact ⟨hv, ⟨hg1.1.frame_nil hf2, hg1.2.frame hg1.1 hf2.of_nil⟩, hf1.trans hf2.of_nil⟩
+          · cases hc
+        · cases hc
+      · cases hc
+    · cases hc
+  | _ => simp [chkRv] at hc
+
+theorem sound_args {fuel : Nat} (ih : SoundAll ctx funs fuel) (env : Env) (es : List Expr)
+    (m : Mem) (Γ : Scope) (ts : List CType) (Γ' : Scope) (hg : Good ctx funs m Γ env)
+    (hc : chkArgs ctx.dm funs Γ ts es = .ok Γ') :
+    OkM (evalArgs ctx env (fuel + 1) es m) (fun vs m' => vs.length = ts.length ∧
+      (∀ v ∈ vs, ∃ k x, v = Value.int k x) ∧ Good ctx funs m' Γ' env ∧ Frame env m m') := by
+  cases es with
+  | nil =>
+    cases ts with
+    | nil =>
+      simp only [chkArgs] at hc
+      cases hc
+      exact OkM.pure ⟨rfl, by simp, hg, Frame.refl _ _⟩
+    | cons t ts => simp [chkArgs] at hc
+  | cons e es =>
+    cases ts with
+    | nil => simp [chkArgs] at hc
+    | cons t ts =>
+      simp only [chkArgs] at hc
+      obtain ⟨⟨τ1, Γ1⟩, hr, hc⟩ := exc_bind hc
+      dsimp only at hc
+      split at hc
+      · split at hc
+        · rename_i hi
+          refine OkM.bind (ih.rv _ _ _ _ _ _ hg hr) ?_
+          rintro v m1 ⟨hv, hg1, hf1⟩
+          refine OkM.bind (ih.args _ _ _ _ _ _ hg1 hc) ?_
+          rintro vs m2 ⟨hlen, hints, hg2, hf2⟩
+          refine OkM.pure ⟨by simp [hlen], fun w hw => ?_, hg2, hf1.trans hf2⟩
+          rcases List.mem_cons.1 hw with rfl | hw
+          · exact hv.int hi
+          · exact hints w hw
+        · cases hc
+      · cases hc
+
+/-! ## Calls -/
+
+theorem sound_call (hpos : ∀ k, 0 < ctx.dm.sizeOf k)
+    (hchk : ∀ fd ∈ funs, chkFun ctx.dm funs ctx.mainName fd = .ok ()) {fuel : Nat}
+    (ih : SoundAll ctx funs fuel) (g : Ident) (fd : FunDef) (p : Pointer) (args : List Value)
+    (m : Mem) (hfd : funs.find? (fun fd => fd.name == g) = some fd)
+    (hp : ctx.funPtrs.lookup g = some p) (hfm : FunMem ctx funs m)
+    (hlen : args.length = fd.params.length) (hargs : ∀ v ∈ args, ∃ k x, v = Value.int k x)
+    (τ : Ty) (hτ : Ty.ofCType fd.ret = some τ) :
+    OkM (callFun ctx (fuel + 1) fd.type (.ptr p) args m) (fun v m' => HasTy τ v ∧ Frame [] m m') := by
+  obtain ⟨p', id, a, hp', hprov, hfun, ha, hbase, -⟩ := hfm g fd hfd
+  rw [hp] at hp'
+  cases hp'
+  obtain ⟨ret, ps, o, hret, hnd, hps, hbody, hbrk, hcont, hnorm⟩ :=
+    chkFun_ok (hchk fd (List.mem_of_find?_eq_some hfd))
+  rw [hτ] at hret
+  cases hret
+  refine OkM.abind (enterFun_spec hpos hprov hfun ha hbase hps hnd hlen hargs) ?_
+  rintro ⟨fd', env', ids'⟩ m1 ⟨hfd', hv1, hf1, hids, henv⟩
+  dsimp only at hfd' hv1 hids henv ⊢
+  subst hfd'
+  have hfm1 : FunMem ctx funs m1 := hfm.frame (Γ := []) (env := []) trivial hf1
+  refine OkM.bind (ih.stmt _ _ _ _ _ _ ⟨hv1, hfm1⟩ hbody) ?_
+  rintro out m2 ⟨hf2, hout⟩
+  obtain ⟨hl1, hl2⟩ := leaveMem_allocs (ctx := ctx) fd' ids' m2
+  have hfr : Frame [] m (leaveMem ctx fd' ids' m2) := by
+    refine ⟨by have := hf1.1; have := hf2.1; omega, fun j hj _ => ?_⟩
+    rw [hl2 j fun hi => by have := hids j hi; omega,
+      hf2.2 j (by have := hf1.1; omega) fun hi => by have := henv j hi; omega]
+    exact hf1.2 j hj (by simp [ids])
+  cases out with
+  | normal =>
+    obtain ⟨Δ, hΔ, -⟩ := hout
+    rcases hnorm Δ hΔ with rfl | ⟨hname, rfl⟩
+    · have hv : fd'.ret = .void := by
+        rcases ofCType_cases hτ with ⟨k, -, h⟩ | ⟨h, -⟩
+        · cases h
+        · exact h
+      exact OkM.act (OkA.of_eq (leaveFun_void (by rw [hv]; rfl) (.inl rfl)) ⟨trivial, hfr⟩)
+    · have hv : fd'.ret = .int .int := by
+        rcases ofCType_cases hτ with ⟨k, h, h'⟩ | ⟨-, h⟩
+        · cases h'; exact h
+        · cases h
+      exact OkM.act (OkA.of_eq (leaveFun_main (by rw [hv]; rfl) (by rw [hname]; exact beq_self_eq_true _))
+        ⟨.mk_int _ _, hfr⟩)
+  | brk =>
+    obtain ⟨Δ, hΔ, -⟩ := hout
+    rw [hbrk] at hΔ
+    cases hΔ
+  | cont =>
+    obtain ⟨Δ, hΔ, -⟩ := hout
+    rw [hcont] at hΔ
+    cases hΔ
+  | ret v =>
+    cases v with
+    | none =>
+      have hτv : τ = .void := hout
+      subst hτv
+      have hv : fd'.ret = .void := by
+        rcases ofCType_cases hτ with ⟨k, -, h⟩ | ⟨h, -⟩
+        · cases h
+        · exact h
+      exact OkM.act (OkA.of_eq (leaveFun_void (by rw [hv]; rfl) (.inr rfl)) ⟨trivial, hfr⟩)
+    | some v =>
+      obtain ⟨hne, hv⟩ : τ ≠ .void ∧ HasTy τ v := hout
+      rcases ofCType_cases hτ with ⟨k, h, rfl⟩ | ⟨-, h⟩
+      · obtain ⟨x, rfl⟩ := hv.elim_int
+        exact OkM.act (OkA.of_eq (leaveFun_ret x h) ⟨.mk_int _ _, hfr⟩)
+      · exact absurd h hne
+  | goto l => exact False.elim hout
+
+/-! ## Statements -/
+
+/-- The `goto` handler at the end of every statement: no statement of the
+profile leaves by a `goto`. -/
+macro "nogoto" : tactic => `(tactic|
+  refine OkM.bind (P := StmtPost _ _ _ _ _ _) ?_ (fun o m' hp => by
+    cases o <;> first | exact hp | exact False.elim hp.2))
+
+theorem sound_stmt (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {fuel : Nat} (ih : SoundAll ctx funs fuel)
+    (env : Env) (s : Stmt) (m : Mem) (Γ : Scope) (ret : Ty) (o : Out)
+    (hg : Good ctx funs m Γ env) (hc : chkStmt ctx.dm funs ret Γ s = .ok o) :
+    OkM (execStmt ctx env (fuel + 1) s none m) (StmtPost ctx funs env m ret o) := by
+  cases s with
+  | skip =>
+    simp only [chkStmt] at hc
+    cases hc
+    nogoto
+    exact OkM.pure ⟨Frame.refl _ _, OutOK.normal rfl hg⟩
+  | expr e =>
+    simp only [chkStmt] at hc
+    obtain ⟨⟨τ1, Γ1⟩, hr, hc⟩ := exc_bind hc
+    cases hc
+    nogoto
+    refine OkM.bind (ih.rv _ _ _ _ _ _ hg hr) ?_
+    rintro v m1 ⟨-, hg1, hf1⟩
+    exact OkM.pure ⟨hf1, OutOK.normal rfl hg1⟩
+  | seq s1 s2 =>
+    simp only [chkStmt] at hc
+    obtain ⟨o1, h1, hc⟩ := exc_bind hc
+    nogoto
+    refine OkM.bind (ih.stmt _ _ _ _ _ _ hg h1) ?_
+    rintro out1 m1 ⟨hf1, ho1⟩
+    split at hc
+    · rename_i hn
+      cases hc
+      cases out1 with
+      | normal =>
+        obtain ⟨Δ, hΔ, -⟩ := ho1
+        rw [hn] at hΔ
+        cases hΔ
+      | _ => exact OkM.pure ⟨hf1, ho1⟩
+    · rename_i Γ1 hn
+      obtain ⟨o2, h2, hc⟩ := exc_bind hc
+      obtain ⟨b, hb, hc⟩ := exc_bind hc
+      obtain ⟨cn, hcn, hc⟩ := exc_bind hc
+      cases hc
+      cases out1 with
+      | normal =>
+        obtain ⟨Δ, hΔ, hg1⟩ := ho1
+        rw [hn] at hΔ
+        cases hΔ
+        refine (ih.stmt _ _ _ _ _ _ hg1 h2).mono ?_
+        rintro out2 m2 ⟨hf2, ho2⟩
+        exact ⟨hf1.trans hf2, ho2.mono (fun _ Δ h => ⟨Δ, h, Le.refl _⟩)
+          (fun _ => (flow_meet hb).2) (fun _ => (flow_meet hcn).2)⟩
+      | brk => exact OkM.pure ⟨hf1, ho1.mono nofun (fun _ => (flow_meet hb).1) nofun⟩
+      | cont => exact OkM.pure ⟨hf1, ho1.mono nofun nofun (fun _ => (flow_meet hcn).1)⟩
+      | ret v => exact OkM.pure ⟨hf1, ho1.mono nofun nofun nofun⟩
+      | goto l => exact False.elim ho1
+  | ite c s1 s2 =>
+    simp only [chkStmt] at hc
+    obtain ⟨⟨τc, Γc⟩, hrc, hc⟩ := exc_bind hc
+    dsimp only at hc
+    split at hc
+    · rename_i hi
+      obtain ⟨o1, h1, hc⟩ := exc_bind hc
+      obtain ⟨o2, h2, hc⟩ := exc_bind hc
+      obtain ⟨n, hn, hc⟩ := exc_bind hc
+      obtain ⟨b, hb, hc⟩ := exc_bind hc
+      obtain ⟨cn, hcn, hc⟩ := exc_bind hc
+      cases hc
+      nogoto
+      refine OkM.bind (ih.rv _ _ _ _ _ _ hg hrc) ?_
+      rintro v m1 ⟨hv, hg1, hf1⟩
+      obtain ⟨k1, x, rfl⟩ := hv.int hi
+      refine OkM.eq_abind (truth_int k1 x m1) ?_
+      cases hx : (x != 0)
+      · refine (ih.stmt _ _ _ _ _ _ hg1 h2).mono ?_
+        rintro out m2 ⟨hf2, ho⟩
+        exact ⟨hf1.trans hf2, ho.mono (fun _ => (flow_meet hn).2) (fun _ => (flow_meet hb).2)
+          (fun _ => (flow_meet hcn).2)⟩
+      · refine (ih.stmt _ _ _ _ _ _ hg1 h1).mono ?_
+        rintro out m2 ⟨hf2, ho⟩
+        exact ⟨hf1.trans hf2, ho.mono (fun _ => (flow_meet hn).1) (fun _ => (flow_meet hb).1)
+          (fun _ => (flow_meet hcn).1)⟩
+    · cases hc
+  | «while» c body =>
+    have hc0 := hc
+    simp only [chkStmt] at hc
+    obtain ⟨⟨τc, Γc⟩, hrc, hc⟩ := exc_bind hc
+    dsimp only at hc
+    split at hc
+    · rename_i hi
+      obtain ⟨ob, hb, hc⟩ := exc_bind hc
+      obtain ⟨_, hbn, hc⟩ := exc_bind hc
+      obtain ⟨_, hbc, hc⟩ := exc_bind hc
+      obtain ⟨n, hn, hc⟩ := exc_bind hc
+      cases hc
+      nogoto
+      refine OkM.bind (ih.rv _ _ _ _ _ _ hg hrc) ?_
+      rintro v m1 ⟨hv, hg1, hf1⟩
+      obtain ⟨k1, x, rfl⟩ := hv.int hi
+      refine OkM.eq_abind (truth_int k1 x m1) ?_
+      cases hx : (x != 0)
+      · obtain ⟨M, hM, hl⟩ := (flow_meet hn).1 Γc rfl
+        exact OkM.pure ⟨hf1, OutOK.normal hM (hg1.weaken hl)⟩
+      · refine OkM.bind (ih.stmt _ _ _ _ _ _ hg1 hb) ?_
+        rintro out m2 ⟨hf2, ho⟩
+        have hloop : ∀ Δ, Good ctx funs m2 Δ env → Le Γ Δ →
+            OkM (execStmt ctx env fuel (.while c body) none m2)
+              (StmtPost ctx funs env m ret { norm := n }) := fun Δ hgΔ hl =>
+          (ih.stmt _ _ _ _ _ _ (hgΔ.weaken hl) hc0).mono fun out' m3 h =>
+            ⟨(hf1.trans hf2).trans h.1, h.2⟩
+        cases out with
+        | normal =>
+          obtain ⟨Δ, hΔ, hgΔ⟩ := ho
+          exact hloop Δ hgΔ (flow_back hbn Δ hΔ)
+        | cont =>
+          obtain ⟨Δ, hΔ, hgΔ⟩ := ho
+          exact hloop Δ hgΔ (flow_back hbc Δ hΔ)
+        | brk =>
+          obtain ⟨Δ, hΔ, hgΔ⟩ := ho
+          obtain ⟨M, hM, hl⟩ := (flow_meet hn).2 Δ hΔ
+          exact OkM.pure ⟨hf1.trans hf2, OutOK.normal hM (hgΔ.weaken hl)⟩
+        | ret v => exact OkM.pure ⟨hf1.trans hf2, ho.mono nofun nofun nofun⟩
+        | goto l => exact False.elim ho
+    · cases hc
+  | doWhile body c =>
+    have hc0 := hc
+    simp only [chkStmt] at hc
+    obtain ⟨ob, hb, hc⟩ := exc_bind hc
+    obtain ⟨f, hf, hc⟩ := exc_bind hc
+    nogoto
+    refine OkM.bind (ih.stmt _ _ _ _ _ _ hg hb) ?_
+    rintro out m1 ⟨hf1, ho⟩
+    have hnext : ∀ Δ, (ob.norm = some Δ ∨ ob.cont = some Δ) → Good ctx funs m1 Δ env →
+        OkM ((do
+          let v ← evalRv ctx env fuel c
+          let b ← act (truth v)
+          if b then execStmt ctx env fuel (.doWhile body c) none else pure .normal : M Outcome) m1)
+          (StmtPost ctx funs env m ret o) := by
+      intro Δ hΔ hgΔ
+      obtain ⟨M, hM, hl⟩ : ∃ M, f = some M ∧ Le M Δ := by
+        rcases hΔ with h | h
+        · exact (flow_meet hf).1 Δ h
+        · exact (flow_meet hf).2 Δ h
+      subst hM
+      dsimp only at hc
+      obtain ⟨⟨τc, Γc⟩, hrc, hc⟩ := exc_bind hc
+      dsimp only at hc
+      split at hc
+      · rename_i hi
+        obtain ⟨_, hbk, hc⟩ := exc_bind hc
+        obtain ⟨n, hn, hc⟩ := exc_bind hc
+        cases hc
+        refine OkM.bind (ih.rv _ _ _ _ _ _ (hgΔ.weaken hl) hrc) ?_
+        rintro v m2 ⟨hv, hg2, hf2⟩
+        obtain ⟨k1, x, rfl⟩ := hv.int hi
+        refine OkM.eq_abind (truth_int k1 x m2) ?_
+        cases hx : (x != 0)
+        · obtain ⟨M', hM', hl'⟩ := (flow_meet hn).1 Γc rfl
+          exact OkM.pure ⟨hf1.trans hf2, OutOK.normal hM' (hg2.weaken hl')⟩
+        · exact (ih.stmt _ _ _ _ _ _ (hg2.weaken (flow_back hbk Γc rfl)) hc0).mono
+            fun out' m3 h => ⟨(hf1.trans hf2).trans h.1, h.2⟩
+      · cases hc
+    cases out with
+    | normal =>
+      obtain ⟨Δ, hΔ, hgΔ⟩ := ho
+      exact hnext Δ (.inl hΔ) hgΔ
+    | cont =>
+      obtain ⟨Δ, hΔ, hgΔ⟩ := ho
+      exact hnext Δ (.inr hΔ) hgΔ
+    | brk =>
+      obtain ⟨Δ, hΔ, hgΔ⟩ := ho
+      cases f with
+      | none =>
+        dsimp only at hc
+        cases hc
+        exact OkM.pure ⟨hf1, OutOK.normal hΔ hgΔ⟩
+      | some Γk =>
+        dsimp only at hc
+        obtain ⟨⟨τc, Γc⟩, hrc, hc⟩ := exc_bind hc
+        dsimp only at hc
+        split at hc
+        · obtain ⟨_, hbk, hc⟩ := exc_bind hc
+          obtain ⟨n, hn, hc⟩ := exc_bind hc
+          cases hc
+          obtain ⟨M', hM', hl'⟩ := (flow_meet hn).2 Δ hΔ
+          exact OkM.pure ⟨hf1, OutOK.normal hM' (hgΔ.weaken hl')⟩
+        · cases hc
+    | ret v => exact OkM.pure ⟨hf1, ho.mono nofun nofun nofun⟩
+    | goto l => exact False.elim ho
+  | «for» cond step body =>
+    have hc0 := hc
+    simp only [chkStmt] at hc
+    obtain ⟨Γc, hΓc, hc⟩ := exc_bind hc
+    obtain ⟨ob, hb, hc⟩ := exc_bind hc
+    obtain ⟨f, hf, hc⟩ := exc_bind hc
+    obtain ⟨_, hstep, hc⟩ := exc_bind hc
+    have hbrk : ∀ Δ, ob.brk = some Δ → ∃ M, o.norm = some M ∧ Le M Δ := by
+      intro Δ hΔ
+      cases cond with
+      | none =>
+        dsimp only at hc
+        cases hc
+        exact ⟨Δ, hΔ, Le.refl _⟩
+      | some c =>
+        dsimp only at hc
+        obtain ⟨n, hn, hc⟩ := exc_bind hc
+        cases hc
+        exact (flow_meet hn).2 Δ hΔ
+    have hexit : cond.isSome = true → ∃ M, o.norm = some M ∧ Le M Γc := by
+      intro hs
+      cases cond with
+      | none => cases hs
+      | some c =>
+        dsimp only at hc
+        obtain ⟨n, hn, hc⟩ := exc_bind hc
+        cases hc
+        exact (flow_meet hn).1 Γc rfl
+    have rest : ∀ m1, Good ctx funs m1 Γc env → Frame env m m1 → OkM ((do
+        let o ← execStmt ctx env fuel body none
+        match o with
+        | .normal | .cont =>
+          match step with
+          | some e => do
+            let _ ← evalRv ctx env fuel e
+            execStmt ctx env fuel (.for cond step body) none
+          | none => execStmt ctx env fuel (.for cond step body) none
+        | .brk => pure .normal
+        | o => pure o : M Outcome) m1) (StmtPost ctx funs env m ret o) := by
+      intro m1 hg1 hf1
+      refine OkM.bind (ih.stmt _ _ _ _ _ _ hg1 hb) ?_
+      rintro out m2 ⟨hf2, ho⟩
+      have hnext : ∀ Δ, (ob.norm = some Δ ∨ ob.cont = some Δ) → Good ctx funs m2 Δ env →
+          OkM ((match (generalizing := false) step with
+            | some e => do
+              let _ ← evalRv ctx env fuel e
+              execStmt ctx env fuel (.for cond step body) none
+            | none => execStmt ctx env fuel (.for cond step body) none : M Outcome) m2)
+            (StmtPost ctx funs env m ret o) := by
+        intro Δ hΔ hgΔ
+        obtain ⟨M, hM, hl⟩ : ∃ M, f = some M ∧ Le M Δ := by
+          rcases hΔ with h | h
+          · exact (flow_meet hf).1 Δ h
+          · exact (flow_meet hf).2 Δ h
+        subst hM
+        have hloop : ∀ m3 Δ', Good ctx funs m3 Δ' env → Le Γ Δ' → Frame env m2 m3 →
+            OkM (execStmt ctx env fuel (.for cond step body) none m3)
+              (StmtPost ctx funs env m ret o) := fun m3 Δ' hg3 hl3 hf3 =>
+          (ih.stmt _ _ _ _ _ _ (hg3.weaken hl3) hc0).mono fun out' m4 h =>
+            ⟨((hf1.trans hf2).trans hf3).trans h.1, h.2⟩
+        cases step with
+        | none =>
+          simp only [chkStep] at hstep
+          exact hloop m2 M (hgΔ.weaken hl) (flow_back hstep M rfl) (Frame.refl _ _)
+        | some st =>
+          simp only [chkStep] at hstep
+          obtain ⟨⟨τs, Γs⟩, hrs, hstep⟩ := exc_bind hstep
+          refine OkM.bind (ih.rv _ _ _ _ _ _ (hgΔ.weaken hl) hrs) ?_
+          rintro v m3 ⟨-, hg3, hf3⟩
+          exact hloop m3 Γs hg3 (flow_back hstep Γs rfl) hf3
+      cases out with
+      | normal =>
+        obtain ⟨Δ, hΔ, hgΔ⟩ := ho
+        exact hnext Δ (.inl hΔ) hgΔ
+      | cont =>
+        obtain ⟨Δ, hΔ, hgΔ⟩ := ho
+        exact hnext Δ (.inr hΔ) hgΔ
+      | brk =>
+        obtain ⟨Δ, hΔ, hgΔ⟩ := ho
+        obtain ⟨M, hM, hl⟩ := hbrk Δ hΔ
+        exact OkM.pure ⟨hf1.trans hf2, OutOK.normal hM (hgΔ.weaken hl)⟩
+      | ret v => exact OkM.pure ⟨hf1.trans hf2, ho.mono nofun nofun nofun⟩
+      | goto l => exact False.elim ho
+    nogoto
+    cases cond with
+    | none =>
+      simp only [chkCond] at hΓc
+      cases hΓc
+      exact rest m hg (Frame.refl _ _)
+    | some c =>
+      simp only [chkCond] at hΓc
+      obtain ⟨⟨τc, Γc'⟩, hrc, hΓc⟩ := exc_bind hΓc
+      dsimp only at hΓc
+      split at hΓc
+      · rename_i hi
+        cases hΓc
+        refine OkM.bind (ih.rv _ _ _ _ _ _ hg hrc) ?_
+        rintro v m1 ⟨hv, hg1, hf1⟩
+        obtain ⟨k1, x, rfl⟩ := hv.int hi
+        refine OkM.eq_abind (truth_int k1 x m1) ?_
+        cases hx : (x != 0)
+        · obtain ⟨M, hM, hl⟩ := hexit rfl
+          exact OkM.pure ⟨hf1, OutOK.normal hM (hg1.weaken hl)⟩
+        · exact rest m1 hg1 hf1
+      · cases hΓc
+  | «break» =>
+    simp only [chkStmt] at hc
+    cases hc
+    nogoto
+    exact OkM.pure ⟨Frame.refl _ _, OutOK.brk rfl hg⟩
+  | «continue» =>
+    simp only [chkStmt] at hc
+    cases hc
+    nogoto
+    exact OkM.pure ⟨Frame.refl _ _, OutOK.cont rfl hg⟩
+  | «return» e =>
+    cases e with
+    | none =>
+      simp only [chkStmt] at hc
+      split at hc
+      · rename_i hv
+        cases hc
+        nogoto
+        exact OkM.pure ⟨Frame.refl _ _, hv⟩
+      · cases hc
+    | some e =>
+      simp only [chkStmt] at hc
+      obtain ⟨⟨τ1, Γ1⟩, hr, hc⟩ := exc_bind hc
+      dsimp only at hc
+      split at hc
+      · rename_i hcond
+        cases hc
+        obtain ⟨rfl, hne⟩ := hcond
+        nogoto
+        refine OkM.bind (ih.rv _ _ _ _ _ _ hg hr) ?_
+        rintro v m1 ⟨hv, -, hf1⟩
+        exact OkM.pure ⟨hf1, OutOK.ret_some hne hv⟩
+      · cases hc
+  | block decls body =>
+    simp only [chkStmt] at hc
+    obtain ⟨vs, hvs, hc⟩ := exc_bind hc
+    obtain ⟨ob, hb, hc⟩ := exc_bind hc
+    cases hc
+    nogoto
+    refine OkM.abind (allocObjects_spec hpos hvs hg.1) ?_
+    rintro ⟨env1, ids1⟩ m1 ⟨news, hr, hnl, hv1, hf1, hids, henv⟩
+    dsimp only at hr hv1 hids henv ⊢
+    subst hr
+    have hfm1 : FunMem ctx funs m1 := hg.2.frame hg.1 hf1.of_nil
+    refine OkM.bind (ih.stmt _ _ _ _ _ _ ⟨hv1, hfm1⟩ hb) ?_
+    rintro out m2 ⟨hf2, ho⟩
+    refine OkM.eq_abind (killAll_eq ids1 m2) ?_
+    refine OkM.pure ?_
+    obtain ⟨hk1, hk2⟩ := killAll_allocs ids1 m2
+    have hnew : ∀ i ∈ ids1, m.allocs.length ≤ i := fun i hi => (hids i hi).resolve_left (by simp)
+    have hfr : Frame env m (ids1.foldl Mem.kill m2) := by
+      refine ⟨by have := hf1.1; have := hf2.1; omega, fun j hj hn => ?_⟩
+      rw [hk2 j fun hi => by have := hnew j hi; omega,
+        hf2.2 j (by have := hf1.1; omega) fun hi => by
+          rcases henv j hi with h | h
+          · exact hn h
+          · omega]
+      exact hf1.2 j hj (by simp [ids])
+    have hpop : ∀ Δ, Good ctx funs m2 Δ (news ++ env) →
+        Good ctx funs (ids1.foldl Mem.kill m2) (Δ.drop decls.length) env := fun Δ hgΔ =>
+      ⟨(by rw [← hnl]; exact hgΔ.1.drop : Vars ctx.dm m2 (Δ.drop decls.length) env).of_eq
+        fun i hi => hk2 i fun hi1 => by
+          have := hg.1.ids_lt i hi
+          have := hnew i hi1
+          omega, hg.2.frame hg.1 hfr⟩
+    refine ⟨hfr, ?_⟩
+    cases out with
+    | normal =>
+      obtain ⟨Δ, hΔ, hgΔ⟩ := ho
+      exact OutOK.normal (by simp [Out.pop, hΔ]) (hpop Δ hgΔ)
+    | brk =>
+      obtain ⟨Δ, hΔ, hgΔ⟩ := ho
+      exact OutOK.brk (by simp [Out.pop, hΔ]) (hpop Δ hgΔ)
+    | cont =>
+      obtain ⟨Δ, hΔ, hgΔ⟩ := ho
+      exact OutOK.cont (by simp [Out.pop, hΔ]) (hpop Δ hgΔ)
+    | ret v => cases v <;> exact ho
+    | goto l => exact False.elim ho
+  | uninit x t =>
+    simp only [chkStmt] at hc
+    split at hc
+    · rename_i k v hfind
+      split at hc
+      · rename_i hcond
+        cases hc
+        obtain ⟨hk, hi⟩ := hcond
+        subst hk
+        obtain ⟨id, p, hl, hh, hid, hm⟩ := hg.1.find hfind
+        obtain ⟨m', hu, hh', hupd⟩ := uninitAt_int hh
+        nogoto
+        have hun : uninitVar ctx env x (.int v.kind) m = .ok ((), m') := by
+          unfold uninitVar
+          rw [Act_bind_apply, lookupVar_ok hl]
+          exact hu
+        refine OkM.eq_abind hun ?_
+        exact OkM.pure ⟨hupd.frame hid, OutOK.normal rfl
+          (hg.frame (hupd.frame hid) ((hm m' hupd.2).2 (by rw [hi]; exact hh')))⟩
+      · cases hc
+    · cases hc
+  | _ => simp [chkStmt] at hc
+
+/-- The check is sound for the interpreter, at every fuel. -/
+theorem soundAll (hpos : ∀ k, 0 < ctx.dm.sizeOf k)
+    (hchk : ∀ fd ∈ funs, chkFun ctx.dm funs ctx.mainName fd = .ok ()) :
+    ∀ fuel, SoundAll ctx funs fuel
+  | 0 => soundAll_zero
+  | fuel + 1 =>
+    have ih := soundAll hpos hchk fuel
+    ⟨sound_rv ih, sound_args ih, sound_call hpos hchk ih, sound_stmt hpos ih⟩
+
+end
+
+end safecc.Safe

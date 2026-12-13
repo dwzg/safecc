@@ -1,0 +1,319 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.Safe.Check
+
+/-!
+# The safe profile: what holds while a program runs
+
+The check follows a *scope*: the objects in scope with their types, and
+whether each has been assigned. This module says what a scope means for
+the interpreter's environment and memory (`Vars`): every object the scope
+lists is a live integer object of its own allocation, of the size and
+alignment of its type (§6.2.4p2, §6.2.5p20, §6.2.8p1), and holds an
+integer where the scope says it is assigned (§6.3.2.1p2). So a read, a
+write and a declaration reached again (§6.2.4p6) are defined on it
+(`loadVal_int`, `storeVal_int`, `uninitAt_int`), and change no other
+allocation.
+-/
+
+namespace safecc.Safe
+
+open safecc.C
+open safecc.C.Interp
+
+/-! ## Scopes -/
+
+/-- What holds of `Γ` holds of `Δ`: the same objects, and every object
+assigned that is assigned in `Γ`. -/
+def Le : Scope → Scope → Prop
+  | [], [] => True
+  | v :: Γ, w :: Δ => v.name = w.name ∧ v.kind = w.kind ∧ (v.init = true → w.init = true) ∧ Le Γ Δ
+  | _, _ => False
+
+theorem Le.refl : ∀ Γ : Scope, Le Γ Γ
+  | [] => trivial
+  | _ :: Γ => ⟨rfl, rfl, id, Le.refl Γ⟩
+
+theorem le_spec : ∀ {Γ Δ : Scope}, Γ.le Δ = true → Le Γ Δ
+  | [], [], _ => trivial
+  | [], _ :: _, h => by simp [Scope.le] at h
+  | _ :: _, [], h => by simp [Scope.le] at h
+  | v :: Γ, w :: Δ, h => by
+    simp only [Scope.le, Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true,
+      Bool.not_eq_true'] at h
+    refine ⟨h.1.1.1, h.1.1.2, fun hv => ?_, le_spec h.2⟩
+    rcases h.1.2 with h' | h'
+    · rw [hv] at h'; cases h'
+    · exact h'
+
+theorem meet_le : ∀ {Γ Δ M : Scope}, Scope.meet Γ Δ = some M → Le M Γ ∧ Le M Δ
+  | [], [], M, h => by cases h; exact ⟨trivial, trivial⟩
+  | [], _ :: _, _, h => by simp [Scope.meet] at h
+  | _ :: _, [], _, h => by simp [Scope.meet] at h
+  | v :: Γ, w :: Δ, M, h => by
+    simp only [Scope.meet] at h
+    split at h
+    · rename_i hvw
+      cases hm : Scope.meet Γ Δ with
+      | none => rw [hm] at h; cases h
+      | some M' =>
+        rw [hm] at h
+        cases h
+        obtain ⟨h1, h2⟩ := meet_le hm
+        refine ⟨⟨rfl, rfl, fun hi => ?_, h1⟩, ⟨hvw.1, hvw.2, fun hi => ?_, h2⟩⟩
+        · simp only [Bool.and_eq_true] at hi; exact hi.1
+        · simp only [Bool.and_eq_true] at hi; exact hi.2
+    · cases h
+
+/-- Where two flows meet, what holds of the result holds of each. -/
+theorem flow_meet {f g r : Flow} (h : Flow.meet f g = .ok r) :
+    (∀ Γ, f = some Γ → ∃ M, r = some M ∧ Le M Γ) ∧ (∀ Γ, g = some Γ → ∃ M, r = some M ∧ Le M Γ) := by
+  cases f with
+  | none =>
+    cases h
+    exact ⟨nofun, fun Γ e => ⟨Γ, e, Le.refl Γ⟩⟩
+  | some Γ =>
+    cases g with
+    | none =>
+      cases h
+      exact ⟨fun Γ' e => ⟨Γ', e, Le.refl Γ'⟩, nofun⟩
+    | some Δ =>
+      simp only [Flow.meet] at h
+      cases hm : Scope.meet Γ Δ with
+      | none => rw [hm] at h; cases h
+      | some M =>
+        rw [hm] at h
+        cases h
+        obtain ⟨h1, h2⟩ := meet_le hm
+        exact ⟨fun _ e => by cases e; exact ⟨M, rfl, h1⟩, fun _ e => by cases e; exact ⟨M, rfl, h2⟩⟩
+
+theorem flow_back {Γ : Scope} {f : Flow} (h : Flow.back Γ f = .ok ()) :
+    ∀ Δ, f = some Δ → Le Γ Δ := by
+  intro Δ e
+  subst e
+  simp only [Flow.back] at h
+  split at h
+  · rename_i hl; exact le_spec hl
+  · cases h
+
+/-! ## Objects -/
+
+section
+
+variable (dm : DataModel)
+
+/-- Allocation `id` of `m` is a live, writable object of the integer type
+`k`, at `p`; it holds an integer if `init`. -/
+def Holds (m : Mem) (k : IntKind) (init : Bool) (id : AllocId) (p : Pointer) : Prop :=
+  ∃ a, m.allocs[id]? = some a ∧ p = ⟨.alloc id, a.base⟩ ∧ a.live = true ∧ a.kind = .object ∧
+    a.readOnly = false ∧ a.size = dm.sizeOf k ∧ a.bytes.length = dm.sizeOf k ∧
+    a.base % dm.sizeOf k = 0 ∧ (init = true → ∃ v, Mem.decodeInt dm k a.bytes = .ok v)
+
+/-- The allocations of the objects of an environment. -/
+def ids : Env → List AllocId
+  | [] => []
+  | (_, p) :: env =>
+    match p.prov with
+    | .alloc i => i :: ids env
+    | .empty => ids env
+
+/-- The environment `env` is as the scope `Γ` says: name by name, an
+object of the type the scope gives, assigned where the scope says so; the
+objects are distinct allocations. -/
+def Vars (m : Mem) : Scope → Env → Prop
+  | [], [] => True
+  | v :: Γ, (x, p) :: env =>
+    v.name = x ∧ (∃ id, Holds dm m v.kind v.init id p ∧ id ∉ ids env) ∧ Vars m Γ env
+  | _, _ => False
+
+variable {dm}
+
+theorem Holds.weaken {m : Mem} {k : IntKind} {b : Bool} {id : AllocId} {p : Pointer}
+    (h : Holds dm m k true id p) : Holds dm m k b id p := by
+  obtain ⟨a, h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := h
+  exact ⟨a, h1, h2, h3, h4, h5, h6, h7, h8, fun _ => h9 rfl⟩
+
+theorem Holds.of_eq {m m' : Mem} {k : IntKind} {b : Bool} {id : AllocId} {p : Pointer}
+    (h : Holds dm m k b id p) (he : m'.allocs[id]? = m.allocs[id]?) : Holds dm m' k b id p := by
+  obtain ⟨a, h1, h2⟩ := h
+  exact ⟨a, by rw [he]; exact h1, h2⟩
+
+theorem Holds.prov {m : Mem} {k : IntKind} {b : Bool} {id : AllocId} {p : Pointer}
+    (h : Holds dm m k b id p) : p.prov = .alloc id := by
+  obtain ⟨a, -, rfl, -⟩ := h; rfl
+
+theorem Holds.lt {m : Mem} {k : IntKind} {b : Bool} {id : AllocId} {p : Pointer}
+    (h : Holds dm m k b id p) : id < m.allocs.length := by
+  obtain ⟨a, h1, -⟩ := h
+  exact (List.getElem?_eq_some_iff.1 h1).1
+
+theorem Vars.weaken {m : Mem} : ∀ {Γ Δ : Scope} {env : Env}, Le Γ Δ → Vars dm m Δ env →
+    Vars dm m Γ env
+  | [], [], [], _, _ => trivial
+  | [], [], _ :: _, _, h => h.elim
+  | [], _ :: _, _, h, _ => h.elim
+  | _ :: _, [], _, h, _ => h.elim
+  | _ :: _, _ :: _, [], _, h => h.elim
+  | v :: Γ, w :: Δ, (x, p) :: env, hl, h => by
+    obtain ⟨hn, hk, hi, hl'⟩ := hl
+    obtain ⟨hx, ⟨id, hh, hid⟩, ht⟩ := h
+    refine ⟨hn.trans hx, ⟨id, ?_, hid⟩, Vars.weaken hl' ht⟩
+    rw [hk]
+    cases hv : v.init with
+    | false =>
+      obtain ⟨a, h1, h2, h3, h4, h5, h6, h7, h8, -⟩ := hh
+      exact ⟨a, h1, h2, h3, h4, h5, h6, h7, h8, nofun⟩
+    | true => rw [hi hv] at hh; exact hh
+
+/-- A memory that agrees on the objects of the environment. -/
+theorem Vars.of_eq {m m' : Mem} : ∀ {Γ : Scope} {env : Env}, Vars dm m Γ env →
+    (∀ i ∈ ids env, m'.allocs[i]? = m.allocs[i]?) → Vars dm m' Γ env
+  | [], [], _, _ => trivial
+  | [], _ :: _, h, _ => h.elim
+  | _ :: _, [], h, _ => h.elim
+  | v :: Γ, (x, p) :: env, h, he => by
+    obtain ⟨hx, ⟨id, hh, hid⟩, ht⟩ := h
+    have hp := hh.prov
+    refine ⟨hx, ⟨id, hh.of_eq (he id ?_), hid⟩, Vars.of_eq ht fun i hi => he i ?_⟩
+    · simp only [ids, hp]; exact List.mem_cons_self
+    · simp only [ids, hp]; exact List.mem_cons_of_mem _ hi
+
+theorem Vars.kind {m : Mem} : ∀ {Γ : Scope} {env : Env}, Vars dm m Γ env →
+    ∀ i ∈ ids env, ∃ a, m.allocs[i]? = some a ∧ a.kind = .object
+  | [], [], _, _, hi => by simp [ids] at hi
+  | [], _ :: _, h, _, _ => h.elim
+  | _ :: _, [], h, _, _ => h.elim
+  | v :: Γ, (x, p) :: env, h, i, hi => by
+    obtain ⟨-, ⟨id, hh, -⟩, ht⟩ := h
+    simp only [ids, hh.prov, List.mem_cons] at hi
+    rcases hi with rfl | hi
+    · obtain ⟨a, h1, -, -, h4, -⟩ := hh
+      exact ⟨a, h1, h4⟩
+    · exact Vars.kind ht i hi
+
+theorem Vars.ids_lt {m : Mem} {Γ : Scope} {env : Env} (h : Vars dm m Γ env) (i : Nat)
+    (hi : i ∈ ids env) : i < m.allocs.length := by
+  obtain ⟨a, ha, -⟩ := h.kind i hi
+  exact (List.getElem?_eq_some_iff.1 ha).1
+
+/-- Leaving a block: the scope without the block's objects holds of the
+environment without them. -/
+theorem Vars.drop {m : Mem} : ∀ {news : Env} {Γ : Scope} {env : Env}, Vars dm m Γ (news ++ env) →
+    Vars dm m (Γ.drop news.length) env
+  | [], _, _, h => h
+  | _ :: _, [], _, h => h.elim
+  | (_, _) :: news, _ :: _, _, h => Vars.drop (news := news) h.2.2
+
+/-- The object a name denotes, and what assigning it does to the scope's
+meaning: in a memory where every other allocation is as before, the scope
+with the name assigned holds if that object is assigned, and the scope
+itself if the object is as the scope says. -/
+theorem Vars.find {m : Mem} : ∀ {Γ : Scope} {env : Env} {x : Ident} {v : Var},
+    Vars dm m Γ env → Γ.find x = some v →
+    ∃ id p, env.lookup x = some p ∧ Holds dm m v.kind v.init id p ∧ id ∈ ids env ∧
+      ∀ m' : Mem, (∀ j, j ≠ id → m'.allocs[j]? = m.allocs[j]?) →
+        (Holds dm m' v.kind true id p → Vars dm m' (Γ.assign x) env) ∧
+        (Holds dm m' v.kind v.init id p → Vars dm m' Γ env)
+  | [], _, _, _, _, hf => by simp [Scope.find] at hf
+  | _ :: _, [], _, _, h, _ => h.elim
+  | w :: Γ, (y, p) :: env, x, v, h, hf => by
+    obtain ⟨hy, ⟨id, hh, hid⟩, ht⟩ := h
+    simp only [Scope.find, List.find?_cons] at hf
+    by_cases hwx : (w.name == x) = true
+    · rw [hwx] at hf
+      cases hf
+      have hxy : (x == y) = true := by rw [← hy]; exact beq_iff_eq.2 (beq_iff_eq.1 hwx).symm
+      refine ⟨id, p, by simp only [List.lookup, hxy], hh, by simp only [ids, hh.prov]; exact List.mem_cons_self,
+        fun m' ho => ?_⟩
+      have ht' := Vars.of_eq ht fun i hi => ho i fun e => hid (e ▸ hi)
+      simp only [Scope.assign, hwx, ↓reduceIte]
+      exact ⟨fun hm' => ⟨hy, ⟨id, hm', hid⟩, ht'⟩, fun hm' => ⟨hy, ⟨id, hm', hid⟩, ht'⟩⟩
+    · have hwx' : (w.name == x) = false := by simpa using hwx
+      rw [hwx'] at hf
+      obtain ⟨id', p', hl, hh', hid', hm⟩ := Vars.find ht hf
+      have hne : id' ≠ id := fun e => hid (e ▸ hid')
+      have hxy : (x == y) = false := by
+        rw [← hy, beq_eq_false_iff_ne]
+        exact fun e => (beq_eq_false_iff_ne.1 hwx') e.symm
+      refine ⟨id', p', by simp only [List.lookup, hxy]; exact hl, hh',
+        by simp only [ids, hh.prov]; exact List.mem_cons_of_mem _ hid', fun m' ho => ?_⟩
+      simp only [Scope.assign, hwx', Bool.false_eq_true, ↓reduceIte]
+      exact ⟨fun hm' => ⟨hy, ⟨id, hh.of_eq (ho id hne.symm), hid⟩, (hm m' ho).1 hm'⟩,
+        fun hm' => ⟨hy, ⟨id, hh.of_eq (ho id hne.symm), hid⟩, (hm m' ho).2 hm'⟩⟩
+
+/-! ## What a computation leaves alone -/
+
+/-- From `m` to `m'`, no allocation went away, and those of `m` outside
+the environment are as they were. -/
+def Frame (env : Env) (m m' : Mem) : Prop :=
+  m.allocs.length ≤ m'.allocs.length ∧
+    ∀ j, j < m.allocs.length → j ∉ ids env → m'.allocs[j]? = m.allocs[j]?
+
+theorem Frame.refl (env : Env) (m : Mem) : Frame env m m := ⟨Nat.le_refl _, fun _ _ _ => rfl⟩
+
+theorem Frame.trans {env : Env} {m m1 m2 : Mem} (h1 : Frame env m m1) (h2 : Frame env m1 m2) :
+    Frame env m m2 :=
+  ⟨Nat.le_trans h1.1 h2.1, fun j hj hn =>
+    (h2.2 j (Nat.lt_of_lt_of_le hj h1.1) hn).trans (h1.2 j hj hn)⟩
+
+theorem Frame.of_nil {env : Env} {m m' : Mem} (h : Frame [] m m') : Frame env m m' :=
+  ⟨h.1, fun j hj _ => h.2 j hj (by simp [ids])⟩
+
+/-- One allocation changed. -/
+def Upd (id : AllocId) (m m' : Mem) : Prop :=
+  m'.allocs.length = m.allocs.length ∧ ∀ j, j ≠ id → m'.allocs[j]? = m.allocs[j]?
+
+theorem Upd.frame {env : Env} {id : AllocId} {m m' : Mem} (h : Upd id m m') (hid : id ∈ ids env) :
+    Frame env m m' :=
+  ⟨Nat.le_of_eq h.1.symm, fun j _ hn => h.2 j fun e => hn (e ▸ hid)⟩
+
+/-- What a caller's objects see of a call: nothing. -/
+theorem Vars.frame_nil {m m' : Mem} {Γ : Scope} {env : Env} (h : Vars dm m Γ env)
+    (hf : Frame [] m m') : Vars dm m' Γ env :=
+  h.of_eq fun i hi => hf.2 i (h.ids_lt i hi) (by simp [ids])
+
+end
+
+/-! ## Functions -/
+
+section
+
+variable (ctx : Ctx Stmt) (funs : List FunDef)
+
+/-- The functions of the program are where the context says: the name of
+each designates an allocation that is the function's (§6.3.2.1p4,
+§6.5.2.2p1). -/
+def FunMem (m : Mem) : Prop :=
+  ∀ g fd, funs.find? (fun fd => fd.name == g) = some fd →
+    ∃ p id a, ctx.funPtrs.lookup g = some p ∧ p.prov = .alloc id ∧
+      ctx.funcs.lookup id = some fd ∧ m.allocs[id]? = some a ∧ a.base = p.addr ∧ a.kind ≠ .object
+
+variable {ctx funs}
+
+/-- Functions are not objects, so no computation on objects moves them. -/
+theorem FunMem.frame {m m' : Mem} {Γ : Scope} {env : Env} (h : FunMem ctx funs m)
+    (hv : Vars ctx.dm m Γ env) (hf : Frame env m m') : FunMem ctx funs m' := by
+  intro g fd hg
+  obtain ⟨p, id, a, h1, h2, h3, h4, h5, h6⟩ := h g fd hg
+  refine ⟨p, id, a, h1, h2, h3, ?_, h5, h6⟩
+  rw [hf.2 id (List.getElem?_eq_some_iff.1 h4).1 fun hi => ?_]
+  · exact h4
+  · obtain ⟨b, hb, hk⟩ := hv.kind id hi
+    rw [h4] at hb
+    cases hb
+    exact h6 hk
+
+/-- The scope holds of the environment, and the functions are in place. -/
+def Good (ctx : Ctx Stmt) (funs : List FunDef) (m : Mem) (Γ : Scope) (env : Env) : Prop :=
+  Vars ctx.dm m Γ env ∧ FunMem ctx funs m
+
+theorem Good.frame {m m' : Mem} {Γ Δ : Scope} {env : Env} (h : Good ctx funs m Γ env)
+    (hf : Frame env m m') (hv : Vars ctx.dm m' Δ env) : Good ctx funs m' Δ env :=
+  ⟨hv, h.2.frame h.1 hf⟩
+
+theorem Good.weaken {m : Mem} {Γ Δ : Scope} {env : Env} (h : Good ctx funs m Δ env)
+    (hl : Le Γ Δ) : Good ctx funs m Γ env :=
+  ⟨h.1.weaken hl, h.2⟩
+
+end
+
+end safecc.Safe

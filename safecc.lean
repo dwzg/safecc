@@ -142,6 +142,13 @@ import safecc.Compiler.RegCorrect
 import safecc.Compiler.RegStart
 import safecc.Compiler.Kit
 import safecc.C.Print
+import safecc.Safe.Check
+import safecc.Safe.Inv
+import safecc.Safe.Act
+import safecc.Safe.Call
+import safecc.Safe.Sound
+import safecc.Safe.Trap
+import safecc.Safe.Thm
 /-!
 # safecc
 
