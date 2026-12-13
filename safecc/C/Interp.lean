@@ -145,6 +145,11 @@ structure Platform where
   frame : Ident → Nat := fun _ => 0
   /-- The bytes available to the frames of the calls in progress. -/
   frameRoom : Nat := 0
+  /-- The address at which the compiled program ends: where `main`
+  returns to, and where the code goes to end the program from anywhere
+  (pass 10). The semantics of C does not read it (§5.1.2.1: how a
+  freestanding program ends is implementation-defined). -/
+  halt : Nat := 0
 
 instance : Inhabited Platform := ⟨{}⟩
 

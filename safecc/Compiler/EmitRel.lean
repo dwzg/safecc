@@ -149,6 +149,9 @@ inductive SS (M : Raw.Mem) (s : State) : Stk.State → Prop
   | ret {R : Raw.Regs} {stk : List Activation} {e r q : Nat} :
       SK t ctx c B FB s e r q stk → M.frames = q → RG t ctx top R s → R Stk.tp = .int e →
       s.pc = r → SS M s (.ret R stk)
+  /-- The program has ended from inside a call (`Stk.Instr.exit`): the
+  machine is where it halts, whatever the frames hold. -/
+  | halt {R : Raw.Regs} : RG t ctx top R s → s.pc = c.halt → SS M s (.ret R [])
 
 /-- The relation of pass 10, with start-up's slots `slots`. -/
 def Rel (slots : List Slot) (a : Stk.State × Raw.Mem) (s : State) : Prop :=

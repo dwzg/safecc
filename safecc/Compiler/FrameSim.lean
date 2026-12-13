@@ -141,6 +141,7 @@ theorem sim_run (H : Hyp ctx r BE FB top) {a : Stk.Activation} {R RT : Raw.Regs}
     | ldf => simp [instrOk] at hok
     | stf => simp [instrOk] at hok
     | unreachable => simp only [Stk.step, hc] at h; cases h
+    | exit => exact sim_exit hc hR hfit hroom h
     | op o s =>
       cases o with
       | mv d x => exact sim_mv H hc hg hR hT hE hfs hsk hfit hroom h hn
@@ -182,6 +183,27 @@ theorem final_eq {s S : Stk.State} {M MT : Raw.Mem} (h : SS ctx r BE FB top M MT
         rcases hp with hp | ⟨a', hp⟩
         · simp [Stk.strictLts, Stk.lts, e] at hp
         · simp only [Stk.strictLts, Stk.step, Raw.stuck] at hp; cases hp
+  | halt hR =>
+    rename_i R RT
+    have hl := hR.regs (Abi.argReg 0) (by decide) reserved_a0
+    show (match RT (Abi.argReg 0) with
+        | .int n => some (ctx.dm.convert .int n)
+        | _ => none) =
+      (match R (Abi.argReg 0) with
+        | .int n => some (ctx.dm.convert .int n)
+        | _ => none)
+    cases e : R (Abi.argReg 0) with
+    | int n => rw [hl (by rw [e]; rfl), e]
+    | agg _ =>
+      exfalso
+      rcases hp with hp | ⟨a', hp⟩
+      · simp [Stk.strictLts, Stk.lts, e] at hp
+      · simp only [Stk.strictLts, Stk.step, Raw.stuck] at hp; cases hp
+    | undef =>
+      exfalso
+      rcases hp with hp | ⟨a', hp⟩
+      · simp [Stk.strictLts, Stk.lts, e] at hp
+      · simp only [Stk.strictLts, Stk.step, Raw.stuck] at hp; cases hp
 
 /-- The forward simulation of the strict stack-pointer machine by itself
 running the program with its slots in frames. -/
@@ -214,6 +236,7 @@ def frameSim (H : Hyp ctx r BE FB top) :
     cases hss with
     | run hg hR hT hE hfs hsk => exact sim_run H hg hR hT hE hfs hsk hfit hroom hs' hn
     | call hR hT hfv hsk => exact sim_call H hR hT hfv hsk hfit hs'
-    | ret hR hT hsk => exact sim_retst hR hT hsk hfit hroom hs')
+    | ret hR hT hsk => exact sim_retst hR hT hsk hfit hroom hs'
+    | halt => cases hs')
 
 end safecc.Compiler.FrameProof

@@ -408,6 +408,64 @@ theorem sim_retNode (H : Hyp t ctx c) (Ly : Lay t ctx c V B FB top) {a : Activat
       show Stk.tp ≠ Stk.sp by decide, ↓reduceIte]
     exact htpe
 
+/-- An `exit` node: the machine goes to where it halts, with the status
+in `a0` as the program left it. Only `t4` changes. -/
+theorem sim_exit (H : Hyp t ctx c) (Ly : Lay t ctx c V B FB top)
+    (hh : c.halt = ctx.platform.halt) {a : Activation} {R : Raw.Regs} {stk : List Activation}
+    {M : Raw.Mem} {s : State} (hrel : Rel t ctx c B FB top S0 (.run a R stk, M) s)
+    (hc : a.fd.body.code[a.pc]? = some .exit)
+    {st' : Stk.State} {M' : Raw.Mem} (h : Stk.step ctx (.run a R stk) M = .ok (st', M')) :
+    ∃ m s', (Rv.lts (cfgOf t ctx c V)).run (m + 1) s = .ok s' ∧
+      Rel t ctx c B FB top S0 (st', M') s' := by
+  obtain ⟨hmi, hmr, hev, hss⟩ := hrel
+  cases hss with
+  | @run _ _ _ e r q bf hk hg hp hpc hfr hrg hspc hcl hop =>
+  simp only [Stk.step, hc] at h
+  obtain ⟨e5, e6⟩ := rpure_ok h
+  subst st' M'
+  have hcx : (cfgOf t ctx c V).xlen = t.xlen := rfl
+  have h4 : c.halt % 4 = 0 := Ly.halt.1
+  have hlt : c.halt < 2 ^ t.xlen := Ly.halt_lt hmi
+  have he : Emit.trInstr t.xlen (Emit.envOf t ctx) (wb t) a.fd.ret .exit =
+      (Emit.li t.xlen Emit.t4 c.halt).map fixed ++ [fixed (.jalr Emit.zero Emit.t4 0)] := by
+    show (Emit.li t.xlen Emit.t4 (Emit.envOf t ctx).halt).map fixed ++ _ = _
+    rw [show (Emit.envOf t ctx).halt = c.halt from hh.symm]
+  obtain ⟨hat, hrest⟩ := placed_items H.valid hp hc he
+  obtain ⟨hcj, hbj⟩ := hrest 0 (by simp)
+  simp only [Nat.add_zero] at hcj hbj
+  have hpos := hp.pos a.pc
+  have h1 := run_seq (cfgOf t ctx c V) _ s (by rw [hspc]; exact hat) (li_simple _ _ _)
+    (clean_noMem _ s (li_noMem _ _ _))
+    (by show _ < 2 ^ t.xlen; rw [hspc]; omega) (by show c.halt < s.pc; omega)
+  have hli : (Emit.li t.xlen Emit.t4 c.halt).foldl (sexec (cfgOf t ctx c V)) s =
+      s.set Emit.t4 c.halt := by
+    have := li_spec (cfgOf t ctx c V) (d := Emit.t4) (by decide) c.halt s
+    rw [hcx, Nat.mod_eq_of_lt hlt] at this
+    exact this
+  generalize hL : (Emit.li t.xlen Emit.t4 c.halt).length = L at h1 hcj hbj
+  rw [hli] at h1
+  have h2 : (Rv.lts (cfgOf t ctx c V)).run 1
+      { s.set Emit.t4 c.halt with pc := s.pc + 4 * L } =
+      .ok { s.set Emit.t4 c.halt with pc := c.halt } := by
+    have hcj' : c.code (s.pc + 4 * L) = some (.jalr Emit.zero Emit.t4 0) := by
+      rw [hspc]; exact hcj
+    refine run_one (cfgOf t ctx c V) (by show s.pc + 4 * L ≠ c.halt; omega) hcj'
+      (H.valid _ _ hcj') ?_
+    have hg : ({ s.set Emit.t4 c.halt with pc := s.pc + 4 * L } : State).get Emit.t4 =
+        c.halt := St.get_set_same (s := s) (by decide)
+    simp only [Rv.exec, set_zero]
+    rw [hg, Int.add_zero, hcx, trunc_nat hlt, show c.halt / 2 * 2 = c.halt by omega]
+    simp only [Rv.jumpTo, h4, ↓reduceIte]
+  refine ⟨_, _, by rw [LTS.run_add_ok h1]; exact h2, hmi, ?_, ?_,
+    .halt ((hrg.set_t4 c.halt).with_pc c.halt) rfl⟩
+  · intro y hy hcy
+    show (s.set Emit.t4 c.halt).mem y = _
+    rw [St.set_mem]
+    exact hmr y hy hcy
+  · show (s.set Emit.t4 c.halt).events = _
+    rw [St.set_events]
+    exact hev
+
 end RetNode
 
 /-! ## The call state -/

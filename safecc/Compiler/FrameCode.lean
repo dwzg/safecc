@@ -105,7 +105,7 @@ theorem trOp_length (L : Lay) (o : Op) (sn : Node) : (trOp L o sn).length ≤ 4 
 /-- An expansion takes at most four nodes. -/
 theorem trInstr_length (L : Lay) (i : Instr) : (trInstr L i).length ≤ 4 := by
   cases i with
-  | jump | alloc | unreachable | ldf | stf => simp [trInstr]
+  | jump | alloc | unreachable | ldf | stf | exit => simp [trInstr]
   | op o s =>
     cases o with
     | mv d a => simp only [trInstr]; split <;> (try split) <;> simp

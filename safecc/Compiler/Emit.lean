@@ -180,6 +180,8 @@ structure Env where
   glob : Ident → Nat
   fn : Ident → Nat
   room : Nat
+  /-- The address at which the program ends (`Platform.halt`). -/
+  halt : Nat := 0
 
 variable (E : Env)
 
@@ -277,6 +279,8 @@ def trInstr (W : Nat) (ret : CType) : Stk.Instr → List Item
       [jmp s]
   | .stf off a s => (withOff X (reg Stk.tp) off fun r i => .store (stw X) r (reg a) i).map fixed ++
       [jmp s]
+  -- the status is in `a0` already
+  | .exit => (li X t4 E.halt).map fixed ++ [fixed (.jalr zero t4 0)]
   | .unreachable => []
 
 /-! ## The check -/
@@ -301,11 +305,11 @@ def succs : Stk.Instr → List Node
   | .jump _ s | .alloc _ s | .op _ s | .copy _ _ _ s | .ldf _ _ s | .stf _ _ s => [s]
   | .cond _ s1 s2 => [s1, s2]
   | .jumpTable _ cases dflt => dflt :: cases.map (·.2)
-  | .ret .. | .unreachable => []
+  | .ret .. | .exit | .unreachable => []
 
 /-- The registers an instruction names. -/
 def regs : Stk.Instr → List Nat
-  | .jump .. | .alloc .. | .unreachable => []
+  | .jump .. | .alloc .. | .exit | .unreachable => []
   | .op o _ => Allocate.Op.uses o ++ o.dest.toList
   | .cond t .. | .jumpTable t .. => [t]
   | .ret _ t => t.toList
@@ -505,7 +509,8 @@ def envOf (t : safecc.Target) (ctx : Ctx Graph) : Env :=
   { dm := t.dataModel,
     glob := fun x => ((ctx.globals.lookup x).map (·.addr)).getD 0,
     fn := fun f => ((ctx.funPtrs.lookup f).map (·.addr)).getD 0,
-    room := ctx.platform.frameRoom }
+    room := ctx.platform.frameRoom
+    halt := ctx.platform.halt }
 
 /-- The machine code of a program, given start-up's context `ctx`, the
 base of each function's allocation (`base`), and the text base `TB`: each
@@ -514,7 +519,8 @@ an instruction cannot be encoded (`Rv.Instr.valid`); if a trampoline is
 not below the text, is at 0, is not at a multiple of 4, shares an
 address with another or is not within 8 bytes of a function's address;
 or if the text leaves the address space or does not start at a multiple
-of 4. -/
+of 4; or if `halt`, the address `main` returns to, is not the platform's
+end of the program (`Platform.halt`), where an `exit` goes. -/
 def link (t : safecc.Target) (ctx : Ctx Graph) (base : Nat → Option Nat) (TB : Nat)
     (halt : Nat := 0) : Except String Linked :=
   match layout t.xlen t.dataModel.sizeofPointer (envOf t ctx) base TB ctx.funcs with
@@ -528,6 +534,8 @@ def link (t : safecc.Target) (ctx : Ctx Graph) (base : Nat → Option Nat) (TB :
       .error "emit: the trampolines overlap or are misaligned"
     else if 2 ^ t.xlen ≤ TB + 4 * text.length || TB % 4 != 0 then
       .error "emit: the text leaves the address space or is not aligned"
+    else if halt != ctx.platform.halt then
+      .error "emit: main's return address is not the platform's end of the program"
     else .ok { TB, text, tramps, halt }
 
 /-- The linked code as assembly text: the text from `TB`, then each

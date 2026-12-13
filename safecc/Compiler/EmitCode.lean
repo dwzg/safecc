@@ -239,6 +239,8 @@ theorem link_eq (h : link t ctx base TB H = .ok c) :
         split at h
         · cases h
         · next h3 =>
+          split at h
+          · cases h
           cases h
           simp only [Bool.or_eq_true, Bool.not_eq_true', not_or, Bool.not_eq_false,
             List.any_eq_true, not_exists, not_and] at h1
@@ -260,6 +262,23 @@ theorem link_eq (h : link t ctx base TB H = .ok c) :
             obtain ⟨⟨⟨h0, h4⟩, ht⟩, a, b, hm, hb1, hb2⟩ := this
             exact ⟨h0, h4, ht, ⟨(a, b), hm, hb1, show e.1 ≤ b.addr + 4 by omega⟩⟩
           · simpa using h2.2
+
+/-- `main` returns to the platform's end of the program. -/
+theorem link_halt (h : link t ctx base TB H = .ok c) : c.halt = ctx.platform.halt := by
+  unfold link at h
+  split at h
+  · cases h
+  · split at h
+    · cases h
+    · split at h
+      · cases h
+      · split at h
+        · cases h
+        · split at h
+          · cases h
+          · next h4 =>
+            cases h
+            simpa using h4
 
 /-- Every instruction of linked code is valid. -/
 theorem link_valid (h : link t ctx base TB H = .ok c) {a : Nat} {i : Instr} (hc : c.code a = some i) :

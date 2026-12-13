@@ -111,6 +111,9 @@ inductive SS (M MT : Raw.Mem) : Stk.State → Stk.State → Prop
       RG ctx top R RT → RT Stk.tp = .int (FB + M.frames) →
       SK ctx r BE FB MT (FB + M.frames) stk STK →
       SS M MT (.ret R stk) (.ret RT STK)
+  /-- The program has ended from inside a call (`Instr.exit`): the frames
+  of the calls in progress stay as they are. -/
+  | halt {R RT : Raw.Regs} : RG ctx top R RT → SS M MT (.ret R []) (.ret RT [])
 
 /-- The states with their memories. -/
 def SR (s : Stk.State × Raw.Mem) (t : Stk.State × Raw.Mem) : Prop :=

@@ -96,6 +96,9 @@ inductive Instr where
   /-- Store the word in `a` (zero if it holds none) at `tp` plus `off` and
   continue at `s`. -/
   | stf (off : Int) (a : Temp) (s : Node)
+  /-- End the program with the status in `a0`: the calls in progress are
+  abandoned, as if `main` had returned it (§5.1.2.2.3). -/
+  | exit
   | unreachable
   deriving Inhabited
 
@@ -248,6 +251,7 @@ def step : State → Act State
         modify fun m => m.write ad
           (safecc.C.Mem.leBytes (wordBytes ctx) ((r x).bits (Raw.xlen ctx)))
         pure (.run { a with pc := s } regs stk)
+      | .exit => pure (.ret regs [])
       | .unreachable => stuck "stk: unreachable"
   | .call fty fv regs stk =>
     -- the called expression is a pointer (§6.5.2.2p1), so a word

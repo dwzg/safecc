@@ -76,8 +76,8 @@ def runEmit (t : Target) (gp fp : Compiler.Stk.Program) (rf : Except Stop Int) :
       -- the executable: the platform's memory from `lo`, with the start-up
       -- code, which ends where `main` returns to, in the page below it
       let lo := Placement.sp stackTop m.slots / 4096 * 4096 - stackRoom
-      let elf := match Compiler.Emit.linkProgram t fp stackTop be tb { pf with floor := lo }
-          (lo - 2048) with
+      let elf := match Compiler.Emit.linkProgram t fp stackTop be tb
+          { pf with floor := lo, halt := lo - 2048 } (lo - 2048) with
         | .ok (_, m, mainPtr, c) =>
           (Compiler.Emit.elfFile t m c stackTop fb mainPtr.addr lo).map
             fun f => ByteArray.mk f.toArray

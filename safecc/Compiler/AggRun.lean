@@ -668,6 +668,28 @@ theorem step_run
     · simp only [hw, Bool.false_eq_true, ↓reduceIte] at h
       cases h
   | unreachable => cases h
+  | exit =>
+    simp only [Agg.succKinds] at hss
+    split at hss
+    · rename_i hw
+      dsimp only [Agg.trInstr]
+      obtain ⟨rfl, rfl⟩ := rpure_ok h
+      refine ⟨_, _, rfl, hf, ⟨B, rfl⟩, .ret (rk := .word) (hR.mono fun l hl _ => ?_) .nil⟩
+      rw [retKinds_get _ hl]
+      by_cases la : l = Abi.argReg 0
+      · subst la
+        simp only [beq_self_eq_true, ↓reduceIte]
+        rw [beq_iff_eq.1 hw]
+        exact Kind.le_refl _
+      · simp only [show (l == Abi.argReg 0) = false from beq_false_of_ne la,
+          Bool.false_eq_true, ↓reduceIte]
+        by_cases hk : Agg.kept l = true
+        · simp only [hk, ↓reduceIte]
+          rw [hkept l hl hk]
+          exact Kind.le_refl _
+        · simp only [hk, Bool.false_eq_true, ↓reduceIte]
+          exact Kind.le_any _
+    · cases hss
   | copy => simp only [Agg.succKinds, reduceCtorEq] at hss
   | ldf => simp only [Agg.succKinds, reduceCtorEq] at hss
   | stf => simp only [Agg.succKinds, reduceCtorEq] at hss

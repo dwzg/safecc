@@ -903,6 +903,43 @@ output has been built with our toolchain; see `06-sail-bridge.md`.
       platform puts the segments where the file says) and the system
       call `exit` in the kernel.
 
+## Ending the program from inside a call (`exit`)
+
+The safe profile (phase 4 of `02-decisions.md`) turns undefined behaviour
+it cannot exclude statically into a trap: the program ends at once, with
+a status. C has no statement for that (`_Exit` is a library function of a
+hosted implementation, §7.22.4.5; how a freestanding program ends is
+implementation-defined, §5.1.2.1), and it cannot be written with the
+constructs the languages of the pipeline have: a program ends only when
+`main` returns. So every language gets one more instruction, `exit`,
+which abandons the calls in progress and ends the program as if `main`
+had returned the status (§5.1.2.2.3).
+
+- **Semantics.** In each language the state after `exit` is the final
+  state a return from `main` gives: a returned value and an empty stack
+  of activations. Nothing is released: the objects and frames of the
+  abandoned calls stay as they are, and no simulation needs them again,
+  since a final state does not step. Where a pass's relation ties the
+  stack to the memory (frames in use, the frame pointer), it gets a case
+  for a final state that says nothing about them.
+- **Machine code** (pass 10). The status is in `a0`; the code loads the
+  address at which the program ends into `t4` and jumps there. That is
+  the address `main` returns to, where the start-up code calls `exit` of
+  the execution environment. The address is a field of the platform
+  (`Platform.halt`), so that the translation of a function knows it;
+  `Emit.link` checks that it is the address it was given.
+- **Order.** The instruction is added from the last language upwards, so
+  that at every step all proofs hold and no pass yet produces an
+  instruction the next does not take:
+  1. the stack-pointer language `Stk` (passes 8b, 9 and 10). Done:
+     `Stk.Instr.exit`, `AggProof` (the status has kind `word`),
+     `FrameProof.sim_exit`, `EmitProof.sim_exit`.
+  2. `Sel`'s instructions with the semantics of `Raw` (pass 8), `Abi`
+     (pass 7), `Loc` (pass 6) and `Sel` (pass 5).
+  3. `Cfg` (pass 4), `Flat` (passes 2 and 3).
+  4. The core language, the abstract machine and the interpreter
+     (pass 1), and a way to write it in C.
+
 ## Order of work
 
 1. `safecc.Compiler.Behaviour`: transition systems, behaviours, forward

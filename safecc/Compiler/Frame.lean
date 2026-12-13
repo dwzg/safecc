@@ -214,6 +214,7 @@ def trInstr : Instr → Seq
     let d := place L dst t5
     let r := place L src t6
     d.1 ++ r.1 ++ [fun (_ : Node) => .copy d.2 r.2 n (node s)]
+  | .exit => [fun (_ : Node) => .exit]
   | .ldf .. | .stf .. | .unreachable => [fun (_ : Node) => .unreachable]
 
 /-- The translated body: the expansion of node `n` from `4 * n`, then the

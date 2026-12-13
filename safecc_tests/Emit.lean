@@ -42,7 +42,7 @@ def runCode (t : Target) (prog : Program) (pf : Platform) : Except String (Int �
 def boolFarStore (t : Target) : Option UInt8 :=
   let cfg : Rv.Config :=
     { xlen := t.xlen, code := fun _ => none, platform := { uart with devices := [] }, halt := 0 }
-  let E : Compiler.Emit.Env := ⟨t.dataModel, fun _ => 0, fun _ => 0, 0⟩
+  let E : Compiler.Emit.Env := ⟨t.dataModel, fun _ => 0, fun _ => 0, 0, 0⟩
   let s0 : Rv.State :=
     ⟨0, fun r => if r.val = 5 then 8192 else if r.val = 6 then 7 else 0, fun _ => 0, []⟩
   match (Compiler.Emit.trOp t.xlen E (.store (.int .bool) 5 4096 6)).foldlM (Rv.exec cfg) s0 with
@@ -121,7 +121,8 @@ def runStartAt (t : Target) (prog : Program) (top floor : Nat) (regs : Rv.Reg �
   let ga ← Compiler.Pipeline.toAgg t prog
   let fp ← Compiler.Frame.trProg t ga
   let pf : Platform :=
-    { pf with frame := Compiler.Frame.sizes t ga, frameRoom := frameRoom, floor := floor }
+    { pf with frame := Compiler.Frame.sizes t ga, frameRoom := frameRoom, floor := floor,
+              halt := floor - 2048 }
   let fb := Compiler.Frame.roundUp 16 (top + Compiler.Frame.bufEnd ga)
   Compiler.Emit.runStart t fp top (Compiler.Frame.bufEnd fp) fb
     (Compiler.Frame.roundUp 16 (fb + 2 * frameRoom)) 1000000 pf (floor - 2048)
@@ -149,7 +150,7 @@ def garbage : Rv.Reg → Nat := fun r => 0xdeadbeef + 4099 * r.val
 -- `main`'s return address must lie below the platform's memory.
 #guard match Compiler.Pipeline.toAgg Target.rv64 Difftest.gcd.prog >>=
     Compiler.Frame.trProg Target.rv64 with
-  | .ok fp => match Compiler.Emit.linkProgram Target.rv64 fp top 0 (2 ^ 27) {} 8192 with
+  | .ok fp => match Compiler.Emit.linkProgram Target.rv64 fp top 0 (2 ^ 27) { halt := 8192 } 8192 with
     | .ok _ => false
     | .error _ => true
   | .error _ => false

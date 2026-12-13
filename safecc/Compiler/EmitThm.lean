@@ -156,6 +156,9 @@ theorem sim_step (A : Asm t ctx c V B FB top S0) {S : Stk.State} {M : Raw.Mem} {
       | ldf d off nx => exact .inl (sim_ldf A.hyp A.target A.lay hab hc h)
       | stf off x nx => exact .inl (sim_stf A.hyp A.target A.lay hab hc h)
       | unreachable => simp only [Stk.step, hc] at h; cases h
+      | exit =>
+        obtain ⟨TB, hl⟩ := A.link
+        exact .inl (sim_exit A.hyp A.lay (link_halt hl) hab hc h)
   | call fty fv R stk =>
     obtain ⟨TB, hl⟩ := A.link
     exact .inl (sim_callState A.hyp A.lay hl (fun _ => rfl) A.good hab h)
@@ -234,11 +237,14 @@ theorem sim_final (A : Asm t ctx c V B FB top S0) {S : Stk.State} {M : Raw.Mem} 
       omega
     · simp only [h0, ↓reduceIte]
   | ret R stk =>
-    cases hss with
-    | @ret _ _ e r q hk hfr hrg htp hpc =>
-    cases stk with
-    | nil =>
-      cases hk
+    -- the machine is where it halts: `main` has returned, or the program
+    -- has ended from inside a call
+    have key : RG t ctx top R s → s.pc = c.halt →
+        (((Stk.lts ctx).final (.ret R [], M)).isSome ∨
+          ∃ a', Stk.step ctx (.ret R []) M = .ok a') →
+        (if s.pc = c.halt then some (Rv.exitStatus s) else none) =
+          (Stk.lts ctx).final (.ret R [], M) := by
+      intro hrg hpc hcase
       simp only [hpc, ↓reduceIte]
       have hfin : (Stk.lts ctx).final (.ret R [], M) = match R (Abi.argReg 0) with
           | .int n => some (ctx.dm.convert .int n)
@@ -265,6 +271,13 @@ theorem sim_final (A : Asm t ctx c V B FB top S0) {S : Stk.State} {M : Raw.Mem} 
         rcases hcase with h | ⟨a', h⟩
         · rw [hfin, hR] at h; cases h
         · exact absurd h (by rw [show Stk.step ctx (.ret R []) M = .error (.stuck "stk: return from the program") from rfl]; nofun)
+    cases hss with
+    | halt hrg hpc => exact key hrg hpc hcase
+    | @ret _ _ e r q hk hfr hrg htp hpc =>
+    cases stk with
+    | nil =>
+      cases hk
+      exact key hrg hpc hcase
     | cons a stk =>
       cases hk with
       | cons hk' hg hp hpc' hcl hra hrt =>

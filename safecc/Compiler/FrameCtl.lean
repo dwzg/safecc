@@ -96,6 +96,24 @@ theorem sim_jump {a : Stk.Activation} {R RT : Raw.Regs}
     ((hfs.agree (MT' := { mixB FB M F with autoLo := p + n }) fun _ _ _ => rfl).congr rfl rfl)
     (hsk.agree (MT' := { mixB FB M F with autoLo := p + n }) fun _ _ _ => rfl)
 
+/-- The end of the program from inside a call. -/
+theorem sim_exit {a : Stk.Activation} {R RT : Raw.Regs}
+    {stk STK : List Stk.Activation} {M M' : Raw.Mem} {F : Nat → UInt8} {s' : Stk.State}
+    (hc : a.fd.body.code[a.pc]? = some .exit) (hR : RG ctx top R RT)
+    (hfit : Fits FB M) (hroom : M.frames ≤ ctx.platform.frameRoom)
+    (h : Stk.step ctx (.run a R stk) M = .ok (s', M')) :
+    Post ctx r BE FB top s' M' (.run (tact ctx r a) RT STK) (mixB FB M F) := by
+  simp only [Stk.step, hc] at h
+  obtain ⟨rfl, hM⟩ := rpure_ok h
+  rw [hM]
+  have hcode := code_TA' (ctx := ctx) (r := r) (j := 0) hc
+    (f := fun _ => .exit) (by simp [trInstr])
+  have e1 : Stk.step (fctx ctx r) (.run (TA ctx r a 0) RT STK) (mixB FB M F) =
+      .ok (.ret RT [], mixB FB M F) := by
+    simp only [Stk.step, hcode]
+    rfl
+  exact ⟨0, _, strict_cons e1 hR.noAgg rfl, hfit, ⟨F, rfl⟩, hroom, .halt hR⟩
+
 theorem sim_alloc {a : Stk.Activation} {R RT : Raw.Regs}
     {stk STK : List Stk.Activation} {M M' : Raw.Mem} {F : Nat → UInt8} {b : Nat} {n s : Nat}
     {s' : Stk.State}

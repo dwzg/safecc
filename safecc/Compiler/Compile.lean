@@ -97,7 +97,8 @@ def compile (t : safecc.Target) (prog : Program) (ly : Layout := {}) : Except St
       | .ok (_, m0, _) =>
         let lo := Placement.sp ly.top m0.slots / 4096 * 4096 - ly.stackRoom
         -- `main` returns to the exit code, in the page below the stack
-        match Emit.linkProgram t fp ly.top B TB { pf with floor := lo } (lo - 2048) with
+        match Emit.linkProgram t fp ly.top B TB { pf with floor := lo, halt := lo - 2048 }
+            (lo - 2048) with
         | .error e => .error e
         | .ok (ctx, m, mainPtr, c) =>
           if ly.top + Frame.bufEnd gp ≤ FB ∧ ly.top + B ≤ FB ∧
@@ -105,7 +106,7 @@ def compile (t : safecc.Target) (prog : Program) (ly : Layout := {}) : Except St
             match Emit.elfFile t m c ly.top FB mainPtr.addr lo with
             | .error e => .error e
             | .ok f =>
-              .ok { file := f, pf := { pf with floor := lo }, top := ly.top, FB := FB, TB := TB,
+              .ok { file := f, pf := { pf with floor := lo, halt := lo - 2048 }, top := ly.top, FB := FB, TB := TB,
                     lo := lo, ctx := ctx, mem := m, main := mainPtr, code := c }
           else .error "the layout does not fit the address space"
   else .error "the program uses 64-bit integers in registers, which is not supported on this target"
