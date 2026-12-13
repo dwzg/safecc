@@ -95,7 +95,8 @@ repository has:
   assigned the pointers it holds, and out-parameters (a function that
   assigns the whole object a parameter points to before it reads it, on
   every path, may be passed the address of an unassigned object, which
-  the caller then reads); without other pointers.
+  the caller then reads, and may pass its own out-parameter on); without
+  other pointers.
   A program the check accepts
   fails in the checked semantics
   only by running out of memory (`safecc.Safe.checked_fault`), so the

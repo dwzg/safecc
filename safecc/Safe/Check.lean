@@ -87,7 +87,9 @@ as values.
   the caller names, which may be unassigned (`outVar`, `outPlace`,
   `Fills`, §6.5.3.2p3), and which is assigned after the call
   (`Scope.fillAll`, §6.5.2.2p4), so the caller may read it then
-  (§6.3.2.1p2).
+  (§6.3.2.1p2). A function may pass its own out-parameter on, or the
+  address of a subobject of what it points to (`argLoad`,
+  `Scope.outPtr`): the call fills that part of it.
 * **Counted pointers.** A parameter declared with `__counted_by(n)`
   (`FunDef.counts`, `Var.cnt`) points to the first of `n` elements,
   where `n` is a parameter of an integer type that the function neither
@@ -898,15 +900,47 @@ def outVar (Γ : Scope) (U : CType) (x : Ident) : Except String (Scope × Roots 
 
 /-- The address of the subobject an lvalue of the profile designates
 (`Place`) as an argument for an out-parameter of the type pointer to `U`
-(§6.5.3.2p3): a subobject of the type `U` of an aggregate the caller
-names, which the call fills (`Fills`). -/
-def outPlace (U : CType) (r : Place) (Γ : Scope) : Except String (Scope × Roots × Fills) :=
+qualified `q` (§6.5.3.2p3): a subobject of the type `U` of an aggregate
+the caller names, or of the object an out-parameter of the caller points
+to, which the call fills (`Fills`). If the lvalue starts from another
+pointer, the subobject is in an object that is assigned, as for any
+other parameter (`addrPlace`). -/
+def outPlace (q : Quals) (U : CType) (r : Place) (Γ : Scope) :
+    Except String (Scope × Roots × Fills) :=
   match Γ.find r.root with
   | some w =>
-    if isPtr w.ty = false ∧ r.sub = U ∧ w.obj = some r.ty then .ok (Γ, [], [(r.root, r.off, U)])
-    else .error s!"the address of a part of {r.root} is passed for an out-parameter: it is of \
-      another type, or {r.root} is a pointer"
+    if (isPtr w.ty = false ∨ w.out = true) ∧ r.sub = U ∧ w.obj = some r.ty then
+      .ok (Γ, [], [(r.root, r.off, U)])
+    else if isPtr w.ty = true ∧ w.out = false then
+      (addrPlace q U r Γ).map fun r => (r.1, r.2, [])
+    else .error s!"the address of a part of {r.root} is passed for an out-parameter of another \
+      type"
   | none => .error s!"{r.root} is not an object"
+
+/-- Whether `x` names an out-parameter (`Var.out`) of the calling function
+that points to the type `U`. -/
+def Scope.outPtr (Γ : Scope) (x : Ident) (U : CType) : Bool :=
+  match Γ.find x with
+  | some w =>
+    match w.agg with
+    | some (.pointer _ U') => w.out && decide (U' = U)
+    | _ => false
+  | none => false
+
+/-- The argument `e` loaded with the type `t` (§6.3.2.1p2) for a parameter
+of the type pointer to `U` qualified `q`: the pointer a parameter `x`
+holds. For an out-parameter (`o`) it may be an out-parameter of the
+calling function that points to `U` (`Scope.outPtr`), which hands the
+object it points to on: the call fills that object as a whole (`Fills`).
+Otherwise it is as for any other parameter (`passPtr`). -/
+def argLoad (dm : DataModel) (tenv : TypeEnv) (Γ : Scope) (q : Quals) (U : CType) (nd : Option Bound) (o : Bool) (t : CType)
+    (e : Expr) : Except String (Scope × Roots × Fills) :=
+  match t, e with
+  | .pointer _ _, .var x =>
+    if o = true ∧ q.const = false ∧ nd = none ∧ Γ.outPtr x U = true then
+      .ok (Γ, [], [(x, some 0, U)])
+    else (passPtr dm tenv Γ q U nd x).map fun r => (r.1, r.2, [])
+  | _, _ => .error "an argument for a pointer that is not in the profile"
 
 /-- Whether a conversion from the type `src` to a pointer type qualified
 `q` keeps a `const` of the type pointed to (§6.3.2.3p2 adds qualifiers;
@@ -934,7 +968,7 @@ them through the pointer. -/
 def Scope.fillsOk (Γ : Scope) (fs : Fills) : Bool :=
   fs.all fun f =>
     match Γ.find f.1 with
-    | some w => !isPtr w.ty && !w.ro && !w.frozen
+    | some w => (!isPtr w.ty || w.out) && !w.ro && !w.frozen
     | none => false
 
 /-- The scope once the subobject of `f` (`Fills`) is assigned as a whole
@@ -1306,7 +1340,7 @@ def chkArgs (Γ : Scope) :
             | .var x => outVar Γ U x
             | lv => do
               let r ← chkLv Γ lv
-              outPlace U r.1 r.2
+              outPlace q U r.1 r.2
           else if Bound.one nd = true then
             match lv with
             | .var x => (addrVar Γ q U x).map fun r => (r.1, r.2, [])
@@ -1319,6 +1353,7 @@ def chkArgs (Γ : Scope) :
             (chkPtr Γ q U nd e').map fun r => (r.1, r.2, [])
           else .error "an argument is converted to another type than the parameter's, or the \
             conversion takes const away (C17 6.3.2.3p2, 6.7.3p6)"
+        | .load t e' => argLoad dm tenv Γ q U nd o t e'
         | e' => (chkPtr Γ q U nd e').map fun r => (r.1, r.2, []))
       let rs ← chkArgs r.1 ts es
       .ok (rs.1, r.2.1 ++ rs.2.1, r.2.2 ++ rs.2.2)
@@ -1806,15 +1841,27 @@ def outCands (dm : DataModel) (tenv : TypeEnv) (fd : FunDef) : List Ident :=
 /-- The out-parameters of each function of a program, as the check finds
 them: each parameter that may be one (`outCands`) with which, alone,
 the function passes the check, with the other functions taken to have
-none. The argument for such a parameter (§6.5.2.2p4) may then be the
+those found so far. The search starts from every parameter that may be
+one and drops those with which the function does not pass, until none
+is dropped, so that a function may pass its out-parameter on to one of
+another function, or of itself. The argument for such a parameter (§6.5.2.2p4) may then be the
 address of an object that is not assigned (§6.3.2.1p2). -/
 def outsOf (dm : DataModel) (tenv : TypeEnv) (funs : List FunDef) (G : Scope)
     (dev : Nat → Nat → Bool) (main : Ident) : Ident → List Ident :=
-  let M := funs.map fun fd =>
-    (fd.name, (outCands dm tenv fd).filter fun x =>
-      match chkFun dm tenv funs G dev (fun g => if g == fd.name then [x] else []) main fd with
-      | .ok () => true
-      | .error _ => false)
+  let step (M : List (Ident × List Ident)) : List (Ident × List Ident) :=
+    funs.map fun fd =>
+      (fd.name, ((M.lookup fd.name).getD []).filter fun x =>
+        match chkFun dm tenv funs G dev
+            (fun g => if g == fd.name then [x] else (M.lookup g).getD []) main fd with
+        | .ok () => true
+        | .error _ => false)
+  let rec iter : Nat → List (Ident × List Ident) → List (Ident × List Ident)
+    | 0, M => M
+    | k + 1, M =>
+      let M' := step M
+      if M' == M then M else iter k M'
+  let M0 := funs.map fun fd => (fd.name, outCands dm tenv fd)
+  let M := iter ((M0.map fun r => r.2.length).sum + 1) M0
   fun g => (M.lookup g).getD []
 
 /-- Check a program for target `t`: its objects of static storage

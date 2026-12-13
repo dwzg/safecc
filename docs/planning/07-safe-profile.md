@@ -775,7 +775,8 @@ returns:
   assigned and read as the parts of a local object are, and the function
   returns only where all of it is assigned (`Scope.outsDone`, on the
   closing brace and at every `return`). The pointer itself is not a
-  value of the function: it is not compared, not passed on, not
+  value of the function: it is not compared, not passed on (but for
+  another out-parameter, stage 21), not
   assigned to another pointer and not moved (`ptrHeld`, `passPtr`,
   `ptrSrc`), and the function does not assign it (§6.9.1p10). It may be
   null: then the function, which has not compared it with null, applies
@@ -805,11 +806,39 @@ returns:
 The executable is the same: the compiler took such programs before, and
 the checked semantics stops a read of an unassigned object.
 
-**Not yet.** An out-parameter is not passed on to another function, the
-address of a subobject at an index the check does not know is not known
-to be filled, and `&p->m` of a pointer `p` of the caller is passed for an
-out-parameter only where the program is checked with no out-parameters
-at all.
+**Not yet.** The address of a subobject at an index the check does not
+know is not known to be filled. Stage 21 passes out-parameters on.
+
+## Out-parameters passed on (stage 21)
+
+A function may hand its own out-parameter on, as `void two(int *p) {
+get(p); }`, or the address of a part of what it points to, as
+`get(&p->x)`: the call fills that object, or that part of it, so the
+function may read it afterwards and has assigned it when it returns.
+
+- **The check** (`argLoad`, `Scope.outPtr`, `outPlace`). For an
+  out-parameter of the called function, the argument `p` that is an
+  out-parameter of the caller pointing to the same type fills
+  `(p, 0, U)`, and `&lv` where `lv` starts from such a `p` fills the
+  subobject at the offset the check knows (`Var.fill` on the pointer's
+  entry, `Scope.fillsOk` takes out-parameters). `&lv` where `lv` starts
+  from another pointer of the caller is checked as for any other
+  parameter (`addrPlace`): what it points to is assigned already.
+- **Which parameters** (`outsOf`). The search starts from every
+  parameter that may be an out-parameter and drops, round by round,
+  each with which its function does not pass when the other functions
+  have the out-parameters of the round before, until none is dropped.
+  So a function may pass its out-parameter on to another one, or to
+  itself. As before, the check of the whole program is what counts:
+  the search only proposes.
+- **The proof.** The argument for such a parameter is the pointer the
+  caller was given (`Typing.op`), a null pointer or one into the object
+  it fills, with the offset of the subobject added (`FillAt`, its second
+  case). What the call leaves there (`OutPost`) is then the part of what
+  the caller's out-parameter points to that is assigned
+  (`FillDone`, `Vars.fillOut`, `Var.fill_has_ptr`), and the caller's
+  invariant of its out-parameter (`OutP`) holds with the scope's marks
+  of it (`Var.has`) and the subobject's integer objects.
 
 ## The proof
 
@@ -969,7 +998,7 @@ UART, in the profile with the device).
 1. **More pointers.** Pointers to objects of the function itself and
    pointers that are returned, where the check can follow the lifetime
    of what they point to; pointers compared with the address of an
-   object; out-parameters passed on to another function; counted
+   object; counted
    pointers that are moved (`p + k` for `n - k` elements) and counted
    pointers that are members.
 2. **Bounds for recursion.** A function that calls itself with a

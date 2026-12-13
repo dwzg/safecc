@@ -940,6 +940,11 @@ as a test, and no code was taken from gcc or its libraries.
   `outsOk`, `Scope.outsDone`, `Fills`, `outsOf`) and its proof
   (`Typing.op`, `OutP`, `OutPost`, `FillDone`) are this project's own,
   and no paper and no other compiler or verifier was consulted.
+  Stage 21 (out-parameters passed on) is from the same clauses; the rule
+  (`argLoad`, `Scope.outPtr`, the search of `outsOf` from every
+  candidate down to a fixed point) and its proof (`FillAt`, `FillDone`,
+  `Vars.fillOut`) are this project's own; no paper and no other compiler
+  or verifier was consulted.
 - **Added:** 2026-12-13.
 
 ## The Sail bridge (`bridge/`, `scripts/sail-model.sh`, `scripts/sail-generate.sh`)

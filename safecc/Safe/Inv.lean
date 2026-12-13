@@ -2964,23 +2964,119 @@ theorem Scope.find_fill_eq : ∀ (Γ : Scope) (a : Ident) (c : Option Nat) (U : 
 
 /-- What a call leaves at the subobject `f` (`Fills`) of an object of the
 environment: every integer object of the subobject is assigned
-(§6.5.2.2p4, §6.3.2.1p2). -/
+(§6.5.2.2p4, §6.3.2.1p2). The object is one the environment names, or,
+for an out-parameter of the running function (`Var.out`), the object the
+pointer it holds points to (`Typing.op`), if that is not a null pointer.
+The offset `o` of the subobject in it is the one `f` gives, if it gives
+one. -/
 def FillDone (dm : DataModel) (tenv : TypeEnv) (Θ : Typing) (m : Mem) (env : Env)
     (f : Ident × Option Nat × CType) : Prop :=
-  ∃ id base o, env.lookup f.1 = some ⟨.alloc id, base⟩ ∧ Sub dm tenv (Θ id) o f.2.2 ∧
-    (∀ c, f.2.1 = some c → o = c) ∧
-    HoldsG dm tenv m (Θ id)
-      (fun j => decide (o ≤ j) && (leaves dm tenv depth f.2.2).any fun l => l.1 == j - o) false id
-      ⟨.alloc id, base⟩
+  ∃ id base, env.lookup f.1 = some ⟨.alloc id, base⟩ ∧
+    ((isPtr (Θ id) = false ∧ ∃ o bt o', Sub dm tenv (Θ id) o f.2.2 ∧
+      (∀ c, f.2.1 = some c → o = c) ∧ base + o = bt + o' ∧
+      HoldsG dm tenv m (Θ id)
+        (fun j => decide (o' ≤ j) && (leaves dm tenv depth f.2.2).any fun l => l.1 == j - o')
+        false id ⟨.alloc id, bt⟩) ∨
+     (isPtr (Θ id) = true ∧ (Θ.op id = Pointer.null ∨
+      ∃ idt bt o o', (Θ.op id).prov = .alloc idt ∧ (Θ.op id).addr + o = bt + o' ∧
+        (∀ c, f.2.1 = some c → o = c) ∧
+        HoldsG dm tenv m (Θ idt)
+          (fun j => decide (o' ≤ j) && (leaves dm tenv depth f.2.2).any fun l => l.1 == j - o')
+          false idt ⟨.alloc idt, bt⟩)))
+
+/-- Two objects of one allocation start at one address. -/
+theorem HoldsG.base_eq {m : Mem} {T T' : CType} {b b' : Nat → Bool} {ro ro' : Bool}
+    {id : AllocId} {base base' : Nat} (h : HoldsG dm tenv m T b ro id ⟨.alloc id, base⟩)
+    (h' : HoldsG dm tenv m T' b' ro' id ⟨.alloc id, base'⟩) : base = base' := by
+  obtain ⟨a, -, -, ha, hp, -⟩ := h
+  obtain ⟨a', -, -, ha', hp', -⟩ := h'
+  rw [ha] at ha'
+  cases ha'
+  have e1 := congrArg Pointer.addr hp
+  have e2 := congrArg Pointer.addr hp'
+  simp only at e1 e2
+  rw [e1, e2]
+
+/-- The object an out-parameter points to, with the subobject a call
+filled (`FillDone`) assigned. -/
+theorem Vars.fillOut {m : Mem} {Γ : Scope} {env : Env} {f : Ident × Option Nat × CType}
+    {w : Var} {q : Quals} {U : CType}
+    (h : Vars dm tenv Θ n m Γ env) (hf : Γ.find f.1 = some w) (hl : w.agg = some (.pointer q U))
+    (hout : w.out = true) (hd : FillDone dm tenv Θ m env f) :
+    Vars dm tenv Θ n m (Scope.fill dm tenv Γ f.1 f.2.1 f.2.2) env := by
+  obtain ⟨id, p, h1, hs, -, h4⟩ := h.find_fill hf
+  refine h4 m f.2.1 f.2.2 (fun _ _ => rfl) (.inr (Pres.refl _ _ _)) ?_
+  cases hi : w.init
+  case true =>
+    rw [Var.fill_init _ _ _ hi]
+    exact hs
+  obtain ⟨d, hd'⟩ := Var.fill_shape hl hi f.2.1 f.2.2
+  rw [hd']
+  obtain ⟨⟨hΘ, -⟩, hx⟩ := (Slot.ptr_iffx hl).1 hs
+  obtain ⟨-, hP, hq⟩ := hx.2.2 q U hout hl
+  refine Slot.out_done hs hl hi ⟨hP, ?_⟩
+  rcases hq with h0 | ⟨idt, base, o0, hlt, he, hsub, hh⟩
+  · exact .inl h0
+  refine .inr ⟨idt, base, o0, hlt, he, hsub, ?_⟩
+  obtain ⟨id', base', hl', hd⟩ := hd
+  rw [h1] at hl'
+  cases hl'
+  have e : id' = id := by
+    have := hs.prov
+    cases this
+    rfl
+  subst e
+  have hpt : isPtr (Θ id') = true := by rw [hΘ]; simp [Var.ty, hl, isPtr]
+  rcases hd with ⟨hpt', -⟩ | ⟨-, hd⟩
+  · rw [hpt] at hpt'
+    cases hpt'
+  rcases hd with h0 | ⟨idt', bt, o, o', hprov, haddr, hc, hh'⟩
+  · rw [h0] at he
+    cases he
+  rw [he] at hprov haddr
+  simp only [Provenance.alloc.injEq] at hprov
+  subst hprov
+  have hb := hh.base_eq hh'
+  subst hb
+  simp only at haddr
+  refine (hh.or hh').mono fun j k _ e => ?_
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at e
+  have e2 : (w.fill dm tenv f.2.1 f.2.2).has (j - o0) = true := by rw [hd']; exact e.2
+  rcases Var.fill_has_ptr hl hc e2 with ⟨l, hl2, e3⟩ | e3
+  · simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq, List.any_eq_true,
+      beq_iff_eq]
+    exact .inr ⟨by omega, l, hl2, by omega⟩
+  · simp [e.1, e3]
 
 theorem Vars.fillOne {m : Mem} {Γ : Scope} {env : Env} {f : Ident × Option Nat × CType} {w : Var}
-    (h : Vars dm tenv Θ n m Γ env) (hf : Γ.find f.1 = some w) (hnp : isPtr w.ty = false)
+    (h : Vars dm tenv Θ n m Γ env) (hf : Γ.find f.1 = some w)
+    (hnp' : isPtr w.ty = false ∨ w.out = true)
     (hfz : w.frozen = false) (hd : FillDone dm tenv Θ m env f) :
     Vars dm tenv Θ n m (Γ.fillOne dm tenv f) env := by
+  cases hnp : isPtr w.ty
+  case true =>
+    have hout : w.out = true := hnp'.resolve_left (by rw [hnp]; decide)
+    obtain ⟨q, U, hl⟩ := Var.isPtr_ty hnp
+    unfold Scope.fillOne
+    rw [hf]
+    dsimp only
+    split
+    · rename_i hagg
+      rw [hl] at hagg
+      cases hagg
+    · exact h.fillOut hf hl hout hd
   obtain ⟨id, base, hl, hΘ, hh⟩ := h.find_root hf hnp hfz
-  obtain ⟨id', base', o, hl', hsub, hc, hd⟩ := hd
+  obtain ⟨id', base', hl', hd⟩ := hd
   rw [hl] at hl'
   cases hl'
+  rcases hd with ⟨-, o, bt, o', hsub, hc, hbt, hd⟩ | ⟨hpt, -⟩
+  case inr =>
+    rw [hΘ, hnp] at hpt
+    cases hpt
+  have hb := hh.base_eq hd
+  subst hb
+  have ho : o' = o := by omega
+  subst ho
   unfold Scope.fillOne
   rw [hf]
   dsimp only
@@ -3044,6 +3140,15 @@ theorem Var.mark_fix (v : Var) (c : Option Nat) : (v.mark dm tenv c).fix = v.fix
   repeat' split
   all_goals rfl
 
+theorem Var.mark_out (v : Var) (c : Option Nat) : (v.mark dm tenv c).out = v.out := by
+  unfold Var.mark
+  repeat' split
+  all_goals rfl
+
+theorem Var.fill_out (v : Var) (o : Option Nat) (U : CType) :
+    (v.fill dm tenv o U).out = v.out :=
+  Var.fill_ind (P := fun w => w.out = v.out) (fun w c e => (Var.mark_out w c).trans e) v o U rfl
+
 theorem Var.fill_kind (v : Var) (o : Option Nat) (U : CType) :
     (v.fill dm tenv o U).kind = v.kind :=
   Var.fill_ind (P := fun w => w.kind = v.kind) (fun w c e => (Var.mark_kind w c).trans e) v o U rfl
@@ -3056,25 +3161,27 @@ theorem Var.fill_fix (v : Var) (o : Option Nat) (U : CType) :
 theorem Scope.find_fillOne {Γ : Scope} {f : Ident × Option Nat × CType} {x : Ident} {w : Var}
     (h : Γ.find x = some w) :
     ∃ w', (Γ.fillOne dm tenv f).find x = some w' ∧ w'.agg = w.agg ∧ w'.kind = w.kind ∧
-      w'.ro = w.ro ∧ w'.fix = w.fix := by
+      w'.ro = w.ro ∧ w'.fix = w.fix ∧ w'.out = w.out := by
   unfold Scope.fillOne
   split
   · split
     · rw [Scope.find_assign_eq, h]
       refine ⟨_, rfl, ?_⟩
       dsimp only
-      split <;> exact ⟨rfl, rfl, rfl, rfl⟩
+      split <;> exact ⟨rfl, rfl, rfl, rfl, rfl⟩
     · rw [Scope.find_fill_eq, h]
       refine ⟨_, rfl, ?_⟩
       dsimp only
       split
-      · exact ⟨Var.fill_agg _ _ _, Var.fill_kind _ _ _, Var.fill_ro _ _ _, Var.fill_fix _ _ _⟩
-      · exact ⟨rfl, rfl, rfl, rfl⟩
-  · exact ⟨w, h, rfl, rfl, rfl, rfl⟩
+      · exact ⟨Var.fill_agg _ _ _, Var.fill_kind _ _ _, Var.fill_ro _ _ _, Var.fill_fix _ _ _,
+          Var.fill_out _ _ _⟩
+      · exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+  · exact ⟨w, h, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem Vars.fillAll {m : Mem} {env : Env} : ∀ (fs : List (Ident × Option Nat × CType)) {Γ : Scope},
     Vars dm tenv Θ n m Γ env → (∀ f ∈ fs, FillDone dm tenv Θ m env f) →
-    (∀ f ∈ fs, ∃ w, Γ.find f.1 = some w ∧ isPtr w.ty = false ∧ w.frozen = false) →
+    (∀ f ∈ fs, ∃ w, Γ.find f.1 = some w ∧ (isPtr w.ty = false ∨ w.out = true) ∧
+      w.frozen = false) →
     Vars dm tenv Θ n m (Γ.fillAll dm tenv fs) env
   | [], _, h, _, _ => h
   | f :: fs, Γ, h, hd, hs => by
@@ -3082,9 +3189,9 @@ theorem Vars.fillAll {m : Mem} {env : Env} : ∀ (fs : List (Ident × Option Nat
     have h1 := h.fillOne hf hnp hfz (hd f List.mem_cons_self)
     refine Vars.fillAll fs h1 (fun f hf => hd f (List.mem_cons_of_mem _ hf)) fun g hg => ?_
     obtain ⟨w, hw, hnp, hfz⟩ := hs g (List.mem_cons_of_mem _ hg)
-    obtain ⟨w', hw', h1, h2, h3, h4⟩ := Scope.find_fillOne (dm := dm) (tenv := tenv) (f := f) hw
+    obtain ⟨w', hw', h1, h2, h3, h4, h5⟩ := Scope.find_fillOne (dm := dm) (tenv := tenv) (f := f) hw
     refine ⟨w', hw', ?_, ?_⟩
-    · simpa [Var.ty, h1, h2] using hnp
+    · simpa [Var.ty, h1, h2, h5] using hnp
     · simpa [Var.frozen, h1, h3, h4] using hfz
 
 end

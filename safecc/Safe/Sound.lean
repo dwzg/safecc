@@ -81,6 +81,17 @@ theorem inAddr_eq (dm : DataModel) (tenv : TypeEnv) (funs : List FunDef) (G : Sc
       split <;> rfl
   · rfl
 
+/-- An argument loaded for a parameter that is not filled: as `chkPtr`
+checks it. -/
+theorem argLoad_eq (dm : DataModel) (tenv : TypeEnv) (funs : List FunDef) (G : Scope)
+    (dev : Nat → Nat → Bool) (outs : Ident → List Ident) (Γ : Scope) (q qx : Quals) (U Ux : CType)
+    (nd : Option Bound) (x : Ident) :
+    (passPtr dm tenv Γ q U nd x).map (fun r => (r.1, r.2, ([] : Fills))) =
+      (chkPtr dm tenv funs G dev outs Γ q U nd (.load (.pointer qx Ux) (.var x))).map
+        fun r => (r.1, r.2, []) := by
+  unfold chkPtr
+  rfl
+
 /-! ## Values and types -/
 
 /-- The value `v` has the type `τ` of the profile: an integer of the
@@ -338,13 +349,18 @@ def ArgOK (Θ : Typing) (n : Nat) (env : Env) (m : Mem) (roots : Roots) :
 /-- What an argument for an out-parameter of the type `t` gives (`Var.out`,
 `Fills`): the address of the subobject of type `f.2.2` of the object the
 caller names `f.1`, at the offset `f.2.1` if the check knows it
-(§6.5.3.2p3). -/
+(§6.5.3.2p3). Or, where `f.1` names an out-parameter of the calling
+function (`Var.out`), the pointer it holds (`Typing.op`), a null pointer
+or one to an object with that subobject. -/
 def FillAt (Θ : Typing) (env : Env) (f : Ident × Option Nat × CType) (t : CType) (v : Value) :
     Prop :=
-  ∃ q qv id base o, t = .pointer q f.2.2 ∧ v = .ptr qv ∧
+  ∃ q qv id base, t = .pointer q f.2.2 ∧ v = .ptr qv ∧
     (env ++ ctx.globals).lookup f.1 = some ⟨.alloc id, base⟩ ∧
-    Sub ctx.dm ctx.tenv (Θ id) o f.2.2 ∧ qv = ⟨.alloc id, base + o⟩ ∧
-    ∀ c, f.2.1 = some c → o = c
+    ((isPtr (Θ id) = false ∧ ∃ o, Sub ctx.dm ctx.tenv (Θ id) o f.2.2 ∧
+      qv = ⟨.alloc id, base + o⟩ ∧ ∀ c, f.2.1 = some c → o = c) ∨
+     (∃ q' U', Θ id = .pointer q' U' ∧ ((Θ.op id = Pointer.null ∧ qv = Pointer.null) ∨
+      ∃ idt b o, Θ.op id = ⟨.alloc idt, b⟩ ∧ Sub ctx.dm ctx.tenv U' o f.2.2 ∧
+        qv = ⟨.alloc idt, b + o⟩ ∧ ∀ c, f.2.1 = some c → o = c)))
 
 variable {ctx}
 
@@ -1848,21 +1864,57 @@ theorem sound_rv (hdev : DevOK ctx dev) (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hpt
                       obtain ⟨idt, base, o, hlt, rfl, hs, hh⟩ := h
                       rw [hq] at hh
                       exact ⟨idt, base, o, hlt, rfl, hs, hh.mono fun _ _ _ e => by simp at e⟩
-                    · obtain ⟨q', qv, id, base, o, ht', hqv, hl, hsub, rfl, -⟩ := hfa
+                    · obtain ⟨q', qv, id, base, ht', hqv, hl, hfa⟩ := hfa
                       dsimp only at ht' hqv
                       rw [ht] at ht'
                       cases ht'
                       have hx2 := List.all_eq_true.1 hfok f hf
                       split at hx2
                       · rename_i w hw
-                        simp only [Bool.and_eq_true, Bool.not_eq_true'] at hx2
+                        simp only [Bool.and_eq_true, Bool.not_eq_true', Bool.or_eq_true] at hx2
                         obtain ⟨⟨hnp, hro⟩, hfz⟩ := hx2
-                        obtain ⟨id', base', hl', hΘ, hh⟩ := hg1.1.find_root hw hnp hfz
-                        rw [hl] at hl'
-                        cases hl'
-                        refine ⟨q, _, _, ht, hqv, .inr ⟨id, base, o, hh.lt, rfl, hsub, ?_⟩⟩
-                        rw [hΘ]
-                        exact (hh.mono fun _ _ _ e => by simp at e).mono_ro fun _ => hro
+                        refine ⟨q, _, _, ht, hqv, ?_⟩
+                        cases hp : isPtr w.ty
+                        · obtain ⟨id', base', hl', hΘ, hh⟩ := hg1.1.find_root hw hp hfz
+                          rw [hl] at hl'
+                          cases hl'
+                          rcases hfa with ⟨-, o, hsub, rfl, -⟩ | ⟨q2, U2, hpt, -⟩
+                          · refine .inr ⟨id, base, o, hh.lt, rfl, hsub, ?_⟩
+                            rw [hΘ]
+                            exact (hh.mono fun _ _ _ e => by simp at e).mono_ro fun _ => hro
+                          · rw [hΘ] at hpt
+                            rw [hpt] at hp
+                            cases hp
+                        · -- an out-parameter of the caller, passed on
+                          have hout : w.out = true := by
+                            rcases hnp with h | h
+                            · rw [hp] at h
+                              cases h
+                            · exact h
+                          obtain ⟨q2, U2, hl2⟩ := Var.isPtr_ty hp
+                          obtain ⟨id', ⟨prv, pb⟩, h1, h2, -⟩ := hg1.1.find hw
+                          have hpv : prv = .alloc id' := h2.prov
+                          subst hpv
+                          rw [hl] at h1
+                          cases h1
+                          obtain ⟨⟨hΘ, -⟩, hx⟩ := (Slot.ptr_iffx hl2).1 h2
+                          obtain ⟨-, -, hq⟩ := hx.2.2 q2 U2 hout hl2
+                          have hΘ' : Θ id = .pointer q2 U2 := by rw [hΘ]; simp [Var.ty, hl2]
+                          rcases hfa with ⟨hnp2, -⟩ | ⟨q3, U3, hpt, hfa⟩
+                          · rw [hΘ'] at hnp2
+                            cases hnp2
+                          rw [hΘ'] at hpt
+                          cases hpt
+                          rcases hfa with ⟨-, rfl⟩ | ⟨idt, b, o, hop, hsub, rfl, -⟩
+                          · exact .inl rfl
+                          rcases hq with h0 | ⟨idt', base', o0, -, he, hsub', hh⟩
+                          · rw [h0] at hop
+                            cases hop
+                          rw [hop] at he
+                          cases he
+                          refine .inr ⟨idt, base', o0 + o, hh.lt, by rw [Nat.add_assoc],
+                            hsub'.trans hsub, ?_⟩
+                          exact hh.mono fun _ _ _ e => by simp at e
                       · cases hx2
                   · rename_i hx
                     rcases hargs _ (hmem e he) with ha | ⟨hx', -⟩
@@ -1920,43 +1972,35 @@ theorem sound_rv (hdev : DevOK ctx dev) (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hpt
                   · obtain ⟨a, ha, hx, hfa⟩ := hcov f hf
                     obtain ⟨e, he, rfl⟩ := hmem' a ha
                     dsimp only at hx hfa
-                    obtain ⟨q', qv, id, base, o, ht', hqv, hl, hsub, rfl, hoff⟩ := hfa
+                    obtain ⟨q', qv, id, base, ht', hqv, hl, hfa⟩ := hfa
                     obtain ⟨q, U, qv', ht, hqv', hdone⟩ := hpost e he (by rw [hname]; exact hx)
                     rw [ht] at ht'
                     cases ht'
                     rw [hqv] at hqv'
                     cases hqv'
-                    rcases hdone with h0 | ⟨idt, base', o', -, he2, -, hh'⟩
-                    · exact absurd (congrArg Pointer.prov h0) (by simp [Pointer.null])
-                    · have e1 := congrArg Pointer.prov he2
+                    refine ⟨id, base, hl, ?_⟩
+                    rcases hfa with ⟨hnp, o, hsub, rfl, hoff⟩ | ⟨q2, U2, hpt, hfa⟩
+                    · rcases hdone with h0 | ⟨idt, base', o', -, he2, -, hh'⟩
+                      · exact absurd (congrArg Pointer.prov h0) (by simp [Pointer.null])
+                      · have e1 := congrArg Pointer.prov he2
+                        have e2 := congrArg Pointer.addr he2
+                        simp only [Provenance.alloc.injEq] at e1 e2
+                        subst e1
+                        exact .inl ⟨hnp, o, base', o', hsub, hoff, e2, hh'⟩
+                    · refine .inr ⟨by rw [hpt]; rfl, ?_⟩
+                      rcases hfa with ⟨h0, -⟩ | ⟨idt, b, o, hop, -, rfl, hoff⟩
+                      · exact .inl h0
+                      rcases hdone with h0 | ⟨idt', base', o', -, he2, -, hh'⟩
+                      · exact absurd (congrArg Pointer.prov h0) (by simp [Pointer.null])
+                      have e1 := congrArg Pointer.prov he2
                       have e2 := congrArg Pointer.addr he2
                       simp only [Provenance.alloc.injEq] at e1 e2
                       subst e1
-                      have hx2 := List.all_eq_true.1 hfok f hf
-                      split at hx2
-                      · rename_i w hw
-                        simp only [Bool.and_eq_true, Bool.not_eq_true'] at hx2
-                        obtain ⟨⟨hnp, -⟩, hfz⟩ := hx2
-                        obtain ⟨id2, base2, hl2, -, hh2⟩ := hv2.find_root hw hnp hfz
-                        rw [hl] at hl2
-                        cases hl2
-                        have hb : base' = base := by
-                          obtain ⟨a1, -, -, ha1, hp1, -⟩ := hh'
-                          obtain ⟨a2, -, -, ha2, hp2, -⟩ := hh2
-                          rw [ha1] at ha2
-                          cases ha2
-                          have := congrArg Pointer.addr hp1
-                          have := congrArg Pointer.addr hp2
-                          simp_all
-                        subst hb
-                        have ho : o' = o := by omega
-                        subst ho
-                        exact ⟨_, _, _, hl, hsub, hoff, hh'⟩
-                      · cases hx2
+                      exact .inr ⟨idt, base', o, o', by rw [hop], by rw [hop]; exact e2, hoff, hh'⟩
                   · have hx2 := List.all_eq_true.1 hfok f hf
                     split at hx2
                     · rename_i w hw
-                      simp only [Bool.and_eq_true, Bool.not_eq_true'] at hx2
+                      simp only [Bool.and_eq_true, Bool.not_eq_true', Bool.or_eq_true] at hx2
                       exact ⟨w, hw, hx2.1.1, hx2.2⟩
                     · cases hx2
                 exact ⟨hv, hg1.frame hf2' hv3, hf1.trans hf2'⟩
@@ -2103,7 +2147,7 @@ theorem sound_args (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
             split at hr
             · -- the address of an object the call fills (an out-parameter)
               rename_i ho
-              obtain ⟨ho, -, -⟩ := ho
+              obtain ⟨ho, -, hnd⟩ := ho
               cases fuel with
               | zero => exact OkM.fuel
               | succ F =>
@@ -2121,8 +2165,8 @@ theorem sound_args (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
                       refine OkM.bind (evalLv_var hl F m) ?_
                       rintro _ _ ⟨rfl, rfl⟩
                       refine OkM.pure ⟨.inr ⟨ho, (x, some 0, U), rfl, ?_⟩, hg, Frame.refl _ _ _⟩
-                      exact ⟨q, _, id, base, 0, rfl, rfl, hl, by rw [hΘ, hty]; exact Sub.root, rfl,
-                        fun c hc => by cases hc; rfl⟩
+                      exact ⟨q, _, id, base, rfl, rfl, hl, .inl ⟨by rw [hΘ]; exact hnp', 0,
+                        by rw [hΘ, hty]; exact Sub.root, rfl, fun c hc => by cases hc; rfl⟩⟩
                     · cases hr
                   · cases hr
                 · obtain ⟨⟨pl, Γl⟩, hrl, hr⟩ := exc_bind hr
@@ -2133,21 +2177,45 @@ theorem sound_args (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
                     split at hr
                     · rename_i hcond
                       cases hr
-                      obtain ⟨hnp, hsub, hobj⟩ := hcond
+                      obtain ⟨hnp', hsub, hobj⟩ := hcond
                       refine OkM.bind (sound_lv hpos hptr F (fun f hf => ihs f (by omega)) _ _ _ _
                         _ _ hg hrl) ?_
                       rintro p m1 ⟨hg1, hf1, q0, o', w', hw', -, hroot, hs, rfl, hoff⟩
                       rw [hw] at hw'
                       cases hw'
                       rw [hsub] at hs
-                      have hfz : w.frozen = false :=
-                        Var.not_frozen_agg ((Var.obj_np (Var.not_isPtr_ty hnp)).symm.trans hobj)
-                      obtain ⟨id, base, hl, hΘ, hh⟩ := hg1.1.find_root hw hnp hfz
-                      rw [Var.ty_of_obj hnp hobj] at hh hΘ
-                      cases hroot.obj hl (by rw [hΘ]; exact hh.ok)
                       refine OkM.pure ⟨.inr ⟨ho, (pl.root, pl.off, U), rfl, ?_⟩, hg1, hf1⟩
-                      exact ⟨q, _, id, base, o', rfl, rfl, hl, by rw [hΘ]; exact hs, rfl, hoff⟩
-                    · cases hr
+                      cases hnp : isPtr w.ty
+                      · have hfz : w.frozen = false :=
+                          Var.not_frozen_agg ((Var.obj_np (Var.not_isPtr_ty hnp)).symm.trans hobj)
+                        obtain ⟨id, base, hl, hΘ, hh⟩ := hg1.1.find_root hw hnp hfz
+                        have hnpΘ : isPtr (Θ id) = false := by rw [hΘ]; exact hnp
+                        rw [Var.ty_of_obj hnp hobj] at hh hΘ
+                        cases hroot.obj hl (by rw [hΘ]; exact hh.ok)
+                        exact ⟨q, _, id, base, rfl, rfl, hl, .inl ⟨hnpΘ, o', by rw [hΘ]; exact hs,
+                          rfl, hoff⟩⟩
+                      · -- the object an out-parameter of the caller points to
+                        have hout : w.out = true := hnp'.resolve_left (by rw [hnp]; decide)
+                        obtain ⟨q', U', hl⟩ := Var.isPtr_ty hnp
+                        obtain ⟨id, ⟨prv, pb⟩, h1, h2, -⟩ := hg1.1.find hw
+                        have hpv : prv = .alloc id := h2.prov
+                        subst hpv
+                        obtain ⟨-, rfl⟩ := Var.obj_ptr' hl hobj
+                        obtain ⟨hop, idt, base, o0, rfl, -, -, -⟩ :=
+                          Vars.root_out hptr h1 h2 hl hout hroot
+                        obtain ⟨⟨hΘ, -⟩, -⟩ := (Slot.ptr_iffx hl).1 h2
+                        exact ⟨q, _, id, pb, rfl, rfl, h1, .inr ⟨q', pl.ty,
+                          by rw [hΘ]; simp [Var.ty, hl], .inr ⟨idt, base + o0, o', hop, hs, rfl,
+                            hoff⟩⟩⟩
+                    · split at hr
+                      · -- a subobject of what another pointer points to: as `chkPtr`
+                        -- checks it
+                        subst hnd
+                        refine hin ((inAddr_eq _ _ _ _ _ _ _ _ _ _ _).symm.trans ?_)
+                        simp only [Bound.one, ↓reduceIte]
+                        rw [hrl]
+                        exact hr
+                      · cases hr
                   · cases hr
             · -- the address of an object for a parameter that is not an
               -- out-parameter: as `chkPtr` checks it
@@ -2169,6 +2237,46 @@ theorem sound_args (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
                 rintro v m1 ⟨⟨qv, rfl, hok, hal⟩, hg1, hf1⟩
                 exact OkM.act (OkA.of_eq (castVal_ptr m1 hal)
                   ⟨.inl ⟨⟨qv, rfl, hok⟩, rfl⟩, hg1, hf1⟩)
+            · cases hr
+          | load t e' =>
+            dsimp only at hr
+            unfold argLoad at hr
+            split at hr
+            · rename_i qx Ux x
+              split at hr
+              · -- an out-parameter of the caller, passed on: the call fills
+                -- what it points to
+                rename_i hcond
+                cases hr
+                obtain ⟨ho, -, -, hop⟩ := hcond
+                unfold Scope.outPtr at hop
+                split at hop
+                · rename_i w hw
+                  split at hop
+                  · rename_i q' U' hl
+                    simp only [Bool.and_eq_true, decide_eq_true_eq] at hop
+                    obtain ⟨hout, rfl⟩ := hop
+                    obtain ⟨id, ⟨prv, pb⟩, h1, h2, -⟩ := hg.1.find hw
+                    have hpv : prv = .alloc id := h2.prov
+                    subst hpv
+                    obtain ⟨⟨hΘ, hcell, -⟩, hx⟩ := (Slot.ptr_iffx hl).1 h2
+                    obtain ⟨-, hP, hq⟩ := hx.2.2 q' U' hout hl
+                    cases fuel with
+                    | zero => exact OkM.fuel
+                    | succ F =>
+                      refine OkM.bind (evalLv_var h1 F m) ?_
+                      rintro _ _ ⟨rfl, rfl⟩
+                      refine OkM.act (OkA.of_eq (loadVal_ptr hptr qx Ux hcell hP)
+                        ⟨.inr ⟨ho, (x, some 0, U'), rfl, ?_⟩, hg, Frame.refl _ _ _⟩)
+                      refine ⟨q, _, id, pb, rfl, rfl, h1, .inr ⟨q', U',
+                        by rw [hΘ]; simp [Var.ty, hl], ?_⟩⟩
+                      rcases hq with h0 | ⟨idt, base, o0, -, he, -, -⟩
+                      · exact .inl ⟨h0, h0⟩
+                      · exact .inr ⟨idt, base + o0, 0, he, Sub.root, he,
+                          fun c hc => by cases hc; rfl⟩
+                  · cases hop
+                · cases hop
+              · exact hin ((argLoad_eq _ _ _ _ _ _ _ _ _ _ _ _ _).symm.trans hr)
             · cases hr
           | _ =>
             (try dsimp only at hr)

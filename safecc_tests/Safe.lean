@@ -319,8 +319,18 @@ def frozen (src : String) : String :=
 #guard out "static void get(int *p, int c) { if (c) { return; } *p = 2; } int main(void) { int x; get(&x, 1); return x; }" "the address of an object that may be unassigned"
 #guard out "static void get(int *p) { if (p) *p = 5; } int main(void) { int x; get(&x); return x; }" "only an out-parameter"
 #guard out "static void cp(int *d, const int *s) { *d = *s; } int main(void) { int x; cp(&x, &x); return x; }" "the address of an object that may be unassigned"
--- an out-parameter is not passed on
-#guard out "static void get(int *p) { *p = 5; } static void two(int *p) { get(p); } int main(void) { int x; two(&x); return x; }" "the address of an object that may be unassigned"
+-- an out-parameter passed on (`argLoad`, `outPlace`): the call fills what
+-- it points to, or the part of it whose address is passed
+#guard prof "static void get(int *p) { *p = 5; } static void two(int *p) { get(p); } int main(void) { int x; two(&x); return x; }" = "in"
+#guard prof "static void get(int *p) { *p = 5; } static void two(int *p) { get(p); *p += 1; } int main(void) { int x; two(&x); return x; }" = "in"
+#guard prof "struct s { int a; int b; }; static void get(int *p) { *p = 5; } static void two(struct s *p) { get(&p->a); get(&p->b); } int main(void) { struct s x; two(&x); return x.a + x.b; }" = "in"
+#guard prof "static void get(int *p, int n) { if (n > 0) { get(p, n - 1); } else { *p = 1; } } int main(void) { int x; get(&x, 3); return x; }" = "in"
+#guard prof "static void get(int *p) { *p = 5; } static void two(int *p, int *q) { get(p); get(q); } int main(void) { int x; int y; two(&x, &y); return x + y; }" = "in"
+-- a pointer that is not an out-parameter, as for any other parameter
+#guard prof "struct s { int a; int b; }; static void get(int *p) { *p = 5; } static int two(struct s *p) { get(&p->a); return p->b; } int main(void) { struct s x = {1, 2}; return two(&x); }" = "in"
+-- what an out-parameter passed on fills is all that is assigned
+#guard out "struct s { int a; int b; }; static void get(int *p) { *p = 5; } static void two(struct s *p) { get(&p->a); } int main(void) { struct s x; two(&x); return x.a; }" "the address of an object that may be unassigned"
+#guard out "static void get(int *p) { *p = 5; } static void two(int *p) { *p += 1; get(p); } int main(void) { int x; two(&x); return x; }" "the address of an object that may be unassigned"
 -- a const object is not assigned through a pointer (C17 6.7.3p6): a
 -- conversion of an argument does not take const away (C17 6.3.2.3p2)
 #guard out "static const int c = 1; static void set(int *p, int v) { *p = v; } int main(void) { set((int *)&c, 2); return c; }" "the conversion takes const away"
