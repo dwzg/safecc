@@ -58,11 +58,14 @@ as values.
 * **Pointers assigned.** A pointer of the function that is not declared
   with `__counted_by` is assigned (§6.5.16.1p1) a null pointer constant
   or the value of a pointer the function holds, to an object of the
-  type, maybe converted to add a `const` (`ptrSrc`); by an expression
-  statement (§6.8.3), and not inside another expression, so no
-  expression changes what a pointer points to. A pointer is not
-  converted or moved otherwise. So a pointer of the function points to
-  an object made before the function was called, or is a null pointer:
+  type, maybe converted to add a `const` (`ptrSrc`); or the address of an
+  object of static storage duration (§6.2.4p3) that is assigned, or of a
+  part of one, or of a part of what a pointer of the function points to
+  (§6.5.3.2p3, §6.3.2.1p3, `chkAddr`); by an expression statement
+  (§6.8.3), and not inside another expression, so no expression changes
+  what a pointer points to. A pointer is not converted or moved
+  otherwise. So a pointer of the function points to an object made
+  before the function was called, or is a null pointer:
   it never outlives what it points to (§6.2.4p2) and never leaves it
   (§6.5.6p8). A pointer is read where it has been assigned on every path
   (§6.3.2.1p2, `Var.obj`), like an integer object.
@@ -1518,6 +1521,83 @@ def chkLv (Γ : Scope) : Expr → Except String (Place × Scope)
 
 end
 
+/-- Whether an object of static storage duration (§6.2.4p3) is named `x`
+in the scope `Γ`: no object of the function hides it (§6.2.1p4). Its
+lifetime is the whole execution, so a pointer to it never dangles. -/
+def Scope.isStatic (Γ : Scope) (x : Ident) : Bool :=
+  (Scope.find (Γ.take (Γ.length - G.length)) x).isNone
+
+/-- Whether an object of pointer type of the function may hold the address
+of the subobject an lvalue designates (`Place`, `chkLv`), as a pointer to
+`U` qualified `q`, in the scope `Δ` after the lvalue (§6.5.16.1p1): the
+subobject, or its first element where it is an array converted to a
+pointer (`dc`, §6.3.2.1p3), has the type `U`; and the object it is part of
+is one that a pointer of the function may point to whatever the function
+does later. That is an object a pointer the function holds points to, or
+an object of static storage duration (`Scope.isStatic`) that is assigned,
+all of it (§6.3.2.1p2). It may be assigned by the program unless `q` is
+`const` (§6.7.3p6). -/
+def addrOk (Δ : Scope) (q : Quals) (U : CType) (dc : Bool) (r : Place) : Bool :=
+  match Δ.find r.root with
+  | some w =>
+    decide (w.obj = some r.ty) &&
+    (if dc then
+      (match r.sub with
+        | .array te n => decide (te = U ∧ 0 < n)
+        | _ => false)
+     else decide (r.sub = U)) &&
+    (q.const || !w.ro) &&
+    (if isPtr w.ty then !w.out else w.init && Scope.isStatic G Δ r.root)
+  | none => false
+
+/-- Check `e` as the address an object of pointer type to `U` qualified
+`q` of the function is assigned (§6.5.16.1p1), where it is not a pointer
+the function holds (`ptrSrc`): the scope after its evaluation. It is the
+address of an object of static storage duration (§6.5.3.2p3) or of a
+subobject of one, or of one a pointer the function holds points to, or
+such an array converted to a pointer to its first element (§6.3.2.1p3),
+maybe converted to add a `const` (§6.3.2.3p2) and take none away
+(`addrOk`). A string literal is an array of static storage duration
+(§6.4.5p6). -/
+def chkAddr (Γ : Scope) (q : Quals) (U : CType) : Expr → Except String Scope
+  | .addrOf (.var x) =>
+    match Γ.find x with
+    | some w =>
+      if w.ty = U ∧ isPtr U = false ∧ w.frozen = false ∧ w.init = true ∧
+          (q.const = true ∨ w.ro = false) ∧ Scope.isStatic G Γ x = true then .ok Γ
+      else .error s!"the address of {x} is assigned to a pointer, and {x} is not an object of \
+        static storage duration that has been assigned, or it is of another type, or the \
+        conversion takes const away (C17 6.2.4p2, 6.5.16.1p1)"
+    | none => .error s!"{x} is not an object"
+  | .addrOf lv => do
+    let r ← chkLv dm tenv funs G dev outs Γ lv
+    if addrOk G r.2 q U false r.1 then .ok r.2
+    else .error s!"the address of a part of {r.1.root} is assigned to a pointer, and {r.1.root} \
+      is not an object of static storage duration that has been assigned or one a pointer \
+      points to, or the part is of another type, or the conversion takes const away \
+      (C17 6.2.4p2, 6.5.16.1p1)"
+  | .decay lv => do
+    let r ← chkLv dm tenv funs G dev outs Γ lv
+    if addrOk G r.2 q U true r.1 then .ok r.2
+    else .error s!"an array of {r.1.root} is assigned to a pointer, and {r.1.root} is not an \
+      object of static storage duration that has been assigned or one a pointer points to, or \
+      the array is empty or of another type, or the conversion takes const away \
+      (C17 6.2.4p2, 6.3.2.1p3, 6.5.16.1p1)"
+  | .cast src dst e =>
+    if dst = .pointer q U ∧ constKept src q = true then chkAddr Γ q U e
+    else .error "a conversion of a pointer that takes const away or changes the type it points \
+      to (C17 6.5.16.1p1)"
+  | _ => .error "a pointer that is not in the profile is assigned: one that does not point to \
+      an object the function holds a pointer to, or to an object of static storage duration \
+      (C17 6.5.16.1p1)"
+
+/-- Check `e` as the pointer an object of pointer type to `U` qualified
+`q` of the function is assigned (§6.5.16.1p1): one the function holds or
+a null pointer (`ptrSrc`), or an address `chkAddr` takes. The scope after
+its evaluation. -/
+def chkPtrSet (Γ : Scope) (q : Quals) (U : CType) (e : Expr) : Except String Scope :=
+  if ptrSrc Γ q U e = true then .ok Γ else chkAddr dm tenv funs G dev outs Γ q U e
+
 /-- Check the controlling expression of a loop, if it has one: the scope
 after its evaluation (§6.8.5p2). -/
 def chkCond (Γ : Scope) : Option Expr → Except String Scope
@@ -1626,19 +1706,22 @@ def chkStmt (ret : Ty) (P : List (Ident × Scope)) (Γ : Scope) : Stmt → Excep
   -- changes what a pointer of the function points to (`FrameS`)
   | .expr e =>
     match ptrSet e with
-    | some (x, q, U, rhs) =>
-      match Scope.find (Γ.take (Γ.length - G.length)) x with
-      | some w =>
-        if w.agg = some (.pointer q U) ∧ w.ro = q.const ∧ w.cnt = none ∧ w.out = false ∧
-            ptrSrc Γ q U rhs = true then
-          .ok { norm := some (Γ.assign x) }
+    | some (x, q, U, rhs) => do
+      -- the address of an object of static storage duration, or into what
+      -- a pointer the function holds points to (`chkAddr`)
+      let Δ ← chkPtrSet dm tenv funs G dev outs Γ q U rhs
+      match Scope.find (Γ.take (Γ.length - G.length)) x,
+          Scope.find (Δ.take (Δ.length - G.length)) x with
+      | some _, some w =>
+        if w.agg = some (.pointer q U) ∧ w.ro = q.const ∧ w.cnt = none ∧ w.out = false then
+          .ok { norm := some (Δ.assign x) }
         else .error (if w.out = true then s!"{x} is an out-parameter and is assigned"
           else if w.cnt = none then
           s!"{x} is assigned a pointer that is not in the profile: one that does not point to an \
             object the function holds a pointer to, or to an object of another type, or that \
             takes const away (C17 6.5.16.1p1)"
           else s!"{x} is declared with __counted_by and is assigned")
-      | none => .error s!"{x} is not an object of pointer type of the function"
+      | _, _ => .error s!"{x} is not an object of pointer type of the function"
     | none => do
       let r ← chkRv dm tenv funs G dev outs Γ e
       .ok { norm := some r.2 }

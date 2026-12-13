@@ -154,7 +154,8 @@ def outBody (b frag : String) (pre : String := "") : Bool := out (ElabTests.main
 -- on RV32 an index of 64 bits is checked in 64 bits, a pair of words,
 -- which the check of the profile does not take for a checked index
 #guard out "int a[3]; int main(void) { long long i = 1; return a[i]; }" "an index of a that is not checked" Target.rv32
-#guard out "int a[3]; int main(void) { int *p = a; return 0; }" "not in the profile"
+-- an array of static storage duration converted to a pointer (C17 6.2.4p3)
+#guard prof "int a[3]; int main(void) { int *p = a; return 0; }" = "in"
 #guard prof "int a[3]; int main(void) { return (int)sizeof a + a[0]; }" = "in"
 #guard prof "int m[2][2]; int main(void) { return m[1][1]; }" = "in"
 -- an integer object that hides an array (C17 6.2.1p4)
@@ -353,16 +354,32 @@ def frozen (src : String) : String :=
 #guard prof "static int f(const int *p, int *q, int c) { const int *r = 0; if (c) r = p; else r = q; return *r; } int main(void) { int x = 1; return f(&x, &x, 1); }" Target.rv32 = "in"
 #guard prof "struct s { int a; }; static void f(struct s *p, struct s *q) { struct s *t; t = p; t->a = 2; t = q; t->a = 3; } int main(void) { struct s x = {1}, y = {1}; f(&x, &y); return x.a + y.a; }" = "in"
 #guard prof "static int f(const int *p) { int s = 0; for (int i = 0; i < 2; i++) { const int *q; q = p; s += *q; } return s; } int main(void) { int x = 1; return f(&x); }" = "in"
-#guard out "int main(void) { int x = 1; int *p = &x; return *p; }" "is assigned a pointer that is not in the profile"
+#guard out "int main(void) { int x = 1; int *p = &x; return *p; }" "x is not an object of static storage duration"
 #guard out "static int f(const int *q) { const int *p; return *p; } int main(void) { int x = 1; return f(&x); }" "p is not a pointer to an object of the profile"
 #guard out "static int f(int c, const int *q) { const int *p; if (c) p = q; return *p; } int main(void) { int x = 1; return f(1, &x); }" "p is not a pointer to an object of the profile"
 -- an assignment to a pointer inside an expression is not in the profile
 #guard out "static int f(const int *q) { const int *p; if ((p = q) != 0) return *p; return 0; } int main(void) { int x = 1; return f(&x); }" "a comparison of pointers other than"
 #guard out "static int f(const int *q) { const int *p; int r = (p = q, 1); return r + *p; } int main(void) { int x = 1; return f(&x); }" "only integer objects and structures are assigned"
-#guard out "static void f(const int *q) { int *p = (int *)q; *p = 4; } int main(void) { int x = 1; f(&x); return x; }" "is assigned a pointer that is not in the profile"
+#guard out "static void f(const int *q) { int *p = (int *)q; *p = 4; } int main(void) { int x = 1; f(&x); return x; }" "takes const away"
 #guard out "static int f(int *__counted_by(n) p, int n, int *q) { p = q; return n; } int main(void) { int a[2] = {1, 2}; int x = 3; return f(a, 2, &x); }" "declared with __counted_by"
 #guard out "static int f(int *p, int *q) { const int *r = p; int *s = r; return *s; } int main(void) { int x = 1; return f(&x, &x); }" "discards qualifiers"
-#guard out "static int f(int *p) { long *q = (long *)p; return (int)*q; } int main(void) { int x = 1; return f(&x); }" "is assigned a pointer that is not in the profile"
+#guard out "static int f(int *p) { long *q = (long *)p; return (int)*q; } int main(void) { int x = 1; return f(&x); }" "a pointer that is not in the profile is assigned"
+-- the address of an object of static storage duration, which lives as
+-- long as the program (C17 6.2.4p3), or of a part of one, or of a part of
+-- what a pointer of the function points to (6.5.3.2p3)
+#guard prof "struct p { int x; int y; }; static struct p g = {1, 2}; static const int t[3] = {1, 2, 3}; int main(void) { const char *s = \"abc\"; struct p *q = &g; const int *r = t; const int *u = &g.y; return q->x + *s + *r + *u; }" = "in"
+#guard prof "static int g; int main(void) { int *p = &g; *p = 3; return g; }" Target.rv32 = "in"
+#guard prof "static const int k = 4; int main(void) { const int *p = &k; return *p; }" = "in"
+#guard prof "static int t[4]; int main(void) { int i = 2; int *p = &t[i]; *p = 5; return t[2]; }" = "in"
+#guard prof "struct s { int a; int b; }; static int f(struct s *p) { int *q = &p->b; *q = 7; return p->b; } int main(void) { struct s x = {1, 2}; return f(&x); }" = "in"
+-- an object of a block declared static has static storage duration too
+#guard prof "static int f(void) { static int s = 1; int *p = &s; return *p; } int main(void) { return f(); }" = "in"
+#guard prof "static int t[2][3]; static int f(void) { const int *r = t[1]; return *r; } int main(void) { t[1][0] = 4; return f(); }" = "in"
+-- not an object of the function, whose lifetime ends (6.2.4p2), not one
+-- that is hidden, and not const taken away
+#guard out "static int g; int main(void) { int g = 1; int *p = &g; return *p; }" "is not an object of static storage duration"
+#guard out "static const int k = 4; int main(void) { int *p = (int *)&k; return *p; }" "takes const away"
+#guard out "struct s { int a; int b; }; static int f(const struct s *p) { const int *q = &p->b; int *r = (int *)q; return *r; } int main(void) { struct s x = {1, 2}; return f(&x); }" "takes const away"
 -- not in the profile yet: pointers that are returned, pointers to pointers
 #guard out "static int *f(int *p) { return p; } int main(void) { int x = 1; return *f(&x); }" "the return type int * is not in the profile"
 -- pointers compared with each other for equality (C17 6.5.9p6), not by
@@ -465,10 +482,10 @@ def frozen (src : String) : String :=
 #guard outBody "struct s { int a; int *p; } v; v.a = 1; return v.a;" "object v of type struct s is not in the profile"
 #guard outBody "struct s { int a; int b[3]; } v = {1, {2, 3, 4}}; return (&v)->a;" "an lvalue that is not in the profile"
 #guard outBody "struct s { int a; int b[3]; } v = {1, {2, 3, 4}}; return *v.b;" "an lvalue that is not in the profile"
-#guard outBody "int a[2] = {1, 2}; int *p = a; return *p;" "is not in the profile"
+#guard outBody "int a[2] = {1, 2}; int *p = a; return *p;" "a is not an object of static storage duration"
 #guard prof "static int f(int a[2]) { return 0; } int main(void) { return f(0); }" = "in"
 #guard body "int a[300] = {0}; return a[299];" = "in"
-#guard outBody "int x = 1; int *p = &x; return *p;" "is not in the profile"
+#guard outBody "int x = 1; int *p = &x; return *p;" "x is not an object of static storage duration"
 #guard outBody "double d = 1.5; return (int)d;" "__safecc_fp_"
 #guard body "int x = 0; l: x++; if (x < 3) goto l; return x;" = "in"
 -- goto (stage 15): a label is checked from what every jump to it brings

@@ -2760,6 +2760,33 @@ theorem Vars.find_in {m : Mem} {tl : Env} : ∀ {Γ : Scope} {env : Env} {x : Id
       have := h2 id p hl hp
       simp only [ids, hh.prov]; exact List.mem_cons_of_mem _ this
 
+/-- A name that no object of the function in the scope has (the head of
+`Γ`, as long as `env`) is looked up past the objects of the function:
+among those of static storage duration (§6.2.1p4). -/
+theorem Vars.lookup_static {m : Mem} {tl : Env} : ∀ {Γ : Scope} {env : Env} {x : Ident},
+    Vars dm tenv Θ n m Γ (env ++ tl) → Scope.find (Γ.take env.length) x = none →
+    (env ++ tl).lookup x = tl.lookup x
+  | _, [], _, _, _ => rfl
+  | [], _ :: _, _, h, _ => h.elim
+  | w :: Γ, (y, p0) :: env, x, h, hf => by
+    obtain ⟨hy, -, ht⟩ := h
+    simp only [List.length_cons, List.take_succ_cons, Scope.find, List.find?_cons] at hf
+    cases hwx : (w.name == x) with
+    | true => rw [hwx] at hf; cases hf
+    | false =>
+      rw [hwx] at hf
+      have hxy : (x == y) = false := by
+        rw [← hy, beq_eq_false_iff_ne]
+        exact fun e => (beq_eq_false_iff_ne.1 hwx) e.symm
+      simp only [List.cons_append, List.lookup, hxy]
+      exact Vars.lookup_static ht hf
+
+/-- An object the scope says is assigned has each of its integer objects
+assigned. -/
+theorem Var.ini_of_init {v : Var} (h : v.init = true) (o : Nat) : v.ini o = true := by
+  unfold Var.ini
+  cases v.agg <;> simp [Var.has, h]
+
 /-! ### The counter of a loop the check follows -/
 
 /-- The typing with the allocation `id` typed `void`, the counter of a
@@ -3289,16 +3316,19 @@ structure Good (ctx : Ctx Stmt) (funs : List FunDef) (Θ : Typing) (n : Nat) (m 
   limit : m.limit ≤ 2 ^ (8 * ctx.dm.sizeofPointer)
   own : ∀ i ∈ ids env, n ≤ i
   bound : n ≤ m.allocs.length
+  /-- The objects of static storage duration were allocated before the
+  function was called (§6.2.4p3: their lifetime is the whole execution). -/
+  glob : ∀ i ∈ ids ctx.globals, i < n
 
 theorem Good.frame {m m' : Mem} {Γ Δ : Scope} {env : Env} (h : Good ctx funs Θ n m Γ env)
     (hf : Frame ctx.dm ctx.tenv Θ n m m')
     (hv : Vars ctx.dm ctx.tenv Θ n m' Δ (env ++ ctx.globals)) : Good ctx funs Θ n m' Δ env :=
-  ⟨hv, h.2.frame hf, by rw [hf.3]; exact h.3, h.own, Nat.le_trans h.bound hf.1⟩
+  ⟨hv, h.2.frame hf, by rw [hf.3]; exact h.3, h.own, Nat.le_trans h.bound hf.1, h.glob⟩
 
 theorem Good.frameS {m m' : Mem} {Γ Δ : Scope} {env : Env} (h : Good ctx funs Θ n m Γ env)
     (hf : FrameS ctx.dm ctx.tenv Θ n m m')
     (hv : Vars ctx.dm ctx.tenv Θ n m' Δ (env ++ ctx.globals)) : Good ctx funs Θ n m' Δ env :=
-  ⟨hv, h.2.frameS hf, by rw [hf.3]; exact h.3, h.own, Nat.le_trans h.bound hf.1⟩
+  ⟨hv, h.2.frameS hf, by rw [hf.3]; exact h.3, h.own, Nat.le_trans h.bound hf.1, h.glob⟩
 
 /-- The same memory with another trace of device accesses
 (§5.1.2.3p6). -/
@@ -3310,7 +3340,7 @@ theorem Good.events {m : Mem} {Γ : Scope} {env : Env}
 
 theorem Good.weaken {m : Mem} {Γ Δ : Scope} {env : Env} (h : Good ctx funs Θ n m Δ env)
     (hl : Le Γ Δ) : Good ctx funs Θ n m Γ env :=
-  ⟨h.1.weaken hl, h.2, h.3, h.own, h.bound⟩
+  ⟨h.1.weaken hl, h.2, h.3, h.own, h.bound, h.glob⟩
 
 end
 

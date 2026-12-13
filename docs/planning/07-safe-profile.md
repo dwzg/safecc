@@ -740,7 +740,8 @@ whatever the function assigns:
   `const` type (§6.3.2.3p2). A declaration with an initialiser is that
   assignment (§6.7.9p11). The address of an object of the function
   (`p = &x;`) is not in it: the check does not follow the lifetime of
-  `x` (§6.2.4p2) yet.
+  `x` (§6.2.4p2) yet. The address of an object of static storage
+  duration is (stage 23).
 - **Assigned before read.** A pointer of a block starts unassigned
   (§6.2.4p6) and is read where every path has assigned it, as an integer
   object is (`Var.obj`); where its declaration is reached again, as in
@@ -875,6 +876,42 @@ usual way to walk an array by recursion.
 
 The executable for the programs the compiler took before is the same:
 a constant added to a counted pointer was not in the profile.
+
+## Pointers to objects of static storage duration (stage 23)
+
+An object of static storage duration lives as long as the program
+(§6.2.4p3), so a pointer of a function may hold its address whatever the
+function does later: `struct point *o = &origin;`, `const int *t =
+table;`, `int *p = &counters[i];`, `const char *s = "abc";` (a string
+literal is such an array, §6.4.5p6), or `static int calls; int *c =
+&calls;` in a block. And it may hold the address of a part of what a
+pointer it holds points to, `const struct point *lo = &b->lo;`.
+
+- **The check** (`chkPtrSet`, `chkAddr`, `addrOk`). Where the right
+  operand of the assignment to a pointer of the function is not a
+  pointer the function holds (`ptrSrc`), it is `&x`, `&lv` or an array
+  `lv` converted to a pointer to its first element (§6.3.2.1p3), maybe
+  converted to add a `const`. The object `lv` starts from is one of
+  static storage duration that no object of the function hides
+  (`Scope.isStatic`, §6.2.1p4) and that is assigned, all of it; or it is
+  the object a pointer of the function points to. The subobject has the
+  type the pointer points to, and an array has an element. A `const`
+  object is pointed to only by a pointer to a `const` type (§6.7.3p6).
+  The address of an object of the function (`&x`, `x` a local) is still
+  not in it.
+- **The proof** (`sound_addr`). The objects of static storage duration
+  were allocated before any function was called (`Good.glob`, at the
+  entry of each call from the objects of the scope), and a name that no
+  object of the function has is looked up among them
+  (`Vars.lookup_static`, `Good.static_lt`). So the address is a pointer
+  to a subobject of an object allocated before the function's own, all of
+  it assigned (`Var.ini_of_init`): the invariant of a pointer of the
+  function (`Pointee`) holds of it as it does of a pointer the call gave.
+  The right operand may evaluate an index and so change the memory and
+  the scope: the pointer being assigned is found in the scope after it
+  (`FrameS.trans`).
+
+The executable is the same: the compiler took such programs before.
 
 ## The proof
 
@@ -1034,8 +1071,8 @@ UART, in the profile with the device).
 1. **More pointers.** Pointers to objects of the function itself and
    pointers that are returned, where the check can follow the lifetime
    of what they point to; pointers compared with the address of an
-   object; counted pointers moved by an index that is not a constant,
-   or held in objects of the function, and counted pointers that are
+   object; counted pointers moved by an index that is not a constant, or
+   held in objects of the function, and counted pointers that are
    members.
 2. **Bounds for recursion.** A function that calls itself with a
    measure that decreases has a bound too; the check would have to find

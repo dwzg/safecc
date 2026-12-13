@@ -952,6 +952,13 @@ as a test, and no code was taken from gcc or its libraries.
   `Bound.moved`) and its proof (`ParSt`, `ptrAddVal_upto`, the counted
   pointer one past its last element) are this project's own; no paper
   and no other compiler or verifier was consulted.
+  Stage 23 (pointers to objects of static storage duration) is from C17
+  §6.2.4p3 (the lifetime of such an object is the whole execution),
+  §6.2.1p4 (a name of a block hides one of the file), §6.4.5p6 (a string
+  literal is such an array), §6.3.2.1p3, §6.5.3.2p3 and §6.5.16.1p1. The
+  rule (`chkAddr`, `addrOk`, `Scope.isStatic`) and its proof
+  (`Good.glob`, `sound_addr`) are this project's own; no paper and no
+  other compiler or verifier was consulted.
 - **Added:** 2026-12-13.
 
 ## The Sail bridge (`bridge/`, `scripts/sail-model.sh`, `scripts/sail-generate.sh`)

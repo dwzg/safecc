@@ -93,7 +93,9 @@ repository has:
   objects of one size, and null pointers (compared with a null pointer,
   and checked where `*p` is applied), and pointers compared with each
   other by `==` and `!=`, and objects of pointer type of a function
-  assigned the pointers it holds, and out-parameters (a function that
+  assigned the pointers it holds, or the address of an object of static
+  storage duration (a string literal among them) or of a part of what a
+  pointer points to, and out-parameters (a function that
   assigns the whole object a parameter points to before it reads it, on
   every path, may be passed the address of an unassigned object, which
   the caller then reads, and may pass its own out-parameter on); without

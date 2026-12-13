@@ -1469,6 +1469,165 @@ theorem sound_ptr (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofP
       · cases hc2
     · cases hc
 
+/-- An object of static storage duration that the scope names
+(`Scope.isStatic`) was allocated before the function was called
+(`Good.glob`). -/
+theorem Good.static_lt (hG : G.length = ctx.globals.length) {m : Mem} {Γ : Scope} {env : Env}
+    (hg : Good ctx funs Θ N m Γ env) {x : Ident} (hs : Scope.isStatic G Γ x = true)
+    {id : AllocId} {base : Nat} (hl : (env ++ ctx.globals).lookup x = some ⟨.alloc id, base⟩) :
+    id < N := by
+  have hel : Γ.length - G.length = env.length := by
+    have := hg.1.length
+    rw [List.length_append] at this
+    omega
+  have hn : Scope.find (Γ.take env.length) x = none := by
+    simpa [Scope.isStatic, hel] using hs
+  rw [hg.1.lookup_static hn] at hl
+  exact hg.glob id (mem_ids_of_lookup hl)
+
+/-- The address an object of pointer type of the function is assigned
+where it is not a pointer the function holds (`chkAddr`): a pointer to an
+object of the type `U` allocated before the function was called, all of
+it assigned, and writable unless `q` is `const`. An object of static
+storage duration lives as long as the execution (§6.2.4p3), and the
+objects a pointer of the function points to were allocated before it was
+called (`Pointee`). -/
+theorem sound_addr (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPointer)
+    (hG : G.length = ctx.globals.length) (fuel : Nat)
+    (ihs : ∀ f, f ≤ fuel → SoundAll ctx funs G dev outs f) (e : Expr) (env : Env) (m : Mem)
+    (Γ : Scope) (q : Quals) (U : CType) (Δ : Scope)
+    (hg : Good ctx funs Θ N m Γ env)
+    (hc : chkAddr ctx.dm ctx.tenv funs G dev outs Γ q U e = .ok Δ) :
+    OkM (evalRv ctx env fuel e m) (fun v m1 => ∃ qv, v = .ptr qv ∧
+      Pointee ctx.dm ctx.tenv Θ N m1 U q.const qv ∧
+      Good ctx funs Θ N m1 Δ env ∧ Frame ctx.dm ctx.tenv Θ N m m1) := by
+  cases fuel with
+  | zero => exact OkM.fuel
+  | succ F =>
+    unfold chkAddr at hc
+    split at hc
+    · -- the address of an object of static storage duration (§6.5.3.2p3)
+      rename_i x
+      split at hc
+      · rename_i w hw
+        split at hc
+        · rename_i hcond
+          cases hc
+          obtain ⟨hty, hnp, hfz, hinit, hconst, hst⟩ := hcond
+          have hnp' : isPtr w.ty = false := by rw [hty]; exact hnp
+          obtain ⟨id, base, hl, hΘ, hh⟩ := hg.1.find_root hw hnp' hfz
+          rw [hty] at hh hΘ
+          have hlt := hg.static_lt hG hst hl
+          refine OkM.bind (evalLv_var hl F m) ?_
+          rintro _ _ ⟨rfl, rfl⟩
+          refine OkM.pure ⟨_, rfl, ⟨id, base, 0, hlt, rfl, by rw [hΘ]; exact Sub.root, ?_⟩,
+            hg, Frame.refl _ _ _⟩
+          rw [hΘ]
+          exact (hh.mono fun o _ _ _ => Var.ini_of_init hinit o).mono_ro fun e =>
+            hconst.resolve_left (by rw [e]; exact Bool.false_ne_true)
+        · cases hc
+      · cases hc
+    · -- the address of a subobject (§6.5.3.2p3)
+      rename_i lv hnv
+      obtain ⟨⟨pl, Γl⟩, hrl, hc⟩ := exc_bind hc
+      dsimp only at hc
+      split at hc
+      · rename_i hok
+        cases hc
+        refine OkM.bind (sound_lv hpos hptr F (fun f hf => ihs f (by omega)) _ _ _ _ _ _
+          hg hrl) ?_
+        rintro p m1 ⟨hg1, hf1, q0, o, w', hw', -, hroot, hs, rfl, -⟩
+        unfold addrOk at hok
+        rw [hw'] at hok
+        simp only [Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true, decide_eq_true_eq,
+          Bool.or_eq_true, Bool.not_eq_true'] at hok
+        obtain ⟨⟨⟨hobj, hsub⟩, hconst⟩, hrest⟩ := hok
+        rw [hsub] at hs
+        refine OkM.pure ⟨_, rfl, ?_, hg1, hf1⟩
+        split at hrest
+        · rename_i hp
+          have hout : w'.out = false := by simpa using hrest
+          exact ((hg1.1.root_pointee hptr hw' hp hobj hout hroot).sub hs).mono_ro fun e =>
+            hconst.resolve_left (by rw [e]; exact Bool.false_ne_true)
+        · rename_i hp
+          have hnp : isPtr w'.ty = false := by simpa using hp
+          simp only [Bool.and_eq_true] at hrest
+          obtain ⟨hinit, hst⟩ := hrest
+          have hfz : w'.frozen = false :=
+            Var.not_frozen_agg ((Var.obj_np (Var.not_isPtr_ty hnp)).symm.trans hobj)
+          obtain ⟨id, base, hl, hΘ, hh⟩ := hg1.1.find_root hw' hnp hfz
+          rw [Var.ty_of_obj hnp hobj] at hh hΘ
+          cases hroot.obj hl (by rw [hΘ]; exact hh.ok)
+          refine ⟨id, base, o, hg1.static_lt hG hst hl, rfl, by rw [hΘ]; exact hs, ?_⟩
+          rw [hΘ]
+          exact (hh.mono fun o _ _ _ => Var.ini_of_init hinit o).mono_ro fun e =>
+            hconst.resolve_left (by rw [e]; exact Bool.false_ne_true)
+      · cases hc
+    · -- an array, for its first element (§6.3.2.1p3)
+      rename_i lv
+      obtain ⟨⟨pl, Γl⟩, hrl, hc⟩ := exc_bind hc
+      dsimp only at hc
+      split at hc
+      · rename_i hok
+        cases hc
+        refine OkM.bind (sound_lv hpos hptr F (fun f hf => ihs f (by omega)) _ _ _ _ _ _
+          hg hrl) ?_
+        rintro p m1 ⟨hg1, hf1, q0, o, w', hw', -, hroot, hs, rfl, -⟩
+        unfold addrOk at hok
+        rw [hw'] at hok
+        simp only [↓reduceIte, Bool.and_eq_true, decide_eq_true_eq,
+          Bool.or_eq_true, Bool.not_eq_true'] at hok
+        obtain ⟨⟨⟨hobj, hsub⟩, hconst⟩, hrest⟩ := hok
+        obtain ⟨te, n, hsa, rfl, hn⟩ : ∃ te n, pl.sub = .array te n ∧ te = U ∧ 0 < n := by
+          revert hsub
+          cases pl.sub with
+          | array te n =>
+            intro h
+            simp only [decide_eq_true_eq] at h
+            exact ⟨te, n, rfl, h⟩
+          | _ => simp
+        · rw [hsa] at hs
+          refine OkM.pure ⟨_, rfl, ?_, hg1, hf1⟩
+          split at hrest
+          · rename_i hp
+            have hout : w'.out = false := by simpa using hrest
+            have hPt := hg1.1.root_pointee hptr hw' hp hobj hout hroot
+            obtain ⟨s, al, hsz⟩ := (hPt.sub hs).wf.elem_size
+            have hs0 := Sub.elem hs hsz hn
+            simp only [Nat.zero_mul, Nat.add_zero] at hs0
+            exact (hPt.sub hs0).mono_ro fun e =>
+              hconst.resolve_left (by rw [e]; exact Bool.false_ne_true)
+          · rename_i hp
+            have hnp : isPtr w'.ty = false := by simpa using hp
+            simp only [Bool.and_eq_true] at hrest
+            obtain ⟨hinit, hst⟩ := hrest
+            have hfz : w'.frozen = false :=
+              Var.not_frozen_agg ((Var.obj_np (Var.not_isPtr_ty hnp)).symm.trans hobj)
+            obtain ⟨id, base, hl, hΘ, hh⟩ := hg1.1.find_root hw' hnp hfz
+            rw [Var.ty_of_obj hnp hobj] at hh hΘ
+            cases hroot.obj hl (by rw [hΘ]; exact hh.ok)
+            obtain ⟨s, al, hsz⟩ := (holdsG_sub_wf hh hs).elem_size
+            have hs0 := Sub.elem hs hsz hn
+            simp only [Nat.zero_mul, Nat.add_zero] at hs0
+            refine ⟨id, base, o, hg1.static_lt hG hst hl, rfl, by rw [hΘ]; exact hs0, ?_⟩
+            rw [hΘ]
+            exact (hh.mono fun o _ _ _ => Var.ini_of_init hinit o).mono_ro fun e =>
+              hconst.resolve_left (by rw [e]; exact Bool.false_ne_true)
+      · cases hc
+    · -- a conversion that adds a `const` (§6.3.2.3p2)
+      rename_i src dst e'
+      split at hc
+      · rename_i hcond
+        obtain ⟨rfl, -⟩ := hcond
+        refine OkM.bind (sound_addr hpos hptr hG F (fun f hf => ihs f (by omega)) e' env m Γ q U Δ
+          hg hc) ?_
+        rintro _ m1 ⟨qv, rfl, hPt, hg1, hf1⟩
+        exact OkM.act (OkA.of_eq (castVal_ptr _ fun s al hU => hPt.aligned hU)
+          ⟨qv, rfl, hPt, hg1, hf1⟩)
+      · cases hc
+    · cases hc
+termination_by e
+
 theorem sound_rv (hdev : DevOK ctx dev) (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPointer)
     (hG : G.length = ctx.globals.length)
     (hfo : ∀ fd ∈ funs, ∀ x t, (x, t) ∈ fd.params → (outs fd.name).contains x = true →
@@ -2579,7 +2738,7 @@ theorem sound_call (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
       have := hgl.ids_lt i hi'
       omega
   refine OkM.bind (ih.stmt _ _ _ _ _ _ _ _ _
-    ⟨hv1', hfm1, by rw [hlim1]; exact hlim, henv, hle1⟩ hbody) ?_
+    ⟨hv1', hfm1, by rw [hlim1]; exact hlim, henv, hle1, fun i hi => hgl.ids_lt i hi⟩ hbody) ?_
   rintro out m2 ⟨hf2, hout⟩
   obtain ⟨hl1, hl2⟩ := leaveMem_allocs (ctx := ctx) fd' ids' m2
   have hfr : Frame ctx.dm ctx.tenv Θ m.allocs.length m (leaveMem ctx fd' ids' m2) :=
@@ -2918,7 +3077,7 @@ theorem unpin_good {m m0 : Mem} {env : Env} {vi : Var} {K : Int} {id : AllocId} 
   split at hu
   · rename_i hf
     cases hu
-    exact ⟨Vars.unpin hagg hfz hown hs he hgΔ.1 hf hl, hgΔ.2, hgΔ.3, hgΔ.own, hgΔ.bound⟩
+    exact ⟨Vars.unpin hagg hfz hown hs he hgΔ.1 hf hl, hgΔ.2, hgΔ.3, hgΔ.own, hgΔ.bound, hgΔ.glob⟩
   · cases hu
 
 theorem unpinF_some {vi : Var} {K : Int} {f f' : Flow} (hu : unpinF vi K f = .ok f') {Δ : Scope}
@@ -3035,7 +3194,7 @@ theorem sound_unroll (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {fuel : Nat}
         exact okType_int _
       have hv' := Vars.pin (K := K) hagg hro hcn hown hK hg.1 hfind hl
       have hg' : Good ctx funs (Θ.hide id') N m (Γ.put vi.name (vi.pin K)) env :=
-        ⟨hv', hg.2, hg.3, hg.own, hg.bound⟩
+        ⟨hv', hg.2, hg.3, hg.own, hg.bound, hg.glob⟩
       split at hu
       · rename_i kc C heval
         obtain ⟨⟨τc, Γc⟩, hrc, hu⟩ := exc_bind hu
@@ -3235,7 +3394,7 @@ theorem sound_block (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeo
     · exact hg.own i h
     · omega
   refine OkM.bind (hbody Θ1 _ _
-    ⟨hv1, hfm1, by rw [hlim1]; exact hg.3, hown1, Nat.le_trans hb hle1⟩) ?_
+    ⟨hv1, hfm1, by rw [hlim1]; exact hg.3, hown1, Nat.le_trans hb hle1, hg.glob⟩) ?_
   rintro out m2 ⟨hf2, ho⟩
   refine OkM.eq_abind (killAll_eq ids1 m2) ?_
   refine OkM.pure ?_
@@ -3571,28 +3730,23 @@ theorem sound_stmt (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
         unfold ptrSet at hps
         split at hps <;> cases hps
         rfl
+      obtain ⟨Δ, hΔ, hc⟩ := exc_bind hc
       split at hc
-      · rename_i w hfind0
+      · rename_i w0 w hfind0 hfindΔ
         split at hc
         · rename_i hcond
           cases hc
-          obtain ⟨hagg, hro, hcnt, hout, hsrc⟩ := hcond
+          obtain ⟨hagg, hro, hcnt, hout⟩ := hcond
           have hel : Γ.length - G.length = env.length := by
             have := hg.1.length
             rw [List.length_append] at this
             omega
           rw [hel] at hfind0
-          obtain ⟨hfind, hin⟩ := hg.1.find_in hfind0
-          obtain ⟨id, p, hl, hs, -, hm⟩ := hg.1.find hfind
-          have hown : N ≤ id := hg.own id (hin id p hl hs.prov)
-          obtain ⟨hty, hcell, -⟩ := (Slot.ptr_iff hagg hcnt hout hro).1 hs
-          have hisp : isPtr (Θ id) = true := by rw [hty]; simp [Var.ty, hagg, isPtr]
-          have hobj : ∃ a, m.allocs[id]? = some a ∧ a.kind = .object := by
-            obtain ⟨a, ha, -, -, hk, -⟩ := hcell
-            exact ⟨a, ha, hk⟩
+          obtain ⟨hfindx0, -⟩ := hg.1.find_in hfind0
+          obtain ⟨id0, p, hl, -, -, -⟩ := hg.1.find hfindx0
           nogoto
           refine OkM.bind (P := fun _ m' => FrameS ctx.dm ctx.tenv Θ N m m' ∧
-            Good ctx funs Θ N m' (Γ.assign x) env) ?_ fun _ m' h =>
+            Good ctx funs Θ N m' (Δ.assign x) env) ?_ fun _ m' h =>
               OkM.pure ⟨h.1, OutOK.normal rfl h.2⟩
           cases fuel with
           | zero => exact OkM.fuel
@@ -3600,18 +3754,48 @@ theorem sound_stmt (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
             refine OkM.bind (evalLv_var hl F m) ?_
             rintro q0 m0 ⟨hq0, hm0⟩
             subst q0 m0
-            refine OkM.bind (evalRv_ptrSrc hptr hg.1 rhs hsrc F) ?_
-            rintro v0 m1 ⟨qv, hv0, hPt, hm1⟩
-            subst v0 m1
+            -- the right operand: a pointer the function holds, or the
+            -- address of an object that outlives the function (`chkAddr`)
+            have hrhs : OkM (evalRv ctx env F rhs m) (fun v m1 => ∃ qv, v = .ptr qv ∧
+                PointeeN ctx.dm ctx.tenv Θ N m1 U q.const qv ∧ Good ctx funs Θ N m1 Δ env ∧
+                Frame ctx.dm ctx.tenv Θ N m m1) := by
+              unfold chkPtrSet at hΔ
+              split at hΔ
+              · rename_i hsrc
+                cases hΔ
+                exact (evalRv_ptrSrc hptr hg.1 rhs hsrc F).mono fun v m1 h => by
+                  obtain ⟨qv, h1, h2, rfl⟩ := h
+                  exact ⟨qv, h1, h2, hg, Frame.refl _ _ _⟩
+              · exact (sound_addr hpos hptr hG F (fun f hf => ihs f (by omega)) rhs env m Γ q U
+                  Δ hg hΔ).mono fun v m1 h => by
+                  obtain ⟨qv, h1, h2, h3, h4⟩ := h
+                  exact ⟨qv, h1, .inr h2, h3, h4⟩
+            refine OkM.bind hrhs ?_
+            rintro v0 m1 ⟨qv, rfl, hPt, hg1, hf1⟩
+            have hel1 : Δ.length - G.length = env.length := by
+              have := hg1.1.length
+              rw [List.length_append] at this
+              omega
+            rw [hel1] at hfindΔ
+            obtain ⟨hfind, hin⟩ := hg1.1.find_in hfindΔ
+            obtain ⟨id, p', hl', hs, -, hm⟩ := hg1.1.find hfind
+            rw [hl] at hl'
+            cases hl'
+            have hown : N ≤ id := hg1.own id (hin id p hl hs.prov)
+            obtain ⟨hty, hcell, -⟩ := (Slot.ptr_iff hagg hcnt hout hro).1 hs
+            have hisp : isPtr (Θ id) = true := by rw [hty]; simp [Var.ty, hagg, isPtr]
+            have hobj : ∃ a, m1.allocs[id]? = some a ∧ a.kind = .object := by
+              obtain ⟨a, ha, -, -, hk, -⟩ := hcell
+              exact ⟨a, ha, hk⟩
             obtain ⟨m', has, hcell', hP', hupd⟩ := assignVal_ptr hptr q U hcell hPt.addr_lt
-            have hfr : FrameS ctx.dm ctx.tenv Θ N m m' := hupd.frameS hown hisp hobj
+            have hfr : FrameS ctx.dm ctx.tenv Θ N m1 m' := hupd.frameS hown hisp hobj
             have hslot : Slot ctx.dm ctx.tenv Θ N m' { w with init := true } id p :=
               (Slot.ptr_iff (v := { w with init := true }) hagg hcnt hout hro).2
                 ⟨hty, hcell', fun _ => ⟨qv, hP', by
                   rw [show ({ w with init := true } : Var).ro = q.const from hro]
                   exact hPt.upd hupd.2 (.inl hown)⟩⟩
             exact OkM.act (OkA.of_eq has
-              ⟨hfr, hg.frameS hfr ((hm m' hupd.2 (.inl hown)).1 hslot)⟩)
+              ⟨hf1.toS.trans hfr, hg1.frameS hfr ((hm m' hupd.2 (.inl hown)).1 hslot)⟩)
         · cases hc
       · cases hc
     · obtain ⟨⟨τ1, Γ1⟩, hr, hc⟩ := exc_bind hc
@@ -4047,7 +4231,8 @@ theorem chk_labs {ret : Ty} : ∀ (s : Stmt) (P : List (Ident × Scope)) (Γ : S
   | .expr e, P, Γ, o, h, l => by
     simp only [chkStmt] at h
     split at h
-    · split at h
+    · obtain ⟨_, _, h⟩ := exc_bind h
+      split at h
       · split at h
         · cases h
           rfl
