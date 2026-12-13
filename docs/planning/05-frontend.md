@@ -217,7 +217,8 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      kept. What an access is, is implementation-defined, and the core
      language has volatile accesses of integers only:
      - a `float` or `double` is accessed as the integer of its encoding
-       (stage 8);
+       (stage 8), a `long double` as the two halves of its encoding,
+       the low one first;
      - a pointer is accessed once as the integer of its size, which is
        the observable access, and then read or written as a pointer in
        the ordinary way, so that the value keeps its provenance. At an
@@ -284,12 +285,17 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      caller stores the other arguments there, each in the slots its size
      needs, the arguments after the named ones after their default
      argument promotions (§6.5.2.2p7); the function copies the named
-     ones into objects of its own at its start.
+     ones into objects of its own at its start. An argument whose type
+     is aligned to 16 bytes (`long double`, and a structure or union
+     with a member of it) starts at an even slot, and a block with such
+     an argument is aligned to 16 bytes.
      - `<stdarg.h>`: `va_list` is a pointer to a slot. `va_start`
        assigns the address of the first slot after the named
        parameters, which the elaborator knows as `__safecc_va_start`;
        `va_arg` steps over the slots of its type and reads the argument
-       there; `va_copy` is an assignment; `va_end` does nothing.
+       there, after stepping to a slot at an address that is a multiple
+       of 16 for a type that is aligned so; `va_copy` is an assignment;
+       `va_end` does nothing.
      - The pointer to the block points to a structure without content
        whose tag gives the types of the parameters in the block. So two
        functions whose types are not compatible keep different types in
@@ -325,9 +331,8 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      - Compatibility with a prototype (§6.7.6.3p15) is checked: no
        ellipsis, parameters that are their own promotions, or the
        promoted types of the definition's parameters.
-   - *Not supported yet*, each an error and never a wrong program:
-     values of type `long double` (the type can be named, for `sizeof`
-     and `max_align_t`), volatile bit-fields.
+   - *Not supported yet*, an error and never a wrong program: volatile
+     bit-fields.
    - *Not supported, as the standard allows:* complex types
      (`__STDC_NO_COMPLEX__`; no freestanding implementation needs them,
      §4p6), variable length arrays (`__STDC_NO_VLA__`), `_Atomic`
@@ -428,8 +433,8 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      passes structures.
 
 8. **Floating point** (`safecc.C.Ieee`, `safecc.Front.Elab.Fp`,
-   `Conv.lean` "Floating types"). Done for `float` and `double`, tested,
-   not proved.
+   `Conv.lean` "Floating types"). Done for `float`, `double` and
+   `long double`, tested, not proved.
    - *Why here.* The core language, its semantics and the compiler have
      no floating types, and the targets are used without the F and D
      extensions (02-decisions, section 2). The elaborator keeps a value
@@ -441,6 +446,20 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      integer, which has the representation of the value. `compile` and
      its theorem are unchanged; on RV32 the 64-bit integers go through
      stage 7.
+   - *`long double`* is IEC 60559 binary128, 16 bytes aligned to 16
+     (RISC-V ELF psABI; an extended format in the sense of §F.2p1,
+     and `__STDC_IEC_559__` is not defined). No integer type of the
+     core language holds its encoding, so a value is a structure of two
+     `unsigned long long`, the low and the high half, with the least
+     alignment 16 (`Fp.ldDef`; the core program has that structure
+     wherever the source has the type). The core language passes,
+     returns and assigns structures, so objects, arguments, results
+     and the conditional operator need nothing new. The operations
+     are calls as for the other types; the functions reach the halves
+     through a pointer to `unsigned long long`. A constant is the call
+     that makes a value from its halves, which the elaborator
+     evaluates like every call on constants: static initializers get
+     the two halves as integers.
    - *The model* (`safecc.C.Ieee`) defines the operations on encodings
      with exact integer arithmetic: a finite number is `±m · 2^e`, and
      one function rounds such a number, with a sticky bit, to a format
@@ -456,7 +475,10 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      them, only those a program needs. They implement the model:
      unpack, operate on 64-bit significands (the product of two
      binary64 significands from 32-bit halves; division one bit of the
-     quotient at a time), round.
+     quotient at a time), round. Those for `long double` do the same on
+     significands of two words: addition with a carry, the 226-bit
+     product of two 113-bit significands from four products of words,
+     division one bit at a time.
    - *Constants.* A call whose arguments are constants is evaluated by
      the model in the elaborator. So arithmetic constant expressions
      (§6.6p8) work in static initializers, casts of floating constants
@@ -487,6 +509,24 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
        interpreter, gcc, clang and the executables;
        `tests/Exec/float_ops.c` and `float_table.c` in gcc, clang and
        the executables on RV64 and RV32.
+
+     For `long double` (2026-12-13) the machine's arithmetic is not
+     binary128, so the oracle is gcc's `__float128` with libquadmath:
+     - the model on 292,599 vectors of the same kinds (20,000 of them
+       decimal constants of up to 40 digits, against `strtoflt128`),
+       and the functions, compiled natively with
+       `-fsanitize=undefined`, on 272,599 of them;
+     - a program of some 6,000 operations, conversions and constants,
+       compiled by safecc for RV64 and RV32 and by gcc with
+       `__float128` for the type: the same hash of all results;
+     - `tests/Exec/ldbl_table.c`: 237 pairs of operands with all
+       operators and comparisons, and the conversions and constants,
+       against results stored in the file, in the executables on RV64
+       and RV32 (gcc and clang natively have another format there and
+       compare nothing); `tests/Run/long_double.c`, with values that
+       are exact in every format, in the interpreter, gcc, clang and
+       the executables; `safecc_tests/Ieee.lean` and
+       `safecc_tests/Elab.lean`.
    - *Not reported.* A conversion of a floating value to an integer
      type that cannot represent its integral part is undefined
      (§6.3.1.4p1); the functions give some value, and the interpreter
@@ -494,8 +534,7 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      There are no floating-point exceptions and no rounding modes
      (`<fenv.h>` is not a freestanding header, and `__STDC_IEC_559__`
      is not defined).
-   - *Not supported.* Values of `long double` (binary128 in the psABI;
-     the type has its size and alignment), complex types.
+   - *Not supported.* Complex types (`__STDC_NO_COMPLEX__`).
    - *To prove.* That the functions compute the model's operations, on
      the core semantics; then floating types in the core language, with
      the model as their meaning, and the elaboration of this stage as a
@@ -537,6 +576,7 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
    Done.
 10. Functions without a prototype and definitions with an identifier
     list. Done.
-11. Next: `long double`; volatile bit-fields; the speed of the
-    interpreter (its memory); the corpus of `tests/Difftest` as C
-    source; the proofs of stages 7 and 8.
+11. `long double` as binary128 (stage 8). Done.
+12. Next: volatile bit-fields; the speed of the interpreter (its
+    memory) and of the code for 64-bit integers on RV32; the corpus of
+    `tests/Difftest` as C source; the proofs of stages 7 and 8.

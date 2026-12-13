@@ -31,7 +31,10 @@ they agree with the implementation-defined values the semantics uses
   of 8-byte slots (`safecc.Front.Elab.slotPtr`), and a `va_list` points
   to the next one. `va_start` assigns the address of the first, which the
   elaborator knows as `__safecc_va_start`; `va_arg` steps over the slots
-  of its type and reads the argument there.
+  of its type and reads the argument there. An argument of a type that
+  is aligned to 16 bytes is at an address that is a multiple of 16
+  (`safecc.Front.Elab.slotAt`): `va_arg` first steps over a slot that is
+  not.
 -/
 
 namespace safecc.Front
@@ -155,7 +158,8 @@ def stdargH : String :=
   mkHeader "__SAFECC_STDARG_H"
     ["typedef unsigned long long *va_list;",
      "#define va_start(ap, parmN) ((void)sizeof(parmN), (void)((ap) = __safecc_va_start))",
-     "#define va_arg(ap, type) (*(type *)(((ap) += (sizeof(type) + 7) / 8) - (sizeof(type) + 7) / 8))",
+     "#define va_arg(ap, type) (*(type *)(((ap) += (_Alignof(type) > 8 && ((unsigned long)(ap) & 8) != 0) \
+        + (sizeof(type) + 7) / 8) - (sizeof(type) + 7) / 8))",
      "#define va_copy(dest, src) ((void)((dest) = (src)))",
      "#define va_end(ap) ((void)(ap))"]
 

@@ -41,6 +41,10 @@ def binary32 : Format := { ebits := 8, mbits := 23 }
 /-- `double` (§F.2: the IEC 60559 double format). -/
 def binary64 : Format := { ebits := 11, mbits := 52 }
 
+/-- `long double` on RISC-V (RISC-V ELF psABI; §F.2p1: an IEC 60559
+extended format): the IEC 60559 binary128 format. -/
+def binary128 : Format := { ebits := 15, mbits := 112 }
+
 namespace Format
 
 /-- The bias of the exponent field. -/

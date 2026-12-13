@@ -188,6 +188,37 @@ that it keeps its provenance. -/
 def volPtrLoad (dm : DataModel) (t : CType) (lv : Expr) : Expr :=
   .comma (.vload (sizeKind dm) lv) (.load t lv)
 
+/-- A call of the function `name` for floating arithmetic
+(`safecc.Front.Elab.Fp`), or its value if the arguments are constants
+(§6.6p5). A constant of type `long double` is the call that makes it
+from the halves of its encoding (`ldConst`). -/
+def fpCall (name : String) (ret : CType) (ps : List CType) (args : List Expr) : E Expr := do
+  let use (name : String) : E Unit :=
+    modify fun s => if s.fpUsed.contains name then s else { s with fpUsed := name :: s.fpUsed }
+  let e : Expr := .call (.function ret ps false) (.funcAddr (Fp.pre ++ name)) args
+  match ← cval e with
+  | some (.int k v) => return .intConst k v
+  | some (.quad b) =>
+    use "mk128"
+    return .call (.function (.float .longDouble) [.int .ullong, .int .ullong] false)
+      (.funcAddr (Fp.pre ++ "mk128"))
+      [.intConst .ullong (b % 2 ^ 64 : Nat), .intConst .ullong (b / 2 ^ 64 : Nat)]
+  | _ =>
+    use name
+    return e
+
+/-- The constant of type `long double` with the encoding `bits`. -/
+def ldConst (bits : Nat) : E Expr :=
+  fpCall "mk128" (.float .longDouble) [.int .ullong, .int .ullong]
+    [.intConst .ullong (bits % 2 ^ 64 : Nat), .intConst .ullong (bits / 2 ^ 64 : Nat)]
+
+/-- Half `i` (0 the low one, 1 the high one) of the encoding of the
+`long double` object, of type `t`, that the core lvalue `lv` designates:
+an `unsigned long long`, as the core program has it (`Fp.ldDef`). -/
+def ldHalf (dm : DataModel) (t : CType) (lv : Expr) (i : Nat) : Expr :=
+  let p : Expr := .cast (.pointer {} t) (.pointer {} (.int .ullong)) (.addrOf lv)
+  .deref (if i == 0 then p else .ptrAdd (.int .ullong) p (.intConst (ptrdiffKind dm) i))
+
 /-- Lvalue conversion, array-to-pointer conversion and
 function-to-pointer conversion (§6.3.2.1p2–p4). -/
 def rval (v : EV) : E EV := do
@@ -226,10 +257,18 @@ def rval (v : EV) : E EV := do
     -- member, or to the object if it is volatile itself
     return { e := .load v.t v.e, t := v.t }
   | .float k =>
-    match Fp.repr k with
-    | none => err "long double values are not supported"
     -- the encoding is read (`safecc.Front.Elab.Fp`)
+    match Fp.repr k with
     | some rk => return { e := if v.volatile then .vload rk v.e else .load v.t v.e, t := v.t }
+    | none =>
+      if !v.volatile then return { e := .load v.t v.e, t := v.t }
+      -- a volatile `long double` is read as its two halves, the low one
+      -- first (§6.7.3p7, implementation-defined)
+      let dm := (← get).dm
+      let (pre, lv) ← onceLv v
+      let e ← fpCall "mk128" v.t [.int .ullong, .int .ullong]
+        [.vload .ullong (ldHalf dm v.t lv 0), .vload .ullong (ldHalf dm v.t lv 1)]
+      return { e := afterPre pre e, t := v.t }
   | _ => err s!"an object of type {v.t} has no value"
 
 /-- An integer expression converted to kind `k` (§6.3.1.3). -/
@@ -246,23 +285,15 @@ def kindOf (v : EV) (what : String) : E IntKind :=
 A value of a floating type is, in the core program, the integer of its
 encoding, and an operation on it is a call (`safecc.Front.Elab.Fp`). -/
 
-/-- For a floating type that has values: the size in the names of its
-functions, its letter there, and the integer type of its encoding. -/
+/-- For a floating type: the size in the names of its functions, its
+letter there, and the type of its values in the calls: the integer type
+of the encoding, or `long double` itself, which the core program has as
+a structure (`Fp.coreTy`). -/
 def fpInfo (fk : FloatKind) : E (String × String × CType) :=
   match fk with
   | .float => pure ("32", "f", .int .uint)
   | .double => pure ("64", "d", .int .ullong)
-  | .longDouble => err "long double values are not supported"
-
-/-- A call of the function `name` for floating arithmetic, or its value
-if the arguments are constants (§6.6p5). -/
-def fpCall (name : String) (ret : CType) (ps : List CType) (args : List Expr) : E Expr := do
-  let e : Expr := .call (.function ret ps false) (.funcAddr (Fp.pre ++ name)) args
-  match ← cval e with
-  | some (.int k v) => return .intConst k v
-  | _ =>
-    modify fun s => if s.fpUsed.contains name then s else { s with fpUsed := name :: s.fpUsed }
-    return e
+  | .longDouble => pure ("128", "q", .float .longDouble)
 
 /-- The conversion of the value `v` of an arithmetic type to the
 arithmetic type `dst` (§6.3.1.2–§6.3.1.5). From a floating type to an
@@ -315,6 +346,7 @@ def commonType (a b : CType) : E CType := do
 changes. -/
 def fpNeg (v : EV) : E EV := do
   match v.t with
+  | .float .longDouble => return { e := ← fpCall "neg128" v.t [v.t] [v.e], t := v.t }
   | .float fk =>
     let (sz, _, _) ← fpInfo fk
     let k : IntKind := if sz == "32" then .uint else .ullong
@@ -616,8 +648,9 @@ registers. A function with more parameters, or with a variable number of
 arguments (§6.7.6.3p9), gets its first seven arguments so and the others
 in a block: an array of 8-byte slots in an object of the caller, whose
 address is the eighth argument. An argument takes the slots its size
-needs. This is not the calling convention of the psABI, which matters
-only once code that safecc did not compile is linked with the program. -/
+needs, from an even slot if its type is aligned to 16 bytes (`slotAt`).
+This is not the calling convention of the psABI, which matters only
+once code that safecc did not compile is linked with the program. -/
 
 /-- The type of a pointer to a slot of a block of arguments: `va_list` in
 `<stdarg.h>`. -/
@@ -652,6 +685,13 @@ def coreFunType (r : CType) (ps : List CType) (variadic : Bool) : CType :=
 
 /-- The slots an argument of type `t` takes in a block. -/
 def slotsOf (t : CType) : E Nat := do return ((← sizeOf t) + 7) / 8
+
+/-- The slot of an argument of type `t` that follows `off` slots of
+other arguments: the next one, or for a type that is aligned to 16 bytes
+(`long double`, and what has a member of it) the next even one. A block
+with such an argument is aligned to 16 bytes, so the argument is. -/
+def slotAt (off : Nat) (t : CType) : E Nat := do
+  return if (← alignOf t) > 8 then (off + 1) / 2 * 2 else off
 
 /-- The object of type `t` at slot `off` of the block whose first slot
 `base` points to. -/
@@ -899,7 +939,16 @@ def assignEV (l : EV) (r : Expr) : E EV := do
   | .float fk =>
     match Fp.repr fk with
     | some k => return { e := .vstore k l.e r, t := l.t }
-    | none => err "long double values are not supported"
+    | none =>
+      -- as it is read (`rval`): the two halves are stored, the low one first
+      let dm := (← get).dm
+      let (pre, lv) ← onceLv l
+      let c ← tempVar l.t
+      let val : Expr := .load l.t (.var c)
+      let half (name : String) : E Expr := fpCall name (.int .ullong) [l.t] [val]
+      return { e := afterPre pre (.comma (.assign l.t (.var c) r)
+                 (.comma (.vstore .ullong (ldHalf dm l.t lv 0) (← half "lo128"))
+                   (.comma (.vstore .ullong (ldHalf dm l.t lv 1) (← half "hi128")) val))), t := l.t }
   | .pointer .. =>
     -- as `volPtrLoad`: the observable access stores the integer, and the
     -- pointer is then stored with its provenance

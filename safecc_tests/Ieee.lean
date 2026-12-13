@@ -9,7 +9,8 @@ rounding to nearest with ties to even, subnormal numbers, overflow,
 infinities and NaN, the conversions, and floating constants
 (§6.4.4.2). `scripts/difftest-run.sh` compares the compiled functions
 with gcc and clang on the programs of `tests/Exec`; the model was compared
-with the arithmetic of a machine on 918,332 test vectors
+with the arithmetic of a machine on 918,332 test vectors, and for
+binary128 with that of gcc's `__float128` on 292,599
 (`docs/planning/05-frontend.md`, stage 8).
 -/
 
@@ -19,6 +20,7 @@ open safecc.C safecc.C.Ieee safecc.Front.Elab
 
 def d := binary64
 def s := binary32
+def q := binary128
 
 /-! ## Formats (§5.2.4.2.2, §F.2) -/
 
@@ -118,26 +120,97 @@ def lit (x : String) : Option (FloatKind × Nat) := (Fp.literal x).toOption
 -- halfway between two values of binary64: to even
 #guard lit "9007199254740993.0" = some (.double, 0x4340000000000000)
 #guard lit "9007199254740993.000000000000000000001" = some (.double, 0x4340000000000001)
-#guard lit "1.0l" = none ∧ lit "1.0e" = none ∧ lit "0x1.0" = none ∧ lit "1.0e+" = none
+#guard lit "1.0e" = none ∧ lit "0x1.0" = none ∧ lit "1.0e+" = none
+-- §6.4.4.2p4: the suffix l or L, a long double
+#guard lit "1.0l" = some (.longDouble, 0x3fff0000000000000000000000000000)
+#guard lit "0.1L" = some (.longDouble, 0x3ffb999999999999999999999999999a)
+#guard lit "0x1.8p1L" = some (.longDouble, 0x40008000000000000000000000000000)
+#guard lit "3.14159265358979323846264338327950288L" = some (.longDouble, 0x4000921fb54442d18469898cc51701b8)
+#guard lit "1e4932L" = some (.longDouble, 0x7ffeae596552b8fded99d037e3d04b75)
+#guard lit "1e4933L" = some (.longDouble, q.inf false)
+#guard lit "1e-4950L" = some (.longDouble, 0x57c9647e1a018)
+-- LDBL_MAX, LDBL_MIN, LDBL_TRUE_MIN and LDBL_EPSILON of `<float.h>` (§5.2.4.2.2)
+#guard lit "0x1.ffffffffffffffffffffffffffffp+16383L" = some (.longDouble, 0x7ffeffffffffffffffffffffffffffff)
+#guard lit "0x1p-16382L" = some (.longDouble, 0x00010000000000000000000000000000)
+#guard lit "0x1p-16494L" = some (.longDouble, 1)
+#guard lit "0x1p-112L" = some (.longDouble, 0x3f8f0000000000000000000000000000)
+
+/-! ## binary128: `long double` (RISC-V ELF psABI)
+
+The results are those of gcc's `__float128`. -/
+
+def q1 : Nat := 0x3fff0000000000000000000000000000
+
+#guard q.width = 128 ∧ q.bias = 16383
+#guard q.inf false = 0x7fff0000000000000000000000000000 ∧ q.nan = 0x7fff8000000000000000000000000000
+-- 1 + 1 = 2; 0.1 + 0.2 is not 0.3; 0.1 * 3; 1 / 3
+#guard add q q1 q1 = 0x40000000000000000000000000000000
+#guard add q 0x3ffb999999999999999999999999999a 0x3ffc999999999999999999999999999a
+  = 0x3ffd3333333333333333333333333334
+#guard mul q 0x3ffb999999999999999999999999999a 0x40008000000000000000000000000000
+  = 0x3ffd3333333333333333333333333334
+#guard div q q1 0x40008000000000000000000000000000 = 0x3ffd5555555555555555555555555555
+-- ties to even: 1 + 2^-113 = 1, 1 + 3 * 2^-113 = 1 + 2^-111
+#guard add q q1 0x3f8e0000000000000000000000000000 = q1
+#guard add q q1 0x3f8f8000000000000000000000000000 = 0x3fff0000000000000000000000000002
+-- overflow; subnormal numbers
+#guard add q 0x7ffeffffffffffffffffffffffffffff 0x7ffeffffffffffffffffffffffffffff = q.inf false
+#guard div q 1 0x40000000000000000000000000000000 = 0
+#guard div q 3 0x40000000000000000000000000000000 = 2
+#guard sub q (q.inf false) (q.inf false) = q.nan ∧ mul q (q.inf true) 0 = q.nan
+#guard sub q q1 q1 = 0 ∧ neg q q1 = 0xbfff0000000000000000000000000000
+-- comparisons: a NaN is unordered, the zeros are equal
+#guard lt q q1 0x40000000000000000000000000000000 ∧ !lt q q.nan q1 ∧ !eq q q.nan q.nan
+#guard eq q 0 (q.zero true) ∧ le q (q.zero true) 0 ∧ !nonzero q (q.zero true)
+-- conversions (§6.3.1.5): widening is exact, narrowing rounds
+#guard convert d q 0x3fb999999999999a = 0x3ffb999999999999a000000000000000
+#guard convert s q 0x3dcccccd = 0x3ffb99999a0000000000000000000000
+#guard convert q d 0x3ffb999999999999999999999999999a = 0x3fb999999999999a
+#guard convert q d 0x7ffeffffffffffffffffffffffffffff = d.inf false
+#guard convert q s q.nan = s.nan ∧ convert s q (s.inf true) = q.inf true
+-- integers (§6.3.1.4)
+#guard ofInt q (2 ^ 64 - 1) = 0x403efffffffffffffffe000000000000
+#guard ofInt q (-(2 ^ 63)) = 0xc03e0000000000000000000000000000
+#guard toInt q 0xbfff8000000000000000000000000000 = some (-1)
+#guard toInt q 0x403efffffffffffffffe000000000000 = some (2 ^ 64 - 1)
 
 /-! ## The functions on constants -/
 
-#guard Fp.eval "add64" [0x3ff0000000000000, 0x3ff0000000000000] = some (.ullong, 0x4000000000000000)
-#guard Fp.eval "mul32" [0x40000000, 0x40400000] = some (.uint, 0x40c00000)
-#guard Fp.eval "lt64" [0x3ff0000000000000, 0x4000000000000000] = some (.int, 1)
-#guard Fp.eval "ne32" [0x7fc00000, 0x7fc00000] = some (.int, 1)
-#guard Fp.eval "d2i" [0xc00c000000000000] = some (.llong, -3)
-#guard Fp.eval "d2u" [0x43e0000000000000] = some (.ullong, 2 ^ 63)
+#guard Fp.eval "add64" [0x3ff0000000000000, 0x3ff0000000000000] = some (.int .ullong 0x4000000000000000)
+#guard Fp.eval "mul32" [0x40000000, 0x40400000] = some (.int .uint 0x40c00000)
+#guard Fp.eval "lt64" [0x3ff0000000000000, 0x4000000000000000] = some (.int .int 1)
+#guard Fp.eval "ne32" [0x7fc00000, 0x7fc00000] = some (.int .int 1)
+#guard Fp.eval "d2i" [0xc00c000000000000] = some (.int .llong (-3))
+#guard Fp.eval "d2u" [0x43e0000000000000] = some (.int .ullong (2 ^ 63))
 -- §6.3.1.4p1: no value, the behaviour is undefined
 #guard Fp.eval "d2i" [0x43e0000000000000] = none
 #guard Fp.eval "d2u" [0xbff0000000000000] = none
 #guard Fp.eval "f2i" [0x7fc00000] = none
-#guard Fp.eval "i2d" [-1] = some (.ullong, 0xbff0000000000000)
+#guard Fp.eval "i2d" [-1] = some (.int .ullong 0xbff0000000000000)
 #guard Fp.eval "round" [1, 2] = none
+-- long double: a value is its encoding
+#guard Fp.eval "mk128" [1, 0x3fff000000000000] = some (.quad 0x3fff0000000000000000000000000001)
+#guard Fp.eval "lo128" [0x3fff0000000000000000000000000001] = some (.int .ullong 1)
+#guard Fp.eval "hi128" [0x3fff0000000000000000000000000001] = some (.int .ullong 0x3fff000000000000)
+#guard Fp.eval "add128" [q1, q1] = some (.quad 0x40000000000000000000000000000000)
+#guard Fp.eval "neg128" [q1] = some (.quad 0xbfff0000000000000000000000000000)
+#guard Fp.eval "lt128" [q1, 0x40000000000000000000000000000000] = some (.int .int 1)
+#guard Fp.eval "q2d" [0x3ffb999999999999999999999999999a] = some (.int .ullong 0x3fb999999999999a)
+#guard Fp.eval "d2q" [0x3fb999999999999a] = some (.quad 0x3ffb999999999999a000000000000000)
+#guard Fp.eval "f2q" [0x3dcccccd] = some (.quad 0x3ffb99999a0000000000000000000000)
+#guard Fp.eval "q2i" [0xbfff8000000000000000000000000000] = some (.int .llong (-1))
+#guard Fp.eval "q2u" [0x403efffffffffffffffe000000000000] = some (.int .ullong (2 ^ 64 - 1))
+#guard Fp.eval "q2u" [0x403f0000000000000000000000000000] = none
+#guard Fp.eval "u2q" [2 ^ 64 - 1] = some (.quad 0x403efffffffffffffffe000000000000)
+#guard Fp.eval "i2q" [-(2 ^ 63)] = some (.quad 0xc03e0000000000000000000000000000)
 
 -- every function a function mentions is among the functions
 #guard (Fp.closure Fp.pre Fp.helpers ["add64"]).map (·.1) ⊆ Fp.helpers.map (·.1)
 #guard ((Fp.closure Fp.pre Fp.helpers ["add64"]).map (·.1)).contains "round"
 #guard !((Fp.closure Fp.pre Fp.helpers ["nz32"]).map (·.1)).contains "round"
+#guard (Fp.closure Fp.pre Fp.helpers ["div128", "q2d", "f2q"]).map (·.1) ⊆ Fp.helpers.map (·.1)
+#guard ((Fp.closure Fp.pre Fp.helpers ["add128"]).map (·.1)).contains "roundq"
+#guard !((Fp.closure Fp.pre Fp.helpers ["add128"]).map (·.1)).contains "round"
+#guard ((Fp.closure Fp.pre Fp.helpers ["q2f"]).map (·.1)).contains "round"
 
 end IeeeTests

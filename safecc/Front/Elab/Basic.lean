@@ -140,6 +140,9 @@ structure St where
   /-- The functions for floating arithmetic that the program calls
   (`Fp.helpers`). -/
   fpUsed : List String := []
+  /-- Whether the type `long double` occurs: the core program then has
+  the structure that holds its values (`Fp.ldDef`). -/
+  ld : Bool := false
   /-- The flexible array member (§6.7.2.1p18) of the structure types
   that have one: its name, its element type, whether that is const and
   volatile, and its offset. The core type has no such member. -/
@@ -342,15 +345,20 @@ def hasConstMember (t : CType) : E Bool := do
 /-- The value of a constant expression: an integer of a kind, or an
 address: an object with static storage duration or a function, or no
 object (an integer converted to a pointer), and an offset in bytes
-(§6.6p7, p9). A floating value is the integer of its encoding
+(§6.6p7, p9). A value of type `float` or `double` is the integer of its
+encoding, and one of type `long double` is its encoding, `quad`
 (`safecc.Front.Elab.Fp`). -/
 inductive CVal where
   | int (k : IntKind) (v : Int)
   | addr (base : Option Ident) (off : Int)
+  | quad (bits : Nat)
   deriving Repr, Inhabited
 
-/-- Whether a constant is not 0, a null pointer or a null address. -/
+/-- Whether a constant is not 0, a null pointer or a null address. A
+`long double` is compared with zero by a call, whose value is an
+integer. -/
 def CVal.truth : CVal → Option Bool
+  | .quad _ => none
   | .int _ v => some (v != 0)
   | .addr none off => some (off != 0)
   | .addr (some _) _ => none
@@ -435,17 +443,21 @@ def constVal (dm : DataModel) (tenv : TypeEnv) (static : Ident → Bool) : Expr 
     -- a floating operation on constants (§6.6p5): its value by the model
     if f.startsWith Fp.pre then
       (constInts dm tenv static args).bind fun vs =>
-        (Fp.eval (f.drop Fp.pre.length).toString vs).map fun (k, v) => .int k v
+        (Fp.eval (f.drop Fp.pre.length).toString vs).map fun
+          | .int k v => .int k v
+          | .quad b => .quad b
     else none
   | _ => none
 
-/-- The values of expressions that all are integer constants. -/
+/-- The values of expressions that all are integer constants or
+constants of type `long double`, whose value is the encoding. -/
 def constInts (dm : DataModel) (tenv : TypeEnv) (static : Ident → Bool) :
     List Expr → Option (List Int)
   | [] => some []
   | e :: es =>
     match constVal dm tenv static e, constInts dm tenv static es with
     | some (.int _ v), some vs => some (v :: vs)
+    | some (.quad b), some vs => some ((b : Int) :: vs)
     | _, _ => none
 end
 

@@ -7,8 +7,10 @@ import safecc.C.Syntax
 
 The core language has no floating values. The elaborator keeps a value of
 type `float` or `double` as the integer of its IEC 60559 encoding
-(§F.2), in an `unsigned int` or an `unsigned long long`, and elaborates
-every floating operation into a call of a function on such integers:
+(§F.2), in an `unsigned int` or an `unsigned long long`, and a value of
+type `long double` as the two halves of its encoding, in a structure of
+two `unsigned long long` (`ldDef`). It elaborates every floating
+operation into a call of a function on such values:
 
 * the arithmetic operators `+ - * /` (§6.5.5, §6.5.6) and the comparisons
   (§6.5.8, §6.5.9);
@@ -25,7 +27,7 @@ arithmetic of a machine on the same test vectors
 
 Every operation is evaluated in the format of its type
 (`FLT_EVAL_METHOD` is 0, §5.2.4.2.2p9), to the nearest value, ties to
-even. `long double` has a size and an alignment, and no values yet.
+even.
 -/
 
 namespace safecc.Front.Elab.Fp
@@ -36,23 +38,37 @@ open safecc.C
 reserved for the implementation (§7.1.3). -/
 def pre : String := "__safecc_fp_"
 
-/-- The format of a floating type that has values here. -/
-def format : FloatKind → Option Ieee.Format
-  | .float => some Ieee.binary32
-  | .double => some Ieee.binary64
-  | .longDouble => none
+/-- The format of a floating type (§F.2; `long double` as the RISC-V ELF
+psABI has it). -/
+def format : FloatKind → Ieee.Format
+  | .float => Ieee.binary32
+  | .double => Ieee.binary64
+  | .longDouble => Ieee.binary128
 
-/-- The integer kind that holds the encoding of a value of the type. -/
+/-- The integer kind that holds the encoding of a value of the type, if
+one does. -/
 def repr : FloatKind → Option IntKind
   | .float => some .uint
   | .double => some .ullong
   | .longDouble => none
 
-/-- The type with every floating type that has values replaced by the
-integer type of its encoding: what the core program has. -/
+/-- The tag of the structure that holds a `long double` in the core
+program. No program can write it. -/
+def ldTag : String := ".ld"
+
+/-- The structure that holds a `long double`: the low and the high half
+of its encoding, aligned as the type is (16 bytes, RISC-V ELF psABI). -/
+def ldDef : CompositeDef :=
+  { kind := .struct, tag := ldTag,
+    members := [{ name := "lo", ty := .int .ullong }, { name := "hi", ty := .int .ullong }],
+    align := 16 }
+
+/-- The type with every floating type replaced by the type that holds
+its encoding: what the core program has. -/
 def coreTy : CType → CType
   | .float .float => .int .uint
   | .float .double => .int .ullong
+  | .float .longDouble => .composite .struct ldTag
   | .pointer q t => .pointer q (coreTy t)
   | .array t n => .array (coreTy t) n
   | .function r ps v => .function (coreTy r) (coreTys ps) v
@@ -110,8 +126,8 @@ def coreStmt : Stmt → Stmt
   | .uninit x t => .uninit x (coreTy t)
   | s => s
 
-/-- A program with `coreTy` of every type in it: no floating type that
-has values is left. -/
+/-- A program with `coreTy` of every type in it: no floating type is
+left. -/
 def coreProgram (p : Program) : Program :=
   { p with
     composites := p.composites.map fun d =>
@@ -123,8 +139,12 @@ def coreProgram (p : Program) : Program :=
 
 /-- The functions, in C, on the encodings as integers: the short name of
 each and its text. A function may call those before it. `U` is
-`unsigned long long`. The first ones work for any format, given the bits
-of its fraction and of its exponent. -/
+`unsigned long long` and `Q` is `long double`. The first ones work for
+any format of at most 64 bits, given the bits of its fraction and of its
+exponent. Those for `long double` keep a significand in two words, the
+high one first, and reach the halves of an encoding through a pointer to
+`unsigned long long`, which is what the object holds in the core
+program. -/
 def helpers : List (String × String) := [
   ("unpack", "static int __safecc_fp_unpack(U b, int mb, int eb, unsigned *neg, U *m, int *e) {\n\
        int emask = (1 << eb) - 1, bias = emask >> 1;\n\
@@ -288,7 +308,168 @@ def helpers : List (String × String) := [
   ("i2f", "static unsigned __safecc_fp_i2f(long long v) { return (unsigned)__safecc_fp_ofint(v, 23, 8); }"),
   ("u2f", "static unsigned __safecc_fp_u2f(U v) { return (unsigned)__safecc_fp_round(0, v, 0, 23, 8); }"),
   ("i2d", "static U __safecc_fp_i2d(long long v) { return __safecc_fp_ofint(v, 52, 11); }"),
-  ("u2d", "static U __safecc_fp_u2d(U v) { return __safecc_fp_round(0, v, 0, 52, 11); }")]
+  ("u2d", "static U __safecc_fp_u2d(U v) { return __safecc_fp_round(0, v, 0, 52, 11); }"),
+  ("mk128", "static Q __safecc_fp_mk128(U lo, U hi) { Q r; U *p = (U *)&r; p[0] = lo; p[1] = hi; return r; }"),
+  ("lo128", "static U __safecc_fp_lo128(Q a) { return *(U *)&a; }"),
+  ("hi128", "static U __safecc_fp_hi128(Q a) { return ((U *)&a)[1]; }"),
+  ("unpackq", "static int __safecc_fp_unpackq(Q a, unsigned *neg, U *mh, U *ml, int *e) {\n\
+       U lo = __safecc_fp_lo128(a), hi = __safecc_fp_hi128(a), fr = hi & 0xffffffffffffULL;\n\
+       int ex = (int)(hi >> 48) & 0x7fff;\n\
+       *neg = (unsigned)(hi >> 63);\n\
+       *mh = fr; *ml = lo; *e = -16494;\n\
+       if (ex == 0x7fff) return (fr | lo) ? 2 : 1;\n\
+       if (ex != 0) { *mh = fr | (1ULL << 48); *e = ex - 16495; }\n\
+       return 0;\n\
+     }"),
+  ("shlq", "static void __safecc_fp_shlq(U *h, U *l, int n) {\n\
+       if (n >= 64) { *h = *l << (n - 64); *l = 0; }\n\
+       else if (n > 0) { *h = (*h << n) | (*l >> (64 - n)); *l <<= n; }\n\
+     }"),
+  ("shrq", "static int __safecc_fp_shrq(U *h, U *l, int n) {\n\
+       int st = 0;\n\
+       if (n >= 128) { st = (*h | *l) != 0; *h = 0; *l = 0; return st; }\n\
+       if (n >= 64) { st = *l != 0; *l = *h; *h = 0; n -= 64; }\n\
+       if (n > 0) { st |= (*l & ((1ULL << n) - 1)) != 0; *l = (*l >> n) | (*h << (64 - n)); *h >>= n; }\n\
+       return st;\n\
+     }"),
+  ("lenq", "static int __safecc_fp_lenq(U h, U l) { return h ? 64 + __safecc_fp_len(h) : __safecc_fp_len(l); }"),
+  ("roundq", "static Q __safecc_fp_roundq(unsigned neg, U mh, U ml, int e) {\n\
+       int lead, top, q, st, g;\n\
+       U sign = (U)neg << 63, inf = 0x7fffULL << 48;\n\
+       if ((mh | ml) == 0) return __safecc_fp_mk128(0, sign);\n\
+       lead = e + __safecc_fp_lenq(mh, ml) - 1;\n\
+       top = lead > -16382 ? lead : -16382;\n\
+       q = top - 112;\n\
+       if (e >= q) __safecc_fp_shlq(&mh, &ml, e - q);\n\
+       else {\n\
+         st = __safecc_fp_shrq(&mh, &ml, q - e - 1);\n\
+         g = (int)(ml & 1);\n\
+         __safecc_fp_shrq(&mh, &ml, 1);\n\
+         if (g && (st || (ml & 1))) { ml++; if (ml == 0) mh++; }\n\
+       }\n\
+       if (top + 16382 >= 0x7fff) return __safecc_fp_mk128(0, sign | inf);\n\
+       mh += (U)(top + 16382) << 48;\n\
+       return mh >= inf ? __safecc_fp_mk128(0, sign | inf) : __safecc_fp_mk128(ml, sign | mh);\n\
+     }"),
+  ("neg128", "static Q __safecc_fp_neg128(Q a) { return __safecc_fp_mk128(__safecc_fp_lo128(a), __safecc_fp_hi128(a) ^ (1ULL << 63)); }"),
+  ("add128", "static Q __safecc_fp_add128(Q a, Q b) {\n\
+       unsigned s, t, w; U mh, ml, nh, nl, x; int e, k, d;\n\
+       int ca = __safecc_fp_unpackq(a, &s, &mh, &ml, &e), cb = __safecc_fp_unpackq(b, &t, &nh, &nl, &k);\n\
+       if (ca == 2 || cb == 2) return __safecc_fp_mk128(0, 0x7fff8ULL << 44);\n\
+       if (ca == 1) return cb == 1 && s != t ? __safecc_fp_mk128(0, 0x7fff8ULL << 44) : a;\n\
+       if (cb == 1) return b;\n\
+       if (e < k) {\n\
+         x = mh; mh = nh; nh = x; x = ml; ml = nl; nl = x;\n\
+         d = e; e = k; k = d; w = s; s = t; t = w;\n\
+       }\n\
+       __safecc_fp_shlq(&mh, &ml, 3); __safecc_fp_shlq(&nh, &nl, 3);\n\
+       if (e > k && __safecc_fp_shrq(&nh, &nl, e - k)) nl |= 1;\n\
+       e -= 3;\n\
+       if (s == t) { ml += nl; mh += nh + (ml < nl); return __safecc_fp_roundq(s, mh, ml, e); }\n\
+       if (mh > nh || (mh == nh && ml > nl)) { mh -= nh + (ml < nl); ml -= nl; return __safecc_fp_roundq(s, mh, ml, e); }\n\
+       if (mh < nh || ml < nl) { nh -= mh + (nl < ml); nl -= ml; return __safecc_fp_roundq(t, nh, nl, e); }\n\
+       return __safecc_fp_mk128(0, 0);\n\
+     }"),
+  ("sub128", "static Q __safecc_fp_sub128(Q a, Q b) { return __safecc_fp_add128(a, __safecc_fp_neg128(b)); }"),
+  ("mulw", "static U __safecc_fp_mulw(U a, U b, U *hi) {\n\
+       U p0 = (a & 0xffffffffULL) * (b & 0xffffffffULL), p1 = (a & 0xffffffffULL) * (b >> 32);\n\
+       U p2 = (a >> 32) * (b & 0xffffffffULL), p3 = (a >> 32) * (b >> 32);\n\
+       U mid = (p0 >> 32) + (p1 & 0xffffffffULL) + (p2 & 0xffffffffULL);\n\
+       *hi = p3 + (p1 >> 32) + (p2 >> 32) + (mid >> 32);\n\
+       return (p0 & 0xffffffffULL) | (mid << 32);\n\
+     }"),
+  ("mul128", "static Q __safecc_fp_mul128(Q a, Q b) {\n\
+       unsigned s, t; U mh, ml, nh, nl, w0, w1, w2, w3, x, y, sign; int e, k, l, st = 0;\n\
+       int ca = __safecc_fp_unpackq(a, &s, &mh, &ml, &e), cb = __safecc_fp_unpackq(b, &t, &nh, &nl, &k);\n\
+       sign = (U)(s ^ t) << 63;\n\
+       if (ca == 2 || cb == 2) return __safecc_fp_mk128(0, 0x7fff8ULL << 44);\n\
+       if (ca == 1 || cb == 1)\n\
+         return (ca == 0 && (mh | ml) == 0) || (cb == 0 && (nh | nl) == 0)\n\
+           ? __safecc_fp_mk128(0, 0x7fff8ULL << 44) : __safecc_fp_mk128(0, sign | (0x7fffULL << 48));\n\
+       w0 = __safecc_fp_mulw(ml, nl, &w1);\n\
+       x = __safecc_fp_mulw(ml, nh, &y); w1 += x; w2 = y + (w1 < x);\n\
+       x = __safecc_fp_mulw(mh, nl, &y); w1 += x; w2 += y + (w1 < x);\n\
+       x = __safecc_fp_mulw(mh, nh, &y); w2 += x; w3 = y + (w2 < x);\n\
+       e += k;\n\
+       if (w2 | w3) {\n\
+         l = __safecc_fp_lenq(w3, w2);\n\
+         if (l >= 64) { st = w0 != 0; w0 = w1; w1 = w2; w2 = w3; l -= 64; e += 64; }\n\
+         if (l > 0) {\n\
+           st |= (w0 & ((1ULL << l) - 1)) != 0;\n\
+           w0 = (w0 >> l) | (w1 << (64 - l)); w1 = (w1 >> l) | (w2 << (64 - l)); e += l;\n\
+         }\n\
+         w0 |= (U)st;\n\
+       }\n\
+       return __safecc_fp_roundq(s ^ t, w1, w0, e);\n\
+     }"),
+  ("div128", "static Q __safecc_fp_div128(Q a, Q b) {\n\
+       unsigned s, t; U mh, ml, nh, nl, qh = 0, ql = 0, sign; int e, k, i, l;\n\
+       int ca = __safecc_fp_unpackq(a, &s, &mh, &ml, &e), cb = __safecc_fp_unpackq(b, &t, &nh, &nl, &k);\n\
+       sign = (U)(s ^ t) << 63;\n\
+       if (ca == 2 || cb == 2 || (ca == 1 && cb == 1)) return __safecc_fp_mk128(0, 0x7fff8ULL << 44);\n\
+       if (ca == 1) return __safecc_fp_mk128(0, sign | (0x7fffULL << 48));\n\
+       if (cb == 1) return __safecc_fp_mk128(0, sign);\n\
+       if ((nh | nl) == 0)\n\
+         return (mh | ml) == 0 ? __safecc_fp_mk128(0, 0x7fff8ULL << 44) : __safecc_fp_mk128(0, sign | (0x7fffULL << 48));\n\
+       if ((mh | ml) == 0) return __safecc_fp_mk128(0, sign);\n\
+       l = 127 - __safecc_fp_lenq(mh, ml); __safecc_fp_shlq(&mh, &ml, l); e -= l;\n\
+       l = 127 - __safecc_fp_lenq(nh, nl); __safecc_fp_shlq(&nh, &nl, l); k -= l;\n\
+       for (i = 0; i < 116; i++) {\n\
+         qh = (qh << 1) | (ql >> 63); ql <<= 1;\n\
+         if (mh > nh || (mh == nh && ml >= nl)) { mh -= nh + (ml < nl); ml -= nl; ql |= 1; }\n\
+         mh = (mh << 1) | (ml >> 63); ml <<= 1;\n\
+       }\n\
+       qh = (qh << 1) | (ql >> 63); ql = (ql << 1) | ((mh | ml) != 0);\n\
+       return __safecc_fp_roundq(s ^ t, qh, ql, e - k - 116);\n\
+     }"),
+  ("cmp128", "static int __safecc_fp_cmp128(Q a, Q b) {\n\
+       U al = __safecc_fp_lo128(a), ah = __safecc_fp_hi128(a), bl = __safecc_fp_lo128(b), bh = __safecc_fp_hi128(b);\n\
+       U inf = 0x7fffULL << 48;\n\
+       unsigned s = (unsigned)(ah >> 63), t = (unsigned)(bh >> 63);\n\
+       ah &= 0x7fffffffffffffffULL; bh &= 0x7fffffffffffffffULL;\n\
+       if (ah > inf || (ah == inf && al != 0) || bh > inf || (bh == inf && bl != 0)) return 2;\n\
+       if ((ah | al | bh | bl) == 0) return 0;\n\
+       if (s != t) return s ? -1 : 1;\n\
+       if (ah == bh && al == bl) return 0;\n\
+       return (ah < bh || (ah == bh && al < bl)) != s ? -1 : 1;\n\
+     }"),
+  ("eq128", "static int __safecc_fp_eq128(Q a, Q b) { return __safecc_fp_cmp128(a, b) == 0; }"),
+  ("ne128", "static int __safecc_fp_ne128(Q a, Q b) { return __safecc_fp_cmp128(a, b) != 0; }"),
+  ("lt128", "static int __safecc_fp_lt128(Q a, Q b) { return __safecc_fp_cmp128(a, b) == -1; }"),
+  ("le128", "static int __safecc_fp_le128(Q a, Q b) { return __safecc_fp_cmp128(a, b) <= 0; }"),
+  ("gt128", "static int __safecc_fp_gt128(Q a, Q b) { return __safecc_fp_cmp128(a, b) == 1; }"),
+  ("ge128", "static int __safecc_fp_ge128(Q a, Q b) { int c = __safecc_fp_cmp128(a, b); return c == 0 || c == 1; }"),
+  ("nz128", "static int __safecc_fp_nz128(Q a) { return ((__safecc_fp_hi128(a) & 0x7fffffffffffffffULL) | __safecc_fp_lo128(a)) != 0; }"),
+  ("widen", "static Q __safecc_fp_widen(U a, int mb, int eb) {\n\
+       unsigned s; U m; int e;\n\
+       int c = __safecc_fp_unpack(a, mb, eb, &s, &m, &e);\n\
+       if (c == 2) return __safecc_fp_mk128(0, 0x7fff8ULL << 44);\n\
+       if (c == 1) return __safecc_fp_mk128(0, ((U)s << 63) | (0x7fffULL << 48));\n\
+       return __safecc_fp_roundq(s, 0, m, e);\n\
+     }"),
+  ("narrow", "static U __safecc_fp_narrow(Q a, int mb, int eb) {\n\
+       unsigned s; U mh, ml; int e, l;\n\
+       U inf = (U)((1 << eb) - 1) << mb;\n\
+       int c = __safecc_fp_unpackq(a, &s, &mh, &ml, &e);\n\
+       if (c == 2) return inf | (1ULL << (mb - 1));\n\
+       if (c == 1) return ((U)s << (mb + eb)) | inf;\n\
+       if (mh) { l = __safecc_fp_len(mh); if (__safecc_fp_shrq(&mh, &ml, l)) ml |= 1; e += l; }\n\
+       return __safecc_fp_round(s, ml, e, mb, eb);\n\
+     }"),
+  ("f2q", "static Q __safecc_fp_f2q(unsigned a) { return __safecc_fp_widen(a, 23, 8); }"),
+  ("d2q", "static Q __safecc_fp_d2q(U a) { return __safecc_fp_widen(a, 52, 11); }"),
+  ("q2f", "static unsigned __safecc_fp_q2f(Q a) { return (unsigned)__safecc_fp_narrow(a, 23, 8); }"),
+  ("q2d", "static U __safecc_fp_q2d(Q a) { return __safecc_fp_narrow(a, 52, 11); }"),
+  ("q2u", "static U __safecc_fp_q2u(Q a) {\n\
+       unsigned s; U mh, ml; int e;\n\
+       if (__safecc_fp_unpackq(a, &s, &mh, &ml, &e)) return 0;\n\
+       if (e >= 0) ml = e < 64 ? ml << e : 0;\n\
+       else __safecc_fp_shrq(&mh, &ml, -e);\n\
+       return s ? 0 - ml : ml;\n\
+     }"),
+  ("q2i", "static long long __safecc_fp_q2i(Q a) { return (long long)__safecc_fp_q2u(a); }"),
+  ("u2q", "static Q __safecc_fp_u2q(U v) { return __safecc_fp_roundq(0, 0, v, 0); }"),
+  ("i2q", "static Q __safecc_fp_i2q(long long v) { return v < 0 ? __safecc_fp_roundq(1, 0, 0 - (U)v, 0) : __safecc_fp_roundq(0, 0, (U)v, 0); }")]
 
 /-- Whether the text `s` contains `sub`. -/
 def mentions (s sub : String) : Bool := (s.splitOn sub).length > 1
@@ -306,7 +487,7 @@ def closure (pre : String) (all : List (String × String)) (used : List String) 
 
 /-- The source text of the functions `used`. -/
 def source (used : List String) : String :=
-  "#define U unsigned long long\n" ++
+  "#define U unsigned long long\n#define Q long double\n" ++
     "\n".intercalate ((closure pre helpers used).map (·.2)) ++ "\nint main(void) { return 0; }\n"
 
 /-! ## The values of the functions on constants -/
@@ -314,12 +495,12 @@ def source (used : List String) : String :=
 /-- The result of a comparison: 1 or 0, of type `int` (§6.5.8p6). -/
 def ofBool (b : Bool) : Option (IntKind × Int) := some (.int, if b then 1 else 0)
 
-/-- The value of a call of the function `name` on constant arguments, by
-the model: an integer of a kind. `none` if the name is not one of the
-functions that are called from elaborated code, or the conversion to an
-integer has no value in `long long` or `unsigned long long`
-(§6.3.1.4p1: the behaviour is undefined). -/
-def eval (name : String) (args : List Int) : Option (IntKind × Int) :=
+/-- The value of a call of the function `name` for `float` or `double`
+on constant arguments, by the model: an integer of a kind. `none` if the
+name is not one of the functions that are called from elaborated code, or
+the conversion to an integer has no value in `long long` or
+`unsigned long long` (§6.3.1.4p1: the behaviour is undefined). -/
+def evalInt (name : String) (args : List Int) : Option (IntKind × Int) :=
   let f32 := Ieee.binary32
   let f64 := Ieee.binary64
   let r32 (v : Nat) : Option (IntKind × Int) := some (.uint, v)
@@ -363,6 +544,51 @@ def eval (name : String) (args : List Int) : Option (IntKind × Int) :=
   | "u2d", [a] => r64 (Ieee.ofInt f64 a)
   | _, _ => none
 
+/-- The value of a floating operation on constants: an integer of a
+kind, which for `float` and `double` is the encoding, or the encoding of
+a `long double`. -/
+inductive Val where
+  | int (k : IntKind) (v : Int)
+  | quad (bits : Nat)
+  deriving Repr, Inhabited, DecidableEq
+
+/-- The value of a call of the function `name` on constant arguments, by
+the model. An argument of type `long double` is its encoding. `none` as
+for `evalInt`. -/
+def eval (name : String) (args : List Int) : Option Val :=
+  let f32 := Ieee.binary32
+  let f64 := Ieee.binary64
+  let q := Ieee.binary128
+  let bool (b : Bool) : Option Val := some (.int .int (if b then 1 else 0))
+  let quad (v : Nat) : Option Val := some (.quad v)
+  match name, args with
+  | "mk128", [lo, hi] => quad (lo.toNat % 2 ^ 64 + 2 ^ 64 * (hi.toNat % 2 ^ 64))
+  | "lo128", [a] => some (.int .ullong (a.toNat % 2 ^ 64))
+  | "hi128", [a] => some (.int .ullong (a.toNat / 2 ^ 64))
+  | "neg128", [a] => quad (Ieee.neg q a.toNat)
+  | "add128", [a, b] => quad (Ieee.add q a.toNat b.toNat)
+  | "sub128", [a, b] => quad (Ieee.sub q a.toNat b.toNat)
+  | "mul128", [a, b] => quad (Ieee.mul q a.toNat b.toNat)
+  | "div128", [a, b] => quad (Ieee.div q a.toNat b.toNat)
+  | "eq128", [a, b] => bool (Ieee.eq q a.toNat b.toNat)
+  | "ne128", [a, b] => bool (!Ieee.eq q a.toNat b.toNat)
+  | "lt128", [a, b] => bool (Ieee.lt q a.toNat b.toNat)
+  | "le128", [a, b] => bool (Ieee.le q a.toNat b.toNat)
+  | "gt128", [a, b] => bool (Ieee.lt q b.toNat a.toNat)
+  | "ge128", [a, b] => bool (Ieee.le q b.toNat a.toNat)
+  | "nz128", [a] => bool (Ieee.nonzero q a.toNat)
+  | "f2q", [a] => quad (Ieee.convert f32 q a.toNat)
+  | "d2q", [a] => quad (Ieee.convert f64 q a.toNat)
+  | "q2f", [a] => some (.int .uint (Ieee.convert q f32 a.toNat))
+  | "q2d", [a] => some (.int .ullong (Ieee.convert q f64 a.toNat))
+  | "q2i", [a] => (Ieee.toInt q a.toNat).bind fun v =>
+      if -(2 ^ 63 : Int) ≤ v ∧ v < 2 ^ 63 then some (.int .llong v) else none
+  | "q2u", [a] => (Ieee.toInt q a.toNat).bind fun v =>
+      if 0 ≤ v ∧ v < 2 ^ 64 then some (.int .ullong v) else none
+  | "i2q", [a] => quad (Ieee.ofInt q a)
+  | "u2q", [a] => quad (Ieee.ofInt q a)
+  | _, _ => (evalInt name args).map fun (k, v) => .int k v
+
 /-! ## Floating constants (§6.4.4.2) -/
 
 /-- The value of the digits `ds` in base `b`, a point among them ignored,
@@ -399,7 +625,7 @@ def literal (spelling : String) : Except String (FloatKind × Nat) := do
     | some 'f' => if cs.take 2 == ['0', 'x'] && !cs.contains 'p' then (FloatKind.double, cs)
                   else (FloatKind.float, cs.dropLast)
     | _ => (FloatKind.double, cs)
-  let some f := format kind | throw "long double values are not supported"
+  let f := format kind
   let bad : Except String (FloatKind × Nat) := throw s!"the floating constant {spelling}"
   if cs.take 2 == ['0', 'x'] then
     let body := cs.drop 2

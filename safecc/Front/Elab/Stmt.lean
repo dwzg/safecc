@@ -515,6 +515,7 @@ def elabFun (specs : List Ast.Spec) (d : Ast.Declarator) (kr : List Ast.Decl)
       ps := ps ++ [(bp, bt)]
       let mut off := 0
       for (c, t) in rest do
+        off ← slotAt off t
         copies := copies ++ [.expr (.assign t (.var c)
           (.load t (slotLv dm t (.cast bt slotPtr (.load bt (.var bp))) off)))]
         off := off + (← slotsOf t)
@@ -586,8 +587,11 @@ def elabUnit (dm : DataModel) (tu : Ast.TransUnit) : Except String (Program × L
         throw s!"the object '{o.name}' has the incomplete type {o.ty.ty} (C17 6.9.2p3)"
       globals := globals ++
         [{ name := o.name, ty := o.ty.ty, readOnly := o.ty.const, init := o.init.getD [] }]
+  -- the structure that holds a `long double`, before the types that have
+  -- a member of it
+  let composites := (if s.ld then [Fp.ldDef] else []) ++ s.composites.toList
   if !withArgs then
-    return ({ composites := s.composites.toList, globals := globals, funs := s.funs.toList,
+    return ({ composites := composites, globals := globals, funs := s.funs.toList,
               main := "main" }, s.fpUsed)
   -- The program is started without arguments: `argc` is 0 and `argv[0]` a
   -- null pointer (§5.1.2.2.1p2). The entry point is a function that calls
@@ -599,13 +603,13 @@ def elabUnit (dm : DataModel) (tu : Ast.TransUnit) : Except String (Program × L
   let ret0 : Stmt := Stmt.return (some (.intConst .int 0))
   let funs := s.funs.toList.map fun f =>
     if f.name == "main" then { f with body := .seq f.body ret0 } else f
-  return ({ composites := s.composites.toList, globals := globals ++ [argv],
+  return ({ composites := composites, globals := globals ++ [argv],
             funs := funs ++ [entry], main := ".start" }, s.fpUsed)
 
 /-- The core program of a translation unit for the target `t`: floating
-values are the integers of their encodings, and the functions for
-floating arithmetic that the program calls are part of it
-(`safecc.Front.Elab.Fp`). -/
+values are the integers of their encodings, or structures of two for
+`long double`, and the functions for floating arithmetic that the
+program calls are part of it (`safecc.Front.Elab.Fp`). -/
 def elabProgram (t : Target) (tu : Ast.TransUnit) : Except String Program := do
   let (p, used) ← elabUnit t.dataModel tu
   let p := Fp.coreProgram p
@@ -620,7 +624,8 @@ def elabProgram (t : Target) (tu : Ast.TransUnit) : Except String Program := do
   | .ok rtu =>
     match elabUnit t.dataModel rtu with
     | .error e => fail e
-    | .ok (rt, _) => return { p with funs := rt.funs.filter (·.name != "main") ++ p.funs }
+    | .ok (rt, _) =>
+      return { p with funs := (Fp.coreProgram rt).funs.filter (·.name != "main") ++ p.funs }
 
 end safecc.Front.Elab
 

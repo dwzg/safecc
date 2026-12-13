@@ -247,9 +247,10 @@ The following items are deferred. All of them are needed for full C17
 conformance:
 - floating-point types in the core language. The IEEE 754 model is
   `safecc.C.Ieee`; until the core language has the types, the front end
-  elaborates `float` and `double` to integers and calls (05-frontend,
+  elaborates `float` and `double` to integers, `long double` to a
+  structure of two, and their operations to calls (05-frontend,
   stage 8), so the semantics does not report the undefined behaviour of
-  §6.3.1.4p1, and `long double` has no values;
+  §6.3.1.4p1;
 - bit-fields in the core language: the front end elaborates them to
   members of character type and shifts and masks (05-frontend, stage 5),
   for which a structure or union type has a least alignment
@@ -317,10 +318,10 @@ conformance:
 1. **Grow the corpus.** Then add a random program generator in Lean (in the
    style of Csmith), so that differential testing scales.
 2. ~~**`switch`, `goto` and labels.**~~ Done (decision 7).
-3. **Floating point.** The Lean IEEE 754 binary32/binary64 model is
-   there (`safecc.C.Ieee`), used by the front end (05-frontend, stage 8).
-   Next: floating types in the core language with the model as their
-   meaning, and `long double`.
+3. **Floating point.** The Lean IEEE 754 model is there
+   (`safecc.C.Ieee`: binary32, binary64 and binary128), used by the
+   front end (05-frontend, stage 8). Next: floating types in the core
+   language with the model as their meaning.
 4. **Unsequenced side effects.** Detect them dynamically, or rule them out
    in the safe profile.
 5. ~~**A small-step or relational semantics.**~~ Done (decision 8).

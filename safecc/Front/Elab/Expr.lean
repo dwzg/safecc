@@ -16,12 +16,11 @@ checked; a violation is an error.
 Types and expressions depend on each other (array sizes, `sizeof`), so
 the functions are in one recursion, on fuel that bounds its depth.
 
-Values of the types `float` and `double` are integers here, and their
-operations calls (`safecc.Front.Elab.Fp`, `Conv.lean`).
+Values of the types `float` and `double` are integers here, those of
+type `long double` structures of two, and their operations calls
+(`safecc.Front.Elab.Fp`, `Conv.lean`).
 
-Not supported yet (an error says so): values of type `long double` (the
-type can be named: objects of it have a size, an alignment and no value
-that an expression could use), complex types, volatile bit-fields,
+Not supported (an error says so): complex types, volatile bit-fields,
 variably modified types and `_Atomic`.
 
 There is one thread: an object with thread storage duration
@@ -124,6 +123,7 @@ def elabSpecs : Nat → List Ast.Spec → E SpecInfo
         else match prim.type with
           | .ok t => pure { ty := t }
           | .error e => err e : E QType)
+    if base.ty == .float .longDouble then modify fun s => { s with ld := true }
     return { info with ty := { ty := base.ty, const := base.const || const,
                                volatile := base.volatile || volatile } }
 
@@ -498,10 +498,11 @@ def elabExpr : Nat → Ast.Expr → E EV
       -- §6.4.4.2: the encoding of the nearest value of the type
       match Fp.literal sp with
       | .ok (fk, bits) =>
-        let (_, _, R) ← fpInfo fk
-        match R with
-        | .int k => return { e := .intConst k bits, t := .float fk }
-        | _ => err "elaboration: floating constant"
+        match Fp.repr fk with
+        | some k => return { e := .intConst k bits, t := .float fk }
+        | none =>
+          modify fun s => { s with ld := true }
+          return { e := ← ldConst bits, t := .float fk }
       | .error e => err e
     | .const _ => err "elaboration: unknown constant"
     | .string (.str k vals) =>
@@ -558,11 +559,15 @@ def elabExpr : Nat → Ast.Expr → E EV
         if inBlock.isEmpty then
           return { e := .call cty f.e (named.take k ++ [.nullPtr bt]), t := r }
         let mut total := 0
+        let mut wide := false
         let mut placed : List (Nat × CType × Expr) := []
         for (t, e) in inBlock do
-          placed := placed ++ [(total, t, e)]
-          total := total + (← slotsOf t)
-        let blk ← tempVar (.array (.int .ullong) total)
+          let off ← slotAt total t
+          if (← alignOf t) > 8 then wide := true
+          placed := placed ++ [(off, t, e)]
+          total := off + (← slotsOf t)
+        -- the block is aligned as its strictest argument is
+        let blk ← tempVar (← alignedType (.array (.int .ullong) total) (if wide then 16 else 8))
         let base : Expr := .decay (.var blk)
         let stores := placed.map fun (off, t, e) => Expr.assign t (slotLv dm t base off) e
         let call : Expr := .call cty f.e (named.take k ++ [.cast slotPtr bt base])

@@ -450,9 +450,26 @@ A value is the integer of its encoding and an operation is a call
 #guard run "#include <stdarg.h>
   int f(int n, ...) { va_list ap; va_start(ap, n); double d = va_arg(ap, double); va_end(ap); return (int)(d * 2); }
   int main(void) { float x = 2.5f; return f(1, x); }" = "exit 5"
--- §6.4.4.2p4: long double constants have no value here
-#guard rejects (mainOf "return (int)1.0L;") "long double values are not supported"
-#guard rejects (mainOf "long double x = 1; return 0;") "long double values are not supported"
+-- long double (binary128, RISC-V ELF psABI): a structure of the two
+-- halves of the encoding in the core program, aligned to 16 bytes
+#guard val "return (int)1.0L + sizeof(1.0L) + _Alignof(long double) + sizeof(1.0L + 1.0) + sizeof(1.0f * 1.0l);" = "exit 65"
+#guard val "long double x = 1; x += 0.5L; x *= 3; return (int)(x * 2) + (x == 4.5L) + (x > 4.4) + !x;" = "exit 11"
+#guard val "long double x = 1; x += 0.5L; x *= 3; return (int)(x * 2) + (x == 4.5L) + (x > 4.4) + !x;" "" Target.rv32 = "exit 11"
+#guard val "static long double a[2] = { 0.1L + 0.2L, -3 }; long double z = 0.3L; \
+            return (a[0] != z) + (a[0] > z) * 2 + (int)-a[1] * 4 + ((double)a[0] == 0.3) * 16 + (0.1L != 0.1) * 32;" = "exit 63"
+#guard val "long double x = 2; return (int)(x++ + ++x + x-- + --x) + (int)-x + (x ? 100 : 0);" = "exit 110"
+#guard val "volatile long double v = 1; v += 0.5L; v++; return (int)(v * 4);" = "exit 10"
+#guard val "unsigned long long u = (unsigned long long)1e19L; long double x = u; return (x == 1e19L) + (u == 10000000000000000000ULL);" = "exit 2"
+#guard run "struct s { char c; long double v; }; long double g = 1.25L;
+  long double f(int a, int b, int c, int d, int e, int f6, int g7, long double x, struct s y) { return x + y.v + a; }
+  int main(void) { struct s y = { 1, 2.5L }; return (int)(f(1, 0, 0, 0, 0, 0, 0, g, y) * 4) + sizeof y; }" = "exit 51"
+#guard run "#include <stdarg.h>
+  long double f(int n, ...) { va_list ap; va_start(ap, n); int i = va_arg(ap, int); long double x = va_arg(ap, long double);
+    double d = va_arg(ap, double); long double y = va_arg(ap, long double); va_end(ap); return i + x + d + y; }
+  int main(void) { return (int)(f(0, 1, 2.5L, 0.25, 4.0L) * 4); }" = "exit 31"
+#guard rejects (mainOf "return 5.0L % 2;") "an operator on integers has operands of the types long double and int"
+#guard rejects (mainOf "long double x = 1; switch (x) { default: return 0; }")
+  "the expression of a switch statement has type long double"
 #guard val "volatile double v = 1; v += 0.5; v++; return (int)(v * 4);" = "exit 10"
 -- constraints: integer operands only (§6.5.5p2, §6.5.7p2, §6.5.3.3p1, §6.5.2.1p1)
 #guard rejects (mainOf "return 5.0 % 2;") "an operator on integers has operands of the types double and int"

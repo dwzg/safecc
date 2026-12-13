@@ -634,6 +634,14 @@ Decimal constants are rounded correctly from the exact rational value.
 - No soft-float library and no other compiler's floating-point code was
   read. gcc, clang and glibc (`strtod`) on x86-64 were used as test
   oracles only.
+- **`long double`** (2026-12-13): IEC 60559 binary128 with the size and
+  alignment of the RISC-V ELF psABI, by the same model (it is generic
+  in the format) and by functions written for this project on
+  significands of two words, with the classical algorithms for numbers
+  of several words (Knuth, *The Art of Computer Programming*, vol. 2,
+  §4.3.1, as for `safecc/Front/Wide.lean`). gcc's `__float128` and
+  libquadmath's `strtoflt128` were used as test oracles only, through
+  the compiler; their sources were not read.
 - **Added:** 2026-12-12.
 
 ## Bit-fields (`safecc/Front/Elab/Conv.lean`, `Expr.lean`, `Init.lean`; `CompositeDef.align`)
