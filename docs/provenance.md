@@ -656,7 +656,10 @@ rule was checked on random structures against clang for `riscv64` and
 (`scripts/gen-layout-tests.py`, `tests/Layout`). Keeping the bit-fields in
 bytes of the core type, with loads, shifts, masks and stores, and the
 zeros for automatic objects were written for this project. The types and
-promotions follow C17 §6.7.2.1 and §6.3.1.1p2.
+promotions follow C17 §6.7.2.1 and §6.3.1.1p2. What an access to a
+volatile bit-field is (2026-12-13: the bytes that hold it, and for a
+store the bytes it shares first) was chosen for this project under
+§6.7.3p7, with §3.14p3 for what a store may touch.
 - **Added:** 2026-12-12.
 
 ## The compiler as one function (`safecc/Compiler/Compile.lean`)

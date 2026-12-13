@@ -275,7 +275,16 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
        though the program is defined; and an automatic array without an
        initializer is limited to 4096 bytes of bit-fields.
      - Bit-fields of more than 32 bits use 64-bit arithmetic (on RV32
-       that of stage 7). Volatile bit-fields are not supported.
+       that of stage 7).
+     - *Volatile bit-fields* (§6.7.3p7, implementation-defined). An
+       access is a volatile access of each byte that holds the
+       bit-field, in the order of the addresses. A read reads them. A
+       simple assignment reads the bytes that the bit-field shares with
+       other members (they are one memory location, §3.14p3) and then
+       writes all its bytes; `op=`, `++` and `--` read all its bytes,
+       once, and then write them. No access is as wide as the declared
+       type, and none touches a byte that holds no part of the
+       bit-field.
    - *Arguments* (§6.5.2.2, §6.7.6.3p9, §7.16; `Conv.lean`, "Passing
      arguments"). The core language and the back end pass at most eight
      arguments, in registers. The elaborator gives a function with more
@@ -331,8 +340,6 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      - Compatibility with a prototype (§6.7.6.3p15) is checked: no
        ellipsis, parameters that are their own promotions, or the
        promoted types of the definition's parameters.
-   - *Not supported yet*, an error and never a wrong program: volatile
-     bit-fields.
    - *Not supported, as the standard allows:* complex types
      (`__STDC_NO_COMPLEX__`; no freestanding implementation needs them,
      §4p6), variable length arrays (`__STDC_NO_VLA__`), `_Atomic`
@@ -577,6 +584,7 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
 10. Functions without a prototype and definitions with an identifier
     list. Done.
 11. `long double` as binary128 (stage 8). Done.
-12. Next: volatile bit-fields; the speed of the interpreter (its
-    memory) and of the code for 64-bit integers on RV32; the corpus of
-    `tests/Difftest` as C source; the proofs of stages 7 and 8.
+12. Volatile bit-fields. Done.
+13. Next: the speed of the interpreter (its memory) and of the code
+    for 64-bit integers on RV32; the corpus of `tests/Difftest` as C
+    source; the proofs of stages 7 and 8.

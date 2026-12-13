@@ -50,7 +50,16 @@ A bit-field of width `w` that starts at bit `bit` of an array of
 `unsigned char` lies in the bytes `bit / 8` to `(bit + w - 1) / 8`, at
 most eight (the layout keeps it inside a unit of its declared type). It is
 read by loading these bytes, and written by storing them: a byte it shares
-is loaded first, for the bits that stay. -/
+is loaded first, for the bits that stay.
+
+A volatile bit-field (§6.7.3p7: what an access to a volatile object is,
+is implementation-defined) is accessed through its bytes, each by a
+volatile access of one byte, in the order of their addresses. A read
+reads the bytes that hold the bit-field. A simple assignment reads the
+bytes that the bit-field shares with other members, which are part of
+the same memory location (§3.14p3), and then writes all its bytes.
+A compound assignment, `++` or `--` reads all its bytes, once, and
+then writes them. -/
 
 /-- The type of the value of a bit-field of declared kind `k` and width
 `w`. For a kind that the integer promotions change or leave at `int` or
@@ -83,19 +92,40 @@ def bitValue (dm : DataModel) (wk : IntKind) (x : Expr) (w : Nat) (k : IntKind) 
       to sk (.binop .sub sk (.cast (.int wk) (.int sk) (.binop .bxor wk x (.intConst wk m)))
         (.intConst sk m))
 
-/-- The bits of the bit-field at bit `bit`, of width `w`, in the bytes that
-`byte` designates: an expression of kind `bitWork` less than `2 ^ w`. -/
-def bitLoad (dm : DataModel) (byte : Nat → Expr) (bit w : Nat) : Expr :=
+/-- Of the bytes of the bit-field at bit `bit`, of width `w`, those with
+the numbers `is` (0 is its first byte), put together in the kind
+`bitWork`: byte `i` at the bits from `8 * i`, zero for the others. `vol`
+makes each read a volatile access. -/
+def bitBytes (dm : DataModel) (byte : Nat → Expr) (bit w : Nat) (vol : Bool) (is : List Nat) :
+    Expr :=
+  let wk := bitWork dm bit w
+  let part (i : Nat) : Expr :=
+    let lv := byte (bit / 8 + i)
+    let b : Expr := .cast (.int .uchar) (.int wk)
+      (if vol then .vload .uchar lv else .load (.int .uchar) lv)
+    if i == 0 then b else .binop .shl wk b (.intConst .int (8 * i))
+  match is with
+  | [] => .intConst wk 0
+  | i :: rest => rest.foldl (fun acc j => .binop .bor wk acc (part j)) (part i)
+
+/-- The number of bytes that hold the bit-field at bit `bit` of width `w`. -/
+def bitCount (bit w : Nat) : Nat := (bit % 8 + w + 7) / 8
+
+/-- The bits of the bit-field at bit `bit`, of width `w`, from its bytes
+put together (`bitBytes`): an expression of kind `bitWork` less than
+`2 ^ w`. -/
+def bitField (dm : DataModel) (raw : Expr) (bit w : Nat) : Expr :=
   let wk := bitWork dm bit w
   let sh := bit % 8
-  let n := (sh + w + 7) / 8
-  let part (i : Nat) : Expr :=
-    let b : Expr := .cast (.int .uchar) (.int wk) (.load (.int .uchar) (byte (bit / 8 + i)))
-    if i == 0 then b else .binop .shl wk b (.intConst .int (8 * i))
-  let raw := (List.range n).drop 1 |>.foldl (fun acc i => .binop .bor wk acc (part i)) (part 0)
+  let n := bitCount bit w
   let shifted := if sh == 0 then raw else .binop .shr wk raw (.intConst .int sh)
   if sh + w == 8 * n && n * 8 == dm.width wk && sh == 0 then shifted
   else .binop .band wk shifted (.intConst wk (2 ^ w - 1))
+
+/-- The bits of the bit-field at bit `bit`, of width `w`, in the bytes that
+`byte` designates: an expression of kind `bitWork` less than `2 ^ w`. -/
+def bitLoad (dm : DataModel) (byte : Nat → Expr) (bit w : Nat) (vol : Bool := false) : Expr :=
+  bitField dm (bitBytes dm byte bit w vol (List.range (bitCount bit w))) bit w
 
 /-- The assignments that store `us` in the bit-field at bit `bit`, of
 width `w`: `us` is an expression of kind `bitWork` without effects, the
@@ -231,7 +261,8 @@ def rval (v : EV) : E EV := do
     let rk := bitKind dm k w
     if effectFree v.e || bit % 8 + w ≤ 8 then
       let byte (i : Nat) : Expr := elemLv dm uc v.e i
-      return { e := bitValue dm (bitWork dm bit w) (bitLoad dm byte bit w) w k, t := .int rk }
+      return { e := bitValue dm (bitWork dm bit w) (bitLoad dm byte bit w v.volatile) w k,
+               t := .int rk }
     else
       -- the lvalue is evaluated once: the address of its bytes is kept
       let pt : CType := .pointer {} uc
@@ -239,7 +270,8 @@ def rval (v : EV) : E EV := do
       let byte (i : Nat) : Expr :=
         .deref (.ptrAdd uc (.load pt (.var c)) (.intConst (ptrdiffKind dm) i))
       return { e := .comma (.assign pt (.var c) (.decay v.e))
-                 (bitValue dm (bitWork dm bit w) (bitLoad dm byte bit w) w k), t := .int rk }
+                 (bitValue dm (bitWork dm bit w) (bitLoad dm byte bit w v.volatile) w k),
+               t := .int rk }
   | _, _ => pure ()
   match v.t with
   | .array elem _ =>
@@ -633,9 +665,8 @@ def selectMember (v : EV) (f : String) : E EV := do
           v := { e := .member v.e k tag g, t := m.ty, lv := true, const := v.const || c,
                  volatile := v.volatile || vol, temp := v.temp }
         | some (.bits _ _ b) =>
-          if v.volatile then err "volatile bit-fields are not supported"
           v := { e := .member v.e k tag b.run, t := .int b.kind, lv := true, const := v.const || c,
-                 temp := v.temp, bits := some (b.bit, b.width) }
+                 volatile := v.volatile || vol, temp := v.temp, bits := some (b.bit, b.width) }
         | none => err "elaboration: no such member"
       | _ => err "elaboration: a member of an object that is no structure"
     return v
@@ -895,8 +926,10 @@ def requireModifiable (v : EV) : E Unit := do
 value the bit-field has. `l` is evaluated once: the address of its bytes
 is kept in a temporary object if `l` is not simple. The value of the
 expression is that of the bit-field after the assignment (§6.5.16p3), or
-with `post` the one before (§6.5.2.4p2). -/
-def bitAssign (l : EV) (new : EV → E Expr) (post : Bool) : E EV := do
+with `post` the one before (§6.5.2.4p2). `simple` says that `new` does not
+use the value the bit-field has: a volatile bit-field is then not read,
+but for the bytes it shares (`Bit-fields`). -/
+def bitAssign (l : EV) (new : EV → E Expr) (post : Bool) (simple : Bool := false) : E EV := do
   let (some (bit, w), CType.int k) := (l.bits, l.t) | err "elaboration: not a bit-field"
   let dm := (← get).dm
   let uc : CType := .int .uchar
@@ -909,7 +942,19 @@ def bitAssign (l : EV) (new : EV → E Expr) (post : Bool) : E EV := do
     let c ← tempVar pt
     pre := [.assign pt (.var c) (.decay l.e)]
     byte := fun i => .deref (.ptrAdd uc (.load pt (.var c)) (.intConst (ptrdiffKind dm) i))
-  let read := bitValue dm wk (bitLoad dm byte bit w) w k
+  -- a volatile bit-field: its bytes, read once and put together
+  let sh := bit % 8
+  let n := bitCount bit w
+  let raw ← (if l.volatile then do
+      let c ← tempVar (.int wk)
+      let whole (i : Nat) : Bool := 8 * i ≥ sh && 8 * i + 8 ≤ sh + w
+      let which := if simple then (List.range n).filter (!whole ·) else List.range n
+      pure (some (c, Expr.assign (.int wk) (.var c) (bitBytes dm byte bit w true which)))
+    else pure none : E (Option (Ident × Expr)))
+  if let some (_, rd) := raw then pre := pre ++ [rd]
+  let read := match raw with
+    | some (c, _) => bitValue dm wk (bitField dm (.load (.int wk) (.var c)) bit w) w k
+    | none => bitValue dm wk (bitLoad dm byte bit w) w k
   let mut cur : EV := { e := read, t := .int rk }
   if post then
     let old ← tempVar (.int rk)
@@ -923,7 +968,17 @@ def bitAssign (l : EV) (new : EV → E Expr) (post : Bool) : E EV := do
   let us := if bit % 8 == 0 then u else .binop .shl wk u (.intConst .int (bit % 8))
   let set := Expr.assign (.int wk) (.var tmp) us
   let stored : Expr := .load (.int wk) (.var tmp)
-  let stores := bitStores dm byte bit w stored
+  let stores := match raw with
+    | some (c, _) =>
+      -- the bytes with the new bits, each written by a volatile access
+      let rawV : Expr := .load (.int wk) (.var c)
+      let keep : Int := 2 ^ dm.width wk - 1 - (2 ^ w - 1) * 2 ^ sh
+      Expr.assign (.int wk) (.var c)
+          (.binop .bor wk (.binop .band wk rawV (.intConst wk keep)) stored) ::
+        (List.range n).map fun i =>
+          Expr.vstore .uchar (byte (bit / 8 + i)) (.cast (.int wk) (.int .uchar)
+            (if i == 0 then rawV else .binop .shr wk rawV (.intConst .int (8 * i))))
+    | none => bitStores dm byte bit w stored
   let result :=
     if post then cur.e
     else bitValue dm wk (if bit % 8 == 0 then stored
@@ -932,7 +987,7 @@ def bitAssign (l : EV) (new : EV → E Expr) (post : Bool) : E EV := do
 
 /-- Simple assignment of a converted value (§6.5.16.1). -/
 def assignEV (l : EV) (r : Expr) : E EV := do
-  if l.bits.isSome then return ← bitAssign l (fun _ => pure r) false
+  if l.bits.isSome then return ← bitAssign l (fun _ => pure r) false true
   if !l.volatile then return { e := .assign l.t l.e r, t := l.t }
   match l.t with
   | .int k => return { e := .vstore k l.e r, t := l.t }

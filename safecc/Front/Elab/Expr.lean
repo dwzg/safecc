@@ -20,8 +20,8 @@ Values of the types `float` and `double` are integers here, those of
 type `long double` structures of two, and their operations calls
 (`safecc.Front.Elab.Fp`, `Conv.lean`).
 
-Not supported (an error says so): complex types, volatile bit-fields,
-variably modified types and `_Atomic`.
+Not supported (an error says so): complex types, variably modified
+types and `_Atomic`.
 
 There is one thread: an object with thread storage duration
 (`_Thread_local`, §6.2.4p4) is an object with static storage duration.
@@ -253,7 +253,6 @@ def elabStruct : Nat → Bool → Option String → List Ast.StructDecl → E CT
             let w := wv.toNat
             if w == 0 && di.name.isSome then
               err "a bit-field of width 0 with a declarator (C17 6.7.2.1p4)"
-            if di.ty.volatile then err "volatile bit-fields are not supported"
             let unit := 8 * dm.sizeOf k
             if u then
               -- each member of a union starts at its first bit
@@ -268,9 +267,10 @@ def elabStruct : Nat → Bool → Option String → List Ast.StructDecl → E CT
                   bfs := bfs ++ [{ name := x, run := run, bit := 0, width := w, kind := k }]
                   minAlign := max minAlign (dm.sizeOf k)
                   ms := ms ++ [mem]
-                  if di.ty.const then
+                  if di.ty.const || di.ty.volatile then
                     modify fun s => { s with memberQuals :=
-                      ((kind, core, x), true, false) :: ((kind, core, run), true, false) :: s.memberQuals }
+                      ((kind, core, x), di.ty.const, di.ty.volatile) ::
+                        (if di.ty.const then [((kind, core, run), true, false)] else []) ++ s.memberQuals }
                 | none => pads := pads ++ [mem]
             else
               let st := start.getD cur
@@ -286,9 +286,10 @@ def elabStruct : Nat → Bool → Option String → List Ast.StructDecl → E CT
                   let run := s!".bf{runs}"
                   bfs := bfs ++ [{ name := x, run := run, bit := bitpos - 8 * st, width := w, kind := k }]
                   minAlign := max minAlign (dm.sizeOf k)
-                  if di.ty.const then
+                  if di.ty.const || di.ty.volatile then
                     modify fun s => { s with memberQuals :=
-                      ((kind, core, x), true, false) :: ((kind, core, run), true, false) :: s.memberQuals }
+                      ((kind, core, x), di.ty.const, di.ty.volatile) ::
+                        (if di.ty.const then [((kind, core, run), true, false)] else []) ++ s.memberQuals }
                 | none => pure ()
                 bitpos := bitpos + w
           | .mk d none =>

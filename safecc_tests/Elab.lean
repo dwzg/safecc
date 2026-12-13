@@ -329,7 +329,39 @@ def body (src : String) : String :=
 #guard rejects (mainOf "v.b = 1; return 0;" "struct s { const int b : 3; } v;") "const-qualified type (C17 6.5.16p2)"
 #guard rejects (mainOf "v = w; return 0;" "struct s { const int b : 3; int c; } v, w;") "has a const member (C17 6.5.16p2)"
 #guard rejects (mainOf "return 0;" "struct s { int : 3; };") "has no named member (C17 6.7.2.1p8)"
-#guard rejects (mainOf "return v.b;" "struct s { volatile int b : 3; } v;") "volatile bit-fields are not supported"
+
+/-! ### Volatile bit-fields (§6.7.3p7, implementation-defined)
+
+A volatile access of each byte that holds the bit-field, in the order of
+the addresses. An assignment reads the bytes the bit-field shares before
+it writes; `op=`, `++` and `--` read all bytes once. -/
+
+/-- The exit status and the observable events of a source text. -/
+def events (src : String) : Option (Int × List Event) :=
+  match core src with
+  | .error _ => none
+  | .ok prog => (runTrace Target.rv64 prog).toOption
+
+def bfSrc : String := "struct r { unsigned a : 3; volatile unsigned b : 7; unsigned c : 14; }; struct r g = { 1, 2, 3 };"
+
+-- `b` is in bits 3 to 9: it shares both of its bytes
+#guard events (mainOf "return g.b;" bfSrc) = some (2, [.vread 4096 1 17, .vread 4097 1 12])
+#guard events (mainOf "g.b = 5; return 0;" bfSrc)
+  = some (0, [.vread 4096 1 17, .vread 4097 1 12, .vwrite 4096 1 41, .vwrite 4097 1 12])
+#guard events (mainOf "g.b += 5; return 0;" bfSrc)
+  = some (0, [.vread 4096 1 17, .vread 4097 1 12, .vwrite 4096 1 57, .vwrite 4097 1 12])
+#guard events (mainOf "return g.b++ + g.a + g.c;" bfSrc)
+  = some (6, [.vread 4096 1 17, .vread 4097 1 12, .vwrite 4096 1 25, .vwrite 4097 1 12])
+-- a volatile structure: a bit-field of whole bytes is written without a
+-- read; one that shares a byte reads that byte
+#guard events (mainOf "g.b = 5; g.c = 1; return g.b++;"
+    "volatile struct r { unsigned a : 8; unsigned b : 16; unsigned c : 4; } g = { 1, 2, 3 };")
+  = some (5, [.vwrite 4097 1 5, .vwrite 4098 1 0, .vread 4099 1 3, .vwrite 4099 1 1,
+              .vread 4097 1 5, .vread 4098 1 0, .vwrite 4097 1 6, .vwrite 4098 1 0])
+#guard val "struct s { volatile int b : 3; volatile long long w : 40; } v = { -3, 5 }; \
+            v.b++; v.w -= 1LL << 39; return v.b + 2 + (v.w == 5 - (1LL << 39)) * 10 + (v.w < 0) * 20;" = "exit 30"
+#guard val "struct s { volatile int b : 3; volatile long long w : 40; } v = { -3, 5 }; \
+            v.b++; v.w -= 1LL << 39; return v.b + 2 + (v.w == 5 - (1LL << 39)) * 10 + (v.w < 0) * 20;" "" Target.rv32 = "exit 30"
 
 /-! ## Variable arguments and more than eight parameters (§6.5.2.2, §7.16) -/
 
