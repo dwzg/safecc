@@ -868,8 +868,12 @@ def passPtr (dm : DataModel) (tenv : TypeEnv) (Γ : Scope) (q : Quals) (U : CTyp
   match Γ.find x with
   | some w =>
     if w.obj = some U ∧ isPtr w.ty = true ∧ (q.const = true ∨ w.ro = false) ∧
-        Bound.pass nd w.cnt = true ∧ okType dm tenv depth U = true ∧ w.out = false then .ok (Γ, [])
+        Bound.pass nd w.cnt = true ∧ okType dm tenv depth U = true ∧ w.out = false ∧
+        (w.cnt = none ∨ nd ≠ none) then .ok (Γ, [])
     else .error (if w.out = true then s!"{x} is an out-parameter and is passed on"
+      else if w.cnt.isSome ∧ nd = none then s!"{x} is declared with __counted_by and is passed \
+        for a pointer to one object: it may point one past its last element, so &{x}[i] is \
+        passed (C17 6.5.6p8)"
       else if w.obj = some U ∧ isPtr w.ty = true ∧ (q.const = true ∨ w.ro = false) then
       s!"{x} is passed for more elements than it is known to point to, or it may be a null \
         pointer (__counted_by)"
@@ -1064,7 +1068,7 @@ def ptrHeld (Γ : Scope) : Option Ident → Bool
   | none => true
   | some x =>
     match Γ.find x with
-    | some w => isPtr w.ty && w.init && !w.out
+    | some w => isPtr w.ty && w.init && !w.out && w.cnt.isNone
     | none => false
 
 /-- Whether `e` is a pointer an object of pointer type to `U` qualified
@@ -1076,7 +1080,8 @@ def ptrSrc (Γ : Scope) (q : Quals) (U : CType) : Expr → Bool
   | .nullPtr _ => true
   | .load (.pointer _ _) (.var y) =>
     match Γ.find y with
-    | some w => isPtr w.ty && decide (w.obj = some U) && (q.const || !w.ro) && !w.out
+    | some w =>
+      isPtr w.ty && decide (w.obj = some U) && (q.const || !w.ro) && !w.out && w.cnt.isNone
     | none => false
   | .cast src dst e => decide (dst = .pointer q U) && constKept src q && ptrSrc Γ q U e
   | _ => false
@@ -1425,8 +1430,11 @@ def chkLv (Γ : Scope) : Expr → Except String (Place × Scope)
     | some v =>
       match v.obj with
       | some T =>
-        if isPtr v.ty = true ∧ x' = x then .ok ({ root := x, ty := T, sub := T, off := some 0 }, Γ)
-        else .error s!"{x} is not a pointer"
+        if isPtr v.ty = true ∧ x' = x ∧ v.cnt = none then
+          .ok ({ root := x, ty := T, sub := T, off := some 0 }, Γ)
+        else .error (if v.cnt.isSome then s!"{x} is declared with __counted_by: it may point \
+          one past its last element, so its elements are read as {x}[i] (C17 6.5.6p8)"
+          else s!"{x} is not a pointer")
       | none => .error s!"{x} is not a pointer to an object of the profile"
     | none => .error s!"{x} is not an object"
   | .member lv ck tag f => do

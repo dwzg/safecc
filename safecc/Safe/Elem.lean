@@ -681,6 +681,20 @@ theorem holdsG_sub_aligned {dm : DataModel} {tenv : TypeEnv} {m : Mem} {T U : CT
     Nat.dvd_trans (Nat.dvd_of_mod_eq_zero hA) (Nat.dvd_of_mod_eq_zero hal)
   exact Nat.mod_eq_zero_of_dvd (Nat.dvd_add h1 (Nat.dvd_of_mod_eq_zero ho))
 
+/-- The address of a subobject of an object of the profile is a value of
+a pointer (§6.2.6.1), and so is the address one past it (§6.5.6p8). -/
+theorem holdsG_sub_addr_lt {dm : DataModel} {tenv : TypeEnv} {m : Mem} {T U : CType}
+    {b : Nat → Bool} {ro : Bool} {id : AllocId} {base o s al : Nat}
+    (h : HoldsG dm tenv m T b ro id ⟨.alloc id, base⟩) (hs : Sub dm tenv T o U)
+    (hU : sizeAlign dm tenv U = some (s, al)) : base + o + s < 2 ^ (8 * dm.sizeofPointer) := by
+  have hw := h.wf
+  obtain ⟨a, S, A, -, hp, -, -, -, -, hS, -, -, -, hlim, -⟩ := h
+  cases hp
+  obtain ⟨-, s', a', hU', hle, -, -⟩ := hs.bounds hw hS
+  rw [hU] at hU'
+  cases hU'
+  omega
+
 /-- A subobject of an object of the profile has a type of the profile. -/
 theorem holdsG_sub_wf {dm : DataModel} {tenv : TypeEnv} {m : Mem} {T U : CType}
     {b : Nat → Bool} {ro : Bool} {id : AllocId} {p : Pointer} {o : Nat}
@@ -707,6 +721,14 @@ theorem Pointee.aligned {dm : DataModel} {tenv : TypeEnv} {Θ : Typing} {n : Nat
     (hU : sizeAlign dm tenv U = some (s, al)) : q.addr % al = 0 := by
   obtain ⟨idt, base, o, -, rfl, hs, hh⟩ := h
   exact holdsG_sub_aligned hh hs hU
+
+/-- The address one past an object of the profile is a value of a pointer
+(§6.5.6p8). -/
+theorem Pointee.end_lt {dm : DataModel} {tenv : TypeEnv} {Θ : Typing} {n : Nat} {m : Mem}
+    {U : CType} {c : Bool} {q : Pointer} {s al : Nat} (h : Pointee dm tenv Θ n m U c q)
+    (hU : sizeAlign dm tenv U = some (s, al)) : q.addr + s < 2 ^ (8 * dm.sizeofPointer) := by
+  obtain ⟨idt, base, o, -, rfl, hs, hh⟩ := h
+  exact holdsG_sub_addr_lt hh hs hU
 
 /-- A conversion of a pointer to a pointer type for which it is aligned
 gives the pointer (§6.3.2.3p7). -/
