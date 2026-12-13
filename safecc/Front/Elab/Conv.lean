@@ -855,6 +855,29 @@ def ptrPlus (p n : EV) (neg : Bool) : E EV := do
   let n' := if neg then .unop .neg pd (toKind pd n) else n.e
   return { e := .ptrAdd elem p.e n', t := p.t }
 
+/-- The index `i` of an array of `len` elements, checked: the safe profile
+(`safecc.Safe.guardBound`) takes an array only with such an index. It is
+`((i << 0) + c) - c` in a signed type with the largest value `max`, where
+`c = max - (len - 1)`. The shift is undefined for a negative `i`
+(§6.5.7p4) and the addition for `i > len - 1` (§6.5p5): there the checked
+semantics ends the program, and the subscript would be undefined as well
+(§6.5.2.1p2, §6.5.6p8). Otherwise the value is `i`. The type is
+`ptrdiff_t`, or `long long` for an index of a longer type; an index of an
+unsigned type that this type cannot represent becomes negative
+(§6.3.1.3p3, J.3.5). -/
+def guardIndex (len : Nat) (i : EV) : E EV := do
+  let dm := (← get).dm
+  match i.t with
+  | .int ki =>
+    let pd := ptrdiffKind dm
+    let k := if dm.sizeOf ki ≤ dm.sizeOf pd then pd else .llong
+    let c := dm.maxValue k - ((len : Int) - 1)
+    if len = 0 ∨ c < 0 then return i
+    return { e := .binop .sub k (.binop .add k (.binop .shl k (toKind k i) (.intConst .int 0))
+               (.intConst k c)) (.intConst k c),
+             t := .int k }
+  | _ => return i
+
 /-- `a + b` (§6.5.6). -/
 def addEV (a b : EV) : E EV := do
   match a.t, b.t with

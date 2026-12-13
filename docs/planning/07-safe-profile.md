@@ -1,9 +1,11 @@
 # The safe profile
 
-Status: stages 1 to 3 done (2026-12-13): programs of integer objects,
-automatic and of static storage duration, with `switch`. The check, its theorem against
-the checked semantics of C, the corollary for the compiler with run-time
-checks, and the driver (`safecc --safe`, `safecc --profile`).
+Status: stages 1 to 4 done (2026-12-13): programs of integer objects,
+automatic and of static storage duration, with `switch`, and arrays of
+integers of static storage duration with checked indices. The check, its
+theorem against the checked semantics of C, the corollary for the
+compiler with run-time checks, and the driver (`safecc --safe`, `safecc
+--profile`, `safecc --run --safe`).
 
 ## What it is
 
@@ -34,7 +36,7 @@ frames of calls (`Platform.frameRoom`). It stays a hypothesis for now:
 a program in the profile may recurse without bound. The last of the
 later stages below is about it.
 
-## Stages 1 to 3: programs of integer objects
+## Stages 1 to 4: programs of integer objects and arrays of them
 
 - **In the profile.**
   - Functions with parameters and a return type that are integer types
@@ -44,6 +46,10 @@ later stages below is about it.
   - Objects of static storage duration of integer types that are not
     `const` (stage 2): file-scope objects and `static` objects of
     functions, without an initialiser (§6.7.9p10: zero) or with one.
+  - Arrays of integers of static storage duration that are not `const`
+    (stage 4), with or without initialisers, subscripted by name with a
+    checked index (below): `a[i]` read, assigned, compound-assigned,
+    incremented and decremented.
   - Every arithmetic, bitwise, relational, equality and logical operator,
     the conditional operator and the comma operator; integer
     conversions; simple and compound assignment, increment and
@@ -55,12 +61,14 @@ later stages below is about it.
     `break`, and `continue` to an enclosing loop. Labels of `goto` may
     stand, as long as there is no `goto`.
 - **Not in it yet.** `const` objects of static storage duration,
-  pointers, arrays, structures and unions, floating types, `volatile`
+  pointers (an array is not converted to a pointer except in a subscript
+  of it), arrays of automatic storage duration, arrays of arrays,
+  structures and unions, floating types, `volatile`
   objects, `goto`, labels of a `switch` inside a loop or a selection
   statement of its body, calls through pointers, variadic functions. On
-  RV32, 64-bit integers: there the front end makes them
-  pairs of words before the compiler sees them (`Front.Wide`), and the
-  check is on the program the compiler takes.
+  RV32, 64-bit integers, as objects and as indices: there the front end
+  makes them pairs of words before the compiler sees them
+  (`Front.Wide`), and the check is on the program the compiler takes.
 - **What the check excludes**, besides the constructs above:
   - reading an object before it is assigned (§6.3.2.1p2, §6.7.9p10):
     a flow analysis on the scopes, which records for each variable in
@@ -81,14 +89,50 @@ later stages below is about it.
     name (§6.9.1p6), and a `main` that is not `int main(void)`
     (§5.1.2.2.1).
   - an initialiser of an object of static storage duration that is not
-    one integer for the whole object (§6.7.9p11), as the core program
-    has it.
+    one integer for the whole object, or for a whole element of an array
+    (§6.7.9p11), as the core program has it.
+  - a subscript of an array whose index is not checked (below), and any
+    other use of an array.
 
   The elaborator has checked types before (§6.5 constraints); the check
   of the profile repeats what the proof needs on the core program, so
   the elaborator is not trusted for it.
 - **What it does not exclude**: the undefined behaviour of the
   arithmetic operators. Those are the run-time checks' part.
+
+## Checked indices (stage 4)
+
+A subscript `a[i]` outside the array is undefined (§6.5.2.1p2,
+§6.5.6p8). In the profile it ends the program with status 134, as
+undefined arithmetic does, and it does so *through* the arithmetic
+checks: no new instruction, and the checked semantics is as it was.
+
+- **The elaborator**, for the profile (`--safe`, `--profile`, `--run
+  --safe`; `Front.Elab.guardIndex`), writes the index of an array of `n`
+  elements as `((i << 0) + c) - c` in a signed type `T` with the largest
+  value `max`, where `c = max - (n - 1)`. The shift is undefined for a
+  negative `i` (§6.5.7p4), and the addition where `i + c > max`, that is
+  `i > n - 1` (§6.5p5). The checked semantics ends the program at both;
+  otherwise the value is `i`. `T` is `ptrdiff_t`, or `long long` for an
+  index of a longer type; an unsigned index that `T` cannot represent
+  becomes negative (§6.3.1.3p3, J.3.5), which the shift catches. Without
+  `--safe` the elaborator writes the index as before.
+- **The check** accepts an array only as `a[g]`, where `a` names an array
+  of integers and `g` has that shape with a bound below `n`
+  (`guardBound`). It does not trust the elaborator: a subscript that was
+  not written this way is outside the profile.
+- **The proof** (`safecc.Safe.Elem`): if the index has a value at all,
+  the value is from 0 to `n - 1` (`guard_bound`, by inversion of the
+  three operators); then the pointer to the element is formed within the
+  array (`ptrAddVal_elem`), and the element is read and stored like an
+  integer object. The invariant for an array (`HoldsA`) is one
+  allocation of `n` times the element's size, each element holding an
+  integer.
+
+The cost is three checked operations for each subscript. A cheaper
+check, and leaving it out where the index is known to be in range, are
+optimisations for later; they are the compiler's business and do not
+touch the profile.
 
 ## The proof
 
@@ -101,7 +145,9 @@ Three results are joined (`safecc.Safe.Thm`).
    statements entered at a label, at once. The invariant (`safecc.Safe.Inv`):
    - each variable in scope has an allocation of its own, live, writable,
      of its type's size and alignment, and it holds an integer of its
-     kind if the scope says it is assigned (`Holds`, `Vars`);
+     kind if the scope says it is assigned (`Holds`, `Vars`); an array
+     has one of its elements' sizes together, each holding an integer
+     (`HoldsA`, `Slot`);
    - the functions are where the context says (`FunMem`);
    - a computation changes only the objects in its environment and
      adds allocations (`Frame`), which is what lets a caller's scope
@@ -116,8 +162,11 @@ Three results are joined (`safecc.Safe.Thm`).
      which the call has not changed, and the objects of static storage
      duration as the callee left them (`Vars.splice`).
 
-   The primitive actions on such objects are in `safecc.Safe.Act`, calls
-   and returns in `safecc.Safe.Call`.
+   The primitive actions on such objects are in `safecc.Safe.Act`, those
+   on elements of arrays in `safecc.Safe.Elem`, calls and returns in
+   `safecc.Safe.Call`. A subscript is evaluated at a lower fuel than the
+   expression around it, so the induction is on all fuels up to the
+   current one (`soundAll_le`).
 2. **The interpreter and the C machine agree**
    (`safecc.C.Machine.simAll`, from the semantics).
 3. **The C machine applies an arithmetic operator where it is undefined
@@ -138,7 +187,7 @@ Start-up (§5.1.2) gives the invariant for the call of `main`
 with zero bytes (§6.7.9p10), which every integer type reads as a value,
 allocates the functions, and stores the initialisers, each into the
 object of its name (the names are distinct) with the bytes of an integer
-of the object's type.
+of the object's type, for an array into one whole element of it.
 
 ## The driver
 
@@ -146,6 +195,11 @@ of the object's type.
   with the reason if not.
 - `safecc --safe FILE... -o OUT` compiles with the run-time checks if
   the program is in the profile, and rejects it otherwise.
+- `safecc --run --safe FILE...` runs the program in the checked
+  semantics if it is in the profile.
+
+All three elaborate the program for the profile: the indices of arrays
+are checked.
 
 Tests: `safecc_tests/Safe.lean` (the check), `tests/Run/safe` (programs
 in the profile, compiled with `--safe` and run; programs outside it).
@@ -159,10 +213,9 @@ in the profile, compiled with `--safe` and run; programs outside it).
    after start-up; the check has to exclude assignments to them
    (§6.5.16p2 is a constraint the elaborator has checked, and the proof
    does not trust it).
-3. **Arrays with bounds checks.** An index outside the array becomes a
-   trap, as arithmetic did: a new test instruction, the checked
-   semantics extended, and the check of the profile requiring that
-   arrays are only indexed.
+3. **More arrays.** Arrays of automatic storage duration (the flow
+   analysis has to know that every element is assigned before one is
+   read), arrays of arrays, and arrays as members.
 4. **Structures, and pointers to single objects** whose lifetime the
    check can follow (parameters that point to a caller's object).
 5. **A bound on memory.** For programs without recursion the frames of

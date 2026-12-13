@@ -298,11 +298,13 @@ echo "trap    ok   $n programs of tests/Run/trap: status 134 in the checked sema
 
 # The safe profile (Safe.check, docs/planning/07-safe-profile.md). The
 # programs of tests/Run/safe are in it for both targets (`safecc
-# --profile`), and their executables compiled with `--safe` must give the
-# status of the interpreter and of the host compilers. Those of
-# tests/Run/safe/rv64 use 64-bit integers: they are in the profile for
-# RV64 only. Those of tests/Run/safe/trap are in the profile and apply an
-# arithmetic operator where it is undefined: status 134. Those of
+# --profile`), and the checked semantics on the program elaborated for the
+# profile (`safecc --run --safe`) and their executables compiled with
+# `--safe` must give the status of the interpreter and of the host
+# compilers. Those of tests/Run/safe/rv64 use 64-bit integers: they are in
+# the profile for RV64 only. Those of tests/Run/safe/trap are in the
+# profile and apply an arithmetic operator where it is undefined, or
+# subscript an array outside it: status 134. Those of
 # tests/Run/safe/reject are not in the profile: `--profile` and `--safe`
 # must reject them, and `--safe` must write no executable.
 n=0
@@ -337,7 +339,7 @@ for f in tests/Run/safe/*.c tests/Run/safe/rv64/*.c tests/Run/safe/trap/*.c; do
     if ! .lake/build/bin/safecc --profile "$f" --target "$1" >/dev/null 2>"$dir/run.err"; then
       echo "safe    FAIL $name ($1): $(head -n 1 "$dir/run.err")"; exit 1
     fi
-    set +e; .lake/build/bin/safecc --run --checked "$f" --target "$1" 2>"$dir/run.err"; status=$?; set -e
+    set +e; .lake/build/bin/safecc --run --safe "$f" --target "$1" 2>"$dir/run.err"; status=$?; set -e
     if [ "$status" -ne "$want" ] || [ -s "$dir/run.err" ]; then
       echo "safe    FAIL $name ($1): the checked semantics exits $status, expected $want"; exit 1
     fi

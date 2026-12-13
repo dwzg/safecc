@@ -62,7 +62,10 @@ repository has:
 - the first stages of the safe profile (`safecc --safe FILE... -o OUT`,
   `safecc.Safe.check`): programs of functions and objects of integer
   types, automatic or of static storage duration, with `switch`, and
-  without pointers, arrays or `goto`. A program the check accepts fails in the checked semantics
+  arrays of integers of static storage duration, whose indices are
+  checked at run time (an index outside the array ends the program with
+  status 134); without pointers or `goto`. A program the check accepts
+  fails in the checked semantics
   only by running out of memory (`safecc.Safe.checked_fault`), so the
   theorem of the compiler with run-time checks holds for it with that
   one assumption on its execution (`compileSafe_correct`): no reasoning

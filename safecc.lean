@@ -145,6 +145,7 @@ import safecc.C.Print
 import safecc.Safe.Check
 import safecc.Safe.Inv
 import safecc.Safe.Act
+import safecc.Safe.Elem
 import safecc.Safe.Call
 import safecc.Safe.Sound
 import safecc.Safe.Trap

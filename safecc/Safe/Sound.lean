@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Safe.Call
+import safecc.Safe.Elem
 
 /-!
 # The safe profile: the check is sound for the interpreter
@@ -227,8 +228,56 @@ theorem evalRv_funcAddr {env : Env} {g : Ident} {p : Pointer} (h : ctx.funPtrs.l
 
 /-! ## Expressions -/
 
+/-- The element of an array that a checked index designates (§6.5.2.1p2:
+`a[g]` is `*(a + g)`). The index is evaluated; if it has a value, the
+value is an index of the array (`guard_bound`), so the pointer to the
+element is formed (§6.5.6p8). -/
+theorem sound_elem {fuel : Nat} (ihs : ∀ f, f ≤ fuel → SoundAll ctx funs G f) {env : Env}
+    {m : Mem} {Γ Γ1 : Scope} {a : Ident} {k : IntKind} {g : Expr} {τ : Ty} {ub : Int} {n : Nat}
+    (hg : Good ctx funs m Γ env) (ha : (Γ.arr a k).isSome = true)
+    (hc : chkRv ctx.dm funs G Γ g = .ok (τ, Γ1)) (hb : guardBound ctx.dm g = some ub)
+    (hn : Γ1.arr a k = some n) (hlt : ub < n) :
+    OkM (evalLv ctx env fuel (.deref (.ptrAdd (.int k) (.decay (.var a)) g)) m)
+      (fun q m1 => Good ctx funs m1 Γ1 env ∧ Frame (env ++ ctx.globals) m m1 ∧
+        ∃ p i, (env ++ ctx.globals).lookup a = some p ∧ i < n ∧
+          q = ⟨p.prov, p.addr + i * ctx.dm.sizeOf k⟩) := by
+  match fuel, ihs with
+  | 0, _ => exact OkM.fuel
+  | 1, _ => exact OkM.bind (P := fun _ _ => False) OkM.fuel fun _ _ h => h.elim
+  | f + 2, ihs =>
+    obtain ⟨p, hl⟩ := hg.1.lookup_arr ha
+    show OkM ((evalRv ctx env (f + 1) (.ptrAdd (.int k) (.decay (.var a)) g) >>= fun v =>
+      act (asPtr v)) m) _
+    refine OkM.bind (P := fun v m1 => Good ctx funs m1 Γ1 env ∧ Frame (env ++ ctx.globals) m m1 ∧
+      ∃ i, i < n ∧ v = .ptr ⟨p.prov, p.addr + i * ctx.dm.sizeOf k⟩) ?_ ?_
+    · show OkM ((evalRv ctx env f (.decay (.var a)) >>= fun v1 => act (asPtr v1) >>= fun q =>
+        evalRv ctx env f g >>= fun v2 => act (ptrAddVal ctx (.int k) q v2)) m) _
+      refine OkM.bind (P := fun v m' => v = .ptr p ∧ m' = m) ?_ ?_
+      · cases f with
+        | zero => exact OkM.fuel
+        | succ f' =>
+          show OkM ((evalLv ctx env f' (.var a) >>= fun q => pure (Value.ptr q)) m) _
+          refine OkM.bind (evalLv_var hl f' m) ?_
+          rintro _ _ ⟨rfl, rfl⟩
+          exact OkM.pure ⟨rfl, rfl⟩
+      · rintro _ m' ⟨rfl, hm⟩
+        rw [hm]
+        refine OkM.eq_abind (a := p) (m1 := m) rfl ?_
+        refine OkM.bind (((ihs f (by omega)).rv _ _ _ _ _ _ hg hc).and_ok
+          fun v m1 h => guard_bound hb h) ?_
+        rintro v m1 ⟨⟨-, hg1, hf1⟩, k', x, rfl, h0, hx⟩
+        obtain ⟨id, p', hl', hh, -, -⟩ := hg1.1.find_arr hn
+        rw [hl] at hl'
+        cases hl'
+        obtain ⟨i, rfl⟩ := Int.eq_ofNat_of_zero_le h0
+        have hi : i < n := by omega
+        exact OkM.act (OkA.of_eq (ptrAddVal_elem hh hi k') ⟨hg1, hf1, i, hi, rfl⟩)
+    · rintro v m1 ⟨hg1, hf1, i, hi, rfl⟩
+      exact OkM.act (OkA.of_eq (a := ⟨p.prov, p.addr + i * ctx.dm.sizeOf k⟩) (m' := m1) rfl
+        ⟨hg1, hf1, p, i, hl, hi, rfl⟩)
+
 theorem sound_rv (hG : G.length = ctx.globals.length) {fuel : Nat} (ih : SoundAll ctx funs G fuel)
-    (env : Env) (e : Expr) (m : Mem) (Γ : Scope) (τ : Ty) (Γ' : Scope)
+    (ihs : ∀ f, f ≤ fuel → SoundAll ctx funs G f) (env : Env) (e : Expr) (m : Mem) (Γ : Scope) (τ : Ty) (Γ' : Scope)
     (hg : Good ctx funs m Γ env) (hc : chkRv ctx.dm funs G Γ e = .ok (τ, Γ')) :
     OkM (evalRv ctx env (fuel + 1) e m) (RvPost ctx funs env m τ Γ') := by
   cases e with
@@ -241,7 +290,7 @@ theorem sound_rv (hG : G.length = ctx.globals.length) {fuel : Nat} (ih : SoundAl
         ⟨.mk_int k v, hg, Frame.refl _ _⟩)
     · cases hc
   | load t e =>
-    simp only [chkRv] at hc
+    unfold chkRv at hc
     split at hc
     · rename_i k x
       split at hc
@@ -249,7 +298,7 @@ theorem sound_rv (hG : G.length = ctx.globals.length) {fuel : Nat} (ih : SoundAl
         split at hc
         · rename_i hcond
           cases hc
-          obtain ⟨id, p, hl, hh, -, -⟩ := hg.1.find hfind
+          obtain ⟨id, p, hl, hh, -, -⟩ := hg.1.find_scalar hfind
           obtain ⟨hk, hi⟩ := hcond
           subst hk
           rw [hi] at hh
@@ -258,6 +307,28 @@ theorem sound_rv (hG : G.length = ctx.globals.length) {fuel : Nat} (ih : SoundAl
           rintro _ _ ⟨rfl, rfl⟩
           exact OkM.act (OkA.of_eq hy ⟨.mk_int _ y, hg, Frame.refl _ _⟩)
         · split at hc <;> cases hc
+      · cases hc
+    · rename_i k k' a g
+      split at hc
+      · rename_i hcond
+        obtain ⟨rfl, ha⟩ := hcond
+        obtain ⟨⟨τ1, Γ1⟩, hr, hc⟩ := exc_bind hc
+        dsimp only at hc
+        split at hc
+        · rename_i ub n hub hn
+          split at hc
+          · rename_i hlt
+            cases hc
+            refine OkM.bind (sound_elem ihs hg ha hr hub hn hlt) ?_
+            rintro q m1 ⟨hg1, hf1, p, i, hl, hi, rfl⟩
+            obtain ⟨id, p', hl', hh, -, -⟩ := hg1.1.find_arr hn
+            rw [hl] at hl'
+            cases hl'
+            obtain ⟨y, hy⟩ := loadVal_elem hh hi
+            exact OkM.act (OkA.of_eq hy ⟨.mk_int _ y, hg1, hf1⟩)
+          · cases hc
+        · cases hc
+        · cases hc
       · cases hc
     · cases hc
   | unop op k e =>
@@ -417,7 +488,7 @@ theorem sound_rv (hG : G.length = ctx.globals.length) {fuel : Nat} (ih : SoundAl
       · cases hc
     · cases hc
   | assign t lhs rhs =>
-    simp only [chkRv] at hc
+    unfold chkRv at hc
     split at hc
     · rename_i k x
       split at hc
@@ -432,13 +503,13 @@ theorem sound_rv (hG : G.length = ctx.globals.length) {fuel : Nat} (ih : SoundAl
             · rename_i hi
               cases hc
               subst hk
-              obtain ⟨_, p, hl, -, -, -⟩ := hg.1.find hfind0
+              obtain ⟨_, p, hl, -, -, -⟩ := hg.1.find_scalar hfind0
               refine OkM.bind (evalLv_var hl fuel m) ?_
               rintro _ _ ⟨rfl, rfl⟩
               refine OkM.bind (ih.rv _ _ _ _ _ _ hg hr) ?_
               rintro w m1 ⟨hw, hg1, hf1⟩
               obtain ⟨k', y, rfl⟩ := hw.int hi
-              obtain ⟨id, p', hl', hh, hid, hm⟩ := hg1.1.find hfind
+              obtain ⟨id, p', hl', hh, hid, hm⟩ := hg1.1.find_scalar hfind
               rw [hl] at hl'
               cases hl'
               obtain ⟨z, m2, has, hh2, hu⟩ := assignVal_int (k' := k') y hh
@@ -448,9 +519,37 @@ theorem sound_rv (hG : G.length = ctx.globals.length) {fuel : Nat} (ih : SoundAl
           · cases hc
         · cases hc
       · cases hc
+    · rename_i k k' a g
+      split at hc
+      · rename_i hcond
+        obtain ⟨rfl, ha⟩ := hcond
+        obtain ⟨⟨τi, Γi⟩, hri, hc⟩ := exc_bind hc
+        obtain ⟨⟨τ1, Γ1⟩, hr, hc⟩ := exc_bind hc
+        dsimp only at hri hr hc
+        split at hc
+        · rename_i ub n n' hub hn hn'
+          split at hc
+          · rename_i hcond
+            obtain ⟨hlt, rfl, hi⟩ := hcond
+            cases hc
+            refine OkM.bind (sound_elem ihs hg ha hri hub hn hlt) ?_
+            rintro q m1 ⟨hg1, hf1, p, i, hl, hin, rfl⟩
+            refine OkM.bind (ih.rv _ _ _ _ _ _ hg1 hr) ?_
+            rintro w m2 ⟨hw, hg2, hf2⟩
+            obtain ⟨k', y, rfl⟩ := hw.int hi
+            obtain ⟨id, p', hl', hh, hid, hm⟩ := hg2.1.find_arr hn'
+            rw [hl] at hl'
+            cases hl'
+            obtain ⟨z, m3, has, hh3, hu⟩ := assignVal_elem (k' := k') y hh hin
+            exact OkM.act (OkA.of_eq has ⟨.mk_int _ _,
+              hg2.frame (hu.frame hid) (hm m3 hu.2 hh3), (hf1.trans hf2).trans (hu.frame hid)⟩)
+          · cases hc
+        · cases hc
+        · cases hc
+      · cases hc
     · cases hc
   | assignOp lk op ck post lhs rhs =>
-    simp only [chkRv] at hc
+    unfold chkRv at hc
     split at hc
     · rename_i x
       split at hc
@@ -467,7 +566,7 @@ theorem sound_rv (hG : G.length = ctx.globals.length) {fuel : Nat} (ih : SoundAl
               obtain ⟨hk0, hi0⟩ := hcond0
               obtain ⟨hk, hty⟩ := hcond
               subst hk
-              obtain ⟨_, p, hl, hh0, -, -⟩ := hg.1.find hfind0
+              obtain ⟨_, p, hl, hh0, -, -⟩ := hg.1.find_scalar hfind0
               rw [hk0, hi0] at hh0
               obtain ⟨old, hold⟩ := loadInt_ok hh0
               refine OkM.bind (evalLv_var hl fuel m) ?_
@@ -479,7 +578,7 @@ theorem sound_rv (hG : G.length = ctx.globals.length) {fuel : Nat} (ih : SoundAl
                 rcases hty with rfl | ⟨hs, hi⟩
                 · exact .inl hu1.elim_int
                 · exact .inr ⟨hs, hu1.int hi⟩
-              obtain ⟨id, p', hl', hh, hid, hm⟩ := hg1.1.find hfind
+              obtain ⟨id, p', hl', hh, hid, hm⟩ := hg1.1.find_scalar hfind
               rw [hl] at hl'
               cases hl'
               exact OkM.act ((assignOpVal_int hh hop).mono fun r m' h => by
@@ -488,6 +587,43 @@ theorem sound_rv (hG : G.length = ctx.globals.length) {fuel : Nat} (ih : SoundAl
                   hf1.trans (hu.frame hid)⟩)
             · cases hc
           · cases hc
+        · cases hc
+      · cases hc
+    · rename_i k' a g
+      split at hc
+      · rename_i hcond
+        obtain ⟨rfl, ha⟩ := hcond
+        obtain ⟨⟨τi, Γi⟩, hri, hc⟩ := exc_bind hc
+        obtain ⟨⟨τ1, Γ1⟩, hr, hc⟩ := exc_bind hc
+        dsimp only at hri hr hc
+        split at hc
+        · rename_i ub n n' hub hn hn'
+          split at hc
+          · rename_i hcond
+            obtain ⟨hlt, rfl, hty⟩ := hcond
+            cases hc
+            refine OkM.bind (sound_elem ihs hg ha hri hub hn hlt) ?_
+            rintro q m1 ⟨hg1, hf1, p, i, hl, hin, rfl⟩
+            obtain ⟨id1, p1, hl1, hh1, -, -⟩ := hg1.1.find_arr hn
+            rw [hl] at hl1
+            cases hl1
+            obtain ⟨old, hold⟩ := loadInt_elem hh1 hin
+            refine OkM.eq_abind hold ?_
+            refine OkM.bind (ih.rv _ _ _ _ _ _ hg1 hr) ?_
+            rintro u m2 ⟨hu1, hg2, hf2⟩
+            have hop : Operand op ck u := by
+              rcases hty with rfl | ⟨hs, hi⟩
+              · exact .inl hu1.elim_int
+              · exact .inr ⟨hs, hu1.int hi⟩
+            obtain ⟨id, p', hl', hh, hid, hm⟩ := hg2.1.find_arr hn'
+            rw [hl] at hl'
+            cases hl'
+            exact OkM.act ((assignOpVal_elem hh hin hop).mono fun r m' h => by
+              obtain ⟨⟨y, rfl⟩, hh2, hu⟩ := h
+              exact ⟨.mk_int _ _, hg2.frame (hu.frame hid) (hm m' hu.2 hh2),
+                (hf1.trans hf2).trans (hu.frame hid)⟩)
+          · cases hc
+        · cases hc
         · cases hc
       · cases hc
     · cases hc
@@ -1119,7 +1255,7 @@ theorem sound_stmt (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hG : G.length = ctx.glob
         cases hc
         obtain ⟨hk, hi⟩ := hcond
         subst hk
-        obtain ⟨id, p, hl, hh, hid, hm⟩ := hg.1.find hfind
+        obtain ⟨id, p, hl, hh, hid, hm⟩ := hg.1.find_scalar hfind
         obtain ⟨m', hu, hh', hupd⟩ := uninitAt_int hh
         nogoto
         have hun : uninitVar ctx env x (.int v.kind) m = .ok ((), m') := by
@@ -1199,15 +1335,30 @@ theorem sound_jump (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {fuel : Nat} (ih : SoundA
     exact sound_block hpos hg hvs fun env1 m1 hg1 => ih.jump _ _ _ _ _ _ _ hg1 hb
   | _ => simp [chkJump] at hc
 
+/-- The check is sound for the interpreter, at every fuel up to a bound:
+an element of an array is designated at a lower fuel than the one
+before. -/
+theorem soundAll_le (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hG : G.length = ctx.globals.length)
+    (hchk : ∀ fd ∈ funs, chkFun ctx.dm funs G ctx.mainName fd = .ok ()) :
+    ∀ fuel f, f ≤ fuel → SoundAll ctx funs G f
+  | 0, f, h => by
+    cases Nat.le_zero.mp h
+    exact soundAll_zero
+  | fuel + 1, f, h => by
+    have ihs := soundAll_le hpos hG hchk fuel
+    rcases Nat.lt_or_ge f (fuel + 1) with hlt | hge
+    · exact ihs f (by omega)
+    · have e : f = fuel + 1 := by omega
+      subst e
+      have ih := ihs fuel (Nat.le_refl _)
+      exact ⟨sound_rv hG ih ihs, sound_args ih, sound_call hpos hG hchk ih, sound_stmt hpos hG ih,
+        sound_jump hpos ih⟩
+
 /-- The check is sound for the interpreter, at every fuel. -/
 theorem soundAll (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hG : G.length = ctx.globals.length)
-    (hchk : ∀ fd ∈ funs, chkFun ctx.dm funs G ctx.mainName fd = .ok ()) :
-    ∀ fuel, SoundAll ctx funs G fuel
-  | 0 => soundAll_zero
-  | fuel + 1 =>
-    have ih := soundAll hpos hG hchk fuel
-    ⟨sound_rv hG ih, sound_args ih, sound_call hpos hG hchk ih, sound_stmt hpos hG ih,
-      sound_jump hpos ih⟩
+    (hchk : ∀ fd ∈ funs, chkFun ctx.dm funs G ctx.mainName fd = .ok ()) (fuel : Nat) :
+    SoundAll ctx funs G fuel :=
+  soundAll_le hpos hG hchk fuel fuel (Nat.le_refl _)
 
 end
 

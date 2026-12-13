@@ -21,6 +21,8 @@ def usage : String :=
   "                                                    of the C semantics)\n" ++
   "       safecc --run --checked FILE... [--target rv64|rv32]   (run the program in the\n" ++
   "                                                    checked semantics)\n" ++
+  "       safecc --run --safe FILE... [--target rv64|rv32]   (run the program of the safe\n" ++
+  "                                                    profile in the checked semantics)\n" ++
   "       safecc --run-lowered FILE... [--target rv64|rv32]   (run the program as the\n" ++
   "                                                    compiler takes it for the target)\n" ++
   "       safecc --profile FILE... [--target rv64|rv32]   (say whether the program is in\n" ++
@@ -31,7 +33,8 @@ def usage : String :=
   "                                                     undefined integer arithmetic ends\n" ++
   "                                                     the program with status 134; with\n" ++
   "                                                     --safe, the program must also be\n" ++
-  "                                                     in the safe profile)"
+  "                                                     in the safe profile, and the\n" ++
+  "                                                     indices of arrays are checked)"
 
 def printTargetInfo (t : Target) : IO Unit := do
   let dm := t.dataModel
@@ -73,14 +76,16 @@ def parseFile (t : Target) (file : String) : IO UInt32 := do
 
 /-- The core program of the files, each a translation unit (C17
 §5.1.1.1), and what a message about the program starts with: the name of
-the file if it is one. -/
-def elabFiles (t : Target) (files : List String) : IO (Except String C.Program × String) := do
+the file if it is one. With `guard`, the program is elaborated for the
+safe profile: the indices of arrays are checked (`Front.Elab.guardIndex`). -/
+def elabFiles (t : Target) (files : List String) (guard : Bool := false) :
+    IO (Except String C.Program × String) := do
   let mut srcs : List (String × String) := []
   for f in files do srcs := srcs ++ [(f, ← IO.FS.readFile f)]
   let label := match files with
     | [f] => s!"safecc: {f}: "
     | _ => "safecc: "
-  return (← Front.elabFiles t readIfExists srcs, label)
+  return (← Front.elabFiles t readIfExists srcs guard, label)
 
 /-- Run the program of the files in the interpreter of the C semantics
 (`--run`): the exit status is `main`'s result (C17 §5.1.2.2.3). Undefined
@@ -88,12 +93,18 @@ behaviour, and a run that does not finish, are reported with status 125.
 With `lowered`, the program is the one the compiler takes for the target
 (`Front.forTarget`, `--run-lowered`). With `checked`, that program runs in
 the checked semantics (`Compiler.runChecked`, `--run --checked`): undefined
-integer arithmetic ends it with status 134. -/
+integer arithmetic ends it with status 134. With `safe`, the program is
+elaborated for the safe profile and must be in it (`Safe.check`, `--run
+--safe`). -/
 def runFiles (t : Target) (files : List String) (lowered : Bool := false)
-    (checked : Bool := false) : IO UInt32 := do
-  let (prog, label) ← elabFiles t files
+    (checked : Bool := false) (safe : Bool := false) : IO UInt32 := do
+  let (prog, label) ← elabFiles t files safe
   match if lowered || checked then prog >>= (Front.forTarget t · checked) else prog with
   | .ok prog =>
+    if safe then
+      if let .error e := Safe.check t prog then
+        IO.eprintln s!"{label}not in the safe profile: {e}"
+        return 1
     match if checked then Compiler.runChecked t prog (steps := 4000000000)
         else C.runProgram t prog (fuel := 100000000) with
     | .ok v => return v.toNat.toUInt32
@@ -106,10 +117,11 @@ def runFiles (t : Target) (files : List String) (lowered : Bool := false)
   | .error e => IO.eprintln s!"{label}{e}"; return 1
 
 /-- Say whether the program of the files is in the safe profile
-(`Safe.check`, `--profile`), as the compiler with run-time checks takes it
-for the target: status 0 if it is, 1 with the reason if not. -/
+(`Safe.check`, `--profile`), elaborated for the profile and as the
+compiler with run-time checks takes it for the target: status 0 if it is,
+1 with the reason if not. -/
 def profileFiles (t : Target) (files : List String) : IO UInt32 := do
-  let (prog, label) ← elabFiles t files
+  let (prog, label) ← elabFiles t files true
   match prog >>= (Front.forTarget t · true) with
   | .ok prog =>
     match Safe.check t prog with
@@ -121,11 +133,12 @@ def profileFiles (t : Target) (files : List String) : IO UInt32 := do
 `Compiler.compile_correct` is about), from the core program as the
 compiler takes it for the target (`Front.forTarget`). With `checked`, the
 compiler is `Compiler.compileChecked`, which `Compiler.compileChecked_correct`
-is about. With `safe`, the program must also be in the safe profile
-(`Safe.check`), which `Safe.compileSafe_correct` is about. -/
+is about. With `safe`, the program is elaborated for the safe profile and
+must also be in it (`Safe.check`), which `Safe.compileSafe_correct` is
+about. -/
 def compileFiles (t : Target) (files : List String) (out : String) (checked : Bool := false)
     (safe : Bool := false) : IO UInt32 := do
-  let (prog, label) ← elabFiles t files
+  let (prog, label) ← elabFiles t files safe
   match prog >>= (Front.forTarget t · checked) with
   | .ok prog =>
     if safe then
@@ -193,8 +206,8 @@ def main (args : List String) : IO UInt32 := do
   | ["--parse", file, "--target", n] => withTarget n (parseFile · file)
   | "--run" :: rest =>
     match parseOpts rest {} with
-    | some { files := f :: fs, out := none, target := n, checked := c, safe := false } =>
-      withTarget n (runFiles · (f :: fs) false c)
+    | some { files := f :: fs, out := none, target := n, checked := c, safe := sf } =>
+      withTarget n (runFiles · (f :: fs) false c sf)
     | _ => IO.eprintln usage; return 2
   | "--profile" :: rest =>
     match parseOpts rest {} with

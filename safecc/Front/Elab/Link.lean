@@ -280,8 +280,9 @@ def link (s : St) : Except String (Program × List String) := do
 
 /-- The core program of translation units (§6.9), each with the name of
 its file, for the data model `dm`. An error in a unit of several names
-the file. -/
-def elabUnits (dm : DataModel) (tus : List (String × Ast.TransUnit)) :
+the file. With `guard`, the indices of arrays are checked (`guardIndex`),
+as the safe profile takes them. -/
+def elabUnits (dm : DataModel) (tus : List (String × Ast.TransUnit)) (guard : Bool := false) :
     Except String (Program × List String) := do
   let multi := tus.length > 1
   let run : E Unit := do
@@ -309,7 +310,7 @@ def elabUnits (dm : DataModel) (tus : List (String × Ast.TransUnit)) :
         let cty ← alignedType o.ty.ty a
         modify fun s => { s with objs := s.objs.map fun o' =>
           if o'.name == o.name && o'.unit == o.unit then { o' with cty := some cty } else o' }
-  let ((), s) ← run.run { dm := dm, multi := multi, files := (tus.map (·.1)).toArray }
+  let ((), s) ← run.run { dm := dm, multi := multi, files := (tus.map (·.1)).toArray, guard }
   link s
 
 /-- The core program of one translation unit. -/
@@ -320,8 +321,9 @@ def elabUnit (dm : DataModel) (tu : Ast.TransUnit) : Except String (Program × L
 values are the integers of their encodings, or structures of two for
 `long double`, and the functions for floating arithmetic that the
 program calls are part of it (`safecc.Front.Elab.Fp`). -/
-def elabProgram (t : Target) (tus : List (String × Ast.TransUnit)) : Except String Program := do
-  let (p, used) ← elabUnits t.dataModel tus
+def elabProgram (t : Target) (tus : List (String × Ast.TransUnit)) (guard : Bool := false) :
+    Except String Program := do
+  let (p, used) ← elabUnits t.dataModel tus guard
   let p := Fp.coreProgram p
   if used.isEmpty then return p
   if p.funs.any (·.name.startsWith Fp.pre) then
@@ -344,20 +346,22 @@ namespace safecc.Front
 /-- The core program of the files `files`, each a path with its text and
 a translation unit of the program, for target `t`: translation phases 1
 to 7 for each (`parseFile`), then elaboration. An error in a file of
-several names the file. -/
+several names the file. With `guard`, the indices of arrays are checked
+(`Elab.guardIndex`), as the safe profile takes them. -/
 def elabFiles {m : Type → Type} [Monad m] (t : Target) (read : String → m (Option String))
-    (files : List (String × String)) : m (Except String safecc.C.Program) := do
+    (files : List (String × String)) (guard : Bool := false) :
+    m (Except String safecc.C.Program) := do
   let mut tus : List (String × Ast.TransUnit) := []
   for (path, src) in files do
     match ← parseFile t read path src with
     | .error e => return .error (if files.length > 1 then s!"{path}: {e}" else e)
     | .ok tu => tus := tus ++ [(path, tu)]
-  return Elab.elabProgram t tus
+  return Elab.elabProgram t tus guard
 
 /-- The core program of the file `path` with text `src`, the one
 translation unit of a program. -/
 def elabFile {m : Type → Type} [Monad m] (t : Target) (read : String → m (Option String))
-    (path src : String) : m (Except String safecc.C.Program) :=
-  elabFiles t read [(path, src)]
+    (path src : String) (guard : Bool := false) : m (Except String safecc.C.Program) :=
+  elabFiles t read [(path, src)] guard
 
 end safecc.Front

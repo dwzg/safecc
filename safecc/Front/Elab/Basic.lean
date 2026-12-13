@@ -146,6 +146,14 @@ structure St where
   the program has more than one. -/
   unit : Nat := 0
   multi : Bool := false
+  /-- Whether the index of an array is checked where the array is
+  subscripted (`guardIndex`): the program is elaborated for the safe
+  profile (`safecc.Safe.check`). -/
+  guard : Bool := false
+  /-- The subscript elaborated next is the operand of `&`: `&a[i]` is
+  `a + i` and designates no element (§6.5.3.2p3), so its index is not
+  checked. -/
+  guardSkip : Bool := false
   /-- The names of the files of the translation units, for messages. -/
   files : Array String := #[]
   /-- The identifiers with linkage that the translation unit has declared

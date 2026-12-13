@@ -6,9 +6,10 @@ import safecc.Safe.Check
 # The safe profile
 
 The check of the safe profile (`safecc.Safe.check`) on small translation
-units, as the compiler with run-time checks takes them for the target
-(`Front.forTarget`): what is in the profile, and the reason for what is
-not. `safecc.Safe.checked_fault` is the theorem about the programs it
+units, elaborated for the profile (the indices of arrays are checked,
+`Front.Elab.guardIndex`) and as the compiler with run-time checks takes
+them for the target (`Front.forTarget`): what is in the profile, and the
+reason for what is not. `safecc.Safe.checked_fault` is the theorem about the programs it
 accepts; `tests/Run/safe` has the programs that `scripts/difftest-run.sh`
 also compiles with `--safe` and runs.
 -/
@@ -17,9 +18,16 @@ namespace SafeTests
 
 open safecc safecc.Front safecc.C
 
-/-- `in` if the program is in the profile, else the reason. -/
-def prof (src : String) (t : Target := Target.rv64) : String :=
-  match ElabTests.core src t >>= (forTarget t · true) with
+/-- The core program of a source text, elaborated for the profile if
+`guard`. -/
+def core (src : String) (t : Target := Target.rv64) (guard : Bool := true) :
+    Except String Program :=
+  Id.run (elabFile t (fun _ => (none : Option String)) "main.c" (src ++ "\n") guard)
+
+/-- `in` if the program is in the profile, else the reason. Without
+`guard`, the program is elaborated as for the plain compiler. -/
+def prof (src : String) (t : Target := Target.rv64) (guard : Bool := true) : String :=
+  match core src t guard >>= (forTarget t · true) with
   | .error e => s!"error: {e}"
   | .ok prog =>
     match Safe.check t prog with
@@ -116,7 +124,53 @@ def outBody (b frag : String) (pre : String := "") : Bool := out (ElabTests.main
   "a case label inside a loop"
 -- what the profile does not have yet
 #guard out "const int k = 5; int main(void) { return k; }" "const objects of static storage"
-#guard out "int a[3]; int main(void) { return 0; }" "object a of type int[3] is not in the profile"
+-- arrays of integers of static storage duration (C17 6.2.5p20), subscripted
+-- with a checked index
+#guard prof "int a[3]; int main(void) { return 0; }" = "in"
+#guard prof "int a[3] = {1, 2}; int main(void) { a[2] = a[0] + a[1]; return a[2]; }" = "in"
+#guard prof "unsigned char b[8]; int main(void) { for (int i = 0; i < 8; i++) b[i] = (unsigned char)i; return b[7]; }" = "in"
+#guard prof "long t[4] = {[2] = 5}; int main(void) { unsigned u = 2; t[u] += 3; t[u - 1]++; return (int)t[2]; }" = "in"
+#guard prof "int a[3]; int main(void) { int i = 0; a[i] = (i = 2); return a[a[0]]; }" = "in"
+#guard prof "int a[2]; int main(void) { static short s[5] = {1}; return s[a[1]] + a[s[0]]; }" = "in"
+#guard prof "int a[3]; int main(void) { unsigned long long i = 1; return a[i]; }" = "in"
+#guard prof "int a[3]; int main(void) { long i = 1; return a[i]; }" Target.rv32 = "in"
+-- the same program elaborated without the checks is outside the profile
+#guard prof "int a[3]; int main(void) { return a[1]; }" (guard := false) != "in"
+#guard out "int a[3]; int main(void) { return *(a + 1); }" "an index of a that is not checked"
+#guard out "int a[3]; int main(void) { return 1[a]; }" "an index of a that is not checked"
+-- on RV32 an index of 64 bits is checked in 64 bits, a pair of words
+#guard out "int a[3]; int main(void) { long long i = 1; return a[i]; }" "is not in the profile" Target.rv32
+#guard out "int a[3]; int main(void) { int *p = a; return 0; }" "not in the profile"
+#guard prof "int a[3]; int main(void) { return (int)sizeof a + a[0]; }" = "in"
+#guard out "int m[2][2]; int main(void) { return m[1][1]; }" "is not in the profile"
+#guard out "const int c[2] = {1, 2}; int main(void) { return c[0]; }" "const objects of static storage"
+-- an integer object that hides an array (C17 6.2.1p4)
+#guard prof "int a[2]; int main(void) { int a = 1; return a; }" = "in"
+#guard prof "int a[2]; int main(void) { int a = 1; { extern int a[2]; a[0] = 5; } return a; }" = "in"
+#guard out "int *q[2]; int main(void) { return 0; }" "is not in the profile"
+
+/-- The check of the program of `src` after its arrays of static storage
+duration were given `n` elements: the indices are still checked for the
+lengths in the source. -/
+def shrunk (src : String) (n : Nat) : String :=
+  match core src with
+  | .error e => s!"error: {e}"
+  | .ok prog =>
+    let gs := prog.globals.map fun g =>
+      match g.ty with
+      | .array t _ => { g with ty := .array t n }
+      | _ => g
+    match Safe.check Target.rv64 { prog with globals := gs } with
+    | .ok () => "in"
+    | .error e => e
+
+-- the check does not rely on the elaborator: an index checked for a longer
+-- array is outside the profile, one checked for a shorter array is in it
+#guard shrunk "int a[4]; int main(void) { return a[3]; }" 4 = "in"
+#guard shrunk "int a[4]; int main(void) { return a[0]; }" 9 = "in"
+#guard ((shrunk "int a[4]; int main(void) { return a[0]; }" 3).splitOn "may be outside it").length > 1
+#guard ((shrunk "int a[4]; int main(void) { a[0] = 1; return 0; }" 3).splitOn "is not in the profile").length > 1
+#guard ((shrunk "int a[4]; int main(void) { a[0] += 1; return 0; }" 3).splitOn "is not in the profile").length > 1
 #guard out "int x; int *p = &x; int main(void) { return 0; }" "object p of type"
 #guard out "int g; int main(void) { int x; g = x; return 0; }" "x may be read before"
 #guard out "long long g = 5; int main(void) { return (int)g; }" "is not in the profile" Target.rv32
