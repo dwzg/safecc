@@ -209,7 +209,12 @@ def usedBy (x : NT) : List NT :=
 #guard !ok "int a[2] = { [0] 1 };"
 #guard !ok "x;"                      -- implicit int went with C99
 #guard !ok "int f(a, b);"            -- identifier lists are not accepted yet
-#guard !ok "int a[static 3];"
+-- §6.7.6.2p1: static and type qualifiers in an array declarator (the
+-- elaborator checks that it is a parameter's)
+#guard ok "int a[static 3];"
+#guard ok "int f(int a[static 3], int b[const restrict], int c[volatile static 2], int [const]);"
+#guard !ok "int f(int a[static]);"
+#guard !ok "int f(int a[static const static 2]);"
 #guard !ok "int a[*];"
 #guard !ok "_Atomic(int) x;"
 #guard !ok "int x = sizeof(static int);"

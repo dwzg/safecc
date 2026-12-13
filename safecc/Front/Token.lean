@@ -27,9 +27,12 @@ Implementation-defined choices (J.3.4):
 * `wchar_t` is `int`, `char16_t` is `unsigned short` and `char32_t` is
   `unsigned int` (the RISC-V psABI and `<stdint.h>`'s least types).
 * An integer character constant of more than one character, or of a
-  character that is not one byte, is an error; so is a wide character
-  constant of more than one character (§6.4.4.4p10–p11 leave their values
-  to the implementation).
+  character that is not one byte (it stands for the bytes of its UTF-8
+  encoding), has the value of its bytes as the digits of a number in
+  base 256, the first one the most significant, reduced to the 32 bits of
+  an `int` (§6.4.4.4p10): `'ab'` is `0x6162`. A wide character constant
+  of more than one character has the value of its last one
+  (§6.4.4.4p11).
 * String literals with different encoding prefixes are not concatenated
   (§6.4.5p5).
 
@@ -116,13 +119,6 @@ def floatRe : Re :=
 
 /-! ## Characters of the execution character set -/
 
-/-- The UTF-8 encoding of a code point (RFC 3629, section 3). -/
-def utf8 (c : Nat) : List Nat :=
-  if c < 0x80 then [c]
-  else if c < 0x800 then [0xC0 + c / 0x40, 0x80 + c % 0x40]
-  else if c < 0x10000 then [0xE0 + c / 0x1000, 0x80 + c / 0x40 % 0x40, 0x80 + c % 0x40]
-  else [0xF0 + c / 0x40000, 0x80 + c / 0x1000 % 0x40, 0x80 + c / 0x40 % 0x40, 0x80 + c % 0x40]
-
 /-- The UTF-16 encoding of a code point (ISO/IEC 10646, UTF-16). -/
 def utf16 (c : Nat) : List Nat :=
   if c < 0x10000 then [c] else [0xD800 + (c - 0x10000) / 0x400, 0xDC00 + (c - 0x10000) % 0x400]
@@ -151,23 +147,25 @@ def strUnits (dm : DataModel) (k : IntKind) (u : Bool × Nat) : Except String (L
 
 /-- The value and type of a character constant (§6.4.4.4p10–p11). An
 integer character constant has type `int`; its value is that of the
-`char` holding its one character, converted to `int`. A wide one has the
-type of its prefix and the value of its one character. -/
+`char` holding its one character, converted to `int`, or `multiChar` of
+its bytes if they are several. A wide one has the type of its prefix and
+the value of its character, the last one if they are several. -/
 def charToken (dm : DataModel) (s : String) : Except String Token := do
   let (pre, us) ← charUnits s.toList
   let k := prefixKind pre
-  match us with
-  | [(esc, v)] =>
-    if pre = "" then
-      if v < 256 ∧ (esc ∨ v < 128) then
-        .ok (.char (if dm.charIsSigned ∧ v ≥ 128 then (v : Int) - 256 else v) .int)
-      else if esc then .error "an escape sequence is out of range (C17 6.4.4.4p9)"
-      else .error "a character constant of a character that is not one byte is not supported"
-    else if v < 2 ^ (8 * dm.sizeOf k) ∧ (esc ∨ v ≤ 0x10FFFF) then
-      .ok (.char (if dm.isSigned k ∧ (v : Int) > dm.maxValue k then (v : Int) - 2 ^ (8 * dm.sizeOf k)
-        else v) k)
-    else .error "a character constant is out of range of its type (C17 6.4.4.4p9)"
-  | _ => .error "character constants of several characters are not supported"
+  if pre = "" then
+    match ← charBytes us with
+    | [] => .error "an empty character constant"
+    | [v] => .ok (.char (if dm.charIsSigned ∧ v ≥ 128 then (v : Int) - 256 else v) .int)
+    | bs => .ok (.char (multiChar bs) .int)
+  else
+    match us.getLast? with
+    | none => .error "an empty character constant"
+    | some (esc, v) =>
+      if v < 2 ^ (8 * dm.sizeOf k) ∧ (esc ∨ v ≤ 0x10FFFF) then
+        .ok (.char (if dm.isSigned k ∧ (v : Int) > dm.maxValue k
+          then (v : Int) - 2 ^ (8 * dm.sizeOf k) else v) k)
+      else .error "a character constant is out of range of its type (C17 6.4.4.4p9)"
 
 /-! ## Phases 5 to 7 -/
 

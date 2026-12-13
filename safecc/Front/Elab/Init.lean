@@ -250,9 +250,6 @@ def autoStores (t : QType) (lv : Expr) (leaves : List Leaf) (used : Nat) :
     E (List Expr × CType) := do
   let (leaves, picks) ← resolveUnions leaves
   let ty := completeArray t.ty used
-  if ← hasVolatileMember ty then
-    err s!"an initializer for an automatic object of type {ty}, which has a volatile member, \
-      is not supported"
   let store (ty : CType) (lv val : Expr) (bits : Option (Nat × Nat) := none) : E Expr := do
     return (← assignEV { e := lv, t := ty, lv := true, volatile := t.volatile, bits := bits } val).e
   let mut out : List Expr := []

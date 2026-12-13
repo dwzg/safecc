@@ -164,6 +164,30 @@ def effectFree : Expr → Bool
   | .cond c a b => effectFree c && effectFree a && effectFree b
   | _ => false
 
+/-- An lvalue for `l` that may be evaluated more than once: `l.e` if it
+is simple; else the address of `l.e` is kept in a temporary object, by
+the assignment that is returned to be evaluated first. -/
+def onceLv (l : EV) : E (Option Expr × Expr) := do
+  if simpleLv l.e then return (none, l.e)
+  let pt : CType := .pointer { const := l.const, volatile := l.volatile } l.t
+  let c ← tempVar pt
+  return (some (.assign pt (.var c) (.addrOf l.e)), .deref (.load pt (.var c)))
+
+/-- `e` after what `onceLv` asks to evaluate first. -/
+def afterPre (pre : Option Expr) (e : Expr) : Expr :=
+  match pre with
+  | some a => .comma a e
+  | none => e
+
+/-- Reading a volatile object of pointer type through the lvalue `lv`,
+which is evaluated twice (§6.7.3p7: what an access to a volatile object
+is, is implementation-defined). The core language has volatile accesses
+of integers: the object is read once as the integer of its size, which
+is the observable access, and its value is then loaded as a pointer, so
+that it keeps its provenance. -/
+def volPtrLoad (dm : DataModel) (t : CType) (lv : Expr) : Expr :=
+  .comma (.vload (sizeKind dm) lv) (.load t lv)
+
 /-- Lvalue conversion, array-to-pointer conversion and
 function-to-pointer conversion (§6.3.2.1p2–p4). -/
 def rval (v : EV) : E EV := do
@@ -190,16 +214,22 @@ def rval (v : EV) : E EV := do
   | .array elem _ =>
     return { e := .decay v.e, t := .pointer { const := v.const, volatile := v.volatile } elem }
   | .int k => return { e := if v.volatile then .vload k v.e else .load v.t v.e, t := v.t }
-  | .pointer .. | .composite .. =>
-    if v.volatile then err "volatile objects that are not of integer type are not supported"
+  | .pointer .. =>
+    if v.volatile then
+      let (pre, lv) ← onceLv v
+      return { e := afterPre pre (volPtrLoad (← get).dm v.t lv), t := v.t }
+    return { e := .load v.t v.e, t := v.t }
+  | .composite .. =>
     if !(← isComplete v.t) then err s!"an object of the incomplete type {v.t} has no value"
-    if ← hasVolatileMember v.t then
-      err s!"the value of an object of type {v.t}, which has a volatile member, is not supported"
+    -- §6.7.3p7, implementation-defined: the value of a structure or union
+    -- as a whole is read from its bytes; that is no access to a volatile
+    -- member, or to the object if it is volatile itself
     return { e := .load v.t v.e, t := v.t }
   | .float k =>
-    if v.volatile then err "volatile objects that are not of integer type are not supported"
-    if (Fp.format k).isNone then err "long double values are not supported"
-    return { e := .load v.t v.e, t := v.t }
+    match Fp.repr k with
+    | none => err "long double values are not supported"
+    -- the encoding is read (`safecc.Front.Elab.Fp`)
+    | some rk => return { e := if v.volatile then .vload rk v.e else .load v.t v.e, t := v.t }
   | _ => err s!"an object of type {v.t} has no value"
 
 /-- An integer expression converted to kind `k` (§6.3.1.3). -/
@@ -377,10 +407,15 @@ def PrimCount.type (c : PrimCount) : Except String CType :=
   else .error "an invalid combination of type specifiers (C17 6.7.2p2)"
 
 /-- What declaration specifiers say (§6.7): the type, the storage-class
-specifier if any, and the function specifiers. -/
+specifier if any (other than `_Thread_local`, which may stand with
+`static` or `extern`, §6.7.1p2), and the function specifiers. -/
 structure SpecInfo where
   ty : QType
   storage : Option String := none
+  threadLocal : Bool := false
+  /-- The strictest alignment of the alignment specifiers (§6.7.5p6), or
+  0 if there is none or they are `_Alignas(0)`. -/
+  align : Nat := 0
   isInline : Bool := false
   noreturn : Bool := false
 
@@ -397,6 +432,41 @@ def newCoreTag (x : String) : E String := do
   let c := freshName x (fun c => s.coreTags.contains c) (s.coreTags.length + 1) 0
   set { s with coreTags := c :: s.coreTags }
   return c
+
+/-- The type of the core object for an object of type `t` that is
+declared with the alignment `a` (`_Alignas`, §6.7.5): `t`, or if `a` is
+stricter than the alignment of `t`, a structure with one member of type
+`t` and the least alignment `a` (`CompositeDef.align`). The object is at
+the start of the structure, so the core lvalue that names the one names
+the other. -/
+def alignedType (t : CType) (a : Nat) : E CType := do
+  if a ≤ (← alignOf t) then return t
+  let s ← get
+  match s.aligned.lookup (t, a) with
+  | some tag => return .composite .struct tag
+  | none =>
+    let tag ← newCoreTag s!".align{a}"
+    let d : CompositeDef := { kind := .struct, tag := tag, members := [{ name := "v", ty := t }], align := a }
+    let s ← get
+    match TypeEnv.define s.dm s.tenv d with
+    | some tenv =>
+      set { s with tenv := tenv, composites := s.composites.push d,
+                   aligned := ((t, a), tag) :: s.aligned }
+      return .composite .struct tag
+    | none => err s!"elaboration: an object of type {t} with the alignment {a}"
+
+/-- §6.7.5p4: an alignment specifier does not ask for less than the type
+`t` of `what` needs. An array is aligned as its elements. -/
+def checkAlignas (a : Nat) (t : CType) (what : String) : E Unit := do
+  if a == 0 then return
+  let rec elem : CType → CType
+    | .array e _ => elem e
+    | t => t
+  if !(← isComplete (elem t)) then return
+  let need ← alignOf (elem t)
+  if a < need then
+    err s!"{what} is declared with the alignment {a}, less than the {need} of its type \
+      (C17 6.7.5p4)"
 
 /-- The member `f` of a structure or union type: its type. -/
 def memberType (k : CompositeKind) (tag f : String) : E CType := do
@@ -443,7 +513,7 @@ def memberPath (s : St) : Nat → CompositeKind → String → String → Option
     match s.fields k tag with
     | none => none
     | some fields =>
-      if fields.any (·.name == f) then some [f]
+      if fields.any (·.name == f) || ((s.flex.lookup (k, tag)).map (·.1)) == some f then some [f]
       else fields.findSome? fun
         | .plain _ _ m =>
           match isAnonMember m.name, m.ty with
@@ -457,9 +527,9 @@ def memberNames (s : St) : Nat → CType → List String
   | n + 1, .composite k tag =>
     match s.fields k tag with
     | none => []
-    | some fields => fields.flatMap fun
+    | some fields => (fields.flatMap fun
         | .plain _ _ m => if isAnonMember m.name then memberNames s n m.ty else [m.name]
-        | .bits _ _ b => [b.name]
+        | .bits _ _ b => [b.name]) ++ ((s.flex.lookup (k, tag)).map (·.1)).toList
   | _, _ => []
 
 /-- The member `f` of the structure or union `v` (§6.5.2.3): it has the
@@ -474,6 +544,19 @@ def selectMember (v : EV) (f : String) : E EV := do
     for g in path do
       match v.t with
       | .composite k tag =>
+        -- §6.7.2.1p18: a flexible array member is an array of unknown
+        -- size at its offset; the core type has no member for it
+        match (← get).flex.lookup (k, tag) with
+        | some (x, elem, c, vol, off) =>
+          if x == g then
+            let dm := (← get).dm
+            let pu : CType := .pointer {} (.int .uchar)
+            let addr : Expr := .ptrAdd (.int .uchar) (.cast (.pointer {} v.t) pu (.addrOf v.e))
+              (.intConst (ptrdiffKind dm) off)
+            v := { e := .deref (.cast pu (.pointer {} elem) addr), t := .array elem 0, lv := true,
+                   const := v.const || c, volatile := v.volatile || vol, temp := v.temp }
+            continue
+        | none => pure ()
         let (c, vol) ← memberQual k tag g
         match ((← get).fields k tag).bind (·.find? (·.name == g)) with
         | some (.plain _ _ m) =>
@@ -546,6 +629,30 @@ def adjustParam (t : QType) : QType :=
   | .array elem _ => { ty := .pointer { const := t.const, volatile := t.volatile } elem }
   | .function .. => { ty := .pointer {} t.ty }
   | _ => t
+
+/-- Whether a direct declarator is the identifier or nothing, perhaps in
+parentheses: no type derivation. -/
+def bareDecl : Ast.DirectDecl → Bool
+  | .ident _ | .none => true
+  | .paren (.mk [] (.ident _)) | .paren (.mk [] .none) => true
+  | _ => false
+
+mutual
+/-- A parameter's declarator without the type qualifiers and `static` of
+its outermost array type derivation, and those (§6.7.6.2p1, §6.7.6.3p7):
+the array declarator next to the identifier. Elsewhere they stay, and
+are an error. -/
+def stripArrayQuals : Ast.Declarator → Ast.Declarator × List String
+  | .mk ptrs d => let (d, q) := stripDirectQuals d; (.mk ptrs d, q)
+
+def stripDirectQuals : Ast.DirectDecl → Ast.DirectDecl × List String
+  | .array d q size =>
+    if bareDecl d then (.array d [] size, q)
+    else let (d, q') := stripDirectQuals d; (.array d q size, q')
+  | .paren d => let (d, q) := stripArrayQuals d; (.paren d, q)
+  | .func d ps v => let (d, q) := stripDirectQuals d; (.func d ps v, q)
+  | d => (d, [])
+end
 
 def arithOp : Ast.BinOp → Option DataModel.ArithOp
   | .mul => some .mul | .div => some .div | .rem => some .rem | .add => some .add
@@ -729,11 +836,25 @@ def bitAssign (l : EV) (new : EV → E Expr) (post : Bool) : E EV := do
 /-- Simple assignment of a converted value (§6.5.16.1). -/
 def assignEV (l : EV) (r : Expr) : E EV := do
   if l.bits.isSome then return ← bitAssign l (fun _ => pure r) false
+  if !l.volatile then return { e := .assign l.t l.e r, t := l.t }
   match l.t with
-  | .int k => return { e := if l.volatile then .vstore k l.e r else .assign l.t l.e r, t := l.t }
-  | _ =>
-    if l.volatile then err "volatile objects that are not of integer type are not supported"
-    return { e := .assign l.t l.e r, t := l.t }
+  | .int k => return { e := .vstore k l.e r, t := l.t }
+  | .float fk =>
+    match Fp.repr fk with
+    | some k => return { e := .vstore k l.e r, t := l.t }
+    | none => err "long double values are not supported"
+  | .pointer .. =>
+    -- as `volPtrLoad`: the observable access stores the integer, and the
+    -- pointer is then stored with its provenance
+    let dm := (← get).dm
+    let (pre, lv) ← onceLv l
+    let c ← tempVar l.t
+    let val : Expr := .load l.t (.var c)
+    return { e := afterPre pre (.comma (.assign l.t (.var c) r)
+               (.comma (.vstore (sizeKind dm) lv (.cast l.t (.int (sizeKind dm)) val))
+                 (.assign l.t lv val))), t := l.t }
+  -- a structure or union as a whole: its bytes are stored (see `rval`)
+  | _ => return { e := .assign l.t l.e r, t := l.t }
 
 /-- `l op= r`, `++` and `--` for a volatile object of integer kind `lk`
 (§6.5.16.2p3): `l` is evaluated once, the object is read once and written
@@ -743,11 +864,7 @@ operators (§6.5.2.4p2). -/
 def volatileOpEV (op : DataModel.ArithOp) (post : Bool) (lk : IntKind) (l r : EV) : E EV := do
   let dm := (← get).dm
   let rk ← kindOf r "the right operand"
-  let pt : CType := .pointer { volatile := true } l.t
-  let (pre, lv) ← (if simpleLv l.e then pure (none, l.e) else do
-    let c ← tempVar pt
-    pure (some (Expr.assign pt (.var c) (.addrOf l.e)), Expr.deref (.load pt (.var c)))
-    : E (Option Expr × Expr))
+  let (pre, lv) ← onceLv l
   let old ← tempVar l.t
   let cur : EV := { e := .load l.t (.var old), t := l.t }
   let val : EV :=
@@ -760,10 +877,28 @@ def volatileOpEV (op : DataModel.ArithOp) (post : Bool) (lk : IntKind) (l r : EV
   let read := Expr.assign l.t (.var old) (.vload lk lv)
   let write := Expr.vstore lk lv (toKind lk val)
   let body := if post then Expr.comma read (.comma write cur.e) else .comma read write
-  return { e := match pre with
-                | some a => .comma a body
-                | none => body,
-           t := l.t }
+  return { e := afterPre pre body, t := l.t }
+
+/-- `l op= r` for a volatile object that is not an integer, and `++` and
+`--`: `l` is evaluated once, the object is read once and written once.
+`new` gives the value to store from the value read, which is kept in a
+temporary object; so is the value stored, which is the result unless
+`post`. -/
+def volatileUpdate (post : Bool) (l : EV) (new : EV → E Expr) : E EV := do
+  let (pre, lv) ← onceLv l
+  let lv' : EV := { l with e := lv }
+  let old ← tempVar l.t
+  let cur : EV := { e := .load l.t (.var old), t := l.t }
+  let read := Expr.assign l.t (.var old) (← rval lv').e
+  let n ← new cur
+  let body ← (if post then do
+      pure (Expr.comma read (.comma (← assignEV lv' n).e cur.e))
+    else do
+      let res ← tempVar l.t
+      let resV : Expr := .load l.t (.var res)
+      pure (Expr.comma read (.comma (.assign l.t (.var res) n)
+        (.comma (← assignEV lv' resV).e resV))) : E Expr)
+  return { e := afterPre pre body, t := l.t }
 
 /-- `l op= r` where `l` or `r` has a floating type (§6.5.16.2p3):
 `l = l op r` with `l` evaluated once. The address of `l` is kept in a
@@ -772,14 +907,10 @@ result of the postfix operators (§6.5.2.4p2). The order is that of the
 core language for integers: the address, the old value, the right
 operand, the store. -/
 def fpAssignOp (op : DataModel.ArithOp) (post : Bool) (l r : EV) : E EV := do
-  if l.volatile then err "compound assignment of a volatile object with a floating operand is not supported"
   let new (cur : EV) : E Expr := do convertTo l.t (← arithBinop op cur r) "assignment"
   if l.bits.isSome then return ← bitAssign l new post
-  let pt : CType := .pointer {} l.t
-  let (pre, lv) ← (if simpleLv l.e then pure (none, l.e) else do
-    let c ← tempVar pt
-    pure (some (Expr.assign pt (.var c) (.addrOf l.e)), Expr.deref (.load pt (.var c)))
-    : E (Option Expr × Expr))
+  if l.volatile then return ← volatileUpdate post l new
+  let (pre, lv) ← onceLv l
   let cur ← rval { e := lv, t := l.t, lv := true }
   let body ← (if post then do
       let old ← tempVar l.t
@@ -787,10 +918,7 @@ def fpAssignOp (op : DataModel.ArithOp) (post : Bool) (l r : EV) : E EV := do
       let n ← new oldV
       pure (Expr.comma (.assign l.t (.var old) cur.e) (.comma (.assign l.t lv n) oldV.e))
     else do pure (Expr.assign l.t lv (← new cur)) : E Expr)
-  return { e := match pre with
-                | some a => .comma a body
-                | none => body,
-           t := l.t }
+  return { e := afterPre pre body, t := l.t }
 
 /-- `l op= r` (§6.5.16.2), and `++` and `--` with `r` 1 (§6.5.2.4,
 §6.5.3.1): `post` gives the value before the assignment. -/
@@ -821,12 +949,13 @@ def assignOpEV (op : DataModel.ArithOp) (post : Bool) (l r : EV) : E EV := do
       let ck := dm.commonKind lk rk
       return { e := .assignOp lk op ck post l.e (toKind ck r), t := l.t }
   | .pointer _ elem =>
-    if l.volatile then err "volatile objects that are not of integer type are not supported"
     if op != .add && op != .sub then err "invalid compound assignment to a pointer"
     if !(← isComplete elem) then err s!"arithmetic on a pointer to the incomplete type {elem}"
     let _ ← kindOf r "the right operand"
     let pd := ptrdiffKind dm
     let n := if op == .sub then .unop .neg pd (toKind pd r) else r.e
+    if l.volatile then
+      return ← volatileUpdate post l fun cur => pure (.ptrAdd elem cur.e n)
     return { e := .ptrAssignAdd elem post l.e n, t := l.t }
   | t => err s!"invalid compound assignment to an object of type {t}"
 

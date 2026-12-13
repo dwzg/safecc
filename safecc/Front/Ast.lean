@@ -190,7 +190,8 @@ inductive DirectDecl where
   | ident (x : String)
   /-- `( d )`. -/
   | paren (d : Declarator)
-  /-- `d [ quals size ]` (§6.7.6.2). -/
+  /-- `d [ quals size ]` (§6.7.6.2). `static` is among the qualifiers,
+  first or last, as in the source. -/
   | array (d : DirectDecl) (quals : List String) (size : Option Expr)
   /-- `d ( params )`, with `, ...` or not; no parameters stand for
   `d ( )` (§6.7.6.3). -/
@@ -341,6 +342,15 @@ def Expr.level : Expr → Nat
 def qualList (qs : List String) : List Tree :=
   if qs.isEmpty then []
   else [leftList .typeQualifierList [] (single (qs.map fun q => .node .typeQualifier [kw q]))]
+
+/-- What stands before the size in an array declarator (§6.7.6.2p1):
+type qualifiers, with `static` before or after them where the parser
+found it. -/
+def arrayQuals (qs : List String) : List Tree :=
+  match qs with
+  | "static" :: r => kw "static" :: qualList r
+  | _ => if qs.getLast? == some "static" then qualList qs.dropLast ++ [kw "static"]
+         else qualList qs
 
 /-- `pointer` (§6.7.6). -/
 def pointerTree : List (List String) → Tree
@@ -519,7 +529,7 @@ def DirectDecl.tree : DirectDecl → Tree
   | .ident x => .node .directDeclarator [idt x]
   | .paren d => .node .directDeclarator [pt "(", d.tree, pt ")"]
   | .array d quals size =>
-    .node .directDeclarator (d.tree :: pt "[" :: qualList quals ++
+    .node .directDeclarator (d.tree :: pt "[" :: arrayQuals quals ++
       (match size with
         | some e => [lift 1 e.level e.raw]
         | .none => []) ++ [pt "]"])
@@ -539,7 +549,7 @@ def DirectDecl.absTree : DirectDecl → Tree
   | .paren d => .node .directAbstractDeclarator [pt "(", d.absTree, pt ")"]
   | .array d quals size =>
     .node .directAbstractDeclarator ((if d.isNone then [] else [d.absTree]) ++ pt "[" ::
-      qualList quals ++
+      arrayQuals quals ++
       (match size with
         | some e => [lift 1 e.level e.raw]
         | .none => []) ++ [pt "]"])

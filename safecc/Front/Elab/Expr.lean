@@ -21,11 +21,12 @@ operations calls (`safecc.Front.Elab.Fp`, `Conv.lean`).
 
 Not supported yet (an error says so): values of type `long double` (the
 type can be named: objects of it have a size, an alignment and no value
-that an expression could use), complex types, volatile bit-fields, flexible
-array members, the value of a structure with a volatile member as a whole,
-variably modified types, functions without a prototype (`()` declares no
-parameters), volatile objects that
-are not of integer type, and `_Alignas`, `_Atomic` and `_Thread_local`.
+that an expression could use), complex types, volatile bit-fields,
+variably modified types, functions without a prototype
+(`()` declares no parameters), and `_Atomic`.
+
+There is one thread: an object with thread storage duration
+(`_Thread_local`, §6.2.4p4) is an object with static storage duration.
 
 Implementation-defined: an enumerated type is compatible with `int`
 (§6.7.2.2p4).
@@ -49,9 +50,17 @@ def elabSpecs : Nat → List Ast.Spec → E SpecInfo
     for s in ss do
       match s with
       | .storage k =>
-        if k == "_Thread_local" then err "_Thread_local is not supported"
-        if info.storage.isSome then err "more than one storage-class specifier (C17 6.7.1p2)"
-        info := { info with storage := some k }
+        -- §6.7.1p2: one storage-class specifier, except that _Thread_local
+        -- may appear with static or extern
+        let withThread (k : Option String) : Bool := k.isNone || k == some "static" || k == some "extern"
+        if k == "_Thread_local" then
+          if info.threadLocal || !withThread info.storage then
+            err "more than one storage-class specifier (C17 6.7.1p2)"
+          info := { info with threadLocal := true }
+        else
+          if info.storage.isSome || (info.threadLocal && !withThread (some k)) then
+            err "more than one storage-class specifier (C17 6.7.1p2)"
+          info := { info with storage := some k }
       | .prim k => prim := prim.add k
       | .qual k =>
         if k == "const" then const := true
@@ -61,7 +70,17 @@ def elabSpecs : Nat → List Ast.Spec → E SpecInfo
       | .func k =>
         if k == "inline" then info := { info with isInline := true }
         else info := { info with noreturn := true }
-      | .alignasT _ | .alignasE _ => err "_Alignas is not supported"
+      -- §6.7.5: the alignment of a type, or an integer constant expression
+      -- that is a valid alignment or 0, which has no effect (§6.7.5p6)
+      | .alignasT tn =>
+        let a ← alignOf (← elabTypeName n tn).ty
+        info := { info with align := max info.align a }
+      | .alignasE e =>
+        let (_, v) ← elabICE n e "the operand of _Alignas"
+        if !(v ∈ [0, 1, 2, 4, 8, 16]) then
+          err s!"the alignment {v}: the alignments are the powers of two up to 16, that of \
+            max_align_t (C17 6.7.5p3)"
+        info := { info with align := max info.align v.toNat }
       | .typedefName x =>
         if ty.isSome then err "more than one type in declaration specifiers (C17 6.7.2p2)"
         match ← lookupId x with
@@ -165,14 +184,20 @@ def elabStruct : Nat → Bool → Option String → List Ast.StructDecl → E CT
     let mut bfs : List BitField := []
     let mut pads : List Member := []
     let mut minAlign := 1
+    -- §6.7.2.1p18: the flexible array member, which is the last member
+    let mut flexM : Option (String × CType × Bool × Bool) := none
+    let mut flexAlign := 1
+    let afterFlex : E Unit :=
+      err "a flexible array member is not the last member of its structure (C17 6.7.2.1p18)"
     for m in members do
       match m with
       | .assert e msg => elabAssert n e msg
       | .field ss ds =>
+        if flexM.isSome then afterFlex
         let info ← elabSpecs n ss
         -- an ordinary member, after the bit-fields before it
         let plain (ms : List Member) (cur bitpos : Nat) (start : Option Nat) (runs : Nat)
-            (x : String) (t : CType) : E (List Member × Nat × Nat) := do
+            (x : String) (t : CType) (req : Nat) : E (List Member × Nat × Nat) := do
           let (ms, cur, runs) : List Member × Nat × Nat := match start with
             | some st =>
               let len := (bitpos + 7) / 8 - st
@@ -181,7 +206,14 @@ def elabStruct : Nat → Bool → Option String → List Ast.StructDecl → E CT
                     st + len, runs + 1)
             | none => (ms, cur, runs)
           let al ← alignOf t
-          let off := if u then 0 else alignUp cur al
+          let off := if u then 0 else alignUp cur (max al req)
+          -- a member with a stricter alignment than its type (`_Alignas`,
+          -- §6.7.5) comes after padding: a member without a name of the source
+          let (ms, runs) : List Member × Nat :=
+            if off > alignUp cur al then
+              (ms ++ [({ name := s!".bf{runs}", ty := .array (.int .uchar) (off - cur) } : Member)],
+               runs + 1)
+            else (ms, runs)
           return (ms ++ [({ name := x, ty := t } : Member)], off + (← sizeOf t), runs)
         if ds.isEmpty then
           -- §6.7.2.1p13: an anonymous structure or union, a member that the
@@ -190,6 +222,9 @@ def elabStruct : Nat → Bool → Option String → List Ast.StructDecl → E CT
             | .su _ none _ => true
             | _ => false
           if !ss.any anon then err "a member declaration that declares no member (C17 6.7.2.1p2)"
+          if !u && hasFlex (← get) fuel info.ty.ty then
+            err "a structure with a flexible array member is a member of a structure \
+              (C17 6.7.2.1p3)"
           let x := s!".{ms.length}"
           for f in memberNames (← get) fuel info.ty.ty do
             if names.contains f then err s!"the member '{f}' is declared twice (C17 6.7.2.1p13)"
@@ -197,13 +232,17 @@ def elabStruct : Nat → Bool → Option String → List Ast.StructDecl → E CT
           if info.ty.const || info.ty.volatile then
             modify fun s => { s with memberQuals :=
               ((kind, core, x), info.ty.const, info.ty.volatile) :: s.memberQuals }
-          let (ms', cur', runs') ← plain ms cur bitpos start runs x info.ty.ty
+          checkAlignas info.align info.ty.ty "an anonymous member"
+          minAlign := max minAlign info.align
+          let (ms', cur', runs') ← plain ms cur bitpos start runs x info.ty.ty info.align
           ms := ms'; cur := cur'; runs := runs'; start := none
         for d in ds do
+          if flexM.isSome then afterFlex
           match d with
           | .mk d (some width) =>
             -- §6.7.2.1p4–p5: a bit-field of an integer type; its width is
             -- an integer constant expression from 0 to the width of the type
+            if info.align != 0 then err "an alignment specifier for a bit-field (C17 6.7.5p2)"
             let di ← elabDeclarator n info.ty d
             let (.int k) := di.ty.ty
               | err s!"a bit-field of type {di.ty.ty}, not an integer type (C17 6.7.2.1p5)"
@@ -260,13 +299,30 @@ def elabStruct : Nat → Bool → Option String → List Ast.StructDecl → E CT
             | some x =>
               if names.contains x then err s!"the member '{x}' is declared twice (C17 6.7.2.1p13)"
               names := x :: names
+              match u, di.ty.ty with
+              | false, .array elem 0 =>
+                checkAlignas info.align elem s!"the member '{x}'"
+                minAlign := max minAlign info.align
+                if names.length < 2 then
+                  err s!"the flexible array member '{x}' is in a structure with no other named \
+                    member (C17 6.7.2.1p18)"
+                flexM := some (x, elem, di.ty.const, di.ty.volatile)
+                flexAlign := max info.align (← alignOf elem)
+                minAlign := max minAlign flexAlign
+                continue
+              | _, _ => pure ()
               if !(← isComplete di.ty.ty) then
                 err s!"the member '{x}' has the incomplete or function type {di.ty.ty} \
-                  (C17 6.7.2.1p3; flexible array members are not supported)"
+                  (C17 6.7.2.1p3)"
+              if !u && hasFlex (← get) fuel di.ty.ty then
+                err s!"the member '{x}' is a structure with a flexible array member \
+                  (C17 6.7.2.1p3)"
               if di.ty.const || di.ty.volatile then
                 modify fun s => { s with memberQuals :=
                   ((kind, core, x), di.ty.const, di.ty.volatile) :: s.memberQuals }
-              let (ms', cur', runs') ← plain ms cur bitpos start runs x di.ty.ty
+              checkAlignas info.align di.ty.ty s!"the member '{x}'"
+              minAlign := max minAlign info.align
+              let (ms', cur', runs') ← plain ms cur bitpos start runs x di.ty.ty info.align
               ms := ms'; cur := cur'; runs := runs'; start := none
     -- the bit-fields at the end
     match start with
@@ -283,6 +339,15 @@ def elabStruct : Nat → Bool → Option String → List Ast.StructDecl → E CT
       set { s with tenv := tenv, composites := s.composites.push d,
                    bitFields := if bfs.isEmpty then s.bitFields else ((kind, core), bfs) :: s.bitFields }
     | none => err s!"the definition of {CType.composite kind core} is not valid"
+    match flexM with
+    | some (x, elem, c, v) =>
+      -- after the members before it, aligned as its elements are
+      let endOff := match structOffsets s.dm s.tenv ms 0 1 with
+        | some (_, e, _) => e
+        | none => 0
+      let off := alignUp endOff flexAlign
+      modify fun s => { s with flex := ((kind, core), x, elem, c, v, off) :: s.flex }
+    | none => pure ()
     return .composite kind core
 
 /-- `_Static_assert` (§6.7.10): the expression is an integer constant
@@ -307,6 +372,9 @@ def elabTypeName : Nat → Ast.TypeName → E QType
   | 0, _ => err "elaboration: out of fuel"
   | n + 1, .mk ss d => do
     let info ← elabSpecs n ss
+    if info.align != 0 then
+      err "an alignment specifier in a type name that is not that of a compound literal \
+        (C17 6.7.5p2)"
     return (← elabDeclarator n info.ty d).ty
 
 /-- The type a declarator gives its identifier, from the type of the
@@ -328,9 +396,14 @@ def elabDirect : Nat → QType → Ast.DirectDecl → E DeclInfo
   | _ + 1, t, .ident x => return { name := some x, ty := t }
   | n + 1, t, .paren d => elabDeclarator n t d
   | n + 1, t, .array d quals size => do
-    if !quals.isEmpty then err "type qualifiers in an array declarator are not supported"
+    if !quals.isEmpty then
+      err "type qualifiers or 'static' in an array declarator that is not the outermost array \
+        type of a parameter (C17 6.7.6.2p1)"
     if isIncompleteArray t.ty || !(← isComplete t.ty) then
       err s!"an array of elements of the incomplete or function type {t.ty} (C17 6.7.6.2p1)"
+    if hasFlex (← get) fuel t.ty then
+      err s!"an array of elements of the type {t.ty}, which has a flexible array member \
+        (C17 6.7.2.1p3)"
     let len ← (match size with
       | none => pure 0
       | some e => do
@@ -359,11 +432,21 @@ def elabParams : Nat → List Ast.Param → E (List (Option String × QType))
   | _, [] => return []
   | n + 1, .mk ss d :: rest => do
     let info ← elabSpecs n ss
+    if info.threadLocal then
+      err "the storage-class specifier '_Thread_local' in a parameter declaration (C17 6.7.6.3p2)"
+    if info.align != 0 then err "an alignment specifier for a parameter (C17 6.7.5p2)"
     match info.storage with
     | none | some "register" => pure ()
     | some k => err s!"the storage-class specifier '{k}' in a parameter declaration (C17 6.7.6.3p2)"
+    -- §6.7.6.3p7: the qualifiers of the outermost array declarator are
+    -- those of the pointer; `static` promises elements, and changes nothing
+    let (d, q) := stripArrayQuals d
+    if q.contains "_Atomic" then err "_Atomic is not supported"
     let di ← elabDeclarator n info.ty d
-    return (di.name, adjustParam di.ty) :: (← elabParams n rest)
+    let t := adjustParam di.ty
+    let t := if q.isEmpty then t
+      else { t with const := q.contains "const", volatile := q.contains "volatile" }
+    return (di.name, t) :: (← elabParams n rest)
 
 /-- The arguments of a call, converted to the parameter types as if by
 assignment (§6.5.2.2p7). -/
@@ -478,8 +561,6 @@ def elabExpr : Nat → Ast.Expr → E EV
       -- (§6.2.4p8), whose member the expression designates
       let v ← (match v.lv, v.t with
         | false, .composite .. => do
-          if ← hasVolatileMember v.t then
-            err s!"the value of an object of type {v.t}, which has a volatile member, is not supported"
           let c ← tempVar v.t
           pure { e := .deref (.comma (.assign v.t (.var c) v.e) (.addrOf (.var c))), t := v.t,
                  lv := true, temp := true }
@@ -546,7 +627,11 @@ def elabExpr : Nat → Ast.Expr → E EV
           (C17 6.5.1.1p2)"
     | .compound tn items comma =>
       -- §6.5.2.5: an unnamed object that the initializer list initializes
-      let t ← elabTypeName n tn
+      -- its type name may have an alignment specifier (§6.7.5p2)
+      let .mk tss td := tn
+      let tinfo ← elabSpecs n tss
+      let t := (← elabDeclarator n tinfo.ty td).ty
+      checkAlignas tinfo.align t.ty "a compound literal"
       if isFunc t.ty then err "a compound literal of a function type (C17 6.5.2.5p1)"
       let unknown := match t.ty with
         | .array _ 0 => true
@@ -562,7 +647,7 @@ def elabExpr : Nat → Ast.Expr → E EV
         let (inits, ty) ← staticItems t leaves used
         modify fun s => { s with objs := s.objs.map fun o =>
           if o.name == name then { o with ty := { t with ty := ty }, init := some inits,
-                                          tentative := false } else o }
+                                          tentative := false, align := tinfo.align } else o }
         noteRef name
         return { e := .var name, t := ty, lv := true, const := t.const, volatile := t.volatile }
       else
@@ -571,9 +656,10 @@ def elabExpr : Nat → Ast.Expr → E EV
         let c ← localName "lit"
         let (leaves, used) ← initObject n t.ty 0 (.var c) (.list items comma)
         let (stores, ty) ← autoStores t (.var c) leaves used
+        let cty ← alignedType ty tinfo.align
         modify fun s =>
           match s.blocks with
-          | b :: bs => { s with blocks := (b ++ [(c, ty)]) :: bs }
+          | b :: bs => { s with blocks := (b ++ [(c, cty)]) :: bs }
           | [] => s
         let e := stores.foldr (fun st acc => Expr.comma st acc) (.addrOf (.var c))
         return { e := .deref e, t := ty, lv := true, const := t.const, volatile := t.volatile }
@@ -620,7 +706,12 @@ def elabExpr : Nat → Ast.Expr → E EV
       match t, v.t with
       | .void, _ => return { e := .cast v.t .void v.e, t := .void }
       | .int k, .int _ => return { e := toKind k v, t := t }
-      | .int _, .pointer .. => return { e := .cast v.t t v.e, t := t }
+      | .int k, .pointer .. =>
+        -- an address without an object is its integer: `offsetof` (§7.19p3)
+        -- is a constant in the core program too
+        match ← cval v.e with
+        | some (.addr none a) => return { e := .intConst k ((← get).dm.convert k a), t := t }
+        | _ => return { e := .cast v.t t v.e, t := t }
       | .pointer q _, .int _ =>
         if ← isNullConst v then
           return { e := .nullPtr t, t := t, nullVoid := isVoidPtr t && q == {} }

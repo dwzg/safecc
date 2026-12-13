@@ -72,10 +72,17 @@ def toks32 := toksOn Target.rv32
   some [.char 97 .int, .char 10 .int, .char 0 .int, .char 255 .int, .char 65 .int, .char 39 .int]
 #guard toks "L'a' u'\\u00e9' U'\\U0001F600' L'\\xffffffff'" =
   some [.char 97 .int, .char 233 .ushort, .char 0x1F600 .uint, .char (-1) .int]
-#guard toks "'ab'" = none
+-- §6.4.4.4p10, implementation-defined: several characters are the digits
+-- of a number in base 256, in the 32 bits of an int
+#guard toks "'ab' 'abcd' '\\1\\0' '\\377\\377\\377\\377' 'abcde'" =
+  some [.char 0x6162 .int, .char 0x61626364 .int, .char 256 .int, .char (-1) .int,
+        .char 0x62636465 .int]
+-- §6.4.4.4p11: a wide one has the value of its last character
+#guard toks "L'ab' u'xy'" = some [.char 98 .int, .char 121 .ushort]
 #guard toks "'\\400'" = none
 #guard toks "'\\x100'" = none
-#guard toks "'é'" = none
+-- a character of two bytes in UTF-8 is those two bytes
+#guard toks "'é'" = some [.char 0xC3A9 .int]
 #guard toks "u'\\U0001F600'" = none
 -- §6.4.3p2: universal character names that are not allowed
 #guard toks "'\\u0041'" = none

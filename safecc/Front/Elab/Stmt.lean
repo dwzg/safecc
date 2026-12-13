@@ -113,6 +113,32 @@ def elabDecl (d : Ast.Decl) : E (List Stmt) := do
       let isFun : Binding → Bool
         | .func .. => true
         | _ => false
+      -- §6.7.1p3, p4: _Thread_local is for objects, in a block with static
+      -- or extern, and on every declaration of the object or on none
+      if info.threadLocal then
+        if isFunc di.ty.ty then
+          err s!"the function '{x}' is declared with _Thread_local (C17 6.7.1p4)"
+        if !file && info.storage.isNone then
+          err s!"'{x}' is declared in a block with _Thread_local and neither static nor extern \
+            (C17 6.7.1p3)"
+      if (file || info.storage == some "extern") && info.storage != some "typedef"
+          && !isFunc di.ty.ty then
+        match (← get).threads.lookup x with
+        | some tl =>
+          if tl != info.threadLocal then
+            err s!"'{x}' is declared with _Thread_local and without it (C17 6.7.1p3)"
+        | none => modify fun s => { s with threads := (x, info.threadLocal) :: s.threads }
+      -- §6.7.5p2, p4: an alignment specifier is for an object that is not
+      -- declared with register, and asks for no less than its type needs
+      if info.align != 0 then
+        if info.storage == some "typedef" || info.storage == some "register" || isFunc di.ty.ty then
+          err s!"'{x}' is declared with an alignment specifier and is a typedef name, a function \
+            or an object declared with register (C17 6.7.5p2)"
+        checkAlignas info.align di.ty.ty s!"'{x}'"
+      -- the alignment of an object with static storage duration
+      let setAlign (name : Ident) : E Unit :=
+        modify fun s => { s with objs := s.objs.map fun o =>
+          if o.name == name then { o with align := max o.align info.align } else o }
       if info.storage == some "typedef" then
         if init.isSome then err s!"the typedef '{x}' has an initializer (C17 6.7.9p3)"
         -- §6.7p3: a typedef name may be declared again as the same type
@@ -143,6 +169,7 @@ def elabDecl (d : Ast.Decl) : E (List Stmt) := do
         | none =>
           let ty ← declareObj x di.ty none (info.storage != some "extern")
           bindId x (.var x ty true)
+        setAlign x
       else if info.storage == some "extern" then
         -- §6.2.2p4: the object of the program with this name
         if init.isSome then
@@ -152,6 +179,7 @@ def elabDecl (d : Ast.Decl) : E (List Stmt) := do
           | _ => false
         let ty ← declareObj x di.ty none false
         bindId x (.var x ty true)
+        setAlign x
       else if info.storage == some "static" then
         checkFree x
         let g ← globalName s!"{(← get).fname}.{x}"
@@ -163,6 +191,7 @@ def elabDecl (d : Ast.Decl) : E (List Stmt) := do
           let ty ← declareObj g { di.ty with ty := ty } (some items) false
           bindId x (.var g ty true)
         | none => pure ()
+        setAlign g
       else
         checkFree x
         let c ← localName x
@@ -179,9 +208,10 @@ def elabDecl (d : Ast.Decl) : E (List Stmt) := do
             (← bitZero fuel di.ty.ty (.var c)).map fun e => Stmt.expr e
         if !(← isComplete ty) then
           err s!"the object '{x}' has the incomplete type {ty} (C17 6.7p7)"
+        let cty ← alignedType ty info.align
         modify fun s =>
           match s.blocks with
-          | b :: bs => { s with blocks := (b ++ [(c, ty)]) :: bs }
+          | b :: bs => { s with blocks := (b ++ [(c, cty)]) :: bs }
           | [] => s
     return out
 
@@ -367,6 +397,9 @@ end
 /-- A function definition (§6.9.1). -/
 def elabFun (specs : List Ast.Spec) (d : Ast.Declarator) (body : List Ast.BlockItem) : E Unit := do
   let info ← elabSpecs fuel specs
+  if info.threadLocal then
+    err "the storage-class specifier '_Thread_local' in a function definition (C17 6.7.1p4)"
+  if info.align != 0 then err "an alignment specifier for a function (C17 6.7.5p2)"
   match info.storage with
   | none | some "static" | some "extern" => pure ()
   | some k => err s!"the storage-class specifier '{k}' in a function definition (C17 6.9.1p4)"
@@ -437,17 +470,28 @@ def elabUnit (dm : DataModel) (tu : Ast.TransUnit) : Except String (Program × L
       | .decl l d =>
         modify fun s => { s with line := l }
         let _ ← elabDecl d
+    -- the core types of the objects that are declared with an alignment
+    for o in (← get).objs do
+      if o.align != 0 && (sizeAlign dm (← get).tenv o.ty.ty).isSome then
+        let cty ← alignedType o.ty.ty o.align
+        modify fun s => { s with objs := s.objs.map fun o' =>
+          if o'.name == o.name then { o' with ty := { o'.ty with ty := cty } } else o' }
   let ((), s) ← run.run { dm := dm }
   -- one translation unit: what is used is defined here
   for f in s.funSigs do
     if !f.defined && s.refs.contains f.name then
       throw s!"the function '{f.name}' is used but not defined"
-  match s.funSigs.find? (·.name == "main") with
-  | some f =>
-    if !f.defined then throw "the function 'main' is not defined"
-    if f.ty != .function (.int .int) [] false then
-      throw "main is not defined as int main(void), the only form supported (C17 5.1.2.2.1)"
-  | none => throw "the program has no function 'main' (C17 5.1.2.2.1)"
+  -- §5.1.2.2.1: `int main(void)` or `int main(int argc, char *argv[])`
+  let argvT : CType := .pointer {} (.pointer {} (.int .char))
+  let mainArgs : CType := .function (.int .int) [.int .int, argvT] false
+  let withArgs ← (match s.funSigs.find? (·.name == "main") with
+    | some f =>
+      if !f.defined then throw "the function 'main' is not defined"
+      else if f.ty == .function (.int .int) [] false then pure false
+      else if f.ty == mainArgs then pure true
+      else throw "main is not defined as int main(void) or int main(int, char **) \
+        (C17 5.1.2.2.1)"
+    | none => throw "the program has no function 'main' (C17 5.1.2.2.1)" : Except String Bool)
   let mut globals : List GlobalVar := []
   for o in s.objs do
     if o.init.isNone && !o.tentative then
@@ -458,8 +502,21 @@ def elabUnit (dm : DataModel) (tu : Ast.TransUnit) : Except String (Program × L
         throw s!"the object '{o.name}' has the incomplete type {o.ty.ty} (C17 6.9.2p3)"
       globals := globals ++
         [{ name := o.name, ty := o.ty.ty, readOnly := o.ty.const, init := o.init.getD [] }]
-  return ({ composites := s.composites.toList, globals := globals, funs := s.funs.toList,
-            main := "main" }, s.fpUsed)
+  if !withArgs then
+    return ({ composites := s.composites.toList, globals := globals, funs := s.funs.toList,
+              main := "main" }, s.fpUsed)
+  -- The program is started without arguments: `argc` is 0 and `argv[0]` a
+  -- null pointer (§5.1.2.2.1p2). The entry point is a function that calls
+  -- `main` so; reaching the end of `main` returns 0 (§5.1.2.2.3).
+  let argv : GlobalVar := { name := ".argv", ty := .array (.pointer {} (.int .char)) 1 }
+  let call : Expr := .call mainArgs (.funcAddr "main") [.intConst .int 0, .decay (.var ".argv")]
+  let entry : FunDef :=
+    { name := ".start", ret := .int .int, params := [], body := Stmt.return (some call) }
+  let ret0 : Stmt := Stmt.return (some (.intConst .int 0))
+  let funs := s.funs.toList.map fun f =>
+    if f.name == "main" then { f with body := .seq f.body ret0 } else f
+  return ({ composites := s.composites.toList, globals := globals ++ [argv],
+            funs := funs ++ [entry], main := ".start" }, s.fpUsed)
 
 /-- The core program of a translation unit for the target `t`: floating
 values are the integers of their encodings, and the functions for

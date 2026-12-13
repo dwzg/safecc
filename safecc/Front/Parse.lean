@@ -565,11 +565,20 @@ def declSuffix : Nat → DirectDecl → P DirectDecl
   | 0, _ => throw "parse: out of fuel"
   | n + 1, d => do
     if ← eatP "[" then
+      -- `static` before or after the qualifiers (§6.7.6.2p1) is kept among
+      -- them, where it stood
+      let st ← eatK "static"
       let q ← quals n []
-      if ← isK "static" then fail "'static' in an array declarator is not supported"
+      let q ← (do
+        if st then return "static" :: q
+        else if ← eatK "static" then return q ++ ["static"]
+        else return q : P (List String))
       if (← isP "*") && (← peekAt 1) == some (.punct "]") then
-        fail "'*' in an array declarator is not supported"
-      if ← eatP "]" then declSuffix n (.array d q none)
+        fail "'*' in an array declarator: variable length arrays are not supported \
+          (__STDC_NO_VLA__ is defined)"
+      if ← eatP "]" then
+        if q.contains "static" then fail "expected the size of the array after 'static'"
+        declSuffix n (.array d q none)
       else
         let e ← assign n
         expectP "]"

@@ -122,6 +122,11 @@ def rejects (src frag : String) : Bool :=
 #guard val "return sizeof(long long) + _Alignof(long long) + sizeof(struct s);"
   "struct s { char c; long long v; };" = "exit 32"
 
+/-! ## Volatile objects of 64 bits (§6.7.3p7): two accesses, the low word first -/
+
+#guard val "volatile long long v = 0x100000002LL; v += 0x300000001LL; return (int)(v >> 32) * 10 + (int)v;" = "exit 43"
+#guard val "volatile unsigned long long v = 5, *p = &v; (*p)++; *p *= 3; return (int)v + (v == 18);" = "exit 19"
+
 /-! ## Undefined behaviour stays that of the core program -/
 
 -- the lowered program has some behaviour: only the core program is asked
@@ -141,8 +146,6 @@ def rejects (src frag : String) : Bool :=
 
 /-! ## Refused -/
 
-#guard rejects "volatile long long v; int main(void) { return (int)v; }"
-  "volatile 64-bit integers are not supported"
 #guard rejects "int __safecc_ll_add(int x) { return x; } int main(void) { return __safecc_ll_add(1); }"
   "is reserved"
 

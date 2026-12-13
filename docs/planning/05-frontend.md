@@ -95,8 +95,11 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      - The execution character set is Unicode: UTF-8 in character
        strings, UTF-16 in `char16_t` strings, code points in `wchar_t`
        (`int`) and `char32_t` strings.
-     - A character constant of several characters, or of a character
-       that is not one byte, is an error.
+     - An integer character constant of several characters, or of a
+       character that is not one byte (it stands for its UTF-8 bytes),
+       has the value of its bytes as the digits of a number in base 256,
+       in the 32 bits of an `int`: `'ab'` is `0x6162`, as in gcc and
+       clang. A wide one has the value of its last character.
      - String literals with different prefixes are not concatenated.
    - *Tested.* `safecc --tokens FILE` prints the tokens. Unit tests are
      in `safecc_tests/Token.lean`.
@@ -181,12 +184,52 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      for the union before.
    - *Declarations at file scope* (§6.9). One translation unit: a
      function or object that is used has to be defined in it; tentative
-     definitions become zero-initialised objects; `main` is
-     `int main(void)`.
+     definitions become zero-initialised objects.
+   - *`main`* (§5.1.2.2.1) is `int main(void)` or
+     `int main(int argc, char *argv[])`. The second is called by a
+     function the elaborator adds as the entry point, with `argc` 0 and
+     an `argv` whose one element is a null pointer: the program gets no
+     arguments.
+   - *Storage duration.* There is one thread, so an object declared with
+     `_Thread_local` (§6.7.1, §6.2.4p4) is an object with static storage
+     duration; the constraints of §6.7.1p2 to p4 are checked.
+   - *Alignment specifiers* (§6.7.5). The alignments are the powers of
+     two up to 16, the alignment of `max_align_t`. A member with a
+     stricter alignment than its type comes after padding, a member of
+     the core type that the source cannot name, and the type gets that
+     least alignment (`CompositeDef.align`). An object with a stricter
+     alignment than its type is, in the core program, a structure with
+     that least alignment and the object as its one member: the object
+     is at its start, so the lvalue that names the one names the other.
+   - *Flexible array members* (§6.7.2.1p18). The core type has no such
+     member: its alignment is a least alignment of the type, and the
+     member expression is the lvalue of an array of unknown size at the
+     offset after the other members. The elements are part of whatever
+     object the structure lies in (a union with room for them, an array
+     of characters); the interpreter checks accesses against that
+     object. The constraints of §6.7.2.1p3 and p18 are checked.
+   - *Array parameters* (§6.7.6.3p7). The type qualifiers in the
+     outermost array declarator of a parameter qualify the pointer it
+     becomes; `static` there is a promise of elements, which is not
+     checked.
    - *Volatile objects* (§6.7.3p7). An access is a `vload` or `vstore`
      of the core language; `op=`, `++` and `--` read once and write once,
      through temporaries where the lvalue or the old value has to be
-     kept.
+     kept. What an access is, is implementation-defined, and the core
+     language has volatile accesses of integers only:
+     - a `float` or `double` is accessed as the integer of its encoding
+       (stage 8);
+     - a pointer is accessed once as the integer of its size, which is
+       the observable access, and then read or written as a pointer in
+       the ordinary way, so that the value keeps its provenance. At an
+       address of a device the ordinary access is undefined in the
+       semantics: volatile pointers are for objects in memory;
+     - a structure or union as a whole (initialized, assigned, passed,
+       returned) is read and written by its bytes, which is no access to
+       its volatile members, and none to the object if it is volatile
+       itself. The observable accesses are those through the members;
+     - an integer of 64 bits on RV32 is accessed as two words, the low
+       one first (stage 7).
    - *Members of structure values* (§6.5.2.3p3). The value of a call, an
      assignment, `?:` or a comma is no lvalue; it is kept in a temporary
      object of the block (§6.2.4p8), and the member is read from there.
@@ -266,13 +309,13 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
        returned while the block of the caller still lives.
    - *Not supported yet*, each an error and never a wrong program:
      values of type `long double` (the type can be named, for `sizeof`
-     and `max_align_t`), complex types, flexible array members,
-     variable length arrays, functions without a prototype, the value
-     as a whole of a structure with a volatile member, volatile objects
-     that are not
-     integers, `_Alignas`, `_Atomic`, `_Thread_local` and character
-     constants of several characters. An enumerated type is `int`
-     (§6.7.2.2p4).
+     and `max_align_t`), functions without a prototype and definitions
+     with an identifier list (§6.9.1p6), volatile bit-fields.
+   - *Not supported, as the standard allows:* complex types
+     (`__STDC_NO_COMPLEX__`; no freestanding implementation needs them,
+     §4p6), variable length arrays (`__STDC_NO_VLA__`), `_Atomic`
+     (`__STDC_NO_ATOMICS__`), alignments stricter than 16 (extended
+     alignments, §6.2.8p3). An enumerated type is `int` (§6.7.2.2p4).
    - *What is trusted.* The elaborator defines the meaning of the surface
      syntax, clause by clause; no theorem relates it to a formal
      semantics of the surface language, since there is none here. It is
@@ -360,9 +403,12 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
    - *To prove.* A simulation from the core program to the lowered one,
      for programs without undefined behaviour: the functions against
      `DataModel.arith`, and the translation of expressions.
-   - *Not supported.* Volatile 64-bit integers on RV32 (one access
-     would become two). *Open: speed.* Every operation and every
-     constant is a call that passes structures.
+   - *Volatile objects of 64 bits* are accessed as two words, the low
+     one first (§6.7.3p7, implementation-defined). The interpreter, on
+     the core program, shows one access of 8 bytes where the executable
+     makes two of 4.
+   - *Open: speed.* Every operation and every constant is a call that
+     passes structures.
 
 8. **Floating point** (`safecc.C.Ieee`, `safecc.Front.Elab.Fp`,
    `Conv.lean` "Floating types"). Done for `float` and `double`, tested,
@@ -432,8 +478,7 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      (`<fenv.h>` is not a freestanding header, and `__STDC_IEC_559__`
      is not defined).
    - *Not supported.* Values of `long double` (binary128 in the psABI;
-     the type has its size and alignment), volatile objects of floating
-     type, complex types.
+     the type has its size and alignment), complex types.
    - *To prove.* That the functions compute the model's operations, on
      the core semantics; then floating types in the core language, with
      the model as their meaning, and the elaboration of this stage as a
@@ -469,7 +514,10 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
 7. 64-bit integers on RV32, by a lowering of the core program before
    the compiler (stage 7). Done.
 8. `float` and `double`, by functions on the encodings (stage 8). Done.
-9. Next: the speed of the interpreter (its memory); the other parts of
-   the language listed as not supported, `long double` among them; the
-   corpus of `tests/Difftest` as C source; the proofs of stages 7
-   and 8.
+9. Volatile objects that are not integers, `_Thread_local`, `_Alignas`,
+   flexible array members, qualifiers and `static` in array parameters,
+   character constants of several characters, `main` with parameters.
+   Done.
+10. Next: `long double`; functions without a prototype; the speed of
+    the interpreter (its memory); the corpus of `tests/Difftest` as C
+    source; the proofs of stages 7 and 8.

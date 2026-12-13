@@ -220,7 +220,11 @@ def body (src : String) : String :=
 #guard rejects (mainOf "struct s v = {1}; v = v; return 0;" "struct s { const int x; };")
   "has a const member (C17 6.5.16p2)"
 #guard rejects (mainOf "return f();" "int f(void);") "'f' is used but not defined"
-#guard rejects "int main(int argc, char **argv) { return 0; }" "int main(void)"
+-- §5.1.2.2.1: main with parameters is started with argc 0 and argv[0] null;
+-- §5.1.2.2.3: reaching its end returns 0
+#guard run "int main(int argc, char **argv) { return argc + (argv[0] == 0) + 4; }" = "exit 5"
+#guard run "int main(int argc, char *argv[]) { if (argc < 2) return main(argc + 1, argv) + 1; }" = "exit 2"
+#guard rejects "int main(int argc) { return 0; }" "int main(void) or int main(int, char **)"
 #guard rejects "int f(void) { return 0; }" "no function 'main'"
 
 -- a message names the line of the block item or external declaration, and the function
@@ -449,7 +453,7 @@ A value is the integer of its encoding and an operation is a call
 -- §6.4.4.2p4: long double constants have no value here
 #guard rejects (mainOf "return (int)1.0L;") "long double values are not supported"
 #guard rejects (mainOf "long double x = 1; return 0;") "long double values are not supported"
-#guard rejects (mainOf "volatile double v = 1; return (int)v;") "volatile objects that are not of integer type"
+#guard val "volatile double v = 1; v += 0.5; v++; return (int)(v * 4);" = "exit 10"
 -- constraints: integer operands only (§6.5.5p2, §6.5.7p2, §6.5.3.3p1, §6.5.2.1p1)
 #guard rejects (mainOf "return 5.0 % 2;") "an operator on integers has operands of the types double and int"
 #guard rejects (mainOf "return 1 << 2.0;") "an operator on integers"
@@ -457,6 +461,68 @@ A value is the integer of its encoding and an operation is a call
 #guard rejects (mainOf "int a[2]; return a[1.0];") "invalid operands of +: int * and double"
 #guard rejects (mainOf "double d = 0; int *p = (int *)d; return 0;") "a cast from double to int *"
 #guard rejects (mainOf "struct { float f : 3; } s; return 0;") "a bit-field of type float"
+/-! ## Volatile objects that are not integers (§6.7.3p7, implementation-defined)
+
+A volatile pointer is read and written once as an integer, the observable
+access, and then as a pointer, which keeps its provenance; a structure as
+a whole is read and written by its bytes. -/
+
+#guard val "int *volatile p = x; p++; p += 1; return *p-- + *p + (p == &x[1]);" "int x[3] = {1, 2, 3};" = "exit 6"
+#guard val "int (*volatile fp)(int) = twice; return fp(4) + (*fp)(1);" "int twice(int v) { return 2 * v; }" = "exit 10"
+#guard val "int *q = &y; int *volatile *pp = (int *volatile *)&q; **pp = 4; return y + (*pp == &y);" "int y;" = "exit 5"
+#guard val "struct r l = g; volatile struct r v; v = l; v.a++; l = v; return l.a + l.b + v.c[1];"
+  "struct r { volatile int a; int b; volatile char c[2]; }; struct r g = { 1, 2, { 3, 4 } };" = "exit 8"
+
+/-! ## Declarations: _Thread_local, _Alignas, flexible array members, array parameters -/
+
+-- §6.2.4p4: there is one thread; its objects have static storage duration
+#guard run "_Thread_local int t = 3; static _Thread_local int u; extern _Thread_local int t;
+  int main(void) { static _Thread_local int n = 1; extern _Thread_local int t; u = n + t; return u; }" = "exit 4"
+#guard rejects (mainOf "_Thread_local int x; return 0;") "neither static nor extern (C17 6.7.1p3)"
+#guard rejects (mainOf "return 0;" "int x; _Thread_local int x;") "with _Thread_local and without it (C17 6.7.1p3)"
+#guard rejects (mainOf "return 0;" "_Thread_local int f(void);") "(C17 6.7.1p4)"
+#guard rejects (mainOf "return 0;" "typedef _Thread_local int T;") "more than one storage-class specifier"
+#guard rejects (mainOf "return 0;" "void f(_Thread_local int a);") "in a parameter declaration"
+-- §6.7.5: the alignment of objects and members
+#guard run "#include <stddef.h>
+  struct s { char c; _Alignas(8) char d; char e; _Alignas(int) char f; }; _Alignas(16) char g = 1; char h;
+  int main(void) { _Alignas(8) char l = 2; char m; static _Alignas(16) short n;
+    return sizeof(struct s) + _Alignof(struct s) + offsetof(struct s, f)
+      + ((unsigned long)&g % 16 == 0) + ((unsigned long)&l % 8 == 0) + ((unsigned long)&n % 16 == 0)
+      + sizeof l + g + l; }" = "exit 43"
+#guard val "return _Alignof(union u) + sizeof(union u) + sizeof(struct t);"
+  "union u { _Alignas(8) char c; short s; }; struct t { _Alignas(16) int x; char y; };" = "exit 32"
+#guard rejects (mainOf "return 0;" "_Alignas(3) int x;") "the alignment 3"
+#guard rejects (mainOf "return 0;" "_Alignas(2) int x;") "less than the 4 of its type (C17 6.7.5p4)"
+#guard rejects (mainOf "return 0;" "typedef _Alignas(8) int T;") "(C17 6.7.5p2)"
+#guard rejects (mainOf "return 0;" "void f(_Alignas(8) int a);") "an alignment specifier for a parameter"
+#guard rejects (mainOf "return 0;" "struct s { _Alignas(8) int b : 3; };") "an alignment specifier for a bit-field"
+#guard rejects (mainOf "return sizeof(_Alignas(8) int);") "an alignment specifier in a type name"
+-- §6.7.2.1p18: a flexible array member
+#guard run "struct m { int n; char tag; short d[]; }; union b { struct m m; char raw[32]; } b;
+  int main(void) { struct m *p = &b.m; p->d[2] = 7; b.m.n = 2; struct m c = *p;
+    return sizeof(struct m) + b.raw[10] + (int)((char *)p->d - b.raw) + c.n
+      + _Generic(p->d, short *: 1, default: 0); }" = "exit 24"
+#guard val "return sizeof(struct d) + offsetof(struct d, v) + _Alignof(struct d);"
+  "#include <stddef.h>\nstruct d { char c; double v[]; };" = "exit 24"
+#guard rejects (mainOf "return 0;" "struct s { int a[]; };") "no other named member (C17 6.7.2.1p18)"
+#guard rejects (mainOf "return 0;" "struct s { int n; int a[]; int m; };") "not the last member"
+#guard rejects (mainOf "return 0;" "struct s { int n; int a[]; }; struct t { struct s s; };") "(C17 6.7.2.1p3)"
+#guard rejects (mainOf "return 0;" "struct s { int n; int a[]; }; struct s arr[2];") "(C17 6.7.2.1p3)"
+#guard rejects (mainOf "return 0;" "union u { int n; int a[]; };") "incomplete or function type"
+#guard rejects (mainOf "return sizeof(((struct s *)0)->a);" "struct s { int n; int a[]; };") "incomplete"
+#guard rejects (mainOf "return 0;" "struct s { int n; int a[]; } x = { 1, { 2 } };") "too many initializers"
+-- §6.7.6.3p7: qualifiers and static in the array declarator of a parameter
+#guard run "int f(int a[static const 2], int n) { return a[1] + n; }
+  int main(void) { int x[2] = { 1, 2 }; return f(x, _Generic(&f, int (*)(int *, int): 3, default: 0)); }" = "exit 5"
+#guard rejects (mainOf "return 0;" "int f(int a[const 2]) { a = 0; return 0; }") "const"
+#guard rejects (mainOf "return 0;" "int a[static 3];") "(C17 6.7.6.2p1)"
+#guard rejects (mainOf "return 0;" "void f(int (*a)[static 3]);") "(C17 6.7.6.2p1)"
+#guard rejects (mainOf "return 0;" "void f(int a[2][const 3]);") "(C17 6.7.6.2p1)"
+-- §6.4.4.4p10: character constants of several characters
+#guard val "return ('ab' == 0x6162) + ('\\1\\0' == 256) + sizeof 'ab';" = "exit 6"
+#guard run "#if 'ab' == 24930 && '\\377\\377\\377\\377' == -1\nint main(void) { return 7; }\n#endif" = "exit 7"
+
 -- §7.1.3: the names of the functions are reserved
 #guard rejects "int __safecc_fp_add64(void) { return 0; } int main(void) { double d = 1; return (int)(d + d); }" "reserved"
 

@@ -128,17 +128,19 @@ def constVal (s : String) : Except String PVal :=
 
 /-- The value of a character constant in `#if`: as in the program
 (§6.10.1p4). A plain one has type `int` and the value of its one `char`,
-which is unsigned on RISC-V; `L`, `u` and `U` ones the value of their one
-character. Constants of several characters are not supported. -/
+which is unsigned on RISC-V, or of its several bytes (`multiChar`); `L`,
+`u` and `U` ones the value of their last character. -/
 def charVal (s : String) : Except String PVal := do
-  let (pre, vs) ← charConst s.toList
-  match vs with
-  | [v] =>
-    if pre = "" then
-      if v < 256 then .ok { v := v, uns := false }
-      else .error "#if: character constant out of range of char"
-    else .ok { v := v, uns := false }
-  | _ => .error "#if: character constants of several characters are not supported"
+  let (pre, us) ← charUnits s.toList
+  if pre = "" then
+    match ← charBytes us with
+    | [] => .error "#if: an empty character constant"
+    | [v] => .ok { v := v, uns := false }
+    | bs => .ok { v := multiChar bs, uns := false }
+  else
+    match us.getLast? with
+    | some (_, v) => .ok { v := v, uns := false }
+    | none => .error "#if: an empty character constant"
 
 mutual
 /-- `primary`, a parenthesised expression, or a unary operator applied to

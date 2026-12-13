@@ -40,7 +40,8 @@ This pass is part of the front end: it is tested (the interpreter on the
 core program against the executable of the lowered one), not proved. The
 theorem of the compiler is about the lowered program.
 
-Not supported: volatile objects of such a type.
+An access to a volatile object of such a type is two accesses of words,
+the low one first (§6.7.3p7, implementation-defined).
 -/
 
 namespace safecc.Front.Wide
@@ -398,13 +399,26 @@ def expr : Expr → M Expr
     let n' ← expr n
     return .ptrAssignAdd (ty dm elem) post l' (← narrow dm n n')
   | .vload k e => do
-    if wide dm k then throw "volatile 64-bit integers are not supported on this target"
-    return .vload k (← expr e)
+    let e' ← expr e
+    if !wide dm k then return .vload k e'
+    -- §6.7.3p7, implementation-defined: an access to a volatile object of
+    -- 64 bits is an access to each of its words, the low one first
+    let pt : CType := .pointer {} S
+    let p ← temp pt
+    let word (m : String) : Expr := .vload .uint (.member (.deref (.load pt (.var p))) .struct tag m)
+    return .comma (.assign pt (.var p) (.addrOf e')) (← callH "mk" S [U, U] [word "lo", word "hi"])
   | .vstore k l r => do
-    if wide dm k then throw "volatile 64-bit integers are not supported on this target"
     let l' ← expr l
     let r' ← expr r
-    return .vstore k l' r'
+    if !wide dm k then return .vstore k l' r'
+    let pt : CType := .pointer {} S
+    let p ← temp pt
+    let v ← temp S
+    let word (m : String) : Expr :=
+      .vstore .uint (.member (.deref (.load pt (.var p))) .struct tag m)
+        (.load U (.member (.var v) .struct tag m))
+    return .comma (.assign pt (.var p) (.addrOf l')) (.comma (.assign S (.var v) r')
+      (.comma (word "lo") (.comma (word "hi") (.load S (.var v)))))
   | .comma e1 e2 => do
     let a ← expr e1
     let b ← expr e2

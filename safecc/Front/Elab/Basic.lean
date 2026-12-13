@@ -67,6 +67,8 @@ structure GlobalObj where
   ty : QType
   init : Option (List InitItem) := none
   tentative : Bool := false
+  /-- The alignment its declarations ask for (`_Alignas`, §6.7.5), or 0. -/
+  align : Nat := 0
   deriving Inhabited
 
 /-- A bit-field (§6.7.2.1p10) of declared integer kind `kind` and of
@@ -135,6 +137,16 @@ structure St where
   /-- The functions for floating arithmetic that the program calls
   (`Fp.helpers`). -/
   fpUsed : List String := []
+  /-- The flexible array member (§6.7.2.1p18) of the structure types
+  that have one: its name, its element type, whether that is const and
+  volatile, and its offset. The core type has no such member. -/
+  flex : List ((CompositeKind × String) × (String × CType × Bool × Bool × Nat)) := []
+  /-- The structure types that give an object of a type a stricter
+  alignment (`alignedType`). -/
+  aligned : List ((CType × Nat) × String) := []
+  /-- The objects with static or thread storage duration that were
+  declared, and whether with `_Thread_local` (§6.7.1p3). -/
+  threads : List (Ident × Bool) := []
   /-- How many loops are around the current point, inside the innermost
   `switch` or the function; and for each `switch` around it, innermost
   first: the promoted type of its expression, the values of its `case`
@@ -266,6 +278,17 @@ def isFunc : CType → Bool
   | .function .. => true
   | _ => false
 
+/-- Whether `t` is a structure type with a flexible array member, or a
+union type with a member that is such a type, however deep: no member of
+a structure and no element of an array has such a type (§6.7.2.1p3). -/
+def hasFlex (s : St) : Nat → CType → Bool
+  | n + 1, .composite k tag =>
+    (s.flex.lookup (k, tag)).isSome ||
+      (k == .union && match s.tenv.find? k tag with
+        | some ci => ci.decl.members.any fun m => hasFlex s n m.ty
+        | none => false)
+  | _, _ => false
+
 /-- Whether an array type has an unknown size. -/
 def isIncompleteArray : CType → Bool
   | .array _ 0 => true
@@ -306,13 +329,6 @@ def hasQualMember (s : St) (pick : Bool × Bool → Bool) : Nat → CType → Bo
           hasQualMember s pick n m.ty
     | none => false
   | _, _ => false
-
-/-- Whether an object of type `t` has a volatile member: its value as a
-whole is not supported, since each access to the member is to be made
-(§6.7.3p7). -/
-def hasVolatileMember (t : CType) : E Bool := do
-  let s ← get
-  return hasQualMember s (·.2) (s.composites.size + 8) t
 
 def hasConstMember (t : CType) : E Bool := do
   let s ← get

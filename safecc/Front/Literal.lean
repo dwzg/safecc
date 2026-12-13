@@ -141,6 +141,33 @@ c-chars. -/
 def charConst (s : List Char) : Except String (String × List Nat) :=
   (charUnits s).map fun (pre, us) => (pre, us.map (·.2))
 
+/-- The UTF-8 encoding of a code point (RFC 3629, section 3). -/
+def utf8 (c : Nat) : List Nat :=
+  if c < 0x80 then [c]
+  else if c < 0x800 then [0xC0 + c / 0x40, 0x80 + c % 0x40]
+  else if c < 0x10000 then [0xE0 + c / 0x1000, 0x80 + c / 0x40 % 0x40, 0x80 + c % 0x40]
+  else [0xF0 + c / 0x40000, 0x80 + c / 0x1000 % 0x40, 0x80 + c / 0x40 % 0x40, 0x80 + c % 0x40]
+
+/-- The bytes of an integer character constant: an escape sequence is
+one, in the range of `unsigned char` (§6.4.4.4p9), and a character the
+bytes of its UTF-8 encoding. -/
+def charBytes : List (Bool × Nat) → Except String (List Nat)
+  | [] => .ok []
+  | (esc, v) :: us => do
+    let rest ← charBytes us
+    if esc then
+      if v < 256 then .ok (v :: rest)
+      else .error "an escape sequence is out of range (C17 6.4.4.4p9)"
+    else if v > 0x10FFFF then .error "a character beyond U+10FFFF"
+    else .ok (utf8 v ++ rest)
+
+/-- The value of an integer character constant of several bytes
+(§6.4.4.4p10, implementation-defined): the number they are the digits of
+in base 256, in the 32 bits of an `int`. -/
+def multiChar (bs : List Nat) : Int :=
+  let n : Nat := bs.foldl (fun (a b : Nat) => (a * 256 + b) % 2 ^ 32) 0
+  if n ≥ 2 ^ 31 then (n : Int) - 2 ^ 32 else n
+
 /-- A string literal (§6.4.5): its encoding prefix (`""`, `"u8"`, `"u"`,
 `"U"` or `"L"`) and its s-chars, decoded (`decodeUnits`). -/
 def stringUnits (s : List Char) : Except String (String × List (Bool × Nat)) :=

@@ -553,6 +553,22 @@ and the checks were written for this project. gcc and clang serve only
 as test oracles, on the programs of `tests/Run`.
 - **Added:** 2026-12-12.
 
+## Alignment, flexible array members, volatile objects that are not integers (`safecc/Front/Elab/Conv.lean`, `Expr.lean`, `Stmt.lean`)
+
+Written for this project from C17 §6.7.5 and §6.2.8 (alignment
+specifiers; a wrapping structure with a least alignment for an object, a
+padding member for a member), §6.7.2.1p3 and p18 (flexible array
+members, with the layout of the System V ABI: the member at the offset
+after the others, aligned as its elements), §6.7.3p7 (volatile accesses
+of pointers, floating types and structures, which the standard leaves to
+the implementation; pointers keep their provenance as in TS 6010),
+§6.7.1 and §6.2.4p4 (`_Thread_local` with one thread), §6.7.6.2p1 and
+§6.7.6.3p7 (array declarators of parameters), §6.4.4.4p10 (character
+constants of several characters, with the values gcc and clang document
+and give), and §5.1.2.2.1 (`main` with parameters). gcc and clang serve
+only as test oracles.
+- **Added:** 2026-12-13.
+
 ## Arguments in a block (`safecc/Front/Elab/Conv.lean`, `Expr.lean`, `Stmt.lean`; `<stdarg.h>` in `Headers.lean`)
 
 Passing the arguments after the seventh, and those of a variable argument

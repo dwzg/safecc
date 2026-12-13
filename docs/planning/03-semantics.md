@@ -258,10 +258,13 @@ conformance:
   them, and functions with more than eight parameters, to functions that
   take a pointer to a block of arguments (05-frontend, "Arguments");
 - `const`-object write detection for automatic objects;
-- `volatile` objects of non-integer type, and environment writes to
-  ordinary volatile objects;
-- `_Alignas`;
-- flexible array members;
+- `volatile` accesses of non-integer type in the core language (the
+  front end elaborates those of pointers and floating types to accesses
+  of integers, 05-frontend "Volatile objects"), and environment writes
+  to ordinary volatile objects;
+- `_Alignas` and flexible array members in the core language: the front
+  end elaborates them (05-frontend), the first to structures with a
+  least alignment, the second to arithmetic on addresses;
 - unsequenced side-effect detection.
 
 ## What is proved so far
