@@ -88,7 +88,7 @@ integer arithmetic ends it with status 134. -/
 def runFiles (t : Target) (files : List String) (lowered : Bool := false)
     (checked : Bool := false) : IO UInt32 := do
   let (prog, label) ← elabFiles t files
-  match if lowered || checked then prog >>= Front.forTarget t else prog with
+  match if lowered || checked then prog >>= (Front.forTarget t · checked) else prog with
   | .ok prog =>
     match if checked then Compiler.runChecked t prog (steps := 4000000000)
         else C.runProgram t prog (fuel := 100000000) with
@@ -109,7 +109,7 @@ is about. -/
 def compileFiles (t : Target) (files : List String) (out : String) (checked : Bool := false) :
     IO UInt32 := do
   let (prog, label) ← elabFiles t files
-  match prog >>= Front.forTarget t with
+  match prog >>= (Front.forTarget t · checked) with
   | .ok prog =>
     match if checked then Compiler.compileChecked t prog else Compiler.compile t prog with
     | .ok o =>

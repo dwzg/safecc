@@ -709,6 +709,12 @@ were written for this project, from the semantics of
 `safecc/C/Integers.lean` and the RISC-V specification of the operations
 used. No paper was used for them. The exit status 134 is a choice of this
 project (it is what a shell reports for a process ended by `SIGABRT`).
+The functions that check arithmetic on 64-bit integers on RV32
+(`Wide.checks` in `safecc/Front/Wide.lean`) were written for this
+project from the same clauses: the sign rule for a sum and a difference,
+the product of the magnitudes from products of words, and the bits a
+left shift would lose; they were compared with gcc's overflow built-ins
+as a test, and no code was taken from gcc or its libraries.
 - **Added:** 2026-12-13.
 
 ## The Sail bridge (`bridge/`, `scripts/sail-model.sh`, `scripts/sail-generate.sh`)

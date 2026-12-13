@@ -1048,12 +1048,18 @@ theorem (`Compiler.compileChecked`, `compileChecked_correct`); the driver
   excludes every other undefined behaviour.
 - **Running the checked semantics.** `Compiler.runChecked` steps the C
   machine with traps; `safecc --run --checked` prints what it gives. It
-  takes the program as the compiler does (`Front.forTarget`).
-- **Open.** On RV32, arithmetic on 64-bit integers is expanded by the
-  front end before the compiler sees it, so it is not checked yet
-  (`tests/Run/trap/rv64`). The checks are not optimised: every operator
-  that can be undefined is tested, also where the operands are constants
-  or the test was made before.
+  takes the program as the compiler with checks does (`Front.forTarget`
+  with `checked`).
+- **64-bit integers on RV32.** Arithmetic on them is expanded by the
+  front end before the compiler sees it (`Front.Wide`). For the compiler
+  with checks the front end uses functions that test the operands and
+  divide by zero where the operator of the core program is undefined
+  (`Wide.checks`), which the checks of pass 3b then catch. That part is
+  tested, as the lowering is, not proved: the theorem is about the
+  lowered program.
+- **Open.** The checks are not optimised: every operator that can be
+  undefined is tested, also where the operands are constants or the test
+  was made before.
 
 ## Order of work
 

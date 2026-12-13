@@ -485,6 +485,21 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      the lowered program has some behaviour. The interpreter runs the
      core program (`safecc --run`), so it reports as before;
      `safecc --run-lowered` runs the program the compiler takes.
+   - *With run-time checks* (`Wide.lower` with `checked`,
+     `Wide.checks`; `safecc --checked`). The operators that are
+     undefined on some operands become calls of functions that test the
+     operands first and divide by zero where the test fails: signed
+     addition, subtraction, multiplication and negation (§6.5p5),
+     division and remainder (§6.5.5p5, §6.5.5p6), and the shifts
+     (§6.5.7p3, §6.5.7p4), also a shift of an integer in a register by
+     a wide count. So the lowered program has undefined arithmetic where
+     the core program has, and the compiler with run-time checks ends
+     it with the trap status. Tested: `tests/Run/trap`,
+     `safecc_tests/Checked.lean` (the lowered program in the checked
+     semantics against the interpreter on the core program, on operands
+     at the ends of the ranges), every program of `tests/Run` with
+     checks, and the functions compiled by gcc against its overflow
+     built-ins on 3 000 000 pairs of operands (2026-12-13).
    - *What is trusted.* The lowering and its functions are part of the
      unproved front end: `compile_correct` is about the lowered program.
      Tested: `safecc_tests/Wide.lean` (the lowered program in the

@@ -57,7 +57,8 @@ repository has:
   that of the compiler, for the C semantics in which these operations
   end the program (`cChecked`); every other undefined behaviour is still
   excluded by its hypothesis. `safecc --run --checked FILE...` runs that
-  semantics. Not yet checked: 64-bit arithmetic on RV32.
+  semantics. On RV32 the checks of 64-bit arithmetic are in the
+  functions it is lowered to (tested, not proved).
 
 The interpreter is differentially tested against gcc and clang, and the
 passes against the interpreter on that corpus, on RV64 and RV32. The

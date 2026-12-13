@@ -36,6 +36,15 @@ by zero, a shift by too much), the lowered program has some behaviour,
 not necessarily undefined: the interpreter reports such behaviour on the
 core program, not on the lowered one.
 
+**With checks** (`lower` with `checked`), the operations whose behaviour
+the standard leaves undefined on some operands (§6.5p5, §6.5.5p5,
+§6.5.5p6, §6.5.7p3, §6.5.7p4) are calls of functions that first test the
+operands (`checks`). Where the test fails they divide by zero, which is
+undefined in the lowered program too, and which the checked semantics
+(`safecc.Compiler.cChecked`) ends with the trap status. So the compiler
+with run-time checks covers arithmetic on wide integers as it does
+arithmetic in a register.
+
 This pass is part of the front end: it is tested (the interpreter on the
 core program against the executable of the lowered one), not proved. The
 theorem of the compiler is about the lowered program.
@@ -139,16 +148,104 @@ def helpers : List (String × String) := [
      __safecc_ll_udm(a, b, &r);\n\
      return na ? __safecc_ll_neg(r) : r; }")]
 
+/-- The functions with checks, in C, after `helpers`: `chk` has undefined
+behaviour when its argument is zero (§6.5.5p5), and every other function
+calls it with the condition under which the operation of the core
+language is defined, then computes as the function without the check
+does. `cnt` is the count of a shift given as a wide integer: 64, which
+no shift allows, when it is not below `2^32`.
+
+* `adds`, `subs` (§6.5p5): the result has the sign of the mathematical
+  one, which is the case unless the operands of the sum have the same
+  sign and the result the other, or those of the difference different
+  signs and the result not that of the first.
+* `muls` (§6.5p5): the product of the magnitudes, of which `mulw` gives
+  the two words of a product of words, is at most `2^63 - 1`, or `2^63`
+  when the signs differ.
+* `negs` (§6.5p5): the operand is not `-2^63`.
+* `divuc`, `remuc`, `divsc`, `remsc` (§6.5.5p5, §6.5.5p6): the divisor is
+  not zero, and the operands are not `-2^63` and `-1`.
+* `shlc`, `shrc`, `sarc` (§6.5.7p3): the count is below 64.
+* `shls` (§6.5.7p4): also, the operand is not negative and has no bit
+  that the shift would move into or past the sign bit. -/
+def checks : List (String × String) := [
+  ("chk", "static int __safecc_ll_chk(int ok) { return 1 / ok; }"),
+  ("cnt", "static unsigned __safecc_ll_cnt(L n) { return n.hi ? 64u : n.lo; }"),
+  ("mulw", "static L __safecc_ll_mulw(unsigned a, unsigned b) {\n\
+     unsigned a0 = a & 0xffffu, a1 = a >> 16, b0 = b & 0xffffu, b1 = b >> 16;\n\
+     unsigned p00 = a0 * b0, p01 = a0 * b1, p10 = a1 * b0, p11 = a1 * b1;\n\
+     unsigned mid = (p00 >> 16) + (p01 & 0xffffu) + (p10 & 0xffffu);\n\
+     L r;\n\
+     r.lo = (p00 & 0xffffu) | (mid << 16);\n\
+     r.hi = p11 + (p01 >> 16) + (p10 >> 16) + (mid >> 16);\n\
+     return r; }"),
+  ("adds", "static L __safecc_ll_adds(L a, L b) { L r; r = __safecc_ll_add(a, b);\n\
+     __safecc_ll_chk(!((~(a.hi ^ b.hi) & (a.hi ^ r.hi)) >> 31));\n\
+     return r; }"),
+  ("subs", "static L __safecc_ll_subs(L a, L b) { L r; r = __safecc_ll_sub(a, b);\n\
+     __safecc_ll_chk(!(((a.hi ^ b.hi) & (a.hi ^ r.hi)) >> 31));\n\
+     return r; }"),
+  ("muls", "static L __safecc_ll_muls(L a, L b) {\n\
+     unsigned na = a.hi >> 31, nb = b.hi >> 31; int ok; L x, y, c, p;\n\
+     x = a; y = b;\n\
+     if (na) x = __safecc_ll_neg(a);\n\
+     if (nb) y = __safecc_ll_neg(b);\n\
+     if (x.hi && y.hi) ok = 0;\n\
+     else {\n\
+       c = __safecc_ll_mulw(x.hi ? x.hi : y.hi, x.hi ? y.lo : x.lo);\n\
+       p = __safecc_ll_mulw(x.lo, y.lo);\n\
+       ok = c.hi == 0 && p.hi + c.lo >= p.hi;\n\
+       p.hi = p.hi + c.lo;\n\
+       if (na != nb) ok = ok && (p.hi < 0x80000000u || (p.hi == 0x80000000u && p.lo == 0));\n\
+       else ok = ok && p.hi < 0x80000000u;\n\
+     }\n\
+     __safecc_ll_chk(ok);\n\
+     return __safecc_ll_mul(a, b); }"),
+  ("negs", "static L __safecc_ll_negs(L a) {\n\
+     __safecc_ll_chk(!(a.hi == 0x80000000u && a.lo == 0));\n\
+     return __safecc_ll_neg(a); }"),
+  ("divuc", "static L __safecc_ll_divuc(L a, L b) {\n\
+     __safecc_ll_chk((b.lo | b.hi) != 0);\n\
+     return __safecc_ll_divu(a, b); }"),
+  ("remuc", "static L __safecc_ll_remuc(L a, L b) {\n\
+     __safecc_ll_chk((b.lo | b.hi) != 0);\n\
+     return __safecc_ll_remu(a, b); }"),
+  ("divsc", "static L __safecc_ll_divsc(L a, L b) {\n\
+     __safecc_ll_chk((b.lo | b.hi) != 0);\n\
+     __safecc_ll_chk(!(a.hi == 0x80000000u && a.lo == 0 && (b.lo & b.hi) == ~0u));\n\
+     return __safecc_ll_divs(a, b); }"),
+  ("remsc", "static L __safecc_ll_remsc(L a, L b) {\n\
+     __safecc_ll_chk((b.lo | b.hi) != 0);\n\
+     __safecc_ll_chk(!(a.hi == 0x80000000u && a.lo == 0 && (b.lo & b.hi) == ~0u));\n\
+     return __safecc_ll_rems(a, b); }"),
+  ("shlc", "static L __safecc_ll_shlc(L a, unsigned n) {\n\
+     __safecc_ll_chk(n < 64);\n\
+     return __safecc_ll_shl(a, n); }"),
+  ("shrc", "static L __safecc_ll_shrc(L a, unsigned n) {\n\
+     __safecc_ll_chk(n < 64);\n\
+     return __safecc_ll_shr(a, n); }"),
+  ("sarc", "static L __safecc_ll_sarc(L a, unsigned n) {\n\
+     __safecc_ll_chk(n < 64);\n\
+     return __safecc_ll_sar(a, n); }"),
+  ("shls", "static L __safecc_ll_shls(L a, unsigned n) {\n\
+     __safecc_ll_chk(n < 64);\n\
+     __safecc_ll_chk(!(a.hi >> 31));\n\
+     if (n) __safecc_ll_chk(!__safecc_ll_nz(__safecc_ll_shr(a, 63 - n)));\n\
+     return __safecc_ll_shl(a, n); }")]
+
+/-- All the functions: one only calls those before it. -/
+def allHelpers : List (String × String) := helpers ++ checks
+
 /-- Whether the text `s` contains `sub`. -/
 def mentions (s sub : String) : Bool := (s.splitOn sub).length > 1
 
 /-- The helpers a set of helpers needs: those named, and those their
-texts call, in the order of `helpers`. -/
+texts call, in the order of `allHelpers`. -/
 def closure (used : List String) : List (String × String) :=
   -- a function only calls earlier ones: one pass from the last to the first
-  (helpers.foldr (fun (h : String × String) (acc : List String × List (String × String)) =>
+  (allHelpers.foldr (fun (h : String × String) (acc : List String × List (String × String)) =>
     if acc.1.contains h.1 then
-      (acc.1 ++ (helpers.filter fun g => mentions h.2 (tag ++ "_" ++ g.1 ++ "(") && g.1 != h.1).map
+      (acc.1 ++ (allHelpers.filter fun g => mentions h.2 (tag ++ "_" ++ g.1 ++ "(") && g.1 != h.1).map
         (·.1), h :: acc.2)
     else acc) (used, [])).2
 
@@ -173,6 +270,8 @@ the temporary objects it needs. -/
 structure St where
   used : List String := []
   temps : List (Ident × CType) := []
+  /-- Whether the operations are those with checks (`checks`). -/
+  checked : Bool := false
   deriving Inhabited
 
 abbrev M := StateT St (Except String)
@@ -273,26 +372,46 @@ def cast (src dst : CType) (e' : Expr) : M Expr := do
     else return .cast (ty dm src) dst e'
   | _, _ => return .cast (ty dm src) (ty dm dst) e'
 
-/-- The count of a shift whose left operand is wide: an `unsigned`. -/
+/-- The translation `e'` of the count `e` of a shift whose left operand
+fits a register (§6.5.7p3): as `narrow`; with checks, a wide count that
+is negative or not below the width stays one for which the shift is
+undefined (`cnt`, and the conversion of a value from `2^31` on to `int`,
+which is negative, §6.3.1.3p3). -/
+def narrowCount (e e' : Expr) : M Expr := do
+  if wideE dm e && (← get).checked then return .cast U I (← callH "cnt" U [S] [e'])
+  else narrow dm e e'
+
+/-- The count of a shift whose left operand is wide: an `unsigned`. With
+checks, a count that is negative or not below 64 stays one (`cnt`; the
+conversion of a negative value to `unsigned`, §6.3.1.3p2). -/
 def count (e e' : Expr) : M Expr := do
-  if wideE dm e then lo e'
+  if wideE dm e then
+    if (← get).checked then callH "cnt" U [S] [e'] else lo e'
   else match kindOf e with
     | some .uint => return e'
     | some k => return .cast (.int k) U e'
     | none => return e'
 
 /-- A binary operator at the wide kind `k`, on translated operands; `e2`
-is the right operand before translation. -/
+is the right operand before translation. With checks, the operators that
+are undefined on some operands are the functions of `checks`. -/
 def binop (op : DataModel.ArithOp) (k : IntKind) (a b : Expr) (e2 : Expr) : M Expr := do
   let sg := dm.isSigned k
+  let c := (← get).checked
   match op with
-  | .shl => callH "shl" S [S, U] [a, ← count dm e2 b]
-  | .shr => callH (if sg then "sar" else "shr") S [S, U] [a, ← count dm e2 b]
-  | .add => callH "add" S [S, S] [a, b]
-  | .sub => callH "sub" S [S, S] [a, b]
-  | .mul => callH "mul" S [S, S] [a, b]
-  | .div => callH (if sg then "divs" else "divu") S [S, S] [a, b]
-  | .rem => callH (if sg then "rems" else "remu") S [S, S] [a, b]
+  | .shl => callH (if c then (if sg then "shls" else "shlc") else "shl") S [S, U] [a, ← count dm e2 b]
+  | .shr =>
+    callH (if sg then (if c then "sarc" else "sar") else (if c then "shrc" else "shr")) S [S, U]
+      [a, ← count dm e2 b]
+  | .add => callH (if c && sg then "adds" else "add") S [S, S] [a, b]
+  | .sub => callH (if c && sg then "subs" else "sub") S [S, S] [a, b]
+  | .mul => callH (if c && sg then "muls" else "mul") S [S, S] [a, b]
+  | .div =>
+    callH (if sg then (if c then "divsc" else "divs") else (if c then "divuc" else "divu")) S [S, S]
+      [a, b]
+  | .rem =>
+    callH (if sg then (if c then "remsc" else "rems") else (if c then "remuc" else "remu")) S [S, S]
+      [a, b]
   | .band => callH "band" S [S, S] [a, b]
   | .bor => callH "bor" S [S, S] [a, b]
   | .bxor => callH "bxor" S [S, S] [a, b]
@@ -300,7 +419,7 @@ def binop (op : DataModel.ArithOp) (k : IntKind) (a b : Expr) (e2 : Expr) : M Ex
 /-- A binary operator at any kind, on translated operands. -/
 def arith (op : DataModel.ArithOp) (k : IntKind) (a b : Expr) (e2 : Expr) : M Expr := do
   if wide dm k then binop dm op k a b e2
-  else if op.isShift then return .binop op k a (← narrow dm e2 b)
+  else if op.isShift then return .binop op k a (← narrowCount dm e2 b)
   else return .binop op k a b
 
 /-- A comparison at the wide kind `k`, on translated operands. -/
@@ -330,7 +449,8 @@ def expr : Expr → M Expr
   | .unop op k e => do
     let e' ← expr e
     if wide dm k then
-      callH (match op with | .neg => "neg" | .bnot => "bnot") S [S] [e']
+      let neg := if (← get).checked && dm.isSigned k then "negs" else "neg"
+      callH (match op with | .neg => neg | .bnot => "bnot") S [S] [e']
     else return .unop op k e'
   | .lnot e => do return .lnot (← scalar dm e (← expr e))
   | .binop op k e1 e2 => do
@@ -375,7 +495,7 @@ def expr : Expr → M Expr
     let l' ← expr l
     let r' ← expr r
     if !wide dm lk && !wide dm ck then
-      return .assignOp lk op ck post l' (← if op.isShift then narrow dm r r' else pure r')
+      return .assignOp lk op ck post l' (← if op.isShift then narrowCount dm r r' else pure r')
     -- §6.5.16.2p3: the address once, then the old value, the right
     -- operand, the operation at `ck` and the store, as the core
     -- semantics orders them
@@ -530,13 +650,16 @@ end
 def reserved (x : String) : Bool := x.startsWith tag
 
 /-- The program without integers wider than a register, for the target
-`t` with registers of 32 bits. -/
-def lower (t : Target) (prog : Program) : Except String Program := do
+`t` with registers of 32 bits. With `checked`, an arithmetic operator on
+wide integers that the standard leaves undefined on its operands has
+undefined behaviour of a kind the checked semantics ends the program for
+(`checks`). -/
+def lower (t : Target) (prog : Program) (checked : Bool := false) : Except String Program := do
   let dm := t.dataModel
   if prog.funs.any (reserved ·.name) || prog.globals.any (reserved ·.name) ||
       prog.composites.any (reserved ·.tag) then
     throw s!"an identifier that starts with {tag} is reserved for 64-bit integers on this target"
-  let (funs, st) ← (prog.funs.mapM (fn dm)).run {}
+  let (funs, st) ← (prog.funs.mapM (fn dm)).run { checked }
   let rt ← runtime t st.used
   return { prog with
     composites := rt.composites ++ prog.composites.map fun d =>
@@ -550,8 +673,11 @@ end safecc.Front.Wide
 namespace safecc.Front
 
 /-- The core program as the compiler takes it for the target `t`: on a
-target with registers of 32 bits, without wider integers (`Wide.lower`). -/
-def forTarget (t : Target) (prog : safecc.C.Program) : Except String safecc.C.Program :=
-  if t.xlen < 64 then Wide.lower t prog else .ok prog
+target with registers of 32 bits, without wider integers (`Wide.lower`).
+`checked` is for the compiler with run-time checks
+(`safecc.Compiler.compileChecked`). -/
+def forTarget (t : Target) (prog : safecc.C.Program) (checked : Bool := false) :
+    Except String safecc.C.Program :=
+  if t.xlen < 64 then Wide.lower t prog checked else .ok prog
 
 end safecc.Front

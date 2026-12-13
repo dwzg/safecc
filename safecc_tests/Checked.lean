@@ -28,13 +28,13 @@ def outcome (r : Except Stop Int) : String :=
 
 /-- What `main` with the body `b` gives in the checked semantics. -/
 def chk (b : String) (pre : String := "") (t : Target := Target.rv64) : String :=
-  match ElabTests.core (ElabTests.mainOf b pre) t >>= forTarget t with
+  match ElabTests.core (ElabTests.mainOf b pre) t >>= (forTarget t · true) with
   | .error e => s!"error: {e}"
   | .ok prog => outcome (Compiler.runChecked t prog 100000)
 
 /-- What the graphs with the checks give for `main` with the body `b`. -/
 def hard (b : String) (pre : String := "") (t : Target := Target.rv64) : String :=
-  match ElabTests.core (ElabTests.mainOf b pre) t >>= forTarget t with
+  match ElabTests.core (ElabTests.mainOf b pre) t >>= (forTarget t · true) with
   | .error e => s!"error: {e}"
   | .ok prog => outcome (Compiler.Cfg.runProgram t (Compiler.Pipeline.toCfgChecked t prog) 100000)
 
@@ -87,6 +87,84 @@ def both (b : String) (pre : String := "") (t : Target := Target.rv64) : String 
 #guard both "return z && 1 / z;" "int z;" = "exit 0"
 #guard both "return z ? 1 / z : 7;" "int z;" = "exit 7"
 
+/-! ## 64-bit integers on RV32 (`Front.Wide.checks`)
+
+The program on the target with 32-bit registers, where arithmetic on
+`long long` is calls of functions on two words: with checks, it exits
+with status 134 exactly when the interpreter reports undefined
+arithmetic for the core program, and otherwise as the core program
+does. -/
+
+/-- Whether the checked semantics of the program lowered for RV32 agrees
+with the plain semantics of the core program: the same exit status, or
+134 for undefined arithmetic. -/
+def wide (b : String) (pre : String := "") : Bool :=
+  let c := both b pre Target.rv32
+  match ElabTests.val b pre Target.rv32 with
+  | "UB signedOverflow" | "UB divByZero" | "UB divOverflow" | "UB shiftCount"
+  | "UB shiftOverflow" => c == "exit 134"
+  | r => c == r && (r.splitOn "exit ").length == 2
+
+/-- `a op b` on `long long` objects, and `-a`; the result folded to a
+status below 128. -/
+def wideOp (op : String) (a b : String) : Bool :=
+  wide s!"long long r = a {op} b; return (int)((r ^ (r >> 32)) & 127);"
+    s!"long long a = {a}, b = {b};"
+
+def wideU (op : String) (a b : String) : Bool :=
+  wide s!"unsigned long long r = a {op} b; return (int)((r ^ (r >> 32)) & 127);"
+    s!"unsigned long long a = {a}, b = {b};"
+
+def llMax : String := "9223372036854775807LL"
+def llMin : String := "(-9223372036854775807LL - 1)"
+
+-- §6.5p5: sums and differences at the ends of the range
+#guard wideOp "+" llMax "0" && wideOp "+" llMax "1" && wideOp "+" llMin "-1" && wideOp "+" llMin llMax
+#guard wideOp "+" "4294967295LL" "1" && wideOp "+" "-1" "1" && wideOp "+" llMin llMin
+#guard wideOp "-" llMin "1" && wideOp "-" llMin "0" && wideOp "-" "0" llMin && wideOp "-" "-1" llMin
+#guard wideOp "-" llMax "-1" && wideOp "-" llMax llMax && wideOp "-" "-2" llMax && wideOp "-" "-1" llMax
+-- products around 2^63
+#guard wideOp "*" "3037000499LL" "3037000499LL" && wideOp "*" "3037000500LL" "3037000500LL"
+#guard wideOp "*" "4294967296LL" "2147483647LL" && wideOp "*" "4294967296LL" "2147483648LL"
+#guard wideOp "*" "4294967296LL" "-2147483648LL" && wideOp "*" "4294967296LL" "-2147483649LL"
+#guard wideOp "*" llMin "1" && wideOp "*" llMin "-1" && wideOp "*" "-1" llMin && wideOp "*" llMax "-1"
+#guard wideOp "*" "4611686018427387904LL" "-2" && wideOp "*" "4611686018427387904LL" "2"
+#guard wideOp "*" "-4611686018427387905LL" "2" && wideOp "*" "0" llMin && wideOp "*" "-3" "-5"
+-- §6.5.5p5, §6.5.5p6
+#guard wideOp "/" "7" "0" && wideOp "%" "7" "0" && wideOp "/" llMin "-1" && wideOp "%" llMin "-1"
+#guard wideOp "/" llMin "1" && wideOp "%" llMin "2" && wideOp "/" llMax "-1" && wideOp "/" "-7" "2"
+#guard wideU "/" "7" "0" && wideU "%" "7" "0" && wideU "/" "18446744073709551615ULL" "3"
+#guard wideU "+" "18446744073709551615ULL" "1" && wideU "*" "18446744073709551615ULL" "18446744073709551615ULL"
+-- §6.5.7p3, §6.5.7p4
+#guard wideOp "<<" "1" "62" && wideOp "<<" "1" "63" && wideOp "<<" "1" "64" && wideOp "<<" "1" "-1"
+#guard wideOp "<<" "-1" "0" && wideOp "<<" "0" "63" && wideOp "<<" "4294967295LL" "31"
+#guard wideOp "<<" "4294967295LL" "32" && wideOp "<<" "1" "4294967296LL" && wideOp "<<" llMax "0"
+#guard wideOp ">>" llMin "63" && wideOp ">>" llMin "64" && wideOp ">>" "-1" "-1" && wideOp ">>" "5" "4294967297LL"
+#guard wideU "<<" "18446744073709551615ULL" "63" && wideU "<<" "1" "64" && wideU ">>" "1" "64"
+#guard wideU ">>" "18446744073709551615ULL" "63" && wideU "<<" "1" "18446744073709551615ULL"
+-- §6.5.3.3p3, §6.5.16.2p3, §6.5.2.4p2
+#guard wide "long long r = -a; return (int)(r & 1);" s!"long long a = {llMin};"
+#guard wide "long long r = -a; return (int)(r & 1);" s!"long long a = {llMax};"
+#guard wide "unsigned long long r = -a; return (int)(r & 1);" "unsigned long long a = 1;"
+#guard wide "a += 1; return (int)(a & 1);" s!"long long a = {llMax};"
+#guard wide "a -= 1; return (int)(a & 1);" s!"long long a = {llMax};"
+#guard wide "a++; return (int)(a & 1);" s!"long long a = {llMax};"
+#guard wide "--a; return (int)(a & 1);" s!"long long a = {llMin};"
+#guard wide "x *= b; return x & 1;" "int x = 2147483647; long long b = 4294967298LL;"
+#guard wide "x *= b; return x & 1;" "int x = 2147483647; long long b = 4294967299LL;"
+-- a count that is a 64-bit integer, for an operand in a register
+#guard wide "return x << n;" "int x = 1; long long n = 4;"
+#guard wide "return x << n;" "int x = 1; long long n = 4294967296LL;"
+#guard wide "return x >> n;" "int x = 1; long long n = -1;"
+#guard wide "return x >> n;" "int x = 1; unsigned long long n = 2147483648ULL;"
+#guard wide "x <<= n; return x;" "int x = 1; long long n = 4294967298LL;"
+#guard wide "x <<= n; return x;" "int x = 1; long long n = 2;"
+-- without checks the lowered program has some defined behaviour there
+#guard (match ElabTests.core "long long a = 9223372036854775807LL; int main(void) { a += 1; return a < 0; }"
+      Target.rv32 >>= forTarget Target.rv32 with
+  | .ok prog => outcome (Compiler.runChecked Target.rv32 prog 100000) == "exit 1"
+  | .error _ => false)
+
 /-! ## Other undefined behaviour stays undefined -/
 
 #guard chk "int a[2]; int *p = a + 3; return 0;" = "UB outOfBounds"
@@ -97,7 +175,7 @@ def both (b : String) (pre : String := "") (t : Target := Target.rv64) : String 
 /-- Whether a source text compiles with run-time checks to a file that
 starts as an ELF file does. -/
 def compiles (src : String) (t : Target) : Bool :=
-  match ElabTests.core src t >>= forTarget t with
+  match ElabTests.core src t >>= (forTarget t · true) with
   | .ok prog =>
     match Compiler.compileChecked t prog with
     | .ok o => o.file.take 4 == [0x7f, 0x45, 0x4c, 0x46]

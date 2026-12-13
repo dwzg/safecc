@@ -254,8 +254,8 @@ echo "source  ok   $n programs of tests/Run/ub: undefined behaviour reported"
 # and so must the executable compiled with run-time checks (`--checked`),
 # for RV64 and RV32. Where gcc has its sanitizer, the program built with
 # -fsanitize=undefined must fail, so that the behaviour is undefined for an
-# independent implementation as well. tests/Run/trap/rv64 has the programs
-# with 64-bit arithmetic, which is not checked on RV32 yet.
+# independent implementation as well. On RV32 the arithmetic on 64-bit
+# integers is checked by the functions it is lowered to (Front.Wide).
 san=""
 if command -v gcc >/dev/null 2>&1 && echo 'int main(void) { return 0; }' >"$dir/san.c" &&
     gcc -fsanitize=undefined -fno-sanitize-recover=all "$dir/san.c" -o "$dir/san.bin" 2>/dev/null &&
@@ -263,16 +263,12 @@ if command -v gcc >/dev/null 2>&1 && echo 'int main(void) { return 0; }' >"$dir/
   san=gcc
 fi
 n=0
-for f in tests/Run/trap/*.c tests/Run/trap/rv64/*.c; do
+for f in tests/Run/trap/*.c; do
   set +e; .lake/build/bin/safecc --run "$f" 2>"$dir/run.err"; status=$?; set -e
   if [ "$status" -ne 125 ] || ! grep -q "undefined behaviour" "$dir/run.err"; then
     echo "trap    FAIL $f: the interpreter reports no undefined behaviour (exit $status)"; exit 1
   fi
-  case "$f" in
-    */rv64/*) pairs=("rv64 qemu-riscv64") ;;
-    *) pairs=("rv64 qemu-riscv64" "rv32 qemu-riscv32") ;;
-  esac
-  for pair in "${pairs[@]}"; do
+  for pair in "rv64 qemu-riscv64" "rv32 qemu-riscv32"; do
     set -- $pair
     set +e; .lake/build/bin/safecc --run --checked "$f" --target "$1" 2>"$dir/run.err"; status=$?; set -e
     if [ "$status" -ne 134 ] || [ -s "$dir/run.err" ]; then
