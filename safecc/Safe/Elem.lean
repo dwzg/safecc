@@ -607,6 +607,42 @@ theorem storeVal_ptr {m : Mem} {id : AllocId} {p qv : Pointer} (q : Quals) (U : 
   simp [storeVal, sizeAlignOf, sizeAlign, ← hbse, hst, liftUB, bind, StateT.bind, Except.bind, get,
     getThe, MonadStateOf.get, StateT.get, set, StateT.set, pure, StateT.pure, Except.pure]
 
+/-- An object of pointer type whose declaration is reached (§6.2.4p6):
+its value becomes indeterminate, and it is the room for a pointer still. -/
+theorem uninitAt_ptr {m : Mem} {id : AllocId} {p : Pointer} (q : Quals) (U : CType)
+    (hc : CellP ctx.dm m id p) :
+    ∃ m', uninitAt ctx p (.pointer q U) m = .ok ((), m') ∧ CellP ctx.dm m' id p ∧ Upd id m m' := by
+  have hck := cellP_check hc
+  obtain ⟨a, ha, rfl, hl, hk, hro, hs, hbl, hal⟩ := hc
+  have hbs : (List.replicate ctx.dm.sizeofPointer MemByte.uninit).length = ctx.dm.sizeofPointer :=
+    List.length_replicate
+  have hw : Mem.writeAt a.bytes 0 (List.replicate ctx.dm.sizeofPointer MemByte.uninit) =
+      List.replicate ctx.dm.sizeofPointer MemByte.uninit := by simp [Mem.writeAt, hbl]
+  have hid : id < m.allocs.length := (List.getElem?_eq_some_iff.1 ha).1
+  have hst : m.storeBytes ⟨.alloc id, a.base⟩ (List.replicate ctx.dm.sizeofPointer MemByte.uninit)
+      ctx.dm.sizeofPointer =
+        .ok { m with allocs := m.allocs.set id { a with bytes := List.replicate ctx.dm.sizeofPointer MemByte.uninit } } := by
+    simp only [Mem.storeBytes, hbs, hck, bind, Except.bind, ha, hro, hw]
+    rfl
+  refine ⟨_, ?_, ⟨{ a with bytes := List.replicate ctx.dm.sizeofPointer MemByte.uninit },
+    by simp [hid], rfl, hl, hk, hro, hs, hbs, hal⟩,
+    Upd.set ha (List.replicate ctx.dm.sizeofPointer MemByte.uninit)⟩
+  simp [uninitAt, sizeAlignOf, sizeAlign, hst, liftUB, bind, StateT.bind, Except.bind,
+    get, getThe, MonadStateOf.get, StateT.get, set, StateT.set, pure, StateT.pure, Except.pure]
+
+/-- Simple assignment to an object of pointer type (§6.5.16.1p2): the
+object holds the pointer, the value of the assignment is the pointer,
+and no other allocation has changed. -/
+theorem assignVal_ptr (hptr : 0 < ctx.dm.sizeofPointer) {m : Mem} {id : AllocId} {p qv : Pointer}
+    (q : Quals) (U : CType) (hc : CellP ctx.dm m id p) (hlt : qv.addr < 2 ^ (8 * ctx.dm.sizeofPointer)) :
+    ∃ m', assignVal ctx (.pointer q U) p (.ptr qv) m = .ok (.ptr qv, m') ∧ CellP ctx.dm m' id p ∧
+      HoldsP ctx.dm m' id qv ∧ Upd id m m' := by
+  obtain ⟨m', hs, hc', hP, hu⟩ := storeVal_ptr q U hc hlt
+  refine ⟨m', ?_, hc', hP, hu⟩
+  unfold assignVal
+  rw [Act_bind_apply, hs]
+  exact loadVal_ptr hptr q U hc' hP
+
 /-- A new object of pointer type: an allocation of its own with room for a
 pointer (§6.2.4p6), beyond every existing one. -/
 theorem allocObject_cell {dm : DataModel} (hptr : 0 < dm.sizeofPointer) (m : Mem) :

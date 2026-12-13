@@ -19,13 +19,15 @@ a computation leaves alone is said with it (`Frame`): an allocation its
 function did not make stays an object of its type, with what was assigned
 still assigned (`Pres`), whoever stores into it.
 
-A parameter of pointer type holds a null pointer (§6.3.2.3p3) or a
-pointer to an object of the type it points to (`SlotP`, `PointeeN`,
-`Pointee`, §6.5.3.2p4): a subobject of an allocation
-made before the function's own, every integer object of which is
-assigned. So the object is there for as long as the pointer lives
-(§6.2.4p2), and an lvalue that starts from it (`RootPtr`) is read and
-stored like one that starts from a name (`Vars.find_obj`).
+An object of pointer type of a function, once assigned, holds a null
+pointer (§6.3.2.3p3) or a pointer to an object of the type it points to
+(`SlotP`, `PointeeN`, `Pointee`, §6.5.3.2p4): a subobject of an
+allocation made before the function's own, every integer object of
+which is assigned. So the object is there for as long as the pointer
+lives (§6.2.4p2), and an lvalue that starts from it (`RootPtr`) is read
+and stored like one that starts from a name (`Vars.find_obj`). No
+expression changes an object of pointer type (`Frame.ptr`); a statement
+may change those of the function itself (`FrameS`).
 
 A parameter declared with `__counted_by` points to the first of as many
 elements as its count says (`Vars.elems_of`): each is such a subobject,
@@ -1486,6 +1488,68 @@ theorem Frame.around {m m1 m2 m3 : Mem} (h : Frame dm tenv Θ n m1 m2)
     rw [hs3 j hj]
     exact h.fn j a (by rw [hs1 j hj]; exact ha) hk
 
+/-- What a statement of a function leaves as it was: as `Frame`, except
+that the objects of pointer type of the function itself (from `n` on)
+may change. A statement assigns them (§6.5.16.1p2) and makes them anew
+where their declaration is reached (§6.2.4p6); no expression does, so an
+lvalue keeps the object it starts from while the rest of its expression
+is evaluated (`RootPtr.frame`). -/
+structure FrameS (dm : DataModel) (tenv : TypeEnv) (Θ : Typing) (n : Nat) (m m' : Mem) :
+    Prop where
+  len : m.allocs.length ≤ m'.allocs.length
+  pres : ∀ j, j < n → Pres dm tenv (Θ j) j m m'
+  limit : m'.limit = m.limit
+  ptr : ∀ j, j < m.allocs.length → okType dm tenv depth (Θ j) = false →
+    (j < n ∨ isPtr (Θ j) = false) → m'.allocs[j]? = m.allocs[j]?
+  fn : ∀ (j : AllocId) (a : Allocation), m.allocs[j]? = some a → a.kind ≠ .object → m'.allocs[j]? = some a
+  hid : Hid m → Hid m'
+
+theorem Frame.toS {m m' : Mem} (h : Frame dm tenv Θ n m m') : FrameS dm tenv Θ n m m' :=
+  ⟨h.1, h.2, h.3, fun j hj hk _ => h.ptr j hj hk, h.fn, h.hid⟩
+
+theorem FrameS.refl (Θ : Typing) (n : Nat) (m : Mem) : FrameS dm tenv Θ n m m :=
+  (Frame.refl Θ n m).toS
+
+theorem FrameS.trans {m m1 m2 : Mem} (h1 : FrameS dm tenv Θ n m m1)
+    (h2 : FrameS dm tenv Θ n m1 m2) : FrameS dm tenv Θ n m m2 :=
+  ⟨Nat.le_trans h1.1 h2.1, fun j hj => (h1.2 j hj).trans (h2.2 j hj), h2.3.trans h1.3,
+    fun j hj hk hc => (h2.ptr j (Nat.lt_of_lt_of_le hj h1.1) hk hc).trans (h1.ptr j hj hk hc),
+    fun j a ha hk => h2.fn j a (h1.fn j a ha hk) hk, fun h => h2.hid (h1.hid h)⟩
+
+/-- A statement of a function that starts where every allocation is one
+its callers made: for them, it is a `Frame`. -/
+theorem FrameS.toFrame {m m' : Mem} (h : FrameS dm tenv Θ n m m') (hn : m.allocs.length ≤ n) :
+    Frame dm tenv Θ n m m' :=
+  ⟨h.1, h.2, h.3, fun j hj hk => h.ptr j hj hk (.inl (Nat.lt_of_lt_of_le hj hn)), h.fn, h.hid⟩
+
+theorem FrameS.mono_n {m m' : Mem} (h : FrameS dm tenv Θ n' m m') (hn : n ≤ n') :
+    FrameS dm tenv Θ n m m' :=
+  ⟨h.1, fun j hj => h.2 j (Nat.lt_of_lt_of_le hj hn), h.3,
+    fun j hj hk hc => h.ptr j hj hk (hc.imp_left fun e => Nat.lt_of_lt_of_le e hn), h.fn, h.hid⟩
+
+theorem FrameS.retype {m m' : Mem} (h : FrameS dm tenv Θ n m m')
+    (he : ∀ i, i < m.allocs.length → Θ' i = Θ i) (hn : n ≤ m.allocs.length) :
+    FrameS dm tenv Θ' n m m' :=
+  ⟨h.1, fun j hj => by rw [he j (Nat.lt_of_lt_of_le hj hn)]; exact h.2 j hj, h.3,
+    fun j hj hk hc => h.ptr j hj (by rw [← he j hj]; exact hk) (by rw [← he j hj]; exact hc),
+    h.fn, h.hid⟩
+
+/-- `Frame.around` for a statement. -/
+theorem FrameS.around {m m1 m2 m3 : Mem} (h : FrameS dm tenv Θ n m1 m2)
+    (hl1 : m.allocs.length ≤ m1.allocs.length)
+    (hs1 : ∀ j, j < m.allocs.length → m1.allocs[j]? = m.allocs[j]?) (hlim1 : m1.limit = m.limit)
+    (hl3 : m3.allocs.length = m2.allocs.length)
+    (hs3 : ∀ j, j < m.allocs.length → m3.allocs[j]? = m2.allocs[j]?) (hlim3 : m3.limit = m2.limit)
+    (hn : n ≤ m.allocs.length) (hh1 : Hid m → Hid m1) (hh3 : Hid m2 → Hid m3) :
+    FrameS dm tenv Θ n m m3 := by
+  refine ⟨by have := h.1; omega, fun j hj => ?_, hlim3.trans (h.3.trans hlim1),
+    fun j hj hk hc => ?_, fun j a ha hk => ?_, fun hh => hh3 (h.hid (hh1 hh))⟩
+  · exact ((Pres.of_eq (hs1 j (by omega))).trans (h.2 j hj)).trans (Pres.of_eq (hs3 j (by omega)))
+  · rw [hs3 j hj, h.ptr j (by omega) hk hc, hs1 j hj]
+  · have hj := (List.getElem?_eq_some_iff.1 ha).1
+    rw [hs3 j hj]
+    exact h.fn j a (by rw [hs1 j hj]; exact ha) hk
+
 /-- One allocation changed, and none has become exposed. -/
 structure Upd (id : AllocId) (m m' : Mem) : Prop where
   len : m'.allocs.length = m.allocs.length
@@ -1514,6 +1578,25 @@ theorem Upd.frame {id : AllocId} {m m' : Mem} (h : Upd id m m')
     · exact Pres.of_eq (h.2 j e)
   · rw [e, hok] at hk
     cases hk
+  · rw [h.2 j fun e => ?_]
+    · exact ha
+    · obtain ⟨a', ha', hk'⟩ := hobj
+      rw [e, ha'] at ha
+      cases ha
+      exact hk hk'
+
+/-- A change of one allocation of the function's own that holds a
+pointer: a statement may make it (`FrameS`). -/
+theorem Upd.frameS {id : AllocId} {m m' : Mem} (h : Upd id m m') (hn : n ≤ id)
+    (hp : isPtr (Θ id) = true)
+    (hobj : ∃ a, m.allocs[id]? = some a ∧ a.kind = .object) : FrameS dm tenv Θ n m m' := by
+  refine ⟨Nat.le_of_eq h.1.symm,
+    fun j hj => Pres.of_eq (h.2 j (Nat.ne_of_lt (Nat.lt_of_lt_of_le hj hn))), h.3,
+    fun j _ _ hc => h.2 j fun e => ?_, fun j a ha hk => ?_, h.hid⟩
+  · subst e
+    rcases hc with hc | hc
+    · omega
+    · rw [hp] at hc; cases hc
   · rw [h.2 j fun e => ?_]
     · exact ha
     · obtain ⟨a', ha', hk'⟩ := hobj
@@ -2322,6 +2405,21 @@ theorem Frame.unhide {m m' : Mem} {id : AllocId} (h : Frame dm tenv (Θ.hide id)
       · subst e; rw [hok] at hk; cases hk
       · rw [Typing.hide_ne e]; exact hk), h.fn, h.hid⟩
 
+/-- `Frame.unhide` for a statement. -/
+theorem FrameS.unhide {m m' : Mem} {id : AllocId} (h : FrameS dm tenv (Θ.hide id) n m m')
+    (hn : n ≤ id) (hok : okType dm tenv depth (Θ id) = true) : FrameS dm tenv Θ n m m' :=
+  ⟨h.1, fun j hj => by rw [← Typing.hide_ne (id := id) (Nat.ne_of_lt (Nat.lt_of_lt_of_le hj hn))]; exact h.2 j hj, h.3,
+    fun j hj hk hc => by
+      by_cases e : j = id
+      · subst e; rw [hok] at hk; cases hk
+      · exact h.ptr j hj (by rw [Typing.hide_ne e]; exact hk) (by rw [Typing.hide_ne e]; exact hc),
+    h.fn, h.hid⟩
+
+/-- `Frame.hide_same` for a statement. -/
+theorem FrameS.hide_same {m m' : Mem} {id : AllocId} (h : FrameS dm tenv (Θ.hide id) n m m')
+    (hid : id < m.allocs.length) : m'.allocs[id]? = m.allocs[id]? :=
+  h.ptr id hid (by rw [Typing.hide_eq]; exact okType_void) (.inr (by rw [Typing.hide_eq]; rfl))
+
 /-- The counter of a loop does not change in an iteration. -/
 theorem Frame.hide_same {m m' : Mem} {id : AllocId} (h : Frame dm tenv (Θ.hide id) n m m')
     (hid : id < m.allocs.length) : m'.allocs[id]? = m.allocs[id]? :=
@@ -2355,6 +2453,12 @@ theorem FunMem.frame {m m' : Mem} (h : FunMem ctx funs m)
   obtain ⟨p, id, a, h1, h2, h3, h4, h5, h6⟩ := h.1 g fd hg
   exact ⟨p, id, a, h1, h2, h3, hf.fn id a h4 h6, h5, h6⟩
 
+theorem FunMem.frameS {m m' : Mem} (h : FunMem ctx funs m)
+    (hf : FrameS ctx.dm ctx.tenv Θ n m m') : FunMem ctx funs m' := by
+  refine ⟨fun g fd hg => ?_, hf.hid h.2⟩
+  obtain ⟨p, id, a, h1, h2, h3, h4, h5, h6⟩ := h.1 g fd hg
+  exact ⟨p, id, a, h1, h2, h3, hf.fn id a h4 h6, h5, h6⟩
+
 /-- The scope holds of the environment, whose outermost objects are those
 of static storage duration (`lookupVar`, §6.2.1p4); the functions are in
 place; every address below the end of the address range is the value of a
@@ -2372,6 +2476,11 @@ theorem Good.frame {m m' : Mem} {Γ Δ : Scope} {env : Env} (h : Good ctx funs �
     (hf : Frame ctx.dm ctx.tenv Θ n m m')
     (hv : Vars ctx.dm ctx.tenv Θ n m' Δ (env ++ ctx.globals)) : Good ctx funs Θ n m' Δ env :=
   ⟨hv, h.2.frame hf, by rw [hf.3]; exact h.3, h.own, Nat.le_trans h.bound hf.1⟩
+
+theorem Good.frameS {m m' : Mem} {Γ Δ : Scope} {env : Env} (h : Good ctx funs Θ n m Γ env)
+    (hf : FrameS ctx.dm ctx.tenv Θ n m m')
+    (hv : Vars ctx.dm ctx.tenv Θ n m' Δ (env ++ ctx.globals)) : Good ctx funs Θ n m' Δ env :=
+  ⟨hv, h.2.frameS hf, by rw [hf.3]; exact h.3, h.own, Nat.le_trans h.bound hf.1⟩
 
 /-- The same memory with another trace of device accesses
 (§5.1.2.3p6). -/

@@ -310,9 +310,24 @@ def frozen (src : String) : String :=
 #guard out "static int f(int *p) { return p[1]; } int main(void) { int a[2] = {1, 2}; return f(&a[0]); }" "a subscript of the pointer p that is not in the profile"
 #guard out "static int f(int *p) { return *(p + 1); } int main(void) { int a[2] = {1, 2}; return f(&a[0]); }" "a subscript of the pointer p that is not in the profile"
 #guard out "static int f(int *p) { p++; return *p; } int main(void) { int a[2] = {1, 2}; return f(&a[0]); }" "not in the profile"
--- not in the profile yet: pointers that are not parameters, pointers that
--- are returned or assigned, pointers to pointers
-#guard out "static int f(int *p) { int *q = p; return *q; } int main(void) { int x = 1; return f(&x); }" "object q of type int * is not in the profile"
+-- objects of pointer type of a function (C17 6.2.4p6), assigned by a
+-- statement a pointer the function holds or a null pointer (6.5.16.1)
+#guard prof "static int f(int *p) { int *q = p; return *q; } int main(void) { int x = 1; return f(&x); }" = "in"
+#guard prof "static int f(int *p, int *q) { p = q; return *p; } int main(void) { int x = 1; return f(&x, &x); }" = "in"
+#guard prof "static int f(const int *p, int *q, int c) { const int *r = 0; if (c) r = p; else r = q; return *r; } int main(void) { int x = 1; return f(&x, &x, 1); }" Target.rv32 = "in"
+#guard prof "struct s { int a; }; static void f(struct s *p, struct s *q) { struct s *t; t = p; t->a = 2; t = q; t->a = 3; } int main(void) { struct s x = {1}, y = {1}; f(&x, &y); return x.a + y.a; }" = "in"
+#guard prof "static int f(const int *p) { int s = 0; for (int i = 0; i < 2; i++) { const int *q; q = p; s += *q; } return s; } int main(void) { int x = 1; return f(&x); }" = "in"
+#guard out "int main(void) { int x = 1; int *p = &x; return *p; }" "is assigned a pointer that is not in the profile"
+#guard out "static int f(const int *q) { const int *p; return *p; } int main(void) { int x = 1; return f(&x); }" "p is not a pointer to an object of the profile"
+#guard out "static int f(int c, const int *q) { const int *p; if (c) p = q; return *p; } int main(void) { int x = 1; return f(1, &x); }" "p is not a pointer to an object of the profile"
+-- an assignment to a pointer inside an expression is not in the profile
+#guard out "static int f(const int *q) { const int *p; if ((p = q) != 0) return *p; return 0; } int main(void) { int x = 1; return f(&x); }" "a comparison of pointers other than"
+#guard out "static int f(const int *q) { const int *p; int r = (p = q, 1); return r + *p; } int main(void) { int x = 1; return f(&x); }" "only integer objects and structures are assigned"
+#guard out "static void f(const int *q) { int *p = (int *)q; *p = 4; } int main(void) { int x = 1; f(&x); return x; }" "is assigned a pointer that is not in the profile"
+#guard out "static int f(int *__counted_by(n) p, int n, int *q) { p = q; return n; } int main(void) { int a[2] = {1, 2}; int x = 3; return f(a, 2, &x); }" "declared with __counted_by"
+#guard out "static int f(int *p, int *q) { const int *r = p; int *s = r; return *s; } int main(void) { int x = 1; return f(&x, &x); }" "discards qualifiers"
+#guard out "static int f(int *p) { long *q = (long *)p; return (int)*q; } int main(void) { int x = 1; return f(&x); }" "is assigned a pointer that is not in the profile"
+-- not in the profile yet: pointers that are returned, pointers to pointers
 #guard out "static int *f(int *p) { return p; } int main(void) { int x = 1; return *f(&x); }" "the return type int * is not in the profile"
 -- pointers compared with each other for equality (C17 6.5.9p6), not by
 -- < (6.5.8p5), and not with an address yet
@@ -322,7 +337,6 @@ def frozen (src : String) : String :=
 #guard out "static int f(int *p, int *q) { return p < q; } int main(void) { int x = 1; return f(&x, &x); }" "a relational comparison of pointers"
 #guard out "static int f(int *p, int *q) { return p >= q; } int main(void) { int x = 1; return f(&x, &x); }" "a relational comparison of pointers"
 #guard out "static int x; static int f(int *p) { return p == &x; } int main(void) { return f(&x); }" "a comparison of pointers other than pointers the function holds and null pointers"
-#guard out "static int f(int *p, int *q) { p = q; return *p; } int main(void) { int x = 1; return f(&x, &x); }" "only integer objects and structures are assigned"
 #guard out "static int f(int **p) { return 1; } int main(void) { return f(0); }" "object p of type int * * is not in the profile"
 #guard out "static int f(volatile int *p) { return *p; } int main(void) { int x = 1; return f(&x); }" "is not in the profile"
 -- an array is passed as a pointer to its first element (C17 6.3.2.1p3)

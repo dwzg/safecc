@@ -70,15 +70,15 @@ theorem freshVar_obj {x : Ident} {t : CType} (hnp : ∀ q U, t ≠ .pointer q U)
 theorem declVar_cases {b : Bool} {x : Ident} {t : CType} {v : Var}
     (h : declVar dm tenv b x t = some v) :
     (∃ k, t = .int k ∧ v = { name := x, kind := k, init := b }) ∨
-      (∃ q U, b = true ∧ t = .pointer q U ∧
-        v = { name := x, kind := .int, init := true, agg := some (.pointer q U), ro := q.const }) ∨
+      (∃ q U, t = .pointer q U ∧
+        v = { name := x, kind := .int, init := b, agg := some (.pointer q U), ro := q.const }) ∨
       (okType dm tenv depth t = true ∧ (b = false ∨ isStruct t = true) ∧
         (∀ q U, t ≠ .pointer q U) ∧ v = { name := x, kind := .int, init := b, agg := some t }) := by
   unfold declVar at h
   split at h
   · cases h; exact .inl ⟨_, rfl, rfl⟩
   · split at h
-    · rename_i hc; cases h; exact .inr (.inl ⟨_, _, hc.1, rfl, rfl⟩)
+    · cases h; exact .inr (.inl ⟨_, _, rfl, rfl⟩)
     · cases h
   · split at h
     · rename_i hnp hc
@@ -113,17 +113,21 @@ def ParamTy : CType → Prop
 nothing assigned (§6.2.4p6). -/
 theorem declVars_block : ∀ {ds : List (Ident × CType)} {vs : List Var},
     declVars dm tenv false ds = .ok vs →
-    vs = freshVars ds ∧ ∀ d ∈ ds, okType dm tenv depth d.2 = true
+    vs = freshVars ds ∧
+      ∀ d ∈ ds, okType dm tenv depth d.2 = true ∨ ∃ q U, d.2 = .pointer q U
   | [], _, h => by cases h; exact ⟨rfl, nofun⟩
   | (x, t) :: ds, vs, h => by
     obtain ⟨v, vs', hv, hd, rfl⟩ := declVars_cons h
     obtain ⟨rfl, hok⟩ := declVars_block hd
-    rcases declVar_cases hv with ⟨k, rfl, rfl⟩ | ⟨q, U, hb, -⟩ | ⟨hok', -, hnp, rfl⟩
+    rcases declVar_cases hv with ⟨k, rfl, rfl⟩ | ⟨q, U, rfl, rfl⟩ | ⟨hok', -, hnp, rfl⟩
     · refine ⟨rfl, fun d hm => ?_⟩
       rcases List.mem_cons.1 hm with rfl | hm
-      · exact okType_int k
+      · exact .inl (okType_int k)
       · exact hok d hm
-    · cases hb
+    · refine ⟨rfl, fun d hm => ?_⟩
+      rcases List.mem_cons.1 hm with rfl | hm
+      · exact .inr ⟨_, _, rfl⟩
+      · exact hok d hm
     · refine ⟨?_, fun d hm => ?_⟩
       · simp only [freshVars, List.append_cancel_left_eq, List.cons.injEq, and_true]
         unfold freshVar
@@ -133,7 +137,7 @@ theorem declVars_block : ∀ {ds : List (Ident × CType)} {vs : List Var},
           exact absurd rfl (hnp q U)
         · rfl
       · rcases List.mem_cons.1 hm with rfl | hm
-        · exact hok'
+        · exact .inl hok'
         · exact hok d hm
 
 /-- The scope with every object assigned. -/
@@ -149,7 +153,7 @@ theorem declVars_params : ∀ {ds : List (Ident × CType)} {ps : List Var},
   | (x, t) :: ds, vs, h => by
     obtain ⟨v, vs', hv, hd, rfl⟩ := declVars_cons h
     obtain ⟨rfl, hok⟩ := declVars_params hd
-    rcases declVar_cases hv with ⟨k, rfl, rfl⟩ | ⟨q, U, -, rfl, rfl⟩ | ⟨hok', hb, -, rfl⟩
+    rcases declVar_cases hv with ⟨k, rfl, rfl⟩ | ⟨q, U, rfl, rfl⟩ | ⟨hok', hb, -, rfl⟩
     · refine ⟨by simp [freshVars, freshVar, allInit], fun d hm => ?_⟩
       rcases List.mem_cons.1 hm with rfl | hm
       · exact ⟨trivial, .inl (okType_int k)⟩
@@ -424,7 +428,7 @@ theorem allocObjects_spec (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm
     (hlim : m.limit ≤ 2 ^ (8 * ctx.dm.sizeofPointer)) :
     OkA (allocObjects ctx env decls m) (Declared ctx.dm ctx.tenv Θ n decls vs Γ env tl [] m) := by
   obtain ⟨rfl, hok⟩ := declVars_block hd
-  exact allocObjects_fresh hpos hptr (fun d hd => .inl (hok d hd)) hv hn hlim
+  exact allocObjects_fresh hpos hptr hok hv hn hlim
 
 /-! ## The end of a lifetime -/
 

@@ -143,10 +143,15 @@ the last hypothesis goes (`safecc.Safe.compileBounded_correct`):
     (below).
   - Pointers compared with each other by `==` and `!=` (stage 18,
     below).
-- **Not in it yet.** Pointers that are not parameters (objects of
-  automatic or static storage duration of pointer type, members that are
-  pointers, pointers that are returned), pointers that are assigned,
-  compared by `<` and the like, or with the address of an object,
+  - Objects of pointer type of a function, declared in a block or
+    parameters, assigned by a statement a pointer the function holds or
+    a null pointer (stage 19, below).
+- **Not in it yet.** Pointers to objects of the function itself
+  (`int *p = &x;` with `x` an object of the function), objects of static
+  storage duration of pointer type, members that are pointers, pointers
+  that are returned, pointers assigned inside an expression or declared
+  with `__counted_by` and assigned, pointers compared by `<` and the
+  like, or with the address of an object,
   converted to another type or to an integer, pointer arithmetic, subscripts of pointers that are not declared with
   `__counted_by`, pointers to pointers (an array is not converted to a
   pointer except in a subscript of it or as an argument);
@@ -718,6 +723,40 @@ function holds or a null pointer constant (`ptrOpd`, `ptrHeld`), as
 The executable is the same: the compiler took equality of pointers
 before.
 
+## Pointers of a function (stage 19)
+
+A function has objects of pointer type of its own: declared in a block
+(§6.2.4p6), as `const int *best = a;`, or its parameters, and it assigns
+them (§6.5.16.1). The profile takes that where what is assigned is a
+pointer the function holds or a null pointer, so a pointer of a function
+points to an object made before the function was called, or is null,
+whatever the function assigns:
+
+- **The assignment** (`ptrSet`, `ptrSrc`). `p = e;` as an expression
+  statement (§6.8.3), `p` an object of pointer type of the function not
+  declared with `__counted_by`, and `e` a null pointer constant
+  (§6.3.2.3p3) or a pointer of the function that has been assigned and
+  points to an object of the type, maybe converted to a pointer to the
+  `const` type (§6.3.2.3p2). A declaration with an initialiser is that
+  assignment (§6.7.9p11). The address of an object of the function
+  (`p = &x;`) is not in it: the check does not follow the lifetime of
+  `x` (§6.2.4p2) yet.
+- **Assigned before read.** A pointer of a block starts unassigned
+  (§6.2.4p6) and is read where every path has assigned it, as an integer
+  object is (`Var.obj`); where its declaration is reached again, as in
+  the body of a loop, it is unassigned again (`.uninit`).
+- **The proof.** The invariant of an object of pointer type is
+  unchanged (`SlotP`: once assigned, null or a pointer to an object
+  allocated before the function's own). What changes is what a
+  computation leaves alone: no expression changes an object of pointer
+  type (`Frame.ptr`), so an lvalue `p->m` keeps the object it starts from
+  while the right operand of `=` is evaluated (`RootPtr.frame`); a
+  statement may change the function's own (`FrameS`), and a call as a
+  whole changes none of its caller's (`FrameS.toFrame`, `sound_call`).
+
+The executable is the same: the compiler took pointers of a function
+before.
+
 ## The proof
 
 Three results are joined (`safecc.Safe.Thm`).
@@ -873,10 +912,10 @@ UART, in the profile with the device).
 
 ## Later stages
 
-1. **More pointers.** Objects of pointer type that are not parameters
-   and pointers that are returned, where the check can follow the
-   lifetime of what they point to; pointers compared with the address
-   of an object; an object a function fills (a parameter that points to
+1. **More pointers.** Pointers to objects of the function itself and
+   pointers that are returned, where the check can follow the lifetime
+   of what they point to; pointers compared with the address of an
+   object; an object a function fills (a parameter that points to
    an unassigned object and is assigned on every path); counted
    pointers that are moved (`p + k` for `n - k` elements) and counted
    pointers that are members.

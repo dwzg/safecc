@@ -42,35 +42,43 @@ as values.
   (§6.5.2.2p4), and what a function of the type returns (§6.8.6.4p3). A
   member of the value of a call (§6.5.2.3p3) is a member of the object
   the elaborator stores the value in first (§6.5.17p2, `chkLv`).
-* **Pointers** are parameters of the type pointer to an integer type or
-  to an aggregate of the profile (§6.7.6.1). In the function, the object
-  a pointer points to is named by `*p` (§6.5.3.2p4), and its integer
-  objects by a path from there (`p->m` is `(*p).m`, §6.5.2.3p4). A
-  pointer is not assigned, converted or moved, so it points to one
-  object, or is a null pointer (§6.3.2.3p3), for as long as it lives. An
-  argument for a pointer parameter (`chkPtr`) is the address of an object
-  or of a subobject an lvalue of the profile designates (§6.5.3.2p3), a
-  pointer parameter of the calling function, or a null pointer constant
-  (§6.3.2.3p3); so a pointer never outlives what it points to (§6.2.4p2)
-  and never leaves it (§6.5.6p8).
+* **Pointers** are parameters, and objects of automatic storage duration
+  (§6.2.4p6), of the type pointer to an integer type or to an aggregate
+  of the profile (§6.7.6.1). In the function, the object a pointer points
+  to is named by `*p` (§6.5.3.2p4), and its integer objects by a path
+  from there (`p->m` is `(*p).m`, §6.5.2.3p4). An argument for a pointer
+  parameter (`chkPtr`) is the address of an object or of a subobject an
+  lvalue of the profile designates (§6.5.3.2p3), a pointer of the calling
+  function, or a null pointer constant (§6.3.2.3p3). The object is
+  assigned as a whole where the function is called (`Scope.rootsOk`):
+  the function reads it through the pointer without the check following
+  what it has assigned. A pointer that points to a const-qualified type
+  (§6.7.3p6) may point to a `const` object; another one may not, and the
+  check excludes the conversion that would let it (§6.3.2.3p2).
+* **Pointers assigned.** A pointer of the function that is not declared
+  with `__counted_by` is assigned (§6.5.16.1p1) a null pointer constant
+  or the value of a pointer the function holds, to an object of the
+  type, maybe converted to add a `const` (`ptrSrc`); by an expression
+  statement (§6.8.3), and not inside another expression, so no
+  expression changes what a pointer points to. A pointer is not
+  converted or moved otherwise. So a pointer of the function points to
+  an object made before the function was called, or is a null pointer:
+  it never outlives what it points to (§6.2.4p2) and never leaves it
+  (§6.5.6p8). A pointer is read where it has been assigned on every path
+  (§6.3.2.1p2, `Var.obj`), like an integer object.
 * **Null pointers.** A pointer is compared with a null pointer (`p ==
   0`, `p != NULL`, §6.5.9p3, p5, p6) and is a condition (`if (p)`,
-  `!p`, §6.8.4.1p2, §6.5.3.3p5), which is that comparison.
+  `!p`, §6.8.4.1p2, §6.5.3.3p5), which is that comparison. The
+  elaborator writes `*p` (and `p->m`) as `*(1 / (p != 0), p)` for the
+  profile (`nullGuard`): the division is undefined where `p` is a null
+  pointer (§6.5.5p5), so the checked semantics ends the program there
+  instead of the indirection that would be undefined (§6.5.3.2p4). The
+  check accepts `*p` only in that form.
 * **Equality of pointers.** Two pointers the function holds, or null
   pointers, are compared by `==` and `!=` (§6.5.9p6, `ptrOpd`,
   `ptrHeld`): each is null or points to an object that is live, so the
   comparison has a value. Not by `<` and the like, which are defined
-  only for pointers into one object (§6.5.8p5). The elaborator writes `*p`
-  (and `p->m`) as `*(1 / (p != 0), p)` for the profile (`nullGuard`):
-  the division is undefined where `p` is a null pointer (§6.5.5p5), so
-  the checked semantics ends the program there instead of the
-  indirection that would be undefined (§6.5.3.2p4). The check accepts
-  `*p` only in that form. The object is assigned as a
-  whole where the function is called (`Scope.rootsOk`): the function
-  reads it through the pointer without the check following what it has
-  assigned. A parameter that points to a const-qualified type
-  (§6.7.3p6) may point to a `const` object; another one may not, and the
-  check excludes the conversion that would let it (§6.3.2.3p2).
+  only for pointers into one object (§6.5.8p5).
 * **Counted pointers.** A parameter declared with `__counted_by(n)`
   (`FunDef.counts`, `Var.cnt`) points to the first of `n` elements,
   where `n` is a parameter of an integer type that the function neither
@@ -155,8 +163,10 @@ as values.
   address aligned for the type (`devAcc`). The check computes the
   address; the program exposes no object, so the pointer reaches the
   device and no object.
-* **Not in the profile yet:** pointers that are not parameters, pointer
-  arithmetic other than the subscript of a counted pointer, relational
+* **Not in the profile yet:** pointers to objects of the function itself,
+  pointers of static storage duration, pointers that are members or
+  are returned, pointer arithmetic other than the subscript of a counted
+  pointer, relational
   comparisons of pointers, unions as values, floating types, volatile objects that are not
   device registers, functions with a variable number of arguments.
 -/
@@ -640,16 +650,16 @@ variable (dm : DataModel) (tenv : TypeEnv)
 
 /-- The object of the profile for a declaration of a parameter (`init`)
 or of an object of automatic storage duration of a block: an integer
-object; for a parameter, a pointer to an integer object or to an
-aggregate of the profile, not volatile (§6.7.6.1), or a structure of the
-profile, which the call assigns as a whole (§6.5.2.2p4, §6.9.1p10); or in
-a block an aggregate of the profile (`okType`), no integer object of
-which is assigned yet (§6.2.4p6). -/
+object; a pointer to an integer object or to an aggregate of the profile,
+not volatile (§6.7.6.1); for a parameter, a structure of the profile,
+which the call assigns as a whole (§6.5.2.2p4, §6.9.1p10); or in a block
+an aggregate of the profile (`okType`). In a block, nothing of it is
+assigned yet (§6.2.4p6). -/
 def declVar (init : Bool) (x : Ident) : CType → Option Var
   | .int k => some { name := x, kind := k, init }
   | .pointer q T =>
-    if init = true ∧ q.volatile = false ∧ okType dm tenv depth T = true then
-      some { name := x, kind := .int, init := true, agg := some (.pointer q T), ro := q.const }
+    if q.volatile = false ∧ okType dm tenv depth T = true then
+      some { name := x, kind := .int, init, agg := some (.pointer q T), ro := q.const }
     else none
   | t =>
     if okType dm tenv depth t = true ∧ (init = false ∨ isStruct t = true) then
@@ -899,6 +909,26 @@ def ptrHeld (Γ : Scope) : Option Ident → Bool
     match Γ.find x with
     | some w => isPtr w.ty && w.init
     | none => false
+
+/-- Whether `e` is a pointer an object of pointer type to `U` qualified
+`q` may be assigned (§6.5.16.1p1): a null pointer constant (§6.3.2.3p3),
+or the value of an object of pointer type the function holds that has
+been assigned and points to an object of the type `U`, converted where
+the conversion adds a `const` (§6.3.2.3p2) and takes none away. -/
+def ptrSrc (Γ : Scope) (q : Quals) (U : CType) : Expr → Bool
+  | .nullPtr _ => true
+  | .load (.pointer _ _) (.var y) =>
+    match Γ.find y with
+    | some w => isPtr w.ty && decide (w.obj = some U) && (q.const || !w.ro)
+    | none => false
+  | .cast src dst e => decide (dst = .pointer q U) && constKept src q && ptrSrc Γ q U e
+  | _ => false
+
+/-- The assignment `x = e` to an object `x` of the type pointer to `U`
+qualified `q`, if `e` is one (§6.5.16.1). -/
+def ptrSet : Expr → Option (Ident × Quals × CType × Expr)
+  | .assign (.pointer q U) (.var x) e => some (x, q, U, e)
+  | _ => none
 
 /-- Why an equality of the pointers `o1` and `o2` (`ptrOpd`) is not in the
 profile. -/
@@ -1364,9 +1394,26 @@ whose labels it has not yet met, with the scope each arrives with
 (§6.8.6.1). -/
 def chkStmt (ret : Ty) (P : List (Ident × Scope)) (Γ : Scope) : Stmt → Except String Out
   | .skip => .ok { norm := some Γ }
-  | .expr e => do
-    let r ← chkRv dm tenv funs G dev Γ e
-    .ok { norm := some r.2 }
+  -- an object of pointer type of the function, not one of `__counted_by`,
+  -- assigned a pointer that points to an object of its type or a null
+  -- pointer (§6.5.16.1p1, `ptrSrc`): a statement, so no expression
+  -- changes what a pointer of the function points to (`FrameS`)
+  | .expr e =>
+    match ptrSet e with
+    | some (x, q, U, rhs) =>
+      match Scope.find (Γ.take (Γ.length - G.length)) x with
+      | some w =>
+        if w.agg = some (.pointer q U) ∧ w.ro = q.const ∧ w.cnt = none ∧ ptrSrc Γ q U rhs = true then
+          .ok { norm := some (Γ.assign x) }
+        else .error (if w.cnt = none then
+          s!"{x} is assigned a pointer that is not in the profile: one that does not point to an \
+            object the function holds a pointer to, or to an object of another type, or that \
+            takes const away (C17 6.5.16.1p1)"
+          else s!"{x} is declared with __counted_by and is assigned")
+      | none => .error s!"{x} is not an object of pointer type of the function"
+    | none => do
+      let r ← chkRv dm tenv funs G dev Γ e
+      .ok { norm := some r.2 }
   | .seq s1 s2 =>
     let gen : Except String Out := do
       let o1 ← chkStmt ret P Γ s1
@@ -1457,6 +1504,7 @@ def chkStmt (ret : Ty) (P : List (Ident × Scope)) (Γ : Scope) : Stmt → Excep
       | some T =>
         if t = T ∧ isPtr T = false ∧ v.init = false ∧ v.done = [] ∧ v.ro = false then
           .ok { norm := some Γ }
+        else if t = T ∧ isPtr T = true ∧ v.init = false then .ok { norm := some Γ }
         else .error s!"the declaration of {x} is reached again"
     | none => .error s!"object {x} is not in the profile"
   -- a label does nothing where control reaches it (§6.8.1p4); a statement

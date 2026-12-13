@@ -757,7 +757,7 @@ left shift would lose; they were compared with gcc's overflow built-ins
 as a test, and no code was taken from gcc or its libraries.
 - **Added:** 2026-12-13.
 
-## The safe profile, stages 1 to 18 (`safecc/Safe/`, `Front.Elab.guardIndex`, `Front.Elab.guardCount`)
+## The safe profile, stages 1 to 19 (`safecc/Safe/`, `Front.Elab.guardIndex`, `Front.Elab.guardCount`)
 - **Sources:**
   - C17 §5.1.2 (start-up), §5.1.2.2.1 and §5.1.2.2.3 (`main`), §5.2.4.1
     (limits), §6.2.1p4 (scopes), §6.2.4p3 (static storage duration),
@@ -923,6 +923,14 @@ as a test, and no code was taken from gcc or its libraries.
   (`ptrOpd`, `ptrHeld`) and its proof (`LiveP`, `ptrEq_live`) are this
   project's own; no paper and no other compiler or verifier was
   consulted.
+  Stage 19 (pointers of a function) is from C17 §6.2.4p6 (an object of
+  a block, indeterminate where its declaration is reached), §6.5.16.1p1
+  and p2 (simple assignment of pointers), §6.3.2.3p2 (a conversion that
+  adds a qualifier), §6.7.9p11 (an initialiser is an assignment) and
+  §6.8.3 (an expression statement). The rule (`ptrSet`, `ptrSrc`) and
+  the split of what a computation leaves alone into expressions
+  (`Frame`) and statements (`FrameS`) are this project's own; no paper
+  and no other compiler or verifier was consulted.
 - **Added:** 2026-12-13.
 
 ## The Sail bridge (`bridge/`, `scripts/sail-model.sh`, `scripts/sail-generate.sh`)
