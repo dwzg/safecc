@@ -401,7 +401,82 @@ for f in tests/Run/safe/reject/*.c; do
 done
 echo "safe    ok   $n programs in the safe profile run as in the checked semantics and have the bound on their memory they should, $r programs outside it are rejected"
 
-# A function of more than 1 MiB of code, on both targets: its jumps are out
+# Devices (C17 5.1.2.3p6, 6.7.3p7). The programs of tests/Device write to
+# a UART at 0x10000000 and poll its status register, as the `virt` machine
+# of QEMU has one (`--device 0x10000000:8:1`). In the interpreter (`safecc
+# --run --trace`, where a read of the device is answered with 0x60, the
+# idle status of that UART) the bytes written to the UART are the output
+# of the program. The checked semantics must give the same; so must the
+# executables, plain and with the run-time checks, laid out for the memory
+# of that machine (`--top`) and run by qemu-system-riscv64 and
+# qemu-system-riscv32, if present, with scripts/bare-shim.py as the
+# execution environment: the output of the UART and the exit status.
+# Those of tests/Device/trap apply an arithmetic operator where it is
+# undefined: with the run-time checks, the output up to there and status
+# 134.
+dev=(--device 0x10000000:8:1)
+uart_out() { awk '$1 == "write" && $2 == 268435456 { printf "%c", $4 }'; }
+n=0
+for f in tests/Device/*.c tests/Device/trap/*.c; do
+  name="$(basename "$f" .c)"
+  modes=("" "--checked")
+  case "$f" in tests/Device/trap/*) modes=("--checked") ;; esac
+  for mode in "${modes[@]}"; do
+    for t in rv64 rv32; do
+      set +e
+      .lake/build/bin/safecc --run $mode "$f" --target "$t" "${dev[@]}" --reads 0x60 --trace \
+        >"$dir/dev.trace" 2>"$dir/run.err"
+      want=$?
+      set -e
+      if [ -s "$dir/run.err" ]; then
+        echo "device  FAIL $name ($t $mode): $(head -n 1 "$dir/run.err")"; exit 1
+      fi
+      uart_out <"$dir/dev.trace" >"$dir/dev.want"
+      if [ ! -s "$dir/dev.want" ]; then
+        echo "device  FAIL $name ($t $mode): the program writes nothing"; exit 1
+      fi
+      case "$f" in
+        tests/Device/trap/*)
+          if [ "$want" -ne 134 ]; then
+            echo "device  FAIL $name ($t $mode): exit $want, expected 134"; exit 1
+          fi ;;
+      esac
+      if ! .lake/build/bin/safecc $mode "$f" -o "$dir/dev.elf" --target "$t" "${dev[@]}" \
+          --top 0x82000000 2>"$dir/run.err"; then
+        echo "device  FAIL $name ($t $mode): $(head -n 1 "$dir/run.err")"; exit 1
+      fi
+      q="qemu-system-riscv${t#rv}"
+      if command -v "$q" >/dev/null 2>&1; then
+        scripts/bare-shim.py "$dir/dev.elf" "$dir/shim.bin"
+        set +e
+        timeout 60 "$q" -machine virt -m 128M -bios none -display none -monitor none \
+          -serial stdio -device loader,file="$dir/shim.bin",addr=0x80000000 \
+          -device loader,file="$dir/dev.elf" >"$dir/dev.out" 2>"$dir/run.err" </dev/null
+        status=$?
+        set -e
+        if [ "$status" -ne "$want" ]; then
+          echo "device  FAIL $name ($q $mode): exit $status, expected $want"; exit 1
+        fi
+        if ! cmp -s "$dir/dev.out" "$dir/dev.want"; then
+          echo "device  FAIL $name ($q $mode): the output of the UART differs"; exit 1
+        fi
+      fi
+    done
+  done
+  n=$((n + 1))
+done
+# a device inside the memory of the executable is rejected
+if .lake/build/bin/safecc tests/Device/hello.c -o "$dir/dev.elf" --device 0x7ff00000:0x1000000 \
+    2>"$dir/run.err" || ! grep -q "overlaps the memory" "$dir/run.err"; then
+  echo "device  FAIL a device region inside the memory of the executable is not rejected"; exit 1
+fi
+if command -v qemu-system-riscv64 >/dev/null 2>&1 && command -v qemu-system-riscv32 >/dev/null 2>&1; then
+  echo "device  ok   $n programs write to a UART as in the interpreter, on RV64 and RV32 under qemu-system"
+else
+  echo "device  ok   $n programs write to a UART in the interpreter (qemu-system-riscv64 and qemu-system-riscv32 not found: the executables did not run)"
+fi
+
+# A function of more than 1 MiB of code, on both targets: its jumps are out# A function of more than 1 MiB of code, on both targets: its jumps are out
 # of the reach of `jal` (RISC-V Unprivileged ISA, "Unconditional Jumps":
 # ±1 MiB), so pass 10 jumps with `auipc` and `jalr`. The loop's back edge
 # and its exit cross the whole body.

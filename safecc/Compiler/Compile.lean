@@ -23,7 +23,10 @@ the functions below `top`; the buffers of struct values from `top`; the
 frames and the return addresses from `FB`; the text from `TB`. The process
 has data memory from `lo` to the end of the text, and nowhere else
 (`Compiled.vacant`): a C program that does not fail never touches another
-address, and the theorem says that its code does not either.
+address, and the theorem says that its code does not either. The devices
+of the platform (`Layout.devices`) lie outside that memory: a volatile
+access of the C program that reaches one (§6.7.3p7) is an access of the
+machine to it, and these accesses are the trace (§5.1.2.3p6).
 -/
 
 namespace safecc.Compiler
@@ -42,14 +45,32 @@ structure Layout where
   /-- The bytes for the stack of automatic objects, below the page the
   stack pointer starts in. -/
   stackRoom : Nat := 2 ^ 24
+  /-- The device regions of the platform, each with its base and its
+  size (`Platform.devices`): a volatile access through a pointer made
+  from an integer reaches a register there (§6.3.2.3p5, §6.7.3p7), and
+  the accesses are the trace of the program (§5.1.2.3p6). They lie
+  outside the memory of the executable, which `compileCfg` checks. -/
+  devices : List (Nat × Nat) := []
+  /-- The accesses the devices accept (`Platform.accepts`). -/
+  accepts : Nat → Nat → Bool := fun _ _ => true
+  /-- What the devices answer reads with (`Platform.input`): the theorems
+  are about every layout, and so about every answer. -/
+  input : List Event → Nat → Nat → Int := fun _ _ _ => 0
+
+/-- The platform of a layout, with the frames `frame` of the compiled
+functions: its devices and its room for frames. -/
+def Layout.platform (ly : Layout) (frame : Ident → Nat) : Platform :=
+  { devices := ly.devices, accepts := ly.accepts, input := ly.input, frame := frame,
+    frameRoom := ly.frameRoom }
 
 /-- What `compile` gives: the executable, and what `compile_correct` says
 about it. -/
 structure Compiled where
   /-- The ELF executable. -/
   file : List UInt8
-  /-- The platform the C program runs on for the comparison: no devices,
-  the frame sizes of the compiled functions, and the room of the layout. -/
+  /-- The platform the C program runs on for the comparison: the devices
+  of the layout, the frame sizes of the compiled functions, and the room
+  of the layout. -/
   pf : Platform
   /-- The top of the objects (`Layout.top`). -/
   top : Nat
@@ -76,8 +97,10 @@ def Compiled.cfg (t : safecc.Target) (o : Compiled) : Rv.Config :=
 
 /-- Passes 4 to 10 and the executable, from a program of control-flow
 graphs. Fails if the program is not supported on the target (64-bit
-integers in registers on RV32), if a check of a pass fails, or if the
-layout has no room. -/
+integers in registers on RV32), if a check of a pass fails, if the
+layout has no room, or if a device region of the layout is not outside
+the memory of the executable: above its code, or below the page under
+its stack, and above the first page. -/
 def compileCfg (t : safecc.Target) (cp : Cfg.Program) (ly : Layout := {}) :
     Except String Compiled :=
   if Select.supported t cp = true then
@@ -93,16 +116,23 @@ def compileCfg (t : safecc.Target) (cp : Cfg.Program) (ly : Layout := {}) :
     match Frame.trProg t gp with
     | .error e => .error e
     | .ok fp =>
-      let pf : Platform := { frame := Frame.sizes t gp, frameRoom := ly.frameRoom }
+      let pf : Platform := ly.platform (Frame.sizes t gp)
       let B := Frame.bufEnd fp
       let FB := Frame.roundUp 16 (ly.top + max (Frame.bufEnd gp) B)
       let TB := Frame.roundUp 4096 (FB + 2 * ly.frameRoom)
       -- the stack pointer starts below the globals: the stack ends
       -- `stackRoom` below its page
-      match startProgram t fp (Stk.stackPlatform pf ly.top) with
+      -- (the devices do not matter for where it starts: they are checked
+      -- below to lie outside the memory)
+      match startProgram t fp (Stk.stackPlatform { pf with devices := [] } ly.top) with
       | .error e => .error s!"start-up: {repr e}"
       | .ok (_, m0, _) =>
         let lo := Placement.sp ly.top m0.slots / 4096 * 4096 - ly.stackRoom
+        -- a device inside the memory would leave start-up no room: say so
+        -- here (the check below is the one the theorem needs)
+        if ly.devices.any fun d => lo < d.1 + d.2 + 4096 && d.1 < TB then
+          .error "a device region overlaps the memory of the executable"
+        else
         -- `main` returns to the exit code, in the page below the stack
         match Emit.linkProgram t fp ly.top B TB { pf with floor := lo, halt := lo - 2048 }
             (lo - 2048) with
@@ -110,11 +140,15 @@ def compileCfg (t : safecc.Target) (cp : Cfg.Program) (ly : Layout := {}) :
         | .ok (ctx, m, mainPtr, c) =>
           if ly.top + Frame.bufEnd gp ≤ FB ∧ ly.top + B ≤ FB ∧
               FB + 2 * ly.frameRoom < 2 ^ t.xlen ∧ FB + 2 * ly.frameRoom ≤ TB then
-            match Emit.elfFile t m c ly.top FB mainPtr.addr lo with
-            | .error e => .error e
-            | .ok f =>
-              .ok { file := f, pf := { pf with floor := lo, halt := lo - 2048 }, top := ly.top, FB := FB, TB := TB,
-                    lo := lo, ctx := ctx, mem := m, main := mainPtr, code := c }
+            if ∀ d ∈ ly.devices, 4096 ≤ d.1 ∧ d.1 + d.2 ≤ 2 ^ t.xlen ∧
+                (TB + 4 * c.text.length ≤ d.1 ∨ d.1 + d.2 + 4096 ≤ lo) then
+              match Emit.elfFile t m c ly.top FB mainPtr.addr lo with
+              | .error e => .error e
+              | .ok f =>
+                .ok { file := f, pf := { pf with floor := lo, halt := lo - 2048 }, top := ly.top, FB := FB, TB := TB,
+                      lo := lo, ctx := ctx, mem := m, main := mainPtr, code := c }
+            else .error "a device region overlaps the memory of the executable, or is outside \
+              the address space"
           else .error "the layout does not fit the address space"
   else .error "the program uses 64-bit integers in registers, which is not supported on this target"
 
@@ -131,11 +165,12 @@ def compileChecked (t : safecc.Target) (prog : Program) (ly : Layout := {}) :
     Except String Compiled :=
   compileCfg t (Pipeline.toCfgChecked t prog) ly
 
-/-- The platform of a compiled program has no devices, the room of the
-layout for frames, and memory from the end of the stack. -/
+/-- The platform of a compiled program has the devices of the layout, its
+room for frames, and memory from the end of the stack. -/
 theorem compileCfg_platform {t : safecc.Target} {cp : Cfg.Program} {ly : Layout} {o : Compiled}
     (hc : compileCfg t cp ly = .ok o) :
-    o.pf.devices = [] ∧ o.pf.frameRoom = ly.frameRoom ∧ o.pf.floor = o.lo ∧ o.top = ly.top := by
+    o.pf.devices = ly.devices ∧ o.pf.accepts = ly.accepts ∧ o.pf.input = ly.input ∧
+      o.pf.frameRoom = ly.frameRoom ∧ o.pf.floor = o.lo ∧ o.top = ly.top := by
   unfold compileCfg at hc
   split at hc <;> try cases hc
   split at hc <;> try cases hc
@@ -147,12 +182,15 @@ theorem compileCfg_platform {t : safecc.Target} {cp : Cfg.Program} {ly : Layout}
   split at hc <;> try cases hc
   split at hc <;> try cases hc
   split at hc <;> try cases hc
-  exact ⟨rfl, rfl, rfl, rfl⟩
+  split at hc <;> try cases hc
+  split at hc <;> try cases hc
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- As `compileCfg_platform`, for `compile`. -/
 theorem compile_platform {t : safecc.Target} {prog : Program} {ly : Layout} {o : Compiled}
     (hc : compile t prog ly = .ok o) :
-    o.pf.devices = [] ∧ o.pf.frameRoom = ly.frameRoom ∧ o.pf.floor = o.lo ∧ o.top = ly.top :=
+    o.pf.devices = ly.devices ∧ o.pf.accepts = ly.accepts ∧ o.pf.input = ly.input ∧
+      o.pf.frameRoom = ly.frameRoom ∧ o.pf.floor = o.lo ∧ o.top = ly.top :=
   compileCfg_platform hc
 
 /-- **Passes 4 to 10 and the executable are correct** behind any front
@@ -192,17 +230,23 @@ theorem compileCfg_correct {A : LTS} {a : A.S} {t : safecc.Target} {cp : Cfg.Pro
   split at hc <;> try cases hc
   rename_i c0 m0 p0 hst
   split at hc <;> try cases hc
+  split at hc <;> try cases hc
   rename_i ctx' m' p' c hl
   split at hc <;> try cases hc
   rename_i hlay
   split at hc <;> try cases hc
+  rename_i hdev
+  split at hc <;> try cases hc
   rename_i f hf
   obtain ⟨hfb, hbuf, hfit, htb⟩ := hlay
   exact Back.toRv_elf_exit_correct (V := Compiled.vacant _) ht hsup habi hstk hagg hfr hl rfl
-    hfb hbuf hfit (fun d hd => by cases hd) htb
+    hfb hbuf hfit (fun d hd => by
+      rcases (hdev d hd).2.2 with h1 | h1
+      · exact .inl (Nat.le_trans htb (Nat.le_trans (Nat.le_add_right _ _) h1))
+      · exact .inr (Nat.le_trans (Nat.le_trans (Nat.le_add_right _ _) h1) (Nat.le_max_right _ _))) htb
     (fun a ha hb => by
       simp only [Compiled.vacant, Bool.not_eq_false', Bool.and_eq_true, decide_eq_true_eq]
-      dsimp only at ha hb ⊢
+      dsimp only [Layout.platform] at ha hb ⊢
       exact ⟨by omega, by omega⟩)
     hf (Nat.le_max_right _ _)
     (fun a ha => by

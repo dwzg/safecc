@@ -18,7 +18,10 @@ def usage : String :=
   "       safecc --parse FILE [--target rv64|rv32]   (print the derivation of each\n" ++
   "                                                   external declaration)\n" ++
   "       safecc --run FILE... [--target rv64|rv32]   (run the program in the interpreter\n" ++
-  "                                                    of the C semantics)\n" ++
+  "                                                    of the C semantics; with --trace,\n" ++
+  "                                                    print its accesses to devices;\n" ++
+  "                                                    --reads N is what a device answers\n" ++
+  "                                                    a read with, 0 if not given)\n" ++
   "       safecc --run --checked FILE... [--target rv64|rv32]   (run the program in the\n" ++
   "                                                    checked semantics)\n" ++
   "       safecc --run --safe FILE... [--target rv64|rv32]   (run the program of the safe\n" ++
@@ -38,7 +41,16 @@ def usage : String :=
   "                                                     indices of arrays are checked;\n" ++
   "                                                     with --bounded, it must also have\n" ++
   "                                                     a bound on its memory: no call\n" ++
-  "                                                     through a pointer, no recursion)"
+  "                                                     through a pointer, no recursion)\n" ++
+  "       --device BASE:SIZE[:WIDTH]   (with --run or -o, as often as needed: the platform\n" ++
+  "                                     has a device with SIZE bytes of registers at the\n" ++
+  "                                     address BASE, which a volatile access through a\n" ++
+  "                                     pointer made from an integer reaches; with WIDTH,\n" ++
+  "                                     the device accepts accesses of WIDTH bytes at\n" ++
+  "                                     multiples of WIDTH only)\n" ++
+  "       --top ADDR   (with -o: the objects of static storage duration end at ADDR, the\n" ++
+  "                     stack lies below them, and the frames and the code above; 0x80000000\n" ++
+  "                     if not given)"
 
 def printTargetInfo (t : Target) : IO Unit := do
   let dm := t.dataModel
@@ -92,6 +104,48 @@ def elabFiles (t : Target) (files : List String) (guard : Bool := false) :
     | _ => "safecc: "
   return (← Front.elabFiles t readIfExists srcs guard, label)
 
+/-- A number of the command line: decimal, or hexadecimal after `0x`. -/
+def parseNat (s : String) : Option Nat :=
+  if s.startsWith "0x" || s.startsWith "0X" then
+    let ds := (s.toList.drop 2)
+    if ds.isEmpty then none
+    else ds.foldlM (fun n c =>
+      if c.isDigit then some (16 * n + (c.toNat - '0'.toNat))
+      else if 'a' ≤ c ∧ c ≤ 'f' then some (16 * n + (c.toNat - 'a'.toNat + 10))
+      else if 'A' ≤ c ∧ c ≤ 'F' then some (16 * n + (c.toNat - 'A'.toNat + 10))
+      else none) 0
+  else s.toNat?
+
+/-- A device of the command line (`--device BASE:SIZE[:WIDTH]`): its
+region, and the width of the accesses it accepts, if it is particular. -/
+structure Device where
+  base : Nat
+  size : Nat
+  width : Option Nat := none
+
+def parseDevice (s : String) : Option Device :=
+  match s.splitOn ":" with
+  | [b, n] => do some { base := ← parseNat b, size := ← parseNat n }
+  | [b, n, w] => do
+    let w ← parseNat w
+    if w = 0 then none else some { base := ← parseNat b, size := ← parseNat n, width := some w }
+  | _ => none
+
+/-- The accesses the devices of the command line accept
+(`C.Platform.accepts`): any inside a device without a width, and those of
+its width at multiples of it inside one with a width. -/
+def acceptsOf (ds : List Device) (addr size : Nat) : Bool :=
+  ds.any fun d =>
+    d.base ≤ addr && addr + size ≤ d.base + d.size &&
+      match d.width with
+      | none => true
+      | some w => size == w && addr % w == 0
+
+/-- An access to a device as `--trace` prints it. -/
+def showEvent : C.Event → String
+  | .vread a s v => s!"read {a} {s} {v}"
+  | .vwrite a s v => s!"write {a} {s} {v}"
+
 /-- Run the program of the files in the interpreter of the C semantics
 (`--run`): the exit status is `main`'s result (C17 §5.1.2.2.3). Undefined
 behaviour, and a run that does not finish, are reported with status 125.
@@ -100,9 +154,13 @@ With `lowered`, the program is the one the compiler takes for the target
 the checked semantics (`Compiler.runChecked`, `--run --checked`): undefined
 integer arithmetic ends it with status 134. With `safe`, the program is
 elaborated for the safe profile and must be in it (`Safe.check`, `--run
---safe`). -/
+--safe`). The program runs on the platform `pf` (`--device`, `--reads`),
+and with `trace` its accesses to the devices are printed when it has
+ended (`--trace`, C17 §5.1.2.3p6): `read` or `write`, the address, the
+number of bytes and the value, in decimal. -/
 def runFiles (t : Target) (files : List String) (lowered : Bool := false)
-    (checked : Bool := false) (safe : Bool := false) : IO UInt32 := do
+    (checked : Bool := false) (safe : Bool := false) (pf : C.Platform := {})
+    (trace : Bool := false) : IO UInt32 := do
   let (prog, label) ← elabFiles t files safe
   match if lowered || checked then prog >>= (Front.forTarget t · checked) else prog with
   | .ok prog =>
@@ -110,9 +168,12 @@ def runFiles (t : Target) (files : List String) (lowered : Bool := false)
       if let .error e := Safe.check t prog then
         IO.eprintln s!"{label}not in the safe profile: {e}"
         return 1
-    match if checked then Compiler.runChecked t prog (steps := 4000000000)
-        else C.runProgram t prog (fuel := 100000000) with
-    | .ok v => return v.toNat.toUInt32
+    match if checked then Compiler.runCheckedTrace t prog (steps := 4000000000) pf
+        else C.runTrace t prog pf (fuel := 100000000) with
+    | .ok (v, evs) =>
+      if trace then
+        for e in C.Interp.deviceEvents pf evs do IO.println (showEvent e)
+      return v.toNat.toUInt32
     | .error (.ub u) =>
       let name := ((reprStr u).splitOn ".").getLastD ""
       IO.eprintln s!"{label}undefined behaviour: {name} (C17 {u.clause})"; return 125
@@ -151,9 +212,10 @@ is about. With `safe`, the program is elaborated for the safe profile and
 must also be in it (`Safe.check`), which `Safe.compileSafe_correct` is
 about. With `bounded`, it must also have a bound on its memory that the
 layout has room for (`Safe.bounded`), which `Safe.compileBounded_correct`
-is about. -/
+is about. The executable is laid out as `ly` says, for a platform with the
+devices of `ly` (`--top`, `--device`). -/
 def compileFiles (t : Target) (files : List String) (out : String) (checked : Bool := false)
-    (safe : Bool := false) (bounded : Bool := false) : IO UInt32 := do
+    (safe : Bool := false) (bounded : Bool := false) (ly : Compiler.Layout := {}) : IO UInt32 := do
   let (prog, label) ← elabFiles t files safe
   match prog >>= (Front.forTarget t · checked) with
   | .ok prog =>
@@ -161,7 +223,7 @@ def compileFiles (t : Target) (files : List String) (out : String) (checked : Bo
       if let .error e := Safe.check t prog then
         IO.eprintln s!"{label}not in the safe profile: {e}"
         return 1
-    match if checked then Compiler.compileChecked t prog else Compiler.compile t prog with
+    match if checked then Compiler.compileChecked t prog ly else Compiler.compile t prog ly with
     | .ok o =>
       if bounded then
         if let .error e := Safe.memBound t prog o.pf o.top then
@@ -182,11 +244,25 @@ structure Opts where
   checked : Bool := false
   safe : Bool := false
   bounded : Bool := false
+  devices : List Device := []
+  top : Option Nat := none
+  reads : Int := 0
+  trace : Bool := false
+
+/-- The platform of the options, for a run. -/
+def Opts.platform (o : Opts) : C.Platform :=
+  { devices := o.devices.map fun d => (d.base, d.size), accepts := acceptsOf o.devices,
+    input := fun _ _ _ => o.reads }
+
+/-- The layout of the options, for a compilation. -/
+def Opts.layout (o : Opts) : Compiler.Layout :=
+  { top := o.top.getD ({} : Compiler.Layout).top,
+    devices := o.devices.map fun d => (d.base, d.size), accepts := acceptsOf o.devices }
 
 /-- Read the arguments of a run or a compilation: files, `-o OUT`,
-`--target NAME`, `--checked`, `--safe` and `--bounded` in any order.
-`--safe` asks for the run-time checks too, and `--bounded` for the safe
-profile too. -/
+`--target NAME`, `--checked`, `--safe`, `--bounded`, `--device D`,
+`--top ADDR`, `--reads N` and `--trace` in any order. `--safe` asks for
+the run-time checks too, and `--bounded` for the safe profile too. -/
 def parseOpts : List String → Opts → Option Opts
   | [], o => some o
   | "-o" :: out :: rest, o =>
@@ -196,6 +272,19 @@ def parseOpts : List String → Opts → Option Opts
   | "--safe" :: rest, o => parseOpts rest { o with checked := true, safe := true }
   | "--bounded" :: rest, o =>
     parseOpts rest { o with checked := true, safe := true, bounded := true }
+  | "--device" :: d :: rest, o =>
+    match parseDevice d with
+    | some d => parseOpts rest { o with devices := o.devices ++ [d] }
+    | none => none
+  | "--top" :: a :: rest, o =>
+    match parseNat a with
+    | some a => if o.top.isSome then none else parseOpts rest { o with top := some a }
+    | none => none
+  | "--reads" :: v :: rest, o =>
+    match parseNat v with
+    | some v => parseOpts rest { o with reads := v }
+    | none => none
+  | "--trace" :: rest, o => parseOpts rest { o with trace := true }
   | a :: rest, o =>
     if a.startsWith "-" then none else parseOpts rest { o with files := o.files ++ [a] }
 
@@ -230,25 +319,31 @@ def main (args : List String) : IO UInt32 := do
   | ["--parse", file, "--target", n] => withTarget n (parseFile · file)
   | "--run" :: rest =>
     match parseOpts rest {} with
-    | some { files := f :: fs, out := none, target := n, checked := c, safe := sf,
-             bounded := false } =>
-      withTarget n (runFiles · (f :: fs) false c sf)
+    | some o =>
+      match o with
+      | { files := f :: fs, out := none, target := n, checked := c, safe := sf, bounded := false,
+          top := none, trace := tr, .. } =>
+        withTarget n (runFiles · (f :: fs) false c sf o.platform tr)
+      | _ => IO.eprintln usage; return 2
     | _ => IO.eprintln usage; return 2
   | "--profile" :: rest =>
     match parseOpts rest {} with
     | some { files := f :: fs, out := none, target := n, checked := false, safe := false,
-             bounded := false } =>
+             bounded := false, devices := [], top := none, reads := 0, trace := false } =>
       withTarget n (profileFiles · (f :: fs))
     | _ => IO.eprintln usage; return 2
   | "--run-lowered" :: rest =>
     match parseOpts rest {} with
     | some { files := f :: fs, out := none, target := n, checked := false, safe := false,
-             bounded := false } =>
+             bounded := false, devices := [], top := none, reads := 0, trace := false } =>
       withTarget n (runFiles · (f :: fs) true)
     | _ => IO.eprintln usage; return 2
   | rest =>
     match parseOpts rest {} with
-    | some { files := f :: fs, out := some out, target := n, checked := c, safe := sf,
-             bounded := b } =>
-      withTarget n (compileFiles · (f :: fs) out c sf b)
+    | some o =>
+      match o with
+      | { files := f :: fs, out := some out, target := n, checked := c, safe := sf, bounded := b,
+          reads := 0, trace := false, .. } =>
+        withTarget n (compileFiles · (f :: fs) out c sf b o.layout)
+      | _ => IO.eprintln usage; return 2
     | _ => IO.eprintln usage; return 2

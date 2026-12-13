@@ -48,6 +48,15 @@ repository has:
   semantics, which reports undefined behaviour. On RV32 the compiler
   takes the program after 64-bit integers have become pairs of words
   (`safecc.Front.Wide`; tested, not proved);
+- devices: the executable is laid out for a platform with memory-mapped
+  devices (`--device BASE:SIZE[:WIDTH]`, `--top ADDR`;
+  `Compiler.Layout`), which a program reaches by volatile accesses
+  through pointers made from integers, and the theorem of the compiler
+  says that the accesses of the machine to the devices are those of the
+  C program, in order and with their values. `safecc --run --trace`
+  prints them. The programs of `tests/Device` write to the UART of
+  QEMU's `virt` machine: their executables run there without an
+  operating system, on RV64 and RV32;
 - run-time checks for integer arithmetic (`safecc --checked FILE... -o
   OUT`, `safecc.Compiler.compileChecked`): where an arithmetic operator
   is applied to operands on which the standard leaves it undefined

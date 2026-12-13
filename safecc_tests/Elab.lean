@@ -624,6 +624,60 @@ def compiles (src : String) (t : Target) : Bool :=
   | .ok prog => (Compiler.compile Target.rv32 prog).toOption.isNone
   | .error _ => false)
 
+/-! ## Devices
+
+A volatile access through a pointer made from an integer (§6.3.2.3p5,
+§6.7.3p7) reaches a register of a device of the platform, and is an event
+of the trace (§5.1.2.3p6); where the platform has no device, or the device
+does not accept the access, it is undefined (§6.5.3.2p4). The compiler
+lays the executable out for a platform with devices (`Compiler.Layout`),
+which lie outside its memory. -/
+
+def uartSrc : String :=
+  "#define THR (*(volatile unsigned char *)0x10000000)\n#define LSR (*(volatile unsigned char *)0x10000005)\nint main(void) { while (!(LSR & 0x20)) { } THR = 72; THR = 105; return 7; }"
+
+/-- The exit status and the device events of a run on the platform `pf`. -/
+def trace (src : String) (pf : Platform) (t : Target := Target.rv64) : Option (Int × List Event) :=
+  match core src t with
+  | .ok p => (runTrace t p pf).toOption.map fun r => (r.1, Interp.deviceEvents pf r.2)
+  | .error _ => none
+
+def uartPf : Platform := { devices := [(0x10000000, 8)], input := fun _ _ _ => 0x60 }
+
+#guard trace uartSrc uartPf =
+  some (7, [.vread 0x10000005 1 0x60, .vwrite 0x10000000 1 72, .vwrite 0x10000000 1 105])
+#guard trace uartSrc uartPf Target.rv32 =
+  some (7, [.vread 0x10000005 1 0x60, .vwrite 0x10000000 1 72, .vwrite 0x10000000 1 105])
+-- no device, a device that is too short, and one that accepts other accesses
+#guard trace uartSrc {} = none
+#guard trace uartSrc { uartPf with devices := [(0x10000000, 5)] } = none
+#guard trace uartSrc { uartPf with accepts := fun _ s => s == 4 } = none
+-- the registers as members of a structure
+#guard trace "struct u { unsigned char thr, pad[4], lsr; };\n#define U ((volatile struct u *)0x10000000)\nint main(void) { U->thr = (unsigned char)(U->lsr + 1); return 0; }" uartPf =
+  some (0, [.vread 0x10000005 1 0x60, .vwrite 0x10000000 1 0x61])
+
+/-- What the compiler says of a program for the layout `ly`: nothing, or
+its error. -/
+def compileWith (src : String) (ly : Compiler.Layout) (t : Target := Target.rv64) : String :=
+  match core src t >>= forTarget t with
+  | .ok p =>
+    match Compiler.compile t p ly with
+    | .ok _ => ""
+    | .error e => e
+  | .error e => e
+
+#guard compileWith uartSrc { devices := [(0x10000000, 8)] } = ""
+#guard compileWith uartSrc { devices := [(0x10000000, 8)], top := 0x82000000 } Target.rv32 = ""
+-- a device above the code
+#guard compileWith uartSrc { devices := [(0x10000000, 8), (0xc0000000, 0x1000)] } = ""
+-- inside the memory of the executable, in the first page, outside the address space
+#guard compileWith uartSrc { devices := [(0x7ff00000, 0x1000000)] } =
+  "a device region overlaps the memory of the executable"
+#guard compileWith uartSrc { devices := [(0x80000000, 16)] } =
+  "a device region overlaps the memory of the executable"
+#guard compileWith uartSrc { devices := [(16, 16)] } != ""
+#guard compileWith uartSrc { devices := [(0xfffffff0, 0x20)] } Target.rv32 != ""
+
 /-! ## `__counted_by`
 
 A parameter of pointer type that is declared with `__counted_by(n)` points

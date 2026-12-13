@@ -31,8 +31,11 @@ jobs:
             lean-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lakefile.toml', 'lake-manifest.json') }}-
             lean-${{ hashFiles('lean-toolchain') }}-
 
-      - name: Install QEMU user-mode emulation
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-user
+      # qemu-user runs the executables as Linux processes; qemu-system-misc
+      # has the `virt` machine, for the programs that write to a device
+      # (tests/Device).
+      - name: Install QEMU
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-user qemu-system-misc
 
       - name: Build, test, lint
         env:

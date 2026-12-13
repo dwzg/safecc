@@ -926,6 +926,58 @@ output has been built with our toolchain; see `06-sail-bridge.md`.
       platform puts the segments where the file says) and the system
       call `exit` in the kernel.
 
+## Devices: the platform of an executable
+
+The passes and the machine have devices (above); until 2026-12-13 the
+compiler as one function (`Compiler.compile`) did not, and its theorem
+was stated for a platform without them. Now the layout says which
+devices the platform has (`Compiler.Layout`):
+
+- **`devices`, `accepts`, `input`**: the device regions, the accesses
+  they accept and what they answer reads with, as `Platform` has them.
+  `compileCfg` checks that each region lies outside the memory of the
+  executable: above its code, or below the page under its stack (the
+  page with the exit code), and above the first page and inside the
+  address space. That is the hypothesis of `toRv_elf_exit_correct`, so
+  `compile_correct`, `compileChecked_correct` and the theorems of the
+  safe profile hold as they were stated, for the platform `o.pf`, which
+  now has the devices of the layout (`compile_platform`). They are about
+  every layout, and so about every `input`: whatever the devices answer.
+- **`top`** was there before: the address where the objects of static
+  storage duration end. The stack lies below them, the frames and the
+  code above. A machine has memory somewhere; `top` puts the executable
+  there.
+- **The driver**: `--device BASE:SIZE[:WIDTH]` (as often as needed) and
+  `--top ADDR` for a compilation. `safecc --run` takes `--device` too,
+  `--reads N` for what a read of a device is answered with, and
+  `--trace` to print the accesses to devices when the program has
+  ended. Without `--device` everything is as before.
+- **What the theorem says for such a program**: the machine
+  (`Rv.eflts`) does not fail, and its trace, the accesses to the device
+  regions, is the trace of the C program; it executes the environment
+  call that ends the program exactly when the C program terminates.
+  What is left to the platform is what was left to Linux before: to
+  load the image (`EmitProof.Loads`), and to end the program at that
+  environment call. And that the hardware is the machine of the model:
+  memory where the image is, devices where the layout says, and
+  nothing else that the program reaches.
+- **Tested on a machine without an operating system**
+  (`tests/Device`, `scripts/difftest-run.sh`): the programs poll and
+  write the UART of QEMU's `virt` machine. Their executables, for RV64
+  and RV32, plain and with the run-time checks, run under
+  `qemu-system-riscv64` and `qemu-system-riscv32` with the image loaded
+  into the machine's memory (`--top 0x82000000`), and must write to the
+  UART what the interpreter's trace says, and end with its status. The
+  execution environment is `scripts/bare-shim.py`: twenty instructions
+  that set the trap vector, jump to the entry point and, at the
+  environment call, end the machine with the status. They are not
+  compiled by safecc and no theorem is about them.
+- **Still open**: a start-up for hardware that needs more than a loaded
+  image (copying initialised data from ROM, a stack pointer the
+  hardware does not set: the start-up code sets its own registers, but
+  the image has to be in writable memory), interrupts, and devices in
+  the safe profile (`07-safe-profile.md`, the next stage).
+
 ## Ending the program from inside a call (`exit`)
 
 The safe profile (phase 4 of `02-decisions.md`) turns undefined behaviour

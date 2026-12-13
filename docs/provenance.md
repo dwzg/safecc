@@ -123,6 +123,27 @@ Entry format:
   gcc/clang corpus; the trace clause of the equivalence theorem.
 - **Added:** 2026-12-10.
 
+## Devices in the layout of an executable (`safecc/Compiler/Compile.lean`, `scripts/bare-shim.py`, `tests/Device`)
+- **Sources:**
+  - C17 §5.1.2.3p6 (observable behaviour), §6.3.2.3p5 (integers
+    converted to pointers), §6.7.3p7 (volatile).
+  - The RISC-V Instruction Set Manual: volume I for the encodings of the
+    instructions of the shim (RV32I), volume II for the trap vector
+    (`mtvec`), the cause of a trap (`mcause`, 11 for an environment call
+    from machine mode) and "Physical Memory Attributes".
+  - The System V ABI for the entry point in the ELF header.
+- **Notes:** the layout with devices and its check are this project's
+  own; the theorem is the one of the passes, which had devices before.
+  The test runs the executables on QEMU's `virt` machine. What is used
+  of that machine is what QEMU's documentation and its device tree say
+  of it: memory from 0x80000000, a 16550 UART at 0x10000000 whose line
+  status register (offset 5) has the bit 0x20 set when it takes a byte,
+  and a test device at 0x100000 that ends the emulation with a status
+  (0x5555, or the status times 0x10000 plus 0x3333). QEMU's sources
+  were not read; the values were confirmed by running the tests. The
+  shim (`scripts/bare-shim.py`) was written for this project.
+- **Added:** 2026-12-13.
+
 ## Behaviours and forward simulation (`safecc/Compiler/Behaviour.lean`, `safecc/Compiler/Source.lean`)
 - **Sources:**
   - X. Leroy, "Formal Verification of a Realistic Compiler" (CACM 2009):

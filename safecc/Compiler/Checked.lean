@@ -79,6 +79,18 @@ def runChecked (t : safecc.Target) (prog : safecc.C.Program) (steps : Nat := 100
     | none => .error .outOfFuel
   | .error f => .error f.toStop
 
+/-- As `runChecked`, with the observable events of the run (§5.1.2.3p6),
+oldest first. -/
+def runCheckedTrace (t : safecc.Target) (prog : safecc.C.Program) (steps : Nat := 10000000)
+    (pf : Platform := {}) : Except Stop (Int × List safecc.C.Event) := do
+  let (ctx, m, mainPtr) ← startProgram t prog pf
+  match (cChecked ctx).run steps (.call mainType (.ptr mainPtr) [] [], m) with
+  | .ok s =>
+    match (cChecked ctx).final s with
+    | some x => .ok (x, (cChecked ctx).events s)
+    | none => .error .outOfFuel
+  | .error f => .error f.toStop
+
 namespace Flat
 
 /-- Whether the instruction applies an arithmetic operator to operands on
