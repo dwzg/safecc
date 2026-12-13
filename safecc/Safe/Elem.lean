@@ -534,21 +534,6 @@ theorem guard_bound {env : Env} {g : Expr} {ub : Int} (hb : guardBound ctx.dm g 
     · cases hb
   · cases hb
 
-/-- An index that is a constant has the value of the constant. -/
-theorem constIndex_val {env : Env} {g : Expr} {c : Nat} (hc : constIndex g = some c)
-    {fuel : Nat} {m m' : Mem} {v : Value} (h : evalRv ctx env fuel g m = .ok (v, m')) :
-    ∃ k, v = .int k (c : Int) := by
-  unfold constIndex at hc
-  split at hc
-  · rename_i k c'
-    split at hc
-    · rename_i h0
-      cases hc
-      cases evalRv_const_inv h
-      exact ⟨k, by rw [Int.toNat_of_nonneg h0]⟩
-    · cases hc
-  · cases hc
-
 end
 
 /-! ## Objects that hold pointers -/
@@ -878,12 +863,12 @@ def Bound.le (Θ : Typing) : Bound → Int → Prop
 /-- A bound by a count holds in a scope (`Scope.boundOk`) where the name
 is a count of that type. -/
 theorem boundOk_cnt {Γ : Scope} {c : Ident} {k : IntKind} (h : Γ.boundOk (.cnt c k) = true) :
-    ∃ w, Γ.find c = some w ∧ w.frozen = true ∧ w.kind = k := by
+    ∃ w, Γ.find c = some w ∧ w.frozen = true ∧ w.val = none ∧ w.kind = k := by
   simp only [Scope.boundOk] at h
   split at h
   · rename_i w hw
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-    exact ⟨w, hw, h.1, h.2⟩
+    simp only [Bool.and_eq_true, decide_eq_true_eq, Option.isNone_iff_eq_none] at h
+    exact ⟨w, hw, h.1.1, h.1.2, h.2⟩
   · cases h
 
 section
@@ -1145,14 +1130,15 @@ section
 
 variable {ctx : Ctx Stmt} {Θ : Typing} {n : Nat}
 
-/-- A count of the running function: reading the parameter gives the
-value the call gave it (`Typing.cnt`), a value of its type. -/
-theorem count_load (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m : Mem} {Γ : Scope} {env : Env}
+/-- A count of the running function: reading it gives the value the
+scope has for it (the counter of a loop the check follows, `Var.val`), or
+else the value the call gave it (`Typing.cnt`), a value of its type. -/
+theorem frozen_load (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m : Mem} {Γ : Scope} {env : Env}
     {c : Ident} {w : Var} (hv : Vars ctx.dm ctx.tenv Θ n m Γ (env ++ ctx.globals))
     (hf : Γ.find c = some w) (hfz : w.frozen = true) :
     ∃ pc, lookupVar ctx env c m = .ok (pc, m) ∧
-      loadVal ctx (.int w.kind) pc m = .ok (.int w.kind (Θ.cnt c), m) ∧
-      ctx.dm.inRange w.kind (Θ.cnt c) := by
+      loadVal ctx (.int w.kind) pc m = .ok (.int w.kind (w.val.getD (Θ.cnt c)), m) ∧
+      ctx.dm.inRange w.kind (w.val.getD (Θ.cnt c)) := by
   obtain ⟨id, p, h1, h2, -⟩ := hv.find hf
   have hagg := Var.frozen_agg hfz
   have hnp : ∀ q U, w.agg ≠ some (.pointer q U) := by
@@ -1169,6 +1155,226 @@ theorem count_load (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m : Mem} {Γ : Scope} {e
   rw [hty] at hh
   exact ⟨p, lookupVar_ok h1 m, loadVal_dec hh.toHoldsR ha hd,
     decodeInt_inRange (width_pos (hpos w.kind)) hd⟩
+
+/-- A count of the running function that is a parameter: reading it gives
+the value the call gave it (`Typing.cnt`), a value of its type. -/
+theorem count_load (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m : Mem} {Γ : Scope} {env : Env}
+    {c : Ident} {w : Var} (hv : Vars ctx.dm ctx.tenv Θ n m Γ (env ++ ctx.globals))
+    (hf : Γ.find c = some w) (hfz : w.frozen = true) (hvn : w.val = none) :
+    ∃ pc, lookupVar ctx env c m = .ok (pc, m) ∧
+      loadVal ctx (.int w.kind) pc m = .ok (.int w.kind (Θ.cnt c), m) ∧
+      ctx.dm.inRange w.kind (Θ.cnt c) := by
+  have := frozen_load hpos hv hf hfz
+  rwa [hvn] at this
+
+/-- A comparison that gave a value: the operands were integers, the left
+one of the kind of the comparison (§6.5.8p6, §6.5.9p3). -/
+theorem evalRv_cmp_inv {env : Env} {fuel : Nat} {op : DataModel.CmpOp} {k : IntKind}
+    {e1 e2 : Expr} {m m' : Mem} {v : Value}
+    (h : evalRv ctx env fuel (.cmp op k e1 e2) m = .ok (v, m')) :
+    ∃ f a m1 kb b, fuel = f + 1 ∧ evalRv ctx env f e1 m = .ok (.int k a, m1) ∧
+      evalRv ctx env f e2 m1 = .ok (.int kb b, m') ∧ v = .int .int (DataModel.cmp op a b) := by
+  cases fuel with
+  | zero => cases h
+  | succ f =>
+    have h0 : (evalRv ctx env f e1 >>= fun v1 => act (asIntOf k v1) >>= fun a =>
+        evalRv ctx env f e2 >>= fun v2 => act (cmpVal op k a v2)) m = .ok (v, m') := h
+    clear h
+    obtain ⟨v1, m1, h1, hA⟩ := M_bind_ok h0
+    obtain ⟨a, m1', ha, hB⟩ := M_bind_ok hA
+    obtain ⟨rfl, rfl⟩ := asIntOf_inv (act_ok ha)
+    obtain ⟨v2, m2, h2, hC⟩ := M_bind_ok hB
+    have hD := act_ok hC
+    unfold cmpVal at hD
+    obtain ⟨b, m3, hb, hE⟩ := Act_bind_ok hD
+    obtain ⟨rfl, rfl⟩ := asIntOf_inv hb
+    cases hE
+    exact ⟨f, a, _, _, b, rfl, h1, h2, rfl⟩
+
+/-- An expression whose value the check knows (`Scope.eval`) has that
+value where the interpreter gives it one, and its evaluation leaves the
+memory as it is: a constant (§6.4.4.1), a count of the value the scope
+has for it (`frozen_load`), and conversions (§6.3.1.3), arithmetic
+operators (§6.5.5 to §6.5.7) and comparisons (§6.5.8, §6.5.9) of such
+values. -/
+theorem eval_val (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m : Mem} {Γ : Scope} {env : Env}
+    (hv : Vars ctx.dm ctx.tenv Θ n m Γ (env ++ ctx.globals)) (e : Expr) :
+    ∀ {k : IntKind} {K : Int} {fuel : Nat} {m' : Mem} {v : Value},
+      Scope.eval ctx.dm Γ e = some (k, K) → evalRv ctx env fuel e m = .ok (v, m') →
+      v = .int k K ∧ m' = m := by
+  fun_induction Scope.eval ctx.dm Γ e with
+  | case1 k c =>
+    intro k' K fuel m' v he h
+    cases he
+    exact ⟨evalRv_const_inv h, evalRv_const_mem h⟩
+  | case2 k x w hf hc =>
+    intro k' K fuel m' v he h
+    obtain ⟨hfz, rfl⟩ := hc
+    cases hw : w.val with
+    | none => rw [hw] at he; cases he
+    | some K0 =>
+      rw [hw] at he
+      cases he
+      obtain ⟨pc, K1, hl, hld, rfl, rfl⟩ := evalRv_loadVar_inv h
+      obtain ⟨pc', hl', hld', -⟩ := frozen_load hpos hv hf hfz
+      rw [hl] at hl'
+      cases hl'
+      rw [hld, hw] at hld'
+      cases hld'
+      exact ⟨rfl, rfl⟩
+  | case3 => intro _ _ _ _ _ he; cases he
+  | case4 => intro _ _ _ _ _ he; cases he
+  | case5 src k e ih =>
+    intro k' K fuel m' v he h
+    cases he' : Scope.eval ctx.dm Γ e with
+    | none => rw [he'] at he; cases he
+    | some r =>
+      rw [he'] at he
+      cases he
+      obtain ⟨f, v1, m1, rfl, h1, h2⟩ := evalRv_cast_inv h
+      obtain ⟨rfl, rfl⟩ := ih he' h1
+      rw [castVal_int] at h2
+      cases h2
+      exact ⟨rfl, rfl⟩
+  | case6 op k e1 e2 a b hb ha r hr ih1 ih2 =>
+    intro k' K fuel m' v he h
+    cases he
+    obtain ⟨f, a', m1, kb, b', r', rfl, h1, h2, hr', rfl⟩ := evalRv_binop_inv h
+    obtain ⟨e1v, rfl⟩ := ih1 ha h1
+    obtain ⟨e2v, rfl⟩ := ih2 hb h2
+    cases e1v
+    cases e2v
+    rw [hr] at hr'
+    cases hr'
+    exact ⟨rfl, rfl⟩
+  | case7 => intro _ _ _ _ _ he; cases he
+  | case8 => intro _ _ _ _ _ he; cases he
+  | case9 op k e1 e2 a b hb ha ih1 ih2 =>
+    intro k' K fuel m' v he h
+    cases he
+    obtain ⟨f, a', m1, kb, b', rfl, h1, h2, rfl⟩ := evalRv_cmp_inv h
+    obtain ⟨e1v, rfl⟩ := ih1 ha h1
+    obtain ⟨e2v, rfl⟩ := ih2 hb h2
+    cases e1v
+    cases e2v
+    exact ⟨rfl, rfl⟩
+  | case10 => intro _ _ _ _ _ he; cases he
+  | case11 => intro _ _ _ _ _ he; cases he
+
+/-- An index whose value the check knows (`Scope.index`) has that value. -/
+theorem index_val (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m : Mem} {Γ : Scope} {env : Env}
+    (hv : Vars ctx.dm ctx.tenv Θ n m Γ (env ++ ctx.globals)) {g : Expr} {c : Nat}
+    (hc : Γ.index ctx.dm g = some c) {fuel : Nat} {m' : Mem} {v : Value}
+    (h : evalRv ctx env fuel g m = .ok (v, m')) : ∃ k, v = .int k (c : Int) := by
+  unfold Scope.index at hc
+  split at hc
+  · rename_i k c' he
+    split at hc
+    · rename_i h0
+      cases hc
+      obtain ⟨rfl, -⟩ := eval_val hpos hv g he h
+      exact ⟨k, by rw [Int.toNat_of_nonneg h0]⟩
+    · cases hc
+  · cases hc
+
+/-- What a simple assignment of a value the check knows to an integer
+object leaves in the object: the value, converted to its type
+(§6.5.16.1p2, §6.3.1.3). -/
+theorem assign_fixed (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m : Mem} {Γ : Scope} {env : Env}
+    (hv : Vars ctx.dm ctx.tenv Θ n m Γ (env ++ ctx.globals)) {x : Ident} {k k0 : IntKind}
+    {b : Bool} {id : AllocId} {p : Pointer} {e0 : Expr} {K0 : Int}
+    (hl : (env ++ ctx.globals).lookup x = some p) (hh : Holds ctx.dm m k b id p)
+    (he : Scope.eval ctx.dm Γ e0 = some (k0, K0)) {fuel : Nat} {m' : Mem} {v : Value}
+    (h : evalRv ctx env fuel (.assign (.int k) (.var x) e0) m = .ok (v, m')) :
+    Fixed ctx.dm m' k (ctx.dm.convert k K0) id := by
+  cases fuel with
+  | zero => cases h
+  | succ f =>
+    have h0 : (evalLv ctx env f (.var x) >>= fun p => evalRv ctx env f e0 >>= fun v =>
+        act (assignVal ctx (.int k) p v)) m = .ok (v, m') := h
+    obtain ⟨p1, m1, h1, hA⟩ := M_bind_ok h0
+    cases f with
+    | zero => cases h1
+    | succ f' =>
+      have h1' := act_ok (x := lookupVar ctx env x) h1
+      rw [lookupVar_ok hl] at h1'
+      cases h1'
+      obtain ⟨v0, m2, h2, hB⟩ := M_bind_ok hA
+      obtain ⟨rfl, rfl⟩ := eval_val hpos hv e0 he h2
+      have hC := act_ok hB
+      obtain ⟨m3, hs, -, -, hfx⟩ := storeVal_int_fixed (k' := k0)
+        (width_pos (hpos k)) K0 hh
+      unfold assignVal at hC
+      obtain ⟨u, m4, h4, h5⟩ := Act_bind_ok hC
+      rw [hs] at h4
+      cases h4
+      obtain ⟨-, rfl⟩ := loadVal_int_inv h5
+      exact hfx
+
+/-- What the third expression of a loop the check follows leaves in its
+counter (`stepVal`): `x op= d` reads the counter, applies the operator
+in the type of the computation and stores the result, converted to the
+type of the counter (§6.5.16.2p3, §6.3.1.3). -/
+theorem step_fixed (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m : Mem} {env : Env} {x : Ident}
+    {k : IntKind} {b : Bool} {id : AllocId} {p : Pointer} {K K' : Int} {st : Expr}
+    (hl : (env ++ ctx.globals).lookup x = some p) (hh : Holds ctx.dm m k b id p)
+    (hK : Fixed ctx.dm m k K id) (hs : stepVal ctx.dm x k K st = some K') {fuel : Nat} {m' : Mem}
+    {v : Value} (h : evalRv ctx env fuel st m = .ok (v, m')) : Fixed ctx.dm m' k K' id := by
+  unfold stepVal at hs
+  split at hs
+  · rename_i lk op ck post y c' d
+    split at hs
+    · rename_i hc
+      obtain ⟨rfl, rfl⟩ := hc
+      split at hs
+      · rename_i r hr
+        cases hs
+        cases fuel with
+        | zero => cases h
+        | succ f =>
+          have h0 : (evalLv ctx env f (.var y) >>= fun p => act (loadInt ctx lk p) >>= fun old =>
+              evalRv ctx env f (.intConst c' d) >>= fun v =>
+              act (assignOpVal ctx lk op ck post p old v)) m = .ok (v, m') := h
+          obtain ⟨p1, m1, h1, hA⟩ := M_bind_ok h0
+          cases f with
+          | zero => cases h1
+          | succ f' =>
+            have h1' := act_ok (x := lookupVar ctx env y) h1
+            rw [lookupVar_ok hl] at h1'
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Except.ok.inj h1')
+            obtain ⟨old, m2, h2, hB⟩ := M_bind_ok hA
+            have h2' := act_ok h2
+            obtain ⟨a, ha, hd⟩ := hK
+            have hld := loadVal_dec hh.toR ha hd
+            unfold loadInt at h2'
+            rw [Act_bind_apply, hld] at h2'
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Except.ok.inj h2')
+            obtain ⟨v3, m3, h3, hC⟩ := M_bind_ok hB
+            obtain ⟨rfl, rfl⟩ := And.intro (evalRv_const_inv h3) (evalRv_const_mem h3).symm
+            have hD := act_ok hC
+            unfold assignOpVal at hD
+            obtain ⟨r1, m4, h4, hE⟩ := Act_bind_ok hD
+            have hr1 : r1 = d ∧ m4 = m := by
+              split at h4
+              · obtain ⟨⟨_, e⟩, rfl⟩ := asInt_inv h4
+                cases e; exact ⟨rfl, rfl⟩
+              · obtain ⟨e, rfl⟩ := asIntOf_inv h4
+                cases e; exact ⟨rfl, rfl⟩
+            obtain ⟨rfl, rfl⟩ := hr1
+            obtain ⟨res, m5, h5, hF⟩ := Act_bind_ok hE
+            obtain ⟨hres, rfl⟩ := liftUB_inv h5
+            rw [hr] at hres
+            cases hres
+            obtain ⟨m6, hs6, -, -, hfx⟩ := storeVal_int_fixed (k' := lk)
+              (width_pos (hpos lk)) (ctx.dm.convert lk r) hh
+            obtain ⟨u, m7, h7, h8⟩ := Act_bind_ok hF
+            rw [hs6] at h7
+            cases h7
+            cases h8
+            rwa [convert_idem _ _ _ (width_pos (hpos lk))] at hfx
+      · cases hs
+    · cases hs
+  · cases hs
 
 /-- The bound of a checked value (`gbound`) holds of the value the
 expression has, which is not negative, in a scope where the bound means
@@ -1187,8 +1393,8 @@ theorem gbound_le (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m m' : Mem} {env : Env}
     · rename_i c kc hcg
       obtain ⟨k, x, rfl, h0, hx⟩ := cguard_inv hpos hcg h
       refine .inr ⟨k, x, rfl, h0, fun {Γ} hv hok => ?_⟩
-      obtain ⟨w, hw, hfz, rfl⟩ := boundOk_cnt hok
-      obtain ⟨pc, hl, hld, hin⟩ := count_load hpos hv hw hfz
+      obtain ⟨w, hw, hfz, hvn, rfl⟩ := boundOk_cnt hok
+      obtain ⟨pc, hl, hld, hin⟩ := count_load hpos hv hw hfz hvn
       have := hx pc _ hl hld hin
       simpa [Bound.le] using this
     · exact .inl rfl
@@ -1230,8 +1436,8 @@ theorem cbound_le (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m m' : Mem} {Γ : Scope} 
       simp only [↓reduceIte]
       obtain ⟨pc, K, hl, hld, e, rfl⟩ := evalRv_loadVar_inv h
       cases e
-      obtain ⟨w, hw, hfz, rfl⟩ := boundOk_cnt hok
-      obtain ⟨pc', hl', hld', hin⟩ := count_load hpos hv hw hfz
+      obtain ⟨w, hw, hfz, hvn, rfl⟩ := boundOk_cnt hok
+      obtain ⟨pc', hl', hld', hin⟩ := count_load hpos hv hw hfz hvn
       cases hl.symm.trans hl'
       cases hld.symm.trans hld'
       show ctx.dm.convert w.kind (Θ.cnt c) ≤ Θ.cnt c

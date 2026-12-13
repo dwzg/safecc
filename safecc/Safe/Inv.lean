@@ -334,11 +334,13 @@ def Elems (Θ : Typing) (n : Nat) (m : Mem) (U : CType) (ro : Bool) (K : Int) (i
     ∀ i : Nat, (i : Int) < K → Pointee dm tenv Θ n m U ro ⟨qv.prov, qv.addr + i * s⟩
 
 /-- What `__counted_by` adds to the object of an entry: a count holds the
-value the typing has for its name (`Typing.cnt`), and a pointer that is
+value the typing has for its name (`Typing.cnt`), or the value the scope
+has for it, for the counter of a loop the check follows (`Var.val`,
+`unroll`); and a pointer that is
 counted by a name points to as many elements as the typing has for that
 name (`Elems`). -/
 def Extra (Θ : Typing) (n : Nat) (m : Mem) (v : Var) (id : AllocId) : Prop :=
-  (v.frozen = true → Fixed dm m v.kind (Θ.cnt v.name) id) ∧
+  (v.frozen = true → Fixed dm m v.kind (v.val.getD (Θ.cnt v.name)) id) ∧
     ∀ c q U, v.cnt = some c → v.agg = some (.pointer q U) → v.init = true →
       Elems dm tenv Θ n m U v.ro (Θ.cnt c) id
 
@@ -999,9 +1001,9 @@ theorem Slot.weaken {m : Mem} {v w : Var} {id : AllocId} {p : Pointer}
   have hfz := Var.frozen_congr hl hr
   have hgty : v.gty = w.gty := by simp only [Var.gty, hfz, hty]
   simp only [Var.rof, Prod.mk.injEq] at hr
-  obtain ⟨hro, -, hcnt⟩ := hr
+  obtain ⟨hro, -, hcnt, hval⟩ := hr
   have hx' : Extra dm tenv Θ n m w id → Extra dm tenv Θ n m v id := fun hx =>
-    ⟨fun hf => (by rw [hk, hnm]; exact hx.1 (hfz ▸ hf)),
+    ⟨fun hf => (by rw [hk, hnm, hval]; exact hx.1 (hfz ▸ hf)),
       fun c q U hc hl' hi' => (by
         rw [hro]; exact hx.2 c q U (hcnt ▸ hc) (hl ▸ hl') (hi hi'))⟩
   rcases w.ptr_cases with ⟨q, U, hw⟩ | hnp
@@ -2127,6 +2129,148 @@ theorem Vars.find_in {m : Mem} {tl : Env} : ∀ {Γ : Scope} {env : Env} {x : Id
       simp only [List.cons_append, List.lookup, hxy] at hl
       have := h2 id p hl hp
       simp only [ids, hh.prov]; exact List.mem_cons_of_mem _ this
+
+/-! ### The counter of a loop the check follows -/
+
+/-- The typing with the allocation `id` typed `void`, the counter of a
+loop in an iteration the check follows (`Var.pin`, `unroll`): as for a
+count (`Var.gty`), no pointer points to it and no store changes it
+(`Frame.ptr`). -/
+def Typing.hide (Θ : Typing) (id : AllocId) : Typing :=
+  { Θ with ty := fun j => if j = id then .void else Θ.ty j }
+
+theorem Typing.hide_ne {Θ : Typing} {id j : AllocId} (h : j ≠ id) : Θ.hide id j = Θ j := by
+  show (if j = id then CType.void else Θ.ty j) = Θ.ty j
+  simp [h]
+
+theorem Typing.hide_eq (Θ : Typing) (id : AllocId) : Θ.hide id id = .void := by
+  show (if id = id then CType.void else Θ.ty id) = .void
+  simp
+
+theorem mem_ids_of_lookup {id : AllocId} {base : Nat} {x : Ident} :
+    ∀ {env : Env}, env.lookup x = some ⟨.alloc id, base⟩ → id ∈ ids env
+  | [], h => by cases h
+  | (y, p) :: env, h => by
+    simp only [List.lookup] at h
+    split at h
+    · cases h
+      simp only [ids]; exact List.mem_cons_self
+    · have := mem_ids_of_lookup (env := env) h
+      cases hp : p.prov with
+      | alloc i => simp only [ids, hp]; exact List.mem_cons_of_mem _ this
+      | empty => simp only [ids, hp]; exact this
+
+theorem Var.pin_frozen (v : Var) (K : Int) (hl : v.agg = none) : (v.pin K).frozen = true := by
+  simp [Var.pin, Var.frozen, hl]
+
+/-- The scope with the counter of a loop as a count of its value `K`
+(`Var.pin`), under the typing that hides it (`Typing.hide`): the counter
+is an object of the function, not const, which holds `K`. -/
+theorem Vars.pin {m : Mem} {x : Ident} {vi : Var} {K : Int} {id : AllocId} {base : Nat}
+    (hl : vi.agg = none) (hro : vi.ro = false) (hcn : vi.cnt = none) (hn : n ≤ id)
+    (hK : Fixed dm m vi.kind K id) :
+    ∀ {Γ : Scope} {env : Env}, Vars dm tenv Θ n m Γ env → Γ.find x = some vi →
+      env.lookup x = some ⟨.alloc id, base⟩ →
+      Vars dm tenv (Θ.hide id) n m (Γ.put x (vi.pin K)) env
+  | [], _, _, hf, _ => by simp [Scope.find] at hf
+  | _ :: _, [], h, _, _ => h.elim
+  | w :: Γ, (y, p) :: env, h, hf, hlk => by
+    obtain ⟨hy, ⟨id', hh, hid⟩, ht⟩ := h
+    have hnp : ∀ q U, vi.agg ≠ some (.pointer q U) := fun q U e => by rw [hl] at e; cases e
+    simp only [Scope.find, List.find?_cons] at hf
+    by_cases hwx : (w.name == x) = true
+    · rw [hwx] at hf
+      cases hf
+      have hxy : (x == y) = true := by rw [← hy]; exact beq_iff_eq.2 (beq_iff_eq.1 hwx).symm
+      simp only [List.lookup, hxy] at hlk
+      cases hlk
+      have e : id' = id := by
+        have := hh.prov
+        simp only at this
+        cases this; rfl
+      subst id'
+      simp only [Scope.put, hwx, ↓reduceIte]
+      have hfz : vi.frozen = false := Var.not_frozen_ro hro
+      obtain ⟨-, h1⟩ := (Slot.obj_iff hnp hfz).1 hh
+      have hnp' : ∀ q U, (vi.pin K).agg ≠ some (.pointer q U) := hnp
+      refine ⟨hy, ⟨id, (Slot.obj_iffx hnp').2 ⟨⟨?_, ?_⟩, fun _ => ?_, fun c q U _ e => ?_⟩, hid⟩,
+        ht.retype (fun i hi => Typing.hide_ne fun e => hid (by rw [← e]; exact hi))
+          (fun i hi => Typing.hide_ne (Nat.ne_of_lt (Nat.lt_of_lt_of_le hi hn))) fun _ => rfl⟩
+      · rw [Typing.hide_eq, Var.gty_frozen (Var.pin_frozen vi K hl)]
+      · exact h1.mono_ro fun e => by cases e
+      · exact hK
+      · exact absurd e (hnp q U)
+    · have hwx' : (w.name == x) = false := by simpa using hwx
+      rw [hwx'] at hf
+      have hxy : (x == y) = false := by
+        rw [← hy, beq_eq_false_iff_ne]
+        exact fun e => (beq_eq_false_iff_ne.1 hwx') e.symm
+      simp only [List.lookup, hxy] at hlk
+      have hin := mem_ids_of_lookup hlk
+      simp only [Scope.put, hwx', Bool.false_eq_true, ↓reduceIte]
+      have hne : id' ≠ id := fun e => hid (e ▸ hin)
+      exact ⟨hy, ⟨id', hh.retype (Typing.hide_ne hne) (fun i hi => Typing.hide_ne (Nat.ne_of_lt (Nat.lt_of_lt_of_le hi hn)))
+        fun _ => rfl, hid⟩, Vars.pin hl hro hcn hn hK ht hf hlk⟩
+
+/-- The scope with the counter of a loop again after an iteration
+(`unpin`), under the typing that does not hide it: the counter is in the
+allocation as it was where the iteration began. -/
+theorem Vars.unpin {m m0 : Mem} {x : Ident} {vi : Var} {K : Int} {id : AllocId} {base : Nat}
+    (hl : vi.agg = none) (hfz : vi.frozen = false) (hn : n ≤ id)
+    (hs : Slot dm tenv Θ n m0 vi id ⟨.alloc id, base⟩) (he : m.allocs[id]? = m0.allocs[id]?) :
+    ∀ {Γ : Scope} {env : Env}, Vars dm tenv (Θ.hide id) n m Γ env → Γ.find x = some (vi.pin K) →
+      env.lookup x = some ⟨.alloc id, base⟩ →
+      Vars dm tenv Θ n m (Γ.put x vi) env
+  | [], _, _, hf, _ => by simp [Scope.find] at hf
+  | _ :: _, [], h, _, _ => h.elim
+  | w :: Γ, (y, p) :: env, h, hf, hlk => by
+    obtain ⟨hy, ⟨id', hh, hid⟩, ht⟩ := h
+    have hnp : ∀ q U, vi.agg ≠ some (.pointer q U) := fun q U e => by rw [hl] at e; cases e
+    simp only [Scope.find, List.find?_cons] at hf
+    by_cases hwx : (w.name == x) = true
+    · rw [hwx] at hf
+      cases hf
+      have hxy : (x == y) = true := by rw [← hy]; exact beq_iff_eq.2 (beq_iff_eq.1 hwx).symm
+      simp only [List.lookup, hxy] at hlk
+      cases hlk
+      have e : id' = id := by
+        have := hh.prov
+        simp only at this
+        cases this; rfl
+      subst id'
+      simp only [Scope.put, hwx, ↓reduceIte]
+      obtain ⟨hs1, hs2⟩ := (Slot.obj_iff hnp hfz).1 hs
+      refine ⟨hy, ⟨id, (Slot.obj_iff hnp hfz).2 ⟨hs1, hs2.of_eq he⟩, hid⟩,
+        ht.retype (fun i hi => (Typing.hide_ne fun e => hid (by rw [← e]; exact hi)).symm)
+          (fun i hi => (Typing.hide_ne (Nat.ne_of_lt (Nat.lt_of_lt_of_le hi hn))).symm) fun _ => rfl⟩
+    · have hwx' : (w.name == x) = false := by simpa using hwx
+      rw [hwx'] at hf
+      have hxy : (x == y) = false := by
+        rw [← hy, beq_eq_false_iff_ne]
+        exact fun e => (beq_eq_false_iff_ne.1 hwx') e.symm
+      simp only [List.lookup, hxy] at hlk
+      have hin := mem_ids_of_lookup hlk
+      simp only [Scope.put, hwx', Bool.false_eq_true, ↓reduceIte]
+      have hne : id' ≠ id := fun e => hid (e ▸ hin)
+      exact ⟨hy, ⟨id', hh.retype (Typing.hide_ne hne).symm
+        (fun i hi => (Typing.hide_ne (Nat.ne_of_lt (Nat.lt_of_lt_of_le hi hn))).symm) fun _ => rfl, hid⟩,
+        Vars.unpin hl hfz hn hs he ht hf hlk⟩
+
+/-- A computation under the typing that hides the counter of a loop is
+one under the typing that does not: the counter is an object of the
+function, and the typing hides it as one no store changes. -/
+theorem Frame.unhide {m m' : Mem} {id : AllocId} (h : Frame dm tenv (Θ.hide id) n m m')
+    (hn : n ≤ id) (hok : okType dm tenv depth (Θ id) = true) : Frame dm tenv Θ n m m' :=
+  ⟨h.1, fun j hj => by rw [← Typing.hide_ne (id := id) (Nat.ne_of_lt (Nat.lt_of_lt_of_le hj hn))]; exact h.2 j hj, h.3,
+    fun j hj hk => h.ptr j hj (by
+      by_cases e : j = id
+      · subst e; rw [hok] at hk; cases hk
+      · rw [Typing.hide_ne e]; exact hk), h.fn, h.hid⟩
+
+/-- The counter of a loop does not change in an iteration. -/
+theorem Frame.hide_same {m m' : Mem} {id : AllocId} (h : Frame dm tenv (Θ.hide id) n m m')
+    (hid : id < m.allocs.length) : m'.allocs[id]? = m.allocs[id]? :=
+  h.ptr id hid (by rw [Typing.hide_eq]; exact okType_void)
 
 end
 

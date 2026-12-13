@@ -109,6 +109,14 @@ values.
   object of an aggregate is read where it has been assigned; one at an
   offset the check does not know, from an aggregate that is assigned as a
   whole.
+* **Loops that fill arrays** (§6.8.5.3p1, §6.8.5p4). A `for` statement
+  right after the assignment of its counter, with a condition and a step
+  that is a compound assignment of a constant to the counter, is checked
+  iteration by iteration where it can be (`loopFrom`, `unroll`): the
+  counter is pinned to its value (`Var.pin`), which the check knows
+  (`Scope.eval`, `stepVal`), so `a[i]` in the body is at an offset it
+  knows. At most `unrollMax` iterations; otherwise the loop is checked as
+  any other.
 * **Device registers** (§6.3.2.3p5, §6.7.3p7) are read and written
   through `*(volatile T *)A`, `A` an integer constant, and the members of
   a structure there (`devAddr`), where the platform has a device that
@@ -168,12 +176,16 @@ structure Var where
   /-- The parameter of pointer type points to as many elements as the
   parameter of this name says (`__counted_by`). -/
   cnt : Option Ident := none
+  /-- The value of a count the check knows: the counter of a loop the
+  check follows iteration by iteration (`unroll`), which an iteration
+  does not assign. -/
+  val : Option Int := none
   deriving DecidableEq, Repr, Inhabited
 
 /-- What a scope says of an object besides its type, and what no path
 changes: whether the program may assign it, and what `__counted_by` says
-of it. -/
-def Var.rof (v : Var) : Bool × Bool × Option Ident := (v.ro, v.fix, v.cnt)
+of it, and the value of a count where the check knows it. -/
+def Var.rof (v : Var) : Bool × Bool × Option Ident × Option Int := (v.ro, v.fix, v.cnt, v.val)
 
 /-- Why the program may not assign the object, for a message. -/
 def Var.roWhy (v : Var) : String :=
@@ -297,11 +309,64 @@ def Scope.assign : Scope → Ident → Scope
   | [], _ => []
   | v :: Γ, x => if v.name == x then { v with init := true } :: Γ else v :: Scope.assign Γ x
 
-/-- The element of an array an index designates, where the check knows
-it: the value of a constant. -/
-def constIndex : Expr → Option Nat
-  | .intConst _ c => if 0 ≤ c then some c.toNat else none
+/-- The value of an expression where the check knows it, with its type:
+an integer constant (§6.4.4.1); the value of a count whose value the
+check knows (`Var.val`); and the conversions (§6.3.1.3), arithmetic
+operators (§6.5.5 to §6.5.7) and comparisons (§6.5.8, §6.5.9) of such
+values. What the interpreter gives an expression that has a value is
+this value (`eval_val`); where an operation is undefined (§6.5p5,
+§6.5.7p4) the check knows nothing. -/
+def Scope.eval (dm : DataModel) (Γ : Scope) : Expr → Option (IntKind × Int)
+  | .intConst k c => some (k, c)
+  | .load (.int k) (.var x) =>
+    match Γ.find x with
+    | some w => if w.frozen = true ∧ w.kind = k then w.val.map fun K => (k, K) else none
+    | none => none
+  | .cast _ (.int k) e => (Scope.eval dm Γ e).map fun r => (k, dm.convert k r.2)
+  | .binop op k e1 e2 =>
+    match Scope.eval dm Γ e1, Scope.eval dm Γ e2 with
+    | some a, some b =>
+      match dm.arith op k a.2 b.2 with
+      | .ok r => some (k, r)
+      | .error _ => none
+    | _, _ => none
+  | .cmp op _ e1 e2 =>
+    match Scope.eval dm Γ e1, Scope.eval dm Γ e2 with
+    | some a, some b => some (.int, DataModel.cmp op a.2 b.2)
+    | _, _ => none
   | _ => none
+
+/-- The counter of a loop the check follows (`unroll`), for one iteration:
+a count with the value `K`, which the iteration does not assign. -/
+def Var.pin (v : Var) (K : Int) : Var := { v with fix := true, ro := true, val := some K }
+
+/-- The scope with `w` for the object named `x` (§6.2.1p4: the innermost
+declaration). -/
+def Scope.put : Scope → Ident → Var → Scope
+  | [], _, _ => []
+  | v :: Γ, x, w => if v.name == x then w :: Γ else v :: Scope.put Γ x w
+
+/-- The value of the counter `x` of the type `k` after the third
+expression of a `for` statement, where it had the value `K`: the third
+expression is `x op= d` with a constant `d` (`x++` is `x += 1`,
+§6.5.2.4p2, §6.5.3.1p2), which stores the result of the operation,
+converted to the type of `x` (§6.5.16.2p3, §6.3.1.3). Nothing where the
+operation is undefined (§6.5p5). -/
+def stepVal (dm : DataModel) (x : Ident) (k : IntKind) (K : Int) : Expr → Option Int
+  | .assignOp lk op ck _ (.var y) (.intConst _ d) =>
+    if y = x ∧ lk = k then
+      match dm.arith op ck (dm.convert ck K) d with
+      | .ok r => some (dm.convert lk r)
+      | .error _ => none
+    else none
+  | _ => none
+
+/-- The element of an array an index designates, where the check knows
+it: the value of the index, where the check knows it (`Scope.eval`). -/
+def Scope.index (dm : DataModel) (Γ : Scope) (g : Expr) : Option Nat :=
+  match Scope.eval dm Γ g with
+  | some (_, c) => if 0 ≤ c then some c.toNat else none
+  | none => none
 
 /-- The parameter `c` of type `kc` as a count, read in the signed type
 `k`: `c` itself if that is its type (`false`), or `c` converted to it
@@ -366,11 +431,11 @@ def gbound (dm : DataModel) (g : Expr) : Bound :=
     | _ => .any
 
 /-- Whether a bound holds in the scope: the parameter it names is a count
-of that type there (`Var.frozen`). -/
+of that type there (`Var.frozen`), not the counter of a loop. -/
 def Scope.boundOk (Γ : Scope) : Bound → Bool
   | .cnt c k =>
     match Γ.find c with
-    | some w => w.frozen && decide (w.kind = k)
+    | some w => w.frozen && w.val.isNone && decide (w.kind = k)
     | none => false
   | _ => true
 
@@ -1047,7 +1112,7 @@ def chkLv (Γ : Scope) : Expr → Except String (Place × Scope)
     match r.1.sub, guardBound dm g, sizeAlign dm tenv te, ri.2.find r.1.root with
     | .array te' n, some ub, some (s, _), some w =>
       if te' = te ∧ ub < n ∧ w.obj = some r.1.ty then
-        .ok ({ r.1 with sub := te, off := offElem r.1.off (constIndex g) s }, ri.2)
+        .ok ({ r.1 with sub := te, off := offElem r.1.off (r.2.index dm g) s }, ri.2)
       else .error s!"an index of {r.1.root} that may be outside the array"
     | .array _ _, none, _, _ => .error s!"an index of {r.1.root} that is not checked"
     | _, _, _, _ => .error s!"a subscript of {r.1.root} that is not in the profile"
@@ -1079,6 +1144,76 @@ def chkStep (Γ : Scope) : Option Expr → Flow → Except String Unit
   | none, f => Flow.back Γ f
   | some _, none => .ok ()
 
+/-- The scope after an iteration of a loop the check follows, with the
+counter `vi` again, which had the value `K` in the iteration
+(`Var.pin`): the counter has to be as it was. -/
+def unpin (vi : Var) (K : Int) (Δ : Scope) : Except String Scope :=
+  if Δ.find vi.name = some (vi.pin K) then .ok (Δ.put vi.name vi)
+  else .error s!"the counter {vi.name} of a loop is not as it was"
+
+/-- The flow after an iteration, with the counter again (`unpin`). -/
+def unpinF (vi : Var) (K : Int) : Flow → Except String Flow
+  | none => .ok none
+  | some Δ => (unpin vi K Δ).map some
+
+/-- How many iterations of a loop the check follows at most. -/
+def unrollMax : Nat := 1024
+
+/-- Check the iterations of `for (; c; st) body` one by one, from the
+scope `Γ`, where the counter `vi` has the value `K` (§6.8.5.3p1). In an
+iteration the counter is a count of that value (`Var.pin`), which the
+controlling expression and the body read and do not assign; the check
+knows the value of the controlling expression (`Scope.eval`), so it knows
+whether the body is executed (§6.8.5p4), and an element of an array the
+counter indexes is one the check knows (`Scope.index`). The third
+expression then gives the counter its next value (`stepVal`). `body`
+checks the body; `b` bounds the iterations. -/
+def unroll (body : Scope → Except String Out) (c st : Expr) (vi : Var) :
+    Nat → Scope → Int → Except String Out
+  | 0, _, _ => .error "a loop with more iterations than the check follows"
+  | b + 1, Γ, K =>
+    if Γ.find vi.name = some vi then
+      match Scope.eval dm (Γ.put vi.name (vi.pin K)) c with
+      | some (_, C) => do
+        let rc ← chkRv dm tenv funs G dev (Γ.put vi.name (vi.pin K)) c
+        if rc.1.isInt then
+          if C = 0 then do
+            let Δ ← unpin vi K rc.2
+            .ok { norm := some Δ }
+          else do
+            let ob ← body rc.2
+            let brk ← unpinF vi K ob.brk
+            let f ← Flow.meet ob.norm ob.cont
+            match f with
+            | none => .ok { norm := brk }
+            | some Γs => do
+              let Γs' ← unpin vi K Γs
+              match stepVal dm vi.name vi.kind K st with
+              | some K' => do
+                let rs ← chkRv dm tenv funs G dev Γs' st
+                let o ← unroll body c st vi b rs.2 K'
+                let n ← Flow.meet o.norm brk
+                .ok { norm := n }
+              | none => .error "the third expression of a loop is not one the check follows"
+        else .error "controlling expression of the wrong type"
+      | none => .error "a loop whose controlling expression the check does not know"
+    else .error s!"the counter {vi.name} of a loop is not as it was"
+
+/-- Check `x = e0; for (; c; st) body` from the scope `Γ`, following the
+iterations of the loop (`unroll`) where the check knows the value of `e0`
+and `x` is an integer object of the function that is not const, of the
+type `k`. -/
+def loopFrom (body : Scope → Except String Out) (k : IntKind) (x : Ident) (e0 c st : Expr)
+    (Γ : Scope) : Except String Out := do
+  let r ← chkRv dm tenv funs G dev Γ (.assign (.int k) (.var x) e0)
+  match Scope.eval dm Γ e0, Γ.scalar x, Scope.find (r.2.take (r.2.length - G.length)) x with
+  | some (_, K), some vx, some vi =>
+    if vx.ro = false ∧ vx.kind = k ∧ vi.agg = none ∧ vi.kind = k ∧ vi.ro = false ∧
+        vi.fix = false ∧ vi.cnt = none ∧ vi.val = none then
+      unroll dm tenv funs G dev body c st vi unrollMax r.2 (dm.convert k K)
+    else .error s!"{x} is not a counter the check follows"
+  | _, _, _ => .error s!"{x} is not a counter the check follows"
+
 mutual
 
 /-- Check the statement `s` of a function returning `ret`, in scope `Γ`:
@@ -1088,13 +1223,23 @@ def chkStmt (ret : Ty) (Γ : Scope) : Stmt → Except String Out
   | .expr e => do
     let r ← chkRv dm tenv funs G dev Γ e
     .ok { norm := some r.2 }
-  | .seq s1 s2 => do
-    let o1 ← chkStmt ret Γ s1
-    match o1.norm with
-    | none => .ok o1
-    | some Γ1 => do
-      let o2 ← chkStmt ret Γ1 s2
-      .ok { norm := o2.norm, brk := ← Flow.meet o1.brk o2.brk, cont := ← Flow.meet o1.cont o2.cont }
+  | .seq s1 s2 =>
+    let gen : Except String Out := do
+      let o1 ← chkStmt ret Γ s1
+      match o1.norm with
+      | none => .ok o1
+      | some Γ1 => do
+        let o2 ← chkStmt ret Γ1 s2
+        .ok { norm := o2.norm, brk := ← Flow.meet o1.brk o2.brk,
+              cont := ← Flow.meet o1.cont o2.cont }
+    -- a loop the check follows iteration by iteration (`loopFrom`), else
+    -- as any other
+    match s1, s2 with
+    | .expr (.assign (.int k) (.var x) e0), .for (some c) (some st) body =>
+      match loopFrom dm tenv funs G dev (fun Δ => chkStmt ret Δ body) k x e0 c st Γ with
+      | .ok o => .ok o
+      | .error _ => gen
+    | _, _ => gen
   | .ite c s1 s2 => do
     let rc ← chkRv dm tenv funs G dev Γ c
     if rc.1.isInt then do

@@ -88,9 +88,10 @@ the last hypothesis goes (`safecc.Safe.compileBounded_correct`):
     members of character type, come with that.
   - An integer object of an aggregate of automatic storage duration is
     read once it has been assigned: by an initialiser, or by an
-    assignment to it where every index is a constant. Where an index of
-    the read or of the assignment is not a constant, the read needs the
-    whole aggregate assigned.
+    assignment to it where every index is a constant, or one whose value
+    the check knows, as in a loop it follows iteration by iteration
+    (stage 14, below). Where it does not know an index of the read or of
+    the assignment, the read needs the whole aggregate assigned.
   - Pointers to objects as parameters (stage 8, §6.7.6.1, §6.9.1p10):
     `T *p` and `const T *p`, where `T` is an integer type or an aggregate
     of the profile. In the function, `*p` is the object (§6.5.3.2p4),
@@ -171,9 +172,9 @@ the last hypothesis goes (`safecc.Safe.compileBounded_correct`):
     other use of an array or of a structure.
   - reading an integer object of an aggregate of automatic storage
     duration before it is assigned. The check knows the ones assigned
-    at constant offsets (`Var.done`); a loop that fills an array does
-    not count, so such an array needs an initialiser
-    (`int a[8] = {0};`).
+    at offsets it knows (`Var.done`): constant ones, and those of a loop
+    it follows (stage 14). Another array that is read needs an
+    initialiser (`int a[8] = {0};`).
   - an assignment to a `const` object of static storage duration or to
     an integer object of one (§6.5.16p2, §6.7.3p6). Start-up makes these objects
     read-only, and a store into one would fail.
@@ -508,6 +509,60 @@ trivially, and that is the theorem of before. The driver checks for the
 devices of the layout, which are those of the executable's platform
 (`compileChecked_inDevice`).
 
+## Loops that fill arrays (stage 14)
+
+An array of automatic storage duration is often assigned by a loop
+before it is read (§6.2.4p6: its elements are indeterminate until then):
+
+```c
+int a[4];
+for (int i = 0; i < 4; i++) a[i] = i;
+return a[3];
+```
+
+The check follows such a loop iteration by iteration, as the semantics
+runs it (§6.8.5.3p1), with the counter's value known in each
+(`Check.loopFrom`, `Check.unroll`):
+
+- **The loops it follows.** A `for` statement with a condition and a
+  step, right after an assignment of its counter, `x = e0` (the
+  declaration `int i = 0` of a `for` statement is this, in the core
+  program). `e0` is a value the check computes (`Scope.eval`): an
+  integer constant, a conversion, an arithmetic operator or a comparison
+  of such values. The counter is an integer object of automatic storage
+  duration that is not `const`, not a count of `__counted_by` and not
+  yet frozen. The step is a compound assignment of a constant to the
+  counter, `i++`, `i--`, `i += 2` (§6.5.2.4p2, §6.5.16.2p3), whose value
+  the check computes like the operator (`stepVal`, with the conversion
+  back to the counter's type, §6.3.1.3).
+- **In each iteration** the counter is pinned (`Var.pin`): read-only to
+  the body, with its value `K` known. The condition, evaluated with that
+  value, is a value the check computes; if it is 0 the loop ends there
+  (§6.8.5p4), otherwise the body is checked with the counter's value
+  known, so `a[i]` is an element at a known offset and its assignment
+  counts (`Scope.index`, `Var.done`). Then the step gives the next
+  value, and the next iteration starts from the scope the body and its
+  `continue`s leave. A `break` leaves the loop with its own scope,
+  which joins the one the loop ends with. The body is checked as any
+  statement: an `if` in it has both branches checked, even where the
+  check knows the value of its condition, so a `continue` before an
+  assignment means the assignment may not happen.
+- **The budget.** At most `unrollMax` = 1024 iterations, nested loops
+  each with their own. A loop that the check cannot follow this way (a
+  condition it cannot compute, a body that assigns the counter or takes
+  its address, more iterations) is checked as before: the generic check
+  of a loop, which keeps the scope of its condition. So the check
+  rejects nothing it accepted before.
+- **The proof.** In an iteration the counter's allocation is hidden from
+  the typing (`Typing.hide`): the invariant of frames keeps a hidden
+  allocation as it is, calls included, so the counter still holds `K`
+  after the body. The frozen clause of the invariant says what a frozen
+  variable holds: its known value if it has one, its count otherwise
+  (`Extra`). `sound_unroll` is by induction on the budget, with the
+  induction on the fuel for the body.
+
+The executable is the same: the check only knows more of the program.
+
 ## The proof
 
 Three results are joined (`safecc.Safe.Thm`).
@@ -666,16 +721,15 @@ UART, in the profile with the device).
 1. **`goto`.** The flow analysis has to follow jumps backwards: a scope
    for each label that every `goto` to it keeps, as a loop keeps the
    scope of its condition.
-2. **More arrays.** A loop that assigns every element.
-3. **Unions.**
-4. **More pointers.** Objects of pointer type that are not parameters
+2. **Unions.**
+3. **More pointers.** Objects of pointer type that are not parameters
    and pointers that are returned, where the check can follow the
    lifetime of what they point to; null pointers with a check at the
    dereference; an object a function fills (a parameter that points to
    an unassigned object and is assigned on every path); counted
    pointers that are moved (`p + k` for `n - k` elements) and counted
    pointers that are members.
-5. **Bounds for recursion.** A function that calls itself with a
+4. **Bounds for recursion.** A function that calls itself with a
    measure that decreases has a bound too; the check would have to find
    the measure and its greatest value.
 

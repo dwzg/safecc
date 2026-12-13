@@ -85,7 +85,9 @@ repository has:
   it is not known), and the registers of the platform's devices
   (`*(volatile T *)ADDRESS` and the members of a structure there, with
   `--device`: the check knows each access goes to a register of a
-  device); without other pointers or `goto`.
+  device), and arrays of automatic storage duration that a `for` loop
+  fills before they are read (the check follows the loop iteration by
+  iteration); without other pointers or `goto`.
   A program the check accepts
   fails in the checked semantics
   only by running out of memory (`safecc.Safe.checked_fault`), so the

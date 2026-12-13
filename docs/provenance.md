@@ -872,6 +872,15 @@ as a test, and no code was taken from gcc or its libraries.
   invariant that no allocation is exposed, the shapes of lvalue the check
   takes and its proof are this project's own; no paper and no other
   compiler or verifier was consulted.
+  Stage 14 (loops that fill arrays) is from C17 §6.8.5p4 and
+  §6.8.5.3p1 (how a `for` statement runs), §6.5.2.4p2 and §6.5.16.2p3
+  (the step), §6.3.1.3 (its conversion back to the counter's type),
+  §6.2.4p6 and §6.3.2.1p2 (elements indeterminate until assigned).
+  Following a loop iteration by iteration with the counter's value
+  known, hiding the counter's allocation from the typing during an
+  iteration, and the proof by induction on the budget are this
+  project's own; no paper and no other compiler or verifier was
+  consulted.
 - **Added:** 2026-12-13.
 
 ## The Sail bridge (`bridge/`, `scripts/sail-model.sh`, `scripts/sail-generate.sh`)
