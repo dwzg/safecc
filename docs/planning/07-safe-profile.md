@@ -1,9 +1,9 @@
 # The safe profile
 
-Status: stage 1 done (2026-12-13): integer programs. The check, its
-theorem against the checked semantics of C, the corollary for the
-compiler with run-time checks, and the driver (`safecc --safe`,
-`safecc --profile`).
+Status: stages 1 and 2 done (2026-12-13): programs of integer objects,
+automatic and of static storage duration. The check, its theorem against
+the checked semantics of C, the corollary for the compiler with run-time
+checks, and the driver (`safecc --safe`, `safecc --profile`).
 
 ## What it is
 
@@ -30,25 +30,29 @@ exactly as the C program does in the checked semantics; and where an
 arithmetic operator is undefined it ends with status 134.
 
 Running out of memory (§5.2.4.1) is the room for objects and for the
-frames of calls (`Platform.frameRoom`). It stays a hypothesis in stage 1:
-a program in the profile may recurse without bound. Stage 5 below is
-about it.
+frames of calls (`Platform.frameRoom`). It stays a hypothesis for now:
+a program in the profile may recurse without bound. The last of the
+later stages below is about it.
 
-## Stage 1: integer programs
+## Stages 1 and 2: programs of integer objects
 
 - **In the profile.**
   - Functions with parameters and a return type that are integer types
     (every kind, `_Bool` included) or, for the return type, `void`;
     calls of them by name, recursion included.
   - Objects of automatic storage duration of integer types.
+  - Objects of static storage duration of integer types that are not
+    `const` (stage 2): file-scope objects and `static` objects of
+    functions, without an initialiser (§6.7.9p10: zero) or with one.
   - Every arithmetic, bitwise, relational, equality and logical operator,
     the conditional operator and the comma operator; integer
     conversions; simple and compound assignment, increment and
     decrement, to a variable.
   - `if`, `while`, `do`, `for`, `break`, `continue`, `return`, blocks
     with declarations.
-- **Not in it yet.** Objects of static storage duration, pointers,
-  arrays, structures and unions, floating types, `volatile` objects,
+- **Not in it yet.** `const` objects of static storage duration,
+  pointers, arrays, structures and unions, floating types, `volatile`
+  objects,
   `switch`, `goto` and labels, calls through pointers, variadic
   functions. On RV32, 64-bit integers: there the front end makes them
   pairs of words before the compiler sees them (`Front.Wide`), and the
@@ -62,9 +66,13 @@ about it.
   - using the value of a call that reached the closing brace of its
     function (§6.9.1p12): a function that may complete normally has to
     return `void`, or be `main` (§5.1.2.2.3).
-  - function definitions that share a name (§6.9p3), parameters that
-    share a name (§6.9.1p6), and a `main` that is not `int main(void)`
+  - function definitions that share a name (§6.9p3), objects of static
+    storage duration that share one (§6.9p5), parameters that share a
+    name (§6.9.1p6), and a `main` that is not `int main(void)`
     (§5.1.2.2.1).
+  - an initialiser of an object of static storage duration that is not
+    one integer for the whole object (§6.7.9p11), as the core program
+    has it.
 
   The elaborator has checked types before (§6.5 constraints); the check
   of the profile repeats what the proof needs on the core program, so
@@ -87,7 +95,16 @@ Three results are joined (`safecc.Safe.Thm`).
    - the functions are where the context says (`FunMem`);
    - a computation changes only the objects in its environment and
      adds allocations (`Frame`), which is what lets a caller's scope
-     survive a call.
+     survive a call;
+   - the objects of static storage duration are the tail of every
+     environment and of every scope (§6.2.1p4, `lookupVar`). A call may
+     change them, and they stay assigned: the check looks at the tail
+     of the scope again at each call, each `return` and each closing
+     brace of a function (`Scope.globsOk`), so the proof needs no
+     separate argument that the flow analysis keeps them assigned. After
+     a call the caller's scope is put together from its own objects,
+     which the call has not changed, and the objects of static storage
+     duration as the callee left them (`Vars.splice`).
 
    The primitive actions on such objects are in `safecc.Safe.Act`, calls
    and returns in `safecc.Safe.Call`.
@@ -106,9 +123,12 @@ where no trap applies (`withTraps_error`). By 2 the interpreter stops
 with the same fault; by 1 it is no memory or arithmetic; by 3 arithmetic
 would have been a trap. What is left is no memory.
 
-Start-up (§5.1.2) of a program without objects of static storage
-duration allocates its functions and nothing else (`startup_funs`),
-which gives the invariant for the call of `main`.
+Start-up (§5.1.2) gives the invariant for the call of `main`
+(`startup_good`): it allocates the objects of static storage duration
+with zero bytes (§6.7.9p10), which every integer type reads as a value,
+allocates the functions, and stores the initialisers, each into the
+object of its name (the names are distinct) with the bytes of an integer
+of the object's type.
 
 ## The driver
 
@@ -122,11 +142,12 @@ in the profile, compiled with `--safe` and run; programs outside it).
 
 ## Later stages
 
-1. **Objects of static storage duration** of integer types. They are
-   initialised (§6.7.9p10), so reads need no flow analysis; the
-   invariant gains the globals of the context.
-2. **`switch` and labels.** The flow analysis has to follow jumps; the
+1. **`switch` and labels.** The flow analysis has to follow jumps; the
    semantics has them already.
+2. **`const` objects of static storage duration.** They are read-only
+   after start-up; the check has to exclude assignments to them
+   (§6.5.16p2 is a constraint the elaborator has checked, and the proof
+   does not trust it).
 3. **Arrays with bounds checks.** An index outside the array becomes a
    trap, as arithmetic did: a new test instruction, the checked
    semantics extended, and the check of the profile requiring that

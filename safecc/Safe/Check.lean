@@ -13,11 +13,17 @@ meaning to. So the hypothesis of the compiler's theorem, that the source
 program does not fail, comes down to not running out of memory
 (`docs/planning/07-safe-profile.md`).
 
-This is the first stage of the profile: programs of integer objects.
+These are the first stages of the profile: programs of integer objects.
 
-* **Objects** are the parameters and the automatic objects of integer
-  type. They are named directly: no pointer to one is formed, so its
-  lifetime (§6.2.4p2) and its bounds (§6.5.6p8) cannot be violated.
+* **Objects** are the parameters, the automatic objects and the objects
+  of static storage duration of integer type. They are named directly: no
+  pointer to one is formed, so its lifetime (§6.2.4p2) and its bounds
+  (§6.5.6p8) cannot be violated.
+* **Objects of static storage duration** are initialised before the
+  program starts (§6.7.9p10), so they are always assigned. In a scope
+  they are the outermost objects (§6.2.1p4). The check does not rely on
+  the flow analysis keeping them assigned: it looks at them again where a
+  function is called and where one returns (`Scope.globsOk`).
 * **Definite assignment.** An object is read only where every path to
   the read has assigned it (§6.3.2.1p2, §6.2.4p6: the value of an
   automatic object without an initialiser is indeterminate). The check
@@ -27,10 +33,10 @@ This is the first stage of the profile: programs of integer objects.
   (§6.5.2.2p9), with as many arguments as parameters.
 * **Returns.** A function with a return type other than `void` cannot
   reach its closing brace, unless it is `main` (§6.9.1p12, §5.1.2.2.3).
-* **Not in the profile yet:** objects with static storage duration,
-  pointers, arrays, structures and unions, floating types, `switch`,
-  `goto` and labels, volatile objects, functions with a variable number
-  of arguments.
+* **Not in the profile yet:** `const` objects of static storage
+  duration, pointers, arrays, structures and unions, floating types,
+  `switch`, `goto` and labels, volatile objects, functions with a
+  variable number of arguments.
 -/
 
 namespace safecc.Safe
@@ -93,6 +99,10 @@ def Scope.le : Scope → Scope → Bool
     decide (v.name = w.name ∧ v.kind = w.kind) && (!v.init || w.init) && Scope.le Γ Δ
   | _, _ => false
 
+/-- Whether the objects of static storage duration `G`, the outermost
+objects of the scope `Γ`, are in it as they are in `G`: all assigned. -/
+def Scope.globsOk (G Γ : Scope) : Bool := decide (Γ.drop (Γ.length - G.length) = G)
+
 /-- What is known where control arrives: the scope, or nothing if control
 does not arrive. -/
 abbrev Flow := Option Scope
@@ -139,7 +149,7 @@ def declVars (init : Bool) : List (Ident × CType) → Except String (List Var)
 
 section
 
-variable (dm : DataModel) (funs : List FunDef)
+variable (dm : DataModel) (funs : List FunDef) (G : Scope)
 
 mutual
 
@@ -156,8 +166,8 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
         if v.kind = k ∧ v.init = true then .ok (.int k, Γ)
         else if v.kind = k then .error s!"{x} may be read before it is assigned (C17 6.3.2.1p2)"
         else .error s!"{x} is read with another type"
-      | none => .error s!"{x} is not an automatic integer object"
-    | _, _ => .error "only automatic integer objects are read"
+      | none => .error s!"{x} is not an integer object"
+    | _, _ => .error "only integer objects are read"
   | .unop _ k e => do
     let r ← chkRv Γ e
     if r.1 = .int k then .ok (.int k, r.2) else .error "operand of the wrong type"
@@ -211,9 +221,9 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
           if v.kind = k then
             if r.1.isInt then .ok (.int k, r.2.assign x) else .error "assignment of a void expression"
           else .error s!"{x} is assigned with another type"
-        | none => .error s!"{x} is not an automatic integer object"
-      | none => .error s!"{x} is not an automatic integer object"
-    | _, _ => .error "only automatic integer objects are assigned"
+        | none => .error s!"{x} is not an integer object"
+      | none => .error s!"{x} is not an integer object"
+    | _, _ => .error "only integer objects are assigned"
   | .assignOp lk op ck _ lhs rhs =>
     match lhs with
     | .var x =>
@@ -226,10 +236,10 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
             if w.kind = lk ∧ (r.1 = .int ck ∨ (op.isShift = true ∧ r.1.isInt = true)) then
               .ok (.int lk, r.2.assign x)
             else .error "operand of the wrong type"
-          | none => .error s!"{x} is not an automatic integer object"
+          | none => .error s!"{x} is not an integer object"
         else .error s!"{x} may be read before it is assigned (C17 6.3.2.1p2)"
-      | none => .error s!"{x} is not an automatic integer object"
-    | _ => .error "only automatic integer objects are assigned"
+      | none => .error s!"{x} is not an integer object"
+    | _ => .error "only integer objects are assigned"
   | .comma e1 e2 => do
     let r1 ← chkRv Γ e1
     chkRv r1.2 e2
@@ -242,7 +252,8 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
           match Ty.ofCType fd.ret with
           | some τ => do
             let Γ1 ← chkArgs Γ (fd.params.map (·.2)) args
-            .ok (τ, Γ1)
+            if Scope.globsOk G Γ1 then .ok (τ, Γ1)
+            else .error s!"an object of static storage duration is unassigned where {g} is called"
           | none => .error s!"the return type of {g} is not in the profile"
         else .error s!"{g} is called with another type (C17 6.5.2.2p9)"
       | none => .error s!"{g} is not defined in the program"
@@ -266,7 +277,7 @@ end
 after its evaluation (§6.8.5p2). -/
 def chkCond (Γ : Scope) : Option Expr → Except String Scope
   | some c => do
-    let rc ← chkRv dm funs Γ c
+    let rc ← chkRv dm funs G Γ c
     if rc.1.isInt then .ok rc.2 else .error "controlling expression of the wrong type"
   | none => .ok Γ
 
@@ -275,7 +286,7 @@ with the flow `f`, back to its controlling expression, through its third
 expression if it has one (§6.8.5.3p1). The loop was checked from `Γ`. -/
 def chkStep (Γ : Scope) : Option Expr → Flow → Except String Unit
   | some st, some Γs => do
-    let rs ← chkRv dm funs Γs st
+    let rs ← chkRv dm funs G Γs st
     Flow.back Γ (some rs.2)
   | none, f => Flow.back Γ f
   | some _, none => .ok ()
@@ -285,7 +296,7 @@ how control leaves it. -/
 def chkStmt (ret : Ty) (Γ : Scope) : Stmt → Except String Out
   | .skip => .ok { norm := some Γ }
   | .expr e => do
-    let r ← chkRv dm funs Γ e
+    let r ← chkRv dm funs G Γ e
     .ok { norm := some r.2 }
   | .seq s1 s2 => do
     let o1 ← chkStmt ret Γ s1
@@ -295,7 +306,7 @@ def chkStmt (ret : Ty) (Γ : Scope) : Stmt → Except String Out
       let o2 ← chkStmt ret Γ1 s2
       .ok { norm := o2.norm, brk := ← Flow.meet o1.brk o2.brk, cont := ← Flow.meet o1.cont o2.cont }
   | .ite c s1 s2 => do
-    let rc ← chkRv dm funs Γ c
+    let rc ← chkRv dm funs G Γ c
     if rc.1.isInt then do
       let o1 ← chkStmt ret rc.2 s1
       let o2 ← chkStmt ret rc.2 s2
@@ -303,7 +314,7 @@ def chkStmt (ret : Ty) (Γ : Scope) : Stmt → Except String Out
             cont := ← Flow.meet o1.cont o2.cont }
     else .error "controlling expression of the wrong type"
   | .while c body => do
-    let rc ← chkRv dm funs Γ c
+    let rc ← chkRv dm funs G Γ c
     if rc.1.isInt then do
       let ob ← chkStmt ret rc.2 body
       Flow.back Γ ob.norm
@@ -315,28 +326,32 @@ def chkStmt (ret : Ty) (Γ : Scope) : Stmt → Except String Out
     match ← Flow.meet ob.norm ob.cont with
     | none => .ok { norm := ob.brk }
     | some Γk => do
-      let rc ← chkRv dm funs Γk c
+      let rc ← chkRv dm funs G Γk c
       if rc.1.isInt then do
         Flow.back Γ (some rc.2)
         .ok { norm := ← Flow.meet (some rc.2) ob.brk }
       else .error "controlling expression of the wrong type"
   | .for cond step body => do
-    let Γc ← chkCond dm funs Γ cond
+    let Γc ← chkCond dm funs G Γ cond
     let ob ← chkStmt ret Γc body
     -- the flow into the third expression, and from it back to the second
     let f ← Flow.meet ob.norm ob.cont
-    chkStep dm funs Γ step f
+    chkStep dm funs G Γ step f
     match cond with
     | some _ => .ok { norm := ← Flow.meet (some Γc) ob.brk }
     | none => .ok { norm := ob.brk }
   | .break => .ok { norm := none, brk := some Γ }
   | .continue => .ok { norm := none, cont := some Γ }
   | .return none =>
-    if ret = .void then .ok { norm := none }
+    if ret = .void then
+      if Scope.globsOk G Γ then .ok { norm := none }
+      else .error "an object of static storage duration is unassigned at a return"
     else .error "return without a value in a function that returns one (C17 6.8.6.4p1)"
   | .return (some e) => do
-    let r ← chkRv dm funs Γ e
-    if r.1 = ret ∧ ret ≠ .void then .ok { norm := none }
+    let r ← chkRv dm funs G Γ e
+    if r.1 = ret ∧ ret ≠ .void then
+      if Scope.globsOk G r.2 then .ok { norm := none }
+      else .error "an object of static storage duration is unassigned at a return"
     else .error "return of a value of another type (C17 6.8.6.4p1)"
   | .block decls body => do
     let vs ← declVars false decls
@@ -350,32 +365,71 @@ def chkStmt (ret : Ty) (Γ : Scope) : Stmt → Except String Out
     | _, _ => .error s!"object {x} is not in the profile"
   | _ => .error "a statement that is not in the profile (switch, goto, labels)"
 
-/-- Check a function definition (§6.9.1). -/
+/-- Whether the objects of static storage duration are assigned where
+control reaches the end of a function. -/
+def chkEnd : Flow → Bool
+  | some Δ => Scope.globsOk G Δ
+  | none => true
+
+/-- Check a function definition (§6.9.1). Its parameters are in scope
+inside the objects of static storage duration (§6.2.1p4). -/
 def chkFun (main : Ident) (fd : FunDef) : Except String Unit := do
   let some ret := Ty.ofCType fd.ret
     | .error s!"{fd.name}: the return type {fd.ret} is not in the profile"
   if !decide (fd.params.map (·.1)).Nodup then
     .error s!"{fd.name}: two parameters have one name (C17 6.9.1p6)"
   let ps ← (declVars true fd.params).mapError fun e => s!"{fd.name}: {e}"
-  let o ← (chkStmt dm funs ret ps fd.body).mapError fun e => s!"{fd.name}: {e}"
+  let o ← (chkStmt dm funs G ret (ps ++ G) fd.body).mapError fun e => s!"{fd.name}: {e}"
   if o.brk.isSome || o.cont.isSome then
     .error s!"{fd.name}: break or continue outside a loop (C17 6.8.6.2p1, 6.8.6.3p1)"
+  if !chkEnd G o.norm then
+    .error s!"{fd.name}: an object of static storage duration is unassigned at the end"
   -- reaching the closing brace of `main` returns 0 (§5.1.2.2.3)
   if o.norm.isSome && ret != .void && !(fd.name == main && ret == .int .int) then
     .error s!"{fd.name}: control may reach the end of the function without a return (C17 6.9.1p12)"
 
 end
 
-/-- Check a program for target `t`: every function is in the profile,
-function names are distinct (§6.9p3), there are no objects with static
-storage duration (not in the profile yet), and `main` is `int main(void)`
-(§5.1.2.2.1). -/
+/-- The object of the profile for an object of static storage duration
+(§6.2.4p3): of integer type, not `const`, and with no initialiser
+(§6.7.9p10: it is zero) or initialisers for the whole object. It is
+assigned from the start. -/
+def globVar (g : GlobalVar) : Except String Var :=
+  match g.ty with
+  | .int k =>
+    if g.readOnly then
+      .error s!"{g.name}: const objects of static storage duration are not in the profile yet"
+    else if g.init.all (fun i => match i with
+        | .int off k' _ => decide (off = 0 ∧ k' = k)
+        | _ => false) then
+      .ok { name := g.name, kind := k, init := true }
+    else .error s!"{g.name}: an initialiser that is not in the profile"
+  | t => .error s!"object {g.name} of type {t} is not in the profile"
+
+/-- The scope of a list of objects of static storage duration (§6.2.1p4),
+in the order of the list. -/
+def globVars : List GlobalVar → Except String Scope
+  | [] => .ok []
+  | g :: gs => do
+    let v ← globVar g
+    let Γ ← globVars gs
+    .ok (v :: Γ)
+
+/-- The objects of static storage duration of a program, as a scope: the
+last one first, as start-up lists them (`startup`). -/
+def globScope (gs : List GlobalVar) : Except String Scope :=
+  globVars gs.reverse
+
+/-- Check a program for target `t`: its objects of static storage
+duration and its functions are in the profile, their names are distinct
+(§6.9p3, §6.9p5), and `main` is `int main(void)` (§5.1.2.2.1). -/
 def check (t : safecc.Target) (prog : Program) : Except String Unit := do
-  if !prog.globals.isEmpty then
-    .error "objects with static storage duration are not in the profile yet"
+  let G ← globScope prog.globals
+  if !decide (prog.globals.map (·.name)).Nodup then
+    .error "two objects of static storage duration have one name"
   if !decide (prog.funs.map (·.name)).Nodup then
     .error "two functions have one name"
-  prog.funs.forM (chkFun t.dataModel prog.funs prog.main)
+  prog.funs.forM (chkFun t.dataModel prog.funs G prog.main)
   match prog.funs.find? (fun fd => fd.name == prog.main) with
   | some fd =>
     if fd.type = mainType then .ok () else .error "main is not int main(void) (C17 5.1.2.2.1)"

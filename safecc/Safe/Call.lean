@@ -176,8 +176,9 @@ variable {B : Type} {ctx : Ctx B}
 objects, of which the block's scope holds, all beyond the allocations
 there were. -/
 def Declared (dm : DataModel) (decls : List (Ident × CType)) (vs : List Var) (Γ : Scope)
-    (env : Env) (ids0 : List AllocId) (m : Mem) (r : Env × List AllocId) (m' : Mem) : Prop :=
-  ∃ news : Env, r.1 = news ++ env ∧ news.length = decls.length ∧ Vars dm m' (vs ++ Γ) r.1 ∧
+    (env tl : Env) (ids0 : List AllocId) (m : Mem) (r : Env × List AllocId) (m' : Mem) : Prop :=
+  ∃ news : Env, r.1 = news ++ env ∧ news.length = decls.length ∧
+    Vars dm m' (vs ++ Γ) (r.1 ++ tl) ∧
     Frame [] m m' ∧ (∀ i ∈ r.2, i ∈ ids0 ∨ m.allocs.length ≤ i) ∧
     (∀ i ∈ ids r.1, i ∈ ids env ∨ m.allocs.length ≤ i)
 
@@ -186,13 +187,13 @@ theorem allocFold {dm : DataModel} (hpos : ∀ k, 0 < dm.sizeOf k)
     (hf : ∀ env ids x k m, f (env, ids) (x, .int k) m =
       (allocObject (dm.sizeOf k) (dm.sizeOf k) >>= fun r =>
         pure ((x, ⟨.alloc r.1, r.2⟩) :: env, r.1 :: ids)) m) :
-    ∀ (decls : List (Ident × CType)) (vs : List Var) (Γ : Scope) (env : Env) (ids0 : List AllocId)
-      (m : Mem), declVars false decls = .ok vs → Vars dm m Γ env →
-      OkA (decls.foldlM f (env, ids0) m) (Declared dm decls vs Γ env ids0 m)
-  | [], vs, Γ, env, ids0, m, hd, hv => by
+    ∀ (decls : List (Ident × CType)) (vs : List Var) (Γ : Scope) (env tl : Env)
+      (ids0 : List AllocId) (m : Mem), declVars false decls = .ok vs → Vars dm m Γ (env ++ tl) →
+      OkA (decls.foldlM f (env, ids0) m) (Declared dm decls vs Γ env tl ids0 m)
+  | [], vs, Γ, env, tl, ids0, m, hd, hv => by
     cases hd
     exact ⟨[], rfl, rfl, hv, Frame.refl _ _, fun i hi => .inl hi, fun i hi => .inl hi⟩
-  | (x, t) :: ds, vs, Γ, env, ids0, m, hd, hv => by
+  | (x, t) :: ds, vs, Γ, env, tl, ids0, m, hd, hv => by
     obtain ⟨k, vs', rfl, hds, rfl⟩ := declVars_cons hd
     rw [List.foldlM_cons]
     have h1 : OkA (f (env, ids0) (x, .int k) m) (fun r m1 => ∃ base,
@@ -209,10 +210,11 @@ theorem allocFold {dm : DataModel} (hpos : ∀ k, 0 < dm.sizeOf k)
     refine OkA.bind h1 ?_
     rintro _ m1 ⟨base, rfl, hh, hlen, hpres⟩
     have hv1 : Vars dm m1 ({ name := x, kind := k, init := false } :: Γ)
-        ((x, ⟨.alloc m.allocs.length, base⟩) :: env) :=
+        ((x, ⟨.alloc m.allocs.length, base⟩) :: (env ++ tl)) :=
       ⟨rfl, ⟨_, hh, fun hi => Nat.lt_irrefl _ (hv.ids_lt _ hi)⟩,
         hv.of_eq fun i hi => hpres i (hv.ids_lt i hi)⟩
-    refine (allocFold hpos f hf ds vs' _ _ (m.allocs.length :: ids0) m1 hds hv1).mono ?_
+    refine (allocFold hpos f hf ds vs' _ ((x, ⟨.alloc m.allocs.length, base⟩) :: env) tl
+      (m.allocs.length :: ids0) m1 hds hv1).mono ?_
     rintro r m2 ⟨news, hr, hnl, hvs, hfr, hids, henv⟩
     refine ⟨news ++ [(x, ⟨.alloc m.allocs.length, base⟩)], by simp [hr], by simp [hnl],
       by simpa using hvs, ⟨by have := hfr.1; omega, fun j hj _ => ?_⟩, fun i hi => ?_, fun i hi => ?_⟩
@@ -231,11 +233,11 @@ theorem allocFold {dm : DataModel} (hpos : ∀ k, 0 < dm.sizeOf k)
 
 /-- The declarations of a block (§6.8.2, §6.2.4p6). -/
 theorem allocObjects_spec (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {decls : List (Ident × CType)}
-    {vs : List Var} {Γ : Scope} {env : Env} {m : Mem} (hd : declVars false decls = .ok vs)
-    (hv : Vars ctx.dm m Γ env) :
-    OkA (allocObjects ctx env decls m) (Declared ctx.dm decls vs Γ env [] m) := by
+    {vs : List Var} {Γ : Scope} {env tl : Env} {m : Mem} (hd : declVars false decls = .ok vs)
+    (hv : Vars ctx.dm m Γ (env ++ tl)) :
+    OkA (allocObjects ctx env decls m) (Declared ctx.dm decls vs Γ env tl [] m) := by
   unfold allocObjects
-  exact allocFold hpos _ (fun env ids x k m => rfl) decls vs Γ env [] m hd hv
+  exact allocFold hpos _ (fun env ids x k m => rfl) decls vs Γ env tl [] m hd hv
 
 /-! ## The end of a lifetime -/
 
@@ -312,10 +314,10 @@ theorem bindParams_spec (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {fty : CType}
   have hd0 := declVars_flag false hd
   unfold bindParams
   simp only [bne_self_eq_false, Bool.false_eq_true, hlen, false_or, ↓reduceIte]
-  refine OkA.bind (allocObjects_spec (Γ := []) hpos hd0 trivial) ?_
+  refine OkA.bind (allocObjects_spec (Γ := []) (tl := []) hpos hd0 trivial) ?_
   rintro ⟨env, ids1⟩ m1 ⟨news, hr, hnl, hvs, hfr, hids, henv⟩
   dsimp only at hr hvs hids henv ⊢
-  rw [List.append_nil] at hvs
+  rw [List.append_nil, List.append_nil] at hvs
   have hloop := bindLoop (ctx := ctx) (env := env)
     (fun x _ => match List.lookup x.1.fst env with
       | some p => do

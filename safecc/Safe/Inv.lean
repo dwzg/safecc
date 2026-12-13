@@ -271,6 +271,91 @@ theorem Vars.frame_nil {m m' : Mem} {Γ : Scope} {env : Env} (h : Vars dm m Γ e
     (hf : Frame [] m m') : Vars dm m' Γ env :=
   h.of_eq fun i hi => hf.2 i (h.ids_lt i hi) (by simp [ids])
 
+/-! ## Objects of static storage duration
+
+They are the tail of every environment (`lookupVar`, §6.2.1p4), and of
+every scope. -/
+
+theorem ids_append : ∀ (a b : Env), ids (a ++ b) = ids a ++ ids b
+  | [], _ => rfl
+  | (_, p) :: a, b => by
+    simp only [List.cons_append, ids]
+    split <;> simp [ids_append a b]
+
+theorem Vars.length {m : Mem} : ∀ {Γ : Scope} {env : Env}, Vars dm m Γ env →
+    Γ.length = env.length
+  | [], [], _ => rfl
+  | [], _ :: _, h => h.elim
+  | _ :: _, [], h => h.elim
+  | _ :: _, (_, _) :: _, h => by simp [Vars.length h.2.2]
+
+/-- Two environments with distinct objects, one after the other. -/
+theorem Vars.append {m : Mem} {Δ : Scope} {tl : Env} : ∀ {Γ : Scope} {env : Env},
+    Vars dm m Γ env → Vars dm m Δ tl → (∀ i ∈ ids env, i ∉ ids tl) → Vars dm m (Γ ++ Δ) (env ++ tl)
+  | [], [], _, ht, _ => ht
+  | [], _ :: _, h, _, _ => h.elim
+  | _ :: _, [], h, _, _ => h.elim
+  | v :: Γ, (x, p) :: env, h, ht, hd => by
+    obtain ⟨hx, ⟨id, hh, hid⟩, hr⟩ := h
+    have hp := hh.prov
+    refine ⟨hx, ⟨id, hh, ?_⟩, Vars.append hr ht fun i hi => hd i ?_⟩
+    · show id ∉ ids (env ++ tl)
+      rw [ids_append, List.mem_append]
+      rintro (h1 | h1)
+      · exact hid h1
+      · exact hd id (by simp only [ids, hp]; exact List.mem_cons_self) h1
+    · simp only [ids, hp]; exact List.mem_cons_of_mem _ hi
+
+/-- The objects of an environment are not among those after it. -/
+theorem Vars.disjoint {m : Mem} {tl : Env} : ∀ {Γ : Scope} {env : Env},
+    Vars dm m Γ (env ++ tl) → ∀ i ∈ ids env, i ∉ ids tl
+  | _, [], _, _, hi => by simp [ids] at hi
+  | [], _ :: _, h, _, _ => h.elim
+  | v :: Γ, (x, p) :: env, h, i, hi => by
+    obtain ⟨-, ⟨id, hh, hid⟩, hr⟩ := h
+    simp only [ids, hh.prov, List.mem_cons] at hi
+    rcases hi with rfl | hi
+    · exact fun h1 => hid (by
+        show i ∈ ids (env ++ tl)
+        rw [ids_append]; exact List.mem_append_right _ h1)
+    · exact Vars.disjoint hr i hi
+
+/-- The scope without the objects of the environment is the scope of the
+objects of static storage duration, where the check has seen that. -/
+theorem Vars.drop_eq {m : Mem} {Γ G : Scope} {env tl : Env} (h : Vars dm m Γ (env ++ tl))
+    (hl : G.length = tl.length) (hg : Scope.globsOk G Γ = true) : Γ.drop env.length = G := by
+  have hlen := h.length
+  rw [List.length_append] at hlen
+  have he : Γ.length - G.length = env.length := by omega
+  unfold Scope.globsOk at hg
+  rw [← he]; exact of_decide_eq_true hg
+
+/-- The objects of static storage duration of a scope whose tail they
+are. -/
+theorem Vars.tail {m : Mem} {Γ G : Scope} {env tl : Env} (h : Vars dm m Γ (env ++ tl))
+    (hl : G.length = tl.length) (hg : Scope.globsOk G Γ = true) : Vars dm m G tl := by
+  have hd := Vars.drop (news := env) h
+  rwa [h.drop_eq hl hg] at hd
+
+/-- After a call: the caller's own objects are as before, and the objects
+of static storage duration as the callee left them. -/
+theorem Vars.splice {m m' : Mem} {G : Scope} {tl : Env} : ∀ {Γ : Scope} {env : Env},
+    Vars dm m Γ (env ++ tl) → (∀ i ∈ ids env, m'.allocs[i]? = m.allocs[i]?) → Vars dm m' G tl →
+    Γ.drop env.length = G → Vars dm m' Γ (env ++ tl)
+  | _, [], _, _, hG, hl => by subst hl; exact hG
+  | [], _ :: _, h, _, _, _ => h.elim
+  | v :: Γ, (x, p) :: env, h, he, hG, hl => by
+    obtain ⟨hx, ⟨id, hh, hid⟩, hr⟩ := h
+    have hp := hh.prov
+    exact ⟨hx, ⟨id, hh.of_eq (he id (by simp only [ids, hp]; exact List.mem_cons_self)), hid⟩,
+      Vars.splice hr (fun i hi => he i (by simp only [ids, hp]; exact List.mem_cons_of_mem _ hi))
+        hG hl⟩
+
+/-- A computation on the objects of static storage duration is one on
+any environment. -/
+theorem Frame.of_tail {env tl : Env} {m m' : Mem} (h : Frame tl m m') : Frame (env ++ tl) m m' :=
+  ⟨h.1, fun j hj hn => h.2 j hj fun hi => hn (by rw [ids_append]; exact List.mem_append_right _ hi)⟩
+
 end
 
 /-! ## Functions -/
@@ -302,12 +387,15 @@ theorem FunMem.frame {m m' : Mem} {Γ : Scope} {env : Env} (h : FunMem ctx funs 
     cases hb
     exact h6 hk
 
-/-- The scope holds of the environment, and the functions are in place. -/
+/-- The scope holds of the environment, whose outermost objects are those
+of static storage duration (`lookupVar`, §6.2.1p4), and the functions are
+in place. -/
 def Good (ctx : Ctx Stmt) (funs : List FunDef) (m : Mem) (Γ : Scope) (env : Env) : Prop :=
-  Vars ctx.dm m Γ env ∧ FunMem ctx funs m
+  Vars ctx.dm m Γ (env ++ ctx.globals) ∧ FunMem ctx funs m
 
 theorem Good.frame {m m' : Mem} {Γ Δ : Scope} {env : Env} (h : Good ctx funs m Γ env)
-    (hf : Frame env m m') (hv : Vars ctx.dm m' Δ env) : Good ctx funs m' Δ env :=
+    (hf : Frame (env ++ ctx.globals) m m') (hv : Vars ctx.dm m' Δ (env ++ ctx.globals)) :
+    Good ctx funs m' Δ env :=
   ⟨hv, h.2.frame h.1 hf⟩
 
 theorem Good.weaken {m : Mem} {Γ Δ : Scope} {env : Env} (h : Good ctx funs m Δ env)

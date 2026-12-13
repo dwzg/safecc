@@ -16,6 +16,11 @@ So the theorem of the checked compiler (`compileChecked_correct`) holds
 for such a program under one assumption on its execution, that it does not
 run out of memory: `compileSafe_correct`.
 
+Start-up (§5.1.2) gives the invariant of the proof for the call of `main`
+(`startup_good`): the objects of static storage duration are objects of
+their types, zero (§6.7.9p10) or with their initialisers stored, and the
+functions are allocated.
+
 The proof joins three results. The interpreter stops a checked program
 only for a permitted reason (`soundAll`). The interpreter and the C machine
 agree (`safecc.C.Machine.simAll`). And the machine applies an arithmetic
@@ -35,20 +40,22 @@ open safecc.Compiler (LTS cLTS cChecked cTrap frameTraps)
 /-- A loop over a list keeps a relation between the elements seen, last
 first, and the state. -/
 theorem forIn_rel {α σ ε : Type} {f : α → σ → Except ε (ForInStep σ)} (P : List α → σ → Prop)
-    (hf : ∀ done a s r, P done s → f a s = .ok r → ∃ s', r = .yield s' ∧ P (a :: done) s') :
-    ∀ (l : List α) done s0 s, P done s0 → forIn l s0 f = .ok s → P (l.reverse ++ done) s := by
+    (Q : α → Prop)
+    (hf : ∀ done a s r, Q a → P done s → f a s = .ok r → ∃ s', r = .yield s' ∧ P (a :: done) s') :
+    ∀ (l : List α), (∀ a ∈ l, Q a) → ∀ done s0 s, P done s0 → forIn l s0 f = .ok s →
+      P (l.reverse ++ done) s := by
   intro l
   induction l with
-  | nil => intro done s0 s h e; cases e; exact h
+  | nil => intro _ done s0 s h e; cases e; exact h
   | cons a l ih =>
-    intro done s0 s h e
+    intro hq done s0 s h e
     rw [List.forIn_cons] at e
     cases hfa : f a s0 with
     | error err => rw [hfa] at e; cases e
     | ok r =>
       rw [hfa] at e
-      obtain ⟨s', rfl, hp⟩ := hf done a s0 r h hfa
-      have := ih (a :: done) s' s hp e
+      obtain ⟨s', rfl, hp⟩ := hf done a s0 r (hq a List.mem_cons_self) h hfa
+      have := ih (fun b hb => hq b (List.mem_cons_of_mem _ hb)) (a :: done) s' s hp e
       rwa [List.reverse_cons, List.append_assoc]
 
 /-- A new allocation is the last one, of the kind asked for (§6.2.4). -/
@@ -72,11 +79,11 @@ inductive FunsAt (m : Mem) : List Ident → List (Ident × Pointer) → List All
 
 theorem FunsAt.mono {m m' : Mem} {ns : List Ident} {ptrs : List (Ident × Pointer)}
     {ids : List AllocId} (h : FunsAt m ns ptrs ids)
-    (hm : ∀ (id : Nat) a, m.allocs[id]? = some a → m'.allocs[id]? = some a) :
+    (hm : ∀ (id : Nat) a, m.allocs[id]? = some a → a.kind ≠ .object → m'.allocs[id]? = some a) :
     FunsAt m' ns ptrs ids := by
   induction h with
   | nil => exact .nil
-  | cons _ ha hk hn ih => exact .cons ih (hm _ _ ha) hk hn
+  | cons _ ha hk hn ih => exact .cons ih (hm _ _ ha (by rw [hk]; nofun)) hk hn
 
 theorem FunsAt.lt {m : Mem} {ns : List Ident} {ptrs : List (Ident × Pointer)}
     {ids : List AllocId} (h : FunsAt m ns ptrs ids) : ∀ id ∈ ids, id < m.allocs.length := by
@@ -123,13 +130,67 @@ theorem FunsAt.find {m : Mem} {ns : List Ident} {ptrs : List (Ident × Pointer)}
         · simp only [List.lookup, hne]; exact h1
         · simp only [List.zip_cons_cons, List.lookup, hid]; exact h3
 
-/-- Start-up of a program with no objects of static storage duration
-allocates its functions and nothing else (§5.1.2). -/
-theorem startup_funs {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {fs : List Ident}
-    {pf : Platform} {r : Startup} (h : startup dm xlen cs [] fs pf = .ok r) :
-    FunsAt r.mem fs.reverse r.funPtrs r.funIds := by
+/-- What the check of an object of static storage duration establishes
+(§6.2.4p3, §6.7.9). -/
+theorem globVar_ok {g : GlobalVar} {v : Var} (h : globVar g = .ok v) :
+    ∃ k, g.ty = .int k ∧ g.readOnly = false ∧ (∀ i ∈ g.init, ∃ x, i = InitItem.int 0 k x) ∧
+      v = { name := g.name, kind := k, init := true } := by
+  unfold globVar at h
+  split at h
+  · rename_i k hty
+    split at h
+    · cases h
+    · rename_i hro
+      split at h
+      · rename_i hall
+        cases h
+        refine ⟨k, hty, by simpa using hro, fun i hi => ?_, rfl⟩
+        have := List.all_eq_true.1 hall i hi
+        cases i with
+        | int off k' x =>
+          simp only [decide_eq_true_eq] at this
+          obtain ⟨rfl, rfl⟩ := this
+          exact ⟨x, rfl⟩
+        | addr off y d => cases this
+      · cases h
+  · cases h
+
+/-- Each object of a checked list with distinct names (§6.9p5) is found in
+the list's scope by its name. -/
+theorem globVars_spec : ∀ {l : List GlobalVar} {Γ : Scope}, globVars l = .ok Γ →
+    (l.map (·.name)).Nodup → ∀ g ∈ l, ∃ k, globVar g = .ok ⟨g.name, k, true⟩ ∧
+      Scope.find Γ g.name = some ⟨g.name, k, true⟩ ∧ g.readOnly = false ∧
+      ∀ i ∈ g.init, ∃ x, i = InitItem.int 0 k x
+  | [], _, _, _, g, hg => by cases hg
+  | g0 :: l, Γ, h, hnd, g, hg => by
+    simp only [globVars, bind, Except.bind] at h
+    split at h
+    · cases h
+    rename_i v0 hv0
+    split at h
+    · cases h
+    rename_i Γ' hΓ'
+    cases h
+    obtain ⟨k0, hty0, hro0, hin0, rfl⟩ := globVar_ok hv0
+    simp only [List.map_cons, List.nodup_cons] at hnd
+    rcases List.mem_cons.mp hg with rfl | hg
+    · exact ⟨k0, hv0, by simp [Scope.find], hro0, hin0⟩
+    · obtain ⟨k, h1, h2, h3, h4⟩ := globVars_spec hΓ' hnd.2 g hg
+      refine ⟨k, h1, ?_, h3, h4⟩
+      have hne : (g0.name == g.name) = false :=
+        beq_false_of_ne fun e => hnd.1 (by rw [e]; exact List.mem_map_of_mem hg)
+      simpa [Scope.find, hne] using h2
+
+/-- Start-up (§5.1.2) of a program whose objects of static storage
+duration the check accepts: they are objects of their types, assigned
+(§6.7.9p10), and the functions are allocated. -/
+theorem startup_good {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs : List GlobalVar}
+    {fs : List Ident} {pf : Platform} {r : Startup} {G : Scope} (hpos : ∀ k, 0 < dm.sizeOf k)
+    (hG : globScope gs = .ok G) (hgn : (gs.map (·.name)).Nodup)
+    (h : startup dm xlen cs gs fs pf = .ok r) :
+    FunsAt r.mem fs.reverse r.funPtrs r.funIds ∧ Vars dm r.mem G r.globals := by
   unfold startup at h
-  simp only [bind, Except.bind, List.forIn_nil, pure, Except.pure] at h
+  simp only [bind, Except.bind, pure, Except.pure] at h
   split at h
   · cases h
   rename_i tenv _
@@ -137,33 +198,131 @@ theorem startup_funs {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {fs 
   · cases h
   split at h
   · cases h
-  rename_i v hv
+  rename_i v1 hv1
+  split at h
+  · cases h
+  rename_i v2 hv2
+  split at h
+  · cases h
+  rename_i v3 hv3
+  split at h
+  · cases h
+  rename_i v4 hv4
   cases h
-  have := forIn_rel (P := fun done s => FunsAt s.1 done s.2.1 s.2.2) ?_ fs [] _ _ .nil hv
-  · simpa using this
-  intro done f s r hs hf
-  split at hf
-  · rename_i m' id hal
+  have hG' : globVars gs.reverse = .ok G := hG
+  have hgn' : (gs.reverse.map (·.name)).Nodup := by
+    rw [List.map_reverse]
+    exact List.pairwise_reverse.2 (List.Pairwise.imp Ne.symm hgn)
+  have hspec : ∀ g ∈ gs, ∃ k, globVar g = .ok ⟨g.name, k, true⟩ ∧
+      Scope.find G g.name = some ⟨g.name, k, true⟩ ∧ g.readOnly = false ∧
+      ∀ i ∈ g.init, ∃ x, i = InitItem.int 0 k x := fun g hg =>
+    globVars_spec hG' hgn' g (List.mem_reverse.2 hg)
+  -- the objects (§6.2.4p3): zero
+  have h1 : ∃ Γ, globVars (gs.reverse ++ []) = .ok Γ ∧ Vars dm v1.1 Γ v1.2.1 := by
+    refine forIn_rel (P := fun done s => ∃ Γ, globVars done = .ok Γ ∧ Vars dm s.1 Γ s.2.1)
+      (Q := fun g => ∃ v, globVar g = .ok v) ?_ gs
+      (fun g hg => (hspec g hg).elim fun k hk => ⟨_, hk.1⟩) [] _ _ (by exact ⟨[], rfl, trivial⟩) hv1
+    rintro done g s r ⟨v, hv⟩ ⟨Γ, hΓ, hvars⟩ hf
+    obtain ⟨k, hty, -, -, rfl⟩ := globVar_ok hv
+    simp only [hty, sizeAlign] at hf
+    split at hf
+    · rename_i m' id hal
+      cases hf
+      obtain ⟨hid, a, hm', hk, hl, hro, hs, hb, hbase⟩ := alloc_object_init hal
+      have hmax : max (dm.sizeOf k) 1 = dm.sizeOf k := by have := hpos k; omega
+      rw [hmax] at hs hb hbase
+      have hb' : a.bytes = List.replicate (dm.sizeOf k) (.byte 0 .empty) := by
+        rw [hb]; exact List.take_left' (by simp)
+      have hget : m'.allocs[id]? = some a := by rw [hm', hid]; simp
+      have hget' : m'.allocs[id]! = a := by rw [hm', hid]; simp
+      refine ⟨_, rfl, (⟨g.name, k, true⟩ : Var) :: Γ, by simp [globVars, hv, hΓ, bind, Except.bind], rfl,
+        ⟨id, ⟨a, hget, by rw [hget'], hl, hk, hro, hs, by rw [hb']; simp, hbase,
+          fun _ => by rw [hb']; exact decode_zero dm k _⟩, fun hmem => ?_⟩,
+        hvars.of_eq fun i hi => ?_⟩
+      · exact absurd (hid ▸ hvars.ids_lt id hmem) (Nat.lt_irrefl _)
+      · rw [hm', List.getElem?_append_left (hvars.ids_lt i hi)]
+    · cases hf
+  obtain ⟨Γ, hΓ, hvars1⟩ := h1
+  rw [List.append_nil, hG'] at hΓ
+  cases hΓ
+  -- the functions (§6.3.2.1p4)
+  have h2 : FunsAt v2.1 (fs.reverse ++ []) v2.2.1 v2.2.2 ∧ Vars dm v2.1 G v1.2.1 := by
+    refine forIn_rel (P := fun done s => FunsAt s.1 done s.2.1 s.2.2 ∧ Vars dm s.1 G v1.2.1)
+      (Q := fun _ => True) ?_ fs (fun _ _ => trivial) [] _ _ ⟨.nil, hvars1⟩ hv2
+    rintro done f s r - ⟨hs, hvs⟩ hf
+    split at hf
+    · rename_i m' id hal
+      cases hf
+      obtain ⟨hid, a, hm', hk⟩ := alloc_last hal
+      refine ⟨_, rfl, ?_, hvs.of_eq fun i hi => ?_⟩
+      · have hget : m'.allocs[id]? = some a := by rw [hm', hid]; simp
+        have hb : m'.allocs[id]! = a := by rw [hm', hid]; simp
+        show FunsAt m' (f :: done) ((f, ⟨.alloc id, m'.allocs[id]!.base⟩) :: s.2.1) (id :: s.2.2)
+        rw [hb]
+        refine .cons (hs.mono fun j b hj _ => ?_) hget hk fun hmem => ?_
+        · rw [hm', List.getElem?_append_left (List.getElem?_eq_some_iff.1 hj).1]; exact hj
+        · exact absurd (hid ▸ hs.lt id hmem) (Nat.lt_irrefl _)
+      · rw [hm', List.getElem?_append_left (hvs.ids_lt i hi)]
+    · cases hf
+  -- the initialisers (§6.7.9p11)
+  have h3 : FunsAt v3 (fs.reverse ++ []) v2.2.1 v2.2.2 ∧ Vars dm v3 G v1.2.1 := by
+    refine forIn_rel
+      (P := fun _ s => FunsAt s (fs.reverse ++ []) v2.2.1 v2.2.2 ∧ Vars dm s G v1.2.1)
+      (Q := fun g => ∃ k, Scope.find G g.name = some ⟨g.name, k, true⟩ ∧
+        ∀ i ∈ g.init, ∃ x, i = InitItem.int 0 k x) ?_ gs
+      (fun g hg => (hspec g hg).elim fun k hk => ⟨k, hk.2.1, hk.2.2.2⟩) [] _ _ h2 hv3
+    rintro - g s r ⟨k, hfind, hinit⟩ ⟨hfa, hvs⟩ hf
+    obtain ⟨-, p, hlk, -⟩ := hvs.find hfind
+    simp only [hlk] at hf
+    split at hf
+    · cases hf
+    · rename_i m' hin
+      cases hf
+      refine ⟨_, rfl, ?_⟩
+      refine forIn_rel
+        (P := fun _ s => FunsAt s (fs.reverse ++ []) v2.2.1 v2.2.2 ∧ Vars dm s G v1.2.1)
+        (Q := fun i => ∃ x, i = InitItem.int 0 k x) ?_ g.init hinit [] _ _ ⟨hfa, hvs⟩ hin
+      rintro - i s r ⟨x, rfl⟩ ⟨hfa, hvs⟩ hf
+      obtain ⟨id, p', hlk', hh, -, hcont⟩ := hvs.find hfind
+      rw [hlk] at hlk'
+      cases hlk'
+      have hbs : (Mem.encodeInt (dm.sizeOf k) (dm.convert k x)).length = dm.sizeOf k := by
+        simp [Mem.encodeInt, Mem.leBytes_length]
+      obtain ⟨a, ha, hst⟩ := storeBytes_holds1 hh hbs
+      obtain ⟨hh', hu⟩ := holds_set (b' := true) hh ha hbs fun _ => decode_encode dm k _ x
+      have hst' : s.storeBytes { prov := p.prov, addr := p.addr + 0 }
+          (Mem.encodeInt (dm.sizeOf k) (dm.convert k x)) 1 = _ := hst
+      simp only [hst'] at hf
+      cases hf
+      refine ⟨_, rfl, hfa.mono fun j b hj hb => ?_, (hcont _ hu.2).2 hh'⟩
+      obtain ⟨a0, ha0, -, -, hk0, -⟩ := hh
+      have hne : j ≠ id := fun e => hb (by
+        rw [e, ha0] at hj
+        cases hj
+        exact hk0)
+      rw [hu.2 j hne]
+      exact hj
+  -- no object is `const`
+  have h4 : v4 = v3 := by
+    refine forIn_rel (P := fun _ s => s = v3) (Q := fun g => g.readOnly = false) ?_ gs
+      (fun g hg => (hspec g hg).elim fun k hk => hk.2.2.1) [] _ _ rfl hv4
+    rintro - g s r hq hs hf
+    simp only [hq, Bool.false_eq_true, ↓reduceIte] at hf
     cases hf
-    obtain ⟨hid, a, hm', hk⟩ := alloc_last hal
-    refine ⟨_, rfl, ?_⟩
-    have hget : m'.allocs[id]? = some a := by rw [hm', hid]; simp
-    have hb : m'.allocs[id]! = a := by rw [hm', hid]; simp
-    show FunsAt m' (f :: done) ((f, ⟨.alloc id, m'.allocs[id]!.base⟩) :: s.2.1) (id :: s.2.2)
-    rw [hb]
-    refine .cons (hs.mono fun j b hj => ?_) hget hk fun hmem => ?_
-    · rw [hm', List.getElem?_append_left (List.getElem?_eq_some_iff.1 hj).1]; exact hj
-    · exact absurd (hid ▸ hs.lt id hmem) (Nat.lt_irrefl _)
-  · cases hf
+    exact ⟨_, rfl, hs⟩
+  rw [h4]
+  exact ⟨by simpa using h3.1, h3.2⟩
 
-/-- What start-up gives a program with no objects of static storage
-duration and distinct function names (§6.9p3): the target's data model,
-the pointer to `main`, and every function where the context says. -/
-theorem start_funMem {t : safecc.Target} {prog : Program} {pf : Platform} {ctx : Ctx Stmt}
-    {m : Mem} {p : Pointer} (hg : prog.globals = []) (hnd : (prog.funs.map (·.name)).Nodup)
-    (h : startProgram t prog pf = .ok (ctx, m, p)) :
+/-- What start-up gives a program whose objects of static storage
+duration the check accepts, with distinct names of objects and of
+functions (§6.9p3, §6.9p5): the target's data model, the pointer to `main`,
+every function where the context says, and the objects assigned. -/
+theorem start_good {t : safecc.Target} {prog : Program} {pf : Platform} {ctx : Ctx Stmt}
+    {m : Mem} {p : Pointer} {G : Scope} (hpos : ∀ k, 0 < t.dataModel.sizeOf k)
+    (hG : globScope prog.globals = .ok G) (hgn : (prog.globals.map (·.name)).Nodup)
+    (hnd : (prog.funs.map (·.name)).Nodup) (h : startProgram t prog pf = .ok (ctx, m, p)) :
     ctx.dm = t.dataModel ∧ ctx.mainName = prog.main ∧ ctx.funPtrs.lookup prog.main = some p ∧
-      FunMem ctx prog.funs m := by
+      FunMem ctx prog.funs m ∧ Vars ctx.dm m G ctx.globals := by
   unfold startProgram initProgram at h
   simp only [bind, Except.bind] at h
   split at h
@@ -176,11 +335,11 @@ theorem start_funMem {t : safecc.Target} {prog : Program} {pf : Platform} {ctx :
   split at h
   · rename_i hm
     cases h
-    refine ⟨rfl, rfl, hm, fun g fd hfind => ?_⟩
-    rw [hg] at hsu
+    obtain ⟨hfa, hvars⟩ := startup_good hpos hG hgn hsu
+    refine ⟨rfl, rfl, hm, fun g fd hfind => ?_, hvars⟩
     have hmem : fd ∈ prog.funs.reverse := List.mem_reverse.2 (List.mem_of_find?_eq_some hfind)
     have hname : fd.name = g := by simpa using List.find?_some hfind
-    obtain ⟨q, id, a, h1, h2, h3, -, h5, h6, h7⟩ := (startup_funs hsu).find prog.funs.reverse
+    obtain ⟨q, id, a, h1, h2, h3, -, h5, h6, h7⟩ := hfa.find prog.funs.reverse
       (by rw [List.map_reverse]) (List.pairwise_reverse.2 (List.Pairwise.imp Ne.symm hnd)) fd hmem
     exact ⟨q, id, a, hname ▸ h1, h2, h3, h5, h6, h7⟩
   · cases h
@@ -202,14 +361,18 @@ theorem forM_ok {α : Type} {f : α → Except String Unit} :
 
 /-- What the check of a program establishes. -/
 theorem check_ok {t : safecc.Target} {prog : Program} (h : check t prog = .ok ()) :
-    prog.globals = [] ∧ (prog.funs.map (·.name)).Nodup ∧
-      (∀ fd ∈ prog.funs, chkFun t.dataModel prog.funs prog.main fd = .ok ()) ∧
+    ∃ G, globScope prog.globals = .ok G ∧ (prog.globals.map (·.name)).Nodup ∧
+      (prog.funs.map (·.name)).Nodup ∧
+      (∀ fd ∈ prog.funs, chkFun t.dataModel prog.funs G prog.main fd = .ok ()) ∧
       ∃ fd, prog.funs.find? (fun fd => fd.name == prog.main) = some fd ∧ fd.type = mainType := by
   unfold check at h
   simp only [bind, Except.bind] at h
   split at h
   · cases h
-  rename_i hg
+  rename_i G hG
+  split at h
+  · cases h
+  rename_i hgn
   split at h
   · cases h
   rename_i hnd
@@ -220,7 +383,7 @@ theorem check_ok {t : safecc.Target} {prog : Program} (h : check t prog = .ok ()
   · rename_i fd hfind
     split at h
     · rename_i hty
-      exact ⟨by simpa using hg, by simpa using hnd, forM_ok hall, fd, hfind, hty⟩
+      exact ⟨G, hG, by simpa using hgn, by simpa using hnd, forM_ok hall, fd, hfind, hty⟩
     · cases h
   · cases h
 
@@ -317,13 +480,13 @@ theorem checked_fault {t : safecc.Target} {prog : Program} {pf : Platform} {ctx 
     (h : startProgram t prog pf = .ok (ctx, m, p)) {n : Nat} {f : Fault}
     (hr : (cChecked ctx).run n (.call mainType (.ptr p) [] [], m) = .error f) :
     f = .outOfMemory := by
-  obtain ⟨hg, hnd, hall, fd, hfind, hty⟩ := check_ok hc
-  obtain ⟨hdm, hmain, hlook, hfm⟩ := start_funMem hg hnd h
-  have hpos : ∀ k, 0 < ctx.dm.sizeOf k := by
-    rw [hdm]
+  obtain ⟨G, hG, hgn, hnd, hall, fd, hfind, hty⟩ := check_ok hc
+  have hpos' : ∀ k, 0 < t.dataModel.sizeOf k := by
     simp only [safecc.Target.all, List.mem_cons, List.mem_nil_iff, or_false] at ht
     rcases ht with rfl | rfl <;> intro k <;> cases k <;> decide
-  have hchk : ∀ fd ∈ prog.funs, chkFun ctx.dm prog.funs ctx.mainName fd = .ok () := by
+  obtain ⟨hdm, hmain, hlook, hfm, hvars⟩ := start_good hpos' hG hgn hnd h
+  have hpos : ∀ k, 0 < ctx.dm.sizeOf k := by rw [hdm]; exact hpos'
+  have hchk : ∀ fd ∈ prog.funs, chkFun ctx.dm prog.funs G ctx.mainName fd = .ok () := by
     rw [hdm, hmain]; exact hall
   obtain ⟨hret, hpar⟩ : fd.ret = .int .int ∧ fd.params = [] := by
     have := hty
@@ -345,8 +508,8 @@ theorem checked_fault {t : safecc.Target} {prog : Program} {pf : Platform} {ctx 
       | _ => cases ht) n _ f hr
   have hm := machine_of_lts k _ _ _ _ hk
   have hstep : Machine.step ctx s' m' = .error f := hstep
-  have hsound := (soundAll hpos hchk (k + 2)).call prog.main fd p [] m hfind hlook hfm
-    (by rw [hpar]; rfl) (by intro v hv; cases hv) (.int .int) (by rw [hret]; rfl)
+  have hsound := (soundAll hpos hvars.length hchk (k + 2)).call prog.main fd p [] m hfind hlook
+    hfm hvars     (by rw [hpar]; rfl) (by intro v hv; cases hv) (.int .int) (by rw [hret]; rfl)
   rw [hty] at hsound
   have hsim := (Machine.simAll (ctx := ctx) (k + 2)).call mainType (.ptr p) [] [] m
   cases hF : s'.isFinal with

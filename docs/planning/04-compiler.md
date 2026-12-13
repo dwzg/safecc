@@ -27,7 +27,7 @@ The theorem for the whole compiler, and for every pass, has this form:
 Programs with undefined behaviour get no guarantee, as the standard allows.
 The *safe profile* is what lets users establish the hypothesis: accepted
 programs are proved not to fail, except by running out of memory. Its
-first stage is done (`07-safe-profile.md`).
+first stages are done (`07-safe-profile.md`).
 
 ## Proof method: forward simulation plus determinism
 

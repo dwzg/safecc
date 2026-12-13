@@ -246,9 +246,15 @@ theorem holds_check {dm : DataModel} {m : Mem} {k : IntKind} {b : Bool} {id : Al
   obtain ⟨a, ha, rfl, hl, hk, hro, hs, hbl, hal, hi⟩ := h
   simp [Mem.check, ha, hl, hk, hs, hal]
 
-theorem lookupVar_ok {env : Env} {x : Ident} {p : Pointer} (h : env.lookup x = some p) (m : Mem) :
+/-- A name denotes the innermost object of that name, the objects of
+static storage duration being the outermost (§6.2.1p4). -/
+theorem lookupVar_ok {env : Env} {x : Ident} {p : Pointer}
+    (h : (env ++ ctx.globals).lookup x = some p) (m : Mem) :
     lookupVar ctx env x m = .ok (p, m) := by
-  simp [lookupVar, h]; rfl
+  have e : (env.lookup x <|> ctx.globals.lookup x) = some p := by
+    rw [← h, List.lookup_append]
+    cases env.lookup x <;> rfl
+  simp [lookupVar, e]; rfl
 
 /-- Reading an assigned integer object gives an integer (§6.3.2.1p2). -/
 theorem loadVal_int {m : Mem} {k : IntKind} {id : AllocId} {p : Pointer}
@@ -292,6 +298,39 @@ theorem storeBytes_holds {dm : DataModel} {m : Mem} {k : IntKind} {b : Bool} {id
   have hw : Mem.writeAt a.bytes 0 bs = bs := by simp [Mem.writeAt, hbs, hbl]
   simp only [Mem.storeBytes, hbs, hc, bind, Except.bind, ha, hro, hw]
   rfl
+
+/-- A store of the bytes of an initialiser at start-up (`startup`,
+§6.7.9p11), which asks for no alignment. -/
+theorem storeBytes_holds1 {dm : DataModel} {m : Mem} {k : IntKind} {b : Bool} {id : AllocId}
+    {p : Pointer} {bs : List MemByte} (h : Holds dm m k b id p) (hbs : bs.length = dm.sizeOf k) :
+    ∃ a, m.allocs[id]? = some a ∧ m.storeBytes p bs 1 =
+      .ok { m with allocs := m.allocs.set id { a with bytes := bs } } := by
+  obtain ⟨a, ha, rfl, hl, hk, hro, hs, hbl, hal, hi⟩ := h
+  refine ⟨a, ha, ?_⟩
+  have hc : m.check ⟨.alloc id, a.base⟩ (dm.sizeOf k) 1 = .ok (id, 0) := by
+    simp [Mem.check, ha, hl, hk, hs, Nat.mod_one]
+  have hw : Mem.writeAt a.bytes 0 bs = bs := by simp [Mem.writeAt, hbs, hbl]
+  simp only [Mem.storeBytes, hbs, hc, bind, Except.bind, ha, hro, hw]
+  rfl
+
+/-- An object of static storage duration with no initialiser is zero
+(§6.7.9p10), which every integer type can represent (§6.2.6.2p5). -/
+theorem decode_zero (dm : DataModel) (k : IntKind) (s : Nat) :
+    ∃ v, Mem.decodeInt dm k (List.replicate s (.byte 0 .empty)) = .ok v := by
+  have e : List.replicate s (MemByte.byte 0 .empty) =
+      (List.replicate s (0 : UInt8)).map (MemByte.byte · .empty) := by simp
+  have hz : Mem.leValue (List.replicate s 0) = 0 := by
+    induction s with
+    | zero => rfl
+    | succ n ih => simp [List.replicate_succ, Mem.leValue, ih]
+  unfold Mem.decodeInt
+  rw [e, Mem.byteValues_map]
+  simp only [bind, Except.bind, hz]
+  by_cases hb : k = .bool
+  · subst hb
+    exact ⟨_, rfl⟩
+  · simp only [hb, ↓reduceIte]
+    exact ⟨_, rfl⟩
 
 /-- What a store of an integer leaves in an object can be read as an
 integer of its type: of `_Bool`, 0 or 1 (§6.3.1.2, §6.2.6.1). -/
@@ -384,6 +423,24 @@ theorem alloc_object {m m' : Mem} {s al : Nat} {id : AllocId}
   · rename_i hf
     cases h
     refine ⟨rfl, _, rfl, rfl, rfl, rfl, rfl, by simp, ?_⟩
+    simp only [Mem.fits, Bool.and_eq_true, beq_iff_eq] at hf
+    exact hf.1.1.1
+  · cases h
+
+/-- A new object of static storage duration, with its initial bytes
+(§6.2.4p3). -/
+theorem alloc_object_init {m m' : Mem} {s al : Nat} {init : List MemByte} {id : AllocId}
+    (h : m.alloc .object s al false init = some (m', id)) :
+    id = m.allocs.length ∧ ∃ a, m'.allocs = m.allocs ++ [a] ∧ a.kind = .object ∧ a.live = true ∧
+      a.readOnly = false ∧ a.size = max s 1 ∧
+      a.bytes = (init ++ List.replicate (max s 1) MemByte.uninit).take (max s 1) ∧
+      a.base % max al 1 = 0 := by
+  unfold Mem.alloc at h
+  dsimp only at h
+  split at h
+  · rename_i hf
+    cases h
+    refine ⟨rfl, _, rfl, rfl, rfl, rfl, rfl, rfl, ?_⟩
     simp only [Mem.fits, Bool.and_eq_true, beq_iff_eq] at hf
     exact hf.1.1.1
   · cases h

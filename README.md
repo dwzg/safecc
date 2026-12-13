@@ -59,10 +59,10 @@ repository has:
   excluded by its hypothesis. `safecc --run --checked FILE...` runs that
   semantics. On RV32 the checks of 64-bit arithmetic are in the
   functions it is lowered to (tested, not proved);
-- the first stage of the safe profile (`safecc --safe FILE... -o OUT`,
-  `safecc.Safe.check`): programs of functions and local variables of
-  integer types, without pointers, arrays or objects of static storage
-  duration. A program the check accepts fails in the checked semantics
+- the first stages of the safe profile (`safecc --safe FILE... -o OUT`,
+  `safecc.Safe.check`): programs of functions and objects of integer
+  types, automatic or of static storage duration, without pointers or
+  arrays. A program the check accepts fails in the checked semantics
   only by running out of memory (`safecc.Safe.checked_fault`), so the
   theorem of the compiler with run-time checks holds for it with that
   one assumption on its execution (`compileSafe_correct`): no reasoning

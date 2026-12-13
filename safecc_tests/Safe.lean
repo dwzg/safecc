@@ -60,6 +60,20 @@ def outBody (b frag : String) (pre : String := "") : Bool := out (ElabTests.main
 #guard body "int x = 2147483647; return x + 1;" = "in"
 #guard body "int s = 0; for (int i = 0; i < 9; i++) s += i; return s;" "" Target.rv32 = "in"
 
+-- objects of static storage duration of integer type (C17 6.2.4p3), zero
+-- without an initialiser (C17 6.7.9p10)
+#guard prof "int g; int main(void) { return g; }" = "in"
+#guard body "static int s; s = 1; return s;" = "in"
+#guard prof "static int g = 3; unsigned char c = 200; long l = -1; _Bool b = 1;
+  static void bump(void) { g++; c += 100; }
+  int main(void) { bump(); return g + c + (int)l + b; }" = "in"
+#guard prof "static int next(void) { static int n = 10; return n++; }
+  int main(void) { next(); return next(); }" = "in"
+-- an automatic object hides one of static storage duration (C17 6.2.1p4)
+#guard prof "int g; int main(void) { int g = 2; return g; }" = "in"
+#guard prof "extern int g; int main(void) { return g; } int g = 4;" = "in"
+#guard prof "int g = 1; int main(void) { return g; }" Target.rv32 = "in"
+
 /-! ## Outside the profile -/
 
 -- C17 6.3.2.1p2: an object is read before it is assigned
@@ -75,8 +89,11 @@ def outBody (b frag : String) (pre : String := "") : Bool := out (ElabTests.main
 #guard out "static int f(int a) { if (a) return 1; } int main(void) { return f(0); }"
   "f: control may reach the end"
 -- what the profile does not have yet
-#guard out "int g; int main(void) { return g; }" "static storage duration"
-#guard out "int main(void) { static int s; s = 1; return s; }" "static storage duration"
+#guard out "const int k = 5; int main(void) { return k; }" "const objects of static storage"
+#guard out "int a[3]; int main(void) { return 0; }" "object a of type int[3] is not in the profile"
+#guard out "int x; int *p = &x; int main(void) { return 0; }" "object p of type"
+#guard out "int g; int main(void) { int x; g = x; return 0; }" "x may be read before"
+#guard out "long long g = 5; int main(void) { return (int)g; }" "is not in the profile" Target.rv32
 #guard outBody "int a[2]; a[0] = 1; return a[0];" "int[2] is not in the profile"
 #guard outBody "int x = 1; int *p = &x; return *p;" "is not in the profile"
 #guard outBody "struct s { int a; } v; v.a = 1; return v.a;" "is not in the profile"
