@@ -71,6 +71,13 @@ theorem Le.trans : ∀ {Γ Δ Θ : Scope}, Le Γ Δ → Le Δ Θ → Le Γ Θ
       fun h => h2.2.2.2.2.1 (h1.2.2.2.2.1 h), fun i h => h2.2.2.2.2.2.1 i (h1.2.2.2.2.2.1 i h),
       h1.2.2.2.2.2.2.trans h2.2.2.2.2.2.2⟩
 
+theorem Le.append : ∀ {Γ Δ Γ' Δ' : Scope}, Le Γ Δ → Le Γ' Δ' → Le (Γ ++ Γ') (Δ ++ Δ')
+  | [], [], _, _, _, h => h
+  | [], _ :: _, _, _, h, _ => h.elim
+  | _ :: _, [], _, _, h, _ => h.elim
+  | _ :: _, _ :: _, _, _, h, h' =>
+    ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, h.2.2.2.2.2.1, Le.append h.2.2.2.2.2.2 h'⟩
+
 theorem le_spec : ∀ {Γ Δ : Scope}, Γ.le Δ = true → Le Γ Δ
   | [], [], _ => trivial
   | [], _ :: _, h => by simp [Scope.le] at h
@@ -154,7 +161,8 @@ most what `a` holds there. -/
 def Out.Sub (a b : Out) : Prop :=
   (∀ Γ, a.norm = some Γ → ∃ M, b.norm = some M ∧ Le M Γ) ∧
   (∀ Γ, a.brk = some Γ → ∃ M, b.brk = some M ∧ Le M Γ) ∧
-  (∀ Γ, a.cont = some Γ → ∃ M, b.cont = some M ∧ Le M Γ)
+  (∀ Γ, a.cont = some Γ → ∃ M, b.cont = some M ∧ Le M Γ) ∧
+  (∀ l Γ, (l, Γ) ∈ a.gotos → ∃ M, (l, M) ∈ b.gotos ∧ Le M Γ)
 
 theorem Out.join_sub {a b c : Out} (h : a.join b = .ok c) : a.Sub c ∧ b.Sub c := by
   unfold Out.join at h
@@ -169,8 +177,10 @@ theorem Out.join_sub {a b c : Out} (h : a.join b = .ok c) : a.Sub c ∧ b.Sub c 
   · cases h
   rename_i d hd
   cases h
-  exact ⟨⟨(flow_meet hn).1, (flow_meet hk).1, (flow_meet hd).1⟩,
-    ⟨(flow_meet hn).2, (flow_meet hk).2, (flow_meet hd).2⟩⟩
+  exact ⟨⟨(flow_meet hn).1, (flow_meet hk).1, (flow_meet hd).1,
+      fun l Γ h => ⟨Γ, List.mem_append_left _ h, Le.refl _⟩⟩,
+    ⟨(flow_meet hn).2, (flow_meet hk).2, (flow_meet hd).2,
+      fun l Γ h => ⟨Γ, List.mem_append_right _ h, Le.refl _⟩⟩⟩
 
 /-- The ways of leaving a `switch` (§6.8.4.2): the meet over its labels,
 from the way past the body. -/
@@ -180,7 +190,7 @@ theorem fold_join {f : Label → Except String Out} : ∀ (ls : List Label) (o0 
   | [], o0, o, h => by
     cases h
     exact ⟨⟨fun Γ e => ⟨Γ, e, Le.refl Γ⟩, fun Γ e => ⟨Γ, e, Le.refl Γ⟩,
-      fun Γ e => ⟨Γ, e, Le.refl Γ⟩⟩, nofun⟩
+      fun Γ e => ⟨Γ, e, Le.refl Γ⟩, fun _ Γ e => ⟨Γ, e, Le.refl Γ⟩⟩, nofun⟩
   | l :: ls, o0, o, h => by
     rw [List.foldlM_cons] at h
     simp only [bind, Except.bind] at h
@@ -202,8 +212,12 @@ theorem fold_join {f : Label → Except String Out} : ∀ (ls : List Label) (o0 
         obtain ⟨N, hN, hl'⟩ := h2.2.1 M hM
         exact ⟨N, hN, hl'.trans hl⟩,
       fun Γ e => by
-        obtain ⟨M, hM, hl⟩ := ha.2.2 Γ e
-        obtain ⟨N, hN, hl'⟩ := h2.2.2 M hM
+        obtain ⟨M, hM, hl⟩ := ha.2.2.1 Γ e
+        obtain ⟨N, hN, hl'⟩ := h2.2.2.1 M hM
+        exact ⟨N, hN, hl'.trans hl⟩,
+      fun l Γ e => by
+        obtain ⟨M, hM, hl⟩ := ha.2.2.2 l Γ e
+        obtain ⟨N, hN, hl'⟩ := h2.2.2.2 l M hM
         exact ⟨N, hN, hl'.trans hl⟩⟩
     refine ⟨tr h0, fun l' hl' => ?_⟩
     rcases List.mem_cons.mp hl' with rfl | hl'

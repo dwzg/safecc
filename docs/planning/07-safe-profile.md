@@ -131,8 +131,10 @@ the last hypothesis goes (`safecc.Safe.compileBounded_correct`):
     with declarations.
   - `switch` (stage 3), with its labels in the compound statement that
     is its body or in a compound statement of that one; fall through,
-    `break`, and `continue` to an enclosing loop. Labels of `goto` may
-    stand, as long as there is no `goto`.
+    `break`, and `continue` to an enclosing loop. No named label in its
+    body.
+  - `goto` (stage 15), forwards and backwards, out of and into loops,
+    blocks and the branches of an `if` (below).
 - **Not in it yet.** Pointers that are not parameters (objects of
   automatic or static storage duration of pointer type, members that are
   pointers, pointers that are returned), pointers that are assigned,
@@ -141,8 +143,10 @@ the last hypothesis goes (`safecc.Safe.compileBounded_correct`):
   `__counted_by`, pointers to pointers (an array is not converted to a
   pointer except in a subscript of it or as an argument);
   unions, structures with members that are pointers, floating types,
-  `volatile` objects (device registers are in it: stage 13), `goto`, labels of a `switch` inside a loop or a
-  selection statement of its body, calls through pointers, variadic
+  `volatile` objects (device registers are in it: stage 13), labels of a `switch` inside a loop or a
+  selection statement of its body, named labels in the body of a
+  `switch`, `goto` out of a loop the check follows iteration by
+  iteration (that loop is then checked as any other: stage 14), calls through pointers, variadic
   functions. On RV32, a 64-bit integer as an index, and a compound
   assignment, an increment or a decrement of a 64-bit integer that is
   named by an expression with a call or an assignment in it (below).
@@ -563,6 +567,46 @@ runs it (§6.8.5.3p1), with the counter's value known in each
 
 The executable is the same: the check only knows more of the program.
 
+## goto (stage 15)
+
+A `goto` jumps to its label in the function (§6.8.6.1); the semantics
+runs the statement around the label that catches the jump again from
+the label (`Stmt.catches`, `execStmt` with a target). The check gives
+each named label a scope, the entry of the label, and checks the
+statement after the label from it:
+
+- **Forward jumps.** The check meets the `goto`s before their label: it
+  carries them, with the scope each arrives with, to the statements
+  after them (`chkStmt`'s `P`), and the entry of the label is the meet of
+  the scope where control reaches the label in order and those
+  (`entryOf`). Code after a `goto` that nothing reaches but the label
+  is checked from the scopes of the jumps alone.
+- **Backward jumps.** A `goto` after its label is recorded with its
+  scope (`Out.gotos`) and goes outwards until a statement that has the
+  label catches it (`Out.catch`): there it must bring at least the
+  entry of the label (`labsOk`), as a loop's body must bring back at
+  least the scope of its condition.
+- **Blocks.** Leaving a block ends the lifetime of its objects
+  (§6.2.4p6); a jump into a block from outside makes them anew,
+  unassigned (§6.2.4p6, §6.8.6.1). A label in a block may be the target
+  of such a jump only if its entry asks nothing of the block's objects
+  (`Out.pop`); a jump past an initialiser then reads an unassigned
+  object, and the check rejects it.
+- **Limits.** No named label in the body of a `switch` (its jumps are
+  `chkJump`'s); a loop the check follows iteration by iteration (stage
+  14) has no `goto` out of it and no label, or the check takes it as
+  any other. A `goto` to a label that is not in the function is an
+  error of the front end (§6.8.6.1p1), and `chkFun` asks that none is
+  left.
+- **The proof.** `SoundAll` has a sixth part, `goto`: a statement entered
+  at one of its labels with what the label asks ends as the check says
+  (`sound_goto`, by cases on the statement as the semantics seeks the
+  label). The handler at the end of each statement (`sound_catch`) uses
+  it at the same fuel. `chk_labs` says the labels the check records are
+  the statement's named labels.
+
+The executable is the same: the compiler took `goto` before.
+
 ## The proof
 
 Three results are joined (`safecc.Safe.Thm`).
@@ -718,18 +762,15 @@ UART, in the profile with the device).
 
 ## Later stages
 
-1. **`goto`.** The flow analysis has to follow jumps backwards: a scope
-   for each label that every `goto` to it keeps, as a loop keeps the
-   scope of its condition.
-2. **Unions.**
-3. **More pointers.** Objects of pointer type that are not parameters
+1. **Unions.**
+2. **More pointers.** Objects of pointer type that are not parameters
    and pointers that are returned, where the check can follow the
    lifetime of what they point to; null pointers with a check at the
    dereference; an object a function fills (a parameter that points to
    an unassigned object and is assigned on every path); counted
    pointers that are moved (`p + k` for `n - k` elements) and counted
    pointers that are members.
-4. **Bounds for recursion.** A function that calls itself with a
+3. **Bounds for recursion.** A function that calls itself with a
    measure that decreases has a bound too; the check would have to find
    the measure and its greatest value.
 

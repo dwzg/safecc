@@ -402,7 +402,16 @@ def frozen (src : String) : String :=
 #guard body "int a[300] = {0}; return a[299];" = "in"
 #guard outBody "int x = 1; int *p = &x; return *p;" "is not in the profile"
 #guard outBody "double d = 1.5; return (int)d;" "__safecc_fp_"
-#guard outBody "int x = 0; l: x++; if (x < 3) goto l; return x;" "not in the profile (goto)"
+#guard body "int x = 0; l: x++; if (x < 3) goto l; return x;" = "in"
+-- goto (stage 15): a label is checked from what every jump to it brings
+#guard body "int x; if (1) goto l; x = 1; l: x = 2; return x;" = "in"
+#guard outBody "int c = 1; int x; if (c) goto l; x = 1; l: return x;" "x may be read before it is assigned"
+#guard body "int s = 0; for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) { s += i * j; if (s > 10) goto done; } done: return s;" = "in"
+#guard body "int x = 0; if (x) { l: return x + 1; } else { x = 2; goto l; } return 0;" = "in"
+#guard body "goto in; { int x; in: x = 2; return x; } return 0;" = "in"
+#guard outBody "goto in; { int x = 5; in: x++; return x; } return 0;" "x may be read before it is assigned"
+#guard outBody "int x = 1; switch (x) { case 1: l: return 1; } goto l;" "a named label in the body of a switch"
+#guard body "int i = 0; goto mid; while (i < 10) { i += 2; mid: i++; } return i;" = "in"
 #guard outBody "volatile int x = 1; return x;" "that is not of a device register: a volatile object"
 #guard out "static int f(int *p) { return 0; } int main(void) { return f(0); }" "is not in the profile"
 -- on RV32 a 64-bit integer is a pair of words (`Front.Wide`): a structure

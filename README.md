@@ -87,7 +87,8 @@ repository has:
   `--device`: the check knows each access goes to a register of a
   device), and arrays of automatic storage duration that a `for` loop
   fills before they are read (the check follows the loop iteration by
-  iteration); without other pointers or `goto`.
+  iteration), and `goto` (each label checked from what every jump to it
+  brings); without other pointers.
   A program the check accepts
   fails in the checked semantics
   only by running out of memory (`safecc.Safe.checked_fault`), so the

@@ -757,7 +757,7 @@ left shift would lose; they were compared with gcc's overflow built-ins
 as a test, and no code was taken from gcc or its libraries.
 - **Added:** 2026-12-13.
 
-## The safe profile, stages 1 to 13 (`safecc/Safe/`, `Front.Elab.guardIndex`, `Front.Elab.guardCount`)
+## The safe profile, stages 1 to 15 (`safecc/Safe/`, `Front.Elab.guardIndex`, `Front.Elab.guardCount`)
 - **Sources:**
   - C17 §5.1.2 (start-up), §5.1.2.2.1 and §5.1.2.2.3 (`main`), §5.2.4.1
     (limits), §6.2.1p4 (scopes), §6.2.4p3 (static storage duration),
@@ -886,6 +886,18 @@ as a test, and no code was taken from gcc or its libraries.
   iteration, and the proof by induction on the budget are this
   project's own; no paper and no other compiler or verifier was
   consulted.
+  Stage 15 (`goto`) is from C17 §6.8.6.1 (the jump and the constraint
+  that the label is in the function), §6.8.1 (labeled statements),
+  §6.2.4p6 (a block entered by a jump makes its objects anew; an object
+  is indeterminate until assigned) and §6.8.4.2p7 (a jump into the scope
+  of an object), and from the semantics of this project, which runs the
+  statement that catches a jump again from the label. A scope for each
+  label that is the meet of the scopes the ways to it bring is the
+  general shape of a data-flow analysis, known in general terms; the
+  forward and backward treatment of jumps (`P`, `Out.gotos`,
+  `Out.catch`), the rule for labels in blocks (`Out.pop`) and the proof
+  (`sound_goto`, `sound_catch`, `chk_labs`) are this project's own. No
+  paper and no other compiler or verifier was consulted.
 - **Added:** 2026-12-13.
 
 ## The Sail bridge (`bridge/`, `scripts/sail-model.sh`, `scripts/sail-generate.sh`)

@@ -96,7 +96,16 @@ values.
   the semantics does (`chkJump`), and where the ways meet, the flags that
   hold on all of them remain. A label of a `switch` is in the compound
   statement that is the body, or in a compound statement of that one: not
-  inside a loop or a selection statement.
+  inside a loop or a selection statement. The body has no named label.
+* **`goto`** (§6.8.6.1). A named label is checked from its entry
+  (`entryOf`): the meet of the scope where control reaches it in order
+  and the scopes of the `goto`s to it the check has met before it
+  (`P`). A `goto` after its label goes outwards (`Out.gotos`) until the
+  statement that has the label catches it (`Out.catch`, as the
+  semantics does, `Stmt.catches`), where it must bring at least the
+  entry (`labsOk`). A jump into a block makes its objects anew,
+  unassigned (§6.2.4p6): a label in a block takes such a jump only if
+  its entry asks nothing of them (`Out.pop`).
 * **`const` objects** of static storage duration (§6.7.3p6) are read
   and not assigned: the check excludes an assignment to one (§6.5.16p2)
   itself, because the semantics makes them read-only after start-up and
@@ -115,8 +124,8 @@ values.
   iteration by iteration where it can be (`loopFrom`, `unroll`): the
   counter is pinned to its value (`Var.pin`), which the check knows
   (`Scope.eval`, `stepVal`), so `a[i]` in the body is at an offset it
-  knows. At most `unrollMax` iterations; otherwise the loop is checked as
-  any other.
+  knows. At most `unrollMax` iterations, and no `goto` out of the body
+  and no named label in it; otherwise the loop is checked as any other.
 * **Device registers** (§6.3.2.3p5, §6.7.3p7) are read and written
   through `*(volatile T *)A`, `A` an integer constant, and the members of
   a structure there (`devAddr`), where the platform has a device that
@@ -126,7 +135,7 @@ values.
   device and no object.
 * **Not in the profile yet:** pointers that are not parameters, pointer
   arithmetic other than the subscript of a counted pointer, null
-  pointers, unions, floating types, `goto`, volatile objects that are not
+  pointers, unions, floating types, volatile objects that are not
   device registers, functions with a variable number of arguments.
 -/
 
@@ -517,24 +526,69 @@ def Flow.back (Γ : Scope) : Flow → Except String Unit
   | some Δ =>
     if Γ.le Δ then .ok () else .error "an object is assigned before a loop and not at its end"
 
-/-- How control leaves a statement (§6.8): by completing, by a `break`, or
-by a `continue`, each with the scope on every such path. -/
+/-- How control leaves a statement (§6.8): by completing, by a `break`, by
+a `continue`, each with the scope on every such path, or by a `goto` to a
+label outside it (§6.8.6.1), with the scope of each (`gotos`). `labs` has
+the scope each named label inside the statement is checked from, as seen
+from where the statement starts: a jump into the statement to the label
+must arrive with at least that (`none`: no jump from outside may). -/
 structure Out where
   norm : Flow
   brk : Flow := none
   cont : Flow := none
+  gotos : List (Ident × Scope) := []
+  labs : List (Ident × Option Scope) := []
   deriving Inhabited
 
-/-- Leave a block that declared `n` objects (§6.2.4p6: their lifetime
-ends). -/
-def Out.pop (o : Out) (n : Nat) : Out :=
+/-- Leave a block that declared the `n` objects `vs` (§6.2.4p6: their
+lifetime ends). A jump from outside the block to a label inside it makes
+the objects anew, unassigned (§6.8.6.1p1, §6.2.4p6): it may if the label
+is checked with them so. -/
+def Out.pop (o : Out) (n : Nat) (vs : Scope) : Out :=
   { norm := o.norm.map (List.drop n), brk := o.brk.map (List.drop n),
-    cont := o.cont.map (List.drop n) }
+    cont := o.cont.map (List.drop n), gotos := o.gotos.map fun g => (g.1, g.2.drop n),
+    labs := o.labs.map fun g => (g.1, g.2.bind fun e =>
+      if Scope.le (e.take n) vs then some (e.drop n) else none) }
 
-/-- Where two ways of leaving a statement meet, way by way. -/
+/-- Where two ways of leaving a statement meet, way by way; the `goto`s
+and labels of both. -/
 def Out.join (a b : Out) : Except String Out := do
   .ok { norm := ← Flow.meet a.norm b.norm, brk := ← Flow.meet a.brk b.brk,
-        cont := ← Flow.meet a.cont b.cont }
+        cont := ← Flow.meet a.cont b.cont, gotos := a.gotos ++ b.gotos, labs := a.labs ++ b.labs }
+
+/-- Whether a `goto l` that arrives with `Δ` may jump to `l`: the entry of
+`l` in `labs` asks at most what `Δ` holds. -/
+def labsOk (labs : List (Ident × Option Scope)) (l : Ident) (Δ : Scope) : Bool :=
+  match labs.lookup l with
+  | some (some e) => Scope.le e Δ
+  | _ => false
+
+/-- The `goto`s that leave the statement `s` to a label `s` catches
+(`Stmt.catches`, §6.8.6.1): the semantics runs `s` again from the label,
+so each must arrive with what the label asks (`labsOk`). The others go on
+outwards. -/
+def Out.catch (s : Stmt) (o : Out) : Except String Out :=
+  if o.gotos.all (fun g => !s.catches g.1 || labsOk o.labs g.1 g.2) then
+    .ok { o with gotos := o.gotos.filter fun g => !s.catches g.1 }
+  else .error "a goto arrives where an object the code after its label reads may be unassigned"
+
+/-- The scope the statement labeled `l` is checked from: what holds where
+control reaches it in order (`Γ`) and where the `goto`s to it that the
+check has seen so far arrive (`P`, §6.8.6.1). -/
+def entryOf (P : List (Ident × Scope)) (l : Ident) (Γ : Scope) : Except String Scope :=
+  P.foldlM (fun acc g =>
+    if g.1 = l then
+      match Scope.meet acc g.2 with
+      | some M => .ok M
+      | none => .error "the scopes of two paths differ"
+    else .ok acc) Γ
+
+/-- Whether `s` has no named label (§6.8.1): no `goto` jumps into it. -/
+def namedFree : Stmt → Bool
+  | .labeled l s => (match l with | .named _ => false | _ => true) && namedFree s
+  | .seq s1 s2 | .ite _ s1 s2 => namedFree s1 && namedFree s2
+  | .while _ b | .doWhile b _ | .for _ _ b | .block _ b | .switch _ _ b => namedFree b
+  | _ => true
 
 /-- The labels a `switch` with the body `s` can jump to (§6.8.4.2p5): its
 `case` labels and its `default` label. -/
@@ -1159,6 +1213,10 @@ def unpinF (vi : Var) (K : Int) : Flow → Except String Flow
 /-- How many iterations of a loop the check follows at most. -/
 def unrollMax : Nat := 1024
 
+/-- A body of a loop the check follows that no `goto` leaves. -/
+def noGotos (o : Out) : Except String Unit :=
+  if o.gotos = [] then .ok () else .error "a goto leaves a loop the check follows"
+
 /-- Check the iterations of `for (; c; st) body` one by one, from the
 scope `Γ`, where the counter `vi` has the value `K` (§6.8.5.3p1). In an
 iteration the counter is a count of that value (`Var.pin`), which the
@@ -1182,6 +1240,7 @@ def unroll (body : Scope → Except String Out) (c st : Expr) (vi : Var) :
             .ok { norm := some Δ }
           else do
             let ob ← body rc.2
+            let _ ← noGotos ob
             let brk ← unpinF vi K ob.brk
             let f ← Flow.meet ob.norm ob.cont
             match f with
@@ -1217,64 +1276,75 @@ def loopFrom (body : Scope → Except String Out) (k : IntKind) (x : Ident) (e0 
 mutual
 
 /-- Check the statement `s` of a function returning `ret`, in scope `Γ`:
-how control leaves it. -/
-def chkStmt (ret : Ty) (Γ : Scope) : Stmt → Except String Out
+how control leaves it. `P` has the `goto`s the check has met before `s`
+whose labels it has not yet met, with the scope each arrives with
+(§6.8.6.1). -/
+def chkStmt (ret : Ty) (P : List (Ident × Scope)) (Γ : Scope) : Stmt → Except String Out
   | .skip => .ok { norm := some Γ }
   | .expr e => do
     let r ← chkRv dm tenv funs G dev Γ e
     .ok { norm := some r.2 }
   | .seq s1 s2 =>
     let gen : Except String Out := do
-      let o1 ← chkStmt ret Γ s1
-      match o1.norm with
-      | none => .ok o1
-      | some Γ1 => do
-        let o2 ← chkStmt ret Γ1 s2
-        .ok { norm := o2.norm, brk := ← Flow.meet o1.brk o2.brk,
-              cont := ← Flow.meet o1.cont o2.cont }
+      let o1 ← chkStmt ret P Γ s1
+      match o1.norm, namedFree s2 with
+      | none, true => Out.catch (.seq s1 s2) o1
+      | f, _ => do
+        -- `s2` is checked even if `s1` does not complete, where a `goto`
+        -- may jump into it; the `goto`s of `s1` to its labels arrive there
+        let o2 ← chkStmt ret (P ++ o1.gotos.filter fun g => s2.hasLabel (.named g.1))
+          (f.getD Γ) s2
+        Out.catch (.seq s1 s2)
+          { norm := o2.norm, brk := ← Flow.meet o1.brk o2.brk,
+            cont := ← Flow.meet o1.cont o2.cont, gotos := o1.gotos ++ o2.gotos,
+            labs := o1.labs ++ o2.labs }
     -- a loop the check follows iteration by iteration (`loopFrom`), else
     -- as any other
     match s1, s2 with
     | .expr (.assign (.int k) (.var x) e0), .for (some c) (some st) body =>
-      match loopFrom dm tenv funs G dev (fun Δ => chkStmt ret Δ body) k x e0 c st Γ with
-      | .ok o => .ok o
-      | .error _ => gen
+      if namedFree body then
+        match loopFrom dm tenv funs G dev (fun Δ => chkStmt ret [] Δ body) k x e0 c st Γ with
+        | .ok o => .ok o
+        | .error _ => gen
+      else gen
     | _, _ => gen
   | .ite c s1 s2 => do
     let rc ← chkRv dm tenv funs G dev Γ c
     if rc.1.isInt then do
-      let o1 ← chkStmt ret rc.2 s1
-      let o2 ← chkStmt ret rc.2 s2
-      .ok { norm := ← Flow.meet o1.norm o2.norm, brk := ← Flow.meet o1.brk o2.brk,
-            cont := ← Flow.meet o1.cont o2.cont }
+      let o1 ← chkStmt ret P rc.2 s1
+      let o2 ← chkStmt ret (P ++ o1.gotos.filter fun g => s2.hasLabel (.named g.1)) rc.2 s2
+      Out.catch (.ite c s1 s2)
+        { norm := ← Flow.meet o1.norm o2.norm, brk := ← Flow.meet o1.brk o2.brk,
+          cont := ← Flow.meet o1.cont o2.cont, gotos := o1.gotos ++ o2.gotos,
+          labs := o1.labs ++ o2.labs }
     else .error "controlling expression of the wrong type"
   | .while c body => do
     let rc ← chkRv dm tenv funs G dev Γ c
     if rc.1.isInt then do
-      let ob ← chkStmt ret rc.2 body
+      let ob ← chkStmt ret P rc.2 body
       Flow.back Γ ob.norm
       Flow.back Γ ob.cont
-      .ok { norm := ← Flow.meet (some rc.2) ob.brk }
+      .ok { norm := ← Flow.meet (some rc.2) ob.brk, gotos := ob.gotos, labs := ob.labs }
     else .error "controlling expression of the wrong type"
   | .doWhile body c => do
-    let ob ← chkStmt ret Γ body
+    let ob ← chkStmt ret P Γ body
     match ← Flow.meet ob.norm ob.cont with
-    | none => .ok { norm := ob.brk }
+    | none => .ok { norm := ob.brk, gotos := ob.gotos, labs := ob.labs }
     | some Γk => do
       let rc ← chkRv dm tenv funs G dev Γk c
       if rc.1.isInt then do
         Flow.back Γ (some rc.2)
-        .ok { norm := ← Flow.meet (some rc.2) ob.brk }
+        .ok { norm := ← Flow.meet (some rc.2) ob.brk, gotos := ob.gotos, labs := ob.labs }
       else .error "controlling expression of the wrong type"
   | .for cond step body => do
     let Γc ← chkCond dm tenv funs G dev Γ cond
-    let ob ← chkStmt ret Γc body
+    let ob ← chkStmt ret P Γc body
     -- the flow into the third expression, and from it back to the second
     let f ← Flow.meet ob.norm ob.cont
     chkStep dm tenv funs G dev Γ step f
     match cond with
-    | some _ => .ok { norm := ← Flow.meet (some Γc) ob.brk }
-    | none => .ok { norm := ob.brk }
+    | some _ => .ok { norm := ← Flow.meet (some Γc) ob.brk, gotos := ob.gotos, labs := ob.labs }
+    | none => .ok { norm := ob.brk, gotos := ob.gotos, labs := ob.labs }
   | .break => .ok { norm := none, brk := some Γ }
   | .continue => .ok { norm := none, cont := some Γ }
   | .return none =>
@@ -1290,8 +1360,8 @@ def chkStmt (ret : Ty) (Γ : Scope) : Stmt → Except String Out
     else .error "return of a value of another type (C17 6.8.6.4p1)"
   | .block decls body => do
     let vs ← declVars dm tenv false decls
-    let o ← chkStmt ret (vs ++ Γ) body
-    .ok (o.pop decls.length)
+    let o ← chkStmt ret (P.map fun g => (g.1, vs ++ g.2)) (vs ++ Γ) body
+    .ok (o.pop decls.length vs)
   -- §6.2.4p6: an object of the function whose declaration is reached; the
   -- objects of static storage duration are the last entries of the scope
   | .uninit x t =>
@@ -1306,8 +1376,16 @@ def chkStmt (ret : Ty) (Γ : Scope) : Stmt → Except String Out
           .ok { norm := some Γ }
         else .error s!"the declaration of {x} is reached again"
     | none => .error s!"object {x} is not in the profile"
-  -- a label does nothing where control reaches it (§6.8.1p4)
-  | .labeled _ s => chkStmt ret Γ s
+  -- a label does nothing where control reaches it (§6.8.1p4); a statement
+  -- with a named label is checked from what every way to it has (`entryOf`),
+  -- and a `goto` inside it to its label runs it again (`Out.catch`)
+  | .labeled l s =>
+    match l with
+    | .named x => do
+      let e ← entryOf P x Γ
+      let os ← chkStmt ret P e s
+      Out.catch (.labeled l s) { os with labs := (x, some e) :: os.labs }
+    | _ => chkStmt ret P Γ s
   -- §6.8.4.2: control jumps to one of the labels of the body, or past the
   -- body if no label matches and there is no `default`; a `break` in the
   -- body ends the `switch`
@@ -1315,21 +1393,24 @@ def chkStmt (ret : Ty) (Γ : Scope) : Stmt → Except String Out
     let r ← chkRv dm tenv funs G dev Γ e
     match r.1 with
     | .int k =>
-      if body.caseLabels.all (fun c => decide (dm.inRange k c)) then do
+      if body.caseLabels.all (fun c => decide (dm.inRange k c)) ∧ namedFree body then do
         let o0 : Out := { norm := if body.hasLabel .defaultCase then none else some r.2 }
         let o ← (switchLabels body).foldlM (init := o0) fun acc l => do
           let ol ← chkJump ret l r.2 body
           acc.join ol
-        .ok { norm := ← Flow.meet o.norm o.brk, cont := o.cont }
-      else .error "a case constant outside the type of the controlling expression (C17 6.8.4.2p5)"
+        .ok { norm := ← Flow.meet o.norm o.brk, cont := o.cont, gotos := o.gotos }
+      else .error "a case constant outside the type of the controlling expression (C17 6.8.4.2p5), \
+        or a named label in the body of a switch"
     | _ => .error "controlling expression of the wrong type"
-  | .goto _ => .error "a statement that is not in the profile (goto)"
+  -- §6.8.6.1: control jumps to the label, which a statement around catches
+  | .goto l => .ok { norm := none, gotos := [(l, Γ)] }
 
 /-- Check the statement `s` entered by a jump to its label `l` (§6.8.4.2p5,
 `execStmt` with a target). The profile has the labels of a `switch` in the
 compound statement that is its body, or in a compound statement of that
-one, and not inside a loop or a selection statement. The objects of a
-block entered so are unassigned (§6.8.4.2p7, §6.2.4p6). -/
+one, and not inside a loop or a selection statement, and no named label
+there. The objects of a block entered so are unassigned (§6.8.4.2p7,
+§6.2.4p6). -/
 def chkJump (ret : Ty) (l : Label) (Γ : Scope) : Stmt → Except String Out
   | .seq s1 s2 =>
     if s1.hasLabel l then do
@@ -1337,14 +1418,15 @@ def chkJump (ret : Ty) (l : Label) (Γ : Scope) : Stmt → Except String Out
       match o1.norm with
       | none => .ok o1
       | some Γ1 => do
-        let o2 ← chkStmt ret Γ1 s2
-        .ok { norm := o2.norm, brk := ← Flow.meet o1.brk o2.brk, cont := ← Flow.meet o1.cont o2.cont }
+        let o2 ← chkStmt ret [] Γ1 s2
+        .ok { norm := o2.norm, brk := ← Flow.meet o1.brk o2.brk, cont := ← Flow.meet o1.cont o2.cont,
+              gotos := o1.gotos ++ o2.gotos, labs := o1.labs ++ o2.labs }
     else chkJump ret l Γ s2
-  | .labeled l' s => if l' == l then chkStmt ret Γ s else chkJump ret l Γ s
+  | .labeled l' s => if l' == l then chkStmt ret [] Γ s else chkJump ret l Γ s
   | .block decls body => do
     let vs ← declVars dm tenv false decls
     let o ← chkJump ret l (vs ++ Γ) body
-    .ok (o.pop decls.length)
+    .ok (o.pop decls.length vs)
   | _ => .error "a case label inside a loop or a selection statement is not in the profile"
 
 end
@@ -1367,9 +1449,11 @@ def chkFun (main : Ident) (fd : FunDef) : Except String Unit := do
   if !countsOk fd.counts ps then
     .error s!"{fd.name}: __counted_by is for a parameter of pointer type, with a parameter of \
       an integer type the target has in a register as its count"
-  let o ← (chkStmt dm tenv funs G dev ret (ps ++ G) fd.body).mapError fun e => s!"{fd.name}: {e}"
+  let o ← (chkStmt dm tenv funs G dev ret [] (ps ++ G) fd.body).mapError fun e => s!"{fd.name}: {e}"
   if o.brk.isSome || o.cont.isSome then
     .error s!"{fd.name}: break or continue outside a loop (C17 6.8.6.2p1, 6.8.6.3p1)"
+  if !o.gotos.isEmpty then
+    .error s!"{fd.name}: a goto to a label the function does not have (C17 6.8.6.1p1)"
   if !chkEnd G o.norm then
     .error s!"{fd.name}: an object of static storage duration is unassigned at the end"
   -- reaching the closing brace of `main` returns 0 (§5.1.2.2.3)
