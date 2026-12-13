@@ -474,13 +474,22 @@ def cguard (dm : DataModel) : Expr → Option (Ident × IntKind × Bool)
   | _ => none
 
 /-- What the check knows of the value of an argument for a count: nothing;
-that it is not greater than a number; or that it is not greater than the
-count the parameter `c` of type `k` of the calling function is. -/
+that it is not greater than a number; that it is not greater than the
+count the parameter `c` of type `k` of the calling function is; or that
+it is not greater than that count less `d`. -/
 inductive Bound where
   | any
   | lit (n : Int)
   | cnt (c : Ident) (k : IntKind)
+  | sub (c : Ident) (k : IntKind) (d : Int)
   deriving DecidableEq, Repr, Inhabited
+
+/-- The constant a value checked against a count is (`cguard`), if it is
+one: `p + K` for a pointer `p` declared with `__counted_by` is checked so
+(`Front.Elab.guardCount`). -/
+def guardConst : Expr → Option Int
+  | .binop .sub _ (.binop .add _ (.binop .shl _ (.intConst _ K) (.intConst _ _)) _) _ => some K
+  | _ => none
 
 /-- The bound of a checked value: of a checked index (`guardBound`), which
 a constant is too, or of a value checked against a count (`cguard`). -/
@@ -495,7 +504,7 @@ def gbound (dm : DataModel) (g : Expr) : Bound :=
 /-- Whether a bound holds in the scope: the parameter it names is a count
 of that type there (`Var.frozen`), not the counter of a loop. -/
 def Scope.boundOk (Γ : Scope) : Bound → Bool
-  | .cnt c k =>
+  | .cnt c k | .sub c k _ =>
     match Γ.find c with
     | some w => w.frozen && w.val.isNone && decide (w.kind = k)
     | none => false
@@ -503,12 +512,15 @@ def Scope.boundOk (Γ : Scope) : Bound → Bool
 
 /-- The bound of an argument for a count of the type `kp` (`Bound`), that
 is, of the value the parameter gets (§6.5.2.2p7): a count of the calling
-function of that type, passed on as it is; or a checked value, which a
-constant that is not negative is too, also converted to the type of the
-parameter. The conversion makes a value that is not negative no greater
-(§6.3.1.3). -/
+function of that type, passed on as it is, or less a constant, in a
+signed type, where the subtraction is undefined if it overflows
+(§6.5p5); or a checked value, which a constant that is not negative is
+too, also converted to the type of the parameter. The conversion makes a
+value that is not negative no greater (§6.3.1.3). -/
 def cbound (dm : DataModel) (kp : IntKind) : Expr → Bound
   | .load (.int k) (.var c) => if k = kp then .cnt c k else .any
+  | .binop .sub k (.load (.int k1) (.var c)) (.intConst k2 d) =>
+    if k = kp ∧ k1 = k ∧ k2 = k ∧ dm.isSigned k = true then .sub c k d else .any
   | .cast (.int _) (.int k2) g => if k2 = kp then gbound dm g else .any
   | g => gbound dm g
 
@@ -795,7 +807,15 @@ count is not greater than that one; or, since the pointer may be null,
 not greater than zero. -/
 def Bound.pass : Option Bound → Option Ident → Bool
   | some (.cnt c _), own => decide (own = some c)
+  | some (.sub c _ d), own => decide (own = some c ∧ 0 ≤ d)
   | nd, _ => Bound.zero nd
+
+/-- Whether a pointer declared with `__counted_by c` moved on by `K`
+elements will do for such a parameter: the count is not greater than `c`
+less `d`, for `d` not less than `K`. -/
+def Bound.moved : Option Bound → Ident → Int → Bool
+  | some (.sub c' _ d), c, K => decide (c' = c ∧ K ≤ d)
+  | _, _, _ => false
 
 /-- The address of the object named `x` as an argument for a parameter of
 the type pointer to `U` qualified `q` (§6.5.3.2p3, §6.5.2.2p4): `x` names
@@ -1395,6 +1415,24 @@ def chkPtr (Γ : Scope) (q : Quals) (U : CType) (nd : Option Bound) :
     match t, e with
     | .pointer _ _, .var x => passPtr dm tenv Γ q U nd x
     | _, _ => .error "an argument for a pointer that is not in the profile"
+  -- a parameter declared with `__counted_by` moved on by a constant `K`
+  -- that is checked against its count (`cguard`, `guardConst`), so that it
+  -- points to an element or one past the last (§6.5.6p8), for a parameter
+  -- counted by no more than the count less `K` (`Bound.moved`)
+  | .ptrAdd te (.load (.pointer _ _) (.var x)) g => do
+    let ri ← chkRv Γ g
+    -- the pointer is read before the constant is evaluated
+    match cguard dm g, guardConst g, Γ.find x, ri.2.find x with
+    | some (c, kc, false), some K, some v0, some v =>
+      if v0.obj = some te ∧ isPtr v0.ty = true ∧ v0.out = false ∧ v.cnt = some c ∧
+          v.obj = some te ∧ isPtr v.ty = true ∧ v.out = false ∧
+          ri.2.boundOk (.cnt c kc) = true ∧ te = U ∧ 1 ≤ K ∧
+          (q.const = true ∨ v.ro = false) ∧ Bound.moved nd c K = true then
+        .ok (ri.2, [])
+      else .error s!"{x} + {K} is passed for more elements than are left, or for a pointer to \
+        another type (__counted_by, C17 6.5.6p8)"
+    | _, _, _, _ => .error s!"{x} is moved on by a value that is not a constant checked \
+      against its count (__counted_by)"
   | _ => .error "an argument for a pointer that is not in the profile"
 
 /-- The keyword of a structure or union type, for a message. -/

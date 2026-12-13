@@ -408,8 +408,18 @@ def frozen (src : String) : String :=
 -- to one object
 #guard prof "struct r { int x; int y; }; static int f(struct r *__counted_by(n) p, int n) { int s = 0; for (int i = 0; i < n; i++) { p[i].x += 1; s += p[i].x + p[i].y; } return s; } int main(void) { struct r a[2] = {{1, 2}, {3, 4}}; return f(a, 2); }" = "in"
 #guard prof "static void set(int *q) { *q = 9; } static int g(const int *__counted_by(n) q, int n) { return q[0]; } static int f(int *__counted_by(n) p, int n) { set(&p[1]); return g(&p[1], 1); } int main(void) { int a[3] = {1, 2, 3}; return f(a, 3); }" Target.rv32 = "in"
--- a counted pointer is not moved (C17 6.5.6p8)
-#guard out "static int g(const int *__counted_by(n) q, int n) { return q[0]; } static int f(int *__counted_by(n) p, int n) { return g(p + 1, n - 1); } int main(void) { int a[3] = {1, 2, 3}; return f(a, 3); }" "an argument for a pointer that is not in the profile"
+-- a counted pointer moved on by a constant is passed for the elements
+-- left (C17 6.5.6p8)
+#guard prof "static int g(const int *__counted_by(n) q, int n) { return q[0]; } static int f(int *__counted_by(n) p, int n) { return g(p + 1, n - 1); } int main(void) { int a[3] = {1, 2, 3}; return f(a, 3); }" = "in"
+#guard prof "static int g(const int *__counted_by(n) q, int n) { return q[0]; } static int f(int *__counted_by(n) p, int n) { return g(p + 2, n - 3); } int main(void) { int a[3] = {1, 2, 3}; return f(a, 3); }" = "in"
+#guard prof "static int sum(const int *__counted_by(n) p, int n) { if (n == 0) return 0; return p[0] + sum(p + 1, n - 1); } int main(void) { int a[4] = {1, 2, 3, 4}; return sum(a, 4); }" Target.rv32 = "in"
+-- the pointer itself, for fewer elements than its count
+#guard prof "static int g(const int *__counted_by(n) q, int n) { return n > 0 ? q[0] : 0; } static int f(int *__counted_by(n) p, int n) { return g(p, n - 1); } int main(void) { int a[3] = {1, 2, 3}; return f(a, 3); }" = "in"
+-- more elements than are left after the move
+#guard out "static int g(const int *__counted_by(n) q, int n) { return q[0]; } static int f(int *__counted_by(n) p, int n) { return g(p + 1, n); } int main(void) { int a[3] = {1, 2, 3}; return f(a, 3); }" "p + 1 is passed for more elements than are left"
+#guard out "static int g(const int *__counted_by(n) q, int n) { return q[0]; } static int f(int *__counted_by(n) p, int n) { return g(p + 2, n - 1); } int main(void) { int a[3] = {1, 2, 3}; return f(a, 3); }" "p + 2 is passed for more elements than are left"
+-- a move by a value that is not a constant
+#guard out "static int g(const int *__counted_by(n) q, int n) { return q[0]; } static int f(int *__counted_by(n) p, int n, int k) { return g(p + k, n - 1); } int main(void) { int a[3] = {1, 2, 3}; return f(a, 3, 1); }" "p is moved on by a value that is not a constant"
 -- the array has to be assigned, and a const array stays const
 #guard out "static int f(int *__counted_by(n) p, int n) { return p[0]; } int main(void) { int a[2]; a[0] = 1; return f(a, 1); }" "may be unassigned"
 #guard prof "static int f(const char *__counted_by(n) p, int n) { return p[n - 1]; } static const int k[2] = {1, 2}; static int g(const int *__counted_by(n) p, int n) { return p[0]; } int main(void) { return f(\"ab\", 3) + g(k, 2); }" = "in"

@@ -945,6 +945,13 @@ as a test, and no code was taken from gcc or its libraries.
   candidate down to a fixed point) and its proof (`FillAt`, `FillDone`,
   `Vars.fillOut`) are this project's own; no paper and no other compiler
   or verifier was consulted.
+  Stage 22 (counted pointers moved by a constant) is from C17 §6.5.6p8
+  (a pointer plus an integer, within the array or one past it) and
+  §6.5.2.2p4; the annotation is that of clang's `-fbounds-safety`
+  documentation, as for stage 12. The rule (`guardConst`, `Bound.sub`,
+  `Bound.moved`) and its proof (`ParSt`, `ptrAddVal_upto`, the counted
+  pointer one past its last element) are this project's own; no paper
+  and no other compiler or verifier was consulted.
 - **Added:** 2026-12-13.
 
 ## The Sail bridge (`bridge/`, `scripts/sail-model.sh`, `scripts/sail-generate.sh`)

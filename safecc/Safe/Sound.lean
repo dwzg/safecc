@@ -1116,6 +1116,7 @@ theorem zero_elems {Θ : Typing} {nd : Option Bound} (h0 : Bound.zero nd = true)
     have hK' : K ≤ n := hK
     omega
   | cnt c k => simp [Bound.zero] at h0
+  | sub c k d => simp [Bound.zero] at h0
 
 /-- One object will do for a count that is not greater than one
 (`Bound.one`). -/
@@ -1134,6 +1135,7 @@ theorem one_elems {Θ : Typing} {nd : Option Bound} (h1 : Bound.one nd = true)
     subst this
     simpa using h
   | cnt c k => simp [Bound.one] at h1
+  | sub c k d => simp [Bound.one] at h1
 
 /-- An array of `n` elements will do for a count that is not greater than
 `n` (`Bound.fits`). -/
@@ -1148,6 +1150,7 @@ theorem fits_lt {Θ : Typing} {nd : Option Bound} {n : Nat} (h : Bound.fits nd n
     have hK' : K ≤ c := hK
     omega
   | cnt c k => simp [Bound.fits] at h
+  | sub c k d => simp [Bound.fits] at h
 
 /-- An argument for a parameter of pointer type (`chkPtr`): the address of
 an object or of a subobject of one (§6.5.3.2p3), an array for its first
@@ -1374,6 +1377,16 @@ theorem sound_ptr (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofP
                 cases hsz'
                 intro K hK i hi
                 exact .inl (hro (hall i (Int.lt_of_lt_of_le hi hK)).1)
+              | sub c k d =>
+                subst hb
+                have hp' : w.cnt = some c ∧ 0 ≤ d := by simpa [Bound.pass] using hpass
+                obtain ⟨s', al', hsz', hall⟩ :=
+                  hg.1.elems_of hptr hw hp hobj hp'.1 hout hl hcell hP
+                rw [hsz] at hsz'
+                cases hsz'
+                intro K hK i hi
+                have hK' : K ≤ Θ.cnt c - d := hK
+                exact .inl (hro (hall i (by omega)).1)
               | any =>
                 exact zero_elems (by subst hb; simpa [Bound.pass] using hpass) hb s
               | lit n =>
@@ -1387,6 +1400,73 @@ theorem sound_ptr (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofP
           · cases hc
         · cases hc
       · cases hc
+    · -- a parameter declared with `__counted_by` moved on by a constant
+      -- checked against its count (§6.5.6p8)
+      rename_i te qp Tp x g
+      obtain ⟨⟨τi, Γi⟩, hri, hc2⟩ := exc_bind hc
+      clear hc
+      dsimp only at hc2
+      split at hc2
+      · rename_i c kc K v0 v hcg hK hv0 hv
+        split at hc2
+        · rename_i hcond
+          cases hc2
+          obtain ⟨hobj0, hp0, hout0, hcnt, hobj, hp, hout, hbok, rfl, hK1, hconst, hmv⟩ := hcond
+          obtain ⟨id, p, qv, hl, hcell, hP⟩ := hg.1.find_held hv0 hp0 hobj0 hout0
+          obtain ⟨hlt0, hok0⟩ := hg.1.ptr_cell hv0 hp0 hl hcell
+          show OkM ((evalRv ctx env F (.load (.pointer qp Tp) (.var x)) >>= fun v1 =>
+              act (asPtr v1) >>= fun q =>
+              evalRv ctx env F g >>= fun v2 => act (ptrAddVal ctx te q v2)) m) _
+          refine OkM.bind (evalRv_ptrVar hptr hl hcell hP qp Tp F) ?_
+          rintro _ m0 ⟨rfl, hm0⟩
+          subst m0
+          refine OkM.eq_abind (a := qv) (m1 := m) rfl ?_
+          refine OkM.bind (((ihs F (by omega)).rv _ _ _ _ _ _ _ _ hg hri).and_ok
+            fun v m2 h => And.intro (cguard_inv hpos hcg h) (cguard_const hcg hK h)) ?_
+          rintro _ m2 ⟨⟨-, hg2, hf2⟩, ⟨k', xi, rfl, h0, hx⟩, ⟨k'', hk⟩⟩
+          cases hk
+          obtain ⟨wc, hwc, hfz, hvn, rfl⟩ := boundOk_cnt hbok
+          obtain ⟨pc, hlc, hldc, hin⟩ := count_load hpos hg2.1 hwc hfz hvn
+          have hle := hx pc _ hlc hldc hin
+          simp only [Bool.false_eq_true, ↓reduceIte, Int.add_zero] at hle
+          obtain ⟨j, rfl⟩ : ∃ j : Nat, K = ((j + 1 : Nat) : Int) := ⟨K.toNat - 1, by omega⟩
+          have hsame := hf2.ptr id hlt0 hok0
+          obtain ⟨s, al, hsz, hall⟩ := hg2.1.elems_of hptr hv hp hobj hcnt hout hl
+            (hcell.of_eq hsame) (hP.of_eq hsame)
+          have hlt0' : ((0 : Nat) : Int) < Θ.cnt c := by omega
+          have hltj : ((j : Nat) : Int) < Θ.cnt c := by omega
+          have hj := (hall j hltj).1
+          have hpa := ptrAddVal_upto (hall 0 hlt0').1 hj (Nat.le_refl _) hsz k'
+          have hsm := Wf.size_mod hj.wf hsz
+          have hmul : (j + 1) * s = j * s + s := Nat.succ_mul j s
+          have hend : qv.addr + j * s + s < 2 ^ (8 * ctx.dm.sizeofPointer) := hj.end_lt hsz
+          have hal : (qv.addr + (j + 1) * s) % al = 0 := by
+            rw [hmul, ← Nat.add_assoc]
+            exact Nat.mod_eq_zero_of_dvd (Nat.dvd_add (Nat.dvd_of_mod_eq_zero (hj.aligned hsz))
+              (Nat.dvd_of_mod_eq_zero hsm))
+          have hro : ∀ {qq : Pointer}, Pointee ctx.dm ctx.tenv Θ N m2 te v.ro qq →
+              Pointee ctx.dm ctx.tenv Θ N m2 te q.const qq := fun h => h.mono_ro fun e =>
+            hconst.resolve_left (by rw [e]; exact Bool.false_ne_true)
+          refine OkM.act (OkA.of_eq hpa ⟨⟨_, rfl, ⟨fun hn => ?_, fun b hb => ?_⟩,
+            fun s' al' hU => ?_⟩, hg2, hf2⟩)
+          · rw [hn] at hmv
+            simp [Bound.moved] at hmv
+          · rw [hb] at hmv
+            cases b with
+            | sub c2 k2 d =>
+              have hmv' : c2 = c ∧ ((j + 1 : Nat) : Int) ≤ d := by simpa [Bound.moved] using hmv
+              obtain ⟨rfl, hd⟩ := hmv'
+              refine ⟨by dsimp only; rw [hmul]; omega, s, al, hsz, hal, fun K2 hK2 i hi => .inl ?_⟩
+              have hK2' : K2 ≤ Θ.cnt c2 - d := hK2
+              have hlt : (((j + 1) + i : Nat) : Int) < Θ.cnt c2 := by omega
+              have := hro (hall _ hlt).1
+              simpa only [Nat.add_mul, Nat.add_assoc] using this
+            | _ => simp [Bound.moved] at hmv
+          · rw [hsz] at hU
+            cases hU
+            exact hal
+        · cases hc2
+      · cases hc2
     · cases hc
 
 theorem sound_rv (hdev : DevOK ctx dev) (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPointer)

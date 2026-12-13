@@ -714,6 +714,28 @@ theorem Wf.elem_size {dm : DataModel} {tenv : TypeEnv} {t : CType} {n : Nat}
   cases h with
   | arr _ hs _ _ => exact ⟨_, _, hs⟩
 
+/-- The size of a type of the profile is a multiple of its alignment, so
+the objects of an array of it are all aligned (§6.2.8p1, §6.5.3.4p6). -/
+theorem Wf.size_mod {dm : DataModel} {tenv : TypeEnv} {T : CType} {S A : Nat}
+    (h : Wf dm tenv T) (hS : sizeAlign dm tenv T = some (S, A)) : S % A = 0 := by
+  cases h with
+  | int k =>
+    simp only [sizeAlign, Option.some.injEq, Prod.mk.injEq] at hS
+    obtain ⟨rfl, rfl⟩ := hS
+    exact Nat.mod_self _
+  | arr _ hs hn hm =>
+    rw [sizeAlign_array hs hn] at hS
+    cases hS
+    exact Nat.mod_eq_zero_of_dvd (Nat.dvd_mul_left_of_dvd (Nat.dvd_of_mod_eq_zero hm) _)
+  | struct hf _ _ hm _ _ _ =>
+    rw [sizeAlign_struct hf] at hS
+    cases hS
+    exact hm
+  | union hf _ _ hm _ _ _ _ =>
+    rw [sizeAlign_comp hf] at hS
+    cases hS
+    exact hm
+
 /-- A pointer to an object of the profile is aligned for the object's
 type (§6.2.8p1). -/
 theorem Pointee.aligned {dm : DataModel} {tenv : TypeEnv} {Θ : Typing} {n : Nat} {m : Mem}
@@ -933,6 +955,7 @@ def Bound.le (Θ : Typing) : Bound → Int → Prop
   | .any, _ => True
   | .lit n, K => K ≤ n
   | .cnt c _, K => K ≤ Θ.cnt c
+  | .sub c _ d, K => K ≤ Θ.cnt c - d
 
 /-- A bound by a count holds in a scope (`Scope.boundOk`) where the name
 is a count of that type. -/
@@ -944,6 +967,11 @@ theorem boundOk_cnt {Γ : Scope} {c : Ident} {k : IntKind} (h : Γ.boundOk (.cnt
     simp only [Bool.and_eq_true, decide_eq_true_eq, Option.isNone_iff_eq_none] at h
     exact ⟨w, hw, h.1.1, h.1.2, h.2⟩
   · cases h
+
+theorem boundOk_sub {Γ : Scope} {c : Ident} {k : IntKind} {d : Int}
+    (h : Γ.boundOk (.sub c k d) = true) :
+    ∃ w, Γ.find c = some w ∧ w.frozen = true ∧ w.val = none ∧ w.kind = k :=
+  boundOk_cnt (k := k) (by simpa only [Scope.boundOk] using h)
 
 section
 
@@ -1197,6 +1225,50 @@ theorem cguard_inv (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {env : Env} {g : Expr} {c
       · cases hg
     · cases hg
   · cases hg
+
+/-- A constant checked against a count (`cguard`, `guardConst`): if the
+expression has a value, it is the constant: `((K << 0) + t) - t` is `K`
+where nothing in it is undefined (§6.5.7p4, §6.5p5). -/
+theorem cguard_const {env : Env} {g : Expr} {c : Ident} {kc : IntKind} {strict : Bool} {K : Int}
+    (hg : cguard ctx.dm g = some (c, kc, strict)) (hK : guardConst g = some K) {fuel : Nat}
+    {m m' : Mem} {v : Value} (h : evalRv ctx env fuel g m = .ok (v, m')) :
+    ∃ k, v = .int k K := by
+  unfold guardConst at hK
+  split at hK
+  · rename_i k k1 k2 kk K' kz z t t'
+    cases hK
+    simp only [cguard] at hg
+    split at hg
+    · rename_i hcond
+      obtain ⟨rfl, rfl, hsg, rfl⟩ := hcond
+      split at hg
+      · rename_i r r' ht ht'
+        split at hg
+        · rename_i hrr
+          subst hrr
+          obtain ⟨⟨c0, kc0, cast⟩, st⟩ := r
+          cases hg
+          obtain ⟨f, a, m1, kb, b, r, rfl, h1, h2, hr, rfl⟩ := evalRv_binop_inv h
+          obtain ⟨f, a1, m2, kb1, b1, r1, rfl, h3, h4, hr1, ha⟩ := evalRv_binop_inv h1
+          obtain ⟨f, a2, m3, kb2, b2, r2, rfl, h5, h6, hr2, ha1⟩ := evalRv_binop_inv h3
+          cases ha
+          cases ha1
+          cases evalRv_const_inv h5
+          cases evalRv_const_inv h6
+          obtain ⟨rfl, pc1, K1, hl1, hv1, hmin1, e1⟩ := cntTop_inv ht hsg h4
+          obtain ⟨rfl, pc2, K2, hl2, hv2, hmin2, e2⟩ := cntTop_inv ht' hsg h2
+          cases e1
+          cases e2
+          cases hl1.symm.trans hl2
+          cases hv1.symm.trans hv2
+          obtain ⟨rfl, -⟩ := arith_shl0_signed hsg hr2
+          obtain ⟨rfl, -⟩ := arith_add_signed hsg hr1
+          obtain ⟨rfl, -⟩ := arith_sub_signed hsg hr
+          exact ⟨k2, by simp⟩
+        · cases hg
+      · cases hg
+    · cases hg
+  · cases hK
 
 end
 
@@ -1501,6 +1573,7 @@ theorem cbound_le (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m m' : Mem} {Γ : Scope} 
       | any => exact True.intro
       | lit ub => exact Int.le_trans hle hx
       | cnt c kc => exact Int.le_trans hle hx
+      | sub c kc d => exact Int.le_trans hle hx
   unfold cbound at hok ⊢
   split at hok
   · rename_i k0 c
@@ -1516,6 +1589,29 @@ theorem cbound_le (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m m' : Mem} {Γ : Scope} 
       cases hld.symm.trans hld'
       show ctx.dm.convert w.kind (Θ.cnt c) ≤ Θ.cnt c
       rw [ctx.dm.convert_of_inRange _ _ (width_pos (hpos w.kind)) hin]
+      exact Int.le_refl _
+    · rename_i hk
+      simp only [hk, ↓reduceIte]
+      exact True.intro
+  · -- a count less a constant
+    rename_i k0 k1 c k2 d
+    split at hok
+    · rename_i hk
+      obtain ⟨rfl, rfl, rfl, hsg⟩ := hk
+      simp only [hsg, and_self, ↓reduceIte]
+      obtain ⟨f, a, m1, kb, b, r, rfl, h1, h2, hr, e⟩ := evalRv_binop_inv h
+      cases e
+      obtain ⟨pc, K, hl, hld, e, rfl⟩ := evalRv_loadVar_inv h1
+      cases e
+      cases evalRv_const_inv h2
+      cases evalRv_const_mem h2
+      obtain ⟨w, hw, hfz, hvn, rfl⟩ := boundOk_sub hok
+      obtain ⟨pc', hl', hld', hin⟩ := count_load hpos hv hw hfz hvn
+      cases hl.symm.trans hl'
+      cases hld.symm.trans hld'
+      obtain ⟨rfl, hin'⟩ := arith_sub_signed hsg hr
+      show ctx.dm.convert w.kind (Θ.cnt c - d) ≤ Θ.cnt c - d
+      rw [ctx.dm.convert_of_inRange _ _ (width_pos (hpos w.kind)) hin']
       exact Int.le_refl _
     · rename_i hk
       simp only [hk, ↓reduceIte]
@@ -1540,6 +1636,52 @@ end
 section
 
 variable {B : Type} {ctx : Ctx B}
+
+/-- The pointer `i` elements on from the first of what a pointer declared
+with `__counted_by` points to, where the first and element `j` are
+objects of one allocation (`Pointee`) and `i` is at most one past `j`:
+the sum is formed, a pointer to an element or one past the last
+(§6.5.6p8). -/
+theorem ptrAddVal_upto {Θ : Typing} {n : Nat} {m : Mem} {U : CType} {c : Bool} {qv : Pointer}
+    {s al i j : Nat} (h0 : Pointee ctx.dm ctx.tenv Θ n m U c ⟨qv.prov, qv.addr + 0 * s⟩)
+    (hj : Pointee ctx.dm ctx.tenv Θ n m U c ⟨qv.prov, qv.addr + j * s⟩) (hij : i ≤ j + 1)
+    (hsz : sizeAlign ctx.dm ctx.tenv U = some (s, al)) (k' : IntKind) :
+    ptrAddVal ctx U qv (.int k' (i : Int)) m = .ok (.ptr ⟨qv.prov, qv.addr + i * s⟩, m) := by
+  obtain ⟨id0, base0, o0, -, e0, hs0, hh0⟩ := h0
+  obtain ⟨id1, base1, o1, -, e1, hs1, hh1⟩ := hj
+  obtain ⟨prov, addr⟩ := qv
+  simp only [Nat.zero_mul, Nat.add_zero, Pointer.mk.injEq] at e0 e1
+  obtain ⟨rfl, rfl⟩ := e0
+  obtain ⟨e1p, e1a⟩ := e1
+  cases e1p
+  have hw0 := hh0.wf
+  obtain ⟨a, S, A, ha, ep, hl, hk, -, -, hS, hsize, -, -, -, -⟩ := hh0
+  cases ep
+  obtain ⟨a', S', A', ha', ep', -⟩ := hh1
+  rw [ha] at ha'
+  cases ha'
+  cases ep'
+  obtain ⟨-, s0, a0, -, hle0, -, -⟩ := hs0.bounds hw0 hS
+  obtain ⟨-, s1, a1, hU1, hle1, -, -⟩ := hs1.bounds hw0 hS
+  rw [hsz] at hU1
+  cases hU1
+  have hmul : i * s ≤ j * s + s := by
+    have := Nat.mul_le_mul_right s hij
+    rwa [Nat.succ_mul] at this
+  have ho : m.objectOf ⟨.alloc id0, a.base + o0⟩ = .ok (id0, a) := by
+    simp [Mem.objectOf, ha, hl, hk]
+  have e : (((a.base + o0 : Nat) : Int) + (i : Int) * (s : Int)).toNat = a.base + o0 + i * s := by
+    rw [← Int.natCast_mul, ← Int.natCast_add, Int.toNat_natCast]
+  have h0' : ¬ (a.base + o0 < a.base ∨ a.base + a.size < a.base + o0) := by omega
+  have h1' : ¬ (((a.base + o0 : Nat) : Int) + (i : Int) * (s : Int) < a.base ∨
+      (a.base : Int) + a.size < ((a.base + o0 : Nat) : Int) + (i : Int) * (s : Int)) := by
+    rw [← Int.natCast_mul]
+    omega
+  have hp : m.ptrAdd ⟨.alloc id0, a.base + o0⟩ (i : Int) s =
+      .ok ⟨.alloc id0, a.base + o0 + i * s⟩ := by
+    simp only [Mem.ptrAdd, ho, bind, Except.bind, h0', h1', ↓reduceIte, e, pure, Except.pure]
+  simp [ptrAddVal, asInt, sizeAlignOf, hsz, hp, liftUB, bind, StateT.bind, Except.bind, get,
+    getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure]
 
 /-- The pointer to element `i` of what a pointer declared with
 `__counted_by` points to, where that element and the first are objects

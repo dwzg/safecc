@@ -875,7 +875,21 @@ def elabExpr : Nat → Ast.Expr → E EV
         let x ← truth a
         let y ← truth b
         return { e := if op == .land then .logAnd x y else .logOr x y, t := tInt }
-      | .add => addEV a b
+      | .add =>
+        -- for the safe profile, a parameter declared with `__counted_by`
+        -- moved on by a constant is checked not to go past one after the
+        -- last element its count says it points to (§6.5.6p8)
+        let s ← get
+        match a.t, a.e, b.e with
+        | .pointer .., .load _ (.var p), .intConst _ v =>
+          let pd := ptrdiffKind dm
+          match s.counts.lookup p with
+          | some (cn, kn) =>
+            if s.guard && decide (0 ≤ v) && decide (dm.inRange pd v) then
+              addEV a (← guardCount cn kn false { e := .intConst pd v, t := .int pd })
+            else addEV a b
+          | none => addEV a b
+        | _, _, _ => addEV a b
       | .sub =>
         match a.t, b.t with
         | .pointer _ ta, .pointer _ tb =>

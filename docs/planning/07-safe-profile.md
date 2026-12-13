@@ -457,8 +457,8 @@ semantics does not read it).
   argument for the pointer is good for (`Bound.fits`, `Bound.pass`,
   `Bound.one`). The count is of an integer type that is not longer than
   `ptrdiff_t`: on RV32 not `long long`.
-- **Not yet.** A counted pointer is not moved: `p + k` with the count
-  `n - k` is not in the profile, and neither are counted pointers that
+- **Not yet.** A counted pointer is moved only by a constant and only
+  as an argument (stage 22), and counted pointers that
   are not parameters (members, objects, return values), a count that is
   an expression, or the other annotations of `-fbounds-safety`
   (`__sized_by`, `__ended_by`).
@@ -840,6 +840,42 @@ function may read it afterwards and has assigned it when it returns.
   invariant of its out-parameter (`OutP`) holds with the scope's marks
   of it (`Var.has`) and the subobject's integer objects.
 
+## Counted pointers moved by a constant (stage 22)
+
+A counted pointer may be passed on moved by a constant, for the elements
+that are left, as in `return p[0] + sum(p + 1, n - 1);` (§6.5.6p8: the
+result points to the element `k` on, or one past the last). This is the
+usual way to walk an array by recursion.
+
+- **The elaborator** (`Elab.Expr`, `.add`). `p + k`, where `p` is a
+  parameter declared with `__counted_by(n)` and `k` an integer constant
+  that is not negative and fits `ptrdiff_t`, adds `k` checked to be at
+  most `n` (`guardCount`, not strict): the program ends with status 134
+  where it is moved, if there are fewer than `k` elements.
+- **The check** (`chkPtr`, its case for `ptrAdd`). It takes `p + K` as
+  an argument for a counted pointer only where `p` is such a parameter,
+  the index has the shape of the checked one against its own count
+  (`cguard`) with a constant (`guardConst`) of at least 1, and the
+  argument for the count is that same count less a constant `d` that is
+  at least `K` (`cbound`, `Bound.sub`, `Bound.moved`). The count is of a
+  signed type, so `n - d` does not wrap. `p` itself may be passed for
+  `n - d` elements with `d` not negative (`Bound.pass`). The callee may
+  write through the pointer only where the caller may.
+- **The proof.** A counted pointer may now point one past its last
+  element, when its count is 0 (`n - 1` with `n` equal to 1): the
+  invariant of a counted parameter gives its address below the end of
+  the address space and aligned for its type, not an object there
+  (`ParOK`, `ParSt`, `Slot`, `RootPtr`, `Extra`), and the elements only
+  for indices below the count (`Elems`, `PtrArg`). A counted pointer is
+  therefore never dereferenced as such, nor held or compared (`ptrHeld`,
+  `ptrSrc`, `passPtr`). The value of `p + K` is the address `K` elements
+  on (`ptrAddVal_upto`, `Wf.size_mod`), and its elements are those of
+  `p` from `K` on, for indices below `n - d` (`Bound.le`, `cbound_le`,
+  `cguard_const`).
+
+The executable for the programs the compiler took before is the same:
+a constant added to a counted pointer was not in the profile.
+
 ## The proof
 
 Three results are joined (`safecc.Safe.Thm`).
@@ -998,9 +1034,9 @@ UART, in the profile with the device).
 1. **More pointers.** Pointers to objects of the function itself and
    pointers that are returned, where the check can follow the lifetime
    of what they point to; pointers compared with the address of an
-   object; counted
-   pointers that are moved (`p + k` for `n - k` elements) and counted
-   pointers that are members.
+   object; counted pointers moved by an index that is not a constant,
+   or held in objects of the function, and counted pointers that are
+   members.
 2. **Bounds for recursion.** A function that calls itself with a
    measure that decreases has a bound too; the check would have to find
    the measure and its greatest value.

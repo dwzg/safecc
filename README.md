@@ -82,7 +82,8 @@ repository has:
   `<safecc.h>`: a parameter that points to the first of `n` elements,
   whose subscripts are checked against `n`, and whose callers pass an
   array or another counted pointer with a count that is checked where
-  it is not known), and the registers of the platform's devices
+  it is not known, or the pointer moved on by a constant for the
+  elements that are left, as in `sum(p + 1, n - 1)`), and the registers of the platform's devices
   (`*(volatile T *)ADDRESS` and the members of a structure there, with
   `--device`: the check knows each access goes to a register of a
   device), and arrays of automatic storage duration that a `for` loop
