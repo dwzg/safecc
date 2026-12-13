@@ -27,12 +27,13 @@ assigned that is assigned in `Γ`. -/
 def Le : Scope → Scope → Prop
   | [], [] => True
   | v :: Γ, w :: Δ =>
-    v.name = w.name ∧ v.kind = w.kind ∧ v.len = w.len ∧ (v.init = true → w.init = true) ∧ Le Γ Δ
+    v.name = w.name ∧ v.kind = w.kind ∧ v.len = w.len ∧ v.ro = w.ro ∧
+      (v.init = true → w.init = true) ∧ Le Γ Δ
   | _, _ => False
 
 theorem Le.refl : ∀ Γ : Scope, Le Γ Γ
   | [] => trivial
-  | _ :: Γ => ⟨rfl, rfl, rfl, id, Le.refl Γ⟩
+  | _ :: Γ => ⟨rfl, rfl, rfl, rfl, id, Le.refl Γ⟩
 
 theorem Le.trans : ∀ {Γ Δ Θ : Scope}, Le Γ Δ → Le Δ Θ → Le Γ Θ
   | [], [], [], _, _ => trivial
@@ -41,8 +42,8 @@ theorem Le.trans : ∀ {Γ Δ Θ : Scope}, Le Γ Δ → Le Δ Θ → Le Γ Θ
   | _ :: _, [], _, h, _ => h.elim
   | _ :: _, _ :: _, [], _, h => h.elim
   | _ :: _, _ :: _, _ :: _, h1, h2 =>
-    ⟨h1.1.trans h2.1, h1.2.1.trans h2.2.1, h1.2.2.1.trans h2.2.2.1,
-      fun h => h2.2.2.2.1 (h1.2.2.2.1 h), h1.2.2.2.2.trans h2.2.2.2.2⟩
+    ⟨h1.1.trans h2.1, h1.2.1.trans h2.2.1, h1.2.2.1.trans h2.2.2.1, h1.2.2.2.1.trans h2.2.2.2.1,
+      fun h => h2.2.2.2.2.1 (h1.2.2.2.2.1 h), h1.2.2.2.2.2.trans h2.2.2.2.2.2⟩
 
 theorem le_spec : ∀ {Γ Δ : Scope}, Γ.le Δ = true → Le Γ Δ
   | [], [], _ => trivial
@@ -51,7 +52,7 @@ theorem le_spec : ∀ {Γ Δ : Scope}, Γ.le Δ = true → Le Γ Δ
   | v :: Γ, w :: Δ, h => by
     simp only [Scope.le, Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true,
       Bool.not_eq_true'] at h
-    refine ⟨h.1.1.1, h.1.1.2.1, h.1.1.2.2, fun hv => ?_, le_spec h.2⟩
+    refine ⟨h.1.1.1, h.1.1.2.1, h.1.1.2.2.1, h.1.1.2.2.2, fun hv => ?_, le_spec h.2⟩
     rcases h.1.2 with h' | h'
     · rw [hv] at h'; cases h'
     · exact h'
@@ -70,7 +71,8 @@ theorem meet_le : ∀ {Γ Δ M : Scope}, Scope.meet Γ Δ = some M → Le M Γ �
         rw [hm] at h
         cases h
         obtain ⟨h1, h2⟩ := meet_le hm
-        refine ⟨⟨rfl, rfl, rfl, fun hi => ?_, h1⟩, ⟨hvw.1, hvw.2.1, hvw.2.2, fun hi => ?_, h2⟩⟩
+        refine ⟨⟨rfl, rfl, rfl, rfl, fun hi => ?_, h1⟩,
+          ⟨hvw.1, hvw.2.1, hvw.2.2.1, hvw.2.2.2, fun hi => ?_, h2⟩⟩
         · simp only [Bool.and_eq_true] at hi; exact hi.1
         · simp only [Bool.and_eq_true] at hi; exact hi.2
     · cases h
@@ -190,12 +192,32 @@ def HoldsA (m : Mem) (k : IntKind) (n : Nat) (init : Bool) (id : AllocId) (p : P
     (init = true → ∀ i, i < n → ∃ v, Mem.decodeInt dm k
       ((a.bytes.drop (i * dm.sizeOf k)).take (dm.sizeOf k)) = .ok v)
 
+/-- Allocation `id` of `m` is a live object of the integer type `k`, at
+`p`, which the program does not assign: it may be read-only (§6.7.3p6).
+It holds an integer if `init`. -/
+def HoldsR (m : Mem) (k : IntKind) (init : Bool) (id : AllocId) (p : Pointer) : Prop :=
+  ∃ a, m.allocs[id]? = some a ∧ p = ⟨.alloc id, a.base⟩ ∧ a.live = true ∧ a.kind = .object ∧
+    a.size = dm.sizeOf k ∧ a.bytes.length = dm.sizeOf k ∧
+    a.base % dm.sizeOf k = 0 ∧ (init = true → ∃ v, Mem.decodeInt dm k a.bytes = .ok v)
+
+/-- Allocation `id` of `m` is a live array of `n` objects of the integer
+type `k`, at `p`, which the program does not assign: it may be read-only
+(§6.7.3p6). Each element holds an integer if `init`. -/
+def HoldsAR (m : Mem) (k : IntKind) (n : Nat) (init : Bool) (id : AllocId) (p : Pointer) : Prop :=
+  ∃ a, m.allocs[id]? = some a ∧ p = ⟨.alloc id, a.base⟩ ∧ a.live = true ∧ a.kind = .object ∧
+    a.size = n * dm.sizeOf k ∧ a.bytes.length = n * dm.sizeOf k ∧
+    a.base % dm.sizeOf k = 0 ∧
+    (init = true → ∀ i, i < n → ∃ v, Mem.decodeInt dm k
+      ((a.bytes.drop (i * dm.sizeOf k)).take (dm.sizeOf k)) = .ok v)
+
 /-- The object of an entry of a scope: an integer object, or an array of
-them. -/
+them; writable, unless the entry is `const`. -/
 def Slot (m : Mem) (v : Var) (id : AllocId) (p : Pointer) : Prop :=
-  match v.len with
-  | none => Holds dm m v.kind v.init id p
-  | some n => HoldsA dm m v.kind n v.init id p
+  match v.ro, v.len with
+  | false, none => Holds dm m v.kind v.init id p
+  | false, some n => HoldsA dm m v.kind n v.init id p
+  | true, none => HoldsR dm m v.kind v.init id p
+  | true, some n => HoldsAR dm m v.kind n v.init id p
 
 /-- The allocations of the objects of an environment. -/
 def ids : Env → List AllocId
@@ -245,11 +267,36 @@ theorem HoldsA.mono {m : Mem} {k : IntKind} {n : Nat} {b b' : Bool} {id : AllocI
   obtain ⟨a, h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := h
   exact ⟨a, h1, h2, h3, h4, h5, h6, h7, h8, fun e => h9 (hb e)⟩
 
+/-- A writable object may be read. -/
+theorem Holds.toR {m : Mem} {k : IntKind} {b : Bool} {id : AllocId} {p : Pointer}
+    (h : Holds dm m k b id p) : HoldsR dm m k b id p := by
+  obtain ⟨a, h1, h2, h3, h4, -, h6, h7, h8, h9⟩ := h
+  exact ⟨a, h1, h2, h3, h4, h6, h7, h8, h9⟩
+
+theorem HoldsA.toR {m : Mem} {k : IntKind} {n : Nat} {b : Bool} {id : AllocId} {p : Pointer}
+    (h : HoldsA dm m k n b id p) : HoldsAR dm m k n b id p := by
+  obtain ⟨a, h1, h2, h3, h4, -, h6, h7, h8, h9⟩ := h
+  exact ⟨a, h1, h2, h3, h4, h6, h7, h8, h9⟩
+
+theorem HoldsR.mono {m : Mem} {k : IntKind} {b b' : Bool} {id : AllocId} {p : Pointer}
+    (h : HoldsR dm m k b id p) (hb : b' = true → b = true) : HoldsR dm m k b' id p := by
+  obtain ⟨a, h1, h2, h3, h4, h6, h7, h8, h9⟩ := h
+  exact ⟨a, h1, h2, h3, h4, h6, h7, h8, fun e => h9 (hb e)⟩
+
+theorem HoldsAR.mono {m : Mem} {k : IntKind} {n : Nat} {b b' : Bool} {id : AllocId} {p : Pointer}
+    (h : HoldsAR dm m k n b id p) (hb : b' = true → b = true) : HoldsAR dm m k n b' id p := by
+  obtain ⟨a, h1, h2, h3, h4, h6, h7, h8, h9⟩ := h
+  exact ⟨a, h1, h2, h3, h4, h6, h7, h8, fun e => h9 (hb e)⟩
+
 /-- The allocation of an object of a scope. -/
 theorem Slot.alloc {m : Mem} {v : Var} {id : AllocId} {p : Pointer} (h : Slot dm m v id p) :
     ∃ a, m.allocs[id]? = some a ∧ p = ⟨.alloc id, a.base⟩ ∧ a.kind = .object := by
   unfold Slot at h
   split at h
+  · obtain ⟨a, h1, h2, -, h4, -⟩ := h
+    exact ⟨a, h1, h2, h4⟩
+  · obtain ⟨a, h1, h2, -, h4, -⟩ := h
+    exact ⟨a, h1, h2, h4⟩
   · obtain ⟨a, h1, h2, -, h4, -⟩ := h
     exact ⟨a, h1, h2, h4⟩
   · obtain ⟨a, h1, h2, -, h4, -⟩ := h
@@ -263,18 +310,93 @@ theorem Slot.of_eq {m m' : Mem} {v : Var} {id : AllocId} {p : Pointer} (h : Slot
     exact ⟨a, by rw [he]; exact h1, h2⟩
   · obtain ⟨a, h1, h2⟩ := h
     exact ⟨a, by rw [he]; exact h1, h2⟩
+  · obtain ⟨a, h1, h2⟩ := h
+    exact ⟨a, by rw [he]; exact h1, h2⟩
+  · obtain ⟨a, h1, h2⟩ := h
+    exact ⟨a, by rw [he]; exact h1, h2⟩
+
+/-- The object of an entry of a scope may be read. -/
+theorem Slot.toR {m : Mem} {v : Var} {id : AllocId} {p : Pointer} (h : Slot dm m v id p)
+    (hl : v.len = none) : HoldsR dm m v.kind v.init id p := by
+  unfold Slot at h
+  rw [hl] at h
+  split at h
+  · exact h.toR
+  · rename_i e; cases e
+  · exact h
+  · rename_i e; cases e
+
+theorem Slot.toAR {m : Mem} {v : Var} {id : AllocId} {p : Pointer} {n : Nat}
+    (h : Slot dm m v id p) (hl : v.len = some n) : HoldsAR dm m v.kind n v.init id p := by
+  unfold Slot at h
+  rw [hl] at h
+  split at h
+  · rename_i e; cases e
+  · rename_i e; cases e; exact h.toR
+  · rename_i e; cases e
+  · rename_i e; cases e; exact h
 
 theorem Slot.prov {m : Mem} {v : Var} {id : AllocId} {p : Pointer} (h : Slot dm m v id p) :
     p.prov = .alloc id := by
   obtain ⟨a, -, rfl, -⟩ := h.alloc; rfl
 
+/-- A writable object is the object of an entry of its type, `const` or
+not. -/
+theorem Slot.ofHolds {m : Mem} {v : Var} {id : AllocId} {p : Pointer} (hl : v.len = none)
+    (h : Holds dm m v.kind v.init id p) : Slot dm m v id p := by
+  cases hro : v.ro
+  · simpa only [Slot, hl, hro] using h
+  · simpa only [Slot, hl, hro] using h.toR
+
+theorem Slot.ofHoldsA {m : Mem} {v : Var} {id : AllocId} {p : Pointer} {n : Nat}
+    (hl : v.len = some n) (h : HoldsA dm m v.kind n v.init id p) : Slot dm m v id p := by
+  cases hro : v.ro
+  · simpa only [Slot, hl, hro] using h
+  · simpa only [Slot, hl, hro] using h.toR
+
+/-- A readable object that is writable. -/
+theorem Holds.ofR {m : Mem} {k : IntKind} {b : Bool} {id : AllocId} {p : Pointer}
+    (h : HoldsR dm m k b id p) (hro : ∀ a, m.allocs[id]? = some a → a.readOnly = false) :
+    Holds dm m k b id p := by
+  obtain ⟨a, h1, h2, h3, h4, h6, h7, h8, h9⟩ := h
+  exact ⟨a, h1, h2, h3, h4, hro a h1, h6, h7, h8, h9⟩
+
+theorem HoldsA.ofR {m : Mem} {k : IntKind} {n : Nat} {b : Bool} {id : AllocId} {p : Pointer}
+    (h : HoldsAR dm m k n b id p) (hro : ∀ a, m.allocs[id]? = some a → a.readOnly = false) :
+    HoldsA dm m k n b id p := by
+  obtain ⟨a, h1, h2, h3, h4, h6, h7, h8, h9⟩ := h
+  exact ⟨a, h1, h2, h3, h4, hro a h1, h6, h7, h8, h9⟩
+
+/-- An object the program does not assign, made read-only (§6.7.3p6): it
+is the object of its entry as before. -/
+theorem Slot.readOnly {m m' : Mem} {v : Var} {id : AllocId} {p : Pointer} {a : Allocation}
+    (h : Slot dm m v id p) (hro : v.ro = true) (ha : m.allocs[id]? = some a)
+    (ha' : m'.allocs[id]? = some { a with readOnly := true }) : Slot dm m' v id p := by
+  cases hl : v.len with
+  | none =>
+    have h : HoldsR dm m v.kind v.init id p := by simpa only [Slot, hl, hro] using h
+    obtain ⟨a0, h1, h2, h3, h4, h6, h7, h8, h9⟩ := h
+    rw [ha] at h1
+    cases h1
+    have hnew : HoldsR dm m' v.kind v.init id p := ⟨_, ha', h2, h3, h4, h6, h7, h8, h9⟩
+    simpa only [Slot, hl, hro] using hnew
+  | some n =>
+    have h : HoldsAR dm m v.kind n v.init id p := by simpa only [Slot, hl, hro] using h
+    obtain ⟨a0, h1, h2, h3, h4, h6, h7, h8, h9⟩ := h
+    rw [ha] at h1
+    cases h1
+    have hnew : HoldsAR dm m' v.kind n v.init id p := ⟨_, ha', h2, h3, h4, h6, h7, h8, h9⟩
+    simpa only [Slot, hl, hro] using hnew
+
 /-- An entry with the same type that claims no more. -/
 theorem Slot.weaken {m : Mem} {v w : Var} {id : AllocId} {p : Pointer} (h : Slot dm m w id p)
-    (hk : v.kind = w.kind) (hl : v.len = w.len) (hi : v.init = true → w.init = true) :
-    Slot dm m v id p := by
+    (hk : v.kind = w.kind) (hl : v.len = w.len) (hr : v.ro = w.ro)
+    (hi : v.init = true → w.init = true) : Slot dm m v id p := by
   unfold Slot at h ⊢
-  rw [hl, hk]
+  rw [hl, hk, hr]
   split at h
+  · exact h.mono hi
+  · exact h.mono hi
   · exact h.mono hi
   · exact h.mono hi
 
@@ -286,9 +408,9 @@ theorem Vars.weaken {m : Mem} : ∀ {Γ Δ : Scope} {env : Env}, Le Γ Δ → Va
   | _ :: _, [], _, h, _ => h.elim
   | _ :: _, _ :: _, [], _, h => h.elim
   | v :: Γ, w :: Δ, (x, p) :: env, hl, h => by
-    obtain ⟨hn, hk, hlen, hi, hl'⟩ := hl
+    obtain ⟨hn, hk, hlen, hro, hi, hl'⟩ := hl
     obtain ⟨hx, ⟨id, hh, hid⟩, ht⟩ := h
-    exact ⟨hn.trans hx, ⟨id, hh.weaken hk hlen hi, hid⟩, Vars.weaken hl' ht⟩
+    exact ⟨hn.trans hx, ⟨id, hh.weaken hk hlen hro hi, hid⟩, Vars.weaken hl' ht⟩
 
 /-- A memory that agrees on the objects of the environment. -/
 theorem Vars.of_eq {m m' : Mem} : ∀ {Γ : Scope} {env : Env}, Vars dm m Γ env →
@@ -366,9 +488,10 @@ theorem Vars.find {m : Mem} : ∀ {Γ : Scope} {env : Env} {x : Ident} {v : Var}
       exact ⟨fun hm' => ⟨hy, ⟨id, hh.of_eq (ho id hne.symm), hid⟩, (hm m' ho).1 hm'⟩,
         fun hm' => ⟨hy, ⟨id, hh.of_eq (ho id hne.symm), hid⟩, (hm m' ho).2 hm'⟩⟩
 
-/-- The integer object a name denotes (`Vars.find`). -/
+/-- The integer object a name denotes, if the program may assign it
+(`Vars.find`). -/
 theorem Vars.find_scalar {m : Mem} {Γ : Scope} {env : Env} {x : Ident} {v : Var}
-    (h : Vars dm m Γ env) (hf : Γ.scalar x = some v) :
+    (h : Vars dm m Γ env) (hf : Γ.scalar x = some v) (hro : v.ro = false) :
     ∃ id p, env.lookup x = some p ∧ Holds dm m v.kind v.init id p ∧ id ∈ ids env ∧
       ∀ m' : Mem, (∀ j, j ≠ id → m'.allocs[j]? = m.allocs[j]?) →
         (Holds dm m' v.kind true id p → Vars dm m' (Γ.assign x) env) ∧
@@ -381,29 +504,61 @@ theorem Vars.find_scalar {m : Mem} {Γ : Scope} {env : Env} {x : Ident} {v : Var
       cases hf
       obtain ⟨id, p, h1, h2, h3, h4⟩ := h.find hw
       have e : ∀ (m' : Mem) (b : Bool), Slot dm m' { v with init := b } id p =
-          Holds dm m' v.kind b id p := fun m' b => by simp only [Slot, hlen]
+          Holds dm m' v.kind b id p := fun m' b => by simp only [Slot, hlen, hro]
       refine ⟨id, p, h1, (e m v.init).mp h2, h3, fun m' ho => ⟨fun hh => ?_, fun hh => ?_⟩⟩
       · exact (h4 m' ho).1 ((e m' true).mpr hh)
       · exact (h4 m' ho).2 ((e m' v.init).mpr hh)
     · cases hf
   · cases hf
 
-/-- The array a name denotes, and the scope in a memory where the array
-is still one and every other allocation is as before. -/
+/-- The integer object a name denotes, to read. -/
+theorem Vars.read_scalar {m : Mem} {Γ : Scope} {env : Env} {x : Ident} {v : Var}
+    (h : Vars dm m Γ env) (hf : Γ.scalar x = some v) :
+    ∃ id p, env.lookup x = some p ∧ HoldsR dm m v.kind v.init id p := by
+  unfold Scope.scalar at hf
+  split at hf
+  · rename_i w hw
+    split at hf
+    · rename_i hlen
+      cases hf
+      obtain ⟨id, p, h1, h2, -, -⟩ := h.find hw
+      exact ⟨id, p, h1, h2.toR hlen⟩
+    · cases hf
+  · cases hf
+
+/-- The array a name denotes, if the program may assign its elements, and
+the scope in a memory where the array is still one and every other
+allocation is as before. -/
 theorem Vars.find_arr {m : Mem} {Γ : Scope} {env : Env} {a : Ident} {k : IntKind} {n : Nat}
-    (h : Vars dm m Γ env) (hf : Γ.arr a k = some n) :
+    (h : Vars dm m Γ env) (hf : Γ.arrW a k = some n) :
     ∃ id p, env.lookup a = some p ∧ HoldsA dm m k n true id p ∧ id ∈ ids env ∧
       ∀ m' : Mem, (∀ j, j ≠ id → m'.allocs[j]? = m.allocs[j]?) →
         HoldsA dm m' k n true id p → Vars dm m' Γ env := by
-  unfold Scope.arr at hf
+  unfold Scope.arrW at hf
   split at hf
   · rename_i w hw
     split at hf
     · rename_i hc
       obtain ⟨id, p, h1, h2, h3, h4⟩ := h.find hw
       have e : ∀ m' : Mem, Slot dm m' w id p = HoldsA dm m' k n true id p := fun m' => by
-        simp only [Slot, hf, hc.1, hc.2]
+        simp only [Slot, hf, hc.1, hc.2.1, hc.2.2]
       exact ⟨id, p, h1, (e m).mp h2, h3, fun m' ho hh => (h4 m' ho).2 ((e m').mpr hh)⟩
+    · cases hf
+  · cases hf
+
+/-- The array a name denotes, to read. -/
+theorem Vars.read_arr {m : Mem} {Γ : Scope} {env : Env} {a : Ident} {k : IntKind} {n : Nat}
+    (h : Vars dm m Γ env) (hf : Γ.arr a k = some n) :
+    ∃ id p, env.lookup a = some p ∧ HoldsAR dm m k n true id p := by
+  unfold Scope.arr at hf
+  split at hf
+  · rename_i w hw
+    split at hf
+    · rename_i hc
+      obtain ⟨id, p, h1, h2, -, -⟩ := h.find hw
+      have h3 := h2.toAR hf
+      rw [hc.1, hc.2] at h3
+      exact ⟨id, p, h1, h3⟩
     · cases hf
   · cases hf
 
@@ -411,7 +566,7 @@ theorem Vars.find_arr {m : Mem} {Γ : Scope} {env : Env} {a : Ident} {k : IntKin
 theorem Vars.lookup_arr {m : Mem} {Γ : Scope} {env : Env} {a : Ident} {k : IntKind}
     (h : Vars dm m Γ env) (hf : (Γ.arr a k).isSome = true) : ∃ p, env.lookup a = some p := by
   obtain ⟨n, hn⟩ := Option.isSome_iff_exists.mp hf
-  obtain ⟨id, p, h1, -⟩ := h.find_arr hn
+  obtain ⟨id, p, h1, -⟩ := h.read_arr hn
   exact ⟨p, h1⟩
 
 /-! ## What a computation leaves alone -/

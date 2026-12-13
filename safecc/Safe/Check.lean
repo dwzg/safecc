@@ -48,10 +48,14 @@ and of arrays of them.
   hold on all of them remain. A label of a `switch` is in the compound
   statement that is the body, or in a compound statement of that one: not
   inside a loop or a selection statement.
-* **Not in the profile yet:** `const` objects of static storage
-  duration, pointers, arrays of automatic storage duration, arrays of
-  arrays, structures and unions, floating types, `goto`, volatile
-  objects, functions with a variable number of arguments.
+* **`const` objects** of static storage duration (§6.7.3p6) are read
+  and not assigned: the check excludes an assignment to one (§6.5.16p2)
+  itself, because the semantics makes them read-only after start-up and
+  a store into one would fail.
+* **Not in the profile yet:** pointers, arrays of automatic storage
+  duration, arrays of arrays, structures and unions, floating types,
+  `goto`, volatile objects, functions with a variable number of
+  arguments.
 -/
 
 namespace safecc.Safe
@@ -77,12 +81,15 @@ def Ty.isInt : Ty → Bool
 
 /-- An object in scope: its name, its integer type or the integer type of
 its elements, whether it has been assigned on every path to this point
-(§6.3.2.1p2), and for an array the number of its elements (§6.2.5p20). -/
+(§6.3.2.1p2), for an array the number of its elements (§6.2.5p20), and
+whether it is defined with a const-qualified type (§6.7.3p6): then the
+program does not assign it. -/
 structure Var where
   name : Ident
   kind : IntKind
   init : Bool
   len : Option Nat := none
+  ro : Bool := false
   deriving DecidableEq, Repr, Inhabited
 
 /-- The objects in scope, the innermost declaration first: the static
@@ -105,6 +112,13 @@ denotes an array of integers of kind `k` whose elements are assigned. -/
 def Scope.arr (Γ : Scope) (a : Ident) (k : IntKind) : Option Nat :=
   match Γ.find a with
   | some v => if v.kind = k ∧ v.init = true then v.len else none
+  | none => none
+
+/-- The same if the array is not `const`: its elements may be assigned
+(§6.7.3p6). -/
+def Scope.arrW (Γ : Scope) (a : Ident) (k : IntKind) : Option Nat :=
+  match Γ.find a with
+  | some v => if v.kind = k ∧ v.init = true ∧ v.ro = false then v.len else none
   | none => none
 
 /-- The bound of a checked index. In the safe profile the elaborator
@@ -132,7 +146,7 @@ both. The scopes must list the same objects. -/
 def Scope.meet : Scope → Scope → Option Scope
   | [], [] => some []
   | v :: Γ, w :: Δ =>
-    if v.name = w.name ∧ v.kind = w.kind ∧ v.len = w.len then
+    if v.name = w.name ∧ v.kind = w.kind ∧ v.len = w.len ∧ v.ro = w.ro then
       (Scope.meet Γ Δ).map fun M => { v with init := v.init && w.init } :: M
     else none
   | _, _ => none
@@ -142,7 +156,8 @@ is assigned in `Γ`: what holds of `Γ` holds of `Δ`. -/
 def Scope.le : Scope → Scope → Bool
   | [], [] => true
   | v :: Γ, w :: Δ =>
-    decide (v.name = w.name ∧ v.kind = w.kind ∧ v.len = w.len) && (!v.init || w.init) &&
+    decide (v.name = w.name ∧ v.kind = w.kind ∧ v.len = w.len ∧ v.ro = w.ro) &&
+      (!v.init || w.init) &&
       Scope.le Γ Δ
   | _, _ => false
 
@@ -287,8 +302,9 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
         -- the object as the scope after the right operand has it
         match r.2.scalar x with
         | some v =>
-          if v.kind = k then
+          if v.kind = k ∧ v.ro = false then
             if r.1.isInt then .ok (.int k, r.2.assign x) else .error "assignment of a void expression"
+          else if v.kind = k then .error s!"{x} is const and is assigned (C17 6.5.16p2)"
           else .error s!"{x} is assigned with another type"
         | none => .error s!"{x} is not an integer object"
       | none => .error s!"{x} is not an integer object"
@@ -298,12 +314,12 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
         let r ← chkRv ri.2 rhs
         -- the array as the scope has it after the index, where the element
         -- is designated, and after the right operand, where it is stored
-        match guardBound dm g, ri.2.arr a k, r.2.arr a k with
+        match guardBound dm g, ri.2.arr a k, r.2.arrW a k with
         | some ub, some n, some n' =>
           if ub < n ∧ n' = n ∧ r.1.isInt = true then .ok (.int k, r.2)
           else .error s!"an assignment to an element of {a} that is not in the profile"
         | none, _, _ => .error s!"an index of {a} that is not checked"
-        | _, _, _ => .error s!"{a} is not an array of integers"
+        | _, _, _ => .error s!"{a} is not an array of integers that may be assigned"
       else .error s!"{a} is not an array of integers"
     | _, _ => .error "only integer objects and elements of arrays of integers are assigned"
   | .assignOp lk op ck _ lhs rhs =>
@@ -315,9 +331,10 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
           let r ← chkRv Γ rhs
           match r.2.scalar x with
           | some w =>
-            if w.kind = lk ∧ (r.1 = .int ck ∨ (op.isShift = true ∧ r.1.isInt = true)) then
+            if w.kind = lk ∧ w.ro = false ∧
+                (r.1 = .int ck ∨ (op.isShift = true ∧ r.1.isInt = true)) then
               .ok (.int lk, r.2.assign x)
-            else .error "operand of the wrong type"
+            else .error s!"{x} is const and is assigned (C17 6.5.16p2), or an operand has the wrong type"
           | none => .error s!"{x} is not an integer object"
         else .error s!"{x} may be read before it is assigned (C17 6.3.2.1p2)"
       | none => .error s!"{x} is not an integer object"
@@ -325,13 +342,13 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
       if k' = lk ∧ (Γ.arr a lk).isSome = true then do
         let ri ← chkRv Γ g
         let r ← chkRv ri.2 rhs
-        match guardBound dm g, ri.2.arr a lk, r.2.arr a lk with
+        match guardBound dm g, ri.2.arr a lk, r.2.arrW a lk with
         | some ub, some n, some n' =>
           if ub < n ∧ n' = n ∧ (r.1 = .int ck ∨ (op.isShift = true ∧ r.1.isInt = true)) then
             .ok (.int lk, r.2)
           else .error s!"an assignment to an element of {a} that is not in the profile"
         | none, _, _ => .error s!"an index of {a} that is not checked"
-        | _, _, _ => .error s!"{a} is not an array of integers"
+        | _, _, _ => .error s!"{a} is not an array of integers that may be assigned"
       else .error s!"{a} is not an array of integers"
     | _ => .error "only integer objects and elements of arrays of integers are assigned"
   | .comma e1 e2 => do
@@ -456,7 +473,7 @@ def chkStmt (ret : Ty) (Γ : Scope) : Stmt → Except String Out
   | .uninit x t =>
     match t, Γ.scalar x with
     | .int k, some v =>
-      if v.kind = k ∧ v.init = false then .ok { norm := some Γ }
+      if v.kind = k ∧ v.init = false ∧ v.ro = false then .ok { norm := some Γ }
       else .error s!"the declaration of {x} is reached again"
     | _, _ => .error s!"object {x} is not in the profile"
   -- a label does nothing where control reaches it (§6.8.1p4)
@@ -528,27 +545,25 @@ def chkFun (main : Ident) (fd : FunDef) : Except String Unit := do
 end
 
 /-- The object of the profile for an object of static storage duration
-(§6.2.4p3): of integer type or an array of integers, not `const`, and with
-no initialiser (§6.7.9p10: it is zero) or initialisers for whole elements
-of it. It is assigned from the start. -/
+(§6.2.4p3): of integer type or an array of integers, with no initialiser
+(§6.7.9p10: it is zero) or initialisers for whole elements of it. It is
+assigned from the start, and if it is `const` it stays as it is
+(§6.7.3p6). -/
 def globVar (dm : DataModel) (g : GlobalVar) : Except String Var :=
-  if g.readOnly then
-    .error s!"{g.name}: const objects of static storage duration are not in the profile yet"
-  else
-    match g.ty with
-    | .int k =>
-      if g.init.all (fun i => match i with
-          | .int off k' _ => decide (off = 0 ∧ k' = k)
-          | _ => false) then
-        .ok { name := g.name, kind := k, init := true }
-      else .error s!"{g.name}: an initialiser that is not in the profile"
-    | .array (.int k) n =>
-      if g.init.all (fun i => match i with
-          | .int off k' _ => decide (k' = k ∧ off % dm.sizeOf k = 0 ∧ off < n * dm.sizeOf k)
-          | _ => false) then
-        .ok { name := g.name, kind := k, init := true, len := some n }
-      else .error s!"{g.name}: an initialiser that is not in the profile"
-    | t => .error s!"object {g.name} of type {t} is not in the profile"
+  match g.ty with
+  | .int k =>
+    if g.init.all (fun i => match i with
+        | .int off k' _ => decide (off = 0 ∧ k' = k)
+        | _ => false) then
+      .ok { name := g.name, kind := k, init := true, ro := g.readOnly }
+    else .error s!"{g.name}: an initialiser that is not in the profile"
+  | .array (.int k) n =>
+    if g.init.all (fun i => match i with
+        | .int off k' _ => decide (k' = k ∧ off % dm.sizeOf k = 0 ∧ off < n * dm.sizeOf k)
+        | _ => false) then
+      .ok { name := g.name, kind := k, init := true, len := some n, ro := g.readOnly }
+    else .error s!"{g.name}: an initialiser that is not in the profile"
+  | t => .error s!"object {g.name} of type {t} is not in the profile"
 
 /-- The scope of a list of objects of static storage duration (§6.2.1p4),
 in the order of the list. -/

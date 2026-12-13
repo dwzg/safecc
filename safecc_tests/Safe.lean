@@ -123,7 +123,10 @@ def outBody (b frag : String) (pre : String := "") : Bool := out (ElabTests.main
 #guard outBody "int x = 2; int r = 0; switch (x) { case 1: if (r) { default: r = 2; } } return r;"
   "a case label inside a loop"
 -- what the profile does not have yet
-#guard out "const int k = 5; int main(void) { return k; }" "const objects of static storage"
+-- `const` objects of static storage duration (C17 6.7.3p6): read, not assigned
+#guard prof "const int k = 5; int main(void) { return k; }" = "in"
+#guard prof "static const unsigned char t[4] = {1, 2, 3}; const long big = 1L << 40; int main(void) { int s = 0; for (int i = 0; i < 4; i++) s += t[i]; return s + (int)(big >> 40); }" = "in"
+#guard prof "int main(void) { static const short k[2] = {7, 8}; const int c = k[1]; return c + k[0]; }" = "in"
 -- arrays of integers of static storage duration (C17 6.2.5p20), subscripted
 -- with a checked index
 #guard prof "int a[3]; int main(void) { return 0; }" = "in"
@@ -143,7 +146,6 @@ def outBody (b frag : String) (pre : String := "") : Bool := out (ElabTests.main
 #guard out "int a[3]; int main(void) { int *p = a; return 0; }" "not in the profile"
 #guard prof "int a[3]; int main(void) { return (int)sizeof a + a[0]; }" = "in"
 #guard out "int m[2][2]; int main(void) { return m[1][1]; }" "is not in the profile"
-#guard out "const int c[2] = {1, 2}; int main(void) { return c[0]; }" "const objects of static storage"
 -- an integer object that hides an array (C17 6.2.1p4)
 #guard prof "int a[2]; int main(void) { int a = 1; return a; }" = "in"
 #guard prof "int a[2]; int main(void) { int a = 1; { extern int a[2]; a[0] = 5; } return a; }" = "in"
@@ -163,6 +165,27 @@ def shrunk (src : String) (n : Nat) : String :=
     match Safe.check Target.rv64 { prog with globals := gs } with
     | .ok () => "in"
     | .error e => e
+
+/-- The check of the program of `src` after its objects of static storage
+duration were made `const`. -/
+def frozen (src : String) : String :=
+  match core src with
+  | .error e => s!"error: {e}"
+  | .ok prog =>
+    match Safe.check Target.rv64
+        { prog with globals := prog.globals.map fun g => { g with readOnly := true } } with
+    | .ok () => "in"
+    | .error e => e
+
+-- the check does not rely on the elaborator for the constraint that a
+-- `const` object is not assigned (C17 6.5.16p2)
+#guard frozen "int g = 1; int a[2]; int main(void) { return g + a[1]; }" = "in"
+#guard ((frozen "int g; int main(void) { g = 1; return g; }").splitOn "g is const and is assigned").length > 1
+#guard ((frozen "int g; int main(void) { g += 1; return g; }").splitOn "g is const and is assigned").length > 1
+#guard ((frozen "int g; int main(void) { g++; return g; }").splitOn "g is const and is assigned").length > 1
+#guard ((frozen "int a[2]; int main(void) { a[1] = 1; return 0; }").splitOn "that may be assigned").length > 1
+#guard ((frozen "int a[2]; int main(void) { a[1] |= 1; return 0; }").splitOn "that may be assigned").length > 1
+#guard ((frozen "int a[2]; int main(void) { --a[0]; return 0; }").splitOn "that may be assigned").length > 1
 
 -- the check does not rely on the elaborator: an index checked for a longer
 -- array is outside the profile, one checked for a shorter array is in it

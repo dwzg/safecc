@@ -56,7 +56,7 @@ theorem declVars_flag {b : Bool} (b' : Bool) : ∀ {ds : List (Ident × CType)} 
 /-- A declared name denotes the object of its declaration. -/
 theorem declVars_find {b : Bool} : ∀ {ds : List (Ident × CType)} {vs : List Var} {x : Ident}
     {k : IntKind}, declVars b ds = .ok vs → (ds.map (·.1)).Nodup → (x, CType.int k) ∈ ds →
-    ∃ w, Scope.find vs x = some w ∧ w.kind = k ∧ w.len = none
+    ∃ w, Scope.find vs x = some w ∧ w.kind = k ∧ w.len = none ∧ w.ro = false
   | [], _, _, _, _, _, hm => by cases hm
   | (y, t) :: ds, vs, x, k, h, hnd, hm => by
     obtain ⟨k', vs', rfl, hd, rfl⟩ := declVars_cons h
@@ -78,21 +78,21 @@ theorem declVars_find {b : Bool} : ∀ {ds : List (Ident × CType)} {vs : List V
 /-! ## Assigning every object of a scope -/
 
 theorem find_assign : ∀ {Γ : Scope} {x y : Ident} {w : Var}, Γ.find x = some w →
-    ∃ w', (Γ.assign y).find x = some w' ∧ w'.kind = w.kind ∧ w'.len = w.len
+    ∃ w', (Γ.assign y).find x = some w' ∧ w'.kind = w.kind ∧ w'.len = w.len ∧ w'.ro = w.ro
   | [], _, _, _, h => by simp [Scope.find] at h
   | v :: Γ, x, y, w, h => by
     simp only [Scope.find, List.find?_cons] at h
     by_cases hvy : (v.name == y) = true
     · simp only [Scope.assign, hvy, ↓reduceIte, Scope.find, List.find?_cons]
       by_cases hvx : (v.name == x) = true
-      · rw [hvx] at h; cases h; exact ⟨{ v with init := true }, by simp only [hvx], rfl, rfl⟩
+      · rw [hvx] at h; cases h; exact ⟨{ v with init := true }, by simp only [hvx], rfl, rfl, rfl⟩
       · have hvx' : (v.name == x) = false := by simpa using hvx
         rw [hvx'] at h
-        exact ⟨w, by simp only [hvx']; exact h, rfl, rfl⟩
+        exact ⟨w, by simp only [hvx']; exact h, rfl, rfl, rfl⟩
     · have hvy' : (v.name == y) = false := by simpa using hvy
       simp only [Scope.assign, hvy', Bool.false_eq_true, ↓reduceIte, Scope.find, List.find?_cons]
       by_cases hvx : (v.name == x) = true
-      · rw [hvx] at h; cases h; exact ⟨_, by simp only [hvx], rfl, rfl⟩
+      · rw [hvx] at h; cases h; exact ⟨_, by simp only [hvx], rfl, rfl, rfl⟩
       · have hvx' : (v.name == x) = false := by simpa using hvx
         rw [hvx'] at h
         obtain ⟨w', hw', hk⟩ := find_assign (y := y) (Γ := Γ) h
@@ -142,12 +142,12 @@ theorem assign_mem : ∀ {Γ : Scope} {x : Ident} {w : Var}, (Γ.map (·.name)).
 theorem le_allInit_map (b : Bool) : ∀ ps : Scope,
     Le ps (allInit (ps.map fun v => { v with init := b }))
   | [] => trivial
-  | _ :: ps => ⟨rfl, rfl, rfl, fun _ => rfl, le_allInit_map b ps⟩
+  | _ :: ps => ⟨rfl, rfl, rfl, rfl, fun _ => rfl, le_allInit_map b ps⟩
 
 theorem le_allInit_self : ∀ {Γ : Scope}, (∀ v ∈ Γ, v.init = true) → Le (allInit Γ) Γ
   | [], _ => trivial
   | v :: _, h =>
-    ⟨rfl, rfl, rfl, fun _ => h v List.mem_cons_self,
+    ⟨rfl, rfl, rfl, rfl, fun _ => h v List.mem_cons_self,
       le_allInit_self fun w hw => h w (List.mem_cons_of_mem _ hw)⟩
 
 /-- The scope after assignments to the names `xs`, in order. -/
@@ -286,23 +286,23 @@ theorem bindLoop {env : Env} (f : (Ident × CType) × Value → PUnit → Act (F
       (storeVal ctx (.int k) p v >>= fun _ => pure (ForInStep.yield PUnit.unit)) m) :
     ∀ (l : List ((Ident × CType) × Value)) (Δ : Scope) (m : Mem), Vars ctx.dm m Δ env →
       (∀ e ∈ l, ∃ k k' y w, e.1.2 = .int k ∧ e.2 = .int k' y ∧ Δ.find e.1.1 = some w ∧ w.kind = k ∧
-        w.len = none) →
+        w.len = none ∧ w.ro = false) →
       OkA (forIn l PUnit.unit f m) (fun _ m' => Vars ctx.dm m' (assignAll Δ (l.map (·.1.1))) env ∧
         m'.allocs.length = m.allocs.length ∧ ∀ j, j ∉ ids env → m'.allocs[j]? = m.allocs[j]?)
   | [], Δ, m, hv, _ => ⟨hv, rfl, fun _ _ => rfl⟩
   | ((x, t), v) :: l, Δ, m, hv, hl => by
-    obtain ⟨k, k', y, w, ht, hval, hfind, hk, hlen⟩ := hl _ List.mem_cons_self
+    obtain ⟨k, k', y, w, ht, hval, hfind, hk, hlen, hro⟩ := hl _ List.mem_cons_self
     dsimp only at ht hval hfind
     subst ht hval hk
     obtain ⟨id, p, hlk, hh, hid, hm⟩ := hv.find hfind
-    have hh : Holds ctx.dm m w.kind w.init id p := by simpa only [Slot, hlen] using hh
+    have hh : Holds ctx.dm m w.kind w.init id p := by simpa only [Slot, hlen, hro] using hh
     obtain ⟨m1, hs, hh1, hu⟩ := storeVal_int (k' := k') y hh
     rw [List.forIn_cons, Act_bind_apply, hf x _ _ p _ m hlk, Act_bind_apply, hs]
     refine (bindLoop f hf l (Δ.assign x) m1
-      ((hm m1 hu.2).1 (by simpa only [Slot, hlen] using hh1)) fun e he => ?_).mono ?_
-    · obtain ⟨k, k', y, w', h1, h2, h3, h4, h5⟩ := hl e (List.mem_cons_of_mem _ he)
-      obtain ⟨w'', hw'', hk', hl'⟩ := find_assign (y := x) h3
-      exact ⟨k, k', y, w'', h1, h2, hw'', hk'.trans h4, hl'.trans h5⟩
+      ((hm m1 hu.2).1 (by simpa only [Slot, hlen, hro] using hh1)) fun e he => ?_).mono ?_
+    · obtain ⟨k, k', y, w', h1, h2, h3, h4, h5, h6⟩ := hl e (List.mem_cons_of_mem _ he)
+      obtain ⟨w'', hw'', hk', hl', hr'⟩ := find_assign (y := x) h3
+      exact ⟨k, k', y, w'', h1, h2, hw'', hk'.trans h4, hl'.trans h5, hr'.trans h6⟩
     · rintro _ m2 ⟨h1, h2, h3⟩
       exact ⟨h1, h2.trans hu.1, fun j hj => (h3 j hj).trans (hu.2 j fun e => hj (e ▸ hid))⟩
 
@@ -334,8 +334,8 @@ theorem bindParams_spec (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {fty : CType}
       have hp := (List.of_mem_zip he).1
       obtain ⟨k', y, rfl⟩ := hargs v (List.of_mem_zip he).2
       obtain ⟨k, rfl⟩ := declVars_int hd hp
-      obtain ⟨w, hw, hk, hlen⟩ := declVars_find hd0 hnd hp
-      exact ⟨k, k', y, w, rfl, rfl, hw, hk, hlen⟩
+      obtain ⟨w, hw, hk, hlen, hro⟩ := declVars_find hd0 hnd hp
+      exact ⟨k, k', y, w, rfl, rfl, hw, hk, hlen, hro⟩
   refine OkA.bind hloop ?_
   rintro _ m2 ⟨h1, h2, h3⟩
   have hnames : (params.zip args).map (fun e => e.1.1) = params.map (·.1) := by

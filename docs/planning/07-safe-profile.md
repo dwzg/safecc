@@ -1,8 +1,9 @@
 # The safe profile
 
-Status: stages 1 to 4 done (2026-12-13): programs of integer objects,
-automatic and of static storage duration, with `switch`, and arrays of
-integers of static storage duration with checked indices. The check, its
+Status: stages 1 to 5 done (2026-12-13): programs of integer objects,
+automatic and of static storage duration, `const` or not, with `switch`,
+and arrays of integers of static storage duration with checked indices.
+The check, its
 theorem against the checked semantics of C, the corollary for the
 compiler with run-time checks, and the driver (`safecc --safe`, `safecc
 --profile`, `safecc --run --safe`).
@@ -36,20 +37,23 @@ frames of calls (`Platform.frameRoom`). It stays a hypothesis for now:
 a program in the profile may recurse without bound. The last of the
 later stages below is about it.
 
-## Stages 1 to 4: programs of integer objects and arrays of them
+## Stages 1 to 5: programs of integer objects and arrays of them
 
 - **In the profile.**
   - Functions with parameters and a return type that are integer types
     (every kind, `_Bool` included) or, for the return type, `void`;
     calls of them by name, recursion included.
   - Objects of automatic storage duration of integer types.
-  - Objects of static storage duration of integer types that are not
-    `const` (stage 2): file-scope objects and `static` objects of
-    functions, without an initialiser (§6.7.9p10: zero) or with one.
-  - Arrays of integers of static storage duration that are not `const`
-    (stage 4), with or without initialisers, subscripted by name with a
-    checked index (below): `a[i]` read, assigned, compound-assigned,
-    incremented and decremented.
+  - Objects of static storage duration of integer types (stage 2):
+    file-scope objects and `static` objects of functions, without an
+    initialiser (§6.7.9p10: zero) or with one.
+  - Arrays of integers of static storage duration (stage 4), with or
+    without initialisers, subscripted by name with a checked index
+    (below): `a[i]` read, assigned, compound-assigned, incremented and
+    decremented.
+  - `const` objects of static storage duration of these types (stage 5,
+    §6.7.3p6), tables and strings in arrays of a character type among
+    them: they are read and never assigned.
   - Every arithmetic, bitwise, relational, equality and logical operator,
     the conditional operator and the comma operator; integer
     conversions; simple and compound assignment, increment and
@@ -60,8 +64,7 @@ later stages below is about it.
     is its body or in a compound statement of that one; fall through,
     `break`, and `continue` to an enclosing loop. Labels of `goto` may
     stand, as long as there is no `goto`.
-- **Not in it yet.** `const` objects of static storage duration,
-  pointers (an array is not converted to a pointer except in a subscript
+- **Not in it yet.** Pointers (an array is not converted to a pointer except in a subscript
   of it), arrays of automatic storage duration, arrays of arrays,
   structures and unions, floating types, `volatile`
   objects, `goto`, labels of a `switch` inside a loop or a selection
@@ -93,6 +96,9 @@ later stages below is about it.
     (§6.7.9p11), as the core program has it.
   - a subscript of an array whose index is not checked (below), and any
     other use of an array.
+  - an assignment to a `const` object of static storage duration or to
+    an element of one (§6.5.16p2, §6.7.3p6). Start-up makes these objects
+    read-only, and a store into one would fail.
 
   The elaborator has checked types before (§6.5 constraints); the check
   of the profile repeats what the proof needs on the core program, so
@@ -147,7 +153,9 @@ Three results are joined (`safecc.Safe.Thm`).
      of its type's size and alignment, and it holds an integer of its
      kind if the scope says it is assigned (`Holds`, `Vars`); an array
      has one of its elements' sizes together, each holding an integer
-     (`HoldsA`, `Slot`);
+     (`HoldsA`, `Slot`); a `const` object of static storage duration has
+     the same without being writable (`HoldsR`, `HoldsAR`), and it is
+     always assigned;
    - the functions are where the context says (`FunMem`);
    - a computation changes only the objects in its environment and
      adds allocations (`Frame`), which is what lets a caller's scope
@@ -187,7 +195,9 @@ Start-up (§5.1.2) gives the invariant for the call of `main`
 with zero bytes (§6.7.9p10), which every integer type reads as a value,
 allocates the functions, and stores the initialisers, each into the
 object of its name (the names are distinct) with the bytes of an integer
-of the object's type, for an array into one whole element of it.
+of the object's type, for an array into one whole element of it. Then it
+makes the `const` objects read-only (§6.7.3p6), which leaves them
+readable with the values they have.
 
 ## The driver
 
@@ -209,16 +219,12 @@ in the profile, compiled with `--safe` and run; programs outside it).
 1. **`goto`.** The flow analysis has to follow jumps backwards: a scope
    for each label that every `goto` to it keeps, as a loop keeps the
    scope of its condition.
-2. **`const` objects of static storage duration.** They are read-only
-   after start-up; the check has to exclude assignments to them
-   (§6.5.16p2 is a constraint the elaborator has checked, and the proof
-   does not trust it).
-3. **More arrays.** Arrays of automatic storage duration (the flow
+2. **More arrays.** Arrays of automatic storage duration (the flow
    analysis has to know that every element is assigned before one is
    read), arrays of arrays, and arrays as members.
-4. **Structures, and pointers to single objects** whose lifetime the
+3. **Structures, and pointers to single objects** whose lifetime the
    check can follow (parameters that point to a caller's object).
-5. **A bound on memory.** For programs without recursion the frames of
+4. **A bound on memory.** For programs without recursion the frames of
    the calls in progress are bounded by the call graph; with that bound
    below the platform's room, the last hypothesis goes.
 

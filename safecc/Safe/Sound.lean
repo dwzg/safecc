@@ -266,7 +266,7 @@ theorem sound_elem {fuel : Nat} (ihs : ∀ f, f ≤ fuel → SoundAll ctx funs G
         refine OkM.bind (((ihs f (by omega)).rv _ _ _ _ _ _ hg hc).and_ok
           fun v m1 h => guard_bound hb h) ?_
         rintro v m1 ⟨⟨-, hg1, hf1⟩, k', x, rfl, h0, hx⟩
-        obtain ⟨id, p', hl', hh, -, -⟩ := hg1.1.find_arr hn
+        obtain ⟨id, p', hl', hh⟩ := hg1.1.read_arr hn
         rw [hl] at hl'
         cases hl'
         obtain ⟨i, rfl⟩ := Int.eq_ofNat_of_zero_le h0
@@ -298,11 +298,11 @@ theorem sound_rv (hG : G.length = ctx.globals.length) {fuel : Nat} (ih : SoundAl
         split at hc
         · rename_i hcond
           cases hc
-          obtain ⟨id, p, hl, hh, -, -⟩ := hg.1.find_scalar hfind
+          obtain ⟨id, p, hl, hh⟩ := hg.1.read_scalar hfind
           obtain ⟨hk, hi⟩ := hcond
           subst hk
           rw [hi] at hh
-          obtain ⟨y, hy⟩ := loadVal_int hh
+          obtain ⟨y, hy⟩ := loadVal_r hh
           refine OkM.bind (evalLv_var hl fuel m) ?_
           rintro _ _ ⟨rfl, rfl⟩
           exact OkM.act (OkA.of_eq hy ⟨.mk_int _ y, hg, Frame.refl _ _⟩)
@@ -321,7 +321,7 @@ theorem sound_rv (hG : G.length = ctx.globals.length) {fuel : Nat} (ih : SoundAl
             cases hc
             refine OkM.bind (sound_elem ihs hg ha hr hub hn hlt) ?_
             rintro q m1 ⟨hg1, hf1, p, i, hl, hi, rfl⟩
-            obtain ⟨id, p', hl', hh, -, -⟩ := hg1.1.find_arr hn
+            obtain ⟨id, p', hl', hh⟩ := hg1.1.read_arr hn
             rw [hl] at hl'
             cases hl'
             obtain ⟨y, hy⟩ := loadVal_elem hh hi
@@ -502,21 +502,22 @@ theorem sound_rv (hG : G.length = ctx.globals.length) {fuel : Nat} (ih : SoundAl
             split at hc
             · rename_i hi
               cases hc
+              obtain ⟨hk, hro⟩ := hk
               subst hk
-              obtain ⟨_, p, hl, -, -, -⟩ := hg.1.find_scalar hfind0
+              obtain ⟨_, p, hl, -⟩ := hg.1.read_scalar hfind0
               refine OkM.bind (evalLv_var hl fuel m) ?_
               rintro _ _ ⟨rfl, rfl⟩
               refine OkM.bind (ih.rv _ _ _ _ _ _ hg hr) ?_
               rintro w m1 ⟨hw, hg1, hf1⟩
               obtain ⟨k', y, rfl⟩ := hw.int hi
-              obtain ⟨id, p', hl', hh, hid, hm⟩ := hg1.1.find_scalar hfind
+              obtain ⟨id, p', hl', hh, hid, hm⟩ := hg1.1.find_scalar hfind hro
               rw [hl] at hl'
               cases hl'
               obtain ⟨z, m2, has, hh2, hu⟩ := assignVal_int (k' := k') y hh
               exact OkM.act (OkA.of_eq has ⟨.mk_int _ _,
                 hg1.frame (hu.frame hid) ((hm m2 hu.2).1 hh2), hf1.trans (hu.frame hid)⟩)
             · cases hc
-          · cases hc
+          · split at hc <;> cases hc
         · cases hc
       · cases hc
     · rename_i k k' a g
@@ -564,11 +565,11 @@ theorem sound_rv (hG : G.length = ctx.globals.length) {fuel : Nat} (ih : SoundAl
             · rename_i hcond
               cases hc
               obtain ⟨hk0, hi0⟩ := hcond0
-              obtain ⟨hk, hty⟩ := hcond
+              obtain ⟨hk, hro, hty⟩ := hcond
               subst hk
-              obtain ⟨_, p, hl, hh0, -, -⟩ := hg.1.find_scalar hfind0
+              obtain ⟨_, p, hl, hh0⟩ := hg.1.read_scalar hfind0
               rw [hk0, hi0] at hh0
-              obtain ⟨old, hold⟩ := loadInt_ok hh0
+              obtain ⟨old, hold⟩ := loadInt_r hh0
               refine OkM.bind (evalLv_var hl fuel m) ?_
               rintro _ _ ⟨rfl, rfl⟩
               refine OkM.eq_abind hold ?_
@@ -578,7 +579,7 @@ theorem sound_rv (hG : G.length = ctx.globals.length) {fuel : Nat} (ih : SoundAl
                 rcases hty with rfl | ⟨hs, hi⟩
                 · exact .inl hu1.elim_int
                 · exact .inr ⟨hs, hu1.int hi⟩
-              obtain ⟨id, p', hl', hh, hid, hm⟩ := hg1.1.find_scalar hfind
+              obtain ⟨id, p', hl', hh, hid, hm⟩ := hg1.1.find_scalar hfind hro
               rw [hl] at hl'
               cases hl'
               exact OkM.act ((assignOpVal_int hh hop).mono fun r m' h => by
@@ -604,7 +605,7 @@ theorem sound_rv (hG : G.length = ctx.globals.length) {fuel : Nat} (ih : SoundAl
             cases hc
             refine OkM.bind (sound_elem ihs hg ha hri hub hn hlt) ?_
             rintro q m1 ⟨hg1, hf1, p, i, hl, hin, rfl⟩
-            obtain ⟨id1, p1, hl1, hh1, -, -⟩ := hg1.1.find_arr hn
+            obtain ⟨id1, p1, hl1, hh1⟩ := hg1.1.read_arr hn
             rw [hl] at hl1
             cases hl1
             obtain ⟨old, hold⟩ := loadInt_elem hh1 hin
@@ -1253,9 +1254,9 @@ theorem sound_stmt (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hG : G.length = ctx.glob
       split at hc
       · rename_i hcond
         cases hc
-        obtain ⟨hk, hi⟩ := hcond
+        obtain ⟨hk, hi, hro⟩ := hcond
         subst hk
-        obtain ⟨id, p, hl, hh, hid, hm⟩ := hg.1.find_scalar hfind
+        obtain ⟨id, p, hl, hh, hid, hm⟩ := hg.1.find_scalar hfind hro
         obtain ⟨m', hu, hh', hupd⟩ := uninitAt_int hh
         nogoto
         have hun : uninitVar ctx env x (.int v.kind) m = .ok ((), m') := by

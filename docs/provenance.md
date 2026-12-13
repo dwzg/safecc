@@ -731,7 +731,7 @@ left shift would lose; they were compared with gcc's overflow built-ins
 as a test, and no code was taken from gcc or its libraries.
 - **Added:** 2026-12-13.
 
-## The safe profile, stages 1 to 4 (`safecc/Safe/`, `Front.Elab.guardIndex`)
+## The safe profile, stages 1 to 5 (`safecc/Safe/`, `Front.Elab.guardIndex`)
 - **Sources:**
   - C17 §5.1.2 (start-up), §5.1.2.2.1 and §5.1.2.2.3 (`main`), §5.2.4.1
     (limits), §6.2.1p4 (scopes), §6.2.4p3 (static storage duration),
@@ -741,7 +741,7 @@ as a test, and no code was taken from gcc or its libraries.
     §6.3.2.1p2 (lvalue conversion), §6.5p5 (exceptional conditions),
     §6.5.2.1p2 (subscripts), §6.5.2.2 (calls), §6.5.6p8 (pointer
     addition), §6.5.7p4 (left shift), §6.5.16
-    (assignment), §6.8 (statements), §6.8.4.2 (`switch`), §6.8.6.4
+    (assignment), §6.7.3p6 (`const` objects), §6.8 (statements), §6.8.4.2 (`switch`), §6.8.6.4
     (`return`), §6.9.1
     (function definitions), read via draft N2310.
   - The semantics of this project (`safecc/C/Interp.lean`,
@@ -765,7 +765,10 @@ as a test, and no code was taken from gcc or its libraries.
   outside the bounds, so that the run-time checks of arithmetic catch
   it; the encoding and its proof were designed for this project from
   §6.5p5 and §6.5.7p4. Bounds checking of C as such is old and widely
-  described; no paper was consulted for this encoding.
+  described; no paper was consulted for this encoding. Stage 5 (`const`
+  objects of static storage duration) gives the invariant a read-only
+  form for them and has the check exclude assignments to them, from
+  §6.5.16p2 and §6.7.3p6.
 - **Added:** 2026-12-13.
 
 ## The Sail bridge (`bridge/`, `scripts/sail-model.sh`, `scripts/sail-generate.sh`)

@@ -279,11 +279,16 @@ theorem retCheck_int (k : IntKind) (x : Int) (m : Mem) :
 
 /-! ## Objects -/
 
+theorem holdsR_check {dm : DataModel} {m : Mem} {k : IntKind} {b : Bool} {id : AllocId}
+    {p : Pointer} (h : HoldsR dm m k b id p) :
+    m.check p (dm.sizeOf k) (dm.sizeOf k) = .ok (id, 0) := by
+  obtain ⟨a, ha, rfl, hl, hk, hs, hbl, hal, hi⟩ := h
+  simp [Mem.check, ha, hl, hk, hs, hal]
+
 theorem holds_check {dm : DataModel} {m : Mem} {k : IntKind} {b : Bool} {id : AllocId}
     {p : Pointer} (h : Holds dm m k b id p) :
-    m.check p (dm.sizeOf k) (dm.sizeOf k) = .ok (id, 0) := by
-  obtain ⟨a, ha, rfl, hl, hk, hro, hs, hbl, hal, hi⟩ := h
-  simp [Mem.check, ha, hl, hk, hs, hal]
+    m.check p (dm.sizeOf k) (dm.sizeOf k) = .ok (id, 0) :=
+  holdsR_check h.toR
 
 /-- A name denotes the innermost object of that name, the objects of
 static storage duration being the outermost (§6.2.1p4). -/
@@ -296,10 +301,10 @@ theorem lookupVar_ok {env : Env} {x : Ident} {p : Pointer}
   simp [lookupVar, e]; rfl
 
 /-- Reading an assigned integer object gives an integer (§6.3.2.1p2). -/
-theorem loadVal_int {m : Mem} {k : IntKind} {id : AllocId} {p : Pointer}
-    (h : Holds ctx.dm m k true id p) : ∃ x, loadVal ctx (.int k) p m = .ok (.int k x, m) := by
-  have hc := holds_check h
-  obtain ⟨a, ha, rfl, hl, hk, hro, hs, hbl, hal, hi⟩ := h
+theorem loadVal_r {m : Mem} {k : IntKind} {id : AllocId} {p : Pointer}
+    (h : HoldsR ctx.dm m k true id p) : ∃ x, loadVal ctx (.int k) p m = .ok (.int k x, m) := by
+  have hc := holdsR_check h
+  obtain ⟨a, ha, rfl, hl, hk, hs, hbl, hal, hi⟩ := h
   obtain ⟨x, hx⟩ := hi rfl
   have hlb : m.loadBytes ⟨.alloc id, a.base⟩ (ctx.dm.sizeOf k) (ctx.dm.sizeOf k) = .ok a.bytes := by
     simp only [Mem.loadBytes, hc, bind, Except.bind, ha, List.drop_zero]
@@ -308,9 +313,13 @@ theorem loadVal_int {m : Mem} {k : IntKind} {id : AllocId} {p : Pointer}
   simp [loadVal, sizeAlignOf, sizeAlign, hlb, hx, liftUB, bind, StateT.bind, Except.bind, get, getThe,
     MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure]
 
-theorem loadInt_ok {m : Mem} {k : IntKind} {id : AllocId} {p : Pointer}
-    (h : Holds ctx.dm m k true id p) : ∃ x, loadInt ctx k p m = .ok (x, m) := by
-  obtain ⟨x, hx⟩ := loadVal_int h
+theorem loadVal_int {m : Mem} {k : IntKind} {id : AllocId} {p : Pointer}
+    (h : Holds ctx.dm m k true id p) : ∃ x, loadVal ctx (.int k) p m = .ok (.int k x, m) :=
+  loadVal_r h.toR
+
+theorem loadInt_r {m : Mem} {k : IntKind} {id : AllocId} {p : Pointer}
+    (h : HoldsR ctx.dm m k true id p) : ∃ x, loadInt ctx k p m = .ok (x, m) := by
+  obtain ⟨x, hx⟩ := loadVal_r h
   exact ⟨x, by unfold loadInt; rw [Act_bind_apply, hx]; rfl⟩
 
 /-- The object with other contents of its size. -/
@@ -326,6 +335,69 @@ theorem holds_set {dm : DataModel} {m : Mem} {k : IntKind} {b b' : Bool} {id : A
   have hid : id < m.allocs.length := (List.getElem?_eq_some_iff.1 ha).1
   exact ⟨⟨{ a with bytes := bs }, by simp [hid], rfl, hl, hk, hro, hs, hbs, hal, hd⟩,
     by simp, fun j hj => by simp [List.getElem?_set_ne (Ne.symm hj)]⟩
+
+theorem holdsR_set {dm : DataModel} {m : Mem} {k : IntKind} {b b' : Bool} {id : AllocId}
+    {p : Pointer} {a : Allocation} {bs : List MemByte} (h : HoldsR dm m k b id p)
+    (ha : m.allocs[id]? = some a) (hbs : bs.length = dm.sizeOf k)
+    (hd : b' = true → ∃ v, Mem.decodeInt dm k bs = .ok v) :
+    HoldsR dm { m with allocs := m.allocs.set id { a with bytes := bs } } k b' id p ∧
+      Upd id m { m with allocs := m.allocs.set id { a with bytes := bs } } := by
+  obtain ⟨a0, ha0, rfl, hl, hk, hs, hbl, hal, -⟩ := h
+  rw [ha] at ha0
+  cases ha0
+  have hid : id < m.allocs.length := (List.getElem?_eq_some_iff.1 ha).1
+  exact ⟨⟨{ a with bytes := bs }, by simp [hid], rfl, hl, hk, hs, hbs, hal, hd⟩,
+    by simp, fun j hj => by simp [List.getElem?_set_ne (Ne.symm hj)]⟩
+
+/-- What a store that succeeded did (`Mem.storeBytes`). -/
+theorem storeBytes_inv {m m' : Mem} {p : Pointer} {bs : List MemByte} {al : Nat}
+    (h : m.storeBytes p bs al = .ok m') :
+    ∃ id off a, m.check p bs.length al = .ok (id, off) ∧ m.allocs[id]? = some a ∧
+      m' = { m with allocs := m.allocs.set id { a with bytes := Mem.writeAt a.bytes off bs } } := by
+  unfold Mem.storeBytes at h
+  simp only [bind, Except.bind] at h
+  split at h
+  · cases h
+  · rename_i r hc
+    obtain ⟨id, off⟩ := r
+    dsimp only at h
+    split at h
+    · cases h
+    · rename_i a ha
+      split at h
+      · cases h
+      · cases h
+        exact ⟨id, off, a, hc, ha, rfl⟩
+
+/-- A store of the bytes of an integer to the object of an entry of a
+scope, if it succeeds, leaves it the object of the entry and changes no
+other allocation. Start-up stores the initialisers so (`startup`,
+§6.7.9p11), before the `const` objects are read-only. -/
+theorem slot_store {dm : DataModel} {m m' : Mem} {v : Var} {id : AllocId} {p : Pointer}
+    {bs : List MemByte} {al : Nat} (h : Slot dm m v id p) (hl : v.len = none)
+    (hst : m.storeBytes ⟨p.prov, p.addr + 0⟩ bs al = .ok m') (hbs : bs.length = dm.sizeOf v.kind)
+    (hdec : ∃ x, Mem.decodeInt dm v.kind bs = .ok x) : Slot dm m' v id p ∧ Upd id m m' := by
+  obtain ⟨id', off, a, hc, ha, rfl⟩ := storeBytes_inv hst
+  obtain ⟨a', ha', hp, -, -, -, -, -, hoff⟩ := Mem.check_some hc
+  have hR := h.toR hl
+  obtain ⟨a0, ha0, rfl, -, -, -, hlen, -⟩ := hR
+  cases hp
+  rw [ha0] at ha ha'
+  cases ha
+  cases ha'
+  have hw : Mem.writeAt a.bytes off bs = bs := by
+    subst hoff
+    simp [Mem.writeAt, hbs, hlen]
+  rw [hw]
+  cases hro : v.ro
+  · have hh : Holds dm m v.kind v.init id ⟨.alloc id, a.base⟩ := by
+      simpa only [Slot, hl, hro] using h
+    obtain ⟨h1, h2⟩ := holds_set (b' := v.init) hh ha0 hbs fun _ => hdec
+    exact ⟨by simpa only [Slot, hl, hro] using h1, h2⟩
+  · have hh : HoldsR dm m v.kind v.init id ⟨.alloc id, a.base⟩ := by
+      simpa only [Slot, hl, hro] using h
+    obtain ⟨h1, h2⟩ := holdsR_set (b' := v.init) hh ha0 hbs fun _ => hdec
+    exact ⟨by simpa only [Slot, hl, hro] using h1, h2⟩
 
 theorem storeBytes_holds {dm : DataModel} {m : Mem} {k : IntKind} {b : Bool} {id : AllocId}
     {p : Pointer} {bs : List MemByte} (h : Holds dm m k b id p) (hbs : bs.length = dm.sizeOf k) :

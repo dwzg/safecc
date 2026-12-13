@@ -52,10 +52,10 @@ variable {ctx : Ctx Stmt}
 /-- The access to element `i` of an array is within it and aligned
 (§6.5.6p8, §6.2.8). -/
 theorem holdsA_check {dm : DataModel} {m : Mem} {k : IntKind} {n : Nat} {b : Bool} {id : AllocId}
-    {p : Pointer} (h : HoldsA dm m k n b id p) {i : Nat} (hi : i < n) :
+    {p : Pointer} (h : HoldsAR dm m k n b id p) {i : Nat} (hi : i < n) :
     m.check ⟨p.prov, p.addr + i * dm.sizeOf k⟩ (dm.sizeOf k) (dm.sizeOf k) =
       .ok (id, i * dm.sizeOf k) := by
-  obtain ⟨a, ha, rfl, hl, hk, hro, hs, hbl, hal, hd⟩ := h
+  obtain ⟨a, ha, rfl, hl, hk, hs, hbl, hal, hd⟩ := h
   have := elem_le (dm.sizeOf k) hi
   have h1 : ¬ (a.base + a.size < a.base + i * dm.sizeOf k + dm.sizeOf k) := by omega
   have h2 : (a.base + i * dm.sizeOf k) % dm.sizeOf k = 0 := by
@@ -64,10 +64,10 @@ theorem holdsA_check {dm : DataModel} {m : Mem} {k : IntKind} {n : Nat} {b : Boo
 
 /-- The pointer to element `i` of an array (§6.5.6p8). -/
 theorem ptrAddVal_elem {m : Mem} {k : IntKind} {n : Nat} {b : Bool} {id : AllocId} {p : Pointer}
-    (h : HoldsA ctx.dm m k n b id p) {i : Nat} (hi : i < n) (k' : IntKind) :
+    (h : HoldsAR ctx.dm m k n b id p) {i : Nat} (hi : i < n) (k' : IntKind) :
     ptrAddVal ctx (.int k) p (.int k' (i : Int)) m =
       .ok (.ptr ⟨p.prov, p.addr + i * ctx.dm.sizeOf k⟩, m) := by
-  obtain ⟨a, ha, rfl, hl, hk, hro, hs, hbl, hal, hd⟩ := h
+  obtain ⟨a, ha, rfl, hl, hk, hs, hbl, hal, hd⟩ := h
   have := elem_le (ctx.dm.sizeOf k) hi
   have ho : m.objectOf ⟨.alloc id, a.base⟩ = .ok (id, a) := by
     simp [Mem.objectOf, ha, hl, hk]
@@ -90,10 +90,10 @@ theorem ptrAddVal_elem {m : Mem} {k : IntKind} {n : Nat} {b : Bool} {id : AllocI
 /-- Reading an element of an array of assigned integers gives an integer
 (§6.3.2.1p2). -/
 theorem loadVal_elem {m : Mem} {k : IntKind} {n : Nat} {id : AllocId} {p : Pointer}
-    (h : HoldsA ctx.dm m k n true id p) {i : Nat} (hi : i < n) :
+    (h : HoldsAR ctx.dm m k n true id p) {i : Nat} (hi : i < n) :
     ∃ x, loadVal ctx (.int k) ⟨p.prov, p.addr + i * ctx.dm.sizeOf k⟩ m = .ok (.int k x, m) := by
   have hc := holdsA_check h hi
-  obtain ⟨a, ha, rfl, hl, hk, hro, hs, hbl, hal, hd⟩ := h
+  obtain ⟨a, ha, rfl, hl, hk, hs, hbl, hal, hd⟩ := h
   obtain ⟨x, hx⟩ := hd rfl i hi
   have hlb : m.loadBytes ⟨.alloc id, a.base + i * ctx.dm.sizeOf k⟩ (ctx.dm.sizeOf k)
       (ctx.dm.sizeOf k) = .ok ((a.bytes.drop (i * ctx.dm.sizeOf k)).take (ctx.dm.sizeOf k)) := by
@@ -103,7 +103,7 @@ theorem loadVal_elem {m : Mem} {k : IntKind} {n : Nat} {id : AllocId} {p : Point
     MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure]
 
 theorem loadInt_elem {m : Mem} {k : IntKind} {n : Nat} {id : AllocId} {p : Pointer}
-    (h : HoldsA ctx.dm m k n true id p) {i : Nat} (hi : i < n) :
+    (h : HoldsAR ctx.dm m k n true id p) {i : Nat} (hi : i < n) :
     ∃ x, loadInt ctx k ⟨p.prov, p.addr + i * ctx.dm.sizeOf k⟩ m = .ok (x, m) := by
   obtain ⟨x, hx⟩ := loadVal_elem h hi
   exact ⟨x, by unfold loadInt; rw [Act_bind_apply, hx]; rfl⟩
@@ -111,36 +111,34 @@ theorem loadInt_elem {m : Mem} {k : IntKind} {n : Nat} {id : AllocId} {p : Point
 /-- The access to element `i` of an array at start-up (`startup`,
 §6.7.9p11), which asks for no alignment. -/
 theorem holdsA_check1 {dm : DataModel} {m : Mem} {k : IntKind} {n : Nat} {b : Bool} {id : AllocId}
-    {p : Pointer} (h : HoldsA dm m k n b id p) {i : Nat} (hi : i < n) :
+    {p : Pointer} (h : HoldsAR dm m k n b id p) {i : Nat} (hi : i < n) :
     m.check ⟨p.prov, p.addr + i * dm.sizeOf k⟩ (dm.sizeOf k) 1 = .ok (id, i * dm.sizeOf k) := by
-  obtain ⟨a, ha, rfl, hl, hk, hro, hs, hbl, hal, hd⟩ := h
+  obtain ⟨a, ha, rfl, hl, hk, hs, hbl, hal, hd⟩ := h
   have := elem_le (dm.sizeOf k) hi
   have h1 : ¬ (a.base + a.size < a.base + i * dm.sizeOf k + dm.sizeOf k) := by omega
   simp [Mem.check, ha, hl, hk, h1, Nat.mod_one]
 
-/-- A store of the bytes of an integer to an element of an array leaves
-it an array of assigned integers and changes no other allocation. -/
-theorem storeBytes_elem {dm : DataModel} {m : Mem} {k : IntKind} {n : Nat} {id : AllocId}
-    {p : Pointer} (h : HoldsA dm m k n true id p) {i : Nat} (hi : i < n) {al : Nat}
-    (hc : m.check ⟨p.prov, p.addr + i * dm.sizeOf k⟩ (dm.sizeOf k) al =
-      .ok (id, i * dm.sizeOf k))
-    {bs : List MemByte} (hbs : bs.length = dm.sizeOf k)
-    (hdec : ∃ v, Mem.decodeInt dm k bs = .ok v) :
-    ∃ m', m.storeBytes ⟨p.prov, p.addr + i * dm.sizeOf k⟩ bs al = .ok m' ∧
-      HoldsA dm m' k n true id p ∧ Upd id m m' := by
-  obtain ⟨a, ha, rfl, hl, hk, hro, hs, hbl, hal, hd⟩ := h
+/-- An array with the bytes of an integer written to element `i`: it is
+an array of integers as before, and no other allocation has changed. -/
+theorem holdsAR_setElem {dm : DataModel} {m : Mem} {k : IntKind} {n : Nat} {b : Bool}
+    {id : AllocId} {p : Pointer} {a : Allocation} (h : HoldsAR dm m k n b id p)
+    (ha : m.allocs[id]? = some a) {i : Nat} (hi : i < n) {bs : List MemByte}
+    (hbs : bs.length = dm.sizeOf k) (hdec : ∃ v, Mem.decodeInt dm k bs = .ok v) :
+    HoldsAR dm
+        { m with
+          allocs := m.allocs.set id { a with bytes := Mem.writeAt a.bytes (i * dm.sizeOf k) bs } }
+        k n b id p ∧
+      Upd id m
+        { m with
+          allocs := m.allocs.set id { a with bytes := Mem.writeAt a.bytes (i * dm.sizeOf k) bs } } := by
+  obtain ⟨a0, ha0, rfl, hl, hk, hs, hbl, hal, hd⟩ := h
+  rw [ha] at ha0
+  cases ha0
   have hle := elem_le (dm.sizeOf k) hi
   have hid : id < m.allocs.length := (List.getElem?_eq_some_iff.1 ha).1
-  let a' : Allocation := { a with bytes := Mem.writeAt a.bytes (i * dm.sizeOf k) bs }
-  have hst : m.storeBytes ⟨.alloc id, a.base + i * dm.sizeOf k⟩ bs al =
-      .ok { m with allocs := m.allocs.set id a' } := by
-    simp only [Mem.storeBytes, hbs, hc, bind, Except.bind, ha]
-    split
-    · rename_i h; rw [hro] at h; cases h
-    · rfl
-  refine ⟨{ m with allocs := m.allocs.set id a' }, hst, ?_, by simp,
-    fun j hj => by simp [List.getElem?_set_ne (Ne.symm hj)]⟩
-  refine ⟨a', by simp [hid], rfl, hl, hk, hro, hs, ?_, hal, fun _ j hj => ?_⟩
+  refine ⟨?_, by simp, fun j hj => by simp [List.getElem?_set_ne (Ne.symm hj)]⟩
+  refine ⟨{ a with bytes := Mem.writeAt a.bytes (i * dm.sizeOf k) bs }, by simp [hid], rfl, hl,
+    hk, hs, ?_, hal, fun hb j hj => ?_⟩
   · show (Mem.writeAt a.bytes (i * dm.sizeOf k) bs).length = _
     rw [Mem.writeAt_length _ _ _ (by omega)]; exact hbl
   · show ∃ v, Mem.decodeInt dm k (((Mem.writeAt a.bytes (i * dm.sizeOf k) bs).drop
@@ -152,11 +150,81 @@ theorem storeBytes_elem {dm : DataModel} {m : Mem} {k : IntKind} {n : Nat} {id :
       rw [this]
       exact hdec
     · rw [readAt_writeAt_other _ _ _ _ _ ?_ (by omega)]
-      · exact hd rfl j hj
+      · exact hd hb j hj
       · rw [hbs]
         rcases Nat.lt_or_gt_of_ne hji with hlt | hgt
         · exact .inl (elem_le (dm.sizeOf k) hlt)
         · exact .inr (elem_le (dm.sizeOf k) hgt)
+
+theorem holdsA_setElem {dm : DataModel} {m : Mem} {k : IntKind} {n : Nat} {b : Bool}
+    {id : AllocId} {p : Pointer} {a : Allocation} (h : HoldsA dm m k n b id p)
+    (ha : m.allocs[id]? = some a) {i : Nat} (hi : i < n) {bs : List MemByte}
+    (hbs : bs.length = dm.sizeOf k) (hdec : ∃ v, Mem.decodeInt dm k bs = .ok v) :
+    HoldsA dm
+        { m with
+          allocs := m.allocs.set id { a with bytes := Mem.writeAt a.bytes (i * dm.sizeOf k) bs } }
+        k n b id p ∧
+      Upd id m
+        { m with
+          allocs := m.allocs.set id { a with bytes := Mem.writeAt a.bytes (i * dm.sizeOf k) bs } } := by
+  obtain ⟨h1, h2⟩ := holdsAR_setElem h.toR ha hi hbs hdec
+  refine ⟨HoldsA.ofR h1 fun a' ha' => ?_, h2⟩
+  obtain ⟨a0, ha0, -, -, -, hro, -⟩ := h
+  rw [ha] at ha0
+  cases ha0
+  have hid : id < m.allocs.length := (List.getElem?_eq_some_iff.1 ha).1
+  simp only [List.getElem?_set_self hid, Option.some.injEq] at ha'
+  rw [← ha']
+  exact hro
+
+/-- A store of the bytes of an integer to an element of an array leaves
+it an array of assigned integers and changes no other allocation. -/
+theorem storeBytes_elem {dm : DataModel} {m : Mem} {k : IntKind} {n : Nat} {id : AllocId}
+    {p : Pointer} (h : HoldsA dm m k n true id p) {i : Nat} (hi : i < n) {al : Nat}
+    (hc : m.check ⟨p.prov, p.addr + i * dm.sizeOf k⟩ (dm.sizeOf k) al =
+      .ok (id, i * dm.sizeOf k))
+    {bs : List MemByte} (hbs : bs.length = dm.sizeOf k)
+    (hdec : ∃ v, Mem.decodeInt dm k bs = .ok v) :
+    ∃ m', m.storeBytes ⟨p.prov, p.addr + i * dm.sizeOf k⟩ bs al = .ok m' ∧
+      HoldsA dm m' k n true id p ∧ Upd id m m' := by
+  obtain ⟨a, ha, hro⟩ : ∃ a, m.allocs[id]? = some a ∧ a.readOnly = false := by
+    obtain ⟨a, ha, -, -, -, hro, -⟩ := h
+    exact ⟨a, ha, hro⟩
+  obtain ⟨h1, h2⟩ := holdsA_setElem h ha hi hbs hdec
+  refine ⟨_, ?_, h1, h2⟩
+  simp only [Mem.storeBytes, hbs, hc, bind, Except.bind, ha]
+  split
+  · rename_i e; rw [hro] at e; cases e
+  · rfl
+
+/-- A store of the bytes of an integer to an element of the array of an
+entry of a scope, if it succeeds, leaves it the array of the entry and
+changes no other allocation (`slot_store`). -/
+theorem slot_storeA {dm : DataModel} {m m' : Mem} {v : Var} {id : AllocId} {p : Pointer}
+    {bs : List MemByte} {al n j : Nat} (h : Slot dm m v id p) (hl : v.len = some n) (hj : j < n)
+    (hst : m.storeBytes ⟨p.prov, p.addr + j * dm.sizeOf v.kind⟩ bs al = .ok m')
+    (hbs : bs.length = dm.sizeOf v.kind) (hdec : ∃ x, Mem.decodeInt dm v.kind bs = .ok x) :
+    Slot dm m' v id p ∧ Upd id m m' := by
+  obtain ⟨id', off, a, hc, ha, rfl⟩ := storeBytes_inv hst
+  obtain ⟨a', ha', hp, -, -, -, -, -, hoff⟩ := Mem.check_some hc
+  obtain ⟨a0, ha0, rfl, -⟩ := h.alloc
+  cases hp
+  rw [ha0] at ha ha'
+  cases ha
+  cases ha'
+  have hoff' : off = j * dm.sizeOf v.kind := by
+    rw [hoff]
+    exact Nat.add_sub_cancel_left _ _
+  subst hoff'
+  cases hro : v.ro
+  · have hh : HoldsA dm m v.kind n v.init id ⟨.alloc id, a.base⟩ := by
+      simpa only [Slot, hl, hro] using h
+    obtain ⟨h1, h2⟩ := holdsA_setElem hh ha0 hj hbs hdec
+    exact ⟨by simpa only [Slot, hl, hro] using h1, h2⟩
+  · have hh : HoldsAR dm m v.kind n v.init id ⟨.alloc id, a.base⟩ := by
+      simpa only [Slot, hl, hro] using h
+    obtain ⟨h1, h2⟩ := holdsAR_setElem hh ha0 hj hbs hdec
+    exact ⟨by simpa only [Slot, hl, hro] using h1, h2⟩
 
 /-- A store to an element of an array (§6.5.16.1p2). -/
 theorem storeVal_elem {m : Mem} {k k' : IntKind} {n : Nat} {id : AllocId} {p : Pointer}
@@ -165,7 +233,7 @@ theorem storeVal_elem {m : Mem} {k k' : IntKind} {n : Nat} {id : AllocId} {p : P
       HoldsA ctx.dm m' k n true id p ∧ Upd id m m' := by
   have hbs : (Mem.encodeInt (ctx.dm.sizeOf k) (ctx.dm.convert k x)).length = ctx.dm.sizeOf k := by
     simp [Mem.encodeInt, Mem.leBytes_length]
-  obtain ⟨m', hst, hh, hu⟩ := storeBytes_elem h hi (holdsA_check h hi) hbs
+  obtain ⟨m', hst, hh, hu⟩ := storeBytes_elem h hi (holdsA_check h.toR hi) hbs
     (decode_encode ctx.dm k _ x)
   refine ⟨m', ?_, hh, hu⟩
   simp [storeVal, sizeAlignOf, sizeAlign, hst, liftUB, bind, StateT.bind, Except.bind, get, getThe,
@@ -177,7 +245,7 @@ theorem assignVal_elem {m : Mem} {k k' : IntKind} {n : Nat} {id : AllocId} {p : 
     ∃ y m', assignVal ctx (.int k) ⟨p.prov, p.addr + i * ctx.dm.sizeOf k⟩ (.int k' x) m =
         .ok (.int k y, m') ∧ HoldsA ctx.dm m' k n true id p ∧ Upd id m m' := by
   obtain ⟨m', hs, hh, hu⟩ := storeVal_elem (k' := k') x h hi
-  obtain ⟨y, hy⟩ := loadVal_elem hh hi
+  obtain ⟨y, hy⟩ := loadVal_elem hh.toR hi
   exact ⟨y, m', by unfold assignVal; rw [Act_bind_apply, hs]; exact hy, hh, hu⟩
 
 /-- Compound assignment to an element of an array (§6.5.16.2p3). -/

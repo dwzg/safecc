@@ -131,48 +131,45 @@ theorem FunsAt.find {m : Mem} {ns : List Ident} {ptrs : List (Ident × Pointer)}
         · simp only [List.zip_cons_cons, List.lookup, hid]; exact h3
 
 /-- What the check of an object of static storage duration establishes
-(§6.2.4p3, §6.7.9): it is not `const`, and it is an integer with
-initialisers for all of it, or an array of integers with initialisers for
-whole elements of it. -/
+(§6.2.4p3, §6.7.9): it is an integer with initialisers for all of it, or
+an array of integers with initialisers for whole elements of it, and its
+entry says whether it is `const`. -/
 theorem globVar_ok {dm : DataModel} {g : GlobalVar} {v : Var} (h : globVar dm g = .ok v) :
-    g.readOnly = false ∧ v.name = g.name ∧ v.init = true ∧
+    v.ro = g.readOnly ∧ v.name = g.name ∧ v.init = true ∧
       ((v.len = none ∧ g.ty = .int v.kind ∧ ∀ i ∈ g.init, ∃ x, i = InitItem.int 0 v.kind x) ∨
        (∃ n, v.len = some n ∧ g.ty = .array (.int v.kind) n ∧
           ∀ i ∈ g.init, ∃ j x, i = InitItem.int (j * dm.sizeOf v.kind) v.kind x ∧ j < n)) := by
   unfold globVar at h
   split at h
-  · cases h
-  · rename_i hro
+  · rename_i k hty
     split at h
-    · rename_i k hty
-      split at h
-      · rename_i hall
-        cases h
-        refine ⟨by simpa using hro, rfl, rfl, .inl ⟨rfl, hty, fun i hi => ?_⟩⟩
-        have := List.all_eq_true.1 hall i hi
-        cases i with
-        | int off k' x =>
-          simp only [decide_eq_true_eq] at this
-          obtain ⟨rfl, rfl⟩ := this
-          exact ⟨x, rfl⟩
-        | addr off y d => cases this
-      · cases h
-    · rename_i k n hty
-      split at h
-      · rename_i hall
-        cases h
-        refine ⟨by simpa using hro, rfl, rfl, .inr ⟨n, rfl, hty, fun i hi => ?_⟩⟩
-        have := List.all_eq_true.1 hall i hi
-        cases i with
-        | int off k' x =>
-          simp only [decide_eq_true_eq] at this
-          obtain ⟨rfl, hmod, hlt⟩ := this
-          refine ⟨off / dm.sizeOf k', x, ?_, ?_⟩
-          · rw [Nat.div_mul_cancel (Nat.dvd_of_mod_eq_zero hmod)]
-          · exact Nat.div_lt_of_lt_mul (by rw [Nat.mul_comm]; exact hlt)
-        | addr off y d => cases this
-      · cases h
+    · rename_i hall
+      cases h
+      refine ⟨rfl, rfl, rfl, .inl ⟨rfl, hty, fun i hi => ?_⟩⟩
+      have := List.all_eq_true.1 hall i hi
+      cases i with
+      | int off k' x =>
+        simp only [decide_eq_true_eq] at this
+        obtain ⟨rfl, rfl⟩ := this
+        exact ⟨x, rfl⟩
+      | addr off y d => cases this
     · cases h
+  · rename_i k n hty
+    split at h
+    · rename_i hall
+      cases h
+      refine ⟨rfl, rfl, rfl, .inr ⟨n, rfl, hty, fun i hi => ?_⟩⟩
+      have := List.all_eq_true.1 hall i hi
+      cases i with
+      | int off k' x =>
+        simp only [decide_eq_true_eq] at this
+        obtain ⟨rfl, hmod, hlt⟩ := this
+        refine ⟨off / dm.sizeOf k', x, ?_, ?_⟩
+        · rw [Nat.div_mul_cancel (Nat.dvd_of_mod_eq_zero hmod)]
+        · exact Nat.div_lt_of_lt_mul (by rw [Nat.mul_comm]; exact hlt)
+      | addr off y d => cases this
+    · cases h
+  · cases h
 
 /-- Each object of a checked list with distinct names (§6.9p5) is found in
 the list's scope by its name. -/
@@ -235,13 +232,26 @@ theorem startup_good {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs 
   have hspec : ∀ g ∈ gs, ∃ v, globVar dm g = .ok v ∧ Scope.find G g.name = some v := fun g hg =>
     globVars_spec hG' hgn' g (List.mem_reverse.2 hg)
   -- the objects (§6.2.4p3): zero
-  have h1 : ∃ Γ, globVars dm (gs.reverse ++ []) = .ok Γ ∧ Vars dm v1.1 Γ v1.2.1 := by
-    refine forIn_rel (P := fun done s => ∃ Γ, globVars dm done = .ok Γ ∧ Vars dm s.1 Γ s.2.1)
+  have h1 : ∃ Γ, globVars dm (gs.reverse ++ []) = .ok Γ ∧ Vars dm v1.1 Γ v1.2.1 ∧
+      ∀ x id, v1.2.2.lookup x = some id → ∃ p, v1.2.1.lookup x = some p ∧ p.prov = .alloc id := by
+    refine forIn_rel (P := fun done s => ∃ Γ, globVars dm done = .ok Γ ∧ Vars dm s.1 Γ s.2.1 ∧
+        ∀ x id, s.2.2.lookup x = some id → ∃ p, s.2.1.lookup x = some p ∧ p.prov = .alloc id)
       (Q := fun g => ∃ v, globVar dm g = .ok v) ?_ gs
-      (fun g hg => (hspec g hg).elim fun v hv => ⟨v, hv.1⟩) [] _ _ (by exact ⟨[], rfl, trivial⟩) hv1
-    rintro done g s r ⟨v, hv⟩ ⟨Γ, hΓ, hvars⟩ hf
+      (fun g hg => (hspec g hg).elim fun v hv => ⟨v, hv.1⟩) [] _ _
+      (by exact ⟨[], rfl, trivial, fun x id h => by cases h⟩) hv1
+    rintro done g s r ⟨v, hv⟩ ⟨Γ, hΓ, hvars, hids⟩ hf
     obtain ⟨-, hname, hinit, hcase⟩ := globVar_ok hv
     have hsz := hpos v.kind
+    -- the names of the objects, with their pointers and with their allocations
+    have hids' : ∀ (id : AllocId) (b : Nat) (x : Ident) (id' : AllocId),
+        ((g.name, id) :: s.2.2).lookup x = some id' →
+        ∃ p, ((g.name, (⟨.alloc id, b⟩ : Pointer)) :: s.2.1).lookup x = some p ∧
+          p.prov = .alloc id' := by
+      intro id b x id' h
+      simp only [List.lookup] at h ⊢
+      split at h
+      · cases h; exact ⟨_, rfl, rfl⟩
+      · exact hids x id' h
     rcases hcase with ⟨hlen, hty, -⟩ | ⟨n, hlen, hty, -⟩
     · simp only [hty, sizeAlign] at hf
       split at hf
@@ -254,12 +264,11 @@ theorem startup_good {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs 
           rw [hb]; exact List.take_left' (by simp)
         have hget : m'.allocs[id]? = some a := by rw [hm', hid]; simp
         have hget' : m'.allocs[id]! = a := by rw [hm', hid]; simp
-        have hslot : Slot dm m' v id ⟨.alloc id, m'.allocs[id]!.base⟩ := by
-          simp only [Slot, hlen]
-          exact ⟨a, hget, by rw [hget'], hl, hk, hro, hs, by rw [hb']; simp, hbase,
+        have hslot : Slot dm m' v id ⟨.alloc id, m'.allocs[id]!.base⟩ :=
+          Slot.ofHolds hlen ⟨a, hget, by rw [hget'], hl, hk, hro, hs, by rw [hb']; simp, hbase,
             fun _ => by rw [hb']; exact decode_zero dm v.kind _⟩
-        refine ⟨_, rfl, v :: Γ, by simp [globVars, hv, hΓ, bind, Except.bind], hname,
-          ⟨id, hslot, fun hmem => ?_⟩, hvars.of_eq fun i hi => ?_⟩
+        refine ⟨_, rfl, v :: Γ, by simp [globVars, hv, hΓ, bind, Except.bind], ⟨hname,
+          ⟨id, hslot, fun hmem => ?_⟩, hvars.of_eq fun i hi => ?_⟩, hids' id _⟩
         · exact absurd (hid ▸ hvars.ids_lt id hmem) (Nat.lt_irrefl _)
         · rw [hm', List.getElem?_append_left (hvars.ids_lt i hi)]
       · cases hf
@@ -281,9 +290,8 @@ theorem startup_good {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs 
           have hget : m'.allocs[id]? = some a := by rw [hm', hid]; simp
           have hget' : m'.allocs[id]! = a := by rw [hm', hid]; simp
           have hslot : Slot dm m' v id ⟨.alloc id, m'.allocs[id]!.base⟩ := by
-            simp only [Slot, hlen]
-            refine ⟨a, hget, by rw [hget'], hl, hk, hro, hs, by rw [hb']; simp, hbase,
-              fun _ i hi => ?_⟩
+            refine Slot.ofHoldsA hlen ⟨a, hget, by rw [hget'], hl, hk, hro, hs, by rw [hb']; simp,
+              hbase, fun _ i hi => ?_⟩
             have hle := elem_le (dm.sizeOf v.kind) hi
             have e : ((a.bytes.drop (i * dm.sizeOf v.kind)).take (dm.sizeOf v.kind)) =
                 List.replicate (dm.sizeOf v.kind) (.byte 0 .empty) := by
@@ -292,12 +300,12 @@ theorem startup_good {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs 
               omega
             rw [e]
             exact decode_zero dm v.kind _
-          refine ⟨_, rfl, v :: Γ, by simp [globVars, hv, hΓ, bind, Except.bind], hname,
-            ⟨id, hslot, fun hmem => ?_⟩, hvars.of_eq fun i hi => ?_⟩
+          refine ⟨_, rfl, v :: Γ, by simp [globVars, hv, hΓ, bind, Except.bind], ⟨hname,
+            ⟨id, hslot, fun hmem => ?_⟩, hvars.of_eq fun i hi => ?_⟩, hids' id _⟩
           · exact absurd (hid ▸ hvars.ids_lt id hmem) (Nat.lt_irrefl _)
           · rw [hm', List.getElem?_append_left (hvars.ids_lt i hi)]
         · cases hf
-  obtain ⟨Γ, hΓ, hvars1⟩ := h1
+  obtain ⟨Γ, hΓ, hvars1, hids1⟩ := h1
   rw [List.append_nil, hG'] at hΓ
   cases hΓ
   -- the functions (§6.3.2.1p4)
@@ -334,6 +342,21 @@ theorem startup_good {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs 
     · rename_i m' hin
       cases hf
       refine ⟨_, rfl, ?_⟩
+      have hbs : ∀ x, (Mem.encodeInt (dm.sizeOf v.kind) (dm.convert v.kind x)).length =
+          dm.sizeOf v.kind := fun x => by
+        simp [Mem.encodeInt, Mem.leBytes_length]
+      -- a store into the object of `g` keeps the functions and the objects
+      have hkeep : ∀ (s m2 : Mem) (id : AllocId), FunsAt s (fs.reverse ++ []) v2.2.1 v2.2.2 →
+          Slot dm s v id p → Upd id s m2 → FunsAt m2 (fs.reverse ++ []) v2.2.1 v2.2.2 := by
+        intro s m2 id hfa hsl hu
+        refine hfa.mono fun j b hj hb => ?_
+        obtain ⟨a0, ha0, -, hk0⟩ := hsl.alloc
+        have hne : j ≠ id := fun e => hb (by
+          rw [e, ha0] at hj
+          cases hj
+          exact hk0)
+        rw [hu.2 j hne]
+        exact hj
       rcases hcase with ⟨hlen, -, hitems⟩ | ⟨n, hlen, -, hitems⟩
       · refine forIn_rel
           (P := fun _ s => FunsAt s (fs.reverse ++ []) v2.2.1 v2.2.2 ∧ Vars dm s G v1.2.1)
@@ -342,25 +365,14 @@ theorem startup_good {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs 
         obtain ⟨id, p', hlk', hsl, -, hcont⟩ := hvs.find hfind
         rw [hlk] at hlk'
         cases hlk'
-        have hh : Holds dm s v.kind true id p := by simpa only [Slot, hlen, hinit] using hsl
-        have hbs : (Mem.encodeInt (dm.sizeOf v.kind) (dm.convert v.kind x)).length =
-            dm.sizeOf v.kind := by
-          simp [Mem.encodeInt, Mem.leBytes_length]
-        obtain ⟨a, ha, hst⟩ := storeBytes_holds1 hh hbs
-        obtain ⟨hh', hu⟩ := holds_set (b' := true) hh ha hbs fun _ => decode_encode dm v.kind _ x
-        have hst' : s.storeBytes { prov := p.prov, addr := p.addr + 0 }
-            (Mem.encodeInt (dm.sizeOf v.kind) (dm.convert v.kind x)) 1 = _ := hst
-        simp only [hst'] at hf
-        cases hf
-        refine ⟨_, rfl, hfa.mono fun j b hj hb => ?_,
-          (hcont _ hu.2).2 (by simpa only [Slot, hlen, hinit] using hh')⟩
-        obtain ⟨a0, ha0, -, -, hk0, -⟩ := hh
-        have hne : j ≠ id := fun e => hb (by
-          rw [e, ha0] at hj
-          cases hj
-          exact hk0)
-        rw [hu.2 j hne]
-        exact hj
+        cases hst : s.storeBytes { prov := p.prov, addr := p.addr + 0 }
+            (Mem.encodeInt (dm.sizeOf v.kind) (dm.convert v.kind x)) 1 with
+        | error u => simp only [hst] at hf; cases hf
+        | ok m2 =>
+          simp only [hst] at hf
+          cases hf
+          obtain ⟨hsl', hu⟩ := slot_store hsl hlen hst (hbs x) (decode_encode dm v.kind _ x)
+          exact ⟨_, rfl, hkeep s m2 id hfa hsl hu, (hcont _ hu.2).2 hsl'⟩
       · refine forIn_rel
           (P := fun _ s => FunsAt s (fs.reverse ++ []) v2.2.1 v2.2.2 ∧ Vars dm s G v1.2.1)
           (Q := fun i => ∃ j x, i = InitItem.int (j * dm.sizeOf v.kind) v.kind x ∧ j < n) ?_
@@ -369,33 +381,64 @@ theorem startup_good {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs 
         obtain ⟨id, p', hlk', hsl, -, hcont⟩ := hvs.find hfind
         rw [hlk] at hlk'
         cases hlk'
-        have hh : HoldsA dm s v.kind n true id p := by simpa only [Slot, hlen, hinit] using hsl
-        have hbs : (Mem.encodeInt (dm.sizeOf v.kind) (dm.convert v.kind x)).length =
-            dm.sizeOf v.kind := by
-          simp [Mem.encodeInt, Mem.leBytes_length]
-        obtain ⟨m2, hst, hh', hu⟩ := storeBytes_elem hh he (holdsA_check1 hh he) hbs
-          (decode_encode dm v.kind _ x)
-        simp only [hst] at hf
+        cases hst : s.storeBytes { prov := p.prov, addr := p.addr + e * dm.sizeOf v.kind }
+            (Mem.encodeInt (dm.sizeOf v.kind) (dm.convert v.kind x)) 1 with
+        | error u => simp only [hst] at hf; cases hf
+        | ok m2 =>
+          simp only [hst] at hf
+          cases hf
+          obtain ⟨hsl', hu⟩ := slot_storeA hsl hlen he hst (hbs x) (decode_encode dm v.kind _ x)
+          exact ⟨_, rfl, hkeep s m2 id hfa hsl hu, (hcont _ hu.2).2 hsl'⟩
+  -- the `const` objects become read-only (§6.7.3p6): the program does not
+  -- assign them
+  have h4 : FunsAt v4 (fs.reverse ++ []) v2.2.1 v2.2.2 ∧ Vars dm v4 G v1.2.1 := by
+    refine forIn_rel
+      (P := fun _ s => FunsAt s (fs.reverse ++ []) v2.2.1 v2.2.2 ∧ Vars dm s G v1.2.1)
+      (Q := fun g => ∃ v, globVar dm g = .ok v ∧ Scope.find G g.name = some v) ?_ gs
+      hspec [] _ _ h3 hv4
+    rintro - g s r ⟨v, hv, hfind⟩ ⟨hfa, hvs⟩ hf
+    obtain ⟨hro, -⟩ := globVar_ok hv
+    split at hf
+    · rename_i hgro
+      split at hf
+      · rename_i id hlook
         cases hf
-        refine ⟨_, rfl, hfa.mono fun j b hj hb => ?_,
-          (hcont _ hu.2).2 (by simpa only [Slot, hlen, hinit] using hh')⟩
-        obtain ⟨a0, ha0, -, -, hk0, -⟩ := hh
-        have hne : j ≠ id := fun e => hb (by
-          rw [e, ha0] at hj
+        refine ⟨_, rfl, ?_⟩
+        obtain ⟨p, hp, hprov⟩ := hids1 g.name id hlook
+        obtain ⟨id', p', hlk', hsl, -, hcont⟩ := hvs.find hfind
+        rw [hp] at hlk'
+        cases hlk'
+        have e : id' = id := by
+          have := hsl.prov
+          rw [hprov] at this
+          cases this
+          rfl
+        subst e
+        obtain ⟨a, ha, -, hka⟩ := hsl.alloc
+        have hid : id' < s.allocs.length := (List.getElem?_eq_some_iff.1 ha).1
+        have hother : ∀ j, j ≠ id' →
+            (s.allocs.modify id' fun a => { a with readOnly := true })[j]? = s.allocs[j]? := by
+          intro j hj
+          rw [List.getElem?_modify]
+          simp [Ne.symm hj]
+        have hself : (s.allocs.modify id' fun a => { a with readOnly := true })[id']? =
+            some { a with readOnly := true } := by
+          rw [List.getElem?_modify, ha]
+          simp
+        refine ⟨hfa.mono fun j b hj hb => ?_, (hcont _ hother).2
+          (hsl.readOnly (hro.trans hgro) ha hself)⟩
+        have hne : j ≠ id' := fun e => hb (by
+          rw [e, ha] at hj
           cases hj
-          exact hk0)
-        rw [hu.2 j hne]
+          exact hka)
+        show (s.allocs.modify id' fun a => { a with readOnly := true })[j]? = some b
+        rw [hother j hne]
         exact hj
-  -- no object is `const`
-  have h4 : v4 = v3 := by
-    refine forIn_rel (P := fun _ s => s = v3) (Q := fun g => g.readOnly = false) ?_ gs
-      (fun g hg => (hspec g hg).elim fun v hv => (globVar_ok hv.1).1) [] _ _ rfl hv4
-    rintro - g s r hq hs hf
-    simp only [hq, Bool.false_eq_true, ↓reduceIte] at hf
-    cases hf
-    exact ⟨_, rfl, hs⟩
-  rw [h4]
-  exact ⟨by simpa using h3.1, h3.2⟩
+      · cases hf
+        exact ⟨_, rfl, hfa, hvs⟩
+    · cases hf
+      exact ⟨_, rfl, hfa, hvs⟩
+  exact ⟨by simpa using h4.1, h4.2⟩
 
 /-- What start-up gives a program whose objects of static storage
 duration the check accepts, with distinct names of objects and of
