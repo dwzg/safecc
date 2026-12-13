@@ -93,6 +93,9 @@ structure FunSig where
   name : Ident
   ty : CType
   defined : Bool
+  /-- If the function is defined without a prototype (§6.9.1p6): the
+  types of its parameters after the default argument promotions. -/
+  old : Option (List CType) := none
   deriving Inhabited
 
 /-- The state of the elaborator. -/

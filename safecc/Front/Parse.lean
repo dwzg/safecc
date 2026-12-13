@@ -587,13 +587,28 @@ def declSuffix : Nat → DirectDecl → P DirectDecl
       if ← eatP ")" then declSuffix n (.func d [] false)
       else
         if !(← typeAt 0) then
-          fail "expected a parameter declaration (identifier lists are not supported)"
+          -- an identifier list (§6.7.6): parameters without specifiers
+          let ids ← identList n []
+          return ← declSuffix n (.func d (ids.map fun x => .mk [] (.mk [] (.ident x))) false)
         -- a function prototype has its own scope (§6.2.1p4)
         modify fun s => { s with scopes := [] :: s.scopes }
         let (ps, v) ← params n []
         modify fun s => { s with scopes := s.scopes.drop 1 }
         declSuffix n (.func d ps v)
     else return d
+
+/-- `identifier-list` and the closing parenthesis (§6.7.6). -/
+def identList : Nat → List String → P (List String)
+  | 0, _ => throw "parse: out of fuel"
+  | n + 1, acc => do
+    match ← peek with
+    | some (.ident x) =>
+      advance
+      if ← eatP "," then identList n (acc ++ [x])
+      else
+        expectP ")"
+        return acc ++ [x]
+    | _ => fail "expected a parameter declaration or an identifier"
 
 /-- `parameter-type-list` and the closing parenthesis (§6.7.6). -/
 def params : Nat → List Param → P (List Param × Bool)
@@ -805,6 +820,14 @@ def blockItems : Nat → List BlockItem → P (List BlockItem)
     else blockItems n (acc ++ [.stmt l (← stmt n)])
 end
 
+/-- `declaration-list` (§6.9.1), if any, up to the brace of the body. -/
+def krDecls : Nat → List Decl → P (List Decl)
+  | 0, _ => throw "parse: out of fuel"
+  | n + 1, acc => do
+    if ← isP "{" then return acc
+    if !(← declNext) then fail "expected the declaration of a parameter or the body of the function"
+    krDecls n (acc ++ [← declaration n])
+
 /-- `external-declaration` (§6.9). After the first declarator, a brace
 starts the body of a function definition (§6.9.1): its parameters are in
 scope in the body. -/
@@ -814,17 +837,22 @@ def external (n : Nat) : P ExtDecl := do
   let ss ← specs n true false []
   if ← eatP ";" then return .decl l (.decl ss [])
   let d ← declarator n .concrete
-  if ← eatP "{" then
+  -- §6.9.1: after an identifier list come the declarations of the
+  -- parameters and the body
+  let old := (identList? (declParams d)).isSome
+  if old || (← isP "{") then
     match declName d with
     | some x => declare x false
     | none => pure ()
-    let body ← inScope do
+    let (kr, body) ← inScope do
       for p in declParams d do
         match paramName p with
         | some x => declare x false
         | none => pure ()
-      blockItems n []
-    return .fn l ss d body
+      let kr ← (if old then krDecls n [] else pure [] : P (List Decl))
+      expectP "{"
+      return (kr, ← blockItems n [])
+    return .fn l ss d kr body
   else return .decl l (.decl ss (← initDeclarators n (isTypedefDecl ss) d []))
 
 /-- `translation-unit` (§6.9): external declarations to the end of the

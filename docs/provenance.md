@@ -569,6 +569,19 @@ and give), and §5.1.2.2.1 (`main` with parameters). gcc and clang serve
 only as test oracles.
 - **Added:** 2026-12-13.
 
+## Functions without a prototype (`safecc/Front/Parse.lean`, `safecc/Front/Elab/Expr.lean`, `Stmt.lean`)
+
+Declarators with an empty parameter list or an identifier list, and
+definitions with a declaration list, were written for this project from
+C17 §6.7.6.3p3 and p14, §6.9.1p5 to p7 and p10 (a definition with an
+identifier list declares its parameters in the declaration list, and
+their values arrive promoted), §6.5.2.2p6 (the default argument
+promotions at a call without a prototype, and when the call is
+undefined) and §6.7.6.3p15 with §6.2.7p3 (the compatibility of function
+types with and without a prototype, and their composite type). gcc and
+clang serve only as test oracles.
+- **Added:** 2026-12-13.
+
 ## Arguments in a block (`safecc/Front/Elab/Conv.lean`, `Expr.lean`, `Stmt.lean`; `<stdarg.h>` in `Headers.lean`)
 
 Passing the arguments after the seventh, and those of a variable argument

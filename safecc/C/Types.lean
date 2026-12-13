@@ -68,9 +68,12 @@ def CType.render : CType → String
   | .pointer q t =>
     t.render ++ (if q.const then " const" else "") ++ (if q.volatile then " volatile" else "") ++
       " *" ++ (if q.restrict then " restrict" else "")
-  | .array t n => t.render ++ "[" ++ toString n ++ "]"
+  | .array t n => t.render ++ "[" ++ (if n == 0 then "" else toString n) ++ "]"
   | .function r ps v =>
-    r.render ++ "(" ++ CType.renderList ps ++ (if v then ", ..." else "") ++ ")"
+    -- a variable number of arguments and no parameter: the front end's
+    -- type of a function without a prototype (§6.7.6.3p14)
+    r.render ++ "(" ++ CType.renderList ps ++
+      (if v then (if ps.isEmpty then "" else ", ...") else "") ++ ")"
   | .composite .struct tag => "struct " ++ tag
   | .composite .union tag => "union " ++ tag
 

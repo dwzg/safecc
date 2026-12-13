@@ -40,7 +40,8 @@ def declare (t : CType) (d : String) : String :=
   | .pointer q t' => declare t' s!"(*{quals q}{d})"
   | .array t' n => declare t' s!"{d}[{n}]"
   | .function r ps v =>
-    let params := if ps.isEmpty && !v then "void" else declareParams ps ++ (if v then ", ..." else "")
+    let params := if ps.isEmpty then (if v then "" else "void")
+      else declareParams ps ++ (if v then ", ..." else "")
     declare r s!"{d}({params})"
   | .void => if d.isEmpty then "void" else s!"void {d}"
   | .int k => if d.isEmpty then k.cName else s!"{k.cName} {d}"

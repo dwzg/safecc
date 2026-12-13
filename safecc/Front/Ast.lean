@@ -196,6 +196,8 @@ inductive DirectDecl where
   /-- `d ( params )`, with `, ...` or not; no parameters stand for
   `d ( )` (§6.7.6.3). -/
   | func (d : DirectDecl) (params : List Param) (variadic : Bool)
+  -- an identifier list (`d ( a , b )`, §6.7.6) is kept as parameters
+  -- without declaration specifiers
 
 /-- A parameter declaration (§6.7.6.3): its declarator may be abstract. -/
 inductive Param where
@@ -284,7 +286,9 @@ instance : Inhabited Stmt := ⟨.break⟩
 items of its body (§6.9.1), or a declaration; with the line of its first
 token, for messages. -/
 inductive ExtDecl where
-  | fn (line : Nat) (specs : List Spec) (d : Declarator) (body : List BlockItem)
+  /-- `kr` is the declaration list of a definition with an identifier
+  list (§6.9.1p6). -/
+  | fn (line : Nat) (specs : List Spec) (d : Declarator) (kr : List Decl) (body : List BlockItem)
   | decl (line : Nat) (d : Decl)
 
 /-- A translation unit (§6.9). -/
@@ -337,6 +341,16 @@ def Expr.level : Expr → Nat
   | .cond .. => 2
   | .assign .. => 1
   | .comma .. => 0
+
+/-- The identifier a parameter without declaration specifiers stands for:
+the parser keeps an identifier list (§6.7.6) as such parameters. -/
+def Param.ident? : Param → Option String
+  | .mk [] (.mk [] (.ident x)) => some x
+  | _ => none
+
+/-- The identifiers, if the parameters are an identifier list. -/
+def identList? (ps : List Param) : Option (List String) :=
+  if ps.isEmpty then none else ps.mapM Param.ident?
 
 /-- `type-qualifier-list` (§6.7.6), if there are qualifiers. -/
 def qualList (qs : List String) : List Tree :=
@@ -535,7 +549,10 @@ def DirectDecl.tree : DirectDecl → Tree
         | .none => []) ++ [pt "]"])
   | .func d params variadic =>
     .node .directDeclarator (d.tree :: pt "(" ::
-      (if params.isEmpty then [] else [Param.list params variadic]) ++ [pt ")"])
+      (if params.isEmpty then []
+       else match identList? params with
+         | some ids => [leftList .identifierList [pt ","] (single (ids.map idt))]
+         | .none => [Param.list params variadic]) ++ [pt ")"])
 
 /-- `abstract-declarator` (§6.7.7), for a declarator that is not empty. -/
 def Declarator.absTree : Declarator → Tree
@@ -683,9 +700,11 @@ end
 
 /-- `external-declaration` (§6.9). -/
 def ExtDecl.tree : ExtDecl → Tree
-  | .fn _ specs d body =>
+  | .fn _ specs d kr body =>
     .node .externalDeclaration [.node .functionDefinition
-      [Spec.list .declarationSpecifiers specs, d.tree, BlockItem.block body]]
+      (Spec.list .declarationSpecifiers specs :: d.tree ::
+        (if kr.isEmpty then [] else [leftList .declarationList [] (single (kr.map Decl.tree))]) ++
+        [BlockItem.block body])]
   | .decl _ d => .node .externalDeclaration [d.tree]
 
 /-- `translation-unit` (§6.9). -/

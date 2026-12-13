@@ -147,10 +147,9 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      `scripts/difftest-run.sh` (`safecc --parse FILE` prints the
      derivations), and `safecc_tests/Parse.lean` has the cases of the
      typedef rule and the syntax errors.
-   - *Not accepted yet.* `_Atomic ( type-name )` (§6.7.2.4), `static`
-     and `*` in array declarators
-     (§6.7.6.2), identifier lists and declaration lists (functions
-     without a prototype, §6.7.6.3, §6.9.1; `()` is accepted).
+   - *Not accepted.* `_Atomic ( type-name )` (§6.7.2.4;
+     `__STDC_NO_ATOMICS__` is defined) and `*` in array declarators
+     (§6.7.6.2; `__STDC_NO_VLA__` is defined).
    - *Headers.* `offsetof` is now `((size_t)&((type *)0)->member)`,
      which is in the grammar; the elaborator has to take it as an
      integer constant expression (§6.6p10).
@@ -307,10 +306,28 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
        low bytes), a second argument of `va_start` that is not the last
        parameter (§7.16.1.4p4), or a `va_list` used after its function
        returned while the block of the caller still lives.
+   - *Functions without a prototype* (§6.7.6.3p14, §6.5.2.2p6,
+     §6.9.1p6; obsolescent, §6.11.6 and §6.11.7). The parser keeps an
+     identifier list as parameters without specifiers, and a definition
+     has its declaration list.
+     - The type `r f()` says nothing about the parameters. In the
+       elaborator it is the core type of a function with a variable
+       number of arguments and no parameter, which no prototype gives;
+       the core program has it in pointer types only.
+     - A call through such a type passes every argument after the
+       default argument promotions, and its core call has the type those
+       arguments give. If the function is defined otherwise the call is
+       undefined, and the interpreter reports it (`callMismatch`).
+     - A definition with an identifier list (`()` is an empty one) is a
+       core function whose parameters have the promoted types; a
+       parameter of another type (`char`, `short`, `float`) is an object
+       of the body that gets the converted value.
+     - Compatibility with a prototype (§6.7.6.3p15) is checked: no
+       ellipsis, parameters that are their own promotions, or the
+       promoted types of the definition's parameters.
    - *Not supported yet*, each an error and never a wrong program:
      values of type `long double` (the type can be named, for `sizeof`
-     and `max_align_t`), functions without a prototype and definitions
-     with an identifier list (§6.9.1p6), volatile bit-fields.
+     and `max_align_t`), volatile bit-fields.
    - *Not supported, as the standard allows:* complex types
      (`__STDC_NO_COMPLEX__`; no freestanding implementation needs them,
      §4p6), variable length arrays (`__STDC_NO_VLA__`), `_Atomic`
@@ -518,6 +535,8 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
    flexible array members, qualifiers and `static` in array parameters,
    character constants of several characters, `main` with parameters.
    Done.
-10. Next: `long double`; functions without a prototype; the speed of
-    the interpreter (its memory); the corpus of `tests/Difftest` as C
+10. Functions without a prototype and definitions with an identifier
+    list. Done.
+11. Next: `long double`; volatile bit-fields; the speed of the
+    interpreter (its memory); the corpus of `tests/Difftest` as C
     source; the proofs of stages 7 and 8.

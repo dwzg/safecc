@@ -46,18 +46,46 @@ def staticInit (t : QType) (i : Ast.Init) : E (List InitItem × CType) := do
   let (leaves, used) ← initObject fuel t.ty 0 (.var "") i
   staticItems t leaves used
 
-/-- Declare a function of type `ty` (§6.7.6.3), or define it. -/
-def declareFun (x : String) (ty : CType) (define : Bool) : E Unit := do
+/-- Declare a function of type `ty` (§6.7.6.3), or define it; `old` gives
+the promoted types of the parameters of a definition without a prototype.
+Returns its type after this declaration, the composite of the types of
+its declarations (§6.2.7p4). -/
+def declareFun (x : String) (ty : CType) (define : Bool) (old : Option (List CType) := none) :
+    E CType := do
   let s ← get
   if s.objs.any (·.name == x) then err s!"'{x}' is declared as an object and as a function"
   match s.funSigs.findIdx? (·.name == x) with
   | some i =>
     let f := s.funSigs[i]!
-    if f.ty != ty then
+    -- §6.7.6.3p15: a type without a prototype and one with: the parameters
+    -- are their own promotions, or, if the first is that of a definition,
+    -- the promoted types of its parameters
+    let fits (proto : CType) (old : Option (List CType)) : Bool :=
+      match proto, old with
+      | .function _ ps v, some qs => !v && ps == qs
+      | .function _ ps v, none => protoFitsNone ps v
+      | _, _ => false
+    let ret : CType → CType
+      | .function r _ _ => r
+      | t => t
+    let ok :=
+      if ret f.ty != ret ty then false
+      else match isNoProto f.ty, isNoProto ty with
+        | true, true => true
+        | true, false => fits ty f.old
+        | false, true => fits f.ty old
+        | false, false => f.ty == ty
+    if !ok then
       err s!"'{x}' is declared with the types {f.ty} and {ty} (C17 6.7p4)"
     if f.defined && define then err s!"the function '{x}' is defined twice (C17 6.9p3)"
-    set { s with funSigs := s.funSigs.set! i { f with defined := f.defined || define } }
-  | none => set { s with funSigs := s.funSigs.push { name := x, ty := ty, defined := define } }
+    -- the composite type (§6.2.7p3) is the one with the prototype
+    let ty' := if isNoProto f.ty then ty else f.ty
+    let f' : FunSig := { f with ty := ty', defined := f.defined || define, old := f.old <|> old }
+    set { s with funSigs := s.funSigs.set! i f' }
+    return ty'
+  | none =>
+    set { s with funSigs := s.funSigs.push { name := x, ty := ty, defined := define, old := old } }
+    return ty
 
 /-- Declare or define the object `name` with static storage duration
 (§6.9.2): `init` is the initializer of a definition, `tentative` tells a
@@ -152,8 +180,7 @@ def elabDecl (d : Ast.Decl) : E (List Stmt) := do
           err s!"the function '{x}' is declared in a block with a storage-class specifier \
             other than extern (C17 6.7.1p7)"
         checkFree x isFun
-        declareFun x di.ty.ty false
-        bindId x (.func x di.ty.ty)
+        bindId x (.func x (← declareFun x di.ty.ty false))
       else if file then
         if info.storage == some "auto" || info.storage == some "register" then
           err s!"'{x}' is declared at file scope with '{info.storage.getD ""}' (C17 6.9p2)"
@@ -395,7 +422,8 @@ def itemsExterns : List Ast.BlockItem → List String
 end
 
 /-- A function definition (§6.9.1). -/
-def elabFun (specs : List Ast.Spec) (d : Ast.Declarator) (body : List Ast.BlockItem) : E Unit := do
+def elabFun (specs : List Ast.Spec) (d : Ast.Declarator) (kr : List Ast.Decl)
+    (body : List Ast.BlockItem) : E Unit := do
   let info ← elabSpecs fuel specs
   if info.threadLocal then
     err "the storage-class specifier '_Thread_local' in a function definition (C17 6.7.1p4)"
@@ -403,6 +431,7 @@ def elabFun (specs : List Ast.Spec) (d : Ast.Declarator) (body : List Ast.BlockI
   match info.storage with
   | none | some "static" | some "extern" => pure ()
   | some k => err s!"the storage-class specifier '{k}' in a function definition (C17 6.9.1p4)"
+  let (d, ids) := stripIdents d
   let di ← elabDeclarator fuel info.ty d
   let some x := di.name | err "a function definition without a name"
   let (.function ret cps variadic) := di.ty.ty
@@ -412,15 +441,51 @@ def elabFun (specs : List Ast.Spec) (d : Ast.Declarator) (body : List Ast.BlockI
   match ret with
   | .void => pure ()
   | t => if !(← isComplete t) then err s!"the function '{x}' returns the incomplete type {t}"
+  -- §6.9.1p6: a definition without a prototype. The declarations after
+  -- the declarator give the types of the identifiers of the list; `()` is
+  -- an empty list. The function is called with promoted arguments
+  -- (§6.5.2.2p6), so those are the types of the core parameters, and a
+  -- parameter of another type is an object that gets the converted value.
+  let old := isNoProto di.ty.ty
+  let dm := (← get).dm
+  let mut params := params
+  if old then
+    let ids := ids.getD []
+    let mut declared : List (String × QType) := []
+    for k in kr do
+      match k with
+      | .assert .. => err "a static assertion among the declarations of parameters (C17 6.9.1p6)"
+      | .decl ss ds =>
+        let pinfo ← elabSpecs fuel ss
+        if pinfo.threadLocal || pinfo.align != 0 || (pinfo.storage.isSome && pinfo.storage != some "register") then
+          err "the declaration of a parameter has a storage-class specifier other than register \
+            or an alignment specifier (C17 6.9.1p6)"
+        if ds.isEmpty then err "a declaration that declares no parameter (C17 6.9.1p6)"
+        for ⟨pd, init⟩ in ds do
+          if init.isSome then err "the declaration of a parameter has an initializer (C17 6.9.1p6)"
+          let pdi ← elabDeclarator fuel pinfo.ty pd
+          let some p := pdi.name | err "a declarator without an identifier"
+          if !ids.contains p then
+            err s!"'{p}' is declared as a parameter and is not in the identifier list (C17 6.9.1p6)"
+          if declared.any (·.1 == p) then err s!"the parameter '{p}' is declared twice"
+          declared := declared ++ [(p, adjustParam pdi.ty)]
+    params := []
+    for p in ids do
+      if (ids.filter (· == p)).length > 1 then
+        err s!"the parameter '{p}' is twice in the identifier list (C17 6.7.6.3)"
+      match declared.lookup p with
+      | some t => params := params ++ [(some p, t)]
+      | none => err s!"the parameter '{p}' is not declared (C17 6.9.1p6)"
+  else if !kr.isEmpty then err "declarations of parameters after a parameter type list"
+  let cps := if old then params.map fun (_, t) => promoteArg dm t.ty else cps
+  let variadic := !old && variadic
   checkFree x fun
     | .func .. => true
     | _ => false
-  declareFun x di.ty.ty true
-  bindId x (.func x di.ty.ty)
+  bindId x (.func x (← declareFun x di.ty.ty true (if old then some cps else none)))
   modify fun s => { s with fname := x, ret := ret, used := itemsExterns body, blocks := [[]],
                            labels := [],
                            gotos := [], loops := 0, switches := [], va := none }
-  let dm := (← get).dm
   let (ps, stmts) ← inScope do
     -- The first parameters are those of the core function. The others
     -- are objects of its outermost block, which get their values from
@@ -428,13 +493,21 @@ def elabFun (specs : List Ast.Spec) (d : Ast.Declarator) (body : List Ast.BlockI
     let k := regParams cps variadic
     let mut ps : List (Ident × CType) := []
     let mut rest : List (Ident × CType) := []
+    -- parameters of a definition without a prototype whose type is not
+    -- its promotion: the object, its type, and the promoted parameter
+    let mut narrow : List (Ident × CType × Ident × CType) := []
     for (name, t) in params do
       let some p := name | err "a parameter without a name in a function definition (C17 6.9.1p5)"
       if !(← isComplete t.ty) then err s!"the parameter '{p}' has the incomplete type {t.ty}"
       checkFree p
       let c ← localName p
-      bindId p (.var c t false)
-      if ps.length < k then ps := ps ++ [(c, t.ty)] else rest := rest ++ [(c, t.ty)]
+      let pt := if old then promoteArg dm t.ty else t.ty
+      if pt == t.ty then bindId p (.var c t false)
+      else
+        let o ← localName p
+        bindId p (.var o t false)
+        narrow := narrow ++ [(o, t.ty, c, pt)]
+      if ps.length < k then ps := ps ++ [(c, pt)] else rest := rest ++ [(c, pt)]
     let mut copies : List Stmt := []
     if hasBlock cps variadic then
       let bp ← localName "args"
@@ -450,6 +523,13 @@ def elabFun (specs : List Ast.Spec) (d : Ast.Declarator) (body : List Ast.BlockI
                  blocks := match s.blocks with
                    | b :: bs => (b ++ rest) :: bs
                    | [] => [rest] }
+    for (o, t, c, pt) in narrow do
+      copies := copies ++ [.expr (.assign t (.var o)
+        (← convertTo t { e := .load pt (.var c), t := pt } "a parameter"))]
+    modify fun s =>
+      { s with blocks := match s.blocks with
+                 | b :: bs => (b ++ narrow.map fun (o, t, _, _) => (o, t)) :: bs
+                 | [] => [] }
     return (ps, copies ++ (← elabItems fuel body))
   let s ← get
   for l in s.gotos do
@@ -464,9 +544,9 @@ def elabUnit (dm : DataModel) (tu : Ast.TransUnit) : Except String (Program × L
   let run : E Unit := do
     for d in tu do
       match d with
-      | .fn l specs d body =>
+      | .fn l specs d kr body =>
         modify fun s => { s with line := l }
-        elabFun specs d body
+        elabFun specs d kr body
       | .decl l d =>
         modify fun s => { s with line := l }
         let _ ← elabDecl d
@@ -486,9 +566,13 @@ def elabUnit (dm : DataModel) (tu : Ast.TransUnit) : Except String (Program × L
   let mainArgs : CType := .function (.int .int) [.int .int, argvT] false
   let withArgs ← (match s.funSigs.find? (·.name == "main") with
     | some f =>
+      -- a definition without a prototype has the type of its parameters
+      let ty := match f.old, f.ty with
+        | some ps, .function r _ _ => if isNoProto f.ty then .function r ps false else f.ty
+        | _, t => t
       if !f.defined then throw "the function 'main' is not defined"
-      else if f.ty == .function (.int .int) [] false then pure false
-      else if f.ty == mainArgs then pure true
+      else if ty == .function (.int .int) [] false then pure false
+      else if ty == mainArgs then pure true
       else throw "main is not defined as int main(void) or int main(int, char **) \
         (C17 5.1.2.2.1)"
     | none => throw "the program has no function 'main' (C17 5.1.2.2.1)" : Except String Bool)

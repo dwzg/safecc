@@ -321,12 +321,50 @@ def fpNeg (v : EV) : E EV := do
     return { e := .binop .bxor k v.e (.intConst k (if sz == "32" then 2 ^ 31 else 2 ^ 63)), t := v.t }
   | _ => err "elaboration: fpNeg"
 
+/-- The type of a function that returns `r` and is declared without a
+prototype (`r f()`, §6.7.6.3p14): nothing is said about its parameters.
+No function with a prototype has a variable number of arguments and no
+named parameter (§6.7.6.3), so its core type is free for this. The core
+program has it in pointer types only; a call has the type its arguments
+give it. -/
+def noProto (r : CType) : CType := .function r [] true
+
+def isNoProto : CType → Bool
+  | .function _ [] true => true
+  | _ => false
+
+/-- The type of an argument after the default argument promotions
+(§6.5.2.2p6): the integer promotions, and `float` to `double`. -/
+def promoteArg (dm : DataModel) : CType → CType
+  | .int k => .int (dm.promote k)
+  | .float .float => .float .double
+  | t => t
+
+/-- Whether a type is its own promotion (`promoteArg`), in every data
+model here: not a type of lower rank than `int`, and not `float`. -/
+def selfPromoting : CType → Bool
+  | .int .bool | .int .char | .int .schar | .int .uchar | .int .short | .int .ushort => false
+  | .float .float => false
+  | _ => true
+
+/-- Whether a function type with the parameters `ps` is compatible with
+one without a prototype (§6.7.6.3p15): no ellipsis, and parameters that
+are their own promotions. -/
+def protoFitsNone (ps : List CType) (variadic : Bool) : Bool :=
+  !variadic && ps.all selfPromoting
+
 /-- Whether two types are compatible (§6.2.7), as far as the core types
-tell: the same type, or arrays of compatible elements one of which has no
-known size. -/
+tell: the same type, arrays of compatible elements one of which has no
+known size, or function types one of which has no prototype
+(§6.7.6.3p15). -/
 def compatible : CType → CType → Bool
   | .array a n, .array b m => (n == m || n == 0 || m == 0) && compatible a b
   | .pointer q a, .pointer r b => q == r && compatible a b
+  | .function r ps v, .function r' ps' v' =>
+    compatible r r' &&
+      (if ps.isEmpty && v then (ps'.isEmpty && v') || protoFitsNone ps' v'
+       else if ps'.isEmpty && v' then protoFitsNone ps v
+       else ps == ps' && v == v')
   | a, b => a == b
 
 /-- Conversion as if by assignment to an object of type `dst`
@@ -636,6 +674,25 @@ def bareDecl : Ast.DirectDecl → Bool
   | .ident _ | .none => true
   | .paren (.mk [] (.ident _)) | .paren (.mk [] .none) => true
   | _ => false
+
+mutual
+/-- A function definition's declarator without its identifier list, and
+the identifiers (§6.9.1p6): the list of the function declarator next to
+the name. -/
+def stripIdents : Ast.Declarator → Ast.Declarator × Option (List String)
+  | .mk ptrs d => let (d, ids) := stripDirectIdents d; (.mk ptrs d, ids)
+
+def stripDirectIdents : Ast.DirectDecl → Ast.DirectDecl × Option (List String)
+  | .func d ps v =>
+    if Parse.isJustName d then
+      match Ast.identList? ps with
+      | some ids => (.func d [] v, some ids)
+      | none => (.func d ps v, none)
+    else let (d, ids) := stripDirectIdents d; (.func d ps v, ids)
+  | .array d q size => let (d, ids) := stripDirectIdents d; (.array d q size, ids)
+  | .paren d => let (d, ids) := stripIdents d; (.paren d, ids)
+  | d => (d, none)
+end
 
 mutual
 /-- A parameter's declarator without the type qualifiers and `static` of

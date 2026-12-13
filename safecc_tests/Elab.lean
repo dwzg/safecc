@@ -519,6 +519,26 @@ a whole is read and written by its bytes. -/
 #guard rejects (mainOf "return 0;" "int a[static 3];") "(C17 6.7.6.2p1)"
 #guard rejects (mainOf "return 0;" "void f(int (*a)[static 3]);") "(C17 6.7.6.2p1)"
 #guard rejects (mainOf "return 0;" "void f(int a[2][const 3]);") "(C17 6.7.6.2p1)"
+-- §6.7.6.3p14, §6.5.2.2p6, §6.9.1p6: functions without a prototype
+#guard run "int add(); int old(a, b, c) char a; short b; float c; { return a + b + (int)(c * 2); }
+  int add(a, b) int a, b; { return a + b; }
+  int main() { char c = 3; float f = 1.5f; int (*p)() = add; return old(c, 4, f) + add(2, 3) + p(1, 1); }" = "exit 17"
+#guard run "int f(); int f(int a, long b) { return a + (int)b; } int main(void) { return f(1, 2); }" = "exit 3"
+#guard run "int main(argc, argv) int argc; char **argv; { return argc + 6; }" = "exit 6"
+-- a call that does not fit the definition is undefined (§6.5.2.2p6)
+#guard run "int f(); int main(void) { return f(1); } int f(a, b) int a, b; { return a + b; }" = "UB callMismatch"
+#guard run "int f(); int main(void) { return f(1.0); } int f(a) int a; { return a; }" = "UB callMismatch"
+#guard run "int f() { return 1; } int main(void) { return f(3); }" = "UB callMismatch"
+-- §6.7.6.3p15: with a prototype, the parameters are their own promotions
+#guard rejects (mainOf "return 0;" "int f(); int f(char c) { return c; }") "(C17 6.7p4)"
+#guard rejects (mainOf "return 0;" "int f(); int f(int a, ...) { return a; }") "(C17 6.7p4)"
+#guard rejects (mainOf "return 0;" "int f(char); int f(c) char c; { return c; }") "int(char) and int()"
+#guard rejects (mainOf "return 0;" "int f(a) int b; { return 0; }") "is not in the identifier list"
+#guard rejects (mainOf "return 0;" "int f(a) { return 0; }") "is not declared (C17 6.9.1p6)"
+#guard rejects (mainOf "return 0;" "int f(a) int a = 1; { return a; }") "has an initializer"
+#guard rejects (mainOf "return 0;" "int h(char c) { return c; } int (*fp)() = h;") "are not compatible"
+#guard rejects (mainOf "return f(1);" "int f(void) { return 0; }") "wrong number of arguments"
+
 -- §6.4.4.4p10: character constants of several characters
 #guard val "return ('ab' == 0x6162) + ('\\1\\0' == 256) + sizeof 'ab';" = "exit 6"
 #guard run "#if 'ab' == 24930 && '\\377\\377\\377\\377' == -1\nint main(void) { return 7; }\n#endif" = "exit 7"

@@ -208,7 +208,15 @@ def usedBy (x : NT) : List NT :=
 #guard !ok "int a[2] = { , };"
 #guard !ok "int a[2] = { [0] 1 };"
 #guard !ok "x;"                      -- implicit int went with C99
-#guard !ok "int f(a, b);"            -- identifier lists are not accepted yet
+-- §6.9.1: an identifier list is followed by the declarations of the
+-- parameters and the body
+#guard !ok "int f(a, b);"
+#guard ok "int f(a, b) int a; char b; { return a + b; }"
+#guard ok "int f(a) register int a; { return a; } int g() { return f(1); }"
+#guard ok "int (*f(a, b))(int) int a, b; { return 0; }"
+#guard !ok "int f(a, int b) int a; { return a; }"
+#guard !ok "int f(a,) int a; { return a; }"
+#guard !ok "void g(int x) int x; { }"
 -- §6.7.6.2p1: static and type qualifiers in an array declarator (the
 -- elaborator checks that it is a parameter's)
 #guard ok "int a[static 3];"

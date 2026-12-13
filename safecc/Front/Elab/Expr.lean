@@ -22,8 +22,7 @@ operations calls (`safecc.Front.Elab.Fp`, `Conv.lean`).
 Not supported yet (an error says so): values of type `long double` (the
 type can be named: objects of it have a size, an alignment and no value
 that an expression could use), complex types, volatile bit-fields,
-variably modified types, functions without a prototype
-(`()` declares no parameters), and `_Atomic`.
+variably modified types and `_Atomic`.
 
 There is one thread: an object with thread storage duration
 (`_Thread_local`, §6.2.4p4) is an object with static storage duration.
@@ -416,6 +415,13 @@ def elabDirect : Nat → QType → Ast.DirectDecl → E DeclInfo
     match t.ty with
     | .array .. => err "a function that returns an array (C17 6.7.6.3p1)"
     | _ => pure ()
+    if (Ast.identList? ps).isSome then
+      err "an identifier list in a function declarator that is not part of a definition \
+        (C17 6.7.6.3p3)"
+    if ps.isEmpty then
+      -- §6.7.6.3p14: no information about the parameters
+      let r ← elabDirect n { ty := noProto t.ty } d
+      return if Parse.isJustName d then { r with params := some [] } else r
     let params ← inScope (elabParams n ps)
     let params := match params with
       | [(none, { ty := .void, const := false, volatile := false })] => []
@@ -519,6 +525,11 @@ def elabExpr : Nat → Ast.Expr → E EV
       let f ← rval (← elabExpr n f)
       match f.t with
       | .pointer _ (.function r ps variadic) =>
+        -- §6.5.2.2p6: a function without a prototype is called with the
+        -- default argument promotions of all arguments. The core call has
+        -- the type they give: a definition with other parameters makes the
+        -- call undefined, which the interpreter reports.
+        let none := ps.isEmpty && variadic
         if args.length < ps.length then
           err "a call with the wrong number of arguments (C17 6.5.2.2p2)"
         let named ← elabArgs n (args.take ps.length) ps 1
@@ -534,6 +545,9 @@ def elabExpr : Nat → Ast.Expr → E EV
             extra := extra ++ [(.float .double, ← arithConv (.float .double) v)]
           | .float _ | .pointer .. | .composite .. => extra := extra ++ [(v.t, v.e)]
           | t => err s!"an argument of type {t}"
+        let (ps, variadic, named) :=
+          if none then (extra.map (·.1), false, extra.map (·.2)) else (ps, variadic, named)
+        if none then extra := []
         let cty := coreFunType r ps variadic
         if !hasBlock ps variadic then return { e := .call cty f.e named, t := r }
         -- the arguments that are not passed in registers go into a block
