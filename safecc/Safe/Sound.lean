@@ -54,6 +54,33 @@ theorem exc_bind {ε α β : Type} {x : Except ε α} {f : α → Except ε β} 
   | error e => cases h
   | ok a => exact ⟨a, rfl, h⟩
 
+theorem exc_map {ε α β : Type} {x : Except ε α} {f : α → β} {b : β}
+    (h : x.map f = .ok b) : ∃ a, x = .ok a ∧ f a = b := by
+  cases x with
+  | error e => cases h
+  | ok a => exact ⟨a, rfl, by cases h; rfl⟩
+
+/-- The address of an object as an argument for a parameter that is not an
+out-parameter, as `chkArgs` checks it: as `chkPtr` does. -/
+theorem inAddr_eq (dm : DataModel) (tenv : TypeEnv) (funs : List FunDef) (G : Scope)
+    (dev : Nat → Nat → Bool) (outs : Ident → List Ident) (Γ : Scope) (q : Quals) (U : CType)
+    (nd : Option Bound) (lv : Expr) :
+    (if Bound.one nd = true then
+      match lv with
+      | .var x => (addrVar Γ q U x).map fun r => (r.1, r.2, ([] : Fills))
+      | lv => do
+        let r ← chkLv dm tenv funs G dev outs Γ lv
+        (addrPlace q U r.1 r.2).map fun r => (r.1, r.2, ([] : Fills))
+    else .error "the address of one object is passed for more elements than one") =
+      (chkPtr dm tenv funs G dev outs Γ q U nd (.addrOf lv)).map fun r => (r.1, r.2, []) := by
+  unfold chkPtr
+  split
+  · cases lv <;> try rfl
+    all_goals
+      simp only [bind, Except.bind]
+      split <;> rfl
+  · rfl
+
 /-! ## Values and types -/
 
 /-- The value `v` has the type `τ` of the profile: an integer of the
@@ -90,15 +117,18 @@ theorem ofCType_cases {t : CType} {τ : Ty} (h : Ty.ofCType t = some τ) :
 
 /-- What the check of a function establishes (§6.9.1). -/
 theorem chkFun_ok {dm : DataModel} {tenv : TypeEnv} {funs : List FunDef} {G : Scope}
-    {dev : Nat → Nat → Bool} {main : Ident} {fd : FunDef}
-    (h : chkFun dm tenv funs G dev main fd = .ok ()) :
+    {dev : Nat → Nat → Bool} {outs : Ident → List Ident} {main : Ident} {fd : FunDef}
+    (h : chkFun dm tenv funs G dev outs main fd = .ok ()) :
     ∃ ret ps o, Ty.ofCType fd.ret = some ret ∧ (fd.params.map (·.1)).Nodup ∧
       declVars dm tenv true fd.params = .ok ps ∧
       countsOk fd.counts (ps.map (Var.count fd.counts)) = true ∧
-      chkStmt dm tenv funs G dev ret [] (ps.map (Var.count fd.counts) ++ G) fd.body = .ok o ∧
+      outsOk dm tenv (outs fd.name) (ps.map (Var.count fd.counts)) = true ∧
+      chkStmt dm tenv funs G dev outs ret []
+        ((ps.map (Var.count fd.counts)).map (Var.outify (outs fd.name)) ++ G) fd.body = .ok o ∧
       o.brk = none ∧ o.cont = none ∧ o.gotos = [] ∧
-      (∀ Δ, o.norm = some Δ → Scope.globsOk G Δ = true ∧
-        (ret = .void ∨ (fd.name = main ∧ ret = .int .int))) := by
+      (∀ Δ, o.norm = some Δ → Scope.globsOk G Δ = true ∧ Scope.outsDone dm tenv (outs fd.name) Δ = true ∧
+        (ret = .void ∨ (fd.name = main ∧ ret = .int .int))) ∧
+      (∀ Δ, Δ ∈ o.rets → Scope.outsDone dm tenv (outs fd.name) Δ = true) := by
   unfold chkFun at h
   simp only [bind, Except.bind] at h
   split at h
@@ -112,10 +142,16 @@ theorem chkFun_ok {dm : DataModel} {tenv : TypeEnv} {funs : List FunDef} {G : Sc
         cases hco : countsOk fd.counts (ps.map (Var.count fd.counts)) with
         | false => simp [Except.mapError, hps, hco] at h
         | true =>
-        cases hb : chkStmt dm tenv funs G dev ret [] (ps.map (Var.count fd.counts) ++ G) fd.body with
-        | error e => simp [Except.mapError, hps, hco, hb] at h
+        cases hos : outsOk dm tenv (outs fd.name) (ps.map (Var.count fd.counts)) with
+        | false => simp [Except.mapError, hps, hco, hos] at h
+        | true =>
+        cases hb : chkStmt dm tenv funs G dev outs ret []
+          ((ps.map (Var.count fd.counts)).map (Var.outify (outs fd.name)) ++ G) fd.body with
+        | error e =>
+          simp only [Except.mapError, hps, hco, hos, hb] at h
+          simp at h
         | ok o =>
-          simp only [Except.mapError, hps, hco, hb, Bool.not_true, Bool.false_eq_true,
+          simp only [Except.mapError, hps, hco, hos, hb, Bool.not_true, Bool.false_eq_true,
             ↓reduceIte] at h
           split at h
           · cases h
@@ -128,19 +164,28 @@ theorem chkFun_ok {dm : DataModel} {tenv : TypeEnv} {funs : List FunDef} {G : Sc
               · rename_i hend
                 split at h
                 · cases h
-                · rename_i hn
-                  refine ⟨ret, ps, o, hret, by simpa using hnd, rfl, hco, hb, ?_, ?_,
-                    by simpa using hgo, fun Δ hΔ => ⟨?_, ?_⟩⟩
-                  · cases hbr : o.brk with
-                    | none => rfl
-                    | some _ => simp [hbr] at hbc
-                  · cases hco : o.cont with
-                    | none => rfl
-                    | some _ => simp [hco] at hbc
-                  · simpa [hΔ, chkEnd] using hend
-                  · by_cases hv : ret = .void
-                    · exact .inl hv
-                    · exact .inr (by simpa [hΔ, hv] using hn)
+                · rename_i hfull
+                  split at h
+                  · cases h
+                  · rename_i hn
+                    have hfa : (o.norm.all (Scope.outsDone dm tenv (outs fd.name)) &&
+                        o.rets.all (Scope.outsDone dm tenv (outs fd.name))) = true := by simpa using hfull
+                    obtain ⟨hf1, hf2⟩ := Bool.and_eq_true _ _ ▸ hfa
+                    refine ⟨ret, ps, o, hret, by simpa using hnd, rfl, hco, hos,
+                      hb, ?_, ?_,
+                      by simpa using hgo, fun Δ hΔ => ⟨?_, ?_, ?_⟩, fun Δ hΔ => ?_⟩
+                    · cases hbr : o.brk with
+                      | none => rfl
+                      | some _ => simp [hbr] at hbc
+                    · cases hco : o.cont with
+                      | none => rfl
+                      | some _ => simp [hco] at hbc
+                    · simpa [hΔ, chkEnd] using hend
+                    · simpa [hΔ] using hf1
+                    · by_cases hv : ret = .void
+                      · exact .inl hv
+                      · exact .inr (by simpa [hΔ, hv] using hn)
+                    · exact List.all_eq_true.1 hf2 Δ hΔ
   · cases h
 
 /-! ## The statement of soundness -/
@@ -153,6 +198,7 @@ def DevOK (ctx : Ctx Stmt) (dev : Nat → Nat → Bool) : Prop :=
 section
 
 variable (ctx : Ctx Stmt) (funs : List FunDef) (G : Scope) (dev : Nat → Nat → Bool)
+  (outs : Ident → List Ident)
 
 /-- After an expression of type `τ`: its value has the type, the scope
 the check returned holds, and what the function did not allocate itself
@@ -178,7 +224,7 @@ abbrev StmtPost (Θ : Typing) (n : Nat) (env : Env) (m : Mem) (ret : Ty) (o : Ou
     (out : Outcome) (m' : Mem) : Prop :=
   FrameS ctx.dm ctx.tenv Θ n m m' ∧ OutOK ctx funs Θ n ret o env out m'
 
-variable {ctx funs G dev}
+variable {ctx funs G dev outs}
 variable {Θ : Typing} {N : Nat}
 
 theorem OutOK.normal {ret : Ty} {o : Out} {env : Env} {m : Mem} {Δ : Scope} (h : o.norm = some Δ)
@@ -289,6 +335,17 @@ def ArgOK (Θ : Typing) (n : Nat) (env : Env) (m : Mem) (roots : Roots) :
     ∃ k y, v = Value.int k y ∧ ∀ b, nd = some b → b.le Θ (ctx.dm.convert kc y)
   | _, v => ∃ k y, v = Value.int k y
 
+/-- What an argument for an out-parameter of the type `t` gives (`Var.out`,
+`Fills`): the address of the subobject of type `f.2.2` of the object the
+caller names `f.1`, at the offset `f.2.1` if the check knows it
+(§6.5.3.2p3). -/
+def FillAt (Θ : Typing) (env : Env) (f : Ident × Option Nat × CType) (t : CType) (v : Value) :
+    Prop :=
+  ∃ q qv id base o, t = .pointer q f.2.2 ∧ v = .ptr qv ∧
+    (env ++ ctx.globals).lookup f.1 = some ⟨.alloc id, base⟩ ∧
+    Sub ctx.dm ctx.tenv (Θ id) o f.2.2 ∧ qv = ⟨.alloc id, base + o⟩ ∧
+    ∀ c, f.2.1 = some c → o = c
+
 variable {ctx}
 
 theorem PtrOK.frame {env : Env} {m m' : Mem} {roots roots' : Roots} {q : Quals} {U : CType}
@@ -317,7 +374,7 @@ theorem ArgOK.frame {env : Env} {m m' : Mem} {roots roots' : Roots} {t : CType �
   · exact h
   · exact h
 
-variable (ctx funs G dev)
+variable (ctx funs G dev outs)
 
 /-- Soundness of the check for every evaluation function at one fuel,
 under every typing of the allocations and for every function's share of
@@ -325,38 +382,41 @@ them. A call leaves every allocation there was as an object of its type
 (`Frame`, up to the allocations of the memory it starts in). -/
 structure SoundAll (fuel : Nat) : Prop where
   rv : ∀ (Θ : Typing) (n : Nat) env e m Γ τ Γ', Good ctx funs Θ n m Γ env →
-    chkRv ctx.dm ctx.tenv funs G dev Γ e = .ok (τ, Γ') →
+    chkRv ctx.dm ctx.tenv funs G dev outs Γ e = .ok (τ, Γ') →
     OkM (evalRv ctx env fuel e m) (RvPost ctx funs Θ n env m τ Γ')
-  args : ∀ (Θ : Typing) (n : Nat) env es m Γ ts Γ' roots, Good ctx funs Θ n m Γ env →
-    chkArgs ctx.dm ctx.tenv funs G dev Γ ts es = .ok (Γ', roots) →
+  args : ∀ (Θ : Typing) (n : Nat) env es m Γ ts Γ' roots fills, Good ctx funs Θ n m Γ env →
+    chkArgs ctx.dm ctx.tenv funs G dev outs Γ ts es = .ok (Γ', roots, fills) →
     OkM (evalArgs ctx env fuel es m) (fun vs m' => vs.length = ts.length ∧
-      (∀ e ∈ ts.zip vs, ArgOK ctx Θ n env m' roots e.1 e.2) ∧ Good ctx funs Θ n m' Γ' env ∧
-      Frame ctx.dm ctx.tenv Θ n m m')
+      (∀ e ∈ ts.zip vs, ArgOK ctx Θ n env m' roots (e.1.1, e.1.2.1) e.2 ∨
+        (e.1.2.2 = true ∧ ∃ f ∈ fills, FillAt ctx Θ env f e.1.1 e.2)) ∧
+      (∀ f ∈ fills, ∃ e ∈ ts.zip vs, e.1.2.2 = true ∧ FillAt ctx Θ env f e.1.1 e.2) ∧
+      Good ctx funs Θ n m' Γ' env ∧ Frame ctx.dm ctx.tenv Θ n m m')
   call : ∀ (Θ : Typing) (n : Nat) g fd p args m, funs.find? (fun fd => fd.name == g) = some fd →
     ctx.funPtrs.lookup g = some p → FunMem ctx funs m →
     Vars ctx.dm ctx.tenv Θ n m G ctx.globals → n ≤ m.allocs.length →
     m.limit ≤ 2 ^ (8 * ctx.dm.sizeofPointer) → args.length = fd.params.length →
-    (∀ e ∈ fd.params.zip args, ValOK ctx.dm ctx.tenv Θ m.allocs.length m e.1.2 e.2) →
+    (∀ e ∈ fd.params.zip args, ParOK ctx.dm ctx.tenv Θ m.allocs.length m (outs fd.name) e.1 e.2) →
     CntArgs ctx.dm ctx.tenv Θ m.allocs.length m fd.params fd.counts args →
     ∀ τ, Ty.ofCType fd.ret = some τ →
     OkM (callFun ctx fuel fd.type (.ptr p) args m) (fun v m' => HasTy ctx τ v ∧
-      Frame ctx.dm ctx.tenv Θ m.allocs.length m m')
+      Frame ctx.dm ctx.tenv Θ m.allocs.length m m' ∧
+      OutPost ctx.dm ctx.tenv Θ m.allocs.length m' (outs fd.name) fd.params args)
   stmt : ∀ (Θ : Typing) (n : Nat) env s m P Γ ret o, Good ctx funs Θ n m Γ env →
-    chkStmt ctx.dm ctx.tenv funs G dev ret P Γ s = .ok o →
+    chkStmt ctx.dm ctx.tenv funs G dev outs ret P Γ s = .ok o →
     OkM (execStmt ctx env fuel s none m) (StmtPost ctx funs Θ n env m ret o)
   jump : ∀ (Θ : Typing) (n : Nat) env s l m Γ ret o, Good ctx funs Θ n m Γ env →
-    namedFree s = true → chkJump ctx.dm ctx.tenv funs G dev ret l Γ s = .ok o →
+    namedFree s = true → chkJump ctx.dm ctx.tenv funs G dev outs ret l Γ s = .ok o →
     OkM (execStmt ctx env fuel s (some l) m) (StmtPost ctx funs Θ n env m ret o)
   /-- A statement entered by a `goto` to one of its labels (§6.8.6.1), with
   what the label asks. -/
-  goto : ∀ (Θ : Typing) (n : Nat) env s l m P Γ ret o e, chkStmt ctx.dm ctx.tenv funs G dev ret P Γ s = .ok o →
+  goto : ∀ (Θ : Typing) (n : Nat) env s l m P Γ ret o e, chkStmt ctx.dm ctx.tenv funs G dev outs ret P Γ s = .ok o →
     s.hasLabel (.named l) = true → o.labs.lookup l = some (some e) → Good ctx funs Θ n m e env →
     OkM (execStmt ctx env fuel s (some (.named l)) m) (StmtPost ctx funs Θ n env m ret o)
 
-variable {ctx funs G dev}
+variable {ctx funs G dev outs}
 
-theorem soundAll_zero : SoundAll ctx funs G dev 0 :=
-  ⟨fun _ _ _ _ _ _ _ _ _ _ => OkM.fuel, fun _ _ _ _ _ _ _ _ _ _ _ => OkM.fuel,
+theorem soundAll_zero : SoundAll ctx funs G dev outs 0 :=
+  ⟨fun _ _ _ _ _ _ _ _ _ _ => OkM.fuel, fun _ _ _ _ _ _ _ _ _ _ _ _ => OkM.fuel,
    fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => OkM.fuel, fun _ _ _ _ _ _ _ _ _ _ _ => OkM.fuel,
    fun _ _ _ _ _ _ _ _ _ _ _ _ => OkM.fuel, fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => OkM.fuel⟩
 
@@ -738,9 +798,9 @@ index is evaluated; if it has a value, the value is an index of the array
 `ptrAddVal_sub`). -/
 theorem sound_lv (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPointer) :
     ∀ (fuel : Nat),
-    (∀ f, f ≤ fuel → SoundAll ctx funs G dev f) → ∀ (lv : Expr)
+    (∀ f, f ≤ fuel → SoundAll ctx funs G dev outs f) → ∀ (lv : Expr)
     (env : Env) (m : Mem) (Γ Γ1 : Scope) (pl : Place), Good ctx funs Θ N m Γ env →
-    chkLv ctx.dm ctx.tenv funs G dev Γ lv = .ok (pl, Γ1) →
+    chkLv ctx.dm ctx.tenv funs G dev outs Γ lv = .ok (pl, Γ1) →
     OkM (evalLv ctx env fuel lv m) (LvPost ctx funs Θ N env m pl Γ1) := by
   intro fuel
   induction fuel using Nat.strongRecOn with
@@ -1074,10 +1134,10 @@ with `__counted_by`, it points to the first of as many objects as the
 bound of the count allows (`PtrArg`). -/
 theorem sound_ptr (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPointer)
     (fuel : Nat)
-    (ihs : ∀ f, f ≤ fuel → SoundAll ctx funs G dev f) (e : Expr) (env : Env) (m : Mem) (Γ : Scope)
+    (ihs : ∀ f, f ≤ fuel → SoundAll ctx funs G dev outs f) (e : Expr) (env : Env) (m : Mem) (Γ : Scope)
     (q : Quals) (U : CType) (nd : Option Bound) (Γ1 : Scope) (r1 : Roots)
     (hg : Good ctx funs Θ N m Γ env)
-    (hc : chkPtr ctx.dm ctx.tenv funs G dev Γ q U nd e = .ok (Γ1, r1)) :
+    (hc : chkPtr ctx.dm ctx.tenv funs G dev outs Γ q U nd e = .ok (Γ1, r1)) :
     OkM (evalRv ctx env fuel e m) (fun v m1 =>
       (∃ qv, v = .ptr qv ∧ PtrArg ctx Θ N env m1 r1 q U nd qv ∧
         ∀ s al, sizeAlign ctx.dm ctx.tenv U = some (s, al) → qv.addr % al = 0) ∧
@@ -1279,9 +1339,12 @@ theorem sound_ptr (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofP
     · cases hc
 
 theorem sound_rv (hdev : DevOK ctx dev) (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPointer)
-    (hG : G.length = ctx.globals.length) {fuel : Nat} (ih : SoundAll ctx funs G dev fuel)
-    (ihs : ∀ f, f ≤ fuel → SoundAll ctx funs G dev f) (env : Env) (e : Expr) (m : Mem) (Γ : Scope) (τ : Ty) (Γ' : Scope)
-    (hg : Good ctx funs Θ N m Γ env) (hc : chkRv ctx.dm ctx.tenv funs G dev Γ e = .ok (τ, Γ')) :
+    (hG : G.length = ctx.globals.length)
+    (hfo : ∀ fd ∈ funs, ∀ x t, (x, t) ∈ fd.params → (outs fd.name).contains x = true →
+      (∃ q U, t = .pointer q U ∧ q.const = false) ∧ fd.counts.lookup x = none)
+    {fuel : Nat} (ih : SoundAll ctx funs G dev outs fuel)
+    (ihs : ∀ f, f ≤ fuel → SoundAll ctx funs G dev outs f) (env : Env) (e : Expr) (m : Mem) (Γ : Scope) (τ : Ty) (Γ' : Scope)
+    (hg : Good ctx funs Θ N m Γ env) (hc : chkRv ctx.dm ctx.tenv funs G dev outs Γ e = .ok (τ, Γ')) :
     OkM (evalRv ctx env (fuel + 1) e m) (RvPost ctx funs Θ N env m τ Γ') := by
   cases e with
   | intConst k v =>
@@ -1727,33 +1790,101 @@ theorem sound_rv (hdev : DevOK ctx dev) (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hpt
         · rename_i hty
           split at hc
           · rename_i τ' hτ
-            obtain ⟨⟨Γ1, roots⟩, hca, hc⟩ := exc_bind hc
+            obtain ⟨⟨Γ1, roots, fills⟩, hca, hc⟩ := exc_bind hc
             dsimp only at hc
             split at hc
             · rename_i hgo
               split at hc
-              · rename_i hroots
+              · rename_i hrf
+                obtain ⟨hroots, hfok⟩ := hrf
                 cases hc
                 subst hty
                 obtain ⟨p, id, a, hp, -⟩ := hg.2.1 g fd hfd
+                have hname : fd.name = g := by simpa using List.find?_some hfd
+                have hfo' := hfo fd (List.mem_of_find?_eq_some hfd)
+                rw [hname] at hfo'
                 refine OkM.bind (evalRv_funcAddr hp fuel m) ?_
                 rintro _ _ ⟨rfl, rfl⟩
-                refine OkM.bind (ih.args _ _ _ _ _ _ _ _ _ hg hca) ?_
-                rintro vs m1 ⟨hlen, hargs, hg1, hf1⟩
+                refine OkM.bind (ih.args _ _ _ _ _ _ _ _ _ _ hg hca) ?_
+                rintro vs m1 ⟨hlen, hargs, hcov, hg1, hf1⟩
                 have hmem : ∀ e ∈ fd.params.zip vs,
-                    ((e.1.2, argNeed ctx.dm fd args e.1), e.2) ∈
-                      (argNeeds ctx.dm fd args).zip vs := fun e he => by
+                    ((e.1.2, argNeed ctx.dm fd args e.1, (outs g).contains e.1.1), e.2) ∈
+                      (argNeeds ctx.dm fd (outs g) args).zip vs := fun e he => by
                   unfold argNeeds
                   rw [List.zip_map_left]
                   exact List.mem_map.2 ⟨e, he, rfl⟩
+                have hmem' : ∀ a ∈ (argNeeds ctx.dm fd (outs g) args).zip vs, ∃ e ∈ fd.params.zip vs,
+                    a = ((e.1.2, argNeed ctx.dm fd args e.1, (outs g).contains e.1.1), e.2) :=
+                  fun a ha => by
+                    unfold argNeeds at ha
+                    rw [List.zip_map_left] at ha
+                    obtain ⟨e, he, rfl⟩ := List.mem_map.1 ha
+                    exact ⟨e, he, rfl⟩
+                -- an argument for a parameter that is not an out-parameter is
+                -- as its parameter asks (`ArgOK`)
+                have hA : ∀ e ∈ fd.params.zip vs, (outs g).contains e.1.1 = false →
+                    ArgOK ctx Θ N env m1 roots (e.1.2, argNeed ctx.dm fd args e.1) e.2 :=
+                  fun e he hx => by
+                    rcases hargs _ (hmem e he) with h | ⟨h, -⟩
+                    · exact h
+                    · have h' : (outs g).contains e.1.1 = true := h
+                      rw [hx] at h'
+                      cases h'
+                -- what each argument gives its parameter (`ParOK`): for an
+                -- out-parameter, a pointer to an object the function may assign
                 have hvals : ∀ e ∈ fd.params.zip vs,
-                    ValOK ctx.dm ctx.tenv Θ m1.allocs.length m1 e.1.2 e.2 := fun e he =>
-                  argOK_valOK hg1 hroots (hargs _ (hmem e he))
+                    ParOK ctx.dm ctx.tenv Θ m1.allocs.length m1 (outs fd.name) e.1 e.2 := by
+                  rw [hname]
+                  intro e he
+                  unfold ParOK
+                  split
+                  · rename_i hx
+                    obtain ⟨⟨q, U, ht, hq⟩, -⟩ := hfo' e.1.1 e.1.2 (List.of_mem_zip he).1 hx
+                    rcases hargs _ (hmem e he) with ha | ⟨-, f, hf, hfa⟩
+                    · have hv := argOK_valOK hg1 hroots ha
+                      rw [ht] at hv
+                      obtain ⟨qv, hqv, hpt⟩ := hv
+                      refine ⟨q, U, qv, ht, hqv, hpt.imp_right fun h => ?_⟩
+                      obtain ⟨idt, base, o, hlt, rfl, hs, hh⟩ := h
+                      rw [hq] at hh
+                      exact ⟨idt, base, o, hlt, rfl, hs, hh.mono fun _ _ _ e => by simp at e⟩
+                    · obtain ⟨q', qv, id, base, o, ht', hqv, hl, hsub, rfl, -⟩ := hfa
+                      dsimp only at ht' hqv
+                      rw [ht] at ht'
+                      cases ht'
+                      have hx2 := List.all_eq_true.1 hfok f hf
+                      split at hx2
+                      · rename_i w hw
+                        simp only [Bool.and_eq_true, Bool.not_eq_true'] at hx2
+                        obtain ⟨⟨hnp, hro⟩, hfz⟩ := hx2
+                        obtain ⟨id', base', hl', hΘ, hh⟩ := hg1.1.find_root hw hnp hfz
+                        rw [hl] at hl'
+                        cases hl'
+                        refine ⟨q, _, _, ht, hqv, .inr ⟨id, base, o, hh.lt, rfl, hsub, ?_⟩⟩
+                        rw [hΘ]
+                        exact (hh.mono fun _ _ _ e => by simp at e).mono_ro fun _ => hro
+                      · cases hx2
+                  · rename_i hx
+                    rcases hargs _ (hmem e he) with ha | ⟨hx', -⟩
+                    · exact argOK_valOK hg1 hroots ha
+                    · simp only at hx'
+                      exact absurd hx' hx
                 have hcnt : CntArgs ctx.dm ctx.tenv Θ m1.allocs.length m1 fd.params fd.counts
                     vs := by
                   intro a c q U qv kc k y hc hma hmc
-                  have ha := hargs _ (hmem _ hma)
-                  have hcc := hargs _ (hmem _ hmc)
+                  have hxa : (outs g).contains a = false := by
+                    cases h : (outs g).contains a
+                    · rfl
+                    · have := (hfo' a _ (List.of_mem_zip hma).1 h).2
+                      rw [this] at hc
+                      cases hc
+                  have hxc : (outs g).contains c = false := by
+                    cases h : (outs g).contains c
+                    · rfl
+                    · obtain ⟨q', U', e, -⟩ := (hfo' c _ (List.of_mem_zip hmc).1 h).1
+                      cases e
+                  have ha := hA _ hma hxa
+                  have hcc := hA _ hmc hxc
                   have hna : argNeed ctx.dm fd args (a, .pointer q U) =
                       some (argBound ctx.dm fd args c) := by
                     simp [argNeed, hc]
@@ -1777,12 +1908,58 @@ theorem sound_rv (hdev : DevOK ctx dev) (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hpt
                   simp [argNeeds]
                 refine (ih.call Θ N g fd p vs m1 hfd hp hg1.2 (hg1.1.tail hG hgo) hg1.bound hg1.3
                   hlen' hvals hcnt _ hτ).mono ?_
-                rintro v m2 ⟨hv, hf2⟩
+                rintro v m2 ⟨hv, hf2, hpost⟩
                 have hf2' := hf2.mono_n hg1.bound
-                have hv2 : Vars ctx.dm ctx.tenv Θ N m2 Γ' (env ++ ctx.globals) :=
+                have hv2 : Vars ctx.dm ctx.tenv Θ N m2 Γ1 (env ++ ctx.globals) :=
                   hg1.1.pres (fun i hi => hf2.2 i (hg1.1.ids_lt i hi))
                     (fun i hi => hf2.ptr i (hg1.1.ids_lt i hi)) hf2'.2
-                exact ⟨hv, hg1.frame hf2' hv2, hf1.trans hf2'⟩
+                -- the objects the call filled are assigned (`OutPost`)
+                have hv3 : Vars ctx.dm ctx.tenv Θ N m2 (Γ1.fillAll ctx.dm ctx.tenv fills)
+                    (env ++ ctx.globals) := by
+                  refine Vars.fillAll fills hv2 (fun f hf => ?_) fun f hf => ?_
+                  · obtain ⟨a, ha, hx, hfa⟩ := hcov f hf
+                    obtain ⟨e, he, rfl⟩ := hmem' a ha
+                    dsimp only at hx hfa
+                    obtain ⟨q', qv, id, base, o, ht', hqv, hl, hsub, rfl, hoff⟩ := hfa
+                    obtain ⟨q, U, qv', ht, hqv', hdone⟩ := hpost e he (by rw [hname]; exact hx)
+                    rw [ht] at ht'
+                    cases ht'
+                    rw [hqv] at hqv'
+                    cases hqv'
+                    rcases hdone with h0 | ⟨idt, base', o', -, he2, -, hh'⟩
+                    · exact absurd (congrArg Pointer.prov h0) (by simp [Pointer.null])
+                    · have e1 := congrArg Pointer.prov he2
+                      have e2 := congrArg Pointer.addr he2
+                      simp only [Provenance.alloc.injEq] at e1 e2
+                      subst e1
+                      have hx2 := List.all_eq_true.1 hfok f hf
+                      split at hx2
+                      · rename_i w hw
+                        simp only [Bool.and_eq_true, Bool.not_eq_true'] at hx2
+                        obtain ⟨⟨hnp, -⟩, hfz⟩ := hx2
+                        obtain ⟨id2, base2, hl2, -, hh2⟩ := hv2.find_root hw hnp hfz
+                        rw [hl] at hl2
+                        cases hl2
+                        have hb : base' = base := by
+                          obtain ⟨a1, -, -, ha1, hp1, -⟩ := hh'
+                          obtain ⟨a2, -, -, ha2, hp2, -⟩ := hh2
+                          rw [ha1] at ha2
+                          cases ha2
+                          have := congrArg Pointer.addr hp1
+                          have := congrArg Pointer.addr hp2
+                          simp_all
+                        subst hb
+                        have ho : o' = o := by omega
+                        subst ho
+                        exact ⟨_, _, _, hl, hsub, hoff, hh'⟩
+                      · cases hx2
+                  · have hx2 := List.all_eq_true.1 hfok f hf
+                    split at hx2
+                    · rename_i w hw
+                      simp only [Bool.and_eq_true, Bool.not_eq_true'] at hx2
+                      exact ⟨w, hw, hx2.1.1, hx2.2⟩
+                    · cases hx2
+                exact ⟨hv, hg1.frame hf2' hv3, hf1.trans hf2'⟩
               · cases hc
             · cases hc
           · cases hc
@@ -1839,28 +2016,34 @@ theorem sound_rv (hdev : DevOK ctx dev) (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hpt
     · cases hc
   | _ => simp [chkRv] at hc
 
+/-- The arguments of a call, left to right (§6.5.2.2p4, §6.5.2.2p10): each
+gives what its parameter asks (`ArgOK`), or, for an out-parameter, the
+address of a subobject the call fills (`FillAt`); and each subobject the
+call fills is one of those. -/
 theorem sound_args (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPointer)
-    {fuel : Nat} (ih : SoundAll ctx funs G dev fuel)
-    (ihs : ∀ f, f ≤ fuel → SoundAll ctx funs G dev f) (env : Env) (es : List Expr)
-    (m : Mem) (Γ : Scope) (ts : List (CType × Option Bound)) (Γ' : Scope) (roots : Roots)
-    (hg : Good ctx funs Θ N m Γ env)
-    (hc : chkArgs ctx.dm ctx.tenv funs G dev Γ ts es = .ok (Γ', roots)) :
+    {fuel : Nat} (ih : SoundAll ctx funs G dev outs fuel)
+    (ihs : ∀ f, f ≤ fuel → SoundAll ctx funs G dev outs f) (env : Env) (es : List Expr)
+    (m : Mem) (Γ : Scope) (ts : List (CType × Option Bound × Bool)) (Γ' : Scope) (roots : Roots)
+    (fills : Fills) (hg : Good ctx funs Θ N m Γ env)
+    (hc : chkArgs ctx.dm ctx.tenv funs G dev outs Γ ts es = .ok (Γ', roots, fills)) :
     OkM (evalArgs ctx env (fuel + 1) es m) (fun vs m' => vs.length = ts.length ∧
-      (∀ e ∈ ts.zip vs, ArgOK ctx Θ N env m' roots e.1 e.2) ∧ Good ctx funs Θ N m' Γ' env ∧
-      Frame ctx.dm ctx.tenv Θ N m m') := by
+      (∀ e ∈ ts.zip vs, ArgOK ctx Θ N env m' roots (e.1.1, e.1.2.1) e.2 ∨
+        (e.1.2.2 = true ∧ ∃ f ∈ fills, FillAt ctx Θ env f e.1.1 e.2)) ∧
+      (∀ f ∈ fills, ∃ e ∈ ts.zip vs, e.1.2.2 = true ∧ FillAt ctx Θ env f e.1.1 e.2) ∧
+      Good ctx funs Θ N m' Γ' env ∧ Frame ctx.dm ctx.tenv Θ N m m') := by
   cases es with
   | nil =>
     cases ts with
     | nil =>
       simp only [chkArgs] at hc
       cases hc
-      exact OkM.pure ⟨rfl, by simp, hg, Frame.refl _ _ _⟩
+      exact OkM.pure ⟨rfl, by simp, by simp, hg, Frame.refl _ _ _⟩
     | cons t ts => simp [chkArgs] at hc
   | cons e es =>
     cases ts with
     | nil => simp [chkArgs] at hc
     | cons t ts =>
-      obtain ⟨t, nd⟩ := t
+      obtain ⟨t, nd, o⟩ := t
       cases t with
       | int k =>
         -- a parameter of integer type: where it is a count, its argument
@@ -1873,66 +2056,143 @@ theorem sound_args (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
           refine OkM.bind ((ih.rv _ _ _ _ _ _ _ _ hg hr).and_ok
             fun v m1 (h : evalRv ctx env fuel e m = .ok (v, m1)) => h) ?_
           rintro v m1 ⟨⟨hv, hg1, hf1⟩, hev⟩
-          refine OkM.bind (ih.args _ _ _ _ _ _ _ _ _ hg1 hc) ?_
-          rintro vs m2 ⟨hlen, hargs, hg2, hf2⟩
-          refine OkM.pure ⟨by simp [hlen], fun a ha => ?_, hg2, hf1.trans hf2⟩
-          simp only [List.zip_cons_cons, List.mem_cons] at ha
-          rcases ha with rfl | ha
-          · obtain ⟨k', y, rfl⟩ := hv.int hi.1
-            refine ⟨k', y, rfl, fun b hb => ?_⟩
-            subst hb
-            have h2 := hi.2
-            simp only [Scope.cntArg, Bool.and_eq_true, decide_eq_true_eq] at h2
-            obtain ⟨rfl, hok⟩ := h2
-            exact cbound_le hpos hg1.1 hok hev
-          · exact hargs a ha
+          refine OkM.bind (ih.args _ _ _ _ _ _ _ _ _ _ hg1 hc) ?_
+          rintro vs m2 ⟨hlen, hargs, hcov, hg2, hf2⟩
+          refine OkM.pure ⟨by simp [hlen], fun a ha => ?_, fun f hf => ?_, hg2, hf1.trans hf2⟩
+          · simp only [List.zip_cons_cons, List.mem_cons] at ha
+            rcases ha with rfl | ha
+            · refine .inl ?_
+              obtain ⟨k', y, rfl⟩ := hv.int hi.1
+              refine ⟨k', y, rfl, fun b hb => ?_⟩
+              subst hb
+              have h2 := hi.2
+              simp only [Scope.cntArg, Bool.and_eq_true, decide_eq_true_eq] at h2
+              obtain ⟨rfl, hok⟩ := h2
+              exact cbound_le hpos hg1.1 hok hev
+            · exact hargs a ha
+          · obtain ⟨a, ha, h⟩ := hcov f hf
+            exact ⟨a, by simp only [List.zip_cons_cons, List.mem_cons]; exact .inr ha, h⟩
         · cases hc
       | pointer q U =>
         -- a parameter of pointer type
-        have key : ∃ Γ1 r1 r2, chkArgs ctx.dm ctx.tenv funs G dev Γ1 ts es = .ok (Γ', r2) ∧
-            roots = r1 ++ r2 ∧ OkM (evalRv ctx env fuel e m) (fun v m1 =>
-              (∃ qv, v = .ptr qv ∧ PtrArg ctx Θ N env m1 r1 q U nd qv ∧
-                ∀ s al, sizeAlign ctx.dm ctx.tenv U = some (s, al) → qv.addr % al = 0) ∧
-              Good ctx funs Θ N m1 Γ1 env ∧ Frame ctx.dm ctx.tenv Θ N m m1) := by
+        unfold chkArgs at hc
+        dsimp only at hc
+        obtain ⟨⟨Γ1, r1, f1⟩, hr, hc⟩ := exc_bind hc
+        obtain ⟨⟨Γ2, r2, f2⟩, hrs, hc⟩ := exc_bind hc
+        dsimp only at hrs hc
+        cases hc
+        have key : OkM (evalRv ctx env fuel e m) (fun v m1 =>
+            (((∃ qv, v = .ptr qv ∧ PtrArg ctx Θ N env m1 r1 q U nd qv) ∧ f1 = []) ∨
+              (o = true ∧ ∃ f, f1 = [f] ∧ FillAt ctx Θ env f (.pointer q U) v)) ∧
+            Good ctx funs Θ N m1 Γ1 env ∧ Frame ctx.dm ctx.tenv Θ N m m1) := by
+          have hin : (chkPtr ctx.dm ctx.tenv funs G dev outs Γ q U nd e).map
+              (fun r => (r.1, r.2, ([] : Fills))) = .ok (Γ1, r1, f1) →
+              OkM (evalRv ctx env fuel e m) (fun v m1 =>
+                (((∃ qv, v = .ptr qv ∧ PtrArg ctx Θ N env m1 r1 q U nd qv) ∧ f1 = []) ∨
+                  (o = true ∧ ∃ f, f1 = [f] ∧ FillAt ctx Θ env f (.pointer q U) v)) ∧
+                Good ctx funs Θ N m1 Γ1 env ∧ Frame ctx.dm ctx.tenv Θ N m m1) := fun h => by
+            obtain ⟨⟨Γa, ra⟩, hp, he⟩ := exc_map h
+            cases he
+            exact (sound_ptr hpos hptr fuel ihs _ _ _ _ _ _ _ _ _ hg hp).mono
+              fun v m1 h => by
+                obtain ⟨⟨qv, hv, hok, -⟩, hg1, hf1⟩ := h
+                exact ⟨.inl ⟨⟨qv, hv, hok⟩, rfl⟩, hg1, hf1⟩
           cases e with
+          | addrOf lv =>
+            dsimp only at hr
+            split at hr
+            · -- the address of an object the call fills (an out-parameter)
+              rename_i ho
+              obtain ⟨ho, -, -⟩ := ho
+              cases fuel with
+              | zero => exact OkM.fuel
+              | succ F =>
+                split at hr
+                · rename_i x
+                  unfold outVar at hr
+                  split at hr
+                  · rename_i w hw
+                    split at hr
+                    · rename_i hcond
+                      cases hr
+                      obtain ⟨hty, hnp, hfz⟩ := hcond
+                      have hnp' : isPtr w.ty = false := by rw [hty]; exact hnp
+                      obtain ⟨id, base, hl, hΘ, -⟩ := hg.1.find_root hw hnp' hfz
+                      refine OkM.bind (evalLv_var hl F m) ?_
+                      rintro _ _ ⟨rfl, rfl⟩
+                      refine OkM.pure ⟨.inr ⟨ho, (x, some 0, U), rfl, ?_⟩, hg, Frame.refl _ _ _⟩
+                      exact ⟨q, _, id, base, 0, rfl, rfl, hl, by rw [hΘ, hty]; exact Sub.root, rfl,
+                        fun c hc => by cases hc; rfl⟩
+                    · cases hr
+                  · cases hr
+                · obtain ⟨⟨pl, Γl⟩, hrl, hr⟩ := exc_bind hr
+                  dsimp only at hr
+                  unfold outPlace at hr
+                  split at hr
+                  · rename_i w hw
+                    split at hr
+                    · rename_i hcond
+                      cases hr
+                      obtain ⟨hnp, hsub, hobj⟩ := hcond
+                      refine OkM.bind (sound_lv hpos hptr F (fun f hf => ihs f (by omega)) _ _ _ _
+                        _ _ hg hrl) ?_
+                      rintro p m1 ⟨hg1, hf1, q0, o', w', hw', -, hroot, hs, rfl, hoff⟩
+                      rw [hw] at hw'
+                      cases hw'
+                      rw [hsub] at hs
+                      have hfz : w.frozen = false :=
+                        Var.not_frozen_agg ((Var.obj_np (Var.not_isPtr_ty hnp)).symm.trans hobj)
+                      obtain ⟨id, base, hl, hΘ, hh⟩ := hg1.1.find_root hw hnp hfz
+                      rw [Var.ty_of_obj hnp hobj] at hh hΘ
+                      cases hroot.obj hl (by rw [hΘ]; exact hh.ok)
+                      refine OkM.pure ⟨.inr ⟨ho, (pl.root, pl.off, U), rfl, ?_⟩, hg1, hf1⟩
+                      exact ⟨q, _, id, base, o', rfl, rfl, hl, by rw [hΘ]; exact hs, rfl, hoff⟩
+                    · cases hr
+                  · cases hr
+            · -- the address of an object for a parameter that is not an
+              -- out-parameter: as `chkPtr` checks it
+              exact hin ((inAddr_eq _ _ _ _ _ _ _ _ _ _ _).symm.trans hr)
           | cast src dst e' =>
             -- converted to the parameter's type (§6.3.2.3p2)
-            rw [chkArgs] at hc
-            obtain ⟨⟨Γ1, r1⟩, hr, hc⟩ := exc_bind hc
-            obtain ⟨⟨Γ2, r2⟩, hrs, hc⟩ := exc_bind hc
-            dsimp only at hrs hc
-            cases hc
-            refine ⟨Γ1, r1, r2, hrs, rfl, ?_⟩
+            dsimp only at hr
             split at hr
             · rename_i hdst
               obtain ⟨hdst, -⟩ := hdst
               subst hdst
+              obtain ⟨⟨Γa, ra⟩, hp, he⟩ := exc_map hr
+              cases he
               cases fuel with
               | zero => exact OkM.fuel
               | succ F =>
                 refine OkM.bind (sound_ptr hpos hptr F (fun f hf => ihs f (by omega))
-                  _ _ _ _ _ _ _ _ _ hg hr) ?_
+                  _ _ _ _ _ _ _ _ _ hg hp) ?_
                 rintro v m1 ⟨⟨qv, rfl, hok, hal⟩, hg1, hf1⟩
-                exact OkM.act (OkA.of_eq (castVal_ptr m1 hal) ⟨⟨qv, rfl, hok, hal⟩, hg1, hf1⟩)
+                exact OkM.act (OkA.of_eq (castVal_ptr m1 hal)
+                  ⟨.inl ⟨⟨qv, rfl, hok⟩, rfl⟩, hg1, hf1⟩)
             · cases hr
           | _ =>
-            rw [chkArgs] at hc
-            · obtain ⟨⟨Γ1, r1⟩, hr, hc⟩ := exc_bind hc
-              obtain ⟨⟨Γ2, r2⟩, hrs, hc⟩ := exc_bind hc
-              dsimp only at hrs hc
-              cases hc
-              exact ⟨Γ1, r1, r2, hrs, rfl, sound_ptr hpos hptr fuel ihs _ _ _ _ _ _ _ _ _ hg hr⟩
-            · nofun
-        obtain ⟨Γ1, r1, r2, hrs, rfl, hhead⟩ := key
-        refine OkM.bind hhead ?_
-        rintro v m1 ⟨⟨qv, rfl, hok, -⟩, hg1, hf1⟩
-        refine OkM.bind (ih.args _ _ _ _ _ _ _ _ _ hg1 hrs) ?_
-        rintro vs m2 ⟨hlen, hargs, hg2, hf2⟩
-        refine OkM.pure ⟨by simp [hlen], fun a ha => ?_, hg2, hf1.trans hf2⟩
-        simp only [List.zip_cons_cons, List.mem_cons] at ha
-        rcases ha with rfl | ha
-        · exact ⟨qv, rfl, hok.frame hf2 fun r hr => List.mem_append_left _ hr⟩
-        · exact (hargs a ha).frame (Frame.refl _ _ _) fun r hr => List.mem_append_right _ hr
+            (try dsimp only at hr)
+            exact hin hr
+        refine OkM.bind key ?_
+        rintro v m1 ⟨hhead, hg1, hf1⟩
+        refine OkM.bind (ih.args _ _ _ _ _ _ _ _ _ _ hg1 hrs) ?_
+        rintro vs m2 ⟨hlen, hargs, hcov, hg2, hf2⟩
+        refine OkM.pure ⟨by simp [hlen], fun a ha => ?_, fun f hf => ?_, hg2, hf1.trans hf2⟩
+        · simp only [List.zip_cons_cons, List.mem_cons] at ha
+          rcases ha with rfl | ha
+          · rcases hhead with ⟨⟨qv, rfl, hok⟩, -⟩ | ⟨ho, f, rfl, hfa⟩
+            · exact .inl ⟨qv, rfl, hok.frame hf2 fun r hr => List.mem_append_left _ hr⟩
+            · exact .inr ⟨ho, f, List.mem_append_left _ (List.mem_singleton.2 rfl), hfa⟩
+          · rcases hargs a ha with h | ⟨ho, f, hf, hfa⟩
+            · exact .inl (h.frame (Frame.refl _ _ _) fun r hr => List.mem_append_right _ hr)
+            · exact .inr ⟨ho, f, List.mem_append_right _ hf, hfa⟩
+        · rcases List.mem_append.1 hf with hf | hf
+          · rcases hhead with ⟨-, rfl⟩ | ⟨ho, f', rfl, hfa⟩
+            · cases hf
+            · rw [List.mem_singleton.1 hf]
+              exact ⟨((.pointer q U, nd, o), v), by simp, ho, hfa⟩
+          · obtain ⟨a, ha, h⟩ := hcov f hf
+            exact ⟨a, by simp only [List.zip_cons_cons, List.mem_cons]; exact .inr ha, h⟩
       | composite ck tag =>
         cases ck with
         | union => simp [chkArgs] at hc
@@ -1945,44 +2205,119 @@ theorem sound_args (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
           · rename_i hi
             refine OkM.bind (ih.rv _ _ _ _ _ _ _ _ hg hr) ?_
             rintro v m1 ⟨hv, hg1, hf1⟩
-            refine OkM.bind (ih.args _ _ _ _ _ _ _ _ _ hg1 hc) ?_
-            rintro vs m2 ⟨hlen, hargs, hg2, hf2⟩
-            refine OkM.pure ⟨by simp [hlen], fun a ha => ?_, hg2, hf1.trans hf2⟩
-            simp only [List.zip_cons_cons, List.mem_cons] at ha
-            rcases ha with rfl | ha
-            · rw [hi] at hv
-              exact hv
-            · exact hargs a ha
+            refine OkM.bind (ih.args _ _ _ _ _ _ _ _ _ _ hg1 hc) ?_
+            rintro vs m2 ⟨hlen, hargs, hcov, hg2, hf2⟩
+            refine OkM.pure ⟨by simp [hlen], fun a ha => ?_, fun f hf => ?_, hg2, hf1.trans hf2⟩
+            · simp only [List.zip_cons_cons, List.mem_cons] at ha
+              rcases ha with rfl | ha
+              · rw [hi] at hv
+                exact .inl hv
+              · exact hargs a ha
+            · obtain ⟨a, ha, h⟩ := hcov f hf
+              exact ⟨a, by simp only [List.zip_cons_cons, List.mem_cons]; exact .inr ha, h⟩
           · cases hc
       | _ => simp [chkArgs] at hc
 
 /-! ## Calls -/
 
+/-- Where a function returns with a scope in which each out-parameter has
+assigned the object it points to as a whole (`Scope.outsDone`), the
+object the argument points to is assigned (`OutPost`). -/
+theorem outPost_of {os : List Ident} {params : List (Ident × CType)} {args : List Value}
+    {Θ1 : Typing} {m m2 m' : Mem} {Δ : Scope} {env : Env}
+    (hg : Good ctx funs Θ1 N m2 Δ env) (hd : Scope.outsDone ctx.dm ctx.tenv os Δ = true)
+    (hop : OpAt Θ1 os env params args)
+    (hargs : ∀ e ∈ params.zip args, ParOK ctx.dm ctx.tenv Θ N m os e.1 e.2)
+    (hm : ∀ j, j < N → m'.allocs[j]? = m2.allocs[j]?) (hΘ : ∀ i, i < N → Θ1 i = Θ i) :
+    OutPost ctx.dm ctx.tenv Θ N m' os params args := by
+  rintro ⟨⟨x, t⟩, a⟩ he hx
+  dsimp only at hx ⊢
+  have ha := hargs _ he
+  simp only [ParOK, hx, ↓reduceIte] at ha
+  obtain ⟨q, U, qv, rfl, rfl, -⟩ := ha
+  refine ⟨q, U, qv, rfl, rfl, ?_⟩
+  obtain ⟨p, id, hlk, hp, hty, hopid⟩ := hop _ he hx qv rfl
+  dsimp only at hlk hty
+  have hall := List.all_eq_true.1 hd x (by simpa using hx)
+  split at hall
+  · rename_i w hw
+    simp only [Bool.and_eq_true] at hall
+    obtain ⟨hout, hh⟩ := hall
+    split at hh
+    · rename_i q' U' hagg
+      have hlk' : (env ++ ctx.globals).lookup x = some p := by
+        rw [List.lookup_append, hlk]
+        rfl
+      obtain ⟨id2, p2, hl2, hcell, -, hP, -⟩ := Vars.find_out hg.vars hw hagg hout
+      rw [hlk'] at hl2
+      cases hl2
+      have e2 : id2 = id := by
+        obtain ⟨a, -, he, -⟩ := hcell
+        rw [he] at hp
+        cases hp
+        rfl
+      subst e2
+      obtain ⟨id3, p3, hl3, hs3, -⟩ := hg.vars.find hw
+      rw [hlk'] at hl3
+      cases hl3
+      have e3 : id3 = id2 := by
+        have := hs3.prov
+        rw [hp] at this
+        cases this
+        rfl
+      subst e3
+      have hU : U' = U := by
+        have h1 := hs3.1.1
+        rw [hty, Var.gty_eq (by simp [Var.frozen, hagg])] at h1
+        simp only [Var.ty, hagg] at h1
+        cases h1
+        rfl
+      subst hU
+      rw [hopid] at hP
+      rcases hP with h0 | hP
+      · exact .inl h0
+      · refine .inr ((hP.mono fun o ho => ?_).of_eq hm fun i hi => (hΘ i hi).symm)
+        simp only [Var.holds, Bool.or_eq_true] at hh
+        simp only [Var.has, Bool.or_eq_true]
+        rcases hh with hh | hh
+        · exact .inl hh
+        · simp only [Bool.and_eq_true, List.all_eq_true] at hh
+          obtain ⟨l, hl, hlo⟩ := List.any_eq_true.1 ho
+          have := hh.2 l hl
+          rw [Nat.zero_add] at this
+          rw [← (beq_iff_eq.1 hlo)]
+          exact .inr this
+    · cases hh
+  · cases hall
+
 theorem sound_call (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPointer)
     (hplain : NoCounts G)
-    (hchk : ∀ fd ∈ funs, chkFun ctx.dm ctx.tenv funs G dev ctx.mainName fd = .ok ()) {fuel : Nat}
-    (ih : SoundAll ctx funs G dev fuel) (Θ : Typing) (N : Nat) (g : Ident) (fd : FunDef) (p : Pointer)
+    (hchk : ∀ fd ∈ funs, chkFun ctx.dm ctx.tenv funs G dev outs ctx.mainName fd = .ok ()) {fuel : Nat}
+    (ih : SoundAll ctx funs G dev outs fuel) (Θ : Typing) (N : Nat) (g : Ident) (fd : FunDef) (p : Pointer)
     (args : List Value)
     (m : Mem) (hfd : funs.find? (fun fd => fd.name == g) = some fd)
     (hp : ctx.funPtrs.lookup g = some p) (hfm : FunMem ctx funs m)
     (hgl : Vars ctx.dm ctx.tenv Θ N m G ctx.globals) (hn : N ≤ m.allocs.length)
     (hlim : m.limit ≤ 2 ^ (8 * ctx.dm.sizeofPointer))
     (hlen : args.length = fd.params.length)
-    (hargs : ∀ e ∈ fd.params.zip args, ValOK ctx.dm ctx.tenv Θ m.allocs.length m e.1.2 e.2)
+    (hargs : ∀ e ∈ fd.params.zip args,
+      ParOK ctx.dm ctx.tenv Θ m.allocs.length m (outs fd.name) e.1 e.2)
     (hcnt : CntArgs ctx.dm ctx.tenv Θ m.allocs.length m fd.params fd.counts args)
     (τ : Ty) (hτ : Ty.ofCType fd.ret = some τ) :
     OkM (callFun ctx (fuel + 1) fd.type (.ptr p) args m) (fun v m' => HasTy ctx τ v ∧
-      Frame ctx.dm ctx.tenv Θ m.allocs.length m m') := by
+      Frame ctx.dm ctx.tenv Θ m.allocs.length m m' ∧
+      OutPost ctx.dm ctx.tenv Θ m.allocs.length m' (outs fd.name) fd.params args) := by
   obtain ⟨p', id, a, hp', hprov, hfun, ha, hbase, -⟩ := hfm.1 g fd hfd
   rw [hp] at hp'
   cases hp'
-  obtain ⟨ret, ps, o, hret, hnd, hps, hco, hbody, hbrk, hcont, hgo, hnorm⟩ :=
+  obtain ⟨ret, ps, o, hret, hnd, hps, hco, hos, hbody, hbrk, hcont, hgo, hnorm, hrets⟩ :=
     chkFun_ok (hchk fd (List.mem_of_find?_eq_some hfd))
   rw [hτ] at hret
   cases hret
-  refine OkM.abind (enterFun_spec hpos hptr Θ hprov hfun ha hbase hps hnd hlen hargs
-    (CntArgs.pre hps hlen hco hargs hcnt) hlim) ?_
-  rintro ⟨fd', env', ids'⟩ m1 ⟨Θ1, hfd', hΘ1, hv1, hle1, hsame1, hlim1, hids, henv, hhd1⟩
+  have hos' := outsOk_params hnd (by rw [← (declVars_params hps).1]; exact hos)
+  refine OkM.abind (enterFun_spec hpos hptr Θ hprov hfun ha hbase (outs fd.name) hps hnd hlen hargs
+    (CntArgs.pre hps hlen hco hargs hcnt) hos' hlim) ?_
+  rintro ⟨fd', env', ids'⟩ m1 ⟨Θ1, hfd', hΘ1, hv1, hop, hle1, hsame1, hlim1, hids, henv, hhd1⟩
   dsimp only at hfd' hv1 hids henv ⊢
   subst hfd'
   have hfm1 : FunMem ctx funs m1 :=
@@ -1990,7 +2325,8 @@ theorem sound_call (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
   have hgl1 : Vars ctx.dm ctx.tenv Θ1 m.allocs.length m1 G ctx.globals :=
     ((hgl.mono_n hn).of_eq (fun i hi => hsame1 i (hgl.ids_lt i hi)) hsame1).retype_plain hplain
       (fun i hi => hΘ1 i (hgl.ids_lt i hi)) hΘ1
-  have hv1' : Vars ctx.dm ctx.tenv Θ1 m.allocs.length m1 (ps.map (Var.count fd'.counts) ++ G)
+  have hv1' : Vars ctx.dm ctx.tenv Θ1 m.allocs.length m1
+      ((ps.map (Var.count fd'.counts)).map (Var.outify (outs fd'.name)) ++ G)
       (env' ++ ctx.globals) :=
     hv1.append hgl1 fun i hi hi' => by
       have := henv i hi
@@ -2006,24 +2342,30 @@ theorem sound_call (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
       (leaveMem_limit (ctx := ctx) fd' ids' m2) (Nat.le_refl _) hhd1
       (leaveMem_hid (ctx := ctx) fd' ids')).toFrame (Nat.le_refl _)).retype
       (fun i hi => (hΘ1 i hi).symm) (Nat.le_refl _)
+  have hpost : ∀ Δ, Good ctx funs Θ1 m.allocs.length m2 Δ env' →
+      Scope.outsDone ctx.dm ctx.tenv (outs fd'.name) Δ = true →
+      OutPost ctx.dm ctx.tenv Θ m.allocs.length (leaveMem ctx fd' ids' m2) (outs fd'.name)
+        fd'.params args := fun Δ hg hd =>
+    outPost_of hg hd hop hargs (fun j hj => hl2 j fun hi => by have := hids j hi; omega) hΘ1
   cases out with
   | normal =>
     obtain ⟨Δ, hΔ, hgΔ⟩ := hout
-    obtain ⟨-, hcase⟩ := hnorm Δ hΔ
+    obtain ⟨-, hdone, hcase⟩ := hnorm Δ hΔ
+    have hpo := hpost Δ hgΔ hdone
     rcases hcase with rfl | ⟨hname, rfl⟩
     · have hv : fd'.ret = .void := by
         rcases ofCType_cases hτ with ⟨k, -, h⟩ | ⟨h, -⟩ | ⟨tag, -, h⟩
         · cases h
         · exact h
         · cases h
-      exact OkM.act (OkA.of_eq (leaveFun_void (by rw [hv]; rfl) (.inl rfl)) ⟨trivial, hfr⟩)
+      exact OkM.act (OkA.of_eq (leaveFun_void (by rw [hv]; rfl) (.inl rfl)) ⟨trivial, hfr, hpo⟩)
     · have hv : fd'.ret = .int .int := by
         rcases ofCType_cases hτ with ⟨k, h, h'⟩ | ⟨-, h⟩ | ⟨tag, -, h⟩
         · cases h'; exact h
         · cases h
         · cases h
       exact OkM.act (OkA.of_eq (leaveFun_main (by rw [hv]; rfl) (by rw [hname]; exact beq_self_eq_true _))
-        ⟨.mk_int _ _, hfr⟩)
+        ⟨.mk_int _ _, hfr, hpo⟩)
   | brk =>
     obtain ⟨Δ, hΔ, -⟩ := hout
     rw [hbrk] at hΔ
@@ -2036,21 +2378,25 @@ theorem sound_call (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
     cases v with
     | none =>
       have hτv : τ = .void := hout.1
+      obtain ⟨Δ, hΔ, hgΔ⟩ := hout.2
+      have hpo := hpost Δ hgΔ (hrets Δ hΔ)
       subst hτv
       have hv : fd'.ret = .void := by
         rcases ofCType_cases hτ with ⟨k, -, h⟩ | ⟨h, -⟩ | ⟨tag, -, h⟩
         · cases h
         · exact h
         · cases h
-      exact OkM.act (OkA.of_eq (leaveFun_void (by rw [hv]; rfl) (.inr rfl)) ⟨trivial, hfr⟩)
+      exact OkM.act (OkA.of_eq (leaveFun_void (by rw [hv]; rfl) (.inr rfl)) ⟨trivial, hfr, hpo⟩)
     | some v =>
       obtain ⟨hne, hv⟩ : τ ≠ .void ∧ HasTy ctx τ v := hout.1
+      obtain ⟨Δ, hΔ, hgΔ⟩ := hout.2
+      have hpo := hpost Δ hgΔ (hrets Δ hΔ)
       rcases ofCType_cases hτ with ⟨k, h, rfl⟩ | ⟨-, h⟩ | ⟨tag, h, rfl⟩
       · obtain ⟨x, rfl⟩ := hv.elim_int
-        exact OkM.act (OkA.of_eq (leaveFun_ret x h) ⟨.mk_int _ _, hfr⟩)
+        exact OkM.act (OkA.of_eq (leaveFun_ret x h) ⟨.mk_int _ _, hfr, hpo⟩)
       · exact absurd h hne
       · obtain ⟨bs, rfl, hbv⟩ := hv
-        exact OkM.act (OkA.of_eq (leaveFun_agg bs h) ⟨⟨bs, rfl, hbv⟩, hfr⟩)
+        exact OkM.act (OkA.of_eq (leaveFun_agg bs h) ⟨⟨bs, rfl, hbv⟩, hfr, hpo⟩)
   | goto l =>
     obtain ⟨Δ, hΔ, -⟩ := hout
     rw [hgo] at hΔ
@@ -2161,9 +2507,9 @@ theorem entryOf_le {P : List (Ident × Scope)} {x : Ident} {Γ e : Scope}
 /-- The `goto` handler at the end of a statement that catches some
 (`Out.catch`): a `goto` it catches runs it again from the label, which the
 `goto` arrives at with what the label asks (§6.8.6.1); the others go on. -/
-theorem sound_catch {fuel : Nat} (ih : SoundAll ctx funs G dev fuel) {env : Env} {s : Stmt}
+theorem sound_catch {fuel : Nat} (ih : SoundAll ctx funs G dev outs fuel) {env : Env} {s : Stmt}
     {m : Mem} {P : List (Ident × Scope)} {Γ : Scope} {ret : Ty} {o o' : Out}
-    (hc : chkStmt ctx.dm ctx.tenv funs G dev ret P Γ s = .ok o)
+    (hc : chkStmt ctx.dm ctx.tenv funs G dev outs ret P Γ s = .ok o)
     (hcat : Out.catch s o' = .ok o) {out : Outcome} {m' : Mem} :
     StmtPost ctx funs Θ N env m ret o' out m' →
     OkM ((match out with
@@ -2194,19 +2540,19 @@ theorem sound_catch {fuel : Nat} (ih : SoundAll ctx funs G dev fuel) {env : Env}
 second. -/
 theorem chk_gen {ret : Ty} {P : List (Ident × Scope)} {Γ : Scope} {s1 s2 : Stmt} {o : Out}
     (h : (do
-      let o1 ← chkStmt ctx.dm ctx.tenv funs G dev ret P Γ s1
+      let o1 ← chkStmt ctx.dm ctx.tenv funs G dev outs ret P Γ s1
       match o1.norm, namedFree s2 with
       | none, true => Out.catch (.seq s1 s2) o1
       | f, _ => do
-        let o2 ← chkStmt ctx.dm ctx.tenv funs G dev ret
+        let o2 ← chkStmt ctx.dm ctx.tenv funs G dev outs ret
           (P ++ o1.gotos.filter fun g => s2.hasLabel (.named g.1)) (f.getD Γ) s2
         Out.catch (.seq s1 s2)
           { norm := o2.norm, brk := ← Flow.meet o1.brk o2.brk,
             cont := ← Flow.meet o1.cont o2.cont, gotos := o1.gotos ++ o2.gotos,
             labs := o1.labs ++ o2.labs, rets := o1.rets ++ o2.rets } : Except String Out) = .ok o) :
-    ∃ o1, chkStmt ctx.dm ctx.tenv funs G dev ret P Γ s1 = .ok o1 ∧
+    ∃ o1, chkStmt ctx.dm ctx.tenv funs G dev outs ret P Γ s1 = .ok o1 ∧
       ((o1.norm = none ∧ namedFree s2 = true ∧ Out.catch (.seq s1 s2) o1 = .ok o) ∨
-       ∃ o2 b cn, chkStmt ctx.dm ctx.tenv funs G dev ret
+       ∃ o2 b cn, chkStmt ctx.dm ctx.tenv funs G dev outs ret
           (P ++ o1.gotos.filter fun g => s2.hasLabel (.named g.1)) (o1.norm.getD Γ) s2 = .ok o2 ∧
         Flow.meet o1.brk o2.brk = .ok b ∧ Flow.meet o1.cont o2.cont = .ok cn ∧
         Out.catch (.seq s1 s2) (
@@ -2225,14 +2571,14 @@ theorem chk_gen {ret : Ty} {P : List (Ident × Scope)} {Γ : Scope} {s1 s2 : Stm
 /-- The two ways the check takes a sequence: a loop it follows iteration
 by iteration (`loopFrom`), or the first statement and then the second. -/
 theorem chk_seq {ret : Ty} {P : List (Ident × Scope)} {Γ : Scope} {s1 s2 : Stmt} {o : Out}
-    (hc : chkStmt ctx.dm ctx.tenv funs G dev ret P Γ (.seq s1 s2) = .ok o) :
+    (hc : chkStmt ctx.dm ctx.tenv funs G dev outs ret P Γ (.seq s1 s2) = .ok o) :
     (∃ k x e0 c st body, s1 = .expr (.assign (.int k) (.var x) e0) ∧
       s2 = .for (some c) (some st) body ∧ namedFree body = true ∧
-      loopFrom ctx.dm ctx.tenv funs G dev (fun Δ => chkStmt ctx.dm ctx.tenv funs G dev ret [] Δ body)
+      loopFrom ctx.dm ctx.tenv funs G dev outs (fun Δ => chkStmt ctx.dm ctx.tenv funs G dev outs ret [] Δ body)
         k x e0 c st Γ = .ok o) ∨
-    ∃ o1, chkStmt ctx.dm ctx.tenv funs G dev ret P Γ s1 = .ok o1 ∧
+    ∃ o1, chkStmt ctx.dm ctx.tenv funs G dev outs ret P Γ s1 = .ok o1 ∧
       ((o1.norm = none ∧ namedFree s2 = true ∧ Out.catch (.seq s1 s2) o1 = .ok o) ∨
-       ∃ o2 b cn, chkStmt ctx.dm ctx.tenv funs G dev ret
+       ∃ o2 b cn, chkStmt ctx.dm ctx.tenv funs G dev outs ret
           (P ++ o1.gotos.filter fun g => s2.hasLabel (.named g.1)) (o1.norm.getD Γ) s2 = .ok o2 ∧
         Flow.meet o1.brk o2.brk = .ok b ∧ Flow.meet o1.cont o2.cont = .ok cn ∧
         Out.catch (.seq s1 s2) (
@@ -2253,10 +2599,10 @@ theorem chk_seq {ret : Ty} {P : List (Ident × Scope)} {Γ : Scope} {s1 s2 : Stm
 
 /-- The second statement of a sequence after the first left by `out1`
 (§6.8.3p2): it runs if the first completed. -/
-theorem sound_seq_rest {fuel : Nat} (ih : SoundAll ctx funs G dev fuel)
+theorem sound_seq_rest {fuel : Nat} (ih : SoundAll ctx funs G dev outs fuel)
     {env : Env} {s2 : Stmt} {m m1 : Mem} {P2 : List (Ident × Scope)} {Γ : Scope} {ret : Ty}
     {o1 o2 : Out} {b cn : Flow} {out1 : Outcome}
-    (h2 : chkStmt ctx.dm ctx.tenv funs G dev ret P2 (o1.norm.getD Γ) s2 = .ok o2)
+    (h2 : chkStmt ctx.dm ctx.tenv funs G dev outs ret P2 (o1.norm.getD Γ) s2 = .ok o2)
     (hb : Flow.meet o1.brk o2.brk = .ok b) (hcn : Flow.meet o1.cont o2.cont = .ok cn) :
     StmtPost ctx funs Θ N env m ret o1 out1 m1 →
     OkM ((match out1 with
@@ -2286,13 +2632,13 @@ theorem sound_seq_rest {fuel : Nat} (ih : SoundAll ctx funs G dev fuel)
 /-- A sequence (§6.8.3p2): the first statement, then the second if the
 first completes; a `goto` from one into the other runs the sequence again
 from the label (§6.8.6.1). -/
-theorem sound_seq {fuel : Nat} (ih : SoundAll ctx funs G dev fuel)
+theorem sound_seq {fuel : Nat} (ih : SoundAll ctx funs G dev outs fuel)
     {env : Env} {s1 s2 : Stmt} {m : Mem} {P : List (Ident × Scope)} {Γ : Scope} {ret : Ty}
     {o o1 : Out} (hg : Good ctx funs Θ N m Γ env)
-    (hc : chkStmt ctx.dm ctx.tenv funs G dev ret P Γ (.seq s1 s2) = .ok o)
-    (h1 : chkStmt ctx.dm ctx.tenv funs G dev ret P Γ s1 = .ok o1)
+    (hc : chkStmt ctx.dm ctx.tenv funs G dev outs ret P Γ (.seq s1 s2) = .ok o)
+    (h1 : chkStmt ctx.dm ctx.tenv funs G dev outs ret P Γ s1 = .ok o1)
     (hr : (o1.norm = none ∧ namedFree s2 = true ∧ Out.catch (.seq s1 s2) o1 = .ok o) ∨
-       ∃ o2 b cn, chkStmt ctx.dm ctx.tenv funs G dev ret
+       ∃ o2 b cn, chkStmt ctx.dm ctx.tenv funs G dev outs ret
           (P ++ o1.gotos.filter fun g => s2.hasLabel (.named g.1)) (o1.norm.getD Γ) s2 = .ok o2 ∧
         Flow.meet o1.brk o2.brk = .ok b ∧ Flow.meet o1.cont o2.cont = .ok cn ∧
         Out.catch (.seq s1 s2) (
@@ -2355,7 +2701,7 @@ theorem mapM_mem {α β : Type} {f : α → Except String β} :
 /-- A loop the check follows completes, if it is left (`unroll`). -/
 theorem unroll_out {body : Scope → Except String Out} {c st : Expr} {vi : Var} {b : Nat}
     {Γ : Scope} {K : Int} {o : Out}
-    (hu : unroll ctx.dm ctx.tenv funs G dev body c st vi b Γ K = .ok o) :
+    (hu : unroll ctx.dm ctx.tenv funs G dev outs body c st vi b Γ K = .ok o) :
     o.brk = none ∧ o.cont = none ∧ o.gotos = [] ∧ o.labs = [] := by
   cases b with
   | zero => simp [unroll] at hu
@@ -2407,13 +2753,13 @@ the value the check knows (`eval_val`) and the body leaves the counter as
 it is (`Frame.hide_same`); the third expression gives it its next value
 (`step_fixed`). -/
 theorem sound_unroll (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {fuel : Nat}
-    (ihs : ∀ f, f ≤ fuel → SoundAll ctx funs G dev f)
+    (ihs : ∀ f, f ≤ fuel → SoundAll ctx funs G dev outs f)
     {env : Env} {c st : Expr} {body : Stmt} {ret : Ty} {vi : Var} {id : AllocId} {base : Nat}
     (hl : (env ++ ctx.globals).lookup vi.name = some ⟨.alloc id, base⟩) (hown : N ≤ id)
     (hagg : vi.agg = none) (hro : vi.ro = false) (hcn : vi.cnt = none) :
     ∀ (b f : Nat), f ≤ fuel + 1 → ∀ (Γ : Scope) (K : Int) (m : Mem) (o : Out),
       Good ctx funs Θ N m Γ env → Fixed ctx.dm m vi.kind K id →
-      unroll ctx.dm ctx.tenv funs G dev (fun Δ => chkStmt ctx.dm ctx.tenv funs G dev ret [] Δ body)
+      unroll ctx.dm ctx.tenv funs G dev outs (fun Δ => chkStmt ctx.dm ctx.tenv funs G dev outs ret [] Δ body)
         c st vi b Γ K = .ok o →
       OkM (execStmt ctx env f (.for (some c) (some st) body) none m)
         (StmtPost ctx funs Θ N env m ret o)
@@ -2572,10 +2918,10 @@ the check knows (`assign_fixed`), and the loop is as `sound_unroll` has
 it. -/
 theorem sound_loopFrom (hpos : ∀ k, 0 < ctx.dm.sizeOf k)
     (hG : G.length = ctx.globals.length) {fuel : Nat}
-    (ihs : ∀ f, f ≤ fuel → SoundAll ctx funs G dev f)
+    (ihs : ∀ f, f ≤ fuel → SoundAll ctx funs G dev outs f)
     {env : Env} {k : IntKind} {x : Ident} {e0 c st : Expr} {body : Stmt} {m : Mem} {Γ : Scope}
     {ret : Ty} {o : Out} (hg : Good ctx funs Θ N m Γ env) (hnf : namedFree body = true)
-    (hc : loopFrom ctx.dm ctx.tenv funs G dev (fun Δ => chkStmt ctx.dm ctx.tenv funs G dev ret [] Δ body)
+    (hc : loopFrom ctx.dm ctx.tenv funs G dev outs (fun Δ => chkStmt ctx.dm ctx.tenv funs G dev outs ret [] Δ body)
       k x e0 c st Γ = .ok o) :
     OkM (execStmt ctx env (fuel + 1)
       (.seq (.expr (.assign (.int k) (.var x) e0)) (.for (some c) (some st) body)) none m)
@@ -2686,10 +3032,10 @@ theorem sound_block (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeo
 /-- A `while` loop after its body (§6.8.5.1): the body left by completing
 or by `continue` goes back to the loop (`Flow.back`), by `break` past it;
 the body entered from the start or by a jump to one of its labels. -/
-theorem sound_while_rest {fuel : Nat} (ih : SoundAll ctx funs G dev fuel) {env : Env}
+theorem sound_while_rest {fuel : Nat} (ih : SoundAll ctx funs G dev outs fuel) {env : Env}
     {c : Expr} {body : Stmt} {m m1 : Mem} {P : List (Ident × Scope)} {Γ : Scope} {ret : Ty}
     {ob : Out} {n : Flow} {tgt : Option Label}
-    (hc0 : chkStmt ctx.dm ctx.tenv funs G dev ret P Γ (.while c body) =
+    (hc0 : chkStmt ctx.dm ctx.tenv funs G dev outs ret P Γ (.while c body) =
       .ok { norm := n, gotos := ob.gotos, labs := ob.labs, rets := ob.rets })
     (hback : ∀ Δ, (ob.norm = some Δ ∨ ob.cont = some Δ) → Le Γ Δ)
     (hbrk : ∀ Δ, ob.brk = some Δ → ∃ M, n = some M ∧ Le M Δ)
@@ -2727,11 +3073,11 @@ theorem sound_while_rest {fuel : Nat} (ih : SoundAll ctx funs G dev fuel) {env :
 
 /-- A `do` loop after its body (§6.8.5.2): the controlling expression is
 evaluated where the body completes or continues. -/
-theorem sound_doWhile_rest {fuel : Nat} (ih : SoundAll ctx funs G dev fuel) {env : Env}
+theorem sound_doWhile_rest {fuel : Nat} (ih : SoundAll ctx funs G dev outs fuel) {env : Env}
     {c : Expr} {body : Stmt} {m m1 : Mem} {P : List (Ident × Scope)} {Γ : Scope} {ret : Ty}
     {o ob : Out} {tgt : Option Label}
-    (hc0 : chkStmt ctx.dm ctx.tenv funs G dev ret P Γ (.doWhile body c) = .ok o)
-    (hcb : chkStmt ctx.dm ctx.tenv funs G dev ret P Γ body = .ok ob)
+    (hc0 : chkStmt ctx.dm ctx.tenv funs G dev outs ret P Γ (.doWhile body c) = .ok o)
+    (hcb : chkStmt ctx.dm ctx.tenv funs G dev outs ret P Γ body = .ok ob)
     (hf1 : FrameS ctx.dm ctx.tenv Θ N m m1)
     (hb : OkM (execStmt ctx env fuel body tgt m1) (StmtPost ctx funs Θ N env m1 ret ob)) :
     OkM ((do
@@ -2848,12 +3194,12 @@ theorem sound_doWhile_rest {fuel : Nat} (ih : SoundAll ctx funs G dev fuel) {env
 
 /-- A `for` loop after its body (§6.8.5.3): the third expression is
 evaluated where the body completes or continues, then the loop again. -/
-theorem sound_for_rest {fuel : Nat} (ih : SoundAll ctx funs G dev fuel) {env : Env}
+theorem sound_for_rest {fuel : Nat} (ih : SoundAll ctx funs G dev outs fuel) {env : Env}
     {cond step : Option Expr} {body : Stmt} {m m1 : Mem} {P : List (Ident × Scope)}
     {Γ Γc : Scope} {ret : Ty} {o ob : Out} {tgt : Option Label}
-    (hc0 : chkStmt ctx.dm ctx.tenv funs G dev ret P Γ (.for cond step body) = .ok o)
-    (hΓc : chkCond ctx.dm ctx.tenv funs G dev Γ cond = .ok Γc)
-    (hcb : chkStmt ctx.dm ctx.tenv funs G dev ret P Γc body = .ok ob)
+    (hc0 : chkStmt ctx.dm ctx.tenv funs G dev outs ret P Γ (.for cond step body) = .ok o)
+    (hΓc : chkCond ctx.dm ctx.tenv funs G dev outs Γ cond = .ok Γc)
+    (hcb : chkStmt ctx.dm ctx.tenv funs G dev outs ret P Γc body = .ok ob)
     (hf1 : FrameS ctx.dm ctx.tenv Θ N m m1)
     (hb : OkM (execStmt ctx env fuel body tgt m1) (StmtPost ctx funs Θ N env m1 ret ob)) :
     OkM ((do
@@ -2960,9 +3306,9 @@ theorem sound_for_rest {fuel : Nat} (ih : SoundAll ctx funs G dev fuel) {env : E
       (fun _ _ Δ h => ⟨Δ, hgo _ _ h, Le.refl _⟩) nofun⟩
 
 theorem sound_stmt (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPointer) (hG : G.length = ctx.globals.length)
-    {fuel : Nat} (ih : SoundAll ctx funs G dev fuel) (ihs : ∀ f, f ≤ fuel → SoundAll ctx funs G dev f)
+    {fuel : Nat} (ih : SoundAll ctx funs G dev outs fuel) (ihs : ∀ f, f ≤ fuel → SoundAll ctx funs G dev outs f)
     (env : Env) (s : Stmt) (m : Mem) (P : List (Ident × Scope)) (Γ : Scope) (ret : Ty) (o : Out)
-    (hg : Good ctx funs Θ N m Γ env) (hc : chkStmt ctx.dm ctx.tenv funs G dev ret P Γ s = .ok o) :
+    (hg : Good ctx funs Θ N m Γ env) (hc : chkStmt ctx.dm ctx.tenv funs G dev outs ret P Γ s = .ok o) :
     OkM (execStmt ctx env (fuel + 1) s none m) (StmtPost ctx funs Θ N env m ret o) := by
   cases s with
   | skip =>
@@ -3351,10 +3697,10 @@ theorem catches_false {s : Stmt} (h : namedFree s = true) (l : Ident) : s.catche
 
 /-- The check is sound for a statement entered by a jump to one of its
 labels (§6.8.4.2p5). -/
-theorem sound_jump (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPointer) {fuel : Nat} (ih : SoundAll ctx funs G dev fuel)
+theorem sound_jump (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPointer) {fuel : Nat} (ih : SoundAll ctx funs G dev outs fuel)
     (env : Env) (s : Stmt) (l : Label) (m : Mem) (Γ : Scope) (ret : Ty) (o : Out)
     (hg : Good ctx funs Θ N m Γ env) (hnf : namedFree s = true)
-    (hc : chkJump ctx.dm ctx.tenv funs G dev ret l Γ s = .ok o) :
+    (hc : chkJump ctx.dm ctx.tenv funs G dev outs ret l Γ s = .ok o) :
     OkM (execStmt ctx env (fuel + 1) s (some l) m) (StmtPost ctx funs Θ N env m ret o) := by
   cases s with
   | seq s1 s2 =>
@@ -3430,7 +3776,7 @@ theorem sound_jump (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
 /-- A loop the check follows iteration by iteration has no labels. -/
 theorem loopFrom_out {body : Scope → Except String Out} {k : IntKind} {x : Ident}
     {e0 c st : Expr} {Γ : Scope} {o : Out}
-    (h : loopFrom ctx.dm ctx.tenv funs G dev body k x e0 c st Γ = .ok o) :
+    (h : loopFrom ctx.dm ctx.tenv funs G dev outs body k x e0 c st Γ = .ok o) :
     o.gotos = [] ∧ o.labs = [] := by
   unfold loopFrom at h
   obtain ⟨_, _, h⟩ := exc_bind h
@@ -3446,7 +3792,7 @@ theorem isSome_or {α : Type} (a b : Option α) : (a.or b).isSome = (a.isSome ||
 /-- The labels the check records for a statement are its named labels
 (§6.8.1). -/
 theorem chk_labs {ret : Ty} : ∀ (s : Stmt) (P : List (Ident × Scope)) (Γ : Scope) (o : Out),
-    chkStmt ctx.dm ctx.tenv funs G dev ret P Γ s = .ok o →
+    chkStmt ctx.dm ctx.tenv funs G dev outs ret P Γ s = .ok o →
     ∀ l, (o.labs.lookup l).isSome = s.hasLabel (.named l)
   | .skip, P, Γ, o, h, l => by
     simp only [chkStmt] at h
@@ -3637,9 +3983,9 @@ theorem chk_labs {ret : Ty} : ∀ (s : Stmt) (P : List (Ident × Scope)) (Γ : S
 labels (§6.8.6.1): the statement is executed from the label, which the
 `goto` arrives at with what the label asks (`entryOf`). -/
 theorem sound_goto (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPointer)
-    {fuel : Nat} (ih : SoundAll ctx funs G dev fuel)
+    {fuel : Nat} (ih : SoundAll ctx funs G dev outs fuel)
     (env : Env) (s : Stmt) (l : Ident) (m : Mem) (P : List (Ident × Scope)) (Γ : Scope)
-    (ret : Ty) (o : Out) (e : Scope) (hc : chkStmt ctx.dm ctx.tenv funs G dev ret P Γ s = .ok o)
+    (ret : Ty) (o : Out) (e : Scope) (hc : chkStmt ctx.dm ctx.tenv funs G dev outs ret P Γ s = .ok o)
     (hl : s.hasLabel (.named l) = true) (hlk : o.labs.lookup l = some (some e))
     (hg : Good ctx funs Θ N m e env) :
     OkM (execStmt ctx env (fuel + 1) s (some (.named l)) m) (StmtPost ctx funs Θ N env m ret o) := by
@@ -3889,13 +4235,22 @@ theorem sound_goto (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
     · cases hc
   | _ => simp [Stmt.hasLabel] at hl
 
+/-- The out-parameters of a function the check accepts (`outsOk`). -/
+theorem chkFun_outs {fd : FunDef}
+    (h : chkFun ctx.dm ctx.tenv funs G dev outs ctx.mainName fd = .ok ()) :
+    ∀ x t, (x, t) ∈ fd.params → (outs fd.name).contains x = true →
+      (∃ q U, t = .pointer q U ∧ q.const = false) ∧ fd.counts.lookup x = none := by
+  obtain ⟨-, ps, -, -, hnd, hps, -, hos, -⟩ := chkFun_ok h
+  exact outsOk_params hnd (by rw [← (declVars_params hps).1]; exact hos)
+
 /-- The check is sound for the interpreter, at every fuel up to a bound:
 an element of an array is designated at a lower fuel than the one
 before. -/
+
 theorem soundAll_le (hdev : DevOK ctx dev) (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPointer)
     (hG : G.length = ctx.globals.length) (hplain : NoCounts G)
-    (hchk : ∀ fd ∈ funs, chkFun ctx.dm ctx.tenv funs G dev ctx.mainName fd = .ok ()) :
-    ∀ fuel f, f ≤ fuel → SoundAll ctx funs G dev f
+    (hchk : ∀ fd ∈ funs, chkFun ctx.dm ctx.tenv funs G dev outs ctx.mainName fd = .ok ()) :
+    ∀ fuel f, f ≤ fuel → SoundAll ctx funs G dev outs f
   | 0, f, h => by
     cases Nat.le_zero.mp h
     exact soundAll_zero
@@ -3906,15 +4261,16 @@ theorem soundAll_le (hdev : DevOK ctx dev) (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (
     · have e : f = fuel + 1 := by omega
       subst e
       have ih := ihs fuel (Nat.le_refl _)
-      exact ⟨fun _ _ => sound_rv hdev hpos hptr hG ih ihs, fun _ _ => sound_args hpos hptr ih ihs,
+      have hfo := fun fd hfd => chkFun_outs (hchk fd hfd)
+      exact ⟨fun _ _ => sound_rv hdev hpos hptr hG hfo ih ihs, fun _ _ => sound_args hpos hptr ih ihs,
         sound_call hpos hptr hplain hchk ih, fun _ _ => sound_stmt hpos hptr hG ih ihs,
         fun _ _ => sound_jump hpos hptr ih, fun _ _ => sound_goto hpos hptr ih⟩
 
 /-- The check is sound for the interpreter, at every fuel. -/
 theorem soundAll (hdev : DevOK ctx dev) (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPointer)
     (hG : G.length = ctx.globals.length) (hplain : NoCounts G)
-    (hchk : ∀ fd ∈ funs, chkFun ctx.dm ctx.tenv funs G dev ctx.mainName fd = .ok ()) (fuel : Nat) :
-    SoundAll ctx funs G dev fuel :=
+    (hchk : ∀ fd ∈ funs, chkFun ctx.dm ctx.tenv funs G dev outs ctx.mainName fd = .ok ()) (fuel : Nat) :
+    SoundAll ctx funs G dev outs fuel :=
   soundAll_le hdev hpos hptr hG hplain hchk fuel fuel (Nat.le_refl _)
 
 end

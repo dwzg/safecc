@@ -79,6 +79,15 @@ as values.
   `ptrHeld`): each is null or points to an object that is live, so the
   comparison has a value. Not by `<` and the like, which are defined
   only for pointers into one object (§6.5.8p5).
+* **Out-parameters** (`Var.out`, `outsOf`). A parameter of the type
+  pointer to a type of the profile that is not `const`, whose function
+  assigns the whole object it points to on every path before it reads
+  it and before it returns (`Scope.outsDone`), and uses the pointer for
+  nothing else. Its argument is the address of an object or a subobject
+  the caller names, which may be unassigned (`outVar`, `outPlace`,
+  `Fills`, §6.5.3.2p3), and which is assigned after the call
+  (`Scope.fillAll`, §6.5.2.2p4), so the caller may read it then
+  (§6.3.2.1p2).
 * **Counted pointers.** A parameter declared with `__counted_by(n)`
   (`FunDef.counts`, `Var.cnt`) points to the first of `n` elements,
   where `n` is a parameter of an integer type that the function neither
@@ -703,6 +712,41 @@ def Var.count (cs : List (Ident × Ident)) (v : Var) : Var :=
   | some (.pointer _ _) => { v with cnt := cs.lookup v.name }
   | some _ => v
 
+/-- The parameter as the function has it if it is one of the
+out-parameters `os`: a pointer to an object the function assigns as a
+whole on every way to its end before it reads it (§6.5.2.2p4: the
+argument is the address of an object of the caller, which may be
+unassigned). It holds the pointer, so lvalues may start from it
+(§6.5.3.2p4, `Var.obj`), and none of the object is assigned yet
+(`Var.done`, `Var.mark`). -/
+def Var.outify (os : List Ident) (v : Var) : Var :=
+  if os.contains v.name then { v with init := false, out := true, done := [] } else v
+
+/-- Whether the out-parameters `os` are parameters (`ps`) of pointer type
+to a type of the profile (`okType`) that is not `const` (§6.7.3p6: the
+function assigns the object), and not declared with `__counted_by`. -/
+def outsOk (os : List Ident) (ps : List Var) : Bool :=
+  os.all fun x =>
+    match ps.find? (fun v => v.name == x) with
+    | some v =>
+      match v.agg with
+      | some (.pointer _ U) => !v.ro && v.cnt.isNone && okType dm tenv depth U
+      | _ => false
+    | none => false
+
+/-- Whether each out-parameter `os` of a scope has assigned the object it
+points to as a whole (`Var.holds`): where the function returns
+(§6.8.6.4p1, §6.9.1p12), the caller may read it (§6.3.2.1p2). -/
+def Scope.outsDone (os : List Ident) (Γ : Scope) : Bool :=
+  os.all fun x =>
+    match Γ.find x with
+    | some v =>
+      v.out &&
+        match v.agg with
+        | some (.pointer _ U) => v.holds dm tenv (some 0) U
+        | _ => false
+    | none => false
+
 /-- Whether the parameters are as `__counted_by` says (`cs`): each pair
 names a parameter of pointer type and a parameter of an integer type. -/
 def countsOk (cs : List (Ident × Ident)) (ps : List Var) : Bool :=
@@ -831,6 +875,39 @@ def passPtr (dm : DataModel) (tenv : TypeEnv) (Γ : Scope) (q : Quals) (U : CTyp
         is not const (C17 6.5.2.2p2, 6.5.16.1p1)")
   | none => .error s!"{x} is not an object"
 
+/-- The objects whose addresses the arguments of a call take for
+out-parameters (`Var.out`), by name, each with the offset of the
+subobject in it, if the check knows it, and the type of the subobject:
+the called function assigns the subobject as a whole before it returns
+(§6.5.2.2p4, §6.5.3.2p3). -/
+abbrev Fills := List (Ident × Option Nat × CType)
+
+/-- The address of the object named `x` as an argument for an
+out-parameter of the type pointer to `U` (`Var.out`, §6.5.3.2p3): `x`
+names an integer object or an aggregate of the type `U`, which the call
+fills (`Fills`); it may be unassigned. -/
+def outVar (Γ : Scope) (U : CType) (x : Ident) : Except String (Scope × Roots × Fills) :=
+  match Γ.find x with
+  | some w =>
+    if w.ty = U ∧ isPtr U = false ∧ w.frozen = false then .ok (Γ, [], [(x, some 0, U)])
+    else .error (if w.frozen = true then
+      s!"the address of {x} is passed, and {x} says how many elements a parameter points to \
+        (__counted_by)"
+      else s!"the address of {x} is passed for an out-parameter of another type")
+  | none => .error s!"{x} is not an object"
+
+/-- The address of the subobject an lvalue of the profile designates
+(`Place`) as an argument for an out-parameter of the type pointer to `U`
+(§6.5.3.2p3): a subobject of the type `U` of an aggregate the caller
+names, which the call fills (`Fills`). -/
+def outPlace (U : CType) (r : Place) (Γ : Scope) : Except String (Scope × Roots × Fills) :=
+  match Γ.find r.root with
+  | some w =>
+    if isPtr w.ty = false ∧ r.sub = U ∧ w.obj = some r.ty then .ok (Γ, [], [(r.root, r.off, U)])
+    else .error s!"the address of a part of {r.root} is passed for an out-parameter: it is of \
+      another type, or {r.root} is a pointer"
+  | none => .error s!"{r.root} is not an object"
+
 /-- Whether a conversion from the type `src` to a pointer type qualified
 `q` keeps a `const` of the type pointed to (§6.3.2.3p2 adds qualifiers;
 taking one away lets the program assign an object defined `const`,
@@ -850,6 +927,30 @@ def Scope.rootsOk (Γ : Scope) (rs : Roots) : Bool :=
     match Γ.find r.1 with
     | some w => !isPtr w.ty && w.init && (r.2 || !w.ro) && !w.frozen
     | none => false
+
+/-- Whether the objects of `fs` (`Fills`) may be assigned by the program
+where the function is called (§6.7.3p6): the called function assigns
+them through the pointer. -/
+def Scope.fillsOk (Γ : Scope) (fs : Fills) : Bool :=
+  fs.all fun f =>
+    match Γ.find f.1 with
+    | some w => !isPtr w.ty && !w.ro && !w.frozen
+    | none => false
+
+/-- The scope once the subobject of `f` (`Fills`) is assigned as a whole
+(§6.5.2.2p4, the called function assigned it): an integer object is
+assigned, and the integer objects of a subobject of an aggregate at an
+offset the check knows are (`Var.fill`). -/
+def Scope.fillOne (dm : DataModel) (tenv : TypeEnv) (Γ : Scope) (f : Ident × Option Nat × CType) :
+    Scope :=
+  match Γ.find f.1 with
+  | some w => if w.agg = none then Γ.assign f.1 else Scope.fill dm tenv Γ f.1 f.2.1 f.2.2
+  | none => Γ
+
+/-- The scope once every subobject of `fs` is assigned (`Scope.fillOne`,
+§6.5.2.2p4). -/
+def Scope.fillAll (dm : DataModel) (tenv : TypeEnv) (Γ : Scope) (fs : Fills) : Scope :=
+  fs.foldl (Scope.fillOne dm tenv) Γ
 
 /-- The bound of the argument of a call of `fd` with the arguments `args`
 for the parameter `c` of an integer type (`cbound`). -/
@@ -874,9 +975,11 @@ def argNeed (dm : DataModel) (fd : FunDef) (args : List Expr) (p : Ident × CTyp
   | _ => if fd.counts.any (fun r => r.2 == p.1) then some (argBound dm fd args p.1) else none
 
 /-- The parameters of `fd` for the arguments `args` of a call: their
-types, each with what `__counted_by` asks of its argument (`argNeed`). -/
-def argNeeds (dm : DataModel) (fd : FunDef) (args : List Expr) : List (CType × Option Bound) :=
-  fd.params.map fun p => (p.2, argNeed dm fd args p)
+types, each with what `__counted_by` asks of its argument (`argNeed`),
+and whether it is one of the out-parameters `os` of `fd` (`Var.out`). -/
+def argNeeds (dm : DataModel) (fd : FunDef) (os : List Ident) (args : List Expr) :
+    List (CType × Option Bound × Bool) :=
+  fd.params.map fun p => (p.2, argNeed dm fd args p, os.contains p.1)
 
 /-- The address of a device register that the lvalue `lv` designates:
 `*(volatile T *)A`, the object a pointer made from the integer constant
@@ -911,7 +1014,7 @@ def devAcc (dm : DataModel) (dev : Nat → Nat → Bool) (k : IntKind) (a : Nat)
 section
 
 variable (dm : DataModel) (tenv : TypeEnv) (funs : List FunDef) (G : Scope)
-  (dev : Nat → Nat → Bool)
+  (dev : Nat → Nat → Bool) (outs : Ident → List Ident)
 
 /-- An operand of an equality of pointers (§6.5.9p2) the check takes: the
 pointer an object of the function holds, `some x`, or a null pointer
@@ -1141,12 +1244,13 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
         if fd.type = fty then
           match Ty.ofCType fd.ret with
           | some τ => do
-            let r ← chkArgs Γ (argNeeds dm fd args) args
+            let r ← chkArgs Γ (argNeeds dm fd (outs g) args) args
             if Scope.globsOk G r.1 then
-              if r.1.rootsOk r.2 then .ok (τ, r.1)
+              if r.1.rootsOk r.2.1 ∧ r.1.fillsOk r.2.2 then .ok (τ, r.1.fillAll dm tenv r.2.2)
               else .error s!"the address of an object that may be unassigned, or of a const \
                 object for a pointer to a type that is not const, is passed to {g} \
-                (C17 6.3.2.1p2, 6.7.3p6)"
+                (C17 6.3.2.1p2, 6.7.3p6); only an out-parameter, which {g} assigns as a whole \
+                on every path before it reads it, may point to an unassigned object"
             else .error s!"an object of static storage duration is unassigned where {g} is called"
           | none => .error s!"the return type of {g} is not in the profile"
         else .error s!"{g} is called with another type (C17 6.5.2.2p9)"
@@ -1176,13 +1280,16 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
   | _ => .error "an expression that is not in the profile (pointers, aggregates, volatile objects)"
 
 /-- Check the arguments of a call against the parameter types, left to
-right (§6.5.2.2p2, p4): the scope after their evaluation, and the objects
-whose addresses they take (`Roots`). An argument for a parameter of
-pointer type may be converted to the parameter's type, if that takes no
-`const` away (§6.3.2.3p2, `constKept`). -/
-def chkArgs (Γ : Scope) : List (CType × Option Bound) → List Expr → Except String (Scope × Roots)
-  | [], [] => .ok (Γ, [])
-  | (t, nd) :: ts, e :: es =>
+right (§6.5.2.2p2, p4): the scope after their evaluation, the objects
+whose addresses they take (`Roots`), and those the call fills (`Fills`):
+the address of an object the caller names, for an out-parameter. An
+argument for a parameter of pointer type may be converted to the
+parameter's type, if that takes no `const` away (§6.3.2.3p2,
+`constKept`). -/
+def chkArgs (Γ : Scope) :
+    List (CType × Option Bound × Bool) → List Expr → Except String (Scope × Roots × Fills)
+  | [], [] => .ok (Γ, [], [])
+  | (t, nd, o) :: ts, e :: es =>
     match t with
     | .int kp => do
       let r ← chkRv Γ e
@@ -1191,13 +1298,30 @@ def chkArgs (Γ : Scope) : List (CType × Option Bound) → List Expr → Except
       else .error "argument of the wrong type, or a count that is not checked"
     | .pointer q U => do
       let r ← (match e with
+        -- for an out-parameter, the address of an object the caller names,
+        -- which may be unassigned: the call fills it
+        | .addrOf lv =>
+          if o = true ∧ q.const = false ∧ nd = none then
+            match lv with
+            | .var x => outVar Γ U x
+            | lv => do
+              let r ← chkLv Γ lv
+              outPlace U r.1 r.2
+          else if Bound.one nd = true then
+            match lv with
+            | .var x => (addrVar Γ q U x).map fun r => (r.1, r.2, [])
+            | lv => do
+              let r ← chkLv Γ lv
+              (addrPlace q U r.1 r.2).map fun r => (r.1, r.2, [])
+          else .error "the address of one object is passed for more elements than one"
         | .cast src dst e' =>
-          if dst = .pointer q U ∧ constKept src q = true then chkPtr Γ q U nd e'
+          if dst = .pointer q U ∧ constKept src q = true then
+            (chkPtr Γ q U nd e').map fun r => (r.1, r.2, [])
           else .error "an argument is converted to another type than the parameter's, or the \
             conversion takes const away (C17 6.3.2.3p2, 6.7.3p6)"
-        | e' => chkPtr Γ q U nd e')
+        | e' => (chkPtr Γ q U nd e').map fun r => (r.1, r.2, []))
       let rs ← chkArgs r.1 ts es
-      .ok (rs.1, r.2 ++ rs.2)
+      .ok (rs.1, r.2.1 ++ rs.2.1, r.2.2 ++ rs.2.2)
     | .composite .struct tag => do
       let r ← chkRv Γ e
       if r.1 = .agg (.composite .struct tag) then chkArgs r.2 ts es
@@ -1317,7 +1441,7 @@ end
 after its evaluation (§6.8.5p2). -/
 def chkCond (Γ : Scope) : Option Expr → Except String Scope
   | some c => do
-    let rc ← chkRv dm tenv funs G dev Γ c
+    let rc ← chkRv dm tenv funs G dev outs Γ c
     if rc.1.isInt then .ok rc.2 else .error "controlling expression of the wrong type"
   | none => .ok Γ
 
@@ -1326,7 +1450,7 @@ with the flow `f`, back to its controlling expression, through its third
 expression if it has one (§6.8.5.3p1). The loop was checked from `Γ`. -/
 def chkStep (Γ : Scope) : Option Expr → Flow → Except String Unit
   | some st, some Γs => do
-    let rs ← chkRv dm tenv funs G dev Γs st
+    let rs ← chkRv dm tenv funs G dev outs Γs st
     Flow.back Γ (some rs.2)
   | none, f => Flow.back Γ f
   | some _, none => .ok ()
@@ -1366,7 +1490,7 @@ def unroll (body : Scope → Except String Out) (c st : Expr) (vi : Var) :
     if Γ.find vi.name = some vi then
       match Scope.eval dm (Γ.put vi.name (vi.pin K)) c with
       | some (_, C) => do
-        let rc ← chkRv dm tenv funs G dev (Γ.put vi.name (vi.pin K)) c
+        let rc ← chkRv dm tenv funs G dev outs (Γ.put vi.name (vi.pin K)) c
         if rc.1.isInt then
           if C = 0 then do
             let Δ ← unpin vi K rc.2
@@ -1383,7 +1507,7 @@ def unroll (body : Scope → Except String Out) (c st : Expr) (vi : Var) :
               let Γs' ← unpin vi K Γs
               match stepVal dm vi.name vi.kind K st with
               | some K' => do
-                let rs ← chkRv dm tenv funs G dev Γs' st
+                let rs ← chkRv dm tenv funs G dev outs Γs' st
                 let o ← unroll body c st vi b rs.2 K'
                 let n ← Flow.meet o.norm brk
                 .ok { norm := n, rets := rets ++ o.rets }
@@ -1398,12 +1522,12 @@ and `x` is an integer object of the function that is not const, of the
 type `k`. -/
 def loopFrom (body : Scope → Except String Out) (k : IntKind) (x : Ident) (e0 c st : Expr)
     (Γ : Scope) : Except String Out := do
-  let r ← chkRv dm tenv funs G dev Γ (.assign (.int k) (.var x) e0)
+  let r ← chkRv dm tenv funs G dev outs Γ (.assign (.int k) (.var x) e0)
   match Scope.eval dm Γ e0, Γ.scalar x, Scope.find (r.2.take (r.2.length - G.length)) x with
   | some (_, K), some vx, some vi =>
     if vx.ro = false ∧ vx.kind = k ∧ vi.agg = none ∧ vi.kind = k ∧ vi.ro = false ∧
         vi.fix = false ∧ vi.cnt = none ∧ vi.val = none then
-      unroll dm tenv funs G dev body c st vi unrollMax r.2 (dm.convert k K)
+      unroll dm tenv funs G dev outs body c st vi unrollMax r.2 (dm.convert k K)
     else .error s!"{x} is not a counter the check follows"
   | _, _, _ => .error s!"{x} is not a counter the check follows"
 
@@ -1435,7 +1559,7 @@ def chkStmt (ret : Ty) (P : List (Ident × Scope)) (Γ : Scope) : Stmt → Excep
           else s!"{x} is declared with __counted_by and is assigned")
       | none => .error s!"{x} is not an object of pointer type of the function"
     | none => do
-      let r ← chkRv dm tenv funs G dev Γ e
+      let r ← chkRv dm tenv funs G dev outs Γ e
       .ok { norm := some r.2 }
   | .seq s1 s2 =>
     let gen : Except String Out := do
@@ -1456,13 +1580,13 @@ def chkStmt (ret : Ty) (P : List (Ident × Scope)) (Γ : Scope) : Stmt → Excep
     match s1, s2 with
     | .expr (.assign (.int k) (.var x) e0), .for (some c) (some st) body =>
       if namedFree body then
-        match loopFrom dm tenv funs G dev (fun Δ => chkStmt ret [] Δ body) k x e0 c st Γ with
+        match loopFrom dm tenv funs G dev outs (fun Δ => chkStmt ret [] Δ body) k x e0 c st Γ with
         | .ok o => .ok o
         | .error _ => gen
       else gen
     | _, _ => gen
   | .ite c s1 s2 => do
-    let rc ← chkRv dm tenv funs G dev Γ c
+    let rc ← chkRv dm tenv funs G dev outs Γ c
     if rc.1.isInt then do
       let o1 ← chkStmt ret P rc.2 s1
       let o2 ← chkStmt ret (P ++ o1.gotos.filter fun g => s2.hasLabel (.named g.1)) rc.2 s2
@@ -1472,7 +1596,7 @@ def chkStmt (ret : Ty) (P : List (Ident × Scope)) (Γ : Scope) : Stmt → Excep
           labs := o1.labs ++ o2.labs, rets := o1.rets ++ o2.rets }
     else .error "controlling expression of the wrong type"
   | .while c body => do
-    let rc ← chkRv dm tenv funs G dev Γ c
+    let rc ← chkRv dm tenv funs G dev outs Γ c
     if rc.1.isInt then do
       let ob ← chkStmt ret P rc.2 body
       Flow.back Γ ob.norm
@@ -1484,17 +1608,17 @@ def chkStmt (ret : Ty) (P : List (Ident × Scope)) (Γ : Scope) : Stmt → Excep
     match ← Flow.meet ob.norm ob.cont with
     | none => .ok { norm := ob.brk, gotos := ob.gotos, labs := ob.labs, rets := ob.rets }
     | some Γk => do
-      let rc ← chkRv dm tenv funs G dev Γk c
+      let rc ← chkRv dm tenv funs G dev outs Γk c
       if rc.1.isInt then do
         Flow.back Γ (some rc.2)
         .ok { norm := ← Flow.meet (some rc.2) ob.brk, gotos := ob.gotos, labs := ob.labs, rets := ob.rets }
       else .error "controlling expression of the wrong type"
   | .for cond step body => do
-    let Γc ← chkCond dm tenv funs G dev Γ cond
+    let Γc ← chkCond dm tenv funs G dev outs Γ cond
     let ob ← chkStmt ret P Γc body
     -- the flow into the third expression, and from it back to the second
     let f ← Flow.meet ob.norm ob.cont
-    chkStep dm tenv funs G dev Γ step f
+    chkStep dm tenv funs G dev outs Γ step f
     match cond with
     | some _ => .ok { norm := ← Flow.meet (some Γc) ob.brk, gotos := ob.gotos, labs := ob.labs, rets := ob.rets }
     | none => .ok { norm := ob.brk, gotos := ob.gotos, labs := ob.labs, rets := ob.rets }
@@ -1506,7 +1630,7 @@ def chkStmt (ret : Ty) (P : List (Ident × Scope)) (Γ : Scope) : Stmt → Excep
       else .error "an object of static storage duration is unassigned at a return"
     else .error "return without a value in a function that returns one (C17 6.8.6.4p1)"
   | .return (some e) => do
-    let r ← chkRv dm tenv funs G dev Γ e
+    let r ← chkRv dm tenv funs G dev outs Γ e
     if r.1 = ret ∧ ret ≠ .void then
       if Scope.globsOk G r.2 then .ok { norm := none, rets := [r.2] }
       else .error "an object of static storage duration is unassigned at a return"
@@ -1544,7 +1668,7 @@ def chkStmt (ret : Ty) (P : List (Ident × Scope)) (Γ : Scope) : Stmt → Excep
   -- body if no label matches and there is no `default`; a `break` in the
   -- body ends the `switch`
   | .switch _ e body => do
-    let r ← chkRv dm tenv funs G dev Γ e
+    let r ← chkRv dm tenv funs G dev outs Γ e
     match r.1 with
     | .int k =>
       if body.caseLabels.all (fun c => decide (dm.inRange k c)) ∧ namedFree body then do
@@ -1603,13 +1727,21 @@ def chkFun (main : Ident) (fd : FunDef) : Except String Unit := do
   if !countsOk fd.counts ps then
     .error s!"{fd.name}: __counted_by is for a parameter of pointer type, with a parameter of \
       an integer type the target has in a register as its count"
-  let o ← (chkStmt dm tenv funs G dev ret [] (ps ++ G) fd.body).mapError fun e => s!"{fd.name}: {e}"
+  if !outsOk dm tenv (outs fd.name) ps then
+    .error s!"{fd.name}: an out-parameter that is not a pointer to an object of the profile \
+      that is not const, or that is declared with __counted_by"
+  let ps := ps.map (Var.outify (outs fd.name))
+  let o ← (chkStmt dm tenv funs G dev outs ret [] (ps ++ G) fd.body).mapError fun e => s!"{fd.name}: {e}"
   if o.brk.isSome || o.cont.isSome then
     .error s!"{fd.name}: break or continue outside a loop (C17 6.8.6.2p1, 6.8.6.3p1)"
   if !o.gotos.isEmpty then
     .error s!"{fd.name}: a goto to a label the function does not have (C17 6.8.6.1p1)"
   if !chkEnd G o.norm then
     .error s!"{fd.name}: an object of static storage duration is unassigned at the end"
+  if !(o.norm.all (Scope.outsDone dm tenv (outs fd.name)) &&
+      o.rets.all (Scope.outsDone dm tenv (outs fd.name))) then
+    .error s!"{fd.name}: the function may return before it has assigned what an out-parameter \
+      points to"
   -- reaching the closing brace of `main` returns 0 (§5.1.2.2.3)
   if o.norm.isSome && ret != .void && !(fd.name == main && ret == .int .int) then
     .error s!"{fd.name}: control may reach the end of the function without a return (C17 6.9.1p12)"
@@ -1660,6 +1792,31 @@ def typeEnv (dm : DataModel) (cs : List CompositeDef) : Except String TypeEnv :=
     | some env' => .ok env'
     | none => .error s!"invalid composite definition {d.tag}"
 
+/-- The parameters of `fd` that may be out-parameters (`Var.outify`):
+of pointer type (§6.7.6.1) to a type of the profile that is not `const`
+(§6.7.3p6), and not declared with `__counted_by`. -/
+def outCands (dm : DataModel) (tenv : TypeEnv) (fd : FunDef) : List Ident :=
+  fd.params.filterMap fun p =>
+    match p.2 with
+    | .pointer q U =>
+      if !q.const && !fd.counts.any (fun r => r.1 == p.1) && okType dm tenv depth U then some p.1
+      else none
+    | _ => none
+
+/-- The out-parameters of each function of a program, as the check finds
+them: each parameter that may be one (`outCands`) with which, alone,
+the function passes the check, with the other functions taken to have
+none. The argument for such a parameter (§6.5.2.2p4) may then be the
+address of an object that is not assigned (§6.3.2.1p2). -/
+def outsOf (dm : DataModel) (tenv : TypeEnv) (funs : List FunDef) (G : Scope)
+    (dev : Nat → Nat → Bool) (main : Ident) : Ident → List Ident :=
+  let M := funs.map fun fd =>
+    (fd.name, (outCands dm tenv fd).filter fun x =>
+      match chkFun dm tenv funs G dev (fun g => if g == fd.name then [x] else []) main fd with
+      | .ok () => true
+      | .error _ => false)
+  fun g => (M.lookup g).getD []
+
 /-- Check a program for target `t`: its objects of static storage
 duration and its functions are in the profile, their names are distinct
 (§6.9p3, §6.9p5), and `main` is `int main(void)` (§5.1.2.2.1). The
@@ -1674,7 +1831,12 @@ def check (t : safecc.Target) (prog : Program) (dev : Nat → Nat → Bool := fu
     .error "two objects of static storage duration have one name"
   if !decide (prog.funs.map (·.name)).Nodup then
     .error "two functions have one name"
-  prog.funs.forM (chkFun t.dataModel tenv prog.funs G dev prog.main)
+  let M := outsOf t.dataModel tenv prog.funs G dev prog.main
+  match prog.funs.forM (chkFun t.dataModel tenv prog.funs G dev M prog.main) with
+  | .ok () => pure ()
+  | .error e =>
+    (prog.funs.forM (chkFun t.dataModel tenv prog.funs G dev (fun _ => []) prog.main)).mapError
+      fun _ => e
   match prog.funs.find? (fun fd => fd.name == prog.main) with
   | some fd =>
     if fd.type = mainType then .ok () else .error "main is not int main(void) (C17 5.1.2.2.1)"

@@ -931,6 +931,15 @@ as a test, and no code was taken from gcc or its libraries.
   the split of what a computation leaves alone into expressions
   (`Frame`) and statements (`FrameS`) are this project's own; no paper
   and no other compiler or verifier was consulted.
+  Stage 20 (out-parameters) is from C17 §6.3.2.1p2 (reading an object
+  that has not been assigned), §6.5.2.2p4 (arguments assigned to the
+  parameters), §6.5.3.2p3 (the address of an object) and §6.9.1p10. That
+  a parameter may be a way to give back an object is a familiar idea
+  (the `out` mode of Ada's parameters, the definite assignment of `out`
+  arguments in C#), recalled in general only; the rule (`Var.out`,
+  `outsOk`, `Scope.outsDone`, `Fills`, `outsOf`) and its proof
+  (`Typing.op`, `OutP`, `OutPost`, `FillDone`) are this project's own,
+  and no paper and no other compiler or verifier was consulted.
 - **Added:** 2026-12-13.
 
 ## The Sail bridge (`bridge/`, `scripts/sail-model.sh`, `scripts/sail-generate.sh`)

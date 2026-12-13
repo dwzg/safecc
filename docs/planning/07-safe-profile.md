@@ -757,6 +757,60 @@ whatever the function assigns:
 The executable is the same: the compiler took pointers of a function
 before.
 
+## Out-parameters (stage 20)
+
+A function may fill an object for its caller through a parameter of
+pointer type, as `void get(int *p) { *p = 5; }` or `void init(struct s
+*p)` that assigns every member: the caller passes the address of an
+object it has not assigned yet (`int x; get(&x); return x;`) and reads
+the object after the call. Reading an object before it is assigned is
+undefined (§6.3.2.1p2), so the profile takes that where the function
+assigns the whole object on every path before it reads it, and before it
+returns:
+
+- **The parameter** (`Var.out`). A parameter of the type pointer to a
+  type of the profile that is not `const`, not declared with
+  `__counted_by` (`outsOk`). In the function it starts as an aggregate
+  that is not assigned (`Var.outify`): `*p`, `p->m` and `p[0]` are
+  assigned and read as the parts of a local object are, and the function
+  returns only where all of it is assigned (`Scope.outsDone`, on the
+  closing brace and at every `return`). The pointer itself is not a
+  value of the function: it is not compared, not passed on, not
+  assigned to another pointer and not moved (`ptrHeld`, `passPtr`,
+  `ptrSrc`), and the function does not assign it (§6.9.1p10). It may be
+  null: then the function, which has not compared it with null, applies
+  `*` to it, which the checked semantics stops (stage 17).
+- **The caller** (`chkArgs`, `Fills`). For an out-parameter the argument
+  `&x` or `&lv` names an object, or a subobject of the type at an offset
+  the check knows, of an object of the caller that is not a pointer,
+  not `const` and not a count (`outVar`, `outPlace`, `Scope.fillsOk`).
+  After the call the subobject is assigned (`Scope.fillAll`, `Var.fill`).
+  Another argument may point to the same object as usual, which is then
+  assigned already.
+- **Which parameters.** The check finds them (`outsOf`): a parameter is
+  an out-parameter of its function if the function passes the check with
+  that parameter as its only one. If the program does not pass with all
+  that it finds, it is checked with none, as before this stage.
+- **The proof.** The typing has, for each out-parameter of the running
+  function, the pointer its caller passed (`Typing.op`), and the
+  invariant of the parameter says which integer objects of what it points
+  to are assigned (`OutP`, from `Var.has`); the argument is a null
+  pointer or points to an object allocated before the function's own,
+  writable, maybe unassigned (`OutArg`, `ParOK`, `count_vars`). Where the
+  function returns, `Scope.outsDone` gives the whole object assigned
+  (`OutDone`, `OutPost`, `outPost_of`), which the call gives its caller
+  (`SoundAll.call`, `sound_call`), and the caller's invariant then holds
+  of the scope with the object assigned (`FillDone`, `Vars.fillAll`).
+
+The executable is the same: the compiler took such programs before, and
+the checked semantics stops a read of an unassigned object.
+
+**Not yet.** An out-parameter is not passed on to another function, the
+address of a subobject at an index the check does not know is not known
+to be filled, and `&p->m` of a pointer `p` of the caller is passed for an
+out-parameter only where the program is checked with no out-parameters
+at all.
+
 ## The proof
 
 Three results are joined (`safecc.Safe.Thm`).
@@ -915,8 +969,7 @@ UART, in the profile with the device).
 1. **More pointers.** Pointers to objects of the function itself and
    pointers that are returned, where the check can follow the lifetime
    of what they point to; pointers compared with the address of an
-   object; an object a function fills (a parameter that points to
-   an unassigned object and is assigned on every path); counted
+   object; out-parameters passed on to another function; counted
    pointers that are moved (`p + k` for `n - k` elements) and counted
    pointers that are members.
 2. **Bounds for recursion.** A function that calls itself with a

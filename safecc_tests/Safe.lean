@@ -294,7 +294,33 @@ def frozen (src : String) : String :=
 -- the object must be assigned as a whole (C17 6.3.2.1p2)
 #guard out "static int get(const int *p) { return *p; } int main(void) { int x; return get(&x); }" "the address of an object that may be unassigned"
 #guard out "struct s { int a; int b[3]; }; static int get(const struct s *p) { return p->a; } int main(void) { struct s v; v.a = 1; return get(&v); }" "the address of an object that may be unassigned"
-#guard out "static void set(int *p, int v) { *p = v; } int main(void) { int a[2]; a[0] = 1; set(&a[0], 2); return a[0]; }" "the address of an object that may be unassigned"
+#guard out "static void inc(int *p) { *p += 1; } int main(void) { int a[2]; a[0] = 1; inc(&a[0]); return a[0]; }" "the address of an object that may be unassigned"
+-- out-parameters (`Var.out`): a function that assigns the object a
+-- parameter points to as a whole on every path before it reads it, and
+-- before it returns, may be passed the address of an object that is not
+-- assigned; the caller may read the object after the call (C17 6.3.2.1p2,
+-- 6.5.2.2p4)
+#guard prof "static void set(int *p, int v) { *p = v; } int main(void) { int a[2]; a[0] = 1; set(&a[0], 2); return a[0]; }" = "in"
+#guard prof "static void get(int *p) { *p = 5; } int main(void) { int x; get(&x); return x; }" = "in"
+#guard prof "struct S { int a; long b; }; static void init(struct S *s) { s->a = 1; s->b = 2; } int main(void) { struct S s; init(&s); return s.a + (int)s.b; }" = "in"
+#guard prof "struct S { int a; int b; }; struct T { struct S s; int c; }; static void init(struct S *s) { s->a = 1; s->b = 2; } int main(void) { struct T t; init(&t.s); t.c = 3; return t.s.a + t.c; }" = "in"
+#guard prof "static void get(int *p, int c) { if (c) { *p = 1; return; } *p = 2; } int main(void) { int x; get(&x, 1); return x; }" = "in"
+#guard prof "static void get(int *p) { *p = 5; } int main(void) { int a[2]; get(&a[0]); get(&a[1]); return a[0] + a[1]; }" = "in"
+#guard prof "static int get(int *p) { *p = 5; return *p + 1; } int main(void) { int x; int y = get(&x); return x + y; }" = "in"
+#guard prof "static void get(int *p, int *q) { *p = 1; *q = 2; } int main(void) { int x; int y; get(&x, &y); return x + y; }" = "in"
+#guard prof "static void cp(int *d, const int *s) { *d = *s; } int main(void) { int x; int y = 3; cp(&x, &y); return x; }" = "in"
+#guard prof "static void get(int *p) { *p = 5; } int main(void) { int x; get(0); x = 1; return x; }" = "in"
+-- an element at an index the check does not know is not known to be filled
+#guard out "static void get(int *p) { *p = 5; } int main(void) { int a[2]; int i = 1; get(&a[0]); get(&a[i]); return a[1]; }" "may be read before it is assigned"
+-- not an out-parameter: the object is read before it is assigned, or not
+-- assigned on a path, or the pointer is used as a value
+#guard out "static void inc(int *p) { *p = *p + 1; } int main(void) { int x; inc(&x); return x; }" "the address of an object that may be unassigned"
+#guard out "static void get(int *p) { int y = *p; *p = 5; } int main(void) { int x; get(&x); return x; }" "the address of an object that may be unassigned"
+#guard out "static void get(int *p, int c) { if (c) { return; } *p = 2; } int main(void) { int x; get(&x, 1); return x; }" "the address of an object that may be unassigned"
+#guard out "static void get(int *p) { if (p) *p = 5; } int main(void) { int x; get(&x); return x; }" "only an out-parameter"
+#guard out "static void cp(int *d, const int *s) { *d = *s; } int main(void) { int x; cp(&x, &x); return x; }" "the address of an object that may be unassigned"
+-- an out-parameter is not passed on
+#guard out "static void get(int *p) { *p = 5; } static void two(int *p) { get(p); } int main(void) { int x; two(&x); return x; }" "the address of an object that may be unassigned"
 -- a const object is not assigned through a pointer (C17 6.7.3p6): a
 -- conversion of an argument does not take const away (C17 6.3.2.3p2)
 #guard out "static const int c = 1; static void set(int *p, int v) { *p = v; } int main(void) { set((int *)&c, 2); return c; }" "the conversion takes const away"
@@ -388,6 +414,7 @@ def frozen (src : String) : String :=
 #guard out "static int f(int *__counted_by(n) p, int n) { n = 5; return p[0]; } int main(void) { int a[3] = {1, 2, 3}; return f(a, 3); }" "n says how many elements a parameter points to (__counted_by) and is assigned"
 #guard out "static int f(int *__counted_by(n) p, int n) { n++; return p[0]; } int main(void) { int a[3] = {1, 2, 3}; return f(a, 3); }" "__counted_by"
 #guard out "static void g(int *q) { *q = 1; } static int f(int *__counted_by(n) p, int n) { g(&n); return p[0]; } int main(void) { int a[3] = {1, 2, 3}; return f(a, 3); }" "the address of n is passed, and n says how many elements a parameter points to"
+#guard out "static void g(int *q) { *q += 1; } static int f(int *__counted_by(n) p, int n) { g(&n); return p[0]; } int main(void) { int a[3] = {1, 2, 3}; return f(a, 3); }" "the address of n is passed, and n says how many elements a parameter points to"
 -- structures as values: assigned as a whole (C17 6.5.16.1p1, p2), passed
 -- (6.5.2.2p4), returned (6.8.6.4p3); a member of the value of a call
 -- (6.5.2.3p3)

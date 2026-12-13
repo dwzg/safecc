@@ -92,7 +92,10 @@ repository has:
   objects of one size, and null pointers (compared with a null pointer,
   and checked where `*p` is applied), and pointers compared with each
   other by `==` and `!=`, and objects of pointer type of a function
-  assigned the pointers it holds; without other pointers.
+  assigned the pointers it holds, and out-parameters (a function that
+  assigns the whole object a parameter points to before it reads it, on
+  every path, may be passed the address of an unassigned object, which
+  the caller then reads); without other pointers.
   A program the check accepts
   fails in the checked semantics
   only by running out of memory (`safecc.Safe.checked_fault`), so the

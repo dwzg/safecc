@@ -352,6 +352,20 @@ type `U` whose integer objects at the offsets `B` has are assigned. -/
 def OutP (Θ : Typing) (n : Nat) (m : Mem) (U : CType) (B : Nat → Bool) (id : AllocId) : Prop :=
   HoldsP dm m id (Θ.op id) ∧ (Θ.op id = Pointer.null ∨ PointeeO dm tenv Θ n m U B (Θ.op id))
 
+/-- The argument for an out-parameter of the type pointer to `U`
+(`Var.out`): a null pointer (§6.3.2.3p3), or a pointer to an object of
+the type `U` allocated before the function's own objects, which the
+function may assign (`PointeeO`) and which may be unassigned. -/
+def OutArg (Θ : Typing) (n : Nat) (m : Mem) (U : CType) (q : Pointer) : Prop :=
+  q = Pointer.null ∨ PointeeO dm tenv Θ n m U (fun _ => false) q
+
+/-- What a call leaves at the argument for an out-parameter: a null
+pointer, or a pointer to an object of the type `U` all of whose integer
+objects are assigned. -/
+def OutDone (Θ : Typing) (n : Nat) (m : Mem) (U : CType) (q : Pointer) : Prop :=
+  q = Pointer.null ∨
+    PointeeO dm tenv Θ n m U (fun o => (leaves dm tenv depth U).any fun l => l.1 == o) q
+
 /-- An object of pointer type: the room for a pointer, and once it is
 assigned, a null pointer or a pointer to an object of type `U` in it. -/
 def SlotP (Θ : Typing) (n : Nat) (m : Mem) (U : CType) (init ro : Bool) (id : AllocId)
@@ -827,6 +841,46 @@ theorem OutP.mono {m : Mem} {U : CType} {B B' : Nat → Bool} {id : AllocId}
     (h : OutP dm tenv Θ n m U B id) (hb : ∀ o, B' o = true → B o = true) :
     OutP dm tenv Θ n m U B' id :=
   ⟨h.1, h.2.imp_right fun h => h.mono hb⟩
+
+theorem PointeeO.addr_lt {m : Mem} {U : CType} {B : Nat → Bool} {q : Pointer}
+    (h : PointeeO dm tenv Θ n m U B q) : q.addr < 2 ^ (8 * dm.sizeofPointer) := by
+  obtain ⟨idt, base, o, hlt, rfl, hs, hh⟩ := h
+  have hw := hh.wf
+  obtain ⟨a, S, A, -, hp, -, -, -, -, hS, -, -, -, hlim, -⟩ := hh
+  cases hp
+  obtain ⟨-, s', a', -, hle, -, -⟩ := hs.bounds hw hS
+  show a.base + o < _
+  omega
+
+theorem PointeeO.of_eq {m m' : Mem} {U : CType} {B : Nat → Bool} {q : Pointer}
+    (h : PointeeO dm tenv Θ n m U B q) (hm : ∀ j, j < n → m'.allocs[j]? = m.allocs[j]?)
+    (hΘ : ∀ i, i < n → Θ' i = Θ i) : PointeeO dm tenv Θ' n m' U B q :=
+  (h.pres fun j hj => Pres.of_eq (hm j hj)).retype hΘ
+
+theorem OutArg.addr_lt {m : Mem} {U : CType} {q : Pointer} (h : OutArg dm tenv Θ n m U q) :
+    q.addr < 2 ^ (8 * dm.sizeofPointer) := by
+  rcases h with rfl | h
+  · exact Nat.two_pow_pos _
+  · exact h.addr_lt
+
+theorem OutArg.of_eq {m m' : Mem} {U : CType} {q : Pointer} (h : OutArg dm tenv Θ n m U q)
+    (hm : ∀ j, j < n → m'.allocs[j]? = m.allocs[j]?) (hΘ : ∀ i, i < n → Θ' i = Θ i) :
+    OutArg dm tenv Θ' n m' U q :=
+  h.imp_right fun h => h.of_eq hm hΘ
+
+theorem OutArg.upd {m m' : Mem} {U : CType} {q : Pointer} {id : AllocId}
+    (h : OutArg dm tenv Θ n m U q) (ho : ∀ i, i ≠ id → m'.allocs[i]? = m.allocs[i]?)
+    (hn : n ≤ id) : OutArg dm tenv Θ n m' U q :=
+  h.imp_right fun h => h.upd ho (.inl hn)
+
+theorem OutDone.of_eq {m m' : Mem} {U : CType} {q : Pointer} (h : OutDone dm tenv Θ n m U q)
+    (hm : ∀ j, j < n → m'.allocs[j]? = m.allocs[j]?) (hΘ : ∀ i, i < n → Θ' i = Θ i) :
+    OutDone dm tenv Θ' n m' U q :=
+  h.imp_right fun h => h.of_eq hm hΘ
+
+theorem OutDone.pres {m m' : Mem} {U : CType} {q : Pointer} (h : OutDone dm tenv Θ n m U q)
+    (hn : ∀ j, j < n → Pres dm tenv (Θ j) j m m') : OutDone dm tenv Θ n m' U q :=
+  h.imp_right fun h => h.pres hn
 
 /-! ### What `__counted_by` adds -/
 
@@ -2814,6 +2868,224 @@ theorem FrameS.hide_same {m m' : Mem} {id : AllocId} (h : FrameS dm tenv (Θ.hid
 theorem Frame.hide_same {m m' : Mem} {id : AllocId} (h : Frame dm tenv (Θ.hide id) n m m')
     (hid : id < m.allocs.length) : m'.allocs[id]? = m.allocs[id]? :=
   h.ptr id hid (by rw [Typing.hide_eq]; exact okType_void)
+
+/-! ## What a call fills
+
+The objects whose addresses a call takes for out-parameters (`Fills`),
+which the called function assigns as a whole (§6.5.2.2p4). -/
+
+/-- Two sets of assigned integer objects of one object, together. -/
+theorem HoldsG.or {m : Mem} {T : CType} {b b' : Nat → Bool} {ro ro' : Bool} {id : AllocId}
+    {p : Pointer} (h : HoldsG dm tenv m T b ro id p) (h' : HoldsG dm tenv m T b' ro' id p) :
+    HoldsG dm tenv m T (fun j => b j || b' j) ro id p := by
+  obtain ⟨a, S, A, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12⟩ := h
+  obtain ⟨a', S', A', h1', -, -, -, -, -, -, -, -, -, -, h12'⟩ := h'
+  rw [h1] at h1'
+  cases h1'
+  refine ⟨a, S, A, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, fun o k hl e => ?_⟩
+  simp only [Bool.or_eq_true] at e
+  rcases e with e | e
+  · exact h12 o k hl e
+  · exact h12' o k hl e
+
+/-- An object of integer type has no subobject but itself. -/
+theorem Sub.int_inv {T U : CType} {o : Nat} (h : Sub dm tenv T o U) :
+    ∀ {k : IntKind}, T = .int k → o = 0 ∧ U = .int k := by
+  induction h with
+  | root => intro k hT; exact ⟨rfl, hT⟩
+  | elem _ _ _ ih => intro k hT; cases (ih hT).2
+  | mem _ _ ih => intro k hT; cases (ih hT).2
+
+theorem Scope.find_name : ∀ {Γ : Scope} {x : Ident} {w : Var}, Γ.find x = some w → w.name = x
+  | [], _, _, h => by simp [Scope.find] at h
+  | v :: Γ, x, w, h => by
+    simp only [Scope.find, List.find?_cons] at h
+    split at h
+    · rename_i hv
+      cases h
+      simpa using hv
+    · exact Scope.find_name h
+
+theorem Scope.find_assign_eq : ∀ (Γ : Scope) (a x : Ident),
+    (Γ.assign a).find x =
+      (Γ.find x).map (fun w => if w.name = a then { w with init := true } else w)
+  | [], _, _ => rfl
+  | v :: Γ, a, x => by
+    have ih := Scope.find_assign_eq Γ a x
+    by_cases hva : v.name = a
+    · simp only [Scope.assign, hva, beq_self_eq_true, ↓reduceIte, Scope.find, List.find?_cons]
+      split
+      · rename_i hvx
+        simp [hva]
+      · rename_i hvx
+        cases hf : List.find? (fun v => v.name == x) Γ with
+        | none => rfl
+        | some w =>
+          have hw : w.name = x := Scope.find_name (Γ := Γ) hf
+          have : w.name ≠ a := by
+            intro e
+            rw [← e, hw] at hvx
+            simp at hvx
+          simp [this]
+    · have hva' : (v.name == a) = false := by simpa using hva
+      simp only [Scope.assign, hva', Bool.false_eq_true, ↓reduceIte, Scope.find, List.find?_cons]
+      split
+      · simp [hva]
+      · exact ih
+
+theorem Scope.find_fill_eq : ∀ (Γ : Scope) (a : Ident) (c : Option Nat) (U : CType) (x : Ident),
+    (Scope.fill dm tenv Γ a c U).find x =
+      (Γ.find x).map (fun w => if w.name = a then w.fill dm tenv c U else w)
+  | [], _, _, _, _ => rfl
+  | v :: Γ, a, c, U, x => by
+    have ih := Scope.find_fill_eq Γ a c U x
+    by_cases hva : v.name = a
+    · simp only [Scope.fill, hva, beq_self_eq_true, ↓reduceIte, Scope.find, List.find?_cons,
+        Var.fill_name]
+      split
+      · rename_i hvx
+        simp [hva]
+      · rename_i hvx
+        cases hf : List.find? (fun v => v.name == x) Γ with
+        | none => rfl
+        | some w =>
+          have hw : w.name = x := Scope.find_name (Γ := Γ) hf
+          have : w.name ≠ a := by
+            intro e
+            rw [← e, hw] at hvx
+            simp at hvx
+          simp [this]
+    · have hva' : (v.name == a) = false := by simpa using hva
+      simp only [Scope.fill, hva', Bool.false_eq_true, ↓reduceIte, Scope.find, List.find?_cons]
+      split
+      · simp [hva]
+      · exact ih
+
+
+/-- What a call leaves at the subobject `f` (`Fills`) of an object of the
+environment: every integer object of the subobject is assigned
+(§6.5.2.2p4, §6.3.2.1p2). -/
+def FillDone (dm : DataModel) (tenv : TypeEnv) (Θ : Typing) (m : Mem) (env : Env)
+    (f : Ident × Option Nat × CType) : Prop :=
+  ∃ id base o, env.lookup f.1 = some ⟨.alloc id, base⟩ ∧ Sub dm tenv (Θ id) o f.2.2 ∧
+    (∀ c, f.2.1 = some c → o = c) ∧
+    HoldsG dm tenv m (Θ id)
+      (fun j => decide (o ≤ j) && (leaves dm tenv depth f.2.2).any fun l => l.1 == j - o) false id
+      ⟨.alloc id, base⟩
+
+theorem Vars.fillOne {m : Mem} {Γ : Scope} {env : Env} {f : Ident × Option Nat × CType} {w : Var}
+    (h : Vars dm tenv Θ n m Γ env) (hf : Γ.find f.1 = some w) (hnp : isPtr w.ty = false)
+    (hfz : w.frozen = false) (hd : FillDone dm tenv Θ m env f) :
+    Vars dm tenv Θ n m (Γ.fillOne dm tenv f) env := by
+  obtain ⟨id, base, hl, hΘ, hh⟩ := h.find_root hf hnp hfz
+  obtain ⟨id', base', o, hl', hsub, hc, hd⟩ := hd
+  rw [hl] at hl'
+  cases hl'
+  unfold Scope.fillOne
+  rw [hf]
+  dsimp only
+  split
+  · rename_i hagg
+    have hty : w.ty = .int w.kind := by simp [Var.ty, hagg]
+    rw [hΘ, hty] at hsub hd
+    obtain ⟨rfl, hU⟩ := Sub.int_inv hsub rfl
+    obtain ⟨id2, p2, h1, h2, -, h4⟩ := h.find hf
+    rw [hl] at h1
+    cases h1
+    have e : id2 = id := by
+      have := h2.prov
+      cases this
+      rfl
+    subst e
+    refine (h4 m (fun _ _ => rfl) (.inr (Pres.refl _ _ _))).1 ?_
+    have hnp' : ∀ q U, ({ w with init := true } : Var).agg ≠ some (.pointer q U) := by
+      simp [hagg]
+    have hfz' : ({ w with init := true } : Var).frozen = false := by
+      simpa [Var.frozen] using hfz
+    refine (Slot.obj_iff hnp' hfz').2 ⟨hΘ, ?_⟩
+    show HoldsG dm tenv m w.ty _ w.ro id2 _
+    rw [hty]
+    refine (hd.mono fun j k hlj _ => ?_).mono_ro fun _ => rfl
+    obtain ⟨rfl, rfl⟩ := Leaf.int_inv hlj
+    have hmem := Leaf.mem_leaves (Leaf.int w.kind) depth hd.ok
+    rw [hU]
+    simp only [Nat.le_refl, decide_true, Nat.sub_self, Bool.true_and, List.any_eq_true, beq_iff_eq]
+    exact ⟨_, hmem, rfl⟩
+  · rename_i hagg
+    obtain ⟨T, hT⟩ : ∃ T, w.agg = some T := Option.ne_none_iff_exists'.1 hagg
+    have hwT : w.ty = T := by simp [Var.ty, hT]
+    have hnpT : ∀ q U, T ≠ .pointer q U := fun q U e => by
+      rw [hwT, e] at hnp
+      cases hnp
+    obtain ⟨id2, p2, h1, h2, -, h4⟩ := h.find_fill hf
+    rw [hl] at h1
+    cases h1
+    have e : id2 = id := by
+      have := h2.prov
+      cases this
+      rfl
+    subst e
+    refine h4 m f.2.1 f.2.2 (fun _ _ => rfl) (.inr (Pres.refl _ _ _)) ?_
+    have hh' : HoldsG dm tenv m T w.has w.ro id2 ⟨.alloc id2, base⟩ := by
+      rw [hwT] at hh
+      simpa only [Var.ini, hT] using hh
+    rw [hΘ, hwT] at hd
+    refine Slot.ofHoldsG ((Var.fill_agg w _ _).trans hT) hnpT (hΘ.trans hwT) ?_
+    rw [Var.fill_ro]
+    refine (hh'.or hd).mono fun j k hlj e => ?_
+    rcases Var.fill_has hT hc (hlj.mem_leaves _ hh'.ok) e with ⟨l, hl', rfl⟩ | e'
+    · simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq, List.any_eq_true,
+        beq_iff_eq]
+      exact .inr ⟨by omega, l, hl', by omega⟩
+    · simp [e']
+
+theorem Var.mark_fix (v : Var) (c : Option Nat) : (v.mark dm tenv c).fix = v.fix := by
+  unfold Var.mark
+  repeat' split
+  all_goals rfl
+
+theorem Var.fill_kind (v : Var) (o : Option Nat) (U : CType) :
+    (v.fill dm tenv o U).kind = v.kind :=
+  Var.fill_ind (P := fun w => w.kind = v.kind) (fun w c e => (Var.mark_kind w c).trans e) v o U rfl
+
+theorem Var.fill_fix (v : Var) (o : Option Nat) (U : CType) :
+    (v.fill dm tenv o U).fix = v.fix :=
+  Var.fill_ind (P := fun w => w.fix = v.fix) (fun w c e => (Var.mark_fix w c).trans e) v o U rfl
+
+/-- What `Scope.fillOne` keeps of an entry. -/
+theorem Scope.find_fillOne {Γ : Scope} {f : Ident × Option Nat × CType} {x : Ident} {w : Var}
+    (h : Γ.find x = some w) :
+    ∃ w', (Γ.fillOne dm tenv f).find x = some w' ∧ w'.agg = w.agg ∧ w'.kind = w.kind ∧
+      w'.ro = w.ro ∧ w'.fix = w.fix := by
+  unfold Scope.fillOne
+  split
+  · split
+    · rw [Scope.find_assign_eq, h]
+      refine ⟨_, rfl, ?_⟩
+      dsimp only
+      split <;> exact ⟨rfl, rfl, rfl, rfl⟩
+    · rw [Scope.find_fill_eq, h]
+      refine ⟨_, rfl, ?_⟩
+      dsimp only
+      split
+      · exact ⟨Var.fill_agg _ _ _, Var.fill_kind _ _ _, Var.fill_ro _ _ _, Var.fill_fix _ _ _⟩
+      · exact ⟨rfl, rfl, rfl, rfl⟩
+  · exact ⟨w, h, rfl, rfl, rfl, rfl⟩
+
+theorem Vars.fillAll {m : Mem} {env : Env} : ∀ (fs : List (Ident × Option Nat × CType)) {Γ : Scope},
+    Vars dm tenv Θ n m Γ env → (∀ f ∈ fs, FillDone dm tenv Θ m env f) →
+    (∀ f ∈ fs, ∃ w, Γ.find f.1 = some w ∧ isPtr w.ty = false ∧ w.frozen = false) →
+    Vars dm tenv Θ n m (Γ.fillAll dm tenv fs) env
+  | [], _, h, _, _ => h
+  | f :: fs, Γ, h, hd, hs => by
+    obtain ⟨w, hf, hnp, hfz⟩ := hs f List.mem_cons_self
+    have h1 := h.fillOne hf hnp hfz (hd f List.mem_cons_self)
+    refine Vars.fillAll fs h1 (fun f hf => hd f (List.mem_cons_of_mem _ hf)) fun g hg => ?_
+    obtain ⟨w, hw, hnp, hfz⟩ := hs g (List.mem_cons_of_mem _ hg)
+    obtain ⟨w', hw', h1, h2, h3, h4⟩ := Scope.find_fillOne (dm := dm) (tenv := tenv) (f := f) hw
+    refine ⟨w', hw', ?_, ?_⟩
+    · simpa [Var.ty, h1, h2] using hnp
+    · simpa [Var.frozen, h1, h3, h4] using hfz
 
 end
 

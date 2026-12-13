@@ -607,10 +607,10 @@ theorem forM_ok {α : Type} {f : α → Except String Unit} :
 /-- What the check of a program establishes. -/
 theorem check_ok {t : safecc.Target} {prog : Program} {dev : Nat → Nat → Bool}
     (h : check t prog dev = .ok ()) :
-    ∃ tenv G, typeEnv t.dataModel prog.composites = .ok tenv ∧
+    ∃ tenv G outs, typeEnv t.dataModel prog.composites = .ok tenv ∧
       globScope t.dataModel tenv prog.globals = .ok G ∧ (prog.globals.map (·.name)).Nodup ∧
       (prog.funs.map (·.name)).Nodup ∧
-      (∀ fd ∈ prog.funs, chkFun t.dataModel tenv prog.funs G dev prog.main fd = .ok ()) ∧
+      (∀ fd ∈ prog.funs, chkFun t.dataModel tenv prog.funs G dev outs prog.main fd = .ok ()) ∧
       ∃ fd, prog.funs.find? (fun fd => fd.name == prog.main) = some fd ∧ fd.type = mainType := by
   unfold check at h
   simp only [bind, Except.bind] at h
@@ -626,16 +626,37 @@ theorem check_ok {t : safecc.Target} {prog : Program} {dev : Nat → Nat → Boo
   split at h
   · cases h
   rename_i hnd
-  split at h
-  · cases h
-  rename_i hall
-  split at h
-  · rename_i fd hfind
+  have hmain : ∀ (outs : Ident → List Ident),
+      (∀ fd ∈ prog.funs, chkFun t.dataModel tenv prog.funs G dev outs prog.main fd = .ok ()) →
+      (match prog.funs.find? (fun fd => fd.name == prog.main) with
+        | some fd => if fd.type = mainType then Except.ok () else
+            .error "main is not int main(void) (C17 5.1.2.2.1)"
+        | none => .error "the program has no main function") = (.ok () : Except String Unit) →
+      ∃ tenv G outs, typeEnv t.dataModel prog.composites = .ok tenv ∧
+        globScope t.dataModel tenv prog.globals = .ok G ∧ (prog.globals.map (·.name)).Nodup ∧
+        (prog.funs.map (·.name)).Nodup ∧
+        (∀ fd ∈ prog.funs, chkFun t.dataModel tenv prog.funs G dev outs prog.main fd = .ok ()) ∧
+        ∃ fd, prog.funs.find? (fun fd => fd.name == prog.main) = some fd ∧ fd.type = mainType := by
+    intro outs hall h
     split at h
-    · rename_i hty
-      exact ⟨tenv, G, hT, hG, by simpa using hgn, by simpa using hnd, forM_ok hall, fd, hfind, hty⟩
+    · rename_i fd hfind
+      split at h
+      · rename_i hty
+        exact ⟨tenv, G, outs, hT, hG, by simpa using hgn, by simpa using hnd, hall, fd, hfind, hty⟩
+      · cases h
     · cases h
-  · cases h
+  split at h
+  · rename_i hall
+    exact hmain _ (forM_ok hall) h
+  · split at h
+    · cases h
+    · rename_i hall
+      have hall' : prog.funs.forM (chkFun t.dataModel tenv prog.funs G dev (fun _ => []) prog.main) =
+          .ok () := by
+        revert hall
+        cases prog.funs.forM (chkFun t.dataModel tenv prog.funs G dev (fun _ => []) prog.main) <;>
+          simp [Except.mapError]
+      exact hmain _ (forM_ok hall') h
 
 /-! ## The C machine and its labelled transition system -/
 
@@ -756,7 +777,7 @@ theorem checked_fault_call {t : safecc.Target} {prog : Program} {pf : Platform} 
     (h : startProgram t prog pf = .ok (ctx, m, p)) {n : Nat} {f : Fault}
     (hr : (cChecked ctx).run n (.call mainType (.ptr p) [] [], m) = .error f) :
     f = .outOfMemory ∧ ∃ k, callFun ctx k mainType (.ptr p) [] m = .error .outOfMemory := by
-  obtain ⟨tenv, G, hT, hG, hgn, hnd, hall, fd, hfind, hty⟩ := check_ok hc
+  obtain ⟨tenv, G, outs, hT, hG, hgn, hnd, hall, fd, hfind, hty⟩ := check_ok hc
   have hpos' : ∀ k, 0 < t.dataModel.sizeOf k := by
     simp only [safecc.Target.all, List.mem_cons, List.mem_nil_iff, or_false] at ht
     rcases ht with rfl | rfl <;> intro k <;> cases k <;> decide
@@ -772,7 +793,7 @@ theorem checked_fault_call {t : safecc.Target} {prog : Program} {pf : Platform} 
     simp only [safecc.Target.all, List.mem_cons, List.mem_nil_iff, or_false] at ht
     rcases ht with rfl | rfl <;> decide
   have hchk : ∀ fd ∈ prog.funs,
-      chkFun ctx.dm ctx.tenv prog.funs G dev ctx.mainName fd = .ok () := by
+      chkFun ctx.dm ctx.tenv prog.funs G dev outs ctx.mainName fd = .ok () := by
     rw [hdm, hte, hmain]; exact hall
   have hdev : DevOK ctx dev := fun a s hd => by rw [(start_place h).2]; exact hdev a s hd
   obtain ⟨hret, hpar⟩ : fd.ret = .int .int ∧ fd.params = [] := by
@@ -976,7 +997,7 @@ theorem checked_room {t : safecc.Target} {prog : Program} {pf : Platform} {top :
     (cChecked ctx).run n (.call mainType (.ptr p) [] [], m) ≠ .error .outOfMemory := by
   intro hr
   obtain ⟨-, k, hcall⟩ := checked_fault_call ht (pf := Stk.stackPlatform pf top) hc hdev h hr
-  obtain ⟨tenv, G, hT, hG, hgn, hnd, -, -, -, -⟩ := check_ok hc
+  obtain ⟨tenv, G, -, hT, hG, hgn, hnd, -, -, -, -⟩ := check_ok hc
   have hpos' : ∀ k, 0 < t.dataModel.sizeOf k := by
     simp only [safecc.Target.all, List.mem_cons, List.mem_nil_iff, or_false] at ht
     rcases ht with rfl | rfl <;> intro k <;> cases k <;> decide
