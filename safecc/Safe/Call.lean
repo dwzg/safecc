@@ -209,64 +209,90 @@ theorem le_assignAll : ∀ (xs : List Ident) (Γ : Scope), (Γ.map (·.name)).No
 
 variable {B : Type} {ctx : Ctx B}
 
+/-- The typing with the type of one more allocation. -/
+def setTy (Θ : Typing) (id : AllocId) (T : CType) : Typing := fun i => if i = id then T else Θ i
+
+theorem setTy_self (Θ : Typing) (id : AllocId) (T : CType) : setTy Θ id T id = T := by
+  simp [setTy]
+
+theorem setTy_ne (Θ : Typing) {i id : AllocId} (T : CType) (h : i ≠ id) : setTy Θ id T i = Θ i := by
+  simp [setTy, h]
+
 /-- What a block's declarations give: the environment extended by as many
-objects, of which the block's scope holds, all beyond the allocations
-there were. -/
-def Declared (dm : DataModel) (tenv : TypeEnv) (decls : List (Ident × CType)) (vs : List Var)
+objects, of which the block's scope holds under a typing that gives the
+new allocations their types and the old ones the types they had; all
+beyond the allocations there were, none of which has changed. -/
+def Declared (dm : DataModel) (tenv : TypeEnv) (Θ : Typing) (n : Nat)
+    (decls : List (Ident × CType)) (vs : List Var)
     (Γ : Scope) (env tl : Env) (ids0 : List AllocId) (m : Mem) (r : Env × List AllocId)
     (m' : Mem) : Prop :=
-  ∃ news : Env, r.1 = news ++ env ∧ news.length = decls.length ∧
-    Vars dm tenv m' (vs ++ Γ) (r.1 ++ tl) ∧
-    Frame [] m m' ∧ (∀ i ∈ r.2, i ∈ ids0 ∨ m.allocs.length ≤ i) ∧
+  ∃ (Θ' : Typing) (news : Env), (∀ i, i < m.allocs.length → Θ' i = Θ i) ∧
+    r.1 = news ++ env ∧ news.length = decls.length ∧
+    Vars dm tenv Θ' n m' (vs ++ Γ) (r.1 ++ tl) ∧
+    m.allocs.length ≤ m'.allocs.length ∧
+    (∀ j, j < m.allocs.length → m'.allocs[j]? = m.allocs[j]?) ∧ m'.limit = m.limit ∧
+    (∀ i ∈ r.2, i ∈ ids0 ∨ m.allocs.length ≤ i) ∧
     (∀ i ∈ ids r.1, i ∈ ids env ∨ m.allocs.length ≤ i)
 
-theorem allocFold {dm : DataModel} {tenv : TypeEnv} (hpos : ∀ k, 0 < dm.sizeOf k)
+theorem allocFold {dm : DataModel} {tenv : TypeEnv} {n : Nat} (hpos : ∀ k, 0 < dm.sizeOf k)
     (f : Env × List AllocId → Ident × CType → Act (Env × List AllocId))
     (hf : ∀ env ids x t m s a, sizeAlign dm tenv t = some (s, a) → f (env, ids) (x, t) m =
       (allocObject s a >>= fun r =>
         pure ((x, ⟨.alloc r.1, r.2⟩) :: env, r.1 :: ids)) m) :
     ∀ (decls : List (Ident × CType)) (vs : List Var) (Γ : Scope) (env tl : Env)
-      (ids0 : List AllocId) (m : Mem), declVars dm tenv false decls = .ok vs →
-      Vars dm tenv m Γ (env ++ tl) → m.limit ≤ 2 ^ (8 * dm.sizeofPointer) →
-      OkA (decls.foldlM f (env, ids0) m) (Declared dm tenv decls vs Γ env tl ids0 m)
-  | [], vs, Γ, env, tl, ids0, m, hd, hv, _ => by
+      (ids0 : List AllocId) (Θ : Typing) (m : Mem), declVars dm tenv false decls = .ok vs →
+      Vars dm tenv Θ n m Γ (env ++ tl) → n ≤ m.allocs.length →
+      m.limit ≤ 2 ^ (8 * dm.sizeofPointer) →
+      OkA (decls.foldlM f (env, ids0) m) (Declared dm tenv Θ n decls vs Γ env tl ids0 m)
+  | [], vs, Γ, env, tl, ids0, Θ, m, hd, hv, _, _ => by
     cases hd
-    exact ⟨[], rfl, rfl, hv, Frame.refl _ _, fun i hi => .inl hi, fun i hi => .inl hi⟩
-  | (x, t) :: ds, vs, Γ, env, tl, ids0, m, hd, hv, hlim => by
+    exact ⟨Θ, [], fun _ _ => rfl, rfl, rfl, hv, Nat.le_refl _, fun _ _ => rfl, rfl,
+      fun i hi => .inl hi, fun i hi => .inl hi⟩
+  | (x, t) :: ds, vs, Γ, env, tl, ids0, Θ, m, hd, hv, hn, hlim => by
     obtain ⟨v, vs', hdv, hds, rfl⟩ := declVars_cons hd
     rw [List.foldlM_cons]
+    have hty := setTy_self Θ m.allocs.length v.ty
+    have hold : ∀ i, i < m.allocs.length → setTy Θ m.allocs.length v.ty i = Θ i :=
+      fun i hi => setTy_ne Θ v.ty (Nat.ne_of_lt hi)
     have h1 : OkA (f (env, ids0) (x, t) m) (fun r m1 => ∃ base,
         r = ((x, ⟨.alloc m.allocs.length, base⟩) :: env, m.allocs.length :: ids0) ∧
-        Slot dm tenv m1 v m.allocs.length ⟨.alloc m.allocs.length, base⟩ ∧
+        Slot dm tenv (setTy Θ m.allocs.length v.ty) n m1 v m.allocs.length
+          ⟨.alloc m.allocs.length, base⟩ ∧
         m1.allocs.length = m.allocs.length + 1 ∧
         (∀ j, j < m.allocs.length → m1.allocs[j]? = m.allocs[j]?) ∧ m1.limit = m.limit) := by
       rcases declVar_cases hdv with ⟨k, rfl, rfl⟩ | ⟨-, hok, rfl⟩
       · rw [hf _ _ _ _ _ _ _ (rfl : sizeAlign dm tenv (.int k) = some (dm.sizeOf k, dm.sizeOf k))]
-        refine OkA.bind (allocObject_int (hpos k) m) ?_
+        refine OkA.bind (allocObject_agg (tenv := tenv) hpos (okType_int k) rfl m hlim) ?_
         rintro ⟨id, base⟩ m1 ⟨hid, hh, hlen, hpres, hl⟩
         dsimp only at hid hh
         subst hid
-        exact ⟨base, rfl, hh, hlen, hpres, hl⟩
+        exact ⟨base, rfl, Slot.ofInt rfl hty hh, hlen, hpres, hl⟩
       · obtain ⟨S, A, hS⟩ := (okType_wf _ _ hok).size
+        have hnp : ∀ q U, t ≠ .pointer q U := fun q U e => by
+          rw [e, okType_pointer] at hok
+          cases hok
         rw [hf _ _ _ _ _ _ _ hS]
         refine OkA.bind (allocObject_agg hpos hok hS m hlim) ?_
         rintro ⟨id, base⟩ m1 ⟨hid, hh, hlen, hpres, hl⟩
         dsimp only at hid hh
         subst hid
-        exact ⟨base, rfl, Slot.ofHoldsG rfl (hh.mono fun o _ _ e => by simp [Var.has] at e), hlen,
+        exact ⟨base, rfl,
+          Slot.ofHoldsG rfl hnp hty (hh.mono fun o _ _ e => by simp [Var.has] at e), hlen,
           hpres, hl⟩
     refine OkA.bind h1 ?_
     rintro _ m1 ⟨base, rfl, hh, hlen, hpres, hl1⟩
-    have hv1 : Vars dm tenv m1 (v :: Γ) ((x, ⟨.alloc m.allocs.length, base⟩) :: (env ++ tl)) :=
+    have hv1 : Vars dm tenv (setTy Θ m.allocs.length v.ty) n m1 (v :: Γ)
+        ((x, ⟨.alloc m.allocs.length, base⟩) :: (env ++ tl)) :=
       ⟨declVar_name hdv, ⟨_, hh, fun hi => Nat.lt_irrefl _ (hv.ids_lt _ hi)⟩,
-        hv.of_eq fun i hi => hpres i (hv.ids_lt i hi)⟩
+        (hv.of_eq (fun i hi => hpres i (hv.ids_lt i hi)) fun i hi => hpres i (by omega)).retype
+          (fun i hi => hold i (hv.ids_lt i hi)) fun i hi => hold i (by omega)⟩
     refine (allocFold hpos f hf ds vs' _ ((x, ⟨.alloc m.allocs.length, base⟩) :: env) tl
-      (m.allocs.length :: ids0) m1 hds hv1 (by rw [hl1]; exact hlim)).mono ?_
-    rintro r m2 ⟨news, hr, hnl, hvs, hfr, hids, henv⟩
-    refine ⟨news ++ [(x, ⟨.alloc m.allocs.length, base⟩)], by simp [hr], by simp [hnl],
-      by simpa using hvs, ⟨by have := hfr.1; omega, fun j hj _ => ?_, hfr.3.trans hl1⟩,
-      fun i hi => ?_, fun i hi => ?_⟩
-    · exact (hfr.2 j (by omega) (by simp [ids])).trans (hpres j hj)
+      (m.allocs.length :: ids0) _ m1 hds hv1 (by omega) (by rw [hl1]; exact hlim)).mono ?_
+    rintro r m2 ⟨Θ2, news, hΘ2, hr, hnl, hvs, hle, hsame, hlim2, hids, henv⟩
+    refine ⟨Θ2, news ++ [(x, ⟨.alloc m.allocs.length, base⟩)],
+      fun i hi => (hΘ2 i (by omega)).trans (hold i hi), by simp [hr], by simp [hnl],
+      by simpa using hvs, by omega, fun j hj => (hsame j (by omega)).trans (hpres j hj),
+      hlim2.trans hl1, fun i hi => ?_, fun i hi => ?_⟩
     · rcases hids i hi with h | h
       · rcases List.mem_cons.1 h with rfl | h
         · exact .inr (Nat.le_refl _)
@@ -281,13 +307,14 @@ theorem allocFold {dm : DataModel} {tenv : TypeEnv} (hpos : ∀ k, 0 < dm.sizeOf
 
 /-- The declarations of a block (§6.8.2, §6.2.4p6). -/
 theorem allocObjects_spec (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {decls : List (Ident × CType)}
-    {vs : List Var} {Γ : Scope} {env tl : Env} {m : Mem}
+    {vs : List Var} {Γ : Scope} {env tl : Env} {Θ : Typing} {n : Nat} {m : Mem}
     (hd : declVars ctx.dm ctx.tenv false decls = .ok vs)
-    (hv : Vars ctx.dm ctx.tenv m Γ (env ++ tl)) (hlim : m.limit ≤ 2 ^ (8 * ctx.dm.sizeofPointer)) :
-    OkA (allocObjects ctx env decls m) (Declared ctx.dm ctx.tenv decls vs Γ env tl [] m) := by
+    (hv : Vars ctx.dm ctx.tenv Θ n m Γ (env ++ tl)) (hn : n ≤ m.allocs.length)
+    (hlim : m.limit ≤ 2 ^ (8 * ctx.dm.sizeofPointer)) :
+    OkA (allocObjects ctx env decls m) (Declared ctx.dm ctx.tenv Θ n decls vs Γ env tl [] m) := by
   unfold allocObjects
-  refine allocFold (tenv := ctx.tenv) hpos _ (fun env ids x t m s a h => ?_) decls vs Γ env tl [] m hd hv
-    hlim
+  refine allocFold (tenv := ctx.tenv) hpos _ (fun env ids x t m s a h => ?_) decls vs Γ env tl []
+    Θ m hd hv hn hlim
   show (sizeAlignOf ctx t >>= _) m = _
   unfold sizeAlignOf
   rw [h]
@@ -337,13 +364,16 @@ theorem lookupFun_spec {p : Pointer} {id : AllocId} {fd : Fun B} {a : Allocation
 
 /-- Storing the arguments in the parameters, one after the other
 (§6.9.1p10). -/
-theorem bindLoop {env : Env} (f : (Ident × CType) × Value → PUnit → Act (ForInStep PUnit))
+theorem bindLoop {env : Env} {Θ : Typing} {n : Nat}
+    (f : (Ident × CType) × Value → PUnit → Act (ForInStep PUnit))
     (hf : ∀ x k v p r m, env.lookup x = some p → f ((x, .int k), v) r m =
       (storeVal ctx (.int k) p v >>= fun _ => pure (ForInStep.yield PUnit.unit)) m) :
-    ∀ (l : List ((Ident × CType) × Value)) (Δ : Scope) (m : Mem), Vars ctx.dm ctx.tenv m Δ env →
+    ∀ (l : List ((Ident × CType) × Value)) (Δ : Scope) (m : Mem),
+      Vars ctx.dm ctx.tenv Θ n m Δ env →
       (∀ e ∈ l, ∃ k k' y w, e.1.2 = .int k ∧ e.2 = .int k' y ∧ Δ.find e.1.1 = some w ∧ w.kind = k ∧
         w.agg = none ∧ w.ro = false) →
-      OkA (forIn l PUnit.unit f m) (fun _ m' => Vars ctx.dm ctx.tenv m' (assignAll Δ (l.map (·.1.1))) env ∧
+      OkA (forIn l PUnit.unit f m) (fun _ m' =>
+        Vars ctx.dm ctx.tenv Θ n m' (assignAll Δ (l.map (·.1.1))) env ∧
         m'.allocs.length = m.allocs.length ∧ (∀ j, j ∉ ids env → m'.allocs[j]? = m.allocs[j]?) ∧
         m'.limit = m.limit)
   | [], Δ, m, hv, _ => ⟨hv, rfl, fun _ _ => rfl, rfl⟩
@@ -351,12 +381,11 @@ theorem bindLoop {env : Env} (f : (Ident × CType) × Value → PUnit → Act (F
     obtain ⟨k, k', y, w, ht, hval, hfind, hk, hlen, hro⟩ := hl _ List.mem_cons_self
     dsimp only at ht hval hfind
     subst ht hval hk
-    obtain ⟨id, p, hlk, hh, hid, hm⟩ := hv.find hfind
-    have hh : Holds ctx.dm m w.kind w.init id p := by simpa only [Slot, hlen, hro] using hh
+    have hsc : Δ.scalar x = some w := by simp [Scope.scalar, hfind, hlen]
+    obtain ⟨id, p, hlk, hh, hid, hm⟩ := hv.find_scalar hsc hro
     obtain ⟨m1, hs, hh1, hu⟩ := storeVal_int (k' := k') y hh
     rw [List.forIn_cons, Act_bind_apply, hf x _ _ p _ m hlk, Act_bind_apply, hs]
-    refine (bindLoop f hf l (Δ.assign x) m1
-      ((hm m1 hu.2).1 (by simpa only [Slot, hlen, hro] using hh1)) fun e he => ?_).mono ?_
+    refine (bindLoop f hf l (Δ.assign x) m1 (hm m1 hu hh1).1 fun e he => ?_).mono ?_
     · obtain ⟨k, k', y, w', h1, h2, h3, h4, h5, h6⟩ := hl e (List.mem_cons_of_mem _ he)
       obtain ⟨w'', hw'', hk', hl', hr'⟩ := find_assign (y := x) h3
       exact ⟨k, k', y, w'', h1, h2, hw'', hk'.trans h4, hl'.trans h5, hr'.trans h6⟩
@@ -365,19 +394,25 @@ theorem bindLoop {env : Env} (f : (Ident × CType) × Value → PUnit → Act (F
         h4.trans hu.3⟩
 
 /-- Entering a function of the profile with integer arguments: its
-parameters are assigned objects of their own (§6.5.2.2p4, §6.9.1p10). -/
+parameters are assigned objects of their own (§6.5.2.2p4, §6.9.1p10),
+beyond the allocations there were, none of which has changed. -/
 theorem bindParams_spec (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {fty : CType}
-    {params : List (Ident × CType)} {args : List Value} {ps : List Var} {m : Mem}
+    {params : List (Ident × CType)} {args : List Value} {ps : List Var} (Θ : Typing) {n : Nat}
+    {m : Mem}
     (hd : declVars ctx.dm ctx.tenv true params = .ok ps) (hnd : (params.map (·.1)).Nodup)
     (hlen : args.length = params.length) (hargs : ∀ v ∈ args, ∃ k x, v = Value.int k x)
-    (hlim : m.limit ≤ 2 ^ (8 * ctx.dm.sizeofPointer)) :
-    OkA (bindParams ctx fty fty params args m) (fun r m' => Vars ctx.dm ctx.tenv m' ps r.1 ∧ Frame [] m m' ∧
+    (hn : n ≤ m.allocs.length) (hlim : m.limit ≤ 2 ^ (8 * ctx.dm.sizeofPointer)) :
+    OkA (bindParams ctx fty fty params args m) (fun r m' => ∃ Θ' : Typing,
+      (∀ i, i < m.allocs.length → Θ' i = Θ i) ∧ Vars ctx.dm ctx.tenv Θ' n m' ps r.1 ∧
+      m.allocs.length ≤ m'.allocs.length ∧
+      (∀ j, j < m.allocs.length → m'.allocs[j]? = m.allocs[j]?) ∧ m'.limit = m.limit ∧
       (∀ i ∈ r.2, m.allocs.length ≤ i) ∧ (∀ i ∈ ids r.1, m.allocs.length ≤ i)) := by
   have hd0 := declVars_flag hd
   unfold bindParams
   simp only [bne_self_eq_false, Bool.false_eq_true, hlen, false_or, ↓reduceIte]
-  refine OkA.bind (allocObjects_spec (Γ := []) (tl := []) hpos hd0 trivial hlim) ?_
-  rintro ⟨env, ids1⟩ m1 ⟨news, hr, hnl, hvs, hfr, hids, henv⟩
+  refine OkA.bind (allocObjects_spec (Γ := []) (tl := []) (Θ := Θ) (n := n) hpos hd0 trivial hn
+    hlim) ?_
+  rintro ⟨env, ids1⟩ m1 ⟨Θ1, news, hΘ1, hr, hnl, hvs, hle, hsame, hlim1, hids, henv⟩
   dsimp only at hr hvs hids henv ⊢
   rw [List.append_nil, List.append_nil] at hvs
   have hloop := bindLoop (ctx := ctx) (env := env)
@@ -403,38 +438,41 @@ theorem bindParams_spec (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {fty : CType}
     rw [this, List.map_fst_zip (by omega)]
   rw [hnames] at h1
   have hvn := declVars_names hd0
-  have hle := le_assignAll (params.map (·.1)) _ (by rw [hvn]; exact List.pairwise_reverse.2 (List.Pairwise.imp Ne.symm hnd))
+  have hle' := le_assignAll (params.map (·.1)) _ (by rw [hvn]; exact List.pairwise_reverse.2 (List.Pairwise.imp Ne.symm hnd))
     fun v hv => .inl (by
       have : v.name ∈ (ps.map fun v => { v with init := false }).map (·.name) :=
         List.mem_map_of_mem hv
       rw [hvn, List.mem_reverse] at this
       exact this)
-  refine ⟨(h1.weaken hle).weaken (le_allInit_map false ps),
-    ⟨by have := hfr.1; omega, fun j hj _ => ?_, h4.trans hfr.3⟩,
-    fun i hi => (hids i hi).resolve_left (by simp), fun i hi => (henv i hi).resolve_left (by simp [ids])⟩
+  refine ⟨Θ1, hΘ1, (h1.weaken hle').weaken (le_allInit_map false ps), by omega, fun j hj => ?_,
+    h4.trans hlim1, fun i hi => (hids i hi).resolve_left (by simp),
+    fun i hi => (henv i hi).resolve_left (by simp [ids])⟩
   exact (h3 j fun hi => by
     have := (henv j hi).resolve_left (by simp [ids])
-    omega).trans (hfr.2 j hj (by simp [ids]))
+    omega).trans (hsame j hj)
 
 /-- Entering a function of the profile (§6.5.2.2). -/
 theorem enterFun_spec (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {p : Pointer} {id : AllocId} {fd : Fun B}
-    {a : Allocation} {m : Mem} {args : List Value} {ps : List Var} (hp : p.prov = .alloc id)
+    {a : Allocation} (Θ : Typing) {n : Nat} {m : Mem} {args : List Value} {ps : List Var}
+    (hp : p.prov = .alloc id)
     (hf : ctx.funcs.lookup id = some fd) (ha : m.allocs[id]? = some a) (hb : a.base = p.addr)
     (hd : declVars ctx.dm ctx.tenv true fd.params = .ok ps) (hnd : (fd.params.map (·.1)).Nodup)
     (hlen : args.length = fd.params.length) (hargs : ∀ v ∈ args, ∃ k x, v = Value.int k x)
-    (hlim : m.limit ≤ 2 ^ (8 * ctx.dm.sizeofPointer)) :
-    OkA (enterFun ctx fd.type (.ptr p) args m) (fun r m' => r.1 = fd ∧ Vars ctx.dm ctx.tenv m' ps r.2.1 ∧
-      Frame [] m m' ∧ (∀ i ∈ r.2.2, m.allocs.length ≤ i) ∧
-      (∀ i ∈ ids r.2.1, m.allocs.length ≤ i)) := by
+    (hn : n ≤ m.allocs.length) (hlim : m.limit ≤ 2 ^ (8 * ctx.dm.sizeofPointer)) :
+    OkA (enterFun ctx fd.type (.ptr p) args m) (fun r m' => ∃ Θ' : Typing, r.1 = fd ∧
+      (∀ i, i < m.allocs.length → Θ' i = Θ i) ∧ Vars ctx.dm ctx.tenv Θ' n m' ps r.2.1 ∧
+      m.allocs.length ≤ m'.allocs.length ∧
+      (∀ j, j < m.allocs.length → m'.allocs[j]? = m.allocs[j]?) ∧ m'.limit = m.limit ∧
+      (∀ i ∈ r.2.2, m.allocs.length ≤ i) ∧ (∀ i ∈ ids r.2.1, m.allocs.length ≤ i)) := by
   unfold enterFun
   refine OkA.eq_bind (a := p) (m1 := m) rfl ?_
   refine OkA.bind (lookupFun_spec hp hf ha hb) ?_
   rintro _ m1 ⟨rfl, hm1, hl1⟩
-  refine OkA.bind (bindParams_spec hpos hd hnd hlen hargs (by rw [hl1]; exact hlim)) ?_
-  rintro r m2 ⟨h1, h2, h3, h4⟩
-  rw [hm1] at h3 h4
-  exact ⟨rfl, h1, ⟨by rw [← hm1]; exact h2.1,
-    fun j hj hn => by rw [← hm1]; exact h2.2 j (by rw [hm1]; exact hj) hn, h2.3.trans hl1⟩, h3, h4⟩
+  refine OkA.bind (bindParams_spec hpos Θ hd hnd hlen hargs (by rw [hm1]; exact hn)
+    (by rw [hl1]; exact hlim)) ?_
+  rintro r m2 ⟨Θ', h0, h1, h2, h3, h4, h5, h6⟩
+  rw [hm1] at h0 h2 h3 h5 h6
+  exact ⟨Θ', rfl, h0, h1, h2, h3, h4.trans hl1, h5, h6⟩
 
 /-- The memory a function leaves: its frame given back and the lifetime
 of its parameters ended (§6.2.4p6). -/

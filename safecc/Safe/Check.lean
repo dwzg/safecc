@@ -146,6 +146,11 @@ def Var.mark (dm : DataModel) (tenv : TypeEnv) (v : Var) : Option Nat → Var
 picture of the interpreter's environment (`Interp.Env`). -/
 abbrev Scope := List Var
 
+/-- Whether a type is a pointer type (§6.2.5p20). -/
+def isPtr : CType → Bool
+  | .pointer _ _ => true
+  | _ => false
+
 /-- The object the name `x` denotes (§6.2.1p4: the innermost
 declaration). -/
 def Scope.find (Γ : Scope) (x : Ident) : Option Var := List.find? (fun v => v.name == x) Γ
@@ -601,15 +606,18 @@ def chkStmt (ret : Ty) (Γ : Scope) : Stmt → Except String Out
     let vs ← declVars dm tenv false decls
     let o ← chkStmt ret (vs ++ Γ) body
     .ok (o.pop decls.length)
+  -- §6.2.4p6: an object of the function whose declaration is reached; the
+  -- objects of static storage duration are the last entries of the scope
   | .uninit x t =>
-    match Γ.find x with
+    match Scope.find (Γ.take (Γ.length - G.length)) x with
     | some v =>
       match v.agg with
       | none =>
         if t = .int v.kind ∧ v.init = false ∧ v.ro = false then .ok { norm := some Γ }
         else .error s!"the declaration of {x} is reached again"
       | some T =>
-        if t = T ∧ v.init = false ∧ v.done = [] ∧ v.ro = false then .ok { norm := some Γ }
+        if t = T ∧ isPtr T = false ∧ v.init = false ∧ v.done = [] ∧ v.ro = false then
+          .ok { norm := some Γ }
         else .error s!"the declaration of {x} is reached again"
     | none => .error s!"object {x} is not in the profile"
   -- a label does nothing where control reaches it (§6.8.1p4)

@@ -69,6 +69,15 @@ inductive Wf : CType → Prop
 
 variable {dm tenv}
 
+/-- A pointer has no subobject but itself (§6.2.5p20: a pointer type is
+not an aggregate type). -/
+theorem Sub.root_ne_pointer {T U : CType} {o : Nat} (h : Sub dm tenv T o U)
+    (hU : ∀ q V, U ≠ .pointer q V) : ∀ q V, T ≠ .pointer q V := by
+  induction h with
+  | root => exact hU
+  | elem _ _ _ ih => exact ih nofun
+  | mem _ _ ih => exact ih nofun
+
 /-- An integer object of a subobject is one of the object. -/
 theorem Sub.leaf {T t : CType} {o : Nat} (h : Sub dm tenv T o t) :
     ∀ {o' : Nat} {k : IntKind}, Leaf dm tenv t o' k → Leaf dm tenv T (o + o') k := by

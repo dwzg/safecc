@@ -188,18 +188,22 @@ Three results are joined (`safecc.Safe.Thm`).
      `Slot`); a `const` object of static storage duration has the same
      without being writable (`HoldsR`), and it is always assigned;
    - the functions are where the context says (`FunMem`);
-   - a computation changes only the objects in its environment and
-     adds allocations (`Frame`), which is what lets a caller's scope
-     survive a call;
+   - every allocation has a type, the one it was allocated for (a ghost
+     `Typing`; an object of the profile is only ever accessed with that
+     type, §6.5p7);
+   - a computation adds allocations, and leaves every allocation its
+     function did not make itself as an object of its type, with the
+     integer objects that were assigned still assigned (`Pres`, `Frame`).
+     This is what lets a caller's scope survive a call, for its own
+     objects and for the objects of static storage duration alike: the
+     callee may store into the latter, and they stay what the caller's
+     scope says. A function's own objects are the allocations from a
+     bound on (`Good.own`); only they can lose their values, when a
+     declaration is reached again (§6.2.4p6);
    - the objects of static storage duration are the tail of every
-     environment and of every scope (§6.2.1p4, `lookupVar`). A call may
-     change them, and they stay assigned: the check looks at the tail
-     of the scope again at each call, each `return` and each closing
-     brace of a function (`Scope.globsOk`), so the proof needs no
-     separate argument that the flow analysis keeps them assigned. After
-     a call the caller's scope is put together from its own objects,
-     which the call has not changed, and the objects of static storage
-     duration as the callee left them (`Vars.splice`).
+     environment and of every scope (§6.2.1p4, `lookupVar`). The check
+     looks at the tail of the scope at each call (`Scope.globsOk`), so
+     the callee starts from the scope the check gave them.
 
    The primitive actions on such objects are in `safecc.Safe.Act`, those
    on integer objects of aggregates in `safecc.Safe.Elem`, calls and

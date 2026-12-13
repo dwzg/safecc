@@ -187,9 +187,19 @@ theorem holdsG_setLeaf {dm : DataModel} {tenv : TypeEnv} (hpos : ∀ k, 0 < dm.s
       have := hpos k
       omega
 
+/-- An aggregate keeps what it holds (`Pres`) when the bytes of an integer
+are written to an integer object of it. -/
+theorem pres_setLeaf {dm : DataModel} {tenv : TypeEnv} (hpos : ∀ k, 0 < dm.sizeOf k) {m : Mem}
+    {T : CType} {id : AllocId} {a : Allocation} (ha : m.allocs[id]? = some a) {o : Nat}
+    {k : IntKind} (hl : Leaf dm tenv T o k) {bs : List MemByte} (hbs : bs.length = dm.sizeOf k)
+    (hdec : ∃ v, Mem.decodeInt dm k bs = .ok v) :
+    Pres dm tenv T id m
+      { m with allocs := m.allocs.set id { a with bytes := Mem.writeAt a.bytes o bs } } :=
+  fun b _ _ h => (holdsG_setLeaf hpos (b' := b) h ha hl hbs hdec (fun _ _ _ e => .inr e)).1
+
 /-- A store of the bytes of an integer to an integer object of an
-aggregate leaves it the aggregate, with that integer object assigned, and
-changes no other allocation. -/
+aggregate leaves it the aggregate, with that integer object assigned and
+the others as they were, and changes no other allocation. -/
 theorem storeBytes_leaf {dm : DataModel} {tenv : TypeEnv} (hpos : ∀ k, 0 < dm.sizeOf k) {m : Mem}
     {T : CType} {b : Nat → Bool} {id : AllocId} {p : Pointer} (h : HoldsG dm tenv m T b false id p) {o : Nat} {k : IntKind}
     (hl : Leaf dm tenv T o k) {al : Nat}
@@ -197,13 +207,14 @@ theorem storeBytes_leaf {dm : DataModel} {tenv : TypeEnv} (hpos : ∀ k, 0 < dm.
     {bs : List MemByte} (hbs : bs.length = dm.sizeOf k)
     (hdec : ∃ v, Mem.decodeInt dm k bs = .ok v) :
     ∃ m', m.storeBytes ⟨p.prov, p.addr + o⟩ bs al = .ok m' ∧
-      HoldsG dm tenv m' T (fun j => decide (j = o) || b j) false id p ∧ Upd id m m' := by
+      HoldsG dm tenv m' T (fun j => decide (j = o) || b j) false id p ∧ Upd id m m' ∧
+      Pres dm tenv T id m m' := by
   obtain ⟨a, ha, hro⟩ : ∃ a, m.allocs[id]? = some a ∧ a.readOnly = false := by
     obtain ⟨a, S, A, ha, -, -, -, hro, -⟩ := h
     exact ⟨a, ha, hro rfl⟩
   obtain ⟨h1, h2⟩ := holdsG_setLeaf hpos (b' := fun j => decide (j = o) || b j) h ha hl hbs hdec
     (fun j _ _ hj => by simpa using hj)
-  refine ⟨_, ?_, h1, h2⟩
+  refine ⟨_, ?_, h1, h2, pres_setLeaf hpos ha hl hbs hdec⟩
   simp only [Mem.storeBytes, hbs, hc, bind, Except.bind, ha]
   split
   · rename_i e; rw [hro] at e; cases e
@@ -212,12 +223,15 @@ theorem storeBytes_leaf {dm : DataModel} {tenv : TypeEnv} (hpos : ∀ k, 0 < dm.
 /-- A store of the bytes of an integer to an integer object of the
 aggregate of an entry of a scope, if it succeeds, leaves it the aggregate
 of the entry and changes no other allocation (`slot_store`). -/
-theorem slot_storeG {dm : DataModel} {tenv : TypeEnv} (hpos : ∀ k, 0 < dm.sizeOf k) {m m' : Mem} {v : Var} {id : AllocId}
+theorem slot_storeG {dm : DataModel} {tenv : TypeEnv} (hpos : ∀ k, 0 < dm.sizeOf k)
+    {Θ : Typing} {n : Nat} {m m' : Mem} {v : Var} {id : AllocId}
     {p : Pointer} {bs : List MemByte} {al o : Nat} {T : CType} {k : IntKind}
-    (h : Slot dm tenv m v id p) (hl : v.agg = some T) (hlf : Leaf dm tenv T o k)
+    (h : Slot dm tenv Θ n m v id p) (hl : v.agg = some T) (hlf : Leaf dm tenv T o k)
     (hst : m.storeBytes ⟨p.prov, p.addr + o⟩ bs al = .ok m')
     (hbs : bs.length = dm.sizeOf k) (hdec : ∃ x, Mem.decodeInt dm k bs = .ok x) :
-    Slot dm tenv m' v id p ∧ Upd id m m' := by
+    Slot dm tenv Θ n m' v id p ∧ Upd id m m' := by
+  have hnp : ∀ q U, T ≠ .pointer q U := fun q U e => by subst e; cases hlf
+  obtain ⟨hs, hG⟩ := h.toG hl hnp
   obtain ⟨id', off, a, hc, ha, rfl⟩ := storeBytes_inv hst
   obtain ⟨a', ha', hp, -, -, -, -, -, hoff⟩ := Mem.check_some hc
   obtain ⟨a0, ha0, rfl, -⟩ := h.alloc
@@ -229,15 +243,16 @@ theorem slot_storeG {dm : DataModel} {tenv : TypeEnv} (hpos : ∀ k, 0 < dm.size
     rw [hoff]
     exact Nat.add_sub_cancel_left _ _
   subst hoff'
-  obtain ⟨h1, h2⟩ := holdsG_setLeaf hpos (b' := v.has) (h.toG hl) ha0 hlf hbs hdec (fun _ _ _ e => .inr e)
-  exact ⟨Slot.ofHoldsG hl h1, h2⟩
+  obtain ⟨h1, h2⟩ := holdsG_setLeaf hpos (b' := v.has) hG ha0 hlf hbs hdec (fun _ _ _ e => .inr e)
+  exact ⟨Slot.ofHoldsG hl hnp hs h1, h2⟩
 
 /-- A store to an integer object of an aggregate (§6.5.16.1p2). -/
 theorem storeVal_leaf (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m : Mem} {T : CType} {b : Nat → Bool} {id : AllocId} {p : Pointer}
     {k k' : IntKind} (x : Int) (h : HoldsG ctx.dm ctx.tenv m T b false id p) {o : Nat}
     (hl : Leaf ctx.dm ctx.tenv T o k) :
     ∃ m', storeVal ctx (.int k) ⟨p.prov, p.addr + o⟩ (.int k' x) m = .ok ((), m') ∧
-      HoldsG ctx.dm ctx.tenv m' T (fun j => decide (j = o) || b j) false id p ∧ Upd id m m' := by
+      HoldsG ctx.dm ctx.tenv m' T (fun j => decide (j = o) || b j) false id p ∧ Upd id m m' ∧
+      Pres ctx.dm ctx.tenv T id m m' := by
   have hbs : (Mem.encodeInt (ctx.dm.sizeOf k) (ctx.dm.convert k x)).length = ctx.dm.sizeOf k := by
     simp [Mem.encodeInt, Mem.leBytes_length]
   obtain ⟨m', hst, hh, hu⟩ := storeBytes_leaf hpos h hl (holdsG_check h hl) hbs
@@ -252,7 +267,8 @@ theorem assignVal_leaf (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m : Mem} {T : CType}
     {k k' : IntKind} (x : Int) (h : HoldsG ctx.dm ctx.tenv m T b false id p) {o : Nat}
     (hl : Leaf ctx.dm ctx.tenv T o k) :
     ∃ y m', assignVal ctx (.int k) ⟨p.prov, p.addr + o⟩ (.int k' x) m = .ok (.int k y, m') ∧
-      HoldsG ctx.dm ctx.tenv m' T (fun j => decide (j = o) || b j) false id p ∧ Upd id m m' := by
+      HoldsG ctx.dm ctx.tenv m' T (fun j => decide (j = o) || b j) false id p ∧ Upd id m m' ∧
+      Pres ctx.dm ctx.tenv T id m m' := by
   obtain ⟨m', hs, hh, hu⟩ := storeVal_leaf hpos (k' := k') x h hl
   obtain ⟨y, hy⟩ := loadVal_leaf hh hl (by simp)
   exact ⟨y, m', by unfold assignVal; rw [Act_bind_apply, hs]; exact hy, hh, hu⟩
@@ -265,7 +281,8 @@ theorem assignOpVal_leaf (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m : Mem} {lk ck : 
     (hv : Operand op ck v) :
     OkA (assignOpVal ctx lk op ck post ⟨p.prov, p.addr + o⟩ old v m)
       (fun r m' => (∃ y, r = .int lk y) ∧
-        HoldsG ctx.dm ctx.tenv m' T (fun j => decide (j = o) || b j) false id p ∧ Upd id m m') := by
+        HoldsG ctx.dm ctx.tenv m' T (fun j => decide (j = o) || b j) false id p ∧ Upd id m m' ∧
+          Pres ctx.dm ctx.tenv T id m m') := by
   obtain ⟨y, hy⟩ := operand_ok hv m
   unfold assignOpVal
   refine OkA.eq_bind hy ?_
