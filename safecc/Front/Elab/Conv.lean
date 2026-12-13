@@ -362,6 +362,9 @@ def truth (v : EV) : E Expr := do
   | .float fk =>
     let (sz, _, R) ← fpInfo fk
     fpCall ("nz" ++ sz) tInt [R] [v.e]
+  -- for the safe profile, a pointer is compared with a null pointer, as the
+  -- standard says (`safecc.Safe.nullTest`)
+  | .pointer .. => if (← get).guard then return .ptrCmp .ne v.e (.nullPtr v.t) else return v.e
   | _ => return v.e
 
 /-- The common real type of two arithmetic types (§6.3.1.8p1). -/
@@ -929,13 +932,26 @@ def addEV (a b : EV) : E EV := do
     if isArith ta && isArith tb then arithBinop .add a b
     else err s!"invalid operands of +: {a.t} and {b.t}"
 
-/-- `*p` for a pointer value `p` (§6.5.3.2p4). -/
+/-- The pointer `p` an object holds, checked not to be a null pointer:
+`(1 / (p != 0), p)`. The division is undefined where `p` is null
+(§6.5.5p5): there the checked semantics ends the program, and `*p` would
+be undefined as well (§6.5.3.2p4). The safe profile
+(`safecc.Safe.chkLv`) takes `*p` for such a `p` only so. -/
+def nullGuard (pt : CType) (p : Expr) : Expr :=
+  .comma (.binop .div .int (.intConst .int 1) (.ptrCmp .ne p (.nullPtr pt))) p
+
+/-- `*p` for a pointer value `p` (§6.5.3.2p4); for the safe profile, with
+`p` checked (`nullGuard`) where it is the value of an object. -/
 def derefEV (p : EV) : E EV := do
   match p.t with
   | .pointer q t =>
     if isFunc t then return { e := p.e, t := t, fn := true }
     if t == .void then err "a pointer to void is dereferenced"
-    return { e := .deref p.e, t := t, lv := true, const := q.const, volatile := q.volatile }
+    let g := (← get).guard
+    let e := match p.e with
+      | .load (.pointer _ _) (.var _) => if g then nullGuard p.t p.e else p.e
+      | e => e
+    return { e := .deref e, t := t, lv := true, const := q.const, volatile := q.volatile }
   | t => err s!"the operand of * has type {t}, not a pointer type"
 
 /-- A comparison (§6.5.8, §6.5.9). -/

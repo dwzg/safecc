@@ -469,12 +469,12 @@ theorem lookupFun_spec {p : Pointer} {id : AllocId} {fd : Fun B} {a : Allocation
     exact (⟨rfl, rfl⟩ : m.allocs = m.allocs ∧ m.limit = m.limit)
 
 /-- A value a parameter of type `t` takes (§6.5.2.2p4): an integer, a
-pointer to an assigned object of the type the parameter points to,
-allocated before the call (`Pointee`), or a value of the structure type
+null pointer or a pointer to an assigned object of the type the parameter
+points to, allocated before the call (`PointeeN`), or a value of the structure type
 (`AggVal`). -/
 def ValOK (dm : DataModel) (tenv : TypeEnv) (Θ : Typing) (n : Nat) (m : Mem) :
     CType → Value → Prop
-  | .pointer q U, v => ∃ qv, v = .ptr qv ∧ Pointee dm tenv Θ n m U q.const qv
+  | .pointer q U, v => ∃ qv, v = .ptr qv ∧ PointeeN dm tenv Θ n m U q.const qv
   | .composite .struct tag, v => ∃ bs, v = .agg bs ∧ AggVal dm tenv (.composite .struct tag) bs
   | _, v => ∃ k y, v = Value.int k y
 
@@ -997,7 +997,7 @@ theorem count_vars {dm : DataModel} {tenv : TypeEnv} {params : List (Ident × CT
         rw [hcv] at hid ⊢
         exact hslot.retype_plain rfl rfl (hid.trans hslot.1.1.symm) hn
     | pointer q U =>
-      obtain ⟨qv, rfl, hpt⟩ : ∃ qv, a = Value.ptr qv ∧ Pointee dm tenv Θ n m U q.const qv := hval
+      obtain ⟨qv, rfl, hpt⟩ : ∃ qv, a = Value.ptr qv ∧ PointeeN dm tenv Θ n m U q.const qv := hval
       have hcv : Var.count cs { freshVar x' (.pointer q U) with init := true } =
           { name := x', kind := .int, init := true, agg := some (.pointer q U), ro := q.const,
             cnt := cs.lookup x' } := by

@@ -310,7 +310,7 @@ echo "trap    ok   $n programs of tests/Run/trap: status 134 in the checked sema
 # profile and apply an arithmetic operator where it is undefined, or
 # subscript an array outside it, or a pointer declared with __counted_by
 # outside its count, or pass such a pointer for more elements than there
-# are: status 134. The host compilers read include/safecc.h, where
+# are, or apply * to a null pointer: status 134. The host compilers read include/safecc.h, where
 # __counted_by is nothing. Those of
 # tests/Run/safe/reject are not in the profile: `--profile` and `--safe`
 # must reject them, and `--safe` must write no executable.

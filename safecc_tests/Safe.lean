@@ -311,10 +311,10 @@ def frozen (src : String) : String :=
 #guard out "static int f(int *p) { return *(p + 1); } int main(void) { int a[2] = {1, 2}; return f(&a[0]); }" "a subscript of the pointer p that is not in the profile"
 #guard out "static int f(int *p) { p++; return *p; } int main(void) { int a[2] = {1, 2}; return f(&a[0]); }" "not in the profile"
 -- not in the profile yet: pointers that are not parameters, pointers that
--- are returned, assigned or compared, null pointers, pointers to pointers
+-- are returned, assigned or compared with each other, pointers to pointers
 #guard out "static int f(int *p) { int *q = p; return *q; } int main(void) { int x = 1; return f(&x); }" "object q of type int * is not in the profile"
 #guard out "static int *f(int *p) { return p; } int main(void) { int x = 1; return *f(&x); }" "the return type int * is not in the profile"
-#guard out "static int f(int *p) { return p == 0; } int main(void) { int x = 1; return f(&x); }" "not in the profile"
+#guard out "static int f(int *p, int *q) { return p == q; } int main(void) { int x = 1; return f(&x, &x); }" "a comparison of pointers that is not of a pointer with a null pointer"
 #guard out "static int f(int *p, int *q) { p = q; return *p; } int main(void) { int x = 1; return f(&x, &x); }" "only integer objects and structures are assigned"
 #guard out "static int f(int **p) { return 1; } int main(void) { return f(0); }" "object p of type int * * is not in the profile"
 #guard out "static int f(volatile int *p) { return *p; } int main(void) { int x = 1; return f(&x); }" "is not in the profile"
@@ -343,7 +343,8 @@ def frozen (src : String) : String :=
 #guard prof "static int f(int *__counted_by(n) p, int n) { return p[0]; } static int g(int *__counted_by(m) p, int m) { return f(p, m + 1); } int main(void) { int a[3] = {1, 2, 3}; return g(a, 3); }" = "in"
 #guard prof "struct s { int v[4]; int k; }; static int f(const int *__counted_by(n) p, int n) { return p[n - 1]; } static int g(const struct s *q) { return f(q->v, 4); } int main(void) { struct s x = {{1, 2, 3, 4}, 5}; return g(&x); }" = "in"
 #guard prof "static int f(int *__counted_by(n) p, int n) { return p[0]; } int main(void) { int x = 1; return f(&x, 1); }" = "in"
-#guard prof "static int f(int *__counted_by(n) p, int n) { return p[0]; } static int g(int *p) { return f(p, 1); } int main(void) { int a[3] = {1, 2, 3}; return g(a); }" = "in"
+-- a pointer parameter may be null, so it is not passed for elements
+#guard out "static int f(int *__counted_by(n) p, int n) { return p[0]; } static int g(int *p) { return f(p, 1); } int main(void) { int a[3] = {1, 2, 3}; return g(a); }" "g: p is passed for more elements than it is known to point to, or it may be a null pointer"
 #guard out "static int f(int *__counted_by(n) p, int n) { return p[0]; } int main(void) { int x = 1; return f(&x, 2); }" "the address of one object is passed for more elements than one"
 #guard out "static int f(int *__counted_by(n) p, int n) { return p[0]; } static int g(int *p) { return f(p, 2); } int main(void) { int a[3] = {1, 2, 3}; return g(a); }" "g: p is passed for more elements than it is known to point to"
 -- elements that are structures; the address of an element is a pointer
@@ -397,7 +398,7 @@ def frozen (src : String) : String :=
 #guard outBody "struct s { int a; int b[3]; } v = {1, {2, 3, 4}}; return (&v)->a;" "an lvalue that is not in the profile"
 #guard outBody "struct s { int a; int b[3]; } v = {1, {2, 3, 4}}; return *v.b;" "an lvalue that is not in the profile"
 #guard outBody "int a[2] = {1, 2}; int *p = a; return *p;" "is not in the profile"
-#guard out "static int f(int a[2]) { return 0; } int main(void) { return f(0); }" "is not in the profile"
+#guard prof "static int f(int a[2]) { return 0; } int main(void) { return f(0); }" = "in"
 #guard body "int a[300] = {0}; return a[299];" = "in"
 #guard outBody "int x = 1; int *p = &x; return *p;" "is not in the profile"
 #guard outBody "double d = 1.5; return (int)d;" "__safecc_fp_"
@@ -426,7 +427,17 @@ def frozen (src : String) : String :=
 #guard prof "union u { int a; unsigned b; }; union u g; int main(void) { return g.a; }" = "in"
 #guard prof "union u { int a; unsigned b; }; static int f(union u *p) { return p->a; } int main(void) { union u v; v.b = 2; return f(&v); }" = "in"
 #guard outBody "volatile int x = 1; return x;" "that is not of a device register: a volatile object"
-#guard out "static int f(int *p) { return 0; } int main(void) { return f(0); }" "is not in the profile"
+#guard prof "static int f(int *p) { return 0; } int main(void) { return f(0); }" = "in"
+-- null pointers (stage 17): a pointer parameter may be null; `*p` is
+-- checked (`Front.Elab.nullGuard`), and the pointer is compared with null
+#guard prof "static int f(int *p) { if (p) return *p; return -1; } int main(void) { int x = 3; return f(&x) + f(0); }" = "in"
+#guard prof "static int f(const int *p) { return !p ? 0 : *p; } int main(void) { int x = 3; return f(&x) + f((void *)0); }" = "in"
+#guard prof "static int f(int *p) { return p != (void *)0 && 0 != p && !(p == 0); } int main(void) { return f(0); }" = "in"
+#guard prof "static int f(int *p) { return *p; } int main(void) { return f(0); }" = "in"
+#guard prof "struct s { int a; int b; }; static int f(struct s *p) { if (p == 0) return 0; p->b = 2; return p->a + p->b; } int main(void) { struct s v = {1, 2}; return f(&v) + f(0); }" = "in"
+#guard prof "static int g(int *p) { return p ? *p : 0; } static int f(int *p) { return g(p); } int main(void) { return f(0); }" = "in"
+#guard prof "static int f(int *__counted_by(n) p, int n) { return n ? p[0] : 0; } int main(void) { return f(0, 0); }" = "in"
+#guard out "static int f(int *__counted_by(n) p, int n) { return p[0]; } int main(void) { return f(0, 1); }" "a null pointer is passed for a parameter that points to elements"
 -- on RV32 a 64-bit integer is a pair of words (`Front.Wide`): a structure
 -- that the functions on it take and return as values
 #guard prof "int main(void) { long long x = 1; return (int)x; }" Target.rv32 = "in"

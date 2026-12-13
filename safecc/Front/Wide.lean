@@ -257,11 +257,12 @@ def closure (used : List String) : List (String × String) :=
     else acc) (used, [])).2
 
 /-- The program of the functions `used` and the structure they work on,
-for the target `t`. -/
-def runtime (t : Target) (used : List String) : Except String Program := do
+for the target `t`; with `guard`, elaborated as the safe profile takes it
+(`Elab.nullGuard`). -/
+def runtime (t : Target) (used : List String) (guard : Bool := false) : Except String Program := do
   let src := "#define L struct __safecc_ll\nL { unsigned lo, hi; };\n" ++
     "\n".intercalate ((closure used).map (·.2)) ++ "\nint main(void) { return 0; }\n"
-  let p ← (Id.run (elabFile t (fun _ => (none : Option String)) "<64-bit integers>" src)).mapError
+  let p ← (Id.run (elabFile t (fun _ => (none : Option String)) "<64-bit integers>" src guard)).mapError
     fun e => s!"the functions for 64-bit integers: {e}"
   -- the structure is aligned as the integer type is (`_Alignas` is not in
   -- the source language yet)
@@ -698,7 +699,7 @@ def lower (t : Target) (prog : Program) (checked : Bool := false) : Except Strin
       prog.composites.any (reserved ·.tag) then
     throw s!"an identifier that starts with {tag} is reserved for 64-bit integers on this target"
   let (funs, st) ← (prog.funs.mapM (fn dm)).run { checked }
-  let rt ← runtime t st.used
+  let rt ← runtime t st.used checked
   return { prog with
     composites := rt.composites ++ prog.composites.map fun d =>
       { d with members := d.members.map fun m => { m with ty := ty dm m.ty } },

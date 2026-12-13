@@ -138,10 +138,13 @@ the last hypothesis goes (`safecc.Safe.compileBounded_correct`):
   - Unions (stage 16) whose members overlap only where they have integer
     objects of one size (below), as objects, members and elements, and
     through pointer parameters; not as values.
+  - Null pointers (stage 17): a pointer parameter may be a null pointer,
+    is compared with one and is a condition, and `*p` is checked
+    (below).
 - **Not in it yet.** Pointers that are not parameters (objects of
   automatic or static storage duration of pointer type, members that are
   pointers, pointers that are returned), pointers that are assigned,
-  compared, converted to another type or to an integer, null pointers,
+  compared with each other, converted to another type or to an integer,
   pointer arithmetic, subscripts of pointers that are not declared with
   `__counted_by`, pointers to pointers (an array is not converted to a
   pointer except in a subscript of it or as an argument);
@@ -651,6 +654,45 @@ another member reads its own from the bytes there (§6.5.2.3p3, footnote
 
 The executable is the same: the compiler took unions before.
 
+## Null pointers (stage 17)
+
+A pointer parameter of the profile points to an object or is a null
+pointer (§6.3.2.3p3): `f(0)`, `f(NULL)` and `f(p)` with `p` a null
+pointer are calls of the profile. The invariant of a pointer object says
+so (`PointeeN`, `SlotP`), and so does the one of an argument (`ValOK`,
+`PtrArg`).
+
+- **Tests.** `p == 0`, `p != NULL`, `0 == p` (§6.5.9p3, p5, p6), and a
+  pointer as a condition (`if (p)`, `while (p)`, `p && …`, `!p`:
+  §6.8.4.1p2, §6.5.13p3, §6.5.3.3p5), which the elaborator writes as
+  `p != 0` (`truth`). The check takes a comparison of a pointer the
+  function holds with a null pointer constant (`nullTest`), and its
+  value is 1 where the pointer is null and 0 otherwise, or the other
+  way round (`evalRv_nullTest`): a pointer the profile holds is null or
+  the address of an object, which is not 0. Two pointers are not
+  compared with each other yet.
+- **Indirection.** `*p` where `p` is a null pointer is undefined
+  (§6.5.3.2p4). The elaborator writes `*p` and `p->m` as
+  `*(1 / (p != 0), p)` (`nullGuard`): the division is undefined where
+  `p` is null (§6.5.5p5), and the checked semantics ends the program
+  with status 134 there, as for any arithmetic that is undefined. The
+  check accepts `*p` only in that form (`chkLv`), and the proof takes
+  the value of the comma as the pointer, which is then not null
+  (`evalRv_nullGuard`).
+- **Counted pointers.** A pointer that may be null has no element: it is
+  passed for a parameter declared with `__counted_by(n)` only where the
+  count of the call is known to be 0 (`Bound.zero`, `Bound.pass`), and
+  so is a null pointer constant; a counted pointer of the calling
+  function is passed for its own count. A subscript of a counted
+  pointer is checked against its count, which is then greater than 0, so
+  a counted pointer is not null there.
+- **The runtime of RV32.** The helpers for 64-bit division are C
+  (`Front.Wide`), elaborated with the checks when the program is, so the
+  pointer through which one returns the remainder is checked too.
+
+The executable has one division more for each `*p` of `--safe`, as the
+checked indices do (stage 4).
+
 ## The proof
 
 Three results are joined (`safecc.Safe.Thm`).
@@ -808,8 +850,8 @@ UART, in the profile with the device).
 
 1. **More pointers.** Objects of pointer type that are not parameters
    and pointers that are returned, where the check can follow the
-   lifetime of what they point to; null pointers with a check at the
-   dereference; an object a function fills (a parameter that points to
+   lifetime of what they point to; pointers compared with each other;
+   an object a function fills (a parameter that points to
    an unassigned object and is assigned on every path); counted
    pointers that are moved (`p + k` for `n - k` elements) and counted
    pointers that are members.

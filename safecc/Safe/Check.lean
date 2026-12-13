@@ -46,12 +46,22 @@ as values.
   to an aggregate of the profile (§6.7.6.1). In the function, the object
   a pointer points to is named by `*p` (§6.5.3.2p4), and its integer
   objects by a path from there (`p->m` is `(*p).m`, §6.5.2.3p4). A
-  pointer is not assigned, compared, converted or moved, so it points to
-  one object for as long as it lives. An argument for a pointer
-  parameter (`chkPtr`) is the address of an object or of a subobject an
-  lvalue of the profile designates (§6.5.3.2p3), or a pointer parameter
-  of the calling function; so a pointer never outlives what it points to
-  (§6.2.4p2) and never leaves it (§6.5.6p8). The object is assigned as a
+  pointer is not assigned, converted or moved, so it points to one
+  object, or is a null pointer (§6.3.2.3p3), for as long as it lives. An
+  argument for a pointer parameter (`chkPtr`) is the address of an object
+  or of a subobject an lvalue of the profile designates (§6.5.3.2p3), a
+  pointer parameter of the calling function, or a null pointer constant
+  (§6.3.2.3p3); so a pointer never outlives what it points to (§6.2.4p2)
+  and never leaves it (§6.5.6p8).
+* **Null pointers.** A pointer is compared with a null pointer (`p ==
+  0`, `p != NULL`, §6.5.9p3, p5, p6) and is a condition (`if (p)`,
+  `!p`, §6.8.4.1p2, §6.5.3.3p5), which is that comparison (`nullTest`);
+  it is not compared with another pointer. The elaborator writes `*p`
+  (and `p->m`) as `*(1 / (p != 0), p)` for the profile (`nullGuard`):
+  the division is undefined where `p` is a null pointer (§6.5.5p5), so
+  the checked semantics ends the program there instead of the
+  indirection that would be undefined (§6.5.3.2p4). The check accepts
+  `*p` only in that form. The object is assigned as a
   whole where the function is called (`Scope.rootsOk`): the function
   reads it through the pointer without the check following what it has
   assigned. A parameter that points to a const-qualified type
@@ -68,9 +78,9 @@ as values.
   element (§6.3.2.1p3, `decayPlace`), a counted pointer of the calling
   function (`passPtr`), or the address of one object, and the argument
   for its count has a bound (`cbound`, `argNeeds`) that the argument for
-  the pointer has the elements for (`Bound.fits`, `Bound.pass`,
-  `Bound.one`). A pointer of the profile points to an object whatever
-  its count is, so `*p` needs no check.
+  the pointer has the elements for (`Bound.fits`, `Bound.pass`). A
+  pointer that may be null has no element: it is passed only where the
+  count may be 0 (`Bound.zero`).
 * **Subobjects.** An integer object of an aggregate is named by a path
   from the aggregate's name (`chkLv`): a member of a structure
   (§6.5.2.3p3) or an element of an array (§6.5.2.1p2), one after the
@@ -142,8 +152,8 @@ as values.
   address; the program exposes no object, so the pointer reaches the
   device and no object.
 * **Not in the profile yet:** pointers that are not parameters, pointer
-  arithmetic other than the subscript of a counted pointer, null
-  pointers, unions as values, floating types, volatile objects that are not
+  arithmetic other than the subscript of a counted pointer, pointers
+  compared with each other, unions as values, floating types, volatile objects that are not
   device registers, functions with a variable number of arguments.
 -/
 
@@ -696,12 +706,21 @@ def Bound.fits : Option Bound → Nat → Bool
   | some (.lit c), n => decide (c ≤ n)
   | some _, _ => false
 
+/-- Whether an argument that may be a null pointer (§6.3.2.3p3) will do
+for such a parameter: no element is asked for, so the count is not
+greater than zero. -/
+def Bound.zero : Option Bound → Bool
+  | none => true
+  | some (.lit n) => decide (n ≤ 0)
+  | some _ => false
+
 /-- Whether a pointer of the calling function will do for such a
 parameter, where `own` is the count of that pointer if it has one: the
-count is not greater than that one, or than one. -/
+count is not greater than that one; or, since the pointer may be null,
+not greater than zero. -/
 def Bound.pass : Option Bound → Option Ident → Bool
   | some (.cnt c _), own => decide (own = some c)
-  | nd, _ => Bound.one nd
+  | nd, _ => Bound.zero nd
 
 /-- The address of the object named `x` as an argument for a parameter of
 the type pointer to `U` qualified `q` (§6.5.3.2p3, §6.5.2.2p4): `x` names
@@ -763,15 +782,17 @@ the type pointer to `U` qualified `q`: `x` points to `U`, and the
 parameter points to a const-qualified type if `x` does (§6.3.2.3p2).
 Where the parameter is declared with `__counted_by` and the check knows
 its count as `nd`, the count is not greater than the count of `x`, or
-than one. -/
-def passPtr (Γ : Scope) (q : Quals) (U : CType) (nd : Option Bound) (x : Ident) :
+than zero, since `x` may be a null pointer (§6.3.2.3p3). The type `U` is
+one of the profile. -/
+def passPtr (dm : DataModel) (tenv : TypeEnv) (Γ : Scope) (q : Quals) (U : CType) (nd : Option Bound) (x : Ident) :
     Except String (Scope × Roots) :=
   match Γ.find x with
   | some w =>
     if w.obj = some U ∧ isPtr w.ty = true ∧ (q.const = true ∨ w.ro = false) ∧
-        Bound.pass nd w.cnt = true then .ok (Γ, [])
+        Bound.pass nd w.cnt = true ∧ okType dm tenv depth U = true then .ok (Γ, [])
     else .error (if w.obj = some U ∧ isPtr w.ty = true ∧ (q.const = true ∨ w.ro = false) then
-      s!"{x} is passed for more elements than it is known to point to (__counted_by)"
+      s!"{x} is passed for more elements than it is known to point to, or it may be a null \
+        pointer (__counted_by)"
       else s!"{x} is passed for a pointer to another type, or for a pointer to a type that \
         is not const (C17 6.5.2.2p2, 6.5.16.1p1)")
   | none => .error s!"{x} is not an object"
@@ -858,6 +879,15 @@ section
 variable (dm : DataModel) (tenv : TypeEnv) (funs : List FunDef) (G : Scope)
   (dev : Nat → Nat → Bool)
 
+/-- The pointer `x` the comparison `e1 op e2` compares with a null pointer
+for equality (§6.5.9), if it is one. -/
+def nullTest : DataModel.CmpOp → Expr → Expr → Option Ident
+  | .eq, .load (.pointer _ _) (.var x), .nullPtr _ => some x
+  | .ne, .load (.pointer _ _) (.var x), .nullPtr _ => some x
+  | .eq, .nullPtr _, .load (.pointer _ _) (.var x) => some x
+  | .ne, .nullPtr _, .load (.pointer _ _) (.var x) => some x
+  | _, _, _ => none
+
 mutual
 
 /-- Check the rvalue `e` in scope `Γ`: its type and the scope after its
@@ -916,6 +946,17 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
     let r2 ← chkRv r1.2 e2
     if r1.1 = .int k ∧ r2.1 = .int k then .ok (.int .int, r2.2)
     else .error "operand of the wrong type"
+  -- a pointer the function holds compared with a null pointer (§6.5.9p5,
+  -- p6); a pointer as a condition is that too (§6.8.4.1p2, `Front.Elab.truth`)
+  | .ptrCmp op e1 e2 =>
+    match nullTest op e1 e2 with
+    | some x =>
+      match Γ.find x with
+      | some w =>
+        if isPtr w.ty = true ∧ w.init = true then .ok (.int .int, Γ)
+        else .error s!"{x} is not a pointer that has been assigned"
+      | none => .error s!"{x} is not an object"
+    | none => .error "a comparison of pointers that is not of a pointer with a null pointer"
   | .cast _ dst e => do
     let r ← chkRv Γ e
     match dst with
@@ -1107,13 +1148,18 @@ def chkPtr (Γ : Scope) (q : Quals) (U : CType) (nd : Option Bound) :
         let r ← chkLv Γ lv
         addrPlace q U r.1 r.2
     else .error "the address of one object is passed for more elements than one"
+  -- a null pointer (§6.3.2.3p3), for a parameter that is not asked for
+  -- elements
+  | .nullPtr _ =>
+    if Bound.zero nd = true ∧ okType dm tenv depth U = true then .ok (Γ, [])
+    else .error "a null pointer is passed for a parameter that points to elements (__counted_by)"
   -- an array, for its first element (§6.3.2.1p3)
   | .decay lv => do
     let r ← chkLv Γ lv
     decayPlace q U nd r.1 r.2
   | .load t e =>
     match t, e with
-    | .pointer _ _, .var x => passPtr Γ q U nd x
+    | .pointer _ _, .var x => passPtr dm tenv Γ q U nd x
     | _, _ => .error "an argument for a pointer that is not in the profile"
   | _ => .error "an argument for a pointer that is not in the profile"
 
@@ -1141,12 +1187,16 @@ def chkLv (Γ : Scope) : Expr → Except String (Place × Scope)
         else .error s!"{x} is a pointer"
       | none => .error s!"{x} is not an array or a structure"
     | none => .error s!"{x} is not an object"
-  | .deref (.load (.pointer _ _) (.var x)) =>
+  -- `*p` with the check that `p` is not a null pointer: `1 / (p != 0)` is
+  -- undefined where it is (§6.5.5p5), and there the checked semantics
+  -- ends the program (`nullGuard`)
+  | .deref (.comma (.binop .div .int (.intConst .int 1)
+      (.ptrCmp .ne (.load (.pointer _ _) (.var x')) (.nullPtr _))) (.load (.pointer _ _) (.var x))) =>
     match Γ.find x with
     | some v =>
       match v.obj with
       | some T =>
-        if isPtr v.ty = true then .ok ({ root := x, ty := T, sub := T, off := some 0 }, Γ)
+        if isPtr v.ty = true ∧ x' = x then .ok ({ root := x, ty := T, sub := T, off := some 0 }, Γ)
         else .error s!"{x} is not a pointer"
       | none => .error s!"{x} is not a pointer to an object of the profile"
     | none => .error s!"{x} is not an object"

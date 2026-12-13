@@ -89,7 +89,8 @@ repository has:
   fills before they are read (the check follows the loop iteration by
   iteration), and `goto` (each label checked from what every jump to it
   brings), and unions whose members overlap only where they have integer
-  objects of one size; without other pointers.
+  objects of one size, and null pointers (compared with a null pointer,
+  and checked where `*p` is applied); without other pointers.
   A program the check accepts
   fails in the checked semantics
   only by running out of memory (`safecc.Safe.checked_fault`), so the
