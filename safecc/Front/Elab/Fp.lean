@@ -1,0 +1,417 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.C.Ieee
+import safecc.C.Syntax
+
+/-!
+# Floating-point arithmetic in the front end
+
+The core language has no floating values. The elaborator keeps a value of
+type `float` or `double` as the integer of its IEC 60559 encoding
+(§F.2), in an `unsigned int` or an `unsigned long long`, and elaborates
+every floating operation into a call of a function on such integers:
+
+* the arithmetic operators `+ - * /` (§6.5.5, §6.5.6) and the comparisons
+  (§6.5.8, §6.5.9);
+* the conversions between the floating types (§6.3.1.5) and from and to
+  the integer types (§6.3.1.4), and the test against zero (§6.3.1.2).
+
+The functions are written in C on integers (`helpers`) and added to the
+program that uses them. Their definition is `safecc.C.Ieee`: `eval` gives
+the value of a call on constant arguments by that model, for constant
+expressions (§6.6) and so that constant operands cost nothing at run
+time. The model and the functions were each compared with the
+arithmetic of a machine on the same test vectors
+(`docs/planning/05-frontend.md`, stage 8).
+
+Every operation is evaluated in the format of its type
+(`FLT_EVAL_METHOD` is 0, §5.2.4.2.2p9), to the nearest value, ties to
+even. `long double` has a size and an alignment, and no values yet.
+-/
+
+namespace safecc.Front.Elab.Fp
+
+open safecc.C
+
+/-- The prefix of the names of the functions: identifiers that are
+reserved for the implementation (§7.1.3). -/
+def pre : String := "__safecc_fp_"
+
+/-- The format of a floating type that has values here. -/
+def format : FloatKind → Option Ieee.Format
+  | .float => some Ieee.binary32
+  | .double => some Ieee.binary64
+  | .longDouble => none
+
+/-- The integer kind that holds the encoding of a value of the type. -/
+def repr : FloatKind → Option IntKind
+  | .float => some .uint
+  | .double => some .ullong
+  | .longDouble => none
+
+/-- The type with every floating type that has values replaced by the
+integer type of its encoding: what the core program has. -/
+def coreTy : CType → CType
+  | .float .float => .int .uint
+  | .float .double => .int .ullong
+  | .pointer q t => .pointer q (coreTy t)
+  | .array t n => .array (coreTy t) n
+  | .function r ps v => .function (coreTy r) (coreTys ps) v
+  | t => t
+where
+  coreTys : List CType → List CType
+    | [] => []
+    | t :: ts => coreTy t :: coreTys ts
+
+mutual
+/-- An expression with `coreTy` of every type in it. -/
+def coreExpr : Expr → Expr
+  | .nullPtr t => .nullPtr (coreTy t)
+  | .deref e => .deref (coreExpr e)
+  | .member e k t f => .member (coreExpr e) k t f
+  | .load t e => .load (coreTy t) (coreExpr e)
+  | .addrOf e => .addrOf (coreExpr e)
+  | .decay e => .decay (coreExpr e)
+  | .unop op k e => .unop op k (coreExpr e)
+  | .lnot e => .lnot (coreExpr e)
+  | .binop op k a b => .binop op k (coreExpr a) (coreExpr b)
+  | .cmp op k a b => .cmp op k (coreExpr a) (coreExpr b)
+  | .ptrCmp op a b => .ptrCmp op (coreExpr a) (coreExpr b)
+  | .ptrAdd elem p n => .ptrAdd (coreTy elem) (coreExpr p) (coreExpr n)
+  | .ptrDiff elem p q => .ptrDiff (coreTy elem) (coreExpr p) (coreExpr q)
+  | .cast src dst e => .cast (coreTy src) (coreTy dst) (coreExpr e)
+  | .logAnd a b => .logAnd (coreExpr a) (coreExpr b)
+  | .logOr a b => .logOr (coreExpr a) (coreExpr b)
+  | .cond c a b => .cond (coreExpr c) (coreExpr a) (coreExpr b)
+  | .assign t l r => .assign (coreTy t) (coreExpr l) (coreExpr r)
+  | .assignOp lk op ck post l r => .assignOp lk op ck post (coreExpr l) (coreExpr r)
+  | .ptrAssignAdd elem post l n => .ptrAssignAdd (coreTy elem) post (coreExpr l) (coreExpr n)
+  | .vload k e => .vload k (coreExpr e)
+  | .vstore k l r => .vstore k (coreExpr l) (coreExpr r)
+  | .comma a b => .comma (coreExpr a) (coreExpr b)
+  | .call fty f args => .call (coreTy fty) (coreExpr f) (coreExprs args)
+  | e => e
+def coreExprs : List Expr → List Expr
+  | [] => []
+  | e :: es => coreExpr e :: coreExprs es
+end
+
+/-- A statement with `coreTy` of every type in it. -/
+def coreStmt : Stmt → Stmt
+  | .expr e => .expr (coreExpr e)
+  | .seq a b => .seq (coreStmt a) (coreStmt b)
+  | .ite c a b => .ite (coreExpr c) (coreStmt a) (coreStmt b)
+  | .while c b => .while (coreExpr c) (coreStmt b)
+  | .doWhile b c => .doWhile (coreStmt b) (coreExpr c)
+  | .for c s b => .for (c.map coreExpr) (s.map coreExpr) (coreStmt b)
+  | .return e => .return (e.map coreExpr)
+  | .block ds b => .block (ds.map fun d => (d.1, coreTy d.2)) (coreStmt b)
+  | .labeled l s => .labeled l (coreStmt s)
+  | .switch k e b => .switch k (coreExpr e) (coreStmt b)
+  | .uninit x t => .uninit x (coreTy t)
+  | s => s
+
+/-- A program with `coreTy` of every type in it: no floating type that
+has values is left. -/
+def coreProgram (p : Program) : Program :=
+  { p with
+    composites := p.composites.map fun d =>
+      { d with members := d.members.map fun m => { m with ty := coreTy m.ty } },
+    globals := p.globals.map fun g => { g with ty := coreTy g.ty },
+    funs := p.funs.map fun f =>
+      { f with ret := coreTy f.ret, params := f.params.map fun q => (q.1, coreTy q.2),
+               body := coreStmt f.body } }
+
+/-- The functions, in C, on the encodings as integers: the short name of
+each and its text. A function may call those before it. `U` is
+`unsigned long long`. The first ones work for any format, given the bits
+of its fraction and of its exponent. -/
+def helpers : List (String × String) := [
+  ("unpack", "static int __safecc_fp_unpack(U b, int mb, int eb, unsigned *neg, U *m, int *e) {\n\
+       int emask = (1 << eb) - 1, bias = emask >> 1;\n\
+       int ex = (int)(b >> mb) & emask;\n\
+       U fr = b & ((1ULL << mb) - 1);\n\
+       *neg = (unsigned)(b >> (mb + eb)) & 1u;\n\
+       *m = fr; *e = 1 - bias - mb;\n\
+       if (ex == emask) return fr ? 2 : 1;\n\
+       if (ex != 0) { *m = fr | (1ULL << mb); *e = ex - bias - mb; }\n\
+       return 0;\n\
+     }"),
+  ("len", "static int __safecc_fp_len(U m) {\n\
+       int n = 0;\n\
+       if (m >> 32) { n += 32; m >>= 32; }\n\
+       if (m >> 16) { n += 16; m >>= 16; }\n\
+       if (m >> 8) { n += 8; m >>= 8; }\n\
+       if (m >> 4) { n += 4; m >>= 4; }\n\
+       if (m >> 2) { n += 2; m >>= 2; }\n\
+       if (m >> 1) { n += 1; m >>= 1; }\n\
+       return n + (int)m;\n\
+     }"),
+  ("round", "static U __safecc_fp_round(unsigned neg, U m, int e, int mb, int eb) {\n\
+       int emask = (1 << eb) - 1, bias = emask >> 1, emin = 1 - bias;\n\
+       int lead, top, q, d;\n\
+       U mant, r, h, sign = (U)neg << (mb + eb), inf = (U)emask << mb;\n\
+       if (m == 0) return sign;\n\
+       lead = e + __safecc_fp_len(m) - 1;\n\
+       top = lead > emin ? lead : emin;\n\
+       q = top - mb;\n\
+       if (e >= q) mant = m << (e - q);\n\
+       else {\n\
+         d = q - e;\n\
+         if (d > 64) mant = 0;\n\
+         else if (d == 64) mant = m > (1ULL << 63);\n\
+         else {\n\
+           mant = m >> d; r = m & ((1ULL << d) - 1); h = 1ULL << (d - 1);\n\
+           if (r > h || (r == h && (mant & 1))) mant++;\n\
+         }\n\
+       }\n\
+       if (top + bias - 1 >= emask) return sign | inf;\n\
+       mant += (U)(top + bias - 1) << mb;\n\
+       return mant >= inf ? sign | inf : sign | mant;\n\
+     }"),
+  ("add", "static U __safecc_fp_add(U a, U b, int mb, int eb) {\n\
+       unsigned s, t, w; U m, n, x; int e, k, d;\n\
+       U inf = (U)((1 << eb) - 1) << mb, nan = inf | (1ULL << (mb - 1));\n\
+       int ca = __safecc_fp_unpack(a, mb, eb, &s, &m, &e), cb = __safecc_fp_unpack(b, mb, eb, &t, &n, &k);\n\
+       if (ca == 2 || cb == 2) return nan;\n\
+       if (ca == 1) return cb == 1 && s != t ? nan : a;\n\
+       if (cb == 1) return b;\n\
+       if (e < k) { x = m; m = n; n = x; d = e; e = k; k = d; w = s; s = t; t = w; }\n\
+       m <<= 3; n <<= 3; e -= 3;\n\
+       d = e + 3 - k;\n\
+       if (d >= 64) n = n != 0;\n\
+       else if (d > 0) n = (n >> d) | ((n & ((1ULL << d) - 1)) != 0);\n\
+       if (s == t) return __safecc_fp_round(s, m + n, e, mb, eb);\n\
+       if (m > n) return __safecc_fp_round(s, m - n, e, mb, eb);\n\
+       if (m < n) return __safecc_fp_round(t, n - m, e, mb, eb);\n\
+       return 0;\n\
+     }"),
+  ("mul", "static U __safecc_fp_mul(U a, U b, int mb, int eb) {\n\
+       unsigned s, t; U m, n, hi, lo, p0, p1, p2, p3, mid; int e, k, l;\n\
+       U inf = (U)((1 << eb) - 1) << mb, nan = inf | (1ULL << (mb - 1)), sign;\n\
+       int ca = __safecc_fp_unpack(a, mb, eb, &s, &m, &e), cb = __safecc_fp_unpack(b, mb, eb, &t, &n, &k);\n\
+       sign = (U)(s ^ t) << (mb + eb);\n\
+       if (ca == 2 || cb == 2) return nan;\n\
+       if (ca == 1 || cb == 1) return (ca == 0 && m == 0) || (cb == 0 && n == 0) ? nan : sign | inf;\n\
+       p0 = (m & 0xffffffffULL) * (n & 0xffffffffULL);\n\
+       p1 = (m & 0xffffffffULL) * (n >> 32);\n\
+       p2 = (m >> 32) * (n & 0xffffffffULL);\n\
+       p3 = (m >> 32) * (n >> 32);\n\
+       mid = (p0 >> 32) + (p1 & 0xffffffffULL) + (p2 & 0xffffffffULL);\n\
+       lo = (p0 & 0xffffffffULL) | (mid << 32);\n\
+       hi = p3 + (p1 >> 32) + (p2 >> 32) + (mid >> 32);\n\
+       e += k;\n\
+       if (hi) {\n\
+         l = __safecc_fp_len(hi);\n\
+         lo = l == 64 ? hi | (lo != 0) : (hi << (64 - l)) | (lo >> l) | ((lo & ((1ULL << l) - 1)) != 0);\n\
+         e += l;\n\
+       }\n\
+       return __safecc_fp_round(s ^ t, lo, e, mb, eb);\n\
+     }"),
+  ("div", "static U __safecc_fp_div(U a, U b, int mb, int eb) {\n\
+       unsigned s, t; U m, n, q; int e, k, i, l;\n\
+       U inf = (U)((1 << eb) - 1) << mb, nan = inf | (1ULL << (mb - 1)), sign;\n\
+       int ca = __safecc_fp_unpack(a, mb, eb, &s, &m, &e), cb = __safecc_fp_unpack(b, mb, eb, &t, &n, &k);\n\
+       sign = (U)(s ^ t) << (mb + eb);\n\
+       if (ca == 2 || cb == 2 || (ca == 1 && cb == 1)) return nan;\n\
+       if (ca == 1) return sign | inf;\n\
+       if (cb == 1) return sign;\n\
+       if (n == 0) return m == 0 ? nan : sign | inf;\n\
+       if (m == 0) return sign;\n\
+       l = 63 - __safecc_fp_len(m); m <<= l; e -= l;\n\
+       l = 63 - __safecc_fp_len(n); n <<= l; k -= l;\n\
+       q = 0;\n\
+       for (i = 0; i < mb + 4; i++) {\n\
+         q <<= 1;\n\
+         if (m >= n) { m -= n; q |= 1; }\n\
+         m <<= 1;\n\
+       }\n\
+       q = (q << 1) | (m != 0);\n\
+       return __safecc_fp_round(s ^ t, q, e - k - (mb + 4), mb, eb);\n\
+     }"),
+  ("cmp", "static int __safecc_fp_cmp(U a, U b, int mb, int eb) {\n\
+       U inf = (U)((1 << eb) - 1) << mb, mag = (1ULL << (mb + eb)) - 1;\n\
+       unsigned s = (unsigned)(a >> (mb + eb)) & 1u, t = (unsigned)(b >> (mb + eb)) & 1u;\n\
+       a &= mag; b &= mag;\n\
+       if (a > inf || b > inf) return 2;\n\
+       if (a == 0 && b == 0) return 0;\n\
+       if (s != t) return s ? -1 : 1;\n\
+       if (a == b) return 0;\n\
+       return (a < b) != s ? -1 : 1;\n\
+     }"),
+  ("conv", "static U __safecc_fp_conv(U a, int mb, int eb, int mb2, int eb2) {\n\
+       unsigned s; U m; int e;\n\
+       U inf = (U)((1 << eb2) - 1) << mb2;\n\
+       int c = __safecc_fp_unpack(a, mb, eb, &s, &m, &e);\n\
+       if (c == 2) return inf | (1ULL << (mb2 - 1));\n\
+       if (c == 1) return ((U)s << (mb2 + eb2)) | inf;\n\
+       return __safecc_fp_round(s, m, e, mb2, eb2);\n\
+     }"),
+  ("toint", "static U __safecc_fp_toint(U a, int mb, int eb) {\n\
+       unsigned s; U m; int e;\n\
+       if (__safecc_fp_unpack(a, mb, eb, &s, &m, &e)) return 0;\n\
+       if (e >= 64 || e <= -64) m = 0;\n\
+       else if (e >= 0) m <<= e;\n\
+       else m >>= -e;\n\
+       return s ? 0 - m : m;\n\
+     }"),
+  ("ofint", "static U __safecc_fp_ofint(long long v, int mb, int eb) {\n\
+       return v < 0 ? __safecc_fp_round(1, 0 - (U)v, 0, mb, eb) : __safecc_fp_round(0, (U)v, 0, mb, eb);\n\
+     }"),
+  ("add32", "static unsigned __safecc_fp_add32(unsigned a, unsigned b) { return (unsigned)__safecc_fp_add(a, b, 23, 8); }"),
+  ("sub32", "static unsigned __safecc_fp_sub32(unsigned a, unsigned b) { return (unsigned)__safecc_fp_add(a, b ^ 0x80000000u, 23, 8); }"),
+  ("mul32", "static unsigned __safecc_fp_mul32(unsigned a, unsigned b) { return (unsigned)__safecc_fp_mul(a, b, 23, 8); }"),
+  ("div32", "static unsigned __safecc_fp_div32(unsigned a, unsigned b) { return (unsigned)__safecc_fp_div(a, b, 23, 8); }"),
+  ("add64", "static U __safecc_fp_add64(U a, U b) { return __safecc_fp_add(a, b, 52, 11); }"),
+  ("sub64", "static U __safecc_fp_sub64(U a, U b) { return __safecc_fp_add(a, b ^ (1ULL << 63), 52, 11); }"),
+  ("mul64", "static U __safecc_fp_mul64(U a, U b) { return __safecc_fp_mul(a, b, 52, 11); }"),
+  ("div64", "static U __safecc_fp_div64(U a, U b) { return __safecc_fp_div(a, b, 52, 11); }"),
+  ("eq32", "static int __safecc_fp_eq32(unsigned a, unsigned b) { return __safecc_fp_cmp(a, b, 23, 8) == 0; }"),
+  ("ne32", "static int __safecc_fp_ne32(unsigned a, unsigned b) { return __safecc_fp_cmp(a, b, 23, 8) != 0; }"),
+  ("lt32", "static int __safecc_fp_lt32(unsigned a, unsigned b) { return __safecc_fp_cmp(a, b, 23, 8) == -1; }"),
+  ("le32", "static int __safecc_fp_le32(unsigned a, unsigned b) { return __safecc_fp_cmp(a, b, 23, 8) <= 0; }"),
+  ("gt32", "static int __safecc_fp_gt32(unsigned a, unsigned b) { return __safecc_fp_cmp(a, b, 23, 8) == 1; }"),
+  ("ge32", "static int __safecc_fp_ge32(unsigned a, unsigned b) { int c = __safecc_fp_cmp(a, b, 23, 8); return c == 0 || c == 1; }"),
+  ("eq64", "static int __safecc_fp_eq64(U a, U b) { return __safecc_fp_cmp(a, b, 52, 11) == 0; }"),
+  ("ne64", "static int __safecc_fp_ne64(U a, U b) { return __safecc_fp_cmp(a, b, 52, 11) != 0; }"),
+  ("lt64", "static int __safecc_fp_lt64(U a, U b) { return __safecc_fp_cmp(a, b, 52, 11) == -1; }"),
+  ("le64", "static int __safecc_fp_le64(U a, U b) { return __safecc_fp_cmp(a, b, 52, 11) <= 0; }"),
+  ("gt64", "static int __safecc_fp_gt64(U a, U b) { return __safecc_fp_cmp(a, b, 52, 11) == 1; }"),
+  ("ge64", "static int __safecc_fp_ge64(U a, U b) { int c = __safecc_fp_cmp(a, b, 52, 11); return c == 0 || c == 1; }"),
+  ("nz32", "static int __safecc_fp_nz32(unsigned a) { return (a & 0x7fffffffu) != 0; }"),
+  ("nz64", "static int __safecc_fp_nz64(U a) { return (a & 0x7fffffffffffffffULL) != 0; }"),
+  ("f2d", "static U __safecc_fp_f2d(unsigned a) { return __safecc_fp_conv(a, 23, 8, 52, 11); }"),
+  ("d2f", "static unsigned __safecc_fp_d2f(U a) { return (unsigned)__safecc_fp_conv(a, 52, 11, 23, 8); }"),
+  ("f2i", "static long long __safecc_fp_f2i(unsigned a) { return (long long)__safecc_fp_toint(a, 23, 8); }"),
+  ("f2u", "static U __safecc_fp_f2u(unsigned a) { return __safecc_fp_toint(a, 23, 8); }"),
+  ("d2i", "static long long __safecc_fp_d2i(U a) { return (long long)__safecc_fp_toint(a, 52, 11); }"),
+  ("d2u", "static U __safecc_fp_d2u(U a) { return __safecc_fp_toint(a, 52, 11); }"),
+  ("i2f", "static unsigned __safecc_fp_i2f(long long v) { return (unsigned)__safecc_fp_ofint(v, 23, 8); }"),
+  ("u2f", "static unsigned __safecc_fp_u2f(U v) { return (unsigned)__safecc_fp_round(0, v, 0, 23, 8); }"),
+  ("i2d", "static U __safecc_fp_i2d(long long v) { return __safecc_fp_ofint(v, 52, 11); }"),
+  ("u2d", "static U __safecc_fp_u2d(U v) { return __safecc_fp_round(0, v, 0, 52, 11); }")]
+
+/-- Whether the text `s` contains `sub`. -/
+def mentions (s sub : String) : Bool := (s.splitOn sub).length > 1
+
+/-- Of the functions `all` with the name prefix `pre`, those named in
+`used` and those their texts call, in the order of `all`. A function only
+calls earlier ones, so one pass from the last to the first finds them. -/
+def closure (pre : String) (all : List (String × String)) (used : List String) :
+    List (String × String) :=
+  (all.foldr (fun (h : String × String) (acc : List String × List (String × String)) =>
+    if acc.1.contains h.1 then
+      (acc.1 ++ (all.filter fun g => mentions h.2 (pre ++ g.1 ++ "(") && g.1 != h.1).map (·.1),
+        h :: acc.2)
+    else acc) (used, [])).2
+
+/-- The source text of the functions `used`. -/
+def source (used : List String) : String :=
+  "#define U unsigned long long\n" ++
+    "\n".intercalate ((closure pre helpers used).map (·.2)) ++ "\nint main(void) { return 0; }\n"
+
+/-! ## The values of the functions on constants -/
+
+/-- The result of a comparison: 1 or 0, of type `int` (§6.5.8p6). -/
+def ofBool (b : Bool) : Option (IntKind × Int) := some (.int, if b then 1 else 0)
+
+/-- The value of a call of the function `name` on constant arguments, by
+the model: an integer of a kind. `none` if the name is not one of the
+functions that are called from elaborated code, or the conversion to an
+integer has no value in `long long` or `unsigned long long`
+(§6.3.1.4p1: the behaviour is undefined). -/
+def eval (name : String) (args : List Int) : Option (IntKind × Int) :=
+  let f32 := Ieee.binary32
+  let f64 := Ieee.binary64
+  let r32 (v : Nat) : Option (IntKind × Int) := some (.uint, v)
+  let r64 (v : Nat) : Option (IntKind × Int) := some (.ullong, v)
+  match name, args with
+  | "add32", [a, b] => r32 (Ieee.add f32 a.toNat b.toNat)
+  | "sub32", [a, b] => r32 (Ieee.sub f32 a.toNat b.toNat)
+  | "mul32", [a, b] => r32 (Ieee.mul f32 a.toNat b.toNat)
+  | "div32", [a, b] => r32 (Ieee.div f32 a.toNat b.toNat)
+  | "add64", [a, b] => r64 (Ieee.add f64 a.toNat b.toNat)
+  | "sub64", [a, b] => r64 (Ieee.sub f64 a.toNat b.toNat)
+  | "mul64", [a, b] => r64 (Ieee.mul f64 a.toNat b.toNat)
+  | "div64", [a, b] => r64 (Ieee.div f64 a.toNat b.toNat)
+  | "eq32", [a, b] => ofBool (Ieee.eq f32 a.toNat b.toNat)
+  | "ne32", [a, b] => ofBool (!Ieee.eq f32 a.toNat b.toNat)
+  | "lt32", [a, b] => ofBool (Ieee.lt f32 a.toNat b.toNat)
+  | "le32", [a, b] => ofBool (Ieee.le f32 a.toNat b.toNat)
+  | "gt32", [a, b] => ofBool (Ieee.lt f32 b.toNat a.toNat)
+  | "ge32", [a, b] => ofBool (Ieee.le f32 b.toNat a.toNat)
+  | "eq64", [a, b] => ofBool (Ieee.eq f64 a.toNat b.toNat)
+  | "ne64", [a, b] => ofBool (!Ieee.eq f64 a.toNat b.toNat)
+  | "lt64", [a, b] => ofBool (Ieee.lt f64 a.toNat b.toNat)
+  | "le64", [a, b] => ofBool (Ieee.le f64 a.toNat b.toNat)
+  | "gt64", [a, b] => ofBool (Ieee.lt f64 b.toNat a.toNat)
+  | "ge64", [a, b] => ofBool (Ieee.le f64 b.toNat a.toNat)
+  | "nz32", [a] => ofBool (Ieee.nonzero f32 a.toNat)
+  | "nz64", [a] => ofBool (Ieee.nonzero f64 a.toNat)
+  | "f2d", [a] => r64 (Ieee.convert f32 f64 a.toNat)
+  | "d2f", [a] => r32 (Ieee.convert f64 f32 a.toNat)
+  | "f2i", [a] => (Ieee.toInt f32 a.toNat).bind fun v =>
+      if -(2 ^ 63 : Int) ≤ v ∧ v < 2 ^ 63 then some (.llong, v) else none
+  | "d2i", [a] => (Ieee.toInt f64 a.toNat).bind fun v =>
+      if -(2 ^ 63 : Int) ≤ v ∧ v < 2 ^ 63 then some (.llong, v) else none
+  | "f2u", [a] => (Ieee.toInt f32 a.toNat).bind fun v =>
+      if 0 ≤ v ∧ v < 2 ^ 64 then some (.ullong, v) else none
+  | "d2u", [a] => (Ieee.toInt f64 a.toNat).bind fun v =>
+      if 0 ≤ v ∧ v < 2 ^ 64 then some (.ullong, v) else none
+  | "i2f", [a] => r32 (Ieee.ofInt f32 a)
+  | "u2f", [a] => r32 (Ieee.ofInt f32 a)
+  | "i2d", [a] => r64 (Ieee.ofInt f64 a)
+  | "u2d", [a] => r64 (Ieee.ofInt f64 a)
+  | _, _ => none
+
+/-! ## Floating constants (§6.4.4.2) -/
+
+/-- The value of the digits `ds` in base `b`, a point among them ignored,
+and the number of digits after the point. `none` if there is no digit or
+a character is no digit. -/
+def digits (b : Nat) (ds : List Char) : Option (Nat × Nat) :=
+  let rec go : List Char → Nat → Option Nat → Nat → Option (Nat × Nat)
+    | [], v, frac, n => if n == 0 then none else some (v, frac.getD 0)
+    | '.' :: cs, v, none, n => go cs v (some 0) n
+    | c :: cs, v, frac, n =>
+      let d := if c.isDigit then c.toNat - 48
+        else if 'a' ≤ c ∧ c ≤ 'f' then c.toNat - 87 else 99
+      if d < b then go cs (b * v + d) (frac.map (· + 1)) (n + 1) else none
+  go ds 0 none 0
+
+/-- A decimal integer with an optional sign. -/
+def exponent (cs : List Char) : Option Int :=
+  let (neg, ds) := match cs with
+    | '-' :: r => (true, r)
+    | '+' :: r => (false, r)
+    | r => (false, r)
+  if ds.isEmpty || !ds.all Char.isDigit then none
+  else
+    let v : Nat := ds.foldl (fun n c => 10 * n + (c.toNat - 48)) 0
+    some (if neg then -(v : Int) else v)
+
+/-- The type of a floating constant, by its suffix (§6.4.4.2p4), and its
+value in the format of that type (§6.4.4.2p3, `Ieee.ofDecimal`,
+`Ieee.ofBinary`): the encoding. -/
+def literal (spelling : String) : Except String (FloatKind × Nat) := do
+  let cs := spelling.toList.map Char.toLower
+  let (kind, cs) := match cs.getLast? with
+    | some 'l' => (FloatKind.longDouble, cs.dropLast)
+    | some 'f' => if cs.take 2 == ['0', 'x'] && !cs.contains 'p' then (FloatKind.double, cs)
+                  else (FloatKind.float, cs.dropLast)
+    | _ => (FloatKind.double, cs)
+  let some f := format kind | throw "long double values are not supported"
+  let bad : Except String (FloatKind × Nat) := throw s!"the floating constant {spelling}"
+  if cs.take 2 == ['0', 'x'] then
+    let body := cs.drop 2
+    let mant := body.takeWhile (· != 'p')
+    match digits 16 mant, exponent ((body.dropWhile (· != 'p')).drop 1) with
+    | some (m, frac), some e => return (kind, Ieee.ofBinary f m (e - 4 * frac))
+    | _, _ => bad
+  else
+    let mant := cs.takeWhile (· != 'e')
+    let rest := cs.dropWhile (· != 'e')
+    match digits 10 mant, (if rest.isEmpty then some 0 else exponent (rest.drop 1)) with
+    | some (m, frac), some e => return (kind, Ieee.ofDecimal f m (e - frac))
+    | _, _ => bad
+
+end safecc.Front.Elab.Fp

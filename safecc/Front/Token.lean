@@ -34,8 +34,8 @@ Implementation-defined choices (J.3.4):
   (§6.4.5p5).
 
 Floating constants are recognised (§6.4.4.2), so that they are told from
-malformed numbers, and kept as their spelling; the elaborator rejects
-them, since the core language has no floating types yet.
+malformed numbers, and kept as their spelling; the elaborator gives them
+their type and value (`safecc.Front.Elab.Fp.literal`).
 -/
 
 namespace safecc.Front

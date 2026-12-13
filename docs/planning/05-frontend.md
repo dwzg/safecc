@@ -87,8 +87,8 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      for the target's data model, character constants with their value
      and type, string literals with their elements, and punctuators
      (digraphs as their equivalents, §6.4.6p3). Floating constants are
-     recognised (§6.4.4.2) and kept as spelled; the elaborator will
-     reject them while the core language has no floating types. A
+     recognised (§6.4.4.2) and kept as spelled; the elaborator gives
+     them their value (stage 8). A
      pp-number that is no constant, an integer constant too large for
      its types (§6.4.4p2) and a stray character are errors (§6.4p2).
    - *Implementation-defined choices* (J.3.4).
@@ -265,8 +265,8 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
        parameter (§7.16.1.4p4), or a `va_list` used after its function
        returned while the block of the caller still lives.
    - *Not supported yet*, each an error and never a wrong program:
-     floating-point values (the types can be named, for `sizeof` and
-     `max_align_t`), complex types, flexible array members,
+     values of type `long double` (the type can be named, for `sizeof`
+     and `max_align_t`), complex types, flexible array members,
      variable length arrays, functions without a prototype, the value
      as a whole of a structure with a volatile member, volatile objects
      that are not
@@ -280,9 +280,11 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      (`safecc_tests/Elab.lean`), and the programs of `tests/Run`, on
      which the interpreter of the semantics, gcc and clang natively, and
      the executables under QEMU on RV64 and RV32 have to agree;
-     `tests/Run/ub` (undefined behaviour the interpreter has to report)
-     and `tests/Run/reject` (constraint violations that safecc, gcc and
-     clang all have to reject).
+     `tests/Run/ub` (undefined behaviour the interpreter has to report),
+     `tests/Run/reject` (constraint violations that safecc, gcc and
+     clang all have to reject), and `tests/Exec` (programs too long for
+     the interpreter: gcc and clang natively and the executables under
+     QEMU have to agree).
    - *Messages* name the line of the block item or external declaration
      and the function. Syntax trees carry the line there and nowhere
      else: there is no column, and an error in a statement of several
@@ -362,6 +364,86 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      would become two). *Open: speed.* Every operation and every
      constant is a call that passes structures.
 
+8. **Floating point** (`safecc.C.Ieee`, `safecc.Front.Elab.Fp`,
+   `Conv.lean` "Floating types"). Done for `float` and `double`, tested,
+   not proved.
+   - *Why here.* The core language, its semantics and the compiler have
+     no floating types, and the targets are used without the F and D
+     extensions (02-decisions, section 2). The elaborator keeps a value
+     of type `float` or `double` as the integer of its IEC 60559 encoding
+     (binary32 in an `unsigned int`, binary64 in an
+     `unsigned long long`; §F.2), and writes every floating operation
+     as a call of a function on such integers. Objects, initializers,
+     unions and accesses through character types are as for the
+     integer, which has the representation of the value. `compile` and
+     its theorem are unchanged; on RV32 the 64-bit integers go through
+     stage 7.
+   - *The model* (`safecc.C.Ieee`) defines the operations on encodings
+     with exact integer arithmetic: a finite number is `±m · 2^e`, and
+     one function rounds such a number, with a sticky bit, to a format
+     (to nearest, ties to even; subnormal numbers; overflow to an
+     infinity). On it: `+ - * /`, the comparisons (a NaN is unordered),
+     conversions between the formats and from and to integers, and the
+     value of a decimal or hexadecimal constant, correctly rounded
+     whatever its length (§6.4.4.2p3 allows less). A NaN that an
+     operation produces is the canonical quiet NaN of RISC-V. No
+     `Float` of Lean is used.
+   - *The functions* (`Fp.helpers`) are C on unsigned integers,
+     elaborated like any source and added to the programs that use
+     them, only those a program needs. They implement the model:
+     unpack, operate on 64-bit significands (the product of two
+     binary64 significands from 32-bit halves; division one bit of the
+     quotient at a time), round.
+   - *Constants.* A call whose arguments are constants is evaluated by
+     the model in the elaborator. So arithmetic constant expressions
+     (§6.6p8) work in static initializers, casts of floating constants
+     to integer types are integer constant expressions (§6.6p6), and
+     constant operands cost nothing at run time.
+   - *Conversions and operators.* The usual arithmetic conversions
+     with a floating operand (§6.3.1.8), conversion as if by assignment
+     and by a cast (§6.3.1.4, §6.3.1.5), `!`, `&&`, `||`, `?:` and the
+     controlling expressions (comparison with 0, so `-0.0` and NaN are
+     as §6.3.1.2 and §6.5.3.3p5 say), unary `-` (the sign bit), `++`
+     and `--`, compound assignment (also of an integer object with a
+     floating operand, and of bit-fields), default argument promotion
+     of `float` to `double` (§6.5.2.2p6). `FLT_EVAL_METHOD` is 0: every
+     operation is evaluated in the format of its type. The constraints
+     that ask for integer operands are checked as before
+     (`tests/Run/reject/float_*.c`).
+   - *What is trusted.* The model is the definition of the arithmetic;
+     the functions and their use are part of the unproved front end.
+     Tested (2026-12-12):
+     - the model against the arithmetic of a machine (x86-64 with SSE2,
+       through gcc and glibc's `strtod`) on 918,332 vectors: every
+       operation on pairs of special values, values around the rounding
+       boundaries and random values, and constants of up to 40 digits;
+     - the functions, compiled natively with
+       `-fsanitize=undefined`, on 838,332 of the same vectors;
+     - `safecc_tests/Ieee.lean` (the model on known values) and
+       `safecc_tests/Elab.lean`; `tests/Run/float_basic.c` in the
+       interpreter, gcc, clang and the executables;
+       `tests/Exec/float_ops.c` and `float_table.c` in gcc, clang and
+       the executables on RV64 and RV32.
+   - *Not reported.* A conversion of a floating value to an integer
+     type that cannot represent its integral part is undefined
+     (§6.3.1.4p1); the functions give some value, and the interpreter
+     does not report it (in a constant expression it is an error).
+     There are no floating-point exceptions and no rounding modes
+     (`<fenv.h>` is not a freestanding header, and `__STDC_IEC_559__`
+     is not defined).
+   - *Not supported.* Values of `long double` (binary128 in the psABI;
+     the type has its size and alignment), volatile objects of floating
+     type, complex types.
+   - *To prove.* That the functions compute the model's operations, on
+     the core semantics; then floating types in the core language, with
+     the model as their meaning, and the elaboration of this stage as a
+     pass of the compiler.
+   - *Open: speed.* Every operation is a call. In the interpreter a
+     floating operation makes some 65 allocations, and its memory is
+     quadratic in their number (stage 6): 400 operations take a minute
+     and a half. So the programs of `tests/Run` with floating point are
+     small, and the tables are in `tests/Exec`.
+
 ## Order of work
 
 1. Phases 1 to 3. Done: `safecc.Front.Regex`, `safecc.Front.Lex`
@@ -386,6 +468,8 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
    more than eight parameters. Done.
 7. 64-bit integers on RV32, by a lowering of the core program before
    the compiler (stage 7). Done.
-8. Next: floating point, the other parts of the language listed as not
-   supported; the corpus of `tests/Difftest` as C source; the proof of
-   the lowering of stage 7; the speed of the interpreter.
+8. `float` and `double`, by functions on the encodings (stage 8). Done.
+9. Next: the speed of the interpreter (its memory); the other parts of
+   the language listed as not supported, `long double` among them; the
+   corpus of `tests/Difftest` as C source; the proofs of stages 7
+   and 8.

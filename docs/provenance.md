@@ -582,6 +582,31 @@ restoring step.
   clang were used as test oracles.
 - **Added:** 2026-12-12.
 
+## Floating point (`safecc/C/Ieee.lean`, `safecc/Front/Elab/Fp.lean`, `Conv.lean`)
+
+The formats and operations are those C17 Annex F binds to `float` and
+`double` (§F.2, §F.3, §F.9: IEC 60559 binary32 and binary64, rounding to
+nearest with ties to even), with §5.2.4.2.2 for the characteristics,
+§6.3.1.4 and §6.3.1.5 for the conversions, §6.3.1.8 for the usual
+arithmetic conversions and §6.4.4.2 for constants. The model computes
+each result exactly on integers and rounds once; the run-time functions
+do the same on fixed-width integers with guard bits and a sticky bit.
+Decimal constants are rounded correctly from the exact rational value.
+- **References:** D. Goldberg, "What Every Computer Scientist Should
+  Know About Floating-Point Arithmetic", ACM Computing Surveys 23(1),
+  1991 (formats, guard digits and the sticky bit, rounding);
+  W. D. Clinger, "How to Read Floating Point Numbers Accurately",
+  PLDI 1990 (correct rounding of decimal constants by exact integer
+  arithmetic).
+- **RISC-V:** the encoding of the NaN an operation produces is the
+  canonical NaN of the RISC-V unprivileged specification (F and D
+  extensions); the sizes and alignments are those of the RISC-V ELF
+  psABI.
+- No soft-float library and no other compiler's floating-point code was
+  read. gcc, clang and glibc (`strtod`) on x86-64 were used as test
+  oracles only.
+- **Added:** 2026-12-12.
+
 ## Bit-fields (`safecc/Front/Elab/Conv.lean`, `Expr.lean`, `Init.lean`; `CompositeDef.align`)
 
 The layout of bit-fields is the rule of the System V ABI (the generic

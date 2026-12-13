@@ -65,7 +65,7 @@ def rejects (src frag : String) : Bool :=
 #guard val "int i = -1; unsigned u = 1; return (i < u) + 2 * (i < 1);" = "exit 2"
 #guard val "unsigned u = 0; return u - 1 == 4294967295u;" = "exit 1"
 #guard val "return (1 ? -1 : 1u) > 0;" = "exit 1"
-#guard val "_Bool b = 256; return b + (_Bool)0.5f;" = "error: line 1: in function 'main': floating constants are not supported"
+#guard val "_Bool b = 256; return b + (_Bool)0.5f;" = "exit 2"
 #guard val "_Bool b = 256; int x = 0; _Bool p = &x; return b + p;" = "exit 2"
 #guard val "return (unsigned char)300 + (signed char)200 + 100;" = "exit 88"
 #guard val "return -7 / 2 + 10 + (-7 % 2 + 10) * 16;" = "exit 151"
@@ -408,10 +408,57 @@ def nineSrc : String :=
 
 /-! ## Not supported yet: an error, never a wrong program -/
 
-#guard rejects (mainOf "double d = 1.5; return 0;") "floating constants are not supported"
 #guard rejects (mainOf "int n = 2; int a[n]; return 0;") "variable length arrays are not supported"
 -- floating types can be named: they have a size and an alignment
 #guard val "return sizeof(double) + sizeof(float) + _Alignof(long double);" = "exit 28"
+
+/-! ## Floating types (§6.2.5p10, §6.3.1.4, §6.3.1.5, §6.3.1.8, §6.4.4.2)
+
+A value is the integer of its encoding and an operation is a call
+(`safecc.Front.Elab.Fp`); on constants the call is evaluated by the model
+(`safecc.C.Ieee`). `safecc_tests/Ieee.lean` has the arithmetic. -/
+
+-- §6.4.4.2p4: the type of a constant; §6.3.1.8: the common type
+#guard val "return sizeof 1.0 + sizeof 1.0f + sizeof(1.0f + 1) + sizeof(1.0f + 1.0) + sizeof(1 + 1.0);" = "exit 32"
+#guard val "return _Generic(1.0f * 2, float: 1, double: 2, default: 3) + _Generic(1 ? 1 : 2.0, double: 10, default: 20);" = "exit 11"
+#guard val "float f = 1; return _Generic(+f, float: 1, default: 2) + _Generic(-f, float: 4, default: 8);" = "exit 5"
+-- §6.6: arithmetic constant expressions; a cast of one to an integer type
+-- is an integer constant expression (§6.6p6)
+#guard val "return (int)(1.5 + 2.25) + (int)3.99 + (int)-3.99 + (0.1 + 0.2 != 0.3) + (1.0 / 3 < 0.34);" = "exit 5"
+#guard val "return sizeof(char[(int)2.5 + 1]) + (int)(0.1f * 10) + (2.5f == 2.5) + (0.1f == 0.1);" = "exit 5"
+#guard val "static double d = 1.5 * 4; static float f = 3 / 2 + 0.5; return (int)d + (int)(f * 2);" = "exit 9"
+#guard val "enum { A = (int)1e2 }; switch (100) { case (int)100.9: return A; } return 0;" = "exit 100"
+-- §6.3.1.4p1: the value is truncated towards zero; §6.3.1.2: to _Bool
+#guard val "double d = 7.9; return (int)d + (unsigned char)-0.5 + (_Bool)0.1 + (_Bool)0.0;" = "exit 8"
+-- at run time: the operators, the conversions, the tests
+#guard val "double a = 1.5, b = 2.25; float f = a + b; return (int)(f * 4) + (a < b) + (a / b > 0.6);" = "exit 17"
+#guard val "double a = 0.0; int n = 0; if (a) n = 1; if (!a) n += 2; n += a ? 4 : 8; return n + (a || 0.5) + (a && 1);" = "exit 11"
+#guard val "float f = 1; f += 1.5; f *= 2; f -= 1; f /= 2; int i = 5; i += 2.9; i *= 1.5; return (int)(f * 10) + i;" = "exit 30"
+#guard val "double d = 1; return (int)(d++ + ++d + d-- + --d);" = "exit 8"
+#guard val "long long big = 9007199254740993; double d = big; return d == 9007199254740992.0;" = "exit 1"
+#guard val "long long big = 9007199254740993; double d = big; return d == 9007199254740992.0;" "" Target.rv32 = "exit 1"
+-- functions, structures, arrays and pointers of floating types
+#guard run "double half(double x) { return x / 2; } float inc(float x) { return x + 1; }
+  int main(void) { return (int)half(5) + (int)inc(2.5f) + (int)(half(1) * 2); }" = "exit 6"
+#guard run "struct p { float x; double y; } g = { 1.5f, .y = 2.5 }; double a[3] = { 1, 2 };
+  int main(void) { double *q = &a[1]; return (int)(g.x + g.y) + (int)*q + (a[2] == 0) + sizeof g; }" = "exit 23"
+-- §6.5.2.2p6: a float argument of the variable part is passed as double
+#guard run "#include <stdarg.h>
+  int f(int n, ...) { va_list ap; va_start(ap, n); double d = va_arg(ap, double); va_end(ap); return (int)(d * 2); }
+  int main(void) { float x = 2.5f; return f(1, x); }" = "exit 5"
+-- §6.4.4.2p4: long double constants have no value here
+#guard rejects (mainOf "return (int)1.0L;") "long double values are not supported"
+#guard rejects (mainOf "long double x = 1; return 0;") "long double values are not supported"
+#guard rejects (mainOf "volatile double v = 1; return (int)v;") "volatile objects that are not of integer type"
+-- constraints: integer operands only (§6.5.5p2, §6.5.7p2, §6.5.3.3p1, §6.5.2.1p1)
+#guard rejects (mainOf "return 5.0 % 2;") "an operator on integers has operands of the types double and int"
+#guard rejects (mainOf "return 1 << 2.0;") "an operator on integers"
+#guard rejects (mainOf "return ~1.0;") "the operand of ~ has type double"
+#guard rejects (mainOf "int a[2]; return a[1.0];") "invalid operands of +: int * and double"
+#guard rejects (mainOf "double d = 0; int *p = (int *)d; return 0;") "a cast from double to int *"
+#guard rejects (mainOf "struct { float f : 3; } s; return 0;") "a bit-field of type float"
+-- §7.1.3: the names of the functions are reserved
+#guard rejects "int __safecc_fp_add64(void) { return 0; } int main(void) { double d = 1; return (int)(d + d); }" "reserved"
 
 /-! ## Compilation (`Front.forTarget`, `Compiler.compile`) -/
 

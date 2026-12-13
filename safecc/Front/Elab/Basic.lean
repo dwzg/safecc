@@ -2,6 +2,7 @@
 import safecc.Front.Ast
 import safecc.Front.Headers
 import safecc.C.Syntax
+import safecc.Front.Elab.Fp
 
 /-!
 # Elaboration: environment, types and constant expressions
@@ -131,6 +132,9 @@ structure St where
   that points to the block of arguments, its type, and the slot of the
   first argument after the named ones (`blockPtr`). -/
   va : Option (Ident × CType × Nat) := none
+  /-- The functions for floating arithmetic that the program calls
+  (`Fp.helpers`). -/
+  fpUsed : List String := []
   /-- How many loops are around the current point, inside the innermost
   `switch` or the function; and for each `switch` around it, innermost
   first: the promoted type of its expression, the values of its `case`
@@ -243,6 +247,13 @@ def isInt : CType → Bool
   | .int _ => true
   | _ => false
 
+def isFloat : CType → Bool
+  | .float _ => true
+  | _ => false
+
+/-- Arithmetic types (§6.2.5p18). -/
+def isArith (t : CType) : Bool := isInt t || isFloat t
+
 def isPtr : CType → Bool
   | .pointer .. => true
   | _ => false
@@ -312,7 +323,8 @@ def hasConstMember (t : CType) : E Bool := do
 /-- The value of a constant expression: an integer of a kind, or an
 address: an object with static storage duration or a function, or no
 object (an integer converted to a pointer), and an offset in bytes
-(§6.6p7, p9). -/
+(§6.6p7, p9). A floating value is the integer of its encoding
+(`safecc.Front.Elab.Fp`). -/
 inductive CVal where
   | int (k : IntKind) (v : Int)
   | addr (base : Option Ident) (off : Int)
@@ -400,7 +412,22 @@ def constVal (dm : DataModel) (tenv : TypeEnv) (static : Ident → Bool) : Expr 
     | some true => constVal dm tenv static a
     | some false => constVal dm tenv static b
     | none => none
+  | .call _ (.funcAddr f) args =>
+    -- a floating operation on constants (§6.6p5): its value by the model
+    if f.startsWith Fp.pre then
+      (constInts dm tenv static args).bind fun vs =>
+        (Fp.eval (f.drop Fp.pre.length).toString vs).map fun (k, v) => .int k v
+    else none
   | _ => none
+
+/-- The values of expressions that all are integer constants. -/
+def constInts (dm : DataModel) (tenv : TypeEnv) (static : Ident → Bool) :
+    List Expr → Option (List Int)
+  | [] => some []
+  | e :: es =>
+    match constVal dm tenv static e, constInts dm tenv static es with
+    | some (.int _ v), some vs => some (v :: vs)
+    | _, _ => none
 end
 
 end safecc.Front.Elab

@@ -196,7 +196,10 @@ def rval (v : EV) : E EV := do
     if ← hasVolatileMember v.t then
       err s!"the value of an object of type {v.t}, which has a volatile member, is not supported"
     return { e := .load v.t v.e, t := v.t }
-  | .float _ => err "floating-point values are not supported"
+  | .float k =>
+    if v.volatile then err "volatile objects that are not of integer type are not supported"
+    if (Fp.format k).isNone then err "long double values are not supported"
+    return { e := .load v.t v.e, t := v.t }
   | _ => err s!"an object of type {v.t} has no value"
 
 /-- An integer expression converted to kind `k` (§6.3.1.3). -/
@@ -207,6 +210,86 @@ def kindOf (v : EV) (what : String) : E IntKind :=
   match v.t with
   | .int k => pure k
   | t => err s!"{what} has type {t}, not an integer type"
+
+/-! ## Floating types
+
+A value of a floating type is, in the core program, the integer of its
+encoding, and an operation on it is a call (`safecc.Front.Elab.Fp`). -/
+
+/-- For a floating type that has values: the size in the names of its
+functions, its letter there, and the integer type of its encoding. -/
+def fpInfo (fk : FloatKind) : E (String × String × CType) :=
+  match fk with
+  | .float => pure ("32", "f", .int .uint)
+  | .double => pure ("64", "d", .int .ullong)
+  | .longDouble => err "long double values are not supported"
+
+/-- A call of the function `name` for floating arithmetic, or its value
+if the arguments are constants (§6.6p5). -/
+def fpCall (name : String) (ret : CType) (ps : List CType) (args : List Expr) : E Expr := do
+  let e : Expr := .call (.function ret ps false) (.funcAddr (Fp.pre ++ name)) args
+  match ← cval e with
+  | some (.int k v) => return .intConst k v
+  | _ =>
+    modify fun s => if s.fpUsed.contains name then s else { s with fpUsed := name :: s.fpUsed }
+    return e
+
+/-- The conversion of the value `v` of an arithmetic type to the
+arithmetic type `dst` (§6.3.1.2–§6.3.1.5). From a floating type to an
+integer type other than `_Bool` the fraction is discarded; the value goes
+through `long long`, or `unsigned long long` for a type that has values
+beyond it. -/
+def arithConv (dst : CType) (v : EV) : E Expr := do
+  let dm := (← get).dm
+  match dst, v.t with
+  | .int k, .int _ => return toKind k v
+  | .float fk, .int k =>
+    let (_, c, R) ← fpInfo fk
+    if dm.isSigned k then fpCall ("i2" ++ c) R [.int .llong] [toKind .llong v]
+    else fpCall ("u2" ++ c) R [.int .ullong] [toKind .ullong v]
+  | .int k, .float fk =>
+    let (sz, c, R) ← fpInfo fk
+    if k == .bool then
+      return .cast tInt dst (← fpCall ("nz" ++ sz) tInt [R] [v.e])
+    else if dm.isSigned k || dm.width k < 64 then
+      return toKind k { e := ← fpCall (c ++ "2i") (.int .llong) [R] [v.e], t := .int .llong }
+    else
+      return toKind k { e := ← fpCall (c ++ "2u") (.int .ullong) [R] [v.e], t := .int .ullong }
+  | .float a, .float b =>
+    let (_, ca, Ra) ← fpInfo a
+    let (_, cb, Rb) ← fpInfo b
+    if a == b then return v.e else fpCall (cb ++ "2" ++ ca) Ra [Rb] [v.e]
+  | _, _ => err s!"a value of type {v.t} is not converted to {dst}"
+
+/-- The value of the scalar `v` where it is compared with zero: the
+operand of `!`, `&&`, `||`, the first of `?:`, a controlling expression
+(§6.5.3.3p5, §6.5.13p3, §6.5.14p3, §6.5.15p4, §6.8.4.1p2, §6.8.5p4). -/
+def truth (v : EV) : E Expr := do
+  match v.t with
+  | .float fk =>
+    let (sz, _, R) ← fpInfo fk
+    fpCall ("nz" ++ sz) tInt [R] [v.e]
+  | _ => return v.e
+
+/-- The common real type of two arithmetic types (§6.3.1.8p1). -/
+def commonType (a b : CType) : E CType := do
+  match a, b with
+  | .int ka, .int kb => return .int ((← get).dm.commonKind ka kb)
+  | .float x, .float y =>
+    return .float (if x == .longDouble || y == .longDouble then .longDouble
+      else if x == .double || y == .double then .double else .float)
+  | .float x, .int _ | .int _, .float x => return .float x
+  | _, _ => err s!"operands of the types {a} and {b}, which are not both arithmetic types"
+
+/-- `-v` for a floating `v` (§6.5.3.3p3): the sign bit of the encoding
+changes. -/
+def fpNeg (v : EV) : E EV := do
+  match v.t with
+  | .float fk =>
+    let (sz, _, _) ← fpInfo fk
+    let k : IntKind := if sz == "32" then .uint else .ullong
+    return { e := .binop .bxor k v.e (.intConst k (if sz == "32" then 2 ^ 31 else 2 ^ 63)), t := v.t }
+  | _ => err "elaboration: fpNeg"
 
 /-- Whether two types are compatible (§6.2.7), as far as the core types
 tell: the same type, or arrays of compatible elements one of which has no
@@ -221,6 +304,7 @@ def compatible : CType → CType → Bool
 def convertTo (dst : CType) (v : EV) (what : String) : E Expr := do
   match dst, v.t with
   | .int k, .int _ => return toKind k v
+  | .int _, .float _ | .float _, .int _ | .float _, .float _ => arithConv dst v
   | .int .bool, .pointer .. => return .cast v.t dst v.e
   | .pointer q a, .pointer r b =>
     -- a null pointer constant converts to any pointer type (§6.3.2.3p3)
@@ -494,6 +578,26 @@ def intBinop (op : DataModel.ArithOp) (a b : EV) : E EV := do
     let k := dm.commonKind ka kb
     return { e := .binop op k (toKind k a) (toKind k b), t := .int k }
 
+/-- An arithmetic operator on two arithmetic operands (§6.5.5, §6.5.6):
+the usual arithmetic conversions (§6.3.1.8); for floating operands only
+`+ - * /`, the others take integers (§6.5.5p2, §6.5.7p2, §6.5.10p2). -/
+def arithBinop (op : DataModel.ArithOp) (a b : EV) : E EV := do
+  if !(isFloat a.t || isFloat b.t) || !(isArith a.t && isArith b.t) then return ← intBinop op a b
+  let name ← (match op with
+    | .add => pure "add"
+    | .sub => pure "sub"
+    | .mul => pure "mul"
+    | .div => pure "div"
+    | _ => err s!"an operator on integers has operands of the types {a.t} and {b.t}" : E String)
+  let t ← commonType a.t b.t
+  match t with
+  | .float fk =>
+    let (sz, _, R) ← fpInfo fk
+    let x ← arithConv t a
+    let y ← arithConv t b
+    return { e := ← fpCall (name ++ sz) R [R, R] [x, y], t }
+  | _ => err "elaboration: arithBinop"
+
 /-- The element type of a pointer for arithmetic: a complete object type
 (§6.5.6p2–p3). -/
 def elemOf (v : EV) : E CType := do
@@ -516,10 +620,11 @@ def ptrPlus (p n : EV) (neg : Bool) : E EV := do
 /-- `a + b` (§6.5.6). -/
 def addEV (a b : EV) : E EV := do
   match a.t, b.t with
-  | .int _, .int _ => intBinop .add a b
   | .pointer .., .int _ => ptrPlus a b false
   | .int _, .pointer .. => ptrPlus b a false
-  | _, _ => err s!"invalid operands of +: {a.t} and {b.t}"
+  | ta, tb =>
+    if isArith ta && isArith tb then arithBinop .add a b
+    else err s!"invalid operands of +: {a.t} and {b.t}"
 
 /-- `*p` for a pointer value `p` (§6.5.3.2p4). -/
 def derefEV (p : EV) : E EV := do
@@ -533,6 +638,18 @@ def derefEV (p : EV) : E EV := do
 /-- A comparison (§6.5.8, §6.5.9). -/
 def cmpEV (op : DataModel.CmpOp) (a b : EV) : E EV := do
   let eq := op == .eq || op == .ne
+  if (isFloat a.t || isFloat b.t) && isArith a.t && isArith b.t then
+    -- §6.5.8p3, §6.5.9p4: the usual arithmetic conversions
+    let t ← commonType a.t b.t
+    match t with
+    | .float fk =>
+      let (sz, _, R) ← fpInfo fk
+      let name := match op with
+        | .eq => "eq" | .ne => "ne" | .lt => "lt" | .le => "le" | .gt => "gt" | .ge => "ge"
+      let x ← arithConv t a
+      let y ← arithConv t b
+      return { e := ← fpCall (name ++ sz) tInt [R, R] [x, y], t := tInt }
+    | _ => err "elaboration: cmpEV"
   match a.t, b.t with
   | .int ka, .int kb =>
     let k := (← get).dm.commonKind ka kb
@@ -648,11 +765,39 @@ def volatileOpEV (op : DataModel.ArithOp) (post : Bool) (lk : IntKind) (l r : EV
                 | none => body,
            t := l.t }
 
+/-- `l op= r` where `l` or `r` has a floating type (§6.5.16.2p3):
+`l = l op r` with `l` evaluated once. The address of `l` is kept in a
+temporary object if `l` is not simple, and so is the old value, for the
+result of the postfix operators (§6.5.2.4p2). The order is that of the
+core language for integers: the address, the old value, the right
+operand, the store. -/
+def fpAssignOp (op : DataModel.ArithOp) (post : Bool) (l r : EV) : E EV := do
+  if l.volatile then err "compound assignment of a volatile object with a floating operand is not supported"
+  let new (cur : EV) : E Expr := do convertTo l.t (← arithBinop op cur r) "assignment"
+  if l.bits.isSome then return ← bitAssign l new post
+  let pt : CType := .pointer {} l.t
+  let (pre, lv) ← (if simpleLv l.e then pure (none, l.e) else do
+    let c ← tempVar pt
+    pure (some (Expr.assign pt (.var c) (.addrOf l.e)), Expr.deref (.load pt (.var c)))
+    : E (Option Expr × Expr))
+  let cur ← rval { e := lv, t := l.t, lv := true }
+  let body ← (if post then do
+      let old ← tempVar l.t
+      let oldV : EV := { e := .load l.t (.var old), t := l.t }
+      let n ← new oldV
+      pure (Expr.comma (.assign l.t (.var old) cur.e) (.comma (.assign l.t lv n) oldV.e))
+    else do pure (Expr.assign l.t lv (← new cur)) : E Expr)
+  return { e := match pre with
+                | some a => .comma a body
+                | none => body,
+           t := l.t }
+
 /-- `l op= r` (§6.5.16.2), and `++` and `--` with `r` 1 (§6.5.2.4,
 §6.5.3.1): `post` gives the value before the assignment. -/
 def assignOpEV (op : DataModel.ArithOp) (post : Bool) (l r : EV) : E EV := do
   requireModifiable l
   let dm := (← get).dm
+  if isFloat l.t || (isInt l.t && isFloat r.t) then return ← fpAssignOp op post l r
   match l.t with
   | .int lk =>
     if l.bits.isSome then

@@ -200,7 +200,7 @@ def inBlock (p : E (List Stmt)) : E Stmt := do
 def elabCond (e : Ast.Expr) (what : String) : E Expr := do
   let v ← rval (← elabExpr fuel e)
   requireScalar v what
-  return v.e
+  truth v
 
 /-- An expression evaluated for its effects (§6.8.3p2). -/
 def elabEffect (e : Ast.Expr) : E Expr := do return (← rval (← elabExpr fuel e)).e
@@ -427,7 +427,7 @@ def elabFun (specs : List Ast.Spec) (d : Ast.Declarator) (body : List Ast.BlockI
 
 /-- The core program of a translation unit (§6.9), for the data model
 `dm`. -/
-def elabProgram (dm : DataModel) (tu : Ast.TransUnit) : Except String Program := do
+def elabUnit (dm : DataModel) (tu : Ast.TransUnit) : Except String (Program × List String) := do
   let run : E Unit := do
     for d in tu do
       match d with
@@ -458,8 +458,28 @@ def elabProgram (dm : DataModel) (tu : Ast.TransUnit) : Except String Program :=
         throw s!"the object '{o.name}' has the incomplete type {o.ty.ty} (C17 6.9.2p3)"
       globals := globals ++
         [{ name := o.name, ty := o.ty.ty, readOnly := o.ty.const, init := o.init.getD [] }]
-  return { composites := s.composites.toList, globals := globals, funs := s.funs.toList,
-           main := "main" }
+  return ({ composites := s.composites.toList, globals := globals, funs := s.funs.toList,
+            main := "main" }, s.fpUsed)
+
+/-- The core program of a translation unit for the target `t`: floating
+values are the integers of their encodings, and the functions for
+floating arithmetic that the program calls are part of it
+(`safecc.Front.Elab.Fp`). -/
+def elabProgram (t : Target) (tu : Ast.TransUnit) : Except String Program := do
+  let (p, used) ← elabUnit t.dataModel tu
+  let p := Fp.coreProgram p
+  if used.isEmpty then return p
+  if p.funs.any (·.name.startsWith Fp.pre) then
+    throw s!"an identifier that starts with {Fp.pre} is reserved for floating-point arithmetic"
+  let fail {α : Type} (e : String) : Except String α :=
+    throw s!"the functions for floating-point arithmetic: {e}"
+  match Id.run (parseFile t (fun _ => (none : Option String)) "<floating-point arithmetic>"
+      (Fp.source used)) with
+  | .error e => fail e
+  | .ok rtu =>
+    match elabUnit t.dataModel rtu with
+    | .error e => fail e
+    | .ok (rt, _) => return { p with funs := rt.funs.filter (·.name != "main") ++ p.funs }
 
 end safecc.Front.Elab
 
@@ -471,6 +491,6 @@ def elabFile {m : Type → Type} [Monad m] (t : Target) (read : String → m (Op
     (path src : String) : m (Except String safecc.C.Program) := do
   match ← parseFile t read path src with
   | .error e => pure (.error e)
-  | .ok tu => pure (Elab.elabProgram t.dataModel tu)
+  | .ok tu => pure (Elab.elabProgram t tu)
 
 end safecc.Front

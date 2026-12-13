@@ -223,6 +223,43 @@ for f in tests/Run/reject/*.c; do
 done
 echo "source  ok   $n programs of tests/Run/reject: rejected by safecc${hosts[*]:+ and ${hosts[*]}}"
 
+# The programs of tests/Exec are too long for the interpreter: gcc and
+# clang, natively at -O0 and -O2, give the exit status, and the executables
+# safecc compiles must give the same under qemu-riscv64 and qemu-riscv32.
+n=0
+if [ "${#hosts[@]}" -gt 0 ]; then
+  for f in tests/Exec/*.c; do
+    name="$(basename "$f" .c)"
+    want=
+    for c in "${hosts[@]}"; do
+      for o in -O0 -O2; do
+        "$c" -std=c17 -funsigned-char -w "$o" "$f" -o "$dir/run.bin"
+        set +e; "$dir/run.bin"; status=$?; set -e
+        if [ -z "$want" ]; then want=$status; fi
+        if [ "$status" -ne "$want" ]; then
+          echo "exec    FAIL $name ($c $o): exit $status, ${hosts[0]} -O0 exits $want"; exit 1
+        fi
+      done
+    done
+    for pair in "rv64 qemu-riscv64" "rv32 qemu-riscv32"; do
+      set -- $pair
+      if ! .lake/build/bin/safecc "$f" -o "$dir/run.elf" --target "$1" 2>"$dir/run.err"; then
+        echo "exec    FAIL $name ($1): $(head -n 1 "$dir/run.err")"; exit 1
+      fi
+      if command -v "$2" >/dev/null 2>&1; then
+        set +e; timeout 60 "$2" "$dir/run.elf"; status=$?; set -e
+        if [ "$status" -ne "$want" ]; then
+          echo "exec    FAIL $name ($2): exit $status, ${hosts[0]} exits $want"; exit 1
+        fi
+      fi
+    done
+    n=$((n + 1))
+  done
+  echo "exec    ok   $n programs of tests/Exec: ${hosts[*]} and executables agree"
+else
+  echo "exec    skip tests/Exec: no host C compiler"
+fi
+
 # The layout of structures with bit-fields: tests/Layout has static
 # assertions for each target, which safecc must accept, and clang for that
 # target where it has it.

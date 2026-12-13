@@ -194,7 +194,10 @@ def zeroOf (t : CType) : E Expr :=
   match t with
   | .int k => pure (.intConst k 0)
   | .pointer .. => pure (.nullPtr t)
-  | _ => err "floating-point values are not supported"
+  -- positive zero: the encoding 0
+  | .float .float => pure (.intConst .uint 0)
+  | .float .double => pure (.intConst .ullong 0)
+  | _ => err "long double values are not supported"
 
 /-- Whether an object of type `t` has bit-fields, at any depth. -/
 def hasBitFields (s : St) : Nat → CType → Bool
@@ -300,6 +303,8 @@ def staticItems (t : QType) (leaves : List Leaf) (used : Nat) : E (List InitItem
     | none, _, _ => pure ()
     match l.ty, ← cval l.val with
     | .int k, some (.int _ v) => items := items ++ [.int l.off k v]
+    -- a floating value is the integer of its encoding (`Fp`)
+    | .float _, some (.int k v) => items := items ++ [.int l.off k v]
     | .pointer .., some (.addr (some x) d) =>
       if d < 0 then err "an address constant before the start of its object is not supported"
       noteRef x

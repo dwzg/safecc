@@ -16,9 +16,12 @@ checked; a violation is an error.
 Types and expressions depend on each other (array sizes, `sizeof`), so
 the functions are in one recursion, on fuel that bounds its depth.
 
-Not supported yet (an error says so): floating-point values (the types
-can be named: objects of them have a size, an alignment and no value that
-an expression could use), complex types, volatile bit-fields, flexible
+Values of the types `float` and `double` are integers here, and their
+operations calls (`safecc.Front.Elab.Fp`, `Conv.lean`).
+
+Not supported yet (an error says so): values of type `long double` (the
+type can be named: objects of it have a size, an alignment and no value
+that an expression could use), complex types, volatile bit-fields, flexible
 array members, the value of a structure with a volatile member as a whole,
 variably modified types, functions without a prototype (`()` declares no
 parameters), volatile objects that
@@ -345,11 +348,6 @@ def elabDirect : Nat → QType → Ast.DirectDecl → E DeclInfo
       | [(none, { ty := .void, const := false, volatile := false })] => []
       | ps => ps
     if params.any fun (_, pt) => pt.ty == .void then err "a parameter of type void (C17 6.7.6.3p10)"
-    let isFloat : CType → Bool
-      | .float _ => true
-      | _ => false
-    if isFloat t.ty || params.any (fun (_, pt) => isFloat pt.ty) then
-      err "functions with floating-point parameters or results are not supported"
     let fty : CType := .function t.ty (params.map (·.2.ty)) variadic
     let r ← elabDirect n { ty := fty } d
     return if Parse.isJustName d then { r with params := some params } else r
@@ -407,7 +405,16 @@ def elabExpr : Nat → Ast.Expr → E EV
       | none => err s!"'{x}' is not declared (C17 6.5.1p2)"
     | .const (.int v k) => return { e := .intConst k v, t := .int k }
     | .const (.char v k) => return { e := .intConst k v, t := .int k }
-    | .const _ => err "floating constants are not supported"
+    | .const (.float sp) =>
+      -- §6.4.4.2: the encoding of the nearest value of the type
+      match Fp.literal sp with
+      | .ok (fk, bits) =>
+        let (_, _, R) ← fpInfo fk
+        match R with
+        | .int k => return { e := .intConst k bits, t := .float fk }
+        | _ => err "elaboration: floating constant"
+      | .error e => err e
+    | .const _ => err "elaboration: unknown constant"
     | .string (.str k vals) =>
       -- §6.4.5p6: an array of static storage duration with the characters and a zero
       let name ← globalName ".str"
@@ -440,7 +447,9 @@ def elabExpr : Nat → Ast.Expr → E EV
           let v ← rval (← elabExpr n a)
           match v.t with
           | .int k => extra := extra ++ [(.int (dm.promote k), toKind (dm.promote k) v)]
-          | .pointer .. | .composite .. => extra := extra ++ [(v.t, v.e)]
+          | .float .float =>
+            extra := extra ++ [(.float .double, ← arithConv (.float .double) v)]
+          | .float _ | .pointer .. | .composite .. => extra := extra ++ [(v.t, v.e)]
           | t => err s!"an argument of type {t}"
         let cty := coreFunType r ps variadic
         if !hasBlock ps variadic then return { e := .call cty f.e named, t := r }
@@ -578,9 +587,12 @@ def elabExpr : Nat → Ast.Expr → E EV
     | .unary "!" e =>
       let v ← rval (← elabExpr n e)
       requireScalar v "the operand of !"
-      return { e := .lnot v.e, t := tInt }
+      return { e := .lnot (← truth v), t := tInt }
     | .unary op e =>
       let v ← rval (← elabExpr n e)
+      -- §6.5.3.3p1: `+` and `-` take an arithmetic operand, `~` an integer
+      if isFloat v.t && op == "+" then return v
+      if isFloat v.t && op == "-" then return ← fpNeg v
       let k := dm.promote (← kindOf v s!"the operand of {op}")
       let e' := toKind k v
       if op == "+" then return { e := e', t := .int k }
@@ -615,6 +627,10 @@ def elabExpr : Nat → Ast.Expr → E EV
         else return { e := .cast v.t t v.e, t := t }
       | .pointer .., .pointer .. =>
         return { e := if v.t == t then v.e else .cast v.t t v.e, t := t }
+      | .int _, .float _ | .float _, .int _ | .float _, .float _ =>
+        return { e := ← arithConv t v, t := t }
+      | .pointer .., .float _ | .float _, .pointer .. =>
+        err s!"a cast from {v.t} to {t} (C17 6.5.4p4)"
       | _, _ => err s!"a cast from {v.t} to {t} (C17 6.5.4p2)"
     | .binary op a b =>
       let a ← rval (← elabExpr n a)
@@ -623,7 +639,9 @@ def elabExpr : Nat → Ast.Expr → E EV
       | .land | .lor =>
         requireScalar a "an operand of a logical operator"
         requireScalar b "an operand of a logical operator"
-        return { e := if op == .land then .logAnd a.e b.e else .logOr a.e b.e, t := tInt }
+        let x ← truth a
+        let y ← truth b
+        return { e := if op == .land then .logAnd x y else .logOr x y, t := tInt }
       | .add => addEV a b
       | .sub =>
         match a.t, b.t with
@@ -635,18 +653,24 @@ def elabExpr : Nat → Ast.Expr → E EV
           let d : EV := { e := .ptrDiff elem a.e b.e, t := .int .long }
           return { e := toKind pd d, t := .int pd }
         | .pointer .., .int _ => ptrPlus a b true
-        | _, _ => intBinop .sub a b
+        | _, _ => arithBinop .sub a b
       | op =>
         match arithOp op, cmpOp op with
-        | some aop, _ => intBinop aop a b
+        | some aop, _ => arithBinop aop a b
         | _, some cop => cmpEV cop a b
         | _, _ => err "elaboration: unknown binary operator"
     | .cond c a b =>
       let c ← rval (← elabExpr n c)
       requireScalar c "the first operand of ?:"
+      let c : EV := { c with e := ← truth c }
       let a ← rval (← elabExpr n a)
       let b ← rval (← elabExpr n b)
       -- §6.5.15p3, p5, p6
+      if (isFloat a.t || isFloat b.t) && isArith a.t && isArith b.t then
+        let t ← commonType a.t b.t
+        let x ← arithConv t a
+        let y ← arithConv t b
+        return { e := .cond c.e x y, t := t }
       match a.t, b.t with
       | .int ka, .int kb =>
         let k := dm.commonKind ka kb
