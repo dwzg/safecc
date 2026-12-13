@@ -142,7 +142,7 @@ theorem sim_reg (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List Ac
     {M : Raw.Mem} {s : State} (hrel : Rel t ctx c B FB top S0 (.run a R stk, M) s) {o : Op}
     {nx : Nat} (hc : a.fd.body.code[a.pc]? = some (.op o nx)) {d : Nat} (hdest : o.dest = some d)
     (hd : d ≠ Stk.tp) {l : List Instr}
-    (he : Emit.trInstr t.xlen (Emit.envOf t ctx) (wb t) a.fd.ret (.op o nx) = l.map fixed ++ [jmp nx])
+    (he : trI t ctx a.fd a.pc (.op o nx) = sq t ctx a.fd a.pc l nx)
     (hl : ∀ x ∈ l, simple x = true) (hns : ∀ x ∈ l, isMem x = false) {v : Raw.Val}
     (hb : Bnd t.xlen v)
     (hspec : ∃ x, l.foldl (sexec (cfgOf t ctx c V)) s = (s.set Emit.t4 x).set (reg d) (v.bits t.xlen))
@@ -171,9 +171,9 @@ theorem sim_reg (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List Ac
   obtain ⟨hnx, hclx⟩ := hsu nx (by simp [Emit.succs])
   obtain ⟨htp, hra⟩ := hop hcl0
   obtain ⟨x, hx⟩ := hspec
-  have hrun := run_node (V := V) H.valid hp hc he hnx hl (clean_noMem _ _ hns) hspc
+  obtain ⟨k, y, hrun⟩ := run_node (V := V) H.valid hp hc he hnx hl (clean_noMem _ _ hns) hspc
   rw [hx] at hrun
-  refine ⟨l.length, _, hrun, ?_⟩
+  refine ⟨k, _, hrun, Rel.set_t4 ?_ y⟩
   have hrg' := (hrg.set_t4 x).set hd32 hdo hdg hb (fun e => absurd e hdsp)
   refine rel_next hk hg hp hfr htp hra hnx hclx hmi (by exact (hmr.set _ _).set _ _) ?_
     (hrg'.with_pc _) ?_ rfl rfl ?_
@@ -186,18 +186,16 @@ theorem sim_reg (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List Ac
 
 /-! ## The operations -/
 
-theorem trInstr_op {X W : Nat} {E : Emit.Env} {ret : safecc.C.CType} {o : Op} {nx : Nat}
+theorem trInstr_op {X W : Nat} {E : Emit.Env} {ret : safecc.C.CType} {fr : Bool} {ft : Nat → Bool}
+    {o : Op} {nx : Nat}
     (hnc : FrameProof.NotCall o) (htp : ∀ d a k, o = .alui .add d a k → d ≠ Stk.tp) :
-    Emit.trInstr X E W ret (.op o nx) = (Emit.trOp X E o).map fixed ++ [jmp nx] := by
+    Emit.trInstr X E W ret fr ft (.op o nx) = Emit.seq fr ft (Emit.trOp X E o) nx := by
   cases o with
   | call => exact absurd hnc id
   | alui op d a k =>
     cases op <;> simp only [Emit.trInstr, Emit.trOp]
     simp [htp d a k rfl]
   | _ => rfl
-
-theorem set_t4_self (s : State) : s.set Emit.t4 (s.get Emit.t4) = s :=
-  set_get_self s t4_ne_zero
 
 theorem view_low {R sl : Raw.Regs} {l : Nat} (h : l < 32) : Raw.view R sl l = R l := by
   simp [Raw.view, h]
@@ -213,7 +211,7 @@ theorem sim_reg' (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List A
     {M : Raw.Mem} {s : State} (hrel : Rel t ctx c B FB top S0 (.run a R stk, M) s) {o : Op}
     {nx : Nat} (hc : a.fd.body.code[a.pc]? = some (.op o nx)) {d : Nat} (hdest : o.dest = some d)
     (hd : d ≠ Stk.tp) {l : List Instr}
-    (he : Emit.trInstr t.xlen (Emit.envOf t ctx) (wb t) a.fd.ret (.op o nx) = l.map fixed ++ [jmp nx])
+    (he : trI t ctx a.fd a.pc (.op o nx) = sq t ctx a.fd a.pc l nx)
     (hl : ∀ x ∈ l, simple x = true) (hns : ∀ x ∈ l, isMem x = false) {v : Raw.Val}
     (hb : Bnd t.xlen v)
     (hspec : l.foldl (sexec (cfgOf t ctx c V)) s = s.set (reg d) (v.bits t.xlen))
@@ -244,8 +242,8 @@ theorem sim_regop (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List 
   cases hss with
   | run hk hg hp hpc hfr hrg hspc hcl hop =>
   obtain ⟨S, -, -, hok, -⟩ := hg.node hc
-  have he := trInstr_op (X := t.xlen) (E := Emit.envOf t ctx) (W := wb t) (ret := a.fd.ret)
-    (nx := nx) hnc htp
+  have he : trI t ctx a.fd a.pc (.op o nx) =
+      sq t ctx a.fd a.pc (Emit.trOp t.xlen (Emit.envOf t ctx) o) nx := trInstr_op hnc htp
   have hX := H.xlen
   have hx0 : 0 < t.xlen := by have := H.x32; omega
   have hcx : (cfgOf t ctx c V).xlen = t.xlen := rfl

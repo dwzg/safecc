@@ -13,9 +13,10 @@ RISC-V code for the machine model `safecc.Rv`
 (`docs/planning/04-compiler.md`, "Pass 10").
 
 * **Nodes.** Each node becomes a short sequence of instructions, which
-  ends by jumping to its successor. A function's sequences lie one after
-  another in the text region; their lengths do not depend on any address,
-  so the layout comes first and the jumps are resolved after it.
+  ends by jumping to its successor unless that lies next ("Control"). A
+  function's sequences lie one after another in the text region; their
+  lengths do not depend on any address, so the layout comes first and the
+  jumps are resolved after it.
 * **Registers.** Stack-pointer registers are machine registers. `t4`
   (`x29`) is the pass's scratch register, and `ra` (`x1`) the link
   register; the program names neither, nor `x0` (`check`).
@@ -30,10 +31,16 @@ RISC-V code for the machine model `safecc.Rv`
 * **Function addresses.** A function's address (its one-byte allocation,
   §6.3.2.1p4) holds a *trampoline*, `auipc t4` and `jalr x0`, to its code:
   a call is `jalr ra, 0(f)`.
+* **Control.** A function's nodes lie in descending order (`code`). A
+  node that continues at the node that lies next ends without a jump
+  (`fallsTo`, `seq`); a conditional node skips its one jump when either
+  successor lies next. A jump is `jal x0`, which reaches 1 MiB; in a
+  function whose code may be longer (`isFar`) every jump is `auipc t4`
+  and `jalr x0` (`goto`).
 * **Linking** (`link`) resolves the addresses of objects and functions from
   start-up, places the code from the text base `TB`, and refuses an
-  instruction its immediates do not fit (`Rv.Instr.valid`), such as a
-  jump too far. The proof then needs no range argument.
+  instruction its immediates do not fit (`Rv.Instr.valid`). The proof
+  then needs no range argument.
 -/
 
 namespace safecc.Compiler.Emit
@@ -65,8 +72,38 @@ abbrev Item := (Node → Nat) → Nat → Instr
 
 def fixed (i : Instr) : Item := fun _ _ => i
 
-/-- Jump to node `s`. -/
+/-- Jump to node `s`, within 1 MiB. -/
 def jmp (s : Node) : Item := fun L a => .jal zero ((L s : Int) - a)
+
+/-- The first instruction of a jump to node `s` at any distance: `t4`
+gets the address of `s` but for its low 12 bits. -/
+def farHi (s : Node) : Item := fun L a =>
+  let d : Int := (L s : Int) - a
+  .auipc t4 ((d - Int.bmod d 4096) / 4096)
+
+/-- The second instruction, 4 bytes after the first: the jump, with the
+low 12 bits. -/
+def farLo (s : Node) : Item := fun L a =>
+  let d : Int := (L s : Int) - (a - 4 : Nat)
+  .jalr zero t4 (Int.bmod d 4096)
+
+/-- A jump to node `s`: one instruction, or two in a function whose code
+is too long for a `jal` (`far`). It may change `t4`. -/
+def goto (far : Bool) (s : Node) : List Item := if far then [farHi s, farLo s] else [jmp s]
+
+/-- The instructions of a jump. -/
+def gotoLen (far : Bool) : Nat := if far then 2 else 1
+
+/-- The end of a node that continues at `s`: nothing where `s` lies next
+(`ft`), else a jump. -/
+def tail (far : Bool) (ft : Node → Bool) (s : Node) : List Item :=
+  if ft s then [] else goto far s
+
+/-- The items of a node of straight-line instructions `pre` that
+continues at `s`. A node without instructions keeps its jump, so that
+every node takes a step of the machine. -/
+def seq (far : Bool) (ft : Node → Bool) (pre : List Instr) (s : Node) : List Item :=
+  pre.map fixed ++ if pre.isEmpty then goto far s else tail far ft s
 
 /-! ## Constants -/
 
@@ -254,31 +291,38 @@ def retVal (ret : CType) : Option Nat → List Instr
 def raOff (W : Nat) : Int := (E.room : Int) - W
 
 /-- The instructions of a node of a function returning `ret`, with words of
-`W` bytes. -/
-def trInstr (W : Nat) (ret : CType) : Stk.Instr → List Item
-  | .jump n s => (addSp X n).map fixed ++ [jmp s]
-  | .alloc n s => (addSp X (-(n : Int))).map fixed ++ [jmp s]
-  | .op (.call _ _ f _) s => [fixed (.jalr ra (reg f) 0), jmp s]
+`W` bytes. `far` says how the function jumps (`goto`) and `ft` which nodes
+lie next after this one (`tail`).
+
+A conditional node branches over its one jump: to the second successor
+when the first lies next, else to the first, and then to the second
+unless that one lies next. The caller's jump after a call stays: its
+callee returns to it. -/
+def trInstr (W : Nat) (ret : CType) (far : Bool) (ft : Node → Bool) : Stk.Instr → List Item
+  | .jump n s => seq far ft (addSp X n) s
+  | .alloc n s => seq far ft (addSp X (-(n : Int))) s
+  | .op (.call _ _ f _) s => fixed (.jalr ra (reg f) 0) :: goto far s
   | .op (.alui .add d a k) s =>
     if d = Stk.tp then
       if 0 ≤ k then
-        (aluImm X .add (reg d) (reg a) k ++
-          withOff X (reg Stk.tp) (raOff E W) fun r i => .store (stw X) r ra i).map fixed ++ [jmp s]
+        seq far ft (aluImm X .add (reg d) (reg a) k ++
+          withOff X (reg Stk.tp) (raOff E W) fun r i => .store (stw X) r ra i) s
       else
-        ((withOff X (reg Stk.tp) (raOff E W) fun r i => .load (ldw X) ra r i) ++
-          aluImm X .add (reg d) (reg a) k).map fixed ++ [jmp s]
-    else (aluImm X .add (reg d) (reg a) k).map fixed ++ [jmp s]
-  | .op o s => (trOp X E o).map fixed ++ [jmp s]
-  | .cond t s1 s2 => [fixed (.branch .beq (reg t) zero 8), jmp s1, jmp s2]
+        seq far ft ((withOff X (reg Stk.tp) (raOff E W) fun r i => .load (ldw X) ra r i) ++
+          aluImm X .add (reg d) (reg a) k) s
+    else seq far ft (aluImm X .add (reg d) (reg a) k) s
+  | .op o s => seq far ft (trOp X E o) s
+  | .cond t s1 s2 =>
+    if ft s1 then fixed (.branch .bne (reg t) zero (4 + 4 * gotoLen far)) :: goto far s2
+    else fixed (.branch .beq (reg t) zero (4 + 4 * gotoLen far)) :: (goto far s1 ++ tail far ft s2)
   | .jumpTable t cases dflt =>
     (cases.flatMap fun (k, s) =>
-      (li X t4 k).map fixed ++ [fixed (.branch .bne (reg t) t4 8), jmp s]) ++ [jmp dflt]
+      (li X t4 k).map fixed ++
+        fixed (.branch .bne (reg t) t4 (4 + 4 * gotoLen far)) :: goto far s) ++ goto far dflt
   | .ret n t => (addSp X n ++ retVal X E ret t).map fixed ++ [fixed (.jalr zero ra 0)]
-  | .copy dst src n s => (copyBytes X dst src n).map fixed ++ [jmp s]
-  | .ldf d off s => (withOff X (reg Stk.tp) off fun r i => .load (ldw X) (reg d) r i).map fixed ++
-      [jmp s]
-  | .stf off a s => (withOff X (reg Stk.tp) off fun r i => .store (stw X) r (reg a) i).map fixed ++
-      [jmp s]
+  | .copy dst src n s => seq far ft (copyBytes X dst src n) s
+  | .ldf d off s => seq far ft (withOff X (reg Stk.tp) off fun r i => .load (ldw X) (reg d) r i) s
+  | .stf off a s => seq far ft (withOff X (reg Stk.tp) off fun r i => .store (stw X) r (reg a) i) s
   -- the status is in `a0` already
   | .exit => (li X t4 E.halt).map fixed ++ [fixed (.jalr zero t4 0)]
   | .unreachable => []
@@ -409,19 +453,46 @@ def check (t : safecc.Target) (prog : Stk.Program) (B : Nat) (frame : Ident → 
 
 /-! ## Layout and linking -/
 
+/-- Whether the `k` nodes from `m` are all unreachable: they have no
+instructions. -/
+def clearFrom (g : Graph) : Nat → Nat → Bool
+  | 0, _ => true
+  | k + 1, m =>
+    (match g.code[m]? with
+      | some .unreachable => true
+      | _ => false) && clearFrom g k (m + 1)
+
+/-- Whether node `s` lies next after node `n` in the code: it has a lower
+number and the nodes between have no instructions. -/
+def fallsTo (g : Graph) (n s : Nat) : Bool := decide (s < n) && clearFrom g (n - s - 1) (s + 1)
+
+/-- The items of each node of a function that jumps as `far` says. -/
+def itemsWith (X W : Nat) (E : Env) (f : Stk.FunDef) (far : Bool) : Array (List Item) :=
+  f.body.code.mapIdx fun n i => trInstr X E W f.ret far (fallsTo f.body n) i
+
+/-- Whether a function's code, with one instruction to a jump, may be
+longer than a `jal` reaches (1 MiB, the RISC-V Unprivileged
+specification, "Unconditional Jumps"). -/
+def isFar (X W : Nat) (E : Env) (f : Stk.FunDef) : Bool :=
+  decide (2 ^ 20 ≤ 4 * ((itemsWith X W E f false).toList.map List.length).sum)
+
 /-- The items of each node of a function. -/
 def items (X W : Nat) (E : Env) (f : Stk.FunDef) : Array (List Item) :=
-  f.body.code.map (trInstr X E W f.ret)
+  itemsWith X W E f (isFar X W E f)
 
-/-- The offset of node `n` from the function's start. -/
+/-- The offset of node `n` from the function's start. The nodes lie in
+descending order, the last node first: the passes before number a node
+after its successor, so that most nodes are followed by the node they
+continue at. -/
 def nodeOff (its : Array (List Item)) (n : Nat) : Nat :=
-  4 * ((its.toList.take n).map List.length).sum
+  4 * ((its.toList.drop (n + 1)).map List.length).sum
 
-/-- A function's code from address `b`, in order. -/
+/-- A function's code from address `b`: its nodes in descending order. -/
 def code (its : Array (List Item)) (b : Nat) : List Instr :=
   let L : Node → Nat := fun n => b + nodeOff its n
-  (List.range its.size).flatMap fun n =>
-    ((its.getD n []).zipIdx).map fun (it, j) => it L (L n + 4 * j)
+  (List.range its.size).flatMap fun k =>
+    ((its.getD (its.size - 1 - k) []).zipIdx).map fun (it, j) =>
+      it L (L (its.size - 1 - k) + 4 * j)
 
 /-- The running sums of a list from `acc`: before each element, and at the
 end. -/
@@ -441,25 +512,33 @@ theorem sumsFrom_getD (l : List Nat) (acc n : Nat) :
       simp only [sumsFrom, List.getElem?_cons_succ, List.take_succ_cons, List.sum_cons] at this ⊢
       rw [← Nat.add_assoc, this, Nat.add_assoc]
 
+theorem sum_drop (l : List Nat) (n : Nat) : (l.drop n).sum = l.sum - (l.take n).sum := by
+  have := congrArg List.sum (List.take_append_drop n l)
+  rw [List.sum_append] at this
+  omega
+
 /-- `code` with the offsets of the nodes computed once, for the compiled
 compiler: `code` itself takes time quadratic in the number of nodes. -/
 def codeFast (its : Array (List Item)) (b : Nat) : List Instr :=
   let lens := its.toList.map List.length
   let sums := (sumsFrom lens 0).toArray
   let total := lens.sum
-  let L : Node → Nat := fun n => b + 4 * (sums[n]?.getD total)
-  (List.range its.size).flatMap fun n =>
-    ((its.getD n []).zipIdx).map fun (it, j) => it L (L n + 4 * j)
+  let L : Node → Nat := fun n => b + 4 * (total - sums[n + 1]?.getD total)
+  (List.range its.size).flatMap fun k =>
+    ((its.getD (its.size - 1 - k) []).zipIdx).map fun (it, j) =>
+      it L (L (its.size - 1 - k) + 4 * j)
 
 @[csimp] theorem code_eq_codeFast : @code = @codeFast := by
   funext its b
   have hL : ∀ n, nodeOff its n =
-      4 * (((sumsFrom (its.toList.map List.length) 0).toArray)[n]?.getD
-        (its.toList.map List.length).sum) := by
+      4 * ((its.toList.map List.length).sum -
+        ((sumsFrom (its.toList.map List.length) 0).toArray)[n + 1]?.getD
+          (its.toList.map List.length).sum) := by
     intro n
-    have := sumsFrom_getD (its.toList.map List.length) 0 n
+    have := sumsFrom_getD (its.toList.map List.length) 0 (n + 1)
     simp only [Nat.zero_add] at this
-    simp only [nodeOff, List.getElem?_toArray, this, List.map_take]
+    simp only [nodeOff, List.getElem?_toArray, this]
+    rw [List.map_drop, sum_drop]
   simp only [code, codeFast, hL]
 
 /-- A trampoline at `p` to code at `c`: `auipc t4` with the upper bits of

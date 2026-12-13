@@ -24,9 +24,6 @@ section Resume
 
 variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Nat → Bool} {B FB top : Nat} {S0 : List Slot}
 
-theorem set_zero (s : State) (v : Nat) : s.set Emit.zero v = s := by
-  simp [State.set, Emit.zero]
-
 /-- The caller resumes (§6.8.6.4p2): the jump where its callee returned
 goes to its node. -/
 theorem sim_resume (H : Hyp t ctx c) {R : Raw.Regs} {a : Activation} {stk : List Activation}
@@ -43,16 +40,10 @@ theorem sim_resume (H : Hyp t ctx c) {R : Raw.Regs} {a : Activation} {stk : List
   cases hk with
   | @cons _ e r q _ bf r' hk hg hp hpc' hcl hra hrt =>
   subst hpc
-  obtain ⟨hcode, hpos, h4, hlt, htg, htg4⟩ := hrt
-  have h1 : (Rv.lts (cfgOf t ctx c V)).run 1 s = .ok { s with pc := nodeAddr t ctx a.fd bf a.pc } := by
-    refine run_one (cfgOf t ctx c V) (by show s.pc ≠ c.halt; omega) hcode
-      (H.valid _ _ hcode) ?_
-    simp only [Rv.exec, set_zero, Rv.jumpTo]
-    rw [show (s.pc : Int) + ((nodeAddr t ctx a.fd bf a.pc : Nat) - s.pc) =
-      ((nodeAddr t ctx a.fd bf a.pc : Nat) : Int) by omega,
-      show (cfgOf t ctx c V).xlen = t.xlen from rfl, trunc_nat htg]
-    simp only [htg4, ↓reduceIte]
-  refine ⟨0, _, h1, hmi, hmr, hev, .run (hk.mem fun _ _ _ => rfl) hg hp hpc' hfr (hrg.with_pc _)
+  obtain ⟨hj, hpos, h4, hlt, htg, htg4⟩ := hrt
+  obtain ⟨k, x, hrun⟩ := run_jump (V := V) H.valid s hj hpos htg htg4
+  refine ⟨k, _, hrun, Rel.set_t4 ?_ x⟩
+  exact ⟨hmi, hmr, hev, .run (hk.mem fun _ _ _ => rfl) hg hp hpc' hfr (hrg.with_pc _)
     rfl (fun h => by rw [hcl] at h; cases h) fun _ => ⟨htp, hra⟩⟩
 
 end Resume
@@ -85,20 +76,22 @@ theorem sim_callNode (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : Li
   obtain ⟨hnx, hclx⟩ := hsu nx (by simp [Emit.succs])
   obtain ⟨S, -, -, hok, -⟩ := hg.node hc
   obtain ⟨hf, hfo⟩ := instrOk_regs hok (l := f) (by simp [Emit.regs, Allocate.Op.uses])
-  have he : Emit.trInstr t.xlen (Emit.envOf t ctx) (wb t) a.fd.ret (.op (.call d fty f args) nx) =
-      [fixed (.jalr Emit.ra (reg f) 0), jmp nx] := rfl
-  obtain ⟨-, hrest⟩ := placed_items (V := fun _ => false) (l := []) H.valid hp hc
-    (by rw [he]; rfl)
-  obtain ⟨hc0, -⟩ := hrest 0 (by simp)
-  obtain ⟨hc1, hb1⟩ := hrest 1 (by simp)
-  simp only [List.length_nil, Nat.zero_add, Nat.mul_zero, Nat.add_zero, Nat.mul_one] at hc0 hc1 hb1
+  have hia : ItemsAt t ctx c a.fd bf (nodeAddr t ctx a.fd bf a.pc)
+      (fixed (.jalr Emit.ra (reg f) 0) :: Emit.goto (far t ctx a.fd) nx) := itemsAt_node H hp hc
+  obtain ⟨hc0, -⟩ := hia 0 (by simp)
+  simp only [Nat.mul_zero, Nat.add_zero] at hc0
+  have hgo := hia.drop (xs := [fixed (.jalr Emit.ra (reg f) 0)])
+    (ys := Emit.goto (far t ctx a.fd) nx)
+  simp only [List.length_cons, List.length_nil, Nat.zero_add, Nat.mul_one] at hgo
+  have hb1 := (hgo 0 (by rw [goto_length]; unfold Emit.gotoLen; split <;> decide)).2
   have hpos := hp.pos a.pc
   have h4 := hp.mod a.pc
   refine ⟨hmi, hmr, hev, .call (e := e + fsz a.fd) (r := s.pc + 4) (q := q + ctx.platform.frame a.fd.name)
     ?_ hfr hrg htp0 (Or.inr ⟨f, hf, hfo, (view_low hf).symm, by rw [hspc]; exact hc0, rfl, by omega⟩)⟩
   refine .cons (a := { a with pc := nx }) hk hg hp hnx hclx hra ⟨?_, by omega, by omega, by omega,
     hp.lt hnx, hp.mod nx⟩
-  rw [hspc]; exact hc1
+  rw [hspc]
+  exact jumpAt_goto (fr := far t ctx a.fd) hgo
 
 end CallNode
 
@@ -336,7 +329,7 @@ theorem sim_retNode (H : Hyp t ctx c) (Ly : Lay t ctx c V B FB top) {a : Activat
       rw [retVal_some (c := c) _ s1 (by rw [hg1]; exact bits_lt _ _), hg1]
       simp only [Option.map_some, view_low hu]
   -- the run
-  have he : Emit.trInstr t.xlen (Emit.envOf t ctx) (wb t) a.fd.ret (.ret n tr) =
+  have he : trI t ctx a.fd a.pc (.ret n tr) =
       (Emit.addSp t.xlen n ++ Emit.retVal t.xlen (Emit.envOf t ctx) a.fd.ret tr).map fixed ++
         [fixed (.jalr Emit.zero Emit.ra 0)] := rfl
   obtain ⟨hat, hrest⟩ := placed_items H.valid hp hc he
@@ -426,7 +419,7 @@ theorem sim_exit (H : Hyp t ctx c) (Ly : Lay t ctx c V B FB top)
   have hcx : (cfgOf t ctx c V).xlen = t.xlen := rfl
   have h4 : c.halt % 4 = 0 := Ly.halt.1
   have hlt : c.halt < 2 ^ t.xlen := Ly.halt_lt hmi
-  have he : Emit.trInstr t.xlen (Emit.envOf t ctx) (wb t) a.fd.ret .exit =
+  have he : trI t ctx a.fd a.pc .exit =
       (Emit.li t.xlen Emit.t4 c.halt).map fixed ++ [fixed (.jalr Emit.zero Emit.t4 0)] := by
     show (Emit.li t.xlen Emit.t4 (Emit.envOf t ctx).halt).map fixed ++ _ = _
     rw [show (Emit.envOf t ctx).halt = c.halt from hh.symm]
@@ -473,36 +466,6 @@ end RetNode
 section CallState
 
 variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Nat → Bool} {B FB top : Nat} {S0 : List Slot}
-
-/-- A trampoline at `p` to `tg`: `auipc t4` and `jalr x0` reach `tg`,
-changing only `t4`. -/
-theorem run_tramp (H : Hyp t ctx c) (s : State) {p tg : Nat}
-    (hc : ∀ e ∈ Emit.trampoline p tg, c.code e.1 = some e.2) (hpc : s.pc = p) (hp0 : c.halt < p)
-    (hp8 : p + 8 < 2 ^ t.xlen) (htg : tg < 2 ^ t.xlen) (htg4 : tg % 4 = 0) :
-    ∃ x, (Rv.lts (cfgOf t ctx c V)).run 2 s = .ok { s.set Emit.t4 x with pc := tg } := by
-  have hc0 := hc _ List.mem_cons_self
-  have hc1 := hc _ (List.mem_cons_of_mem _ List.mem_cons_self)
-  simp only at hc0 hc1
-  have hcx : (cfgOf t ctx c V).xlen = t.xlen := rfl
-  generalize hd : (tg : Int) - p = d at hc0 hc1
-  generalize hx : trunc t.xlen ((p : Int) + (d - Int.bmod d 4096) / 4096 * 4096) = x
-  refine ⟨x, ?_⟩
-  have h1 : (Rv.lts (cfgOf t ctx c V)).run 1 s = .ok { s.set Emit.t4 x with pc := p + 4 } := by
-    refine run_one (cfgOf t ctx c V) (by show s.pc ≠ c.halt; omega) (by rw [hpc]; exact hc0)
-      (H.valid _ _ hc0) ?_
-    simp only [Rv.exec, hpc, hcx, hx]
-    rw [show ((p : Int) + 4) = ((p + 4 : Nat) : Int) by push_cast; rfl, trunc_nat (by omega)]
-  have h2 : (Rv.lts (cfgOf t ctx c V)).run 1 { s.set Emit.t4 x with pc := p + 4 } =
-      .ok { s.set Emit.t4 x with pc := tg } := by
-    refine run_one (cfgOf t ctx c V) (by show p + 4 ≠ c.halt; omega) hc1 (H.valid _ _ hc1) ?_
-    have hg : ({ s.set Emit.t4 x with pc := p + 4 } : State).get Emit.t4 = x :=
-      St.get_set_same (s := s) t4_ne_zero
-    simp only [Rv.exec, set_zero]
-    rw [hg, ← hx, hcx, trunc_add_trunc, Int.add_assoc, lo_hi, ← hd,
-      show (p : Int) + ((tg : Int) - p) = (tg : Int) by omega, trunc_nat htg,
-      show tg / 2 * 2 = tg by omega]
-    simp only [Rv.jumpTo, htg4, ↓reduceIte]
-  rw [show (2 : Nat) = 1 + 1 from rfl, LTS.run_add_ok h1, h2]
 
 theorem Good.entry_lt {f : Stk.FunDef} (hg : Good t ctx B f) : f.body.entry < f.body.code.size := by
   obtain ⟨S, hS, -⟩ := hg.frame
@@ -606,7 +569,7 @@ theorem sim_callState (H : Hyp t ctx c) (Ly : Lay t ctx c V B FB top) {base : Na
           hrg.bnd, hrg.gp, hrg.sp⟩ hpc (fun _ => ⟨htp, hra⟩) (fun h => by simp [closed] at h)⟩
   rcases hca with ⟨rfl, rfl, hpc, hra⟩ | ⟨x, hx, hxo, hRx, hcj, rfl, hpos⟩
   · -- start-up: at `main`'s trampoline
-    obtain ⟨y, hy⟩ := run_tramp H s htr hpc hp0' hp8' htg htg4
+    obtain ⟨y, hy⟩ := run_tramp H.valid s htr hpc hp0' hp8' htg htg4
     refine ⟨1, _, hy, hfin _ (St.set_mem _ _ _) (St.set_events _ _ _)
       (fun l hl ho => St.get_set_ne (reg_ne_t4 hl ho)) ?_ rfl⟩
     show (s.set Emit.t4 y).get Emit.ra = c.halt
@@ -625,7 +588,7 @@ theorem sim_callState (H : Hyp t ctx c) (Ly : Lay t ctx c V B FB top) {base : Na
         trunc_nat (bits_lt _ _), show fv.bits t.xlen / 2 * 2 = fv.bits t.xlen by omega,
         show ((s.pc : Int) + 4) = ((s.pc + 4 : Nat) : Int) by push_cast; rfl, trunc_nat (by omega)]
       simp only [Rv.jumpTo, hp4, ↓reduceIte]
-    obtain ⟨y, hy⟩ := run_tramp H { s.set Emit.ra (s.pc + 4) with pc := fv.bits t.xlen } htr rfl
+    obtain ⟨y, hy⟩ := run_tramp H.valid { s.set Emit.ra (s.pc + 4) with pc := fv.bits t.xlen } htr rfl
       hp0' hp8' htg htg4
     refine ⟨2, _, by rw [show (2 : Nat) + 1 = 1 + 2 from rfl, LTS.run_add_ok hj]; exact hy,
       hfin _ ?_ ?_ (fun l hl ho => ?_) ?_ rfl⟩

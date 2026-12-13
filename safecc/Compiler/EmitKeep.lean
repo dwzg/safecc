@@ -138,6 +138,30 @@ theorem SK.set {s : State} {e r q : Nat} {stk : List Activation}
     (h : SK t ctx c B FB s e r q stk) (x : Reg) (v : Nat) : SK t ctx c B FB (s.set x v) e r q stk :=
   h.mem fun y _ _ => by rw [St.set_mem]
 
+/-! ## The scratch register -/
+
+/-- The relation does not see `t4`, which a jump may change
+(`run_jump`). -/
+theorem Rel.set_t4 {S0 : List Slot} {st : Stk.State} {M : Raw.Mem} {s : State}
+    (h : Rel t ctx c B FB top S0 (st, M) s) (x : Nat) :
+    Rel t ctx c B FB top S0 (st, M) (s.set Emit.t4 x) := by
+  obtain ⟨hmi, hmr, hev, hss⟩ := h
+  refine ⟨hmi, hmr.set _ _, by rw [St.set_events]; exact hev, ?_⟩
+  have hra : (s.set Emit.t4 x).get Emit.ra = s.get Emit.ra := St.get_set_ne (Ne.symm t4_ne_ra)
+  cases hss with
+  | run hk hg hp hpc hfr hrg hspc hcl hop =>
+    exact .run (hk.set _ _) hg hp hpc hfr (hrg.set_t4 x) (by rw [St.set_pc]; exact hspc)
+      (fun h => ⟨(hcl h).1, by rw [hra]; exact (hcl h).2⟩) (fun h => ⟨(hop h).1, (hop h).2.set _ _⟩)
+  | call hk hfr hrg htp hca =>
+    refine .call (hk.set _ _) hfr (hrg.set_t4 x) htp ?_
+    rcases hca with ⟨h1, h2, h3, h4⟩ | ⟨y, h1, h2, h3, h4, h5, h6⟩
+    · exact Or.inl ⟨h1, h2, by rw [St.set_pc]; exact h3, by rw [hra]; exact h4⟩
+    · exact Or.inr ⟨y, h1, h2, h3, by rw [St.set_pc]; exact h4, by rw [St.set_pc]; exact h5,
+        by rw [St.set_pc]; exact h6⟩
+  | ret hk hfr hrg htp hpc =>
+    exact .ret (hk.set _ _) hfr (hrg.set_t4 x) htp (by rw [St.set_pc]; exact hpc)
+  | halt hrg hpc => exact .halt (hrg.set_t4 x) (by rw [St.set_pc]; exact hpc)
+
 /-! ## Going on to an open node -/
 
 /-- The relation at a successor whose frame stays open, as at the node

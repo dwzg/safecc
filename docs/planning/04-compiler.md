@@ -726,7 +726,9 @@ output has been built with our toolchain; see `06-sail-bridge.md`.
   does not fit in 12 bits needs `t4` for the address; a volatile store has
   no offset and uses `t4`.
 - **The translation.** Each node becomes a short sequence of instructions,
-  and each function's nodes lie one after another in the text region.
+  and each function's nodes lie one after another in the text region, the
+  last node first: the passes before number a node's successor below it,
+  so control mostly runs to the node laid next.
   - *Operations.*
     - `li` builds the constant in its destination.
     - `alu` and `alui` become one R- or I-type instruction, with `t4`
@@ -735,8 +737,23 @@ output has been built with our toolchain; see `06-sail-bridge.md`.
     - `la` and `lfun` load the address that start-up gave.
     - Loads and stores pick the width and the sign from the type.
   - *Control.*
-    - `cond` becomes `beqz` over a `jal`; branch ranges are checked.
-    - `jumpTable` becomes a chain of compares.
+    - *Fall-through.* A node ends with a jump to its successor, unless
+      the successor lies next: every node laid between the two is empty
+      (`Emit.fallsTo`; `unreachable` nodes have no code). A node without
+      instructions of its own keeps its jump, so every node takes a step
+      of the machine and the simulation needs no stuttering there.
+    - *Far jumps.* `jal` reaches ±1 MiB. In a function whose code is
+      longer (`Emit.isFar`, measured with short jumps), every jump
+      between nodes is `auipc t4` and `jalr x0, t4` instead, which reach
+      ±2 GiB; `t4` is the emitter's own register and dead between nodes.
+      The choice is one per function, so the lengths still do not depend
+      on addresses.
+    - `cond` becomes a branch against `x0` over one jump: `bnez` over the
+      jump to the second successor where the first lies next, else `beqz`
+      over the jump to the first, then the second successor's jump or
+      fall-through. Branches only skip that one jump.
+    - `jumpTable` becomes a chain of compares, each a `bne` over the
+      case's jump.
     - `alloc` and `jump` move `sp`.
     - `ret` converts the result to the return type in `a0`, then jumps to
       `ra`.

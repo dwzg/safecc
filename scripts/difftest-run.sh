@@ -295,6 +295,47 @@ done
 note=""
 if [ -n "$san" ]; then note=", undefined for the sanitizer of gcc"; fi
 echo "trap    ok   $n programs of tests/Run/trap: status 134 in the checked semantics and from the checked executables$note"
+
+# A function of more than 1 MiB of code, on both targets: its jumps are out
+# of the reach of `jal` (RISC-V Unprivileged ISA, "Unconditional Jumps":
+# ±1 MiB), so pass 10 jumps with `auipc` and `jalr`. The loop's back edge
+# and its exit cross the whole body.
+{
+  echo 'unsigned f(unsigned s, unsigned n) {'
+  echo '  for (unsigned i = 0; i < n; i++) {'
+  echo '    if (s & 1) s = s * 3 + 1; else s = s / 2 + 7;'
+  for k in $(seq 1 7000); do
+    echo "    s = s * 5 + (s >> 3) + $k; if (s % 7 == 3) s ^= $k;"
+  done
+  echo '  }'
+  echo '  return s;'
+  echo '}'
+  echo 'int main(void) { return f(1, 3) % 251; }'
+} >"$dir/far.c"
+if command -v gcc >/dev/null 2>&1; then
+  gcc -std=c17 -w -O0 "$dir/far.c" -o "$dir/far.gcc"
+  set +e; "$dir/far.gcc"; want=$?; set -e
+  for t in rv64 rv32; do
+    for flag in "" --checked; do
+      # shellcheck disable=SC2086
+      .lake/build/bin/safecc "$dir/far.c" -o "$dir/far.elf" --target "$t" $flag
+      size=$(stat -c %s "$dir/far.elf")
+      if [ "$size" -le 1048576 ]; then
+        echo "far     FAIL ($t $flag): the executable has $size bytes, no function over 1 MiB"; exit 1
+      fi
+      q="qemu-riscv${t#rv}"
+      if command -v "$q" >/dev/null 2>&1; then
+        set +e; "$q" "$dir/far.elf"; status=$?; set -e
+        if [ "$status" -ne "$want" ]; then
+          echo "far     FAIL ($t $flag): exit $status, gcc's program exits $want"; exit 1
+        fi
+      fi
+    done
+  done
+  echo "far     ok   a function over 1 MiB of code runs as gcc's (exit $want), plain and checked, on both targets"
+else
+  echo "far     skip gcc not found"
+fi
 n=0
 for f in tests/Run/reject/*.c; do
   set +e; .lake/build/bin/safecc --run "$f" 2>/dev/null; status=$?; set -e

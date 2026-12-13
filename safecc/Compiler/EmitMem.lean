@@ -603,7 +603,7 @@ theorem sim_gen (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List Ac
     {nx : Nat} (hc : a.fd.body.code[a.pc]? = some (.op o nx))
     (hpro : ∀ k, o ≠ .alui .add Stk.tp Stk.tp k) (hrl : ∀ S, Emit.isRelease S (.op o nx) = false)
     {l : List Instr}
-    (he : Emit.trInstr t.xlen (Emit.envOf t ctx) (wb t) a.fd.ret (.op o nx) = l.map fixed ++ [jmp nx])
+    (he : trI t ctx a.fd a.pc (.op o nx) = sq t ctx a.fd a.pc l nx)
     (hl : ∀ x ∈ l, simple x = true) (hcl : Clean (cfgOf t ctx c V) s l) {R' sl : Raw.Regs}
     {M' : Raw.Mem} (hmi : MI ctx top S0 M') (hmr : MR ctx FB M' (l.foldl (sexec (cfgOf t ctx c V)) s))
     (hev : (l.foldl (sexec (cfgOf t ctx c V)) s).events =
@@ -619,9 +619,10 @@ theorem sim_gen (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List Ac
   obtain ⟨hcl0, hsu⟩ := open_of hg hc (fun k s' e => by injection e with e1; exact hpro k e1) rfl hrl
   obtain ⟨hnx, hclx⟩ := hsu nx (by simp [Emit.succs])
   obtain ⟨htp0, hra⟩ := hop hcl0
-  have hrun := run_node (V := V) H.valid hp hc he hnx hl hcl hspc
-  exact ⟨l.length, _, hrun, rel_next hk hg hp hfr0 htp0 hra hnx hclx hmi hmr hev (hrg.with_pc _)
-    htp hfr rfl fun y h1 _ => hmem y h1⟩
+  obtain ⟨k, x, hrun⟩ := run_node (V := V) H.valid hp hc he hnx hl hcl hspc
+  refine ⟨k, _, hrun, Rel.set_t4 ?_ x⟩
+  exact rel_next hk hg hp hfr0 htp0 hra hnx hclx hmi hmr hev (hrg.with_pc _) htp hfr rfl
+    fun y h1 _ => hmem y h1
 
 end Step
 
@@ -705,6 +706,7 @@ theorem sim_load (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx
   have hnd := L.not_dev hbelow hpos (hmi.access_low hca)
   -- the machine
   have he := trInstr_op (X := t.xlen) (E := Emit.envOf t ctx) (W := wb t) (ret := a.fd.ret)
+    (fr := far t ctx a.fd) (ft := Emit.fallsTo a.fd.body a.pc)
     (o := .load d ty u off) (nx := nx) trivial (fun _ _ _ e => by cases e)
   rw [show Emit.trOp t.xlen (Emit.envOf t ctx) (.load d ty u off) =
     Emit.withOff t.xlen (reg u) off (fun r i => .load o (reg d) r i) by
@@ -882,6 +884,7 @@ theorem sim_store (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ct
   have hbelow := hmi.access hca
   have hnd := L.not_dev hbelow hpos (hmi.access_low hca)
   have he := trInstr_op (X := t.xlen) (E := Emit.envOf t ctx) (W := wb t) (ret := a.fd.ret)
+    (fr := far t ctx a.fd) (ft := Emit.fallsTo a.fd.body a.pc)
     (o := .store ty u off b) (nx := nx) trivial (fun _ _ _ e => by cases e)
   rw [htr] at he
   obtain ⟨x, r, i, hfold, haddr⟩ := withOff_spec (cfgOf t ctx c V) (reg_ne_t4 hu32 huo) off
@@ -1007,6 +1010,7 @@ theorem sim_vload (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ct
   obtain ⟨n, hsrc, rfl, rfl⟩ := volatileLoad_inv h1
   rw [H.dm, ← hb] at hsrc
   have he := trInstr_op (X := t.xlen) (E := Emit.envOf t ctx) (W := wb t) (ret := a.fd.ret)
+    (fr := far t ctx a.fd) (ft := Emit.fallsTo a.fd.body a.pc)
     (o := .vload d k u) (nx := nx) trivial (fun _ _ _ e => by cases e)
   rw [show Emit.trOp t.xlen (Emit.envOf t ctx) (.vload d k u) = [.load o (reg d) (reg u) 0] by
       simp only [Emit.trOp]; rw [show (Emit.envOf t ctx).dm = t.dataModel from rfl, ho]] at he
@@ -1146,6 +1150,7 @@ theorem sim_vstore (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t c
       · rw [hb, convert_convert_mod hk]; push_cast; rfl
   obtain ⟨pre, src, y, val, htr, hpre, hpreS, hfold0, hval, hcv⟩ := key
   have he := trInstr_op (X := t.xlen) (E := Emit.envOf t ctx) (W := wb t) (ret := a.fd.ret)
+    (fr := far t ctx a.fd) (ft := Emit.fallsTo a.fd.body a.pc)
     (o := .vstore k u b) (nx := nx) trivial (fun _ _ _ e => by cases e)
   rw [htr] at he
   have haddr : trunc (cfgOf t ctx c V).xlen (((s.set Emit.t4 y).get (reg u) : Int) + 0) = A := by

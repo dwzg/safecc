@@ -4,11 +4,13 @@ import safecc.Compiler.EmitRel
 /-!
 # Pass 10, emit: running a node
 
-The machine runs a node's straight-line instructions and then its jump to
-the successor (`run_node`), and the relation survives what those
-instructions change: registers the program does not see, its own
-registers set to what the source computes (`RG.set`), memory written below
-the return addresses as the source writes it (`MR.write`, `SK.write`).
+The machine runs a node's straight-line instructions and then reaches the
+successor (`run_node`): by a jump (`run_jump`), which may change `t4`, or
+because the successor lies next (`nodeAddr_fall`). The relation survives
+what those instructions change: registers the program does not see, its
+own registers set to what the source computes (`RG.set`), memory written
+below the return addresses as the source writes it (`MR.write`,
+`SK.write`).
 -/
 
 namespace safecc.Compiler.EmitProof
@@ -16,6 +18,7 @@ namespace safecc.Compiler.EmitProof
 open safecc.C (Ctx)
 open Rv (Instr Reg State Config)
 open Emit (items nodeOff Linked reg owned fixed jmp)
+open Rv (trunc)
 open Stk (Graph Activation)
 
 section Node
@@ -34,6 +37,9 @@ theorem cfgOf_eq : cfgOf t ctx c V = c.cfg t ctx V := rfl
 def Valid (t : safecc.Target) (c : Linked) : Prop :=
   ∀ a i, c.code a = some i → i.valid t.xlen = true
 
+theorem its_size (f : Stk.FunDef) : (its t ctx f).size = f.body.code.size := by
+  simp [its, items, Emit.itemsWith]
+
 theorem nodeOff_mod (its : Array (List Emit.Item)) (n : Nat) : nodeOff its n % 4 = 0 := by
   unfold nodeOff; omega
 
@@ -50,23 +56,73 @@ theorem Placed.pos {f : Stk.FunDef} {bf : Nat} (hp : Placed t ctx c f bf) (n : N
 
 theorem Placed.lt {f : Stk.FunDef} {bf : Nat} (hp : Placed t ctx c f bf) {n : Nat}
     (hn : n < f.body.code.size) : nodeAddr t ctx f bf n < 2 ^ t.xlen :=
-  hp.2.2.1 n (by simp [its, items]; omega)
+  hp.2.2.1 n (by rw [its_size]; omega)
 
 theorem its_get {f : Stk.FunDef} {n : Nat} {i : Stk.Instr} (hi : f.body.code[n]? = some i) :
-    ∃ hn : n < (its t ctx f).size,
-      (its t ctx f)[n] = Emit.trInstr t.xlen (Emit.envOf t ctx) (wb t) f.ret i := by
+    ∃ hn : n < (its t ctx f).size, (its t ctx f)[n] = trI t ctx f n i := by
   have hn : n < f.body.code.size := (Array.getElem?_eq_some_iff.1 hi).1
   have he : f.body.code[n] = i := by
     have := Array.getElem?_eq_getElem hn
     rw [this] at hi; cases hi; rfl
-  refine ⟨by simp [its, items]; exact hn, ?_⟩
-  simp [its, items, he]
+  refine ⟨by rw [its_size]; exact hn, ?_⟩
+  simp [its, items, Emit.itemsWith, he, trI, far, wb]
+
+/-! ## A successor that lies next -/
+
+theorem clearFrom_spec {g : Graph} : ∀ {k m : Nat}, Emit.clearFrom g k m = true →
+    ∀ j, j < k → g.code[m + j]? = some .unreachable
+  | 0, _, _, j, hj => by omega
+  | k + 1, m, h, j, hj => by
+    simp only [Emit.clearFrom, Bool.and_eq_true] at h
+    cases j with
+    | zero =>
+      have h1 := h.1
+      split at h1
+      · rename_i e; simpa using e
+      · cases h1
+    | succ j =>
+      have := clearFrom_spec h.2 j (by omega)
+      rw [show m + (j + 1) = m + 1 + j by omega]; exact this
+
+theorem lenSum_gap {α : Type} (g : Nat → List α) {K : Nat} : ∀ {N : Nat}, K < N →
+    (∀ k, K < k → k < N → g k = []) → lenSum g N = lenSum g K + (g K).length
+  | 0, h, _ => by omega
+  | N + 1, h, he => by
+    rw [lenSum_succ]
+    by_cases hk : K = N
+    · subst hk; rfl
+    · rw [lenSum_gap g (show K < N by omega) fun k h1 h2 => he k h1 (by omega),
+        he N (by omega) (by omega)]
+      simp
+
+/-- A node that lies next after node `n` starts where the items of `n`
+end. -/
+theorem nodeAddr_fall {f : Stk.FunDef} {n s' : Nat} (bf : Nat) (hn : n < f.body.code.size)
+    (hf : Emit.fallsTo f.body n s' = true) :
+    nodeAddr t ctx f bf s' = nodeAddr t ctx f bf n + 4 * ((its t ctx f).getD n []).length := by
+  simp only [Emit.fallsTo, Bool.and_eq_true, decide_eq_true_eq] at hf
+  obtain ⟨hlt, hcl⟩ := hf
+  have hsz := its_size (t := t) (ctx := ctx) f
+  unfold nodeAddr
+  rw [nodeOff_eq _ (show s' < (its t ctx f).size by omega),
+    nodeOff_eq _ (show n < (its t ctx f).size by omega)]
+  rw [lenSum_gap (rev (its t ctx f)) (K := (its t ctx f).size - 1 - n)
+    (N := (its t ctx f).size - 1 - s') (by omega) fun k h1 h2 => ?_]
+  · rw [show rev (its t ctx f) ((its t ctx f).size - 1 - n) = (its t ctx f).getD n [] by
+      unfold rev; congr 1; omega]
+    omega
+  · have hm := clearFrom_spec hcl ((its t ctx f).size - 1 - k - (s' + 1)) (by omega)
+    rw [show s' + 1 + ((its t ctx f).size - 1 - k - (s' + 1)) = (its t ctx f).size - 1 - k by omega]
+      at hm
+    obtain ⟨hk, hits⟩ := its_get (t := t) (ctx := ctx) hm
+    unfold rev
+    rw [Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hk, hits]
+    rfl
 
 /-- The items of node `n`, as straight-line instructions `l` and the rest. -/
 theorem placed_items (hv : Valid t c) {f : Stk.FunDef} {bf n : Nat} {i : Stk.Instr}
     (hp : Placed t ctx c f bf) (hi : f.body.code[n]? = some i) {l : List Instr}
-    {rest : List Emit.Item}
-    (he : Emit.trInstr t.xlen (Emit.envOf t ctx) (wb t) f.ret i = l.map fixed ++ rest) :
+    {rest : List Emit.Item} (he : trI t ctx f n i = l.map fixed ++ rest) :
     EmitProof.At (cfgOf t ctx c V) (nodeAddr t ctx f bf n) l ∧
     ∀ j (hj : j < rest.length),
       c.code (nodeAddr t ctx f bf n + 4 * (l.length + j)) =
@@ -92,39 +148,145 @@ theorem placed_items (hv : Valid t c) {f : Stk.FunDef} {bf n : Nat} {i : Stk.Ins
     rw [hget] at this
     exact this
 
-/-- The jump at the end of a node. -/
-theorem run_jmp (hv : Valid t c) {s : State} {f : Stk.FunDef} {bf s' : Nat}
-    (hp : Placed t ctx c f bf) (hs' : s' < f.body.code.size)
-    (hc : c.code s.pc = some (jmp s' (nodeAddr t ctx f bf) s.pc)) (hpc : c.halt < s.pc) :
-    (Rv.lts (cfgOf t ctx c V)).run 1 s = .ok { s with pc := nodeAddr t ctx f bf s' } := by
-  refine run_one (cfgOf t ctx c V) (by simp [cfgOf]; omega) hc (hv _ _ hc) ?_
-  simp only [Rv.exec, jmp, cfgOf, Rv.jumpTo]
-  have hlt := hp.lt hs'
-  have h4 := hp.mod s'
-  rw [show (s.pc : Int) + ((nodeAddr t ctx f bf s' : Int) - s.pc) = (nodeAddr t ctx f bf s' : Nat) by
-    omega]
-  simp only [trunc_nat hlt, h4, ↓reduceIte]
-  rfl
+/-! ## Jumps -/
 
-/-- A node of straight-line instructions `l` and a jump to `s'`. -/
+theorem set_zero (s : State) (v : Nat) : s.set Emit.zero v = s := by
+  simp [State.set, Emit.zero]
+
+theorem set_t4_self (s : State) : s.set Emit.t4 (s.get Emit.t4) = s :=
+  set_get_self s t4_ne_zero
+
+/-- A trampoline at `p` to `tg`: `auipc t4` and `jalr x0` reach `tg`,
+changing only `t4`. -/
+theorem run_tramp (hv : Valid t c) (s : State) {p tg : Nat}
+    (hc : ∀ e ∈ Emit.trampoline p tg, c.code e.1 = some e.2) (hpc : s.pc = p) (hp0 : c.halt < p)
+    (hp8 : p + 8 < 2 ^ t.xlen) (htg : tg < 2 ^ t.xlen) (htg4 : tg % 4 = 0) :
+    ∃ x, (Rv.lts (cfgOf t ctx c V)).run 2 s = .ok { s.set Emit.t4 x with pc := tg } := by
+  have hc0 := hc _ List.mem_cons_self
+  have hc1 := hc _ (List.mem_cons_of_mem _ List.mem_cons_self)
+  simp only at hc0 hc1
+  have hcx : (cfgOf t ctx c V).xlen = t.xlen := rfl
+  generalize hd : (tg : Int) - p = d at hc0 hc1
+  generalize hx : trunc t.xlen ((p : Int) + (d - Int.bmod d 4096) / 4096 * 4096) = x
+  refine ⟨x, ?_⟩
+  have h1 : (Rv.lts (cfgOf t ctx c V)).run 1 s = .ok { s.set Emit.t4 x with pc := p + 4 } := by
+    refine run_one (cfgOf t ctx c V) (by show s.pc ≠ c.halt; omega) (by rw [hpc]; exact hc0)
+      (hv _ _ hc0) ?_
+    simp only [Rv.exec, hpc, hcx, hx]
+    rw [show ((p : Int) + 4) = ((p + 4 : Nat) : Int) by push_cast; rfl, trunc_nat (by omega)]
+  have h2 : (Rv.lts (cfgOf t ctx c V)).run 1 { s.set Emit.t4 x with pc := p + 4 } =
+      .ok { s.set Emit.t4 x with pc := tg } := by
+    refine run_one (cfgOf t ctx c V) (by show p + 4 ≠ c.halt; omega) hc1 (hv _ _ hc1) ?_
+    have hg : ({ s.set Emit.t4 x with pc := p + 4 } : State).get Emit.t4 = x :=
+      St.get_set_same (s := s) t4_ne_zero
+    simp only [Rv.exec, set_zero]
+    rw [hg, ← hx, hcx, trunc_add_trunc, Int.add_assoc, lo_hi, ← hd,
+      show (p : Int) + ((tg : Int) - p) = (tg : Int) by omega, trunc_nat htg,
+      show tg / 2 * 2 = tg by omega]
+    simp only [Rv.jumpTo, htg4, ↓reduceIte]
+  rw [show (2 : Nat) = 1 + 1 from rfl, LTS.run_add_ok h1, h2]
+
+/-- A jump: the machine reaches its target, changing at most `t4`. -/
+theorem run_jump (hv : Valid t c) (s : State) {tg : Nat} (hj : JumpAt t c s.pc tg)
+    (hpos : c.halt < s.pc) (htg : tg < 2 ^ t.xlen) (htg4 : tg % 4 = 0) :
+    ∃ k x, (Rv.lts (cfgOf t ctx c V)).run (k + 1) s =
+      .ok (({ s with pc := tg } : State).set Emit.t4 x) := by
+  rcases hj with hc | ⟨hc, h8⟩
+  · refine ⟨0, s.get Emit.t4, ?_⟩
+    rw [show (({ s with pc := tg } : State).set Emit.t4 (s.get Emit.t4)) = { s with pc := tg } from
+      set_t4_self { s with pc := tg }]
+    refine run_one (cfgOf t ctx c V) (by simp [cfgOf]; omega) hc (hv _ _ hc) ?_
+    simp only [Rv.exec, cfgOf, Rv.jumpTo, set_zero]
+    rw [show (s.pc : Int) + ((tg : Int) - s.pc) = (tg : Nat) by omega]
+    simp only [trunc_nat htg, htg4, ↓reduceIte]
+  · obtain ⟨x, hx⟩ := run_tramp (V := V) hv s hc rfl hpos h8 htg htg4
+    exact ⟨1, x, by rw [St.set_with_pc]; exact hx⟩
+
+/-- The items of a jump to node `s'` of `f` at `p` are a jump to its
+address. -/
+theorem jumpAt_goto {f : Stk.FunDef} {bf s' p : Nat} {fr : Bool}
+    (h : ∀ j (hj : j < (Emit.goto fr s').length),
+      c.code (p + 4 * j) = some ((Emit.goto fr s')[j] (nodeAddr t ctx f bf) (p + 4 * j)) ∧
+      p + 4 * j + 4 < 2 ^ t.xlen) :
+    JumpAt t c p (nodeAddr t ctx f bf s') := by
+  cases fr with
+  | false =>
+    exact Or.inl (h 0 (by simp [Emit.goto])).1
+  | true =>
+    obtain ⟨h0, -⟩ := h 0 (by simp [Emit.goto])
+    obtain ⟨h1, hb⟩ := h 1 (by simp [Emit.goto])
+    refine Or.inr ⟨fun e he => ?_, by omega⟩
+    simp only [Emit.trampoline, List.mem_cons, List.mem_nil_iff, or_false] at he
+    rcases he with rfl | rfl
+    · exact h0
+    · exact h1
+
+/-- A node of straight-line instructions `l` that continues at `s'`: the
+machine runs them and reaches `s'`, changing at most `t4` after them. -/
 theorem run_node (hv : Valid t c) {s : State} {f : Stk.FunDef} {bf n s' : Nat}
     {i : Stk.Instr} (hp : Placed t ctx c f bf) (hi : f.body.code[n]? = some i) {l : List Instr}
-    (he : Emit.trInstr t.xlen (Emit.envOf t ctx) (wb t) f.ret i = l.map fixed ++ [jmp s'])
+    (he : trI t ctx f n i = sq t ctx f n l s')
     (hs' : s' < f.body.code.size) (hl : ∀ x ∈ l, simple x = true)
     (hr : Clean (cfgOf t ctx c V) s l) (hpc : s.pc = nodeAddr t ctx f bf n) :
-    (Rv.lts (cfgOf t ctx c V)).run (l.length + 1) s =
-      .ok { l.foldl (sexec (cfgOf t ctx c V)) s with pc := nodeAddr t ctx f bf s' } := by
-  obtain ⟨hat, hrest⟩ := placed_items hv hp hi he
-  obtain ⟨hj, hjx⟩ := hrest 0 (by simp)
-  simp only [Nat.add_zero, List.getElem_cons_zero] at hj hjx
+    ∃ k x, (Rv.lts (cfgOf t ctx c V)).run (k + 1) s =
+      .ok (({ l.foldl (sexec (cfgOf t ctx c V)) s with pc := nodeAddr t ctx f bf s' } : State).set
+        Emit.t4 x) := by
+  have hn : n < f.body.code.size := (Array.getElem?_eq_some_iff.1 hi).1
+  obtain ⟨hat, hrest⟩ := placed_items (V := V) hv hp hi he
   have h1 := run_seq (cfgOf t ctx c V) l s (by rw [hpc]; exact hat) hl hr
-    (by show s.pc + 4 * l.length < 2 ^ t.xlen; rw [hpc]; omega)
-    (by show c.halt < s.pc; rw [hpc]; exact hp.pos n)
-  rw [LTS.run_add_ok h1]
-  have h2 := run_jmp (V := V) hv (s := { l.foldl (sexec (cfgOf t ctx c V)) s with pc := s.pc + 4 * l.length })
-    hp hs' (by show c.code (s.pc + 4 * l.length) = _; rw [hpc]; exact hj)
-    (by show c.halt < s.pc + 4 * l.length; have := hp.pos n; omega)
-  rw [h2]
+  have hpos := hp.pos n
+  -- the jump, where the node has one
+  have hjump : ∀ (hg : (if l.isEmpty then Emit.goto (far t ctx f) s'
+        else Emit.tail (far t ctx f) (Emit.fallsTo f.body n) s') = Emit.goto (far t ctx f) s'),
+      ∃ k x, (Rv.lts (cfgOf t ctx c V)).run (l.length + (k + 1)) s =
+        .ok (({ l.foldl (sexec (cfgOf t ctx c V)) s with pc := nodeAddr t ctx f bf s' } : State).set
+          Emit.t4 x) := by
+    intro hg
+    rw [hg] at hrest
+    have hj : JumpAt t c (nodeAddr t ctx f bf n + 4 * l.length) (nodeAddr t ctx f bf s') :=
+      jumpAt_goto fun j hj => by
+        have := hrest j hj
+        rw [show nodeAddr t ctx f bf n + 4 * l.length + 4 * j =
+          nodeAddr t ctx f bf n + 4 * (l.length + j) by omega]
+        exact this
+    have hb := (hrest 0 (by cases far t ctx f <;> simp [Emit.goto])).2
+    have h1' := h1 (by show s.pc + 4 * l.length < 2 ^ t.xlen; rw [hpc]; omega)
+      (by show c.halt < s.pc; rw [hpc]; exact hpos)
+    obtain ⟨k, x, h2⟩ := run_jump (V := V) hv
+      { l.foldl (sexec (cfgOf t ctx c V)) s with pc := s.pc + 4 * l.length }
+      (by show JumpAt t c (s.pc + 4 * l.length) _; rw [hpc]; exact hj)
+      (by show c.halt < s.pc + 4 * l.length; omega) (hp.lt hs') (hp.mod s')
+    exact ⟨k, x, by rw [LTS.run_add_ok h1']; exact h2⟩
+  cases hle : l.isEmpty with
+  | true =>
+    obtain ⟨k, x, h⟩ := hjump (by rw [hle]; rfl)
+    have : l = [] := by simpa using hle
+    subst this
+    exact ⟨k, x, by simpa using h⟩
+  | false =>
+    cases hft : Emit.fallsTo f.body n s' with
+    | false =>
+      obtain ⟨k, x, h⟩ := hjump (by rw [hle]; simp [Emit.tail, hft])
+      exact ⟨l.length + k, x, by rw [show l.length + k + 1 = l.length + (k + 1) by omega]; exact h⟩
+    | true =>
+      -- the successor lies next
+      obtain ⟨hnn, hits⟩ := its_get (t := t) (ctx := ctx) hi
+      have hlen : ((its t ctx f).getD n []).length = l.length := by
+        rw [Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hnn, hits, he]
+        simp [sq, Emit.seq, hle, Emit.tail, hft]
+      have hfall := nodeAddr_fall (t := t) (ctx := ctx) bf hn hft
+      rw [hlen] at hfall
+      have hlt := hp.lt hs'
+      have h1' := h1 (by show s.pc + 4 * l.length < 2 ^ t.xlen; rw [hpc]; omega)
+        (by show c.halt < s.pc; rw [hpc]; exact hpos)
+      have hpos' : 0 < l.length := by
+        cases l with
+        | nil => simp at hle
+        | cons _ _ => simp
+      refine ⟨l.length - 1, (l.foldl (sexec (cfgOf t ctx c V)) s).get Emit.t4, ?_⟩
+      rw [show l.length - 1 + 1 = l.length by omega, h1', hpc, ← hfall]
+      congr 1
+      exact (set_t4_self _).symm
 
 end Node
 

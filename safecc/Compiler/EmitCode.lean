@@ -60,17 +60,27 @@ end Lists
 
 /-! ## A function's code -/
 
-theorem nodeOff_eq (its : Array (List Item)) {n : Nat} (hn : n ≤ its.size) :
-    nodeOff its n = 4 * lenSum (fun m => its.getD m []) n := by
+/-- The items of the `k`th node of the code, which is node
+`its.size - 1 - k`. -/
+abbrev rev (its : Array (List Item)) (k : Nat) : List Item := its.getD (its.size - 1 - k) []
+
+theorem nodeOff_eq (its : Array (List Item)) {n : Nat} (hn : n < its.size) :
+    nodeOff its n = 4 * lenSum (rev its) (its.size - 1 - n) := by
   unfold nodeOff lenSum
-  congr 2
-  apply List.ext_getElem
-  · simp; omega
-  · intro i h1 h2
-    simp only [List.getElem_map, List.getElem_take, List.getElem_range, Array.getD_eq_getD_getElem?]
-    simp at h1
-    rw [Array.getElem?_eq_getElem (by omega)]
-    simp
+  congr 1
+  have h1 : (List.range (its.size - 1 - n)).map (fun m => (rev its m).length) =
+      ((its.toList.reverse.take (its.size - 1 - n)).map List.length) := by
+    apply List.ext_getElem
+    · simp; omega
+    · intro i h1 h2
+      simp at h1
+      simp only [List.getElem_map, List.getElem_take, List.getElem_range, rev,
+        Array.getD_eq_getD_getElem?, List.getElem_reverse, Array.length_toList]
+      rw [Array.getElem?_eq_getElem (by omega)]
+      simp
+  rw [h1, List.take_reverse, List.map_reverse, List.sum_reverse]
+  simp only [Array.length_toList]
+  rw [show its.size - (its.size - 1 - n) = n + 1 by omega]
 
 /-- The instruction `j` of node `n` of a function whose code starts at
 `b`. -/
@@ -79,22 +89,25 @@ theorem code_node (its : Array (List Item)) (b : Nat) {n j : Nat} (hn : n < its.
     (code its b)[nodeOff its n / 4 + j]? =
       some (its[n][j] (fun m => b + nodeOff its m) (b + nodeOff its n + 4 * j)) := by
   unfold code
-  rw [nodeOff_eq its (by omega)]
-  rw [show 4 * lenSum (fun m => its.getD m []) n / 4 = lenSum (fun m => its.getD m []) n by omega]
-  have hl : ∀ m, (((its.getD m []).zipIdx).map fun (p : Item × Nat) =>
-      p.1 (fun m => b + nodeOff its m) (b + nodeOff its m + 4 * p.2)).length =
-      (its.getD m []).length := by intro m; simp
-  have := getElem?_flatMap_range (fun m => ((its.getD m []).zipIdx).map fun (p : Item × Nat) =>
-      p.1 (fun m => b + nodeOff its m) (b + nodeOff its m + 4 * p.2)) its.size n j hn
-    (by rw [hl]; simp [Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hn]; exact hj)
-  have hls : lenSum (fun m => ((its.getD m []).zipIdx).map fun (p : Item × Nat) =>
-      p.1 (fun m => b + nodeOff its m) (b + nodeOff its m + 4 * p.2)) n =
-      lenSum (fun m => its.getD m []) n := by
+  rw [nodeOff_eq its hn]
+  rw [show 4 * lenSum (rev its) (its.size - 1 - n) / 4 = lenSum (rev its) (its.size - 1 - n) by omega]
+  have hl : ∀ k, (((its.getD (its.size - 1 - k) []).zipIdx).map fun (p : Item × Nat) =>
+      p.1 (fun m => b + nodeOff its m) (b + nodeOff its (its.size - 1 - k) + 4 * p.2)).length =
+      (rev its k).length := by intro m; simp
+  have hk : its.size - 1 - (its.size - 1 - n) = n := by omega
+  have := getElem?_flatMap_range (fun k => ((its.getD (its.size - 1 - k) []).zipIdx).map
+      fun (p : Item × Nat) =>
+        p.1 (fun m => b + nodeOff its m) (b + nodeOff its (its.size - 1 - k) + 4 * p.2))
+    its.size (its.size - 1 - n) j (by omega)
+    (by rw [hl]; simp [rev, hk, Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hn]; exact hj)
+  have hls : lenSum (fun k => ((its.getD (its.size - 1 - k) []).zipIdx).map
+      fun (p : Item × Nat) =>
+        p.1 (fun m => b + nodeOff its m) (b + nodeOff its (its.size - 1 - k) + 4 * p.2))
+      (its.size - 1 - n) = lenSum (rev its) (its.size - 1 - n) := by
     unfold lenSum; simp only [hl]
   rw [hls] at this
   rw [this]
-  simp [Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hn, hj,
-    nodeOff_eq its (Nat.le_of_lt hn)]
+  simp [hk, Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hn, hj, nodeOff_eq its hn]
 
 theorem lenSum_le {α : Type} (g : Nat → List α) {n N : Nat} (h : n ≤ N) : lenSum g n ≤ lenSum g N := by
   induction N with
@@ -104,19 +117,23 @@ theorem lenSum_le {α : Type} (g : Nat → List α) {n N : Nat} (h : n ≤ N) : 
     · subst hn; exact Nat.le_refl _
     · rw [lenSum_succ]; have := ih (by omega); omega
 
-theorem nodeOff_mono (its : Array (List Item)) {n : Nat} (h : n ≤ its.size) :
-    nodeOff its n ≤ nodeOff its its.size := by
-  rw [nodeOff_eq its h, nodeOff_eq its (Nat.le_refl _)]
-  have := lenSum_le (fun m => its.getD m []) h
-  omega
-
 theorem length_code (its : Array (List Item)) (b : Nat) :
-    4 * (code its b).length = nodeOff its its.size := by
+    (code its b).length = lenSum (rev its) its.size := by
   unfold code
-  rw [length_flatMap_range, nodeOff_eq its (Nat.le_refl _)]
-  congr 1
+  rw [length_flatMap_range]
   unfold lenSum
   simp
+
+/-- Every node lies in the code. -/
+theorem nodeOff_le (its : Array (List Item)) (b n : Nat) :
+    nodeOff its n ≤ 4 * (code its b).length := by
+  by_cases hn : n < its.size
+  · rw [nodeOff_eq its hn, length_code]
+    have := lenSum_le (rev its) (show its.size - 1 - n ≤ its.size by omega)
+    omega
+  · unfold nodeOff
+    rw [List.drop_eq_nil_of_le (by simp; omega)]
+    simp
 
 /-! ## Layout -/
 
@@ -365,9 +382,8 @@ theorem link_fun (h : link t ctx base TB H = .ok c) {id : Nat} {f : Stk.FunDef}
         4 * j - TB) / 4 =
         k + (nodeOff (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) n / 4 + j) by omega]
     exact htx
-  · have h1 := nodeOff_mono (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) hn
-    have h2 := length_code (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f)
-      (TB + 4 * k)
+  · have h1 := nodeOff_le (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f)
+      (TB + 4 * k) n
     omega
   · have hmem := ht e he
     have hlt := (hlo e hmem).2.2

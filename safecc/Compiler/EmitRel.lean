@@ -75,9 +75,28 @@ abbrev wb : Nat := t.dataModel.sizeofPointer
 def RaAt (s : State) (e r : Nat) : Prop :=
   s.read (e + room ctx - wb t) (wb t) = safecc.C.Mem.leBytes (wb t) r
 
-/-- Address `r` holds a jump to `target`. -/
+/-- Whether `f` jumps with two instructions (`Emit.isFar`). -/
+abbrev far (f : Stk.FunDef) : Bool :=
+  Emit.isFar t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f
+
+/-- The items of node `n` of `f`, which holds `i`. -/
+abbrev trI (f : Stk.FunDef) (n : Nat) (i : Stk.Instr) : List Emit.Item :=
+  Emit.trInstr t.xlen (Emit.envOf t ctx) (wb t) f.ret (far t ctx f) (Emit.fallsTo f.body n) i
+
+/-- The items of a node `n` of `f` with straight-line instructions `l`
+that continues at `s` (`Emit.seq`). -/
+abbrev sq (f : Stk.FunDef) (n : Nat) (l : List Instr) (s : Nat) : List Emit.Item :=
+  Emit.seq (far t ctx f) (Emit.fallsTo f.body n) l s
+
+/-- Address `r` holds a jump to `target` (`Emit.goto`): a `jal`, or
+`auipc t4` and `jalr x0`, which are the instructions of a trampoline. -/
+def JumpAt (r target : Nat) : Prop :=
+  c.code r = some (.jal Emit.zero ((target : Int) - r)) ∨
+    ((∀ e ∈ Emit.trampoline r target, c.code e.1 = some e.2) ∧ r + 8 < 2 ^ t.xlen)
+
+/-- Address `r` holds a jump to `target`, where a callee returns. -/
 def RetTo (r target : Nat) : Prop :=
-  c.code r = some (.jal Emit.zero ((target : Int) - r)) ∧ c.halt < r ∧ r % 4 = 0 ∧
+  JumpAt t c r target ∧ c.halt < r ∧ r % 4 = 0 ∧
     r + 4 < 2 ^ t.xlen ∧ target < 2 ^ t.xlen ∧ target % 4 = 0
 
 /-- The suspended activations, whose frames end at `e`, the innermost of

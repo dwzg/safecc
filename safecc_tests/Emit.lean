@@ -155,4 +155,39 @@ def garbage : Rv.Reg → Nat := fun r => 0xdeadbeef + 4099 * r.val
     | .error _ => true
   | .error _ => false
 
+/-! ## Jumps beyond the reach of `jal`
+
+In a function over 1 MiB of code, pass 10 jumps with `auipc t4` and
+`jalr x0, t4` (RISC-V Unprivileged ISA, "Unconditional Jumps" and
+"Integer Register-Immediate Instructions"): the two immediates add up to
+the distance, the low one within 12 signed bits. A node falls through to
+its successor only where every node laid between them is empty. -/
+
+/-- The immediates of the far jump at address `a` to a node at `tgt`. -/
+def farPair (a tgt : Nat) : Option (Int × Int) :=
+  match Compiler.Emit.goto true 0 with
+  | [hi, lo] =>
+    match hi (fun _ => tgt) a, lo (fun _ => tgt) (a + 4) with
+    | .auipc r1 h, .jalr r0 r2 l =>
+      if r1 = Compiler.Emit.t4 ∧ r2 = Compiler.Emit.t4 ∧ r0 = Compiler.Emit.zero then some (h, l)
+      else none
+    | _, _ => none
+  | _ => none
+
+#guard [(2 ^ 31, 2 ^ 31 + 2 ^ 21 + 2048), (2 ^ 31 + 2 ^ 22, 2 ^ 31 + 4), (4096, 4096 + 4092),
+    (2 ^ 31, 2 ^ 31 - 2052), (2 ^ 31, 2 ^ 31 + 2047), (2 ^ 31 + 8, 2 ^ 31 + 8)].all fun (a, tgt) =>
+  match farPair a tgt with
+  | some (h, l) => (a : Int) + h * 4096 + l == tgt && decide (-2048 ≤ l) && decide (l < 2048)
+  | none => false
+
+#guard (Compiler.Emit.goto false 0).length == 1 && Compiler.Emit.gotoLen true == 2
+
+/-- A graph of five nodes, of which 1 and 2 are empty. -/
+def gaps : Compiler.Stk.Graph :=
+  { entry := 4, code := #[.exit, .unreachable, .unreachable, .jump 0 0, .jump 0 3] }
+
+#guard Compiler.Emit.fallsTo gaps 4 3 && Compiler.Emit.fallsTo gaps 3 0
+#guard !Compiler.Emit.fallsTo gaps 4 0 && !Compiler.Emit.fallsTo gaps 0 3 &&
+  !Compiler.Emit.fallsTo gaps 3 3
+
 end EmitTests

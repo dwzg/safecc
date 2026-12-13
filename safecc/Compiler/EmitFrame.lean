@@ -146,12 +146,11 @@ theorem sim_prologue (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t
   have hval' : Sel.AluOp.eval t.xlen .add e (ofInt t.xlen k) = e + fsz a.fd := by
     have := hval; rw [hX] at this; simpa [Raw.Val.bits, Nat.mod_eq_of_lt (by omega : e < 2 ^ t.xlen)]
       using this
-  have he : Emit.trInstr t.xlen (Emit.envOf t ctx) (wb t) a.fd.ret
-      (.op (.alui .add Stk.tp Stk.tp k) nx) =
-      (Emit.aluImm t.xlen .add (reg Stk.tp) (reg Stk.tp) k ++
+  have he : trI t ctx a.fd a.pc (.op (.alui .add Stk.tp Stk.tp k) nx) =
+      sq t ctx a.fd a.pc (Emit.aluImm t.xlen .add (reg Stk.tp) (reg Stk.tp) k ++
         Emit.withOff t.xlen (reg Stk.tp) (Emit.raOff (Emit.envOf t ctx) (wb t))
-          fun r i => .store (Emit.stw t.xlen) r Emit.ra i).map fixed ++ [jmp nx] := by
-    simp only [Emit.trInstr, ↓reduceIte, show (0 : Int) ≤ k by omega]
+          fun r i => .store (Emit.stw t.xlen) r Emit.ra i) nx := by
+    simp only [trI, sq, Emit.trInstr, ↓reduceIte, show (0 : Int) ≤ k by omega]
   obtain ⟨v1, hv1⟩ := aluImm_spec (cfgOf t ctx c V) hx12 .add (d := reg Stk.tp)
     (reg_ne_t4 tp_lt tp_owned) k s (by rw [htpv, hcx]; omega)
   rw [htpv, hcx, hval'] at hv1
@@ -206,9 +205,10 @@ theorem sim_prologue (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t
     exact store_ok H L fun k hk =>
       ⟨⟨by have := hmi.floor; have := L.buf; omega, by omega⟩,
         hmi.clear_high (by have := L.buf; omega)⟩
-  have hrun := run_node (V := V) H.valid hp hc he hnx hl hcl hspc
+  obtain ⟨kj, xj, hrun⟩ := run_node (V := V) H.valid hp hc he hnx hl hcl hspc
   rw [hs] at hrun
-  refine ⟨_, _, hrun, hmi, ?_, ?_, .run (e := e) (r := r) (q := q) ?_ hg hp hnx hfr ?_ rfl
+  refine ⟨kj, _, hrun, Rel.set_t4 ?_ xj⟩
+  refine ⟨hmi, ?_, ?_, .run (e := e) (r := r) (q := q) ?_ hg hp hnx hfr ?_ rfl
     (fun h => by rw [hclx] at h; cases h) fun _ => ⟨?_, ?_⟩⟩
   · intro y hy hcy
     show (((((s.set Emit.t4 v1).set (reg Stk.tp) _).set Emit.t4 x).write _ _)).mem y = _
@@ -302,12 +302,11 @@ theorem sim_release (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t 
   have hWp : 0 < wb t := by have := H.x32; omega
   have htpv : s.get (reg Stk.tp) = e + fsz a.fd := by
     rw [hrg.regs _ tp_lt tp_owned, htpe]; exact bits_int (by omega)
-  have he : Emit.trInstr t.xlen (Emit.envOf t ctx) (wb t) a.fd.ret
-      (.op (.alui .add Stk.tp Stk.tp (-S)) nx) =
-      ((Emit.withOff t.xlen (reg Stk.tp) (Emit.raOff (Emit.envOf t ctx) (wb t))
+  have he : trI t ctx a.fd a.pc (.op (.alui .add Stk.tp Stk.tp (-S)) nx) =
+      sq t ctx a.fd a.pc ((Emit.withOff t.xlen (reg Stk.tp) (Emit.raOff (Emit.envOf t ctx) (wb t))
           fun r i => .load (Emit.ldw t.xlen) Emit.ra r i) ++
-        Emit.aluImm t.xlen .add (reg Stk.tp) (reg Stk.tp) (-S)).map fixed ++ [jmp nx] := by
-    simp only [Emit.trInstr, ↓reduceIte, show ¬ (0 : Int) ≤ -S by omega]
+        Emit.aluImm t.xlen .add (reg Stk.tp) (reg Stk.tp) (-S)) nx := by
+    simp only [trI, sq, Emit.trInstr, ↓reduceIte, show ¬ (0 : Int) ≤ -S by omega]
   obtain ⟨x, r', i, hfold, haddr⟩ := withOff_spec (cfgOf t ctx c V) (reg_ne_t4 tp_lt tp_owned)
     (Emit.raOff (Emit.envOf t ctx) (wb t)) (fun r i => .load (Emit.ldw t.xlen) Emit.ra r i) s
   rw [hcx] at hfold haddr
@@ -368,9 +367,10 @@ theorem sim_release (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t 
       ((s.set Emit.t4 x').get r'' + i')) (Emit.ldw t.xlen).bytes
     rw [h, hcx, ← haddr, hA, (word_ops ht).2.1]
     exact load_ok L fun k hk => ⟨by have := hmi.floor; have := L.buf; omega, by omega⟩
-  have hrun := run_node (V := V) H.valid hp hc he hnx hl hcln hspc
+  obtain ⟨kj, xj, hrun⟩ := run_node (V := V) H.valid hp hc he hnx hl hcln hspc
   rw [hs] at hrun
-  refine ⟨_, _, hrun, hmi, ?_, ?_, .run (e := e) (r := r) (q := q) ?_ hg hp hnx hfr ?_ rfl
+  refine ⟨kj, _, hrun, Rel.set_t4 ?_ xj⟩
+  refine ⟨hmi, ?_, ?_, .run (e := e) (r := r) (q := q) ?_ hg hp hnx hfr ?_ rfl
     (fun _ => ⟨?_, ?_⟩) (fun h => by rw [hclx] at h; cases h)⟩
   · intro y hy hcy
     show ((((s.set Emit.t4 x).set Emit.ra r).set Emit.t4 v1).set (reg Stk.tp) e).mem y = _

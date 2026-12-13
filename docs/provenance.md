@@ -399,6 +399,17 @@ languages and its own machine model. No verified compiler's proofs were
 consulted.
 - **Added:** 2026-12-11.
 
+The layout of a function's nodes (the last first, a node falling through
+to the successor laid next) and the jumps of a function over 1 MiB
+(`auipc t4` with `jalr x0, t4`) follow the ranges the RISC-V Unprivileged
+ISA specification gives `jal` (±1 MiB), the conditional branches (±4 KiB)
+and `auipc` with `jalr` (±2 GiB) in "Unconditional Jumps", "Conditional
+Branches" and "Integer Register-Immediate Instructions". Ordering blocks
+so that jumps become fall-throughs is textbook code layout; the rule used
+here (only empty nodes between) and its proof were designed for this
+project.
+- **Added:** 2026-12-13.
+
 ## Instruction encoding (`safecc/Rv/Encode.lean`)
 
 The base instruction formats (R, I, S, B, U, J), the placement of the
