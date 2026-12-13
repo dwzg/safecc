@@ -1,7 +1,7 @@
 # The safe profile
 
-Status: stages 1 and 2 done (2026-12-13): programs of integer objects,
-automatic and of static storage duration. The check, its theorem against
+Status: stages 1 to 3 done (2026-12-13): programs of integer objects,
+automatic and of static storage duration, with `switch`. The check, its theorem against
 the checked semantics of C, the corollary for the compiler with run-time
 checks, and the driver (`safecc --safe`, `safecc --profile`).
 
@@ -34,7 +34,7 @@ frames of calls (`Platform.frameRoom`). It stays a hypothesis for now:
 a program in the profile may recurse without bound. The last of the
 later stages below is about it.
 
-## Stages 1 and 2: programs of integer objects
+## Stages 1 to 3: programs of integer objects
 
 - **In the profile.**
   - Functions with parameters and a return type that are integer types
@@ -50,11 +50,15 @@ later stages below is about it.
     decrement, to a variable.
   - `if`, `while`, `do`, `for`, `break`, `continue`, `return`, blocks
     with declarations.
+  - `switch` (stage 3), with its labels in the compound statement that
+    is its body or in a compound statement of that one; fall through,
+    `break`, and `continue` to an enclosing loop. Labels of `goto` may
+    stand, as long as there is no `goto`.
 - **Not in it yet.** `const` objects of static storage duration,
   pointers, arrays, structures and unions, floating types, `volatile`
-  objects,
-  `switch`, `goto` and labels, calls through pointers, variadic
-  functions. On RV32, 64-bit integers: there the front end makes them
+  objects, `goto`, labels of a `switch` inside a loop or a selection
+  statement of its body, calls through pointers, variadic functions. On
+  RV32, 64-bit integers: there the front end makes them
   pairs of words before the compiler sees them (`Front.Wide`), and the
   check is on the program the compiler takes.
 - **What the check excludes**, besides the constructs above:
@@ -62,7 +66,13 @@ later stages below is about it.
     a flow analysis on the scopes, which records for each variable in
     scope whether every path has assigned it (`Scope`, `Flow`, `Out`).
     Two paths that join keep what both have assigned; a loop body has to
-    keep the scope its condition starts with.
+    keep the scope its condition starts with. A `switch` is checked once
+    from each of its labels, as the semantics enters it (`chkJump`), and
+    once past its body if it has no `default`; a block entered at a label
+    has its objects unassigned (§6.8.4.2p7). What every way out has
+    assigned is assigned after it.
+  - `case` constants outside the type of the controlling expression
+    (§6.8.4.2p5), which the core program would give no meaning.
   - using the value of a call that reached the closing brace of its
     function (§6.9.1p12): a function that may complete normally has to
     return `void`, or be `main` (§5.1.2.2.3).
@@ -87,8 +97,8 @@ Three results are joined (`safecc.Safe.Thm`).
 1. **The interpreter stops a checked program only for a permitted
    reason** (`safecc.Safe.Sound`, `soundAll`): no fuel, no memory, or an
    arithmetic operator applied where it is undefined. By induction on
-   the fuel, for expressions, argument lists, calls and statements at
-   once. The invariant (`safecc.Safe.Inv`):
+   the fuel, for expressions, argument lists, calls, statements, and
+   statements entered at a label, at once. The invariant (`safecc.Safe.Inv`):
    - each variable in scope has an allocation of its own, live, writable,
      of its type's size and alignment, and it holds an integer of its
      kind if the scope says it is assigned (`Holds`, `Vars`);
@@ -142,8 +152,9 @@ in the profile, compiled with `--safe` and run; programs outside it).
 
 ## Later stages
 
-1. **`switch` and labels.** The flow analysis has to follow jumps; the
-   semantics has them already.
+1. **`goto`.** The flow analysis has to follow jumps backwards: a scope
+   for each label that every `goto` to it keeps, as a loop keeps the
+   scope of its condition.
 2. **`const` objects of static storage duration.** They are read-only
    after start-up; the check has to exclude assignments to them
    (§6.5.16p2 is a constraint the elaborator has checked, and the proof

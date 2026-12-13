@@ -180,6 +180,45 @@ theorem asIntOf_ok (k : IntKind) (x : Int) (m : Mem) : asIntOf k (.int k x) m = 
 
 theorem truth_int (k : IntKind) (x : Int) (m : Mem) : truth (.int k x) m = .ok (x != 0, m) := rfl
 
+/-- The label a `switch` on an integer jumps to (§6.8.4.2p5), its `case`
+constants being values of the type of the controlling expression: one of
+the labels of the body, or none if the body has no `default` label. -/
+theorem switchTarget_int {dm : DataModel} {body : Stmt} {k : IntKind}
+    (h : body.caseLabels.all (fun c => decide (dm.inRange k c)) = true) (x : Int) (m : Mem) :
+    ∃ t, switchTarget dm body (.int k x) m = .ok (t, m) ∧
+      (t = none → body.hasLabel .defaultCase = false) ∧
+      ∀ l, t = some l → l ∈ switchLabels body := by
+  have hc : caseCheck dm body.caseLabels (.int k x) m = .ok ((), m) := by
+    simp only [caseCheck, h, ↓reduceIte]; rfl
+  have e : switchTarget dm body (.int k x) m =
+      .ok (if body.hasLabel (.caseOf x) then some (.caseOf x)
+        else if body.hasLabel .defaultCase then some .defaultCase else none, m) := by
+    unfold switchTarget
+    rw [Act_bind_apply, show asInt (.int k x) m = .ok (x, m) from rfl]
+    dsimp only
+    rw [Act_bind_apply, hc]
+    dsimp only
+    split
+    · rfl
+    · split <;> rfl
+  refine ⟨_, e, ?_, ?_⟩
+  · intro ht
+    split at ht
+    · cases ht
+    · split at ht
+      · cases ht
+      · rename_i hd; simpa using hd
+  · intro l ht
+    split at ht
+    · rename_i hx
+      cases ht
+      exact List.mem_append_left _ (List.mem_map_of_mem ((Stmt.mem_caseLabels x body).2 hx))
+    · split at ht
+      · rename_i hd
+        cases ht
+        exact List.mem_append_right _ (by simp [hd])
+      · cases ht
+
 theorem lnotVal_int (k : IntKind) (x : Int) (m : Mem) :
     lnotVal (.int k x) m = .ok (intVal !(x != 0), m) := rfl
 

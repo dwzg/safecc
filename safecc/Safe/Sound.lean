@@ -201,12 +201,15 @@ structure SoundAll (fuel : Nat) : Prop where
       Frame ctx.globals m m' ∧ Vars ctx.dm m' G ctx.globals)
   stmt : ∀ env s m Γ ret o, Good ctx funs m Γ env → chkStmt ctx.dm funs G ret Γ s = .ok o →
     OkM (execStmt ctx env fuel s none m) (StmtPost ctx funs G env m ret o)
+  jump : ∀ env s l m Γ ret o, Good ctx funs m Γ env → chkJump ctx.dm funs G ret l Γ s = .ok o →
+    OkM (execStmt ctx env fuel s (some l) m) (StmtPost ctx funs G env m ret o)
 
 variable {ctx funs G}
 
 theorem soundAll_zero : SoundAll ctx funs G 0 :=
   ⟨fun _ _ _ _ _ _ _ _ => OkM.fuel, fun _ _ _ _ _ _ _ _ => OkM.fuel,
-   fun _ _ _ _ _ _ _ _ _ _ _ _ _ => OkM.fuel, fun _ _ _ _ _ _ _ _ => OkM.fuel⟩
+   fun _ _ _ _ _ _ _ _ _ _ _ _ _ => OkM.fuel, fun _ _ _ _ _ _ _ _ => OkM.fuel,
+   fun _ _ _ _ _ _ _ _ _ => OkM.fuel⟩
 
 theorem evalLv_var {env : Env} {x : Ident} {p : Pointer}
     (h : (env ++ ctx.globals).lookup x = some p) (fuel : Nat) (m : Mem) :
@@ -663,6 +666,65 @@ macro "nogoto" : tactic => `(tactic|
   refine OkM.bind (P := StmtPost _ _ _ _ _ _ _) ?_ (fun o m' hp => by
     cases o <;> first | exact hp | exact False.elim hp.2))
 
+/-- A block (§6.8.2), entered at its start or by a jump to a label inside
+it: its objects are allocated (§6.2.4p6), and their lifetime ends when it
+is left, whichever way. -/
+theorem sound_block (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {fuel : Nat} {tgt : Option Label}
+    {env : Env} {decls : List (Ident × CType)} {body : Stmt} {m : Mem} {Γ : Scope} {ret : Ty}
+    {vs : List Var} {ob : Out} (hg : Good ctx funs m Γ env) (hvs : declVars false decls = .ok vs)
+    (hbody : ∀ env1 m1, Good ctx funs m1 (vs ++ Γ) env1 →
+      OkM (execStmt ctx env1 fuel body tgt m1) (StmtPost ctx funs G env1 m1 ret ob)) :
+    OkM (execStmt ctx env (fuel + 1) (.block decls body) tgt m)
+      (StmtPost ctx funs G env m ret (ob.pop decls.length)) := by
+  nogoto
+  refine OkM.abind (allocObjects_spec hpos hvs hg.1) ?_
+  rintro ⟨env1, ids1⟩ m1 ⟨news, hr, hnl, hv1, hf1, hids, henv⟩
+  dsimp only at hr hv1 hids henv ⊢
+  subst hr
+  have hfm1 : FunMem ctx funs m1 := hg.2.frame hg.1 hf1.of_nil
+  refine OkM.bind (hbody _ _ ⟨hv1, hfm1⟩) ?_
+  rintro out m2 ⟨hf2, ho⟩
+  refine OkM.eq_abind (killAll_eq ids1 m2) ?_
+  refine OkM.pure ?_
+  obtain ⟨hk1, hk2⟩ := killAll_allocs ids1 m2
+  have hnew : ∀ i ∈ ids1, m.allocs.length ≤ i := fun i hi => (hids i hi).resolve_left (by simp)
+  have hfr : Frame (env ++ ctx.globals) m (ids1.foldl Mem.kill m2) := by
+    refine ⟨by have := hf1.1; have := hf2.1; omega, fun j hj hn => ?_⟩
+    rw [hk2 j fun hi => by have := hnew j hi; omega,
+      hf2.2 j (by have := hf1.1; omega) fun hi => by
+        rw [ids_append, List.mem_append] at hi
+        rcases hi with hi | hi
+        · rcases henv j hi with h | h
+          · exact hn (by rw [ids_append]; exact List.mem_append_left _ h)
+          · omega
+        · exact hn (by rw [ids_append]; exact List.mem_append_right _ hi)]
+    exact hf1.2 j hj (by simp [ids])
+  have hkeep : ∀ i ∈ ids (env ++ ctx.globals),
+      (ids1.foldl Mem.kill m2).allocs[i]? = m2.allocs[i]? := fun i hi => hk2 i fun hi1 => by
+    have := hg.1.ids_lt i hi
+    have := hnew i hi1
+    omega
+  have hpop : ∀ Δ, Good ctx funs m2 Δ (news ++ env) →
+      Good ctx funs (ids1.foldl Mem.kill m2) (Δ.drop decls.length) env := fun Δ hgΔ =>
+    ⟨(by rw [← hnl]; exact Vars.drop (news := news) (by rw [← List.append_assoc]; exact hgΔ.1) :
+      Vars ctx.dm m2 (Δ.drop decls.length) (env ++ ctx.globals)).of_eq hkeep,
+      hg.2.frame hg.1 hfr⟩
+  refine ⟨hfr, ?_⟩
+  cases out with
+  | normal =>
+    obtain ⟨Δ, hΔ, hgΔ⟩ := ho
+    exact OutOK.normal (by simp [Out.pop, hΔ]) (hpop Δ hgΔ)
+  | brk =>
+    obtain ⟨Δ, hΔ, hgΔ⟩ := ho
+    exact OutOK.brk (by simp [Out.pop, hΔ]) (hpop Δ hgΔ)
+  | cont =>
+    obtain ⟨Δ, hΔ, hgΔ⟩ := ho
+    exact OutOK.cont (by simp [Out.pop, hΔ]) (hpop Δ hgΔ)
+  | ret v =>
+    exact ho.ret_mem fun h => h.of_eq fun i hi =>
+      hkeep i (by rw [ids_append]; exact List.mem_append_right _ hi)
+  | goto l => exact False.elim ho
+
 theorem sound_stmt (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hG : G.length = ctx.globals.length)
     {fuel : Nat} (ih : SoundAll ctx funs G fuel)
     (env : Env) (s : Stmt) (m : Mem) (Γ : Scope) (ret : Ty) (o : Out)
@@ -997,54 +1059,57 @@ theorem sound_stmt (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hG : G.length = ctx.glob
     obtain ⟨vs, hvs, hc⟩ := exc_bind hc
     obtain ⟨ob, hb, hc⟩ := exc_bind hc
     cases hc
+    exact sound_block hpos hg hvs fun env1 m1 hg1 => ih.stmt _ _ _ _ _ _ hg1 hb
+  | labeled l s =>
+    simp only [chkStmt] at hc
     nogoto
-    refine OkM.abind (allocObjects_spec hpos hvs hg.1) ?_
-    rintro ⟨env1, ids1⟩ m1 ⟨news, hr, hnl, hv1, hf1, hids, henv⟩
-    dsimp only at hr hv1 hids henv ⊢
-    subst hr
-    have hfm1 : FunMem ctx funs m1 := hg.2.frame hg.1 hf1.of_nil
-    refine OkM.bind (ih.stmt _ _ _ _ _ _ ⟨hv1, hfm1⟩ hb) ?_
-    rintro out m2 ⟨hf2, ho⟩
-    refine OkM.eq_abind (killAll_eq ids1 m2) ?_
-    refine OkM.pure ?_
-    obtain ⟨hk1, hk2⟩ := killAll_allocs ids1 m2
-    have hnew : ∀ i ∈ ids1, m.allocs.length ≤ i := fun i hi => (hids i hi).resolve_left (by simp)
-    have hfr : Frame (env ++ ctx.globals) m (ids1.foldl Mem.kill m2) := by
-      refine ⟨by have := hf1.1; have := hf2.1; omega, fun j hj hn => ?_⟩
-      rw [hk2 j fun hi => by have := hnew j hi; omega,
-        hf2.2 j (by have := hf1.1; omega) fun hi => by
-          rw [ids_append, List.mem_append] at hi
-          rcases hi with hi | hi
-          · rcases henv j hi with h | h
-            · exact hn (by rw [ids_append]; exact List.mem_append_left _ h)
-            · omega
-          · exact hn (by rw [ids_append]; exact List.mem_append_right _ hi)]
-      exact hf1.2 j hj (by simp [ids])
-    have hkeep : ∀ i ∈ ids (env ++ ctx.globals),
-        (ids1.foldl Mem.kill m2).allocs[i]? = m2.allocs[i]? := fun i hi => hk2 i fun hi1 => by
-      have := hg.1.ids_lt i hi
-      have := hnew i hi1
-      omega
-    have hpop : ∀ Δ, Good ctx funs m2 Δ (news ++ env) →
-        Good ctx funs (ids1.foldl Mem.kill m2) (Δ.drop decls.length) env := fun Δ hgΔ =>
-      ⟨(by rw [← hnl]; exact Vars.drop (news := news) (by rw [← List.append_assoc]; exact hgΔ.1) :
-        Vars ctx.dm m2 (Δ.drop decls.length) (env ++ ctx.globals)).of_eq hkeep,
-        hg.2.frame hg.1 hfr⟩
-    refine ⟨hfr, ?_⟩
-    cases out with
-    | normal =>
-      obtain ⟨Δ, hΔ, hgΔ⟩ := ho
-      exact OutOK.normal (by simp [Out.pop, hΔ]) (hpop Δ hgΔ)
-    | brk =>
-      obtain ⟨Δ, hΔ, hgΔ⟩ := ho
-      exact OutOK.brk (by simp [Out.pop, hΔ]) (hpop Δ hgΔ)
-    | cont =>
-      obtain ⟨Δ, hΔ, hgΔ⟩ := ho
-      exact OutOK.cont (by simp [Out.pop, hΔ]) (hpop Δ hgΔ)
-    | ret v =>
-      exact ho.ret_mem fun h => h.of_eq fun i hi =>
-        hkeep i (by rw [ids_append]; exact List.mem_append_right _ hi)
-    | goto l => exact False.elim ho
+    exact ih.stmt _ _ _ _ _ _ hg hc
+  | switch k0 e body =>
+    simp only [chkStmt] at hc
+    obtain ⟨⟨τ, Γe⟩, hr, hc⟩ := exc_bind hc
+    dsimp only at hc
+    split at hc
+    · rename_i k
+      split at hc
+      · rename_i hall
+        obtain ⟨o1, hfold, hc⟩ := exc_bind hc
+        obtain ⟨n, hn, hc⟩ := exc_bind hc
+        cases hc
+        obtain ⟨h0, hls⟩ := fold_join _ _ _ hfold
+        nogoto
+        refine OkM.bind (ih.rv _ _ _ _ _ _ hg hr) ?_
+        rintro v m1 ⟨hv, hg1, hf1⟩
+        obtain ⟨x, rfl⟩ := hv.elim_int
+        obtain ⟨t, ht, hnone, hsome⟩ := switchTarget_int hall x m1
+        refine OkM.eq_abind ht ?_
+        cases t with
+        | none =>
+          obtain ⟨M, hM, hl⟩ := h0.1 Γe (by rw [hnone rfl]; rfl)
+          obtain ⟨N, hN, hl'⟩ := (flow_meet hn).1 M hM
+          exact OkM.pure ⟨hf1, OutOK.normal hN ((hg1.weaken hl).weaken hl')⟩
+        | some l =>
+          obtain ⟨ol, hol, hsub⟩ := hls l (hsome l rfl)
+          refine OkM.bind (ih.jump _ _ _ _ _ _ _ hg1 hol) ?_
+          rintro out m2 ⟨hf2, ho⟩
+          cases out with
+          | normal =>
+            obtain ⟨Δ, hΔ, hgΔ⟩ := ho
+            obtain ⟨M, hM, hl⟩ := hsub.1 Δ hΔ
+            obtain ⟨N, hN, hl'⟩ := (flow_meet hn).1 M hM
+            exact OkM.pure ⟨hf1.trans hf2, OutOK.normal hN ((hgΔ.weaken hl).weaken hl')⟩
+          | brk =>
+            obtain ⟨Δ, hΔ, hgΔ⟩ := ho
+            obtain ⟨M, hM, hl⟩ := hsub.2.1 Δ hΔ
+            obtain ⟨N, hN, hl'⟩ := (flow_meet hn).2 M hM
+            exact OkM.pure ⟨hf1.trans hf2, OutOK.normal hN ((hgΔ.weaken hl).weaken hl')⟩
+          | cont =>
+            obtain ⟨Δ, hΔ, hgΔ⟩ := ho
+            obtain ⟨M, hM, hl⟩ := hsub.2.2 Δ hΔ
+            exact OkM.pure ⟨hf1.trans hf2, OutOK.cont hM (hgΔ.weaken hl)⟩
+          | ret v => exact OkM.pure ⟨hf1.trans hf2, ho.mono nofun nofun nofun⟩
+          | goto l => exact False.elim ho
+      · cases hc
+    · cases hc
   | uninit x t =>
     simp only [chkStmt] at hc
     split at hc
@@ -1066,7 +1131,73 @@ theorem sound_stmt (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hG : G.length = ctx.glob
           (hg.frame (hupd.frame hid) ((hm m' hupd.2).2 (by rw [hi]; exact hh')))⟩
       · cases hc
     · cases hc
-  | _ => simp [chkStmt] at hc
+  | goto l => simp [chkStmt] at hc
+
+/-- The check is sound for a statement entered by a jump to one of its
+labels (§6.8.4.2p5). -/
+theorem sound_jump (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {fuel : Nat} (ih : SoundAll ctx funs G fuel)
+    (env : Env) (s : Stmt) (l : Label) (m : Mem) (Γ : Scope) (ret : Ty) (o : Out)
+    (hg : Good ctx funs m Γ env) (hc : chkJump ctx.dm funs G ret l Γ s = .ok o) :
+    OkM (execStmt ctx env (fuel + 1) s (some l) m) (StmtPost ctx funs G env m ret o) := by
+  cases s with
+  | seq s1 s2 =>
+    simp only [chkJump] at hc
+    nogoto
+    show OkM ((if s1.hasLabel l = true then _ else _ : M Outcome) m) _
+    split at hc
+    · rename_i hl
+      simp only [hl, ↓reduceIte]
+      obtain ⟨o1, h1, hc⟩ := exc_bind hc
+      refine OkM.bind (ih.jump _ _ _ _ _ _ _ hg h1) ?_
+      rintro out1 m1 ⟨hf1, ho1⟩
+      split at hc
+      · rename_i hn
+        cases hc
+        cases out1 with
+        | normal =>
+          obtain ⟨Δ, hΔ, -⟩ := ho1
+          rw [hn] at hΔ
+          cases hΔ
+        | _ => exact OkM.pure ⟨hf1, ho1⟩
+      · rename_i Γ1 hn
+        obtain ⟨o2, h2, hc⟩ := exc_bind hc
+        obtain ⟨b, hb, hc⟩ := exc_bind hc
+        obtain ⟨cn, hcn, hc⟩ := exc_bind hc
+        cases hc
+        cases out1 with
+        | normal =>
+          obtain ⟨Δ, hΔ, hg1⟩ := ho1
+          rw [hn] at hΔ
+          cases hΔ
+          refine (ih.stmt _ _ _ _ _ _ hg1 h2).mono ?_
+          rintro out2 m2 ⟨hf2, ho2⟩
+          exact ⟨hf1.trans hf2, ho2.mono (fun _ Δ h => ⟨Δ, h, Le.refl _⟩)
+            (fun _ => (flow_meet hb).2) (fun _ => (flow_meet hcn).2)⟩
+        | brk => exact OkM.pure ⟨hf1, ho1.mono nofun (fun _ => (flow_meet hb).1) nofun⟩
+        | cont => exact OkM.pure ⟨hf1, ho1.mono nofun nofun (fun _ => (flow_meet hcn).1)⟩
+        | ret v => exact OkM.pure ⟨hf1, ho1.mono nofun nofun nofun⟩
+        | goto l => exact False.elim ho1
+    · rename_i hl
+      simp only [hl]
+      exact ih.jump _ _ _ _ _ _ _ hg hc
+  | labeled l' s =>
+    simp only [chkJump] at hc
+    nogoto
+    show OkM (execStmt ctx env fuel s (if (l' == l) = true then none else some l) m) _
+    split at hc
+    · rename_i h
+      simp only [h, ↓reduceIte]
+      exact ih.stmt _ _ _ _ _ _ hg hc
+    · rename_i h
+      simp only [h]
+      exact ih.jump _ _ _ _ _ _ _ hg hc
+  | block decls body =>
+    simp only [chkJump] at hc
+    obtain ⟨vs, hvs, hc⟩ := exc_bind hc
+    obtain ⟨ob, hb, hc⟩ := exc_bind hc
+    cases hc
+    exact sound_block hpos hg hvs fun env1 m1 hg1 => ih.jump _ _ _ _ _ _ _ hg1 hb
+  | _ => simp [chkJump] at hc
 
 /-- The check is sound for the interpreter, at every fuel. -/
 theorem soundAll (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hG : G.length = ctx.globals.length)
@@ -1075,7 +1206,8 @@ theorem soundAll (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hG : G.length = ctx.global
   | 0 => soundAll_zero
   | fuel + 1 =>
     have ih := soundAll hpos hG hchk fuel
-    ⟨sound_rv hG ih, sound_args ih, sound_call hpos hG hchk ih, sound_stmt hpos hG ih⟩
+    ⟨sound_rv hG ih, sound_args ih, sound_call hpos hG hchk ih, sound_stmt hpos hG ih,
+      sound_jump hpos ih⟩
 
 end
 

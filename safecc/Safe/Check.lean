@@ -33,10 +33,16 @@ These are the first stages of the profile: programs of integer objects.
   (§6.5.2.2p9), with as many arguments as parameters.
 * **Returns.** A function with a return type other than `void` cannot
   reach its closing brace, unless it is `main` (§6.9.1p12, §5.1.2.2.3).
+* **`switch`** (§6.8.4.2). Control enters the body at one of its labels,
+  or passes it. The check goes through the body once for each label, as
+  the semantics does (`chkJump`), and where the ways meet, the flags that
+  hold on all of them remain. A label of a `switch` is in the compound
+  statement that is the body, or in a compound statement of that one: not
+  inside a loop or a selection statement.
 * **Not in the profile yet:** `const` objects of static storage
   duration, pointers, arrays, structures and unions, floating types,
-  `switch`, `goto` and labels, volatile objects, functions with a
-  variable number of arguments.
+  `goto`, volatile objects, functions with a variable number of
+  arguments.
 -/
 
 namespace safecc.Safe
@@ -136,6 +142,16 @@ ends). -/
 def Out.pop (o : Out) (n : Nat) : Out :=
   { norm := o.norm.map (List.drop n), brk := o.brk.map (List.drop n),
     cont := o.cont.map (List.drop n) }
+
+/-- Where two ways of leaving a statement meet, way by way. -/
+def Out.join (a b : Out) : Except String Out := do
+  .ok { norm := ← Flow.meet a.norm b.norm, brk := ← Flow.meet a.brk b.brk,
+        cont := ← Flow.meet a.cont b.cont }
+
+/-- The labels a `switch` with the body `s` can jump to (§6.8.4.2p5): its
+`case` labels and its `default` label. -/
+def switchLabels (s : Stmt) : List Label :=
+  s.caseLabels.map .caseOf ++ (if s.hasLabel .defaultCase then [.defaultCase] else [])
 
 /-- The parameters of a function of the profile: integer objects, in the
 order of the interpreter's environment (the last parameter first), all
@@ -291,6 +307,8 @@ def chkStep (Γ : Scope) : Option Expr → Flow → Except String Unit
   | none, f => Flow.back Γ f
   | some _, none => .ok ()
 
+mutual
+
 /-- Check the statement `s` of a function returning `ret`, in scope `Γ`:
 how control leaves it. -/
 def chkStmt (ret : Ty) (Γ : Scope) : Stmt → Except String Out
@@ -363,7 +381,48 @@ def chkStmt (ret : Ty) (Γ : Scope) : Stmt → Except String Out
       if v.kind = k ∧ v.init = false then .ok { norm := some Γ }
       else .error s!"the declaration of {x} is reached again"
     | _, _ => .error s!"object {x} is not in the profile"
-  | _ => .error "a statement that is not in the profile (switch, goto, labels)"
+  -- a label does nothing where control reaches it (§6.8.1p4)
+  | .labeled _ s => chkStmt ret Γ s
+  -- §6.8.4.2: control jumps to one of the labels of the body, or past the
+  -- body if no label matches and there is no `default`; a `break` in the
+  -- body ends the `switch`
+  | .switch _ e body => do
+    let r ← chkRv dm funs G Γ e
+    match r.1 with
+    | .int k =>
+      if body.caseLabels.all (fun c => decide (dm.inRange k c)) then do
+        let o0 : Out := { norm := if body.hasLabel .defaultCase then none else some r.2 }
+        let o ← (switchLabels body).foldlM (init := o0) fun acc l => do
+          let ol ← chkJump ret l r.2 body
+          acc.join ol
+        .ok { norm := ← Flow.meet o.norm o.brk, cont := o.cont }
+      else .error "a case constant outside the type of the controlling expression (C17 6.8.4.2p5)"
+    | .void => .error "controlling expression of the wrong type"
+  | .goto _ => .error "a statement that is not in the profile (goto)"
+
+/-- Check the statement `s` entered by a jump to its label `l` (§6.8.4.2p5,
+`execStmt` with a target). The profile has the labels of a `switch` in the
+compound statement that is its body, or in a compound statement of that
+one, and not inside a loop or a selection statement. The objects of a
+block entered so are unassigned (§6.8.4.2p7, §6.2.4p6). -/
+def chkJump (ret : Ty) (l : Label) (Γ : Scope) : Stmt → Except String Out
+  | .seq s1 s2 =>
+    if s1.hasLabel l then do
+      let o1 ← chkJump ret l Γ s1
+      match o1.norm with
+      | none => .ok o1
+      | some Γ1 => do
+        let o2 ← chkStmt ret Γ1 s2
+        .ok { norm := o2.norm, brk := ← Flow.meet o1.brk o2.brk, cont := ← Flow.meet o1.cont o2.cont }
+    else chkJump ret l Γ s2
+  | .labeled l' s => if l' == l then chkStmt ret Γ s else chkJump ret l Γ s
+  | .block decls body => do
+    let vs ← declVars false decls
+    let o ← chkJump ret l (vs ++ Γ) body
+    .ok (o.pop decls.length)
+  | _ => .error "a case label inside a loop or a selection statement is not in the profile"
+
+end
 
 /-- Whether the objects of static storage duration are assigned where
 control reaches the end of a function. -/

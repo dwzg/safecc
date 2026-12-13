@@ -33,6 +33,15 @@ theorem Le.refl : ∀ Γ : Scope, Le Γ Γ
   | [] => trivial
   | _ :: Γ => ⟨rfl, rfl, id, Le.refl Γ⟩
 
+theorem Le.trans : ∀ {Γ Δ Θ : Scope}, Le Γ Δ → Le Δ Θ → Le Γ Θ
+  | [], [], [], _, _ => trivial
+  | [], [], _ :: _, _, h => h.elim
+  | [], _ :: _, _, h, _ => h.elim
+  | _ :: _, [], _, h, _ => h.elim
+  | _ :: _, _ :: _, [], _, h => h.elim
+  | _ :: _, _ :: _, _ :: _, h1, h2 =>
+    ⟨h1.1.trans h2.1, h1.2.1.trans h2.2.1, fun h => h2.2.2.1 (h1.2.2.1 h), h1.2.2.2.trans h2.2.2.2⟩
+
 theorem le_spec : ∀ {Γ Δ : Scope}, Γ.le Δ = true → Le Γ Δ
   | [], [], _ => trivial
   | [], _ :: _, h => by simp [Scope.le] at h
@@ -94,6 +103,67 @@ theorem flow_back {Γ : Scope} {f : Flow} (h : Flow.back Γ f = .ok ()) :
   split at h
   · rename_i hl; exact le_spec hl
   · cases h
+
+/-- Every way of leaving a statement that `a` has, `b` has, holding at
+most what `a` holds there. -/
+def Out.Sub (a b : Out) : Prop :=
+  (∀ Γ, a.norm = some Γ → ∃ M, b.norm = some M ∧ Le M Γ) ∧
+  (∀ Γ, a.brk = some Γ → ∃ M, b.brk = some M ∧ Le M Γ) ∧
+  (∀ Γ, a.cont = some Γ → ∃ M, b.cont = some M ∧ Le M Γ)
+
+theorem Out.join_sub {a b c : Out} (h : a.join b = .ok c) : a.Sub c ∧ b.Sub c := by
+  unfold Out.join at h
+  simp only [bind, Except.bind] at h
+  split at h
+  · cases h
+  rename_i n hn
+  split at h
+  · cases h
+  rename_i k hk
+  split at h
+  · cases h
+  rename_i d hd
+  cases h
+  exact ⟨⟨(flow_meet hn).1, (flow_meet hk).1, (flow_meet hd).1⟩,
+    ⟨(flow_meet hn).2, (flow_meet hk).2, (flow_meet hd).2⟩⟩
+
+/-- The ways of leaving a `switch` (§6.8.4.2): the meet over its labels,
+from the way past the body. -/
+theorem fold_join {f : Label → Except String Out} : ∀ (ls : List Label) (o0 o : Out),
+    ls.foldlM (fun acc l => do let ol ← f l; acc.join ol) o0 = .ok o →
+    o0.Sub o ∧ ∀ l ∈ ls, ∃ ol, f l = .ok ol ∧ ol.Sub o
+  | [], o0, o, h => by
+    cases h
+    exact ⟨⟨fun Γ e => ⟨Γ, e, Le.refl Γ⟩, fun Γ e => ⟨Γ, e, Le.refl Γ⟩,
+      fun Γ e => ⟨Γ, e, Le.refl Γ⟩⟩, nofun⟩
+  | l :: ls, o0, o, h => by
+    rw [List.foldlM_cons] at h
+    simp only [bind, Except.bind] at h
+    split at h
+    · cases h
+    rename_i acc hacc
+    split at hacc
+    · cases hacc
+    rename_i ol hol
+    obtain ⟨h0, h1⟩ := Out.join_sub hacc
+    obtain ⟨h2, h3⟩ := fold_join ls acc o h
+    have tr : ∀ {a : Out}, a.Sub acc → a.Sub o := fun ha =>
+      ⟨fun Γ e => by
+        obtain ⟨M, hM, hl⟩ := ha.1 Γ e
+        obtain ⟨N, hN, hl'⟩ := h2.1 M hM
+        exact ⟨N, hN, hl'.trans hl⟩,
+      fun Γ e => by
+        obtain ⟨M, hM, hl⟩ := ha.2.1 Γ e
+        obtain ⟨N, hN, hl'⟩ := h2.2.1 M hM
+        exact ⟨N, hN, hl'.trans hl⟩,
+      fun Γ e => by
+        obtain ⟨M, hM, hl⟩ := ha.2.2 Γ e
+        obtain ⟨N, hN, hl'⟩ := h2.2.2 M hM
+        exact ⟨N, hN, hl'.trans hl⟩⟩
+    refine ⟨tr h0, fun l' hl' => ?_⟩
+    rcases List.mem_cons.mp hl' with rfl | hl'
+    · exact ⟨ol, hol, tr h1⟩
+    · exact h3 l' hl'
 
 /-! ## Objects -/
 

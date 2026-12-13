@@ -731,14 +731,15 @@ left shift would lose; they were compared with gcc's overflow built-ins
 as a test, and no code was taken from gcc or its libraries.
 - **Added:** 2026-12-13.
 
-## The safe profile, stages 1 and 2 (`safecc/Safe/`)
+## The safe profile, stages 1 to 3 (`safecc/Safe/`)
 - **Sources:**
   - C17 §5.1.2 (start-up), §5.1.2.2.1 and §5.1.2.2.3 (`main`), §5.2.4.1
     (limits), §6.2.1p4 (scopes), §6.2.4p3 (static storage duration),
     §6.2.4p6 and §6.7.9p10 (objects with indeterminate values, and the
     zero of objects of static storage duration),
     §6.3.2.1p2 (lvalue conversion), §6.5.2.2 (calls), §6.5.16
-    (assignment), §6.8 (statements), §6.8.6.4 (`return`), §6.9.1
+    (assignment), §6.8 (statements), §6.8.4.2 (`switch`), §6.8.6.4
+    (`return`), §6.9.1
     (function definitions), read via draft N2310.
   - The semantics of this project (`safecc/C/Interp.lean`,
     `safecc/C/Machine.lean`) and its checked variant
@@ -754,7 +755,9 @@ as a test, and no code was taken from gcc or its libraries.
   were not read for this. Stage 2 (objects of static storage duration)
   extends the invariant to the tail of the environment and has the check
   look at that tail again at calls and returns; it too was designed
-  from the clauses above.
+  from the clauses above. Stage 3 (`switch`) checks the body once from
+  each label, following the interpreter's execution with a target
+  (`execStmt`).
 - **Added:** 2026-12-13.
 
 ## The Sail bridge (`bridge/`, `scripts/sail-model.sh`, `scripts/sail-generate.sh`)

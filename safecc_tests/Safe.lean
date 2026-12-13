@@ -74,6 +74,17 @@ def outBody (b frag : String) (pre : String := "") : Bool := out (ElabTests.main
 #guard prof "extern int g; int main(void) { return g; } int g = 4;" = "in"
 #guard prof "int g = 1; int main(void) { return g; }" Target.rv32 = "in"
 
+-- `switch` (C17 6.8.4.2): control enters at a label or passes the body
+#guard body "int x = 1; switch (x) { case 1: return 0; } return 1;" = "in"
+#guard body "int x = 2; int r; switch (x) { case 1: r = 1; break; default: r = 2; } return r;" = "in"
+#guard body "int x = 2; int r = 0; switch (x) { case 3: r++; case 2: r++; case 1: r++; } return r;" = "in"
+#guard body "int x = 2; int r; switch (x) { case 1: { int t = 5; r = t; break; } default: r = 0; } return r;" = "in"
+#guard body "int s = 0; for (int i = 0; i < 5; i++) { switch (i) { case 1: continue; case 3: break; default: s++; } s += 10; } return s;" = "in"
+#guard body "unsigned char c = 'a'; switch (c) { case 'a': case 'b': return 1; } return 0;" = "in"
+#guard body "int x = 1; switch (x) { case 1: switch (x + 1) { case 2: return 5; } default: return 7; }" = "in"
+#guard body "int x = 1; switch (x) { } switch (x) { default: ; } return x;" = "in"
+#guard body "int x = 1; l: x++; return x;" = "in"
+
 /-! ## Outside the profile -/
 
 -- C17 6.3.2.1p2: an object is read before it is assigned
@@ -88,6 +99,21 @@ def outBody (b frag : String) (pre : String := "") : Bool := out (ElabTests.main
 -- C17 6.9.1p12: the value of a call that reached the closing brace
 #guard out "static int f(int a) { if (a) return 1; } int main(void) { return f(0); }"
   "f: control may reach the end"
+-- a path through a `switch` that leaves an object unassigned: no label
+-- matches, a label after the assignment, or a jump past a declaration
+-- (C17 6.8.4.2p7)
+#guard outBody "int x = 2; int r; switch (x) { case 1: r = 1; break; case 2: r = 2; break; } return r;"
+  "r may be read before"
+#guard outBody "int x = 2; int r; switch (x) { case 1: r = 1; default: ; } return r;" "r may be read before"
+#guard outBody "int x = 2; int r = 0; switch (x) { int y = 4; case 1: y = 1; r = y; break; case 2: r = y; } return r;"
+  "y may be read before"
+#guard outBody "int x = 2; int r; switch (x) { case 1: r = 1; break; default: break; } return r;"
+  "r may be read before"
+-- a label of a `switch` inside a loop or a selection statement of its body
+#guard outBody "int x = 2; int r = 0; switch (x) { case 1: r = 1; while (r < 5) { case 2: r += 2; } } return r;"
+  "a case label inside a loop"
+#guard outBody "int x = 2; int r = 0; switch (x) { case 1: if (r) { default: r = 2; } } return r;"
+  "a case label inside a loop"
 -- what the profile does not have yet
 #guard out "const int k = 5; int main(void) { return k; }" "const objects of static storage"
 #guard out "int a[3]; int main(void) { return 0; }" "object a of type int[3] is not in the profile"
@@ -98,8 +124,7 @@ def outBody (b frag : String) (pre : String := "") : Bool := out (ElabTests.main
 #guard outBody "int x = 1; int *p = &x; return *p;" "is not in the profile"
 #guard outBody "struct s { int a; } v; v.a = 1; return v.a;" "is not in the profile"
 #guard outBody "double d = 1.5; return (int)d;" "is not in the profile"
-#guard outBody "int x = 1; switch (x) { case 1: return 0; } return 1;" "switch, goto, labels"
-#guard outBody "int x = 0; l: x++; if (x < 3) goto l; return x;" "switch, goto, labels"
+#guard outBody "int x = 0; l: x++; if (x < 3) goto l; return x;" "not in the profile (goto)"
 #guard outBody "volatile int x = 1; return x;" "is not in the profile"
 #guard out "static int f(int *p) { return 0; } int main(void) { return f(0); }" "is not in the profile"
 -- on RV32 a 64-bit integer is a pair of words (`Front.Wide`)
