@@ -1269,7 +1269,8 @@ theorem leaveFun_sim (ctx : Ctx Sel.Graph) (hX : Sel.xlen ctx = X) (fd : Sel.Fun
         simp only [Sel.toValue, retCheck]
         exact Sim.stuck_bind
       | _ =>
-        simp only [Sel.toValue, retCheck, cpure_bind_eq]
+        simp only [Sel.toValue, retCheck, cpure_bind_eq, Raw.scalarRet, Bool.false_eq_true,
+          ↓reduceIte]
         exact Sim.pure (VR.agg hb)
     | undef =>
       simp only [Sel.toValue, retCheck]

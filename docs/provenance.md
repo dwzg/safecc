@@ -356,6 +356,11 @@ program optimization", POPL 1973), computed without proof and then
 checked per node, as in the translation-validation approach of the pass 5
 entry. The buffers, the kinds and the translation were designed for this
 project; no other compiler's handling of struct values was consulted.
+That a returned location of an integer or pointer return type may be of
+any kind (2026-12-13) is from §6.8.6.4p3 (a struct value is not a value of
+such a type, so the stack-pointer language stops at it, as the C
+semantics' `retCheck` does) and §6.2.4p6 (an object without an
+initialiser holds whatever its register held).
 - **Added:** 2026-12-11.
 
 ## Frames of calls in the semantics (`safecc/C/Interp.lean`, `safecc/Compiler/Raw.lean`, `safecc/Compiler/RawFrame.lean`)

@@ -534,7 +534,14 @@ different machine:
     the other's kinds. Callee-saved registers never hold a struct (checked),
     so saving them needs no copy; the register allocator (pass 5) keeps
     temporaries that may hold a struct out of them. After a call, the
-    caller-saved registers other than `a0` have unknown kind.
+    caller-saved registers other than `a0` have unknown kind, and so do
+    they at a function's entry: they still hold the caller's values.
+    A function with an integer or pointer return type may return a
+    location of any kind: a struct value is not a value of such a type
+    (§6.8.6.4p3), and the stack-pointer language stops at it
+    (`Raw.leaveFun`, as `Interp.retCheck` does). So an object that is read
+    only on paths where it has been assigned, in a register that held a
+    value of the caller on the other paths, does not stop the translation.
   - *Testing.* The differential tests run the translated program with
     every struct value in a register forgotten after each step.
   - *Simulation.* Lock-step (`safecc.Compiler.AggProof.agg_correct`).

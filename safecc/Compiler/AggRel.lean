@@ -176,6 +176,18 @@ theorem view_word {MT : Raw.Mem} {K : KMap} {R RT slots : Raw.Regs} (h : RR Z to
     exact this.2
   · rfl
 
+/-- A location whose source value is no struct value holds the same value
+in the target, whatever its kind. -/
+theorem view_nonagg_eq {MT : Raw.Mem} {K : KMap} {R RT slots : Raw.Regs}
+    (h : RR Z top MT K R RT) {l : Nat} (hg : l ≠ Stk.gp) (hv : isAgg (Raw.view R slots l) = false) :
+    Raw.view RT slots l = Raw.view R slots l := by
+  unfold Raw.view at hv ⊢
+  split
+  · rename_i hl
+    simp only [hl, ↓reduceIte] at hv
+    exact (h.2 l hl hg).eq hv
+  · rfl
+
 /-! ## Buffers -/
 
 theorem read_write_same (M : Raw.Mem) (a : Nat) (bs : List UInt8) :

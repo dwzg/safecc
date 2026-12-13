@@ -224,6 +224,9 @@ theorem leaveFun_ok (H : Hyp t ctx c) {fd : Stk.FunDef} {tv : Option Raw.Val} {M
         refine ⟨rfl, ?_, fun m e => by cases e; rw [hX]; exact ofInt_lt _ _⟩
         rw [retBits_other (by intro k e; cases e), hX, bits_int (ofInt_lt _ _), ofInt_ofNat hn]
     | agg bs =>
+      simp only at h4
+      split at h4
+      · cases h4
       obtain ⟨rfl, rfl⟩ := rpure_ok h4
       exact ⟨rfl, (retBits_zero _ _ _).symm, fun _ e => by cases e⟩
     | undef =>

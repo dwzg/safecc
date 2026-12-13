@@ -29,6 +29,13 @@ see `docs/planning/04-compiler.md`, pass 8, "Aggregates".
   Callee-saved registers never hold a struct value, so their saves need no
   copy; after a call, the registers but these, `sp` and `a0` have kind
   `any`.
+* **Returns.** A function returns a struct value in the buffer of `a0`
+  and anything else in `a0` itself, which then holds a word. For an
+  integer or pointer return type the returned location may be of any
+  kind: a struct value there is not a value of the type (§6.8.6.4p3), and
+  the source stops at it (`Raw.leaveFun`). So an object read only on
+  paths where it has been assigned, in a register that held a value of
+  the caller on the other paths, does not stop the translation.
 * **Addresses.** A register used as an address or a function pointer has
   kind `word`: the machine reads a struct value there as the address 0,
   which the target's register would not hold.
@@ -182,7 +189,7 @@ def succKinds (ret : CType) (K : KMap) : Instr → Option (List (Node × KMap))
     let ok := if isComposite ret then t == some (Abi.argReg 0) &&
         K.get (Abi.argReg 0) == kindOf sz ret
       else match t with
-        | some t => K.get t == .word
+        | some t => K.get t == .word || Raw.scalarRet ret
         | none => true
     if ok then some [] else none
   | .copy .. | .ldf .. | .stf .. => none

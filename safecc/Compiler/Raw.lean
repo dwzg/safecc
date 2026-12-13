@@ -355,9 +355,17 @@ def bindParams (params : List (Ident × CType)) (vs : List Val) : Act (Env × Li
     | none => stuck "raw: parameter"
   return (env, ids)
 
+/-- Whether a return type is an integer or a pointer type, of which a
+struct value is not a value (§6.8.6.4p3). -/
+def scalarRet : CType → Bool
+  | .int _ | .pointer .. => true
+  | _ => false
+
 /-- The value a function returns, in a register (`Interp.leaveFun`, then
 `Sel.ofValue`): the register's value as the return type, or, without one,
-no value (`0` for `main`, §5.1.2.2.3; §6.8.6.4p3). -/
+no value (`0` for `main`, §5.1.2.2.3; §6.8.6.4p3). A struct value is not
+a value of an integer or pointer return type (§6.8.6.4p3, as
+`Interp.retCheck`). -/
 def leaveFun (fd : Fun B) (ids : List AllocId) (t : Option Val) : Act Val := do
   popFrame ctx fd
   killAll ids
@@ -366,6 +374,9 @@ def leaveFun (fd : Fun B) (ids : List AllocId) (t : Option Val) : Act Val := do
     match fd.ret with
     | .int k => pure (.int (ofInt (xlen ctx) (ctx.dm.convert k n)))
     | _ => pure (.int (ofInt (xlen ctx) n))
+  | some (.agg bs) =>
+    if scalarRet fd.ret then stuck "raw: a struct value returned for a scalar type"
+    else pure (.agg bs)
   | some v => pure v
   | none =>
     if fd.ret == .void then pure .undef

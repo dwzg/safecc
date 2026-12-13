@@ -318,10 +318,39 @@ def retv {B : Type} (ctx : Ctx B) (fd : Fun B) : Option Raw.Val → Raw.Val
     else if fd.name == ctx.mainName then .int 0
     else .undef
 
+/-- The last step of `Raw.leaveFun`: the value, unless it is a struct
+value for an integer or pointer return type (§6.8.6.4p3). -/
+def retA {B : Type} (ctx : Ctx B) (fd : Fun B) (t : Option Raw.Val) : Raw.Act Raw.Val :=
+  match t with
+  | some (.agg bs) =>
+    if Raw.scalarRet fd.ret then Raw.stuck "raw: a struct value returned for a scalar type"
+    else pure (.agg bs)
+  | _ => pure (retv ctx fd t)
+
+theorem retA_pure {B : Type} {ctx : Ctx B} {fd : Fun B} {t : Option Raw.Val}
+    (hok : ∀ bs, t = some (.agg bs) → Raw.scalarRet fd.ret = false) :
+    retA ctx fd t = pure (retv ctx fd t) := by
+  unfold retA
+  split
+  · rename_i bs
+    simp only [hok bs rfl, Bool.false_eq_true, ↓reduceIte]
+    rfl
+  · rfl
+
+theorem retA_ok {B : Type} {ctx : Ctx B} {fd : Fun B} {t : Option Raw.Val} {M M' : Raw.Mem}
+    {v : Raw.Val} (h : retA ctx fd t M = .ok (v, M')) :
+    ∀ bs, t = some (.agg bs) → Raw.scalarRet fd.ret = false := by
+  intro bs ht
+  subst ht
+  cases hs : Raw.scalarRet fd.ret
+  · rfl
+  · simp only [retA, hs, ↓reduceIte] at h
+    cases h
+
 theorem leaveFun_eq {B : Type} (ctx : Ctx B) (fd : Fun B) (ids : List AllocId)
     (t : Option Raw.Val) :
     Raw.leaveFun ctx fd ids t =
-      (Raw.popFrame ctx fd >>= fun _ => Raw.killAll ids >>= fun _ => pure (retv ctx fd t)) := by
+      (Raw.popFrame ctx fd >>= fun _ => Raw.killAll ids >>= fun _ => retA ctx fd t) := by
   unfold Raw.leaveFun
   congr 1
   funext _
@@ -329,6 +358,7 @@ theorem leaveFun_eq {B : Type} (ctx : Ctx B) (fd : Fun B) (ids : List AllocId)
   funext u
   cases t with
   | none =>
+    show _ = pure (retv ctx fd none)
     simp only [retv]
     split
     · rfl
@@ -336,6 +366,7 @@ theorem leaveFun_eq {B : Type} (ctx : Ctx B) (fd : Fun B) (ids : List AllocId)
   | some w =>
     cases w with
     | int n =>
+      show _ = pure (retv ctx fd (some (.int n)))
       simp only [retv]
       generalize fd.ret = rt
       cases rt <;> rfl
@@ -357,9 +388,12 @@ theorem leaveFun_sim {ctx : Ctx Graph} {fd : Sel.FunDef} {ids : List AllocId}
   obtain ⟨u', M3, h3, h4⟩ := rbind_ok h2
   have eM3 : M3 = ids.foldl Raw.Mem.kill (Raw.unframed ctx fd M) := by cases h3; rfl
   subst eM3
+  have hok := retA_ok h4
+  rw [retA_pure hok] at h4
   obtain ⟨e1, e2⟩ := rpure_ok h4
   subst e1 e2
-  exact ⟨rfl, fun N => by rw [leaveFun_eq]; rfl⟩
+  exact ⟨rfl, fun N => by
+    rw [leaveFun_eq, retA_pure (ctx := tctx sz ctx) (fd := Stack.trFun sz fd) hok]; rfl⟩
 
 /-! ## Operations -/
 

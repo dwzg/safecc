@@ -312,7 +312,7 @@ theorem sim_ret (H : Hyp ctx r BE FB top) {a : Stk.Activation} {R RT : Raw.Regs}
   obtain ⟨v, M2, h3, h4⟩ := rbind_ok h2
   obtain ⟨rfl, rfl⟩ := rpure_ok h4
   obtain ⟨p, hp, hpn, rfl, rfl⟩ := AggProof.free_ok h1
-  rw [leave_eq] at h3
+  rw [leave_eq _ _ _ _ (AggProof.leave_ok _ _ h3)] at h3
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Except.ok.inj h3)
   have hpT := hR.regs Stk.sp (by decide) reserved_sp (by rw [hp]; rfl)
   rw [hp] at hpT
@@ -367,7 +367,14 @@ theorem sim_ret (H : Hyp ctx r BE FB top) {a : Stk.Activation} {R RT : Raw.Regs}
         mixB FB (Raw.unframed ctx a.fd { M with autoLo := p + n }) F) := by
     simp only [Stk.step, hc2]
     rw [rbind_of (StackProof.free_eq (ctx' := fctx ctx r) hpT2 hpn _)]
-    rw [rbind_of (leave_eq _ _ _ _), hval]
+    rw [rbind_of (leave_eq _ _ _ _ fun bs hb => by
+      rw [hval] at hb
+      rcases t' with _ | x
+      · cases hb
+      · simp only [Option.map_some, Option.some.injEq] at hb
+        have := hR1.tgt x
+        rw [hb] at this
+        cases this), hval]
     rfl
   -- the registers after the return
   have hbv : Bnd ctx (leaveV ctx a.fd (t.map (Raw.view R a.slots))) := by

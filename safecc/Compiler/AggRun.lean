@@ -106,15 +106,29 @@ def leaveV {B : Type} (ctx : Ctx B) (fd : safecc.C.Fun B) : Option Raw.Val → R
   | some v => v
 
 theorem leave_eq {B : Type} (ctx : Ctx B) (fd : safecc.C.Fun B) (t : Option Raw.Val)
-    (M : Raw.Mem) : Raw.leaveFun ctx fd [] t M = .ok (leaveV ctx fd t, Raw.unframed ctx fd M) := by
+    (M : Raw.Mem) (hok : ∀ bs, t = some (.agg bs) → Raw.scalarRet fd.ret = false) :
+    Raw.leaveFun ctx fd [] t M = .ok (leaveV ctx fd t, Raw.unframed ctx fd M) := by
   unfold Raw.leaveFun Raw.killAll Raw.popFrame
   rcases t with _ | w
   · simp only [List.foldl_nil, leaveV]
     split <;> (try split) <;> rfl
   · cases w with
     | int n => simp only [leaveV]; cases fd.ret <;> rfl
-    | agg bs => rfl
+    | agg bs => simp only [hok bs rfl, Bool.false_eq_true, ↓reduceIte]; rfl
     | undef => rfl
+
+/-- A function that returns leaves no struct value for an integer or a
+pointer type (§6.8.6.4p3). -/
+theorem leave_ok {B : Type} (ctx : Ctx B) (fd : safecc.C.Fun B) {t : Option Raw.Val}
+    {M M' : Raw.Mem} {v : Raw.Val} (h : Raw.leaveFun ctx fd [] t M = .ok (v, M')) :
+    ∀ bs, t = some (.agg bs) → Raw.scalarRet fd.ret = false := by
+  intro bs ht
+  subst ht
+  cases hs : Raw.scalarRet fd.ret
+  · rfl
+  · unfold Raw.leaveFun Raw.killAll Raw.popFrame at h
+    simp only [hs, ↓reduceIte] at h
+    cases h
 
 theorem leaveV_word {B : Type} (ctx : Ctx B) (fd : safecc.C.Fun B) {t : Option Raw.Val}
     (h : ∀ w, t = some w → isAgg w = false) : isAgg (leaveV ctx fd t) = false := by
@@ -149,14 +163,14 @@ theorem succ_ret {ret : CType} {K : KMap} {n : Nat} {t : Option Nat}
     {ss : List (Cfg.Node × KMap)} (h : Agg.succKinds sz ret K (.ret n t) = some ss) :
     (Agg.isComposite ret = true →
         t = some (Abi.argReg 0) ∧ K.get (Abi.argReg 0) = Agg.kindOf sz ret) ∧
-      (Agg.isComposite ret = false → ∀ x, t = some x → K.get x = .word) := by
+      (Agg.isComposite ret = false → ∀ x, t = some x → K.get x = .word ∨ Raw.scalarRet ret = true) := by
   refine ⟨fun hc => ?_, fun hc x hx => ?_⟩
   · simp only [Agg.succKinds, hc, ↓reduceIte, Bool.and_eq_true, beq_iff_eq] at h
     split at h
     · rename_i h'; exact h'
     · cases h
   · subst hx
-    simp only [Agg.succKinds, hc, Bool.false_eq_true, ↓reduceIte, beq_iff_eq] at h
+    simp only [Agg.succKinds, hc, Bool.false_eq_true, ↓reduceIte, beq_iff_eq, Bool.or_eq_true] at h
     split at h
     · assumption
     · cases h
@@ -698,9 +712,27 @@ theorem step_run
       dsimp only [Agg.trInstr]
       obtain ⟨R1, M1, h1, h2⟩ := rbind_ok h
       obtain ⟨p, hp, hpn, rfl, rfl⟩ := free_ok h1
-      rw [rbind_of (leave_eq _ _ _ _)] at h2
-      rw [rbind_of (StackProof.free_eq (ctx' := tctx sz Z ctx) (hsp.trans hp) hpn _), rbind_of (leave_eq _ _ _ _),
-        leaveV_tctx]
+      have hsok : ∀ bs, Option.map (Raw.view R a.slots) t = some (.agg bs) →
+          Raw.scalarRet a.fd.ret = false := by
+        obtain ⟨_, _, h3, -⟩ := rbind_ok h2
+        exact leave_ok _ _ h3
+      have htok : ∀ bs, Option.map (Raw.view RT a.slots) t = some (.agg bs) →
+          Raw.scalarRet a.fd.ret = false := by
+        intro bs hb
+        rcases t with _ | x
+        · cases hb
+        · simp only [Option.map_some, Option.some.injEq] at hb
+          have hx : x ≠ Stk.gp := fun e => hgp (by simp [Agg.Instr.temps, e])
+          unfold Raw.view at hb
+          split at hb
+          · rename_i hl
+            have := (hR.2 x hl hx).tgt
+            rw [hb] at this
+            cases this
+          · exact hsok bs (by simp [Raw.view, *])
+      rw [rbind_of (leave_eq _ _ _ _ hsok)] at h2
+      rw [rbind_of (StackProof.free_eq (ctx' := tctx sz Z ctx) (hsp.trans hp) hpn _),
+        rbind_of (leave_eq _ (trFun sz Z a.fd) _ _ htok), leaveV_tctx]
       obtain ⟨rfl, rfl⟩ := rpure_ok h2
       refine ⟨_, _, rfl, ⟨hf.1, hf.2⟩, ⟨B, rfl⟩, .ret (rk := Agg.kindOf sz a.fd.ret)
         ⟨?_, fun l hl hg => ?_⟩ hSK⟩
@@ -735,12 +767,23 @@ theorem step_run
           rw [hkw]
           rcases t with _ | x
           · exact ⟨leaveV_word _ _ (fun _ h => by cases h), rfl⟩
-          · have hokr := hokr x rfl
-            have hx : x ≠ Stk.gp := fun e => hgp (by simp [Agg.Instr.temps, e])
-            have e := view_word (slots := a.slots) hR hx (fun _ => hokr)
-            simp only [Option.map_some, e]
-            exact ⟨leaveV_word _ _ fun w hw => by
-              cases hw; exact view_nonagg hR hS hx hokr, rfl⟩
+          · have hx : x ≠ Stk.gp := fun e => hgp (by simp [Agg.Instr.temps, e])
+            rcases hokr x rfl with hokr | hsc
+            · have e := view_word (slots := a.slots) hR hx (fun _ => hokr)
+              simp only [Option.map_some, e]
+              exact ⟨leaveV_word _ _ fun w hw => by
+                cases hw; exact view_nonagg hR hS hx hokr, rfl⟩
+            · -- a struct value would have stopped the source (§6.8.6.4p3)
+              have hv : isAgg (Raw.view R a.slots x) = false := by
+                cases hw : Raw.view R a.slots x with
+                | agg bs =>
+                  have := hsok bs (by simp [hw])
+                  rw [hsc] at this
+                  cases this
+                | _ => rfl
+              have e := view_nonagg_eq (slots := a.slots) hR hx hv
+              simp only [Option.map_some, e]
+              exact ⟨leaveV_word _ _ fun w hw => by cases hw; exact hv, rfl⟩
       · have hR2 : LR Z top (mixB top { M with autoLo := p + n } B) l (K.get l)
             ((R.set Stk.sp (.int (p + n))).set (Abi.argReg 0) (leaveV ctx a.fd
               (Option.map (Raw.view R a.slots) t)) l)
