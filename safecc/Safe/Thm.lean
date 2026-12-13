@@ -291,7 +291,7 @@ theorem startup_good {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs 
           have hget' : m'.allocs[id]! = a := by rw [hm', hid]; simp
           have hslot : Slot dm m' v id ⟨.alloc id, m'.allocs[id]!.base⟩ := by
             refine Slot.ofHoldsA hlen ⟨a, hget, by rw [hget'], hl, hk, hro, hs, by rw [hb']; simp,
-              hbase, fun _ i hi => ?_⟩
+              hbase, fun i hi _ => ?_⟩
             have hle := elem_le (dm.sizeOf v.kind) hi
             have e : ((a.bytes.drop (i * dm.sizeOf v.kind)).take (dm.sizeOf v.kind)) =
                 List.replicate (dm.sizeOf v.kind) (.byte 0 .empty) := by

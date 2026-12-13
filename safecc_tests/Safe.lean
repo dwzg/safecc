@@ -138,9 +138,17 @@ def outBody (b frag : String) (pre : String := "") : Bool := out (ElabTests.main
 #guard prof "int a[3]; int main(void) { unsigned long long i = 1; return a[i]; }" = "in"
 #guard prof "int a[3]; int main(void) { long i = 1; return a[i]; }" Target.rv32 = "in"
 -- the same program elaborated without the checks is outside the profile
-#guard prof "int a[3]; int main(void) { return a[1]; }" (guard := false) != "in"
-#guard out "int a[3]; int main(void) { return *(a + 1); }" "an index of a that is not checked"
-#guard out "int a[3]; int main(void) { return 1[a]; }" "an index of a that is not checked"
+#guard prof "int a[3]; int main(void) { int i = 1; return a[i]; }" (guard := false) != "in"
+#guard out "int a[3]; int main(void) { int i = 1; return *(a + i); }" "an index of a that is not checked"
+#guard out "int a[3]; int main(void) { int i = 1; return i[a]; }" "an index of a that is not checked"
+-- an index that is a constant inside the array needs no check
+#guard prof "int a[3]; int main(void) { return a[1]; }" (guard := false) = "in"
+#guard prof "int a[3]; int main(void) { return *(a + 1) + 2[a]; }" = "in"
+#guard out "int a[3]; int main(void) { return *a; }" "only integer objects and elements of arrays"
+#guard prof "int a[3]; int main(void) { a[2] = 1; a[0] += a[2]; return a[0]; }" Target.rv32 = "in"
+#guard ((prof "int a[3]; int main(void) { return a[3]; }" (guard := false)).splitOn "may be outside it").length > 1
+#guard ((prof "int a[3]; int main(void) { return a[-1]; }" (guard := false)).splitOn "is not checked").length > 1
+#guard prof "int a[3]; int main(void) { return a[3]; }" = "in"
 -- on RV32 an index of 64 bits is checked in 64 bits, a pair of words
 #guard out "int a[3]; int main(void) { long long i = 1; return a[i]; }" "is not in the profile" Target.rv32
 #guard out "int a[3]; int main(void) { int *p = a; return 0; }" "not in the profile"
@@ -191,13 +199,45 @@ def frozen (src : String) : String :=
 -- array is outside the profile, one checked for a shorter array is in it
 #guard shrunk "int a[4]; int main(void) { return a[3]; }" 4 = "in"
 #guard shrunk "int a[4]; int main(void) { return a[0]; }" 9 = "in"
-#guard ((shrunk "int a[4]; int main(void) { return a[0]; }" 3).splitOn "may be outside it").length > 1
-#guard ((shrunk "int a[4]; int main(void) { a[0] = 1; return 0; }" 3).splitOn "is not in the profile").length > 1
-#guard ((shrunk "int a[4]; int main(void) { a[0] += 1; return 0; }" 3).splitOn "is not in the profile").length > 1
+#guard ((shrunk "int a[4]; int main(void) { int i = 0; return a[i]; }" 3).splitOn "may be outside it").length > 1
+#guard ((shrunk "int a[4]; int main(void) { int i = 0; a[i] = 1; return 0; }" 3).splitOn "is not in the profile").length > 1
+#guard ((shrunk "int a[4]; int main(void) { int i = 0; a[i] += 1; return 0; }" 3).splitOn "is not in the profile").length > 1
+#guard shrunk "int a[4]; int main(void) { a[2] = 1; return a[2]; }" 3 = "in"
+#guard ((shrunk "int a[4]; int main(void) { return a[3]; }" 3).splitOn "may be outside it").length > 1
+#guard ((shrunk "int a[4]; int main(void) { a[3] = 1; return 0; }" 3).splitOn "is not in the profile").length > 1
+#guard ((shrunk "int a[4]; int main(void) { a[3]++; return 0; }" 3).splitOn "is not in the profile").length > 1
 #guard out "int x; int *p = &x; int main(void) { return 0; }" "object p of type"
 #guard out "int g; int main(void) { int x; g = x; return 0; }" "x may be read before"
 #guard out "long long g = 5; int main(void) { return (int)g; }" "is not in the profile" Target.rv32
-#guard outBody "int a[2]; a[0] = 1; return a[0];" "int[2] is not in the profile"
+-- arrays of automatic storage duration (C17 6.2.4p6): an element is read
+-- once every element has been assigned, by an initialiser (6.7.9p19, p21)
+-- or by assignments to elements the check knows
+#guard body "int a[2] = {1, 2}; return a[0] + a[1];" = "in"
+#guard body "int a[4] = {0}; for (int i = 0; i < 4; i++) a[i] = i; return a[3];" = "in"
+#guard body "unsigned char s[] = \"abc\"; int i = 2; return s[i] + (int)sizeof s;" = "in"
+#guard body "long t[3] = {[1] = 5}; t[2] += t[1]; t[0]++; return (int)t[2];" = "in"
+#guard body "int a[3]; a[0] = 1; a[2] = 3; a[1] = 2; return a[1] + a[2];" = "in"
+#guard body "int a[2]; int n = 1; a[0] = n ? 4 : 5; a[1] = n && a[1 - n]; return a[1];" != "in"
+#guard body "int a[2]; int n = 1; a[0] = n ? 4 : 5; a[1] = n && n; return a[1];" = "in"
+-- an element is read only when every element is assigned
+#guard outBody "int a[3]; a[0] = 1; a[1] = a[0]; a[2] = 3; return a[1];" "before every element is assigned"
+#guard body "int a[2]; a[1] = (a[0] = 3) + 1; return a[0] + a[1];" = "in"
+#guard body "int n = 0; while (n < 3) { int a[2] = {n, n + 1}; n = a[1]; } return n;" = "in"
+#guard body "int a[2] = {1, 2}; { int a[3] = {4, 5, 6}; a[2] = 7; } return a[1];" = "in"
+#guard body "int x = 1; int a[2]; if (x) { a[0] = 1; a[1] = 2; } else { a[1] = 3; a[0] = 4; } return a[0];" = "in"
+#guard body "int a[2]; a[0] = 1; int x = 3; if (x) a[1] = 2; else a[1] = 5; return a[0] + a[1];" = "in"
+#guard outBody "int a[2]; a[0] = 1; return a[0];" "before every element is assigned"
+#guard outBody "int a[2]; a[0] = 1; return a[1];" "before every element is assigned"
+#guard outBody "int a[3]; for (int i = 0; i < 3; i++) a[i] = i; return a[1];" "before every element is assigned"
+#guard outBody "int a[2]; a[0] = 1; a[0] = 2; return a[1];" "before every element is assigned"
+#guard outBody "int a[2]; a[0]++; a[1] = 1; return a[1];" "is not an array of integers that may be assigned"
+#guard outBody "int x = 1; int a[2]; a[0] = 1; if (x) a[1] = 2; return a[1];" "before every element is assigned"
+#guard outBody "int x = 1; int a[2]; if (x) { a[0] = 1; } else { a[1] = 3; } a[1] = 0; return a[0];" "before every element is assigned"
+#guard outBody "int a[2]; int n = 2; while (n > 0) { a[n - 1] = n; n--; } return a[0];" "before every element is assigned"
+#guard outBody "int a[2][2] = {{1, 2}, {3, 4}}; return a[1][1];" "is not in the profile"
+#guard outBody "int a[2] = {1, 2}; int *p = a; return *p;" "is not in the profile"
+#guard out "static int f(int a[2]) { return 0; } int main(void) { return f(0); }" "is not in the profile"
+#guard body "int a[300] = {0}; return a[299];" = "in"
 #guard outBody "int x = 1; int *p = &x; return *p;" "is not in the profile"
 #guard outBody "struct s { int a; } v; v.a = 1; return v.a;" "is not in the profile"
 #guard outBody "double d = 1.5; return (int)d;" "is not in the profile"

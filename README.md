@@ -62,8 +62,8 @@ repository has:
 - the first stages of the safe profile (`safecc --safe FILE... -o OUT`,
   `safecc.Safe.check`): programs of functions and objects of integer
   types, automatic or of static storage duration, with `switch`, and
-  arrays of integers of static storage duration (`const` tables and
-  strings among them), whose indices are
+  arrays of integers of static and of automatic storage duration (`const`
+  tables and strings among them), whose indices are
   checked at run time (an index outside the array ends the program with
   status 134); without pointers or `goto`. A program the check accepts
   fails in the checked semantics

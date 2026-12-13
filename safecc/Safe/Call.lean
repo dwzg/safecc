@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-import safecc.Safe.Act
+import safecc.Safe.Elem
 
 /-!
 # The safe profile: declarations and calls
@@ -19,47 +19,72 @@ open safecc.C.Machine (act_bind_apply M_bind_apply Act_bind_apply)
 
 /-! ## The scope of a list of declarations -/
 
+theorem declVar_cases {b : Bool} {x : Ident} {t : CType} {v : Var} (h : declVar b x t = some v) :
+    (∃ k, t = .int k ∧ v = { name := x, kind := k, init := b }) ∨
+      (∃ k n, t = .array (.int k) n ∧ b = false ∧ 0 < n ∧
+        v = { name := x, kind := k, init := false, len := some n }) := by
+  unfold declVar at h
+  split at h
+  · cases h; exact .inl ⟨_, rfl, rfl⟩
+  · split at h
+    · rename_i hc; cases h; exact .inr ⟨_, _, rfl, hc.1, hc.2, rfl⟩
+    · cases h
+  · cases h
+
+theorem declVar_name {b : Bool} {x : Ident} {t : CType} {v : Var} (h : declVar b x t = some v) :
+    v.name = x := by
+  rcases declVar_cases h with ⟨k, -, rfl⟩ | ⟨k, n, -, -, -, rfl⟩ <;> rfl
+
 theorem declVars_cons {b : Bool} {x : Ident} {t : CType} {ds : List (Ident × CType)} {vs : List Var}
     (h : declVars b ((x, t) :: ds) = .ok vs) :
-    ∃ k vs', t = .int k ∧ declVars b ds = .ok vs' ∧ vs = vs' ++ [{ name := x, kind := k, init := b }] := by
-  cases t with
-  | int k =>
-    simp only [declVars, bind, Except.bind] at h
+    ∃ v vs', declVar b x t = some v ∧ declVars b ds = .ok vs' ∧ vs = vs' ++ [v] := by
+  simp only [declVars] at h
+  split at h
+  · rename_i v hv
+    simp only [bind, Except.bind] at h
     cases hd : declVars b ds with
     | error e => rw [hd] at h; cases h
-    | ok vs' => rw [hd] at h; cases h; exact ⟨k, vs', rfl, rfl, rfl⟩
-  | _ => simp [declVars] at h
+    | ok vs' => rw [hd] at h; cases h; exact ⟨v, vs', hv, rfl, rfl⟩
+  · cases h
 
-theorem declVars_int {b : Bool} : ∀ {ds : List (Ident × CType)} {vs : List Var} {x : Ident}
-    {t : CType}, declVars b ds = .ok vs → (x, t) ∈ ds → ∃ k, t = .int k
+/-- Parameters are integer objects. -/
+theorem declVars_int : ∀ {ds : List (Ident × CType)} {vs : List Var} {x : Ident}
+    {t : CType}, declVars true ds = .ok vs → (x, t) ∈ ds → ∃ k, t = .int k
   | [], _, _, _, _, hm => by cases hm
   | (y, t') :: ds, vs, x, t, h, hm => by
-    obtain ⟨k, vs', rfl, hd, rfl⟩ := declVars_cons h
+    obtain ⟨v, vs', hv, hd, rfl⟩ := declVars_cons h
     rcases List.mem_cons.1 hm with e | hm
-    · cases e; exact ⟨k, rfl⟩
+    · cases e
+      rcases declVar_cases hv with ⟨k, rfl, -⟩ | ⟨k, n, -, hb, -⟩
+      · exact ⟨k, rfl⟩
+      · cases hb
     · exact declVars_int hd hm
 
 theorem declVars_names {b : Bool} : ∀ {ds : List (Ident × CType)} {vs : List Var},
     declVars b ds = .ok vs → vs.map (·.name) = (ds.map (·.1)).reverse
   | [], _, h => by cases h; rfl
   | (x, t) :: ds, vs, h => by
-    obtain ⟨k, vs', rfl, hd, rfl⟩ := declVars_cons h
-    simp [declVars_names hd]
+    obtain ⟨v, vs', hv, hd, rfl⟩ := declVars_cons h
+    simp [declVars_names hd, declVar_name hv]
 
-theorem declVars_flag {b : Bool} (b' : Bool) : ∀ {ds : List (Ident × CType)} {vs : List Var},
-    declVars b ds = .ok vs → declVars b' ds = .ok (vs.map fun v => { v with init := b' })
+/-- The parameters of a function as a block would declare them. -/
+theorem declVars_flag : ∀ {ds : List (Ident × CType)} {vs : List Var},
+    declVars true ds = .ok vs → declVars false ds = .ok (vs.map fun v => { v with init := false })
   | [], _, h => by cases h; rfl
   | (x, t) :: ds, vs, h => by
-    obtain ⟨k, vs', rfl, hd, rfl⟩ := declVars_cons h
-    simp [declVars, declVars_flag b' hd, bind, Except.bind]
+    obtain ⟨v, vs', hv, hd, rfl⟩ := declVars_cons h
+    rcases declVar_cases hv with ⟨k, rfl, rfl⟩ | ⟨k, n, -, hb, -⟩
+    · simp [declVars, declVar, declVars_flag hd, bind, Except.bind]
+    · cases hb
 
-/-- A declared name denotes the object of its declaration. -/
+/-- A declared name of an integer object denotes the object of its
+declaration. -/
 theorem declVars_find {b : Bool} : ∀ {ds : List (Ident × CType)} {vs : List Var} {x : Ident}
     {k : IntKind}, declVars b ds = .ok vs → (ds.map (·.1)).Nodup → (x, CType.int k) ∈ ds →
     ∃ w, Scope.find vs x = some w ∧ w.kind = k ∧ w.len = none ∧ w.ro = false
   | [], _, _, _, _, _, hm => by cases hm
   | (y, t) :: ds, vs, x, k, h, hnd, hm => by
-    obtain ⟨k', vs', rfl, hd, rfl⟩ := declVars_cons h
+    obtain ⟨v, vs', hv, hd, rfl⟩ := declVars_cons h
     simp only [List.map_cons, List.nodup_cons] at hnd
     simp only [Scope.find, List.find?_append]
     rcases List.mem_cons.1 hm with e | hm
@@ -70,7 +95,9 @@ theorem declVars_find {b : Bool} : ∀ {ds : List (Ident × CType)} {vs : List V
         have : w.name ∈ vs'.map (·.name) := List.mem_map_of_mem hw
         rw [declVars_names hd, List.mem_reverse] at this
         exact hnd.1 (beq_iff_eq.1 hwx ▸ this)
-      simp [hnone]
+      rcases declVar_cases hv with ⟨k', e', rfl⟩ | ⟨k', n, e', -⟩
+      · cases e'; simp [hnone]
+      · cases e'
     · obtain ⟨w, hw, hk⟩ := declVars_find hd hnd.2 hm
       simp only [Scope.find] at hw
       exact ⟨w, by simp [hw], hk⟩
@@ -142,12 +169,13 @@ theorem assign_mem : ∀ {Γ : Scope} {x : Ident} {w : Var}, (Γ.map (·.name)).
 theorem le_allInit_map (b : Bool) : ∀ ps : Scope,
     Le ps (allInit (ps.map fun v => { v with init := b }))
   | [] => trivial
-  | _ :: ps => ⟨rfl, rfl, rfl, rfl, fun _ => rfl, le_allInit_map b ps⟩
+  | _ :: ps => ⟨rfl, rfl, rfl, rfl, fun _ => rfl, fun _ _ => rfl, le_allInit_map b ps⟩
 
 theorem le_allInit_self : ∀ {Γ : Scope}, (∀ v ∈ Γ, v.init = true) → Le (allInit Γ) Γ
   | [], _ => trivial
   | v :: _, h =>
     ⟨rfl, rfl, rfl, rfl, fun _ => h v List.mem_cons_self,
+      fun i _ => Var.has_init (h v List.mem_cons_self) i,
       le_allInit_self fun w hw => h w (List.mem_cons_of_mem _ hw)⟩
 
 /-- The scope after assignments to the names `xs`, in order. -/
@@ -182,10 +210,10 @@ def Declared (dm : DataModel) (decls : List (Ident × CType)) (vs : List Var) (�
     Frame [] m m' ∧ (∀ i ∈ r.2, i ∈ ids0 ∨ m.allocs.length ≤ i) ∧
     (∀ i ∈ ids r.1, i ∈ ids env ∨ m.allocs.length ≤ i)
 
-theorem allocFold {dm : DataModel} (hpos : ∀ k, 0 < dm.sizeOf k)
+theorem allocFold {dm : DataModel} {tenv : TypeEnv} (hpos : ∀ k, 0 < dm.sizeOf k)
     (f : Env × List AllocId → Ident × CType → Act (Env × List AllocId))
-    (hf : ∀ env ids x k m, f (env, ids) (x, .int k) m =
-      (allocObject (dm.sizeOf k) (dm.sizeOf k) >>= fun r =>
+    (hf : ∀ env ids x t m s a, sizeAlign dm tenv t = some (s, a) → f (env, ids) (x, t) m =
+      (allocObject s a >>= fun r =>
         pure ((x, ⟨.alloc r.1, r.2⟩) :: env, r.1 :: ids)) m) :
     ∀ (decls : List (Ident × CType)) (vs : List Var) (Γ : Scope) (env tl : Env)
       (ids0 : List AllocId) (m : Mem), declVars false decls = .ok vs → Vars dm m Γ (env ++ tl) →
@@ -194,24 +222,30 @@ theorem allocFold {dm : DataModel} (hpos : ∀ k, 0 < dm.sizeOf k)
     cases hd
     exact ⟨[], rfl, rfl, hv, Frame.refl _ _, fun i hi => .inl hi, fun i hi => .inl hi⟩
   | (x, t) :: ds, vs, Γ, env, tl, ids0, m, hd, hv => by
-    obtain ⟨k, vs', rfl, hds, rfl⟩ := declVars_cons hd
+    obtain ⟨v, vs', hdv, hds, rfl⟩ := declVars_cons hd
     rw [List.foldlM_cons]
-    have h1 : OkA (f (env, ids0) (x, .int k) m) (fun r m1 => ∃ base,
+    have h1 : OkA (f (env, ids0) (x, t) m) (fun r m1 => ∃ base,
         r = ((x, ⟨.alloc m.allocs.length, base⟩) :: env, m.allocs.length :: ids0) ∧
-        Holds dm m1 k false m.allocs.length ⟨.alloc m.allocs.length, base⟩ ∧
+        Slot dm m1 v m.allocs.length ⟨.alloc m.allocs.length, base⟩ ∧
         m1.allocs.length = m.allocs.length + 1 ∧
         ∀ j, j < m.allocs.length → m1.allocs[j]? = m.allocs[j]?) := by
-      rw [hf]
-      refine OkA.bind (allocObject_int (hpos k) m) ?_
-      rintro ⟨id, base⟩ m1 ⟨hid, hh, hlen, hpres⟩
-      dsimp only at hid hh
-      subst hid
-      exact ⟨base, rfl, hh, hlen, hpres⟩
+      rcases declVar_cases hdv with ⟨k, rfl, rfl⟩ | ⟨k, n, rfl, -, hn, rfl⟩
+      · rw [hf _ _ _ _ _ _ _ (rfl : sizeAlign dm tenv (.int k) = some (dm.sizeOf k, dm.sizeOf k))]
+        refine OkA.bind (allocObject_int (hpos k) m) ?_
+        rintro ⟨id, base⟩ m1 ⟨hid, hh, hlen, hpres⟩
+        dsimp only at hid hh
+        subst hid
+        exact ⟨base, rfl, hh, hlen, hpres⟩
+      · rw [hf _ _ _ _ _ _ _ (sizeAlign_arr dm tenv k hn)]
+        refine OkA.bind (allocObject_arr (hpos k) hn m) ?_
+        rintro ⟨id, base⟩ m1 ⟨hid, hh, hlen, hpres⟩
+        dsimp only at hid hh
+        subst hid
+        exact ⟨base, rfl, hh.mono fun i _ e => by simp [Var.has] at e, hlen, hpres⟩
     refine OkA.bind h1 ?_
     rintro _ m1 ⟨base, rfl, hh, hlen, hpres⟩
-    have hv1 : Vars dm m1 ({ name := x, kind := k, init := false } :: Γ)
-        ((x, ⟨.alloc m.allocs.length, base⟩) :: (env ++ tl)) :=
-      ⟨rfl, ⟨_, hh, fun hi => Nat.lt_irrefl _ (hv.ids_lt _ hi)⟩,
+    have hv1 : Vars dm m1 (v :: Γ) ((x, ⟨.alloc m.allocs.length, base⟩) :: (env ++ tl)) :=
+      ⟨declVar_name hdv, ⟨_, hh, fun hi => Nat.lt_irrefl _ (hv.ids_lt _ hi)⟩,
         hv.of_eq fun i hi => hpres i (hv.ids_lt i hi)⟩
     refine (allocFold hpos f hf ds vs' _ ((x, ⟨.alloc m.allocs.length, base⟩) :: env) tl
       (m.allocs.length :: ids0) m1 hds hv1).mono ?_
@@ -237,7 +271,11 @@ theorem allocObjects_spec (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {decls : List (Ide
     (hv : Vars ctx.dm m Γ (env ++ tl)) :
     OkA (allocObjects ctx env decls m) (Declared ctx.dm decls vs Γ env tl [] m) := by
   unfold allocObjects
-  exact allocFold hpos _ (fun env ids x k m => rfl) decls vs Γ env tl [] m hd hv
+  refine allocFold (tenv := ctx.tenv) hpos _ (fun env ids x t m s a h => ?_) decls vs Γ env tl [] m hd hv
+  show (sizeAlignOf ctx t >>= _) m = _
+  unfold sizeAlignOf
+  rw [h]
+  rfl
 
 /-! ## The end of a lifetime -/
 
@@ -314,7 +352,7 @@ theorem bindParams_spec (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {fty : CType}
     (hlen : args.length = params.length) (hargs : ∀ v ∈ args, ∃ k x, v = Value.int k x) :
     OkA (bindParams ctx fty fty params args m) (fun r m' => Vars ctx.dm m' ps r.1 ∧ Frame [] m m' ∧
       (∀ i ∈ r.2, m.allocs.length ≤ i) ∧ (∀ i ∈ ids r.1, m.allocs.length ≤ i)) := by
-  have hd0 := declVars_flag false hd
+  have hd0 := declVars_flag hd
   unfold bindParams
   simp only [bne_self_eq_false, Bool.false_eq_true, hlen, false_or, ↓reduceIte]
   refine OkA.bind (allocObjects_spec (Γ := []) (tl := []) hpos hd0 trivial) ?_

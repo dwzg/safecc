@@ -864,12 +864,16 @@ semantics ends the program, and the subscript would be undefined as well
 (§6.5.2.1p2, §6.5.6p8). Otherwise the value is `i`. The type is
 `ptrdiff_t`, or `long long` for an index of a longer type; an index of an
 unsigned type that this type cannot represent becomes negative
-(§6.3.1.3p3, J.3.5). -/
+(§6.3.1.3p3, J.3.5). An index that is a constant inside the array stays
+as it is, in `ptrdiff_t`. -/
 def guardIndex (len : Nat) (i : EV) : E EV := do
   let dm := (← get).dm
   match i.t with
   | .int ki =>
     let pd := ptrdiffKind dm
+    -- a constant inside the array needs no check
+    if let .intConst _ v := i.e then
+      if 0 ≤ v ∧ v < len ∧ dm.inRange pd v then return { e := .intConst pd v, t := .int pd }
     let k := if dm.sizeOf ki ≤ dm.sizeOf pd then pd else .llong
     let c := dm.maxValue k - ((len : Int) - 1)
     if len = 0 ∨ c < 0 then return i

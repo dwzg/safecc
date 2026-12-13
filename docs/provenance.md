@@ -731,7 +731,7 @@ left shift would lose; they were compared with gcc's overflow built-ins
 as a test, and no code was taken from gcc or its libraries.
 - **Added:** 2026-12-13.
 
-## The safe profile, stages 1 to 5 (`safecc/Safe/`, `Front.Elab.guardIndex`)
+## The safe profile, stages 1 to 6 (`safecc/Safe/`, `Front.Elab.guardIndex`)
 - **Sources:**
   - C17 §5.1.2 (start-up), §5.1.2.2.1 and §5.1.2.2.3 (`main`), §5.2.4.1
     (limits), §6.2.1p4 (scopes), §6.2.4p3 (static storage duration),
@@ -768,7 +768,10 @@ as a test, and no code was taken from gcc or its libraries.
   described; no paper was consulted for this encoding. Stage 5 (`const`
   objects of static storage duration) gives the invariant a read-only
   form for them and has the check exclude assignments to them, from
-  §6.5.16p2 and §6.7.3p6.
+  §6.5.16p2 and §6.7.3p6. Stage 6 (arrays of automatic storage duration)
+  extends the definite-assignment analysis to the elements of an array
+  that constant indices designate, from §6.2.4p6 and §6.7.9p19 and p21
+  (the order and the completeness of an initialiser).
 - **Added:** 2026-12-13.
 
 ## The Sail bridge (`bridge/`, `scripts/sail-model.sh`, `scripts/sail-generate.sh`)

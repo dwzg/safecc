@@ -1,8 +1,8 @@
 # The safe profile
 
-Status: stages 1 to 5 done (2026-12-13): programs of integer objects,
+Status: stages 1 to 6 done (2026-12-13): programs of integer objects,
 automatic and of static storage duration, `const` or not, with `switch`,
-and arrays of integers of static storage duration with checked indices.
+and arrays of integers of either storage duration with checked indices.
 The check, its
 theorem against the checked semantics of C, the corollary for the
 compiler with run-time checks, and the driver (`safecc --safe`, `safecc
@@ -37,7 +37,7 @@ frames of calls (`Platform.frameRoom`). It stays a hypothesis for now:
 a program in the profile may recurse without bound. The last of the
 later stages below is about it.
 
-## Stages 1 to 5: programs of integer objects and arrays of them
+## Stages 1 to 6: programs of integer objects and arrays of them
 
 - **In the profile.**
   - Functions with parameters and a return type that are integer types
@@ -54,6 +54,11 @@ later stages below is about it.
   - `const` objects of static storage duration of these types (stage 5,
     §6.7.3p6), tables and strings in arrays of a character type among
     them: they are read and never assigned.
+  - Arrays of integers of automatic storage duration (stage 6, §6.2.4p6),
+    subscripted like the others. An element is read once every element
+    has been assigned: by an initialiser (§6.7.9p19 and p21: the elements
+    it leaves out are zero), or by an assignment to each element with a
+    constant index.
   - Every arithmetic, bitwise, relational, equality and logical operator,
     the conditional operator and the comma operator; integer
     conversions; simple and compound assignment, increment and
@@ -64,8 +69,8 @@ later stages below is about it.
     is its body or in a compound statement of that one; fall through,
     `break`, and `continue` to an enclosing loop. Labels of `goto` may
     stand, as long as there is no `goto`.
-- **Not in it yet.** Pointers (an array is not converted to a pointer except in a subscript
-  of it), arrays of automatic storage duration, arrays of arrays,
+- **Not in it yet.** Pointers (an array is not converted to a pointer
+  except in a subscript of it), arrays of arrays,
   structures and unions, floating types, `volatile`
   objects, `goto`, labels of a `switch` inside a loop or a selection
   statement of its body, calls through pointers, variadic functions. On
@@ -96,6 +101,10 @@ later stages below is about it.
     (§6.7.9p11), as the core program has it.
   - a subscript of an array whose index is not checked (below), and any
     other use of an array.
+  - reading an element of an array of automatic storage duration before
+    every element is assigned. The check knows the elements assigned by
+    constant indices (`Var.done`); a loop that fills an array does not
+    count, so such an array needs an initialiser (`int a[8] = {0};`).
   - an assignment to a `const` object of static storage duration or to
     an element of one (§6.5.16p2, §6.7.3p6). Start-up makes these objects
     read-only, and a store into one would fail.
@@ -121,11 +130,12 @@ checks: no new instruction, and the checked semantics is as it was.
   `i > n - 1` (§6.5p5). The checked semantics ends the program at both;
   otherwise the value is `i`. `T` is `ptrdiff_t`, or `long long` for an
   index of a longer type; an unsigned index that `T` cannot represent
-  becomes negative (§6.3.1.3p3, J.3.5), which the shift catches. Without
-  `--safe` the elaborator writes the index as before.
+  becomes negative (§6.3.1.3p3, J.3.5), which the shift catches. An
+  index that is a constant inside the array is left as it is: it needs no
+  check. Without `--safe` the elaborator writes the index as before.
 - **The check** accepts an array only as `a[g]`, where `a` names an array
-  of integers and `g` has that shape with a bound below `n`
-  (`guardBound`). It does not trust the elaborator: a subscript that was
+  of integers and `g` has that shape with a bound below `n`, or is a
+  constant from 0 to `n - 1` (`guardBound`). It does not trust the elaborator: a subscript that was
   not written this way is outside the profile.
 - **The proof** (`safecc.Safe.Elem`): if the index has a value at all,
   the value is from 0 to `n - 1` (`guard_bound`, by inversion of the
@@ -153,9 +163,10 @@ Three results are joined (`safecc.Safe.Thm`).
      of its type's size and alignment, and it holds an integer of its
      kind if the scope says it is assigned (`Holds`, `Vars`); an array
      has one of its elements' sizes together, each holding an integer
-     (`HoldsA`, `Slot`); a `const` object of static storage duration has
-     the same without being writable (`HoldsR`, `HoldsAR`), and it is
-     always assigned;
+     (`HoldsA`, `Slot`), for an array that is not assigned as a whole
+     those elements the scope lists (`Var.has`); a `const` object of
+     static storage duration has the same without being writable
+     (`HoldsR`, `HoldsAR`), and it is always assigned;
    - the functions are where the context says (`FunMem`);
    - a computation changes only the objects in its environment and
      adds allocations (`Frame`), which is what lets a caller's scope
@@ -219,9 +230,9 @@ in the profile, compiled with `--safe` and run; programs outside it).
 1. **`goto`.** The flow analysis has to follow jumps backwards: a scope
    for each label that every `goto` to it keeps, as a loop keeps the
    scope of its condition.
-2. **More arrays.** Arrays of automatic storage duration (the flow
-   analysis has to know that every element is assigned before one is
-   read), arrays of arrays, and arrays as members.
+2. **More arrays.** Arrays of arrays, and arrays as members; reading an
+   element of an array of automatic storage duration that has been
+   assigned while others have not; a loop that assigns every element.
 3. **Structures, and pointers to single objects** whose lifetime the
    check can follow (parameters that point to a caller's object).
 4. **A bound on memory.** For programs without recursion the frames of

@@ -29,5 +29,8 @@ int main(void) {
     for (unsigned char k = 0; k < 4; k++) s += ring[k];
     hist[7]++;
     hist[hist[7] % 8] -= 2;
+    /* an index that is a constant needs no check; `*(a + 1)` is `a[1]`
+       (C17 6.5.2.1p2) */
+    s += *(ring + 1) - 2[ring];
     return (n + hist[0] + hist[3] + (int)s) & 127;
 }
