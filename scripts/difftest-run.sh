@@ -301,14 +301,18 @@ echo "trap    ok   $n programs of tests/Run/trap: status 134 in the checked sema
 # --profile`), and the checked semantics on the program elaborated for the
 # profile (`safecc --run --safe`) and their executables compiled with
 # `--safe` must give the status of the interpreter and of the host
-# compilers. Those of tests/Run/safe/rv64 use 64-bit integers as indices:
+# compilers. They have a bound on their memory (Safe.memBound): `--profile`
+# says so, and `--bounded` gives the executable of `--safe`. Those of
+# tests/Run/safe/recursive have functions that call themselves, and so no
+# bound: `--profile` says so, and `--bounded` must reject them and write no
+# executable. Those of tests/Run/safe/rv64 use 64-bit integers as indices:
 # they are in the profile for RV64 only. Those of tests/Run/safe/trap are in the
 # profile and apply an arithmetic operator where it is undefined, or
 # subscript an array outside it: status 134. Those of
 # tests/Run/safe/reject are not in the profile: `--profile` and `--safe`
 # must reject them, and `--safe` must write no executable.
 n=0
-for f in tests/Run/safe/*.c tests/Run/safe/rv64/*.c tests/Run/safe/trap/*.c; do
+for f in tests/Run/safe/*.c tests/Run/safe/recursive/*.c tests/Run/safe/rv64/*.c tests/Run/safe/trap/*.c; do
   name="$(basename "$f" .c)"
   want=134
   pairs=("rv64 qemu-riscv64" "rv32 qemu-riscv32")
@@ -336,8 +340,13 @@ for f in tests/Run/safe/*.c tests/Run/safe/rv64/*.c tests/Run/safe/trap/*.c; do
   esac
   for pair in "${pairs[@]}"; do
     set -- $pair
-    if ! .lake/build/bin/safecc --profile "$f" --target "$1" >/dev/null 2>"$dir/run.err"; then
+    if ! .lake/build/bin/safecc --profile "$f" --target "$1" >"$dir/run.out" 2>"$dir/run.err"; then
       echo "safe    FAIL $name ($1): $(head -n 1 "$dir/run.err")"; exit 1
+    fi
+    bound=": bounded: at most"
+    case "$f" in tests/Run/safe/recursive/*) bound=": not bounded: " ;; esac
+    if ! grep -q "$bound" "$dir/run.out"; then
+      echo "safe    FAIL $name ($1): --profile says $(tail -n 1 "$dir/run.out"), expected '$bound'"; exit 1
     fi
     set +e; .lake/build/bin/safecc --run --safe "$f" --target "$1" 2>"$dir/run.err"; status=$?; set -e
     if [ "$status" -ne "$want" ] || [ -s "$dir/run.err" ]; then
@@ -346,6 +355,18 @@ for f in tests/Run/safe/*.c tests/Run/safe/rv64/*.c tests/Run/safe/trap/*.c; do
     if ! .lake/build/bin/safecc "$f" -o "$dir/run.elf" --target "$1" --safe 2>"$dir/run.err"; then
       echo "safe    FAIL $name ($1): $(head -n 1 "$dir/run.err")"; exit 1
     fi
+    rm -f "$dir/bounded.elf"
+    set +e; .lake/build/bin/safecc "$f" -o "$dir/bounded.elf" --target "$1" --bounded 2>"$dir/run.err"; status=$?; set -e
+    case "$f" in
+      tests/Run/safe/recursive/*)
+        if [ "$status" -ne 1 ] || ! grep -q "not bounded" "$dir/run.err" || [ -e "$dir/bounded.elf" ]; then
+          echo "safe    FAIL $name ($1): --bounded does not reject it (exit $status)"; exit 1
+        fi ;;
+      *)
+        if [ "$status" -ne 0 ] || ! cmp -s "$dir/run.elf" "$dir/bounded.elf"; then
+          echo "safe    FAIL $name ($1): --bounded: exit $status $(head -n 1 "$dir/run.err")"; exit 1
+        fi ;;
+    esac
     if command -v "$2" >/dev/null 2>&1; then
       set +e; timeout 60 "$2" "$dir/run.elf"; status=$?; set -e
       if [ "$status" -ne "$want" ]; then
@@ -368,10 +389,14 @@ for f in tests/Run/safe/reject/*.c; do
     if [ "$status" -ne 1 ] || ! grep -q "not in the safe profile" "$dir/run.err" || [ -e "$dir/safe.elf" ]; then
       echo "safe    FAIL $name ($t): --safe does not reject it (exit $status)"; exit 1
     fi
+    set +e; .lake/build/bin/safecc "$f" -o "$dir/safe.elf" --target "$t" --bounded 2>"$dir/run.err"; status=$?; set -e
+    if [ "$status" -ne 1 ] || ! grep -q "not in the safe profile" "$dir/run.err" || [ -e "$dir/safe.elf" ]; then
+      echo "safe    FAIL $name ($t): --bounded does not reject it (exit $status)"; exit 1
+    fi
   done
   r=$((r + 1))
 done
-echo "safe    ok   $n programs in the safe profile run as in the checked semantics, $r programs outside it are rejected"
+echo "safe    ok   $n programs in the safe profile run as in the checked semantics and have the bound on their memory they should, $r programs outside it are rejected"
 
 # A function of more than 1 MiB of code, on both targets: its jumps are out
 # of the reach of `jal` (RISC-V Unprivileged ISA, "Unconditional Jumps":

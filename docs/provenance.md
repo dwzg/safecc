@@ -731,7 +731,7 @@ left shift would lose; they were compared with gcc's overflow built-ins
 as a test, and no code was taken from gcc or its libraries.
 - **Added:** 2026-12-13.
 
-## The safe profile, stages 1 to 9 (`safecc/Safe/`, `Front.Elab.guardIndex`)
+## The safe profile, stages 1 to 10 (`safecc/Safe/`, `Front.Elab.guardIndex`)
 - **Sources:**
   - C17 §5.1.2 (start-up), §5.1.2.2.1 and §5.1.2.2.3 (`main`), §5.2.4.1
     (limits), §6.2.1p4 (scopes), §6.2.4p3 (static storage duration),
@@ -810,7 +810,22 @@ as a test, and no code was taken from gcc or its libraries.
   that bring its programs into the profile (`Front.Wide`: the left
   operand of a compound assignment evaluated twice where that changes
   nothing, §6.5.16.2p3; the object for a remainder assigned before its
-  address is passed) are this project's own.
+  address is passed) are this project's own. Stage 10 (a bound on
+  memory, `safecc/Safe/Room.lean`) was designed from §5.2.4.1
+  (environmental limits), §6.2.4p6 (the lifetime of the objects of a
+  block), §6.2.8p2 (alignments), §6.5.2.2p10 and p11 (calls are
+  sequenced; recursion), §6.9.1p10 (parameters), and from the semantics
+  of this project: its allocation oracle (`Placement.stack`) and its
+  count of frames (`Platform.frame`, `Platform.frameRoom`). That the
+  stack a program without recursion needs is bounded by the deepest
+  chain of its call graph is common knowledge in the practice of
+  embedded software, and tools compute such bounds; the definition here
+  (the need of statements, the rounds over the functions) and its proof
+  (an induction over the interpreter with the invariant that a completed
+  computation leaves no object live that was not live before) are this
+  project's own. No paper, no such tool and no other compiler or
+  verifier was consulted; in particular no work on verified stack bounds
+  for other verified compilers was read.
 - **Added:** 2026-12-13.
 
 ## The Sail bridge (`bridge/`, `scripts/sail-model.sh`, `scripts/sail-generate.sh`)

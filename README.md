@@ -76,7 +76,16 @@ repository has:
   theorem of the compiler with run-time checks holds for it with that
   one assumption on its execution (`compileSafe_correct`): no reasoning
   about undefined behaviour is left to the user. `safecc --profile
-  FILE...` says whether a program is in the profile.
+  FILE...` says whether a program is in the profile;
+- a bound on the memory a program takes (`safecc --bounded FILE... -o
+  OUT`, `safecc.Safe.memBound`): the bytes of objects with automatic
+  storage duration and of frames along the deepest chain of calls and
+  blocks, for a program whose functions do not call each other in a
+  cycle. For a program in the safe profile whose bound the layout has
+  room for, the theorem of the compiler holds with no assumption on the
+  execution left (`safecc.Safe.compileBounded_correct`): the executable
+  does not fail, and behaves as the C program does. `safecc --profile`
+  prints the bound.
 
 The interpreter is differentially tested against gcc and clang, and the
 passes against the interpreter on that corpus, on RV64 and RV32. The

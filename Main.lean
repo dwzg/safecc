@@ -26,15 +26,19 @@ def usage : String :=
   "       safecc --run-lowered FILE... [--target rv64|rv32]   (run the program as the\n" ++
   "                                                    compiler takes it for the target)\n" ++
   "       safecc --profile FILE... [--target rv64|rv32]   (say whether the program is in\n" ++
-  "                                                    the safe profile)\n" ++
-  "       safecc FILE... -o OUT [--target rv64|rv32] [--checked|--safe]   (compile to an\n" ++
+  "                                                    the safe profile, and the bound on\n" ++
+  "                                                    its memory if it has one)\n" ++
+  "       safecc FILE... -o OUT [--target rv64|rv32] [--checked|--safe|--bounded]   (compile to an\n" ++
   "                                                     ELF executable; each file is a\n" ++
   "                                                     translation unit; with --checked,\n" ++
   "                                                     undefined integer arithmetic ends\n" ++
   "                                                     the program with status 134; with\n" ++
   "                                                     --safe, the program must also be\n" ++
   "                                                     in the safe profile, and the\n" ++
-  "                                                     indices of arrays are checked)"
+  "                                                     indices of arrays are checked;\n" ++
+  "                                                     with --bounded, it must also have\n" ++
+  "                                                     a bound on its memory: no call\n" ++
+  "                                                     through a pointer, no recursion)"
 
 def printTargetInfo (t : Target) : IO Unit := do
   let dm := t.dataModel
@@ -125,7 +129,16 @@ def profileFiles (t : Target) (files : List String) : IO UInt32 := do
   match prog >>= (Front.forTarget t · true) with
   | .ok prog =>
     match Safe.check t prog with
-    | .ok () => IO.println s!"{label}in the safe profile"; return 0
+    | .ok () =>
+      IO.println s!"{label}in the safe profile"
+      match Compiler.compileChecked t prog with
+      | .ok o =>
+        match Safe.memBound t prog o.pf o.top with
+        | .ok n =>
+          IO.println s!"{label}bounded: at most {n.1} bytes of automatic objects and {n.2} bytes of frames"
+        | .error e => IO.println s!"{label}not bounded: {e}"
+      | .error e => IO.println s!"{label}not bounded: {e}"
+      return 0
     | .error e => IO.eprintln s!"{label}not in the safe profile: {e}"; return 1
   | .error e => IO.eprintln s!"{label}{e}"; return 1
 
@@ -135,9 +148,11 @@ compiler takes it for the target (`Front.forTarget`). With `checked`, the
 compiler is `Compiler.compileChecked`, which `Compiler.compileChecked_correct`
 is about. With `safe`, the program is elaborated for the safe profile and
 must also be in it (`Safe.check`), which `Safe.compileSafe_correct` is
-about. -/
+about. With `bounded`, it must also have a bound on its memory that the
+layout has room for (`Safe.bounded`), which `Safe.compileBounded_correct`
+is about. -/
 def compileFiles (t : Target) (files : List String) (out : String) (checked : Bool := false)
-    (safe : Bool := false) : IO UInt32 := do
+    (safe : Bool := false) (bounded : Bool := false) : IO UInt32 := do
   let (prog, label) ← elabFiles t files safe
   match prog >>= (Front.forTarget t · checked) with
   | .ok prog =>
@@ -147,6 +162,10 @@ def compileFiles (t : Target) (files : List String) (out : String) (checked : Bo
         return 1
     match if checked then Compiler.compileChecked t prog else Compiler.compile t prog with
     | .ok o =>
+      if bounded then
+        if let .error e := Safe.memBound t prog o.pf o.top then
+          IO.eprintln s!"{label}not bounded: {e}"
+          return 1
       IO.FS.writeBinFile out (ByteArray.mk o.file.toArray)
       let rx : IO.AccessRight := { read := true, execution := true }
       IO.setAccessRights out { user := { rx with write := true }, group := rx, other := rx }
@@ -161,10 +180,12 @@ structure Opts where
   target : String := "rv64"
   checked : Bool := false
   safe : Bool := false
+  bounded : Bool := false
 
 /-- Read the arguments of a run or a compilation: files, `-o OUT`,
-`--target NAME`, `--checked` and `--safe` in any order. `--safe` asks for
-the run-time checks too. -/
+`--target NAME`, `--checked`, `--safe` and `--bounded` in any order.
+`--safe` asks for the run-time checks too, and `--bounded` for the safe
+profile too. -/
 def parseOpts : List String → Opts → Option Opts
   | [], o => some o
   | "-o" :: out :: rest, o =>
@@ -172,6 +193,8 @@ def parseOpts : List String → Opts → Option Opts
   | "--target" :: n :: rest, o => parseOpts rest { o with target := n }
   | "--checked" :: rest, o => parseOpts rest { o with checked := true }
   | "--safe" :: rest, o => parseOpts rest { o with checked := true, safe := true }
+  | "--bounded" :: rest, o =>
+    parseOpts rest { o with checked := true, safe := true, bounded := true }
   | a :: rest, o =>
     if a.startsWith "-" then none else parseOpts rest { o with files := o.files ++ [a] }
 
@@ -206,21 +229,25 @@ def main (args : List String) : IO UInt32 := do
   | ["--parse", file, "--target", n] => withTarget n (parseFile · file)
   | "--run" :: rest =>
     match parseOpts rest {} with
-    | some { files := f :: fs, out := none, target := n, checked := c, safe := sf } =>
+    | some { files := f :: fs, out := none, target := n, checked := c, safe := sf,
+             bounded := false } =>
       withTarget n (runFiles · (f :: fs) false c sf)
     | _ => IO.eprintln usage; return 2
   | "--profile" :: rest =>
     match parseOpts rest {} with
-    | some { files := f :: fs, out := none, target := n, checked := false, safe := false } =>
+    | some { files := f :: fs, out := none, target := n, checked := false, safe := false,
+             bounded := false } =>
       withTarget n (profileFiles · (f :: fs))
     | _ => IO.eprintln usage; return 2
   | "--run-lowered" :: rest =>
     match parseOpts rest {} with
-    | some { files := f :: fs, out := none, target := n, checked := false, safe := false } =>
+    | some { files := f :: fs, out := none, target := n, checked := false, safe := false,
+             bounded := false } =>
       withTarget n (runFiles · (f :: fs) true)
     | _ => IO.eprintln usage; return 2
   | rest =>
     match parseOpts rest {} with
-    | some { files := f :: fs, out := some out, target := n, checked := c, safe := sf } =>
-      withTarget n (compileFiles · (f :: fs) out c sf)
+    | some { files := f :: fs, out := some out, target := n, checked := c, safe := sf,
+             bounded := b } =>
+      withTarget n (compileFiles · (f :: fs) out c sf b)
     | _ => IO.eprintln usage; return 2

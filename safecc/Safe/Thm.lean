@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Safe.Sound
 import safecc.Safe.Trap
+import safecc.Safe.Room
 import safecc.Compiler.Compile
 
 /-!
@@ -15,6 +16,12 @@ undefined end the program with the status `trapStatus`.
 So the theorem of the checked compiler (`compileChecked_correct`) holds
 for such a program under one assumption on its execution, that it does not
 run out of memory: `compileSafe_correct`.
+
+A program whose functions do not call each other in a cycle has a bound
+on the memory it takes (`memBound`, from `safecc.Safe.Room`). If the
+layout has room for it (`bounded`), the program does not run out of
+memory (`checked_room`), and no assumption on its execution is left:
+`compileBounded_correct`.
 
 Start-up (§5.1.2) gives the invariant of the proof for the call of `main`
 (`startup_good`): the objects of static storage duration are objects of
@@ -670,17 +677,14 @@ theorem withTraps_error {L : LTS} {trap : L.S → Fault → Option L.S}
 
 /-! ## The theorem -/
 
-/-- A program in the safe profile fails in the checked semantics only by
-running out of memory (§5.2.4.1): the room for its objects, or for the
-frames of its calls. No behaviour of it is undefined, except that of an
-arithmetic operator (§6.5p5, §6.5.5p5, §6.5.5p6, §6.5.7p3, §6.5.7p4),
-where the checked semantics ends the program with the status
-`trapStatus`. -/
-theorem checked_fault {t : safecc.Target} {prog : Program} {pf : Platform} {ctx : Ctx Stmt}
+/-- A failure of a program in the safe profile in the checked semantics
+is running out of memory, and the call of `main` in the interpreter runs
+out of memory too. -/
+theorem checked_fault_call {t : safecc.Target} {prog : Program} {pf : Platform} {ctx : Ctx Stmt}
     {m : Mem} {p : Pointer} (ht : t ∈ safecc.Target.all) (hc : check t prog = .ok ())
     (h : startProgram t prog pf = .ok (ctx, m, p)) {n : Nat} {f : Fault}
     (hr : (cChecked ctx).run n (.call mainType (.ptr p) [] [], m) = .error f) :
-    f = .outOfMemory := by
+    f = .outOfMemory ∧ ∃ k, callFun ctx k mainType (.ptr p) [] m = .error .outOfMemory := by
   obtain ⟨tenv, G, hT, hG, hgn, hnd, hall, fd, hfind, hty⟩ := check_ok hc
   have hpos' : ∀ k, 0 < t.dataModel.sizeOf k := by
     simp only [safecc.Target.all, List.mem_cons, List.mem_nil_iff, or_false] at ht
@@ -756,7 +760,7 @@ theorem checked_fault {t : safecc.Target} {prog : Program} {pf : Platform} {ctx 
         rw [hcall] at hsound
         have hb : BenignS f.toStop := hsound
         cases f with
-        | outOfMemory => rfl
+        | outOfMemory => exact ⟨rfl, k + 2, hcall⟩
         | stuck msg => exact hb.elim
         | ub u =>
           have htr := step_traps hstep hb
@@ -772,6 +776,19 @@ theorem checked_fault {t : safecc.Target} {prog : Program} {pf : Platform} {ctx 
           | _ => exact htr.elim
     · obtain ⟨n', hn'⟩ := hsim.1 v' m'' hcall
       exact (Machine.run_final_error rfl hn' hrun).elim
+
+/-- A program in the safe profile fails in the checked semantics only by
+running out of memory (§5.2.4.1): the room for its objects, or for the
+frames of its calls. No behaviour of it is undefined, except that of an
+arithmetic operator (§6.5p5, §6.5.5p5, §6.5.5p6, §6.5.7p3, §6.5.7p4),
+where the checked semantics ends the program with the status
+`trapStatus`. -/
+theorem checked_fault {t : safecc.Target} {prog : Program} {pf : Platform} {ctx : Ctx Stmt}
+    {m : Mem} {p : Pointer} (ht : t ∈ safecc.Target.all) (hc : check t prog = .ok ())
+    (h : startProgram t prog pf = .ok (ctx, m, p)) {n : Nat} {f : Fault}
+    (hr : (cChecked ctx).run n (.call mainType (.ptr p) [] [], m) = .error f) :
+    f = .outOfMemory :=
+  (checked_fault_call ht hc h hr).1
 
 /-- A program in the safe profile that does not run out of memory does not
 fail in the checked semantics. -/
@@ -813,5 +830,143 @@ theorem compileSafe_correct {t : safecc.Target} {prog : Program} {ly : Layout} {
       ∃ tr0, (cChecked ctx).Observes (.call mainType (.ptr p) [] [], m) tr0 ∧
         tr <+: deviceEvents o.pf tr0) :=
   compileChecked_correct ht hc h (checked_safe ht hchk h hroom) hp hs
+
+/-! ## The bound on memory -/
+
+/-- Start-up gives the memory the platform's allocation oracle, and the
+context the platform. -/
+theorem start_place {t : safecc.Target} {prog : Program} {pf : Platform} {ctx : Ctx Stmt}
+    {m : Mem} {p : Pointer} (h : startProgram t prog pf = .ok (ctx, m, p)) :
+    m.place = pf.place ∧ ctx.platform = pf := by
+  unfold startProgram initProgram at h
+  simp only [bind, Except.bind] at h
+  split at h
+  · cases h
+  rename_i r hr
+  split at hr
+  · cases hr
+  rename_i su hsu
+  cases hr
+  split at h
+  · cases h
+    refine ⟨?_, rfl⟩
+    refine safecc.Compiler.StackProof.startup_inv (fun m => m.place = pf.place) (fun _ => rfl)
+      (fun hm hal => ?_)
+      (fun hm hst => (safecc.Compiler.StackProof.storeBytes_place hst).trans hm)
+      (fun _ hm => hm) hsu
+    unfold Mem.alloc at hal
+    dsimp only at hal
+    split at hal
+    · cases hal; exact hm
+    · cases hal
+  · cases h
+
+/-- What the program takes at most, from the call of `main` on: bytes of
+objects with automatic storage duration below the stack pointer, and
+bytes of frames (`needOf`, after as many rounds as the program has
+functions). There is none if a function is called through an expression
+other than its name, or if the functions call each other in a cycle
+(§6.5.2.2p11). -/
+def memNeed (ctx : Ctx Stmt) (prog : Program) : Option (Nat × Nat) :=
+  needOf ctx.dm ctx.tenv ctx.platform.frame prog.funs prog.funs.length prog.main
+
+/-- Whether the memory at start-up has room for the need `n` (`Room`),
+with the stack below `top`. -/
+def hasRoom (top : Nat) (ctx : Ctx Stmt) (m : Mem) (n : Nat × Nat) : Bool :=
+  decide (top ≤ m.limit ∧ max 4096 m.floor + n.1 ≤ Placement.sp top m.slots ∧
+    m.frames + n.2 ≤ ctx.platform.frameRoom)
+
+open safecc.Compiler in
+/-- The bound on the memory the program takes (`memNeed`), if it has one
+that the platform `pf` has room for, with the stack below `top`
+(§5.2.4.1): bytes of objects with automatic storage duration, and bytes
+of frames. Otherwise, why not. -/
+def memBound (t : safecc.Target) (prog : Program) (pf : Platform) (top : Nat) :
+    Except String (Nat × Nat) :=
+  match startProgram t prog (Stk.stackPlatform pf top) with
+  | .ok (ctx, m, _) =>
+    match memNeed ctx prog with
+    | some n =>
+      if hasRoom top ctx m n then .ok n
+      else .error s!"the program takes up to {n.1} bytes of automatic objects and {n.2} bytes of frames, more than there is room for"
+    | none => .error "a function is called through a pointer, or functions call each other in a cycle"
+  | .error _ => .error "the program does not start"
+
+/-- Whether the program has a bound on the memory it takes that the
+platform `pf` has room for, with the stack below `top` (`memBound`). -/
+def bounded (t : safecc.Target) (prog : Program) (pf : Platform) (top : Nat) : Bool :=
+  match memBound t prog pf top with
+  | .ok _ => true
+  | .error _ => false
+
+open safecc.Compiler in
+/-- **A program in the safe profile within its bound does not run out of
+memory** in the checked semantics. -/
+theorem checked_room {t : safecc.Target} {prog : Program} {pf : Platform} {top : Nat}
+    {ctx : Ctx Stmt} {m : Mem} {p : Pointer} (ht : t ∈ safecc.Target.all)
+    (hc : check t prog = .ok ())
+    (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p))
+    (hb : bounded t prog pf top = true) (n : Nat) :
+    (cChecked ctx).run n (.call mainType (.ptr p) [] [], m) ≠ .error .outOfMemory := by
+  intro hr
+  obtain ⟨-, k, hcall⟩ := checked_fault_call ht hc h hr
+  obtain ⟨tenv, G, hT, hG, hgn, hnd, -, -, -, -⟩ := check_ok hc
+  have hpos' : ∀ k, 0 < t.dataModel.sizeOf k := by
+    simp only [safecc.Target.all, List.mem_cons, List.mem_nil_iff, or_false] at ht
+    rcases ht with rfl | rfl <;> intro k <;> cases k <;> decide
+  have hx : t.xlen = 8 * t.dataModel.sizeofPointer := by
+    simp only [safecc.Target.all, List.mem_cons, List.mem_nil_iff, or_false] at ht
+    rcases ht with rfl | rfl <;> rfl
+  obtain ⟨-, -, -, hlook, hfm, -, -⟩ := start_good hpos' hx hT hG hgn hnd h
+  obtain ⟨hplace, hpf⟩ := start_place h
+  have htab : FunTable ctx prog.funs := fun g fd hfind => by
+    obtain ⟨q, id, a, h1, h2, h3, -⟩ := hfm g fd hfind
+    exact ⟨q, id, h1, h2, h3⟩
+  unfold bounded memBound at hb
+  rw [h] at hb
+  dsimp only at hb
+  cases hnd' : memNeed ctx prog with
+  | none => rw [hnd'] at hb; cases hb
+  | some nd =>
+    rw [hnd'] at hb
+    dsimp only at hb
+    by_cases hfit : hasRoom top ctx m nd = true
+    · simp only [hasRoom, decide_eq_true_eq] at hfit
+      have hroom : Room top ctx.platform.frameRoom m nd := ⟨hplace, hfit.1, hfit.2.1, hfit.2.2⟩
+      have := (fineAll (top := top) htab k).call prog.funs.length prog.main p mainType [] nd hlook
+        ⟨nd, hnd', Nat.le_refl _, Nat.le_refl _⟩ m hroom
+      rw [hcall] at this
+      exact this rfl
+    · simp only [hfit] at hb
+      cases hb
+
+open safecc.Compiler in
+/-- **The safe profile within its bound, from C to the executable.** Let
+the check accept the program (`check`), and let the program have a bound
+on its memory that the layout has room for (`bounded`). Then the
+conclusion of `compileChecked_correct` holds with no assumption on the
+behaviour of the program at all: the machine running the executable of
+`compileChecked` does not fail; it calls `exit` exactly when the C
+program terminates in the checked semantics, with its exit status, which
+is `trapStatus` after a trap, and its accesses to devices as the trace;
+it runs forever exactly when the C program does; and its traces are the
+prefixes of the C program's device events. -/
+theorem compileBounded_correct {t : safecc.Target} {prog : Program} {ly : Layout} {o : Compiled}
+    {ctx : Ctx Stmt} {m : Mem} {p : Pointer} {img : Rv.Elf.Image} {s : Rv.State}
+    (ht : t ∈ safecc.Target.all) (hchk : check t prog = .ok ())
+    (hc : compileChecked t prog ly = .ok o)
+    (hb : bounded t prog o.pf o.top = true)
+    (h : startProgram t prog (Stk.stackPlatform o.pf o.top) = .ok (ctx, m, p))
+    (hp : Rv.Elf.parse o.file = some img) (hs : EmitProof.Loads img s) :
+    let L := Rv.eflts (o.cfg t)
+    L.Safe s ∧
+    (∀ v tr, L.Terminates s v tr ↔
+      ∃ tr0, (cChecked ctx).Terminates (.call mainType (.ptr p) [] [], m) v tr0 ∧
+        deviceEvents o.pf tr0 = tr) ∧
+    ((cChecked ctx).Diverges (.call mainType (.ptr p) [] [], m) ↔ L.Diverges s) ∧
+    (∀ tr, L.Observes s tr ↔
+      ∃ tr0, (cChecked ctx).Observes (.call mainType (.ptr p) [] [], m) tr0 ∧
+        tr <+: deviceEvents o.pf tr0) :=
+  compileSafe_correct ht hchk hc h (checked_room ht hchk h hb) hp hs
 
 end safecc.Safe

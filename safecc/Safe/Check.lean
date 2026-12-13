@@ -11,7 +11,8 @@ checked semantics ends the program at (`safecc.Compiler.cChecked`), and
 that it never asks the semantics for something the core language gives no
 meaning to. So the hypothesis of the compiler's theorem, that the source
 program does not fail, comes down to not running out of memory
-(`docs/planning/07-safe-profile.md`).
+(`docs/planning/07-safe-profile.md`), which a program within its bound on
+memory does not do (`safecc.Safe.memBound`).
 
 These are the first stages of the profile: programs of integer objects
 and of arrays and structures of them, with parameters that point to such

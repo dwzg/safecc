@@ -5,11 +5,13 @@ automatic and of static storage duration, `const` or not, with `switch`,
 arrays and structures of integers, nested in each other, of either
 storage duration, with checked indices, parameters that point to
 such objects, and structures as values. With the last, 64-bit integers
-are in the profile on RV32.
+are in the profile on RV32. Stage 10 is a bound on the memory a program
+takes: with it the theorem has no hypothesis on the execution left.
 The check, its
 theorem against the checked semantics of C, the corollary for the
-compiler with run-time checks, and the driver (`safecc --safe`, `safecc
---profile`, `safecc --run --safe`).
+compiler with run-time checks, the bound on memory and its theorem, and
+the driver (`safecc --safe`, `safecc --bounded`, `safecc --profile`,
+`safecc --run --safe`).
 
 ## What it is
 
@@ -36,9 +38,19 @@ exactly as the C program does in the checked semantics; and where an
 arithmetic operator is undefined it ends with status 134.
 
 Running out of memory (§5.2.4.1) is the room for objects and for the
-frames of calls (`Platform.frameRoom`). It stays a hypothesis for now:
-a program in the profile may recurse without bound. The last of the
-later stages below is about it.
+frames of calls (`Platform.frameRoom`). A program in the profile may
+recurse without bound, so for the profile alone it stays a hypothesis.
+A program whose functions do not call each other in a cycle has a bound
+on the memory it takes, computed from the program and the frames of its
+compiled code (`safecc.Safe.memBound`). If the layout has room for it,
+the last hypothesis goes (`safecc.Safe.compileBounded_correct`):
+
+> For a program the check accepts and whose bound on memory the layout
+> has room for, the executable does not fail; it ends, runs forever, and
+> accesses devices exactly as the C program does in the checked
+> semantics.
+
+"A bound on memory" below has the bound and its proof.
 
 ## Stages 1 to 9: programs of integer objects, arrays, structures, pointer parameters and structure values
 
@@ -215,6 +227,76 @@ check of the profile does not take for a checked index: such a subscript
 is outside the profile on RV32. An index of type `int` or `long` is the
 usual case.
 
+## A bound on memory (stage 10)
+
+Memory is asked for in two places of the semantics, both on entry, and
+given back on exit:
+
+- the objects of a block and the parameters of a call (§6.2.4p6,
+  §6.9.1p10), which the stack oracle (`Placement.stack`) puts below the
+  lowest live object. An object of `s` bytes takes at most `max s 1 +
+  16` bytes below the stack pointer: the byte the oracle leaves free
+  above it, and the bytes to round its address down to a multiple of 16
+  (`objCost`).
+- the frame of a call (`Platform.frame`: the frame of the function's
+  compiled code), counted against the room for frames
+  (`Platform.frameRoom`).
+
+The need of a computation is a pair: bytes of objects, bytes of frames
+(`safecc.Safe.Room`).
+
+- An expression needs the most a call in it needs (`needRv`): one call
+  returns before the next starts (§6.5.2.2p10).
+- A statement of several parts needs the most a part needs; a block
+  needs its objects and what its body needs (`needS`). So two blocks one
+  after the other need the more of the two, and a loop needs what one
+  round needs.
+- A call needs the parameters, the frame and what the body needs
+  (`needFun`).
+- The needs of the functions are computed in rounds (`needTab`): in
+  each round a function gets its need if the functions it calls had
+  theirs in the round before. After as many rounds as there are
+  functions, a function has a need unless it is on a cycle of calls
+  (§6.5.2.2p11) or calls a function that is, or calls through an
+  expression other than a function's name.
+
+`memBound` is the need of `main`, if there is one and the memory at
+start-up has room for it: that many bytes between the stack pointer and
+the floor of the layout (`Layout.stackRoom`, 16 MiB by default, less
+what the objects of static storage duration take), and that many of
+`Layout.frameRoom` (16 MiB by default).
+
+The theorem (`fineAll`) is about the interpreter and so about every
+program, in the profile or not: started in a memory with room for what
+it needs (`Room`), an evaluation does not stop with `outOfMemory`, and
+when it completes, every live object was live before, at the same
+address, and the frames are as they were (`Back`). By induction on the
+fuel, for lvalues, expressions, argument lists, calls and statements at
+once, for the needs of every round.
+
+- Every primitive action except the four that start and end lifetimes
+  and calls keeps where the objects are, which are live, and the frames,
+  and does not run out of memory (`Calm`, by a tactic that goes through
+  each action, as `Grows` does for the trace).
+- With room for an object the oracle's place for it fits (`alloc_room`):
+  it is above the floor and the first page, below every live object by
+  more than a byte, and aligned, as the alignment of every type that has
+  a need divides 16 (`declCost` checks it). The stack pointer goes down
+  by at most the object's cost.
+- When the lifetimes of the objects of a block or a call end, every
+  object that is still live was live before the block or the call
+  (`live_around`), so the stack pointer is not lower than it was
+  (`sp_mono`), whichever way the block was left.
+
+For the profile, a fault of the checked semantics is `outOfMemory` of
+the interpreter's call of `main` (`checked_fault_call`), which a program
+within its bound does not give (`checked_room`).
+
+The bound is sound, not exact: it takes the cost of every object as if
+its address had to be rounded by 15 bytes, the sum over the deepest
+chain of calls whether or not the calls on it can happen together, and
+the objects of every block whether or not the block is entered.
+
 ## Checked indices (stage 4)
 
 A subscript `a[i]` outside the array is undefined (§6.5.2.1p2,
@@ -375,17 +457,24 @@ readable with the values they have.
 ## The driver
 
 - `safecc --profile FILE...` says whether the program is in the profile,
-  with the reason if not.
+  with the reason if not. For a program in the profile it also says
+  whether it is bounded: the bytes of automatic objects and of frames it
+  takes at most, or why it has no bound.
 - `safecc --safe FILE... -o OUT` compiles with the run-time checks if
   the program is in the profile, and rejects it otherwise.
+- `safecc --bounded FILE... -o OUT` does the same and also rejects a
+  program without a bound on its memory that the layout has room for:
+  what `compileBounded_correct` is about.
 - `safecc --run --safe FILE...` runs the program in the checked
   semantics if it is in the profile.
 
 All three elaborate the program for the profile: the indices of arrays
 are checked.
 
-Tests: `safecc_tests/Safe.lean` (the check), `tests/Run/safe` (programs
-in the profile, compiled with `--safe` and run; programs outside it).
+Tests: `safecc_tests/Safe.lean` (the check), `safecc_tests/Bound.lean`
+(the bound), `tests/Run/safe` (programs in the profile, compiled with
+`--safe` and `--bounded` and run; programs in the profile without a
+bound, in `recursive`; programs outside it).
 
 ## Later stages
 
@@ -400,8 +489,8 @@ in the profile, compiled with `--safe` and run; programs outside it).
    dereference; an object a function fills (a parameter that points to
    an unassigned object and is assigned on every path); pointers to
    arrays with a count.
-5. **A bound on memory.** For programs without recursion the frames of
-   the calls in progress are bounded by the call graph; with that bound
-   below the platform's room, the last hypothesis goes.
+5. **Bounds for recursion.** A function that calls itself with a
+   measure that decreases has a bound too; the check would have to find
+   the measure and its greatest value.
 
 Each stage widens the check and its proof; the theorem keeps its form.

@@ -18,6 +18,7 @@ import safecc_tests.Parse
 import safecc_tests.Elab
 import safecc_tests.Checked
 import safecc_tests.Safe
+import safecc_tests.Bound
 import safecc_tests.Wide
 import safecc_tests.Link
 import safecc_tests.Ieee
