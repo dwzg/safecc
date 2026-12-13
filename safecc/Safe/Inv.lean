@@ -1290,10 +1290,58 @@ theorem Vars.find_mark {m : Mem} : ∀ {Γ : Scope} {env : Env} {x : Ident} {v :
 
 /-! ## What a computation leaves alone -/
 
+/-- No allocation is exposed: the program has converted no pointer to an
+integer (§6.3.2.3p6). So a pointer made from an integer has no provenance
+(`Mem.recoverProvenance`, §6.3.2.3p5): it reaches a device or nothing. -/
+def Hid (m : Mem) : Prop := ∀ a ∈ m.allocs, a.exposed = false
+
+theorem Hid.recover {m : Mem} (h : Hid m) (addr : Nat) : m.recoverProvenance addr = .empty := by
+  unfold Mem.recoverProvenance
+  rw [List.find?_eq_none.2 ?_]
+  intro x hx
+  have hm : x.1 ∈ m.allocs := by
+    obtain ⟨a, i⟩ := x
+    exact (List.mem_zipIdx hx).2.2 ▸ List.getElem_mem _
+  simp [h x.1 hm]
+
+/-- A pointer made from an integer that is not 0 has no provenance. -/
+theorem Hid.intToPtr {m : Mem} (h : Hid m) {v : Nat} (hv : v ≠ 0) : m.intToPtr v = ⟨.empty, v⟩ := by
+  simp [Mem.intToPtr, hv, h.recover]
+
+theorem Hid.set {m : Mem} {id : AllocId} {a : Allocation} (ha : m.allocs[id]? = some a)
+    (bs : List MemByte) (h : Hid m) :
+    Hid { m with allocs := m.allocs.set id { a with bytes := bs } } := by
+  intro x hx
+  rcases List.mem_or_eq_of_mem_set hx with hx | rfl
+  · exact h x hx
+  · exact h a (List.mem_of_getElem? ha)
+
+theorem Hid.alloc {m m' : Mem} {kind : AllocKind} {s al : Nat} {ro : Bool} {init : List MemByte}
+    {id : AllocId} (ha : m.alloc kind s al ro init = some (m', id)) (h : Hid m) : Hid m' := by
+  unfold Mem.alloc at ha
+  dsimp only at ha
+  split at ha
+  · cases ha
+    intro x hx
+    rcases List.mem_append.1 hx with hx | hx
+    · exact h x hx
+    · cases List.mem_singleton.1 hx; rfl
+  · cases ha
+
+theorem Hid.kill {m : Mem} (id : AllocId) (h : Hid m) : Hid (m.kill id) := by
+  intro x hx
+  unfold Mem.kill at hx
+  dsimp only at hx
+  obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hx
+  rw [List.getElem_modify]
+  have := h (m.allocs[i]'(by simpa using hi)) (List.getElem_mem _)
+  split <;> simpa using this
+
 /-- From `m` to `m'`: no allocation went away, the end of the address
 range is where it was (`Mem.limit`), every allocation before `n` keeps
-what it held as an object of its type (`Pres`), and the allocations that
-hold pointers and those of functions are as they were. The allocations
+what it held as an object of its type (`Pres`), the allocations that
+hold pointers and those of functions are as they were, and none has
+become exposed (`Hid`). The allocations
 before `n` are those a function did not make itself: the objects of
 static storage duration and the objects of its callers, which it reaches
 by name or through a pointer. -/
@@ -1305,33 +1353,41 @@ structure Frame (dm : DataModel) (tenv : TypeEnv) (Θ : Typing) (n : Nat) (m m' 
   ptr : ∀ j, j < m.allocs.length → okType dm tenv depth (Θ j) = false →
     m'.allocs[j]? = m.allocs[j]?
   fn : ∀ (j : AllocId) (a : Allocation), m.allocs[j]? = some a → a.kind ≠ .object → m'.allocs[j]? = some a
+  hid : Hid m → Hid m'
 
 theorem Frame.refl (Θ : Typing) (n : Nat) (m : Mem) : Frame dm tenv Θ n m m :=
-  ⟨Nat.le_refl _, fun _ _ => Pres.refl _ _ _, rfl, fun _ _ _ => rfl, fun _ _ h _ => h⟩
+  ⟨Nat.le_refl _, fun _ _ => Pres.refl _ _ _, rfl, fun _ _ _ => rfl, fun _ _ h _ => h, id⟩
 
 theorem Frame.trans {m m1 m2 : Mem} (h1 : Frame dm tenv Θ n m m1)
     (h2 : Frame dm tenv Θ n m1 m2) : Frame dm tenv Θ n m m2 :=
   ⟨Nat.le_trans h1.1 h2.1, fun j hj => (h1.2 j hj).trans (h2.2 j hj), h2.3.trans h1.3,
     fun j hj hk => (h2.ptr j (Nat.lt_of_lt_of_le hj h1.1) hk).trans (h1.ptr j hj hk),
-    fun j a ha hk => h2.fn j a (h1.fn j a ha hk) hk⟩
+    fun j a ha hk => h2.fn j a (h1.fn j a ha hk) hk, fun h => h2.hid (h1.hid h)⟩
 
 /-- No allocation of `m` has changed. -/
 theorem Frame.of_same {m m' : Mem} (hl : m.allocs.length ≤ m'.allocs.length)
-    (hs : ∀ j, j < m.allocs.length → m'.allocs[j]? = m.allocs[j]?) (hlim : m'.limit = m.limit) :
+    (hs : ∀ j, j < m.allocs.length → m'.allocs[j]? = m.allocs[j]?) (hlim : m'.limit = m.limit)
+    (hh : Hid m → Hid m') :
     Frame dm tenv Θ n m m' :=
   ⟨hl, fun j _ _ _ _ h => h.of_eq (hs j h.lt), hlim, fun j hj _ => hs j hj,
-    fun j a ha _ => by rw [hs j (List.getElem?_eq_some_iff.1 ha).1]; exact ha⟩
+    fun j a ha _ => by rw [hs j (List.getElem?_eq_some_iff.1 ha).1]; exact ha, hh⟩
+
+/-- The same allocations, and another trace: an access to a device
+(§5.1.2.3p6). -/
+theorem Frame.events (Θ : Typing) (n : Nat) (m : Mem) (evs : List Event) :
+    Frame dm tenv Θ n m { m with events := evs } :=
+  ⟨Nat.le_refl _, fun _ _ _ _ _ h => h, rfl, fun _ _ _ => rfl, fun _ _ h _ => h, id⟩
 
 theorem Frame.mono_n {m m' : Mem} (h : Frame dm tenv Θ n' m m') (hn : n ≤ n') :
     Frame dm tenv Θ n m m' :=
-  ⟨h.1, fun j hj => h.2 j (Nat.lt_of_lt_of_le hj hn), h.3, h.ptr, h.fn⟩
+  ⟨h.1, fun j hj => h.2 j (Nat.lt_of_lt_of_le hj hn), h.3, h.ptr, h.fn, h.hid⟩
 
 /-- Another typing that agrees on the allocations of `m`. -/
 theorem Frame.retype {m m' : Mem} (h : Frame dm tenv Θ n m m')
     (he : ∀ i, i < m.allocs.length → Θ' i = Θ i) (hn : n ≤ m.allocs.length) :
     Frame dm tenv Θ' n m m' :=
   ⟨h.1, fun j hj => by rw [he j (Nat.lt_of_lt_of_le hj hn)]; exact h.2 j hj, h.3,
-    fun j hj hk => h.ptr j hj (by rw [← he j hj]; exact hk), h.fn⟩
+    fun j hj hk => h.ptr j hj (by rw [← he j hj]; exact hk), h.fn, h.hid⟩
 
 /-- A computation between an entry that only adds allocations and an exit
 that changes none of the allocations there were at the entry: a block
@@ -1341,20 +1397,27 @@ theorem Frame.around {m m1 m2 m3 : Mem} (h : Frame dm tenv Θ n m1 m2)
     (hs1 : ∀ j, j < m.allocs.length → m1.allocs[j]? = m.allocs[j]?) (hlim1 : m1.limit = m.limit)
     (hl3 : m3.allocs.length = m2.allocs.length)
     (hs3 : ∀ j, j < m.allocs.length → m3.allocs[j]? = m2.allocs[j]?) (hlim3 : m3.limit = m2.limit)
-    (hn : n ≤ m.allocs.length) : Frame dm tenv Θ n m m3 := by
+    (hn : n ≤ m.allocs.length) (hh1 : Hid m → Hid m1) (hh3 : Hid m2 → Hid m3) :
+    Frame dm tenv Θ n m m3 := by
   refine ⟨by have := h.1; omega, fun j hj => ?_, hlim3.trans (h.3.trans hlim1),
-    fun j hj hk => ?_, fun j a ha hk => ?_⟩
+    fun j hj hk => ?_, fun j a ha hk => ?_, fun hh => hh3 (h.hid (hh1 hh))⟩
   · exact ((Pres.of_eq (hs1 j (by omega))).trans (h.2 j hj)).trans (Pres.of_eq (hs3 j (by omega)))
   · rw [hs3 j hj, h.ptr j (by omega) hk, hs1 j hj]
   · have hj := (List.getElem?_eq_some_iff.1 ha).1
     rw [hs3 j hj]
     exact h.fn j a (by rw [hs1 j hj]; exact ha) hk
 
-/-- One allocation changed. -/
+/-- One allocation changed, and none has become exposed. -/
 structure Upd (id : AllocId) (m m' : Mem) : Prop where
   len : m'.allocs.length = m.allocs.length
   same : ∀ j, j ≠ id → m'.allocs[j]? = m.allocs[j]?
   limit : m'.limit = m.limit
+  hid : Hid m → Hid m'
+
+/-- Other bytes in one allocation. -/
+theorem Upd.set {m : Mem} {id : AllocId} {a : Allocation} (ha : m.allocs[id]? = some a)
+    (bs : List MemByte) : Upd id m { m with allocs := m.allocs.set id { a with bytes := bs } } :=
+  ⟨by simp, fun j hj => by simp [List.getElem?_set_ne (Ne.symm hj)], rfl, Hid.set ha bs⟩
 
 /-- A change of one allocation, an object of the profile's types: one of
 the function's own, or one that kept what it held. -/
@@ -1363,7 +1426,7 @@ theorem Upd.frame {id : AllocId} {m m' : Mem} (h : Upd id m m')
     (hok : okType dm tenv depth (Θ id) = true)
     (hobj : ∃ a, m.allocs[id]? = some a ∧ a.kind = .object) : Frame dm tenv Θ n m m' := by
   refine ⟨Nat.le_of_eq h.1.symm, fun j hj => ?_, h.3, fun j _ hk => h.2 j fun e => ?_,
-    fun j a ha hk => ?_⟩
+    fun j a ha hk => ?_, h.hid⟩
   · by_cases e : j = id
     · subst e
       rcases hp with hp | hp

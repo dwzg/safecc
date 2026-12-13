@@ -1506,11 +1506,11 @@ theorem sound_call (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
   cases hret
   refine OkM.abind (enterFun_spec hpos hptr Θ hprov hfun ha hbase hps hnd hlen hargs
     (CntArgs.pre hps hlen hco hargs hcnt) hlim) ?_
-  rintro ⟨fd', env', ids'⟩ m1 ⟨Θ1, hfd', hΘ1, hv1, hle1, hsame1, hlim1, hids, henv⟩
+  rintro ⟨fd', env', ids'⟩ m1 ⟨Θ1, hfd', hΘ1, hv1, hle1, hsame1, hlim1, hids, henv, hhd1⟩
   dsimp only at hfd' hv1 hids henv ⊢
   subst hfd'
   have hfm1 : FunMem ctx funs m1 :=
-    hfm.frame (Frame.of_same (Θ := Θ) (n := N) hle1 hsame1 hlim1)
+    hfm.frame (Frame.of_same (Θ := Θ) (n := N) hle1 hsame1 hlim1 hhd1)
   have hgl1 : Vars ctx.dm ctx.tenv Θ1 m.allocs.length m1 G ctx.globals :=
     ((hgl.mono_n hn).of_eq (fun i hi => hsame1 i (hgl.ids_lt i hi)) hsame1).retype_plain hplain
       (fun i hi => hΘ1 i (hgl.ids_lt i hi)) hΘ1
@@ -1527,7 +1527,8 @@ theorem sound_call (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
   have hfr : Frame ctx.dm ctx.tenv Θ m.allocs.length m (leaveMem ctx fd' ids' m2) :=
     (Frame.around hf2 hle1 hsame1 hlim1 hl1
       (fun j hj => hl2 j fun hi => by have := hids j hi; omega)
-      (leaveMem_limit (ctx := ctx) fd' ids' m2) (Nat.le_refl _)).retype
+      (leaveMem_limit (ctx := ctx) fd' ids' m2) (Nat.le_refl _) hhd1
+      (leaveMem_hid (ctx := ctx) fd' ids')).retype
       (fun i hi => (hΘ1 i hi).symm) (Nat.le_refl _)
   cases out with
   | normal =>
@@ -1598,11 +1599,11 @@ theorem sound_block (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeo
       (StmtPost ctx funs Θ N env m ret (ob.pop decls.length)) := by
   nogoto
   refine OkM.abind (allocObjects_spec hpos hptr hvs hg.1 hg.bound hg.3) ?_
-  rintro ⟨env1, ids1⟩ m1 ⟨Θ1, news, hΘ1, hr, hnl, hv1, hle1, hsame1, hlim1, hids, henv, hcnt1⟩
+  rintro ⟨env1, ids1⟩ m1 ⟨Θ1, news, hΘ1, hr, hnl, hv1, hle1, hsame1, hlim1, hids, henv, hcnt1, hhd1⟩
   dsimp only at hr hv1 hids henv ⊢
   subst hr
   have hfm1 : FunMem ctx funs m1 :=
-    hg.2.frame (Frame.of_same (Θ := Θ) (n := N) hle1 hsame1 hlim1)
+    hg.2.frame (Frame.of_same (Θ := Θ) (n := N) hle1 hsame1 hlim1 hhd1)
   have hb := hg.bound
   have hown1 : ∀ i ∈ ids (news ++ env), N ≤ i := fun i hi => by
     rcases henv i hi with h | h
@@ -1619,7 +1620,8 @@ theorem sound_block (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeo
       (ids1.foldl Mem.kill m2).allocs[j]? = m2.allocs[j]? := fun j hj =>
     hk2 j fun hi => by have := hnew j hi; omega
   have hfr : Frame ctx.dm ctx.tenv Θ N m (ids1.foldl Mem.kill m2) :=
-    (Frame.around hf2 hle1 hsame1 hlim1 hk1 hold (Mem.foldl_kill_limit m2 ids1) hb).retype
+    (Frame.around hf2 hle1 hsame1 hlim1 hk1 hold (Mem.foldl_kill_limit m2 ids1) hb hhd1
+      (Hid.killAll ids1)).retype
       (fun i hi => (hΘ1 i hi).symm) hb
   have hlt : ∀ i ∈ ids (env ++ ctx.globals), i < m.allocs.length := hg.1.ids_lt
   have hpop : ∀ Δ, Good ctx funs Θ1 N m2 Δ (news ++ env) →

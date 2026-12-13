@@ -176,7 +176,7 @@ theorem holdsG_setLeaf {dm : DataModel} {tenv : TypeEnv} (hpos : ∀ k, 0 < dm.s
   cases ha0
   obtain ⟨b1, -, -⟩ := hl.bounds hw hS
   have hid : id < m.allocs.length := (List.getElem?_eq_some_iff.1 ha).1
-  refine ⟨?_, by simp, fun j hj => by simp [List.getElem?_set_ne (Ne.symm hj)], rfl⟩
+  refine ⟨?_, Upd.set ha _⟩
   refine ⟨{ a with bytes := Mem.writeAt a.bytes o bs }, S, A, by simp [hid], rfl, hlv, hk, hro, hok,
     hS, hsize, ?_, hal, hlim, fun j kj hlj hb => ?_⟩
   · show (Mem.writeAt a.bytes o bs).length = _
@@ -320,7 +320,8 @@ theorem allocObject_agg {dm : DataModel} {tenv : TypeEnv} (hpos : ∀ k, 0 < dm.
     OkA (allocObject S A m) (fun r m' => r.1 = m.allocs.length ∧
       HoldsG dm tenv m' T (fun _ => false) false r.1 ⟨.alloc r.1, r.2⟩ ∧
       m'.allocs.length = m.allocs.length + 1 ∧
-      (∀ j, j < m.allocs.length → m'.allocs[j]? = m.allocs[j]?) ∧ m'.limit = m.limit) := by
+      (∀ j, j < m.allocs.length → m'.allocs[j]? = m.allocs[j]?) ∧ m'.limit = m.limit ∧
+      (Hid m → Hid m')) := by
   rw [allocObject_eq]
   cases hal : m.alloc .object S A false with
   | none => trivial
@@ -339,7 +340,8 @@ theorem allocObject_agg {dm : DataModel} {tenv : TypeEnv} (hpos : ∀ k, 0 < dm.
     have hget' : m'.allocs[m.allocs.length]! = a := by
       simp [List.getElem!_eq_getElem?_getD, hget]
     refine ⟨rfl, ⟨a, S, A, hget, by rw [hget'], hl, hk, fun _ => hro, hok, hS, hs, hbl, hb,
-      by omega, nofun⟩, by simp [hm'], fun j hj => by simp [hm', List.getElem?_append_left hj], hl'⟩
+      by omega, nofun⟩, by simp [hm'], fun j hj => by simp [hm', List.getElem?_append_left hj], hl',
+      Hid.alloc hal⟩
 
 /-- The declaration of an aggregate reached again makes its integer
 objects indeterminate (§6.2.4p6); the aggregate stays one. -/
@@ -365,7 +367,7 @@ theorem uninitAt_agg {m : Mem} {T : CType} {b : Nat → Bool} {id : AllocId} {p 
         { m with allocs := m.allocs.set id { a with bytes := List.replicate S MemByte.uninit } } :=
     ⟨⟨_, S, A, List.getElem?_set_self hid, rfl, hl, hk, fun _ => hro, hok, hS, hs,
         List.length_replicate, hal, hlim, nofun⟩,
-      List.length_set, fun j hj => List.getElem?_set_ne (Ne.symm hj), rfl⟩
+      Upd.set ha _⟩
   refine ⟨_, ?_, key.1, key.2⟩
   simp [uninitAt, sizeAlignOf, hS, hst, liftUB, bind, StateT.bind, Except.bind,
     get, getThe, MonadStateOf.get, StateT.get, set, StateT.set, pure, StateT.pure, Except.pure]
@@ -601,7 +603,7 @@ theorem storeVal_ptr {m : Mem} {id : AllocId} {p qv : Pointer} (q : Quals) (U : 
   refine ⟨{ m with allocs := m.allocs.set id { a with bytes := bs } }, ?_,
     ⟨{ a with bytes := bs }, by simp [hid], rfl, hl, hk, hro, hs, hbs, hal⟩,
     ⟨{ a with bytes := bs }, by simp [hid], hbse, hlt⟩,
-    ⟨by simp, fun j hj => by simp [List.getElem?_set_ne (Ne.symm hj)], rfl⟩⟩
+    Upd.set ha bs⟩
   simp [storeVal, sizeAlignOf, sizeAlign, ← hbse, hst, liftUB, bind, StateT.bind, Except.bind, get,
     getThe, MonadStateOf.get, StateT.get, set, StateT.set, pure, StateT.pure, Except.pure]
 
@@ -610,7 +612,8 @@ pointer (§6.2.4p6), beyond every existing one. -/
 theorem allocObject_cell {dm : DataModel} (hptr : 0 < dm.sizeofPointer) (m : Mem) :
     OkA (allocObject dm.sizeofPointer dm.sizeofPointer m) (fun r m' => r.1 = m.allocs.length ∧
       CellP dm m' r.1 ⟨.alloc r.1, r.2⟩ ∧ m'.allocs.length = m.allocs.length + 1 ∧
-      (∀ j, j < m.allocs.length → m'.allocs[j]? = m.allocs[j]?) ∧ m'.limit = m.limit) := by
+      (∀ j, j < m.allocs.length → m'.allocs[j]? = m.allocs[j]?) ∧ m'.limit = m.limit ∧
+      (Hid m → Hid m')) := by
   rw [allocObject_eq]
   cases hal : m.alloc .object dm.sizeofPointer dm.sizeofPointer false with
   | none => trivial
@@ -623,7 +626,8 @@ theorem allocObject_cell {dm : DataModel} (hptr : 0 < dm.sizeofPointer) (m : Mem
     have hget' : m'.allocs[m.allocs.length]! = a := by
       simp [List.getElem!_eq_getElem?_getD, hget]
     exact ⟨rfl, ⟨a, hget, by rw [hget'], hl, hk, hro, hs, hbl, hb⟩, by simp [hm'],
-      fun j hj => by simp [hm', List.getElem?_append_left hj], (alloc_limit hal).1⟩
+      fun j hj => by simp [hm', List.getElem?_append_left hj], (alloc_limit hal).1,
+      Hid.alloc hal⟩
 
 /-- A subobject of an object of the profile is aligned for its type
 (§6.2.8p1). -/
@@ -734,7 +738,7 @@ theorem holdsG_setSub {dm : DataModel} {tenv : TypeEnv} (hpos : ∀ k, 0 < dm.si
   obtain ⟨hwU, s', al', hU', hle, -, -⟩ := hs.bounds hw hS
   have hss : s = s' := congrArg Prod.fst (Option.some.inj (hU.symm.trans hU'))
   have hid : id < m.allocs.length := (List.getElem?_eq_some_iff.1 ha).1
-  refine ⟨?_, by simp, fun j hj => by simp [List.getElem?_set_ne (Ne.symm hj)], rfl⟩
+  refine ⟨?_, Upd.set ha _⟩
   refine ⟨{ a with bytes := Mem.writeAt a.bytes o bs }, S, A, by simp [hid], rfl, hlv, hk, hro, hok,
     hS, hsize, ?_, hal, hlim, fun j kj hlj hb => ?_⟩
   · show (Mem.writeAt a.bytes o bs).length = _
