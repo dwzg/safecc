@@ -1071,6 +1071,9 @@ theorem selInstr_all {X : Nat} {dm : DataModel} {tenv : safecc.C.TypeEnv} {s : T
     split
     · exact wrap_all _ _ _ _ _
     · rfl
+  | arithOk d op k a b =>
+    simp only [Select.selInstr, Select.arithOk]
+    cases op <;> (repeat' split) <;> rfl
   | _ => rfl
 
 theorem selInstr_noCall {X : Nat} {dm : DataModel} {tenv : safecc.C.TypeEnv} {s : Temp}

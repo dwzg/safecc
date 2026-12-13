@@ -953,6 +953,72 @@ had returned the status (§5.1.2.2.3).
      checks of the safe profile are added to flat code (see "Run-time
      checks" below), so no pass above the flat language needs one.
 
+## Run-time checks (the checked semantics)
+
+The first part of the safe profile's run-time checks: undefined behaviour
+of integer arithmetic becomes a trap. This section is the plan. Built so
+far: `exit` in every language below C; `LTS.withTraps` and
+`FwdSim.withTraps` (`safecc.Compiler.Behaviour`); the test instruction
+`arithOk` of the flat language, its selection (`Select.arithOk`) and the
+proof that the selected operations compute it (`safecc.Compiler.SelCheck`,
+`SelInstrCases.sel_arithOk`). Not built yet: the pass that inserts the
+tests, the trap-preservation proofs, and the driver.
+
+- **Which behaviour.** The five kinds an arithmetic operator raises
+  (`DataModel.arith`, `DataModel.neg`): signed overflow (§6.5p5),
+  division by zero (§6.5.5p5), a quotient that is not representable
+  (§6.5.5p6), a shift count out of range (§6.5.7p3), and a left shift of
+  a negative value or with a result that is not representable (§6.5.7p4).
+  They arise in three places: unary minus, a binary operator, and a
+  compound assignment. Every other undefined behaviour stays undefined;
+  excluding it statically is the rest of the safe profile.
+- **The checked semantics.** A transition system with some of its faults
+  made defined (`LTS.withTraps`): where a step fails and the fault is a
+  trap in that state, the system moves to a final state instead. For C
+  the state is one that applies an arithmetic operator, the fault one of
+  the five kinds, and the final state that of `main` returning the trap
+  status. Nothing else of the semantics changes, so a program without
+  these faults behaves as before.
+- **Where the checks are added.** In the graph language, after
+  registerisation (pass 4b, `Harden`): there a compound assignment to a
+  variable kept in a temporary is already an ordinary binary operator,
+  and the checks do not disturb the patterns pass 3 recognises. An
+  instruction that can raise one of the five kinds gets a test before
+  it and a branch to `exit`.
+- **The test** is one new instruction of the flat language,
+  `arithOk d op k a b`: `d` is 1 if `a op b` is defined in kind `k`, and
+  0 otherwise. It never fails on integers of the right kinds. Pass 5
+  selects machine operations for it, so the arithmetic of the check is
+  proved once, on words, where the operators are selected:
+  - a shift: the count is below the width (one unsigned comparison,
+    which also rejects negative counts); a signed left shift also needs
+    the left operand shifted right by width − 1 − count to be zero;
+  - division and remainder: the divisor is not zero, and for a signed
+    kind the operands are not the least value and −1;
+  - signed `+`, `-`, `*` of a kind of at most half a register: the exact
+    result is in the register, and is compared with its sign-extended
+    low part;
+  - signed `+` and `-` of a kind as wide as a register: the wrapped
+    result is below the left operand exactly when the right operand is
+    negative (for `-`: positive);
+  - signed `*` of such a kind: the left operand is zero, or the wrapped
+    product divided by it gives the right operand back and the operands
+    are not −1 and the least value. (The high half of the product would
+    be cheaper; that needs a new machine operation and is left for
+    later.)
+- **Proofs.**
+  1. Passes 1, 3 and 4 keep traps: when the source fails with a trap
+     fault at an arithmetic operator, so does the target, at the
+     instruction for that operator. With their simulations this gives
+     simulations between the checked semantics
+     (`FwdSim.withTraps`).
+  2. Pass 4b is a simulation from the checked semantics of the graph
+     language into its plain semantics: the test decides exactly whether
+     the instruction fails with a trap fault.
+  3. From there on the proved passes apply unchanged.
+- **Open.** On RV32, arithmetic on 64-bit integers is expanded by the
+  front end before the compiler sees it, so it is not checked yet.
+
 ## Order of work
 
 1. `safecc.Compiler.Behaviour`: transition systems, behaviours, forward

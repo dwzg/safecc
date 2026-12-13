@@ -108,6 +108,11 @@ inductive Instr where
   /-- The value an object of type `t` holds once the value in `a` has been
   stored in it (§6.5.16.1p2), for a variable kept in a temporary. -/
   | norm (d : Temp) (t : CType) (a : Temp)
+  /-- Whether `a op b` is defined in kind `k`: the `int` value 1 if it is,
+  and 0 if its behaviour is undefined (§6.5p5, §6.5.5p5, §6.5.5p6,
+  §6.5.7p3, §6.5.7p4). The test a run-time check makes before the
+  operator; no C expression has this instruction. -/
+  | arithOk (d : Temp) (op : DataModel.ArithOp) (k : IntKind) (a b : Temp)
   /-- A call through the function pointer in `f` (§6.5.2.2). -/
   | call (d : Temp) (fty : CType) (f : Temp) (args : List Temp)
   deriving Inhabited
@@ -197,7 +202,16 @@ def Instr.dest : Instr → Temp
   | .const d .. | .bool d _ | .null d | .addrOf d _ | .funcAddr d _ | .member d .. | .load d ..
   | .unop d .. | .lnot d _ | .truth d _ | .cast d .. | .binop d .. | .cmp d .. | .ptrCmp d ..
   | .ptrAdd d .. | .ptrDiff d .. | .store d .. | .loadInt d .. | .loadPtr d ..
-  | .assignOp d .. | .ptrAssignAdd d .. | .vload d .. | .vstore d .. | .copy d _ | .norm d .. | .call d .. => d
+  | .assignOp d .. | .ptrAssignAdd d .. | .vload d .. | .vstore d .. | .copy d _ | .norm d ..
+  | .arithOk d .. | .call d .. => d
+
+/-- Whether the arithmetic operator `op` of kind `k` is defined on the left
+operand `a` and the right operand `v`, which `binopVal` would apply it to:
+the `int` value 1 if it is, 0 if the behaviour is undefined. -/
+def arithOkVal {B : Type} (ctx : Ctx B) (op : DataModel.ArithOp) (k : IntKind) (a : Int)
+    (v : Value) : Act Value := do
+  let b ← (if op.isShift then asInt v else asIntOf k v)
+  return intVal (ctx.dm.arith op k a b).isOk
 
 /-- The value an instruction other than a call computes. -/
 def Instr.eval {B : Type} (ctx : Ctx B) (env : Env) (tmp : Temps) : Instr → Act Value
@@ -228,6 +242,7 @@ def Instr.eval {B : Type} (ctx : Ctx B) (env : Env) (tmp : Temps) : Instr → Ac
   | .vstore _ k a b => do volatileStore ctx k (← asPtr (tmp a)) (tmp b)
   | .copy _ a => pure (tmp a)
   | .norm _ t a => regVal ctx t (tmp a)
+  | .arithOk _ op k a b => do arithOkVal ctx op k (← asIntOf k (tmp a)) (tmp b)
   | .call .. => stuck "flat: call evaluated as an instruction"
 
 /-- The `case` or `default` label a `switch` on `v` jumps to
@@ -485,6 +500,12 @@ macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_vola
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_enterFun _ _ _ _)
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_leaveFun _ _ _ _)
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_uninitVar _ _ _ _)
+
+theorem grows_arithOkVal {B : Type} (ctx : Ctx B) (op : DataModel.ArithOp) (k : IntKind)
+    (a : Int) (v : Value) : Grows (arithOkVal ctx op k a v) := by
+  unfold arithOkVal; grows
+
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_arithOkVal _ _ _ _ _)
 
 theorem grows_eval {B : Type} (ctx : Ctx B) (env : Env) (tmp : Temps) (i : Instr) :
     Grows (i.eval ctx env tmp) := by

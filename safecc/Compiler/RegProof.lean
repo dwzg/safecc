@@ -57,6 +57,11 @@ theorem commQ_outside {α : Type} {F : Mem → Prop} {Q : α → Mem → Prop} {
     CommQ R (fun m => PG R m p.prov ∧ F m) Q x :=
   commQ_of_pre (fun _ hm => PG.outside hm.1) h
 
+theorem commQ_arithOkVal {P : Mem → Prop} (ctx : Ctx Stmt) (op : safecc.C.DataModel.ArithOp)
+    (k : safecc.C.IntKind) (a : Int) (v : Value) :
+    CommQ R P (fun w m => VG R m w) (Flat.arithOkVal ctx op k a v) := by
+  unfold Flat.arithOkVal; comm
+
 /-- An instruction other than a call, run on good operands, commutes with
 erasure and gives a good value. -/
 theorem commQ_eval (ctx : Ctx Stmt) (env : Env) (tmp : Temps) (i : Instr)
@@ -125,6 +130,8 @@ theorem commQ_eval (ctx : Ctx Stmt) (env : Env) (tmp : Temps) (i : Instr)
   | copy d a => exact commQ_pure fun m _ h => ht a (by simp [Instr.temps]) m h
   | norm d t a =>
     exact commQ_mono (commQ_regVal ctx t _) (ht a (by simp [Instr.temps])) fun _ _ h => h
+  | arithOk d op k a b =>
+    exact commQ_bind (comm_asIntOf _ _) fun x => commQ_arithOkVal ctx op k x _
   | call d fty f args => exact absurd rfl (hc d fty f args)
 
 /-! ## Registerised objects: encoding and decoding -/

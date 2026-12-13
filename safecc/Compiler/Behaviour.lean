@@ -364,6 +364,138 @@ theorem observes_mapEvents {s : L.S} {tr : List Event} :
   simp only [Observes, run_mapEvents]
   rfl
 
+/-! ## Traps
+
+A checked semantics makes some faults defined: where a step fails with a
+fault the system *traps* on, it moves to a state of its own choosing (a
+final one, with the trap's status) instead of failing. A simulation whose
+target fails with a trap fault whenever its source does lifts to the
+checked systems (`FwdSim.withTraps`). -/
+
+/-- `L` with the faults `trap` selects made defined: where a step of `L`
+from `s` fails with the fault `f` and `trap s f` is a state, the system
+moves there. -/
+def withTraps (L : LTS) (trap : L.S → Fault → Option L.S) : LTS :=
+  { L with step := fun s =>
+      match L.step s with
+      | .ok s' => .ok s'
+      | .error f =>
+        match trap s f with
+        | some t => .ok t
+        | none => .error f }
+
+variable {trap : L.S → Fault → Option L.S}
+
+theorem withTraps_step_ok {s s' : L.S} (h : L.step s = .ok s') :
+    (L.withTraps trap).step s = .ok s' := by
+  simp only [withTraps, h]
+
+theorem withTraps_step_trap {s t : L.S} {f : Fault} (h : L.step s = .error f)
+    (ht : trap s f = some t) : (L.withTraps trap).step s = .ok t := by
+  simp only [withTraps, h, ht]
+
+/-- A run of `L` that does not fail is a run of the checked system. -/
+theorem run_withTraps_ok {n : Nat} {s s' : L.S} (h : L.run n s = .ok s') :
+    (L.withTraps trap).run n s = .ok s' := by
+  induction n generalizing s with
+  | zero => exact h
+  | succ n ih =>
+    cases hfs : L.final s with
+    | some v =>
+      rw [run_final hfs] at h
+      cases h
+      exact run_final (L := L.withTraps trap) hfs (n + 1)
+    | none =>
+      cases hs : L.step s with
+      | error f => simp [run, hfs, hs] at h
+      | ok s1 =>
+        rw [run_succ hfs hs] at h
+        exact (run_succ (L := L.withTraps trap) hfs (withTraps_step_ok hs) n).trans (ih h)
+
+/-- The trace of the checked system only grows if that of `L` does and a
+trap keeps it. -/
+theorem withTraps_eventsGrow (hg : L.EventsGrow)
+    (ht : ∀ s f t, trap s f = some t → L.events s <+: L.events t) :
+    (L.withTraps trap).EventsGrow := by
+  intro s s' h
+  show L.events s <+: L.events s'
+  cases hs : L.step s with
+  | ok s1 =>
+    rw [withTraps_step_ok hs] at h
+    have e := Except.ok.inj h
+    subst e
+    exact hg s s1 hs
+  | error f =>
+    cases htr : trap s f with
+    | some t =>
+      rw [withTraps_step_trap hs htr] at h
+      have e := Except.ok.inj h
+      subst e
+      exact ht s f t htr
+    | none => simp [withTraps, hs, htr] at h
+
 end LTS
+
+namespace FwdSim
+
+variable {A B : LTS}
+
+/-- A simulation lifts to the checked systems when the target traps
+wherever the source does: from a state related to one in which the source
+fails with a trap fault, the target reaches a state in which it fails with
+a trap fault too, and the states the two traps lead to are related. -/
+def withTraps (sim : FwdSim A B) (ta : A.S → Fault → Option A.S)
+    (tb : B.S → Fault → Option B.S)
+    (keep : ∀ {a b f a'}, sim.R a b → A.final a = none → A.step a = .error f →
+      ta a f = some a' → ∃ n b1 f' b', B.run n b = .ok b1 ∧ B.final b1 = none ∧
+        B.step b1 = .error f' ∧ tb b1 f' = some b' ∧ sim.R a' b') :
+    FwdSim (A.withTraps ta) (B.withTraps tb) where
+  R := sim.R
+  measure := sim.measure
+  final := fun {a b} hab h => by
+    show B.final b = A.final a
+    cases hfa : A.final a with
+    | some v => rw [← hfa]; exact sim.final hab (.inl (by rw [hfa]; rfl))
+    | none =>
+      rcases h with h | ⟨a', h⟩
+      · rw [show (A.withTraps ta).final a = A.final a from rfl, hfa] at h; cases h
+      · cases hs : A.step a with
+        | ok a1 => rw [← hfa]; exact sim.final hab (.inr ⟨a1, hs⟩)
+        | error f =>
+          cases htr : ta a f with
+          | none => simp [LTS.withTraps, hs, htr] at h
+          | some a2 =>
+            obtain ⟨n, b1, f', b', hr, hf1, -, -, -⟩ := keep hab hfa hs htr
+            cases hfb : B.final b with
+            | none => rfl
+            | some v =>
+              rw [LTS.run_final hfb] at hr
+              cases hr
+              rw [hfb] at hf1
+              cases hf1
+  events := sim.events
+  step := fun {a b a'} hab hfa h => by
+    have hfa' : A.final a = none := hfa
+    cases hs : A.step a with
+    | ok a1 =>
+      rw [LTS.withTraps_step_ok hs] at h
+      have e := Except.ok.inj h
+      subst e
+      rcases sim.step hab hfa' hs with ⟨n, b', hb', hr⟩ | hst
+      · exact .inl ⟨n, b', LTS.run_withTraps_ok hb', hr⟩
+      · exact .inr hst
+    | error f =>
+      cases htr : ta a f with
+      | none => simp [LTS.withTraps, hs, htr] at h
+      | some a2 =>
+        rw [LTS.withTraps_step_trap hs htr] at h
+        have e := Except.ok.inj h
+        subst e
+        obtain ⟨n, b1, f', b', hr, hf1, hs1, ht1, hr'⟩ := keep hab hfa' hs htr
+        refine .inl ⟨n, b', ?_, hr'⟩
+        rw [LTS.run_add_ok (LTS.run_withTraps_ok hr)]
+        exact (LTS.run_succ (L := B.withTraps tb) hf1 (LTS.withTraps_step_trap hs1 ht1) 0)
+
+end FwdSim
 
 end safecc.Compiler

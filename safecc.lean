@@ -36,6 +36,7 @@ import safecc.Compiler.Select
 import safecc.Compiler.SelSim
 import safecc.Compiler.SelArith
 import safecc.Compiler.SelInstrLemmas
+import safecc.Compiler.SelCheck
 import safecc.Compiler.SelInstrCases
 import safecc.Compiler.SelInstr
 import safecc.Compiler.SelCorrect

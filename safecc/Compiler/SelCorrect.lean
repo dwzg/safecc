@@ -741,7 +741,7 @@ theorem step_run (hc : CtxOK ctx X) {a : Cfg.Activation} {r : Regs} {stk : Cfg.S
       obtain ⟨rfl, rfl⟩ := pure_ok h
       have hsv := ha.scratch _ (Nat.le_refl _)
       obtain ⟨r', hx, hrm, hcs⟩ := sel_instr (g := Select.trBody X ctx.dm ctx.tenv) hc.dm hnc hok
-        hts hsv ha.regs hb hl ha.addrs.1 hc.globals hc.funPtrs h1
+        hts hsv (ha.scratch _ (Nat.le_succ _)) ha.regs hb hl ha.addrs.1 hc.globals hc.funPtrs h1
       obtain ⟨n, hn⟩ := chain (sctx ctx X) _ (selAct ctx X a r) stk' s next r' m m1 hcs rfl hh'
         ht hx
       refine ⟨n, _, hn, .run ⟨hrm, ?_, ha.ok, ha.addrs⟩ hst hbot⟩

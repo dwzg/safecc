@@ -26,7 +26,7 @@ theorem sel_instr {ctx : Ctx Cfg.Graph} {g : Cfg.Graph → Sel.Graph} {X : Nat}
     (hnc : ∀ d fty f args, ins ≠ .call d fty f args)
     (hok : Select.instrOk X ctx.dm ins = true)
     (hs : ∀ t ∈ Select.instrTemps ins, t < s)
-    (hsv : tmp s = .void)
+    (hsv : tmp s = .void) (hsv1 : tmp (s + 1) = .void)
     (hrm : RM ctx.dm X tmp regs)
     (hb : m.Bounded) (hl : m.limit ≤ 2 ^ X)
     (henv : AddrsOK X env) (hgl : AddrsOK X ctx.globals) (hfp : AddrsOK X ctx.funPtrs)
@@ -76,6 +76,13 @@ theorem sel_instr {ctx : Ctx Cfg.Graph} {g : Cfg.Graph → Sel.Graph} {X : Nat}
   | vstore d k a b => exact sel_vstore hdm hrm hok h
   | copy d a => exact sel_copy hrm h
   | norm d t a => exact sel_norm hdm hrm hok h
+  | arithOk d op k a b =>
+    have hlt : ∀ t ∈ Select.instrTemps (.arithOk d op k a b), t ≠ s + 1 :=
+      fun t ht => Nat.ne_of_lt (Nat.lt_succ_of_lt (hs t ht))
+    exact sel_arithOk hdm hrm hsv hsv1 (hne a (by simp [Select.instrTemps]))
+      (hne b (by simp [Select.instrTemps])) (hne d (by simp [Select.instrTemps]))
+      (hlt a (by simp [Select.instrTemps])) (hlt b (by simp [Select.instrTemps]))
+      (hlt d (by simp [Select.instrTemps])) hok h
   | call d fty f args => exact absurd rfl (hnc d fty f args)
 
 end safecc.Compiler.SelSim

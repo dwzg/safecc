@@ -1,10 +1,10 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-import safecc.Compiler.SelInstrLemmas
+import safecc.Compiler.SelCheck
 
 /-!
 # Pass 4: the instruction cases
 
-One lemma per kind of flat instruction (`sel_const`, …, `sel_ptrAssignAdd`):
+One lemma per kind of flat instruction (`sel_const`, …, `sel_arithOk`):
 if the instruction evaluates to `v` in the C semantics (§6.5 for the
 operators, §6.3 for conversions, §6.5.16 for assignments), the operations
 `Select.selInstr` emits for it run to the same memory and leave registers
@@ -858,6 +858,184 @@ theorem sel_ptrAssignAdd {d a old b : Temp} {elem : CType} {post : Bool} {s : Te
     exact VM.ptr hqa
   · simp only [↓reduceIte, set_ne _ _ hso, hro]
     exact VM.ptr hpo
+
+/-! ## The test of an arithmetic operator -/
+
+section Run
+
+variable {d a b s : Temp} {k ky : IntKind} {x y : Int}
+  (hdm : DMOK ctx.dm X) (hx : Sel.xlen (Kit.mapCtx g ctx) = X)
+  (hra : regs a = .int (ofInt X x)) (hrb : regs b = .int (ofInt X y))
+  (hxr : ctx.dm.inRange k x) (hwk : ctx.dm.width k ≤ X)
+  (had : a ≠ d) (hbd : b ≠ d) (has : a ≠ s) (hbs : b ≠ s) (hds : d ≠ s)
+  (has1 : a ≠ s + 1) (hbs1 : b ≠ s + 1) (hds1 : d ≠ s + 1)
+
+/-- What running the operations of a test has to show: they end with the
+truth value of "the operator is defined" in `d` and change `d` and the two
+scratch registers only. -/
+def RunOk (ctx : Ctx Cfg.Graph) (g : Cfg.Graph → Sel.Graph) (X : Nat) (env : Env) (regs : Regs)
+    (s d : Temp) (op : DataModel.ArithOp) (k : IntKind) (a b : Temp) (x y : Int) : Prop :=
+  ∀ mm, ∃ r', execOps (Kit.mapCtx g ctx) env (Select.arithOk X ctx.dm s d op k a b) regs mm
+      = .ok (r', mm) ∧
+    r' d = .int (if (ctx.dm.arith op k x y).isOk then 1 else 0) ∧
+    ∀ t, t ≠ d → t ≠ s → t ≠ s + 1 → r' t = regs t
+
+include hdm hx hra hrb hxr hwk had hbd has hbs hds in
+/-- The operations for the test of a shift (§6.5.7p3, §6.5.7p4). -/
+theorem run_shift {op : DataModel.ArithOp} (hop : op = .shl ∨ op = .shr)
+    (hyr : ctx.dm.inRange ky y) (hwy : ctx.dm.width ky ≤ X) :
+    RunOk ctx g X env regs s d op k a b x y := by
+  intro mm
+  rcases hop with rfl | rfl <;> cases hs : ctx.dm.isSigned k <;>
+    simp only [Select.arithOk, hs, ↓reduceIte, Bool.false_eq_true, exec_li, exec_alu_int hx,
+      exec_alui_int hx, set_same, set_ne, ne_eq, not_false_eq_true, hra, hrb,
+      Val.isInt, Val.word, execOps_nil, had, hbd, has, hbs, hds, hx] <;>
+    refine ⟨_, rfl, ?_, fun t h1 h2 h3 => by
+      simp only [set_ne _ _ h1, set_ne _ _ h2]⟩ <;>
+    simp only [set_same] <;>
+    first
+    | exact congrArg _ (ok_shr hdm hwk hyr hwy)
+    | exact congrArg _ (ok_shl_unsigned hdm hwk hyr hwy hs)
+    | exact congrArg _ (ok_shl_signed hdm hs hxr hwk hyr hwy)
+
+include hdm hx hra hrb hxr hwk had hbd hbs hds in
+/-- The operations for the test of a division or remainder (§6.5.5p5,
+§6.5.5p6). -/
+theorem run_div {op : DataModel.ArithOp} (hop : op = .div ∨ op = .rem)
+    (hyr : ctx.dm.inRange k y) :
+    RunOk ctx g X env regs s d op k a b x y := by
+  intro mm
+  rcases hop with rfl | rfl <;> cases hs : ctx.dm.isSigned k <;>
+    simp only [Select.arithOk, hs, ↓reduceIte, Bool.false_eq_true, exec_li, exec_alu_int hx,
+      exec_alui_int hx, set_same, set_ne, ne_eq, not_false_eq_true, hra, hrb,
+      Val.isInt, Val.word, execOps_nil, had, hbd, hbs, hds, hx] <;>
+    refine ⟨_, rfl, ?_, fun t h1 h2 h3 => by
+      simp only [set_ne _ _ h1, set_ne _ _ h2]⟩ <;>
+    simp only [set_same] <;>
+    first
+    | exact congrArg _ (ok_div_unsigned hdm (Or.inl rfl) hs hxr hyr hwk)
+    | exact congrArg _ (ok_div_unsigned hdm (Or.inr rfl) hs hxr hyr hwk)
+    | exact congrArg _ (ok_div_signed hdm (Or.inl rfl) hs hxr hyr hwk)
+    | exact congrArg _ (ok_div_signed hdm (Or.inr rfl) hs hxr hyr hwk)
+
+/-- The operations for an operator that is always defined. -/
+theorem run_const {op : DataModel.ArithOp} (h8 : 8 ≤ X) (hx : Sel.xlen (Kit.mapCtx g ctx) = X)
+    (hops : Select.arithOk X ctx.dm s d op k a b = [.li d 1])
+    (hok : (ctx.dm.arith op k x y).isOk = true) :
+    RunOk ctx g X env regs s d op k a b x y := by
+  intro mm
+  have h1X : 1 % 2 ^ X = 1 := Nat.mod_eq_of_lt (Nat.one_lt_two_pow (by omega))
+  rw [hops, exec_li, execOps_nil, hx, h1X]
+  refine ⟨_, rfl, ?_, fun t h1 _ _ => set_ne _ _ h1⟩
+  rw [set_same, hok]; rfl
+
+include hdm hx hra hrb hxr hds in
+/-- The operations for the test of signed `+`, `-`, `*` of a kind of at most
+half a register (§6.5p5). -/
+theorem run_narrow {op : DataModel.ArithOp} (hop : op = .add ∨ op = .sub ∨ op = .mul)
+    (hyr : ctx.dm.inRange k y) (hs : ctx.dm.isSigned k = true) (hn : 2 * ctx.dm.width k ≤ X) :
+    RunOk ctx g X env regs s d op k a b x y := by
+  intro mm
+  rcases hop with rfl | rfl | rfl <;>
+    simp only [Select.arithOk, hs, hn, ↓reduceIte, exec_alu_int hx,
+      exec_alui_int hx, exec_ext_int hx, set_same, set_ne, ne_eq, not_false_eq_true, hra, hrb,
+      Val.isInt, Val.word, execOps_nil, hds] <;>
+    refine ⟨_, rfl, ?_, fun t h1 h2 h3 => by
+      simp only [set_ne _ _ h1, set_ne _ _ h2]⟩ <;>
+    simp only [set_same] <;>
+    first
+    | exact congrArg _ (ok_narrow hdm (Or.inl rfl) hs hxr hyr hn)
+    | exact congrArg _ (ok_narrow hdm (Or.inr (Or.inl rfl)) hs hxr hyr hn)
+    | exact congrArg _ (ok_narrow hdm (Or.inr (Or.inr rfl)) hs hxr hyr hn)
+
+include hdm hx hra hrb hxr had hbd has hbs hds has1 hbs1 hds1 in
+/-- The operations for the test of signed `+`, `-`, `*` of a kind as wide as
+a register (§6.5p5). -/
+theorem run_full {op : DataModel.ArithOp} (hop : op = .add ∨ op = .sub ∨ op = .mul)
+    (hyr : ctx.dm.inRange k y) (hs : ctx.dm.isSigned k = true) (hn : ¬ 2 * ctx.dm.width k ≤ X)
+    (hw : ctx.dm.width k = X) :
+    RunOk ctx g X env regs s d op k a b x y := by
+  intro mm
+  have hss1 : s ≠ s + 1 := Nat.ne_of_lt (Nat.lt_succ_self s)
+  rcases hop with rfl | rfl | rfl <;>
+    simp only [Select.arithOk, hs, hn, ↓reduceIte, exec_li, exec_alu_int hx,
+      exec_alui_int hx, set_same, set_ne, ne_eq, not_false_eq_true, hra, hrb,
+      Val.isInt, Val.word, execOps_nil, had, hbd, has, hbs, hds, has1, hbs1, hds1,
+      hss1, hx] <;>
+    refine ⟨_, rfl, ?_, fun t h1 h2 h3 => by
+      simp only [set_ne _ _ h1, set_ne _ _ h2, set_ne _ _ h3]⟩ <;>
+    simp only [set_same] <;>
+    first
+    | exact congrArg _ (ok_add_full hdm hs hxr hyr hw)
+    | exact congrArg _ (ok_sub_full hdm hs hxr hyr hw)
+    | exact congrArg _ (ok_mul_full hdm hs hxr hyr hw)
+
+end Run
+
+/-- The test of an arithmetic operator: the selected operations leave 1 in
+the destination exactly when `DataModel.arith` is defined on the operands. -/
+theorem sel_arithOk {d a b : Temp} {op : DataModel.ArithOp} {k : IntKind} {s : Temp}
+    (hdm : DMOK ctx.dm X) (hrm : RM ctx.dm X tmp regs) (hsv : tmp s = .void)
+    (hsv1 : tmp (s + 1) = .void) (has : a ≠ s) (hbs : b ≠ s) (hds : d ≠ s)
+    (has1 : a ≠ s + 1) (hbs1 : b ≠ s + 1) (hds1 : d ≠ s + 1)
+    (hok : Select.instrOk X ctx.dm (.arithOk d op k a b) = true)
+    (h : (Flat.Instr.arithOk d op k a b).eval ctx env tmp m = .ok (v, m')) :
+    SelOk ctx g X env tmp regs m m'
+      (Select.selInstr X ctx.dm ctx.tenv s (.arithOk d op k a b)) d v := by
+  have hx : Sel.xlen (Kit.mapCtx g ctx) = X := hdm.ptr
+  have hX := hdm.pos
+  simp only [Select.instrOk, Bool.and_eq_true, Select.fits, decide_eq_true_eq, bne_iff_ne, ne_eq,
+    Bool.or_eq_true, beq_iff_eq] at hok
+  obtain ⟨⟨⟨hwk, hda⟩, hdb⟩, hwide⟩ := hok
+  simp only [Flat.Instr.eval] at h
+  obtain ⟨x, m1, hx1, h1⟩ := bind_ok h
+  obtain ⟨hta, hm⟩ := asIntOf_ok hx1
+  subst hm
+  obtain ⟨hra, hxr, -⟩ := VM.int_inv (hta ▸ hrm a)
+  unfold Flat.arithOkVal at h1
+  obtain ⟨y, m2, hy1, h2⟩ := bind_ok h1
+  obtain ⟨ky, htb, hky, hm⟩ := shiftOperand_ok hy1
+  subst hm
+  obtain ⟨hrb, hyr, hwy⟩ := VM.int_inv (htb ▸ hrm b)
+  obtain ⟨rfl, rfl⟩ := pure_ok h2
+  have had : a ≠ d := fun e => hda e.symm
+  have hbd : b ≠ d := fun e => hdb e.symm
+  have hyk : op.isShift = false → ctx.dm.inRange k y := fun e => hky e ▸ hyr
+  suffices key : RunOk ctx g X env regs s d op k a b x y by
+    obtain ⟨r', he, hd, ho⟩ := key _
+    refine ⟨r', he, ?_⟩
+    intro t
+    simp only [Temps.set]
+    split
+    · next e => subst e; rw [hd]; exact vm_intVal hdm _
+    · next e =>
+      by_cases e1 : t = s
+      · subst e1; rw [hsv]; exact .void _
+      · by_cases e2 : t = s + 1
+        · subst e2; rw [hsv1]; exact .void _
+        · rw [ho t e e1 e2]; exact hrm t
+  have hasm : ∀ {op : DataModel.ArithOp}, op = .add ∨ op = .sub ∨ op = .mul →
+      ctx.dm.inRange k y → RunOk ctx g X env regs s d op k a b x y := by
+    intro op hop hyr
+    cases hs : ctx.dm.isSigned k
+    · refine run_const hX hx ?_ ?_
+      · rcases hop with rfl | rfl | rfl <;> simp only [Select.arithOk, hs, Bool.false_eq_true, ↓reduceIte]
+      · rcases hop with rfl | rfl | rfl <;>
+          simp [DataModel.arith, DataModel.wrapOrOverflow, hs, Except.isOk, Except.toBool]
+    · by_cases hn : 2 * ctx.dm.width k ≤ X
+      · exact run_narrow hdm hx hra hrb hxr hds hop hyr hs hn
+      · exact run_full hdm hx hra hrb hxr had hbd has hbs hds has1 hbs1 hds1 hop hyr hs hn
+          (hwide.resolve_left hn)
+  cases op with
+  | add => exact hasm (Or.inl rfl) (hyk rfl)
+  | sub => exact hasm (Or.inr (Or.inl rfl)) (hyk rfl)
+  | mul => exact hasm (Or.inr (Or.inr rfl)) (hyk rfl)
+  | div => exact run_div hdm hx hra hrb hxr hwk had hbd hbs hds (Or.inl rfl) (hyk rfl)
+  | rem => exact run_div hdm hx hra hrb hxr hwk had hbd hbs hds (Or.inr rfl) (hyk rfl)
+  | shl => exact run_shift hdm hx hra hrb hxr hwk had hbd has hbs hds (Or.inl rfl) hyr hwy
+  | shr => exact run_shift hdm hx hra hrb hxr hwk had hbd has hbs hds (Or.inr rfl) hyr hwy
+  | band | bor | bxor =>
+    exact run_const hX hx rfl (by simp [DataModel.arith, Except.isOk, Except.toBool])
 
 end Cases7
 

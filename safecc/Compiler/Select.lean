@@ -69,6 +69,61 @@ def compare (op : DataModel.CmpOp) (signed : Bool) (d a b : Temp) : List Op :=
   | .eq => [.alu .xor d a b, .alui .sltu d d 1]
   | .ne => [.alu .xor d a b, .alui .sltu d d 1, .alui .xor d d 1]
 
+/-- The operations for `arithOk d op k a b`: `d` becomes 1 if `a op b` is
+defined in kind `k` and 0 if its behaviour is undefined. `s` and `s + 1`
+are scratch, and `d` is neither `a` nor `b` (`instrOk`). What each sequence
+decides is what `DataModel.arith` checks:
+
+* a shift (§6.5.7p3): the count, read as an unsigned word, is below the
+  width. A signed left shift (§6.5.7p4) also needs a left operand that is
+  not negative and loses no bit: its bits from `width - 1 - count` up are
+  zero.
+* `/` and `%` (§6.5.5p5, p6): the divisor is not zero and, for a signed
+  kind, the operands are not the least value and −1.
+* signed `+`, `-`, `*` (§6.5p5) of a kind at most half as wide as a
+  register: the register holds the exact result, which is in range when it
+  equals its own conversion to the kind.
+* signed `+` and `-` of a kind as wide as a register: the wrapped sum is
+  less than the left operand exactly when the right one is negative; the
+  wrapped difference is less than the left operand exactly when the right
+  one is positive.
+* signed `*` of such a kind: the left operand is zero, or the wrapped
+  product divided by it gives the right operand back and the operands are
+  not −1 and the least value (whose quotient wraps to the right operand).
+
+Unsigned `+`, `-`, `*` and the bitwise operators are always defined. -/
+def arithOk (s d : Temp) (op : DataModel.ArithOp) (k : IntKind) (a b : Temp) : List Op :=
+  match op with
+  | .band | .bor | .bxor => [.li d 1]
+  | .shr => [.alui .sltu d b (dm.width k)]
+  | .shl =>
+    if dm.isSigned k then
+      [.alui .sltu d b (dm.width k), .li s (dm.width k - 1), .alu .sub s s b, .alu .srl s a s,
+       .alui .sltu s s 1, .alu .and d d s]
+    else [.alui .sltu d b (dm.width k)]
+  | .div | .rem =>
+    if dm.isSigned k then
+      [.li d (ofInt X (-(2 : Int) ^ (dm.width k - 1))), .alu .xor d a d, .alui .add s b 1,
+       .alu .or d d s, .alui .sltu d d 1, .alui .sltu s b 1, .alu .or d d s, .alui .xor d d 1]
+    else [.alui .sltu d b 1, .alui .xor d d 1]
+  | .add | .sub | .mul =>
+    if dm.isSigned k then
+      if 2 * dm.width k ≤ X then
+        [.alu (aluOf dm op k) d a b, .ext s d true (dm.width k), .alu .xor d d s,
+         .alui .sltu d d 1]
+      else
+        match op with
+        | .add =>
+          [.alu .add d a b, .alu .slt d d a, .alui .slt s b 0, .alu .xor d d s,
+           .alui .sltu d d 1]
+        | .sub => [.alu .sub d a b, .alu .slt d d a, .alui .slt s b 1, .alu .xor d d s]
+        | _ =>
+          [.alu .mul d a b, .alu .div d d a, .alu .xor d d b, .alui .add s a 1,
+           .li (s + 1) (2 ^ (X - 1)), .alu .xor (s + 1) b (s + 1), .alu .or s s (s + 1),
+           .alui .sltu s s 1, .alu .or d d s, .alui .sltu d d 1, .alui .sltu s a 1,
+           .alu .or d d s]
+    else [.li d 1]
+
 /-- The size of a type, or 0 if it has none (the C semantics gets stuck
 on such types, so the value is never used). -/
 def sizeOf (t : CType) : Nat := ((sizeAlign dm tenv t).map (·.1)).getD 0
@@ -120,6 +175,7 @@ def selInstr (s : Temp) : Flat.Instr → List Op
     match t with
     | .int k => wrap X dm k d a
     | _ => [.mv d a]
+  | .arithOk d op k a b => arithOk X dm s d op k a b
   | .call d fty f args => [.call d fty f args]
 
 /-- A chain of operations continuing at `s`: the instruction for its first
@@ -137,7 +193,7 @@ def instrTemps : Flat.Instr → List Temp
   | .member d a .. | .load d _ a | .unop d _ _ a | .lnot d a | .truth d a | .cast d _ a
   | .loadInt d _ a | .loadPtr d _ a | .vload d _ a | .copy d a | .norm d _ a => [d, a]
   | .binop d _ _ a b | .cmp d _ _ a b | .ptrCmp d _ a b | .ptrAdd d _ a b | .ptrDiff d _ a b
-  | .store d _ a b | .vstore d _ a b => [d, a, b]
+  | .store d _ a b | .vstore d _ a b | .arithOk d _ _ a b => [d, a, b]
   | .assignOp d _ _ _ _ a old b | .ptrAssignAdd d _ _ a old b => [d, a, old, b]
   | .call d _ f args => d :: f :: args
 
@@ -204,6 +260,8 @@ def instrOk : Flat.Instr → Bool
   | .vload _ k _ | .vstore _ k _ _ => fits X dm k
   | .assignOp _ lk _ ck _ _ _ _ => fits X dm lk && fits X dm ck
   | .load _ t _ | .cast _ t _ | .store _ t _ _ | .norm _ t _ => fitsTy X dm t
+  | .arithOk d _ k a b =>
+    fits X dm k && d != a && d != b && (2 * dm.width k ≤ X || dm.width k == X)
   | _ => true
 
 /-- Whether a function only uses integers that fit registers: in its
