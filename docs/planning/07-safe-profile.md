@@ -716,9 +716,10 @@ function holds or a null pointer constant (`ptrOpd`, `ptrHeld`), as
   (`PointeeN`, `LiveP`), so the comparison has a value, 1 or 0 (`int`,
   §6.5.9p3; `ptrEq_live`, `evalRv_ptrEqs`).
 - **Not yet.** `<`, `<=`, `>`, `>=` of pointers are defined only for
-  pointers into one object (§6.5.8p5), which the check does not know;
-  and a pointer is not compared with the address of an object (`p ==
-  &x`), only with what the function holds.
+  pointers into one object (§6.5.8p5), which the check does not know.
+  A pointer is compared with the address of an object of static storage
+  duration from stage 24, not yet with that of an object of the
+  function (`p == &x`).
 
 The executable is the same: the compiler took equality of pointers
 before.
@@ -913,6 +914,33 @@ pointer it holds points to, `const struct point *lo = &b->lo;`.
 
 The executable is the same: the compiler took such programs before.
 
+## Pointers compared with addresses (stage 24)
+
+A pointer the function holds may be compared by `==` and `!=` with the
+address of an object that lives as long as the function runs: `p ==
+&counters[i]`, `p == table`, `&g.b != p`, `p == &q->lo`, `s == "ab"`.
+
+- **The check** (`chkCmpAddr`, the `ptrCmp` case of `chkRv`). One
+  operand is a pointer the function holds or a null pointer (`ptrOpd`,
+  `ptrHeld`), as in stage 18; the other is `&x`, `&lv` or an array `lv`
+  converted to a pointer to its first element, of an object of static
+  storage duration that is assigned, or of a part of what a pointer of
+  the function points to: what `chkAddr` (stage 23) takes for a pointer
+  to the type of the subobject, `const`. The address may come first; the
+  pointer held is then looked up in the scope after it. Two addresses
+  are not compared, nor the address of an object of the function, whose
+  lifetime the check does not follow (§6.2.4p2).
+- **The proof** (`sound_ptrCmp_held_addr`, `sound_ptrCmp_addr_held`,
+  `chkCmpAddr_addr`). The address is a pointer to an object allocated
+  before the function's own (`sound_addr`, `Pointee`), so it is live.
+  The pointer held is null or points to such an object too
+  (`evalRv_ptrOpd`, now with `PointeeN`); where it is evaluated first,
+  the evaluation of the address leaves its object as it was (`Frame`),
+  so it is still live. Then the comparison has a value, 1 or 0
+  (`ptrCmp_live`).
+
+The executable is the same: the compiler took such comparisons before.
+
 ## The proof
 
 Three results are joined (`safecc.Safe.Thm`).
@@ -1071,7 +1099,7 @@ UART, in the profile with the device).
 1. **More pointers.** Pointers to objects of the function itself and
    pointers that are returned, where the check can follow the lifetime
    of what they point to; pointers compared with the address of an
-   object; counted pointers moved by an index that is not a constant, or
+   object of the function; counted pointers moved by an index that is not a constant, or
    held in objects of the function, and counted pointers that are
    members.
 2. **Bounds for recursion.** A function that calls itself with a
