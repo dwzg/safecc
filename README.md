@@ -92,7 +92,8 @@ repository has:
   brings), and unions whose members overlap only where they have integer
   objects of one size, and null pointers (compared with a null pointer,
   and checked where `*p` is applied), and pointers compared with each
-  other by `==` and `!=`, and objects of pointer type of a function
+  other by `==` and `!=`, or with the address of an object of static
+  storage duration or of a part of what a pointer points to, and objects of pointer type of a function
   assigned the pointers it holds, or the address of an object of static
   storage duration (a string literal among them) or of a part of what a
   pointer points to, and out-parameters (a function that

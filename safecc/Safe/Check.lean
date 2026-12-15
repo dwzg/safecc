@@ -80,8 +80,11 @@ as values.
 * **Equality of pointers.** Two pointers the function holds, or null
   pointers, are compared by `==` and `!=` (§6.5.9p6, `ptrOpd`,
   `ptrHeld`): each is null or points to an object that is live, so the
-  comparison has a value. Not by `<` and the like, which are defined
-  only for pointers into one object (§6.5.8p5).
+  comparison has a value. So is one of them with the address of an
+  object of static storage duration or of a part of what a pointer of
+  the function points to (`chkCmpAddr`), which is live too. Not by `<`
+  and the like, which are defined only for pointers into one object
+  (§6.5.8p5).
 * **Out-parameters** (`Var.out`, `outsOf`). A parameter of the type
   pointer to a type of the profile that is not `const`, whose function
   assigns the whole object it points to on every path before it reads
@@ -1124,6 +1127,35 @@ def ptrCmpMsg (Γ : Scope) (op : DataModel.CmpOp) (o1 o2 : Option Ident) : Strin
     | none => "a comparison of pointers"
   else "a relational comparison of pointers (§6.5.8p5)"
 
+/-- Whether an object of static storage duration (§6.2.4p3) is named `x`
+in the scope `Γ`: no object of the function hides it (§6.2.1p4). Its
+lifetime is the whole execution, so a pointer to it never dangles. -/
+def Scope.isStatic (Γ : Scope) (x : Ident) : Bool :=
+  (Scope.find (Γ.take (Γ.length - G.length)) x).isNone
+
+/-- Whether an object of pointer type of the function may hold the address
+of the subobject an lvalue designates (`Place`, `chkLv`), as a pointer to
+`U` qualified `q`, in the scope `Δ` after the lvalue (§6.5.16.1p1): the
+subobject, or its first element where it is an array converted to a
+pointer (`dc`, §6.3.2.1p3), has the type `U`; and the object it is part of
+is one that a pointer of the function may point to whatever the function
+does later. That is an object a pointer the function holds points to, or
+an object of static storage duration (`Scope.isStatic`) that is assigned,
+all of it (§6.3.2.1p2). It may be assigned by the program unless `q` is
+`const` (§6.7.3p6). -/
+def addrOk (Δ : Scope) (q : Quals) (U : CType) (dc : Bool) (r : Place) : Bool :=
+  match Δ.find r.root with
+  | some w =>
+    decide (w.obj = some r.ty) &&
+    (if dc then
+      (match r.sub with
+        | .array te n => decide (te = U ∧ 0 < n)
+        | _ => false)
+     else decide (r.sub = U)) &&
+    (q.const || !w.ro) &&
+    (if isPtr w.ty then !w.out else w.init && Scope.isStatic G Δ r.root)
+  | none => false
+
 mutual
 
 /-- Check the rvalue `e` in scope `Γ`: its type and the scope after its
@@ -1191,7 +1223,19 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
       if (op = .eq ∨ op = .ne) ∧ ptrHeld Γ o1 = true ∧ ptrHeld Γ o2 = true then
         .ok (.int .int, Γ)
       else .error (ptrCmpMsg Γ op o1 o2)
-    | _, _ => .error "a comparison of pointers other than pointers the function holds and null pointers"
+    -- one of them the address of an object a pointer of the function may
+    -- point to (`chkCmpAddr`)
+    | some o1, none =>
+      if (op = .eq ∨ op = .ne) ∧ ptrHeld Γ o1 = true then do
+        let Δ ← chkCmpAddr Γ e2
+        .ok (.int .int, Δ)
+      else .error (ptrCmpMsg Γ op o1 none)
+    | none, some o2 => do
+      let Δ ← chkCmpAddr Γ e1
+      if (op = .eq ∨ op = .ne) ∧ ptrHeld Δ o2 = true then .ok (.int .int, Δ)
+      else .error (ptrCmpMsg Δ op none o2)
+    | none, none => .error "a comparison of pointers neither of which the function holds or is \
+      a null pointer"
   | .cast _ dst e => do
     let r ← chkRv Γ e
     match dst with
@@ -1443,6 +1487,42 @@ def ckName : CompositeKind → String
   | .struct => "struct"
   | .union => "union"
 
+/-- Check `e` as an operand of an equality of pointers (§6.5.9p2) that is
+an address: of an object of static storage duration (§6.2.4p3) or of a
+subobject of one, or of a subobject of what a pointer the function holds
+points to, or such an array converted to a pointer to its first element
+(§6.3.2.1p3), as `chkAddr` takes it for a pointer to the type of the
+subobject, `const` (`addrOk`). Such an object is live while the function
+runs, so the pointer is not indeterminate (§6.2.4p2). The scope after its
+evaluation. -/
+def chkCmpAddr (Γ : Scope) : Expr → Except String Scope
+  | .addrOf (.var x) =>
+    match Γ.find x with
+    | some w =>
+      if isPtr w.ty = false ∧ w.frozen = false ∧ w.init = true ∧ Scope.isStatic G Γ x = true then
+        .ok Γ
+      else .error s!"the address of {x} is compared, and {x} is not an object of static storage \
+        duration that has been assigned (C17 6.2.4p2, 6.5.9p6)"
+    | none => .error s!"{x} is not an object"
+  | .addrOf lv => do
+    let r ← chkLv Γ lv
+    if addrOk G r.2 { const := true } r.1.sub false r.1 then .ok r.2
+    else .error s!"the address of a part of {r.1.root} is compared, and {r.1.root} is not an \
+      object of static storage duration that has been assigned or one a pointer points to \
+      (C17 6.2.4p2, 6.5.9p6)"
+  | .decay lv => do
+    let r ← chkLv Γ lv
+    match r.1.sub with
+    | .array te _ =>
+      if addrOk G r.2 { const := true } te true r.1 then .ok r.2
+      else .error s!"an array of {r.1.root} is compared, and {r.1.root} is not an object of \
+        static storage duration that has been assigned or one a pointer points to, or the array \
+        is empty (C17 6.2.4p2, 6.3.2.1p3, 6.5.9p6)"
+    | _ => .error s!"{r.1.root} is not an array"
+  | _ => .error "a pointer compared that is not in the profile: not one the function holds, a \
+      null pointer, or the address of an object of static storage duration or of one a pointer \
+      points to (C17 6.5.9p6)"
+
 /-- Check the lvalue `lv` in scope `Γ`: the subobject it designates of
 the object it starts from, and the scope after its evaluation. It is the
 name of an aggregate; the object a parameter of pointer type points to
@@ -1520,35 +1600,6 @@ def chkLv (Γ : Scope) : Expr → Except String (Place × Scope)
   | _ => .error "an lvalue that is not in the profile (pointers)"
 
 end
-
-/-- Whether an object of static storage duration (§6.2.4p3) is named `x`
-in the scope `Γ`: no object of the function hides it (§6.2.1p4). Its
-lifetime is the whole execution, so a pointer to it never dangles. -/
-def Scope.isStatic (Γ : Scope) (x : Ident) : Bool :=
-  (Scope.find (Γ.take (Γ.length - G.length)) x).isNone
-
-/-- Whether an object of pointer type of the function may hold the address
-of the subobject an lvalue designates (`Place`, `chkLv`), as a pointer to
-`U` qualified `q`, in the scope `Δ` after the lvalue (§6.5.16.1p1): the
-subobject, or its first element where it is an array converted to a
-pointer (`dc`, §6.3.2.1p3), has the type `U`; and the object it is part of
-is one that a pointer of the function may point to whatever the function
-does later. That is an object a pointer the function holds points to, or
-an object of static storage duration (`Scope.isStatic`) that is assigned,
-all of it (§6.3.2.1p2). It may be assigned by the program unless `q` is
-`const` (§6.7.3p6). -/
-def addrOk (Δ : Scope) (q : Quals) (U : CType) (dc : Bool) (r : Place) : Bool :=
-  match Δ.find r.root with
-  | some w =>
-    decide (w.obj = some r.ty) &&
-    (if dc then
-      (match r.sub with
-        | .array te n => decide (te = U ∧ 0 < n)
-        | _ => false)
-     else decide (r.sub = U)) &&
-    (q.const || !w.ro) &&
-    (if isPtr w.ty then !w.out else w.init && Scope.isStatic G Δ r.root)
-  | none => false
 
 /-- Check `e` as the address an object of pointer type to `U` qualified
 `q` of the function is assigned (§6.5.16.1p1), where it is not a pointer

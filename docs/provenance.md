@@ -959,6 +959,11 @@ as a test, and no code was taken from gcc or its libraries.
   rule (`chkAddr`, `addrOk`, `Scope.isStatic`) and its proof
   (`Good.glob`, `sound_addr`) are this project's own; no paper and no
   other compiler or verifier was consulted.
+  Stage 24 (pointers compared with such addresses) is from C17 §6.5.9p6
+  and §6.2.4p2 (a pointer to an object whose lifetime has ended is
+  indeterminate). The rule (`chkCmpAddr`) and its proof
+  (`sound_ptrCmp_held_addr`, `sound_ptrCmp_addr_held`) are this project's
+  own; no paper and no other compiler or verifier was consulted.
 - **Added:** 2026-12-13.
 
 ## The Sail bridge (`bridge/`, `scripts/sail-model.sh`, `scripts/sail-generate.sh`)

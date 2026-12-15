@@ -561,7 +561,8 @@ theorem ptrEq_live {m : Mem} {p q : Pointer} (hp : LiveP m p) (hq : LiveP m q) :
 theorem evalRv_ptrOpd (hptr : 0 < ctx.dm.sizeofPointer) {env : Env} {m : Mem} {Γ : Scope}
     (hv : Vars ctx.dm ctx.tenv Θ N m Γ (env ++ ctx.globals)) {e : Expr} {o : Option Ident}
     (he : ptrOpd e = some o) (hh : ptrHeld Γ o = true) (fuel : Nat) :
-    OkM (evalRv ctx env fuel e m) (fun v m' => ∃ q, v = .ptr q ∧ LiveP m q ∧ m' = m) := by
+    OkM (evalRv ctx env fuel e m)
+      (fun v m' => ∃ q U c, v = .ptr q ∧ PointeeN ctx.dm ctx.tenv Θ N m U c q ∧ m' = m) := by
   unfold ptrOpd at he
   split at he <;> cases he
   · rename_i q1 t1 x
@@ -575,9 +576,23 @@ theorem evalRv_ptrOpd (hptr : 0 < ctx.dm.sizeofPointer) {env : Env} {m : Mem} {�
       obtain ⟨id, p, qv, hlk, hcell, hP, hPt, -⟩ :=
         hv.find_ptr hw hp hobj (by simpa using hout) (by simpa using hcnt)
       exact (evalRv_ptrVar hptr hlk hcell hP q1 t1 fuel).mono fun v m' h =>
-        ⟨qv, h.1, hPt.live, h.2⟩
+        ⟨qv, _, _, h.1, hPt, h.2⟩
     · cases hh
-  · exact (evalRv_nullPtr _ fuel m).mono fun v m' h => ⟨_, h.1, LiveP.null m, h.2⟩
+  · exact (evalRv_nullPtr _ fuel m).mono fun v m' h =>
+      ⟨_, .void, false, h.1, .inl rfl, h.2⟩
+
+/-- Two pointers that are null or live compared for equality
+(§6.5.9p6): an `int`, 1 or 0 (§6.5.9p3). -/
+theorem ptrCmp_live {op : DataModel.CmpOp} (hop : op = .eq ∨ op = .ne) {p q : Pointer} {m : Mem}
+    (hp : LiveP m p) (hq : LiveP m q) :
+    OkM (act (ptrCmpVal op p (.ptr q)) m) (fun v m' => (∃ b, v = intVal b) ∧ m' = m) := by
+  rcases hop with rfl | rfl
+  · refine OkM.act (OkA.of_eq (a := intVal (p.addr == q.addr)) ?_ ⟨⟨_, rfl⟩, rfl⟩)
+    simp [ptrCmpVal, asPtr, ptrEq_live hp hq, liftUB, bind, StateT.bind, Except.bind, get,
+      getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure]
+  · refine OkM.act (OkA.of_eq (a := intVal !(p.addr == q.addr)) ?_ ⟨⟨_, rfl⟩, rfl⟩)
+    simp [ptrCmpVal, asPtr, ptrEq_live hp hq, liftUB, bind, StateT.bind, Except.bind, get,
+      getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure]
 
 /-- Two such pointers compared for equality (§6.5.9p6): an `int`, 1 or 0
 (§6.5.9p3). -/
@@ -594,17 +609,11 @@ theorem evalRv_ptrEqs (hptr : 0 < ctx.dm.sizeofPointer) {env : Env} {m : Mem} {�
     show OkM ((evalRv ctx env F e1 >>= fun v1 => act (asPtr v1) >>= fun p =>
       evalRv ctx env F e2 >>= fun v2 => act (ptrCmpVal op p v2)) m) _
     refine OkM.bind (evalRv_ptrOpd hptr hv h1 hh1 F) ?_
-    rintro _ _ ⟨p, rfl, hp, rfl⟩
+    rintro _ _ ⟨p, U1, c1, rfl, hp, rfl⟩
     refine OkM.eq_abind (asPtr_ptr p _) ?_
     refine OkM.bind (evalRv_ptrOpd hptr hv h2 hh2 F) ?_
-    rintro _ _ ⟨q, rfl, hq, rfl⟩
-    rcases hop with rfl | rfl
-    · refine OkM.act (OkA.of_eq (a := intVal (p.addr == q.addr)) ?_ ⟨⟨_, rfl⟩, rfl⟩)
-      simp [ptrCmpVal, asPtr, ptrEq_live hp hq, liftUB, bind, StateT.bind, Except.bind, get,
-        getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure]
-    · refine OkM.act (OkA.of_eq (a := intVal !(p.addr == q.addr)) ?_ ⟨⟨_, rfl⟩, rfl⟩)
-      simp [ptrCmpVal, asPtr, ptrEq_live hp hq, liftUB, bind, StateT.bind, Except.bind, get,
-        getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure]
+    rintro _ _ ⟨q, U2, c2, rfl, hq, rfl⟩
+    exact ptrCmp_live hop (PointeeN.live hp) (PointeeN.live hq)
 
 /-- The pointer an assignment to an object of pointer type stores
 (`ptrSrc`, §6.5.16.1p1): a null pointer, or a pointer to an object of the
@@ -1628,6 +1637,102 @@ theorem sound_addr (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
     · cases hc
 termination_by e
 
+/-- An address `chkCmpAddr` takes is one `chkAddr` takes for a pointer to
+the type of the subobject, `const`. -/
+theorem chkCmpAddr_addr {dm : DataModel} {tenv : TypeEnv} {funs : List FunDef} {G : Scope}
+    {dev : Nat → Nat → Bool} {outs : Ident → List Ident} {Γ Δ : Scope} {e : Expr}
+    (h : chkCmpAddr dm tenv funs G dev outs Γ e = .ok Δ) :
+    ∃ U, chkAddr dm tenv funs G dev outs Γ { const := true } U e = .ok Δ := by
+  unfold chkCmpAddr at h
+  split at h
+  · rename_i x
+    split at h
+    · rename_i w hw
+      split at h
+      · rename_i hc
+        cases h
+        obtain ⟨h1, h2, h3, h4⟩ := hc
+        refine ⟨w.ty, ?_⟩
+        simp [chkAddr, hw, h1, h2, h3, h4]
+      · cases h
+    · cases h
+  · rename_i lv hnv
+    obtain ⟨⟨pl, Γl⟩, hrl, h⟩ := exc_bind h
+    dsimp only at h
+    split at h
+    · rename_i hok
+      cases h
+      refine ⟨pl.sub, ?_⟩
+      unfold chkAddr
+      split
+      · rename_i x' e'; cases e'; exact absurd rfl (hnv x')
+      · rename_i heq
+        cases heq
+        simp only [hrl]
+        simp [bind, Except.bind, hok]
+      all_goals simp_all
+    · cases h
+  · rename_i lv
+    obtain ⟨⟨pl, Γl⟩, hrl, h⟩ := exc_bind h
+    dsimp only at h
+    split at h
+    · rename_i te n hsa
+      split at h
+      · rename_i hok
+        cases h
+        exact ⟨te, by simp [chkAddr, hrl, hok, bind, Except.bind]⟩
+      · cases h
+    · cases h
+  · cases h
+
+/-- An equality of pointers (§6.5.9p6) of a pointer the function holds or a
+null pointer and an address `chkCmpAddr` takes: the pointer is not
+indeterminate after the address is evaluated, since it points to an object
+allocated before the function's own (`PointeeN`), and the address points
+to such an object too (`sound_addr`). -/
+theorem sound_ptrCmp_held_addr (hpos : ∀ k, 0 < ctx.dm.sizeOf k)
+    (hptr : 0 < ctx.dm.sizeofPointer) (hG : G.length = ctx.globals.length) (fuel : Nat)
+    (ihs : ∀ f, f ≤ fuel → SoundAll ctx funs G dev outs f) {op : DataModel.CmpOp}
+    (hop : op = .eq ∨ op = .ne) {e1 e2 : Expr} {o1 : Option Ident} {env : Env} {m : Mem}
+    {Γ Δ : Scope} (hg : Good ctx funs Θ N m Γ env) (h1 : ptrOpd e1 = some o1)
+    (hh1 : ptrHeld Γ o1 = true) (hc : chkCmpAddr ctx.dm ctx.tenv funs G dev outs Γ e2 = .ok Δ) :
+    OkM (evalRv ctx env (fuel + 1) (.ptrCmp op e1 e2) m)
+      (fun v m' => (∃ b, v = intVal b) ∧ Good ctx funs Θ N m' Δ env ∧
+        Frame ctx.dm ctx.tenv Θ N m m') := by
+  obtain ⟨U, hU⟩ := chkCmpAddr_addr hc
+  show OkM ((evalRv ctx env fuel e1 >>= fun v1 => act (asPtr v1) >>= fun p =>
+    evalRv ctx env fuel e2 >>= fun v2 => act (ptrCmpVal op p v2)) m) _
+  refine OkM.bind (evalRv_ptrOpd hptr hg.1 h1 hh1 fuel) ?_
+  rintro _ _ ⟨p, U1, c1, rfl, hp, rfl⟩
+  refine OkM.eq_abind (asPtr_ptr p _) ?_
+  refine OkM.bind (sound_addr hpos hptr hG fuel ihs e2 env _ Γ _ U Δ hg hU) ?_
+  rintro _ m1 ⟨qv, rfl, hq, hg1, hf1⟩
+  exact (ptrCmp_live hop (PointeeN.live (hp.pres hf1.pres)) (PointeeN.live (.inr hq))).mono
+    fun v m' h => ⟨h.1, h.2 ▸ hg1, h.2 ▸ hf1⟩
+
+/-- An equality of pointers (§6.5.9p6) of an address `chkCmpAddr` takes and
+a pointer the function holds or a null pointer in the scope after it. -/
+theorem sound_ptrCmp_addr_held (hpos : ∀ k, 0 < ctx.dm.sizeOf k)
+    (hptr : 0 < ctx.dm.sizeofPointer) (hG : G.length = ctx.globals.length) (fuel : Nat)
+    (ihs : ∀ f, f ≤ fuel → SoundAll ctx funs G dev outs f) {op : DataModel.CmpOp}
+    (hop : op = .eq ∨ op = .ne) {e1 e2 : Expr} {o2 : Option Ident} {env : Env} {m : Mem}
+    {Γ Δ : Scope} (hg : Good ctx funs Θ N m Γ env)
+    (hc : chkCmpAddr ctx.dm ctx.tenv funs G dev outs Γ e1 = .ok Δ) (h2 : ptrOpd e2 = some o2)
+    (hh2 : ptrHeld Δ o2 = true) :
+    OkM (evalRv ctx env (fuel + 1) (.ptrCmp op e1 e2) m)
+      (fun v m' => (∃ b, v = intVal b) ∧ Good ctx funs Θ N m' Δ env ∧
+        Frame ctx.dm ctx.tenv Θ N m m') := by
+  obtain ⟨U, hU⟩ := chkCmpAddr_addr hc
+  show OkM ((evalRv ctx env fuel e1 >>= fun v1 => act (asPtr v1) >>= fun p =>
+    evalRv ctx env fuel e2 >>= fun v2 => act (ptrCmpVal op p v2)) m) _
+  refine OkM.bind (sound_addr hpos hptr hG fuel ihs e1 env m Γ _ U Δ hg hU) ?_
+  rintro _ m1 ⟨p, rfl, hp, hg1, hf1⟩
+  refine OkM.eq_abind (asPtr_ptr p _) ?_
+  refine OkM.bind (evalRv_ptrOpd hptr hg1.1 h2 hh2 fuel) ?_
+  rintro _ _ ⟨q, U2, c2, rfl, hq, rfl⟩
+  exact (ptrCmp_live hop (PointeeN.live (.inr hp)) (PointeeN.live hq)).mono
+    fun v m' h => ⟨h.1, h.2 ▸ hg1, h.2 ▸ hf1⟩
+
 theorem sound_rv (hdev : DevOK ctx dev) (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPointer)
     (hG : G.length = ctx.globals.length)
     (hfo : ∀ fd ∈ funs, ∀ x t, (x, t) ∈ fd.params → (outs fd.name).contains x = true →
@@ -2353,6 +2458,22 @@ theorem sound_rv (hdev : DevOK ctx dev) (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hpt
         exact (evalRv_ptrEqs hptr hg.1 hop h1 h2 hh1 hh2 (fuel + 1)).mono fun v m' h => by
           obtain ⟨⟨b, rfl⟩, rfl⟩ := h
           exact ⟨.mk_int _ _, hg, Frame.refl _ _ _⟩
+      · cases hc
+    · rename_i o1 h1 h2
+      split at hc
+      · rename_i hcond
+        obtain ⟨Δ, hΔ, hc⟩ := exc_bind hc
+        cases hc
+        exact (sound_ptrCmp_held_addr hpos hptr hG fuel ihs hcond.1 hg h1 hcond.2 hΔ).mono
+          fun v m' ⟨⟨b, hb⟩, hg1, hf1⟩ => ⟨hb ▸ .mk_int _ _, hg1, hf1⟩
+      · cases hc
+    · rename_i o2 h1 h2
+      obtain ⟨Δ, hΔ, hc⟩ := exc_bind hc
+      split at hc
+      · rename_i hcond
+        cases hc
+        exact (sound_ptrCmp_addr_held hpos hptr hG fuel ihs hcond.1 hg hΔ h2 hcond.2).mono
+          fun v m' ⟨⟨b, hb⟩, hg1, hf1⟩ => ⟨hb ▸ .mk_int _ _, hg1, hf1⟩
       · cases hc
     · cases hc
   | _ => simp [chkRv] at hc
