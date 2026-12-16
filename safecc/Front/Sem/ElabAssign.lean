@@ -182,7 +182,7 @@ theorem elab_ident_obj {n : Nat} {x : String} {k : IntKind} {p : Pointer} {s s1 
     {l : EV} (ha : Agrees dm σ s ctx env) (hres : reserved x = false)
     (hσ : σ x = some (.obj k p)) (he : elabExpr n (.ident x) s = .ok (l, s1)) :
     ∃ c, l.e = .var c ∧ l.t = .int k ∧ l.lv = true ∧ l.volatile = false ∧ l.fn = false ∧
-      l.bits = none ∧ l.temp = false ∧ s1.ids = s.ids ∧ s1.dm = s.dm ∧
+      l.bits = none ∧ l.temp = false ∧ s1.ids = s.ids ∧ s1.dm = s.dm ∧ s1.blocks = s.blocks ∧
       (env.lookup c <|> ctx.globals.lookup c) = some p := by
   cases n with
   | zero =>
@@ -204,11 +204,11 @@ theorem elab_ident_obj {n : Nat} {x : String} {k : IntKind} {p : Pointer} {s s1 
     cases st
     · simp only [Bool.false_eq_true, ↓reduceIte, StateT.pure, pure, Except.pure] at he
       cases he
-      exact ⟨rfl, hq, rfl, hv, rfl, rfl, rfl, rfl, rfl, hl⟩
+      exact ⟨rfl, hq, rfl, hv, rfl, rfl, rfl, rfl, rfl, rfl, hl⟩
     · simp only [↓reduceIte, noteRef, StateT.bind, modify, modifyGet, MonadStateOf.modifyGet,
         StateT.modifyGet, StateT.pure, pure, Except.pure, bind, Except.bind] at he
       cases he
-      exact ⟨rfl, hq, rfl, hv, rfl, rfl, rfl, rfl, rfl, hl⟩
+      exact ⟨rfl, hq, rfl, hv, rfl, rfl, rfl, rfl, rfl, rfl, hl⟩
 
 theorem target_spec {l : Ast.Expr} {k : IntKind} {p : Pointer} (h : target σ l = some (k, p)) :
     ∃ x, l = .ident x ∧ reserved x = false ∧ σ x = some (.obj k p) := by
@@ -243,7 +243,7 @@ theorem elab_assign (hs : Sane dm) (hc : ctx.dm = dm) (e : Ast.Expr) (n : Nat) {
     {k : IntKind} {v0 v : EV} {s1 s' : Elab.St}
     (ha : Agrees dm σ s ctx env) (ht : tyA dm σ e = some k)
     (he : elabExpr n e s = .ok (v0, s1)) (hr : rval v0 s1 = .ok (v, s')) :
-    v.t = .int k ∧ v.lv = false ∧ s'.ids = s.ids ∧ s'.dm = s.dm ∧
+    v.t = .int k ∧ v.lv = false ∧ s'.ids = s.ids ∧ s'.dm = s.dm ∧ s'.blocks = s.blocks ∧
       Ev2 ctx env v.e k (fun m => exec dm σ m e) := by
   cases n with
   | zero => exact absurd he elabExpr_zero
@@ -263,19 +263,19 @@ theorem elab_assign (hs : Sane dm) (hc : ctx.dm = dm) (e : Ast.Expr) (n : Nat) {
         · -- `=`
           el_simp at he
           obtain ⟨⟨l0, sl⟩, h1, he⟩ := bind_ok.1 he
-          obtain ⟨c, le, lt, llv, lvol, lfn, lbits, ltmp, il, dl, hl⟩ :=
+          obtain ⟨c, le, lt, llv, lvol, lfn, lbits, ltmp, il, dl, bl, hl⟩ :=
             elab_ident_obj ha hres hσ h1
           obtain ⟨⟨u, s2⟩, h2, he⟩ := bind_ok.1 he
           have := requireModifiable_state lt llv ltmp h2
           subst this
           obtain ⟨⟨r0, sr0⟩, h3, he⟩ := bind_ok.1 he
           obtain ⟨⟨r1, sr1⟩, h4, he⟩ := bind_ok.1 he
-          obtain ⟨tr, -, -, ir, dr, evr⟩ := elab_int hs hc r n (ha.of_eq il dl) htr h3 h4
+          obtain ⟨tr, -, -, ir, dr, br, evr⟩ := elab_int hs hc r n (ha.of_eq il dl) htr h3 h4
           simp only [lt, convertTo_int tr, assignEV_plain lbits lvol, le] at he
           cases he
           rw [rval_plain rfl rfl] at hr
           cases hr
-          refine ⟨rfl, rfl, ir.trans il, dr.trans dl, ?_⟩
+          refine ⟨rfl, rfl, ir.trans il, dr.trans dl, br.trans bl, ?_⟩
           have rR : ∀ m y, val dm σ m r = .ok y → dm.inRange kr y :=
             fun m y hy => val_inRange hs m r htr hy
           refine (Ev2.assign hs hc hl (Ev.toKindE hs hc tr evr rR)).congr fun m => ?_
@@ -290,11 +290,11 @@ theorem elab_assign (hs : Sane dm) (hc : ctx.dm = dm) (e : Ast.Expr) (n : Nat) {
             · exact Option.isSome_iff_exists.1 h
           el_simp at he
           obtain ⟨⟨l0, sl⟩, h1, he⟩ := bind_ok.1 he
-          obtain ⟨c, le, lt, llv, lvol, lfn, lbits, ltmp, il, dl, hl⟩ :=
+          obtain ⟨c, le, lt, llv, lvol, lfn, lbits, ltmp, il, dl, bl, hl⟩ :=
             elab_ident_obj ha hres hσ h1
           obtain ⟨⟨r0, sr0⟩, h3, he⟩ := bind_ok.1 he
           obtain ⟨⟨r1, sr1⟩, h4, he⟩ := bind_ok.1 he
-          obtain ⟨tr, -, -, ir, dr, evr⟩ := elab_int hs hc r n (ha.of_eq il dl) htr h3 h4
+          obtain ⟨tr, -, -, ir, dr, br, evr⟩ := elab_int hs hc r n (ha.of_eq il dl) htr h3 h4
           simp only [assignArith_eq, haop] at he
           obtain ⟨rfl, rfl⟩ := assignOpEV_int lt llv ltmp lbits lvol tr he
           have hd := dr.trans (dl.trans ha.dm)
@@ -305,7 +305,7 @@ theorem elab_assign (hs : Sane dm) (hc : ctx.dm = dm) (e : Ast.Expr) (n : Nat) {
           · simp only [hsh, Bool.false_eq_true, ↓reduceIte, hd, le] at hr
             rw [rval_plain rfl rfl] at hr
             cases hr
-            refine ⟨rfl, rfl, ir.trans il, dr.trans dl, ?_⟩
+            refine ⟨rfl, rfl, ir.trans il, dr.trans dl, br.trans bl, ?_⟩
             refine (Ev2.assignOp hs hc hl (Ev.toKindE hs hc tr evr rR) (fun _ => rfl)).congr
               fun m => ?_
             cases h1 : readInt dm m k p <;> cases hv : val dm σ m r <;>
@@ -314,7 +314,7 @@ theorem elab_assign (hs : Sane dm) (hc : ctx.dm = dm) (e : Ast.Expr) (n : Nat) {
           · simp only [hsh, ↓reduceIte, hd, le] at hr
             rw [rval_plain rfl rfl] at hr
             cases hr
-            refine ⟨rfl, rfl, ir.trans il, dr.trans dl, ?_⟩
+            refine ⟨rfl, rfl, ir.trans il, dr.trans dl, br.trans bl, ?_⟩
             refine (Ev2.assignOp hs hc hl (Ev.toKindE hs hc tr evr rR)
               (fun h => by rw [hsh] at h; cases h)).congr fun m => ?_
             cases h1 : readInt dm m k p <;> cases hv : val dm σ m r <;>
@@ -331,7 +331,7 @@ theorem elab_assign (hs : Sane dm) (hc : ctx.dm = dm) (e : Ast.Expr) (n : Nat) {
       rw [elabExpr] at he
       el_simp at he
       obtain ⟨⟨l0, sl⟩, h1, he⟩ := bind_ok.1 he
-      obtain ⟨c, le, lt, llv, lvol, lfn, lbits, ltmp, il, dl, hl⟩ := elab_ident_obj ha hres hσ h1
+      obtain ⟨c, le, lt, llv, lvol, lfn, lbits, ltmp, il, dl, bl, hl⟩ := elab_ident_obj ha hres hσ h1
       have h1i : dm.inRange .int 1 := by simpa [bit] using inRange_bit hs true
       have evc : Ev ctx env (Expr.intConst .int 1) .int (fun _ => .ok 1) := Ev.const hc h1i
       have evk := fun K => Ev.toKindE (v := { e := .intConst .int 1, t := tInt }) (k := K) hs hc
@@ -342,7 +342,7 @@ theorem elab_assign (hs : Sane dm) (hc : ctx.dm = dm) (e : Ast.Expr) (n : Nat) {
         simp only [DataModel.ArithOp.isShift, Bool.false_eq_true, ↓reduceIte, hd, le] at hr
         rw [rval_plain rfl rfl] at hr
         cases hr
-        refine ⟨rfl, rfl, il, dl, ?_⟩
+        refine ⟨rfl, rfl, il, dl, bl, ?_⟩
         refine (Ev2.assignOp hs hc hl (evk _) (fun _ => rfl)).congr fun m => ?_
         cases h1 : readInt dm m k p <;>
           simp [exec, target, hres, hσ, h1, update, DataModel.ArithOp.isShift, Except.map, bind,
@@ -357,7 +357,7 @@ theorem elab_assign (hs : Sane dm) (hc : ctx.dm = dm) (e : Ast.Expr) (n : Nat) {
       rw [elabExpr] at he
       el_simp at he
       obtain ⟨⟨l0, sl⟩, h1, he⟩ := bind_ok.1 he
-      obtain ⟨c, le, lt, llv, lvol, lfn, lbits, ltmp, il, dl, hl⟩ := elab_ident_obj ha hres hσ h1
+      obtain ⟨c, le, lt, llv, lvol, lfn, lbits, ltmp, il, dl, bl, hl⟩ := elab_ident_obj ha hres hσ h1
       have h1i : dm.inRange .int 1 := by simpa [bit] using inRange_bit hs true
       have evc : Ev ctx env (Expr.intConst .int 1) .int (fun _ => .ok 1) := Ev.const hc h1i
       have evk := fun K => Ev.toKindE (v := { e := .intConst .int 1, t := tInt }) (k := K) hs hc
@@ -368,7 +368,7 @@ theorem elab_assign (hs : Sane dm) (hc : ctx.dm = dm) (e : Ast.Expr) (n : Nat) {
         simp only [DataModel.ArithOp.isShift, Bool.false_eq_true, ↓reduceIte, hd, le] at hr
         rw [rval_plain rfl rfl] at hr
         cases hr
-        refine ⟨rfl, rfl, il, dl, ?_⟩
+        refine ⟨rfl, rfl, il, dl, bl, ?_⟩
         refine (Ev2.assignOp hs hc hl (evk _) (fun _ => rfl)).congr fun m => ?_
         cases h1 : readInt dm m k p <;>
           simp [exec, target, hres, hσ, h1, update, DataModel.ArithOp.isShift, Except.map, bind,

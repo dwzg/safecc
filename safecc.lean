@@ -8,6 +8,7 @@ import safecc.C.Integers
 import safecc.C.Memory
 import safecc.C.Syntax
 import safecc.C.Interp
+import safecc.C.InterpMono
 import safecc.C.Machine
 import safecc.C.MachineEquiv
 import safecc.C.Events
@@ -132,6 +133,8 @@ import safecc.Front.Sem.Int
 import safecc.Front.Sem.ElabInt
 import safecc.Front.Sem.Assign
 import safecc.Front.Sem.ElabAssign
+import safecc.Front.Sem.Stmt
+import safecc.Front.Sem.ElabStmt
 import safecc.Front.Wide
 import safecc.Compiler.Registerise
 import safecc.Compiler.RegMem

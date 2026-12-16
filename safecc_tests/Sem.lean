@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-import safecc.Front.Sem.ElabAssign
+import safecc.Front.Sem.ElabStmt
 
 /-!
 # The surface semantics of integer expressions and assignments
@@ -68,7 +68,7 @@ example (n : Nat) (e : Ast.Expr) (k : IntKind) (s : Elab.St) (ctx : Ctx Stmt) (e
     (he : Elab.elabExpr n e s = .ok (v0, s1)) (hr : Elab.rval v0 s1 = .ok (v, s')) :
     v.t = .int k ∧ ∃ N, ∀ f, N ≤ f → ∀ m,
       Interp.evalRv ctx env f v.e m = coreRes k m (val dm (fun _ => none) m e) := by
-  obtain ⟨h1, -, -, -, -, h6⟩ := elab_int sane_lp64 hc e n (Agrees.closed hd) ht he hr
+  obtain ⟨h1, -, -, -, -, -, h6⟩ := elab_int sane_lp64 hc e n (Agrees.closed hd) ht he hr
   exact ⟨h1, h6⟩
 
 /-! ## Assignments -/
@@ -107,5 +107,42 @@ def execOf (e : Ast.Expr) : Except UB (Int × Int) := do
 #guard execOf (.assign "=" x (bin .mul x x)) matches .ok (25, 25)
 -- outside the fragment: an enumeration constant is not an object
 #guard tyA dm σ1 (.assign "=" (.ident "RED") (c 1)) == none
+
+/-! ## Statements -/
+
+/-- `x -= 1;` -/
+def dec : Ast.Stmt := .expr (some (.assign "-=" x (c 1)))
+
+/-- `while (x > 3) x -= 1;` -/
+def loop : Ast.Stmt := .while (bin .gt x (c 3)) dec
+
+#guard stmtOk dm σ1 loop
+#guard stmtOk dm σ1 (.compound [.stmt 1 (.ifElse x .break .continue), .stmt 2 (.expr none)])
+-- outside the fragment: `return`, and a declaration
+#guard !stmtOk dm σ1 (.return none)
+#guard !stmtOk dm σ1 (.while (.ident "nope") dec)
+
+/-- The memory after `x -= 1` from the memory `m`, or the empty one. -/
+def after (m : Mem) : Mem := ((exec dm σ1 m (.assign "-=" x (c 1))).toOption.map Prod.snd).getD m
+
+-- §6.8.5.1p1: the loop runs its body twice, from 5 down to 3
+#guard readInt dm (after (after obj.1)) .int obj.2 matches .ok 3
+example : Exec dm σ1 obj.1 loop (.ok .normal (after (after obj.1))) :=
+  .whileNext (x := 1) (m' := after obj.1) rfl (by decide) (.expr rfl) (by decide) <|
+  .whileNext (x := 1) rfl (by decide) (.expr rfl) (by decide) <|
+  .whileF rfl
+
+-- §6.8.6.3p2: `break` ends the loop at once; a block passes it on (§6.8p3)
+example : Exec dm σ1 obj.1 (.while x (.compound [.stmt 1 .break, .stmt 2 dec]))
+    (.ok .normal obj.1) :=
+  .whileBrk (x := 5) rfl (by decide) (.block (.stop .brk (by intro _ h; cases h)))
+
+/-- The statement theorem applies to the fragment: what the elaborator
+gives for `loop` ends exactly as `loop` does. -/
+example (n : Nat) (s s' : Elab.St) (ctx : Ctx Stmt) (env : C.Env) (cs : Stmt)
+    (ha : Agrees dm σ1 s ctx env) (hc : ctx.dm = dm)
+    (he : Elab.elabStmt n loop s = .ok (cs, s')) (m : Mem) (r : SRes) :
+    Exec dm σ1 m loop r ↔ ∃ f, Interp.execStmt ctx env f cs none m = coreOut r :=
+  elab_stmt sane_lp64 hc (by decide) ha he m r
 
 end SemTests
