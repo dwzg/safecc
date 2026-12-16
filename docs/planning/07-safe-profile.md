@@ -963,8 +963,8 @@ it as any other.
   the function may be assigned what a call returns (`chkPtrSet`), where
   the type it points to is the same and the conversion takes no `const`
   away, and where every object of static storage duration is assigned
-  after the call (`Scope.globsOk`). The call is not used otherwise
-  (`*f()`, `f() == p`, passed on), only as a statement.
+  after the call (`Scope.globsOk`). Stage 27 passes it on and compares
+  it; it is not used otherwise (`*f()`), only as a statement.
 - **The proof.** What a function returns as a pointer says nothing of
   the memory, which changes as the caller goes on: it is null or points
   to a subobject of the type of the object of static storage duration at
@@ -981,6 +981,35 @@ it as any other.
 
 The executable is the same: the compiler took functions that return
 pointers before.
+
+## Returned pointers passed and compared (stage 27)
+
+What a function returns as a pointer is passed at once to another
+function, `value(find(2))`, `bump(or_spare(3))`, and compared with a
+pointer the caller holds or a null pointer, `if (find(k) != NULL)`,
+`s == find(1)`: the object it points to lives as long as the program
+(§6.2.4p3), so it is not indeterminate (§6.2.4p2).
+
+- **The check.** An argument for a pointer parameter that is a call
+  (`isCall`), maybe converted to the parameter's type, returns a pointer
+  to the type the parameter points to (`ptrRet`), and the conversion
+  takes no `const` away (§6.5.16.1p1); the parameter is not declared
+  with `__counted_by`, since the function returns no count; and every
+  object of static storage duration is assigned after the call
+  (`Scope.globsOk`), as where a pointer of the caller is assigned what a
+  call returns. An operand of `==` or `!=` with a pointer the function
+  holds or a null pointer may be such a call (`isPtrCall`, `retCmp`) as
+  well as an address (stage 24).
+- **The proof.** The pointer is null or points to an object of static
+  storage duration at some position of the check's scope (`StaticP`), so
+  where every such object is assigned it is a pointer of the profile
+  (`StaticP.pointee`): what the parameter asks of its argument
+  (`PtrArg`, `sound_ptrRet`), and live where it is compared
+  (`sound_cmpOpd`, which the two theorems of stage 24 now take for their
+  other operand). `chkArgs` tests for a call before it looks at the
+  argument (`isCall`), so that it stays structurally recursive.
+
+The executable is the same.
 
 ## No unsequenced side effects (stage 26)
 
