@@ -970,6 +970,11 @@ as a test, and no code was taken from gcc or its libraries.
   `staticP_of`, `StaticP.pointee`, `sound_ptrCall`, `sound_retPtr`) are
   this project's own; no paper and no other compiler or verifier was
   consulted.
+  Stage 26 (no unsequenced side effects, `safecc/Safe/Seq.lean`) is from
+  C17 §6.5p2 and p3, §5.1.2.3p2 and p3, §6.5.2.2p10, §6.5.2.4p2,
+  §6.5.13p4, §6.5.14p4, §6.5.15p4, §6.5.16p3, §6.5.17p2 and §6.7.2.1p16.
+  The rule (`Eff`, `Loc`, `seqProg`) is this project's own; no paper and
+  no other compiler, checker or verifier was consulted.
 - **Added:** 2026-12-13.
 
 ## The Sail bridge (`bridge/`, `scripts/sail-model.sh`, `scripts/sail-generate.sh`)

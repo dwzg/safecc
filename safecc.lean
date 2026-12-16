@@ -143,6 +143,7 @@ import safecc.Compiler.RegStart
 import safecc.Compiler.Kit
 import safecc.C.Print
 import safecc.Safe.Layout
+import safecc.Safe.Seq
 import safecc.Safe.Check
 import safecc.Safe.Inv
 import safecc.Safe.Act

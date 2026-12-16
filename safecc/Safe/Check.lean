@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Safe.Layout
+import safecc.Safe.Seq
 
 /-!
 # The safe profile: the check
@@ -70,6 +71,9 @@ as values.
   it never outlives what it points to (§6.2.4p2) and never leaves it
   (§6.5.6p8). A pointer is read where it has been assigned on every path
   (§6.3.2.1p2, `Var.obj`), like an integer object.
+* **Sequencing** (`seqProg`, in `safecc.Safe.Seq`). No side effect is
+  unsequenced with another on its object or with a read of it (§6.5p2).
+  A check of its own, run after the others (`check`, `checkCore`).
 * **Pointers returned** (`Ty.ptr`, `chkRetPtr`). A function returns a
   null pointer, the address of an object of static storage duration or
   of a part of one, or what another such function returns (§6.8.6.4p3):
@@ -2116,8 +2120,9 @@ duration and its functions are in the profile, their names are distinct
 (§6.9p3, §6.9p5), and `main` is `int main(void)` (§5.1.2.2.1). The
 accesses to device registers it may make are those `dev` allows: `dev a s`
 for an access of `s` bytes at `a`; by default none. For a platform the
-platform's devices (`inDevice`) are the ones to give. -/
-def check (t : safecc.Target) (prog : Program) (dev : Nat → Nat → Bool := fun _ _ => false) :
+platform's devices (`inDevice`) are the ones to give. The theorem of the
+profile is proved from this check. -/
+def checkCore (t : safecc.Target) (prog : Program) (dev : Nat → Nat → Bool := fun _ _ => false) :
     Except String Unit := do
   let tenv ← typeEnv t.dataModel prog.composites
   let G ← globScope t.dataModel tenv prog.globals
@@ -2135,5 +2140,13 @@ def check (t : safecc.Target) (prog : Program) (dev : Nat → Nat → Bool := fu
   | some fd =>
     if fd.type = mainType then .ok () else .error "main is not int main(void) (C17 5.1.2.2.1)"
   | none => .error "the program has no main function"
+
+/-- Check a program for target `t`: `checkCore`, and no unsequenced side
+effects (§6.5p2, `seqProg`), which make the program mean in the semantics
+what it means in C. The proof does not need the second. -/
+def check (t : safecc.Target) (prog : Program) (dev : Nat → Nat → Bool := fun _ _ => false) :
+    Except String Unit := do
+  checkCore t prog dev
+  seqProg prog
 
 end safecc.Safe
