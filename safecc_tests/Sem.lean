@@ -5,6 +5,7 @@ import safecc.Front.Sem.Order
 import safecc.Front.Sem.ElabPtr
 import safecc.Front.Sem.ElabPAssign
 import safecc.Front.Sem.ElabPEff
+import safecc.Front.Sem.ElabPStmt
 
 /-!
 # The surface semantics of integer expressions and assignments
@@ -132,13 +133,13 @@ def after (m : Mem) : Mem := ((eff dm σ1 m (.assign "-=" x (c 1))).toOption).ge
 
 -- §6.8.5.1p1: the loop runs its body twice, from 5 down to 3
 #guard readInt dm (after (after obj.1)) .int obj.2 matches .ok 3
-example : Exec dm σ1 obj.1 loop (.ok .normal (after (after obj.1))) :=
+example : Exec (eff dm σ1) (cval dm σ1) obj.1 loop (.ok .normal (after (after obj.1))) :=
   .whileNext (x := 1) (m' := after obj.1) rfl (by decide) (.expr rfl) (by decide) <|
   .whileNext (x := 1) rfl (by decide) (.expr rfl) (by decide) <|
   .whileF rfl
 
 -- §6.8.6.3p2: `break` ends the loop at once; a block passes it on (§6.8p3)
-example : Exec dm σ1 obj.1 (.while x (.compound [.stmt 1 .break, .stmt 2 dec]))
+example : Exec (eff dm σ1) (cval dm σ1) obj.1 (.while x (.compound [.stmt 1 .break, .stmt 2 dec]))
     (.ok .normal obj.1) :=
   .whileBrk (x := 5) rfl (by decide) (.block (.stop .brk (by intro _ h; cases h)))
 
@@ -155,12 +156,12 @@ def forLoop : Ast.Stmt := .for (some (.assign "=" x (c 4))) (some x) (some (.ass
 #guard stmtOk dm σ1 (.for none none none .break)
 
 -- §6.8.5.2p1: the body runs before the test, twice from 5
-example : Exec dm σ1 obj.1 doLoop (.ok .normal (after (after obj.1))) :=
+example : Exec (eff dm σ1) (cval dm σ1) obj.1 doLoop (.ok .normal (after (after obj.1))) :=
   .doNext (.expr rfl) (by decide) (x := 1) rfl (by decide) <|
   .doF (.expr rfl) (by decide) rfl
 
 -- §6.8.5.3p2: an omitted condition is a nonzero constant; `break` ends the loop
-example : Exec dm σ1 obj.1 (.for none none none .break) (.ok .normal obj.1) :=
+example : Exec (eff dm σ1) (cval dm σ1) obj.1 (.for none none none .break) (.ok .normal obj.1) :=
   .forBrk (x := 1) rfl (by decide) .brk
 
 /-- `while (x-- > 3) ;` -/
@@ -173,13 +174,13 @@ def dec1 (m : Mem) : Mem := ((eff dm σ1 m (.postfix true x)).toOption).getD m
 -- §6.5.2.4p2 in a controlling expression: the test reads 5, 4 and 3,
 -- and each test decrements, so the loop ends with `x` at 2
 #guard readInt dm (dec1 (dec1 (dec1 obj.1))) .int obj.2 matches .ok 2
-example : Exec dm σ1 obj.1 postLoop (.ok .normal (dec1 (dec1 (dec1 obj.1)))) :=
+example : Exec (eff dm σ1) (cval dm σ1) obj.1 postLoop (.ok .normal (dec1 (dec1 (dec1 obj.1)))) :=
   .whileNext (x := 1) (m1 := dec1 obj.1) rfl (by decide) .null (by decide) <|
   .whileNext (x := 1) (m1 := dec1 (dec1 obj.1)) rfl (by decide) .null (by decide) <|
   .whileF rfl
 
 -- §6.5p2: a controlling expression with unsequenced accesses to `x`
-example : Exec dm σ1 obj.1 (.ifThen (bin .add (.assign "=" x (c 1)) x) dec) .unseq :=
+example : Exec (eff dm σ1) (cval dm σ1) obj.1 (.ifThen (bin .add (.assign "=" x (c 1)) x) dec) .unseq :=
   .ifThenErr (x := .unseq) rfl
 
 /-- The statement theorem applies to the fragment: every result of
@@ -189,7 +190,7 @@ has a result that is the core's or unsequenced accesses. -/
 example (n : Nat) (s s' : Elab.St) (ctx : Ctx Stmt) (env : C.Env) (cs : Stmt)
     (ha : Agrees dm σ1 s ctx env) (hc : ctx.dm = dm)
     (he : Elab.elabStmt n loop s = .ok (cs, s')) (m : Mem) (r : SRes)
-    (hr : Exec dm σ1 m loop r) (hu : r ≠ .unseq) :
+    (hr : Exec (eff dm σ1) (cval dm σ1) m loop r) (hu : r ≠ .unseq) :
     ∃ f, Interp.execStmt ctx env f cs none m = coreOut r :=
   (elab_stmt sane_lp64 hc (by decide) ha he).1 m r hr hu
 
@@ -579,5 +580,44 @@ example (n : Nat) (e : Ast.Expr) (c : Cl) (s : Elab.St) (ctx : Ctx Stmt) (env : 
     (hr : Elab.rval v s' = .ok (w, s'')) :
     QR dm ctx env w.e c.vt (fun m => qval dm σp m e) :=
   ((elab_peff psane_lp64 hc e n ha ht he).rval psane_lp64 hc ha ht hr).2.2.2.2
+
+
+/-! ## Statements over pointers -/
+
+/-- `*p++ = 0;` -/
+def clr : Ast.Stmt := .expr (some (asn (deref (.postfix false p)) (c 0)))
+
+/-- `while (p != a + 3) *p++ = 0;` -/
+def ploop : Ast.Stmt := .while (bin .ne p (bin .add a (c 3))) clr
+
+/-- The memory after `*p++ = 0` from the memory `m`, or `m`. -/
+def pclr (m : Mem) : Mem := ((peff dm σp m (asn (deref (.postfix false p)) (c 0))).toOption).getD m
+
+#guard pstmtOk dm σp ploop
+-- §6.8.4.1p1: a pointer is a scalar; a structure is not
+#guard pstmtOk dm σp (.ifThen p clr)
+#guard !pstmtOk dm σp (.ifThen s' clr)
+-- §6.8.3p2: an expression statement of structure type
+#guard pstmtOk dm σp (.expr (some (asn u v')))
+-- §6.8.4.1p2: a pointer to an object compares unequal to 0
+#guard pcval dm σp sm.1 p matches .ok (1, _)
+#guard pcval dm σp sm.1 (bin .ne p (bin .add a (c 3))) matches .ok (1, _)
+-- §6.8.5.1p1: the loop clears `a[1]` and `a[2]` and leaves `p` at `a + 3`
+#guard (readInt dm (pclr (pclr sm.1)) .int { arr.2.1 with addr := arr.2.1.addr + 4 },
+  readInt dm (pclr (pclr sm.1)) .int { arr.2.1 with addr := arr.2.1.addr + 8 },
+  readInt dm (pclr (pclr sm.1)) .int arr.2.1) matches (.ok 0, .ok 0, .ok 10)
+example : PExec dm σp sm.1 ploop (.ok .normal (pclr (pclr sm.1))) :=
+  .whileNext (x := 1) (m1 := sm.1) rfl (by decide) (.expr rfl) (by decide) <|
+  .whileNext (x := 1) (m1 := pclr sm.1) rfl (by decide) (.expr rfl) (by decide) <|
+  .whileF rfl
+
+/-- The theorem applies: an execution of a statement of the fragment that
+completes from a small memory, the elaborator's core statement gives. -/
+example (n : Nat) (st : Ast.Stmt) (s s' : Elab.St) (ctx : Ctx Stmt) (env : C.Env) (cs : Stmt)
+    (ha : PAgrees dm σp s ctx env) (hc : ctx.dm = dm) (hok : pstmtOk dm σp st = true)
+    (he : Elab.elabStmt n st s = .ok (cs, s')) (m m' : Mem) (o : Out) (hm : Small dm m)
+    (hr : PExec dm σp m st (.ok o m')) :
+    ∃ f, Interp.execStmt ctx env f cs none m = coreOut (.ok o m') :=
+  (elab_pstmt psane_lp64 hc hok ha he hm hr).2
 
 end SemTests
