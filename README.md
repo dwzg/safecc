@@ -105,7 +105,9 @@ repository has:
   the caller then reads, and may pass its own out-parameter on), and
   parameters that are pointers to functions (`int (*f)(int)`: called,
   or passed on; a function of the program of that type is passed for
-  one); without other pointers; and no side effects unsequenced with each other or with
+  one), and pointers of a function to its own objects (`int *p = &x;
+  *p = 2;`, for an object declared before the pointer in its block or one
+  around it, read, assigned or passed through the pointer); without other pointers; and no side effects unsequenced with each other or with
   a read of their object (`i = i++`, C17 6.5p2).
   A program the check accepts
   fails in the checked semantics

@@ -71,6 +71,20 @@ as values.
   it never outlives what it points to (§6.2.4p2) and never leaves it
   (§6.5.6p8). A pointer is read where it has been assigned on every path
   (§6.3.2.1p2, `Var.obj`), like an integer object.
+* **Pointers to objects of the function** (`Var.tgt`, `ownAt`). A
+  pointer of the function is also assigned, by a statement, `&y` for an
+  object `y` of the function declared before it, in its block or one
+  around it (`Scope.pos`), so that `y` lives at least as long as the
+  pointer (§6.2.4p2, p6); or the value of another such pointer. The scope
+  then records which object the pointer points to and leaves the
+  pointer unassigned (`Scope.point`), so that no other rule reads it;
+  where two paths meet, the record stays only if both have it
+  (`Scope.meet`). `*p` is that object (§6.5.3.2p4, `Scope.alias`): it is
+  read, assigned and compound-assigned as `y` is (`loadVar`,
+  `assignVar`, `assignOpVar`), its members are those of `y` (`chkLv`),
+  and `p` passed for a pointer parameter is `&y` passed (`passPtr`).
+  The sequencing check treats such an object as one whose address is
+  taken (`heldStmt`).
 * **Sequencing** (`seqProg`, in `safecc.Safe.Seq`). No side effect is
   unsequenced with another on its object or with a read of it (§6.5p2).
   A check of its own, run after the others (`check`, `checkCore`).
@@ -201,8 +215,9 @@ as values.
   address aligned for the type (`devAcc`). The check computes the
   address; the program exposes no object, so the pointer reaches the
   device and no object.
-* **Not in the profile yet:** pointers to objects of the function itself,
-  pointers of static storage duration, pointers that are members or
+* **Not in the profile yet:** pointers to objects of the function that
+  may point to one of several, or that are compared, pointers of static
+  storage duration, pointers that are members or
   are returned, pointer arithmetic other than the subscript of a counted
   pointer, relational
   comparisons of pointers, unions as values, floating types, volatile objects that are not
@@ -274,6 +289,14 @@ structure Var where
   which the function calls (§6.5.2.2p1) or passes on, and does not assign
   (`init` is false, so nothing reads it otherwise). -/
   fn : Bool := false
+  /-- The object of pointer type holds the address of the object named
+  here, at this position of the scope counted from its outermost entry
+  (`Scope.pos`), which is deeper in the scope and so lives at least as
+  long (§6.2.4p2, p6): an object of the function. Only while `init` is
+  false, so that nothing reads the pointer otherwise: `*p` designates
+  that object (§6.5.3.2p4), and the check takes it as that object by its
+  name (`Scope.target`). -/
+  tgt : Option (Ident × Nat) := none
   deriving DecidableEq, Repr, Inhabited
 
 /-- What a scope says of an object besides its type, and what no path
@@ -381,6 +404,42 @@ def isStruct : CType → Bool
 /-- The object the name `x` denotes (§6.2.1p4: the innermost
 declaration). -/
 def Scope.find (Γ : Scope) (x : Ident) : Option Var := List.find? (fun v => v.name == x) Γ
+
+/-- The position of the entry `x` denotes, counted from the outermost
+entry of the scope: it stays while the entry is in scope, whatever is
+declared inside it. -/
+def Scope.pos : Scope → Ident → Option Nat
+  | [], _ => none
+  | v :: Γ, x => if v.name == x then some Γ.length else Scope.pos Γ x
+
+/-- The object of pointer type `p` now holds the address of the object at
+`a` (`Var.tgt`), and nothing else reads it. -/
+def Scope.point : Scope → Ident → Ident × Nat → Scope
+  | [], _, _ => []
+  | v :: Γ, p, a => if v.name == p then { v with init := false, tgt := some a } :: Γ
+    else v :: Scope.point Γ p a
+
+/-- The object the pointer `p` points to (`Var.tgt`), where its name
+still denotes it: `*p` is that object. -/
+def Scope.target (Γ : Scope) (p : Ident) : Option Ident :=
+  match Γ.find p with
+  | some v =>
+    match v.tgt with
+    | some (x, k) => if v.init = false ∧ v.out = false ∧ Γ.pos x = some k then some x else none
+    | none => none
+  | none => none
+
+/-- `*p` with the check that `p` is not a null pointer, as the elaborator
+writes it for the profile (`nullGuard`): `*(1 / (p != 0), p)`. -/
+def derefOf : Expr → Option Ident
+  | .deref (.comma (.binop .div .int (.intConst .int 1)
+      (.ptrCmp .ne (.load (.pointer _ _) (.var x')) (.nullPtr _))) (.load (.pointer _ _) (.var x))) =>
+    if x' = x then some x else none
+  | _ => none
+
+/-- The object `lv` designates where it is `*p` for a pointer that holds
+the address of an object of the function (`Scope.target`). -/
+def Scope.alias (Γ : Scope) (lv : Expr) : Option Ident := (derefOf lv).bind Γ.target
 
 /-- The integer object the name `x` denotes, if it denotes one and not an
 aggregate. -/
@@ -594,7 +653,8 @@ def Scope.meet : Scope → Scope → Option Scope
   | v :: Γ, w :: Δ =>
     if v.name = w.name ∧ v.kind = w.kind ∧ v.agg = w.agg ∧ v.rof = w.rof then
       (Scope.meet Γ Δ).map fun M =>
-        { v with init := v.init && w.init, done := v.done.filter fun i => w.done.contains i } :: M
+        { v with init := v.init && w.init, done := v.done.filter fun i => w.done.contains i,
+                 tgt := if v.init = false ∧ w.init = false ∧ v.tgt = w.tgt then v.tgt else none } :: M
     else none
   | _, _ => none
 
@@ -605,7 +665,7 @@ def Scope.le : Scope → Scope → Bool
   | v :: Γ, w :: Δ =>
     decide (v.name = w.name ∧ v.kind = w.kind ∧ v.agg = w.agg ∧ v.rof = w.rof) &&
       (!v.init || w.init) && v.done.all (fun i => w.init || w.done.contains i) &&
-      Scope.le Γ Δ
+      (v.init || v.tgt.isNone || (decide (w.tgt = v.tgt) && !w.init)) && Scope.le Γ Δ
   | _, _ => false
 
 /-- Whether the objects of static storage duration `G`, the outermost
@@ -929,6 +989,13 @@ than zero, since `x` may be a null pointer (§6.3.2.3p3). The type `U` is
 one of the profile. -/
 def passPtr (dm : DataModel) (tenv : TypeEnv) (Γ : Scope) (q : Quals) (U : CType) (nd : Option Bound) (x : Ident) :
     Except String (Scope × Roots) :=
+  -- a pointer to an object of the function passes the address of that
+  -- object (`Scope.target`)
+  match Γ.target x with
+  | some y =>
+    if Bound.one nd = true then addrVar Γ q U y
+    else .error s!"{x} points to one object and is passed for more elements than one"
+  | none =>
   match Γ.find x with
   | some w =>
     if w.obj = some U ∧ isPtr w.ty = true ∧ (q.const = true ∨ w.ro = false) ∧
@@ -1256,6 +1323,97 @@ def addrOk (Δ : Scope) (st : Bool) (q : Quals) (U : CType) (dc : Bool) (r : Pla
     (if isPtr w.ty then !st && !w.out else w.init && Scope.isStatic G Δ r.root)
   | none => false
 
+/-- The value of the integer object `x` with the type `k` (§6.3.2.1p2):
+it has been assigned on every path. -/
+def loadVar (Γ : Scope) (k : IntKind) (x : Ident) : Except String (Ty × Scope) :=
+  match Γ.scalar x with
+  | some v =>
+    if v.kind = k ∧ v.init = true then .ok (.int k, Γ)
+    else if v.kind = k then .error s!"{x} may be read before it is assigned (C17 6.3.2.1p2)"
+    else .error s!"{x} is read with another type"
+  | none => .error s!"{x} is not an integer object"
+
+/-- An assignment to the integer object `x` of the type `k` (§6.5.16.1),
+whose right operand checks as `r`. -/
+def assignVar (Γ : Scope) (k : IntKind) (x : Ident) (r : Except String (Ty × Scope)) :
+    Except String (Ty × Scope) :=
+  match Γ.scalar x with
+  | some _ => do
+    let r ← r
+    -- the object as the scope after the right operand has it
+    match r.2.scalar x with
+    | some v =>
+      if v.kind = k ∧ v.ro = false then
+        if r.1.isInt then .ok (.int k, r.2.assign x) else .error "assignment of a void expression"
+      else if v.kind = k then .error s!"{x} {v.roWhy} and is assigned (C17 6.5.16p2)"
+      else .error s!"{x} is assigned with another type"
+    | none => .error s!"{x} is not an integer object"
+  | none => .error s!"{x} is not an integer object"
+
+/-- A compound assignment to the integer object `x` of the type `lk`
+(§6.5.16.2), whose right operand checks as `r`. -/
+def assignOpVar (Γ : Scope) (lk : IntKind) (op : DataModel.ArithOp) (ck : IntKind) (x : Ident)
+    (r : Except String (Ty × Scope)) : Except String (Ty × Scope) :=
+  match Γ.scalar x with
+  | some v =>
+    if v.kind = lk ∧ v.init = true then do
+      let r ← r
+      match r.2.scalar x with
+      | some w =>
+        if w.kind = lk ∧ w.ro = false ∧
+            (r.1 = .int ck ∨ (op.isShift = true ∧ r.1.isInt = true)) then
+          .ok (.int lk, r.2.assign x)
+        else .error s!"{x} {w.roWhy} and is assigned (C17 6.5.16p2), or an operand has the wrong type"
+      | none => .error s!"{x} is not an integer object"
+    else .error s!"{x} may be read before it is assigned (C17 6.3.2.1p2)"
+  | none => .error s!"{x} is not an integer object"
+
+/-- The aggregate the name `x` denotes, as an lvalue (§6.5.1p2). -/
+def varPlace (Γ : Scope) (x : Ident) : Except String (Place × Scope) :=
+  match Γ.find x with
+  | some v =>
+    match v.agg with
+    | some T =>
+      if isPtr T = false then .ok ({ root := x, ty := T, sub := T, off := some 0 }, Γ)
+      else .error s!"{x} is a pointer"
+    | none => .error s!"{x} is not an array or a structure"
+  | none => .error s!"{x} is not an object"
+
+/-- Whether the object of pointer type `p`, to `U` qualified `q`, may be
+assigned `rhs` as the address of an object of the function (§6.5.3.2p3,
+§6.5.16.1p1): `&y`, maybe converted to add a `const` (§6.3.2.3p2), of an
+object `y` of the function of the type `U` that is deeper in the scope
+than `p` (`Scope.pos`), so that it lives at least as long (§6.2.4p2, p6);
+or the pointer of another such object of pointer type, deeper than `p`
+too. The object it then points to, with its position (`Var.tgt`). -/
+def ownAt (Γ : Scope) (p : Ident) (q : Quals) (U : CType) (rhs : Expr) : Option (Ident × Nat) :=
+  match Γ.find p, Γ.pos p with
+  | some v, some i =>
+    if v.agg = some (.pointer q U) ∧ v.ro = q.const ∧ v.cnt = none ∧ v.out = false ∧
+        v.fn = false then
+      let addr : Ident → Option (Ident × Nat) := fun y =>
+        match Γ.find y, Γ.pos y with
+        | some w, some k =>
+          if w.ty = U ∧ isPtr U = false ∧ w.frozen = false ∧ (q.const = true ∨ w.ro = false) ∧
+              k < i ∧ G.length ≤ k then some (y, k) else none
+        | _, _ => none
+      match rhs with
+      | .addrOf (.var y) => addr y
+      | .cast src dst (.addrOf (.var y)) =>
+        if dst = .pointer q U ∧ src = .pointer {} U then addr y else none
+      | .load (.pointer _ _) (.var r) =>
+        match Γ.find r with
+        | some w =>
+          match w.tgt with
+          | some (y, k) =>
+            if w.init = false ∧ w.out = false ∧ w.agg = some (.pointer q U) ∧ k < i ∧
+                G.length ≤ k then some (y, k) else none
+          | none => none
+        | none => none
+      | _ => none
+    else none
+  | _, _ => none
+
 mutual
 
 /-- Check the rvalue `e` in scope `Γ`: its type and the scope after its
@@ -1265,25 +1423,22 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
     if decide (dm.inRange k v) then .ok (.int k, Γ) else .error "constant out of range"
   | .load t e =>
     match t, e with
-    | .int k, .var x =>
-      match Γ.scalar x with
-      | some v =>
-        if v.kind = k ∧ v.init = true then .ok (.int k, Γ)
-        else if v.kind = k then .error s!"{x} may be read before it is assigned (C17 6.3.2.1p2)"
-        else .error s!"{x} is read with another type"
-      | none => .error s!"{x} is not an integer object"
-    -- an integer object of an aggregate (§6.5.2.1p2, §6.5.2.3p3)
-    | .int k, lv => do
-      let r ← chkLv Γ lv
-      -- the aggregate as the scope after the lvalue has it
-      match r.2.find r.1.root with
-      | some w =>
-        if r.1.sub = .int k ∧ w.obj = some r.1.ty then
-          if w.reads r.1.off = true then .ok (.int k, r.2)
-          else .error s!"an element or a member of {r.1.root} may be read before it is assigned \
-            (C17 6.3.2.1p2)"
-        else .error s!"an element or a member of {r.1.root} is read with another type"
-      | none => .error s!"{r.1.root} is not an object"
+    | .int k, .var x => loadVar Γ k x
+    -- `*p` for a pointer to an object of the function (`Scope.alias`)
+    | .int k, lv =>
+      match Γ.alias lv with
+      | some y => loadVar Γ k y
+      | none => do
+        let r ← chkLv Γ lv
+        -- the aggregate as the scope after the lvalue has it
+        match r.2.find r.1.root with
+        | some w =>
+          if r.1.sub = .int k ∧ w.obj = some r.1.ty then
+            if w.reads r.1.off = true then .ok (.int k, r.2)
+            else .error s!"an element or a member of {r.1.root} may be read before it is \
+              assigned (C17 6.3.2.1p2)"
+          else .error s!"an element or a member of {r.1.root} is read with another type"
+        | none => .error s!"{r.1.root} is not an object"
     -- the value of a structure (§6.3.2.1p2): every integer object of it
     -- has been assigned
     | .composite .struct tag, lv => do
@@ -1363,34 +1518,25 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
     else .error "operand of the wrong type"
   | .assign t lhs rhs =>
     match t, lhs with
-    | .int k, .var x =>
-      match Γ.scalar x with
-      | some _ => do
-        let r ← chkRv Γ rhs
-        -- the object as the scope after the right operand has it
-        match r.2.scalar x with
-        | some v =>
-          if v.kind = k ∧ v.ro = false then
-            if r.1.isInt then .ok (.int k, r.2.assign x) else .error "assignment of a void expression"
-          else if v.kind = k then .error s!"{x} {v.roWhy} and is assigned (C17 6.5.16p2)"
-          else .error s!"{x} is assigned with another type"
-        | none => .error s!"{x} is not an integer object"
-      | none => .error s!"{x} is not an integer object"
-    | .int k, lv => do
-      let rl ← chkLv Γ lv
-      let r ← chkRv rl.2 rhs
-      -- the aggregate as the scope has it after the right operand, where
-      -- the integer object is stored; the aggregate need not be assigned
-      -- yet, and a store to an integer object of it the check knows
-      -- assigns that one
-      match r.2.find rl.1.root with
-      | some w =>
-        if rl.1.sub = .int k ∧ w.obj = some rl.1.ty ∧ r.1.isInt = true then
-          if w.ro = false then .ok (.int k, Scope.mark dm tenv r.2 rl.1.root rl.1.off)
-          else .error s!"{rl.1.root} is const and is assigned (C17 6.5.16p2)"
-        else .error s!"an assignment to an element or a member of {rl.1.root} that is not in \
-          the profile"
-      | none => .error s!"{rl.1.root} is not an object"
+    | .int k, .var x => assignVar Γ k x (chkRv Γ rhs)
+    | .int k, lv =>
+      match Γ.alias lv with
+      | some y => assignVar Γ k y (chkRv Γ rhs)
+      | none => do
+        let rl ← chkLv Γ lv
+        let r ← chkRv rl.2 rhs
+        -- the aggregate as the scope has it after the right operand, where
+        -- the integer object is stored; the aggregate need not be assigned
+        -- yet, and a store to an integer object of it the check knows
+        -- assigns that one
+        match r.2.find rl.1.root with
+        | some w =>
+          if rl.1.sub = .int k ∧ w.obj = some rl.1.ty ∧ r.1.isInt = true then
+            if w.ro = false then .ok (.int k, Scope.mark dm tenv r.2 rl.1.root rl.1.off)
+            else .error s!"{rl.1.root} is const and is assigned (C17 6.5.16p2)"
+          else .error s!"an assignment to an element or a member of {rl.1.root} that is not in \
+            the profile"
+        | none => .error s!"{rl.1.root} is not an object"
     -- a structure is assigned as a whole (§6.5.16.1p1, p2): every integer
     -- object of it is assigned after that
     | .composite .struct tag, lv => do
@@ -1409,37 +1555,27 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
     | _, _ => .error "only integer objects and structures are assigned"
   | .assignOp lk op ck _ lhs rhs =>
     match lhs with
-    | .var x =>
-      match Γ.scalar x with
-      | some v =>
-        if v.kind = lk ∧ v.init = true then do
-          let r ← chkRv Γ rhs
-          match r.2.scalar x with
-          | some w =>
-            if w.kind = lk ∧ w.ro = false ∧
-                (r.1 = .int ck ∨ (op.isShift = true ∧ r.1.isInt = true)) then
-              .ok (.int lk, r.2.assign x)
-            else .error s!"{x} {w.roWhy} and is assigned (C17 6.5.16p2), or an operand has the wrong type"
-          | none => .error s!"{x} is not an integer object"
-        else .error s!"{x} may be read before it is assigned (C17 6.3.2.1p2)"
-      | none => .error s!"{x} is not an integer object"
-    | lv => do
-      let rl ← chkLv Γ lv
-      match rl.2.find rl.1.root with
-      | some w0 =>
-        if rl.1.sub = .int lk ∧ w0.obj = some rl.1.ty ∧ w0.reads rl.1.off = true then do
-          let r ← chkRv rl.2 rhs
-          match r.2.find rl.1.root with
-          | some w =>
-            if w.obj = some rl.1.ty ∧ w.ro = false ∧
-                (r.1 = .int ck ∨ (op.isShift = true ∧ r.1.isInt = true)) then
-              .ok (.int lk, r.2)
-            else .error s!"{rl.1.root} is const and is assigned (C17 6.5.16p2), or an operand \
-              has the wrong type"
-          | none => .error s!"{rl.1.root} is not an object"
-        else .error s!"an element or a member of {rl.1.root} may be read before it is assigned \
-          (C17 6.3.2.1p2), or it is read with another type"
-      | none => .error s!"{rl.1.root} is not an object"
+    | .var x => assignOpVar Γ lk op ck x (chkRv Γ rhs)
+    | lv =>
+      match Γ.alias lv with
+      | some y => assignOpVar Γ lk op ck y (chkRv Γ rhs)
+      | none => do
+        let rl ← chkLv Γ lv
+        match rl.2.find rl.1.root with
+        | some w0 =>
+          if rl.1.sub = .int lk ∧ w0.obj = some rl.1.ty ∧ w0.reads rl.1.off = true then do
+            let r ← chkRv rl.2 rhs
+            match r.2.find rl.1.root with
+            | some w =>
+              if w.obj = some rl.1.ty ∧ w.ro = false ∧
+                  (r.1 = .int ck ∨ (op.isShift = true ∧ r.1.isInt = true)) then
+                .ok (.int lk, r.2)
+              else .error s!"{rl.1.root} is const and is assigned (C17 6.5.16p2), or an operand \
+                has the wrong type"
+            | none => .error s!"{rl.1.root} is not an object"
+          else .error s!"an element or a member of {rl.1.root} may be read before it is \
+            assigned (C17 6.3.2.1p2), or it is read with another type"
+        | none => .error s!"{rl.1.root} is not an object"
   | .comma e1 e2 => do
     let r1 ← chkRv Γ e1
     chkRv r1.2 e2
@@ -1659,20 +1795,17 @@ such an lvalue designates, by a checked index (§6.5.2.1p2: `a[g]` is
 §6.3.2.1p3); or such an lvalue after an expression that is evaluated
 first (§6.5.17p2). -/
 def chkLv (Γ : Scope) : Expr → Except String (Place × Scope)
-  | .var x =>
-    match Γ.find x with
-    | some v =>
-      match v.agg with
-      | some T =>
-        if isPtr T = false then .ok ({ root := x, ty := T, sub := T, off := some 0 }, Γ)
-        else .error s!"{x} is a pointer"
-      | none => .error s!"{x} is not an array or a structure"
-    | none => .error s!"{x} is not an object"
+  | .var x => varPlace Γ x
   -- `*p` with the check that `p` is not a null pointer: `1 / (p != 0)` is
   -- undefined where it is (§6.5.5p5), and there the checked semantics
   -- ends the program (`nullGuard`)
   | .deref (.comma (.binop .div .int (.intConst .int 1)
       (.ptrCmp .ne (.load (.pointer _ _) (.var x')) (.nullPtr _))) (.load (.pointer _ _) (.var x))) =>
+    -- a pointer to an object of the function designates that object
+    -- (`Scope.target`)
+    match (if x' = x then Γ.target x else none) with
+    | some y => varPlace Γ y
+    | none =>
     match Γ.find x with
     | some v =>
       match v.obj with
@@ -1743,8 +1876,10 @@ def chkAddr (st : Bool) (Γ : Scope) (q : Quals) (U : CType) : Expr → Except S
       if w.ty = U ∧ isPtr U = false ∧ w.frozen = false ∧ w.init = true ∧
           (q.const = true ∨ w.ro = false) ∧ Scope.isStatic G Γ x = true then .ok Γ
       else .error s!"the address of {x} is assigned to a pointer, and {x} is not an object of \
-        static storage duration that has been assigned, or it is of another type, or the \
-        conversion takes const away (C17 6.2.4p2, 6.5.16.1p1)"
+        static storage duration that has been assigned{if st then "" else
+          ", nor an object of the function declared before the pointer, in its block or one \
+          around it"}, or it is of another type, or the conversion takes const away \
+        (C17 6.2.4p2, 6.5.16.1p1)"
     | none => .error s!"{x} is not an object"
   | .addrOf lv => do
     let r ← chkLv dm tenv funs G dev outs Γ lv
@@ -1924,7 +2059,12 @@ def chkStmt (ret : Ty) (P : List (Ident × Scope)) (Γ : Scope) : Stmt → Excep
   -- changes what a pointer of the function points to (`FrameS`)
   | .expr e =>
     match ptrSet e with
-    | some (x, q, U, rhs) => do
+    -- the address of an object of the function deeper in the scope
+    -- (`ownAt`), which the object then holds (`Scope.point`)
+    | some (x, q, U, rhs) =>
+      match ownAt G Γ x q U rhs with
+      | some a => .ok { norm := some (Γ.point x a) }
+      | none => do
       -- the address of an object of static storage duration, or into what
       -- a pointer the function holds points to (`chkAddr`)
       let Δ ← chkPtrSet dm tenv funs G dev outs Γ q U rhs
@@ -2043,7 +2183,8 @@ def chkStmt (ret : Ty) (P : List (Ident × Scope)) (Γ : Scope) : Stmt → Excep
       | some T =>
         if t = T ∧ isPtr T = false ∧ v.init = false ∧ v.done = [] ∧ v.ro = false then
           .ok { norm := some Γ }
-        else if t = T ∧ isPtr T = true ∧ v.init = false ∧ v.out = false ∧ v.fn = false then
+        else if t = T ∧ isPtr T = true ∧ v.init = false ∧ v.out = false ∧ v.fn = false ∧
+            v.tgt = none then
           .ok { norm := some Γ }
         else .error s!"the declaration of {x} is reached again"
     | none => .error s!"object {x} is not in the profile"

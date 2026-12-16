@@ -33,9 +33,10 @@ constant indices that leads to a subobject: `a[0]` and `a[1]` are two,
 `a[i]` may be any element of `a`, a member of a union may be any other
 (§6.7.2.1p16); an object of static storage duration is one a
 pointer may point to (stage 23), so it may be the object of any access
-through a pointer (`Root.ptr`, `Root.any`); an object of the function is
-not (the
-profile never lets a pointer point to one). An access to a device
+through a pointer (`Root.ptr`, `Root.any`). So is an object of the
+function whose address an object of pointer type of the function is
+assigned (`heldStmt`, stage 29); another object of the function is not
+(the profile lets no pointer point to it). An access to a device
 register is a side effect (§5.1.2.3p2): on the register at its constant
 address and the path of members to it (`Root.dev`), which may overlap a
 register reached from another address.
@@ -281,25 +282,39 @@ def seqExpr (e : Expr) : Except String Unit := do
 
 end
 
+/-- The objects of the function whose addresses the statement `s` assigns
+to an object of pointer type (`ownAt`), maybe converted to add a `const`:
+a pointer of the function may point to them. -/
+def heldStmt : Stmt → List Ident
+  | .expr (.assign (.pointer _ _) _ (.addrOf (.var x)))
+  | .expr (.assign (.pointer _ _) _ (.cast _ _ (.addrOf (.var x)))) => [x]
+  | .seq s1 s2 | .ite _ s1 s2 => heldStmt s1 ++ heldStmt s2
+  | .while _ b | .doWhile b _ | .switch _ _ b | .for _ _ b | .block _ b | .labeled _ b =>
+    heldStmt b
+  | _ => []
+
 /-- Every full expression of the statement `s`, the objects of the
 function being `locals` and the objects its blocks declare. -/
-def seqStmt (locals : List Ident) : Stmt → Except String Unit
+def seqStmt (held locals : List Ident) : Stmt → Except String Unit
   | .skip | .break | .continue | .goto _ | .uninit .. | .return none => .ok ()
   | .expr e | .return (some e) => seqExpr locals e
-  | .seq s1 s2 => do seqStmt locals s1; seqStmt locals s2
-  | .ite c s1 s2 => do seqExpr locals c; seqStmt locals s1; seqStmt locals s2
-  | .while c b | .doWhile b c | .switch _ c b => do seqExpr locals c; seqStmt locals b
+  | .seq s1 s2 => do seqStmt held locals s1; seqStmt held locals s2
+  | .ite c s1 s2 => do seqExpr locals c; seqStmt held locals s1; seqStmt held locals s2
+  | .while c b | .doWhile b c | .switch _ c b => do seqExpr locals c; seqStmt held locals b
   | .for c st b => do
     if let some c := c then seqExpr locals c
     if let some st := st then seqExpr locals st
-    seqStmt locals b
-  | .block decls b => seqStmt (decls.map (·.1) ++ locals) b
-  | .labeled _ s => seqStmt locals s
+    seqStmt held locals b
+  | .block decls b => seqStmt held ((decls.map (·.1)).filter (!held.contains ·) ++ locals) b
+  | .labeled _ s => seqStmt held locals s
 
 /-- The check of sequencing of a program: every function's body, with its
 parameters as its objects. -/
 def seqProg (prog : Program) : Except String Unit :=
   prog.funs.forM fun fd =>
-    (seqStmt (fd.params.map (·.1)) fd.body).mapError fun e => s!"{fd.name}: {e}"
+    -- an object a pointer of the function may point to is taken as one of
+    -- static storage duration, which a pointer may reach (`Root.clash`)
+    let held := heldStmt fd.body
+    (seqStmt held ((fd.params.map (·.1)).filter (!held.contains ·)) fd.body).mapError fun e => s!"{fd.name}: {e}"
 
 end safecc.Safe

@@ -185,21 +185,24 @@ theorem globVar_ok {dm : DataModel} {tenv : TypeEnv} {g : GlobalVar} {v : Var}
 /-- `__counted_by` says nothing of an object of static storage duration. -/
 theorem globVar_plain {dm : DataModel} {tenv : TypeEnv} {g : GlobalVar} {v : Var}
     (h : globVar dm tenv g = .ok v) :
-    v.fix = false ∧ v.cnt = none ∧ v.out = false ∧ v.fn = false := by
+    v.fix = false ∧ v.cnt = none ∧ v.out = false ∧ v.fn = false ∧ v.tgt = none := by
   unfold globVar at h
   split at h
   · split at h
-    · cases h; exact ⟨rfl, rfl, rfl, rfl⟩
+    · cases h; exact ⟨rfl, rfl, rfl, rfl, rfl⟩
     · cases h
   · split at h
     · split at h
-      · cases h; exact ⟨rfl, rfl, rfl, rfl⟩
+      · cases h; exact ⟨rfl, rfl, rfl, rfl, rfl⟩
       · cases h
     · cases h
 
 theorem globVars_noCounts {dm : DataModel} {tenv : TypeEnv} : ∀ {l : List GlobalVar} {Γ : Scope},
     globVars dm tenv l = .ok Γ → NoCounts Γ
-  | [], _, h => by cases h; exact nofun
+  | [], _, h => by
+    simp only [globVars, Except.ok.injEq] at h
+    subst h
+    exact fun _ hw => absurd hw List.not_mem_nil
   | g :: l, Γ, h => by
     simp only [globVars, bind, Except.bind] at h
     split at h
@@ -211,7 +214,8 @@ theorem globVars_noCounts {dm : DataModel} {tenv : TypeEnv} : ∀ {l : List Glob
         cases h
         intro w hw
         rcases List.mem_cons.1 hw with rfl | hw
-        · exact globVar_plain hv
+        · obtain ⟨h1, h2, h3, h4, -⟩ := globVar_plain hv
+          exact ⟨h1, h2, h3, h4⟩
         · exact globVars_noCounts hΓ' w hw
 
 /-- Each object of a checked list with distinct names (§6.9p5) is found in
@@ -388,7 +392,7 @@ theorem startup_good {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs 
         rw [e]
         exact decode_zero dm k _
       refine ⟨_, rfl, v :: Γ, setTy Θ id v.ty, by simp [globVars, hv, hΓ, bind, Except.bind],
-        ⟨hname, ⟨id, hslot, fun hmem => ?_⟩,
+        ⟨hname, ⟨id, hslot, fun hmem => ?_, AtOK.none (.inr (globVar_plain hv).2.2.2.2)⟩,
           (hvars.of_eq (fun i hi => ?_) fun i hi => absurd hi (Nat.not_lt_zero i)).retype
             (fun i hi => setTy_ne Θ v.ty fun e => ?_) (fun i hi => absurd hi (Nat.not_lt_zero i))
             (fun _ => rfl) rfl rfl⟩,
@@ -476,7 +480,8 @@ theorem startup_good {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs 
           simp only [hst] at hf
           cases hf
           obtain ⟨hsl', hu⟩ := slot_store hsl hlen (Var.not_frozen_fix (globVar_plain hv).1) hst (hbs _ x) (decode_encode dm v.kind _ x)
-          exact ⟨_, rfl, hkeep s m2 id hfa hsl hu, (hcont _ hu.2 (.inl (Nat.zero_le _))).2 hsl', by rw [hu.3]; exact hlim⟩
+          exact ⟨_, rfl, hkeep s m2 id hfa hsl hu, (hcont _ hu.2 (.inl (Nat.zero_le _))).2 hsl'
+            fun _ _ _ => (globVar_plain hv).2.2.2.2, by rw [hu.3]; exact hlim⟩
       · refine forIn_rel
           (P := fun _ s => FunsAt s (fs.reverse ++ []) v2.2.1 v2.2.2 ∧ Vars dm tenv' Θ 0 s G v1.2.1 ∧
             s.limit ≤ 2 ^ (8 * dm.sizeofPointer))
@@ -494,7 +499,8 @@ theorem startup_good {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs 
           cases hf
           obtain ⟨hsl', hu⟩ := slot_storeG hpos hsl hlen hlf hst (hbs k x)
             (decode_encode dm k _ x)
-          exact ⟨_, rfl, hkeep s m2 id hfa hsl hu, (hcont _ hu.2 (.inl (Nat.zero_le _))).2 hsl', by rw [hu.3]; exact hlim⟩
+          exact ⟨_, rfl, hkeep s m2 id hfa hsl hu, (hcont _ hu.2 (.inl (Nat.zero_le _))).2 hsl'
+            fun _ _ _ => (globVar_plain hv).2.2.2.2, by rw [hu.3]; exact hlim⟩
   -- the `const` objects become read-only (§6.7.3p6): the program does not
   -- assign them
   have h4 : FunsAt v4 (fs.reverse ++ []) v2.2.1 v2.2.2 ∧ Vars dm tenv' Θ 0 v4 G v1.2.1 ∧
@@ -541,7 +547,7 @@ theorem startup_good {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs 
           rw [List.getElem?_modify, ha]
           simp
         refine ⟨hfa.mono rfl fun j b hj hb => ?_, (hcont _ hother (.inl (Nat.zero_le _))).2
-          (hsl.readOnly hnp (hro.trans hgro) ha hself), hlim⟩
+          (hsl.readOnly hnp (hro.trans hgro) ha hself) fun q U e => absurd e (hnp q U), hlim⟩
         have hne : j ≠ id' := fun e => hb (by
           rw [e, ha] at hj
           cases hj

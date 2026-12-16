@@ -1043,8 +1043,9 @@ did not hold against C. The profile now rules them out.
   (§6.7.2.1p16). What a pointer of the function points to, by the
   pointer's name and the path from it: `p->a = p->b++` is in the
   profile. Two pointers may point to one object or to one of static
-  storage duration (stage 23), so `*p = g++` is not; no pointer points to
-  an object of the function. An access to a device register is a side
+  storage duration (stage 23), so `*p = g++` is not; a pointer points to
+  an object of the function only from stage 29, which counts such an
+  object as one whose address is taken (`heldStmt`). An access to a device register is a side
   effect (§5.1.2.3p2), so a register is not accessed twice unsequenced:
   registers at constant addresses 16 bytes apart or more, or members of
   one block, are distinct; `THR = THR | 1` is in the profile.
@@ -1097,6 +1098,49 @@ profile.
 Objects of the function that are pointers to functions, pointers to
 functions of static storage duration or in structures, and comparisons
 of pointers to functions are not in the profile yet.
+
+## Pointers to objects of the function (stage 29)
+
+`int x = 1; int *p = &x; *p = 2;`: a pointer of the function that holds
+the address of another object of the function (§6.5.3.2p3). Until now a
+pointer of the function pointed only to objects made before the function
+was called, or of static storage duration, so it could not outlive what
+it points to. An object of the function lives until its block ends
+(§6.2.4p6), and a pointer to it is indeterminate after that (§6.2.4p2).
+
+- **The check.** `p = &y`, by a statement, for an object `y` of the type
+  `p` points to that is declared before `p`, in `p`'s block or one around
+  it: so `y` is deeper in the scope (`Scope.pos`, counted from the
+  outermost entry, which stays while the entry is in scope) and lives at
+  least as long as `p`. The conversion that adds a `const` is allowed
+  (§6.3.2.3p2), and `p = r` for another such pointer `r` deeper than `p`.
+  The entry of `p` records the name and position of `y` (`Var.tgt`) and
+  stays unassigned, so no rule that reads a pointer reads `p`
+  (`Scope.point`). Where two paths meet, the record stays only if both
+  have the same one (`Scope.meet`). Then `*p` is `y` where the name `y`
+  still denotes the object at that position (`Scope.target`,
+  `Scope.alias`): `*p` is read, assigned and compound-assigned as `y` is
+  (`loadVar`, `assignVar`, `assignOpVar`), `p->m` and `(*p)[i]` are
+  subobjects of `y` (`varPlace`), and `p` passed for a pointer parameter
+  is `&y` passed (`passPtr`, `addrVar`). The check of definite assignment
+  and of `const` (§6.5.16p2) is the one for `y`. An object whose address
+  a pointer takes is one whose address is taken for the sequencing check
+  (`heldStmt`, §6.5p2), so `x++ + *p` is out of the profile.
+- **The proof.** The scope's meaning (`Vars`) says, for an entry with a
+  record, that its allocation holds the address of the object at that
+  position of the environment below it (`AtOK`). Assigning `&y` or `r`
+  stores that address (`Vars.point`); nothing else stores into the
+  pointer, since the profile has no pointer to a pointer. `*p` with its
+  null check then evaluates to the address `y` denotes and changes
+  nothing (`evalLv_alias`), so each rule for `*p` is the rule for `y`
+  with that lvalue (`sound_loadVar`, `sound_assignVar`,
+  `sound_assignOpVar`, `sound_varPlace`, `sound_addrVar`). The address
+  is of an object of the function, so the pointer is never stored where
+  the function's caller could read it, and no pointer the function
+  returns is one (`chkRetPtr`).
+
+A pointer that may point to one of two objects, comparisons of such
+pointers, and pointers to pointers are not in the profile yet.
 
 ## The proof
 

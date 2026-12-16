@@ -56,12 +56,13 @@ def Le : Scope → Scope → Prop
   | [], [] => True
   | v :: Γ, w :: Δ =>
     v.name = w.name ∧ v.kind = w.kind ∧ v.agg = w.agg ∧ v.rof = w.rof ∧
-      (v.init = true → w.init = true) ∧ (∀ i, v.has i = true → w.has i = true) ∧ Le Γ Δ
+      (v.init = true → w.init = true) ∧ (∀ i, v.has i = true → w.has i = true) ∧
+      (v.init = false → ∀ a, v.tgt = some a → w.tgt = some a ∧ w.init = false) ∧ Le Γ Δ
   | _, _ => False
 
 theorem Le.refl : ∀ Γ : Scope, Le Γ Γ
   | [] => trivial
-  | _ :: Γ => ⟨rfl, rfl, rfl, rfl, id, fun _ => id, Le.refl Γ⟩
+  | _ :: Γ => ⟨rfl, rfl, rfl, rfl, id, fun _ => id, fun h _ ha => ⟨ha, h⟩, Le.refl Γ⟩
 
 theorem Le.trans : ∀ {Γ Δ Θ : Scope}, Le Γ Δ → Le Δ Θ → Le Γ Θ
   | [], [], [], _, _ => trivial
@@ -72,14 +73,16 @@ theorem Le.trans : ∀ {Γ Δ Θ : Scope}, Le Γ Δ → Le Δ Θ → Le Γ Θ
   | _ :: _, _ :: _, _ :: _, h1, h2 =>
     ⟨h1.1.trans h2.1, h1.2.1.trans h2.2.1, h1.2.2.1.trans h2.2.2.1, h1.2.2.2.1.trans h2.2.2.2.1,
       fun h => h2.2.2.2.2.1 (h1.2.2.2.2.1 h), fun i h => h2.2.2.2.2.2.1 i (h1.2.2.2.2.2.1 i h),
-      h1.2.2.2.2.2.2.trans h2.2.2.2.2.2.2⟩
+      fun h a ha => (h1.2.2.2.2.2.2.1 h a ha).elim fun hb hi => h2.2.2.2.2.2.2.1 hi a hb,
+      h1.2.2.2.2.2.2.2.trans h2.2.2.2.2.2.2.2⟩
 
 theorem Le.append : ∀ {Γ Δ Γ' Δ' : Scope}, Le Γ Δ → Le Γ' Δ' → Le (Γ ++ Γ') (Δ ++ Δ')
   | [], [], _, _, _, h => h
   | [], _ :: _, _, _, h, _ => h.elim
   | _ :: _, [], _, _, h, _ => h.elim
   | _ :: _, _ :: _, _, _, h, h' =>
-    ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, h.2.2.2.2.2.1, Le.append h.2.2.2.2.2.2 h'⟩
+    ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, h.2.2.2.2.2.1, h.2.2.2.2.2.2.1,
+      Le.append h.2.2.2.2.2.2.2 h'⟩
 
 theorem le_spec : ∀ {Γ Δ : Scope}, Γ.le Δ = true → Le Γ Δ
   | [], [], _ => trivial
@@ -89,14 +92,19 @@ theorem le_spec : ∀ {Γ Δ : Scope}, Γ.le Δ = true → Le Γ Δ
     simp only [Scope.le, Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true,
       Bool.not_eq_true', List.all_eq_true] at h
     have hi : v.init = true → w.init = true := fun hv => by
-      rcases h.1.1.2 with h' | h'
+      rcases h.1.1.1.2 with h' | h'
       · rw [hv] at h'; cases h'
       · exact h'
-    refine ⟨h.1.1.1.1, h.1.1.1.2.1, h.1.1.1.2.2.1, h.1.1.1.2.2.2, hi, fun i hv => ?_, le_spec h.2⟩
-    simp only [Var.has, Bool.or_eq_true] at hv ⊢
-    rcases hv with hv | hv
-    · exact .inl (hi hv)
-    · exact h.1.2 i (List.contains_iff_mem.mp hv)
+    refine ⟨h.1.1.1.1.1, h.1.1.1.1.2.1, h.1.1.1.1.2.2.1, h.1.1.1.1.2.2.2, hi, fun i hv => ?_,
+      fun hv a ha => ?_, le_spec h.2⟩
+    · simp only [Var.has, Bool.or_eq_true] at hv ⊢
+      rcases hv with hv | hv
+      · exact .inl (hi hv)
+      · exact h.1.1.2 i (List.contains_iff_mem.mp hv)
+    · rcases h.1.2 with (h' | h') | ⟨h1, h2⟩
+      · rw [hv] at h'; cases h'
+      · rw [ha] at h'; cases h'
+      · exact ⟨h1 ▸ ha, h2⟩
 
 theorem meet_le : ∀ {Γ Δ M : Scope}, Scope.meet Γ Δ = some M → Le M Γ ∧ Le M Δ
   | [], [], M, h => by cases h; exact ⟨trivial, trivial⟩
@@ -112,20 +120,30 @@ theorem meet_le : ∀ {Γ Δ M : Scope}, Scope.meet Γ Δ = some M → Le M Γ �
         rw [hm] at h
         cases h
         obtain ⟨h1, h2⟩ := meet_le hm
-        refine ⟨⟨rfl, rfl, rfl, rfl, fun hi => ?_, fun i hi => ?_, h1⟩,
-          ⟨hvw.1, hvw.2.1, hvw.2.2.1, hvw.2.2.2, fun hi => ?_, fun i hi => ?_, h2⟩⟩
+        refine ⟨⟨rfl, rfl, rfl, rfl, fun hi => ?_, fun i hi => ?_, fun _ a ha => ?_, h1⟩,
+          ⟨hvw.1, hvw.2.1, hvw.2.2.1, hvw.2.2.2, fun hi => ?_, fun i hi => ?_, fun _ a ha => ?_, h2⟩⟩
         · simp only [Bool.and_eq_true] at hi; exact hi.1
         · simp only [Var.has, Bool.or_eq_true, Bool.and_eq_true, List.contains_iff_mem,
             List.mem_filter] at hi ⊢
           rcases hi with hi | hi
           · exact .inl hi.1
           · exact .inr hi.1
+        · dsimp only at ha
+          split at ha
+          · rename_i hc
+            exact ⟨ha, hc.1⟩
+          · cases ha
         · simp only [Bool.and_eq_true] at hi; exact hi.2
         · simp only [Var.has, Bool.or_eq_true, Bool.and_eq_true, List.contains_iff_mem,
             List.mem_filter] at hi ⊢
           rcases hi with hi | hi
           · exact .inl hi.2
           · exact .inr hi.2
+        · dsimp only at ha
+          split at ha
+          · rename_i hc
+            exact ⟨hc.2.2 ▸ ha, hc.2.1⟩
+          · cases ha
     · cases h
 
 /-- Where two flows meet, what holds of the result holds of each. -/
@@ -444,13 +462,22 @@ def ids : Env → List AllocId
     | .alloc i => i :: ids env
     | .empty => ids env
 
+/-- What the object `id` of an entry of pointer type holds where the entry
+says it points to an object of the function (`Var.tgt`): the address
+the environment `env` of the entries deeper in the scope has for the
+object at that position, counted from the outermost (`Scope.pos`). -/
+def AtOK (m : Mem) (v : Var) (id : AllocId) (env : Env) : Prop :=
+  v.init = false → v.out = false → ∀ x k, v.tgt = some (x, k) →
+    (∃ q U, v.agg = some (.pointer q U)) ∧ ∃ a, env.reverse[k]? = some (x, a) ∧ HoldsP dm m id a
+
 /-- The scope holds of the environment in the memory: the entries name the
 objects of the environment in order, each object is as its entry says, and
 no two share an allocation. -/
 def Vars (Θ : Typing) (n : Nat) (m : Mem) : Scope → Env → Prop
   | [], [] => True
   | v :: Γ, (x, p) :: env =>
-    v.name = x ∧ (∃ id, Slot dm tenv Θ n m v id p ∧ id ∉ ids env) ∧ Vars Θ n m Γ env
+    v.name = x ∧ (∃ id, Slot dm tenv Θ n m v id p ∧ id ∉ ids env ∧ AtOK dm m v id env) ∧
+      Vars Θ n m Γ env
   | _, _ => False
 
 variable {dm tenv}
@@ -1275,6 +1302,33 @@ theorem Slot.weaken {m : Mem} {v w : Var} {id : AllocId} {p : Pointer}
     rw [hty, hro]
     exact h1.mono fun o _ _ => Var.ini_le hl hi hd o
 
+theorem AtOK.of_ptr {m m' : Mem} {v : Var} {id : AllocId} {env : Env} (h : AtOK dm m v id env)
+    (he : ∀ q U, v.agg = some (.pointer q U) → m'.allocs[id]? = m.allocs[id]?) :
+    AtOK dm m' v id env := fun hi ho x k ht => by
+  obtain ⟨⟨q, U, hl⟩, a, h1, h2⟩ := h hi ho x k ht
+  exact ⟨⟨q, U, hl⟩, a, h1, h2.of_eq (he q U hl)⟩
+
+theorem AtOK.of_eq {m m' : Mem} {v : Var} {id : AllocId} {env : Env} (h : AtOK dm m v id env)
+    (he : m'.allocs[id]? = m.allocs[id]?) : AtOK dm m' v id env :=
+  h.of_ptr fun _ _ _ => he
+
+/-- An entry that is assigned, or that points to no object of the
+function, has nothing to say. -/
+theorem AtOK.none {m : Mem} {v : Var} {id : AllocId} {env : Env} (h : v.init = true ∨ v.tgt = none) :
+    AtOK dm m v id env := fun hi _ x k ht => by
+  rcases h with h | h
+  · rw [hi] at h; cases h
+  · rw [ht] at h; cases h
+
+/-- What holds of a stronger entry (`Le`). -/
+theorem AtOK.weaken {m : Mem} {v w : Var} {id : AllocId} {env : Env} (h : AtOK dm m w id env)
+    (hagg : v.agg = w.agg) (hout : v.out = w.out)
+    (hl : v.init = false → ∀ a, v.tgt = some a → w.tgt = some a ∧ w.init = false) :
+    AtOK dm m v id env := fun hi ho x k ht => by
+  obtain ⟨h1, h2⟩ := hl hi _ ht
+  obtain ⟨⟨q, U, hq⟩, h3⟩ := h h2 (hout ▸ ho) x k h1
+  exact ⟨⟨q, U, hagg.trans hq⟩, h3⟩
+
 theorem Vars.weaken {m : Mem} : ∀ {Γ Δ : Scope} {env : Env}, Le Γ Δ →
     Vars dm tenv Θ n m Δ env → Vars dm tenv Θ n m Γ env
   | [], [], [], _, _ => trivial
@@ -1283,9 +1337,10 @@ theorem Vars.weaken {m : Mem} : ∀ {Γ Δ : Scope} {env : Env}, Le Γ Δ →
   | _ :: _, [], _, h, _ => h.elim
   | _ :: _, _ :: _, [], _, h => h.elim
   | v :: Γ, w :: Δ, (x, p) :: env, hl, h => by
-    obtain ⟨hn, hk, hlen, hro, hi, hd, hl'⟩ := hl
-    obtain ⟨hx, ⟨id, hh, hid⟩, ht⟩ := h
-    exact ⟨hn.trans hx, ⟨id, hh.weaken hk hlen hro hn hi hd, hid⟩, Vars.weaken hl' ht⟩
+    obtain ⟨hn, hk, hlen, hro, hi, hd, htg, hl'⟩ := hl
+    obtain ⟨hx, ⟨id, hh, hid, hat⟩, ht⟩ := h
+    exact ⟨hn.trans hx, ⟨id, hh.weaken hk hlen hro hn hi hd, hid, hat.weaken hlen (congrArg (fun r => r.2.2.2.2.1) hro) htg⟩,
+      Vars.weaken hl' ht⟩
 
 /-- A memory in which every object of the environment keeps what it held
 (`Slot.pres`). -/
@@ -1297,12 +1352,15 @@ theorem Vars.pres {m m' : Mem} : ∀ {Γ : Scope} {env : Env}, Vars dm tenv Θ n
   | [], _ :: _, h, _, _, _ => h.elim
   | _ :: _, [], h, _, _, _ => h.elim
   | v :: Γ, (x, p) :: env, h, he, hq, hn => by
-    obtain ⟨hx, ⟨id, hh, hid⟩, ht⟩ := h
+    obtain ⟨hx, ⟨id, hh, hid, hat⟩, ht⟩ := h
     have hp := hh.prov
     have hmem : id ∈ ids ((x, p) :: env) := by simp only [ids, hp]; exact List.mem_cons_self
     have hsub : ∀ i ∈ ids env, i ∈ ids ((x, p) :: env) := fun i hi => by
       simp only [ids, hp]; exact List.mem_cons_of_mem _ hi
-    exact ⟨hx, ⟨id, hh.pres (he id hmem) (hq id hmem) hn, hid⟩,
+    have hat' : AtOK dm m' v id env := hat.of_ptr fun q U hl => hq id hmem (by
+      rw [((Slot.ptr_iffx hl).1 hh).1.1]
+      simp [Var.ty, hl, okType_pointer])
+    exact ⟨hx, ⟨id, hh.pres (he id hmem) (hq id hmem) hn, hid, hat'⟩,
       Vars.pres ht (fun i hi => he i (hsub i hi)) (fun i hi => hq i (hsub i hi)) hn⟩
 
 /-- A memory that agrees on the objects of the environment and on the
@@ -1321,10 +1379,10 @@ theorem Vars.upd {m m' : Mem} {id : AllocId} : ∀ {Γ : Scope} {env : Env},
   | [], _ :: _, h, _, _, _ => h.elim
   | _ :: _, [], h, _, _, _ => h.elim
   | v :: Γ, (x, p) :: env, h, hid, ho, hp => by
-    obtain ⟨hx, ⟨j, hh, hj⟩, ht⟩ := h
+    obtain ⟨hx, ⟨j, hh, hj, hat⟩, ht⟩ := h
     have hpv := hh.prov
     have hne : j ≠ id := fun e => hid (by simp only [ids, hpv]; exact e ▸ List.mem_cons_self)
-    exact ⟨hx, ⟨j, hh.upd hne ho hp, hj⟩,
+    exact ⟨hx, ⟨j, hh.upd hne ho hp, hj, hat.of_eq (ho j hne)⟩,
       Vars.upd ht (fun hi => hid (by simp only [ids, hpv]; exact List.mem_cons_of_mem _ hi)) ho hp⟩
 
 /-- Another typing that agrees on the objects of the environment and on
@@ -1413,11 +1471,12 @@ theorem Vars.find {m : Mem} : ∀ {Γ : Scope} {env : Env} {x : Ident} {v : Var}
         (n ≤ id ∨ Pres dm tenv (Θ id) id m m') →
         (Slot dm tenv Θ n m' { v with init := true } id p →
           Vars dm tenv Θ n m' (Γ.assign x) env) ∧
-        (Slot dm tenv Θ n m' v id p → Vars dm tenv Θ n m' Γ env)
+        (Slot dm tenv Θ n m' v id p → (∀ q U, v.agg = some (.pointer q U) → v.tgt = none) →
+          Vars dm tenv Θ n m' Γ env)
   | [], _, _, _, _, hf => by simp [Scope.find] at hf
   | _ :: _, [], _, _, h, _ => h.elim
   | w :: Γ, (y, p) :: env, x, v, h, hf => by
-    obtain ⟨hy, ⟨id, hh, hid⟩, ht⟩ := h
+    obtain ⟨hy, ⟨id, hh, hid, hat⟩, ht⟩ := h
     simp only [Scope.find, List.find?_cons] at hf
     by_cases hwx : (w.name == x) = true
     · rw [hwx] at hf
@@ -1427,7 +1486,11 @@ theorem Vars.find {m : Mem} : ∀ {Γ : Scope} {env : Env} {x : Ident} {v : Var}
         by simp only [ids, hh.prov]; exact List.mem_cons_self, fun m' ho hp => ?_⟩
       have ht' := Vars.upd ht hid ho hp
       simp only [Scope.assign, hwx, ↓reduceIte]
-      exact ⟨fun hm' => ⟨hy, ⟨id, hm', hid⟩, ht'⟩, fun hm' => ⟨hy, ⟨id, hm', hid⟩, ht'⟩⟩
+      refine ⟨fun hm' => ⟨hy, ⟨id, hm', hid, AtOK.none (.inl rfl)⟩, ht'⟩,
+        fun hm' hpt => ⟨hy, ⟨id, hm', hid, fun hi ho x k htg => ?_⟩, ht'⟩⟩
+      obtain ⟨⟨q, U, hl⟩, -⟩ := hat hi ho x k htg
+      rw [hpt q U hl] at htg
+      cases htg
     · have hwx' : (w.name == x) = false := by simpa using hwx
       rw [hwx'] at hf
       obtain ⟨id', p', hl, hh', hid', hm⟩ := Vars.find ht hf
@@ -1438,8 +1501,10 @@ theorem Vars.find {m : Mem} : ∀ {Γ : Scope} {env : Env} {x : Ident} {v : Var}
       refine ⟨id', p', by simp only [List.lookup, hxy]; exact hl, hh',
         by simp only [ids, hh.prov]; exact List.mem_cons_of_mem _ hid', fun m' ho hp => ?_⟩
       simp only [Scope.assign, hwx', Bool.false_eq_true, ↓reduceIte]
-      exact ⟨fun hm' => ⟨hy, ⟨id, hh.upd hne.symm ho hp, hid⟩, (hm m' ho hp).1 hm'⟩,
-        fun hm' => ⟨hy, ⟨id, hh.upd hne.symm ho hp, hid⟩, (hm m' ho hp).2 hm'⟩⟩
+      exact ⟨fun hm' => ⟨hy, ⟨id, hh.upd hne.symm ho hp, hid, hat.of_eq (ho id hne.symm)⟩,
+          (hm m' ho hp).1 hm'⟩,
+        fun hm' hpt => ⟨hy, ⟨id, hh.upd hne.symm ho hp, hid, hat.of_eq (ho id hne.symm)⟩,
+          (hm m' ho hp).2 hm' hpt⟩⟩
 
 /-- The integer object a name denotes, to read. -/
 theorem Vars.read_scalar {m : Mem} {Γ : Scope} {env : Env} {x : Ident} {v : Var}
@@ -1544,19 +1609,58 @@ theorem Var.mark_has {v : Var} {c : Option Nat} {T : CType} {i j : Nat} {k : Int
         · exact .inr (by simp only [Var.has, Bool.or_eq_true]; exact .inl h)
         · exact hadd h
 
+theorem Var.mark_out (v : Var) (c : Option Nat) : (v.mark dm tenv c).out = v.out := by
+  unfold Var.mark
+  repeat' split
+  all_goals rfl
+
+theorem Var.mark_tgt (v : Var) (c : Option Nat) : (v.mark dm tenv c).tgt = v.tgt := by
+  unfold Var.mark
+  repeat' split
+  all_goals rfl
+
+theorem Var.mark_init_false {v : Var} {c : Option Nat} (h : (v.mark dm tenv c).init = false) :
+    v.init = false := by
+  unfold Var.mark at h
+  repeat' split at h
+  all_goals simp_all
+
+/-- An entry that is assigned or an out-parameter if it is a pointer has
+nothing to say (`AtOK`) of an entry like it that is no more assigned,
+whatever the memory. -/
+theorem AtOK.vac {m m' : Mem} {v v' : Var} {id : AllocId} {env : Env} (h : AtOK dm m v id env)
+    (hpo : ∀ q U, v.agg = some (.pointer q U) → v.init = true ∨ v.out = true)
+    (hout : v'.out = v.out) (htg : v'.tgt = v.tgt)
+    (hin : v'.init = false → v.init = false) : AtOK dm m' v' id env := fun hi ho x k ht => by
+  have hi' := hin hi
+  have ho' : v.out = false := hout ▸ ho
+  obtain ⟨⟨q, U, hl⟩, -⟩ := h hi' ho' x k (htg ▸ ht)
+  rcases hpo q U hl with h1 | h1
+  · rw [hi'] at h1; cases h1
+  · rw [ho'] at h1; cases h1
+
+/-- An entry that designates an object (`Var.obj`): if a pointer, one
+that is assigned or an out-parameter. -/
+theorem Var.obj_po {v : Var} {T : CType} (h : v.obj = some T) :
+    ∀ q U, v.agg = some (.pointer q U) → v.init = true ∨ v.out = true := by
+  intro q U hl
+  simp only [Var.obj, hl] at h
+  cases hi : v.init <;> cases ho : v.out <;> simp_all
+
 /-- The object a name denotes, and what assigning an integer object of it
 does to the scope's meaning (`Vars.find`). -/
 theorem Vars.find_mark {m : Mem} : ∀ {Γ : Scope} {env : Env} {x : Ident} {v : Var},
     Vars dm tenv Θ n m Γ env → Γ.find x = some v →
+    (∀ q U, v.agg = some (.pointer q U) → v.init = true ∨ v.out = true) →
     ∃ id p, env.lookup x = some p ∧ Slot dm tenv Θ n m v id p ∧ id ∈ ids env ∧
       ∀ (m' : Mem) (c : Option Nat), (∀ j, j ≠ id → m'.allocs[j]? = m.allocs[j]?) →
         (n ≤ id ∨ Pres dm tenv (Θ id) id m m') →
         Slot dm tenv Θ n m' (v.mark dm tenv c) id p →
         Vars dm tenv Θ n m' (Scope.mark dm tenv Γ x c) env
-  | [], _, _, _, _, hf => by simp [Scope.find] at hf
-  | _ :: _, [], _, _, h, _ => h.elim
-  | w :: Γ, (y, p) :: env, x, v, h, hf => by
-    obtain ⟨hy, ⟨id, hh, hid⟩, ht⟩ := h
+  | [], _, _, _, _, hf, _ => by simp [Scope.find] at hf
+  | _ :: _, [], _, _, h, _, _ => h.elim
+  | w :: Γ, (y, p) :: env, x, v, h, hf, hpo => by
+    obtain ⟨hy, ⟨id, hh, hid, hat⟩, ht⟩ := h
     simp only [Scope.find, List.find?_cons] at hf
     by_cases hwx : (w.name == x) = true
     · rw [hwx] at hf
@@ -1566,10 +1670,11 @@ theorem Vars.find_mark {m : Mem} : ∀ {Γ : Scope} {env : Env} {x : Ident} {v :
         by simp only [ids, hh.prov]; exact List.mem_cons_self, fun m' c ho hp hm' => ?_⟩
       have ht' := Vars.upd ht hid ho hp
       simp only [Scope.mark, hwx, ↓reduceIte]
-      exact ⟨(Var.mark_name _ c).trans hy, ⟨id, hm', hid⟩, ht'⟩
+      exact ⟨(Var.mark_name _ c).trans hy, ⟨id, hm', hid, hat.vac hpo
+        (Var.mark_out _ c) (Var.mark_tgt _ c) Var.mark_init_false⟩, ht'⟩
     · have hwx' : (w.name == x) = false := by simpa using hwx
       rw [hwx'] at hf
-      obtain ⟨id', p', hl, hh', hid', hm⟩ := Vars.find_mark ht hf
+      obtain ⟨id', p', hl, hh', hid', hm⟩ := Vars.find_mark ht hf hpo
       have hne : id' ≠ id := fun e => hid (e ▸ hid')
       have hxy : (x == y) = false := by
         rw [← hy, beq_eq_false_iff_ne]
@@ -1577,7 +1682,7 @@ theorem Vars.find_mark {m : Mem} : ∀ {Γ : Scope} {env : Env} {x : Ident} {v :
       refine ⟨id', p', by simp only [List.lookup, hxy]; exact hl, hh',
         by simp only [ids, hh.prov]; exact List.mem_cons_of_mem _ hid', fun m' c ho hp hm' => ?_⟩
       simp only [Scope.mark, hwx', Bool.false_eq_true, ↓reduceIte]
-      exact ⟨hy, ⟨id, hh.upd hne.symm ho hp, hid⟩, hm m' c ho hp hm'⟩
+      exact ⟨hy, ⟨id, hh.upd hne.symm ho hp, hid, hat.of_eq (ho id hne.symm)⟩, hm m' c ho hp hm'⟩
 
 /-! ## What a computation leaves alone -/
 
@@ -1876,7 +1981,8 @@ theorem Vars.find_agg {m : Mem} {Γ : Scope} {env : Env} {x : Ident} {w : Var} {
       ∀ (m' : Mem) (c : Option Nat), Upd id m m' → Pres dm tenv T id m m' →
         HoldsG dm tenv m' T (w.mark dm tenv c).has w.ro id p →
         Vars dm tenv Θ n m' (Scope.mark dm tenv Γ x c) env ∧ Frame dm tenv Θ n m m' := by
-  obtain ⟨id, p, h1, h2, h3, h4⟩ := h.find_mark hf
+  obtain ⟨id, p, h1, h2, h3, h4⟩ := h.find_mark hf fun q U e => absurd (hl.symm.trans e) (by
+    intro e'; cases e'; exact hnp q U rfl)
   obtain ⟨hs, hG⟩ := h2.toG hl hnp
   refine ⟨id, p, h1, hG, h3, fun m' c hu hp hh => ?_⟩
   have hp' : Pres dm tenv (Θ id) id m m' := by rw [hs]; exact hp
@@ -2015,15 +2121,16 @@ theorem Var.holds_has {v : Var} {c : Option Nat} {U : CType} {o j : Nat} {k : In
 whole does to the scope's meaning (`Vars.find_mark`). -/
 theorem Vars.find_fill {m : Mem} : ∀ {Γ : Scope} {env : Env} {x : Ident} {v : Var},
     Vars dm tenv Θ n m Γ env → Γ.find x = some v →
+    (∀ q U, v.agg = some (.pointer q U) → v.init = true ∨ v.out = true) →
     ∃ id p, env.lookup x = some p ∧ Slot dm tenv Θ n m v id p ∧ id ∈ ids env ∧
       ∀ (m' : Mem) (c : Option Nat) (U : CType), (∀ j, j ≠ id → m'.allocs[j]? = m.allocs[j]?) →
         (n ≤ id ∨ Pres dm tenv (Θ id) id m m') →
         Slot dm tenv Θ n m' (v.fill dm tenv c U) id p →
         Vars dm tenv Θ n m' (Scope.fill dm tenv Γ x c U) env
-  | [], _, _, _, _, hf => by simp [Scope.find] at hf
-  | _ :: _, [], _, _, h, _ => h.elim
-  | w :: Γ, (y, p) :: env, x, v, h, hf => by
-    obtain ⟨hy, ⟨id, hh, hid⟩, ht⟩ := h
+  | [], _, _, _, _, hf, _ => by simp [Scope.find] at hf
+  | _ :: _, [], _, _, h, _, _ => h.elim
+  | w :: Γ, (y, p) :: env, x, v, h, hf, hpo => by
+    obtain ⟨hy, ⟨id, hh, hid, hat⟩, ht⟩ := h
     simp only [Scope.find, List.find?_cons] at hf
     by_cases hwx : (w.name == x) = true
     · rw [hwx] at hf
@@ -2033,10 +2140,15 @@ theorem Vars.find_fill {m : Mem} : ∀ {Γ : Scope} {env : Env} {x : Ident} {v :
         by simp only [ids, hh.prov]; exact List.mem_cons_self, fun m' c U ho hp hm' => ?_⟩
       have ht' := Vars.upd ht hid ho hp
       simp only [Scope.fill, hwx, ↓reduceIte]
-      exact ⟨(Var.fill_name _ c U).trans hy, ⟨id, hm', hid⟩, ht'⟩
+      have hfi := Var.fill_ind (dm := dm) (tenv := tenv) (P := fun u => u.agg = w.agg ∧ u.out = w.out ∧ u.tgt = w.tgt ∧
+        (u.init = false → w.init = false)) (fun u c ⟨h1, h2, h3, h4⟩ =>
+          ⟨(Var.mark_agg u c).trans h1, (Var.mark_out u c).trans h2, (Var.mark_tgt u c).trans h3,
+            fun h => h4 (Var.mark_init_false h)⟩) w c U ⟨rfl, rfl, rfl, fun h => h⟩
+      exact ⟨(Var.fill_name _ c U).trans hy, ⟨id, hm', hid,
+        hat.vac hpo hfi.2.1 hfi.2.2.1 hfi.2.2.2⟩, ht'⟩
     · have hwx' : (w.name == x) = false := by simpa using hwx
       rw [hwx'] at hf
-      obtain ⟨id', p', hl, hh', hid', hm⟩ := Vars.find_fill ht hf
+      obtain ⟨id', p', hl, hh', hid', hm⟩ := Vars.find_fill ht hf hpo
       have hne : id' ≠ id := fun e => hid (e ▸ hid')
       have hxy : (x == y) = false := by
         rw [← hy, beq_eq_false_iff_ne]
@@ -2044,7 +2156,7 @@ theorem Vars.find_fill {m : Mem} : ∀ {Γ : Scope} {env : Env} {x : Ident} {v :
       refine ⟨id', p', by simp only [List.lookup, hxy]; exact hl, hh',
         by simp only [ids, hh.prov]; exact List.mem_cons_of_mem _ hid', fun m' c U ho hp hm' => ?_⟩
       simp only [Scope.fill, hwx', Bool.false_eq_true, ↓reduceIte]
-      exact ⟨hy, ⟨id, hh.upd hne.symm ho hp, hid⟩, hm m' c U ho hp hm'⟩
+      exact ⟨hy, ⟨id, hh.upd hne.symm ho hp, hid, hat.of_eq (ho id hne.symm)⟩, hm m' c U ho hp hm'⟩
 
 /-- The pointer `q0` to the object an lvalue of the profile starts from
 (`Place.root`): the object the name denotes, if the name denotes an
@@ -2457,7 +2569,7 @@ theorem Vars.find_obj (hptr : 0 < dm.sizeofPointer) {m : Mem} {Γ : Scope} {env 
         HoldsG dm tenv m' (Θ id) (fun j => decide (j = o0 + o) || B j) w.ro id
           ⟨.alloc id, base⟩ →
         Vars dm tenv Θ n m' (Scope.mark dm tenv Γ x c) env ∧ Frame dm tenv Θ n m m' := by
-  obtain ⟨idx, px, h1, h2, h3, h4⟩ := h.find_mark hf
+  obtain ⟨idx, px, h1, h2, h3, h4⟩ := h.find_mark hf (Var.obj_po ho)
   have ⟨px', idx', hl', hprov', hcase⟩ := hr
   rw [h1] at hl'
   cases hl'
@@ -2510,7 +2622,7 @@ theorem Vars.find_obj (hptr : 0 < dm.sizeofPointer) {m : Mem} {Γ : Scope} {env 
         · simp only [Bool.or_eq_true, decide_eq_true_eq]
           exact .inl (by omega)
         · simp [e.1, e3]
-      obtain ⟨id2, px2, h1', h2', -, h4'⟩ := hv.find_mark hf
+      obtain ⟨id2, px2, h1', h2', -, h4'⟩ := hv.find_mark hf (Var.obj_po ho)
       rw [h1] at h1'
       cases h1'
       have e2 : id2 = idx' := by
@@ -2578,7 +2690,7 @@ theorem Vars.find_objs (hptr : 0 < dm.sizeofPointer) {m : Mem} {Γ : Scope} {env
           (fun j => (leaves dm tenv depth U).any (fun l => j == o0 + o + l.1) || B j) w.ro id
           ⟨.alloc id, base⟩ →
         Vars dm tenv Θ n m' (Scope.fill dm tenv Γ x c U) env ∧ Frame dm tenv Θ n m m' := by
-  obtain ⟨idx, px, h1, h2, h3, h4⟩ := h.find_fill hf
+  obtain ⟨idx, px, h1, h2, h3, h4⟩ := h.find_fill hf (Var.obj_po ho)
   have ⟨px', idx', hl', hprov', hcase⟩ := hr
   rw [h1] at hl'
   cases hl'
@@ -2631,7 +2743,7 @@ theorem Vars.find_objs (hptr : 0 < dm.sizeofPointer) {m : Mem} {Γ : Scope} {env
         · simp only [Bool.or_eq_true, List.any_eq_true, beq_iff_eq]
           exact .inl ⟨l, hl', by omega⟩
         · simp [e.1, e3]
-      obtain ⟨id2, px2, h1', h2', -, h4'⟩ := hv.find_fill hf
+      obtain ⟨id2, px2, h1', h2', -, h4'⟩ := hv.find_fill hf (Var.obj_po ho)
       rw [h1] at h1'
       cases h1'
       have e2 : id2 = idx' := by
@@ -2702,16 +2814,195 @@ theorem Vars.length {m : Mem} : ∀ {Γ : Scope} {env : Env}, Vars dm tenv Θ n 
   | _ :: _, [], h => h.elim
   | _ :: _, (_, _) :: _, h => by simp [Vars.length h.2.2]
 
-/-- Two environments with distinct objects, one after the other. -/
+theorem Scope.pos_find : ∀ {Γ : Scope} {x : Ident},
+    (Γ.pos x).isSome = true → (Γ.find x).isSome = true := by
+  intro Γ x
+  induction Γ with
+  | nil => simp [Scope.pos]
+  | cons w Γ ih =>
+    simp only [Scope.pos, Scope.find, List.find?_cons]
+    cases h : w.name == x
+    · simp only [Bool.false_eq_true, ↓reduceIte]
+      exact ih
+    · simp
+
+/-- The entry at a position of the scope counted from its outermost entry
+(`Scope.pos`) is the object the name denotes (§6.2.1p4). -/
+theorem Vars.pos_lookup {m : Mem} {x : Ident} : ∀ {Γ : Scope} {env : Env} {k : Nat},
+    Vars dm tenv Θ n m Γ env → Γ.pos x = some k →
+    ∃ a, env.lookup x = some a ∧ env.reverse[k]? = some (x, a)
+  | [], _, _, _, h => by simp [Scope.pos] at h
+  | _ :: _, [], _, h, _ => h.elim
+  | w :: Γ, (y, p) :: env, k, h, hp => by
+    obtain ⟨hy, -, ht⟩ := h
+    simp only [Scope.pos] at hp
+    split at hp
+    · rename_i hwx
+      cases hp
+      have e : y = x := hy.symm.trans (beq_iff_eq.1 hwx)
+      subst e
+      refine ⟨p, by simp [List.lookup], ?_⟩
+      rw [List.reverse_cons, List.getElem?_append_right (by simp [ht.length]), ht.length]
+      simp
+    · rename_i hwx
+      obtain ⟨a, h1, h2⟩ := Vars.pos_lookup ht hp
+      have hxy : (x == y) = false := by
+        rw [beq_eq_false_iff_ne]
+        intro e
+        exact hwx (beq_iff_eq.2 (hy.trans e.symm))
+      refine ⟨a, by simp only [List.lookup, hxy]; exact h1, ?_⟩
+      rw [List.reverse_cons, List.getElem?_append_left]
+      · exact h2
+      · exact (List.getElem?_eq_some_iff.1 h2).1
+
+/-- The entry a name denotes, with what it says of the objects after it
+(`AtOK`). -/
+theorem Vars.find_at {m : Mem} {x : Ident} : ∀ {Γ : Scope} {env : Env} {v : Var},
+    Vars dm tenv Θ n m Γ env → Γ.find x = some v →
+    ∃ id p tl, env.lookup x = some p ∧ Slot dm tenv Θ n m v id p ∧ AtOK dm m v id tl ∧
+      ∀ (k : Nat) (z : Ident × Pointer), tl.reverse[k]? = some z → env.reverse[k]? = some z
+  | [], _, _, _, hf => by simp [Scope.find] at hf
+  | _ :: _, [], _, h, _ => h.elim
+  | w :: Γ, (y, p) :: env, v, h, hf => by
+    obtain ⟨hy, ⟨id, hh, -, hat⟩, ht⟩ := h
+    have hsuf : ∀ (k : Nat) (z : Ident × Pointer), env.reverse[k]? = some z → ((y, p) :: env).reverse[k]? = some z :=
+      fun k z hz => by
+        rw [List.reverse_cons, List.getElem?_append_left (List.getElem?_eq_some_iff.1 hz).1]
+        exact hz
+    simp only [Scope.find, List.find?_cons] at hf
+    split at hf
+    · rename_i hwx
+      cases hf
+      have hxy : (x == y) = true := by rw [← hy]; exact beq_iff_eq.2 (beq_iff_eq.1 hwx).symm
+      exact ⟨id, p, env, by simp only [List.lookup, hxy], hh, hat, hsuf⟩
+    · rename_i hwx
+      obtain ⟨id', p', tl, h1, h2, h3, h4⟩ := Vars.find_at ht hf
+      have hxy : (x == y) = false := by
+        rw [← hy, beq_eq_false_iff_ne]
+        intro e
+        rw [e, beq_self_eq_true] at hwx
+        cases hwx
+      exact ⟨id', p', tl, by simp only [List.lookup, hxy]; exact h1, h2, h3,
+        fun k z hz => hsuf k z (h4 k z hz)⟩
+
+theorem Scope.pos_lt : ∀ {Γ : Scope} {x : Ident} {i : Nat}, Γ.pos x = some i → i < Γ.length
+  | [], _, _, h => by simp [Scope.pos] at h
+  | w :: Γ, x, i, h => by
+    simp only [Scope.pos] at h
+    split at h
+    · cases h; simp
+    · have := Scope.pos_lt h; simp only [List.length_cons]; omega
+
+/-- The scope once the object of pointer type `x` holds the address of
+the object at position `k` (`Scope.point`), which `y` denotes there and
+whose address is `a`: the allocation of `x` holds `a`, and no other
+changed (§6.5.16.1p2). -/
+theorem Vars.point {m : Mem} {x y : Ident} {k : Nat} {a : Pointer} :
+    ∀ {Γ : Scope} {env : Env} {v : Var},
+    Vars dm tenv Θ n m Γ env → Γ.find x = some v → (∃ i, Γ.pos x = some i ∧ k < i) →
+    env.reverse[k]? = some (y, a) → (∃ q U, v.agg = some (.pointer q U)) →
+    ∃ id p, env.lookup x = some p ∧ Slot dm tenv Θ n m v id p ∧ id ∈ ids env ∧
+      ∀ m' : Mem, (∀ j, j ≠ id → m'.allocs[j]? = m.allocs[j]?) →
+        (n ≤ id ∨ Pres dm tenv (Θ id) id m m') →
+        Slot dm tenv Θ n m' { v with init := false, tgt := some (y, k) } id p →
+        HoldsP dm m' id a → Vars dm tenv Θ n m' (Γ.point x (y, k)) env
+  | [], _, _, _, hf, _, _, _ => by simp [Scope.find] at hf
+  | _ :: _, [], _, h, _, _, _, _ => h.elim
+  | w :: Γ, (z, p) :: env, v, h, hf, hk, he, hpt => by
+    obtain ⟨hz, ⟨id, hh, hid, hat⟩, ht⟩ := h
+    obtain ⟨i, hi, hki⟩ := hk
+    simp only [Scope.find, List.find?_cons] at hf
+    by_cases hwx : (w.name == x) = true
+    · rw [hwx] at hf
+      cases hf
+      have hxz : (x == z) = true := by rw [← hz]; exact beq_iff_eq.2 (beq_iff_eq.1 hwx).symm
+      simp only [Scope.pos, hwx, ↓reduceIte, Option.some.injEq] at hi
+      subst hi
+      have hlt : k < env.length := by rw [← ht.length]; exact hki
+      have he' : env.reverse[k]? = some (y, a) := by
+        rw [List.reverse_cons, List.getElem?_append_left (by simpa using hlt)] at he
+        exact he
+      refine ⟨id, p, by simp only [List.lookup, hxz], hh,
+        by simp only [ids, hh.prov]; exact List.mem_cons_self, fun m' ho hp hm' hP => ?_⟩
+      have ht' := Vars.upd ht hid ho hp
+      simp only [Scope.point, hwx, ↓reduceIte]
+      refine ⟨hz, ⟨id, hm', hid, fun _ _ x' k' htg => ?_⟩, ht'⟩
+      simp only [Option.some.injEq, Prod.mk.injEq] at htg
+      obtain ⟨rfl, rfl⟩ := htg
+      exact ⟨hpt, a, he', hP⟩
+    · have hwx' : (w.name == x) = false := by simpa using hwx
+      rw [hwx'] at hf
+      simp only [Scope.pos, hwx', Bool.false_eq_true, ↓reduceIte] at hi
+      have hlt : k < env.length := by
+        have := Scope.pos_lt hi
+        rw [ht.length] at this
+        omega
+      have he' : env.reverse[k]? = some (y, a) := by
+        rw [List.reverse_cons, List.getElem?_append_left (by simpa using hlt)] at he
+        exact he
+      obtain ⟨id', p', hl, hh', hid', hm⟩ := Vars.point ht hf ⟨i, hi, hki⟩ he' hpt
+      have hne : id' ≠ id := fun e => hid (e ▸ hid')
+      have hxz : (x == z) = false := by
+        rw [← hz, beq_eq_false_iff_ne]
+        exact fun e => (beq_eq_false_iff_ne.1 hwx') e.symm
+      refine ⟨id', p', by simp only [List.lookup, hxz]; exact hl, hh',
+        by simp only [ids, hh.prov]; exact List.mem_cons_of_mem _ hid', fun m' ho hp hm' hP => ?_⟩
+      simp only [Scope.point, hwx', Bool.false_eq_true, ↓reduceIte]
+      exact ⟨hz, ⟨id, hh.upd hne.symm ho hp, hid, hat.of_eq (ho id hne.symm)⟩,
+        hm m' ho hp hm' hP⟩
+
+/-- The object a pointer of the function points to where the scope
+records which one (`Scope.target`): the pointer holds its address
+(§6.5.3.2p3), and the name of the object still denotes it. -/
+theorem Vars.target {m : Mem} {Γ : Scope} {env : Env} {p y : Ident}
+    (h : Vars dm tenv Θ n m Γ env) (ht : Γ.target p = some y) :
+    ∃ idp pp a w idy, env.lookup p = some pp ∧ CellP dm m idp pp ∧ HoldsP dm m idp a ∧
+      env.lookup y = some a ∧ Γ.find y = some w ∧ Slot dm tenv Θ n m w idy a := by
+  unfold Scope.target at ht
+  split at ht
+  · rename_i v hf
+    split at ht
+    · rename_i x k htg
+      split at ht
+      · rename_i hc
+        cases ht
+        obtain ⟨hi, ho, hpos⟩ := hc
+        obtain ⟨idp, pp, tl, h1, h2, h3, h4⟩ := h.find_at hf
+        obtain ⟨⟨q, U, hl⟩, a, h5, h6⟩ := h3 hi ho y k htg
+        obtain ⟨⟨-, hcell, -⟩, -⟩ := (Slot.ptr_iffx hl).1 h2
+        obtain ⟨a', h7, h8⟩ := h.pos_lookup hpos
+        rw [h4 k _ h5] at h8
+        cases h8
+        obtain ⟨w, hw⟩ : ∃ w, Γ.find y = some w := by
+          cases e : Γ.find y with
+          | some w => exact ⟨w, rfl⟩
+          | none =>
+            exfalso
+            have := Scope.pos_find (Γ := Γ) (x := y)
+            rw [hpos, e] at this
+            exact absurd (this rfl) (by simp)
+        obtain ⟨idy, py, h9, h10, -⟩ := h.find hw
+        rw [h7] at h9
+        cases h9
+        exact ⟨idp, pp, a, w, idy, h1, hcell, h6, h7, hw, h10⟩
+      · cases ht
+    · cases ht
+  · cases ht
+
+/-- Two environments with distinct objects, one after the other, where no
+entry of the first points to an object of the function (`Var.tgt`), whose
+positions the second would move. -/
 theorem Vars.append {m : Mem} {Δ : Scope} {tl : Env} : ∀ {Γ : Scope} {env : Env},
-    Vars dm tenv Θ n m Γ env → Vars dm tenv Θ n m Δ tl → (∀ i ∈ ids env, i ∉ ids tl) → Vars dm tenv Θ n m (Γ ++ Δ) (env ++ tl)
-  | [], [], _, ht, _ => ht
-  | [], _ :: _, h, _, _ => h.elim
-  | _ :: _, [], h, _, _ => h.elim
-  | v :: Γ, (x, p) :: env, h, ht, hd => by
-    obtain ⟨hx, ⟨id, hh, hid⟩, hr⟩ := h
+    Vars dm tenv Θ n m Γ env → Vars dm tenv Θ n m Δ tl → (∀ i ∈ ids env, i ∉ ids tl) →
+    (∀ v ∈ Γ, v.tgt = none) → Vars dm tenv Θ n m (Γ ++ Δ) (env ++ tl)
+  | [], [], _, ht, _, _ => ht
+  | [], _ :: _, h, _, _, _ => h.elim
+  | _ :: _, [], h, _, _, _ => h.elim
+  | v :: Γ, (x, p) :: env, h, ht, hd, hn => by
+    obtain ⟨hx, ⟨id, hh, hid, -⟩, hr⟩ := h
     have hp := hh.prov
-    refine ⟨hx, ⟨id, hh, ?_⟩, Vars.append hr ht fun i hi => hd i ?_⟩
+    refine ⟨hx, ⟨id, hh, ?_, AtOK.none (.inr (hn v List.mem_cons_self))⟩,
+      Vars.append hr ht (fun i hi => hd i ?_) fun w hw => hn w (List.mem_cons_of_mem _ hw)⟩
     · show id ∉ ids (env ++ tl)
       rw [ids_append, List.mem_append]
       rintro (h1 | h1)
@@ -2725,7 +3016,7 @@ theorem Vars.disjoint {m : Mem} {tl : Env} : ∀ {Γ : Scope} {env : Env},
   | _, [], _, _, hi => by simp [ids] at hi
   | [], _ :: _, h, _, _ => h.elim
   | v :: Γ, (x, p) :: env, h, i, hi => by
-    obtain ⟨-, ⟨id, hh, hid⟩, hr⟩ := h
+    obtain ⟨-, ⟨id, hh, hid, -⟩, hr⟩ := h
     simp only [ids, hh.prov, List.mem_cons] at hi
     rcases hi with rfl | hi
     · exact fun h1 => hid (by
@@ -2916,7 +3207,7 @@ theorem Vars.pin {m : Mem} {x : Ident} {vi : Var} {K : Int} {id : AllocId} {base
   | [], _, _, hf, _ => by simp [Scope.find] at hf
   | _ :: _, [], h, _, _ => h.elim
   | w :: Γ, (y, p) :: env, h, hf, hlk => by
-    obtain ⟨hy, ⟨id', hh, hid⟩, ht⟩ := h
+    obtain ⟨hy, ⟨id', hh, hid, hat⟩, ht⟩ := h
     have hnp : ∀ q U, vi.agg ≠ some (.pointer q U) := fun q U e => by rw [hl] at e; cases e
     simp only [Scope.find, List.find?_cons] at hf
     by_cases hwx : (w.name == x) = true
@@ -2932,11 +3223,13 @@ theorem Vars.pin {m : Mem} {x : Ident} {vi : Var} {K : Int} {id : AllocId} {base
       subst id'
       simp only [Scope.put, hwx, ↓reduceIte]
       have hfz : vi.frozen = false := Var.not_frozen_ro hro
+      have hat' : AtOK dm m (vi.pin K) id env :=
+        hat.vac (fun q U e => absurd e (hnp q U)) rfl rfl fun h => h
       obtain ⟨-, h1⟩ := (Slot.obj_iff hnp hfz).1 hh
       have hnp' : ∀ q U, (vi.pin K).agg ≠ some (.pointer q U) := hnp
       refine ⟨hy, ⟨id, (Slot.obj_iffx hnp').2 ⟨⟨?_, ?_⟩, fun _ => ?_, fun c q U _ e => ?_,
         fun q U _ e => absurd e (hnp q U), fun q U e => absurd e (hnp q U),
-        fun q U _ e => absurd e (hnp q U)⟩, hid⟩,
+        fun q U _ e => absurd e (hnp q U)⟩, hid, hat'⟩,
         ht.retype (fun i hi => Typing.hide_ne fun e => hid (by rw [← e]; exact hi))
           (fun i hi => Typing.hide_ne (Nat.ne_of_lt (Nat.lt_of_lt_of_le hi hn))) (fun _ => rfl) rfl rfl⟩
       · rw [Typing.hide_eq, Var.gty_frozen (Var.pin_frozen vi K hl)]
@@ -2953,7 +3246,7 @@ theorem Vars.pin {m : Mem} {x : Ident} {vi : Var} {K : Int} {id : AllocId} {base
       simp only [Scope.put, hwx', Bool.false_eq_true, ↓reduceIte]
       have hne : id' ≠ id := fun e => hid (e ▸ hin)
       exact ⟨hy, ⟨id', hh.retype (Typing.hide_ne hne) (fun i hi => Typing.hide_ne (Nat.ne_of_lt (Nat.lt_of_lt_of_le hi hn)))
-        (fun _ => rfl) rfl rfl, hid⟩, Vars.pin hl hro hcn hn hK ht hf hlk⟩
+        (fun _ => rfl) rfl rfl, hid, hat⟩, Vars.pin hl hro hcn hn hK ht hf hlk⟩
 
 /-- The scope with the counter of a loop again after an iteration
 (`unpin`), under the typing that does not hide it: the counter is in the
@@ -2967,7 +3260,7 @@ theorem Vars.unpin {m m0 : Mem} {x : Ident} {vi : Var} {K : Int} {id : AllocId} 
   | [], _, _, hf, _ => by simp [Scope.find] at hf
   | _ :: _, [], h, _, _ => h.elim
   | w :: Γ, (y, p) :: env, h, hf, hlk => by
-    obtain ⟨hy, ⟨id', hh, hid⟩, ht⟩ := h
+    obtain ⟨hy, ⟨id', hh, hid, hat⟩, ht⟩ := h
     have hnp : ∀ q U, vi.agg ≠ some (.pointer q U) := fun q U e => by rw [hl] at e; cases e
     simp only [Scope.find, List.find?_cons] at hf
     by_cases hwx : (w.name == x) = true
@@ -2983,7 +3276,12 @@ theorem Vars.unpin {m m0 : Mem} {x : Ident} {vi : Var} {K : Int} {id : AllocId} 
       subst id'
       simp only [Scope.put, hwx, ↓reduceIte]
       obtain ⟨hs1, hs2⟩ := (Slot.obj_iff hnp hfz).1 hs
-      refine ⟨hy, ⟨id, (Slot.obj_iff hnp hfz).2 ⟨hs1, hs2.of_eq he⟩, hid⟩,
+      have hat' : AtOK dm m vi id env := fun hi ho x k ht => by
+        rw [hl] at hl
+        have h0 : ∀ q U, (vi.pin K).agg ≠ some (.pointer q U) := hnp
+        obtain ⟨⟨q, U, e⟩, -⟩ := hat hi ho x k ht
+        exact absurd e (h0 q U)
+      refine ⟨hy, ⟨id, (Slot.obj_iff hnp hfz).2 ⟨hs1, hs2.of_eq he⟩, hid, hat'⟩,
         ht.retype (fun i hi => (Typing.hide_ne fun e => hid (by rw [← e]; exact hi)).symm)
           (fun i hi => (Typing.hide_ne (Nat.ne_of_lt (Nat.lt_of_lt_of_le hi hn))).symm) (fun _ => rfl) rfl rfl⟩
     · have hwx' : (w.name == x) = false := by simpa using hwx
@@ -2996,8 +3294,8 @@ theorem Vars.unpin {m m0 : Mem} {x : Ident} {vi : Var} {K : Int} {id : AllocId} 
       simp only [Scope.put, hwx', Bool.false_eq_true, ↓reduceIte]
       have hne : id' ≠ id := fun e => hid (e ▸ hin)
       exact ⟨hy, ⟨id', hh.retype (Typing.hide_ne hne).symm
-        (fun i hi => (Typing.hide_ne (Nat.ne_of_lt (Nat.lt_of_lt_of_le hi hn))).symm) (fun _ => rfl) rfl rfl, hid⟩,
-        Vars.unpin hl hfz hn hs he ht hf hlk⟩
+        (fun i hi => (Typing.hide_ne (Nat.ne_of_lt (Nat.lt_of_lt_of_le hi hn))).symm) (fun _ => rfl) rfl rfl, hid,
+        hat⟩, Vars.unpin hl hfz hn hs he ht hf hlk⟩
 
 /-- A computation under the typing that hides the counter of a loop is
 one under the typing that does not: the counter is an object of the
@@ -3165,7 +3463,7 @@ theorem Vars.fillOut {m : Mem} {Γ : Scope} {env : Env} {f : Ident × Option Nat
     (h : Vars dm tenv Θ n m Γ env) (hf : Γ.find f.1 = some w) (hl : w.agg = some (.pointer q U))
     (hout : w.out = true) (hd : FillDone dm tenv Θ m env f) :
     Vars dm tenv Θ n m (Scope.fill dm tenv Γ f.1 f.2.1 f.2.2) env := by
-  obtain ⟨id, p, h1, hs, -, h4⟩ := h.find_fill hf
+  obtain ⟨id, p, h1, hs, -, h4⟩ := h.find_fill hf fun _ _ _ => .inr hout
   refine h4 m f.2.1 f.2.2 (fun _ _ => rfl) (.inr (Pres.refl _ _ _)) ?_
   cases hi : w.init
   case true =>
@@ -3274,7 +3572,8 @@ theorem Vars.fillOne {m : Mem} {Γ : Scope} {env : Env} {f : Ident × Option Nat
     have hnpT : ∀ q U, T ≠ .pointer q U := fun q U e => by
       rw [hwT, e] at hnp
       cases hnp
-    obtain ⟨id2, p2, h1, h2, -, h4⟩ := h.find_fill hf
+    obtain ⟨id2, p2, h1, h2, -, h4⟩ := h.find_fill hf fun q U e =>
+      absurd (hT.symm.trans e) fun e' => by cases e'; exact hnpT q U rfl
     rw [hl] at h1
     cases h1
     have e : id2 = id := by
@@ -3297,11 +3596,6 @@ theorem Vars.fillOne {m : Mem} {Γ : Scope} {env : Env} {f : Ident × Option Nat
     · simp [e']
 
 theorem Var.mark_fix (v : Var) (c : Option Nat) : (v.mark dm tenv c).fix = v.fix := by
-  unfold Var.mark
-  repeat' split
-  all_goals rfl
-
-theorem Var.mark_out (v : Var) (c : Option Nat) : (v.mark dm tenv c).out = v.out := by
   unfold Var.mark
   repeat' split
   all_goals rfl
