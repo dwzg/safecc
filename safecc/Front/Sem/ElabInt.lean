@@ -746,7 +746,6 @@ theorem elab_int (hs : Sane dm) (hc : ctx.dm = dm) :
         | exact (Ev.logOr evA evB).congr fun m => by
               cases hA : val dm σ m a <;> cases hB : val dm σ m b <;>
                 simp [val, hA, hB, bind, Except.bind, pure, Except.pure]
-        | (trace_state; sorry)
     · cases ht
   | .cond c a b, n + 1, s, k, v0, v, s1, s', ha, ht, he, hr => by
     simp only [ty] at ht

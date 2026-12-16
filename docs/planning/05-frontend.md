@@ -490,6 +490,35 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      runs forever. The
      proof rests on the core interpreter's results being stable under
      more fuel (`safecc.C.InterpMono`).
+     The fifth fragment adds pointers and arrays to the first
+     (`safecc.Front.Sem.Ptr`): expressions without side effects whose
+     objects have integer types, pointer types that are not
+     `volatile`-qualified and array types of a known length, built from
+     them. `pty` classifies such an expression as an lvalue of an
+     object type or a value (§6.3.2.1p1); `ev` gives the pointer to the
+     object an lvalue designates, or the value, and `pval` converts an
+     lvalue to the value its object holds, or an array to a pointer to
+     its first element (§6.3.2.1p2, p3). `&E` and `*E` are §6.5.3.2p3,
+     p4; `E1[E2]` is `*((E1)+(E2))` (§6.5.2.1p2), with either operand
+     the pointer; `p + n` and `p - n` move by elements within the array
+     object or one past it (§6.5.6p8), and `p - q` is the difference of
+     the subscripts (§6.5.6p9); pointers into the same object compare
+     by address (§6.5.8p5), and pointers are equal where they point to
+     the same place (§6.5.9p6). The objects and pointers are those of
+     the memory model of the core semantics. As GCC and Clang, the
+     implementation takes the distance in bytes of `p - q` to be a
+     value of `ptrdiff_t`. The theorem `elab_ptr`
+     (`safecc.Front.Sem.ElabPtr`) states that, without the checks of
+     the safe profile, an lvalue the elaborator gives evaluates in the
+     core interpreter to the pointer `ev` gives, and a value to the
+     value `pval` gives, in every memory whose objects are no larger
+     than the largest value of `ptrdiff_t` (`Small`, a limit GCC and
+     Clang have too). It is a refinement: where `pval` gives undefined
+     behaviour nothing is claimed, because the core program computes
+     `p - n` as `p + (-n)` in `ptrdiff_t`, which is defined for some
+     `n` too large for `p - n` to be. It holds for a data model whose
+     `ptrdiff_t` is signed and no wider than `long` (`PSane`), which
+     both targets' are (`psane_lp64`, `psane_ilp32`).
    - *What is trusted.* For the rest the elaborator defines the meaning
      of the surface syntax, clause by clause. It is reviewed against
      the standard and tested: unit tests
