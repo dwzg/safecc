@@ -279,10 +279,49 @@ def arr : Mem × Pointer × Pointer :=
     | none => (m, pa, Pointer.null)
   | none => (Mem.empty 64, Pointer.null, Pointer.null)
 
-def σp : PEnv := fun y =>
-  if y == "a" then some (.obj (.array (.int .int) 3) false arr.2.1)
-  else if y == "p" then some (.obj (.pointer {} (.int .int)) false arr.2.2)
-  else none
+/-- `struct S { int x; int *q; int y[2]; }` and
+`union U { int i; unsigned char b; }`, laid out as on LP64. -/
+def tagsS : TypeEnv :=
+  let s : CompositeDef := { kind := .struct, tag := "S", members :=
+    [⟨"x", .int .int⟩, ⟨"q", .pointer {} (.int .int)⟩, ⟨"y", .array (.int .int) 2⟩] }
+  let u : CompositeDef := { kind := .union, tag := "U", members :=
+    [⟨"i", .int .int⟩, ⟨"b", .int .uchar⟩] }
+  (((TypeEnv.define dm [] s).bind (TypeEnv.define dm · u))).getD []
+
+-- §6.7.2.1p15: the members in order, each aligned (the psABI's layout)
+#guard memberOffset? tagsS .struct "S" "q" == some (8, .pointer {} (.int .int))
+#guard memberOffset? tagsS .struct "S" "y" == some (16, .array (.int .int) 2)
+-- §6.7.2.1p16: every member of a union at offset 0
+#guard memberOffset? tagsS .union "U" "b" == some (0, .int .uchar)
+
+/-- `struct S s = {5, &a[2], {7, 8}};`, `struct S *ps = &s;` and
+`union U u = {0x0102};` after the array and the pointer. -/
+def sm : Mem × Pointer × Pointer × Pointer :=
+  let pa := arr.2.1
+  let bs := Mem.encodeInt 4 5 ++ Mem.encodeInt 4 0 ++ Mem.encodePtr 8 { pa with addr := pa.addr + 8 }
+    ++ Mem.encodeInt 4 7 ++ Mem.encodeInt 4 8
+  match arr.1.alloc .object 24 8 false bs with
+  | some (m, id) =>
+    let ps : Pointer := ⟨.alloc id, (m.allocs.getD id default).base⟩
+    match m.alloc .object 8 8 false (Mem.encodePtr 8 ps) with
+    | some (m, id') =>
+      let pps : Pointer := ⟨.alloc id', (m.allocs.getD id' default).base⟩
+      match m.alloc .object 4 4 false (Mem.encodeInt 4 0x0102) with
+      | some (m, id'') => (m, ps, pps, ⟨.alloc id'', (m.allocs.getD id'' default).base⟩)
+      | none => (m, ps, pps, Pointer.null)
+    | none => (m, ps, Pointer.null, Pointer.null)
+  | none => (arr.1, Pointer.null, Pointer.null, Pointer.null)
+
+def σp : PEnv where
+  ids y :=
+    if y == "a" then some (.obj (.array (.int .int) 3) false arr.2.1)
+    else if y == "p" then some (.obj (.pointer {} (.int .int)) false arr.2.2)
+    else if y == "s" then some (.obj (.composite .struct "S") false sm.2.1)
+    else if y == "ps" then some (.obj (.pointer {} (.composite .struct "S")) false sm.2.2.1)
+    else if y == "u" then some (.obj (.composite .union "U") false sm.2.2.2)
+    else none
+  tags := tagsS
+  cq k tag f := k == .struct && tag == "S" && f == "x"
 
 def a : Ast.Expr := .ident "a"
 def p : Ast.Expr := .ident "p"
@@ -292,9 +331,10 @@ def addr (e : Ast.Expr) : Ast.Expr := .unary "&" e
 
 /-- The value of an expression of the fragment, as an integer. -/
 def pvalOf (e : Ast.Expr) : Except UB Int := do
-  match ← pval dm σp arr.1 e with
+  match ← pval dm σp sm.1 e with
   | .int x => return x
   | .ptr q => return q.addr
+  | .agg bs => return bs.length
 
 def pbase : Int := arr.2.1.addr
 
@@ -330,6 +370,36 @@ def pbase : Int := arr.2.1.addr
 #guard pty dm σp (bin .add a p) matches none
 #guard pty dm σp (addr (c 1)) matches none
 
+def mem (e : Ast.Expr) (f : String) : Ast.Expr := .member e false f
+def arw (e : Ast.Expr) (f : String) : Ast.Expr := .member e true f
+def s' : Ast.Expr := .ident "s"
+def ps : Ast.Expr := .ident "ps"
+def u : Ast.Expr := .ident "u"
+
+-- §6.5.2.3p3: `s.x` designates the member, an lvalue; `x` is declared
+-- `const`, so the lvalue is `const`-qualified
+#guard pty dm σp (mem s' "x") matches some (.lv (.int .int) true)
+#guard pvalOf (mem s' "x") matches .ok 5
+#guard (pvalOf (addr (mem s' "q"))).toOption == some (sm.2.1.addr + 8)
+#guard pvalOf (deref (mem s' "q")) matches .ok 30
+#guard pvalOf (idx (mem s' "y") (c 1)) matches .ok 8
+#guard pvalOf (bin .sub (addr (idx (mem s' "y") (c 1))) (mem s' "y")) matches .ok 1
+-- §6.5.2.3p4: `ps->y` is `(*ps).y`
+#guard pvalOf (arw ps "x") matches .ok 5
+#guard pvalOf (idx (arw ps "y") (c 0)) matches .ok 7
+#guard pvalOf (mem (deref ps) "y" |> (idx · (c 1))) matches .ok 8
+#guard pvalOf (arw (addr s') "q" |> deref) matches .ok 30
+-- §6.5.2.3p6 and §6.2.6.1p7: the members of a union overlap; the byte at
+-- the lowest address of `0x0102` is `2` on a little-endian machine
+#guard pvalOf (mem u "i") matches .ok 0x0102
+#guard pvalOf (mem u "b") matches .ok 2
+-- a structure value is its bytes (§6.2.6.1p4)
+#guard pvalOf s' matches .ok 24
+-- outside the fragment: no such member, `.` on a pointer, `->` on a structure
+#guard pty dm σp (mem s' "z") matches none
+#guard pty dm σp (mem ps "x") matches none
+#guard pty dm σp (arw s' "x") matches none
+
 /-- The theorem applies: on LP64, without the checks of the safe profile,
 the elaborator's core expression for an expression of the fragment
 evaluates, where the surface semantics gives a value, to that value. -/
@@ -338,7 +408,7 @@ example (n : Nat) (e : Ast.Expr) (cl : Cl) (s : Elab.St) (ctx : Ctx Stmt) (env :
     {v0 v : Elab.EV} {s1 s' : Elab.St}
     (he : Elab.elabExpr n e s = .ok (v0, s1)) (hr : Elab.rval v0 s1 = .ok (v, s')) :
     v.t = cl.vt ∧ REv dm ctx env v.e cl.vt (fun m => pval dm σp m e) := by
-  obtain ⟨-, -, -, h4, h5⟩ := (elab_ptr psane_lp64 hc e n ha ht he).rval psane_lp64 hc ht hr
+  obtain ⟨-, -, -, h4, h5⟩ := (elab_ptr psane_lp64 hc e n ha ht he).rval psane_lp64 hc ha ht hr
   exact ⟨h4, h5⟩
 
 end SemTests

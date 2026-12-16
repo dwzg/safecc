@@ -41,8 +41,8 @@ repository has:
   expressions whose operands may assign to, increment or decrement
   integer objects, with the unsequenced side effects of §6.5p2
   undefined and every order of evaluation of operands (§6.5p3) giving
-  the same result, on pointers and arrays in expressions without side
-  effects, and on the statements `if`, `while`, `do`, `for`,
+  the same result, on pointers, arrays and the members of structures
+  and unions in expressions without side effects, and on the statements `if`, `while`, `do`, `for`,
   `break`, `continue`, blocks and expression statements built from
   those expressions: a semantics of them written from clauses 6.5
   and 6.8 (`safecc.Front.Sem`) and the theorems that the core code the

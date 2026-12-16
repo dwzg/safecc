@@ -519,6 +519,16 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      `n` too large for `p - n` to be. It holds for a data model whose
      `ptrdiff_t` is signed and no wider than `long` (`PSane`), which
      both targets' are (`psane_lp64`, `psane_ilp32`).
+     The fragment also has structures and unions: complete structure
+     and union types are object types, `E.f` and `E->f` designate the
+     member at its offset (§6.5.2.3p3, p4), `const` where `E` or the
+     member's declaration is, and the value of a structure or union is
+     its bytes (§6.2.6.1p4). The layout is the implementation's
+     (§6.7.2.1p15–p17): the surface semantics takes the core
+     semantics' `TypeEnv`, and `elab_ptr` assumes that the elaborator
+     and the core program have that one, without bit-fields, flexible
+     array members, anonymous members or `volatile` members
+     (`PAgrees`).
    - *What is trusted.* For the rest the elaborator defines the meaning
      of the surface syntax, clause by clause. It is reviewed against
      the standard and tested: unit tests
