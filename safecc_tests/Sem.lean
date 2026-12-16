@@ -4,6 +4,7 @@ import safecc.Front.Sem.ElabEff
 import safecc.Front.Sem.Order
 import safecc.Front.Sem.ElabPtr
 import safecc.Front.Sem.ElabPAssign
+import safecc.Front.Sem.ElabPEff
 
 /-!
 # The surface semantics of integer expressions and assignments
@@ -515,6 +516,52 @@ def v' : Ast.Expr := .ident "v"
 -- a pointer to an object that is no array may point one past it (§6.5.6p7)
 #guard (runP (.postfix false ps) ps).toOption.isSome
 
+/-! ## Pointers and arrays with side effects -/
+
+/-- The value of `e` as an integer (an address relative to `a`), then
+the value of `r` in the memory after it; `none` for unsequenced
+accesses, `some (.error _)` for another undefined behaviour. -/
+def qrun1 (e r : Ast.Expr) : Option (Except UB (Int × Int)) :=
+  match qval dm σp sm.1 e with
+  | .error .unseq => none
+  | .error (.ub u) => some (.error u)
+  | .ok (w, m', _) =>
+    let x : Int := match w with
+      | .int x => x
+      | .ptr q => q.addr - pbase
+      | _ => 0
+    match pval dm σp m' r with
+    | .ok (.int y) => some (.ok (x, y))
+    | .ok (.ptr q) => some (.ok (x, q.addr - pbase))
+    | .ok _ => some (.ok (x, 0))
+    | .error u => some (.error u)
+
+-- §6.5.2.4p2: `*p++` is the object `p` pointed to; `p` is moved
+#guard qrun1 (deref (.postfix false p)) p matches some (.ok (20, 8))
+#guard qrun1 (asn (deref (.postfix false p)) (c 7)) (idx a (c 1)) matches some (.ok (7, 7))
+-- §6.5.16p3: `E1 = E2 = E3` stores right to left
+#guard qrun1 (asn (idx a (c 0)) (asn (idx a (c 2)) (c 5))) (bin .add (idx a (c 0)) (idx a (c 2)))
+  matches some (.ok (5, 10))
+-- §6.5.17p2: the comma orders the store before the read
+#guard qrun1 (.comma (asn (idx a (c 0)) (c 1)) (idx a (c 0))) (c 0) matches some (.ok (1, 0))
+-- §6.5p2: a store and a read of the same bytes, unsequenced
+#guard qrun1 (bin .add (.postfix false (idx a (c 0))) (idx a (c 0))) (c 0) matches none
+#guard qrun1 (asn (deref p) (.postfix false (idx a (c 1)))) (c 0) matches none
+-- through different lvalues: `p[0]` is `a[1]`, and the members of a union
+-- overlap; `u.b` is read before `u.i` is stored (§6.5.16p3)
+#guard qrun1 (bin .add (asn (idx p (c 0)) (c 1)) (idx a (c 1))) (c 0) matches none
+#guard qrun1 (bin .add (mem u "i") (asn (mem u "b") (c 1))) (c 0) matches none
+#guard qrun1 (asn (mem u "i") (mem u "b")) (mem u "i") matches some (.ok (2, 2))
+-- bytes that do not overlap: `a[0]` and `a[1]`
+#guard qrun1 (bin .add (.prefix false (idx a (c 0))) (.prefix false (idx a (c 1)))) (c 0)
+  matches some (.ok (32, 0))
+-- §6.5.16.2p3: `E1 += E2` reads `E1`, which `E2` must not modify
+#guard qrun1 (casn "+=" (idx a (c 0)) (asn (idx a (c 0)) (c 1))) (c 0) matches none
+#guard qrun1 (casn "+=" (idx a (c 0)) (asn (idx a (c 1)) (c 1))) (idx a (c 0))
+  matches some (.ok (11, 11))
+-- undefined behaviour of the operators, as before
+#guard qrun1 (idx a (.postfix false (idx a (c 0)))) (c 0) matches some (.error .outOfBounds)
+
 /-- The theorem applies: the core expression the elaborator gives for an
 assignment of the fragment gives the value and the memory `asg` gives. -/
 example (n : Nat) (e : Ast.Expr) (t : CType) (s : Elab.St) (ctx : Ctx Stmt) (env : C.Env)
@@ -522,5 +569,15 @@ example (n : Nat) (e : Ast.Expr) (t : CType) (s : Elab.St) (ctx : Ctx Stmt) (env
     {v : Elab.EV} {s' : Elab.St} (he : Elab.elabExpr n e s = .ok (v, s')) :
     v.t = t ∧ MEv dm ctx env v.e t (fun m => asg dm σp m e) :=
   elab_pasg psane_lp64 hc ha ht he
+
+/-- The theorem applies: the core expression the elaborator gives for an
+expression of the fragment with side effects gives the value and the
+memory `qval` gives. -/
+example (n : Nat) (e : Ast.Expr) (c : Cl) (s : Elab.St) (ctx : Ctx Stmt) (env : C.Env)
+    (ha : PAgrees dm σp s ctx env) (hc : ctx.dm = dm) (ht : qty dm σp e = some c)
+    {v w : Elab.EV} {s' s'' : Elab.St} (he : Elab.elabExpr n e s = .ok (v, s'))
+    (hr : Elab.rval v s' = .ok (w, s'')) :
+    QR dm ctx env w.e c.vt (fun m => qval dm σp m e) :=
+  ((elab_peff psane_lp64 hc e n ha ht he).rval psane_lp64 hc ha ht hr).2.2.2.2
 
 end SemTests

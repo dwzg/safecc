@@ -1,0 +1,2095 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.Front.Sem.PEff
+import safecc.Front.Sem.ElabPAssign
+import safecc.Front.Sem.Order
+import safecc.Front.Sem.ElabEff
+
+/-!
+# The elaborator on pointers and arrays with side effects
+
+The theorem (`elab_peff`): for an expression of the fragment of
+`safecc.Front.Sem.PEff`, where the surface semantics gives a value, a
+memory and the accesses of the evaluation, the core expression the
+elaborator gives evaluates, in the core interpreter, to that value and
+that memory. As `elab_ptr` and `elab_pasg`, it is a refinement, for the
+elaborator without the checks of the safe profile, in memories whose
+objects are no larger than the largest value of `ptrdiff_t`: the checks
+of the accesses (§6.5p2) only add evaluations the surface semantics
+rejects, and nothing here depends on them.
+
+The relations `QR` and `QL` are those of `elab_ptr` with the memory
+passed from one operand to the next: an operand is evaluated in the
+memory the operands before it have left. A store keeps the sizes of the
+allocations, so the memories stay small (`Small.store`).
+-/
+
+namespace safecc.Front.Sem
+
+open safecc.C safecc.C.Interp safecc.Front.Elab
+
+variable {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env}
+
+/-- The core rvalue `ce` evaluates, with enough fuel, in every small
+memory where `r` gives a value, a memory and accesses, to that value of
+type `t` and that memory, which is small too. -/
+def QR (dm : DataModel) (ctx : Ctx Stmt) (env : C.Env) (ce : Expr) (t : CType)
+    (r : Mem → Except Err (SV × Mem × BFoot)) : Prop :=
+  ∃ N, ∀ f, N ≤ f → ∀ m, Small dm m → ∀ v m' fp, r m = .ok (v, m', fp) →
+    Fits dm t v ∧ Small dm m' ∧ evalRv ctx env f ce m = .ok (toVal t v, m')
+
+/-- The core lvalue `ce` evaluates as `r` says: to the pointer it gives. -/
+def QL (dm : DataModel) (ctx : Ctx Stmt) (env : C.Env) (ce : Expr)
+    (r : Mem → Except Err (SV × Mem × BFoot)) : Prop :=
+  ∃ N, ∀ f, N ≤ f → ∀ m, Small dm m → ∀ v m' fp, r m = .ok (v, m', fp) →
+    ∃ p, v = .ptr p ∧ Small dm m' ∧ evalLv ctx env f ce m = .ok (p, m')
+
+/-- `QR` for another surface function, which gives a result only where
+the first gives the same value and memory. -/
+theorem QR.mono {ce : Expr} {t : CType} {r r' : Mem → Except Err (SV × Mem × BFoot)}
+    (h : QR dm ctx env ce t r)
+    (hr : ∀ m, Small dm m → ∀ v m' fp, r' m = .ok (v, m', fp) → ∃ fp', r m = .ok (v, m', fp')) :
+    QR dm ctx env ce t r' := by
+  obtain ⟨N, hN⟩ := h
+  refine ⟨N, fun f hf m hm v m' fp hv => ?_⟩
+  obtain ⟨fp', h'⟩ := hr m hm v m' fp hv
+  exact hN f hf m hm v m' fp' h'
+
+theorem QL.mono {ce : Expr} {r r' : Mem → Except Err (SV × Mem × BFoot)}
+    (h : QL dm ctx env ce r)
+    (hr : ∀ m, Small dm m → ∀ v m' fp, r' m = .ok (v, m', fp) → ∃ fp', r m = .ok (v, m', fp')) :
+    QL dm ctx env ce r' := by
+  obtain ⟨N, hN⟩ := h
+  refine ⟨N, fun f hf m hm v m' fp hv => ?_⟩
+  obtain ⟨fp', h'⟩ := hr m hm v m' fp hv
+  exact hN f hf m hm v m' fp' h'
+
+theorem qbind_ok {α β : Type} {x : Except Err α} {f : α → Except Err β} {b : β} :
+    (x >>= f) = .ok b ↔ ∃ a, x = .ok a ∧ f a = .ok b := by
+  cases x <;> simp [bind, Except.bind]
+
+/-- A store keeps the sizes of the allocations. -/
+theorem Small.store {m m' : Mem} {p : Pointer} {bs : List MemByte} {al : Nat} (hm : Small dm m)
+    (h : m.storeBytes p bs al = .ok m') : Small dm m' := by
+  obtain ⟨id, off, a, -, ha, -, rfl⟩ := storeBytes_ok h
+  intro b hb
+  rcases List.mem_or_eq_of_mem_set hb with hb | rfl
+  · exact hm b hb
+  · exact hm a (List.mem_of_getElem? ha)
+
+theorem QR.small {ce : Expr} {t : CType} {r : Mem → Except Err (SV × Mem × BFoot)}
+    (h : QR dm ctx env ce t r) {m m' : Mem} {v : SV} {fp : BFoot} (hm : Small dm m)
+    (hr : r m = .ok (v, m', fp)) : Small dm m' := by
+  obtain ⟨N, hN⟩ := h
+  exact (hN N (Nat.le_refl _) m hm v m' fp hr).2.1
+
+theorem QL.small {ce : Expr} {r : Mem → Except Err (SV × Mem × BFoot)}
+    (h : QL dm ctx env ce r) {m m' : Mem} {v : SV} {fp : BFoot} (hm : Small dm m)
+    (hr : r m = .ok (v, m', fp)) : Small dm m' := by
+  obtain ⟨N, hN⟩ := h
+  obtain ⟨_, _, h', _⟩ := hN N (Nat.le_refl _) m hm v m' fp hr
+  exact h'
+
+theorem QR.const (hc : ctx.dm = dm) {k : IntKind} {x : Int} (h : dm.inRange k x) :
+    QR dm ctx env (.intConst k x) (.int k) (fun m => .ok (.int x, m, {})) := by
+  obtain ⟨N, hN⟩ := REv.const (env := env) hc h
+  refine ⟨N, fun f hf m hm v m' fp hv => ?_⟩
+  simp only [Except.ok.injEq, Prod.mk.injEq] at hv
+  obtain ⟨rfl, rfl, rfl⟩ := hv
+  obtain ⟨h1, h2⟩ := hN f hf m hm _ rfl
+  exact ⟨h1, hm, h2⟩
+
+theorem qmap_ok {r : Mem → Except Err (SV × Mem × BFoot)} {g : Mem → SV → Except UB SV}
+    {m : Mem} {w : SV} {m' : Mem} {fp : BFoot} (h : qmap r g m = .ok (w, m', fp)) :
+    ∃ v, r m = .ok (v, m', fp) ∧ g m' v = .ok w := by
+  unfold qmap at h
+  obtain ⟨⟨v, m1, f⟩, h1, h⟩ := qbind_ok.1 h
+  obtain ⟨w', h2, h⟩ := qbind_ok.1 h
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+  obtain ⟨rfl, rfl, rfl⟩ := h
+  exact ⟨v, h1, lift_ok h2⟩
+
+theorem QL.var {c : Ident} {p : Pointer} (hl : (env.lookup c <|> ctx.globals.lookup c) = some p) :
+    QL dm ctx env (.var c) (fun m => .ok (.ptr p, m, {})) := by
+  obtain ⟨N, hN⟩ := LEv.var (dm := dm) (ctx := ctx) hl
+  refine ⟨N, fun f hf m hm v m' fp hv => ?_⟩
+  simp only [Except.ok.injEq, Prod.mk.injEq] at hv
+  obtain ⟨rfl, rfl, rfl⟩ := hv
+  obtain ⟨q, h1, h2⟩ := hN f hf m hm _ rfl
+  exact ⟨q, h1, hm, h2⟩
+
+theorem QR.load_int (hs : Sane dm) (hc : ctx.dm = dm) {k : IntKind} {ce : Expr}
+    {r : Mem → Except Err (SV × Mem × BFoot)} (h : QL dm ctx env ce r) :
+    QR dm ctx env (.load (.int k) ce) (.int k)
+      (qmap r fun m v => (readInt dm m k v.toPtr).map .int) := by
+  obtain ⟨N, hN⟩ := h
+  refine ⟨N + 1, fun f hf m hm w m' fp hv => ?_⟩
+  obtain ⟨v, hr, hv⟩ := qmap_ok hv
+  obtain ⟨p, rfl, hm', hp⟩ := hN (f - 1) (by omega) m hm _ _ _ hr
+  cases hx : readInt dm m' k p with
+  | error u => simp [SV.toPtr, hx, Except.map] at hv
+  | ok x =>
+    simp only [SV.toPtr, hx, Except.map, Except.ok.injEq] at hv
+    subst hv
+    refine ⟨readInt_inRange hs hx, hm', ?_⟩
+    obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+    rw [evalRv]
+    simp only [Nat.add_sub_cancel] at hp
+    unfold readInt at hx
+    simp only [bind, StateT.bind, hp]
+    cases h1 : m'.loadBytes p (dm.sizeOf k) (dm.sizeOf k) with
+    | error u => simp [h1, bind, Except.bind] at hx
+    | ok bs =>
+      simp only [h1, bind, Except.bind] at hx
+      ev_simp [Interp.loadVal, Interp.sizeAlignOf, sizeAlign, hc, h1, hx, toVal, SV.toInt]
+
+theorem QR.load_ptr (hc : ctx.dm = dm) {q : Quals} {t : CType} {ce : Expr}
+    {r : Mem → Except Err (SV × Mem × BFoot)} (h : QL dm ctx env ce r) :
+    QR dm ctx env (.load (.pointer q t) ce) (.pointer q t)
+      (qmap r fun m v => (readPtr dm m v.toPtr).map .ptr) := by
+  obtain ⟨N, hN⟩ := h
+  refine ⟨N + 1, fun f hf m hm w m' fp hv => ?_⟩
+  obtain ⟨v, hr, hv⟩ := qmap_ok hv
+  obtain ⟨p, rfl, hm', hp⟩ := hN (f - 1) (by omega) m hm _ _ _ hr
+  cases hx : readPtr dm m' p with
+  | error u => simp [SV.toPtr, hx, Except.map] at hv
+  | ok x =>
+    simp only [SV.toPtr, hx, Except.map, Except.ok.injEq] at hv
+    subst hv
+    refine ⟨trivial, hm', ?_⟩
+    obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+    rw [evalRv]
+    simp only [Nat.add_sub_cancel] at hp
+    unfold readPtr at hx
+    simp only [bind, StateT.bind, hp]
+    cases h1 : m'.loadBytes p dm.sizeofPointer dm.sizeofPointer with
+    | error u => simp [h1, bind, Except.bind] at hx
+    | ok bs =>
+      simp only [h1, bind, Except.bind] at hx
+      ev_simp [Interp.loadVal, Interp.sizeAlignOf, sizeAlign, hc, h1, hx, toVal, SV.toPtr]
+
+theorem QR.load_agg {k : CompositeKind} {tag : String} {n a : Nat} {ce : Expr}
+    {r : Mem → Except Err (SV × Mem × BFoot)}
+    (hsz : sizeAlign ctx.dm ctx.tenv (.composite k tag) = some (n, a))
+    (h : QL dm ctx env ce r) :
+    QR dm ctx env (.load (.composite k tag) ce) (.composite k tag)
+      (qmap r fun m v => .agg <$> m.loadBytes v.toPtr n a) := by
+  obtain ⟨N, hN⟩ := h
+  refine ⟨N + 1, fun f hf m hm w m' fp hv => ?_⟩
+  obtain ⟨v, hr, hv⟩ := qmap_ok hv
+  obtain ⟨p, rfl, hm', hp⟩ := hN (f - 1) (by omega) m hm _ _ _ hr
+  cases hx : m'.loadBytes p n a with
+  | error u => simp [SV.toPtr, hx, Functor.map, Except.map] at hv
+  | ok bs =>
+    simp only [SV.toPtr, hx, Functor.map, Except.map, Except.ok.injEq] at hv
+    subst hv
+    refine ⟨trivial, hm', ?_⟩
+    obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+    rw [evalRv]
+    simp only [Nat.add_sub_cancel] at hp
+    simp only [bind, StateT.bind, hp]
+    ev_simp [Interp.loadVal, Interp.sizeAlignOf, hsz, hx, toVal]
+
+theorem QR.addrOf {q : Quals} {t : CType} {ce : Expr} {r : Mem → Except Err (SV × Mem × BFoot)}
+    (h : QL dm ctx env ce r) : QR dm ctx env (.addrOf ce) (.pointer q t) r := by
+  obtain ⟨N, hN⟩ := h
+  refine ⟨N + 1, fun f hf m hm v m' fp hv => ?_⟩
+  obtain ⟨p, rfl, hm', hp⟩ := hN (f - 1) (by omega) m hm v m' fp hv
+  obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+  simp only [Nat.add_sub_cancel] at hp
+  refine ⟨trivial, hm', ?_⟩
+  rw [evalRv]
+  simp [bind, StateT.bind, hp, Except.bind, pure, StateT.pure, Except.pure, toVal, SV.toPtr]
+
+theorem QR.decay {q : Quals} {t : CType} {ce : Expr} {r : Mem → Except Err (SV × Mem × BFoot)}
+    (h : QL dm ctx env ce r) : QR dm ctx env (.decay ce) (.pointer q t) r := by
+  obtain ⟨N, hN⟩ := h
+  refine ⟨N + 1, fun f hf m hm v m' fp hv => ?_⟩
+  obtain ⟨p, rfl, hm', hp⟩ := hN (f - 1) (by omega) m hm v m' fp hv
+  obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+  simp only [Nat.add_sub_cancel] at hp
+  refine ⟨trivial, hm', ?_⟩
+  rw [evalRv]
+  simp [bind, StateT.bind, hp, Except.bind, pure, StateT.pure, Except.pure, toVal, SV.toPtr]
+
+theorem QL.deref {q : Quals} {t : CType} {ce : Expr} {r : Mem → Except Err (SV × Mem × BFoot)}
+    (h : QR dm ctx env ce (.pointer q t) r) : QL dm ctx env (.deref ce) r := by
+  obtain ⟨N, hN⟩ := h
+  refine ⟨N + 1, fun f hf m hm v m' fp hv => ?_⟩
+  obtain ⟨hf', hm', hp⟩ := hN (f - 1) (by omega) m hm v m' fp hv
+  obtain ⟨p, rfl⟩ := hf'.ptr
+  obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+  simp only [Nat.add_sub_cancel] at hp
+  refine ⟨p, rfl, hm', ?_⟩
+  rw [evalLv]
+  simp [bind, StateT.bind, hp, Except.bind, toVal, SV.toPtr, act, Interp.asPtr, pure,
+    StateT.pure, Except.pure]
+
+theorem QL.member {ce : Expr} {r : Mem → Except Err (SV × Mem × BFoot)} {k : CompositeKind}
+    {tag f : String} {o : Nat} {t : CType} (hc : ctx.dm = dm)
+    (hm : memberOffset? ctx.tenv k tag f = some (o, t)) (h : QL dm ctx env ce r) :
+    QL dm ctx env (.member ce k tag f) (qmap r fun _ v =>
+      .ok (.ptr { v.toPtr with addr := (v.toPtr.addr + o) % 2 ^ (8 * dm.sizeofPointer) })) := by
+  obtain ⟨N, hN⟩ := h
+  refine ⟨N + 1, fun g hg m hm' w m' fp hv => ?_⟩
+  obtain ⟨v, hr, hv⟩ := qmap_ok hv
+  cases hv
+  obtain ⟨p, rfl, hs', hp⟩ := hN (g - 1) (by omega) m hm' _ _ _ hr
+  obtain ⟨g, rfl⟩ : ∃ g', g = g' + 1 := ⟨g - 1, by omega⟩
+  simp only [Nat.add_sub_cancel] at hp
+  refine ⟨_, rfl, hs', ?_⟩
+  rw [evalLv]
+  simp [bind, StateT.bind, hp, Except.bind, SV.toPtr, act, Interp.memberPtr, hm, hc, pure,
+    StateT.pure, Except.pure]
+
+theorem qbin_ok {r1 r2 : Mem → Except Err (SV × Mem × BFoot)} {g : Mem → SV → SV → Except UB SV}
+    {m : Mem} {w : SV} {m' : Mem} {fp : BFoot} (h : qbin r1 r2 g m = .ok (w, m', fp)) :
+    ∃ v1 m1 f1 v2 f2, r1 m = .ok (v1, m1, f1) ∧ r2 m1 = .ok (v2, m', f2) ∧
+      g m' v1 v2 = .ok w ∧ f1.clash f2 = false ∧ fp = f1.union f2 := by
+  unfold qbin at h
+  obtain ⟨⟨v1, m1, f1⟩, h1, h⟩ := qbind_ok.1 h
+  obtain ⟨⟨v2, m2, f2⟩, h2, h⟩ := qbind_ok.1 h
+  cases hc : f1.clash f2
+  · simp only [hc] at h
+    obtain ⟨w', h3, h⟩ := qbind_ok.1 h
+    simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl, rfl⟩ := h
+    exact ⟨v1, m1, f1, v2, f2, h1, h2, lift_ok h3, hc, rfl⟩
+  · simp [hc, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+
+theorem qbin_of {r1 r2 : Mem → Except Err (SV × Mem × BFoot)} {g : Mem → SV → SV → Except UB SV}
+    {m m1 m2 : Mem} {v1 v2 w : SV} {f1 f2 : BFoot} (h1 : r1 m = .ok (v1, m1, f1))
+    (h2 : r2 m1 = .ok (v2, m2, f2)) (hg : g m2 v1 v2 = .ok w) (hc : f1.clash f2 = false) :
+    qbin r1 r2 g m = .ok (w, m2, f1.union f2) := by
+  simp [qbin, h1, h2, hg, hc, bind, Except.bind, lift, Except.mapError, pure, Except.pure]
+
+theorem qmap_of {r : Mem → Except Err (SV × Mem × BFoot)} {g : Mem → SV → Except UB SV}
+    {m m1 : Mem} {v w : SV} {f : BFoot} (h : r m = .ok (v, m1, f)) (hg : g m1 v = .ok w) :
+    qmap r g m = .ok (w, m1, f) := by
+  simp [qmap, h, hg, bind, Except.bind, lift, Except.mapError, pure, Except.pure]
+
+/-- A core expression that evaluates one operand, then a step that does
+not change the memory, as the surface function `g` on its value. -/
+theorem QR.step1 {ce e1 : Expr} {t1 t : CType} {F : Value → Act Value}
+    {r : Mem → Except Err (SV × Mem × BFoot)} {g : Mem → SV → Except UB SV}
+    (hev : ∀ f m, evalRv ctx env (f + 1) ce m = (do
+      let v ← evalRv ctx env f e1
+      act (F v)) m)
+    (h1 : QR dm ctx env e1 t1 r)
+    (hg : ∀ v w m, Small dm m → Fits dm t1 v → g m v = .ok w →
+      Fits dm t w ∧ act (F (toVal t1 v)) m = .ok (toVal t w, m)) :
+    QR dm ctx env ce t (qmap r g) := by
+  obtain ⟨N, hN⟩ := h1
+  refine ⟨N + 1, fun f hf m hm w m' fp hv => ?_⟩
+  obtain ⟨v, hr, hv⟩ := qmap_ok hv
+  obtain ⟨hfv, hm', hp⟩ := hN (f - 1) (by omega) m hm _ _ _ hr
+  obtain ⟨hfw, ha⟩ := hg v w m' hm' hfv hv
+  refine ⟨hfw, hm', ?_⟩
+  obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+  simp only [Nat.add_sub_cancel] at hp
+  rw [hev]
+  simp [bind, StateT.bind, hp, Except.bind, ha]
+
+/-- A core expression that evaluates one operand, a step on its value
+that does not change the memory, the other operand, then a step on both
+values, as the surface function `g` on the two values. -/
+theorem QR.step2 {α : Type} {ce e1 e2 : Expr} {t1 t2 t : CType} {F : Value → Act α}
+    {G : α → Value → Act Value} {r1 r2 : Mem → Except Err (SV × Mem × BFoot)}
+    {g : Mem → SV → SV → Except UB SV}
+    (hev : ∀ f m, evalRv ctx env (f + 1) ce m = (do
+      let v1 ← evalRv ctx env f e1
+      let a ← act (F v1)
+      let v2 ← evalRv ctx env f e2
+      act (G a v2)) m)
+    (h1 : QR dm ctx env e1 t1 r1) (h2 : QR dm ctx env e2 t2 r2)
+    (hg : ∀ v1 v2 w m1 m2, Small dm m2 → Fits dm t1 v1 → Fits dm t2 v2 → g m2 v1 v2 = .ok w →
+      ∃ a, act (F (toVal t1 v1)) m1 = .ok (a, m1) ∧ Fits dm t w ∧
+        act (G a (toVal t2 v2)) m2 = .ok (toVal t w, m2)) :
+    QR dm ctx env ce t (qbin r1 r2 g) := by
+  obtain ⟨N1, hN1⟩ := h1
+  obtain ⟨N2, hN2⟩ := h2
+  refine ⟨N1 + N2 + 1, fun f hf m hm w m' fp hv => ?_⟩
+  obtain ⟨v1, m1, f1, v2, f2, hr1, hr2, hv, -⟩ := qbin_ok hv
+  obtain ⟨hf1, hm1, hp1⟩ := hN1 (f - 1) (by omega) m hm _ _ _ hr1
+  obtain ⟨hf2, hm2, hp2⟩ := hN2 (f - 1) (by omega) m1 hm1 _ _ _ hr2
+  obtain ⟨a, ha, hfw, hb⟩ := hg v1 v2 w m1 m' hm2 hf1 hf2 hv
+  refine ⟨hfw, hm2, ?_⟩
+  obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+  simp only [Nat.add_sub_cancel] at hp1 hp2
+  rw [hev]
+  simp [bind, StateT.bind, hp1, Except.bind, ha, hp2, hb]
+
+theorem QR.binop (hs : Sane dm) (hc : ctx.dm = dm) {op : DataModel.ArithOp} {k k2 : IntKind}
+    {e1 e2 : Expr} {r1 r2 : Mem → Except Err (SV × Mem × BFoot)}
+    (h1 : QR dm ctx env e1 (.int k) r1) (h2 : QR dm ctx env e2 (.int k2) r2)
+    (hk : op.isShift = false → k2 = k) :
+    QR dm ctx env (.binop op k e1 e2) (.int k)
+      (qbin r1 r2 fun _ v1 v2 => (dm.arith op k v1.toInt v2.toInt).map .int) := by
+  refine QR.step2 (fun f m => by rw [evalRv]) h1 h2 fun v1 v2 w m1 m2 _ hf1 hf2 hv => ?_
+  obtain ⟨x, rfl, hx⟩ := hf1.int
+  obtain ⟨y, rfl, hy⟩ := hf2.int
+  cases hz : dm.arith op k x y with
+  | error u => simp [SV.toInt, hz, Except.map] at hv
+  | ok z =>
+    simp only [SV.toInt, hz, Except.map, Except.ok.injEq] at hv
+    subst hv
+    refine ⟨x, by ev_simp [toVal, SV.toInt, Interp.asIntOf, Interp.asInt], dm.arith_inRange' _ _ _ _ _
+      (hs.width _) hx (fun e => by have := hk e; subst this; exact hy) hz, ?_⟩
+    cases hsh : op.isShift
+    · have := hk hsh
+      subst this
+      ev_simp [toVal, SV.toInt, Interp.binopVal, Interp.asIntOf, Interp.asInt, hc, hsh, hz]
+    · ev_simp [toVal, SV.toInt, Interp.binopVal, Interp.asIntOf, Interp.asInt, hc, hsh, hz]
+
+theorem QR.cmp (hs : Sane dm) {op : DataModel.CmpOp} {k : IntKind} {e1 e2 : Expr}
+    {r1 r2 : Mem → Except Err (SV × Mem × BFoot)}
+    (h1 : QR dm ctx env e1 (.int k) r1) (h2 : QR dm ctx env e2 (.int k) r2) :
+    QR dm ctx env (.cmp op k e1 e2) (.int .int)
+      (qbin r1 r2 fun _ v1 v2 => .ok (.int (DataModel.cmp op v1.toInt v2.toInt))) := by
+  refine QR.step2 (fun f m => by rw [evalRv]) h1 h2 fun v1 v2 w m1 m2 _ hf1 hf2 hv => ?_
+  obtain ⟨x, rfl, hx⟩ := hf1.int
+  obtain ⟨y, rfl, hy⟩ := hf2.int
+  cases hv
+  refine ⟨x, by ev_simp [toVal, SV.toInt, Interp.asIntOf, Interp.asInt], inRange_cmp hs _ _ _, ?_⟩
+  ev_simp [toVal, SV.toInt, Interp.cmpVal, Interp.asIntOf, Interp.asInt]
+
+theorem QR.ptrAdd {q : Quals} {t : CType} {k : IntKind} {a : Nat}
+    (hsz : sizeAlign ctx.dm ctx.tenv t = some (szOf dm σ.tags t, a)) {e1 e2 : Expr}
+    {r1 r2 : Mem → Except Err (SV × Mem × BFoot)}
+    (h1 : QR dm ctx env e1 (.pointer q t) r1) (h2 : QR dm ctx env e2 (.int k) r2) :
+    QR dm ctx env (.ptrAdd t e1 e2) (.pointer q t)
+      (qbin r1 r2 fun m v1 v2 => padd dm σ m t v1.toPtr v2.toInt) := by
+  refine QR.step2 (fun f m => by rw [evalRv]) h1 h2 fun v1 v2 w m1 m2 _ hf1 hf2 hv => ?_
+  obtain ⟨p, rfl⟩ := hf1.ptr
+  obtain ⟨x, rfl, -⟩ := hf2.int
+  unfold padd at hv
+  cases hq : m2.ptrAdd p x (szOf dm σ.tags t) with
+  | error u => simp [SV.toInt, SV.toPtr, hq, Functor.map, Except.map] at hv
+  | ok p' =>
+    simp only [SV.toInt, SV.toPtr, hq, Functor.map, Except.map, Except.ok.injEq] at hv
+    subst hv
+    refine ⟨p, by ev_simp [toVal, SV.toPtr, Interp.asPtr], trivial, ?_⟩
+    ev_simp [toVal, SV.toInt, SV.toPtr, Interp.ptrAddVal, Interp.asPtr, Interp.asInt,
+      Interp.sizeAlignOf, hsz, hq]
+
+theorem QR.ptrCmp (hs : Sane dm) {op : DataModel.CmpOp} {q q' : Quals} {t t' : CType}
+    {e1 e2 : Expr} {r1 r2 : Mem → Except Err (SV × Mem × BFoot)}
+    (h1 : QR dm ctx env e1 (.pointer q t) r1) (h2 : QR dm ctx env e2 (.pointer q' t') r2) :
+    QR dm ctx env (.ptrCmp op e1 e2) (.int .int)
+      (qbin r1 r2 fun m v1 v2 => pcmp m op v1.toPtr v2.toPtr) := by
+  refine QR.step2 (fun f m => by rw [evalRv]) h1 h2 fun v1 v2 w m1 m2 _ hf1 hf2 hv => ?_
+  obtain ⟨p, rfl⟩ := hf1.ptr
+  obtain ⟨p2, rfl⟩ := hf2.ptr
+  refine ⟨p, by ev_simp [toVal, SV.toPtr, Interp.asPtr], ?_⟩
+  unfold pcmp at hv
+  simp only [SV.toPtr] at hv
+  cases op
+  case eq | ne =>
+    cases he : m2.ptrEq p p2 with
+    | error u => simp [he, Functor.map, Except.map] at hv
+    | ok b =>
+      simp only [he, Functor.map, Except.map, Except.ok.injEq] at hv
+      subst hv
+      refine ⟨inRange_bit hs _, ?_⟩
+      ev_simp [toVal, SV.toInt, SV.toPtr, Interp.ptrCmpVal, Interp.asPtr, he, intVal, bit]
+  all_goals
+    cases he : m2.ptrRel p p2 with
+    | error u => simp [he, Functor.map, Except.map] at hv
+    | ok ab =>
+      simp only [he, Functor.map, Except.map, Except.ok.injEq] at hv
+      subst hv
+      refine ⟨inRange_cmp hs _ _ _, ?_⟩
+      ev_simp [toVal, SV.toInt, SV.toPtr, Interp.ptrCmpVal, Interp.asPtr, he]
+
+theorem QR.cast (hs : Sane dm) (hc : ctx.dm = dm) {ce : Expr} {ka k : IntKind}
+    {r : Mem → Except Err (SV × Mem × BFoot)} (h : QR dm ctx env ce (.int ka) r) (src : CType) :
+    QR dm ctx env (.cast src (.int k) ce) (.int k)
+      (qmap r fun _ v => .ok (.int (dm.convert k v.toInt))) := by
+  refine QR.step1 (fun f m => by rw [evalRv]) h fun v w m _ hf hv => ?_
+  obtain ⟨x, rfl, -⟩ := hf.int
+  cases hv
+  exact ⟨dm.convert_inRange _ _ (hs.width _), by ev_simp [toVal, SV.toInt, Interp.castVal, hc]⟩
+
+theorem QR.neg (hs : Sane dm) (hc : ctx.dm = dm) {ce : Expr} {k : IntKind}
+    {r : Mem → Except Err (SV × Mem × BFoot)} (h : QR dm ctx env ce (.int k) r) :
+    QR dm ctx env (.unop .neg k ce) (.int k)
+      (qmap r fun _ w => (dm.neg k w.toInt).map .int) := by
+  refine QR.step1 (fun f m => by rw [evalRv]) h fun v w m _ hf hv => ?_
+  obtain ⟨x, rfl, -⟩ := hf.int
+  cases hy : dm.neg k x with
+  | error u => simp [SV.toInt, hy, Except.map] at hv
+  | ok y =>
+    simp only [SV.toInt, hy, Except.map, Except.ok.injEq] at hv
+    subst hv
+    exact ⟨dm.neg_inRange _ _ _ (hs.width _) hy,
+      by ev_simp [toVal, SV.toInt, Interp.unopVal, Interp.asIntOf, hc, hy]⟩
+
+theorem QR.bnot (hs : Sane dm) (hc : ctx.dm = dm) {ce : Expr} {k : IntKind}
+    {r : Mem → Except Err (SV × Mem × BFoot)} (h : QR dm ctx env ce (.int k) r) :
+    QR dm ctx env (.unop .bnot k ce) (.int k)
+      (qmap r fun _ w => .ok (.int (dm.bnot k w.toInt))) := by
+  refine QR.step1 (fun f m => by rw [evalRv]) h fun v w m _ hf hv => ?_
+  obtain ⟨x, rfl, -⟩ := hf.int
+  cases hv
+  exact ⟨dm.bnot_inRange _ _ (hs.width _),
+    by ev_simp [toVal, SV.toInt, Interp.unopVal, Interp.asIntOf, hc]⟩
+
+theorem QR.lnot (hs : Sane dm) {ce : Expr} {k : IntKind}
+    {r : Mem → Except Err (SV × Mem × BFoot)} (h : QR dm ctx env ce (.int k) r) :
+    QR dm ctx env (.lnot ce) (.int .int)
+      (qmap r fun _ w => .ok (.int (bit (w.toInt == 0)))) := by
+  refine QR.step1 (fun f m => by rw [evalRv]) h fun v w m _ hf hv => ?_
+  obtain ⟨x, rfl, -⟩ := hf.int
+  cases hv
+  refine ⟨inRange_bit hs _, ?_⟩
+  by_cases hx : x = 0 <;> ev_simp [toVal, SV.toInt, Interp.lnotVal, Interp.truth, intVal, bit, hx]
+
+/-- An integer expression converted to kind `k` (`toKind`, §6.3.1.3). -/
+theorem QR.toKind (hs : Sane dm) (hc : ctx.dm = dm) {v : EV} {ka k : IntKind}
+    {r : Mem → Except Err (SV × Mem × BFoot)} (ht : v.t = .int ka) (h : QR dm ctx env v.e (.int ka) r) :
+    QR dm ctx env (Elab.toKind k v) (.int k)
+      (qmap r fun _ w => .ok (.int (dm.convert k w.toInt))) := by
+  unfold Elab.toKind
+  split
+  · rename_i he
+    rw [ht] at he
+    have e : ka = k := by simpa using he
+    subst e
+    obtain ⟨N, hN⟩ := h
+    refine ⟨N, fun f hf m hm v m' fp hv => ?_⟩
+    obtain ⟨w, hw, hv⟩ := qmap_ok hv
+    cases hv
+    obtain ⟨hfw, hm', hp⟩ := hN f hf m hm _ _ _ hw
+    obtain ⟨x, rfl, hx⟩ := hfw.int
+    simp only [SV.toInt, dm.convert_of_inRange _ _ (hs.width _) hx]
+    exact ⟨hx, hm', hp⟩
+  · exact h.cast hs hc _
+
+theorem qseq_ok {f : BFoot} {r : Mem → Except Err (SV × Mem × BFoot)} {m m' : Mem} {v : SV}
+    {fp : BFoot} (h : qseq f r m = .ok (v, m', fp)) : ∃ f', r m = .ok (v, m', f') := by
+  unfold qseq at h
+  obtain ⟨⟨v1, m1, f1⟩, h1, h⟩ := qbind_ok.1 h
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+  obtain ⟨rfl, rfl, -⟩ := h
+  exact ⟨f1, h1⟩
+
+theorem QR.logAnd (hs : Sane dm) {k1 k2 : IntKind} {e1 e2 : Expr}
+    {r1 r2 : Mem → Except Err (SV × Mem × BFoot)}
+    (h1 : QR dm ctx env e1 (.int k1) r1) (h2 : QR dm ctx env e2 (.int k2) r2) :
+    QR dm ctx env (.logAnd e1 e2) (.int .int) (fun m => do
+      let (v1, m1, f1) ← r1 m
+      if v1.toInt == 0 then pure (.int 0, m1, f1.settle)
+      else qseq f1 (qmap r2 fun _ v2 => pure (.int (bit (v2.toInt != 0)))) m1) := by
+  obtain ⟨N1, hN1⟩ := h1
+  obtain ⟨N2, hN2⟩ := h2
+  refine ⟨max N1 N2 + 1, fun f hf m hm v m' fp hv => ?_⟩
+  obtain ⟨⟨w1, m1, f1⟩, hw1, hv⟩ := qbind_ok.1 hv
+  obtain ⟨hf1, hm1, hp1⟩ := hN1 (f - 1) (by omega) m hm _ _ _ hw1
+  obtain ⟨x, rfl, -⟩ := hf1.int
+  obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+  simp only [Nat.add_sub_cancel] at hp1
+  rw [evalRv]
+  by_cases hx : x = 0
+  · subst hx
+    simp only [SV.toInt, beq_self_eq_true, ite_true, pure, Except.pure, Except.ok.injEq,
+      Prod.mk.injEq] at hv
+    obtain ⟨rfl, rfl, -⟩ := hv
+    refine ⟨inRange_zero hs _, hm1, ?_⟩
+    ev_simp [hp1, toVal, SV.toInt, Interp.truth, intVal]
+  · simp only [SV.toInt, hx, beq_iff_eq, ite_false] at hv
+    obtain ⟨f2, hv⟩ := qseq_ok hv
+    obtain ⟨w2, hw2, hv⟩ := qmap_ok hv
+    simp only [pure, Except.pure, Except.ok.injEq] at hv
+    subst hv
+    obtain ⟨hf2, hm2, hp2⟩ := hN2 f (by omega) m1 hm1 _ _ _ hw2
+    obtain ⟨y, rfl, -⟩ := hf2.int
+    refine ⟨inRange_bit hs _, hm2, ?_⟩
+    ev_simp [hp1, hp2, toVal, SV.toInt, Interp.truth, Interp.truthVal, intVal, bit, hx]
+
+theorem QR.logOr (hs : Sane dm) {k1 k2 : IntKind} {e1 e2 : Expr}
+    {r1 r2 : Mem → Except Err (SV × Mem × BFoot)}
+    (h1 : QR dm ctx env e1 (.int k1) r1) (h2 : QR dm ctx env e2 (.int k2) r2) :
+    QR dm ctx env (.logOr e1 e2) (.int .int) (fun m => do
+      let (v1, m1, f1) ← r1 m
+      if v1.toInt == 0 then qseq f1 (qmap r2 fun _ v2 => pure (.int (bit (v2.toInt != 0)))) m1
+      else pure (.int 1, m1, f1.settle)) := by
+  obtain ⟨N1, hN1⟩ := h1
+  obtain ⟨N2, hN2⟩ := h2
+  refine ⟨max N1 N2 + 1, fun f hf m hm v m' fp hv => ?_⟩
+  obtain ⟨⟨w1, m1, f1⟩, hw1, hv⟩ := qbind_ok.1 hv
+  obtain ⟨hf1, hm1, hp1⟩ := hN1 (f - 1) (by omega) m hm _ _ _ hw1
+  obtain ⟨x, rfl, -⟩ := hf1.int
+  obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+  simp only [Nat.add_sub_cancel] at hp1
+  rw [evalRv]
+  by_cases hx : x = 0
+  · subst hx
+    simp only [SV.toInt, beq_self_eq_true, ite_true] at hv
+    obtain ⟨f2, hv⟩ := qseq_ok hv
+    obtain ⟨w2, hw2, hv⟩ := qmap_ok hv
+    simp only [pure, Except.pure, Except.ok.injEq] at hv
+    subst hv
+    obtain ⟨hf2, hm2, hp2⟩ := hN2 f (by omega) m1 hm1 _ _ _ hw2
+    obtain ⟨y, rfl, -⟩ := hf2.int
+    refine ⟨inRange_bit hs _, hm2, ?_⟩
+    ev_simp [hp1, hp2, toVal, SV.toInt, Interp.truth, Interp.truthVal, intVal, bit]
+  · simp only [SV.toInt, hx, beq_iff_eq, ite_false, pure, Except.pure, Except.ok.injEq,
+      Prod.mk.injEq] at hv
+    obtain ⟨rfl, rfl, -⟩ := hv
+    refine ⟨show dm.inRange .int 1 by simpa [bit] using inRange_bit hs true, hm1, ?_⟩
+    ev_simp [hp1, toVal, SV.toInt, Interp.truth, intVal, hx]
+
+theorem QR.cond {kc k : IntKind} {c e1 e2 : Expr} {rc r1 r2 : Mem → Except Err (SV × Mem × BFoot)}
+    (hc : QR dm ctx env c (.int kc) rc) (h1 : QR dm ctx env e1 (.int k) r1)
+    (h2 : QR dm ctx env e2 (.int k) r2) :
+    QR dm ctx env (.cond c e1 e2) (.int k) (fun m => do
+      let (w, m1, fc) ← rc m
+      if w.toInt != 0 then qseq fc r1 m1 else qseq fc r2 m1) := by
+  obtain ⟨Nc, hNc⟩ := hc
+  obtain ⟨N1, hN1⟩ := h1
+  obtain ⟨N2, hN2⟩ := h2
+  refine ⟨max Nc (max N1 N2) + 1, fun f hf m hm v m' fp hv => ?_⟩
+  obtain ⟨⟨w, m1, fc⟩, hw, hv⟩ := qbind_ok.1 hv
+  obtain ⟨hfc, hm1, hpc⟩ := hNc (f - 1) (by omega) m hm _ _ _ hw
+  obtain ⟨x, rfl, -⟩ := hfc.int
+  obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+  simp only [Nat.add_sub_cancel] at hpc
+  rw [evalRv]
+  by_cases hx : x = 0
+  · subst hx
+    simp only [SV.toInt, bne_self_eq_false, Bool.false_eq_true, ite_false] at hv
+    obtain ⟨f2, hw2⟩ := qseq_ok hv
+    obtain ⟨hf2, hm2, hp2⟩ := hN2 f (by omega) m1 hm1 _ _ _ hw2
+    exact ⟨hf2, hm2, by ev_simp [hpc, hp2, Interp.truth, toVal, SV.toInt]⟩
+  · simp only [SV.toInt, bne_iff_ne, ne_eq, hx, not_false_eq_true, ite_true] at hv
+    obtain ⟨⟨v1, m2, f1⟩, hw1, hv⟩ := qbind_ok.1 hv
+    simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hv
+    obtain ⟨rfl, rfl, -⟩ := hv
+    obtain ⟨hf1, hm2, hp1⟩ := hN1 f (by omega) m1 hm1 _ _ _ hw1
+    exact ⟨hf1, hm2, by ev_simp [hpc, hp1, Interp.truth, hx, toVal, SV.toInt]⟩
+
+theorem QR.comma {t1 t2 : CType} {e1 e2 : Expr} {r1 r2 : Mem → Except Err (SV × Mem × BFoot)}
+    (h1 : QR dm ctx env e1 t1 r1) (h2 : QR dm ctx env e2 t2 r2) :
+    QR dm ctx env (.comma e1 e2) t2 (fun m => do
+      let (_, m1, f1) ← r1 m
+      qseq f1 r2 m1) := by
+  obtain ⟨N1, hN1⟩ := h1
+  obtain ⟨N2, hN2⟩ := h2
+  refine ⟨max N1 N2 + 1, fun f hf m hm v m' fp hv => ?_⟩
+  obtain ⟨⟨w, m1, f1⟩, hw, hv⟩ := qbind_ok.1 hv
+  obtain ⟨f2, hw2⟩ := qseq_ok hv
+  obtain ⟨-, hm1, hp1⟩ := hN1 (f - 1) (by omega) m hm _ _ _ hw
+  obtain ⟨hf2, hm2, hp2⟩ := hN2 (f - 1) (by omega) m1 hm1 _ _ _ hw2
+  obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+  simp only [Nat.add_sub_cancel] at hp1 hp2
+  refine ⟨hf2, hm2, ?_⟩
+  rw [evalRv]
+  ev_simp [hp1, hp2]
+
+theorem QR.ptrDiff (hs : PSane dm) (hc : ctx.dm = dm) {q q' : Quals} {t t' : CType} {a : Nat}
+    (hsz : sizeAlign ctx.dm ctx.tenv t = some (szOf dm σ.tags t, a)) {e1 e2 : Expr}
+    {r1 r2 : Mem → Except Err (SV × Mem × BFoot)}
+    (h1 : QR dm ctx env e1 (.pointer q t) r1) (h2 : QR dm ctx env e2 (.pointer q' t') r2) :
+    QR dm ctx env (Elab.toKind (pdKind dm) { e := .ptrDiff t e1 e2, t := .int .long })
+      (.int (pdKind dm))
+      (qbin r1 r2 fun m v1 v2 => pdiff dm σ m t v1.toPtr v2.toPtr) := by
+  have hd : QR dm ctx env (.ptrDiff t e1 e2) (.int .long)
+      (qbin r1 r2 fun m v1 v2 => pdiff dm σ m t v1.toPtr v2.toPtr) := by
+    refine QR.step2 (fun f m => by rw [evalRv]) h1 h2 fun v1 v2 w m1 m2 _ hf1 hf2 hv => ?_
+    obtain ⟨p, rfl⟩ := hf1.ptr
+    obtain ⟨p2, rfl⟩ := hf2.ptr
+    obtain ⟨d, rfl, hb, hs', hq, hd⟩ := pdiff_ok hv
+    simp only [SV.toPtr] at hb hq
+    refine ⟨p, by ev_simp [toVal, SV.toPtr, Interp.asPtr], hs.long _ hd, ?_⟩
+    have hb' := hs.long _ hb
+    have hs'' := hs.long _ hs'
+    have hd' := hs.long _ hd
+    have hsz' : sizeAlign dm ctx.tenv t = some (szOf dm σ.tags t, a) := hc ▸ hsz
+    ev_simp [toVal, SV.toInt, SV.toPtr, Interp.ptrDiffVal, Interp.asPtr,
+      Interp.sizeAlignOf, hsz', hq, hc, hb', hs'', hd']
+  refine (hd.toKind hs.sane hc rfl).mono fun m _ v m' fp hv => ?_
+  obtain ⟨v1, m1, f1, v2, f2, hr1, hr2, hg, hcl, rfl⟩ := qbin_ok hv
+  obtain ⟨d, rfl, -, -, -, hd⟩ := pdiff_ok hg
+  refine ⟨_, qmap_of (qbin_of hr1 hr2 hg hcl) ?_⟩
+  simp [SV.toInt, dm.convert_of_inRange _ _ (hs.sane.width _) hd]
+
+/-- `p - n` as the core program has it: `p + (-n)`, with `-n` in
+`ptrdiff_t` (`ptrPlus`). -/
+theorem QR.ptrSub (hs : PSane dm) (hc : ctx.dm = dm) {q : Quals} {t : CType} {k : IntKind}
+    {a : Nat} (hsz : sizeAlign ctx.dm ctx.tenv t = some (szOf dm σ.tags t, a))
+    (hpos : 0 < szOf dm σ.tags t)
+    {e1 : Expr} {v2 : EV} {r1 r2 : Mem → Except Err (SV × Mem × BFoot)} (ht : v2.t = .int k)
+    (h1 : QR dm ctx env e1 (.pointer q t) r1) (h2 : QR dm ctx env v2.e (.int k) r2) :
+    QR dm ctx env (.ptrAdd t e1 (.unop .neg (pdKind dm) (Elab.toKind (pdKind dm) v2)))
+      (.pointer q t)
+      (qbin r1 r2 fun m v1 w => padd dm σ m t v1.toPtr (-w.toInt)) := by
+  refine (QR.ptrAdd hsz h1 (QR.neg hs.sane hc (QR.toKind hs.sane hc ht h2))).mono
+    fun m hm v m' fp hv => ?_
+  obtain ⟨w1, m1, f1, w2, f2, hw1, hw2, hv', hcl, rfl⟩ := qbin_ok hv
+  have hpa := hv'
+  unfold padd at hpa
+  cases hq : m'.ptrAdd w1.toPtr (-w2.toInt) (szOf dm σ.tags t) with
+  | error u => simp [hq, Functor.map, Except.map] at hpa
+  | ok p' =>
+    have hm' : Small dm m' := h2.small (h1.small hm hw1) hw2
+    obtain ⟨b1, b2⟩ := ptrAdd_bound hm' hpos hq
+    have hsg := hs.signed
+    have hw := hs.sane.width (pdKind dm)
+    have hpow : (1 : Int) ≤ 2 ^ (dm.width (pdKind dm) - 1) := Int.pow_pos (by decide)
+    have hr : dm.inRange (pdKind dm) w2.toInt := by
+      unfold DataModel.inRange DataModel.minValue DataModel.maxValue
+      unfold DataModel.maxValue at b1 b2
+      simp only [hsg, ite_true] at b1 b2 ⊢
+      omega
+    have hr' : dm.inRange (pdKind dm) (-w2.toInt) := by
+      unfold DataModel.inRange DataModel.minValue DataModel.maxValue
+      unfold DataModel.maxValue at b1 b2
+      simp only [hsg, ite_true] at b1 b2 ⊢
+      omega
+    have hn : dm.neg (pdKind dm) w2.toInt = .ok (-w2.toInt) := by
+      simp [DataModel.neg, DataModel.wrapOrOverflow, hsg, hr']
+    refine ⟨_, qbin_of hw1 (qmap_of (w := .int (-w2.toInt)) (qmap_of hw2 rfl) ?_) ?_ hcl⟩
+    · simp [SV.toInt_int, dm.convert_of_inRange _ _ hw hr, hn, Except.map]
+    · simpa [SV.toInt_int] using hv'
+
+/-- The checks of `qstore`. -/
+def qchk (dm : DataModel) (σ : PEnv) (t : CType) (cmp : Bool) (p : SV) (fl fr : BFoot) : Bool :=
+  fl.clash fr || hits [(p.toPtr, szOf dm σ.tags t)] (fl.pend ++ fr.pend) ||
+    (cmp && hits [(p.toPtr, szOf dm σ.tags t)] fr.wr)
+
+theorem qstore_ok {t : CType} {cmp : Bool} {r1 r2 : Mem → Except Err (SV × Mem × BFoot)}
+    {g : Mem → Mem → Pointer → SV → Except UB (SV × Mem)}
+    {m : Mem} {w : SV} {m' : Mem} {fp : BFoot} (h : qstore dm σ t cmp r1 r2 g m = .ok (w, m', fp)) :
+    ∃ p m1 f1 v m2 f2, r1 m = .ok (p, m1, f1) ∧ r2 m1 = .ok (v, m2, f2) ∧
+      g m1 m2 p.toPtr v = .ok (w, m') ∧ qchk dm σ t cmp p f1 f2 = false ∧
+      fp = ⟨(if cmp then [(p.toPtr, szOf dm σ.tags t)] else []) ++ f1.rd ++ f2.rd,
+        (p.toPtr, szOf dm σ.tags t) :: (f1.wr ++ f2.wr),
+        (p.toPtr, szOf dm σ.tags t) :: (f1.pend ++ f2.pend)⟩ := by
+  unfold qstore at h
+  obtain ⟨⟨p, m1, f1⟩, h1, h⟩ := qbind_ok.1 h
+  obtain ⟨⟨v, m2, f2⟩, h2, h⟩ := qbind_ok.1 h
+  cases hc : qchk dm σ t cmp p f1 f2
+  · simp only [qchk] at hc
+    simp only [hc] at h
+    obtain ⟨⟨w', m3⟩, h3, h⟩ := qbind_ok.1 h
+    simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl, rfl⟩ := h
+    exact ⟨p, m1, f1, v, m2, f2, h1, h2, lift_ok h3, by simp [qchk, hc], rfl⟩
+  · simp only [qchk] at hc
+    simp [hc, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+
+theorem qstore_of {t : CType} {cmp : Bool} {r1 r2 : Mem → Except Err (SV × Mem × BFoot)}
+    {g : Mem → Mem → Pointer → SV → Except UB (SV × Mem)} {m m1 m2 m3 : Mem} {p v w : SV}
+    {f1 f2 : BFoot} (h1 : r1 m = .ok (p, m1, f1)) (h2 : r2 m1 = .ok (v, m2, f2))
+    (hg : g m1 m2 p.toPtr v = .ok (w, m3)) (hc : qchk dm σ t cmp p f1 f2 = false) :
+    ∃ fp, qstore dm σ t cmp r1 r2 g m = .ok (w, m3, fp) := by
+  simp only [qchk] at hc
+  simp only [qstore, h1, h2, hg, hc, bind, Except.bind, lift, Except.mapError, pure,
+    Except.pure, ite_false, Bool.false_eq_true]
+  exact ⟨_, rfl⟩
+
+/-- A core assignment: the lvalue, the operand, then a step on both. -/
+theorem QR.stepA {cmp : Bool} {ce e1 e2 : Expr} {t2 t : CType} {G : Pointer → Value → Act Value}
+    {r1 r2 : Mem → Except Err (SV × Mem × BFoot)}
+    {g : Mem → Mem → Pointer → SV → Except UB (SV × Mem)}
+    (hev : ∀ f m, evalRv ctx env (f + 1) ce m = (do
+      let p ← evalLv ctx env f e1
+      let v ← evalRv ctx env f e2
+      act (G p v)) m)
+    (h1 : QL dm ctx env e1 r1) (h2 : QR dm ctx env e2 t2 r2)
+    (hg : ∀ p v w m1 m2 m3, Small dm m2 → Fits dm t2 v → g m1 m2 p v = .ok (w, m3) →
+      Small dm m3 ∧ Fits dm t w ∧ act (G p (toVal t2 v)) m2 = .ok (toVal t w, m3)) :
+    QR dm ctx env ce t (qstore dm σ t cmp r1 r2 g) := by
+  obtain ⟨N1, hN1⟩ := h1
+  obtain ⟨N2, hN2⟩ := h2
+  refine ⟨N1 + N2 + 1, fun f hf m hm w m' fp hv => ?_⟩
+  obtain ⟨p, m1, f1, v, m2, f2, hr1, hr2, hv, -⟩ := qstore_ok hv
+  obtain ⟨q, rfl, hm1, hp1⟩ := hN1 (f - 1) (by omega) m hm _ _ _ hr1
+  obtain ⟨hf2, hm2, hp2⟩ := hN2 (f - 1) (by omega) m1 hm1 _ _ _ hr2
+  obtain ⟨hm3, hfw, hb⟩ := hg q v w m1 m2 m' hm2 hf2 hv
+  refine ⟨hfw, hm3, ?_⟩
+  obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+  simp only [Nat.add_sub_cancel] at hp1 hp2
+  rw [hev]
+  simp [bind, StateT.bind, hp1, Except.bind, hp2, hb]
+
+/-- A core compound assignment: the lvalue, a read of the object, the
+operand, then a step on the three. -/
+theorem QR.stepB {α : Type} {cmp : Bool} {ce e1 e2 : Expr} {t2 t : CType} {F : Pointer → Act α}
+    {G : Pointer → α → Value → Act Value}
+    {r1 r2 : Mem → Except Err (SV × Mem × BFoot)}
+    {g : Mem → Mem → Pointer → SV → Except UB (SV × Mem)}
+    (hev : ∀ f m, evalRv ctx env (f + 1) ce m = (do
+      let p ← evalLv ctx env f e1
+      let a ← act (F p)
+      let v ← evalRv ctx env f e2
+      act (G p a v)) m)
+    (h1 : QL dm ctx env e1 r1) (h2 : QR dm ctx env e2 t2 r2)
+    (hg : ∀ p v w m1 m2 m3, Small dm m2 → Fits dm t2 v → g m1 m2 p v = .ok (w, m3) →
+      ∃ a, act (F p) m1 = .ok (a, m1) ∧
+        Small dm m3 ∧ Fits dm t w ∧ act (G p a (toVal t2 v)) m2 = .ok (toVal t w, m3)) :
+    QR dm ctx env ce t (qstore dm σ t cmp r1 r2 g) := by
+  obtain ⟨N1, hN1⟩ := h1
+  obtain ⟨N2, hN2⟩ := h2
+  refine ⟨N1 + N2 + 1, fun f hf m hm w m' fp hv => ?_⟩
+  obtain ⟨p, m1, f1, v, m2, f2, hr1, hr2, hv, -⟩ := qstore_ok hv
+  obtain ⟨q, rfl, hm1, hp1⟩ := hN1 (f - 1) (by omega) m hm _ _ _ hr1
+  obtain ⟨hf2, hm2, hp2⟩ := hN2 (f - 1) (by omega) m1 hm1 _ _ _ hr2
+  obtain ⟨a, ha, hm3, hfw, hb⟩ := hg q v w m1 m2 m' hm2 hf2 hv
+  refine ⟨hfw, hm3, ?_⟩
+  obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+  simp only [Nat.add_sub_cancel] at hp1 hp2
+  rw [hev]
+  simp [bind, StateT.bind, hp1, Except.bind, ha, hp2, hb]
+
+theorem QR.assign_int (hs : Sane dm) (hc : ctx.dm = dm) {k : IntKind} {ce1 ce2 : Expr}
+    {r1 r2 : Mem → Except Err (SV × Mem × BFoot)} (h1 : QL dm ctx env ce1 r1)
+    (h2 : QR dm ctx env ce2 (.int k) r2) :
+    QR dm ctx env (.assign (.int k) ce1 ce2) (.int k) (qstore dm σ (.int k) false r1 r2 fun _ m p v => do
+      let m' ← pstore dm σ m (.int k) p v
+      let w ← lconv dm σ m' (some (.lv (.int k) false)) (.ptr p)
+      pure (w, m')) := by
+  refine QR.stepA (fun f m => by rw [evalRv]) h1 h2 fun q v w m1 m2 m3 hm2 hfv hr => ?_
+  obtain ⟨m4, hm4, hr⟩ := mbind_ok.1 hr
+  obtain ⟨w1, hw1, hr⟩ := mbind_ok.1 hr
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hr
+  obtain ⟨rfl, rfl⟩ := hr
+  obtain ⟨x, rfl, -⟩ := hfv.int
+  simp only [lconv, SV.toPtr] at hw1
+  simp only [pstore, SV.toInt] at hm4
+  cases hx : readInt dm m4 k q with
+  | error u => simp [hx, Functor.map, Except.map] at hw1
+  | ok y =>
+    simp only [hx, Functor.map, Except.map, Except.ok.injEq] at hw1
+    subst hw1
+    refine ⟨hm2.store hm4, readInt_inRange hs hx, ?_⟩
+    unfold readInt at hx
+    cases h3 : m4.loadBytes q (dm.sizeOf k) (dm.sizeOf k) with
+    | error u => simp [h3, bind, Except.bind] at hx
+    | ok bs =>
+      simp only [h3, bind, Except.bind] at hx
+      ev_simp [toVal, SV.toInt, assignVal, storeVal, loadVal, Interp.sizeAlignOf,
+        sizeAlign, hc, hm4, h3, hx, set, StateT.set, MonadStateOf.set]
+
+theorem QR.assign_ptr (hc : ctx.dm = dm) {q : Quals} {t : CType} {ce1 ce2 : Expr}
+    {r1 r2 : Mem → Except Err (SV × Mem × BFoot)} (h1 : QL dm ctx env ce1 r1)
+    (h2 : QR dm ctx env ce2 (.pointer q t) r2) :
+    QR dm ctx env (.assign (.pointer q t) ce1 ce2) (.pointer q t) (qstore dm σ (.pointer q t) false r1 r2 fun _ m p v => do
+      let m' ← pstore dm σ m (.pointer q t) p v
+      let w ← lconv dm σ m' (some (.lv (.pointer q t) false)) (.ptr p)
+      pure (w, m')) := by
+  refine QR.stepA (fun f m => by rw [evalRv]) h1 h2 fun a v w m1 m2 m3 hm2 hfv hr => ?_
+  obtain ⟨m4, hm4, hr⟩ := mbind_ok.1 hr
+  obtain ⟨w1, hw1, hr⟩ := mbind_ok.1 hr
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hr
+  obtain ⟨rfl, rfl⟩ := hr
+  obtain ⟨b, rfl⟩ := hfv.ptr
+  simp only [lconv, SV.toPtr] at hw1
+  simp only [pstore, SV.toPtr] at hm4
+  cases hx : readPtr dm m4 a with
+  | error u => simp [hx, Functor.map, Except.map] at hw1
+  | ok y =>
+    simp only [hx, Functor.map, Except.map, Except.ok.injEq] at hw1
+    subst hw1
+    refine ⟨hm2.store hm4, trivial, ?_⟩
+    unfold readPtr at hx
+    cases h3 : m4.loadBytes a dm.sizeofPointer dm.sizeofPointer with
+    | error u => simp [h3, bind, Except.bind] at hx
+    | ok bs =>
+      simp only [h3, bind, Except.bind] at hx
+      ev_simp [toVal, SV.toPtr, assignVal, storeVal, loadVal, Interp.sizeAlignOf,
+        sizeAlign, hc, hm4, h3, hx, set, StateT.set, MonadStateOf.set]
+
+theorem QR.assign_agg {k : CompositeKind} {tag : String} {n a : Nat} (hc : ctx.dm = dm)
+    (hsz : sizeAlign dm σ.tags (.composite k tag) = some (n, a)) (hte : ctx.tenv = σ.tags)
+    {ce1 ce2 : Expr} {r1 r2 : Mem → Except Err (SV × Mem × BFoot)} (h1 : QL dm ctx env ce1 r1)
+    (h2 : QR dm ctx env ce2 (.composite k tag) r2) :
+    QR dm ctx env (.assign (.composite k tag) ce1 ce2) (.composite k tag)
+      (qstore dm σ (.composite k tag) false r1 r2 fun _ m p v => do
+        let m' ← pstore dm σ m (.composite k tag) p v
+        let w ← lconv dm σ m' (some (.lv (.composite k tag) false)) (.ptr p)
+        pure (w, m')) := by
+  refine QR.stepA (fun f m => by rw [evalRv]) h1 h2 fun q v w m1 m2 m3 hm2 hfv hr => ?_
+  obtain ⟨m4, hm4, hr⟩ := mbind_ok.1 hr
+  obtain ⟨w1, hw1, hr⟩ := mbind_ok.1 hr
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hr
+  obtain ⟨rfl, rfl⟩ := hr
+  cases v with
+  | int _ | ptr _ => cases hfv
+  | agg bs =>
+  simp only [pstore, hsz] at hm4
+  split at hm4
+  · rename_i hlen
+    simp only [lconv, hsz, SV.toPtr] at hw1
+    cases hx : m4.loadBytes q n a with
+    | error u => simp [hx, Functor.map, Except.map] at hw1
+    | ok bs' =>
+      simp only [hx, Functor.map, Except.map, Except.ok.injEq] at hw1
+      subst hw1
+      refine ⟨hm2.store hm4, trivial, ?_⟩
+      have hsz' : sizeAlign ctx.dm ctx.tenv (.composite k tag) = some (n, a) := by
+        rw [hc, hte]; exact hsz
+      ev_simp [toVal, assignVal, storeVal, loadVal, Interp.sizeAlignOf, hsz', hlen, hm4,
+        hx, set, StateT.set, MonadStateOf.set]
+  · cases hm4
+
+theorem QR.assignOp (hs : Sane dm) (hc : ctx.dm = dm) {lk ck kr : IntKind}
+    {op : DataModel.ArithOp} {post : Bool} {ce1 ce2 : Expr}
+    {r1 r2 : Mem → Except Err (SV × Mem × BFoot)}
+    (h1 : QL dm ctx env ce1 r1) (h2 : QR dm ctx env ce2 (.int kr) r2)
+    (hk : op.isShift = false → kr = ck) :
+    QR dm ctx env (.assignOp lk op ck post ce1 ce2) (.int lk) (qstore dm σ (.int lk) true r1 r2 fun m1 m2 p v => do
+      let old ← readInt dm m1 lk p
+      let res ← dm.arith op ck (dm.convert ck old) v.toInt
+      let m' ← writeInt dm m2 lk p (dm.convert lk res)
+      pure (.int (if post then old else dm.convert lk res), m')) := by
+  refine QR.stepB (fun f m => by rw [evalRv]) h1 h2 fun q v w m1 m2 m3 hm2 hfv hr => ?_
+  obtain ⟨old, hold, hr⟩ := mbind_ok.1 hr
+  obtain ⟨res, hres, hr⟩ := mbind_ok.1 hr
+  obtain ⟨m4, hm4, hr⟩ := mbind_ok.1 hr
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hr
+  obtain ⟨rfl, rfl⟩ := hr
+  obtain ⟨x, rfl, hx⟩ := hfv.int
+  have hfit : Fits dm (.int lk) (.int (if post then old else dm.convert lk res)) := by
+    cases post
+    · exact dm.convert_inRange _ _ (hs.width lk)
+    · exact readInt_inRange hs hold
+  simp only [SV.toInt] at hres
+  unfold readInt at hold
+  cases h3 : m1.loadBytes q (dm.sizeOf lk) (dm.sizeOf lk) with
+  | error u => simp [h3, bind, Except.bind] at hold
+  | ok bs =>
+    simp only [h3, bind, Except.bind] at hold
+    refine ⟨old, by ev_simp [Interp.loadInt, Interp.loadVal, Interp.sizeAlignOf, sizeAlign, hc,
+      h3, hold, Interp.asInt], hm2.store hm4, hfit, ?_⟩
+    unfold writeInt at hm4
+    cases hsh : op.isShift
+    · have := hk hsh; subst this
+      ev_simp [toVal, SV.toInt, Interp.asInt, Interp.asIntOf, Interp.assignOpVal, hsh, hres,
+        Interp.storeVal, Interp.sizeAlignOf, sizeAlign, hc, hm4, set, StateT.set,
+        MonadStateOf.set, convert_convert hs]
+    · ev_simp [toVal, SV.toInt, Interp.asInt, Interp.asIntOf, Interp.assignOpVal, hsh, hres,
+        Interp.storeVal, Interp.sizeAlignOf, sizeAlign, hc, hm4, set, StateT.set,
+        MonadStateOf.set, convert_convert hs]
+
+theorem QR.ptrAssignAdd (hc : ctx.dm = dm) {q : Quals} {t : CType} {k : IntKind} {a : Nat}
+    {post : Bool} (hsz : sizeAlign ctx.dm ctx.tenv t = some (szOf dm σ.tags t, a))
+    {ce1 ce2 : Expr} {r1 r2 : Mem → Except Err (SV × Mem × BFoot)} (h1 : QL dm ctx env ce1 r1)
+    (h2 : QR dm ctx env ce2 (.int k) r2) :
+    QR dm ctx env (.ptrAssignAdd t post ce1 ce2) (.pointer q t) (qstore dm σ (.pointer q t) true r1 r2 fun m1 m2 p v => do
+      let old ← readPtr dm m1 p
+      let new ← m2.ptrAdd old v.toInt (szOf dm σ.tags t)
+      let m' ← pstore dm σ m2 (.pointer q t) p (.ptr new)
+      pure (.ptr (if post then old else new), m')) := by
+  refine QR.stepB (fun f m => by rw [evalRv]) h1 h2 fun b v w m1 m2 m3 hm2 hfv hr => ?_
+  obtain ⟨old, hold, hr⟩ := mbind_ok.1 hr
+  obtain ⟨new, hnew, hr⟩ := mbind_ok.1 hr
+  obtain ⟨m4, hm4, hr⟩ := mbind_ok.1 hr
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hr
+  obtain ⟨rfl, rfl⟩ := hr
+  obtain ⟨y, rfl, -⟩ := hfv.int
+  have hsz' : sizeAlign dm ctx.tenv t = some (szOf dm σ.tags t, a) := by rw [hc] at hsz; exact hsz
+  simp only [SV.toInt_int] at hnew
+  simp only [pstore, SV.toPtr] at hm4
+  unfold readPtr at hold
+  cases h3 : m1.loadBytes b dm.sizeofPointer dm.sizeofPointer with
+  | error u => simp [h3, bind, Except.bind] at hold
+  | ok bs =>
+    simp only [h3, bind, Except.bind] at hold
+    refine ⟨old, by ev_simp [Interp.loadPtr, Interp.loadVal, Interp.sizeAlignOf, sizeAlign, hc,
+      h3, hold, Interp.asPtr], hm2.store hm4, trivial, ?_⟩
+    ev_simp [toVal, SV.toInt, SV.toPtr, Interp.asInt, Interp.asPtr,
+      Interp.ptrAssignAddVal, Interp.sizeAlignOf, hsz', hnew, Interp.storeVal, sizeAlign, hc,
+      hm4, set, StateT.set, MonadStateOf.set]
+
+theorem QR.ptrAssignSub (hs : PSane dm) (hc : ctx.dm = dm) {q : Quals} {t : CType}
+    {k : IntKind} {a : Nat} {post : Bool}
+    (hsz : sizeAlign ctx.dm ctx.tenv t = some (szOf dm σ.tags t, a)) (hpos : 0 < szOf dm σ.tags t)
+    {ce1 : Expr} {v2 : EV} {r1 r2 : Mem → Except Err (SV × Mem × BFoot)} (ht : v2.t = .int k)
+    (h1 : QL dm ctx env ce1 r1) (h2 : QR dm ctx env v2.e (.int k) r2) :
+    QR dm ctx env (.ptrAssignAdd t post ce1 (.unop .neg (pdKind dm) (Elab.toKind (pdKind dm) v2)))
+      (.pointer q t) (qstore dm σ (.pointer q t) true r1 r2 fun m1 m2 p v => do
+        let old ← readPtr dm m1 p
+        let new ← m2.ptrAdd old (-v.toInt) (szOf dm σ.tags t)
+        let m' ← pstore dm σ m2 (.pointer q t) p (.ptr new)
+        pure (.ptr (if post then old else new), m')) := by
+  refine (QR.ptrAssignAdd (q := q) (post := post) hc hsz h1
+    (QR.neg hs.sane hc (QR.toKind hs.sane hc ht h2))).mono fun m hm x m' fp hx => ?_
+  obtain ⟨p, m1, f1, w, m2, f2, hp, hw, hx, hck, -⟩ := qstore_ok hx
+  have hx0 := hx
+  obtain ⟨old, hold, hx⟩ := mbind_ok.1 hx
+  obtain ⟨new, hnew, hx⟩ := mbind_ok.1 hx
+  have hm2 : Small dm m2 := h2.small (h1.small hm hp) hw
+  obtain ⟨b1, b2⟩ := ptrAdd_bound hm2 hpos hnew
+  have hsg := hs.signed
+  have hwd := hs.sane.width (pdKind dm)
+  have hr : dm.inRange (pdKind dm) w.toInt := by
+    unfold DataModel.inRange DataModel.minValue DataModel.maxValue
+    unfold DataModel.maxValue at b1 b2
+    simp only [hsg, ite_true] at b1 b2 ⊢
+    omega
+  have hr' : dm.inRange (pdKind dm) (-w.toInt) := by
+    unfold DataModel.inRange DataModel.minValue DataModel.maxValue
+    unfold DataModel.maxValue at b1 b2
+    simp only [hsg, ite_true] at b1 b2 ⊢
+    omega
+  have hng : dm.neg (pdKind dm) w.toInt = .ok (-w.toInt) := by
+    simp [DataModel.neg, DataModel.wrapOrOverflow, hsg, hr']
+  refine qstore_of hp (qmap_of (w := .int (-w.toInt)) (qmap_of hw rfl) ?_) ?_ hck
+  · simp [SV.toInt_int, dm.convert_of_inRange _ _ hwd hr, hng, Except.map]
+  · simpa [SV.toInt_int] using hx0
+
+theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.tags
+  | .const (.int v k), c, h | .const (.char v k), c, h => by
+    simp only [qty] at h
+    split at h
+    · cases h; rfl
+    · cases h
+  | .ident x, c, h => by
+    simp only [qty] at h
+    split at h
+    · cases h
+    split at h
+    · split at h
+      · cases h; assumption
+      · cases h
+    · split at h
+      · cases h; rfl
+      · cases h
+    · cases h
+  | .paren e, c, h => qty_wf e h
+  | .unary op e, c, h => by
+    simp only [qty] at h
+    split at h
+    · rename_i ce he
+      split at h
+      · split at h
+        · rename_i t q
+          cases h
+          have := qty_wf e he
+          simp only [Cl.WF] at this
+          simp [Cl.WF, objTy, this]
+        · cases h
+      · split at h
+        · split at h
+          · simp only [Option.ite_none_right_eq_some, Option.some.injEq] at h
+            obtain ⟨ho, rfl⟩ := h
+            exact ho
+          · cases h
+        · split at h
+          · split at h
+            · cases h; rfl
+            · split at h
+              · cases h; rfl
+              · cases h
+          · cases h
+    · cases h
+  | .index a i, c, h => by
+    simp only [qty] at h
+    split at h
+    · split at h
+      · split at h
+        · cases h; assumption
+        · cases h
+      · split at h
+        · cases h; assumption
+        · cases h
+      · cases h
+    · cases h
+  | .binary op a b, c, h => by
+    simp only [qty] at h
+    split at h
+    · rename_i ca cb ha hb
+      have wa := (qty_wf a ha).vt
+      have wb := (qty_wf b hb).vt
+      split at h
+      · split at h <;> cases h <;> rfl
+      · rename_i q t h1 h2
+        split at h
+        · cases h; rw [h1] at wa; exact wa
+        · cases h
+      · rename_i q t h1 h2
+        split at h
+        · cases h; rw [h2] at wb; exact wb
+        · cases h
+      · split at h
+        · cases h
+        · split at h
+          · cases h; rfl
+          · split at h
+            · cases h; rfl
+            · cases h
+      · cases h
+    · cases h
+  | .cond c a b, c', h => by
+    simp only [qty] at h
+    split at h
+    · split at h
+      · cases h; rfl
+      · cases h
+    · cases h
+  | .comma a b, c, h => by
+    simp only [qty] at h
+    split at h
+    · rename_i ca cb ha hb
+      cases h
+      exact (qty_wf b hb).vt
+    · cases h
+  | .member e arrow f, c, h => by
+    simp only [qty] at h
+    split at h
+    · split at h
+      · split at h
+        · simp only [Option.ite_none_right_eq_some, Option.some.injEq] at h
+          obtain ⟨ho, rfl⟩ := h
+          exact ho
+        · cases h
+      · cases h
+    · cases h
+  | .assign op l r, c, h => by
+    have wl : ∀ {t q}, qty dm σ l = some (.lv t q) → objTy σ.tags t = true :=
+      fun hl => qty_wf l hl
+    simp only [qty] at h
+    split at h
+    · split at h
+      · split at h
+        · cases h; rfl
+        · cases h
+      · rename_i hl _
+        split at h
+        · cases h; exact wl hl
+        · cases h
+      · rename_i hl _
+        split at h
+        · cases h; exact wl hl
+        · cases h
+      · cases h
+    · split at h
+      · split at h
+        · cases h; rfl
+        · cases h
+      · rename_i hl _
+        split at h
+        · split at h
+          · cases h; exact wl hl
+          · cases h
+        · cases h
+      · cases h
+  | .prefix _ l, c, h | .postfix _ l, c, h => by
+    simp only [qty] at h
+    split at h
+    · cases h; rfl
+    · rename_i hl; cases h; exact (qty_wf l hl : objTy _ _ = true)
+    · cases h
+  | .string _, _, h | .generic .., _, h | .call .., _, h
+  | .compound .., _, h | .sizeofE _, _, h
+  | .sizeofT _, _, h | .alignofT _, _, h | .cast .., _, h
+  | .const (.kw _), _, h | .const (.ident _), _, h | .const (.float _), _, h
+  | .const (.str ..), _, h | .const (.punct _), _, h => by simp [qty] at h
+
+theorem qmap_qmap (r : Mem → Except Err (SV × Mem × BFoot)) (c : SV → SV)
+    (g : Mem → SV → Except UB SV) :
+    qmap (qmap r fun _ v => .ok (c v)) g = qmap r (fun m v => g m (c v)) := by
+  funext m
+  unfold qmap
+  cases h : r m with
+  | error e => simp [bind, Except.bind]
+  | ok x => obtain ⟨v, m1, f⟩ := x; simp [bind, Except.bind, lift, Except.mapError, pure, Except.pure]
+
+theorem qbin_qmap (r1 r2 : Mem → Except Err (SV × Mem × BFoot)) (c1 c2 : SV → SV)
+    (g : Mem → SV → SV → Except UB SV) :
+    qbin (qmap r1 fun _ v => .ok (c1 v)) (qmap r2 fun _ v => .ok (c2 v)) g =
+      qbin r1 r2 (fun m v1 v2 => g m (c1 v1) (c2 v2)) := by
+  funext m
+  unfold qbin qmap
+  cases h1 : r1 m with
+  | error e => simp [bind, Except.bind]
+  | ok x =>
+    obtain ⟨v1, m1, f1⟩ := x
+    cases h2 : r2 m1 with
+    | error e => simp [h2, bind, Except.bind, lift, Except.mapError, pure, Except.pure]
+    | ok y =>
+      obtain ⟨v2, m2, f2⟩ := y
+      simp [h2, bind, Except.bind, lift, Except.mapError, pure, Except.pure]
+
+theorem qstore_qmap (t : CType) (cmp : Bool) (r1 r2 : Mem → Except Err (SV × Mem × BFoot))
+    (c : SV → SV) (g : Mem → Mem → Pointer → SV → Except UB (SV × Mem)) :
+    qstore dm σ t cmp r1 (qmap r2 fun _ v => .ok (c v)) g =
+      qstore dm σ t cmp r1 r2 (fun m1 m2 p v => g m1 m2 p (c v)) := by
+  funext m
+  unfold qstore qmap
+  cases h1 : r1 m with
+  | error e => simp [bind, Except.bind]
+  | ok x =>
+    obtain ⟨v1, m1, f1⟩ := x
+    cases h2 : r2 m1 with
+    | error e => simp [h2, bind, Except.bind]
+    | ok y =>
+      obtain ⟨v2, m2, f2⟩ := y
+      simp [h2, bind, Except.bind, lift, Except.mapError, pure, Except.pure]
+
+theorem qmap_pure (r : Mem → Except Err (SV × Mem × BFoot)) :
+    qmap r (fun _ v => pure v) = r := by
+  funext m
+  unfold qmap
+  cases h : r m with
+  | error e => simp [bind, Except.bind]
+  | ok x => obtain ⟨v, m1, f⟩ := x; simp [bind, Except.bind, lift, Except.mapError, pure, Except.pure]
+
+/-- What the elaborator gives for an expression of the fragment of
+classification `c`: the state kept, the flags of `c`, and a core
+expression that refines the surface semantics (`qrun`). -/
+def QRes (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (e : Ast.Expr) (s : Elab.St)
+    (v : EV) (s' : Elab.St) : Cl → Prop
+  | .lv t q => PKeeps s s' ∧ v.fn = false ∧ v.bits = none ∧ v.lv = true ∧ v.t = t ∧
+      v.const = q ∧ v.volatile = false ∧ QL dm ctx env v.e (fun m => qrun dm σ m e)
+  | .rv t => PKeeps s s' ∧ v.fn = false ∧ v.lv = false ∧ v.nullVoid = false ∧ v.t = t ∧
+      QR dm ctx env v.e t (fun m => qrun dm σ m e)
+
+theorem qval_ok {e : Ast.Expr} {m m' : Mem} {w : SV} {fp : BFoot}
+    (h : qval dm σ m e = .ok (w, m', fp)) :
+    ∃ v f, qrun dm σ m e = .ok (v, m', f) ∧ lconv dm σ m' (qty dm σ e) v = .ok w := by
+  unfold qval at h
+  obtain ⟨⟨v, m1, f⟩, h1, h⟩ := qbind_ok.1 h
+  unfold qconv at h
+  obtain ⟨w', h2, h⟩ := qbind_ok.1 h
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+  obtain ⟨rfl, rfl, -⟩ := h
+  exact ⟨v, f, h1, lift_ok h2⟩
+
+theorem qval_def {e : Ast.Expr} :
+    (fun m => qrun dm σ m e >>= qconv dm σ (qty dm σ e)) = fun m => qval dm σ m e := rfl
+
+/-- Lvalue conversion (§6.3.2.1p2, p3) by the elaborator (`rval`) gives
+the value the surface semantics gives (`qval`). -/
+theorem rval_qval (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl} {s s' : Elab.St}
+    (ha : PAgrees dm σ s' ctx env)
+    {v : EV} (hp : qty dm σ e = some c) (h : QRes dm σ ctx env e s v s' c) :
+    ∃ v', rval v s' = .ok (v', s') ∧ v'.lv = false ∧ v'.fn = false ∧ v'.nullVoid = false ∧
+      v'.t = c.vt ∧
+      QR dm ctx env v'.e c.vt (fun m => qval dm σ m e) := by
+  have hw := qty_wf e hp
+  cases c with
+  | rv t =>
+    obtain ⟨-, hf, hl, hn, ht, hr⟩ := h
+    refine ⟨v, rval_plain hf hl, hl, hf, hn, ht, hr.mono fun m _ w m' fp hw => ?_⟩
+    obtain ⟨v, f, h1, h2⟩ := qval_ok hw
+    simp only [hp, lconv, pure, Except.pure, Except.ok.injEq] at h2
+    subst h2
+    exact ⟨f, h1⟩
+  | lv t q =>
+    obtain ⟨-, hf, hb, hl, ht, hq, hvol, hr⟩ := h
+    simp only [Cl.WF] at hw
+    cases t with
+    | int k =>
+      refine ⟨{ e := .load (.int k) v.e, t := .int k }, ?_, rfl, rfl, rfl, rfl, ?_⟩
+      · unfold rval; simp [hf, hl, hb, ht, hvol, pure, StateT.pure, Except.pure]
+      · refine (QR.load_int hs.sane hc hr).mono fun m _ w m' fp hw => ?_
+        obtain ⟨v, f, h1, h2⟩ := qval_ok hw
+        simp only [hp, lconv] at h2
+        exact ⟨f, qmap_of h1 h2⟩
+    | pointer q' u =>
+      simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at hw
+      refine ⟨{ e := .load (.pointer q' u) v.e, t := .pointer q' u }, ?_, rfl, rfl, rfl, rfl, ?_⟩
+      · unfold rval; simp [hf, hl, hb, ht, hvol, pure, StateT.pure, Except.pure]
+      · refine (QR.load_ptr hc hr).mono fun m _ w m' fp hw => ?_
+        obtain ⟨v, f, h1, h2⟩ := qval_ok hw
+        simp only [hp, lconv] at h2
+        exact ⟨f, qmap_of h1 h2⟩
+    | array u n =>
+      refine ⟨{ e := .decay v.e, t := .pointer { const := q } u }, ?_, rfl, rfl, rfl, rfl, ?_⟩
+      · unfold rval; simp [hf, hl, hb, ht, hvol, hq, pure, StateT.pure, Except.pure]
+      · refine (QR.decay hr).mono fun m _ w m' fp hw => ?_
+        obtain ⟨v, f, h1, h2⟩ := qval_ok hw
+        simp only [hp, lconv, pure, Except.pure, Except.ok.injEq] at h2
+        subst h2
+        exact ⟨f, h1⟩
+    | composite k tag =>
+      simp only [objTy, Option.isSome_iff_exists] at hw
+      obtain ⟨ci, hci⟩ := hw
+      have hsa : sizeAlign dm σ.tags (.composite k tag) = some (ci.size, ci.align) := by
+        simp [sizeAlign, hci]
+      refine ⟨{ e := .load (.composite k tag) v.e, t := .composite k tag }, ?_, rfl, rfl, rfl, rfl, ?_⟩
+      · unfold rval
+        simp [hf, hl, hb, ht, pure, StateT.pure, Except.pure, isComplete, bind, StateT.bind,
+          get, getThe, MonadStateOf.get, StateT.get, Except.bind, ha.dm, ha.tenv, hsa]
+      · refine (QR.load_agg (by rw [hc, ha.ctenv]; exact hsa) hr).mono fun m _ w m' fp hw => ?_
+        obtain ⟨v, f, h1, h2⟩ := qval_ok hw
+        simp only [hp, lconv, hsa] at h2
+        exact ⟨f, qmap_of h1 h2⟩
+    | _ => simp [objTy] at hw
+
+/-- An operand: the elaborator's value of it, converted (`rval`). -/
+theorem QRes.rval (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl} {s s1 s2 : Elab.St}
+    {v0 v : EV} (ha : PAgrees dm σ s ctx env) (hp : qty dm σ e = some c)
+    (h : QRes dm σ ctx env e s v0 s1 c)
+    (hr : Elab.rval v0 s1 = .ok (v, s2)) :
+    PKeeps s s2 ∧ v.lv = false ∧ v.fn = false ∧ v.t = c.vt ∧
+      QR dm ctx env v.e c.vt (fun m => qval dm σ m e) := by
+  have hk : PKeeps s s1 := by cases c <;> exact h.1
+  obtain ⟨v', h1, h2, h3, -, h4, h5⟩ := rval_qval hs hc (ha.keep hk) hp h
+  rw [h1] at hr
+  cases hr
+  exact ⟨hk, h2, h3, h4, h5⟩
+
+theorem QRes.rval_nv (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl}
+    {s s1 s2 : Elab.St} {v0 v : EV} (ha : PAgrees dm σ s ctx env) (hp : qty dm σ e = some c)
+    (h : QRes dm σ ctx env e s v0 s1 c) (hr : Elab.rval v0 s1 = .ok (v, s2)) :
+    v.nullVoid = false := by
+  have hk : PKeeps s s1 := by cases c <;> exact h.1
+  obtain ⟨v', h1, -, -, h3, -, -⟩ := rval_qval hs hc (ha.keep hk) hp h
+  rw [h1] at hr
+  cases hr
+  exact h3
+
+/-- The elaborator is correct on the fragment: what it gives for an
+expression of classification `c` refines `qrun` (`QRes`). -/
+theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
+    ∀ (e : Ast.Expr) (n : Nat) {s : Elab.St} {c : Cl} {v : EV} {s' : Elab.St},
+      PAgrees dm σ s ctx env → qty dm σ e = some c →
+      elabExpr n e s = .ok (v, s') → QRes dm σ ctx env e s v s' c
+  | e, 0, s, c, v, s', ha, ht, he => by
+    rw [elabExpr] at he
+    simp [err, throw, throwThe, MonadExceptOf.throw, bind, StateT.bind, get, getThe,
+      MonadStateOf.get, StateT.get, Except.bind] at he
+    split at he <;> cases he
+  | .const (.int x k'), n + 1, s, c, v, s', ha, ht, he => by
+    simp only [qty] at ht
+    split at ht
+    · rename_i hin
+      cases ht
+      rw [elabExpr] at he
+      el_simp at he
+      cases he
+      exact ⟨PKeeps.refl _, rfl, rfl, rfl, rfl, (QR.const hc hin).mono fun m _ w m' fp hw => by
+        simp [qrun, pure, Except.pure] at hw ⊢; exact ⟨hw.1, hw.2.1⟩⟩
+    · cases ht
+  | .const (.char x k'), n + 1, s, c, v, s', ha, ht, he => by
+    simp only [qty] at ht
+    split at ht
+    · rename_i hin
+      cases ht
+      rw [elabExpr] at he
+      el_simp at he
+      cases he
+      exact ⟨PKeeps.refl _, rfl, rfl, rfl, rfl, (QR.const hc hin).mono fun m _ w m' fp hw => by
+        simp [qrun, pure, Except.pure] at hw ⊢; exact ⟨hw.1, hw.2.1⟩⟩
+    · cases ht
+  | .paren e, n + 1, s, c, v, s', ha, ht, he => by
+    simp only [qty] at ht
+    rw [elabExpr] at he
+    el_simp at he
+    have h := elab_peff hs hc e n ha ht he
+    cases c with
+    | lv t q =>
+      obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := h
+      exact ⟨h1, h2, h3, h4, h5, h6, h7, h8.mono fun m _ w m' fp hw => ⟨fp, by simpa [qrun] using hw⟩⟩
+    | rv t =>
+      obtain ⟨h1, h2, h3, h4, h5, h6⟩ := h
+      exact ⟨h1, h2, h3, h4, h5, h6.mono fun m _ w m' fp hw => ⟨fp, by simpa [qrun] using hw⟩⟩
+  | .ident x, n + 1, s, c, v, s', ha, ht, he => by
+    simp only [qty] at ht
+    split at ht
+    · cases ht
+    rename_i hres
+    rw [elabExpr] at he
+    split at he <;> try contradiction
+    · rename_i hx; cases hx; simp [reserved] at hres
+    rename_i hx
+    cases hx
+    simp only [lookupId] at he
+    el_simp at he
+    cases hσ : σ.ids x with
+    | none => simp [hσ] at ht
+    | some d =>
+      cases d with
+      | obj t q p =>
+        simp only [hσ] at ht
+        split at ht
+        · rename_i hot
+          cases ht
+          obtain ⟨core, qt, st, hf, hq, hcq, hv, hl⟩ := ha.obj x t q p hσ hot
+          rw [hf] at he
+          have hv0 : (v.e = .var core ∧ v.t = t ∧ v.lv = true ∧ v.volatile = false ∧
+              v.fn = false ∧ v.bits = none ∧ v.const = q) ∧ PKeeps s s' := by
+            cases st
+            · simp only [Bool.false_eq_true, ↓reduceIte, StateT.pure, pure, Except.pure] at he
+              cases he
+              exact ⟨⟨rfl, hq, rfl, hv, rfl, rfl, hcq⟩, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
+            · simp only [↓reduceIte, noteRef, StateT.bind, modify, modifyGet,
+                MonadStateOf.modifyGet, StateT.modifyGet, StateT.pure, pure, Except.pure, bind,
+                Except.bind] at he
+              cases he
+              exact ⟨⟨rfl, hq, rfl, hv, rfl, rfl, hcq⟩, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
+          obtain ⟨⟨h1, h2, h3, h4, h5, h6, h7⟩, hk⟩ := hv0
+          refine ⟨hk, h5, h6, h3, h2, h7, h4, ?_⟩
+          rw [h1]
+          exact (QL.var hl).mono fun m _ w m' fp hw => by
+            simp [qrun, hσ, pure, Except.pure] at hw ⊢; exact ⟨hw.1, hw.2.1⟩
+        · cases ht
+      | enumC w =>
+        simp only [hσ] at ht
+        split at ht
+        · rename_i hin
+          cases ht
+          rw [ha.enum x w hσ] at he
+          simp only [StateT.pure, pure, Except.pure] at he
+          cases he
+          exact ⟨PKeeps.refl _, rfl, rfl, rfl, rfl, (QR.const hc hin).mono fun m _ u m' fp hu => by
+            simp [qrun, hσ, pure, Except.pure] at hu ⊢; exact ⟨hu.1, hu.2.1⟩⟩
+        · cases ht
+  | .unary op e, n + 1, s, c, v, s', ha, ht, he => by
+    simp only [qty] at ht
+    cases hpe : qty dm σ e with
+    | none => simp [hpe] at ht
+    | some ce =>
+    simp only [hpe] at ht
+    rw [elabExpr] at he
+    split at he <;> try contradiction
+    all_goals (rename_i hx; cases hx)
+    · -- `&e`
+      simp only [ite_true] at ht
+      cases ce with
+      | rv _ => cases ht
+      | lv t q =>
+      cases ht
+      el_simp at he
+      obtain ⟨⟨v0, s0⟩, h1, he⟩ := bind_ok.1 he
+      obtain ⟨k1, f1, b1, l1, t1, q1, vol1, ev1⟩ := elab_peff hs hc e n ha hpe h1
+      simp only [f1, b1, l1, Bool.false_eq_true, ite_false, Option.isSome_none] at he
+      split at he
+      · exact absurd he err_bind_ok
+      simp only [StateT.get, StateT.bind, bind, pure, Except.bind, Except.pure] at he
+      split at he
+      · exact absurd he err_bind_ok
+      simp only [StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at he
+      obtain ⟨rfl, rfl⟩ := he
+      refine ⟨k1, rfl, rfl, rfl, by simp [t1, q1, vol1], (QR.addrOf ev1).mono fun m _ w m' fp hw => ?_⟩
+      exact ⟨fp, by simpa [qrun] using hw⟩
+    · -- `*e`
+      simp only [show ("*" : String) ≠ "&" by decide, ite_false, ite_true] at ht
+      el_simp at he
+      obtain ⟨⟨v0, s0⟩, h1, he⟩ := bind_ok.1 he
+      obtain ⟨⟨v1, s1⟩, h2, he⟩ := bind_ok.1 he
+      obtain ⟨k1, l1, f1, t1, ev1⟩ := (elab_peff hs hc e n ha hpe h1).rval hs hc ha hpe h2
+      have hw := (qty_wf e hpe).vt
+      have hg : s1.guard = false := k1.guard.trans ha.guard
+      split at ht
+      · rename_i q t hvt
+        simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
+        obtain ⟨hot, rfl⟩ := ht
+        rw [hvt] at t1 ev1 hw
+        simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at hw
+        have hnf : isFunc t = false := by cases t <;> simp_all [objTy, isFunc]
+        have hnv : (t == .void) = false := by cases t <;> simp_all [objTy]
+        unfold derefEV at he
+        simp only [t1, hnf, hnv, Bool.false_eq_true, ite_false, bind, StateT.bind, get, getThe,
+          MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure, Except.bind, hg] at he
+        cases he
+        have hl : QL dm ctx env (.deref v1.e) (fun m => qrun dm σ m (.unary "*" e)) :=
+          (QL.deref ev1).mono fun m _ w m' fp hw' =>
+            ⟨fp, by simpa [qrun, qval_def, qmap_pure] using hw'⟩
+        refine ⟨k1, rfl, rfl, rfl, rfl, rfl, hw.1, ?_⟩
+        split <;> exact hl
+      · cases ht
+    · -- `!e`
+      simp only [show ("!" : String) ≠ "&" by decide, show ("!" : String) ≠ "*" by decide,
+        ite_false] at ht
+      split at ht
+      · rename_i k hvt
+        simp only [show ("!" : String) ≠ "+" by decide, show ("!" : String) ≠ "-" by decide,
+          show ("!" : String) ≠ "~" by decide, or_self, ite_false, ite_true,
+          Option.some.injEq] at ht
+        subst ht
+        el_simp at he
+        obtain ⟨⟨v0, s0⟩, h1, he⟩ := bind_ok.1 he
+        obtain ⟨⟨v1, s1⟩, h2, he⟩ := bind_ok.1 he
+        obtain ⟨k1, l1, f1, t1, ev1⟩ := (elab_peff hs hc e n ha hpe h1).rval hs hc ha hpe h2
+        rw [hvt] at t1 ev1
+        simp only [requireScalar_int t1, truth_int t1] at he
+        cases he
+        refine ⟨k1, rfl, rfl, rfl, rfl, (QR.lnot hs.sane ev1).mono fun m _ w m' fp hw => ?_⟩
+        refine ⟨fp, ?_⟩
+        simpa [qrun, qval, qmap_qmap, kindOfCl, hpe, hvt, SV.toInt_int, Functor.map, show ("!" : String) ≠ "&" by decide, show ("!" : String) ≠ "*" by decide, show ("!" : String) ≠ "-" by decide, show ("!" : String) ≠ "~" by decide, ite_false, ite_true, pure, Except.pure] using hw
+      · cases ht
+    · -- `+e`, `-e`, `~e`
+      rename_i hn1 hn2 hn3
+      have e1 : (op = "&") = False := eq_false hn1
+      have e2 : (op = "*") = False := eq_false hn2
+      simp only [e1, e2, ↓reduceIte] at ht
+      split at ht
+      · rename_i k hvt
+        have hop : op = "+" ∨ op = "-" ∨ op = "~" := by
+          by_cases hc' : op = "+" ∨ op = "-" ∨ op = "~"
+          · exact hc'
+          · simp only [hc', ↓reduceIte] at ht
+            split at ht
+            · exact absurd ‹_› hn3
+            · cases ht
+        simp only [hop, ↓reduceIte, Option.some.injEq] at ht
+        subst ht
+        el_simp at he
+        obtain ⟨⟨v0, s0⟩, h1, he⟩ := bind_ok.1 he
+        obtain ⟨⟨v1, s1⟩, h2, he⟩ := bind_ok.1 he
+        obtain ⟨k1, l1, f1, t1, ev1⟩ := (elab_peff hs hc e n ha hpe h1).rval hs hc ha hpe h2
+        rw [hvt] at t1 ev1
+        have hf : isFloat v1.t = false := by rw [t1]; rfl
+        simp only [hf, Bool.false_and, Bool.false_eq_true, ↓reduceIte, kindOf_int t1,
+          StateT.bind] at he
+        have hd : s.dm = dm := ha.dm
+        have evk := QR.toKind hs.sane hc t1 ev1 (k := dm.promote k)
+        rcases hop with rfl | rfl | rfl
+        · simp only [↓reduceIte, beq_self_eq_true, hd] at he
+          cases he
+          refine ⟨k1, rfl, rfl, rfl, rfl, evk.mono fun m _ w m' fp hw => ?_⟩
+          refine ⟨fp, ?_⟩
+          simpa [qrun, qval, qmap_qmap, kindOfCl, hpe, hvt, SV.toInt_int, Functor.map, show ("+" : String) ≠ "&" by decide, show ("+" : String) ≠ "*" by decide, show ("+" : String) ≠ "-" by decide, show ("+" : String) ≠ "~" by decide, show ("+" : String) ≠ "!" by decide, ite_false, pure, Except.pure] using hw
+        · simp only [↓reduceIte, beq_self_eq_true, hd, show ("-" == "+") = false by decide,
+            Bool.false_eq_true] at he
+          cases he
+          refine ⟨k1, rfl, rfl, rfl, rfl, (QR.neg hs.sane hc evk).mono fun m _ w m' fp hw => ?_⟩
+          refine ⟨fp, ?_⟩
+          simpa [qrun, qval, qmap_qmap, kindOfCl, hpe, hvt, SV.toInt_int, Functor.map, show ("-" : String) ≠ "&" by decide, show ("-" : String) ≠ "*" by decide, ite_false, ite_true, pure, Except.pure] using hw
+        · simp only [↓reduceIte, beq_self_eq_true, hd, show ("~" == "+") = false by decide,
+            show ("~" == "-") = false by decide, Bool.false_eq_true] at he
+          cases he
+          refine ⟨k1, rfl, rfl, rfl, rfl, (QR.bnot hs.sane hc evk).mono fun m _ w m' fp hw => ?_⟩
+          refine ⟨fp, ?_⟩
+          simpa [qrun, qval, qmap_qmap, kindOfCl, hpe, hvt, SV.toInt_int, Functor.map, show ("~" : String) ≠ "&" by decide, show ("~" : String) ≠ "*" by decide, show ("~" : String) ≠ "-" by decide, ite_false, ite_true, pure, Except.pure] using hw
+      · cases ht
+  | .comma a b, n + 1, s, c, v, s', ha, ht, he => by
+    simp only [qty] at ht
+    split at ht
+    · rename_i ca cb hpa hpb
+      cases ht
+      rw [elabExpr] at he
+      el_simp at he
+      obtain ⟨⟨a0, sa0⟩, h1, he⟩ := bind_ok.1 he
+      obtain ⟨⟨a1, sa1⟩, h2, he⟩ := bind_ok.1 he
+      obtain ⟨ka, -, -, -, eva⟩ := (elab_peff hs hc a n ha hpa h1).rval hs hc ha hpa h2
+      obtain ⟨⟨b0, sb0⟩, h3, he⟩ := bind_ok.1 he
+      obtain ⟨⟨b1, sb1⟩, h4, he⟩ := bind_ok.1 he
+      obtain ⟨kb, -, -, tb, evb⟩ := (elab_peff hs hc b n (ha.keep ka) hpb h3).rval hs hc (ha.keep ka) hpb h4
+      cases he
+      refine ⟨ka.trans kb, rfl, rfl, rfl, tb, (QR.comma eva evb).mono fun m _ w m' fp hw => ?_⟩
+      exact ⟨fp, by simpa [qrun, qval] using hw⟩
+    · cases ht
+  | .cond c0 a b, n + 1, s, c, v, s', ha, ht, he => by
+    simp only [qty] at ht
+    split at ht
+    · rename_i cc ca cb hpc hpa hpb
+      split at ht
+      · rename_i kc ka kb hvc hva hvb
+        cases ht
+        rw [elabExpr] at he
+        el_simp at he
+        obtain ⟨⟨c1, sc1⟩, h1, he⟩ := bind_ok.1 he
+        obtain ⟨⟨c2, sc2⟩, h2, he⟩ := bind_ok.1 he
+        obtain ⟨kc', -, -, tc, evc⟩ := (elab_peff hs hc c0 n ha hpc h1).rval hs hc ha hpc h2
+        rw [hvc] at tc evc
+        simp only [requireScalar_int tc, truth_int tc] at he
+        obtain ⟨⟨a0, sa0⟩, h3, he⟩ := bind_ok.1 he
+        obtain ⟨⟨a1, sa1⟩, h4, he⟩ := bind_ok.1 he
+        have ha1 := ha.keep kc'
+        obtain ⟨ka', -, -, tA, evA⟩ := (elab_peff hs hc a n ha1 hpa h3).rval hs hc ha1 hpa h4
+        obtain ⟨⟨b0, sb0⟩, h5, he⟩ := bind_ok.1 he
+        obtain ⟨⟨b1, sb1⟩, h6, he⟩ := bind_ok.1 he
+        obtain ⟨kb', -, -, tB, evB⟩ :=
+          (elab_peff hs hc b n (ha1.keep ka') hpb h5).rval hs hc (ha1.keep ka') hpb h6
+        rw [hva] at tA evA
+        rw [hvb] at tB evB
+        have hk := kc'.trans (ka'.trans kb')
+        simp only [tA, tB, isFloat, isArith, Bool.or_false, Bool.false_and, Bool.false_eq_true,
+          ↓reduceIte, ha.dm, StateT.pure, pure, Except.pure] at he
+        cases he
+        refine ⟨hk, rfl, rfl, rfl, rfl, ?_⟩
+        refine (QR.cond evc (QR.toKind hs.sane hc tA evA) (QR.toKind hs.sane hc tB evB)).mono
+          fun m _ w m' fp hw => ?_
+        exact ⟨fp, by simpa [qrun, qval, kindOfCl, hpa, hpb, hva, hvb, pure, Except.pure] using hw⟩
+      · cases ht
+    · cases ht
+  | .member e arrow f, n + 1, s, c, v, s', ha, ht, he => by
+    simp only [qty] at ht
+    split at ht
+    · rename_i ce hpe
+      split at ht
+      · rename_i k tag q hb
+        split at ht
+        · rename_i o t hm
+          simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
+          obtain ⟨hot, rfl⟩ := ht
+          obtain ⟨ci, hci⟩ : ∃ ci, σ.tags.find? k tag = some ci := by
+            cases h : σ.tags.find? k tag with
+            | none => simp [memberOffset?, h] at hm
+            | some ci => exact ⟨ci, rfl⟩
+          cases arrow with
+          | false =>
+            cases ce with
+            | rv _ => simp [Cl.base] at hb
+            | lv t0 q0 =>
+              simp only [Cl.base, Bool.false_eq_true, ↓reduceIte, Option.some.injEq,
+                Prod.mk.injEq] at hb
+              obtain ⟨rfl, rfl⟩ := hb
+              rw [elabExpr] at he
+              el_simp at he
+              obtain ⟨⟨v0, s0⟩, h1, he⟩ := bind_ok.1 he
+              obtain ⟨k1, f1, b1, l1, t1, q1, vol1, ev1⟩ := elab_peff hs hc e n ha hpe h1
+              have ha1 := ha.keep k1
+              dsimp only at he
+              simp only [l1, t1, StateT.pure, pure, Except.pure] at he
+              rw [selectMember_eq ha1.tenv hci (ha.noRun ci (List.mem_of_find?_eq_some hci))
+                (ha1.noFlex k tag) (ha1.quals k tag f) t1 hm] at he
+              cases he
+              refine ⟨k1, rfl, rfl, rfl, rfl, by simp [q1], vol1, ?_⟩
+              refine (QL.member hc (by rw [ha.ctenv]; exact hm) ev1).mono fun m _ w m' fp hw => ?_
+              refine ⟨fp, ?_⟩
+              simp only [qrun, Bool.false_eq_true, ↓reduceIte] at hw
+              simp only [hpe, Option.bind_some, Cl.base, Bool.false_eq_true, ↓reduceIte, hm] at hw
+              exact hw
+          | true =>
+            simp only [Cl.base, ↓reduceIte] at hb
+            split at hb
+            · rename_i q' t' hvt
+              simp only [Option.some.injEq, Prod.mk.injEq] at hb
+              obtain ⟨rfl, rfl⟩ := hb
+              have hw := (qty_wf e hpe).vt
+              rw [hvt] at hw
+              simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at hw
+              rw [elabExpr] at he
+              el_simp at he
+              obtain ⟨⟨v0, s0⟩, h1, he⟩ := bind_ok.1 he
+              simp only [↓reduceIte] at h1
+              obtain ⟨⟨va, sa⟩, h2, h1⟩ := bind_ok.1 h1
+              obtain ⟨⟨vb, sb⟩, h3, h1⟩ := bind_ok.1 h1
+              obtain ⟨kb, lb, fb, tb, evb⟩ := (elab_peff hs hc e n ha hpe h2).rval hs hc ha hpe h3
+              have hab := ha.keep kb
+              rw [hvt] at tb evb
+              dsimp only at h1
+              rw [derefEV_eq tb (σ := σ) hw.2 sb hab.guard] at h1
+              cases h1
+              dsimp only at he
+              simp only [StateT.pure, pure, Except.pure] at he
+              rw [selectMember_eq hab.tenv hci (ha.noRun ci (List.mem_of_find?_eq_some hci))
+                (hab.noFlex k tag) (hab.quals k tag f) rfl hm] at he
+              cases he
+              refine ⟨kb, rfl, rfl, rfl, rfl, rfl, hw.1, ?_⟩
+              refine (QL.member hc (by rw [ha.ctenv]; exact hm) (QL.deref evb)).mono
+                fun m _ w m' fp hw => ?_
+              refine ⟨fp, ?_⟩
+              simp only [qrun, ↓reduceIte, qval_def] at hw
+              simp only [hpe, Option.bind_some, Cl.base, ↓reduceIte, hvt, hm] at hw
+              exact hw
+            · cases hb
+        · cases ht
+      · cases ht
+    · cases ht
+  | .string _, _ + 1, _, _, _, _, _, ht, _
+  | .generic .., _ + 1, _, _, _, _, _, ht, _
+  | .call .., _ + 1, _, _, _, _, _, ht, _
+  | .compound .., _ + 1, _, _, _, _, _, ht, _
+  | .sizeofE _, _ + 1, _, _, _, _, _, ht, _
+  | .sizeofT _, _ + 1, _, _, _, _, _, ht, _
+  | .alignofT _, _ + 1, _, _, _, _, _, ht, _
+  | .cast .., _ + 1, _, _, _, _, _, ht, _
+  | .const (.kw _), _ + 1, _, _, _, _, _, ht, _
+  | .const (.ident _), _ + 1, _, _, _, _, _, ht, _
+  | .const (.float _), _ + 1, _, _, _, _, _, ht, _
+  | .const (.str ..), _ + 1, _, _, _, _, _, ht, _
+  | .const (.punct _), _ + 1, _, _, _, _, _, ht, _ => by simp [qty] at ht
+  | .assign op l r, n + 1, s, c, v, s', ha, ht, he => by
+    by_cases hop : op = "="
+    · subst hop
+      rw [elabExpr] at he
+      el_simp at he
+      obtain ⟨⟨l1, s1⟩, h1, he⟩ := bind_ok.1 he
+      obtain ⟨⟨u2, s2⟩, h2, he⟩ := bind_ok.1 he
+      obtain ⟨⟨r0, s3⟩, h3, he⟩ := bind_ok.1 he
+      obtain ⟨⟨r1, s4⟩, h4, he⟩ := bind_ok.1 he
+      obtain ⟨⟨x5, s5⟩, h5, he⟩ := bind_ok.1 he
+      dsimp only at h2 h3 h4 h5 he
+      have e2 := requireModifiable_st h2
+      subst e2
+      simp only [qty, ↓reduceIte] at ht
+      split at ht
+      · rename_i k cr hpl hpr
+        split at ht
+        · rename_i kr hvt
+          cases ht
+          obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := elab_peff hs hc l n ha hpl h1
+          have ha1 := ha.keep k1
+          obtain ⟨k2, -, -, t2, ev2⟩ := (elab_peff hs hc r n ha1 hpr h3).rval hs hc ha1 hpr h4
+          rw [hvt] at t2 ev2
+          rw [t1] at h5
+          simp only [convertTo, t2, pure, StateT.pure, Except.pure, Except.ok.injEq,
+            Prod.mk.injEq] at h5
+          obtain ⟨rfl, rfl⟩ := h5
+          unfold assignEV at he
+          simp only [b1, vol1, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, Bool.not_false,
+            pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at he
+          obtain ⟨rfl, rfl⟩ := he
+          refine ⟨k1.trans k2, rfl, rfl, rfl, t1, ?_⟩
+          rw [t1]
+          refine (QR.assign_int (σ := σ) hs.sane hc ev1 (QR.toKind hs.sane hc t2 ev2)).mono
+            fun m _ x m' fp hx => ⟨fp, ?_⟩
+          simpa [qrun, qval, qstore_qmap, hpl, SV.toInt_int] using hx
+        · cases ht
+      · rename_i q t' cr hpl hpr
+        simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
+        obtain ⟨hvt, rfl⟩ := ht
+        have hw : Cl.WF σ.tags (.lv (.pointer q t') false) := qty_wf l hpl
+        simp only [Cl.WF, objTy, Bool.and_eq_true, Bool.not_eq_true'] at hw
+        obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := elab_peff hs hc l n ha hpl h1
+        have ha1 := ha.keep k1
+        have nv := (elab_peff hs hc r n ha1 hpr h3).rval_nv hs hc ha1 hpr h4
+        obtain ⟨k2, -, -, t2, ev2⟩ := (elab_peff hs hc r n ha1 hpr h3).rval hs hc ha1 hpr h4
+        rw [hvt] at t2 ev2
+        rw [t1] at h5
+        simp only [convertTo, t2, nv, compatible_refl t' hw.2, Bool.true_or, Bool.not_true,
+          Bool.and_not_self, Bool.or_self, Bool.false_eq_true, ↓reduceIte, beq_self_eq_true,
+          pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h5
+        obtain ⟨rfl, rfl⟩ := h5
+        unfold assignEV at he
+        simp only [b1, vol1, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, Bool.not_false,
+          pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at he
+        obtain ⟨rfl, rfl⟩ := he
+        refine ⟨k1.trans k2, rfl, rfl, rfl, t1, ?_⟩
+        rw [t1]
+        refine (QR.assign_ptr (σ := σ) hc ev1 ev2).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
+        simpa [qrun, qval, hpl] using hx
+      · rename_i k tag cr hpl hpr
+        simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
+        obtain ⟨⟨hvt, -⟩, rfl⟩ := ht
+        have hw : Cl.WF σ.tags (.lv (.composite k tag) false) := qty_wf l hpl
+        simp only [Cl.WF, objTy, Option.isSome_iff_exists] at hw
+        obtain ⟨ci, hci⟩ := hw
+        have hsa : sizeAlign dm σ.tags (.composite k tag) = some (ci.size, ci.align) := by
+          simp [sizeAlign, hci]
+        obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := elab_peff hs hc l n ha hpl h1
+        have ha1 := ha.keep k1
+        obtain ⟨k2, -, -, t2, ev2⟩ := (elab_peff hs hc r n ha1 hpr h3).rval hs hc ha1 hpr h4
+        rw [hvt] at t2 ev2
+        rw [t1] at h5
+        simp only [convertTo, t2, beq_self_eq_true, Bool.and_self, ↓reduceIte,
+          pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h5
+        obtain ⟨rfl, rfl⟩ := h5
+        unfold assignEV at he
+        simp only [b1, vol1, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, Bool.not_false,
+          pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at he
+        obtain ⟨rfl, rfl⟩ := he
+        refine ⟨k1.trans k2, rfl, rfl, rfl, t1, ?_⟩
+        rw [t1]
+        refine (QR.assign_agg (σ := σ) hc hsa ha.ctenv ev1 ev2).mono
+          fun m _ x m' fp hx => ⟨fp, ?_⟩
+        simpa [qrun, qval, hpl] using hx
+      · cases ht
+    · -- `op=`
+      simp only [qty, hop, ↓reduceIte] at ht
+      split at ht
+      · rename_i aop k cr haop hpl hpr
+        split at ht
+        · rename_i kr hvt
+          cases ht
+          rw [elabExpr] at he
+          split at he <;> try contradiction
+          all_goals (rename_i hx; cases hx)
+          all_goals try exact absurd rfl hop
+          el_simp at he
+          obtain ⟨⟨l1, s1⟩, h1, he⟩ := bind_ok.1 he
+          obtain ⟨⟨r0, s3⟩, h3, he⟩ := bind_ok.1 he
+          obtain ⟨⟨r1, s4⟩, h4, he⟩ := bind_ok.1 he
+          simp only [assignArith_eq, haop] at he
+          obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := elab_peff hs hc l n ha hpl h1
+          have ha1 := ha.keep k1
+          obtain ⟨k2, -, -, t2, ev2⟩ := (elab_peff hs hc r n ha1 hpr h3).rval hs hc ha1 hpr h4
+          rw [hvt] at t2 ev2
+          obtain ⟨rfl, rfl⟩ := assignOpEV_int' t1 b1 vol1 t2 he
+          have hd : s'.dm = dm := (ha1.keep k2).dm
+          cases hsh : aop.isShift
+          · simp only [Bool.false_eq_true, ↓reduceIte, hd]
+            refine ⟨k1.trans k2, rfl, rfl, rfl, rfl,
+              (QR.assignOp (σ := σ) hs.sane hc ev1 (QR.toKind hs.sane hc t2 ev2)
+              (fun _ => rfl)).mono fun m _ x m' fp hx => ⟨fp, ?_⟩⟩
+            simpa [qrun, qval, qstore_qmap, hop, haop, hpl, hpr, hvt, kindOfCl, qupd, arithE, hsh,
+              SV.toInt_int] using hx
+          · simp only [↓reduceIte, hd]
+            refine ⟨k1.trans k2, rfl, rfl, rfl, rfl,
+              (QR.assignOp (σ := σ) hs.sane hc ev1 (QR.toKind hs.sane hc t2 ev2)
+              (fun h => by rw [hsh] at h; cases h)).mono fun m _ x m' fp hx => ⟨fp, ?_⟩⟩
+            simpa [qrun, qval, qstore_qmap, hop, haop, hpl, hpr, hvt, kindOfCl, qupd, arithE, hsh,
+              SV.toInt_int] using hx
+        · cases ht
+      · rename_i aop q t' cr haop hpl hpr
+        split at ht
+        · rename_i has
+          split at ht
+          · rename_i kr hvt
+            cases ht
+            rw [elabExpr] at he
+            split at he <;> try contradiction
+            all_goals (rename_i hx; cases hx)
+            all_goals try exact absurd rfl hop
+            el_simp at he
+            obtain ⟨⟨l1, s1⟩, h1, he⟩ := bind_ok.1 he
+            obtain ⟨⟨r0, s3⟩, h3, he⟩ := bind_ok.1 he
+            obtain ⟨⟨r1, s4⟩, h4, he⟩ := bind_ok.1 he
+            simp only [assignArith_eq, haop] at he
+            have hw : Cl.WF σ.tags (.lv (.pointer q t') false) := qty_wf l hpl
+            simp only [Cl.WF, objTy, Bool.and_eq_true, Bool.not_eq_true'] at hw
+            obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := elab_peff hs hc l n ha hpl h1
+            have ha1 := ha.keep k1
+            obtain ⟨k2, -, -, t2, ev2⟩ := (elab_peff hs hc r n ha1 hpr h3).rval hs hc ha1 hpr h4
+            rw [hvt] at t2 ev2
+            obtain ⟨rfl, rfl⟩ := assignOpEV_ptr hs (ha1.keep k2) t1 hw.2 vol1 t2 has he
+            obtain ⟨sz, hsz, hpos⟩ := objTy_size hs σ.tags ha.pos t' hw.2
+            have hsz' : sizeAlign ctx.dm ctx.tenv t' = some (szOf dm σ.tags t', sz) := by
+              rw [hc, ha.ctenv]; exact hsz
+            refine ⟨k1.trans k2, rfl, rfl, rfl, t1, ?_⟩
+            rw [t1]
+            rcases has with rfl | rfl
+            · simp only [reduceCtorEq, ↓reduceIte]
+              refine (QR.ptrAssignAdd (q := q) hc hsz' ev1 ev2).mono
+                fun m _ x m' fp hx => ⟨fp, ?_⟩
+              simpa [qrun, qval, hop, haop, hpl, qupd] using hx
+            · simp only [↓reduceIte]
+              refine (QR.ptrAssignSub (q := q) hs hc hsz' hpos t2 ev1 ev2).mono
+                fun m _ x m' fp hx => ⟨fp, ?_⟩
+              simpa [qrun, qval, hop, haop, hpl, qupd] using hx
+          · cases ht
+        · cases ht
+      · cases ht
+  | .prefix dec l, n + 1, s, c, v, s', ha, ht, he => by
+    simp only [qty] at ht
+    split at ht
+    · rename_i k hpl
+      cases ht
+      rw [elabExpr] at he
+      el_simp at he
+      obtain ⟨⟨l1, s1⟩, h1, he⟩ := bind_ok.1 he
+      obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := elab_peff hs hc l n ha hpl h1
+      obtain ⟨rfl, rfl⟩ := assignOpEV_int' (rk := .int) t1 b1 vol1 rfl he
+      have hd : s'.dm = dm := (ha.keep k1).dm
+      have h1i : dm.inRange .int 1 := by simpa [bit] using inRange_bit hs.sane true
+      have evk := fun K => QR.toKind (v := { e := .intConst .int 1, t := tInt }) (k := K) hs.sane hc
+        rfl (QR.const (env := env) hc h1i)
+      cases dec <;>
+      · simp only [DataModel.ArithOp.isShift, Bool.false_eq_true, ↓reduceIte, hd]
+        refine ⟨k1, rfl, rfl, rfl, rfl, (QR.assignOp (σ := σ) hs.sane hc ev1 (evk _) (fun _ => rfl)).mono
+          fun m _ x m' fp hx => ⟨fp, ?_⟩⟩
+        simpa [qrun, qstore_qmap, hpl, qupd, arithE, DataModel.ArithOp.isShift, SV.toInt_int, pure, Except.pure]
+          using hx
+    · rename_i q t' hpl
+      cases ht
+      have hw : Cl.WF σ.tags (.lv (.pointer q t') false) := qty_wf l hpl
+      simp only [Cl.WF, objTy, Bool.and_eq_true, Bool.not_eq_true'] at hw
+      rw [elabExpr] at he
+      el_simp at he
+      obtain ⟨⟨l1, s1⟩, h1, he⟩ := bind_ok.1 he
+      obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := elab_peff hs hc l n ha hpl h1
+      have h1i : dm.inRange .int 1 := by simpa [bit] using inRange_bit hs.sane true
+      have evc := QR.const (env := env) hc h1i
+      obtain ⟨sz, hsz, hpos⟩ := objTy_size hs σ.tags ha.pos t' hw.2
+      have hsz' : sizeAlign ctx.dm ctx.tenv t' = some (szOf dm σ.tags t', sz) := by
+        rw [hc, ha.ctenv]; exact hsz
+      cases dec
+      · obtain ⟨rfl, rfl⟩ := assignOpEV_ptr (rk := .int) hs (ha.keep k1) t1 hw.2 vol1 rfl
+          (Or.inl rfl) he
+        refine ⟨k1, rfl, rfl, rfl, t1, ?_⟩
+        rw [t1]
+        simp only [reduceCtorEq, ↓reduceIte]
+        refine (QR.ptrAssignAdd (q := q) hc hsz' ev1 evc).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
+        simpa [qrun, hpl, qupd, SV.toInt_int, pure, Except.pure] using hx
+      · obtain ⟨rfl, rfl⟩ := assignOpEV_ptr (rk := .int) hs (ha.keep k1) t1 hw.2 vol1 rfl
+          (Or.inr rfl) he
+        refine ⟨k1, rfl, rfl, rfl, t1, ?_⟩
+        rw [t1]
+        simp only [↓reduceIte]
+        refine (QR.ptrAssignSub (q := q) (v2 := { e := .intConst .int 1, t := tInt }) hs hc hsz'
+          hpos rfl ev1 evc).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
+        simpa [qrun, hpl, qupd, SV.toInt_int, pure, Except.pure] using hx
+    · cases ht
+  | .postfix dec l, n + 1, s, c, v, s', ha, ht, he => by
+    simp only [qty] at ht
+    split at ht
+    · rename_i k hpl
+      cases ht
+      rw [elabExpr] at he
+      el_simp at he
+      obtain ⟨⟨l1, s1⟩, h1, he⟩ := bind_ok.1 he
+      obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := elab_peff hs hc l n ha hpl h1
+      obtain ⟨rfl, rfl⟩ := assignOpEV_int' (rk := .int) t1 b1 vol1 rfl he
+      have hd : s'.dm = dm := (ha.keep k1).dm
+      have h1i : dm.inRange .int 1 := by simpa [bit] using inRange_bit hs.sane true
+      have evk := fun K => QR.toKind (v := { e := .intConst .int 1, t := tInt }) (k := K) hs.sane hc
+        rfl (QR.const (env := env) hc h1i)
+      cases dec <;>
+      · simp only [DataModel.ArithOp.isShift, Bool.false_eq_true, ↓reduceIte, hd]
+        refine ⟨k1, rfl, rfl, rfl, rfl, (QR.assignOp (σ := σ) hs.sane hc ev1 (evk _) (fun _ => rfl)).mono
+          fun m _ x m' fp hx => ⟨fp, ?_⟩⟩
+        simpa [qrun, qstore_qmap, hpl, qupd, arithE, DataModel.ArithOp.isShift, SV.toInt_int, pure, Except.pure]
+          using hx
+    · rename_i q t' hpl
+      cases ht
+      have hw : Cl.WF σ.tags (.lv (.pointer q t') false) := qty_wf l hpl
+      simp only [Cl.WF, objTy, Bool.and_eq_true, Bool.not_eq_true'] at hw
+      rw [elabExpr] at he
+      el_simp at he
+      obtain ⟨⟨l1, s1⟩, h1, he⟩ := bind_ok.1 he
+      obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := elab_peff hs hc l n ha hpl h1
+      have h1i : dm.inRange .int 1 := by simpa [bit] using inRange_bit hs.sane true
+      have evc := QR.const (env := env) hc h1i
+      obtain ⟨sz, hsz, hpos⟩ := objTy_size hs σ.tags ha.pos t' hw.2
+      have hsz' : sizeAlign ctx.dm ctx.tenv t' = some (szOf dm σ.tags t', sz) := by
+        rw [hc, ha.ctenv]; exact hsz
+      cases dec
+      · obtain ⟨rfl, rfl⟩ := assignOpEV_ptr (rk := .int) hs (ha.keep k1) t1 hw.2 vol1 rfl
+          (Or.inl rfl) he
+        refine ⟨k1, rfl, rfl, rfl, t1, ?_⟩
+        rw [t1]
+        simp only [reduceCtorEq, ↓reduceIte]
+        refine (QR.ptrAssignAdd (q := q) hc hsz' ev1 evc).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
+        simpa [qrun, hpl, qupd, SV.toInt_int, pure, Except.pure] using hx
+      · obtain ⟨rfl, rfl⟩ := assignOpEV_ptr (rk := .int) hs (ha.keep k1) t1 hw.2 vol1 rfl
+          (Or.inr rfl) he
+        refine ⟨k1, rfl, rfl, rfl, t1, ?_⟩
+        rw [t1]
+        simp only [↓reduceIte]
+        refine (QR.ptrAssignSub (q := q) (v2 := { e := .intConst .int 1, t := tInt }) hs hc hsz'
+          hpos rfl ev1 evc).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
+        simpa [qrun, hpl, qupd, SV.toInt_int, pure, Except.pure] using hx
+    · cases ht
+  | .index a i, n + 1, s, c, v, s', ha, ht, he => by
+    simp only [qty] at ht
+    split at ht
+    · rename_i ca ci hpa hpi
+      rw [elabExpr] at he
+      el_simp at he
+      obtain ⟨⟨a0, sa0⟩, h1, he⟩ := bind_ok.1 he
+      obtain ⟨⟨a1, sa1⟩, h2, he⟩ := bind_ok.1 he
+      have Ra := elab_peff hs hc a n ha hpa h1
+      obtain ⟨ka, -, -, tA, evA⟩ := Ra.rval hs hc ha hpa h2
+      obtain ⟨⟨i0, si0⟩, h3, he⟩ := bind_ok.1 he
+      obtain ⟨⟨i1, si1⟩, h4, he⟩ := bind_ok.1 he
+      obtain ⟨ki, -, -, tI, evI⟩ := (elab_peff hs hc i n (ha.keep ka) hpi h3).rval hs hc (ha.keep ka) hpi h4
+      have hk := ka.trans ki
+      have hg : si1.guard = false := hk.guard.trans ha.guard
+      have hd : si1.dm = dm := hk.dm.trans ha.dm
+      obtain ⟨⟨i2, si2⟩, h5, he5⟩ := bind_ok.1 he
+      clear he
+      have hi : i2 = i1 ∧ si2 = si1 := by
+        revert h5
+        dsimp only
+        generalize a0.t = T
+        generalize a1.e = E
+        intro h5
+        split at h5
+        · simp [StateT.get, bind, StateT.bind, hg, pure,
+            StateT.pure, Except.pure, Except.bind] at h5
+          exact ⟨h5.1.symm, h5.2.symm⟩
+        · rename_i p
+          simp only [StateT.get, bind, StateT.bind, pure,
+            Except.pure, Except.bind] at h5
+          cases hL : List.lookup p si1.counts with
+          | none =>
+            simp only [hL, StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h5
+            exact ⟨h5.1.symm, h5.2.symm⟩
+          | some ck =>
+            simp only [hL, hg, Bool.false_eq_true, ite_false, StateT.pure, pure, Except.pure,
+              Except.ok.injEq, Prod.mk.injEq] at h5
+            exact ⟨h5.1.symm, h5.2.symm⟩
+        · simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h5
+          exact ⟨h5.1.symm, h5.2.symm⟩
+      obtain ⟨hi1, hi2⟩ := hi
+      subst i2 si2
+      obtain ⟨⟨p1, sp1⟩, h6, he⟩ := bind_ok.1 he5
+      have hwa := (qty_wf a hpa).vt
+      have hwi := (qty_wf i hpi).vt
+      split at ht
+      · rename_i q t ki' hva hvi
+        simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
+        obtain ⟨hot, rfl⟩ := ht
+        rw [hva] at tA evA
+        rw [hvi] at tI evI
+        rw [addEV_pi tA tI, ptrPlus_eq hs tA tI hot false si1 (ha.keep hk)] at h6
+        cases h6
+        simp only [Bool.false_eq_true, ite_false] at he
+        rw [derefEV_eq (p := { e := .ptrAdd t a1.e i1.e, t := a1.t }) tA hot si1 hg] at he
+        cases he
+        rw [hva] at hwa
+        simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at hwa
+        obtain ⟨sz, hsz, -⟩ := objTy_size hs σ.tags ha.pos t hot
+        refine ⟨hk, rfl, rfl, rfl, rfl, rfl, hwa.1, ?_⟩
+        refine (QL.deref (QR.ptrAdd (by rw [hc, ha.ctenv]; exact hsz) evA evI)).mono fun m _ w m' fp hw => ?_
+        refine ⟨fp, ?_⟩
+        simpa [qrun, qval, hpa, hpi, hva, hvi, Functor.map, SV.toInt_int,
+          pure, Except.pure] using hw
+      · rename_i ki' q t hva hvi
+        simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
+        obtain ⟨hot, rfl⟩ := ht
+        rw [hva] at tA evA
+        rw [hvi] at tI evI
+        rw [addEV_ip tA tI, ptrPlus_eq hs tI tA hot false si1 (ha.keep hk)] at h6
+        cases h6
+        simp only [Bool.false_eq_true, ite_false] at he
+        rw [derefEV_eq (p := { e := .ptrAdd t i1.e a1.e, t := i1.t }) tI hot si1 hg] at he
+        cases he
+        rw [hvi] at hwi
+        simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at hwi
+        obtain ⟨sz, hsz, -⟩ := objTy_size hs σ.tags ha.pos t hot
+        refine ⟨hk, rfl, rfl, rfl, rfl, rfl, hwi.1, ?_⟩
+        refine (QL.deref (QR.ptrAdd (by rw [hc, ha.ctenv]; exact hsz) evI evA)).mono fun m _ w m' fp hw => ?_
+        refine ⟨fp, ?_⟩
+        simpa [qrun, qval, hpa, hpi, hva, hvi, Functor.map, SV.toInt_int,
+          pure, Except.pure] using hw
+      · cases ht
+    · cases ht
+  | .binary op a b, n + 1, s, c, v, s', ha, ht, he => by
+    simp only [qty] at ht
+    split at ht
+    · rename_i ca cb hpa hpb
+      rw [elabExpr] at he
+      el_simp at he
+      obtain ⟨⟨a0, sa0⟩, h1, he⟩ := bind_ok.1 he
+      obtain ⟨⟨a1, sa1⟩, h2, he⟩ := bind_ok.1 he
+      obtain ⟨kpa, -, -, tA, evA⟩ := (elab_peff hs hc a n ha hpa h1).rval hs hc ha hpa h2
+      obtain ⟨⟨b0, sb0⟩, h3, he⟩ := bind_ok.1 he
+      obtain ⟨⟨b1, sb1⟩, h4, he⟩ := bind_ok.1 he
+      obtain ⟨kpb, -, -, tB, evB⟩ := (elab_peff hs hc b n (ha.keep kpa) hpb h3).rval hs hc (ha.keep kpa) hpb h4
+      have hk := kpa.trans kpb
+      have hg : sb1.guard = false := hk.guard.trans ha.guard
+      have hd : sb1.dm = dm := hk.dm.trans ha.dm
+      have hwa := (qty_wf a hpa).vt
+      have hwb := (qty_wf b hpb).vt
+      clear h1 h2 h3 h4
+      -- `+`: whatever the operands, without the checks of the safe profile, `addEV`
+      have hadd : op = .add → addEV a1 b1 sb1 = .ok (v, s') := by
+        rintro rfl
+        dsimp only at he
+        simp only [StateT.get, bind, StateT.bind, pure,
+          Except.pure, Except.bind] at he
+        revert he
+        generalize a1.t = TA
+        generalize a1.e = EA
+        generalize b1.e = EB
+        intro he
+        split at he
+        · rename_i q pt t p k x
+          cases hL : List.lookup p sb1.counts with
+          | none => simpa [hL] using he
+          | some ck => simpa [hL, hg] using he
+        · exact he
+      split at ht
+      · -- two integers
+        rename_i _ _ ka kb hva hvb
+        rw [hva] at tA evA
+        rw [hvb] at tB evB
+        cases op
+        all_goals simp only [Option.some.injEq] at ht
+        all_goals subst ht
+        all_goals try (have he := hadd rfl; simp only [addEV] at he)
+        all_goals try dsimp only at he
+        all_goals simp only [arithOp, cmpOp, tA, tB, isArith, isInt, isFloat, Bool.true_and,
+          Bool.or_false, ↓reduceIte, arithBinop_int tA tB, intBinop_eq tA tB, cmpEV_int tA tB,
+          requireScalar_int tA, requireScalar_int tB, truth_int tA, truth_int tB, hd,
+          DataModel.ArithOp.isShift, Bool.false_eq_true, StateT.bind, StateT.pure, pure,
+          Except.pure, bind, Except.bind, beq_self_eq_true, reduceCtorEq, beq_iff_eq] at he
+        all_goals (cases he)
+        all_goals refine ⟨hk, rfl, rfl, rfl, rfl, ?_⟩
+        all_goals first
+          | refine (QR.binop hs.sane hc (QR.toKind hs.sane hc tA evA)
+              (QR.toKind hs.sane hc tB evB) (fun _ => rfl)).mono fun m _ w m' fp hw => ?_
+          | refine (QR.binop hs.sane hc (QR.toKind hs.sane hc tA evA)
+              (QR.toKind hs.sane hc tB evB)
+              (fun h => by simp [DataModel.ArithOp.isShift] at h)).mono fun m _ w m' fp hw => ?_
+          | refine (QR.cmp hs.sane (QR.toKind hs.sane hc tA evA)
+              (QR.toKind hs.sane hc tB evB)).mono fun m _ w m' fp hw => ?_
+          | refine (QR.logAnd hs.sane evA evB).mono fun m _ w m' fp hw => ?_
+          | refine (QR.logOr hs.sane evA evB).mono fun m _ w m' fp hw => ?_
+        all_goals refine ⟨fp, ?_⟩
+        all_goals simpa [qrun, qval, qbin_qmap, hpa, hpb, hva, hvb, kindOfCl, arithOf, cmpOf,
+          DataModel.ArithOp.isShift, Functor.map, SV.toInt_int, pure, Except.pure] using hw
+      · -- a pointer and an integer
+        rename_i _ _ q t kb' hva hvb
+        rw [hva] at tA evA hwa
+        rw [hvb] at tB evB
+        simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at hwa
+        obtain ⟨sz, hsz, hpos⟩ := objTy_size hs σ.tags ha.pos t hwa.2
+        simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
+        obtain ⟨hop, rfl⟩ := ht
+        rcases hop with rfl | rfl
+        · have he := hadd rfl
+          rw [addEV_pi tA tB, ptrPlus_eq hs tA tB hwa.2 false sb1 (ha.keep hk)] at he
+          simp only [Bool.false_eq_true, ite_false, Except.ok.injEq, Prod.mk.injEq] at he
+          obtain ⟨rfl, rfl⟩ := he
+          refine ⟨hk, rfl, rfl, rfl, tA,
+            (QR.ptrAdd (by rw [hc, ha.ctenv]; exact hsz) evA evB).mono fun m _ w m' fp hw => ?_⟩
+          refine ⟨fp, ?_⟩
+          simpa [qrun, qval, hpa, hpb, hva, hvb, cmpOf, Functor.map, SV.toInt_int,
+            pure, Except.pure] using hw
+        · dsimp only at he
+          simp only [tA, tB, ptrPlus_eq hs tA tB hwa.2 true sb1 (ha.keep hk), ite_true,
+            Except.ok.injEq, Prod.mk.injEq] at he
+          obtain ⟨rfl, rfl⟩ := he
+          refine ⟨hk, rfl, rfl, rfl, rfl,
+            (QR.ptrSub hs hc (by rw [hc, ha.ctenv]; exact hsz) hpos tB evA evB).mono fun m _ w m' fp hw => ?_⟩
+          refine ⟨fp, ?_⟩
+          simpa [qrun, qval, hpa, hpb, hva, hvb, cmpOf, Functor.map, SV.toInt_int,
+            pure, Except.pure] using hw
+      · -- an integer and a pointer
+        rename_i _ _ ka' q t hva hvb
+        rw [hva] at tA evA
+        rw [hvb] at tB evB hwb
+        simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at hwb
+        obtain ⟨sz, hsz, -⟩ := objTy_size hs σ.tags ha.pos t hwb.2
+        simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
+        obtain ⟨rfl, rfl⟩ := ht
+        have he := hadd rfl
+        rw [addEV_ip tA tB, ptrPlus_eq hs tB tA hwb.2 false sb1 (ha.keep hk)] at he
+        simp only [Bool.false_eq_true, ite_false, Except.ok.injEq, Prod.mk.injEq] at he
+        obtain ⟨rfl, rfl⟩ := he
+        refine ⟨hk, rfl, rfl, rfl, tB,
+          (QR.ptrAdd (by rw [hc, ha.ctenv]; exact hsz) evB evA).mono fun m _ w m' fp hw => ?_⟩
+        refine ⟨fp, ?_⟩
+        simpa [qrun, qval, hpa, hpb, hva, hvb, cmpOf, Functor.map, SV.toInt_int,
+          pure, Except.pure] using hw
+      · -- two pointers
+        rename_i _ _ qa ta qb tb hva hvb
+        rw [hva] at tA evA hwa
+        rw [hvb] at tB evB
+        split at ht
+        · cases ht
+        rename_i hne
+        have hte : ta = tb := Decidable.not_not.1 hne
+        subst hte
+        simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at hwa
+        obtain ⟨sz, hsz, -⟩ := objTy_size hs σ.tags ha.pos ta hwa.2
+        split at ht
+        · rename_i hop
+          subst hop
+          cases ht
+          dsimp only at he
+          simp only [tA, tB, compatible_refl ta hwa.2, Bool.not_true, Bool.false_eq_true, ite_false,
+            elemOf, objTy_isComplete hs hwa.2 sb1 (ha.keep hk), bind, StateT.bind, Except.bind, pure,
+            StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq, ha.dm, pdKind_eq] at he
+          obtain ⟨rfl, rfl⟩ := he
+          refine ⟨hk, rfl, rfl, rfl, rfl,
+            (QR.ptrDiff hs hc (by rw [hc, ha.ctenv]; exact hsz) evA evB).mono fun m _ w m' fp hw => ?_⟩
+          refine ⟨fp, ?_⟩
+          simpa [qrun, qval, hpa, hpb, hva, hvb, cmpOf, Functor.map, SV.toInt_int,
+            pure, Except.pure] using hw
+        · split at ht
+          · rename_i hop' hop
+            cases ht
+            cases op <;> simp [cmpOf] at hop
+            all_goals dsimp only at he
+            all_goals simp only [arithOp, cmpOp, cmpEV_ptr tA tB hwa.2, Except.ok.injEq,
+              Prod.mk.injEq] at he
+            all_goals obtain ⟨rfl, rfl⟩ := he
+            all_goals refine ⟨hk, rfl, rfl, rfl, rfl,
+              (QR.ptrCmp hs.sane evA evB).mono fun m _ w m' fp hw => ?_⟩
+            all_goals refine ⟨fp, ?_⟩
+            all_goals simpa [qrun, qval, hpa, hpb, hva, hvb, cmpOf, Functor.map, SV.toInt_int,
+              pure, Except.pure] using hw
+          · cases ht
+      · cases ht
+    · cases ht
+
+end safecc.Front.Sem

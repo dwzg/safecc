@@ -49,8 +49,8 @@ repository has:
   and 6.8 (`safecc.Front.Sem`) and the theorems that the core code the
   elaborator gives has their value, side effect, undefined behaviour
   and way of completing, and runs forever where they do (`elab_int`,
-  `elab_assign`, `elab_eff`, `elab_ptr`, `elab_pasg`, `elab_stmt`); `float`,
-  `double` and `long double` (binary128) are computed by functions on
+  `elab_assign`, `elab_eff`, `elab_ptr`, `elab_pasg`, `elab_peff`,
+  `elab_stmt`); `float`, `double` and `long double` (binary128) are computed by functions on
   their IEEE 754 encodings, after a model in Lean (`safecc.C.Ieee`);
 - the compiler as one function from a core program to an ELF executable
   (`safecc.Compiler.compile`), with the theorem of the passes stated for
