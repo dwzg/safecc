@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Sem.Ptr
+import safecc.Front.Sem.Assign
 
 /-!
 # The surface semantics of assignment through an lvalue
@@ -19,6 +20,12 @@ points to.
 - The value of the assignment expression is the value of the left
   operand after the assignment (§6.5.16p3): what the object then holds.
 
+- A compound assignment `E1 op= E2` to an object of integer type is
+  `E1 = E1 op (E2)` with `E1` evaluated once (§6.5.16.2p3); `++E` and
+  `--E` are `E += 1` and `E -= 1` (§6.5.3.1p2), and `E++` and `E--` have
+  the value the object had (§6.5.2.4p2). These are `update` of the
+  second fragment, on the object the lvalue designates.
+
 The operands have no side effects, so the order in which they are
 evaluated (§6.5.16p3, §6.5p3) does not matter.
 -/
@@ -30,11 +37,12 @@ open safecc.C
 variable (dm : DataModel) (σ : PEnv)
 
 /-- The type of an assignment of the fragment, or `none` for an
-expression outside it (§6.5.16p3: the type of the left operand). -/
+expression outside it (§6.5.16p3, §6.5.2.4p2, §6.5.3.1p2: the type of
+the left operand). -/
 def asgTy : Ast.Expr → Option CType
   | .assign op l r =>
-    if op ≠ "=" then none
-    else match pty dm σ l, pty dm σ r with
+    if op = "=" then
+      match pty dm σ l, pty dm σ r with
       | some (.lv (.int k) false), some cr =>
         match cr.vt with
         | .int _ => some (.int k)
@@ -42,6 +50,17 @@ def asgTy : Ast.Expr → Option CType
       | some (.lv (.pointer q t) false), some cr =>
         if cr.vt = .pointer q t then some (.pointer q t) else none
       | _, _ => none
+    else
+      match compoundOf op, pty dm σ l, pty dm σ r with
+      | some _, some (.lv (.int k) false), some cr =>
+        match cr.vt with
+        | .int _ => some (.int k)
+        | _ => none
+      | _, _, _ => none
+  | .prefix _ l | .postfix _ l =>
+    match pty dm σ l with
+    | some (.lv (.int k) false) => some (.int k)
+    | _ => none
   | _ => none
 
 /-- Store the value `v` of type `t` into the object at `p`: the bytes of
@@ -54,20 +73,36 @@ def pstore (m : Mem) (t : CType) (p : Pointer) (v : SV) : Except UB Mem :=
   | _ => .ok m
 
 /-- The value an assignment of the fragment gives, and the memory after
-it; or the undefined behaviour of its evaluation (§6.5.16). An
-expression outside the fragment has no meaning here: it gives an error
-that nothing depends on. -/
+it; or the undefined behaviour of its evaluation (§6.5.16, §6.5.2.4,
+§6.5.3.1). An expression outside the fragment has no meaning here: it
+gives an error that nothing depends on. -/
 def asg (m : Mem) (e : Ast.Expr) : Except UB (SV × Mem) :=
   match e, asgTy dm σ e with
-  | .assign _ l r, some t => do
+  | .assign op l r, some t =>
+    if op = "=" then do
+      let p ← ev dm σ m l
+      let v ← pval dm σ m r
+      let v : SV := match t with
+        | .int k => .int (dm.convert k v.toInt)
+        | _ => v
+      let m' ← pstore dm m t p.toPtr v
+      let w ← lconv dm σ m' (some (.lv t false)) p
+      pure (w, m')
+    else
+      match t, compoundOf op, (pty dm σ r).map Cl.vt with
+      | .int k, some aop, some (.int kr) => do
+        let p ← ev dm σ m l
+        let (x, m') ← update dm m k p.toPtr aop false kr (fun m => SV.toInt <$> pval dm σ m r)
+        pure (.int x, m')
+      | _, _, _ => .error .outOfBounds
+  | .prefix dec l, some (.int k) => do
     let p ← ev dm σ m l
-    let v ← pval dm σ m r
-    let v : SV := match t with
-      | .int k => .int (dm.convert k v.toInt)
-      | _ => v
-    let m' ← pstore dm m t p.toPtr v
-    let w ← lconv dm σ m' (some (.lv t false)) p
-    pure (w, m')
+    let (x, m') ← update dm m k p.toPtr (if dec then .sub else .add) false .int (fun _ => pure 1)
+    pure (.int x, m')
+  | .postfix dec l, some (.int k) => do
+    let p ← ev dm σ m l
+    let (x, m') ← update dm m k p.toPtr (if dec then .sub else .add) true .int (fun _ => pure 1)
+    pure (.int x, m')
   | _, _ => .error .outOfBounds
 
 end safecc.Front.Sem

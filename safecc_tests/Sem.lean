@@ -449,6 +449,32 @@ def asgThen (l r e : Ast.Expr) : Except UB (Int × Int) := do
 #guard asgTy dm σp (asn p (addr (mem u "b"))) matches none
 #guard asgTy dm σp (asn (mem s' "y" |> (idx · (c 0))) (deref p)) matches some (.int .int)
 
+def casn (op : String) (l r : Ast.Expr) : Ast.Expr := .assign op l r
+def run1 (e r : Ast.Expr) : Except UB (Int × Int) := do
+  let (w, m') ← asg dm σp sm.1 e
+  let x := match w with
+    | .int x => x
+    | _ => 0
+  match ← pval dm σp m' r with
+  | .int y => return (x, y)
+  | _ => return (x, 0)
+
+-- §6.5.16.2p3: `E1 op= E2` is `E1 = E1 op (E2)` with `E1` evaluated once
+#guard run1 (casn "+=" (deref p) (c 5)) (idx a (c 1)) matches .ok (25, 25)
+#guard run1 (casn "*=" (arw ps "y" |> (idx · (c 0))) (mem s' "x")) (idx (mem s' "y") (c 0))
+  matches .ok (35, 35)
+#guard run1 (casn "<<=" (idx a (c 0)) (c 2)) (idx a (c 0)) matches .ok (40, 40)
+-- §6.3.1.3p2: `unsigned char` wraps
+#guard run1 (casn "+=" (mem u "b") (c 0xff)) (mem u "i") matches .ok (1, 0x0101)
+-- §6.5.5p5: division by zero is undefined
+#guard run1 (casn "/=" (deref p) (c 0)) (c 0) matches .error _
+-- §6.5.3.1p2 and §6.5.2.4p2: `++E` has the new value, `E--` the old one
+#guard run1 (.prefix false (idx p (c 1))) (idx a (c 2)) matches .ok (31, 31)
+#guard run1 (.postfix true (idx (mem s' "y") (c 1))) (idx (mem s' "y") (c 1)) matches .ok (8, 7)
+-- outside the fragment: `++` on a `const` member, `+=` on a pointer
+#guard asgTy dm σp (.prefix false (mem s' "x")) matches none
+#guard asgTy dm σp (casn "+=" p (c 1)) matches none
+
 /-- The theorem applies: the core expression the elaborator gives for an
 assignment of the fragment gives the value and the memory `asg` gives. -/
 example (n : Nat) (e : Ast.Expr) (t : CType) (s : Elab.St) (ctx : Ctx Stmt) (env : C.Env)

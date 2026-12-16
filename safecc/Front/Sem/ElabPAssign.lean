@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Sem.PAssign
 import safecc.Front.Sem.ElabPtr
+import safecc.Front.Sem.ElabAssign
 
 /-!
 # The elaborator on assignment through an lvalue
@@ -108,6 +109,53 @@ theorem MEv.assign_ptr (hc : ctx.dm = dm) {q : Quals} {t : CType} {ce1 ce2 : Exp
       ev_simp [hq, hv', toVal, SV.toPtr, assignVal, storeVal, loadVal, Interp.sizeAlignOf,
         sizeAlign, hc, hm1, h3, hx, set, StateT.set, MonadStateOf.set]
 
+theorem MEv.assignOp (hs : Sane dm) (hc : ctx.dm = dm) {lk ck kr : IntKind}
+    {op : DataModel.ArithOp} {post : Bool} {ce1 ce2 : Expr} {r1 r2 : Mem → Except UB SV}
+    (h1 : LEv dm ctx env ce1 r1) (h2 : REv dm ctx env ce2 (.int kr) r2)
+    (hk : op.isShift = false → kr = ck) :
+    MEv dm ctx env (.assignOp lk op ck post ce1 ce2) (.int lk) (fun m => do
+      let p ← r1 m
+      let old ← readInt dm m lk p.toPtr
+      let v ← r2 m
+      let res ← dm.arith op ck (dm.convert ck old) v.toInt
+      let m' ← writeInt dm m lk p.toPtr (dm.convert lk res)
+      pure (.int (if post then old else dm.convert lk res), m')) := by
+  obtain ⟨N1, hN1⟩ := h1
+  obtain ⟨N2, hN2⟩ := h2
+  refine ⟨N1 + N2 + 1, fun f hf m hm w m' hr => ?_⟩
+  obtain ⟨p, hp, hr⟩ := mbind_ok.1 hr
+  obtain ⟨old, hold, hr⟩ := mbind_ok.1 hr
+  obtain ⟨v, hv, hr⟩ := mbind_ok.1 hr
+  obtain ⟨res, hres, hr⟩ := mbind_ok.1 hr
+  obtain ⟨m1, hm1, hr⟩ := mbind_ok.1 hr
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hr
+  obtain ⟨rfl, rfl⟩ := hr
+  obtain ⟨q, rfl, hq⟩ := hN1 (f - 1) (by omega) m hm p hp
+  obtain ⟨hfv, hv'⟩ := hN2 (f - 1) (by omega) m hm v hv
+  obtain ⟨x, rfl, hx⟩ := hfv.int
+  refine ⟨?_, ?_⟩
+  · cases post
+    · exact dm.convert_inRange _ _ (hs.width lk)
+    · exact readInt_inRange hs hold
+  obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+  rw [evalRv]
+  simp only [Nat.add_sub_cancel] at hq hv'
+  simp only [SV.toPtr, SV.toInt] at hold hres hm1
+  unfold readInt at hold
+  cases h3 : m.loadBytes q (dm.sizeOf lk) (dm.sizeOf lk) with
+  | error u => simp [h3, bind, Except.bind] at hold
+  | ok bs =>
+    simp only [h3, bind, Except.bind] at hold
+    unfold writeInt at hm1
+    cases hsh : op.isShift
+    · have := hk hsh; subst this
+      ev_simp [hq, hv', toVal, SV.toInt, Interp.loadInt, Interp.loadVal, Interp.sizeAlignOf,
+        sizeAlign, hc, h3, hold, Interp.asInt, Interp.asIntOf, Interp.assignOpVal, hsh, hres,
+        Interp.storeVal, hm1, set, StateT.set, MonadStateOf.set, convert_convert hs]
+    · ev_simp [hq, hv', toVal, SV.toInt, Interp.loadInt, Interp.loadVal, Interp.sizeAlignOf,
+        sizeAlign, hc, h3, hold, Interp.asInt, Interp.asIntOf, Interp.assignOpVal, hsh, hres,
+        Interp.storeVal, hm1, set, StateT.set, MonadStateOf.set, convert_convert hs]
+
 theorem MEv.mono {ce : Expr} {t : CType} {r r' : Mem → Except UB (SV × Mem)}
     (h : MEv dm ctx env ce t r)
     (hr : ∀ m, Small dm m → ∀ x, r' m = .ok x → r m = .ok x) : MEv dm ctx env ce t r' := by
@@ -139,24 +187,42 @@ theorem requireModifiable_st {v : EV} {s s' : Elab.St} {u : Unit}
     · simp only [StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
       exact h.2.symm
 
+theorem assignOpEV_int' {op : DataModel.ArithOp} {post : Bool} {l r v0 : EV} {s s1 : Elab.St}
+    {lk rk : IntKind} (ht : l.t = .int lk) (hb : l.bits = none) (hv : l.volatile = false)
+    (hr : r.t = .int rk) (h : assignOpEV op post l r s = .ok (v0, s1)) :
+    s1 = s ∧ v0 = if op.isShift then
+        { e := .assignOp lk op (s.dm.promote lk) post l.e (Elab.toKind (s.dm.promote rk) r),
+          t := .int lk }
+      else
+        { e := .assignOp lk op (s.dm.commonKind lk rk) post l.e
+            (Elab.toKind (s.dm.commonKind lk rk) r), t := .int lk } := by
+  unfold assignOpEV at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  cases hR : requireModifiable l s with
+  | error e => rw [hR] at h; cases h
+  | ok us =>
+    obtain ⟨u, s2⟩ := us
+    have := requireModifiable_st hR
+    subst this
+    rw [hR] at h
+    simp only [get, getThe, MonadStateOf.get, StateT.get, pure, Except.pure, ht, hr, isFloat,
+      isInt, Bool.or_false, Bool.and_false, Bool.false_eq_true, ↓reduceIte, hb, hv,
+      Option.isSome_none] at h
+    cases hs : op.isShift <;>
+      simp [hs, StateT.bind, Except.bind, kindOf_int hr, StateT.pure, pure, Except.pure, bind] at h <;>
+      exact ⟨h.2.symm, h.1.symm⟩
+
 theorem elab_pasg (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {n : Nat} {s s' : Elab.St}
     {t : CType} {v : EV} (ha : PAgrees dm σ s ctx env) (ht : asgTy dm σ e = some t)
     (he : elabExpr n e s = .ok (v, s')) :
     v.t = t ∧ MEv dm ctx env v.e t (fun m => asg dm σ m e) := by
+  cases n with
+  | zero => exact absurd he elabExpr_zero
+  | succ n =>
   cases e
   case assign op l r =>
-    have hop : op = "=" := by
-      simp only [asgTy] at ht
-      by_cases h : op = "="
-      · exact h
-      · simp [h] at ht
-    subst hop
-    cases n with
-    | zero =>
-      rw [elabExpr] at he
-      simp [err, throw, throwThe, MonadExceptOf.throw, bind, StateT.bind, get, getThe,
-        MonadStateOf.get, StateT.get, Except.bind, StateT.lift, pure, Except.pure] at he
-    | succ n =>
+    by_cases hop : op = "="
+    · subst hop
       rw [elabExpr] at he
       el_simp at he
       obtain ⟨⟨l1, s1⟩, h1, he⟩ := bind_ok.1 he
@@ -168,7 +234,7 @@ theorem elab_pasg (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {n : Nat} {s
       have e2 := requireModifiable_st h2
       subst e2
       have ht0 := ht
-      simp only [asgTy, ne_eq, not_true_eq_false, ↓reduceIte] at ht
+      simp only [asgTy, ↓reduceIte] at ht
       split at ht
       · rename_i k cr hpl hpr
         split at ht
@@ -221,6 +287,136 @@ theorem elab_pasg (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {n : Nat} {s
         simp only [asg, ht0] at hx
         exact hx
       · cases ht
+    · -- `op=`
+      have ht0 := ht
+      simp only [asgTy, hop, ↓reduceIte] at ht
+      split at ht
+      · rename_i aop k cr haop hpl hpr
+        split at ht
+        · rename_i kr hvt
+          cases ht
+          rw [elabExpr] at he
+          split at he <;> try contradiction
+          all_goals (rename_i hx; cases hx)
+          all_goals try exact absurd rfl hop
+          el_simp at he
+          obtain ⟨⟨l1, s1⟩, h1, he⟩ := bind_ok.1 he
+          obtain ⟨⟨r0, s3⟩, h3, he⟩ := bind_ok.1 he
+          obtain ⟨⟨r1, s4⟩, h4, he⟩ := bind_ok.1 he
+          simp only [assignArith_eq, haop] at he
+          obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := elab_ptr hs hc l n ha hpl h1
+          have ha1 := ha.keep k1
+          obtain ⟨k2, -, -, t2, ev2⟩ := (elab_ptr hs hc r n ha1 hpr h3).rval hs hc ha1 hpr h4
+          rw [hvt] at t2 ev2
+          obtain ⟨rfl, rfl⟩ := assignOpEV_int' t1 b1 vol1 t2 he
+          have hd : s'.dm = dm := (ha1.keep k2).dm
+          cases hsh : aop.isShift
+          · simp only [Bool.false_eq_true, ↓reduceIte, hd]
+            refine ⟨trivial, (MEv.assignOp hs.sane hc ev1 (REv.toKind hs.sane hc t2 ev2)
+              (fun _ => rfl)).mono fun m _ x hx => ?_⟩
+            simp only [asg, ht0, hop, ↓reduceIte, haop, hpr, Option.map_some, hvt] at hx
+            obtain ⟨p, hp, hx⟩ := mbind_ok.1 hx
+            obtain ⟨⟨y, m2⟩, hu, hx⟩ := mbind_ok.1 hx
+            simp only [update, hsh, Bool.false_eq_true, ↓reduceIte] at hu
+            obtain ⟨old, h1', hu⟩ := mbind_ok.1 hu
+            cases hpv : pval dm σ m r with
+            | error u => simp [hpv, Functor.map, Except.map, bind, Except.bind] at hu
+            | ok z =>
+              simp only [hpv, Functor.map, Except.map] at hu
+              obtain ⟨w, hw, hu⟩ := mbind_ok.1 hu
+              cases hw
+              obtain ⟨res, hres, hu⟩ := mbind_ok.1 hu
+              obtain ⟨m3, hm3, hu⟩ := mbind_ok.1 hu
+              simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hu
+              rw [← hx, ← hu.1, ← hu.2]
+              simp [hp, h1', SV.toInt_int, hres, hm3, bind, Except.bind, pure, Except.pure]
+          · simp only [↓reduceIte, hd]
+            refine ⟨trivial, (MEv.assignOp hs.sane hc ev1 (REv.toKind hs.sane hc t2 ev2)
+              (fun h => by rw [hsh] at h; cases h)).mono fun m _ x hx => ?_⟩
+            simp only [asg, ht0, hop, ↓reduceIte, haop, hpr, Option.map_some, hvt] at hx
+            obtain ⟨p, hp, hx⟩ := mbind_ok.1 hx
+            obtain ⟨⟨y, m2⟩, hu, hx⟩ := mbind_ok.1 hx
+            simp only [update, hsh, ↓reduceIte] at hu
+            obtain ⟨old, h1', hu⟩ := mbind_ok.1 hu
+            cases hpv : pval dm σ m r with
+            | error u => simp [hpv, Functor.map, Except.map, bind, Except.bind] at hu
+            | ok z =>
+              simp only [hpv, Functor.map, Except.map] at hu
+              obtain ⟨w, hw, hu⟩ := mbind_ok.1 hu
+              cases hw
+              obtain ⟨res, hres, hu⟩ := mbind_ok.1 hu
+              obtain ⟨m3, hm3, hu⟩ := mbind_ok.1 hu
+              simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hu
+              rw [← hx, ← hu.1, ← hu.2]
+              simp [hp, h1', SV.toInt_int, hres, hm3, bind, Except.bind, pure, Except.pure]
+        · cases ht
+      · cases ht
+  case «prefix» dec l =>
+    have ht0 := ht
+    simp only [asgTy] at ht
+    split at ht
+    · rename_i k hpl
+      cases ht
+      rw [elabExpr] at he
+      el_simp at he
+      obtain ⟨⟨l1, s1⟩, h1, he⟩ := bind_ok.1 he
+      obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := elab_ptr hs hc l n ha hpl h1
+      obtain ⟨rfl, rfl⟩ := assignOpEV_int' (rk := .int) t1 b1 vol1 rfl he
+      have hd : s'.dm = dm := (ha.keep k1).dm
+      have h1i : dm.inRange .int 1 := by simpa [bit] using inRange_bit hs.sane true
+      have evk := fun K => REv.toKind (v := { e := .intConst .int 1, t := tInt }) (k := K) hs.sane hc
+        rfl (REv.const (env := env) hc h1i)
+      cases dec <;>
+      · simp only [DataModel.ArithOp.isShift, Bool.false_eq_true, ↓reduceIte, hd]
+        refine ⟨trivial, (MEv.assignOp hs.sane hc ev1 (evk _) (fun _ => rfl)).mono
+          fun m _ x hx => ?_⟩
+        simp only [asg, ht0] at hx
+        obtain ⟨p, hp, hx⟩ := mbind_ok.1 hx
+        obtain ⟨⟨y, m2⟩, hu, hx⟩ := mbind_ok.1 hx
+        simp only [update, DataModel.ArithOp.isShift, Bool.false_eq_true, ↓reduceIte] at hu
+        obtain ⟨old, h1', hu⟩ := mbind_ok.1 hu
+        obtain ⟨w, hw, hu⟩ := mbind_ok.1 hu
+        simp only [pure, Except.pure, Except.ok.injEq] at hw
+        subst hw
+        obtain ⟨res, hres, hu⟩ := mbind_ok.1 hu
+        obtain ⟨m3, hm3, hu⟩ := mbind_ok.1 hu
+        simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hu
+        rw [← hx, ← hu.1, ← hu.2]
+        simp [hp, h1', SV.toInt_int, hres, hm3, bind, Except.bind, pure, Except.pure]
+    · cases ht
+  case «postfix» dec l =>
+    have ht0 := ht
+    simp only [asgTy] at ht
+    split at ht
+    · rename_i k hpl
+      cases ht
+      rw [elabExpr] at he
+      el_simp at he
+      obtain ⟨⟨l1, s1⟩, h1, he⟩ := bind_ok.1 he
+      obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := elab_ptr hs hc l n ha hpl h1
+      obtain ⟨rfl, rfl⟩ := assignOpEV_int' (rk := .int) t1 b1 vol1 rfl he
+      have hd : s'.dm = dm := (ha.keep k1).dm
+      have h1i : dm.inRange .int 1 := by simpa [bit] using inRange_bit hs.sane true
+      have evk := fun K => REv.toKind (v := { e := .intConst .int 1, t := tInt }) (k := K) hs.sane hc
+        rfl (REv.const (env := env) hc h1i)
+      cases dec <;>
+      · simp only [DataModel.ArithOp.isShift, Bool.false_eq_true, ↓reduceIte, hd]
+        refine ⟨trivial, (MEv.assignOp hs.sane hc ev1 (evk _) (fun _ => rfl)).mono
+          fun m _ x hx => ?_⟩
+        simp only [asg, ht0] at hx
+        obtain ⟨p, hp, hx⟩ := mbind_ok.1 hx
+        obtain ⟨⟨y, m2⟩, hu, hx⟩ := mbind_ok.1 hx
+        simp only [update, DataModel.ArithOp.isShift, Bool.false_eq_true, ↓reduceIte] at hu
+        obtain ⟨old, h1', hu⟩ := mbind_ok.1 hu
+        obtain ⟨w, hw, hu⟩ := mbind_ok.1 hu
+        simp only [pure, Except.pure, Except.ok.injEq] at hw
+        subst hw
+        obtain ⟨res, hres, hu⟩ := mbind_ok.1 hu
+        obtain ⟨m3, hm3, hu⟩ := mbind_ok.1 hu
+        simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hu
+        rw [← hx, ← hu.1, ← hu.2]
+        simp [hp, h1', SV.toInt_int, hres, hm3, bind, Except.bind, pure, Except.pure]
+    · cases ht
   all_goals simp [asgTy] at ht
 
 end safecc.Front.Sem

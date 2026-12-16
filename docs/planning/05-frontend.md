@@ -538,7 +538,11 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      pointer being assigned a pointer of the same type (§6.5.16.1p1),
      and stored as the bytes of its representation; the value of the
      expression is what the object holds after the assignment
-     (§6.5.16p3). The theorem `elab_pasg`
+     (§6.5.16p3). A compound assignment to such an integer object is
+     `E1 = E1 op (E2)` with `E1` evaluated once (§6.5.16.2p3), and
+     `++`, `--` are `+= 1`, `-= 1` with the new or the old value
+     (§6.5.3.1p2, §6.5.2.4p2): the `update` of the second fragment, on
+     the object the lvalue designates. The theorem `elab_pasg`
      (`safecc.Front.Sem.ElabPAssign`) states that the core expression
      the elaborator gives yields that value and that memory, under the
      hypotheses of `elab_ptr`.
