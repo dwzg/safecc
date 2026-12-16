@@ -1055,6 +1055,49 @@ did not hold against C. The profile now rules them out.
 The test `operators.c` had `++x + x--`, which this rejects; it is split
 into two statements.
 
+## Function pointer parameters (stage 28)
+
+A parameter that is a pointer to a function (§6.7.6.3p8), `int (*f)(int)`,
+is called, `f(x)` or `(*f)(x)` (§6.5.2.2p1), or passed on to another
+function; a function of the program is passed for it, by its name or by
+`&name` (§6.3.2.1p4). This is how a function takes a comparison, a step
+or a callback, and it was the most common reason after `void *` and
+pointers without a count why the programs of `tests/Run` are out of the
+profile.
+
+- **The check.** Such a parameter has its own entry (`Var.fn`), which
+  is never assigned (`init` stays false): no statement assigns it and no
+  expression reads it as a value, and a block cannot declare one, so the
+  pointer always is what the call gave it. An argument for one is the
+  name of a function of the program of the type the parameter points to,
+  or such a parameter of the caller of that type (`chkFnArg`); the
+  function has no parameter declared with `__counted_by`, since the
+  type of the pointer does not say the count. A call through the
+  parameter checks the arguments against the parameter types of that
+  type (§6.5.2.2p2, p7), with no count, and as for an out-parameter
+  nothing: an argument that points to an object points to one that is
+  assigned, though the function may be one that assigns it first.
+- **The proof.** The typing has, for the name of each such parameter, the
+  function its pointer points to (`Typing.fn`); the object of the
+  parameter holds that pointer (`Extra`), and the pointer is that of a
+  function of the program of the type (`FunOK`, `Good.fnp`). A call
+  gives the callee those of its arguments (`fnOf`, `FnArgs`). A call
+  through the parameter loads the pointer (`evalRv_fnVar`) and is then a
+  call of that function (`SoundAll.call`), whose arguments are as its
+  parameters ask: no counts, an object that is assigned for each
+  out-parameter, and a pointer to a function of the program for each
+  parameter that is one in turn (`sound_fnArg`). The address of a
+  function is a value of a pointer (`FunMem`, `FunOK.addr_lt`), so it
+  can be stored in the callee's parameter.
+- **Memory.** The bound on memory (`memBound`) follows calls by the name
+  of the function; a call through a pointer has none yet, so a program
+  that makes one is in the profile but not bounded (`--bounded` rejects
+  it).
+
+Objects of the function that are pointers to functions, pointers to
+functions of static storage duration or in structures, and comparisons
+of pointers to functions are not in the profile yet.
+
 ## The proof
 
 Three results are joined (`safecc.Safe.Thm`).
