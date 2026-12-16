@@ -3,6 +3,7 @@ import safecc.Front.Sem.ElabStmt
 import safecc.Front.Sem.ElabEff
 import safecc.Front.Sem.Order
 import safecc.Front.Sem.ElabPtr
+import safecc.Front.Sem.ElabPAssign
 
 /-!
 # The surface semantics of integer expressions and assignments
@@ -410,5 +411,50 @@ example (n : Nat) (e : Ast.Expr) (cl : Cl) (s : Elab.St) (ctx : Ctx Stmt) (env :
     v.t = cl.vt ∧ REv dm ctx env v.e cl.vt (fun m => pval dm σp m e) := by
   obtain ⟨-, -, -, h4, h5⟩ := (elab_ptr psane_lp64 hc e n ha ht he).rval psane_lp64 hc ha ht hr
   exact ⟨h4, h5⟩
+
+/-! ## Assignment through an lvalue -/
+
+def asn (l r : Ast.Expr) : Ast.Expr := .assign "=" l r
+
+/-- The value of `l = r` as an integer, and then the value of `e` in the
+memory after it. -/
+def asgThen (l r e : Ast.Expr) : Except UB (Int × Int) := do
+  let (w, m') ← asg dm σp sm.1 (asn l r)
+  let x := match w with
+    | .int x => x
+    | .ptr q => q.addr
+    | .agg bs => bs.length
+  match ← pval dm σp m' e with
+  | .int y => return (x, y)
+  | .ptr q => return (x, q.addr)
+  | .agg bs => return (x, bs.length)
+
+-- §6.5.16.1p2: the value is stored in the object `*p` designates, `a[1]`
+#guard asgThen (deref p) (c 7) (idx a (c 1)) matches .ok (7, 7)
+-- §6.5.16.1p2, §6.3.1.3p2: converted to `unsigned char`; §6.5.16p3: the
+-- value of the expression is the value the object then has
+#guard asgThen (mem u "b") (c 0x1ff) (mem u "i") matches .ok (0xff, 0x01ff)
+#guard asgThen (arw ps "y" |> (idx · (c 1))) (bin .add (c 300) (mem s' "x")) (idx (mem s' "y") (c 1))
+  matches .ok (305, 305)
+-- a pointer is assigned a pointer of its type
+#guard asgThen (arw ps "q") (addr (idx a (c 0))) (deref (mem s' "q")) matches .ok (_, 10)
+#guard asgThen p a (deref p) matches .ok (_, 10)
+-- §6.5.6p8: no object one past the end
+#guard asgThen (idx a (c 3)) (c 1) (c 0) matches .error _
+-- outside the fragment (§6.5.16p2, §6.5.16.1p1): a `const` member, an
+-- array, an integer assigned to a pointer, pointers to different types
+#guard asgTy dm σp (asn (mem s' "x") (c 1)) matches none
+#guard asgTy dm σp (asn a p) matches none
+#guard asgTy dm σp (asn p (c 1)) matches none
+#guard asgTy dm σp (asn p (addr (mem u "b"))) matches none
+#guard asgTy dm σp (asn (mem s' "y" |> (idx · (c 0))) (deref p)) matches some (.int .int)
+
+/-- The theorem applies: the core expression the elaborator gives for an
+assignment of the fragment gives the value and the memory `asg` gives. -/
+example (n : Nat) (e : Ast.Expr) (t : CType) (s : Elab.St) (ctx : Ctx Stmt) (env : C.Env)
+    (ha : PAgrees dm σp s ctx env) (hc : ctx.dm = dm) (ht : asgTy dm σp e = some t)
+    {v : Elab.EV} {s' : Elab.St} (he : Elab.elabExpr n e s = .ok (v, s')) :
+    v.t = t ∧ MEv dm ctx env v.e t (fun m => asg dm σp m e) :=
+  elab_pasg psane_lp64 hc ha ht he
 
 end SemTests

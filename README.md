@@ -42,13 +42,14 @@ repository has:
   integer objects, with the unsequenced side effects of §6.5p2
   undefined and every order of evaluation of operands (§6.5p3) giving
   the same result, on pointers, arrays and the members of structures
-  and unions in expressions without side effects, and on the statements `if`, `while`, `do`, `for`,
+  and unions in expressions without side effects and in a simple
+  assignment through them, and on the statements `if`, `while`, `do`, `for`,
   `break`, `continue`, blocks and expression statements built from
   those expressions: a semantics of them written from clauses 6.5
   and 6.8 (`safecc.Front.Sem`) and the theorems that the core code the
   elaborator gives has their value, side effect, undefined behaviour
   and way of completing, and runs forever where they do (`elab_int`,
-  `elab_assign`, `elab_eff`, `elab_ptr`, `elab_stmt`); `float`,
+  `elab_assign`, `elab_eff`, `elab_ptr`, `elab_pasg`, `elab_stmt`); `float`,
   `double` and `long double` (binary128) are computed by functions on
   their IEEE 754 encodings, after a model in Lean (`safecc.C.Ieee`);
 - the compiler as one function from a core program to an ELF executable

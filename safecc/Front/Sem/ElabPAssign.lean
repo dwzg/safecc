@@ -1,0 +1,226 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.Front.Sem.PAssign
+import safecc.Front.Sem.ElabPtr
+
+/-!
+# The elaborator on assignment through an lvalue
+
+The theorem (`elab_pasg`): for an assignment of the fragment of
+`safecc.Front.Sem.PAssign`, where the surface semantics gives a value and
+a memory, the core expression the elaborator gives evaluates, in the
+core interpreter, to that value and that memory. As `elab_ptr`, it is a
+refinement, for the elaborator without the checks of the safe profile,
+in memories whose objects are no larger than the largest value of
+`ptrdiff_t`.
+-/
+
+namespace safecc.Front.Sem
+
+open safecc.C safecc.C.Interp safecc.Front.Elab
+
+variable {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env}
+
+/-- The core expression `ce` evaluates, with enough fuel, in every small
+memory where `r` gives a value and a memory, to that value of type `t`
+and that memory. -/
+def MEv (dm : DataModel) (ctx : Ctx Stmt) (env : C.Env) (ce : Expr) (t : CType)
+    (r : Mem → Except UB (SV × Mem)) : Prop :=
+  ∃ N, ∀ f, N ≤ f → ∀ m, Small dm m → ∀ v m', r m = .ok (v, m') →
+    Fits dm t v ∧ evalRv ctx env f ce m = .ok (toVal t v, m')
+
+theorem MEv.assign_int (hs : Sane dm) (hc : ctx.dm = dm) {k : IntKind} {ce1 ce2 : Expr}
+    {r1 r2 : Mem → Except UB SV} (h1 : LEv dm ctx env ce1 r1)
+    (h2 : REv dm ctx env ce2 (.int k) r2) :
+    MEv dm ctx env (.assign (.int k) ce1 ce2) (.int k) (fun m => do
+      let p ← r1 m
+      let v ← r2 m
+      let m' ← pstore dm m (.int k) p.toPtr v
+      let w ← lconv dm σ m' (some (.lv (.int k) false)) p
+      pure (w, m')) := by
+  obtain ⟨N1, hN1⟩ := h1
+  obtain ⟨N2, hN2⟩ := h2
+  refine ⟨N1 + N2 + 1, fun f hf m hm w m' hr => ?_⟩
+  obtain ⟨p, hp, hr⟩ := mbind_ok.1 hr
+  obtain ⟨v, hv, hr⟩ := mbind_ok.1 hr
+  obtain ⟨m1, hm1, hr⟩ := mbind_ok.1 hr
+  obtain ⟨w1, hw1, hr⟩ := mbind_ok.1 hr
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hr
+  obtain ⟨rfl, rfl⟩ := hr
+  obtain ⟨q, rfl, hq⟩ := hN1 (f - 1) (by omega) m hm p hp
+  obtain ⟨hfv, hv'⟩ := hN2 (f - 1) (by omega) m hm v hv
+  obtain ⟨x, rfl, -⟩ := hfv.int
+  simp only [lconv, SV.toPtr] at hw1
+  cases hx : readInt dm m1 k q with
+  | error u => simp [hx, Functor.map, Except.map] at hw1
+  | ok y =>
+    simp only [hx, Functor.map, Except.map, Except.ok.injEq] at hw1
+    subst hw1
+    refine ⟨readInt_inRange hs hx, ?_⟩
+    obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+    rw [evalRv]
+    simp only [Nat.add_sub_cancel] at hq hv'
+    simp only [pstore, SV.toPtr, SV.toInt] at hm1
+    unfold readInt at hx
+    cases h3 : m1.loadBytes q (dm.sizeOf k) (dm.sizeOf k) with
+    | error u => simp [h3, bind, Except.bind] at hx
+    | ok bs =>
+      simp only [h3, bind, Except.bind] at hx
+      ev_simp [hq, hv', toVal, SV.toInt, assignVal, storeVal, loadVal, Interp.sizeAlignOf,
+        sizeAlign, hc, hm1, h3, hx, set, StateT.set, MonadStateOf.set]
+
+theorem MEv.assign_ptr (hc : ctx.dm = dm) {q : Quals} {t : CType} {ce1 ce2 : Expr}
+    {r1 r2 : Mem → Except UB SV} (h1 : LEv dm ctx env ce1 r1)
+    (h2 : REv dm ctx env ce2 (.pointer q t) r2) :
+    MEv dm ctx env (.assign (.pointer q t) ce1 ce2) (.pointer q t) (fun m => do
+      let p ← r1 m
+      let v ← r2 m
+      let m' ← pstore dm m (.pointer q t) p.toPtr v
+      let w ← lconv dm σ m' (some (.lv (.pointer q t) false)) p
+      pure (w, m')) := by
+  obtain ⟨N1, hN1⟩ := h1
+  obtain ⟨N2, hN2⟩ := h2
+  refine ⟨N1 + N2 + 1, fun f hf m hm w m' hr => ?_⟩
+  obtain ⟨p, hp, hr⟩ := mbind_ok.1 hr
+  obtain ⟨v, hv, hr⟩ := mbind_ok.1 hr
+  obtain ⟨m1, hm1, hr⟩ := mbind_ok.1 hr
+  obtain ⟨w1, hw1, hr⟩ := mbind_ok.1 hr
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hr
+  obtain ⟨rfl, rfl⟩ := hr
+  obtain ⟨a, rfl, hq⟩ := hN1 (f - 1) (by omega) m hm p hp
+  obtain ⟨hfv, hv'⟩ := hN2 (f - 1) (by omega) m hm v hv
+  obtain ⟨b, rfl⟩ := hfv.ptr
+  simp only [lconv, SV.toPtr] at hw1
+  cases hx : readPtr dm m1 a with
+  | error u => simp [hx, Functor.map, Except.map] at hw1
+  | ok y =>
+    simp only [hx, Functor.map, Except.map, Except.ok.injEq] at hw1
+    subst hw1
+    refine ⟨trivial, ?_⟩
+    obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+    rw [evalRv]
+    simp only [Nat.add_sub_cancel] at hq hv'
+    simp only [pstore, SV.toPtr] at hm1
+    unfold readPtr at hx
+    cases h3 : m1.loadBytes a dm.sizeofPointer dm.sizeofPointer with
+    | error u => simp [h3, bind, Except.bind] at hx
+    | ok bs =>
+      simp only [h3, bind, Except.bind] at hx
+      ev_simp [hq, hv', toVal, SV.toPtr, assignVal, storeVal, loadVal, Interp.sizeAlignOf,
+        sizeAlign, hc, hm1, h3, hx, set, StateT.set, MonadStateOf.set]
+
+theorem MEv.mono {ce : Expr} {t : CType} {r r' : Mem → Except UB (SV × Mem)}
+    (h : MEv dm ctx env ce t r)
+    (hr : ∀ m, Small dm m → ∀ x, r' m = .ok x → r m = .ok x) : MEv dm ctx env ce t r' := by
+  obtain ⟨N, hN⟩ := h
+  exact ⟨N, fun f hf m hm v m' hv => hN f hf m hm v m' (hr m hm _ hv)⟩
+
+/-- The checks of a modifiable lvalue (§6.5.16p2) leave the elaborator's
+state as it is. -/
+theorem requireModifiable_st {v : EV} {s s' : Elab.St} {u : Unit}
+    (h : requireModifiable v s = .ok (u, s')) : s' = s := by
+  unfold requireModifiable at h
+  simp only [bind, pure, isComplete, hasConstMember, get, getThe, MonadStateOf.get] at h
+  split at h
+  · exact absurd h err_bind_ok
+  split at h
+  · exact absurd h err_bind_ok
+  revert h
+  generalize v.t = T
+  intro h
+  cases T
+  case array => exact absurd h err_bind_ok
+  all_goals
+    simp only [StateT.bind, StateT.get, StateT.pure, bind, pure, Except.bind, Except.pure] at h
+    split at h
+    · exact absurd h err_bind_ok
+    simp only [StateT.bind, StateT.get, StateT.pure, bind, pure, Except.bind, Except.pure] at h
+    split at h
+    · exact absurd h err_ok
+    · simp only [StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+      exact h.2.symm
+
+theorem elab_pasg (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {n : Nat} {s s' : Elab.St}
+    {t : CType} {v : EV} (ha : PAgrees dm σ s ctx env) (ht : asgTy dm σ e = some t)
+    (he : elabExpr n e s = .ok (v, s')) :
+    v.t = t ∧ MEv dm ctx env v.e t (fun m => asg dm σ m e) := by
+  cases e
+  case assign op l r =>
+    have hop : op = "=" := by
+      simp only [asgTy] at ht
+      by_cases h : op = "="
+      · exact h
+      · simp [h] at ht
+    subst hop
+    cases n with
+    | zero =>
+      rw [elabExpr] at he
+      simp [err, throw, throwThe, MonadExceptOf.throw, bind, StateT.bind, get, getThe,
+        MonadStateOf.get, StateT.get, Except.bind, StateT.lift, pure, Except.pure] at he
+    | succ n =>
+      rw [elabExpr] at he
+      el_simp at he
+      obtain ⟨⟨l1, s1⟩, h1, he⟩ := bind_ok.1 he
+      obtain ⟨⟨u2, s2⟩, h2, he⟩ := bind_ok.1 he
+      obtain ⟨⟨r0, s3⟩, h3, he⟩ := bind_ok.1 he
+      obtain ⟨⟨r1, s4⟩, h4, he⟩ := bind_ok.1 he
+      obtain ⟨⟨x5, s5⟩, h5, he⟩ := bind_ok.1 he
+      dsimp only at h2 h3 h4 h5 he
+      have e2 := requireModifiable_st h2
+      subst e2
+      have ht0 := ht
+      simp only [asgTy, ne_eq, not_true_eq_false, ↓reduceIte] at ht
+      split at ht
+      · rename_i k cr hpl hpr
+        split at ht
+        · rename_i kr hvt
+          cases ht
+          obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := elab_ptr hs hc l n ha hpl h1
+          have ha1 := ha.keep k1
+          obtain ⟨k2, -, -, t2, ev2⟩ := (elab_ptr hs hc r n ha1 hpr h3).rval hs hc ha1 hpr h4
+          rw [hvt] at t2 ev2
+          rw [t1] at h5
+          simp only [convertTo, t2, pure, StateT.pure, Except.pure, Except.ok.injEq,
+            Prod.mk.injEq] at h5
+          obtain ⟨rfl, rfl⟩ := h5
+          unfold assignEV at he
+          simp only [b1, vol1, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, Bool.not_false,
+            pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at he
+          obtain ⟨rfl, rfl⟩ := he
+          refine ⟨t1, ?_⟩
+          rw [t1]
+          refine (MEv.assign_int (σ := σ) hs.sane hc ev1 (REv.toKind hs.sane hc t2 ev2)).mono
+            fun m _ x hx => ?_
+          simp only [asg, ht0] at hx
+          obtain ⟨p, hp, hx⟩ := mbind_ok.1 hx
+          obtain ⟨w, hw, hx⟩ := mbind_ok.1 hx
+          simp only [hp, hw, bind, Except.bind]
+          exact hx
+        · cases ht
+      · rename_i q t' cr hpl hpr
+        simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
+        obtain ⟨hvt, rfl⟩ := ht
+        have hw : Cl.WF σ.tags (.lv (.pointer q t') false) := pty_wf l hpl
+        simp only [Cl.WF, objTy, Bool.and_eq_true, Bool.not_eq_true'] at hw
+        obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := elab_ptr hs hc l n ha hpl h1
+        have ha1 := ha.keep k1
+        have nv := (elab_ptr hs hc r n ha1 hpr h3).rval_nv hs hc ha1 hpr h4
+        obtain ⟨k2, -, -, t2, ev2⟩ := (elab_ptr hs hc r n ha1 hpr h3).rval hs hc ha1 hpr h4
+        rw [hvt] at t2 ev2
+        rw [t1] at h5
+        simp only [convertTo, t2, nv, compatible_refl t' hw.2, Bool.true_or, Bool.not_true,
+          Bool.and_not_self, Bool.or_self, Bool.false_eq_true, ↓reduceIte, beq_self_eq_true,
+          pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h5
+        obtain ⟨rfl, rfl⟩ := h5
+        unfold assignEV at he
+        simp only [b1, vol1, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, Bool.not_false,
+          pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at he
+        obtain ⟨rfl, rfl⟩ := he
+        refine ⟨t1, ?_⟩
+        rw [t1]
+        refine (MEv.assign_ptr (σ := σ) hc ev1 ev2).mono fun m _ x hx => ?_
+        simp only [asg, ht0] at hx
+        exact hx
+      · cases ht
+  all_goals simp [asgTy] at ht
+
+end safecc.Front.Sem

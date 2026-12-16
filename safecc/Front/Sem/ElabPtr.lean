@@ -912,7 +912,7 @@ def PRes (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (e : Ast.Ex
     (v : EV) (s' : Elab.St) : Cl → Prop
   | .lv t q => PKeeps s s' ∧ v.fn = false ∧ v.bits = none ∧ v.lv = true ∧ v.t = t ∧
       v.const = q ∧ v.volatile = false ∧ LEv dm ctx env v.e (fun m => ev dm σ m e)
-  | .rv t => PKeeps s s' ∧ v.fn = false ∧ v.lv = false ∧ v.t = t ∧
+  | .rv t => PKeeps s s' ∧ v.fn = false ∧ v.lv = false ∧ v.nullVoid = false ∧ v.t = t ∧
       REv dm ctx env v.e t (fun m => ev dm σ m e)
 
 /-- Lvalue conversion (§6.3.2.1p2, p3) by the elaborator (`rval`) gives
@@ -920,13 +920,14 @@ the value the surface semantics gives (`pval`). -/
 theorem rval_pval (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl} {s s' : Elab.St}
     (ha : PAgrees dm σ s' ctx env)
     {v : EV} (hp : pty dm σ e = some c) (h : PRes dm σ ctx env e s v s' c) :
-    ∃ v', rval v s' = .ok (v', s') ∧ v'.lv = false ∧ v'.fn = false ∧ v'.t = c.vt ∧
+    ∃ v', rval v s' = .ok (v', s') ∧ v'.lv = false ∧ v'.fn = false ∧ v'.nullVoid = false ∧
+      v'.t = c.vt ∧
       REv dm ctx env v'.e c.vt (fun m => pval dm σ m e) := by
   have hw := pty_wf e hp
   cases c with
   | rv t =>
-    obtain ⟨-, hf, hl, ht, hr⟩ := h
-    refine ⟨v, rval_plain hf hl, hl, hf, ht, hr.mono fun m _ w hw => ?_⟩
+    obtain ⟨-, hf, hl, hn, ht, hr⟩ := h
+    refine ⟨v, rval_plain hf hl, hl, hf, hn, ht, hr.mono fun m _ w hw => ?_⟩
     simp only [pval, hp] at hw
     obtain ⟨w', hw', e'⟩ := mbind_ok.1 hw
     cases e'
@@ -936,7 +937,7 @@ theorem rval_pval (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl} {s 
     simp only [Cl.WF] at hw
     cases t with
     | int k =>
-      refine ⟨{ e := .load (.int k) v.e, t := .int k }, ?_, rfl, rfl, rfl, ?_⟩
+      refine ⟨{ e := .load (.int k) v.e, t := .int k }, ?_, rfl, rfl, rfl, rfl, ?_⟩
       · unfold rval; simp [hf, hl, hb, ht, hvol, pure, StateT.pure, Except.pure]
       · refine (REv.load_int hs.sane hc hr).mono fun m _ w hw => ?_
         simp only [pval, hp] at hw
@@ -946,7 +947,7 @@ theorem rval_pval (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl} {s 
         exact e'
     | pointer q' u =>
       simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at hw
-      refine ⟨{ e := .load (.pointer q' u) v.e, t := .pointer q' u }, ?_, rfl, rfl, rfl, ?_⟩
+      refine ⟨{ e := .load (.pointer q' u) v.e, t := .pointer q' u }, ?_, rfl, rfl, rfl, rfl, ?_⟩
       · unfold rval; simp [hf, hl, hb, ht, hvol, pure, StateT.pure, Except.pure]
       · refine (REv.load_ptr hc hr).mono fun m _ w hw => ?_
         simp only [pval, hp] at hw
@@ -955,7 +956,7 @@ theorem rval_pval (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl} {s 
         simp only [hw', Except.bind]
         exact e'
     | array u n =>
-      refine ⟨{ e := .decay v.e, t := .pointer { const := q } u }, ?_, rfl, rfl, rfl, ?_⟩
+      refine ⟨{ e := .decay v.e, t := .pointer { const := q } u }, ?_, rfl, rfl, rfl, rfl, ?_⟩
       · unfold rval; simp [hf, hl, hb, ht, hvol, hq, pure, StateT.pure, Except.pure]
       · refine (REv.decay hr).mono fun m _ w hw => ?_
         simp only [pval, hp] at hw
@@ -968,7 +969,7 @@ theorem rval_pval (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl} {s 
       obtain ⟨ci, hci⟩ := hw
       have hsa : sizeAlign dm σ.tags (.composite k tag) = some (ci.size, ci.align) := by
         simp [sizeAlign, hci]
-      refine ⟨{ e := .load (.composite k tag) v.e, t := .composite k tag }, ?_, rfl, rfl, rfl, ?_⟩
+      refine ⟨{ e := .load (.composite k tag) v.e, t := .composite k tag }, ?_, rfl, rfl, rfl, rfl, ?_⟩
       · unfold rval
         simp [hf, hl, hb, ht, pure, StateT.pure, Except.pure, isComplete, bind, StateT.bind,
           get, getThe, MonadStateOf.get, StateT.get, Except.bind, ha.dm, ha.tenv, hsa]
@@ -1000,10 +1001,19 @@ theorem PRes.rval (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl} {s 
     PKeeps s s2 ∧ v.lv = false ∧ v.fn = false ∧ v.t = c.vt ∧
       REv dm ctx env v.e c.vt (fun m => pval dm σ m e) := by
   have hk : PKeeps s s1 := by cases c <;> exact h.1
-  obtain ⟨v', h1, h2, h3, h4, h5⟩ := rval_pval hs hc (ha.keep hk) hp h
+  obtain ⟨v', h1, h2, h3, -, h4, h5⟩ := rval_pval hs hc (ha.keep hk) hp h
   rw [h1] at hr
   cases hr
   exact ⟨hk, h2, h3, h4, h5⟩
+
+theorem PRes.rval_nv (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl}
+    {s s1 s2 : Elab.St} {v0 v : EV} (ha : PAgrees dm σ s ctx env) (hp : pty dm σ e = some c)
+    (h : PRes dm σ ctx env e s v0 s1 c) (hr : Elab.rval v0 s1 = .ok (v, s2)) : v.nullVoid = false := by
+  have hk : PKeeps s s1 := by cases c <;> exact h.1
+  obtain ⟨v', h1, -, -, h3, -, -⟩ := rval_pval hs hc (ha.keep hk) hp h
+  rw [h1] at hr
+  cases hr
+  exact h3
 
 theorem objTy_isComplete (hs : PSane dm) {t : CType} (h : objTy σ.tags t = true) (s : Elab.St)
     (ha : PAgrees dm σ s ctx env) : isComplete t s = .ok (true, s) := by
@@ -1177,7 +1187,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
       rw [elabExpr] at he
       el_simp at he
       cases he
-      exact ⟨PKeeps.refl _, rfl, rfl, rfl, (REv.const hc hin).mono fun m _ w hw => by
+      exact ⟨PKeeps.refl _, rfl, rfl, rfl, rfl, (REv.const hc hin).mono fun m _ w hw => by
         simpa [ev, pure, Except.pure] using hw⟩
     · cases ht
   | .const (.char x k'), n + 1, s, c, v, s', ha, ht, he => by
@@ -1188,7 +1198,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
       rw [elabExpr] at he
       el_simp at he
       cases he
-      exact ⟨PKeeps.refl _, rfl, rfl, rfl, (REv.const hc hin).mono fun m _ w hw => by
+      exact ⟨PKeeps.refl _, rfl, rfl, rfl, rfl, (REv.const hc hin).mono fun m _ w hw => by
         simpa [ev, pure, Except.pure] using hw⟩
     · cases ht
   | .paren e, n + 1, s, c, v, s', ha, ht, he => by
@@ -1201,8 +1211,8 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
       obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := h
       exact ⟨h1, h2, h3, h4, h5, h6, h7, h8.mono fun m _ w hw => by simpa [ev] using hw⟩
     | rv t =>
-      obtain ⟨h1, h2, h3, h4, h5⟩ := h
-      exact ⟨h1, h2, h3, h4, h5.mono fun m _ w hw => by simpa [ev] using hw⟩
+      obtain ⟨h1, h2, h3, h4, h5, h6⟩ := h
+      exact ⟨h1, h2, h3, h4, h5, h6.mono fun m _ w hw => by simpa [ev] using hw⟩
   | .ident x, n + 1, s, c, v, s', ha, ht, he => by
     simp only [pty] at ht
     split at ht
@@ -1250,7 +1260,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
           rw [ha.enum x w hσ] at he
           simp only [StateT.pure, pure, Except.pure] at he
           cases he
-          exact ⟨PKeeps.refl _, rfl, rfl, rfl, (REv.const hc hin).mono fun m _ u hu => by
+          exact ⟨PKeeps.refl _, rfl, rfl, rfl, rfl, (REv.const hc hin).mono fun m _ u hu => by
             simpa [ev, hσ, pure, Except.pure] using hu⟩
         · cases ht
   | .unary op e, n + 1, s, c, v, s', ha, ht, he => by
@@ -1279,7 +1289,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
       · exact absurd he err_bind_ok
       simp only [StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at he
       obtain ⟨rfl, rfl⟩ := he
-      refine ⟨k1, rfl, rfl, by simp [t1, q1, vol1], (REv.addrOf ev1).mono fun m _ w hw => ?_⟩
+      refine ⟨k1, rfl, rfl, rfl, by simp [t1, q1, vol1], (REv.addrOf ev1).mono fun m _ w hw => ?_⟩
       simpa [ev] using hw
     · -- `*e`
       simp only [show ("*" : String) ≠ "&" by decide, ite_false, ite_true] at ht
@@ -1322,7 +1332,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
         rw [hvt] at t1 ev1
         simp only [requireScalar_int t1, truth_int t1] at he
         cases he
-        refine ⟨k1, rfl, rfl, rfl, (REv.lnot hs.sane ev1).mono fun m _ w hw => ?_⟩
+        refine ⟨k1, rfl, rfl, rfl, rfl, (REv.lnot hs.sane ev1).mono fun m _ w hw => ?_⟩
         simp only [ev, show ("!" : String) ≠ "&" by decide, show ("!" : String) ≠ "*" by decide,
           show ("!" : String) ≠ "-" by decide, show ("!" : String) ≠ "~" by decide, ite_false,
           ite_true, pval_def] at hw
@@ -1359,7 +1369,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
         rcases hop with rfl | rfl | rfl
         · simp only [↓reduceIte, beq_self_eq_true, hd] at he
           cases he
-          refine ⟨k1, rfl, rfl, rfl, evk.mono fun m _ w hw => ?_⟩
+          refine ⟨k1, rfl, rfl, rfl, rfl, evk.mono fun m _ w hw => ?_⟩
           simp only [ev, show ("+" : String) ≠ "&" by decide, show ("+" : String) ≠ "*" by decide,
             show ("+" : String) ≠ "-" by decide, show ("+" : String) ≠ "~" by decide,
             show ("+" : String) ≠ "!" by decide, ite_false, pval_def] at hw
@@ -1370,7 +1380,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
         · simp only [↓reduceIte, beq_self_eq_true, hd, show ("-" == "+") = false by decide,
             Bool.false_eq_true] at he
           cases he
-          refine ⟨k1, rfl, rfl, rfl, (REv.neg hs.sane hc evk).mono fun m _ w hw => ?_⟩
+          refine ⟨k1, rfl, rfl, rfl, rfl, (REv.neg hs.sane hc evk).mono fun m _ w hw => ?_⟩
           simp only [ev, show ("-" : String) ≠ "&" by decide, show ("-" : String) ≠ "*" by decide,
             ite_false, ite_true, pval_def] at hw
           simp only [hpe, Option.map_some, hvt] at hw
@@ -1380,7 +1390,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
         · simp only [↓reduceIte, beq_self_eq_true, hd, show ("~" == "+") = false by decide,
             show ("~" == "-") = false by decide, Bool.false_eq_true] at he
           cases he
-          refine ⟨k1, rfl, rfl, rfl, (REv.bnot hs.sane hc evk).mono fun m _ w hw => ?_⟩
+          refine ⟨k1, rfl, rfl, rfl, rfl, (REv.bnot hs.sane hc evk).mono fun m _ w hw => ?_⟩
           simp only [ev, show ("~" : String) ≠ "&" by decide, show ("~" : String) ≠ "*" by decide,
             show ("~" : String) ≠ "-" by decide, ite_false, ite_true, pval_def] at hw
           simp only [hpe, Option.map_some, hvt] at hw
@@ -1402,7 +1412,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
       obtain ⟨⟨b1, sb1⟩, h4, he⟩ := bind_ok.1 he
       obtain ⟨kb, -, -, tb, evb⟩ := (elab_ptr hs hc b n (ha.keep ka) hpb h3).rval hs hc (ha.keep ka) hpb h4
       cases he
-      refine ⟨ka.trans kb, rfl, rfl, tb, (REv.comma eva evb).mono fun m _ w hw => ?_⟩
+      refine ⟨ka.trans kb, rfl, rfl, rfl, tb, (REv.comma eva evb).mono fun m _ w hw => ?_⟩
       simp only [ev, pval_def] at hw
       obtain ⟨x, hx, hw⟩ := mbind_ok.1 hw
       simp only [hx, Except.bind]
@@ -1436,7 +1446,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
         simp only [tA, tB, isFloat, isArith, Bool.or_false, Bool.false_and, Bool.false_eq_true,
           ↓reduceIte, ha.dm, StateT.pure, pure, Except.pure] at he
         cases he
-        refine ⟨hk, rfl, rfl, rfl, ?_⟩
+        refine ⟨hk, rfl, rfl, rfl, rfl, ?_⟩
         refine (REv.cond evc (REv.toKind hs.sane hc tA evA) (REv.toKind hs.sane hc tB evB)).mono
           fun m _ w hw => ?_
         simp only [ev, pval_def] at hw
@@ -1685,7 +1695,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
           DataModel.ArithOp.isShift, Bool.false_eq_true, StateT.bind, StateT.pure, pure,
           Except.pure, bind, Except.bind, beq_self_eq_true, reduceCtorEq, beq_iff_eq] at he
         all_goals (cases he)
-        all_goals refine ⟨hk, rfl, rfl, rfl, ?_⟩
+        all_goals refine ⟨hk, rfl, rfl, rfl, rfl, ?_⟩
         all_goals first
           | refine (REv.binop hs.sane hc (REv.toKind hs.sane hc tA evA)
               (REv.toKind hs.sane hc tB evB) (fun _ => rfl)).mono fun m _ w hw => ?_
@@ -1730,7 +1740,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
           rw [addEV_pi tA tB, ptrPlus_eq hs tA tB hwa.2 false sb1 (ha.keep hk)] at he
           simp only [Bool.false_eq_true, ite_false, Except.ok.injEq, Prod.mk.injEq] at he
           obtain ⟨rfl, rfl⟩ := he
-          refine ⟨hk, rfl, rfl, tA,
+          refine ⟨hk, rfl, rfl, rfl, tA,
             (REv.ptrAdd (by rw [hc, ha.ctenv]; exact hsz) evA evB).mono fun m _ w hw => ?_⟩
           simp only [ev, pval_def] at hw
           simp only [hpa, hpb, Option.map_some, Option.getD_some, hva, hvb, ite_true] at hw
@@ -1742,7 +1752,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
           simp only [tA, tB, ptrPlus_eq hs tA tB hwa.2 true sb1 (ha.keep hk), ite_true,
             Except.ok.injEq, Prod.mk.injEq] at he
           obtain ⟨rfl, rfl⟩ := he
-          refine ⟨hk, rfl, rfl, rfl,
+          refine ⟨hk, rfl, rfl, rfl, rfl,
             (REv.ptrSub hs hc (by rw [hc, ha.ctenv]; exact hsz) hpos tB evA evB).mono fun m _ w hw => ?_⟩
           simp only [ev, pval_def] at hw
           simp only [hpa, hpb, Option.map_some, Option.getD_some, hva, hvb, reduceCtorEq,
@@ -1763,7 +1773,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
         rw [addEV_ip tA tB, ptrPlus_eq hs tB tA hwb.2 false sb1 (ha.keep hk)] at he
         simp only [Bool.false_eq_true, ite_false, Except.ok.injEq, Prod.mk.injEq] at he
         obtain ⟨rfl, rfl⟩ := he
-        refine ⟨hk, rfl, rfl, tB,
+        refine ⟨hk, rfl, rfl, rfl, tB,
           (REv.ptrAdd (by rw [hc, ha.ctenv]; exact hsz) evB evA).mono fun m _ w hw => ?_⟩
         simp only [ev, pval_def] at hw
         simp only [hpa, hpb, Option.map_some, Option.getD_some, hva, hvb] at hw
@@ -1791,7 +1801,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
             elemOf, objTy_isComplete hs hwa.2 sb1 (ha.keep hk), bind, StateT.bind, Except.bind, pure,
             StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq, ha.dm, pdKind_eq] at he
           obtain ⟨rfl, rfl⟩ := he
-          refine ⟨hk, rfl, rfl, rfl,
+          refine ⟨hk, rfl, rfl, rfl, rfl,
             (REv.ptrDiff hs hc (by rw [hc, ha.ctenv]; exact hsz) evA evB).mono fun m _ w hw => ?_⟩
           simp only [ev, pval_def] at hw
           simp only [hpa, hpb, Option.map_some, Option.getD_some, hva, hvb, cmpOf] at hw
@@ -1807,7 +1817,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
             all_goals simp only [arithOp, cmpOp, cmpEV_ptr tA tB hwa.2, Except.ok.injEq,
               Prod.mk.injEq] at he
             all_goals obtain ⟨rfl, rfl⟩ := he
-            all_goals refine ⟨hk, rfl, rfl, rfl,
+            all_goals refine ⟨hk, rfl, rfl, rfl, rfl,
               (REv.ptrCmp hs.sane evA evB).mono fun m _ w hw => ?_⟩
             all_goals simp only [ev, pval_def] at hw
             all_goals simp only [hpa, hpb, Option.map_some, Option.getD_some, hva, hvb,

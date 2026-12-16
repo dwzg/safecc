@@ -529,6 +529,19 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      and the core program have that one, without bit-fields, flexible
      array members, anonymous members or `volatile` members
      (`PAgrees`).
+     The sixth fragment (`safecc.Front.Sem.PAssign`) is the simple
+     assignment `E1 = E2` whose operands are expressions of the fifth
+     and whose left operand designates an object of integer or pointer
+     type that is not `const`: a named object, an element, a member or
+     the object a pointer points to (§6.5.16p2). The right operand's
+     value is converted to the left operand's type (§6.5.16.1p2), a
+     pointer being assigned a pointer of the same type (§6.5.16.1p1),
+     and stored as the bytes of its representation; the value of the
+     expression is what the object holds after the assignment
+     (§6.5.16p3). The theorem `elab_pasg`
+     (`safecc.Front.Sem.ElabPAssign`) states that the core expression
+     the elaborator gives yields that value and that memory, under the
+     hypotheses of `elab_ptr`.
    - *What is trusted.* For the rest the elaborator defines the meaning
      of the surface syntax, clause by clause. It is reviewed against
      the standard and tested: unit tests
