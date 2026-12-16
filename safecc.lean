@@ -140,6 +140,7 @@ import safecc.Front.Sem.ElabEff
 import safecc.Front.Sem.Order
 import safecc.Front.Sem.Ptr
 import safecc.Front.Sem.ElabPtr
+import safecc.Front.Sem.ElabPAssign
 import safecc.Front.Wide
 import safecc.Compiler.Registerise
 import safecc.Compiler.RegMem
