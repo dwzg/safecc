@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Sem.ElabStmt
 import safecc.Front.Sem.ElabEff
+import safecc.Front.Sem.Order
 
 /-!
 # The surface semantics of integer expressions and assignments
@@ -221,6 +222,37 @@ def runOf (e : Ast.Expr) : String :=
 #guard runOf (bin .mul (.prefix false x) (c 2)) == "12 6"
 -- §6.5.5p5 in an operand after a side effect
 #guard runOf (bin .div (.prefix false x) (c 0)) == "ub"
+
+/-! ## Every order of evaluation -/
+
+/-- `runOf`, with every unsequenced operand pair evaluated right to left. -/
+def runRL (e : Ast.Expr) : String :=
+  match runO dm σ1 (fun _ => true) obj.1 e with
+  | .ok (v, m, _) =>
+    match readInt dm m .int obj.2 with
+    | .ok y => s!"{v} {y}"
+    | .error _ => "?"
+  | .error .unseq => "unseq"
+  | .error (.ub _) => "ub"
+
+/-- Expressions on which the orders are compared. -/
+def orderCases : List Ast.Expr :=
+  [bin .add (.assign "=" x (c 1)) x, bin .add x (.assign "=" x (c 1)),
+   bin .mul (.prefix false x) (c 2), bin .sub (c 10) (.postfix true x),
+   .assign "+=" x (c 3), .assign "+=" x (.comma (.assign "=" x (c 1)) (c 2)),
+   bin .land (.postfix false x) x, bin .add (.cond (c 0) (.postfix false x) (c 7)) x,
+   bin .div (.prefix false x) (c 0), bin .add (.comma (.assign "=" x (c 1)) (c 2)) (c 3)]
+
+-- §6.5p3: right to left gives what left to right gives (`run_order`)
+#guard orderCases.all fun e => runRL e == runOf e
+-- with unsequenced accesses, in both orders: `x` read before or after `x = 1`
+#guard runRL (bin .add x (.assign "=" x (c 1))) == "unseq"
+#guard runRL (bin .sub (c 10) (.postfix true x)) == "5 4"
+
+/-- The theorem applies: where `run` gives a value, so does every order. -/
+example (m : Mem) (hw : m.WF) (hs : Sep dm σ1) (e : Ast.Expr) (o : Oracle) (v : Int) (m' : Mem)
+    (f : Foot) (h : run dm σ1 m e = .ok (v, m', f)) : runO dm σ1 o m e = .ok (v, m', f) :=
+  (run_order hs hw e o).1 h
 
 /-- The theorem applies: on LP64, the elaborator's core expression for
 an expression of the fragment evaluates as `run` says. -/
