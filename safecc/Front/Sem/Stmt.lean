@@ -1,20 +1,27 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-import safecc.Front.Sem.Assign
+import safecc.Front.Sem.Effect
 
 /-!
 # The surface semantics of statements
 
-The third fragment of the surface semantics: statements built from the
-expressions of the first two fragments (`safecc.Front.Sem.Int`,
-`safecc.Front.Sem.Assign`) without declarations. Expression and null
-statements (§6.8.3), `if` with and without `else` (§6.8.4.1), `while`,
-`do` and `for` without a declaration (§6.8.5.1–§6.8.5.3), `break` and `continue` (§6.8.6.2, §6.8.6.3), and compound
+The third fragment of the surface semantics: statements without
+declarations, built from the integer expressions of
+`safecc.Front.Sem.Effect`, whose operands may have side effects.
+Expression and null statements (§6.8.3), `if` with and without `else`
+(§6.8.4.1), `while`, `do` and `for` without a declaration (§6.8.5.1 to
+§6.8.5.3), `break` and `continue` (§6.8.6.2, §6.8.6.3), and compound
 statements whose block items are statements (§6.8.2).
 
 The semantics is a relation (`Exec`) between a memory, a statement and
 how its execution ends: normally, by `break` or by `continue`, with the
-memory then, or with undefined behaviour. A statement whose execution
-does not end, a loop that runs forever, is related to nothing.
+memory then; with undefined behaviour; or with unsequenced accesses to
+an object, which are undefined behaviour too (§6.5p2). A statement whose
+execution does not end, a loop that runs forever, is related to nothing.
+
+Each full expression is followed by a sequence point (§6.8p4), so the
+side effects of a controlling expression are complete before the
+statement it controls runs, and a full expression's accesses are not
+compared with those of another.
 -/
 
 namespace safecc.Front.Sem
@@ -31,48 +38,62 @@ inductive Out where
   deriving DecidableEq, Repr
 
 /-- How the execution of a statement of the fragment ends: completed,
-with the memory then, or with undefined behaviour. -/
+with the memory then; with an undefined behaviour of the core semantics;
+or with unsequenced accesses (§6.5p2). -/
 inductive SRes where
   | ok (o : Out) (m : Mem)
   | ub (u : UB)
+  | unseq
+
+/-- The end of an execution an expression's failure gives. -/
+def ofErr : Err → SRes
+  | .ub u => .ub u
+  | .unseq => .unseq
+
+/-- Whether an execution ended without completing. -/
+def SRes.failed : SRes → Bool
+  | .ok .. => false
+  | _ => true
 
 variable (dm : DataModel) (σ : Denv)
 
-/-- Whether an expression is of the first two fragments. -/
-def exprOk (e : Ast.Expr) : Bool := (ty dm σ e).isSome || (tyA dm σ e).isSome
+/-- Whether an expression is of the fragment. -/
+def exprOk (e : Ast.Expr) : Bool := (tyE dm σ e).isSome
 
 /-- The memory after an expression evaluated as a void expression, for
-its side effect (§6.8.3p2), or the undefined behaviour of its
-evaluation. -/
-def eff (m : Mem) (e : Ast.Expr) : Except UB Mem :=
-  if (tyA dm σ e).isSome then (exec dm σ m e).map Prod.snd else (val dm σ m e).map fun _ => m
+its side effects (§6.8.3p2), or how its evaluation fails. -/
+def eff (m : Mem) (e : Ast.Expr) : Except Err Mem := (run dm σ m e).map fun p => p.2.1
 
-/-- The value of the controlling expression of a `for` statement; an
-omitted one is replaced by a nonzero constant (§6.8.5.3p2). -/
-def condv (m : Mem) : Option Ast.Expr → Except UB Int
-  | none => .ok 1
-  | some c => val dm σ m c
+/-- The value of a controlling expression and the memory after its side
+effects, which the sequence point after the full expression completes
+(§6.8p4). -/
+def cval (m : Mem) (c : Ast.Expr) : Except Err (Int × Mem) :=
+  (run dm σ m c).map fun p => (p.1, p.2.1)
+
+/-- The controlling expression of a `for` statement; an omitted one is
+replaced by a nonzero constant (§6.8.5.3p2). -/
+def condv (m : Mem) : Option Ast.Expr → Except Err (Int × Mem)
+  | none => .ok (1, m)
+  | some c => cval dm σ m c
 
 /-- The memory after the third clause of a `for` statement, evaluated as
 a void expression after each execution of the body (§6.8.5.3p1); an
 omitted one does nothing (§6.8.5.3p2). -/
-def stepv (m : Mem) : Option Ast.Expr → Except UB Mem
+def stepv (m : Mem) : Option Ast.Expr → Except Err Mem
   | none => .ok m
   | some e => eff dm σ m e
 
 mutual
 /-- Whether a statement is of the fragment. A controlling expression is
-of the first fragment and of integer type, which is scalar (§6.8.4.1p1,
-§6.8.5p2). -/
+of integer type, which is scalar (§6.8.4.1p1, §6.8.5p2). -/
 def stmtOk : Ast.Stmt → Bool
   | .expr none | .break | .continue => true
   | .expr (some e) => exprOk dm σ e
-  | .ifThen c t => (ty dm σ c).isSome && stmtOk t
-  | .ifElse c t e => (ty dm σ c).isSome && stmtOk t && stmtOk e
-  | .while c b | .doWhile b c => (ty dm σ c).isSome && stmtOk b
+  | .ifThen c t => exprOk dm σ c && stmtOk t
+  | .ifElse c t e => exprOk dm σ c && stmtOk t && stmtOk e
+  | .while c b | .doWhile b c => exprOk dm σ c && stmtOk b
   | .for i c st b =>
-    i.all (exprOk dm σ) && c.all (fun c => (ty dm σ c).isSome) && st.all (exprOk dm σ) &&
-      stmtOk b
+    i.all (exprOk dm σ) && c.all (exprOk dm σ) && st.all (exprOk dm σ) && stmtOk b
   | .compound items => itemsOk items
   | _ => false
 
@@ -84,8 +105,9 @@ end
 
 mutual
 /-- The execution of a statement of the fragment in memory `m` ends with
-`r`.
-- An expression statement evaluates its expression for its side effect
+`r`. A failure of an expression ends it (`ofErr`), as does a failure of
+a substatement (`SRes.failed`).
+- An expression statement evaluates its expression for its side effects
   (§6.8.3p2).
 - `if` executes its first substatement where the controlling expression
   is not 0, and otherwise its `else` substatement if it has one
@@ -106,43 +128,49 @@ mutual
 inductive Exec : Mem → Ast.Stmt → SRes → Prop
   | null {m} : Exec m (.expr none) (.ok .normal m)
   | expr {m e m'} : eff dm σ m e = .ok m' → Exec m (.expr (some e)) (.ok .normal m')
-  | exprUB {m e u} : eff dm σ m e = .error u → Exec m (.expr (some e)) (.ub u)
-  | ifThenT {m c t x r} : val dm σ m c = .ok x → x ≠ 0 → Exec m t r → Exec m (.ifThen c t) r
-  | ifThenF {m c t} : val dm σ m c = .ok 0 → Exec m (.ifThen c t) (.ok .normal m)
-  | ifThenUB {m c t u} : val dm σ m c = .error u → Exec m (.ifThen c t) (.ub u)
-  | ifElseT {m c t e x r} : val dm σ m c = .ok x → x ≠ 0 → Exec m t r → Exec m (.ifElse c t e) r
-  | ifElseF {m c t e r} : val dm σ m c = .ok 0 → Exec m e r → Exec m (.ifElse c t e) r
-  | ifElseUB {m c t e u} : val dm σ m c = .error u → Exec m (.ifElse c t e) (.ub u)
-  | whileF {m c b} : val dm σ m c = .ok 0 → Exec m (.while c b) (.ok .normal m)
-  | whileUB {m c b u} : val dm σ m c = .error u → Exec m (.while c b) (.ub u)
-  | whileBrk {m c b x m'} : val dm σ m c = .ok x → x ≠ 0 → Exec m b (.ok .brk m') →
-      Exec m (.while c b) (.ok .normal m')
-  | whileBodyUB {m c b x u} : val dm σ m c = .ok x → x ≠ 0 → Exec m b (.ub u) →
-      Exec m (.while c b) (.ub u)
-  | whileNext {m c b x o m' r} : val dm σ m c = .ok x → x ≠ 0 → Exec m b (.ok o m') →
-      o ≠ .brk → Exec m' (.while c b) r → Exec m (.while c b) r
+  | exprErr {m e x} : eff dm σ m e = .error x → Exec m (.expr (some e)) (ofErr x)
+  | ifThenT {m c t x m1 r} : cval dm σ m c = .ok (x, m1) → x ≠ 0 → Exec m1 t r →
+      Exec m (.ifThen c t) r
+  | ifThenF {m c t m1} : cval dm σ m c = .ok (0, m1) → Exec m (.ifThen c t) (.ok .normal m1)
+  | ifThenErr {m c t x} : cval dm σ m c = .error x → Exec m (.ifThen c t) (ofErr x)
+  | ifElseT {m c t e x m1 r} : cval dm σ m c = .ok (x, m1) → x ≠ 0 → Exec m1 t r →
+      Exec m (.ifElse c t e) r
+  | ifElseF {m c t e m1 r} : cval dm σ m c = .ok (0, m1) → Exec m1 e r →
+      Exec m (.ifElse c t e) r
+  | ifElseErr {m c t e x} : cval dm σ m c = .error x → Exec m (.ifElse c t e) (ofErr x)
+  | whileF {m c b m1} : cval dm σ m c = .ok (0, m1) → Exec m (.while c b) (.ok .normal m1)
+  | whileErr {m c b x} : cval dm σ m c = .error x → Exec m (.while c b) (ofErr x)
+  | whileBrk {m c b x m1 m'} : cval dm σ m c = .ok (x, m1) → x ≠ 0 →
+      Exec m1 b (.ok .brk m') → Exec m (.while c b) (.ok .normal m')
+  | whileBodyErr {m c b x m1 r} : cval dm σ m c = .ok (x, m1) → x ≠ 0 → Exec m1 b r →
+      r.failed = true → Exec m (.while c b) r
+  | whileNext {m c b x m1 o m' r} : cval dm σ m c = .ok (x, m1) → x ≠ 0 →
+      Exec m1 b (.ok o m') → o ≠ .brk → Exec m' (.while c b) r → Exec m (.while c b) r
   | doBrk {m b c m'} : Exec m b (.ok .brk m') → Exec m (.doWhile b c) (.ok .normal m')
-  | doBodyUB {m b c u} : Exec m b (.ub u) → Exec m (.doWhile b c) (.ub u)
-  | doF {m b c o m'} : Exec m b (.ok o m') → o ≠ .brk → val dm σ m' c = .ok 0 →
-      Exec m (.doWhile b c) (.ok .normal m')
-  | doCondUB {m b c o m' u} : Exec m b (.ok o m') → o ≠ .brk → val dm σ m' c = .error u →
-      Exec m (.doWhile b c) (.ub u)
-  | doNext {m b c o m' x r} : Exec m b (.ok o m') → o ≠ .brk → val dm σ m' c = .ok x →
-      x ≠ 0 → Exec m' (.doWhile b c) r → Exec m (.doWhile b c) r
+  | doBodyErr {m b c r} : Exec m b r → r.failed = true → Exec m (.doWhile b c) r
+  | doF {m b c o m' m1} : Exec m b (.ok o m') → o ≠ .brk → cval dm σ m' c = .ok (0, m1) →
+      Exec m (.doWhile b c) (.ok .normal m1)
+  | doCondErr {m b c o m' x} : Exec m b (.ok o m') → o ≠ .brk → cval dm σ m' c = .error x →
+      Exec m (.doWhile b c) (ofErr x)
+  | doNext {m b c o m' x m1 r} : Exec m b (.ok o m') → o ≠ .brk → cval dm σ m' c = .ok (x, m1) →
+      x ≠ 0 → Exec m1 (.doWhile b c) r → Exec m (.doWhile b c) r
   | forInit {m i c st b m1 r} : eff dm σ m i = .ok m1 → Exec m1 (.for none c st b) r →
       Exec m (.for (some i) c st b) r
-  | forInitUB {m i c st b u} : eff dm σ m i = .error u → Exec m (.for (some i) c st b) (.ub u)
-  | forF {m c st b} : condv dm σ m c = .ok 0 → Exec m (.for none c st b) (.ok .normal m)
-  | forCondUB {m c st b u} : condv dm σ m c = .error u → Exec m (.for none c st b) (.ub u)
-  | forBrk {m c st b x m'} : condv dm σ m c = .ok x → x ≠ 0 → Exec m b (.ok .brk m') →
-      Exec m (.for none c st b) (.ok .normal m')
-  | forBodyUB {m c st b x u} : condv dm σ m c = .ok x → x ≠ 0 → Exec m b (.ub u) →
-      Exec m (.for none c st b) (.ub u)
-  | forStepUB {m c st b x o m' u} : condv dm σ m c = .ok x → x ≠ 0 → Exec m b (.ok o m') →
-      o ≠ .brk → stepv dm σ m' st = .error u → Exec m (.for none c st b) (.ub u)
-  | forNext {m c st b x o m' m'' r} : condv dm σ m c = .ok x → x ≠ 0 → Exec m b (.ok o m') →
-      o ≠ .brk → stepv dm σ m' st = .ok m'' → Exec m'' (.for none c st b) r →
-      Exec m (.for none c st b) r
+  | forInitErr {m i c st b x} : eff dm σ m i = .error x →
+      Exec m (.for (some i) c st b) (ofErr x)
+  | forF {m c st b m1} : condv dm σ m c = .ok (0, m1) →
+      Exec m (.for none c st b) (.ok .normal m1)
+  | forCondErr {m c st b x} : condv dm σ m c = .error x → Exec m (.for none c st b) (ofErr x)
+  | forBrk {m c st b x m1 m'} : condv dm σ m c = .ok (x, m1) → x ≠ 0 →
+      Exec m1 b (.ok .brk m') → Exec m (.for none c st b) (.ok .normal m')
+  | forBodyErr {m c st b x m1 r} : condv dm σ m c = .ok (x, m1) → x ≠ 0 → Exec m1 b r →
+      r.failed = true → Exec m (.for none c st b) r
+  | forStepErr {m c st b x m1 o m' y} : condv dm σ m c = .ok (x, m1) → x ≠ 0 →
+      Exec m1 b (.ok o m') → o ≠ .brk → stepv dm σ m' st = .error y →
+      Exec m (.for none c st b) (ofErr y)
+  | forNext {m c st b x m1 o m' m'' r} : condv dm σ m c = .ok (x, m1) → x ≠ 0 →
+      Exec m1 b (.ok o m') → o ≠ .brk → stepv dm σ m' st = .ok m'' →
+      Exec m'' (.for none c st b) r → Exec m (.for none c st b) r
   | brk {m} : Exec m .break (.ok .brk m)
   | cont {m} : Exec m .continue (.ok .cont m)
   | block {m items r} : ExecItems m items r → Exec m (.compound items) r

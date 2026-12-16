@@ -453,19 +453,29 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      result, as the standard's unspecified order (§6.5p3) requires of a
      program whose meaning does not depend on it.
      The third fragment is the statements without declarations built
-     from expressions of the first two: expression and null statements
+     from expressions of the fourth: expression and null statements
      (§6.8.3), `if` with and without `else` (§6.8.4.1), `while`, `do`
      and `for` without a declaration (§6.8.5.1–§6.8.5.3), `break` and
      `continue` (§6.8.6.2, §6.8.6.3) and
      compound statements (§6.8.2, §6.8p3). Their semantics is the
      relation `Exec` (`safecc.Front.Sem.Stmt`) between a memory, a
      statement and how its execution ends: normally, by `break` or by
-     `continue`, with the memory then, or with undefined behaviour; a
-     loop that runs forever is related to nothing. The theorem
+     `continue`, with the memory then, with undefined behaviour, or with
+     unsequenced accesses in one of its full expressions; a loop that
+     runs forever is related to nothing. A controlling expression is
+     evaluated with its side effects, and the memory after it is the
+     memory the selected statement or the loop body starts from; the
+     end of a full expression is a sequence point (§6.8p4), so `run`
+     starts every full expression with nothing pending. The theorem
      `elab_stmt` states that the core statement the elaborator gives
-     ends, for some fuel of the core interpreter, with a result exactly
-     when `Exec` relates the statement to it; `elab_stmt_diverges` that
-     it runs out of every fuel where the statement runs forever. The
+     refines `Exec`: every result of `Exec` other than unsequenced
+     accesses, the core statement gives for some fuel of the core
+     interpreter; and wherever it does not run out of fuel, `Exec`
+     relates the statement to a result that is the core's or
+     unsequenced accesses, whose behaviour is undefined and which the
+     core may complete in any way. `elab_stmt_diverges` states that
+     the core statement runs out of every fuel where the statement
+     runs forever. The
      proof rests on the core interpreter's results being stable under
      more fuel (`safecc.C.InterpMono`).
    - *What is trusted.* For the rest the elaborator defines the meaning

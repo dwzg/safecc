@@ -42,7 +42,7 @@ repository has:
   integer objects, with the unsequenced side effects of §6.5p2
   undefined, and on the statements `if`, `while`, `do`, `for`,
   `break`, `continue`, blocks and expression statements built from
-  integer expressions: a semantics of them written from clauses 6.5
+  those expressions: a semantics of them written from clauses 6.5
   and 6.8 (`safecc.Front.Sem`) and the theorems that the core code the
   elaborator gives has their value, side effect, undefined behaviour
   and way of completing, and runs forever where they do (`elab_int`,

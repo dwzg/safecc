@@ -1053,7 +1053,8 @@ their own (`safecc/Rv/Timed.lean`) was designed for this project.
 - **Sources:** ISO/IEC 9899:2017 (N2176): statements and blocks (§6.8p3),
   compound statements (§6.8.2), expression and null statements (§6.8.3),
   the `if` statement (§6.8.4.1), iteration statements (§6.8.5p2,
-  §6.8.5.1p1, §6.8.5.2p1, §6.8.5.3p1–p2), `continue` and `break` (§6.8.6.2, §6.8.6.3).
+  §6.8.5.1p1, §6.8.5.2p1, §6.8.5.3p1–p2), `continue` and `break` (§6.8.6.2, §6.8.6.3),
+  the sequence point at the end of a full expression (§6.8p4).
   S. Owens, M. O. Myreen, R. Kumar, Y. K. Tan, "Functional Big-Step
   Semantics", ESOP 2016: relating a semantics to an interpreter with a
   clock (fuel), where running out of every clock is divergence.
@@ -1062,8 +1063,11 @@ their own (`safecc/Rv/Timed.lean`) was designed for this project.
   statement form, that the core statement agrees with the relation in
   both directions (a derivation gives a fuel; a result short of fuel
   gives a derivation), using that the core interpreter's results are
-  stable under more fuel. The lemmas and their proofs were written for
-  this project.
+  stable under more fuel. The expressions are those of `run`; where a
+  full expression has unsequenced accesses (§6.5p2) the statement's
+  result is undefined, and the theorem is a refinement: it claims the
+  core's result only for the other results. The lemmas and their
+  proofs were written for this project.
 - **Added:** 2026-12-16.
 
 ## The elaborator proved: side effects in operands (`safecc/Front/Sem/Effect.lean`, `safecc/Front/Sem/ElabEff.lean`)

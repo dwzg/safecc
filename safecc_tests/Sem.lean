@@ -124,7 +124,7 @@ def loop : Ast.Stmt := .while (bin .gt x (c 3)) dec
 #guard !stmtOk dm σ1 (.while (.ident "nope") dec)
 
 /-- The memory after `x -= 1` from the memory `m`, or the empty one. -/
-def after (m : Mem) : Mem := ((exec dm σ1 m (.assign "-=" x (c 1))).toOption.map Prod.snd).getD m
+def after (m : Mem) : Mem := ((eff dm σ1 m (.assign "-=" x (c 1))).toOption).getD m
 
 -- §6.8.5.1p1: the loop runs its body twice, from 5 down to 3
 #guard readInt dm (after (after obj.1)) .int obj.2 matches .ok 3
@@ -159,13 +159,35 @@ example : Exec dm σ1 obj.1 doLoop (.ok .normal (after (after obj.1))) :=
 example : Exec dm σ1 obj.1 (.for none none none .break) (.ok .normal obj.1) :=
   .forBrk (x := 1) rfl (by decide) .brk
 
-/-- The statement theorem applies to the fragment: what the elaborator
-gives for `loop` ends exactly as `loop` does. -/
+/-- `while (x-- > 3) ;` -/
+def postLoop : Ast.Stmt := .while (bin .gt (.postfix true x) (c 3)) (.expr none)
+
+/-- The memory after `x--` from the memory `m`, or `m`. -/
+def dec1 (m : Mem) : Mem := ((eff dm σ1 m (.postfix true x)).toOption).getD m
+
+#guard stmtOk dm σ1 postLoop
+-- §6.5.2.4p2 in a controlling expression: the test reads 5, 4 and 3,
+-- and each test decrements, so the loop ends with `x` at 2
+#guard readInt dm (dec1 (dec1 (dec1 obj.1))) .int obj.2 matches .ok 2
+example : Exec dm σ1 obj.1 postLoop (.ok .normal (dec1 (dec1 (dec1 obj.1)))) :=
+  .whileNext (x := 1) (m1 := dec1 obj.1) rfl (by decide) .null (by decide) <|
+  .whileNext (x := 1) (m1 := dec1 (dec1 obj.1)) rfl (by decide) .null (by decide) <|
+  .whileF rfl
+
+-- §6.5p2: a controlling expression with unsequenced accesses to `x`
+example : Exec dm σ1 obj.1 (.ifThen (bin .add (.assign "=" x (c 1)) x) dec) .unseq :=
+  .ifThenErr (x := .unseq) rfl
+
+/-- The statement theorem applies to the fragment: every result of
+`loop` other than unsequenced accesses, the elaborator's core statement
+gives; and where the core statement does not run out of fuel, `loop`
+has a result that is the core's or unsequenced accesses. -/
 example (n : Nat) (s s' : Elab.St) (ctx : Ctx Stmt) (env : C.Env) (cs : Stmt)
     (ha : Agrees dm σ1 s ctx env) (hc : ctx.dm = dm)
-    (he : Elab.elabStmt n loop s = .ok (cs, s')) (m : Mem) (r : SRes) :
-    Exec dm σ1 m loop r ↔ ∃ f, Interp.execStmt ctx env f cs none m = coreOut r :=
-  elab_stmt sane_lp64 hc (by decide) ha he m r
+    (he : Elab.elabStmt n loop s = .ok (cs, s')) (m : Mem) (r : SRes)
+    (hr : Exec dm σ1 m loop r) (hu : r ≠ .unseq) :
+    ∃ f, Interp.execStmt ctx env f cs none m = coreOut r :=
+  (elab_stmt sane_lp64 hc (by decide) ha he).1 m r hr hu
 
 /-! ## Side effects in operands -/
 
