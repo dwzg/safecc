@@ -1065,3 +1065,19 @@ their own (`safecc/Rv/Timed.lean`) was designed for this project.
   stable under more fuel. The lemmas and their proofs were written for
   this project.
 - **Added:** 2026-12-16.
+
+## The elaborator proved: side effects in operands (`safecc/Front/Sem/Effect.lean`, `safecc/Front/Sem/ElabEff.lean`)
+- **Sources:** ISO/IEC 9899:2017 (N2176): sequencing and unsequenced side
+  effects (§5.1.2.3p3, §6.5p2, §6.5p3), the sequence points of `&&`,
+  `||`, `?:` and `,` (§6.5.13p4, §6.5.14p4, §6.5.15p4, §6.5.17p2), the
+  sequencing of the update of an assignment (§6.5.16p3, §6.5.16.2p3).
+  M. Norrish, "C formalised in HOL", PhD thesis, University of Cambridge,
+  1998 (Technical Report UCAM-CL-TR-453), and R. Krebbers, "An
+  operational and axiomatic semantics for non-determinism and sequence
+  points in C", POPL 2014: recording, during evaluation, the objects
+  modified since the last sequence point, to find the accesses §6.5p2
+  makes undefined.
+- **Notes:** The footprint (`Foot`) of an evaluation is its reads, its
+  modifications, and its modifications still pending; its design, the
+  combinators and the proofs were written for this project.
+- **Added:** 2026-12-16.
