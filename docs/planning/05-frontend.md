@@ -431,6 +431,21 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      back after the store (§6.5.16p3). The theorem `elab_assign` relates
      the core expression the elaborator gives to `exec` as `elab_int`
      does to `val`, the memory after it included.
+     The third fragment is the statements without declarations built
+     from expressions of the first two: expression and null statements
+     (§6.8.3), `if` with and without `else` (§6.8.4.1), `while`
+     (§6.8.5.1), `break` and `continue` (§6.8.6.2, §6.8.6.3) and
+     compound statements (§6.8.2, §6.8p3). Their semantics is the
+     relation `Exec` (`safecc.Front.Sem.Stmt`) between a memory, a
+     statement and how its execution ends: normally, by `break` or by
+     `continue`, with the memory then, or with undefined behaviour; a
+     loop that runs forever is related to nothing. The theorem
+     `elab_stmt` states that the core statement the elaborator gives
+     ends, for some fuel of the core interpreter, with a result exactly
+     when `Exec` relates the statement to it; `elab_stmt_diverges` that
+     it runs out of every fuel where the statement runs forever. The
+     proof rests on the core interpreter's results being stable under
+     more fuel (`safecc.C.InterpMono`).
    - *What is trusted.* For the rest the elaborator defines the meaning
      of the surface syntax, clause by clause. It is reviewed against
      the standard and tested: unit tests

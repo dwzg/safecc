@@ -510,6 +510,7 @@ theorem cmpEV_int {op : DataModel.CmpOp} {a b : EV} {ka kb : IntKind} (ha : a.t 
 def Res (dm : DataModel) (σ : Denv) (ctx : Ctx Stmt) (env : C.Env) (e : Ast.Expr) (k : IntKind)
     (s : Elab.St) (v : EV) (s' : Elab.St) : Prop :=
   v.t = .int k ∧ v.lv = false ∧ v.fn = false ∧ s'.ids = s.ids ∧ s'.dm = s.dm ∧
+    s'.blocks = s.blocks ∧
     Ev ctx env v.e k (fun m => val dm σ m e)
 
 /-- The monad plumbing of the elaborator, unfolded. -/
@@ -536,7 +537,7 @@ theorem elab_int (hs : Sane dm) (hc : ctx.dm = dm) :
       cases he
       rw [rval_plain rfl rfl] at hr
       cases hr
-      exact ⟨rfl, rfl, rfl, rfl, rfl, (Ev.const hc hin).congr fun m => rfl⟩
+      exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, (Ev.const hc hin).congr fun m => rfl⟩
     · cases ht
   | .const (.char x k'), n + 1, s, k, v0, v, s1, s', ha, ht, he, hr => by
     simp only [ty] at ht
@@ -548,15 +549,14 @@ theorem elab_int (hs : Sane dm) (hc : ctx.dm = dm) :
       cases he
       rw [rval_plain rfl rfl] at hr
       cases hr
-      exact ⟨rfl, rfl, rfl, rfl, rfl, (Ev.const hc hin).congr fun m => rfl⟩
+      exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, (Ev.const hc hin).congr fun m => rfl⟩
     · cases ht
   | .paren e, n + 1, s, k, v0, v, s1, s', ha, ht, he, hr => by
     simp only [ty] at ht
     rw [elabExpr] at he
     el_simp at he
-    have := elab_int hs hc e n ha ht he hr
-    exact ⟨this.1, this.2.1, this.2.2.1, this.2.2.2.1, this.2.2.2.2.1,
-      this.2.2.2.2.2.congr fun m => by simp [val]⟩
+    obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := elab_int hs hc e n ha ht he hr
+    exact ⟨h1, h2, h3, h4, h5, h6, h7.congr fun m => by simp [val]⟩
   | .comma a b, n + 1, s, k, v0, v, s1, s', ha, ht, he, hr => by
     simp only [ty] at ht
     split at ht
@@ -569,11 +569,11 @@ theorem elab_int (hs : Sane dm) (hc : ctx.dm = dm) :
       obtain ⟨⟨b0, sb0⟩, h3, he⟩ := bind_ok.1 he
       obtain ⟨⟨b1, sb1⟩, h4, he⟩ := bind_ok.1 he
       cases he
-      obtain ⟨-, -, -, ia, da, eva⟩ := elab_int hs hc a n ha hta h1 h2
-      obtain ⟨tb, -, -, ib, db, evb⟩ := elab_int hs hc b n (ha.of_eq ia da) htb h3 h4
+      obtain ⟨-, -, -, ia, da, ba, eva⟩ := elab_int hs hc a n ha hta h1 h2
+      obtain ⟨tb, -, -, ib, db, bb, evb⟩ := elab_int hs hc b n (ha.of_eq ia da) htb h3 h4
       rw [rval_plain rfl rfl] at hr
       cases hr
-      exact ⟨tb, rfl, rfl, ib.trans ia, db.trans da, (eva.comma evb).congr fun m => by simp [val, bind]⟩
+      exact ⟨tb, rfl, rfl, ib.trans ia, db.trans da, bb.trans ba, (eva.comma evb).congr fun m => by simp [val, bind]⟩
     · cases ht
   | .ident x, n + 1, s, k, v0, v, s1, s', ha, ht, he, hr => by
     simp only [ty] at ht
@@ -597,21 +597,22 @@ theorem elab_int (hs : Sane dm) (hc : ctx.dm = dm) :
         obtain ⟨c, q, st, hf, hq, hv, hl⟩ := ha.obj x k' p hσ
         rw [hf] at he
         have hv0 : (v0.e = .var c ∧ v0.t = .int k' ∧ v0.lv = true ∧ v0.volatile = false ∧
-            v0.fn = false ∧ v0.bits = none) ∧ s1.ids = s.ids ∧ s1.dm = s.dm := by
+            v0.fn = false ∧ v0.bits = none) ∧ s1.ids = s.ids ∧ s1.dm = s.dm ∧
+            s1.blocks = s.blocks := by
           cases st
           · simp only [Bool.false_eq_true, ↓reduceIte, StateT.pure, pure, Except.pure] at he
             cases he
-            exact ⟨⟨rfl, hq, rfl, hv, rfl, rfl⟩, rfl, rfl⟩
+            exact ⟨⟨rfl, hq, rfl, hv, rfl, rfl⟩, rfl, rfl, rfl⟩
           · simp only [↓reduceIte, noteRef, StateT.bind, modify, modifyGet, MonadStateOf.modifyGet,
               StateT.modifyGet, StateT.pure, pure, Except.pure, bind, Except.bind] at he
             cases he
-            exact ⟨⟨rfl, hq, rfl, hv, rfl, rfl⟩, rfl, rfl⟩
-        obtain ⟨⟨h1, h2, h3, h4, h5, h6⟩, i1, d1⟩ := hv0
+            exact ⟨⟨rfl, hq, rfl, hv, rfl, rfl⟩, rfl, rfl, rfl⟩
+        obtain ⟨⟨h1, h2, h3, h4, h5, h6⟩, i1, d1, b1⟩ := hv0
         unfold rval at hr
         simp [h1, h2, h3, h4, h5, h6, pure, StateT.pure, Except.pure
           ] at hr
         obtain ⟨rfl, rfl⟩ := hr
-        refine ⟨rfl, rfl, rfl, i1, d1, (Ev.load hc hl).congr fun m => by simp [val, hσ]⟩
+        refine ⟨rfl, rfl, rfl, i1, d1, b1, (Ev.load hc hl).congr fun m => by simp [val, hσ]⟩
       | enumC w =>
         simp only [hσ] at ht
         split at ht
@@ -622,7 +623,7 @@ theorem elab_int (hs : Sane dm) (hc : ctx.dm = dm) :
           cases he
           rw [rval_plain rfl rfl] at hr
           cases hr
-          exact ⟨rfl, rfl, rfl, rfl, rfl, (Ev.const hc hin).congr fun m => by simp [val, hσ, pure, Except.pure]⟩
+          exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, (Ev.const hc hin).congr fun m => by simp [val, hσ, pure, Except.pure]⟩
         · cases ht
   | .unary op e, n + 1, s, k, v0, v, s1, s', ha, ht, he, hr => by
     simp only [ty] at ht
@@ -639,12 +640,12 @@ theorem elab_int (hs : Sane dm) (hc : ctx.dm = dm) :
         el_simp at he
         obtain ⟨⟨a0, sa0⟩, h1, he⟩ := bind_ok.1 he
         obtain ⟨⟨a1, sa1⟩, h2, he⟩ := bind_ok.1 he
-        obtain ⟨ta, la, fa, ia, da, eva⟩ := elab_int hs hc e n ha hte h1 h2
+        obtain ⟨ta, la, fa, ia, da, ba, eva⟩ := elab_int hs hc e n ha hte h1 h2
         simp only [requireScalar_int ta, truth_int ta] at he
         cases he
         rw [rval_plain rfl rfl] at hr
         cases hr
-        exact ⟨rfl, rfl, rfl, ia, da, (Ev.lnot eva).congr fun m => by
+        exact ⟨rfl, rfl, rfl, ia, da, ba, (Ev.lnot eva).congr fun m => by
           cases hv : val dm σ m e <;> simp [val, hv, bind, Except.bind, Except.map, pure, Except.pure]⟩
       · rename_i hn1 hn2 hn3
         have hop : op = "+" ∨ op = "-" ∨ op = "~" := by
@@ -659,7 +660,7 @@ theorem elab_int (hs : Sane dm) (hc : ctx.dm = dm) :
         el_simp at he
         obtain ⟨⟨a0, sa0⟩, h1, he⟩ := bind_ok.1 he
         obtain ⟨⟨a1, sa1⟩, h2, he⟩ := bind_ok.1 he
-        obtain ⟨ta, la, fa, ia, da, eva⟩ := elab_int hs hc e n ha hte h1 h2
+        obtain ⟨ta, la, fa, ia, da, ba, eva⟩ := elab_int hs hc e n ha hte h1 h2
         have hf : isFloat a1.t = false := by rw [ta]; rfl
         simp only [hf, Bool.false_and, Bool.false_eq_true, ↓reduceIte, kindOf_int ta,
           StateT.bind] at he
@@ -672,7 +673,7 @@ theorem elab_int (hs : Sane dm) (hc : ctx.dm = dm) :
           cases he
           rw [rval_plain rfl rfl] at hr
           cases hr
-          exact ⟨rfl, rfl, rfl, ia, da, evk.congr fun m => by
+          exact ⟨rfl, rfl, rfl, ia, da, ba, evk.congr fun m => by
             cases hv : val dm σ m e <;> simp [val, hv, hte, bind, Except.bind, Except.map, pure,
               Except.pure]⟩
         · simp only [↓reduceIte, beq_self_eq_true, hd, show ("-" == "+") = false by decide,
@@ -680,7 +681,7 @@ theorem elab_int (hs : Sane dm) (hc : ctx.dm = dm) :
           cases he
           rw [rval_plain rfl rfl] at hr
           cases hr
-          exact ⟨rfl, rfl, rfl, ia, da, (Ev.neg hc evk).congr fun m => by
+          exact ⟨rfl, rfl, rfl, ia, da, ba, (Ev.neg hc evk).congr fun m => by
             cases hv : val dm σ m e <;> simp [val, hv, hte, bind, Except.bind, Except.map
               ]⟩
         · simp only [↓reduceIte, beq_self_eq_true, hd, show ("~" == "+") = false by decide,
@@ -688,7 +689,7 @@ theorem elab_int (hs : Sane dm) (hc : ctx.dm = dm) :
           cases he
           rw [rval_plain rfl rfl] at hr
           cases hr
-          exact ⟨rfl, rfl, rfl, ia, da, (Ev.bnot hc evk).congr fun m => by
+          exact ⟨rfl, rfl, rfl, ia, da, ba, (Ev.bnot hc evk).congr fun m => by
             cases hv : val dm σ m e <;> simp [val, hv, hte, bind, Except.bind, Except.map, pure,
               Except.pure]⟩
     · cases ht
@@ -702,8 +703,8 @@ theorem elab_int (hs : Sane dm) (hc : ctx.dm = dm) :
       obtain ⟨⟨a1, sa1⟩, h2, he⟩ := bind_ok.1 he
       obtain ⟨⟨b0, sb0⟩, h3, he⟩ := bind_ok.1 he
       obtain ⟨⟨b1, sb1⟩, h4, he⟩ := bind_ok.1 he
-      obtain ⟨tA, -, -, ia, da, evA⟩ := elab_int hs hc a n ha hta h1 h2
-      obtain ⟨tB, -, -, ib, db, evB⟩ := elab_int hs hc b n (ha.of_eq ia da) htb h3 h4
+      obtain ⟨tA, -, -, ia, da, ba, evA⟩ := elab_int hs hc a n ha hta h1 h2
+      obtain ⟨tB, -, -, ib, db, bb, evB⟩ := elab_int hs hc b n (ha.of_eq ia da) htb h3 h4
       have hd : sb1.dm = dm := db.trans (da.trans ha.dm)
       have rA : ∀ m x, val dm σ m a = .ok x → dm.inRange ka x :=
         fun m x hx => val_inRange hs m a hta hx
@@ -711,6 +712,7 @@ theorem elab_int (hs : Sane dm) (hc : ctx.dm = dm) :
         fun m x hx => val_inRange hs m b htb hx
       have hids : sb1.ids = s.ids := ib.trans ia
       have hdm : sb1.dm = s.dm := db.trans da
+      have hbl : sb1.blocks = s.blocks := bb.trans ba
       cases op
       all_goals simp only [Option.some.injEq] at ht
       all_goals subst ht
@@ -722,7 +724,7 @@ theorem elab_int (hs : Sane dm) (hc : ctx.dm = dm) :
       all_goals try simp only [bind, Except.bind, hd, beq_self_eq_true, ↓reduceIte,
         reduceCtorEq, beq_iff_eq] at he
       all_goals (cases he; rw [rval_plain rfl rfl] at hr; cases hr)
-      all_goals refine ⟨rfl, rfl, rfl, hids, hdm, ?_⟩
+      all_goals refine ⟨rfl, rfl, rfl, hids, hdm, hbl, ?_⟩
       all_goals first
         | exact (Ev.binop hc (Ev.toKindE hs hc tA evA rA) (Ev.toKindE hs hc tB evB rB)
             (fun _ => rfl)).congr fun m => by
@@ -755,14 +757,14 @@ theorem elab_int (hs : Sane dm) (hc : ctx.dm = dm) :
       el_simp at he
       obtain ⟨⟨c0, sc0⟩, h1, he⟩ := bind_ok.1 he
       obtain ⟨⟨c1, sc1⟩, h2, he⟩ := bind_ok.1 he
-      obtain ⟨tC, -, -, ic, dc, evC⟩ := elab_int hs hc c n ha htc h1 h2
+      obtain ⟨tC, -, -, ic, dc, bc, evC⟩ := elab_int hs hc c n ha htc h1 h2
       simp only [requireScalar_int tC, truth_int tC] at he
       obtain ⟨⟨a0, sa0⟩, h3, he⟩ := bind_ok.1 he
       obtain ⟨⟨a1, sa1⟩, h4, he⟩ := bind_ok.1 he
-      obtain ⟨tA, -, -, ia, da, evA⟩ := elab_int hs hc a n (ha.of_eq ic dc) hta h3 h4
+      obtain ⟨tA, -, -, ia, da, ba, evA⟩ := elab_int hs hc a n (ha.of_eq ic dc) hta h3 h4
       obtain ⟨⟨b0, sb0⟩, h5, he⟩ := bind_ok.1 he
       obtain ⟨⟨b1, sb1⟩, h6, he⟩ := bind_ok.1 he
-      obtain ⟨tB, -, -, ib, db, evB⟩ := elab_int hs hc b n ((ha.of_eq ic dc).of_eq ia da) htb h5 h6
+      obtain ⟨tB, -, -, ib, db, bb, evB⟩ := elab_int hs hc b n ((ha.of_eq ic dc).of_eq ia da) htb h5 h6
       have rA : ∀ m x, val dm σ m a = .ok x → dm.inRange ka x :=
         fun m x hx => val_inRange hs m a hta hx
       have rB : ∀ m x, val dm σ m b = .ok x → dm.inRange kb x :=
@@ -772,7 +774,8 @@ theorem elab_int (hs : Sane dm) (hc : ctx.dm = dm) :
       cases he
       rw [rval_plain rfl rfl] at hr
       cases hr
-      refine ⟨rfl, rfl, rfl, ib.trans (ia.trans ic), db.trans (da.trans dc), ?_⟩
+      refine ⟨rfl, rfl, rfl, ib.trans (ia.trans ic), db.trans (da.trans dc),
+        bb.trans (ba.trans bc), ?_⟩
       exact (Ev.cond evC (Ev.toKindE hs hc tA evA rA) (Ev.toKindE hs hc tB evB rB)).congr fun m => by
         cases hC : val dm σ m c <;> cases hA : val dm σ m a <;> cases hB : val dm σ m b <;>
           simp [val, hC, hA, hB, hta, htb, Except.map, bind, Except.bind, pure, Except.pure]

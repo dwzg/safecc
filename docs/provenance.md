@@ -1048,3 +1048,20 @@ their own (`safecc/Rv/Timed.lean`) was designed for this project.
   core semantics writes and reads them (`Mem.storeBytes`,
   `Mem.loadBytes`).
 - **Added:** 2026-12-16.
+
+## The elaborator proved: statements (`safecc/Front/Sem/Stmt.lean`, `safecc/Front/Sem/ElabStmt.lean`, `safecc/C/InterpMono.lean`)
+- **Sources:** ISO/IEC 9899:2017 (N2176): statements and blocks (§6.8p3),
+  compound statements (§6.8.2), expression and null statements (§6.8.3),
+  the `if` statement (§6.8.4.1), iteration statements (§6.8.5p2,
+  §6.8.5.1p1), `continue` and `break` (§6.8.6.2, §6.8.6.3).
+  S. Owens, M. O. Myreen, R. Kumar, Y. K. Tan, "Functional Big-Step
+  Semantics", ESOP 2016: relating a semantics to an interpreter with a
+  clock (fuel), where running out of every clock is divergence.
+- **Notes:** The surface semantics is an inductive big-step relation;
+  divergence is the absence of a result. The proof shows, for each
+  statement form, that the core statement agrees with the relation in
+  both directions (a derivation gives a fuel; a result short of fuel
+  gives a derivation), using that the core interpreter's results are
+  stable under more fuel. The lemmas and their proofs were written for
+  this project.
+- **Added:** 2026-12-16.
