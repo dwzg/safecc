@@ -1,0 +1,21 @@
+# Open work: proofs and the safe profile
+
+What is supported but not proved, and what the safe profile still
+leaves out, ordered from the hardest to the easiest. Each item is
+worked on in turn; its state is kept here.
+
+| # | Item | State |
+|---|------|-------|
+| 1 | **The elaborator proved** (`safecc.Front.Elab`): a semantics of the surface language written from the standard, and the theorem that the core program the elaborator gives means the same. Grown fragment by fragment. Proved: integer expressions without side effects (`safecc.Front.Sem.ElabInt`, `elab_int`). Next: assignment and the other side effects, with the sequencing of §6.5p2; pointers, arrays and members; statements; declarations and initializers; functions and the program. | in progress |
+| 2 | **Floating types in the core semantics**, with the IEEE 754 model (`safecc.C.Ieee`) as their meaning, and the proof that the functions the elaborator calls compute it. | open |
+| 3 | **Floating types in the safe profile** (after 2). | open |
+| 4 | **Pointers that are members, and arrays of pointers, in the safe profile** (lists, trees, tables of strings). | open |
+| 5 | **The preprocessor proved** (phase 4): a specification of §6.10 that `expand` meets. | open |
+| 6 | **Pointer arithmetic and relational comparisons in the safe profile**, and counted pointers moved by a variable index. | open |
+| 7 | **The RV32 lowering of 64-bit integers proved** (`safecc.Front.Wide`), and its run-time checks. | open |
+| 8 | **The Sail bridge on RV32.** | open |
+| 9 | **Functions with a variable number of arguments in the safe profile.** | open |
+| 10 | **Pointers of static storage duration that the program assigns, in the safe profile.** | open |
+| 11 | **Unions as values, and volatile objects that are not device registers, in the safe profile.** | open |
+| 12 | **Pointers to objects of the function that may point to one of several, or are compared, in the safe profile.** | open |
+| 13 | **`const` pointers of static storage duration, and returning one, in the safe profile.** | open |

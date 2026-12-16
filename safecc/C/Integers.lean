@@ -300,8 +300,9 @@ private theorem natAbs_tmod_lt (a b : Int) (hb : b ≠ 0) : (a.tmod b).natAbs < 
 
 /-- Every operator result is in range for its type, given operands in
 range. (For shifts, only the left operand needs to be in range.) -/
-theorem arith_inRange (op : ArithOp) (k : IntKind) (a b v : Int) (hw : 0 < dm.width k)
-    (ha : dm.inRange k a) (hb : dm.inRange k b) (h : dm.arith op k a b = .ok v) :
+theorem arith_inRange' (op : ArithOp) (k : IntKind) (a b v : Int) (hw : 0 < dm.width k)
+    (ha : dm.inRange k a) (hb : op.isShift = false → dm.inRange k b)
+    (h : dm.arith op k a b = .ok v) :
     dm.inRange k v := by
   have ⟨_, hi⟩ := two_pow_eq _ hw
   have hpos : (0 : Int) < 2 ^ (dm.width k - 1) := Int.pow_pos (by decide)
@@ -315,6 +316,7 @@ theorem arith_inRange (op : ArithOp) (k : IntKind) (a b v : Int) (hw : 0 < dm.wi
       · rename_i hr; cases h; exact of_decide_eq_true hr
       · cases h
   | rem =>
+    have hb := hb rfl
     simp only [arith] at h
     split at h
     · cases h
@@ -371,6 +373,11 @@ theorem arith_inRange (op : ArithOp) (k : IntKind) (a b v : Int) (hw : 0 < dm.wi
         constructor <;> omega
   | band | bor | bxor =>
     simp only [arith] at h; cases h; exact dm.ofBits_inRange k _ hw
+
+theorem arith_inRange (op : ArithOp) (k : IntKind) (a b v : Int) (hw : 0 < dm.width k)
+    (ha : dm.inRange k a) (hb : dm.inRange k b) (h : dm.arith op k a b = .ok v) :
+    dm.inRange k v :=
+  dm.arith_inRange' op k a b v hw ha (fun _ => hb) h
 
 theorem cmp_zero_or_one (op : CmpOp) (a b : Int) : cmp op a b = 0 ∨ cmp op a b = 1 := by
   unfold cmp; split <;> simp

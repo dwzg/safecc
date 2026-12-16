@@ -128,6 +128,8 @@ import safecc.Front.Elab.Init
 import safecc.Front.Elab.Expr
 import safecc.Front.Elab.Stmt
 import safecc.Front.Elab.Link
+import safecc.Front.Sem.Int
+import safecc.Front.Sem.ElabInt
 import safecc.Front.Wide
 import safecc.Compiler.Registerise
 import safecc.Compiler.RegMem

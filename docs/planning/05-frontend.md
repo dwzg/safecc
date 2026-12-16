@@ -403,10 +403,28 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      §4p6), variable length arrays (`__STDC_NO_VLA__`), `_Atomic`
      (`__STDC_NO_ATOMICS__`), alignments stricter than 16 (extended
      alignments, §6.2.8p3). An enumerated type is `int` (§6.7.2.2p4).
-   - *What is trusted.* The elaborator defines the meaning of the surface
-     syntax, clause by clause; no theorem relates it to a formal
-     semantics of the surface language, since there is none here. It is
-     reviewed against the standard and tested: unit tests
+   - *What is proved.* A semantics of the surface language is written
+     from the standard, fragment by fragment (`safecc.Front.Sem`), and
+     the elaborator is proved against it. The first fragment is the
+     integer expressions without side effects: integer and character
+     constants with their types, enumeration constants, objects of
+     integer type that are not volatile, parentheses, the unary
+     operators `+ - ~ !`, every binary operator but assignment, `?:`
+     and the comma operator. `ty` gives the type of such an expression
+     and `val` its value in a memory, or its undefined behaviour, with
+     the conversions of §6.3.1.1 and §6.3.1.8 and the evaluation of
+     only the operands §6.5.13 to §6.5.15 say. The theorem `elab_int`:
+     where the scopes of the elaborator agree with the identifiers of
+     the semantics (`Agrees`), the core expression it gives for such an
+     expression has the type `ty` gives and evaluates, in the
+     interpreter of the core semantics, in any memory, to the value
+     `val` gives, or stops with the same undefined behaviour; the
+     scopes are unchanged. It holds for any data model whose types have
+     a byte at least and whose promotions keep values (`Sane`), which
+     both targets' have (`sane_lp64`, `sane_ilp32`).
+   - *What is trusted.* For the rest the elaborator defines the meaning
+     of the surface syntax, clause by clause. It is reviewed against
+     the standard and tested: unit tests
      (`safecc_tests/Elab.lean`, `safecc_tests/Link.lean`), and the
      programs of `tests/Run` and, with several translation units,
      `tests/Link`, on which the interpreter of the semantics, gcc and
