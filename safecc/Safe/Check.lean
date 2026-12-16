@@ -85,6 +85,20 @@ as values.
   and `p` passed for a pointer parameter is `&y` passed (`passPtr`).
   The sequencing check treats such an object as one whose address is
   taken (`heldStmt`).
+* **Pointers of static storage duration** (`globVar`, `globPtrOk`). An
+  object of static storage duration (§6.2.4p3) is also a pointer to an
+  integer type or to an aggregate of the profile, not itself `const`,
+  with no initialiser or a null pointer (§6.7.9p10, `ptrInit`), or the
+  address of an object of static storage duration that is not a pointer,
+  at a subobject of the type the pointer points to (§6.6p9, §6.7.9p11,
+  `subAt`), and not of a `const` object unless the pointer points to a
+  `const` type (§6.3.2.3p2). No rule assigns it, so it holds that value
+  for the whole execution; it is read, compared and passed as a pointer
+  of the function is, and so is what it points to. Start-up stores the
+  address before the integers of the object it points to and before it
+  makes the `const` objects read-only, so the proof has the pointer
+  unassigned while start-up runs (`Var.unptr`, `PtrsAt` in
+  `safecc.Safe.Thm`).
 * **Sequencing** (`seqProg`, in `safecc.Safe.Seq`). No side effect is
   unsequenced with another on its object or with a read of it (§6.5p2).
   A check of its own, run after the others (`check`, `checkCore`).
@@ -217,8 +231,8 @@ as values.
   device and no object.
 * **Not in the profile yet:** pointers to objects of the function that
   may point to one of several, or that are compared, pointers of static
-  storage duration, pointers that are members or
-  are returned, pointer arithmetic other than the subscript of a counted
+  storage duration that are assigned, `const` or returned, pointers that
+  are members or are returned, pointer arithmetic other than the subscript of a counted
   pointer, relational
   comparisons of pointers, unions as values, floating types, volatile objects that are not
   device registers, functions with a variable number of arguments.
@@ -2282,6 +2296,15 @@ def chkFun (main : Ident) (fd : FunDef) : Except String Unit := do
 
 end
 
+/-- The initialisers of an object of static storage duration of pointer
+type the profile has: none or a null pointer, which is zero
+(§6.7.9p10, §6.3.2.3p3), or an address (§6.6p9). -/
+def ptrInit (dm : DataModel) : List InitItem → Bool
+  | [] => true
+  | [.addr 0 _ _] => true
+  | [.int 0 k 0] => dm.sizeOf k == dm.sizeofPointer
+  | _ => false
+
 /-- The object of the profile for an object of static storage duration
 (§6.2.4p3): of integer type or an aggregate of the profile (`okType`),
 with no initialiser (§6.7.9p10: it is zero) or initialisers for whole
@@ -2295,6 +2318,16 @@ def globVar (dm : DataModel) (tenv : TypeEnv) (g : GlobalVar) : Except String Va
         | _ => false) then
       .ok { name := g.name, kind := k, init := true, ro := g.readOnly }
     else .error s!"{g.name}: an initialiser that is not in the profile"
+  -- a pointer to an object of the profile, a null pointer (§6.7.9p10) or
+  -- the address of an object of static storage duration (§6.6p9), which
+  -- the program does not assign: it is not `const` itself, and no rule
+  -- assigns an object of static storage duration of pointer type
+  | .pointer q U =>
+    if okType dm tenv depth U = true ∧ g.readOnly = false then
+      if ptrInit dm g.init then
+        .ok { name := g.name, kind := .int, init := true, agg := some (.pointer q U), ro := q.const }
+      else .error s!"{g.name}: an initialiser that is not in the profile"
+    else .error s!"object {g.name} of type {g.ty} is not in the profile"
   | t =>
     if okType dm tenv depth t = true then
       if g.init.all (fun i => match i with
@@ -2313,10 +2346,30 @@ def globVars (dm : DataModel) (tenv : TypeEnv) : List GlobalVar → Except Strin
     let Γ ← globVars dm tenv gs
     .ok (v :: Γ)
 
+/-- Whether the address an object of static storage duration of pointer
+type is initialised with (`globVar`) is that of an object of the type it
+points to (§6.7.9p11, §6.5.16.1p1): an object of static storage duration
+of the scope `G` that is not a pointer, at an offset of a subobject of
+that type (`subAt`), and not a `const` object unless the pointer points
+to a `const` type (§6.3.2.3p2). It lives as long as the program
+(§6.2.4p3). -/
+def globPtrOk (dm : DataModel) (tenv : TypeEnv) (G : Scope) (g : GlobalVar) : Bool :=
+  match g.ty, g.init with
+  | .pointer q U, [.addr 0 x d] =>
+    match G.find x with
+    | some w => !isPtr w.ty && !w.frozen && subAt dm tenv depth w.ty d U && (q.const || !w.ro)
+    | none => false
+  | _, _ => true
+
 /-- The objects of static storage duration of a program, as a scope: the
 last one first, as start-up lists them (`startup`). -/
-def globScope (dm : DataModel) (tenv : TypeEnv) (gs : List GlobalVar) : Except String Scope :=
-  globVars dm tenv gs.reverse
+def globScope (dm : DataModel) (tenv : TypeEnv) (gs : List GlobalVar) : Except String Scope := do
+  let G ← globVars dm tenv gs.reverse
+  match gs.find? (fun g => !globPtrOk dm tenv G g) with
+  | some g => .error s!"{g.name} is initialised with an address that is not that of an object \
+      of static storage duration of the type it points to, or that takes const away \
+      (C17 6.7.9p11, 6.5.16.1p1)"
+  | none => .ok G
 
 /-- The structure and union types of a program (§6.7.2.1), laid out one
 after the other, as start-up lays them out (`startup`). -/

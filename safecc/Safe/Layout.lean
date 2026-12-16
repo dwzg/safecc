@@ -586,8 +586,66 @@ def okType : Nat → CType → Bool
     | none => false
   | _, _ => false
 
+/-- Whether there is a subobject of type `U` (`Sub`) at offset `o` of an
+object of type `T`, as the check finds it: the object itself, or such a
+subobject of the element of an array (§6.5.2.1p2) that the offset falls
+in, or of a member of a structure (§6.5.2.3p3) at or before the offset.
+The number bounds how deep arrays and structures nest. -/
+def subAt : Nat → CType → Nat → CType → Bool
+  | f, T, o, U =>
+    (o == 0 && decide (T = U)) ||
+      match f, T with
+      | f + 1, .array t n =>
+        match sizeAlign dm tenv t with
+        | some (s, _) => decide (0 < s ∧ o / s < n) && subAt f t (o % s) U
+        | none => false
+      | f + 1, .composite .struct tag =>
+        match tenv.find? .struct tag with
+        | some ci => ci.decl.members.any fun m =>
+            match memberOffset? tenv .struct tag m.name with
+            | some (mo, tm) => decide (mo ≤ o) && subAt f tm (o - mo) U
+            | none => false
+        | none => false
+      | _, _ => false
 
 variable {dm tenv}
+
+theorem subAt_sub : ∀ (f : Nat) (T : CType) (o : Nat) (U : CType),
+    subAt dm tenv f T o U = true → Sub dm tenv T o U
+  | f, T, o, U, h => by
+    unfold subAt at h
+    simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+    rcases h with ⟨rfl, rfl⟩ | h
+    · exact .root
+    · split at h
+      · rename_i f t n
+        split at h
+        · rename_i s a hs
+          simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+          obtain ⟨⟨hs0, hn⟩, h⟩ := h
+          have h1 : Sub dm tenv (.array t n) (0 + o / s * s) t := .elem .root hs hn
+          have h2 := h1.trans (subAt_sub f t (o % s) U h)
+          have e : 0 + o / s * s + o % s = o := by
+            rw [Nat.zero_add, Nat.mul_comm]; exact Nat.div_add_mod o s
+          rw [e] at h2
+          exact h2
+        · cases h
+      · rename_i f tag
+        split at h
+        · rename_i ci hci
+          obtain ⟨m, -, hm⟩ := List.any_eq_true.1 h
+          split at hm
+          · rename_i mo tm hmo
+            simp only [Bool.and_eq_true, decide_eq_true_eq] at hm
+            obtain ⟨hle, hm⟩ := hm
+            have h1 : Sub dm tenv (.composite .struct tag) (0 + mo) tm := .mem .root hmo
+            have h2 := h1.trans (subAt_sub f tm (o - mo) U hm)
+            have e : 0 + mo + (o - mo) = o := by omega
+            rw [e] at h2
+            exact h2
+          · cases hm
+        · cases h
+      · cases h
 
 theorem go_cons (f : String) (m : Member) (ms : List Member) (o : Nat) (os : List Nat) :
     memberOffset?.go f (m :: ms) (o :: os) =
