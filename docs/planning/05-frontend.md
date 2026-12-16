@@ -585,6 +585,21 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      is a refinement for the results the surface semantics gives: of
      executions with undefined behaviour and of executions that run
      forever it says nothing yet.
+     The ninth fragment (`safecc.Front.Sem.LStmt`) adds `switch`, its
+     `case` and `default` labels, and ordinary labels. Its semantics
+     (`LExec`) relates a statement and where its execution starts, at
+     its beginning or at a label inside it, to how the execution ends:
+     a `switch` converts its value to the promoted type and starts its
+     body at the matching `case` label, or else at `default`, or skips
+     it (§6.8.4.2p4, p5); a block starts at the item with the label; a
+     loop starts its body at the label and goes on as after its body.
+     The `case` labels of a nested `switch` are its own (§6.8.4.2p3).
+     The theorem `elab_lstmt` (`safecc.Front.Sem.ElabLStmt`) states what
+     `elab_pstmt` states for these statements. On the way it proves
+     that the core statement has the labels the statement has, so the
+     core interpreter's search for a label (`Stmt.hasLabel`) takes the
+     same path, and that its `case` constants are in the range of the
+     promoted type, as `switchTarget` checks.
    - *What is trusted.* For the rest the elaborator defines the meaning
      of the surface syntax, clause by clause. It is reviewed against
      the standard and tested: unit tests

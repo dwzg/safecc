@@ -6,6 +6,7 @@ import safecc.Front.Sem.ElabPtr
 import safecc.Front.Sem.ElabPAssign
 import safecc.Front.Sem.ElabPEff
 import safecc.Front.Sem.ElabPStmt
+import safecc.Front.Sem.ElabLStmt
 
 /-!
 # The surface semantics of integer expressions and assignments
@@ -619,5 +620,43 @@ example (n : Nat) (st : Ast.Stmt) (s s' : Elab.St) (ctx : Ctx Stmt) (env : C.Env
     (hr : PExec dm σp m st (.ok o m')) :
     ∃ f, Interp.execStmt ctx env f cs none m = coreOut (.ok o m') :=
   (elab_pstmt psane_lp64 hc hok ha he hm hr).2
+
+
+/-! ## `switch` and labels -/
+
+/-- `a[0] = 1;` -/
+def set1 : Ast.Stmt := .expr (some (asn (idx a (c 0)) (c 1)))
+
+/-- `switch (a[0]) { case 10: *p++ = 0; case 20: a[0] = 1; break; default: a[0] = 2; }` -/
+def sw : Ast.Stmt := .switch (idx a (c 0)) (.compound
+  [.stmt 1 (.case (c 10) clr), .stmt 2 (.case (c 20) set1), .stmt 3 .break,
+   .stmt 4 (.default (.expr (some (asn (idx a (c 0)) (c 2)))))])
+
+/-- The memory after `a[0] = 1` from the memory `m`, or `m`. -/
+def pset1 (m : Mem) : Mem := ((peff dm σp m (asn (idx a (c 0)) (c 1))).toOption).getD m
+
+#guard lstmtOk dm σp sw
+-- §6.8.4.2p1: the controlling expression has integer type
+#guard !lstmtOk dm σp (.switch p .break)
+-- §6.8.4.2p3: the labels of a nested `switch` are its own
+#guard hasL dm (.case .int 10) (.compound [.stmt 1 (.case (c 10) .break)])
+#guard !hasL dm (.case .int 10) (.compound [.stmt 1 (.switch a (.case (c 10) .break))])
+-- §6.8.4.2p4: control jumps to `case 10`, falls through to `case 20`, and
+-- `break` ends the `switch` (§6.8.6.3p2)
+#guard (readInt dm (pset1 (pclr sm.1)) .int arr.2.1,
+  readInt dm (pset1 (pclr sm.1)) .int { arr.2.1 with addr := arr.2.1.addr + 4 })
+  matches (.ok 1, .ok 0)
+example : LExec dm σp sm.1 sw none (.ok .normal (pset1 (pclr sm.1))) :=
+  .switchCase (k := .int) (x := 10) (m1 := sm.1) rfl rfl (by decide) <|
+  .blockL <| .nextL (by decide) (.caseHit (by decide) (.expr rfl)) <|
+  .next (.case (.expr rfl)) <| .stop .brk (by intro _ h; cases h)
+
+/-- The theorem applies to the fragment with `switch` statements. -/
+example (n : Nat) (st : Ast.Stmt) (s s' : Elab.St) (ctx : Ctx Stmt) (env : C.Env) (cs : Stmt)
+    (ha : PAgrees dm σp s ctx env) (hc : ctx.dm = dm) (hok : lstmtOk dm σp st = true)
+    (he : Elab.elabStmt n st s = .ok (cs, s')) (m m' : Mem) (o : Out) (hm : Small dm m)
+    (hr : LExec dm σp m st none (.ok o m')) :
+    ∃ f, Interp.execStmt ctx env f cs none m = coreOut (.ok o m') :=
+  (elab_lstmt psane_lp64 hc hok ha he hm hr).2
 
 end SemTests

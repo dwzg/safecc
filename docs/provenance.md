@@ -1124,3 +1124,16 @@ their own (`safecc/Rv/Timed.lean`) was designed for this project.
   and the proofs were written for this project, after the proofs of
   `safecc/Front/Sem/ElabStmt.lean`.
 - **Added:** 2026-12-16.
+
+## The elaborator proved: `switch` and labels (`safecc/Front/Sem/LStmt.lean`, `safecc/Front/Sem/ElabLStmt.lean`)
+- **Sources:** ISO/IEC 9899:2017 (N2176): labeled statements (§6.8.1),
+  the `switch` statement, its promotion of the controlling expression,
+  the conversion of the `case` constants and the jump to a label
+  (§6.8.4.2p1 to p5), `break` (§6.8.6.3p2), iteration statements entered
+  by a jump (§6.8.5p4), and integer and character constants (§6.4.4.1,
+  §6.4.4.4, §6.6p6).
+- **Notes:** The semantics that starts a statement at a label inside it
+  (`LExec`), the agreement `AgreeL` and the proofs were written for this
+  project, after the label search of the core interpreter
+  (`safecc/C/Interp.lean`).
+- **Added:** 2026-12-16.

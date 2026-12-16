@@ -868,13 +868,15 @@ structure PKeeps (s s' : Elab.St) : Prop where
   tenv : s'.tenv = s.tenv
   flex : s'.flex = s.flex
   memberQuals : s'.memberQuals = s.memberQuals
+  /-- The promoted types of the enclosing `switch` statements. -/
+  swk : s'.switches.map (·.1) = s.switches.map (·.1)
 
-theorem PKeeps.refl (s : Elab.St) : PKeeps s s := ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+theorem PKeeps.refl (s : Elab.St) : PKeeps s s := ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem PKeeps.trans {s1 s2 s3 : Elab.St} (h1 : PKeeps s1 s2) (h2 : PKeeps s2 s3) : PKeeps s1 s3 :=
   ⟨h2.ids.trans h1.ids, h2.dm.trans h1.dm, h2.blocks.trans h1.blocks, h2.guard.trans h1.guard,
     h2.tenv.trans h1.tenv, h2.flex.trans h1.flex,
-    h2.memberQuals.trans h1.memberQuals⟩
+    h2.memberQuals.trans h1.memberQuals, h2.swk.trans h1.swk⟩
 
 /-- The elaborator's scopes agree with the identifiers of the surface
 semantics, and the core environment with the objects; the elaborator
@@ -1241,12 +1243,12 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
             cases st
             · simp only [Bool.false_eq_true, ↓reduceIte, StateT.pure, pure, Except.pure] at he
               cases he
-              exact ⟨⟨rfl, hq, rfl, hv, rfl, rfl, hcq⟩, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
+              exact ⟨⟨rfl, hq, rfl, hv, rfl, rfl, hcq⟩, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
             · simp only [↓reduceIte, noteRef, StateT.bind, modify, modifyGet,
                 MonadStateOf.modifyGet, StateT.modifyGet, StateT.pure, pure, Except.pure, bind,
                 Except.bind] at he
               cases he
-              exact ⟨⟨rfl, hq, rfl, hv, rfl, rfl, hcq⟩, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
+              exact ⟨⟨rfl, hq, rfl, hv, rfl, rfl, hcq⟩, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
           obtain ⟨⟨h1, h2, h3, h4, h5, h6, h7⟩, hk⟩ := hv0
           refine ⟨hk, h5, h6, h3, h2, h7, h4, ?_⟩
           rw [h1]
