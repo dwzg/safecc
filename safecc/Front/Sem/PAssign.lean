@@ -14,7 +14,9 @@ element of an array, a member of a structure or union, or one a pointer
 points to.
 - The value of the right operand is converted to the type of the left
   (§6.5.16.1p2, §6.3.1.3); a pointer is assigned a pointer of the same
-  type (§6.5.16.1p1).
+  type, and a structure or union one of its type (§6.5.16.1p1), whose
+  bytes are copied; a structure or union with a `const` member is not
+  modifiable (§6.3.2.1p1, §6.5.16p2).
 - The value is stored in the object (§6.5.16.1p2), in the bytes of its
   representation (§6.2.6.1p2, §6.2.6.2).
 - The value of the assignment expression is the value of the left
@@ -40,6 +42,19 @@ open safecc.C
 
 variable (dm : DataModel) (σ : PEnv)
 
+/-- Whether an object of type `t` has no member, at any depth, declared
+`const`: an lvalue of structure or union type is modifiable only then
+(§6.3.2.1p1). `n` bounds the depth: a structure or union contains only
+types defined before it. -/
+def constFree : Nat → CType → Bool
+  | 0, _ => false
+  | n + 1, .composite k tag =>
+    match σ.tags.find? k tag with
+    | some ci => ci.decl.members.all fun m => !σ.cq k tag m.name && constFree n m.ty
+    | none => false
+  | n + 1, .array t _ => constFree n t
+  | _ + 1, _ => true
+
 /-- The type of an assignment of the fragment, or `none` for an
 expression outside it (§6.5.16p3, §6.5.2.4p2, §6.5.3.1p2: the type of
 the left operand). -/
@@ -53,6 +68,9 @@ def asgTy : Ast.Expr → Option CType
         | _ => none
       | some (.lv (.pointer q t) false), some cr =>
         if cr.vt = .pointer q t then some (.pointer q t) else none
+      | some (.lv (.composite k tag) false), some cr =>
+        if cr.vt = .composite k tag ∧ constFree σ (σ.tags.length + 1) (.composite k tag) = true
+        then some (.composite k tag) else none
       | _, _ => none
     else
       match compoundOf op, pty dm σ l, pty dm σ r with
@@ -76,12 +94,16 @@ def asgTy : Ast.Expr → Option CType
 
 /-- Store the value `v` of type `t` into the object at `p`: the bytes of
 its representation (§6.2.6.1p2), an integer converted to `t` first
-(§6.3.1.3). -/
+(§6.3.1.3); a structure or union is its bytes (§6.2.6.1p4). -/
 def pstore (m : Mem) (t : CType) (p : Pointer) (v : SV) : Except UB Mem :=
-  match t with
-  | .int k => m.storeBytes p (Mem.encodeInt (dm.sizeOf k) (dm.convert k v.toInt)) (dm.sizeOf k)
-  | .pointer .. => m.storeBytes p (Mem.encodePtr dm.sizeofPointer v.toPtr) dm.sizeofPointer
-  | _ => .ok m
+  match t, v with
+  | .int k, v => m.storeBytes p (Mem.encodeInt (dm.sizeOf k) (dm.convert k v.toInt)) (dm.sizeOf k)
+  | .pointer .., v => m.storeBytes p (Mem.encodePtr dm.sizeofPointer v.toPtr) dm.sizeofPointer
+  | .composite k tag, .agg bs =>
+    match sizeAlign dm σ.tags (.composite k tag) with
+    | some (n, a) => if bs.length = n then m.storeBytes p bs a else .error .uninitialized
+    | none => .ok m
+  | _, _ => .ok m
 
 /-- `E1 += n` on the object of type `q t *` at `p`, `n` given by `y`
 (§6.5.16.2p3): the pointer `E1` holds is moved by `n` elements
@@ -92,7 +114,7 @@ def pupdate (m : Mem) (q : Quals) (t : CType) (p : Pointer) (post : Bool)
   let old ← readPtr dm m p
   let n ← y m
   let new ← m.ptrAdd old n (szOf dm σ.tags t)
-  let m' ← pstore dm m (.pointer q t) p (.ptr new)
+  let m' ← pstore dm σ m (.pointer q t) p (.ptr new)
   pure (.ptr (if post then old else new), m')
 
 /-- The value an assignment of the fragment gives, and the memory after
@@ -108,7 +130,7 @@ def asg (m : Mem) (e : Ast.Expr) : Except UB (SV × Mem) :=
       let v : SV := match t with
         | .int k => .int (dm.convert k v.toInt)
         | _ => v
-      let m' ← pstore dm m t p.toPtr v
+      let m' ← pstore dm σ m t p.toPtr v
       let w ← lconv dm σ m' (some (.lv t false)) p
       pure (w, m')
     else

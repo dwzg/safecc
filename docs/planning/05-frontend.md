@@ -532,11 +532,13 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      The sixth fragment (`safecc.Front.Sem.PAssign`) is the simple
      assignment `E1 = E2` whose operands are expressions of the fifth
      and whose left operand designates an object of integer or pointer
-     type that is not `const`: a named object, an element, a member or
-     the object a pointer points to (§6.5.16p2). The right operand's
-     value is converted to the left operand's type (§6.5.16.1p2), a
-     pointer being assigned a pointer of the same type (§6.5.16.1p1),
-     and stored as the bytes of its representation; the value of the
+     type that is not `const`, or of a structure or union type without
+     a `const` member at any depth (`constFree`): a named object, an
+     element, a member or the object a pointer points to (§6.5.16p2,
+     §6.3.2.1p1). The right operand's value is converted to the left
+     operand's type (§6.5.16.1p2), a pointer being assigned a pointer of
+     the same type and a structure or union one of its type, whose bytes
+     are copied (§6.5.16.1p1), and stored as the bytes of its representation; the value of the
      expression is what the object holds after the assignment
      (§6.5.16p3). A compound assignment to such an integer object is
      `E1 = E1 op (E2)` with `E1` evaluated once (§6.5.16.2p3), and
