@@ -676,4 +676,23 @@ semantics gives such a program the meaning of the order it evaluates in. -/
 #guard devOut "return UART->lsr + UART->lsr;" "a device register is accessed twice"
 #guard devBody "THR = THR | 1; return UART->lsr & UART->scr;" uartPre = "in"
 
+-- parameters that are pointers to functions (stage 28): called (6.5.2.2p1)
+-- or passed on, never assigned or copied
+#guard prof "static int twice(int x) { return 2 * x; } static int inc(int x) { return x + 1; } static int app(int (*f)(int), int x) { return f(x) + (*f)(x); } int main(void) { return app(twice, 1) + app(&inc, 2); }" = "in"
+#guard prof "static int inc(int x) { return x + 1; } static int app(int (*f)(int), int x) { return f(x); } static int app2(int (*g)(int), int x) { return app(g, x); } int main(void) { return app2(inc, 3); }" = "in"
+#guard prof "static int inc(int x) { return x + 1; } static int app(int (*const f)(int), int x) { return f(x); } int main(void) { return app(inc, 1); }" = "in"
+#guard prof "static int app(int (*f)(int), int x) { return x > 0 ? app(f, x - 1) + f(x) : 0; } static int sq(int x) { return x * x; } int main(void) { return app(sq, 3); }" = "in"
+#guard out "static int inc(int x) { return x + 1; } static int app(int (*f)(int), int x) { f = inc; return f(x); } int main(void) { return app(inc, 3); }" "a pointer that is not in the profile is assigned"
+#guard out "static int inc(int x) { return x + 1; } static int app(int (*f)(int), int x) { int (*h)(int) = f; return h(x); } int main(void) { return app(inc, 3); }" "object h of type int(int) * is not in the profile"
+#guard out "static int inc(int x) { return x + 1; } int main(void) { int (*f)(int) = inc; return f(1); }" "object f of type int(int) * is not in the profile"
+#guard out "static int inc(int x) { return x + 1; } static int app(int (*f)(int), int x) { return f == f; } int main(void) { return app(inc, 3); }" "f is not a pointer that has been assigned"
+#guard out "static int app(int (*f)(int), int x) { return f(x); } int main(void) { return app(0, 1); }" "not the name of a function or a pointer to a function the function was given"
+-- the parameters of a function called through a pointer are not declared
+-- with __counted_by: the type of the pointer does not say the count
+#guard out "static int sum(int n, int *__counted_by(n) p) { return n; } static int app(int (*f)(int, int *), int x) { return x; } int main(void) { return app(sum, 3); }" "has a parameter declared with __counted_by"
+-- an out-parameter of a function called through a pointer is passed an
+-- object that is assigned
+#guard out "static void set(int *p) { *p = 1; } static int app(void (*f)(int *)) { int x; f(&x); return x; } int main(void) { return app(set); }" "is passed through f"
+#guard prof "static void set(int *p) { *p = 1; } static int app(void (*f)(int *)) { int x = 0; f(&x); return x; } int main(void) { return app(set); }" = "in"
+
 end SafeTests

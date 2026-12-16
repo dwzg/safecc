@@ -83,6 +83,13 @@ as values.
   caller. What a call returns is assigned to a pointer of the caller,
   passed for a pointer parameter (`ptrRet`) or compared with a pointer
   the caller holds (`retCmp`).
+* **Pointers to functions** (`Var.fn`, `chkFnArg`). A parameter that is
+  a pointer to a function (§6.7.6.3p8) is called (§6.5.2.2p1) or passed
+  on, never assigned or read as a value. A function of the program of
+  the type it points to is passed for it (§6.3.2.1p4), or such a
+  parameter of the caller, and the function has no parameter declared
+  with `__counted_by`; a call through it checks the arguments against
+  the parameter types of that type (§6.5.2.2p2, p7).
 * **Null pointers.** A pointer is compared with a null pointer (`p ==
   0`, `p != NULL`, §6.5.9p3, p5, p6) and is a condition (`if (p)`,
   `!p`, §6.8.4.1p2, §6.5.3.3p5), which is that comparison. The
@@ -262,14 +269,19 @@ structure Var where
   every path to its end (§6.3.2.1p2); `done` has the integer objects of
   the object it has assigned, by their offsets, and `init` is false. -/
   out : Bool := false
+  /-- The parameter is a pointer to a function (§6.7.6.3p8): it holds
+  the pointer the call gave it, to a function of the program of its type,
+  which the function calls (§6.5.2.2p1) or passes on, and does not assign
+  (`init` is false, so nothing reads it otherwise). -/
+  fn : Bool := false
   deriving DecidableEq, Repr, Inhabited
 
 /-- What a scope says of an object besides its type, and what no path
 changes: whether the program may assign it, and what `__counted_by` says
 of it, and the value of a count where the check knows it, and whether it
-is an out-parameter. -/
-def Var.rof (v : Var) : Bool × Bool × Option Ident × Option Int × Bool :=
-  (v.ro, v.fix, v.cnt, v.val, v.out)
+is an out-parameter or a pointer to a function. -/
+def Var.rof (v : Var) : Bool × Bool × Option Ident × Option Int × Bool × Bool :=
+  (v.ro, v.fix, v.cnt, v.val, v.out, v.fn)
 
 /-- Why the program may not assign the object, for a message. -/
 def Var.roWhy (v : Var) : String :=
@@ -354,6 +366,11 @@ abbrev Scope := List Var
 /-- Whether a type is a pointer type (§6.2.5p20). -/
 def isPtr : CType → Bool
   | .pointer _ _ => true
+  | _ => false
+
+/-- Whether a type is a function type (§6.2.5p20). -/
+def isFn : CType → Bool
+  | .function .. => true
   | _ => false
 
 /-- Whether a type is a structure type (§6.2.5p20). -/
@@ -714,13 +731,14 @@ variable (dm : DataModel) (tenv : TypeEnv)
 or of an object of automatic storage duration of a block: an integer
 object; a pointer to an integer object or to an aggregate of the profile,
 not volatile (§6.7.6.1); for a parameter, a structure of the profile,
-which the call assigns as a whole (§6.5.2.2p4, §6.9.1p10); or in a block
-an aggregate of the profile (`okType`). In a block, nothing of it is
+which the call assigns as a whole (§6.5.2.2p4, §6.9.1p10), or a pointer
+to a function (`Var.count` makes it one, `Var.fn`); or in a block an
+aggregate of the profile (`okType`). In a block, nothing of it is
 assigned yet (§6.2.4p6). -/
 def declVar (init : Bool) (x : Ident) : CType → Option Var
   | .int k => some { name := x, kind := k, init }
   | .pointer q T =>
-    if q.volatile = false ∧ okType dm tenv depth T = true then
+    if q.volatile = false ∧ (okType dm tenv depth T = true ∨ (init = true ∧ isFn T = true)) then
       some { name := x, kind := .int, init, agg := some (.pointer q T), ro := q.const }
     else none
   | t =>
@@ -743,11 +761,13 @@ def declVars (init : Bool) : List (Ident × CType) → Except String (List Var)
 /-- The parameter as `__counted_by` has it (`cs`: each pointer with its
 count): a parameter of pointer type that points to as many elements as
 another says; and a parameter of an integer type that says so, which the
-function does not assign. -/
+function does not assign. A pointer to a function holds what the call
+gave it, which nothing reads but a call through it (`Var.fn`). -/
 def Var.count (cs : List (Ident × Ident)) (v : Var) : Var :=
   match v.agg with
   | none => if cs.any (fun p => p.2 == v.name) then { v with fix := true, ro := true } else v
-  | some (.pointer _ _) => { v with cnt := cs.lookup v.name }
+  | some (.pointer _ U) =>
+    if isFn U then { v with init := false, fn := true } else { v with cnt := cs.lookup v.name }
   | some _ => v
 
 /-- The parameter as the function has it if it is one of the
@@ -1145,6 +1165,30 @@ def ptrCmpMsg (Γ : Scope) (op : DataModel.CmpOp) (o1 o2 : Option Ident) : Strin
     | none => "a comparison of pointers"
   else "a relational comparison of pointers (§6.5.8p5)"
 
+/-- Check the argument `e` for a parameter of the type pointer to the
+function type `U` (§6.5.2.2p2, §6.3.2.1p4): a function of the program of
+that type (§6.5.2.2p9), without parameters declared with `__counted_by`,
+since the call through the pointer knows nothing of them; or a pointer to
+a function the calling function was given (`Var.fn`) of that type. Its
+scope after the evaluation, which takes no addresses and fills nothing. -/
+def chkFnArg (Γ : Scope) (U : CType) : Expr → Except String (Scope × Roots × Fills)
+  | .funcAddr g =>
+    match funs.find? (fun fd => fd.name == g) with
+    | some fd =>
+      if fd.type = U ∧ fd.counts = [] then .ok (Γ, [], [])
+      else .error s!"{g} is passed for a pointer to a function of another type \
+        (C17 6.5.2.2p9), or it has a parameter declared with __counted_by"
+    | none => .error s!"{g} is not defined in the program"
+  | .load (.pointer q V) (.var x) =>
+    match Γ.find x with
+    | some v =>
+      if v.fn = true ∧ v.agg = some (.pointer q V) ∧ V = U then .ok (Γ, [], [])
+      else .error s!"{x} is passed for a pointer to a function, and it is not a pointer to a \
+        function of that type the function was given"
+    | none => .error s!"{x} is not an object"
+  | _ => .error "an argument for a pointer to a function that is not the name of a function or \
+      a pointer to a function the function was given"
+
 /-- Whether `e` is a call. -/
 def isCall : Expr → Bool
   | .call .. => true
@@ -1418,7 +1462,29 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
           | none => .error s!"the return type of {g} is not in the profile"
         else .error s!"{g} is called with another type (C17 6.5.2.2p9)"
       | none => .error s!"{g} is not defined in the program"
-    | _ => .error "calls through pointers are not in the profile"
+    -- a call through a pointer to a function the function was given
+    -- (`Var.fn`): to a function of the program of the type `fty`, whose
+    -- parameters are not declared with `__counted_by` (`chkFnArg`), so
+    -- the type of the pointer says what the call asks of its arguments
+    -- (§6.5.2.2p2, p9); out-parameters among them are passed objects
+    -- that are assigned
+    | .load (.pointer q U) (.var x) =>
+      match Γ.find x, fty with
+      | some v, .function ret ps false =>
+        if v.fn = true ∧ v.agg = some (.pointer q U) ∧ U = fty then
+          match Ty.ofCType ret with
+          | some τ => do
+            let r ← chkArgs Γ (ps.map fun t => (t, none, false)) args
+            if Scope.globsOk G r.1 = true ∧ r.1.rootsOk r.2.1 = true ∧ r.2.2 = [] then
+              .ok (τ, r.1)
+            else .error s!"the address of an object that may be unassigned, or of a const \
+              object for a pointer to a type that is not const, is passed through {x}, or an \
+              object of static storage duration is unassigned where it is called \
+              (C17 6.3.2.1p2, 6.7.3p6)"
+          | none => .error s!"the return type of the function {x} points to is not in the profile"
+        else .error s!"{x} is called and is not a pointer to a function the function was given"
+      | _, _ => .error s!"{x} is called and is not a pointer to a function the function was given"
+    | _ => .error "calls through pointers other than a parameter are not in the profile"
   -- a read of a device register (§6.7.3p7, §5.1.2.3p6); a register read
   -- as `_Bool` may hold another value than 0 or 1 (§6.2.6.1p5)
   | .vload k lv =>
@@ -1460,8 +1526,9 @@ def chkArgs (Γ : Scope) :
       if r.1.isInt ∧ r.2.cntArg dm kp e nd = true then chkArgs r.2 ts es
       else .error "argument of the wrong type, or a count that is not checked"
     | .pointer q U => do
-      -- what a call returns (`ptrRet`)
-      let r ← (if isCall e then chkRv Γ e >>= fun r => ptrRet G r q U nd else match e with
+      -- what a call returns (`ptrRet`); a pointer to a function
+      -- (`chkFnArg`)
+      let r ← (if isFn U then chkFnArg funs Γ U e else if isCall e then chkRv Γ e >>= fun r => ptrRet G r q U nd else match e with
         -- for an out-parameter, the address of an object the caller names,
         -- which may be unassigned: the call fills it
         | .addrOf lv =>
@@ -1864,9 +1931,11 @@ def chkStmt (ret : Ty) (P : List (Ident × Scope)) (Γ : Scope) : Stmt → Excep
       match Scope.find (Γ.take (Γ.length - G.length)) x,
           Scope.find (Δ.take (Δ.length - G.length)) x with
       | some _, some w =>
-        if w.agg = some (.pointer q U) ∧ w.ro = q.const ∧ w.cnt = none ∧ w.out = false then
+        if w.agg = some (.pointer q U) ∧ w.ro = q.const ∧ w.cnt = none ∧ w.out = false ∧
+            w.fn = false then
           .ok { norm := some (Δ.assign x) }
         else .error (if w.out = true then s!"{x} is an out-parameter and is assigned"
+          else if w.fn = true then s!"{x} is a pointer to a function and is assigned"
           else if w.cnt = none then
           s!"{x} is assigned a pointer that is not in the profile: one that does not point to an \
             object the function holds a pointer to, or to an object of another type, or that \
@@ -1974,7 +2043,8 @@ def chkStmt (ret : Ty) (P : List (Ident × Scope)) (Γ : Scope) : Stmt → Excep
       | some T =>
         if t = T ∧ isPtr T = false ∧ v.init = false ∧ v.done = [] ∧ v.ro = false then
           .ok { norm := some Γ }
-        else if t = T ∧ isPtr T = true ∧ v.init = false ∧ v.out = false then .ok { norm := some Γ }
+        else if t = T ∧ isPtr T = true ∧ v.init = false ∧ v.out = false ∧ v.fn = false then
+          .ok { norm := some Γ }
         else .error s!"the declaration of {x} is reached again"
     | none => .error s!"object {x} is not in the profile"
   -- a label does nothing where control reaches it (§6.8.1p4); a statement

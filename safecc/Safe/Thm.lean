@@ -85,22 +85,22 @@ inductive FunsAt (m : Mem) : List Ident → List (Ident × Pointer) → List All
   | nil : FunsAt m [] [] []
   | cons {f : Ident} {ns : List Ident} {ptrs : List (Ident × Pointer)} {ids : List AllocId}
       {id : AllocId} {a : Allocation} : FunsAt m ns ptrs ids → m.allocs[id]? = some a →
-      a.kind = .function f → id ∉ ids →
+      a.kind = .function f → id ∉ ids → a.base < m.limit →
       FunsAt m (f :: ns) ((f, ⟨.alloc id, a.base⟩) :: ptrs) (id :: ids)
 
 theorem FunsAt.mono {m m' : Mem} {ns : List Ident} {ptrs : List (Ident × Pointer)}
-    {ids : List AllocId} (h : FunsAt m ns ptrs ids)
+    {ids : List AllocId} (h : FunsAt m ns ptrs ids) (hl : m'.limit = m.limit)
     (hm : ∀ (id : Nat) a, m.allocs[id]? = some a → a.kind ≠ .object → m'.allocs[id]? = some a) :
     FunsAt m' ns ptrs ids := by
   induction h with
   | nil => exact .nil
-  | cons _ ha hk hn ih => exact .cons ih (hm _ _ ha (by rw [hk]; nofun)) hk hn
+  | cons _ ha hk hn hb ih => exact .cons ih (hm _ _ ha (by rw [hk]; nofun)) hk hn (hl ▸ hb)
 
 theorem FunsAt.lt {m : Mem} {ns : List Ident} {ptrs : List (Ident × Pointer)}
     {ids : List AllocId} (h : FunsAt m ns ptrs ids) : ∀ id ∈ ids, id < m.allocs.length := by
   induction h with
   | nil => intro id hid; cases hid
-  | cons _ ha _ _ ih =>
+  | cons _ ha _ _ _ ih =>
     intro id hid
     rcases List.mem_cons.mp hid with rfl | hid
     · exact (List.getElem?_eq_some_iff.1 ha).1
@@ -113,10 +113,10 @@ theorem FunsAt.find {m : Mem} {ns : List Ident} {ptrs : List (Ident × Pointer)}
     ∀ fl : List FunDef, fl.map (·.name) = ns → ns.Nodup → ∀ fd ∈ fl,
       ∃ p id a, ptrs.lookup fd.name = some p ∧ p.prov = .alloc id ∧
         (ids.zip fl).lookup id = some fd ∧ id ∈ ids ∧ m.allocs[id]? = some a ∧
-        a.base = p.addr ∧ a.kind ≠ .object := by
+        a.base = p.addr ∧ a.kind ≠ .object ∧ a.base < m.limit := by
   induction h with
   | nil => intro fl hfl _ fd hfd; cases fl <;> simp_all
-  | @cons f ns ptrs ids id a _ ha hk hn ih =>
+  | @cons f ns ptrs ids id a _ ha hk hn hb ih =>
     intro fl hfl hnd fd hfd
     cases fl with
     | nil => cases hfd
@@ -125,10 +125,11 @@ theorem FunsAt.find {m : Mem} {ns : List Ident} {ptrs : List (Ident × Pointer)}
       obtain ⟨hname, hrest⟩ := hfl
       obtain ⟨hfn, hnd'⟩ := List.nodup_cons.mp hnd
       rcases List.mem_cons.mp hfd with rfl | hfd
-      · refine ⟨⟨.alloc id, a.base⟩, id, a, ?_, rfl, ?_, List.mem_cons_self, ha, rfl, by rw [hk]; nofun⟩
+      · refine ⟨⟨.alloc id, a.base⟩, id, a, ?_, rfl, ?_, List.mem_cons_self, ha, rfl,
+          by rw [hk]; nofun, hb⟩
         · simp [List.lookup, hname]
         · simp
-      · obtain ⟨p, id', a', h1, h2, h3, h4, h5, h6, h7⟩ := ih fl hrest hnd' fd hfd
+      · obtain ⟨p, id', a', h1, h2, h3, h4, h5, h6, h7, h8⟩ := ih fl hrest hnd' fd hfd
         have hne : (fd.name == f) = false := by
           apply beq_false_of_ne
           intro e
@@ -137,7 +138,7 @@ theorem FunsAt.find {m : Mem} {ns : List Ident} {ptrs : List (Ident × Pointer)}
           apply beq_false_of_ne
           intro e
           exact hn (e ▸ h4)
-        refine ⟨p, id', a', ?_, h2, ?_, List.mem_cons_of_mem _ h4, h5, h6, h7⟩
+        refine ⟨p, id', a', ?_, h2, ?_, List.mem_cons_of_mem _ h4, h5, h6, h7, h8⟩
         · simp only [List.lookup, hne]; exact h1
         · simp only [List.zip_cons_cons, List.lookup, hid]; exact h3
 
@@ -183,15 +184,16 @@ theorem globVar_ok {dm : DataModel} {tenv : TypeEnv} {g : GlobalVar} {v : Var}
 
 /-- `__counted_by` says nothing of an object of static storage duration. -/
 theorem globVar_plain {dm : DataModel} {tenv : TypeEnv} {g : GlobalVar} {v : Var}
-    (h : globVar dm tenv g = .ok v) : v.fix = false ∧ v.cnt = none ∧ v.out = false := by
+    (h : globVar dm tenv g = .ok v) :
+    v.fix = false ∧ v.cnt = none ∧ v.out = false ∧ v.fn = false := by
   unfold globVar at h
   split at h
   · split at h
-    · cases h; exact ⟨rfl, rfl, rfl⟩
+    · cases h; exact ⟨rfl, rfl, rfl, rfl⟩
     · cases h
   · split at h
     · split at h
-      · cases h; exact ⟨rfl, rfl, rfl⟩
+      · cases h; exact ⟨rfl, rfl, rfl, rfl⟩
       · cases h
     · cases h
 
@@ -329,7 +331,7 @@ theorem startup_good {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs 
         s.1.limit ≤ 2 ^ (8 * dm.sizeofPointer))
       (Q := fun g => ∃ v, globVar dm tenv' g = .ok v) ?_ gs
       (fun g hg => (hspec g hg).elim fun v hv => ⟨v, hv.1⟩) [] _ _
-      (by exact ⟨[], ⟨fun _ => .void, fun _ => 0, fun _ => Pointer.null⟩, rfl, trivial, (fun x id h => by cases h), hlim0⟩) hv1
+      (by exact ⟨[], ⟨fun _ => .void, fun _ => 0, fun _ => Pointer.null, fun _ => none⟩, rfl, trivial, (fun x id h => by cases h), hlim0⟩) hv1
     rintro done g s r ⟨v, hv⟩ ⟨Γ, Θ, hΓ, hvars, hids, hlim⟩ hf
     obtain ⟨-, hname, hinit, hcase⟩ := globVar_ok hv
     -- the names of the objects, with their pointers and with their allocations
@@ -389,7 +391,7 @@ theorem startup_good {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs 
         ⟨hname, ⟨id, hslot, fun hmem => ?_⟩,
           (hvars.of_eq (fun i hi => ?_) fun i hi => absurd hi (Nat.not_lt_zero i)).retype
             (fun i hi => setTy_ne Θ v.ty fun e => ?_) (fun i hi => absurd hi (Nat.not_lt_zero i))
-            (fun _ => rfl) rfl⟩,
+            (fun _ => rfl) rfl rfl⟩,
         hids' id _, by rw [hl']; exact hlim⟩
       · exact absurd (hid ▸ hvars.ids_lt id hmem) (Nat.lt_irrefl _)
       · rw [hm', List.getElem?_append_left (hvars.ids_lt i hi)]
@@ -416,7 +418,12 @@ theorem startup_good {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs 
         have hb : m'.allocs[id]! = a := by rw [hm', hid]; simp
         show FunsAt m' (f :: done) ((f, ⟨.alloc id, m'.allocs[id]!.base⟩) :: s.2.1) (id :: s.2.2)
         rw [hb]
-        refine .cons (hs.mono fun j b hj _ => ?_) hget hk fun hmem => ?_
+        obtain ⟨hl', a', hm'', hb'⟩ := alloc_limit hal
+        have ha' : a' = a := by
+          have e : s.1.allocs ++ [a'] = s.1.allocs ++ [a] := hm''.symm.trans hm'
+          simpa using e
+        refine .cons (hs.mono hl' fun j b hj _ => ?_) hget hk (fun hmem => ?_)
+          (by rw [hl', ← ha']; omega)
         · rw [hm', List.getElem?_append_left (List.getElem?_eq_some_iff.1 hj).1]; exact hj
         · exact absurd (hid ▸ hs.lt id hmem) (Nat.lt_irrefl _)
       · rw [hm', List.getElem?_append_left (hvs.ids_lt i hi)]
@@ -444,7 +451,7 @@ theorem startup_good {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs 
       have hkeep : ∀ (s m2 : Mem) (id : AllocId), FunsAt s (fs.reverse ++ []) v2.2.1 v2.2.2 →
           Slot dm tenv' Θ 0 s v id p → Upd id s m2 → FunsAt m2 (fs.reverse ++ []) v2.2.1 v2.2.2 := by
         intro s m2 id hfa hsl hu
-        refine hfa.mono fun j b hj hb => ?_
+        refine hfa.mono hu.3 fun j b hj hb => ?_
         obtain ⟨a0, ha0, -, hk0⟩ := hsl.alloc
         have hne : j ≠ id := fun e => hb (by
           rw [e, ha0] at hj
@@ -533,7 +540,7 @@ theorem startup_good {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs 
             some { a with readOnly := true } := by
           rw [List.getElem?_modify, ha]
           simp
-        refine ⟨hfa.mono fun j b hj hb => ?_, (hcont _ hother (.inl (Nat.zero_le _))).2
+        refine ⟨hfa.mono rfl fun j b hj hb => ?_, (hcont _ hother (.inl (Nat.zero_le _))).2
           (hsl.readOnly hnp (hro.trans hgro) ha hself), hlim⟩
         have hne : j ≠ id' := fun e => hb (by
           rw [e, ha] at hj
@@ -584,9 +591,10 @@ theorem start_good {t : safecc.Target} {prog : Program} {pf : Platform} {ctx : C
     refine ⟨rfl, hte, rfl, hm, ⟨fun g fd hfind => ?_, hhid⟩, hvars, hlim⟩
     have hmem : fd ∈ prog.funs.reverse := List.mem_reverse.2 (List.mem_of_find?_eq_some hfind)
     have hname : fd.name = g := by simpa using List.find?_some hfind
-    obtain ⟨q, id, a, h1, h2, h3, -, h5, h6, h7⟩ := hfa.find prog.funs.reverse
+    obtain ⟨q, id, a, h1, h2, h3, -, h5, h6, h7, h8⟩ := hfa.find prog.funs.reverse
       (by rw [List.map_reverse]) (List.pairwise_reverse.2 (List.Pairwise.imp Ne.symm hnd)) fd hmem
-    exact ⟨q, id, a, hname ▸ h1, h2, h3, h5, h6, h7⟩
+    exact ⟨q, id, a, hname ▸ h1, h2, h3, h5, h6, h7,
+      show a.base < 2 ^ (8 * t.dataModel.sizeofPointer) by omega⟩
   · cases h
 
 /-! ## The check -/
@@ -834,7 +842,8 @@ theorem checked_fault_call {t : safecc.Target} {prog : Program} {pf : Platform} 
     prog.main fd p [] m hfind
     hlook hfm hvars (Nat.zero_le _) hlim (by rw [hpar]; rfl)
     (by intro e he; rw [List.zip_nil_right] at he; cases he)
-    (by intro a c q U qv kc k y hc hma; rw [List.zip_nil_right] at hma; cases hma)
+    (by intro a c q U qv kc k y hc hU hma; rw [List.zip_nil_right] at hma; cases hma)
+    (by intro x q U qv hm; rw [List.zip_nil_right] at hm; cases hm)
     (.int .int) (by rw [hret]; rfl)
   rw [hty] at hsound
   have hsim := (Machine.simAll (ctx := ctx) (k + 2)).call mainType (.ptr p) [] [] m

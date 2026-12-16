@@ -980,6 +980,11 @@ as a test, and no code was taken from gcc or its libraries.
   §6.2.4p2 and p3. The rule (`ptrRet`, `retCmp`) and its proof
   (`sound_ptrRet`, `sound_cmpOpd`) are this project's own; no paper and
   no other compiler or verifier was consulted.
+  Stage 28 (function pointer parameters) is from C17 §6.3.2.1p4
+  (function designators), §6.5.2.2p1, p2, p7 and p9, §6.7.6.3p8 and
+  §6.9.1p10. The rule (`Var.fn`, `chkFnArg`) and its proof (`Typing.fn`,
+  `FunOK`, `FnArgs`, `sound_fnArg`, `evalRv_fnVar`) are this project's
+  own; no paper and no other compiler or verifier was consulted.
 - **Added:** 2026-12-13.
 
 ## The Sail bridge (`bridge/`, `scripts/sail-model.sh`, `scripts/sail-generate.sh`)

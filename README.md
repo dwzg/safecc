@@ -102,8 +102,10 @@ repository has:
   out-parameters (a function that
   assigns the whole object a parameter points to before it reads it, on
   every path, may be passed the address of an unassigned object, which
-  the caller then reads, and may pass its own out-parameter on); without
-  other pointers; and no side effects unsequenced with each other or with
+  the caller then reads, and may pass its own out-parameter on), and
+  parameters that are pointers to functions (`int (*f)(int)`: called,
+  or passed on; a function of the program of that type is passed for
+  one); without other pointers; and no side effects unsequenced with each other or with
   a read of their object (`i = i++`, C17 6.5p2).
   A program the check accepts
   fails in the checked semantics
@@ -116,7 +118,7 @@ repository has:
   OUT`, `safecc.Safe.memBound`): the bytes of objects with automatic
   storage duration and of frames along the deepest chain of calls and
   blocks, for a program whose functions do not call each other in a
-  cycle. For a program in the safe profile whose bound the layout has
+  cycle and that calls no function through a pointer. For a program in the safe profile whose bound the layout has
   room for, the theorem of the compiler holds with no assumption on the
   execution left (`safecc.Safe.compileBounded_correct`): the executable
   does not fail, and behaves as the C program does. `safecc --profile`

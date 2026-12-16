@@ -303,9 +303,9 @@ echo "trap    ok   $n programs of tests/Run/trap: status 134 in the checked sema
 # `--safe` must give the status of the interpreter and of the host
 # compilers. They have a bound on their memory (Safe.memBound): `--profile`
 # says so, and `--bounded` gives the executable of `--safe`. Those of
-# tests/Run/safe/recursive have functions that call themselves, and so no
-# bound: `--profile` says so, and `--bounded` must reject them and write no
-# executable. Those of tests/Run/safe/rv64 use 64-bit integers as indices:
+# tests/Run/safe/recursive have functions that call themselves, or call a
+# function through a pointer, and so no bound: `--profile` says so, and
+# `--bounded` must reject them and write no executable. Those of tests/Run/safe/rv64 use 64-bit integers as indices:
 # they are in the profile for RV64 only. Those of tests/Run/safe/trap are in the
 # profile and apply an arithmetic operator where it is undefined, or
 # subscript an array outside it, or a pointer declared with __counted_by
