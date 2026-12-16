@@ -1036,3 +1036,15 @@ their own (`safecc/Rv/Timed.lean`) was designed for this project.
   is stated with the core interpreter's `evalRv` and holds for every
   amount of fuel above a bound.
 - **Added:** 2026-12-16.
+
+## The elaborator proved: assignments (`safecc/Front/Sem/Assign.lean`, `safecc/Front/Sem/ElabAssign.lean`)
+- **Sources:** ISO/IEC 9899:2017 (N2176): simple and compound assignment
+  (§6.5.16p3, §6.5.16.1p2, §6.5.16.2p3), the postfix and prefix increment
+  and decrement operators (§6.5.2.4p2, §6.5.3.1p2), modifiable lvalues
+  (§6.3.2.1p1), the representation of integer types (§6.2.6.2). No paper.
+- **Notes:** The fragment has one side effect, which the value
+  computations of its operands precede (§6.5.16p3), so nothing in it is
+  unsequenced (§6.5p2). The object's bytes are written and read as the
+  core semantics writes and reads them (`Mem.storeBytes`,
+  `Mem.loadBytes`).
+- **Added:** 2026-12-16.

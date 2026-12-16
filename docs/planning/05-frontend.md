@@ -422,6 +422,15 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      scopes are unchanged. It holds for any data model whose types have
      a byte at least and whose promotions keep values (`Sane`), which
      both targets' have (`sane_lp64`, `sane_ilp32`).
+     The second fragment is the assignments to an object of integer type
+     that is named by an identifier, `=` and the compound assignments,
+     whose right operand is of the first fragment, and `++` and `--` on
+     such an object. `exec` gives the value of such an expression and
+     the memory after its side effect (§6.5.16.1p2, §6.5.16.2p3,
+     §6.5.2.4p2, §6.5.3.1p2): the value of `E1 = E2` is the object read
+     back after the store (§6.5.16p3). The theorem `elab_assign` relates
+     the core expression the elaborator gives to `exec` as `elab_int`
+     does to `val`, the memory after it included.
    - *What is trusted.* For the rest the elaborator defines the meaning
      of the surface syntax, clause by clause. It is reviewed against
      the standard and tested: unit tests

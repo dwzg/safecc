@@ -1,13 +1,14 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-import safecc.Front.Sem.ElabInt
+import safecc.Front.Sem.ElabAssign
 
 /-!
-# The surface semantics of integer expressions
+# The surface semantics of integer expressions and assignments
 
-`safecc.Front.Sem.val` and `ty` on expressions whose values C17 fixes,
-on the LP64 data model. `elab_int` proves that the elaborator gives, for
-each of them, a core expression with the same value or the same
-undefined behaviour.
+`safecc.Front.Sem.val` and `ty`, and `exec` and `tyA`, on expressions
+whose values C17 fixes, on the LP64 data model. `elab_int` and
+`elab_assign` prove that the elaborator gives, for each of them, a core
+expression with the same value (and memory) or the same undefined
+behaviour.
 -/
 
 namespace SemTests
@@ -69,5 +70,42 @@ example (n : Nat) (e : Ast.Expr) (k : IntKind) (s : Elab.St) (ctx : Ctx Stmt) (e
       Interp.evalRv ctx env f v.e m = coreRes k m (val dm (fun _ => none) m e) := by
   obtain ⟨h1, -, -, -, -, h6⟩ := elab_int sane_lp64 hc e n (Agrees.closed hd) ht he hr
   exact ⟨h1, h6⟩
+
+/-! ## Assignments -/
+
+/-- One `int` object holding 5, at the address `alloc` gives it. -/
+def obj : Mem × Pointer :=
+  match (Mem.empty 64).alloc .object 4 4 false (Mem.encodeInt 4 5) with
+  | some (m, id) => (m, ⟨.alloc id, (m.allocs.getD id default).base⟩)
+  | none => (Mem.empty 64, Pointer.null)
+
+/-- `x`, the object above, and `RED`. -/
+def σ1 : Denv := fun y =>
+  if y == "x" then some (.obj .int obj.2) else σ0 y
+
+def x : Ast.Expr := .ident "x"
+
+/-- The value of an assignment, and the value of `x` after it. -/
+def execOf (e : Ast.Expr) : Except UB (Int × Int) := do
+  let (v, m) ← exec dm σ1 obj.1 e
+  let after ← readInt dm m .int obj.2
+  return (v, after)
+
+#guard tyA dm σ1 (.assign "+=" x (c 3)) == some .int
+-- §6.5.16.2p3
+#guard execOf (.assign "+=" x (c 3)) matches .ok (8, 8)
+-- §6.5.16.1p2: the value converted to the type of the object (§6.3.1.3p3)
+#guard execOf (.assign "=" x (c 4294967295 .uint)) matches .ok (-1, -1)
+-- §6.5.2.4p2: the value is the old one; §6.5.3.1p2
+#guard execOf (.postfix false x) matches .ok (5, 6)
+#guard execOf (.prefix true x) matches .ok (4, 4)
+-- §6.5.7p3: the count is at least the width of the promoted left operand
+#guard execOf (.assign "<<=" x (c 40)) matches .error .shiftCount
+-- §6.5.16.2p3 with §6.3.1.8: `x /= 2u` divides 5u by 2u
+#guard execOf (.assign "/=" x (c 2 .uint)) matches .ok (2, 2)
+-- the right operand reads the object too
+#guard execOf (.assign "=" x (bin .mul x x)) matches .ok (25, 25)
+-- outside the fragment: an enumeration constant is not an object
+#guard tyA dm σ1 (.assign "=" (.ident "RED") (c 1)) == none
 
 end SemTests
