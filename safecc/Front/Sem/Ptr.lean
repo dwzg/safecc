@@ -1,0 +1,302 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.Front.Sem.Int
+import safecc.Front.Headers
+
+/-!
+# The surface semantics of pointers and arrays
+
+The fifth fragment of the surface semantics, which contains the first
+(`safecc.Front.Sem.Int`): expressions without side effects whose
+objects have integer, pointer or array types, and whose values are
+integers or pointers.
+- An identifier designates an object (§6.5.1p2). An lvalue of array
+  type is converted to a pointer to its first element (§6.3.2.1p3), one
+  of integer or pointer type to the value it holds (§6.3.2.1p2).
+- `&E` is a pointer to the object `E` designates (§6.5.3.2p3), `*E` the
+  object a pointer points to (§6.5.3.2p4), and `E1[E2]` is `*(E1+E2)`
+  (§6.5.2.1p2).
+- A pointer plus or minus an integer points that many elements further
+  in the same array object, or one past its last element (§6.5.6p8); an
+  object that is not an array is an array of one element (§6.5.6p7). The
+  difference of two pointers into the same array object is the
+  difference of their subscripts (§6.5.6p9).
+- Pointers into the same object compare by the order of their
+  addresses (§6.5.8p5); pointers are equal where they point to the same
+  place (§6.5.9p6).
+
+The objects, the bytes of their values and the pointers into them are
+those of the memory model of the core semantics (`safecc.C.Memory`): an
+allocation is an object, and an array object is the allocation the
+pointer's provenance names (TS 6010).
+-/
+
+namespace safecc.Front.Sem
+
+open safecc.C
+
+/-- What an identifier denotes in the fifth fragment: an object of type
+`t`, `const`-qualified or not, at `p`, or an enumeration constant. -/
+inductive PDen where
+  | obj (t : CType) (c : Bool) (p : Pointer)
+  | enumC (v : Int)
+
+/-- The identifiers in scope (§6.2.1p4). -/
+abbrev PEnv := String → Option PDen
+
+/-- The object types of the fragment: integer types, pointers to them
+that are not `volatile`, and arrays of a known positive length of them
+(§6.2.5p20). -/
+def objTy : CType → Bool
+  | .int _ => true
+  | .pointer q t => !q.volatile && objTy t
+  | .array t n => n != 0 && objTy t
+  | _ => false
+
+/-- How an expression of the fragment is classified: an lvalue that
+designates an object of type `t`, `const`-qualified or not (§6.3.2.1p1),
+or a value of type `t`. -/
+inductive Cl where
+  | lv (t : CType) (c : Bool)
+  | rv (t : CType)
+
+/-- The type of the value of an expression: an lvalue of array type is
+converted to a pointer to the first element (§6.3.2.1p3), another to the
+value of its object (§6.3.2.1p2). -/
+def Cl.vt : Cl → CType
+  | .lv (.array t _) c => .pointer { const := c } t
+  | .lv t _ => t
+  | .rv t => t
+
+variable (dm : DataModel) (σ : PEnv)
+
+/-- `sizeof` of an object type of the fragment (§6.5.3.4p2). -/
+def szOf (t : CType) : Nat := ((sizeAlign dm [] t).map (·.1)).getD 0
+
+/-- `ptrdiff_t` (§7.19p2). -/
+def pdKind : IntKind := Front.ptrKind dm
+
+/-- The classification of an expression of the fragment, or `none` for
+an expression outside it. The integer operators are those of the first
+fragment (`ty`), on operands whose values are integers. -/
+def pty : Ast.Expr → Option Cl
+  | .const (.int v k) => if dm.inRange k v then some (.rv (.int k)) else none
+  | .const (.char v k) => if dm.inRange k v then some (.rv (.int k)) else none
+  | .ident x =>
+    if reserved x then none
+    else match σ x with
+      | some (.obj t c _) => if objTy t then some (.lv t c) else none
+      | some (.enumC v) => if dm.inRange .int v then some (.rv (.int .int)) else none
+      | none => none
+  | .paren e => pty e
+  | .unary op e =>
+    match pty e with
+    | some c =>
+      if op = "&" then
+        match c with
+        | .lv t q => some (.rv (.pointer { const := q } t))
+        | .rv _ => none
+      else if op = "*" then
+        match c.vt with
+        | .pointer q t => if objTy t then some (.lv t q.const) else none
+        | _ => none
+      else match c.vt with
+        | .int k =>
+          if op = "+" ∨ op = "-" ∨ op = "~" then some (.rv (.int (dm.promote k)))
+          else if op = "!" then some (.rv (.int .int))
+          else none
+        | _ => none
+    | none => none
+  | .index a i =>
+    match pty a, pty i with
+    | some ca, some ci =>
+      match ca.vt, ci.vt with
+      | .pointer q t, .int _ | .int _, .pointer q t => if objTy t then some (.lv t q.const) else none
+      | _, _ => none
+    | _, _ => none
+  | .binary op a b =>
+    match pty a, pty b with
+    | some ca, some cb =>
+      match ca.vt, cb.vt with
+      | .int ka, .int kb =>
+        match op with
+        | .shl | .shr => some (.rv (.int (dm.promote ka)))
+        | .mul | .div | .rem | .add | .sub | .band | .bxor | .bor =>
+          some (.rv (.int (dm.commonKind ka kb)))
+        | .lt | .gt | .le | .ge | .eq | .ne | .land | .lor => some (.rv (.int .int))
+      | .pointer q t, .int _ =>
+        if op = .add ∨ op = .sub then some (.rv (.pointer q t)) else none
+      | .int _, .pointer q t => if op = .add then some (.rv (.pointer q t)) else none
+      | .pointer _ ta, .pointer _ tb =>
+        if ta ≠ tb then none
+        else if op = .sub then some (.rv (.int (pdKind dm)))
+        else if (cmpOf op).isSome then some (.rv (.int .int))
+        else none
+      | _, _ => none
+    | _, _ => none
+  | .cond c a b =>
+    match pty c, pty a, pty b with
+    | some cc, some ca, some cb =>
+      match cc.vt, ca.vt, cb.vt with
+      | .int _, .int ka, .int kb => some (.rv (.int (dm.commonKind ka kb)))
+      | _, _, _ => none
+    | _, _, _ => none
+  | .comma a b =>
+    match pty a, pty b with
+    | some _, some cb => some (.rv cb.vt)
+    | _, _ => none
+  | _ => none
+
+/-- A value of the fragment: an integer or a pointer. An lvalue
+evaluates to the pointer to its object. -/
+inductive SV where
+  | int (x : Int)
+  | ptr (p : Pointer)
+
+/-- The integer of a value, or `0`. -/
+def SV.toInt : SV → Int
+  | .int x => x
+  | .ptr _ => 0
+
+/-- The pointer of a value, or the null pointer. -/
+def SV.toPtr : SV → Pointer
+  | .ptr p => p
+  | .int _ => .null
+
+/-- The value of the pointer object at `p` (§6.3.2.1p2): its bytes, read
+as a pointer (§6.2.6.1p5). -/
+def readPtr (m : Mem) (p : Pointer) : Except UB Pointer := do
+  let bs ← m.loadBytes p dm.sizeofPointer dm.sizeofPointer
+  m.decodePtr bs
+
+/-- Lvalue conversion (§6.3.2.1p2, p3) of what an expression of the
+classification `c` evaluates to. -/
+def lconv (m : Mem) : Option Cl → SV → Except UB SV
+  | some (.lv (.int k) _), v => .int <$> readInt dm m k v.toPtr
+  | some (.lv (.pointer ..) _), v => .ptr <$> readPtr dm m v.toPtr
+  | _, v => pure v
+
+/-- `p + n` for a pointer `p` to objects of type `t` (§6.5.6p8). -/
+def padd (m : Mem) (t : CType) (p : Pointer) (n : Int) : Except UB SV :=
+  .ptr <$> m.ptrAdd p n (szOf dm t)
+
+/-- `p - q` for pointers to objects of type `t` (§6.5.6p9): the
+difference of the subscripts, which has to be a value of `ptrdiff_t`.
+As GCC and Clang, the implementation also takes the distance in bytes
+and the size of an element to be values of `ptrdiff_t`: a limit of the
+implementation (§5.2.4.1, §4p6), past which the difference is undefined. -/
+def pdiff (m : Mem) (t : CType) (p q : Pointer) : Except UB SV := do
+  if ¬(dm.inRange (pdKind dm) ((p.addr : Int) - q.addr) ∧ dm.inRange (pdKind dm) (szOf dm t)) then
+    throw .ptrDiffOverflow
+  let d ← m.ptrDiff p q (szOf dm t)
+  if dm.inRange (pdKind dm) d then pure (.int d) else throw .ptrDiffOverflow
+
+/-- The comparison `op` of two pointers (§6.5.8p5, §6.5.9p6). -/
+def pcmp (m : Mem) (op : DataModel.CmpOp) (p q : Pointer) : Except UB SV :=
+  match op with
+  | .eq => (fun b => .int (bit b)) <$> m.ptrEq p q
+  | .ne => (fun b => .int (bit !b)) <$> m.ptrEq p q
+  | op => (fun (a, b) => .int (DataModel.cmp op a b)) <$> m.ptrRel p q
+
+/-- What an expression of the fragment evaluates to in memory `m`: the
+pointer to the object an lvalue designates, or a value; or the undefined
+behaviour of its evaluation. The operands of an operator are evaluated
+from left to right, each converted as an lvalue (`lconv`); the integer
+operators are those of `val` (§6.5.3.3, §6.5.5 to §6.5.15, §6.5.17). -/
+def ev (m : Mem) : Ast.Expr → Except UB SV
+  | .const (.int v _) => pure (.int v)
+  | .const (.char v _) => pure (.int v)
+  | .ident x =>
+    match σ x with
+    | some (.obj _ _ p) => pure (.ptr p)
+    | some (.enumC v) => pure (.int v)
+    | none => pure (.int 0)
+  | .paren e => ev m e
+  | .unary op e =>
+    if op = "&" then ev m e
+    else do
+      let v ← (ev m e >>= lconv dm m (pty dm σ e))
+      if op = "*" then pure v
+      else
+        let x := v.toInt
+        let k := dm.promote (match (pty dm σ e).map Cl.vt with
+          | some (.int k) => k
+          | _ => .int)
+        if op = "-" then .int <$> dm.neg k (dm.convert k x)
+        else if op = "~" then pure (.int (dm.bnot k (dm.convert k x)))
+        else if op = "!" then pure (.int (bit (x == 0)))
+        else pure (.int (dm.convert k x))
+  | .index a i => do
+    let va ← (ev m a >>= lconv dm m (pty dm σ a))
+    let vi ← (ev m i >>= lconv dm m (pty dm σ i))
+    match (pty dm σ a).map Cl.vt with
+    | some (.pointer _ t) => padd dm m t va.toPtr vi.toInt
+    | _ =>
+      match (pty dm σ i).map Cl.vt with
+      | some (.pointer _ t) => padd dm m t vi.toPtr va.toInt
+      | _ => pure (.int 0)
+  | .binary op a b => do
+    let ta := ((pty dm σ a).map Cl.vt).getD (.int .int)
+    let tb := ((pty dm σ b).map Cl.vt).getD (.int .int)
+    let va ← (ev m a >>= lconv dm m (pty dm σ a))
+    match ta, tb with
+    | .pointer _ t, .int _ =>
+      let vb ← (ev m b >>= lconv dm m (pty dm σ b))
+      if op = .add then padd dm m t va.toPtr vb.toInt else padd dm m t va.toPtr (-vb.toInt)
+    | .int _, .pointer _ t =>
+      let vb ← (ev m b >>= lconv dm m (pty dm σ b))
+      padd dm m t vb.toPtr va.toInt
+    | .pointer _ t, .pointer _ _ =>
+      let vb ← (ev m b >>= lconv dm m (pty dm σ b))
+      match cmpOf op with
+      | some cop => pcmp m cop va.toPtr vb.toPtr
+      | none => pdiff dm m t va.toPtr vb.toPtr
+    | _, _ =>
+      let ka := match ta with | .int k => k | _ => .int
+      let kb := match tb with | .int k => k | _ => .int
+      let k := dm.commonKind ka kb
+      let x := va.toInt
+      match op with
+      | .land =>
+        if x == 0 then pure (.int 0) else do
+          let vb ← (ev m b >>= lconv dm m (pty dm σ b))
+          pure (.int (bit (vb.toInt != 0)))
+      | .lor =>
+        if x == 0 then do
+          let vb ← (ev m b >>= lconv dm m (pty dm σ b))
+          pure (.int (bit (vb.toInt != 0)))
+        else pure (.int 1)
+      | op => do
+        let vb ← (ev m b >>= lconv dm m (pty dm σ b))
+        let y := vb.toInt
+        match arithOf op, cmpOf op with
+        | some aop, _ =>
+          if aop.isShift then
+            .int <$> dm.arith aop (dm.promote ka) (dm.convert (dm.promote ka) x)
+              (dm.convert (dm.promote kb) y)
+          else .int <$> dm.arith aop k (dm.convert k x) (dm.convert k y)
+        | none, some cop => pure (.int (DataModel.cmp cop (dm.convert k x) (dm.convert k y)))
+        | none, none => pure (.int 0)
+  | .cond c a b => do
+    let ka := match (pty dm σ a).map Cl.vt with | some (.int k) => k | _ => .int
+    let kb := match (pty dm σ b).map Cl.vt with | some (.int k) => k | _ => .int
+    let k := dm.commonKind ka kb
+    let vc ← (ev m c >>= lconv dm m (pty dm σ c))
+    if vc.toInt != 0 then do
+      let va ← (ev m a >>= lconv dm m (pty dm σ a))
+      return .int (dm.convert k va.toInt)
+    else do
+      let vb ← (ev m b >>= lconv dm m (pty dm σ b))
+      return .int (dm.convert k vb.toInt)
+  | .comma a b => do
+    let _ ← (ev m a >>= lconv dm m (pty dm σ a))
+    ev m b >>= lconv dm m (pty dm σ b)
+  | _ => pure (.int 0)
+
+/-- The value of an expression of the fragment in memory `m`: what it
+evaluates to, converted as an lvalue. -/
+def pval (m : Mem) (e : Ast.Expr) : Except UB SV := ev dm σ m e >>= lconv dm m (pty dm σ e)
+
+theorem pval_def (m : Mem) (e : Ast.Expr) :
+    (ev dm σ m e >>= lconv dm m (pty dm σ e)) = pval dm σ m e := rfl
+
+end safecc.Front.Sem

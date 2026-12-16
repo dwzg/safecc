@@ -2,6 +2,7 @@
 import safecc.Front.Sem.ElabStmt
 import safecc.Front.Sem.ElabEff
 import safecc.Front.Sem.Order
+import safecc.Front.Sem.ElabPtr
 
 /-!
 # The surface semantics of integer expressions and assignments
@@ -263,5 +264,81 @@ example (n : Nat) (e : Ast.Expr) (k : IntKind) (s : Elab.St) (ctx : Ctx Stmt) (e
     v.t = .int k ∧ EvE ctx env v.e k (fun m => run dm σ1 m e) := by
   obtain ⟨h1, -, -, -, -, -, h7⟩ := elab_eff sane_lp64 hc e n ha ht he hr
   exact ⟨h1, h7⟩
+
+/-! ## Pointers and arrays -/
+
+/-- `int a[3] = {10, 20, 30};` and `int *p = &a[1];`, at the addresses
+`alloc` gives them. -/
+def arr : Mem × Pointer × Pointer :=
+  let bs := Mem.encodeInt 4 10 ++ Mem.encodeInt 4 20 ++ Mem.encodeInt 4 30
+  match (Mem.empty 64).alloc .object 12 4 false bs with
+  | some (m, id) =>
+    let pa : Pointer := ⟨.alloc id, (m.allocs.getD id default).base⟩
+    match m.alloc .object 8 8 false (Mem.encodePtr 8 { pa with addr := pa.addr + 4 }) with
+    | some (m', id') => (m', pa, ⟨.alloc id', (m'.allocs.getD id' default).base⟩)
+    | none => (m, pa, Pointer.null)
+  | none => (Mem.empty 64, Pointer.null, Pointer.null)
+
+def σp : PEnv := fun y =>
+  if y == "a" then some (.obj (.array (.int .int) 3) false arr.2.1)
+  else if y == "p" then some (.obj (.pointer {} (.int .int)) false arr.2.2)
+  else none
+
+def a : Ast.Expr := .ident "a"
+def p : Ast.Expr := .ident "p"
+def idx (e i : Ast.Expr) : Ast.Expr := .index e i
+def deref (e : Ast.Expr) : Ast.Expr := .unary "*" e
+def addr (e : Ast.Expr) : Ast.Expr := .unary "&" e
+
+/-- The value of an expression of the fragment, as an integer. -/
+def pvalOf (e : Ast.Expr) : Except UB Int := do
+  match ← pval dm σp arr.1 e with
+  | .int x => return x
+  | .ptr q => return q.addr
+
+def pbase : Int := arr.2.1.addr
+
+-- §6.5.2.1p2: `E1[E2]` is `*((E1)+(E2))`; §6.3.2.1p3: `a` is `&a[0]`
+#guard pvalOf (idx a (c 1)) matches .ok 20
+#guard pvalOf (deref (bin .add a (c 2))) matches .ok 30
+-- §6.5.3.2p4: `*p` is the object `p` points to; `p[1]` the next one
+#guard pvalOf (deref p) matches .ok 20
+#guard pvalOf (idx p (c 1)) matches .ok 30
+#guard pvalOf (idx p (neg (c 1))) matches .ok 10
+-- the integer may come first (§6.5.2.1p2, §6.5.6p8)
+#guard pvalOf (idx (c 2) a) matches .ok 30
+-- §6.5.6p9: the difference of the subscripts, in `ptrdiff_t`
+#guard pty dm σp (bin .sub p a) matches some (.rv (.int .long))
+#guard pvalOf (bin .sub p a) matches .ok 1
+#guard pvalOf (bin .sub a p) matches .ok (-1)
+-- §6.5.8p5 and §6.5.9p6
+#guard pvalOf (bin .eq p (bin .add a (c 1))) matches .ok 1
+#guard pvalOf (bin .lt p a) matches .ok 0
+#guard pvalOf (bin .ge p (addr (idx a (c 0)))) matches .ok 1
+-- §6.5.6p8: one past the last element is a pointer, but not an object
+#guard (pvalOf (addr (idx a (c 3)))).toOption == some (pbase + 12)
+#guard pvalOf (idx a (c 3)) matches .error _
+#guard pvalOf (bin .add a (c 4)) matches .error .outOfBounds
+#guard pvalOf (bin .sub p (c 2)) matches .error .outOfBounds
+-- §6.5.3.2p3: `&*p` is `p`, and `*&a[2]` the object `a[2]`
+#guard (pvalOf (addr (deref p))).toOption == some (pbase + 4)
+#guard pvalOf (deref (addr (idx a (c 2)))) matches .ok 30
+-- integer operators on the values the objects hold
+#guard pvalOf (bin .mul (idx a (c 0)) (deref p)) matches .ok 200
+#guard pvalOf (neg (idx p (c 1))) matches .ok (-30)
+-- outside the fragment: the sum of two pointers (§6.5.6p2), and `&` of a value
+#guard pty dm σp (bin .add a p) matches none
+#guard pty dm σp (addr (c 1)) matches none
+
+/-- The theorem applies: on LP64, without the checks of the safe profile,
+the elaborator's core expression for an expression of the fragment
+evaluates, where the surface semantics gives a value, to that value. -/
+example (n : Nat) (e : Ast.Expr) (cl : Cl) (s : Elab.St) (ctx : Ctx Stmt) (env : C.Env)
+    (ha : PAgrees dm σp s ctx env) (hc : ctx.dm = dm) (ht : pty dm σp e = some cl)
+    {v0 v : Elab.EV} {s1 s' : Elab.St}
+    (he : Elab.elabExpr n e s = .ok (v0, s1)) (hr : Elab.rval v0 s1 = .ok (v, s')) :
+    v.t = cl.vt ∧ REv dm ctx env v.e cl.vt (fun m => pval dm σp m e) := by
+  obtain ⟨-, -, -, h4, h5⟩ := (elab_ptr psane_lp64 hc e n ha ht he).rval psane_lp64 hc ht hr
+  exact ⟨h4, h5⟩
 
 end SemTests
