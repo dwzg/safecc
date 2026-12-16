@@ -571,6 +571,20 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      rejects. Each operand is evaluated in the memory the operands
      before it have left, and the memories stay small because a store
      keeps the sizes of the allocations.
+     The eighth fragment (`safecc.Front.Sem.PStmt`) has the statements
+     of the third over the expressions of the seventh: `Exec` takes the
+     evaluation of an expression statement and of a controlling
+     expression as parameters, and here they are `peff` and `pcval`. A
+     controlling expression may be a pointer, which compares unequal to
+     0 unless it is a null pointer (§6.8.4.1p2, §6.3.2.3p3). The
+     theorem `elab_pstmt` (`safecc.Front.Sem.ElabPStmt`) states that
+     every execution of such a statement that completes from a small
+     memory, normally or by `break` or `continue`, the core statement
+     the elaborator gives completes in the same way with the same
+     memory. It is the forward half of `elab_stmt`, since `elab_peff`
+     is a refinement for the results the surface semantics gives: of
+     executions with undefined behaviour and of executions that run
+     forever it says nothing yet.
    - *What is trusted.* For the rest the elaborator defines the meaning
      of the surface syntax, clause by clause. It is reviewed against
      the standard and tested: unit tests

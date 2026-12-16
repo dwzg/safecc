@@ -1112,3 +1112,15 @@ their own (`safecc/Rv/Timed.lean`) was designed for this project.
   (`qmap`, `qbin`, `qseq`, `qstore`), the refinement relations `QR` and
   `QL`, and the proofs were written for this project.
 - **Added:** 2026-12-16.
+
+## The elaborator proved: statements over pointers (`safecc/Front/Sem/PStmt.lean`, `safecc/Front/Sem/ElabPStmt.lean`)
+- **Sources:** ISO/IEC 9899:2017 (N2176): the controlling expression of
+  a selection or iteration statement of scalar type, compared with 0
+  (§6.8.4.1p1, p2, §6.8.5p2, p4), a null pointer and the comparison of
+  pointers with it (§6.3.2.3p3, §6.5.9p6), expression statements
+  (§6.8.3p2), and the sequence point after a full expression (§6.8p4).
+- **Notes:** `Exec` of `safecc/Front/Sem/Stmt.lean` was made generic in
+  the evaluation of its expressions. The forward refinement `AgreeP`
+  and the proofs were written for this project, after the proofs of
+  `safecc/Front/Sem/ElabStmt.lean`.
+- **Added:** 2026-12-16.

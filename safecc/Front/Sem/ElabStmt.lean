@@ -479,7 +479,7 @@ theorem step_of {k : IntKind} {r : Except Err (Int × Mem × Foot)} {c : Except 
   · rw [coreE_ok h]; rfl
 
 theorem CondR.up {oc : Option Expr} {c : Option Ast.Expr} (h : CondR dm σ ctx env oc c)
-    (m : Mem) : ∃ N, ∀ f, N ≤ f → ER (tested (condv dm σ m c)) (ccond ctx env f oc m) := by
+    (m : Mem) : ∃ N, ∀ f, N ≤ f → ER (tested (condv (cval dm σ) m c)) (ccond ctx env f oc m) := by
   cases h with
   | none => exact ⟨0, fun _ _ => rfl⟩
   | some hc =>
@@ -488,7 +488,7 @@ theorem CondR.up {oc : Option Expr} {c : Option Ast.Expr} (h : CondR dm σ ctx e
 
 theorem CondR.exact {oc : Option Expr} {c : Option Ast.Expr} (h : CondR dm σ ctx env oc c)
     {f : Nat} {m : Mem} (hf : ccond ctx env f oc m ≠ .error .outOfFuel) :
-    ER (tested (condv dm σ m c)) (ccond ctx env f oc m) := by
+    ER (tested (condv (cval dm σ) m c)) (ccond ctx env f oc m) := by
   cases h with
   | none => rfl
   | @some ce _ _ hc =>
@@ -497,7 +497,7 @@ theorem CondR.exact {oc : Option Expr} {c : Option Ast.Expr} (h : CondR dm σ ct
     rw [ccond_some]; exact cond_of (hc.exact he)
 
 theorem StepR.up {cs : Option Expr} {st : Option Ast.Expr} (h : StepR dm σ ctx env cs st)
-    (m : Mem) : ∃ N, ∀ f, N ≤ f → ER (stepv dm σ m st) (cstep ctx env f cs m) := by
+    (m : Mem) : ∃ N, ∀ f, N ≤ f → ER (stepv (eff dm σ) m st) (cstep ctx env f cs m) := by
   cases h with
   | none => exact ⟨0, fun _ _ => rfl⟩
   | some hd =>
@@ -506,7 +506,7 @@ theorem StepR.up {cs : Option Expr} {st : Option Ast.Expr} (h : StepR dm σ ctx 
 
 theorem StepR.exact {cs : Option Expr} {st : Option Ast.Expr} (h : StepR dm σ ctx env cs st)
     {f : Nat} {m : Mem} (hf : cstep ctx env f cs m ≠ .error .outOfFuel) :
-    ER (stepv dm σ m st) (cstep ctx env f cs m) := by
+    ER (stepv (eff dm σ) m st) (cstep ctx env f cs m) := by
   cases h with
   | none => rfl
   | @some ce _ _ hd =>
@@ -542,10 +542,10 @@ theorem agree_skip : Agree ctx env .skip (fun m r => r = .ok .normal m) where
     | zero => exact tame_zero _ _
     | succ g => rw [exec_skip]; intro l m' h; cases h
 
-theorem agree_null : Agree ctx env .skip (Exec dm σ · (.expr none)) :=
+theorem agree_null : Agree ctx env .skip (Exec (eff dm σ) (cval dm σ) · (.expr none)) :=
   agree_skip.congr fun _ _ => ⟨fun h => by subst h; exact .null, fun h => by cases h; rfl⟩
 
-theorem agree_break : Agree ctx env .break (Exec dm σ · .break) where
+theorem agree_break : Agree ctx env .break (Exec (eff dm σ) (cval dm σ) · .break) where
   fwd m r h _ := by cases h; exact ⟨1, exec_break 0 m⟩
   bwd _ m _ := ⟨_, .brk⟩
   tame f m := by
@@ -553,7 +553,7 @@ theorem agree_break : Agree ctx env .break (Exec dm σ · .break) where
     | zero => exact tame_zero _ _
     | succ g => rw [exec_break]; intro l m' h; cases h
 
-theorem agree_continue : Agree ctx env .continue (Exec dm σ · .continue) where
+theorem agree_continue : Agree ctx env .continue (Exec (eff dm σ) (cval dm σ) · .continue) where
   fwd m r h _ := by cases h; exact ⟨1, exec_continue 0 m⟩
   bwd _ m _ := ⟨_, .cont⟩
   tame f m := by
@@ -562,7 +562,7 @@ theorem agree_continue : Agree ctx env .continue (Exec dm σ · .continue) where
     | succ g => rw [exec_continue]; intro l m' h; cases h
 
 theorem agree_expr {ce : Expr} {k : IntKind} {e : Ast.Expr} (h : EvE ctx env ce k (run dm σ · e)) :
-    Agree ctx env (.expr ce) (Exec dm σ · (.expr (some e))) where
+    Agree ctx env (.expr ce) (Exec (eff dm σ) (cval dm σ) · (.expr (some e))) where
   fwd m r hr hu := by
     obtain ⟨N, hN⟩ := (StepR.some (dm := dm) (σ := σ) h).up m
     have hm := hN N (Nat.le_refl _)
@@ -570,11 +570,11 @@ theorem agree_expr {ce : Expr} {k : IntKind} {e : Ast.Expr} (h : EvE ctx env ce 
     rw [exec_expr']
     cases hr with
     | expr he =>
-      rw [show stepv dm σ m (some e) = eff dm σ m e from rfl, he] at hm
+      rw [show stepv (eff dm σ) m (some e) = eff dm σ m e from rfl, he] at hm
       rw [ER.ok hm]; rfl
     | exprErr he =>
       obtain ⟨u, rfl⟩ := ofErr_ne hu
-      rw [show stepv dm σ m (some e) = eff dm σ m e from rfl, he] at hm
+      rw [show stepv (eff dm σ) m (some e) = eff dm σ m e from rfl, he] at hm
       rw [ER.ub hm]; rfl
   bwd f m hf := by
     cases hg : eff dm σ m e with
@@ -601,20 +601,20 @@ theorem agree_ite {ce : Expr} {c : Ast.Expr} {ct cf : Stmt} {P Q : Mem → SRes 
     rcases hr with ⟨m1, hv, hq⟩ | ⟨x, m1, hv, hx, hp⟩ | ⟨x, hv, rfl⟩
     · obtain ⟨g, hg⟩ := hf.fwd m1 r hq hu
       have hm := hN (max N g) (Nat.le_max_left _ _)
-      rw [show condv dm σ m (some c) = cval dm σ m c from rfl, hv] at hm
+      rw [show condv (cval dm σ) m (some c) = cval dm σ m c from rfl, hv] at hm
       refine ⟨max N g + 1, ?_⟩
       rw [exec_ite' _ _ _ _ _ (ht.tame _) (hf.tame _), ER.ok hm]
       exact exec_up hg hu (Nat.le_max_right _ _)
     · obtain ⟨g, hg⟩ := ht.fwd m1 r hp hu
       have hm := hN (max N g) (Nat.le_max_left _ _)
-      rw [show condv dm σ m (some c) = cval dm σ m c from rfl, hv] at hm
+      rw [show condv (cval dm σ) m (some c) = cval dm σ m c from rfl, hv] at hm
       refine ⟨max N g + 1, ?_⟩
       rw [exec_ite' _ _ _ _ _ (ht.tame _) (hf.tame _), ER.ok hm]
       simp only [show (x != 0) = true by simpa using hx, ↓reduceIte]
       exact exec_up hg hu (Nat.le_max_right _ _)
     · obtain ⟨u, rfl⟩ := ofErr_ne hu
       have hm := hN N (Nat.le_refl _)
-      rw [show condv dm σ m (some c) = cval dm σ m c from rfl, hv] at hm
+      rw [show condv (cval dm σ) m (some c) = cval dm σ m c from rfl, hv] at hm
       refine ⟨N + 1, ?_⟩
       rw [exec_ite' _ _ _ _ _ (ht.tame _) (hf.tame _), ER.ub hm]
       rfl
@@ -626,7 +626,7 @@ theorem agree_ite {ce : Expr} {c : Ast.Expr} {ct cf : Stmt} {P Q : Mem → SRes 
     have hm := hc.exact hcf
     rcases hv : cval dm σ m c with x | ⟨x, m1⟩
     · exact ⟨_, .inr (.inr ⟨x, rfl, rfl⟩)⟩
-    · rw [show condv dm σ m (some c) = cval dm σ m c from rfl, hv] at hm
+    · rw [show condv (cval dm σ) m (some c) = cval dm σ m c from rfl, hv] at hm
       rw [ER.ok hm] at hf'
       by_cases hx : x = 0
       · subst hx
@@ -648,8 +648,8 @@ theorem agree_ite {ce : Expr} {c : Ast.Expr} {ct cf : Stmt} {P Q : Mem → SRes 
 
 theorem agree_ifElse {ce : Expr} {c : Ast.Expr} {ct cf : Stmt} {t e : Ast.Stmt}
     (hc : CondR dm σ ctx env (some ce) (some c))
-    (ht : Agree ctx env ct (Exec dm σ · t)) (hf : Agree ctx env cf (Exec dm σ · e)) :
-    Agree ctx env (.ite ce ct cf) (Exec dm σ · (.ifElse c t e)) := by
+    (ht : Agree ctx env ct (Exec (eff dm σ) (cval dm σ) · t)) (hf : Agree ctx env cf (Exec (eff dm σ) (cval dm σ) · e)) :
+    Agree ctx env (.ite ce ct cf) (Exec (eff dm σ) (cval dm σ) · (.ifElse c t e)) := by
   refine (agree_ite hc ht hf).congr fun m r => ⟨?_, ?_⟩
   · rintro (⟨m1, hv, h⟩ | ⟨x, m1, hv, hx, h⟩ | ⟨x, hv, rfl⟩)
     · exact .ifElseF hv h
@@ -662,8 +662,8 @@ theorem agree_ifElse {ce : Expr} {c : Ast.Expr} {ct cf : Stmt} {t e : Ast.Stmt}
     | ifElseErr hv => exact .inr (.inr ⟨_, hv, rfl⟩)
 
 theorem agree_ifThen {ce : Expr} {c : Ast.Expr} {ct : Stmt} {t : Ast.Stmt}
-    (hc : CondR dm σ ctx env (some ce) (some c)) (ht : Agree ctx env ct (Exec dm σ · t)) :
-    Agree ctx env (.ite ce ct .skip) (Exec dm σ · (.ifThen c t)) := by
+    (hc : CondR dm σ ctx env (some ce) (some c)) (ht : Agree ctx env ct (Exec (eff dm σ) (cval dm σ) · t)) :
+    Agree ctx env (.ite ce ct .skip) (Exec (eff dm σ) (cval dm σ) · (.ifThen c t)) := by
   refine (agree_ite hc ht agree_skip).congr fun m r => ⟨?_, ?_⟩
   · rintro (⟨m1, hv, rfl⟩ | ⟨x, m1, hv, hx, h⟩ | ⟨x, hv, rfl⟩)
     · exact .ifThenF hv
@@ -676,16 +676,16 @@ theorem agree_ifThen {ce : Expr} {c : Ast.Expr} {ct : Stmt} {t : Ast.Stmt}
     | ifThenErr hv => exact .inr (.inr ⟨_, hv, rfl⟩)
 
 theorem agree_block {cs : Stmt} {items : List Ast.BlockItem}
-    (h : Agree ctx env cs (ExecItems dm σ · items)) :
-    Agree ctx env cs (Exec dm σ · (.compound items)) :=
+    (h : Agree ctx env cs (ExecItems (eff dm σ) (cval dm σ) · items)) :
+    Agree ctx env cs (Exec (eff dm σ) (cval dm σ) · (.compound items)) :=
   h.congr fun _ _ => ⟨.block, fun h => by cases h with | block h => exact h⟩
 
-theorem agree_items_nil : Agree ctx env .skip (ExecItems dm σ · []) :=
+theorem agree_items_nil : Agree ctx env .skip (ExecItems (eff dm σ) (cval dm σ) · []) :=
   agree_skip.congr fun _ _ => ⟨fun h => by subst h; exact .nil, fun h => by cases h; rfl⟩
 
 theorem agree_items_one {cs : Stmt} {l : Nat} {st : Ast.Stmt}
-    (h : Agree ctx env cs (Exec dm σ · st)) :
-    Agree ctx env cs (ExecItems dm σ · [.stmt l st]) := by
+    (h : Agree ctx env cs (Exec (eff dm σ) (cval dm σ) · st)) :
+    Agree ctx env cs (ExecItems (eff dm σ) (cval dm σ) · [.stmt l st]) := by
   refine h.congr fun m r => ⟨fun hr => ?_, fun hr => ?_⟩
   · rcases r with ⟨o, m'⟩ | u | _
     · cases o with
@@ -699,8 +699,8 @@ theorem agree_items_one {cs : Stmt} {l : Nat} {st : Ast.Stmt}
     | stop h1 _ => exact h1
 
 theorem agree_items_cons {cs cr : Stmt} {l : Nat} {st : Ast.Stmt} {rest : List Ast.BlockItem}
-    (h1 : Agree ctx env cs (Exec dm σ · st)) (h2 : Agree ctx env cr (ExecItems dm σ · rest)) :
-    Agree ctx env (.seq cs cr) (ExecItems dm σ · (.stmt l st :: rest)) where
+    (h1 : Agree ctx env cs (Exec (eff dm σ) (cval dm σ) · st)) (h2 : Agree ctx env cr (ExecItems (eff dm σ) (cval dm σ) · rest)) :
+    Agree ctx env (.seq cs cr) (ExecItems (eff dm σ) (cval dm σ) · (.stmt l st :: rest)) where
   fwd m r hr hu := by
     cases hr with
     | next ha hb =>
@@ -753,18 +753,18 @@ theorem agree_items_cons {cs cr : Stmt} {l : Nat} {st : Ast.Stmt} {rest : List A
 
 /-! ## Loops -/
 
-theorem while_tame {ce : Expr} {cb : Stmt} {P : Mem → SRes → Prop} (hb : Agree ctx env cb P) :
+theorem while_tame {ce : Expr} {cb : Stmt} (hb : ∀ f m, Tame (execStmt ctx env f cb none m)) :
     ∀ f m, Tame (execStmt ctx env f (.while ce cb) none m)
   | 0, m => tame_zero _ _
   | f + 1, m => by
     have ih := while_tame (ce := ce) hb f
-    rw [exec_while' _ _ _ _ (hb.tame _) ih]
+    rw [exec_while' _ _ _ _ (hb _) ih]
     rcases ccond ctx env f (some ce) m with e | ⟨bb, m1⟩
     · exact tame_error _
     · cases bb
       · intro l m h; cases h
       · simp only
-        have hbt := hb.tame f m1
+        have hbt := hb f m1
         rcases hx : execStmt ctx env f cb none m1 with e | ⟨o, m2⟩
         · exact tame_error _
         · rw [hx] at hbt
@@ -774,31 +774,31 @@ theorem while_tame {ce : Expr} {cb : Stmt} {P : Mem → SRes → Prop} (hb : Agr
           | _ => exact hbt
 
 theorem while_fwd {ce : Expr} {c : Ast.Expr} {cb : Stmt} {b : Ast.Stmt}
-    (hc : CondR dm σ ctx env (some ce) (some c)) (hb : Agree ctx env cb (Exec dm σ · b)) :
-    ∀ {m st r}, Exec dm σ m st r → st = .while c b → r ≠ .unseq →
+    (hc : CondR dm σ ctx env (some ce) (some c)) (hb : Agree ctx env cb (Exec (eff dm σ) (cval dm σ) · b)) :
+    ∀ {m st r}, Exec (eff dm σ) (cval dm σ) m st r → st = .while c b → r ≠ .unseq →
       ∃ f, execStmt ctx env f (.while ce cb) none m = coreOut r
   | m, _, _, .whileF hv, rfl => fun hu => by
     obtain ⟨N, hN⟩ := hc.up m
     have hm := hN N (Nat.le_refl _)
-    rw [show condv dm σ m (some c) = cval dm σ m c from rfl, hv] at hm
+    rw [show condv (cval dm σ) m (some c) = cval dm σ m c from rfl, hv] at hm
     refine ⟨N + 1, ?_⟩
-    rw [exec_while' _ _ _ _ (hb.tame _) (while_tame hb _), ER.ok hm]
+    rw [exec_while' _ _ _ _ (hb.tame _) (while_tame hb.tame _), ER.ok hm]
     rfl
   | m, _, _, .whileErr hv, rfl => fun hu => by
     obtain ⟨u, rfl⟩ := ofErr_ne hu
     obtain ⟨N, hN⟩ := hc.up m
     have hm := hN N (Nat.le_refl _)
-    rw [show condv dm σ m (some c) = cval dm σ m c from rfl, hv] at hm
+    rw [show condv (cval dm σ) m (some c) = cval dm σ m c from rfl, hv] at hm
     refine ⟨N + 1, ?_⟩
-    rw [exec_while' _ _ _ _ (hb.tame _) (while_tame hb _), ER.ub hm]
+    rw [exec_while' _ _ _ _ (hb.tame _) (while_tame hb.tame _), ER.ub hm]
     rfl
   | m, _, _, .whileBrk (x := x) hv hx hbody, rfl => fun hu => by
     obtain ⟨N, hN⟩ := hc.up m
     obtain ⟨g, hg⟩ := hb.fwd _ _ hbody (by intro h; cases h)
     have hm := hN (max N g) (Nat.le_max_left _ _)
-    rw [show condv dm σ m (some c) = cval dm σ m c from rfl, hv] at hm
+    rw [show condv (cval dm σ) m (some c) = cval dm σ m c from rfl, hv] at hm
     refine ⟨max N g + 1, ?_⟩
-    rw [exec_while' _ _ _ _ (hb.tame _) (while_tame hb _), ER.ok hm]
+    rw [exec_while' _ _ _ _ (hb.tame _) (while_tame hb.tame _), ER.ok hm]
     simp only [show (x != 0) = true by simpa using hx]
     rw [exec_up hg (by intro h; cases h) (Nat.le_max_right _ _)]
     rfl
@@ -806,9 +806,9 @@ theorem while_fwd {ce : Expr} {c : Ast.Expr} {cb : Stmt} {b : Ast.Stmt}
     obtain ⟨N, hN⟩ := hc.up m
     obtain ⟨g, hg⟩ := hb.fwd _ _ hbody hu
     have hm := hN (max N g) (Nat.le_max_left _ _)
-    rw [show condv dm σ m (some c) = cval dm σ m c from rfl, hv] at hm
+    rw [show condv (cval dm σ) m (some c) = cval dm σ m c from rfl, hv] at hm
     refine ⟨max N g + 1, ?_⟩
-    rw [exec_while' _ _ _ _ (hb.tame _) (while_tame hb _), ER.ok hm]
+    rw [exec_while' _ _ _ _ (hb.tame _) (while_tame hb.tame _), ER.ok hm]
     simp only [show (x != 0) = true by simpa using hx]
     rw [exec_up hg hu (Nat.le_max_right _ _)]
     obtain ⟨u, rfl⟩ := coreOut_failed hfl hu
@@ -818,9 +818,9 @@ theorem while_fwd {ce : Expr} {c : Ast.Expr} {cb : Stmt} {b : Ast.Stmt}
     obtain ⟨g, hg⟩ := hb.fwd _ _ hbody (by intro h; cases h)
     obtain ⟨w, hw⟩ := while_fwd hc hb hrest rfl hu
     have hm := hN (max N (max g w)) (by omega)
-    rw [show condv dm σ m (some c) = cval dm σ m c from rfl, hv] at hm
+    rw [show condv (cval dm σ) m (some c) = cval dm σ m c from rfl, hv] at hm
     refine ⟨max N (max g w) + 1, ?_⟩
-    rw [exec_while' _ _ _ _ (hb.tame _) (while_tame hb _), ER.ok hm]
+    rw [exec_while' _ _ _ _ (hb.tame _) (while_tame hb.tame _), ER.ok hm]
     simp only [show (x != 0) = true by simpa using hx]
     rw [exec_up hg (by intro h; cases h) (by omega)]
     cases o with
@@ -838,18 +838,18 @@ theorem while_fwd {ce : Expr} {c : Ast.Expr} {cb : Stmt} {b : Ast.Stmt}
   | _, _, _, .cont, h | _, _, _, .block _, h => by cases h
 
 theorem while_bwd {ce : Expr} {c : Ast.Expr} {cb : Stmt} {b : Ast.Stmt}
-    (hc : CondR dm σ ctx env (some ce) (some c)) (hb : Agree ctx env cb (Exec dm σ · b)) :
+    (hc : CondR dm σ ctx env (some ce) (some c)) (hb : Agree ctx env cb (Exec (eff dm σ) (cval dm σ) · b)) :
     ∀ f m, execStmt ctx env f (.while ce cb) none m ≠ .error .outOfFuel →
-      ∃ r, Exec dm σ m (.while c b) r
+      ∃ r, Exec (eff dm σ) (cval dm σ) m (.while c b) r
   | 0, m, hf => absurd (exec_zero _ m) hf
   | f + 1, m, hf => by
-    rw [exec_while' _ _ _ _ (hb.tame _) (while_tame hb _)] at hf
+    rw [exec_while' _ _ _ _ (hb.tame _) (while_tame hb.tame _)] at hf
     have hcf : ccond ctx env f (some ce) m ≠ .error .outOfFuel := by
       intro h'; rw [h'] at hf; exact hf rfl
     have hm := hc.exact hcf
     rcases hv : cval dm σ m c with y | ⟨x, m1⟩
     · exact ⟨_, .whileErr hv⟩
-    · rw [show condv dm σ m (some c) = cval dm σ m c from rfl, hv] at hm
+    · rw [show condv (cval dm σ) m (some c) = cval dm σ m c from rfl, hv] at hm
       rw [ER.ok hm] at hf
       by_cases hx : x = 0
       · subst hx; exact ⟨_, .whileF hv⟩
@@ -873,22 +873,22 @@ theorem while_bwd {ce : Expr} {c : Ast.Expr} {cb : Stmt} {b : Ast.Stmt}
         · exact ⟨_, .whileBodyErr hv hx hrb rfl⟩
 
 theorem agree_while {ce : Expr} {c : Ast.Expr} {cb : Stmt} {b : Ast.Stmt}
-    (hc : CondR dm σ ctx env (some ce) (some c)) (hb : Agree ctx env cb (Exec dm σ · b)) :
-    Agree ctx env (.while ce cb) (Exec dm σ · (.while c b)) :=
-  ⟨fun _ _ h hu => while_fwd hc hb h rfl hu, while_bwd hc hb, while_tame hb⟩
+    (hc : CondR dm σ ctx env (some ce) (some c)) (hb : Agree ctx env cb (Exec (eff dm σ) (cval dm σ) · b)) :
+    Agree ctx env (.while ce cb) (Exec (eff dm σ) (cval dm σ) · (.while c b)) :=
+  ⟨fun _ _ h hu => while_fwd hc hb h rfl hu, while_bwd hc hb, while_tame hb.tame⟩
 
-theorem for_tame {oc cs : Option Expr} {cb : Stmt} {P : Mem → SRes → Prop}
-    (hb : Agree ctx env cb P) : ∀ f m, Tame (execStmt ctx env f (.for oc cs cb) none m)
+theorem for_tame {oc cs : Option Expr} {cb : Stmt}
+    (hb : ∀ f m, Tame (execStmt ctx env f cb none m)) : ∀ f m, Tame (execStmt ctx env f (.for oc cs cb) none m)
   | 0, m => tame_zero _ _
   | f + 1, m => by
     have ih := for_tame (oc := oc) (cs := cs) hb f
-    rw [exec_for _ _ _ _ _ (hb.tame _) ih]
+    rw [exec_for _ _ _ _ _ (hb _) ih]
     rcases ccond ctx env f oc m with e | ⟨bb, m1⟩
     · exact tame_error _
     · cases bb
       · intro l m h; cases h
       · simp only
-        have hbt := hb.tame f m1
+        have hbt := hb f m1
         rcases hx : execStmt ctx env f cb none m1 with e | ⟨o, m2⟩
         · exact tame_error _
         · rw [hx] at hbt
@@ -907,15 +907,15 @@ theorem for_tame {oc cs : Option Expr} {cb : Stmt} {P : Mem → SRes → Prop}
 set_option maxHeartbeats 400000 in
 theorem for_fwd {oc cs : Option Expr} {c st : Option Ast.Expr} {cb : Stmt} {b : Ast.Stmt}
     (hc : CondR dm σ ctx env oc c) (hs : StepR dm σ ctx env cs st)
-    (hb : Agree ctx env cb (Exec dm σ · b)) :
-    ∀ {m s r}, Exec dm σ m s r → s = .for none c st b → r ≠ .unseq →
+    (hb : Agree ctx env cb (Exec (eff dm σ) (cval dm σ) · b)) :
+    ∀ {m s r}, Exec (eff dm σ) (cval dm σ) m s r → s = .for none c st b → r ≠ .unseq →
       ∃ f, execStmt ctx env f (.for oc cs cb) none m = coreOut r
   | m, _, _, .forF hv, rfl => fun hu => by
     obtain ⟨N, hN⟩ := hc.up m
     have hm := hN N (Nat.le_refl _)
     rw [hv] at hm
     refine ⟨N + 1, ?_⟩
-    rw [exec_for _ _ _ _ _ (hb.tame _) (for_tame hb _), ER.ok hm]
+    rw [exec_for _ _ _ _ _ (hb.tame _) (for_tame hb.tame _), ER.ok hm]
     rfl
   | m, _, _, .forCondErr hv, rfl => fun hu => by
     obtain ⟨u, rfl⟩ := ofErr_ne hu
@@ -923,7 +923,7 @@ theorem for_fwd {oc cs : Option Expr} {c st : Option Ast.Expr} {cb : Stmt} {b : 
     have hm := hN N (Nat.le_refl _)
     rw [hv] at hm
     refine ⟨N + 1, ?_⟩
-    rw [exec_for _ _ _ _ _ (hb.tame _) (for_tame hb _), ER.ub hm]
+    rw [exec_for _ _ _ _ _ (hb.tame _) (for_tame hb.tame _), ER.ub hm]
     rfl
   | m, _, _, .forBrk (x := x) hv hx hbody, rfl => fun hu => by
     obtain ⟨N, hN⟩ := hc.up m
@@ -931,7 +931,7 @@ theorem for_fwd {oc cs : Option Expr} {c st : Option Ast.Expr} {cb : Stmt} {b : 
     have hm := hN (max N g) (Nat.le_max_left _ _)
     rw [hv] at hm
     refine ⟨max N g + 1, ?_⟩
-    rw [exec_for _ _ _ _ _ (hb.tame _) (for_tame hb _), ER.ok hm]
+    rw [exec_for _ _ _ _ _ (hb.tame _) (for_tame hb.tame _), ER.ok hm]
     simp only [show (x != 0) = true by simpa using hx]
     rw [exec_up hg (by intro h; cases h) (Nat.le_max_right _ _)]
     rfl
@@ -941,7 +941,7 @@ theorem for_fwd {oc cs : Option Expr} {c st : Option Ast.Expr} {cb : Stmt} {b : 
     have hm := hN (max N g) (Nat.le_max_left _ _)
     rw [hv] at hm
     refine ⟨max N g + 1, ?_⟩
-    rw [exec_for _ _ _ _ _ (hb.tame _) (for_tame hb _), ER.ok hm]
+    rw [exec_for _ _ _ _ _ (hb.tame _) (for_tame hb.tame _), ER.ok hm]
     simp only [show (x != 0) = true by simpa using hx]
     rw [exec_up hg hu (Nat.le_max_right _ _)]
     obtain ⟨u, rfl⟩ := coreOut_failed hfl hu
@@ -956,7 +956,7 @@ theorem for_fwd {oc cs : Option Expr} {c st : Option Ast.Expr} {cb : Stmt} {b : 
     have hm2 := hS (max N (max g S)) (by omega)
     rw [hst] at hm2
     refine ⟨max N (max g S) + 1, ?_⟩
-    rw [exec_for _ _ _ _ _ (hb.tame _) (for_tame hb _), ER.ok hm]
+    rw [exec_for _ _ _ _ _ (hb.tame _) (for_tame hb.tame _), ER.ok hm]
     simp only [show (x != 0) = true by simpa using hx]
     rw [exec_up hg (by intro h; cases h) (by omega)]
     cases o with
@@ -976,7 +976,7 @@ theorem for_fwd {oc cs : Option Expr} {c st : Option Ast.Expr} {cb : Stmt} {b : 
     have hm2 := hS (max N (max g (max S w))) (by omega)
     rw [hst] at hm2
     refine ⟨max N (max g (max S w)) + 1, ?_⟩
-    rw [exec_for _ _ _ _ _ (hb.tame _) (for_tame hb _), ER.ok hm]
+    rw [exec_for _ _ _ _ _ (hb.tame _) (for_tame hb.tame _), ER.ok hm]
     simp only [show (x != 0) = true by simpa using hx]
     rw [exec_up hg (by intro h; cases h) (by omega)]
     cases o with
@@ -997,16 +997,16 @@ theorem for_fwd {oc cs : Option Expr} {c st : Option Ast.Expr} {cb : Stmt} {b : 
 
 theorem for_bwd {oc cs : Option Expr} {c st : Option Ast.Expr} {cb : Stmt} {b : Ast.Stmt}
     (hc : CondR dm σ ctx env oc c) (hs : StepR dm σ ctx env cs st)
-    (hb : Agree ctx env cb (Exec dm σ · b)) :
+    (hb : Agree ctx env cb (Exec (eff dm σ) (cval dm σ) · b)) :
     ∀ f m, execStmt ctx env f (.for oc cs cb) none m ≠ .error .outOfFuel →
-      ∃ r, Exec dm σ m (.for none c st b) r
+      ∃ r, Exec (eff dm σ) (cval dm σ) m (.for none c st b) r
   | 0, m, hf => absurd (exec_zero _ m) hf
   | f + 1, m, hf => by
-    rw [exec_for _ _ _ _ _ (hb.tame _) (for_tame hb _)] at hf
+    rw [exec_for _ _ _ _ _ (hb.tame _) (for_tame hb.tame _)] at hf
     have hcf : ccond ctx env f oc m ≠ .error .outOfFuel := by
       intro h'; rw [h'] at hf; exact hf rfl
     have hm := hc.exact hcf
-    rcases hv : condv dm σ m c with y | ⟨x, m1⟩
+    rcases hv : condv (cval dm σ) m c with y | ⟨x, m1⟩
     · exact ⟨_, .forCondErr hv⟩
     · rw [hv] at hm
       rw [ER.ok hm] at hf
@@ -1021,12 +1021,12 @@ theorem for_bwd {oc cs : Option Expr} {c st : Option Ast.Expr} {cb : Stmt} {b : 
         rw [eb] at hf
         rcases rb with ⟨o, m2⟩ | u | _
         · have step : o ≠ .brk → forNext ctx env f oc cs cb m2 ≠ .error .outOfFuel →
-              ∃ r, Exec dm σ m (.for none c st b) r := fun ho hn => by
+              ∃ r, Exec (eff dm σ) (cval dm σ) m (.for none c st b) r := fun ho hn => by
             unfold forNext at hn
             have hsf : cstep ctx env f cs m2 ≠ .error .outOfFuel := by
               intro h'; rw [h'] at hn; exact hn rfl
             have hm2 := hs.exact hsf
-            rcases hsv : stepv dm σ m2 st with y | m3
+            rcases hsv : stepv (eff dm σ) m2 st with y | m3
             · exact ⟨_, .forStepErr hv hx hrb ho hsv⟩
             · rw [hsv] at hm2
               rw [ER.ok hm2] at hn
@@ -1041,11 +1041,11 @@ theorem for_bwd {oc cs : Option Expr} {c st : Option Ast.Expr} {cb : Stmt} {b : 
 
 theorem agree_for_loop {oc cs : Option Expr} {c st : Option Ast.Expr} {cb : Stmt}
     {b : Ast.Stmt} (hc : CondR dm σ ctx env oc c) (hs : StepR dm σ ctx env cs st)
-    (hb : Agree ctx env cb (Exec dm σ · b)) :
-    Agree ctx env (.for oc cs cb) (Exec dm σ · (.for none c st b)) :=
-  ⟨fun _ _ h hu => for_fwd hc hs hb h rfl hu, for_bwd hc hs hb, for_tame hb⟩
+    (hb : Agree ctx env cb (Exec (eff dm σ) (cval dm σ) · b)) :
+    Agree ctx env (.for oc cs cb) (Exec (eff dm σ) (cval dm σ) · (.for none c st b)) :=
+  ⟨fun _ _ h hu => for_fwd hc hs hb h rfl hu, for_bwd hc hs hb, for_tame hb.tame⟩
 
-theorem exec_expr_inv {m : Mem} {e : Ast.Expr} {r : SRes} (h : Exec dm σ m (.expr (some e)) r) :
+theorem exec_expr_inv {m : Mem} {e : Ast.Expr} {r : SRes} (h : Exec (eff dm σ) (cval dm σ) m (.expr (some e)) r) :
     (∃ m', eff dm σ m e = .ok m' ∧ r = .ok .normal m') ∨
       (∃ x, eff dm σ m e = .error x ∧ r = ofErr x) := by
   cases h with
@@ -1056,8 +1056,8 @@ theorem exec_expr_inv {m : Mem} {e : Ast.Expr} {r : SRes} (h : Exec dm σ m (.ex
 expression statement before the loop. -/
 theorem agree_for_init {ie : Expr} {k : IntKind} {i : Ast.Expr} {cl : Stmt}
     {c st : Option Ast.Expr} {b : Ast.Stmt} (hi : EvE ctx env ie k (run dm σ · i))
-    (hl : Agree ctx env cl (Exec dm σ · (.for none c st b))) :
-    Agree ctx env (.seq (.expr ie) cl) (Exec dm σ · (.for (some i) c st b)) := by
+    (hl : Agree ctx env cl (Exec (eff dm σ) (cval dm σ) · (.for none c st b))) :
+    Agree ctx env (.seq (.expr ie) cl) (Exec (eff dm σ) (cval dm σ) · (.for (some i) c st b)) := by
   refine (agree_items_cons (l := 0) (agree_expr hi) (agree_items_one (l := 0) hl)).congr
     fun m r => ⟨fun h => ?_, fun h => ?_⟩
   · cases h with
@@ -1085,13 +1085,13 @@ theorem agree_for_init {ie : Expr} {k : IntKind} {i : Ast.Expr} {cl : Stmt}
       rename_i x
       exact .stop (.exprErr he) (by intro _ h; cases x <;> cases h)
 
-theorem do_tame {ce : Expr} {cb : Stmt} {P : Mem → SRes → Prop} (hb : Agree ctx env cb P) :
+theorem do_tame {ce : Expr} {cb : Stmt} (hb : ∀ f m, Tame (execStmt ctx env f cb none m)) :
     ∀ f m, Tame (execStmt ctx env f (.doWhile cb ce) none m)
   | 0, m => tame_zero _ _
   | f + 1, m => by
     have ih := do_tame (ce := ce) hb f
-    rw [exec_do _ _ _ _ (hb.tame _ _) ih]
-    have hbt := hb.tame f m
+    rw [exec_do _ _ _ _ (hb _ _) ih]
+    have hbt := hb f m
     rcases hx : execStmt ctx env f cb none m with e | ⟨o, m2⟩
     · exact tame_error _
     · rw [hx] at hbt
@@ -1108,27 +1108,27 @@ theorem do_tame {ce : Expr} {cb : Stmt} {P : Mem → SRes → Prop} (hb : Agree 
       | _ => exact hbt
 
 theorem do_fwd {ce : Expr} {c : Ast.Expr} {cb : Stmt} {b : Ast.Stmt}
-    (hc : CondR dm σ ctx env (some ce) (some c)) (hb : Agree ctx env cb (Exec dm σ · b)) :
-    ∀ {m s r}, Exec dm σ m s r → s = .doWhile b c → r ≠ .unseq →
+    (hc : CondR dm σ ctx env (some ce) (some c)) (hb : Agree ctx env cb (Exec (eff dm σ) (cval dm σ) · b)) :
+    ∀ {m s r}, Exec (eff dm σ) (cval dm σ) m s r → s = .doWhile b c → r ≠ .unseq →
       ∃ f, execStmt ctx env f (.doWhile cb ce) none m = coreOut r
   | m, _, _, .doBrk hbody, rfl => fun hu => by
     obtain ⟨g, hg⟩ := hb.fwd m _ hbody (by intro h; cases h)
     refine ⟨g + 1, ?_⟩
-    rw [exec_do _ _ _ _ (hb.tame _ _) (do_tame hb _), hg]
+    rw [exec_do _ _ _ _ (hb.tame _ _) (do_tame hb.tame _), hg]
     rfl
   | m, _, r, .doBodyErr hbody hfl, rfl => fun hu => by
     obtain ⟨g, hg⟩ := hb.fwd m _ hbody hu
     refine ⟨g + 1, ?_⟩
-    rw [exec_do _ _ _ _ (hb.tame _ _) (do_tame hb _), hg]
+    rw [exec_do _ _ _ _ (hb.tame _ _) (do_tame hb.tame _), hg]
     obtain ⟨u, rfl⟩ := coreOut_failed hfl hu
     rfl
   | m, _, _, .doF (o := o) (m' := m') hbody ho hv, rfl => fun hu => by
     obtain ⟨g, hg⟩ := hb.fwd m _ hbody (by intro h; cases h)
     obtain ⟨N, hN⟩ := hc.up m'
     have hm := hN (max g N) (Nat.le_max_right _ _)
-    rw [show condv dm σ m' (some c) = cval dm σ m' c from rfl, hv] at hm
+    rw [show condv (cval dm σ) m' (some c) = cval dm σ m' c from rfl, hv] at hm
     refine ⟨max g N + 1, ?_⟩
-    rw [exec_do _ _ _ _ (hb.tame _ _) (do_tame hb _),
+    rw [exec_do _ _ _ _ (hb.tame _ _) (do_tame hb.tame _),
       exec_up hg (by intro h; cases h) (Nat.le_max_left _ _)]
     cases o with
     | normal | cont =>
@@ -1141,9 +1141,9 @@ theorem do_fwd {ce : Expr} {c : Ast.Expr} {cb : Stmt} {b : Ast.Stmt}
     obtain ⟨g, hg⟩ := hb.fwd m _ hbody (by intro h; cases h)
     obtain ⟨N, hN⟩ := hc.up m'
     have hm := hN (max g N) (Nat.le_max_right _ _)
-    rw [show condv dm σ m' (some c) = cval dm σ m' c from rfl, hv] at hm
+    rw [show condv (cval dm σ) m' (some c) = cval dm σ m' c from rfl, hv] at hm
     refine ⟨max g N + 1, ?_⟩
-    rw [exec_do _ _ _ _ (hb.tame _ _) (do_tame hb _),
+    rw [exec_do _ _ _ _ (hb.tame _ _) (do_tame hb.tame _),
       exec_up hg (by intro h; cases h) (Nat.le_max_left _ _)]
     cases o with
     | normal | cont =>
@@ -1156,9 +1156,9 @@ theorem do_fwd {ce : Expr} {c : Ast.Expr} {cb : Stmt} {b : Ast.Stmt}
     obtain ⟨N, hN⟩ := hc.up m'
     obtain ⟨w, hw⟩ := do_fwd hc hb hrest rfl hu
     have hm := hN (max g (max N w)) (by omega)
-    rw [show condv dm σ m' (some c) = cval dm σ m' c from rfl, hv] at hm
+    rw [show condv (cval dm σ) m' (some c) = cval dm σ m' c from rfl, hv] at hm
     refine ⟨max g (max N w) + 1, ?_⟩
-    rw [exec_do _ _ _ _ (hb.tame _ _) (do_tame hb _),
+    rw [exec_do _ _ _ _ (hb.tame _ _) (do_tame hb.tame _),
       exec_up hg (by intro h; cases h) (by omega)]
     cases o with
     | normal | cont =>
@@ -1178,12 +1178,12 @@ theorem do_fwd {ce : Expr} {c : Ast.Expr} {cb : Stmt} {b : Ast.Stmt}
   | _, _, _, .cont, h | _, _, _, .block _, h => by cases h
 
 theorem do_bwd {ce : Expr} {c : Ast.Expr} {cb : Stmt} {b : Ast.Stmt}
-    (hc : CondR dm σ ctx env (some ce) (some c)) (hb : Agree ctx env cb (Exec dm σ · b)) :
+    (hc : CondR dm σ ctx env (some ce) (some c)) (hb : Agree ctx env cb (Exec (eff dm σ) (cval dm σ) · b)) :
     ∀ f m, execStmt ctx env f (.doWhile cb ce) none m ≠ .error .outOfFuel →
-      ∃ r, Exec dm σ m (.doWhile b c) r
+      ∃ r, Exec (eff dm σ) (cval dm σ) m (.doWhile b c) r
   | 0, m, hf => absurd (exec_zero _ m) hf
   | f + 1, m, hf => by
-    rw [exec_do _ _ _ _ (hb.tame _ _) (do_tame hb _)] at hf
+    rw [exec_do _ _ _ _ (hb.tame _ _) (do_tame hb.tame _)] at hf
     have hbf : execStmt ctx env f cb none m ≠ .error .outOfFuel := by
       intro h'; rw [h'] at hf; exact hf rfl
     obtain ⟨rb, hrb, hor⟩ := hb.exact hbf
@@ -1192,14 +1192,14 @@ theorem do_bwd {ce : Expr} {c : Ast.Expr} {cb : Stmt} {b : Ast.Stmt}
     rw [eb] at hf
     rcases rb with ⟨o, m2⟩ | u | _
     · have next : o ≠ .brk → doNext ctx env f cb ce m2 ≠ .error .outOfFuel →
-          ∃ r, Exec dm σ m (.doWhile b c) r := fun ho hn => by
+          ∃ r, Exec (eff dm σ) (cval dm σ) m (.doWhile b c) r := fun ho hn => by
         unfold doNext at hn
         have hcf : ccond ctx env f (some ce) m2 ≠ .error .outOfFuel := by
           intro h'; rw [h'] at hn; exact hn rfl
         have hm := hc.exact hcf
         rcases hv : cval dm σ m2 c with y | ⟨x, m3⟩
         · exact ⟨_, .doCondErr hrb ho hv⟩
-        · rw [show condv dm σ m2 (some c) = cval dm σ m2 c from rfl, hv] at hm
+        · rw [show condv (cval dm σ) m2 (some c) = cval dm σ m2 c from rfl, hv] at hm
           rw [ER.ok hm] at hn
           by_cases hx : x = 0
           · subst hx; exact ⟨_, .doF hrb ho hv⟩
@@ -1214,9 +1214,9 @@ theorem do_bwd {ce : Expr} {c : Ast.Expr} {cb : Stmt} {b : Ast.Stmt}
     · exact ⟨_, .doBodyErr hrb rfl⟩
 
 theorem agree_do {ce : Expr} {c : Ast.Expr} {cb : Stmt} {b : Ast.Stmt}
-    (hc : CondR dm σ ctx env (some ce) (some c)) (hb : Agree ctx env cb (Exec dm σ · b)) :
-    Agree ctx env (.doWhile cb ce) (Exec dm σ · (.doWhile b c)) :=
-  ⟨fun _ _ h hu => do_fwd hc hb h rfl hu, do_bwd hc hb, do_tame hb⟩
+    (hc : CondR dm σ ctx env (some ce) (some c)) (hb : Agree ctx env cb (Exec (eff dm σ) (cval dm σ) · b)) :
+    Agree ctx env (.doWhile cb ce) (Exec (eff dm σ) (cval dm σ) · (.doWhile b c)) :=
+  ⟨fun _ _ h hu => do_fwd hc hb h rfl hu, do_bwd hc hb, do_tame hb.tame⟩
 
 /-! ## The elaborator -/
 
@@ -1312,11 +1312,11 @@ theorem inLoop_ok {α : Type} {p : E α} {Q : α → Prop} {s s' : Elab.St} {x :
 theorem body_ok {n : Nat} {b : Ast.Stmt} {s s' : Elab.St} {cs : Stmt}
     (ha : Agrees dm σ s ctx env)
     (ih : ∀ s1 cs s2, Agrees dm σ s1 ctx env → elabStmt n b s1 = .ok (cs, s2) →
-      Keeps s1 s2 ∧ Agree ctx env cs (Exec dm σ · b))
+      Keeps s1 s2 ∧ Agree ctx env cs (Exec (eff dm σ) (cval dm σ) · b))
     (h : inBlock (do return [← elabStmt n b]) s = .ok (cs, s')) :
-    Keeps s s' ∧ Agree ctx env cs (Exec dm σ · b) := by
+    Keeps s s' ∧ Agree ctx env cs (Exec (eff dm σ) (cval dm σ) · b) := by
   obtain ⟨k, css, rfl, hq⟩ := inBlock_ok (Q := fun css => ∃ c, css = [c] ∧
-    Agree ctx env c (Exec dm σ · b)) ha (fun s1 css s2 ha1 hp => by
+    Agree ctx env c (Exec (eff dm σ) (cval dm σ) · b)) ha (fun s1 css s2 ha1 hp => by
       simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure] at hp
       split at hp
       · cases hp
@@ -1371,10 +1371,10 @@ theorem mapM_cond_ok (hs : Sane dm) (hc : ctx.dm = dm) {oc : Option Ast.Expr} {w
 elaborator. -/
 def StmtClaim (dm : DataModel) (σ : Denv) (ctx : Ctx Stmt) (env : C.Env) (n : Nat) : Prop :=
   (∀ st s cs s', stmtOk dm σ st = true → Agrees dm σ s ctx env →
-    elabStmt n st s = .ok (cs, s') → Keeps s s' ∧ Agree ctx env cs (Exec dm σ · st)) ∧
+    elabStmt n st s = .ok (cs, s') → Keeps s s' ∧ Agree ctx env cs (Exec (eff dm σ) (cval dm σ) · st)) ∧
   (∀ items s css s', itemsOk dm σ items = true → Agrees dm σ s ctx env →
     elabItems n items s = .ok (css, s') →
-      Keeps s s' ∧ css.length = items.length ∧ Agree ctx env (seqs css) (ExecItems dm σ · items))
+      Keeps s s' ∧ css.length = items.length ∧ Agree ctx env (seqs css) (ExecItems (eff dm σ) (cval dm σ) · items))
 
 theorem stmtClaim_zero : StmtClaim dm σ ctx env 0 := by
   refine ⟨fun st s cs s' _ _ he => ?_, fun items s css s' _ _ he => ?_⟩
@@ -1396,7 +1396,7 @@ theorem stmtClaim_succ (hs : Sane dm) (hc : ctx.dm = dm) {n : Nat}
       simp only [stmtOk] at hok
       dsimp only at he
       obtain ⟨k, css, rfl, -, hq⟩ := inBlock_ok (Q := fun css => css.length = items.length ∧
-        Agree ctx env (seqs css) (ExecItems dm σ · items)) ha
+        Agree ctx env (seqs css) (ExecItems (eff dm σ) (cval dm σ) · items)) ha
         (fun s1 css s2 ha1 hp => let ⟨k, hl, hq⟩ := ih.2 items s1 css s2 hok ha1 hp; ⟨k, hl, hq⟩) he
       exact ⟨k, agree_block hq⟩
     | expr e =>
@@ -1476,7 +1476,7 @@ theorem stmtClaim_succ (hs : Sane dm) (hc : ctx.dm = dm) {n : Nat}
       rename_i v heq2
       obtain ⟨cb, s2⟩ := v
       cases he
-      obtain ⟨k2, hb⟩ := inLoop_ok (Q := fun cb => Agree ctx env cb (Exec dm σ · b))
+      obtain ⟨k2, hb⟩ := inLoop_ok (Q := fun cb => Agree ctx env cb (Exec (eff dm σ) (cval dm σ) · b))
         (ha.keeps k1) (fun s1 x s2 ha1 hp => body_ok ha1
           (fun s1 cs s2 ha1 hp => ih.1 b s1 cs s2 hok ha1 hp) hp) heq2
       exact ⟨k1.trans k2, agree_while hc1 hb⟩
@@ -1490,7 +1490,7 @@ theorem stmtClaim_succ (hs : Sane dm) (hc : ctx.dm = dm) {n : Nat}
       · cases he
       rename_i v heq
       obtain ⟨cb, s1⟩ := v
-      obtain ⟨k1, hb⟩ := inLoop_ok (Q := fun cb => Agree ctx env cb (Exec dm σ · b)) ha
+      obtain ⟨k1, hb⟩ := inLoop_ok (Q := fun cb => Agree ctx env cb (Exec (eff dm σ) (cval dm σ) · b)) ha
         (fun s1 x s2 ha1 hp => body_ok ha1
           (fun s1 cs s2 ha1 hp => ih.1 b s1 cs s2 hok ha1 hp) hp) heq
       split at he
@@ -1526,7 +1526,7 @@ theorem stmtClaim_succ (hs : Sane dm) (hc : ctx.dm = dm) {n : Nat}
       rename_i v heq4
       obtain ⟨cb, s4⟩ := v
       cases he
-      obtain ⟨k4, hb⟩ := inLoop_ok (Q := fun cb => Agree ctx env cb (Exec dm σ · b))
+      obtain ⟨k4, hb⟩ := inLoop_ok (Q := fun cb => Agree ctx env cb (Exec (eff dm σ) (cval dm σ) · b))
         (((ha.keeps k1).keeps k2).keeps k3) (fun s1 x s2 ha1 hp => body_ok ha1
           (fun s1 cs s2 ha1 hp => ih.1 b s1 cs s2 hob ha1 hp) hp) heq4
       refine ⟨((k1.trans k2).trans k3).trans k4, ?_⟩
@@ -1609,9 +1609,9 @@ and which the core may complete in any way. -/
 theorem elab_stmt (hs : Sane dm) (hc : ctx.dm = dm) {n : Nat} {st : Ast.Stmt}
     {s s' : Elab.St} {cs : Stmt} (hok : stmtOk dm σ st = true) (ha : Agrees dm σ s ctx env)
     (he : elabStmt n st s = .ok (cs, s')) :
-    (∀ m r, Exec dm σ m st r → r ≠ .unseq → ∃ f, execStmt ctx env f cs none m = coreOut r) ∧
+    (∀ m r, Exec (eff dm σ) (cval dm σ) m st r → r ≠ .unseq → ∃ f, execStmt ctx env f cs none m = coreOut r) ∧
     (∀ f m, execStmt ctx env f cs none m ≠ .error .outOfFuel →
-      ∃ r, Exec dm σ m st r ∧ (r = .unseq ∨ execStmt ctx env f cs none m = coreOut r)) :=
+      ∃ r, Exec (eff dm σ) (cval dm σ) m st r ∧ (r = .unseq ∨ execStmt ctx env f cs none m = coreOut r)) :=
   have h := ((stmtClaim hs hc n).1 st s cs s' hok ha he).2
   ⟨h.fwd, fun _ _ hf => h.exact hf⟩
 
@@ -1619,7 +1619,7 @@ theorem elab_stmt (hs : Sane dm) (hc : ctx.dm = dm) {n : Nat} {st : Ast.Stmt}
 gives a core statement that runs out of fuel for every fuel. -/
 theorem elab_stmt_diverges (hs : Sane dm) (hc : ctx.dm = dm) {n : Nat} {st : Ast.Stmt}
     {s s' : Elab.St} {cs : Stmt} (hok : stmtOk dm σ st = true) (ha : Agrees dm σ s ctx env)
-    (he : elabStmt n st s = .ok (cs, s')) {m : Mem} (hd : ∀ r, ¬ Exec dm σ m st r) (f : Nat) :
+    (he : elabStmt n st s = .ok (cs, s')) {m : Mem} (hd : ∀ r, ¬ Exec (eff dm σ) (cval dm σ) m st r) (f : Nat) :
     execStmt ctx env f cs none m = .error .outOfFuel := by
   by_cases h : execStmt ctx env f cs none m = .error .outOfFuel
   · exact h
