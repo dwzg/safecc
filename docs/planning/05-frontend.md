@@ -448,10 +448,22 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      `elab_eff` states that the core expression the elaborator gives has
      the value, memory and undefined behaviour `run` gives, wherever
      `run` does not fail with `unseq`; where it does, the behaviour is
-     undefined and nothing is claimed. Not proved yet: that with no
-     unsequenced accesses every order of evaluation gives the same
-     result, as the standard's unspecified order (§6.5p3) requires of a
-     program whose meaning does not depend on it.
+     undefined and nothing is claimed. The order `run` fixes is no
+     choice of meaning (`safecc.Front.Sem.Order`): `runO` evaluates as
+     `run` does, except that an oracle chooses, at each operator whose
+     operands are unsequenced (§6.5p3) and between the left operand's
+     value computation and the right operand of a compound assignment,
+     which comes first. The theorem `run_order` states that where `run`
+     gives a value, every oracle gives the same value, memory and
+     accesses, and where one oracle gives a value, `run` gives it: an
+     expression that is undefined left to right gives a value in no
+     order. It assumes the objects of distinct identifiers are the same
+     object or do not overlap (`Sep`), and rests on two frame lemmas:
+     an evaluation leaves the objects it does not modify as they were,
+     and commutes with a store to an object it neither reads nor
+     modifies. The orders covered are the choices of which operand of
+     an operator goes first; interleavings of the evaluations of two
+     operands below that are not.
      The third fragment is the statements without declarations built
      from expressions of the fourth: expression and null statements
      (§6.8.3), `if` with and without `else` (§6.8.4.1), `while`, `do`

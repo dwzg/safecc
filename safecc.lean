@@ -137,6 +137,7 @@ import safecc.Front.Sem.Stmt
 import safecc.Front.Sem.ElabStmt
 import safecc.Front.Sem.Effect
 import safecc.Front.Sem.ElabEff
+import safecc.Front.Sem.Order
 import safecc.Front.Wide
 import safecc.Compiler.Registerise
 import safecc.Compiler.RegMem

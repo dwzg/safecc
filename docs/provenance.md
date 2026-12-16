@@ -1085,3 +1085,17 @@ their own (`safecc/Rv/Timed.lean`) was designed for this project.
   modifications, and its modifications still pending; its design, the
   combinators and the proofs were written for this project.
 - **Added:** 2026-12-16.
+
+## The elaborator proved: the order of evaluation (`safecc/Front/Sem/Order.lean`)
+- **Sources:** ISO/IEC 9899:2017 (N2176): the unspecified order of
+  evaluation of operands (§6.5p3), unsequenced accesses (§6.5p2), the
+  sequencing of the update of a compound assignment (§6.5.16p3).
+  M. Norrish, "Deterministic Expressions in C", ESOP 1999: expressions
+  without conflicting accesses between sequence points evaluate to the
+  same result in every order. R. Krebbers, POPL 2014 (above): the
+  non-deterministic order as a choice at each operator.
+- **Notes:** The oracle, the frame lemmas (an evaluation leaves the
+  objects it does not modify, and commutes with a store to an object
+  it does not touch), the memory lemmas they rest on, and the proofs
+  were written for this project.
+- **Added:** 2026-12-16.
