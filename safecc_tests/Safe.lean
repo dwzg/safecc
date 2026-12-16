@@ -212,7 +212,7 @@ def frozen (src : String) : String :=
 #guard ((shrunk "int a[4]; int main(void) { return a[3]; }" 3).splitOn "may be outside the array").length > 1
 #guard ((shrunk "int a[4]; int main(void) { a[3] = 1; return 0; }" 3).splitOn "may be outside the array").length > 1
 #guard ((shrunk "int a[4]; int main(void) { a[3]++; return 0; }" 3).splitOn "may be outside the array").length > 1
-#guard out "int x; int *p = &x; int main(void) { return 0; }" "object p of type"
+#guard out "int *p; int **q = &p; int main(void) { return 0; }" "object q of type"
 #guard out "int g; int main(void) { int x; g = x; return 0; }" "x may be read before"
 #guard prof "long long g = 5; int main(void) { return (int)g; }" Target.rv32 = "in"
 -- arrays of automatic storage duration (C17 6.2.4p6): an element is read
@@ -726,5 +726,35 @@ semantics gives such a program the meaning of the order it evaluates in. -/
 #guard outBody "int x = 1; int *p = &x; return x++ + *p;" "unsequenced"
 #guard prof "static int f(int x) { int *p = &x; return x++ + *p; } int main(void) { return f(1); }" ≠ "in"
 #guard body "int x = 1, y = 2; int *p = &x; return y++ + *p;" = "in"
+
+-- objects of static storage duration of pointer type (stage 30): no
+-- initialiser or a null pointer (6.7.9p10), or the address of an object of
+-- static storage duration, or of a part of one, of the type the pointer
+-- points to (6.6p9, 6.7.9p11); the program reads them and what they point
+-- to, and does not assign them
+#guard prof "static int g = 3; static int *gp = &g; int main(void) { return *gp; }" = "in"
+#guard prof "static int t[4] = {5, 6, 7, 8}; static int *gq = &t[2]; int main(void) { *gq = 1; return t[2]; }" = "in"
+#guard prof "struct s { int a; int b[3]; }; static struct s v; static int *gr = &v.b[1]; int main(void) { return *gr; }" = "in"
+#guard prof "static int t[4]; static int *gp = t; int main(void) { *gp = 1; return t[0]; }" = "in"
+#guard prof "static const char *gs = \"abc\"; int main(void) { return *gs; }" = "in"
+#guard prof "static const int k = 2; static const int *gk = &k; int main(void) { return *gk; }" = "in"
+#guard prof "static const int *gn; int main(void) { return gn == 0; }" = "in"
+#guard prof "static int *gz = 0; int main(void) { if (gz) return *gz; return 0; }" = "in"
+#guard prof "static int *gz = 0; int main(void) { if (gz) return *gz; return 0; }" Target.rv32 = "in"
+#guard prof "static int g; static int *gp = &g; static void set(int *p) { *p = 4; } int main(void) { set(gp); return g; }" = "in"
+#guard prof "static int g; static int *gp = &g; static void bump(void) { *gp += 1; } int main(void) { bump(); return g; }" = "in"
+#guard prof "static int g; static int *gp = &g; int main(void) { int *q = gp; *q = 2; return (gp == &g) + g; }" = "in"
+-- not assigned, not the address of a const object through a pointer that
+-- is not const, nor of an object of another type, nor a pointer to a
+-- pointer, nor a const object of pointer type yet
+#guard out "static int g; static int *gp = &g; int main(void) { gp = 0; return 0; }" "gp is not an object of pointer type of the function"
+#guard out "static int g, h; static int *gp = &g; int main(void) { gp = &h; return *gp; }" "gp is not an object of pointer type of the function"
+#guard out "static const int k = 1; static int *gp = (int *)&k; int main(void) { return *gp; }" "is initialised with an address that is not"
+#guard out "static char *gs = \"abc\"; int main(void) { return *gs; }" "is initialised with an address that is not"
+#guard out "static int g; static long *gp = (long *)&g; int main(void) { return (int)*gp; }" "is initialised with an address that is not"
+#guard out "struct s { char c; int i; }; static struct s v; static char *gc = (char *)&v.i; int main(void) { return *gc; }" "is initialised with an address that is not"
+#guard out "static int g; static int *const gp = &g; int main(void) { return *gp; }" "object gp of type int * is not in the profile"
+#guard out "static int g; static int *gp = &g; static int *f(void) { return gp; } int main(void) { return *f(); }" "the pointer gp is returned"
+#guard out "static int g; static int *gp = &g; int main(void) { return gp[0]; }" "a subscript of the pointer gp"
 
 end SafeTests

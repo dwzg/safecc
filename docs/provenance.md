@@ -992,6 +992,13 @@ as a test, and no code was taken from gcc or its libraries.
   (`AtOK`, `Vars.point`, `Vars.target`, `evalLv_alias`) are this
   project's own; no paper and no other compiler or verifier was
   consulted.
+  Stage 30 (pointers of static storage duration) is from C17 §6.2.4p3
+  (static storage duration), §6.6p9 (address constants), §6.7.9p10 and
+  p11 (initialisation), §6.3.2.3p2 and p3, §6.4.5p6, §6.5.2.1p2 and
+  §6.5.2.3p3 (subobjects). The rule (`globVar`, `ptrInit`, `globPtrOk`,
+  `subAt`) and its proof (`subAt_sub`, `Var.unptr`, `PtrsAt`,
+  `Vars.lookup_inj`, `Vars.unptr_up`, `startup_good`) are this project's
+  own; no paper and no other compiler or verifier was consulted.
 - **Added:** 2026-12-13.
 
 ## The Sail bridge (`bridge/`, `scripts/sail-model.sh`, `scripts/sail-generate.sh`)

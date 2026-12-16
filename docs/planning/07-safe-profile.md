@@ -1142,6 +1142,49 @@ it points to. An object of the function lives until its block ends
 A pointer that may point to one of two objects, comparisons of such
 pointers, and pointers to pointers are not in the profile yet.
 
+## Pointers of static storage duration (stage 30)
+
+`static int g; static int *gp = &g;`: an object of static storage
+duration of pointer type (§6.2.4p3). Its lifetime is the whole execution,
+so what it holds must be valid in every function, and start-up, not a
+statement, gives it its value (§6.7.9p10, p11; §5.1.2p1).
+
+- **The check.** An object of static storage duration of the type
+  pointer to an integer type or to an aggregate of the profile, not
+  itself `const` (`globVar`). Its initialiser is none, a null pointer
+  constant (the front end writes the integer zero of a pointer's size,
+  `ptrInit`), or an address constant (§6.6p9): the address of an object
+  of static storage duration of the scope that is not a pointer, plus an
+  offset where that object has a subobject of the type the pointer points
+  to (`globPtrOk`, `subAt`: the object itself, an element of an array
+  subobject, a member of a structure subobject). The pointed-to object is
+  not `const` unless the pointer points to a `const` type (§6.3.2.3p2);
+  a string literal (§6.4.5p6) is a `const` array, so `const char *s =
+  "abc";` is in and `char *s = "abc";` is out. The entry is an assigned
+  pointer (`Var.agg`), so the rules for pointers read it, compare it and
+  pass it, and `*gp` is the object it points to. No rule assigns an
+  object of static storage duration of pointer type, so a call cannot
+  change it, and `Frame` keeps it as it is.
+- **The proof.** Start-up (`startup_good`) now gives the scope's meaning
+  (`Vars`) at the bound of all allocations it made, so that a pointer
+  entry may point to any object of static storage duration
+  (`Pointee`). It stores the address of a pointer before it stores the
+  integer initialisers of what the pointer points to, and before it makes
+  the `const` objects read-only, which no rule of `Pres` preserves. So
+  while start-up runs, the scope has the pointer entries unassigned
+  (`Var.unptr`, `Le.unptr`), and what the objects hold is kept apart: a
+  null pointer, or the address of its initialiser (`PtrsAt`). Every store
+  start-up makes is to one object, which other names do not denote
+  (`Vars.lookup_inj`). At the end, the object the address designates is
+  assigned and of the right type, and the pointer entries become assigned
+  (`Vars.unptr_up`).
+
+A pointer of static storage duration that the program assigns needs a
+frame (`Frame`) that lets a call change it while it keeps pointing to an
+object of static storage duration; `const` pointers need a read-only
+room for a pointer. Both are not in the profile yet; nor are arrays of
+pointers.
+
 ## The proof
 
 Three results are joined (`safecc.Safe.Thm`).
