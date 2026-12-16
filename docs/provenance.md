@@ -985,6 +985,13 @@ as a test, and no code was taken from gcc or its libraries.
   §6.9.1p10. The rule (`Var.fn`, `chkFnArg`) and its proof (`Typing.fn`,
   `FunOK`, `FnArgs`, `sound_fnArg`, `evalRv_fnVar`) are this project's
   own; no paper and no other compiler or verifier was consulted.
+  Stage 29 (pointers to objects of the function) is from C17 §6.2.4p2
+  and p6 (lifetimes, indeterminate pointers), §6.5.3.2p3 and p4 (`&` and
+  `*`), §6.5.16.1p1, §6.3.2.3p2 and §6.5p2. The rule (`Var.tgt`,
+  `Scope.pos`, `Scope.point`, `Scope.target`, `ownAt`) and its proof
+  (`AtOK`, `Vars.point`, `Vars.target`, `evalLv_alias`) are this
+  project's own; no paper and no other compiler or verifier was
+  consulted.
 - **Added:** 2026-12-13.
 
 ## The Sail bridge (`bridge/`, `scripts/sail-model.sh`, `scripts/sail-generate.sh`)

@@ -356,7 +356,7 @@ def frozen (src : String) : String :=
 #guard prof "static int f(const int *p, int *q, int c) { const int *r = 0; if (c) r = p; else r = q; return *r; } int main(void) { int x = 1; return f(&x, &x, 1); }" Target.rv32 = "in"
 #guard prof "struct s { int a; }; static void f(struct s *p, struct s *q) { struct s *t; t = p; t->a = 2; t = q; t->a = 3; } int main(void) { struct s x = {1}, y = {1}; f(&x, &y); return x.a + y.a; }" = "in"
 #guard prof "static int f(const int *p) { int s = 0; for (int i = 0; i < 2; i++) { const int *q; q = p; s += *q; } return s; } int main(void) { int x = 1; return f(&x); }" = "in"
-#guard out "int main(void) { int x = 1; int *p = &x; return *p; }" "x is not an object of static storage duration"
+#guard prof "int main(void) { int x = 1; int *p = &x; return *p; }" = "in"
 #guard out "static int f(const int *q) { const int *p; return *p; } int main(void) { int x = 1; return f(&x); }" "p is not a pointer to an object of the profile"
 #guard out "static int f(int c, const int *q) { const int *p; if (c) p = q; return *p; } int main(void) { int x = 1; return f(1, &x); }" "p is not a pointer to an object of the profile"
 -- an assignment to a pointer inside an expression is not in the profile
@@ -377,9 +377,9 @@ def frozen (src : String) : String :=
 -- an object of a block declared static has static storage duration too
 #guard prof "static int f(void) { static int s = 1; int *p = &s; return *p; } int main(void) { return f(); }" = "in"
 #guard prof "static int t[2][3]; static int f(void) { const int *r = t[1]; return *r; } int main(void) { t[1][0] = 4; return f(); }" = "in"
--- not an object of the function, whose lifetime ends (6.2.4p2), not one
--- that is hidden, and not const taken away
-#guard out "static int g; int main(void) { int g = 1; int *p = &g; return *p; }" "is not an object of static storage duration"
+-- not const taken away; the `g` declared in the block is an object of
+-- the function, which the pointer points to (stage 29)
+#guard prof "static int g; int main(void) { int g = 1; int *p = &g; return *p; }" = "in"
 #guard out "static const int k = 4; int main(void) { int *p = (int *)&k; return *p; }" "takes const away"
 #guard out "struct s { int a; int b; }; static int f(const struct s *p) { const int *q = &p->b; int *r = (int *)q; return *r; } int main(void) { struct s x = {1, 2}; return f(&x); }" "takes const away"
 -- a function returns a null pointer or a pointer to an object of static
@@ -532,7 +532,7 @@ def frozen (src : String) : String :=
 #guard outBody "int a[2] = {1, 2}; int *p = a; return *p;" "a is not an object of static storage duration"
 #guard prof "static int f(int a[2]) { return 0; } int main(void) { return f(0); }" = "in"
 #guard body "int a[300] = {0}; return a[299];" = "in"
-#guard outBody "int x = 1; int *p = &x; return *p;" "x is not an object of static storage duration"
+#guard body "int x = 1; int *p = &x; return *p;" = "in"
 #guard outBody "double d = 1.5; return (int)d;" "__safecc_fp_"
 #guard body "int x = 0; l: x++; if (x < 3) goto l; return x;" = "in"
 -- goto (stage 15): a label is checked from what every jump to it brings
@@ -694,5 +694,37 @@ semantics gives such a program the meaning of the order it evaluates in. -/
 -- object that is assigned
 #guard out "static void set(int *p) { *p = 1; } static int app(void (*f)(int *)) { int x; f(&x); return x; } int main(void) { return app(set); }" "is passed through f"
 #guard prof "static void set(int *p) { *p = 1; } static int app(void (*f)(int *)) { int x = 0; f(&x); return x; } int main(void) { return app(set); }" = "in"
+
+-- pointers to objects of the function (stage 29): `p = &y` for an object
+-- `y` declared before `p`, in its block or one around it, so that `y`
+-- lives as long as `p` (6.2.4p2, p6); the scope records which object `p`
+-- points to, and `*p` is that object (6.5.3.2p4): read, assigned, or
+-- passed as its address
+#guard body "int x = 1; int *p = &x; *p = 2; return x;" = "in"
+#guard body "int x = 1; int *p = &x; *p += 2; return *p;" = "in"
+#guard body "int x = 1; int *p = &x; x = 5; return *p;" = "in"
+#guard body "int x = 1; const int *c = &x; return *c;" = "in"
+#guard body "int x = 1; int *p = &x; int *r; r = p; *r = 5; return x;" = "in"
+#guard body "int x = 1, y = 2; int *p = &x; *p = 3; p = &y; *p = 4; return x + y;" = "in"
+#guard body "int s = 0; int *p = &s; for (int i = 0; i < 4; i++) *p += i; return s;" = "in"
+#guard body "struct s { int a; int b; } v = {1, 2}; struct s *q = &v; q->a = 3; return v.a + q->b;" = "in"
+#guard body "struct s { int a; int b[2]; } v = {1, {2, 3}}; struct s *q = &v; q->b[1] = 5; return v.b[1] + q->a;" = "in"
+#guard body "int x = 1; int *p = &x; p = 0; return x;" = "in"
+#guard prof "static void set(int *p) { *p = 7; } int main(void) { int x = 0; int *p = &x; set(p); return x; }" = "in"
+#guard prof "static int f(int *__counted_by(n) p, int n) { return n; } int main(void) { int x = 3; int *p = &x; return f(p, 1); }" = "in"
+#guard prof "static int f(int x) { int *p = &x; *p = 2; return x; } int main(void) { return f(1); }" = "in"
+-- not an object that may be unassigned, not one whose lifetime ends
+-- before the pointer's, not one of two the pointer may point to, not a
+-- const object through a pointer that is not const
+#guard prof "static void set(int *p) { *p = 7; } int main(void) { int x; int *p = &x; set(p); return x; }" ≠ "in"
+#guard outBody "int x; int *p = &x; return *p;" "x may be read before it is assigned"
+#guard outBody "int *p; { int x = 1; p = &x; } return *p;" "nor an object of the function declared before the pointer"
+#guard outBody "int x = 1, y = 2; int *p = &x; if (y) p = &y; return *p;" "p is not a pointer to an object of the profile"
+#guard outBody "const int x = 1; int *p = (int *)&x; *p = 2; return x;" "takes const away"
+#guard outBody "int x = 1; int *p = &x; return p == &x;" "p is not a pointer that has been assigned"
+-- `*p` is `x`, so `x++ + *p` reads `x` unsequenced with its change (6.5p2)
+#guard outBody "int x = 1; int *p = &x; return x++ + *p;" "unsequenced"
+#guard prof "static int f(int x) { int *p = &x; return x++ + *p; } int main(void) { return f(1); }" ≠ "in"
+#guard body "int x = 1, y = 2; int *p = &x; return y++ + *p;" = "in"
 
 end SafeTests
