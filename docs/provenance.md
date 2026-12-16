@@ -1020,3 +1020,19 @@ base address, the size and the offsets of `msip`, `mtimecmp` and
 `clint_tick_clock`; the oracle for a run whose steps have inputs of
 their own (`safecc/Rv/Timed.lean`) was designed for this project.
 - **Added:** 2026-12-12.
+
+## The elaborator proved: integer expressions (`safecc/Front/Sem/Int.lean`, `safecc/Front/Sem/ElabInt.lean`)
+- **Sources:** ISO/IEC 9899:2017 (N2176): the types of constants
+  (§6.4.4.1p5, §6.4.4.4p10) and of enumeration constants (§6.4.4.3p2,
+  §6.7.2.2p2); the integer promotions and the usual arithmetic
+  conversions (§6.3.1.1p2, §6.3.1.8p1); conversions between integer
+  types (§6.3.1.3); the operators of §6.5.3.3 and §6.5.5 to §6.5.15 and
+  §6.5.17, with the operands each evaluates; undefined behaviour of
+  §6.5p5, §6.5.5p5 and §6.5.7p3, p4. No paper.
+- **Notes:** The semantics of the fragment (`ty`, `val`) is written from
+  these clauses, independently of the elaborator: an operand is converted
+  by `DataModel.convert` to the type the operator says, and the
+  undefined behaviour is the one the core semantics names. The theorem
+  is stated with the core interpreter's `evalRv` and holds for every
+  amount of fuel above a bound.
+- **Added:** 2026-12-16.

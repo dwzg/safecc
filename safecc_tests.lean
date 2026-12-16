@@ -22,6 +22,7 @@ import safecc_tests.Bound
 import safecc_tests.Wide
 import safecc_tests.Link
 import safecc_tests.Ieee
+import safecc_tests.Sem
 /-!
 # safecc tests
 

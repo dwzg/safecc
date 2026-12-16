@@ -36,8 +36,12 @@ repository has:
   Annex A.2 (`safecc --parse FILE`, `parse_sound`);
 - the elaborator, from syntax trees to the core language, with every
   implicit conversion written out and the constraints of clause 6
-  checked (tested against gcc and clang, not proved; what is not
-  supported is rejected, with the line of the source); `float`,
+  checked (tested against gcc and clang; what is not supported is
+  rejected, with the line of the source); proved, so far, on integer
+  expressions without side effects: a semantics of them written from
+  clause 6.5 (`safecc.Front.Sem.val`) and the theorem that the core
+  expression the elaborator gives has its value or its undefined
+  behaviour (`elab_int`); `float`,
   `double` and `long double` (binary128) are computed by functions on
   their IEEE 754 encodings, after a model in Lean (`safecc.C.Ieee`);
 - the compiler as one function from a core program to an ELF executable
