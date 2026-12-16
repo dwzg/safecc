@@ -25,6 +25,10 @@ points to.
   `--E` are `E += 1` and `E -= 1` (§6.5.3.1p2), and `E++` and `E--` have
   the value the object had (§6.5.2.4p2). These are `update` of the
   second fragment, on the object the lvalue designates.
+- On an object of pointer type, `E1 += E2` and `E1 -= E2` move the
+  pointer `E2` elements forward or back (§6.5.16.2p1, p3; §6.5.6p8), and
+  so do `++` and `--` by one element (§6.5.3.1p2, §6.5.2.4p2):
+  `pupdate`.
 
 The operands have no side effects, so the order in which they are
 evaluated (§6.5.16p3, §6.5p3) does not matter.
@@ -56,10 +60,17 @@ def asgTy : Ast.Expr → Option CType
         match cr.vt with
         | .int _ => some (.int k)
         | _ => none
+      | some aop, some (.lv (.pointer q t) false), some cr =>
+        if aop = .add ∨ aop = .sub then
+          match cr.vt with
+          | .int _ => some (.pointer q t)
+          | _ => none
+        else none
       | _, _, _ => none
   | .prefix _ l | .postfix _ l =>
     match pty dm σ l with
     | some (.lv (.int k) false) => some (.int k)
+    | some (.lv (.pointer q t) false) => some (.pointer q t)
     | _ => none
   | _ => none
 
@@ -71,6 +82,18 @@ def pstore (m : Mem) (t : CType) (p : Pointer) (v : SV) : Except UB Mem :=
   | .int k => m.storeBytes p (Mem.encodeInt (dm.sizeOf k) (dm.convert k v.toInt)) (dm.sizeOf k)
   | .pointer .. => m.storeBytes p (Mem.encodePtr dm.sizeofPointer v.toPtr) dm.sizeofPointer
   | _ => .ok m
+
+/-- `E1 += n` on the object of type `q t *` at `p`, `n` given by `y`
+(§6.5.16.2p3): the pointer `E1` holds is moved by `n` elements
+(§6.5.6p8) and stored. The value is the new pointer, or for a postfix
+operator the old one (§6.5.2.4p2). -/
+def pupdate (m : Mem) (q : Quals) (t : CType) (p : Pointer) (post : Bool)
+    (y : Mem → Except UB Int) : Except UB (SV × Mem) := do
+  let old ← readPtr dm m p
+  let n ← y m
+  let new ← m.ptrAdd old n (szOf dm σ.tags t)
+  let m' ← pstore dm m (.pointer q t) p (.ptr new)
+  pure (.ptr (if post then old else new), m')
 
 /-- The value an assignment of the fragment gives, and the memory after
 it; or the undefined behaviour of its evaluation (§6.5.16, §6.5.2.4,
@@ -94,6 +117,10 @@ def asg (m : Mem) (e : Ast.Expr) : Except UB (SV × Mem) :=
         let p ← ev dm σ m l
         let (x, m') ← update dm m k p.toPtr aop false kr (fun m => SV.toInt <$> pval dm σ m r)
         pure (.int x, m')
+      | .pointer q t', some aop, some (.int _) => do
+        let p ← ev dm σ m l
+        pupdate dm σ m q t' p.toPtr false fun m =>
+          (fun x => if aop = .sub then -x else x) <$> SV.toInt <$> pval dm σ m r
       | _, _, _ => .error .outOfBounds
   | .prefix dec l, some (.int k) => do
     let p ← ev dm σ m l
@@ -103,6 +130,12 @@ def asg (m : Mem) (e : Ast.Expr) : Except UB (SV × Mem) :=
     let p ← ev dm σ m l
     let (x, m') ← update dm m k p.toPtr (if dec then .sub else .add) true .int (fun _ => pure 1)
     pure (.int x, m')
+  | .prefix dec l, some (.pointer q t) => do
+    let p ← ev dm σ m l
+    pupdate dm σ m q t p.toPtr false fun _ => pure (if dec then -1 else 1)
+  | .postfix dec l, some (.pointer q t) => do
+    let p ← ev dm σ m l
+    pupdate dm σ m q t p.toPtr true fun _ => pure (if dec then -1 else 1)
   | _, _ => .error .outOfBounds
 
 end safecc.Front.Sem

@@ -471,9 +471,35 @@ def run1 (e r : Ast.Expr) : Except UB (Int × Int) := do
 -- §6.5.3.1p2 and §6.5.2.4p2: `++E` has the new value, `E--` the old one
 #guard run1 (.prefix false (idx p (c 1))) (idx a (c 2)) matches .ok (31, 31)
 #guard run1 (.postfix true (idx (mem s' "y") (c 1))) (idx (mem s' "y") (c 1)) matches .ok (8, 7)
--- outside the fragment: `++` on a `const` member, `+=` on a pointer
+-- outside the fragment: `++` on a `const` member, `*=` on a pointer
 #guard asgTy dm σp (.prefix false (mem s' "x")) matches none
-#guard asgTy dm σp (casn "+=" p (c 1)) matches none
+#guard asgTy dm σp (casn "*=" p (c 1)) matches none
+
+/-- The address the pointer `e` holds after `l`, and the address `l`
+gives, relative to `a`. -/
+def runP (l e : Ast.Expr) : Except UB (Int × Int) := do
+  let (w, m') ← asg dm σp sm.1 l
+  let x : Int := match w with
+    | .ptr q => q.addr - pbase
+    | _ => -1000
+  match ← pval dm σp m' e with
+  | .ptr q => return (x, q.addr - pbase)
+  | .int y => return (x, y)
+  | _ => return (x, 0)
+
+-- §6.5.16.2p3, §6.5.6p8: `p += n` moves `p` by `n` elements
+#guard runP (casn "+=" p (c 1)) p matches .ok (8, 8)
+#guard runP (casn "-=" p (c 1)) (deref p) matches .ok (0, 10)
+#guard runP (casn "+=" p (c 2)) p matches .ok (12, 12)
+#guard runP (casn "+=" p (c 3)) p matches .error .outOfBounds
+#guard runP (casn "-=" p (neg (c 2))) (deref p) matches .error _
+-- §6.5.3.1p2, §6.5.2.4p2: `++p` has the new pointer, `p--` the old one
+#guard runP (.prefix false p) (deref p) matches .ok (8, 30)
+#guard runP (.postfix true p) (deref p) matches .ok (4, 10)
+-- through a member: `s.q` points to `a[2]`
+#guard runP (.prefix true (mem s' "q")) (deref (mem s' "q")) matches .ok (4, 20)
+-- a pointer to an object that is no array may point one past it (§6.5.6p7)
+#guard (runP (.postfix false ps) ps).toOption.isSome
 
 /-- The theorem applies: the core expression the elaborator gives for an
 assignment of the fragment gives the value and the memory `asg` gives. -/

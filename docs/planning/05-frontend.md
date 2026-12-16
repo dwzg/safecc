@@ -542,7 +542,11 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      `E1 = E1 op (E2)` with `E1` evaluated once (§6.5.16.2p3), and
      `++`, `--` are `+= 1`, `-= 1` with the new or the old value
      (§6.5.3.1p2, §6.5.2.4p2): the `update` of the second fragment, on
-     the object the lvalue designates. The theorem `elab_pasg`
+     the object the lvalue designates. On a pointer object, `+=`, `-=`,
+     `++` and `--` move the pointer by elements (§6.5.16.2p3,
+     §6.5.6p8; `pupdate`); as for `p - n`, the core program negates
+     the integer in `ptrdiff_t`, so this too is a refinement. The
+     theorem `elab_pasg`
      (`safecc.Front.Sem.ElabPAssign`) states that the core expression
      the elaborator gives yields that value and that memory, under the
      hypotheses of `elab_ptr`.

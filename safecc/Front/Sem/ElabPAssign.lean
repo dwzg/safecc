@@ -156,11 +156,95 @@ theorem MEv.assignOp (hs : Sane dm) (hc : ctx.dm = dm) {lk ck kr : IntKind}
         sizeAlign, hc, h3, hold, Interp.asInt, Interp.asIntOf, Interp.assignOpVal, hsh, hres,
         Interp.storeVal, hm1, set, StateT.set, MonadStateOf.set, convert_convert hs]
 
+theorem MEv.ptrAssignAdd (hc : ctx.dm = dm) {q : Quals} {t : CType} {k : IntKind} {a : Nat}
+    {post : Bool} (hsz : sizeAlign ctx.dm ctx.tenv t = some (szOf dm σ.tags t, a))
+    {ce1 ce2 : Expr} {r1 r2 : Mem → Except UB SV} (h1 : LEv dm ctx env ce1 r1)
+    (h2 : REv dm ctx env ce2 (.int k) r2) :
+    MEv dm ctx env (.ptrAssignAdd t post ce1 ce2) (.pointer q t) (fun m => do
+      let p ← r1 m
+      pupdate dm σ m q t p.toPtr post fun m => SV.toInt <$> r2 m) := by
+  obtain ⟨N1, hN1⟩ := h1
+  obtain ⟨N2, hN2⟩ := h2
+  refine ⟨N1 + N2 + 1, fun f hf m hm w m' hr => ?_⟩
+  obtain ⟨p, hp, hr⟩ := mbind_ok.1 hr
+  simp only [pupdate] at hr
+  obtain ⟨old, hold, hr⟩ := mbind_ok.1 hr
+  obtain ⟨x, hx, hr⟩ := mbind_ok.1 hr
+  obtain ⟨new, hnew, hr⟩ := mbind_ok.1 hr
+  obtain ⟨m1, hm1, hr⟩ := mbind_ok.1 hr
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hr
+  obtain ⟨rfl, rfl⟩ := hr
+  obtain ⟨b, rfl, hq⟩ := hN1 (f - 1) (by omega) m hm p hp
+  cases hv : r2 m with
+  | error u => simp [hv, Functor.map, Except.map] at hx
+  | ok v =>
+  simp only [hv, Functor.map, Except.map, Except.ok.injEq] at hx
+  subst hx
+  obtain ⟨hfv, hv'⟩ := hN2 (f - 1) (by omega) m hm v hv
+  obtain ⟨y, rfl, -⟩ := hfv.int
+  refine ⟨trivial, ?_⟩
+  have hsz' : sizeAlign dm ctx.tenv t = some (szOf dm σ.tags t, a) := by rw [hc] at hsz; exact hsz
+  obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+  rw [evalRv]
+  simp only [Nat.add_sub_cancel] at hq hv'
+  simp only [SV.toPtr] at hold hm1
+  simp only [SV.toInt_int] at hnew
+  simp only [pstore, SV.toPtr] at hm1
+  unfold readPtr at hold
+  cases h3 : m.loadBytes b dm.sizeofPointer dm.sizeofPointer with
+  | error u => simp [h3, bind, Except.bind] at hold
+  | ok bs =>
+    simp only [h3, bind, Except.bind] at hold
+    ev_simp [hq, hv', toVal, SV.toInt, SV.toPtr, Interp.loadPtr, Interp.loadVal,
+      Interp.sizeAlignOf, sizeAlign, hc, h3, hold, Interp.asInt, Interp.asPtr,
+      Interp.ptrAssignAddVal, hsz', hnew, Interp.storeVal, hm1, set, StateT.set, MonadStateOf.set]
+
 theorem MEv.mono {ce : Expr} {t : CType} {r r' : Mem → Except UB (SV × Mem)}
     (h : MEv dm ctx env ce t r)
     (hr : ∀ m, Small dm m → ∀ x, r' m = .ok x → r m = .ok x) : MEv dm ctx env ce t r' := by
   obtain ⟨N, hN⟩ := h
   exact ⟨N, fun f hf m hm v m' hv => hN f hf m hm v m' (hr m hm _ hv)⟩
+
+theorem MEv.ptrAssignSub (hs : PSane dm) (hc : ctx.dm = dm) {q : Quals} {t : CType}
+    {k : IntKind} {a : Nat} {post : Bool}
+    (hsz : sizeAlign ctx.dm ctx.tenv t = some (szOf dm σ.tags t, a)) (hpos : 0 < szOf dm σ.tags t)
+    {ce1 : Expr} {v2 : EV} {r1 r2 : Mem → Except UB SV} (ht : v2.t = .int k)
+    (h1 : LEv dm ctx env ce1 r1) (h2 : REv dm ctx env v2.e (.int k) r2) :
+    MEv dm ctx env (.ptrAssignAdd t post ce1 (.unop .neg (pdKind dm) (Elab.toKind (pdKind dm) v2)))
+      (.pointer q t) (fun m => do
+        let p ← r1 m
+        pupdate dm σ m q t p.toPtr post fun m => (fun x => -x) <$> SV.toInt <$> r2 m) := by
+  refine (MEv.ptrAssignAdd (q := q) (post := post) hc hsz h1
+    (REv.neg hs.sane hc (REv.toKind hs.sane hc ht h2))).mono fun m hm x hx => ?_
+  obtain ⟨p, hp, hx⟩ := mbind_ok.1 hx
+  simp only [pupdate] at hx
+  obtain ⟨old, hold, hx⟩ := mbind_ok.1 hx
+  obtain ⟨n, hn, hx⟩ := mbind_ok.1 hx
+  obtain ⟨new, hnew, hx⟩ := mbind_ok.1 hx
+  cases hv : r2 m with
+  | error u => simp [hv, Functor.map, Except.map] at hn
+  | ok w =>
+  simp only [hv, Functor.map, Except.map, Except.ok.injEq] at hn
+  subst hn
+  obtain ⟨b1, b2⟩ := ptrAdd_bound hm hpos hnew
+  have hsg := hs.signed
+  have hw := hs.sane.width (pdKind dm)
+  have hr : dm.inRange (pdKind dm) w.toInt := by
+    unfold DataModel.inRange DataModel.minValue DataModel.maxValue
+    unfold DataModel.maxValue at b1 b2
+    simp only [hsg, ite_true] at b1 b2 ⊢
+    omega
+  have hr' : dm.inRange (pdKind dm) (-w.toInt) := by
+    unfold DataModel.inRange DataModel.minValue DataModel.maxValue
+    unfold DataModel.maxValue at b1 b2
+    simp only [hsg, ite_true] at b1 b2 ⊢
+    omega
+  have hng : dm.neg (pdKind dm) w.toInt = .ok (-w.toInt) := by
+    simp [DataModel.neg, DataModel.wrapOrOverflow, hsg, hr']
+  simp only [hp, pupdate, hold, hv, Except.bind, dm.convert_of_inRange _ _ hw hr, SV.toInt_int,
+    hng, Except.map, Functor.map, bind]
+  simp only [hnew, bind, Except.bind] at hx ⊢
+  exact hx
 
 /-- The checks of a modifiable lvalue (§6.5.16p2) leave the elaborator's
 state as it is. -/
@@ -211,6 +295,31 @@ theorem assignOpEV_int' {op : DataModel.ArithOp} {post : Bool} {l r v0 : EV} {s 
     cases hs : op.isShift <;>
       simp [hs, StateT.bind, Except.bind, kindOf_int hr, StateT.pure, pure, Except.pure, bind] at h <;>
       exact ⟨h.2.symm, h.1.symm⟩
+
+theorem assignOpEV_ptr (hs : PSane dm) {op : DataModel.ArithOp} {post : Bool} {l r v0 : EV}
+    {s s1 : Elab.St} {q : Quals} {t : CType} {rk : IntKind} (ha : PAgrees dm σ s ctx env)
+    (ht : l.t = .pointer q t) (hot : objTy σ.tags t = true) (hv : l.volatile = false)
+    (hr : r.t = .int rk) (hop : op = .add ∨ op = .sub)
+    (h : assignOpEV op post l r s = .ok (v0, s1)) :
+    s1 = s ∧ v0 = { e := .ptrAssignAdd t post l.e (if op = .sub then
+        .unop .neg (pdKind dm) (Elab.toKind (pdKind dm) r) else r.e), t := l.t } := by
+  unfold assignOpEV at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  cases hR : requireModifiable l s with
+  | error e => rw [hR] at h; cases h
+  | ok us =>
+    obtain ⟨u, s2⟩ := us
+    have := requireModifiable_st hR
+    subst this
+    rw [hR] at h
+    have hne : (op != .add && op != .sub) = false := by rcases hop with rfl | rfl <;> rfl
+    simp only [get, getThe, MonadStateOf.get, StateT.get, pure, Except.pure, ht, hr, isFloat,
+      isInt, Bool.or_false, Bool.and_false, Bool.false_eq_true, ↓reduceIte, hne, hv,
+      objTy_isComplete hs hot s2 ha, StateT.bind
+      ] at h
+    rcases hop with rfl | rfl <;>
+      simp [bind, Except.bind, kindOf_int hr, StateT.bind, StateT.pure, pure, Except.pure] at h <;>
+      exact ⟨h.2.symm, by rw [← h.1]; simp [ha.dm, pdKind_eq, ht]⟩
 
 theorem elab_pasg (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {n : Nat} {s s' : Elab.St}
     {t : CType} {v : EV} (ha : PAgrees dm σ s ctx env) (ht : asgTy dm σ e = some t)
@@ -350,6 +459,45 @@ theorem elab_pasg (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {n : Nat} {s
               rw [← hx, ← hu.1, ← hu.2]
               simp [hp, h1', SV.toInt_int, hres, hm3, bind, Except.bind, pure, Except.pure]
         · cases ht
+      · rename_i aop q t' cr haop hpl hpr
+        split at ht
+        · rename_i has
+          split at ht
+          · rename_i kr hvt
+            cases ht
+            rw [elabExpr] at he
+            split at he <;> try contradiction
+            all_goals (rename_i hx; cases hx)
+            all_goals try exact absurd rfl hop
+            el_simp at he
+            obtain ⟨⟨l1, s1⟩, h1, he⟩ := bind_ok.1 he
+            obtain ⟨⟨r0, s3⟩, h3, he⟩ := bind_ok.1 he
+            obtain ⟨⟨r1, s4⟩, h4, he⟩ := bind_ok.1 he
+            simp only [assignArith_eq, haop] at he
+            have hw : Cl.WF σ.tags (.lv (.pointer q t') false) := pty_wf l hpl
+            simp only [Cl.WF, objTy, Bool.and_eq_true, Bool.not_eq_true'] at hw
+            obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := elab_ptr hs hc l n ha hpl h1
+            have ha1 := ha.keep k1
+            obtain ⟨k2, -, -, t2, ev2⟩ := (elab_ptr hs hc r n ha1 hpr h3).rval hs hc ha1 hpr h4
+            rw [hvt] at t2 ev2
+            obtain ⟨rfl, rfl⟩ := assignOpEV_ptr hs (ha1.keep k2) t1 hw.2 vol1 t2 has he
+            obtain ⟨sz, hsz, hpos⟩ := objTy_size hs σ.tags ha.pos t' hw.2
+            have hsz' : sizeAlign ctx.dm ctx.tenv t' = some (szOf dm σ.tags t', sz) := by
+              rw [hc, ha.ctenv]; exact hsz
+            refine ⟨t1, ?_⟩
+            rcases has with rfl | rfl
+            · simp only [reduceCtorEq, ↓reduceIte]
+              refine (MEv.ptrAssignAdd (q := q) hc hsz' ev1 ev2).mono fun m _ x hx => ?_
+              simp only [asg, ht0, hop, ↓reduceIte, haop, hpr, Option.map_some, hvt,
+                reduceCtorEq] at hx
+              simpa only [Bool.false_eq_true, ↓reduceIte, id_map'] using hx
+            · simp only [↓reduceIte]
+              refine (MEv.ptrAssignSub (q := q) hs hc hsz' hpos t2 ev1 ev2).mono
+                fun m _ x hx => ?_
+              simp only [asg, ht0, hop, ↓reduceIte, haop, hpr, Option.map_some, hvt] at hx
+              exact hx
+          · cases ht
+        · cases ht
       · cases ht
   case «prefix» dec l =>
     have ht0 := ht
@@ -383,6 +531,35 @@ theorem elab_pasg (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {n : Nat} {s
         simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hu
         rw [← hx, ← hu.1, ← hu.2]
         simp [hp, h1', SV.toInt_int, hres, hm3, bind, Except.bind, pure, Except.pure]
+    · rename_i q t' hpl
+      cases ht
+      have hw : Cl.WF σ.tags (.lv (.pointer q t') false) := pty_wf l hpl
+      simp only [Cl.WF, objTy, Bool.and_eq_true, Bool.not_eq_true'] at hw
+      rw [elabExpr] at he
+      el_simp at he
+      obtain ⟨⟨l1, s1⟩, h1, he⟩ := bind_ok.1 he
+      obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := elab_ptr hs hc l n ha hpl h1
+      have h1i : dm.inRange .int 1 := by simpa [bit] using inRange_bit hs.sane true
+      have evc := REv.const (env := env) hc h1i
+      obtain ⟨sz, hsz, hpos⟩ := objTy_size hs σ.tags ha.pos t' hw.2
+      have hsz' : sizeAlign ctx.dm ctx.tenv t' = some (szOf dm σ.tags t', sz) := by
+        rw [hc, ha.ctenv]; exact hsz
+      cases dec
+      · obtain ⟨rfl, rfl⟩ := assignOpEV_ptr (rk := .int) hs (ha.keep k1) t1 hw.2 vol1 rfl
+          (Or.inl rfl) he
+        refine ⟨t1, ?_⟩
+        simp only [reduceCtorEq, ↓reduceIte]
+        refine (MEv.ptrAssignAdd (q := q) hc hsz' ev1 evc).mono fun m _ x hx => ?_
+        simp only [asg, ht0, Bool.false_eq_true, ↓reduceIte] at hx
+        simpa [Functor.map, Except.map, SV.toInt_int, pure, Except.pure] using hx
+      · obtain ⟨rfl, rfl⟩ := assignOpEV_ptr (rk := .int) hs (ha.keep k1) t1 hw.2 vol1 rfl
+          (Or.inr rfl) he
+        refine ⟨t1, ?_⟩
+        simp only [↓reduceIte]
+        refine (MEv.ptrAssignSub (q := q) (v2 := { e := .intConst .int 1, t := tInt }) hs hc hsz'
+          hpos rfl ev1 evc).mono fun m _ x hx => ?_
+        simp only [asg, ht0, ↓reduceIte] at hx
+        simpa [Functor.map, Except.map, SV.toInt_int, pure, Except.pure] using hx
     · cases ht
   case «postfix» dec l =>
     have ht0 := ht
@@ -416,6 +593,35 @@ theorem elab_pasg (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {n : Nat} {s
         simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hu
         rw [← hx, ← hu.1, ← hu.2]
         simp [hp, h1', SV.toInt_int, hres, hm3, bind, Except.bind, pure, Except.pure]
+    · rename_i q t' hpl
+      cases ht
+      have hw : Cl.WF σ.tags (.lv (.pointer q t') false) := pty_wf l hpl
+      simp only [Cl.WF, objTy, Bool.and_eq_true, Bool.not_eq_true'] at hw
+      rw [elabExpr] at he
+      el_simp at he
+      obtain ⟨⟨l1, s1⟩, h1, he⟩ := bind_ok.1 he
+      obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := elab_ptr hs hc l n ha hpl h1
+      have h1i : dm.inRange .int 1 := by simpa [bit] using inRange_bit hs.sane true
+      have evc := REv.const (env := env) hc h1i
+      obtain ⟨sz, hsz, hpos⟩ := objTy_size hs σ.tags ha.pos t' hw.2
+      have hsz' : sizeAlign ctx.dm ctx.tenv t' = some (szOf dm σ.tags t', sz) := by
+        rw [hc, ha.ctenv]; exact hsz
+      cases dec
+      · obtain ⟨rfl, rfl⟩ := assignOpEV_ptr (rk := .int) hs (ha.keep k1) t1 hw.2 vol1 rfl
+          (Or.inl rfl) he
+        refine ⟨t1, ?_⟩
+        simp only [reduceCtorEq, ↓reduceIte]
+        refine (MEv.ptrAssignAdd (q := q) hc hsz' ev1 evc).mono fun m _ x hx => ?_
+        simp only [asg, ht0, Bool.false_eq_true, ↓reduceIte] at hx
+        simpa [Functor.map, Except.map, SV.toInt_int, pure, Except.pure] using hx
+      · obtain ⟨rfl, rfl⟩ := assignOpEV_ptr (rk := .int) hs (ha.keep k1) t1 hw.2 vol1 rfl
+          (Or.inr rfl) he
+        refine ⟨t1, ?_⟩
+        simp only [↓reduceIte]
+        refine (MEv.ptrAssignSub (q := q) (v2 := { e := .intConst .int 1, t := tInt }) hs hc hsz'
+          hpos rfl ev1 evc).mono fun m _ x hx => ?_
+        simp only [asg, ht0, ↓reduceIte] at hx
+        simpa [Functor.map, Except.map, SV.toInt_int, pure, Except.pure] using hx
     · cases ht
   all_goals simp [asgTy] at ht
 
