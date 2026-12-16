@@ -61,7 +61,8 @@ as values.
   type, maybe converted to add a `const` (`ptrSrc`); or the address of an
   object of static storage duration (§6.2.4p3) that is assigned, or of a
   part of one, or of a part of what a pointer of the function points to
-  (§6.5.3.2p3, §6.3.2.1p3, `chkAddr`); by an expression statement
+  (§6.5.3.2p3, §6.3.2.1p3, `chkAddr`); or what a call returns
+  (`chkPtrCall`); by an expression statement
   (§6.8.3), and not inside another expression, so no expression changes
   what a pointer points to. A pointer is not converted or moved
   otherwise. So a pointer of the function points to an object made
@@ -69,6 +70,13 @@ as values.
   it never outlives what it points to (§6.2.4p2) and never leaves it
   (§6.5.6p8). A pointer is read where it has been assigned on every path
   (§6.3.2.1p2, `Var.obj`), like an integer object.
+* **Pointers returned** (`Ty.ptr`, `chkRetPtr`). A function returns a
+  null pointer, the address of an object of static storage duration or
+  of a part of one, or what another such function returns (§6.8.6.4p3):
+  a pointer to an object that lives as long as the program (§6.2.4p3),
+  which its caller may hold whatever the function did. Not a pointer the
+  function was given or holds, which may point to an object of its
+  caller.
 * **Null pointers.** A pointer is compared with a null pointer (`p ==
   0`, `p != NULL`, §6.5.9p3, p5, p6) and is a condition (`if (p)`,
   `!p`, §6.8.4.1p2, §6.5.3.3p5), which is that comparison. The
@@ -194,11 +202,14 @@ open safecc.C
 
 /-- The type of an expression of the profile: an integer type, a
 structure type (§6.2.5p20: the value of an object of the type, §6.2.6.1),
-or `void` (§6.2.5). -/
+`void` (§6.2.5), or a pointer to `U` qualified `q` (§6.2.5p20) that a
+function returns: a null pointer or one to an object of static storage
+duration (§6.2.4p3, `chkRetPtr`). -/
 inductive Ty where
   | int (k : IntKind)
   | void
   | agg (T : CType)
+  | ptr (q : Quals) (U : CType)
   deriving DecidableEq, Repr, Inhabited
 
 /-- The type of the profile for a type of the core language. -/
@@ -206,6 +217,7 @@ def Ty.ofCType : CType → Option Ty
   | .int k => some (.int k)
   | .void => some .void
   | .composite .struct tag => some (.agg (.composite .struct tag))
+  | .pointer q U => some (.ptr q U)
   | _ => none
 
 def Ty.isInt : Ty → Bool
@@ -1143,7 +1155,7 @@ does later. That is an object a pointer the function holds points to, or
 an object of static storage duration (`Scope.isStatic`) that is assigned,
 all of it (§6.3.2.1p2). It may be assigned by the program unless `q` is
 `const` (§6.7.3p6). -/
-def addrOk (Δ : Scope) (q : Quals) (U : CType) (dc : Bool) (r : Place) : Bool :=
+def addrOk (Δ : Scope) (st : Bool) (q : Quals) (U : CType) (dc : Bool) (r : Place) : Bool :=
   match Δ.find r.root with
   | some w =>
     decide (w.obj = some r.ty) &&
@@ -1153,7 +1165,7 @@ def addrOk (Δ : Scope) (q : Quals) (U : CType) (dc : Bool) (r : Place) : Bool :
         | _ => false)
      else decide (r.sub = U)) &&
     (q.const || !w.ro) &&
-    (if isPtr w.ty then !w.out else w.init && Scope.isStatic G Δ r.root)
+    (if isPtr w.ty then !st && !w.out else w.init && Scope.isStatic G Δ r.root)
   | none => false
 
 mutual
@@ -1506,7 +1518,7 @@ def chkCmpAddr (Γ : Scope) : Expr → Except String Scope
     | none => .error s!"{x} is not an object"
   | .addrOf lv => do
     let r ← chkLv Γ lv
-    if addrOk G r.2 { const := true } r.1.sub false r.1 then .ok r.2
+    if addrOk G r.2 false { const := true } r.1.sub false r.1 then .ok r.2
     else .error s!"the address of a part of {r.1.root} is compared, and {r.1.root} is not an \
       object of static storage duration that has been assigned or one a pointer points to \
       (C17 6.2.4p2, 6.5.9p6)"
@@ -1514,7 +1526,7 @@ def chkCmpAddr (Γ : Scope) : Expr → Except String Scope
     let r ← chkLv Γ lv
     match r.1.sub with
     | .array te _ =>
-      if addrOk G r.2 { const := true } te true r.1 then .ok r.2
+      if addrOk G r.2 false { const := true } te true r.1 then .ok r.2
       else .error s!"an array of {r.1.root} is compared, and {r.1.root} is not an object of \
         static storage duration that has been assigned or one a pointer points to, or the array \
         is empty (C17 6.2.4p2, 6.3.2.1p3, 6.5.9p6)"
@@ -1610,7 +1622,7 @@ such an array converted to a pointer to its first element (§6.3.2.1p3),
 maybe converted to add a `const` (§6.3.2.3p2) and take none away
 (`addrOk`). A string literal is an array of static storage duration
 (§6.4.5p6). -/
-def chkAddr (Γ : Scope) (q : Quals) (U : CType) : Expr → Except String Scope
+def chkAddr (st : Bool) (Γ : Scope) (q : Quals) (U : CType) : Expr → Except String Scope
   | .addrOf (.var x) =>
     match Γ.find x with
     | some w =>
@@ -1622,32 +1634,79 @@ def chkAddr (Γ : Scope) (q : Quals) (U : CType) : Expr → Except String Scope
     | none => .error s!"{x} is not an object"
   | .addrOf lv => do
     let r ← chkLv dm tenv funs G dev outs Γ lv
-    if addrOk G r.2 q U false r.1 then .ok r.2
+    if addrOk G r.2 st q U false r.1 then .ok r.2
     else .error s!"the address of a part of {r.1.root} is assigned to a pointer, and {r.1.root} \
       is not an object of static storage duration that has been assigned or one a pointer \
       points to, or the part is of another type, or the conversion takes const away \
       (C17 6.2.4p2, 6.5.16.1p1)"
   | .decay lv => do
     let r ← chkLv dm tenv funs G dev outs Γ lv
-    if addrOk G r.2 q U true r.1 then .ok r.2
+    if addrOk G r.2 st q U true r.1 then .ok r.2
     else .error s!"an array of {r.1.root} is assigned to a pointer, and {r.1.root} is not an \
       object of static storage duration that has been assigned or one a pointer points to, or \
       the array is empty or of another type, or the conversion takes const away \
       (C17 6.2.4p2, 6.3.2.1p3, 6.5.16.1p1)"
   | .cast src dst e =>
-    if dst = .pointer q U ∧ constKept src q = true then chkAddr Γ q U e
+    if dst = .pointer q U ∧ constKept src q = true then chkAddr st Γ q U e
     else .error "a conversion of a pointer that takes const away or changes the type it points \
       to (C17 6.5.16.1p1)"
   | _ => .error "a pointer that is not in the profile is assigned: one that does not point to \
       an object the function holds a pointer to, or to an object of static storage duration \
       (C17 6.5.16.1p1)"
 
+/-- Whether `e` is a call, maybe converted to another pointer type. -/
+def isPtrCall : Expr → Bool
+  | .call .. => true
+  | .cast _ _ e => isPtrCall e
+  | _ => false
+
+/-- Check `e` as a call of a function that returns a pointer to `U`
+(`Ty.ptr`), maybe converted to add a `const` (§6.3.2.3p2), as a pointer
+to `U` qualified `q`: such a pointer is null or points to an object of
+static storage duration, and where the call returns every object of
+static storage duration is assigned (`Scope.globsOk`). The scope after
+its evaluation. -/
+def chkPtrCall (Γ : Scope) (q : Quals) (U : CType) : Expr → Except String Scope
+  | .call fty f args => do
+    let r ← chkRv dm tenv funs G dev outs Γ (.call fty f args)
+    match r.1 with
+    | .ptr q' U' =>
+      if U' = U ∧ (q'.const = false ∨ q.const = true) ∧ Scope.globsOk G r.2 = true then .ok r.2
+      else .error "the pointer a call returns points to another type, or the conversion takes \
+        const away (C17 6.5.16.1p1), or an object of static storage duration is unassigned \
+        where the call returns"
+    | _ => .error "a call that does not return a pointer is assigned to a pointer"
+  | .cast src dst e =>
+    if dst = .pointer q U ∧ constKept src q = true then chkPtrCall Γ q U e
+    else .error "a conversion of a pointer that takes const away or changes the type it points \
+      to (C17 6.5.16.1p1)"
+  | _ => .error "a pointer that is not in the profile is assigned"
+
 /-- Check `e` as the pointer an object of pointer type to `U` qualified
 `q` of the function is assigned (§6.5.16.1p1): one the function holds or
-a null pointer (`ptrSrc`), or an address `chkAddr` takes. The scope after
-its evaluation. -/
+a null pointer (`ptrSrc`), the pointer a call returns (`chkPtrCall`), or
+an address `chkAddr` takes. The scope after its evaluation. -/
 def chkPtrSet (Γ : Scope) (q : Quals) (U : CType) (e : Expr) : Except String Scope :=
-  if ptrSrc Γ q U e = true then .ok Γ else chkAddr dm tenv funs G dev outs Γ q U e
+  if ptrSrc Γ q U e = true then .ok Γ
+  else if isPtrCall e then chkPtrCall dm tenv funs G dev outs Γ q U e
+  else chkAddr dm tenv funs G dev outs false Γ q U e
+
+/-- Check `e` as the pointer to `U` qualified `q` a function returns
+(§6.8.6.4p3): a null pointer (§6.3.2.3p3), the address of an object of
+static storage duration or of a part of one (`chkAddr` with `st`), or
+what a call returns (`chkPtrCall`). So it is a null pointer or one to an
+object of static storage duration, which lives as long as the program
+(§6.2.4p3), whatever the caller does with it. The scope after its
+evaluation. -/
+def chkRetPtr (Γ : Scope) (q : Quals) (U : CType) (e : Expr) : Except String Scope :=
+  match e with
+  | .nullPtr _ => .ok Γ
+  | .load (.pointer _ _) (.var x) => .error s!"the pointer {x} is returned, which may point to \
+      an object of the caller or of the function (C17 6.2.4p2): only a null pointer or the \
+      address of an object of static storage duration is returned"
+  | _ =>
+    if isPtrCall e then chkPtrCall dm tenv funs G dev outs Γ q U e
+    else chkAddr dm tenv funs G dev outs true Γ q U e
 
 /-- Check the controlling expression of a loop, if it has one: the scope
 after its evaluation (§6.8.5p2). -/
@@ -1844,12 +1903,20 @@ def chkStmt (ret : Ty) (P : List (Ident × Scope)) (Γ : Scope) : Stmt → Excep
       if Scope.globsOk G Γ then .ok { norm := none, rets := [Γ] }
       else .error "an object of static storage duration is unassigned at a return"
     else .error "return without a value in a function that returns one (C17 6.8.6.4p1)"
-  | .return (some e) => do
-    let r ← chkRv dm tenv funs G dev outs Γ e
-    if r.1 = ret ∧ ret ≠ .void then
-      if Scope.globsOk G r.2 then .ok { norm := none, rets := [r.2] }
+  -- a pointer: null or to an object of static storage duration
+  -- (`chkRetPtr`)
+  | .return (some e) =>
+    match ret with
+    | .ptr q U => do
+      let Δ ← chkRetPtr dm tenv funs G dev outs Γ q U e
+      if Scope.globsOk G Δ then .ok { norm := none, rets := [Δ] }
       else .error "an object of static storage duration is unassigned at a return"
-    else .error "return of a value of another type (C17 6.8.6.4p1)"
+    | _ => do
+      let r ← chkRv dm tenv funs G dev outs Γ e
+      if r.1 = ret ∧ ret ≠ .void then
+        if Scope.globsOk G r.2 then .ok { norm := none, rets := [r.2] }
+        else .error "an object of static storage duration is unassigned at a return"
+      else .error "return of a value of another type (C17 6.8.6.4p1)"
   | .block decls body => do
     let vs ← declVars dm tenv false decls
     let o ← chkStmt ret (P.map fun g => (g.1, vs ++ g.2)) (vs ++ Γ) body

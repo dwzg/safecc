@@ -380,8 +380,28 @@ def frozen (src : String) : String :=
 #guard out "static int g; int main(void) { int g = 1; int *p = &g; return *p; }" "is not an object of static storage duration"
 #guard out "static const int k = 4; int main(void) { int *p = (int *)&k; return *p; }" "takes const away"
 #guard out "struct s { int a; int b; }; static int f(const struct s *p) { const int *q = &p->b; int *r = (int *)q; return *r; } int main(void) { struct s x = {1, 2}; return f(&x); }" "takes const away"
--- not in the profile yet: pointers that are returned, pointers to pointers
-#guard out "static int *f(int *p) { return p; } int main(void) { int x = 1; return *f(&x); }" "the return type int * is not in the profile"
+-- a function returns a null pointer or a pointer to an object of static
+-- storage duration (C17 6.8.6.4p3, 6.2.4p3), which its caller may hold
+-- (stage 25)
+#guard prof "struct d { int id; }; static struct d ds[2]; static struct d *get(int i) { if (i < 0 || i >= 2) return 0; return &ds[i]; } int main(void) { struct d *p = get(1); if (p) { p->id = 3; return p->id; } return 0; }" = "in"
+#guard prof "static const int t[3] = {1, 2, 3}; static const int *row(void) { return t; } static const int *again(void) { return row(); } int main(void) { const int *p = again(); return *p; }" Target.rv32 = "in"
+#guard prof "static int g; static int *f(void) { return &g; } int main(void) { const int *p = f(); int *q = f(); *q = 2; return *p; }" = "in"
+#guard prof "static int *f(void) { static int s; return &s; } int main(void) { int *p = f(); *p = 4; return *p; }" = "in"
+#guard prof "static int g; static int *f(void) { return &g; } int main(void) { f(); return g; }" = "in"
+-- not a pointer the function was given or holds, which may point to an
+-- object of its caller (6.2.4p2), not the address of its own object, and
+-- not const taken away
+#guard out "static int *f(int *p) { return p; } int main(void) { int x = 1; return *f(&x); }" "the pointer p is returned"
+#guard out "static int g; static int *f(void) { int *p = &g; return p; } int main(void) { int *q = f(); return *q; }" "the pointer p is returned"
+#guard out "static int *f(void) { int x = 1; return &x; } int main(void) { int *p = f(); return 0; }" "x is not an object of static storage duration"
+#guard out "struct s { int a; }; static int *f(struct s *p) { return &p->a; } int main(void) { struct s x = {1}; int *q = f(&x); return *q; }" "is not an object of static storage duration"
+#guard out "static const int k = 1; static const int *f(void) { return &k; } int main(void) { int *q = (int *)f(); return *q; }" "takes const away"
+#guard out "static const int k = 1; static int *f(void) { return (int *)&k; } int main(void) { return 0; }" "takes const away"
+#guard out "static int g; static int *f(void) { return &g; } int main(void) { long *q = (long *)f(); return 0; }" "points to another type"
+-- what a call returns is only assigned to a pointer of the function
+#guard out "static int g; static int *f(void) { return &g; } int main(void) { return *f(); }" "an lvalue that is not in the profile"
+#guard out "static int g; static int *f(void) { return &g; } static int h(int *p) { return *p; } int main(void) { return h(f()); }" "an argument for a pointer that is not in the profile"
+-- not in the profile yet: pointers to pointers
 -- pointers compared with each other for equality (C17 6.5.9p6), not by
 -- < (6.5.8p5)
 #guard prof "static int f(int *p, int *q) { return p == q; } int main(void) { int x = 1; return f(&x, &x); }" = "in"

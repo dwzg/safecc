@@ -1731,4 +1731,14 @@ theorem leaveFun_agg {fd : Fun B} {ids : List AllocId} {m : Mem} {tag : String}
   simp only [h]
   rfl
 
+
+/-- A function returns a pointer (§6.8.6.4p3). -/
+theorem leaveFun_ptr {fd : Fun B} {ids : List AllocId} {m : Mem} {q : Quals} {U : CType}
+    (qv : Pointer) (h : fd.ret = .pointer q U) :
+    leaveFun ctx fd ids (.ret (some (.ptr qv))) m = .ok (.ptr qv, leaveMem ctx fd ids m) := by
+  unfold leaveFun
+  rw [bind_eq (popFrame_eq fd m), bind_eq (killAll_eq ids _)]
+  simp only [h]
+  rfl
+
 end safecc.Safe

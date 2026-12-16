@@ -2729,6 +2729,69 @@ theorem Vars.tail {m : Mem} {Γ G : Scope} {env tl : Env} (h : Vars dm tenv Θ n
   have hd := Vars.drop (news := env) h
   rwa [h.drop_eq hl hg] at hd
 
+/-- A name no entry of `A` has is found in `B`. -/
+theorem Scope.find_append_none {A B : Scope} {x : Ident} (h : Scope.find A x = none) :
+    Scope.find (A ++ B) x = Scope.find B x := by
+  simp only [Scope.find] at h ⊢
+  rw [List.find?_append, h]; rfl
+
+/-- The allocation of an entry of an environment. -/
+theorem mem_ids_of_getElem {id : AllocId} {base : Nat} {x : Ident} :
+    ∀ {env : Env} {i : Nat}, env[i]? = some (x, ⟨.alloc id, base⟩) → id ∈ ids env
+  | [], _, h => by simp at h
+  | (y, p) :: env, 0, h => by
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at h
+    cases h
+    simp [ids]
+  | (y, p) :: env, i + 1, h => by
+    simp only [List.getElem?_cons_succ] at h
+    have := mem_ids_of_getElem h
+    unfold ids
+    split <;> simp [this]
+
+/-- Where the check finds a name: the entry of the environment at the same
+position, which is the one the name is looked up as. -/
+theorem Vars.find_pos {m : Mem} : ∀ {Γ : Scope} {env : Env} {x : Ident} {w : Var},
+    Vars dm tenv Θ n m Γ env → Γ.find x = some w →
+    ∃ (i : Nat) (p : Pointer), Γ[i]? = some w ∧ env[i]? = some (x, p) ∧ env.lookup x = some p
+  | [], _, _, _, _, hf => by simp [Scope.find] at hf
+  | _ :: _, [], _, _, h, _ => h.elim
+  | v :: Γ, (y, p) :: env, x, w, h, hf => by
+    obtain ⟨hy, -, ht⟩ := h
+    simp only [Scope.find, List.find?_cons] at hf
+    cases hvx : (v.name == x) with
+    | true =>
+      rw [hvx] at hf
+      cases hf
+      have : y = x := by rw [← hy]; simpa using hvx
+      subst this
+      exact ⟨0, p, rfl, rfl, by simp [List.lookup]⟩
+    | false =>
+      rw [hvx] at hf
+      obtain ⟨i, p', h1, h2, h3⟩ := Vars.find_pos ht hf
+      have hyx : (x == y) = false := by
+        subst hy
+        have : v.name ≠ x := by simpa using hvx
+        exact beq_false_of_ne (fun e => this e.symm)
+      refine ⟨i + 1, p', h1, h2, ?_⟩
+      show (match x == y with | true => some p | false => env.lookup x) = some p'
+      rw [hyx]; exact h3
+
+/-- The object of the entry at position `i`. -/
+theorem Vars.slot_at {m : Mem} : ∀ {Γ : Scope} {env : Env} {i : Nat} {w : Var} {x : Ident}
+    {p : Pointer}, Vars dm tenv Θ n m Γ env → Γ[i]? = some w → env[i]? = some (x, p) →
+    ∃ id, Slot dm tenv Θ n m w id p
+  | [], _, _, _, _, _, _, hw, _ => by simp at hw
+  | _ :: _, [], _, _, _, _, h, _, _ => h.elim
+  | v :: Γ, (y, q) :: env, 0, w, x, p, h, hw, he => by
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at hw he
+    cases hw; cases he
+    obtain ⟨-, ⟨id, hs, -⟩, -⟩ := h
+    exact ⟨id, hs⟩
+  | v :: Γ, (y, q) :: env, i + 1, w, x, p, h, hw, he => by
+    simp only [List.getElem?_cons_succ] at hw he
+    exact Vars.slot_at h.2.2 hw he
+
 
 /-- A name the check finds among the objects of the function (the first
 entries of the scope) denotes one of them, not an object of static storage

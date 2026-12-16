@@ -964,6 +964,12 @@ as a test, and no code was taken from gcc or its libraries.
   indeterminate). The rule (`chkCmpAddr`) and its proof
   (`sound_ptrCmp_held_addr`, `sound_ptrCmp_addr_held`) are this project's
   own; no paper and no other compiler or verifier was consulted.
+  Stage 25 (pointers returned) is from C17 §6.8.6.4p3 (the value is
+  converted as if by assignment), §6.2.4p2 and p3, and §6.5.16.1p1. The
+  rule (`Ty.ptr`, `chkRetPtr`, `chkPtrCall`) and its proof (`StaticP`,
+  `staticP_of`, `StaticP.pointee`, `sound_ptrCall`, `sound_retPtr`) are
+  this project's own; no paper and no other compiler or verifier was
+  consulted.
 - **Added:** 2026-12-13.
 
 ## The Sail bridge (`bridge/`, `scripts/sail-model.sh`, `scripts/sail-generate.sh`)
