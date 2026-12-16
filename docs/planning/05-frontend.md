@@ -433,8 +433,9 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      does to `val`, the memory after it included.
      The third fragment is the statements without declarations built
      from expressions of the first two: expression and null statements
-     (§6.8.3), `if` with and without `else` (§6.8.4.1), `while`
-     (§6.8.5.1), `break` and `continue` (§6.8.6.2, §6.8.6.3) and
+     (§6.8.3), `if` with and without `else` (§6.8.4.1), `while`, `do`
+     and `for` without a declaration (§6.8.5.1–§6.8.5.3), `break` and
+     `continue` (§6.8.6.2, §6.8.6.3) and
      compound statements (§6.8.2, §6.8p3). Their semantics is the
      relation `Exec` (`safecc.Front.Sem.Stmt`) between a memory, a
      statement and how its execution ends: normally, by `break` or by

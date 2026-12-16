@@ -1053,7 +1053,7 @@ their own (`safecc/Rv/Timed.lean`) was designed for this project.
 - **Sources:** ISO/IEC 9899:2017 (N2176): statements and blocks (§6.8p3),
   compound statements (§6.8.2), expression and null statements (§6.8.3),
   the `if` statement (§6.8.4.1), iteration statements (§6.8.5p2,
-  §6.8.5.1p1), `continue` and `break` (§6.8.6.2, §6.8.6.3).
+  §6.8.5.1p1, §6.8.5.2p1, §6.8.5.3p1–p2), `continue` and `break` (§6.8.6.2, §6.8.6.3).
   S. Owens, M. O. Myreen, R. Kumar, Y. K. Tan, "Functional Big-Step
   Semantics", ESOP 2016: relating a semantics to an interpreter with a
   clock (fuel), where running out of every clock is divergence.

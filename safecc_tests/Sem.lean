@@ -137,6 +137,27 @@ example : Exec dm σ1 obj.1 (.while x (.compound [.stmt 1 .break, .stmt 2 dec]))
     (.ok .normal obj.1) :=
   .whileBrk (x := 5) rfl (by decide) (.block (.stop .brk (by intro _ h; cases h)))
 
+/-- `do x -= 1; while (x > 3);` -/
+def doLoop : Ast.Stmt := .doWhile dec (bin .gt x (c 3))
+
+/-- `for (x = 4; x; x -= 1) ;` -/
+def forLoop : Ast.Stmt := .for (some (.assign "=" x (c 4))) (some x) (some (.assign "-=" x (c 1)))
+  (.expr none)
+
+#guard stmtOk dm σ1 doLoop
+#guard stmtOk dm σ1 forLoop
+-- §6.8.5.3p2: both clauses may be omitted
+#guard stmtOk dm σ1 (.for none none none .break)
+
+-- §6.8.5.2p1: the body runs before the test, twice from 5
+example : Exec dm σ1 obj.1 doLoop (.ok .normal (after (after obj.1))) :=
+  .doNext (.expr rfl) (by decide) (x := 1) rfl (by decide) <|
+  .doF (.expr rfl) (by decide) rfl
+
+-- §6.8.5.3p2: an omitted condition is a nonzero constant; `break` ends the loop
+example : Exec dm σ1 obj.1 (.for none none none .break) (.ok .normal obj.1) :=
+  .forBrk (x := 1) rfl (by decide) .brk
+
 /-- The statement theorem applies to the fragment: what the elaborator
 gives for `loop` ends exactly as `loop` does. -/
 example (n : Nat) (s s' : Elab.St) (ctx : Ctx Stmt) (env : C.Env) (cs : Stmt)

@@ -7,14 +7,14 @@ import safecc.Front.Sem.Assign
 The third fragment of the surface semantics: statements built from the
 expressions of the first two fragments (`safecc.Front.Sem.Int`,
 `safecc.Front.Sem.Assign`) without declarations. Expression and null
-statements (§6.8.3), `if` with and without `else` (§6.8.4.1), `while`
-(§6.8.5.1), `break` and `continue` (§6.8.6.2, §6.8.6.3), and compound
+statements (§6.8.3), `if` with and without `else` (§6.8.4.1), `while`,
+`do` and `for` without a declaration (§6.8.5.1–§6.8.5.3), `break` and `continue` (§6.8.6.2, §6.8.6.3), and compound
 statements whose block items are statements (§6.8.2).
 
 The semantics is a relation (`Exec`) between a memory, a statement and
 how its execution ends: normally, by `break` or by `continue`, with the
 memory then, or with undefined behaviour. A statement whose execution
-does not end, a `while` loop that runs forever, is related to nothing.
+does not end, a loop that runs forever, is related to nothing.
 -/
 
 namespace safecc.Front.Sem
@@ -47,6 +47,19 @@ evaluation. -/
 def eff (m : Mem) (e : Ast.Expr) : Except UB Mem :=
   if (tyA dm σ e).isSome then (exec dm σ m e).map Prod.snd else (val dm σ m e).map fun _ => m
 
+/-- The value of the controlling expression of a `for` statement; an
+omitted one is replaced by a nonzero constant (§6.8.5.3p2). -/
+def condv (m : Mem) : Option Ast.Expr → Except UB Int
+  | none => .ok 1
+  | some c => val dm σ m c
+
+/-- The memory after the third clause of a `for` statement, evaluated as
+a void expression after each execution of the body (§6.8.5.3p1); an
+omitted one does nothing (§6.8.5.3p2). -/
+def stepv (m : Mem) : Option Ast.Expr → Except UB Mem
+  | none => .ok m
+  | some e => eff dm σ m e
+
 mutual
 /-- Whether a statement is of the fragment. A controlling expression is
 of the first fragment and of integer type, which is scalar (§6.8.4.1p1,
@@ -56,7 +69,10 @@ def stmtOk : Ast.Stmt → Bool
   | .expr (some e) => exprOk dm σ e
   | .ifThen c t => (ty dm σ c).isSome && stmtOk t
   | .ifElse c t e => (ty dm σ c).isSome && stmtOk t && stmtOk e
-  | .while c b => (ty dm σ c).isSome && stmtOk b
+  | .while c b | .doWhile b c => (ty dm σ c).isSome && stmtOk b
+  | .for i c st b =>
+    i.all (exprOk dm σ) && c.all (fun c => (ty dm σ c).isSome) && st.all (exprOk dm σ) &&
+      stmtOk b
   | .compound items => itemsOk items
   | _ => false
 
@@ -78,6 +94,13 @@ mutual
   its body, and executes the body as long as it is not 0 (§6.8.5.1p1);
   `break` ends the loop and `continue` the execution of the body
   (§6.8.6.3p2, §6.8.6.2p2).
+- `do` evaluates its controlling expression after each execution of its
+  body (§6.8.5.2p1).
+- `for` evaluates its first clause once, as a void expression, then
+  behaves as `while` with its controlling expression (`condv`), and
+  evaluates its third clause after each execution of the body that
+  does not end in `break` (`stepv`; §6.8.5.3p1); a `continue` in the
+  body passes on to the third clause (§6.8.6.2p2).
 - A compound statement executes its block items in order (§6.8p3); a
   `break` or `continue` ends it and passes on. -/
 inductive Exec : Mem → Ast.Stmt → SRes → Prop
@@ -98,6 +121,28 @@ inductive Exec : Mem → Ast.Stmt → SRes → Prop
       Exec m (.while c b) (.ub u)
   | whileNext {m c b x o m' r} : val dm σ m c = .ok x → x ≠ 0 → Exec m b (.ok o m') →
       o ≠ .brk → Exec m' (.while c b) r → Exec m (.while c b) r
+  | doBrk {m b c m'} : Exec m b (.ok .brk m') → Exec m (.doWhile b c) (.ok .normal m')
+  | doBodyUB {m b c u} : Exec m b (.ub u) → Exec m (.doWhile b c) (.ub u)
+  | doF {m b c o m'} : Exec m b (.ok o m') → o ≠ .brk → val dm σ m' c = .ok 0 →
+      Exec m (.doWhile b c) (.ok .normal m')
+  | doCondUB {m b c o m' u} : Exec m b (.ok o m') → o ≠ .brk → val dm σ m' c = .error u →
+      Exec m (.doWhile b c) (.ub u)
+  | doNext {m b c o m' x r} : Exec m b (.ok o m') → o ≠ .brk → val dm σ m' c = .ok x →
+      x ≠ 0 → Exec m' (.doWhile b c) r → Exec m (.doWhile b c) r
+  | forInit {m i c st b m1 r} : eff dm σ m i = .ok m1 → Exec m1 (.for none c st b) r →
+      Exec m (.for (some i) c st b) r
+  | forInitUB {m i c st b u} : eff dm σ m i = .error u → Exec m (.for (some i) c st b) (.ub u)
+  | forF {m c st b} : condv dm σ m c = .ok 0 → Exec m (.for none c st b) (.ok .normal m)
+  | forCondUB {m c st b u} : condv dm σ m c = .error u → Exec m (.for none c st b) (.ub u)
+  | forBrk {m c st b x m'} : condv dm σ m c = .ok x → x ≠ 0 → Exec m b (.ok .brk m') →
+      Exec m (.for none c st b) (.ok .normal m')
+  | forBodyUB {m c st b x u} : condv dm σ m c = .ok x → x ≠ 0 → Exec m b (.ub u) →
+      Exec m (.for none c st b) (.ub u)
+  | forStepUB {m c st b x o m' u} : condv dm σ m c = .ok x → x ≠ 0 → Exec m b (.ok o m') →
+      o ≠ .brk → stepv dm σ m' st = .error u → Exec m (.for none c st b) (.ub u)
+  | forNext {m c st b x o m' m'' r} : condv dm σ m c = .ok x → x ≠ 0 → Exec m b (.ok o m') →
+      o ≠ .brk → stepv dm σ m' st = .ok m'' → Exec m'' (.for none c st b) r →
+      Exec m (.for none c st b) r
   | brk {m} : Exec m .break (.ok .brk m)
   | cont {m} : Exec m .continue (.ok .cont m)
   | block {m items r} : ExecItems m items r → Exec m (.compound items) r

@@ -39,8 +39,8 @@ repository has:
   checked (tested against gcc and clang; what is not supported is
   rejected, with the line of the source); proved, so far, on integer
   expressions without side effects, on assignments to integer objects,
-  and on the statements `if`, `while`, `break`, `continue`, blocks and
-  expression statements built from them: a semantics of them written
+  and on the statements `if`, `while`, `do`, `for`, `break`,
+  `continue`, blocks and expression statements built from them: a semantics of them written
   from clauses 6.5 and 6.8 (`safecc.Front.Sem`) and the theorems that
   the core code the elaborator gives has their value, side effect,
   undefined behaviour and way of completing, and runs forever where
