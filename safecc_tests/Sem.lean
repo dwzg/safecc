@@ -295,9 +295,10 @@ def tagsS : TypeEnv :=
 -- §6.7.2.1p16: every member of a union at offset 0
 #guard memberOffset? tagsS .union "U" "b" == some (0, .int .uchar)
 
-/-- `struct S s = {5, &a[2], {7, 8}};`, `struct S *ps = &s;` and
-`union U u = {0x0102};` after the array and the pointer. -/
-def sm : Mem × Pointer × Pointer × Pointer :=
+/-- `struct S s = {5, &a[2], {7, 8}};`, `struct S *ps = &s;`,
+`union U u = {0x0102};` and `union U v = {0x0304};` after the array and
+the pointer. -/
+def sm : Mem × Pointer × Pointer × Pointer × Pointer :=
   let pa := arr.2.1
   let bs := Mem.encodeInt 4 5 ++ Mem.encodeInt 4 0 ++ Mem.encodePtr 8 { pa with addr := pa.addr + 8 }
     ++ Mem.encodeInt 4 7 ++ Mem.encodeInt 4 8
@@ -308,10 +309,14 @@ def sm : Mem × Pointer × Pointer × Pointer :=
     | some (m, id') =>
       let pps : Pointer := ⟨.alloc id', (m.allocs.getD id' default).base⟩
       match m.alloc .object 4 4 false (Mem.encodeInt 4 0x0102) with
-      | some (m, id'') => (m, ps, pps, ⟨.alloc id'', (m.allocs.getD id'' default).base⟩)
-      | none => (m, ps, pps, Pointer.null)
-    | none => (m, ps, Pointer.null, Pointer.null)
-  | none => (arr.1, Pointer.null, Pointer.null, Pointer.null)
+      | some (m, id'') =>
+        let pu : Pointer := ⟨.alloc id'', (m.allocs.getD id'' default).base⟩
+        match m.alloc .object 4 4 false (Mem.encodeInt 4 0x0304) with
+        | some (m, i) => (m, ps, pps, pu, ⟨.alloc i, (m.allocs.getD i default).base⟩)
+        | none => (m, ps, pps, pu, Pointer.null)
+      | none => (m, ps, pps, Pointer.null, Pointer.null)
+    | none => (m, ps, Pointer.null, Pointer.null, Pointer.null)
+  | none => (arr.1, Pointer.null, Pointer.null, Pointer.null, Pointer.null)
 
 def σp : PEnv where
   ids y :=
@@ -319,7 +324,8 @@ def σp : PEnv where
     else if y == "p" then some (.obj (.pointer {} (.int .int)) false arr.2.2)
     else if y == "s" then some (.obj (.composite .struct "S") false sm.2.1)
     else if y == "ps" then some (.obj (.pointer {} (.composite .struct "S")) false sm.2.2.1)
-    else if y == "u" then some (.obj (.composite .union "U") false sm.2.2.2)
+    else if y == "u" then some (.obj (.composite .union "U") false sm.2.2.2.1)
+    else if y == "v" then some (.obj (.composite .union "U") false sm.2.2.2.2)
     else none
   tags := tagsS
   cq k tag f := k == .struct && tag == "S" && f == "x"
@@ -498,6 +504,14 @@ def runP (l e : Ast.Expr) : Except UB (Int × Int) := do
 #guard runP (.postfix true p) (deref p) matches .ok (4, 10)
 -- through a member: `s.q` points to `a[2]`
 #guard runP (.prefix true (mem s' "q")) (deref (mem s' "q")) matches .ok (4, 20)
+-- §6.5.16.1p2: a union is assigned the bytes of another; `s` has a
+-- `const` member and is not modifiable (§6.3.2.1p1)
+def v' : Ast.Expr := .ident "v"
+#guard run1 (asn u v') (mem u "i") matches .ok (0, 0x0304)
+#guard asgTy dm σp (asn u v') matches some (.composite .union "U")
+#guard asgTy dm σp (asn s' s') matches none
+#guard asgTy dm σp (asn (deref ps) s') matches none
+#guard asgTy dm σp (asn u s') matches none
 -- a pointer to an object that is no array may point one past it (§6.5.6p7)
 #guard (runP (.postfix false ps) ps).toOption.isSome
 

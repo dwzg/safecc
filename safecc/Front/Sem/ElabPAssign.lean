@@ -35,7 +35,7 @@ theorem MEv.assign_int (hs : Sane dm) (hc : ctx.dm = dm) {k : IntKind} {ce1 ce2 
     MEv dm ctx env (.assign (.int k) ce1 ce2) (.int k) (fun m => do
       let p ← r1 m
       let v ← r2 m
-      let m' ← pstore dm m (.int k) p.toPtr v
+      let m' ← pstore dm σ m (.int k) p.toPtr v
       let w ← lconv dm σ m' (some (.lv (.int k) false)) p
       pure (w, m')) := by
   obtain ⟨N1, hN1⟩ := h1
@@ -75,7 +75,7 @@ theorem MEv.assign_ptr (hc : ctx.dm = dm) {q : Quals} {t : CType} {ce1 ce2 : Exp
     MEv dm ctx env (.assign (.pointer q t) ce1 ce2) (.pointer q t) (fun m => do
       let p ← r1 m
       let v ← r2 m
-      let m' ← pstore dm m (.pointer q t) p.toPtr v
+      let m' ← pstore dm σ m (.pointer q t) p.toPtr v
       let w ← lconv dm σ m' (some (.lv (.pointer q t) false)) p
       pure (w, m')) := by
   obtain ⟨N1, hN1⟩ := h1
@@ -108,6 +108,49 @@ theorem MEv.assign_ptr (hc : ctx.dm = dm) {q : Quals} {t : CType} {ce1 ce2 : Exp
       simp only [h3, bind, Except.bind] at hx
       ev_simp [hq, hv', toVal, SV.toPtr, assignVal, storeVal, loadVal, Interp.sizeAlignOf,
         sizeAlign, hc, hm1, h3, hx, set, StateT.set, MonadStateOf.set]
+
+theorem MEv.assign_agg (hc : ctx.dm = dm) {k : CompositeKind} {tag : String} {n a : Nat}
+    (hsz : sizeAlign dm σ.tags (.composite k tag) = some (n, a)) (hte : ctx.tenv = σ.tags)
+    {ce1 ce2 : Expr} {r1 r2 : Mem → Except UB SV} (h1 : LEv dm ctx env ce1 r1)
+    (h2 : REv dm ctx env ce2 (.composite k tag) r2) :
+    MEv dm ctx env (.assign (.composite k tag) ce1 ce2) (.composite k tag) (fun m => do
+      let p ← r1 m
+      let v ← r2 m
+      let m' ← pstore dm σ m (.composite k tag) p.toPtr v
+      let w ← lconv dm σ m' (some (.lv (.composite k tag) false)) p
+      pure (w, m')) := by
+  obtain ⟨N1, hN1⟩ := h1
+  obtain ⟨N2, hN2⟩ := h2
+  refine ⟨N1 + N2 + 1, fun f hf m hm w m' hr => ?_⟩
+  obtain ⟨p, hp, hr⟩ := mbind_ok.1 hr
+  obtain ⟨v, hv, hr⟩ := mbind_ok.1 hr
+  obtain ⟨m1, hm1, hr⟩ := mbind_ok.1 hr
+  obtain ⟨w1, hw1, hr⟩ := mbind_ok.1 hr
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hr
+  obtain ⟨rfl, rfl⟩ := hr
+  obtain ⟨q, rfl, hq⟩ := hN1 (f - 1) (by omega) m hm p hp
+  obtain ⟨hfv, hv'⟩ := hN2 (f - 1) (by omega) m hm v hv
+  cases v with
+  | int _ | ptr _ => cases hfv
+  | agg bs =>
+  simp only [pstore, hsz, SV.toPtr] at hm1
+  split at hm1
+  · rename_i hlen
+    simp only [lconv, hsz, SV.toPtr] at hw1
+    cases hx : m1.loadBytes q n a with
+    | error u => simp [hx, Functor.map, Except.map] at hw1
+    | ok bs' =>
+      simp only [hx, Functor.map, Except.map, Except.ok.injEq] at hw1
+      subst hw1
+      refine ⟨trivial, ?_⟩
+      have hsz' : sizeAlign ctx.dm ctx.tenv (.composite k tag) = some (n, a) := by
+        rw [hc, hte]; exact hsz
+      obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+      rw [evalRv]
+      simp only [Nat.add_sub_cancel] at hq hv'
+      ev_simp [hq, hv', toVal, assignVal, storeVal, loadVal, Interp.sizeAlignOf, hsz', hlen, hm1,
+        hx, set, StateT.set, MonadStateOf.set]
+  · cases hm1
 
 theorem MEv.assignOp (hs : Sane dm) (hc : ctx.dm = dm) {lk ck kr : IntKind}
     {op : DataModel.ArithOp} {post : Bool} {ce1 ce2 : Expr} {r1 r2 : Mem → Except UB SV}
@@ -393,6 +436,31 @@ theorem elab_pasg (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {n : Nat} {s
         refine ⟨t1, ?_⟩
         rw [t1]
         refine (MEv.assign_ptr (σ := σ) hc ev1 ev2).mono fun m _ x hx => ?_
+        simp only [asg, ht0] at hx
+        exact hx
+      · rename_i k tag cr hpl hpr
+        simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
+        obtain ⟨⟨hvt, -⟩, rfl⟩ := ht
+        have hw : Cl.WF σ.tags (.lv (.composite k tag) false) := pty_wf l hpl
+        simp only [Cl.WF, objTy, Option.isSome_iff_exists] at hw
+        obtain ⟨ci, hci⟩ := hw
+        have hsa : sizeAlign dm σ.tags (.composite k tag) = some (ci.size, ci.align) := by
+          simp [sizeAlign, hci]
+        obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := elab_ptr hs hc l n ha hpl h1
+        have ha1 := ha.keep k1
+        obtain ⟨k2, -, -, t2, ev2⟩ := (elab_ptr hs hc r n ha1 hpr h3).rval hs hc ha1 hpr h4
+        rw [hvt] at t2 ev2
+        rw [t1] at h5
+        simp only [convertTo, t2, beq_self_eq_true, Bool.and_self, ↓reduceIte,
+          pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h5
+        obtain ⟨rfl, rfl⟩ := h5
+        unfold assignEV at he
+        simp only [b1, vol1, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, Bool.not_false,
+          pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at he
+        obtain ⟨rfl, rfl⟩ := he
+        refine ⟨t1, ?_⟩
+        rw [t1]
+        refine (MEv.assign_agg (σ := σ) hc hsa ha.ctenv ev1 ev2).mono fun m _ x hx => ?_
         simp only [asg, ht0] at hx
         exact hx
       · cases ht
