@@ -941,6 +941,47 @@ address of an object that lives as long as the function runs: `p ==
 
 The executable is the same: the compiler took such comparisons before.
 
+## Pointers returned (stage 25)
+
+A function may return a pointer to an object of static storage duration,
+which lives as long as the program (§6.2.4p3), or a null pointer: the
+lookup of an entry in a table of devices, `struct dev *dev_get(int i) {
+if (i < 0 || i >= 4) return NULL; return &devs[i]; }`, an element of a
+constant table, a counter of the file. Its caller assigns what it
+returns to a pointer of its own, `struct dev *d = dev_get(2);`, and uses
+it as any other.
+
+- **The check.** The type of the call is a pointer (`Ty.ptr`,
+  `Ty.ofCType`). The function returns (`chkRetPtr`) a null pointer, the
+  address of an object of static storage duration that is assigned or of
+  a part of one, or an array of one converted to a pointer to its first
+  element (`chkAddr` with `st`, which excludes the objects a pointer of
+  the function points to), or what a call of such a function returns
+  (`chkPtrCall`); maybe converted to add a `const`. Not a pointer the
+  function was given or holds, which may point to an object of its
+  caller (§6.2.4p2), nor the address of its own object. A pointer of
+  the function may be assigned what a call returns (`chkPtrSet`), where
+  the type it points to is the same and the conversion takes no `const`
+  away, and where every object of static storage duration is assigned
+  after the call (`Scope.globsOk`). The call is not used otherwise
+  (`*f()`, `f() == p`, passed on), only as a statement.
+- **The proof.** What a function returns as a pointer says nothing of
+  the memory, which changes as the caller goes on: it is null or points
+  to a subobject of the type of the object of static storage duration at
+  some position `i`, the `i`-th of the check's scope `G` and of the
+  objects start-up allocated (`StaticP`, the case of `HasTy`, which has
+  `G` now). Where the function returns, the scope has `G` as its tail,
+  and the object the address is of is found there and assigned
+  (`staticP_of`, `Vars.find_pos`, from `sound_addr`). Where the caller
+  holds the pointer, its scope has `G` as its tail too, so the object at
+  position `i` is assigned as a whole and was allocated before the
+  caller's own (`StaticP.pointee`, `Vars.slot_at`, `Good.glob`): the
+  invariant of a pointer of the function (`PointeeN`). A call returns
+  the pointer as it is (`leaveFun_ptr`).
+
+The executable is the same: the compiler took functions that return
+pointers before.
+
 ## The proof
 
 Three results are joined (`safecc.Safe.Thm`).
@@ -1096,9 +1137,9 @@ UART, in the profile with the device).
 
 ## Later stages
 
-1. **More pointers.** Pointers to objects of the function itself and
-   pointers that are returned, where the check can follow the lifetime
-   of what they point to; pointers compared with the address of an
+1. **More pointers.** Pointers to objects of the function itself, and
+   pointers returned that point to objects of the caller, where the check
+   can follow the lifetime of what they point to; pointers compared with the address of an
    object of the function; counted pointers moved by an index that is not a constant, or
    held in objects of the function, and counted pointers that are
    members.

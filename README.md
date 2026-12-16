@@ -96,7 +96,9 @@ repository has:
   storage duration or of a part of what a pointer points to, and objects of pointer type of a function
   assigned the pointers it holds, or the address of an object of static
   storage duration (a string literal among them) or of a part of what a
-  pointer points to, and out-parameters (a function that
+  pointer points to, or the pointer a function returns (a null pointer
+  or the address of an object of static storage duration), and
+  out-parameters (a function that
   assigns the whole object a parameter points to before it reads it, on
   every path, may be passed the address of an unassigned object, which
   the caller then reads, and may pass its own out-parameter on); without
