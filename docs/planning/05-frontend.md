@@ -552,6 +552,25 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      (`safecc.Front.Sem.ElabPAssign`) states that the core expression
      the elaborator gives yields that value and that memory, under the
      hypotheses of `elab_ptr`.
+     The seventh fragment (`safecc.Front.Sem.PEff`) joins the fifth and
+     the sixth: the operands of its operators and assignments may be
+     assignments, compound assignments, increments and decrements, so
+     `*p++ = a[i]--` is one of its expressions. `qrun` evaluates the
+     operands one after the other, as the fourth fragment does (from
+     left to right, but for `n + p` and `n[p]`, which start from the
+     pointer as the elaborator does), and records the bytes an
+     evaluation reads, modifies and leaves pending (`BFoot`): an object
+     is no longer an identifier but the bytes an lvalue designates, and
+     two lvalues may designate overlapping bytes (`p[0]` and `a[1]`, two
+     members of a union). The unsequenced accesses of §6.5p2 are those
+     whose bytes overlap. The theorem `elab_peff`
+     (`safecc.Front.Sem.ElabPEff`) states that the core expression the
+     elaborator gives yields the value and the memory `qrun` gives,
+     under the hypotheses of `elab_ptr`. It is a refinement: the checks
+     of the accesses only add evaluations the surface semantics
+     rejects. Each operand is evaluated in the memory the operands
+     before it have left, and the memories stay small because a store
+     keeps the sizes of the allocations.
    - *What is trusted.* For the rest the elaborator defines the meaning
      of the surface syntax, clause by clause. It is reviewed against
      the standard and tested: unit tests

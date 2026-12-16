@@ -1099,3 +1099,16 @@ their own (`safecc/Rv/Timed.lean`) was designed for this project.
   it does not touch), the memory lemmas they rest on, and the proofs
   were written for this project.
 - **Added:** 2026-12-16.
+
+## The elaborator proved: side effects through pointers (`safecc/Front/Sem/PEff.lean`, `safecc/Front/Sem/ElabPEff.lean`)
+- **Sources:** ISO/IEC 9899:2017 (N2176): unsequenced accesses to a
+  scalar object (§6.5p2, §6.5p3), the sequencing of the update of an
+  assignment and of the read of a compound assignment (§6.5.16p3,
+  §6.5.16.2p3), objects as regions of bytes (§3.15, §6.2.6.1p2), and
+  the members of a union overlapping (§6.7.2.1p16). R. Krebbers,
+  POPL 2014 (above): footprints of accesses to find the conflicts of
+  §6.5p2, here at the level of the bytes of objects.
+- **Notes:** The byte-range footprint (`BFoot`), the combinators
+  (`qmap`, `qbin`, `qseq`, `qstore`), the refinement relations `QR` and
+  `QL`, and the proofs were written for this project.
+- **Added:** 2026-12-16.

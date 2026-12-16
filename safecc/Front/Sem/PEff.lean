@@ -1,0 +1,424 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.Front.Sem.PAssign
+import safecc.Front.Sem.Effect
+
+/-!
+# The surface semantics of pointers and arrays with side effects
+
+The seventh fragment of the surface semantics, which contains the fifth
+and the sixth (`safecc.Front.Sem.Ptr`, `safecc.Front.Sem.PAssign`): the
+expressions of the fifth whose operands may be assignments, compound
+assignments, increments and decrements of objects the lvalues of the
+fragment designate, the operands of those themselves expressions of the
+fragment.
+
+The operands are evaluated from left to right, as in the fourth
+fragment (`safecc.Front.Sem.Effect`), and the accesses that the standard
+leaves unsequenced are undefined (§6.5p2). An object here is not named
+by an identifier: it is the bytes an lvalue designates, and two lvalues
+may designate overlapping bytes (a member of a union and another, an
+element and the array). The evaluation records the bytes it reads and
+modifies (`BFoot`), and two accesses conflict where their bytes overlap.
+- The operands of the arithmetic operators, of the comparisons, of `[]`
+  and of an assignment are unsequenced (§6.5p3, §6.5.2.1, §6.5.16p3):
+  their evaluations must not clash (§6.5p2).
+- The store of an assignment is sequenced after the value computations
+  of its operands (§6.5.16p3), not after their side effects: it must not
+  overlap a modification they leave pending. The value computation of
+  the left operand of a compound assignment, which reads the object,
+  must not overlap a modification of the right operand (§6.5.16.2p3).
+- Unsequenced operands are evaluated one after the other, in an order
+  the standard leaves unspecified (§6.5p3): from left to right, but for
+  `n + p` and `n[p]`, with `p` the pointer, which start from the
+  pointer, as the elaborator orders them.
+- `&&`, `||`, `?:` and `,` have a sequence point after their first
+  operand (§6.5.13p4, §6.5.14p4, §6.5.15p4, §6.5.17p2).
+-/
+
+namespace safecc.Front.Sem
+
+open safecc.C
+
+/-- The bytes an access touches: those of `n` bytes at a pointer. -/
+abbrev Span := Pointer × Nat
+
+/-- Whether two accesses touch a byte in common: in the same object, at
+overlapping addresses. -/
+def Span.overlaps (a b : Span) : Bool :=
+  a.1.prov == b.1.prov && a.1.addr < b.1.addr + b.2 && b.1.addr < a.1.addr + a.2
+
+/-- Whether an access of `xs` touches a byte an access of `ys` does. -/
+def hits (xs ys : List Span) : Bool := xs.any fun a => ys.any a.overlaps
+
+/-- The bytes an evaluation reads, the bytes it modifies, and those of
+its modifications that no sequence point inside it orders before its
+value computation. -/
+structure BFoot where
+  rd : List Span := []
+  wr : List Span := []
+  pend : List Span := []
+
+/-- The accesses of two unsequenced evaluations together. -/
+def BFoot.union (a b : BFoot) : BFoot := ⟨a.rd ++ b.rd, a.wr ++ b.wr, a.pend ++ b.pend⟩
+
+/-- The accesses of an evaluation, a sequence point, then another. -/
+def BFoot.seq (a b : BFoot) : BFoot := ⟨a.rd ++ b.rd, a.wr ++ b.wr, b.pend⟩
+
+/-- The accesses of an evaluation followed by a sequence point. -/
+def BFoot.settle (a : BFoot) : BFoot := ⟨a.rd, a.wr, []⟩
+
+/-- Whether two unsequenced evaluations conflict (§6.5p2): one modifies
+bytes the other reads or modifies. -/
+def BFoot.clash (a b : BFoot) : Bool := hits a.wr b.rd || hits a.wr b.wr || hits b.wr a.rd
+
+variable (dm : DataModel) (σ : PEnv)
+
+/-- The classification of an expression of the fragment, or `none` for
+an expression outside it: as `pty`, with operands of the fragment, and
+an assignment, compound assignment, increment or decrement a value of
+the type of its left operand, under the constraints of `asgTy`
+(§6.5.16p2, p3, §6.5.16.1p1, §6.5.16.2p1, §6.5.2.4p1, §6.5.3.1p1). -/
+def qty : Ast.Expr → Option Cl
+  | .const (.int v k) => if dm.inRange k v then some (.rv (.int k)) else none
+  | .const (.char v k) => if dm.inRange k v then some (.rv (.int k)) else none
+  | .ident x =>
+    if reserved x then none
+    else match σ.ids x with
+      | some (.obj t c _) => if objTy σ.tags t then some (.lv t c) else none
+      | some (.enumC v) => if dm.inRange .int v then some (.rv (.int .int)) else none
+      | none => none
+  | .paren e => qty e
+  | .unary op e =>
+    match qty e with
+    | some c =>
+      if op = "&" then
+        match c with
+        | .lv t q => some (.rv (.pointer { const := q } t))
+        | .rv _ => none
+      else if op = "*" then
+        match c.vt with
+        | .pointer q t => if objTy σ.tags t then some (.lv t q.const) else none
+        | _ => none
+      else match c.vt with
+        | .int k =>
+          if op = "+" ∨ op = "-" ∨ op = "~" then some (.rv (.int (dm.promote k)))
+          else if op = "!" then some (.rv (.int .int))
+          else none
+        | _ => none
+    | none => none
+  | .index a i =>
+    match qty a, qty i with
+    | some ca, some ci =>
+      match ca.vt, ci.vt with
+      | .pointer q t, .int _ | .int _, .pointer q t => if objTy σ.tags t then some (.lv t q.const) else none
+      | _, _ => none
+    | _, _ => none
+  | .binary op a b =>
+    match qty a, qty b with
+    | some ca, some cb =>
+      match ca.vt, cb.vt with
+      | .int ka, .int kb =>
+        match op with
+        | .shl | .shr => some (.rv (.int (dm.promote ka)))
+        | .mul | .div | .rem | .add | .sub | .band | .bxor | .bor =>
+          some (.rv (.int (dm.commonKind ka kb)))
+        | .lt | .gt | .le | .ge | .eq | .ne | .land | .lor => some (.rv (.int .int))
+      | .pointer q t, .int _ =>
+        if op = .add ∨ op = .sub then some (.rv (.pointer q t)) else none
+      | .int _, .pointer q t => if op = .add then some (.rv (.pointer q t)) else none
+      | .pointer _ ta, .pointer _ tb =>
+        if ta ≠ tb then none
+        else if op = .sub then some (.rv (.int (pdKind dm)))
+        else if (cmpOf op).isSome then some (.rv (.int .int))
+        else none
+      | _, _ => none
+    | _, _ => none
+  | .cond c a b =>
+    match qty c, qty a, qty b with
+    | some cc, some ca, some cb =>
+      match cc.vt, ca.vt, cb.vt with
+      | .int _, .int ka, .int kb => some (.rv (.int (dm.commonKind ka kb)))
+      | _, _, _ => none
+    | _, _, _ => none
+  | .comma a b =>
+    match qty a, qty b with
+    | some _, some cb => some (.rv cb.vt)
+    | _, _ => none
+  | .member e arrow f =>
+    match qty e with
+    | some c =>
+      match c.base arrow with
+      | some (.composite k tag, q) =>
+        match memberOffset? σ.tags k tag f with
+        | some (_, t) => if objTy σ.tags t then some (.lv t (q || σ.cq k tag f)) else none
+        | none => none
+      | _ => none
+    | none => none
+  | .assign op l r =>
+    if op = "=" then
+      match qty l, qty r with
+      | some (.lv (.int k) false), some cr =>
+        match cr.vt with
+        | .int _ => some (.rv (.int k))
+        | _ => none
+      | some (.lv (.pointer q t) false), some cr =>
+        if cr.vt = .pointer q t then some (.rv (.pointer q t)) else none
+      | some (.lv (.composite k tag) false), some cr =>
+        if cr.vt = .composite k tag ∧ constFree σ (σ.tags.length + 1) (.composite k tag) = true
+        then some (.rv (.composite k tag)) else none
+      | _, _ => none
+    else
+      match compoundOf op, qty l, qty r with
+      | some _, some (.lv (.int k) false), some cr =>
+        match cr.vt with
+        | .int _ => some (.rv (.int k))
+        | _ => none
+      | some aop, some (.lv (.pointer q t) false), some cr =>
+        if aop = .add ∨ aop = .sub then
+          match cr.vt with
+          | .int _ => some (.rv (.pointer q t))
+          | _ => none
+        else none
+      | _, _, _ => none
+  | .prefix _ l | .postfix _ l =>
+    match qty l with
+    | some (.lv (.int k) false) => some (.rv (.int k))
+    | some (.lv (.pointer q t) false) => some (.rv (.pointer q t))
+    | _ => none
+  | _ => none
+
+/-- The bytes the lvalue conversion of `v`, of classification `c`, reads
+(§6.3.2.1p2): those of the object, but for an array (§6.3.2.1p3). -/
+def rdOf (c : Option Cl) (v : SV) : List Span :=
+  match c with
+  | some (.lv (.array ..) _) => []
+  | some (.lv t _) => [(v.toPtr, szOf dm σ.tags t)]
+  | _ => []
+
+/-- Lvalue conversion of a result of the classification `c`, with the
+read it makes. -/
+def qconv (c : Option Cl) (r : SV × Mem × BFoot) : Except Err (SV × Mem × BFoot) := do
+  let (v, m, f) := r
+  let w ← lift (lconv dm σ m c v)
+  pure (w, m, { f with rd := rdOf dm σ c v ++ f.rd })
+
+/-- The integer kind of the value of an expression of the
+classification `c`, or `int`. -/
+def kindOfCl (c : Option Cl) : IntKind :=
+  match c.map Cl.vt with
+  | some (.int k) => k
+  | _ => .int
+
+/-! ### How the accesses of operands combine -/
+
+/-- An evaluation by `r`, then a step `g` on its value that touches no
+object (a conversion, an operator of one operand, the address of a
+member), which may depend on the memory `r` leaves. -/
+def qmap (r : Mem → Except Err (SV × Mem × BFoot)) (g : Mem → SV → Except UB SV) :
+    Mem → Except Err (SV × Mem × BFoot) := fun m => do
+  let (v, m1, f) ← r m
+  let w ← lift (g m1 v)
+  pure (w, m1, f)
+
+/-- Two unsequenced operands (§6.5p3), evaluated from left to right, then
+the operator `g` on their values. Their accesses must not clash (§6.5p2). -/
+def qbin (r1 r2 : Mem → Except Err (SV × Mem × BFoot)) (g : Mem → SV → SV → Except UB SV) :
+    Mem → Except Err (SV × Mem × BFoot) := fun m => do
+  let (v1, m1, f1) ← r1 m
+  let (v2, m2, f2) ← r2 m1
+  if f1.clash f2 then throw .unseq
+  let w ← lift (g m2 v1 v2)
+  pure (w, m2, f1.union f2)
+
+/-- An evaluation by `r` after one with the accesses `f` and a sequence
+point (§5.1.2.3p3). -/
+def qseq (f : BFoot) (r : Mem → Except Err (SV × Mem × BFoot)) :
+    Mem → Except Err (SV × Mem × BFoot) := fun m => do
+  let (v, m1, f1) ← r m
+  pure (v, m1, f.seq f1)
+
+/-- An update of the object of type `t` an lvalue designates: the lvalue
+by `r1` and the right operand by `r2`, unsequenced (§6.5.16p3), then the
+update `g`, given the memory after the lvalue, where a compound
+assignment (`cmp`) reads the object, and the memory after the operand,
+which it changes.
+- The value computations of the operands must not clash (§6.5p2).
+- The store is sequenced after their value computations (§6.5.16p3),
+  not after their side effects: it must not touch the bytes of a
+  modification they leave pending.
+- The read of a compound assignment is the value computation of its
+  left operand (§6.5.16.2p3), unsequenced with the right operand: that
+  must not modify the object. -/
+def qstore (t : CType) (cmp : Bool) (r1 r2 : Mem → Except Err (SV × Mem × BFoot))
+    (g : Mem → Mem → Pointer → SV → Except UB (SV × Mem)) :
+    Mem → Except Err (SV × Mem × BFoot) := fun m => do
+  let (p, m1, fl) ← r1 m
+  let (v, m2, fr) ← r2 m1
+  let sp : Span := (p.toPtr, szOf dm σ.tags t)
+  if fl.clash fr || hits [sp] (fl.pend ++ fr.pend) || (cmp && hits [sp] fr.wr) then throw .unseq
+  let (w, m3) ← lift (g m1 m2 p.toPtr v)
+  pure (w, m3, ⟨(if cmp then [sp] else []) ++ fl.rd ++ fr.rd, sp :: (fl.wr ++ fr.wr),
+    sp :: (fl.pend ++ fr.pend)⟩)
+
+/-- A compound assignment `E op= y` (`post` false), or `E++` (`post`
+true, `y` 1), on the object of type `t` at `p`, which holds `old` in the
+memory `m1` before the right operand, the store in the memory `m2`
+after it (§6.5.16.2p3, §6.5.2.4p2, §6.5.3.1p2): the integer update of
+`update`, or the pointer one of `pupdate`. -/
+def qupd (t : CType) (aop : DataModel.ArithOp) (kr : IntKind) (post : Bool)
+    (m1 m2 : Mem) (p : Pointer) (y : SV) : Except UB (SV × Mem) :=
+  match t with
+  | .int k => do
+    let old ← readInt dm m1 k p
+    let res ← arithE dm aop k kr old y.toInt
+    let new := dm.convert k res
+    let m' ← writeInt dm m2 k p new
+    pure (.int (if post then old else new), m')
+  | .pointer q t' => do
+    let old ← readPtr dm m1 p
+    let new ← m2.ptrAdd old (if aop = .sub then -y.toInt else y.toInt) (szOf dm σ.tags t')
+    let m' ← pstore dm σ m2 (.pointer q t') p (.ptr new)
+    pure (.ptr (if post then old else new), m')
+  | _ => pure (.int 0, m2)
+
+/-- What an expression of the fragment evaluates to in memory `m` (the
+pointer to the object an lvalue designates, or a value), the memory
+after its side effects, and its accesses; or how its evaluation fails.
+The value computations are those of `ev` and the side effects those of
+`asg`, each on the memory the evaluations before it have left. -/
+def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
+  | .const (.int v _) => pure (.int v, m, {})
+  | .const (.char v _) => pure (.int v, m, {})
+  | .ident x =>
+    match σ.ids x with
+    | some (.obj _ _ p) => pure (.ptr p, m, {})
+    | some (.enumC v) => pure (.int v, m, {})
+    | none => pure (.int 0, m, {})
+  | .paren e => qrun m e
+  | .unary op e =>
+    if op = "&" then qrun m e
+    else qmap (fun m => qrun m e >>= qconv dm σ (qty dm σ e)) (fun _ v =>
+      if op = "*" then pure v
+      else
+        let x := v.toInt
+        let k := dm.promote (kindOfCl (qty dm σ e))
+        if op = "-" then .int <$> dm.neg k (dm.convert k x)
+        else if op = "~" then pure (.int (dm.bnot k (dm.convert k x)))
+        else if op = "!" then pure (.int (bit (x == 0)))
+        else pure (.int (dm.convert k x))) m
+  | .index a i =>
+    match (qty dm σ a).map Cl.vt, (qty dm σ i).map Cl.vt with
+    | some (.pointer _ t), _ =>
+      qbin (fun m => qrun m a >>= qconv dm σ (qty dm σ a))
+        (fun m => qrun m i >>= qconv dm σ (qty dm σ i))
+        (fun m2 va vi => padd dm σ m2 t va.toPtr vi.toInt) m
+    | _, some (.pointer _ t) =>
+      qbin (fun m => qrun m i >>= qconv dm σ (qty dm σ i))
+        (fun m => qrun m a >>= qconv dm σ (qty dm σ a))
+        (fun m2 vi va => padd dm σ m2 t vi.toPtr va.toInt) m
+    | _, _ => pure (.int 0, m, {})
+  | .binary op a b =>
+    let ta := ((qty dm σ a).map Cl.vt).getD (.int .int)
+    let tb := ((qty dm σ b).map Cl.vt).getD (.int .int)
+    match op with
+    | .land => do
+      let (va, m1, fa) ← qrun m a >>= qconv dm σ (qty dm σ a)
+      if va.toInt == 0 then pure (.int 0, m1, fa.settle)
+      else qseq fa (qmap (fun m => qrun m b >>= qconv dm σ (qty dm σ b))
+        fun _ vb => pure (.int (bit (vb.toInt != 0)))) m1
+    | .lor => do
+      let (va, m1, fa) ← qrun m a >>= qconv dm σ (qty dm σ a)
+      if va.toInt == 0 then
+        qseq fa (qmap (fun m => qrun m b >>= qconv dm σ (qty dm σ b))
+          fun _ vb => pure (.int (bit (vb.toInt != 0)))) m1
+      else pure (.int 1, m1, fa.settle)
+    | op =>
+      match ta, tb with
+      | .int _, .pointer _ t =>
+        qbin (fun m => qrun m b >>= qconv dm σ (qty dm σ b))
+          (fun m => qrun m a >>= qconv dm σ (qty dm σ a))
+          (fun m2 vb va => padd dm σ m2 t vb.toPtr va.toInt) m
+      | _, _ =>
+      qbin (fun m => qrun m a >>= qconv dm σ (qty dm σ a))
+        (fun m => qrun m b >>= qconv dm σ (qty dm σ b)) (fun m2 va vb =>
+          match ta, tb with
+          | .pointer _ t, .int _ =>
+            if op = .add then padd dm σ m2 t va.toPtr vb.toInt
+            else padd dm σ m2 t va.toPtr (-vb.toInt)
+          | .pointer _ t, .pointer _ _ =>
+            match cmpOf op with
+            | some cop => pcmp m2 cop va.toPtr vb.toPtr
+            | none => pdiff dm σ m2 t va.toPtr vb.toPtr
+          | _, _ =>
+            let ka := kindOfCl (qty dm σ a)
+            let kb := kindOfCl (qty dm σ b)
+            let k := dm.commonKind ka kb
+            let x := va.toInt
+            let y := vb.toInt
+            match arithOf op, cmpOf op with
+            | some aop, _ =>
+              if aop.isShift then
+                .int <$> dm.arith aop (dm.promote ka) (dm.convert (dm.promote ka) x)
+                  (dm.convert (dm.promote kb) y)
+              else .int <$> dm.arith aop k (dm.convert k x) (dm.convert k y)
+            | none, some cop => pure (.int (DataModel.cmp cop (dm.convert k x) (dm.convert k y)))
+            | none, none => pure (.int 0)) m
+  | .cond c a b => do
+    let k := dm.commonKind (kindOfCl (qty dm σ a)) (kindOfCl (qty dm σ b))
+    let (vc, m1, fc) ← qrun m c >>= qconv dm σ (qty dm σ c)
+    if vc.toInt != 0 then
+      qseq fc (qmap (fun m => qrun m a >>= qconv dm σ (qty dm σ a))
+        fun _ va => pure (.int (dm.convert k va.toInt))) m1
+    else
+      qseq fc (qmap (fun m => qrun m b >>= qconv dm σ (qty dm σ b))
+        fun _ vb => pure (.int (dm.convert k vb.toInt))) m1
+  | .comma a b => do
+    let (_, m1, fa) ← qrun m a >>= qconv dm σ (qty dm σ a)
+    qseq fa (fun m => qrun m b >>= qconv dm σ (qty dm σ b)) m1
+  | .member e arrow f =>
+    qmap (if arrow then fun m => qrun m e >>= qconv dm σ (qty dm σ e) else fun m => qrun m e)
+      (fun _ r =>
+        match (qty dm σ e).bind (Cl.base arrow) with
+        | some (.composite k tag, _) =>
+          match memberOffset? σ.tags k tag f with
+          | some (o, _) =>
+            pure (.ptr { r.toPtr with addr := (r.toPtr.addr + o) % 2 ^ (8 * dm.sizeofPointer) })
+          | none => pure (.int 0)
+        | _ => pure (.int 0)) m
+  | .assign op l r =>
+    match qty dm σ l with
+    | some (.lv t _) =>
+      if op = "=" then
+        qstore dm σ t false (fun m => qrun m l) (fun m => qrun m r >>= qconv dm σ (qty dm σ r))
+          (fun _ m2 p v => do
+            let m' ← pstore dm σ m2 t p (match t with
+              | .int k => .int (dm.convert k v.toInt)
+              | _ => v)
+            let w ← lconv dm σ m' (some (.lv t false)) (.ptr p)
+            pure (w, m')) m
+      else
+        qstore dm σ t true (fun m => qrun m l) (fun m => qrun m r >>= qconv dm σ (qty dm σ r))
+          (fun m1 m2 p y => qupd dm σ t ((compoundOf op).getD .add) (kindOfCl (qty dm σ r)) false
+            m1 m2 p y) m
+    | _ => pure (.int 0, m, {})
+  | .prefix dec l =>
+    match qty dm σ l with
+    | some (.lv t _) =>
+      qstore dm σ t true (fun m => qrun m l) (fun m => pure (.int 1, m, {}))
+        (fun m1 m2 p y => qupd dm σ t (if dec then .sub else .add) .int false m1 m2 p y) m
+    | _ => pure (.int 0, m, {})
+  | .postfix dec l =>
+    match qty dm σ l with
+    | some (.lv t _) =>
+      qstore dm σ t true (fun m => qrun m l) (fun m => pure (.int 1, m, {}))
+        (fun m1 m2 p y => qupd dm σ t (if dec then .sub else .add) .int true m1 m2 p y) m
+    | _ => pure (.int 0, m, {})
+  | _ => pure (.int 0, m, {})
+
+/-- The value of an expression of the fragment, the memory after its
+side effects and its accesses: what it evaluates to, converted as an
+lvalue. -/
+def qval (m : Mem) (e : Ast.Expr) : Except Err (SV × Mem × BFoot) :=
+  qrun dm σ m e >>= qconv dm σ (qty dm σ e)
+
+end safecc.Front.Sem
