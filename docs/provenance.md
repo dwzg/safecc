@@ -975,6 +975,11 @@ as a test, and no code was taken from gcc or its libraries.
   §6.5.13p4, §6.5.14p4, §6.5.15p4, §6.5.16p3, §6.5.17p2 and §6.7.2.1p16.
   The rule (`Eff`, `Loc`, `seqProg`) is this project's own; no paper and
   no other compiler, checker or verifier was consulted.
+  Stage 27 (returned pointers passed and compared) is from C17 §6.5.2.2p7
+  (arguments converted as if by assignment), §6.5.16.1p1, §6.5.9p6 and
+  §6.2.4p2 and p3. The rule (`ptrRet`, `retCmp`) and its proof
+  (`sound_ptrRet`, `sound_cmpOpd`) are this project's own; no paper and
+  no other compiler or verifier was consulted.
 - **Added:** 2026-12-13.
 
 ## The Sail bridge (`bridge/`, `scripts/sail-model.sh`, `scripts/sail-generate.sh`)

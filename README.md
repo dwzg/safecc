@@ -97,7 +97,8 @@ repository has:
   assigned the pointers it holds, or the address of an object of static
   storage duration (a string literal among them) or of a part of what a
   pointer points to, or the pointer a function returns (a null pointer
-  or the address of an object of static storage duration), and
+  or the address of an object of static storage duration), which may
+  also be passed on at once or compared, and
   out-parameters (a function that
   assigns the whole object a parameter points to before it reads it, on
   every path, may be passed the address of an unassigned object, which

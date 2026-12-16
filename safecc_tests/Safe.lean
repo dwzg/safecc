@@ -400,9 +400,20 @@ def frozen (src : String) : String :=
 #guard out "static const int k = 1; static const int *f(void) { return &k; } int main(void) { int *q = (int *)f(); return *q; }" "takes const away"
 #guard out "static const int k = 1; static int *f(void) { return (int *)&k; } int main(void) { return 0; }" "takes const away"
 #guard out "static int g; static int *f(void) { return &g; } int main(void) { long *q = (long *)f(); return 0; }" "points to another type"
--- what a call returns is only assigned to a pointer of the function
+-- what a call returns is passed for a pointer parameter, or compared with
+-- a pointer the function holds (stage 27): null or to an object of static
+-- storage duration, which is live (6.2.4p2)
+#guard prof "static int g; static int *f(void) { return &g; } static int h(int *p) { return *p; } int main(void) { return h(f()); }" = "in"
+#guard prof "static int g = 3; static int *f(void) { return &g; } static int h(const int *p) { return *p; } int main(void) { return h(f()) + h((const int *)f()); }" Target.rv32 = "in"
+#guard prof "static int *n(void) { return 0; } static int h(const int *p) { return p ? *p : 0; } int main(void) { return h(n()); }" = "in"
+#guard prof "static int g, k; static int *f(int c) { if (c) return &g; return &k; } int main(void) { int *p = f(1); return (p == f(1)) + 2 * (f(0) != p); }" = "in"
+-- not for elements (__counted_by), nor with const taken away, nor of
+-- another type, nor dereferenced at once
+#guard out "static int g; static int *f(void) { return &g; } static int h(int *__counted_by(n) p, int n) { return n ? p[0] : 0; } int main(void) { return h(f(), 1); }" "or for elements (__counted_by)"
+#guard out "static const int k = 1; static const int *f(void) { return &k; } static int h(int *p) { return *p; } int main(void) { return h((int *)f()); }" "takes const away"
+#guard out "static int g; static int *f(void) { return &g; } static int h(long *p) { return (int)*p; } int main(void) { return h((long *)f()); }" "another type"
 #guard out "static int g; static int *f(void) { return &g; } int main(void) { return *f(); }" "an lvalue that is not in the profile"
-#guard out "static int g; static int *f(void) { return &g; } static int h(int *p) { return *p; } int main(void) { return h(f()); }" "an argument for a pointer that is not in the profile"
+#guard out "static int g; static int f(void) { return 0; } static int h(int *p) { return p == f(); } int main(void) { return h(&g); }" "error"
 -- not in the profile yet: pointers to pointers
 -- pointers compared with each other for equality (C17 6.5.9p6), not by
 -- < (6.5.8p5)

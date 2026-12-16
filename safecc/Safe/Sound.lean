@@ -1758,8 +1758,39 @@ theorem chkCmpAddr_addr {dm : DataModel} {tenv : TypeEnv} {funs : List FunDef} {
     · cases h
   · cases h
 
+/-- An operand of an equality of pointers that `chkRv` takes besides a
+pointer the function holds: an address `chkCmpAddr` takes, or what a call
+returns (`retCmp`), null or to an object of static storage duration that
+is assigned, so live (§6.2.4p2). -/
+theorem sound_cmpOpd (hpos : ∀ k, 0 < ctx.dm.sizeOf k)
+    (hptr : 0 < ctx.dm.sizeofPointer) (hG : G.length = ctx.globals.length) (fuel : Nat)
+    (ihs : ∀ f, f ≤ fuel → SoundAll ctx funs G dev outs f) {e : Expr} {env : Env} {m : Mem}
+    {Γ Δ : Scope} (hg : Good ctx funs Θ N m Γ env)
+    (hc : (if isPtrCall e = true then
+        chkRv ctx.dm ctx.tenv funs G dev outs Γ e >>= retCmp G
+      else chkCmpAddr ctx.dm ctx.tenv funs G dev outs Γ e) = .ok Δ) :
+    OkM (evalRv ctx env fuel e m) (fun v m1 => ∃ p, v = .ptr p ∧ LiveP m1 p ∧
+      Good ctx funs Θ N m1 Δ env ∧ Frame ctx.dm ctx.tenv Θ N m m1) := by
+  split at hc
+  · obtain ⟨⟨τ, Γ1⟩, hr, hc⟩ := exc_bind hc
+    unfold retCmp at hc
+    dsimp only at hc
+    split at hc
+    · split at hc
+      · rename_i hgo
+        cases hc
+        refine ((ihs fuel (Nat.le_refl _)).rv _ _ _ _ _ _ _ _ hg hr).mono ?_
+        rintro v m1 ⟨hv, hg1, hf1⟩
+        obtain ⟨qv, rfl, hsp⟩ := hv
+        exact ⟨qv, rfl, (hsp.pointee hg1 hG hgo).live, hg1, hf1⟩
+      · cases hc
+    · cases hc
+  · obtain ⟨U, hU⟩ := chkCmpAddr_addr hc
+    exact (sound_addr hpos hptr hG fuel ihs e env m false Γ _ U Δ hg hU).mono
+      fun v m1 ⟨qv, hv, hq, hg1, hf1, _⟩ => ⟨qv, hv, PointeeN.live (.inr hq), hg1, hf1⟩
+
 /-- An equality of pointers (§6.5.9p6) of a pointer the function holds or a
-null pointer and an address `chkCmpAddr` takes: the pointer is not
+null pointer and an address `chkCmpAddr` takes or what a call returns: the pointer is not
 indeterminate after the address is evaluated, since it points to an object
 allocated before the function's own (`PointeeN`), and the address points
 to such an object too (`sound_addr`). -/
@@ -1768,19 +1799,21 @@ theorem sound_ptrCmp_held_addr (hpos : ∀ k, 0 < ctx.dm.sizeOf k)
     (ihs : ∀ f, f ≤ fuel → SoundAll ctx funs G dev outs f) {op : DataModel.CmpOp}
     (hop : op = .eq ∨ op = .ne) {e1 e2 : Expr} {o1 : Option Ident} {env : Env} {m : Mem}
     {Γ Δ : Scope} (hg : Good ctx funs Θ N m Γ env) (h1 : ptrOpd e1 = some o1)
-    (hh1 : ptrHeld Γ o1 = true) (hc : chkCmpAddr ctx.dm ctx.tenv funs G dev outs Γ e2 = .ok Δ) :
+    (hh1 : ptrHeld Γ o1 = true)
+    (hc : (if isPtrCall e2 = true then
+        chkRv ctx.dm ctx.tenv funs G dev outs Γ e2 >>= retCmp G
+      else chkCmpAddr ctx.dm ctx.tenv funs G dev outs Γ e2) = .ok Δ) :
     OkM (evalRv ctx env (fuel + 1) (.ptrCmp op e1 e2) m)
       (fun v m' => (∃ b, v = intVal b) ∧ Good ctx funs Θ N m' Δ env ∧
         Frame ctx.dm ctx.tenv Θ N m m') := by
-  obtain ⟨U, hU⟩ := chkCmpAddr_addr hc
   show OkM ((evalRv ctx env fuel e1 >>= fun v1 => act (asPtr v1) >>= fun p =>
     evalRv ctx env fuel e2 >>= fun v2 => act (ptrCmpVal op p v2)) m) _
   refine OkM.bind (evalRv_ptrOpd hptr hg.1 h1 hh1 fuel) ?_
   rintro _ _ ⟨p, U1, c1, rfl, hp, rfl⟩
   refine OkM.eq_abind (asPtr_ptr p _) ?_
-  refine OkM.bind (sound_addr hpos hptr hG fuel ihs e2 env _ false Γ _ U Δ hg hU) ?_
-  rintro _ m1 ⟨qv, rfl, hq, hg1, hf1, -⟩
-  exact (ptrCmp_live hop (PointeeN.live (hp.pres hf1.pres)) (PointeeN.live (.inr hq))).mono
+  refine OkM.bind (sound_cmpOpd hpos hptr hG fuel ihs hg hc) ?_
+  rintro _ m1 ⟨qv, rfl, hq, hg1, hf1⟩
+  exact (ptrCmp_live hop (PointeeN.live (hp.pres hf1.pres)) hq).mono
     fun v m' h => ⟨h.1, h.2 ▸ hg1, h.2 ▸ hf1⟩
 
 /-- An equality of pointers (§6.5.9p6) of an address `chkCmpAddr` takes and
@@ -1790,20 +1823,21 @@ theorem sound_ptrCmp_addr_held (hpos : ∀ k, 0 < ctx.dm.sizeOf k)
     (ihs : ∀ f, f ≤ fuel → SoundAll ctx funs G dev outs f) {op : DataModel.CmpOp}
     (hop : op = .eq ∨ op = .ne) {e1 e2 : Expr} {o2 : Option Ident} {env : Env} {m : Mem}
     {Γ Δ : Scope} (hg : Good ctx funs Θ N m Γ env)
-    (hc : chkCmpAddr ctx.dm ctx.tenv funs G dev outs Γ e1 = .ok Δ) (h2 : ptrOpd e2 = some o2)
+    (hc : (if isPtrCall e1 = true then
+        chkRv ctx.dm ctx.tenv funs G dev outs Γ e1 >>= retCmp G
+      else chkCmpAddr ctx.dm ctx.tenv funs G dev outs Γ e1) = .ok Δ) (h2 : ptrOpd e2 = some o2)
     (hh2 : ptrHeld Δ o2 = true) :
     OkM (evalRv ctx env (fuel + 1) (.ptrCmp op e1 e2) m)
       (fun v m' => (∃ b, v = intVal b) ∧ Good ctx funs Θ N m' Δ env ∧
         Frame ctx.dm ctx.tenv Θ N m m') := by
-  obtain ⟨U, hU⟩ := chkCmpAddr_addr hc
   show OkM ((evalRv ctx env fuel e1 >>= fun v1 => act (asPtr v1) >>= fun p =>
     evalRv ctx env fuel e2 >>= fun v2 => act (ptrCmpVal op p v2)) m) _
-  refine OkM.bind (sound_addr hpos hptr hG fuel ihs e1 env m false Γ _ U Δ hg hU) ?_
-  rintro _ m1 ⟨p, rfl, hp, hg1, hf1, -⟩
+  refine OkM.bind (sound_cmpOpd hpos hptr hG fuel ihs hg hc) ?_
+  rintro _ m1 ⟨p, rfl, hp, hg1, hf1⟩
   refine OkM.eq_abind (asPtr_ptr p _) ?_
   refine OkM.bind (evalRv_ptrOpd hptr hg1.1 h2 hh2 fuel) ?_
   rintro _ _ ⟨q, U2, c2, rfl, hq, rfl⟩
-  exact (ptrCmp_live hop (PointeeN.live (.inr hp)) (PointeeN.live hq)).mono
+  exact (ptrCmp_live hop hp (PointeeN.live hq)).mono
     fun v m' h => ⟨h.1, h.2 ▸ hg1, h.2 ▸ hf1⟩
 
 theorem StaticP.mono_ro {U : CType} {c c' : Bool} {q : Pointer} (h : StaticP ctx G U c q)
@@ -2631,12 +2665,51 @@ theorem sound_rv (hdev : DevOK ctx dev) (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hpt
     · cases hc
   | _ => simp [chkRv] at hc
 
+/-- What a call returns, passed for a parameter of the type pointer to `U`
+qualified `q` (`ptrRet`): null or a pointer to an object of static storage
+duration of the type `U` (`StaticP`), live since the check has seen every
+object of static storage duration assigned where the call returns, and
+aligned for `U` (§6.2.8p1). -/
+theorem sound_ptrRet (hG : G.length = ctx.globals.length) (fuel : Nat)
+    (ihs : ∀ f, f ≤ fuel → SoundAll ctx funs G dev outs f) {e : Expr} {env : Env} {m : Mem}
+    {Γ Γ1 : Scope} {r : Ty × Scope} {q : Quals} {U : CType} {nd : Option Bound} {r1 : Roots}
+    {f1 : Fills} (hg : Good ctx funs Θ N m Γ env)
+    (hr : chkRv ctx.dm ctx.tenv funs G dev outs Γ e = .ok r)
+    (hp : ptrRet G r q U nd = .ok (Γ1, r1, f1)) :
+    OkM (evalRv ctx env fuel e m) (fun v m1 => ∃ qv, v = .ptr qv ∧
+      PtrArg ctx Θ N env m1 r1 q U nd qv ∧
+      (∀ s al, sizeAlign ctx.dm ctx.tenv U = some (s, al) → qv.addr % al = 0) ∧ f1 = [] ∧
+      Good ctx funs Θ N m1 Γ1 env ∧ Frame ctx.dm ctx.tenv Θ N m m1) := by
+  obtain ⟨τ, Γa⟩ := r
+  unfold ptrRet at hp
+  dsimp only at hp
+  split at hp
+  · split at hp
+    · rename_i hcond
+      cases hp
+      obtain ⟨rfl, rfl, hcq, hgo⟩ := hcond
+      refine ((ihs fuel (Nat.le_refl _)).rv _ _ _ _ _ _ _ _ hg hr).mono ?_
+      rintro v m1 ⟨hv, hg1, hf1⟩
+      obtain ⟨qv, rfl, hsp⟩ := hv
+      have hsp' : StaticP ctx G _ q.const qv := hsp.mono_ro fun e => by
+        rcases hcq with h | h
+        · exact h
+        · rw [e] at h; cases h
+      have hpn := hsp'.pointee hg1 hG hgo
+      refine ⟨qv, rfl, ⟨fun _ => ?_, fun b hb => by cases hb⟩, fun s al hU => hpn.aligned hU, rfl,
+        hg1, hf1⟩
+      rcases hpn with h | h
+      · exact .inl h
+      · exact .inr (.inl h)
+    · cases hp
+  · cases hp
+
 /-- The arguments of a call, left to right (§6.5.2.2p4, §6.5.2.2p10): each
 gives what its parameter asks (`ArgOK`), or, for an out-parameter, the
 address of a subobject the call fills (`FillAt`); and each subobject the
 call fills is one of those. -/
 theorem sound_args (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPointer)
-    {fuel : Nat} (ih : SoundAll ctx funs G dev outs fuel)
+    (hG : G.length = ctx.globals.length) {fuel : Nat} (ih : SoundAll ctx funs G dev outs fuel)
     (ihs : ∀ f, f ≤ fuel → SoundAll ctx funs G dev outs f) (env : Env) (es : List Expr)
     (m : Mem) (Γ : Scope) (ts : List (CType × Option Bound × Bool)) (Γ' : Scope) (roots : Roots)
     (fills : Fills) (hg : Good ctx funs Θ N m Γ env)
@@ -2712,6 +2785,12 @@ theorem sound_args (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
               fun v m1 h => by
                 obtain ⟨⟨qv, hv, hok, -⟩, hg1, hf1⟩ := h
                 exact ⟨.inl ⟨⟨qv, hv, hok⟩, rfl⟩, hg1, hf1⟩
+          split at hr
+          · -- what a call returns
+            obtain ⟨r, hrv, hp⟩ := exc_bind hr
+            exact (sound_ptrRet hG fuel ihs hg hrv hp).mono
+              fun v m1 ⟨qv, hv, hok, _, hf, hg1, hf1⟩ => ⟨.inl ⟨⟨qv, hv, hok⟩, hf⟩, hg1, hf1⟩
+          rename_i hnc
           cases e with
           | addrOf lv =>
             dsimp only at hr
@@ -2798,6 +2877,15 @@ theorem sound_args (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
             · rename_i hdst
               obtain ⟨hdst, -⟩ := hdst
               subst hdst
+              split at hr
+              · -- what a call returns
+                obtain ⟨r, hrv, hp⟩ := exc_bind hr
+                cases fuel with
+                | zero => exact OkM.fuel
+                | succ F =>
+                  refine OkM.bind (sound_ptrRet hG F (fun f hf => ihs f (by omega)) hg hrv hp) ?_
+                  rintro v m1 ⟨qv, rfl, hok, hal, hf, hg1, hf1⟩
+                  exact OkM.act (OkA.of_eq (castVal_ptr m1 hal) ⟨.inl ⟨⟨qv, rfl, hok⟩, hf⟩, hg1, hf1⟩)
               obtain ⟨⟨Γa, ra⟩, hp, he⟩ := exc_map hr
               cases he
               cases fuel with
@@ -4997,7 +5085,7 @@ theorem soundAll_le (hdev : DevOK ctx dev) (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (
       subst e
       have ih := ihs fuel (Nat.le_refl _)
       have hfo := fun fd hfd => chkFun_outs (hchk fd hfd)
-      exact ⟨fun _ _ => sound_rv hdev hpos hptr hG hfo ih ihs, fun _ _ => sound_args hpos hptr ih ihs,
+      exact ⟨fun _ _ => sound_rv hdev hpos hptr hG hfo ih ihs, fun _ _ => sound_args hpos hptr hG ih ihs,
         sound_call hpos hptr hplain hchk ih, fun _ _ => sound_stmt hpos hptr hG ih ihs,
         fun _ _ => sound_jump hpos hptr ih, fun _ _ => sound_goto hpos hptr ih⟩
 

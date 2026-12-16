@@ -80,7 +80,9 @@ as values.
   a pointer to an object that lives as long as the program (§6.2.4p3),
   which its caller may hold whatever the function did. Not a pointer the
   function was given or holds, which may point to an object of its
-  caller.
+  caller. What a call returns is assigned to a pointer of the caller,
+  passed for a pointer parameter (`ptrRet`) or compared with a pointer
+  the caller holds (`retCmp`).
 * **Null pointers.** A pointer is compared with a null pointer (`p ==
   0`, `p != NULL`, §6.5.9p3, p5, p6) and is a condition (`if (p)`,
   `!p`, §6.8.4.1p2, §6.5.3.3p5), which is that comparison. The
@@ -1143,6 +1145,44 @@ def ptrCmpMsg (Γ : Scope) (op : DataModel.CmpOp) (o1 o2 : Option Ident) : Strin
     | none => "a comparison of pointers"
   else "a relational comparison of pointers (§6.5.8p5)"
 
+/-- Whether `e` is a call. -/
+def isCall : Expr → Bool
+  | .call .. => true
+  | _ => false
+
+/-- Whether `e` is a call, maybe converted to another pointer type. -/
+def isPtrCall : Expr → Bool
+  | .call .. => true
+  | .cast _ _ e => isPtrCall e
+  | _ => false
+
+/-- What a call returns, `r` its type and the scope after it, as an
+operand of an equality of pointers (§6.5.9p2): a pointer (`Ty.ptr`), null
+or to an object of static storage duration, where every object of static
+storage duration is assigned after the call (`Scope.globsOk`), so it is
+live. -/
+def retCmp (r : Ty × Scope) : Except String Scope :=
+  match r.1 with
+  | .ptr _ _ => if Scope.globsOk G r.2 then .ok r.2
+    else .error "an object of static storage duration is unassigned where a call returns"
+  | _ => .error "a call that does not return a pointer is compared with a pointer"
+
+/-- What a call returns, `r` its type and the scope after it, as the
+argument for a parameter of the type pointer to `U` qualified `q` that is
+not declared with `__counted_by` (`nd`): a pointer to `U` (`Ty.ptr`) that
+the conversion to the parameter's type takes no `const` from, where every
+object of static storage duration is assigned after the call. -/
+def ptrRet (r : Ty × Scope) (q : Quals) (U : CType) (nd : Option Bound) :
+    Except String (Scope × Roots × Fills) :=
+  match r.1 with
+  | .ptr q' U' =>
+    if nd = none ∧ U' = U ∧ (q'.const = false ∨ q.const = true) ∧ Scope.globsOk G r.2 = true then
+      .ok (r.2, [], [])
+    else .error "what a call returns is passed for a pointer to another type, or for elements \
+      (__counted_by), or the conversion takes const away (C17 6.5.16.1p1), or an object of \
+      static storage duration is unassigned where the call returns"
+  | _ => .error "a call that does not return a pointer is passed for a pointer"
+
 /-- Whether an object of static storage duration (§6.2.4p3) is named `x`
 in the scope `Γ`: no object of the function hides it (§6.2.1p4). Its
 lifetime is the whole execution, so a pointer to it never dangles. -/
@@ -1241,13 +1281,14 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
       else .error (ptrCmpMsg Γ op o1 o2)
     -- one of them the address of an object a pointer of the function may
     -- point to (`chkCmpAddr`)
+    -- or what a call returns (`retCmp`)
     | some o1, none =>
       if (op = .eq ∨ op = .ne) ∧ ptrHeld Γ o1 = true then do
-        let Δ ← chkCmpAddr Γ e2
+        let Δ ← (if isPtrCall e2 then do retCmp G (← chkRv Γ e2) else chkCmpAddr Γ e2)
         .ok (.int .int, Δ)
       else .error (ptrCmpMsg Γ op o1 none)
     | none, some o2 => do
-      let Δ ← chkCmpAddr Γ e1
+      let Δ ← (if isPtrCall e1 then do retCmp G (← chkRv Γ e1) else chkCmpAddr Γ e1)
       if (op = .eq ∨ op = .ne) ∧ ptrHeld Δ o2 = true then .ok (.int .int, Δ)
       else .error (ptrCmpMsg Δ op none o2)
     | none, none => .error "a comparison of pointers neither of which the function holds or is \
@@ -1419,7 +1460,8 @@ def chkArgs (Γ : Scope) :
       if r.1.isInt ∧ r.2.cntArg dm kp e nd = true then chkArgs r.2 ts es
       else .error "argument of the wrong type, or a count that is not checked"
     | .pointer q U => do
-      let r ← (match e with
+      -- what a call returns (`ptrRet`)
+      let r ← (if isCall e then chkRv Γ e >>= fun r => ptrRet G r q U nd else match e with
         -- for an out-parameter, the address of an object the caller names,
         -- which may be unassigned: the call fills it
         | .addrOf lv =>
@@ -1438,7 +1480,8 @@ def chkArgs (Γ : Scope) :
           else .error "the address of one object is passed for more elements than one"
         | .cast src dst e' =>
           if dst = .pointer q U ∧ constKept src q = true then
-            (chkPtr Γ q U nd e').map fun r => (r.1, r.2, [])
+            if isCall e' then chkRv Γ e' >>= fun r => ptrRet G r q U nd
+            else (chkPtr Γ q U nd e').map fun r => (r.1, r.2, [])
           else .error "an argument is converted to another type than the parameter's, or the \
             conversion takes const away (C17 6.3.2.3p2, 6.7.3p6)"
         | .load t e' => argLoad dm tenv Γ q U nd o t e'
@@ -1657,12 +1700,6 @@ def chkAddr (st : Bool) (Γ : Scope) (q : Quals) (U : CType) : Expr → Except S
   | _ => .error "a pointer that is not in the profile is assigned: one that does not point to \
       an object the function holds a pointer to, or to an object of static storage duration \
       (C17 6.5.16.1p1)"
-
-/-- Whether `e` is a call, maybe converted to another pointer type. -/
-def isPtrCall : Expr → Bool
-  | .call .. => true
-  | .cast _ _ e => isPtrCall e
-  | _ => false
 
 /-- Check `e` as a call of a function that returns a pointer to `U`
 (`Ty.ptr`), maybe converted to add a `const` (§6.3.2.3p2), as a pointer
