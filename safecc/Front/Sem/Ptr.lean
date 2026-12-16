@@ -3,12 +3,13 @@ import safecc.Front.Sem.Int
 import safecc.Front.Headers
 
 /-!
-# The surface semantics of pointers and arrays
+# The surface semantics of pointers, arrays, structures and unions
 
 The fifth fragment of the surface semantics, which contains the first
 (`safecc.Front.Sem.Int`): expressions without side effects whose
-objects have integer, pointer or array types, and whose values are
-integers or pointers.
+objects have integer, pointer, array, structure or union types, and
+whose values are integers, pointers or the bytes of a structure or
+union.
 - An identifier designates an object (§6.5.1p2). An lvalue of array
   type is converted to a pointer to its first element (§6.3.2.1p3), one
   of integer or pointer type to the value it holds (§6.3.2.1p2).
@@ -20,6 +21,11 @@ integers or pointers.
   object that is not an array is an array of one element (§6.5.6p7). The
   difference of two pointers into the same array object is the
   difference of their subscripts (§6.5.6p9).
+- `E.f` designates the member `f` of the structure or union `E`
+  designates, and `E->f` the member of the one `E` points to
+  (§6.5.2.3p3, p4): the object at the member's offset, which the
+  implementation defines (§6.7.2.1p15–p17; the psABI's layout). It is
+  `const`-qualified where `E` is or the member is declared so.
 - Pointers into the same object compare by the order of their
   addresses (§6.5.8p5); pointers are equal where they point to the same
   place (§6.5.9p6).
@@ -40,16 +46,28 @@ inductive PDen where
   | obj (t : CType) (c : Bool) (p : Pointer)
   | enumC (v : Int)
 
-/-- The identifiers in scope (§6.2.1p4). -/
-abbrev PEnv := String → Option PDen
+/-- The identifiers in scope (§6.2.1p4), and the structure and union
+types. -/
+structure PEnv where
+  ids : String → Option PDen
+  /-- The complete structure and union types, with their layout: the
+  offsets of the members, the size and the alignment, which the
+  implementation defines (§6.7.2.1p15–p17, §6.2.5p25; the psABI's). It
+  is the layout the core semantics has. -/
+  tags : TypeEnv := []
+  /-- Whether the member `f` of a structure or union type is declared
+  with `const` (§6.7.3). -/
+  cq : CompositeKind → String → String → Bool := fun _ _ _ => false
 
-/-- The object types of the fragment: integer types, pointers to them
-that are not `volatile`, and arrays of a known positive length of them
+/-- The object types of the fragment, for the structure and union types
+`E`: integer types, pointers to them that are not `volatile`, arrays of
+a known positive length of them, and complete structure and union types
 (§6.2.5p20). -/
-def objTy : CType → Bool
+def objTy (E : TypeEnv) : CType → Bool
   | .int _ => true
-  | .pointer q t => !q.volatile && objTy t
-  | .array t n => n != 0 && objTy t
+  | .pointer q t => !q.volatile && objTy E t
+  | .array t n => n != 0 && objTy E t
+  | .composite k tag => (E.find? k tag).isSome
   | _ => false
 
 /-- How an expression of the fragment is classified: an lvalue that
@@ -67,10 +85,23 @@ def Cl.vt : Cl → CType
   | .lv t _ => t
   | .rv t => t
 
+/-- The structure or union whose member `E.f` (`arrow` false) or `E->f`
+(`arrow` true) designates, for an `E` of the classification `c`, and
+whether it is `const`-qualified (§6.5.2.3p1, p2). -/
+def Cl.base (arrow : Bool) (c : Cl) : Option (CType × Bool) :=
+  if arrow then
+    match c.vt with
+    | .pointer q t => some (t, q.const)
+    | _ => none
+  else
+    match c with
+    | .lv t q => some (t, q)
+    | .rv _ => none
+
 variable (dm : DataModel) (σ : PEnv)
 
 /-- `sizeof` of an object type of the fragment (§6.5.3.4p2). -/
-def szOf (t : CType) : Nat := ((sizeAlign dm [] t).map (·.1)).getD 0
+def szOf (E : TypeEnv) (t : CType) : Nat := ((sizeAlign dm E t).map (·.1)).getD 0
 
 /-- `ptrdiff_t` (§7.19p2). -/
 def pdKind : IntKind := Front.ptrKind dm
@@ -83,8 +114,8 @@ def pty : Ast.Expr → Option Cl
   | .const (.char v k) => if dm.inRange k v then some (.rv (.int k)) else none
   | .ident x =>
     if reserved x then none
-    else match σ x with
-      | some (.obj t c _) => if objTy t then some (.lv t c) else none
+    else match σ.ids x with
+      | some (.obj t c _) => if objTy σ.tags t then some (.lv t c) else none
       | some (.enumC v) => if dm.inRange .int v then some (.rv (.int .int)) else none
       | none => none
   | .paren e => pty e
@@ -97,7 +128,7 @@ def pty : Ast.Expr → Option Cl
         | .rv _ => none
       else if op = "*" then
         match c.vt with
-        | .pointer q t => if objTy t then some (.lv t q.const) else none
+        | .pointer q t => if objTy σ.tags t then some (.lv t q.const) else none
         | _ => none
       else match c.vt with
         | .int k =>
@@ -110,7 +141,7 @@ def pty : Ast.Expr → Option Cl
     match pty a, pty i with
     | some ca, some ci =>
       match ca.vt, ci.vt with
-      | .pointer q t, .int _ | .int _, .pointer q t => if objTy t then some (.lv t q.const) else none
+      | .pointer q t, .int _ | .int _, .pointer q t => if objTy σ.tags t then some (.lv t q.const) else none
       | _, _ => none
     | _, _ => none
   | .binary op a b =>
@@ -144,23 +175,35 @@ def pty : Ast.Expr → Option Cl
     match pty a, pty b with
     | some _, some cb => some (.rv cb.vt)
     | _, _ => none
+  | .member e arrow f =>
+    match pty e with
+    | some c =>
+      match c.base arrow with
+      | some (.composite k tag, q) =>
+        match memberOffset? σ.tags k tag f with
+        | some (_, t) => if objTy σ.tags t then some (.lv t (q || σ.cq k tag f)) else none
+        | none => none
+      | _ => none
+    | none => none
   | _ => none
 
-/-- A value of the fragment: an integer or a pointer. An lvalue
-evaluates to the pointer to its object. -/
+/-- A value of the fragment: an integer, a pointer, or the bytes of a
+structure or union (§6.2.6.1p4). An lvalue evaluates to the pointer to
+its object. -/
 inductive SV where
   | int (x : Int)
   | ptr (p : Pointer)
+  | agg (bs : List MemByte)
 
 /-- The integer of a value, or `0`. -/
 def SV.toInt : SV → Int
   | .int x => x
-  | .ptr _ => 0
+  | _ => 0
 
 /-- The pointer of a value, or the null pointer. -/
 def SV.toPtr : SV → Pointer
   | .ptr p => p
-  | .int _ => .null
+  | _ => .null
 
 /-- The value of the pointer object at `p` (§6.3.2.1p2): its bytes, read
 as a pointer (§6.2.6.1p5). -/
@@ -173,11 +216,15 @@ classification `c` evaluates to. -/
 def lconv (m : Mem) : Option Cl → SV → Except UB SV
   | some (.lv (.int k) _), v => .int <$> readInt dm m k v.toPtr
   | some (.lv (.pointer ..) _), v => .ptr <$> readPtr dm m v.toPtr
+  | some (.lv (.composite k tag) _), v =>
+    match sizeAlign dm σ.tags (.composite k tag) with
+    | some (n, a) => .agg <$> m.loadBytes v.toPtr n a
+    | none => pure v
   | _, v => pure v
 
 /-- `p + n` for a pointer `p` to objects of type `t` (§6.5.6p8). -/
 def padd (m : Mem) (t : CType) (p : Pointer) (n : Int) : Except UB SV :=
-  .ptr <$> m.ptrAdd p n (szOf dm t)
+  .ptr <$> m.ptrAdd p n (szOf dm σ.tags t)
 
 /-- `p - q` for pointers to objects of type `t` (§6.5.6p9): the
 difference of the subscripts, which has to be a value of `ptrdiff_t`.
@@ -185,9 +232,9 @@ As GCC and Clang, the implementation also takes the distance in bytes
 and the size of an element to be values of `ptrdiff_t`: a limit of the
 implementation (§5.2.4.1, §4p6), past which the difference is undefined. -/
 def pdiff (m : Mem) (t : CType) (p q : Pointer) : Except UB SV := do
-  if ¬(dm.inRange (pdKind dm) ((p.addr : Int) - q.addr) ∧ dm.inRange (pdKind dm) (szOf dm t)) then
+  if ¬(dm.inRange (pdKind dm) ((p.addr : Int) - q.addr) ∧ dm.inRange (pdKind dm) (szOf dm σ.tags t)) then
     throw .ptrDiffOverflow
-  let d ← m.ptrDiff p q (szOf dm t)
+  let d ← m.ptrDiff p q (szOf dm σ.tags t)
   if dm.inRange (pdKind dm) d then pure (.int d) else throw .ptrDiffOverflow
 
 /-- The comparison `op` of two pointers (§6.5.8p5, §6.5.9p6). -/
@@ -206,7 +253,7 @@ def ev (m : Mem) : Ast.Expr → Except UB SV
   | .const (.int v _) => pure (.int v)
   | .const (.char v _) => pure (.int v)
   | .ident x =>
-    match σ x with
+    match σ.ids x with
     | some (.obj _ _ p) => pure (.ptr p)
     | some (.enumC v) => pure (.int v)
     | none => pure (.int 0)
@@ -214,7 +261,7 @@ def ev (m : Mem) : Ast.Expr → Except UB SV
   | .unary op e =>
     if op = "&" then ev m e
     else do
-      let v ← (ev m e >>= lconv dm m (pty dm σ e))
+      let v ← (ev m e >>= lconv dm σ m (pty dm σ e))
       if op = "*" then pure v
       else
         let x := v.toInt
@@ -226,30 +273,30 @@ def ev (m : Mem) : Ast.Expr → Except UB SV
         else if op = "!" then pure (.int (bit (x == 0)))
         else pure (.int (dm.convert k x))
   | .index a i => do
-    let va ← (ev m a >>= lconv dm m (pty dm σ a))
-    let vi ← (ev m i >>= lconv dm m (pty dm σ i))
+    let va ← (ev m a >>= lconv dm σ m (pty dm σ a))
+    let vi ← (ev m i >>= lconv dm σ m (pty dm σ i))
     match (pty dm σ a).map Cl.vt with
-    | some (.pointer _ t) => padd dm m t va.toPtr vi.toInt
+    | some (.pointer _ t) => padd dm σ m t va.toPtr vi.toInt
     | _ =>
       match (pty dm σ i).map Cl.vt with
-      | some (.pointer _ t) => padd dm m t vi.toPtr va.toInt
+      | some (.pointer _ t) => padd dm σ m t vi.toPtr va.toInt
       | _ => pure (.int 0)
   | .binary op a b => do
     let ta := ((pty dm σ a).map Cl.vt).getD (.int .int)
     let tb := ((pty dm σ b).map Cl.vt).getD (.int .int)
-    let va ← (ev m a >>= lconv dm m (pty dm σ a))
+    let va ← (ev m a >>= lconv dm σ m (pty dm σ a))
     match ta, tb with
     | .pointer _ t, .int _ =>
-      let vb ← (ev m b >>= lconv dm m (pty dm σ b))
-      if op = .add then padd dm m t va.toPtr vb.toInt else padd dm m t va.toPtr (-vb.toInt)
+      let vb ← (ev m b >>= lconv dm σ m (pty dm σ b))
+      if op = .add then padd dm σ m t va.toPtr vb.toInt else padd dm σ m t va.toPtr (-vb.toInt)
     | .int _, .pointer _ t =>
-      let vb ← (ev m b >>= lconv dm m (pty dm σ b))
-      padd dm m t vb.toPtr va.toInt
+      let vb ← (ev m b >>= lconv dm σ m (pty dm σ b))
+      padd dm σ m t vb.toPtr va.toInt
     | .pointer _ t, .pointer _ _ =>
-      let vb ← (ev m b >>= lconv dm m (pty dm σ b))
+      let vb ← (ev m b >>= lconv dm σ m (pty dm σ b))
       match cmpOf op with
       | some cop => pcmp m cop va.toPtr vb.toPtr
-      | none => pdiff dm m t va.toPtr vb.toPtr
+      | none => pdiff dm σ m t va.toPtr vb.toPtr
     | _, _ =>
       let ka := match ta with | .int k => k | _ => .int
       let kb := match tb with | .int k => k | _ => .int
@@ -258,15 +305,15 @@ def ev (m : Mem) : Ast.Expr → Except UB SV
       match op with
       | .land =>
         if x == 0 then pure (.int 0) else do
-          let vb ← (ev m b >>= lconv dm m (pty dm σ b))
+          let vb ← (ev m b >>= lconv dm σ m (pty dm σ b))
           pure (.int (bit (vb.toInt != 0)))
       | .lor =>
         if x == 0 then do
-          let vb ← (ev m b >>= lconv dm m (pty dm σ b))
+          let vb ← (ev m b >>= lconv dm σ m (pty dm σ b))
           pure (.int (bit (vb.toInt != 0)))
         else pure (.int 1)
       | op => do
-        let vb ← (ev m b >>= lconv dm m (pty dm σ b))
+        let vb ← (ev m b >>= lconv dm σ m (pty dm σ b))
         let y := vb.toInt
         match arithOf op, cmpOf op with
         | some aop, _ =>
@@ -280,23 +327,32 @@ def ev (m : Mem) : Ast.Expr → Except UB SV
     let ka := match (pty dm σ a).map Cl.vt with | some (.int k) => k | _ => .int
     let kb := match (pty dm σ b).map Cl.vt with | some (.int k) => k | _ => .int
     let k := dm.commonKind ka kb
-    let vc ← (ev m c >>= lconv dm m (pty dm σ c))
+    let vc ← (ev m c >>= lconv dm σ m (pty dm σ c))
     if vc.toInt != 0 then do
-      let va ← (ev m a >>= lconv dm m (pty dm σ a))
+      let va ← (ev m a >>= lconv dm σ m (pty dm σ a))
       return .int (dm.convert k va.toInt)
     else do
-      let vb ← (ev m b >>= lconv dm m (pty dm σ b))
+      let vb ← (ev m b >>= lconv dm σ m (pty dm σ b))
       return .int (dm.convert k vb.toInt)
   | .comma a b => do
-    let _ ← (ev m a >>= lconv dm m (pty dm σ a))
-    ev m b >>= lconv dm m (pty dm σ b)
+    let _ ← (ev m a >>= lconv dm σ m (pty dm σ a))
+    ev m b >>= lconv dm σ m (pty dm σ b)
+  | .member e arrow f => do
+    let r ← (if arrow then ev m e >>= lconv dm σ m (pty dm σ e) else ev m e)
+    match (pty dm σ e).bind (Cl.base arrow) with
+    | some (.composite k tag, _) =>
+      match memberOffset? σ.tags k tag f with
+      | some (o, _) =>
+        pure (.ptr { r.toPtr with addr := (r.toPtr.addr + o) % 2 ^ (8 * dm.sizeofPointer) })
+      | none => pure (.int 0)
+    | _ => pure (.int 0)
   | _ => pure (.int 0)
 
 /-- The value of an expression of the fragment in memory `m`: what it
 evaluates to, converted as an lvalue. -/
-def pval (m : Mem) (e : Ast.Expr) : Except UB SV := ev dm σ m e >>= lconv dm m (pty dm σ e)
+def pval (m : Mem) (e : Ast.Expr) : Except UB SV := ev dm σ m e >>= lconv dm σ m (pty dm σ e)
 
 theorem pval_def (m : Mem) (e : Ast.Expr) :
-    (ev dm σ m e >>= lconv dm m (pty dm σ e)) = pval dm σ m e := rfl
+    (ev dm σ m e >>= lconv dm σ m (pty dm σ e)) = pval dm σ m e := rfl
 
 end safecc.Front.Sem
