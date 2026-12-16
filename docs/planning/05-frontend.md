@@ -431,6 +431,27 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      back after the store (§6.5.16p3). The theorem `elab_assign` relates
      the core expression the elaborator gives to `exec` as `elab_int`
      does to `val`, the memory after it included.
+     The fourth fragment contains the first two: integer expressions
+     whose operands may be assignments, compound assignments, and
+     increments and decrements of integer objects (`safecc.Front.Sem.Effect`).
+     `run` evaluates operands from left to right, the order the core
+     semantics fixes (`03-semantics.md`, decision 3), and records the
+     objects each evaluation reads and modifies, and the modifications
+     no sequence point has yet ordered (`Foot`). Where the standard
+     leaves the behaviour undefined because a side effect is unsequenced
+     relative to another access to the object (§6.5p2), `run` fails with
+     `unseq`: two unsequenced operands (§6.5p3) that clash, an
+     assignment whose right operand leaves a modification of the object
+     pending (§6.5.16p3), a compound assignment whose right operand
+     modifies the object. The sequence points of `&&`, `||`, `?:` and
+     `,` settle the side effects of their first operand. The theorem
+     `elab_eff` states that the core expression the elaborator gives has
+     the value, memory and undefined behaviour `run` gives, wherever
+     `run` does not fail with `unseq`; where it does, the behaviour is
+     undefined and nothing is claimed. Not proved yet: that with no
+     unsequenced accesses every order of evaluation gives the same
+     result, as the standard's unspecified order (§6.5p3) requires of a
+     program whose meaning does not depend on it.
      The third fragment is the statements without declarations built
      from expressions of the first two: expression and null statements
      (§6.8.3), `if` with and without `else` (§6.8.4.1), `while`, `do`

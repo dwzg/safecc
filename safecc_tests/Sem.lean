@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Sem.ElabStmt
+import safecc.Front.Sem.ElabEff
 
 /-!
 # The surface semantics of integer expressions and assignments
@@ -165,5 +166,48 @@ example (n : Nat) (s s' : Elab.St) (ctx : Ctx Stmt) (env : C.Env) (cs : Stmt)
     (he : Elab.elabStmt n loop s = .ok (cs, s')) (m : Mem) (r : SRes) :
     Exec dm σ1 m loop r ↔ ∃ f, Interp.execStmt ctx env f cs none m = coreOut r :=
   elab_stmt sane_lp64 hc (by decide) ha he m r
+
+/-! ## Side effects in operands -/
+
+/-- How `run` ends from `obj`: the value and `x` after it, or `unseq`
+or another undefined behaviour. -/
+def runOf (e : Ast.Expr) : String :=
+  match run dm σ1 obj.1 e with
+  | .ok (v, m, _) =>
+    match readInt dm m .int obj.2 with
+    | .ok y => s!"{v} {y}"
+    | .error _ => "?"
+  | .error .unseq => "unseq"
+  | .error (.ub _) => "ub"
+
+-- §6.5p2: a side effect unsequenced with a value computation of the object
+#guard runOf (bin .add (.assign "=" x (c 1)) x) == "unseq"
+#guard runOf (bin .add (.postfix false x) x) == "unseq"
+-- and with another side effect on it
+#guard runOf (bin .mul (.prefix false x) (.prefix true x)) == "unseq"
+-- §6.5.16p3: the update is sequenced after the value computation of the right operand
+#guard runOf (.assign "=" x (bin .add x (c 1))) == "6 6"
+#guard runOf (.assign "=" x (.postfix false x)) == "unseq"
+-- §6.5.17p2: the comma's sequence point orders `x = 1` before the outer update
+#guard runOf (.assign "=" x (.comma (.assign "=" x (c 1)) (c 2))) == "2 2"
+-- §6.5.16.2p3: the left operand's value computation reads `x`
+#guard runOf (.assign "+=" x (.comma (.assign "=" x (c 1)) (c 2))) == "unseq"
+-- §6.5.13p4: a sequence point after the first operand of `&&`
+#guard runOf (bin .land (.postfix false x) x) == "1 6"
+-- §6.5.15p4: only the selected operand is evaluated
+#guard runOf (bin .add (.cond (c 0) (.postfix false x) (c 7)) x) == "12 5"
+#guard runOf (bin .mul (.prefix false x) (c 2)) == "12 6"
+-- §6.5.5p5 in an operand after a side effect
+#guard runOf (bin .div (.prefix false x) (c 0)) == "ub"
+
+/-- The theorem applies: on LP64, the elaborator's core expression for
+an expression of the fragment evaluates as `run` says. -/
+example (n : Nat) (e : Ast.Expr) (k : IntKind) (s : Elab.St) (ctx : Ctx Stmt) (env : C.Env)
+    (ha : Agrees dm σ1 s ctx env) (hc : ctx.dm = dm) (ht : tyE dm σ1 e = some k)
+    {v0 v : Elab.EV} {s1 s' : Elab.St}
+    (he : Elab.elabExpr n e s = .ok (v0, s1)) (hr : Elab.rval v0 s1 = .ok (v, s')) :
+    v.t = .int k ∧ EvE ctx env v.e k (fun m => run dm σ1 m e) := by
+  obtain ⟨h1, -, -, -, -, -, h7⟩ := elab_eff sane_lp64 hc e n ha ht he hr
+  exact ⟨h1, h7⟩
 
 end SemTests

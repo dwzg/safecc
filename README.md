@@ -38,13 +38,15 @@ repository has:
   implicit conversion written out and the constraints of clause 6
   checked (tested against gcc and clang; what is not supported is
   rejected, with the line of the source); proved, so far, on integer
-  expressions without side effects, on assignments to integer objects,
-  and on the statements `if`, `while`, `do`, `for`, `break`,
-  `continue`, blocks and expression statements built from them: a semantics of them written
-  from clauses 6.5 and 6.8 (`safecc.Front.Sem`) and the theorems that
-  the core code the elaborator gives has their value, side effect,
-  undefined behaviour and way of completing, and runs forever where
-  they do (`elab_int`, `elab_assign`, `elab_stmt`); `float`,
+  expressions whose operands may assign to, increment or decrement
+  integer objects, with the unsequenced side effects of §6.5p2
+  undefined, and on the statements `if`, `while`, `do`, `for`,
+  `break`, `continue`, blocks and expression statements built from
+  integer expressions: a semantics of them written from clauses 6.5
+  and 6.8 (`safecc.Front.Sem`) and the theorems that the core code the
+  elaborator gives has their value, side effect, undefined behaviour
+  and way of completing, and runs forever where they do (`elab_int`,
+  `elab_assign`, `elab_eff`, `elab_stmt`); `float`,
   `double` and `long double` (binary128) are computed by functions on
   their IEEE 754 encodings, after a model in Lean (`safecc.C.Ieee`);
 - the compiler as one function from a core program to an ELF executable
