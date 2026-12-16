@@ -605,14 +605,14 @@ theorem forM_ok {α : Type} {f : α → Except String Unit} :
       · exact forM_ok h a ha
 
 /-- What the check of a program establishes. -/
-theorem check_ok {t : safecc.Target} {prog : Program} {dev : Nat → Nat → Bool}
-    (h : check t prog dev = .ok ()) :
+theorem checkCore_ok {t : safecc.Target} {prog : Program} {dev : Nat → Nat → Bool}
+    (h : checkCore t prog dev = .ok ()) :
     ∃ tenv G outs, typeEnv t.dataModel prog.composites = .ok tenv ∧
       globScope t.dataModel tenv prog.globals = .ok G ∧ (prog.globals.map (·.name)).Nodup ∧
       (prog.funs.map (·.name)).Nodup ∧
       (∀ fd ∈ prog.funs, chkFun t.dataModel tenv prog.funs G dev outs prog.main fd = .ok ()) ∧
       ∃ fd, prog.funs.find? (fun fd => fd.name == prog.main) = some fd ∧ fd.type = mainType := by
-  unfold check at h
+  unfold checkCore at h
   simp only [bind, Except.bind] at h
   split at h
   · cases h
@@ -673,6 +673,20 @@ theorem step_final {ctx : Ctx Stmt} {s : State} (h : s.isFinal = true) (m : Mem)
     Machine.step ctx s m = .error (.stuck "machine: empty continuation") := by
   obtain ⟨v, rfl⟩ := Machine.State.isFinal_iff.mp h
   rfl
+
+
+/-- What the check of a program establishes: that of `checkCore`. -/
+theorem check_ok {t : safecc.Target} {prog : Program} {dev : Nat → Nat → Bool}
+    (h : check t prog dev = .ok ()) :
+    ∃ tenv G outs, typeEnv t.dataModel prog.composites = .ok tenv ∧
+      globScope t.dataModel tenv prog.globals = .ok G ∧ (prog.globals.map (·.name)).Nodup ∧
+      (prog.funs.map (·.name)).Nodup ∧
+      (∀ fd ∈ prog.funs, chkFun t.dataModel tenv prog.funs G dev outs prog.main fd = .ok ()) ∧
+      ∃ fd, prog.funs.find? (fun fd => fd.name == prog.main) = some fd ∧ fd.type = mainType := by
+  unfold check at h
+  cases hc : checkCore t prog dev with
+  | error e => rw [hc] at h; cases h
+  | ok u => exact checkCore_ok hc
 
 /-- A run of the transition system is a run of the machine. -/
 theorem machine_of_lts {ctx : Ctx Stmt} : ∀ (k : Nat) (s : State) (m : Mem) (s' : State)

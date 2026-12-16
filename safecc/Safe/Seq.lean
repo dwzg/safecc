@@ -1,0 +1,305 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.C.Syntax
+
+/-!
+# The safe profile: no unsequenced side effects
+
+"If a side effect on a scalar object is unsequenced relative to either a
+different side effect on the same scalar object or a value computation
+using the value of the same scalar object, the behavior is undefined"
+(C17 §6.5p2): `i = i++ + 1`, `i++ + i`, `a[i] = i++`, `(x = 1) + (x = 2)`.
+
+The semantics evaluates the operands of an operator from left to right
+(`03-semantics.md`, decision 3), and the compiler is proved to keep that
+order, so such a program has a meaning there; in C it has none. The check
+of the profile rules them out (`seqProg`), as MISRA C rules 13.2 and 13.3
+do, so a program in the profile means in the semantics what it means in
+C. The check only rejects programs: nothing of the proof of the profile
+depends on it.
+
+The rule is conservative. Each expression has the objects it modifies and
+the objects it reads (`Eff`). Where two operands are unsequenced (§6.5p3),
+neither modifies an object that the other reads or modifies (`Eff.unseq`);
+where one is sequenced before the other (§6.5.13p4, §6.5.14p4, §6.5.15p4,
+§6.5.17p2), nothing is asked. An assignment modifies its left operand after
+the value computations of its operands, not after their side effects
+(§6.5.16p3), so neither operand may modify that object. The arguments of a
+call are unsequenced with each other and with the function designator; the
+body of the function is indeterminately sequenced with the evaluations of
+the caller (§6.5.2.2p10), so what it does is not counted.
+
+The objects (`Loc`) are those named, with the path of members and
+constant indices that leads to a subobject: `a[0]` and `a[1]` are two,
+`a[i]` may be any element of `a`, a member of a union may be any other
+(§6.7.2.1p16); an object of static storage duration is one a
+pointer may point to (stage 23), so it may be the object of any access
+through a pointer (`Root.ptr`, `Root.any`); an object of the function is
+not (the
+profile never lets a pointer point to one). An access to a device
+register is a side effect (§5.1.2.3p2): on the register at its constant
+address and the path of members to it (`Root.dev`), which may overlap a
+register reached from another address.
+-/
+
+namespace safecc.Safe
+
+open safecc.C
+
+/-- A step from an object to a subobject: an element at a constant index
+(§6.5.2.1p2), or a member of a structure (§6.5.2.3p3). -/
+inductive Key where
+  | idx (i : Int)
+  | fld (f : String)
+  deriving DecidableEq, Repr
+
+/-- Where an object of `Loc` starts: an object of the function by its name,
+one of static storage duration by its name, the object the pointer of the
+function named `x` points to, an object some other pointer points to, the
+device registers at a constant address (§6.3.2.3p5), or device registers
+at an address the check does not know. -/
+inductive Root where
+  | auto (x : Ident)
+  | stat (x : Ident)
+  | ptr (x : Ident)
+  | any
+  | dev (a : Int)
+  | devAny
+  deriving DecidableEq, Repr
+
+/-- An object an expression may read or modify, as the check of sequencing
+sees it: a subobject of a root, at the path `p` of steps from it, and any
+subobject of that one if the path is cut (`cut`: an index that is not a
+constant, a member of a union). -/
+inductive Loc where
+  | obj (r : Root) (p : List Key) (cut : Bool)
+  deriving DecidableEq, Repr
+
+/-- Whether two roots may be one. Two pointers may point to one object,
+or into one, and to one of static storage duration; not to an object of
+the function (`Pointee`) or to a device register. A register block at
+another address may overlap one (the check does not know their sizes). -/
+def Root.clash : Root → Root → Bool
+  | .auto x, .auto y | .stat x, .stat y => decide (x = y)
+  | .ptr _, .ptr _ | .ptr _, .any | .any, .ptr _ | .any, .any
+  | .ptr _, .stat _ | .stat _, .ptr _ | .any, .stat _ | .stat _, .any => true
+  | .dev _, .devAny | .devAny, .dev _ | .devAny, .devAny | .dev _, .dev _ => true
+  | _, _ => false
+
+/-- An object no pointer tracked by name points to. -/
+def Loc.mem : Loc := .obj .any [] true
+
+/-- Whether an access to `a` and one to `b` may be accesses to one
+object (§6.5p2), or to one that overlaps it: one path leads to a part of
+what the other designates. An object of static storage duration may be
+reached through a pointer; an object of the function and a device
+register may not (`Pointee`). -/
+def Loc.clash : Loc → Loc → Bool
+  -- two registers reached directly, each of a scalar type (no wider than
+  -- 16 bytes), 16 bytes apart or more, do not overlap
+  | .obj (.dev a) [] false, .obj (.dev b) [] false => decide ((a - b).natAbs < 16)
+  | .obj r p _, .obj r' p' _ =>
+    Root.clash r r' && (decide (r ≠ r') || p.isPrefixOf p' || p'.isPrefixOf p)
+
+/-- The subobject one step on: none further where the path is cut. -/
+def Loc.step (l : Loc) (k : Key) (cut : Bool) : Loc :=
+  match l with
+  | .obj r p false => .obj r (p ++ [k]) cut
+  | l => l
+
+/-- The path cut: any subobject of the object it has led to. -/
+def Loc.cutHere : Loc → Loc
+  | .obj r p _ => .obj r p true
+
+/-- The object, for a message. -/
+def Loc.show : Loc → String
+  | .obj (.auto x) .. | .obj (.stat x) .. => x
+  | .obj (.ptr x) .. => s!"the object {x} points to"
+  | .obj .any .. => "an object a pointer points to"
+  | .obj (.dev _) .. | .obj .devAny .. => "a device register"
+
+/-- The objects an expression modifies and those it reads. Of those it
+modifies, `d` has those whose modification is done before the value of the
+expression is (§5.1.2.3p3): before a sequence point inside the expression,
+or an access of a volatile object in the value computation itself; `w` has
+the others, still pending (`x++`, `x = 1`). -/
+structure Eff where
+  w : List Loc := []
+  d : List Loc := []
+  r : List Loc := []
+
+/-- All it modifies. -/
+def Eff.all (a : Eff) : List Loc := a.w ++ a.d
+
+/-- Both, never both evaluated (§6.5.15p4). -/
+def Eff.join (a b : Eff) : Eff := ⟨a.w ++ b.w, a.d ++ b.d, a.r ++ b.r⟩
+
+/-- Both, the first sequenced before the second (§6.5.13p4, §6.5.14p4,
+§6.5.15p4, §6.5.17p2): what the first modifies is done. -/
+def Eff.seq (a b : Eff) : Eff := ⟨b.w, a.all ++ b.d, a.r ++ b.r⟩
+
+/-- Every modification done: there is a sequence point after it, before
+what follows (§6.5.2.2p10, the call). -/
+def Eff.done (a : Eff) : Eff := ⟨[], a.all, a.r⟩
+
+/-- A location of `as` that may be one of `bs`. -/
+def clashIn (as bs : List Loc) : Option Loc :=
+  as.find? fun a => bs.any (Loc.clash a)
+
+/-- The message for an object modified where it is also accessed without a
+sequence point. -/
+def seqMsg (l : Loc) : String :=
+  match l with
+  | .obj (.dev _) .. | .obj .devAny .. =>
+    "a device register is accessed twice in the expression, unsequenced (C17 5.1.2.3p2, 6.5p2)"
+  | _ => s!"{l.show} is modified and also read or modified elsewhere in the expression, \
+    unsequenced (C17 6.5p2)"
+
+/-- Two unsequenced evaluations (§6.5p2, p3): neither modifies an object
+the other reads or modifies. -/
+def Eff.unseq (a b : Eff) : Except String Eff :=
+  match clashIn a.all (b.all ++ b.r), clashIn b.all a.r with
+  | some l, _ | none, some l => .error (seqMsg l)
+  | none, none => .ok (a.join b)
+
+/-- What modifying the object `t` adds after the value computations of the
+operands `a` (§6.5.16p3, §6.5.2.4p2): the operands do not modify it, but
+where that is done before their values are. -/
+def Eff.store (a : Eff) (t : Loc) : Except String Eff :=
+  if a.w.any (Loc.clash t) then .error (seqMsg t) else .ok { a with w := t :: a.w }
+
+section
+
+variable (locals : List Ident)
+
+/-- The object a name denotes: one of the function's, or one of static
+storage duration (§6.2.1p4). -/
+def locOf (x : Ident) : Loc :=
+  .obj (if locals.contains x then .auto x else .stat x) [] false
+
+/-- The value of a constant index. -/
+def constIdx : Expr → Option Int
+  | .intConst _ c => some c
+  | .cast _ _ e => constIdx e
+  | _ => none
+
+/-- The object an lvalue designates (§6.3.2.1p1): an object by its name,
+a member or an element of one (the elaborator writes `a[i]` as `*(a + i)`
+with the index checked), the object the elaborator stored a value in to
+take its member (`*(e, &lv)`), or one a pointer points to. -/
+def objOf : Expr → Loc
+  | .var x => locOf locals x
+  | .member e .struct _ f => (objOf e).step (.fld f) false
+  | .member e .union _ _ => (objOf e).cutHere
+  | .deref (.ptrAdd _ (.decay lv) g) =>
+    match constIdx g with
+    | some c => (objOf lv).step (.idx c) false
+    | none => (objOf lv).cutHere
+  | .deref (.comma _ (.addrOf lv)) => objOf lv
+  -- what a pointer of the function points to, `*p` checked not to be null
+  -- (`*(1 / (p != 0), p)`), or an element of what a counted pointer points
+  -- to
+  | .deref (.comma _ (.load (.pointer _ _) (.var x))) | .deref (.load (.pointer _ _) (.var x)) =>
+    .obj (.ptr x) [] false
+  | .deref (.ptrAdd _ (.load (.pointer _ _) (.var x)) g) =>
+    match constIdx g with
+    | some c => .obj (.ptr x) [.idx c] false
+    | none => .obj (.ptr x) [] true
+  -- a register of a device, `*(volatile T *)ADDRESS` (§6.3.2.3p5)
+  | .deref (.cast _ _ e) =>
+    match constIdx e with
+    | some a => .obj (.dev a) [] false
+    | none => .mem
+  | _ => .mem
+
+/-- The object of a volatile access: a device register (the profile has
+no other volatile object), at an address the check may not know. -/
+def volOf (lv : Expr) : Loc :=
+  match objOf locals lv with
+  | .obj (.dev a) p c => .obj (.dev a) p c
+  | _ => .obj .devAny [] true
+
+mutual
+
+/-- The objects the evaluation of the rvalue `e` reads and modifies, or why
+two of its evaluations are unsequenced and conflict (§6.5p2). -/
+def rvEff : Expr → Except String Eff
+  | .intConst .. | .nullPtr _ | .funcAddr _ | .var _ => .ok {}
+  -- an lvalue in place of an rvalue, which the semantics does not take
+  | .deref e => rvEff e
+  | .member e .. => lvEff e
+  | .load _ lv => do
+    let a ← lvEff lv
+    .ok { a with r := objOf locals lv :: a.r }
+  -- an access to a volatile object is a side effect (§5.1.2.3p2)
+  | .vload _ lv => do
+    let a ← lvEff lv
+    .ok { a with d := volOf locals lv :: a.d }
+  | .addrOf lv | .decay lv => lvEff lv
+  | .unop _ _ e | .lnot e | .cast _ _ e => rvEff e
+  | .binop _ _ e1 e2 | .cmp _ _ e1 e2 | .ptrCmp _ e1 e2 | .ptrAdd _ e1 e2 | .ptrDiff _ e1 e2 => do
+    Eff.unseq (← rvEff e1) (← rvEff e2)
+  | .logAnd e1 e2 | .logOr e1 e2 | .comma e1 e2 => do
+    .ok (Eff.seq (← rvEff e1) (← rvEff e2))
+  | .cond c e1 e2 => do
+    .ok (Eff.seq (← rvEff c) (Eff.join (← rvEff e1) (← rvEff e2)))
+  | .assign _ lhs rhs => do
+    let a ← Eff.unseq (← lvEff lhs) (← rvEff rhs)
+    a.store (objOf locals lhs)
+  | .assignOp _ _ _ _ lhs rhs | .ptrAssignAdd _ _ lhs rhs => do
+    let a ← Eff.unseq (← lvEff lhs) (← rvEff rhs)
+    let a := { a with r := objOf locals lhs :: a.r }
+    a.store (objOf locals lhs)
+  | .vstore _ lhs rhs => do
+    let a ← Eff.unseq (← lvEff lhs) (← rvEff rhs)
+    a.store (volOf locals lhs)
+  | .call _ f args => do
+    .ok (← argsEff (← rvEff f) args).done
+
+/-- The objects the evaluation of the lvalue `e` reads and modifies to
+designate its object, not counting that object (§6.3.2.1p1): the pointer
+of `*p`, the index of `a[i]`. -/
+def lvEff : Expr → Except String Eff
+  | .var _ => .ok {}
+  | .member e .. => lvEff e
+  | .deref e => rvEff e
+  | _ => .error "an lvalue the check of sequencing does not know"
+
+/-- The arguments of a call, unsequenced with each other and with what
+comes before them (§6.5.2.2p10). -/
+def argsEff (acc : Eff) : List Expr → Except String Eff
+  | [] => .ok acc
+  | e :: es => do
+    let a ← Eff.unseq acc (← rvEff e)
+    argsEff a es
+
+end
+
+/-- A full expression (§6.8p4): its evaluations checked. -/
+def seqExpr (e : Expr) : Except String Unit := do
+  let _ ← rvEff locals e
+  .ok ()
+
+end
+
+/-- Every full expression of the statement `s`, the objects of the
+function being `locals` and the objects its blocks declare. -/
+def seqStmt (locals : List Ident) : Stmt → Except String Unit
+  | .skip | .break | .continue | .goto _ | .uninit .. | .return none => .ok ()
+  | .expr e | .return (some e) => seqExpr locals e
+  | .seq s1 s2 => do seqStmt locals s1; seqStmt locals s2
+  | .ite c s1 s2 => do seqExpr locals c; seqStmt locals s1; seqStmt locals s2
+  | .while c b | .doWhile b c | .switch _ c b => do seqExpr locals c; seqStmt locals b
+  | .for c st b => do
+    if let some c := c then seqExpr locals c
+    if let some st := st then seqExpr locals st
+    seqStmt locals b
+  | .block decls b => seqStmt (decls.map (·.1) ++ locals) b
+  | .labeled _ s => seqStmt locals s
+
+/-- The check of sequencing of a program: every function's body, with its
+parameters as its objects. -/
+def seqProg (prog : Program) : Except String Unit :=
+  prog.funs.forM fun fd =>
+    (seqStmt (fd.params.map (·.1)) fd.body).mapError fun e => s!"{fd.name}: {e}"
+
+end safecc.Safe

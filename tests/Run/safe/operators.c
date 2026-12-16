@@ -23,7 +23,9 @@ int main(void) {
   x <<= 2; x >>= 1; x ^= 3; x &= 15; x |= 16; x %= 7; x -= 1;
   int y = -x;
   int z = ~y;
-  int pre = ++x + x--;
+  /* ++x + x-- would modify x twice, unsequenced (C17 6.5p2) */
+  int pre = ++x;
+  pre += x--;
   return (u == 205032704u) + (w == 1048581ul) + (sll == -3) + (sh == 900) + (sc == -56)
     + b + r + (c == 2) + (ch == 'b') + (x == 4) + (y == -4) + (z == 3) + (pre == 10)
     + (low(0x1234) == 0x34) + (sizeof(long) >= 4);

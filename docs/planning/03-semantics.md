@@ -69,10 +69,10 @@ stated against the semantics defined here.
    - The standard leaves the order of evaluating operands unspecified
      (§6.5p3). Choosing one order is a legitimate implementation choice, and
      the compiler will be proved to respect it.
-   - **Not yet detected:** unsequenced conflicting side effects (§6.5p2,
-     which are UB). The safe profile will rule them out statically (as
-     MISRA Rules 13.2 and 13.3 do). Detecting them dynamically is tracked
-     as future work.
+   - **Not detected:** unsequenced conflicting side effects (§6.5p2,
+     which are UB). The safe profile rules them out statically
+     (`safecc.Safe.seqProg`, 07-safe-profile stage 26), as MISRA Rules
+     13.2 and 13.3 do. Detecting them dynamically is future work.
 
 4. **The memory model is concrete addresses plus provenance**
    (PNVI-ae-udi, the TS 6010 model).
@@ -322,8 +322,8 @@ conformance:
    (`safecc.C.Ieee`: binary32, binary64 and binary128), used by the
    front end (05-frontend, stage 8). Next: floating types in the core
    language with the model as their meaning.
-4. **Unsequenced side effects.** Detect them dynamically, or rule them out
-   in the safe profile.
+4. **Unsequenced side effects.** Ruled out in the safe profile (stage 26
+   of 07-safe-profile); detecting them dynamically is still open.
 5. ~~**A small-step or relational semantics.**~~ Done (decision 8).
 6. ~~**Observable behaviour.**~~ Done (decision 9).
 7. **The first compiler pass.** Define the next intermediate language and

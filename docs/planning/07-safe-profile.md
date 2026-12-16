@@ -982,6 +982,50 @@ it as any other.
 The executable is the same: the compiler took functions that return
 pointers before.
 
+## No unsequenced side effects (stage 26)
+
+"If a side effect on a scalar object is unsequenced relative to either a
+different side effect on the same scalar object or a value computation
+using the value of the same scalar object, the behavior is undefined"
+(§6.5p2): `i = i++ + 1`, `i++ + i`, `a[i] = i++`, `f(i++, i)`,
+`(x = 1) + (x = 2)`. The semantics evaluates operands from left to right
+(03-semantics, decision 3) and gives such a program the meaning of that
+order, and the compiler keeps it; so the theorem held of them, but the
+profile's promise, that no undefined behaviour is left to reason about,
+did not hold against C. The profile now rules them out.
+
+- **The check** (`safecc.Safe.Seq`, `seqProg`, run by `check` after
+  `checkCore`). Each expression has the objects it modifies and those
+  it reads (`Eff`). Two operands that are unsequenced (§6.5p3) do not
+  modify what the other reads or modifies (`Eff.unseq`); the first
+  operand of `&&`, `||`, `?:` and `,` is sequenced before the rest
+  (§6.5.13p4, §6.5.14p4, §6.5.15p4, §6.5.17p2). An assignment, compound
+  assignment, `++` or `--` modifies its object after the value
+  computations of its operands, not after their side effects (§6.5.16p3,
+  §6.5.2.4p2): they do not modify it, except where that is done before
+  their value, after a sequence point inside them (`Eff.store`, `Eff.d`):
+  `i = f(i++)` is defined. The arguments of a call are unsequenced with
+  each other; the body of the function is indeterminately sequenced with
+  the caller (§6.5.2.2p10) and does not count.
+- **The objects** (`Loc`, `Root`). A named object of the function or of
+  static storage duration, with the path of members and constant
+  indices to the subobject: `v[2]++ + v[3]` and `x.a++ + x.b` are in the
+  profile, `v[2]++ + v[i]` is not, nor `u.a++ + u.b` of a union
+  (§6.7.2.1p16). What a pointer of the function points to, by the
+  pointer's name and the path from it: `p->a = p->b++` is in the
+  profile. Two pointers may point to one object or to one of static
+  storage duration (stage 23), so `*p = g++` is not; no pointer points to
+  an object of the function. An access to a device register is a side
+  effect (§5.1.2.3p2), so a register is not accessed twice unsequenced:
+  registers at constant addresses 16 bytes apart or more, or members of
+  one block, are distinct; `THR = THR | 1` is in the profile.
+- **The proof.** None is needed: the check only rejects programs, and the
+  theorem of the profile is proved from the rest of the check
+  (`checkCore`, `check_ok`).
+
+The test `operators.c` had `++x + x--`, which this rejects; it is split
+into two statements.
+
 ## The proof
 
 Three results are joined (`safecc.Safe.Thm`).

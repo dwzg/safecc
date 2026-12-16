@@ -135,7 +135,9 @@ def outBody (b frag : String) (pre : String := "") : Bool := out (ElabTests.main
 #guard prof "int a[3] = {1, 2}; int main(void) { a[2] = a[0] + a[1]; return a[2]; }" = "in"
 #guard prof "unsigned char b[8]; int main(void) { for (int i = 0; i < 8; i++) b[i] = (unsigned char)i; return b[7]; }" = "in"
 #guard prof "long t[4] = {[2] = 5}; int main(void) { unsigned u = 2; t[u] += 3; t[u - 1]++; return (int)t[2]; }" = "in"
-#guard prof "int a[3]; int main(void) { int i = 0; a[i] = (i = 2); return a[a[0]]; }" = "in"
+-- the index read and the object it names modified, unsequenced (C17 6.5p2)
+#guard out "int a[3]; int main(void) { int i = 0; a[i] = (i = 2); return a[a[0]]; }" "i is modified"
+#guard out "int a[3]; int main(void) { int i = 0; a[i] = (a[1] = 2); return a[a[0]]; }" "a is modified"
 #guard prof "int a[2]; int main(void) { static short s[5] = {1}; return s[a[1]] + a[s[0]]; }" = "in"
 #guard prof "int a[3]; int main(void) { unsigned long long i = 1; return a[i]; }" = "in"
 #guard prof "int a[3]; int main(void) { long i = 1; return a[i]; }" Target.rv32 = "in"
@@ -628,5 +630,39 @@ def devOut (b frag : String) (w : Nat := 0) : Bool :=
 #guard devOut "volatile int x = 1; return x;" "a volatile object"
 -- the value written is an integer
 #guard devOut "THR = (void)0; return 0;" "void"
+
+/-! ## No unsequenced side effects (stage 26)
+
+A side effect on an object unsequenced with another one on it or with a
+read of it is undefined (C17 6.5p2): not in the profile, though the
+semantics gives such a program the meaning of the order it evaluates in. -/
+
+#guard outBody "int i = 0; i = i++ + 1; return i;" "i is modified and also read or modified"
+#guard outBody "int i = 0; int j = i++ + i; return j;" "unsequenced (C17 6.5p2)"
+#guard outBody "int a[2] = {0, 0}; int i = 0; a[i] = i++; return a[0];" "unsequenced"
+#guard outBody "int i = 0, j = 0; j = (i = 1) + (i = 2); return j;" "unsequenced"
+#guard outBody "int i = 0; i = i++; return i;" "unsequenced"
+#guard out "static int f(int a, int b) { return a + b; } int main(void) { int i = 0; return f(i++, i); }" "unsequenced"
+#guard out "static int f(int x) { return x; } int main(void) { int i = 0; return f(i++) + i; }" "unsequenced"
+#guard outBody "short v[4] = {0}; int i = 2; return v[2]++ + v[i];" "v is modified"
+#guard outBody "struct s { int a; int b; } x = {1, 2}; return x.a++ + x.a;" "x is modified"
+#guard outBody "union u { int a; int b; } x; x.a = 1; return x.a++ + x.b;" "x is modified"
+-- through pointers: two pointers may point to one object, or to an object
+-- of static storage duration
+#guard out "struct s { int a; int b; }; static void f(struct s *p) { p->a = p->a++; } int main(void) { struct s x = {1, 2}; f(&x); return x.a; }" "the object p points to"
+#guard out "struct s { int a; int b; }; static void f(struct s *p, struct s *q) { p->a = q->b++; } int main(void) { struct s x = {1, 2}; f(&x, &x); return x.a; }" "the object p points to"
+#guard out "static int g; static void f(int *p) { *p = g++; } int main(void) { int x = 0; f(&x); return x; }" "the object p points to"
+-- sequenced, or of distinct objects
+#guard body "int i = 0, j = 0; i = i + 1; i++; j = (i++, i); j += i; return j && i++;" = "in"
+#guard body "int i = 0, j = 0; i = j++ ? i : 2; int a[2] = {0, 0}; a[i] = i; a[j++] = 1; return a[0];" = "in"
+#guard body "short v[4] = {0}; return v[2]++ + v[3];" = "in"
+#guard body "struct s { int a; int b; } x = {1, 2}; return x.a++ + x.b;" = "in"
+#guard prof "static int f(int x) { return x + 1; } int main(void) { int i = 0; i = f(i++); return i; }" = "in"
+#guard prof "struct s { int a; int b; }; static void f(struct s *p) { p->a = p->b++; } int main(void) { struct s x = {1, 2}; f(&x); return x.a; }" = "in"
+#guard prof "static void f(int *p, int x) { *p = x++; } int main(void) { int y = 0; f(&y, 1); return y; }" = "in"
+-- an access to a device register is a side effect (5.1.2.3p2): two to one
+-- register are unsequenced; a register read and written back is not
+#guard devOut "return UART->lsr + UART->lsr;" "a device register is accessed twice"
+#guard devBody "THR = THR | 1; return UART->lsr & UART->scr;" uartPre = "in"
 
 end SafeTests
