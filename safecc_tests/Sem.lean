@@ -772,6 +772,32 @@ example : ∃ m', LRun dm σp sm.1 (.compound [.decl 1 (dcli [.prim "int"] [] "x
     (.ok .normal m') :=
   ⟨_, lrun <| .block rfl <| lruni <| .declI rfl rfl (lruni .nil)⟩
 
+/-- `int x[n1][n2]…;`. -/
+def dcla (x : String) (ns : List Nat) : Ast.Decl :=
+  .decl [.prim "int"] [⟨.mk [] (ns.foldl (fun d n => .array d [] (some (c n))) (.ident x)), none⟩]
+
+-- §6.7.6.2p3: objects of array type in a block, whose elements are used
+-- as those of an object of the program
+#guard lstmtOk dm σp (.compound [.decl 1 (dcla "b" [3]),
+  .stmt 2 (.expr (some (asn (idx (.ident "b") (c 1)) (c 4)))),
+  .stmt 3 (.expr (some (asn (idx a (c 0)) (idx (.ident "b") (c 1)))))])
+#guard lstmtOk dm σp (.compound [.decl 1 (dcla "b" [2, 3]),
+  .stmt 2 (.expr (some (asn (idx (idx (.ident "b") (c 1)) (c 2)) (c 4))))])
+#guard lstmtOk dm σp (.compound [.decl 1 (.decl [.prim "int"]
+  [⟨.mk [[]] (.array (.ident "q") [] (some (c 2))), none⟩]),
+  .stmt 2 (.expr (some (asn (idx (.ident "q") (c 1)) (addr (idx a (c 0))))))])
+-- not of the fragment: a size of zero, a size that is not a constant, no
+-- size, an initializer, an assignment to an array
+#guard !lstmtOk dm σp (.compound [.decl 1 (dcla "b" [0])])
+#guard !lstmtOk dm σp (.compound [.decl 1 (.decl [.prim "int"]
+  [⟨.mk [] (.array (.ident "b") [] (some (bin .add (c 1) (c 1)))), none⟩])])
+#guard !lstmtOk dm σp (.compound [.decl 1 (.decl [.prim "int"]
+  [⟨.mk [] (.array (.ident "b") [] none), none⟩])])
+#guard !lstmtOk dm σp (.compound [.decl 1 (.decl [.prim "int"]
+  [⟨.mk [] (.array (.ident "b") [] (some (c 2))), some (.expr (c 1))⟩])])
+#guard !lstmtOk dm σp (.compound [.decl 1 (dcla "b" [3]),
+  .stmt 2 (.expr (some (asn (.ident "b") (.ident "b"))))])
+
 -- §6.8.5.3p1: the declaration of a `for` statement declares objects whose
 -- scope is the loop
 #guard lstmtOk dm σp (.forDecl (dcli [.prim "int"] [] "i" (c 0)) (some (bin .lt (.ident "i") (c 4)))
