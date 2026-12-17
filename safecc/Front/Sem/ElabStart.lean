@@ -355,6 +355,43 @@ theorem forIn_keep {α : Type} :
     simp only [List.forIn_cons, bind, Except.bind, hf x List.mem_cons_self] at h
     exact forIn_keep l f m m' (fun y hy => hf y (List.mem_cons_of_mem _ hy)) h
 
+/-- A loop whose every step yields a state that keeps `I`, from a state
+that has it, keeps `I`. -/
+theorem forIn_inv {α β : Type} (I : β → Prop) :
+    ∀ (l : List α) (f : α → β → Except Stop (ForInStep β)) (s r : β),
+    (∀ a ∈ l, ∀ s r, I s → f a s = .ok r → ∃ s', r = .yield s' ∧ I s') → I s →
+    forIn l s f = .ok r → I r
+  | [], f, s, r, _, hi, h => by simp only [List.forIn_nil] at h; cases h; exact hi
+  | a :: l, f, s, r, hf, hi, h => by
+    simp only [List.forIn_cons, bind, Except.bind] at h
+    split at h
+    · cases h
+    rename_i r0 hr0
+    obtain ⟨s', rfl, hi'⟩ := hf a List.mem_cons_self s r0 hi hr0
+    exact forIn_inv I l f s' r (fun b hb => hf b (List.mem_cons_of_mem _ hb)) hi' h
+
+/-- A new allocation has not had its address exposed (TS 6010,
+§6.3.2.3p5): nothing has converted a pointer to it to an integer. -/
+theorem alloc_unexposed {m m' : Mem} {k : AllocKind} {sz al : Nat} {ro : Bool}
+    {init : List MemByte} {id : AllocId}
+    (hx : ∀ (i : AllocId) (a : Allocation), m.allocs[i]? = some a → a.exposed = false)
+    (h : m.alloc k sz al ro init = some (m', id)) :
+    ∀ (i : AllocId) (a : Allocation), m'.allocs[i]? = some a → a.exposed = false := by
+  unfold Mem.alloc at h
+  dsimp only at h
+  split at h
+  · simp only [Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, -⟩ := h
+    intro i a ha
+    rw [List.getElem?_append] at ha
+    split at ha
+    · exact hx i a ha
+    · simp only [List.getElem?_singleton] at ha
+      split at ha
+      · cases ha; rfl
+      · cases ha
+  · cases h
+
 /-- Without composites, a complete object type has at least one byte
 (§6.2.5p20, §6.5.3.4p2, §6.7.6.2p1: arrays have at least one element). -/
 theorem sizeAlign_pos (hs : PSane dm) :
@@ -516,7 +553,9 @@ There is a small memory `m0`, the functions where they are (§6.2.4p2), in
 which each object is a distinct, fresh allocation, alive, writable, of the
 size of its type and zero-filled (§6.2.4p3, §6.7.9p10), not a function's;
 storing the constant initializers of the objects in it, in order, gives
-the memory of start-up, which is small too (§6.7.9p10). -/
+the memory of start-up, which is small too (§6.7.9p10). No allocation of
+`m0` has had its address exposed (TS 6010), and each pointer to a
+function is that of a function of the program. -/
 theorem startProgram_globals {t : Target} {prog : Program} {pf : Platform} {ctx : Ctx Stmt}
     {m : Mem} {mainPtr : Pointer} (hs : PSane t.dataModel) (hc : prog.composites = [])
     (hn : (prog.funs.map (·.name)).Nodup) (hgn : (prog.globals.map (·.name)).Nodup)
@@ -540,7 +579,9 @@ theorem startProgram_globals {t : Target} {prog : Program} {pf : Platform} {ctx 
       (∀ x c p q, ctx.globals.lookup x = some p → ctx.funPtrs.lookup c = some q →
         p.prov ≠ q.prov) ∧
       storeAll t.dataModel ctx.globals ctx.funPtrs prog.globals m0 = .ok m ∧
-      Small t.dataModel ctx m := by
+      Small t.dataModel ctx m ∧
+      (∀ (id : AllocId) (a : Allocation), m0.allocs[id]? = some a → a.exposed = false) ∧
+      (∀ c p, ctx.funPtrs.lookup c = some p → c ∈ prog.funs.map (·.name)) := by
   unfold startProgram initProgram startup at h
   simp only [hc, bind, Except.bind, List.foldlM_nil, pure, Except.pure] at h
   split at h
@@ -620,7 +661,7 @@ theorem startProgram_globals {t : Target} {prog : Program} {pf : Platform} {ctx 
     · obtain ⟨id, a, h1, -, h2, h3⟩ := hF2 c p hp
       exact ⟨id, a, h1, h2, h3⟩
   refine ⟨rfl, rfl, rfl, rfl, hmp, by simpa using hF3, r.1, hsm, fun g hg => ?_,
-    fun x p hp => by simpa using (hG2 x p hp).1, hG3, ?_, hst, storeAll_small hsm hst⟩
+    fun x p hp => by simpa using (hG2 x p hp).1, hG3, ?_, hst, storeAll_small hsm hst, ?_, ?_⟩
   · refine (hG4 g (by simpa using hg)).mono rfl fun i a hi => ?_
     rw [he, List.getElem?_append_left (List.getElem?_eq_some_iff.1 hi).1]
     exact hi
@@ -630,5 +671,34 @@ theorem startProgram_globals {t : Target} {prog : Program} {pf : Platform} {ctx 
     rw [hpi, hqj] at heq
     rw [Provenance.alloc.inj heq] at hlt
     exact absurd (Nat.lt_of_lt_of_le hlt hle) (Nat.lt_irrefl _)
+
+  · refine forIn_inv (fun s : Mem × List (Ident × Pointer) × List AllocId =>
+      ∀ (id : AllocId) (a : Allocation), s.1.allocs[id]? = some a → a.exposed = false)
+      _ _ _ _ (fun f _ s r0 hi h0 => ?_) (forIn_inv (fun s : Mem × List (Ident × Pointer) ×
+        List (Ident × AllocId) =>
+      ∀ (id : AllocId) (a : Allocation), s.1.allocs[id]? = some a → a.exposed = false)
+      _ _ _ _ (fun g _ s r0 hi h0 => ?_) (by simp [Mem.empty]) hg1) hr
+    · split at h0
+      · cases h0
+        exact ⟨_, rfl, alloc_unexposed hi (by assumption)⟩
+      · cases h0
+    · split at h0
+      · split at h0
+        · cases h0
+          exact ⟨_, rfl, alloc_unexposed hi (by assumption)⟩
+        · cases h0
+      · cases h0
+  · refine forIn_inv (fun s : Mem × List (Ident × Pointer) × List AllocId =>
+      ∀ c p, s.2.1.lookup c = some p → c ∈ prog.funs.map (·.name))
+      _ _ _ _ (fun f hf s r0 hi h0 => ?_) (by simp) hr
+    split at h0
+    · cases h0
+      refine ⟨_, rfl, fun c p hp => ?_⟩
+      simp only [List.lookup_cons] at hp
+      split at hp
+      · rename_i hc
+        rw [beq_iff_eq.1 hc]; exact hf
+      · exact hi c p hp
+    · cases h0
 
 end safecc.Front.Sem
