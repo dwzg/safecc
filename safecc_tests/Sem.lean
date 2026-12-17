@@ -949,11 +949,22 @@ example (n : Nat) (st : Ast.Stmt) (s s' : Elab.St) (ctx : Ctx Stmt) (env : C.Env
 
 /-! ## Translation units of function definitions (`lunit`) -/
 
+/-- The functions and objects `lunit` reads from a source text, with the
+objects at the pointers `ptrs`. -/
+def lunitIn (ptrs : String → Pointer) (src : String) : Option (List (String × LFun) × List LObj) :=
+  match Id.run (safecc.Front.parseFile Target.rv64 (fun _ => (none : Option String)) "main.c"
+      (src ++ "\n")) with
+  | .ok tu => lunit Target.rv64.dataModel (fun _ => 0) ptrs { ids := fun _ => none } tu
+  | .error _ => none
+
 /-- The identifiers of the functions `lunit` reads from a source text. -/
 def lunitOf (src : String) : Option (List String) :=
-  match Id.run (safecc.Front.parseFile Target.rv64 (fun _ => (none : Option String)) "main.c" (src ++ "\n")) with
-  | .ok tu => (lunit Target.rv64.dataModel (fun _ => 0) { ids := fun _ => none } tu).map (·.map (·.1))
-  | .error _ => none
+  (lunitIn (fun _ => default) src).map (·.1.map (·.1))
+
+/-- The identifiers of the objects `lunit` reads from a source text, each
+with whether it has an initializer. -/
+def lobjsOf (src : String) : Option (List (String × Bool)) :=
+  (lunitIn (fun _ => default) src).map (·.2.map fun o => (o.name, o.init.isSome))
 
 -- recursion: the identifier of a function is in scope in its body (§6.2.1p4)
 #guard lunitOf "int fact(int n) { if (n <= 1) return 1; return n * fact(n - 1); }
@@ -989,6 +1000,21 @@ def lunitOf (src : String) : Option (List String) :=
   int main(void) { return g(); }" == none
 -- casts are outside the fragment
 #guard lunitOf "int main(void) { long s = 1; return (int)s; }" == none
+-- objects with static storage duration (§6.9.2)
+#guard lunitOf "int x = 3; int main(void) { return x - 3; }" == some ["main"]
+#guard lobjsOf "int x = 3; int main(void) { return x - 3; }" == some [("x", true)]
+-- an array with a list initializer (§6.7.9p17)
+#guard lobjsOf "int a[3] = {1, 2, 3}; int main(void) { return a[2] - 3; }" == some [("a", true)]
+-- a pointer initialized with the address of an object before it (§6.6p9)
+#guard lobjsOf "int x; int *p = &x; int main(void) { *p = 1; return x - 1; }"
+  == some [("x", false), ("p", true)]
+-- `const` objects are outside the fragment
+#guard lobjsOf "const int c = 1; int main(void) { return c - 1; }" == none
+-- a redeclaration of an object, even a tentative definition (§6.9.2p2), is outside it
+#guard lobjsOf "int x; int x = 1; int main(void) { return x - 1; }" == none
+#guard lobjsOf "int x = 1; int x; int main(void) { return x - 1; }" == none
+-- an object and a function of the same identifier (§6.7p3)
+#guard lobjsOf "int f; int f(void) { return 0; } int main(void) { return 0; }" == none
 
 /-! ## Constant initializers (`Elab.constVal`, `constVal_eval`) -/
 

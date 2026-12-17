@@ -89,8 +89,8 @@ theorem coreFuns_of {fs : List (String × LFun)} {funs : List (Fun Stmt)}
 computes each call of it that returns, when the core calls compute the
 calls in its body (§6.5.2.2p5, §6.9.1p10). -/
 theorem prog_bodiesOk (hs : PSane dm) (hc : ctx.dm = dm) {frame : String → Nat} {σ : PEnv}
-    {tu : Ast.TransUnit} {fs : List (String × LFun)} {room : Nat}
-    (hu : lunit dm frame σ tu = some fs) (hσt : σ.tags = []) (hcf : CoreFuns dm ctx fs)
+    {ptrs : String → Pointer} {tu : Ast.TransUnit} {fs : List (String × LFun)} {os : List LObj}
+    {room : Nat} (hu : lunit dm frame ptrs σ tu = some (fs, os)) (hσt : σ.tags = []) (hcf : CoreFuns dm ctx fs)
     (hfr : ctx.platform.frame = frame) (hroom : ctx.platform.frameRoom = room)
     (htenv : ctx.tenv = []) (call' : String → List SV → Mem → Except Err (SV × Mem))
     (hok : CallsOk dm ctx (LProg.ofList fs room) (corePtr ctx) call') :
@@ -114,8 +114,8 @@ the core call of `main` returns, with enough fuel (§5.1.2.2.3,
 §6.5.2.2p5): by induction on the depth of calls, the core calls compute
 the meaning of the calls at that depth (`justified_callOk`). -/
 theorem prog_main (hs : PSane dm) (hc : ctx.dm = dm) {frame : String → Nat} {σ : PEnv}
-    {tu : Ast.TransUnit} {fs : List (String × LFun)} {room : Nat}
-    (hu : lunit dm frame σ tu = some fs) (hσt : σ.tags = []) (hcf : CoreFuns dm ctx fs)
+    {ptrs : String → Pointer} {tu : Ast.TransUnit} {fs : List (String × LFun)} {os : List LObj}
+    {room : Nat} (hu : lunit dm frame ptrs σ tu = some (fs, os)) (hσt : σ.tags = []) (hcf : CoreFuns dm ctx fs)
     (hfr : ctx.platform.frame = frame) (hroom : ctx.platform.frameRoom = room)
     (htenv : ctx.tenv = [])
     (hmain : ∃ f, fs.lookup "main" = some f ∧ f.ret = .int .int ∧ f.params = [])
@@ -144,9 +144,10 @@ function its allocation (`startProgram_funs`), and the core call of
 `main` computes what `main` returns (`prog_main`). The facts of the core
 program are those the elaborator gives (`hnames`, `hel`). -/
 theorem prog_run {t : Target} {pf : Platform} {frame : String → Nat} {σ : PEnv}
-    {tu : Ast.TransUnit} {fs : List (String × LFun)} {prog : Program}
-    {ctx : Ctx Stmt} {m : Mem} {mainPtr : Pointer}
-    (hs : PSane t.dataModel) (hu : lunit t.dataModel frame σ tu = some fs) (hσt : σ.tags = [])
+    {ptrs : String → Pointer} {tu : Ast.TransUnit} {fs : List (String × LFun)} {os : List LObj}
+    {prog : Program} {ctx : Ctx Stmt} {m : Mem} {mainPtr : Pointer}
+    (hs : PSane t.dataModel) (hu : lunit t.dataModel frame ptrs σ tu = some (fs, os))
+    (hσt : σ.tags = [])
     (hg : prog.globals = []) (hco : prog.composites = []) (hmn : prog.main = "main")
     (hnames : prog.funs.map (·.name) = fs.map (·.1))
     (hel : ∀ fd ∈ prog.funs, ∃ f, fs.lookup fd.name = some f ∧ fd.ret = f.ret ∧
@@ -166,7 +167,7 @@ theorem prog_run {t : Target} {pf : Platform} {frame : String → Nat} {σ : PEn
       runMain t prog pf n = .ok (.int .int v.toInt, m') ∧
         runProgram t prog n pf = .ok v.toInt := by
   have hn : (prog.funs.map (·.name)).Nodup := by
-    rw [hnames]; exact lunit_names _ _ _ hu
+    rw [hnames]; exact lunit_names _ _ _ _ hu
   obtain ⟨hdm, htenv, -, hpf, -, hmp, hsm, hptr⟩ := startProgram_funs hs hg hco hn hst
   rw [hmn] at hmp
   have hcf := coreFuns_of hnames hptr hel hdm htenv
@@ -183,8 +184,8 @@ theorem prog_run {t : Target} {pf : Platform} {frame : String → Nat} {σ : PEn
   simp only [runProgram, e, bind, Except.bind, exitStatus]
 
 /-- **The elaborator proved on programs of functions.** A translation
-unit of function definitions and declarations of the fragment (`lunit`,
-§6.9.1, §6.7.6.3), with `int
+unit of function definitions and declarations of functions of the
+fragment, without objects (`lunit`, §6.9.1, §6.7.6.3), with `int
 main(void)`, means what the core program the elaborator gives for it
 computes (§5.1.1.2, §5.1.2.2): when the core program starts (the
 start-up may fail on a lack of memory, §5.2.4.1) and `main` returns `v`
@@ -194,7 +195,8 @@ it (§5.1.2.2.3), with enough fuel. -/
 theorem elabUnit_run {t : Target} {pf : Platform} {frame : String → Nat}
     {tu : Ast.TransUnit} {fs : List (String × LFun)} {prog : Program} {used : List String}
     {ctx : Ctx Stmt} {m : Mem} {mainPtr : Pointer} (hs : PSane t.dataModel)
-    (hu : lunit t.dataModel frame { ids := fun _ => none } tu = some fs)
+    {ptrs : String → Pointer}
+    (hu : lunit t.dataModel frame ptrs { ids := fun _ => none } tu = some (fs, []))
     (hmain : ∀ f, fs.lookup "main" = some f → f.params = [])
     (he : Elab.elabUnit t.dataModel tu = .ok (prog, used))
     (hst : startProgram t prog pf = .ok (ctx, m, mainPtr)) (hfr : pf.frame = frame)
@@ -202,7 +204,7 @@ theorem elabUnit_run {t : Target} {pf : Platform} {frame : String → Nat}
     t.dataModel.inRange .int v.toInt ∧ ∃ N, ∀ n, N ≤ n →
       runMain t prog pf n = .ok (.int .int v.toInt, m') ∧
         runProgram t prog n pf = .ok v.toInt := by
-  obtain ⟨hg, hco, hmn, hnames, hm, hel⟩ := elabUnit_funs hs frame hu hmain he
+  obtain ⟨hg, hco, hmn, hnames, hm, hel⟩ := elabUnit_funs hs frame ptrs hu hmain he
   exact prog_run hs hu rfl hg hco hmn hnames hel hm hst hfr hr
 
 end safecc.Front.Sem
