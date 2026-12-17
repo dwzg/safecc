@@ -616,7 +616,8 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      `goto` in either semantics.
      The fragment has declarations in blocks too: of objects of
      integer or pointer type, with `const` qualifiers, without an
-     initializer or with an expression (`ldecl`). A block allocates its
+     initializer or with an expression, which may be enclosed in braces
+     (`ldecl`, `unbrace`, §6.7.9p11). A block allocates its
      objects as it is entered, from its beginning or by a jump to a
      label in it, and ends their lifetimes as it ends (`lalloc`,
      `lkill`, §6.2.4p6); an object without an initializer is

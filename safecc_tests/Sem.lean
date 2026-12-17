@@ -753,11 +753,16 @@ def dcli (specs : List Ast.Spec) (ptrs : List (List String)) (x : String) (e : A
   .decl 3 (dcli [.prim "int"] [[]] "q" (addr (idx a (c 1)))),
   .stmt 4 (.expr (some (asn (deref (.ident "q")) (.ident "y"))))])
 #guard lstmtOk dm σp (.compound [.decl 1 (dcli [.prim "int"] [] "x" xi)])
--- not of the fragment: a pointer of another type, a list, an assignment
--- to a `const` object
+-- §6.7.9p11: the initializer of a scalar may be enclosed in braces
+#guard lstmtOk dm σp (.compound [.decl 1 (.decl [.prim "int"]
+  [⟨.mk [] (.ident "x"), some (.list [.mk [] (.expr (c 1))] true)⟩])])
+-- not of the fragment: a pointer of another type, two pairs of braces, a
+-- list of two, an assignment to a `const` object
 #guard !lstmtOk dm σp (.compound [.decl 1 (dcli [.prim "long"] [[]] "q" (addr (idx a (c 1))))])
 #guard !lstmtOk dm σp (.compound [.decl 1 (.decl [.prim "int"]
-  [⟨.mk [] (.ident "x"), some (.list [.mk [] (.expr (c 1))] false)⟩])])
+  [⟨.mk [] (.ident "x"), some (.list [.mk [] (.list [.mk [] (.expr (c 1))] false)] false)⟩])])
+#guard !lstmtOk dm σp (.compound [.decl 1 (.decl [.prim "int"]
+  [⟨.mk [] (.ident "x"), some (.list [.mk [] (.expr (c 1)), .mk [] (.expr (c 2))] false)⟩])])
 #guard !lstmtOk dm σp (.compound [.decl 1 (dcli [.qual "const", .prim "int"] [] "y" (c 1)),
   .stmt 2 (.expr (some (asn (.ident "y") (c 2))))])
 

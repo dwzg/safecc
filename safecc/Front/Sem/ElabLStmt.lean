@@ -1086,13 +1086,13 @@ theorem elabInit_ok (hs : PSane dm) (hc : ctx.dm = dm) {t : CType} {e : Ast.Expr
     {p : Pointer} {s1 s2 s3 s4 : Elab.St} {v0 v : EV} {val : Expr}
     (ha : PAgrees dm σ s1 ctx env) (hok : linitOk dm σ t e = true) (hot : objTy σ.tags t = true)
     (hp : (env.lookup core <|> ctx.globals.lookup core) = some p)
-    (h1 : elabExpr 99999 e s1 = .ok (v0, s2)) (h2 : rval v0 s2 = .ok (v, s3))
+    {n : Nat} (h1 : elabExpr n e s1 = .ok (v0, s2)) (h2 : rval v0 s2 = .ok (v, s3))
     (h3 : convertTo t v "initialization" s3 = .ok (val, s4)) :
     PKeeps s1 s4 ∧ InitP dm σ ctx env (.assign t (.var core) val) t p e := by
   unfold linitOk at hok
   rcases hq : qty dm σ e with _ | cl <;> simp only [hq] at hok
   · cases hok
-  have ev := elab_peff hs hc e 99999 ha hq h1
+  have ev := elab_peff hs hc e n ha hq h1
   have nv := ev.rval_nv hs hc ha hq h2
   obtain ⟨k2, -, -, t2, ev2⟩ := ev.rval hs hc ha hq h2
   cases t <;> rcases hvt : cl.vt <;> simp only [hvt] at hok <;> (try cases hok)
@@ -2539,7 +2539,7 @@ theorem itemsC_decl (hs : PSane dm) (hc : ctx.dm = dm) {l : Nat} {d : Ast.Decl}
   · rename_i x t c e hd
     simp only [Bool.and_eq_true] at hok
     obtain ⟨⟨hdo, hio⟩, hrest⟩ := hok
-    obtain ⟨core, hcu, hcg, v0, s5, v, s6, val, s7, h5, h6, h7, rfl, rfl⟩ :=
+    obtain ⟨core, hcu, hcg, nf, v0, s5, v, s6, val, s7, h5, h6, h7, rfl, rfl⟩ :=
       elabDecl_init hd (by simpa using hl2) heq
     replace hcu : core ∉ s.used := hcu
     replace hcg : s.isGlobalName core = false := hcg
@@ -2793,7 +2793,7 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
             AgreeLI dm σ ps (topK s) ctx env' (seqs css) (forBlock d c st b)) ha
         (fun s1 css s2 hA ht hb hl hu hg hp => by
           obtain ⟨x, t, q, i, hd, -, hrest⟩ := litemsOk_decl hok
-          obtain ⟨specs, ptrs, ks, c0, k0, rfl, hps, -⟩ := ldecl_some hd
+          obtain ⟨specs, ptrs, ks, c0, k0, i0, rfl, -, hps, -⟩ := ldecl_some hd
           simp only at hp
           split at hp
           · rename_i hany

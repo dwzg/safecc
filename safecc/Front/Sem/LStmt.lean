@@ -215,10 +215,17 @@ def ptrDecl : CType × Bool → List (List String) → CType × Bool
   | tc, [] => tc
   | (t, c), q :: qs => ptrDecl (.pointer { const := c } t, q.contains "const") qs
 
+/-- The initializer of a scalar without the braces it may be enclosed in
+(§6.7.9p11): `{ i }` is `i`. -/
+def unbrace : Ast.Init → Ast.Init
+  | .list [.mk [] i] _ => i
+  | i => i
+
 /-- A declaration of the fragment (§6.7): declaration specifiers that
 are type specifiers and `const`, and one declarator, an identifier with
 pointer declarators whose qualifiers are `const`. Its identifier, type,
-whether it is `const`-qualified, and its initializer. -/
+whether it is `const`-qualified, and its initializer, without the braces
+the initializer of a scalar may be enclosed in (§6.7.9p11, `unbrace`). -/
 def ldecl : Ast.Decl → Option (String × CType × Bool × Option Ast.Init)
   | .decl specs [⟨.mk ptrs (.ident x), init⟩] =>
     match primSpecs specs with
@@ -227,7 +234,7 @@ def ldecl : Ast.Decl → Option (String × CType × Bool × Option Ast.Init)
       | some k =>
         if ptrs.all (·.all (· == "const")) then
           let tc := ptrDecl (.int k, c) ptrs
-          some (x, tc.1, tc.2, init)
+          some (x, tc.1, tc.2, init.map unbrace)
         else none
       | none => none
     | none => none
