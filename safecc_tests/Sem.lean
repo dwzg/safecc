@@ -641,9 +641,18 @@ theorem lrun {m : Mem} {st : Ast.Stmt} {t : Option Tgt} {o : Out} {m' : Mem}
   .run h (.pass fun _ _ h => nomatch h)
 
 /-- `lrun` for block items. -/
-theorem lruni {m : Mem} {items : List Ast.BlockItem} {t : Option Tgt} {o : Out} {m' : Mem}
-    (h : LItems dm σp m items t (.ok o m')) : LItemsRun dm σp m items t (.ok o m') :=
+theorem lruni {σ : PEnv} {ps : List Pointer} {m : Mem} {items : List Ast.BlockItem}
+    {t : Option Tgt} {o : Out} {m' : Mem}
+    (h : LItems dm σ ps m items t (.ok o m')) : LItemsRun dm σ ps m items t (.ok o m') :=
   .run h (.pass fun _ _ h => nomatch h)
+
+/-- A block that declares no objects. -/
+theorem lblk {m : Mem} {items : List Ast.BlockItem} {t : Option Tgt} {r : LRes}
+    (hb : blockTys items = []) (h : LItemsRun dm σp [] m items t r) :
+    LExec dm σp m (.compound items) t r := by
+  cases t with
+  | none => have := LExec.block (dm := dm) (by rw [hb]; rfl) h; rwa [lkill_nil] at this
+  | some _ => have := LExec.blockL (dm := dm) (by rw [hb]; rfl) h; rwa [lkill_nil] at this
 
 #guard lstmtOk dm σp sw
 -- §6.8.4.2p1: the controlling expression has integer type
@@ -662,7 +671,7 @@ example : LRun dm σp sm.1 sw none (.ok .normal (pset1 (pclr sm.1))) :=
   .run (r0 := .ok .normal (pset1 (pclr sm.1)))
     (.switchCase (k := .int) (x := 10) (m1 := sm.1) (r := .ok .brk (pset1 (pclr sm.1)))
       rfl rfl (by decide) <|
-    lrun <| .blockL <| lruni <| .nextL (by decide) (lrun <| .caseHit (by decide) (lrun <| .expr rfl)) <|
+    lrun <| lblk rfl <| lruni <| .nextL (by decide) (lrun <| .caseHit (by decide) (lrun <| .expr rfl)) <|
     lruni <| .next (lrun <| .case (lrun <| .expr rfl)) <|
     lruni <| .stop (lrun .brk) (by intro _ h; cases h))
     (.pass fun _ _ h => nomatch h)
@@ -686,7 +695,7 @@ example : LRun dm { σp with ret := .int .schar } sm.1 (.return (some (c 300))) 
 -- §6.8.6.1p2: `goto L` jumps out of its statement to the block, which
 -- runs again from `L`: `a[0] = 2` is skipped
 example : LRun dm σp sm.1 gt none (.ok .normal (pset1 sm.1)) :=
-  lrun <| .block <| .run
+  lrun <| lblk rfl <| .run
     (.stop (.run .goto (.pass fun _ _ h => by cases h; rfl)) (by intro _ h; cases h))
     (.again (by decide) <|
       lruni <| .skipL (by decide) <| lruni <| .skipL (by decide) <|
@@ -695,6 +704,32 @@ example : LRun dm σp sm.1 gt none (.ok .normal (pset1 sm.1)) :=
 example : LRun dm σp sm.1 (.while (c 1) (.return none)) none (.jump (.ret none) sm.1) :=
   .run (.whileBodyErr (x := 1) rfl (by decide) (.run .ret (.pass fun _ _ h => nomatch h)) rfl)
     (.pass fun _ _ h => nomatch h)
+
+/-! ## Declarations in blocks -/
+
+/-- `specs x;`, with the pointer declarators `ptrs`. -/
+def dcl (specs : List Ast.Spec) (ptrs : List (List String)) (x : String) : Ast.Decl :=
+  .decl specs [⟨.mk ptrs (.ident x), none⟩]
+
+-- §6.7.2p2: the type specifiers name a type in any order
+#guard (ldecl (dcl [.prim "long", .prim "unsigned", .prim "int"] [] "x")).map (·.2.1)
+  == some (.int .ulong)
+#guard (ldecl (dcl [.prim "int", .qual "const", .prim "short"] [] "x")).map (·.2.2.1)
+  == some true
+#guard ldecl (dcl [.prim "long", .prim "long", .prim "long"] [] "x") |>.isNone
+#guard ldecl (dcl [.prim "signed", .prim "unsigned"] [] "x") |>.isNone
+-- §6.7.6.1p1: `const int *const *p` is a pointer to a `const` pointer to
+-- `const int`, and is not `const`
+#guard (ldecl (dcl [.qual "const", .prim "int"] [["const"], []] "p")).map (·.2.1)
+  == some (.pointer { const := true } (.pointer { const := true } (.int .int)))
+#guard (ldecl (dcl [.qual "const", .prim "int"] [["const"], []] "p")).map (·.2.2.1) == some false
+
+-- §6.2.4p6: a block allocates its objects as it is entered, an object
+-- declared without an initializer is indeterminate when its declaration
+-- is reached, and the lifetimes of the objects end with the block
+example : ∃ m', LRun dm σp sm.1 (.compound [.decl 1 (dcl [.prim "int"] [] "x")]) none
+    (.ok .normal m') :=
+  ⟨_, lrun <| .block rfl <| lruni <| .decl rfl rfl (lruni .nil)⟩
 
 /-- The theorem applies to the fragment with `switch`, `goto` and `return`. -/
 example (n : Nat) (st : Ast.Stmt) (s s' : Elab.St) (ctx : Ctx Stmt) (env : C.Env) (cs : Stmt)

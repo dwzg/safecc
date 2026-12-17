@@ -30,6 +30,17 @@ statement around it (§6.8.6.4p2): how a statement's execution ends
 
 The constant expression of a `case` label is here an integer constant
 or a character constant (§6.6p6, §6.4.4.1, §6.4.4.4).
+
+A block declares objects (§6.8.2, §6.7): their lifetimes start as the
+block is entered, from its beginning or by a jump to a label in it, and
+end as its execution ends (§6.2.4p2, p6). So the block allocates them
+first (`lalloc`) and they die when it ends (`lkill`). The identifier a
+declaration declares is in scope from the declaration on (§6.2.1p4, p7):
+the semantics relates the identifiers in scope too, `σ`, and a
+declaration binds its identifier to its object for the block items after
+it, whether its execution reaches the declaration or jumps past it. An
+object declared without an initializer is indeterminate each time its
+declaration is reached (§6.2.4p6, `lundef`).
 -/
 
 namespace safecc.Front.Sem
@@ -54,13 +65,15 @@ inductive Jump where
 
 /-- How the execution of a statement of the fragment ends: completed,
 with the memory then (`SRes`); by a jump out of it, with the memory then;
-with an undefined behaviour of the core semantics; or with unsequenced
-accesses (§6.5p2). -/
+with an undefined behaviour of the core semantics; with unsequenced
+accesses (§6.5p2); or because the objects of a block do not fit in the
+address space, a limit of the implementation (§5.2.4.1). -/
 inductive LRes where
   | ok (o : Out) (m : Mem)
   | jump (j : Jump) (m : Mem)
   | ub (u : UB)
   | unseq
+  | oom
 
 /-- The end of an execution an expression's failure gives. -/
 def lofErr : Err → LRes
@@ -75,7 +88,7 @@ def LRes.failed : LRes → Bool
 
 /-- Whether an execution ended with a failure. -/
 def LRes.bad : LRes → Bool
-  | .ub _ | .unseq => true
+  | .ub _ | .unseq | .oom => true
   | _ => false
 
 variable (dm : DataModel) (σ : PEnv)
@@ -146,37 +159,161 @@ def retOk (e : Ast.Expr) : Bool :=
     | _, _ => false
   | none => false
 
+/-- The identifiers `σ` with `x` declared as `d`, which hides a
+declaration of `x` in an enclosing scope (§6.2.1p4). -/
+def PEnv.bind (σ : PEnv) (x : String) (d : PDen) : PEnv :=
+  { σ with ids := fun y => if y = x then some d else σ.ids y }
+
+/-- What an identifier denotes, but where its object is. -/
+def PDen.erase : PDen → PDen
+  | .obj t c _ => .obj t c default
+  | d => d
+
+/-- The identifiers `σ`, but where their objects are: what the types of
+expressions depend on. -/
+def PEnv.erase (σ : PEnv) : PEnv := { σ with ids := fun y => (σ.ids y).map PDen.erase }
+
+/-- The integer types and the multisets of type specifiers that name
+them (§6.7.2p2). -/
+def kindSpellings : List (List String × IntKind) :=
+  [(["char"], .char), (["signed", "char"], .schar), (["unsigned", "char"], .uchar),
+   (["short"], .short), (["signed", "short"], .short), (["short", "int"], .short),
+   (["signed", "short", "int"], .short),
+   (["unsigned", "short"], .ushort), (["unsigned", "short", "int"], .ushort),
+   (["int"], .int), (["signed"], .int), (["signed", "int"], .int),
+   (["unsigned"], .uint), (["unsigned", "int"], .uint),
+   (["long"], .long), (["signed", "long"], .long), (["long", "int"], .long),
+   (["signed", "long", "int"], .long),
+   (["unsigned", "long"], .ulong), (["unsigned", "long", "int"], .ulong),
+   (["long", "long"], .llong), (["signed", "long", "long"], .llong),
+   (["long", "long", "int"], .llong), (["signed", "long", "long", "int"], .llong),
+   (["unsigned", "long", "long"], .ullong), (["unsigned", "long", "long", "int"], .ullong),
+   (["_Bool"], .bool)]
+
+/-- The integer type the type specifiers `ks` name, in any order
+(§6.7.2p2). -/
+def primKind (ks : List String) : Option IntKind :=
+  (kindSpellings.find? fun w => ks.isPerm w.1).map (·.2)
+
+/-- The type specifiers of declaration specifiers of the fragment, type
+specifiers and `const`, and whether `const` is among them (§6.7.3p5); or
+`none` for another specifier. -/
+def primSpecs : List Ast.Spec → Option (List String × Bool)
+  | [] => some ([], false)
+  | .prim k :: ss => (primSpecs ss).map fun r => (k :: r.1, r.2)
+  | .qual "const" :: ss => (primSpecs ss).map fun r => (r.1, true)
+  | _ => none
+
+/-- The type of the identifier that declaration specifiers of the
+fragment and the pointer declarators `ptrs` declare, and whether it is
+`const`-qualified (§6.7.2p2, §6.7.3, §6.7.6.1p1): the specifiers give
+an integer type, `const` or not; each pointer declarator, from the
+specifiers on, makes the type a pointer to it, qualified with its
+qualifiers. -/
+def ptrDecl : CType × Bool → List (List String) → CType × Bool
+  | tc, [] => tc
+  | (t, c), q :: qs => ptrDecl (.pointer { const := c } t, q.contains "const") qs
+
+/-- A declaration of the fragment (§6.7): declaration specifiers that
+are type specifiers and `const`, and one declarator, an identifier with
+pointer declarators whose qualifiers are `const`. Its identifier, type,
+whether it is `const`-qualified, and its initializer. -/
+def ldecl : Ast.Decl → Option (String × CType × Bool × Option Ast.Init)
+  | .decl specs [⟨.mk ptrs (.ident x), init⟩] =>
+    match primSpecs specs with
+    | some (ks, c) =>
+      match primKind ks with
+      | some k =>
+        if ptrs.all (·.all (· == "const")) then
+          let tc := ptrDecl (.int k, c) ptrs
+          some (x, tc.1, tc.2, init)
+        else none
+      | none => none
+    | none => none
+  | _ => none
+
+/-- The types of the objects the declarations of block items declare,
+in order. -/
+def blockTys : List Ast.BlockItem → List CType
+  | [] => []
+  | .decl _ d :: rest =>
+    match ldecl d with
+    | some (_, t, _) => t :: blockTys rest
+    | none => blockTys rest
+  | .stmt .. :: rest => blockTys rest
+
+/-- Allocate the objects of the types `ts`, as a block is entered
+(§6.2.4p6): the memory then and pointers to them, or `none` if they do
+not fit in the address space. -/
+def lalloc (E : TypeEnv) : Mem → List CType → Option (Mem × List Pointer)
+  | m, [] => some (m, [])
+  | m, t :: ts =>
+    match sizeAlign dm E t with
+    | some (sz, a) =>
+      match m.alloc .object sz a false with
+      | some (m', id) =>
+        (lalloc E m' ts).map fun r => (r.1, ⟨.alloc id, m'.allocs[id]!.base⟩ :: r.2)
+      | none => none
+    | none => none
+
+/-- The memory after the lifetimes of the objects at `ps` end, as the
+execution of their block ends (§6.2.4p2, p6). -/
+def lkillM (ps : List Pointer) (m : Mem) : Mem :=
+  ps.foldl (fun m p => match p.prov with
+    | .alloc id => m.kill id
+    | .empty => m) m
+
+/-- How the execution of a block ends whose objects are at `ps`: their
+lifetimes end. -/
+def lkill (ps : List Pointer) : LRes → LRes
+  | .ok o m => .ok o (lkillM ps m)
+  | .jump j m => .jump j (lkillM ps m)
+  | r => r
+
+/-- The memory after the object of type `t` at `p` becomes indeterminate,
+as its declaration is reached without an initializer (§6.2.4p6). -/
+def lundef (E : TypeEnv) (m : Mem) (p : Pointer) (t : CType) : Except UB Mem :=
+  match sizeAlign dm E t with
+  | some (sz, a) => m.storeBytes p (List.replicate sz .uninit) a
+  | none => .ok m
+
+/-- Whether the declaration of an object `x` of type `t` is of the
+fragment: `x` may be used in an expression, `t` is an object type of
+the fragment, and its size fits in `ptrdiff_t`. -/
+def ldeclOk (x : String) (t : CType) : Bool :=
+  !reserved x && objTy σ.tags t &&
+    (sizeAlign dm σ.tags t).any fun p => decide ((p.1 : Int) ≤ dm.maxValue (pdKind dm))
+
 /-- `break` ends the `switch` (§6.8.6.3p2). -/
 def brkN : LRes → LRes
   | .ok .brk m => .ok .normal m
   | r => r
 
 mutual
-/-- Whether a statement is of the fragment. -/
-def lstmtOk : Ast.Stmt → Bool
+/-- Whether a statement is of the fragment, with the identifiers `σ`. -/
+def lstmtOk (σ : PEnv) : Ast.Stmt → Bool
   | .expr none | .break | .continue | .goto _ | .return none => true
   | .expr (some e) => peffOk dm σ e
   | .return (some e) => retOk dm σ e
-  | .ifThen c t => pcondOk dm σ c && lstmtOk t
-  | .ifElse c t e => pcondOk dm σ c && lstmtOk t && lstmtOk e
-  | .while c b | .doWhile b c => pcondOk dm σ c && lstmtOk b
+  | .ifThen c t => pcondOk dm σ c && lstmtOk σ t
+  | .ifElse c t e => pcondOk dm σ c && lstmtOk σ t && lstmtOk σ e
+  | .while c b | .doWhile b c => pcondOk dm σ c && lstmtOk σ b
   | .for i c st b =>
-    i.all (peffOk dm σ) && c.all (pcondOk dm σ) && st.all (peffOk dm σ) && lstmtOk b
-  | .compound items => litemsOk items
-  | .labeled _ b | .default b => lstmtOk b
-  | .case e b => (caseVal dm e).isSome && lstmtOk b
-  | .switch c b => (swKind dm σ c).isSome && lstmtOk b
+    i.all (peffOk dm σ) && c.all (pcondOk dm σ) && st.all (peffOk dm σ) && lstmtOk σ b
+  | .compound items => litemsOk σ items
+  | .labeled _ b | .default b => lstmtOk σ b
+  | .case e b => (caseVal dm e).isSome && lstmtOk σ b
+  | .switch c b => (swKind dm σ c).isSome && lstmtOk σ b
   | _ => false
 
-/-- Whether block items are of the fragment: statements. -/
-def litemsOk : List Ast.BlockItem → Bool
+/-- Whether block items are of the fragment: statements, and
+declarations of the fragment without an initializer; the identifier a
+declaration declares is in scope after it (§6.2.1p4, p7). -/
+def litemsOk (σ : PEnv) : List Ast.BlockItem → Bool
   | [] => true
-  | .stmt _ s :: rest => lstmtOk s && litemsOk rest
+  | .stmt _ s :: rest => lstmtOk σ s && litemsOk σ rest
   | .decl .. :: _ => false
 end
-
-local notation "ef" => peff dm σ
-local notation "cv" => pcval dm σ
 
 mutual
 /-- The execution of a statement from its beginning (`none`) or from the
@@ -189,7 +326,10 @@ beginning, the rules are those of `Exec`, and:
   a `break` in the body ends the `switch` (`brkN`, §6.8.6.3p2).
 - `goto` jumps out of the statement with its label (§6.8.6.1p2), and
   `return` jumps out of it (§6.8.6.4p2), with the value of its
-  expression converted to the return type of the function (§6.8.6.4p3).
+  expression converted to the return type of the function (§6.8.6.4p3);
+- a compound statement allocates the objects its declarations declare,
+  executes its block items, and ends their lifetimes (§6.2.4p6), or ends
+  with `oom` if they do not fit in the address space.
 A substatement runs as `LRun` says. From a label: the statement whose
 label it is runs from its beginning; a `switch` runs its body from an
 ordinary label;
@@ -197,162 +337,177 @@ a compound statement runs from the block item with the label, then the
 items after it (§6.8p3); `if` runs the substatement with the label; a
 loop runs its body from the label, then goes on as after its body
 (§6.8.5p4). -/
-inductive LExec : Mem → Ast.Stmt → Option Tgt → LRes → Prop
-  | null {m} : LExec m (.expr none) none (.ok .normal m)
-  | expr {m e m'} : ef m e = .ok m' → LExec m (.expr (some e)) none (.ok .normal m')
-  | exprErr {m e x} : ef m e = .error x → LExec m (.expr (some e)) none (lofErr x)
-  | ifThenT {m c t x m1 r} : cv m c = .ok (x, m1) → x ≠ 0 → LRun m1 t none r →
-      LExec m (.ifThen c t) none r
-  | ifThenF {m c t m1} : cv m c = .ok (0, m1) → LExec m (.ifThen c t) none (.ok .normal m1)
-  | ifThenErr {m c t x} : cv m c = .error x → LExec m (.ifThen c t) none (lofErr x)
-  | ifElseT {m c t e x m1 r} : cv m c = .ok (x, m1) → x ≠ 0 → LRun m1 t none r →
-      LExec m (.ifElse c t e) none r
-  | ifElseF {m c t e m1 r} : cv m c = .ok (0, m1) → LRun m1 e none r →
-      LExec m (.ifElse c t e) none r
-  | ifElseErr {m c t e x} : cv m c = .error x → LExec m (.ifElse c t e) none (lofErr x)
-  | whileF {m c b m1} : cv m c = .ok (0, m1) → LExec m (.while c b) none (.ok .normal m1)
-  | whileErr {m c b x} : cv m c = .error x → LExec m (.while c b) none (lofErr x)
-  | whileBrk {m c b x m1 m'} : cv m c = .ok (x, m1) → x ≠ 0 →
-      LRun m1 b none (.ok .brk m') → LExec m (.while c b) none (.ok .normal m')
-  | whileBodyErr {m c b x m1 r} : cv m c = .ok (x, m1) → x ≠ 0 → LRun m1 b none r →
-      r.failed = true → LExec m (.while c b) none r
-  | whileNext {m c b x m1 o m' r} : cv m c = .ok (x, m1) → x ≠ 0 →
-      LRun m1 b none (.ok o m') → o ≠ .brk → LExec m' (.while c b) none r →
-      LExec m (.while c b) none r
-  | doBrk {m b c m'} : LRun m b none (.ok .brk m') → LExec m (.doWhile b c) none (.ok .normal m')
-  | doBodyErr {m b c r} : LRun m b none r → r.failed = true → LExec m (.doWhile b c) none r
-  | doF {m b c o m' m1} : LRun m b none (.ok o m') → o ≠ .brk → cv m' c = .ok (0, m1) →
-      LExec m (.doWhile b c) none (.ok .normal m1)
-  | doCondErr {m b c o m' x} : LRun m b none (.ok o m') → o ≠ .brk → cv m' c = .error x →
-      LExec m (.doWhile b c) none (lofErr x)
-  | doNext {m b c o m' x m1 r} : LRun m b none (.ok o m') → o ≠ .brk → cv m' c = .ok (x, m1) →
-      x ≠ 0 → LExec m1 (.doWhile b c) none r → LExec m (.doWhile b c) none r
-  | forInit {m i c st b m1 r} : ef m i = .ok m1 → LExec m1 (.for none c st b) none r →
-      LExec m (.for (some i) c st b) none r
-  | forInitErr {m i c st b x} : ef m i = .error x →
-      LExec m (.for (some i) c st b) none (lofErr x)
-  | forF {m c st b m1} : condv cv m c = .ok (0, m1) →
-      LExec m (.for none c st b) none (.ok .normal m1)
-  | forCondErr {m c st b x} : condv cv m c = .error x →
-      LExec m (.for none c st b) none (lofErr x)
-  | forBrk {m c st b x m1 m'} : condv cv m c = .ok (x, m1) → x ≠ 0 →
-      LRun m1 b none (.ok .brk m') → LExec m (.for none c st b) none (.ok .normal m')
-  | forBodyErr {m c st b x m1 r} : condv cv m c = .ok (x, m1) → x ≠ 0 → LRun m1 b none r →
-      r.failed = true → LExec m (.for none c st b) none r
-  | forStepErr {m c st b x m1 o m' y} : condv cv m c = .ok (x, m1) → x ≠ 0 →
-      LRun m1 b none (.ok o m') → o ≠ .brk → stepv ef m' st = .error y →
-      LExec m (.for none c st b) none (lofErr y)
-  | forNext {m c st b x m1 o m' m'' r} : condv cv m c = .ok (x, m1) → x ≠ 0 →
-      LRun m1 b none (.ok o m') → o ≠ .brk → stepv ef m' st = .ok m'' →
-      LExec m'' (.for none c st b) none r → LExec m (.for none c st b) none r
-  | brk {m} : LExec m .break none (.ok .brk m)
-  | cont {m} : LExec m .continue none (.ok .cont m)
-  | goto {m l} : LExec m (.goto l) none (.jump (.goto l) m)
-  | ret {m} : LExec m (.return none) none (.jump (.ret none) m)
-  | retv {m e v m' fp} : qval dm σ m e = .ok (v, m', fp) →
-      LExec m (.return (some e)) none (.jump (.ret (some (σ.ret, retConv dm σ.ret v))) m')
-  | retvErr {m e x} : qval dm σ m e = .error x → LExec m (.return (some e)) none (lofErr x)
-  | block {m items r} : LItemsRun m items none r → LExec m (.compound items) none r
-  | labeled {m l b r} : LRun m b none r → LExec m (.labeled l b) none r
-  | case {m e b r} : LRun m b none r → LExec m (.case e b) none r
-  | default {m b r} : LRun m b none r → LExec m (.default b) none r
-  | switchErr {m c b x} : cv m c = .error x → LExec m (.switch c b) none (lofErr x)
-  | switchNone {m c b k x m1} : swKind dm σ c = some k → cv m c = .ok (x, m1) →
+inductive LExec : PEnv → Mem → Ast.Stmt → Option Tgt → LRes → Prop
+  | null {σ m} : LExec σ m (.expr none) none (.ok .normal m)
+  | expr {σ m e m'} : peff dm σ m e = .ok m' → LExec σ m (.expr (some e)) none (.ok .normal m')
+  | exprErr {σ m e x} : peff dm σ m e = .error x → LExec σ m (.expr (some e)) none (lofErr x)
+  | ifThenT {σ m c t x m1 r} : pcval dm σ m c = .ok (x, m1) → x ≠ 0 → LRun σ m1 t none r →
+      LExec σ m (.ifThen c t) none r
+  | ifThenF {σ m c t m1} : pcval dm σ m c = .ok (0, m1) → LExec σ m (.ifThen c t) none (.ok .normal m1)
+  | ifThenErr {σ m c t x} : pcval dm σ m c = .error x → LExec σ m (.ifThen c t) none (lofErr x)
+  | ifElseT {σ m c t e x m1 r} : pcval dm σ m c = .ok (x, m1) → x ≠ 0 → LRun σ m1 t none r →
+      LExec σ m (.ifElse c t e) none r
+  | ifElseF {σ m c t e m1 r} : pcval dm σ m c = .ok (0, m1) → LRun σ m1 e none r →
+      LExec σ m (.ifElse c t e) none r
+  | ifElseErr {σ m c t e x} : pcval dm σ m c = .error x → LExec σ m (.ifElse c t e) none (lofErr x)
+  | whileF {σ m c b m1} : pcval dm σ m c = .ok (0, m1) → LExec σ m (.while c b) none (.ok .normal m1)
+  | whileErr {σ m c b x} : pcval dm σ m c = .error x → LExec σ m (.while c b) none (lofErr x)
+  | whileBrk {σ m c b x m1 m'} : pcval dm σ m c = .ok (x, m1) → x ≠ 0 →
+      LRun σ m1 b none (.ok .brk m') → LExec σ m (.while c b) none (.ok .normal m')
+  | whileBodyErr {σ m c b x m1 r} : pcval dm σ m c = .ok (x, m1) → x ≠ 0 → LRun σ m1 b none r →
+      r.failed = true → LExec σ m (.while c b) none r
+  | whileNext {σ m c b x m1 o m' r} : pcval dm σ m c = .ok (x, m1) → x ≠ 0 →
+      LRun σ m1 b none (.ok o m') → o ≠ .brk → LExec σ m' (.while c b) none r →
+      LExec σ m (.while c b) none r
+  | doBrk {σ m b c m'} : LRun σ m b none (.ok .brk m') → LExec σ m (.doWhile b c) none (.ok .normal m')
+  | doBodyErr {σ m b c r} : LRun σ m b none r → r.failed = true → LExec σ m (.doWhile b c) none r
+  | doF {σ m b c o m' m1} : LRun σ m b none (.ok o m') → o ≠ .brk → pcval dm σ m' c = .ok (0, m1) →
+      LExec σ m (.doWhile b c) none (.ok .normal m1)
+  | doCondErr {σ m b c o m' x} : LRun σ m b none (.ok o m') → o ≠ .brk → pcval dm σ m' c = .error x →
+      LExec σ m (.doWhile b c) none (lofErr x)
+  | doNext {σ m b c o m' x m1 r} : LRun σ m b none (.ok o m') → o ≠ .brk → pcval dm σ m' c = .ok (x, m1) →
+      x ≠ 0 → LExec σ m1 (.doWhile b c) none r → LExec σ m (.doWhile b c) none r
+  | forInit {σ m i c st b m1 r} : peff dm σ m i = .ok m1 → LExec σ m1 (.for none c st b) none r →
+      LExec σ m (.for (some i) c st b) none r
+  | forInitErr {σ m i c st b x} : peff dm σ m i = .error x →
+      LExec σ m (.for (some i) c st b) none (lofErr x)
+  | forF {σ m c st b m1} : condv (pcval dm σ) m c = .ok (0, m1) →
+      LExec σ m (.for none c st b) none (.ok .normal m1)
+  | forCondErr {σ m c st b x} : condv (pcval dm σ) m c = .error x →
+      LExec σ m (.for none c st b) none (lofErr x)
+  | forBrk {σ m c st b x m1 m'} : condv (pcval dm σ) m c = .ok (x, m1) → x ≠ 0 →
+      LRun σ m1 b none (.ok .brk m') → LExec σ m (.for none c st b) none (.ok .normal m')
+  | forBodyErr {σ m c st b x m1 r} : condv (pcval dm σ) m c = .ok (x, m1) → x ≠ 0 → LRun σ m1 b none r →
+      r.failed = true → LExec σ m (.for none c st b) none r
+  | forStepErr {σ m c st b x m1 o m' y} : condv (pcval dm σ) m c = .ok (x, m1) → x ≠ 0 →
+      LRun σ m1 b none (.ok o m') → o ≠ .brk → stepv (peff dm σ) m' st = .error y →
+      LExec σ m (.for none c st b) none (lofErr y)
+  | forNext {σ m c st b x m1 o m' m'' r} : condv (pcval dm σ) m c = .ok (x, m1) → x ≠ 0 →
+      LRun σ m1 b none (.ok o m') → o ≠ .brk → stepv (peff dm σ) m' st = .ok m'' →
+      LExec σ m'' (.for none c st b) none r → LExec σ m (.for none c st b) none r
+  | brk {σ m} : LExec σ m .break none (.ok .brk m)
+  | cont {σ m} : LExec σ m .continue none (.ok .cont m)
+  | goto {σ m l} : LExec σ m (.goto l) none (.jump (.goto l) m)
+  | ret {σ m} : LExec σ m (.return none) none (.jump (.ret none) m)
+  | retv {σ m e v m' fp} : qval dm σ m e = .ok (v, m', fp) →
+      LExec σ m (.return (some e)) none (.jump (.ret (some (σ.ret, retConv dm σ.ret v))) m')
+  | retvErr {σ m e x} : qval dm σ m e = .error x → LExec σ m (.return (some e)) none (lofErr x)
+  | block {σ m items m1 ps r} : lalloc dm σ.tags m (blockTys items) = some (m1, ps) →
+      LItemsRun σ ps m1 items none r → LExec σ m (.compound items) none (lkill ps r)
+  | blockOom {σ m items t} : lalloc dm σ.tags m (blockTys items) = none →
+      LExec σ m (.compound items) t .oom
+  | labeled {σ m l b r} : LRun σ m b none r → LExec σ m (.labeled l b) none r
+  | case {σ m e b r} : LRun σ m b none r → LExec σ m (.case e b) none r
+  | default {σ m b r} : LRun σ m b none r → LExec σ m (.default b) none r
+  | switchErr {σ m c b x} : pcval dm σ m c = .error x → LExec σ m (.switch c b) none (lofErr x)
+  | switchNone {σ m c b k x m1} : swKind dm σ c = some k → pcval dm σ m c = .ok (x, m1) →
       hasL dm (.case k (dm.convert k x)) b = false → hasL dm .dflt b = false →
-      LExec m (.switch c b) none (.ok .normal m1)
-  | switchCase {m c b k x m1 r} : swKind dm σ c = some k → cv m c = .ok (x, m1) →
+      LExec σ m (.switch c b) none (.ok .normal m1)
+  | switchCase {σ m c b k x m1 r} : swKind dm σ c = some k → pcval dm σ m c = .ok (x, m1) →
       hasL dm (.case k (dm.convert k x)) b = true →
-      LRun m1 b (some (.case k (dm.convert k x))) r → LExec m (.switch c b) none (brkN r)
-  | switchDflt {m c b k x m1 r} : swKind dm σ c = some k → cv m c = .ok (x, m1) →
+      LRun σ m1 b (some (.case k (dm.convert k x))) r → LExec σ m (.switch c b) none (brkN r)
+  | switchDflt {σ m c b k x m1 r} : swKind dm σ c = some k → pcval dm σ m c = .ok (x, m1) →
       hasL dm (.case k (dm.convert k x)) b = false → hasL dm .dflt b = true →
-      LRun m1 b (some .dflt) r → LExec m (.switch c b) none (brkN r)
+      LRun σ m1 b (some .dflt) r → LExec σ m (.switch c b) none (brkN r)
   -- from a label
-  | labeledHit {m l b r} : LRun m b none r → LExec m (.labeled l b) (some (.named l)) r
-  | labeledL {m l b t r} : t ≠ .named l → LRun m b (some t) r →
-      LExec m (.labeled l b) (some t) r
-  | switchL {m c b l r} : LRun m b (some (.named l)) r →
-      LExec m (.switch c b) (some (.named l)) (brkN r)
-  | caseHit {m e b t r} : hitCase dm e t = true → LRun m b none r →
-      LExec m (.case e b) (some t) r
-  | caseL {m e b t r} : hitCase dm e t = false → LRun m b (some t) r →
-      LExec m (.case e b) (some t) r
-  | defaultHit {m b r} : LRun m b none r → LExec m (.default b) (some .dflt) r
-  | defaultL {m b t r} : t ≠ .dflt → LRun m b (some t) r → LExec m (.default b) (some t) r
-  | blockL {m items t r} : LItemsRun m items (some t) r → LExec m (.compound items) (some t) r
-  | ifThenL {m c b t r} : hasL dm t b = true → LRun m b (some t) r →
-      LExec m (.ifThen c b) (some t) r
-  | ifElseL1 {m c a b t r} : hasL dm t a = true → LRun m a (some t) r →
-      LExec m (.ifElse c a b) (some t) r
-  | ifElseL2 {m c a b t r} : hasL dm t a = false → LRun m b (some t) r →
-      LExec m (.ifElse c a b) (some t) r
-  | whileLBrk {m c b t m'} : LRun m b (some t) (.ok .brk m') →
-      LExec m (.while c b) (some t) (.ok .normal m')
-  | whileLErr {m c b t r} : LRun m b (some t) r → r.failed = true →
-      LExec m (.while c b) (some t) r
-  | whileLNext {m c b t o m' r} : LRun m b (some t) (.ok o m') → o ≠ .brk →
-      LExec m' (.while c b) none r → LExec m (.while c b) (some t) r
-  | doLBrk {m b c t m'} : LRun m b (some t) (.ok .brk m') →
-      LExec m (.doWhile b c) (some t) (.ok .normal m')
-  | doLErr {m b c t r} : LRun m b (some t) r → r.failed = true →
-      LExec m (.doWhile b c) (some t) r
-  | doLF {m b c t o m' m1} : LRun m b (some t) (.ok o m') → o ≠ .brk → cv m' c = .ok (0, m1) →
-      LExec m (.doWhile b c) (some t) (.ok .normal m1)
-  | doLCondErr {m b c t o m' x} : LRun m b (some t) (.ok o m') → o ≠ .brk →
-      cv m' c = .error x → LExec m (.doWhile b c) (some t) (lofErr x)
-  | doLNext {m b c t o m' x m1 r} : LRun m b (some t) (.ok o m') → o ≠ .brk →
-      cv m' c = .ok (x, m1) → x ≠ 0 → LExec m1 (.doWhile b c) none r →
-      LExec m (.doWhile b c) (some t) r
-  | forInitL {m i c st b t r} : LExec m (.for none c st b) (some t) r →
-      LExec m (.for (some i) c st b) (some t) r
-  | forLBrk {m c st b t m'} : LRun m b (some t) (.ok .brk m') →
-      LExec m (.for none c st b) (some t) (.ok .normal m')
-  | forLErr {m c st b t r} : LRun m b (some t) r → r.failed = true →
-      LExec m (.for none c st b) (some t) r
-  | forLStepErr {m c st b t o m' y} : LRun m b (some t) (.ok o m') → o ≠ .brk →
-      stepv ef m' st = .error y → LExec m (.for none c st b) (some t) (lofErr y)
-  | forLNext {m c st b t o m' m'' r} : LRun m b (some t) (.ok o m') → o ≠ .brk →
-      stepv ef m' st = .ok m'' → LExec m'' (.for none c st b) none r →
-      LExec m (.for none c st b) (some t) r
+  | labeledHit {σ m l b r} : LRun σ m b none r → LExec σ m (.labeled l b) (some (.named l)) r
+  | labeledL {σ m l b t r} : t ≠ .named l → LRun σ m b (some t) r →
+      LExec σ m (.labeled l b) (some t) r
+  | switchL {σ m c b l r} : LRun σ m b (some (.named l)) r →
+      LExec σ m (.switch c b) (some (.named l)) (brkN r)
+  | caseHit {σ m e b t r} : hitCase dm e t = true → LRun σ m b none r →
+      LExec σ m (.case e b) (some t) r
+  | caseL {σ m e b t r} : hitCase dm e t = false → LRun σ m b (some t) r →
+      LExec σ m (.case e b) (some t) r
+  | defaultHit {σ m b r} : LRun σ m b none r → LExec σ m (.default b) (some .dflt) r
+  | defaultL {σ m b t r} : t ≠ .dflt → LRun σ m b (some t) r → LExec σ m (.default b) (some t) r
+  | blockL {σ m items t m1 ps r} : lalloc dm σ.tags m (blockTys items) = some (m1, ps) →
+      LItemsRun σ ps m1 items (some t) r → LExec σ m (.compound items) (some t) (lkill ps r)
+  | ifThenL {σ m c b t r} : hasL dm t b = true → LRun σ m b (some t) r →
+      LExec σ m (.ifThen c b) (some t) r
+  | ifElseL1 {σ m c a b t r} : hasL dm t a = true → LRun σ m a (some t) r →
+      LExec σ m (.ifElse c a b) (some t) r
+  | ifElseL2 {σ m c a b t r} : hasL dm t a = false → LRun σ m b (some t) r →
+      LExec σ m (.ifElse c a b) (some t) r
+  | whileLBrk {σ m c b t m'} : LRun σ m b (some t) (.ok .brk m') →
+      LExec σ m (.while c b) (some t) (.ok .normal m')
+  | whileLErr {σ m c b t r} : LRun σ m b (some t) r → r.failed = true →
+      LExec σ m (.while c b) (some t) r
+  | whileLNext {σ m c b t o m' r} : LRun σ m b (some t) (.ok o m') → o ≠ .brk →
+      LExec σ m' (.while c b) none r → LExec σ m (.while c b) (some t) r
+  | doLBrk {σ m b c t m'} : LRun σ m b (some t) (.ok .brk m') →
+      LExec σ m (.doWhile b c) (some t) (.ok .normal m')
+  | doLErr {σ m b c t r} : LRun σ m b (some t) r → r.failed = true →
+      LExec σ m (.doWhile b c) (some t) r
+  | doLF {σ m b c t o m' m1} : LRun σ m b (some t) (.ok o m') → o ≠ .brk → pcval dm σ m' c = .ok (0, m1) →
+      LExec σ m (.doWhile b c) (some t) (.ok .normal m1)
+  | doLCondErr {σ m b c t o m' x} : LRun σ m b (some t) (.ok o m') → o ≠ .brk →
+      pcval dm σ m' c = .error x → LExec σ m (.doWhile b c) (some t) (lofErr x)
+  | doLNext {σ m b c t o m' x m1 r} : LRun σ m b (some t) (.ok o m') → o ≠ .brk →
+      pcval dm σ m' c = .ok (x, m1) → x ≠ 0 → LExec σ m1 (.doWhile b c) none r →
+      LExec σ m (.doWhile b c) (some t) r
+  | forInitL {σ m i c st b t r} : LExec σ m (.for none c st b) (some t) r →
+      LExec σ m (.for (some i) c st b) (some t) r
+  | forLBrk {σ m c st b t m'} : LRun σ m b (some t) (.ok .brk m') →
+      LExec σ m (.for none c st b) (some t) (.ok .normal m')
+  | forLErr {σ m c st b t r} : LRun σ m b (some t) r → r.failed = true →
+      LExec σ m (.for none c st b) (some t) r
+  | forLStepErr {σ m c st b t o m' y} : LRun σ m b (some t) (.ok o m') → o ≠ .brk →
+      stepv (peff dm σ) m' st = .error y → LExec σ m (.for none c st b) (some t) (lofErr y)
+  | forLNext {σ m c st b t o m' m'' r} : LRun σ m b (some t) (.ok o m') → o ≠ .brk →
+      stepv (peff dm σ) m' st = .ok m'' → LExec σ m'' (.for none c st b) none r →
+      LExec σ m (.for none c st b) (some t) r
 
 /-- The execution of a statement, where a `goto` out of the execution
 from its beginning or from a label (`LExec`) to a label in the statement
 runs the statement again from that label (§6.8.6.1p2). -/
-inductive LRun : Mem → Ast.Stmt → Option Tgt → LRes → Prop
-  | run {m st t r0 r} : LExec m st t r0 → LCatch st r0 r → LRun m st t r
+inductive LRun : PEnv → Mem → Ast.Stmt → Option Tgt → LRes → Prop
+  | run {σ m st t r0 r} : LExec σ m st t r0 → LCatch σ st r0 r → LRun σ m st t r
 
 /-- How the execution of `st` ends when an execution of it ends with
 `r0`: a `goto` to a label in `st` runs `st` again from the label. -/
-inductive LCatch : Ast.Stmt → LRes → LRes → Prop
-  | pass {st r} : (∀ l m, r = .jump (.goto l) m → hasL dm (.named l) st = false) →
-      LCatch st r r
-  | again {st l m r} : hasL dm (.named l) st = true → LRun m st (some (.named l)) r →
-      LCatch st (.jump (.goto l) m) r
+inductive LCatch : PEnv → Ast.Stmt → LRes → LRes → Prop
+  | pass {σ st r} : (∀ l m, r = .jump (.goto l) m → hasL dm (.named l) st = false) →
+      LCatch σ st r r
+  | again {σ st l m r} : hasL dm (.named l) st = true → LRun σ m st (some (.named l)) r →
+      LCatch σ st (.jump (.goto l) m) r
 
 /-- The execution of block items from their beginning or from a label
-in them (§6.8p3). -/
-inductive LItems : Mem → List Ast.BlockItem → Option Tgt → LRes → Prop
-  | nil {m} : LItems m [] none (.ok .normal m)
-  | next {m l s rest m' r} : LRun m s none (.ok .normal m') → LItemsRun m' rest none r →
-      LItems m (.stmt l s :: rest) none r
-  | stop {m l s rest r} : LRun m s none r → (∀ m', r ≠ .ok .normal m') →
-      LItems m (.stmt l s :: rest) none r
-  | nextL {m l s rest t m' r} : hasL dm t s = true → LRun m s (some t) (.ok .normal m') →
-      LItemsRun m' rest none r → LItems m (.stmt l s :: rest) (some t) r
-  | stopL {m l s rest t r} : hasL dm t s = true → LRun m s (some t) r →
-      (∀ m', r ≠ .ok .normal m') → LItems m (.stmt l s :: rest) (some t) r
-  | skipL {m l s rest t r} : hasL dm t s = false → LItemsRun m rest (some t) r →
-      LItems m (.stmt l s :: rest) (some t) r
+in them (§6.8p3), with the identifiers `σ` and the objects `ps` of the
+declarations among them: a declaration binds its identifier to the next
+object for the items after it (§6.2.1p4, p7), and makes it indeterminate
+if it is reached (§6.2.4p6). -/
+inductive LItems : PEnv → List Pointer → Mem → List Ast.BlockItem → Option Tgt → LRes → Prop
+  | nil {σ m} : LItems σ [] m [] none (.ok .normal m)
+  | next {σ ps m l s rest m' r} : LRun σ m s none (.ok .normal m') → LItemsRun σ ps m' rest none r →
+      LItems σ ps m (.stmt l s :: rest) none r
+  | stop {σ ps m l s rest r} : LRun σ m s none r → (∀ m', r ≠ .ok .normal m') →
+      LItems σ ps m (.stmt l s :: rest) none r
+  | nextL {σ ps m l s rest t m' r} : hasL dm t s = true → LRun σ m s (some t) (.ok .normal m') →
+      LItemsRun σ ps m' rest none r → LItems σ ps m (.stmt l s :: rest) (some t) r
+  | stopL {σ ps m l s rest t r} : hasL dm t s = true → LRun σ m s (some t) r →
+      (∀ m', r ≠ .ok .normal m') → LItems σ ps m (.stmt l s :: rest) (some t) r
+  | skipL {σ ps m l s rest t r} : hasL dm t s = false → LItemsRun σ ps m rest (some t) r →
+      LItems σ ps m (.stmt l s :: rest) (some t) r
+  | decl {σ p ps m l d rest x t c m1 r} : ldecl d = some (x, t, c, none) →
+      lundef dm σ.tags m p t = .ok m1 → LItemsRun (σ.bind x (.obj t c p)) ps m1 rest none r →
+      LItems σ (p :: ps) m (.decl l d :: rest) none r
+  | declErr {σ p ps m l d rest x t c u} : ldecl d = some (x, t, c, none) →
+      lundef dm σ.tags m p t = .error u → LItems σ (p :: ps) m (.decl l d :: rest) none (.ub u)
+  | declL {σ p ps m l d rest x t c i tg r} : ldecl d = some (x, t, c, i) →
+      LItemsRun (σ.bind x (.obj t c p)) ps m rest (some tg) r →
+      LItems σ (p :: ps) m (.decl l d :: rest) (some tg) r
 
 /-- `LRun` for block items. -/
-inductive LItemsRun : Mem → List Ast.BlockItem → Option Tgt → LRes → Prop
-  | run {m items t r0 r} : LItems m items t r0 → LCatchI items r0 r → LItemsRun m items t r
+inductive LItemsRun : PEnv → List Pointer → Mem → List Ast.BlockItem → Option Tgt → LRes → Prop
+  | run {σ ps m items t r0 r} : LItems σ ps m items t r0 → LCatchI σ ps items r0 r → LItemsRun σ ps m items t r
 
 /-- `LCatch` for block items. -/
-inductive LCatchI : List Ast.BlockItem → LRes → LRes → Prop
-  | pass {items r} : (∀ l m, r = .jump (.goto l) m → hasLI dm (.named l) items = false) →
-      LCatchI items r r
-  | again {items l m r} : hasLI dm (.named l) items = true →
-      LItemsRun m items (some (.named l)) r → LCatchI items (.jump (.goto l) m) r
+inductive LCatchI : PEnv → List Pointer → List Ast.BlockItem → LRes → LRes → Prop
+  | pass {σ ps items r} : (∀ l m, r = .jump (.goto l) m → hasLI dm (.named l) items = false) →
+      LCatchI σ ps items r r
+  | again {σ ps items l m r} : hasLI dm (.named l) items = true →
+      LItemsRun σ ps m items (some (.named l)) r → LCatchI σ ps items (.jump (.goto l) m) r
 end
 
 end safecc.Front.Sem
