@@ -1,0 +1,1072 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.Front.Sem.ElabLStmt
+import safecc.Front.Sem.Fun
+
+/-!
+# The elaborator proved on function definitions
+
+A function definition of the fragment (§6.9.1: a declarator with a
+prototype, parameters of scalar types, a body of the statement
+fragment) is elaborated to a core function whose body computes what the
+body of the definition does (`elabFun_ok`): with its parameters at any
+pointers `qs`, the core body agrees with the compound statement in the
+environment of the function (`LFun.env`), wherever calls mean what the
+core calls compute.
+-/
+
+namespace safecc.Front.Sem
+
+open safecc.C safecc.Front.Elab
+
+variable {dm : DataModel}
+
+/-! ## The fragment does not depend on what calls mean -/
+
+section
+variable (σ : PEnv) (cl : String → List SV → Mem → Except Err (SV × Mem))
+
+theorem constFree_call {n : Nat} {t : CType} : constFree { σ with call := cl } n t = constFree σ n t := by
+  induction n generalizing t <;> cases t <;> simp [constFree, *]
+
+theorem qty_call (e : Ast.Expr) : qty dm { σ with call := cl } e = qty dm σ e := by
+  induction e using qty.induct (dm := dm) (σ := σ)
+    (motive_2 := fun as ts => qtyArgs dm { σ with call := cl } as ts = qtyArgs dm σ as ts) <;>
+    first
+    | (rw [qty, qty]; simp_all [constFree_call]; done)
+    | rfl
+    | (simp only [qtyArgs]; simp_all; done)
+    | (rw [qtyArgs.eq_def, qtyArgs.eq_def]; split <;> simp_all; done)
+    | (rename_i as ts _ _; cases as <;> cases ts <;> simp_all [qtyArgs]; done)
+    | (rw [qty.eq_def, qty.eq_def]; try (split <;> simp_all))
+
+theorem peffOk_call : peffOk dm { σ with call := cl } = peffOk dm σ := by
+  funext e; simp [peffOk, qty_call]
+
+theorem pcondOk_call : pcondOk dm { σ with call := cl } = pcondOk dm σ := by
+  funext e; simp [pcondOk, qty_call]
+
+theorem linitOk_call {t : CType} {e : Ast.Expr} :
+    linitOk dm { σ with call := cl } t e = linitOk dm σ t e := by
+  simp [linitOk, qty_call]
+
+theorem linitIOk_call {t : CType} {i : Ast.Init} :
+    linitIOk dm { σ with call := cl } t i = linitIOk dm σ t i := by
+  cases i with
+  | expr e => exact linitOk_call σ cl
+  | list items b =>
+    have e : linitOk dm { σ with call := cl } = linitOk dm σ := by
+      funext t e; exact linitOk_call σ cl
+    simp only [linitIOk, e]
+end
+
+theorem bind_call (σ : PEnv) (cl : String → List SV → Mem → Except Err (SV × Mem)) (x : String)
+    (d : PDen) : ({ σ with call := cl } : PEnv).bind x d = { σ.bind x d with call := cl } := rfl
+
+mutual
+/-- Whether a statement is of the fragment does not depend on what
+calls mean. -/
+theorem lstmtOk_call (cl : String → List SV → Mem → Except Err (SV × Mem)) :
+    ∀ (σ : PEnv) (st : Ast.Stmt), lstmtOk dm { σ with call := cl } st = lstmtOk dm σ st
+  | σ, .expr none | σ, .break | σ, .continue | σ, .goto _ | σ, .return none => by simp [lstmtOk]
+  | σ, .expr (some e) => by simp [lstmtOk, peffOk, qty_call]
+  | σ, .return (some e) => by simp [lstmtOk, retOk, qty_call]
+  | σ, .ifThen c t => by simp [lstmtOk, pcondOk, qty_call, lstmtOk_call cl σ t]
+  | σ, .ifElse c t e => by
+    simp [lstmtOk, pcondOk, qty_call, lstmtOk_call cl σ t, lstmtOk_call cl σ e]
+  | σ, .while c b => by simp [lstmtOk, pcondOk, qty_call, lstmtOk_call cl σ b]
+  | σ, .doWhile b c => by simp [lstmtOk, pcondOk, qty_call, lstmtOk_call cl σ b]
+  | σ, .for i c st b => by
+    simp [lstmtOk, pcondOk_call, peffOk_call, lstmtOk_call cl σ b]
+  | σ, .compound items => by simp [lstmtOk, litemsOk_call cl σ items]
+  | σ, .labeled _ b => by simp [lstmtOk, lstmtOk_call cl σ b]
+  | σ, .default b => by simp [lstmtOk, lstmtOk_call cl σ b]
+  | σ, .case e b => by simp [lstmtOk, lstmtOk_call cl σ b]
+  | σ, .switch c b => by simp [lstmtOk, swKind, qty_call, lstmtOk_call cl σ b]
+  | σ, .forDecl d c st b => by
+    simp only [lstmtOk]
+    split
+    · rename_i x t k h
+      rw [bind_call, pcondOk_call, peffOk_call, lstmtOk_call cl _ b]
+      rfl
+    · rename_i x t k e h
+      rw [bind_call, pcondOk_call, peffOk_call, linitIOk_call, lstmtOk_call cl _ b]
+      rfl
+    · rfl
+
+/-- Whether block items are of the fragment does not depend on what
+calls mean. -/
+theorem litemsOk_call (cl : String → List SV → Mem → Except Err (SV × Mem)) :
+    ∀ (σ : PEnv) (items : List Ast.BlockItem), litemsOk dm { σ with call := cl } items = litemsOk dm σ items
+  | σ, [] => rfl
+  | σ, .stmt _ s :: rest => by simp [litemsOk, lstmtOk_call cl σ s, litemsOk_call cl σ rest]
+  | σ, .decl _ d :: rest => by
+    simp only [litemsOk]
+    split
+    · rename_i x t c h
+      rw [bind_call, litemsOk_call cl _ rest]
+      rfl
+    · rename_i x t c e h
+      rw [bind_call, litemsOk_call cl _ rest, linitIOk_call]
+      rfl
+    · rfl
+end
+
+/-! ## Declarators of function definitions -/
+
+/-- The tags in scope name the same types in the elaborator. -/
+def TagsOk (st : String → Option (CompositeKind × String)) (s : Elab.St) : Prop :=
+  ∀ tg k c, st tg = some (k, c) →
+    s.tags.findSome? (·.lookup tg) = some { isEnum := false, kind := k, core := c }
+
+/-- The declaration specifiers of the fragment give the type `lbase`
+gives, and nothing else (§6.7.2p2, §6.7.2.3p7, §6.7.3). -/
+theorem elabSpecs_lbase {st : String → Option (CompositeKind × String)} {specs : List Ast.Spec}
+    {t0 : CType} {c0 : Bool} {n : Nat} {s s' : Elab.St} {info : SpecInfo}
+    (hb : lbase st specs = some (t0, c0)) (ht : TagsOk st s)
+    (h : elabSpecs n specs s = .ok (info, s')) :
+    s' = s ∧ info = { ty := { ty := t0, const := c0 } } := by
+  rcases lbase_cases hb with ⟨ks, k, hp, hk, rfl⟩ | ⟨u, tag, k, core, hsu, htg, hk, rfl⟩
+  · exact elabSpecs_prim hp hk h
+  · exact elabSpecs_su hsu (ht _ _ _ htg) rfl hk h
+
+/-- The types `lbase` gives are integer and structure or union types. -/
+theorem lbase_ty {st : String → Option (CompositeKind × String)} {specs : List Ast.Spec}
+    {t0 : CType} {c0 : Bool} (hb : lbase st specs = some (t0, c0)) :
+    (∃ k, t0 = .int k) ∨ ∃ k tag, t0 = .composite k tag := by
+  rcases lbase_cases hb with ⟨ks, k, -, -, rfl⟩ | ⟨u, tag, k, core, -, -, -, rfl⟩
+  · exact .inl ⟨k, rfl⟩
+  · exact .inr ⟨k, core, rfl⟩
+
+/-- The types the declarators of the fragment give: integer, structure,
+union and pointer types. -/
+def baseTy : CType → Bool
+  | .int _ | .composite .. | .pointer .. => true
+  | _ => false
+
+theorem baseTy_ptrDecl : ∀ (ptrs : List (List String)) (t : CType) (c : Bool),
+    baseTy t = true → baseTy (ptrDecl (t, c) ptrs).1 = true
+  | [], _, _, h => h
+  | _ :: qs, _, _, _ => baseTy_ptrDecl qs _ _ rfl
+
+theorem lbase_baseTy {st : String → Option (CompositeKind × String)} {specs : List Ast.Spec}
+    {t0 : CType} {c0 : Bool} (hb : lbase st specs = some (t0, c0)) (ptrs : List (List String)) :
+    baseTy (ptrDecl (t0, c0) ptrs).1 = true := by
+  apply baseTy_ptrDecl
+  rcases lbase_ty hb with ⟨k, rfl⟩ | ⟨k, tag, rfl⟩ <;> rfl
+
+theorem stripCount_const {ptrs : List (List String)} {x : String}
+    (hq : ptrs.all (·.all (· == "const")) = true) :
+    stripCount (.mk ptrs (.ident x)) = .mk ptrs (.ident x) := by
+  unfold stripCount
+  simp only [bareDecl]
+  split
+  · rename_i q rest _ heq
+    have hq' : q.all (· == "const") = true :=
+      List.all_eq_true.1 hq q (List.mem_reverse.1 (by rw [heq]; exact List.mem_cons_self ..))
+    have hf : q.filter (fun k => (Ast.countedBy? k).isNone) = q := by
+      rw [List.filter_eq_self]
+      intro a ha
+      have : a = "const" := by simpa using List.all_eq_true.1 hq' a ha
+      subst this; decide
+    rw [hf, ← heq, List.reverse_reverse]
+  · rfl
+
+/-- The elaborator on the parameter declaration of a function
+definition of the fragment (§6.7.6.3p7): the identifier and its type. -/
+theorem elabParams_ok {st : String → Option (CompositeKind × String)} :
+    ∀ (ps : List Ast.Param) (L : List (String × CType)) (n : Nat) (s s' : Elab.St)
+      (r : List (Option String × QType)),
+    ps.mapM (lparam st) = some L → TagsOk st s → elabParams n ps s = .ok (r, s') →
+    s' = s ∧ r = L.map fun xt => (some xt.1, { ty := xt.2 })
+  | [], L, n, s, s', r, hm, _, h => by
+    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at hm
+    subst hm
+    cases n with
+    | zero => rw [elabParams] at h; exact absurd h err_ok
+    | succ n =>
+      simp only [elabParams, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+      exact ⟨h.2.symm, by simp [h.1]⟩
+  | p :: ps, L, n, s, s', r, hm, ht, h => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at hm
+    obtain ⟨xt, hp, L', hL', rfl⟩ := hm
+    cases n with
+    | zero => rw [elabParams] at h; exact absurd h err_ok
+    | succ n =>
+    obtain ⟨specs, ptrs, x, t0, c0, rfl, hb, hq, hc, rfl⟩ : ∃ specs ptrs x t0 c0,
+        p = .mk specs (.mk ptrs (.ident x)) ∧ lbase st specs = some (t0, c0) ∧
+        ptrs.all (·.all (· == "const")) = true ∧ (ptrDecl (t0, c0) ptrs).2 = false ∧
+        xt = (x, (ptrDecl (t0, c0) ptrs).1) := by
+      unfold lparam at hp
+      split at hp
+      · rename_i specs ptrs x
+        rcases hb : lbase st specs with _ | ⟨t0, c0⟩ <;> rw [hb] at hp
+        · cases hp
+        · dsimp only at hp
+          split at hp
+          · rename_i hc
+            simp only [Bool.and_eq_true, Bool.not_eq_true'] at hc
+            cases hp
+            exact ⟨specs, ptrs, x, t0, c0, rfl, hb, hc.1, hc.2, rfl⟩
+          · cases hp
+      · cases hp
+    rw [elabParams] at h
+    simp only [bind, StateT.bind, Except.bind] at h
+    obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
+    obtain ⟨rfl, rfl⟩ := elabSpecs_lbase hb ht h1
+    simp only [Bool.false_eq_true, ↓reduceIte, bne_self_eq_false, Bool.or_self] at h
+    have hsq : stripArrayQuals (.mk ptrs (.ident x)) = (.mk ptrs (.ident x), []) := by
+      simp [stripArrayQuals, stripDirectQuals]
+    simp only [hsq, List.contains_nil, Bool.false_eq_true, ↓reduceIte, Ast.countOf,
+      List.findSome?_nil, Option.isSome_none, stripCount_const hq, List.isEmpty_nil] at h
+    obtain ⟨⟨di, s2⟩, h2, h⟩ := bind_ok.1 h
+    obtain ⟨rfl, rfl⟩ := elabDeclarator_ptrs hq h2
+    obtain ⟨⟨r', s3⟩, h3, h⟩ := bind_ok.1 h
+    obtain ⟨rfl, rfl⟩ := elabParams_ok ps L' n _ s3 r' hL' ht h3
+    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    refine ⟨rfl, ?_⟩
+    rw [ptrQ_fold _ _ _ hq, hc]
+    have hbt := lbase_baseTy hb ptrs
+    generalize (ptrDecl (t0, c0) ptrs).1 = t at hbt ⊢
+    cases t <;> simp_all [adjustParam, baseTy]
+
+/-- Parameters whose pointer declarators have no `__counted_by`. -/
+def NoCounts (ps : List Ast.Param) : Prop :=
+  ∀ p ∈ ps, ∃ ss ptrs d, p = .mk ss (.mk ptrs d) ∧ ptrs.all (·.all (· == "const")) = true
+
+theorem getLast_countOf {ptrs : List (List String)} (hq : ptrs.all (·.all (· == "const")) = true) :
+    ptrs.getLast?.bind Ast.countOf = none := by
+  rcases h : ptrs.getLast? with _ | q
+  · rfl
+  · exact allConst_countOf (List.all_eq_true.1 hq q (List.mem_of_getLast? h))
+
+/-- Without `__counted_by`, no parameter is counted. -/
+theorem paramCounts_none {ps : List Ast.Param} (hn : NoCounts ps)
+    (params : List (Option String × QType)) (s : Elab.St) :
+    paramCounts ps params s = .ok ([], s) := by
+  unfold paramCounts
+  simp only [bind, StateT.bind, Except.bind]
+  rw [forIn_eq _ _ (fun _ b => b)]
+  · have e : ∀ l : List (Ast.Param × Nat), l.foldl (fun b _ => b) ([] : List (Nat × Nat)) = [] := by
+      intro l; induction l with
+      | nil => rfl
+      | cons _ _ ih => exact ih
+    rw [e]; rfl
+  · intro a ha b
+    obtain ⟨ss, ptrs, d, he, hq⟩ := hn a.1 (List.fst_mem_of_mem_zipIdx ha)
+    obtain ⟨p, i⟩ := a
+    dsimp only at he
+    subst he
+    simp only [getLast_countOf hq]
+    rfl
+
+theorem elabSpecs_void {n : Nat} {s s' : Elab.St} {info : SpecInfo}
+    (h : elabSpecs n [.prim "void"] s = .ok (info, s')) :
+    s' = s ∧ info = { ty := { ty := .void } } := by
+  cases n with
+  | zero => rw [elabSpecs] at h; exact absurd h err_ok
+  | succ n =>
+  rw [elabSpecs] at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  rw [forIn_yield _ _ specStep] at h
+  · simp [specStep, PrimCount.add, PrimCount.total, PrimCount.type, pure, StateT.pure,
+      Except.pure] at h
+    exact ⟨h.2.symm, h.1.symm⟩
+  · intro x hx b s
+    simp only [List.mem_singleton] at hx
+    subst hx; rfl
+
+/-- `void` as the parameter type list: no parameters (§6.7.6.3p10). -/
+theorem elabParams_void {n : Nat} {s s' : Elab.St} {r : List (Option String × QType)}
+    (h : elabParams n [.mk [.prim "void"] (.mk [] .none)] s = .ok (r, s')) :
+    s' = s ∧ r = [(none, { ty := .void })] := by
+  cases n with
+  | zero => rw [elabParams] at h; exact absurd h err_ok
+  | succ n =>
+  rw [elabParams] at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
+  obtain ⟨rfl, rfl⟩ := elabSpecs_void h1
+  simp only [Bool.false_eq_true, ↓reduceIte, bne_self_eq_false, Bool.or_self] at h
+  have hsq : stripArrayQuals (.mk [] .none) = (.mk [] .none, []) := by
+    simp [stripArrayQuals, stripDirectQuals]
+  simp only [hsq, List.contains_nil, Bool.false_eq_true, ↓reduceIte, Ast.countOf,
+    List.findSome?_nil, Option.isSome_none, List.isEmpty_nil] at h
+  have hsc : stripCount (.mk [] .none) = .mk [] .none := rfl
+  rw [hsc] at h
+  obtain ⟨⟨di, s2⟩, h2, h⟩ := bind_ok.1 h
+  cases n with
+  | zero => rw [elabDeclarator] at h2; exact absurd h2 err_ok
+  | succ n =>
+  rw [elabDeclarator] at h2
+  simp only [bind, StateT.bind, Except.bind, List.forIn_nil, pure, StateT.pure, Except.pure] at h2
+  cases n with
+  | zero => rw [elabDirect] at h2; exact absurd h2 err_ok
+  | succ n =>
+  simp only [elabDirect, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h2
+  obtain ⟨rfl, rfl⟩ := h2
+  obtain ⟨⟨r', s3⟩, h3, h⟩ := bind_ok.1 h
+  simp only [elabParams, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h3
+  obtain ⟨rfl, rfl⟩ := h3
+  simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+  obtain ⟨rfl, rfl⟩ := h
+  exact ⟨rfl, rfl⟩
+
+theorem lfunDecl_some {st : String → Option (CompositeKind × String)} {specs : List Ast.Spec}
+    {d : Ast.Declarator} {x : String} {ret : CType} {params : List (String × CType)}
+    (h : lfunDecl st specs d = some (x, ret, params)) :
+    ∃ ptrs pps t0, d = .mk ptrs (.func (.ident x) pps false) ∧ lbase st specs = some (t0, false) ∧
+      ptrs.all (·.isEmpty) = true ∧ lparams st pps = some params ∧
+      ret = (ptrDecl (t0, false) ptrs).1 := by
+  unfold lfunDecl at h
+  split at h
+  · rename_i ptrs x' pps
+    rcases hb : lbase st specs with _ | ⟨t0, _ | _⟩ <;> rw [hb] at h <;> try cases h
+    dsimp only at h
+    split at h
+    · rename_i hp
+      obtain ⟨ps, hps, he⟩ := Option.map_eq_some_iff.1 h
+      simp only [Prod.mk.injEq] at he
+      obtain ⟨rfl, rfl, rfl⟩ := he
+      exact ⟨ptrs, pps, t0, rfl, rfl, hp, hps, rfl⟩
+    · cases h
+  · cases h
+
+theorem mapM_mem {α β : Type} {f : α → Option β} :
+    ∀ {l : List α} {L : List β}, l.mapM f = some L → ∀ a ∈ l, ∃ b, f a = some b
+  | [], _, _, a, ha => by cases ha
+  | x :: l, L, h, a, ha => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at h
+    obtain ⟨b, hb, L', hL', -⟩ := h
+    rcases List.mem_cons.1 ha with rfl | ha
+    · exact ⟨b, hb⟩
+    · exact mapM_mem hL' a ha
+
+theorem allEmpty_const {ptrs : List (List String)} (h : ptrs.all (·.isEmpty) = true) :
+    ptrs.all (·.all (· == "const")) = true := by
+  rw [List.all_eq_true] at h ⊢
+  intro q hq
+  have := h q hq
+  simp only [List.isEmpty_iff] at this
+  subst this; rfl
+
+/-- The parameters of the fragment have no `__counted_by`. -/
+theorem lparams_noCounts {st : String → Option (CompositeKind × String)} {pps : List Ast.Param}
+    {params : List (String × CType)} (h : lparams st pps = some params) : NoCounts pps := by
+  unfold lparams at h
+  split at h
+  · cases h
+  · intro p hp
+    simp only [List.mem_singleton] at hp
+    subst hp
+    exact ⟨_, [], _, rfl, rfl⟩
+  · intro p hp
+    obtain ⟨xt, hx⟩ := mapM_mem h p hp
+    unfold lparam at hx
+    split at hx
+    · rename_i specs ptrs x
+      split at hx
+      · dsimp only at hx
+        split at hx
+        · rename_i hc
+          simp only [Bool.and_eq_true] at hc
+          exact ⟨_, _, _, rfl, hc.1⟩
+        · cases hx
+      · cases hx
+    · cases hx
+
+theorem lparam_some {st : String → Option (CompositeKind × String)} {p : Ast.Param}
+    {xt : String × CType} (h : lparam st p = some xt) :
+    ∃ specs ptrs, p = .mk specs (.mk ptrs (.ident xt.1)) ∧ specs ≠ [] ∧ baseTy xt.2 = true := by
+  unfold lparam at h
+  split at h
+  · rename_i specs ptrs x
+    rcases hb : lbase st specs with _ | ⟨t0, c0⟩ <;> rw [hb] at h
+    · cases h
+    · dsimp only at h
+      split at h
+      · cases h
+        refine ⟨specs, ptrs, rfl, ?_, lbase_baseTy hb ptrs⟩
+        rintro rfl
+        rw [show lbase st [] = none by rfl] at hb
+        cases hb
+      · cases h
+  · cases h
+
+theorem mapM_lparam {st : String → Option (CompositeKind × String)} :
+    ∀ {pps : List Ast.Param} {params : List (String × CType)},
+    pps.mapM (lparam st) = some params → pps.length = params.length ∧
+      (∀ xt ∈ params, baseTy xt.2 = true) ∧ ∀ p ∈ pps, ∃ specs d, p = .mk specs d ∧ specs ≠ []
+  | [], params, h => by
+    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at h
+    subst h; simp
+  | p :: pps, params, h => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at h
+    obtain ⟨xt, hp, L', hL', rfl⟩ := h
+    obtain ⟨hl, ht, hs⟩ := mapM_lparam hL'
+    obtain ⟨specs, ptrs, rfl, hne, hb⟩ := lparam_some hp
+    refine ⟨by simp [hl], ?_, ?_⟩
+    · intro a ha
+      rcases List.mem_cons.1 ha with rfl | ha
+      · exact hb
+      · exact ht a ha
+    · intro a ha
+      rcases List.mem_cons.1 ha with rfl | ha
+      · exact ⟨_, _, rfl, hne⟩
+      · exact hs a ha
+
+/-- A parameter type list of the fragment is not an identifier list. -/
+theorem lparams_identList {st : String → Option (CompositeKind × String)} {pps : List Ast.Param}
+    {params : List (String × CType)} (h : lparams st pps = some params) :
+    Ast.identList? pps = none ∧ pps.isEmpty = false := by
+  unfold lparams at h
+  split at h
+  · cases h
+  · exact ⟨rfl, rfl⟩
+  · rename_i hne _
+    obtain ⟨-, -, hs⟩ := mapM_lparam h
+    cases pps with
+    | nil => exact absurd rfl hne
+    | cons p pps =>
+      refine ⟨?_, rfl⟩
+      obtain ⟨specs, d, rfl, hsp⟩ := hs _ (List.mem_cons_self ..)
+      simp only [Ast.identList?, List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte,
+        List.mapM_cons, Option.bind_eq_bind]
+      cases specs with
+      | nil => exact absurd rfl hsp
+      | cons _ _ => rfl
+
+/-- The elaborator on the parameter type list of a function definition
+of the fragment, in its scope (§6.2.1p4): the state after it is the one
+before. -/
+theorem inScope_params {st : String → Option (CompositeKind × String)} {pps : List Ast.Param}
+    {params : List (String × CType)} {n : Nat} {s s' : Elab.St}
+    {r : List (Option String × QType)} (hps : lparams st pps = some params) (ht : TagsOk st s)
+    (h : inScope (elabParams n pps) s = .ok (r, s')) :
+    s' = s ∧ ((r = [(none, { ty := .void })] ∧ params = []) ∨
+      r = params.map fun xt => (some xt.1, { ty := xt.2 })) := by
+  unfold inScope at h
+  simp only [bind, StateT.bind, Except.bind, modify, modifyGet, MonadStateOf.modifyGet,
+    StateT.modifyGet, pure, StateT.pure, Except.pure] at h
+  obtain ⟨⟨r1, s1⟩, h1, h⟩ := bind_ok.1 h
+  have ht' : TagsOk st { s with ids := [] :: s.ids, tags := [] :: s.tags } :=
+    fun tg k c h' => ht tg k c h'
+  have key : s1 = { s with ids := [] :: s.ids, tags := [] :: s.tags } ∧
+      ((r1 = [(none, { ty := .void })] ∧ params = []) ∨
+        r1 = params.map fun xt => (some xt.1, { ty := xt.2 })) := by
+    unfold lparams at hps
+    split at hps
+    · cases hps
+    · cases hps
+      obtain ⟨e1, e2⟩ := elabParams_void h1
+      exact ⟨e1, .inl ⟨e2, rfl⟩⟩
+    · obtain ⟨e1, e2⟩ := elabParams_ok _ _ _ _ _ _ hps ht' h1
+      exact ⟨e1, .inr e2⟩
+  obtain ⟨rfl, hr⟩ := key
+  simp only [Except.ok.injEq, Prod.mk.injEq] at h
+  obtain ⟨rfl, rfl⟩ := h
+  exact ⟨rfl, hr⟩
+
+/-- The elaborator on the declarator of a function definition of the
+fragment (§6.7.6.3, §6.9.1p2): the identifier, the function type with
+a prototype, and the parameters, with no `__counted_by`. -/
+theorem elabDeclarator_fun {st : String → Option (CompositeKind × String)} {specs : List Ast.Spec}
+    {ptrs : List (List String)} {x : String} {pps : List Ast.Param} {t0 : CType}
+    {params : List (String × CType)} {n : Nat} {s s' : Elab.St} {di : DeclInfo}
+    (hb : lbase st specs = some (t0, false)) (hpt : ptrs.all (·.isEmpty) = true)
+    (hps : lparams st pps = some params) (ht : TagsOk st s)
+    (h : elabDeclarator n { ty := t0, const := false } (.mk ptrs (.func (.ident x) pps false)) s =
+      .ok (di, s')) :
+    s' = s ∧ di = {
+      name := some x
+      ty := { ty := .function (ptrDecl (t0, false) ptrs).1 (params.map (·.2)) false }
+      params := some (params.map fun xt => (some xt.1, { ty := xt.2 }))
+      counts := [] } := by
+  have hq := allEmpty_const hpt
+  cases n with
+  | zero => rw [elabDeclarator] at h; exact absurd h err_ok
+  | succ n =>
+  rw [elabDeclarator] at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  rw [forIn_yield _ _ ptrQ (fun q hq' b s => by
+    have hc : q.all (· == "const") = true := List.all_eq_true.1 hq q hq'
+    have ha : q.contains "_Atomic" = false := allConst_contains hc (by decide)
+    simp only [ha, Bool.false_eq_true, ↓reduceIte, allConst_countOf hc, Option.isSome_none]
+    rfl)] at h
+  rw [ptrQ_fold _ _ _ hq] at h
+  cases n with
+  | zero => dsimp only at h; rw [elabDirect.eq_def] at h; exact absurd h err_ok
+  | succ n =>
+  dsimp only at h
+  rw [elabDirect.eq_def] at h
+  dsimp only at h
+  have hbt := lbase_baseTy hb ptrs
+  have hf : isFunc (ptrDecl (t0, false) ptrs).1 = false := by
+    revert hbt; cases (ptrDecl (t0, false) ptrs).1 <;> simp [baseTy, isFunc]
+  obtain ⟨hid, hne⟩ := lparams_identList hps
+  simp only [hf, hid, hne, Bool.false_eq_true, ↓reduceIte, Option.isSome_none] at h
+  generalize (ptrDecl (t0, false) ptrs).1 = r at h hbt ⊢
+  cases r <;> simp only [baseTy, Bool.false_eq_true] at hbt <;> dsimp only at h <;>
+  · rcases h1 : inScope (elabParams n pps) s with _ | ⟨r, s1⟩
+    · simp only [bind, StateT.bind, h1, Except.bind] at h; cases h
+    obtain ⟨rfl, hr⟩ := inScope_params hps ht h1
+    simp only [bind, StateT.bind, h1, Except.bind] at h
+    have hv : ∀ L : List (String × CType), (∀ xt ∈ L, baseTy xt.2 = true) →
+        ((L.map fun xt => ((some xt.1 : Option String), ({ ty := xt.2 } : QType))).any
+          fun x => x.snd.ty == CType.void) = false := by
+      intro L hL
+      rw [List.any_eq_false]
+      intro a ha
+      obtain ⟨xt, hxt, rfl⟩ := List.mem_map.1 ha
+      have := hL xt hxt
+      revert this; cases xt.2 <;> simp [baseTy]
+    have hbase : ∀ xt ∈ params, baseTy xt.2 = true := by
+      unfold lparams at hps
+      split at hps
+      · cases hps
+      · cases hps; simp
+      · exact (mapM_lparam hps).2.1
+    split at h
+    · have hp0 : params = [] := by
+        rcases hr with ⟨-, h⟩ | h
+        · exact h
+        · rcases params with _ | ⟨a, _ | ⟨b, L⟩⟩ <;> simp at h
+      subst hp0
+      cases n with
+      | zero =>
+        unfold inScope at h1
+        simp [bind, StateT.bind, Except.bind, modify, modifyGet, MonadStateOf.modifyGet,
+          StateT.modifyGet, elabParams, err, throw, throwThe, MonadExceptOf.throw, StateT.lift,
+          get, getThe, MonadStateOf.get, StateT.get, pure, Except.pure] at h1
+      | succ n =>
+        simp only [List.any_nil, Bool.false_eq_true, ↓reduceIte, elabDirect,
+          Parse.isJustName, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure,
+          paramCounts_none (lparams_noCounts hps), Except.ok.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        exact ⟨rfl, by simp⟩
+    · rename_i hn'
+      obtain rfl : r = params.map fun xt => (some xt.1, { ty := xt.2 }) := by
+        rcases hr with ⟨rfl, -⟩ | h
+        · exact (hn' rfl).elim
+        · exact h
+      cases n with
+      | zero =>
+        unfold inScope at h1
+        simp [bind, StateT.bind, Except.bind, modify, modifyGet, MonadStateOf.modifyGet,
+          StateT.modifyGet, elabParams, err, throw, throwThe, MonadExceptOf.throw, StateT.lift,
+          get, getThe, MonadStateOf.get, StateT.get, pure, Except.pure] at h1
+      | succ n =>
+        simp only [Bool.false_eq_true, ↓reduceIte, hv _ hbase, elabDirect,
+          Parse.isJustName, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure,
+          paramCounts_none (lparams_noCounts hps), Except.ok.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        exact ⟨rfl, by simp⟩
+
+/-! ## The function definition -/
+
+/-- Unfold the monad of the elaborator in `h`. -/
+macro "esimp " h:ident : tactic => `(tactic| simp [err, throw, throwThe, MonadExceptOf.throw,
+  StateT.lift, get, getThe, MonadStateOf.get, StateT.get, set, MonadStateOf.set, StateT.set,
+  modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, bind, StateT.bind, Except.bind,
+  pure, StateT.pure, Except.pure] at $h:ident)
+
+theorem stripIdents_fun {ptrs : List (List String)} {x : String} {pps : List Ast.Param}
+    (h : Ast.identList? pps = none) :
+    stripIdents (.mk ptrs (.func (.ident x) pps false)) = (.mk ptrs (.func (.ident x) pps false), none) := by
+  simp [stripIdents, stripDirectIdents, Parse.isJustName, h]
+
+theorem iteS_ok' {α : Type} {c : Prop} [Decidable c] {A B : E α} {s : Elab.St}
+    {x : α × Elab.St} (h : (if c then A else B) s = .ok x) :
+    (c ∧ A s = .ok x) ∨ (¬c ∧ B s = .ok x) := by
+  by_cases hc : c
+  · simp only [hc, ↓reduceIte] at h; exact .inl ⟨hc, h⟩
+  · simp only [hc, ↓reduceIte] at h; exact .inr ⟨hc, h⟩
+
+/-- The linkage of a function: its name in the core program; only the
+identifiers with linkage change (§6.2.2). -/
+theorem linkName_ok {x : String} {st : Option String} {isFun : Bool} {s s' : Elab.St} {c : Ident}
+    (h : linkName x st isFun s = .ok (c, s')) : s' = s ∨ ∃ l, s' = { s with links := l } := by
+  unfold linkName at h
+  simp only [bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
+    Except.pure] at h
+  rcases hp : s.links.lookup x with _ | ⟨c', i⟩ <;> simp only [hp] at h
+  · esimp h
+    exact .inr ⟨_, h.2.symm⟩
+  · esimp h
+    rcases iteS_ok h with h | h
+    · esimp h
+      exact .inl h.2.symm
+    · esimp h
+
+theorem any_setIfInBounds {α : Type} (p : α → Bool) (a : Array α) (i : Nat) (v : α)
+    (hv : ∀ h : i < a.size, p v = p a[i]) :
+    (a.setIfInBounds i v).any p = a.any p := by
+  rw [Bool.eq_iff_iff, Array.any_eq_true, Array.any_eq_true]
+  constructor
+  · rintro ⟨j, hj, hpj⟩
+    have hj' : j < a.size := by rw [Array.size_setIfInBounds] at hj; exact hj
+    refine ⟨j, hj', ?_⟩
+    rw [Array.getElem_setIfInBounds] at hpj
+    split at hpj
+    · subst_vars; rw [← hv hj']; simpa using hpj
+    · exact hpj
+  · rintro ⟨j, hj, hpj⟩
+    refine ⟨j, by rw [Array.size_setIfInBounds]; exact hj, ?_⟩
+    rw [Array.getElem_setIfInBounds]
+    split
+    · subst_vars; rw [hv hj]; exact hpj
+    · exact hpj
+
+/-- The declaration of a function with a prototype: the type is the one
+the declarator gives, which is the composite type with that of an
+earlier compatible declaration with a prototype (§6.2.7p3, p4,
+§6.7.6.3p15); only the declarations of functions change, and the names
+of the functions stay. -/
+theorem declareFun_ok {x : String} {c : Ident} {ret : CType} {tys : List CType} {s s' : Elab.St}
+    {t : CType} (h : declareFun x c (.function ret tys false) true none true false false [] s =
+      .ok (t, s')) :
+    t = .function ret tys false ∧ ∃ fs, s' = { s with funSigs := fs } ∧
+      ∀ n, s.funSigs.any (·.name == n) = true → fs.any (·.name == n) = true := by
+  unfold declareFun at h
+  simp only [bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
+    Except.pure] at h
+  split at h
+  · exact absurd h err_bind_ok
+  rcases hf : s.funIdx c with _ | i <;> simp only [hf] at h
+  · simp only [set, MonadStateOf.set
+      ] at h
+    obtain ⟨rfl, rfl⟩ := h
+    refine ⟨rfl, _, rfl, fun n hn => ?_⟩
+    simp only [Array.any_push, hn, Bool.true_or]
+  · have hi : i < s.funSigs.size := by
+      unfold Elab.St.funIdx at hf
+      exact (Array.findIdx?_eq_some_iff_findIdx_eq.1 hf).1
+    rcases iteS_ok' h with ⟨-, h⟩ | ⟨hc, h⟩
+    · exact absurd h err_bind_ok
+    rcases iteS_ok h with h | h
+    · exact absurd h err_bind_ok
+    rcases iteS_ok h with h | h
+    · exact absurd h err_bind_ok
+    esimp h
+    obtain ⟨rfl, rfl⟩ := h
+    simp only [Bool.not_eq_true'] at hc
+    refine ⟨?_, _, rfl, fun n hn => ?_⟩
+    · split
+      · rfl
+      · rename_i hn
+        unfold funCompatible at hc
+        have hn' : isNoProto s.funSigs[i]!.ty = false := by simpa using hn
+        have hp : isNoProto (CType.function ret tys false) = false := by cases tys <;> rfl
+        simp only [hn', hp] at hc
+        split at hc <;> simp at hc <;> exact hc.2
+    · rw [any_setIfInBounds _ _ _ _ (fun _ => ?_)]
+      · exact hn
+      · simp [hi]
+
+/-- The elaborator's state after the parameters `l` are declared from
+the state `s`: each gets a core name `c` that no object of the function
+or of the program has (`localName`), and denotes its object
+(§6.2.1p4, §6.9.1p9); `ps` are the core parameters. -/
+def ParamsRun : List (String × CType) → Elab.St → List (Ident × CType) → Elab.St → Prop
+  | [], s, [], s' => s' = s
+  | (x, t) :: l, s, (c, t') :: ps, s' => t' = t ∧ c ∉ s.used ∧ s.isGlobalName c = false ∧
+      ∃ rg, ParamsRun l { s with
+        used := c :: s.used
+        ids := bindIds s.ids x (.var c { ty := t } false)
+        registers := rg } ps s'
+  | _, _, _, _ => False
+
+theorem ParamsRun.frame : ∀ {l : List (String × CType)} {s : Elab.St} {ps : List (Ident × CType)}
+    {s' : Elab.St}, ParamsRun l s ps s' →
+    ∃ u i r, s' = { s with used := u, ids := i, registers := r }
+  | [], s, [], s', h => ⟨s.used, s.ids, s.registers, by rw [h]⟩
+  | (x, t) :: l, s, (c, t') :: ps, s', h => by
+    obtain ⟨-, -, -, rg, h⟩ := h
+    obtain ⟨u, i, r, rfl⟩ := ParamsRun.frame h
+    exact ⟨u, i, r, rfl⟩
+  | [], _, _ :: _, _, h | _ :: _, _, [], _, h => h.elim
+
+/-- The loop of `elabFun` on the parameters. -/
+theorem forIn_params {γ : Type} {k : Nat}
+    {f : String × CType → List (Ident × CType) × List (Ident × CType) × List γ →
+      E (ForInStep (List (Ident × CType) × List (Ident × CType) × List γ))} :
+    ∀ (l : List (String × CType)), (∀ a ∈ l, ∀ (acc : List (Ident × CType)) s r s', acc.length < k →
+      f a (acc, [], []) s = .ok (r, s') → ∃ c rg, r = .yield (acc ++ [(c, a.2)], [], []) ∧
+        c ∉ s.used ∧ s.isGlobalName c = false ∧
+        s' = { s with
+          used := c :: s.used
+          ids := bindIds s.ids a.1 (.var c { ty := a.2 } false)
+          registers := rg }) →
+    ∀ (acc : List (Ident × CType)) s res s', acc.length + l.length ≤ k →
+      forIn l (acc, [], []) f s = .ok (res, s') →
+      ∃ ps, res = (acc ++ ps, [], []) ∧ ParamsRun l s ps s'
+  | [], _, acc, s, res, s', _, h => by
+    simp only [List.forIn_nil, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨[], by simp, rfl⟩
+  | a :: l, hf, acc, s, res, s', hk, h => by
+    simp only [List.forIn_cons, bind, StateT.bind, Except.bind] at h
+    obtain ⟨⟨r, s2⟩, h1, h⟩ := bind_ok.1 h
+    obtain ⟨c, rg, rfl, hu, hg, rfl⟩ := hf a (List.mem_cons_self ..) acc s r s2
+      (by simp at hk; omega) h1
+    obtain ⟨ps, rfl, hp⟩ := forIn_params l (fun a ha => hf a (List.mem_cons_of_mem _ ha))
+      (acc ++ [(c, a.2)]) _ res s' (by simp at hk ⊢; omega) h
+    obtain ⟨x, t⟩ := a
+    exact ⟨(c, t) :: ps, by simp, rfl, hu, hg, rg, hp⟩
+
+theorem bindId_eq (x : String) (b : Binding) (s : Elab.St) :
+    bindId x b s = .ok ((), { s with ids := bindIds s.ids x b }) := by
+  unfold bindId
+  simp only [modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet]
+  cases s.ids <;> rfl
+
+@[simp] theorem isNoProto_proto (r : CType) (ps : List CType) :
+    isNoProto (.function r ps false) = false := by
+  cases ps <;> rfl
+
+/-- The core parameters: their types are those of the parameters, and
+their core names are distinct and taken by no object of the function or
+of the program before. -/
+theorem ParamsRun.props : ∀ {l : List (String × CType)} {s : Elab.St} {ps : List (Ident × CType)}
+    {s' : Elab.St}, ParamsRun l s ps s' → s.ids ≠ [] →
+    ps.map (·.2) = l.map (·.2) ∧ (ps.map (·.1)).Nodup ∧
+      (∀ c ∈ ps.map (·.1), c ∉ s.used ∧ s.isGlobalName c = false) ∧
+      s'.ids.tail = s.ids.tail ∧ s'.ids.length = s.ids.length
+  | [], s, [], s', h, _ => by subst h; simp
+  | (x, t) :: l, s, (c, t') :: ps, s', h, hne => by
+    obtain ⟨rfl, hu, hg, rg, h⟩ := h
+    have hne' : bindIds s.ids x (.var c { ty := t' } false) ≠ [] := by
+      cases hs : s.ids <;> simp [bindIds]
+    obtain ⟨h1, h2, h3, h4, h5⟩ := ParamsRun.props h hne'
+    refine ⟨by simp [h1], ?_, ?_, ?_, ?_⟩
+    · simp only [List.map_cons, List.nodup_cons]
+      exact ⟨fun hm => (h3 c hm).1 (List.mem_cons_self ..), h2⟩
+    · intro c' hc'
+      simp only [List.map_cons, List.mem_cons] at hc'
+      rcases hc' with rfl | hc'
+      · exact ⟨hu, hg⟩
+      · obtain ⟨a, b⟩ := h3 c' hc'
+        exact ⟨fun hm => a (List.mem_cons_of_mem _ hm), b⟩
+    · rw [h4]; cases hs : s.ids with
+      | nil => exact absurd hs hne
+      | cons _ _ => simp [bindIds]
+    · rw [h5]; cases hs : s.ids with
+      | nil => exact absurd hs hne
+      | cons _ _ => simp [bindIds]
+  | [], _, _ :: _, _, h, _ | _ :: _, _, [], _, h, _ => h.elim
+
+/-- The identifiers in the body of a function: the parameters, of the
+types `l`, denote the objects at `qs` (§6.2.1p4, §6.9.1p9). -/
+def bindParams (σ : PEnv) (l : List (String × CType)) (qs : List Pointer) : PEnv :=
+  (l.zip qs).foldl (fun σ (xt, p) => σ.bind xt.1 (.obj xt.2 false p)) σ
+
+/-- The agreement of scopes after the parameters are declared: each
+denotes its object, which its core parameter is in the core
+environment. -/
+theorem ParamsRun.pagrees {ctx : Ctx Stmt} {env : C.Env} : ∀ {l : List (String × CType)}
+    {s : Elab.St} {ps : List (Ident × CType)} {s' : Elab.St} {σ : PEnv} {qs : List Pointer},
+    ParamsRun l s ps s' → PAgrees dm σ s ctx env → Pend env ps qs →
+    PAgrees dm (bindParams σ l qs) s' ctx env
+  | [], s, [], s', σ, qs, h, ha, hp => by
+    subst h
+    cases qs with
+    | nil => exact ha
+    | cons _ _ => cases hp
+  | (x, t) :: l, s, (c, t') :: ps, s', σ, q :: qs, h, ha, hp => by
+    obtain ⟨rfl, hu, hg, rg, h⟩ := h
+    obtain ⟨hq, hp⟩ := hp
+    have h1 := ha.bindObj (x := x) (t := t') (c := false) (core := c) (p := q) s.blocks
+      (fun _ _ => rfl) (by rw [hq]; rfl)
+    have h2 : PAgrees dm (σ.bind x (.obj t' false q)) { s with
+        used := c :: s.used
+        ids := bindIds s.ids x (.var c { ty := t' } false)
+        registers := rg } ctx env :=
+      h1.same rfl rfl rfl rfl rfl rfl rfl rfl (fun _ => rfl) rfl
+    show PAgrees dm (bindParams (σ.bind x (.obj t' false q)) l qs) s' ctx env
+    exact ParamsRun.pagrees h h2 hp
+  | (_, _) :: _, _, (_, _) :: _, _, _, [], h, _, hp => hp.elim
+  | [], _, _ :: _, _, _, _, h, _, _ | _ :: _, _, [], _, _, _, h, _, _ => h.elim
+
+theorem bindParams_call (cl : String → List SV → Mem → Except Err (SV × Mem)) :
+    ∀ (σ : PEnv) (l : List (String × CType)) (qs : List Pointer),
+    bindParams { σ with call := cl } l qs = { bindParams σ l qs with call := cl }
+  | _, [], _ => rfl
+  | _, _ :: _, [] => rfl
+  | σ, (x, t) :: l, q :: qs => bindParams_call cl (σ.bind x (.obj t false q)) l qs
+
+theorem PEnv.erase_bind' (σ : PEnv) (x : String) (d : PDen) :
+    (σ.bind x d).erase = σ.erase.bind x d.erase := by
+  simp only [PEnv.erase, PEnv.bind]
+  congr 1
+  funext y
+  split <;> rfl
+
+theorem bindParams_erase : ∀ (σ1 σ2 : PEnv) (l : List (String × CType)) (qs : List Pointer),
+    σ1.erase = σ2.erase → qs.length = l.length →
+    (bindParams σ1 l qs).erase = (l.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 false default)) σ2).erase
+  | _, _, [], [], h, _ => h
+  | σ1, σ2, (x, t) :: l, q :: qs, h, hl => by
+    refine bindParams_erase (σ1.bind x (.obj t false q)) (σ2.bind x (.obj t false default)) l qs
+      ?_ (by simpa using hl)
+    rw [PEnv.erase_bind', PEnv.erase_bind', h]
+    rfl
+  | _, _, [], _ :: _, _, hl | _, _, _ :: _, [], _, hl => by simp at hl
+
+/-- The body of a function definition of the fragment is of the
+fragment wherever its parameters are and whatever the calls in it mean. -/
+theorem litemsOk_params {σ : PEnv} {l : List (String × CType)} {qs : List Pointer}
+    {body : List Ast.BlockItem} (cl : String → List SV → Mem → Except Err (SV × Mem))
+    (hl : qs.length = l.length)
+    (h : litemsOk dm (l.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 false default)) σ) body = true) :
+    litemsOk dm (bindParams { σ with call := cl } l qs) body = true := by
+  rw [bindParams_call, litemsOk_call, ← litemsOk_erase, bindParams_erase σ σ l qs rfl hl,
+    litemsOk_erase]
+  exact h
+
+/-- The elaborator's state as it declares the parameters of the
+function `x` of core name `c` and type `ret (tys)`: in a scope of its own
+(§6.2.1p4), with `x` bound to the function, the core names of `body`'s
+`extern` declarations taken, and no block objects yet. -/
+def FunSt (s : Elab.St) (x : String) (c : Ident) (lk : List (String × Ident × Bool))
+    (fs : Array FunSig) (ret : CType) (tys : List CType) (body : List Ast.BlockItem) : Elab.St :=
+  { s with links := lk, funSigs := fs, ids := [] :: bindIds s.ids x (.func c (.function ret tys false)),
+           tags := [] :: s.tags, fname := x, ret := ret, used := itemsExterns body, blocks := [[]],
+           labels := [], gotos := [], loops := 0, switches := [], va := none, registers := [],
+           inlBad := none, counts := [] }
+
+/-- The function definitions of the fragment (§6.9.1), in the scope of
+the identifiers `σ`, the function among them (§6.2.1p4): the function
+returns a scalar type (§6.9.1p3); it has at most eight parameters, of
+distinct identifiers (§6.7p3), which may be used in expressions, of
+scalar object types of the fragment whose sizes fit in `ptrdiff_t`
+(`ldeclOk`, §6.9.1p9); and the block items of the body are of the
+fragment with the parameters in scope, as objects (§6.2.1p4, §6.9.1p9),
+and with the return type to which `return` converts (§6.8.6.4p3). -/
+def lfunOk (dm : DataModel) (σ : PEnv) (ret : CType) (params : List (String × CType))
+    (body : List Ast.BlockItem) : Bool :=
+  scalarTy ret && decide (params.length ≤ 8) && decide (params.map (·.1)).Nodup &&
+    params.all (fun xt => scalarTy xt.2 && ldeclOk dm σ xt.1 xt.2) &&
+    litemsOk dm (params.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 false default)) { σ with ret := ret })
+      body
+
+/-- The objects in scope at file scope are objects of the program: their
+core names are those of objects with static storage duration (§6.2.4p3). -/
+def FileObjs (σ : PEnv) (s : Elab.St) : Prop :=
+  ∀ y t c p, σ.ids y = some (.obj t c p) → objTy σ.tags t = true → ∃ core q st,
+    s.ids.findSome? (·.lookup y) = some (.var core q st) ∧ s.isGlobalName core = true
+
+theorem funSt_ids {s : Elab.St} (hne : s.ids ≠ []) (x : String) (c : Ident)
+    (lk : List (String × Ident × Bool)) (fs : Array FunSig) (ret : CType) (tys : List CType)
+    (body : List Ast.BlockItem) (y : String) :
+    (FunSt s x c lk fs ret tys body).ids.findSome? (·.lookup y) =
+      if y = x then some (.func c (.function ret tys false)) else s.ids.findSome? (·.lookup y) :=
+  findSome_bindIds hne x y _
+
+/-- The agreement of scopes as the elaborator declares the parameters of
+a function definition: the identifiers at file scope denote what they
+denote there, and the function's identifier denotes the function, in
+its body too (§6.2.1p4: its scope begins after its declarator). -/
+theorem funSt_pagrees {ctx : Ctx Stmt} {σ0 : PEnv} {s0 : Elab.St} {x g : String} {c : Ident}
+    {ret : CType} {tys : List CType} {lk : List (String × Ident × Bool)} {fs : Array FunSig}
+    {body : List Ast.BlockItem} {call' : String → List SV → Mem → Except Err (SV × Mem)}
+    {p : Pointer} (ha : PAgrees dm { σ0 with call := call' } s0 ctx []) (hfo : FileObjs σ0 s0)
+    (hfs : ∀ n, s0.funSigs.any (·.name == n) = true → fs.any (·.name == n) = true)
+    (hlen : tys.length ≤ 8) (hp : ctx.funPtrs.lookup c = some p)
+    (hcall : CallOk s0.dm ctx (coreFunType ret tys false) p ret tys (call' g)) :
+    PAgrees dm { σ0.bind x (.fn g ret tys) with ret := ret, call := call' }
+      (FunSt s0 x c lk fs ret tys body) ctx [] := by
+  have hid := funSt_ids ha.scope x c lk fs ret tys body
+  have hb : ∀ y, ({ σ0.bind x (.fn g ret tys) with ret := ret, call := call' } : PEnv).ids y =
+      if y = x then some (.fn g ret tys) else σ0.ids y := fun _ => rfl
+  refine ⟨ha.dm, ha.guard, fun y t c' p' hy hot => ?_, fun y v hy => ?_, ha.tenv, ha.ctenv, ha.pos,
+    ha.noRun, ha.noFlex, ha.quals, rfl, fun y t c' p' hy hot => ?_, List.cons_ne_nil _ _,
+    fun tg k c' h' => ha.stag tg k c' h', ha.lay, fun y g' r ps hy => ?_⟩
+  · rw [hb] at hy
+    split at hy
+    · cases hy
+    rename_i hyx
+    rw [hid]; simp only [hyx, ↓reduceIte]
+    exact ha.obj y t c' p' hy hot
+  · rw [hb] at hy
+    split at hy
+    · cases hy
+    rename_i hyx
+    rw [hid]; simp only [hyx, ↓reduceIte]
+    exact ha.enum y v hy
+  · rw [hb] at hy
+    split at hy
+    · cases hy
+    rename_i hyx
+    rw [hid]; simp only [hyx, ↓reduceIte]
+    obtain ⟨core, q, st, h1, h2⟩ := hfo y t c' p' hy hot
+    refine ⟨core, q, st, h1, .inr ?_⟩
+    simp only [Elab.St.isGlobalName, Bool.or_eq_true] at h2 ⊢
+    rcases h2 with h2 | h2
+    · exact .inl h2
+    · exact .inr (hfs core h2)
+  · rw [hb] at hy
+    split at hy
+    · rename_i hyx
+      cases hy
+      subst hyx
+      rw [hid]; simp only [↓reduceIte]
+      exact ⟨c, p, rfl, hlen, hp, hcall⟩
+    · rename_i hyx
+      rw [hid]; simp only [hyx, ↓reduceIte]
+      exact ha.fn y g' r ps hy
+
+/-- The elaborator on a function definition of the fragment (§6.9.1):
+it adds a core function `fd` of the definition's return and parameter
+types, with distinct core parameters, and binds the identifier to it
+(§6.2.1p4, §6.9.1p7); if the identifiers in scope agree, the function's
+identifier `x` denoting its core function, whose calls compute `call' g`
+(§6.5.2.2), then wherever its parameters are (§6.9.1p9) the core body
+agrees with the body in the environment of the function (`LFun.env`),
+the calls in it meaning `call'`. -/
+theorem elabFun_ok (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarator}
+    {body : List Ast.BlockItem} {s0 s1 : Elab.St} {σ0 : PEnv} {x : String} {ret : CType}
+    {params : List (String × CType)} (g : String) (frame : Nat)
+    (hd : lfunDecl σ0.stags specs d = some (x, ret, params))
+    (hok : lfunOk dm (σ0.bind x (.fn g ret (params.map (·.2)))) ret params body = true)
+    (ht : TagsOk σ0.stags s0)
+    (he : elabFun specs d [] body s0 = .ok ((), s1)) :
+    ∃ c fd, s1.funs.back? = some fd ∧ fd.name = c ∧ fd.ret = ret ∧
+      fd.params.map (·.2) = params.map (·.2) ∧ (fd.params.map (·.1)).Nodup ∧
+      ∀ (ctx : Ctx Stmt) (call' : String → List SV → Mem → Except Err (SV × Mem)) (p : Pointer),
+        ctx.dm = dm → PAgrees dm { σ0 with call := call' } s0 ctx [] → FileObjs σ0 s0 →
+        ctx.funPtrs.lookup c = some p →
+        CallOk s0.dm ctx (coreFunType ret (params.map (·.2)) false) p ret (params.map (·.2))
+          (call' g) →
+        s1.ids.findSome? (·.lookup x) = some (.func c (.function ret (params.map (·.2)) false)) ∧
+        ∀ qs : List Pointer, qs.length = params.length →
+          AgreeL dm (LFun.env {
+              σ := σ0.bind x (.fn g ret (params.map (·.2)))
+              ret := ret
+              params := params
+              body := body
+              frame := frame } call' qs)
+            .int ctx (benv fd.params qs []) fd.body (.compound body) := by
+  obtain ⟨ptrs, pps, t0, rfl, hb, hpt, hps, rfl⟩ := lfunDecl_some hd
+  obtain ⟨hid, -⟩ := lparams_identList hps
+  unfold elabFun at he
+  simp only [bind, StateT.bind, Except.bind] at he
+  obtain ⟨⟨info, sa⟩, h1, he⟩ := bind_ok.1 he
+  obtain ⟨rfl, rfl⟩ := elabSpecs_lbase hb ht h1
+  simp only [stripIdents_fun hid] at he
+  esimp he
+  obtain ⟨⟨di, sb⟩, h2, he⟩ := bind_ok.1 he
+  obtain ⟨rfl, rfl⟩ := elabDeclarator_fun hb hpt hps ht h2
+  have hsc : scalarTy (ptrDecl (t0, false) ptrs).1 = true := by
+    simp only [lfunOk, Bool.and_eq_true] at hok; exact hok.1.1.1.1
+  have key : ∃ (c : Ident) (lk : List (String × Ident × Bool)) (fs : Array FunSig)
+      (ps : List (Ident × CType)) (u9 : List Ident) (i9 : List (List (String × Binding)))
+      (r9 : List Ident) (css : List Stmt) (sQ : Elab.St),
+      (∀ n, sb.funSigs.any (·.name == n) = true → fs.any (·.name == n) = true) ∧
+      ParamsRun params (FunSt sb x c lk fs (ptrDecl (t0, false) ptrs).1 (params.map (·.2)) body) ps
+        { FunSt sb x c lk fs (ptrDecl (t0, false) ptrs).1 (params.map (·.2)) body with
+          used := u9, ids := i9, registers := r9 } ∧
+      elabItems fuel body { FunSt sb x c lk fs (ptrDecl (t0, false) ptrs).1 (params.map (·.2)) body with
+          used := u9, ids := i9, registers := r9 } = .ok (css, sQ) ∧
+      s1.ids = sQ.ids.tail ∧ ∃ fd : FunDef, s1.funs.back? = some fd ∧ fd.name = c ∧
+        fd.ret = (ptrDecl (t0, false) ptrs).1 ∧ fd.params = ps ∧
+        fd.body = .block (sQ.blocks.head?.getD []) (seqs css) := by
+    generalize (ptrDecl (t0, false) ptrs).1 = ret at he hsc hok ⊢
+    cases ret <;> simp only [scalarTy, Bool.false_eq_true] at hsc <;> esimp he <;>
+    · rw [isComplete_scalar rfl] at he
+      esimp he
+      obtain ⟨⟨u, sc⟩, h3, he⟩ := bind_ok.1 he
+      cases checkFree_ok h3
+      obtain ⟨⟨c, sd⟩, h4, he⟩ := bind_ok.1 he
+      have hl := linkName_ok h4
+      obtain ⟨⟨T, se⟩, h5, he⟩ := bind_ok.1 he
+      obtain ⟨rfl, fs, rfl, hfs⟩ := declareFun_ok h5
+      simp only [bindId_eq] at he
+      obtain ⟨⟨r6, sF⟩, h6, he⟩ := bind_ok.1 he
+      obtain ⟨⟨u8, sG⟩, -, he⟩ := bind_ok.1 he
+      simp only [Except.ok.injEq, Prod.mk.injEq] at he
+      obtain ⟨-, rfl⟩ := he
+      unfold inScope at h6
+      simp only [bind, StateT.bind, Except.bind, modify, modifyGet, MonadStateOf.modifyGet,
+        StateT.modifyGet] at h6
+      obtain ⟨⟨r7, sQ⟩, h7, h6⟩ := bind_ok.1 h6
+      obtain ⟨⟨r8, sP⟩, h8, h7⟩ := bind_ok.1 h7
+      have hsc' : ∀ a ∈ params, scalarTy a.2 = true := by
+        simp only [lfunOk, Bool.and_eq_true, List.all_eq_true] at hok
+        exact fun a ha => (hok.1.2 a ha).1
+      have hlen : params.length ≤ 8 := by
+        simp only [lfunOk, Bool.and_eq_true, decide_eq_true_eq] at hok
+        exact hok.1.1.1.2
+      obtain ⟨ps, rfl, hpr⟩ := forIn_params (k := params.length) params (fun a ha acc s r s' hk h => by
+        simp only [StateT.bind, isComplete_scalar (hsc' a ha)] at h
+        esimp h
+        obtain ⟨⟨u, s2⟩, h2, h⟩ := bind_ok.1 h
+        cases checkFree_ok h2
+        obtain ⟨⟨c, s3⟩, h3, h⟩ := bind_ok.1 h
+        obtain ⟨rfl, hfr⟩ := localName_ok h3
+        simp only [bindId_eq] at h
+        have hrp : regParams (params.map (·.2)) false = params.length := by
+          simp [regParams, hlen]
+        simp only [hrp, hk, ↓reduceIte] at h
+        simp only [Bool.or_eq_false_iff] at hfr
+        have hu : c ∉ s.used := by simpa using hfr.1
+        rcases iteS_ok h with h | h <;> esimp h <;> obtain ⟨rfl, rfl⟩ := h <;>
+          exact ⟨c, _, rfl, hu, hfr.2, rfl⟩) [] _ _ _ (by simp) h8
+      obtain ⟨u9, i9, r9, rfl⟩ := hpr.frame
+      have hhb : hasBlock (params.map (·.2)) false = false := by simp [hasBlock]; omega
+      simp only [hhb] at h7
+      esimp h7
+      obtain ⟨⟨css, sQ'⟩, h9, h7⟩ := bind_ok.1 h7
+      simp only [Except.ok.injEq, Prod.mk.injEq] at h7
+      obtain ⟨rfl, rfl⟩ := h7
+      esimp h6
+      obtain ⟨rfl, rfl⟩ := h6
+      dsimp only at hl hfs
+      rcases hl with rfl | ⟨l, rfl⟩
+      · exact ⟨c, _, fs, ps, u9, i9, r9, css, sQ', hfs, hpr, h9, rfl, _, Array.back?_push .., rfl, rfl, rfl, by simp⟩
+      · exact ⟨c, _, fs, ps, u9, i9, r9, css, sQ', hfs, hpr, h9, rfl, _, Array.back?_push .., rfl, rfl, rfl, by simp⟩
+  obtain ⟨c, lk, fs, ps, u9, i9, r9, css, sQ, hfs, hpr, h9, hids, fd, hfd, hn, hr, hp, hbody⟩ := key
+  obtain ⟨hty, hnd, hfr, htl, hlen'⟩ := hpr.props (List.cons_ne_nil _ _)
+  refine ⟨c, fd, hfd, hn, hr, by rw [hp, hty], by rw [hp]; exact hnd,
+    fun ctx call' p hc ha hfo hcp hcall => ?_⟩
+  simp only [lfunOk, Bool.and_eq_true, decide_eq_true_eq] at hok
+  obtain ⟨⟨⟨⟨-, hlen⟩, -⟩, -⟩, hokb⟩ := hok
+  have ha0 := funSt_pagrees (x := x) (lk := lk) (fs := fs) (body := body) ha hfo hfs (by simpa using hlen)
+    hcp hcall
+  have hl2 : 2 ≤ i9.length := by
+    rw [hlen']
+    show 2 ≤ (bindIds sb.ids x _).length + 1
+    cases sb.ids <;> simp [bindIds]
+  have main : ∀ qs : List Pointer, qs.length = params.length →
+      litemsOk dm (bindParams { σ0.bind x (.fn g (ptrDecl (t0, false) ptrs).1 (params.map (·.2))) with
+        ret := (ptrDecl (t0, false) ptrs).1
+        call := call' } params qs) body = true ∧
+      PAgrees dm (bindParams { σ0.bind x (.fn g (ptrDecl (t0, false) ptrs).1 (params.map (·.2))) with
+        ret := (ptrDecl (t0, false) ptrs).1
+        call := call' } params qs)
+        { FunSt sb x c lk fs (ptrDecl (t0, false) ptrs).1 (params.map (·.2)) body with
+          used := u9, ids := i9, registers := r9 } ctx (benv ps qs []) := by
+    intro qs hl
+    refine ⟨litemsOk_params call' hl hokb, hpr.pagrees (ha0.fresh hfr qs) ?_⟩
+    apply benv_new ps qs [] hnd
+    rw [hl, ← List.length_map (f := (·.2)), ← hty, List.length_map]
+  obtain ⟨hok0, ha1⟩ := main (params.map fun _ => default) (by simp)
+  obtain ⟨k, -⟩ := (lstmtClaim hs hc fuel _ _).2 body _ css sQ [] [] hok0 ha1 rfl hl2 h9
+  refine ⟨?_, fun qs hl => ?_⟩
+  · rw [hids, ← List.drop_one, k.ids]
+    dsimp only
+    rw [List.drop_one, htl]
+    show (bindIds sb.ids x _).findSome? _ = _
+    rw [findSome_bindIds ha.scope]
+    simp
+  · obtain ⟨hokq, haq⟩ := main qs hl
+    obtain ⟨-, -, D, hbD, hD, hnD, hfD, -, hag⟩ :=
+      (lstmtClaim hs hc fuel _ _).2 body _ css sQ [] [] hokq haq rfl hl2 h9
+    rw [hbody, hbD, hp]
+    simp only [List.nil_append, List.head?_cons, Option.getD_some]
+    exact agreeL_blockD hc haq.ctenv hD (litemsOk_sizes hs haq.pos hokq)
+      (fun qs' hl' => hag _ qs' (haq.fresh hfD qs') (benv_new D qs' _ hnD hl'))
+
+end safecc.Front.Sem
