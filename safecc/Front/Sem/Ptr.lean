@@ -61,6 +61,9 @@ structure PEnv where
   /-- The return type of the function whose body is executed, to which
   a `return` statement converts its value (§6.8.6.4p3). -/
   ret : CType := .void
+  /-- The structure and union tags in scope: the kind and the core tag of
+  the type each declares (§6.2.3p1, §6.7.2.3p4, p7). -/
+  stags : String → Option (CompositeKind × String) := fun _ => none
 
 /-- The object types of the fragment, for the structure and union types
 `E`: integer types, pointers to them that are not `volatile`, arrays of
