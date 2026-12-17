@@ -19,3 +19,35 @@ worked on in turn; its state is kept here.
 | 11 | **Unions as values, and volatile objects that are not device registers, in the safe profile.** | open |
 | 12 | **Pointers to objects of the function that may point to one of several, or are compared, in the safe profile.** | open |
 | 13 | **`const` pointers of static storage duration, and returning one, in the safe profile.** | open |
+
+## Item 1: the plan for functions and the program
+
+The statements of the fragment are a relation (`LRun`), and expressions
+are functions of the memory (`qrun`). A call joins them: its value is
+what the body of the function gives. The steps:
+
+1. **Calls in expressions, given what each function means.** An
+   identifier may denote a function (`PDen.fn`), and the environment has
+   the meaning of each call (`PEnv.call`: from the values of the
+   arguments and the memory, the value of the call and the memory after
+   it). A call of a function with a prototype evaluates its arguments,
+   unsequenced (§6.5p2, §6.5.2.2p10), converts each as by assignment to
+   the type of its parameter (§6.5.2.2p7), and then, after a sequence
+   point, calls the function (§6.5.2.2p10). The execution of the body is
+   indeterminately sequenced with the other evaluations of the caller
+   (§6.5.2.2p10), so its accesses are not part of the footprint the
+   checks of §6.5p2 use. The elaborator is proved on such calls under
+   the assumption that the core call of each function computes its
+   meaning (`CallsOk`), for calls whose arguments the psABI passes in
+   registers.
+2. **Function definitions.** The meaning of a function is what its body
+   gives, with its parameters as objects that hold the arguments
+   (§6.9.1p9–p11) and the value of its `return` statement (§6.8.6.4p3).
+   Meanings are taken up to a depth of calls, so that a recursive
+   function (§6.5.2.2p11) has a meaning at each depth from the one below.
+   `CallsOk` is proved for the core program by induction on that depth,
+   from `elab_lstmt` for the bodies.
+3. **The program.** Objects of static storage duration and their
+   constant initializers (§6.7.9p4, p10), and the call of `main`
+   (§5.1.2.2.1, §5.1.2.2.3): the theorem that the core program returns
+   what the program returns.

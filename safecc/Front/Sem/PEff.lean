@@ -86,7 +86,7 @@ def qty : Ast.Expr → Option Cl
     else match σ.ids x with
       | some (.obj t c _) => if objTy σ.tags t then some (.lv t c) else none
       | some (.enumC v) => if dm.inRange .int v then some (.rv (.int .int)) else none
-      | none => none
+      | _ => none
   | .paren e => qty e
   | .unary op e =>
     match qty e with
@@ -293,7 +293,7 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
     match σ.ids x with
     | some (.obj _ _ p) => pure (.ptr p, m, {})
     | some (.enumC v) => pure (.int v, m, {})
-    | none => pure (.int 0, m, {})
+    | _ => pure (.int 0, m, {})
   | .paren e => qrun m e
   | .unary op e =>
     if op = "&" then qrun m e
