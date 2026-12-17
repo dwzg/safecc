@@ -139,13 +139,15 @@ def swKind (c : Ast.Expr) : Option IntKind :=
   | none => none
 
 /-- The value a `return` statement returns, converted as if by
-assignment to the return type `rt` (§6.8.6.4p3, §6.5.16.1p2): an integer
-to the integer type of `rt` (§6.3.1.3); a pointer, structure or union of
-the return type unchanged. -/
+assignment to the return type `rt` (§6.8.6.4p3, §6.5.16.1p2): to an
+integer of the integer type of `rt` (§6.3.1.3), or to a pointer if `rt`
+is a pointer type; a structure or union of the return type unchanged.
+So the result is always a value of a scalar return type. -/
 def retConv (rt : CType) (v : SV) : SV :=
-  match rt, v with
-  | .int k, .int x => .int (dm.convert k x)
-  | _, v => v
+  match rt with
+  | .int k => .int (dm.convert k v.toInt)
+  | .pointer .. => .ptr v.toPtr
+  | _ => v
 
 /-- Whether the expression of a `return` statement is of the fragment:
 of integer type, in a function that returns an integer type, or of the
