@@ -699,6 +699,13 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      (`lcall_core`). The memory invariant says that the functions are
      where the core program has them (`FunsAt`), which the theorems
      assume of the memory an execution starts from.
+     A translation unit of such function definitions (`lunit`), each in
+     the scope of those before it and of itself, with `int main(void)`,
+     means what its core program computes (`elabUnit_run`,
+     `safecc.Front.Sem.ElabProg`): what `main` returns at some depth of
+     calls (`LProg.Returns`), the core program returns from `main` and
+     exits with (§5.1.2.2.3), when its start-up succeeds; the start-up
+     gives the memory the invariant asks for (`startProgram_funs`).
    - *What is trusted.* For the rest the elaborator defines the meaning
      of the surface syntax, clause by clause. It is reviewed against
      the standard and tested: unit tests
