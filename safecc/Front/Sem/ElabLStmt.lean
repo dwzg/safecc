@@ -2540,7 +2540,7 @@ theorem itemsC_decl (hs : PSane dm) (hc : ctx.dm = dm) {l : Nat} {d : Ast.Decl}
     simp only [Bool.and_eq_true] at hok
     obtain ⟨⟨hdo, hio⟩, hrest⟩ := hok
     obtain ⟨core, hcu, hcg, nf, v0, s5, v, s6, val, s7, h5, h6, h7, rfl, rfl⟩ :=
-      elabDecl_init hd (by simpa using hl2) heq
+      elabDecl_init hd (linitOk_scalar hio) (by simpa using hl2) heq
     replace hcu : core ∉ s.used := hcu
     replace hcg : s.isGlobalName core = false := hcg
     obtain ⟨f, fs, hids⟩ : ∃ f fs, s.ids = f :: fs := by
@@ -2793,7 +2793,7 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
             AgreeLI dm σ ps (topK s) ctx env' (seqs css) (forBlock d c st b)) ha
         (fun s1 css s2 hA ht hb hl hu hg hp => by
           obtain ⟨x, t, q, i, hd, -, hrest⟩ := litemsOk_decl hok
-          obtain ⟨specs, ptrs, ks, c0, k0, i0, rfl, -, hps, -⟩ := ldecl_some hd
+          obtain ⟨specs, ptrs, dd, ks, c0, k0, i0, rfl, -, hps, -⟩ := ldecl_some hd
           simp only at hp
           split at hp
           · rename_i hany

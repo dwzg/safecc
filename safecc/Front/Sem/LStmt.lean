@@ -221,20 +221,30 @@ def unbrace : Ast.Init → Ast.Init
   | .list [.mk [] i] _ => i
   | i => i
 
+/-- The identifier a direct declarator of the fragment declares, and its
+type, from the type `t` its pointer declarators give: array declarators
+whose size is an integer constant greater than zero, without
+qualifiers, from the outside in (§6.7.6.2p1, p3, §6.7.6p3). -/
+def ldirect : CType → Ast.DirectDecl → Option (String × CType)
+  | t, .ident x => some (x, t)
+  | t, .array d [] (some (.const (.int v _))) => if 0 < v then ldirect (.array t v) d else none
+  | _, _ => none
+
 /-- A declaration of the fragment (§6.7): declaration specifiers that
 are type specifiers and `const`, and one declarator, an identifier with
-pointer declarators whose qualifiers are `const`. Its identifier, type,
+pointer declarators whose qualifiers are `const` and array declarators
+(`ldirect`). Its identifier, type,
 whether it is `const`-qualified, and its initializer, without the braces
 the initializer of a scalar may be enclosed in (§6.7.9p11, `unbrace`). -/
 def ldecl : Ast.Decl → Option (String × CType × Bool × Option Ast.Init)
-  | .decl specs [⟨.mk ptrs (.ident x), init⟩] =>
+  | .decl specs [⟨.mk ptrs dd, init⟩] =>
     match primSpecs specs with
     | some (ks, c) =>
       match primKind ks with
       | some k =>
         if ptrs.all (·.all (· == "const")) then
           let tc := ptrDecl (.int k, c) ptrs
-          some (x, tc.1, tc.2, init.map unbrace)
+          (ldirect tc.1 dd).map fun (x, t) => (x, t, tc.2, init.map unbrace)
         else none
       | none => none
     | none => none

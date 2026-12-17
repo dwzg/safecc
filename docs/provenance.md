@@ -1143,7 +1143,8 @@ their own (`safecc/Rv/Timed.lean`) was designed for this project.
   that declare objects (`safecc/Front/Sem/ElabDecl.lean`), from
   §6.2.1p4 and p7 (scopes), §6.2.4p2 and p6 (lifetimes of automatic
   objects, indeterminate values), §6.7.2p2 (type specifiers), §6.7.3
-  (`const`), §6.7.6.1p1 (pointer declarators), §6.7.9p11
+  (`const`), §6.7.6.1p1 (pointer declarators), §6.7.6.2p1 and p3
+  (array declarators), §6.7.9p11
   (initializers of scalars) and §6.8.5.3p1 (`for` with a
   declaration). The proof of the
   allocation of a block's objects was written for this project, after
