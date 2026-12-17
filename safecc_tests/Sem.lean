@@ -564,6 +564,50 @@ def qrun1 (e r : Ast.Expr) : Option (Except UB (Int × Int)) :=
 -- undefined behaviour of the operators, as before
 #guard qrun1 (idx a (.postfix false (idx a (c 0)))) (c 0) matches some (.error .outOfBounds)
 
+/-! ### Calls -/
+
+/-- `σp` with the functions `int add(int, int)`, which adds, and
+`int *at(int *)`, which returns its argument. -/
+def σf : PEnv :=
+  { σp with
+    ids := fun y =>
+      if y == "add" then some (.fn "add" (.int .int) [.int .int, .int .int])
+      else if y == "at" then some (.fn "at" (.pointer {} (.int .int)) [.pointer {} (.int .int)])
+      else σp.ids y
+    call := fun g vs m => match g, vs with
+      | "add", [.int x, .int y] => .ok (.int (x + y), m)
+      | "at", [v] => .ok (v, m)
+      | _, _ => .error .unseq }
+
+def call (f : String) (args : List Ast.Expr) : Ast.Expr := .call (.ident f) args
+
+/-- The value of `e` under `σf` as an integer, or the address relative
+to `a`; `none` for unsequenced accesses. -/
+def qrunF (e : Ast.Expr) : Option (Except UB Int) :=
+  match qval dm σf sm.1 e with
+  | .error .unseq => none
+  | .error (.ub u) => some (.error u)
+  | .ok (.int x, _, _) => some (.ok x)
+  | .ok (.ptr q, _, _) => some (.ok (q.addr - pbase))
+  | .ok _ => some (.ok 0)
+
+-- §6.5.2.2p2, p7: as many arguments as parameters, each assignable to
+-- its parameter; the call has the type the function returns (p5)
+#guard qty dm σf (call "add" [c 1, c 2]) matches some (.rv (.int .int))
+#guard qty dm σf (call "add" [c 1, c 2 .long]) matches some (.rv (.int .int))
+#guard (qty dm σf (call "add" [c 1])).isNone
+#guard (qty dm σf (call "add" [c 1, p])).isNone
+#guard qty dm σf (call "at" [p]) matches some (.rv (.pointer _ (.int .int)))
+#guard (qty dm σf (call "at" [c 0])).isNone
+#guard (qty dm σf (call "a" [c 0])).isNone
+-- the arguments are evaluated, then the function called (§6.5.2.2p10)
+#guard qrunF (call "add" [c 40, c 2]) matches some (.ok 42)
+#guard qrunF (call "add" [idx a (c 0), idx a (c 1)]) matches some (.ok 30)
+#guard qrunF (deref (call "at" [p])) matches some (.ok 20)
+-- §6.5p2: the arguments are unsequenced
+#guard qrunF (call "add" [asn (idx a (c 0)) (c 1), idx a (c 0)]) matches none
+#guard qrunF (call "add" [asn (idx a (c 0)) (c 1), idx a (c 1)]) matches some (.ok 21)
+
 /-- The theorem applies: the core expression the elaborator gives for an
 assignment of the fragment gives the value and the memory `asg` gives. -/
 example (n : Nat) (e : Ast.Expr) (t : CType) (s : Elab.St) (ctx : Ctx Stmt) (env : C.Env)

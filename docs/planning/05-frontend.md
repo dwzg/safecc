@@ -653,6 +653,28 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      has, so the core environment of the block agrees with the
      identifiers in scope, and that the core interpreter allocates the
      objects of a block as the semantics does.
+     The expressions of the fragment may call functions. An identifier
+     may denote a function with a prototype (`PDen.fn`), and the
+     environment gives the meaning of a call of each (`PEnv.call`): from
+     the values of the arguments and the memory, the value of the call
+     and the memory after it. A call of such a function that returns an
+     integer or a pointer, with as many arguments as parameters, each an
+     integer for an integer parameter or a pointer of the parameter's
+     type (`qtyArgs`, §6.5.2.2p2, p7), evaluates its arguments, which
+     are unsequenced (`qargsCons`, §6.5p2, §6.5.2.2p10), converts each
+     as by assignment to the type of its parameter (`argConv`), and
+     then, after the sequence point before the call, calls the function
+     (`qcall`, §6.5.2.2p10). The accesses of the body are not among
+     those the checks of §6.5p2 compare, since the body is
+     indeterminately sequenced with the other evaluations of the caller.
+     The proof (`safecc.Front.Sem.ElabCall`, and the call case of
+     `elab_peff`) assumes of each function in scope that the elaborator
+     binds it to a core function whose arguments the psABI passes in
+     registers (at most eight, not variadic), and that the core call of
+     that function computes its meaning (`CallOk`, a field of
+     `PAgrees`). A call needs as much fuel as its run takes, so the
+     relations of the fragment (`QR`, `QL`, `RunP`) ask for enough fuel
+     for each run, not one bound for all memories.
    - *What is trusted.* For the rest the elaborator defines the meaning
      of the surface syntax, clause by clause. It is reviewed against
      the standard and tested: unit tests

@@ -3,6 +3,7 @@ import safecc.Front.Sem.PEff
 import safecc.Front.Sem.ElabPAssign
 import safecc.Front.Sem.Order
 import safecc.Front.Sem.ElabEff
+import safecc.Front.Sem.ElabCall
 
 /-!
 # The elaborator on pointers and arrays with side effects
@@ -69,6 +70,68 @@ theorem QL.mono {ce : Expr} {r r' : Mem → Except Err (SV × Mem × BFoot)}
 theorem qbind_ok {α β : Type} {x : Except Err α} {f : α → Except Err β} {b : β} :
     (x >>= f) = .ok b ↔ ∃ a, x = .ok a ∧ f a = .ok b := by
   cases x <;> simp [bind, Except.bind]
+
+/-! ### Calls -/
+
+/-- The core arguments `ces` evaluate as `r` says, in every small memory
+where `r` gives values, with enough fuel for that run: to those values,
+of the types `ts` of the parameters (§6.5.2.2p4, p7). -/
+def QArgs (dm : DataModel) (ctx : Ctx Stmt) (env : C.Env) (ces : List Expr) (ts : List CType)
+    (r : Mem → Except Err (List SV × Mem × BFoot)) : Prop :=
+  ∀ m, Small dm m → ∀ vs m' fp, r m = .ok (vs, m', fp) →
+    FitsAll dm ts vs ∧ Small dm m' ∧
+      ∃ N, ∀ f, N ≤ f → evalArgs ctx env f ces m = .ok (List.zipWith toVal ts vs, m')
+
+theorem QArgs.nil : QArgs dm ctx env [] [] fun m => .ok ([], m, {}) := by
+  intro m hm vs m' fp h
+  simp only [Except.ok.injEq, Prod.mk.injEq] at h
+  obtain ⟨rfl, rfl, rfl⟩ := h
+  refine ⟨trivial, hm, 1, fun f hf => ?_⟩
+  obtain ⟨g, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+  rw [evalArgs]; rfl
+
+theorem QArgs.cons {ce : Expr} {ces : List Expr} {t : CType} {ts : List CType}
+    {r1 : Mem → Except Err (SV × Mem × BFoot)} {R : Mem → Except Err (List SV × Mem × BFoot)}
+    (h1 : QR dm ctx env ce t r1) (h2 : QArgs dm ctx env ces ts R) :
+    QArgs dm ctx env (ce :: ces) (t :: ts) (qargsCons r1 R) := by
+  intro m hm vs m' fp h
+  unfold qargsCons at h
+  obtain ⟨⟨v, m1, f1⟩, e1, h⟩ := qbind_ok.1 h
+  obtain ⟨⟨vs', m2, f2⟩, e2, h⟩ := qbind_ok.1 h
+  rcases hcl : f1.clash f2 <;> simp only [hcl] at h
+  case true => simp [bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at h
+  have h' : (v :: vs', m2, f1.union f2) = (vs, m', fp) := by
+    simpa [pure, Except.pure] using h
+  simp only [Prod.mk.injEq] at h'
+  obtain ⟨rfl, rfl, rfl⟩ := h'
+  obtain ⟨fv, hm1, N1, hN1⟩ := h1 m hm v m1 f1 e1
+  obtain ⟨fvs, hm2, N2, hN2⟩ := h2 m1 hm1 vs' m2 f2 e2
+  refine ⟨⟨fv, fvs⟩, hm2, max N1 N2 + 1, fun f hf => ?_⟩
+  obtain ⟨g, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+  rw [evalArgs]
+  simp only [bind, StateT.bind, Except.bind, hN1 g (by omega), hN2 g (by omega), pure,
+    StateT.pure, Except.pure, List.zipWith_cons_cons]
+
+/-- A call of the core function at `p`, the address of `core`: the
+arguments, then the call (§6.5.2.2p10). -/
+theorem QR.call {core : Ident} {p : Pointer} {fty r : CType} {ps : List CType} {ces : List Expr}
+    {R : Mem → Except Err (List SV × Mem × BFoot)} {call : List SV → Mem → Except Err (SV × Mem)}
+    (hp : ctx.funPtrs.lookup core = some p) (hR : QArgs dm ctx env ces ps R)
+    (hc : CallOk dm ctx fty p r ps call) :
+    QR dm ctx env (.call fty (.funcAddr core) ces) r (qcall R call) := by
+  intro m hm v m' fp h
+  unfold qcall at h
+  obtain ⟨⟨vs, m1, fp1⟩, e1, h⟩ := qbind_ok.1 h
+  obtain ⟨⟨v2, m2⟩, e2, h⟩ := qbind_ok.1 h
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+  obtain ⟨rfl, rfl, rfl⟩ := h
+  obtain ⟨fvs, hm1, N1, hN1⟩ := hR m hm vs m1 fp1 e1
+  obtain ⟨fv, hm2, N2, hN2⟩ := hc m1 hm1 vs fvs v2 m2 e2
+  refine ⟨fv, hm2, max N1 N2 + 2, fun f hf => ?_⟩
+  obtain ⟨g, rfl⟩ : ∃ g, f = g + 2 := ⟨f - 2, by omega⟩
+  rw [evalRv]
+  simp only [evalRv, funcVal, hp, act, bind, StateT.bind, Except.bind, pure, StateT.pure,
+    Except.pure, hN1 (g + 1) (by omega), hN2 (g + 1) (by omega)]
 
 /-- A store keeps the sizes of the allocations. -/
 theorem Small.store {m m' : Mem} {p : Pointer} {bs : List MemByte} {al : Nat} (hm : Small dm m)
@@ -1080,7 +1143,22 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
     · cases h; rfl
     · rename_i hl; cases h; exact (qty_wf l hl : objTy _ _ = true)
     · cases h
-  | .string _, _, h | .generic .., _, h | .call .., _, h
+  | .call f args, c, h => by
+    cases f with
+    | ident x =>
+      simp only [qty] at h
+      split at h
+      · cases h
+      · split at h
+        · split at h
+          · rename_i hr
+            cases h
+            simp only [Bool.and_eq_true] at hr
+            exact hr.1.2
+          · cases h
+        · cases h
+    | _ => simp [qty] at h
+  | .string _, _, h | .generic .., _, h
   | .compound .., _, h | .sizeofE _, _, h
   | .sizeofT _, _, h | .alignofT _, _, h | .cast .., _, h
   | .const (.kw _), _, h | .const (.ident _), _, h | .const (.float _), _, h
@@ -1240,6 +1318,53 @@ theorem QRes.rval_nv (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl}
   rw [h1] at hr
   cases hr
   exact h3
+
+theorem qtyArgs_length : ∀ (as : List Ast.Expr) (ts : List CType),
+    qtyArgs dm σ as ts = true → as.length = ts.length
+  | [], [], _ => rfl
+  | _ :: as, _ :: ts, h => by
+    simp only [qtyArgs, Bool.and_eq_true] at h
+    simp [qtyArgs_length as ts h.2]
+  | [], _ :: _, h | _ :: _, [], h => by simp [qtyArgs] at h
+
+/-- An argument of a call: its value, converted as if by assignment to
+the type `t` of its parameter (§6.5.2.2p7). -/
+theorem QRes.arg (hs : PSane dm) (hc : ctx.dm = dm) {a : Ast.Expr} {c : Cl} {t : CType}
+    {s s1 s2 s3 : Elab.St} {v0 v : EV} {e : Expr} {w : String} (ha : PAgrees dm σ s ctx env)
+    (hp : qty dm σ a = some c) (hok : argOk (some c) t = true)
+    (h : QRes dm σ ctx env a s v0 s1 c) (hr : Elab.rval v0 s1 = .ok (v, s2))
+    (h3 : convertTo t v w s2 = .ok (e, s3)) :
+    PKeeps s s3 ∧
+      QR dm ctx env e t (qmap (fun m => qval dm σ m a) fun _ x => .ok (argConv dm t x)) := by
+  have nv := h.rval_nv hs hc ha hp hr
+  obtain ⟨k2, -, -, t2, ev2⟩ := h.rval hs hc ha hp hr
+  have hw := (qty_wf a hp).vt
+  cases t with
+  | int k =>
+    unfold argOk at hok
+    rcases hvt : c.vt <;> simp only [hvt] at hok <;> try cases hok
+    rw [hvt] at t2 ev2
+    simp only [convertTo, t2, pure, StateT.pure, Except.pure, Except.ok.injEq,
+      Prod.mk.injEq] at h3
+    obtain ⟨rfl, rfl⟩ := h3
+    exact ⟨k2, QR.toKind hs.sane hc t2 ev2⟩
+  | void | float _ | array _ _ | function _ _ _ | composite _ _ => simp [argOk] at hok
+  | pointer q u =>
+    unfold argOk at hok
+    simp only [beq_iff_eq] at hok
+    rw [hok] at t2 ev2 hw
+    simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at hw
+    simp only [convertTo, t2, nv, compatible_refl u hw.2, Bool.true_or, Bool.not_true,
+      Bool.and_not_self, Bool.or_self, Bool.false_eq_true, ↓reduceIte, beq_self_eq_true,
+      pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h3
+    obtain ⟨rfl, rfl⟩ := h3
+    refine ⟨k2, ev2.mono fun m _ x m' fp hx => ?_⟩
+    simp only [qmap, argConv] at hx
+    obtain ⟨⟨y, m1, f1⟩, e1, hx⟩ := qbind_ok.1 hx
+    simp only [lift, bind, Except.bind, pure, Except.pure
+      ] at hx
+    obtain ⟨rfl, rfl, rfl⟩ := hx
+    exact ⟨_, e1⟩
 
 /-- The elaborator is correct on the fragment: what it gives for an
 expression of classification `c` refines `qrun` (`QRes`). -/
@@ -1583,9 +1708,70 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         · cases ht
       · cases ht
     · cases ht
+  | .call f args, 1, s, c, v, s', ha, ht, he => by
+    cases f <;> try (simp [qty] at ht; done)
+    rename_i f
+    rw [elabExpr] at he
+    el_simp at he
+    cases h0 : elabExpr 0 (Ast.Expr.ident f) s with
+    | error => simp [h0] at he
+    | ok x => rw [elabExpr] at h0; exact absurd h0 err_ok
+  | .call f args, n + 2, s, c, v, s', ha, ht, he => by
+    cases f <;> try (simp [qty] at ht; done)
+    rename_i f
+    simp only [qty] at ht
+    split at ht
+    · cases ht
+    rename_i hr
+    split at ht
+    · rename_i g r ps hσ
+      split at ht
+      · rename_i hb
+        cases ht
+        simp only [Bool.and_eq_true] at hb
+        obtain ⟨-, hqa⟩ := hb
+        obtain ⟨core, p, hx, h8, hp, hcall⟩ := ha.fn f g r ps hσ
+        rw [ha.dm] at hcall
+        obtain ⟨named, hargs, rfl⟩ :=
+          elabExpr_call hx (by simpa using hr) ha.guard (qtyArgs_length args ps hqa) h8 he
+        have k0 : PKeeps s { s with refs := core :: s.refs } :=
+          ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h, rfl⟩
+        have key : ∀ (as : List Ast.Expr) (ts : List CType) (i : Nat) (s0 s1 : Elab.St)
+            (es : List Expr), PAgrees dm σ s0 ctx env → qtyArgs dm σ as ts = true →
+            ArgsOf (n + 2) as ts i s0 es s1 →
+            PKeeps s0 s1 ∧ QArgs dm ctx env es ts (fun m => qrunArgs dm σ m as ts) := by
+          intro as
+          induction as with
+          | nil =>
+            intro ts i s0 s1 es _ _ hA
+            cases ts with
+            | nil =>
+              obtain ⟨rfl, rfl⟩ := hA
+              exact ⟨PKeeps.refl _, QArgs.nil⟩
+            | cons => simp [ArgsOf] at hA
+          | cons a as ih =>
+            intro ts i s0 s1 es ha0 hq hA
+            cases ts with
+            | nil => simp [ArgsOf] at hA
+            | cons t ts =>
+              obtain ⟨n', hn', v0, s2, v1, s3, e, s4, es', h1, h2, h3, rfl, hA⟩ := hA
+              simp only [qtyArgs, Bool.and_eq_true] at hq
+              obtain ⟨hq1, hq2⟩ := hq
+              rcases hqa : qty dm σ a with _ | ca
+              · simp [hqa, argOk] at hq1
+              rw [hqa] at hq1
+              obtain ⟨k1, ev⟩ :=
+                QRes.arg hs hc ha0 hqa hq1 (elab_peff hs hc a n' ha0 hqa h1) h2 h3
+              obtain ⟨k2, evs⟩ := ih ts (i + 1) s4 s1 es' (ha0.keep k1) hq2 hA
+              exact ⟨k1.trans k2, QArgs.cons ev evs⟩
+        obtain ⟨k1, hQ⟩ := key args ps 1 _ s' named (ha.keep k0) hqa hargs
+        refine ⟨k0.trans k1, rfl, rfl, rfl, rfl, (QR.call hp hQ hcall).mono
+          fun m _ x m' fp hx => ⟨fp, ?_⟩⟩
+        simpa only [qrun, hσ] using hx
+      · cases ht
+    · cases ht
   | .string _, _ + 1, _, _, _, _, _, ht, _
   | .generic .., _ + 1, _, _, _, _, _, ht, _
-  | .call .., _ + 1, _, _, _, _, _, ht, _
   | .compound .., _ + 1, _, _, _, _, _, ht, _
   | .sizeofE _, _ + 1, _, _, _, _, _, ht, _
   | .sizeofT _, _ + 1, _, _, _, _, _, ht, _
@@ -2092,5 +2278,6 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           · cases ht
       · cases ht
     · cases ht
+termination_by _ n => n
 
 end safecc.Front.Sem

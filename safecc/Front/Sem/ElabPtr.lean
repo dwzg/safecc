@@ -889,6 +889,23 @@ theorem PKeeps.trans {s1 s2 s3 : Elab.St} (h1 : PKeeps s1 s2) (h2 : PKeeps s2 s3
     h2.memberQuals.trans h1.memberQuals, h2.swk.trans h1.swk, h2.ret.trans h1.ret,
     fun c h => h2.used c (h1.used c h), fun c h => h2.glob c (h1.glob c h), h2.tags.trans h1.tags⟩
 
+/-- Values `vs` of the types `ts`, one each. -/
+def FitsAll (dm : DataModel) : List CType → List SV → Prop
+  | [], [] => True
+  | t :: ts, v :: vs => Fits dm t v ∧ FitsAll dm ts vs
+  | _, _ => False
+
+/-- The core function at `p`, called with the type `fty`, does what
+`call` says: on values of the types `ps` of its parameters, in a small
+memory, where `call` gives a value and a memory, the core call, with
+enough fuel for that run, gives the same, and the value has the type
+`r` the function returns (§6.5.2.2p5, p10, §6.9.1p11). -/
+def CallOk (dm : DataModel) (ctx : Ctx Stmt) (fty : CType) (p : Pointer) (r : CType)
+    (ps : List CType) (call : List SV → Mem → Except Err (SV × Mem)) : Prop :=
+  ∀ m, Small dm m → ∀ vs, FitsAll dm ps vs → ∀ v m', call vs m = .ok (v, m') →
+    Fits dm r v ∧ Small dm m' ∧
+      ∃ N, ∀ f, N ≤ f → callFun ctx f fty (.ptr p) (List.zipWith toVal ps vs) m = .ok (toVal r v, m')
+
 /-- The elaborator's scopes agree with the identifiers of the surface
 semantics, and the core environment with the objects; the elaborator
 and the core program have the structure and union types of the surface
@@ -923,6 +940,13 @@ structure PAgrees (dm : DataModel) (σ : PEnv) (s : Elab.St) (ctx : Ctx Stmt) (e
     s.tags.findSome? (·.lookup tg) = some { isEnum := false, kind := k, core := c }
   /-- The structure types have the layout `StructLayout` says. -/
   lay : ∀ tag ci, σ.tags.find? .struct tag = some ci → StructLayout s.dm σ.tags ci
+  /-- A function in scope is a core function with a prototype that
+  takes its arguments in registers, and does what `σ.call` says
+  (§6.5.2.2p5, p10, §6.7.6.3p1). -/
+  fn : ∀ x g r ps, σ.ids x = some (.fn g r ps) → ∃ core p,
+    s.ids.findSome? (·.lookup x) = some (.func core (.function r ps false)) ∧ ps.length ≤ 8 ∧
+      ctx.funPtrs.lookup core = some p ∧
+      CallOk s.dm ctx (Elab.coreFunType r ps false) p r ps (σ.call g)
 
 theorem PAgrees.keep {s s' : Elab.St} (h : PAgrees dm σ s ctx env) (hk : PKeeps s s') :
     PAgrees dm σ s' ctx env :=
@@ -934,7 +958,8 @@ theorem PAgrees.keep {s s' : Elab.St} (h : PAgrees dm σ s ctx env) (hk : PKeeps
     fun x t c p hx ht => by
       obtain ⟨core, q, st, h1, h2⟩ := h.taken x t c p hx ht
       exact ⟨core, q, st, by rw [hk.ids]; exact h1, h2.imp (hk.used core) (hk.glob core)⟩,
-    by rw [hk.ids]; exact h.scope, fun tg k c h' => by rw [hk.tags]; exact h.stag tg k c h', by rw [hk.dm]; exact h.lay⟩
+    by rw [hk.ids]; exact h.scope, fun tg k c h' => by rw [hk.tags]; exact h.stag tg k c h',
+    by rw [hk.dm]; exact h.lay, fun x g r ps hx => by rw [hk.ids, hk.dm]; exact h.fn x g r ps hx⟩
 
 /-- What the elaborator gives for an expression of the fragment of the
 classification `c`: an lvalue that evaluates to the pointer to its

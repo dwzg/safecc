@@ -73,11 +73,25 @@ def BFoot.clash (a b : BFoot) : Bool := hits a.wr b.rd || hits a.wr b.wr || hits
 
 variable (dm : DataModel) (σ : PEnv)
 
+/-- Whether an argument of the classification `c` may be passed to a
+parameter of the type `t`, as by assignment (§6.5.2.2p7, §6.5.16.1p1):
+an integer to an integer, a pointer to a pointer of its type. -/
+def argOk : Option Cl → CType → Bool
+  | some c, .int _ => match c.vt with
+    | .int _ => true
+    | _ => false
+  | some c, t@(.pointer ..) => c.vt == t
+  | _, _ => false
+
+mutual
 /-- The classification of an expression of the fragment, or `none` for
 an expression outside it: as `pty`, with operands of the fragment, and
 an assignment, compound assignment, increment or decrement a value of
 the type of its left operand, under the constraints of `asgTy`
-(§6.5.16p2, p3, §6.5.16.1p1, §6.5.16.2p1, §6.5.2.4p1, §6.5.3.1p1). -/
+(§6.5.16p2, p3, §6.5.16.1p1, §6.5.16.2p1, §6.5.2.4p1, §6.5.3.1p1); a
+call of a function an identifier denotes, which has a prototype and
+returns a scalar, with arguments that may be passed to its parameters
+(`qtyArgs`), a value of its return type (§6.5.2.2p1, p2, p5). -/
 def qty : Ast.Expr → Option Cl
   | .const (.int v k) => if dm.inRange k v then some (.rv (.int k)) else none
   | .const (.char v k) => if dm.inRange k v then some (.rv (.int k)) else none
@@ -185,7 +199,25 @@ def qty : Ast.Expr → Option Cl
     | some (.lv (.int k) false) => some (.rv (.int k))
     | some (.lv (.pointer q t) false) => some (.rv (.pointer q t))
     | _ => none
+  | .call (.ident f) args =>
+    if reserved f then none
+    else match σ.ids f with
+      | some (.fn _ r ps) =>
+        if r.isScalar && objTy σ.tags r && qtyArgs args ps then some (.rv r) else none
+      | _ => none
   | _ => none
+
+/-- Whether the arguments `args` of a call of the fragment may be passed
+to the parameters of the types `ps`: as many, each of which may be
+assigned to an object of the type of its parameter (§6.5.2.2p2, p7,
+§6.5.16.1p1): an integer to an integer, a pointer to a pointer of its
+type. -/
+def qtyArgs : List Ast.Expr → List CType → Bool
+  | [], [] => true
+  | a :: as, t :: ts =>
+    argOk (qty a) t && qtyArgs as ts
+  | _, _ => false
+end
 
 /-- The bytes the lvalue conversion of `v`, of classification `c`, reads
 (§6.3.2.1p2): those of the object, but for an array (§6.3.2.1p3). -/
@@ -281,11 +313,43 @@ def qupd (t : CType) (aop : DataModel.ArithOp) (kr : IntKind) (post : Bool)
     pure (.ptr (if post then old else new), m')
   | _ => pure (.int 0, m2)
 
+/-- The value `v` of an argument, converted as if by assignment to the
+type `t` of its parameter (§6.5.2.2p7, §6.5.16.1p2, §6.3.1.3): an integer
+to the kind of an integer parameter; a pointer stays as it is. -/
+def argConv (t : CType) (v : SV) : SV :=
+  match t with
+  | .int k => .int (dm.convert k v.toInt)
+  | _ => v
+
+/-- An argument by `r1`, then the others by `R`: they are unsequenced
+(§6.5.2.2p10), so their accesses must not clash (§6.5p2). -/
+def qargsCons (r1 : Mem → Except Err (SV × Mem × BFoot))
+    (R : Mem → Except Err (List SV × Mem × BFoot)) (m : Mem) :
+    Except Err (List SV × Mem × BFoot) := do
+  let (v, m1, f1) ← r1 m
+  let (vs, m2, f2) ← R m1
+  if f1.clash f2 then throw .unseq
+  pure (v :: vs, m2, f1.union f2)
+
+/-- A call: its arguments by `R`, then, after the sequence point before
+the call (§6.5.2.2p10), the function as `call` says. -/
+def qcall (R : Mem → Except Err (List SV × Mem × BFoot))
+    (call : List SV → Mem → Except Err (SV × Mem)) (m : Mem) : Except Err (SV × Mem × BFoot) := do
+  let (vs, m1, fp) ← R m
+  let (v, m2) ← call vs m1
+  pure (v, m2, fp.settle)
+
+mutual
 /-- What an expression of the fragment evaluates to in memory `m` (the
 pointer to the object an lvalue designates, or a value), the memory
 after its side effects, and its accesses; or how its evaluation fails.
 The value computations are those of `ev` and the side effects those of
-`asg`, each on the memory the evaluations before it have left. -/
+`asg`, each on the memory the evaluations before it have left. A call
+evaluates its arguments (`qrunArgs`), then, after a sequence point,
+calls the function as `σ.call` says (§6.5.2.2p10): the execution of its
+body is indeterminately sequenced with the other evaluations of the
+caller (§6.5.2.2p10), so its accesses are not among those the checks
+of §6.5p2 compare. -/
 def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
   | .const (.int v _) => pure (.int v, m, {})
   | .const (.char v _) => pure (.int v, m, {})
@@ -413,7 +477,23 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
       qstore dm σ t true (fun m => qrun m l) (fun m => pure (.int 1, m, {}))
         (fun m1 m2 p y => qupd dm σ t (if dec then .sub else .add) .int true m1 m2 p y) m
     | _ => pure (.int 0, m, {})
+  | .call (.ident f) args =>
+    match σ.ids f with
+    | some (.fn g _ ps) => qcall (fun m => qrunArgs m args ps) (σ.call g) m
+    | _ => pure (.int 0, m, {})
   | _ => pure (.int 0, m, {})
+
+/-- The values of the arguments `args` of a call, for parameters of the
+types `ps`: evaluated from left to right, unsequenced (§6.5p2,
+§6.5.2.2p10), each converted as by assignment to the type of its
+parameter (§6.5.2.2p7, §6.5.16.1p2); the memory after them, and their
+accesses. -/
+def qrunArgs (m : Mem) : List Ast.Expr → List CType → Except Err (List SV × Mem × BFoot)
+  | a :: as, t :: ts =>
+    qargsCons (qmap (fun m => qrun m a >>= qconv dm σ (qty dm σ a)) fun _ w => .ok (argConv dm t w))
+      (fun m => qrunArgs m as ts) m
+  | _, _ => pure ([], m, {})
+end
 
 /-- The value of an expression of the fragment, the memory after its
 side effects and its accesses: what it evaluates to, converted as an

@@ -2081,7 +2081,7 @@ theorem PAgrees.same {s s' : Elab.St} (h : PAgrees dm σ s ctx env) (hi : s'.ids
       obtain ⟨core, q, st, h1, h2⟩ := h.taken x t c p hx hot
       exact ⟨core, q, st, by rw [hi]; exact h1, by rw [hu, hgl]; exact h2⟩,
     by rw [hi]; exact h.scope, fun tg k c h' => by rw [htg]; exact h.stag tg k c h',
-    by rw [hd]; exact h.lay⟩
+    by rw [hd]; exact h.lay, fun x g r ps hx => by rw [hi, hd]; exact h.fn x g r ps hx⟩
 
 /-- The constant of a `case` label of the fragment, as the elaborator
 finds it. -/
@@ -2251,7 +2251,8 @@ theorem PAgrees.bindObj {s : Elab.St} {env' : C.Env} (h : PAgrees dm σ s ctx en
                blocks := B' } ctx env' := by
   have hb : (σ.bind x (.obj t c p)).ids = fun y => if y = x then some (.obj t c p) else σ.ids y := rfl
   refine ⟨h.dm, h.guard, fun y t' c' p' hy hot => ?_, fun y v hy => ?_, h.tenv, h.ctenv, h.pos,
-    h.noRun, h.noFlex, h.quals, h.ret, fun y t' c' p' hy hot => ?_, ?_, h.stag, h.lay⟩
+    h.noRun, h.noFlex, h.quals, h.ret, fun y t' c' p' hy hot => ?_, ?_, h.stag, h.lay,
+    fun y g r ps hy => ?_⟩
   · simp only [findSome_bindIds h.scope]
     rw [hb] at hy
     by_cases hyx : y = x
@@ -2281,6 +2282,12 @@ theorem PAgrees.bindObj {s : Elab.St} {env' : C.Env} (h : PAgrees dm σ s ctx en
   · cases hs : s.ids with
     | nil => exact absurd hs h.scope
     | cons f fs => simp [bindIds]
+  · simp only [findSome_bindIds h.scope]
+    rw [hb] at hy
+    by_cases hyx : y = x
+    · simp [hyx] at hy
+    · simp only [hyx, ↓reduceIte] at hy ⊢
+      exact h.fn y g r ps hy
 
 /-- The agreement of scopes after an identifier is bound again to what
 it denotes. -/
@@ -2294,7 +2301,8 @@ theorem PAgrees.rebind {s : Elab.St} (h : PAgrees dm σ s ctx env) {x : String} 
     · subst_vars; exact hx.symm
     · rfl
   refine ⟨h.dm, h.guard, fun y t c p hy hot => ?_, fun y v hy => ?_, h.tenv, h.ctenv, h.pos,
-    h.noRun, h.noFlex, h.quals, h.ret, fun y t c p hy hot => ?_, ?_, h.stag, h.lay⟩
+    h.noRun, h.noFlex, h.quals, h.ret, fun y t c p hy hot => ?_, ?_, h.stag, h.lay,
+    fun y g r ps hy => ?_⟩
   · show ∃ core q st, (bindIds s.ids x b).findSome? (·.lookup y) = _ ∧ _
     rw [key]; exact h.obj y t c p hy hot
   · show (bindIds s.ids x b).findSome? (·.lookup y) = _
@@ -2303,6 +2311,8 @@ theorem PAgrees.rebind {s : Elab.St} (h : PAgrees dm σ s ctx env) {x : String} 
     rw [key]; exact h.taken y t c p hy hot
   · show bindIds s.ids x b ≠ []
     cases hs : s.ids <;> simp [bindIds]
+  · show ∃ core p, (bindIds s.ids x b).findSome? (·.lookup y) = _ ∧ _
+    rw [key]; exact h.fn y g r ps hy
 
 /-- The agreement of scopes in a block whose objects have names no
 object in scope has. -/
@@ -2310,7 +2320,7 @@ theorem PAgrees.fresh {s : Elab.St} (h : PAgrees dm σ s ctx env) {D : List (Ide
     (hD : ∀ c ∈ D.map (·.1), c ∉ s.used ∧ s.isGlobalName c = false) (ps : List Pointer) :
     PAgrees dm σ s ctx (benv D ps env) := by
   refine ⟨h.dm, h.guard, fun y t c p hy hot => ?_, h.enum, h.tenv, h.ctenv, h.pos, h.noRun,
-    h.noFlex, h.quals, h.ret, h.taken, h.scope, h.stag, h.lay⟩
+    h.noFlex, h.quals, h.ret, h.taken, h.scope, h.stag, h.lay, h.fn⟩
   obtain ⟨core, q, st, h1, h2, h3, h4, h5⟩ := h.obj y t c p hy hot
   obtain ⟨core', q', st', h1', h2'⟩ := h.taken y t c p hy hot
   rw [h1] at h1'
