@@ -96,6 +96,61 @@ def lfunDecl (st : String → Option (CompositeKind × String)) (specs : List As
     | _ => none
   | _ => none
 
+/-- The type of a parameter declaration of a function declarator that is
+not part of a definition (§6.7.6.3): declaration specifiers that name a
+type (`lbase`) and a declarator, abstract or not, of pointer declarators
+whose qualifiers are `const` (`ptrDecl`), the parameter not
+`const`-qualified. The identifier, if any, has function prototype scope
+(§6.2.1p4) and does not matter. -/
+def lprotoParam (st : String → Option (CompositeKind × String)) : Ast.Param → Option CType
+  | .mk specs (.mk ptrs d) =>
+    match d, lbase st specs with
+    | .ident _, some tc0 | .none, some tc0 =>
+      let tc := ptrDecl tc0 ptrs
+      if ptrs.all (·.all (· == "const")) && !tc.2 then some tc.1 else none
+    | _, _ => none
+
+/-- The identifier of a parameter declaration, if it has one (§6.7.6.3p6,
+§6.7.7). -/
+def paramIdent : Ast.Param → Option String
+  | .mk _ (.mk _ (.ident x)) => some x
+  | _ => none
+
+/-- The parameter type list of a function declaration of the fragment:
+`void`, for no parameters (§6.7.6.3p10), or parameter declarations
+(`lprotoParam`). An empty list declares no prototype (§6.7.6.3p14) and is
+not of the fragment. The types of the parameters. -/
+def lprotoParams (st : String → Option (CompositeKind × String)) :
+    List Ast.Param → Option (List CType)
+  | [] => none
+  | [.mk [.prim "void"] (.mk [] .none)] => some []
+  | ps => ps.mapM (lprotoParam st)
+
+/-- The declarator of a declaration of a function of the fragment that
+is not a definition (§6.7.6.3, §6.9.1): as `lfunDecl`, but the
+parameters may be unnamed (`lprotoParams`); those that are named have
+distinct identifiers (§6.7p3). The identifier, the return type and the
+parameter types. -/
+def lprotoDecl (st : String → Option (CompositeKind × String)) (specs : List Ast.Spec) :
+    Ast.Declarator → Option (String × CType × List CType)
+  | .mk ptrs (.func (.ident x) params false) =>
+    match lbase st specs with
+    | some (t0, false) =>
+      if ptrs.all (·.isEmpty) && decide (params.filterMap paramIdent).Nodup then
+        (lprotoParams st params).map fun ts => (x, (ptrDecl (t0, false) ptrs).1, ts)
+      else none
+    | _ => none
+  | _ => none
+
+/-- Whether `σ` declares `x` as the function `x` of the return type `ret`
+and the parameter types `tys`: a declaration of `x` of that type is a
+declaration of the same function, of the same type (§6.2.2p5, §6.2.7p2,
+§6.7p4). -/
+def ldeclared (σ : PEnv) (x : String) (ret : CType) (tys : List CType) : Bool :=
+  match σ.ids x with
+  | some (.fn y r ts) => decide (y = x ∧ r = ret ∧ ts = tys)
+  | _ => false
+
 variable (dm : DataModel)
 
 /-- The memory after the values `vs` are stored in the objects of the
@@ -159,22 +214,45 @@ def lfunOk (dm : DataModel) (σ : PEnv) (ret : CType) (params : List (String × 
       body
 
 /-- The function definitions of a translation unit of the fragment
-(§6.9p1, §6.9.1), from the identifiers `σ` at file scope: each external
-declaration is the definition of a function with a prototype
-(`lfunDecl`, `lfunOk`) whose identifier has no declaration before it,
-in the scope of the definitions before it and of itself (§6.2.1p4,
-§6.9.1p11). Each function `x` is the function `x` of `PDen.fn`, whose
-frame takes `frame x` (§5.2.4.1). -/
+(§6.9p1, §6.9.1), from the identifiers `σ` at file scope. Each external
+declaration is one of:
+* the definition of a function with a prototype (`lfunDecl`, `lfunOk`),
+  in the scope of the declarations before it and of itself (§6.2.1p4,
+  §6.9.1p11), whose identifier has no declaration before it or is
+  declared as the same function of the same type (`ldeclared`: external
+  linkage, §6.2.2p5, and compatible types, §6.2.7p2; the composite type
+  is that type, §6.2.7p3), and which is the only definition of the
+  function (§6.9p3, p5);
+* a declaration of a function with a prototype that is not a definition
+  (`lprotoDecl`, §6.7.6.3), which declares the identifier for the
+  declarations after it (§6.2.1p4): either a new identifier, of a
+  function the translation unit defines later with the same type, or
+  the same function again, of the same type.
+Each function `x` is the function `x` of `PDen.fn`, whose frame takes
+`frame x` (§5.2.4.1). The function definitions, in order. -/
 def lunit (dm : DataModel) (frame : String → Nat) :
     PEnv → Ast.TransUnit → Option (List (String × LFun))
   | _, [] => some []
+  | σ, .decl _ (.decl specs [⟨d, none⟩]) :: rest =>
+    match lprotoDecl σ.stags specs d with
+    | some (x, ret, tys) =>
+      if (σ.ids x).isNone then
+        (lunit dm frame (σ.bind x (.fn x ret tys)) rest).bind fun fs =>
+          match fs.lookup x with
+          | some f => if f.ret = ret ∧ f.params.map (·.2) = tys then some fs else none
+          | none => none
+      else if ldeclared σ x ret tys then lunit dm frame σ rest
+      else none
+    | none => none
   | σ, .fn _ specs d [] body :: rest =>
     match lfunDecl σ.stags specs d with
     | some (x, ret, params) =>
       let σ' := σ.bind x (.fn x ret (params.map (·.2)))
-      if (σ.ids x).isNone && lfunOk dm σ' ret params body then
-        (lunit dm frame σ' rest).map fun fs =>
-          (x, { σ := σ', ret, params, body, frame := frame x }) :: fs
+      if ((σ.ids x).isNone || ldeclared σ x ret (params.map (·.2))) && lfunOk dm σ' ret params body
+      then
+        (lunit dm frame σ' rest).bind fun fs =>
+          if x ∈ fs.map (·.1) then none
+          else some ((x, { σ := σ', ret, params, body, frame := frame x }) :: fs)
       else none
     | none => none
   | _, _ => none

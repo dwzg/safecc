@@ -700,7 +700,11 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      where the core program has them (`FunsAt`), which the theorems
      assume of the memory an execution starts from.
      A translation unit of such function definitions (`lunit`), each in
-     the scope of those before it and of itself, with `int main(void)`,
+     the scope of those before it and of itself, and of declarations of
+     functions with prototypes that are not definitions (forward calls
+     and mutual recursion: each declared function is defined in the
+     unit, with the same type, §6.2.2p5, §6.2.7p2;
+     `safecc.Front.Sem.ElabProto`), with `int main(void)`,
      means what its core program computes (`elabUnit_run`,
      `safecc.Front.Sem.ElabProg`): what `main` returns at some depth of
      calls (`LProg.Returns`), the core program returns from `main` and
