@@ -3,13 +3,23 @@ import safecc.Front.Sem.LStmt
 import safecc.Front.Sem.ElabPStmt
 
 /-!
-# The elaborator on `switch` and labeled statements
+# The elaborator on `switch`, labels, `goto` and `return`
 
 The theorem (`elab_lstmt`): for a statement of the fragment of
 `safecc.Front.Sem.LStmt`, the core statement the elaborator gives
-refines the statement's execution (`LExec`) as `elab_pstmt` does: every
-execution that completes from a small memory, the core statement gives
-for some fuel, with the same way of completing and the same memory.
+refines the statement's execution (`LRun`) as `elab_pstmt` does: every
+execution that ends without a failure from a small memory, the core
+statement gives for some fuel, ending in the same way with the same
+memory.
+
+A `goto` runs again the smallest statement around it that contains its
+label, in the semantics; the core interpreter runs again the smallest
+`seq`, `ite` or labeled statement around it that contains the label
+(`Stmt.catches`). They are the same statement: two statements of the
+core that contain the `goto` and the label, the one inside the other,
+are such a statement, or the label is the label of the statement
+around the `goto`. A `goto` that ends the execution of a statement has
+its label outside it (`LRun.esc`).
 -/
 
 namespace safecc.Front.Sem
@@ -18,51 +28,158 @@ open safecc.C safecc.C.Interp safecc.Front.Elab
 
 variable {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env}
 
-/-! ## The core statements, entered at a label -/
+/-! ## The core statements -/
 
 /-- The core label of a label of the surface semantics. -/
 def Tgt.core : Tgt → Label
   | .case _ v => .caseOf v
   | .dflt => .defaultCase
+  | .named l => .named l
 
-theorem exec_seqL (f : Nat) (s1 s2 : Stmt) (l : Label) (m : Mem)
-    (h1 : Tame (execStmt ctx env f s1 (some l) m))
-    (h2 : ∀ m', Tame (execStmt ctx env f s2 none m'))
-    (h3 : Tame (execStmt ctx env f s2 (some l) m)) :
-    execStmt ctx env (f + 1) (.seq s1 s2) (some l) m =
-      if s1.hasLabel l then
+/-- The result of the core interpreter for a result of `LExec` other
+than unsequenced accesses, for which nothing is claimed. -/
+def lcoreOut : LRes → Except Stop (Outcome × Mem)
+  | .ok .normal m => .ok (.normal, m)
+  | .ok .brk m => .ok (.brk, m)
+  | .ok .cont m => .ok (.cont, m)
+  | .jump .ret m => .ok (.ret none, m)
+  | .jump (.goto l) m => .ok (.goto l, m)
+  | .ub u => .error (.ub u)
+  | .unseq => .error .outOfFuel
+
+theorem lcoreOut_ne {r : LRes} (hr : r.bad = false) : lcoreOut r ≠ .error .outOfFuel := by
+  rcases r with ⟨o, m⟩ | ⟨j, m⟩ | u | _
+  · cases o <;> simp [lcoreOut]
+  · cases j <;> simp [lcoreOut]
+  · simp [lcoreOut]
+  · cases hr
+
+theorem lofErr_bad (x : Err) : (lofErr x).bad = true := by cases x <;> rfl
+
+/-- What the core interpreter does after an execution of `s` ends with
+`x`: a `goto` to a label that `s` catches (`Stmt.catches`) runs `s`
+again from the label. -/
+def postG (ctx : Ctx Stmt) (env : C.Env) (f : Nat) (s : Stmt) :
+    Except Stop (Outcome × Mem) → Except Stop (Outcome × Mem)
+  | .ok (.goto l, m) =>
+    (if s.catches l then execStmt ctx env f s (some (.named l)) else pure (.goto l)) m
+  | x => x
+
+theorem bind_postG (f : Nat) (s : Stmt) (x : Except Stop (Outcome × Mem)) :
+    (x.bind fun p => (match p.fst with
+        | .goto l => (fun l o => if s.catches l then
+            execStmt ctx env f s (some (.named l)) else pure o) l p.fst
+        | o => pure o) p.snd) = postG ctx env f s x := by
+  rcases x with e | ⟨o, m'⟩
+  · rfl
+  · cases o <;> rfl
+
+theorem bind_nc (G : Ident → Outcome → M Outcome) (hG : ∀ l, G l (.goto l) = pure (.goto l))
+    (x : Except Stop (Outcome × Mem)) :
+    (x.bind fun p => (match p.fst with
+        | .goto l => G l p.fst
+        | o => pure o) p.snd) = x := by
+  rcases x with e | ⟨o, m'⟩
+  · rfl
+  · cases o with
+    | goto l => exact congrFun (hG l) m'
+    | _ => rfl
+
+theorem postG_nc {f : Nat} {s : Stmt} {x : Except Stop (Outcome × Mem)}
+    (h : ∀ l m, x = .ok (.goto l, m) → s.catches l = false) : postG ctx env f s x = x := by
+  rcases x with e | ⟨o, m'⟩
+  · rfl
+  · cases o with
+    | goto l => simp only [postG, h l m' rfl, Bool.false_eq_true, ↓reduceIte]; rfl
+    | _ => rfl
+
+theorem exec_seqG (f : Nat) (s1 s2 : Stmt) (m : Mem) :
+    execStmt ctx env (f + 1) (.seq s1 s2) none m = postG ctx env f (.seq s1 s2)
+      (match execStmt ctx env f s1 none m with
+       | .ok (.normal, m') => execStmt ctx env f s2 none m'
+       | r => r) := by
+  rw [execStmt]
+  simp only [bind, StateT.bind]
+  rcases execStmt ctx env f s1 none m with e | ⟨o, m1⟩
+  · rfl
+  · cases o with
+    | normal => exact bind_postG f _ _
+    | _ => rfl
+
+theorem exec_seqLG (f : Nat) (s1 s2 : Stmt) (l : Label) (m : Mem) :
+    execStmt ctx env (f + 1) (.seq s1 s2) (some l) m = postG ctx env f (.seq s1 s2)
+      (if s1.hasLabel l then
         match execStmt ctx env f s1 (some l) m with
         | .ok (.normal, m') => execStmt ctx env f s2 none m'
         | r => r
-      else execStmt ctx env f s2 (some l) m := by
+      else execStmt ctx env f s2 (some l) m) := by
   rw [execStmt]
   simp only [bind, StateT.bind]
-  cases hl : s1.hasLabel l
-  · simp only [Bool.false_eq_true, ↓reduceIte]
-    exact bind_hnd (fun l o => if (Stmt.seq s1 s2).catches l then
-      execStmt ctx env f (.seq s1 s2) (some (.named l)) else pure o) h3
+  cases s1.hasLabel l
+  · exact bind_postG f _ _
   · simp only [↓reduceIte, StateT.bind]
-    rcases hx : execStmt ctx env f s1 (some l) m with e | ⟨o, m1⟩
+    rcases execStmt ctx env f s1 (some l) m with e | ⟨o, m1⟩
     · rfl
-    · rw [hx] at h1
-      cases o with
-      | normal =>
-        exact bind_hnd (fun l o => if (Stmt.seq s1 s2).catches l then
-          execStmt ctx env f (.seq s1 s2) (some (.named l)) else pure o) (h2 m1)
-      | goto l => exact absurd rfl (h1 l m1)
+    · cases o with
+      | normal => exact bind_postG f _ _
       | _ => rfl
 
-theorem exec_iteL (f : Nat) (c : Expr) (s1 s2 : Stmt) (l : Label) (m : Mem)
-    (h : Tame (execStmt ctx env f (if s1.hasLabel l then s1 else s2) (some l) m)) :
-    execStmt ctx env (f + 1) (.ite c s1 s2) (some l) m =
-      execStmt ctx env f (if s1.hasLabel l then s1 else s2) (some l) m := by
+theorem exec_iteG (f : Nat) (c : Expr) (s1 s2 : Stmt) (m : Mem) :
+    execStmt ctx env (f + 1) (.ite c s1 s2) none m = postG ctx env f (.ite c s1 s2)
+      (match ccond ctx env f (some c) m with
+       | .error e => .error e
+       | .ok (b, m1) => execStmt ctx env f (if b then s1 else s2) none m1) := by
   rw [execStmt]
-  exact bind_hnd (fun l o => if (Stmt.ite c s1 s2).catches l then
-    execStmt ctx env f (.ite c s1 s2) (some (.named l)) else pure o) h
+  simp only [ccond, bind, StateT.bind, act]
+  rcases evalRv ctx env f c m with e | ⟨v, m1⟩
+  · rfl
+  · simp only [Except.bind]
+    rcases Interp.truth v m1 with e | ⟨b, m2⟩
+    · rfl
+    · exact bind_postG f _ _
 
-theorem exec_whileL (f : Nat) (c : Expr) (b : Stmt) (l : Label) (m : Mem)
-    (h1 : Tame (execStmt ctx env f b (some l) m))
-    (h2 : ∀ m', Tame (execStmt ctx env f (.while c b) none m')) :
+theorem exec_iteLG (f : Nat) (c : Expr) (s1 s2 : Stmt) (l : Label) (m : Mem) :
+    execStmt ctx env (f + 1) (.ite c s1 s2) (some l) m = postG ctx env f (.ite c s1 s2)
+      (execStmt ctx env f (if s1.hasLabel l then s1 else s2) (some l) m) := by
+  rw [execStmt]
+  exact bind_postG f _ _
+
+theorem exec_labeledG (f : Nat) (l : Label) (s : Stmt) (t : Option Label) (m : Mem) :
+    execStmt ctx env (f + 1) (.labeled l s) t m = postG ctx env f (.labeled l s)
+      (execStmt ctx env f s (match t with
+        | none => none
+        | some l' => if l == l' then none else some l') m) := by
+  cases t <;> (rw [execStmt]; exact bind_postG f _ _)
+
+theorem exec_whileN (f : Nat) (c : Expr) (b : Stmt) (m : Mem) :
+    execStmt ctx env (f + 1) (.while c b) none m =
+      match ccond ctx env f (some c) m with
+      | .error e => .error e
+      | .ok (false, m1) => .ok (.normal, m1)
+      | .ok (true, m1) =>
+        match execStmt ctx env f b none m1 with
+        | .ok (.brk, m2) => .ok (.normal, m2)
+        | .ok (.normal, m2) => execStmt ctx env f (.while c b) none m2
+        | .ok (.cont, m2) => execStmt ctx env f (.while c b) none m2
+        | r => r := by
+  rw [execStmt]
+  simp only [ccond, bind, StateT.bind, act]
+  rcases evalRv ctx env f c m with e | ⟨v, m1⟩
+  · rfl
+  · simp only [Except.bind]
+    rcases Interp.truth v m1 with e | ⟨bb, m2⟩
+    · rfl
+    · cases bb
+      · rfl
+      · simp only [↓reduceIte, StateT.bind]
+        rcases execStmt ctx env f b none m2 with e | ⟨o, m3⟩
+        · rfl
+        · cases o with
+          | normal | cont => exact bind_nc _ (fun _ => rfl) _
+          | _ => rfl
+
+
+theorem exec_whileLG (f : Nat) (c : Expr) (b : Stmt) (l : Label) (m : Mem) :
     execStmt ctx env (f + 1) (.while c b) (some l) m =
       match execStmt ctx env f b (some l) m with
       | .ok (.brk, m2) => .ok (.normal, m2)
@@ -71,19 +188,13 @@ theorem exec_whileL (f : Nat) (c : Expr) (b : Stmt) (l : Label) (m : Mem)
       | r => r := by
   rw [execStmt]
   simp only [bind, StateT.bind]
-  rcases hb : execStmt ctx env f b (some l) m with e | ⟨o, m2⟩
+  rcases execStmt ctx env f b (some l) m with e | ⟨o, m2⟩
   · rfl
-  · rw [hb] at h1
-    cases o with
-    | normal | cont =>
-      exact bind_hnd (fun l o => if (Stmt.while c b).catches l then
-        execStmt ctx env f (.while c b) (some (.named l)) else pure o) (h2 m2)
-    | goto l => exact absurd rfl (h1 l m2)
+  · cases o with
+    | normal | cont => exact bind_nc _ (fun _ => rfl) _
     | _ => rfl
 
-theorem exec_doT (f : Nat) (b : Stmt) (c : Expr) (t : Option Label) (m : Mem)
-    (h1 : Tame (execStmt ctx env f b t m))
-    (h2 : ∀ m', Tame (execStmt ctx env f (.doWhile b c) none m')) :
+theorem exec_doG (f : Nat) (b : Stmt) (c : Expr) (t : Option Label) (m : Mem) :
     execStmt ctx env (f + 1) (.doWhile b c) t m =
       match execStmt ctx env f b t m with
       | .ok (.brk, m2) => .ok (.normal, m2)
@@ -92,27 +203,79 @@ theorem exec_doT (f : Nat) (b : Stmt) (c : Expr) (t : Option Label) (m : Mem)
       | r => r := by
   rw [execStmt]
   simp only [bind, StateT.bind]
-  rcases hb : execStmt ctx env f b t m with e | ⟨o, m2⟩
+  rcases execStmt ctx env f b t m with e | ⟨o, m2⟩
   · rfl
-  · rw [hb] at h1
-    cases o with
+  · cases o with
     | normal | cont =>
       simp only [Except.bind, doNext, ccond, act, StateT.bind]
-      rcases hx : evalRv ctx env f c m2 with e | ⟨v, m3⟩
+      rcases evalRv ctx env f c m2 with e | ⟨v, m3⟩
       · rfl
       · simp only [bind, Except.bind]
-        rcases ht : Interp.truth v m3 with e | ⟨bb, m4⟩
+        rcases Interp.truth v m3 with e | ⟨bb, m4⟩
         · rfl
         · cases bb
           · rfl
-          · exact bind_hnd (fun l o => if (Stmt.doWhile b c).catches l then
-              execStmt ctx env f (.doWhile b c) (some (.named l)) else pure o) (h2 m4)
-    | goto l => exact absurd rfl (h1 l m2)
+          · exact bind_nc _ (fun _ => rfl) _
     | _ => rfl
 
-theorem exec_forL (f : Nat) (oc st : Option Expr) (b : Stmt) (l : Label) (m : Mem)
-    (h1 : Tame (execStmt ctx env f b (some l) m))
-    (h2 : ∀ m', Tame (execStmt ctx env f (.for oc st b) none m')) :
+theorem exec_forG (f : Nat) (oc st : Option Expr) (b : Stmt) (m : Mem) :
+    execStmt ctx env (f + 1) (.for oc st b) none m =
+      match ccond ctx env f oc m with
+      | .error e => .error e
+      | .ok (false, m1) => .ok (.normal, m1)
+      | .ok (true, m1) =>
+        match execStmt ctx env f b none m1 with
+        | .ok (.brk, m2) => .ok (.normal, m2)
+        | .ok (.normal, m2) => forNext ctx env f oc st b m2
+        | .ok (.cont, m2) => forNext ctx env f oc st b m2
+        | r => r := by
+  cases oc with
+  | none =>
+    rw [execStmt.eq_def]
+    dsimp only
+    simp only [ccond, bind, StateT.bind]
+    rcases execStmt ctx env f b none m with e | ⟨o, m2⟩
+    · rfl
+    · cases o with
+      | normal | cont =>
+        simp only [Except.bind, forNext, cstep]
+        cases st with
+        | none => exact bind_nc _ (fun _ => rfl) _
+        | some e =>
+          simp only [StateT.bind, effOf]
+          rcases evalRv ctx env f e m2 with e' | ⟨v, m3⟩
+          · rfl
+          · simp only [bind, Except.bind]
+            exact bind_nc _ (fun _ => rfl) _
+      | _ => rfl
+  | some c =>
+    rw [execStmt.eq_def]
+    dsimp only
+    simp only [ccond, bind, StateT.bind, act]
+    rcases evalRv ctx env f c m with e | ⟨v, m1⟩
+    · rfl
+    · simp only [Except.bind]
+      rcases Interp.truth v m1 with e | ⟨bb, m1'⟩
+      · rfl
+      · cases bb
+        · rfl
+        · simp only [↓reduceIte, StateT.bind]
+          rcases execStmt ctx env f b none m1' with e | ⟨o, m2⟩
+          · rfl
+          · cases o with
+            | normal | cont =>
+              simp only [bind, Except.bind, forNext, cstep]
+              cases st with
+              | none => exact bind_nc _ (fun _ => rfl) _
+              | some e =>
+                simp only [StateT.bind, effOf]
+                rcases evalRv ctx env f e m2 with e' | ⟨v, m3⟩
+                · rfl
+                · simp only [bind, Except.bind]
+                  exact bind_nc _ (fun _ => rfl) _
+            | _ => rfl
+
+theorem exec_forLG (f : Nat) (oc st : Option Expr) (b : Stmt) (l : Label) (m : Mem) :
     execStmt ctx env (f + 1) (.for oc st b) (some l) m =
       match execStmt ctx env f b (some l) m with
       | .ok (.brk, m2) => .ok (.normal, m2)
@@ -124,68 +287,39 @@ theorem exec_forL (f : Nat) (oc st : Option Expr) (b : Stmt) (l : Label) (m : Me
   | none =>
     dsimp only
     simp only [bind, StateT.bind]
-    rcases hb : execStmt ctx env f b (some l) m with e | ⟨o, m2⟩
+    rcases execStmt ctx env f b (some l) m with e | ⟨o, m2⟩
     · rfl
-    · rw [hb] at h1
-      cases o with
+    · cases o with
       | normal | cont =>
         simp only [Except.bind, forNext, cstep]
         cases st with
-        | none =>
-          exact bind_hnd (fun l o => if (Stmt.for none none b).catches l then
-            execStmt ctx env f (.for none none b) (some (.named l)) else pure o) (h2 m2)
+        | none => exact bind_nc _ (fun _ => rfl) _
         | some e =>
           simp only [StateT.bind, effOf]
-          rcases hx : evalRv ctx env f e m2 with e' | ⟨v, m3⟩
+          rcases evalRv ctx env f e m2 with e' | ⟨v, m3⟩
           · rfl
           · simp only [bind, Except.bind]
-            exact bind_hnd (fun l o => if (Stmt.for none (some e) b).catches l then
-              execStmt ctx env f (.for none (some e) b) (some (.named l)) else pure o) (h2 m3)
-      | goto l => exact absurd rfl (h1 l m2)
+            exact bind_nc _ (fun _ => rfl) _
       | _ => rfl
   | some c =>
     dsimp only
     simp only [bind, StateT.bind]
-    rcases hb : execStmt ctx env f b (some l) m with e | ⟨o, m2⟩
+    rcases execStmt ctx env f b (some l) m with e | ⟨o, m2⟩
     · rfl
-    · rw [hb] at h1
-      cases o with
+    · cases o with
       | normal | cont =>
         simp only [Except.bind, forNext, cstep]
         cases st with
-        | none =>
-          exact bind_hnd (fun l o => if (Stmt.for (some c) none b).catches l then
-            execStmt ctx env f (.for (some c) none b) (some (.named l)) else pure o) (h2 m2)
+        | none => exact bind_nc _ (fun _ => rfl) _
         | some e =>
           simp only [StateT.bind, effOf]
-          rcases hx : evalRv ctx env f e m2 with e' | ⟨v, m3⟩
+          rcases evalRv ctx env f e m2 with e' | ⟨v, m3⟩
           · rfl
           · simp only [bind, Except.bind]
-            exact bind_hnd (fun l o => if (Stmt.for (some c) (some e) b).catches l then
-              execStmt ctx env f (.for (some c) (some e) b) (some (.named l)) else pure o) (h2 m3)
-      | goto l => exact absurd rfl (h1 l m2)
+            exact bind_nc _ (fun _ => rfl) _
       | _ => rfl
 
-theorem exec_labeled (f : Nat) (l : Label) (s : Stmt) (t : Option Label) (m : Mem)
-    (h : Tame (execStmt ctx env f s (match t with
-      | none => none
-      | some l' => if l == l' then none else some l') m)) :
-    execStmt ctx env (f + 1) (.labeled l s) t m =
-      execStmt ctx env f s (match t with
-        | none => none
-        | some l' => if l == l' then none else some l') m := by
-  cases t with
-  | none =>
-    rw [execStmt]
-    exact bind_hnd (fun l' o => if (Stmt.labeled l s).catches l' then
-      execStmt ctx env f (.labeled l s) (some (.named l')) else pure o) h
-  | some l' =>
-    rw [execStmt]
-    exact bind_hnd (fun l'' o => if (Stmt.labeled l s).catches l'' then
-      execStmt ctx env f (.labeled l s) (some (.named l'')) else pure o) h
-
-theorem exec_switch (f : Nat) (k : IntKind) (e : Expr) (b : Stmt) (m : Mem)
-    (h : ∀ l m', Tame (execStmt ctx env f b (some l) m')) :
+theorem exec_switchG (f : Nat) (k : IntKind) (e : Expr) (b : Stmt) (m : Mem) :
     execStmt ctx env (f + 1) (.switch k e b) none m =
       match evalRv ctx env f e m with
       | .error x => .error x
@@ -199,223 +333,420 @@ theorem exec_switch (f : Nat) (k : IntKind) (e : Expr) (b : Stmt) (m : Mem)
           | r => r := by
   rw [execStmt]
   simp only [bind, StateT.bind]
-  rcases hx : evalRv ctx env f e m with x | ⟨v, m1⟩
+  rcases evalRv ctx env f e m with x | ⟨v, m1⟩
   · rfl
   · simp only [Except.bind, act]
-    rcases ht : switchTarget ctx.dm b v m1 with x | ⟨tl, m2⟩
+    rcases switchTarget ctx.dm b v m1 with x | ⟨tl, m2⟩
     · rfl
     · cases tl with
       | none => rfl
       | some l =>
         simp only [StateT.bind]
-        have := h l m2
-        rcases hb : execStmt ctx env f b (some l) m2 with x | ⟨o, m3⟩
+        rcases execStmt ctx env f b (some l) m2 with x | ⟨o, m3⟩
         · rfl
-        · rw [hb] at this
-          cases o with
-          | goto l' => exact absurd rfl (this l' m3)
-          | brk => rfl
-          | _ => rfl
+        · cases o <;> rfl
 
-theorem exec_switchL (f : Nat) (k : IntKind) (e : Expr) (b : Stmt) (l : Label) (m : Mem)
-    (h : Tame (execStmt ctx env f b (some l) m)) :
+theorem exec_switchLG (f : Nat) (k : IntKind) (e : Expr) (b : Stmt) (l : Label) (m : Mem) :
     execStmt ctx env (f + 1) (.switch k e b) (some l) m =
       match execStmt ctx env f b (some l) m with
       | .ok (.brk, m3) => .ok (.normal, m3)
       | r => r := by
   rw [execStmt]
   simp only [bind, StateT.bind]
-  rcases hb : execStmt ctx env f b (some l) m with x | ⟨o, m3⟩
+  rcases execStmt ctx env f b (some l) m with x | ⟨o, m3⟩
   · rfl
-  · rw [hb] at h
-    cases o with
-    | goto l' => exact absurd rfl (h l' m3)
-    | _ => rfl
+  · cases o <;> rfl
 
-theorem tame_zeroT (cs : Stmt) (t : Option Label) (m : Mem) :
-    Tame (execStmt ctx env 0 cs t m) := by
-  rw [execStmt]; exact tame_error _
+theorem exec_goto (f : Nat) (l : Ident) (m : Mem) :
+    execStmt ctx env (f + 1) (.goto l) none m = .ok (.goto l, m) := by
+  rw [execStmt]; rfl
 
-/-- A statement without labels, entered at one, passes no `goto` on. -/
-theorem tame_noLabel (s : Stmt)
-    (hs : s = .skip ∨ s = .break ∨ s = .continue ∨ ∃ e, s = .expr e) (f : Nat) (l : Label)
-    (m : Mem) : Tame (execStmt ctx env f s (some l) m) := by
-  cases f with
-  | zero => exact tame_zeroT _ _ _
-  | succ g =>
-    intro l' m' h
-    rw [execStmt.eq_def] at h
-    rcases hs with rfl | rfl | rfl | ⟨e, rfl⟩ <;>
-      simp [act, stuck, bind, StateT.bind, Except.bind, throw, throwThe, MonadExceptOf.throw,
-        StateT.lift] at h
+theorem exec_ret (f : Nat) (m : Mem) :
+    execStmt ctx env (f + 1) (.return none) none m = .ok (.ret none, m) := by
+  rw [execStmt]; rfl
 
-theorem skip_tame (f : Nat) (t : Option Label) (m : Mem) :
-    Tame (execStmt ctx env f .skip t m) := by
-  cases t with
-  | none => exact (agree_skip (ctx := ctx) (env := env)).tame f m
-  | some l => exact tame_noLabel _ (.inl rfl) f l m
+theorem exec_upL {cs : Stmt} {f g : Nat} {t : Option Label} {m : Mem} {r : LRes}
+    (h : execStmt ctx env f cs t m = lcoreOut r) (hr : r.bad = false) (hfg : f ≤ g) :
+    execStmt ctx env g cs t m = lcoreOut r := by
+  rw [execStmt_mono env cs t hfg m (by rw [h]; exact lcoreOut_ne hr), h]
 
-theorem exec_upT {cs : Stmt} {f g : Nat} {t : Option Label} {m : Mem} {r : SRes}
-    (h : execStmt ctx env f cs t m = coreOut r) (hr : r ≠ .unseq) (hfg : f ≤ g) :
-    execStmt ctx env g cs t m = coreOut r := by
-  rw [execStmt_mono env cs t hfg m (by rw [h]; exact coreOut_ne hr), h]
+/-! ## A `goto` out of a statement -/
+
+/-- A `goto` that ends an execution of `st` with `r` has its label
+outside `st`. -/
+def Esc (dm : DataModel) (st : Ast.Stmt) (r : LRes) : Prop :=
+  ∀ l m, r = .jump (.goto l) m → hasL dm (.named l) st = false
+
+/-- `Esc` for block items. -/
+def EscI (dm : DataModel) (items : List Ast.BlockItem) (r : LRes) : Prop :=
+  ∀ l m, r = .jump (.goto l) m → hasLI dm (.named l) items = false
+
+mutual
+theorem LRun.esc : ∀ {m st t r}, LRun dm σ m st t r → Esc dm st r
+  | _, _, _, _, .run _ hc => LCatch.esc hc
+
+theorem LCatch.esc : ∀ {st r0 r}, LCatch dm σ st r0 r → Esc dm st r
+  | _, _, _, .pass h => h
+  | _, _, _, .again _ hr => LRun.esc hr
+end
+
+mutual
+theorem LItemsRun.esc : ∀ {m items t r}, LItemsRun dm σ m items t r → EscI dm items r
+  | _, _, _, _, .run _ hc => LCatchI.esc hc
+
+theorem LCatchI.esc : ∀ {items r0 r}, LCatchI dm σ items r0 r → EscI dm items r
+  | _, _, _, .pass h => h
+  | _, _, _, .again _ hr => LItemsRun.esc hr
+end
+
+theorem esc_ret {st : Ast.Stmt} {m : Mem} : Esc dm st (.jump .ret m) := by
+  intro _ _ h; cases h
+
+theorem esc_ok {st : Ast.Stmt} {o : Out} {m : Mem} : Esc dm st (.ok o m) := by
+  intro _ _ h; cases h
+
+theorem escI_ok {items : List Ast.BlockItem} {o : Out} {m : Mem} : EscI dm items (.ok o m) := by
+  intro _ _ h; cases h
 
 /-! ## Agreement -/
 
-/-- A target of the `switch` whose promoted type is `k`. -/
+/-- A target of the `switch` whose promoted type is `k`, or an ordinary
+label. -/
 def TgtOk (k : IntKind) : Option Tgt → Prop
   | some (.case k' _) => k' = k
   | _ => True
 
-theorem brkN_failed {r : SRes} (h : (brkN r).failed = false) : r.failed = false := by
-  rcases r with ⟨o, m⟩ | u | _ <;> first | rfl | (cases o <;> rfl) | cases h
+/-- The memory an execution ends with is small. -/
+def SmallL (dm : DataModel) : LRes → Prop
+  | .ok _ m | .jump _ m => Small dm m
+  | _ => True
 
-theorem brkN_small {r : SRes} (h : SmallR dm r) : SmallR dm (brkN r) := by
-  rcases r with ⟨o, m⟩ | u | _
+theorem brkN_bad {r : LRes} (h : (brkN r).bad = false) : r.bad = false := by
+  rcases r with ⟨o, m⟩ | ⟨j, m⟩ | u | _ <;> first | rfl | (cases o <;> rfl) | cases h
+
+theorem brkN_small {r : LRes} (h : SmallL dm r) : SmallL dm (brkN r) := by
+  rcases r with ⟨o, m⟩ | ⟨j, m⟩ | u | _
   · cases o <;> exact h
+  · exact h
   · trivial
   · trivial
 
-theorem coreOut_brkN (r : SRes) :
-    (match coreOut r with
+theorem lcoreOut_brkN (r : LRes) :
+    (match lcoreOut r with
       | .ok (.brk, m3) => .ok (.normal, m3)
-      | r => r) = coreOut (brkN r) := by
-  rcases r with ⟨o, m⟩ | u | _
+      | r => r) = lcoreOut (brkN r) := by
+  rcases r with ⟨o, m⟩ | ⟨j, m⟩ | u | _
   · cases o <;> rfl
+  · cases j <;> rfl
   · rfl
   · rfl
+
+theorem esc_brkN {st : Ast.Stmt} {r : LRes} (h : ∀ l m, brkN r = .jump (.goto l) m → r = brkN r)
+    (he : Esc dm st r) : Esc dm st (brkN r) := by
+  intro l m hr; exact he l m ((h l m hr).trans hr)
+
+theorem brkN_goto {r : LRes} {l : String} {m : Mem} (h : brkN r = .jump (.goto l) m) :
+    r = .jump (.goto l) m := by
+  rcases r with ⟨o, m'⟩ | ⟨j, m'⟩ | u | _
+  · cases o <;> cases h
+  · exact h
+  · cases h
+  · cases h
+
+theorem lcoreOut_goto {r : LRes} {l : String} {m : Mem} (h : lcoreOut r = .ok (.goto l, m)) :
+    r = .jump (.goto l) m := by
+  rcases r with ⟨o, m'⟩ | ⟨j, m'⟩ | u | _
+  · cases o <;> cases h
+  · cases j with
+    | ret => cases h
+    | goto l' => simp only [lcoreOut, Except.ok.injEq, Prod.mk.injEq, Outcome.goto.injEq] at h
+                 obtain ⟨rfl, rfl⟩ := h; rfl
+  · cases h
+  · cases h
+
+/-- A failed execution that is not a failure is a jump. -/
+theorem failed_jump {r : LRes} (h1 : r.failed = true) (h2 : r.bad = false) :
+    ∃ j m, r = .jump j m := by
+  rcases r with ⟨o, m⟩ | ⟨j, m⟩ | u | _
+  · cases h1
+  · exact ⟨j, m, rfl⟩
+  · cases h2
+  · cases h2
+
+/-- A loop passes a jump out of its body on. -/
+theorem loop_jump {r : LRes} (h1 : r.failed = true) (h2 : r.bad = false)
+    (A B C : Mem → Except Stop (Outcome × Mem)) :
+    (match lcoreOut r with
+      | .ok (.brk, m2) => A m2
+      | .ok (.normal, m2) => B m2
+      | .ok (.cont, m2) => C m2
+      | x => x) = lcoreOut r := by
+  obtain ⟨j, m, rfl⟩ := failed_jump h1 h2
+  cases j <;> rfl
 
 /-- The core statement `cs` and the statement `st`, in the body of a
-`switch` of promoted type `k`: the core gives each result that completes
-of `st` from a small memory, from its beginning or from a label of the
-`switch`; it has the labels `st` has, and its `case` labels are values
-of type `k`; and it passes no `goto` on. -/
+`switch` of promoted type `k`: the core gives each result of `st` that
+is not a failure, from a small memory, from its beginning or from a label
+of the `switch` or an ordinary label; it has the labels `st` has; and its
+`case` labels are values of type `k`. -/
 structure AgreeL (dm : DataModel) (σ : PEnv) (k : IntKind) (ctx : Ctx Stmt) (env : C.Env)
     (cs : Stmt) (st : Ast.Stmt) : Prop where
-  fwd : ∀ m t r, Small dm m → LExec dm σ m st t r → TgtOk k t → r.failed = false →
-    SmallR dm r ∧ ∃ f, execStmt ctx env f cs (t.map Tgt.core) m = coreOut r
-  tame : ∀ f t m, Tame (execStmt ctx env f cs t m)
+  fwd : ∀ m t r, Small dm m → LRun dm σ m st t r → TgtOk k t → r.bad = false →
+    SmallL dm r ∧ ∃ f, execStmt ctx env f cs (t.map Tgt.core) m = lcoreOut r
   lab : ∀ t, TgtOk k (some t) → cs.hasLabel t.core = hasL dm t st
   caseIn : ∀ v, cs.hasLabel (.caseOf v) = true → dm.inRange k v
 
 /-- `AgreeL` for block items. -/
 structure AgreeLI (dm : DataModel) (σ : PEnv) (k : IntKind) (ctx : Ctx Stmt) (env : C.Env)
     (cs : Stmt) (items : List Ast.BlockItem) : Prop where
-  fwd : ∀ m t r, Small dm m → LItems dm σ m items t r → TgtOk k t → r.failed = false →
-    SmallR dm r ∧ ∃ f, execStmt ctx env f cs (t.map Tgt.core) m = coreOut r
-  tame : ∀ f t m, Tame (execStmt ctx env f cs t m)
+  fwd : ∀ m t r, Small dm m → LItemsRun dm σ m items t r → TgtOk k t → r.bad = false →
+    SmallL dm r ∧ ∃ f, execStmt ctx env f cs (t.map Tgt.core) m = lcoreOut r
   lab : ∀ t, TgtOk k (some t) → cs.hasLabel t.core = hasLI dm t items
   caseIn : ∀ v, cs.hasLabel (.caseOf v) = true → dm.inRange k v
 
 theorem AgreeL.fwdN {k : IntKind} {cs : Stmt} {st : Ast.Stmt} (h : AgreeL dm σ k ctx env cs st)
-    {m : Mem} {r : SRes} (hm : Small dm m) (hr : LExec dm σ m st none r) (hf : r.failed = false) :
-    SmallR dm r ∧ ∃ f, execStmt ctx env f cs none m = coreOut r :=
+    {m : Mem} {r : LRes} (hm : Small dm m) (hr : LRun dm σ m st none r) (hf : r.bad = false) :
+    SmallL dm r ∧ ∃ f, execStmt ctx env f cs none m = lcoreOut r :=
   h.fwd m none r hm hr trivial hf
 
 theorem AgreeL.fwdS {k : IntKind} {cs : Stmt} {st : Ast.Stmt} (h : AgreeL dm σ k ctx env cs st)
-    {m : Mem} {g : Tgt} {r : SRes} (hm : Small dm m) (hr : LExec dm σ m st (some g) r)
-    (hk : TgtOk k (some g)) (hf : r.failed = false) :
-    SmallR dm r ∧ ∃ f, execStmt ctx env f cs (some g.core) m = coreOut r :=
+    {m : Mem} {g : Tgt} {r : LRes} (hm : Small dm m) (hr : LRun dm σ m st (some g) r)
+    (hk : TgtOk k (some g)) (hf : r.bad = false) :
+    SmallL dm r ∧ ∃ f, execStmt ctx env f cs (some g.core) m = lcoreOut r :=
   h.fwd m (some g) r hm hr hk hf
 
-theorem tgt_core_ne_named (t : Tgt) (l : Ident) : (Label.named l == t.core) = false := by
-  cases t <;> rfl
+/-- What a statement whose core statement catches no `goto` its
+execution passes on needs: the core gives each result of an execution
+(`LExec`), and a `goto` that ends it has its label outside the
+statement. -/
+def RawN (dm : DataModel) (σ : PEnv) (k : IntKind) (ctx : Ctx Stmt) (env : C.Env)
+    (cs : Stmt) (st : Ast.Stmt) : Prop :=
+  ∀ m t r, Small dm m → LExec dm σ m st t r → TgtOk k t → r.bad = false →
+    SmallL dm r ∧ Esc dm st r ∧ ∃ f, execStmt ctx env f cs (t.map Tgt.core) m = lcoreOut r
 
-theorem agreeL_null {k : IntKind} : AgreeL dm σ k ctx env .skip (.expr none) where
-  fwd m t r hm hr _ _ := by cases hr; exact ⟨hm, 1, exec_skip 0 m⟩
-  tame := skip_tame
-  lab _ _ := rfl
-  caseIn _ h := by cases h
+/-- `RawN` for block items. -/
+def RawNI (dm : DataModel) (σ : PEnv) (k : IntKind) (ctx : Ctx Stmt) (env : C.Env)
+    (cs : Stmt) (items : List Ast.BlockItem) : Prop :=
+  ∀ m t r, Small dm m → LItems dm σ m items t r → TgtOk k t → r.bad = false →
+    SmallL dm r ∧ EscI dm items r ∧ ∃ f, execStmt ctx env f cs (t.map Tgt.core) m = lcoreOut r
 
-theorem agreeL_break {k : IntKind} : AgreeL dm σ k ctx env .break .break where
-  fwd m t r hm hr _ _ := by cases hr; exact ⟨hm, 1, exec_break 0 m⟩
-  tame f t m := by
-    cases t with
-    | none => exact (agreeP_break (dm := dm) (σ := σ) (ctx := ctx) (env := env)).tame f m
-    | some l => exact tame_noLabel _ (.inr (.inl rfl)) f l m
-  lab _ _ := rfl
-  caseIn _ h := by cases h
+theorem AgreeL.ofN {k : IntKind} {cs : Stmt} {st : Ast.Stmt} (h : RawN dm σ k ctx env cs st)
+    (hl : ∀ t, TgtOk k (some t) → cs.hasLabel t.core = hasL dm t st)
+    (hc : ∀ v, cs.hasLabel (.caseOf v) = true → dm.inRange k v) : AgreeL dm σ k ctx env cs st where
+  fwd m t r hm hr hk hf := by
+    cases hr with
+    | run h0 hcat =>
+      cases hcat with
+      | pass _ => obtain ⟨a, -, b⟩ := h m t r hm h0 hk hf; exact ⟨a, b⟩
+      | again hl' _ =>
+        obtain ⟨-, he, -⟩ := h m t _ hm h0 hk rfl
+        rw [he _ _ rfl] at hl'; cases hl'
+  lab := hl
+  caseIn := hc
 
-theorem agreeL_continue {k : IntKind} : AgreeL dm σ k ctx env .continue .continue where
-  fwd m t r hm hr _ _ := by cases hr; exact ⟨hm, 1, exec_continue 0 m⟩
-  tame f t m := by
-    cases t with
-    | none => exact (agreeP_continue (dm := dm) (σ := σ) (ctx := ctx) (env := env)).tame f m
-    | some l => exact tame_noLabel _ (.inr (.inr (.inl rfl))) f l m
-  lab _ _ := rfl
-  caseIn _ h := by cases h
+theorem AgreeLI.ofN {k : IntKind} {cs : Stmt} {items : List Ast.BlockItem}
+    (h : RawNI dm σ k ctx env cs items)
+    (hl : ∀ t, TgtOk k (some t) → cs.hasLabel t.core = hasLI dm t items)
+    (hc : ∀ v, cs.hasLabel (.caseOf v) = true → dm.inRange k v) :
+    AgreeLI dm σ k ctx env cs items where
+  fwd m t r hm hr hk hf := by
+    cases hr with
+    | run h0 hcat =>
+      cases hcat with
+      | pass _ => obtain ⟨a, -, b⟩ := h m t r hm h0 hk hf; exact ⟨a, b⟩
+      | again hl' _ =>
+        obtain ⟨-, he, -⟩ := h m t _ hm h0 hk rfl
+        rw [he _ _ rfl] at hl'; cases hl'
+  lab := hl
+  caseIn := hc
+
+/-- What a statement whose core statement catches a `goto` to a label
+in it needs: the core runs the statement and then catches a `goto` to
+a label in it (`postG`). -/
+def RawC (dm : DataModel) (σ : PEnv) (k : IntKind) (ctx : Ctx Stmt) (env : C.Env)
+    (cs : Stmt) (st : Ast.Stmt) : Prop :=
+  ∀ m t r, Small dm m → LExec dm σ m st t r → TgtOk k t → r.bad = false →
+    SmallL dm r ∧
+    (∀ l m1, r = .jump (.goto l) m1 → hasL dm (.named l) st = true → cs.catches l = true) ∧
+    ∃ g, ∀ f, g ≤ f → execStmt ctx env (f + 1) cs (t.map Tgt.core) m =
+      postG ctx env f cs (lcoreOut r)
+
+/-- `RawC` for block items. -/
+def RawCI (dm : DataModel) (σ : PEnv) (k : IntKind) (ctx : Ctx Stmt) (env : C.Env)
+    (cs : Stmt) (items : List Ast.BlockItem) : Prop :=
+  ∀ m t r, Small dm m → LItems dm σ m items t r → TgtOk k t → r.bad = false →
+    SmallL dm r ∧
+    (∀ l m1, r = .jump (.goto l) m1 → hasLI dm (.named l) items = true → cs.catches l = true) ∧
+    ∃ g, ∀ f, g ≤ f → execStmt ctx env (f + 1) cs (t.map Tgt.core) m =
+      postG ctx env f cs (lcoreOut r)
+
+theorem postG_pass {f : Nat} {cs : Stmt} {r : LRes} {P : String → Bool}
+    (hp : ∀ l, cs.catches l = true → P l = true)
+    (hpass : ∀ l m, r = .jump (.goto l) m → P l = false) :
+    postG ctx env f cs (lcoreOut r) = lcoreOut r := by
+  refine postG_nc fun l m he => ?_
+  cases hcs : cs.catches l
+  · rfl
+  · have := hp l hcs
+    rw [hpass l m (lcoreOut_goto he)] at this
+    cases this
+
+mutual
+theorem runC_fwd {k : IntKind} {cs : Stmt} {st : Ast.Stmt} (hraw : RawC dm σ k ctx env cs st)
+    (hp : ∀ l, cs.catches l = true → hasL dm (.named l) st = true) :
+    ∀ {m s t r}, LRun dm σ m s t r → s = st → Small dm m → TgtOk k t → r.bad = false →
+      SmallL dm r ∧ ∃ f, execStmt ctx env f cs (t.map Tgt.core) m = lcoreOut r
+  | _, _, _, _, .run h0 hc, rfl => fun hm hk hf => catchC_fwd hraw hp hc rfl hm hk h0 hf
+
+theorem catchC_fwd {k : IntKind} {cs : Stmt} {st : Ast.Stmt} (hraw : RawC dm σ k ctx env cs st)
+    (hp : ∀ l, cs.catches l = true → hasL dm (.named l) st = true) :
+    ∀ {s r0 r}, LCatch dm σ s r0 r → s = st → ∀ {m t}, Small dm m → TgtOk k t →
+      LExec dm σ m st t r0 → r.bad = false →
+      SmallL dm r ∧ ∃ f, execStmt ctx env f cs (t.map Tgt.core) m = lcoreOut r
+  | _, _, _, .pass hpass, rfl => fun hm hk h0 hf => by
+    obtain ⟨hs, -, g, hg⟩ := hraw _ _ _ hm h0 hk hf
+    refine ⟨hs, g + 1, ?_⟩
+    rw [hg g (Nat.le_refl _)]
+    exact postG_pass hp hpass
+  | _, _, _, .again (l := l) (m := m1) hl hrun, rfl => fun hm hk h0 hf => by
+    obtain ⟨hs, hcat, g, hg⟩ := hraw _ _ _ hm h0 hk rfl
+    obtain ⟨hr, g2, hg2⟩ := runC_fwd hraw hp hrun rfl hs trivial hf
+    refine ⟨hr, max g g2 + 1, ?_⟩
+    rw [hg _ (Nat.le_max_left _ _)]
+    simp only [lcoreOut, postG, hcat l m1 rfl hl, ↓reduceIte]
+    exact exec_upL hg2 hf (Nat.le_max_right _ _)
+end
+
+mutual
+theorem runCI_fwd {k : IntKind} {cs : Stmt} {items : List Ast.BlockItem}
+    (hraw : RawCI dm σ k ctx env cs items)
+    (hp : ∀ l, cs.catches l = true → hasLI dm (.named l) items = true) :
+    ∀ {m s t r}, LItemsRun dm σ m s t r → s = items → Small dm m → TgtOk k t → r.bad = false →
+      SmallL dm r ∧ ∃ f, execStmt ctx env f cs (t.map Tgt.core) m = lcoreOut r
+  | _, _, _, _, .run h0 hc, rfl => fun hm hk hf => catchCI_fwd hraw hp hc rfl hm hk h0 hf
+
+theorem catchCI_fwd {k : IntKind} {cs : Stmt} {items : List Ast.BlockItem}
+    (hraw : RawCI dm σ k ctx env cs items)
+    (hp : ∀ l, cs.catches l = true → hasLI dm (.named l) items = true) :
+    ∀ {s r0 r}, LCatchI dm σ s r0 r → s = items → ∀ {m t}, Small dm m → TgtOk k t →
+      LItems dm σ m items t r0 → r.bad = false →
+      SmallL dm r ∧ ∃ f, execStmt ctx env f cs (t.map Tgt.core) m = lcoreOut r
+  | _, _, _, .pass hpass, rfl => fun hm hk h0 hf => by
+    obtain ⟨hs, -, g, hg⟩ := hraw _ _ _ hm h0 hk hf
+    refine ⟨hs, g + 1, ?_⟩
+    rw [hg g (Nat.le_refl _)]
+    exact postG_pass hp hpass
+  | _, _, _, .again (l := l) (m := m1) hl hrun, rfl => fun hm hk h0 hf => by
+    obtain ⟨hs, hcat, g, hg⟩ := hraw _ _ _ hm h0 hk rfl
+    obtain ⟨hr, g2, hg2⟩ := runCI_fwd hraw hp hrun rfl hs trivial hf
+    refine ⟨hr, max g g2 + 1, ?_⟩
+    rw [hg _ (Nat.le_max_left _ _)]
+    simp only [lcoreOut, postG, hcat l m1 rfl hl, ↓reduceIte]
+    exact exec_upL hg2 hf (Nat.le_max_right _ _)
+end
+
+theorem AgreeL.ofC {k : IntKind} {cs : Stmt} {st : Ast.Stmt} (h : RawC dm σ k ctx env cs st)
+    (hp : ∀ l, cs.catches l = true → hasL dm (.named l) st = true)
+    (hl : ∀ t, TgtOk k (some t) → cs.hasLabel t.core = hasL dm t st)
+    (hc : ∀ v, cs.hasLabel (.caseOf v) = true → dm.inRange k v) : AgreeL dm σ k ctx env cs st where
+  fwd _ _ _ hm hr hk hf := runC_fwd h hp hr rfl hm hk hf
+  lab := hl
+  caseIn := hc
+
+theorem AgreeLI.ofC {k : IntKind} {cs : Stmt} {items : List Ast.BlockItem}
+    (h : RawCI dm σ k ctx env cs items)
+    (hp : ∀ l, cs.catches l = true → hasLI dm (.named l) items = true)
+    (hl : ∀ t, TgtOk k (some t) → cs.hasLabel t.core = hasLI dm t items)
+    (hc : ∀ v, cs.hasLabel (.caseOf v) = true → dm.inRange k v) :
+    AgreeLI dm σ k ctx env cs items where
+  fwd _ _ _ hm hr hk hf := runCI_fwd h hp hr rfl hm hk hf
+  lab := hl
+  caseIn := hc
+
+/-! ## Statements -/
+
+theorem agreeL_null {k : IntKind} : AgreeL dm σ k ctx env .skip (.expr none) :=
+  AgreeL.ofN (fun m t r hm hr _ _ => by cases hr; exact ⟨hm, esc_ok, 1, exec_skip 0 m⟩)
+    (fun _ _ => rfl) (fun _ h => by cases h)
+
+theorem agreeL_break {k : IntKind} : AgreeL dm σ k ctx env .break .break :=
+  AgreeL.ofN (fun m t r hm hr _ _ => by cases hr; exact ⟨hm, esc_ok, 1, exec_break 0 m⟩)
+    (fun _ _ => rfl) (fun _ h => by cases h)
+
+theorem agreeL_continue {k : IntKind} : AgreeL dm σ k ctx env .continue .continue :=
+  AgreeL.ofN (fun m t r hm hr _ _ => by cases hr; exact ⟨hm, esc_ok, 1, exec_continue 0 m⟩)
+    (fun _ _ => rfl) (fun _ h => by cases h)
+
+theorem agreeL_goto {k : IntKind} {l : Ident} : AgreeL dm σ k ctx env (.goto l) (.goto l) :=
+  AgreeL.ofN (fun m t r hm hr _ _ => by
+      cases hr; exact ⟨hm, fun _ _ _ => rfl, 1, exec_goto 0 l m⟩)
+    (fun _ _ => rfl) (fun _ h => by cases h)
+
+theorem agreeL_ret {k : IntKind} : AgreeL dm σ k ctx env (.return none) (.return none) :=
+  AgreeL.ofN (fun m t r hm hr _ _ => by cases hr; exact ⟨hm, esc_ret, 1, exec_ret 0 m⟩)
+    (fun _ _ => rfl) (fun _ h => by cases h)
 
 theorem agreeL_expr {k : IntKind} {ce : Expr} {e : Ast.Expr}
     (hs : StepP dm σ ctx env (some ce) (some e)) :
-    AgreeL dm σ k ctx env (.expr ce) (.expr (some e)) where
-  fwd m t r hm hr _ hf := by
-    obtain ⟨N, hN⟩ := hs
-    cases hr with
-    | expr he =>
-      obtain ⟨hsm, hc⟩ := hN N (Nat.le_refl _) m hm _ he
-      exact ⟨hsm, N + 1, by rw [Option.map_none, exec_expr', hc]; rfl⟩
-    | exprErr he => rw [ofErr_failed] at hf; cases hf
-  tame f t m := by
-    cases t with
-    | none => exact (agreeP_expr (dm := dm) (σ := σ) hs).tame f m
-    | some l => exact tame_noLabel _ (.inr (.inr (.inr ⟨_, rfl⟩))) f l m
-  lab _ _ := rfl
-  caseIn _ h := by cases h
+    AgreeL dm σ k ctx env (.expr ce) (.expr (some e)) :=
+  AgreeL.ofN (fun m t r hm hr _ hf => by
+      obtain ⟨N, hN⟩ := hs
+      cases hr with
+      | expr he =>
+        obtain ⟨hsm, hc⟩ := hN N (Nat.le_refl _) m hm _ he
+        exact ⟨hsm, esc_ok, N + 1, by rw [Option.map_none, exec_expr', hc]; rfl⟩
+      | exprErr he => rw [lofErr_bad] at hf; cases hf)
+    (fun _ _ => rfl) (fun _ h => by cases h)
 
 theorem agreeL_ifElse {k : IntKind} {ce : Expr} {c : Ast.Expr} {ct cf : Stmt} {t e : Ast.Stmt}
     (hc : CondP dm σ ctx env (some ce) (some c))
     (ht : AgreeL dm σ k ctx env ct t) (he : AgreeL dm σ k ctx env cf e) :
-    AgreeL dm σ k ctx env (.ite ce ct cf) (.ifElse c t e) where
-  fwd m g r hm hr hk hf := by
+    AgreeL dm σ k ctx env (.ite ce ct cf) (.ifElse c t e) := by
+  have hcat : ∀ l, (Stmt.ite ce ct cf).catches l = hasL dm (.named l) (.ifElse c t e) := by
+    intro l
+    have h1 := ht.lab (.named l) trivial
+    have h2 := he.lab (.named l) trivial
+    simp only [Tgt.core] at h1 h2
+    simp only [Stmt.catches, Stmt.hasLabel, hasL, h1, h2]
+  refine AgreeL.ofC (fun m g r hm hr hk hf => ?_) (fun l h => (hcat l) ▸ h)
+    (fun g hk => by simp [Stmt.hasLabel, hasL, ht.lab g hk, he.lab g hk]) ?_
+  · refine (fun h => ?_) (hr : LExec dm σ m (.ifElse c t e) g r)
     obtain ⟨N, hN⟩ := id hc
-    cases hr with
+    have hc' : ∀ l m1, r = .jump (.goto l) m1 → hasL dm (.named l) (.ifElse c t e) = true →
+        (Stmt.ite ce ct cf).catches l = true := fun l _ _ h => (hcat l).trans h
+    cases h with
     | ifElseT hv hx h =>
       obtain ⟨hsm, -⟩ := hN N (Nat.le_refl _) m hm _ _ hv
-      obtain ⟨hr, g, hg⟩ := ht.fwd _ none r hsm h trivial hf
-      obtain ⟨-, hcc⟩ := hN (max N g) (Nat.le_max_left _ _) m hm _ _ hv
-      refine ⟨hr, max N g + 1, ?_⟩
-      rw [Option.map_none, exec_ite' _ _ _ _ _ (ht.tame _ none) (he.tame _ none), hcc]
+      obtain ⟨hr, g, hg⟩ := ht.fwdN hsm h hf
+      refine ⟨hr, hc', max N g, fun f hfg => ?_⟩
+      obtain ⟨-, hcc⟩ := hN f (by omega) m hm _ _ hv
+      rw [Option.map_none, exec_iteG, hcc]
       simp only [show (_ != (0 : Int)) = true by simpa using hx, ↓reduceIte]
-      exact exec_upT hg (ne_unseq hf) (Nat.le_max_right _ _)
+      rw [exec_upL hg hf (by omega)]
     | ifElseF hv h =>
       obtain ⟨hsm, -⟩ := hN N (Nat.le_refl _) m hm _ _ hv
-      obtain ⟨hr, g, hg⟩ := he.fwd _ none r hsm h trivial hf
-      obtain ⟨-, hcc⟩ := hN (max N g) (Nat.le_max_left _ _) m hm _ _ hv
-      refine ⟨hr, max N g + 1, ?_⟩
-      rw [Option.map_none, exec_ite' _ _ _ _ _ (ht.tame _ none) (he.tame _ none), hcc]
-      exact exec_upT hg (ne_unseq hf) (Nat.le_max_right _ _)
-    | ifElseErr hv => rw [ofErr_failed] at hf; cases hf
+      obtain ⟨hr, g, hg⟩ := he.fwdN hsm h hf
+      refine ⟨hr, hc', max N g, fun f hfg => ?_⟩
+      obtain ⟨-, hcc⟩ := hN f (by omega) m hm _ _ hv
+      rw [Option.map_none, exec_iteG, hcc]
+      simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte]
+      rw [exec_upL hg hf (by omega)]
+    | ifElseErr hv => rw [lofErr_bad] at hf; cases hf
     | @ifElseL1 _ _ _ _ g' _ hl h =>
-      obtain ⟨hr, g, hg⟩ := ht.fwd _ _ r hm h hk hf
-      refine ⟨hr, g + 1, ?_⟩
+      obtain ⟨hr, g, hg⟩ := ht.fwdS hm h hk hf
+      refine ⟨hr, hc', g, fun f hfg => ?_⟩
       have hl' : ct.hasLabel g'.core = true := (ht.lab g' hk).trans hl
-      rw [Option.map_some, exec_iteL _ _ _ _ _ _ (by rw [hl']; exact ht.tame _ _ _), hl']
-      exact hg
+      rw [Option.map_some, exec_iteLG, hl']
+      simp only [↓reduceIte]
+      rw [exec_upL hg hf hfg]
     | @ifElseL2 _ _ _ _ g' _ hl h =>
-      obtain ⟨hr, g, hg⟩ := he.fwd _ _ r hm h hk hf
-      refine ⟨hr, g + 1, ?_⟩
+      obtain ⟨hr, g, hg⟩ := he.fwdS hm h hk hf
+      refine ⟨hr, hc', g, fun f hfg => ?_⟩
       have hl' : ct.hasLabel g'.core = false := (ht.lab g' hk).trans hl
-      rw [Option.map_some, exec_iteL _ _ _ _ _ _ (by rw [hl']; exact he.tame _ _ _), hl']
-      exact hg
-  tame f t m := by
-    cases f with
-    | zero => exact tame_zeroT _ _ _
-    | succ g =>
-      cases t with
-      | none =>
-        rw [exec_ite' _ _ _ _ _ (ht.tame _ none) (he.tame _ none)]
-        rcases ccond ctx env g (some ce) m with x | ⟨b, m1⟩
-        · exact tame_error _
-        · cases b
-          · exact he.tame g none m1
-          · exact ht.tame g none m1
-      | some l =>
-        rw [exec_iteL _ _ _ _ _ _ (by split <;> first | exact ht.tame _ _ _ | exact he.tame _ _ _)]
-        split
-        · exact ht.tame _ _ _
-        · exact he.tame _ _ _
-  lab g hk := by simp [Stmt.hasLabel, hasL, ht.lab g hk, he.lab g hk]
-  caseIn v h := by
+      rw [Option.map_some, exec_iteLG, hl']
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      rw [exec_upL hg hf hfg]
+  · intro v h
     simp only [Stmt.hasLabel, Bool.or_eq_true] at h
     rcases h with h | h
     · exact ht.caseIn v h
@@ -423,169 +754,166 @@ theorem agreeL_ifElse {k : IntKind} {ce : Expr} {c : Ast.Expr} {ct cf : Stmt} {t
 
 theorem agreeL_ifThen {k : IntKind} {ce : Expr} {c : Ast.Expr} {ct : Stmt} {t : Ast.Stmt}
     (hc : CondP dm σ ctx env (some ce) (some c)) (ht : AgreeL dm σ k ctx env ct t) :
-    AgreeL dm σ k ctx env (.ite ce ct .skip) (.ifThen c t) where
-  fwd m g r hm hr hk hf := by
-    obtain ⟨N, hN⟩ := id hc
+    AgreeL dm σ k ctx env (.ite ce ct .skip) (.ifThen c t) := by
+  have hcat : ∀ l, (Stmt.ite ce ct .skip).catches l = hasL dm (.named l) (.ifThen c t) := by
+    intro l
+    have h1 := ht.lab (.named l) trivial
+    simp only [Tgt.core] at h1
+    simp only [Stmt.catches, Stmt.hasLabel, hasL, h1, Bool.or_false]
+  refine AgreeL.ofC (fun m g r hm hr hk hf => ?_) (fun l h => (hcat l) ▸ h)
+    (fun g hk => by simp [Stmt.hasLabel, hasL, ht.lab g hk]) ?_
+  · obtain ⟨N, hN⟩ := id hc
+    have hc' : ∀ l m1, r = .jump (.goto l) m1 → hasL dm (.named l) (.ifThen c t) = true →
+        (Stmt.ite ce ct .skip).catches l = true := fun l _ _ h => (hcat l).trans h
     cases hr with
     | ifThenT hv hx h =>
       obtain ⟨hsm, -⟩ := hN N (Nat.le_refl _) m hm _ _ hv
-      obtain ⟨hr, g, hg⟩ := ht.fwd _ none r hsm h trivial hf
-      obtain ⟨-, hcc⟩ := hN (max N g) (Nat.le_max_left _ _) m hm _ _ hv
-      refine ⟨hr, max N g + 1, ?_⟩
-      rw [Option.map_none, exec_ite' _ _ _ _ _ (ht.tame _ none) (skip_tame _ none), hcc]
+      obtain ⟨hr, g, hg⟩ := ht.fwdN hsm h hf
+      refine ⟨hr, hc', max N g, fun f hfg => ?_⟩
+      obtain ⟨-, hcc⟩ := hN f (by omega) m hm _ _ hv
+      rw [Option.map_none, exec_iteG, hcc]
       simp only [show (_ != (0 : Int)) = true by simpa using hx, ↓reduceIte]
-      exact exec_upT hg (ne_unseq hf) (Nat.le_max_right _ _)
+      rw [exec_upL hg hf (by omega)]
     | ifThenF hv =>
       obtain ⟨hsm, -⟩ := hN N (Nat.le_refl _) m hm _ _ hv
-      refine ⟨hsm, N + 1 + 1, ?_⟩
-      rw [Option.map_none, exec_ite' _ _ _ _ _ (ht.tame _ none) (skip_tame _ none),
-        hN (N + 1) (by omega) m hm _ _ hv |>.2]
-      exact exec_skip _ _
-    | ifThenErr hv => rw [ofErr_failed] at hf; cases hf
+      refine ⟨hsm, hc', N + 1, fun f hfg => ?_⟩
+      obtain ⟨f', rfl⟩ : ∃ f', f = f' + 1 := ⟨f - 1, by omega⟩
+      obtain ⟨-, hcc⟩ := hN (f' + 1) (by omega) m hm _ _ hv
+      rw [Option.map_none, exec_iteG, hcc]
+      simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte]
+      rw [exec_skip]
+      rfl
+    | ifThenErr hv => rw [lofErr_bad] at hf; cases hf
     | @ifThenL _ _ _ g' _ hl h =>
-      obtain ⟨hr, g, hg⟩ := ht.fwd _ _ r hm h hk hf
-      refine ⟨hr, g + 1, ?_⟩
+      obtain ⟨hr, g, hg⟩ := ht.fwdS hm h hk hf
+      refine ⟨hr, hc', g, fun f hfg => ?_⟩
       have hl' : ct.hasLabel g'.core = true := (ht.lab g' hk).trans hl
-      rw [Option.map_some, exec_iteL _ _ _ _ _ _ (by rw [hl']; exact ht.tame _ _ _), hl']
-      exact hg
-  tame f t m := by
-    cases f with
-    | zero => exact tame_zeroT _ _ _
-    | succ g =>
-      cases t with
-      | none =>
-        rw [exec_ite' _ _ _ _ _ (ht.tame _ none) (skip_tame _ none)]
-        rcases ccond ctx env g (some ce) m with x | ⟨b, m1⟩
-        · exact tame_error _
-        · cases b
-          · exact skip_tame g none m1
-          · exact ht.tame g none m1
-      | some l =>
-        rw [exec_iteL _ _ _ _ _ _ (by split <;> first | exact ht.tame _ _ _ | exact skip_tame _ _ _)]
-        split
-        · exact ht.tame _ _ _
-        · exact skip_tame _ _ _
-  lab g hk := by simp [Stmt.hasLabel, hasL, ht.lab g hk]
-  caseIn v h := by
+      rw [Option.map_some, exec_iteLG, hl']
+      simp only [↓reduceIte]
+      rw [exec_upL hg hf hfg]
+  · intro v h
     simp only [Stmt.hasLabel, Bool.or_false] at h
     exact ht.caseIn v h
 
 theorem agreeL_block {k : IntKind} {cs : Stmt} {items : List Ast.BlockItem}
     (h : AgreeLI dm σ k ctx env cs items) :
-    AgreeL dm σ k ctx env cs (.compound items) where
-  fwd m t r hm hr hk hf := by
-    cases hr with
-    | block h' => exact h.fwd m none r hm h' hk hf
-    | blockL h' => exact h.fwd m _ r hm h' hk hf
-  tame := h.tame
-  lab t hk := h.lab t hk
-  caseIn := h.caseIn
+    AgreeL dm σ k ctx env cs (.compound items) :=
+  AgreeL.ofN (fun m t r hm hr hk hf => by
+      cases hr with
+      | block h' =>
+        obtain ⟨a, b⟩ := h.fwd m none r hm h' hk hf
+        exact ⟨a, h'.esc, b⟩
+      | blockL h' =>
+        obtain ⟨a, b⟩ := h.fwd m _ r hm h' hk hf
+        exact ⟨a, h'.esc, b⟩)
+    h.lab h.caseIn
 
-theorem agreeL_items_nil {k : IntKind} : AgreeLI dm σ k ctx env .skip [] where
-  fwd m t r hm hr _ _ := by cases hr; exact ⟨hm, 1, exec_skip 0 m⟩
-  tame := skip_tame
-  lab _ _ := rfl
-  caseIn _ h := by cases h
+theorem agreeL_items_nil {k : IntKind} : AgreeLI dm σ k ctx env .skip [] :=
+  AgreeLI.ofN (fun m t r hm hr _ _ => by cases hr; exact ⟨hm, escI_ok, 1, exec_skip 0 m⟩)
+    (fun _ _ => rfl) (fun _ h => by cases h)
+
+theorem itemsRun_nil {m : Mem} {t : Option Tgt} {r : LRes} (h : LItemsRun dm σ m [] t r) :
+    t = none ∧ r = .ok .normal m := by
+  cases h with
+  | run h0 hc =>
+    cases h0
+    cases hc with
+    | pass _ => exact ⟨rfl, rfl⟩
 
 theorem agreeL_items_one {k : IntKind} {cs : Stmt} {l : Nat} {st : Ast.Stmt}
     (h : AgreeL dm σ k ctx env cs st) :
-    AgreeLI dm σ k ctx env cs [.stmt l st] where
-  fwd m t r hm hr hk hf := by
-    cases hr with
-    | next h1 h2 => cases h2; exact h.fwd m _ _ hm h1 hk hf
-    | stop h1 _ => exact h.fwd m _ r hm h1 hk hf
-    | nextL _ h1 h2 => cases h2; exact h.fwd m _ _ hm h1 hk hf
-    | stopL _ h1 _ => exact h.fwd m _ r hm h1 hk hf
-    | skipL _ h2 => cases h2
-  tame := h.tame
-  lab t hk := by simp [hasLI, h.lab t hk]
-  caseIn := h.caseIn
+    AgreeLI dm σ k ctx env cs [.stmt l st] := by
+  have he : ∀ {m t r}, LRun dm σ m st t r → EscI dm [.stmt l st] r := fun hr l' m' e => by
+    simp only [hasLI, (hr.esc) l' m' e, Bool.false_or]
+  refine AgreeLI.ofN (fun m t r hm hr hk hf => ?_) (fun t hk => by simp [hasLI, h.lab t hk])
+    h.caseIn
+  cases hr with
+  | next h1 h2 =>
+    obtain ⟨-, rfl⟩ := itemsRun_nil h2
+    obtain ⟨a, b⟩ := h.fwd m _ _ hm h1 hk hf
+    exact ⟨a, escI_ok, b⟩
+  | stop h1 _ =>
+    obtain ⟨a, b⟩ := h.fwd m _ r hm h1 hk hf
+    exact ⟨a, he h1, b⟩
+  | nextL _ h1 h2 =>
+    obtain ⟨-, rfl⟩ := itemsRun_nil h2
+    obtain ⟨a, b⟩ := h.fwd m _ _ hm h1 hk hf
+    exact ⟨a, escI_ok, b⟩
+  | stopL _ h1 _ =>
+    obtain ⟨a, b⟩ := h.fwd m _ r hm h1 hk hf
+    exact ⟨a, he h1, b⟩
+  | skipL _ h2 => cases (itemsRun_nil h2).1
+
+/-- The result of a core `seq` whose first statement does not complete
+normally. -/
+theorem seq_stop {r : LRes} (hne : ∀ m', r ≠ .ok .normal m') (hf : r.bad = false)
+    (A : Mem → Except Stop (Outcome × Mem)) :
+    (match lcoreOut r with
+      | .ok (.normal, m') => A m'
+      | x => x) = lcoreOut r := by
+  rcases r with ⟨o, m'⟩ | ⟨j, m'⟩ | u | _
+  · cases o with
+    | normal => exact absurd rfl (hne m')
+    | _ => rfl
+  · cases j <;> rfl
+  · rfl
+  · cases hf
 
 theorem agreeL_items_cons {k : IntKind} {cs cr : Stmt} {l : Nat} {st : Ast.Stmt}
     {rest : List Ast.BlockItem}
     (h1 : AgreeL dm σ k ctx env cs st) (h2 : AgreeLI dm σ k ctx env cr rest) :
-    AgreeLI dm σ k ctx env (.seq cs cr) (.stmt l st :: rest) where
-  fwd m t r hm hr hk hf := by
+    AgreeLI dm σ k ctx env (.seq cs cr) (.stmt l st :: rest) := by
+  have hcat : ∀ l', (Stmt.seq cs cr).catches l' = hasLI dm (.named l') (.stmt l st :: rest) := by
+    intro l'
+    have e1 := h1.lab (.named l') trivial
+    have e2 := h2.lab (.named l') trivial
+    simp only [Tgt.core] at e1 e2
+    simp only [Stmt.catches, Stmt.hasLabel, hasLI, e1, e2]
+  refine AgreeLI.ofC (fun m t r hm hr hk hf => ?_) (fun l h => (hcat l) ▸ h)
+    (fun t hk => by simp [Stmt.hasLabel, hasLI, h1.lab t hk, h2.lab t hk]) ?_
+  · have hc' : ∀ l' m1, r = .jump (.goto l') m1 → hasLI dm (.named l') (.stmt l st :: rest) = true →
+        (Stmt.seq cs cr).catches l' = true := fun l' _ _ h => (hcat l').trans h
     cases hr with
-    | next ha hb =>
-      obtain ⟨hs1, g1, e1⟩ := h1.fwd m none _ hm ha trivial rfl
-      simp only [Option.map_none] at e1
+    | @next _ _ _ _ m1 _ ha hb =>
+      obtain ⟨hs1, g1, e1⟩ := h1.fwdN hm ha rfl
       obtain ⟨hr, g2, e2⟩ := h2.fwd _ none r hs1 hb trivial hf
-      refine ⟨hr, max g1 g2 + 1, ?_⟩
-      rw [Option.map_none, exec_seq _ _ _ _ (h1.tame _ _ _) (h2.tame _ none),
-        exec_upT e1 (by intro h; cases h) (Nat.le_max_left _ _)]
-      exact exec_upT e2 (ne_unseq hf) (Nat.le_max_right _ _)
+      refine ⟨hr, hc', max g1 g2, fun f hfg => ?_⟩
+      rw [Option.map_none, exec_seqG, exec_upL e1 rfl (by omega),
+        show lcoreOut (.ok .normal m1) = .ok (.normal, m1) from rfl]
+      simp only [Option.map_none] at e2
+      dsimp only
+      rw [exec_upL e2 hf (by omega)]
     | stop ha hne =>
-      obtain ⟨hr, g1, e1⟩ := h1.fwd m none _ hm ha trivial hf
-      refine ⟨hr, g1 + 1, ?_⟩
-      simp only [Option.map_none] at e1
-      rw [Option.map_none, exec_seq _ _ _ _ (h1.tame _ _ _) (h2.tame _ none), e1]
-      rcases r with ⟨o, m'⟩ | u | _
-      · cases o with
-        | normal => exact absurd rfl (hne m')
-        | _ => rfl
-      · rfl
-      · cases hf
-    | @nextL _ _ _ _ g _ _ hl ha hb =>
-      obtain ⟨hs1, g1, e1⟩ := h1.fwd m _ _ hm ha hk rfl
-      simp only [Option.map_some] at e1
+      obtain ⟨hr, g1, e1⟩ := h1.fwdN hm ha hf
+      refine ⟨hr, hc', g1, fun f hfg => ?_⟩
+      rw [Option.map_none, exec_seqG, exec_upL e1 hf hfg, seq_stop hne hf]
+    | @nextL _ _ _ _ g m1 _ hl ha hb =>
+      obtain ⟨hs1, g1, e1⟩ := h1.fwdS hm ha hk rfl
       obtain ⟨hr, g2, e2⟩ := h2.fwd _ none r hs1 hb trivial hf
-      refine ⟨hr, max g1 g2 + 1, ?_⟩
+      refine ⟨hr, hc', max g1 g2, fun f hfg => ?_⟩
       have hl' : cs.hasLabel g.core = true := (h1.lab g hk).trans hl
-      rw [Option.map_some, exec_seqL _ _ _ _ _ (h1.tame _ _ _) (h2.tame _ none) (h2.tame _ _ _),
-        hl']
+      rw [Option.map_some, exec_seqLG, hl']
       simp only [↓reduceIte]
-      rw [exec_upT e1 (by intro h; cases h) (Nat.le_max_left _ _)]
-      exact exec_upT e2 (ne_unseq hf) (Nat.le_max_right _ _)
+      rw [exec_upL e1 rfl (by omega), show lcoreOut (.ok .normal m1) = .ok (.normal, m1) from rfl]
+      simp only [Option.map_none] at e2
+      dsimp only
+      rw [exec_upL e2 hf (by omega)]
     | @stopL _ _ _ _ g _ hl ha hne =>
-      obtain ⟨hr, g1, e1⟩ := h1.fwd m _ _ hm ha hk hf
-      refine ⟨hr, g1 + 1, ?_⟩
+      obtain ⟨hr, g1, e1⟩ := h1.fwdS hm ha hk hf
+      refine ⟨hr, hc', g1, fun f hfg => ?_⟩
       have hl' : cs.hasLabel g.core = true := (h1.lab g hk).trans hl
-      rw [Option.map_some, exec_seqL _ _ _ _ _ (h1.tame _ _ _) (h2.tame _ none) (h2.tame _ _ _),
-        hl']
+      rw [Option.map_some, exec_seqLG, hl']
       simp only [↓reduceIte]
-      simp only [Option.map_some] at e1
-      rw [e1]
-      rcases r with ⟨o, m'⟩ | u | _
-      · cases o with
-        | normal => exact absurd rfl (hne m')
-        | _ => rfl
-      · rfl
-      · cases hf
+      rw [exec_upL e1 hf hfg, seq_stop hne hf]
     | @skipL _ _ _ _ g _ hl hb =>
       obtain ⟨hr, g2, e2⟩ := h2.fwd _ _ r hm hb hk hf
-      refine ⟨hr, g2 + 1, ?_⟩
+      refine ⟨hr, hc', g2, fun f hfg => ?_⟩
       have hl' : cs.hasLabel g.core = false := (h1.lab g hk).trans hl
-      rw [Option.map_some, exec_seqL _ _ _ _ _ (h1.tame _ _ _) (h2.tame _ none) (h2.tame _ _ _),
-        hl']
-      exact e2
-  tame f t m := by
-    cases f with
-    | zero => exact tame_zeroT _ _ _
-    | succ g =>
-      cases t with
-      | none =>
-        rw [exec_seq _ _ _ _ (h1.tame _ _ _) (h2.tame _ none)]
-        have t1 := h1.tame g none m
-        rcases hx : execStmt ctx env g cs none m with e | ⟨o, m'⟩
-        · exact tame_error _
-        · rw [hx] at t1
-          cases o with
-          | normal => exact h2.tame g none m'
-          | _ => exact t1
-      | some l =>
-        rw [exec_seqL _ _ _ _ _ (h1.tame _ _ _) (h2.tame _ none) (h2.tame _ _ _)]
-        split
-        · have t1 := h1.tame g (some l) m
-          rcases hx : execStmt ctx env g cs (some l) m with e | ⟨o, m'⟩
-          · exact tame_error _
-          · rw [hx] at t1
-            cases o with
-            | normal => exact h2.tame g none m'
-            | _ => exact t1
-        · exact h2.tame _ _ _
-  lab t hk := by simp [Stmt.hasLabel, hasLI, h1.lab t hk, h2.lab t hk]
-  caseIn v h := by
+      rw [Option.map_some, exec_seqLG, hl']
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      simp only [Option.map_some] at e2
+      rw [exec_upL e2 hf hfg]
+  · intro v h
     simp only [Stmt.hasLabel, Bool.or_eq_true] at h
     rcases h with h | h
     · exact h1.caseIn v h
@@ -593,26 +921,53 @@ theorem agreeL_items_cons {k : IntKind} {cs cr : Stmt} {l : Nat} {st : Ast.Stmt}
 
 /-! ## Labels -/
 
+theorem named_eq (l : Ident) (t : Tgt) : (Label.named l == t.core) = (t == .named l) := by
+  cases t with
+  | named l' =>
+    simp only [Tgt.core]
+    by_cases h : l = l'
+    · subst h; simp
+    · have h' : l' ≠ l := fun e => h e.symm
+      rw [beq_eq_false_iff_ne.2 (by simpa using h), beq_eq_false_iff_ne.2 (by simpa using h')]
+  | _ => rfl
+
 theorem agreeL_labeled {k : IntKind} {l : Ident} {cs : Stmt} {st : Ast.Stmt}
     (h : AgreeL dm σ k ctx env cs st) :
-    AgreeL dm σ k ctx env (.labeled (.named l) cs) (.labeled l st) where
-  fwd m t r hm hr hk hf := by
-    cases hr with
+    AgreeL dm σ k ctx env (.labeled (.named l) cs) (.labeled l st) := by
+  have hcat : ∀ {r : LRes}, Esc dm st r → ∀ l' m1, r = .jump (.goto l') m1 →
+      hasL dm (.named l') (.labeled l st) = true →
+      (Stmt.labeled (.named l) cs).catches l' = true := by
+    intro r he l' m1 hr hl
+    simp only [hasL, he l' m1 hr, Bool.or_false] at hl
+    simp only [Stmt.catches]
+    simp only [beq_iff_eq, Tgt.named.injEq] at hl
+    subst hl; simp
+  refine AgreeL.ofC (fun m g r hm hr hk hf => ?_) ?_
+    (fun t hk => by simp only [Stmt.hasLabel, hasL, h.lab t hk, named_eq]) ?_
+  · cases hr with
     | labeled h' =>
-      obtain ⟨hr, g, hg⟩ := h.fwd m none r hm h' trivial hf
-      exact ⟨hr, g + 1, by rw [Option.map_none, exec_labeled _ _ _ _ _ (h.tame _ _ _)]; exact hg⟩
-    | labeledL h' =>
-      obtain ⟨hr, g, hg⟩ := h.fwd m _ r hm h' hk hf
-      refine ⟨hr, g + 1, ?_⟩
-      rw [Option.map_some, exec_labeled _ _ _ _ _ (h.tame _ _ _)]
-      simp only [tgt_core_ne_named, Bool.false_eq_true, ↓reduceIte]
-      exact hg
-  tame f t m := by
-    cases f with
-    | zero => exact tame_zeroT _ _ _
-    | succ g => rw [exec_labeled _ _ _ _ _ (h.tame _ _ _)]; exact h.tame _ _ _
-  lab t hk := by simp [Stmt.hasLabel, hasL, h.lab t hk]; cases t <;> simp [Tgt.core]
-  caseIn v hv := by
+      obtain ⟨hr, g, hg⟩ := h.fwdN hm h' hf
+      refine ⟨hr, hcat h'.esc, g, fun f hfg => ?_⟩
+      rw [Option.map_none, exec_labeledG]
+      dsimp only
+      rw [exec_upL hg hf hfg]
+    | labeledHit h' =>
+      obtain ⟨hr, g, hg⟩ := h.fwdN hm h' hf
+      refine ⟨hr, hcat h'.esc, g, fun f hfg => ?_⟩
+      rw [Option.map_some, exec_labeledG]
+      simp only [Tgt.core, beq_self_eq_true, ↓reduceIte]
+      rw [exec_upL hg hf hfg]
+    | @labeledL _ _ _ g' _ hne h' =>
+      obtain ⟨hr, g, hg⟩ := h.fwdS hm h' hk hf
+      refine ⟨hr, hcat h'.esc, g, fun f hfg => ?_⟩
+      rw [Option.map_some, exec_labeledG]
+      simp only [named_eq, beq_iff_eq, hne, ↓reduceIte]
+      rw [exec_upL hg hf hfg]
+  · intro l' hl
+    simp only [Stmt.catches, beq_iff_eq, Label.named.injEq] at hl
+    subst hl
+    simp [hasL]
+  · intro v hv
     simp only [Stmt.hasLabel, Bool.or_eq_true] at hv
     rcases hv with hv | hv
     · simp at hv
@@ -629,34 +984,44 @@ theorem hit_eq {k : IntKind} {e : Ast.Expr} {w : Int} (hw : caseVal dm e = some 
     · simp only [beq_eq_false_iff_ne, ne_eq, Label.caseOf.injEq] at h ⊢; exact h
     · simp only [beq_iff_eq, Label.caseOf.injEq] at h ⊢; exact h
   | dflt => rfl
+  | named _ => rfl
+
+/-- A `case` or `default` label catches no `goto`. -/
+theorem labeled_nc {f : Nat} {l : Label} {cs : Stmt} (hl : ∀ l', l ≠ .named l')
+    (x : Except Stop (Outcome × Mem)) : postG ctx env f (.labeled l cs) x = x :=
+  postG_nc fun l' _ _ => by
+    simp only [Stmt.catches, beq_eq_false_iff_ne, ne_eq]
+    exact hl l'
 
 theorem agreeL_case {k : IntKind} {e : Ast.Expr} {w : Int} {cs : Stmt} {st : Ast.Stmt}
     (hw : caseVal dm e = some w) (hin : dm.inRange k (dm.convert k w))
     (h : AgreeL dm σ k ctx env cs st) :
-    AgreeL dm σ k ctx env (.labeled (.caseOf (dm.convert k w)) cs) (.case e st) where
-  fwd m t r hm hr hk hf := by
-    cases hr with
+    AgreeL dm σ k ctx env (.labeled (.caseOf (dm.convert k w)) cs) (.case e st) := by
+  have hesc : ∀ {r : LRes}, Esc dm st r → Esc dm (.case e st) r := fun he l' m1 hr => by
+    simp only [hasL, hitCase, he l' m1 hr, Bool.or_false]
+  have hnc : ∀ f x, postG ctx env f (.labeled (.caseOf (dm.convert k w)) cs) x = x :=
+    fun _ x => labeled_nc (fun _ h => by cases h) x
+  refine AgreeL.ofN (fun m t r hm hr hk hf => ?_)
+    (fun t hk => by simp only [Stmt.hasLabel, hasL, hit_eq hw hk, h.lab t hk]) ?_
+  · cases hr with
     | case h' =>
-      obtain ⟨hr, g, hg⟩ := h.fwd m none r hm h' trivial hf
-      exact ⟨hr, g + 1, by rw [Option.map_none, exec_labeled _ _ _ _ _ (h.tame _ _ _)]; exact hg⟩
+      obtain ⟨hr, g, hg⟩ := h.fwdN hm h' hf
+      refine ⟨hr, hesc h'.esc, g + 1, ?_⟩
+      rw [Option.map_none, exec_labeledG, hnc]
+      exact hg
     | @caseHit _ _ _ g _ hh h' =>
-      obtain ⟨hr, f, hg⟩ := h.fwd m none r hm h' trivial hf
-      refine ⟨hr, f + 1, ?_⟩
-      rw [Option.map_some, exec_labeled _ _ _ _ _ (h.tame _ _ _)]
+      obtain ⟨hr, f, hg⟩ := h.fwdN hm h' hf
+      refine ⟨hr, hesc h'.esc, f + 1, ?_⟩
+      rw [Option.map_some, exec_labeledG, hnc]
       simp only [hit_eq hw hk, hh, ↓reduceIte]
       exact hg
     | @caseL _ _ _ g _ hh h' =>
-      obtain ⟨hr, f, hg⟩ := h.fwd m _ r hm h' hk hf
-      refine ⟨hr, f + 1, ?_⟩
-      rw [Option.map_some, exec_labeled _ _ _ _ _ (h.tame _ _ _)]
+      obtain ⟨hr, f, hg⟩ := h.fwdS hm h' hk hf
+      refine ⟨hr, hesc h'.esc, f + 1, ?_⟩
+      rw [Option.map_some, exec_labeledG, hnc]
       simp only [hit_eq hw hk, hh, Bool.false_eq_true, ↓reduceIte]
       exact hg
-  tame f t m := by
-    cases f with
-    | zero => exact tame_zeroT _ _ _
-    | succ g => rw [exec_labeled _ _ _ _ _ (h.tame _ _ _)]; exact h.tame _ _ _
-  lab t hk := by simp only [Stmt.hasLabel, hasL, hit_eq hw hk, h.lab t hk]
-  caseIn v hv := by
+  · intro v hv
     simp only [Stmt.hasLabel, Bool.or_eq_true, beq_iff_eq, Label.caseOf.injEq] at hv
     rcases hv with rfl | hv
     · exact hin
@@ -667,27 +1032,31 @@ theorem dflt_eq (g : Tgt) : (Label.defaultCase == g.core) = (g == .dflt) := by
 
 theorem agreeL_default {k : IntKind} {cs : Stmt} {st : Ast.Stmt}
     (h : AgreeL dm σ k ctx env cs st) :
-    AgreeL dm σ k ctx env (.labeled .defaultCase cs) (.default st) where
-  fwd m t r hm hr hk hf := by
-    cases hr with
+    AgreeL dm σ k ctx env (.labeled .defaultCase cs) (.default st) := by
+  have hesc : ∀ {r : LRes}, Esc dm st r → Esc dm (.default st) r := fun he l' m1 hr => by
+    simp only [hasL, he l' m1 hr, Bool.or_false]; rfl
+  have hnc : ∀ f x, postG ctx env f (.labeled .defaultCase cs) x = x :=
+    fun _ x => labeled_nc (fun _ h => by cases h) x
+  refine AgreeL.ofN (fun m t r hm hr hk hf => ?_)
+    (fun t hk => by simp only [Stmt.hasLabel, hasL, dflt_eq, h.lab t hk]) ?_
+  · cases hr with
     | default h' =>
-      obtain ⟨hr, g, hg⟩ := h.fwd m none r hm h' trivial hf
-      exact ⟨hr, g + 1, by rw [Option.map_none, exec_labeled _ _ _ _ _ (h.tame _ _ _)]; exact hg⟩
+      obtain ⟨hr, g, hg⟩ := h.fwdN hm h' hf
+      refine ⟨hr, hesc h'.esc, g + 1, ?_⟩
+      rw [Option.map_none, exec_labeledG, hnc]
+      exact hg
     | defaultHit h' =>
-      obtain ⟨hr, f, hg⟩ := h.fwd m none r hm h' trivial hf
-      exact ⟨hr, f + 1, by rw [Option.map_some, exec_labeled _ _ _ _ _ (h.tame _ _ _)]; exact hg⟩
+      obtain ⟨hr, f, hg⟩ := h.fwdN hm h' hf
+      refine ⟨hr, hesc h'.esc, f + 1, ?_⟩
+      rw [Option.map_some, exec_labeledG, hnc]
+      exact hg
     | @defaultL _ _ g _ hne h' =>
-      obtain ⟨hr, f, hg⟩ := h.fwd m _ r hm h' hk hf
-      refine ⟨hr, f + 1, ?_⟩
-      rw [Option.map_some, exec_labeled _ _ _ _ _ (h.tame _ _ _)]
+      obtain ⟨hr, f, hg⟩ := h.fwdS hm h' hk hf
+      refine ⟨hr, hesc h'.esc, f + 1, ?_⟩
+      rw [Option.map_some, exec_labeledG, hnc]
       simp only [dflt_eq, beq_iff_eq, hne, ↓reduceIte]
       exact hg
-  tame f t m := by
-    cases f with
-    | zero => exact tame_zeroT _ _ _
-    | succ g => rw [exec_labeled _ _ _ _ _ (h.tame _ _ _)]; exact h.tame _ _ _
-  lab t hk := by simp only [Stmt.hasLabel, hasL, dflt_eq, h.lab t hk]
-  caseIn v hv := by
+  · intro v hv
     simp only [Stmt.hasLabel, Bool.or_eq_true] at hv
     rcases hv with hv | hv
     · simp at hv
@@ -699,38 +1068,48 @@ set_option maxHeartbeats 1000000 in
 theorem while_fwdL {k : IntKind} {ce : Expr} {c : Ast.Expr} {cb : Stmt} {b : Ast.Stmt}
     (hc : CondP dm σ ctx env (some ce) (some c)) (hb : AgreeL dm σ k ctx env cb b) :
     ∀ {m st t r}, LExec dm σ m st t r → st = .while c b → t = none → Small dm m →
-      r.failed = false → SmallR dm r ∧ ∃ f, execStmt ctx env f (.while ce cb) none m = coreOut r
+      r.bad = false → SmallL dm r ∧ Esc dm (.while c b) r ∧
+        ∃ f, execStmt ctx env f (.while ce cb) none m = lcoreOut r
   | m, _, _, _, .whileF hv, rfl, rfl => fun hm _ => by
     obtain ⟨N, hN⟩ := hc
     obtain ⟨hsm, hcc⟩ := hN N (Nat.le_refl _) m hm _ _ hv
-    refine ⟨hsm, N + 1, ?_⟩
-    rw [exec_while' _ _ _ _ (hb.tame _ none) (while_tame (fun f m => hb.tame f none m) _), hcc]
+    refine ⟨hsm, esc_ok, N + 1, ?_⟩
+    rw [exec_whileN, hcc]
     rfl
-  | m, _, _, _, .whileErr hv, rfl, rfl => fun _ hf => by rw [ofErr_failed] at hf; cases hf
+  | m, _, _, _, .whileErr hv, rfl, rfl => fun _ hf => by rw [lofErr_bad] at hf; cases hf
   | m, _, _, _, .whileBrk (x := x) hv hx hbody, rfl, rfl => fun hm _ => by
     obtain ⟨N, hN⟩ := hc
     obtain ⟨hsm, -⟩ := hN N (Nat.le_refl _) m hm _ _ hv
     obtain ⟨hr, g, hg⟩ := hb.fwdN hsm hbody rfl
     obtain ⟨-, hcc⟩ := hN (max N g) (Nat.le_max_left _ _) m hm _ _ hv
-    refine ⟨hr, max N g + 1, ?_⟩
-    rw [exec_while' _ _ _ _ (hb.tame _ none) (while_tame (fun f m => hb.tame f none m) _), hcc]
+    refine ⟨hr, esc_ok, max N g + 1, ?_⟩
+    rw [exec_whileN, hcc]
     simp only [show (x != 0) = true by simpa using hx]
-    rw [exec_upT hg (by intro h; cases h) (Nat.le_max_right _ _)]
+    rw [exec_upL hg rfl (Nat.le_max_right _ _)]
     rfl
-  | m, _, _, r, .whileBodyErr _ _ _ hfl, rfl, rfl => fun _ hf => by rw [hfl] at hf; cases hf
+  | m, _, _, r, .whileBodyErr (x := x) hv hx hbody hfl, rfl, rfl => fun hm hf => by
+    obtain ⟨N, hN⟩ := hc
+    obtain ⟨hsm, -⟩ := hN N (Nat.le_refl _) m hm _ _ hv
+    obtain ⟨hr, g, hg⟩ := hb.fwdN hsm hbody hf
+    obtain ⟨-, hcc⟩ := hN (max N g) (Nat.le_max_left _ _) m hm _ _ hv
+    refine ⟨hr, fun l m' e => by simp only [hasL]; exact hbody.esc l m' e, max N g + 1, ?_⟩
+    rw [exec_whileN, hcc]
+    simp only [show (x != 0) = true by simpa using hx]
+    rw [exec_upL hg hf (Nat.le_max_right _ _)]
+    exact loop_jump hfl hf _ _ _
   | m, _, _, r, .whileNext (x := x) (o := o) hv hx hbody ho hrest, rfl, rfl => fun hm hf => by
     obtain ⟨N, hN⟩ := id hc
     obtain ⟨hsm, -⟩ := hN N (Nat.le_refl _) m hm _ _ hv
     obtain ⟨hs2, g, hg⟩ := hb.fwdN hsm hbody rfl
-    obtain ⟨hr, w, hw⟩ := while_fwdL hc hb hrest rfl rfl hs2 hf
+    obtain ⟨hr, hes, w, hw⟩ := while_fwdL hc hb hrest rfl rfl hs2 hf
     obtain ⟨-, hcc⟩ := hN (max N (max g w)) (by omega) m hm _ _ hv
-    refine ⟨hr, max N (max g w) + 1, ?_⟩
-    rw [exec_while' _ _ _ _ (hb.tame _ none) (while_tame (fun f m => hb.tame f none m) _), hcc]
+    refine ⟨hr, hes, max N (max g w) + 1, ?_⟩
+    rw [exec_whileN, hcc]
     simp only [show (x != 0) = true by simpa using hx]
-    rw [exec_upT hg (by intro h; cases h) (by omega)]
+    rw [exec_upL hg rfl (by omega)]
     cases o with
-    | normal => exact exec_upT hw (ne_unseq hf) (by omega)
-    | cont => exact exec_upT hw (ne_unseq hf) (by omega)
+    | normal => exact exec_upL hw hf (by omega)
+    | cont => exact exec_upL hw hf (by omega)
     | brk => exact absurd rfl ho
   | _, _, _, _, .null, h1, h2
   | _, _, _, _, .expr _, h1, h2
@@ -756,6 +1135,8 @@ theorem while_fwdL {k : IntKind} {ce : Expr} {c : Ast.Expr} {cb : Stmt} {b : Ast
   | _, _, _, _, .forNext _ _ _ _ _ _, h1, h2
   | _, _, _, _, .brk, h1, h2
   | _, _, _, _, .cont, h1, h2
+  | _, _, _, _, .goto, h1, h2
+  | _, _, _, _, .ret, h1, h2
   | _, _, _, _, .block _, h1, h2
   | _, _, _, _, .labeled _, h1, h2
   | _, _, _, _, .case _, h1, h2
@@ -764,7 +1145,9 @@ theorem while_fwdL {k : IntKind} {ce : Expr} {c : Ast.Expr} {cb : Stmt} {b : Ast
   | _, _, _, _, .switchNone _ _ _ _, h1, h2
   | _, _, _, _, .switchCase _ _ _ _, h1, h2
   | _, _, _, _, .switchDflt _ _ _ _ _, h1, h2
-  | _, _, _, _, .labeledL _, h1, h2
+  | _, _, _, _, .labeledHit _, h1, h2
+  | _, _, _, _, .labeledL _ _, h1, h2
+  | _, _, _, _, .switchL _, h1, h2
   | _, _, _, _, .caseHit _ _, h1, h2
   | _, _, _, _, .caseL _ _, h1, h2
   | _, _, _, _, .defaultHit _, h1, h2
@@ -789,91 +1172,80 @@ theorem while_fwdL {k : IntKind} {ce : Expr} {c : Ast.Expr} {cb : Stmt} {b : Ast
 
 theorem agreeL_while {k : IntKind} {ce : Expr} {c : Ast.Expr} {cb : Stmt} {b : Ast.Stmt}
     (hc : CondP dm σ ctx env (some ce) (some c)) (hb : AgreeL dm σ k ctx env cb b) :
-    AgreeL dm σ k ctx env (.while ce cb) (.while c b) where
-  fwd m t r hm hr hk hf := by
-    cases t with
-    | none => exact while_fwdL hc hb hr rfl rfl hm hf
-    | some g =>
-      have hw := while_tame (ce := ce) (fun f m => hb.tame f none m)
-      cases hr with
-      | whileLBrk h =>
-        obtain ⟨hr, f, hg⟩ := hb.fwdS hm h hk rfl
-        refine ⟨hr, f + 1, ?_⟩
-        simp only [Option.map_some]
-        rw [exec_whileL _ _ _ _ _ (hb.tame _ _ _) (hw _), hg]
-        rfl
-      | whileLErr _ hfl => rw [hfl] at hf; cases hf
-      | @whileLNext _ _ _ _ o _ _ h ho hrest =>
-        obtain ⟨hs2, g1, hg⟩ := hb.fwdS hm h hk rfl
-        obtain ⟨hr, w, hw'⟩ := while_fwdL hc hb hrest rfl rfl hs2 hf
-        refine ⟨hr, max g1 w + 1, ?_⟩
-        simp only [Option.map_some]
-        rw [exec_whileL _ _ _ _ _ (hb.tame _ _ _) (hw _),
-          exec_upT hg (by intro h; cases h) (Nat.le_max_left _ _)]
-        cases o with
-        | normal => exact exec_upT hw' (ne_unseq hf) (Nat.le_max_right _ _)
-        | cont => exact exec_upT hw' (ne_unseq hf) (Nat.le_max_right _ _)
-        | brk => exact absurd rfl ho
-  tame f t m := by
-    have hw := while_tame (ce := ce) (fun f m => hb.tame f none m)
-    cases t with
-    | none => exact hw f m
-    | some l =>
-      cases f with
-      | zero => exact tame_zeroT _ _ _
-      | succ g =>
-        rw [exec_whileL _ _ _ _ _ (hb.tame _ _ _) (hw _)]
-        have hbt := hb.tame g (some l) m
-        rcases hx : execStmt ctx env g cb (some l) m with e | ⟨o, m2⟩
-        · exact tame_error _
-        · rw [hx] at hbt
-          cases o with
-          | normal | cont => exact hw g m2
-          | brk => intro l m h; cases h
-          | _ => exact hbt
-  lab t hk := by simp only [Stmt.hasLabel, hasL, hb.lab t hk]
-  caseIn v hv := by simp only [Stmt.hasLabel] at hv; exact hb.caseIn v hv
+    AgreeL dm σ k ctx env (.while ce cb) (.while c b) := by
+  refine AgreeL.ofN (fun m t r hm hr hk hf => ?_)
+    (fun t hk => by simp only [Stmt.hasLabel, hasL, hb.lab t hk])
+    (fun v hv => by simp only [Stmt.hasLabel] at hv; exact hb.caseIn v hv)
+  cases t with
+  | none => exact while_fwdL hc hb hr rfl rfl hm hf
+  | some g =>
+    cases hr with
+    | whileLBrk h =>
+      obtain ⟨hr, f, hg⟩ := hb.fwdS hm h hk rfl
+      refine ⟨hr, esc_ok, f + 1, ?_⟩
+      simp only [Option.map_some]
+      rw [exec_whileLG, hg]
+      rfl
+    | whileLErr h hfl =>
+      obtain ⟨hr, f, hg⟩ := hb.fwdS hm h hk hf
+      refine ⟨hr, fun l m' e => by simp only [hasL]; exact h.esc l m' e, f + 1, ?_⟩
+      simp only [Option.map_some]
+      rw [exec_whileLG, hg]
+      exact loop_jump hfl hf _ _ _
+    | @whileLNext _ _ _ _ o _ _ h ho hrest =>
+      obtain ⟨hs2, g1, hg⟩ := hb.fwdS hm h hk rfl
+      obtain ⟨hr, hes, w, hw'⟩ := while_fwdL hc hb hrest rfl rfl hs2 hf
+      refine ⟨hr, hes, max g1 w + 1, ?_⟩
+      simp only [Option.map_some]
+      rw [exec_whileLG, exec_upL hg rfl (Nat.le_max_left _ _)]
+      cases o with
+      | normal => exact exec_upL hw' hf (Nat.le_max_right _ _)
+      | cont => exact exec_upL hw' hf (Nat.le_max_right _ _)
+      | brk => exact absurd rfl ho
 
 set_option maxHeartbeats 1000000 in
 theorem do_fwdL {k : IntKind} {ce : Expr} {c : Ast.Expr} {cb : Stmt} {b : Ast.Stmt}
     (hc : CondP dm σ ctx env (some ce) (some c)) (hb : AgreeL dm σ k ctx env cb b) :
     ∀ {m st t r}, LExec dm σ m st t r → st = .doWhile b c → t = none → Small dm m →
-      r.failed = false → SmallR dm r ∧ ∃ f, execStmt ctx env f (.doWhile cb ce) none m = coreOut r
+      r.bad = false → SmallL dm r ∧ Esc dm (.doWhile b c) r ∧
+        ∃ f, execStmt ctx env f (.doWhile cb ce) none m = lcoreOut r
   | m, _, _, _, .doBrk hbody, rfl, rfl => fun hm _ => by
     obtain ⟨hr, g, hg⟩ := hb.fwdN hm hbody rfl
-    refine ⟨hr, g + 1, ?_⟩
-    rw [exec_do _ _ _ _ (hb.tame _ _ _) (do_tame (fun f m => hb.tame f none m) _), hg]
+    refine ⟨hr, esc_ok, g + 1, ?_⟩
+    rw [exec_doG, hg]
     rfl
-  | m, _, _, r, .doBodyErr _ hfl, rfl, rfl => fun _ hf => by rw [hfl] at hf; cases hf
+  | m, _, _, r, .doBodyErr hbody hfl, rfl, rfl => fun hm hf => by
+    obtain ⟨hr, g, hg⟩ := hb.fwdN hm hbody hf
+    refine ⟨hr, fun l m' e => by simp only [hasL]; exact hbody.esc l m' e, g + 1, ?_⟩
+    rw [exec_doG, hg]
+    exact loop_jump hfl hf _ _ _
   | m, _, _, _, .doF (o := o) (m' := m') hbody ho hv, rfl, rfl => fun hm _ => by
     obtain ⟨hs1, g, hg⟩ := hb.fwdN hm hbody rfl
     obtain ⟨N, hN⟩ := hc
     obtain ⟨hsm, hcc⟩ := hN (max g N) (Nat.le_max_right _ _) m' hs1 _ _ hv
-    refine ⟨hsm, max g N + 1, ?_⟩
-    rw [exec_do _ _ _ _ (hb.tame _ _ _) (do_tame (fun f m => hb.tame f none m) _),
-      exec_upT hg (by intro h; cases h) (Nat.le_max_left _ _)]
+    refine ⟨hsm, esc_ok, max g N + 1, ?_⟩
+    rw [exec_doG, exec_upL hg rfl (Nat.le_max_left _ _)]
     cases o with
     | normal | cont =>
-      simp only [coreOut, doNext]
+      simp only [lcoreOut, doNext]
       rw [hcc]
       rfl
     | brk => exact absurd rfl ho
-  | m, _, _, _, .doCondErr _ _ _, rfl, rfl => fun _ hf => by rw [ofErr_failed] at hf; cases hf
+  | m, _, _, _, .doCondErr _ _ _, rfl, rfl => fun _ hf => by rw [lofErr_bad] at hf; cases hf
   | m, _, _, r, .doNext (o := o) (m' := m') (x := x) hbody ho hv hx hrest, rfl, rfl => fun hm hf => by
     obtain ⟨hs1, g, hg⟩ := hb.fwdN hm hbody rfl
     obtain ⟨N, hN⟩ := id hc
     obtain ⟨hs2, -⟩ := hN N (Nat.le_refl _) m' hs1 _ _ hv
-    obtain ⟨hr, w, hw⟩ := do_fwdL hc hb hrest rfl rfl hs2 hf
+    obtain ⟨hr, hes, w, hw⟩ := do_fwdL hc hb hrest rfl rfl hs2 hf
     obtain ⟨-, hcc⟩ := hN (max g (max N w)) (by omega) m' hs1 _ _ hv
-    refine ⟨hr, max g (max N w) + 1, ?_⟩
-    rw [exec_do _ _ _ _ (hb.tame _ _ _) (do_tame (fun f m => hb.tame f none m) _),
-      exec_upT hg (by intro h; cases h) (by omega)]
+    refine ⟨hr, hes, max g (max N w) + 1, ?_⟩
+    rw [exec_doG, exec_upL hg rfl (by omega)]
     cases o with
     | normal | cont =>
-      simp only [coreOut, doNext]
+      simp only [lcoreOut, doNext]
       rw [hcc]
       simp only [show (x != 0) = true by simpa using hx]
-      exact exec_upT hw (ne_unseq hf) (by omega)
+      exact exec_upL hw hf (by omega)
     | brk => exact absurd rfl ho
   | _, _, _, _, .null, h1, h2
   | _, _, _, _, .expr _, h1, h2
@@ -899,6 +1271,8 @@ theorem do_fwdL {k : IntKind} {ce : Expr} {c : Ast.Expr} {cb : Stmt} {b : Ast.St
   | _, _, _, _, .forNext _ _ _ _ _ _, h1, h2
   | _, _, _, _, .brk, h1, h2
   | _, _, _, _, .cont, h1, h2
+  | _, _, _, _, .goto, h1, h2
+  | _, _, _, _, .ret, h1, h2
   | _, _, _, _, .block _, h1, h2
   | _, _, _, _, .labeled _, h1, h2
   | _, _, _, _, .case _, h1, h2
@@ -907,7 +1281,9 @@ theorem do_fwdL {k : IntKind} {ce : Expr} {c : Ast.Expr} {cb : Stmt} {b : Ast.St
   | _, _, _, _, .switchNone _ _ _ _, h1, h2
   | _, _, _, _, .switchCase _ _ _ _, h1, h2
   | _, _, _, _, .switchDflt _ _ _ _ _, h1, h2
-  | _, _, _, _, .labeledL _, h1, h2
+  | _, _, _, _, .labeledHit _, h1, h2
+  | _, _, _, _, .labeledL _ _, h1, h2
+  | _, _, _, _, .switchL _, h1, h2
   | _, _, _, _, .caseHit _ _, h1, h2
   | _, _, _, _, .caseL _ _, h1, h2
   | _, _, _, _, .defaultHit _, h1, h2
@@ -932,102 +1308,93 @@ theorem do_fwdL {k : IntKind} {ce : Expr} {c : Ast.Expr} {cb : Stmt} {b : Ast.St
 
 theorem agreeL_do {k : IntKind} {ce : Expr} {c : Ast.Expr} {cb : Stmt} {b : Ast.Stmt}
     (hc : CondP dm σ ctx env (some ce) (some c)) (hb : AgreeL dm σ k ctx env cb b) :
-    AgreeL dm σ k ctx env (.doWhile cb ce) (.doWhile b c) where
-  fwd m t r hm hr hk hf := by
-    have hd := do_tame (ce := ce) (fun f m => hb.tame f none m)
-    cases t with
-    | none => exact do_fwdL hc hb hr rfl rfl hm hf
-    | some g =>
-      cases hr with
-      | doLBrk h =>
-        obtain ⟨hr, f, hg⟩ := hb.fwdS hm h hk rfl
-        refine ⟨hr, f + 1, ?_⟩
-        simp only [Option.map_some]
-        rw [exec_doT _ _ _ _ _ (hb.tame _ _ _) (hd _), hg]
+    AgreeL dm σ k ctx env (.doWhile cb ce) (.doWhile b c) := by
+  refine AgreeL.ofN (fun m t r hm hr hk hf => ?_)
+    (fun t hk => by simp only [Stmt.hasLabel, hasL, hb.lab t hk])
+    (fun v hv => by simp only [Stmt.hasLabel] at hv; exact hb.caseIn v hv)
+  cases t with
+  | none => exact do_fwdL hc hb hr rfl rfl hm hf
+  | some g =>
+    cases hr with
+    | doLBrk h =>
+      obtain ⟨hr, f, hg⟩ := hb.fwdS hm h hk rfl
+      refine ⟨hr, esc_ok, f + 1, ?_⟩
+      simp only [Option.map_some]
+      rw [exec_doG, hg]
+      rfl
+    | doLErr h hfl =>
+      obtain ⟨hr, f, hg⟩ := hb.fwdS hm h hk hf
+      refine ⟨hr, fun l m' e => by simp only [hasL]; exact h.esc l m' e, f + 1, ?_⟩
+      simp only [Option.map_some]
+      rw [exec_doG, hg]
+      exact loop_jump hfl hf _ _ _
+    | @doLF _ _ _ _ o m' _ h ho hv =>
+      obtain ⟨hs1, g1, hg⟩ := hb.fwdS hm h hk rfl
+      obtain ⟨N, hN⟩ := hc
+      obtain ⟨hsm, hcc⟩ := hN (max g1 N) (Nat.le_max_right _ _) m' hs1 _ _ hv
+      refine ⟨hsm, esc_ok, max g1 N + 1, ?_⟩
+      simp only [Option.map_some]
+      rw [exec_doG, exec_upL hg rfl (Nat.le_max_left _ _)]
+      cases o with
+      | normal | cont =>
+        simp only [lcoreOut, doNext]
+        rw [hcc]
         rfl
-      | doLErr _ hfl => rw [hfl] at hf; cases hf
-      | @doLF _ _ _ _ o m' _ h ho hv =>
-        obtain ⟨hs1, g1, hg⟩ := hb.fwdS hm h hk rfl
-        obtain ⟨N, hN⟩ := hc
-        obtain ⟨hsm, hcc⟩ := hN (max g1 N) (Nat.le_max_right _ _) m' hs1 _ _ hv
-        refine ⟨hsm, max g1 N + 1, ?_⟩
-        simp only [Option.map_some]
-        rw [exec_doT _ _ _ _ _ (hb.tame _ _ _) (hd _),
-          exec_upT hg (by intro h; cases h) (Nat.le_max_left _ _)]
-        cases o with
-        | normal | cont =>
-          simp only [coreOut, doNext]
-          rw [hcc]
-          rfl
-        | brk => exact absurd rfl ho
-      | doLCondErr _ _ _ => rw [ofErr_failed] at hf; cases hf
-      | @doLNext _ _ _ _ o m' x _ _ h ho hv hx hrest =>
-        obtain ⟨hs1, g1, hg⟩ := hb.fwdS hm h hk rfl
-        obtain ⟨N, hN⟩ := id hc
-        obtain ⟨hs2, -⟩ := hN N (Nat.le_refl _) m' hs1 _ _ hv
-        obtain ⟨hr, w, hw⟩ := do_fwdL hc hb hrest rfl rfl hs2 hf
-        obtain ⟨-, hcc⟩ := hN (max g1 (max N w)) (by omega) m' hs1 _ _ hv
-        refine ⟨hr, max g1 (max N w) + 1, ?_⟩
-        simp only [Option.map_some]
-        rw [exec_doT _ _ _ _ _ (hb.tame _ _ _) (hd _),
-          exec_upT hg (by intro h; cases h) (by omega)]
-        cases o with
-        | normal | cont =>
-          simp only [coreOut, doNext]
-          rw [hcc]
-          simp only [show (x != 0) = true by simpa using hx]
-          exact exec_upT hw (ne_unseq hf) (by omega)
-        | brk => exact absurd rfl ho
-  tame f t m := by
-    have hd := do_tame (ce := ce) (fun f m => hb.tame f none m)
-    cases f with
-    | zero => exact tame_zeroT _ _ _
-    | succ g =>
-      rw [exec_doT _ _ _ _ _ (hb.tame _ _ _) (hd _)]
-      have hbt := hb.tame g t m
-      rcases hx : execStmt ctx env g cb t m with e | ⟨o, m2⟩
-      · exact tame_error _
-      · rw [hx] at hbt
-        have hn : Tame (doNext ctx env g cb ce m2) := by
-          unfold doNext
-          rcases ccond ctx env g (some ce) m2 with e | ⟨bb, m3⟩
-          · exact tame_error _
-          · cases bb
-            · intro l m h; cases h
-            · exact hd g m3
-        cases o with
-        | normal | cont => exact hn
-        | brk => intro l m h; cases h
-        | _ => exact hbt
-  lab t hk := by simp only [Stmt.hasLabel, hasL, hb.lab t hk]
-  caseIn v hv := by simp only [Stmt.hasLabel] at hv; exact hb.caseIn v hv
+      | brk => exact absurd rfl ho
+    | doLCondErr _ _ _ => rw [lofErr_bad] at hf; cases hf
+    | @doLNext _ _ _ _ o m' x _ _ h ho hv hx hrest =>
+      obtain ⟨hs1, g1, hg⟩ := hb.fwdS hm h hk rfl
+      obtain ⟨N, hN⟩ := id hc
+      obtain ⟨hs2, -⟩ := hN N (Nat.le_refl _) m' hs1 _ _ hv
+      obtain ⟨hr, hes, w, hw⟩ := do_fwdL hc hb hrest rfl rfl hs2 hf
+      obtain ⟨-, hcc⟩ := hN (max g1 (max N w)) (by omega) m' hs1 _ _ hv
+      refine ⟨hr, hes, max g1 (max N w) + 1, ?_⟩
+      simp only [Option.map_some]
+      rw [exec_doG, exec_upL hg rfl (by omega)]
+      cases o with
+      | normal | cont =>
+        simp only [lcoreOut, doNext]
+        rw [hcc]
+        simp only [show (x != 0) = true by simpa using hx]
+        exact exec_upL hw hf (by omega)
+      | brk => exact absurd rfl ho
 
 set_option maxHeartbeats 1000000 in
 theorem for_fwdL {k : IntKind} {oc cs : Option Expr} {c st : Option Ast.Expr} {cb : Stmt}
     {b : Ast.Stmt} (hc : CondP dm σ ctx env oc c) (hs : StepP dm σ ctx env cs st)
     (hb : AgreeL dm σ k ctx env cb b) :
     ∀ {m s t r}, LExec dm σ m s t r → s = .for none c st b → t = none → Small dm m →
-      r.failed = false → SmallR dm r ∧ ∃ f, execStmt ctx env f (.for oc cs cb) none m = coreOut r
+      r.bad = false → SmallL dm r ∧ Esc dm (.for none c st b) r ∧
+        ∃ f, execStmt ctx env f (.for oc cs cb) none m = lcoreOut r
   | m, _, _, _, .forF hv, rfl, rfl => fun hm _ => by
     obtain ⟨N, hN⟩ := hc
     obtain ⟨hsm, hcc⟩ := hN N (Nat.le_refl _) m hm _ _ hv
-    refine ⟨hsm, N + 1, ?_⟩
-    rw [exec_for _ _ _ _ _ (hb.tame _ none) (for_tame (fun f m => hb.tame f none m) _), hcc]
+    refine ⟨hsm, esc_ok, N + 1, ?_⟩
+    rw [exec_forG, hcc]
     rfl
-  | m, _, _, _, .forCondErr hv, rfl, rfl => fun _ hf => by rw [ofErr_failed] at hf; cases hf
+  | m, _, _, _, .forCondErr hv, rfl, rfl => fun _ hf => by rw [lofErr_bad] at hf; cases hf
   | m, _, _, _, .forBrk (x := x) hv hx hbody, rfl, rfl => fun hm _ => by
     obtain ⟨N, hN⟩ := hc
     obtain ⟨hsm, -⟩ := hN N (Nat.le_refl _) m hm _ _ hv
     obtain ⟨hr, g, hg⟩ := hb.fwdN hsm hbody rfl
     obtain ⟨-, hcc⟩ := hN (max N g) (Nat.le_max_left _ _) m hm _ _ hv
-    refine ⟨hr, max N g + 1, ?_⟩
-    rw [exec_for _ _ _ _ _ (hb.tame _ none) (for_tame (fun f m => hb.tame f none m) _), hcc]
+    refine ⟨hr, esc_ok, max N g + 1, ?_⟩
+    rw [exec_forG, hcc]
     simp only [show (x != 0) = true by simpa using hx]
-    rw [exec_upT hg (by intro h; cases h) (Nat.le_max_right _ _)]
+    rw [exec_upL hg rfl (Nat.le_max_right _ _)]
     rfl
-  | m, _, _, r, .forBodyErr _ _ _ hfl, rfl, rfl => fun _ hf => by rw [hfl] at hf; cases hf
+  | m, _, _, r, .forBodyErr (x := x) hv hx hbody hfl, rfl, rfl => fun hm hf => by
+    obtain ⟨N, hN⟩ := hc
+    obtain ⟨hsm, -⟩ := hN N (Nat.le_refl _) m hm _ _ hv
+    obtain ⟨hr, g, hg⟩ := hb.fwdN hsm hbody hf
+    obtain ⟨-, hcc⟩ := hN (max N g) (Nat.le_max_left _ _) m hm _ _ hv
+    refine ⟨hr, fun l m' e => by simp only [hasL]; exact hbody.esc l m' e, max N g + 1, ?_⟩
+    rw [exec_forG, hcc]
+    simp only [show (x != 0) = true by simpa using hx]
+    rw [exec_upL hg hf (Nat.le_max_right _ _)]
+    exact loop_jump hfl hf _ _ _
   | m, _, _, _, .forStepErr _ _ _ _ _, rfl, rfl => fun _ hf => by
-    rw [ofErr_failed] at hf; cases hf
+    rw [lofErr_bad] at hf; cases hf
   | m, _, _, r, .forNext (x := x) (o := o) (m' := m') hv hx hbody ho hst hrest, rfl, rfl =>
     fun hm hf => by
     obtain ⟨N, hN⟩ := id hc
@@ -1035,19 +1402,19 @@ theorem for_fwdL {k : IntKind} {oc cs : Option Expr} {c st : Option Ast.Expr} {c
     obtain ⟨hsm, -⟩ := hN N (Nat.le_refl _) m hm _ _ hv
     obtain ⟨hs2, g, hg⟩ := hb.fwdN hsm hbody rfl
     obtain ⟨hs3, -⟩ := hS S (Nat.le_refl _) m' hs2 _ hst
-    obtain ⟨hr, w, hw⟩ := for_fwdL hc hs hb hrest rfl rfl hs3 hf
+    obtain ⟨hr, hes, w, hw⟩ := for_fwdL hc hs hb hrest rfl rfl hs3 hf
     obtain ⟨-, hcc⟩ := hN (max N (max g (max S w))) (by omega) m hm _ _ hv
     obtain ⟨-, hm2⟩ := hS (max N (max g (max S w))) (by omega) m' hs2 _ hst
-    refine ⟨hr, max N (max g (max S w)) + 1, ?_⟩
-    rw [exec_for _ _ _ _ _ (hb.tame _ none) (for_tame (fun f m => hb.tame f none m) _), hcc]
+    refine ⟨hr, hes, max N (max g (max S w)) + 1, ?_⟩
+    rw [exec_forG, hcc]
     simp only [show (x != 0) = true by simpa using hx]
-    rw [exec_upT hg (by intro h; cases h) (by omega)]
+    rw [exec_upL hg rfl (by omega)]
     cases o with
     | normal | cont =>
-      simp only [coreOut, forNext]
+      simp only [lcoreOut, forNext]
       rw [hm2]
       dsimp only
-      rw [exec_upT hw (ne_unseq hf) (by omega)]
+      rw [exec_upL hw hf (by omega)]
       rfl
     | brk => exact absurd rfl ho
   | _, _, _, _, .null, h1, h2
@@ -1073,6 +1440,8 @@ theorem for_fwdL {k : IntKind} {oc cs : Option Expr} {c st : Option Ast.Expr} {c
   | _, _, _, _, .forInitErr _, h1, h2
   | _, _, _, _, .brk, h1, h2
   | _, _, _, _, .cont, h1, h2
+  | _, _, _, _, .goto, h1, h2
+  | _, _, _, _, .ret, h1, h2
   | _, _, _, _, .block _, h1, h2
   | _, _, _, _, .labeled _, h1, h2
   | _, _, _, _, .case _, h1, h2
@@ -1081,7 +1450,9 @@ theorem for_fwdL {k : IntKind} {oc cs : Option Expr} {c st : Option Ast.Expr} {c
   | _, _, _, _, .switchNone _ _ _ _, h1, h2
   | _, _, _, _, .switchCase _ _ _ _, h1, h2
   | _, _, _, _, .switchDflt _ _ _ _ _, h1, h2
-  | _, _, _, _, .labeledL _, h1, h2
+  | _, _, _, _, .labeledHit _, h1, h2
+  | _, _, _, _, .labeledL _ _, h1, h2
+  | _, _, _, _, .switchL _, h1, h2
   | _, _, _, _, .caseHit _ _, h1, h2
   | _, _, _, _, .caseL _ _, h1, h2
   | _, _, _, _, .defaultHit _, h1, h2
@@ -1104,118 +1475,96 @@ theorem for_fwdL {k : IntKind} {oc cs : Option Expr} {c st : Option Ast.Expr} {c
   | _, _, _, _, .forLStepErr _ _ _, h1, h2
   | _, _, _, _, .forLNext _ _ _ _, h1, h2 => by first | (cases h1 <;> done) | cases h2
 
-theorem forNext_tame {f : Nat} {oc cs : Option Expr} {cb : Stmt}
-    (ih : ∀ m, Tame (execStmt ctx env f (.for oc cs cb) none m)) (m : Mem) :
-    Tame (forNext ctx env f oc cs cb m) := by
-  unfold forNext
-  rcases cstep ctx env f cs m with e | m3
-  · exact tame_error _
-  · exact ih m3
+theorem rawN_for_loop {k : IntKind} {oc cs : Option Expr} {c st : Option Ast.Expr} {cb : Stmt}
+    {b : Ast.Stmt} (hc : CondP dm σ ctx env oc c) (hs : StepP dm σ ctx env cs st)
+    (hb : AgreeL dm σ k ctx env cb b) :
+    RawN dm σ k ctx env (.for oc cs cb) (.for none c st b) := by
+  intro m t r hm hr hk hf
+  cases t with
+  | none => exact for_fwdL hc hs hb hr rfl rfl hm hf
+  | some g =>
+    cases hr with
+    | forLBrk h =>
+      obtain ⟨hr, f, hg⟩ := hb.fwdS hm h hk rfl
+      refine ⟨hr, esc_ok, f + 1, ?_⟩
+      simp only [Option.map_some]
+      rw [exec_forLG, hg]
+      rfl
+    | forLErr h hfl =>
+      obtain ⟨hr, f, hg⟩ := hb.fwdS hm h hk hf
+      refine ⟨hr, fun l m' e => by simp only [hasL]; exact h.esc l m' e, f + 1, ?_⟩
+      simp only [Option.map_some]
+      rw [exec_forLG, hg]
+      exact loop_jump hfl hf _ _ _
+    | forLStepErr _ _ _ => rw [lofErr_bad] at hf; cases hf
+    | @forLNext _ _ _ _ _ o m' _ _ h ho hst hrest =>
+      obtain ⟨S, hS⟩ := id hs
+      obtain ⟨hs2, g1, hg⟩ := hb.fwdS hm h hk rfl
+      obtain ⟨hs3, -⟩ := hS S (Nat.le_refl _) m' hs2 _ hst
+      obtain ⟨hr, hes, w, hw⟩ := for_fwdL hc hs hb hrest rfl rfl hs3 hf
+      obtain ⟨-, hm2⟩ := hS (max g1 (max S w)) (by omega) m' hs2 _ hst
+      refine ⟨hr, hes, max g1 (max S w) + 1, ?_⟩
+      simp only [Option.map_some]
+      rw [exec_forLG, exec_upL hg rfl (by omega)]
+      cases o with
+      | normal | cont =>
+        simp only [lcoreOut, forNext]
+        rw [hm2]
+        dsimp only
+        rw [exec_upL hw hf (by omega)]
+        rfl
+      | brk => exact absurd rfl ho
 
 theorem agreeL_for_loop {k : IntKind} {oc cs : Option Expr} {c st : Option Ast.Expr} {cb : Stmt}
     {b : Ast.Stmt} (hc : CondP dm σ ctx env oc c) (hs : StepP dm σ ctx env cs st)
     (hb : AgreeL dm σ k ctx env cb b) :
-    AgreeL dm σ k ctx env (.for oc cs cb) (.for none c st b) where
-  fwd m t r hm hr hk hf := by
-    have hft := for_tame (oc := oc) (cs := cs) (fun f m => hb.tame f none m)
-    cases t with
-    | none => exact for_fwdL hc hs hb hr rfl rfl hm hf
-    | some g =>
-      cases hr with
-      | forLBrk h =>
-        obtain ⟨hr, f, hg⟩ := hb.fwdS hm h hk rfl
-        refine ⟨hr, f + 1, ?_⟩
-        simp only [Option.map_some]
-        rw [exec_forL _ _ _ _ _ _ (hb.tame _ _ _) (hft _), hg]
-        rfl
-      | forLErr _ hfl => rw [hfl] at hf; cases hf
-      | forLStepErr _ _ _ => rw [ofErr_failed] at hf; cases hf
-      | @forLNext _ _ _ _ _ o m' _ _ h ho hst hrest =>
-        obtain ⟨S, hS⟩ := id hs
-        obtain ⟨hs2, g1, hg⟩ := hb.fwdS hm h hk rfl
-        obtain ⟨hs3, -⟩ := hS S (Nat.le_refl _) m' hs2 _ hst
-        obtain ⟨hr, w, hw⟩ := for_fwdL hc hs hb hrest rfl rfl hs3 hf
-        obtain ⟨-, hm2⟩ := hS (max g1 (max S w)) (by omega) m' hs2 _ hst
-        refine ⟨hr, max g1 (max S w) + 1, ?_⟩
-        simp only [Option.map_some]
-        rw [exec_forL _ _ _ _ _ _ (hb.tame _ _ _) (hft _),
-          exec_upT hg (by intro h; cases h) (by omega)]
-        cases o with
-        | normal | cont =>
-          simp only [coreOut, forNext]
-          rw [hm2]
-          dsimp only
-          rw [exec_upT hw (ne_unseq hf) (by omega)]
-          rfl
-        | brk => exact absurd rfl ho
-  tame f t m := by
-    have hft := for_tame (oc := oc) (cs := cs) (fun f m => hb.tame f none m)
-    cases t with
-    | none => exact hft f m
-    | some l =>
-      cases f with
-      | zero => exact tame_zeroT _ _ _
-      | succ g =>
-        rw [exec_forL _ _ _ _ _ _ (hb.tame _ _ _) (hft _)]
-        have hbt := hb.tame g (some l) m
-        rcases hx : execStmt ctx env g cb (some l) m with e | ⟨o, m2⟩
-        · exact tame_error _
-        · rw [hx] at hbt
-          cases o with
-          | normal | cont => exact forNext_tame (hft g) m2
-          | brk => intro l m h; cases h
-          | _ => exact hbt
-  lab t hk := by simp only [Stmt.hasLabel, hasL, hb.lab t hk]
-  caseIn v hv := by simp only [Stmt.hasLabel] at hv; exact hb.caseIn v hv
+    AgreeL dm σ k ctx env (.for oc cs cb) (.for none c st b) :=
+  AgreeL.ofN (rawN_for_loop hc hs hb)
+    (fun t hk => by simp only [Stmt.hasLabel, hasL, hb.lab t hk])
+    (fun v hv => by simp only [Stmt.hasLabel] at hv; exact hb.caseIn v hv)
 
 /-- A `for` with a first clause: the core gives the clause as an
 expression statement before the loop, which a jump into the body skips. -/
-theorem agreeL_for_init {k : IntKind} {ie : Expr} {i : Ast.Expr} {cl : Stmt}
-    {c st : Option Ast.Expr} {b : Ast.Stmt} (hi : StepP dm σ ctx env (some ie) (some i))
-    (hl : AgreeL dm σ k ctx env cl (.for none c st b)) :
-    AgreeL dm σ k ctx env (.seq (.expr ie) cl) (.for (some i) c st b) where
-  fwd m t r hm hr hk hf := by
-    have he := (agreeL_expr (k := k) (dm := dm) (σ := σ) hi).tame
-    cases hr with
-    | forInit hx h =>
-      obtain ⟨N, hN⟩ := id hi
-      rename_i m1
-      obtain ⟨hs1, hcc⟩ := hN N (Nat.le_refl _) m hm m1 hx
-      obtain ⟨hr, g, hg⟩ := hl.fwdN hs1 h hf
-      have e1 : execStmt ctx env (N + 1) (.expr ie) none m = coreOut (.ok .normal m1) := by
-        rw [exec_expr', hcc]; rfl
-      refine ⟨hr, max (N + 1) g + 1, ?_⟩
-      rw [Option.map_none, exec_seq _ _ _ _ (he _ _ _) (hl.tame _ none),
-        exec_upT e1 (by intro h; cases h) (Nat.le_max_left _ _)]
-      exact exec_upT hg (ne_unseq hf) (Nat.le_max_right _ _)
-    | forInitErr hx => rw [ofErr_failed] at hf; cases hf
-    | forInitL h =>
-      obtain ⟨hr, g, hg⟩ := hl.fwdS hm h hk hf
-      refine ⟨hr, g + 1, ?_⟩
-      rw [Option.map_some, exec_seqL _ _ _ _ _ (he _ _ _) (hl.tame _ none) (hl.tame _ _ _)]
-      exact hg
-  tame f t m := by
-    have he := (agreeL_expr (k := k) (dm := dm) (σ := σ) hi).tame
-    cases f with
-    | zero => exact tame_zeroT _ _ _
-    | succ g =>
-      cases t with
-      | none =>
-        rw [exec_seq _ _ _ _ (he _ _ _) (hl.tame _ none)]
-        have t1 := he g none m
-        rcases hx : execStmt ctx env g (.expr ie) none m with e | ⟨o, m'⟩
-        · exact tame_error _
-        · rw [hx] at t1
-          cases o with
-          | normal => exact hl.tame g none m'
-          | _ => exact t1
-      | some l =>
-        rw [exec_seqL _ _ _ _ _ (he _ _ _) (hl.tame _ none) (hl.tame _ _ _)]
-        exact hl.tame _ _ _
-  lab t hk := by simp only [Stmt.hasLabel, hasL, Bool.false_or, hl.lab t hk]
-  caseIn v hv := by
-    simp only [Stmt.hasLabel, Bool.false_or] at hv
-    exact hl.caseIn v hv
+theorem agreeL_for_init {k : IntKind} {ie : Expr} {i : Ast.Expr} {oc cs : Option Expr}
+    {c st : Option Ast.Expr} {cb : Stmt} {b : Ast.Stmt}
+    (hi : StepP dm σ ctx env (some ie) (some i)) (hc : CondP dm σ ctx env oc c)
+    (hs : StepP dm σ ctx env cs st) (hb : AgreeL dm σ k ctx env cb b) :
+    AgreeL dm σ k ctx env (.seq (.expr ie) (.for oc cs cb)) (.for (some i) c st b) := by
+  have hraw := rawN_for_loop hc hs hb
+  have hnc : ∀ {r : LRes}, Esc dm (.for none c st b) r → ∀ f,
+      postG ctx env f (.seq (.expr ie) (.for oc cs cb)) (lcoreOut r) = lcoreOut r :=
+    fun he f => postG_nc fun l m e => by
+      have h1 := hb.lab (.named l) trivial
+      simp only [Tgt.core] at h1
+      have h2 := he l m (lcoreOut_goto e)
+      simp only [hasL] at h2
+      simp only [Stmt.catches, Stmt.hasLabel, h1, h2, Bool.or_false]
+  refine AgreeL.ofN (fun m t r hm hr hk hf => ?_)
+    (fun t hk => by simp only [Stmt.hasLabel, hasL, Bool.false_or, hb.lab t hk])
+    (fun v hv => by
+      simp only [Stmt.hasLabel, Bool.false_or] at hv
+      exact hb.caseIn v hv)
+  cases hr with
+  | forInit hx h =>
+    obtain ⟨N, hN⟩ := id hi
+    rename_i m1
+    obtain ⟨hs1, hcc⟩ := hN N (Nat.le_refl _) m hm m1 hx
+    obtain ⟨hr, he, g, hg⟩ := hraw _ none r hs1 h trivial hf
+    have e1 : execStmt ctx env (N + 1) (.expr ie) none m = lcoreOut (.ok .normal m1) := by
+      rw [exec_expr', hcc]; rfl
+    refine ⟨hr, fun l m' e => by simp only [hasL]; exact he l m' e, max (N + 1) g + 1, ?_⟩
+    rw [Option.map_none, exec_seqG, exec_upL e1 rfl (Nat.le_max_left _ _)]
+    simp only [Option.map_none] at hg
+    show postG ctx env _ _ (execStmt ctx env _ _ none m1) = _
+    rw [exec_upL hg hf (Nat.le_max_right _ _), hnc he]
+  | forInitErr hx => rw [lofErr_bad] at hf; cases hf
+  | forInitL h =>
+    obtain ⟨hr, he, g, hg⟩ := hraw _ _ r hm h hk hf
+    refine ⟨hr, fun l m' e => by simp only [hasL]; exact he l m' e, g + 1, ?_⟩
+    rw [Option.map_some, exec_seqLG]
+    simp only [Stmt.hasLabel, Bool.false_eq_true, ↓reduceIte]
+    simp only [Option.map_some] at hg
+    rw [hg, hnc he]
 
 /-! ## `switch` -/
 
@@ -1248,93 +1597,75 @@ theorem agreeL_switch (hs : PSane dm) (hsc : ctx.dm = dm) {k k' k0 : IntKind} {v
     {c : Ast.Expr} {cb : Stmt} {b : Ast.Stmt} (hk : swKind dm σ c = some k')
     (ht : v.t = .int k0) (hq : QR dm ctx env v.e (.int k0) (fun m => qval dm σ m c))
     (hb : AgreeL dm σ k' ctx env cb b) :
-    AgreeL dm σ k ctx env (.switch k' (Elab.toKind k' v) cb) (.switch c b) where
-  fwd m t r hm hr hkt hf := by
-    obtain ⟨N, hN⟩ := QR.toKind (k := k') hs.sane hsc ht hq
-    have key : ∀ {x m1}, pcval dm σ m c = .ok (x, m1) → ∀ f, N ≤ f →
-        Small dm m1 ∧ evalRv ctx env f (Elab.toKind k' v) m = .ok (.int k' (dm.convert k' x), m1) := by
-      intro x m1 hx f hf
-      obtain ⟨fp, hq'⟩ := pcval_int hq hm hx
-      obtain ⟨-, hsm, he⟩ := hN f hf m hm _ m1 fp (qmap_of hq' rfl)
-      exact ⟨hsm, he⟩
-    have hst := switchTarget_eq (dm := dm) hb.caseIn
-    cases hr with
-    | switchErr hv => rw [ofErr_failed] at hf; cases hf
-    | @switchNone _ _ _ _ x _ hk2 hv hn hd =>
-      rw [hk] at hk2; cases hk2
-      obtain ⟨hsm, he⟩ := key hv N (Nat.le_refl _)
-      refine ⟨hsm, N + 1, ?_⟩
-      rw [Option.map_none, exec_switch _ _ _ _ _ (fun l m => hb.tame _ _ _), he, hsc]
-      dsimp only
-      rw [hst]
-      have hn' := (hb.lab (.case k' (dm.convert k' x)) rfl).trans hn
-      have hd' := (hb.lab .dflt trivial).trans hd
-      simp only [Tgt.core] at hn' hd'
-      simp only [hn', hd', Bool.false_eq_true, ↓reduceIte]
-      rfl
-    | @switchCase _ _ _ _ x _ _ hk2 hv hl h =>
-      rw [hk] at hk2; cases hk2
-      obtain ⟨hsm, -⟩ := key hv N (Nat.le_refl _)
-      obtain ⟨hr, g, hg⟩ := hb.fwdS hsm h rfl (brkN_failed hf)
-      obtain ⟨-, he⟩ := key hv (max N g) (Nat.le_max_left _ _)
-      refine ⟨brkN_small hr, max N g + 1, ?_⟩
-      have hl' := (hb.lab (.case k' (dm.convert k' x)) rfl).trans hl
-      simp only [Tgt.core] at hl' hg
-      rw [Option.map_none, exec_switch _ _ _ _ _ (fun l m => hb.tame _ _ _), he, hsc]
-      dsimp only
-      rw [hst]
-      simp only [hl', ↓reduceIte]
-      rw [exec_upT hg (ne_unseq (brkN_failed hf)) (Nat.le_max_right _ _)]
-      exact coreOut_brkN _
-    | @switchDflt _ _ _ _ x _ _ hk2 hv hn hd h =>
-      rw [hk] at hk2; cases hk2
-      obtain ⟨hsm, -⟩ := key hv N (Nat.le_refl _)
-      obtain ⟨hr, g, hg⟩ := hb.fwdS hsm h trivial (brkN_failed hf)
-      obtain ⟨-, he⟩ := key hv (max N g) (Nat.le_max_left _ _)
-      refine ⟨brkN_small hr, max N g + 1, ?_⟩
-      have hn' := (hb.lab (.case k' (dm.convert k' x)) rfl).trans hn
-      have hd' := (hb.lab .dflt trivial).trans hd
-      simp only [Tgt.core] at hn' hd' hg
-      rw [Option.map_none, exec_switch _ _ _ _ _ (fun l m => hb.tame _ _ _), he, hsc]
-      dsimp only
-      rw [hst]
-      simp only [hn', hd', Bool.false_eq_true, ↓reduceIte]
-      rw [exec_upT hg (ne_unseq (brkN_failed hf)) (Nat.le_max_right _ _)]
-      exact coreOut_brkN _
-  tame f t m := by
-    cases f with
-    | zero => exact tame_zeroT _ _ _
-    | succ g =>
+    AgreeL dm σ k ctx env (.switch k' (Elab.toKind k' v) cb) (.switch c b) := by
+  have hesc : ∀ {m t r}, LRun dm σ m b t r → Esc dm (.switch c b) (brkN r) := by
+    intro m t r h l m' e
+    simp only [hasL]
+    exact h.esc l m' (brkN_goto e)
+  refine AgreeL.ofN (fun m t r hm hr hkt hf => ?_) (fun t _ => by
       cases t with
-      | none =>
-        rw [exec_switch _ _ _ _ _ (fun l m => hb.tame _ _ _)]
-        rcases evalRv ctx env g (Elab.toKind k' v) m with x | ⟨w, m1⟩
-        · exact tame_error _
-        · dsimp only
-          rcases switchTarget ctx.dm cb w m1 with x | ⟨tl, m2⟩
-          · exact tame_error _
-          · cases tl with
-            | none => intro l m h; cases h
-            | some l =>
-              dsimp only
-              have hbt := hb.tame g (some l) m2
-              rcases hx : execStmt ctx env g cb (some l) m2 with e | ⟨o, m3⟩
-              · exact tame_error _
-              · rw [hx] at hbt
-                cases o with
-                | brk => intro l m h; cases h
-                | _ => exact hbt
-      | some l =>
-        rw [exec_switchL _ _ _ _ _ _ (hb.tame _ _ _)]
-        have hbt := hb.tame g (some l) m
-        rcases hx : execStmt ctx env g cb (some l) m with e | ⟨o, m3⟩
-        · exact tame_error _
-        · rw [hx] at hbt
-          cases o with
-          | brk => intro l m h; cases h
-          | _ => exact hbt
-  lab t _ := by cases t <;> rfl
-  caseIn v hv := by cases hv
+      | named l =>
+        have h1 := hb.lab (.named l) trivial
+        simp only [Tgt.core] at h1 ⊢
+        simp only [Stmt.hasLabel, hasL, h1]
+      | _ => rfl)
+    (fun v hv => by cases hv)
+  obtain ⟨N, hN⟩ := QR.toKind (k := k') hs.sane hsc ht hq
+  have key : ∀ {x m1}, pcval dm σ m c = .ok (x, m1) → ∀ f, N ≤ f →
+      Small dm m1 ∧ evalRv ctx env f (Elab.toKind k' v) m = .ok (.int k' (dm.convert k' x), m1) := by
+    intro x m1 hx f hf
+    obtain ⟨fp, hq'⟩ := pcval_int hq hm hx
+    obtain ⟨-, hsm, he⟩ := hN f hf m hm _ m1 fp (qmap_of hq' rfl)
+    exact ⟨hsm, he⟩
+  have hst := switchTarget_eq (dm := dm) hb.caseIn
+  cases hr with
+  | switchErr hv => rw [lofErr_bad] at hf; cases hf
+  | @switchNone _ _ _ _ x _ hk2 hv hn hd =>
+    rw [hk] at hk2; cases hk2
+    obtain ⟨hsm, he⟩ := key hv N (Nat.le_refl _)
+    refine ⟨hsm, esc_ok, N + 1, ?_⟩
+    rw [Option.map_none, exec_switchG, he, hsc]
+    dsimp only
+    rw [hst]
+    have hn' := (hb.lab (.case k' (dm.convert k' x)) rfl).trans hn
+    have hd' := (hb.lab .dflt trivial).trans hd
+    simp only [Tgt.core] at hn' hd'
+    simp only [hn', hd', Bool.false_eq_true, ↓reduceIte]
+    rfl
+  | @switchCase _ _ _ _ x _ _ hk2 hv hl h =>
+    rw [hk] at hk2; cases hk2
+    obtain ⟨hsm, -⟩ := key hv N (Nat.le_refl _)
+    obtain ⟨hr, g, hg⟩ := hb.fwdS hsm h rfl (brkN_bad hf)
+    obtain ⟨-, he⟩ := key hv (max N g) (Nat.le_max_left _ _)
+    refine ⟨brkN_small hr, hesc h, max N g + 1, ?_⟩
+    have hl' := (hb.lab (.case k' (dm.convert k' x)) rfl).trans hl
+    simp only [Tgt.core] at hl' hg
+    rw [Option.map_none, exec_switchG, he, hsc]
+    dsimp only
+    rw [hst]
+    simp only [hl', ↓reduceIte]
+    rw [exec_upL hg (brkN_bad hf) (Nat.le_max_right _ _)]
+    exact lcoreOut_brkN _
+  | @switchDflt _ _ _ _ x _ _ hk2 hv hn hd h =>
+    rw [hk] at hk2; cases hk2
+    obtain ⟨hsm, -⟩ := key hv N (Nat.le_refl _)
+    obtain ⟨hr, g, hg⟩ := hb.fwdS hsm h trivial (brkN_bad hf)
+    obtain ⟨-, he⟩ := key hv (max N g) (Nat.le_max_left _ _)
+    refine ⟨brkN_small hr, hesc h, max N g + 1, ?_⟩
+    have hn' := (hb.lab (.case k' (dm.convert k' x)) rfl).trans hn
+    have hd' := (hb.lab .dflt trivial).trans hd
+    simp only [Tgt.core] at hn' hd' hg
+    rw [Option.map_none, exec_switchG, he, hsc]
+    dsimp only
+    rw [hst]
+    simp only [hn', hd', Bool.false_eq_true, ↓reduceIte]
+    rw [exec_upL hg (brkN_bad hf) (Nat.le_max_right _ _)]
+    exact lcoreOut_brkN _
+  | switchL h =>
+    obtain ⟨hr, g, hg⟩ := hb.fwdS hm h trivial (brkN_bad hf)
+    refine ⟨brkN_small hr, hesc h, g + 1, ?_⟩
+    rw [Option.map_some, exec_switchLG, hg]
+    exact lcoreOut_brkN _
 
 /-! ## The elaborator -/
 
@@ -1637,19 +1968,19 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
           let ⟨kk, hh⟩ := bodyL_ok ha1 (fun s1 cs s2 ha1 hp => ih.1 b s1 cs s2 hob ha1 hp) hp
           ⟨kk, hh.retop ht⟩) heq4
       refine ⟨((k1.trans k2).trans k3).trans k4, ?_⟩
-      have hl := agreeL_for_loop hcc hst (hb.retop ((k1.trans k2).trans k3).topK)
+      have hb' := hb.retop ((k1.trans k2).trans k3).topK
       cases i with
       | none =>
         simp only [Option.mapM, pure, StateT.pure, Except.pure] at heq
         cases heq
-        exact hl
+        exact agreeL_for_loop hcc hst hb'
       | some i =>
         simp only [Option.mapM, Functor.map, StateT.map, bind, Except.bind, pure,
           Except.pure] at heq
         split at heq
         · cases heq
         cases heq
-        exact agreeL_for_init hi hl
+        exact agreeL_for_init hi hcc hst hb'
     | «continue» =>
       dsimp only at he
       simp only [bind, StateT.bind, Except.bind, pure, Except.pure, get, getThe,
@@ -1776,6 +2107,23 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
         have hk' : swKind dm σ c = some (dm.promote k0) := by
           simp only [swKind, hq, hvt]
         exact agreeL_switch hs hc hk' tv hr (hb.retop (by simp [topK, hdm]))
+    | goto l =>
+      dsimp only at he
+      simp only [modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, bind, StateT.bind,
+        Except.bind, pure, StateT.pure, Except.pure] at he
+      cases he
+      exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, agreeL_goto⟩
+    | «return» e =>
+      cases e with
+      | some e => simp [lstmtOk] at hok
+      | none =>
+        dsimp only at he
+        simp only [bind, StateT.bind, Except.bind, pure, Except.pure, get, getThe,
+          MonadStateOf.get, StateT.get] at he
+        split at he
+        · simp [err, bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get,
+            throw, throwThe, MonadExceptOf.throw, StateT.lift, pure, Except.pure] at he
+        · cases he; exact ⟨PKeeps.refl _, agreeL_ret⟩
     | _ => simp [lstmtOk] at hok
   · rw [elabItems.eq_def] at he
     cases items with
@@ -1825,19 +2173,21 @@ theorem lstmtClaim (hs : PSane dm) (hc : ctx.dm = dm) : ∀ n, LStmtClaim dm σ 
   | 0 => lstmtClaim_zero
   | n + 1 => lstmtClaim_succ hs hc (lstmtClaim hs hc n)
 
-/-- The elaborator on `switch`, `case`, `default` and labeled statements
-over expressions with pointers and side effects: where its scopes agree
-with the identifiers of the semantics, every execution of a statement of
-the fragment that completes from a small memory, normally or by `break`
-or `continue` (§6.8.6.2p2, §6.8.6.3p2), the core statement it gives
-completes in the same way with the same memory, for some fuel. A
-`switch` jumps to the same label in the core statement as in the
-semantics (§6.8.4.2p4, p5). -/
+/-- The elaborator on `switch`, labels, `goto` and `return` without an
+expression, over expressions with pointers and side effects: where its
+scopes agree with the identifiers of the semantics, every execution of a
+statement of the fragment from a small memory that ends without a
+failure, the core statement it gives ends in the same way with the same
+memory, for some fuel: it completes normally, or by `break` or
+`continue` (§6.8.6.2p2, §6.8.6.3p2), or it jumps out by `return`
+(§6.8.6.4p2) or by a `goto` to a label outside it (§6.8.6.1p2). A
+`switch` and a `goto` jump to the same label in the core statement as in
+the semantics (§6.8.4.2p4, p5). -/
 theorem elab_lstmt (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} {st : Ast.Stmt}
     {s s' : Elab.St} {cs : Stmt} (hok : lstmtOk dm σ st = true) (ha : PAgrees dm σ s ctx env)
-    (he : elabStmt n st s = .ok (cs, s')) {m : Mem} {o : Out} {m' : Mem} (hm : Small dm m)
-    (hr : LExec dm σ m st none (.ok o m')) :
-    Small dm m' ∧ ∃ f, execStmt ctx env f cs none m = coreOut (.ok o m') :=
-  ((lstmtClaim hs hc n).1 st s cs s' hok ha he).2.fwdN hm hr rfl
+    (he : elabStmt n st s = .ok (cs, s')) {m : Mem} {r : LRes} (hm : Small dm m)
+    (hr : LRun dm σ m st none r) (hf : r.bad = false) :
+    SmallL dm r ∧ ∃ f, execStmt ctx env f cs none m = lcoreOut r :=
+  ((lstmtClaim hs hc n).1 st s cs s' hok ha he).2.fwdN hm hr hf
 
 end safecc.Front.Sem
