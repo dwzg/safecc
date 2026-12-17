@@ -1016,6 +1016,9 @@ def lobjsOf (src : String) : Option (List (String × Bool)) :=
 -- an object and a function of the same identifier (§6.7p3)
 #guard lobjsOf "int f; int f(void) { return 0; } int main(void) { return 0; }" == none
 
+-- identifiers the implementation reserves for its floating helpers (§7.1.3p1)
+#guard lunitOf "int __safecc_fp_add(int x) { return x; } int main(void) { return 0; }" == none
+
 /-! ## Constant initializers (`Elab.constVal`, `constVal_eval`) -/
 
 /-- The integer items of the constant initializer of the first object of

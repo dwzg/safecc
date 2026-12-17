@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Sem.LStmt
+import safecc.Front.Elab.Fp
 
 /-!
 # Functions
@@ -286,6 +287,7 @@ def lunit (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer) 
     | some (x, ret, params) =>
       let σ' := σ.bind x (.fn x ret (params.map (·.2)))
       if ((σ.ids x).isNone || ldeclared σ x ret (params.map (·.2))) && lfunOk dm σ' ret params body
+        && !x.startsWith Elab.Fp.pre
       then
         (lunit dm frame ptrs σ' rest).bind fun r =>
           if x ∈ r.1.map (·.1) then none
