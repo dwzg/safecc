@@ -4,6 +4,7 @@ import safecc.Front.Sem.ElabPAssign
 import safecc.Front.Sem.Order
 import safecc.Front.Sem.ElabEff
 import safecc.Front.Sem.ElabCall
+import safecc.Front.Sem.ElabTyName
 
 /-!
 # The elaborator on pointers and arrays with side effects
@@ -533,6 +534,52 @@ theorem QR.toKind (hs : Sane dm) (hc : ctx.dm = dm) {v : EV} {ka k : IntKind}
     simp only [SV.toInt, dm.convert_of_inRange _ _ (hs.width _) hx]
     exact ⟨hx, hm', hp⟩
   · exact h.cast hs hc _
+
+/-- A pointer converted by a cast (`pconv`) is the same pointer
+(§6.3.2.3p7). -/
+theorem pconv_ptr {E : TypeEnv} {t : CType} {p : Pointer} {w : SV}
+    (h : pconv dm E t (.ptr p) = .ok w) : w = .ptr p := by
+  simp only [pconv] at h
+  rcases hsa : sizeAlign dm E t with _ | ⟨sz, al⟩ <;> simp only [hsa] at h
+  · simp only [pure, Except.pure, Except.ok.injEq] at h; exact h.symm
+  · by_cases hn : (p != .null) = true ∧ al ≠ 0 ∧ p.addr % al ≠ 0
+    · simp [hn, throw, throwThe, MonadExceptOf.throw] at h
+    · simp only [hn, ↓reduceIte, pure, Except.pure, Except.ok.injEq] at h; exact h.symm
+
+/-- A pointer converted by a cast to a pointer to objects of type `t`
+(§6.3.2.3p7): the core program checks its alignment as `pconv` does. -/
+theorem QR.ptrCast (hc : ctx.dm = dm) {E : TypeEnv} (hE : ctx.tenv = E) {q q' : Quals}
+    {t t' : CType} {ce : Expr} {r : Mem → Except Err (SV × Mem × BFoot)}
+    (h : QR dm ctx env ce (.pointer q' t') r) (src : CType) :
+    QR dm ctx env (.cast src (.pointer q t) ce) (.pointer q t)
+      (qmap r fun _ v => pconv dm E t v) := by
+  refine QR.step1 (fun f m => by rw [evalRv]) h fun v w m _ hf hv => ?_
+  obtain ⟨p, rfl⟩ := hf.ptr
+  have e := pconv_ptr hv
+  subst e
+  refine ⟨trivial, ?_⟩
+  unfold pconv at hv
+  rcases hsa : sizeAlign dm E t with _ | ⟨sz, al⟩ <;> simp only [hsa] at hv
+  · ev_simp [toVal, SV.toPtr, Interp.castVal, hc, hE, hsa]
+  · split at hv
+    · cases hv
+    · rename_i hn
+      ev_simp [toVal, SV.toPtr, Interp.castVal, hc, hE, hsa]
+      have hn' : ¬(¬p = .null ∧ ¬al = 0 ∧ ¬p.addr % al = 0) := by simpa using hn
+      simp only [hn', ↓reduceIte]
+      rfl
+
+/-- The null pointer constant converted to a pointer type (§6.3.2.3p3):
+the null pointer. -/
+theorem QR.nullConst {q : Quals} {t t' : CType} {r : Mem → Except Err (SV × Mem × BFoot)}
+    (hr : ∀ m v m' fp, r m = .ok (v, m', fp) → v = .ptr .null ∧ m' = m) :
+    QR dm ctx env (.nullPtr t') (.pointer q t) r := by
+  refine fun m hm v m' fp hv => ?_
+  obtain ⟨rfl, rfl⟩ := hr m v m' fp hv
+  refine ⟨trivial, hm, 1, fun f hf => ?_⟩
+  obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+  rw [evalRv]
+  simp [toVal, SV.toPtr, pure, StateT.pure, Except.pure]
 
 theorem qseq_ok {f : BFoot} {r : Mem → Except Err (SV × Mem × BFoot)} {m m' : Mem} {v : SV}
     {fp : BFoot} (h : qseq f r m = .ok (v, m', fp)) : ∃ f', r m = .ok (v, m', f') := by
@@ -1173,7 +1220,11 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
     | _ => simp [qty] at h
   | .string _, _, h | .generic .., _, h
   | .compound .., _, h | .sizeofE _, _, h
-  | .sizeofT _, _, h | .alignofT _, _, h | .cast .., _, h
+  | .cast tn e, c, h => by
+    simp only [qty] at h
+    repeat' split at h
+    all_goals first | (cases h; done) | (cases h; first | rfl | assumption)
+  | .sizeofT _, _, h | .alignofT _, _, h
   | .const (.kw _), _, h | .const (.ident _), _, h | .const (.float _), _, h
   | .const (.str ..), _, h | .const (.punct _), _, h => by simp [qty] at h
 
@@ -1783,13 +1834,105 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         simpa only [qrun, hσ] using hx
       · cases ht
     · cases ht
+  | .cast tn e, n + 1, s, c, v, s', ha, ht, he => by
+    simp only [qty] at ht
+    cases hpe : qty dm σ e with
+    | none =>
+      rcases htn : ltyName σ.stags tn with _ | t
+      · simp [hpe, htn] at ht
+      · cases t <;> simp [hpe, htn] at ht
+    | some ce =>
+    rcases htn : ltyName σ.stags tn with _ | t
+    · simp [hpe, htn] at ht
+    simp only [hpe, htn] at ht
+    rw [elabExpr] at he
+    el_simp at he
+    rcases h0 : elabTypeName n tn s with _ | ⟨qt, s0⟩ <;> simp only [h0, reduceCtorEq] at he
+    obtain ⟨e0, hqt⟩ := elabTypeName_ltyName ha.stag htn h0
+    rw [e0] at he
+    rcases h1 : elabExpr n e s with _ | ⟨v0, s1⟩ <;> simp only [h1, reduceCtorEq] at he
+    rcases h2 : rval v0 s1 with _ | ⟨v1, s2⟩ <;> simp only [h2, reduceCtorEq] at he
+    have hq := elab_peff hs hc e n ha hpe h1
+    have nv := hq.rval_nv hs hc ha hpe h2
+    obtain ⟨k1, l1, f1, t1, ev1⟩ := hq.rval hs hc ha hpe h2
+    rw [hqt] at he
+    cases t with
+    | int k =>
+      rcases hvt : ce.vt with _ | ka | _ | _ | _ | _ | _ <;> simp only [hvt, reduceCtorEq] at ht
+      · simp only [Option.some.injEq] at ht
+        subst ht
+        rw [hvt] at t1 ev1
+        simp only [t1, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at he
+        obtain ⟨rfl, rfl⟩ := he
+        refine ⟨k1, rfl, rfl, rfl, rfl, (QR.toKind hs.sane hc t1 ev1).mono fun m _ w m' fp hw => ?_⟩
+        exact ⟨fp, by simpa [qrun, htn, qval_def, pure, Except.pure] using hw⟩
+    | pointer q u =>
+      by_cases hot : objTy σ.tags (.pointer q u) = true
+      · simp only [hot, ↓reduceIte] at ht
+        rcases hvt : ce.vt with _ | ka | _ | ⟨q', t'⟩ | _ | _ | _ <;>
+          simp only [hvt, reduceCtorEq] at ht
+        rotate_left
+        · simp only [Option.some.injEq] at ht
+          subst ht
+          rw [hvt] at t1 ev1
+          simp only [t1, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at he
+          obtain ⟨rfl, rfl⟩ := he
+          refine ⟨k1, rfl, rfl, rfl, rfl, ?_⟩
+          by_cases heq : CType.pointer q' t' = .pointer q u
+          · simp only [heq, beq_self_eq_true, ↓reduceIte]
+            rw [heq] at ev1
+            refine fun m hm w m' fp hw => ?_
+            simp only [qrun, htn, qval_def] at hw
+            obtain ⟨x, hx, hpc⟩ := qmap_ok hw
+            obtain ⟨hf, hm', hN⟩ := ev1 m hm x m' fp hx
+            obtain ⟨p, rfl⟩ := hf.ptr
+            rw [pconv_ptr hpc]
+            exact ⟨hf, hm', hN⟩
+          · simp only [heq, beq_iff_eq, ↓reduceIte]
+            refine (QR.ptrCast hc ha.ctenv ev1 _).mono fun m _ w m' fp hw => ?_
+            exact ⟨fp, by simpa [qrun, htn, qval_def] using hw⟩
+        · by_cases hnl : nullLit e = true
+          · simp only [hnl, ↓reduceIte, Option.some.injEq] at ht
+            subst ht
+            obtain ⟨k0, rfl⟩ : ∃ k0, e = .const (.int 0 k0) := by
+              unfold nullLit at hnl
+              split at hnl
+              · exact ⟨_, rfl⟩
+              · cases hnl
+            have hin : dm.inRange k0 0 := by
+              simp only [qty] at hpe
+              split at hpe
+              · assumption
+              · cases hpe
+            cases n with
+            | zero => rw [elabExpr] at h1; exact absurd h1 err_ok
+            | succ n =>
+            rw [elabExpr] at h1
+            el_simp at h1
+            obtain ⟨rfl, rfl⟩ := h1
+            rw [rval_plain rfl rfl] at h2
+            obtain ⟨rfl, rfl⟩ := h2
+            simp [isNullConst, intConstOf, cval, isInt, Elab.constVal, ha.dm, hin, bind,
+              StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure,
+              Except.pure, Except.bind] at he
+            obtain ⟨rfl, rfl⟩ := he
+            have hu : isVoidPtr (.pointer q u) = false := by cases u <;> simp_all [objTy, isVoidPtr]
+            refine ⟨PKeeps.refl _, rfl, rfl, by simp [hu], rfl, QR.nullConst ?_⟩
+            have hce : ce = .rv (.int k0) := by simp [qty, hin] at hpe; exact hpe.symm
+            subst hce
+            intro m w m' fp hw
+            simp [qrun, htn, qmap, qconv, lconv, hpe, pconv, lift, Except.mapError, bind,
+              Except.bind, pure, Except.pure] at hw
+            exact ⟨hw.1.symm, hw.2.1.symm⟩
+          · simp [hnl] at ht
+      · simp [hot] at ht
+    | _ => cases ht
   | .string _, _ + 1, _, _, _, _, _, ht, _
   | .generic .., _ + 1, _, _, _, _, _, ht, _
   | .compound .., _ + 1, _, _, _, _, _, ht, _
   | .sizeofE _, _ + 1, _, _, _, _, _, ht, _
   | .sizeofT _, _ + 1, _, _, _, _, _, ht, _
   | .alignofT _, _ + 1, _, _, _, _, _, ht, _
-  | .cast .., _ + 1, _, _, _, _, _, ht, _
   | .const (.kw _), _ + 1, _, _, _, _, _, ht, _
   | .const (.ident _), _ + 1, _, _, _, _, _, ht, _
   | .const (.float _), _ + 1, _, _, _, _, _, ht, _

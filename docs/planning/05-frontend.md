@@ -571,6 +571,22 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      rejects. Each operand is evaluated in the memory the operands
      before it have left, and the memories stay small because a store
      keeps the sizes of the allocations.
+     The fragment has casts (§6.5.4) to a type name of the fragment
+     (`ltyName`: specifiers that `lbase` reads and pointer declarators
+     whose qualifiers are `const`, §6.7.7), whose qualifiers do not
+     matter (§6.5.4p5): an integer to an integer type, converted as
+     §6.3.1.3 says with the implementation's result where p3 leaves it
+     to it (`convert`, as the core has it); a pointer to an object type
+     of the fragment to another, the same pointer, undefined where it is
+     not correctly aligned for the type it points to (`pconv`,
+     §6.3.2.3p7, the check the core's conversion makes); and the integer
+     constant `0` to such a pointer type, the null pointer (§6.3.2.3p3).
+     Casts to `void`, and between integers and pointers otherwise
+     (§6.3.2.3p5, p6), are outside the fragment; so are casts in the
+     fifth fragment (`pty`), which the seventh contains. The elaborator
+     reads the type name as `ltyName` does (`elabTypeName_ltyName`,
+     `safecc.Front.Sem.ElabTyName`), and the cast case of `elab_peff`
+     proves it.
      The eighth fragment (`safecc.Front.Sem.PStmt`) has the statements
      of the third over the expressions of the seventh: `Exec` takes the
      evaluation of an expression statement and of a controlling

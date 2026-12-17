@@ -1,0 +1,363 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.Front.Sem.PEff
+import safecc.Front.Sem.ElabPtr
+
+/-!
+# The elaborator on type names
+
+What the elaborator gives for the declaration specifiers and the pointer
+declarators of the fragment (`lbase`, `ptrDecl`): the type the semantics
+gives them (§6.7.2p2, §6.7.2.3p7, §6.7.3, §6.7.6.1p1), with its state
+unchanged; and so for a type name of the fragment (`ltyName`, §6.7.7).
+-/
+
+namespace safecc.Front.Sem
+
+open safecc.C safecc.Front.Elab
+
+/-! ## Loops -/
+
+/-- A loop each of whose steps goes on, with the state of the elaborator
+unchanged, is a left fold. -/
+theorem forIn_yield {α β σ' ε : Type} (l : List α) (f : α → β → StateT σ' (Except ε) (ForInStep β))
+    (g : β → α → β) (h : ∀ x ∈ l, ∀ b s, f x b s = .ok (.yield (g b x), s)) :
+    ∀ (b : β) (s : σ'), forIn l b f s = .ok (l.foldl g b, s) := by
+  induction l with
+  | nil => intro b s; rfl
+  | cons a l ih =>
+    intro b s
+    rw [List.forIn_cons]
+    simp only [bind, StateT.bind, h a (List.mem_cons_self ..) b s, Except.bind]
+    exact ih (fun x hx => h x (List.mem_cons_of_mem _ hx)) _ s
+
+/-! ## Type specifiers -/
+
+theorem PrimCount.add_comm (c : PrimCount) (a b : String) : (c.add a).add b = (c.add b).add a := by
+  unfold PrimCount.add
+  split <;> split <;> simp only <;> (try split) <;> (try split) <;> simp_all <;> omega
+
+theorem kindSpellings_type : ∀ w ∈ kindSpellings,
+    (w.1.foldl PrimCount.add {}).type = .ok (.int w.2) ∧ (w.1.foldl PrimCount.add {}).total ≠ 0 := by
+  intro w hw
+  simp only [kindSpellings, List.mem_cons, List.not_mem_nil, or_false] at hw
+  rcases hw with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> exact ⟨rfl, by decide⟩
+
+/-- The type specifiers of the fragment name the type `primKind` gives,
+in any order (§6.7.2p2). -/
+theorem primKind_type {ks : List String} {k : IntKind} (h : primKind ks = some k) :
+    (ks.foldl PrimCount.add {}).type = .ok (.int k) ∧ (ks.foldl PrimCount.add {}).total ≠ 0 := by
+  unfold primKind at h
+  rcases hf : kindSpellings.find? (fun w => ks.isPerm w.1) with _ | w <;> rw [hf] at h
+  · cases h
+  simp only [Option.map_some, Option.some.injEq] at h
+  subst h
+  have hp : ks.Perm w.1 := List.isPerm_iff.1 (by simpa using List.find?_some hf)
+  rw [hp.foldl_eq' (fun x _ y _ z => PrimCount.add_comm z x y)]
+  exact kindSpellings_type w (List.mem_of_find?_eq_some hf)
+
+/-- The step of the loop of `elabSpecs` on a specifier of the fragment. -/
+def specStep (b : PrimCount × Option QType × SpecInfo × Bool × Bool) : Ast.Spec →
+    PrimCount × Option QType × SpecInfo × Bool × Bool
+  | .prim k => (b.1.add k, b.2.1, b.2.2.1, b.2.2.2.1, b.2.2.2.2)
+  | .qual _ => (b.1, b.2.1, b.2.2.1, true, b.2.2.2.2)
+  | _ => b
+
+/-- Unfolding `primSpecs` on a list with a first specifier. -/
+theorem primSpecs_cons {x : Ast.Spec} {ss : List Ast.Spec} {r : List String × Bool}
+    (h : primSpecs (x :: ss) = some r) :
+    (∃ k r', x = .prim k ∧ primSpecs ss = some r' ∧ r = (k :: r'.1, r'.2)) ∨
+    (∃ r', x = .qual "const" ∧ primSpecs ss = some r' ∧ r = (r'.1, true)) := by
+  cases x with
+  | prim k =>
+    simp only [primSpecs] at h
+    obtain ⟨r', h', rfl⟩ := Option.map_eq_some_iff.1 h
+    exact .inl ⟨k, r', rfl, h', rfl⟩
+  | qual q =>
+    by_cases hq : q = "const"
+    · subst hq
+      simp only [primSpecs] at h
+      obtain ⟨r', h', rfl⟩ := Option.map_eq_some_iff.1 h
+      exact .inr ⟨r', rfl, h', rfl⟩
+    · simp [primSpecs, hq] at h
+  | _ => simp [primSpecs] at h
+
+theorem primSpecs_mem {specs : List Ast.Spec} {r : List String × Bool} {x : Ast.Spec}
+    (h : primSpecs specs = some r) (hx : x ∈ specs) : (∃ k, x = .prim k) ∨ x = .qual "const" := by
+  induction specs generalizing r with
+  | nil => cases hx
+  | cons y ss ih =>
+    rcases List.mem_cons.1 hx with rfl | hx
+    · rcases primSpecs_cons h with ⟨k, _, rfl, -⟩ | ⟨_, rfl, -⟩
+      · exact .inl ⟨k, rfl⟩
+      · exact .inr rfl
+    · rcases primSpecs_cons h with ⟨_, _, -, h', -⟩ | ⟨_, -, h', -⟩ <;> exact ih h' hx
+
+theorem specStep_fold (specs : List Ast.Spec) : ∀ {ks : List String} {c : Bool}
+    (p : PrimCount) (i : SpecInfo) (c0 : Bool), primSpecs specs = some (ks, c) →
+    specs.foldl specStep (p, none, i, c0, false) = (ks.foldl PrimCount.add p, none, i, c0 || c, false) := by
+  induction specs with
+  | nil =>
+    intro ks c p i c0 h
+    simp only [primSpecs, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    simp
+  | cons x ss ih =>
+    intro ks c p i c0 h
+    rcases primSpecs_cons h with ⟨k, ⟨ks', c'⟩, rfl, h', e⟩ | ⟨⟨ks', c'⟩, rfl, h', e⟩ <;>
+      simp only [Prod.mk.injEq] at e <;> obtain ⟨rfl, rfl⟩ := e
+    · simp only [List.foldl_cons, specStep]
+      exact ih _ _ _ h'
+    · simp only [List.foldl_cons, specStep]
+      rw [ih _ _ _ h']
+      simp
+
+/-- The declaration specifiers of the fragment give the type that
+`primSpecs` and `primKind` give, and nothing else (§6.7.2p2, §6.7.3). -/
+theorem elabSpecs_prim {n : Nat} {specs : List Ast.Spec} {s s' : Elab.St} {info : SpecInfo}
+    {ks : List String} {c : Bool} {k : IntKind}
+    (hp : primSpecs specs = some (ks, c)) (hk : primKind ks = some k)
+    (h : elabSpecs n specs s = .ok (info, s')) :
+    s' = s ∧ info = { ty := { ty := .int k, const := c } } := by
+  cases n with
+  | zero => rw [elabSpecs] at h; exact absurd h err_ok
+  | succ n =>
+  rw [elabSpecs] at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  rw [forIn_yield _ _ specStep] at h
+  · rw [specStep_fold specs _ _ _ hp] at h
+    obtain ⟨ht, hz⟩ := primKind_type hk
+    simp [ht, hz, pure, StateT.pure, Except.pure] at h
+    exact ⟨h.2.symm, h.1.symm⟩
+  · intro x hx b s
+    obtain ⟨k, rfl⟩ | rfl := primSpecs_mem hp hx <;> rfl
+/-- The type a pointer declarator with the qualifiers `q` makes of `t`
+(§6.7.6.1p1), as the elaborator has it. -/
+def ptrQ (t : QType) (q : List String) : QType :=
+  { ty := .pointer { const := t.const, volatile := t.volatile } t.ty, const := q.contains "const",
+    volatile := q.contains "volatile" }
+
+theorem allConst_contains {q : List String} (h : q.all (· == "const") = true) {w : String}
+    (hw : w ≠ "const") : q.contains w = false := by
+  induction q with
+  | nil => rfl
+  | cons a q ih =>
+    simp only [List.all_cons, Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨rfl, h⟩ := h
+    simp only [List.contains_cons, ih h, Bool.or_false, beq_eq_false_iff_ne]
+    exact fun e => hw e
+
+theorem allConst_countOf {q : List String} (h : q.all (· == "const") = true) :
+    Ast.countOf q = none := by
+  induction q with
+  | nil => rfl
+  | cons a q ih =>
+    simp only [List.all_cons, Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨rfl, h⟩ := h
+    simp only [Ast.countOf, List.findSome?_cons] at ih ⊢
+    rw [show Ast.countedBy? "const" = none by decide]
+    exact ih h
+
+theorem elabDeclarator_ptrs {n : Nat} {base : QType} {ptrs : List (List String)} {x : String}
+    {s s' : Elab.St} {di : DeclInfo} (hq : ptrs.all (·.all (· == "const")) = true)
+    (h : elabDeclarator n base (.mk ptrs (.ident x)) s = .ok (di, s')) :
+    s' = s ∧ di = { name := some x, ty := ptrs.foldl ptrQ base } := by
+  cases n with
+  | zero => rw [elabDeclarator] at h; exact absurd h err_ok
+  | succ n =>
+  rw [elabDeclarator] at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  rw [forIn_yield _ _ ptrQ] at h
+  · cases n with
+    | zero => dsimp only at h; rw [elabDirect.eq_def] at h; exact absurd h err_ok
+    | succ n =>
+      dsimp only at h
+      rw [elabDirect.eq_def] at h
+      simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+      exact ⟨h.2.symm, h.1.symm⟩
+  · intro q hq' b s
+    have hc : q.all (· == "const") = true := List.all_eq_true.1 hq q hq'
+    have ha : q.contains "_Atomic" = false := allConst_contains hc (by decide)
+    simp only [ha, Bool.false_eq_true, ↓reduceIte, allConst_countOf hc, Option.isSome_none]
+    rfl
+/-- The type the declarator gives is that of `ptrDecl` (§6.7.6.1p1). -/
+theorem ptrQ_fold : ∀ (ptrs : List (List String)) (t : CType) (c : Bool),
+    ptrs.all (·.all (· == "const")) = true →
+    ptrs.foldl ptrQ { ty := t, const := c } =
+      { ty := (ptrDecl (t, c) ptrs).1, const := (ptrDecl (t, c) ptrs).2 }
+  | [], _, _, _ => rfl
+  | q :: qs, t, c, h => by
+    simp only [List.all_cons, Bool.and_eq_true] at h
+    simp only [List.foldl_cons, ptrDecl]
+    have hv : q.contains "volatile" = false := allConst_contains h.1 (by decide)
+    have e : ptrQ { ty := t, const := c } q =
+        { ty := .pointer { const := c } t, const := q.contains "const" } := by
+      simp only [ptrQ, hv]
+    rw [e]
+    exact ptrQ_fold qs _ _ h.2
+
+/-! ## Structure and union types -/
+
+/-- The variables of the loop of `elabSpecs`: the type specifiers so far,
+the type a specifier named, the other specifiers, `const` and `volatile`. -/
+abbrev SpecB := PrimCount × Option QType × SpecInfo × Bool × Bool
+
+theorem constSpecs_cons {x : Ast.Spec} {ss : List Ast.Spec} (h : constSpecs (x :: ss) = true) :
+    x = .qual "const" ∧ constSpecs ss = true := by
+  rw [constSpecs.eq_def] at h
+  split at h <;> simp_all
+
+theorem suSpecs_cons {x : Ast.Spec} {ss : List Ast.Spec} {r : Bool × String × Bool}
+    (h : suSpecs (x :: ss) = some r) :
+    (∃ u tag, x = .suRef u tag ∧ constSpecs ss = true ∧ r = (u, tag, !ss.isEmpty)) ∨
+    (∃ r', x = .qual "const" ∧ suSpecs ss = some r' ∧ r = (r'.1, r'.2.1, true)) := by
+  rw [suSpecs.eq_def] at h
+  split at h
+  · cases h
+  · rename_i u tag ss' heq
+    cases heq
+    split at h
+    · cases h; exact .inl ⟨u, tag, rfl, by assumption, rfl⟩
+    · cases h
+  · rename_i ss' heq
+    cases heq
+    obtain ⟨r', h', rfl⟩ := Option.map_eq_some_iff.1 h
+    exact .inr ⟨r', rfl, h', rfl⟩
+  · cases h
+
+theorem constSpecs_loop {f : Ast.Spec → SpecB → E (ForInStep SpecB)} {s : Elab.St}
+    (hc : ∀ b : SpecB, f (.qual "const") b s = .ok (.yield (b.1, b.2.1, b.2.2.1, true, b.2.2.2.2), s)) :
+    ∀ ss : List Ast.Spec, constSpecs ss = true → ∀ b : SpecB,
+      forIn ss b f s = .ok ((b.1, b.2.1, b.2.2.1, b.2.2.2.1 || !ss.isEmpty, b.2.2.2.2), s)
+  | [], _, b => by simp [pure, StateT.pure, Except.pure]
+  | x :: ss, h, b => by
+    obtain ⟨rfl, h⟩ := constSpecs_cons h
+    simp only [List.forIn_cons, bind, StateT.bind, Except.bind, hc]
+    rw [constSpecs_loop hc ss h]; simp
+
+theorem suSpecs_loop {f : Ast.Spec → SpecB → E (ForInStep SpecB)} {s : Elab.St} {u : Bool}
+    {tag : String} {q : QType}
+    (hc : ∀ b : SpecB, f (.qual "const") b s = .ok (.yield (b.1, b.2.1, b.2.2.1, true, b.2.2.2.2), s))
+    (hs : ∀ b : SpecB, b.2.1 = none →
+      f (.suRef u tag) b s = .ok (.yield (b.1, some q, b.2.2.1, b.2.2.2.1, b.2.2.2.2), s)) :
+    ∀ (specs : List Ast.Spec) (c : Bool), suSpecs specs = some (u, tag, c) → ∀ b : SpecB, b.2.1 = none →
+      forIn specs b f s = .ok ((b.1, some q, b.2.2.1, b.2.2.2.1 || c, b.2.2.2.2), s)
+  | [], _, h, _, _ => by simp [suSpecs] at h
+  | x :: ss, c, h, b, hb => by
+    rcases suSpecs_cons h with ⟨u', tag', rfl, hcs, e⟩ | ⟨⟨u', tag', c'⟩, rfl, h', e⟩ <;>
+      simp only [Prod.mk.injEq] at e <;> obtain ⟨rfl, rfl, rfl⟩ := e
+    · simp only [List.forIn_cons, bind, StateT.bind, Except.bind, hs b hb]
+      rw [constSpecs_loop hc ss hcs]
+    · simp only [List.forIn_cons, bind, StateT.bind, Except.bind, hc]
+      rw [suSpecs_loop hc hs ss c' h' (b.1, b.2.1, b.2.2.1, true, b.2.2.2.2) hb]; simp
+
+/-- Declaration specifiers that name a structure or union type by a tag
+in scope give that type, and nothing else (§6.7.2.1, §6.7.2.3p7–p9,
+§6.7.3). -/
+theorem elabSpecs_su {n : Nat} {specs : List Ast.Spec} {s s' : Elab.St} {info : SpecInfo}
+    {u : Bool} {tag : String} {c : Bool} {ti : TagInfo}
+    (hp : suSpecs specs = some (u, tag, c)) (ht : s.tags.findSome? (·.lookup tag) = some ti)
+    (he : ti.isEnum = false) (hk : ti.kind = (if u then .union else .struct))
+    (h : elabSpecs n specs s = .ok (info, s')) :
+    s' = s ∧ info = { ty := { ty := .composite ti.kind ti.core, const := c } } := by
+  cases n with
+  | zero => rw [elabSpecs] at h; exact absurd h err_ok
+  | succ n =>
+  rw [elabSpecs] at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  rw [suSpecs_loop (q := { ty := .composite ti.kind ti.core }) (fun b => rfl) (fun b hb => ?_) specs c hp _ rfl] at h
+  · simp [pure, StateT.pure, Except.pure, PrimCount.total] at h
+    exact ⟨h.2.symm, h.1.symm⟩
+  · simp [hb, lookupTag, ht, he, hk, get, getThe, MonadStateOf.get, StateT.get, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure]
+
+theorem lbase_cases {st : String → Option (CompositeKind × String)} {specs : List Ast.Spec}
+    {t0 : CType} {c0 : Bool} (h : lbase st specs = some (t0, c0)) :
+    (∃ ks k, primSpecs specs = some (ks, c0) ∧ primKind ks = some k ∧ t0 = .int k) ∨
+    (∃ u tag k core, suSpecs specs = some (u, tag, c0) ∧ st tag = some (k, core) ∧
+      k = (if u then .union else .struct) ∧ t0 = .composite k core) := by
+  unfold lbase at h
+  rcases hp : primSpecs specs with _ | ⟨ks, c⟩ <;> simp only [hp] at h
+  · rcases hs : suSpecs specs with _ | ⟨u, tag, c⟩ <;> simp only [hs] at h
+    · cases h
+    rcases ht : st tag with _ | ⟨k, core⟩ <;> simp only [ht] at h
+    · cases h
+    cases u <;> cases k <;> simp at h <;> obtain ⟨rfl, rfl⟩ := h <;>
+      exact .inr ⟨_, tag, _, core, rfl, ht, by simp, rfl⟩
+  · obtain ⟨k, hk, h⟩ := Option.map_eq_some_iff.1 h
+    simp only [Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact .inl ⟨ks, k, rfl, hk, rfl⟩
+
+/-! ## Type names -/
+
+/-- An abstract declarator of pointer declarators whose qualifiers are
+`const` gives the type `ptrQ` gives, and nothing else (§6.7.6.1p1,
+§6.7.7p2). -/
+theorem elabDeclarator_none {n : Nat} {base : QType} {ptrs : List (List String)}
+    {s s' : Elab.St} {di : DeclInfo} (hq : ptrs.all (·.all (· == "const")) = true)
+    (h : elabDeclarator n base (.mk ptrs .none) s = .ok (di, s')) :
+    s' = s ∧ di = { name := none, ty := ptrs.foldl ptrQ base } := by
+  cases n with
+  | zero => rw [elabDeclarator] at h; exact absurd h err_ok
+  | succ n =>
+  rw [elabDeclarator] at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  rw [forIn_yield _ _ ptrQ] at h
+  · cases n with
+    | zero => dsimp only at h; rw [elabDirect.eq_def] at h; exact absurd h err_ok
+    | succ n =>
+      dsimp only at h
+      rw [elabDirect.eq_def] at h
+      simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+      exact ⟨h.2.symm, h.1.symm⟩
+  · intro q hq' b s
+    have hc : q.all (· == "const") = true := List.all_eq_true.1 hq q hq'
+    have ha : q.contains "_Atomic" = false := allConst_contains hc (by decide)
+    simp only [ha, Bool.false_eq_true, ↓reduceIte, allConst_countOf hc, Option.isSome_none]
+    rfl
+
+/-- A type name of the fragment (`ltyName`) names the type the semantics
+gives it, and the elaborator's state is unchanged (§6.7.7p2), where the
+structure and union tags in scope `st` name the same types in the
+elaborator (§6.7.2.3p4). -/
+theorem elabTypeName_ltyName {st : String → Option (CompositeKind × String)} {tn : Ast.TypeName}
+    {t : CType} {n : Nat} {s s' : Elab.St} {qt : QType}
+    (hst : ∀ tg k c, st tg = some (k, c) →
+      s.tags.findSome? (·.lookup tg) = some { isEnum := false, kind := k, core := c })
+    (ht : ltyName st tn = some t) (h : elabTypeName n tn s = .ok (qt, s')) :
+    s' = s ∧ qt.ty = t := by
+  obtain ⟨specs, ⟨ptrs, d⟩⟩ := tn
+  cases d
+  all_goals first | (simp [ltyName] at ht; done) | skip
+  simp only [ltyName] at ht
+  rcases hb : lbase st specs with _ | ⟨t0, c0⟩ <;> simp only [hb] at ht
+  · cases ht
+  by_cases hq : ptrs.all (·.all (· == "const")) = true
+  · simp only [hq, ↓reduceIte, Option.some.injEq] at ht
+    subst ht
+    have hs : ∀ n info s1, elabSpecs n specs s = .ok (info, s1) →
+        s1 = s ∧ info = { ty := { ty := t0, const := c0 } } := by
+      intro n info s1 h1
+      rcases lbase_cases hb with ⟨ks, k, hp, hk, rfl⟩ | ⟨u, tag, k, core, hsu, htg, hk, rfl⟩
+      · exact elabSpecs_prim hp hk h1
+      · exact elabSpecs_su hsu (hst _ _ _ htg) rfl hk h1
+    cases n with
+    | zero => rw [elabTypeName] at h; exact absurd h err_ok
+    | succ n =>
+    rw [elabTypeName] at h
+    simp only [bind, StateT.bind, Except.bind] at h
+    rcases h1 : elabSpecs n specs s with _ | ⟨info, s1⟩ <;> simp only [h1] at h
+    · cases h
+    obtain ⟨e1, rfl⟩ := hs n info s1 h1
+    rw [e1] at h
+    simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at h
+    simp only [StateT.bind] at h
+    rcases h2 : elabDeclarator n { ty := t0, const := c0 } (.mk ptrs .none) s with _ | ⟨di, s2⟩ <;>
+      simp only [h2] at h
+    · cases h
+    obtain ⟨rfl, rfl⟩ := elabDeclarator_none hq h2
+    simp only [pure, StateT.pure, Except.pure] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨rfl, by rw [ptrQ_fold ptrs t0 c0 hq]⟩
+  · simp [hq] at ht
+
+end safecc.Front.Sem

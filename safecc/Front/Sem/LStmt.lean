@@ -176,68 +176,11 @@ def PDen.erase : PDen → PDen
 expressions depend on. -/
 def PEnv.erase (σ : PEnv) : PEnv := { σ with ids := fun y => (σ.ids y).map PDen.erase }
 
-/-- The integer types and the multisets of type specifiers that name
-them (§6.7.2p2). -/
-def kindSpellings : List (List String × IntKind) :=
-  [(["char"], .char), (["signed", "char"], .schar), (["unsigned", "char"], .uchar),
-   (["short"], .short), (["signed", "short"], .short), (["short", "int"], .short),
-   (["signed", "short", "int"], .short),
-   (["unsigned", "short"], .ushort), (["unsigned", "short", "int"], .ushort),
-   (["int"], .int), (["signed"], .int), (["signed", "int"], .int),
-   (["unsigned"], .uint), (["unsigned", "int"], .uint),
-   (["long"], .long), (["signed", "long"], .long), (["long", "int"], .long),
-   (["signed", "long", "int"], .long),
-   (["unsigned", "long"], .ulong), (["unsigned", "long", "int"], .ulong),
-   (["long", "long"], .llong), (["signed", "long", "long"], .llong),
-   (["long", "long", "int"], .llong), (["signed", "long", "long", "int"], .llong),
-   (["unsigned", "long", "long"], .ullong), (["unsigned", "long", "long", "int"], .ullong),
-   (["_Bool"], .bool)]
-
-/-- The integer type the type specifiers `ks` name, in any order
-(§6.7.2p2). -/
-def primKind (ks : List String) : Option IntKind :=
-  (kindSpellings.find? fun w => ks.isPerm w.1).map (·.2)
-
-/-- The type specifiers of declaration specifiers of the fragment, type
-specifiers and `const`, and whether `const` is among them (§6.7.3p5); or
-`none` for another specifier. -/
-def primSpecs : List Ast.Spec → Option (List String × Bool)
-  | [] => some ([], false)
-  | .prim k :: ss => (primSpecs ss).map fun r => (k :: r.1, r.2)
-  | .qual "const" :: ss => (primSpecs ss).map fun r => (r.1, true)
-  | _ => none
-
-/-- Specifiers that are all `const` qualifiers (§6.7.3). -/
-def constSpecs : List Ast.Spec → Bool
-  | [] => true
-  | .qual "const" :: ss => constSpecs ss
-  | _ => false
-
-/-- Declaration specifiers that name a structure or union type by its
-tag (§6.7.2.1, §6.7.2.3p7): one `struct tag` or `union tag`, with
-`const` qualifiers before or after it (§6.7.2p2, §6.7.3). Whether it is
-a union, the tag, and whether the type is `const`-qualified. -/
-def suSpecs : List Ast.Spec → Option (Bool × String × Bool)
-  | [] => none
-  | .suRef u tag :: ss => if constSpecs ss then some (u, tag, !ss.isEmpty) else none
-  | .qual "const" :: ss => (suSpecs ss).map fun r => (r.1, r.2.1, true)
-  | _ => none
-
 /-- The scalar types of the fragment: integer and pointer types
 (§6.2.5p21). -/
 def scalarTy : CType → Bool
   | .int _ | .pointer .. => true
   | _ => false
-
-/-- The type of the identifier that declaration specifiers of the
-fragment and the pointer declarators `ptrs` declare, and whether it is
-`const`-qualified (§6.7.2p2, §6.7.3, §6.7.6.1p1): the specifiers give
-a type (`lbase`), `const` or not; each pointer declarator, from the
-specifiers on, makes the type a pointer to it, qualified with its
-qualifiers. -/
-def ptrDecl : CType × Bool → List (List String) → CType × Bool
-  | tc, [] => tc
-  | (t, c), q :: qs => ptrDecl (.pointer { const := c } t, q.contains "const") qs
 
 /-- The initializer of a scalar without the braces it may be enclosed in
 (§6.7.9p11): `{ i }` is `i`. -/
@@ -273,22 +216,6 @@ def ldirect : CType → Ast.DirectDecl → Option (String × CType)
   | t, .ident x => some (x, t)
   | t, .array d [] (some (.const (.int v _))) => if 0 < v then ldirect (.array t v) d else none
   | _, _ => none
-
-/-- The type that declaration specifiers of the fragment give, and
-whether it is `const`-qualified: an integer type (`primSpecs`,
-§6.7.2p2), or the structure or union type that a tag in scope declares
-(`suSpecs`, `st`, §6.7.2.3p4, p7). -/
-def lbase (st : String → Option (CompositeKind × String)) (specs : List Ast.Spec) :
-    Option (CType × Bool) :=
-  match primSpecs specs with
-  | some (ks, c) => (primKind ks).map fun k => (.int k, c)
-  | none =>
-    match suSpecs specs with
-    | some (u, tag, c) =>
-      match st tag with
-      | some (k, core) => if k = (if u then .union else .struct) then some (.composite k core, c) else none
-      | none => none
-    | none => none
 
 /-- A declaration of the fragment (§6.7): declaration specifiers that
 name a type (`lbase`, with the tags in scope `st`), and one declarator, an identifier with

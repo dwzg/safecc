@@ -71,6 +71,116 @@ def BFoot.settle (a : BFoot) : BFoot := ⟨a.rd, a.wr, []⟩
 bytes the other reads or modifies. -/
 def BFoot.clash (a b : BFoot) : Bool := hits a.wr b.rd || hits a.wr b.wr || hits b.wr a.rd
 
+/-! ### Type names -/
+
+/-- The integer types and the multisets of type specifiers that name
+them (§6.7.2p2). -/
+def kindSpellings : List (List String × IntKind) :=
+  [(["char"], .char), (["signed", "char"], .schar), (["unsigned", "char"], .uchar),
+   (["short"], .short), (["signed", "short"], .short), (["short", "int"], .short),
+   (["signed", "short", "int"], .short),
+   (["unsigned", "short"], .ushort), (["unsigned", "short", "int"], .ushort),
+   (["int"], .int), (["signed"], .int), (["signed", "int"], .int),
+   (["unsigned"], .uint), (["unsigned", "int"], .uint),
+   (["long"], .long), (["signed", "long"], .long), (["long", "int"], .long),
+   (["signed", "long", "int"], .long),
+   (["unsigned", "long"], .ulong), (["unsigned", "long", "int"], .ulong),
+   (["long", "long"], .llong), (["signed", "long", "long"], .llong),
+   (["long", "long", "int"], .llong), (["signed", "long", "long", "int"], .llong),
+   (["unsigned", "long", "long"], .ullong), (["unsigned", "long", "long", "int"], .ullong),
+   (["_Bool"], .bool)]
+
+/-- The integer type the type specifiers `ks` name, in any order
+(§6.7.2p2). -/
+def primKind (ks : List String) : Option IntKind :=
+  (kindSpellings.find? fun w => ks.isPerm w.1).map (·.2)
+
+/-- The type specifiers of declaration specifiers of the fragment, type
+specifiers and `const`, and whether `const` is among them (§6.7.3p5); or
+`none` for another specifier. -/
+def primSpecs : List Ast.Spec → Option (List String × Bool)
+  | [] => some ([], false)
+  | .prim k :: ss => (primSpecs ss).map fun r => (k :: r.1, r.2)
+  | .qual "const" :: ss => (primSpecs ss).map fun r => (r.1, true)
+  | _ => none
+
+/-- Specifiers that are all `const` qualifiers (§6.7.3). -/
+def constSpecs : List Ast.Spec → Bool
+  | [] => true
+  | .qual "const" :: ss => constSpecs ss
+  | _ => false
+
+/-- Declaration specifiers that name a structure or union type by its
+tag (§6.7.2.1, §6.7.2.3p7): one `struct tag` or `union tag`, with
+`const` qualifiers before or after it (§6.7.2p2, §6.7.3). Whether it is
+a union, the tag, and whether the type is `const`-qualified. -/
+def suSpecs : List Ast.Spec → Option (Bool × String × Bool)
+  | [] => none
+  | .suRef u tag :: ss => if constSpecs ss then some (u, tag, !ss.isEmpty) else none
+  | .qual "const" :: ss => (suSpecs ss).map fun r => (r.1, r.2.1, true)
+  | _ => none
+
+/-- The type of the identifier that declaration specifiers of the
+fragment and the pointer declarators `ptrs` declare, and whether it is
+`const`-qualified (§6.7.2p2, §6.7.3, §6.7.6.1p1): the specifiers give
+a type (`lbase`), `const` or not; each pointer declarator, from the
+specifiers on, makes the type a pointer to it, qualified with its
+qualifiers. -/
+def ptrDecl : CType × Bool → List (List String) → CType × Bool
+  | tc, [] => tc
+  | (t, c), q :: qs => ptrDecl (.pointer { const := c } t, q.contains "const") qs
+
+/-- The type that declaration specifiers of the fragment give, and
+whether it is `const`-qualified: an integer type (`primSpecs`,
+§6.7.2p2), or the structure or union type that a tag in scope declares
+(`suSpecs`, `st`, §6.7.2.3p4, p7). -/
+def lbase (st : String → Option (CompositeKind × String)) (specs : List Ast.Spec) :
+    Option (CType × Bool) :=
+  match primSpecs specs with
+  | some (ks, c) => (primKind ks).map fun k => (.int k, c)
+  | none =>
+    match suSpecs specs with
+    | some (u, tag, c) =>
+      match st tag with
+      | some (k, core) => if k = (if u then .union else .struct) then some (.composite k core, c) else none
+      | none => none
+    | none => none
+
+/-- The type a type name of the fragment names (§6.7.7p2): specifiers
+that name a type (`lbase`) and an abstract declarator of pointer
+declarators whose qualifiers are `const` (`ptrDecl`, §6.7.6.1p1). The
+qualifiers of the type do not matter to a cast, which converts to the
+unqualified version of the type (§6.5.4p5), so only the type is kept. -/
+def ltyName (st : String → Option (CompositeKind × String)) : Ast.TypeName → Option CType
+  | .mk specs (.mk ptrs .none) =>
+    match lbase st specs with
+    | some tc0 => if ptrs.all (·.all (· == "const")) then some (ptrDecl tc0 ptrs).1 else none
+    | none => none
+  | _ => none
+
+/-- Whether an expression is the integer constant `0`, a null pointer
+constant (§6.3.2.3p3). -/
+def nullLit : Ast.Expr → Bool
+  | .const (.int 0 _) => true
+  | _ => false
+
+/-- The conversion of `v` to a pointer to objects of type `t`, of the
+structure and union types `E`, by a cast (§6.5.4p5): a pointer to an
+object type is the same pointer, whose behaviour is undefined if it is
+not correctly aligned for `t` (§6.3.2.3p7, §6.2.8p1; the alignment the
+implementation defines, the psABI's); the null pointer constant `0`
+becomes the null pointer (§6.3.2.3p3). -/
+def pconv (dm : DataModel) (E : TypeEnv) (t : CType) (v : SV) : Except UB SV :=
+  match v with
+  | .ptr p =>
+    match sizeAlign dm E t with
+    | some (_, al) =>
+      if p != .null ∧ al ≠ 0 ∧ p.addr % al ≠ 0 then throw .misaligned else pure (.ptr p)
+    | none => pure (.ptr p)
+  | _ => pure (.ptr .null)
+
+/-! ### Expressions -/
+
 variable (dm : DataModel) (σ : PEnv)
 
 /-- Whether an argument of the classification `c` may be passed to a
@@ -91,7 +201,11 @@ the type of its left operand, under the constraints of `asgTy`
 (§6.5.16p2, p3, §6.5.16.1p1, §6.5.16.2p1, §6.5.2.4p1, §6.5.3.1p1); a
 call of a function an identifier denotes, which has a prototype and
 returns a scalar, with arguments that may be passed to its parameters
-(`qtyArgs`), a value of its return type (§6.5.2.2p1, p2, p5). -/
+(`qtyArgs`), a value of its return type (§6.5.2.2p1, p2, p5); a cast
+to a type name of the fragment (`ltyName`) of an integer to an integer
+type, of a pointer to an object type to another such pointer type, or of
+the null pointer constant `0` to such a pointer type, a value of that
+type (§6.5.4p2, p3, p5, §6.3.1.3, §6.3.2.3p3, p7). -/
 def qty : Ast.Expr → Option Cl
   | .const (.int v k) => if dm.inRange k v then some (.rv (.int k)) else none
   | .const (.char v k) => if dm.inRange k v then some (.rv (.int k)) else none
@@ -120,6 +234,20 @@ def qty : Ast.Expr → Option Cl
           else none
         | _ => none
     | none => none
+  | .cast tn e =>
+    match ltyName σ.stags tn, qty e with
+    | some (.int k), some c =>
+      match c.vt with
+      | .int _ => some (.rv (.int k))
+      | _ => none
+    | some (.pointer q t), some c =>
+      if objTy σ.tags (.pointer q t) then
+        match c.vt with
+        | .pointer .. => some (.rv (.pointer q t))
+        | .int _ => if nullLit e then some (.rv (.pointer q t)) else none
+        | _ => none
+      else none
+    | _, _ => none
   | .index a i =>
     match qty a, qty i with
     | some ca, some ci =>
@@ -349,7 +477,10 @@ evaluates its arguments (`qrunArgs`), then, after a sequence point,
 calls the function as `σ.call` says (§6.5.2.2p10): the execution of its
 body is indeterminately sequenced with the other evaluations of the
 caller (§6.5.2.2p10), so its accesses are not among those the checks
-of §6.5p2 compare. -/
+of §6.5p2 compare. A cast converts the value of its operand to the type
+it names (§6.5.4p5): an integer as §6.3.1.3 says, with the result the
+implementation defines where §6.3.1.3p3 leaves it to it (`convert`), a
+pointer as `pconv` says. -/
 def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
   | .const (.int v _) => pure (.int v, m, {})
   | .const (.char v _) => pure (.int v, m, {})
@@ -370,6 +501,12 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
         else if op = "~" then pure (.int (dm.bnot k (dm.convert k x)))
         else if op = "!" then pure (.int (bit (x == 0)))
         else pure (.int (dm.convert k x))) m
+  | .cast tn e =>
+    qmap (fun m => qrun m e >>= qconv dm σ (qty dm σ e)) (fun _ v =>
+      match ltyName σ.stags tn with
+      | some (.int k) => pure (.int (dm.convert k v.toInt))
+      | some (.pointer _ t) => pconv dm σ.tags t v
+      | _ => pure v) m
   | .index a i =>
     match (qty dm σ a).map Cl.vt, (qty dm σ i).map Cl.vt with
     | some (.pointer _ t), _ =>
