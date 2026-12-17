@@ -56,6 +56,46 @@ structure LProg where
   funs : String → Option LFun
   room : Nat
 
+/-- A parameter declaration of a function definition of the fragment
+(§6.7.6.3, §6.9.1p5): declaration specifiers that name a type
+(`lbase`) and a declarator that is an identifier with pointer
+declarators (`ptrDecl`), the parameter not `const`-qualified. Its
+identifier and type. -/
+def lparam (st : String → Option (CompositeKind × String)) : Ast.Param → Option (String × CType)
+  | .mk specs (.mk ptrs (.ident x)) =>
+    match lbase st specs with
+    | some tc0 =>
+      let tc := ptrDecl tc0 ptrs
+      if tc.2 then none else some (x, tc.1)
+    | none => none
+  | _ => none
+
+/-- The parameter type list of a function definition of the fragment:
+`void`, for no parameters (§6.7.6.3p10), or declarations of named
+parameters (`lparam`). An empty list declares no prototype
+(§6.7.6.3p14) and is not of the fragment. -/
+def lparams (st : String → Option (CompositeKind × String)) :
+    List Ast.Param → Option (List (String × CType))
+  | [] => none
+  | [.mk [.prim "void"] (.mk [] .none)] => some []
+  | ps => ps.mapM (lparam st)
+
+/-- The declarator of a function definition of the fragment (§6.9.1p2,
+§6.7.6.3): declaration specifiers that name a type (`lbase`), not
+`const`-qualified, pointer declarators without qualifiers, and a
+function declarator with a parameter type list without `, ...`. The
+identifier, the return type and the parameters. -/
+def lfunDecl (st : String → Option (CompositeKind × String)) (specs : List Ast.Spec) :
+    Ast.Declarator → Option (String × CType × List (String × CType))
+  | .mk ptrs (.func (.ident x) params false) =>
+    match lbase st specs with
+    | some (t0, false) =>
+      if ptrs.all (·.isEmpty) then
+        (lparams st params).map fun ps => (x, (ptrDecl (t0, false) ptrs).1, ps)
+      else none
+    | _ => none
+  | _ => none
+
 variable (dm : DataModel)
 
 /-- The memory after the values `vs` are stored in the objects of the
