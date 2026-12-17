@@ -17,7 +17,9 @@ With objects of static storage duration (`startProgram_globals`): each
 object is a fresh, zero-filled, writable allocation of the size of its
 type, distinct from the others and from the functions (§6.2.4p3,
 §6.7.9p10), and the memory of start-up is what storing the constant
-initializers of the objects, in order, gives (`storeAll`).
+initializers of the objects, in order, gives (`storeAll`), with the
+`const` objects then in read-only storage (`startProgram_globalsRO`,
+`markRO`, §6.7.3p6).
 -/
 
 namespace safecc.Front.Sem
@@ -355,6 +357,74 @@ theorem forIn_keep {α : Type} :
     simp only [List.forIn_cons, bind, Except.bind, hf x List.mem_cons_self] at h
     exact forIn_keep l f m m' (fun y hy => hf y (List.mem_cons_of_mem _ hy)) h
 
+/-- The memory `m` with the object `g` with static storage duration, at
+its pointer in `gl`, in read-only storage if it is defined with a
+`const`-qualified type, as start-up places it once it is initialized
+(§6.7.3p6, footnote 132). -/
+def markOne (gl : List (Ident × Pointer)) (m : Mem) (g : GlobalVar) : Mem :=
+  if g.readOnly then
+    match gl.lookup g.name with
+    | some p => protectAt p m
+    | none => m
+  else m
+
+/-- The memory `m` with the `const` objects of `gs`, at their pointers
+in `gl`, in read-only storage, in order (`markOne`, §6.7.3p6). -/
+def markRO (gl : List (Ident × Pointer)) (gs : List GlobalVar) (m : Mem) : Mem :=
+  gs.foldl (markOne gl) m
+
+/-- The loop of start-up that places the `const` objects in read-only
+storage computes `markRO`, if each step does what `markOne` does. -/
+theorem forIn_mark (gl : List (Ident × Pointer)) :
+    ∀ (l : List GlobalVar) (f : GlobalVar → Mem → Except Stop (ForInStep Mem)) (m m' : Mem),
+    (∀ g ∈ l, ∀ m, f g m = .ok (.yield (markOne gl m g))) → forIn l m f = .ok m' →
+      m' = markRO gl l m
+  | [], f, m, m', _, h => by simp only [List.forIn_nil] at h; cases h; rfl
+  | g :: l, f, m, m', hf, h => by
+    simp only [List.forIn_cons, bind, Except.bind, hf g List.mem_cons_self] at h
+    exact forIn_mark gl l f _ m' (fun y hy => hf y (List.mem_cons_of_mem _ hy)) h
+
+/-- Read-only storage changes no allocation but its being read-only: the
+sizes and bases stay, and so the memory stays small (`Small`). -/
+theorem protectAt_small {ctx : Ctx Stmt} {m : Mem} (p : Pointer) (h : Small dm ctx m) :
+    Small dm ctx (protectAt p m) := by
+  unfold protectAt
+  split
+  · rename_i id _
+    refine ⟨fun a ha => ?_, h.2.mono fun i a ha => ?_⟩
+    · obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.1 ha
+      have hj' : j < m.allocs.length := by simpa using hj
+      have := h.1 _ (List.getElem_mem hj')
+      simp only [List.getElem_modify]
+      split <;> exact this
+    · rw [List.getElem?_modify]
+      simp only [ha]
+      split <;> exact ⟨_, rfl, rfl⟩
+  · exact h
+
+theorem markRO_small {ctx : Ctx Stmt} (gl : List (Ident × Pointer)) :
+    ∀ (gs : List GlobalVar) {m : Mem}, Small dm ctx m → Small dm ctx (markRO gl gs m)
+  | [], _, h => h
+  | g :: gs, m, h => by
+    simp only [markRO, List.foldl_cons]
+    refine markRO_small gl gs ?_
+    unfold markOne
+    split
+    · split
+      · exact protectAt_small _ h
+      · exact h
+    · exact h
+
+/-- When no object is defined `const`, none is placed in read-only
+storage. -/
+theorem markRO_none (gl : List (Ident × Pointer)) :
+    ∀ (gs : List GlobalVar) (m : Mem), (∀ g ∈ gs, g.readOnly = false) → markRO gl gs m = m
+  | [], _, _ => rfl
+  | g :: gs, m, h => by
+    simp only [markRO, List.foldl_cons, markOne, h g List.mem_cons_self, Bool.false_eq_true,
+      ↓reduceIte]
+    exact markRO_none gl gs m fun g' hg' => h g' (List.mem_cons_of_mem _ hg')
+
 /-- A loop whose every step yields a state that keeps `I`, from a state
 that has it, keeps `I`. -/
 theorem forIn_inv {α β : Type} (I : β → Prop) :
@@ -545,21 +615,22 @@ theorem forIn_globals (hs : PSane dm) :
         simp
 
 /-- Program start-up (§5.1.2.2.1) for a program of functions and objects
-with static storage duration, of distinct names, none `const`, without
-structure types: the context has the target's data model, no composites,
-the platform and the name of `main`, whose pointer start-up gives; each
+with static storage duration, of distinct names, without structure
+types: the context has the target's data model, no composites, the
+platform and the name of `main`, whose pointer start-up gives; each
 function of the program is the core function at its pointer (§6.5.2.2p1).
 There is a small memory `m0`, the functions where they are (§6.2.4p2), in
 which each object is a distinct, fresh allocation, alive, writable, of the
 size of its type and zero-filled (§6.2.4p3, §6.7.9p10), not a function's;
-storing the constant initializers of the objects in it, in order, gives
-the memory of start-up, which is small too (§6.7.9p10). No allocation of
-`m0` has had its address exposed (TS 6010), and each pointer to a
-function is that of a function of the program. -/
-theorem startProgram_globals {t : Target} {prog : Program} {pf : Platform} {ctx : Ctx Stmt}
+storing the constant initializers of the objects in it, in order, and
+then placing the `const` objects in read-only storage (`markRO`,
+§6.7.3p6), gives the memory of start-up, which is small too
+(§6.7.9p10). No allocation of `m0` has had its address exposed (TS
+6010), and each pointer to a function is that of a function of the
+program. -/
+theorem startProgram_globalsRO {t : Target} {prog : Program} {pf : Platform} {ctx : Ctx Stmt}
     {m : Mem} {mainPtr : Pointer} (hs : PSane t.dataModel) (hc : prog.composites = [])
     (hn : (prog.funs.map (·.name)).Nodup) (hgn : (prog.globals.map (·.name)).Nodup)
-    (hro : ∀ g ∈ prog.globals, g.readOnly = false)
     (hsz : ∀ g ∈ prog.globals, ∃ sz al, sizeAlign t.dataModel [] g.ty = some (sz, al) ∧
       (sz : Int) ≤ t.dataModel.maxValue (pdKind t.dataModel))
     (h : startProgram t prog pf = .ok (ctx, m, mainPtr)) :
@@ -578,7 +649,8 @@ theorem startProgram_globals {t : Target} {prog : Program} {pf : Platform} {ctx 
         p.prov = .alloc id → q.prov = .alloc id → x = y) ∧
       (∀ x c p q, ctx.globals.lookup x = some p → ctx.funPtrs.lookup c = some q →
         p.prov ≠ q.prov) ∧
-      storeAll t.dataModel ctx.globals ctx.funPtrs prog.globals m0 = .ok m ∧
+      (∃ m2, storeAll t.dataModel ctx.globals ctx.funPtrs prog.globals m0 = .ok m2 ∧
+        m = markRO ctx.globals prog.globals m2) ∧
       Small t.dataModel ctx m ∧
       (∀ (id : AllocId) (a : Allocation), m0.allocs[id]? = some a → a.exposed = false) ∧
       (∀ c p, ctx.funPtrs.lookup c = some p → c ∈ prog.funs.map (·.name)) := by
@@ -645,7 +717,30 @@ theorem startProgram_globals {t : Target} {prog : Program} {pf : Platform} {ctx 
             exact ⟨m'', rfl, by cases i <;> exact hm''⟩
           · cases hr1
       · cases hr0) hm2
-  have e3 := forIn_keep prog.globals _ m2 m3 (fun g hg m => by simp [hro g hg]) hm3
+  have hidg : ∀ x, (g1.2.2.lookup x).map Provenance.alloc = (g1.2.1.lookup x).map (·.prov) := by
+    refine forIn_inv (fun s : Mem × List (Ident × Pointer) × List (Ident × AllocId) =>
+      ∀ x, (s.2.2.lookup x).map Provenance.alloc = (s.2.1.lookup x).map (·.prov))
+      _ _ _ _ (fun g _ s r0 hi h0 => ?_) (by simp) hg1
+    split at h0
+    · split at h0
+      · cases h0
+        refine ⟨_, rfl, fun x => ?_⟩
+        simp only [List.lookup_cons]
+        split
+        · rfl
+        · exact hi x
+      · cases h0
+    · cases h0
+  have e3 := forIn_mark g1.2.1 prog.globals _ m2 m3 (fun g _ m => by
+    have hx := hidg g.name
+    unfold markOne
+    cases hro : g.readOnly
+    · simp
+    · cases hl : g1.2.2.lookup g.name <;> cases hp : g1.2.1.lookup g.name <;>
+        simp only [hl, hp, Option.map_some, Option.map_none, Option.some.injEq, reduceCtorEq]
+          at hx ⊢
+      · simp
+      · simp [protectAt, ← hx]) hm3
   subst e3
   dsimp only at hmp ⊢
   have hsm : Small t.dataModel
@@ -661,7 +756,8 @@ theorem startProgram_globals {t : Target} {prog : Program} {pf : Platform} {ctx 
     · obtain ⟨id, a, h1, -, h2, h3⟩ := hF2 c p hp
       exact ⟨id, a, h1, h2, h3⟩
   refine ⟨rfl, rfl, rfl, rfl, hmp, by simpa using hF3, r.1, hsm, fun g hg => ?_,
-    fun x p hp => by simpa using (hG2 x p hp).1, hG3, ?_, hst, storeAll_small hsm hst, ?_, ?_⟩
+    fun x p hp => by simpa using (hG2 x p hp).1, hG3, ?_, ⟨m2, hst, rfl⟩,
+    markRO_small _ _ (storeAll_small hsm hst), ?_, ?_⟩
   · refine (hG4 g (by simpa using hg)).mono rfl fun i a hi => ?_
     rw [he, List.getElem?_append_left (List.getElem?_eq_some_iff.1 hi).1]
     exact hi
@@ -700,5 +796,41 @@ theorem startProgram_globals {t : Target} {prog : Program} {pf : Platform} {ctx 
         rw [beq_iff_eq.1 hc]; exact hf
       · exact hi c p hp
     · cases h0
+
+/-- Program start-up (§5.1.2.2.1) for a program of functions and objects
+with static storage duration, of distinct names, none `const`, without
+structure types: as `startProgram_globalsRO` says, where no object is
+placed in read-only storage, so that storing the constant initializers
+of the objects in `m0`, in order, gives the memory of start-up. -/
+theorem startProgram_globals {t : Target} {prog : Program} {pf : Platform} {ctx : Ctx Stmt}
+    {m : Mem} {mainPtr : Pointer} (hs : PSane t.dataModel) (hc : prog.composites = [])
+    (hn : (prog.funs.map (·.name)).Nodup) (hgn : (prog.globals.map (·.name)).Nodup)
+    (hro : ∀ g ∈ prog.globals, g.readOnly = false)
+    (hsz : ∀ g ∈ prog.globals, ∃ sz al, sizeAlign t.dataModel [] g.ty = some (sz, al) ∧
+      (sz : Int) ≤ t.dataModel.maxValue (pdKind t.dataModel))
+    (h : startProgram t prog pf = .ok (ctx, m, mainPtr)) :
+    ctx.dm = t.dataModel ∧ ctx.tenv = [] ∧ ctx.platform = pf ∧
+    ctx.mainName = prog.main ∧ ctx.funPtrs.lookup prog.main = some mainPtr ∧
+    (∀ fd ∈ prog.funs, ∃ p id, ctx.funPtrs.lookup fd.name = some p ∧ p.prov = .alloc id ∧
+      ctx.funcs.lookup id = some fd) ∧
+    ∃ m0, Small t.dataModel ctx m0 ∧
+      (∀ g ∈ prog.globals, ∃ p id a sz al, ctx.globals.lookup g.name = some p ∧
+        p.prov = .alloc id ∧ m0.allocs[id]? = some a ∧ a.base = p.addr ∧
+        sizeAlign t.dataModel [] g.ty = some (sz, al) ∧ a.size = sz ∧
+        a.bytes = List.replicate sz (.byte 0 .empty) ∧ a.kind = .object ∧ a.live = true ∧
+        a.readOnly = false) ∧
+      (∀ x p, ctx.globals.lookup x = some p → x ∈ prog.globals.map (·.name)) ∧
+      (∀ x y p q id, ctx.globals.lookup x = some p → ctx.globals.lookup y = some q →
+        p.prov = .alloc id → q.prov = .alloc id → x = y) ∧
+      (∀ x c p q, ctx.globals.lookup x = some p → ctx.funPtrs.lookup c = some q →
+        p.prov ≠ q.prov) ∧
+      storeAll t.dataModel ctx.globals ctx.funPtrs prog.globals m0 = .ok m ∧
+      Small t.dataModel ctx m ∧
+      (∀ (id : AllocId) (a : Allocation), m0.allocs[id]? = some a → a.exposed = false) ∧
+      (∀ c p, ctx.funPtrs.lookup c = some p → c ∈ prog.funs.map (·.name)) := by
+  obtain ⟨h1, h2, h3, h4, h5, h6, m0, h7, h8, h9, h10, h11, ⟨m2, h12, rfl⟩, h13, h14, h15⟩ :=
+    startProgram_globalsRO hs hc hn hgn hsz h
+  rw [markRO_none _ _ _ hro] at h13 ⊢
+  exact ⟨h1, h2, h3, h4, h5, h6, m0, h7, h8, h9, h10, h11, h12, h13, h14, h15⟩
 
 end safecc.Front.Sem

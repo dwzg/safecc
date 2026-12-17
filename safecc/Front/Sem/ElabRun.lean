@@ -13,8 +13,10 @@ allocates each object zero-filled (`startProgram_globals`, §6.7.9p10),
 which is a layout the surface semantics may start from (`ZeroObjs`); the
 start-up's stores of the constant initializers make the memory that the
 initializations of the surface semantics make (`linitObjs`,
-`staticInit_stores`); and from there the core call of `main` computes
-what `main` returns (`prog_main`).
+`staticInit_stores`); start-up then places the `const` objects in
+read-only storage, as the surface semantics does (`markRO_lprotect`,
+§6.7.3p6); and from there the core call of `main` computes what `main`
+returns (`prog_main`).
 -/
 
 namespace safecc.Front.Sem
@@ -108,7 +110,7 @@ theorem lunit_objFresh {frame : String → Nat} {ptrs : String → Pointer} :
         · exact lunit_objFresh h o ho
         · cases h
     · split at h
-      · rename_i x t init _
+      · rename_i x t c init _
         split at h
         · rename_i hc
           simp only [Bool.and_eq_true] at hc
@@ -170,7 +172,7 @@ theorem lunit_funFresh {frame : String → Nat} {ptrs : String → Pointer} :
         · exact lunit_funFresh h y hy
         · cases h
     · split at h
-      · rename_i x t init _
+      · rename_i x t c init _
         split at h
         · obtain ⟨r, h1, h2⟩ := Option.map_eq_some_iff.1 h
           simp only [Prod.mk.injEq] at h2
@@ -290,7 +292,7 @@ theorem lunit_distinct {frame : String → Nat} {ptrs : String → Pointer} :
         · exact lunit_distinct h
         · cases h
     · split at h
-      · rename_i x t init _
+      · rename_i x t c init _
         split at h
         · obtain ⟨r, h1, h2⟩ := Option.map_eq_some_iff.1 h
           simp only [Prod.mk.injEq] at h2
@@ -347,7 +349,7 @@ theorem GlobalsR.names :
 
 theorem GlobalsR.mem :
     ∀ {gs : List GlobalVar} {os : List LObj}, GlobalsR dm ptrs FS OS gs os →
-      ∀ g ∈ gs, ∃ o ∈ os, g.name = o.name ∧ g.ty = o.ty ∧ g.readOnly = false
+      ∀ g ∈ gs, ∃ o ∈ os, g.name = o.name ∧ g.ty = o.ty ∧ g.readOnly = o.const
   | [], [], _, _, h => by cases h
   | g' :: _, o :: _, h, g, hm => by
     rcases List.mem_cons.1 hm with rfl | hm
@@ -456,8 +458,8 @@ theorem linitObjs_storeAll (hs : PSane dm) {ctx : Ctx Stmt} (hc : ctx.dm = dm)
       have h2' : linitI dm { o.σ with ret := s.ret } m o.ty (ptrs o.name) i = .ok m2 := by
         rw [linitI_ret]; exact h2
       obtain ⟨-, hsi, -⟩ := staticInit_stores (σ := { o.σ with ret := s.ret }) (x := o.name)
-        (qt := { ty := o.ty }) hs hc hsz hszp hgf hfp (by simp [hot]) hpa' rfl hu (by exact hok)
-        (by rw [linitIOk_ret]; exact hio i hi) hsm hx hpid ha hab hzero hst h2'
+        (qt := { ty := o.ty, const := o.const }) hs hc hsz hszp hgf hfp (by simp [hot]) hpa' rfl hu
+        (by exact hok) (by rw [linitIOk_ret]; exact hio i hi) hsm hx hpid ha hab hzero hst h2'
       rw [hsi]
       have hoth := storeItems_other hpid hsi
       refine linitObjs_storeAll hs hc htenv hsz hszp hgf hfp hga hfn hob hinj gs os' m2 m1 hr hsub'
@@ -468,6 +470,22 @@ theorem linitObjs_storeAll (hs : PSane dm) {ctx : Ctx Stmt} (hc : ctx.dm = dm)
         subst e
         exact hne o' h' (hinj o' (hsub' o' h') o ho (by rw [hpid', hpid]))
       exact ⟨id', a', hpid', by rw [hoth id' hij]; exact ha', hab', hzero'⟩
+
+/-- Start-up places in read-only storage the objects that the surface
+semantics places there (§6.7.3p6): the `const` ones, at their pointers. -/
+theorem markRO_lprotect {gl : List (Ident × Pointer)} {ptrs : String → Pointer}
+    {FS : List (String × LFun)} {OS : List LObj} :
+    ∀ {gs : List GlobalVar} {os : List LObj} (m : Mem), GlobalsR dm ptrs FS OS gs os →
+      (∀ o ∈ os, gl.lookup o.name = some (ptrs o.name)) → markRO gl gs m = lprotect ptrs os m
+  | [], [], _, _, _ => rfl
+  | g :: gs, o :: os, m, h, hl => by
+    obtain ⟨⟨hn, -, hro, -⟩, h⟩ := h
+    have e : markOne gl m g = if o.const then protectAt (ptrs o.name) m else m := by
+      simp only [markOne, hro, hn, hl o List.mem_cons_self]
+    show markRO gl gs (markOne gl m g) = lprotect ptrs os (if o.const then _ else m)
+    rw [e]
+    exact markRO_lprotect _ h fun o' h' => hl o' (List.mem_cons_of_mem _ h')
+  | [], _ :: _, _, h, _ | _ :: _, [], _, h, _ => h.elim
 
 /-- A program returns what it returns whatever its objects: `Returns`
 reads only the functions and the room for the frames. -/
@@ -518,7 +536,8 @@ theorem coreFuns_ofG {ctx : Ctx Stmt} {fs : List (String × LFun)} {funs : List 
 /-- **The elaborator proved on programs with objects of static storage
 duration.** A translation unit of function definitions, declarations of
 functions and definitions of objects with static storage duration of the
-fragment (`lunit`, §6.9.1, §6.9.2, §6.7.6.3), with `int main(void)`,
+fragment, `const`-qualified or not (`lunit`, §6.9.1, §6.9.2, §6.7.6.3,
+§6.7.3), with `int main(void)`,
 means what the core program the elaborator gives for it computes
 (§5.1.1.2, §5.1.2.2), on the targets' data models (`size_t` is `unsigned
 long`, of the size of a pointer). When the core program starts (the
@@ -526,8 +545,9 @@ start-up may fail on a lack of memory, §5.2.4.1), the objects are where
 the core start-up puts them (`ctx.globals`); there is a memory `m0` in
 which each object is an allocation of its own whose bytes are all zero
 (`ZeroObjs`, §6.7.9p10), and whenever the program, started from `m0`,
-initializes its objects (§5.1.2p1, §6.7.9) and `main` returns `v`
-(`LProg.RunsFrom`, at some depth of calls), the core program returns `v`
+initializes its objects (§5.1.2p1, §6.7.9), places the `const` ones in
+read-only storage (§6.7.3p6) and `main` returns `v` (`LProg.RunsFrom`,
+at some depth of calls), the core program returns `v`
 from `main`, a value of `int`, with the same memory, and exits with it
 (§5.1.2.2.3), with enough fuel. -/
 theorem elabUnit_runStatic {t : Target} {pf : Platform} {frame : String → Nat}
@@ -557,9 +577,7 @@ theorem elabUnit_runStatic {t : Target} {pf : Platform} {frame : String → Nat}
   obtain ⟨hond, hdisj⟩ := lunit_distinct hu
   have hgn : (prog.globals.map (·.name)).Nodup := by rw [hgr.names]; exact hond
   obtain ⟨hdm, htenv, hpf, -, hmp, hptr, m0, hsm0, hG, hGk, hGinj, -, hsa, hsm, hx0, hfk⟩ :=
-    startProgram_globals hs hco hnd hgn (fun g hg => by
-      obtain ⟨-, -, -, -, h⟩ := hgr.mem g hg
-      exact h) (fun g hg => by
+    startProgram_globalsRO hs hco hnd hgn (fun g hg => by
       obtain ⟨o, ho, hn, hty, -⟩ := hgr.mem g hg
       obtain ⟨ht, -, hok, -⟩ := hob o ho
       simp only [ldeclOk, Bool.and_eq_true, Option.any_eq_true, decide_eq_true_eq] at hok
@@ -628,8 +646,10 @@ theorem elabUnit_runStatic {t : Target} {pf : Platform} {frame : String → Nat}
       (fun _ h => h) hond hsm0 hx0 (fun o ho => by
         obtain ⟨id, a, sz, al, h1, h2, h3, -, h5, h6, -⟩ := hzero.1 o ho
         exact ⟨id, a, h1, h2, h3, by rw [h5]; exact h6⟩) hl
-  rw [hsa] at hs1
+  obtain ⟨m2, hs2, rfl⟩ := hsa
+  rw [hs2] at hs1
   cases hs1
+  rw [markRO_lprotect _ hgr hga] at hst hsm
   have hcf := coreFuns_ofG hnames hptr hel hdm htenv hga
   obtain ⟨hv, N, hN⟩ := prog_main hs hdm hu rfl hcf (by rw [hpf, hfr]) (by rw [hpf]) htenv
     hm hsm (returns_objs hret)

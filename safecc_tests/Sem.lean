@@ -1008,8 +1008,17 @@ def lobjsOf (src : String) : Option (List (String × Bool)) :=
 -- a pointer initialized with the address of an object before it (§6.6p9)
 #guard lobjsOf "int x; int *p = &x; int main(void) { *p = 1; return x - 1; }"
   == some [("x", false), ("p", true)]
--- `const` objects are outside the fragment
-#guard lobjsOf "const int c = 1; int main(void) { return c - 1; }" == none
+-- `const` objects (§6.7.3), which start-up places in read-only storage (§6.7.3p6)
+#guard lobjsOf "const int c = 1; int main(void) { return c - 1; }" == some [("c", true)]
+#guard (lunitIn (fun _ => default) "const int c = 1; int main(void) { return c - 1; }").map
+  (·.2.map (·.const)) == some [true]
+#guard lobjsOf "const int t[3] = {1, 2, 3}; int main(void) { return t[2] - 3; }"
+  == some [("t", true)]
+#guard lobjsOf "int x; int *const p = &x; const int z; int main(void) { *p = 1; return x - 1; }"
+  == some [("x", false), ("p", true), ("z", false)]
+-- an assignment to a `const` object is not (§6.5.16p2, §6.3.2.1p1)
+#guard lobjsOf "const int c = 1; int main(void) { c = 2; return c; }" == none
+#guard lobjsOf "const int t[2] = {1, 2}; int main(void) { t[0] = 2; return 0; }" == none
 -- a redeclaration of an object, even a tentative definition (§6.9.2p2), is outside it
 #guard lobjsOf "int x; int x = 1; int main(void) { return x - 1; }" == none
 #guard lobjsOf "int x = 1; int x; int main(void) { return x - 1; }" == none

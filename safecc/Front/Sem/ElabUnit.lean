@@ -322,8 +322,8 @@ the objects whose addresses it takes (`refs`). -/
 theorem staticInit_state {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env} (hs : PSane dm) (hc : ctx.dm = dm) {s : Elab.St}
     (ha : PAgrees dm σ s ctx env) (htg : σ.tags = []) {t : CType} {i0 : Ast.Init}
     (hot : objTy σ.tags t = true) (hio : linitIOk dm σ t (unbraceAt t i0) = true)
-    {items : List InitItem} {ty' : CType} {s' : Elab.St}
-    (h : staticInit { ty := t } i0 s = .ok ((items, ty'), s')) :
+    {items : List InitItem} {ty' : CType} {s' : Elab.St} {c : Bool}
+    (h : staticInit { ty := t, const := c } i0 s = .ok ((items, ty'), s')) :
     ∃ s1 refs, PKeeps s s1 ∧ s' = { s1 with refs := refs } := by
   unfold staticInit at h
   simp only [bind, StateT.bind, Except.bind] at h
@@ -373,10 +373,11 @@ theorem staticInit_state {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env} (hs : PSane 
       simp only [objTy, Bool.and_eq_true] at hot; exact hot.2
     exact leavesKeep hs hc hotE es 0 s s1 _ hL ha hok
 /-- An object with static storage duration of the translation unit `u`
-with external linkage (§6.2.2p5), declared once (§6.9.2). -/
-def newObj (x : Ident) (t : CType) (init : Option (List InitItem)) (tent : Bool) (u : Nat) :
-    GlobalObj :=
-  { name := x, ty := { ty := t }, init := init, tentative := tent, unit := u }
+with external linkage (§6.2.2p5), declared once (§6.9.2), of the type `t`,
+`const`-qualified if `c` (§6.7.3). -/
+def newObj (x : Ident) (t : CType) (c : Bool) (init : Option (List InitItem)) (tent : Bool)
+    (u : Nat) : GlobalObj :=
+  { name := x, ty := { ty := t, const := c }, init := init, tentative := tent, unit := u }
 
 /-- The first declaration of an object with static storage duration in
 a translation unit (§6.9.2), as `declareObj` records it. -/
@@ -414,51 +415,55 @@ theorem declareObj_old {x : String} {c : Ident} {ty : QType} {items : List InitI
     refine ⟨rfl, ?_⟩
     simp [Array.set!_eq_setIfInBounds]
 /-- The state in which the elaborator elaborates the initializer of an
-object `x` of type `t` at file scope (§6.2.1p7): `x` has external
-linkage, is declared as an object without an initializer, and is in
-scope. -/
-def objMid (s : Elab.St) (x : String) (t : CType) (th : List (Ident × Bool)) : Elab.St :=
+object `x` of type `t`, `const`-qualified if `c`, at file scope
+(§6.2.1p7): `x` has external linkage, is declared as an object without
+an initializer, and is in scope. -/
+def objMid (s : Elab.St) (x : String) (t : CType) (c : Bool) (th : List (Ident × Bool)) :
+    Elab.St :=
   { s with links := (x, x, false) :: s.links, threads := th,
-           objs := s.objs.push (newObj x t none false s.unit),
-           ids := bindIds s.ids x (.var x { ty := t } true) }
+           objs := s.objs.push (newObj x t c none false s.unit),
+           ids := bindIds s.ids x (.var x { ty := t, const := c } true) }
 
-/-- The state after the declaration of an object `x` of type `t` at
-file scope without an initializer: a tentative definition (§6.9.2p2). -/
-def objTent (s : Elab.St) (x : String) (t : CType) (th : List (Ident × Bool)) : Elab.St :=
+/-- The state after the declaration of an object `x` of type `t`,
+`const`-qualified if `c`, at file scope without an initializer: a
+tentative definition (§6.9.2p2). -/
+def objTent (s : Elab.St) (x : String) (t : CType) (c : Bool) (th : List (Ident × Bool)) :
+    Elab.St :=
   { s with links := (x, x, false) :: s.links, threads := th,
-           objs := s.objs.push (newObj x t none true s.unit),
-           ids := bindIds s.ids x (.var x { ty := t } true) }
+           objs := s.objs.push (newObj x t c none true s.unit),
+           ids := bindIds s.ids x (.var x { ty := t, const := c } true) }
 
-/-- The state after the declaration of an object `x` of type `t` at
-file scope with an initializer, whose items are `items` and after which
-the state is `s9`: a definition (§6.9.2p1). -/
-def objDef (s s9 : Elab.St) (x : String) (t : CType) (items : List InitItem) : Elab.St :=
-  { s9 with objs := s.objs.push (newObj x t (some items) false s.unit),
-            ids := bindIds s9.ids x (.var x { ty := t } true) }
+/-- The state after the declaration of an object `x` of type `t`,
+`const`-qualified if `c`, at file scope with an initializer, whose items
+are `items` and after which the state is `s9`: a definition (§6.9.2p1). -/
+def objDef (s s9 : Elab.St) (x : String) (t : CType) (c : Bool) (items : List InitItem) :
+    Elab.St :=
+  { s9 with objs := s.objs.push (newObj x t c (some items) false s.unit),
+            ids := bindIds s9.ids x (.var x { ty := t, const := c } true) }
 
 /-- A declaration of an object of the fragment at file scope, without a
-storage-class specifier and not `const`-qualified, of an identifier no
-declaration before it declares (§6.9.2): the identifier gets external
+storage-class specifier, `const`-qualified if `c` (§6.7.3), of an
+identifier no declaration before it declares (§6.9.2): the identifier gets external
 linkage and its own core name (§6.2.2p5), and the object is declared.
 Without an initializer, the declaration is a tentative definition
 (§6.9.2p2); with one, the object is in scope in it (§6.2.1p7), and the
 constant initializer (`staticInit`, §6.7.9p4) defines it (§6.9.2p1).
 `hsi` says what the initializer keeps of the state. -/
 theorem elabDecl_file {st : String → Option (CompositeKind × String)} {dcl : Ast.Decl}
-    {x : String} {t : CType} {init : Option Ast.Init} {s s' : Elab.St} {out : List Stmt}
-    {E : TypeEnv} (hd : ldecl st dcl = some (x, t, false, init)) (ht : TagsOk st s)
+    {x : String} {t : CType} {c : Bool} {init : Option Ast.Init} {s s' : Elab.St}
+    {out : List Stmt} {E : TypeEnv} (hd : ldecl st dcl = some (x, t, c, init)) (ht : TagsOk st s)
     (hone : s.ids.length ≤ 1) (hot : objTy E t = true) (hinc : isIncompleteArray t = false)
     (hl : s.links.lookup x = none) (hm : s.multi = false) (hfi : s.funIdx x = none)
     (ho : s.objIdx x = none) (hint : s.links.any (fun l => l.2.1 == x && l.2.2) = false)
     (hsi : ∀ th i0 r s9, init = some (unbraceAt t i0) →
-      staticInit { ty := t } i0 (objMid s x t th) = .ok (r, s9) →
-      s9.objs = (objMid s x t th).objs ∧ s9.funSigs = s.funSigs ∧ s9.unit = s.unit)
+      staticInit { ty := t, const := c } i0 (objMid s x t c th) = .ok (r, s9) →
+      s9.objs = (objMid s x t c th).objs ∧ s9.funSigs = s.funSigs ∧ s9.unit = s.unit)
     (h : elabDecl dcl s = .ok (out, s')) :
     ∃ th, match init with
-    | none => s' = objTent s x t th
+    | none => s' = objTent s x t c th
     | some i => ∃ i0 items ty' s9, unbraceAt t i0 = i ∧
-        staticInit { ty := t } i0 (objMid s x t th) = .ok ((items, ty'), s9) ∧
-        s' = objDef s s9 x t items := by
+        staticInit { ty := t, const := c } i0 (objMid s x t c th) = .ok ((items, ty'), s9) ∧
+        s' = objDef s s9 x t c items := by
   obtain ⟨specs, ptrs, dd, t0, c0, i0, rfl, hi, hb, hq, hdd, hc⟩ := ldecl_some hd
   unfold elabDecl at h
   simp only [bind, StateT.bind, Except.bind, atFileScope, get, getThe, MonadStateOf.get, StateT.get,
@@ -485,9 +490,9 @@ theorem elabDecl_file {st : String → Option (CompositeKind × String)} {dcl : 
   simp only [Bool.false_eq_true, ↓reduceIte] at h4
   obtain ⟨u, s6, h6, h4⟩ := stbind_ok h4
   cases checkFree_ok h6
-  obtain ⟨c, s7, h7, h4⟩ := stbind_ok h4
+  obtain ⟨cn, s7, h7, h4⟩ := stbind_ok h4
   obtain ⟨hcx, rfl⟩ := linkName_new hl hm h7
-  subst c
+  subst cn
   obtain ⟨u, s8, h8, h4⟩ := stbind_ok h4
   obtain ⟨th, rfl⟩ : ∃ th, s8 = { s5 with links := (x, x, false) :: s5.links, threads := th } := by
     obtain ⟨g, s9, hg, h8⟩ := stbind_ok h8
@@ -546,7 +551,7 @@ theorem elabDecl_file {st : String → Option (CompositeKind × String)} {dcl : 
     simp only [bindId, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure,
       Except.pure, Except.ok.injEq, Prod.mk.injEq] at h11
     obtain ⟨-, hs11⟩ := h11
-    have hB : s11 = objMid s5 x t th := by
+    have hB : s11 = objMid s5 x t c th := by
       rw [← hs11]
       rcases hids : s5.ids with _ | ⟨f, fs⟩ <;>
         simp only [objMid, newObj, gobj, bindIds, hint', hids]
@@ -562,7 +567,7 @@ theorem elabDecl_file {st : String → Option (CompositeKind × String)} {dcl : 
       simp only [objMid, newObj]
       rw [Array.findIdx?_push, ho]
       simp
-    obtain ⟨rfl, rfl⟩ := declareObj_old (o := newObj x t none false s5.unit)
+    obtain ⟨rfl, rfl⟩ := declareObj_old (o := newObj x t c none false s5.unit)
       (by unfold Elab.St.funIdx at hfi ⊢; rw [e2, e3]; exact hfi) hoi
       (by rw [e1]; simp [objMid]) hinc rfl h13
     obtain ⟨u4, s14, h14, h4⟩ := stbind_ok h4
@@ -577,9 +582,9 @@ theorem elabDecl_file {st : String → Option (CompositeKind × String)} {dcl : 
     obtain ⟨rfl, rfl⟩ := h4
     simp only [pure] at h
     obtain ⟨-, rfl⟩ := h
-    have hset : (objMid s5 x t th).objs.set! s5.objs.size
-        { newObj x t none false s5.unit with init := some items } =
-        s5.objs.push (newObj x t (some items) false s5.unit) := by
+    have hset : (objMid s5 x t c th).objs.set! s5.objs.size
+        { newObj x t c none false s5.unit with init := some items } =
+        s5.objs.push (newObj x t c (some items) false s5.unit) := by
       simp only [objMid, Array.set!_eq_setIfInBounds]
       apply Array.ext_getElem?
       intro n
@@ -824,7 +829,7 @@ initializer, if it has one. -/
 theorem lunit_objs {frame : String → Nat} {ptrs : String → Pointer} :
     ∀ {σ : PEnv} {tu : Ast.TransUnit} {fs : List (String × LFun)} {os : List LObj},
     lunit dm frame ptrs σ tu = some (fs, os) → σ.tags = [] →
-    ∀ o ∈ os, o.σ.tags = [] ∧ o.σ.ids o.name = some (.obj o.ty false (ptrs o.name)) ∧
+    ∀ o ∈ os, o.σ.tags = [] ∧ o.σ.ids o.name = some (.obj o.ty o.const (ptrs o.name)) ∧
       ldeclOk dm o.σ o.name o.ty = true ∧ ∀ i, o.init = some i → linitIOk dm o.σ o.ty i = true
   | _, [], fs, os, h, _, o, ho => by
     simp only [lunit, Option.some.injEq, Prod.mk.injEq] at h
@@ -843,7 +848,7 @@ theorem lunit_objs {frame : String → Nat} {ptrs : String → Pointer} :
         · exact lunit_objs h ht o ho
         · cases h
     · split at h
-      · rename_i x t init _
+      · rename_i x t c init _
         split at h
         · rename_i hc
           simp only [Bool.and_eq_true] at hc
@@ -965,9 +970,9 @@ theorem LinkSigs.fresh {σ : PEnv} {pre pre' : List (String × LFun)}
 /-- A new identifier `x` declared at file scope as an object with
 external linkage (§6.2.2p5, §6.9.2): a new link. -/
 theorem LinkSigs.obj {σ : PEnv} {pre : List (String × LFun)}
-    {lk : List (String × Ident × Bool)} {ks : List Key} {x : String} {t : CType} {p : Pointer}
-    (h : LinkSigs σ pre lk ks) (hx : σ.ids x = none) :
-    LinkSigs (σ.bind x (.obj t false p)) pre ((x, x, false) :: lk) ks := by
+    {lk : List (String × Ident × Bool)} {ks : List Key} {x : String} {t : CType} {c : Bool}
+    {p : Pointer} (h : LinkSigs σ pre lk ks) (hx : σ.ids x = none) :
+    LinkSigs (σ.bind x (.obj t c p)) pre ((x, x, false) :: lk) ks := by
   have hne : ∀ k ∈ ks, k.1 ≠ x := fun k hk he => by
     have := (h.keys k hk).isSome
     rw [he, hx] at this
@@ -1050,9 +1055,10 @@ def noCall : String → List SV → Mem → Except Err (SV × Mem) := ({ ids := 
 elaborator's state `s`, of a translation unit of the program `FS` whose
 objects are `OS`, at `ptrs`: no structure or union type is declared;
 each identifier is a function of `FS`, of its type, which the elaborator
-binds to the core function of its name, or an object of `OS`, not
-`const`, at its pointer, which the elaborator binds to the object of the
-program of its name (§6.2.1p4, §6.2.2p5); and no call returns. -/
+binds to the core function of its name, or an object of `OS` at its
+pointer, which the elaborator binds to the object of the program of its
+name, of its type and qualification (§6.2.1p4, §6.2.2p5, §6.7.3); and
+no call returns. -/
 structure UScope (dm : DataModel) (ptrs : String → Pointer) (FS : List (String × LFun))
     (OS : List LObj) (σ : PEnv) (s : Elab.St) : Prop where
   edm : s.dm = dm
@@ -1067,11 +1073,12 @@ structure UScope (dm : DataModel) (ptrs : String → Pointer) (FS : List (String
   dcall : σ.call = noCall
   den : ∀ y d, σ.ids y = some d → (∃ r ps, d = .fn y r ps ∧ ps.length ≤ 8 ∧
       ∃ f, FS.lookup y = some f ∧ f.ret = r ∧ f.tys = ps) ∨
-    (∃ t, d = .obj t false (ptrs y) ∧ y ∈ OS.map (·.name))
+    (∃ t c, d = .obj t c (ptrs y) ∧ y ∈ OS.map (·.name))
   ids : ∀ y r ps, σ.ids y = some (.fn y r ps) →
     s.ids.findSome? (·.lookup y) = some (.func y (.function r ps false))
   oids : ∀ y t c p, σ.ids y = some (.obj t c p) →
-    s.ids.findSome? (·.lookup y) = some (.var y { ty := t } true) ∧ s.objs.any (·.name == y) = true
+    s.ids.findSome? (·.lookup y) = some (.var y { ty := t, const := c } true) ∧
+      s.objs.any (·.name == y) = true
 
 section
 variable {ptrs : String → Pointer} {FS : List (String × LFun)} {OS : List LObj}
@@ -1089,14 +1096,14 @@ theorem UScope.pagrees {σ : PEnv} {s : Elab.St} {ctx : Ctx Stmt}
     fun y g r ps hy => ?_⟩
   · change σ.ids y = some (.obj t c p) at hy
     have ho := (h.oids y t c p hy).1
-    rcases h.den y _ hy with ⟨r, ps, he, -⟩ | ⟨t', he, hm⟩
+    rcases h.den y _ hy with ⟨r, ps, he, -⟩ | ⟨t', c', he, hm⟩
     · cases he
     · cases he
       obtain ⟨o, hoo, rfl⟩ := List.mem_map.1 hm
-      refine ⟨o.name, { ty := t }, true, ho, rfl, rfl, rfl, ?_⟩
+      refine ⟨o.name, { ty := t, const := c }, true, ho, rfl, rfl, rfl, ?_⟩
       simpa using hg o hoo
   · change σ.ids y = some (.enumC v) at hy
-    rcases h.den y _ hy with ⟨r, ps, he, -⟩ | ⟨t', he, -⟩ <;> cases he
+    rcases h.den y _ hy with ⟨r, ps, he, -⟩ | ⟨t', c', he, -⟩ <;> cases he
   · change σ.ids y = some (.obj t c p) at hy
     exact ⟨y, _, true, (h.oids y t c p hy).1,
       .inr (by simp [Elab.St.isGlobalName, (h.oids y t c p hy).2])⟩
@@ -1105,7 +1112,7 @@ theorem UScope.pagrees {σ : PEnv} {s : Elab.St} {ctx : Ctx Stmt}
   · change σ.tags.find? .struct tag = some ci at h'
     rw [h.ptags] at h'; cases h'
   · change σ.ids y = some (.fn g r ps) at hy
-    rcases h.den y _ hy with ⟨r', ps', he, hl, f, hf, hr, hp⟩ | ⟨t', he, -⟩
+    rcases h.den y _ hy with ⟨r', ps', he, hl, f, hf, hr, hp⟩ | ⟨t', c', he, -⟩
     · cases he
       obtain ⟨p, hp1, hp2⟩ := hcs y f hf
       refine ⟨y, p, h.ids y r ps hy, hl, hp1, ?_⟩
@@ -1138,21 +1145,21 @@ functions `FS` of the program are. -/
 def StaticAt (dm : DataModel) (ptrs : String → Pointer) (FS : List (String × LFun))
     (OS : List LObj) (o : LObj) (items : List InitItem) : Prop :=
   ∃ i i0 s ty' s', o.init = some i ∧ unbraceAt o.ty i0 = i ∧
-    staticInit { ty := o.ty } i0 s = .ok ((items, ty'), s') ∧
+    staticInit { ty := o.ty, const := o.const } i0 s = .ok ((items, ty'), s') ∧
     ∀ ctx : Ctx Stmt, ctx.dm = dm → ctx.tenv = [] → GlobalsAt ptrs OS ctx →
       (∀ g f, FS.lookup g = some f → ∃ p, ctx.funPtrs.lookup g = some p) →
       PAgrees dm { o.σ with ret := s.ret } s ctx []
 
 /-- What the elaborator has of the object `o` with static storage
-duration of the translation unit (§6.9.2): an object of its name and
-type, not `const`, of the unit, with external linkage (§6.2.2p5), without
+duration of the translation unit (§6.9.2): an object of its name, type
+and qualification (§6.7.3), of the unit, with external linkage (§6.2.2p5), without
 an alignment specifier, whose size is known (§6.9.2p3); a tentative
 definition without an initializer (§6.9.2p2), or a definition with the
 items of its constant initializer (§6.9.2p1, `StaticAt`). -/
 def ObjOk (dm : DataModel) (ptrs : String → Pointer) (FS : List (String × LFun))
     (OS : List LObj) (g : GlobalObj) (o : LObj) : Prop :=
-  g.name = o.name ∧ g.ty = { ty := o.ty } ∧ g.unit = 0 ∧ g.internal = false ∧ g.align = 0 ∧
-    g.cty = none ∧ (sizeAlign dm [] o.ty).isSome ∧
+  g.name = o.name ∧ g.ty = { ty := o.ty, const := o.const } ∧ g.unit = 0 ∧ g.internal = false ∧
+    g.align = 0 ∧ g.cty = none ∧ (sizeAlign dm [] o.ty).isSome ∧
     ((o.init = none ∧ g.init = none ∧ g.tentative = true) ∨
       (g.tentative = false ∧ ∃ items, g.init = some items ∧ StaticAt dm ptrs FS OS o items))
 
@@ -1217,7 +1224,7 @@ structure UInv (dm : DataModel) (ptrs : String → Pointer) (FS pre : List (Stri
   funs : FunsR dm ptrs FS OS s.funs.toList pre
   units : s.funUnits.toList = pre.map fun _ => 0
   objs : ObjsR dm ptrs FS OS s.objs.toList opre
-  obound : ∀ o ∈ opre, ∃ t, σ.ids o.name = some (.obj t false (ptrs o.name))
+  obound : ∀ o ∈ opre, ∃ t c, σ.ids o.name = some (.obj t c (ptrs o.name))
 
 section
 variable {ptrs : String → Pointer} {FS : List (String × LFun)} {OS : List LObj}
@@ -1286,9 +1293,9 @@ theorem linitIOk_ret (σ : PEnv) (r : CType) {t : CType} {i : Ast.Init} :
 scopes agree with the identifiers in scope there (§6.2.1p7), keeps what
 the elaboration of an expression keeps. -/
 theorem UScope.static (hs : PSane dm) {σ : PEnv} {s : Elab.St} (h : UScope dm ptrs FS OS σ s)
-    {t : CType} {i0 : Ast.Init} (hot : objTy σ.tags t = true)
+    {t : CType} {c : Bool} {i0 : Ast.Init} (hot : objTy σ.tags t = true)
     (hio : linitIOk dm σ t (unbraceAt t i0) = true) {items : List InitItem} {ty' : CType}
-    {s' : Elab.St} (he : staticInit { ty := t } i0 s = .ok ((items, ty'), s')) :
+    {s' : Elab.St} (he : staticInit { ty := t, const := c } i0 s = .ok ((items, ty'), s')) :
     ∃ s1 refs, PKeeps s s1 ∧ s' = { s1 with refs := refs } := by
   have ha := h.pagrees (ctx := dummyCtx dm ptrs FS OS) (call' := noCall) rfl
     (noCall_callsAt dummy_ptrs) dummy_globals
@@ -1301,7 +1308,7 @@ initializer elaborated there has what `StaticAt` asks. -/
 theorem UScope.staticAt {σ : PEnv} {s : Elab.St} (h : UScope dm ptrs FS OS σ s) {o : LObj}
     (hσ : o.σ = σ) {i : Ast.Init} (hi : o.init = some i) {i0 : Ast.Init} (hu : unbraceAt o.ty i0 = i)
     {items : List InitItem} {ty' : CType} {s' : Elab.St}
-    (he : staticInit { ty := o.ty } i0 s = .ok ((items, ty'), s')) :
+    (he : staticInit { ty := o.ty, const := o.const } i0 s = .ok ((items, ty'), s')) :
     StaticAt dm ptrs FS OS o items := by
   refine ⟨i, i0, s, ty', s', hi, hu, he, fun ctx _ ht hg hp => ?_⟩
   have := h.pagrees ht (noCall_callsAt hp) hg
@@ -1428,9 +1435,9 @@ theorem UInv.stepGen (hs : PSane dm) {ptrs : String → Pointer} {FS pre : List 
     exact h.funs.snoc e0 hfun
   · rw [e2, Array.toList_push, h.units, h.unit, List.map_append]
     rfl
-  · obtain ⟨t, hto⟩ := h.obound o ho
-    have hox : o.name ≠ x := fun he => hxo t false _ (he ▸ hto)
-    exact ⟨t, by simp [PEnv.bind, hox, hto]⟩
+  · obtain ⟨t, c, hto⟩ := h.obound o ho
+    have hox : o.name ≠ x := fun he => hxo t c _ (he ▸ hto)
+    exact ⟨t, c, by simp [PEnv.bind, hox, hto]⟩
 
 theorem any_links {lk : List (String × Ident × Bool)} (h : ∀ l ∈ lk, l.2.2 = false) (c : Ident) :
     lk.any (fun l => l.2.1 == c && l.2.2) = false := by
@@ -1450,7 +1457,7 @@ theorem UInv.objIdx_none {σ : PEnv} {s : Elab.St} {x : String}
   rw [Array.findIdx?_eq_none_iff]
   intro g hg
   obtain ⟨o, ho, hok⟩ := h.objs.mem g (Array.mem_toList_iff.2 hg)
-  obtain ⟨t, ht⟩ := h.obound o ho
+  obtain ⟨t, c, ht⟩ := h.obound o ho
   have : g.name ≠ x := by
     rw [hok.1]; intro he; rw [he] at ht; exact hx _ _ _ ht
   simp [this]
@@ -1659,9 +1666,9 @@ theorem UInv.declGen {σ : PEnv} {s s' : Elab.St}
     · subst hyx
       exact ⟨ret, tys, by simp [PEnv.bind]⟩
     · exact ⟨r, ps, by simp [PEnv.bind, hyx, hb]⟩
-  · obtain ⟨t, hto⟩ := h.obound o ho
-    have hox : o.name ≠ x := fun he => hxo t false _ (he ▸ hto)
-    exact ⟨t, by simp [PEnv.bind, hox, hto]⟩
+  · obtain ⟨t, c, hto⟩ := h.obound o ho
+    have hox : o.name ≠ x := fun he => hxo t c _ (he ▸ hto)
+    exact ⟨t, c, by simp [PEnv.bind, hox, hto]⟩
 
 /-- A scope that declares `x` as `dd` is the scope with `x` declared as
 `dd` again. -/
@@ -1707,7 +1714,7 @@ theorem UInv.redecl {σ : PEnv} {s s' : Elab.St}
     UInv dm ptrs FS pre OS opre σ s' := by
   obtain ⟨hlk, hob, hids, i, hi, hlt, hty, hnm, e, hk⟩ := h.declared hx
   have hp : isNoProto (.function ret tys false) = false := by cases tys <;> rfl
-  obtain hrp | ⟨t, hrp, -⟩ := h.den x _ hx
+  obtain hrp | ⟨t, c, hrp, -⟩ := h.den x _ hx
   · obtain ⟨r, ps, hrp, hlen, f, hf, hr, ht⟩ := hrp
     simp only [PDen.fn.injEq, true_and] at hrp
     obtain ⟨rfl, rfl⟩ := hrp
@@ -1731,24 +1738,24 @@ theorem UInv.redecl {σ : PEnv} {s s' : Elab.St}
 /-- The scopes agree after the declaration of a new identifier `x` as
 an object of `OS` at file scope, which the elaborator binds to the
 object of the program of its name (§6.2.1p4, p7, §6.2.2p5). -/
-theorem UScope.bindObj {σ : PEnv} {s s' : Elab.St} {x : String} {t : CType}
+theorem UScope.bindObj {σ : PEnv} {s s' : Elab.St} {x : String} {t : CType} {c : Bool}
     (h : UScope dm ptrs FS OS σ s) (hx : σ.ids x = none) (hO : x ∈ OS.map (·.name))
     (hdm : s'.dm = s.dm) (hg : s'.guard = s.guard) (htn : s'.tenv = s.tenv)
     (hfl : s'.flex = s.flex) (hq : s'.memberQuals = s.memberQuals) (hne : s'.ids ≠ [])
     (hids : ∀ y, s'.ids.findSome? (·.lookup y) =
-      if y = x then some (.var x { ty := t } true) else s.ids.findSome? (·.lookup y))
+      if y = x then some (.var x { ty := t, const := c } true) else s.ids.findSome? (·.lookup y))
     (hobj : ∀ y, s.objs.any (·.name == y) = true → s'.objs.any (·.name == y) = true)
     (hxo : s'.objs.any (·.name == x) = true) :
-    UScope dm ptrs FS OS (σ.bind x (.obj t false (ptrs x))) s' := by
+    UScope dm ptrs FS OS (σ.bind x (.obj t c (ptrs x))) s' := by
   refine ⟨by rw [hdm, h.edm], by rw [hg, h.guard], by rw [htn, h.tenv], by rw [hfl, h.flex],
     by rw [hq, h.quals], hne, h.ptags, h.stags, h.cq, h.dcall, fun y dd hy => ?_,
-    fun y r ps hy => ?_, fun y t' c p hy => ?_⟩
+    fun y r ps hy => ?_, fun y t' c' p hy => ?_⟩
   · simp only [PEnv.bind] at hy
     split at hy
     · rename_i hyx
       subst hyx
       cases hy
-      exact .inr ⟨t, rfl, hO⟩
+      exact .inr ⟨t, c, rfl, hO⟩
     · exact h.den y dd hy
   · simp only [PEnv.bind] at hy
     split at hy
@@ -1767,7 +1774,7 @@ theorem UScope.bindObj {σ : PEnv} {s s' : Elab.St} {x : String} {t : CType}
     · rename_i hyx
       rw [hids]
       simp only [hyx, ↓reduceIte]
-      exact ⟨(h.oids y t' c p hy).1, hobj y (h.oids y t' c p hy).2⟩
+      exact ⟨(h.oids y t' c' p hy).1, hobj y (h.oids y t' c' p hy).2⟩
 
 theorem any_push_name {a : Array GlobalObj} {g : GlobalObj} (y : String)
     (h : a.any (·.name == y) = true) : (a.push g).any (·.name == y) = true := by
@@ -1788,14 +1795,16 @@ declaration before declares: the identifier denotes the object
 without an initializer (§6.9.2p2), or a definition with the items of its
 constant initializer (§6.9.2p1, §6.7.9p4). -/
 theorem UInv.obj (hs : PSane dm) {σ : PEnv} {s s' : Elab.St} {dcl : Ast.Decl} {x : String}
-    {t : CType} {init : Option Ast.Init} {out : List Stmt} (h : UInv dm ptrs FS pre OS opre σ s)
-    (hd : ldecl σ.stags dcl = some (x, t, false, init)) (hx : σ.ids x = none)
+    {t : CType} {c : Bool} {init : Option Ast.Init} {out : List Stmt}
+    (h : UInv dm ptrs FS pre OS opre σ s)
+    (hd : ldecl σ.stags dcl = some (x, t, c, init)) (hx : σ.ids x = none)
     (hok : ldeclOk dm σ x t = true)
-    (hio : init.all (linitIOk dm (σ.bind x (.obj t false (ptrs x))) t) = true)
+    (hio : init.all (linitIOk dm (σ.bind x (.obj t c (ptrs x))) t) = true)
     (hO : x ∈ OS.map (·.name)) (he : elabDecl dcl s = .ok (out, s')) :
     UInv dm ptrs FS pre OS
-      (opre ++ [{ name := x, ty := t, init := init, σ := σ.bind x (.obj t false (ptrs x)) }])
-      (σ.bind x (.obj t false (ptrs x))) s' := by
+      (opre ++
+        [{ name := x, ty := t, init := init, σ := σ.bind x (.obj t c (ptrs x)), const := c }])
+      (σ.bind x (.obj t c (ptrs x))) s' := by
   obtain ⟨hl, hfi, hob, -, hpre⟩ := h.fresh hx
   have hint0 : s.links.any (fun l => l.2.1 == x && l.2.2) = false :=
     any_links (fun l hl => (h.ls.links l hl).1) x
@@ -1810,41 +1819,41 @@ theorem UInv.obj (hs : PSane dm) {σ : PEnv} {s s' : Elab.St} {dcl : Ast.Decl} {
     cases t <;> simp_all [objTy, isIncompleteArray]
   have ht : TagsOk σ.stags s := fun tg k c h' => by
     rw [h.stags] at h'; cases h'
-  have hmid : ∀ th, UScope dm ptrs FS OS (σ.bind x (.obj t false (ptrs x))) (objMid s x t th) :=
+  have hmid : ∀ th, UScope dm ptrs FS OS (σ.bind x (.obj t c (ptrs x))) (objMid s x t c th) :=
     fun th => h.toUScope.bindObj hx hO rfl rfl rfl rfl rfl bindIds_ne
       (fun y => findSome_bindIds h.scope x y _) (fun y hy => any_push_name y hy)
       (by simp [objMid, newObj])
   have hstat : ∀ th i0 items ty' s9, init = some (unbraceAt t i0) →
-      staticInit { ty := t } i0 (objMid s x t th) = .ok ((items, ty'), s9) →
-      ∃ s1 refs, PKeeps (objMid s x t th) s1 ∧ s9 = { s1 with refs := refs } := by
+      staticInit { ty := t, const := c } i0 (objMid s x t c th) = .ok ((items, ty'), s9) →
+      ∃ s1 refs, PKeeps (objMid s x t c th) s1 ∧ s9 = { s1 with refs := refs } := by
     intro th i0 items ty' s9 hi h9
-    have hio' : linitIOk dm (σ.bind x (.obj t false (ptrs x))) t (unbraceAt t i0) = true := by
+    have hio' : linitIOk dm (σ.bind x (.obj t c (ptrs x))) t (unbraceAt t i0) = true := by
       rw [hi] at hio; simpa using hio
     exact (hmid th).static hs hot hio' h9
   have hsi : ∀ th i0 r s9, init = some (unbraceAt t i0) →
-      staticInit { ty := t } i0 (objMid s x t th) = .ok (r, s9) →
-      s9.objs = (objMid s x t th).objs ∧ s9.funSigs = s.funSigs ∧ s9.unit = s.unit := by
+      staticInit { ty := t, const := c } i0 (objMid s x t c th) = .ok (r, s9) →
+      s9.objs = (objMid s x t c th).objs ∧ s9.funSigs = s.funSigs ∧ s9.unit = s.unit := by
     intro th i0 r s9 hi h9
     obtain ⟨s1, refs, k, rfl⟩ := hstat th i0 r.1 r.2 s9 hi h9
     have kp := k.prog
     simp only [progOf, Prod.mk.injEq] at kp
     exact ⟨kp.1, kp.2.1, kp.2.2.2.2.2.2.2.1⟩
   obtain ⟨th, hth⟩ := elabDecl_file hd ht h.one hot0 hinc hl h.multi hfi hob hint0 hsi he
-  have hbound : ∀ y ∈ pre.map (·.1), ∃ r ps, (σ.bind x (.obj t false (ptrs x))).ids y =
+  have hbound : ∀ y ∈ pre.map (·.1), ∃ r ps, (σ.bind x (.obj t c (ptrs x))).ids y =
       some (.fn y r ps) := fun y hy => by
     obtain ⟨r, ps, hb⟩ := h.bound y hy
     have hyx : y ≠ x := fun he => by rw [he, hx] at hb; cases hb
     exact ⟨r, ps, by simp [PEnv.bind, hyx, hb]⟩
-  have hobound : ∀ o ∈ opre ++ [⟨x, t, init, σ.bind x (.obj t false (ptrs x))⟩],
-      ∃ t', (σ.bind x (.obj t false (ptrs x))).ids o.name = some (.obj t' false (ptrs o.name)) :=
+  have hobound : ∀ o ∈ opre ++ [⟨x, t, init, σ.bind x (.obj t c (ptrs x)), c⟩],
+      ∃ t' c', (σ.bind x (.obj t c (ptrs x))).ids o.name = some (.obj t' c' (ptrs o.name)) :=
       fun o ho => by
     rcases List.mem_append.1 ho with ho | ho
-    · obtain ⟨t', hto⟩ := h.obound o ho
+    · obtain ⟨t', c', hto⟩ := h.obound o ho
       have hox : o.name ≠ x := fun he => by rw [he, hx] at hto; cases hto
-      exact ⟨t', by simp [PEnv.bind, hox, hto]⟩
+      exact ⟨t', c', by simp [PEnv.bind, hox, hto]⟩
     · simp only [List.mem_singleton] at ho
       subst ho
-      exact ⟨t, by simp [PEnv.bind]⟩
+      exact ⟨t, c, by simp [PEnv.bind]⟩
   cases init with
   | none =>
     simp only at hth
@@ -1853,7 +1862,7 @@ theorem UInv.obj (hs : PSane dm) {σ : PEnv} {s s' : Elab.St} {dcl : Ast.Decl} {
       (fun y => findSome_bindIds h.scope x y _) (fun y hy => any_push_name y hy)
       (by simp [objTent, newObj]), h.multi, h.unit, h.comps, h.ld, bindIds_length h.one,
       h.ls.obj hx, hbound, h.funs, h.units, ?_, hobound⟩
-    show ObjsR dm ptrs FS OS (s.objs.push (newObj x t none true s.unit)).toList _
+    show ObjsR dm ptrs FS OS (s.objs.push (newObj x t c none true s.unit)).toList _
     rw [Array.toList_push]
     exact h.objs.snoc ⟨rfl, rfl, h.unit, rfl, rfl, rfl, hsz, .inl ⟨rfl, rfl, rfl⟩⟩
   | some i =>
@@ -1862,7 +1871,7 @@ theorem UInv.obj (hs : PSane dm) {σ : PEnv} {s s' : Elab.St} {dcl : Ast.Decl} {
     have kp := k.prog
     simp only [progOf, objMid, Prod.mk.injEq] at kp
     obtain ⟨-, kfs, kfun, kfu, klk, kco, kld, kun, kmu⟩ := kp
-    have kids : s1.ids = bindIds s.ids x (.var x { ty := t } true) := k.ids
+    have kids : s1.ids = bindIds s.ids x (.var x { ty := t, const := c } true) := k.ids
     refine ⟨h.toUScope.bindObj hx hO k.dm k.guard k.tenv k.flex k.memberQuals bindIds_ne
       (fun y => ?_) (fun y hy => any_push_name y hy) (by simp [objDef, newObj]), by
         show s1.multi = false; rw [kmu, h.multi], by show s1.unit = 0; rw [kun, h.unit],
@@ -1876,7 +1885,7 @@ theorem UInv.obj (hs : PSane dm) {σ : PEnv} {s s' : Elab.St} {dcl : Ast.Decl} {
     · show LinkSigs _ pre s1.links (s1.funSigs.toList.map sigKey)
       rw [klk, kfs]
       exact h.ls.obj hx
-    · show ObjsR dm ptrs FS OS (s.objs.push (newObj x t (some items) false s.unit)).toList _
+    · show ObjsR dm ptrs FS OS (s.objs.push (newObj x t c (some items) false s.unit)).toList _
       rw [Array.toList_push]
       refine h.objs.snoc ⟨rfl, rfl, h.unit, rfl, rfl, rfl, hsz, .inr ⟨rfl, items, rfl, ?_⟩⟩
       exact (hmid th).staticAt rfl rfl hu h9
@@ -1950,7 +1959,7 @@ theorem unit_loop (hs : PSane dm) {ptrs : String → Pointer} {FS : List (String
           exact unit_loop hs hnd hf hg rest _ s2 _ fsr _ osr s' h4 hu hp ho hr
         · cases hu
     · split at hu
-      · rename_i x t init hdl
+      · rename_i x t c init hdl
         split at hu
         · rename_i hc
           simp only [Bool.and_eq_true, Option.isNone_iff_eq_none] at hc
@@ -2144,7 +2153,7 @@ theorem UInv.sig_mem {σ : PEnv} {s : Elab.St}
       g.old = none ∧ g.unit = 0 ∧ g.internal = false ∧ g.inlineOnly = false := by
   obtain ⟨h1, h2, h3, h4, ⟨r, ps, h5, h6⟩, h7⟩ := h.ls.keys _ (List.mem_map_of_mem (f := sigKey) hg)
   change σ.ids g.name = some (.fn g.name r ps) at h5
-  rcases h.den _ _ h5 with ⟨r', ps', he, -, f, hf, hr, hp⟩ | ⟨t, he, -⟩
+  rcases h.den _ _ h5 with ⟨r', ps', he, -, f, hf, hr, hp⟩ | ⟨t, c, he, -⟩
   · simp only [PDen.fn.injEq, true_and] at he
     obtain ⟨rfl, rfl⟩ := he
     refine ⟨f, hf, ?_, h7, h1, h2, h3, h4⟩
@@ -2174,13 +2183,14 @@ theorem FunsR.length :
 end
 
 /-- The objects `gs` of the program are, in order, those of `os`
-(§6.9.2): each of its name and type, not read-only, with no
+(§6.9.2): each of its name and type, read-only if and only if it is
+defined `const` (§6.7.3p6), with no
 initializer for a tentative definition (§6.9.2p2), or the items of its
 constant initializer (§6.7.9p4, `StaticAt`). -/
 def GlobalsR (dm : DataModel) (ptrs : String → Pointer) (FS : List (String × LFun))
     (OS : List LObj) : List GlobalVar → List LObj → Prop
   | [], [] => True
-  | g :: gs, o :: os => (g.name = o.name ∧ g.ty = o.ty ∧ g.readOnly = false ∧
+  | g :: gs, o :: os => (g.name = o.name ∧ g.ty = o.ty ∧ g.readOnly = o.const ∧
       ((o.init = none ∧ g.init = []) ∨ StaticAt dm ptrs FS OS o g.init)) ∧
       GlobalsR dm ptrs FS OS gs os
   | _, _ => False
