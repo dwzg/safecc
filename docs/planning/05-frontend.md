@@ -675,6 +675,30 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      `PAgrees`). A call needs as much fuel as its run takes, so the
      relations of the fragment (`QR`, `QL`, `RunP`) ask for enough fuel
      for each run, not one bound for all memories.
+     A function definition of the fragment (`LFun`, read from the
+     syntax by `lfunDecl`, with the checks of `lfunOk`) has a prototype
+     of at most eight parameters of integer or pointer type and returns
+     such a type. A call of it (`LCall`) takes the room of its frame,
+     which fails when the frames of the calls in progress would not fit
+     (§5.2.4.1), allocates the parameters and stores the arguments in
+     them (§6.9.1p10, §6.5.2.2p4), runs the body to a `return`, whose
+     value converted to the return type is the value of the call
+     (§6.8.6.4p3), and ends the lifetimes of the parameters. What the
+     calls in expressions mean (`PEnv.call`) is defined by the depth of
+     calls (`Justified`): at depth 0 no call returns, and at depth
+     `d + 1` a call returns only what the body of its function returns
+     with the calls in it meaning what a meaning at depth `d` says; any
+     meaning may make a call fail. An execution that completes makes
+     calls to a finite depth, so the results of a program are those at
+     some depth, and a function that calls itself without end returns
+     at none. The proof (`safecc.Front.Sem.ElabFun`,
+     `safecc.Front.Sem.ElabFunDef`) shows that the core calls compute
+     every such meaning, by induction on the depth: the elaborator gives
+     a core function whose body agrees with the body (`elabFun_ok`, from
+     `elab_lstmt`), and such a core function computes the call
+     (`lcall_core`). The memory invariant says that the functions are
+     where the core program has them (`FunsAt`), which the theorems
+     assume of the memory an execution starts from.
    - *What is trusted.* For the rest the elaborator defines the meaning
      of the surface syntax, clause by clause. It is reviewed against
      the standard and tested: unit tests
