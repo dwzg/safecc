@@ -712,20 +712,21 @@ theorem agreeL_ret {k : IntKind} : AgreeL dm σ k ctx env (.return none) (.retur
     (fun _ _ => rfl) (fun _ h => by cases h)
 
 /-- The core expression of a `return` statement and its expression `e`:
-the core gives the value of `e`, converted to the return type. -/
+the core gives the value of `e`, converted to the return type, with
+enough fuel for the run. -/
 def RetE (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (ce : Expr)
     (e : Ast.Expr) : Prop :=
-  ∃ N, ∀ f, N ≤ f → ∀ m, Small dm m → ∀ v m' fp, qval dm σ m e = .ok (v, m', fp) →
-    Small dm m' ∧ evalRv ctx env f ce m = .ok (toVal σ.ret (retConv dm σ.ret v), m')
+  ∀ m, Small dm m → ∀ v m' fp, qval dm σ m e = .ok (v, m', fp) →
+    Small dm m' ∧ ∃ N, ∀ f, N ≤ f →
+      evalRv ctx env f ce m = .ok (toVal σ.ret (retConv dm σ.ret v), m')
 
 theorem agreeL_retv {k : IntKind} {ce : Expr} {e : Ast.Expr} (h : RetE dm σ ctx env ce e) :
     AgreeL dm σ k ctx env (.return (some ce)) (.return (some e)) :=
   AgreeL.ofN (fun m t r hm hr _ hf => by
-      obtain ⟨N, hN⟩ := h
       cases hr with
       | retv hv =>
-        obtain ⟨hsm, he⟩ := hN N (Nat.le_refl _) m hm _ _ _ hv
-        exact ⟨hsm, esc_ret, N + 1, by rw [Option.map_none, exec_retv, he]; rfl⟩
+        obtain ⟨hsm, N, hN⟩ := h m hm _ _ _ hv
+        exact ⟨hsm, esc_ret, N + 1, by rw [Option.map_none, exec_retv, hN N (Nat.le_refl _)]; rfl⟩
       | retvErr he => rw [lofErr_bad] at hf; cases hf)
     (fun _ _ => rfl) (fun _ h => by cases h)
 
@@ -733,11 +734,10 @@ theorem agreeL_expr {k : IntKind} {ce : Expr} {e : Ast.Expr}
     (hs : StepP dm σ ctx env (some ce) (some e)) :
     AgreeL dm σ k ctx env (.expr ce) (.expr (some e)) :=
   AgreeL.ofN (fun m t r hm hr _ hf => by
-      obtain ⟨N, hN⟩ := hs
       cases hr with
       | expr he =>
-        obtain ⟨hsm, hc⟩ := hN N (Nat.le_refl _) m hm _ he
-        exact ⟨hsm, esc_ok, N + 1, by rw [Option.map_none, exec_expr', hc]; rfl⟩
+        obtain ⟨hsm, N, hN⟩ := hs m hm _ he
+        exact ⟨hsm, esc_ok, N + 1, by rw [Option.map_none, exec_expr', hN N (Nat.le_refl _)]; rfl⟩
       | exprErr he => rw [lofErr_bad] at hf; cases hf)
     (fun _ _ => rfl) (fun _ h => by cases h)
 
@@ -754,23 +754,22 @@ theorem agreeL_ifElse {k : IntKind} {ce : Expr} {c : Ast.Expr} {ct cf : Stmt} {t
   refine AgreeL.ofC (fun m g r hm hr hk hf => ?_) (fun l h => (hcat l) ▸ h)
     (fun g hk => by simp [Stmt.hasLabel, hasL, ht.lab g hk, he.lab g hk]) ?_
   · refine (fun h => ?_) (hr : LExec dm σ m (.ifElse c t e) g r)
-    obtain ⟨N, hN⟩ := id hc
     have hc' : ∀ l m1, r = .jump (.goto l) m1 → hasL dm (.named l) (.ifElse c t e) = true →
         (Stmt.ite ce ct cf).catches l = true := fun l _ _ h => (hcat l).trans h
     cases h with
     | ifElseT hv hx h =>
-      obtain ⟨hsm, -⟩ := hN N (Nat.le_refl _) m hm _ _ hv
+      obtain ⟨hsm, N, hN⟩ := hc m hm _ _ hv
       obtain ⟨hr, g, hg⟩ := ht.fwdN hsm h hf
       refine ⟨hr, hc', max N g, fun f hfg => ?_⟩
-      obtain ⟨-, hcc⟩ := hN f (by omega) m hm _ _ hv
+      have hcc := hN f (by omega)
       rw [Option.map_none, exec_iteG, hcc]
       simp only [show (_ != (0 : Int)) = true by simpa using hx, ↓reduceIte]
       rw [exec_upL hg hf (by omega)]
     | ifElseF hv h =>
-      obtain ⟨hsm, -⟩ := hN N (Nat.le_refl _) m hm _ _ hv
+      obtain ⟨hsm, N, hN⟩ := hc m hm _ _ hv
       obtain ⟨hr, g, hg⟩ := he.fwdN hsm h hf
       refine ⟨hr, hc', max N g, fun f hfg => ?_⟩
-      obtain ⟨-, hcc⟩ := hN f (by omega) m hm _ _ hv
+      have hcc := hN f (by omega)
       rw [Option.map_none, exec_iteG, hcc]
       simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte]
       rw [exec_upL hg hf (by omega)]
@@ -805,23 +804,22 @@ theorem agreeL_ifThen {k : IntKind} {ce : Expr} {c : Ast.Expr} {ct : Stmt} {t : 
     simp only [Stmt.catches, Stmt.hasLabel, hasL, h1, Bool.or_false]
   refine AgreeL.ofC (fun m g r hm hr hk hf => ?_) (fun l h => (hcat l) ▸ h)
     (fun g hk => by simp [Stmt.hasLabel, hasL, ht.lab g hk]) ?_
-  · obtain ⟨N, hN⟩ := id hc
-    have hc' : ∀ l m1, r = .jump (.goto l) m1 → hasL dm (.named l) (.ifThen c t) = true →
+  · have hc' : ∀ l m1, r = .jump (.goto l) m1 → hasL dm (.named l) (.ifThen c t) = true →
         (Stmt.ite ce ct .skip).catches l = true := fun l _ _ h => (hcat l).trans h
     cases hr with
     | ifThenT hv hx h =>
-      obtain ⟨hsm, -⟩ := hN N (Nat.le_refl _) m hm _ _ hv
+      obtain ⟨hsm, N, hN⟩ := hc m hm _ _ hv
       obtain ⟨hr, g, hg⟩ := ht.fwdN hsm h hf
       refine ⟨hr, hc', max N g, fun f hfg => ?_⟩
-      obtain ⟨-, hcc⟩ := hN f (by omega) m hm _ _ hv
+      have hcc := hN f (by omega)
       rw [Option.map_none, exec_iteG, hcc]
       simp only [show (_ != (0 : Int)) = true by simpa using hx, ↓reduceIte]
       rw [exec_upL hg hf (by omega)]
     | ifThenF hv =>
-      obtain ⟨hsm, -⟩ := hN N (Nat.le_refl _) m hm _ _ hv
+      obtain ⟨hsm, N, hN⟩ := hc m hm _ _ hv
       refine ⟨hsm, hc', N + 1, fun f hfg => ?_⟩
       obtain ⟨f', rfl⟩ : ∃ f', f = f' + 1 := ⟨f - 1, by omega⟩
-      obtain ⟨-, hcc⟩ := hN (f' + 1) (by omega) m hm _ _ hv
+      have hcc := hN (f' + 1) (by omega)
       rw [Option.map_none, exec_iteG, hcc]
       simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte]
       rw [exec_skip]
@@ -1056,28 +1054,28 @@ theorem agreeL_items_decl1 (hcd : ctx.dm = dm) (hct : ctx.tenv = σ.tags) {k : I
 /-! ## Initializers -/
 
 /-- The core statement `cs` runs from a small memory as `F` says, with
-enough fuel: it ends normally with the memory `F` gives, which is small. -/
+enough fuel for the run: it ends normally with the memory `F` gives,
+which is small. -/
 def RunP (dm : DataModel) (ctx : Ctx Stmt) (env : C.Env) (cs : Stmt) (F : Mem → Except Err Mem) :
     Prop :=
-  ∃ N, ∀ f, N ≤ f → ∀ m, Small dm m → ∀ m', F m = .ok m' →
-    Small dm m' ∧ execStmt ctx env (f + 1) cs none m = .ok (.normal, m')
+  ∀ m, Small dm m → ∀ m', F m = .ok m' →
+    Small dm m' ∧ ∃ N, ∀ f, N ≤ f → execStmt ctx env (f + 1) cs none m = .ok (.normal, m')
 
 theorem RunP.congr {cs : Stmt} {F G : Mem → Except Err Mem} (h : RunP dm ctx env cs F)
-    (e : ∀ m, G m = F m) : RunP dm ctx env cs G := by
-  obtain ⟨N, hN⟩ := h
-  exact ⟨N, fun f hf m hm m' hg => hN f hf m hm m' (by rw [← e]; exact hg)⟩
+    (e : ∀ m, G m = F m) : RunP dm ctx env cs G :=
+  fun m hm m' hg => h m hm m' (by rw [← e]; exact hg)
 
 /-- `a`, then `b` (§6.8.3p2). -/
 theorem RunP.seq {a b : Stmt} {F G : Mem → Except Err Mem} (ha : RunP dm ctx env a F)
     (hb : RunP dm ctx env b G) : RunP dm ctx env (.seq a b) fun m => (F m).bind G := by
-  obtain ⟨Na, hNa⟩ := ha
-  obtain ⟨Nb, hNb⟩ := hb
-  refine ⟨max Na Nb + 1, fun f hf m hm m' hF => ?_⟩
-  obtain ⟨g, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+  refine fun m hm m' hF => ?_
   obtain ⟨m1, h1, h2⟩ := bind_ok.1 hF
-  obtain ⟨hs1, e1⟩ := hNa g (by omega) m hm m1 h1
-  obtain ⟨hs2, e2⟩ := hNb g (by omega) m1 hs1 m' h2
-  refine ⟨hs2, ?_⟩
+  obtain ⟨hs1, Na, hNa⟩ := ha m hm m1 h1
+  obtain ⟨hs2, Nb, hNb⟩ := hb m1 hs1 m' h2
+  refine ⟨hs2, max Na Nb + 1, fun f hf => ?_⟩
+  obtain ⟨g, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+  have e1 := hNa g (by omega)
+  have e2 := hNb g (by omega)
   rw [exec_seqG, e1]
   simp only [e2]
   rfl
@@ -1102,12 +1100,11 @@ theorem storeP_of {ce : Expr} {t : CType} {r1 r2 : Mem → Except Err (SV × Mem
           | _ => v)
         let w ← lconv dm σ m' (some (.lv t false)) (.ptr p)
         pure (w, m')))) : RunP dm ctx env (.expr ce) fun m => lstore dm σ m t r1 r2 := by
-  obtain ⟨N, hN⟩ := h
-  refine ⟨N, fun f hf m hm m' hx => ?_⟩
+  refine fun m hm m' hx => ?_
   unfold lstore at hx
   obtain ⟨⟨w, m1, fp⟩, hq, rfl⟩ := map_ok hx
-  obtain ⟨-, hsm, hev⟩ := hN f hf m hm w m1 fp hq
-  exact ⟨hsm, by rw [exec_expr']; simp [cstep, effOf, hev]⟩
+  obtain ⟨-, hsm, N, hN⟩ := h m hm w m1 fp hq
+  exact ⟨hsm, N, fun f hf => by rw [exec_expr']; simp [cstep, effOf, hN f hf]⟩
 
 /-- The core statement `cs`, which has no label, initializes the object
 of type `t` at `p` with `i` as `linitI` says. -/
@@ -1200,12 +1197,11 @@ theorem agreeL_items_init {k : IntKind} {cr : Stmt} {cs : Stmt}
       rw [hd] at hd'
       simp only [Option.some.injEq, Prod.mk.injEq] at hd'
       obtain ⟨rfl, rfl, rfl, rfl⟩ := hd'
-      obtain ⟨N, hN⟩ := hi
-      obtain ⟨hs1, -⟩ := hN N (Nat.le_refl _) m hm _ hu
+      obtain ⟨hs1, N, hN⟩ := hi m hm _ hu
       obtain ⟨hr, g2, e2⟩ := h2.fwd _ none r hs1 hb trivial hf
       refine ⟨hr, hc', N + g2 + 1, fun f hfg => ?_⟩
       obtain ⟨f', rfl⟩ : ∃ f', f = f' + 1 := ⟨f - 1, by omega⟩
-      rw [Option.map_none, exec_seqG, (hN f' (by omega) m hm _ hu).2]
+      rw [Option.map_none, exec_seqG, hN f' (by omega)]
       simp only [Option.map_none] at e2
       dsimp only
       rw [exec_upL e2 hf (by omega)]
@@ -1241,9 +1237,8 @@ theorem agreeL_items_init1 {k : IntKind} {cs : Stmt}
     simp only [Option.some.injEq, Prod.mk.injEq] at hd'
     obtain ⟨rfl, rfl, rfl, rfl⟩ := hd'
     obtain ⟨-, rfl⟩ := itemsRun_nil hb
-    obtain ⟨N, hN⟩ := hi
-    obtain ⟨hs1, he⟩ := hN N (Nat.le_refl _) m hm _ hu
-    exact ⟨hs1, escI_ok, N + 1, by rw [Option.map_none, he]; rfl⟩
+    obtain ⟨hs1, N, hN⟩ := hi m hm _ hu
+    exact ⟨hs1, escI_ok, N + 1, by rw [Option.map_none, hN N (Nat.le_refl _)]; rfl⟩
   | declIErr _ _ => rw [lofErr_bad] at hf; cases hf
   | declL _ hb => cases (itemsRun_nil hb).1
 
@@ -1463,38 +1458,35 @@ theorem while_fwdL {k : IntKind} {ce : Expr} {c : Ast.Expr} {cb : Stmt} {b : Ast
       r.bad = false → SmallL dm r ∧ Esc dm (.while c b) r ∧
         ∃ f, execStmt ctx env f (.while ce cb) none m = lcoreOut r
   | m, _, _, _, .whileF hv, rfl, rfl => fun hm _ => by
-    obtain ⟨N, hN⟩ := hc
-    obtain ⟨hsm, hcc⟩ := hN N (Nat.le_refl _) m hm _ _ hv
+    obtain ⟨hsm, N, hN⟩ := hc m hm _ _ hv
+    have hcc := hN N (Nat.le_refl _)
     refine ⟨hsm, esc_ok, N + 1, ?_⟩
     rw [exec_whileN, hcc]
     rfl
   | m, _, _, _, .whileErr hv, rfl, rfl => fun _ hf => by rw [lofErr_bad] at hf; cases hf
   | m, _, _, _, .whileBrk (x := x) hv hx hbody, rfl, rfl => fun hm _ => by
-    obtain ⟨N, hN⟩ := hc
-    obtain ⟨hsm, -⟩ := hN N (Nat.le_refl _) m hm _ _ hv
+    obtain ⟨hsm, N, hN⟩ := hc m hm _ _ hv
     obtain ⟨hr, g, hg⟩ := hb.fwdN hsm hbody rfl
-    obtain ⟨-, hcc⟩ := hN (max N g) (Nat.le_max_left _ _) m hm _ _ hv
+    have hcc := hN (max N g) (Nat.le_max_left _ _)
     refine ⟨hr, esc_ok, max N g + 1, ?_⟩
     rw [exec_whileN, hcc]
     simp only [show (x != 0) = true by simpa using hx]
     rw [exec_upL hg rfl (Nat.le_max_right _ _)]
     rfl
   | m, _, _, r, .whileBodyErr (x := x) hv hx hbody hfl, rfl, rfl => fun hm hf => by
-    obtain ⟨N, hN⟩ := hc
-    obtain ⟨hsm, -⟩ := hN N (Nat.le_refl _) m hm _ _ hv
+    obtain ⟨hsm, N, hN⟩ := hc m hm _ _ hv
     obtain ⟨hr, g, hg⟩ := hb.fwdN hsm hbody hf
-    obtain ⟨-, hcc⟩ := hN (max N g) (Nat.le_max_left _ _) m hm _ _ hv
+    have hcc := hN (max N g) (Nat.le_max_left _ _)
     refine ⟨hr, fun l m' e => by simp only [hasL]; exact hbody.esc l m' e, max N g + 1, ?_⟩
     rw [exec_whileN, hcc]
     simp only [show (x != 0) = true by simpa using hx]
     rw [exec_upL hg hf (Nat.le_max_right _ _)]
     exact loop_jump hfl hf _ _ _
   | m, _, _, r, .whileNext (x := x) (o := o) hv hx hbody ho hrest, rfl, rfl => fun hm hf => by
-    obtain ⟨N, hN⟩ := id hc
-    obtain ⟨hsm, -⟩ := hN N (Nat.le_refl _) m hm _ _ hv
+    obtain ⟨hsm, N, hN⟩ := hc m hm _ _ hv
     obtain ⟨hs2, g, hg⟩ := hb.fwdN hsm hbody rfl
     obtain ⟨hr, hes, w, hw⟩ := while_fwdL hc hb hrest rfl rfl hs2 hf
-    obtain ⟨-, hcc⟩ := hN (max N (max g w)) (by omega) m hm _ _ hv
+    have hcc := hN (max N (max g w)) (by omega)
     refine ⟨hr, hes, max N (max g w) + 1, ?_⟩
     rw [exec_whileN, hcc]
     simp only [show (x != 0) = true by simpa using hx]
@@ -1615,8 +1607,8 @@ theorem do_fwdL {k : IntKind} {ce : Expr} {c : Ast.Expr} {cb : Stmt} {b : Ast.St
     exact loop_jump hfl hf _ _ _
   | m, _, _, _, .doF (o := o) (m' := m') hbody ho hv, rfl, rfl => fun hm _ => by
     obtain ⟨hs1, g, hg⟩ := hb.fwdN hm hbody rfl
-    obtain ⟨N, hN⟩ := hc
-    obtain ⟨hsm, hcc⟩ := hN (max g N) (Nat.le_max_right _ _) m' hs1 _ _ hv
+    obtain ⟨hsm, N, hN⟩ := hc m' hs1 _ _ hv
+    have hcc := hN (max g N) (Nat.le_max_right _ _)
     refine ⟨hsm, esc_ok, max g N + 1, ?_⟩
     rw [exec_doG, exec_upL hg rfl (Nat.le_max_left _ _)]
     cases o with
@@ -1628,10 +1620,9 @@ theorem do_fwdL {k : IntKind} {ce : Expr} {c : Ast.Expr} {cb : Stmt} {b : Ast.St
   | m, _, _, _, .doCondErr _ _ _, rfl, rfl => fun _ hf => by rw [lofErr_bad] at hf; cases hf
   | m, _, _, r, .doNext (o := o) (m' := m') (x := x) hbody ho hv hx hrest, rfl, rfl => fun hm hf => by
     obtain ⟨hs1, g, hg⟩ := hb.fwdN hm hbody rfl
-    obtain ⟨N, hN⟩ := id hc
-    obtain ⟨hs2, -⟩ := hN N (Nat.le_refl _) m' hs1 _ _ hv
+    obtain ⟨hs2, N, hN⟩ := hc m' hs1 _ _ hv
     obtain ⟨hr, hes, w, hw⟩ := do_fwdL hc hb hrest rfl rfl hs2 hf
-    obtain ⟨-, hcc⟩ := hN (max g (max N w)) (by omega) m' hs1 _ _ hv
+    have hcc := hN (max g (max N w)) (by omega)
     refine ⟨hr, hes, max g (max N w) + 1, ?_⟩
     rw [exec_doG, exec_upL hg rfl (by omega)]
     cases o with
@@ -1726,8 +1717,8 @@ theorem agreeL_do {k : IntKind} {ce : Expr} {c : Ast.Expr} {cb : Stmt} {b : Ast.
       exact loop_jump hfl hf _ _ _
     | @doLF _ _ _ _ _ o m' _ h ho hv =>
       obtain ⟨hs1, g1, hg⟩ := hb.fwdS hm h hk rfl
-      obtain ⟨N, hN⟩ := hc
-      obtain ⟨hsm, hcc⟩ := hN (max g1 N) (Nat.le_max_right _ _) m' hs1 _ _ hv
+      obtain ⟨hsm, N, hN⟩ := hc m' hs1 _ _ hv
+      have hcc := hN (max g1 N) (Nat.le_max_right _ _)
       refine ⟨hsm, esc_ok, max g1 N + 1, ?_⟩
       simp only [Option.map_some]
       rw [exec_doG, exec_upL hg rfl (Nat.le_max_left _ _)]
@@ -1740,10 +1731,9 @@ theorem agreeL_do {k : IntKind} {ce : Expr} {c : Ast.Expr} {cb : Stmt} {b : Ast.
     | doLCondErr _ _ _ => rw [lofErr_bad] at hf; cases hf
     | @doLNext _ _ _ _ _ o m' x _ _ h ho hv hx hrest =>
       obtain ⟨hs1, g1, hg⟩ := hb.fwdS hm h hk rfl
-      obtain ⟨N, hN⟩ := id hc
-      obtain ⟨hs2, -⟩ := hN N (Nat.le_refl _) m' hs1 _ _ hv
+      obtain ⟨hs2, N, hN⟩ := hc m' hs1 _ _ hv
       obtain ⟨hr, hes, w, hw⟩ := do_fwdL hc hb hrest rfl rfl hs2 hf
-      obtain ⟨-, hcc⟩ := hN (max g1 (max N w)) (by omega) m' hs1 _ _ hv
+      have hcc := hN (max g1 (max N w)) (by omega)
       refine ⟨hr, hes, max g1 (max N w) + 1, ?_⟩
       simp only [Option.map_some]
       rw [exec_doG, exec_upL hg rfl (by omega)]
@@ -1763,27 +1753,25 @@ theorem for_fwdL {k : IntKind} {oc cs : Option Expr} {c st : Option Ast.Expr} {c
       r.bad = false → SmallL dm r ∧ Esc dm (.for none c st b) r ∧
         ∃ f, execStmt ctx env f (.for oc cs cb) none m = lcoreOut r
   | m, _, _, _, .forF hv, rfl, rfl => fun hm _ => by
-    obtain ⟨N, hN⟩ := hc
-    obtain ⟨hsm, hcc⟩ := hN N (Nat.le_refl _) m hm _ _ hv
+    obtain ⟨hsm, N, hN⟩ := hc m hm _ _ hv
+    have hcc := hN N (Nat.le_refl _)
     refine ⟨hsm, esc_ok, N + 1, ?_⟩
     rw [exec_forG, hcc]
     rfl
   | m, _, _, _, .forCondErr hv, rfl, rfl => fun _ hf => by rw [lofErr_bad] at hf; cases hf
   | m, _, _, _, .forBrk (x := x) hv hx hbody, rfl, rfl => fun hm _ => by
-    obtain ⟨N, hN⟩ := hc
-    obtain ⟨hsm, -⟩ := hN N (Nat.le_refl _) m hm _ _ hv
+    obtain ⟨hsm, N, hN⟩ := hc m hm _ _ hv
     obtain ⟨hr, g, hg⟩ := hb.fwdN hsm hbody rfl
-    obtain ⟨-, hcc⟩ := hN (max N g) (Nat.le_max_left _ _) m hm _ _ hv
+    have hcc := hN (max N g) (Nat.le_max_left _ _)
     refine ⟨hr, esc_ok, max N g + 1, ?_⟩
     rw [exec_forG, hcc]
     simp only [show (x != 0) = true by simpa using hx]
     rw [exec_upL hg rfl (Nat.le_max_right _ _)]
     rfl
   | m, _, _, r, .forBodyErr (x := x) hv hx hbody hfl, rfl, rfl => fun hm hf => by
-    obtain ⟨N, hN⟩ := hc
-    obtain ⟨hsm, -⟩ := hN N (Nat.le_refl _) m hm _ _ hv
+    obtain ⟨hsm, N, hN⟩ := hc m hm _ _ hv
     obtain ⟨hr, g, hg⟩ := hb.fwdN hsm hbody hf
-    obtain ⟨-, hcc⟩ := hN (max N g) (Nat.le_max_left _ _) m hm _ _ hv
+    have hcc := hN (max N g) (Nat.le_max_left _ _)
     refine ⟨hr, fun l m' e => by simp only [hasL]; exact hbody.esc l m' e, max N g + 1, ?_⟩
     rw [exec_forG, hcc]
     simp only [show (x != 0) = true by simpa using hx]
@@ -1793,14 +1781,12 @@ theorem for_fwdL {k : IntKind} {oc cs : Option Expr} {c st : Option Ast.Expr} {c
     rw [lofErr_bad] at hf; cases hf
   | m, _, _, r, .forNext (x := x) (o := o) (m' := m') hv hx hbody ho hst hrest, rfl, rfl =>
     fun hm hf => by
-    obtain ⟨N, hN⟩ := id hc
-    obtain ⟨S, hS⟩ := id hs
-    obtain ⟨hsm, -⟩ := hN N (Nat.le_refl _) m hm _ _ hv
+    obtain ⟨hsm, N, hN⟩ := hc m hm _ _ hv
     obtain ⟨hs2, g, hg⟩ := hb.fwdN hsm hbody rfl
-    obtain ⟨hs3, -⟩ := hS S (Nat.le_refl _) m' hs2 _ hst
+    obtain ⟨hs3, S, hS⟩ := hs m' hs2 _ hst
     obtain ⟨hr, hes, w, hw⟩ := for_fwdL hc hs hb hrest rfl rfl hs3 hf
-    obtain ⟨-, hcc⟩ := hN (max N (max g (max S w))) (by omega) m hm _ _ hv
-    obtain ⟨-, hm2⟩ := hS (max N (max g (max S w))) (by omega) m' hs2 _ hst
+    have hcc := hN (max N (max g (max S w))) (by omega)
+    have hm2 := hS (max N (max g (max S w))) (by omega)
     refine ⟨hr, hes, max N (max g (max S w)) + 1, ?_⟩
     rw [exec_forG, hcc]
     simp only [show (x != 0) = true by simpa using hx]
@@ -1896,11 +1882,10 @@ theorem rawN_for_loop {k : IntKind} {oc cs : Option Expr} {c st : Option Ast.Exp
       exact loop_jump hfl hf _ _ _
     | forLStepErr _ _ _ => rw [lofErr_bad] at hf; cases hf
     | @forLNext _ _ _ _ _ _ o m' _ _ h ho hst hrest =>
-      obtain ⟨S, hS⟩ := id hs
       obtain ⟨hs2, g1, hg⟩ := hb.fwdS hm h hk rfl
-      obtain ⟨hs3, -⟩ := hS S (Nat.le_refl _) m' hs2 _ hst
+      obtain ⟨hs3, S, hS⟩ := hs m' hs2 _ hst
       obtain ⟨hr, hes, w, hw⟩ := for_fwdL hc hs hb hrest rfl rfl hs3 hf
-      obtain ⟨-, hm2⟩ := hS (max g1 (max S w)) (by omega) m' hs2 _ hst
+      have hm2 := hS (max g1 (max S w)) (by omega)
       refine ⟨hr, hes, max g1 (max S w) + 1, ?_⟩
       simp only [Option.map_some]
       rw [exec_forLG, exec_upL hg rfl (by omega)]
@@ -1944,9 +1929,9 @@ theorem agreeL_for_init {k : IntKind} {ie : Expr} {i : Ast.Expr} {oc cs : Option
       exact hb.caseIn v hv)
   cases hr with
   | forInit hx h =>
-    obtain ⟨N, hN⟩ := id hi
     rename_i m1
-    obtain ⟨hs1, hcc⟩ := hN N (Nat.le_refl _) m hm m1 hx
+    obtain ⟨hs1, N, hN⟩ := hi m hm m1 hx
+    have hcc := hN N (Nat.le_refl _)
     obtain ⟨hr, he, g, hg⟩ := hraw _ none r hs1 h trivial hf
     have e1 : execStmt ctx env (N + 1) (.expr ie) none m = lcoreOut (.ok .normal m1) := by
       rw [exec_expr', hcc]; rfl
@@ -1970,10 +1955,9 @@ theorem pcval_int {ce : Expr} {k0 : IntKind} {c : Ast.Expr}
     (hq : QR dm ctx env ce (.int k0) (fun m => qval dm σ m c)) {m m1 : Mem} {x : Int}
     (hm : Small dm m) (h : pcval dm σ m c = .ok (x, m1)) :
     ∃ fp, qval dm σ m c = .ok (.int x, m1, fp) := by
-  obtain ⟨N, hN⟩ := hq
   unfold pcval at h
   obtain ⟨⟨v, m2, fp⟩, h1, h⟩ := qbind_ok.1 h
-  obtain ⟨hfit, -, -⟩ := hN N (Nat.le_refl _) m hm v m2 fp h1
+  obtain ⟨hfit, -, -⟩ := hq m hm v m2 fp h1
   obtain ⟨y, rfl, -⟩ := hfit.int
   simp only [SV.toInt, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
   obtain ⟨rfl, rfl⟩ := h
@@ -2008,19 +1992,20 @@ theorem agreeL_switch (hs : PSane dm) (hsc : ctx.dm = dm) {k k' k0 : IntKind} {v
         simp only [Stmt.hasLabel, hasL, h1]
       | _ => rfl)
     (fun v hv => by cases hv)
-  obtain ⟨N, hN⟩ := QR.toKind (k := k') hs.sane hsc ht hq
-  have key : ∀ {x m1}, pcval dm σ m c = .ok (x, m1) → ∀ f, N ≤ f →
-      Small dm m1 ∧ evalRv ctx env f (Elab.toKind k' v) m = .ok (.int k' (dm.convert k' x), m1) := by
-    intro x m1 hx f hf
+  have hq2 := QR.toKind (k := k') hs.sane hsc ht hq
+  have key : ∀ {x m1}, pcval dm σ m c = .ok (x, m1) → Small dm m1 ∧ ∃ N, ∀ f, N ≤ f →
+      evalRv ctx env f (Elab.toKind k' v) m = .ok (.int k' (dm.convert k' x), m1) := by
+    intro x m1 hx
     obtain ⟨fp, hq'⟩ := pcval_int hq hm hx
-    obtain ⟨-, hsm, he⟩ := hN f hf m hm _ m1 fp (qmap_of hq' rfl)
+    obtain ⟨-, hsm, he⟩ := hq2 m hm _ m1 fp (qmap_of hq' rfl)
     exact ⟨hsm, he⟩
   have hst := switchTarget_eq (dm := dm) hb.caseIn
   cases hr with
   | switchErr hv => rw [lofErr_bad] at hf; cases hf
   | @switchNone _ _ _ _ _ x _ hk2 hv hn hd =>
     rw [hk] at hk2; cases hk2
-    obtain ⟨hsm, he⟩ := key hv N (Nat.le_refl _)
+    obtain ⟨hsm, N, hN⟩ := key hv
+    have he := hN N (Nat.le_refl _)
     refine ⟨hsm, esc_ok, N + 1, ?_⟩
     rw [Option.map_none, exec_switchG, he, hsc]
     dsimp only
@@ -2032,9 +2017,9 @@ theorem agreeL_switch (hs : PSane dm) (hsc : ctx.dm = dm) {k k' k0 : IntKind} {v
     rfl
   | @switchCase _ _ _ _ _ x _ _ hk2 hv hl h =>
     rw [hk] at hk2; cases hk2
-    obtain ⟨hsm, -⟩ := key hv N (Nat.le_refl _)
+    obtain ⟨hsm, N, hN⟩ := key hv
     obtain ⟨hr, g, hg⟩ := hb.fwdS hsm h rfl (brkN_bad hf)
-    obtain ⟨-, he⟩ := key hv (max N g) (Nat.le_max_left _ _)
+    have he := hN (max N g) (Nat.le_max_left _ _)
     refine ⟨brkN_small hr, hesc h, max N g + 1, ?_⟩
     have hl' := (hb.lab (.case k' (dm.convert k' x)) rfl).trans hl
     simp only [Tgt.core] at hl' hg
@@ -2046,9 +2031,9 @@ theorem agreeL_switch (hs : PSane dm) (hsc : ctx.dm = dm) {k k' k0 : IntKind} {v
     exact lcoreOut_brkN _
   | @switchDflt _ _ _ _ _ x _ _ hk2 hv hn hd h =>
     rw [hk] at hk2; cases hk2
-    obtain ⟨hsm, -⟩ := key hv N (Nat.le_refl _)
+    obtain ⟨hsm, N, hN⟩ := key hv
     obtain ⟨hr, g, hg⟩ := hb.fwdS hsm h trivial (brkN_bad hf)
-    obtain ⟨-, he⟩ := key hv (max N g) (Nat.le_max_left _ _)
+    have he := hN (max N g) (Nat.le_max_left _ _)
     refine ⟨brkN_small hr, hesc h, max N g + 1, ?_⟩
     have hn' := (hb.lab (.case k' (dm.convert k' x)) rfl).trans hn
     have hd' := (hb.lab .dflt trivial).trans hd
@@ -2469,11 +2454,11 @@ theorem forL_ok (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} {i c st : Option As
 /-- The core null pointer constant of a pointer type (§6.3.2.3p3). -/
 theorem QR.nullPtr {q : Quals} {t : CType} :
     QR dm ctx env (.nullPtr (.pointer q t)) (.pointer q t) (fun m => .ok (.ptr .null, m, {})) := by
-  refine ⟨1, fun f hf m hm v m' fp hv => ?_⟩
+  refine fun m hm v m' fp hv => ?_
   simp only [Except.ok.injEq, Prod.mk.injEq] at hv
   obtain ⟨rfl, rfl, rfl⟩ := hv
+  refine ⟨trivial, hm, 1, fun f hf => ?_⟩
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
-  refine ⟨trivial, hm, ?_⟩
   rw [evalRv]; simp [toVal, SV.toPtr, pure, StateT.pure, Except.pure]
 
 /-- Zero converts to zero (§6.3.1.3p1). -/
@@ -3644,14 +3629,13 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
             obtain ⟨rfl, rfl⟩ := h3
             rw [hvt] at tv hr
             refine ⟨k1, agreeL_retv ?_⟩
-            obtain ⟨N, hN⟩ := QR.toKind (k := k) hs.sane hc tv hr
-            obtain ⟨N0, hN0⟩ := id hr
-            refine ⟨N, fun f hf m hm w m' fp hw' => ?_⟩
-            obtain ⟨hfit, -, -⟩ := hN0 N0 (Nat.le_refl _) m hm w m' fp hw'
+            have hq2 := QR.toKind (k := k) hs.sane hc tv hr
+            refine fun m hm w m' fp hw' => ?_
+            obtain ⟨hfit, -, -⟩ := hr m hm w m' fp hw'
             cases w with
             | int x =>
-              obtain ⟨-, hsm, he⟩ := hN f hf m hm _ m' fp (qmap_of hw' rfl)
-              exact ⟨hsm, by rw [hrt]; exact he⟩
+              obtain ⟨-, hsm, N, hN⟩ := hq2 m hm _ m' fp (qmap_of hw' rfl)
+              exact ⟨hsm, N, fun f hf => by rw [hrt]; exact hN f hf⟩
             | _ => cases hfit
           · -- a pointer
             rename_i q t q' t'
@@ -3665,12 +3649,11 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
               pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h3
             obtain ⟨rfl, rfl⟩ := h3
             refine ⟨k1, agreeL_retv ?_⟩
-            obtain ⟨N, hN⟩ := hr
-            refine ⟨N, fun f hf m hm w m' fp hw' => ?_⟩
-            obtain ⟨-, hsm, he⟩ := hN f hf m hm w m' fp hw'
-            refine ⟨hsm, ?_⟩
+            refine fun m hm w m' fp hw' => ?_
+            obtain ⟨-, hsm, N, hN⟩ := hr m hm w m' fp hw'
+            refine ⟨hsm, N, fun f hf => ?_⟩
             rw [hrt, show retConv dm (.pointer q t) w = w by cases w <;> rfl]
-            exact he
+            exact hN f hf
           · -- a structure or union
             rename_i ck tag ck' tag'
             simp only [beq_iff_eq] at hok
@@ -3681,12 +3664,11 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
               pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h3
             obtain ⟨rfl, rfl⟩ := h3
             refine ⟨k1, agreeL_retv ?_⟩
-            obtain ⟨N, hN⟩ := hr
-            refine ⟨N, fun f hf m hm w m' fp hw' => ?_⟩
-            obtain ⟨-, hsm, he⟩ := hN f hf m hm w m' fp hw'
-            refine ⟨hsm, ?_⟩
+            refine fun m hm w m' fp hw' => ?_
+            obtain ⟨-, hsm, N, hN⟩ := hr m hm w m' fp hw'
+            refine ⟨hsm, N, fun f hf => ?_⟩
             rw [hrt, show retConv dm (.composite ck tag) w = w by cases w <;> rfl]
-            exact he
+            exact hN f hf
       | none =>
         dsimp only at he
         simp only [bind, StateT.bind, Except.bind, pure, Except.pure, get, getThe,

@@ -49,19 +49,19 @@ structure AgreeP (dm : DataModel) (ctx : Ctx Stmt) (env : C.Env) (cs : Stmt)
   tame : ∀ f m, Tame (execStmt ctx env f cs none m)
 
 /-- The core controlling expression `oc` and the surface one `c`: with
-enough fuel, the core tests as the surface semantics does, where it
-gives a value. -/
+enough fuel for the run, the core tests as the surface semantics does,
+where it gives a value. -/
 def CondP (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (oc : Option Expr)
     (c : Option Ast.Expr) : Prop :=
-  ∃ N, ∀ f, N ≤ f → ∀ m, Small dm m → ∀ x m', condv (pcval dm σ) m c = .ok (x, m') →
-    Small dm m' ∧ ccond ctx env f oc m = .ok (x != 0, m')
+  ∀ m, Small dm m → ∀ x m', condv (pcval dm σ) m c = .ok (x, m') →
+    Small dm m' ∧ ∃ N, ∀ f, N ≤ f → ccond ctx env f oc m = .ok (x != 0, m')
 
 /-- The core third clause of a `for` and the surface one, or an
 expression evaluated for its side effects. -/
 def StepP (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (cs : Option Expr)
     (st : Option Ast.Expr) : Prop :=
-  ∃ N, ∀ f, N ≤ f → ∀ m, Small dm m → ∀ m', stepv (peff dm σ) m st = .ok m' →
-    Small dm m' ∧ cstep ctx env f cs m = .ok m'
+  ∀ m, Small dm m → ∀ m', stepv (peff dm σ) m st = .ok m' →
+    Small dm m' ∧ ∃ N, ∀ f, N ≤ f → cstep ctx env f cs m = .ok m'
 
 theorem ne_unseq {r : SRes} (h : r.failed = false) : r ≠ .unseq := by
   rintro rfl; cases h
@@ -71,26 +71,28 @@ theorem ofErr_failed (x : Err) : (ofErr x).failed = true := by cases x <;> rfl
 /-! ## Expressions -/
 
 theorem CondP.none : CondP dm σ ctx env none none :=
-  ⟨0, fun _ _ m hm x m' h => by
+  fun m hm x m' h => by
     simp only [condv, Except.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
-    exact ⟨hm, rfl⟩⟩
+    exact ⟨hm, 0, fun _ _ => rfl⟩
 
 theorem StepP.none : StepP dm σ ctx env none none :=
-  ⟨0, fun _ _ m hm m' h => by
+  fun m hm m' h => by
     simp only [stepv, Except.ok.injEq] at h
     subst h
-    exact ⟨hm, rfl⟩⟩
+    exact ⟨hm, 0, fun _ _ => rfl⟩
 
 theorem condP_some {ce : Expr} {t : CType} {c : Ast.Expr} (ht : isIntPtr t = true)
     (h : QR dm ctx env ce t (fun m => qval dm σ m c)) :
     CondP dm σ ctx env (some ce) (some c) := by
-  obtain ⟨N, hN⟩ := h
-  refine ⟨N, fun f hf m hm x m' hx => ?_⟩
+  refine fun m hm x m' hx => ?_
   simp only [condv, pcval] at hx
   obtain ⟨⟨v, m1, fp⟩, hq, hx⟩ := qbind_ok.1 hx
-  obtain ⟨hfit, hsm, hev⟩ := hN f hf m hm v m1 fp hq
-  simp only [ccond, hev]
+  obtain ⟨hfit, hsm, N, hN⟩ := h m hm v m1 fp hq
+  suffices hs : ∀ f, N ≤ f → Small dm m' ∧ ccond ctx env f (some ce) m = .ok (x != 0, m') from
+    ⟨(hs N (Nat.le_refl _)).1, N, fun f hf => (hs f hf).2⟩
+  intro f hf
+  simp only [ccond, hN f hf]
   cases t with
   | int k =>
     cases v with
@@ -118,15 +120,14 @@ theorem condP_some {ce : Expr} {t : CType} {c : Ast.Expr} (ht : isIntPtr t = tru
 theorem stepP_some {ce : Expr} {t : CType} {e : Ast.Expr}
     (h : QR dm ctx env ce t (fun m => qval dm σ m e)) :
     StepP dm σ ctx env (some ce) (some e) := by
-  obtain ⟨N, hN⟩ := h
-  refine ⟨N, fun f hf m hm m' hx => ?_⟩
+  refine fun m hm m' hx => ?_
   simp only [stepv, peff] at hx
   rcases hq : qval dm σ m e with x | ⟨v, m1, fp⟩ <;> rw [hq] at hx
   · cases hx
   · simp only [Except.map, Except.ok.injEq] at hx
     subst hx
-    obtain ⟨-, hsm, hev⟩ := hN f hf m hm v m1 fp hq
-    exact ⟨hsm, by simp [cstep, hev, effOf]⟩
+    obtain ⟨-, hsm, N, hN⟩ := h m hm v m1 fp hq
+    exact ⟨hsm, N, fun f hf => by simp [cstep, hN f hf, effOf]⟩
 
 /-! ## Statements -/
 
@@ -151,11 +152,10 @@ theorem agreeP_continue : AgreeP dm ctx env .continue (PExec dm σ · .continue)
 theorem agreeP_expr {ce : Expr} {e : Ast.Expr} (hs : StepP dm σ ctx env (some ce) (some e)) :
     AgreeP dm ctx env (.expr ce) (PExec dm σ · (.expr (some e))) where
   fwd m r hm hr hf := by
-    obtain ⟨N, hN⟩ := hs
     cases hr with
     | expr he =>
-      obtain ⟨hsm, hc⟩ := hN N (Nat.le_refl _) m hm _ he
-      exact ⟨hsm, N + 1, by rw [exec_expr', hc]; rfl⟩
+      obtain ⟨hsm, N, hN⟩ := hs m hm _ he
+      exact ⟨hsm, N + 1, by rw [exec_expr', hN N (Nat.le_refl _)]; rfl⟩
     | exprErr he => rw [ofErr_failed] at hf; cases hf
   tame f m := by
     cases f with
@@ -171,20 +171,19 @@ theorem agreeP_ifElse {ce : Expr} {c : Ast.Expr} {ct cf : Stmt} {t e : Ast.Stmt}
     (ht : AgreeP dm ctx env ct (PExec dm σ · t)) (he : AgreeP dm ctx env cf (PExec dm σ · e)) :
     AgreeP dm ctx env (.ite ce ct cf) (PExec dm σ · (.ifElse c t e)) where
   fwd m r hm hr hf := by
-    obtain ⟨N, hN⟩ := hc
     cases hr with
     | ifElseT hv hx h =>
-      obtain ⟨hsm, -⟩ := hN N (Nat.le_refl _) m hm _ _ hv
+      obtain ⟨hsm, N, hN⟩ := hc m hm _ _ hv
       obtain ⟨hr, g, hg⟩ := ht.fwd _ r hsm h hf
-      obtain ⟨-, hcc⟩ := hN (max N g) (Nat.le_max_left _ _) m hm _ _ hv
+      have hcc := hN (max N g) (Nat.le_max_left _ _)
       refine ⟨hr, max N g + 1, ?_⟩
       rw [exec_ite' _ _ _ _ _ (ht.tame _) (he.tame _), hcc]
       simp only [show (_ != (0 : Int)) = true by simpa using hx, ↓reduceIte]
       exact exec_up hg (ne_unseq hf) (Nat.le_max_right _ _)
     | ifElseF hv h =>
-      obtain ⟨hsm, -⟩ := hN N (Nat.le_refl _) m hm _ _ hv
+      obtain ⟨hsm, N, hN⟩ := hc m hm _ _ hv
       obtain ⟨hr, g, hg⟩ := he.fwd _ r hsm h hf
-      obtain ⟨-, hcc⟩ := hN (max N g) (Nat.le_max_left _ _) m hm _ _ hv
+      have hcc := hN (max N g) (Nat.le_max_left _ _)
       refine ⟨hr, max N g + 1, ?_⟩
       rw [exec_ite' _ _ _ _ _ (ht.tame _) (he.tame _), hcc]
       exact exec_up hg (ne_unseq hf) (Nat.le_max_right _ _)
@@ -205,21 +204,20 @@ theorem agreeP_ifThen {ce : Expr} {c : Ast.Expr} {ct : Stmt} {t : Ast.Stmt}
     (ht : AgreeP dm ctx env ct (PExec dm σ · t)) :
     AgreeP dm ctx env (.ite ce ct .skip) (PExec dm σ · (.ifThen c t)) where
   fwd m r hm hr hf := by
-    obtain ⟨N, hN⟩ := hc
     cases hr with
     | ifThenT hv hx h =>
-      obtain ⟨hsm, -⟩ := hN N (Nat.le_refl _) m hm _ _ hv
+      obtain ⟨hsm, N, hN⟩ := hc m hm _ _ hv
       obtain ⟨hr, g, hg⟩ := ht.fwd _ r hsm h hf
-      obtain ⟨-, hcc⟩ := hN (max N g) (Nat.le_max_left _ _) m hm _ _ hv
+      have hcc := hN (max N g) (Nat.le_max_left _ _)
       refine ⟨hr, max N g + 1, ?_⟩
       rw [exec_ite' _ _ _ _ _ (ht.tame _) ((agree_skip (ctx := ctx) (env := env)).tame _), hcc]
       simp only [show (_ != (0 : Int)) = true by simpa using hx, ↓reduceIte]
       exact exec_up hg (ne_unseq hf) (Nat.le_max_right _ _)
     | ifThenF hv =>
-      obtain ⟨hsm, hcc⟩ := hN N (Nat.le_refl _) m hm _ _ hv
+      obtain ⟨hsm, N, hN⟩ := hc m hm _ _ hv
       refine ⟨hsm, N + 1 + 1, ?_⟩
       rw [exec_ite' _ _ _ _ _ (ht.tame _) ((agree_skip (ctx := ctx) (env := env)).tame _),
-        hN (N + 1) (by omega) m hm _ _ hv |>.2]
+        hN (N + 1) (by omega)]
       exact exec_skip _ _
     | ifThenErr hv => rw [ofErr_failed] at hf; cases hf
   tame f m := by
@@ -295,17 +293,15 @@ theorem while_fwdP {ce : Expr} {c : Ast.Expr} {cb : Stmt} {b : Ast.Stmt}
     ∀ {m st r}, PExec dm σ m st r → st = .while c b → Small dm m → r.failed = false →
       SmallR dm r ∧ ∃ f, execStmt ctx env f (.while ce cb) none m = coreOut r
   | m, _, _, .whileF hv, rfl => fun hm _ => by
-    obtain ⟨N, hN⟩ := hc
-    obtain ⟨hsm, hcc⟩ := hN N (Nat.le_refl _) m hm _ _ hv
+    obtain ⟨hsm, N, hN⟩ := hc m hm _ _ hv
     refine ⟨hsm, N + 1, ?_⟩
-    rw [exec_while' _ _ _ _ (hb.tame _) (while_tame hb.tame _), hcc]
+    rw [exec_while' _ _ _ _ (hb.tame _) (while_tame hb.tame _), hN N (Nat.le_refl _)]
     rfl
   | m, _, _, .whileErr hv, rfl => fun _ hf => by rw [ofErr_failed] at hf; cases hf
   | m, _, _, .whileBrk (x := x) hv hx hbody, rfl => fun hm _ => by
-    obtain ⟨N, hN⟩ := hc
-    obtain ⟨hsm, -⟩ := hN N (Nat.le_refl _) m hm _ _ hv
+    obtain ⟨hsm, N, hN⟩ := hc m hm _ _ hv
     obtain ⟨hr, g, hg⟩ := hb.fwd _ _ hsm hbody rfl
-    obtain ⟨-, hcc⟩ := hN (max N g) (Nat.le_max_left _ _) m hm _ _ hv
+    have hcc := hN (max N g) (Nat.le_max_left _ _)
     refine ⟨hr, max N g + 1, ?_⟩
     rw [exec_while' _ _ _ _ (hb.tame _) (while_tame hb.tame _), hcc]
     simp only [show (x != 0) = true by simpa using hx]
@@ -313,11 +309,10 @@ theorem while_fwdP {ce : Expr} {c : Ast.Expr} {cb : Stmt} {b : Ast.Stmt}
     rfl
   | m, _, r, .whileBodyErr _ _ _ hfl, rfl => fun _ hf => by rw [hfl] at hf; cases hf
   | m, _, r, .whileNext (x := x) (o := o) hv hx hbody ho hrest, rfl => fun hm hf => by
-    obtain ⟨N, hN⟩ := id hc
-    obtain ⟨hsm, -⟩ := hN N (Nat.le_refl _) m hm _ _ hv
+    obtain ⟨hsm, N, hN⟩ := hc m hm _ _ hv
     obtain ⟨hs2, g, hg⟩ := hb.fwd _ _ hsm hbody rfl
     obtain ⟨hr, w, hw⟩ := while_fwdP hc hb hrest rfl hs2 hf
-    obtain ⟨-, hcc⟩ := hN (max N (max g w)) (by omega) m hm _ _ hv
+    have hcc := hN (max N (max g w)) (by omega)
     refine ⟨hr, max N (max g w) + 1, ?_⟩
     rw [exec_while' _ _ _ _ (hb.tame _) (while_tame hb.tame _), hcc]
     simp only [show (x != 0) = true by simpa using hx]
@@ -350,17 +345,15 @@ theorem for_fwdP {oc cs : Option Expr} {c st : Option Ast.Expr} {cb : Stmt} {b :
     ∀ {m s r}, PExec dm σ m s r → s = .for none c st b → Small dm m → r.failed = false →
       SmallR dm r ∧ ∃ f, execStmt ctx env f (.for oc cs cb) none m = coreOut r
   | m, _, _, .forF hv, rfl => fun hm _ => by
-    obtain ⟨N, hN⟩ := hc
-    obtain ⟨hsm, hcc⟩ := hN N (Nat.le_refl _) m hm _ _ hv
+    obtain ⟨hsm, N, hN⟩ := hc m hm _ _ hv
     refine ⟨hsm, N + 1, ?_⟩
-    rw [exec_for _ _ _ _ _ (hb.tame _) (for_tame hb.tame _), hcc]
+    rw [exec_for _ _ _ _ _ (hb.tame _) (for_tame hb.tame _), hN N (Nat.le_refl _)]
     rfl
   | m, _, _, .forCondErr hv, rfl => fun _ hf => by rw [ofErr_failed] at hf; cases hf
   | m, _, _, .forBrk (x := x) hv hx hbody, rfl => fun hm _ => by
-    obtain ⟨N, hN⟩ := hc
-    obtain ⟨hsm, -⟩ := hN N (Nat.le_refl _) m hm _ _ hv
+    obtain ⟨hsm, N, hN⟩ := hc m hm _ _ hv
     obtain ⟨hr, g, hg⟩ := hb.fwd _ _ hsm hbody rfl
-    obtain ⟨-, hcc⟩ := hN (max N g) (Nat.le_max_left _ _) m hm _ _ hv
+    have hcc := hN (max N g) (Nat.le_max_left _ _)
     refine ⟨hr, max N g + 1, ?_⟩
     rw [exec_for _ _ _ _ _ (hb.tame _) (for_tame hb.tame _), hcc]
     simp only [show (x != 0) = true by simpa using hx]
@@ -370,14 +363,12 @@ theorem for_fwdP {oc cs : Option Expr} {c st : Option Ast.Expr} {cb : Stmt} {b :
   | m, _, _, .forStepErr _ _ _ _ _, rfl => fun _ hf => by rw [ofErr_failed] at hf; cases hf
   | m, _, r, .forNext (x := x) (o := o) (m' := m') (m'' := m'') hv hx hbody ho hst hrest, rfl =>
     fun hm hf => by
-    obtain ⟨N, hN⟩ := id hc
-    obtain ⟨S, hS⟩ := id hs
-    obtain ⟨hsm, -⟩ := hN N (Nat.le_refl _) m hm _ _ hv
+    obtain ⟨hsm, N, hN⟩ := hc m hm _ _ hv
     obtain ⟨hs2, g, hg⟩ := hb.fwd _ _ hsm hbody rfl
-    obtain ⟨hs3, -⟩ := hS S (Nat.le_refl _) m' hs2 _ hst
+    obtain ⟨hs3, S, hS⟩ := hs m' hs2 _ hst
     obtain ⟨hr, w, hw⟩ := for_fwdP hc hs hb hrest rfl hs3 hf
-    obtain ⟨-, hcc⟩ := hN (max N (max g (max S w))) (by omega) m hm _ _ hv
-    obtain ⟨-, hm2⟩ := hS (max N (max g (max S w))) (by omega) m' hs2 _ hst
+    have hcc := hN (max N (max g (max S w))) (by omega)
+    have hm2 := hS (max N (max g (max S w))) (by omega)
     refine ⟨hr, max N (max g (max S w)) + 1, ?_⟩
     rw [exec_for _ _ _ _ _ (hb.tame _) (for_tame hb.tame _), hcc]
     simp only [show (x != 0) = true by simpa using hx]
@@ -414,12 +405,11 @@ theorem agreeP_for_init {ie : Expr} {i : Ast.Expr} {cl : Stmt} {c st : Option As
     have ht := (agreeP_expr (dm := dm) (σ := σ) hi).tame
     cases hr with
     | forInit he h =>
-      obtain ⟨N, hN⟩ := hi
       rename_i m1
-      obtain ⟨hs1, hcc⟩ := hN N (Nat.le_refl _) m hm m1 he
+      obtain ⟨hs1, N, hN⟩ := hi m hm m1 he
       obtain ⟨hr, g, hg⟩ := hl.fwd _ r hs1 h hf
       have e1 : execStmt ctx env (N + 1) (.expr ie) none m = coreOut (.ok .normal m1) := by
-        rw [exec_expr', hcc]; rfl
+        rw [exec_expr', hN N (Nat.le_refl _)]; rfl
       refine ⟨hr, max (N + 1) g + 1, ?_⟩
       rw [exec_seq _ _ _ _ (ht _ _) (hl.tame _),
         exec_up e1 (by intro h; cases h) (Nat.le_max_left _ _)]
@@ -451,8 +441,8 @@ theorem do_fwdP {ce : Expr} {c : Ast.Expr} {cb : Stmt} {b : Ast.Stmt}
   | m, _, r, .doBodyErr _ hfl, rfl => fun _ hf => by rw [hfl] at hf; cases hf
   | m, _, _, .doF (o := o) (m' := m') hbody ho hv, rfl => fun hm _ => by
     obtain ⟨hs1, g, hg⟩ := hb.fwd m _ hm hbody rfl
-    obtain ⟨N, hN⟩ := hc
-    obtain ⟨hsm, hcc⟩ := hN (max g N) (Nat.le_max_right _ _) m' hs1 _ _ hv
+    obtain ⟨hsm, N, hN⟩ := hc m' hs1 _ _ hv
+    have hcc := hN (max g N) (Nat.le_max_right _ _)
     refine ⟨hsm, max g N + 1, ?_⟩
     rw [exec_do _ _ _ _ (hb.tame _ _) (do_tame hb.tame _),
       exec_up hg (by intro h; cases h) (Nat.le_max_left _ _)]
@@ -465,10 +455,9 @@ theorem do_fwdP {ce : Expr} {c : Ast.Expr} {cb : Stmt} {b : Ast.Stmt}
   | m, _, _, .doCondErr _ _ _, rfl => fun _ hf => by rw [ofErr_failed] at hf; cases hf
   | m, _, r, .doNext (o := o) (m' := m') (x := x) hbody ho hv hx hrest, rfl => fun hm hf => by
     obtain ⟨hs1, g, hg⟩ := hb.fwd m _ hm hbody rfl
-    obtain ⟨N, hN⟩ := id hc
-    obtain ⟨hs2, -⟩ := hN N (Nat.le_refl _) m' hs1 _ _ hv
+    obtain ⟨hs2, N, hN⟩ := hc m' hs1 _ _ hv
     obtain ⟨hr, w, hw⟩ := do_fwdP hc hb hrest rfl hs2 hf
-    obtain ⟨-, hcc⟩ := hN (max g (max N w)) (by omega) m' hs1 _ _ hv
+    have hcc := hN (max g (max N w)) (by omega)
     refine ⟨hr, max g (max N w) + 1, ?_⟩
     rw [exec_do _ _ _ _ (hb.tame _ _) (do_tame hb.tame _),
       exec_up hg (by intro h; cases h) (by omega)]

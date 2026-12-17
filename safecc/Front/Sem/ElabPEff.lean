@@ -20,7 +20,11 @@ rejects, and nothing here depends on them.
 The relations `QR` and `QL` are those of `elab_ptr` with the memory
 passed from one operand to the next: an operand is evaluated in the
 memory the operands before it have left. A store keeps the sizes of the
-allocations, so the memories stay small (`Small.store`).
+allocations, so the memories stay small (`Small.store`). Unlike those of
+`elab_ptr`, they bound the fuel per run, not once for all memories: a
+function call needs fuel that depends on the run (the depth of the calls,
+the number of iterations of its loops). Where two runs are combined, the
+larger of their bounds does for both.
 -/
 
 namespace safecc.Front.Sem
@@ -29,19 +33,20 @@ open safecc.C safecc.C.Interp safecc.Front.Elab
 
 variable {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env}
 
-/-- The core rvalue `ce` evaluates, with enough fuel, in every small
-memory where `r` gives a value, a memory and accesses, to that value of
-type `t` and that memory, which is small too. -/
+/-- The core rvalue `ce` evaluates, in every small memory where `r` gives
+a value, a memory and accesses, to that value of type `t` and that
+memory, which is small too. The fuel it needs depends on the run: enough
+fuel is some bound `N` for that memory, and any more. -/
 def QR (dm : DataModel) (ctx : Ctx Stmt) (env : C.Env) (ce : Expr) (t : CType)
     (r : Mem → Except Err (SV × Mem × BFoot)) : Prop :=
-  ∃ N, ∀ f, N ≤ f → ∀ m, Small dm m → ∀ v m' fp, r m = .ok (v, m', fp) →
-    Fits dm t v ∧ Small dm m' ∧ evalRv ctx env f ce m = .ok (toVal t v, m')
+  ∀ m, Small dm m → ∀ v m' fp, r m = .ok (v, m', fp) →
+    Fits dm t v ∧ Small dm m' ∧ ∃ N, ∀ f, N ≤ f → evalRv ctx env f ce m = .ok (toVal t v, m')
 
 /-- The core lvalue `ce` evaluates as `r` says: to the pointer it gives. -/
 def QL (dm : DataModel) (ctx : Ctx Stmt) (env : C.Env) (ce : Expr)
     (r : Mem → Except Err (SV × Mem × BFoot)) : Prop :=
-  ∃ N, ∀ f, N ≤ f → ∀ m, Small dm m → ∀ v m' fp, r m = .ok (v, m', fp) →
-    ∃ p, v = .ptr p ∧ Small dm m' ∧ evalLv ctx env f ce m = .ok (p, m')
+  ∀ m, Small dm m → ∀ v m' fp, r m = .ok (v, m', fp) →
+    ∃ p, v = .ptr p ∧ Small dm m' ∧ ∃ N, ∀ f, N ≤ f → evalLv ctx env f ce m = .ok (p, m')
 
 /-- `QR` for another surface function, which gives a result only where
 the first gives the same value and memory. -/
@@ -49,19 +54,17 @@ theorem QR.mono {ce : Expr} {t : CType} {r r' : Mem → Except Err (SV × Mem ×
     (h : QR dm ctx env ce t r)
     (hr : ∀ m, Small dm m → ∀ v m' fp, r' m = .ok (v, m', fp) → ∃ fp', r m = .ok (v, m', fp')) :
     QR dm ctx env ce t r' := by
-  obtain ⟨N, hN⟩ := h
-  refine ⟨N, fun f hf m hm v m' fp hv => ?_⟩
+  refine fun m hm v m' fp hv => ?_
   obtain ⟨fp', h'⟩ := hr m hm v m' fp hv
-  exact hN f hf m hm v m' fp' h'
+  exact h m hm v m' fp' h'
 
 theorem QL.mono {ce : Expr} {r r' : Mem → Except Err (SV × Mem × BFoot)}
     (h : QL dm ctx env ce r)
     (hr : ∀ m, Small dm m → ∀ v m' fp, r' m = .ok (v, m', fp) → ∃ fp', r m = .ok (v, m', fp')) :
     QL dm ctx env ce r' := by
-  obtain ⟨N, hN⟩ := h
-  refine ⟨N, fun f hf m hm v m' fp hv => ?_⟩
+  refine fun m hm v m' fp hv => ?_
   obtain ⟨fp', h'⟩ := hr m hm v m' fp hv
-  exact hN f hf m hm v m' fp' h'
+  exact h m hm v m' fp' h'
 
 theorem qbind_ok {α β : Type} {x : Except Err α} {f : α → Except Err β} {b : β} :
     (x >>= f) = .ok b ↔ ∃ a, x = .ok a ∧ f a = .ok b := by
@@ -79,24 +82,21 @@ theorem Small.store {m m' : Mem} {p : Pointer} {bs : List MemByte} {al : Nat} (h
 theorem QR.small {ce : Expr} {t : CType} {r : Mem → Except Err (SV × Mem × BFoot)}
     (h : QR dm ctx env ce t r) {m m' : Mem} {v : SV} {fp : BFoot} (hm : Small dm m)
     (hr : r m = .ok (v, m', fp)) : Small dm m' := by
-  obtain ⟨N, hN⟩ := h
-  exact (hN N (Nat.le_refl _) m hm v m' fp hr).2.1
+  exact (h m hm v m' fp hr).2.1
 
 theorem QL.small {ce : Expr} {r : Mem → Except Err (SV × Mem × BFoot)}
     (h : QL dm ctx env ce r) {m m' : Mem} {v : SV} {fp : BFoot} (hm : Small dm m)
     (hr : r m = .ok (v, m', fp)) : Small dm m' := by
-  obtain ⟨N, hN⟩ := h
-  obtain ⟨_, _, h', _⟩ := hN N (Nat.le_refl _) m hm v m' fp hr
+  obtain ⟨_, _, h', _⟩ := h m hm v m' fp hr
   exact h'
 
 theorem QR.const (hc : ctx.dm = dm) {k : IntKind} {x : Int} (h : dm.inRange k x) :
     QR dm ctx env (.intConst k x) (.int k) (fun m => .ok (.int x, m, {})) := by
   obtain ⟨N, hN⟩ := REv.const (env := env) hc h
-  refine ⟨N, fun f hf m hm v m' fp hv => ?_⟩
+  refine fun m hm v m' fp hv => ?_
   simp only [Except.ok.injEq, Prod.mk.injEq] at hv
   obtain ⟨rfl, rfl, rfl⟩ := hv
-  obtain ⟨h1, h2⟩ := hN f hf m hm _ rfl
-  exact ⟨h1, hm, h2⟩
+  exact ⟨(hN N (Nat.le_refl _) m hm _ rfl).1, hm, N, fun f hf => (hN f hf m hm _ rfl).2⟩
 
 theorem qmap_ok {r : Mem → Except Err (SV × Mem × BFoot)} {g : Mem → SV → Except UB SV}
     {m : Mem} {w : SV} {m' : Mem} {fp : BFoot} (h : qmap r g m = .ok (w, m', fp)) :
@@ -111,29 +111,32 @@ theorem qmap_ok {r : Mem → Except Err (SV × Mem × BFoot)} {g : Mem → SV �
 theorem QL.var {c : Ident} {p : Pointer} (hl : (env.lookup c <|> ctx.globals.lookup c) = some p) :
     QL dm ctx env (.var c) (fun m => .ok (.ptr p, m, {})) := by
   obtain ⟨N, hN⟩ := LEv.var (dm := dm) (ctx := ctx) hl
-  refine ⟨N, fun f hf m hm v m' fp hv => ?_⟩
+  refine fun m hm v m' fp hv => ?_
   simp only [Except.ok.injEq, Prod.mk.injEq] at hv
   obtain ⟨rfl, rfl, rfl⟩ := hv
-  obtain ⟨q, h1, h2⟩ := hN f hf m hm _ rfl
-  exact ⟨q, h1, hm, h2⟩
+  obtain ⟨q, h1, -⟩ := hN N (Nat.le_refl _) m hm _ rfl
+  refine ⟨q, h1, hm, N, fun f hf => ?_⟩
+  obtain ⟨q', h1', h2⟩ := hN f hf m hm _ rfl
+  rw [h1] at h1'
+  cases h1'
+  exact h2
 
 theorem QR.load_int (hs : Sane dm) (hc : ctx.dm = dm) {k : IntKind} {ce : Expr}
     {r : Mem → Except Err (SV × Mem × BFoot)} (h : QL dm ctx env ce r) :
     QR dm ctx env (.load (.int k) ce) (.int k)
       (qmap r fun m v => (readInt dm m k v.toPtr).map .int) := by
-  obtain ⟨N, hN⟩ := h
-  refine ⟨N + 1, fun f hf m hm w m' fp hv => ?_⟩
+  refine fun m hm w m' fp hv => ?_
   obtain ⟨v, hr, hv⟩ := qmap_ok hv
-  obtain ⟨p, rfl, hm', hp⟩ := hN (f - 1) (by omega) m hm _ _ _ hr
+  obtain ⟨p, rfl, hm', N, hN⟩ := h m hm _ _ _ hr
   cases hx : readInt dm m' k p with
   | error u => simp [SV.toPtr, hx, Except.map] at hv
   | ok x =>
     simp only [SV.toPtr, hx, Except.map, Except.ok.injEq] at hv
     subst hv
-    refine ⟨readInt_inRange hs hx, hm', ?_⟩
+    refine ⟨readInt_inRange hs hx, hm', N + 1, fun f hf => ?_⟩
     obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+    have hp := hN f (by omega)
     rw [evalRv]
-    simp only [Nat.add_sub_cancel] at hp
     unfold readInt at hx
     simp only [bind, StateT.bind, hp]
     cases h1 : m'.loadBytes p (dm.sizeOf k) (dm.sizeOf k) with
@@ -146,19 +149,18 @@ theorem QR.load_ptr (hc : ctx.dm = dm) {q : Quals} {t : CType} {ce : Expr}
     {r : Mem → Except Err (SV × Mem × BFoot)} (h : QL dm ctx env ce r) :
     QR dm ctx env (.load (.pointer q t) ce) (.pointer q t)
       (qmap r fun m v => (readPtr dm m v.toPtr).map .ptr) := by
-  obtain ⟨N, hN⟩ := h
-  refine ⟨N + 1, fun f hf m hm w m' fp hv => ?_⟩
+  refine fun m hm w m' fp hv => ?_
   obtain ⟨v, hr, hv⟩ := qmap_ok hv
-  obtain ⟨p, rfl, hm', hp⟩ := hN (f - 1) (by omega) m hm _ _ _ hr
+  obtain ⟨p, rfl, hm', N, hN⟩ := h m hm _ _ _ hr
   cases hx : readPtr dm m' p with
   | error u => simp [SV.toPtr, hx, Except.map] at hv
   | ok x =>
     simp only [SV.toPtr, hx, Except.map, Except.ok.injEq] at hv
     subst hv
-    refine ⟨trivial, hm', ?_⟩
+    refine ⟨trivial, hm', N + 1, fun f hf => ?_⟩
     obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+    have hp := hN f (by omega)
     rw [evalRv]
-    simp only [Nat.add_sub_cancel] at hp
     unfold readPtr at hx
     simp only [bind, StateT.bind, hp]
     cases h1 : m'.loadBytes p dm.sizeofPointer dm.sizeofPointer with
@@ -173,53 +175,49 @@ theorem QR.load_agg {k : CompositeKind} {tag : String} {n a : Nat} {ce : Expr}
     (h : QL dm ctx env ce r) :
     QR dm ctx env (.load (.composite k tag) ce) (.composite k tag)
       (qmap r fun m v => .agg <$> m.loadBytes v.toPtr n a) := by
-  obtain ⟨N, hN⟩ := h
-  refine ⟨N + 1, fun f hf m hm w m' fp hv => ?_⟩
+  refine fun m hm w m' fp hv => ?_
   obtain ⟨v, hr, hv⟩ := qmap_ok hv
-  obtain ⟨p, rfl, hm', hp⟩ := hN (f - 1) (by omega) m hm _ _ _ hr
+  obtain ⟨p, rfl, hm', N, hN⟩ := h m hm _ _ _ hr
   cases hx : m'.loadBytes p n a with
   | error u => simp [SV.toPtr, hx, Functor.map, Except.map] at hv
   | ok bs =>
     simp only [SV.toPtr, hx, Functor.map, Except.map, Except.ok.injEq] at hv
     subst hv
-    refine ⟨trivial, hm', ?_⟩
+    refine ⟨trivial, hm', N + 1, fun f hf => ?_⟩
     obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+    have hp := hN f (by omega)
     rw [evalRv]
-    simp only [Nat.add_sub_cancel] at hp
     simp only [bind, StateT.bind, hp]
     ev_simp [Interp.loadVal, Interp.sizeAlignOf, hsz, hx, toVal]
 
 theorem QR.addrOf {q : Quals} {t : CType} {ce : Expr} {r : Mem → Except Err (SV × Mem × BFoot)}
     (h : QL dm ctx env ce r) : QR dm ctx env (.addrOf ce) (.pointer q t) r := by
-  obtain ⟨N, hN⟩ := h
-  refine ⟨N + 1, fun f hf m hm v m' fp hv => ?_⟩
-  obtain ⟨p, rfl, hm', hp⟩ := hN (f - 1) (by omega) m hm v m' fp hv
+  refine fun m hm v m' fp hv => ?_
+  obtain ⟨p, rfl, hm', N, hN⟩ := h m hm v m' fp hv
+  refine ⟨trivial, hm', N + 1, fun f hf => ?_⟩
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
-  simp only [Nat.add_sub_cancel] at hp
-  refine ⟨trivial, hm', ?_⟩
+  have hp := hN f (by omega)
   rw [evalRv]
   simp [bind, StateT.bind, hp, Except.bind, pure, StateT.pure, Except.pure, toVal, SV.toPtr]
 
 theorem QR.decay {q : Quals} {t : CType} {ce : Expr} {r : Mem → Except Err (SV × Mem × BFoot)}
     (h : QL dm ctx env ce r) : QR dm ctx env (.decay ce) (.pointer q t) r := by
-  obtain ⟨N, hN⟩ := h
-  refine ⟨N + 1, fun f hf m hm v m' fp hv => ?_⟩
-  obtain ⟨p, rfl, hm', hp⟩ := hN (f - 1) (by omega) m hm v m' fp hv
+  refine fun m hm v m' fp hv => ?_
+  obtain ⟨p, rfl, hm', N, hN⟩ := h m hm v m' fp hv
+  refine ⟨trivial, hm', N + 1, fun f hf => ?_⟩
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
-  simp only [Nat.add_sub_cancel] at hp
-  refine ⟨trivial, hm', ?_⟩
+  have hp := hN f (by omega)
   rw [evalRv]
   simp [bind, StateT.bind, hp, Except.bind, pure, StateT.pure, Except.pure, toVal, SV.toPtr]
 
 theorem QL.deref {q : Quals} {t : CType} {ce : Expr} {r : Mem → Except Err (SV × Mem × BFoot)}
     (h : QR dm ctx env ce (.pointer q t) r) : QL dm ctx env (.deref ce) r := by
-  obtain ⟨N, hN⟩ := h
-  refine ⟨N + 1, fun f hf m hm v m' fp hv => ?_⟩
-  obtain ⟨hf', hm', hp⟩ := hN (f - 1) (by omega) m hm v m' fp hv
+  refine fun m hm v m' fp hv => ?_
+  obtain ⟨hf', hm', N, hN⟩ := h m hm v m' fp hv
   obtain ⟨p, rfl⟩ := hf'.ptr
+  refine ⟨p, rfl, hm', N + 1, fun f hf => ?_⟩
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
-  simp only [Nat.add_sub_cancel] at hp
-  refine ⟨p, rfl, hm', ?_⟩
+  have hp := hN f (by omega)
   rw [evalLv]
   simp [bind, StateT.bind, hp, Except.bind, toVal, SV.toPtr, act, Interp.asPtr, pure,
     StateT.pure, Except.pure]
@@ -229,14 +227,13 @@ theorem QL.member {ce : Expr} {r : Mem → Except Err (SV × Mem × BFoot)} {k :
     (hm : memberOffset? ctx.tenv k tag f = some (o, t)) (h : QL dm ctx env ce r) :
     QL dm ctx env (.member ce k tag f) (qmap r fun _ v =>
       .ok (.ptr { v.toPtr with addr := (v.toPtr.addr + o) % 2 ^ (8 * dm.sizeofPointer) })) := by
-  obtain ⟨N, hN⟩ := h
-  refine ⟨N + 1, fun g hg m hm' w m' fp hv => ?_⟩
+  refine fun m hm' w m' fp hv => ?_
   obtain ⟨v, hr, hv⟩ := qmap_ok hv
   cases hv
-  obtain ⟨p, rfl, hs', hp⟩ := hN (g - 1) (by omega) m hm' _ _ _ hr
+  obtain ⟨p, rfl, hs', N, hN⟩ := h m hm' _ _ _ hr
+  refine ⟨_, rfl, hs', N + 1, fun g hg => ?_⟩
   obtain ⟨g, rfl⟩ : ∃ g', g = g' + 1 := ⟨g - 1, by omega⟩
-  simp only [Nat.add_sub_cancel] at hp
-  refine ⟨_, rfl, hs', ?_⟩
+  have hp := hN g (by omega)
   rw [evalLv]
   simp [bind, StateT.bind, hp, Except.bind, SV.toPtr, act, Interp.memberPtr, hm, hc, pure,
     StateT.pure, Except.pure]
@@ -278,14 +275,13 @@ theorem QR.step1 {ce e1 : Expr} {t1 t : CType} {F : Value → Act Value}
     (hg : ∀ v w m, Small dm m → Fits dm t1 v → g m v = .ok w →
       Fits dm t w ∧ act (F (toVal t1 v)) m = .ok (toVal t w, m)) :
     QR dm ctx env ce t (qmap r g) := by
-  obtain ⟨N, hN⟩ := h1
-  refine ⟨N + 1, fun f hf m hm w m' fp hv => ?_⟩
+  refine fun m hm w m' fp hv => ?_
   obtain ⟨v, hr, hv⟩ := qmap_ok hv
-  obtain ⟨hfv, hm', hp⟩ := hN (f - 1) (by omega) m hm _ _ _ hr
+  obtain ⟨hfv, hm', N, hN⟩ := h1 m hm _ _ _ hr
   obtain ⟨hfw, ha⟩ := hg v w m' hm' hfv hv
-  refine ⟨hfw, hm', ?_⟩
+  refine ⟨hfw, hm', N + 1, fun f hf => ?_⟩
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
-  simp only [Nat.add_sub_cancel] at hp
+  have hp := hN f (by omega)
   rw [hev]
   simp [bind, StateT.bind, hp, Except.bind, ha]
 
@@ -305,16 +301,15 @@ theorem QR.step2 {α : Type} {ce e1 e2 : Expr} {t1 t2 t : CType} {F : Value → 
       ∃ a, act (F (toVal t1 v1)) m1 = .ok (a, m1) ∧ Fits dm t w ∧
         act (G a (toVal t2 v2)) m2 = .ok (toVal t w, m2)) :
     QR dm ctx env ce t (qbin r1 r2 g) := by
-  obtain ⟨N1, hN1⟩ := h1
-  obtain ⟨N2, hN2⟩ := h2
-  refine ⟨N1 + N2 + 1, fun f hf m hm w m' fp hv => ?_⟩
+  refine fun m hm w m' fp hv => ?_
   obtain ⟨v1, m1, f1, v2, f2, hr1, hr2, hv, -⟩ := qbin_ok hv
-  obtain ⟨hf1, hm1, hp1⟩ := hN1 (f - 1) (by omega) m hm _ _ _ hr1
-  obtain ⟨hf2, hm2, hp2⟩ := hN2 (f - 1) (by omega) m1 hm1 _ _ _ hr2
+  obtain ⟨hf1, hm1, N1, hN1⟩ := h1 m hm _ _ _ hr1
+  obtain ⟨hf2, hm2, N2, hN2⟩ := h2 m1 hm1 _ _ _ hr2
   obtain ⟨a, ha, hfw, hb⟩ := hg v1 v2 w m1 m' hm2 hf1 hf2 hv
-  refine ⟨hfw, hm2, ?_⟩
+  refine ⟨hfw, hm2, max N1 N2 + 1, fun f hf => ?_⟩
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
-  simp only [Nat.add_sub_cancel] at hp1 hp2
+  have hp1 := hN1 f (by omega)
+  have hp2 := hN2 f (by omega)
   rw [hev]
   simp [bind, StateT.bind, hp1, Except.bind, ha, hp2, hb]
 
@@ -454,11 +449,10 @@ theorem QR.toKind (hs : Sane dm) (hc : ctx.dm = dm) {v : EV} {ka k : IntKind}
     rw [ht] at he
     have e : ka = k := by simpa using he
     subst e
-    obtain ⟨N, hN⟩ := h
-    refine ⟨N, fun f hf m hm v m' fp hv => ?_⟩
+    refine fun m hm v m' fp hv => ?_
     obtain ⟨w, hw, hv⟩ := qmap_ok hv
     cases hv
-    obtain ⟨hfw, hm', hp⟩ := hN f hf m hm _ _ _ hw
+    obtain ⟨hfw, hm', hp⟩ := h m hm _ _ _ hw
     obtain ⟨x, rfl, hx⟩ := hfw.int
     simp only [SV.toInt, dm.convert_of_inRange _ _ (hs.width _) hx]
     exact ⟨hx, hm', hp⟩
@@ -479,30 +473,32 @@ theorem QR.logAnd (hs : Sane dm) {k1 k2 : IntKind} {e1 e2 : Expr}
       let (v1, m1, f1) ← r1 m
       if v1.toInt == 0 then pure (.int 0, m1, f1.settle)
       else qseq f1 (qmap r2 fun _ v2 => pure (.int (bit (v2.toInt != 0)))) m1) := by
-  obtain ⟨N1, hN1⟩ := h1
-  obtain ⟨N2, hN2⟩ := h2
-  refine ⟨max N1 N2 + 1, fun f hf m hm v m' fp hv => ?_⟩
+  refine fun m hm v m' fp hv => ?_
   obtain ⟨⟨w1, m1, f1⟩, hw1, hv⟩ := qbind_ok.1 hv
-  obtain ⟨hf1, hm1, hp1⟩ := hN1 (f - 1) (by omega) m hm _ _ _ hw1
+  obtain ⟨hf1, hm1, N1, hN1⟩ := h1 m hm _ _ _ hw1
   obtain ⟨x, rfl, -⟩ := hf1.int
-  obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
-  simp only [Nat.add_sub_cancel] at hp1
-  rw [evalRv]
   by_cases hx : x = 0
   · subst hx
     simp only [SV.toInt, beq_self_eq_true, ite_true, pure, Except.pure, Except.ok.injEq,
       Prod.mk.injEq] at hv
     obtain ⟨rfl, rfl, -⟩ := hv
-    refine ⟨inRange_zero hs _, hm1, ?_⟩
+    refine ⟨inRange_zero hs _, hm1, N1 + 1, fun f hf => ?_⟩
+    obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+    have hp1 := hN1 f (by omega)
+    rw [evalRv]
     ev_simp [hp1, toVal, SV.toInt, Interp.truth, intVal]
   · simp only [SV.toInt, hx, beq_iff_eq, ite_false] at hv
     obtain ⟨f2, hv⟩ := qseq_ok hv
     obtain ⟨w2, hw2, hv⟩ := qmap_ok hv
     simp only [pure, Except.pure, Except.ok.injEq] at hv
     subst hv
-    obtain ⟨hf2, hm2, hp2⟩ := hN2 f (by omega) m1 hm1 _ _ _ hw2
+    obtain ⟨hf2, hm2, N2, hN2⟩ := h2 m1 hm1 _ _ _ hw2
     obtain ⟨y, rfl, -⟩ := hf2.int
-    refine ⟨inRange_bit hs _, hm2, ?_⟩
+    refine ⟨inRange_bit hs _, hm2, max N1 N2 + 1, fun f hf => ?_⟩
+    obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+    have hp1 := hN1 f (by omega)
+    have hp2 := hN2 f (by omega)
+    rw [evalRv]
     ev_simp [hp1, hp2, toVal, SV.toInt, Interp.truth, Interp.truthVal, intVal, bit, hx]
 
 theorem QR.logOr (hs : Sane dm) {k1 k2 : IntKind} {e1 e2 : Expr}
@@ -512,15 +508,10 @@ theorem QR.logOr (hs : Sane dm) {k1 k2 : IntKind} {e1 e2 : Expr}
       let (v1, m1, f1) ← r1 m
       if v1.toInt == 0 then qseq f1 (qmap r2 fun _ v2 => pure (.int (bit (v2.toInt != 0)))) m1
       else pure (.int 1, m1, f1.settle)) := by
-  obtain ⟨N1, hN1⟩ := h1
-  obtain ⟨N2, hN2⟩ := h2
-  refine ⟨max N1 N2 + 1, fun f hf m hm v m' fp hv => ?_⟩
+  refine fun m hm v m' fp hv => ?_
   obtain ⟨⟨w1, m1, f1⟩, hw1, hv⟩ := qbind_ok.1 hv
-  obtain ⟨hf1, hm1, hp1⟩ := hN1 (f - 1) (by omega) m hm _ _ _ hw1
+  obtain ⟨hf1, hm1, N1, hN1⟩ := h1 m hm _ _ _ hw1
   obtain ⟨x, rfl, -⟩ := hf1.int
-  obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
-  simp only [Nat.add_sub_cancel] at hp1
-  rw [evalRv]
   by_cases hx : x = 0
   · subst hx
     simp only [SV.toInt, beq_self_eq_true, ite_true] at hv
@@ -528,14 +519,22 @@ theorem QR.logOr (hs : Sane dm) {k1 k2 : IntKind} {e1 e2 : Expr}
     obtain ⟨w2, hw2, hv⟩ := qmap_ok hv
     simp only [pure, Except.pure, Except.ok.injEq] at hv
     subst hv
-    obtain ⟨hf2, hm2, hp2⟩ := hN2 f (by omega) m1 hm1 _ _ _ hw2
+    obtain ⟨hf2, hm2, N2, hN2⟩ := h2 m1 hm1 _ _ _ hw2
     obtain ⟨y, rfl, -⟩ := hf2.int
-    refine ⟨inRange_bit hs _, hm2, ?_⟩
+    refine ⟨inRange_bit hs _, hm2, max N1 N2 + 1, fun f hf => ?_⟩
+    obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+    have hp1 := hN1 f (by omega)
+    have hp2 := hN2 f (by omega)
+    rw [evalRv]
     ev_simp [hp1, hp2, toVal, SV.toInt, Interp.truth, Interp.truthVal, intVal, bit]
   · simp only [SV.toInt, hx, beq_iff_eq, ite_false, pure, Except.pure, Except.ok.injEq,
       Prod.mk.injEq] at hv
     obtain ⟨rfl, rfl, -⟩ := hv
-    refine ⟨show dm.inRange .int 1 by simpa [bit] using inRange_bit hs true, hm1, ?_⟩
+    refine ⟨show dm.inRange .int 1 by simpa [bit] using inRange_bit hs true, hm1, N1 + 1,
+      fun f hf => ?_⟩
+    obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+    have hp1 := hN1 f (by omega)
+    rw [evalRv]
     ev_simp [hp1, toVal, SV.toInt, Interp.truth, intVal, hx]
 
 theorem QR.cond {kc k : IntKind} {c e1 e2 : Expr} {rc r1 r2 : Mem → Except Err (SV × Mem × BFoot)}
@@ -544,44 +543,47 @@ theorem QR.cond {kc k : IntKind} {c e1 e2 : Expr} {rc r1 r2 : Mem → Except Err
     QR dm ctx env (.cond c e1 e2) (.int k) (fun m => do
       let (w, m1, fc) ← rc m
       if w.toInt != 0 then qseq fc r1 m1 else qseq fc r2 m1) := by
-  obtain ⟨Nc, hNc⟩ := hc
-  obtain ⟨N1, hN1⟩ := h1
-  obtain ⟨N2, hN2⟩ := h2
-  refine ⟨max Nc (max N1 N2) + 1, fun f hf m hm v m' fp hv => ?_⟩
+  refine fun m hm v m' fp hv => ?_
   obtain ⟨⟨w, m1, fc⟩, hw, hv⟩ := qbind_ok.1 hv
-  obtain ⟨hfc, hm1, hpc⟩ := hNc (f - 1) (by omega) m hm _ _ _ hw
+  obtain ⟨hfc, hm1, Nc, hNc⟩ := hc m hm _ _ _ hw
   obtain ⟨x, rfl, -⟩ := hfc.int
-  obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
-  simp only [Nat.add_sub_cancel] at hpc
-  rw [evalRv]
   by_cases hx : x = 0
   · subst hx
     simp only [SV.toInt, bne_self_eq_false, Bool.false_eq_true, ite_false] at hv
     obtain ⟨f2, hw2⟩ := qseq_ok hv
-    obtain ⟨hf2, hm2, hp2⟩ := hN2 f (by omega) m1 hm1 _ _ _ hw2
-    exact ⟨hf2, hm2, by ev_simp [hpc, hp2, Interp.truth, toVal, SV.toInt]⟩
+    obtain ⟨hf2, hm2, N2, hN2⟩ := h2 m1 hm1 _ _ _ hw2
+    refine ⟨hf2, hm2, max Nc N2 + 1, fun f hf => ?_⟩
+    obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+    have hpc := hNc f (by omega)
+    have hp2 := hN2 f (by omega)
+    rw [evalRv]
+    ev_simp [hpc, hp2, Interp.truth, toVal, SV.toInt]
   · simp only [SV.toInt, bne_iff_ne, ne_eq, hx, not_false_eq_true, ite_true] at hv
     obtain ⟨⟨v1, m2, f1⟩, hw1, hv⟩ := qbind_ok.1 hv
     simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hv
     obtain ⟨rfl, rfl, -⟩ := hv
-    obtain ⟨hf1, hm2, hp1⟩ := hN1 f (by omega) m1 hm1 _ _ _ hw1
-    exact ⟨hf1, hm2, by ev_simp [hpc, hp1, Interp.truth, hx, toVal, SV.toInt]⟩
+    obtain ⟨hf1, hm2, N1, hN1⟩ := h1 m1 hm1 _ _ _ hw1
+    refine ⟨hf1, hm2, max Nc N1 + 1, fun f hf => ?_⟩
+    obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+    have hpc := hNc f (by omega)
+    have hp1 := hN1 f (by omega)
+    rw [evalRv]
+    ev_simp [hpc, hp1, Interp.truth, hx, toVal, SV.toInt]
 
 theorem QR.comma {t1 t2 : CType} {e1 e2 : Expr} {r1 r2 : Mem → Except Err (SV × Mem × BFoot)}
     (h1 : QR dm ctx env e1 t1 r1) (h2 : QR dm ctx env e2 t2 r2) :
     QR dm ctx env (.comma e1 e2) t2 (fun m => do
       let (_, m1, f1) ← r1 m
       qseq f1 r2 m1) := by
-  obtain ⟨N1, hN1⟩ := h1
-  obtain ⟨N2, hN2⟩ := h2
-  refine ⟨max N1 N2 + 1, fun f hf m hm v m' fp hv => ?_⟩
+  refine fun m hm v m' fp hv => ?_
   obtain ⟨⟨w, m1, f1⟩, hw, hv⟩ := qbind_ok.1 hv
   obtain ⟨f2, hw2⟩ := qseq_ok hv
-  obtain ⟨-, hm1, hp1⟩ := hN1 (f - 1) (by omega) m hm _ _ _ hw
-  obtain ⟨hf2, hm2, hp2⟩ := hN2 (f - 1) (by omega) m1 hm1 _ _ _ hw2
+  obtain ⟨-, hm1, N1, hN1⟩ := h1 m hm _ _ _ hw
+  obtain ⟨hf2, hm2, N2, hN2⟩ := h2 m1 hm1 _ _ _ hw2
+  refine ⟨hf2, hm2, max N1 N2 + 1, fun f hf => ?_⟩
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
-  simp only [Nat.add_sub_cancel] at hp1 hp2
-  refine ⟨hf2, hm2, ?_⟩
+  have hp1 := hN1 f (by omega)
+  have hp2 := hN2 f (by omega)
   rw [evalRv]
   ev_simp [hp1, hp2]
 
@@ -699,16 +701,15 @@ theorem QR.stepA {cmp : Bool} {ce e1 e2 : Expr} {t2 t : CType} {G : Pointer → 
     (hg : ∀ p v w m1 m2 m3, Small dm m2 → Fits dm t2 v → g m1 m2 p v = .ok (w, m3) →
       Small dm m3 ∧ Fits dm t w ∧ act (G p (toVal t2 v)) m2 = .ok (toVal t w, m3)) :
     QR dm ctx env ce t (qstore dm σ t cmp r1 r2 g) := by
-  obtain ⟨N1, hN1⟩ := h1
-  obtain ⟨N2, hN2⟩ := h2
-  refine ⟨N1 + N2 + 1, fun f hf m hm w m' fp hv => ?_⟩
+  refine fun m hm w m' fp hv => ?_
   obtain ⟨p, m1, f1, v, m2, f2, hr1, hr2, hv, -⟩ := qstore_ok hv
-  obtain ⟨q, rfl, hm1, hp1⟩ := hN1 (f - 1) (by omega) m hm _ _ _ hr1
-  obtain ⟨hf2, hm2, hp2⟩ := hN2 (f - 1) (by omega) m1 hm1 _ _ _ hr2
+  obtain ⟨q, rfl, hm1, N1, hN1⟩ := h1 m hm _ _ _ hr1
+  obtain ⟨hf2, hm2, N2, hN2⟩ := h2 m1 hm1 _ _ _ hr2
   obtain ⟨hm3, hfw, hb⟩ := hg q v w m1 m2 m' hm2 hf2 hv
-  refine ⟨hfw, hm3, ?_⟩
+  refine ⟨hfw, hm3, max N1 N2 + 1, fun f hf => ?_⟩
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
-  simp only [Nat.add_sub_cancel] at hp1 hp2
+  have hp1 := hN1 f (by omega)
+  have hp2 := hN2 f (by omega)
   rw [hev]
   simp [bind, StateT.bind, hp1, Except.bind, hp2, hb]
 
@@ -728,16 +729,15 @@ theorem QR.stepB {α : Type} {cmp : Bool} {ce e1 e2 : Expr} {t2 t : CType} {F : 
       ∃ a, act (F p) m1 = .ok (a, m1) ∧
         Small dm m3 ∧ Fits dm t w ∧ act (G p a (toVal t2 v)) m2 = .ok (toVal t w, m3)) :
     QR dm ctx env ce t (qstore dm σ t cmp r1 r2 g) := by
-  obtain ⟨N1, hN1⟩ := h1
-  obtain ⟨N2, hN2⟩ := h2
-  refine ⟨N1 + N2 + 1, fun f hf m hm w m' fp hv => ?_⟩
+  refine fun m hm w m' fp hv => ?_
   obtain ⟨p, m1, f1, v, m2, f2, hr1, hr2, hv, -⟩ := qstore_ok hv
-  obtain ⟨q, rfl, hm1, hp1⟩ := hN1 (f - 1) (by omega) m hm _ _ _ hr1
-  obtain ⟨hf2, hm2, hp2⟩ := hN2 (f - 1) (by omega) m1 hm1 _ _ _ hr2
+  obtain ⟨q, rfl, hm1, N1, hN1⟩ := h1 m hm _ _ _ hr1
+  obtain ⟨hf2, hm2, N2, hN2⟩ := h2 m1 hm1 _ _ _ hr2
   obtain ⟨a, ha, hm3, hfw, hb⟩ := hg q v w m1 m2 m' hm2 hf2 hv
-  refine ⟨hfw, hm3, ?_⟩
+  refine ⟨hfw, hm3, max N1 N2 + 1, fun f hf => ?_⟩
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
-  simp only [Nat.add_sub_cancel] at hp1 hp2
+  have hp1 := hN1 f (by omega)
+  have hp2 := hN2 f (by omega)
   rw [hev]
   simp [bind, StateT.bind, hp1, Except.bind, ha, hp2, hb]
 
