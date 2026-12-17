@@ -1146,6 +1146,7 @@ their own (`safecc/Rv/Timed.lean`) was designed for this project.
   (`const`), §6.7.6.1p1 (pointer declarators), §6.7.6.2p1 and p3
   (array declarators), §6.7.9p11
   (initializers of scalars) and §6.8.5.3p1 (`for` with a
-  declaration). The proof of the
+  declaration); and with initializer lists of arrays, from §6.7.9p2,
+  p10, p17, p19, p21 and p23, and §6.3.2.3p3 (null pointer constants). The proof of the
   allocation of a block's objects was written for this project, after
   `allocObjects` of the core interpreter (`safecc/C/Interp.lean`).

@@ -619,13 +619,22 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      constants (`ldirect`, §6.7.6.2p1, p3), with `const` qualifiers,
      without an initializer or, for an integer or a pointer, with an
      expression, which may be enclosed in braces (`ldecl`, `unbrace`,
-     §6.7.9p11). A block allocates its
+     §6.7.9p11), or, for an array of integers or pointers, with a list
+     of at most as many expressions as it has elements, without
+     designators, each of which may be in braces (`listExprs`,
+     §6.7.9p2, p17). A block allocates its
      objects as it is entered, from its beginning or by a jump to a
      label in it, and ends their lifetimes as it ends (`lalloc`,
      `lkill`, §6.2.4p6); an object without an initializer is
      indeterminate each time its declaration is reached (`lundef`), one
      with an initializer gets the value of the expression, converted as
-     for simple assignment (`linit`, §6.7.9p11); the identifier denotes
+     for simple assignment (`linit`, §6.7.9p11); a list stores zero in
+     the elements it leaves out (§6.7.9p10, p21) and then its
+     expressions in the first elements, in order (`linitI`, §6.7.9p17,
+     p19). The standard leaves the evaluations of the expressions of a
+     list indeterminately sequenced (§6.7.9p23); the semantics takes the
+     order the elaborator gives (`autoStores`), which is one of those
+     the standard allows; the identifier denotes
      the object from its declarator on, in its initializer too, and in
      the block items after its declaration (§6.2.1p4, p7). A `for`
      statement whose first clause declares such an object runs as the

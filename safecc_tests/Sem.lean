@@ -787,7 +787,8 @@ def dcla (x : String) (ns : List Nat) : Ast.Decl :=
   [⟨.mk [[]] (.array (.ident "q") [] (some (c 2))), none⟩]),
   .stmt 2 (.expr (some (asn (idx (.ident "q") (c 1)) (addr (idx a (c 0))))))])
 -- not of the fragment: a size of zero, a size that is not a constant, no
--- size, an initializer, an assignment to an array
+-- size, an expression as initializer (§6.7.9p16), an assignment to an
+-- array
 #guard !lstmtOk dm σp (.compound [.decl 1 (dcla "b" [0])])
 #guard !lstmtOk dm σp (.compound [.decl 1 (.decl [.prim "int"]
   [⟨.mk [] (.array (.ident "b") [] (some (bin .add (c 1) (c 1)))), none⟩])])
@@ -797,6 +798,40 @@ def dcla (x : String) (ns : List Nat) : Ast.Decl :=
   [⟨.mk [] (.array (.ident "b") [] (some (c 2))), some (.expr (c 1))⟩])])
 #guard !lstmtOk dm σp (.compound [.decl 1 (dcla "b" [3]),
   .stmt 2 (.expr (some (asn (.ident "b") (.ident "b"))))])
+
+/-- `int x[n] = {e1, …};`. -/
+def dcll (x : String) (n : Nat) (es : List Ast.Expr) : Ast.Decl :=
+  .decl [.prim "int"] [⟨.mk [] (.array (.ident x) [] (some (c n))),
+    some (.list (es.map fun e => .mk [] (.expr e)) false)⟩]
+
+-- §6.7.9p17, p21: a list initializes the first elements of an array, and
+-- the others get zero; an expression of the list may be in braces
+-- (§6.7.9p11), and an element may be a pointer, which gets a null pointer
+#guard lstmtOk dm σp (.compound [.decl 1 (dcll "b" 3 [c 1, idx a (c 1)]),
+  .stmt 2 (.expr (some (asn (idx a (c 0)) (idx (.ident "b") (c 2)))))])
+#guard lstmtOk dm σp (.compound [.decl 1 (dcll "b" 2 [c 1, bin .add (idx (.ident "b") (c 0)) (c 1)])])
+#guard lstmtOk dm σp (.compound [.decl 1 (.decl [.prim "int"]
+  [⟨.mk [] (.array (.ident "b") [] (some (c 2))),
+    some (.list [.mk [] (.list [.mk [] (.expr (c 1))] false)] true)⟩])])
+#guard lstmtOk dm σp (.compound [.decl 1 (.decl [.prim "int"]
+  [⟨.mk [[]] (.array (.ident "q") [] (some (c 2))), some (.list [.mk [] (.expr (addr (idx a (c 1))))] false)⟩])])
+-- not of the fragment: more expressions than elements (§6.7.9p2), no
+-- expression, a designator, an array of arrays, an expression of another
+-- type
+#guard !lstmtOk dm σp (.compound [.decl 1 (dcll "b" 2 [c 1, c 2, c 3])])
+#guard !lstmtOk dm σp (.compound [.decl 1 (dcll "b" 2 [])])
+#guard !lstmtOk dm σp (.compound [.decl 1 (.decl [.prim "int"]
+  [⟨.mk [] (.array (.ident "b") [] (some (c 2))),
+    some (.list [.mk [.index (c 1)] (.expr (c 1))] false)⟩])])
+#guard !lstmtOk dm σp (.compound [.decl 1 (.decl [.prim "int"]
+  [⟨.mk [] (.array (.array (.ident "b") [] (some (c 2))) [] (some (c 2))),
+    some (.list [.mk [] (.expr (c 1))] false)⟩])])
+#guard !lstmtOk dm σp (.compound [.decl 1 (dcll "b" 2 [addr (idx a (c 1))])])
+
+-- `int b[3] = {7};` stores 0 in `b[1]` and `b[2]`, then 7 in `b[0]`
+example : ∃ m', LRun dm σp sm.1 (.compound [.decl 1 (dcll "b" 3 [c 7])]) none
+    (.ok .normal m') :=
+  ⟨_, lrun <| .block rfl <| lruni <| .declI rfl rfl (lruni .nil)⟩
 
 -- §6.8.5.3p1: the declaration of a `for` statement declares objects whose
 -- scope is the loop

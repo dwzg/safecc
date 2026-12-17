@@ -640,9 +640,524 @@ theorem elabDecl_primI {specs : List Ast.Spec} {ptrs : List (List String)} {x : 
     simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h <;>
     obtain ⟨rfl, rfl⟩ := h <;>
     exact ⟨rfl, by simp [bindIds, addBlock]⟩
+/-! ## Initializer lists of arrays (§6.7.9p17–p21)
+
+The elaborator's leaves of a list of expressions for an array of scalars,
+and the stores `autoStores` makes of them: the elements the list leaves
+out are zeroed first (§6.7.9p10, p21), then the elements it gives are
+stored in order. -/
+
+theorem initObject_scalar {e : Ast.Expr} : ∀ (n : Nat) {t : CType} {off : Nat} {lv : Expr}
+    {i : Ast.Init} {s s' : Elab.St} {r : List Leaf × Nat}, scalarTy t = true →
+    unbrace i = .expr e → initObject n t off lv i s = .ok (r, s') →
+    ∃ n' v0 s1 v s2 val, elabExpr n' e s = .ok (v0, s1) ∧ rval v0 s1 = .ok (v, s2) ∧
+      convertTo t v "initialization" s2 = .ok (val, s') ∧
+      r = ([{ off := off, ty := t, lv := lv, val := val }], 0)
+  | 0, _, _, _, _, _, _, _, _, _, h => by rw [initObject] at h; exact absurd h err_ok
+  | n + 1, t, off, lv, i, s, s', r, ht, hi, h => by
+    rcases unbrace_expr hi with rfl | ⟨b, rfl⟩
+    · rw [initObject] at h
+      rotate_left
+      all_goals try (intros; subst_vars; simp [scalarTy] at ht; done)
+      simp only [bind, StateT.bind, Except.bind] at h
+      obtain ⟨⟨v0, s1⟩, h2, h1⟩ := bind_ok.1 h
+      obtain ⟨⟨v, s2⟩, h3, h1⟩ := bind_ok.1 h1
+      obtain ⟨⟨val, s4⟩, h4, h1⟩ := bind_ok.1 h1
+      simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h1
+      obtain ⟨rfl, rfl⟩ := h1
+      exact ⟨n, v0, s1, v, s2, val, h2, h3, h4, rfl⟩
+    · rw [initObject] at h
+      rotate_left
+      all_goals try (intros; subst_vars; simp [scalarTy] at ht; done)
+      exact initObject_scalar n ht rfl h
+
+/-- The leaves of the expressions `es` for the elements `j`, `j + 1`, …
+of an array at `off` whose elements have type `elem`: each expression
+elaborated, rvalue, converted to the element type (§6.7.9p11). -/
+def LeavesOf (elem : CType) (lv : Expr) (off : Nat) : Nat → List Ast.Expr → Elab.St → List Leaf →
+    Elab.St → Prop
+  | _, [], s, ls, s' => ls = [] ∧ s' = s
+  | j, e :: es, s, ls, s' => ∃ sz n v0 s1 v s2 val s3 ls', sizeOf elem s = .ok (sz, s) ∧
+    elabExpr n e s = .ok (v0, s1) ∧ rval v0 s1 = .ok (v, s2) ∧
+    convertTo elem v "initialization" s2 = .ok (val, s3) ∧
+    ls = { off := off + j * sz, ty := elem, lv := elemLv s.dm elem lv j, val := val } :: ls' ∧
+    LeavesOf elem lv off (j + 1) es s3 ls' s'
+
+theorem listExprs_cons {it : Ast.InitItem} {items : List Ast.InitItem} {es : List Ast.Expr}
+    (h : listExprs (it :: items) = some es) :
+    ∃ i e es', it = .mk [] i ∧ unbrace i = .expr e ∧ listExprs items = some es' ∧ es = e :: es' := by
+  rcases it with ⟨_ | ⟨d, ds⟩, i⟩
+  · simp only [listExprs] at h
+    split at h
+    · rename_i e he
+      obtain ⟨es', h1, rfl⟩ := Option.map_eq_some_iff.1 h
+      exact ⟨i, e, es', rfl, he, h1, rfl⟩
+    · cases h
+  · simp [listExprs] at h
+
+theorem sizeOf_scalar {t : CType} (ht : scalarTy t = true) (s : Elab.St) :
+    sizeOf t s = .ok ((sizeAlign s.dm s.tenv t).elim 0 (·.1), s) := by
+  cases t <;> simp_all [scalarTy, Elab.sizeOf, sizeAlign, get, getThe, MonadStateOf.get, StateT.get,
+    bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure]
+
+theorem fieldObject_arr {elem : CType} {len off : Nat} {lv : Expr} {j : Nat} {s : Elab.St}
+    (ht : scalarTy elem = true) :
+    fieldObject (.array elem len) off lv j s =
+      .ok ((off + j * (sizeAlign s.dm s.tenv elem).elim 0 (·.1), elem, elemLv s.dm elem lv j,
+        none, j), s) := by
+  unfold fieldObject
+  simp only [bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, Except.bind, pure,
+    Except.pure]
+  rw [sizeOf_scalar ht]
+  rfl
+
+theorem initItems_arr {elem : CType} {len off : Nat} {lv : Expr} (hsc : scalarTy elem = true) :
+    ∀ (items : List Ast.InitItem) (es : List Ast.Expr) (n j used : Nat) (first : Bool)
+      (acc : List Leaf) (s s' : Elab.St) (r : List Leaf × List Ast.InitItem × Nat),
+    listExprs items = some es → j + es.length ≤ len →
+    initItems n (.array elem len) off lv items true first j used len false acc s = .ok (r, s') →
+    ∃ ls u, LeavesOf elem lv off j es s ls s' ∧ r = (acc ++ ls, [], u)
+  | [], es, n, j, used, first, acc, s, s', r, hes, hj, h => by
+    simp only [listExprs, Option.some.injEq] at hes
+    subst hes
+    cases n with
+    | zero => rw [initItems] at h; exact absurd h err_ok
+    | succ n =>
+      rw [initItems] at h <;> try (simp; done)
+      simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ⟨[], used, ⟨rfl, rfl⟩, by simp⟩
+  | it :: items, es, n, j, used, first, acc, s, s', r, hes, hj, h => by
+    obtain ⟨i, e, es', rfl, hi, hes', rfl⟩ := listExprs_cons hes
+    cases n with
+    | zero => rw [initItems] at h; exact absurd h err_ok
+    | succ n =>
+      rw [initItems] at h <;> try (simp; done)
+      simp only [List.isEmpty_nil, Bool.not_true, Bool.false_and, Bool.false_eq_true,
+        ↓reduceIte, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure] at h
+      have hjl : (!false && decide (j ≥ len)) = false := by
+        simp only [List.length_cons] at hj; simp; omega
+      simp only [hjl, Bool.false_eq_true, ↓reduceIte, StateT.bind] at h
+      rw [fieldObject_arr hsc] at h
+      obtain ⟨⟨fo, s0⟩, h0, h⟩ := bind_ok.1 h
+      simp only [Except.ok.injEq, Prod.mk.injEq] at h0
+      obtain ⟨rfl, rfl⟩ := h0
+      dsimp only at h
+      have hsz := sizeOf_scalar hsc s
+      have key : ∀ {r1 : List Leaf × Nat} {s1 : Elab.St},
+          initObject n elem (off + j * (sizeAlign s.dm s.tenv elem).elim 0 (·.1))
+            (elemLv s.dm elem lv j) i s = .ok (r1, s1) →
+          initItems n (elem.array len) off lv items true false (j + 1) (max used (j + 1)) len false
+            (acc ++ r1.1) s1 = .ok (r, s') →
+          ∃ ls u, LeavesOf elem lv off j (e :: es') s ls s' ∧ r = (acc ++ ls, [], u) := by
+        intro r1 s1 h1 h2
+        obtain ⟨n', v0, s2, v, s3, val, h5, h6, h7, rfl⟩ := initObject_scalar n hsc hi h1
+        simp only [List.length_cons] at hj
+        obtain ⟨ls, u, hL, rfl⟩ :=
+          initItems_arr hsc items es' n (j + 1) _ false _ s1 s' r hes' (by omega) h2
+        exact ⟨_ :: ls, u, ⟨_, n', v0, s2, v, s3, val, s1, ls, hsz, h5, h6, h7, rfl, hL⟩,
+          by simp⟩
+      rcases unbrace_expr hi with rfl | ⟨b, rfl⟩
+      · cases elem <;> simp only [scalarTy, Bool.false_eq_true] at hsc <;>
+          simp only [StateT.bind, StateT.pure, pure, Except.pure] at h <;>
+          obtain ⟨⟨b0, s0⟩, h0, h⟩ := bind_ok.1 h <;>
+          simp only [Except.ok.injEq, Prod.mk.injEq] at h0 <;> obtain ⟨rfl, rfl⟩ := h0 <;>
+          simp only [↓reduceIte] at h <;>
+          obtain ⟨⟨r1, s1⟩, h1, h2⟩ := bind_ok.1 h <;> exact key h1 h2
+      · obtain ⟨⟨r1, s1⟩, h1, h2⟩ := bind_ok.1 h
+        exact key h1 h2
+
+theorem forIn_eq {α β : Type} (l : List α) (init : β) {f : α → β → E (ForInStep β)}
+    {s : Elab.St} (g : α → β → β)
+    (hf : ∀ a ∈ l, ∀ b, f a b s = .ok (.yield (g a b), s)) :
+    forIn l init f s = .ok (l.foldl (fun b a => g a b) init, s) := by
+  induction l generalizing init with
+  | nil => rfl
+  | cons a l ih =>
+    simp only [List.forIn_cons, bind, StateT.bind, Except.bind]
+    rw [hf a (List.mem_cons_self ..) init]
+    exact ih _ fun a ha b => hf a (List.mem_cons_of_mem _ ha) b
+
+/-- A loop of the elaborator whose body leaves the state alone and does
+not fail, on the elements of the list: its result is the fold. -/
+theorem forIn_ok {α β : Type} {l : List α} {init : β} {f : α → β → E (ForInStep β)}
+    {s s' : Elab.St} {r : β} (h : forIn l init f s = .ok (r, s')) (g : α → β → β)
+    (hf : ∀ a ∈ l, ∀ b, f a b s = .ok (.yield (g a b), s)) :
+    r = l.foldl (fun b a => g a b) init ∧ s' = s := by
+  induction l generalizing init with
+  | nil =>
+    simp only [List.forIn_nil, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+    exact ⟨h.1.symm, h.2.symm⟩
+  | cons a l ih =>
+    simp only [List.forIn_cons, bind, StateT.bind, Except.bind] at h
+    rw [hf a (List.mem_cons_self ..) init] at h
+    exact ih h fun a ha b => hf a (List.mem_cons_of_mem _ ha) b
+
+theorem resolveUnions_none {leaves : List Leaf} {s s' : Elab.St} {r : List Leaf × Picks}
+    (hp : ∀ l ∈ leaves, l.pick = none) (h : resolveUnions leaves s = .ok (r, s')) :
+    r = (leaves, []) ∧ s' = s := by
+  unfold resolveUnions at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  obtain ⟨⟨⟨out, picks⟩, s1⟩, h1, h3⟩ := bind_ok.1 h
+  simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h3
+  obtain ⟨rfl, rfl⟩ := h3
+  obtain ⟨h2, rfl⟩ := forIn_ok h1 (fun l b => (b.1.push l, b.2)) (fun a ha b => by
+    simp [hp a ha, pure, StateT.pure, Except.pure])
+  have hfold : ∀ (l : List Leaf) (a : Array Leaf) (ps : Picks),
+      List.foldl (fun b x => (b.1.push x, b.2)) (a, ps) l = (a ++ l.toArray, ps) := by
+    intro l; induction l with
+    | nil => simp
+    | cons x l ih => intro a ps; simp [ih]
+  rw [hfold] at h2
+  simp only [Prod.mk.injEq] at h2
+  obtain ⟨rfl, rfl⟩ := h2
+  simp
+
+theorem bind_of {α β : Type} {m : E α} {k : α → E β} {s s' : Elab.St} {a : α}
+    (hm : m s = .ok (a, s')) : (m >>= k) s = k a s' := by
+  simp only [bind, StateT.bind, Except.bind, hm]
+
+theorem foldl_filter_map {α β : Type} (p : α → Bool) (f : α → β) : ∀ (l : List α) (acc : List β),
+    l.foldl (fun b a => if p a = true then b ++ [f a] else b) acc = acc ++ (l.filter p).map f
+  | [], acc => by simp
+  | a :: l, acc => by
+    cases h : p a <;> simp [h, foldl_filter_map p f l]
+
+theorem foldl_cons_rev {α β : Type} (f : α → β) : ∀ (l : List α) (acc : List β),
+    l.foldl (fun b a => f a :: b) acc = (l.map f).reverse ++ acc
+  | [], acc => by simp
+  | a :: l, acc => by simp [foldl_cons_rev f l]
+
+theorem filter_range_ge {k : Nat} : ∀ {n : Nat}, k ≤ n →
+    (List.range n).filter (fun i => !decide (i < k)) = List.range' k (n - k)
+  | 0, h => by obtain rfl : k = 0 := by omega
+               simp
+  | n + 1, h => by
+    rw [List.range_succ, List.filter_append]
+    rcases Nat.lt_or_ge n k with hn | hn
+    · obtain rfl : k = n + 1 := by omega
+      simp only [Nat.sub_self, List.range'_zero]
+      rw [List.filter_eq_nil_iff.2 (by simp; omega)]
+      simp
+    · rw [filter_range_ge hn, show n + 1 - k = (n - k) + 1 by omega, List.range'_concat]
+      simp [show k + (n - k) = n by omega]; omega
+
+theorem foldl_append_map {α β : Type} (f : α → β) : ∀ (l : List α) (acc : List β),
+    l.foldl (fun b a => b ++ [f a]) acc = acc ++ l.map f
+  | [], acc => by simp
+  | a :: l, acc => by simp [foldl_append_map f l]
+
+theorem scalarLeaves_arr {elem : CType} {len : Nat} {lv : Expr} (hsc : scalarTy elem = true)
+    (picks : Picks) (s : Elab.St) :
+    scalarLeaves picks fuel (.array elem len) 0 lv s =
+      .ok ((List.range len).map fun i =>
+        (i * (sizeAlign s.dm s.tenv elem).elim 0 (·.1), elem, elemLv s.dm elem lv i), s) := by
+  rw [show fuel = 99999 + 1 from rfl, scalarLeaves]
+  simp only [bind, StateT.bind, Except.bind, subCount, pure, StateT.pure, Except.pure]
+  rw [forIn_eq _ _ (fun i acc => acc ++ [(i * (sizeAlign s.dm s.tenv elem).elim 0 (·.1), elem,
+    elemLv s.dm elem lv i)]) fun i _ acc => ?_]
+  · simp only [foldl_append_map, List.nil_append]
+  have hsl : scalarLeaves picks 99999 elem (i * (sizeAlign s.dm s.tenv elem).elim 0 (·.1))
+      (elemLv s.dm elem lv i) s = .ok ([(i * (sizeAlign s.dm s.tenv elem).elim 0 (·.1), elem,
+        elemLv s.dm elem lv i)], s) := by
+    rw [show (99999 : Nat) = 99998 + 1 from rfl, scalarLeaves] <;>
+      try (intros; subst_vars; simp [scalarTy] at hsc; done)
+    cases elem <;> simp_all [scalarTy, pure, StateT.pure, Except.pure]
+  simp only [subObject, get, getThe, MonadStateOf.get, StateT.get, bind, StateT.bind,
+    Except.bind, pure, StateT.pure, Except.pure]
+  rw [sizeOf_scalar hsc]
+  simp only [Nat.zero_add]
+  rw [hsl]
+
+/-- The zero of a scalar type, as `zeroOf` gives it (§6.7.9p10). -/
+def zeroE (t : CType) : Expr :=
+  match t with
+  | .int k => .intConst k 0
+  | _ => .nullPtr t
+
+theorem autoStores_arr {elem : CType} {len k : Nat} {c' : Bool} {lv : Expr} {used : Nat}
+    {leaves : List Leaf} {s s' : Elab.St} {r : List Expr × CType}
+    (hsc : scalarTy elem = true) (hk : k ≤ len) (hlen : 0 < len)
+    (hpos : 0 < (sizeAlign s.dm s.tenv elem).elim 0 (·.1))
+    (hoff : leaves.map (·.off) = (List.range k).map (· * (sizeAlign s.dm s.tenv elem).elim 0 (·.1)))
+    (hty : ∀ l ∈ leaves, l.ty = elem ∧ l.pick = none ∧ l.bits = none)
+    (h : autoStores { ty := .array elem len, const := c' } lv leaves used s = .ok (r, s')) :
+    s' = s ∧ r = ((List.range' k (len - k)).map (fun i => .assign elem (elemLv s.dm elem lv i) (zeroE elem)) ++
+      leaves.map (fun l => .assign elem l.lv l.val), .array elem len) := by
+  simp only [autoStores] at h
+  obtain ⟨⟨⟨leaves', picks⟩, s1⟩, h1, h⟩ := bind_ok.1 h
+  obtain ⟨h0, rfl⟩ := resolveUnions_none (fun l hl => (hty l hl).2.1) h1
+  cases h0
+  obtain ⟨len', rfl⟩ : ∃ l', len = l' + 1 := ⟨len - 1, by omega⟩
+  have hw : leaves.any (fun l => l.off == 0 && l.ty == .array elem (len' + 1)) = false := by
+    rw [List.any_eq_false]
+    intro l hl
+    rw [(hty l hl).1]
+    cases elem <;> simp_all [scalarTy]
+  have hpl : plainTy (.array elem (len' + 1)) = true := by
+    cases elem <;> simp_all [scalarTy, plainTy]
+  simp only [completeArray, hw, Bool.not_false, Bool.and_true, ↓reduceIte
+    ] at h
+  rw [bind_of (bitZero_plain hpl lv s1)] at h
+  generalize hsz : (sizeAlign s1.dm s1.tenv elem).elim 0 (·.1) = sz at hpos hoff
+  rw [bind_of (forIn_eq leaves [] (g := fun l cov => (l.off, sz) :: cov) ?hc)] at h
+  case hc =>
+    intro l hl cov
+    obtain ⟨h1, -, h3⟩ := hty l hl
+    simp only [h3, h1, Option.isNone_none, ↓reduceIte, bind, StateT.bind, Except.bind]
+    rw [sizeOf_scalar hsc, hsz]; rfl
+  rw [bind_of (scalarLeaves_arr hsc _ _), hsz] at h
+  generalize hcov : List.foldl (fun b a => (a.off, sz) :: b) [] leaves = cov at h
+  rw [bind_of (forIn_eq _ [] (g := fun x out =>
+    if (!cov.any fun c => decide (c.1 < x.1 + sz) && decide (x.1 < c.1 + c.2)) = true then
+      out ++ [.assign elem x.2.2 (zeroE elem)] else out) ?hz)] at h
+  case hz =>
+    intro x hx out
+    obtain ⟨i, -, rfl⟩ := List.mem_map.1 hx
+    rw [bind_of (sizeOf_scalar hsc s1), hsz]
+    have hz : zeroOf elem s1 = .ok (zeroE elem, s1) := by
+      cases elem <;> simp_all [scalarTy, zeroOf, zeroE, pure, StateT.pure, Except.pure]
+    by_cases hc : (!cov.any fun c => decide (c.1 < i * sz + sz) && decide (i * sz < c.1 + c.2)) = true
+    · simp only [hc, ↓reduceIte]
+      rw [bind_of hz, bind_of (bind_of (assignEV_plain (l := { e := elemLv s1.dm elem lv i, t := elem, lv := true })
+        rfl rfl s1))]
+      rfl
+    · simp only [hc, Bool.false_eq_true, ↓reduceIte]; rfl
+  rw [bind_of (forIn_eq _ _ (g := fun l out => out ++ [.assign elem l.lv l.val]) ?hl)] at h
+  case hl =>
+    intro l hl out
+    obtain ⟨h1, -, h3⟩ := hty l hl
+    simp only [bind, StateT.bind, Except.bind, h1, h3]
+    rw [assignEV_plain (l := { e := l.lv, t := elem, lv := true, bits := none }) rfl rfl]
+    rfl
+  simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+  obtain ⟨⟨rfl, -⟩, rfl⟩ := h
+  refine ⟨rfl, ?_⟩
+  have hcv : cov = ((List.range k).map fun j => (j * sz, sz)).reverse := by
+    rw [← hcov, foldl_cons_rev, List.append_nil]
+    congr 1
+    have := congrArg (List.map fun o => (o, sz)) hoff
+    simpa [List.map_map, Function.comp_def] using this
+  have hc : ∀ i, (!cov.any fun c => decide (c.1 < i * sz + sz) && decide (i * sz < c.1 + c.2)) =
+      !decide (i < k) := by
+    intro i
+    rw [hcv]
+    congr 1
+    rw [Bool.eq_iff_iff]
+    simp only [List.any_reverse, List.any_map, List.any_eq_true, List.mem_range,
+      Function.comp_apply, Bool.and_eq_true, decide_eq_true_eq]
+    constructor
+    · rintro ⟨j, hj, h1, h2⟩
+      have e1 : j < i + 1 := by
+        apply Nat.lt_of_mul_lt_mul_right (a := sz); rw [Nat.succ_mul]; exact h1
+      have e2 : i < j + 1 := by
+        apply Nat.lt_of_mul_lt_mul_right (a := sz); rw [Nat.succ_mul]; exact h2
+      omega
+    · intro hi
+      exact ⟨i, hi, by omega, by
+        have := Nat.mul_le_mul_right sz (Nat.le_refl i); omega⟩
+  rw [foldl_append_map (fun l : Leaf => Expr.assign elem l.lv l.val), foldl_filter_map]
+  simp only [List.filter_map, List.map_map, Function.comp_def, hc, List.nil_append]
+  rw [filter_range_ge hk]
+
+theorem initList_arr {elem : CType} {len off : Nat} {lv : Expr} (hsc : scalarTy elem = true)
+    (hlen : 0 < len) {items : List Ast.InitItem} {es : List Ast.Expr} {n : Nat}
+    {s s' : Elab.St} {r : List Leaf × List Ast.InitItem × Nat}
+    (hes : listExprs items = some es) (hle : es.length ≤ len)
+    (h : initList (n + 1) (.array elem len) off lv items true true s = .ok (r, s')) :
+    ∃ ls u, LeavesOf elem lv off 0 es s ls s' ∧ r = (ls, [], u) := by
+  rw [initList] at h
+  simp only [fieldCount, isIncompleteArray, bind, StateT.bind, Except.bind, pure, StateT.pure,
+    Except.pure] at h
+  obtain ⟨len', rfl⟩ : ∃ l', len = l' + 1 := ⟨len - 1, by omega⟩
+  obtain ⟨ls, u, hL, rfl⟩ := initItems_arr hsc items es n 0 0 true [] s s' r hes (by omega) h
+  exact ⟨ls, u, hL, by simp⟩
+
+theorem initObject_list {elem : CType} {len : Nat} {lv : Expr} (hsc : scalarTy elem = true)
+    (hlen : 0 < len) {items : List Ast.InitItem} {b : Bool} {es : List Ast.Expr} {n : Nat}
+    {s s' : Elab.St} {r : List Leaf × Nat}
+    (hes : listExprs items = some es) (hle : es.length ≤ len)
+    (hstr : ∀ e ∈ es, asString e = none)
+    (h : initObject (n + 2) (.array elem len) 0 lv (.list items b) s = .ok (r, s')) :
+    ∃ ls u, LeavesOf elem lv 0 0 es s ls s' ∧ r = (ls, u) := by
+  have gen : ∀ {r1 : List Leaf × List Ast.InitItem × Nat} {s1 : Elab.St},
+      initList (n + 1) (.array elem len) 0 lv items true true s = .ok (r1, s1) →
+      ∃ ls u, LeavesOf elem lv 0 0 es s ls s1 ∧ r1 = (ls, [], u) :=
+    fun h1 => initList_arr hsc hlen hes hle h1
+  unfold initObject at h
+  have fin : ∀ {f : List Leaf × List Ast.InitItem × Nat → E (List Leaf × Nat)},
+      (∀ ls u s1, f (ls, [], u) s1 = .ok (r, s') → r = (ls, u) ∧ s' = s1) →
+      (initList (n + 1) (.array elem len) 0 lv items true true >>= f) s = .ok (r, s') →
+      ∃ ls u, LeavesOf elem lv 0 0 es s ls s' ∧ r = (ls, u) := by
+    intro f hf h
+    obtain ⟨⟨r1, s1⟩, h1, h⟩ := bind_ok.1 h
+    obtain ⟨ls', u, hL, rfl⟩ := gen h1
+    obtain ⟨rfl, rfl⟩ := hf _ _ _ h
+    exact ⟨ls', u, hL, rfl⟩
+  cases elem with
+  | int k =>
+    by_cases hsp : ∃ x, items = [.mk [] (.expr x)]
+    · obtain ⟨x, rfl⟩ := hsp
+      have hx : asString x = none := by
+        simp only [listExprs, unbrace, Option.map_eq_some_iff] at hes
+        obtain ⟨es', h1, rfl⟩ := hes
+        exact hstr x (List.mem_cons_self ..)
+      simp only [hx] at h
+      refine fin (fun ls u s1 h => ?_) h
+      simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+      exact ⟨h.1.symm, h.2.symm⟩
+    · rcases items with _ | ⟨⟨_ | ⟨d, ds⟩, _ | i⟩, _ | ⟨it2, rest⟩⟩
+      all_goals first
+        | exact absurd ⟨_, rfl⟩ hsp
+        | (dsimp only at h
+           refine fin (fun ls u s1 h => ?_) h
+           simp only [List.isEmpty_nil, Bool.not_true, Bool.false_eq_true, ↓reduceIte, pure,
+             StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+           exact ⟨h.1.symm, h.2.symm⟩)
+  | pointer q pt =>
+    dsimp only at h
+    refine fin (fun ls u s1 h => ?_) h
+    simp only [List.isEmpty_nil, Bool.not_true, Bool.false_eq_true, ↓reduceIte, pure,
+      StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+    exact ⟨h.1.symm, h.2.symm⟩
+  | _ => simp [scalarTy] at hsc
+
+theorem iteS_ok {α : Type} {c : Prop} [Decidable c] {A B : E α} {s : Elab.St} {x : α × Elab.St}
+    (h : (if c then A else B) s = .ok x) : A s = .ok x ∨ B s = .ok x := by
+  by_cases hc : c
+  · simp only [hc, ↓reduceIte] at h; exact .inl h
+  · simp only [hc, ↓reduceIte] at h; exact .inr h
+
+theorem autoStores_ty {t : QType} {lv : Expr} {leaves : List Leaf} {used : Nat} {s s' : Elab.St}
+    {out : List Expr} {ty : CType} (h : autoStores t lv leaves used s = .ok ((out, ty), s')) :
+    ty = completeArray t.ty used := by
+  unfold autoStores at h
+  obtain ⟨_, -, h⟩ := bind_ok.1 h
+  dsimp only at h
+  rcases iteS_ok h with h | h
+  · obtain ⟨_, -, h⟩ := bind_ok.1 h
+    obtain ⟨_, -, h⟩ := bind_ok.1 h
+    obtain ⟨_, -, h⟩ := bind_ok.1 h
+    obtain ⟨_, -, h⟩ := bind_ok.1 h
+    obtain ⟨_, -, h⟩ := bind_ok.1 h
+    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+    exact h.1.2.symm
+  · obtain ⟨_, -, h⟩ := bind_ok.1 h
+    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+    exact h.1.2.symm
+
+theorem autoInit_arr_ty {elem : CType} {len : Nat} {c' : Bool} {lv : Expr} (hlen : 0 < len)
+    {i : Ast.Init} {s s' : Elab.St} {r : List Stmt × CType}
+    (h : autoInit { ty := .array elem len, const := c' } lv i s = .ok (r, s')) :
+    r.2 = .array elem len := by
+  unfold autoInit at h
+  obtain ⟨⟨⟨leaves, used⟩, s0⟩, -, h⟩ := bind_ok.1 h
+  obtain ⟨⟨⟨out, ty⟩, s2⟩, h2, h⟩ := bind_ok.1 h
+  simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+  obtain ⟨rfl, rfl⟩ := h
+  rw [autoStores_ty h2]
+  obtain ⟨n, rfl⟩ : ∃ n, len = n + 1 := ⟨len - 1, by omega⟩
+  rfl
+
+theorem autoInit_list {elem : CType} {len : Nat} {c' : Bool} {lv : Expr} (hsc : scalarTy elem = true)
+    (hlen : 0 < len) {items : List Ast.InitItem} {b : Bool} {es : List Ast.Expr}
+    {s s' : Elab.St} {r : List Stmt × CType}
+    (hes : listExprs items = some es) (hle : es.length ≤ len)
+    (hstr : ∀ e ∈ es, asString e = none)
+    (h : autoInit { ty := .array elem len, const := c' } lv (.list items b) s = .ok (r, s')) :
+    ∃ ls used s0 out, LeavesOf elem lv 0 0 es s ls s0 ∧
+      autoStores { ty := .array elem len, const := c' } lv ls used s0 = .ok ((out, r.2), s') ∧
+      r.1 = out.map Stmt.expr := by
+  unfold autoInit at h
+  obtain ⟨⟨⟨leaves, used⟩, s0⟩, h1, h⟩ := bind_ok.1 h
+  obtain ⟨ls, u, hL, he⟩ :=
+    initObject_list (n := 99998) hsc hlen hes hle hstr h1
+  simp only [Prod.mk.injEq] at he
+  obtain ⟨rfl, rfl⟩ := he
+  obtain ⟨⟨⟨out, ty⟩, s2⟩, h2, h⟩ := bind_ok.1 h
+  simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+  obtain ⟨rfl, rfl⟩ := h
+  exact ⟨_, _, s0, out, hL, h2, rfl⟩
+/-- A declaration of the fragment with an initializer that keeps the
+type of the object: the elaborator binds the identifier and gives the
+statements of `autoInit`, as one statement. -/
+theorem elabDecl_auto {specs : List Ast.Spec} {ptrs : List (List String)} {dd : Ast.DirectDecl}
+    {x : String} {t : CType} {s s' : Elab.St} {out : List Stmt}
+    {ks : List String} {c : Bool} {k : IntKind}
+    (hp : primSpecs specs = some (ks, c)) (hk : primKind ks = some k)
+    (hq : ptrs.all (·.all (· == "const")) = true) (hl : 2 ≤ s.ids.length)
+    (hdd : ldirect (ptrDecl (.int k, c) ptrs).1 dd = some (x, t)) {i : Ast.Init}
+    (hA : ∀ (core : Ident) s r s', autoInit { ty := t, const := (ptrDecl (.int k, c) ptrs).2 }
+      (.var core) i s = .ok (r, s') → r.2 = t)
+    (h : elabDecl (.decl specs [⟨.mk ptrs dd, some i⟩]) s = .ok (out, s')) :
+    ∃ core, core ∉ s.used ∧ s.isGlobalName core = false ∧ ∃ stmts s3,
+      autoInit { ty := t, const := (ptrDecl (.int k, c) ptrs).2 } (.var core) i { s with
+        used := core :: s.used
+        ids := bindIds s.ids x (.var core ⟨t, (ptrDecl (.int k, c) ptrs).2, false⟩ false) } =
+        .ok ((stmts, t), s3) ∧
+      out = [seqs stmts] ∧
+      s' = { s3 with
+        ids := bindIds s3.ids x (.var core ⟨t, (ptrDecl (.int k, c) ptrs).2, false⟩ false)
+        blocks := addBlock s3.blocks core t } := by
+  unfold elabDecl at h
+  simp only [bind, StateT.bind, Except.bind, atFileScope, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure] at h
+  simp only [List.isEmpty_cons, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
+  simp only [StateT.bind] at h
+  obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
+  obtain ⟨rfl, rfl⟩ := elabSpecs_prim hp hk h1
+  have hf : decide (s1.ids.length ≤ 1) = false := by simp; omega
+  simp only [hf, Bool.or_self, Bool.false_eq_true, ↓reduceIte, Option.isSome_none, bne_self_eq_false,
+    reduceCtorEq, Bool.false_and, Bool.not_false, Bool.and_false,
+    beq_iff_eq, List.forIn_cons, List.forIn_nil] at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  obtain ⟨⟨out', s3⟩, h3, h⟩ := bind_ok.1 h
+  simp only [StateT.pure] at h
+  obtain ⟨rfl, rfl⟩ := h
+  obtain ⟨⟨st, s4⟩, h4, h⟩ := bind_ok.1 h3
+  obtain ⟨⟨di, s5⟩, h5, h4⟩ := bind_ok.1 h4
+  obtain ⟨rfl, rfl⟩ := elabDeclarator_ldirect hq (by rw [ptrQ_fold _ _ _ hq]; exact hdd) h5
+  rw [ptrQ_fold _ _ _ hq] at h4
+  have hsc : plainTy t = true := ldirect_plain dd (plainTy_ptrDecl ptrs (.int k) c rfl) hdd
+  generalize (ptrDecl (.int k, c) ptrs).2 = c' at h4 hA ⊢
+  obtain ⟨f, fs, hids⟩ : ∃ f fs, s5.ids = f :: fs := by
+    cases hi : s5.ids with
+    | nil => rw [hi] at hl; simp at hl
+    | cons f fs => exact ⟨f, fs, rfl⟩
+  have hfn : isFunc t = false := by revert hsc; cases t <;> simp [plainTy, isFunc]
+  simp only [hfn, Bool.false_eq_true, ↓reduceIte] at h4
+  simp only [StateT.bind] at h4
+  obtain ⟨⟨u, s6⟩, h6, h4⟩ := bind_ok.1 h4
+  cases checkFree_ok h6
+  obtain ⟨⟨core, s7⟩, h7, h4⟩ := bind_ok.1 h4
+  obtain ⟨rfl, hfr⟩ := localName_ok h7
+  obtain ⟨⟨u2, s8⟩, h8, h4⟩ := bind_ok.1 h4
+  simp only [bindId, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure, Except.pure,
+    Except.ok.injEq, Prod.mk.injEq, hids] at h8
+  obtain ⟨-, rfl⟩ := h8
+  simp only [bind, Except.bind] at h4
+  obtain ⟨⟨⟨stmts, ty'⟩, s9⟩, h9, h4⟩ := bind_ok.1 h4
+  have hty : ty' = t := hA core _ _ _ h9
+  subst ty'
+  simp only [bindId, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure, Except.pure] at h4
+  rw [isComplete_plain hsc] at h4
+  simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, StateT.bind] at h4
+  rw [alignedType_plain hsc] at h4
+  simp only [StateT.modifyGet, StateT.pure,
+    pure, Except.pure] at h4
+  obtain ⟨rfl, rfl⟩ := h4
+  simp only [Bool.or_eq_false_iff] at hfr
+  simp only [List.nil_append] at h
+  refine ⟨core, by simpa using hfr.1, hfr.2, stmts, s9, ?_, ?_⟩
+  · simpa [bindIds, hids] using h9
+  rcases hi9 : s9.ids with _ | ⟨f9, fs9⟩ <;> simp only [hi9] at h <;>
+    rcases hb9 : s9.blocks with _ | ⟨b9, bs9⟩ <;> simp only [hb9] at h <;>
+    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h <;>
+    obtain ⟨rfl, rfl⟩ := h <;>
+    exact ⟨rfl, by simp [bindIds, addBlock]⟩
+
 theorem ldecl_some {d : Ast.Decl} {x : String} {t : CType} {c : Bool} {i : Option Ast.Init}
     (h : ldecl d = some (x, t, c, i)) : ∃ specs ptrs dd ks c0 k i0,
-    d = .decl specs [⟨.mk ptrs dd, i0⟩] ∧ i = i0.map unbrace ∧ primSpecs specs = some (ks, c0) ∧
+    d = .decl specs [⟨.mk ptrs dd, i0⟩] ∧ i = i0.map (unbraceAt t) ∧ primSpecs specs = some (ks, c0) ∧
       primKind ks = some k ∧ ptrs.all (·.all (· == "const")) = true ∧
       ldirect (ptrDecl (.int k, c0) ptrs).1 dd = some (x, t) ∧ (ptrDecl (.int k, c0) ptrs).2 = c := by
   unfold ldecl at h
@@ -680,6 +1195,10 @@ theorem elabDecl_obj {d : Ast.Decl} {x : String} {t : CType} {c : Bool} {s s' : 
   | none => exact elabDecl_prim hp hk hq hl hdd h
 
 
+theorem unbraceAt_scalar {t : CType} {i : Ast.Init} (ht : scalarTy t = true) :
+    unbraceAt t i = unbrace i := by
+  cases t <;> simp_all [scalarTy, unbraceAt]
+
 /-- A declaration of the fragment with an expression as initializer, in a
 block. -/
 theorem elabDecl_init {d : Ast.Decl} {x : String} {t : CType} {c : Bool} {e : Ast.Expr}
@@ -701,7 +1220,7 @@ theorem elabDecl_init {d : Ast.Decl} {x : String} {t : CType} {c : Bool} {e : As
     | none => cases hi
     | some i1 =>
       simp only [Option.map_some, Option.some.injEq] at hi
-      exact elabDecl_primI hp hk hq hl hi.symm h
+      exact elabDecl_primI hp hk hq hl (by rw [← unbraceAt_scalar ht]; exact hi.symm) h
   · simp [scalarTy] at ht
 
 /-! ## The fragment does not depend on where objects are -/
@@ -759,6 +1278,13 @@ theorem PEnv.erase_bind_obj (σ : PEnv) (x : String) (t : CType) (c : Bool) (p :
 theorem linitOk_erase {t : CType} {e : Ast.Expr} : linitOk dm σ.erase t e = linitOk dm σ t e := by
   simp [linitOk, qty_erase]
 
+theorem linitIOk_erase {t : CType} {i : Ast.Init} : linitIOk dm σ.erase t i = linitIOk dm σ t i := by
+  cases i with
+  | expr e => exact linitOk_erase
+  | list items b =>
+    have e : linitOk dm σ.erase = linitOk dm σ := by funext t e; exact linitOk_erase
+    simp only [linitIOk, e]
+
 theorem ldeclOk_erase {x : String} {t : CType} : ldeclOk dm σ.erase x t = ldeclOk dm σ x t := rfl
 
 mutual
@@ -791,9 +1317,9 @@ theorem lstmtOk_erase : ∀ (σ : PEnv) (st : Ast.Stmt), lstmtOk dm σ.erase st 
     · rename_i x t k e h
       rw [ldeclOk_erase, ← pcondOk_erase (σ := σ.erase.bind x (.obj t k default)),
         ← peffOk_erase (σ := σ.erase.bind x (.obj t k default)),
-        ← linitOk_erase (σ := σ.erase.bind x (.obj t k default)),
+        ← linitIOk_erase (σ := σ.erase.bind x (.obj t k default)),
         ← lstmtOk_erase (σ.erase.bind x (.obj t k default)) b, PEnv.erase_bind_erase,
-        pcondOk_erase, peffOk_erase, linitOk_erase, lstmtOk_erase (σ.bind x (.obj t k default)) b]
+        pcondOk_erase, peffOk_erase, linitIOk_erase, lstmtOk_erase (σ.bind x (.obj t k default)) b]
     · rfl
 
 theorem litemsOk_erase : ∀ (σ : PEnv) (items : List Ast.BlockItem),
@@ -809,8 +1335,8 @@ theorem litemsOk_erase : ∀ (σ : PEnv) (items : List Ast.BlockItem),
     · rename_i x t c e h
       rw [ldeclOk_erase, ← litemsOk_erase (σ.erase.bind x (.obj t c default)) rest,
         PEnv.erase_bind_erase, litemsOk_erase (σ.bind x (.obj t c default)) rest,
-        ← linitOk_erase (σ := σ.erase.bind x (.obj t c default)), PEnv.erase_bind_erase,
-        linitOk_erase]
+        ← linitIOk_erase (σ := σ.erase.bind x (.obj t c default)), PEnv.erase_bind_erase,
+        linitIOk_erase]
     · rfl
 end
 
@@ -856,6 +1382,10 @@ object is. -/
 theorem linitOk_bind {x : String} {t t' : CType} {c : Bool} (p : Pointer) {e : Ast.Expr} :
     linitOk dm (σ.bind x (.obj t c p)) t' e = linitOk dm (σ.bind x (.obj t c default)) t' e := by
   rw [← linitOk_erase, PEnv.erase_bind_obj, linitOk_erase]
+
+theorem linitIOk_bind {x : String} {t t' : CType} {c : Bool} (p : Pointer) {i : Ast.Init} :
+    linitIOk dm (σ.bind x (.obj t c p)) t' i = linitIOk dm (σ.bind x (.obj t c default)) t' i := by
+  rw [← linitIOk_erase, PEnv.erase_bind_obj, linitIOk_erase]
 
 /-- The objects a block of the fragment declares have a positive size
 that a `ptrdiff_t` holds (§6.2.6.1p2, §6.5.6p9). -/
