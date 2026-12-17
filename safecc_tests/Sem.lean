@@ -648,7 +648,7 @@ theorem lruni {σ : PEnv} {ps : List Pointer} {m : Mem} {items : List Ast.BlockI
 
 /-- A block that declares no objects. -/
 theorem lblk {m : Mem} {items : List Ast.BlockItem} {t : Option Tgt} {r : LRes}
-    (hb : blockTys items = []) (h : LItemsRun dm σp [] m items t r) :
+    (hb : blockTys σp.stags items = []) (h : LItemsRun dm σp [] m items t r) :
     LExec dm σp m (.compound items) t r := by
   cases t with
   | none => have := LExec.block (dm := dm) (by rw [hb]; rfl) h; rwa [lkill_nil] at this
@@ -712,17 +712,30 @@ def dcl (specs : List Ast.Spec) (ptrs : List (List String)) (x : String) : Ast.D
   .decl specs [⟨.mk ptrs (.ident x), none⟩]
 
 -- §6.7.2p2: the type specifiers name a type in any order
-#guard (ldecl (dcl [.prim "long", .prim "unsigned", .prim "int"] [] "x")).map (·.2.1)
+#guard (ldecl (fun _ => none) (dcl [.prim "long", .prim "unsigned", .prim "int"] [] "x")).map (·.2.1)
   == some (.int .ulong)
-#guard (ldecl (dcl [.prim "int", .qual "const", .prim "short"] [] "x")).map (·.2.2.1)
+#guard (ldecl (fun _ => none) (dcl [.prim "int", .qual "const", .prim "short"] [] "x")).map (·.2.2.1)
   == some true
-#guard ldecl (dcl [.prim "long", .prim "long", .prim "long"] [] "x") |>.isNone
-#guard ldecl (dcl [.prim "signed", .prim "unsigned"] [] "x") |>.isNone
+#guard ldecl (fun _ => none) (dcl [.prim "long", .prim "long", .prim "long"] [] "x") |>.isNone
+#guard ldecl (fun _ => none) (dcl [.prim "signed", .prim "unsigned"] [] "x") |>.isNone
 -- §6.7.6.1p1: `const int *const *p` is a pointer to a `const` pointer to
 -- `const int`, and is not `const`
-#guard (ldecl (dcl [.qual "const", .prim "int"] [["const"], []] "p")).map (·.2.1)
+#guard (ldecl (fun _ => none) (dcl [.qual "const", .prim "int"] [["const"], []] "p")).map (·.2.1)
   == some (.pointer { const := true } (.pointer { const := true } (.int .int)))
-#guard (ldecl (dcl [.qual "const", .prim "int"] [["const"], []] "p")).map (·.2.2.1) == some false
+#guard (ldecl (fun _ => none) (dcl [.qual "const", .prim "int"] [["const"], []] "p")).map (·.2.2.1) == some false
+-- §6.7.2.3p7: `struct S` names the structure type the tag `S` in scope
+-- declares, `const` or not; a tag of a union is not a structure tag
+-- (§6.7.2.3p2), and a tag not in scope is not of the fragment
+#guard (ldecl (fun t => if t = "S" then some (.struct, "S.1") else none)
+  (dcl [.qual "const", .suRef false "S"] [] "x")).map (·.2.1) == some (.composite .struct "S.1")
+#guard (ldecl (fun t => if t = "S" then some (.struct, "S.1") else none)
+  (dcl [.suRef false "S", .qual "const"] [[]] "p")).map (·.2.1)
+  == some (.pointer { const := true } (.composite .struct "S.1"))
+#guard ldecl (fun t => if t = "S" then some (.struct, "S.1") else none)
+  (dcl [.suRef true "S"] [] "x") |>.isNone
+#guard ldecl (fun _ => none) (dcl [.suRef false "S"] [] "x") |>.isNone
+#guard ldecl (fun t => if t = "S" then some (.struct, "S.1") else none)
+  (dcl [.suRef false "S", .prim "int"] [] "x") |>.isNone
 
 -- §6.2.4p6: a block allocates its objects as it is entered, an object
 -- declared without an initializer is indeterminate when its declaration

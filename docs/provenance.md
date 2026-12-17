@@ -1147,6 +1147,10 @@ their own (`safecc/Rv/Timed.lean`) was designed for this project.
   (array declarators), §6.7.9p11
   (initializers of scalars) and §6.8.5.3p1 (`for` with a
   declaration); and with initializer lists of arrays, from §6.7.9p2,
-  p10, p17, p19, p21 and p23, and §6.3.2.3p3 (null pointer constants). The proof of the
+  p10, p17, p19, p21 and p23, and §6.3.2.3p3 (null pointer constants);
+  and with objects of structure and union type, from §6.2.3p1 (the name
+  space of tags), §6.7.2.1, §6.7.2.3p4 and p7 (tags in scope) and
+  §6.7.9p13 (an expression of structure or union type initializes such
+  an object). The proof of the
   allocation of a block's objects was written for this project, after
   `allocObjects` of the core interpreter (`safecc/C/Interp.lean`).
