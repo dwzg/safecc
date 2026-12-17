@@ -143,4 +143,52 @@ def Justified (P : LProg) : Nat → (String → List SV → Mem → Except Err (
       ∀ g vs m v m', call g vs m = .ok (v, m') →
         ∃ f, P.funs g = some f ∧ LCall dm P call' f vs m v m'
 
+/-- The function definitions of the fragment (§6.9.1), in the scope of
+the identifiers `σ`, the function among them (§6.2.1p4): the function
+returns a scalar type (§6.9.1p3); it has at most eight parameters, of
+distinct identifiers (§6.7p3), which may be used in expressions, of
+scalar object types of the fragment whose sizes fit in `ptrdiff_t`
+(`ldeclOk`, §6.9.1p9); and the block items of the body are of the
+fragment with the parameters in scope, as objects (§6.2.1p4, §6.9.1p9),
+and with the return type to which `return` converts (§6.8.6.4p3). -/
+def lfunOk (dm : DataModel) (σ : PEnv) (ret : CType) (params : List (String × CType))
+    (body : List Ast.BlockItem) : Bool :=
+  scalarTy ret && decide (params.length ≤ 8) && decide (params.map (·.1)).Nodup &&
+    params.all (fun xt => scalarTy xt.2 && ldeclOk dm σ xt.1 xt.2) &&
+    litemsOk dm (params.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 false default)) { σ with ret := ret })
+      body
+
+/-- The function definitions of a translation unit of the fragment
+(§6.9p1, §6.9.1), from the identifiers `σ` at file scope: each external
+declaration is the definition of a function with a prototype
+(`lfunDecl`, `lfunOk`) whose identifier has no declaration before it,
+in the scope of the definitions before it and of itself (§6.2.1p4,
+§6.9.1p11). Each function `x` is the function `x` of `PDen.fn`, whose
+frame takes `frame x` (§5.2.4.1). -/
+def lunit (dm : DataModel) (frame : String → Nat) :
+    PEnv → Ast.TransUnit → Option (List (String × LFun))
+  | _, [] => some []
+  | σ, .fn _ specs d [] body :: rest =>
+    match lfunDecl σ.stags specs d with
+    | some (x, ret, params) =>
+      let σ' := σ.bind x (.fn x ret (params.map (·.2)))
+      if (σ.ids x).isNone && lfunOk dm σ' ret params body then
+        (lunit dm frame σ' rest).map fun fs =>
+          (x, { σ := σ', ret, params, body, frame := frame x }) :: fs
+      else none
+    | none => none
+  | _, _ => none
+
+/-- The program of the function definitions `fs`, with the room `room`
+for the frames of the calls in progress (§5.2.4.1). -/
+def LProg.ofList (fs : List (String × LFun)) (room : Nat) : LProg :=
+  { funs := fun g => fs.lookup g, room }
+
+/-- A program returns from `main` the value `v`, with the memory `m'`,
+when it starts with the memory `m` (§5.1.2.2.1, §5.1.2.2.3): for some
+depth of calls, a call of `main` without arguments, with the calls
+meaning what a meaning of the calls at that depth says, returns them. -/
+def LProg.Returns (P : LProg) (m : Mem) (v : SV) (m' : Mem) : Prop :=
+  ∃ d call f, Justified dm P d call ∧ P.funs "main" = some f ∧ LCall dm P call f [] m v m'
+
 end safecc.Front.Sem
