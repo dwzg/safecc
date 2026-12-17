@@ -562,84 +562,6 @@ theorem autoInit_scalar {t : CType} {c' : Bool} {core : Ident} {e : Ast.Expr} {i
     simp [resolveUnions, completeArray, bind, StateT.bind, Except.bind, pure, StateT.pure,
       Except.pure, assignEV_plain, List.forIn_cons, List.forIn_nil] at h
   all_goals obtain ⟨rfl, rfl⟩ := h; exact ⟨h4, rfl⟩
-/-- A declaration of the fragment with an initializer: the elaborator
-binds the identifier, elaborates the initializer in its scope
-(§6.2.1p7) and assigns its converted value to the object. -/
-theorem elabDecl_primI {specs : List Ast.Spec} {ptrs : List (List String)} {x : String} {s s' : Elab.St} {out : List Stmt}
-    {ks : List String} {c : Bool} {k : IntKind}
-    (hp : primSpecs specs = some (ks, c)) (hk : primKind ks = some k)
-    (hq : ptrs.all (·.all (· == "const")) = true) (hl : 2 ≤ s.ids.length)
-    {e : Ast.Expr} {i : Ast.Init} (hi : unbrace i = .expr e)
-    (h : elabDecl (.decl specs [⟨.mk ptrs (.ident x), some i⟩]) s = .ok (out, s')) :
-    ∃ core, core ∉ s.used ∧ s.isGlobalName core = false ∧
-      ∃ n v0 s1 v s2 val s3,
-      elabExpr n e { s with
-        used := core :: s.used
-        ids := bindIds s.ids x (.var core ⟨(ptrDecl (.int k, c) ptrs).1, (ptrDecl (.int k, c) ptrs).2, false⟩ false) } = .ok (v0, s1) ∧
-      rval v0 s1 = .ok (v, s2) ∧
-      convertTo (ptrDecl (.int k, c) ptrs).1 v "initialization" s2 = .ok (val, s3) ∧
-      out = [.expr (.assign (ptrDecl (.int k, c) ptrs).1 (.var core) val)] ∧
-      s' = { s3 with
-        ids := bindIds s3.ids x (.var core ⟨(ptrDecl (.int k, c) ptrs).1, (ptrDecl (.int k, c) ptrs).2, false⟩ false)
-        blocks := addBlock s3.blocks core (ptrDecl (.int k, c) ptrs).1 } := by
-  unfold elabDecl at h
-  simp only [bind, StateT.bind, Except.bind, atFileScope, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure] at h
-  simp only [List.isEmpty_cons, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
-  simp only [StateT.bind] at h
-  obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
-  obtain ⟨rfl, rfl⟩ := elabSpecs_prim hp hk h1
-  have hf : decide (s1.ids.length ≤ 1) = false := by simp; omega
-  simp only [hf, Bool.or_self, Bool.false_eq_true, ↓reduceIte, Option.isSome_none, bne_self_eq_false,
-    reduceCtorEq, Bool.false_and, Bool.not_false, Bool.and_false, 
-    beq_iff_eq, List.forIn_cons, List.forIn_nil] at h
-  simp only [bind, StateT.bind, Except.bind] at h
-  obtain ⟨⟨out', s3⟩, h3, h⟩ := bind_ok.1 h
-  simp only [StateT.pure] at h
-  obtain ⟨rfl, rfl⟩ := h
-  obtain ⟨⟨st, s4⟩, h4, h⟩ := bind_ok.1 h3
-  obtain ⟨⟨di, s5⟩, h5, h4⟩ := bind_ok.1 h4
-  obtain ⟨rfl, rfl⟩ := elabDeclarator_ptrs hq h5
-  rw [ptrQ_fold _ _ _ hq] at h4
-  have hsc := ptrDecl_scalar ptrs (.int k) c rfl
-  generalize ptrDecl (.int k, c) ptrs = tc at h4 hsc ⊢
-  obtain ⟨t, c'⟩ := tc
-  simp only at hsc
-  obtain ⟨f, fs, hids⟩ : ∃ f fs, s5.ids = f :: fs := by
-    cases hi : s5.ids with
-    | nil => rw [hi] at hl; simp at hl
-    | cons f fs => exact ⟨f, fs, rfl⟩
-  have hfn : isFunc t = false := by revert hsc; cases t <;> simp [scalarTy, isFunc]
-  simp only [hfn, Bool.false_eq_true, ↓reduceIte] at h4
-  simp only [StateT.bind] at h4
-  obtain ⟨⟨u, s6⟩, h6, h4⟩ := bind_ok.1 h4
-  cases checkFree_ok h6
-  obtain ⟨⟨core, s7⟩, h7, h4⟩ := bind_ok.1 h4
-  obtain ⟨rfl, hfr⟩ := localName_ok h7
-  obtain ⟨⟨u2, s8⟩, h8, h4⟩ := bind_ok.1 h4
-  simp only [bindId, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure, Except.pure,
-    Except.ok.injEq, Prod.mk.injEq, hids] at h8
-  obtain ⟨-, rfl⟩ := h8
-  simp only [bind, Except.bind] at h4
-  obtain ⟨⟨⟨stmts, ty'⟩, s9⟩, h9, h4⟩ := bind_ok.1 h4
-  obtain ⟨N, v0, s10, v, s11, val, h10, h11, h12, he9⟩ := autoInit_scalar hsc hi h9
-  simp only [Prod.mk.injEq] at he9
-  obtain ⟨rfl, rfl⟩ := he9
-  simp only [bindId, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure, Except.pure] at h4
-  rw [isComplete_scalar hsc] at h4
-  simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, StateT.bind] at h4
-  rw [alignedType_scalar hsc] at h4
-  simp only [StateT.modifyGet, StateT.pure,
-    pure, Except.pure] at h4
-  obtain ⟨rfl, rfl⟩ := h4
-  simp only [Bool.or_eq_false_iff] at hfr
-  simp only [List.nil_append] at h
-  refine ⟨core, by simpa using hfr.1, hfr.2, N, v0, s10, v, s11, val, s9, ?_, h11, h12, ?_⟩
-  · simpa [bindIds, hids] using h10
-  rcases hi9 : s9.ids with _ | ⟨f9, fs9⟩ <;> simp only [hi9] at h <;>
-    rcases hb9 : s9.blocks with _ | ⟨b9, bs9⟩ <;> simp only [hb9] at h <;>
-    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h <;>
-    obtain ⟨rfl, rfl⟩ := h <;>
-    exact ⟨rfl, by simp [bindIds, addBlock]⟩
 /-! ## Initializer lists of arrays (§6.7.9p17–p21)
 
 The elaborator's leaves of a list of expressions for an array of scalars,
@@ -1154,6 +1076,432 @@ theorem elabDecl_auto {specs : List Ast.Spec} {ptrs : List (List String)} {dd : 
     simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h <;>
     obtain ⟨rfl, rfl⟩ := h <;>
     exact ⟨rfl, by simp [bindIds, addBlock]⟩
+
+/-! ## Structure and union types -/
+
+/-- The variables of the loop of `elabSpecs`: the type specifiers so far,
+the type a specifier named, the other specifiers, `const` and `volatile`. -/
+abbrev SpecB := PrimCount × Option QType × SpecInfo × Bool × Bool
+
+theorem constSpecs_cons {x : Ast.Spec} {ss : List Ast.Spec} (h : constSpecs (x :: ss) = true) :
+    x = .qual "const" ∧ constSpecs ss = true := by
+  rw [constSpecs.eq_def] at h
+  split at h <;> simp_all
+
+theorem suSpecs_cons {x : Ast.Spec} {ss : List Ast.Spec} {r : Bool × String × Bool}
+    (h : suSpecs (x :: ss) = some r) :
+    (∃ u tag, x = .suRef u tag ∧ constSpecs ss = true ∧ r = (u, tag, !ss.isEmpty)) ∨
+    (∃ r', x = .qual "const" ∧ suSpecs ss = some r' ∧ r = (r'.1, r'.2.1, true)) := by
+  rw [suSpecs.eq_def] at h
+  split at h
+  · cases h
+  · rename_i u tag ss' heq
+    cases heq
+    split at h
+    · cases h; exact .inl ⟨u, tag, rfl, by assumption, rfl⟩
+    · cases h
+  · rename_i ss' heq
+    cases heq
+    obtain ⟨r', h', rfl⟩ := Option.map_eq_some_iff.1 h
+    exact .inr ⟨r', rfl, h', rfl⟩
+  · cases h
+
+theorem constSpecs_loop {f : Ast.Spec → SpecB → E (ForInStep SpecB)} {s : Elab.St}
+    (hc : ∀ b : SpecB, f (.qual "const") b s = .ok (.yield (b.1, b.2.1, b.2.2.1, true, b.2.2.2.2), s)) :
+    ∀ ss : List Ast.Spec, constSpecs ss = true → ∀ b : SpecB,
+      forIn ss b f s = .ok ((b.1, b.2.1, b.2.2.1, b.2.2.2.1 || !ss.isEmpty, b.2.2.2.2), s)
+  | [], _, b => by simp [pure, StateT.pure, Except.pure]
+  | x :: ss, h, b => by
+    obtain ⟨rfl, h⟩ := constSpecs_cons h
+    simp only [List.forIn_cons, bind, StateT.bind, Except.bind, hc]
+    rw [constSpecs_loop hc ss h]; simp
+
+theorem suSpecs_loop {f : Ast.Spec → SpecB → E (ForInStep SpecB)} {s : Elab.St} {u : Bool}
+    {tag : String} {q : QType}
+    (hc : ∀ b : SpecB, f (.qual "const") b s = .ok (.yield (b.1, b.2.1, b.2.2.1, true, b.2.2.2.2), s))
+    (hs : ∀ b : SpecB, b.2.1 = none →
+      f (.suRef u tag) b s = .ok (.yield (b.1, some q, b.2.2.1, b.2.2.2.1, b.2.2.2.2), s)) :
+    ∀ (specs : List Ast.Spec) (c : Bool), suSpecs specs = some (u, tag, c) → ∀ b : SpecB, b.2.1 = none →
+      forIn specs b f s = .ok ((b.1, some q, b.2.2.1, b.2.2.2.1 || c, b.2.2.2.2), s)
+  | [], _, h, _, _ => by simp [suSpecs] at h
+  | x :: ss, c, h, b, hb => by
+    rcases suSpecs_cons h with ⟨u', tag', rfl, hcs, e⟩ | ⟨⟨u', tag', c'⟩, rfl, h', e⟩ <;>
+      simp only [Prod.mk.injEq] at e <;> obtain ⟨rfl, rfl, rfl⟩ := e
+    · simp only [List.forIn_cons, bind, StateT.bind, Except.bind, hs b hb]
+      rw [constSpecs_loop hc ss hcs]
+    · simp only [List.forIn_cons, bind, StateT.bind, Except.bind, hc]
+      rw [suSpecs_loop hc hs ss c' h' (b.1, b.2.1, b.2.2.1, true, b.2.2.2.2) hb]; simp
+
+/-- Declaration specifiers that name a structure or union type by a tag
+in scope give that type, and nothing else (§6.7.2.1, §6.7.2.3p7–p9,
+§6.7.3). -/
+theorem elabSpecs_su {n : Nat} {specs : List Ast.Spec} {s s' : Elab.St} {info : SpecInfo}
+    {u : Bool} {tag : String} {c : Bool} {ti : TagInfo}
+    (hp : suSpecs specs = some (u, tag, c)) (ht : s.tags.findSome? (·.lookup tag) = some ti)
+    (he : ti.isEnum = false) (hk : ti.kind = (if u then .union else .struct))
+    (h : elabSpecs n specs s = .ok (info, s')) :
+    s' = s ∧ info = { ty := { ty := .composite ti.kind ti.core, const := c } } := by
+  cases n with
+  | zero => rw [elabSpecs] at h; exact absurd h err_ok
+  | succ n =>
+  rw [elabSpecs] at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  rw [suSpecs_loop (q := { ty := .composite ti.kind ti.core }) (fun b => rfl) (fun b hb => ?_) specs c hp _ rfl] at h
+  · simp [pure, StateT.pure, Except.pure, PrimCount.total] at h
+    exact ⟨h.2.symm, h.1.symm⟩
+  · simp [hb, lookupTag, ht, he, hk, get, getThe, MonadStateOf.get, StateT.get, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure]
+
+/-- Without bit-fields in the structure and union types, no object has
+them (§6.7.2.1p10). -/
+theorem hasBitFields_none {s : Elab.St}
+    (hbf : ∀ ci ∈ s.tenv, ∀ m ∈ ci.decl.members, isRunMember m.name = false) :
+    ∀ (n : Nat) (t : CType), hasBitFields s n t = false
+  | 0, _ => by simp [hasBitFields]
+  | n + 1, .array t _ => by simp only [hasBitFields]; exact hasBitFields_none hbf n t
+  | n + 1, .composite k tag => by
+    simp only [hasBitFields]
+    split
+    · rename_i ci hci
+      rw [List.any_eq_false]
+      intro m hm
+      simp [hbf ci (List.mem_of_find?_eq_some hci) m hm, hasBitFields_none hbf n]
+    · rfl
+  | n + 1, .int _ | n + 1, .pointer .. | n + 1, .void | n + 1, .float _ | n + 1, .function .. => by
+    simp [hasBitFields]
+
+theorem bitZero_none {E : TypeEnv}
+    (hbf : ∀ ci ∈ E, ∀ m ∈ ci.decl.members, isRunMember m.name = false) {s : Elab.St}
+    (hE : s.tenv = E) (t : CType) (lv : Expr) :
+    bitZero fuel t lv s = .ok ([], s) := by
+  subst hE
+  rw [show fuel = 99999 + 1 from rfl, bitZero]
+  simp [hasBitFields_none hbf, get, getThe, MonadStateOf.get, StateT.get, bind,
+    StateT.bind, Except.bind, pure, StateT.pure, Except.pure]
+
+theorem isComplete_eq (t : CType) (s : Elab.St) :
+    isComplete t s = .ok ((sizeAlign s.dm s.tenv t).isSome, s) := rfl
+
+theorem alignedType_complete {t : CType} {dm : DataModel} {E : TypeEnv}
+    (h : (sizeAlign dm E t).isSome = true) {s : Elab.St} (hd : s.dm = dm) (hE : s.tenv = E) :
+    alignedType t 0 s = .ok (t, s) := by
+  subst hd hE
+  obtain ⟨⟨sz, a⟩, e⟩ := Option.isSome_iff_exists.1 h
+  simp [alignedType, alignOf, e, get, getThe, MonadStateOf.get,
+    StateT.get, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure]
+
+theorem objTy_isFunc {E : TypeEnv} {t : CType} (h : objTy E t = true) : isFunc t = false := by
+  cases t <;> simp_all [objTy, isFunc]
+
+/-- A declaration without an initializer, in a block, whose specifiers
+give the type `t0` (`hb`), of an object type of the fragment: as
+`elabDecl_prim`, for structure and union types too (§6.2.4p6, §6.7p7). -/
+theorem elabDecl_base {specs : List Ast.Spec} {ptrs : List (List String)} {dd : Ast.DirectDecl}
+    {x : String} {t : CType} {s s' : Elab.St} {out : List Stmt} {t0 : CType} {c0 : Bool}
+    (hb : ∀ n info s1, elabSpecs n specs s = .ok (info, s1) →
+      s1 = s ∧ info = { ty := { ty := t0, const := c0 } })
+    (hq : ptrs.all (·.all (· == "const")) = true) (hl : 2 ≤ s.ids.length)
+    (hdd : ldirect (ptrDecl (t0, c0) ptrs).1 dd = some (x, t))
+    (hot : objTy s.tenv t = true)
+    (hbf : ∀ ci ∈ s.tenv, ∀ m ∈ ci.decl.members, isRunMember m.name = false)
+    (h : elabDecl (.decl specs [⟨.mk ptrs dd, none⟩]) s = .ok (out, s')) :
+    ∃ core, out = [.uninit core t] ∧ core ∉ s.used ∧
+      s.isGlobalName core = false ∧
+      s' = { s with
+        used := core :: s.used
+        ids := bindIds s.ids x (.var core ⟨t, (ptrDecl (t0, c0) ptrs).2, false⟩ false)
+        blocks := addBlock s.blocks core t } := by
+  unfold elabDecl at h
+  simp only [bind, StateT.bind, Except.bind, atFileScope, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure] at h
+  simp only [List.isEmpty_cons, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
+  simp only [StateT.bind] at h
+  obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
+  obtain ⟨rfl, rfl⟩ := hb _ _ _ h1
+  have hf : decide (s1.ids.length ≤ 1) = false := by simp; omega
+  simp only [hf, Bool.or_self, Bool.false_eq_true, ↓reduceIte, Option.isSome_none, bne_self_eq_false,
+    reduceCtorEq, Bool.false_and, Bool.not_false, Bool.and_false,
+    beq_iff_eq, List.forIn_cons, List.forIn_nil] at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  obtain ⟨⟨out', s3⟩, h3, h⟩ := bind_ok.1 h
+  simp only [StateT.pure] at h
+  obtain ⟨rfl, rfl⟩ := h
+  obtain ⟨⟨st, s4⟩, h4, h⟩ := bind_ok.1 h3
+  obtain ⟨⟨di, s5⟩, h5, h4⟩ := bind_ok.1 h4
+  obtain ⟨rfl, rfl⟩ := elabDeclarator_ldirect hq (by rw [ptrQ_fold _ _ _ hq]; exact hdd) h5
+  rw [ptrQ_fold _ _ _ hq] at h4
+  generalize (ptrDecl (t0, c0) ptrs).2 = c' at h4 ⊢
+  obtain ⟨f, fs, hids⟩ : ∃ f fs, s5.ids = f :: fs := by
+    cases hi : s5.ids with
+    | nil => rw [hi] at hl; simp at hl
+    | cons f fs => exact ⟨f, fs, rfl⟩
+  simp only [objTy_isFunc hot, Bool.false_eq_true, ↓reduceIte] at h4
+  simp only [StateT.bind] at h4
+  obtain ⟨⟨u, s6⟩, h6, h4⟩ := bind_ok.1 h4
+  cases checkFree_ok h6
+  obtain ⟨⟨core, s7⟩, h7, h4⟩ := bind_ok.1 h4
+  obtain ⟨rfl, hfr⟩ := localName_ok h7
+  obtain ⟨⟨u2, s8⟩, h8, h4⟩ := bind_ok.1 h4
+  simp only [bindId, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure, Except.pure,
+    Except.ok.injEq, Prod.mk.injEq, hids] at h8
+  obtain ⟨-, rfl⟩ := h8
+  simp only [bitZero_none hbf] at h4
+  simp only [bind, Except.bind] at h4
+  rw [isComplete_eq] at h4
+  cases hsa : (sizeAlign s5.dm s5.tenv t).isSome
+  · simp only [hsa, Bool.not_false, ↓reduceIte] at h4
+    exact absurd h4 err_bind_ok
+  simp only [hsa, Bool.not_true, Bool.false_eq_true, ↓reduceIte, StateT.bind] at h4
+  simp only [alignedType_complete hsa] at h4
+  simp only [modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, StateT.pure,
+    pure, Except.pure] at h4
+  obtain ⟨rfl, rfl⟩ := h4
+  clear h1 h3 h5 h6 h7
+  simp only [Bool.or_eq_false_iff] at hfr
+  simp only [List.nil_append, List.map_nil, List.append_nil] at h
+  rcases hb : s5.blocks with _ | ⟨b, bs⟩ <;> simp only [hb] at h <;>
+    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h <;>
+    obtain ⟨rfl, rfl⟩ := h <;>
+    exact ⟨core, rfl, by simpa using hfr.1, hfr.2, by simp [bindIds, addBlock, hids]⟩
+
+/-- The initialization of a structure or union object with an expression
+of its type: its value, converted as for assignment, is stored in the
+object (§6.7.9p13). -/
+theorem autoInit_comp {k : CompositeKind} {tag : String} {c' : Bool} {core : Ident} {e : Ast.Expr}
+    {s s' : Elab.St} {r : List Stmt × CType}
+    (h : autoInit { ty := .composite k tag, const := c' } (.var core) (.expr e) s = .ok (r, s')) :
+    ∃ n v0 s1 v s2 val, elabExpr n e s = .ok (v0, s1) ∧ rval v0 s1 = .ok (v, s2) ∧
+      convertTo (.composite k tag) v "initialization" s2 = .ok (val, s') ∧
+      r = ([.expr (.assign (.composite k tag) (.var core) val)], .composite k tag) := by
+  unfold autoInit at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  obtain ⟨⟨⟨leaves, used⟩, s3⟩, h1, h⟩ := bind_ok.1 h
+  rw [show fuel = 99999 + 1 from rfl, initObject] at h1
+  simp only [bind, StateT.bind, Except.bind] at h1
+  obtain ⟨⟨v0, s1⟩, h2, h1⟩ := bind_ok.1 h1
+  obtain ⟨⟨v, s2⟩, h3, h1⟩ := bind_ok.1 h1
+  obtain ⟨⟨val, s4⟩, h4, h1⟩ := bind_ok.1 h1
+  simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h1
+  obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h1
+  refine ⟨99999, v0, s1, v, s2, val, h2, h3, ?_⟩
+  obtain ⟨⟨⟨out, ty⟩, s5⟩, h5, h⟩ := bind_ok.1 h
+  simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+  obtain ⟨rfl, rfl⟩ := h
+  simp only [autoStores, bind, StateT.bind] at h5
+  obtain ⟨⟨⟨leaves', picks⟩, s6⟩, h6, h5⟩ := bind_ok.1 h5
+  obtain ⟨h0, rfl⟩ := resolveUnions_none (fun l hl => by simp at hl; subst hl; rfl) h6
+  cases h0
+  simp [completeArray, bind, StateT.bind, Except.bind, pure, StateT.pure,
+      Except.pure, assignEV_plain, List.forIn_cons, List.forIn_nil] at h5
+  obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h5
+  exact ⟨h4, rfl⟩
+
+/-- The initializer `i` of an object of type `t` is the expression `e`:
+for a scalar, perhaps in braces (§6.7.9p11); for a structure or union,
+an expression of its type (§6.7.9p13). -/
+def ExprInit (t : CType) (i : Ast.Init) (e : Ast.Expr) : Prop :=
+  (scalarTy t = true ∧ unbrace i = .expr e) ∨ ((∃ k tag, t = .composite k tag) ∧ i = .expr e)
+
+theorem ExprInit.not_func {t : CType} {i : Ast.Init} {e : Ast.Expr} (h : ExprInit t i e) :
+    isFunc t = false := by
+  rcases h with ⟨ht, -⟩ | ⟨⟨k, tag, rfl⟩, -⟩
+  · cases t <;> simp_all [scalarTy, Elab.isFunc]
+  · rfl
+
+/-- The initialization of a scalar, structure or union object with an
+expression: its value, converted as for assignment, stored in the object
+(§6.7.9p11, p13). -/
+theorem autoInit_expr {t : CType} {c' : Bool} {core : Ident} {e : Ast.Expr} {i : Ast.Init}
+    {s s' : Elab.St} {r : List Stmt × CType} (hi : ExprInit t i e)
+    (h : autoInit { ty := t, const := c' } (.var core) i s = .ok (r, s')) :
+    ∃ n v0 s1 v s2 val, elabExpr n e s = .ok (v0, s1) ∧ rval v0 s1 = .ok (v, s2) ∧
+      convertTo t v "initialization" s2 = .ok (val, s') ∧
+      r = ([.expr (.assign t (.var core) val)], t) := by
+  rcases hi with ⟨ht, hi⟩ | ⟨⟨k, tag, rfl⟩, rfl⟩
+  · exact autoInit_scalar ht hi h
+  · exact autoInit_comp h
+
+/-- A declaration with an initializer that keeps the type of the object,
+in a block, whose specifiers give the type `t0`: as `elabDecl_auto`, for
+structure and union types too (§6.7.9p22, p23). -/
+theorem elabDecl_baseAuto {specs : List Ast.Spec} {ptrs : List (List String)} {dd : Ast.DirectDecl}
+    {x : String} {t : CType} {s s' : Elab.St} {out : List Stmt} {t0 : CType} {c0 : Bool}
+    (hb : ∀ n info s1, elabSpecs n specs s = .ok (info, s1) →
+      s1 = s ∧ info = { ty := { ty := t0, const := c0 } })
+    (hq : ptrs.all (·.all (· == "const")) = true) (hl : 2 ≤ s.ids.length)
+    (hdd : ldirect (ptrDecl (t0, c0) ptrs).1 dd = some (x, t))
+    (hot : objTy s.tenv t = true) {i : Ast.Init}
+    (hA : ∀ (core : Ident) s r s', autoInit { ty := t, const := (ptrDecl (t0, c0) ptrs).2 }
+      (.var core) i s = .ok (r, s') → r.2 = t)
+    (h : elabDecl (.decl specs [⟨.mk ptrs dd, some i⟩]) s = .ok (out, s')) :
+    ∃ core, core ∉ s.used ∧ s.isGlobalName core = false ∧ ∃ stmts s3,
+      autoInit { ty := t, const := (ptrDecl (t0, c0) ptrs).2 } (.var core) i { s with
+        used := core :: s.used
+        ids := bindIds s.ids x (.var core ⟨t, (ptrDecl (t0, c0) ptrs).2, false⟩ false) } =
+        .ok ((stmts, t), s3) ∧
+      out = [seqs stmts] ∧
+      s' = { s3 with
+        ids := bindIds s3.ids x (.var core ⟨t, (ptrDecl (t0, c0) ptrs).2, false⟩ false)
+        blocks := addBlock s3.blocks core t } := by
+  unfold elabDecl at h
+  simp only [bind, StateT.bind, Except.bind, atFileScope, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure] at h
+  simp only [List.isEmpty_cons, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
+  simp only [StateT.bind] at h
+  obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
+  obtain ⟨rfl, rfl⟩ := hb _ _ _ h1
+  have hf : decide (s1.ids.length ≤ 1) = false := by simp; omega
+  simp only [hf, Bool.or_self, Bool.false_eq_true, ↓reduceIte, Option.isSome_none, bne_self_eq_false,
+    reduceCtorEq, Bool.false_and, Bool.not_false, Bool.and_false,
+    beq_iff_eq, List.forIn_cons, List.forIn_nil] at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  obtain ⟨⟨out', s3⟩, h3, h⟩ := bind_ok.1 h
+  simp only [StateT.pure] at h
+  obtain ⟨rfl, rfl⟩ := h
+  obtain ⟨⟨st, s4⟩, h4, h⟩ := bind_ok.1 h3
+  obtain ⟨⟨di, s5⟩, h5, h4⟩ := bind_ok.1 h4
+  obtain ⟨rfl, rfl⟩ := elabDeclarator_ldirect hq (by rw [ptrQ_fold _ _ _ hq]; exact hdd) h5
+  rw [ptrQ_fold _ _ _ hq] at h4
+  generalize (ptrDecl (t0, c0) ptrs).2 = c' at h4 hA ⊢
+  obtain ⟨f, fs, hids⟩ : ∃ f fs, s5.ids = f :: fs := by
+    cases hi : s5.ids with
+    | nil => rw [hi] at hl; simp at hl
+    | cons f fs => exact ⟨f, fs, rfl⟩
+  simp only [objTy_isFunc hot, Bool.false_eq_true, ↓reduceIte] at h4
+  simp only [StateT.bind] at h4
+  obtain ⟨⟨u, s6⟩, h6, h4⟩ := bind_ok.1 h4
+  cases checkFree_ok h6
+  obtain ⟨⟨core, s7⟩, h7, h4⟩ := bind_ok.1 h4
+  obtain ⟨rfl, hfr⟩ := localName_ok h7
+  obtain ⟨⟨u2, s8⟩, h8, h4⟩ := bind_ok.1 h4
+  simp only [bindId, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure, Except.pure,
+    Except.ok.injEq, Prod.mk.injEq, hids] at h8
+  obtain ⟨-, rfl⟩ := h8
+  simp only [bind, Except.bind] at h4
+  obtain ⟨⟨⟨stmts, ty'⟩, s9⟩, h9, h4⟩ := bind_ok.1 h4
+  have hty : ty' = t := hA core _ _ _ h9
+  subst ty'
+  simp only [bindId, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure, Except.pure] at h4
+  simp only [Bool.or_eq_false_iff] at hfr
+  simp only [List.nil_append] at h
+  rcases hi9 : s9.ids with _ | ⟨f9, fs9⟩ <;> simp only [hi9] at h4 <;>
+    simp only [isComplete_eq] at h4
+  all_goals
+    cases hsa : (sizeAlign s9.dm s9.tenv t).isSome
+    · simp only [hsa, Bool.not_false, ↓reduceIte] at h4
+      exact absurd h4 err_bind_ok
+    simp only [hsa, Bool.not_true, Bool.false_eq_true, ↓reduceIte, StateT.bind] at h4
+    simp only [alignedType_complete hsa] at h4
+    simp only [StateT.modifyGet, StateT.pure, pure, Except.pure] at h4
+    obtain ⟨rfl, rfl⟩ := h4
+    refine ⟨core, by simpa using hfr.1, hfr.2, stmts, s9, ?_, ?_⟩
+    · simpa [bindIds, hids] using h9
+    rcases hb9 : s9.blocks with _ | ⟨b9, bs9⟩ <;> simp only [hb9] at h <;>
+      simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h <;>
+      obtain ⟨rfl, rfl⟩ := h <;>
+      exact ⟨rfl, by simp [bindIds, addBlock, hi9]⟩
+
+/-- A declaration with an expression as initializer, in a block, whose
+specifiers give the type `t0`: as `elabDecl_primI`, for structure and
+union types too (§6.2.1p7, §6.7.9p11, p13). -/
+theorem elabDecl_baseI {specs : List Ast.Spec} {ptrs : List (List String)} {x : String}
+    {s s' : Elab.St} {out : List Stmt} {t0 : CType} {c0 : Bool}
+    (hb : ∀ n info s1, elabSpecs n specs s = .ok (info, s1) →
+      s1 = s ∧ info = { ty := { ty := t0, const := c0 } })
+    (hq : ptrs.all (·.all (· == "const")) = true) (hl : 2 ≤ s.ids.length)
+    {e : Ast.Expr} {i : Ast.Init} (hi : ExprInit (ptrDecl (t0, c0) ptrs).1 i e)
+    (h : elabDecl (.decl specs [⟨.mk ptrs (.ident x), some i⟩]) s = .ok (out, s')) :
+    ∃ core, core ∉ s.used ∧ s.isGlobalName core = false ∧
+      ∃ n v0 s1 v s2 val s3,
+      elabExpr n e { s with
+        used := core :: s.used
+        ids := bindIds s.ids x (.var core ⟨(ptrDecl (t0, c0) ptrs).1, (ptrDecl (t0, c0) ptrs).2, false⟩ false) } = .ok (v0, s1) ∧
+      rval v0 s1 = .ok (v, s2) ∧
+      convertTo (ptrDecl (t0, c0) ptrs).1 v "initialization" s2 = .ok (val, s3) ∧
+      out = [.expr (.assign (ptrDecl (t0, c0) ptrs).1 (.var core) val)] ∧
+      s' = { s3 with
+        ids := bindIds s3.ids x (.var core ⟨(ptrDecl (t0, c0) ptrs).1, (ptrDecl (t0, c0) ptrs).2, false⟩ false)
+        blocks := addBlock s3.blocks core (ptrDecl (t0, c0) ptrs).1 } := by
+  unfold elabDecl at h
+  simp only [bind, StateT.bind, Except.bind, atFileScope, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure] at h
+  simp only [List.isEmpty_cons, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
+  simp only [StateT.bind] at h
+  obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
+  obtain ⟨rfl, rfl⟩ := hb _ _ _ h1
+  have hf : decide (s1.ids.length ≤ 1) = false := by simp; omega
+  simp only [hf, Bool.or_self, Bool.false_eq_true, ↓reduceIte, Option.isSome_none, bne_self_eq_false,
+    reduceCtorEq, Bool.false_and, Bool.not_false, Bool.and_false,
+    beq_iff_eq, List.forIn_cons, List.forIn_nil] at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  obtain ⟨⟨out', s3⟩, h3, h⟩ := bind_ok.1 h
+  simp only [StateT.pure] at h
+  obtain ⟨rfl, rfl⟩ := h
+  obtain ⟨⟨st, s4⟩, h4, h⟩ := bind_ok.1 h3
+  obtain ⟨⟨di, s5⟩, h5, h4⟩ := bind_ok.1 h4
+  obtain ⟨rfl, rfl⟩ := elabDeclarator_ptrs hq h5
+  rw [ptrQ_fold _ _ _ hq] at h4
+  generalize ptrDecl (t0, c0) ptrs = tc at h4 hi ⊢
+  obtain ⟨t, c'⟩ := tc
+  simp only at hi
+  obtain ⟨f, fs, hids⟩ : ∃ f fs, s5.ids = f :: fs := by
+    cases hi : s5.ids with
+    | nil => rw [hi] at hl; simp at hl
+    | cons f fs => exact ⟨f, fs, rfl⟩
+  simp only [hi.not_func, Bool.false_eq_true, ↓reduceIte] at h4
+  simp only [StateT.bind] at h4
+  obtain ⟨⟨u, s6⟩, h6, h4⟩ := bind_ok.1 h4
+  cases checkFree_ok h6
+  obtain ⟨⟨core, s7⟩, h7, h4⟩ := bind_ok.1 h4
+  obtain ⟨rfl, hfr⟩ := localName_ok h7
+  obtain ⟨⟨u2, s8⟩, h8, h4⟩ := bind_ok.1 h4
+  simp only [bindId, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure, Except.pure,
+    Except.ok.injEq, Prod.mk.injEq, hids] at h8
+  obtain ⟨-, rfl⟩ := h8
+  simp only [bind, Except.bind] at h4
+  obtain ⟨⟨⟨stmts, ty'⟩, s9⟩, h9, h4⟩ := bind_ok.1 h4
+  obtain ⟨N, v0, s10, v, s11, val, h10, h11, h12, he9⟩ := autoInit_expr hi h9
+  simp only [Prod.mk.injEq] at he9
+  obtain ⟨rfl, hty⟩ := he9
+  subst ty'
+  simp only [bindId, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure, Except.pure] at h4
+  simp only [Bool.or_eq_false_iff] at hfr
+  simp only [List.nil_append] at h
+  rcases hi9 : s9.ids with _ | ⟨f9, fs9⟩ <;> simp only [hi9] at h4 <;>
+    simp only [isComplete_eq] at h4
+  all_goals
+    cases hsa : (sizeAlign s9.dm s9.tenv t).isSome
+    · simp only [hsa, Bool.not_false, ↓reduceIte] at h4
+      exact absurd h4 err_bind_ok
+    simp only [hsa, Bool.not_true, Bool.false_eq_true, ↓reduceIte, StateT.bind] at h4
+    simp only [alignedType_complete hsa] at h4
+    simp only [StateT.modifyGet, StateT.pure, pure, Except.pure] at h4
+    obtain ⟨rfl, rfl⟩ := h4
+    refine ⟨core, by simpa using hfr.1, hfr.2, N, v0, s10, v, s11, val, s9, ?_, h11, h12, ?_⟩
+    · simpa [bindIds, hids] using h10
+    rcases hb9 : s9.blocks with _ | ⟨b9, bs9⟩ <;> simp only [hb9] at h <;>
+      simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h <;>
+      obtain ⟨rfl, rfl⟩ := h <;>
+      exact ⟨rfl, by simp [bindIds, addBlock, hi9]⟩
+
+/-- A declaration of the fragment with an initializer: the elaborator
+binds the identifier, elaborates the initializer in its scope
+(§6.2.1p7) and assigns its converted value to the object. -/
+theorem elabDecl_primI {specs : List Ast.Spec} {ptrs : List (List String)} {x : String} {s s' : Elab.St} {out : List Stmt}
+    {ks : List String} {c : Bool} {k : IntKind}
+    (hp : primSpecs specs = some (ks, c)) (hk : primKind ks = some k)
+    (hq : ptrs.all (·.all (· == "const")) = true) (hl : 2 ≤ s.ids.length)
+    {e : Ast.Expr} {i : Ast.Init} (hi : unbrace i = .expr e)
+    (h : elabDecl (.decl specs [⟨.mk ptrs (.ident x), some i⟩]) s = .ok (out, s')) :
+    ∃ core, core ∉ s.used ∧ s.isGlobalName core = false ∧
+      ∃ n v0 s1 v s2 val s3,
+      elabExpr n e { s with
+        used := core :: s.used
+        ids := bindIds s.ids x (.var core ⟨(ptrDecl (.int k, c) ptrs).1, (ptrDecl (.int k, c) ptrs).2, false⟩ false) } = .ok (v0, s1) ∧
+      rval v0 s1 = .ok (v, s2) ∧
+      convertTo (ptrDecl (.int k, c) ptrs).1 v "initialization" s2 = .ok (val, s3) ∧
+      out = [.expr (.assign (ptrDecl (.int k, c) ptrs).1 (.var core) val)] ∧
+      s' = { s3 with
+        ids := bindIds s3.ids x (.var core ⟨(ptrDecl (.int k, c) ptrs).1, (ptrDecl (.int k, c) ptrs).2, false⟩ false)
+        blocks := addBlock s3.blocks core (ptrDecl (.int k, c) ptrs).1 } :=
+  elabDecl_baseI (fun _ _ _ h1 => elabSpecs_prim hp hk h1) hq hl
+    (.inl ⟨ptrDecl_scalar ptrs _ c rfl, hi⟩) h
 
 theorem ldecl_some {d : Ast.Decl} {x : String} {t : CType} {c : Bool} {i : Option Ast.Init}
     (h : ldecl d = some (x, t, c, i)) : ∃ specs ptrs dd ks c0 k i0,
