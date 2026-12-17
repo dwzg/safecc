@@ -59,14 +59,14 @@ structure LProg where
 /-- A parameter declaration of a function definition of the fragment
 (§6.7.6.3, §6.9.1p5): declaration specifiers that name a type
 (`lbase`) and a declarator that is an identifier with pointer
-declarators (`ptrDecl`), the parameter not `const`-qualified. Its
-identifier and type. -/
+declarators whose qualifiers are `const` (`ptrDecl`), the parameter not
+`const`-qualified. Its identifier and type. -/
 def lparam (st : String → Option (CompositeKind × String)) : Ast.Param → Option (String × CType)
   | .mk specs (.mk ptrs (.ident x)) =>
     match lbase st specs with
     | some tc0 =>
       let tc := ptrDecl tc0 ptrs
-      if tc.2 then none else some (x, tc.1)
+      if ptrs.all (·.all (· == "const")) && !tc.2 then some (x, tc.1) else none
     | none => none
   | _ => none
 

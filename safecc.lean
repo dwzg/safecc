@@ -151,6 +151,7 @@ import safecc.Front.Sem.ElabDecl
 import safecc.Front.Sem.ElabLStmt
 import safecc.Front.Sem.Fun
 import safecc.Front.Sem.ElabFun
+import safecc.Front.Sem.ElabFunDef
 import safecc.Front.Wide
 import safecc.Compiler.Registerise
 import safecc.Compiler.RegMem
