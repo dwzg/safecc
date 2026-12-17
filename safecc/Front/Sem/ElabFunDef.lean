@@ -837,21 +837,6 @@ def FunSt (s : Elab.St) (x : String) (c : Ident) (lk : List (String × Ident × 
            labels := [], gotos := [], loops := 0, switches := [], va := none, registers := [],
            inlBad := none, counts := [] }
 
-/-- The function definitions of the fragment (§6.9.1), in the scope of
-the identifiers `σ`, the function among them (§6.2.1p4): the function
-returns a scalar type (§6.9.1p3); it has at most eight parameters, of
-distinct identifiers (§6.7p3), which may be used in expressions, of
-scalar object types of the fragment whose sizes fit in `ptrdiff_t`
-(`ldeclOk`, §6.9.1p9); and the block items of the body are of the
-fragment with the parameters in scope, as objects (§6.2.1p4, §6.9.1p9),
-and with the return type to which `return` converts (§6.8.6.4p3). -/
-def lfunOk (dm : DataModel) (σ : PEnv) (ret : CType) (params : List (String × CType))
-    (body : List Ast.BlockItem) : Bool :=
-  scalarTy ret && decide (params.length ≤ 8) && decide (params.map (·.1)).Nodup &&
-    params.all (fun xt => scalarTy xt.2 && ldeclOk dm σ xt.1 xt.2) &&
-    litemsOk dm (params.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 false default)) { σ with ret := ret })
-      body
-
 /-- The objects in scope at file scope are objects of the program: their
 core names are those of objects with static storage duration (§6.2.4p3). -/
 def FileObjs (σ : PEnv) (s : Elab.St) : Prop :=
