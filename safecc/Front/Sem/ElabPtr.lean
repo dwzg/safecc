@@ -877,6 +877,15 @@ theorem pty_wf : ∀ (e : Ast.Expr) {c : Cl}, pty dm σ e = some c → c.WF σ.t
   | .const (.kw _), _, h | .const (.ident _), _, h | .const (.float _), _, h
   | .const (.str ..), _, h | .const (.punct _), _, h => by simp [pty] at h
 
+/-- What the elaborator has of the program (translation phase 8,
+§5.1.1.2): the objects and functions declared and defined, the
+identifiers with linkage (§6.2.2), the structure and union types, and
+the translation unit. -/
+def progOf (s : Elab.St) :
+    Array GlobalObj × Array FunSig × Array FunDef × Array Nat × List (String × Ident × Bool) ×
+      Array CompositeDef × Bool × Nat × Bool :=
+  (s.objs, s.funSigs, s.funs, s.funUnits, s.links, s.composites, s.ld, s.unit, s.multi)
+
 /-- What the elaboration of an expression keeps of the elaborator's
 state. -/
 structure PKeeps (s s' : Elab.St) : Prop where
@@ -898,15 +907,18 @@ structure PKeeps (s s' : Elab.St) : Prop where
   glob : ∀ c, s.isGlobalName c = true → s'.isGlobalName c = true
   /-- The structure, union and enumeration tags in scope. -/
   tags : s'.tags = s.tags
+  /-- What the elaborator has of the program. -/
+  prog : progOf s' = progOf s
 
 theorem PKeeps.refl (s : Elab.St) : PKeeps s s :=
-  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h, rfl⟩
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h, rfl, rfl⟩
 
 theorem PKeeps.trans {s1 s2 s3 : Elab.St} (h1 : PKeeps s1 s2) (h2 : PKeeps s2 s3) : PKeeps s1 s3 :=
   ⟨h2.ids.trans h1.ids, h2.dm.trans h1.dm, h2.blocks.trans h1.blocks, h2.guard.trans h1.guard,
     h2.tenv.trans h1.tenv, h2.flex.trans h1.flex,
     h2.memberQuals.trans h1.memberQuals, h2.swk.trans h1.swk, h2.ret.trans h1.ret,
-    fun c h => h2.used c (h1.used c h), fun c h => h2.glob c (h1.glob c h), h2.tags.trans h1.tags⟩
+    fun c h => h2.used c (h1.used c h), fun c h => h2.glob c (h1.glob c h), h2.tags.trans h1.tags,
+    h2.prog.trans h1.prog⟩
 
 /-- Values `vs` of the types `ts`, one each. -/
 def FitsAll (dm : DataModel) : List CType → List SV → Prop
@@ -1316,12 +1328,12 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
             cases st
             · simp only [Bool.false_eq_true, ↓reduceIte, StateT.pure, pure, Except.pure] at he
               cases he
-              exact ⟨⟨rfl, hq, rfl, hv, rfl, rfl, hcq⟩, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h, rfl⟩⟩
+              exact ⟨⟨rfl, hq, rfl, hv, rfl, rfl, hcq⟩, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h, rfl, rfl⟩⟩
             · simp only [↓reduceIte, noteRef, StateT.bind, modify, modifyGet,
                 MonadStateOf.modifyGet, StateT.modifyGet, StateT.pure, pure, Except.pure, bind,
                 Except.bind] at he
               cases he
-              exact ⟨⟨rfl, hq, rfl, hv, rfl, rfl, hcq⟩, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h, rfl⟩⟩
+              exact ⟨⟨rfl, hq, rfl, hv, rfl, rfl, hcq⟩, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h, rfl, rfl⟩⟩
           obtain ⟨⟨h1, h2, h3, h4, h5, h6, h7⟩, hk⟩ := hv0
           refine ⟨hk, h5, h6, h3, h2, h7, h4, ?_⟩
           rw [h1]
