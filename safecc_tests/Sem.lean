@@ -998,8 +998,13 @@ def lobjsOf (src : String) : Option (List (String × Bool)) :=
 -- a declaration of a function defined before, then a second definition (§6.9p3)
 #guard lunitOf "int g(void) { return 1; } int g(void); int g(void) { return 2; }
   int main(void) { return g(); }" == none
--- casts are outside the fragment
-#guard lunitOf "int main(void) { long s = 1; return (int)s; }" == none
+-- casts (§6.5.4)
+#guard lunitOf "int main(void) { long s = 1; return (int)s; }" == some ["main"]
+#guard lunitOf "int main(void) { int x = 3; unsigned char *p = (unsigned char *)&x;
+  return *p - 3; }" == some ["main"]
+#guard lunitOf "int main(void) { int *p = (int *)0; return p == (int *)0; }" == some ["main"]
+-- a cast of a pointer to an integer is outside the fragment
+#guard lunitOf "int main(void) { int x; return (int)(long)&x; }" == none
 -- objects with static storage duration (§6.9.2)
 #guard lunitOf "int x = 3; int main(void) { return x - 3; }" == some ["main"]
 #guard lobjsOf "int x = 3; int main(void) { return x - 3; }" == some [("x", true)]
@@ -1047,5 +1052,56 @@ def initOf (src : String) : Option (List (Nat × Int)) :=
 #guard initOf "struct s { char a; char m; };
   unsigned long x = (unsigned long)&((struct s *)0)->m; int main(void) { return 0; }"
   == some [(0, 1)]
+
+/-! ## Casts -/
+
+/-- The type name of the specifiers `ks` with `n` pointer declarators. -/
+def tn (ks : List String) (n : Nat := 0) : Ast.TypeName :=
+  .mk (ks.map .prim) (.mk (List.replicate n []) .none)
+def cast (t : Ast.TypeName) (e : Ast.Expr) : Ast.Expr := .cast t e
+
+-- §6.5.4p5, §6.3.1.3: a value of the integer type the type name names
+#guard qty dm σp (cast (tn ["long"]) (idx a (c 0))) matches some (.rv (.int .long))
+#guard qrun1 (cast (tn ["long"]) (idx a (c 0))) (c 0) matches some (.ok (10, 0))
+-- §6.3.1.3p2: modulo the width of an unsigned type
+#guard qrun1 (cast (tn ["unsigned", "char"]) (c 300)) (c 0) matches some (.ok (44, 0))
+-- §6.3.1.3p3: the implementation's choice, modulo the width
+#guard qrun1 (cast (tn ["signed", "char"]) (c 200)) (c 0) matches some (.ok (-56, 0))
+-- §6.3.1.2p1: to `_Bool`, 1 unless the value is 0
+#guard qrun1 (cast (tn ["_Bool"]) (idx a (c 2))) (c 0) matches some (.ok (1, 0))
+-- the operand's side effects happen, once
+#guard qrun1 (cast (tn ["short"]) (.postfix false (idx a (c 0)))) (idx a (c 0))
+  matches some (.ok (10, 11))
+-- §6.3.2.3p7: a pointer to an object type converted to another is the
+-- same pointer: `p` points to `a[1]`
+#guard qrun1 (cast (tn ["unsigned", "char"] 1) p) (c 0) matches some (.ok (4, 0))
+#guard qrun1 (deref (cast (tn ["int"] 1) ps)) (c 0) matches some (.ok (5, 0))
+#guard qrun1 (deref (cast (tn ["unsigned", "char"] 1) (addr (idx a (c 1))))) (c 0)
+  matches some (.ok (20, 0))
+-- undefined where it is not correctly aligned for the type it points to
+#guard qrun1 (cast (tn ["int"] 1) (bin .add (cast (tn ["unsigned", "char"] 1) p) (c 1))) (c 0)
+  matches some (.error .misaligned)
+-- a pointer to a structure, through a tag in scope (§6.7.2.3p7):
+-- `((struct S *)&s.x)->y[1]`
+def σs : PEnv := { σp with stags := fun t => if t == "S" then some (.struct, "S") else none }
+def sp : Ast.TypeName := .mk [.suRef false "S"] (.mk [[]] .none)
+#guard (match qval dm σs sm.1 (idx (arw (cast sp (addr (mem s' "x"))) "y") (c 1)) with
+  | .ok (.int 8, _, _) => true
+  | _ => false)
+-- a tag that is not in scope
+#guard qty dm σp (cast sp (addr (mem s' "x"))) matches none
+-- §6.3.2.3p3: the null pointer constant `0` converted to a pointer type
+#guard qty dm σp (cast (tn ["int"] 1) (c 0)) matches some (.rv (.pointer _ (.int .int)))
+#guard (match qval dm σp sm.1 (cast (tn ["int"] 1) (c 0)) with
+  | .ok (.ptr q, _, _) => q == Pointer.null
+  | _ => false)
+-- outside the fragment: another integer to a pointer, a pointer to an
+-- integer (§6.3.2.3p5, p6), a cast to `void`, to a structure, or to a
+-- `volatile` type
+#guard qty dm σp (cast (tn ["int"] 1) (c 1)) matches none
+#guard qty dm σp (cast (tn ["long"]) p) matches none
+#guard qty dm σp (cast (tn ["void"]) (c 0)) matches none
+#guard qty dm σp (cast (.mk [.suRef false "S"] (.mk [] .none)) s') matches none
+#guard qty dm σp (cast (.mk [.prim "int"] (.mk [["volatile"]] .none)) p) matches none
 
 end SemTests
