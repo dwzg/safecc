@@ -621,19 +621,24 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      constants (`ldirect`, §6.7.6.2p1, p3), with `const` qualifiers,
      without an initializer or, for an integer, a pointer, a structure
      or a union, with an expression, which may be enclosed in braces
-     if it initializes a scalar (`ldecl`, `unbrace`, §6.7.9p11, p13), or, for an array of integers or pointers, with a list
-     of at most as many expressions as it has elements, without
-     designators, each of which may be in braces (`listExprs`,
-     §6.7.9p2, p17). A block allocates its
+     if it initializes a scalar (`ldecl`, `unbrace`, §6.7.9p11, p13),
+     or, for an array of integers or pointers or a structure whose
+     members are integers or pointers, with a list of at most as many
+     expressions as it has elements or members, without designators,
+     each of which may be in braces (`listExprs`, §6.7.9p2, p17). A block allocates its
      objects as it is entered, from its beginning or by a jump to a
      label in it, and ends their lifetimes as it ends (`lalloc`,
      `lkill`, §6.2.4p6); an object without an initializer is
      indeterminate each time its declaration is reached (`lundef`), one
      with an initializer gets the value of the expression, converted as
      for simple assignment (`linit`, §6.7.9p11); a list stores zero in
-     the elements it leaves out (§6.7.9p10, p21) and then its
-     expressions in the first elements, in order (`linitI`, §6.7.9p17,
-     p19). The standard leaves the evaluations of the expressions of a
+     the elements or members it leaves out (§6.7.9p10, p21) and then
+     its expressions in the first elements or members, in order
+     (`linitI`, `lmzeros`, `lminits`, §6.7.9p17, p19). The members of a
+     structure have distinct names and lie one after the other without
+     overlap (`StructLayout`, §6.7.2.1p15), as the layout of the core
+     semantics has them; the proof assumes this of the structure types,
+     as it assumes their sizes. The standard leaves the evaluations of the expressions of a
      list indeterminately sequenced (§6.7.9p23); the semantics takes the
      order the elaborator gives (`autoStores`), which is one of those
      the standard allows; the identifier denotes

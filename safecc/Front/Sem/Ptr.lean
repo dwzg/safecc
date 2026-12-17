@@ -65,6 +65,16 @@ structure PEnv where
   the type each declares (§6.2.3p1, §6.7.2.3p4, p7). -/
   stags : String → Option (CompositeKind × String) := fun _ => none
 
+/-- The layout of a structure type as the fragment has it: an offset for
+each member; the members have distinct names (§6.2.3p1, §6.7p3); and
+each member lies before the next, so that no two overlap (§6.7.2.1p15).
+-/
+def StructLayout (dm : DataModel) (E : TypeEnv) (ci : CompositeInfo) : Prop :=
+  ci.offsets.length = ci.decl.members.length ∧ (ci.decl.members.map (·.name)).Nodup ∧
+  ∀ (i j : Nat) (a b : Member × Nat), (ci.decl.members.zip ci.offsets)[i]? = some a →
+    (ci.decl.members.zip ci.offsets)[j]? = some b → i < j →
+    a.2 + (sizeAlign dm E a.1.ty).elim 0 (·.1) ≤ b.2
+
 /-- The object types of the fragment, for the structure and union types
 `E`: integer types, pointers to them that are not `volatile`, arrays of
 a known positive length of them, and complete structure and union types

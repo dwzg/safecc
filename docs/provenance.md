@@ -1151,6 +1151,8 @@ their own (`safecc/Rv/Timed.lean`) was designed for this project.
   and with objects of structure and union type, from §6.2.3p1 (the name
   space of tags), §6.7.2.1, §6.7.2.3p4 and p7 (tags in scope) and
   §6.7.9p13 (an expression of structure or union type initializes such
-  an object). The proof of the
+  an object); and with initializer lists of structures, from §6.7.9p17,
+  p10 and p21, §6.7.2.1p15 (members in order, without overlap) and
+  §6.2.3p1 and §6.7p3 (distinct member names). The proof of the
   allocation of a block's objects was written for this project, after
   `allocObjects` of the core interpreter (`safecc/C/Interp.lean`).

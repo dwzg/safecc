@@ -560,7 +560,7 @@ theorem PAgrees.push {s s' : Elab.St} (h : PAgrees dm σ s ctx env)
       obtain ⟨core, q, st, h1, h2⟩ := h.taken x t c p hx hot
       exact ⟨core, q, st, by rw [hi, key]; exact h1, by rw [hu, hgl]; exact h2⟩,
     by rw [hi]; exact List.cons_ne_nil _ _, fun tg k c h' => by
-      rw [htg]; exact h.stag tg k c h'⟩
+      rw [htg]; exact h.stag tg k c h', by rw [hd]; exact h.lay⟩
 
 theorem inBlockP_ok {p : E (List Stmt)} {Q : List Stmt → Prop} {s s' : Elab.St} {cs : Stmt}
     (ha : PAgrees dm σ s ctx env)

@@ -410,9 +410,32 @@ def linits (σ : PEnv) (t : CType) (p : Pointer) : Nat → List Ast.Expr → Mem
     let m ← lstore dm σ m t (lelem dm σ t p i) fun m => qval dm σ m e
     linits σ t p (i + 1) es m
 
+/-- The member at offset `o` of the structure at `p` (§6.5.2.3p3,
+§6.7.2.1p15). -/
+def lmem (p : Pointer) (o : Nat) : Mem → Except Err (SV × Mem × BFoot) :=
+  qmap (fun m => .ok (.ptr p, m, {})) fun _ v =>
+    .ok (.ptr { v.toPtr with addr := (v.toPtr.addr + o) % 2 ^ (8 * dm.sizeofPointer) })
+
+/-- The members `mos`, each with its offset, of the structure at `p` get
+the value zero, in order (§6.7.9p10, p21). -/
+def lmzeros (σ : PEnv) (p : Pointer) : List (Member × Nat) → Mem → Except Err Mem
+  | [], m => .ok m
+  | (mb, o) :: mos, m => do
+    let m ← lstore dm σ m mb.ty (lmem dm p o) fun m => .ok (lzero mb.ty, m, {})
+    lmzeros σ p mos m
+
+/-- The first members `mos` of the structure at `p` are initialized with
+the expressions `es`, in order (§6.7.9p17). -/
+def lminits (σ : PEnv) (p : Pointer) : List (Member × Nat) → List Ast.Expr → Mem → Except Err Mem
+  | (mb, o) :: mos, e :: es, m => do
+    let m ← lstore dm σ m mb.ty (lmem dm p o) fun m => qval dm σ m e
+    lminits σ p mos es m
+  | _, _, m => .ok m
+
 /-- The initialization of the object of type `t` at `p` with the
 initializer `i`. An expression initializes it as `linit` says. A list
-of `k` expressions initializes the first `k` elements of an array, in
+of `k` expressions initializes the first `k` elements of an array, or
+the first `k` members of a structure, in
 order (§6.7.9p17, p19), and the others are initialized as objects with
 static storage duration, with zero (§6.7.9p10, p21); as the
 implementation does, before the elements of the list. The evaluations of
@@ -425,6 +448,12 @@ def linitI (σ : PEnv) (m : Mem) (t : CType) (p : Pointer) : Ast.Init → Except
     | .array elem len, some es => do
       let m ← lzeros dm σ elem p (List.range' es.length (len - es.length)) m
       linits dm σ elem p 0 es m
+    | .composite .struct tag, some es =>
+      match σ.tags.find? .struct tag with
+      | some ci => do
+        let m ← lmzeros dm σ p ((ci.decl.members.zip ci.offsets).drop es.length) m
+        lminits dm σ p (ci.decl.members.zip ci.offsets) es m
+      | none => .ok m
     | _, _ => .ok m
 
 /-- Whether the expression `e` may initialize an object of type `t`
@@ -444,13 +473,21 @@ def linitOk (σ : PEnv) (t : CType) (e : Ast.Expr) : Bool :=
 /-- Whether the initializer `i` may initialize an object of type `t`: an
 expression as `linitOk` says, or a list of at least one and at most as
 many expressions as an array of scalars has elements, each of which may
-initialize an element (§6.7.9p2, p11, p17). -/
+initialize an element, or as a structure whose members are scalars has
+members, each of which may initialize its member (§6.7.9p2, p11, p17). -/
 def linitIOk (σ : PEnv) (t : CType) : Ast.Init → Bool
   | .expr e => linitOk dm σ t e
   | .list items _ =>
     match t, listExprs items with
     | .array elem len, some es =>
       scalarTy elem && !es.isEmpty && decide (es.length ≤ len) && es.all (linitOk dm σ elem)
+    | .composite .struct tag, some es =>
+      match σ.tags.find? .struct tag with
+      | some ci =>
+        ci.decl.members.all (fun mb => scalarTy mb.ty && objTy σ.tags mb.ty) && !es.isEmpty &&
+          decide (es.length ≤ ci.decl.members.length) &&
+          (ci.decl.members.zip es).all fun (mb, e) => linitOk dm σ mb.ty e
+      | none => false
     | _, _ => false
 
 /-- A `for` statement whose first clause is a declaration, as the block

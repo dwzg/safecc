@@ -921,6 +921,8 @@ structure PAgrees (dm : DataModel) (σ : PEnv) (s : Elab.St) (ctx : Ctx Stmt) (e
   elaborator (§6.2.3p1, §6.7.2.3p4). -/
   stag : ∀ tg k c, σ.stags tg = some (k, c) →
     s.tags.findSome? (·.lookup tg) = some { isEnum := false, kind := k, core := c }
+  /-- The structure types have the layout `StructLayout` says. -/
+  lay : ∀ tag ci, σ.tags.find? .struct tag = some ci → StructLayout s.dm σ.tags ci
 
 theorem PAgrees.keep {s s' : Elab.St} (h : PAgrees dm σ s ctx env) (hk : PKeeps s s') :
     PAgrees dm σ s' ctx env :=
@@ -932,7 +934,7 @@ theorem PAgrees.keep {s s' : Elab.St} (h : PAgrees dm σ s ctx env) (hk : PKeeps
     fun x t c p hx ht => by
       obtain ⟨core, q, st, h1, h2⟩ := h.taken x t c p hx ht
       exact ⟨core, q, st, by rw [hk.ids]; exact h1, h2.imp (hk.used core) (hk.glob core)⟩,
-    by rw [hk.ids]; exact h.scope, fun tg k c h' => by rw [hk.tags]; exact h.stag tg k c h'⟩
+    by rw [hk.ids]; exact h.scope, fun tg k c h' => by rw [hk.tags]; exact h.stag tg k c h', by rw [hk.dm]; exact h.lay⟩
 
 /-- What the elaborator gives for an expression of the fragment of the
 classification `c`: an lvalue that evaluates to the pointer to its
