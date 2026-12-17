@@ -2133,14 +2133,19 @@ theorem constFree_erase {n : Nat} {t : CType} : constFree σ.erase n t = constFr
 /-- The types of expressions do not depend on where objects are
 (§6.5.1p2). -/
 theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
-  induction e using qty.induct (dm := dm) (σ := σ) <;>
+  induction e using qty.induct (dm := dm) (σ := σ)
+    (motive_2 := fun as ts => qtyArgs dm σ.erase as ts = qtyArgs dm σ as ts) <;>
     first
     | (rw [qty, qty]; simp_all [PDen.erase, constFree_erase]; done)
+    | rfl
+    | (simp only [qtyArgs]; simp_all; done)
+    | (rw [qtyArgs.eq_def, qtyArgs.eq_def]; split <;> simp_all; done)
+    -- the arguments of a call, but for the shapes above
+    | (rename_i as ts _ _; cases as <;> cases ts <;> simp_all [qtyArgs]; done)
     | (rw [qty.eq_def, qty.eq_def]; try (split <;> simp_all))
   -- an identifier that denotes a function
-  rename_i x _ _ _ _
-  generalize σ.ids x = o at *
-  rcases o with _ | ⟨⟩ <;> simp_all [PDen.erase]
+  all_goals (split <;> (try rfl) <;> rename_i heq <;> simp only [Option.map_eq_some_iff] at heq <;>
+    obtain ⟨d, hd, he⟩ := heq <;> cases d <;> simp_all [PDen.erase])
 
 theorem peffOk_erase : peffOk dm σ.erase = peffOk dm σ := by
   funext e; simp [peffOk, qty_erase]

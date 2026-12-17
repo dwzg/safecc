@@ -17,23 +17,26 @@ namespace safecc.Front.Sem
 open safecc.C safecc.C.Interp safecc.Front.Elab
 
 /-- The arguments `args` of a call as the elaborator gives them for the
-parameters `ps`, the first numbered `i`: each argument, its value, then
-that converted to the type of its parameter (§6.5.2.2p7). -/
-def ArgsOf : List Ast.Expr → List CType → Nat → Elab.St → List Expr → Elab.St → Prop
+parameters `ps`, the first numbered `i`: each argument, elaborated with
+less fuel than `N`, its value, then that converted to the type of its
+parameter (§6.5.2.2p7). -/
+def ArgsOf (N : Nat) : List Ast.Expr → List CType → Nat → Elab.St → List Expr → Elab.St → Prop
   | [], [], _, s, es, s' => es = [] ∧ s' = s
-  | a :: as, p :: ps, i, s, es, s' => ∃ n v0 s1 v s2 e s3 es',
+  | a :: as, p :: ps, i, s, es, s' => ∃ n < N, ∃ v0 s1 v s2 e s3 es',
     elabExpr n a s = .ok (v0, s1) ∧ rval v0 s1 = .ok (v, s2) ∧
-    convertTo p v s!"argument {i}" s2 = .ok (e, s3) ∧ es = e :: es' ∧ ArgsOf as ps (i + 1) s3 es' s'
+    convertTo p v s!"argument {i}" s2 = .ok (e, s3) ∧ es = e :: es' ∧
+      ArgsOf N as ps (i + 1) s3 es' s'
   | _, _, _, _, _, _ => False
 
-theorem elabArgs_ok : ∀ (args : List Ast.Expr) (ps : List CType) (n i : Nat) (s s' : Elab.St)
-    (es : List Expr), elabArgs n args ps i s = .ok (es, s') → ArgsOf args ps i s es s'
-  | _, _, 0, i, s, s', es, h => by rw [elabArgs] at h; exact absurd h err_ok
-  | [], [], n + 1, i, s, s', es, h => by
+theorem elabArgs_ok {N : Nat} : ∀ (args : List Ast.Expr) (ps : List CType) (n i : Nat)
+    (s s' : Elab.St) (es : List Expr), n ≤ N → elabArgs n args ps i s = .ok (es, s') →
+    ArgsOf N args ps i s es s'
+  | _, _, 0, i, s, s', es, _, h => by rw [elabArgs] at h; exact absurd h err_ok
+  | [], [], n + 1, i, s, s', es, _, h => by
     rw [elabArgs] at h <;> try (intro h; cases h)
     simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
     exact ⟨h.1.symm, h.2.symm⟩
-  | a :: as, p :: ps, n + 1, i, s, s', es, h => by
+  | a :: as, p :: ps, n + 1, i, s, s', es, hn, h => by
     rw [elabArgs] at h
     simp only [bind, StateT.bind, Except.bind] at h
     obtain ⟨⟨v0, s1⟩, h1, h⟩ := bind_ok.1 h
@@ -42,10 +45,11 @@ theorem elabArgs_ok : ∀ (args : List Ast.Expr) (ps : List CType) (n i : Nat) (
     obtain ⟨⟨es', s4⟩, h4, h⟩ := bind_ok.1 h
     simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
-    exact ⟨n, v0, s1, v, s2, e, s3, es', h1, h2, h3, rfl, elabArgs_ok as ps n (i + 1) s3 _ es' h4⟩
-  | [], _ :: _, n + 1, _, _, _, _, h => by
+    exact ⟨n, by omega, v0, s1, v, s2, e, s3, es', h1, h2, h3, rfl,
+      elabArgs_ok as ps n (i + 1) s3 _ es' (by omega) h4⟩
+  | [], _ :: _, n + 1, _, _, _, _, _, h => by
     unfold elabArgs at h; exact absurd h err_ok
-  | _ :: _, [], n + 1, _, _, _, _, h => by
+  | _ :: _, [], n + 1, _, _, _, _, _, h => by
     unfold elabArgs at h; exact absurd h err_ok
 
 /-- A call of a function with a prototype, not variadic, whose
@@ -58,7 +62,7 @@ theorem elabExpr_call {n : Nat} {f : String} {args : List Ast.Expr} {core : Iden
     (hr : reserved f = false) (hg : s.guard = false) (hlen : args.length = ps.length)
     (h8 : ps.length ≤ 8)
     (he : elabExpr (n + 2) (.call (.ident f) args) s = .ok (v, s')) :
-    ∃ named, ArgsOf args ps 1 { s with refs := core :: s.refs } named s' ∧
+    ∃ named, ArgsOf (n + 2) args ps 1 { s with refs := core :: s.refs } named s' ∧
       v = { e := .call (coreFunType r ps false) (.funcAddr core) named, t := r } := by
   have hid : elabExpr (n + 1) (.ident f) s =
       .ok ({ e := .funcAddr core, t := .function r ps false, fn := true },
@@ -94,6 +98,6 @@ theorem elabExpr_call {n : Nat} {f : String} {args : List Ast.Expr} {core : Iden
   obtain ⟨⟨named, s2⟩, h1, he⟩ := bind_ok.1 he
   simp only [Except.ok.injEq, Prod.mk.injEq] at he
   obtain ⟨rfl, rfl⟩ := he
-  exact ⟨named, elabArgs_ok args ps (n + 1) 1 s1 s2 named h1, rfl⟩
+  exact ⟨named, elabArgs_ok args ps (n + 1) 1 s1 s2 named (by omega) h1, rfl⟩
 
 end safecc.Front.Sem

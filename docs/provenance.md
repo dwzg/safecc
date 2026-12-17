@@ -1112,6 +1112,15 @@ their own (`safecc/Rv/Timed.lean`) was designed for this project.
   (`qmap`, `qbin`, `qseq`, `qstore`), the refinement relations `QR` and
   `QL`, and the proofs were written for this project.
 - **Added:** 2026-12-16.
+- **Extended:** 2026-12-17, with calls of functions with prototypes
+  (`safecc/Front/Sem/ElabCall.lean`), from §6.5.2.2p1, p2, p4, p5, p7
+  and p10 (the call, its arguments converted as by assignment, the
+  sequence point before the call, the body indeterminately sequenced
+  with the caller), §6.5.16.1p1 and p2 and §6.7.6.3p1 and p5; the
+  meaning of each function is a parameter of the semantics
+  (`PEnv.call`), and the relations ask for enough fuel for each run.
+  The combinators `qargsCons` and `qcall` and the proofs were written
+  for this project.
 
 ## The elaborator proved: statements over pointers (`safecc/Front/Sem/PStmt.lean`, `safecc/Front/Sem/ElabPStmt.lean`)
 - **Sources:** ISO/IEC 9899:2017 (N2176): the controlling expression of
