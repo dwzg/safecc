@@ -877,15 +877,17 @@ structure PKeeps (s s' : Elab.St) : Prop where
   /-- The core names of the objects and functions of the program, which
   grow. -/
   glob : ∀ c, s.isGlobalName c = true → s'.isGlobalName c = true
+  /-- The structure, union and enumeration tags in scope. -/
+  tags : s'.tags = s.tags
 
 theorem PKeeps.refl (s : Elab.St) : PKeeps s s :=
-  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h⟩
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h, rfl⟩
 
 theorem PKeeps.trans {s1 s2 s3 : Elab.St} (h1 : PKeeps s1 s2) (h2 : PKeeps s2 s3) : PKeeps s1 s3 :=
   ⟨h2.ids.trans h1.ids, h2.dm.trans h1.dm, h2.blocks.trans h1.blocks, h2.guard.trans h1.guard,
     h2.tenv.trans h1.tenv, h2.flex.trans h1.flex,
     h2.memberQuals.trans h1.memberQuals, h2.swk.trans h1.swk, h2.ret.trans h1.ret,
-    fun c h => h2.used c (h1.used c h), fun c h => h2.glob c (h1.glob c h)⟩
+    fun c h => h2.used c (h1.used c h), fun c h => h2.glob c (h1.glob c h), h2.tags.trans h1.tags⟩
 
 /-- The elaborator's scopes agree with the identifiers of the surface
 semantics, and the core environment with the objects; the elaborator
@@ -915,6 +917,10 @@ structure PAgrees (dm : DataModel) (σ : PEnv) (s : Elab.St) (ctx : Ctx Stmt) (e
       (core ∈ s.used ∨ s.isGlobalName core = true)
   /-- The elaborator is in a function, not at file scope. -/
   scope : s.ids ≠ []
+  /-- A structure or union tag in scope names the same type in the
+  elaborator (§6.2.3p1, §6.7.2.3p4). -/
+  stag : ∀ tg k c, σ.stags tg = some (k, c) →
+    s.tags.findSome? (·.lookup tg) = some { isEnum := false, kind := k, core := c }
 
 theorem PAgrees.keep {s s' : Elab.St} (h : PAgrees dm σ s ctx env) (hk : PKeeps s s') :
     PAgrees dm σ s' ctx env :=
@@ -926,7 +932,7 @@ theorem PAgrees.keep {s s' : Elab.St} (h : PAgrees dm σ s ctx env) (hk : PKeeps
     fun x t c p hx ht => by
       obtain ⟨core, q, st, h1, h2⟩ := h.taken x t c p hx ht
       exact ⟨core, q, st, by rw [hk.ids]; exact h1, h2.imp (hk.used core) (hk.glob core)⟩,
-    by rw [hk.ids]; exact h.scope⟩
+    by rw [hk.ids]; exact h.scope, fun tg k c h' => by rw [hk.tags]; exact h.stag tg k c h'⟩
 
 /-- What the elaborator gives for an expression of the fragment of the
 classification `c`: an lvalue that evaluates to the pointer to its
@@ -1264,12 +1270,12 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
             cases st
             · simp only [Bool.false_eq_true, ↓reduceIte, StateT.pure, pure, Except.pure] at he
               cases he
-              exact ⟨⟨rfl, hq, rfl, hv, rfl, rfl, hcq⟩, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h⟩⟩
+              exact ⟨⟨rfl, hq, rfl, hv, rfl, rfl, hcq⟩, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h, rfl⟩⟩
             · simp only [↓reduceIte, noteRef, StateT.bind, modify, modifyGet,
                 MonadStateOf.modifyGet, StateT.modifyGet, StateT.pure, pure, Except.pure, bind,
                 Except.bind] at he
               cases he
-              exact ⟨⟨rfl, hq, rfl, hv, rfl, rfl, hcq⟩, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h⟩⟩
+              exact ⟨⟨rfl, hq, rfl, hv, rfl, rfl, hcq⟩, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h, rfl⟩⟩
           obtain ⟨⟨h1, h2, h3, h4, h5, h6, h7⟩, hk⟩ := hv0
           refine ⟨hk, h5, h6, h3, h2, h7, h4, ?_⟩
           rw [h1]
