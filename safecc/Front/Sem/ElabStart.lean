@@ -12,6 +12,12 @@ name of `main`; the memory is small (`Small`): each allocation is one
 byte, and each pointer to a function is at its allocation (§6.2.4p2: a
 function exists throughout the execution); and each function of the
 program is the core function at its pointer.
+
+With objects of static storage duration (`startProgram_globals`): each
+object is a fresh, zero-filled, writable allocation of the size of its
+type, distinct from the others and from the functions (§6.2.4p3,
+§6.7.9p10), and the memory of start-up is what storing the constant
+initializers of the objects, in order, gives (`storeAll`).
 -/
 
 namespace safecc.Front.Sem
@@ -60,6 +66,106 @@ def StartInv (F : List (Fun Stmt)) (s : Mem × List (Ident × Pointer) × List A
   (∀ fd ∈ F, ∃ p id, s.2.1.lookup fd.name = some p ∧ p.prov = .alloc id ∧
     (s.2.2.zip F.reverse).lookup id = some fd)
 
+/-- An allocation appends one allocation, alive, of the kind, size (at
+least one byte) and contents asked for, to the memory; its ID is the
+number of earlier allocations (§6.2.4p2, §7.22.3p1). -/
+theorem alloc_eq {m m' : Mem} {k : AllocKind} {sz al : Nat} {ro : Bool} {init : List MemByte}
+    {id : AllocId} (h : m.alloc k sz al ro init = some (m', id)) :
+    ∃ a : Allocation, m'.allocs = m.allocs ++ [a] ∧ id = m.allocs.length ∧ a.kind = k ∧
+      a.size = max sz 1 ∧ a.live = true ∧ a.readOnly = ro ∧
+      a.bytes = (init ++ List.replicate (max sz 1) MemByte.uninit).take (max sz 1) := by
+  unfold Mem.alloc at h
+  dsimp only at h
+  split at h
+  · simp only [Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨_, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  · cases h
+
+/-- What the loop of start-up over the functions keeps, having allocated
+the functions `F` after the allocations `A0` (of the objects with static
+storage duration): the allocations `A0` stay, each later one is of one
+byte, each pointer to a function is at the base of its allocation, after
+`A0` (§6.2.4p2), and each function of `F` is at its pointer, its
+allocation paired with it in the functions of the context. -/
+def StartInvG (A0 : List Allocation) (F : List (Fun Stmt))
+    (s : Mem × List (Ident × Pointer) × List AllocId) : Prop :=
+  (∃ ext, s.1.allocs = A0 ++ ext ∧ ∀ a ∈ ext, a.size = 1) ∧
+  (∀ c p, s.2.1.lookup c = some p →
+    ∃ id a, p.prov = .alloc id ∧ A0.length ≤ id ∧ s.1.allocs[id]? = some a ∧ a.base = p.addr) ∧
+  (∀ fd ∈ F, ∃ p id, s.2.1.lookup fd.name = some p ∧ p.prov = .alloc id ∧
+    (s.2.2.zip F.reverse).lookup id = some fd)
+
+/-- The loop of start-up that allocates the functions `G` (one byte each)
+after the functions `F` keeps `StartInvG`, for functions of distinct
+names (§6.9p3, §6.2.4p2). -/
+theorem forIn_funsG (A0 : List Allocation) :
+    ∀ (G F : List (Fun Stmt)) (s r : Mem × List (Ident × Pointer) × List AllocId),
+    StartInvG A0 F s → ((F ++ G).map (·.name)).Nodup →
+    forIn (G.map (·.name)) s (fun f (s : Mem × List (Ident × Pointer) × List AllocId) =>
+      match s.1.alloc (AllocKind.function f) 1 1 true with
+      | some (m', id) =>
+        Except.ok (ForInStep.yield
+          (m', (f, ({ prov := Provenance.alloc id, addr := m'.allocs[id]!.base } : Pointer))
+            :: s.2.1, id :: s.2.2))
+      | _ => (Except.error Stop.outOfMemory : Except Stop _)) = .ok r →
+    StartInvG A0 (F ++ G) r
+  | [], F, s, r, hi, _, h => by cases h; simpa using hi
+  | g :: G, F, s, r, hi, hn, h => by
+    simp only [List.map_cons, List.forIn_cons] at h
+    split at h
+    · rename_i m' id ha
+      obtain ⟨a, hal, hid, -, hsz, -⟩ := alloc_eq ha
+      obtain ⟨ext, he, hext⟩ := hi.1
+      have hget : m'.allocs[id]? = some a := by
+        rw [hal, hid, List.getElem?_append_right (Nat.le_refl _)]; simp
+      have hget! : m'.allocs[id]! = a := by
+        rw [getElem!_pos m'.allocs id (List.getElem?_eq_some_iff.1 hget).1]
+        exact (List.getElem?_eq_some_iff.1 hget).2
+      have hold : ∀ i b, s.1.allocs[i]? = some b → m'.allocs[i]? = some b ∧ i ≠ id := by
+        intro i b hb
+        have hi := (List.getElem?_eq_some_iff.1 hb).1
+        exact ⟨by rw [hal, List.getElem?_append_left hi]; exact hb,
+          by rw [hid]; exact Nat.ne_of_lt hi⟩
+      have e : F ++ g :: G = (F ++ [g]) ++ G := by simp
+      rw [e] at hn ⊢
+      refine forIn_funsG A0 G (F ++ [g]) _ r ⟨⟨ext ++ [a], by rw [hal, he]; simp, ?_⟩, ?_, ?_⟩ hn h
+      · intro b hb
+        simp only [List.mem_append, List.mem_singleton] at hb
+        rcases hb with hb | rfl
+        · exact hext b hb
+        · rw [hsz]; rfl
+      · intro c p hp
+        simp only [List.lookup_cons] at hp
+        split at hp
+        · cases hp
+          refine ⟨id, a, rfl, ?_, hget, by rw [hget!]⟩
+          rw [hid, he, List.length_append]
+          exact Nat.le_add_right _ _
+        · obtain ⟨i, b, hpi, hle, hb, hbase⟩ := hi.2.1 c p hp
+          exact ⟨i, b, hpi, hle, (hold i b hb).1, hbase⟩
+      · have hnd : ∀ fd ∈ F, fd.name ≠ g.name := by
+          intro fd hfd heq
+          rw [List.map_append, List.map_append] at hn
+          have := (List.nodup_append.1 (List.nodup_append.1 hn).1).2.2
+          exact this _ (List.mem_map_of_mem hfd) _ (by simp) heq
+        intro fd hfd
+        simp only [List.reverse_append, List.reverse_cons, List.reverse_nil, List.nil_append,
+          List.cons_append, List.zip_cons_cons, List.mem_append, List.mem_singleton] at hfd ⊢
+        rcases hfd with hfd | rfl
+        · obtain ⟨p, i, hp, hpi, hl⟩ := hi.2.2 fd hfd
+          obtain ⟨j, b, hpj, -, hb, -⟩ := hi.2.1 _ p hp
+          rw [hpi] at hpj
+          cases hpj
+          refine ⟨p, i, ?_, hpi, ?_⟩
+          · rw [List.lookup_cons, beq_eq_false_iff_ne.2 (hnd fd hfd)]
+            exact hp
+          · rw [List.lookup_cons, beq_eq_false_iff_ne.2 (hold i b hb).2]
+            exact hl
+        · exact ⟨⟨.alloc id, a.base⟩, id, by simp [hget], rfl,
+            by simp⟩
+    · cases h
+
 /-- The loop of start-up that allocates the functions `G` (one byte each)
 after the functions `F` keeps `StartInv`, for functions of distinct
 names (§6.9p3, §6.2.4p2). -/
@@ -73,60 +179,15 @@ theorem forIn_funs :
           (m', (f, ({ prov := Provenance.alloc id, addr := m'.allocs[id]!.base } : Pointer))
             :: s.2.1, id :: s.2.2))
       | _ => (Except.error Stop.outOfMemory : Except Stop _)) = .ok r →
-    StartInv (F ++ G) r
-  | [], F, s, r, hi, _, h => by cases h; simpa using hi
-  | g :: G, F, s, r, hi, hn, h => by
-    simp only [List.map_cons, List.forIn_cons] at h
-    split at h
-    · rename_i m' id ha
-      obtain ⟨a, hal, hid, hsz⟩ := alloc_some ha
-      have hget : m'.allocs[id]? = some a := by
-        rw [hal, hid, List.getElem?_append_right (Nat.le_refl _)]; simp
-      have hget! : m'.allocs[id]! = a := by
-        rw [getElem!_pos m'.allocs id (List.getElem?_eq_some_iff.1 hget).1]
-        exact (List.getElem?_eq_some_iff.1 hget).2
-      have hold : ∀ i b, s.1.allocs[i]? = some b → m'.allocs[i]? = some b ∧ i ≠ id := by
-        intro i b hb
-        have hi := (List.getElem?_eq_some_iff.1 hb).1
-        exact ⟨by rw [hal, List.getElem?_append_left hi]; exact hb,
-          by rw [hid]; exact Nat.ne_of_lt hi⟩
-      have e : F ++ g :: G = (F ++ [g]) ++ G := by simp
-      rw [e] at hn ⊢
-      refine forIn_funs G (F ++ [g]) _ r ⟨?_, ?_, ?_⟩ hn h
-      · intro b hb
-        rw [hal] at hb
-        simp only [List.mem_append, List.mem_singleton] at hb
-        rcases hb with hb | rfl
-        · exact hi.1 b hb
-        · rw [hsz]; rfl
-      · intro c p hp
-        simp only [List.lookup_cons] at hp
-        split at hp
-        · cases hp
-          exact ⟨id, a, rfl, hget, by rw [hget!]⟩
-        · obtain ⟨i, b, hpi, hb, hbase⟩ := hi.2.1 c p hp
-          exact ⟨i, b, hpi, (hold i b hb).1, hbase⟩
-      · have hnd : ∀ fd ∈ F, fd.name ≠ g.name := by
-          intro fd hfd heq
-          rw [List.map_append, List.map_append] at hn
-          have := (List.nodup_append.1 (List.nodup_append.1 hn).1).2.2
-          exact this _ (List.mem_map_of_mem hfd) _ (by simp) heq
-        intro fd hfd
-        simp only [List.reverse_append, List.reverse_cons, List.reverse_nil, List.nil_append,
-          List.cons_append, List.zip_cons_cons, List.mem_append, List.mem_singleton] at hfd ⊢
-        rcases hfd with hfd | rfl
-        · obtain ⟨p, i, hp, hpi, hl⟩ := hi.2.2 fd hfd
-          obtain ⟨j, b, hpj, hb, -⟩ := hi.2.1 _ p hp
-          rw [hpi] at hpj
-          cases hpj
-          refine ⟨p, i, ?_, hpi, ?_⟩
-          · rw [List.lookup_cons, beq_eq_false_iff_ne.2 (hnd fd hfd)]
-            exact hp
-          · rw [List.lookup_cons, beq_eq_false_iff_ne.2 (hold i b hb).2]
-            exact hl
-        · exact ⟨⟨.alloc id, a.base⟩, id, by simp [hget], rfl,
-            by simp⟩
-    · cases h
+    StartInv (F ++ G) r := by
+  intro G F s r hi hn h
+  obtain ⟨⟨ext, he, hext⟩, h2, h3⟩ := forIn_funsG [] G F s r
+    ⟨⟨s.1.allocs, rfl, hi.1⟩, fun c p hp => by
+      obtain ⟨id, a, h1, h2, h3⟩ := hi.2.1 c p hp
+      exact ⟨id, a, h1, Nat.zero_le _, h2, h3⟩, hi.2.2⟩ hn h
+  refine ⟨fun a ha => hext a (by simpa [he] using ha), fun c p hp => ?_, h3⟩
+  obtain ⟨id, a, h1, -, h2, h3⟩ := h2 c p hp
+  exact ⟨id, a, h1, h2, h3⟩
 
 /-- Program start-up (§5.1.2.2.1) for a program of functions of distinct
 names, without objects of static storage duration and without structure
@@ -170,5 +231,404 @@ theorem startProgram_funs {t : Target} {prog : Program} {pf : Platform} {ctx : C
     rw [h1 a ha]
     exact_mod_cast one_le_maxValue hs
   · cases h
+
+/-! ## Program start-up with objects of static storage duration -/
+
+/-- Store the constant initializer `i` into the object at `p` in `m`
+(§6.7.9p4, §6.7.9p10): an integer of its kind's size (§6.2.6.2), or the
+address of an object with static storage duration or of a function, with
+an offset (§6.6p9), looked up first among the objects `gl`, then among the
+functions `fp`. It mirrors the loop of start-up over the initializers. -/
+def storeItem (dm : DataModel) (gl fp : List (Ident × Pointer)) (p : Pointer) (m : Mem) :
+    InitItem → Except UB Mem
+  | .int off k v =>
+    m.storeBytes { p with addr := p.addr + off } (Mem.encodeInt (dm.sizeOf k) (dm.convert k v)) 1
+  | .addr off x delta =>
+    match gl.lookup x <|> fp.lookup x with
+    | some q => m.storeBytes { p with addr := p.addr + off }
+        (Mem.encodePtr dm.sizeofPointer { q with addr := q.addr + delta }) 1
+    | none => .error .invalidDeref
+
+/-- Store the constant initializers `items` of the object at `p`, in
+order (§6.7.9p10, §6.7.9p17): `storeItem` for each. -/
+def storeItems (dm : DataModel) (gl fp : List (Ident × Pointer)) (p : Pointer) :
+    List InitItem → Mem → Except UB Mem
+  | [], m => .ok m
+  | i :: is, m =>
+    match storeItem dm gl fp p m i with
+    | .ok m' => storeItems dm gl fp p is m'
+    | .error u => .error u
+
+/-- Store the constant initializers of the objects with static storage
+duration `G`, one object after another, each at its pointer in `gl`
+(§6.2.4p3, §6.7.9p10): what start-up does after it has allocated the
+objects and the functions. -/
+def storeAll (dm : DataModel) (gl fp : List (Ident × Pointer)) :
+    List GlobalVar → Mem → Except UB Mem
+  | [], m => .ok m
+  | g :: G, m =>
+    match gl.lookup g.name with
+    | some p =>
+      match storeItems dm gl fp p g.init m with
+      | .ok m' => storeAll dm gl fp G m'
+      | .error u => .error u
+    | none => .error .invalidDeref
+
+variable {ctx : Ctx Stmt}
+
+theorem storeItem_small {dm' : DataModel} {gl fp : List (Ident × Pointer)} {p : Pointer} {m m' : Mem}
+    {i : InitItem} (hm : Small dm ctx m) (h : storeItem dm' gl fp p m i = .ok m') :
+    Small dm ctx m' := by
+  cases i with
+  | int => exact hm.store h
+  | addr off x delta =>
+    simp only [storeItem] at h
+    split at h
+    · exact hm.store h
+    · cases h
+
+theorem storeItems_small {dm' : DataModel} {gl fp : List (Ident × Pointer)} {p : Pointer} :
+    ∀ {is : List InitItem} {m m' : Mem}, Small dm ctx m →
+    storeItems dm' gl fp p is m = .ok m' → Small dm ctx m'
+  | [], m, m', hm, h => by cases h; exact hm
+  | i :: is, m, m', hm, h => by
+    simp only [storeItems] at h
+    split at h
+    · rename_i m1 h1
+      exact storeItems_small (storeItem_small hm h1) h
+    · cases h
+
+theorem storeAll_small {dm' : DataModel} {gl fp : List (Ident × Pointer)} :
+    ∀ {G : List GlobalVar} {m m' : Mem}, Small dm ctx m →
+    storeAll dm' gl fp G m = .ok m' → Small dm ctx m'
+  | [], m, m', hm, h => by cases h; exact hm
+  | g :: G, m, m', hm, h => by
+    simp only [storeAll] at h
+    split at h
+    · split at h
+      · rename_i m1 h1
+        exact storeAll_small (storeItems_small hm h1) h
+      · cases h
+    · cases h
+
+/-- The loop of start-up over the initializers of one object computes
+`storeItems`, if each step computes `storeItem`. -/
+theorem forIn_storeItems {gl fp : List (Ident × Pointer)} {p : Pointer} :
+    ∀ (is : List InitItem) (f : InitItem → Mem → Except Stop (ForInStep Mem)) (m m' : Mem),
+    (∀ i m r, f i m = .ok r → ∃ m', r = .yield m' ∧ storeItem dm gl fp p m i = .ok m') →
+    forIn is m f = .ok m' → storeItems dm gl fp p is m = .ok m'
+  | [], f, m, m', _, h => by simp only [List.forIn_nil] at h; cases h; rfl
+  | i :: is, f, m, m', hf, h => by
+    simp only [List.forIn_cons, bind, Except.bind] at h
+    split at h
+    · cases h
+    rename_i r hr
+    obtain ⟨m1, rfl, h1⟩ := hf i m r hr
+    simp only [storeItems, h1]
+    exact forIn_storeItems is f m1 m' hf h
+
+/-- The loop of start-up over the initializers of the objects computes
+`storeAll`, if each step stores the initializers of its object at its
+pointer. -/
+theorem forIn_storeAll {gl fp : List (Ident × Pointer)} :
+    ∀ (G : List GlobalVar) (f : GlobalVar → Mem → Except Stop (ForInStep Mem)) (m m' : Mem),
+    (∀ g m r, f g m = .ok r → ∃ p m', r = .yield m' ∧ gl.lookup g.name = some p ∧
+      storeItems dm gl fp p g.init m = .ok m') →
+    forIn G m f = .ok m' → storeAll dm gl fp G m = .ok m'
+  | [], f, m, m', _, h => by simp only [List.forIn_nil] at h; cases h; rfl
+  | g :: G, f, m, m', hf, h => by
+    simp only [List.forIn_cons, bind, Except.bind] at h
+    split at h
+    · cases h
+    rename_i r hr
+    obtain ⟨p, m1, rfl, hp, h1⟩ := hf g m r hr
+    simp only [storeAll, hp, h1]
+    exact forIn_storeAll G f m1 m' hf h
+
+/-- A loop whose every step leaves the memory alone leaves it alone: the
+marking of read-only objects (§6.7.3p6) when no object is `const`. -/
+theorem forIn_keep {α : Type} :
+    ∀ (l : List α) (f : α → Mem → Except Stop (ForInStep Mem)) (m m' : Mem),
+    (∀ x ∈ l, ∀ m, f x m = .ok (.yield m)) → forIn l m f = .ok m' → m' = m
+  | [], f, m, m', _, h => by simp only [List.forIn_nil] at h; cases h; rfl
+  | x :: l, f, m, m', hf, h => by
+    simp only [List.forIn_cons, bind, Except.bind, hf x List.mem_cons_self] at h
+    exact forIn_keep l f m m' (fun y hy => hf y (List.mem_cons_of_mem _ hy)) h
+
+/-- Without composites, a complete object type has at least one byte
+(§6.2.5p20, §6.5.3.4p2, §6.7.6.2p1: arrays have at least one element). -/
+theorem sizeAlign_pos (hs : PSane dm) :
+    ∀ (t : CType) {sz al : Nat}, sizeAlign dm [] t = some (sz, al) → 0 < sz
+  | .void, _, _, h => by simp [sizeAlign] at h
+  | .int k, _, _, h => by
+    simp only [sizeAlign, Option.some.injEq, Prod.mk.injEq] at h
+    rw [← h.1]; exact hs.sane.pos k
+  | .float k, _, _, h => by
+    cases k <;> simp only [sizeAlign, Option.some.injEq, Prod.mk.injEq] at h <;> omega
+  | .pointer .., _, _, h => by
+    simp only [sizeAlign, Option.some.injEq, Prod.mk.injEq] at h
+    rw [← h.1]; exact hs.ptr
+  | .array t n, _, _, h => by
+    rw [sizeAlign] at h
+    split at h
+    · cases h
+    split at h
+    · rename_i s a ht
+      simp only [Option.some.injEq, Prod.mk.injEq] at h
+      rw [← h.1]
+      exact Nat.mul_pos (by omega) (sizeAlign_pos hs t ht)
+    · cases h
+  | .function .., _, _, h => by simp [sizeAlign] at h
+  | .composite .., _, _, h => by simp [sizeAlign, TypeEnv.find?] at h
+
+/-- The object `g` with static storage duration is, in `m`, at its
+pointer in `gl`: an allocation for an object, alive and writable, of the
+size of its type and zero-filled (§6.2.4p3, §6.7.9p10). -/
+def GlobalAt (dm : DataModel) (gl : List (Ident × Pointer)) (m : Mem) (g : GlobalVar) : Prop :=
+  ∃ p id a sz al, gl.lookup g.name = some p ∧ p.prov = .alloc id ∧ m.allocs[id]? = some a ∧
+    a.base = p.addr ∧ sizeAlign dm [] g.ty = some (sz, al) ∧ a.size = sz ∧
+    a.bytes = List.replicate sz (.byte 0 .empty) ∧ a.kind = .object ∧ a.live = true ∧
+    a.readOnly = false
+
+theorem GlobalAt.mono {gl gl' : List (Ident × Pointer)} {m m' : Mem} {g : GlobalVar}
+    (h : GlobalAt dm gl m g) (hl : gl'.lookup g.name = gl.lookup g.name)
+    (hm : ∀ (i : AllocId) (a : Allocation), m.allocs[i]? = some a → m'.allocs[i]? = some a) :
+    GlobalAt dm gl' m' g := by
+  obtain ⟨p, id, a, sz, al, h1, h2, h3, h4⟩ := h
+  exact ⟨p, id, a, sz, al, hl.trans h1, h2, hm id a h3, h4⟩
+
+/-- What the loop of start-up over the objects with static storage
+duration keeps, having allocated the objects `G`: each allocation is no
+larger than the largest value of `ptrdiff_t` (§5.2.4.1); each pointer is
+to an allocation, of an object of `G`, and distinct objects are distinct
+allocations (§6.2.4p2); each object of `G` is at its pointer
+(`GlobalAt`). -/
+def GlobalsInv (dm : DataModel) (G : List GlobalVar)
+    (s : Mem × List (Ident × Pointer) × List (Ident × AllocId)) : Prop :=
+  (∀ a ∈ s.1.allocs, (a.size : Int) ≤ dm.maxValue (pdKind dm)) ∧
+  (∀ x p, s.2.1.lookup x = some p →
+    x ∈ G.map (·.name) ∧ ∃ id, p.prov = .alloc id ∧ id < s.1.allocs.length) ∧
+  (∀ x y p q id, s.2.1.lookup x = some p → s.2.1.lookup y = some q →
+    p.prov = .alloc id → q.prov = .alloc id → x = y) ∧
+  (∀ g ∈ G, GlobalAt dm s.2.1 s.1 g)
+
+/-- The loop of start-up that allocates the objects with static storage
+duration `G` after the objects `F` keeps `GlobalsInv`, for objects of
+distinct names whose sizes are no larger than the largest value of
+`ptrdiff_t`, if each step allocates its object zero-filled (§6.7.9p10). -/
+theorem forIn_globals (hs : PSane dm) :
+    ∀ (G F : List GlobalVar)
+    (f : GlobalVar → Mem × List (Ident × Pointer) × List (Ident × AllocId) →
+      Except Stop (ForInStep (Mem × List (Ident × Pointer) × List (Ident × AllocId))))
+    (s r : Mem × List (Ident × Pointer) × List (Ident × AllocId)),
+    (∀ g s r, f g s = .ok r → ∃ m' id sz al, sizeAlign dm [] g.ty = some (sz, al) ∧
+      s.1.alloc .object sz al false (List.replicate sz (.byte 0 .empty)) = some (m', id) ∧
+      r = .yield (m', (g.name, ⟨.alloc id, m'.allocs[id]!.base⟩) :: s.2.1, (g.name, id) :: s.2.2)) →
+    (∀ g ∈ G, ∀ sz al, sizeAlign dm [] g.ty = some (sz, al) →
+      (sz : Int) ≤ dm.maxValue (pdKind dm)) →
+    ((F ++ G).map (·.name)).Nodup → GlobalsInv dm F s → forIn G s f = .ok r →
+    GlobalsInv dm (F ++ G) r
+  | [], F, f, s, r, _, _, _, hi, h => by
+    simp only [List.forIn_nil] at h; cases h; simpa using hi
+  | g :: G, F, f, s, r, hf, hsz, hn, hi, h => by
+    simp only [List.forIn_cons, bind, Except.bind] at h
+    split at h
+    · cases h
+    rename_i r0 hr0
+    obtain ⟨m', id, sz, al, hsa, ha, rfl⟩ := hf g s r0 hr0
+    have hpos := sizeAlign_pos hs g.ty hsa
+    have hmax : max sz 1 = sz := by omega
+    obtain ⟨a, hal, hid, hk, hasz, hlive, hro, hbytes⟩ := alloc_eq ha
+    rw [hmax] at hasz hbytes
+    have hget : m'.allocs[id]? = some a := by
+      rw [hal, hid, List.getElem?_append_right (Nat.le_refl _)]; simp
+    have hget! : m'.allocs[id]! = a := by
+      rw [getElem!_pos m'.allocs id (List.getElem?_eq_some_iff.1 hget).1]
+      exact (List.getElem?_eq_some_iff.1 hget).2
+    have hold : ∀ (i : AllocId) (b : Allocation), s.1.allocs[i]? = some b →
+        m'.allocs[i]? = some b := by
+      intro i b hb
+      rw [hal, List.getElem?_append_left (List.getElem?_eq_some_iff.1 hb).1]; exact hb
+    have hlen : m'.allocs.length = s.1.allocs.length + 1 := by simp [hal]
+    have hnd : ∀ g' ∈ F, g'.name ≠ g.name := by
+      intro g' hg' heq
+      rw [List.map_append] at hn
+      exact (List.nodup_append.1 hn).2.2 _ (List.mem_map_of_mem hg') _ (by simp) heq
+    have e : F ++ g :: G = (F ++ [g]) ++ G := by simp
+    rw [e] at hn ⊢
+    refine forIn_globals hs G (F ++ [g]) f _ r hf
+      (fun g' hg' => hsz g' (List.mem_cons_of_mem _ hg')) hn ⟨?_, ?_, ?_, ?_⟩ h
+    · intro b hb
+      dsimp only at hb
+      rw [hal] at hb
+      simp only [List.mem_append, List.mem_singleton] at hb
+      rcases hb with hb | rfl
+      · exact hi.1 b hb
+      · rw [hasz]; exact hsz g List.mem_cons_self sz al hsa
+    · intro x p hp
+      dsimp only at hp ⊢
+      simp only [List.lookup_cons] at hp
+      split at hp
+      · rename_i hx
+        cases hp
+        refine ⟨by simp [beq_iff_eq.1 hx], id, rfl, ?_⟩
+        rw [hlen, hid]; exact Nat.lt_succ_self _
+      · obtain ⟨hx, i, hpi, hlt⟩ := hi.2.1 x p hp
+        refine ⟨by simp only [List.map_append, List.mem_append]; exact .inl hx, i, hpi, ?_⟩
+        rw [hlen]; exact Nat.lt_succ_of_lt hlt
+    · intro x y p q i hp hq hpi hqi
+      dsimp only at hp hq
+      simp only [List.lookup_cons] at hp hq
+      split at hp <;> split at hq
+      · rename_i hx _ hy
+        exact (beq_iff_eq.1 hx).trans (beq_iff_eq.1 hy).symm
+      · cases hp
+        obtain ⟨-, j, hqj, hlt⟩ := hi.2.1 y q hq
+        have h1 := Provenance.alloc.inj hpi
+        have h2 := Provenance.alloc.inj (hqj.symm.trans hqi)
+        rw [h2.trans h1.symm, hid] at hlt
+        exact absurd hlt (Nat.lt_irrefl _)
+      · cases hq
+        obtain ⟨-, j, hpj, hlt⟩ := hi.2.1 x p hp
+        have h1 := Provenance.alloc.inj hqi
+        have h2 := Provenance.alloc.inj (hpj.symm.trans hpi)
+        rw [h2.trans h1.symm, hid] at hlt
+        exact absurd hlt (Nat.lt_irrefl _)
+      · exact hi.2.2.1 x y p q i hp hq hpi hqi
+    · intro g' hg'
+      simp only [List.mem_append, List.mem_singleton] at hg'
+      rcases hg' with hg' | rfl
+      · refine (hi.2.2.2 g' hg').mono ?_ hold
+        dsimp only
+        rw [List.lookup_cons, beq_eq_false_iff_ne.2 (hnd g' hg')]
+      · refine ⟨⟨.alloc id, m'.allocs[id]!.base⟩, id, a, sz, al, by simp, rfl, hget,
+          by rw [hget!], hsa, hasz, ?_,
+          hk, hlive, hro⟩
+        rw [hbytes]
+        simp
+
+/-- Program start-up (§5.1.2.2.1) for a program of functions and objects
+with static storage duration, of distinct names, none `const`, without
+structure types: the context has the target's data model, no composites,
+the platform and the name of `main`, whose pointer start-up gives; each
+function of the program is the core function at its pointer (§6.5.2.2p1).
+There is a small memory `m0`, the functions where they are (§6.2.4p2), in
+which each object is a distinct, fresh allocation, alive, writable, of the
+size of its type and zero-filled (§6.2.4p3, §6.7.9p10), not a function's;
+storing the constant initializers of the objects in it, in order, gives
+the memory of start-up, which is small too (§6.7.9p10). -/
+theorem startProgram_globals {t : Target} {prog : Program} {pf : Platform} {ctx : Ctx Stmt}
+    {m : Mem} {mainPtr : Pointer} (hs : PSane t.dataModel) (hc : prog.composites = [])
+    (hn : (prog.funs.map (·.name)).Nodup) (hgn : (prog.globals.map (·.name)).Nodup)
+    (hro : ∀ g ∈ prog.globals, g.readOnly = false)
+    (hsz : ∀ g ∈ prog.globals, ∃ sz al, sizeAlign t.dataModel [] g.ty = some (sz, al) ∧
+      (sz : Int) ≤ t.dataModel.maxValue (pdKind t.dataModel))
+    (h : startProgram t prog pf = .ok (ctx, m, mainPtr)) :
+    ctx.dm = t.dataModel ∧ ctx.tenv = [] ∧ ctx.platform = pf ∧
+    ctx.mainName = prog.main ∧ ctx.funPtrs.lookup prog.main = some mainPtr ∧
+    (∀ fd ∈ prog.funs, ∃ p id, ctx.funPtrs.lookup fd.name = some p ∧ p.prov = .alloc id ∧
+      ctx.funcs.lookup id = some fd) ∧
+    ∃ m0, Small t.dataModel ctx m0 ∧
+      (∀ g ∈ prog.globals, ∃ p id a sz al, ctx.globals.lookup g.name = some p ∧
+        p.prov = .alloc id ∧ m0.allocs[id]? = some a ∧ a.base = p.addr ∧
+        sizeAlign t.dataModel [] g.ty = some (sz, al) ∧ a.size = sz ∧
+        a.bytes = List.replicate sz (.byte 0 .empty) ∧ a.kind = .object ∧ a.live = true ∧
+        a.readOnly = false) ∧
+      (∀ x p, ctx.globals.lookup x = some p → x ∈ prog.globals.map (·.name)) ∧
+      (∀ x y p q id, ctx.globals.lookup x = some p → ctx.globals.lookup y = some q →
+        p.prov = .alloc id → q.prov = .alloc id → x = y) ∧
+      (∀ x c p q, ctx.globals.lookup x = some p → ctx.funPtrs.lookup c = some q →
+        p.prov ≠ q.prov) ∧
+      storeAll t.dataModel ctx.globals ctx.funPtrs prog.globals m0 = .ok m ∧
+      Small t.dataModel ctx m := by
+  unfold startProgram initProgram startup at h
+  simp only [hc, bind, Except.bind, List.foldlM_nil, pure, Except.pure] at h
+  split at h
+  · cases h
+  rename_i v hv
+  split at hv
+  · cases hv
+  rename_i w hw
+  split at hw
+  · cases hw
+  split at hw
+  · cases hw
+  rename_i g1 hg1
+  split at hw
+  · cases hw
+  rename_i r hr
+  split at hw
+  · cases hw
+  rename_i m2 hm2
+  split at hw
+  · cases hw
+  rename_i m3 hm3
+  cases hw
+  cases hv
+  split at h
+  rotate_left
+  · cases h
+  rename_i mp hmp
+  cases h
+  have hsz' : ∀ g ∈ prog.globals, ∀ sz al, sizeAlign t.dataModel [] g.ty = some (sz, al) →
+      (sz : Int) ≤ t.dataModel.maxValue (pdKind t.dataModel) := by
+    intro g hg sz al ha
+    obtain ⟨sz', al', ha', hle⟩ := hsz g hg
+    rw [ha] at ha'
+    cases ha'
+    exact hle
+  obtain ⟨hG1, hG2, hG3, hG4⟩ := forIn_globals hs prog.globals [] _ _ g1 (by
+      intro g s r0 hr0
+      split at hr0
+      · split at hr0
+        · cases hr0
+          exact ⟨_, _, _, _, by assumption, by assumption, rfl⟩
+        · cases hr0
+      · cases hr0) hsz' (by simpa using hgn) ⟨by simp [Mem.empty], by simp, by simp, by simp⟩ hg1
+  obtain ⟨⟨ext, he, hext⟩, hF2, hF3⟩ := forIn_funsG g1.1.allocs prog.funs [] (g1.1, [], []) r
+    ⟨⟨[], by simp, by simp⟩, by simp, by simp⟩ (by simpa using hn) hr
+  have hst := forIn_storeAll (dm := t.dataModel) (gl := g1.2.1) (fp := r.2.1) prog.globals _ r.1 m2
+    (by
+      intro g m0 r0 hr0
+      split at hr0
+      · rename_i base hb
+        split at hr0
+        · cases hr0
+        · rename_i m' hm'
+          cases hr0
+          refine ⟨base, m', rfl, hb, forIn_storeItems g.init _ m0 m' ?_ hm'⟩
+          intro i m1 r1 hr1
+          split at hr1
+          · rename_i m'' hm''
+            cases hr1
+            exact ⟨m'', rfl, by cases i <;> exact hm''⟩
+          · cases hr1
+      · cases hr0) hm2
+  have e3 := forIn_keep prog.globals _ m2 m3 (fun g hg m => by simp [hro g hg]) hm3
+  subst e3
+  dsimp only at hmp ⊢
+  have hsm : Small t.dataModel
+      ({ platform := pf, dm := t.dataModel, tenv := [], globals := g1.snd.fst,
+         funPtrs := r.snd.fst, funcs := r.snd.snd.zip prog.funs.reverse,
+         mainName := prog.main } : Ctx Stmt) r.1 := by
+    refine ⟨fun a ha => ?_, fun c p hp => ?_⟩
+    · rw [he, List.mem_append] at ha
+      rcases ha with ha | ha
+      · exact hG1 a ha
+      · rw [hext a ha]
+        exact_mod_cast one_le_maxValue hs
+    · obtain ⟨id, a, h1, -, h2, h3⟩ := hF2 c p hp
+      exact ⟨id, a, h1, h2, h3⟩
+  refine ⟨rfl, rfl, rfl, rfl, hmp, by simpa using hF3, r.1, hsm, fun g hg => ?_,
+    fun x p hp => by simpa using (hG2 x p hp).1, hG3, ?_, hst, storeAll_small hsm hst⟩
+  · refine (hG4 g (by simpa using hg)).mono rfl fun i a hi => ?_
+    rw [he, List.getElem?_append_left (List.getElem?_eq_some_iff.1 hi).1]
+    exact hi
+  · intro x c p q hp hq heq
+    obtain ⟨-, i, hpi, hlt⟩ := hG2 x p hp
+    obtain ⟨j, a, hqj, hle, -, -⟩ := hF2 c q hq
+    rw [hpi, hqj] at heq
+    rw [Provenance.alloc.inj heq] at hlt
+    exact absurd (Nat.lt_of_lt_of_le hlt hle) (Nat.lt_irrefl _)
 
 end safecc.Front.Sem
