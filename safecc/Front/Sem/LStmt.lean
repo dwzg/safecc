@@ -115,7 +115,7 @@ def hasL (t : Tgt) : Ast.Stmt → Bool
   | .case e b => hitCase dm e t || hasL t b
   | .default b => t == .dflt || hasL t b
   | .compound items => hasLI t items
-  | .ifThen _ b | .while _ b | .doWhile b _ | .for _ _ _ b => hasL t b
+  | .ifThen _ b | .while _ b | .doWhile b _ | .for _ _ _ b | .forDecl _ _ _ b => hasL t b
   | .ifElse _ a b => hasL t a || hasL t b
   | .switch _ b => match t with
     | .named _ => hasL t b
@@ -315,6 +315,14 @@ def linitOk (σ : PEnv) (t : CType) (e : Ast.Expr) : Bool :=
     | _, _ => false
   | none => false
 
+/-- A `for` statement whose first clause is a declaration, as the block
+it is equivalent to: the scope of the identifiers the declaration
+declares is the rest of the declaration and the whole loop, and the
+declaration is reached before the first evaluation of the controlling
+expression (§6.8.5.3p1). -/
+def forBlock (d : Ast.Decl) (c st : Option Ast.Expr) (b : Ast.Stmt) : List Ast.BlockItem :=
+  [.decl 0 d, .stmt 0 (.for none c st b)]
+
 /-- `break` ends the `switch` (§6.8.6.3p2). -/
 def brkN : LRes → LRes
   | .ok .brk m => .ok .normal m
@@ -332,10 +340,22 @@ def lstmtOk (σ : PEnv) : Ast.Stmt → Bool
   | .for i c st b =>
     i.all (peffOk dm σ) && c.all (pcondOk dm σ) && st.all (peffOk dm σ) && lstmtOk σ b
   | .compound items => litemsOk σ items
+  | .forDecl d c st b =>
+    -- `litemsOk σ (forBlock d c st b)` (`lstmtOk_forDecl`)
+    match ldecl d with
+    | some (x, t, k, none) =>
+      ldeclOk dm σ x t && (c.all (pcondOk dm (σ.bind x (.obj t k default))) &&
+        st.all (peffOk dm (σ.bind x (.obj t k default))) &&
+        lstmtOk (σ.bind x (.obj t k default)) b)
+    | some (x, t, k, some (.expr e)) =>
+      ldeclOk dm σ x t && linitOk dm (σ.bind x (.obj t k default)) t e &&
+        (c.all (pcondOk dm (σ.bind x (.obj t k default))) &&
+          st.all (peffOk dm (σ.bind x (.obj t k default))) &&
+          lstmtOk (σ.bind x (.obj t k default)) b)
+    | _ => false
   | .labeled _ b | .default b => lstmtOk σ b
   | .case e b => (caseVal dm e).isSome && lstmtOk σ b
   | .switch c b => (swKind dm σ c).isSome && lstmtOk σ b
-  | _ => false
 
 /-- Whether block items are of the fragment: statements, and
 declarations of the fragment, without an initializer or with an
@@ -367,7 +387,9 @@ beginning, the rules are those of `Exec`, and:
   expression converted to the return type of the function (§6.8.6.4p3);
 - a compound statement allocates the objects its declarations declare,
   executes its block items, and ends their lifetimes (§6.2.4p6), or ends
-  with `oom` if they do not fit in the address space.
+  with `oom` if they do not fit in the address space; a `for` statement
+  whose first clause is a declaration runs as the block it is equivalent
+  to (`forBlock`, §6.8.5.3p1).
 A substatement runs as `LRun` says. From a label: the statement whose
 label it is runs from its beginning; a `switch` runs its body from an
 ordinary label;
@@ -434,6 +456,9 @@ inductive LExec : PEnv → Mem → Ast.Stmt → Option Tgt → LRes → Prop
       LItemsRun σ ps m1 items none r → LExec σ m (.compound items) none (lkill ps r)
   | blockOom {σ m items t} : lalloc dm σ.tags m (blockTys items) = none →
       LExec σ m (.compound items) t .oom
+  | forDecl {σ m d c st b t r} :
+      LExec σ m (.compound [.decl 0 d, .stmt 0 (.for none c st b)]) t r →
+      LExec σ m (.forDecl d c st b) t r
   | labeled {σ m l b r} : LRun σ m b none r → LExec σ m (.labeled l b) none r
   | case {σ m e b r} : LRun σ m b none r → LExec σ m (.case e b) none r
   | default {σ m b r} : LRun σ m b none r → LExec σ m (.default b) none r

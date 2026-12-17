@@ -1470,6 +1470,7 @@ theorem while_fwdL {k : IntKind} {ce : Expr} {c : Ast.Expr} {cb : Stmt} {b : Ast
   | _, _, _, _, .ret, h1, h2
   | _, _, _, _, .block _ _, h1, h2
   | _, _, _, _, .blockOom _, h1, h2
+  | _, _, _, _, .forDecl _, h1, h2
   | _, _, _, _, .labeled _, h1, h2
   | _, _, _, _, .case _, h1, h2
   | _, _, _, _, .default _, h1, h2
@@ -1607,6 +1608,7 @@ theorem do_fwdL {k : IntKind} {ce : Expr} {c : Ast.Expr} {cb : Stmt} {b : Ast.St
   | _, _, _, _, .ret, h1, h2
   | _, _, _, _, .block _ _, h1, h2
   | _, _, _, _, .blockOom _, h1, h2
+  | _, _, _, _, .forDecl _, h1, h2
   | _, _, _, _, .labeled _, h1, h2
   | _, _, _, _, .case _, h1, h2
   | _, _, _, _, .default _, h1, h2
@@ -1777,6 +1779,7 @@ theorem for_fwdL {k : IntKind} {oc cs : Option Expr} {c st : Option Ast.Expr} {c
   | _, _, _, _, .ret, h1, h2
   | _, _, _, _, .block _ _, h1, h2
   | _, _, _, _, .blockOom _, h1, h2
+  | _, _, _, _, .forDecl _, h1, h2
   | _, _, _, _, .labeled _, h1, h2
   | _, _, _, _, .case _, h1, h2
   | _, _, _, _, .default _, h1, h2
@@ -2310,6 +2313,328 @@ theorem inBlockD_ok {p : E (List Stmt)} {Q : List (Ident × CType) → List Stmt
   · exact ⟨⟨by simp [i2], d2, by simp [], g2, t2, f2, q2, w2, r2, u2, gl2⟩, d :: D, css,
       .inr ⟨List.cons_ne_nil _ _, rfl⟩, hq⟩
 
+/-- A `for` statement with a declaration as the block it is equivalent
+to (§6.8.5.3p1), and any other statement as itself. -/
+def unForDecl : Ast.Stmt → Ast.Stmt
+  | .forDecl d c st b => .compound (forBlock d c st b)
+  | s => s
+
+theorem hasL_unForDecl {t : Tgt} : ∀ {s : Ast.Stmt}, hasL dm t (unForDecl s) = hasL dm t s
+  | .forDecl .. => by simp [unForDecl, hasL, hasLI, forBlock]
+  | .labeled .. | .case .. | .default .. | .compound .. | .expr .. | .ifThen .. | .ifElse ..
+  | .switch .. | .while .. | .doWhile .. | .for .. | .goto .. | .continue | .break
+  | .return .. => rfl
+
+/-- An execution of a `for` statement with a declaration is one of its
+block. -/
+theorem LExec.unForDecl {m : Mem} {s : Ast.Stmt} {t : Option Tgt} {r : LRes}
+    (h : LExec dm σ m s t r) : LExec dm σ m (unForDecl s) t r := by
+  cases s with
+  | forDecl d c st b => cases h with | forDecl h => exact h
+  | _ => exact h
+
+mutual
+theorem LRun.unForDecl : ∀ {m s t r}, LRun dm σ m s t r → LRun dm σ m (unForDecl s) t r
+  | _, _, _, _, .run h0 hc => .run h0.unForDecl (LCatch.unForDecl hc)
+
+theorem LCatch.unForDecl : ∀ {s r0 r}, LCatch dm σ s r0 r → LCatch dm σ (unForDecl s) r0 r
+  | _, _, _, .pass h => .pass fun l m e => by rw [hasL_unForDecl]; exact h l m e
+  | _, _, _, .again hl hr => .again (by rw [hasL_unForDecl]; exact hl) (LRun.unForDecl hr)
+end
+
+/-- A `for` statement with a declaration agrees with a core statement
+as the block it is equivalent to does (§6.8.5.3p1). -/
+theorem agreeL_forDecl {k : IntKind} {cs : Stmt} {d : Ast.Decl} {c st : Option Ast.Expr}
+    {b : Ast.Stmt} (h : AgreeL dm σ k ctx env cs (.compound (forBlock d c st b))) :
+    AgreeL dm σ k ctx env cs (.forDecl d c st b) :=
+  ⟨fun m t r hm hr hk hf => h.fwd m t r hm hr.unForDecl hk hf,
+    fun t hk => by rw [h.lab t hk, ← hasL_unForDecl (s := .forDecl d c st b)]; rfl, h.caseIn⟩
+
+/-- The elaborator on a `for` statement, with `ih` for its body. -/
+theorem forL_ok (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} {i c st : Option Ast.Expr}
+    {b : Ast.Stmt} {s s' : Elab.St} {cs : Stmt}
+    (hok : lstmtOk dm σ (.for i c st b) = true) (ha : PAgrees dm σ s ctx env)
+    (ih : ∀ s1 cs s2, lstmtOk dm σ b = true → PAgrees dm σ s1 ctx env →
+      elabStmt n b s1 = .ok (cs, s2) → PKeeps s1 s2 ∧ AgreeL dm σ (topK s1) ctx env cs b)
+    (he : elabStmt (n + 1) (.for i c st b) s = .ok (cs, s')) :
+    PKeeps s s' ∧ AgreeL dm σ (topK s) ctx env cs (.for i c st b) := by
+  rw [elabStmt.eq_def] at he
+  simp only [lstmtOk] at hok
+  dsimp only at he
+  simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure] at he
+  simp only [Bool.and_eq_true] at hok
+  obtain ⟨⟨⟨hoi, hoc⟩, hos⟩, hob⟩ := hok
+  split at he
+  · cases he
+  rename_i v heq
+  obtain ⟨ci, s1⟩ := v
+  obtain ⟨k1, hi⟩ := mapM_effectP_ok hs hc ha hoi heq
+  split at he
+  · cases he
+  rename_i v heq2
+  obtain ⟨cc, s2⟩ := v
+  obtain ⟨k2, hcc⟩ := mapM_condP_ok hs hc (ha.keep k1) hoc heq2
+  split at he
+  · cases he
+  rename_i v heq3
+  obtain ⟨cst, s3⟩ := v
+  obtain ⟨k3, hst⟩ := mapM_effectP_ok hs hc ((ha.keep k1).keep k2) hos heq3
+  split at he
+  · cases he
+  rename_i v heq4
+  obtain ⟨cb, s4⟩ := v
+  cases he
+  obtain ⟨k4, hb⟩ := inLoopL_ok (Q := fun cb => AgreeL dm σ (topK s3) ctx env cb b)
+    (((ha.keep k1).keep k2).keep k3) (fun s1' x s2 ha1 ht hp =>
+      let ⟨kk, hh⟩ := bodyL_ok ha1 (fun s1 cs s2 ha1 hp => ih s1 cs s2 hob ha1 hp) hp
+      ⟨kk, hh.retop ht⟩) heq4
+  refine ⟨((k1.trans k2).trans k3).trans k4, ?_⟩
+  have hb' := hb.retop ((k1.trans k2).trans k3).topK
+  cases i with
+  | none =>
+    simp only [Option.mapM, pure, StateT.pure, Except.pure] at heq
+    cases heq
+    exact agreeL_for_loop hcc hst hb'
+  | some i =>
+    simp only [Option.mapM, Functor.map, StateT.map, bind, Except.bind, pure,
+      Except.pure] at heq
+    split at heq
+    · cases heq
+    cases heq
+    exact agreeL_for_init hi hcc hst hb'
+
+/-- What the elaborator gives for block items: the claim of the
+induction for them. -/
+abbrev ItemsC (dm : DataModel) (ctx : Ctx Stmt) (σ : PEnv) (items : List Ast.BlockItem)
+    (s : Elab.St) (css : List Stmt) (s' : Elab.St) (B : List (Ident × CType))
+    (bs : List (List (Ident × CType))) : Prop :=
+  IKeeps s s' ∧ css.length = items.length ∧ ∃ D, s'.blocks = (B ++ D) :: bs ∧
+    D.map (·.2) = blockTys items ∧ (D.map (·.1)).Nodup ∧
+    (∀ c ∈ D.map (·.1), c ∉ s.used ∧ s.isGlobalName c = false) ∧
+    (∀ c ∈ D.map (·.1), c ∈ s'.used) ∧
+    ∀ env' ps, PAgrees dm σ s ctx env' → Pend env' D ps →
+      AgreeLI dm σ ps (topK s) ctx env' (seqs css) items
+
+theorem ItemsC.unline {items : List Ast.BlockItem} {s s' : Elab.St} {css : List Stmt}
+    {B : List (Ident × CType)} {bs : List (List (Ident × CType))} {l : Nat}
+    (h : ItemsC dm ctx σ items { s with line := l } css s' B bs) :
+    ItemsC dm ctx σ items s css s' B bs := by
+  obtain ⟨k, hl, D, h1, h2, h3, h4, h5, h6⟩ := h
+  exact ⟨⟨k.ids, k.len, k.dm, k.guard, k.tenv, k.flex, k.memberQuals, k.swk, k.ret, k.used, k.glob⟩,
+    hl, D, h1, h2, h3, h4, h5, fun env' ps ha hp =>
+    h6 env' ps (ha.keep ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h⟩) hp⟩
+
+/-- `ItemsC` for one statement. -/
+theorem itemsC_one {l : Nat} {st : Ast.Stmt} {s s' : Elab.St} {x : Stmt}
+    {B : List (Ident × CType)} {bs : List (List (Ident × CType))}
+    (hB : s.blocks = B :: bs) (k : PKeeps s s')
+    (h : ∀ env', PAgrees dm σ s ctx env' → AgreeL dm σ (topK s) ctx env' x st) :
+    ItemsC dm ctx σ [.stmt l st] s [x] s' B bs :=
+  ⟨k.ikeeps, rfl, [], by rw [k.blocks]; simpa using hB, rfl, List.nodup_nil, by simp, by simp,
+    fun env' ps ha hpe => by
+      cases ps with
+      | nil => exact agreeL_items_one (h env' ha)
+      | cons _ _ => cases hpe⟩
+
+/-- A declaration of block items, then the items `rest`, which the
+elaborator elaborates with `q` as `hq` says: the claim of the induction
+for them. -/
+theorem itemsC_decl (hs : PSane dm) (hc : ctx.dm = dm) {l : Nat} {d : Ast.Decl}
+    {rest : List Ast.BlockItem} {s s2 s3 : Elab.St} {out cr : List Stmt}
+    {B : List (Ident × CType)} {bs : List (List (Ident × CType))}
+    (hok : litemsOk dm σ (.decl l d :: rest) = true) (ha : PAgrees dm σ s ctx env)
+    (hB : s.blocks = B :: bs) (hl2 : 2 ≤ s.ids.length)
+    (heq : elabDecl d s = .ok (out, s2)) {q : E (List Stmt)}
+    (hq : ∀ σ' env' s1 r s2' B', litemsOk dm σ' rest = true → PAgrees dm σ' s1 ctx env' →
+      s1.blocks = B' :: bs → 2 ≤ s1.ids.length → q s1 = .ok (r, s2') →
+      ItemsC dm ctx σ' rest s1 r s2' B' bs)
+    (heq2 : q s2 = .ok (cr, s3)) :
+    ItemsC dm ctx σ (.decl l d :: rest) s (out ++ cr) s3 B bs := by
+  simp only [litemsOk] at hok
+  split at hok
+  · rename_i x t c hd
+    simp only [Bool.and_eq_true] at hok
+    obtain ⟨hdo, hrest⟩ := hok
+    obtain ⟨core, rfl, hcu, hcg, rfl⟩ := elabDecl_obj hd (by simpa using hl2) heq
+    replace hcu : core ∉ s.used := hcu
+    replace hcg : s.isGlobalName core = false := hcg
+    obtain ⟨f, fs, hids⟩ : ∃ f fs, s.ids = f :: fs := by
+      cases hi : s.ids with
+      | nil => exact absurd hi ha.scope
+      | cons f fs => exact ⟨f, fs, rfl⟩
+    have hsz : ∃ sz a, sizeAlign dm σ.tags t = some (sz, a) := by
+      simp only [ldeclOk, Bool.and_eq_true] at hdo
+      obtain ⟨-, h3⟩ := hdo
+      rcases h4 : sizeAlign dm σ.tags t with _ | ⟨sz, a⟩
+      · rw [h4] at h3; cases h3
+      · exact ⟨sz, a, rfl⟩
+    obtain ⟨sz, al, hsz⟩ := hsz
+    -- the state after the declaration
+    have hb2 : addBlock s.blocks core t = (B ++ [(core, t)]) :: bs := by simp [addBlock, hB]
+    have hl2' : 2 ≤ (bindIds s.ids x (.var core ⟨t, c, false⟩ false)).length := by
+      simpa [bindIds, hids] using hl2
+    have k1 : IKeeps s { s with
+        used := core :: s.used
+        ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false)
+        blocks := addBlock s.blocks core t } :=
+      ⟨by simp [bindIds, hids], by simp [bindIds, hids], rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+        fun _ h => List.mem_cons_of_mem _ h, fun _ h => h⟩
+    have hne : ∀ c', (c' ∈ s.used ∨ s.isGlobalName c' = true) → c' ≠ core := by
+      rintro c' (h | h) rfl
+      · exact hcu h
+      · rw [hcg] at h; cases h
+    have ha0 := ha.bindObj (x := x) (t := t) (c := c) (core := core) (p := default)
+      (env' := (core, default) :: env) (addBlock s.blocks core t)
+      (fun c' hc' => by simp [List.lookup, beq_eq_false_iff_ne.2 (hne c' hc')])
+      (by simp [List.lookup])
+    have hr0 : litemsOk dm (σ.bind x (.obj t c default)) rest = true := hrest
+    obtain ⟨k2, hl, D, hb3, hD, hn, hf, hu, -⟩ :=
+      hq _ _ _ cr s3 _ hr0 ha0 hb2 hl2' heq2
+    refine ⟨k1.trans k2, by simp [hl], (core, t) :: D, by simpa using hb3,
+      by simp [blockTys, hd, hD], ?_, ?_, ?_, ?_⟩
+    · refine List.nodup_cons.2 ⟨fun hm => (hf core hm).1 (List.mem_cons_self ..), hn⟩
+    · intro c' hc'
+      simp only [List.map_cons, List.mem_cons] at hc'
+      rcases hc' with rfl | hc'
+      · exact ⟨hcu, hcg⟩
+      · obtain ⟨h1, h2⟩ := hf c' hc'
+        exact ⟨fun h => h1 (List.mem_cons_of_mem _ h), h2⟩
+    · intro c' hc'
+      simp only [List.map_cons, List.mem_cons] at hc'
+      rcases hc' with rfl | hc'
+      · exact k2.used _ (List.mem_cons_self ..)
+      · exact hu c' hc'
+    · intro env' ps ha' hpe
+      cases ps with
+      | nil => cases hpe
+      | cons p ps =>
+        obtain ⟨hp1, hpe⟩ := hpe
+        have hp' : (env'.lookup core <|> ctx.globals.lookup core) = some p := by
+          simp [hp1]
+        have ha2 := ha'.bindObj (x := x) (t := t) (c := c) (core := core) (p := p)
+          (env' := env') (addBlock s.blocks core t) (fun _ _ => rfl) hp'
+        have hr2 : litemsOk dm (σ.bind x (.obj t c p)) rest = true := by
+          rw [litemsOk_bind]; exact hrest
+        obtain ⟨-, -, D', hb3', -, -, -, -, hag⟩ :=
+          hq _ _ _ cr s3 _ hr2 ha2 hb2 hl2' heq2
+        rw [hb3] at hb3'
+        simp only [List.cons.injEq, List.append_cancel_left_eq, and_true] at hb3'
+        subst hb3'
+        have h2 := (hag env' ps ha2 hpe).retop (show topK _ = topK s from rfl)
+        cases cr with
+        | nil =>
+          cases rest with
+          | nil =>
+            have hD0 : D = [] := by simpa [blockTys] using hD
+            subst hD0
+            cases ps with
+            | nil =>
+              show AgreeLI dm σ [p] _ ctx env' (.uninit core t) _
+              exact agreeL_items_decl1 hc ha'.ctenv hd hp' hsz
+            | cons _ _ => cases hpe
+          | cons _ _ => simp at hl
+        | cons c2 cr =>
+          show AgreeLI dm σ _ _ ctx env' (.seq (.uninit core t) (seqs (c2 :: cr))) _
+          exact agreeL_items_decl hc ha'.ctenv hd hp' hsz h2
+  · rename_i x t c e hd
+    simp only [Bool.and_eq_true] at hok
+    obtain ⟨⟨hdo, hio⟩, hrest⟩ := hok
+    obtain ⟨core, hcu, hcg, v0, s5, v, s6, val, s7, h5, h6, h7, rfl, rfl⟩ :=
+      elabDecl_init hd (by simpa using hl2) heq
+    replace hcu : core ∉ s.used := hcu
+    replace hcg : s.isGlobalName core = false := hcg
+    obtain ⟨f, fs, hids⟩ : ∃ f fs, s.ids = f :: fs := by
+      cases hi : s.ids with
+      | nil => exact absurd hi ha.scope
+      | cons f fs => exact ⟨f, fs, rfl⟩
+    have hot : objTy σ.tags t = true := by
+      simp only [ldeclOk, Bool.and_eq_true] at hdo
+      exact hdo.1.2
+    have hne : ∀ c', (c' ∈ s.used ∨ s.isGlobalName c' = true) → c' ≠ core := by
+      rintro c' (h | h) rfl
+      · exact hcu h
+      · rw [hcg] at h; cases h
+    -- the initializer, elaborated in the scope of the identifier
+    have ha0 := ha.bindObj (x := x) (t := t) (c := c) (core := core) (p := default)
+      (env' := (core, default) :: env) s.blocks
+      (fun c' hc' => by simp [List.lookup, beq_eq_false_iff_ne.2 (hne c' hc')])
+      (by simp [List.lookup])
+    obtain ⟨k5, -⟩ := elabInit_ok (p := default) (core := core) hs hc ha0 hio hot (by simp [List.lookup]) h5 h6 h7
+    have hi7 : s7.ids = bindIds s.ids x (.var core ⟨t, c, false⟩ false) := k5.ids
+    have hx7 : s7.ids.findSome? (·.lookup x) = some (.var core ⟨t, c, false⟩ false) := by
+      rw [hi7, findSome_bindIds ha.scope]; simp
+    have hb2 : addBlock s7.blocks core t = (B ++ [(core, t)]) :: bs := by
+      simp [addBlock, k5.blocks, hB]
+    have hl2' : 2 ≤ (bindIds s7.ids x (.var core ⟨t, c, false⟩ false)).length := by
+      simpa [bindIds, hi7, hids] using hl2
+    have k1 : IKeeps s { s7 with
+        ids := bindIds s7.ids x (.var core ⟨t, c, false⟩ false)
+        blocks := addBlock s7.blocks core t } :=
+      ⟨by simp [bindIds, hi7, hids], by simp [bindIds, hi7, hids], k5.dm, k5.guard, k5.tenv,
+        k5.flex, k5.memberQuals, k5.swk, k5.ret,
+        fun _ h => k5.used _ (List.mem_cons_of_mem _ h), fun _ h => k5.glob _ h⟩
+    have ha0' := (ha0.keep k5).rebind hx7 (addBlock s7.blocks core t)
+    have hr0 : litemsOk dm (σ.bind x (.obj t c default)) rest = true := hrest
+    obtain ⟨k2, hl, D, hb3, hD, hn, hf, hu, -⟩ :=
+      hq _ _ _ cr s3 _ hr0 ha0' hb2 hl2' heq2
+    have hcore : core ∈ s7.used := k5.used _ (List.mem_cons_self ..)
+    refine ⟨k1.trans k2, by simp [hl], (core, t) :: D, by simpa using hb3,
+      by simp [blockTys, hd, hD], ?_, ?_, ?_, ?_⟩
+    · refine List.nodup_cons.2 ⟨fun hm => (hf core hm).1 hcore, hn⟩
+    · intro c' hc'
+      simp only [List.map_cons, List.mem_cons] at hc'
+      rcases hc' with rfl | hc'
+      · exact ⟨hcu, hcg⟩
+      · obtain ⟨h1, h2⟩ := hf c' hc'
+        refine ⟨fun h => h1 (k1.used _ h), ?_⟩
+        cases hg : s.isGlobalName c'
+        · rfl
+        · rw [k1.glob _ hg] at h2; cases h2
+    · intro c' hc'
+      simp only [List.map_cons, List.mem_cons] at hc'
+      rcases hc' with rfl | hc'
+      · exact k2.used _ hcore
+      · exact hu c' hc'
+    · intro env' ps ha' hpe
+      cases ps with
+      | nil => cases hpe
+      | cons p ps =>
+        obtain ⟨hp1, hpe⟩ := hpe
+        have hp' : (env'.lookup core <|> ctx.globals.lookup core) = some p := by
+          simp [hp1]
+        have ha1 := ha'.bindObj (x := x) (t := t) (c := c) (core := core) (p := p)
+          (env' := env') s.blocks (fun _ _ => rfl) hp'
+        have hio' : linitOk dm (σ.bind x (.obj t c p)) t e = true := by
+          rw [linitOk_bind]; exact hio
+        obtain ⟨k5', hI⟩ := elabInit_ok hs hc ha1 hio' hot hp' h5 h6 h7
+        have ha2 := (ha1.keep k5').rebind hx7 (addBlock s7.blocks core t)
+        have hr2 : litemsOk dm (σ.bind x (.obj t c p)) rest = true := by
+          rw [litemsOk_bind]; exact hrest
+        obtain ⟨-, -, D', hb3', -, -, -, -, hag⟩ :=
+          hq _ _ _ cr s3 _ hr2 ha2 hb2 hl2' heq2
+        rw [hb3] at hb3'
+        simp only [List.cons.injEq, List.append_cancel_left_eq, and_true] at hb3'
+        subst hb3'
+        have h2 := (hag env' ps ha2 hpe).retop (show topK _ = topK s by
+          simp only [topK]; rw [k5.swk])
+        cases cr with
+        | nil =>
+          cases rest with
+          | nil =>
+            have hD0 : D = [] := by simpa [blockTys] using hD
+            subst hD0
+            cases ps with
+            | nil =>
+              show AgreeLI dm σ [p] _ ctx env' (.expr (.assign t (.var core) val)) _
+              exact agreeL_items_init1 hd hI
+            | cons _ _ => cases hpe
+          | cons _ _ => simp at hl
+        | cons c2 cr =>
+          show AgreeLI dm σ _ _ ctx env'
+            (.seq (.expr (.assign t (.var core) val)) (seqs (c2 :: cr))) _
+          exact agreeL_items_init hd hI h2
+  · cases hok
+
 /-- The claim for statements and block items at one fuel of the
 elaborator. -/
 def LStmtClaim (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (n : Nat) : Prop :=
@@ -2317,12 +2642,7 @@ def LStmtClaim (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (n : 
     elabStmt n st s = .ok (cs, s') → PKeeps s s' ∧ AgreeL dm σ (topK s) ctx env cs st) ∧
   (∀ items s css s' B bs, litemsOk dm σ items = true → PAgrees dm σ s ctx env →
     s.blocks = B :: bs → 2 ≤ s.ids.length → elabItems n items s = .ok (css, s') →
-      IKeeps s s' ∧ css.length = items.length ∧ ∃ D, s'.blocks = (B ++ D) :: bs ∧
-        D.map (·.2) = blockTys items ∧ (D.map (·.1)).Nodup ∧
-        (∀ c ∈ D.map (·.1), c ∉ s.used ∧ s.isGlobalName c = false) ∧
-        (∀ c ∈ D.map (·.1), c ∈ s'.used) ∧
-        ∀ env' ps, PAgrees dm σ s ctx env' → Pend env' D ps →
-          AgreeLI dm σ ps (topK s) ctx env' (seqs css) items)
+      ItemsC dm ctx σ items s css s' B bs)
 
 theorem lstmtClaim_zero : LStmtClaim dm σ ctx env 0 := by
   refine ⟨fun st s cs s' _ _ he => ?_, fun items s css s' _ _ _ _ _ _ he => ?_⟩
@@ -2463,50 +2783,61 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
       cases he
       obtain ⟨k2, hc1⟩ := elabCondP_ok hs hc (ha.keep k1) hkc heq2
       exact ⟨k1.trans k2, agreeL_do hc1 hb⟩
-    | «for» i c st b =>
-      simp only [lstmtOk] at hok
+    | forDecl d c st b =>
+      rw [lstmtOk_forDecl] at hok
       dsimp only at he
-      simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure] at he
-      simp only [Bool.and_eq_true] at hok
-      obtain ⟨⟨⟨hoi, hoc⟩, hos⟩, hob⟩ := hok
-      split at he
-      · cases he
-      rename_i v heq
-      obtain ⟨ci, s1⟩ := v
-      obtain ⟨k1, hi⟩ := mapM_effectP_ok hs hc ha hoi heq
-      split at he
-      · cases he
-      rename_i v heq2
-      obtain ⟨cc, s2⟩ := v
-      obtain ⟨k2, hcc⟩ := mapM_condP_ok hs hc (ha.keep k1) hoc heq2
-      split at he
-      · cases he
-      rename_i v heq3
-      obtain ⟨cst, s3⟩ := v
-      obtain ⟨k3, hst⟩ := mapM_effectP_ok hs hc ((ha.keep k1).keep k2) hos heq3
-      split at he
-      · cases he
-      rename_i v heq4
-      obtain ⟨cb, s4⟩ := v
-      cases he
-      obtain ⟨k4, hb⟩ := inLoopL_ok (Q := fun cb => AgreeL dm σ (topK s3) ctx env cb b)
-        (((ha.keep k1).keep k2).keep k3) (fun s1' x s2 ha1 ht hp =>
-          let ⟨kk, hh⟩ := bodyL_ok ha1 (fun s1 cs s2 ha1 hp => ih.1 b s1 cs s2 hob ha1 hp) hp
-          ⟨kk, hh.retop ht⟩) heq4
-      refine ⟨((k1.trans k2).trans k3).trans k4, ?_⟩
-      have hb' := hb.retop ((k1.trans k2).trans k3).topK
-      cases i with
-      | none =>
-        simp only [Option.mapM, pure, StateT.pure, Except.pure] at heq
-        cases heq
-        exact agreeL_for_loop hcc hst hb'
-      | some i =>
-        simp only [Option.mapM, Functor.map, StateT.map, bind, Except.bind, pure,
-          Except.pure] at heq
-        split at heq
-        · cases heq
-        cases heq
-        exact agreeL_for_init hi hcc hst hb'
+      obtain ⟨k, D, css, hcs, hD, hn, hf, hag⟩ := inBlockD_ok (Q := fun D css =>
+          D.map (·.2) = blockTys (forBlock d c st b) ∧ (D.map (·.1)).Nodup ∧
+          (∀ c ∈ D.map (·.1), c ∉ s.used ∧ s.isGlobalName c = false) ∧
+          ∀ env' ps, PAgrees dm σ s ctx env' → Pend env' D ps →
+            AgreeLI dm σ ps (topK s) ctx env' (seqs css) (forBlock d c st b)) ha
+        (fun s1 css s2 hA ht hb hl hu hg hp => by
+          obtain ⟨x, t, q, i, hd, -, hrest⟩ := litemsOk_decl hok
+          obtain ⟨specs, ptrs, ks, c0, k0, rfl, hps, -⟩ := ldecl_some hd
+          simp only at hp
+          split at hp
+          · rename_i hany
+            obtain ⟨y, hy, hy'⟩ := List.any_eq_true.1 hany
+            rcases primSpecs_mem hps hy with ⟨k1, rfl⟩ | rfl <;> simp at hy'
+          simp only [bind, StateT.bind] at hp
+          obtain ⟨⟨out, s3⟩, heq, hp⟩ := bind_ok.1 hp
+          obtain ⟨⟨cc, s4⟩, hcc, hp⟩ := bind_ok.1 hp
+          obtain ⟨⟨cst, s5⟩, hcst, hp⟩ := bind_ok.1 hp
+          obtain ⟨⟨cb, s6⟩, hcb, hp⟩ := bind_ok.1 hp
+          simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hp
+          obtain ⟨rfl, rfl⟩ := hp
+          have heq2 : (do let f ← elabStmt (n + 1) (.for none c st b); pure [f] : E (List Stmt)) s3 =
+              .ok ([.for cc cst cb], s6) := by
+            rw [elabStmt.eq_def]
+            simp only [bind, StateT.bind, Except.bind, Option.mapM_none, pure, StateT.pure,
+              Except.pure] at hcc hcst hcb ⊢
+            simp only [hcc, hcst, hcb]
+            rfl
+          have H := itemsC_decl hs hc (l := 0) (rest := [.stmt 0 (.for none c st b)]) hok (hA env ha)
+            hb hl heq (q := (do let f ← elabStmt (n + 1) (.for none c st b); pure [f]))
+            (fun σ' env' s1 r s2' B' hr ha' hb' hl' hq => by
+              simp only [bind, StateT.bind] at hq
+              obtain ⟨⟨f, s7⟩, hf, hq⟩ := bind_ok.1 hq
+              simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hq
+              obtain ⟨rfl, rfl⟩ := hq
+              simp only [litemsOk, Bool.and_true] at hr
+              exact itemsC_one hb' (forL_ok hs hc hr ha'
+                  (fun s1 cs s2 hob ha1 hp => ((ihA σ' env').1 b s1 cs s2 hob ha1 hp)) hf).1
+                fun env'' ha'' => (forL_ok hs hc hr ha''
+                  (fun s1 cs s2 hob ha1 hp => ((ihA σ' env'').1 b s1 cs s2 hob ha1 hp)) hf).2)
+            heq2
+          obtain ⟨k, -, D, hb2, hD, hn, hf, -, hag⟩ := H
+          exact ⟨k, D, by simpa using hb2, hD, hn, fun c hc => by
+              rw [← hu, ← hg c]; exact hf c hc,
+            fun env' ps ha' hpe => (hag env' ps (hA env' ha') hpe).retop ht⟩) he
+      refine ⟨k, agreeL_forDecl ?_⟩
+      rcases hcs with ⟨rfl, rfl⟩ | ⟨-, rfl⟩
+      · exact agreeL_block hD.symm (hag env [] ha trivial)
+      · exact agreeL_blockD hc ha.ctenv hD (litemsOk_sizes hs ha.pos hok)
+          (fun ps hl => hag _ ps (ha.fresh hf ps) (benv_new D ps env hn hl))
+    | «for» i c st b =>
+      exact forL_ok hs hc hok ha (fun s1 cs s2 hob ha1 hp => ih.1 b s1 cs s2 hob ha1 hp)
+        (by rw [elabStmt.eq_def]; exact he)
     | «continue» =>
       dsimp only at he
       simp only [bind, StateT.bind, Except.bind, pure, Except.pure, get, getThe,
@@ -2725,7 +3056,6 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
         · simp [err, bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get,
             throw, throwThe, MonadExceptOf.throw, StateT.lift, pure, Except.pure] at he
         · cases he; exact ⟨PKeeps.refl _, agreeL_ret⟩
-    | _ => simp [lstmtOk] at hok
   · rw [elabItems.eq_def] at he
     cases items with
     | nil =>
@@ -2742,215 +3072,21 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
         ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h⟩
       cases it with
       | decl l d =>
-        simp only [litemsOk] at hok
-        split at hok
-        · rename_i x t c hd
-          simp only [Bool.and_eq_true] at hok
-          obtain ⟨hdo, hrest⟩ := hok
-          dsimp only at he
-          simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure, modify,
-            modifyGet, MonadStateOf.modifyGet, StateT.modifyGet] at he
-          split at he
-          · cases he
-          rename_i v heq
-          obtain ⟨out, s2⟩ := v
-          obtain ⟨core, rfl, hcu, hcg, rfl⟩ := elabDecl_obj hd (by simpa using hl2) heq
-          replace hcu : core ∉ s.used := hcu
-          replace hcg : s.isGlobalName core = false := hcg
-          split at he
-          · cases he
-          rename_i v heq2
-          obtain ⟨cr, s3⟩ := v
-          cases he
-          obtain ⟨f, fs, hids⟩ : ∃ f fs, s.ids = f :: fs := by
-            cases hi : s.ids with
-            | nil => exact absurd hi ha.scope
-            | cons f fs => exact ⟨f, fs, rfl⟩
-          have hsz : ∃ sz a, sizeAlign dm σ.tags t = some (sz, a) := by
-            simp only [ldeclOk, Bool.and_eq_true] at hdo
-            obtain ⟨-, h3⟩ := hdo
-            rcases h4 : sizeAlign dm σ.tags t with _ | ⟨sz, a⟩
-            · rw [h4] at h3; cases h3
-            · exact ⟨sz, a, rfl⟩
-          obtain ⟨sz, al, hsz⟩ := hsz
-          -- the state after the declaration
-          have hb2 : addBlock s.blocks core t = (B ++ [(core, t)]) :: bs := by simp [addBlock, hB]
-          have hl2' : 2 ≤ (bindIds s.ids x (.var core ⟨t, c, false⟩ false)).length := by
-            simpa [bindIds, hids] using hl2
-          have k1 : IKeeps s { s with
-              line := l
-              used := core :: s.used
-              ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false)
-              blocks := addBlock s.blocks core t } :=
-            ⟨by simp [bindIds, hids], by simp [bindIds, hids], rfl, rfl, rfl, rfl, rfl, rfl, rfl,
-              fun _ h => List.mem_cons_of_mem _ h, fun _ h => h⟩
-          have hne : ∀ c', (c' ∈ s.used ∨ s.isGlobalName c' = true) → c' ≠ core := by
-            rintro c' (h | h) rfl
-            · exact hcu h
-            · rw [hcg] at h; cases h
-          have ha0 := (ha.keep (kl l)).bindObj (x := x) (t := t) (c := c) (core := core) (p := default)
-            (env' := (core, default) :: env) (addBlock s.blocks core t)
-            (fun c' hc' => by simp [List.lookup, beq_eq_false_iff_ne.2 (hne c' hc')])
-            (by simp [List.lookup])
-          have hr0 : litemsOk dm (σ.bind x (.obj t c default)) rest = true := hrest
-          obtain ⟨k2, hl, D, hb3, hD, hn, hf, hu, -⟩ :=
-            (ihA _ _).2 rest _ cr s3 _ bs hr0 ha0 hb2 hl2' heq2
-          refine ⟨k1.trans k2, by simp [hl], (core, t) :: D, by simpa using hb3,
-            by simp [blockTys, hd, hD], ?_, ?_, ?_, ?_⟩
-          · refine List.nodup_cons.2 ⟨fun hm => (hf core hm).1 (List.mem_cons_self ..), hn⟩
-          · intro c' hc'
-            simp only [List.map_cons, List.mem_cons] at hc'
-            rcases hc' with rfl | hc'
-            · exact ⟨hcu, hcg⟩
-            · obtain ⟨h1, h2⟩ := hf c' hc'
-              exact ⟨fun h => h1 (List.mem_cons_of_mem _ h), h2⟩
-          · intro c' hc'
-            simp only [List.map_cons, List.mem_cons] at hc'
-            rcases hc' with rfl | hc'
-            · exact k2.used _ (List.mem_cons_self ..)
-            · exact hu c' hc'
-          · intro env' ps ha' hpe
-            cases ps with
-            | nil => cases hpe
-            | cons p ps =>
-              obtain ⟨hp1, hpe⟩ := hpe
-              have hp' : (env'.lookup core <|> ctx.globals.lookup core) = some p := by
-                simp [hp1]
-              have ha2 := (ha'.keep (kl l)).bindObj (x := x) (t := t) (c := c) (core := core) (p := p)
-                (env' := env') (addBlock s.blocks core t) (fun _ _ => rfl) hp'
-              have hr2 : litemsOk dm (σ.bind x (.obj t c p)) rest = true := by
-                rw [litemsOk_bind]; exact hrest
-              obtain ⟨-, -, D', hb3', -, -, -, -, hag⟩ :=
-                (ihA _ _).2 rest _ cr s3 _ bs hr2 ha2 hb2 hl2' heq2
-              rw [hb3] at hb3'
-              simp only [List.cons.injEq, List.append_cancel_left_eq, and_true] at hb3'
-              subst hb3'
-              have h2 := (hag env' ps ha2 hpe).retop (show topK _ = topK s from rfl)
-              cases cr with
-              | nil =>
-                cases rest with
-                | nil =>
-                  have hD0 : D = [] := by simpa [blockTys] using hD
-                  subst hD0
-                  cases ps with
-                  | nil =>
-                    show AgreeLI dm σ [p] _ ctx env' (.uninit core t) _
-                    exact agreeL_items_decl1 hc ha'.ctenv hd hp' hsz
-                  | cons _ _ => cases hpe
-                | cons _ _ => simp at hl
-              | cons c2 cr =>
-                show AgreeLI dm σ _ _ ctx env' (.seq (.uninit core t) (seqs (c2 :: cr))) _
-                exact agreeL_items_decl hc ha'.ctenv hd hp' hsz h2
-        · rename_i x t c e hd
-          simp only [Bool.and_eq_true] at hok
-          obtain ⟨⟨hdo, hio⟩, hrest⟩ := hok
-          dsimp only at he
-          simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure, modify,
-            modifyGet, MonadStateOf.modifyGet, StateT.modifyGet] at he
-          split at he
-          · cases he
-          rename_i v heq
-          obtain ⟨out, s2⟩ := v
-          obtain ⟨core, hcu, hcg, v0, s5, v, s6, val, s7, h5, h6, h7, rfl, rfl⟩ :=
-            elabDecl_init hd (by simpa using hl2) heq
-          replace hcu : core ∉ s.used := hcu
-          replace hcg : s.isGlobalName core = false := hcg
-          split at he
-          · cases he
-          rename_i v heq2
-          obtain ⟨cr, s3⟩ := v
-          cases he
-          obtain ⟨f, fs, hids⟩ : ∃ f fs, s.ids = f :: fs := by
-            cases hi : s.ids with
-            | nil => exact absurd hi ha.scope
-            | cons f fs => exact ⟨f, fs, rfl⟩
-          have hot : objTy σ.tags t = true := by
-            simp only [ldeclOk, Bool.and_eq_true] at hdo
-            exact hdo.1.2
-          have hne : ∀ c', (c' ∈ s.used ∨ s.isGlobalName c' = true) → c' ≠ core := by
-            rintro c' (h | h) rfl
-            · exact hcu h
-            · rw [hcg] at h; cases h
-          -- the initializer, elaborated in the scope of the identifier
-          have ha0 := (ha.keep (kl l)).bindObj (x := x) (t := t) (c := c) (core := core) (p := default)
-            (env' := (core, default) :: env) s.blocks
-            (fun c' hc' => by simp [List.lookup, beq_eq_false_iff_ne.2 (hne c' hc')])
-            (by simp [List.lookup])
-          obtain ⟨k5, -⟩ := elabInit_ok (p := default) (core := core) hs hc ha0 hio hot (by simp [List.lookup]) h5 h6 h7
-          have hi7 : s7.ids = bindIds s.ids x (.var core ⟨t, c, false⟩ false) := k5.ids
-          have hx7 : s7.ids.findSome? (·.lookup x) = some (.var core ⟨t, c, false⟩ false) := by
-            rw [hi7, findSome_bindIds ha.scope]; simp
-          have hb2 : addBlock s7.blocks core t = (B ++ [(core, t)]) :: bs := by
-            simp [addBlock, k5.blocks, hB]
-          have hl2' : 2 ≤ (bindIds s7.ids x (.var core ⟨t, c, false⟩ false)).length := by
-            simpa [bindIds, hi7, hids] using hl2
-          have k1 : IKeeps s { s7 with
-              ids := bindIds s7.ids x (.var core ⟨t, c, false⟩ false)
-              blocks := addBlock s7.blocks core t } :=
-            ⟨by simp [bindIds, hi7, hids], by simp [bindIds, hi7, hids], k5.dm, k5.guard, k5.tenv,
-              k5.flex, k5.memberQuals, k5.swk, k5.ret,
-              fun _ h => k5.used _ (List.mem_cons_of_mem _ h), fun _ h => k5.glob _ h⟩
-          have ha0' := (ha0.keep k5).rebind hx7 (addBlock s7.blocks core t)
-          have hr0 : litemsOk dm (σ.bind x (.obj t c default)) rest = true := hrest
-          obtain ⟨k2, hl, D, hb3, hD, hn, hf, hu, -⟩ :=
-            (ihA _ _).2 rest _ cr s3 _ bs hr0 ha0' hb2 hl2' heq2
-          have hcore : core ∈ s7.used := k5.used _ (List.mem_cons_self ..)
-          refine ⟨k1.trans k2, by simp [hl], (core, t) :: D, by simpa using hb3,
-            by simp [blockTys, hd, hD], ?_, ?_, ?_, ?_⟩
-          · refine List.nodup_cons.2 ⟨fun hm => (hf core hm).1 hcore, hn⟩
-          · intro c' hc'
-            simp only [List.map_cons, List.mem_cons] at hc'
-            rcases hc' with rfl | hc'
-            · exact ⟨hcu, hcg⟩
-            · obtain ⟨h1, h2⟩ := hf c' hc'
-              refine ⟨fun h => h1 (k1.used _ h), ?_⟩
-              cases hg : s.isGlobalName c'
-              · rfl
-              · rw [k1.glob _ hg] at h2; cases h2
-          · intro c' hc'
-            simp only [List.map_cons, List.mem_cons] at hc'
-            rcases hc' with rfl | hc'
-            · exact k2.used _ hcore
-            · exact hu c' hc'
-          · intro env' ps ha' hpe
-            cases ps with
-            | nil => cases hpe
-            | cons p ps =>
-              obtain ⟨hp1, hpe⟩ := hpe
-              have hp' : (env'.lookup core <|> ctx.globals.lookup core) = some p := by
-                simp [hp1]
-              have ha1 := (ha'.keep (kl l)).bindObj (x := x) (t := t) (c := c) (core := core) (p := p)
-                (env' := env') s.blocks (fun _ _ => rfl) hp'
-              have hio' : linitOk dm (σ.bind x (.obj t c p)) t e = true := by
-                rw [linitOk_bind]; exact hio
-              obtain ⟨k5', hI⟩ := elabInit_ok hs hc ha1 hio' hot hp' h5 h6 h7
-              have ha2 := (ha1.keep k5').rebind hx7 (addBlock s7.blocks core t)
-              have hr2 : litemsOk dm (σ.bind x (.obj t c p)) rest = true := by
-                rw [litemsOk_bind]; exact hrest
-              obtain ⟨-, -, D', hb3', -, -, -, -, hag⟩ :=
-                (ihA _ _).2 rest _ cr s3 _ bs hr2 ha2 hb2 hl2' heq2
-              rw [hb3] at hb3'
-              simp only [List.cons.injEq, List.append_cancel_left_eq, and_true] at hb3'
-              subst hb3'
-              have h2 := (hag env' ps ha2 hpe).retop (show topK _ = topK s by
-                simp only [topK]; rw [k5.swk])
-              cases cr with
-              | nil =>
-                cases rest with
-                | nil =>
-                  have hD0 : D = [] := by simpa [blockTys] using hD
-                  subst hD0
-                  cases ps with
-                  | nil =>
-                    show AgreeLI dm σ [p] _ ctx env' (.expr (.assign t (.var core) val)) _
-                    exact agreeL_items_init1 hd hI
-                  | cons _ _ => cases hpe
-                | cons _ _ => simp at hl
-              | cons c2 cr =>
-                show AgreeLI dm σ _ _ ctx env'
-                  (.seq (.expr (.assign t (.var core) val)) (seqs (c2 :: cr))) _
-                exact agreeL_items_init hd hI h2
-        · cases hok
+        dsimp only at he
+        simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure, modify,
+          modifyGet, MonadStateOf.modifyGet, StateT.modifyGet] at he
+        split at he
+        · cases he
+        rename_i v heq
+        obtain ⟨out, s2⟩ := v
+        split at he
+        · cases he
+        rename_i v heq2
+        obtain ⟨cr, s3⟩ := v
+        cases he
+        exact (itemsC_decl hs hc (s := { s with line := l }) hok (ha.keep (kl l)) hB hl2 heq
+          (fun σ' env' s1 r s2' B' hr ha' hb' hl' hq =>
+            (ihA σ' env').2 rest s1 r s2' B' bs hr ha' hb' hl' hq) heq2).unline
       | stmt l st =>
         simp only [litemsOk, Bool.and_eq_true] at hok
         obtain ⟨hst, hrest⟩ := hok
