@@ -547,7 +547,8 @@ theorem PAgrees.push {s s' : Elab.St} (h : PAgrees dm σ s ctx env)
     (hi : s'.ids = [] :: s.ids) (hd : s'.dm = s.dm) (hg : s'.guard = s.guard)
     (ht : s'.tenv = s.tenv) (hf : s'.flex = s.flex) (hq : s'.memberQuals = s.memberQuals)
     (hr : s'.ret = s.ret) (hu : s'.used = s.used)
-    (hgl : ∀ c, s'.isGlobalName c = s.isGlobalName c) : PAgrees dm σ s' ctx env :=
+    (hgl : ∀ c, s'.isGlobalName c = s.isGlobalName c) (htg : s'.tags = [] :: s.tags) :
+    PAgrees dm σ s' ctx env :=
   have key : ∀ x, ([] :: s.ids).findSome? (·.lookup x) = s.ids.findSome? (·.lookup x) :=
     fun _ => rfl
   ⟨hd.trans h.dm, hg.trans h.guard, fun x t c p hx hot => by
@@ -558,7 +559,8 @@ theorem PAgrees.push {s s' : Elab.St} (h : PAgrees dm σ s ctx env)
     fun x t c p hx hot => by
       obtain ⟨core, q, st, h1, h2⟩ := h.taken x t c p hx hot
       exact ⟨core, q, st, by rw [hi, key]; exact h1, by rw [hu, hgl]; exact h2⟩,
-    by rw [hi]; exact List.cons_ne_nil _ _⟩
+    by rw [hi]; exact List.cons_ne_nil _ _, fun tg k c h' => by
+      rw [htg]; exact h.stag tg k c h'⟩
 
 theorem inBlockP_ok {p : E (List Stmt)} {Q : List Stmt → Prop} {s s' : Elab.St} {cs : Stmt}
     (ha : PAgrees dm σ s ctx env)
@@ -576,13 +578,13 @@ theorem inBlockP_ok {p : E (List Stmt)} {Q : List Stmt → Prop} {s s' : Elab.St
   rename_i v heq
   obtain ⟨css, s2⟩ := v
   cases hr
-  obtain ⟨⟨i2, d2, b2, g2, t2, f2, q2, w2, r2, u2, l2⟩, hq⟩ :=
-    hp _ css s2 (by exact ha.push rfl rfl rfl rfl rfl rfl rfl rfl fun _ => rfl) heq
-  simp only at i2 d2 b2 g2 t2 f2 q2 w2 r2 h
+  obtain ⟨⟨i2, d2, b2, g2, t2, f2, q2, w2, r2, u2, l2, tg2⟩, hq⟩ :=
+    hp _ css s2 (by exact ha.push rfl rfl rfl rfl rfl rfl rfl rfl (fun _ => rfl) rfl) heq
+  simp only at i2 d2 b2 g2 t2 f2 q2 w2 r2 tg2 h
   rw [b2] at h
   simp only [List.head?_cons, StateT.pure, Except.pure, pure] at h
   cases h
-  exact ⟨⟨by simp [i2], d2, by simp, g2, t2, f2, q2, w2, r2, u2, l2⟩, css, rfl, hq⟩
+  exact ⟨⟨by simp [i2], d2, by simp, g2, t2, f2, q2, w2, r2, u2, l2, by simp [tg2]⟩, css, rfl, hq⟩
 
 theorem inLoopP_ok {α : Type} {p : E α} {Q : α → Prop} {s s' : Elab.St} {x : α}
     (ha : PAgrees dm σ s ctx env)
@@ -596,8 +598,8 @@ theorem inLoopP_ok {α : Type} {p : E α} {Q : α → Prop} {s s' : Elab.St} {x 
   rename_i v heq
   obtain ⟨y, s2⟩ := v
   cases h
-  obtain ⟨k, hq⟩ := hp _ y s2 (by exact ha.keep ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h⟩) heq
-  exact ⟨⟨k.ids, k.dm, k.blocks, k.guard, k.tenv, k.flex, k.memberQuals, k.swk, k.ret, k.used, k.glob⟩, hq⟩
+  obtain ⟨k, hq⟩ := hp _ y s2 (by exact ha.keep ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h, rfl⟩) heq
+  exact ⟨⟨k.ids, k.dm, k.blocks, k.guard, k.tenv, k.flex, k.memberQuals, k.swk, k.ret, k.used, k.glob, k.tags⟩, hq⟩
 
 /-- A body: a statement in a block of its own. -/
 theorem bodyP_ok {n : Nat} {b : Ast.Stmt} {s s' : Elab.St} {cs : Stmt}
@@ -871,14 +873,14 @@ theorem pstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
         · cases he
         rename_i v heq
         obtain ⟨c, s2⟩ := v
-        obtain ⟨k1, h1⟩ := ih.1 st _ c s2 hst (by exact ha.keep ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h⟩) heq
+        obtain ⟨k1, h1⟩ := ih.1 st _ c s2 hst (by exact ha.keep ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h, rfl⟩) heq
         split at he
         · cases he
         rename_i v heq2
         obtain ⟨cr, s3⟩ := v
         cases he
         have k1' : PKeeps s s2 := ⟨k1.ids, k1.dm, k1.blocks, k1.guard, k1.tenv, k1.flex,
-          k1.memberQuals, k1.swk, k1.ret, k1.used, k1.glob⟩
+          k1.memberQuals, k1.swk, k1.ret, k1.used, k1.glob, k1.tags⟩
         obtain ⟨k2, hl, h2⟩ := ih.2 rest s2 cr s3 hrest (ha.keep k1') heq2
         refine ⟨k1'.trans k2, by simp [hl], ?_⟩
         cases cr with

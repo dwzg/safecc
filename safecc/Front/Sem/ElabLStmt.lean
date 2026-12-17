@@ -2073,8 +2073,8 @@ whatever its `switch` statements and loops. -/
 theorem PAgrees.same {s s' : Elab.St} (h : PAgrees dm σ s ctx env) (hi : s'.ids = s.ids)
     (hd : s'.dm = s.dm) (hg : s'.guard = s.guard) (ht : s'.tenv = s.tenv)
     (hf : s'.flex = s.flex) (hq : s'.memberQuals = s.memberQuals) (hr : s'.ret = s.ret)
-    (hu : s'.used = s.used) (hgl : ∀ c, s'.isGlobalName c = s.isGlobalName c) :
-    PAgrees dm σ s' ctx env :=
+    (hu : s'.used = s.used) (hgl : ∀ c, s'.isGlobalName c = s.isGlobalName c)
+    (htg : s'.tags = s.tags) : PAgrees dm σ s' ctx env :=
   ⟨hd.trans h.dm, hg.trans h.guard, fun x t c p hx hot => by
     rw [hi]; exact h.obj x t c p hx hot, fun x v hx => by rw [hi]; exact h.enum x v hx,
     ht.trans h.tenv, h.ctenv, h.pos, h.noRun,
@@ -2083,7 +2083,7 @@ theorem PAgrees.same {s s' : Elab.St} (h : PAgrees dm σ s ctx env) (hi : s'.ids
     fun x t c p hx hot => by
       obtain ⟨core, q, st, h1, h2⟩ := h.taken x t c p hx hot
       exact ⟨core, q, st, by rw [hi]; exact h1, by rw [hu, hgl]; exact h2⟩,
-    by rw [hi]; exact h.scope⟩
+    by rw [hi]; exact h.scope, fun tg k c h' => by rw [htg]; exact h.stag tg k c h'⟩
 
 /-- The constant of a `case` label of the fragment, as the elaborator
 finds it. -/
@@ -2149,13 +2149,13 @@ theorem inBlockL_ok {p : E (List Stmt)} {Q : List Stmt → Prop} {s s' : Elab.St
   rename_i v heq
   obtain ⟨css, s2⟩ := v
   cases hr
-  obtain ⟨⟨i2, d2, b2, g2, t2, f2, q2, w2, r2, u2, l2⟩, hq⟩ :=
-    hp _ css s2 (by exact ha.push rfl rfl rfl rfl rfl rfl rfl rfl fun _ => rfl) (by exact rfl) heq
-  simp only at i2 d2 b2 g2 t2 f2 q2 w2 r2 h
+  obtain ⟨⟨i2, d2, b2, g2, t2, f2, q2, w2, r2, u2, l2, tg2⟩, hq⟩ :=
+    hp _ css s2 (by exact ha.push rfl rfl rfl rfl rfl rfl rfl rfl (fun _ => rfl) rfl) (by exact rfl) heq
+  simp only at i2 d2 b2 g2 t2 f2 q2 w2 r2 tg2 h
   rw [b2] at h
   simp only [List.head?_cons, StateT.pure, Except.pure, pure] at h
   cases h
-  exact ⟨⟨by simp [i2], d2, by simp, g2, t2, f2, q2, w2, r2, u2, l2⟩, css, rfl, hq⟩
+  exact ⟨⟨by simp [i2], d2, by simp, g2, t2, f2, q2, w2, r2, u2, l2, by simp [tg2]⟩, css, rfl, hq⟩
 
 theorem inLoopL_ok {α : Type} {p : E α} {Q : α → Prop} {s s' : Elab.St} {x : α}
     (ha : PAgrees dm σ s ctx env)
@@ -2170,8 +2170,8 @@ theorem inLoopL_ok {α : Type} {p : E α} {Q : α → Prop} {s s' : Elab.St} {x 
   rename_i v heq
   obtain ⟨y, s2⟩ := v
   cases h
-  obtain ⟨k, hq⟩ := hp _ y s2 (by exact ha.keep ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h⟩) (by exact rfl) heq
-  exact ⟨⟨k.ids, k.dm, k.blocks, k.guard, k.tenv, k.flex, k.memberQuals, k.swk, k.ret, k.used, k.glob⟩, hq⟩
+  obtain ⟨k, hq⟩ := hp _ y s2 (by exact ha.keep ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h, rfl⟩) (by exact rfl) heq
+  exact ⟨⟨k.ids, k.dm, k.blocks, k.guard, k.tenv, k.flex, k.memberQuals, k.swk, k.ret, k.used, k.glob, k.tags⟩, hq⟩
 
 /-- A body: a statement in a block of its own. -/
 theorem bodyL_ok {n : Nat} {b : Ast.Stmt} {s s' : Elab.St} {cs : Stmt}
@@ -2210,16 +2210,17 @@ structure IKeeps (s s' : Elab.St) : Prop where
   ret : s'.ret = s.ret
   used : ∀ c, c ∈ s.used → c ∈ s'.used
   glob : ∀ c, s.isGlobalName c = true → s'.isGlobalName c = true
+  tags : s'.tags = s.tags
 
 theorem PKeeps.ikeeps {s s' : Elab.St} (h : PKeeps s s') : IKeeps s s' :=
   ⟨by rw [h.ids], by rw [h.ids], h.dm, h.guard, h.tenv, h.flex, h.memberQuals, h.swk, h.ret, h.used,
-    h.glob⟩
+    h.glob, h.tags⟩
 
 theorem IKeeps.trans {s1 s2 s3 : Elab.St} (h1 : IKeeps s1 s2) (h2 : IKeeps s2 s3) : IKeeps s1 s3 :=
   ⟨h2.ids.trans h1.ids, h2.len.trans h1.len, h2.dm.trans h1.dm, h2.guard.trans h1.guard,
     h2.tenv.trans h1.tenv, h2.flex.trans h1.flex, h2.memberQuals.trans h1.memberQuals,
     h2.swk.trans h1.swk, h2.ret.trans h1.ret, fun c h => h2.used c (h1.used c h),
-    fun c h => h2.glob c (h1.glob c h)⟩
+    fun c h => h2.glob c (h1.glob c h), h2.tags.trans h1.tags⟩
 
 theorem IKeeps.topK {s s' : Elab.St} (h : IKeeps s s') : topK s' = topK s := by
   simp only [Sem.topK, h.swk]
@@ -2252,7 +2253,7 @@ theorem PAgrees.bindObj {s : Elab.St} {env' : C.Env} (h : PAgrees dm σ s ctx en
                blocks := B' } ctx env' := by
   have hb : (σ.bind x (.obj t c p)).ids = fun y => if y = x then some (.obj t c p) else σ.ids y := rfl
   refine ⟨h.dm, h.guard, fun y t' c' p' hy hot => ?_, fun y v hy => ?_, h.tenv, h.ctenv, h.pos,
-    h.noRun, h.noFlex, h.quals, h.ret, fun y t' c' p' hy hot => ?_, ?_⟩
+    h.noRun, h.noFlex, h.quals, h.ret, fun y t' c' p' hy hot => ?_, ?_, h.stag⟩
   · simp only [findSome_bindIds h.scope]
     rw [hb] at hy
     by_cases hyx : y = x
@@ -2295,7 +2296,7 @@ theorem PAgrees.rebind {s : Elab.St} (h : PAgrees dm σ s ctx env) {x : String} 
     · subst_vars; exact hx.symm
     · rfl
   refine ⟨h.dm, h.guard, fun y t c p hy hot => ?_, fun y v hy => ?_, h.tenv, h.ctenv, h.pos,
-    h.noRun, h.noFlex, h.quals, h.ret, fun y t c p hy hot => ?_, ?_⟩
+    h.noRun, h.noFlex, h.quals, h.ret, fun y t c p hy hot => ?_, ?_, h.stag⟩
   · show ∃ core q st, (bindIds s.ids x b).findSome? (·.lookup y) = _ ∧ _
     rw [key]; exact h.obj y t c p hy hot
   · show (bindIds s.ids x b).findSome? (·.lookup y) = _
@@ -2311,7 +2312,7 @@ theorem PAgrees.fresh {s : Elab.St} (h : PAgrees dm σ s ctx env) {D : List (Ide
     (hD : ∀ c ∈ D.map (·.1), c ∉ s.used ∧ s.isGlobalName c = false) (ps : List Pointer) :
     PAgrees dm σ s ctx (benv D ps env) := by
   refine ⟨h.dm, h.guard, fun y t c p hy hot => ?_, h.enum, h.tenv, h.ctenv, h.pos, h.noRun,
-    h.noFlex, h.quals, h.ret, h.taken, h.scope⟩
+    h.noFlex, h.quals, h.ret, h.taken, h.scope, h.stag⟩
   obtain ⟨core, q, st, h1, h2, h3, h4, h5⟩ := h.obj y t c p hy hot
   obtain ⟨core', q', st', h1', h2'⟩ := h.taken y t c p hy hot
   rw [h1] at h1'
@@ -2346,20 +2347,20 @@ theorem inBlockD_ok {p : E (List Stmt)} {Q : List (Ident × CType) → List Stmt
   obtain ⟨css, s2⟩ := v
   cases hr
   have H := fun h1 h2 h3 h4 h5 h6 => hp _ css s2 h1 h2 h3 h4 h5 h6 heq
-  obtain ⟨⟨i2, l2, d2, g2, t2, f2, q2, w2, r2, u2, gl2⟩, D, hb2, hq⟩ :=
-    H (fun env' h' => h'.push rfl rfl rfl rfl rfl rfl rfl rfl fun _ => rfl) (by exact rfl)
+  obtain ⟨⟨i2, l2, d2, g2, t2, f2, q2, w2, r2, u2, gl2, tg2⟩, D, hb2, hq⟩ :=
+    H (fun env' h' => h'.push rfl rfl rfl rfl rfl rfl rfl rfl (fun _ => rfl) rfl) (by exact rfl)
       rfl (by have := ha.scope; simp only [List.length_cons]; cases hs : s.ids with
         | nil => exact absurd hs this
         | cons _ _ => simp) rfl (fun _ => rfl)
   simp only [List.drop_succ_cons, List.drop_zero] at i2
-  simp only at d2 g2 t2 f2 q2 w2 r2 h
+  simp only at d2 g2 t2 f2 q2 w2 r2 tg2 h
   rw [hb2] at h
   simp only [List.head?_cons] at h
   rcases D with _ | ⟨d, D⟩ <;> simp only [StateT.pure, Except.pure, pure, Except.ok.injEq,
     Prod.mk.injEq] at h <;> obtain ⟨rfl, rfl⟩ := h
-  · exact ⟨⟨by simp [i2], d2, by simp [], g2, t2, f2, q2, w2, r2, u2, gl2⟩, [], css,
+  · exact ⟨⟨by simp [i2], d2, by simp [], g2, t2, f2, q2, w2, r2, u2, gl2, by simp [tg2]⟩, [], css,
       .inl ⟨rfl, rfl⟩, hq⟩
-  · exact ⟨⟨by simp [i2], d2, by simp [], g2, t2, f2, q2, w2, r2, u2, gl2⟩, d :: D, css,
+  · exact ⟨⟨by simp [i2], d2, by simp [], g2, t2, f2, q2, w2, r2, u2, gl2, by simp [tg2]⟩, d :: D, css,
       .inr ⟨List.cons_ne_nil _ _, rfl⟩, hq⟩
 
 /-- A `for` statement with a declaration as the block it is equivalent
@@ -2773,9 +2774,9 @@ theorem ItemsC.unline {items : List Ast.BlockItem} {s s' : Elab.St} {css : List 
     (h : ItemsC dm ctx σ items { s with line := l } css s' B bs) :
     ItemsC dm ctx σ items s css s' B bs := by
   obtain ⟨k, hl, D, h1, h2, h3, h4, h5, h6⟩ := h
-  exact ⟨⟨k.ids, k.len, k.dm, k.guard, k.tenv, k.flex, k.memberQuals, k.swk, k.ret, k.used, k.glob⟩,
+  exact ⟨⟨k.ids, k.len, k.dm, k.guard, k.tenv, k.flex, k.memberQuals, k.swk, k.ret, k.used, k.glob, k.tags⟩,
     hl, D, h1, h2, h3, h4, h5, fun env' ps ha hp =>
-    h6 env' ps (ha.keep ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h⟩) hp⟩
+    h6 env' ps (ha.keep ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h, rfl⟩) hp⟩
 
 /-- `ItemsC` for one statement. -/
 theorem itemsC_one {l : Nat} {st : Ast.Stmt} {s s' : Elab.St} {x : Stmt}
@@ -2831,7 +2832,7 @@ theorem itemsC_decl (hs : PSane dm) (hc : ctx.dm = dm) {l : Nat} {d : Ast.Decl}
         ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false)
         blocks := addBlock s.blocks core t } :=
       ⟨by simp [bindIds, hids], by simp [bindIds, hids], rfl, rfl, rfl, rfl, rfl, rfl, rfl,
-        fun _ h => List.mem_cons_of_mem _ h, fun _ h => h⟩
+        fun _ h => List.mem_cons_of_mem _ h, fun _ h => h, rfl⟩
     have hne : ∀ c', (c' ∈ s.used ∨ s.isGlobalName c' = true) → c' ≠ core := by
       rintro c' (h | h) rfl
       · exact hcu h
@@ -2922,7 +2923,7 @@ theorem itemsC_decl (hs : PSane dm) (hc : ctx.dm = dm) {l : Nat} {d : Ast.Decl}
         blocks := addBlock s7.blocks core t } :=
       ⟨by simp [bindIds, hi7, hids], by simp [bindIds, hi7, hids], k5.dm, k5.guard, k5.tenv,
         k5.flex, k5.memberQuals, k5.swk, k5.ret,
-        fun _ h => k5.used _ (List.mem_cons_of_mem _ h), fun _ h => k5.glob _ h⟩
+        fun _ h => k5.used _ (List.mem_cons_of_mem _ h), fun _ h => k5.glob _ h, k5.tags⟩
     have ha0' := (ha0.keep k5).rebind hx7 (addBlock s7.blocks core t)
     have hr0 : litemsOk dm (σ.bind x (.obj t c default)) rest = true := hrest
     obtain ⟨k2, hl, D, hb3, hD, hn, hf, hu, -⟩ :=
@@ -3213,8 +3214,8 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
         rename_i v heq
         obtain ⟨cb, s2⟩ := v
         cases he
-        obtain ⟨k, hb⟩ := ih.1 b _ cb s2 hok (by exact ha.keep ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h⟩) heq
-        exact ⟨⟨k.ids, k.dm, k.blocks, k.guard, k.tenv, k.flex, k.memberQuals, k.swk, k.ret, k.used, k.glob⟩,
+        obtain ⟨k, hb⟩ := ih.1 b _ cb s2 hok (by exact ha.keep ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h, rfl⟩) heq
+        exact ⟨⟨k.ids, k.dm, k.blocks, k.guard, k.tenv, k.flex, k.memberQuals, k.swk, k.ret, k.used, k.glob, k.tags⟩,
           agreeL_labeled hb⟩
     | case e b =>
       simp only [lstmtOk, Bool.and_eq_true] at hok
@@ -3246,10 +3247,10 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
           obtain ⟨cb, s2⟩ := v
           cases he
           obtain ⟨k1, hb⟩ := ih.1 b _ cb s2 hok
-            (by exact ha.keep ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, by simp [hsw], rfl, fun _ h => h, fun _ h => h⟩) heq2
+            (by exact ha.keep ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, by simp [hsw], rfl, fun _ h => h, fun _ h => h, rfl⟩) heq2
           have htop : topK s = k := by simp [topK, hsw]
           refine ⟨⟨k1.ids, k1.dm, k1.blocks, k1.guard, k1.tenv, k1.flex, k1.memberQuals,
-            by rw [k1.swk]; simp [hsw], k1.ret, k1.used, k1.glob⟩, ?_⟩
+            by rw [k1.swk]; simp [hsw], k1.ret, k1.used, k1.glob, k1.tags⟩, ?_⟩
           rw [htop, ha.dm]
           exact agreeL_case hw (dm.convert_inRange k _ (hs.sane.width k)) (hb.retop rfl)
     | «default» b =>
@@ -3271,9 +3272,9 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
           obtain ⟨cb, s2⟩ := v
           cases he
           obtain ⟨k1, hb⟩ := ih.1 b _ cb s2 hok
-            (by exact ha.keep ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, by simp [hsw], rfl, fun _ h => h, fun _ h => h⟩) heq2
+            (by exact ha.keep ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, by simp [hsw], rfl, fun _ h => h, fun _ h => h, rfl⟩) heq2
           refine ⟨⟨k1.ids, k1.dm, k1.blocks, k1.guard, k1.tenv, k1.flex, k1.memberQuals,
-            by rw [k1.swk]; simp [hsw], k1.ret, k1.used, k1.glob⟩, ?_⟩
+            by rw [k1.swk]; simp [hsw], k1.ret, k1.used, k1.glob, k1.tags⟩, ?_⟩
           exact agreeL_default (hb.retop (by simp [topK, hsw]))
     | switch c b =>
       simp only [lstmtOk, Bool.and_eq_true] at hok
@@ -3300,11 +3301,11 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
       simp only [modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure,
         Except.pure] at he
       cases he
-      obtain ⟨k2, hb⟩ := bodyL_ok (by exact ha2.same rfl rfl rfl rfl rfl rfl rfl rfl fun _ => rfl)
+      obtain ⟨k2, hb⟩ := bodyL_ok (by exact ha2.same rfl rfl rfl rfl rfl rfl rfl rfl (fun _ => rfl) rfl)
         (fun s1 cs s2 ha1 hp => ih.1 b s1 cs s2 hok ha1 hp) heq
       have hdm : s2.dm = dm := ha2.dm
       refine ⟨k1.trans ⟨k2.ids, k2.dm, k2.blocks, k2.guard, k2.tenv, k2.flex, k2.memberQuals, ?_,
-        k2.ret, k2.used, k2.glob⟩, ?_⟩
+        k2.ret, k2.used, k2.glob, k2.tags⟩, ?_⟩
       · simp only [List.map_drop, k2.swk, List.map_cons, List.drop_succ_cons, List.drop_zero]
       · rw [hdm]
         have hk' : swKind dm σ c = some (dm.promote k0) := by
@@ -3315,7 +3316,7 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
       simp only [modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, bind, StateT.bind,
         Except.bind, pure, StateT.pure, Except.pure] at he
       cases he
-      exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h⟩, agreeL_goto⟩
+      exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h, rfl⟩, agreeL_goto⟩
     | «return» e =>
       cases e with
       | some e =>
@@ -3414,7 +3415,7 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
           | cons _ _ => cases hpe⟩
     | cons it rest =>
       have kl : ∀ l, PKeeps s { s with line := l } := fun _ =>
-        ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h⟩
+        ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h, rfl⟩
       cases it with
       | decl l d =>
         dsimp only at he
