@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-import safecc.Front.Sem.ElabFun
+import safecc.Front.Sem.ElabStart
 
 /-!
 # The elaborator proved on programs
@@ -69,6 +69,44 @@ theorem lunit_mem {frame : String → Nat} :
   | _, .fn _ _ _ (_ :: _) _ :: _, _, h, _, _, _, _ | _, .decl .. :: _, _, h, _, _, _, _ => by
     simp [lunit] at h
 
+/-- The identifiers of the functions `lunit` reads are not declared
+before them, and each is declared once (§6.9p5). -/
+theorem lunit_names {frame : String → Nat} :
+    ∀ {σ : PEnv} {tu : Ast.TransUnit} {fs : List (String × LFun)},
+    lunit dm frame σ tu = some fs →
+      (∀ x ∈ fs.map (·.1), σ.ids x = none) ∧ (fs.map (·.1)).Nodup
+  | _, [], fs, h => by
+    simp only [lunit, Option.some.injEq] at h
+    subst h; simp
+  | σ, .fn _ specs d [] body :: rest, fs, h => by
+    simp only [lunit] at h
+    split at h
+    · rename_i y ret params _
+      split at h
+      · rename_i hc
+        simp only [Bool.and_eq_true, Option.isNone_iff_eq_none] at hc
+        obtain ⟨fs', h', rfl⟩ := Option.map_eq_some_iff.1 h
+        obtain ⟨hn, hd⟩ := lunit_names h'
+        have hx : ∀ x ∈ fs'.map (·.1), x ≠ y ∧ σ.ids x = none := by
+          intro x hx
+          have := hn x hx
+          simp only [PEnv.bind] at this
+          split at this
+          · cases this
+          · exact ⟨by assumption, this⟩
+        refine ⟨?_, ?_⟩
+        · intro x hm
+          simp only [List.map_cons, List.mem_cons] at hm
+          rcases hm with rfl | hm
+          · exact hc.1
+          · exact (hx x hm).2
+        · simp only [List.map_cons, List.nodup_cons]
+          exact ⟨fun hm => (hx y hm).1 rfl, hd⟩
+      · cases h
+    · cases h
+  | _, .fn _ _ _ (_ :: _) _ :: _, _, h | _, .decl .. :: _, _, h => by
+    simp [lunit] at h
+
 variable {ctx : Ctx Stmt}
 
 /-- What the core program has of each function of the program `fs`: a
@@ -88,6 +126,44 @@ def CoreFuns (dm : DataModel) (ctx : Ctx Stmt) (fs : List (String × LFun)) : Pr
 
 /-- The core pointer to the function `g`. -/
 def corePtr (ctx : Ctx Stmt) (g : String) : Pointer := (ctx.funPtrs.lookup g).getD default
+
+/-- A key that a list of pairs looks up is one of its keys. -/
+theorem lookup_mem_keys {α β : Type} [BEq α] [LawfulBEq α] {x : α} {b : β} :
+    ∀ {l : List (α × β)}, l.lookup x = some b → x ∈ l.map (·.1)
+  | [], h => by simp at h
+  | (k, v) :: l, h => by
+    simp only [List.lookup_cons] at h
+    split at h
+    · rename_i hb; simp only [beq_iff_eq] at hb; simp [hb]
+    · simp [lookup_mem_keys h]
+
+/-- The core program has each function of `fs` (`CoreFuns`) when its
+functions are those of `fs`, each at its pointer, and the body of each
+agrees with the body of its function. -/
+theorem coreFuns_of {fs : List (String × LFun)} {funs : List (Fun Stmt)}
+    (hnames : funs.map (·.name) = fs.map (·.1))
+    (hptr : ∀ fd ∈ funs, ∃ p id, ctx.funPtrs.lookup fd.name = some p ∧ p.prov = .alloc id ∧
+      ctx.funcs.lookup id = some fd)
+    (hel : ∀ fd ∈ funs, ∃ f, fs.lookup fd.name = some f ∧ fd.ret = f.ret ∧
+      fd.params.map (·.2) = f.tys ∧ (fd.params.map (·.1)).Nodup ∧
+      ∀ (ctx : Ctx Stmt) (call' : String → List SV → Mem → Except Err (SV × Mem)),
+        ctx.dm = dm → ctx.tenv = [] →
+        (∀ g f', fs.lookup g = some f' → ∃ p, ctx.funPtrs.lookup g = some p ∧
+          CallOk dm ctx (Elab.coreFunType f'.ret f'.tys false) p f'.ret f'.tys (call' g)) →
+        ∀ qs : List Pointer, qs.length = f.params.length →
+          AgreeL dm (f.env call' qs) .int ctx (benv fd.params qs []) fd.body (.compound f.body))
+    (hdm : ctx.dm = dm) (htenv : ctx.tenv = []) : CoreFuns dm ctx fs := by
+  intro x f hx
+  have hm : x ∈ funs.map (·.name) := by
+    rw [hnames]
+    exact lookup_mem_keys hx
+  obtain ⟨fd, hfd, rfl⟩ := List.mem_map.1 hm
+  obtain ⟨p, id, hp, hpid, hf⟩ := hptr fd hfd
+  obtain ⟨f', hf', hret, hpt, hnd, hbody⟩ := hel fd hfd
+  rw [hx] at hf'
+  cases hf'
+  exact ⟨p, id, fd, hp, hpid, hf, rfl, hret, hpt, hnd, fun call' hok qs hq =>
+    hbody ctx call' hdm htenv hok qs hq⟩
 
 /-- The core function of each function of a program of the fragment
 computes each call of it that returns, when the core calls compute the
@@ -140,5 +216,50 @@ theorem prog_main (hs : PSane dm) (hc : ctx.dm = dm) {frame : String → Nat} {�
   refine ⟨hv, N, fun n hn => ?_⟩
   have := hN n hn
   rwa [htys, hret] at this
+
+/-- A core program of the functions of a translation unit of the
+fragment returns from `main` what the translation unit returns, and
+exits with it (§5.1.2.2.3), with enough fuel: the start-up gives each
+function its allocation (`startProgram_funs`), and the core call of
+`main` computes what `main` returns (`prog_main`). The facts of the core
+program are those the elaborator gives (`hnames`, `hel`). -/
+theorem prog_run {t : Target} {pf : Platform} {frame : String → Nat} {σ : PEnv}
+    {tu : Ast.TransUnit} {fs : List (String × LFun)} {prog : Program}
+    {ctx : Ctx Stmt} {m : Mem} {mainPtr : Pointer}
+    (hs : PSane t.dataModel) (hu : lunit t.dataModel frame σ tu = some fs) (hσt : σ.tags = [])
+    (hg : prog.globals = []) (hco : prog.composites = []) (hmn : prog.main = "main")
+    (hnames : prog.funs.map (·.name) = fs.map (·.1))
+    (hel : ∀ fd ∈ prog.funs, ∃ f, fs.lookup fd.name = some f ∧ fd.ret = f.ret ∧
+      fd.params.map (·.2) = f.tys ∧ (fd.params.map (·.1)).Nodup ∧
+      ∀ (ctx : Ctx Stmt) (call' : String → List SV → Mem → Except Err (SV × Mem)),
+        ctx.dm = t.dataModel → ctx.tenv = [] →
+        (∀ g f', fs.lookup g = some f' → ∃ p, ctx.funPtrs.lookup g = some p ∧
+          CallOk t.dataModel ctx (Elab.coreFunType f'.ret f'.tys false) p f'.ret f'.tys
+            (call' g)) →
+        ∀ qs : List Pointer, qs.length = f.params.length →
+          AgreeL t.dataModel (f.env call' qs) .int ctx (benv fd.params qs []) fd.body
+            (.compound f.body))
+    (hmain : ∃ f, fs.lookup "main" = some f ∧ f.ret = .int .int ∧ f.params = [])
+    (hst : startProgram t prog pf = .ok (ctx, m, mainPtr)) (hfr : pf.frame = frame)
+    {v : SV} {m' : Mem} (hr : (LProg.ofList fs pf.frameRoom).Returns t.dataModel m v m') :
+    t.dataModel.inRange .int v.toInt ∧ ∃ N, ∀ n, N ≤ n →
+      runMain t prog pf n = .ok (.int .int v.toInt, m') ∧
+        runProgram t prog n pf = .ok v.toInt := by
+  have hn : (prog.funs.map (·.name)).Nodup := by
+    rw [hnames]; exact (lunit_names hu).2
+  obtain ⟨hdm, htenv, -, hpf, -, hmp, hsm, hptr⟩ := startProgram_funs hs hg hco hn hst
+  rw [hmn] at hmp
+  have hcf := coreFuns_of hnames hptr hel hdm htenv
+  obtain ⟨hv, N, hN⟩ := prog_main hs hdm hu hσt hcf (by rw [hpf, hfr]) (by rw [hpf]) htenv
+    hmain hsm hr
+  have hptr' : corePtr ctx "main" = mainPtr := by simp [corePtr, hmp]
+  rw [hptr'] at hN
+  refine ⟨?_, N, fun n hn => ?_⟩
+  · cases v <;> first | exact hv | exact hv.elim
+  have e : runMain t prog pf n = .ok (.int .int v.toInt, m') := by
+    simp only [runMain, hst, bind, Except.bind]
+    exact hN n hn
+  refine ⟨e, ?_⟩
+  simp only [runProgram, e, bind, Except.bind, exitStatus]
 
 end safecc.Front.Sem
