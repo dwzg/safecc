@@ -600,8 +600,12 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      core interpreter's search for a label (`Stmt.hasLabel`) takes the
      same path, and that its `case` constants are in the range of the
      promoted type, as `switchTarget` checks.
-     The fragment has `goto` and `return` without an expression too.
-     How an execution ends (`LRes`) may be a jump out of the statement.
+     The fragment has `goto` and `return` too. How an execution ends
+     (`LRes`) may be a jump out of the statement; that of a `return`
+     with an expression carries its value, converted as if by
+     assignment to the return type of the function (`PEnv.ret`,
+     §6.8.6.4p3): an integer to an integer type, or a pointer,
+     structure or union of the return type.
      A `goto` ends the statements around it up to the smallest one that
      contains its label, which runs again from the label (`LRun`,
      §6.8.6.1p2). The core interpreter runs again the smallest `seq`,
