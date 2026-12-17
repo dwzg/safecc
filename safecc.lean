@@ -155,6 +155,7 @@ import safecc.Front.Sem.ElabFunDef
 import safecc.Front.Sem.ElabUnit
 import safecc.Front.Sem.ElabStart
 import safecc.Front.Sem.ElabProg
+import safecc.Front.Sem.ConstVal
 import safecc.Front.Wide
 import safecc.Compiler.Registerise
 import safecc.Compiler.RegMem
