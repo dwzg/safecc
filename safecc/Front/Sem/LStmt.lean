@@ -6,8 +6,8 @@ import safecc.Front.Sem.PStmt
 
 The statements of `safecc.Front.Sem.PStmt` with `switch` statements
 (§6.8.4.2), the `case` and `default` labels of their bodies, ordinary
-labels (§6.8.1), `goto` (§6.8.6.1) and `return` without an expression
-(§6.8.6.4), over the expressions of `safecc.Front.Sem.PEff`.
+labels (§6.8.1), `goto` (§6.8.6.1) and `return` (§6.8.6.4), over the
+expressions of `safecc.Front.Sem.PEff`.
 
 A `switch` jumps into its body (§6.8.4.2p4): to the statement after the
 `case` label whose constant, converted to the promoted type of the
@@ -45,11 +45,11 @@ inductive Tgt where
   | named (l : String)
   deriving DecidableEq
 
-/-- A jump out of a statement: a `return` statement without an
-expression (§6.8.6.4p2), or a `goto` statement with its label
-(§6.8.6.1p2). -/
+/-- A jump out of a statement: a `return` statement (§6.8.6.4p2), with
+the value it returns and its type, the return type of the function, if
+it has an expression; or a `goto` statement with its label (§6.8.6.1p2). -/
 inductive Jump where
-  | ret
+  | ret (v : Option (CType × SV))
   | goto (l : String)
 
 /-- How the execution of a statement of the fragment ends: completed,
@@ -124,6 +124,28 @@ def swKind (c : Ast.Expr) : Option IntKind :=
     | _ => none
   | none => none
 
+/-- The value a `return` statement returns, converted as if by
+assignment to the return type `rt` (§6.8.6.4p3, §6.5.16.1p2): an integer
+to the integer type of `rt` (§6.3.1.3); a pointer, structure or union of
+the return type unchanged. -/
+def retConv (rt : CType) (v : SV) : SV :=
+  match rt, v with
+  | .int k, .int x => .int (dm.convert k x)
+  | _, v => v
+
+/-- Whether the expression of a `return` statement is of the fragment:
+of integer type, in a function that returns an integer type, or of the
+return type, a pointer, structure or union type (§6.8.6.4p1, p3,
+§6.5.16.1p1). -/
+def retOk (e : Ast.Expr) : Bool :=
+  match qty dm σ e with
+  | some cl =>
+    match σ.ret, cl.vt with
+    | .int _, .int _ => true
+    | .pointer .., .pointer .. | .composite .., .composite .. => σ.ret == cl.vt
+    | _, _ => false
+  | none => false
+
 /-- `break` ends the `switch` (§6.8.6.3p2). -/
 def brkN : LRes → LRes
   | .ok .brk m => .ok .normal m
@@ -134,6 +156,7 @@ mutual
 def lstmtOk : Ast.Stmt → Bool
   | .expr none | .break | .continue | .goto _ | .return none => true
   | .expr (some e) => peffOk dm σ e
+  | .return (some e) => retOk dm σ e
   | .ifThen c t => pcondOk dm σ c && lstmtOk t
   | .ifElse c t e => pcondOk dm σ c && lstmtOk t && lstmtOk e
   | .while c b | .doWhile b c => pcondOk dm σ c && lstmtOk b
@@ -165,7 +188,8 @@ beginning, the rules are those of `Exec`, and:
   value, or else from `default`, or else not at all (§6.8.4.2p4, p5);
   a `break` in the body ends the `switch` (`brkN`, §6.8.6.3p2).
 - `goto` jumps out of the statement with its label (§6.8.6.1p2), and
-  `return` jumps out of it (§6.8.6.4p2).
+  `return` jumps out of it (§6.8.6.4p2), with the value of its
+  expression converted to the return type of the function (§6.8.6.4p3).
 A substatement runs as `LRun` says. From a label: the statement whose
 label it is runs from its beginning; a `switch` runs its body from an
 ordinary label;
@@ -224,7 +248,10 @@ inductive LExec : Mem → Ast.Stmt → Option Tgt → LRes → Prop
   | brk {m} : LExec m .break none (.ok .brk m)
   | cont {m} : LExec m .continue none (.ok .cont m)
   | goto {m l} : LExec m (.goto l) none (.jump (.goto l) m)
-  | ret {m} : LExec m (.return none) none (.jump .ret m)
+  | ret {m} : LExec m (.return none) none (.jump (.ret none) m)
+  | retv {m e v m' fp} : qval dm σ m e = .ok (v, m', fp) →
+      LExec m (.return (some e)) none (.jump (.ret (some (σ.ret, retConv dm σ.ret v))) m')
+  | retvErr {m e x} : qval dm σ m e = .error x → LExec m (.return (some e)) none (lofErr x)
   | block {m items r} : LItemsRun m items none r → LExec m (.compound items) none r
   | labeled {m l b r} : LRun m b none r → LExec m (.labeled l b) none r
   | case {m e b r} : LRun m b none r → LExec m (.case e b) none r

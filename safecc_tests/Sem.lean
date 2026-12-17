@@ -673,8 +673,16 @@ def gt : Ast.Stmt := .compound
 
 #guard lstmtOk dm σp gt
 #guard lstmtOk dm σp (.return none)
--- §6.8.6.4p1: `return` with an expression is not of the fragment
-#guard !lstmtOk dm σp (.return (some (c 0)))
+-- §6.8.6.4p3: `return a[0];` in a function that returns `char` converts
+-- the value as if by assignment
+#guard lstmtOk dm { σp with ret := .int .schar } (.return (some (idx a (c 0))))
+#guard !lstmtOk dm σp (.return (some (idx a (c 0))))
+-- a pointer is returned from a function that returns its type, not `int`
+#guard lstmtOk dm { σp with ret := .pointer {} (.int .int) } (.return (some p))
+#guard !lstmtOk dm { σp with ret := .int .int } (.return (some p))
+example : LRun dm { σp with ret := .int .schar } sm.1 (.return (some (c 300))) none
+    (.jump (.ret (some (.int .schar, .int 44))) sm.1) :=
+  .run (.retv rfl) (.pass fun _ _ h => by cases h)
 -- §6.8.6.1p2: `goto L` jumps out of its statement to the block, which
 -- runs again from `L`: `a[0] = 2` is skipped
 example : LRun dm σp sm.1 gt none (.ok .normal (pset1 sm.1)) :=
@@ -684,7 +692,7 @@ example : LRun dm σp sm.1 gt none (.ok .normal (pset1 sm.1)) :=
       lruni <| .skipL (by decide) <| lruni <| .skipL (by decide) <|
       lruni <| .nextL (by decide) (lrun <| .labeledHit (lrun <| .expr rfl)) (lruni .nil))
 -- `return` jumps out of every statement around it (§6.8.6.4p2)
-example : LRun dm σp sm.1 (.while (c 1) (.return none)) none (.jump .ret sm.1) :=
+example : LRun dm σp sm.1 (.while (c 1) (.return none)) none (.jump (.ret none) sm.1) :=
   .run (.whileBodyErr (x := 1) rfl (by decide) (.run .ret (.pass fun _ _ h => nomatch h)) rfl)
     (.pass fun _ _ h => nomatch h)
 

@@ -1314,12 +1314,12 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
             cases st
             · simp only [Bool.false_eq_true, ↓reduceIte, StateT.pure, pure, Except.pure] at he
               cases he
-              exact ⟨⟨rfl, hq, rfl, hv, rfl, rfl, hcq⟩, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
+              exact ⟨⟨rfl, hq, rfl, hv, rfl, rfl, hcq⟩, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
             · simp only [↓reduceIte, noteRef, StateT.bind, modify, modifyGet,
                 MonadStateOf.modifyGet, StateT.modifyGet, StateT.pure, pure, Except.pure, bind,
                 Except.bind] at he
               cases he
-              exact ⟨⟨rfl, hq, rfl, hv, rfl, rfl, hcq⟩, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
+              exact ⟨⟨rfl, hq, rfl, hv, rfl, rfl, hcq⟩, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
           obtain ⟨⟨h1, h2, h3, h4, h5, h6, h7⟩, hk⟩ := hv0
           refine ⟨hk, h5, h6, h3, h2, h7, h4, ?_⟩
           rw [h1]

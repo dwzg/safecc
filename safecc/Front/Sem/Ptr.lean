@@ -58,6 +58,9 @@ structure PEnv where
   /-- Whether the member `f` of a structure or union type is declared
   with `const` (§6.7.3). -/
   cq : CompositeKind → String → String → Bool := fun _ _ _ => false
+  /-- The return type of the function whose body is executed, to which
+  a `return` statement converts its value (§6.8.6.4p3). -/
+  ret : CType := .void
 
 /-- The object types of the fragment, for the structure and union types
 `E`: integer types, pointers to them that are not `volatile`, arrays of

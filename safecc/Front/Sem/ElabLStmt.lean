@@ -42,7 +42,8 @@ def lcoreOut : LRes → Except Stop (Outcome × Mem)
   | .ok .normal m => .ok (.normal, m)
   | .ok .brk m => .ok (.brk, m)
   | .ok .cont m => .ok (.cont, m)
-  | .jump .ret m => .ok (.ret none, m)
+  | .jump (.ret none) m => .ok (.ret none, m)
+  | .jump (.ret (some (t, v))) m => .ok (.ret (some (toVal t v)), m)
   | .jump (.goto l) m => .ok (.goto l, m)
   | .ub u => .error (.ub u)
   | .unseq => .error .outOfFuel
@@ -50,7 +51,7 @@ def lcoreOut : LRes → Except Stop (Outcome × Mem)
 theorem lcoreOut_ne {r : LRes} (hr : r.bad = false) : lcoreOut r ≠ .error .outOfFuel := by
   rcases r with ⟨o, m⟩ | ⟨j, m⟩ | u | _
   · cases o <;> simp [lcoreOut]
-  · cases j <;> simp [lcoreOut]
+  · rcases j with (_ | ⟨_, _⟩) | _ <;> simp [lcoreOut]
   · simp [lcoreOut]
   · cases hr
 
@@ -365,6 +366,15 @@ theorem exec_ret (f : Nat) (m : Mem) :
     execStmt ctx env (f + 1) (.return none) none m = .ok (.ret none, m) := by
   rw [execStmt]; rfl
 
+theorem exec_retv (f : Nat) (e : Expr) (m : Mem) :
+    execStmt ctx env (f + 1) (.return (some e)) none m =
+      match evalRv ctx env f e m with
+      | .error x => .error x
+      | .ok (v, m') => .ok (.ret (some v), m') := by
+  rw [execStmt]
+  simp only [bind, StateT.bind]
+  rcases evalRv ctx env f e m with x | ⟨v, m'⟩ <;> rfl
+
 theorem exec_upL {cs : Stmt} {f g : Nat} {t : Option Label} {m : Mem} {r : LRes}
     (h : execStmt ctx env f cs t m = lcoreOut r) (hr : r.bad = false) (hfg : f ≤ g) :
     execStmt ctx env g cs t m = lcoreOut r := by
@@ -399,7 +409,8 @@ theorem LCatchI.esc : ∀ {items r0 r}, LCatchI dm σ items r0 r → EscI dm ite
   | _, _, _, .again _ hr => LItemsRun.esc hr
 end
 
-theorem esc_ret {st : Ast.Stmt} {m : Mem} : Esc dm st (.jump .ret m) := by
+theorem esc_ret {st : Ast.Stmt} {v : Option (CType × SV)} {m : Mem} :
+    Esc dm st (.jump (.ret v) m) := by
   intro _ _ h; cases h
 
 theorem esc_ok {st : Ast.Stmt} {o : Out} {m : Mem} : Esc dm st (.ok o m) := by
@@ -437,7 +448,7 @@ theorem lcoreOut_brkN (r : LRes) :
       | r => r) = lcoreOut (brkN r) := by
   rcases r with ⟨o, m⟩ | ⟨j, m⟩ | u | _
   · cases o <;> rfl
-  · cases j <;> rfl
+  · rcases j with (_ | ⟨_, _⟩) | _ <;> rfl
   · rfl
   · rfl
 
@@ -458,7 +469,7 @@ theorem lcoreOut_goto {r : LRes} {l : String} {m : Mem} (h : lcoreOut r = .ok (.
   rcases r with ⟨o, m'⟩ | ⟨j, m'⟩ | u | _
   · cases o <;> cases h
   · cases j with
-    | ret => cases h
+    | ret v => cases v <;> cases h
     | goto l' => simp only [lcoreOut, Except.ok.injEq, Prod.mk.injEq, Outcome.goto.injEq] at h
                  obtain ⟨rfl, rfl⟩ := h; rfl
   · cases h
@@ -482,7 +493,7 @@ theorem loop_jump {r : LRes} (h1 : r.failed = true) (h2 : r.bad = false)
       | .ok (.cont, m2) => C m2
       | x => x) = lcoreOut r := by
   obtain ⟨j, m, rfl⟩ := failed_jump h1 h2
-  cases j <;> rfl
+  rcases j with (_ | ⟨_, _⟩) | _ <;> rfl
 
 /-- The core statement `cs` and the statement `st`, in the body of a
 `switch` of promoted type `k`: the core gives each result of `st` that
@@ -686,6 +697,24 @@ theorem agreeL_ret {k : IntKind} : AgreeL dm σ k ctx env (.return none) (.retur
   AgreeL.ofN (fun m t r hm hr _ _ => by cases hr; exact ⟨hm, esc_ret, 1, exec_ret 0 m⟩)
     (fun _ _ => rfl) (fun _ h => by cases h)
 
+/-- The core expression of a `return` statement and its expression `e`:
+the core gives the value of `e`, converted to the return type. -/
+def RetE (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (ce : Expr)
+    (e : Ast.Expr) : Prop :=
+  ∃ N, ∀ f, N ≤ f → ∀ m, Small dm m → ∀ v m' fp, qval dm σ m e = .ok (v, m', fp) →
+    Small dm m' ∧ evalRv ctx env f ce m = .ok (toVal σ.ret (retConv dm σ.ret v), m')
+
+theorem agreeL_retv {k : IntKind} {ce : Expr} {e : Ast.Expr} (h : RetE dm σ ctx env ce e) :
+    AgreeL dm σ k ctx env (.return (some ce)) (.return (some e)) :=
+  AgreeL.ofN (fun m t r hm hr _ hf => by
+      obtain ⟨N, hN⟩ := h
+      cases hr with
+      | retv hv =>
+        obtain ⟨hsm, he⟩ := hN N (Nat.le_refl _) m hm _ _ _ hv
+        exact ⟨hsm, esc_ret, N + 1, by rw [Option.map_none, exec_retv, he]; rfl⟩
+      | retvErr he => rw [lofErr_bad] at hf; cases hf)
+    (fun _ _ => rfl) (fun _ h => by cases h)
+
 theorem agreeL_expr {k : IntKind} {ce : Expr} {e : Ast.Expr}
     (hs : StepP dm σ ctx env (some ce) (some e)) :
     AgreeL dm σ k ctx env (.expr ce) (.expr (some e)) :=
@@ -855,7 +884,7 @@ theorem seq_stop {r : LRes} (hne : ∀ m', r ≠ .ok .normal m') (hf : r.bad = f
   · cases o with
     | normal => exact absurd rfl (hne m')
     | _ => rfl
-  · cases j <;> rfl
+  · rcases j with (_ | ⟨_, _⟩) | _ <;> rfl
   · rfl
   · cases hf
 
@@ -1686,12 +1715,13 @@ theorem AgreeLI.retop {k k' : IntKind} {cs : Stmt} {items : List Ast.BlockItem}
 whatever its `switch` statements and loops. -/
 theorem PAgrees.same {s s' : Elab.St} (h : PAgrees dm σ s ctx env) (hi : s'.ids = s.ids)
     (hd : s'.dm = s.dm) (hg : s'.guard = s.guard) (ht : s'.tenv = s.tenv)
-    (hf : s'.flex = s.flex) (hq : s'.memberQuals = s.memberQuals) : PAgrees dm σ s' ctx env :=
+    (hf : s'.flex = s.flex) (hq : s'.memberQuals = s.memberQuals) (hr : s'.ret = s.ret) :
+    PAgrees dm σ s' ctx env :=
   ⟨hd.trans h.dm, hg.trans h.guard, fun x t c p hx hot => by
     rw [hi]; exact h.obj x t c p hx hot, fun x v hx => by rw [hi]; exact h.enum x v hx,
     ht.trans h.tenv, h.ctenv, h.pos, h.noRun,
     fun k tag => by rw [hf]; exact h.noFlex k tag,
-    fun k tag f => by rw [hq]; exact h.quals k tag f⟩
+    fun k tag f => by rw [hq]; exact h.quals k tag f, hr.trans h.ret⟩
 
 /-- The constant of a `case` label of the fragment, as the elaborator
 finds it. -/
@@ -1757,13 +1787,13 @@ theorem inBlockL_ok {p : E (List Stmt)} {Q : List Stmt → Prop} {s s' : Elab.St
   rename_i v heq
   obtain ⟨css, s2⟩ := v
   cases hr
-  obtain ⟨⟨i2, d2, b2, g2, t2, f2, q2, w2⟩, hq⟩ :=
-    hp _ css s2 (by exact ha.push rfl rfl rfl rfl rfl rfl) (by exact rfl) heq
-  simp only at i2 d2 b2 g2 t2 f2 q2 w2 h
+  obtain ⟨⟨i2, d2, b2, g2, t2, f2, q2, w2, r2⟩, hq⟩ :=
+    hp _ css s2 (by exact ha.push rfl rfl rfl rfl rfl rfl rfl) (by exact rfl) heq
+  simp only at i2 d2 b2 g2 t2 f2 q2 w2 r2 h
   rw [b2] at h
   simp only [List.head?_cons, StateT.pure, Except.pure, pure] at h
   cases h
-  exact ⟨⟨by simp [i2], d2, by simp, g2, t2, f2, q2, w2⟩, css, rfl, hq⟩
+  exact ⟨⟨by simp [i2], d2, by simp, g2, t2, f2, q2, w2, r2⟩, css, rfl, hq⟩
 
 theorem inLoopL_ok {α : Type} {p : E α} {Q : α → Prop} {s s' : Elab.St} {x : α}
     (ha : PAgrees dm σ s ctx env)
@@ -1778,8 +1808,8 @@ theorem inLoopL_ok {α : Type} {p : E α} {Q : α → Prop} {s s' : Elab.St} {x 
   rename_i v heq
   obtain ⟨y, s2⟩ := v
   cases h
-  obtain ⟨k, hq⟩ := hp _ y s2 (by exact ha.keep ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩) (by exact rfl) heq
-  exact ⟨⟨k.ids, k.dm, k.blocks, k.guard, k.tenv, k.flex, k.memberQuals, k.swk⟩, hq⟩
+  obtain ⟨k, hq⟩ := hp _ y s2 (by exact ha.keep ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩) (by exact rfl) heq
+  exact ⟨⟨k.ids, k.dm, k.blocks, k.guard, k.tenv, k.flex, k.memberQuals, k.swk, k.ret⟩, hq⟩
 
 /-- A body: a statement in a block of its own. -/
 theorem bodyL_ok {n : Nat} {b : Ast.Stmt} {s s' : Elab.St} {cs : Stmt}
@@ -2011,8 +2041,8 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
         rename_i v heq
         obtain ⟨cb, s2⟩ := v
         cases he
-        obtain ⟨k, hb⟩ := ih.1 b _ cb s2 hok (by exact ha.keep ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩) heq
-        exact ⟨⟨k.ids, k.dm, k.blocks, k.guard, k.tenv, k.flex, k.memberQuals, k.swk⟩,
+        obtain ⟨k, hb⟩ := ih.1 b _ cb s2 hok (by exact ha.keep ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩) heq
+        exact ⟨⟨k.ids, k.dm, k.blocks, k.guard, k.tenv, k.flex, k.memberQuals, k.swk, k.ret⟩,
           agreeL_labeled hb⟩
     | case e b =>
       simp only [lstmtOk, Bool.and_eq_true] at hok
@@ -2044,10 +2074,10 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
           obtain ⟨cb, s2⟩ := v
           cases he
           obtain ⟨k1, hb⟩ := ih.1 b _ cb s2 hok
-            (by exact ha.keep ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, by simp [hsw]⟩) heq2
+            (by exact ha.keep ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, by simp [hsw], rfl⟩) heq2
           have htop : topK s = k := by simp [topK, hsw]
           refine ⟨⟨k1.ids, k1.dm, k1.blocks, k1.guard, k1.tenv, k1.flex, k1.memberQuals,
-            by rw [k1.swk]; simp [hsw]⟩, ?_⟩
+            by rw [k1.swk]; simp [hsw], k1.ret⟩, ?_⟩
           rw [htop, ha.dm]
           exact agreeL_case hw (dm.convert_inRange k _ (hs.sane.width k)) (hb.retop rfl)
     | «default» b =>
@@ -2069,9 +2099,9 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
           obtain ⟨cb, s2⟩ := v
           cases he
           obtain ⟨k1, hb⟩ := ih.1 b _ cb s2 hok
-            (by exact ha.keep ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, by simp [hsw]⟩) heq2
+            (by exact ha.keep ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, by simp [hsw], rfl⟩) heq2
           refine ⟨⟨k1.ids, k1.dm, k1.blocks, k1.guard, k1.tenv, k1.flex, k1.memberQuals,
-            by rw [k1.swk]; simp [hsw]⟩, ?_⟩
+            by rw [k1.swk]; simp [hsw], k1.ret⟩, ?_⟩
           exact agreeL_default (hb.retop (by simp [topK, hsw]))
     | switch c b =>
       simp only [lstmtOk, Bool.and_eq_true] at hok
@@ -2098,10 +2128,11 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
       simp only [modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure,
         Except.pure] at he
       cases he
-      obtain ⟨k2, hb⟩ := bodyL_ok (by exact ha2.same rfl rfl rfl rfl rfl rfl)
+      obtain ⟨k2, hb⟩ := bodyL_ok (by exact ha2.same rfl rfl rfl rfl rfl rfl rfl)
         (fun s1 cs s2 ha1 hp => ih.1 b s1 cs s2 hok ha1 hp) heq
       have hdm : s2.dm = dm := ha2.dm
-      refine ⟨k1.trans ⟨k2.ids, k2.dm, k2.blocks, k2.guard, k2.tenv, k2.flex, k2.memberQuals, ?_⟩, ?_⟩
+      refine ⟨k1.trans ⟨k2.ids, k2.dm, k2.blocks, k2.guard, k2.tenv, k2.flex, k2.memberQuals, ?_,
+        k2.ret⟩, ?_⟩
       · simp only [List.map_drop, k2.swk, List.map_cons, List.drop_succ_cons, List.drop_zero]
       · rw [hdm]
         have hk' : swKind dm σ c = some (dm.promote k0) := by
@@ -2112,10 +2143,84 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
       simp only [modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, bind, StateT.bind,
         Except.bind, pure, StateT.pure, Except.pure] at he
       cases he
-      exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, agreeL_goto⟩
+      exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, agreeL_goto⟩
     | «return» e =>
       cases e with
-      | some e => simp [lstmtOk] at hok
+      | some e =>
+        simp only [lstmtOk] at hok
+        unfold retOk at hok
+        rcases hq : qty dm σ e with _ | cl <;> simp only [hq] at hok
+        · cases hok
+        dsimp only at he
+        simp only [bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get,
+          pure, Except.pure] at he
+        split at he
+        · simp [err, bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get,
+            throw, throwThe, MonadExceptOf.throw, StateT.lift, pure, Except.pure] at he
+        · simp only [StateT.bind] at he
+          obtain ⟨⟨v0, s1⟩, h1, he⟩ := bind_ok.1 he
+          obtain ⟨⟨v, s2⟩, h2, he⟩ := bind_ok.1 he
+          have hq1 := elab_peff hs hc e _ ha hq h1
+          obtain ⟨k1, -, -, tv, hr⟩ := QRes.rval hs hc ha hq hq1 h2
+          have nv := QRes.rval_nv hs hc ha hq hq1 h2
+          obtain ⟨⟨ce, s3⟩, h3, he⟩ := bind_ok.1 he
+          simp only [StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at he
+          obtain ⟨rfl, rfl⟩ := he
+          have hw := (qty_wf e hq).vt
+          rw [ha.ret] at h3
+          cases hrt : σ.ret <;> cases hvt : cl.vt <;> simp only [hrt, hvt] at hok <;>
+            try cases hok
+          · -- an integer
+            rename_i k k0
+            rw [hrt] at h3
+            simp only [convertTo, tv, hvt, pure, StateT.pure, Except.pure, Except.ok.injEq,
+              Prod.mk.injEq] at h3
+            obtain ⟨rfl, rfl⟩ := h3
+            rw [hvt] at tv hr
+            refine ⟨k1, agreeL_retv ?_⟩
+            obtain ⟨N, hN⟩ := QR.toKind (k := k) hs.sane hc tv hr
+            obtain ⟨N0, hN0⟩ := id hr
+            refine ⟨N, fun f hf m hm w m' fp hw' => ?_⟩
+            obtain ⟨hfit, -, -⟩ := hN0 N0 (Nat.le_refl _) m hm w m' fp hw'
+            cases w with
+            | int x =>
+              obtain ⟨-, hsm, he⟩ := hN f hf m hm _ m' fp (qmap_of hw' rfl)
+              exact ⟨hsm, by rw [hrt]; exact he⟩
+            | _ => cases hfit
+          · -- a pointer
+            rename_i q t q' t'
+            simp only [beq_iff_eq] at hok
+            rw [← hok] at hvt
+            rw [hvt] at tv hr hw
+            rw [hrt] at h3
+            simp only [objTy, Bool.and_eq_true] at hw
+            simp only [convertTo, tv, nv, compatible_refl t hw.2, Bool.true_or, Bool.not_true,
+              Bool.and_not_self, Bool.or_self, Bool.false_eq_true, ↓reduceIte, beq_self_eq_true,
+              pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h3
+            obtain ⟨rfl, rfl⟩ := h3
+            refine ⟨k1, agreeL_retv ?_⟩
+            obtain ⟨N, hN⟩ := hr
+            refine ⟨N, fun f hf m hm w m' fp hw' => ?_⟩
+            obtain ⟨-, hsm, he⟩ := hN f hf m hm w m' fp hw'
+            refine ⟨hsm, ?_⟩
+            rw [hrt, show retConv dm (.pointer q t) w = w by cases w <;> rfl]
+            exact he
+          · -- a structure or union
+            rename_i ck tag ck' tag'
+            simp only [beq_iff_eq] at hok
+            rw [← hok] at hvt
+            rw [hvt] at tv hr
+            rw [hrt] at h3
+            simp only [convertTo, tv, beq_self_eq_true, Bool.and_self, ↓reduceIte,
+              pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h3
+            obtain ⟨rfl, rfl⟩ := h3
+            refine ⟨k1, agreeL_retv ?_⟩
+            obtain ⟨N, hN⟩ := hr
+            refine ⟨N, fun f hf m hm w m' fp hw' => ?_⟩
+            obtain ⟨-, hsm, he⟩ := hN f hf m hm w m' fp hw'
+            refine ⟨hsm, ?_⟩
+            rw [hrt, show retConv dm (.composite ck tag) w = w by cases w <;> rfl]
+            exact he
       | none =>
         dsimp only at he
         simp only [bind, StateT.bind, Except.bind, pure, Except.pure, get, getThe,
@@ -2145,14 +2250,14 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
         · cases he
         rename_i v heq
         obtain ⟨c, s2⟩ := v
-        obtain ⟨k1, h1⟩ := ih.1 st _ c s2 hst (by exact ha.keep ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩) heq
+        obtain ⟨k1, h1⟩ := ih.1 st _ c s2 hst (by exact ha.keep ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩) heq
         split at he
         · cases he
         rename_i v heq2
         obtain ⟨cr, s3⟩ := v
         cases he
         have k1' : PKeeps s s2 := ⟨k1.ids, k1.dm, k1.blocks, k1.guard, k1.tenv, k1.flex,
-          k1.memberQuals, k1.swk⟩
+          k1.memberQuals, k1.swk, k1.ret⟩
         obtain ⟨k2, hl, h2⟩ := ih.2 rest s2 cr s3 hrest (ha.keep k1') heq2
         have h1 := h1.retop (show topK _ = topK s from rfl)
         have h2 := h2.retop k1'.topK
@@ -2173,14 +2278,15 @@ theorem lstmtClaim (hs : PSane dm) (hc : ctx.dm = dm) : ∀ n, LStmtClaim dm σ 
   | 0 => lstmtClaim_zero
   | n + 1 => lstmtClaim_succ hs hc (lstmtClaim hs hc n)
 
-/-- The elaborator on `switch`, labels, `goto` and `return` without an
-expression, over expressions with pointers and side effects: where its
+/-- The elaborator on `switch`, labels, `goto` and `return`, over
+expressions with pointers and side effects: where its
 scopes agree with the identifiers of the semantics, every execution of a
 statement of the fragment from a small memory that ends without a
 failure, the core statement it gives ends in the same way with the same
 memory, for some fuel: it completes normally, or by `break` or
 `continue` (§6.8.6.2p2, §6.8.6.3p2), or it jumps out by `return`
-(§6.8.6.4p2) or by a `goto` to a label outside it (§6.8.6.1p2). A
+(§6.8.6.4p2), with the same value converted to the return type
+(§6.8.6.4p3), or by a `goto` to a label outside it (§6.8.6.1p2). A
 `switch` and a `goto` jump to the same label in the core statement as in
 the semantics (§6.8.4.2p4, p5). -/
 theorem elab_lstmt (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} {st : Ast.Stmt}

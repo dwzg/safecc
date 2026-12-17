@@ -1130,7 +1130,8 @@ their own (`safecc/Rv/Timed.lean`) was designed for this project.
   the `switch` statement, its promotion of the controlling expression,
   the conversion of the `case` constants and the jump to a label
   (§6.8.4.2p1 to p5), `break` (§6.8.6.3p2), `goto` (§6.8.6.1),
-  `return` (§6.8.6.4), iteration statements entered
+  `return` and the conversion of its value (§6.8.6.4, §6.5.16.1p2,
+  §6.3.1.3), iteration statements entered
   by a jump (§6.8.5p4), and integer and character constants (§6.4.4.1,
   §6.4.4.4, §6.6p6).
 - **Notes:** The semantics that starts a statement at a label inside it
