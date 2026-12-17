@@ -52,12 +52,14 @@ structure LFun where
 
 /-- An object with static storage duration of a translation unit of the
 fragment (§6.2.4p3, §6.9.2): its identifier, its type, and its
-initializer, with the identifiers in scope there (§6.2.1p7). -/
+initializer, with the identifiers in scope there (§6.2.1p7), and whether
+it is defined with a `const`-qualified type (§6.7.3p6). -/
 structure LObj where
   name : String
   ty : CType
   init : Option Ast.Init
   σ : PEnv
+  const : Bool := false
 
 /-- A program: the definition of each function, by the name `PDen.fn`
 gives it, and the room for the frames of the calls in progress
@@ -250,13 +252,13 @@ of:
   declarations after it (§6.2.1p4): either a new identifier, of a
   function the translation unit defines later with the same type, or
   the same function again, of the same type;
-* a declaration of an object of the fragment (`ldecl`, `ldeclOk`), not
-  `const`-qualified, that is a definition (§6.9.2p1, p2), of an
-  identifier no declaration before it declares: the object has static
-  storage duration (§6.2.4p3) and external linkage (§6.2.2p5), is at
-  `ptrs x`, and is in scope in its initializer (§6.2.1p7), which
-  `linitIOk` says is of the fragment. Another declaration of the same
-  object is not of the fragment.
+* a declaration of an object of the fragment (`ldecl`, `ldeclOk`),
+  `const`-qualified or not (§6.7.3), that is a definition (§6.9.2p1,
+  p2), of an identifier no declaration before it declares: the object
+  has static storage duration (§6.2.4p3) and external linkage
+  (§6.2.2p5), is at `ptrs x`, and is in scope in its initializer
+  (§6.2.1p7), which `linitIOk` says is of the fragment. Another
+  declaration of the same object is not of the fragment.
 Each function `x` is the function `x` of `PDen.fn`, whose frame takes
 `frame x` (§5.2.4.1). The function definitions, in order, and the
 objects, in order. -/
@@ -275,13 +277,13 @@ def lunit (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer) 
       else none
     | none =>
       match ldecl σ.stags dcl with
-      | some (x, t, false, init) =>
-        let σ' := σ.bind x (.obj t false (ptrs x))
+      | some (x, t, c, init) =>
+        let σ' := σ.bind x (.obj t c (ptrs x))
         if (σ.ids x).isNone && ldeclOk dm σ x t && init.all (linitIOk dm σ' t) then
           (lunit dm frame ptrs σ' rest).map fun r =>
-            (r.1, { name := x, ty := t, init := init, σ := σ' } :: r.2)
+            (r.1, { name := x, ty := t, init := init, σ := σ', const := c } :: r.2)
         else none
-      | _ => none
+      | none => none
   | σ, .fn _ specs d [] body :: rest =>
     match lfunDecl σ.stags specs d with
     | some (x, ret, params) =>
@@ -336,11 +338,31 @@ def linitObjs (ptrs : String → Pointer) : List LObj → Mem → Except Err Mem
       | none => .ok m
     linitObjs ptrs os m
 
+/-- The memory `m` with the object at `p` in read-only storage, as an
+implementation may place an object defined with a `const`-qualified type
+(§6.7.3p6, footnote 132): a store into it fails (`Mem.storeBytes`). -/
+def protectAt (p : Pointer) (m : Mem) : Mem :=
+  match p.prov with
+  | .alloc id => { m with allocs := m.allocs.modify id fun a => { a with readOnly := true } }
+  | .empty => m
+
+/-- The memory `m` with the objects `objs` with static storage duration
+at the pointers `ptrs` that are defined with a `const`-qualified type in
+read-only storage, in order (§6.7.3p6, footnote 132). An attempt to
+modify such an object is undefined (§6.7.3p6), and every store of the
+fragment (`pstore`, `writeInt`, `lstore`) is a `Mem.storeBytes`, which
+fails on read-only storage: so the semantics defines no execution that
+modifies one, as the implementation, which places them there once they
+are initialized, defines none either. -/
+def lprotect (ptrs : String → Pointer) (objs : List LObj) (m : Mem) : Mem :=
+  objs.foldl (fun m o => if o.const then protectAt (ptrs o.name) m else m) m
+
 /-- A program whose objects with static storage duration are at the
 pointers `ptrs` in the memory `m0` returns from `main` the value `v`,
 with the memory `m'` (§5.1.2.2.1, §5.1.2.2.3): its objects are
-initialized, and then `main` returns `v` (`LProg.Returns`). -/
+initialized (§5.1.2p1), the `const` ones are then in read-only storage
+(`lprotect`, §6.7.3p6), and `main` returns `v` (`LProg.Returns`). -/
 def LProg.RunsFrom (P : LProg) (ptrs : String → Pointer) (m0 : Mem) (v : SV) (m' : Mem) : Prop :=
-  ∃ m1, linitObjs dm ptrs P.objs m0 = .ok m1 ∧ P.Returns dm m1 v m'
+  ∃ m1, linitObjs dm ptrs P.objs m0 = .ok m1 ∧ P.Returns dm (lprotect ptrs P.objs m1) v m'
 
 end safecc.Front.Sem
