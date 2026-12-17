@@ -624,7 +624,10 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      with an initializer gets the value of the expression, converted as
      for simple assignment (`linit`, §6.7.9p11); the identifier denotes
      the object from its declarator on, in its initializer too, and in
-     the block items after its declaration (§6.2.1p4, p7). The type specifiers name an
+     the block items after its declaration (§6.2.1p4, p7). A `for`
+     statement whose first clause declares such an object runs as the
+     block it is equivalent to, the declaration and then the loop
+     (`forBlock`, §6.8.5.3p1). The type specifiers name an
      integer type in any order (§6.7.2p2). The proof
      (`safecc.Front.Sem.ElabDecl`) shows that the elaborator gives each
      object a core name no object in scope and no object of the program

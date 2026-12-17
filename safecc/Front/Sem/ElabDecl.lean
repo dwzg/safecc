@@ -572,7 +572,21 @@ theorem lstmtOk_erase : ∀ (σ : PEnv) (st : Ast.Stmt), lstmtOk dm σ.erase st 
   | σ, .default b => by simp [lstmtOk, lstmtOk_erase σ b]
   | σ, .case e b => by simp [lstmtOk, lstmtOk_erase σ b]
   | σ, .switch c b => by simp [lstmtOk, swKind, qty_erase, lstmtOk_erase σ b]
-  | _, .forDecl .. => rfl
+  | σ, .forDecl d c st b => by
+    simp only [lstmtOk]
+    split
+    · rename_i x t k h
+      rw [ldeclOk_erase, ← pcondOk_erase (σ := σ.erase.bind x (.obj t k default)),
+        ← peffOk_erase (σ := σ.erase.bind x (.obj t k default)),
+        ← lstmtOk_erase (σ.erase.bind x (.obj t k default)) b, PEnv.erase_bind_erase,
+        pcondOk_erase, peffOk_erase, lstmtOk_erase (σ.bind x (.obj t k default)) b]
+    · rename_i x t k e h
+      rw [ldeclOk_erase, ← pcondOk_erase (σ := σ.erase.bind x (.obj t k default)),
+        ← peffOk_erase (σ := σ.erase.bind x (.obj t k default)),
+        ← linitOk_erase (σ := σ.erase.bind x (.obj t k default)),
+        ← lstmtOk_erase (σ.erase.bind x (.obj t k default)) b, PEnv.erase_bind_erase,
+        pcondOk_erase, peffOk_erase, linitOk_erase, lstmtOk_erase (σ.bind x (.obj t k default)) b]
+    · rfl
 
 theorem litemsOk_erase : ∀ (σ : PEnv) (items : List Ast.BlockItem),
     litemsOk dm σ.erase items = litemsOk dm σ items
@@ -606,6 +620,13 @@ theorem litemsOk_decl {l : Nat} {d : Ast.Decl} {rest : List Ast.BlockItem}
     simp only [Bool.and_eq_true] at h
     exact ⟨x, t, c, _, hd, h.1.1, h.2⟩
   · cases h
+
+/-- A `for` statement with a declaration is of the fragment as the block
+it is equivalent to is (§6.8.5.3p1). -/
+theorem lstmtOk_forDecl {d : Ast.Decl} {c st : Option Ast.Expr} {b : Ast.Stmt} :
+    lstmtOk dm σ (.forDecl d c st b) = litemsOk dm σ (forBlock d c st b) := by
+  simp only [lstmtOk, forBlock, litemsOk]
+  split <;> simp
 
 /-- The block items after a declaration are of the fragment wherever
 its object is. -/

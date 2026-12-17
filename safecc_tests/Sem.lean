@@ -767,6 +767,24 @@ example : ∃ m', LRun dm σp sm.1 (.compound [.decl 1 (dcli [.prim "int"] [] "x
     (.ok .normal m') :=
   ⟨_, lrun <| .block rfl <| lruni <| .declI rfl rfl (lruni .nil)⟩
 
+-- §6.8.5.3p1: the declaration of a `for` statement declares objects whose
+-- scope is the loop
+#guard lstmtOk dm σp (.forDecl (dcli [.prim "int"] [] "i" (c 0)) (some (bin .lt (.ident "i") (c 4)))
+  (some (asn (.ident "i") (bin .add (.ident "i") (c 1))))
+  (.expr (some (asn (idx a (.ident "i")) (.ident "i")))))
+#guard lstmtOk dm σp (.forDecl (.decl [.prim "int"] [⟨.mk [] (.ident "i"), none⟩]) none none .break)
+#guard !lstmtOk dm σp (.compound [.stmt 1 (.forDecl (dcli [.prim "int"] [] "i" (c 0)) none none .break),
+  .stmt 2 (.expr (some (.ident "i")))])
+#guard !lstmtOk dm σp (.forDecl (.decl [.storage "static", .prim "int"]
+  [⟨.mk [] (.ident "i"), none⟩]) none none .break)
+
+-- `for (int i = 0; ; ) break;` runs as `{ int i = 0; for (; ; ) break; }`
+example : ∃ m', LRun dm σp sm.1 (.forDecl (dcli [.prim "int"] [] "i" (c 0)) none none .break)
+    none (.ok .normal m') :=
+  ⟨_, lrun <| .forDecl <| .block rfl <| lruni <| .declI rfl rfl <| lruni <|
+    .next (.run (.forBrk (x := 1) rfl (by decide) (.run .brk (.pass fun _ _ h => nomatch h)))
+      (.pass fun _ _ h => nomatch h)) (lruni .nil)⟩
+
 /-- The theorem applies to the fragment with `switch`, `goto` and `return`,
 and blocks that declare objects. -/
 example (n : Nat) (st : Ast.Stmt) (s s' : Elab.St) (ctx : Ctx Stmt) (env : C.Env) (cs : Stmt)
