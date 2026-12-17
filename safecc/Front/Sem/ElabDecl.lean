@@ -994,6 +994,468 @@ theorem autoInit_list {elem : CType} {len : Nat} {c' : Bool} {lv : Expr} (hsc : 
   simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
   obtain ⟨rfl, rfl⟩ := h
   exact ⟨_, _, s0, out, hL, h2, rfl⟩
+
+/-! ## Initializer lists of structures (§6.7.9p17–p21)
+
+The elaborator's leaves of a list of expressions for a structure of scalar
+members without bit-fields, and the stores `autoStores` makes of them: the
+members the list leaves out are zeroed first (§6.7.9p10, p21), then the
+members it gives are stored in order. -/
+
+/-- A `flatMap` whose function gives one element each time is a `map`. -/
+theorem flatMap_single {α β : Type} {f : α → List β} {g : α → β} :
+    ∀ (l : List α), (∀ x ∈ l, f x = [g x]) → l.flatMap f = l.map g
+  | [], _ => rfl
+  | a :: l, h => by
+    rw [List.flatMap_cons, h a (List.mem_cons_self ..),
+      flatMap_single l fun x hx => h x (List.mem_cons_of_mem _ hx)]
+    rfl
+
+/-- The members of a structure without bit-fields, as the source has them
+(§6.7.2.1p12): each member, with its number and offset. -/
+theorem fields_struct {tag : String} {ci : CompositeInfo} {s : Elab.St}
+    (hci : s.tenv.find? .struct tag = some ci)
+    (hrun : ∀ m ∈ ci.decl.members, isRunMember m.name = false) :
+    s.fields .struct tag = some (((List.range ci.decl.members.length).zip
+      (ci.decl.members.zip ci.offsets)).map fun (i, m, o) => Field.plain i o m) := by
+  unfold St.fields
+  rw [hci]
+  simp only [Option.some.injEq]
+  apply flatMap_single
+  rintro ⟨i, m, o⟩ hx
+  have hm := (List.of_mem_zip (List.of_mem_zip hx).2).1
+  simp [hrun m hm]
+
+/-- Member `j` of a structure without bit-fields, as `fieldObject` gives it. -/
+theorem fieldObject_struct {tag : String} {ci : CompositeInfo} {s : Elab.St}
+    (hci : s.tenv.find? .struct tag = some ci)
+    (hrun : ∀ m ∈ ci.decl.members, isRunMember m.name = false) {off : Nat} {lv : Expr} {j : Nat}
+    {m : Member} {o : Nat} (hj : (ci.decl.members.zip ci.offsets)[j]? = some (m, o)) :
+    fieldObject (.composite .struct tag) off lv j s =
+      .ok ((off + o, m.ty, .member lv .struct tag m.name, none, j), s) := by
+  have hl : j < ci.decl.members.length := by
+    have := (List.getElem?_eq_some_iff.1 hj).1
+    simp at this; omega
+  have hf : (((List.range ci.decl.members.length).zip
+      (ci.decl.members.zip ci.offsets)).map (fun (x : Nat × Member × Nat) =>
+        Field.plain x.1 x.2.2 x.2.1))[j]? = some (.plain j o m) := by
+    rw [List.getElem?_map, (List.getElem?_zip_eq_some (l₁ := List.range _) (z := (j, m, o))).2
+      ⟨by simp [hl], hj⟩]
+    rfl
+  unfold fieldObject
+  simp only [bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, Except.bind, pure,
+    Except.pure]
+  rw [fields_struct hci hrun]
+  simp only [hf]
+  rfl
+
+/-- A structure without bit-fields has one subobject for each member for an
+initializer list (§6.7.9p17). -/
+theorem fieldCount_struct {tag : String} {ci : CompositeInfo} {s : Elab.St}
+    (hci : s.tenv.find? .struct tag = some ci)
+    (hrun : ∀ m ∈ ci.decl.members, isRunMember m.name = false)
+    (hlen : ci.offsets.length = ci.decl.members.length) :
+    fieldCount (.composite .struct tag) s = .ok (ci.decl.members.length, s) := by
+  unfold fieldCount
+  simp only [bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, Except.bind, pure,
+    Except.pure]
+  rw [fields_struct hci hrun]
+  simp [hlen, StateT.pure, pure, Except.pure]
+
+
+/-- The leaves that the expressions `es` give for the first members `mos`
+(each with its offset) of the structure `tag` that `lv` designates
+(§6.7.9p17). -/
+def SLeavesOf (tag : String) (lv : Expr) : List (Member × Nat) → List Ast.Expr → Elab.St →
+    List Leaf → Elab.St → Prop
+  | _, [], s, ls, s' => ls = [] ∧ s' = s
+  | [], _ :: _, _, _, _ => False
+  | (m, o) :: mos, e :: es, s, ls, s' => ∃ n v0 s1 v s2 val s3 ls',
+    elabExpr n e s = .ok (v0, s1) ∧ rval v0 s1 = .ok (v, s2) ∧
+    convertTo m.ty v "initialization" s2 = .ok (val, s3) ∧
+    ls = { off := o, ty := m.ty, lv := .member lv .struct tag m.name, val := val } :: ls' ∧
+    SLeavesOf tag lv mos es s3 ls' s'
+
+theorem SLeavesOf_nil {tag : String} {lv : Expr} {mos : List (Member × Nat)} {s s' : Elab.St}
+    {ls : List Leaf} : SLeavesOf tag lv mos [] s ls s' ↔ ls = [] ∧ s' = s := by
+  rcases mos with _ | ⟨⟨m, o⟩, mos⟩ <;> rfl
+
+/-- The loop of `initList` on a list of expressions for a structure of
+scalar members without bit-fields, from member `j` on: one leaf for each
+expression, its value converted to the type of the member (§6.7.9p11,
+p17). The elaborator reads the members from its state as it goes, and an
+expression may change that state: `P` is an invariant of the steps that
+keeps the structure as it was. -/
+theorem initItems_struct {tag : String} {ci : CompositeInfo} {lv : Expr} {P : Elab.St → Prop}
+    (hPci : ∀ S, P S → S.tenv.find? .struct tag = some ci)
+    (hsc : ∀ m ∈ ci.decl.members, scalarTy m.ty = true)
+    (hrun : ∀ m ∈ ci.decl.members, isRunMember m.name = false)
+    (hlen : ci.offsets.length = ci.decl.members.length) :
+    ∀ (items : List Ast.InitItem) (es : List Ast.Expr) (n j used : Nat) (first : Bool)
+      (acc : List Leaf) (s s' : Elab.St) (r : List Leaf × List Ast.InitItem × Nat),
+    listExprs items = some es → j + es.length ≤ ci.decl.members.length → P s →
+    (∀ (i : Nat) (e : Ast.Expr) (m : Member) (S : Elab.St) (n : Nat) (v0 : EV) (S1 : Elab.St)
+      (v : EV) (S2 : Elab.St) (val : Expr) (S3 : Elab.St), es[i]? = some e →
+      ci.decl.members[j + i]? = some m → P S → elabExpr n e S = .ok (v0, S1) →
+      rval v0 S1 = .ok (v, S2) → convertTo m.ty v "initialization" S2 = .ok (val, S3) → P S3) →
+    initItems n (.composite .struct tag) 0 lv items true first j used ci.decl.members.length false
+      acc s = .ok (r, s') →
+    ∃ ls u, SLeavesOf tag lv ((ci.decl.members.zip ci.offsets).drop j) es s ls s' ∧
+      r = (acc ++ ls, [], u)
+  | [], es, n, j, used, first, acc, s, s', r, hes, hj, hP, hstep, h => by
+    simp only [listExprs, Option.some.injEq] at hes
+    subst hes
+    cases n with
+    | zero => rw [initItems] at h; exact absurd h err_ok
+    | succ n =>
+      rw [initItems] at h <;> try (simp; done)
+      simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ⟨[], used, SLeavesOf_nil.2 ⟨rfl, rfl⟩, by simp⟩
+  | it :: items, es, n, j, used, first, acc, s, s', r, hes, hj, hP, hstep, h => by
+    obtain ⟨i, e, es', rfl, hi, hes', rfl⟩ := listExprs_cons hes
+    simp only [List.length_cons] at hj
+    have hjl : j < (ci.decl.members.zip ci.offsets).length := by simp [hlen]; omega
+    obtain ⟨⟨m, o⟩, hmo⟩ : ∃ x, (ci.decl.members.zip ci.offsets)[j]? = some x :=
+      ⟨_, List.getElem?_eq_getElem hjl⟩
+    have hm : m ∈ ci.decl.members := (List.of_mem_zip (List.mem_of_getElem? hmo)).1
+    have hmj : ci.decl.members[j]? = some m := by
+      rw [List.getElem?_zip_eq_some] at hmo; exact hmo.1
+    have hdrop : (ci.decl.members.zip ci.offsets).drop j =
+        (m, o) :: (ci.decl.members.zip ci.offsets).drop (j + 1) := by
+      have hx := hmo
+      rw [List.getElem?_eq_getElem hjl, Option.some.injEq] at hx
+      rw [List.drop_eq_getElem_cons hjl, hx]
+    rw [hdrop]
+    have hmsc := hsc m hm
+    cases n with
+    | zero => rw [initItems] at h; exact absurd h err_ok
+    | succ n =>
+      rw [initItems] at h <;> try (simp; done)
+      simp only [List.isEmpty_nil, Bool.not_true, Bool.false_and, Bool.false_eq_true,
+        ↓reduceIte, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure] at h
+      have hjl' : (!false && decide (j ≥ ci.decl.members.length)) = false := by
+        simp; omega
+      simp only [hjl', Bool.false_eq_true, ↓reduceIte, StateT.bind] at h
+      rw [fieldObject_struct (hPci s hP) hrun hmo] at h
+      obtain ⟨⟨fo, s0⟩, h0, h⟩ := bind_ok.1 h
+      simp only [Except.ok.injEq, Prod.mk.injEq] at h0
+      obtain ⟨rfl, rfl⟩ := h0
+      dsimp only at h
+      have key : ∀ {r1 : List Leaf × Nat} {s1 : Elab.St},
+          initObject n m.ty (0 + o) (.member lv .struct tag m.name) i s = .ok (r1, s1) →
+          initItems n (.composite .struct tag) 0 lv items true false (j + 1) (max used (j + 1))
+            ci.decl.members.length false (acc ++ r1.1) s1 = .ok (r, s') →
+          ∃ ls u, SLeavesOf tag lv ((m, o) :: (ci.decl.members.zip ci.offsets).drop (j + 1))
+            (e :: es') s ls s' ∧ r = (acc ++ ls, [], u) := by
+        intro r1 s1 h1 h2
+        obtain ⟨n', v0, s2, v, s3, val, h5, h6, h7, rfl⟩ := initObject_scalar n hmsc hi h1
+        have hP1 := hstep 0 e m s n' v0 s2 v s3 val s1 rfl (by simpa using hmj) hP h5 h6 h7
+        obtain ⟨ls, u, hL, rfl⟩ :=
+          initItems_struct hPci hsc hrun hlen items es' n (j + 1) _ false _ s1 s' r hes'
+            (by omega) hP1 (fun i e m S n v0 S1 v S2 val S3 h1 h2 =>
+              hstep (i + 1) e m S n v0 S1 v S2 val S3 (by simpa using h1)
+                (by rw [← h2]; congr 1; omega)) h2
+        exact ⟨{ off := o, ty := m.ty, lv := .member lv .struct tag m.name, val := val } :: ls, u,
+          ⟨n', v0, s2, v, s3, val, s1, ls, h5, h6, h7, rfl, hL⟩, by simp⟩
+      rcases unbrace_expr hi with rfl | ⟨b, rfl⟩
+      · revert h
+        rcases hty : m.ty with _ | _ | _ | _ | _ <;> rw [hty] at hmsc <;>
+          simp only [scalarTy, Bool.false_eq_true] at hmsc <;> intro h <;>
+          simp only [StateT.bind, StateT.pure, pure, Except.pure] at h <;>
+          obtain ⟨⟨b0, s0⟩, h0, h⟩ := bind_ok.1 h <;>
+          simp only [Except.ok.injEq, Prod.mk.injEq] at h0 <;> obtain ⟨rfl, rfl⟩ := h0 <;>
+          simp only [↓reduceIte] at h <;>
+          obtain ⟨⟨r1, s1⟩, h1, h2⟩ := bind_ok.1 h <;> exact key (hty ▸ h1) h2
+      · obtain ⟨⟨r1, s1⟩, h1, h2⟩ := bind_ok.1 h
+        exact key h1 h2
+
+
+/-- `initObject` on a list of expressions for such a structure. -/
+theorem initObject_slist {tag : String} {ci : CompositeInfo} {lv : Expr} {P : Elab.St → Prop}
+    (hPci : ∀ S, P S → S.tenv.find? .struct tag = some ci)
+    (hsc : ∀ m ∈ ci.decl.members, scalarTy m.ty = true)
+    (hrun : ∀ m ∈ ci.decl.members, isRunMember m.name = false)
+    (hlen : ci.offsets.length = ci.decl.members.length)
+    {items : List Ast.InitItem} {b : Bool} {es : List Ast.Expr} {n : Nat}
+    {s s' : Elab.St} {r : List Leaf × Nat}
+    (hes : listExprs items = some es) (hle : es.length ≤ ci.decl.members.length) (hP : P s)
+    (hstep : ∀ (i : Nat) (e : Ast.Expr) (m : Member) (S : Elab.St) (n : Nat) (v0 : EV)
+      (S1 : Elab.St) (v : EV) (S2 : Elab.St) (val : Expr) (S3 : Elab.St), es[i]? = some e →
+      ci.decl.members[i]? = some m → P S → elabExpr n e S = .ok (v0, S1) →
+      rval v0 S1 = .ok (v, S2) → convertTo m.ty v "initialization" S2 = .ok (val, S3) → P S3)
+    (h : initObject (n + 2) (.composite .struct tag) 0 lv (.list items b) s = .ok (r, s')) :
+    ∃ ls u, SLeavesOf tag lv (ci.decl.members.zip ci.offsets) es s ls s' ∧ r = (ls, u) := by
+  unfold initObject at h
+  dsimp only at h
+  obtain ⟨⟨r1, s1⟩, h1, h⟩ := bind_ok.1 h
+  rw [initList] at h1
+  simp only [bind, StateT.bind, Except.bind] at h1
+  rw [fieldCount_struct (hPci s hP) hrun hlen] at h1
+  simp only [isIncompleteArray] at h1
+  obtain ⟨ls, u, hL, rfl⟩ := initItems_struct hPci hsc hrun hlen items es n 0 0 true [] s s1 r1
+    hes (by omega) hP (fun i e m S n v0 S1 v S2 val S3 h1 h2 =>
+      hstep i e m S n v0 S1 v S2 val S3 h1 (by simpa using h2)) h1
+  simp only [List.isEmpty_nil, Bool.not_true, Bool.false_eq_true, ↓reduceIte, pure,
+    StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+  obtain ⟨rfl, rfl⟩ := h
+  exact ⟨ls, u, by simpa using hL, by simp⟩
+
+
+/-- The initialization of an automatic structure of scalar members without
+bit-fields with a list of expressions without designators: the leaves of
+the expressions, for the first members in order (§6.7.9p17), and the
+stores `autoStores` makes of them. `P` is an invariant of the elaboration
+of the expressions that keeps the structure type as it was. -/
+theorem autoInit_slist {tag : String} {ci : CompositeInfo} {c' : Bool} {lv : Expr}
+    {items : List Ast.InitItem} {b : Bool} {es : List Ast.Expr} {s s' : Elab.St}
+    {r : List Stmt × CType}
+    (hci : s.tenv.find? .struct tag = some ci)
+    (hsc : ∀ m ∈ ci.decl.members, scalarTy m.ty = true)
+    (hrun : ∀ m ∈ ci.decl.members, isRunMember m.name = false)
+    (hlen : ci.offsets.length = ci.decl.members.length)
+    (hes : listExprs items = some es) (hle : es.length ≤ ci.decl.members.length)
+    (P : Elab.St → Prop) (hP : P s)
+    (hPt : ∀ S, P S → S.tenv.find? .struct tag = s.tenv.find? .struct tag)
+    (hstep : ∀ (i : Nat) (e : Ast.Expr) (m : Member) (S : Elab.St) (n : Nat) (v0 : EV)
+      (S1 : Elab.St) (v : EV) (S2 : Elab.St) (val : Expr) (S3 : Elab.St), es[i]? = some e →
+      ci.decl.members[i]? = some m → P S → elabExpr n e S = .ok (v0, S1) →
+      rval v0 S1 = .ok (v, S2) → convertTo m.ty v "initialization" S2 = .ok (val, S3) → P S3)
+    (h : autoInit { ty := .composite .struct tag, const := c' } lv (.list items b) s = .ok (r, s')) :
+    ∃ ls used s0 out, SLeavesOf tag lv (ci.decl.members.zip ci.offsets) es s ls s0 ∧
+      autoStores { ty := .composite .struct tag, const := c' } lv ls used s0 = .ok ((out, r.2), s') ∧
+      r.1 = out.map Stmt.expr := by
+  have hPci : ∀ S, P S → S.tenv.find? .struct tag = some ci := fun S hS => (hPt S hS).trans hci
+  unfold autoInit at h
+  obtain ⟨⟨⟨leaves, used⟩, s0⟩, h1, h⟩ := bind_ok.1 h
+  obtain ⟨ls, u, hL, he⟩ :=
+    initObject_slist (n := 99998) hPci hsc hrun hlen hes hle hP hstep h1
+  simp only [Prod.mk.injEq] at he
+  obtain ⟨rfl, rfl⟩ := he
+  obtain ⟨⟨⟨out, ty⟩, s2⟩, h2, h⟩ := bind_ok.1 h
+  simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+  obtain ⟨rfl, rfl⟩ := h
+  exact ⟨_, _, s0, out, hL, h2, rfl⟩
+
+/-- A structure of scalar members without bit-fields has no bit-fields. -/
+theorem hasBitFields_struct {tag : String} {ci : CompositeInfo} {s : Elab.St}
+    (hci : s.tenv.find? .struct tag = some ci)
+    (hsc : ∀ m ∈ ci.decl.members, scalarTy m.ty = true)
+    (hrun : ∀ m ∈ ci.decl.members, isRunMember m.name = false) :
+    ∀ n, hasBitFields s n (.composite .struct tag) = false
+  | 0 => by simp [hasBitFields]
+  | n + 1 => by
+    simp only [hasBitFields, hci, List.any_eq_false]
+    intro m hm
+    have h := hsc m hm
+    rcases hty : m.ty with _ | _ | _ | _ | _ <;> rw [hty] at h <;>
+      simp_all [scalarTy, hasBitFields] <;> cases n <;> simp [hasBitFields]
+
+theorem bitZero_struct {tag : String} {ci : CompositeInfo} {s : Elab.St}
+    (hci : s.tenv.find? .struct tag = some ci)
+    (hsc : ∀ m ∈ ci.decl.members, scalarTy m.ty = true)
+    (hrun : ∀ m ∈ ci.decl.members, isRunMember m.name = false) (lv : Expr) :
+    bitZero fuel (.composite .struct tag) lv s = .ok ([], s) := by
+  rw [show fuel = 99999 + 1 from rfl, bitZero]
+  simp [hasBitFields_struct hci hsc hrun, get, getThe, MonadStateOf.get, StateT.get, bind,
+    StateT.bind, Except.bind, pure, StateT.pure, Except.pure]
+
+/-- The scalar subobjects of a structure of scalar members (§6.7.9p10):
+its members, in order. -/
+theorem scalarLeaves_struct {tag : String} {ci : CompositeInfo} {s : Elab.St}
+    (hci : s.tenv.find? .struct tag = some ci)
+    (hsc : ∀ m ∈ ci.decl.members, scalarTy m.ty = true)
+    (hlen : ci.offsets.length = ci.decl.members.length) (lv : Expr) (picks : Picks) :
+    scalarLeaves picks fuel (.composite .struct tag) 0 lv s =
+      .ok ((ci.decl.members.zip ci.offsets).map fun (m, o) =>
+        (o, m.ty, Expr.member lv .struct tag m.name), s) := by
+  let F : Nat → Nat × CType × Expr := fun i =>
+    match (ci.decl.members.zip ci.offsets)[i]? with
+    | some (m, o) => (o, m.ty, .member lv .struct tag m.name)
+    | none => (0, .void, lv)
+  rw [show fuel = 99999 + 1 from rfl, scalarLeaves]
+  rotate_left
+  all_goals try (intros; contradiction)
+  simp only [bind, StateT.bind, Except.bind, subCount, get, getThe, MonadStateOf.get, StateT.get,
+    hci, pure, StateT.pure, Except.pure]
+  simp only [show (CompositeKind.struct == CompositeKind.union) = false from rfl,
+    Bool.false_eq_true, ↓reduceIte]
+  rw [forIn_eq _ _ (fun i acc => acc ++ [F i]) fun i hi acc => ?_]
+  · simp only [foldl_append_map, List.nil_append, Except.ok.injEq, Prod.mk.injEq, and_true]
+    apply List.ext_getElem?
+    intro i
+    rw [List.getElem?_map, List.getElem?_map]
+    by_cases hi : i < ci.decl.members.length
+    · rw [List.getElem?_range hi]
+      have hz : i < (ci.decl.members.zip ci.offsets).length := by simp [hlen]; omega
+      rw [List.getElem?_eq_getElem hz]
+      simp only [Option.map_some, F, List.getElem?_eq_getElem hz]
+    · rw [List.getElem?_eq_none (by simp; omega), List.getElem?_eq_none (by simp [hlen]; omega)]
+      rfl
+  have hz : i < (ci.decl.members.zip ci.offsets).length := by
+    simp [hlen]; exact List.mem_range.1 hi
+  obtain ⟨⟨m, o⟩, hmo⟩ : ∃ x, (ci.decl.members.zip ci.offsets)[i]? = some x :=
+    ⟨_, List.getElem?_eq_getElem hz⟩
+  rw [List.getElem?_zip_eq_some] at hmo
+  have hm : m ∈ ci.decl.members := List.mem_of_getElem? hmo.1
+  have hF : F i = (o, m.ty, .member lv .struct tag m.name) := by
+    simp only [F, List.getElem?_zip_eq_some.2 hmo]
+  have hsl : scalarLeaves picks 99999 m.ty (0 + o) (.member lv .struct tag m.name) s =
+      .ok ([(o, m.ty, .member lv .struct tag m.name)], s) := by
+    have h := hsc m hm
+    rw [show (99999 : Nat) = 99998 + 1 from rfl, scalarLeaves] <;>
+      try (intros; simp_all [scalarTy]; done)
+    rcases hty : m.ty with _ | _ | _ | _ | _ <;> rw [hty] at h <;>
+      simp_all [scalarTy, pure, StateT.pure, Except.pure]
+  simp only [subObject, get, getThe, MonadStateOf.get, StateT.get, bind, StateT.bind,
+    Except.bind, pure, StateT.pure, Except.pure, hci, hmo.1, hmo.2]
+  rw [hsl, hF]
+
+/-- A filter that keeps the elements from index `k` on is a `drop`. -/
+theorem filter_eq_drop {α : Type} (p : α → Bool) :
+    ∀ (L : List α) (k : Nat), (∀ i a, L[i]? = some a → (p a = true ↔ k ≤ i)) →
+    L.filter p = L.drop k
+  | [], _, _ => by simp
+  | a :: L, 0, h => by
+    rw [List.filter_eq_self.2, List.drop_zero]
+    intro x hx
+    obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hx
+    exact (h i x hi).2 (Nat.zero_le _)
+  | a :: L, k + 1, h => by
+    have ha : p a = false := by
+      cases hp : p a
+      · rfl
+      · have := (h 0 a rfl).1 hp; omega
+    rw [List.filter_cons_of_neg (by simp [ha]), List.drop_succ_cons]
+    exact filter_eq_drop p L k fun i x hx => by
+      have := h (i + 1) x (by simpa using hx)
+      exact ⟨fun hp => by have := this.1 hp; omega, fun hk => this.2 (by omega)⟩
+
+/-- The stores for a structure of scalar members without bit-fields whose
+first `k` members have leaves: the members from `k` on are zeroed first
+(§6.7.9p10, p21), then the leaves are stored in order. -/
+theorem autoStores_struct {tag : String} {ci : CompositeInfo} {c' : Bool} {lv : Expr} {used k : Nat}
+    {leaves : List Leaf} {s s' : Elab.St} {r : List Expr × CType}
+    (hci : s.tenv.find? .struct tag = some ci)
+    (hsc : ∀ m ∈ ci.decl.members, scalarTy m.ty = true)
+    (hrun : ∀ m ∈ ci.decl.members, isRunMember m.name = false)
+    (hlen : ci.offsets.length = ci.decl.members.length)
+    (hpos : ∀ m ∈ ci.decl.members, 0 < (sizeAlign s.dm s.tenv m.ty).elim 0 (·.1))
+    (hdisj : ∀ (i j : Nat) (a b : Member × Nat), (ci.decl.members.zip ci.offsets)[i]? = some a →
+      (ci.decl.members.zip ci.offsets)[j]? = some b → i < j →
+      a.2 + (sizeAlign s.dm s.tenv a.1.ty).elim 0 (·.1) ≤ b.2)
+    (hk : k ≤ ci.decl.members.length)
+    (hl : leaves.map (fun l => (l.off, l.ty)) =
+      ((ci.decl.members.zip ci.offsets).take k).map fun (m, o) => (o, m.ty))
+    (hty : ∀ l ∈ leaves, l.pick = none ∧ l.bits = none)
+    (h : autoStores { ty := .composite .struct tag, const := c' } lv leaves used s = .ok (r, s')) :
+    s' = s ∧ r = (((ci.decl.members.zip ci.offsets).drop k).map (fun (m, _) =>
+        Expr.assign m.ty (.member lv .struct tag m.name) (zeroE m.ty)) ++
+      leaves.map (fun l => .assign l.ty l.lv l.val), .composite .struct tag) := by
+  have _ := hk
+  -- the type of each leaf is that of a member
+  have hlm : ∀ l ∈ leaves, ∃ m ∈ ci.decl.members, l.ty = m.ty := by
+    intro l hl'
+    have : (l.off, l.ty) ∈ ((ci.decl.members.zip ci.offsets).take k).map fun (m, o) => (o, m.ty) :=
+      hl ▸ List.mem_map_of_mem hl'
+    obtain ⟨⟨m, o⟩, hx, he⟩ := List.mem_map.1 this
+    simp only [Prod.mk.injEq] at he
+    exact ⟨m, (List.of_mem_zip (List.mem_of_mem_take hx)).1, he.2.symm⟩
+  have hlsc : ∀ l ∈ leaves, scalarTy l.ty = true := by
+    intro l hl'
+    obtain ⟨m, hm, he⟩ := hlm l hl'
+    rw [he]; exact hsc m hm
+  simp only [autoStores] at h
+  obtain ⟨⟨⟨leaves', picks⟩, s1⟩, h1, h⟩ := bind_ok.1 h
+  obtain ⟨h0, rfl⟩ := resolveUnions_none (fun l hl => (hty l hl).1) h1
+  cases h0
+  have hw : leaves.any (fun l => l.off == 0 && l.ty == .composite .struct tag) = false := by
+    rw [List.any_eq_false]
+    intro l hl'
+    have := hlsc l hl'
+    revert this
+    cases l.ty <;> simp [scalarTy]
+  simp only [completeArray, hw, Bool.not_false, Bool.and_true, ↓reduceIte] at h
+  rw [bind_of (bitZero_struct hci hsc hrun lv)] at h
+  let SZ : CType → Nat := fun t => (sizeAlign s1.dm s1.tenv t).elim 0 (·.1)
+  rw [bind_of (forIn_eq leaves [] (g := fun l cov => (l.off, SZ l.ty) :: cov) ?hc)] at h
+  case hc =>
+    intro l hl cov
+    obtain ⟨-, h3⟩ := hty l hl
+    simp only [h3, Option.isNone_none, ↓reduceIte, bind, StateT.bind, Except.bind]
+    rw [sizeOf_scalar (hlsc l hl)]; rfl
+  rw [bind_of (scalarLeaves_struct hci hsc hlen _ _)] at h
+  generalize hcov : List.foldl (fun b a => (a.off, SZ a.ty) :: b) [] leaves = cov at h
+  rw [bind_of (forIn_eq _ [] (g := fun x out =>
+    if (!cov.any fun c => decide (c.1 < x.1 + SZ x.2.1) && decide (x.1 < c.1 + c.2)) = true then
+      out ++ [.assign x.2.1 x.2.2 (zeroE x.2.1)] else out) ?hz)] at h
+  case hz =>
+    intro x hx out
+    obtain ⟨⟨m, o⟩, hmo, rfl⟩ := List.mem_map.1 hx
+    have hm : m ∈ ci.decl.members := (List.of_mem_zip hmo).1
+    have hmsc := hsc m hm
+    dsimp only
+    rw [bind_of (sizeOf_scalar hmsc s1)]
+    have hz : zeroOf m.ty s1 = .ok (zeroE m.ty, s1) := by
+      revert hmsc
+      cases m.ty <;> simp_all [scalarTy, zeroOf, zeroE, pure, StateT.pure, Except.pure]
+    by_cases hc : (!cov.any fun c => decide (c.1 < o + (sizeAlign s1.dm s1.tenv m.ty).elim 0 (·.1)) &&
+      decide (o < c.1 + c.2)) = true
+    · simp only [SZ, hc, ↓reduceIte]
+      rw [bind_of hz, bind_of (bind_of (assignEV_plain
+        (l := { e := .member lv .struct tag m.name, t := m.ty, lv := true }) rfl rfl s1))]
+      rfl
+    · simp only [SZ, hc, Bool.false_eq_true, ↓reduceIte]; rfl
+  rw [bind_of (forIn_eq _ _ (g := fun l out => out ++ [.assign l.ty l.lv l.val]) ?hl)] at h
+  case hl =>
+    intro l hl out
+    obtain ⟨-, h3⟩ := hty l hl
+    simp only [bind, StateT.bind, Except.bind, h3]
+    rw [assignEV_plain (l := { e := l.lv, t := l.ty, lv := true, bits := none }) rfl rfl]
+    rfl
+  simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+  obtain ⟨⟨rfl, -⟩, rfl⟩ := h
+  refine ⟨rfl, ?_⟩
+  have hcv : cov = (((ci.decl.members.zip ci.offsets).take k).map
+      fun x => (x.2, SZ x.1.ty)).reverse := by
+    rw [← hcov, foldl_cons_rev, List.append_nil]
+    congr 1
+    have := congrArg (List.map fun p : Nat × CType => (p.1, SZ p.2)) hl
+    simpa [List.map_map, Function.comp_def] using this
+  have hq : ∀ i (a : Member × Nat), (ci.decl.members.zip ci.offsets)[i]? = some a →
+      ((!cov.any fun c => decide (c.1 < a.2 + SZ a.1.ty) && decide (a.2 < c.1 + c.2)) = true ↔
+        k ≤ i) := by
+    intro i a ha
+    have hai : (cov.any fun c => decide (c.1 < a.2 + SZ a.1.ty) && decide (a.2 < c.1 + c.2)) =
+        true ↔ i < k := by
+      rw [hcv]
+      simp only [List.any_reverse, List.any_map, List.any_eq_true, Function.comp_apply,
+        Bool.and_eq_true, decide_eq_true_eq]
+      constructor
+      · rintro ⟨x, hx, h1, h2⟩
+        simp only [SZ] at h1 h2
+        obtain ⟨j, hj⟩ := List.mem_iff_getElem?.1 hx
+        rw [List.getElem?_take] at hj
+        split at hj
+        · rename_i hjk
+          rcases Nat.lt_trichotomy i j with hij | rfl | hij
+          · have := hdisj i j a x ha hj hij; omega
+          · exact hjk
+          · have := hdisj j i x a hj ha hij; omega
+        · cases hj
+      · intro hik
+        have hm : a.1 ∈ ci.decl.members := (List.of_mem_zip (List.mem_of_getElem? ha)).1
+        have := hpos a.1 hm
+        refine ⟨a, List.mem_iff_getElem?.2 ⟨i, by rw [List.getElem?_take]; simp [hik, ha]⟩,
+          by simp only [SZ]; omega, by simp only [SZ]; omega⟩
+    rw [Bool.not_eq_true', Bool.eq_false_iff, ne_eq, hai]
+    omega
+  rw [foldl_append_map (fun l : Leaf => Expr.assign l.ty l.lv l.val), foldl_filter_map]
+  simp only [List.nil_append, List.filter_map, List.map_map]
+  rw [filter_eq_drop _ _ k (fun i a ha => ?_)]
+  · rfl
+  · exact hq i a ha
+
 /-- A declaration of the fragment with an initializer that keeps the
 type of the object: the elaborator binds the identifier and gives the
 statements of `autoInit`, as one statement. -/
