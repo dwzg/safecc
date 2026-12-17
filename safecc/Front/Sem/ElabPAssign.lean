@@ -26,7 +26,7 @@ memory where `r` gives a value and a memory, to that value of type `t`
 and that memory. -/
 def MEv (dm : DataModel) (ctx : Ctx Stmt) (env : C.Env) (ce : Expr) (t : CType)
     (r : Mem → Except UB (SV × Mem)) : Prop :=
-  ∃ N, ∀ f, N ≤ f → ∀ m, Small dm m → ∀ v m', r m = .ok (v, m') →
+  ∃ N, ∀ f, N ≤ f → ∀ m, Small dm ctx m → ∀ v m', r m = .ok (v, m') →
     Fits dm t v ∧ evalRv ctx env f ce m = .ok (toVal t v, m')
 
 theorem MEv.assign_int (hs : Sane dm) (hc : ctx.dm = dm) {k : IntKind} {ce1 ce2 : Expr}
@@ -244,7 +244,7 @@ theorem MEv.ptrAssignAdd (hc : ctx.dm = dm) {q : Quals} {t : CType} {k : IntKind
 
 theorem MEv.mono {ce : Expr} {t : CType} {r r' : Mem → Except UB (SV × Mem)}
     (h : MEv dm ctx env ce t r)
-    (hr : ∀ m, Small dm m → ∀ x, r' m = .ok x → r m = .ok x) : MEv dm ctx env ce t r' := by
+    (hr : ∀ m, Small dm ctx m → ∀ x, r' m = .ok x → r m = .ok x) : MEv dm ctx env ce t r' := by
   obtain ⟨N, hN⟩ := h
   exact ⟨N, fun f hf m hm v m' hv => hN f hf m hm v m' (hr m hm _ hv)⟩
 
