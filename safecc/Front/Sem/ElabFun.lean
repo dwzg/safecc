@@ -14,6 +14,15 @@ function returns with the calls in the body meaning `call'`
 is computed by the core calls (`justified_callOk`), by induction on the
 depth: the meanings at depth `d + 1` return only what the bodies return
 with the calls in them meaning what a meaning at depth `d` says.
+
+A core function whose body agrees with the body of a function of the
+program computes each call of it that returns (`lcall_core`), for
+scalar parameters and return type: the core takes the frame of the call
+as `LCall` does, allocates the parameters as `lalloc` does and stores
+the arguments in them as `lstores` does (§6.9.1p9, p10, §6.5.2.2p4),
+runs the body, and gives back the frame and ends the lifetimes of the
+parameters (§6.2.4p2); the value is the value of the `return`
+statement, converted to the return type (§6.8.6.4p3, §6.5.2.2p5).
 -/
 
 namespace safecc.Front.Sem
@@ -59,5 +68,201 @@ theorem justified_callOk {P : LProg} {ptr : String → Pointer}
     rw [hf] at hf'
     cases hf'
     exact hB g f hf m hm vs hvs v m' hl
+
+/-- The parameters do not change the return type (§6.8.6.4p3). -/
+theorem LFun.env_ret (f : LFun) (call : String → List SV → Mem → Except Err (SV × Mem))
+    (ps : List Pointer) : (f.env call ps).ret = f.ret := by
+  unfold LFun.env
+  generalize f.params.zip ps = l
+  suffices h : ∀ σ : PEnv, (l.foldl (fun σ (xt, p) => σ.bind xt.1 (.obj xt.2 false p)) σ).ret = σ.ret from
+    h _
+  induction l with
+  | nil => intro; rfl
+  | cons a l ih => intro σ; rw [List.foldl_cons, ih]; rfl
+
+/-- Taking or giving back a frame changes no allocation (§5.2.4.1). -/
+theorem Small.frames {m : Mem} (hm : Small dm ctx m) (n : Nat) :
+    Small dm ctx { m with frames := n } := hm
+
+/-- A store of the fragment keeps the memory small (§6.2.6.1p2). -/
+theorem Small.ofPstore {σ : PEnv} {m m' : Mem} {t : CType} {p : Pointer} {v : SV}
+    (hm : Small dm ctx m) (h : pstore dm σ m t p v = .ok m') : Small dm ctx m' := by
+  unfold pstore at h
+  split at h
+  · exact hm.store h
+  · exact hm.store h
+  · split at h
+    · split at h
+      · exact hm.store h
+      · cases h
+    · cases h; exact hm
+  · cases h; exact hm
+
+/-- The stores of the arguments in the parameters keep the memory small
+(§6.9.1p10). -/
+theorem Small.lstores {σ : PEnv} : ∀ {ts : List CType} {ps : List Pointer} {vs : List SV} {m m' : Mem},
+    Small dm ctx m → lstores dm σ ts ps vs m = .ok m' → Small dm ctx m'
+  | t :: ts, p :: ps, v :: vs, m, m', hm, h => by
+    obtain ⟨m1, h1, h2⟩ := mbind_ok.1 h
+    exact (hm.ofPstore h1).lstores h2
+  | [], _, _, _, _, hm, h | _ :: _, [], _, _, _, hm, h | _ :: _, _ :: _, [], _, _, hm, h => by
+    cases h; exact hm
+
+/-- The core stores a value of a scalar type as `pstore` does
+(§6.2.6.1p2, §6.3.1.3). -/
+theorem storeVal_pstore (hc : ctx.dm = dm) {σ : PEnv} {m m' : Mem} {t : CType} {p : Pointer} {v : SV}
+    (ht : scalarTy t = true) (h : pstore dm σ m t p v = .ok m') :
+    storeVal ctx t p (toVal t v) m = .ok ((), m') := by
+  cases t with
+  | int k =>
+    simp only [pstore] at h
+    ev_simp [storeVal, toVal, Interp.sizeAlignOf, sizeAlign, hc, h, set, StateT.set, MonadStateOf.set]
+  | pointer q t =>
+    simp only [pstore] at h
+    ev_simp [storeVal, toVal, Interp.sizeAlignOf, sizeAlign, hc, h, set, StateT.set, MonadStateOf.set]
+  | _ => simp [scalarTy] at ht
+
+/-- The core accepts a value of a scalar return type (§6.8.6.4p3). -/
+theorem retCheck_scalar {t : CType} (ht : scalarTy t = true) (v : SV) (m : Mem) :
+    retCheck t (toVal t v) m = .ok ((), m) := by
+  cases t <;> simp [scalarTy] at ht <;> simp [retCheck, toVal, pure, StateT.pure, Except.pure]
+
+
+/-- The stores of the arguments in the parameters of a call, as the core
+interpreter makes them, are the stores `lstores` makes. -/
+theorem forIn_stores (hc : ctx.dm = dm) {σ : PEnv} (env : C.Env) :
+    ∀ (D : List (Ident × CType)) (ps : List Pointer) (vs : List SV) (m1 m2 : Mem),
+    Pend env D ps → (∀ t ∈ D.map (·.2), scalarTy t = true) → vs.length = D.length →
+    lstores dm σ (D.map (·.2)) ps vs m1 = .ok m2 →
+    forIn (D.zip (List.zipWith toVal (D.map (·.2)) vs)) PUnit.unit (fun x _ =>
+      match x with
+      | ((x, t), v) =>
+        match List.lookup x env with
+        | some p => do
+          storeVal ctx t p v
+          pure (ForInStep.yield PUnit.unit)
+        | none => do
+          stuck "parameter"
+          pure (ForInStep.yield PUnit.unit) : _ → _ → Act _) m1 = .ok (PUnit.unit, m2)
+  | [], _, _, m1, m2, _, _, _, h => by cases h; rfl
+  | (x, t) :: D, p :: ps, v :: vs, m1, m2, hp, ht, hl, h => by
+    obtain ⟨m3, h1, h2⟩ := mbind_ok.1 h
+    have e : storeVal ctx t p (toVal t v) m1 = .ok ((), m3) := storeVal_pstore hc (ht _ (List.mem_cons_self ..)) h1
+    have ih := forIn_stores hc env D ps vs m3 m2 hp.2 (fun t h => ht t (List.mem_cons_of_mem _ h))
+      (by simpa using hl) h2
+    simp only [List.map_cons, List.zipWith_cons_cons, List.zip_cons_cons, List.forIn_cons]
+    simp only [bind, StateT.bind, Except.bind, pure] at ih ⊢
+    simp only [hp.1, StateT.bind, e, StateT.pure]
+    exact ih
+  | _ :: _, [], _, _, _, hp, _, _, _ => hp.elim
+  | _ :: _, _ :: _, [], _, _, _, _, hl, _ => by simp at hl
+
+/-- The core finds the function at its pointer (§6.5.2.2p1) and takes
+the frame of the call, when it fits (§5.2.4.1). -/
+theorem lookupFun_ok {core : Ident} {p : Pointer} {id : AllocId} {fd : FunDef} {m : Mem}
+    (hm : FunsAt ctx m) (hfp : ctx.funPtrs.lookup core = some p) (hpid : p.prov = .alloc id)
+    (hf : ctx.funcs.lookup id = some fd)
+    (hroom : m.frames + ctx.platform.frame fd.name ≤ ctx.platform.frameRoom) :
+    lookupFun ctx p m = .ok (fd, { m with frames := m.frames + ctx.platform.frame fd.name }) := by
+  obtain ⟨id', a, hp', ha, hb⟩ := hm _ _ hfp
+  rw [hpid] at hp'
+  cases hp'
+  have hr : ¬ ctx.platform.frameRoom < m.frames + ctx.platform.frame fd.name := by omega
+  ev_simp [lookupFun, hpid, hf, ha, hb, pushFrame, hr, set, StateT.set, MonadStateOf.set]
+
+
+/-- Values of the types `ts` are as many as the types. -/
+theorem FitsAll.length : ∀ {ts : List CType} {vs : List SV}, FitsAll dm ts vs → vs.length = ts.length
+  | [], [], _ => rfl
+  | _ :: _, _ :: _, h => by simp [h.2.length]
+  | [], _ :: _, h | _ :: _, [], h => h.elim
+
+/-- A value converted to a scalar return type is a value of it
+(§6.8.6.4p3). -/
+theorem fits_retConv_scalar (hs : Sane dm) {rt : CType} (h : scalarTy rt = true) (w : SV) :
+    Fits dm rt (retConv dm rt w) := by
+  cases rt <;> simp [scalarTy] at h
+  · exact dm.convert_inRange _ _ (hs.width _)
+  · trivial
+
+/-- A core function whose body agrees with the body of the function `f`
+computes each call of `f` that returns (`LCall`), for scalar parameters
+and return type (§6.9.1p9, p10, §6.5.2.2p4, p5, §6.8.6.4p3): the value
+is one of the return type, the memory after it is small, and the core
+call gives the value and the memory with enough fuel. The size of each
+parameter fits in `ptrdiff_t` (`hsz`), as the size of an object a
+declaration of the fragment declares does (`ldeclOk`). -/
+theorem lcall_core (hs : PSane dm) (hc : ctx.dm = dm) {P : LProg}
+    {call' : String → List SV → Mem → Except Err (SV × Mem)} {f : LFun} {fd : FunDef}
+    {core : Ident} {p : Pointer} {id : AllocId} {k : IntKind}
+    (hct : ctx.tenv = f.σ.tags) (hpos : ∀ ci ∈ f.σ.tags, 0 < ci.size)
+    (hfp : ctx.funPtrs.lookup core = some p) (hpid : p.prov = .alloc id)
+    (hf : ctx.funcs.lookup id = some fd)
+    (hframe : ctx.platform.frame fd.name = f.frame) (hroom : ctx.platform.frameRoom = P.room)
+    (hret : fd.ret = f.ret) (hrt : scalarTy f.ret = true)
+    (hpt : fd.params.map (·.2) = f.tys) (hnd : (fd.params.map (·.1)).Nodup)
+    (hty : ∀ t ∈ f.tys, scalarTy t = true ∧ objTy f.σ.tags t = true)
+    (hsz : ∀ t ∈ f.tys, (szOf dm f.σ.tags t : Int) ≤ dm.maxValue (pdKind dm))
+    (h8 : f.params.length ≤ 8)
+    (hbody : ∀ ps : List Pointer, ps.length = f.params.length →
+      AgreeL dm (f.env call' ps) k ctx (benv fd.params ps []) fd.body (.compound f.body)) :
+    ∀ m, Small dm ctx m → ∀ vs, FitsAll dm f.tys vs → ∀ v m', LCall dm P call' f vs m v m' →
+      Fits dm f.ret v ∧ Small dm ctx m' ∧
+        ∃ N, ∀ n, N ≤ n → callFun ctx n (Elab.coreFunType f.ret f.tys false) (.ptr p)
+          (List.zipWith toVal f.tys vs) m = .ok (toVal f.ret v, m') := by
+  intro m hm vs hvs v m' ⟨hroomL, m1, ps, m2, m3, hal, hst, hrun, hm'⟩
+  subst hm'
+  -- the parameters: allocated as `lalloc` does, then the arguments stored
+  have hsz' : ∀ t ∈ f.params.map (·.2), ∀ sz a, sizeAlign dm f.σ.tags t = some (sz, a) →
+      0 < sz ∧ (sz : Int) ≤ dm.maxValue (pdKind dm) := by
+    intro t ht sz a h
+    obtain ⟨a', h', hp⟩ := objTy_size hs _ hpos t (hty t ht).2
+    rw [h] at h'
+    cases h'
+    exact ⟨hp, hsz t ht⟩
+  have hm2 := (Small.ofLalloc _ (hm.frames _) hsz' hal).lstores hst
+  have hal' : lalloc dm f.σ.tags { m with frames := m.frames + f.frame } (fd.params.map (·.2)) =
+      some (m1, ps) := by rw [hpt]; exact hal
+  obtain ⟨ids, h1, hk, hl⟩ := allocFold_some hc hct fd.params [] [] _ m1 ps hal'
+  have hlf : fd.params.length = f.params.length := by
+    rw [← List.length_map (f := (·.2)), hpt]; simp [LFun.tys]
+  obtain ⟨hr, g, hg⟩ := (hbody ps (hl.trans hlf)).fwdN hm2 hrun rfl
+  -- the value returned
+  have hrc := hrun.retConvd
+  rw [LFun.env_ret] at hrc
+  obtain ⟨-, w, rfl⟩ := hrc
+  refine ⟨fits_retConv_scalar hs.sane hrt w, (Small.frames hr _).killAll ps, g + 1, fun n hn => ?_⟩
+  obtain ⟨n, rfl⟩ : ∃ n', n = n' + 1 := ⟨n - 1, by omega⟩
+  -- entering the function
+  have hlook := lookupFun_ok hm.2 hfp hpid hf (by rw [hframe, hroom]; exact hroomL)
+  rw [hframe] at hlook
+  have hvl := hvs.length
+  have hty' : fd.type = Elab.coreFunType f.ret f.tys false := by
+    have h8' : f.tys.length ≤ 8 := by simpa [LFun.tys] using h8
+    simp [Fun.type, Elab.coreFunType, Elab.regParams, Elab.hasBlock, hret, hpt, h8']
+  have hstores := forIn_stores hc (benv fd.params ps []) fd.params ps vs m1 m2
+    (benv_new _ _ _ hnd hl) (by rw [hpt]; exact fun t ht => (hty t ht).1)
+    (by rw [hvl, ← hpt, List.length_map]) (by rw [hpt]; exact hst)
+  rw [hpt] at hstores
+  have hent : enterFun ctx (Elab.coreFunType f.ret f.tys false) (.ptr p) (List.zipWith toVal f.tys vs) m =
+      .ok ((fd, benv fd.params ps [], ids), m2) := by
+    have hlen : fd.params.length = (List.zipWith toVal f.tys vs).length := by
+      simp [hlf, hvl, LFun.tys]
+    ev_simp [enterFun, bindParams, asPtr, hlook, hty', hlen, allocObjects_eq, h1]
+    erw [hstores]
+  -- the body
+  have hexec : execStmt ctx (benv fd.params ps []) n fd.body none m2 =
+      .ok (.ret (some (toVal f.ret (retConv dm f.ret w))), m3) := by
+    rw [execStmt_mono _ _ _ (by omega : g ≤ n) m2 (by rw [hg]; simp [lcoreOut]), hg]
+    rfl
+  -- leaving it
+  have hleave : leaveFun ctx fd ids (.ret (some (toVal f.ret (retConv dm f.ret w)))) m3 =
+      .ok (toVal f.ret (retConv dm f.ret w), lkillM ps { m3 with frames := m3.frames - f.frame }) := by
+    have := retCheck_scalar hrt (retConv dm f.ret w)
+    have hkm : ∀ m, ids.foldl Mem.kill m = lkillM ps m := hk
+    ev_simp [leaveFun, popFrame, killAll, hframe, hret, hkm, this, modify, modifyGet,
+      MonadStateOf.modifyGet, StateT.modifyGet]
+  rw [callFun]
+  ev_simp [hent, hexec, hleave]
 
 end safecc.Front.Sem
