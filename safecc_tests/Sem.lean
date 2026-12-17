@@ -622,7 +622,7 @@ example (n : Nat) (st : Ast.Stmt) (s s' : Elab.St) (ctx : Ctx Stmt) (env : C.Env
   (elab_pstmt psane_lp64 hc hok ha he hm hr).2
 
 
-/-! ## `switch` and labels -/
+/-! ## `switch`, labels, `goto` and `return` -/
 
 /-- `a[0] = 1;` -/
 def set1 : Ast.Stmt := .expr (some (asn (idx a (c 0)) (c 1)))
@@ -635,28 +635,65 @@ def sw : Ast.Stmt := .switch (idx a (c 0)) (.compound
 /-- The memory after `a[0] = 1` from the memory `m`, or `m`. -/
 def pset1 (m : Mem) : Mem := ((peff dm σp m (asn (idx a (c 0)) (c 1))).toOption).getD m
 
+/-- An execution that completes, in which no `goto` is caught. -/
+theorem lrun {m : Mem} {st : Ast.Stmt} {t : Option Tgt} {o : Out} {m' : Mem}
+    (h : LExec dm σp m st t (.ok o m')) : LRun dm σp m st t (.ok o m') :=
+  .run h (.pass fun _ _ h => nomatch h)
+
+/-- `lrun` for block items. -/
+theorem lruni {m : Mem} {items : List Ast.BlockItem} {t : Option Tgt} {o : Out} {m' : Mem}
+    (h : LItems dm σp m items t (.ok o m')) : LItemsRun dm σp m items t (.ok o m') :=
+  .run h (.pass fun _ _ h => nomatch h)
+
 #guard lstmtOk dm σp sw
 -- §6.8.4.2p1: the controlling expression has integer type
 #guard !lstmtOk dm σp (.switch p .break)
 -- §6.8.4.2p3: the labels of a nested `switch` are its own
 #guard hasL dm (.case .int 10) (.compound [.stmt 1 (.case (c 10) .break)])
 #guard !hasL dm (.case .int 10) (.compound [.stmt 1 (.switch a (.case (c 10) .break))])
+-- but its ordinary labels are not (§6.8.6.1p1)
+#guard hasL dm (.named "L") (.compound [.stmt 1 (.switch a (.labeled "L" .break))])
 -- §6.8.4.2p4: control jumps to `case 10`, falls through to `case 20`, and
 -- `break` ends the `switch` (§6.8.6.3p2)
 #guard (readInt dm (pset1 (pclr sm.1)) .int arr.2.1,
   readInt dm (pset1 (pclr sm.1)) .int { arr.2.1 with addr := arr.2.1.addr + 4 })
   matches (.ok 1, .ok 0)
-example : LExec dm σp sm.1 sw none (.ok .normal (pset1 (pclr sm.1))) :=
-  .switchCase (k := .int) (x := 10) (m1 := sm.1) rfl rfl (by decide) <|
-  .blockL <| .nextL (by decide) (.caseHit (by decide) (.expr rfl)) <|
-  .next (.case (.expr rfl)) <| .stop .brk (by intro _ h; cases h)
+example : LRun dm σp sm.1 sw none (.ok .normal (pset1 (pclr sm.1))) :=
+  .run (r0 := .ok .normal (pset1 (pclr sm.1)))
+    (.switchCase (k := .int) (x := 10) (m1 := sm.1) (r := .ok .brk (pset1 (pclr sm.1)))
+      rfl rfl (by decide) <|
+    lrun <| .blockL <| lruni <| .nextL (by decide) (lrun <| .caseHit (by decide) (lrun <| .expr rfl)) <|
+    lruni <| .next (lrun <| .case (lrun <| .expr rfl)) <|
+    lruni <| .stop (lrun .brk) (by intro _ h; cases h))
+    (.pass fun _ _ h => nomatch h)
 
-/-- The theorem applies to the fragment with `switch` statements. -/
+/-- `{ goto L; a[0] = 2; L: a[0] = 1; }` -/
+def gt : Ast.Stmt := .compound
+  [.stmt 1 (.goto "L"), .stmt 2 (.expr (some (asn (idx a (c 0)) (c 2)))), .stmt 3 (.labeled "L" set1)]
+
+#guard lstmtOk dm σp gt
+#guard lstmtOk dm σp (.return none)
+-- §6.8.6.4p1: `return` with an expression is not of the fragment
+#guard !lstmtOk dm σp (.return (some (c 0)))
+-- §6.8.6.1p2: `goto L` jumps out of its statement to the block, which
+-- runs again from `L`: `a[0] = 2` is skipped
+example : LRun dm σp sm.1 gt none (.ok .normal (pset1 sm.1)) :=
+  lrun <| .block <| .run
+    (.stop (.run .goto (.pass fun _ _ h => by cases h; rfl)) (by intro _ h; cases h))
+    (.again (by decide) <|
+      lruni <| .skipL (by decide) <| lruni <| .skipL (by decide) <|
+      lruni <| .nextL (by decide) (lrun <| .labeledHit (lrun <| .expr rfl)) (lruni .nil))
+-- `return` jumps out of every statement around it (§6.8.6.4p2)
+example : LRun dm σp sm.1 (.while (c 1) (.return none)) none (.jump .ret sm.1) :=
+  .run (.whileBodyErr (x := 1) rfl (by decide) (.run .ret (.pass fun _ _ h => nomatch h)) rfl)
+    (.pass fun _ _ h => nomatch h)
+
+/-- The theorem applies to the fragment with `switch`, `goto` and `return`. -/
 example (n : Nat) (st : Ast.Stmt) (s s' : Elab.St) (ctx : Ctx Stmt) (env : C.Env) (cs : Stmt)
     (ha : PAgrees dm σp s ctx env) (hc : ctx.dm = dm) (hok : lstmtOk dm σp st = true)
-    (he : Elab.elabStmt n st s = .ok (cs, s')) (m m' : Mem) (o : Out) (hm : Small dm m)
-    (hr : LExec dm σp m st none (.ok o m')) :
-    ∃ f, Interp.execStmt ctx env f cs none m = coreOut (.ok o m') :=
-  (elab_lstmt psane_lp64 hc hok ha he hm hr).2
+    (he : Elab.elabStmt n st s = .ok (cs, s')) (m : Mem) (r : LRes) (hm : Small dm m)
+    (hr : LRun dm σp m st none r) (hf : r.bad = false) :
+    ∃ f, Interp.execStmt ctx env f cs none m = lcoreOut r :=
+  (elab_lstmt psane_lp64 hc hok ha he hm hr hf).2
 
 end SemTests

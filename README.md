@@ -44,8 +44,9 @@ repository has:
   the same result, on pointers, arrays and the members of structures
   and unions in expressions without side effects and in an
   assignment, compound assignment, `++` or `--` through them, and on the statements `if`, `while`, `do`, `for`,
-  `break`, `continue`, blocks and expression statements built from
-  those expressions: a semantics of them written from clauses 6.5
+  `break`, `continue`, `switch`, labels, `goto`, `return` without an
+  expression, blocks and expression statements built from those
+  expressions: a semantics of them written from clauses 6.5
   and 6.8 (`safecc.Front.Sem`) and the theorems that the core code the
   elaborator gives has their value, side effect, undefined behaviour
   and way of completing, and runs forever where they do (`elab_int`,

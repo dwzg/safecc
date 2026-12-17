@@ -600,6 +600,16 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      core interpreter's search for a label (`Stmt.hasLabel`) takes the
      same path, and that its `case` constants are in the range of the
      promoted type, as `switchTarget` checks.
+     The fragment has `goto` and `return` without an expression too.
+     How an execution ends (`LRes`) may be a jump out of the statement.
+     A `goto` ends the statements around it up to the smallest one that
+     contains its label, which runs again from the label (`LRun`,
+     §6.8.6.1p2). The core interpreter runs again the smallest `seq`,
+     `ite` or labeled statement that contains the label
+     (`Stmt.catches`); the proof shows it is the same statement, since
+     a `goto` that leaves a statement has its label outside it
+     (`LRun.esc`): loops, blocks and `switch` statements never catch a
+     `goto` in either semantics.
    - *What is trusted.* For the rest the elaborator defines the meaning
      of the surface syntax, clause by clause. It is reviewed against
      the standard and tested: unit tests
