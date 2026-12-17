@@ -742,8 +742,30 @@ def xi : Ast.Expr := .ident "x"
   .stmt 2 (.expr (some (idx a (c 0))))])
 #guard !lstmtOk dm σp (.compound [.stmt 1 (.expr (some (asn xi (c 1)))),
   .decl 2 (dcl [.prim "int"] [] "x")])
--- not yet: initializers, and objects whose size `ptrdiff_t` does not hold
-#guard !lstmtOk dm σp (.compound [.decl 1 (.decl [.prim "int"] [⟨.mk [] (.ident "x"), some (.expr (c 1))⟩])])
+/-- `specs x = e;`, with the pointer declarators `ptrs`. -/
+def dcli (specs : List Ast.Spec) (ptrs : List (List String)) (x : String) (e : Ast.Expr) : Ast.Decl :=
+  .decl specs [⟨.mk ptrs (.ident x), some (.expr e)⟩]
+
+-- §6.7.9p11: an initializer converted as for simple assignment, also of
+-- a `const` object, in the scope of the identifier (§6.2.1p7)
+#guard lstmtOk dm σp (.compound [.decl 1 (dcli [.prim "short"] [] "x" (c 70000)),
+  .decl 2 (dcli [.qual "const", .prim "int"] [] "y" (bin .add xi (c 1))),
+  .decl 3 (dcli [.prim "int"] [[]] "q" (addr (idx a (c 1)))),
+  .stmt 4 (.expr (some (asn (deref (.ident "q")) (.ident "y"))))])
+#guard lstmtOk dm σp (.compound [.decl 1 (dcli [.prim "int"] [] "x" xi)])
+-- not of the fragment: a pointer of another type, a list, an assignment
+-- to a `const` object
+#guard !lstmtOk dm σp (.compound [.decl 1 (dcli [.prim "long"] [[]] "q" (addr (idx a (c 1))))])
+#guard !lstmtOk dm σp (.compound [.decl 1 (.decl [.prim "int"]
+  [⟨.mk [] (.ident "x"), some (.list [.mk [] (.expr (c 1))] false)⟩])])
+#guard !lstmtOk dm σp (.compound [.decl 1 (dcli [.qual "const", .prim "int"] [] "y" (c 1)),
+  .stmt 2 (.expr (some (asn (.ident "y") (c 2))))])
+
+-- §6.2.4p6: the initialization is performed where the declaration is
+-- reached
+example : ∃ m', LRun dm σp sm.1 (.compound [.decl 1 (dcli [.prim "int"] [] "x" (c 5))]) none
+    (.ok .normal m') :=
+  ⟨_, lrun <| .block rfl <| lruni <| .declI rfl rfl (lruni .nil)⟩
 
 /-- The theorem applies to the fragment with `switch`, `goto` and `return`,
 and blocks that declare objects. -/

@@ -9,7 +9,8 @@ What the elaborator gives for a declaration of the fragment of
 `safecc.Front.Sem.LStmt` (`ldecl`): its declaration specifiers name the
 type the semantics gives them (§6.7.2p2, §6.7.3), its declarator the
 type of the identifier (§6.7.6.1p1), and the declaration a fresh core
-object, which the declaration makes indeterminate (§6.2.4p6).
+object, which the declaration makes indeterminate (§6.2.4p6), or to
+which it assigns its initializer (§6.7.9p11).
 
 Whether block items are of the fragment does not depend on where their
 objects are (`litemsOk_bind`), and the core interpreter allocates the
@@ -331,6 +332,111 @@ theorem elabDecl_prim {specs : List Ast.Spec} {ptrs : List (List String)} {x : S
     simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h <;>
     obtain ⟨rfl, rfl⟩ := h <;>
     exact ⟨core, rfl, by simpa using hfr.1, hfr.2, by simp [bindIds, addBlock, hids]⟩
+/-- The initialization of a scalar object with an expression: its value,
+converted as for assignment, stored in the object (§6.7.9p11). -/
+theorem autoInit_scalar {t : CType} {c' : Bool} {core : Ident} {e : Ast.Expr} {s s' : Elab.St}
+    {r : List Stmt × CType} (ht : scalarTy t = true)
+    (h : autoInit { ty := t, const := c' } (.var core) (.expr e) s = .ok (r, s')) :
+    ∃ v0 s1 v s2 val, elabExpr 99999 e s = .ok (v0, s1) ∧ rval v0 s1 = .ok (v, s2) ∧
+      convertTo t v "initialization" s2 = .ok (val, s') ∧
+      r = ([.expr (.assign t (.var core) val)], t) := by
+  unfold autoInit at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  obtain ⟨⟨⟨leaves, used⟩, s3⟩, h1, h⟩ := bind_ok.1 h
+  rw [show fuel = 99999 + 1 from rfl, initObject] at h1
+  rotate_left
+  all_goals try (intros; subst_vars; simp [scalarTy] at ht; done)
+  simp only [bind, StateT.bind, Except.bind] at h1
+  obtain ⟨⟨v0, s1⟩, h2, h1⟩ := bind_ok.1 h1
+  obtain ⟨⟨v, s2⟩, h3, h1⟩ := bind_ok.1 h1
+  obtain ⟨⟨val, s4⟩, h4, h1⟩ := bind_ok.1 h1
+  simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h1
+  obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h1
+  refine ⟨v0, s1, v, s2, val, h2, h3, ?_⟩
+  clear h1
+  unfold autoStores at h
+  revert h
+  cases t <;> simp only [scalarTy, Bool.false_eq_true] at ht <;> intro h <;>
+    simp [resolveUnions, completeArray, bind, StateT.bind, Except.bind, pure, StateT.pure,
+      Except.pure, assignEV_plain, List.forIn_cons, List.forIn_nil] at h
+  all_goals obtain ⟨rfl, rfl⟩ := h; exact ⟨h4, rfl⟩
+/-- A declaration of the fragment with an initializer: the elaborator
+binds the identifier, elaborates the initializer in its scope
+(§6.2.1p7) and assigns its converted value to the object. -/
+theorem elabDecl_primI {specs : List Ast.Spec} {ptrs : List (List String)} {x : String} {s s' : Elab.St} {out : List Stmt}
+    {ks : List String} {c : Bool} {k : IntKind}
+    (hp : primSpecs specs = some (ks, c)) (hk : primKind ks = some k)
+    (hq : ptrs.all (·.all (· == "const")) = true) (hl : 2 ≤ s.ids.length)
+    {e : Ast.Expr} (h : elabDecl (.decl specs [⟨.mk ptrs (.ident x), some (.expr e)⟩]) s = .ok (out, s')) :
+    ∃ core, core ∉ s.used ∧ s.isGlobalName core = false ∧
+      ∃ v0 s1 v s2 val s3,
+      elabExpr 99999 e { s with
+        used := core :: s.used
+        ids := bindIds s.ids x (.var core ⟨(ptrDecl (.int k, c) ptrs).1, (ptrDecl (.int k, c) ptrs).2, false⟩ false) } = .ok (v0, s1) ∧
+      rval v0 s1 = .ok (v, s2) ∧
+      convertTo (ptrDecl (.int k, c) ptrs).1 v "initialization" s2 = .ok (val, s3) ∧
+      out = [.expr (.assign (ptrDecl (.int k, c) ptrs).1 (.var core) val)] ∧
+      s' = { s3 with
+        ids := bindIds s3.ids x (.var core ⟨(ptrDecl (.int k, c) ptrs).1, (ptrDecl (.int k, c) ptrs).2, false⟩ false)
+        blocks := addBlock s3.blocks core (ptrDecl (.int k, c) ptrs).1 } := by
+  unfold elabDecl at h
+  simp only [bind, StateT.bind, Except.bind, atFileScope, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure] at h
+  simp only [List.isEmpty_cons, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
+  simp only [StateT.bind] at h
+  obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
+  obtain ⟨rfl, rfl⟩ := elabSpecs_prim hp hk h1
+  have hf : decide (s1.ids.length ≤ 1) = false := by simp; omega
+  simp only [hf, Bool.or_self, Bool.false_eq_true, ↓reduceIte, Option.isSome_none, bne_self_eq_false,
+    reduceCtorEq, Bool.false_and, Bool.not_false, Bool.and_false, 
+    beq_iff_eq, List.forIn_cons, List.forIn_nil] at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  obtain ⟨⟨out', s3⟩, h3, h⟩ := bind_ok.1 h
+  simp only [StateT.pure] at h
+  obtain ⟨rfl, rfl⟩ := h
+  obtain ⟨⟨st, s4⟩, h4, h⟩ := bind_ok.1 h3
+  obtain ⟨⟨di, s5⟩, h5, h4⟩ := bind_ok.1 h4
+  obtain ⟨rfl, rfl⟩ := elabDeclarator_ptrs hq h5
+  rw [ptrQ_fold _ _ _ hq] at h4
+  have hsc := ptrDecl_scalar ptrs (.int k) c rfl
+  generalize ptrDecl (.int k, c) ptrs = tc at h4 hsc ⊢
+  obtain ⟨t, c'⟩ := tc
+  simp only at hsc
+  obtain ⟨f, fs, hids⟩ : ∃ f fs, s5.ids = f :: fs := by
+    cases hi : s5.ids with
+    | nil => rw [hi] at hl; simp at hl
+    | cons f fs => exact ⟨f, fs, rfl⟩
+  have hfn : isFunc t = false := by revert hsc; cases t <;> simp [scalarTy, isFunc]
+  simp only [hfn, Bool.false_eq_true, ↓reduceIte] at h4
+  simp only [StateT.bind] at h4
+  obtain ⟨⟨u, s6⟩, h6, h4⟩ := bind_ok.1 h4
+  cases checkFree_ok h6
+  obtain ⟨⟨core, s7⟩, h7, h4⟩ := bind_ok.1 h4
+  obtain ⟨rfl, hfr⟩ := localName_ok h7
+  obtain ⟨⟨u2, s8⟩, h8, h4⟩ := bind_ok.1 h4
+  simp only [bindId, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure, Except.pure,
+    Except.ok.injEq, Prod.mk.injEq, hids] at h8
+  obtain ⟨-, rfl⟩ := h8
+  simp only [bind, Except.bind] at h4
+  obtain ⟨⟨⟨stmts, ty'⟩, s9⟩, h9, h4⟩ := bind_ok.1 h4
+  obtain ⟨v0, s10, v, s11, val, h10, h11, h12, he9⟩ := autoInit_scalar hsc h9
+  simp only [Prod.mk.injEq] at he9
+  obtain ⟨rfl, rfl⟩ := he9
+  simp only [bindId, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure, Except.pure] at h4
+  rw [isComplete_scalar hsc] at h4
+  simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, StateT.bind] at h4
+  rw [alignedType_scalar hsc] at h4
+  simp only [StateT.modifyGet, StateT.pure,
+    pure, Except.pure] at h4
+  obtain ⟨rfl, rfl⟩ := h4
+  simp only [Bool.or_eq_false_iff] at hfr
+  simp only [List.nil_append] at h
+  refine ⟨core, by simpa using hfr.1, hfr.2, v0, s10, v, s11, val, s9, ?_, h11, h12, ?_⟩
+  · simpa [bindIds, hids] using h10
+  rcases hi9 : s9.ids with _ | ⟨f9, fs9⟩ <;> simp only [hi9] at h <;>
+    rcases hb9 : s9.blocks with _ | ⟨b9, bs9⟩ <;> simp only [hb9] at h <;>
+    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h <;>
+    obtain ⟨rfl, rfl⟩ := h <;>
+    exact ⟨rfl, by simp [bindIds, addBlock]⟩
 theorem ldecl_some {d : Ast.Decl} {x : String} {t : CType} {c : Bool} {i : Option Ast.Init}
     (h : ldecl d = some (x, t, c, i)) : ∃ specs ptrs ks c0 k,
     d = .decl specs [⟨.mk ptrs (.ident x), i⟩] ∧ primSpecs specs = some (ks, c0) ∧
@@ -369,6 +475,26 @@ theorem elabDecl_obj {d : Ast.Decl} {x : String} {t : CType} {c : Bool} {s s' : 
   rw [he] at this
   exact this
 
+
+/-- A declaration of the fragment with an expression as initializer, in a
+block. -/
+theorem elabDecl_init {d : Ast.Decl} {x : String} {t : CType} {c : Bool} {e : Ast.Expr}
+    {s s' : Elab.St} {out : List Stmt} (hd : ldecl d = some (x, t, c, some (.expr e)))
+    (hl : 2 ≤ s.ids.length) (h : elabDecl d s = .ok (out, s')) :
+    ∃ core, core ∉ s.used ∧ s.isGlobalName core = false ∧
+      ∃ v0 s1 v s2 val s3,
+      elabExpr 99999 e { s with
+        used := core :: s.used
+        ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false) } = .ok (v0, s1) ∧
+      rval v0 s1 = .ok (v, s2) ∧ convertTo t v "initialization" s2 = .ok (val, s3) ∧
+      out = [.expr (.assign t (.var core) val)] ∧
+      s' = { s3 with
+        ids := bindIds s3.ids x (.var core ⟨t, c, false⟩ false)
+        blocks := addBlock s3.blocks core t } := by
+  obtain ⟨specs, ptrs, ks, c0, k, rfl, hp, hk, hq, he⟩ := ldecl_some hd
+  have := elabDecl_primI hp hk hq hl h
+  rw [he] at this
+  exact this
 
 /-! ## The fragment does not depend on where objects are -/
 
@@ -422,6 +548,9 @@ theorem PEnv.erase_bind_obj (σ : PEnv) (x : String) (t : CType) (c : Bool) (p :
   funext y
   split <;> rfl
 
+theorem linitOk_erase {t : CType} {e : Ast.Expr} : linitOk dm σ.erase t e = linitOk dm σ t e := by
+  simp [linitOk, qty_erase]
+
 theorem ldeclOk_erase {x : String} {t : CType} : ldeclOk dm σ.erase x t = ldeclOk dm σ x t := rfl
 
 mutual
@@ -455,8 +584,28 @@ theorem litemsOk_erase : ∀ (σ : PEnv) (items : List Ast.BlockItem),
     · rename_i x t c h
       rw [ldeclOk_erase, ← litemsOk_erase (σ.erase.bind x (.obj t c default)) rest,
         PEnv.erase_bind_erase, litemsOk_erase (σ.bind x (.obj t c default)) rest]
+    · rename_i x t c e h
+      rw [ldeclOk_erase, ← litemsOk_erase (σ.erase.bind x (.obj t c default)) rest,
+        PEnv.erase_bind_erase, litemsOk_erase (σ.bind x (.obj t c default)) rest,
+        ← linitOk_erase (σ := σ.erase.bind x (.obj t c default)), PEnv.erase_bind_erase,
+        linitOk_erase]
     · rfl
 end
+
+/-- A declaration of block items of the fragment. -/
+theorem litemsOk_decl {l : Nat} {d : Ast.Decl} {rest : List Ast.BlockItem}
+    (h : litemsOk dm σ (.decl l d :: rest) = true) :
+    ∃ x t c i, ldecl d = some (x, t, c, i) ∧ ldeclOk dm σ x t = true ∧
+      litemsOk dm (σ.bind x (.obj t c default)) rest = true := by
+  simp only [litemsOk] at h
+  split at h
+  · rename_i x t c hd
+    simp only [Bool.and_eq_true] at h
+    exact ⟨x, t, c, none, hd, h.1, h.2⟩
+  · rename_i x t c e hd
+    simp only [Bool.and_eq_true] at h
+    exact ⟨x, t, c, _, hd, h.1.1, h.2⟩
+  · cases h
 
 /-- The block items after a declaration are of the fragment wherever
 its object is. -/
@@ -464,6 +613,12 @@ theorem litemsOk_bind {x : String} {t : CType} {c : Bool} (p : Pointer)
     {items : List Ast.BlockItem} :
     litemsOk dm (σ.bind x (.obj t c p)) items = litemsOk dm (σ.bind x (.obj t c default)) items := by
   rw [← litemsOk_erase, PEnv.erase_bind_obj, litemsOk_erase]
+
+/-- The initializer of a declaration is of the fragment wherever its
+object is. -/
+theorem linitOk_bind {x : String} {t t' : CType} {c : Bool} (p : Pointer) {e : Ast.Expr} :
+    linitOk dm (σ.bind x (.obj t c p)) t' e = linitOk dm (σ.bind x (.obj t c default)) t' e := by
+  rw [← linitOk_erase, PEnv.erase_bind_obj, linitOk_erase]
 
 /-- The objects a block of the fragment declares have a positive size
 that a `ptrdiff_t` holds (§6.2.6.1p2, §6.5.6p9). -/
@@ -477,23 +632,18 @@ theorem litemsOk_sizes (hs : PSane dm) :
     simp only [litemsOk, Bool.and_eq_true] at h
     simpa [blockTys] using litemsOk_sizes hs hpos h.2
   | σ, .decl _ d :: rest, hpos, h => by
-    simp only [litemsOk] at h
-    split at h
-    · rename_i x t c hd
-      simp only [Bool.and_eq_true] at h
-      obtain ⟨hok, hr⟩ := h
-      have hr' := litemsOk_sizes hs (σ := σ.bind x (.obj t c default)) hpos hr
-      simp only [blockTys, hd, List.mem_cons]
-      rintro t' (rfl | ht') sz a hsa
-      · simp only [ldeclOk, Bool.and_eq_true, Bool.not_eq_true'] at hok
-        obtain ⟨⟨-, hot⟩, hsz⟩ := hok
-        obtain ⟨a', ha', hp⟩ := objTy_size hs σ.tags hpos t' hot
-        rw [hsa] at ha' hsz
-        simp only [Option.some.injEq, Prod.mk.injEq] at ha'
-        simp only [Option.any_some, decide_eq_true_eq] at hsz
-        exact ⟨ha'.1 ▸ hp, hsz⟩
-      · exact hr' t' ht' sz a hsa
-    · cases h
+    obtain ⟨x, t, c, i, hd, hok, hr⟩ := litemsOk_decl h
+    have hr' := litemsOk_sizes hs (σ := σ.bind x (.obj t c default)) hpos hr
+    simp only [blockTys, hd, List.mem_cons]
+    rintro t' (rfl | ht') sz a hsa
+    · simp only [ldeclOk, Bool.and_eq_true, Bool.not_eq_true'] at hok
+      obtain ⟨⟨-, hot⟩, hsz⟩ := hok
+      obtain ⟨a', ha', hp⟩ := objTy_size hs σ.tags hpos t' hot
+      rw [hsa] at ha' hsz
+      simp only [Option.some.injEq, Prod.mk.injEq] at ha'
+      simp only [Option.any_some, decide_eq_true_eq] at hsz
+      exact ⟨ha'.1 ▸ hp, hsz⟩
+    · exact hr' t' ht' sz a hsa
 
 /-! ## Blocks with objects -/
 

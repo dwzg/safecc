@@ -40,7 +40,8 @@ the semantics relates the identifiers in scope too, `σ`, and a
 declaration binds its identifier to its object for the block items after
 it, whether its execution reaches the declaration or jumps past it. An
 object declared without an initializer is indeterminate each time its
-declaration is reached (§6.2.4p6, `lundef`).
+declaration is reached (§6.2.4p6, `lundef`); one with an initializer is
+initialized there instead, as by simple assignment (§6.7.9p11, `linit`).
 -/
 
 namespace safecc.Front.Sem
@@ -284,6 +285,36 @@ def ldeclOk (x : String) (t : CType) : Bool :=
   !reserved x && objTy σ.tags t &&
     (sizeAlign dm σ.tags t).any fun p => decide ((p.1 : Int) ≤ dm.maxValue (pdKind dm))
 
+/-- The initialization of the object of type `t` at `p` with the
+expression `e`, in the scope of the identifier of the object (§6.2.1p7):
+the value of `e`, converted as for simple assignment (§6.7.9p11,
+§6.5.16.1p2), is stored in the object, as by an assignment expression
+(`qrun`). An object with an initializer does not become indeterminate
+where its declaration is reached: the initialization is performed
+instead (§6.2.4p6). As for an assignment, a side effect of `e` on the
+object is unsequenced with the store (§6.5p2): the semantics leaves it
+undefined. -/
+def linit (σ : PEnv) (m : Mem) (t : CType) (p : Pointer) (e : Ast.Expr) : Except Err Mem :=
+  (qstore dm σ t false (fun m => .ok (.ptr p, m, {})) (fun m => qval dm σ m e)
+    (fun _ m2 p v => do
+      let m' ← pstore dm σ m2 t p (match t with
+        | .int k => .int (dm.convert k v.toInt)
+        | _ => v)
+      let w ← lconv dm σ m' (some (.lv t false)) (.ptr p)
+      pure (w, m')) m).map (·.2.1)
+
+/-- Whether the expression `e` may initialize an object of type `t`
+(§6.7.9p11, §6.5.16.1p1): an integer an integer object, a pointer of
+the type of a pointer object. -/
+def linitOk (σ : PEnv) (t : CType) (e : Ast.Expr) : Bool :=
+  match qty dm σ e with
+  | some cl =>
+    match t, cl.vt with
+    | .int _, .int _ => true
+    | .pointer .., .pointer .. => cl.vt == t
+    | _, _ => false
+  | none => false
+
 /-- `break` ends the `switch` (§6.8.6.3p2). -/
 def brkN : LRes → LRes
   | .ok .brk m => .ok .normal m
@@ -307,14 +338,18 @@ def lstmtOk (σ : PEnv) : Ast.Stmt → Bool
   | _ => false
 
 /-- Whether block items are of the fragment: statements, and
-declarations of the fragment without an initializer; the identifier a
-declaration declares is in scope after it (§6.2.1p4, p7). -/
+declarations of the fragment, without an initializer or with an
+expression; the identifier a declaration declares is in scope after its
+declarator (§6.2.1p4, p7). -/
 def litemsOk (σ : PEnv) : List Ast.BlockItem → Bool
   | [] => true
   | .stmt _ s :: rest => lstmtOk σ s && litemsOk σ rest
   | .decl _ d :: rest =>
     match ldecl d with
     | some (x, t, c, none) => ldeclOk dm σ x t && litemsOk (σ.bind x (.obj t c default)) rest
+    | some (x, t, c, some (.expr e)) =>
+      ldeclOk dm σ x t && linitOk dm (σ.bind x (.obj t c default)) t e &&
+        litemsOk (σ.bind x (.obj t c default)) rest
     | _ => false
 end
 
@@ -478,8 +513,8 @@ inductive LCatch : PEnv → Ast.Stmt → LRes → LRes → Prop
 /-- The execution of block items from their beginning or from a label
 in them (§6.8p3), with the identifiers `σ` and the objects `ps` of the
 declarations among them: a declaration binds its identifier to the next
-object for the items after it (§6.2.1p4, p7), and makes it indeterminate
-if it is reached (§6.2.4p6). -/
+object for the items after it (§6.2.1p4, p7), and, where it is reached,
+makes it indeterminate or initializes it (§6.2.4p6). -/
 inductive LItems : PEnv → List Pointer → Mem → List Ast.BlockItem → Option Tgt → LRes → Prop
   | nil {σ m} : LItems σ [] m [] none (.ok .normal m)
   | next {σ ps m l s rest m' r} : LRun σ m s none (.ok .normal m') → LItemsRun σ ps m' rest none r →
@@ -497,6 +532,13 @@ inductive LItems : PEnv → List Pointer → Mem → List Ast.BlockItem → Opti
       LItems σ (p :: ps) m (.decl l d :: rest) none r
   | declErr {σ p ps m l d rest x t c u} : ldecl d = some (x, t, c, none) →
       lundef dm σ.tags m p t = .error u → LItems σ (p :: ps) m (.decl l d :: rest) none (.ub u)
+  | declI {σ p ps m l d rest x t c e m1 r} : ldecl d = some (x, t, c, some (.expr e)) →
+      linit dm (σ.bind x (.obj t c p)) m t p e = .ok m1 →
+      LItemsRun (σ.bind x (.obj t c p)) ps m1 rest none r →
+      LItems σ (p :: ps) m (.decl l d :: rest) none r
+  | declIErr {σ p ps m l d rest x t c e u} : ldecl d = some (x, t, c, some (.expr e)) →
+      linit dm (σ.bind x (.obj t c p)) m t p e = .error u →
+      LItems σ (p :: ps) m (.decl l d :: rest) none (lofErr u)
   | declL {σ p ps m l d rest x t c i tg r} : ldecl d = some (x, t, c, i) →
       LItemsRun (σ.bind x (.obj t c p)) ps m rest (some tg) r →
       LItems σ (p :: ps) m (.decl l d :: rest) (some tg) r
