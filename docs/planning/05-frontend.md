@@ -615,11 +615,13 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      (`LRun.esc`): loops, blocks and `switch` statements never catch a
      `goto` in either semantics.
      The fragment has declarations in blocks too: of objects of
-     integer or pointer type or arrays of them, whose sizes are integer
+     integer or pointer type, of a structure or union type that a tag
+     in scope declares (`lbase`, `suSpecs`, §6.7.2.3p7), or arrays of
+     them, whose sizes are integer
      constants (`ldirect`, §6.7.6.2p1, p3), with `const` qualifiers,
-     without an initializer or, for an integer or a pointer, with an
-     expression, which may be enclosed in braces (`ldecl`, `unbrace`,
-     §6.7.9p11), or, for an array of integers or pointers, with a list
+     without an initializer or, for an integer, a pointer, a structure
+     or a union, with an expression, which may be enclosed in braces
+     if it initializes a scalar (`ldecl`, `unbrace`, §6.7.9p11, p13), or, for an array of integers or pointers, with a list
      of at most as many expressions as it has elements, without
      designators, each of which may be in braces (`listExprs`,
      §6.7.9p2, p17). A block allocates its

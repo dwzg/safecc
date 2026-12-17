@@ -843,7 +843,7 @@ theorem lkill_nil (r : LRes) : lkill [] r = r := by
 
 /-- A block without objects. -/
 theorem agreeL_block {k : IntKind} {cs : Stmt} {items : List Ast.BlockItem}
-    (hb : blockTys items = []) (h : AgreeLI dm σ [] k ctx env cs items) :
+    (hb : blockTys σ.stags items = []) (h : AgreeLI dm σ [] k ctx env cs items) :
     AgreeL dm σ k ctx env cs (.compound items) :=
   AgreeL.ofN (fun m t r hm hr hk hf => by
       cases hr with
@@ -984,7 +984,7 @@ statement of `rest`, in which the identifier denotes the object
 (§6.2.1p4). -/
 theorem agreeL_items_decl (hcd : ctx.dm = dm) (hct : ctx.tenv = σ.tags) {k : IntKind} {cr : Stmt}
     {l : Nat} {d : Ast.Decl} {x : String} {t : CType} {c : Bool} {core : Ident} {p : Pointer}
-    {rest : List Ast.BlockItem} {sz a : Nat} (hd : ldecl d = some (x, t, c, none))
+    {rest : List Ast.BlockItem} {sz a : Nat} (hd : ldecl σ.stags d = some (x, t, c, none))
     (hp : (env.lookup core <|> ctx.globals.lookup core) = some p)
     (hs : sizeAlign dm σ.tags t = some (sz, a))
     (h2 : AgreeLI dm (σ.bind x (.obj t c p)) ps k ctx env cr rest) :
@@ -1033,7 +1033,7 @@ theorem agreeL_items_decl (hcd : ctx.dm = dm) (hct : ctx.tenv = σ.tags) {k : In
 /-- A declaration without an initializer, the last block item. -/
 theorem agreeL_items_decl1 (hcd : ctx.dm = dm) (hct : ctx.tenv = σ.tags) {k : IntKind}
     {l : Nat} {d : Ast.Decl} {x : String} {t : CType} {c : Bool} {core : Ident} {p : Pointer}
-    {sz a : Nat} (hd : ldecl d = some (x, t, c, none))
+    {sz a : Nat} (hd : ldecl σ.stags d = some (x, t, c, none))
     (hp : (env.lookup core <|> ctx.globals.lookup core) = some p)
     (hs : sizeAlign dm σ.tags t = some (sz, a)) :
     AgreeLI dm σ [p] k ctx env (.uninit core t) [.decl l d] := by
@@ -1150,6 +1150,18 @@ theorem elabStore_ok (hs : PSane dm) (hc : ctx.dm = dm) {t : CType} {e : Ast.Exp
       pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h3
     obtain ⟨rfl, rfl⟩ := h3
     exact ⟨k2, storeP_of (QR.assign_ptr (σ := σ) hc hl ev2)⟩
+  · rename_i k tag k' tag'
+    simp only [beq_iff_eq] at hok
+    rw [hok] at hvt
+    rw [hvt] at t2 ev2
+    simp only [objTy, Option.isSome_iff_exists] at hot
+    obtain ⟨ci, hci⟩ := hot
+    have hsa : sizeAlign dm σ.tags (.composite k tag) = some (ci.size, ci.align) := by
+      simp [sizeAlign, hci]
+    simp only [convertTo, t2, beq_self_eq_true, Bool.and_self, ↓reduceIte,
+      pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h3
+    obtain ⟨rfl, rfl⟩ := h3
+    exact ⟨k2, storeP_of (QR.assign_agg (σ := σ) hc hsa ha.ctenv hl ev2)⟩
 
 /-- The core of the initializer of an object of the fragment. -/
 theorem elabInit_ok (hs : PSane dm) (hc : ctx.dm = dm) {t : CType} {e : Ast.Expr} {core : Ident}
@@ -1167,7 +1179,7 @@ core initializes the object (§6.2.4p6, §6.7.9p11), and runs the core
 statement of `rest`. -/
 theorem agreeL_items_init {k : IntKind} {cr : Stmt} {cs : Stmt}
     {l : Nat} {d : Ast.Decl} {x : String} {t : CType} {c : Bool} {i : Ast.Init} {p : Pointer}
-    {rest : List Ast.BlockItem} (hd : ldecl d = some (x, t, c, some i))
+    {rest : List Ast.BlockItem} (hd : ldecl σ.stags d = some (x, t, c, some i))
     (hi : InitP dm (σ.bind x (.obj t c p)) ctx env cs t p i)
     (h2 : AgreeLI dm (σ.bind x (.obj t c p)) ps k ctx env cr rest) :
     AgreeLI dm σ (p :: ps) k ctx env (.seq cs cr) (.decl l d :: rest) := by
@@ -1215,7 +1227,7 @@ theorem agreeL_items_init {k : IntKind} {cr : Stmt} {cs : Stmt}
 /-- A declaration with an initializer, the last block item. -/
 theorem agreeL_items_init1 {k : IntKind} {cs : Stmt}
     {l : Nat} {d : Ast.Decl} {x : String} {t : CType} {c : Bool} {i : Ast.Init} {p : Pointer}
-    (hd : ldecl d = some (x, t, c, some i))
+    (hd : ldecl σ.stags d = some (x, t, c, some i))
     (hi : InitP dm (σ.bind x (.obj t c p)) ctx env cs t p i) :
     AgreeLI dm σ [p] k ctx env cs [.decl l d] := by
   obtain ⟨hnl, hi⟩ := hi
@@ -1271,8 +1283,8 @@ statement of its block items with the identifiers of the declarations
 denoting them, and ends their lifetimes (§6.2.4p2, p6). -/
 theorem agreeL_blockD (hcd : ctx.dm = dm) (hct : ctx.tenv = σ.tags) {k : IntKind}
     {D : List (Ident × CType)} {body : Stmt} {items : List Ast.BlockItem}
-    (hD : D.map (·.2) = blockTys items)
-    (hsz : ∀ t ∈ blockTys items, ∀ sz a, sizeAlign dm σ.tags t = some (sz, a) →
+    (hD : D.map (·.2) = blockTys σ.stags items)
+    (hsz : ∀ t ∈ blockTys σ.stags items, ∀ sz a, sizeAlign dm σ.tags t = some (sz, a) →
       0 < sz ∧ (sz : Int) ≤ dm.maxValue (pdKind dm))
     (h : ∀ ps : List Pointer, ps.length = D.length →
       AgreeLI dm σ ps k ctx (benv D ps env) body items) :
@@ -1280,7 +1292,7 @@ theorem agreeL_blockD (hcd : ctx.dm = dm) (hct : ctx.tenv = σ.tags) {k : IntKin
   have h0 := h (D.map fun _ => default) (by simp)
   refine AgreeL.ofN (fun m tg r hm hr hk hf => ?_) (fun tg hk => by
       simp only [Stmt.hasLabel, hasL]; exact h0.lab tg hk) (fun v hv => h0.caseIn v hv)
-  have go : ∀ {m1 ps r}, lalloc dm σ.tags m (blockTys items) = some (m1, ps) →
+  have go : ∀ {m1 ps r}, lalloc dm σ.tags m (blockTys σ.stags items) = some (m1, ps) →
       LItemsRun dm σ ps m1 items tg r → (lkill ps r).bad = false →
       SmallL dm (lkill ps r) ∧ Esc dm (.compound items) (lkill ps r) ∧
         ∃ f, execStmt ctx env f (.block D body) (tg.map Tgt.core) m = lcoreOut (lkill ps r) := by
@@ -2610,8 +2622,8 @@ theorem linitOk_asString {t : CType} {e : Ast.Expr} (h : linitOk dm σ t e = tru
 initializes the array object as `linitI` says (§6.7.9p10, p17, p19, p21). -/
 theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : String}
     {t : CType} {c : Bool} {items : List Ast.InitItem} {b : Bool} {s s' : Elab.St}
-    {out : List Stmt}
-    (hd : ldecl d = some (x, t, c, some (.list items b))) (hdo : ldeclOk dm σ x t = true)
+    {out : List Stmt} (ha0 : PAgrees dm σ s ctx env)
+    (hd : ldecl σ.stags d = some (x, t, c, some (.list items b))) (hdo : ldeclOk dm σ x t = true)
     (hio : linitIOk dm (σ.bind x (.obj t c default)) t (.list items b) = true)
     (hot : objTy σ.tags t = true)
     (hl : 2 ≤ s.ids.length) (h : elabDecl d s = .ok (out, s')) :
@@ -2630,26 +2642,41 @@ theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : Str
         InitP dm (σ.bind x (.obj t c p)) ctx env' cs t p (.list items b) := by
   -- the list: expressions for the first elements of an array of scalars
   obtain ⟨elem, len, es, rfl, hes, hio⟩ : ∃ elem len es, t = .array elem len ∧
-      listExprs items = some es ∧ (!es.isEmpty && decide (es.length ≤ len) &&
+      listExprs items = some es ∧ (scalarTy elem && !es.isEmpty && decide (es.length ≤ len) &&
         es.all (linitOk dm (σ.bind x (.obj (.array elem len) c default)) elem)) = true := by
     cases t <;> rcases hx : listExprs items with _ | es <;>
       simp only [linitIOk, hx, Bool.false_eq_true] at hio
     exact ⟨_, _, es, rfl, rfl, hio⟩
   simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, Bool.not_eq_true',
     List.isEmpty_eq_false_iff] at hio
-  obtain ⟨⟨hne, hle⟩, hok0⟩ := hio
-  obtain ⟨e0, he0⟩ := List.exists_mem_of_ne_nil es hne
-  have hsc : scalarTy elem = true := linitOk_scalar (hok0 e0 he0)
+  obtain ⟨⟨⟨hsc, hne⟩, hle⟩, hok0⟩ := hio
   have hlen : 0 < len := by
     have := List.length_pos_iff.2 hne; omega
   have hstr : ∀ e ∈ es, asString e = none := fun e he => linitOk_asString (hok0 e he)
-  obtain ⟨specs, ptrs, dd, ks, c0, k, i0, rfl, hi, hp, hk, hq, hdd, rfl⟩ := ldecl_some hd
+  obtain ⟨specs, ptrs, dd, t0, c0, i0, rfl, hi, hb, hq, hdd, rfl⟩ := ldecl_some hd
   obtain ⟨i1, rfl, rfl⟩ : ∃ i1, i0 = some i1 ∧ i1 = .list items b := by
     cases i0 with
     | none => cases hi
     | some i1 => simp only [Option.map_some, Option.some.injEq, unbraceAt] at hi; exact ⟨_, rfl, hi.symm⟩
-  obtain ⟨core, hcu, hcg, stmts, s3, hauto, rfl, rfl⟩ :=
-    elabDecl_auto hp hk hq hl hdd (fun _ _ _ _ h => autoInit_arr_ty hlen h) h
+  have hA : ∀ (core : Ident) (s1 : Elab.St) (r : List Stmt × CType) (s2 : Elab.St),
+      autoInit { ty := .array elem len, const := (ptrDecl (t0, c0) ptrs).2 } (.var core)
+        (.list items b) s1 = .ok (r, s2) → r.2 = .array elem len :=
+    fun _ _ _ _ h => autoInit_arr_ty hlen h
+  obtain ⟨core, hcu, hcg, stmts, s3, hauto, rfl, rfl⟩ : ∃ core, core ∉ s.used ∧
+      s.isGlobalName core = false ∧ ∃ stmts s3,
+      autoInit { ty := .array elem len, const := (ptrDecl (t0, c0) ptrs).2 } (.var core)
+        (.list items b) { s with
+        used := core :: s.used
+        ids := bindIds s.ids x (.var core ⟨.array elem len, (ptrDecl (t0, c0) ptrs).2, false⟩ false) } =
+        .ok ((stmts, .array elem len), s3) ∧
+      out = [seqs stmts] ∧
+      s' = { s3 with
+        ids := bindIds s3.ids x (.var core ⟨.array elem len, (ptrDecl (t0, c0) ptrs).2, false⟩ false)
+        blocks := addBlock s3.blocks core (.array elem len) } := by
+    rcases lbase_cases hb with ⟨ks, k, hp, hk, rfl⟩ | ⟨u, tag, k, core, hsu, htg, hk, rfl⟩
+    · exact elabDecl_auto hp hk hq hl hdd hA h
+    · exact elabDecl_baseAuto (fun _ _ _ h1 => elabSpecs_su hsu (ha0.stag _ _ _ htg) rfl hk h1)
+        hq hl hdd (by rw [ha0.tenv]; exact hot) hA h
   obtain ⟨ls, used, s0, outE, hL, hAS, hst⟩ := autoInit_list hsc hlen hes hle hstr hauto
   refine ⟨core, hcu, hcg, s3, _, rfl, rfl, fun p env' ha hp => ?_⟩
   -- the element type, its size, and the bound on the indices
@@ -2665,12 +2692,12 @@ theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : Str
     simp only [Option.any_some, decide_eq_true_eq] at h2
     have : len ≤ len * szOf dm σ.tags elem := Nat.le_mul_of_pos_right len hpos
     omega
-  have hok : ∀ e ∈ es, linitOk dm (σ.bind x (.obj (.array elem len) (ptrDecl (.int k, c0) ptrs).2 p))
+  have hok : ∀ e ∈ es, linitOk dm (σ.bind x (.obj (.array elem len) (ptrDecl (t0, c0) ptrs).2 p))
       elem e = true :=
     fun e he => by rw [linitOk_bind]; exact hok0 e he
   -- the expressions of the list
   obtain ⟨k1, L, e1, e2, e3, e4, e5⟩ :=
-    leavesP (σ := σ.bind x (.obj (.array elem len) (ptrDecl (.int k, c0) ptrs).2 p)) hs hc hsc hotE hp hmax es 0 _ s0 ls hL ha
+    leavesP (σ := σ.bind x (.obj (.array elem len) (ptrDecl (t0, c0) ptrs).2 p)) hs hc hsc hotE hp hmax es 0 _ s0 ls hL ha
       hok (by omega)
   have ha0 := ha.keep k1
   -- the zeros, then the stores of the leaves
@@ -2687,7 +2714,7 @@ theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : Str
   refine ⟨k1, seqs_noLabel _ (fun a ha lb => by
     obtain ⟨_, -, rfl⟩ := List.mem_map.1 ha; rfl), ?_⟩
   rw [ha0.dm]
-  let σ' := σ.bind x (.obj (.array elem len) (ptrDecl (.int k, c0) ptrs).2 p)
+  let σ' := σ.bind x (.obj (.array elem len) (ptrDecl (t0, c0) ptrs).2 p)
   let Z : List (Stmt × (Mem → Except Err Mem)) :=
     (List.range' es.length (len - es.length)).map fun i =>
       (.expr (.assign elem (elemLv dm elem (.var core) i) (zeroE elem)),
@@ -2727,7 +2754,8 @@ program has, and one core statement that initializes it, elaborated in
 the scope of the identifier (§6.2.1p7, §6.7.9). -/
 theorem elabDecl_initP (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : String}
     {t : CType} {c : Bool} {i : Ast.Init} {s s' : Elab.St} {out : List Stmt}
-    (hd : ldecl d = some (x, t, c, some i)) (hdo : ldeclOk dm σ x t = true)
+    (ha : PAgrees dm σ s ctx env)
+    (hd : ldecl σ.stags d = some (x, t, c, some i)) (hdo : ldeclOk dm σ x t = true)
     (hio : linitIOk dm (σ.bind x (.obj t c default)) t i = true)
     (hl : 2 ≤ s.ids.length) (h : elabDecl d s = .ok (out, s')) :
     ∃ core, core ∉ s.used ∧ s.isGlobalName core = false ∧ ∃ s7 cs, out = [cs] ∧
@@ -2750,12 +2778,12 @@ theorem elabDecl_initP (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : St
   | expr e =>
     have hio' : linitOk dm (σ.bind x (.obj t c default)) t e = true := hio
     obtain ⟨core, hcu, hcg, nf, v0, s5, v, s6, val, s7, h5, h6, h7, rfl, rfl⟩ :=
-      elabDecl_init hd (linitOk_scalar hio') hl h
+      elabDecl_init ha hd hot (linitOk_cases hio') hl h
     refine ⟨core, hcu, hcg, s7, _, rfl, rfl, fun p env' ha hp => ?_⟩
     have hio'' : linitOk dm (σ.bind x (.obj t c p)) t e = true := by
       rw [linitOk_bind]; exact hio'
     exact elabInit_ok hs hc ha hio'' hot hp h5 h6 h7
-  | list items b => exact elabDecl_list hs hc hd hdo hio hot hl h
+  | list items b => exact elabDecl_list hs hc ha hd hdo hio hot hl h
 
 /-- What the elaborator gives for block items: the claim of the
 induction for them. -/
@@ -2763,7 +2791,7 @@ abbrev ItemsC (dm : DataModel) (ctx : Ctx Stmt) (σ : PEnv) (items : List Ast.Bl
     (s : Elab.St) (css : List Stmt) (s' : Elab.St) (B : List (Ident × CType))
     (bs : List (List (Ident × CType))) : Prop :=
   IKeeps s s' ∧ css.length = items.length ∧ ∃ D, s'.blocks = (B ++ D) :: bs ∧
-    D.map (·.2) = blockTys items ∧ (D.map (·.1)).Nodup ∧
+    D.map (·.2) = blockTys σ.stags items ∧ (D.map (·.1)).Nodup ∧
     (∀ c ∈ D.map (·.1), c ∉ s.used ∧ s.isGlobalName c = false) ∧
     (∀ c ∈ D.map (·.1), c ∈ s'.used) ∧
     ∀ env' ps, PAgrees dm σ s ctx env' → Pend env' D ps →
@@ -2809,7 +2837,8 @@ theorem itemsC_decl (hs : PSane dm) (hc : ctx.dm = dm) {l : Nat} {d : Ast.Decl}
   · rename_i x t c hd
     simp only [Bool.and_eq_true] at hok
     obtain ⟨hdo, hrest⟩ := hok
-    obtain ⟨core, rfl, hcu, hcg, rfl⟩ := elabDecl_obj hd (by simpa using hl2) heq
+    obtain ⟨core, rfl, hcu, hcg, rfl⟩ := elabDecl_obj ha hd
+      (by simp only [ldeclOk, Bool.and_eq_true] at hdo; exact hdo.1.2) (by simpa using hl2) heq
     replace hcu : core ∉ s.used := hcu
     replace hcg : s.isGlobalName core = false := hcg
     obtain ⟨f, fs, hids⟩ : ∃ f fs, s.ids = f :: fs := by
@@ -2894,7 +2923,7 @@ theorem itemsC_decl (hs : PSane dm) (hc : ctx.dm = dm) {l : Nat} {d : Ast.Decl}
     simp only [Bool.and_eq_true] at hok
     obtain ⟨⟨hdo, hio⟩, hrest⟩ := hok
     obtain ⟨core, hcu, hcg, s7, cs, rfl, rfl, H⟩ :=
-      elabDecl_initP hs hc hd hdo hio (by simpa using hl2) heq
+      elabDecl_initP hs hc ha hd hdo hio (by simpa using hl2) heq
     replace hcu : core ∉ s.used := hcu
     replace hcg : s.isGlobalName core = false := hcg
     obtain ⟨f, fs, hids⟩ : ∃ f fs, s.ids = f :: fs := by
@@ -3011,7 +3040,7 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
       simp only [lstmtOk] at hok
       dsimp only at he
       obtain ⟨k, D, css, hcs, hD, hn, hf, hag⟩ := inBlockD_ok (Q := fun D css =>
-          D.map (·.2) = blockTys items ∧ (D.map (·.1)).Nodup ∧
+          D.map (·.2) = blockTys σ.stags items ∧ (D.map (·.1)).Nodup ∧
           (∀ c ∈ D.map (·.1), c ∉ s.used ∧ s.isGlobalName c = false) ∧
           ∀ env' ps, PAgrees dm σ s ctx env' → Pend env' D ps →
             AgreeLI dm σ ps (topK s) ctx env' (seqs css) items) ha
@@ -3133,18 +3162,18 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
       rw [lstmtOk_forDecl] at hok
       dsimp only at he
       obtain ⟨k, D, css, hcs, hD, hn, hf, hag⟩ := inBlockD_ok (Q := fun D css =>
-          D.map (·.2) = blockTys (forBlock d c st b) ∧ (D.map (·.1)).Nodup ∧
+          D.map (·.2) = blockTys σ.stags (forBlock d c st b) ∧ (D.map (·.1)).Nodup ∧
           (∀ c ∈ D.map (·.1), c ∉ s.used ∧ s.isGlobalName c = false) ∧
           ∀ env' ps, PAgrees dm σ s ctx env' → Pend env' D ps →
             AgreeLI dm σ ps (topK s) ctx env' (seqs css) (forBlock d c st b)) ha
         (fun s1 css s2 hA ht hb hl hu hg hp => by
           obtain ⟨x, t, q, i, hd, -, hrest⟩ := litemsOk_decl hok
-          obtain ⟨specs, ptrs, dd, ks, c0, k0, i0, rfl, -, hps, -⟩ := ldecl_some hd
+          obtain ⟨specs, ptrs, dd, t0, c0, i0, rfl, -, hps, -⟩ := ldecl_some hd
           simp only at hp
           split at hp
           · rename_i hany
             obtain ⟨y, hy, hy'⟩ := List.any_eq_true.1 hany
-            rcases primSpecs_mem hps hy with ⟨k1, rfl⟩ | rfl <;> simp at hy'
+            rcases lbase_mem hps hy with ⟨k1, rfl⟩ | rfl | ⟨u, tag, rfl⟩ <;> simp at hy'
           simp only [bind, StateT.bind] at hp
           obtain ⟨⟨out, s3⟩, heq, hp⟩ := bind_ok.1 hp
           obtain ⟨⟨cc, s4⟩, hcc, hp⟩ := bind_ok.1 hp

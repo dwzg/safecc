@@ -221,10 +221,16 @@ def suSpecs : List Ast.Spec → Option (Bool × String × Bool)
   | .qual "const" :: ss => (suSpecs ss).map fun r => (r.1, r.2.1, true)
   | _ => none
 
+/-- The scalar types of the fragment: integer and pointer types
+(§6.2.5p21). -/
+def scalarTy : CType → Bool
+  | .int _ | .pointer .. => true
+  | _ => false
+
 /-- The type of the identifier that declaration specifiers of the
 fragment and the pointer declarators `ptrs` declare, and whether it is
 `const`-qualified (§6.7.2p2, §6.7.3, §6.7.6.1p1): the specifiers give
-an integer type, `const` or not; each pointer declarator, from the
+a type (`lbase`), `const` or not; each pointer declarator, from the
 specifiers on, makes the type a pointer to it, qualified with its
 qualifiers. -/
 def ptrDecl : CType × Bool → List (List String) → CType × Bool
@@ -239,10 +245,11 @@ def unbrace : Ast.Init → Ast.Init
 
 /-- The initializer of an object of type `t` without the braces of a
 scalar (`unbrace`): the braces of the initializer of an array are those
-of its list (§6.7.9p16). -/
+of its list (§6.7.9p16), and those of the initializer of a structure or
+union those of the list of its members (§6.7.9p13, p16). -/
 def unbraceAt (t : CType) (i : Ast.Init) : Ast.Init :=
   match t with
-  | .array .. => i
+  | .array .. | .composite .. => i
   | _ => unbrace i
 
 /-- The expressions of an initializer list without designators whose
@@ -265,35 +272,49 @@ def ldirect : CType → Ast.DirectDecl → Option (String × CType)
   | t, .array d [] (some (.const (.int v _))) => if 0 < v then ldirect (.array t v) d else none
   | _, _ => none
 
+/-- The type that declaration specifiers of the fragment give, and
+whether it is `const`-qualified: an integer type (`primSpecs`,
+§6.7.2p2), or the structure or union type that a tag in scope declares
+(`suSpecs`, `st`, §6.7.2.3p4, p7). -/
+def lbase (st : String → Option (CompositeKind × String)) (specs : List Ast.Spec) :
+    Option (CType × Bool) :=
+  match primSpecs specs with
+  | some (ks, c) => (primKind ks).map fun k => (.int k, c)
+  | none =>
+    match suSpecs specs with
+    | some (u, tag, c) =>
+      match st tag with
+      | some (k, core) => if k = (if u then .union else .struct) then some (.composite k core, c) else none
+      | none => none
+    | none => none
+
 /-- A declaration of the fragment (§6.7): declaration specifiers that
-are type specifiers and `const`, and one declarator, an identifier with
+name a type (`lbase`, with the tags in scope `st`), and one declarator, an identifier with
 pointer declarators whose qualifiers are `const` and array declarators
 (`ldirect`). Its identifier, type,
 whether it is `const`-qualified, and its initializer, without the braces
 the initializer of a scalar may be enclosed in (§6.7.9p11, `unbrace`). -/
-def ldecl : Ast.Decl → Option (String × CType × Bool × Option Ast.Init)
+def ldecl (st : String → Option (CompositeKind × String)) :
+    Ast.Decl → Option (String × CType × Bool × Option Ast.Init)
   | .decl specs [⟨.mk ptrs dd, init⟩] =>
-    match primSpecs specs with
-    | some (ks, c) =>
-      match primKind ks with
-      | some k =>
-        if ptrs.all (·.all (· == "const")) then
-          let tc := ptrDecl (.int k, c) ptrs
-          (ldirect tc.1 dd).map fun (x, t) => (x, t, tc.2, init.map (unbraceAt t))
-        else none
-      | none => none
+    match lbase st specs with
+    | some tc0 =>
+      if ptrs.all (·.all (· == "const")) then
+        let tc := ptrDecl tc0 ptrs
+        (ldirect tc.1 dd).map fun (x, t) => (x, t, tc.2, init.map (unbraceAt t))
+      else none
     | none => none
   | _ => none
 
 /-- The types of the objects the declarations of block items declare,
 in order. -/
-def blockTys : List Ast.BlockItem → List CType
+def blockTys (st : String → Option (CompositeKind × String)) : List Ast.BlockItem → List CType
   | [] => []
   | .decl _ d :: rest =>
-    match ldecl d with
-    | some (_, t, _) => t :: blockTys rest
-    | none => blockTys rest
-  | .stmt .. :: rest => blockTys rest
+    match ldecl st d with
+    | some (_, t, _) => t :: blockTys st rest
+    | none => blockTys st rest
+  | .stmt .. :: rest => blockTys st rest
 
 /-- Allocate the objects of the types `ts`, as a block is entered
 (§6.2.4p6): the memory then and pointers to them, or `none` if they do
@@ -407,27 +428,29 @@ def linitI (σ : PEnv) (m : Mem) (t : CType) (p : Pointer) : Ast.Init → Except
     | _, _ => .ok m
 
 /-- Whether the expression `e` may initialize an object of type `t`
-(§6.7.9p11, §6.5.16.1p1): an integer an integer object, a pointer of
-the type of a pointer object. -/
+(§6.7.9p11, p13, §6.5.16.1p1): an integer an integer object, a pointer
+of the type of a pointer object, a structure or union of the type of a
+structure or union object. -/
 def linitOk (σ : PEnv) (t : CType) (e : Ast.Expr) : Bool :=
   match qty dm σ e with
   | some cl =>
     match t, cl.vt with
     | .int _, .int _ => true
     | .pointer .., .pointer .. => cl.vt == t
+    | .composite .., .composite .. => cl.vt == t
     | _, _ => false
   | none => false
 
 /-- Whether the initializer `i` may initialize an object of type `t`: an
 expression as `linitOk` says, or a list of at least one and at most as
-many expressions as an array has elements, each of which may initialize
-an element (§6.7.9p2, p11, p17). -/
+many expressions as an array of scalars has elements, each of which may
+initialize an element (§6.7.9p2, p11, p17). -/
 def linitIOk (σ : PEnv) (t : CType) : Ast.Init → Bool
   | .expr e => linitOk dm σ t e
   | .list items _ =>
     match t, listExprs items with
     | .array elem len, some es =>
-      !es.isEmpty && decide (es.length ≤ len) && es.all (linitOk dm σ elem)
+      scalarTy elem && !es.isEmpty && decide (es.length ≤ len) && es.all (linitOk dm σ elem)
     | _, _ => false
 
 /-- A `for` statement whose first clause is a declaration, as the block
@@ -457,7 +480,7 @@ def lstmtOk (σ : PEnv) : Ast.Stmt → Bool
   | .compound items => litemsOk σ items
   | .forDecl d c st b =>
     -- `litemsOk σ (forBlock d c st b)` (`lstmtOk_forDecl`)
-    match ldecl d with
+    match ldecl σ.stags d with
     | some (x, t, k, none) =>
       ldeclOk dm σ x t && (c.all (pcondOk dm (σ.bind x (.obj t k default))) &&
         st.all (peffOk dm (σ.bind x (.obj t k default))) &&
@@ -480,7 +503,7 @@ def litemsOk (σ : PEnv) : List Ast.BlockItem → Bool
   | [] => true
   | .stmt _ s :: rest => lstmtOk σ s && litemsOk σ rest
   | .decl _ d :: rest =>
-    match ldecl d with
+    match ldecl σ.stags d with
     | some (x, t, c, none) => ldeclOk dm σ x t && litemsOk (σ.bind x (.obj t c default)) rest
     | some (x, t, c, some i) =>
       ldeclOk dm σ x t && linitIOk dm (σ.bind x (.obj t c default)) t i &&
@@ -567,9 +590,9 @@ inductive LExec : PEnv → Mem → Ast.Stmt → Option Tgt → LRes → Prop
   | retv {σ m e v m' fp} : qval dm σ m e = .ok (v, m', fp) →
       LExec σ m (.return (some e)) none (.jump (.ret (some (σ.ret, retConv dm σ.ret v))) m')
   | retvErr {σ m e x} : qval dm σ m e = .error x → LExec σ m (.return (some e)) none (lofErr x)
-  | block {σ m items m1 ps r} : lalloc dm σ.tags m (blockTys items) = some (m1, ps) →
+  | block {σ m items m1 ps r} : lalloc dm σ.tags m (blockTys σ.stags items) = some (m1, ps) →
       LItemsRun σ ps m1 items none r → LExec σ m (.compound items) none (lkill ps r)
-  | blockOom {σ m items t} : lalloc dm σ.tags m (blockTys items) = none →
+  | blockOom {σ m items t} : lalloc dm σ.tags m (blockTys σ.stags items) = none →
       LExec σ m (.compound items) t .oom
   | forDecl {σ m d c st b t r} :
       LExec σ m (.compound [.decl 0 d, .stmt 0 (.for none c st b)]) t r →
@@ -599,7 +622,7 @@ inductive LExec : PEnv → Mem → Ast.Stmt → Option Tgt → LRes → Prop
       LExec σ m (.case e b) (some t) r
   | defaultHit {σ m b r} : LRun σ m b none r → LExec σ m (.default b) (some .dflt) r
   | defaultL {σ m b t r} : t ≠ .dflt → LRun σ m b (some t) r → LExec σ m (.default b) (some t) r
-  | blockL {σ m items t m1 ps r} : lalloc dm σ.tags m (blockTys items) = some (m1, ps) →
+  | blockL {σ m items t m1 ps r} : lalloc dm σ.tags m (blockTys σ.stags items) = some (m1, ps) →
       LItemsRun σ ps m1 items (some t) r → LExec σ m (.compound items) (some t) (lkill ps r)
   | ifThenL {σ m c b t r} : hasL dm t b = true → LRun σ m b (some t) r →
       LExec σ m (.ifThen c b) (some t) r
@@ -667,19 +690,19 @@ inductive LItems : PEnv → List Pointer → Mem → List Ast.BlockItem → Opti
       (∀ m', r ≠ .ok .normal m') → LItems σ ps m (.stmt l s :: rest) (some t) r
   | skipL {σ ps m l s rest t r} : hasL dm t s = false → LItemsRun σ ps m rest (some t) r →
       LItems σ ps m (.stmt l s :: rest) (some t) r
-  | decl {σ p ps m l d rest x t c m1 r} : ldecl d = some (x, t, c, none) →
+  | decl {σ p ps m l d rest x t c m1 r} : ldecl σ.stags d = some (x, t, c, none) →
       lundef dm σ.tags m p t = .ok m1 → LItemsRun (σ.bind x (.obj t c p)) ps m1 rest none r →
       LItems σ (p :: ps) m (.decl l d :: rest) none r
-  | declErr {σ p ps m l d rest x t c u} : ldecl d = some (x, t, c, none) →
+  | declErr {σ p ps m l d rest x t c u} : ldecl σ.stags d = some (x, t, c, none) →
       lundef dm σ.tags m p t = .error u → LItems σ (p :: ps) m (.decl l d :: rest) none (.ub u)
-  | declI {σ p ps m l d rest x t c i m1 r} : ldecl d = some (x, t, c, some i) →
+  | declI {σ p ps m l d rest x t c i m1 r} : ldecl σ.stags d = some (x, t, c, some i) →
       linitI dm (σ.bind x (.obj t c p)) m t p i = .ok m1 →
       LItemsRun (σ.bind x (.obj t c p)) ps m1 rest none r →
       LItems σ (p :: ps) m (.decl l d :: rest) none r
-  | declIErr {σ p ps m l d rest x t c i u} : ldecl d = some (x, t, c, some i) →
+  | declIErr {σ p ps m l d rest x t c i u} : ldecl σ.stags d = some (x, t, c, some i) →
       linitI dm (σ.bind x (.obj t c p)) m t p i = .error u →
       LItems σ (p :: ps) m (.decl l d :: rest) none (lofErr u)
-  | declL {σ p ps m l d rest x t c i tg r} : ldecl d = some (x, t, c, i) →
+  | declL {σ p ps m l d rest x t c i tg r} : ldecl σ.stags d = some (x, t, c, i) →
       LItemsRun (σ.bind x (.obj t c p)) ps m rest (some tg) r →
       LItems σ (p :: ps) m (.decl l d :: rest) (some tg) r
 
