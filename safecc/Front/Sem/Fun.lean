@@ -225,9 +225,18 @@ def lfunOk (dm : DataModel) (σ : PEnv) (ret : CType) (params : List (String × 
     litemsOk dm (params.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 false default)) { σ with ret := ret })
       body
 
-/-- The function definitions of a translation unit of the fragment
-(§6.9p1, §6.9.1), from the identifiers `σ` at file scope. Each external
-declaration is one of:
+/-- The declaration of a function that is not a definition, of the
+fragment (`lprotoDecl`, §6.7.6.3): one declarator, without an
+initializer. -/
+def lprotoOf (st : String → Option (CompositeKind × String)) : Ast.Decl →
+    Option (String × CType × List CType)
+  | .decl specs [⟨d, none⟩] => lprotoDecl st specs d
+  | _ => none
+
+/-- The function definitions and the objects with static storage
+duration of a translation unit of the fragment (§6.9p1, §6.9.1, §6.9.2),
+from the identifiers `σ` at file scope. Each external declaration is one
+of:
 * the definition of a function with a prototype (`lfunDecl`, `lfunOk`),
   in the scope of the declarations before it and of itself (§6.2.1p4,
   §6.9.1p11), whose identifier has no declaration before it or is
@@ -236,35 +245,51 @@ declaration is one of:
   is that type, §6.2.7p3), and which is the only definition of the
   function (§6.9p3, p5);
 * a declaration of a function with a prototype that is not a definition
-  (`lprotoDecl`, §6.7.6.3), which declares the identifier for the
+  (`lprotoOf`, §6.7.6.3), which declares the identifier for the
   declarations after it (§6.2.1p4): either a new identifier, of a
   function the translation unit defines later with the same type, or
-  the same function again, of the same type.
+  the same function again, of the same type;
+* a declaration of an object of the fragment (`ldecl`, `ldeclOk`), not
+  `const`-qualified, that is a definition (§6.9.2p1, p2), of an
+  identifier no declaration before it declares: the object has static
+  storage duration (§6.2.4p3) and external linkage (§6.2.2p5), is at
+  `ptrs x`, and is in scope in its initializer (§6.2.1p7), which
+  `linitIOk` says is of the fragment. Another declaration of the same
+  object is not of the fragment.
 Each function `x` is the function `x` of `PDen.fn`, whose frame takes
-`frame x` (§5.2.4.1). The function definitions, in order. -/
-def lunit (dm : DataModel) (frame : String → Nat) :
-    PEnv → Ast.TransUnit → Option (List (String × LFun))
-  | _, [] => some []
-  | σ, .decl _ (.decl specs [⟨d, none⟩]) :: rest =>
-    match lprotoDecl σ.stags specs d with
+`frame x` (§5.2.4.1). The function definitions, in order, and the
+objects, in order. -/
+def lunit (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer) :
+    PEnv → Ast.TransUnit → Option (List (String × LFun) × List LObj)
+  | _, [] => some ([], [])
+  | σ, .decl _ dcl :: rest =>
+    match lprotoOf σ.stags dcl with
     | some (x, ret, tys) =>
       if (σ.ids x).isNone then
-        (lunit dm frame (σ.bind x (.fn x ret tys)) rest).bind fun fs =>
-          match fs.lookup x with
-          | some f => if f.ret = ret ∧ f.params.map (·.2) = tys then some fs else none
+        (lunit dm frame ptrs (σ.bind x (.fn x ret tys)) rest).bind fun r =>
+          match r.1.lookup x with
+          | some f => if f.ret = ret ∧ f.params.map (·.2) = tys then some r else none
           | none => none
-      else if ldeclared σ x ret tys then lunit dm frame σ rest
+      else if ldeclared σ x ret tys then lunit dm frame ptrs σ rest
       else none
-    | none => none
+    | none =>
+      match ldecl σ.stags dcl with
+      | some (x, t, false, init) =>
+        let σ' := σ.bind x (.obj t false (ptrs x))
+        if (σ.ids x).isNone && ldeclOk dm σ x t && init.all (linitIOk dm σ' t) then
+          (lunit dm frame ptrs σ' rest).map fun r =>
+            (r.1, { name := x, ty := t, init := init, σ := σ' } :: r.2)
+        else none
+      | _ => none
   | σ, .fn _ specs d [] body :: rest =>
     match lfunDecl σ.stags specs d with
     | some (x, ret, params) =>
       let σ' := σ.bind x (.fn x ret (params.map (·.2)))
       if ((σ.ids x).isNone || ldeclared σ x ret (params.map (·.2))) && lfunOk dm σ' ret params body
       then
-        (lunit dm frame σ' rest).bind fun fs =>
-          if x ∈ fs.map (·.1) then none
-          else some ((x, { σ := σ', ret, params, body, frame := frame x }) :: fs)
+        (lunit dm frame ptrs σ' rest).bind fun r =>
+          if x ∈ r.1.map (·.1) then none
+          else some ((x, { σ := σ', ret, params, body, frame := frame x }) :: r.1, r.2)
       else none
     | none => none
   | _, _ => none
