@@ -810,7 +810,7 @@ theorem lunit_mem {frame : String → Nat} {ptrs : String → Pointer} :
             cases hx
             simp only [beq_iff_eq] at hb
             subst hb
-            exact ⟨ht, rfl, hc.2⟩
+            exact ⟨ht, rfl, hc.1.2⟩
           · exact lunit_mem h1 ht x f hx
       · cases h
     · cases h
@@ -1984,8 +1984,8 @@ theorem unit_loop (hs : PSane dm) {ptrs : String → Pointer} {FS : List (String
             lookup_of_mem hnd (by rw [← hp]; exact List.mem_append_right _ (List.mem_cons_self ..))
           have h4 : UInv dm ptrs FS (pre ++ [(x, LFun.ofDef σ x ret params body (frame x))]) OS opre
               (σ.bind x (.fn x ret (params.map (·.2)))) s2 := by
-            rcases hc.1 with hx | hdc
-            · exact (h.line l).step hs (frame x) hd hx hc.2 hF h3
+            rcases hc.1.1 with hx | hdc
+            · exact (h.line l).step hs (frame x) hd hx hc.1.2 hF h3
             · have hx' : σ.ids x = some (.fn x ret (params.map (·.2))) := by
                 unfold ldeclared at hdc
                 split at hdc
@@ -1994,7 +1994,7 @@ theorem unit_loop (hs : PSane dm) {ptrs : String → Pointer} {FS : List (String
                   obtain ⟨rfl, rfl, rfl⟩ := hdc
                   exact hy
                 · cases hdc
-              exact (h.line l).stepOld hs (frame x) hd hx' hc.2 hF h3
+              exact (h.line l).stepOld hs (frame x) hd hx' hc.1.2 hF h3
           exact unit_loop hs hnd hf hg rest _ s2 _ r'.1 _ r'.2 s' h4 h1
             (by rw [← hp, List.append_assoc]; rfl) ho he
       · cases hu

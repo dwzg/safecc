@@ -216,6 +216,57 @@ theorem lunit_funFresh {frame : String → Nat} {ptrs : String → Pointer} :
     · cases h
   | _, .fn _ _ _ (_ :: _) _ :: _, _, _, h, _, _ => by simp [lunit] at h
 
+/-- No function of a translation unit of the fragment has an identifier
+that starts with `Fp.pre`, which the implementation reserves for its
+floating helper functions (§7.1.3p1). -/
+theorem lunit_noFp {frame : String → Nat} {ptrs : String → Pointer} :
+    ∀ {σ : PEnv} {tu : Ast.TransUnit} {fs : List (String × LFun)} {os : List LObj},
+    lunit dm frame ptrs σ tu = some (fs, os) → ∀ y ∈ fs.map (·.1), y.startsWith Fp.pre = false
+  | _, [], fs, os, h, y, hy => by
+    simp only [lunit, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, -⟩ := h; simp at hy
+  | σ, .decl _ dcl :: rest, fs, os, h, y, hy => by
+    simp only [lunit] at h
+    split at h
+    · split at h
+      · obtain ⟨r, h1, h2⟩ := Option.bind_eq_some_iff.1 h
+        split at h2
+        · split at h2
+          · cases h2
+            exact lunit_noFp h1 y hy
+          · cases h2
+        · cases h2
+      · split at h
+        · exact lunit_noFp h y hy
+        · cases h
+    · split at h
+      · split at h
+        · obtain ⟨r, h1, h2⟩ := Option.map_eq_some_iff.1 h
+          simp only [Prod.mk.injEq] at h2
+          obtain ⟨rfl, rfl⟩ := h2
+          exact lunit_noFp h1 y hy
+        · cases h
+      · cases h
+  | σ, .fn _ specs d [] body :: rest, fs, os, h, y, hy => by
+    simp only [lunit] at h
+    split at h
+    · rename_i x ret params _
+      split at h
+      · rename_i hc
+        simp only [Bool.and_eq_true, Bool.not_eq_true'] at hc
+        obtain ⟨r, h1, h2⟩ := Option.bind_eq_some_iff.1 h
+        split at h2
+        · cases h2
+        · simp only [Option.some.injEq, Prod.mk.injEq] at h2
+          obtain ⟨rfl, rfl⟩ := h2
+          simp only [List.map_cons, List.mem_cons] at hy
+          rcases hy with rfl | hy
+          · exact hc.2
+          · exact lunit_noFp h1 y hy
+      · cases h
+    · cases h
+  | _, .fn _ _ _ (_ :: _) _ :: _, _, _, h, _, _ => by simp [lunit] at h
+
 /-- The objects of a translation unit have distinct identifiers, and no
 function has the identifier of an object (§6.9p3, §6.9p5, §6.7p3). -/
 theorem lunit_distinct {frame : String → Nat} {ptrs : String → Pointer} :
@@ -478,11 +529,7 @@ which each object is an allocation of its own whose bytes are all zero
 initializes its objects (§5.1.2p1, §6.7.9) and `main` returns `v`
 (`LProg.RunsFrom`, at some depth of calls), the core program returns `v`
 from `main`, a value of `int`, with the same memory, and exits with it
-(§5.1.2.2.3), with enough fuel.
-
-No function of the unit has an identifier that starts with `Fp.pre`: the
-elaborator names its floating helper functions so, and folds calls of
-them in constant initializers (`hfp`). -/
+(§5.1.2.2.3), with enough fuel. -/
 theorem elabUnit_runStatic {t : Target} {pf : Platform} {frame : String → Nat}
     {tu : Ast.TransUnit} {fs : List (String × LFun)} {os : List LObj} {prog : Program}
     {used : List String} {ctx : Ctx Stmt} {m : Mem} {mainPtr : Pointer} (hs : PSane t.dataModel)
@@ -490,7 +537,6 @@ theorem elabUnit_runStatic {t : Target} {pf : Platform} {frame : String → Nat}
     (hu : lunit t.dataModel frame (fun x => (ctx.globals.lookup x).getD default)
       { ids := fun _ => none } tu = some (fs, os))
     (hmain : ∀ f, fs.lookup "main" = some f → f.params = [])
-    (hfp : ∀ x ∈ fs.map (·.1), x.startsWith Fp.pre = false)
     (he : Elab.elabUnit t.dataModel tu = .ok (prog, used))
     (hst : startProgram t prog pf = .ok (ctx, m, mainPtr)) (hfr : pf.frame = frame) :
     ∃ m0, ZeroObjs t.dataModel os (fun x => (ctx.globals.lookup x).getD default) m0 ∧
@@ -574,7 +620,7 @@ theorem elabUnit_runStatic {t : Target} {pf : Platform} {frame : String → Nat}
     | some q =>
       have h1 := hfk f q hq
       rw [hnames] at h1
-      rw [hfp f h1] at hf
+      rw [lunit_noFp hu f h1] at hf
       cases hf
   have hs1 : storeAll t.dataModel ctx.globals ctx.funPtrs prog.globals m0 = .ok m1 :=
     linitObjs_storeAll hs hdm htenv hsz hszp hgf hfp' hga hfn

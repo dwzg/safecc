@@ -86,9 +86,10 @@ what the body of the function gives. The steps:
    core program's layout is such a memory and that from it the core
    program returns what the program returns; the layout is the
    implementation's choice. It assumes the data model of a target
-   (`size_t` is `unsigned long`, of the size of a pointer) and that no
-   function of the unit has an identifier that starts with `Fp.pre`
-   (reserved, §7.1.3; `elabProgram` rejects it, `elabUnit` does not). Its parts: the start-up gives each object a
+   (`size_t` is `unsigned long`, of the size of a pointer); the
+   fragment leaves out functions whose identifiers start with `Fp.pre`,
+   which the implementation reserves for its floating helpers (§7.1.3,
+   `lunit_noFp`). Its parts: the start-up gives each object a
    zero-filled allocation and then stores the elaborator's constant
    items (`startProgram_globals`, done); what the elaborator folds is
    what the core evaluates (`constVal_eval`, done; it found that the
