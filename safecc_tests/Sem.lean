@@ -7,6 +7,8 @@ import safecc.Front.Sem.ElabPAssign
 import safecc.Front.Sem.ElabPEff
 import safecc.Front.Sem.ElabPStmt
 import safecc.Front.Sem.ElabLStmt
+import safecc.Front.Sem.Fun
+import safecc.Front.Parse
 
 /-!
 # The surface semantics of integer expressions and assignments
@@ -943,5 +945,30 @@ example (n : Nat) (st : Ast.Stmt) (s s' : Elab.St) (ctx : Ctx Stmt) (env : C.Env
     (hr : LRun dm σp m st none r) (hf : r.bad = false) :
     ∃ f, Interp.execStmt ctx env f cs none m = lcoreOut r :=
   (elab_lstmt psane_lp64 hc hok ha he hm hr hf).2
+
+/-! ## Translation units of function definitions (`lunit`) -/
+
+/-- The identifiers of the functions `lunit` reads from a source text. -/
+def lunitOf (src : String) : Option (List String) :=
+  match Id.run (safecc.Front.parseFile Target.rv64 (fun _ => (none : Option String)) "main.c" (src ++ "\n")) with
+  | .ok tu => (lunit Target.rv64.dataModel (fun _ => 0) { ids := fun _ => none } tu).map (·.map (·.1))
+  | .error _ => none
+
+-- recursion: the identifier of a function is in scope in its body (§6.2.1p4)
+#guard lunitOf "int fact(int n) { if (n <= 1) return 1; return n * fact(n - 1); }
+  int main(void) { return fact(5) - 120; }" == some ["fact", "main"]
+#guard lunitOf "int main(void) { int x = 0; for (int i = 0; i < 10; i++) x += i; return x; }"
+  == some ["main"]
+#guard lunitOf "long add(long a, long b) { return a + b; } int main(void) { return 0; }"
+  == some ["add", "main"]
+#guard lunitOf "int f(int *p) { *p = 3; return 0; } int main(void) { int x; f(&x); return x; }"
+  == some ["f", "main"]
+-- two definitions of a function (§6.9p5)
+#guard lunitOf "int f(void) { return 1; } int f(void) { return 2; } int main(void) { return f(); }"
+  == none
+-- declarations that are not definitions are outside the fragment
+#guard lunitOf "int g(int); int main(void) { return g(1); } int g(int x) { return x; }" == none
+-- casts are outside the fragment
+#guard lunitOf "int main(void) { long s = 1; return (int)s; }" == none
 
 end SemTests
