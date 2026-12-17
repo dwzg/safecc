@@ -2177,7 +2177,7 @@ theorem linitIOk_erase {t : CType} {i : Ast.Init} : linitIOk dm σ.erase t i = l
   | expr e => exact linitOk_erase
   | list items b =>
     have e : linitOk dm σ.erase = linitOk dm σ := by funext t e; exact linitOk_erase
-    simp only [linitIOk, e]
+    simp only [linitIOk, e, PEnv.erase_tags]
 
 theorem ldeclOk_erase {x : String} {t : CType} : ldeclOk dm σ.erase x t = ldeclOk dm σ x t := rfl
 

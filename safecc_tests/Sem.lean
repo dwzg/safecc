@@ -846,6 +846,33 @@ example : ∃ m', LRun dm σp sm.1 (.compound [.decl 1 (dcll "b" 3 [c 7])]) none
     (.ok .normal m') :=
   ⟨_, lrun <| .block rfl <| lruni <| .declI rfl rfl (lruni .nil)⟩
 
+/-- `struct T { char c; int i; long *q; }`, laid out as on LP64, with the
+tag `T` in scope. -/
+def σT : PEnv where
+  ids _ := none
+  tags := (TypeEnv.define dm [] { kind := .struct, tag := "T", members :=
+    [⟨"c", .int .char⟩, ⟨"i", .int .int⟩, ⟨"q", .pointer {} (.int .long)⟩] }).getD []
+  stags t := if t = "T" then some (.struct, "T") else none
+
+/-- `struct T x = { es };` -/
+def dclT (x : String) (es : List Ast.Expr) : Ast.Decl :=
+  .decl [.suRef false "T"] [⟨.mk [] (.ident x), some (.list (es.map fun e => .mk [] (.expr e)) false)⟩]
+
+-- §6.7.9p17, p21: a list initializes the first members of a structure, and
+-- the others get zero
+#guard lstmtOk dm σT (.compound [.decl 1 (dclT "t" [c 1, c 2])])
+#guard lstmtOk dm σT (.compound [.decl 1 (dclT "t" [c 1])])
+-- not of the fragment: more expressions than members (§6.7.9p2), no
+-- expression, a structure with a member that is no scalar
+#guard !lstmtOk dm σT (.compound [.decl 1 (dclT "t" [c 1, c 2, c 3, c 4])])
+#guard !lstmtOk dm σT (.compound [.decl 1 (dclT "t" [])])
+#guard !linitIOk dm σp (.composite .struct "S") (.list [.mk [] (.expr (c 1))] false)
+
+-- `struct T t = {7};` stores zero in `t.i` and `t.q`, then 7 in `t.c`
+example : ∃ m', LRun dm σT sm.1 (.compound [.decl 1 (dclT "t" [c 7])]) none
+    (.ok .normal m') :=
+  ⟨_, .run (.block rfl <| lruni <| .declI rfl rfl (lruni .nil)) (.pass fun _ _ h => nomatch h)⟩
+
 -- §6.8.5.3p1: the declaration of a `for` statement declares objects whose
 -- scope is the loop
 #guard lstmtOk dm σp (.forDecl (dcli [.prim "int"] [] "i" (c 0)) (some (bin .lt (.ident "i") (c 4)))
