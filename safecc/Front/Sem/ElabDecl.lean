@@ -2137,6 +2137,10 @@ theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
     first
     | (rw [qty, qty]; simp_all [PDen.erase, constFree_erase]; done)
     | (rw [qty.eq_def, qty.eq_def]; try (split <;> simp_all))
+  -- an identifier that denotes a function
+  rename_i x _ _ _ _
+  generalize σ.ids x = o at *
+  rcases o with _ | ⟨⟩ <;> simp_all [PDen.erase]
 
 theorem peffOk_erase : peffOk dm σ.erase = peffOk dm σ := by
   funext e; simp [peffOk, qty_erase]

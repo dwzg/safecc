@@ -1294,6 +1294,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
           exact ⟨PKeeps.refl _, rfl, rfl, rfl, rfl, (REv.const hc hin).mono fun m _ u hu => by
             simpa [ev, hσ, pure, Except.pure] using hu⟩
         · cases ht
+      | fn _ _ _ => simp [hσ] at ht
   | .unary op e, n + 1, s, c, v, s', ha, ht, he => by
     simp only [pty] at ht
     cases hpe : pty dm σ e with

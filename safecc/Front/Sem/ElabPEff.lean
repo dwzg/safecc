@@ -1337,6 +1337,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           exact ⟨PKeeps.refl _, rfl, rfl, rfl, rfl, (QR.const hc hin).mono fun m _ u m' fp hu => by
             simp [qrun, hσ, pure, Except.pure] at hu ⊢; exact ⟨hu.1, hu.2.1⟩⟩
         · cases ht
+      | fn _ _ _ => simp [hσ] at ht
   | .unary op e, n + 1, s, c, v, s', ha, ht, he => by
     simp only [qty] at ht
     cases hpe : qty dm σ e with

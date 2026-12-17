@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Sem.Int
+import safecc.Front.Sem.Effect
 import safecc.Front.Headers
 
 /-!
@@ -40,11 +41,23 @@ namespace safecc.Front.Sem
 
 open safecc.C
 
+/-- A value of the fragment: an integer, a pointer, or the bytes of a
+structure or union (§6.2.6.1p4). An lvalue evaluates to the pointer to
+its object. -/
+inductive SV where
+  | int (x : Int)
+  | ptr (p : Pointer)
+  | agg (bs : List MemByte)
+
 /-- What an identifier denotes in the fifth fragment: an object of type
-`t`, `const`-qualified or not, at `p`, or an enumeration constant. -/
+`t`, `const`-qualified or not, at `p`, an enumeration constant, or a
+function. -/
 inductive PDen where
   | obj (t : CType) (c : Bool) (p : Pointer)
   | enumC (v : Int)
+  /-- A function `f` that returns `r` and has a prototype with the
+  parameter types `ps` (§6.7.6.3p1, p5). -/
+  | fn (f : String) (r : CType) (ps : List CType)
 
 /-- The identifiers in scope (§6.2.1p4), and the structure and union
 types. -/
@@ -64,6 +77,10 @@ structure PEnv where
   /-- The structure and union tags in scope: the kind and the core tag of
   the type each declares (§6.2.3p1, §6.7.2.3p4, p7). -/
   stags : String → Option (CompositeKind × String) := fun _ => none
+  /-- What a call of each function does: from the values of the
+  arguments and the memory, the value of the call and the memory when
+  the function returns (§6.5.2.2p5, p10), or how the call fails. -/
+  call : String → List SV → Mem → Except Err (SV × Mem) := fun _ _ _ => .error .unseq
 
 /-- The layout of a structure type as the fragment has it: an offset for
 each member; the members have distinct names (§6.2.3p1, §6.7p3); and
@@ -133,7 +150,7 @@ def pty : Ast.Expr → Option Cl
     else match σ.ids x with
       | some (.obj t c _) => if objTy σ.tags t then some (.lv t c) else none
       | some (.enumC v) => if dm.inRange .int v then some (.rv (.int .int)) else none
-      | none => none
+      | _ => none
   | .paren e => pty e
   | .unary op e =>
     match pty e with
@@ -203,14 +220,6 @@ def pty : Ast.Expr → Option Cl
     | none => none
   | _ => none
 
-/-- A value of the fragment: an integer, a pointer, or the bytes of a
-structure or union (§6.2.6.1p4). An lvalue evaluates to the pointer to
-its object. -/
-inductive SV where
-  | int (x : Int)
-  | ptr (p : Pointer)
-  | agg (bs : List MemByte)
-
 /-- The integer of a value, or `0`. -/
 def SV.toInt : SV → Int
   | .int x => x
@@ -272,7 +281,7 @@ def ev (m : Mem) : Ast.Expr → Except UB SV
     match σ.ids x with
     | some (.obj _ _ p) => pure (.ptr p)
     | some (.enumC v) => pure (.int v)
-    | none => pure (.int 0)
+    | _ => pure (.int 0)
   | .paren e => ev m e
   | .unary op e =>
     if op = "&" then ev m e
