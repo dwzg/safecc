@@ -1,0 +1,99 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.Front.Sem.ElabPtr
+
+/-!
+# The elaborator on calls
+
+What the elaborator gives for a call of a function that an identifier
+designates (§6.5.2.2): with a prototype, not variadic, and with
+arguments that the psABI passes in registers (no more than eight), it
+elaborates the arguments in order, each converted to the type of its
+parameter as if by assignment (§6.5.2.2p7; `ArgsOf`, `elabArgs_ok`), and
+gives the core call of the address of the function (`elabExpr_call`).
+-/
+
+namespace safecc.Front.Sem
+
+open safecc.C safecc.C.Interp safecc.Front.Elab
+
+/-- The arguments `args` of a call as the elaborator gives them for the
+parameters `ps`, the first numbered `i`: each argument, its value, then
+that converted to the type of its parameter (§6.5.2.2p7). -/
+def ArgsOf : List Ast.Expr → List CType → Nat → Elab.St → List Expr → Elab.St → Prop
+  | [], [], _, s, es, s' => es = [] ∧ s' = s
+  | a :: as, p :: ps, i, s, es, s' => ∃ n v0 s1 v s2 e s3 es',
+    elabExpr n a s = .ok (v0, s1) ∧ rval v0 s1 = .ok (v, s2) ∧
+    convertTo p v s!"argument {i}" s2 = .ok (e, s3) ∧ es = e :: es' ∧ ArgsOf as ps (i + 1) s3 es' s'
+  | _, _, _, _, _, _ => False
+
+theorem elabArgs_ok : ∀ (args : List Ast.Expr) (ps : List CType) (n i : Nat) (s s' : Elab.St)
+    (es : List Expr), elabArgs n args ps i s = .ok (es, s') → ArgsOf args ps i s es s'
+  | _, _, 0, i, s, s', es, h => by rw [elabArgs] at h; exact absurd h err_ok
+  | [], [], n + 1, i, s, s', es, h => by
+    rw [elabArgs] at h <;> try (intro h; cases h)
+    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+    exact ⟨h.1.symm, h.2.symm⟩
+  | a :: as, p :: ps, n + 1, i, s, s', es, h => by
+    rw [elabArgs] at h
+    simp only [bind, StateT.bind, Except.bind] at h
+    obtain ⟨⟨v0, s1⟩, h1, h⟩ := bind_ok.1 h
+    obtain ⟨⟨v, s2⟩, h2, h⟩ := bind_ok.1 h
+    obtain ⟨⟨e, s3⟩, h3, h⟩ := bind_ok.1 h
+    obtain ⟨⟨es', s4⟩, h4, h⟩ := bind_ok.1 h
+    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨n, v0, s1, v, s2, e, s3, es', h1, h2, h3, rfl, elabArgs_ok as ps n (i + 1) s3 _ es' h4⟩
+  | [], _ :: _, n + 1, _, _, _, _, h => by
+    unfold elabArgs at h; exact absurd h err_ok
+  | _ :: _, [], n + 1, _, _, _, _, h => by
+    unfold elabArgs at h; exact absurd h err_ok
+
+/-- A call of a function with a prototype, not variadic, whose
+arguments the psABI passes in registers: the elaborator elaborates its
+arguments in order (`ArgsOf`) and gives the core call of the function
+(§6.5.2.2p1, p7). -/
+theorem elabExpr_call {n : Nat} {f : String} {args : List Ast.Expr} {core : Ident} {r : CType}
+    {ps : List CType} {s s' : Elab.St} {v : EV}
+    (hx : s.ids.findSome? (·.lookup f) = some (.func core (.function r ps false)))
+    (hr : reserved f = false) (hg : s.guard = false) (hlen : args.length = ps.length)
+    (h8 : ps.length ≤ 8)
+    (he : elabExpr (n + 2) (.call (.ident f) args) s = .ok (v, s')) :
+    ∃ named, ArgsOf args ps 1 { s with refs := core :: s.refs } named s' ∧
+      v = { e := .call (coreFunType r ps false) (.funcAddr core) named, t := r } := by
+  have hid : elabExpr (n + 1) (.ident f) s =
+      .ok ({ e := .funcAddr core, t := .function r ps false, fn := true },
+        { s with refs := core :: s.refs }) := by
+    rw [elabExpr]
+    split <;> rename_i h <;> try (cases h; done)
+    · cases h; simp [reserved] at hr
+    cases h
+    simp only [lookupId, bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get,
+      StateT.get, pure, StateT.pure, Except.pure, hx, noteRef, modify, modifyGet,
+      MonadStateOf.modifyGet, StateT.modifyGet]
+  have hrv : rval { e := .funcAddr core, t := .function r ps false, fn := true }
+      { s with refs := core :: s.refs } =
+      .ok ({ e := .funcAddr core, t := .pointer {} (.function r ps false) },
+        { s with refs := core :: s.refs }) := by
+    simp only [rval, ↓reduceIte, pure, StateT.pure, Except.pure]
+  have hd : List.drop ps.length args = [] := List.drop_eq_nil_of_le (by omega)
+  have ht : List.take ps.length args = args := List.take_of_length_le (by omega)
+  have hl : ¬ args.length < ps.length := by omega
+  have hb : hasBlock ps false = false := by simp [hasBlock]; omega
+  rw [elabExpr] at he
+  el_simp at he
+  rw [hid] at he
+  dsimp only at he
+  rw [hrv] at he
+  dsimp only at he
+  simp only [hl, ↓reduceIte, hd, ht] at he
+  generalize hs1 : { s with refs := core :: s.refs } = s1 at he ⊢
+  have hg1 : s1.guard = false := by rw [← hs1]; exact hg
+  simp only [StateT.bind, StateT.get, StateT.pure, pure, Except.pure, List.forIn_nil, hg1,
+    Bool.false_and, Bool.and_false, Bool.not_false, Bool.false_eq_true, ↓reduceIte, hb, bind,
+    Except.bind] at he
+  obtain ⟨⟨named, s2⟩, h1, he⟩ := bind_ok.1 he
+  simp only [Except.ok.injEq, Prod.mk.injEq] at he
+  obtain ⟨rfl, rfl⟩ := he
+  exact ⟨named, elabArgs_ok args ps (n + 1) 1 s1 s2 named h1, rfl⟩
+
+end safecc.Front.Sem
