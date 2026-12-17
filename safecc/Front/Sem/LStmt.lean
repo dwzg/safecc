@@ -205,6 +205,22 @@ def primSpecs : List Ast.Spec → Option (List String × Bool)
   | .qual "const" :: ss => (primSpecs ss).map fun r => (r.1, true)
   | _ => none
 
+/-- Specifiers that are all `const` qualifiers (§6.7.3). -/
+def constSpecs : List Ast.Spec → Bool
+  | [] => true
+  | .qual "const" :: ss => constSpecs ss
+  | _ => false
+
+/-- Declaration specifiers that name a structure or union type by its
+tag (§6.7.2.1, §6.7.2.3p7): one `struct tag` or `union tag`, with
+`const` qualifiers before or after it (§6.7.2p2, §6.7.3). Whether it is
+a union, the tag, and whether the type is `const`-qualified. -/
+def suSpecs : List Ast.Spec → Option (Bool × String × Bool)
+  | [] => none
+  | .suRef u tag :: ss => if constSpecs ss then some (u, tag, !ss.isEmpty) else none
+  | .qual "const" :: ss => (suSpecs ss).map fun r => (r.1, r.2.1, true)
+  | _ => none
+
 /-- The type of the identifier that declaration specifiers of the
 fragment and the pointer declarators `ptrs` declare, and whether it is
 `const`-qualified (§6.7.2p2, §6.7.3, §6.7.6.1p1): the specifiers give
