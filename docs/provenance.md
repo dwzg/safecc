@@ -1134,6 +1134,12 @@ their own (`safecc/Rv/Timed.lean`) was designed for this project.
   for foundational proof-carrying code", TOPLAS 23(5), 2001, used here
   on the depth of calls; the definitions (`LCall`, `Justified`) and the
   proofs were written for this project.
+- **Extended:** 2026-12-17, with programs of function definitions
+  (`safecc/Front/Sem/ElabUnit.lean`, `safecc/Front/Sem/ElabStart.lean`,
+  `safecc/Front/Sem/ElabProg.lean`), from §5.1.1.2 (translation phase
+  8), §5.1.2.2.1 and §5.1.2.2.3 (program start-up and termination),
+  §6.2.4p2 and §6.9p5. The definitions and proofs were written for this
+  project.
 
 ## The elaborator proved: statements over pointers (`safecc/Front/Sem/PStmt.lean`, `safecc/Front/Sem/ElabPStmt.lean`)
 - **Sources:** ISO/IEC 9899:2017 (N2176): the controlling expression of
