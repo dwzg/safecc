@@ -294,10 +294,14 @@ def St.isGlobalName (s : St) (x : Ident) : Bool :=
   s.objs.any (·.name == x) || s.funSigs.any (·.name == x)
 
 /-- A core name for an object `x` of the current function: `x` itself
-unless an object of the function, or one of the program, has it. -/
+unless an object of the function, or one of the program, has it. The
+names that are taken are fewer than the names it tries, so one of these
+is free; the check is a safeguard. -/
 def localName (x : String) : E Ident := do
   let s ← get
-  let c := freshName x (fun c => s.used.contains c || s.isGlobalName c) (s.used.length + 1) 0
+  let taken := fun c => s.used.contains c || s.isGlobalName c
+  let c := freshName x taken (s.used.length + s.objs.size + s.funSigs.size + 1) 0
+  if taken c then err s!"no core name for the object '{x}'"
   set { s with used := c :: s.used }
   return c
 
