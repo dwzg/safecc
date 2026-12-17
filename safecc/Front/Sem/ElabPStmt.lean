@@ -36,16 +36,16 @@ abbrev PExecItems (dm : DataModel) (σ : PEnv) : Mem → List Ast.BlockItem → 
   ExecItems (peff dm σ) (pcval dm σ)
 
 /-- A result whose memory, if it completes, is small. -/
-def SmallR (dm : DataModel) : SRes → Prop
-  | .ok _ m => Small dm m
+def SmallR (dm : DataModel) (ctx : Ctx Stmt) : SRes → Prop
+  | .ok _ m => Small dm ctx m
   | _ => True
 
 /-- The core statement `cs` gives, for some fuel, each result that
 completes of `P` from a small memory, and passes no `goto` on. -/
 structure AgreeP (dm : DataModel) (ctx : Ctx Stmt) (env : C.Env) (cs : Stmt)
     (P : Mem → SRes → Prop) : Prop where
-  fwd : ∀ m r, Small dm m → P m r → r.failed = false →
-    SmallR dm r ∧ ∃ f, execStmt ctx env f cs none m = coreOut r
+  fwd : ∀ m r, Small dm ctx m → P m r → r.failed = false →
+    SmallR dm ctx r ∧ ∃ f, execStmt ctx env f cs none m = coreOut r
   tame : ∀ f m, Tame (execStmt ctx env f cs none m)
 
 /-- The core controlling expression `oc` and the surface one `c`: with
@@ -53,15 +53,15 @@ enough fuel for the run, the core tests as the surface semantics does,
 where it gives a value. -/
 def CondP (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (oc : Option Expr)
     (c : Option Ast.Expr) : Prop :=
-  ∀ m, Small dm m → ∀ x m', condv (pcval dm σ) m c = .ok (x, m') →
-    Small dm m' ∧ ∃ N, ∀ f, N ≤ f → ccond ctx env f oc m = .ok (x != 0, m')
+  ∀ m, Small dm ctx m → ∀ x m', condv (pcval dm σ) m c = .ok (x, m') →
+    Small dm ctx m' ∧ ∃ N, ∀ f, N ≤ f → ccond ctx env f oc m = .ok (x != 0, m')
 
 /-- The core third clause of a `for` and the surface one, or an
 expression evaluated for its side effects. -/
 def StepP (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (cs : Option Expr)
     (st : Option Ast.Expr) : Prop :=
-  ∀ m, Small dm m → ∀ m', stepv (peff dm σ) m st = .ok m' →
-    Small dm m' ∧ ∃ N, ∀ f, N ≤ f → cstep ctx env f cs m = .ok m'
+  ∀ m, Small dm ctx m → ∀ m', stepv (peff dm σ) m st = .ok m' →
+    Small dm ctx m' ∧ ∃ N, ∀ f, N ≤ f → cstep ctx env f cs m = .ok m'
 
 theorem ne_unseq {r : SRes} (h : r.failed = false) : r ≠ .unseq := by
   rintro rfl; cases h
@@ -89,7 +89,7 @@ theorem condP_some {ce : Expr} {t : CType} {c : Ast.Expr} (ht : isIntPtr t = tru
   simp only [condv, pcval] at hx
   obtain ⟨⟨v, m1, fp⟩, hq, hx⟩ := qbind_ok.1 hx
   obtain ⟨hfit, hsm, N, hN⟩ := h m hm v m1 fp hq
-  suffices hs : ∀ f, N ≤ f → Small dm m' ∧ ccond ctx env f (some ce) m = .ok (x != 0, m') from
+  suffices hs : ∀ f, N ≤ f → Small dm ctx m' ∧ ccond ctx env f (some ce) m = .ok (x != 0, m') from
     ⟨(hs N (Nat.le_refl _)).1, N, fun f hf => (hs f hf).2⟩
   intro f hf
   simp only [ccond, hN f hf]
@@ -290,8 +290,8 @@ theorem agreeP_items_cons {cs cr : Stmt} {l : Nat} {st : Ast.Stmt} {rest : List 
 
 theorem while_fwdP {ce : Expr} {c : Ast.Expr} {cb : Stmt} {b : Ast.Stmt}
     (hc : CondP dm σ ctx env (some ce) (some c)) (hb : AgreeP dm ctx env cb (PExec dm σ · b)) :
-    ∀ {m st r}, PExec dm σ m st r → st = .while c b → Small dm m → r.failed = false →
-      SmallR dm r ∧ ∃ f, execStmt ctx env f (.while ce cb) none m = coreOut r
+    ∀ {m st r}, PExec dm σ m st r → st = .while c b → Small dm ctx m → r.failed = false →
+      SmallR dm ctx r ∧ ∃ f, execStmt ctx env f (.while ce cb) none m = coreOut r
   | m, _, _, .whileF hv, rfl => fun hm _ => by
     obtain ⟨hsm, N, hN⟩ := hc m hm _ _ hv
     refine ⟨hsm, N + 1, ?_⟩
@@ -342,8 +342,8 @@ set_option maxHeartbeats 400000 in
 theorem for_fwdP {oc cs : Option Expr} {c st : Option Ast.Expr} {cb : Stmt} {b : Ast.Stmt}
     (hc : CondP dm σ ctx env oc c) (hs : StepP dm σ ctx env cs st)
     (hb : AgreeP dm ctx env cb (PExec dm σ · b)) :
-    ∀ {m s r}, PExec dm σ m s r → s = .for none c st b → Small dm m → r.failed = false →
-      SmallR dm r ∧ ∃ f, execStmt ctx env f (.for oc cs cb) none m = coreOut r
+    ∀ {m s r}, PExec dm σ m s r → s = .for none c st b → Small dm ctx m → r.failed = false →
+      SmallR dm ctx r ∧ ∃ f, execStmt ctx env f (.for oc cs cb) none m = coreOut r
   | m, _, _, .forF hv, rfl => fun hm _ => by
     obtain ⟨hsm, N, hN⟩ := hc m hm _ _ hv
     refine ⟨hsm, N + 1, ?_⟩
@@ -431,8 +431,8 @@ theorem agreeP_for_init {ie : Expr} {i : Ast.Expr} {cl : Stmt} {c st : Option As
 
 theorem do_fwdP {ce : Expr} {c : Ast.Expr} {cb : Stmt} {b : Ast.Stmt}
     (hc : CondP dm σ ctx env (some ce) (some c)) (hb : AgreeP dm ctx env cb (PExec dm σ · b)) :
-    ∀ {m s r}, PExec dm σ m s r → s = .doWhile b c → Small dm m → r.failed = false →
-      SmallR dm r ∧ ∃ f, execStmt ctx env f (.doWhile cb ce) none m = coreOut r
+    ∀ {m s r}, PExec dm σ m s r → s = .doWhile b c → Small dm ctx m → r.failed = false →
+      SmallR dm ctx r ∧ ∃ f, execStmt ctx env f (.doWhile cb ce) none m = coreOut r
   | m, _, _, .doBrk hbody, rfl => fun hm _ => by
     obtain ⟨hr, g, hg⟩ := hb.fwd m _ hm hbody rfl
     refine ⟨hr, g + 1, ?_⟩
@@ -897,9 +897,9 @@ completes from a small memory, normally or by `break` or `continue`
 same way with the same memory, for some fuel. -/
 theorem elab_pstmt (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} {st : Ast.Stmt}
     {s s' : Elab.St} {cs : Stmt} (hok : pstmtOk dm σ st = true) (ha : PAgrees dm σ s ctx env)
-    (he : elabStmt n st s = .ok (cs, s')) {m : Mem} {o : Out} {m' : Mem} (hm : Small dm m)
+    (he : elabStmt n st s = .ok (cs, s')) {m : Mem} {o : Out} {m' : Mem} (hm : Small dm ctx m)
     (hr : PExec dm σ m st (.ok o m')) :
-    Small dm m' ∧ ∃ f, execStmt ctx env f cs none m = coreOut (.ok o m') :=
+    Small dm ctx m' ∧ ∃ f, execStmt ctx env f cs none m = coreOut (.ok o m') :=
   ((pstmtClaim hs hc n).1 st s cs s' hok ha he).2.fwd m _ hm hr rfl
 
 end safecc.Front.Sem

@@ -51,10 +51,29 @@ theorem psane_ilp32 : PSane DataModel.ilp32 :=
     simpa [DataModel.inRange, DataModel.minValue, DataModel.maxValue, DataModel.isSigned,
       DataModel.width, DataModel.ilp32, DataModel.sizeOf] using h, by decide⟩
 
+/-- The functions of the core program are where its pointers to them say:
+each is an allocation of the memory, at the address of the pointer
+(§6.2.4p2: a function exists throughout the execution). -/
+def FunsAt (ctx : Ctx Stmt) (m : Mem) : Prop :=
+  ∀ c p, ctx.funPtrs.lookup c = some p →
+    ∃ id a, p.prov = .alloc id ∧ m.allocs[id]? = some a ∧ a.base = p.addr
+
 /-- The objects of a memory are no larger than the largest value of
-`ptrdiff_t`. -/
-def Small (dm : DataModel) (m : Mem) : Prop :=
-  ∀ a ∈ m.allocs, (a.size : Int) ≤ dm.maxValue (pdKind dm)
+`ptrdiff_t` (§5.2.4.1), and the functions are where the core program has
+them (`FunsAt`). -/
+def Small (dm : DataModel) (ctx : Ctx Stmt) (m : Mem) : Prop :=
+  (∀ a ∈ m.allocs, (a.size : Int) ≤ dm.maxValue (pdKind dm)) ∧ FunsAt ctx m
+
+/-- The functions stay where they are in a memory that keeps each
+allocation at its index, at its base. -/
+theorem FunsAt.mono {ctx : Ctx Stmt} {m m' : Mem} (hm : FunsAt ctx m)
+    (h : ∀ (i : AllocId) (a : Allocation), m.allocs[i]? = some a →
+      ∃ a' : Allocation, m'.allocs[i]? = some a' ∧ a'.base = a.base) :
+    FunsAt ctx m' := by
+  intro c p hp
+  obtain ⟨i, a, hi, ha, hb⟩ := hm c p hp
+  obtain ⟨a', ha', hb'⟩ := h i a ha
+  exact ⟨i, a', hi, ha', hb'.trans hb⟩
 
 /-! ## Types -/
 
@@ -85,7 +104,7 @@ theorem objTy_size (hs : PSane dm) (E : TypeEnv) (hpos : ∀ ci ∈ E, 0 < ci.si
 /-- A step `p + n` that stays in an object of a small memory, by elements
 of at least one byte, is no longer than the largest value of
 `ptrdiff_t`. -/
-theorem ptrAdd_bound {m : Mem} {p q : Pointer} {n : Int} {sz : Nat} (hm : Small dm m)
+theorem ptrAdd_bound {ctx : Ctx Stmt} {m : Mem} {p q : Pointer} {n : Int} {sz : Nat} (hm : Small dm ctx m)
     (hsz : 0 < sz) (h : m.ptrAdd p n sz = .ok q) :
     n ≤ dm.maxValue (pdKind dm) ∧ -n ≤ dm.maxValue (pdKind dm) := by
   unfold Mem.ptrAdd Mem.objectOf at h
@@ -100,7 +119,7 @@ theorem ptrAdd_bound {m : Mem} {p q : Pointer} {n : Int} {sz : Nat} (hm : Small 
   · cases hx
   rename_i a ha
   have hmem : a ∈ m.allocs := List.mem_of_getElem? ha
-  have hsm := hm a hmem
+  have hsm := hm.1 a hmem
   split at hx
   · cases hx
   split at hx
@@ -140,14 +159,14 @@ def Fits (dm : DataModel) : CType → SV → Prop
 memory where `r` gives a value, to that value, which is one of type `t`. -/
 def REv (dm : DataModel) (ctx : Ctx Stmt) (env : C.Env) (ce : Expr) (t : CType)
     (r : Mem → Except UB SV) : Prop :=
-  ∃ N, ∀ f, N ≤ f → ∀ m, Small dm m → ∀ v, r m = .ok v →
+  ∃ N, ∀ f, N ≤ f → ∀ m, Small dm ctx m → ∀ v, r m = .ok v →
     Fits dm t v ∧ evalRv ctx env f ce m = .ok (toVal t v, m)
 
 /-- The core lvalue `ce` evaluates, with enough fuel, in every small
 memory where `r` gives a pointer, to that pointer. -/
 def LEv (dm : DataModel) (ctx : Ctx Stmt) (env : C.Env) (ce : Expr) (r : Mem → Except UB SV) :
     Prop :=
-  ∃ N, ∀ f, N ≤ f → ∀ m, Small dm m → ∀ v, r m = .ok v →
+  ∃ N, ∀ f, N ≤ f → ∀ m, Small dm ctx m → ∀ v, r m = .ok v →
     ∃ p, v = .ptr p ∧ evalLv ctx env f ce m = .ok (p, m)
 
 variable {ctx : Ctx Stmt} {env : C.Env}
@@ -156,13 +175,13 @@ theorem SV.toInt_int (x : Int) : (SV.int x).toInt = x := rfl
 theorem SV.toPtr_ptr (p : Pointer) : (SV.ptr p).toPtr = p := rfl
 
 theorem REv.mono {ce : Expr} {t : CType} {r r' : Mem → Except UB SV}
-    (h : REv dm ctx env ce t r) (hr : ∀ m, Small dm m → ∀ v, r' m = .ok v → r m = .ok v) :
+    (h : REv dm ctx env ce t r) (hr : ∀ m, Small dm ctx m → ∀ v, r' m = .ok v → r m = .ok v) :
     REv dm ctx env ce t r' := by
   obtain ⟨N, hN⟩ := h
   exact ⟨N, fun f hf m hm v hv => hN f hf m hm v (hr m hm v hv)⟩
 
 theorem LEv.mono {ce : Expr} {r r' : Mem → Except UB SV}
-    (h : LEv dm ctx env ce r) (hr : ∀ m, Small dm m → ∀ v, r' m = .ok v → r m = .ok v) :
+    (h : LEv dm ctx env ce r) (hr : ∀ m, Small dm ctx m → ∀ v, r' m = .ok v → r m = .ok v) :
     LEv dm ctx env ce r' := by
   obtain ⟨N, hN⟩ := h
   exact ⟨N, fun f hf m hm v hv => hN f hf m hm v (hr m hm v hv)⟩
@@ -902,8 +921,8 @@ enough fuel for that run, gives the same, and the value has the type
 `r` the function returns (§6.5.2.2p5, p10, §6.9.1p11). -/
 def CallOk (dm : DataModel) (ctx : Ctx Stmt) (fty : CType) (p : Pointer) (r : CType)
     (ps : List CType) (call : List SV → Mem → Except Err (SV × Mem)) : Prop :=
-  ∀ m, Small dm m → ∀ vs, FitsAll dm ps vs → ∀ v m', call vs m = .ok (v, m') →
-    Fits dm r v ∧ Small dm m' ∧
+  ∀ m, Small dm ctx m → ∀ vs, FitsAll dm ps vs → ∀ v m', call vs m = .ok (v, m') →
+    Fits dm r v ∧ Small dm ctx m' ∧
       ∃ N, ∀ f, N ≤ f → callFun ctx f fty (.ptr p) (List.zipWith toVal ps vs) m = .ok (toVal r v, m')
 
 /-- The elaborator's scopes agree with the identifiers of the surface

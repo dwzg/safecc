@@ -660,7 +660,7 @@ example : PExec dm σp sm.1 ploop (.ok .normal (pclr (pclr sm.1))) :=
 completes from a small memory, the elaborator's core statement gives. -/
 example (n : Nat) (st : Ast.Stmt) (s s' : Elab.St) (ctx : Ctx Stmt) (env : C.Env) (cs : Stmt)
     (ha : PAgrees dm σp s ctx env) (hc : ctx.dm = dm) (hok : pstmtOk dm σp st = true)
-    (he : Elab.elabStmt n st s = .ok (cs, s')) (m m' : Mem) (o : Out) (hm : Small dm m)
+    (he : Elab.elabStmt n st s = .ok (cs, s')) (m m' : Mem) (o : Out) (hm : Small dm ctx m)
     (hr : PExec dm σp m st (.ok o m')) :
     ∃ f, Interp.execStmt ctx env f cs none m = coreOut (.ok o m') :=
   (elab_pstmt psane_lp64 hc hok ha he hm hr).2
@@ -939,7 +939,7 @@ example : ∃ m', LRun dm σp sm.1 (.forDecl (dcli [.prim "int"] [] "i" (c 0)) n
 and blocks that declare objects. -/
 example (n : Nat) (st : Ast.Stmt) (s s' : Elab.St) (ctx : Ctx Stmt) (env : C.Env) (cs : Stmt)
     (ha : PAgrees dm σp s ctx env) (hc : ctx.dm = dm) (hok : lstmtOk dm σp st = true)
-    (he : Elab.elabStmt n st s = .ok (cs, s')) (m : Mem) (r : LRes) (hm : Small dm m)
+    (he : Elab.elabStmt n st s = .ok (cs, s')) (m : Mem) (r : LRes) (hm : Small dm ctx m)
     (hr : LRun dm σp m st none r) (hf : r.bad = false) :
     ∃ f, Interp.execStmt ctx env f cs none m = lcoreOut r :=
   (elab_lstmt psane_lp64 hc hok ha he hm hr hf).2

@@ -437,14 +437,14 @@ def TgtOk (k : IntKind) : Option Tgt → Prop
   | _ => True
 
 /-- The memory an execution ends with is small. -/
-def SmallL (dm : DataModel) : LRes → Prop
-  | .ok _ m | .jump _ m => Small dm m
+def SmallL (dm : DataModel) (ctx : Ctx Stmt) : LRes → Prop
+  | .ok _ m | .jump _ m => Small dm ctx m
   | _ => True
 
 theorem brkN_bad {r : LRes} (h : (brkN r).bad = false) : r.bad = false := by
   rcases r with ⟨o, m⟩ | ⟨j, m⟩ | u | _ | _ <;> first | rfl | (cases o <;> rfl) | cases h
 
-theorem brkN_small {r : LRes} (h : SmallL dm r) : SmallL dm (brkN r) := by
+theorem brkN_small {r : LRes} (h : SmallL dm ctx r) : SmallL dm ctx (brkN r) := by
   rcases r with ⟨o, m⟩ | ⟨j, m⟩ | u | _ | _
   · cases o <;> exact h
   · exact h
@@ -516,28 +516,28 @@ of the `switch` or an ordinary label; it has the labels `st` has; and its
 `case` labels are values of type `k`. -/
 structure AgreeL (dm : DataModel) (σ : PEnv) (k : IntKind) (ctx : Ctx Stmt) (env : C.Env)
     (cs : Stmt) (st : Ast.Stmt) : Prop where
-  fwd : ∀ m t r, Small dm m → LRun dm σ m st t r → TgtOk k t → r.bad = false →
-    SmallL dm r ∧ ∃ f, execStmt ctx env f cs (t.map Tgt.core) m = lcoreOut r
+  fwd : ∀ m t r, Small dm ctx m → LRun dm σ m st t r → TgtOk k t → r.bad = false →
+    SmallL dm ctx r ∧ ∃ f, execStmt ctx env f cs (t.map Tgt.core) m = lcoreOut r
   lab : ∀ t, TgtOk k (some t) → cs.hasLabel t.core = hasL dm t st
   caseIn : ∀ v, cs.hasLabel (.caseOf v) = true → dm.inRange k v
 
 /-- `AgreeL` for block items. -/
 structure AgreeLI (dm : DataModel) (σ : PEnv) (ps : List Pointer) (k : IntKind) (ctx : Ctx Stmt) (env : C.Env)
     (cs : Stmt) (items : List Ast.BlockItem) : Prop where
-  fwd : ∀ m t r, Small dm m → LItemsRun dm σ ps m items t r → TgtOk k t → r.bad = false →
-    SmallL dm r ∧ ∃ f, execStmt ctx env f cs (t.map Tgt.core) m = lcoreOut r
+  fwd : ∀ m t r, Small dm ctx m → LItemsRun dm σ ps m items t r → TgtOk k t → r.bad = false →
+    SmallL dm ctx r ∧ ∃ f, execStmt ctx env f cs (t.map Tgt.core) m = lcoreOut r
   lab : ∀ t, TgtOk k (some t) → cs.hasLabel t.core = hasLI dm t items
   caseIn : ∀ v, cs.hasLabel (.caseOf v) = true → dm.inRange k v
 
 theorem AgreeL.fwdN {k : IntKind} {cs : Stmt} {st : Ast.Stmt} (h : AgreeL dm σ k ctx env cs st)
-    {m : Mem} {r : LRes} (hm : Small dm m) (hr : LRun dm σ m st none r) (hf : r.bad = false) :
-    SmallL dm r ∧ ∃ f, execStmt ctx env f cs none m = lcoreOut r :=
+    {m : Mem} {r : LRes} (hm : Small dm ctx m) (hr : LRun dm σ m st none r) (hf : r.bad = false) :
+    SmallL dm ctx r ∧ ∃ f, execStmt ctx env f cs none m = lcoreOut r :=
   h.fwd m none r hm hr trivial hf
 
 theorem AgreeL.fwdS {k : IntKind} {cs : Stmt} {st : Ast.Stmt} (h : AgreeL dm σ k ctx env cs st)
-    {m : Mem} {g : Tgt} {r : LRes} (hm : Small dm m) (hr : LRun dm σ m st (some g) r)
+    {m : Mem} {g : Tgt} {r : LRes} (hm : Small dm ctx m) (hr : LRun dm σ m st (some g) r)
     (hk : TgtOk k (some g)) (hf : r.bad = false) :
-    SmallL dm r ∧ ∃ f, execStmt ctx env f cs (some g.core) m = lcoreOut r :=
+    SmallL dm ctx r ∧ ∃ f, execStmt ctx env f cs (some g.core) m = lcoreOut r :=
   h.fwd m (some g) r hm hr hk hf
 
 /-- What a statement whose core statement catches no `goto` its
@@ -546,14 +546,14 @@ execution passes on needs: the core gives each result of an execution
 statement. -/
 def RawN (dm : DataModel) (σ : PEnv) (k : IntKind) (ctx : Ctx Stmt) (env : C.Env)
     (cs : Stmt) (st : Ast.Stmt) : Prop :=
-  ∀ m t r, Small dm m → LExec dm σ m st t r → TgtOk k t → r.bad = false →
-    SmallL dm r ∧ Esc dm st r ∧ ∃ f, execStmt ctx env f cs (t.map Tgt.core) m = lcoreOut r
+  ∀ m t r, Small dm ctx m → LExec dm σ m st t r → TgtOk k t → r.bad = false →
+    SmallL dm ctx r ∧ Esc dm st r ∧ ∃ f, execStmt ctx env f cs (t.map Tgt.core) m = lcoreOut r
 
 /-- `RawN` for block items. -/
 def RawNI (dm : DataModel) (σ : PEnv) (ps : List Pointer) (k : IntKind) (ctx : Ctx Stmt) (env : C.Env)
     (cs : Stmt) (items : List Ast.BlockItem) : Prop :=
-  ∀ m t r, Small dm m → LItems dm σ ps m items t r → TgtOk k t → r.bad = false →
-    SmallL dm r ∧ EscI dm items r ∧ ∃ f, execStmt ctx env f cs (t.map Tgt.core) m = lcoreOut r
+  ∀ m t r, Small dm ctx m → LItems dm σ ps m items t r → TgtOk k t → r.bad = false →
+    SmallL dm ctx r ∧ EscI dm items r ∧ ∃ f, execStmt ctx env f cs (t.map Tgt.core) m = lcoreOut r
 
 theorem AgreeL.ofN {k : IntKind} {cs : Stmt} {st : Ast.Stmt} (h : RawN dm σ k ctx env cs st)
     (hl : ∀ t, TgtOk k (some t) → cs.hasLabel t.core = hasL dm t st)
@@ -590,8 +590,8 @@ in it needs: the core runs the statement and then catches a `goto` to
 a label in it (`postG`). -/
 def RawC (dm : DataModel) (σ : PEnv) (k : IntKind) (ctx : Ctx Stmt) (env : C.Env)
     (cs : Stmt) (st : Ast.Stmt) : Prop :=
-  ∀ m t r, Small dm m → LExec dm σ m st t r → TgtOk k t → r.bad = false →
-    SmallL dm r ∧
+  ∀ m t r, Small dm ctx m → LExec dm σ m st t r → TgtOk k t → r.bad = false →
+    SmallL dm ctx r ∧
     (∀ l m1, r = .jump (.goto l) m1 → hasL dm (.named l) st = true → cs.catches l = true) ∧
     ∃ g, ∀ f, g ≤ f → execStmt ctx env (f + 1) cs (t.map Tgt.core) m =
       postG ctx env f cs (lcoreOut r)
@@ -599,8 +599,8 @@ def RawC (dm : DataModel) (σ : PEnv) (k : IntKind) (ctx : Ctx Stmt) (env : C.En
 /-- `RawC` for block items. -/
 def RawCI (dm : DataModel) (σ : PEnv) (ps : List Pointer) (k : IntKind) (ctx : Ctx Stmt) (env : C.Env)
     (cs : Stmt) (items : List Ast.BlockItem) : Prop :=
-  ∀ m t r, Small dm m → LItems dm σ ps m items t r → TgtOk k t → r.bad = false →
-    SmallL dm r ∧
+  ∀ m t r, Small dm ctx m → LItems dm σ ps m items t r → TgtOk k t → r.bad = false →
+    SmallL dm ctx r ∧
     (∀ l m1, r = .jump (.goto l) m1 → hasLI dm (.named l) items = true → cs.catches l = true) ∧
     ∃ g, ∀ f, g ≤ f → execStmt ctx env (f + 1) cs (t.map Tgt.core) m =
       postG ctx env f cs (lcoreOut r)
@@ -619,15 +619,15 @@ theorem postG_pass {f : Nat} {cs : Stmt} {r : LRes} {P : String → Bool}
 mutual
 theorem runC_fwd {k : IntKind} {cs : Stmt} {st : Ast.Stmt} (hraw : RawC dm σ k ctx env cs st)
     (hp : ∀ l, cs.catches l = true → hasL dm (.named l) st = true) :
-    ∀ {m s t r}, LRun dm σ m s t r → s = st → Small dm m → TgtOk k t → r.bad = false →
-      SmallL dm r ∧ ∃ f, execStmt ctx env f cs (t.map Tgt.core) m = lcoreOut r
+    ∀ {m s t r}, LRun dm σ m s t r → s = st → Small dm ctx m → TgtOk k t → r.bad = false →
+      SmallL dm ctx r ∧ ∃ f, execStmt ctx env f cs (t.map Tgt.core) m = lcoreOut r
   | _, _, _, _, .run h0 hc, rfl => fun hm hk hf => catchC_fwd hraw hp hc rfl hm hk h0 hf
 
 theorem catchC_fwd {k : IntKind} {cs : Stmt} {st : Ast.Stmt} (hraw : RawC dm σ k ctx env cs st)
     (hp : ∀ l, cs.catches l = true → hasL dm (.named l) st = true) :
-    ∀ {s r0 r}, LCatch dm σ s r0 r → s = st → ∀ {m t}, Small dm m → TgtOk k t →
+    ∀ {s r0 r}, LCatch dm σ s r0 r → s = st → ∀ {m t}, Small dm ctx m → TgtOk k t →
       LExec dm σ m st t r0 → r.bad = false →
-      SmallL dm r ∧ ∃ f, execStmt ctx env f cs (t.map Tgt.core) m = lcoreOut r
+      SmallL dm ctx r ∧ ∃ f, execStmt ctx env f cs (t.map Tgt.core) m = lcoreOut r
   | _, _, _, .pass hpass, rfl => fun hm hk h0 hf => by
     obtain ⟨hs, -, g, hg⟩ := hraw _ _ _ hm h0 hk hf
     refine ⟨hs, g + 1, ?_⟩
@@ -646,16 +646,16 @@ mutual
 theorem runCI_fwd {k : IntKind} {cs : Stmt} {items : List Ast.BlockItem}
     (hraw : RawCI dm σ ps k ctx env cs items)
     (hp : ∀ l, cs.catches l = true → hasLI dm (.named l) items = true) :
-    ∀ {m s t r}, LItemsRun dm σ ps m s t r → s = items → Small dm m → TgtOk k t → r.bad = false →
-      SmallL dm r ∧ ∃ f, execStmt ctx env f cs (t.map Tgt.core) m = lcoreOut r
+    ∀ {m s t r}, LItemsRun dm σ ps m s t r → s = items → Small dm ctx m → TgtOk k t → r.bad = false →
+      SmallL dm ctx r ∧ ∃ f, execStmt ctx env f cs (t.map Tgt.core) m = lcoreOut r
   | _, _, _, _, .run h0 hc, rfl => fun hm hk hf => catchCI_fwd hraw hp hc rfl hm hk h0 hf
 
 theorem catchCI_fwd {k : IntKind} {cs : Stmt} {items : List Ast.BlockItem}
     (hraw : RawCI dm σ ps k ctx env cs items)
     (hp : ∀ l, cs.catches l = true → hasLI dm (.named l) items = true) :
-    ∀ {s r0 r}, LCatchI dm σ ps s r0 r → s = items → ∀ {m t}, Small dm m → TgtOk k t →
+    ∀ {s r0 r}, LCatchI dm σ ps s r0 r → s = items → ∀ {m t}, Small dm ctx m → TgtOk k t →
       LItems dm σ ps m items t r0 → r.bad = false →
-      SmallL dm r ∧ ∃ f, execStmt ctx env f cs (t.map Tgt.core) m = lcoreOut r
+      SmallL dm ctx r ∧ ∃ f, execStmt ctx env f cs (t.map Tgt.core) m = lcoreOut r
   | _, _, _, .pass hpass, rfl => fun hm hk h0 hf => by
     obtain ⟨hs, -, g, hg⟩ := hraw _ _ _ hm h0 hk hf
     refine ⟨hs, g + 1, ?_⟩
@@ -716,8 +716,8 @@ the core gives the value of `e`, converted to the return type, with
 enough fuel for the run. -/
 def RetE (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (ce : Expr)
     (e : Ast.Expr) : Prop :=
-  ∀ m, Small dm m → ∀ v m' fp, qval dm σ m e = .ok (v, m', fp) →
-    Small dm m' ∧ ∃ N, ∀ f, N ≤ f →
+  ∀ m, Small dm ctx m → ∀ v m' fp, qval dm σ m e = .ok (v, m', fp) →
+    Small dm ctx m' ∧ ∃ N, ∀ f, N ≤ f →
       evalRv ctx env f ce m = .ok (toVal σ.ret (retConv dm σ.ret v), m')
 
 theorem agreeL_retv {k : IntKind} {ce : Expr} {e : Ast.Expr} (h : RetE dm σ ctx env ce e) :
@@ -1058,8 +1058,8 @@ enough fuel for the run: it ends normally with the memory `F` gives,
 which is small. -/
 def RunP (dm : DataModel) (ctx : Ctx Stmt) (env : C.Env) (cs : Stmt) (F : Mem → Except Err Mem) :
     Prop :=
-  ∀ m, Small dm m → ∀ m', F m = .ok m' →
-    Small dm m' ∧ ∃ N, ∀ f, N ≤ f → execStmt ctx env (f + 1) cs none m = .ok (.normal, m')
+  ∀ m, Small dm ctx m → ∀ m', F m = .ok m' →
+    Small dm ctx m' ∧ ∃ N, ∀ f, N ≤ f → execStmt ctx env (f + 1) cs none m = .ok (.normal, m')
 
 theorem RunP.congr {cs : Stmt} {F G : Mem → Except Err Mem} (h : RunP dm ctx env cs F)
     (e : ∀ m, G m = F m) : RunP dm ctx env cs G :=
@@ -1245,7 +1245,7 @@ theorem agreeL_items_init1 {k : IntKind} {cs : Stmt}
 theorem lkill_bad {ps : List Pointer} {r : LRes} (h : (lkill ps r).bad = false) : r.bad = false := by
   rcases r with ⟨o, m⟩ | ⟨j, m⟩ | u | _ | _ <;> first | rfl | exact h
 
-theorem smallL_lkill {ps : List Pointer} {r : LRes} (h : SmallL dm r) : SmallL dm (lkill ps r) := by
+theorem smallL_lkill {ps : List Pointer} {r : LRes} (h : SmallL dm ctx r) : SmallL dm ctx (lkill ps r) := by
   rcases r with ⟨o, m⟩ | ⟨j, m⟩ | u | _ | _
   · exact Small.killAll h ps
   · exact Small.killAll h ps
@@ -1289,7 +1289,7 @@ theorem agreeL_blockD (hcd : ctx.dm = dm) (hct : ctx.tenv = σ.tags) {k : IntKin
       simp only [Stmt.hasLabel, hasL]; exact h0.lab tg hk) (fun v hv => h0.caseIn v hv)
   have go : ∀ {m1 ps r}, lalloc dm σ.tags m (blockTys σ.stags items) = some (m1, ps) →
       LItemsRun dm σ ps m1 items tg r → (lkill ps r).bad = false →
-      SmallL dm (lkill ps r) ∧ Esc dm (.compound items) (lkill ps r) ∧
+      SmallL dm ctx (lkill ps r) ∧ Esc dm (.compound items) (lkill ps r) ∧
         ∃ f, execStmt ctx env f (.block D body) (tg.map Tgt.core) m = lcoreOut (lkill ps r) := by
     intro m1 ps r ha h' hf
     have hf' := lkill_bad hf
@@ -1454,8 +1454,8 @@ theorem agreeL_default {k : IntKind} {cs : Stmt} {st : Ast.Stmt}
 set_option maxHeartbeats 1000000 in
 theorem while_fwdL {k : IntKind} {ce : Expr} {c : Ast.Expr} {cb : Stmt} {b : Ast.Stmt}
     (hc : CondP dm σ ctx env (some ce) (some c)) (hb : AgreeL dm σ k ctx env cb b) :
-    ∀ {m st t r}, LExec dm σ m st t r → st = .while c b → t = none → Small dm m →
-      r.bad = false → SmallL dm r ∧ Esc dm (.while c b) r ∧
+    ∀ {m st t r}, LExec dm σ m st t r → st = .while c b → t = none → Small dm ctx m →
+      r.bad = false → SmallL dm ctx r ∧ Esc dm (.while c b) r ∧
         ∃ f, execStmt ctx env f (.while ce cb) none m = lcoreOut r
   | m, _, _, _, .whileF hv, rfl, rfl => fun hm _ => by
     obtain ⟨hsm, N, hN⟩ := hc m hm _ _ hv
@@ -1592,8 +1592,8 @@ theorem agreeL_while {k : IntKind} {ce : Expr} {c : Ast.Expr} {cb : Stmt} {b : A
 set_option maxHeartbeats 1000000 in
 theorem do_fwdL {k : IntKind} {ce : Expr} {c : Ast.Expr} {cb : Stmt} {b : Ast.Stmt}
     (hc : CondP dm σ ctx env (some ce) (some c)) (hb : AgreeL dm σ k ctx env cb b) :
-    ∀ {m st t r}, LExec dm σ m st t r → st = .doWhile b c → t = none → Small dm m →
-      r.bad = false → SmallL dm r ∧ Esc dm (.doWhile b c) r ∧
+    ∀ {m st t r}, LExec dm σ m st t r → st = .doWhile b c → t = none → Small dm ctx m →
+      r.bad = false → SmallL dm ctx r ∧ Esc dm (.doWhile b c) r ∧
         ∃ f, execStmt ctx env f (.doWhile cb ce) none m = lcoreOut r
   | m, _, _, _, .doBrk hbody, rfl, rfl => fun hm _ => by
     obtain ⟨hr, g, hg⟩ := hb.fwdN hm hbody rfl
@@ -1749,8 +1749,8 @@ set_option maxHeartbeats 1000000 in
 theorem for_fwdL {k : IntKind} {oc cs : Option Expr} {c st : Option Ast.Expr} {cb : Stmt}
     {b : Ast.Stmt} (hc : CondP dm σ ctx env oc c) (hs : StepP dm σ ctx env cs st)
     (hb : AgreeL dm σ k ctx env cb b) :
-    ∀ {m s t r}, LExec dm σ m s t r → s = .for none c st b → t = none → Small dm m →
-      r.bad = false → SmallL dm r ∧ Esc dm (.for none c st b) r ∧
+    ∀ {m s t r}, LExec dm σ m s t r → s = .for none c st b → t = none → Small dm ctx m →
+      r.bad = false → SmallL dm ctx r ∧ Esc dm (.for none c st b) r ∧
         ∃ f, execStmt ctx env f (.for oc cs cb) none m = lcoreOut r
   | m, _, _, _, .forF hv, rfl, rfl => fun hm _ => by
     obtain ⟨hsm, N, hN⟩ := hc m hm _ _ hv
@@ -1953,7 +1953,7 @@ theorem agreeL_for_init {k : IntKind} {ie : Expr} {i : Ast.Expr} {oc cs : Option
 
 theorem pcval_int {ce : Expr} {k0 : IntKind} {c : Ast.Expr}
     (hq : QR dm ctx env ce (.int k0) (fun m => qval dm σ m c)) {m m1 : Mem} {x : Int}
-    (hm : Small dm m) (h : pcval dm σ m c = .ok (x, m1)) :
+    (hm : Small dm ctx m) (h : pcval dm σ m c = .ok (x, m1)) :
     ∃ fp, qval dm σ m c = .ok (.int x, m1, fp) := by
   unfold pcval at h
   obtain ⟨⟨v, m2, fp⟩, h1, h⟩ := qbind_ok.1 h
@@ -1993,7 +1993,7 @@ theorem agreeL_switch (hs : PSane dm) (hsc : ctx.dm = dm) {k k' k0 : IntKind} {v
       | _ => rfl)
     (fun v hv => by cases hv)
   have hq2 := QR.toKind (k := k') hs.sane hsc ht hq
-  have key : ∀ {x m1}, pcval dm σ m c = .ok (x, m1) → Small dm m1 ∧ ∃ N, ∀ f, N ≤ f →
+  have key : ∀ {x m1}, pcval dm σ m c = .ok (x, m1) → Small dm ctx m1 ∧ ∃ N, ∀ f, N ≤ f →
       evalRv ctx env f (Elab.toKind k' v) m = .ok (.int k' (dm.convert k' x), m1) := by
     intro x m1 hx
     obtain ⟨fp, hq'⟩ := pcval_int hq hm hx
@@ -3788,9 +3788,9 @@ declares as it is entered and their lifetimes end with it (§6.2.4p6),
 in the core statement as in the semantics. -/
 theorem elab_lstmt (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} {st : Ast.Stmt}
     {s s' : Elab.St} {cs : Stmt} (hok : lstmtOk dm σ st = true) (ha : PAgrees dm σ s ctx env)
-    (he : elabStmt n st s = .ok (cs, s')) {m : Mem} {r : LRes} (hm : Small dm m)
+    (he : elabStmt n st s = .ok (cs, s')) {m : Mem} {r : LRes} (hm : Small dm ctx m)
     (hr : LRun dm σ m st none r) (hf : r.bad = false) :
-    SmallL dm r ∧ ∃ f, execStmt ctx env f cs none m = lcoreOut r :=
+    SmallL dm ctx r ∧ ∃ f, execStmt ctx env f cs none m = lcoreOut r :=
   ((lstmtClaim hs hc n σ env).1 st s cs s' hok ha he).2.fwdN hm hr hf
 
 end safecc.Front.Sem

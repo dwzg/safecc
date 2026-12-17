@@ -2413,28 +2413,50 @@ theorem benv_new : ∀ (D : List (Ident × CType)) (ps : List Pointer) (env : C.
     simp [List.lookup]
   | [], _ :: _, _, _, hl | _ :: _, [], _, _, hl => by simp at hl
 
-theorem Small.kill {m : Mem} (hm : Small dm m) (id : AllocId) : Small dm (m.kill id) := by
+/-- Ending a lifetime keeps the functions where they are: it changes only
+whether an allocation is live. -/
+theorem FunsAt.kill {m : Mem} (hm : FunsAt ctx m) (id : AllocId) : FunsAt ctx (m.kill id) := by
+  refine hm.mono fun i a ha => ?_
+  simp only [Mem.kill, List.getElem?_modify, ha]
+  exact ⟨_, rfl, by split <;> rfl⟩
+
+theorem Small.kill {m : Mem} (hm : Small dm ctx m) (id : AllocId) : Small dm ctx (m.kill id) := by
+  refine ⟨?_, hm.2.kill id⟩
   intro a ha
   simp only [Mem.kill] at ha
   obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.1 ha
   simp only [List.getElem_modify]
   have hi' : i < m.allocs.length := by simpa using hi
-  have := hm _ (List.getElem_mem hi')
+  have := hm.1 _ (List.getElem_mem hi')
   split <;> simpa using this
 
-theorem Small.killAll {m : Mem} (hm : Small dm m) : ∀ ps : List Pointer, Small dm (lkillM ps m)
+theorem Small.killAll {m : Mem} (hm : Small dm ctx m) : ∀ ps : List Pointer, Small dm ctx (lkillM ps m)
   | [] => hm
   | p :: ps => by
-    show Small dm (match p.prov with
+    show Small dm ctx (match p.prov with
       | .alloc id => (lkillM ps m).kill id
       | .empty => lkillM ps m)
     cases p.prov with
     | alloc id => exact (Small.killAll hm ps).kill id
     | empty => exact Small.killAll hm ps
 
-theorem Small.alloc {m m' : Mem} {sz a : Nat} {id : AllocId} (hm : Small dm m)
+/-- An allocation keeps the functions where they are: it appends. -/
+theorem FunsAt.alloc {m m' : Mem} {k : AllocKind} {sz a : Nat} {ro : Bool} {init : List MemByte}
+    {id : AllocId} (hm : FunsAt ctx m) (h : m.alloc k sz a ro init = some (m', id)) :
+    FunsAt ctx m' := by
+  unfold Mem.alloc at h
+  dsimp only at h
+  split at h
+  · simp only [Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, -⟩ := h
+    refine hm.mono fun i b hb => ⟨b, ?_, rfl⟩
+    exact (List.getElem?_append_left (List.getElem?_eq_some_iff.1 hb).1).trans hb
+  · cases h
+
+theorem Small.alloc {m m' : Mem} {sz a : Nat} {id : AllocId} (hm : Small dm ctx m)
     (hs : 0 < sz) (hb : (sz : Int) ≤ dm.maxValue (pdKind dm))
-    (h : m.alloc .object sz a false = some (m', id)) : Small dm m' := by
+    (h : m.alloc .object sz a false = some (m', id)) : Small dm ctx m' := by
+  refine ⟨?_, hm.2.alloc h⟩
   unfold Mem.alloc at h
   dsimp only at h
   split at h
@@ -2443,16 +2465,16 @@ theorem Small.alloc {m m' : Mem} {sz a : Nat} {id : AllocId} (hm : Small dm m)
     intro b hb'
     simp only [List.mem_append, List.mem_singleton] at hb'
     rcases hb' with hb' | rfl
-    · exact hm b hb'
+    · exact hm.1 b hb'
     · simp only
       rw [Nat.max_eq_left hs]
       exact hb
   · cases h
 
 theorem Small.ofLalloc {E : TypeEnv} :
-    ∀ (ts : List CType) {m m1 : Mem} {ps : List Pointer}, Small dm m →
+    ∀ (ts : List CType) {m m1 : Mem} {ps : List Pointer}, Small dm ctx m →
     (∀ t ∈ ts, ∀ sz a, sizeAlign dm E t = some (sz, a) → 0 < sz ∧ (sz : Int) ≤ dm.maxValue (pdKind dm)) →
-    lalloc dm E m ts = some (m1, ps) → Small dm m1
+    lalloc dm E m ts = some (m1, ps) → Small dm ctx m1
   | [], _, _, _, hm, _, h => by
     simp only [lalloc, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, -⟩ := h; exact hm

@@ -40,20 +40,20 @@ memory, which is small too. The fuel it needs depends on the run: enough
 fuel is some bound `N` for that memory, and any more. -/
 def QR (dm : DataModel) (ctx : Ctx Stmt) (env : C.Env) (ce : Expr) (t : CType)
     (r : Mem → Except Err (SV × Mem × BFoot)) : Prop :=
-  ∀ m, Small dm m → ∀ v m' fp, r m = .ok (v, m', fp) →
-    Fits dm t v ∧ Small dm m' ∧ ∃ N, ∀ f, N ≤ f → evalRv ctx env f ce m = .ok (toVal t v, m')
+  ∀ m, Small dm ctx m → ∀ v m' fp, r m = .ok (v, m', fp) →
+    Fits dm t v ∧ Small dm ctx m' ∧ ∃ N, ∀ f, N ≤ f → evalRv ctx env f ce m = .ok (toVal t v, m')
 
 /-- The core lvalue `ce` evaluates as `r` says: to the pointer it gives. -/
 def QL (dm : DataModel) (ctx : Ctx Stmt) (env : C.Env) (ce : Expr)
     (r : Mem → Except Err (SV × Mem × BFoot)) : Prop :=
-  ∀ m, Small dm m → ∀ v m' fp, r m = .ok (v, m', fp) →
-    ∃ p, v = .ptr p ∧ Small dm m' ∧ ∃ N, ∀ f, N ≤ f → evalLv ctx env f ce m = .ok (p, m')
+  ∀ m, Small dm ctx m → ∀ v m' fp, r m = .ok (v, m', fp) →
+    ∃ p, v = .ptr p ∧ Small dm ctx m' ∧ ∃ N, ∀ f, N ≤ f → evalLv ctx env f ce m = .ok (p, m')
 
 /-- `QR` for another surface function, which gives a result only where
 the first gives the same value and memory. -/
 theorem QR.mono {ce : Expr} {t : CType} {r r' : Mem → Except Err (SV × Mem × BFoot)}
     (h : QR dm ctx env ce t r)
-    (hr : ∀ m, Small dm m → ∀ v m' fp, r' m = .ok (v, m', fp) → ∃ fp', r m = .ok (v, m', fp')) :
+    (hr : ∀ m, Small dm ctx m → ∀ v m' fp, r' m = .ok (v, m', fp) → ∃ fp', r m = .ok (v, m', fp')) :
     QR dm ctx env ce t r' := by
   refine fun m hm v m' fp hv => ?_
   obtain ⟨fp', h'⟩ := hr m hm v m' fp hv
@@ -61,7 +61,7 @@ theorem QR.mono {ce : Expr} {t : CType} {r r' : Mem → Except Err (SV × Mem ×
 
 theorem QL.mono {ce : Expr} {r r' : Mem → Except Err (SV × Mem × BFoot)}
     (h : QL dm ctx env ce r)
-    (hr : ∀ m, Small dm m → ∀ v m' fp, r' m = .ok (v, m', fp) → ∃ fp', r m = .ok (v, m', fp')) :
+    (hr : ∀ m, Small dm ctx m → ∀ v m' fp, r' m = .ok (v, m', fp) → ∃ fp', r m = .ok (v, m', fp')) :
     QL dm ctx env ce r' := by
   refine fun m hm v m' fp hv => ?_
   obtain ⟨fp', h'⟩ := hr m hm v m' fp hv
@@ -78,8 +78,8 @@ where `r` gives values, with enough fuel for that run: to those values,
 of the types `ts` of the parameters (§6.5.2.2p4, p7). -/
 def QArgs (dm : DataModel) (ctx : Ctx Stmt) (env : C.Env) (ces : List Expr) (ts : List CType)
     (r : Mem → Except Err (List SV × Mem × BFoot)) : Prop :=
-  ∀ m, Small dm m → ∀ vs m' fp, r m = .ok (vs, m', fp) →
-    FitsAll dm ts vs ∧ Small dm m' ∧
+  ∀ m, Small dm ctx m → ∀ vs m' fp, r m = .ok (vs, m', fp) →
+    FitsAll dm ts vs ∧ Small dm ctx m' ∧
       ∃ N, ∀ f, N ≤ f → evalArgs ctx env f ces m = .ok (List.zipWith toVal ts vs, m')
 
 theorem QArgs.nil : QArgs dm ctx env [] [] fun m => .ok ([], m, {}) := by
@@ -133,23 +133,36 @@ theorem QR.call {core : Ident} {p : Pointer} {fty r : CType} {ps : List CType} {
   simp only [evalRv, funcVal, hp, act, bind, StateT.bind, Except.bind, pure, StateT.pure,
     Except.pure, hN1 (g + 1) (by omega), hN2 (g + 1) (by omega)]
 
-/-- A store keeps the sizes of the allocations. -/
-theorem Small.store {m m' : Mem} {p : Pointer} {bs : List MemByte} {al : Nat} (hm : Small dm m)
-    (h : m.storeBytes p bs al = .ok m') : Small dm m' := by
+/-- A store keeps the functions where they are: it changes only bytes. -/
+theorem FunsAt.store {m m' : Mem} {p : Pointer} {bs : List MemByte} {al : Nat}
+    (hm : FunsAt ctx m) (h : m.storeBytes p bs al = .ok m') : FunsAt ctx m' := by
+  obtain ⟨id, off, a, -, ha, -, rfl⟩ := storeBytes_ok h
+  refine hm.mono fun i b hb => ?_
+  by_cases e : id = i
+  · subst e
+    rw [ha] at hb
+    cases hb
+    exact ⟨_, List.getElem?_set_self (List.getElem?_eq_some_iff.1 ha).1, rfl⟩
+  · exact ⟨b, by rw [List.getElem?_set_ne e]; exact hb, rfl⟩
+
+/-- A store keeps the sizes of the allocations and the functions. -/
+theorem Small.store {m m' : Mem} {p : Pointer} {bs : List MemByte} {al : Nat} (hm : Small dm ctx m)
+    (h : m.storeBytes p bs al = .ok m') : Small dm ctx m' := by
+  refine ⟨?_, hm.2.store h⟩
   obtain ⟨id, off, a, -, ha, -, rfl⟩ := storeBytes_ok h
   intro b hb
   rcases List.mem_or_eq_of_mem_set hb with hb | rfl
-  · exact hm b hb
-  · exact hm a (List.mem_of_getElem? ha)
+  · exact hm.1 b hb
+  · exact hm.1 a (List.mem_of_getElem? ha)
 
 theorem QR.small {ce : Expr} {t : CType} {r : Mem → Except Err (SV × Mem × BFoot)}
-    (h : QR dm ctx env ce t r) {m m' : Mem} {v : SV} {fp : BFoot} (hm : Small dm m)
-    (hr : r m = .ok (v, m', fp)) : Small dm m' := by
+    (h : QR dm ctx env ce t r) {m m' : Mem} {v : SV} {fp : BFoot} (hm : Small dm ctx m)
+    (hr : r m = .ok (v, m', fp)) : Small dm ctx m' := by
   exact (h m hm v m' fp hr).2.1
 
 theorem QL.small {ce : Expr} {r : Mem → Except Err (SV × Mem × BFoot)}
-    (h : QL dm ctx env ce r) {m m' : Mem} {v : SV} {fp : BFoot} (hm : Small dm m)
-    (hr : r m = .ok (v, m', fp)) : Small dm m' := by
+    (h : QL dm ctx env ce r) {m m' : Mem} {v : SV} {fp : BFoot} (hm : Small dm ctx m)
+    (hr : r m = .ok (v, m', fp)) : Small dm ctx m' := by
   obtain ⟨_, _, h', _⟩ := h m hm v m' fp hr
   exact h'
 
@@ -335,7 +348,7 @@ theorem QR.step1 {ce e1 : Expr} {t1 t : CType} {F : Value → Act Value}
       let v ← evalRv ctx env f e1
       act (F v)) m)
     (h1 : QR dm ctx env e1 t1 r)
-    (hg : ∀ v w m, Small dm m → Fits dm t1 v → g m v = .ok w →
+    (hg : ∀ v w m, Small dm ctx m → Fits dm t1 v → g m v = .ok w →
       Fits dm t w ∧ act (F (toVal t1 v)) m = .ok (toVal t w, m)) :
     QR dm ctx env ce t (qmap r g) := by
   refine fun m hm w m' fp hv => ?_
@@ -360,7 +373,7 @@ theorem QR.step2 {α : Type} {ce e1 e2 : Expr} {t1 t2 t : CType} {F : Value → 
       let v2 ← evalRv ctx env f e2
       act (G a v2)) m)
     (h1 : QR dm ctx env e1 t1 r1) (h2 : QR dm ctx env e2 t2 r2)
-    (hg : ∀ v1 v2 w m1 m2, Small dm m2 → Fits dm t1 v1 → Fits dm t2 v2 → g m2 v1 v2 = .ok w →
+    (hg : ∀ v1 v2 w m1 m2, Small dm ctx m2 → Fits dm t1 v1 → Fits dm t2 v2 → g m2 v1 v2 = .ok w →
       ∃ a, act (F (toVal t1 v1)) m1 = .ok (a, m1) ∧ Fits dm t w ∧
         act (G a (toVal t2 v2)) m2 = .ok (toVal t w, m2)) :
     QR dm ctx env ce t (qbin r1 r2 g) := by
@@ -695,7 +708,7 @@ theorem QR.ptrSub (hs : PSane dm) (hc : ctx.dm = dm) {q : Quals} {t : CType} {k 
   cases hq : m'.ptrAdd w1.toPtr (-w2.toInt) (szOf dm σ.tags t) with
   | error u => simp [hq, Functor.map, Except.map] at hpa
   | ok p' =>
-    have hm' : Small dm m' := h2.small (h1.small hm hw1) hw2
+    have hm' : Small dm ctx m' := h2.small (h1.small hm hw1) hw2
     obtain ⟨b1, b2⟩ := ptrAdd_bound hm' hpos hq
     have hsg := hs.signed
     have hw := hs.sane.width (pdKind dm)
@@ -761,8 +774,8 @@ theorem QR.stepA {cmp : Bool} {ce e1 e2 : Expr} {t2 t : CType} {G : Pointer → 
       let v ← evalRv ctx env f e2
       act (G p v)) m)
     (h1 : QL dm ctx env e1 r1) (h2 : QR dm ctx env e2 t2 r2)
-    (hg : ∀ p v w m1 m2 m3, Small dm m2 → Fits dm t2 v → g m1 m2 p v = .ok (w, m3) →
-      Small dm m3 ∧ Fits dm t w ∧ act (G p (toVal t2 v)) m2 = .ok (toVal t w, m3)) :
+    (hg : ∀ p v w m1 m2 m3, Small dm ctx m2 → Fits dm t2 v → g m1 m2 p v = .ok (w, m3) →
+      Small dm ctx m3 ∧ Fits dm t w ∧ act (G p (toVal t2 v)) m2 = .ok (toVal t w, m3)) :
     QR dm ctx env ce t (qstore dm σ t cmp r1 r2 g) := by
   refine fun m hm w m' fp hv => ?_
   obtain ⟨p, m1, f1, v, m2, f2, hr1, hr2, hv, -⟩ := qstore_ok hv
@@ -788,9 +801,9 @@ theorem QR.stepB {α : Type} {cmp : Bool} {ce e1 e2 : Expr} {t2 t : CType} {F : 
       let v ← evalRv ctx env f e2
       act (G p a v)) m)
     (h1 : QL dm ctx env e1 r1) (h2 : QR dm ctx env e2 t2 r2)
-    (hg : ∀ p v w m1 m2 m3, Small dm m2 → Fits dm t2 v → g m1 m2 p v = .ok (w, m3) →
+    (hg : ∀ p v w m1 m2 m3, Small dm ctx m2 → Fits dm t2 v → g m1 m2 p v = .ok (w, m3) →
       ∃ a, act (F p) m1 = .ok (a, m1) ∧
-        Small dm m3 ∧ Fits dm t w ∧ act (G p a (toVal t2 v)) m2 = .ok (toVal t w, m3)) :
+        Small dm ctx m3 ∧ Fits dm t w ∧ act (G p a (toVal t2 v)) m2 = .ok (toVal t w, m3)) :
     QR dm ctx env ce t (qstore dm σ t cmp r1 r2 g) := by
   refine fun m hm w m' fp hv => ?_
   obtain ⟨p, m1, f1, v, m2, f2, hr1, hr2, hv, -⟩ := qstore_ok hv
@@ -981,7 +994,7 @@ theorem QR.ptrAssignSub (hs : PSane dm) (hc : ctx.dm = dm) {q : Quals} {t : CTyp
   have hx0 := hx
   obtain ⟨old, hold, hx⟩ := mbind_ok.1 hx
   obtain ⟨new, hnew, hx⟩ := mbind_ok.1 hx
-  have hm2 : Small dm m2 := h2.small (h1.small hm hp) hw
+  have hm2 : Small dm ctx m2 := h2.small (h1.small hm hp) hw
   obtain ⟨b1, b2⟩ := ptrAdd_bound hm2 hpos hnew
   have hsg := hs.signed
   have hwd := hs.sane.width (pdKind dm)
