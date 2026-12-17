@@ -309,7 +309,8 @@ def elabDecl (d : Ast.Decl) : E (List Stmt) := do
         match init with
         | some i =>
           let (stmts, ty') ← autoInit di.ty (.var c) i
-          out := out ++ stmts
+          -- one statement: the initialization of the object (§6.7.9p23)
+          out := out ++ [seqs stmts]
           bindId x (.var c { di.ty with ty := ty' } false)
           ty := ty'
         | none =>

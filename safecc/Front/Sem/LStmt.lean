@@ -221,6 +221,25 @@ def unbrace : Ast.Init → Ast.Init
   | .list [.mk [] i] _ => i
   | i => i
 
+/-- The initializer of an object of type `t` without the braces of a
+scalar (`unbrace`): the braces of the initializer of an array are those
+of its list (§6.7.9p16). -/
+def unbraceAt (t : CType) (i : Ast.Init) : Ast.Init :=
+  match t with
+  | .array .. => i
+  | _ => unbrace i
+
+/-- The expressions of an initializer list without designators whose
+elements are expressions, each of which may be enclosed in braces
+(§6.7.9p11, p17). -/
+def listExprs : List Ast.InitItem → Option (List Ast.Expr)
+  | [] => some []
+  | .mk [] i :: rest =>
+    match unbrace i with
+    | .expr e => (listExprs rest).map (e :: ·)
+    | _ => none
+  | _ => none
+
 /-- The identifier a direct declarator of the fragment declares, and its
 type, from the type `t` its pointer declarators give: array declarators
 whose size is an integer constant greater than zero, without
@@ -244,7 +263,7 @@ def ldecl : Ast.Decl → Option (String × CType × Bool × Option Ast.Init)
       | some k =>
         if ptrs.all (·.all (· == "const")) then
           let tc := ptrDecl (.int k, c) ptrs
-          (ldirect tc.1 dd).map fun (x, t) => (x, t, tc.2, init.map unbrace)
+          (ldirect tc.1 dd).map fun (x, t) => (x, t, tc.2, init.map (unbraceAt t))
         else none
       | none => none
     | none => none
@@ -302,6 +321,19 @@ def ldeclOk (x : String) (t : CType) : Bool :=
   !reserved x && objTy σ.tags t &&
     (sizeAlign dm σ.tags t).any fun p => decide ((p.1 : Int) ≤ dm.maxValue (pdKind dm))
 
+/-- The store of the value `r2` gives in the object of type `t` that `r1`
+designates, as by simple assignment (§6.5.16.1p2, `qrun`); the memory
+after it. -/
+def lstore (σ : PEnv) (m : Mem) (t : CType) (r1 r2 : Mem → Except Err (SV × Mem × BFoot)) :
+    Except Err Mem :=
+  (qstore dm σ t false r1 r2
+    (fun _ m2 p v => do
+      let m' ← pstore dm σ m2 t p (match t with
+        | .int k => .int (dm.convert k v.toInt)
+        | _ => v)
+      let w ← lconv dm σ m' (some (.lv t false)) (.ptr p)
+      pure (w, m')) m).map (·.2.1)
+
 /-- The initialization of the object of type `t` at `p` with the
 expression `e`, in the scope of the identifier of the object (§6.2.1p7):
 the value of `e`, converted as for simple assignment (§6.7.9p11,
@@ -312,13 +344,51 @@ instead (§6.2.4p6). As for an assignment, a side effect of `e` on the
 object is unsequenced with the store (§6.5p2): the semantics leaves it
 undefined. -/
 def linit (σ : PEnv) (m : Mem) (t : CType) (p : Pointer) (e : Ast.Expr) : Except Err Mem :=
-  (qstore dm σ t false (fun m => .ok (.ptr p, m, {})) (fun m => qval dm σ m e)
-    (fun _ m2 p v => do
-      let m' ← pstore dm σ m2 t p (match t with
-        | .int k => .int (dm.convert k v.toInt)
-        | _ => v)
-      let w ← lconv dm σ m' (some (.lv t false)) (.ptr p)
-      pure (w, m')) m).map (·.2.1)
+  lstore dm σ m t (fun m => .ok (.ptr p, m, {})) (fun m => qval dm σ m e)
+
+/-- Element `i` of the array of elements of type `t` at `p`, as `p[i]`
+designates it (§6.5.2.1p2, §6.5.6p8). -/
+def lelem (σ : PEnv) (t : CType) (p : Pointer) (i : Nat) : Mem → Except Err (SV × Mem × BFoot) :=
+  qbin (fun m => .ok (.ptr p, m, {})) (fun m => .ok (.int i, m, {}))
+    fun m v1 v2 => padd dm σ m t v1.toPtr v2.toInt
+
+/-- The zero of a scalar type: `0` or a null pointer (§6.7.9p10). -/
+def lzero : CType → SV
+  | .pointer .. => .ptr .null
+  | _ => .int 0
+
+/-- Elements `is` of the array of elements of type `t` at `p` get the
+value zero, in order (§6.7.9p10, p21). -/
+def lzeros (σ : PEnv) (t : CType) (p : Pointer) : List Nat → Mem → Except Err Mem
+  | [], m => .ok m
+  | i :: is, m => do
+    let m ← lstore dm σ m t (lelem dm σ t p i) fun m => .ok (lzero t, m, {})
+    lzeros σ t p is m
+
+/-- Elements `i`, `i + 1`, … of the array of elements of type `t` at `p`
+are initialized with the expressions `es`, in order (§6.7.9p17). -/
+def linits (σ : PEnv) (t : CType) (p : Pointer) : Nat → List Ast.Expr → Mem → Except Err Mem
+  | _, [], m => .ok m
+  | i, e :: es, m => do
+    let m ← lstore dm σ m t (lelem dm σ t p i) fun m => qval dm σ m e
+    linits σ t p (i + 1) es m
+
+/-- The initialization of the object of type `t` at `p` with the
+initializer `i`. An expression initializes it as `linit` says. A list
+of `k` expressions initializes the first `k` elements of an array, in
+order (§6.7.9p17, p19), and the others are initialized as objects with
+static storage duration, with zero (§6.7.9p10, p21); as the
+implementation does, before the elements of the list. The evaluations of
+the expressions of a list are indeterminately sequenced (§6.7.9p23):
+they are evaluated in order. -/
+def linitI (σ : PEnv) (m : Mem) (t : CType) (p : Pointer) : Ast.Init → Except Err Mem
+  | .expr e => linit dm σ m t p e
+  | .list items _ =>
+    match t, listExprs items with
+    | .array elem len, some es => do
+      let m ← lzeros dm σ elem p (List.range' es.length (len - es.length)) m
+      linits dm σ elem p 0 es m
+    | _, _ => .ok m
 
 /-- Whether the expression `e` may initialize an object of type `t`
 (§6.7.9p11, §6.5.16.1p1): an integer an integer object, a pointer of
@@ -331,6 +401,18 @@ def linitOk (σ : PEnv) (t : CType) (e : Ast.Expr) : Bool :=
     | .pointer .., .pointer .. => cl.vt == t
     | _, _ => false
   | none => false
+
+/-- Whether the initializer `i` may initialize an object of type `t`: an
+expression as `linitOk` says, or a list of at least one and at most as
+many expressions as an array has elements, each of which may initialize
+an element (§6.7.9p2, p11, p17). -/
+def linitIOk (σ : PEnv) (t : CType) : Ast.Init → Bool
+  | .expr e => linitOk dm σ t e
+  | .list items _ =>
+    match t, listExprs items with
+    | .array elem len, some es =>
+      !es.isEmpty && decide (es.length ≤ len) && es.all (linitOk dm σ elem)
+    | _, _ => false
 
 /-- A `for` statement whose first clause is a declaration, as the block
 it is equivalent to: the scope of the identifiers the declaration
@@ -364,8 +446,8 @@ def lstmtOk (σ : PEnv) : Ast.Stmt → Bool
       ldeclOk dm σ x t && (c.all (pcondOk dm (σ.bind x (.obj t k default))) &&
         st.all (peffOk dm (σ.bind x (.obj t k default))) &&
         lstmtOk (σ.bind x (.obj t k default)) b)
-    | some (x, t, k, some (.expr e)) =>
-      ldeclOk dm σ x t && linitOk dm (σ.bind x (.obj t k default)) t e &&
+    | some (x, t, k, some i) =>
+      ldeclOk dm σ x t && linitIOk dm (σ.bind x (.obj t k default)) t i &&
         (c.all (pcondOk dm (σ.bind x (.obj t k default))) &&
           st.all (peffOk dm (σ.bind x (.obj t k default))) &&
           lstmtOk (σ.bind x (.obj t k default)) b)
@@ -384,8 +466,8 @@ def litemsOk (σ : PEnv) : List Ast.BlockItem → Bool
   | .decl _ d :: rest =>
     match ldecl d with
     | some (x, t, c, none) => ldeclOk dm σ x t && litemsOk (σ.bind x (.obj t c default)) rest
-    | some (x, t, c, some (.expr e)) =>
-      ldeclOk dm σ x t && linitOk dm (σ.bind x (.obj t c default)) t e &&
+    | some (x, t, c, some i) =>
+      ldeclOk dm σ x t && linitIOk dm (σ.bind x (.obj t c default)) t i &&
         litemsOk (σ.bind x (.obj t c default)) rest
     | _ => false
 end
@@ -574,12 +656,12 @@ inductive LItems : PEnv → List Pointer → Mem → List Ast.BlockItem → Opti
       LItems σ (p :: ps) m (.decl l d :: rest) none r
   | declErr {σ p ps m l d rest x t c u} : ldecl d = some (x, t, c, none) →
       lundef dm σ.tags m p t = .error u → LItems σ (p :: ps) m (.decl l d :: rest) none (.ub u)
-  | declI {σ p ps m l d rest x t c e m1 r} : ldecl d = some (x, t, c, some (.expr e)) →
-      linit dm (σ.bind x (.obj t c p)) m t p e = .ok m1 →
+  | declI {σ p ps m l d rest x t c i m1 r} : ldecl d = some (x, t, c, some i) →
+      linitI dm (σ.bind x (.obj t c p)) m t p i = .ok m1 →
       LItemsRun (σ.bind x (.obj t c p)) ps m1 rest none r →
       LItems σ (p :: ps) m (.decl l d :: rest) none r
-  | declIErr {σ p ps m l d rest x t c e u} : ldecl d = some (x, t, c, some (.expr e)) →
-      linit dm (σ.bind x (.obj t c p)) m t p e = .error u →
+  | declIErr {σ p ps m l d rest x t c i u} : ldecl d = some (x, t, c, some i) →
+      linitI dm (σ.bind x (.obj t c p)) m t p i = .error u →
       LItems σ (p :: ps) m (.decl l d :: rest) none (lofErr u)
   | declL {σ p ps m l d rest x t c i tg r} : ldecl d = some (x, t, c, i) →
       LItemsRun (σ.bind x (.obj t c p)) ps m rest (some tg) r →
