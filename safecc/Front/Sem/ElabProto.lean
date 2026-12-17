@@ -1,0 +1,459 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.Front.Sem.ElabFunDef
+
+/-!
+# The elaborator on declarations of functions
+
+A declaration of a function of the fragment that is not a definition
+(`lprotoDecl`, §6.7.6.3) declares the function with the type its
+declarator gives (`elabDeclarator_proto`); at file scope, the elaborator
+records the linkage of the identifier (§6.2.2p5) and a declaration of
+the function, and binds the identifier to it (`elabDecl_proto`). A
+declaration of a function that has an earlier declaration of the same
+type is a declaration of the same function (`linkName_old`,
+`declareFun_old`, §6.2.2p5, §6.2.7p2).
+-/
+
+namespace safecc.Front.Sem
+
+open safecc.C safecc.Front.Elab
+
+/-! ## The declarator -/
+
+theorem stbind_ok {α β : Type} {x : E α} {f : α → E β} {s : Elab.St} {r : β × Elab.St}
+    (h : StateT.bind x f s = .ok r) : ∃ a s1, x s = .ok (a, s1) ∧ f a s1 = .ok r := by
+  simp only [StateT.bind, bind, Except.bind] at h
+  split at h
+  · cases h
+  · rename_i v hv
+    exact ⟨v.1, v.2, hv, h⟩
+
+theorem lprotoParam_some {st : String → Option (CompositeKind × String)} {p : Ast.Param}
+    {t : CType} (h : lprotoParam st p = some t) :
+    ∃ specs ptrs d t0 c0, p = .mk specs (.mk ptrs d) ∧ (d = .none ∨ ∃ x, d = .ident x) ∧
+      lbase st specs = some (t0, c0) ∧ ptrs.all (·.all (· == "const")) = true ∧
+      (ptrDecl (t0, c0) ptrs).2 = false ∧ t = (ptrDecl (t0, c0) ptrs).1 := by
+  obtain ⟨specs, ptrs, d⟩ := p
+  rcases hb : lbase st specs with _ | ⟨t0, c0⟩ <;> cases d <;>
+    simp only [lprotoParam, hb, reduceCtorEq] at h
+  all_goals
+    split at h
+    · rename_i hc
+      simp only [Bool.and_eq_true, Bool.not_eq_true'] at hc
+      cases h
+      first
+      | exact ⟨specs, ptrs, _, t0, c0, rfl, .inl rfl, hb, hc.1, hc.2, rfl⟩
+      | exact ⟨specs, ptrs, _, t0, c0, rfl, .inr ⟨_, rfl⟩, hb, hc.1, hc.2, rfl⟩
+    · cases h
+
+theorem stripCount_bare {ptrs : List (List String)} {d : Ast.DirectDecl}
+    (hd : d = .none ∨ ∃ x, d = .ident x) (hq : ptrs.all (·.all (· == "const")) = true) :
+    stripCount (.mk ptrs d) = .mk ptrs d := by
+  rcases hd with rfl | ⟨x, rfl⟩
+  · unfold stripCount
+    simp only [bareDecl]
+    split
+    · rename_i q rest _ heq
+      have hq' : q.all (· == "const") = true :=
+        List.all_eq_true.1 hq q (List.mem_reverse.1 (by rw [heq]; exact List.mem_cons_self ..))
+      have hf : q.filter (fun k => (Ast.countedBy? k).isNone) = q := by
+        rw [List.filter_eq_self]
+        intro a ha
+        have : a = "const" := by simpa using List.all_eq_true.1 hq' a ha
+        subst this; decide
+      rw [hf, ← heq, List.reverse_reverse]
+    · rfl
+  · exact stripCount_const hq
+
+/-- The declarator of a parameter of the fragment, named or not, with
+pointer declarators whose qualifiers are `const` (§6.7.6.1). -/
+theorem elabDeclarator_bare {n : Nat} {base : QType} {ptrs : List (List String)}
+    {d : Ast.DirectDecl} {s s' : Elab.St} {di : DeclInfo} (hd : d = .none ∨ ∃ x, d = .ident x)
+    (hq : ptrs.all (·.all (· == "const")) = true)
+    (h : elabDeclarator n base (.mk ptrs d) s = .ok (di, s')) :
+    s' = s ∧ di.ty = ptrs.foldl ptrQ base := by
+  cases n with
+  | zero => rw [elabDeclarator] at h; exact absurd h err_ok
+  | succ n =>
+  rw [elabDeclarator] at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  rw [forIn_yield _ _ ptrQ] at h
+  · cases n with
+    | zero => dsimp only at h; rw [elabDirect.eq_def] at h; exact absurd h err_ok
+    | succ n =>
+      dsimp only at h
+      rw [elabDirect.eq_def] at h
+      rcases hd with rfl | ⟨x, rfl⟩ <;>
+        simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h <;>
+        exact ⟨h.2.symm, by rw [← h.1]⟩
+  · intro q hq' b s
+    have hc : q.all (· == "const") = true := List.all_eq_true.1 hq q hq'
+    have ha : q.contains "_Atomic" = false := allConst_contains hc (by decide)
+    simp only [ha, Bool.false_eq_true, ↓reduceIte, allConst_countOf hc, Option.isSome_none]
+    rfl
+
+/-- The elaborator on the parameter declarations of a function
+declaration of the fragment (§6.7.6.3p7): the types of the parameters. -/
+theorem elabParams_proto {st : String → Option (CompositeKind × String)} :
+    ∀ (ps : List Ast.Param) (L : List CType) (n : Nat) (s s' : Elab.St)
+      (r : List (Option String × QType)),
+    ps.mapM (lprotoParam st) = some L → TagsOk st s → elabParams n ps s = .ok (r, s') →
+    s' = s ∧ r.map (·.2) = L.map fun t => { ty := t }
+  | [], L, n, s, s', r, hm, _, h => by
+    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at hm
+    subst hm
+    cases n with
+    | zero => rw [elabParams] at h; exact absurd h err_ok
+    | succ n =>
+      simp only [elabParams, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+      exact ⟨h.2.symm, by simp [← h.1]⟩
+  | p :: ps, L, n, s, s', r, hm, ht, h => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at hm
+    obtain ⟨t, hp, L', hL', rfl⟩ := hm
+    cases n with
+    | zero => rw [elabParams] at h; exact absurd h err_ok
+    | succ n =>
+    obtain ⟨specs, ptrs, d, t0, c0, rfl, hd, hb, hq, hc, rfl⟩ := lprotoParam_some hp
+    rw [elabParams] at h
+    simp only [bind, StateT.bind, Except.bind] at h
+    obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
+    obtain ⟨rfl, rfl⟩ := elabSpecs_lbase hb ht h1
+    simp only [Bool.false_eq_true, ↓reduceIte, bne_self_eq_false, Bool.or_self] at h
+    have hsc := stripCount_bare hd hq
+    rcases hd with rfl | ⟨x, rfl⟩ <;>
+      simp only [stripArrayQuals, stripDirectQuals, List.contains_nil, Bool.false_eq_true,
+        ↓reduceIte, Ast.countOf, List.findSome?_nil, Option.isSome_none, hsc,
+        List.isEmpty_nil] at h
+    all_goals
+      obtain ⟨di, s2, h2, h4⟩ := stbind_ok h
+      obtain ⟨rfl, hdi⟩ := elabDeclarator_bare (by simp) hq h2
+      obtain ⟨r', s3, h3, h5⟩ := stbind_ok h4
+      obtain ⟨rfl, hr'⟩ := elabParams_proto ps L' n _ s3 r' hL' ht h3
+      simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h5
+      obtain ⟨rfl, rfl⟩ := h5
+      refine ⟨rfl, ?_⟩
+      simp only [List.map_cons, hr', List.cons.injEq, and_true]
+      rw [hdi, ptrQ_fold _ _ _ hq, hc]
+      have hbt := lbase_baseTy hb ptrs
+      generalize (ptrDecl (t0, c0) ptrs).1 = t at hbt ⊢
+      cases t <;> first | rfl | simp [baseTy] at hbt
+
+theorem lprotoParam_baseTy {st : String → Option (CompositeKind × String)} :
+    ∀ {ps : List Ast.Param} {L : List CType}, ps.mapM (lprotoParam st) = some L →
+      (∀ t ∈ L, baseTy t = true) ∧ ∀ p ∈ ps, ∃ specs d, p = .mk specs d ∧ specs ≠ [] ∧
+        ∃ ptrs, d.1 = ptrs ∧ ptrs.all (·.all (· == "const")) = true
+  | [], L, h => by
+    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at h
+    subst h; simp
+  | p :: ps, L, h => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at h
+    obtain ⟨t, hp, L', hL', rfl⟩ := h
+    obtain ⟨ht, hs⟩ := lprotoParam_baseTy hL'
+    obtain ⟨specs, ptrs, d, t0, c0, rfl, -, hb, hq, -, rfl⟩ := lprotoParam_some hp
+    refine ⟨?_, ?_⟩
+    · intro a ha
+      rcases List.mem_cons.1 ha with rfl | ha
+      · exact lbase_baseTy hb ptrs
+      · exact ht a ha
+    · intro a ha
+      rcases List.mem_cons.1 ha with rfl | ha
+      · refine ⟨specs, _, rfl, ?_, ptrs, rfl, hq⟩
+        rintro rfl
+        rw [show lbase st [] = none by rfl] at hb
+        cases hb
+      · exact hs a ha
+
+/-- The parameter type list of a function declaration of the fragment is
+not an identifier list, and its parameters have no `__counted_by`. -/
+theorem lprotoParams_props {st : String → Option (CompositeKind × String)} {pps : List Ast.Param}
+    {tys : List CType} (h : lprotoParams st pps = some tys) :
+    Ast.identList? pps = none ∧ pps.isEmpty = false ∧ NoCounts pps ∧ ∀ t ∈ tys, baseTy t = true := by
+  unfold lprotoParams at h
+  split at h
+  · cases h
+  · cases h
+    refine ⟨rfl, rfl, fun p hp => ?_, by simp⟩
+    simp only [List.mem_singleton] at hp
+    subst hp
+    exact ⟨_, [], _, rfl, rfl⟩
+  · rename_i hne _
+    obtain ⟨hty, hs⟩ := lprotoParam_baseTy h
+    refine ⟨?_, ?_, fun p hp => ?_, hty⟩
+    · cases pps with
+      | nil => exact absurd rfl hne
+      | cons p pps =>
+        obtain ⟨specs, d, rfl, hsp, -⟩ := hs _ (List.mem_cons_self ..)
+        simp only [Ast.identList?, List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte,
+          List.mapM_cons, Option.bind_eq_bind]
+        cases specs with
+        | nil => exact absurd rfl hsp
+        | cons _ _ => rfl
+    · cases pps with
+      | nil => exact absurd rfl hne
+      | cons _ _ => rfl
+    · obtain ⟨specs, ⟨ptrs, d⟩, rfl, -, _, rfl, hq⟩ := hs p hp
+      exact ⟨specs, ptrs, d, rfl, hq⟩
+
+/-- The elaborator on the parameter type list of a function declaration
+of the fragment, in its scope (§6.2.1p4): the state after it is the one
+before, and the types are those of the parameters. -/
+theorem inScope_proto {st : String → Option (CompositeKind × String)} {pps : List Ast.Param}
+    {tys : List CType} {n : Nat} {s s' : Elab.St}
+    {r : List (Option String × QType)} (hps : lprotoParams st pps = some tys) (ht : TagsOk st s)
+    (h : inScope (elabParams n pps) s = .ok (r, s')) :
+    s' = s ∧ ((r = [(none, { ty := .void })] ∧ tys = []) ∨
+      r.map (·.2) = tys.map fun t => { ty := t }) := by
+  unfold inScope at h
+  simp only [bind, StateT.bind, Except.bind, modify, modifyGet, MonadStateOf.modifyGet,
+    StateT.modifyGet, pure, StateT.pure, Except.pure] at h
+  obtain ⟨⟨r1, s1⟩, h1, h⟩ := bind_ok.1 h
+  have ht' : TagsOk st { s with ids := [] :: s.ids, tags := [] :: s.tags } :=
+    fun tg k c h' => ht tg k c h'
+  have key : s1 = { s with ids := [] :: s.ids, tags := [] :: s.tags } ∧
+      ((r1 = [(none, { ty := .void })] ∧ tys = []) ∨
+        r1.map (·.2) = tys.map fun t => { ty := t }) := by
+    unfold lprotoParams at hps
+    split at hps
+    · cases hps
+    · cases hps
+      obtain ⟨e1, e2⟩ := elabParams_void h1
+      exact ⟨e1, .inl ⟨e2, rfl⟩⟩
+    · obtain ⟨e1, e2⟩ := elabParams_proto _ _ _ _ _ _ hps ht' h1
+      exact ⟨e1, .inr e2⟩
+  obtain ⟨rfl, hr⟩ := key
+  simp only [Except.ok.injEq, Prod.mk.injEq] at h
+  obtain ⟨rfl, rfl⟩ := h
+  exact ⟨rfl, hr⟩
+
+theorem lprotoDecl_some {st : String → Option (CompositeKind × String)} {specs : List Ast.Spec}
+    {d : Ast.Declarator} {x : String} {ret : CType} {tys : List CType}
+    (h : lprotoDecl st specs d = some (x, ret, tys)) :
+    ∃ ptrs pps t0, d = .mk ptrs (.func (.ident x) pps false) ∧ lbase st specs = some (t0, false) ∧
+      ptrs.all (·.isEmpty) = true ∧ lprotoParams st pps = some tys ∧
+      ret = (ptrDecl (t0, false) ptrs).1 := by
+  unfold lprotoDecl at h
+  split at h
+  · rename_i ptrs x' pps
+    rcases hb : lbase st specs with _ | ⟨t0, _ | _⟩ <;> rw [hb] at h <;> try cases h
+    dsimp only at h
+    split at h
+    · rename_i hp
+      simp only [Bool.and_eq_true] at hp
+      obtain ⟨ps, hps, he⟩ := Option.map_eq_some_iff.1 h
+      simp only [Prod.mk.injEq] at he
+      obtain ⟨rfl, rfl, rfl⟩ := he
+      exact ⟨ptrs, pps, t0, rfl, rfl, hp.1, hps, rfl⟩
+    · cases h
+  · cases h
+
+/-- The elaborator on the declarator of a function declaration of the
+fragment (§6.7.6.3): the identifier and the function type with a
+prototype, with no `__counted_by`. -/
+theorem elabDeclarator_proto {st : String → Option (CompositeKind × String)}
+    {specs : List Ast.Spec} {ptrs : List (List String)} {x : String} {pps : List Ast.Param}
+    {t0 : CType} {tys : List CType} {n : Nat} {s s' : Elab.St} {di : DeclInfo}
+    (hb : lbase st specs = some (t0, false)) (hpt : ptrs.all (·.isEmpty) = true)
+    (hps : lprotoParams st pps = some tys) (ht : TagsOk st s)
+    (h : elabDeclarator n { ty := t0, const := false } (.mk ptrs (.func (.ident x) pps false)) s =
+      .ok (di, s')) :
+    s' = s ∧ di.name = some x ∧
+      di.ty = { ty := .function (ptrDecl (t0, false) ptrs).1 tys false } ∧ di.counts = [] := by
+  have hq := allEmpty_const hpt
+  obtain ⟨hid, hne, hnc, hbase⟩ := lprotoParams_props hps
+  cases n with
+  | zero => rw [elabDeclarator] at h; exact absurd h err_ok
+  | succ n =>
+  rw [elabDeclarator] at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  rw [forIn_yield _ _ ptrQ (fun q hq' b s => by
+    have hc : q.all (· == "const") = true := List.all_eq_true.1 hq q hq'
+    have ha : q.contains "_Atomic" = false := allConst_contains hc (by decide)
+    simp only [ha, Bool.false_eq_true, ↓reduceIte, allConst_countOf hc, Option.isSome_none]
+    rfl)] at h
+  rw [ptrQ_fold _ _ _ hq] at h
+  cases n with
+  | zero => dsimp only at h; rw [elabDirect.eq_def] at h; exact absurd h err_ok
+  | succ n =>
+  dsimp only at h
+  rw [elabDirect.eq_def] at h
+  dsimp only at h
+  have hbt := lbase_baseTy hb ptrs
+  have hf : isFunc (ptrDecl (t0, false) ptrs).1 = false := by
+    revert hbt; cases (ptrDecl (t0, false) ptrs).1 <;> simp [baseTy, isFunc]
+  simp only [hf, hid, hne, Bool.false_eq_true, ↓reduceIte, Option.isSome_none] at h
+  generalize (ptrDecl (t0, false) ptrs).1 = r at h hbt ⊢
+  cases r <;> simp only [baseTy, Bool.false_eq_true] at hbt <;> dsimp only at h <;>
+  · rcases h1 : inScope (elabParams n pps) s with _ | ⟨r, s1⟩
+    · simp only [bind, StateT.bind, h1, Except.bind] at h; cases h
+    obtain ⟨rfl, hr⟩ := inScope_proto hps ht h1
+    simp only [bind, StateT.bind, h1, Except.bind] at h
+    have hv : ((r.map (·.2)).any fun t => t.ty == CType.void) = false ∨
+        (r = [(none, { ty := .void })] ∧ tys = []) := by
+      rcases hr with h' | h'
+      · exact .inr h'
+      · refine .inl ?_
+        rw [h', List.any_eq_false]
+        intro a ha
+        obtain ⟨t, ht, rfl⟩ := List.mem_map.1 ha
+        have := hbase t ht
+        revert this; cases t <;> simp [baseTy]
+    cases n with
+    | zero =>
+      unfold inScope at h1
+      simp [bind, StateT.bind, Except.bind, modify, modifyGet, MonadStateOf.modifyGet,
+        StateT.modifyGet, elabParams, err, throw, throwThe, MonadExceptOf.throw, StateT.lift,
+        get, getThe, MonadStateOf.get, StateT.get, pure, Except.pure] at h1
+    | succ n =>
+    split at h
+    · have hp0 : tys = [] := by
+        rcases hr with ⟨-, h'⟩ | h'
+        · exact h'
+        · rcases tys with _ | ⟨a, _ | ⟨b, L⟩⟩ <;> simp at h'
+          have := hbase a (by simp)
+          simp_all [baseTy]
+      subst hp0
+      simp only [List.any_nil, Bool.false_eq_true, ↓reduceIte, elabDirect,
+        Parse.isJustName, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure,
+        paramCounts_none hnc, Except.ok.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ⟨rfl, rfl, rfl, rfl⟩
+    · rename_i hn'
+      have hr' : r.map (·.2) = tys.map fun t => { ty := t } := by
+        rcases hr with ⟨rfl, -⟩ | h'
+        · exact (hn' rfl).elim
+        · exact h'
+      have hv' : (r.any fun x => x.snd.ty == CType.void) = false := by
+        rcases hv with hv | ⟨rfl, -⟩
+        · rw [List.any_map] at hv; exact hv
+        · exact (hn' rfl).elim
+      have hty : r.map (·.2.ty) = tys := by
+        have := congrArg (List.map (·.ty)) hr'
+        simpa [Function.comp_def] using this
+      simp only [hv', Bool.false_eq_true, ↓reduceIte, elabDirect,
+        Parse.isJustName, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure,
+        paramCounts_none hnc, Except.ok.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ⟨rfl, rfl, by simp [hty], rfl⟩
+
+/-! ## The declaration -/
+
+/-- The elaborator on a declaration of a function of the fragment at file
+scope that is not a definition (§6.7.6.3, §6.9): it records the linkage
+of the identifier (`linkName`, §6.2.2p5) and the declaration of the
+function (`declareFun`, as `hln` and `hdf` say), and binds the
+identifier to the function (§6.2.1p4). -/
+theorem elabDecl_proto {st : String → Option (CompositeKind × String)} {specs : List Ast.Spec}
+    {d : Ast.Declarator} {x : String} {ret : CType} {tys : List CType} {s s' : Elab.St}
+    {out : List Stmt} {lk : List (String × Ident × Bool)} {sigs : Array FunSig}
+    (hd : lprotoDecl st specs d = some (x, ret, tys)) (ht : TagsOk st s) (hone : s.ids.length ≤ 1)
+    (hln : ∀ c s2, linkName x none true s = .ok (c, s2) → c = x ∧ s2 = { s with links := lk })
+    (hdf : ∀ T s3, declareFun x x (.function ret tys false) false none true false false []
+      { s with links := lk } = .ok (T, s3) →
+      T = .function ret tys false ∧ s3 = { s with links := lk, funSigs := sigs })
+    (h : elabDecl (.decl specs [⟨d, none⟩]) s = .ok (out, s')) :
+    s' = { s with links := lk, funSigs := sigs,
+                  ids := bindIds s.ids x (.func x (.function ret tys false)) } := by
+  obtain ⟨ptrs, pps, t0, rfl, hb, hpt, hps, rfl⟩ := lprotoDecl_some hd
+  unfold elabDecl at h
+  simp only [bind, StateT.bind, Except.bind, atFileScope, get, getThe, MonadStateOf.get, StateT.get,
+    pure, StateT.pure, Except.pure] at h
+  simp only [List.isEmpty_cons, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
+  simp only [StateT.bind] at h
+  obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
+  obtain ⟨rfl, rfl⟩ := elabSpecs_lbase hb ht h1
+  have hf : decide (s1.ids.length ≤ 1) = true := by simpa using hone
+  simp only [hf, Bool.false_eq_true, ↓reduceIte, Option.isSome_none, bne_self_eq_false,
+    reduceCtorEq, Bool.false_and, Bool.and_false, Bool.not_true,
+    beq_iff_eq, List.forIn_cons, List.forIn_nil] at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  obtain ⟨⟨out', s3⟩, h3, h⟩ := bind_ok.1 h
+  simp only [StateT.pure] at h
+  obtain ⟨rfl, rfl⟩ := h
+  obtain ⟨⟨st', s4⟩, h4, h⟩ := bind_ok.1 h3
+  obtain ⟨⟨di, s5⟩, h5, h4⟩ := bind_ok.1 h4
+  obtain ⟨rfl, hn, hty, hc⟩ := elabDeclarator_proto hb hpt hps ht h5
+  dsimp only at h4
+  simp only [hn, hty, hc, isFunc, Bool.or_self, Bool.false_eq_true, ↓reduceIte
+    
+    ] at h4
+  rw [show ((none : Option String) == some "extern") = false from rfl] at h4
+  obtain ⟨u, s6, h6, h4⟩ := stbind_ok h4
+  cases checkFree_ok h6
+  obtain ⟨c, s7, h7, h4⟩ := stbind_ok h4
+  obtain ⟨rfl, rfl⟩ := hln _ _ h7
+  obtain ⟨T, s8, h8, h4⟩ := stbind_ok h4
+  obtain ⟨rfl, rfl⟩ := hdf _ _ h8
+  obtain ⟨u2, s9, h9, h4⟩ := stbind_ok h4
+  simp only [bindId, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure,
+    Except.pure, Except.ok.injEq, Prod.mk.injEq] at h9
+  obtain ⟨-, rfl⟩ := h9
+  simp only [StateT.pure] at h4
+  obtain ⟨rfl, rfl⟩ := h4
+  simp only [pure] at h
+  obtain ⟨-, rfl⟩ := h
+  rcases s5.ids with _ | ⟨f, fs⟩ <;> rfl
+
+/-! ## Linkage and declarations of functions -/
+
+/-- The linkage of the identifier of a declaration of a function without
+a storage-class specifier, when a declaration of it with external
+linkage is visible: that linkage, and the same core name (§6.2.2p5,
+p4). -/
+theorem linkName_old {x : String} {s s' : Elab.St} {c : Ident} {T : CType}
+    (hl : s.links.lookup x = some (x, false))
+    (hb : s.ids.findSome? (·.lookup x) = some (.func x T))
+    (h : linkName x none true s = .ok (c, s')) : c = x ∧ s' = s := by
+  unfold linkName at h
+  simp only [bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
+    Except.pure, hl, hb] at h
+  esimp h
+  exact ⟨h.1.symm, h.2.symm⟩
+
+/-- The declaration of a function with a prototype that is not a
+definition (§6.7.6.3), without a function specifier, at file scope. -/
+def protoSig (c : Ident) (ty : CType) (u : Nat) (internal : Bool) : FunSig :=
+  { name := c, ty := ty, defined := false, unit := u, internal := internal, inlineOnly := false }
+
+/-- The first declaration of a function in a translation unit, which is
+not a definition (§6.7.6.3): a new declaration of the unit. -/
+theorem declareFun_proto {x : String} {c : Ident} {ty : CType} {s s' : Elab.St} {t : CType}
+    (hi : s.funIdx c = none) (ho : s.objIdx c = none)
+    (h : declareFun x c ty false none true false false [] s = .ok (t, s')) :
+    t = ty ∧ s' = { s with funSigs := s.funSigs.push (protoSig c ty s.unit
+      (s.links.any fun l => l.2.1 == c && l.2.2)) } := by
+  unfold declareFun at h
+  simp only [bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
+    Except.pure, ho, hi] at h
+  esimp h
+  obtain ⟨rfl, rfl⟩ := h
+  exact ⟨rfl, rfl⟩
+
+/-- A declaration of a function `f` after another, or its definition
+(`dfn`): the type `ty`, and whether the function is defined (§6.9.1). -/
+def updSig (f : FunSig) (ty : CType) (dfn : Bool) : FunSig :=
+  { f with ty := ty, defined := f.defined || dfn, inlineOnly := false }
+
+/-- A declaration of a function, or its definition (`dfn`), after an
+earlier declaration in the translation unit of the same type with a
+prototype (§6.2.7p2, p3): the type stays, and the earlier declaration
+records whether the function is defined. -/
+theorem declareFun_old {x : String} {c : Ident} {ty : CType} {dfn : Bool} {s s' : Elab.St}
+    {t : CType} {i : Nat} (ho : s.objIdx c = none) (hi : s.funIdx c = some i)
+    (hty : s.funSigs[i]!.ty = ty) (hp : isNoProto ty = false)
+    (h : declareFun x c ty dfn none true false false [] s = .ok (t, s')) :
+    t = ty ∧ s' = { s with funSigs := s.funSigs.set! i (updSig s.funSigs[i]! ty dfn) } := by
+  unfold declareFun at h
+  simp only [bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
+    Except.pure, ho, hi, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at h
+  rcases iteS_ok' h with ⟨-, h⟩ | ⟨-, h⟩
+  · exact absurd h err_bind_ok
+  rcases iteS_ok h with h | h
+  · exact absurd h err_bind_ok
+  esimp h
+  obtain ⟨rfl, rfl⟩ := h
+  simp only [hty, hp, Bool.false_eq_true, ↓reduceIte]
+  exact ⟨trivial, rfl⟩
+
+end safecc.Front.Sem

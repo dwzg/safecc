@@ -37,39 +37,6 @@ theorem lfunOk_facts {σ : PEnv} {ret : CType} {params : List (String × CType)}
   simp only [szOf, he, Option.map_some, Option.getD_some]
   exact hz
 
-/-- The functions `lunit` reads from a translation unit whose identifiers
-at file scope declare no structure or union type: each is in a scope
-without such types, takes the frame `frame` gives for its identifier,
-and is of the fragment. -/
-theorem lunit_mem {frame : String → Nat} :
-    ∀ {σ : PEnv} {tu : Ast.TransUnit} {fs : List (String × LFun)},
-    lunit dm frame σ tu = some fs → σ.tags = [] →
-    ∀ x f, fs.lookup x = some f →
-      f.σ.tags = [] ∧ f.frame = frame x ∧ lfunOk dm f.σ f.ret f.params f.body = true
-  | _, [], fs, h, _, x, f, hx => by
-    simp only [lunit, Option.some.injEq] at h
-    subst h; simp at hx
-  | σ, .fn _ specs d [] body :: rest, fs, h, ht, x, f, hx => by
-    simp only [lunit] at h
-    split at h
-    · rename_i y ret params _
-      split at h
-      · rename_i hc
-        simp only [Bool.and_eq_true] at hc
-        obtain ⟨fs', h', rfl⟩ := Option.map_eq_some_iff.1 h
-        simp only [List.lookup_cons] at hx
-        split at hx
-        · rename_i hb
-          cases hx
-          simp only [beq_iff_eq] at hb
-          subst hb
-          exact ⟨ht, rfl, hc.2⟩
-        · exact lunit_mem h' ht x f hx
-      · cases h
-    · cases h
-  | _, .fn _ _ _ (_ :: _) _ :: _, _, h, _, _, _, _ | _, .decl .. :: _, _, h, _, _, _, _ => by
-    simp [lunit] at h
-
 variable {ctx : Ctx Stmt}
 
 /-- What the core program has of each function of the program `fs`: a
@@ -89,16 +56,6 @@ def CoreFuns (dm : DataModel) (ctx : Ctx Stmt) (fs : List (String × LFun)) : Pr
 
 /-- The core pointer to the function `g`. -/
 def corePtr (ctx : Ctx Stmt) (g : String) : Pointer := (ctx.funPtrs.lookup g).getD default
-
-/-- A key that a list of pairs looks up is one of its keys. -/
-theorem lookup_mem_keys {α β : Type} [BEq α] [LawfulBEq α] {x : α} {b : β} :
-    ∀ {l : List (α × β)}, l.lookup x = some b → x ∈ l.map (·.1)
-  | [], h => by simp at h
-  | (k, v) :: l, h => by
-    simp only [List.lookup_cons] at h
-    split at h
-    · rename_i hb; simp only [beq_iff_eq] at hb; simp [hb]
-    · simp [lookup_mem_keys h]
 
 /-- The core program has each function of `fs` (`CoreFuns`) when its
 functions are those of `fs`, each at its pointer, and the body of each
@@ -209,7 +166,7 @@ theorem prog_run {t : Target} {pf : Platform} {frame : String → Nat} {σ : PEn
       runMain t prog pf n = .ok (.int .int v.toInt, m') ∧
         runProgram t prog n pf = .ok v.toInt := by
   have hn : (prog.funs.map (·.name)).Nodup := by
-    rw [hnames]; exact (lunit_names _ _ _ hu).1
+    rw [hnames]; exact lunit_names _ _ _ hu
   obtain ⟨hdm, htenv, -, hpf, -, hmp, hsm, hptr⟩ := startProgram_funs hs hg hco hn hst
   rw [hmn] at hmp
   have hcf := coreFuns_of hnames hptr hel hdm htenv
@@ -226,7 +183,8 @@ theorem prog_run {t : Target} {pf : Platform} {frame : String → Nat} {σ : PEn
   simp only [runProgram, e, bind, Except.bind, exitStatus]
 
 /-- **The elaborator proved on programs of functions.** A translation
-unit of function definitions of the fragment (`lunit`), with `int
+unit of function definitions and declarations of the fragment (`lunit`,
+§6.9.1, §6.7.6.3), with `int
 main(void)`, means what the core program the elaborator gives for it
 computes (§5.1.1.2, §5.1.2.2): when the core program starts (the
 start-up may fail on a lack of memory, §5.2.4.1) and `main` returns `v`

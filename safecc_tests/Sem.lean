@@ -967,8 +967,26 @@ def lunitOf (src : String) : Option (List String) :=
 -- two definitions of a function (§6.9p5)
 #guard lunitOf "int f(void) { return 1; } int f(void) { return 2; } int main(void) { return f(); }"
   == none
--- declarations that are not definitions are outside the fragment
-#guard lunitOf "int g(int); int main(void) { return g(1); } int g(int x) { return x; }" == none
+-- a declaration that is not a definition: a forward call (§6.7.6.3, §6.9.1)
+#guard lunitOf "int g(int); int main(void) { return g(1); } int g(int x) { return x; }"
+  == some ["main", "g"]
+-- mutual recursion
+#guard lunitOf "int odd(int); int even(int n) { if (n == 0) return 1; return odd(n - 1); }
+  int odd(int n) { if (n == 0) return 0; return even(n - 1); }
+  int main(void) { return even(10) - 1; }" == some ["even", "odd", "main"]
+-- declarations of the same function of the same type, before and after its definition
+#guard lunitOf "int g(int x, int); int g(int y, int z); int g(int a, int b) { return a; }
+  int main(void) { return g(1, 2); } int g(int, int);" == some ["g", "main"]
+-- a declaration of another type than an earlier one (§6.7p4, §6.2.7p2)
+#guard lunitOf "int g(int); int g(long); int main(void) { return 0; } int g(int x) { return x; }"
+  == none
+-- a definition of another type than a declaration before it
+#guard lunitOf "int g(int); int g(long x) { return 0; } int main(void) { return 0; }" == none
+-- a declared function that the translation unit does not define is outside the fragment
+#guard lunitOf "int g(int); int main(void) { return 0; }" == none
+-- a declaration of a function defined before, then a second definition (§6.9p3)
+#guard lunitOf "int g(void) { return 1; } int g(void); int g(void) { return 2; }
+  int main(void) { return g(); }" == none
 -- casts are outside the fragment
 #guard lunitOf "int main(void) { long s = 1; return (int)s; }" == none
 
