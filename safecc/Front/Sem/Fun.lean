@@ -49,12 +49,24 @@ structure LFun where
   /-- The room the frame of a call takes (§5.2.4.1). -/
   frame : Nat
 
+/-- An object with static storage duration of a translation unit of the
+fragment (§6.2.4p3, §6.9.2): its identifier, its type, and its
+initializer, with the identifiers in scope there (§6.2.1p7). -/
+structure LObj where
+  name : String
+  ty : CType
+  init : Option Ast.Init
+  σ : PEnv
+
 /-- A program: the definition of each function, by the name `PDen.fn`
 gives it, and the room for the frames of the calls in progress
 (§5.2.4.1). -/
 structure LProg where
   funs : String → Option LFun
   room : Nat
+  /-- The objects with static storage duration (§6.2.4p3), in the order
+  of their declarations. -/
+  objs : List LObj := []
 
 /-- A parameter declaration of a function definition of the fragment
 (§6.7.6.3, §6.9.1p5): declaration specifiers that name a type
@@ -268,5 +280,40 @@ depth of calls, a call of `main` without arguments, with the calls
 meaning what a meaning of the calls at that depth says, returns them. -/
 def LProg.Returns (P : LProg) (m : Mem) (v : SV) (m' : Mem) : Prop :=
   ∃ d call f, Justified dm P d call ∧ P.funs "main" = some f ∧ LCall dm P call f [] m v m'
+
+/-- The memory `m0` before the program starts has the objects `objs` with
+static storage duration at the pointers `ptrs`: each is an object of its
+own, which lives (§6.2.4p2, p3), may be modified, and whose bytes are all
+zero, as an object with static storage duration without an initializer
+of the fragment, of an integer or pointer type or an array or structure
+of them, is initialized (§6.7.9p10: zero, a null pointer; §6.2.6.1p5 and
+the target's representations, in which both are all zero bytes). -/
+def ZeroObjs (objs : List LObj) (ptrs : String → Pointer) (m0 : Mem) : Prop :=
+  (∀ o ∈ objs, ∃ id a sz al, (ptrs o.name).prov = .alloc id ∧ m0.allocs[id]? = some a ∧
+    a.base = (ptrs o.name).addr ∧ sizeAlign dm o.σ.tags o.ty = some (sz, al) ∧ a.size = sz ∧
+    a.bytes = List.replicate sz (.byte 0 .empty) ∧ a.kind = .object ∧ a.live = true ∧
+    a.readOnly = false) ∧
+  ∀ o ∈ objs, ∀ o' ∈ objs, (ptrs o.name).prov = (ptrs o'.name).prov → o.name = o'.name
+
+/-- The initializations of the objects `objs` with static storage
+duration at the pointers `ptrs`, before the program starts (§5.1.2p1):
+each object with an initializer is initialized as `linitI` says
+(§6.7.9p8, p11, p17, p19); an object without one keeps its zero bytes
+(§6.7.9p10). The initializers are constant expressions (§6.7.9p4), whose
+values do not depend on the order. -/
+def linitObjs (ptrs : String → Pointer) : List LObj → Mem → Except Err Mem
+  | [], m => .ok m
+  | o :: os, m => do
+    let m ← match o.init with
+      | some i => linitI dm o.σ m o.ty (ptrs o.name) i
+      | none => .ok m
+    linitObjs ptrs os m
+
+/-- A program whose objects with static storage duration are at the
+pointers `ptrs` in the memory `m0` returns from `main` the value `v`,
+with the memory `m'` (§5.1.2.2.1, §5.1.2.2.3): its objects are
+initialized, and then `main` returns `v` (`LProg.Returns`). -/
+def LProg.RunsFrom (P : LProg) (ptrs : String → Pointer) (m0 : Mem) (v : SV) (m' : Mem) : Prop :=
+  ∃ m1, linitObjs dm ptrs P.objs m0 = .ok m1 ∧ P.Returns dm m1 v m'
 
 end safecc.Front.Sem
