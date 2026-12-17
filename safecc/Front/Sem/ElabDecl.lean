@@ -334,16 +334,32 @@ theorem elabDecl_prim {specs : List Ast.Spec} {ptrs : List (List String)} {x : S
     exact ⟨core, rfl, by simpa using hfr.1, hfr.2, by simp [bindIds, addBlock, hids]⟩
 /-- The initialization of a scalar object with an expression: its value,
 converted as for assignment, stored in the object (§6.7.9p11). -/
-theorem autoInit_scalar {t : CType} {c' : Bool} {core : Ident} {e : Ast.Expr} {s s' : Elab.St}
-    {r : List Stmt × CType} (ht : scalarTy t = true)
-    (h : autoInit { ty := t, const := c' } (.var core) (.expr e) s = .ok (r, s')) :
-    ∃ v0 s1 v s2 val, elabExpr 99999 e s = .ok (v0, s1) ∧ rval v0 s1 = .ok (v, s2) ∧
+theorem unbrace_expr {i : Ast.Init} {e : Ast.Expr} (h : unbrace i = .expr e) :
+    i = .expr e ∨ ∃ b, i = .list [.mk [] (.expr e)] b := by
+  unfold unbrace at h
+  split at h
+  · subst h; exact .inr ⟨_, rfl⟩
+  · exact .inl h
+
+theorem autoInit_scalar {t : CType} {c' : Bool} {core : Ident} {e : Ast.Expr} {i : Ast.Init}
+    {s s' : Elab.St} {r : List Stmt × CType} (ht : scalarTy t = true) (hi : unbrace i = .expr e)
+    (h : autoInit { ty := t, const := c' } (.var core) i s = .ok (r, s')) :
+    ∃ n v0 s1 v s2 val, elabExpr n e s = .ok (v0, s1) ∧ rval v0 s1 = .ok (v, s2) ∧
       convertTo t v "initialization" s2 = .ok (val, s') ∧
       r = ([.expr (.assign t (.var core) val)], t) := by
   unfold autoInit at h
   simp only [bind, StateT.bind, Except.bind] at h
   obtain ⟨⟨⟨leaves, used⟩, s3⟩, h1, h⟩ := bind_ok.1 h
-  rw [show fuel = 99999 + 1 from rfl, initObject] at h1
+  obtain ⟨N, h1⟩ : ∃ N, initObject (N + 1) t 0 (.var core) (.expr e) s =
+      .ok ((leaves, used), s3) := by
+    rcases unbrace_expr hi with rfl | ⟨b, rfl⟩
+    · exact ⟨99999, h1⟩
+    · refine ⟨99998, ?_⟩
+      rw [show fuel = 99998 + 1 + 1 from rfl, initObject] at h1
+      rotate_left
+      all_goals try (intros; subst_vars; simp [scalarTy] at ht; done)
+      exact h1
+  rw [initObject] at h1
   rotate_left
   all_goals try (intros; subst_vars; simp [scalarTy] at ht; done)
   simp only [bind, StateT.bind, Except.bind] at h1
@@ -352,7 +368,7 @@ theorem autoInit_scalar {t : CType} {c' : Bool} {core : Ident} {e : Ast.Expr} {s
   obtain ⟨⟨val, s4⟩, h4, h1⟩ := bind_ok.1 h1
   simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h1
   obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h1
-  refine ⟨v0, s1, v, s2, val, h2, h3, ?_⟩
+  refine ⟨N, v0, s1, v, s2, val, h2, h3, ?_⟩
   clear h1
   unfold autoStores at h
   revert h
@@ -367,10 +383,11 @@ theorem elabDecl_primI {specs : List Ast.Spec} {ptrs : List (List String)} {x : 
     {ks : List String} {c : Bool} {k : IntKind}
     (hp : primSpecs specs = some (ks, c)) (hk : primKind ks = some k)
     (hq : ptrs.all (·.all (· == "const")) = true) (hl : 2 ≤ s.ids.length)
-    {e : Ast.Expr} (h : elabDecl (.decl specs [⟨.mk ptrs (.ident x), some (.expr e)⟩]) s = .ok (out, s')) :
+    {e : Ast.Expr} {i : Ast.Init} (hi : unbrace i = .expr e)
+    (h : elabDecl (.decl specs [⟨.mk ptrs (.ident x), some i⟩]) s = .ok (out, s')) :
     ∃ core, core ∉ s.used ∧ s.isGlobalName core = false ∧
-      ∃ v0 s1 v s2 val s3,
-      elabExpr 99999 e { s with
+      ∃ n v0 s1 v s2 val s3,
+      elabExpr n e { s with
         used := core :: s.used
         ids := bindIds s.ids x (.var core ⟨(ptrDecl (.int k, c) ptrs).1, (ptrDecl (.int k, c) ptrs).2, false⟩ false) } = .ok (v0, s1) ∧
       rval v0 s1 = .ok (v, s2) ∧
@@ -418,7 +435,7 @@ theorem elabDecl_primI {specs : List Ast.Spec} {ptrs : List (List String)} {x : 
   obtain ⟨-, rfl⟩ := h8
   simp only [bind, Except.bind] at h4
   obtain ⟨⟨⟨stmts, ty'⟩, s9⟩, h9, h4⟩ := bind_ok.1 h4
-  obtain ⟨v0, s10, v, s11, val, h10, h11, h12, he9⟩ := autoInit_scalar hsc h9
+  obtain ⟨N, v0, s10, v, s11, val, h10, h11, h12, he9⟩ := autoInit_scalar hsc hi h9
   simp only [Prod.mk.injEq] at he9
   obtain ⟨rfl, rfl⟩ := he9
   simp only [bindId, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure, Except.pure] at h4
@@ -430,7 +447,7 @@ theorem elabDecl_primI {specs : List Ast.Spec} {ptrs : List (List String)} {x : 
   obtain ⟨rfl, rfl⟩ := h4
   simp only [Bool.or_eq_false_iff] at hfr
   simp only [List.nil_append] at h
-  refine ⟨core, by simpa using hfr.1, hfr.2, v0, s10, v, s11, val, s9, ?_, h11, h12, ?_⟩
+  refine ⟨core, by simpa using hfr.1, hfr.2, N, v0, s10, v, s11, val, s9, ?_, h11, h12, ?_⟩
   · simpa [bindIds, hids] using h10
   rcases hi9 : s9.ids with _ | ⟨f9, fs9⟩ <;> simp only [hi9] at h <;>
     rcases hb9 : s9.blocks with _ | ⟨b9, bs9⟩ <;> simp only [hb9] at h <;>
@@ -438,8 +455,8 @@ theorem elabDecl_primI {specs : List Ast.Spec} {ptrs : List (List String)} {x : 
     obtain ⟨rfl, rfl⟩ := h <;>
     exact ⟨rfl, by simp [bindIds, addBlock]⟩
 theorem ldecl_some {d : Ast.Decl} {x : String} {t : CType} {c : Bool} {i : Option Ast.Init}
-    (h : ldecl d = some (x, t, c, i)) : ∃ specs ptrs ks c0 k,
-    d = .decl specs [⟨.mk ptrs (.ident x), i⟩] ∧ primSpecs specs = some (ks, c0) ∧
+    (h : ldecl d = some (x, t, c, i)) : ∃ specs ptrs ks c0 k i0,
+    d = .decl specs [⟨.mk ptrs (.ident x), i0⟩] ∧ i = i0.map unbrace ∧ primSpecs specs = some (ks, c0) ∧
       primKind ks = some k ∧ ptrs.all (·.all (· == "const")) = true ∧
       ptrDecl (.int k, c0) ptrs = (t, c) := by
   unfold ldecl at h
@@ -453,7 +470,7 @@ theorem ldecl_some {d : Ast.Decl} {x : String} {t : CType} {c : Bool} {i : Optio
     · rename_i hq
       simp only [Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, ht, hc, rfl⟩ := h
-      exact ⟨specs, ptrs, ks, c0, k, rfl, hp, hk, hq, by rw [← ht, ← hc]⟩
+      exact ⟨specs, ptrs, ks, c0, k, i', rfl, rfl, hp, hk, hq, by rw [← ht, ← hc]⟩
     · cases h
   · cases h
 
@@ -470,7 +487,10 @@ theorem elabDecl_obj {d : Ast.Decl} {x : String} {t : CType} {c : Bool} {s s' : 
         used := core :: s.used
         ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false)
         blocks := addBlock s.blocks core t } := by
-  obtain ⟨specs, ptrs, ks, c0, k, rfl, hp, hk, hq, he⟩ := ldecl_some hd
+  obtain ⟨specs, ptrs, ks, c0, k, i0, rfl, hi, hp, hk, hq, he⟩ := ldecl_some hd
+  cases i0 with
+  | some _ => cases hi
+  | none => ?_
   have := elabDecl_prim hp hk hq hl h
   rw [he] at this
   exact this
@@ -482,8 +502,8 @@ theorem elabDecl_init {d : Ast.Decl} {x : String} {t : CType} {c : Bool} {e : As
     {s s' : Elab.St} {out : List Stmt} (hd : ldecl d = some (x, t, c, some (.expr e)))
     (hl : 2 ≤ s.ids.length) (h : elabDecl d s = .ok (out, s')) :
     ∃ core, core ∉ s.used ∧ s.isGlobalName core = false ∧
-      ∃ v0 s1 v s2 val s3,
-      elabExpr 99999 e { s with
+      ∃ n v0 s1 v s2 val s3,
+      elabExpr n e { s with
         used := core :: s.used
         ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false) } = .ok (v0, s1) ∧
       rval v0 s1 = .ok (v, s2) ∧ convertTo t v "initialization" s2 = .ok (val, s3) ∧
@@ -491,8 +511,12 @@ theorem elabDecl_init {d : Ast.Decl} {x : String} {t : CType} {c : Bool} {e : As
       s' = { s3 with
         ids := bindIds s3.ids x (.var core ⟨t, c, false⟩ false)
         blocks := addBlock s3.blocks core t } := by
-  obtain ⟨specs, ptrs, ks, c0, k, rfl, hp, hk, hq, he⟩ := ldecl_some hd
-  have := elabDecl_primI hp hk hq hl h
+  obtain ⟨specs, ptrs, ks, c0, k, i0, rfl, hi, hp, hk, hq, he⟩ := ldecl_some hd
+  cases i0 with
+  | none => cases hi
+  | some i1 => ?_
+  simp only [Option.map_some, Option.some.injEq] at hi
+  have := elabDecl_primI hp hk hq hl hi.symm h
   rw [he] at this
   exact this
 
