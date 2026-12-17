@@ -146,6 +146,7 @@ import safecc.Front.Sem.ElabPEff
 import safecc.Front.Sem.PStmt
 import safecc.Front.Sem.ElabPStmt
 import safecc.Front.Sem.LStmt
+import safecc.Front.Sem.ElabDecl
 import safecc.Front.Sem.ElabLStmt
 import safecc.Front.Wide
 import safecc.Compiler.Registerise

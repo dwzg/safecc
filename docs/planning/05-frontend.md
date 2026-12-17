@@ -614,6 +614,20 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      a `goto` that leaves a statement has its label outside it
      (`LRun.esc`): loops, blocks and `switch` statements never catch a
      `goto` in either semantics.
+     The fragment has declarations in blocks too: of objects of
+     integer or pointer type, with `const` qualifiers, without an
+     initializer (`ldecl`). A block allocates its objects as it is
+     entered, from its beginning or by a jump to a label in it, and
+     ends their lifetimes as it ends (`lalloc`, `lkill`, §6.2.4p6); an
+     object is indeterminate each time its declaration is reached
+     (`lundef`); the identifier denotes the object in the block items
+     after its declaration (§6.2.1p4, p7). The type specifiers name an
+     integer type in any order (§6.7.2p2). The proof
+     (`safecc.Front.Sem.ElabDecl`) shows that the elaborator gives each
+     object a core name no object in scope and no object of the program
+     has, so the core environment of the block agrees with the
+     identifiers in scope, and that the core interpreter allocates the
+     objects of a block as the semantics does.
    - *What is trusted.* For the rest the elaborator defines the meaning
      of the surface syntax, clause by clause. It is reviewed against
      the standard and tested: unit tests
