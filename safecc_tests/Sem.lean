@@ -731,7 +731,22 @@ example : ∃ m', LRun dm σp sm.1 (.compound [.decl 1 (dcl [.prim "int"] [] "x"
     (.ok .normal m') :=
   ⟨_, lrun <| .block rfl <| lruni <| .decl rfl rfl (lruni .nil)⟩
 
-/-- The theorem applies to the fragment with `switch`, `goto` and `return`. -/
+-- §6.2.1p4, p7: the identifier is in scope after its declaration, also
+-- in nested blocks, and hides the one of an enclosing scope
+def xi : Ast.Expr := .ident "x"
+#guard lstmtOk dm σp (.compound [.decl 1 (dcl [.prim "int"] [] "x"),
+  .stmt 2 (.expr (some (asn xi (c 1)))), .stmt 3 (.compound [.stmt 4 (.expr (some xi))])])
+#guard lstmtOk dm σp (.compound [.decl 1 (dcl [.prim "int"] [["const"]] "a"),
+  .stmt 2 (.expr (some (asn (deref a) (c 1))))])
+#guard !lstmtOk dm σp (.compound [.decl 1 (dcl [.prim "int"] [] "a"),
+  .stmt 2 (.expr (some (idx a (c 0))))])
+#guard !lstmtOk dm σp (.compound [.stmt 1 (.expr (some (asn xi (c 1)))),
+  .decl 2 (dcl [.prim "int"] [] "x")])
+-- not yet: initializers, and objects whose size `ptrdiff_t` does not hold
+#guard !lstmtOk dm σp (.compound [.decl 1 (.decl [.prim "int"] [⟨.mk [] (.ident "x"), some (.expr (c 1))⟩])])
+
+/-- The theorem applies to the fragment with `switch`, `goto` and `return`,
+and blocks that declare objects. -/
 example (n : Nat) (st : Ast.Stmt) (s s' : Elab.St) (ctx : Ctx Stmt) (env : C.Env) (cs : Stmt)
     (ha : PAgrees dm σp s ctx env) (hc : ctx.dm = dm) (hok : lstmtOk dm σp st = true)
     (he : Elab.elabStmt n st s = .ok (cs, s')) (m : Mem) (r : LRes) (hm : Small dm m)

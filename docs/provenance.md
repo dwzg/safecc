@@ -1139,4 +1139,10 @@ their own (`safecc/Rv/Timed.lean`) was designed for this project.
   project, after the label search of the core interpreter
   (`safecc/C/Interp.lean`).
 - **Added:** 2026-12-16.
-- **Extended:** 2026-12-17, with `goto` and `return`.
+- **Extended:** 2026-12-17, with `goto` and `return`; and with blocks
+  that declare objects (`safecc/Front/Sem/ElabDecl.lean`), from
+  §6.2.1p4 and p7 (scopes), §6.2.4p2 and p6 (lifetimes of automatic
+  objects, indeterminate values), §6.7.2p2 (type specifiers), §6.7.3
+  (`const`) and §6.7.6.1p1 (pointer declarators). The proof of the
+  allocation of a block's objects was written for this project, after
+  `allocObjects` of the core interpreter (`safecc/C/Interp.lean`).

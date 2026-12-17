@@ -257,9 +257,9 @@ def lalloc (E : TypeEnv) : Mem → List CType → Option (Mem × List Pointer)
     | none => none
 
 /-- The memory after the lifetimes of the objects at `ps` end, as the
-execution of their block ends (§6.2.4p2, p6). -/
+execution of their block ends (§6.2.4p2, p6), the last first. -/
 def lkillM (ps : List Pointer) (m : Mem) : Mem :=
-  ps.foldl (fun m p => match p.prov with
+  ps.foldr (fun p m => match p.prov with
     | .alloc id => m.kill id
     | .empty => m) m
 
@@ -312,7 +312,10 @@ declaration declares is in scope after it (§6.2.1p4, p7). -/
 def litemsOk (σ : PEnv) : List Ast.BlockItem → Bool
   | [] => true
   | .stmt _ s :: rest => lstmtOk σ s && litemsOk σ rest
-  | .decl .. :: _ => false
+  | .decl _ d :: rest =>
+    match ldecl d with
+    | some (x, t, c, none) => ldeclOk dm σ x t && litemsOk (σ.bind x (.obj t c default)) rest
+    | _ => false
 end
 
 mutual
