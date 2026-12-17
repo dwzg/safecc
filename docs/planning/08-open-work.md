@@ -76,9 +76,25 @@ what the body of the function gives. The steps:
    (§6.2.2p5, §6.2.7p2); a function declared and not defined is outside
    the fragment. The elaborator's state then holds a declaration of each
    function, defined or not (`LinkSigs`, `UInv.decl`, `UInv.redecl`,
-   `UInv.stepOld`). Open: the objects of static storage duration and
-   their initializers; `int main(int, char **)`, which `link` gives
-   another entry point;
+   `UInv.stepOld`). In progress: the objects of static storage duration
+   and their initializers. Their meaning (`safecc.Front.Sem.Fun`): the
+   objects are at pointers `ptrs`, in a memory where each is an object
+   of its own whose bytes are zero (`ZeroObjs`, §6.7.9p10); their
+   initializers run as those of blocks do (`linitObjs`, `linitI`), and
+   then `main` runs (`LProg.RunsFrom`). The theorem will say that the
+   core program's layout is such a memory and that from it the core
+   program returns what the program returns; the layout is the
+   implementation's choice. Its parts: the start-up gives each object a
+   zero-filled allocation and then stores the elaborator's constant
+   items (`startProgram_globals`, done); what the elaborator folds is
+   what the core evaluates (`constVal_eval`, done; it found that the
+   fold of `&p->m` at an integer address did not wrap as the core does,
+   now fixed); the items make the memory the initializer makes
+   (`staticInit_stores`); and the elaborator gives the objects of the
+   unit, in order (`lunit`, `UInv`). Open after that: `const` objects
+   at file scope, which the start-up makes read-only; tentative
+   definitions declared more than once; `int main(int, char **)`, which
+   `link` gives another entry point;
    and the floating-point functions `elabProgram` adds after
    `elabUnit`. The start-up may fail for lack of memory (§5.2.4.1), so
    the theorem assumes it succeeds.
