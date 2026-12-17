@@ -1121,6 +1121,19 @@ their own (`safecc/Rv/Timed.lean`) was designed for this project.
   (`PEnv.call`), and the relations ask for enough fuel for each run.
   The combinators `qargsCons` and `qcall` and the proofs were written
   for this project.
+- **Extended:** 2026-12-17, with function definitions
+  (`safecc/Front/Sem/Fun.lean`, `safecc/Front/Sem/ElabFun.lean`,
+  `safecc/Front/Sem/ElabFunDef.lean`), from §5.2.4.1 (the room for the
+  frames of calls, a resource limit), §6.2.1p4 (the scope of the
+  function identifier and of the parameters), §6.2.4p2 and p6 (the
+  lifetimes of parameters), §6.5.2.2p4, p5 and p11 (arguments, value,
+  recursion), §6.7.6.3p10 and p14 (`void` and empty parameter lists),
+  §6.8.6.4p3 and §6.9.1p2, p5, p9 and p10. Defining the meaning of
+  recursive calls by the depth of calls is the step-indexing of
+  A. W. Appel and D. McAllester, "An indexed model of recursive types
+  for foundational proof-carrying code", TOPLAS 23(5), 2001, used here
+  on the depth of calls; the definitions (`LCall`, `Justified`) and the
+  proofs were written for this project.
 
 ## The elaborator proved: statements over pointers (`safecc/Front/Sem/PStmt.lean`, `safecc/Front/Sem/ElabPStmt.lean`)
 - **Sources:** ISO/IEC 9899:2017 (N2176): the controlling expression of
