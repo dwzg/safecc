@@ -3662,7 +3662,8 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
             refine fun m hm w m' fp hw' => ?_
             obtain ⟨-, hsm, N, hN⟩ := hr m hm w m' fp hw'
             refine ⟨hsm, N, fun f hf => ?_⟩
-            rw [hrt, show retConv dm (.pointer q t) w = w by cases w <;> rfl]
+            rw [hrt, show toVal (.pointer q t) (retConv dm (.pointer q t) w) =
+              toVal (.pointer q t) w from rfl]
             exact hN f hf
           · -- a structure or union
             rename_i ck tag ck' tag'
@@ -3677,7 +3678,7 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
             refine fun m hm w m' fp hw' => ?_
             obtain ⟨-, hsm, N, hN⟩ := hr m hm w m' fp hw'
             refine ⟨hsm, N, fun f hf => ?_⟩
-            rw [hrt, show retConv dm (.composite ck tag) w = w by cases w <;> rfl]
+            rw [hrt, show retConv dm (.composite ck tag) w = w from rfl]
             exact hN f hf
       | none =>
         dsimp only at he
