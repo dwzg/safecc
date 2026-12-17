@@ -14,13 +14,11 @@ it leaves memory as it is and its value is the constant (`CValIs`).
 Partial correctness: nothing is said when the evaluation fails.
 
 The folding of a member of an address constant with no object (as in
-`&((struct s *)0)->m`, §6.6p9) adds the offset without bound, while the
-core takes the address modulo the address space (`Interp.memberPtr`): the
-theorem assumes no such sum reaches the end of the address space
-(`NoWrap`). Without it the theorem is false: in
-`!&((struct s *)(size_t)-1)->m`, with `m` at offset 1, the elaborator
-folds the address `2^(8 · sizeof(void *))` and the result 0, and the core
-computes the address 0 and the result 1.
+`&((struct s *)0)->m`, §6.6p9) takes the address modulo the address
+space, as the core does (`Interp.memberPtr`). It once did not, and the
+proof found it: in `!&((struct s *)(size_t)-1)->m`, with `m` at offset 1,
+the elaborator folded the address `2^(8 · sizeof(void *))` and the result
+0, while the core computes the address 0 and the result 1.
 
 `CValIs.encodePtr_some` and `CValIs.encodePtr_none` relate the pointers to
 the bytes program start-up stores (`startup`).
@@ -343,21 +341,6 @@ def CExp (m : Mem) : CVal → Value → Prop
   | .addr none _, .ptr q => ExposedPtr m q
   | _, _ => True
 
-/-- The folding of an address constant with no object (§6.6p9) takes no
-member (§6.5.2.3p3) past the end of the address space: the core takes the
-address of a member modulo the address space (`Interp.memberPtr`), the
-elaborator does not. -/
-def NoWrap (dm : DataModel) (tenv : TypeEnv) (static : Ident → Bool) : Expr → Prop
-  | .member e k tag f => NoWrap dm tenv static e ∧
-      ∀ off o t, constAddr dm tenv static e = some (none, off) →
-        memberOffset? tenv k tag f = some (o, t) → off + o < ptrMod dm
-  | .deref e | .addrOf e | .decay e | .unop _ _ e | .lnot e | .cast _ _ e =>
-    NoWrap dm tenv static e
-  | .binop _ _ a b | .cmp _ _ a b | .ptrAdd _ a b | .logAnd a b | .logOr a b =>
-    NoWrap dm tenv static a ∧ NoWrap dm tenv static b
-  | .cond c a b => NoWrap dm tenv static c ∧ NoWrap dm tenv static a ∧ NoWrap dm tenv static b
-  | _ => True
-
 theorem truth_cval {B : Type} {ctx : Ctx B} {c : CVal} {w : Value} {t b : Bool} {m m' : Mem}
     (hc : CValIs ctx c w) (ht : c.truth = some t) (h : truth w m = .ok (b, m')) :
     b = t ∧ m' = m := by
@@ -424,20 +407,20 @@ variable {dm : DataModel} {tenv : TypeEnv} {static : Ident → Bool} {ctx : Ctx 
 /-- The conclusion for an rvalue. -/
 def RvOk (dm : DataModel) (tenv : TypeEnv) (static : Ident → Bool) (ctx : Ctx Stmt) (env : Env)
     (fuel : Nat) : Prop :=
-  ∀ e c w m m', NoWrap dm tenv static e → Elab.constVal dm tenv static e = some c →
+  ∀ e c w m m', Elab.constVal dm tenv static e = some c →
     evalRv ctx env fuel e m = .ok (w, m') → m' = m ∧ CValIs ctx c w ∧ CExp m c w
 
 /-- The conclusion for an lvalue. -/
 def LvOk (dm : DataModel) (tenv : TypeEnv) (static : Ident → Bool) (ctx : Ctx Stmt) (env : Env)
     (fuel : Nat) : Prop :=
-  ∀ e b off p m m', NoWrap dm tenv static e → constAddr dm tenv static e = some (b, off) →
+  ∀ e b off p m m', constAddr dm tenv static e = some (b, off) →
     evalLv ctx env fuel e m = .ok (p, m') →
       m' = m ∧ CValIs ctx (.addr b off) (.ptr p) ∧ CExp m (.addr b off) (.ptr p)
 
 theorem lv_ok (hdm : ctx.dm = dm) (hte : ctx.tenv = tenv) (hst : ∀ x, static x = true → env.lookup x = none)
     {n : Nat} (hR : RvOk dm tenv static ctx env n) (hL : LvOk dm tenv static ctx env n) :
     LvOk dm tenv static ctx env (n + 1) := by
-  intro e b off p m m' hnw hc he
+  intro e b off p m m' hc he
   cases e with
   | var x =>
     simp only [constAddr] at hc
@@ -460,30 +443,36 @@ theorem lv_ok (hdm : ctx.dm = dm) (hte : ctx.tenv = tenv) (hst : ∀ x, static x
       simp only [evalLv, st_bind_ok, act_ok] at he
       obtain ⟨v, m1, hv1, hp⟩ := he
       obtain ⟨rfl, rfl⟩ := asPtr_ok hp
-      exact hR e _ _ m _ hnw hv hv1
+      exact hR e _ _ m _ hv hv1
     · cases hc
   | member e k tag f =>
     simp only [constAddr] at hc
     split at hc
-    · rename_i b' off' o t ha ho
+    · rename_i off' o t ha ho
       cases hc
       simp only [evalLv, st_bind_ok, act_ok] at he
       obtain ⟨q, m1, hq, hp⟩ := he
       obtain ⟨o', t', ho', rfl, rfl⟩ := memberPtr_ok hp
       rw [hte, ho] at ho'
       cases ho'
-      obtain ⟨rfl, ih, hx⟩ := hL e b off' q m _ hnw.1 ha hq
+      obtain ⟨rfl, ih, hx⟩ := hL e none off' q m _ ha hq
+      refine ⟨rfl, ?_⟩
+      obtain ⟨q', hq', hqa⟩ := ih
+      cases hq'
+      refine ⟨⟨_, rfl, ?_⟩, fun id h => hx id h⟩
+      simp only [Int.natCast_emod, Int.natCast_add, Int.natCast_pow, hqa, hdm]
+      rfl
+    · rename_i b' off' o t hn ha ho
+      cases hc
+      simp only [evalLv, st_bind_ok, act_ok] at he
+      obtain ⟨q, m1, hq, hp⟩ := he
+      obtain ⟨o', t', ho', rfl, rfl⟩ := memberPtr_ok hp
+      rw [hte, ho] at ho'
+      cases ho'
+      obtain ⟨rfl, ih, hx⟩ := hL e b off' q m _ ha hq
       refine ⟨rfl, ?_⟩
       cases b with
-      | none =>
-        obtain ⟨q', hq', hqa⟩ := ih
-        cases hq'
-        have hw := hnw.2 off' o t ha ho
-        rw [← hdm, ← hqa] at hw
-        have hlt := nat_lt_ptrMod hw
-        refine ⟨⟨_, rfl, ?_⟩, fun id h => hx id h⟩
-        simp only [Nat.mod_eq_of_lt hlt]
-        omega
+      | none => simp_all
       | some x =>
         obtain ⟨p0, q', hl, hq', hpv, hqa⟩ := ih
         cases hq'
@@ -501,7 +490,7 @@ theorem rv_ok (hdm : ctx.dm = dm) (hte : ctx.tenv = tenv)
     (hfp : ∀ f, f.startsWith Fp.pre = true → ctx.funPtrs.lookup f = none)
     {n : Nat} (hR : RvOk dm tenv static ctx env n) (hL : LvOk dm tenv static ctx env n) :
     RvOk dm tenv static ctx env (n + 1) := by
-  intro e c w m m' hnw hc he
+  intro e c w m m' hc he
   cases e with
   | intConst k v =>
     simp only [Elab.constVal] at hc
@@ -524,13 +513,13 @@ theorem rv_ok (hdm : ctx.dm = dm) (hte : ctx.tenv = tenv)
     obtain ⟨⟨b, off⟩, ha, rfl⟩ := Option.map_eq_some_iff.mp hc
     simp only [evalRv, st_bind_ok, st_pure_ok] at he
     obtain ⟨p, m1, hp, rfl, rfl⟩ := he
-    exact hL e b off p m _ hnw ha hp
+    exact hL e b off p m _ ha hp
   | decay e =>
     simp only [Elab.constVal] at hc
     obtain ⟨⟨b, off⟩, ha, rfl⟩ := Option.map_eq_some_iff.mp hc
     simp only [evalRv, st_bind_ok, st_pure_ok] at he
     obtain ⟨p, m1, hp, rfl, rfl⟩ := he
-    exact hL e b off p m _ hnw ha hp
+    exact hL e b off p m _ ha hp
   | funcAddr f =>
     simp only [Elab.constVal, Option.some.injEq] at hc
     subst hc
@@ -545,7 +534,7 @@ theorem rv_ok (hdm : ctx.dm = dm) (hte : ctx.tenv = tenv)
     · rename_i k' v hv
       simp only [evalRv, st_bind_ok, act_ok] at he
       obtain ⟨v1, m1, h1, h2⟩ := he
-      obtain ⟨rfl, rfl, -⟩ := hR e _ _ m _ hnw hv h1
+      obtain ⟨rfl, rfl, -⟩ := hR e _ _ m _ hv h1
       unfold unopVal at h2
       simp only [st_bind_ok] at h2
       obtain ⟨x, m2, hx, h3⟩ := h2
@@ -574,7 +563,7 @@ theorem rv_ok (hdm : ctx.dm = dm) (hte : ctx.tenv = tenv)
       obtain ⟨c1, hv, ht⟩ := Option.bind_eq_some_iff.mp ht
       simp only [evalRv, st_bind_ok, act_ok] at he
       obtain ⟨v1, m1, h1, h2⟩ := he
-      obtain ⟨rfl, hc1, -⟩ := hR e _ _ m _ hnw hv h1
+      obtain ⟨rfl, hc1, -⟩ := hR e _ _ m _ hv h1
       unfold lnotVal at h2
       simp only [st_bind_ok, st_pure_ok] at h2
       obtain ⟨b, m2, hb, rfl, rfl⟩ := h2
@@ -588,10 +577,10 @@ theorem rv_ok (hdm : ctx.dm = dm) (hte : ctx.tenv = tenv)
     · rename_i k1 x k2 y ha hb
       simp only [evalRv, st_bind_ok, act_ok] at he
       obtain ⟨v1, m1, h1, x', m2, hx, v2, m3, h2, h3⟩ := he
-      obtain ⟨rfl, rfl, -⟩ := hR a _ _ m _ hnw.1 ha h1
+      obtain ⟨rfl, rfl, -⟩ := hR a _ _ m _ ha h1
       obtain ⟨hk, rfl⟩ := asIntOf_ok hx
       cases hk
-      obtain ⟨rfl, rfl, -⟩ := hR b _ _ _ _ hnw.2 hb h2
+      obtain ⟨rfl, rfl, -⟩ := hR b _ _ _ _ hb h2
       unfold binopVal at h3
       simp only [st_bind_ok, liftUB_ok, st_pure_ok] at h3
       obtain ⟨y', m4, hy, z, m5, ⟨hz, rfl⟩, rfl, rfl⟩ := h3
@@ -616,10 +605,10 @@ theorem rv_ok (hdm : ctx.dm = dm) (hte : ctx.tenv = tenv)
       cases hc
       simp only [evalRv, st_bind_ok, act_ok] at he
       obtain ⟨v1, m1, h1, x', m2, hx, v2, m3, h2, h3⟩ := he
-      obtain ⟨rfl, rfl, -⟩ := hR a _ _ m _ hnw.1 ha h1
+      obtain ⟨rfl, rfl, -⟩ := hR a _ _ m _ ha h1
       obtain ⟨hk, rfl⟩ := asIntOf_ok hx
       cases hk
-      obtain ⟨rfl, rfl, -⟩ := hR b _ _ _ _ hnw.2 hb h2
+      obtain ⟨rfl, rfl, -⟩ := hR b _ _ _ _ hb h2
       unfold cmpVal at h3
       simp only [st_bind_ok, st_pure_ok] at h3
       obtain ⟨y', m4, hy, rfl, rfl⟩ := h3
@@ -634,9 +623,9 @@ theorem rv_ok (hdm : ctx.dm = dm) (hte : ctx.tenv = tenv)
       cases hc
       simp only [evalRv, st_bind_ok, act_ok] at he
       obtain ⟨v1, m1, h1, q, m2, hq, v2, m3, h2, h3⟩ := he
-      obtain ⟨rfl, ih1, hx1⟩ := hR a _ _ m _ hnw.1 ha h1
+      obtain ⟨rfl, ih1, hx1⟩ := hR a _ _ m _ ha h1
       obtain ⟨rfl, rfl⟩ := asPtr_ok hq
-      obtain ⟨rfl, rfl, -⟩ := hR b _ _ _ _ hnw.2 hb h2
+      obtain ⟨rfl, rfl, -⟩ := hR b _ _ _ _ hb h2
       obtain ⟨k', n', s', al', r, hv, hs', hr, rfl, rfl⟩ := ptrAddVal_ok h3
       cases hv
       rw [hdm, hte, hs] at hs'
@@ -661,12 +650,12 @@ theorem rv_ok (hdm : ctx.dm = dm) (hte : ctx.tenv = tenv)
     split at hc
     · rename_i k k' x hv
       cases hc
-      obtain ⟨rfl, rfl, -⟩ := hR e _ _ m _ hnw hv h1
+      obtain ⟨rfl, rfl, -⟩ := hR e _ _ m _ hv h1
       obtain ⟨rfl, rfl⟩ := castVal_int_int h2
       rw [hdm]
       exact ⟨rfl, rfl, trivial⟩
     · rename_i k off hv
-      obtain ⟨rfl, ⟨q, rfl, hqa⟩, hx⟩ := hR e _ _ m _ hnw hv h1
+      obtain ⟨rfl, ⟨q, rfl, hqa⟩, hx⟩ := hR e _ _ m _ hv h1
       obtain ⟨rfl, hb, hnb⟩ := castVal_int_ptr hx h2
       split at hc
       · rename_i hk
@@ -687,13 +676,13 @@ theorem rv_ok (hdm : ctx.dm = dm) (hte : ctx.tenv = tenv)
         · cases hc
     · rename_i q t k x hv
       cases hc
-      obtain ⟨rfl, rfl, -⟩ := hR e _ _ m _ hnw hv h1
+      obtain ⟨rfl, rfl, -⟩ := hR e _ _ m _ hv h1
       obtain ⟨rfl, rfl⟩ := castVal_ptr_int h2
       refine ⟨rfl, ⟨_, rfl, ?_⟩, fun id h => intToPtr_exposed h⟩
       rw [intToPtr_addr, ← convert_sizeKind hsz, hdm]
     · rename_i q t b off hv
       cases hc
-      obtain ⟨rfl, ih, hx⟩ := hR e _ _ m _ hnw hv h1
+      obtain ⟨rfl, ih, hx⟩ := hR e _ _ m _ hv h1
       obtain ⟨q', rfl⟩ := ih.ptr
       obtain ⟨rfl, rfl⟩ := castVal_ptr_ptr h2
       exact ⟨rfl, ih, hx⟩
@@ -706,20 +695,20 @@ theorem rv_ok (hdm : ctx.dm = dm) (hte : ctx.tenv = tenv)
     · rename_i ha
       cases hc
       obtain ⟨c1, hc1, ht⟩ := Option.bind_eq_some_iff.mp ha
-      obtain ⟨rfl, ih1, -⟩ := hR a c1 v1 m _ hnw.1 hc1 h1
+      obtain ⟨rfl, ih1, -⟩ := hR a c1 v1 m _ hc1 h1
       obtain ⟨rfl, rfl⟩ := truth_cval ih1 ht ht1
       simp only [Bool.false_eq_true, ↓reduceIte, st_pure_ok] at h3
       obtain ⟨rfl, rfl⟩ := h3
       exact ⟨rfl, rfl, trivial⟩
     · rename_i ha
       obtain ⟨c1, hc1, ht⟩ := Option.bind_eq_some_iff.mp ha
-      obtain ⟨rfl, ih1, -⟩ := hR a c1 v1 m _ hnw.1 hc1 h1
+      obtain ⟨rfl, ih1, -⟩ := hR a c1 v1 m _ hc1 h1
       obtain ⟨rfl, rfl⟩ := truth_cval ih1 ht ht1
       simp only [↓reduceIte, st_bind_ok, act_ok] at h3
       obtain ⟨v2, m3, h2, h4⟩ := h3
       obtain ⟨t2, hb, rfl⟩ := Option.map_eq_some_iff.mp hc
       obtain ⟨c2, hc2, ht2⟩ := Option.bind_eq_some_iff.mp hb
-      obtain ⟨rfl, ih2, -⟩ := hR b c2 v2 _ _ hnw.2 hc2 h2
+      obtain ⟨rfl, ih2, -⟩ := hR b c2 v2 _ _ hc2 h2
       unfold truthVal at h4
       simp only [st_bind_ok, st_pure_ok] at h4
       obtain ⟨t3, m4, ht3, rfl, rfl⟩ := h4
@@ -734,20 +723,20 @@ theorem rv_ok (hdm : ctx.dm = dm) (hte : ctx.tenv = tenv)
     · rename_i ha
       cases hc
       obtain ⟨c1, hc1, ht⟩ := Option.bind_eq_some_iff.mp ha
-      obtain ⟨rfl, ih1, -⟩ := hR a c1 v1 m _ hnw.1 hc1 h1
+      obtain ⟨rfl, ih1, -⟩ := hR a c1 v1 m _ hc1 h1
       obtain ⟨rfl, rfl⟩ := truth_cval ih1 ht ht1
       simp only [↓reduceIte, st_pure_ok] at h3
       obtain ⟨rfl, rfl⟩ := h3
       exact ⟨rfl, rfl, trivial⟩
     · rename_i ha
       obtain ⟨c1, hc1, ht⟩ := Option.bind_eq_some_iff.mp ha
-      obtain ⟨rfl, ih1, -⟩ := hR a c1 v1 m _ hnw.1 hc1 h1
+      obtain ⟨rfl, ih1, -⟩ := hR a c1 v1 m _ hc1 h1
       obtain ⟨rfl, rfl⟩ := truth_cval ih1 ht ht1
       simp only [Bool.false_eq_true, ↓reduceIte, st_bind_ok, act_ok] at h3
       obtain ⟨v2, m3, h2, h4⟩ := h3
       obtain ⟨t2, hb, rfl⟩ := Option.map_eq_some_iff.mp hc
       obtain ⟨c2, hc2, ht2⟩ := Option.bind_eq_some_iff.mp hb
-      obtain ⟨rfl, ih2, -⟩ := hR b c2 v2 _ _ hnw.2 hc2 h2
+      obtain ⟨rfl, ih2, -⟩ := hR b c2 v2 _ _ hc2 h2
       unfold truthVal at h4
       simp only [st_bind_ok, st_pure_ok] at h4
       obtain ⟨t3, m4, ht3, rfl, rfl⟩ := h4
@@ -761,16 +750,16 @@ theorem rv_ok (hdm : ctx.dm = dm) (hte : ctx.tenv = tenv)
     split at hc
     · rename_i hcc
       obtain ⟨c1, hc1, ht⟩ := Option.bind_eq_some_iff.mp hcc
-      obtain ⟨rfl, ih1, -⟩ := hR cc c1 v1 m _ hnw.1 hc1 h1
+      obtain ⟨rfl, ih1, -⟩ := hR cc c1 v1 m _ hc1 h1
       obtain ⟨rfl, rfl⟩ := truth_cval ih1 ht ht1
       simp only [↓reduceIte] at h3
-      exact hR a c w _ _ hnw.2.1 hc h3
+      exact hR a c w _ _ hc h3
     · rename_i hcc
       obtain ⟨c1, hc1, ht⟩ := Option.bind_eq_some_iff.mp hcc
-      obtain ⟨rfl, ih1, -⟩ := hR cc c1 v1 m _ hnw.1 hc1 h1
+      obtain ⟨rfl, ih1, -⟩ := hR cc c1 v1 m _ hc1 h1
       obtain ⟨rfl, rfl⟩ := truth_cval ih1 ht ht1
       simp only [Bool.false_eq_true, ↓reduceIte] at h3
-      exact hR b c w _ _ hnw.2.2 hc h3
+      exact hR b c w _ _ hc h3
     · cases hc
   | call fty f args =>
     cases f
@@ -798,8 +787,8 @@ theorem const_ok (hdm : ctx.dm = dm) (hte : ctx.tenv = tenv)
     (hgf : ∀ x p, ctx.funPtrs.lookup x = some p → ctx.globals.lookup x = none)
     (hfp : ∀ f, f.startsWith Fp.pre = true → ctx.funPtrs.lookup f = none) :
     ∀ fuel, RvOk dm tenv static ctx env fuel ∧ LvOk dm tenv static ctx env fuel
-  | 0 => ⟨fun _ _ _ _ _ _ _ he => by simp [evalRv, throw_ok] at he,
-      fun _ _ _ _ _ _ _ _ he => by simp [evalLv, throw_ok] at he⟩
+  | 0 => ⟨fun _ _ _ _ _ _ he => by simp [evalRv, throw_ok] at he,
+      fun _ _ _ _ _ _ _ he => by simp [evalLv, throw_ok] at he⟩
   | n + 1 =>
     have ih := const_ok hdm hte hsz hst hgf hfp n
     ⟨rv_ok hdm hte hsz hgf hfp ih.1 ih.2, lv_ok hdm hte hst ih.1 ih.2⟩
@@ -814,20 +803,17 @@ the layouts; `size_t` has the size of `unsigned long` (both targets,
 `sizeKind_lp64`, `sizeKind_ilp32`); the identifiers the elaborator takes
 to have static storage duration are not local variables; no function is
 also an object with static storage duration; the floating operations the
-elaborator folds are not functions of the program; and no member of an
-address constant with no object passes the end of the address space
-(`NoWrap`). -/
+elaborator folds are not functions of the program. -/
 theorem constVal_eval (hdm : ctx.dm = dm) (hte : ctx.tenv = tenv)
     (hsz : dm.sizeOf (sizeKind dm) = dm.sizeofLong)
     (hst : ∀ x, static x = true → env.lookup x = none)
     (hgf : ∀ x p, ctx.funPtrs.lookup x = some p → ctx.globals.lookup x = none)
     (hfp : ∀ f, f.startsWith Fp.pre = true → ctx.funPtrs.lookup f = none)
     {fuel : Nat} {e : Expr} {c : CVal} {w : Value} {m m' : Mem}
-    (hnw : NoWrap dm tenv static e)
     (h : Elab.constVal dm tenv static e = some c)
     (he : evalRv ctx env fuel e m = .ok (w, m')) :
     m' = m ∧ CValIs ctx c w :=
-  let r := (const_ok hdm hte hsz hst hgf hfp fuel).1 e c w m m' hnw h he
+  let r := (const_ok hdm hte hsz hst hgf hfp fuel).1 e c w m m' h he
   ⟨r.1, r.2.1⟩
 
 /-- The address an lvalue of a constant expression designates
@@ -838,11 +824,10 @@ theorem constAddr_eval (hdm : ctx.dm = dm) (hte : ctx.tenv = tenv)
     (hgf : ∀ x p, ctx.funPtrs.lookup x = some p → ctx.globals.lookup x = none)
     (hfp : ∀ f, f.startsWith Fp.pre = true → ctx.funPtrs.lookup f = none)
     {fuel : Nat} {e : Expr} {b : Option Ident} {off : Int} {p : Pointer} {m m' : Mem}
-    (hnw : NoWrap dm tenv static e)
     (h : constAddr dm tenv static e = some (b, off))
     (he : evalLv ctx env fuel e m = .ok (p, m')) :
     m' = m ∧ CValIs ctx (.addr b off) (.ptr p) :=
-  let r := (const_ok hdm hte hsz hst hgf hfp fuel).2 e b off p m m' hnw h he
+  let r := (const_ok hdm hte hsz hst hgf hfp fuel).2 e b off p m m' h he
   ⟨r.1, r.2.1⟩
 
 end

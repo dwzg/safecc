@@ -9,6 +9,7 @@ import safecc.Front.Sem.ElabPStmt
 import safecc.Front.Sem.ElabLStmt
 import safecc.Front.Sem.Fun
 import safecc.Front.Parse
+import safecc.Front.Elab.Link
 
 /-!
 # The surface semantics of integer expressions and assignments
@@ -970,5 +971,25 @@ def lunitOf (src : String) : Option (List String) :=
 #guard lunitOf "int g(int); int main(void) { return g(1); } int g(int x) { return x; }" == none
 -- casts are outside the fragment
 #guard lunitOf "int main(void) { long s = 1; return (int)s; }" == none
+
+/-! ## Constant initializers (`Elab.constVal`, `constVal_eval`) -/
+
+/-- The integer items of the constant initializer of the first object of
+a source text, each with its offset. -/
+def initOf (src : String) : Option (List (Nat × Int)) :=
+  match Id.run (safecc.Front.parseFile Target.rv64 (fun _ => (none : Option String)) "main.c"
+      (src ++ "\n")) with
+  | .ok tu => match Elab.elabUnit Target.rv64.dataModel tu with
+    | .ok (p, _) => p.globals.head?.map (·.init.filterMap fun | .int o _ v => some (o, v) | _ => none)
+    | .error _ => none
+  | .error _ => none
+
+-- the address of a member at an integer address is taken in the address
+-- space, as the core takes it: `&p->m` is address 0 here, so `!` gives 1
+#guard initOf "struct s { char a; char m; };
+  int x = !&((struct s *)(unsigned long)-1)->m; int main(void) { return x; }" == some [(0, 1)]
+#guard initOf "struct s { char a; char m; };
+  unsigned long x = (unsigned long)&((struct s *)0)->m; int main(void) { return 0; }"
+  == some [(0, 1)]
 
 end SemTests

@@ -468,7 +468,10 @@ def constAddr (dm : DataModel) (tenv : TypeEnv) (static : Ident → Bool) :
     | some (.addr b off) => some (b, off)
     | _ => none
   | .member e k tag f =>
+    -- the address of a member of an object at an integer address is taken
+    -- in the address space, as the core takes it (`Interp.memberPtr`)
     match constAddr dm tenv static e, memberOffset? tenv k tag f with
+    | some (none, off), some (o, _) => some (none, (off + o) % 2 ^ (8 * dm.sizeofPointer))
     | some (b, off), some (o, _) => some (b, off + o)
     | _, _ => none
   | _ => none
