@@ -168,6 +168,23 @@ def shownName (s : St) (c : Ident) : String :=
                    then ".u".intercalate rest.reverse else c
     | [] => c
 
+/-- §6.9.2p2 and EXAMPLE 2 of §6.9.2p5: an object of array type of unknown
+size that has only tentative definitions, with external linkage, is
+defined as if with the initializer `{ 0 }`, so its array has one element. -/
+def completeTentative (d : GlobalObj) : GlobalObj :=
+  match d.ty.ty with
+  | .array e 0 =>
+    if d.tentative && d.init.isNone && !d.internal && d.cty.isNone then
+      { d with ty := { d.ty with ty := .array e 1 } } else d
+  | _ => d
+
+theorem completeTentative_sized {dm : DataModel} {env : TypeEnv} {d : GlobalObj}
+    (h : (sizeAlign dm env d.ty.ty).isSome = true) : completeTentative d = d := by
+  unfold completeTentative
+  split
+  · rename_i e h0; rw [h0] at h; simp [sizeAlign] at h
+  · rfl
+
 /-- The program of the translation units that were elaborated
 (translation phase 8, §5.1.1.2), and the functions for floating
 arithmetic that it calls. -/
@@ -245,7 +262,10 @@ def link (s : St) : Except String (Program × List String) := do
     -- §6.9p5: one definition; a tentative definition is one (§6.9.2p2)
     match group.filter fun g => g.init.isSome || g.tentative with
     | [] => if s.refs.contains o.name then throw s!"the object '{x}' is used but not defined"
-    | [d] =>
+    | [d₀] =>
+      -- §6.9.2p2, EXAMPLE 2 of §6.9.2p5: an array of unknown size that is
+      -- only tentatively defined, with external linkage, has one element
+      let d := completeTentative d₀
       if (sizeAlign dm s.tenv d.ty.ty).isNone then
         throw s!"the object '{x}' has the incomplete type {d.ty.ty} (C17 6.9.2p3)"
       -- §6.7.5p7: a declaration has the alignment specifier of the definition, or none

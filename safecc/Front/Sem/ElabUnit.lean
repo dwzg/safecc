@@ -2270,7 +2270,7 @@ theorem link_okG {s : Elab.St} {prog : Program} {used : List String} (hm : s.mul
     obtain ⟨h1, h2, h3⟩ := hob o ho
     have h3' : sizeAlign s.dm s.tenv o.ty.ty ≠ none := by
       intro h0; rw [h0] at h3; cases h3
-    simp [h1, h2, h3', pure, Except.pure, List.filter, globalOf])] at he
+    simp [h1, h2, h3', completeTentative_sized h3, pure, Except.pure, List.filter, globalOf])] at he
   have hk : ∀ g ∈ s.funSigs.toList,
       (s.funSigs.toList.foldl (fun b f => (f.name, f.unit) :: b) []).contains (g.name, g.unit) =
         true := by
