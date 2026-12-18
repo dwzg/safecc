@@ -110,7 +110,7 @@ theorem elabFun_state (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarato
       T = .function ret (params.map (·.2)) false ∧ s' = { s0 with links := lk, funSigs := sigs })
     (hfs : ∀ n, s0.funSigs.any (·.name == n) = true → sigs.any (·.name == n) = true)
     (he : elabFun specs d [] body s0 = .ok ((), s1))
-    {ctx : Ctx Stmt} {call' : String → List SV → Mem → Except Err (SV × Mem)} {p : Pointer}
+    {ctx : Ctx Stmt} {call' : String → List SV → Mem → Except Err (Option SV × Mem)} {p : Pointer}
     (hc : ctx.dm = dm) (ha : PAgrees dm { σ0 with call := call' } s0 ctx [])
     (hfo : FileObjs σ0 s0) (hcp : ctx.funPtrs.lookup x = some p)
     (hcall : CallOk s0.dm ctx (coreFunType ret (params.map (·.2)) false) p ret (params.map (·.2))
@@ -128,12 +128,12 @@ theorem elabFun_state (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarato
   unfold elabFun at he
   simp only [bind, StateT.bind, Except.bind] at he
   obtain ⟨⟨info, sa⟩, h1, he⟩ := bind_ok.1 he
-  obtain ⟨rfl, rfl⟩ := elabSpecs_lbase hb ht h1
+  obtain ⟨rfl, rfl⟩ := elabSpecs_ret hb ht h1
   simp only [stripIdents_fun hid] at he
   esimp he
   obtain ⟨⟨di, sb⟩, h2, he⟩ := bind_ok.1 he
   obtain ⟨rfl, rfl⟩ := elabDeclarator_fun hb hpt hps ht h2
-  have hsc : scalarTy (ptrDecl (t0, false) ptrs).1 = true := by
+  have hsc : (scalarTy (ptrDecl (t0, false) ptrs).1 || (ptrDecl (t0, false) ptrs).1 == .void) = true := by
     simp only [lfunOk, Bool.and_eq_true] at hok; exact hok.1.1.1.1
   have key : ∃ (ps : List (Ident × CType)) (u9 : List Ident) (i9 : List (List (String × Binding)))
       (r9 : List Ident) (css : List Stmt) (sQ : Elab.St) (fd : FunDef) (sigs' : Array FunSig),
@@ -149,9 +149,10 @@ theorem elabFun_state (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarato
       s1.flex = sQ.flex ∧ s1.memberQuals = sQ.memberQuals ∧ s1.tags = sQ.tags.tail ∧
       s1.ids = sQ.ids.tail ∧ s1.coreTags = sQ.coreTags ∧ s1.tagNext = sQ.tagNext := by
     generalize (ptrDecl (t0, false) ptrs).1 = ret at he hsc hok hdf ⊢
-    cases ret <;> simp only [scalarTy, Bool.false_eq_true] at hsc <;> esimp he <;>
-    · rw [isComplete_scalar rfl] at he
-      esimp he
+    cases ret <;> simp only [scalarTy, Bool.false_or, beq_self_eq_true,
+      reduceCtorEq, beq_iff_eq] at hsc <;> esimp he <;>
+    · try rw [isComplete_scalar rfl] at he
+      try esimp he
       obtain ⟨⟨u, sc⟩, h3, he⟩ := bind_ok.1 he
       cases checkFree_ok h3
       obtain ⟨⟨c, sd⟩, h4, he⟩ := bind_ok.1 he
@@ -621,7 +622,7 @@ theorem elabDecl_file {st : String → Option (CompositeKind × String)} {dcl : 
 core function with a prototype, at a pointer `ctx` gives its name
 (§6.5.2.2p5, p10, §6.9.1p11). -/
 def CallsAt (dm : DataModel) (FS : List (String × LFun)) (ctx : Ctx Stmt)
-    (call' : String → List SV → Mem → Except Err (SV × Mem)) : Prop :=
+    (call' : String → List SV → Mem → Except Err (Option SV × Mem)) : Prop :=
   ∀ g f, FS.lookup g = some f → ∃ p, ctx.funPtrs.lookup g = some p ∧
     CallOk dm ctx (Elab.coreFunType f.ret f.tys false) p f.ret f.tys (call' g)
 
@@ -639,7 +640,7 @@ environment of the function, where the calls compute what `call'` says. -/
 def FunOk (dm : DataModel) (ptrs : String → Pointer) (FS : List (String × LFun))
     (OS : List LObj) (fd : FunDef) (f : LFun) : Prop :=
   fd.ret = f.ret ∧ fd.params.map (·.2) = f.tys ∧ (fd.params.map (·.1)).Nodup ∧
-    ∀ (ctx : Ctx Stmt) (call' : String → List SV → Mem → Except Err (SV × Mem)),
+    ∀ (ctx : Ctx Stmt) (call' : String → List SV → Mem → Except Err (Option SV × Mem)),
       ctx.dm = dm → ctx.tenv = f.σ.tags → GlobalsAt ptrs OS ctx → CallsAt dm FS ctx call' →
       ∀ qs : List Pointer, qs.length = f.params.length →
         AgreeL dm (f.env call' qs) .int ctx (benv fd.params qs []) fd.body (.compound f.body)
@@ -914,7 +915,7 @@ theorem LinkSigs.old {σ : PEnv} {pre pre' : List (String × LFun)}
 
 /-- The meaning of the calls in the scope of the identifiers at file
 scope, outside a function: no call returns (`PEnv.call`). -/
-def noCall : String → List SV → Mem → Except Err (SV × Mem) := ({ ids := fun _ => none } : PEnv).call
+def noCall : String → List SV → Mem → Except Err (Option SV × Mem) := ({ ids := fun _ => none } : PEnv).call
 
 /-- The identifiers `σ` in scope at file scope agree with the
 elaborator's state `s`, of a translation unit of the program `FS` whose
@@ -946,7 +947,7 @@ variable {ptrs : String → Pointer} {FS : List (String × LFun)} {OS : List LOb
 /-- The identifiers in scope agree with the elaborator's scopes, with
 the calls computing what `call'` says. -/
 theorem UScope.pagrees {σ : PEnv} {s : Elab.St} {ctx : Ctx Stmt}
-    {call' : String → List SV → Mem → Except Err (SV × Mem)} (h : UScope dm ptrs FS OS σ s)
+    {call' : String → List SV → Mem → Except Err (Option SV × Mem)} (h : UScope dm ptrs FS OS σ s)
     (ht : ctx.tenv = σ.tags) (hcs : CallsAt dm FS ctx call') (hg : GlobalsAt ptrs OS ctx) :
     PAgrees dm { σ with ret := s.ret, call := call' } s ctx [] := by
   refine ⟨h.edm, h.guard, fun y t c p hy _ => ?_, fun y v hy => ?_,
@@ -2353,7 +2354,7 @@ theorem elabUnit_progG (hs : PSane dm) {tu : Ast.TransUnit} {fs : List (String �
     ∃ funs : List FunDef, funs.map (·.name) = fs.map (·.1) ∧
     (∀ fd ∈ funs, ∃ f, fs.lookup fd.name = some f ∧ fd.ret = f.ret ∧
       fd.params.map (·.2) = f.tys ∧ (fd.params.map (·.1)).Nodup ∧
-      ∀ (ctx : Ctx Stmt) (call' : String → List SV → Mem → Except Err (SV × Mem)),
+      ∀ (ctx : Ctx Stmt) (call' : String → List SV → Mem → Except Err (Option SV × Mem)),
         ctx.dm = dm → ctx.tenv = E → GlobalsAt ptrs os ctx →
         (∀ g f', fs.lookup g = some f' → ∃ p, ctx.funPtrs.lookup g = some p ∧
           CallOk dm ctx (Elab.coreFunType f'.ret f'.tys false) p f'.ret f'.tys (call' g)) →
@@ -2463,7 +2464,7 @@ theorem elabUnit_progG (hs : PSane dm) {tu : Ast.TransUnit} {fs : List (String �
   rw [hg2] at hlm
   have hfs : ∀ fd ∈ s0.funs.toList, ∃ f, fs.lookup fd.name = some f ∧ fd.ret = f.ret ∧
       fd.params.map (·.2) = f.tys ∧ (fd.params.map (·.1)).Nodup ∧
-      ∀ (ctx : Ctx Stmt) (call' : String → List SV → Mem → Except Err (SV × Mem)),
+      ∀ (ctx : Ctx Stmt) (call' : String → List SV → Mem → Except Err (Option SV × Mem)),
         ctx.dm = dm → ctx.tenv = σ'.tags → GlobalsAt ptrs os ctx →
         (∀ g f', fs.lookup g = some f' → ∃ p, ctx.funPtrs.lookup g = some p ∧
           CallOk dm ctx (Elab.coreFunType f'.ret f'.tys false) p f'.ret f'.tys (call' g)) →
@@ -2521,7 +2522,7 @@ theorem elabUnit_prog (hs : PSane dm) {tu : Ast.TransUnit} {fs : List (String ×
     (∃ f, fs.lookup "main" = some f ∧ f.ret = .int .int ∧ f.params = []) ∧
     ∀ fd ∈ prog.funs, ∃ f, fs.lookup fd.name = some f ∧ fd.ret = f.ret ∧
       fd.params.map (·.2) = f.tys ∧ (fd.params.map (·.1)).Nodup ∧
-      ∀ (ctx : Ctx Stmt) (call' : String → List SV → Mem → Except Err (SV × Mem)),
+      ∀ (ctx : Ctx Stmt) (call' : String → List SV → Mem → Except Err (Option SV × Mem)),
         ctx.dm = dm → ctx.tenv = E → GlobalsAt ptrs os ctx →
         (∀ g f', fs.lookup g = some f' → ∃ p, ctx.funPtrs.lookup g = some p ∧
           CallOk dm ctx (Elab.coreFunType f'.ret f'.tys false) p f'.ret f'.tys (call' g)) →
@@ -2558,7 +2559,7 @@ theorem elabUnit_funs (hs : PSane dm) {tu : Ast.TransUnit} {fs : List (String ×
     (∃ f, fs.lookup "main" = some f ∧ f.ret = .int .int ∧ f.params = []) ∧
     ∀ fd ∈ prog.funs, ∃ f, fs.lookup fd.name = some f ∧ fd.ret = f.ret ∧
       fd.params.map (·.2) = f.tys ∧ (fd.params.map (·.1)).Nodup ∧
-      ∀ (ctx : Ctx Stmt) (call' : String → List SV → Mem → Except Err (SV × Mem)),
+      ∀ (ctx : Ctx Stmt) (call' : String → List SV → Mem → Except Err (Option SV × Mem)),
         ctx.dm = dm → ctx.tenv = E →
         (∀ g f', fs.lookup g = some f' → ∃ p, ctx.funPtrs.lookup g = some p ∧
           CallOk dm ctx (Elab.coreFunType f'.ret f'.tys false) p f'.ret f'.tys (call' g)) →

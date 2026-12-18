@@ -578,8 +578,8 @@ def σf : PEnv :=
       else if y == "at" then some (.fn "at" (.pointer {} (.int .int)) [.pointer {} (.int .int)])
       else σp.ids y
     call := fun g vs m => match g, vs with
-      | "add", [.int x, .int y] => .ok (.int (x + y), m)
-      | "at", [v] => .ok (v, m)
+      | "add", [.int x, .int y] => .ok (some (.int (x + y)), m)
+      | "at", [v] => .ok (some v, m)
       | _, _ => .error .unseq }
 
 def call (f : String) (args : List Ast.Expr) : Ast.Expr := .call (.ident f) args
@@ -1382,18 +1382,20 @@ example : (LProg.ofList [("main", mainEmpty)] 0).Returns dm default (Mem.empty 6
   refine ⟨0, fun _ _ _ => .error .unseq, mainEmpty, ⟨?_, rfl, ?_⟩⟩
   · intro _ _ _ _ h; cases h
   exact ⟨Nat.le_refl _, _, [], _, _, rfl, rfl,
-    .inr ⟨rfl, rfl, rfl, .run (.block rfl (.run .nil (.pass fun _ _ h => nomatch h)))
-      (.pass fun _ _ h => nomatch h)⟩, rfl⟩
+    .inr (.inr ⟨by simp [mainEmpty], .run (.block rfl (.run .nil (.pass fun _ _ h => nomatch h)))
+      (.pass fun _ _ h => nomatch h)⟩), rfl⟩
 
--- only `main` returns 0 there; another function returns no value whose
--- use is defined (§6.9.1p12): a call of it that returns ends with `return`
-example (call : String → List SV → Mem → Except Err (SV × Mem)) (f : LFun) (vs : List SV)
-    (m m' : Mem) (v : SV) (h : LCall dm (LProg.ofList [] 0) call "f" f vs m v m') :
+-- only `main` returns 0 there; another function returns no value, whose
+-- use is undefined (§6.9.1p12): a call of it that returns a value ends
+-- with `return`
+example (call : String → List SV → Mem → Except Err (Option SV × Mem)) (f : LFun) (vs : List SV)
+    (m m' : Mem) (v : SV) (h : LCall dm (LProg.ofList [] 0) call "f" f vs m (some v) m') :
     ∃ ps m2 m3, LRun dm (f.env call ps) m2 (.compound f.body) none
       (.jump (.ret (some (f.ret, v))) m3) := by
-  obtain ⟨-, -, ps, m2, m3, -, -, hr | ⟨he, -⟩, -⟩ := h
-  · exact ⟨ps, m2, m3, hr⟩
-  · exact absurd he (by decide)
+  obtain ⟨-, -, ps, m2, m3, -, -, ⟨w, hw, -, hr⟩ | ⟨he, -⟩ | ⟨he, -⟩, -⟩ := h
+  · cases hw; exact ⟨ps, m2, m3, hr⟩
+  · cases he
+  · simp at he
 -- the core program returns 0 there too, with or without parameters
 #guard lunitOf "int main(void) { int x = 1; }" == some ["main"]
 #guard coreRun "int main(void) { int x = 1; }" == some 0
@@ -1670,5 +1672,73 @@ example : ∃ m', LRun dm σp sm.1 (.compound [.decl 1 (.decl [.prim "char"]
 -- zero (§6.7.9p10, p21)
 #guard initOf "struct S { char s[4]; int n; } t = { \"ab\", 2 }; int main(void) { return 0; }"
   == some [(0, 97), (1, 98), (2, 0), (4, 2)]
+
+
+/-! ### Functions that return `void`, and the value of a call that reaches `}` -/
+
+/-- `σf` with the functions `void clr(void)`, which returns no value, and
+`int nov(void)`, which reaches its `}`: their calls have no value
+(§6.5.2.2p5, §6.9.1p12). -/
+def σv : PEnv :=
+  { σf with
+    ids := fun y =>
+      if y == "clr" then some (.fn "clr" .void [])
+      else if y == "nov" then some (.fn "nov" (.int .int) [])
+      else σf.ids y
+    call := fun g vs m => match g, vs with
+      | "clr", [] => .ok (none, m)
+      | "nov", [] => .ok (none, m)
+      | g, vs => σf.call g vs m }
+
+-- a call of a `void` function is no value of the fragment (§6.5.2.2p5),
+-- but may be evaluated for its side effects (§6.8.3p2), cast to `void`
+-- or not (§6.3.2.2p1)
+#guard (qty dm σv (call "clr" [])).isNone
+#guard peffOk dm σv (call "clr" [])
+#guard peffOk dm σv (cast (tn ["void"]) (call "clr" []))
+#guard peff dm σv sm.1 (call "clr" []) matches .ok _
+#guard peff dm σv sm.1 (cast (tn ["void"]) (call "clr" [])) matches .ok _
+-- with arguments that may be passed to its parameters (§6.5.2.2p2)
+#guard !peffOk dm σv (call "clr" [c 1])
+#guard !peffOk dm σv (bin .add (call "clr" []) (c 1))
+-- the value of a call of a function that reaches its `}` is undefined
+-- where it is used (§6.9.1p12), and the call is defined where it is not
+#guard qrunF (bin .add (call "add" [c 1, c 2]) (c 1)) matches some (.ok 4)
+#guard (match qval dm σv sm.1 (bin .add (call "nov" []) (c 1)) with
+  | .error (.ub .missingReturn) => true
+  | _ => false)
+#guard (match qval dm σv sm.1 (call "nov" []) with
+  | .error (.ub .missingReturn) => true
+  | _ => false)
+#guard peff dm σv sm.1 (call "nov" []) matches .ok _
+#guard peff dm σv sm.1 (cast (tn ["void"]) (call "nov" [])) matches .ok _
+
+-- definitions and prototypes of functions that return `void`, with
+-- `return;` and reaching `}` (§6.8.6.4p1, §6.9.1p12), called for their
+-- side effects
+#guard lunitOf "void set(int *p, int v) { if (v < 0) return; *p = v; }
+  int main(void) { int x = 0; set(&x, 3); (void)set(&x, -1); return x - 3; }"
+  == some ["set", "main"]
+#guard coreRun "void set(int *p, int v) { if (v < 0) return; *p = v; }
+  int main(void) { int x = 0; set(&x, 3); (void)set(&x, -1); return x - 3; }" == some 0
+#guard lunitOf "void inc(int *p); void inc(int *);
+  int main(void) { int x = 1; inc(&x); for (inc(&x); x < 5; inc(&x)) ; return x - 5; }
+  void inc(int *p) { ++*p; }" == some ["main", "inc"]
+#guard coreRun "void inc(int *p); void inc(int *);
+  int main(void) { int x = 1; inc(&x); for (inc(&x); x < 5; inc(&x)) ; return x - 5; }
+  void inc(int *p) { ++*p; }" == some 0
+#guard lunitOf "void nop(void) { } int main(void) { nop(); return 0; }" == some ["nop", "main"]
+-- a function other than `main` that reaches its `}`, whose value the
+-- caller does not use (§6.9.1p12)
+#guard lunitOf "int g(int *p) { *p = 7; } int main(void) { int x = 0; g(&x); (void)g(&x);
+  return x - 7; }" == some ["g", "main"]
+#guard coreRun "int g(int *p) { *p = 7; } int main(void) { int x = 0; g(&x); (void)g(&x);
+  return x - 7; }" == some 0
+-- constraint violations (§6.8.6.4p1, §6.3.2.2p1): `return` with an
+-- expression in a function that returns `void`, a `void` value used
+#guard lunitOf "void f(void) { return 1; } int main(void) { f(); return 0; }" == none
+#guard lunitOf "void f(void) { } int main(void) { return f(); }" == none
+#guard lunitOf "void f(void) { } int main(void) { int x = f(); return 0; }" == none
+#guard lunitOf "void f(void) { } int main(void) { if (f()) return 1; return 0; }" == none
 
 end SemTests

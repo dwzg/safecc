@@ -23,7 +23,7 @@ variable {dm : DataModel}
 /-! ## The fragment does not depend on what calls mean -/
 
 section
-variable (σ : PEnv) (cl : String → List SV → Mem → Except Err (SV × Mem))
+variable (σ : PEnv) (cl : String → List SV → Mem → Except Err (Option SV × Mem))
 
 theorem constFree_call {n : Nat} {t : CType} : constFree { σ with call := cl } n t = constFree σ n t := by
   induction n generalizing t <;> cases t <;> simp [constFree, *]
@@ -44,8 +44,22 @@ theorem qty_call (e : Ast.Expr) : qty dm { σ with call := cl } e = qty dm σ e 
     | (rename_i as ts _ _; cases as <;> cases ts <;> simp_all [qtyArgs]; done)
     | (rw [qty.eq_def, qty.eq_def]; try (split <;> simp_all))
 
+theorem qtyArgs_call : ∀ (as : List Ast.Expr) (ts : List CType),
+    qtyArgs dm { σ with call := cl } as ts = qtyArgs dm σ as ts
+  | [], [] => rfl
+  | a :: as, t :: ts => by simp only [qtyArgs, qty_call, nullConst_call, qtyArgs_call as ts]
+  | [], _ :: _ | _ :: _, [] => rfl
+
+theorem vcallOk_call' (e : Ast.Expr) : vcallOk dm { σ with call := cl } e = vcallOk dm σ e := by
+  cases e with
+  | call f args =>
+    cases f with
+    | ident f => simp only [vcallOk, qtyArgs_call]
+    | _ => rfl
+  | _ => rfl
+
 theorem peffOk_call : peffOk dm { σ with call := cl } = peffOk dm σ := by
-  funext e; simp [peffOk, qty_call]
+  funext e; simp [peffOk, qty_call, vcallOk_call']
 
 theorem pcondOk_call : pcondOk dm { σ with call := cl } = pcondOk dm σ := by
   funext e; simp [pcondOk, qty_call]
@@ -64,16 +78,16 @@ theorem linitIOk_call {t : CType} {i : Ast.Init} :
     simp only [linitIOk, e]
 end
 
-theorem bind_call (σ : PEnv) (cl : String → List SV → Mem → Except Err (SV × Mem)) (x : String)
+theorem bind_call (σ : PEnv) (cl : String → List SV → Mem → Except Err (Option SV × Mem)) (x : String)
     (d : PDen) : ({ σ with call := cl } : PEnv).bind x d = { σ.bind x d with call := cl } := rfl
 
 mutual
 /-- Whether a statement is of the fragment does not depend on what
 calls mean. -/
-theorem lstmtOk_call (cl : String → List SV → Mem → Except Err (SV × Mem)) :
+theorem lstmtOk_call (cl : String → List SV → Mem → Except Err (Option SV × Mem)) :
     ∀ (σ : PEnv) (st : Ast.Stmt), lstmtOk dm { σ with call := cl } st = lstmtOk dm σ st
   | σ, .expr none | σ, .break | σ, .continue | σ, .goto _ | σ, .return none => by simp [lstmtOk]
-  | σ, .expr (some e) => by simp [lstmtOk, peffOk, qty_call]
+  | σ, .expr (some e) => by simp [lstmtOk, peffOk, qty_call, vcallOk_call']
   | σ, .return (some e) => by simp [lstmtOk, retOk, qty_call, nullConst_call]
   | σ, .ifThen c t => by simp [lstmtOk, pcondOk, qty_call, lstmtOk_call cl σ t]
   | σ, .ifElse c t e => by
@@ -101,7 +115,7 @@ theorem lstmtOk_call (cl : String → List SV → Mem → Except Err (SV × Mem)
 
 /-- Whether block items are of the fragment does not depend on what
 calls mean. -/
-theorem litemsOk_call (cl : String → List SV → Mem → Except Err (SV × Mem)) :
+theorem litemsOk_call (cl : String → List SV → Mem → Except Err (Option SV × Mem)) :
     ∀ (σ : PEnv) (items : List Ast.BlockItem), litemsOk dm { σ with call := cl } items = litemsOk dm σ items
   | σ, [] => rfl
   | σ, .stmt _ s :: rest => by simp [litemsOk, lstmtOk_call cl σ s, litemsOk_call cl σ rest]
@@ -154,6 +168,21 @@ theorem baseTy_ptrDecl : ∀ (ptrs : List (List String)) (t : CType) (c : Bool),
     baseTy t = true → baseTy (ptrDecl (t, c) ptrs).1 = true
   | [], _, _, h => h
   | _ :: qs, _, _, _ => baseTy_ptrDecl qs _ _ rfl
+
+/-- The declaration specifiers of the return type of a function of the
+fragment, with the pointer declarators `ptrs` (`lfunDecl`): specifiers
+that name the type `t0` (`lbase`), or `void` without pointer declarators
+(§6.9.1p3). -/
+def RetSpecs (st : String → Option (CompositeKind × String)) (specs : List Ast.Spec) (t0 : CType)
+    (ptrs : List (List String)) : Prop :=
+  lbase st specs = some (t0, false) ∨ voidSpecs specs = true ∧ t0 = .void ∧ ptrs = []
+
+theorem voidSpecs_eq {specs : List Ast.Spec} (h : voidSpecs specs = true) :
+    specs = [.prim "void"] := by
+  unfold voidSpecs at h
+  split at h
+  · rfl
+  · cases h
 
 theorem lbase_baseTy {st : String → Option (CompositeKind × String)} {specs : List Ast.Spec}
     {t0 : CType} {c0 : Bool} (hb : lbase st specs = some (t0, c0)) (ptrs : List (List String)) :
@@ -438,23 +467,42 @@ theorem elabParams_void {n : Nat} {s s' : Elab.St} {r : List (Option String × Q
   obtain ⟨rfl, rfl⟩ := h
   exact ⟨rfl, rfl⟩
 
+theorem elabSpecs_ret {st : String → Option (CompositeKind × String)} {specs : List Ast.Spec}
+    {t0 : CType} {ptrs : List (List String)} {n : Nat} {s s' : Elab.St} {info : SpecInfo}
+    (hb : RetSpecs st specs t0 ptrs) (ht : TagsOk st s)
+    (h : elabSpecs n specs s = .ok (info, s')) :
+    s' = s ∧ info = { ty := { ty := t0, const := false } } := by
+  rcases hb with hb | ⟨hv, rfl, -⟩
+  · exact elabSpecs_lbase hb ht h
+  · rw [voidSpecs_eq hv] at h
+    exact elabSpecs_void h
+
 theorem lfunDecl_some {st : String → Option (CompositeKind × String)} {specs : List Ast.Spec}
     {d : Ast.Declarator} {x : String} {ret : CType} {params : List (String × CType)}
     (h : lfunDecl st specs d = some (x, ret, params)) :
-    ∃ ptrs pps t0, d = .mk ptrs (.func (.ident x) pps false) ∧ lbase st specs = some (t0, false) ∧
+    ∃ ptrs pps t0, d = .mk ptrs (.func (.ident x) pps false) ∧ RetSpecs st specs t0 ptrs ∧
       ptrs.all (·.isEmpty) = true ∧ lparams st pps = some params ∧
       ret = (ptrDecl (t0, false) ptrs).1 := by
   unfold lfunDecl at h
   split at h
   · rename_i ptrs x' pps
-    rcases hb : lbase st specs with _ | ⟨t0, _ | _⟩ <;> rw [hb] at h <;> try cases h
-    dsimp only at h
-    split at h
-    · rename_i hp
-      obtain ⟨ps, hps, he⟩ := Option.map_eq_some_iff.1 h
-      simp only [Prod.mk.injEq] at he
-      obtain ⟨rfl, rfl, rfl⟩ := he
-      exact ⟨ptrs, pps, t0, rfl, rfl, hp, hps, rfl⟩
+    rcases hb : lbase st specs with _ | ⟨t0, _ | _⟩ <;> rw [hb] at h <;> dsimp only at h
+    · split at h
+      · rename_i hp
+        simp only [Bool.and_eq_true, List.isEmpty_iff] at hp
+        obtain ⟨hv, rfl⟩ := hp
+        obtain ⟨ps, hps, he⟩ := Option.map_eq_some_iff.1 h
+        simp only [Prod.mk.injEq] at he
+        obtain ⟨rfl, rfl, rfl⟩ := he
+        exact ⟨[], pps, .void, rfl, .inr ⟨hv, rfl, rfl⟩, rfl, hps, rfl⟩
+      · cases h
+    · split at h
+      · rename_i hp
+        obtain ⟨ps, hps, he⟩ := Option.map_eq_some_iff.1 h
+        simp only [Prod.mk.injEq] at he
+        obtain ⟨rfl, rfl, rfl⟩ := he
+        exact ⟨ptrs, pps, t0, rfl, .inl hb, hp, hps, rfl⟩
+      · cases h
     · cases h
   · cases h
 
@@ -587,7 +635,7 @@ a prototype, and the parameters, with no `__counted_by`. -/
 theorem elabDeclarator_fun {st : String → Option (CompositeKind × String)} {specs : List Ast.Spec}
     {ptrs : List (List String)} {x : String} {pps : List Ast.Param} {t0 : CType}
     {params : List (String × CType)} {n : Nat} {s s' : Elab.St} {di : DeclInfo}
-    (hb : lbase st specs = some (t0, false)) (hpt : ptrs.all (·.isEmpty) = true)
+    (hb : RetSpecs st specs t0 ptrs) (hpt : ptrs.all (·.isEmpty) = true)
     (hps : lparams st pps = some params) (ht : TagsOk st s)
     (h : elabDeclarator n { ty := t0, const := false } (.mk ptrs (.func (.ident x) pps false)) s =
       .ok (di, s')) :
@@ -614,13 +662,17 @@ theorem elabDeclarator_fun {st : String → Option (CompositeKind × String)} {s
   dsimp only at h
   rw [elabDirect.eq_def] at h
   dsimp only at h
-  have hbt := lbase_baseTy hb ptrs
+  have hbt : (baseTy (ptrDecl (t0, false) ptrs).1 || (ptrDecl (t0, false) ptrs).1 == .void) = true := by
+    rcases hb with hb | ⟨-, rfl, rfl⟩
+    · simp [lbase_baseTy hb ptrs]
+    · simp [ptrDecl]
   have hf : isFunc (ptrDecl (t0, false) ptrs).1 = false := by
     revert hbt; cases (ptrDecl (t0, false) ptrs).1 <;> simp [baseTy, isFunc]
   obtain ⟨hid, hne⟩ := lparams_identList hps
   simp only [hf, hid, hne, Bool.false_eq_true, ↓reduceIte, Option.isSome_none] at h
   generalize (ptrDecl (t0, false) ptrs).1 = r at h hbt ⊢
-  cases r <;> simp only [baseTy, Bool.false_eq_true] at hbt <;> dsimp only at h <;>
+  cases r <;> simp only [baseTy, Bool.false_or, beq_self_eq_true,
+    reduceCtorEq, beq_iff_eq] at hbt <;> dsimp only at h <;>
   · rcases h1 : inScope (elabParams n pps) s with _ | ⟨r, s1⟩
     · simp only [bind, StateT.bind, h1, Except.bind] at h; cases h
     obtain ⟨rfl, hr⟩ := inScope_params hps ht h1
@@ -901,7 +953,7 @@ theorem ParamsRun.pagrees {ctx : Ctx Stmt} {env : C.Env} : ∀ {l : List (String
   | (_, _) :: _, _, (_, _) :: _, _, _, [], h, _, hp => hp.elim
   | [], _, _ :: _, _, _, _, h, _, _ | _ :: _, _, [], _, _, _, h, _, _ => h.elim
 
-theorem bindParams_call (cl : String → List SV → Mem → Except Err (SV × Mem)) :
+theorem bindParams_call (cl : String → List SV → Mem → Except Err (Option SV × Mem)) :
     ∀ (σ : PEnv) (l : List (String × CType)) (qs : List Pointer),
     bindParams { σ with call := cl } l qs = { bindParams σ l qs with call := cl }
   | _, [], _ => rfl
@@ -929,7 +981,7 @@ theorem bindParams_erase : ∀ (σ1 σ2 : PEnv) (l : List (String × CType)) (qs
 /-- The body of a function definition of the fragment is of the
 fragment wherever its parameters are and whatever the calls in it mean. -/
 theorem litemsOk_params {σ : PEnv} {l : List (String × CType)} {qs : List Pointer}
-    {body : List Ast.BlockItem} (cl : String → List SV → Mem → Except Err (SV × Mem))
+    {body : List Ast.BlockItem} (cl : String → List SV → Mem → Except Err (Option SV × Mem))
     (hl : qs.length = l.length)
     (h : litemsOk dm (l.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 false default)) σ) body = true) :
     litemsOk dm (bindParams { σ with call := cl } l qs) body = true := by
@@ -967,7 +1019,7 @@ denote there, and the function's identifier denotes the function, in
 its body too (§6.2.1p4: its scope begins after its declarator). -/
 theorem funSt_pagrees {ctx : Ctx Stmt} {σ0 : PEnv} {s0 : Elab.St} {x g : String} {c : Ident}
     {ret : CType} {tys : List CType} {lk : List (String × Ident × Bool)} {fs : Array FunSig}
-    {body : List Ast.BlockItem} {call' : String → List SV → Mem → Except Err (SV × Mem)}
+    {body : List Ast.BlockItem} {call' : String → List SV → Mem → Except Err (Option SV × Mem)}
     {p : Pointer} (ha : PAgrees dm { σ0 with call := call' } s0 ctx []) (hfo : FileObjs σ0 s0)
     (hfs : ∀ n, s0.funSigs.any (·.name == n) = true → fs.any (·.name == n) = true)
     (hlen : tys.length ≤ 8) (hp : ctx.funPtrs.lookup c = some p)
@@ -1031,7 +1083,7 @@ theorem elabFun_ok (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarator}
     (he : elabFun specs d [] body s0 = .ok ((), s1)) :
     ∃ c fd, s1.funs.back? = some fd ∧ fd.name = c ∧ fd.ret = ret ∧
       fd.params.map (·.2) = params.map (·.2) ∧ (fd.params.map (·.1)).Nodup ∧
-      ∀ (ctx : Ctx Stmt) (call' : String → List SV → Mem → Except Err (SV × Mem)) (p : Pointer),
+      ∀ (ctx : Ctx Stmt) (call' : String → List SV → Mem → Except Err (Option SV × Mem)) (p : Pointer),
         ctx.dm = dm → PAgrees dm { σ0 with call := call' } s0 ctx [] → FileObjs σ0 s0 →
         ctx.funPtrs.lookup c = some p →
         CallOk s0.dm ctx (coreFunType ret (params.map (·.2)) false) p ret (params.map (·.2))
@@ -1050,12 +1102,12 @@ theorem elabFun_ok (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarator}
   unfold elabFun at he
   simp only [bind, StateT.bind, Except.bind] at he
   obtain ⟨⟨info, sa⟩, h1, he⟩ := bind_ok.1 he
-  obtain ⟨rfl, rfl⟩ := elabSpecs_lbase hb ht h1
+  obtain ⟨rfl, rfl⟩ := elabSpecs_ret hb ht h1
   simp only [stripIdents_fun hid] at he
   esimp he
   obtain ⟨⟨di, sb⟩, h2, he⟩ := bind_ok.1 he
   obtain ⟨rfl, rfl⟩ := elabDeclarator_fun hb hpt hps ht h2
-  have hsc : scalarTy (ptrDecl (t0, false) ptrs).1 = true := by
+  have hsc : (scalarTy (ptrDecl (t0, false) ptrs).1 || (ptrDecl (t0, false) ptrs).1 == .void) = true := by
     simp only [lfunOk, Bool.and_eq_true] at hok; exact hok.1.1.1.1
   have key : ∃ (c : Ident) (lk : List (String × Ident × Bool)) (fs : Array FunSig)
       (ps : List (Ident × CType)) (u9 : List Ident) (i9 : List (List (String × Binding)))
@@ -1070,9 +1122,10 @@ theorem elabFun_ok (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarator}
         fd.ret = (ptrDecl (t0, false) ptrs).1 ∧ fd.params = ps ∧
         fd.body = .block (sQ.blocks.head?.getD []) (seqs css) := by
     generalize (ptrDecl (t0, false) ptrs).1 = ret at he hsc hok ⊢
-    cases ret <;> simp only [scalarTy, Bool.false_eq_true] at hsc <;> esimp he <;>
-    · rw [isComplete_scalar rfl] at he
-      esimp he
+    cases ret <;> simp only [scalarTy, Bool.false_or, beq_self_eq_true,
+      reduceCtorEq, beq_iff_eq] at hsc <;> esimp he <;>
+    · try rw [isComplete_scalar rfl] at he
+      try esimp he
       obtain ⟨⟨u, sc⟩, h3, he⟩ := bind_ok.1 he
       cases checkFree_ok h3
       obtain ⟨⟨c, sd⟩, h4, he⟩ := bind_ok.1 he

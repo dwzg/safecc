@@ -933,14 +933,18 @@ def FitsAll (dm : DataModel) : List CType → List SV → Prop
 
 /-- The core function at `p`, called with the type `fty`, does what
 `call` says: on values of the types `ps` of its parameters, in a small
-memory, where `call` gives a value and a memory, the core call, with
-enough fuel for that run, gives the same, and the value has the type
-`r` the function returns (§6.5.2.2p5, p10, §6.9.1p11). -/
+memory, where `call` gives a memory and a value, if any, the core call,
+with enough fuel for that run, gives the same memory and a value; where
+`call` gives a value, the core gives that value, of the type `r` the
+function returns (§6.5.2.2p5, p10, §6.9.1p11). Where `call` gives none
+(a function that returns `void` or reaches its `}`, §6.9.1p12), the
+core's value is not used. -/
 def CallOk (dm : DataModel) (ctx : Ctx Stmt) (fty : CType) (p : Pointer) (r : CType)
-    (ps : List CType) (call : List SV → Mem → Except Err (SV × Mem)) : Prop :=
-  ∀ m, Small dm ctx m → ∀ vs, FitsAll dm ps vs → ∀ v m', call vs m = .ok (v, m') →
-    Fits dm r v ∧ Small dm ctx m' ∧
-      ∃ N, ∀ f, N ≤ f → callFun ctx f fty (.ptr p) (List.zipWith toVal ps vs) m = .ok (toVal r v, m')
+    (ps : List CType) (call : List SV → Mem → Except Err (Option SV × Mem)) : Prop :=
+  ∀ m, Small dm ctx m → ∀ vs, FitsAll dm ps vs → ∀ ov m', call vs m = .ok (ov, m') →
+    Small dm ctx m' ∧ ∃ w N, (∀ f, N ≤ f →
+      callFun ctx f fty (.ptr p) (List.zipWith toVal ps vs) m = .ok (w, m')) ∧
+      ∀ v, ov = some v → Fits dm r v ∧ w = toVal r v
 
 /-- The elaborator's scopes agree with the identifiers of the surface
 semantics, and the core environment with the objects; the elaborator

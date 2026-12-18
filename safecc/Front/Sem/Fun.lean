@@ -128,11 +128,19 @@ def lparams (st : String → Option (CompositeKind × String)) :
   | [.mk [.prim "void"] (.mk [] .none)] => some []
   | ps => ps.mapM (lparam st)
 
+/-- Declaration specifiers that are the type specifier `void` alone
+(§6.7.2p2). -/
+def voidSpecs : List Ast.Spec → Bool
+  | [.prim "void"] => true
+  | _ => false
+
 /-- The declarator of a function definition of the fragment (§6.9.1p2,
 §6.7.6.3): declaration specifiers that name a type (`lbase`), not
 `const`-qualified, pointer declarators without qualifiers, and a
-function declarator with a parameter type list without `, ...`. The
-identifier, the return type and the parameters. -/
+function declarator with a parameter type list without `, ...`; or the
+specifier `void` (`voidSpecs`) and no pointer declarator, for a function
+that returns `void` (§6.9.1p3). The identifier, the return type and the
+parameters. -/
 def lfunDecl (st : String → Option (CompositeKind × String)) (specs : List Ast.Spec) :
     Ast.Declarator → Option (String × CType × List (String × CType))
   | .mk ptrs (.func (.ident x) params false) =>
@@ -141,7 +149,10 @@ def lfunDecl (st : String → Option (CompositeKind × String)) (specs : List As
       if ptrs.all (·.isEmpty) then
         (lparams st params).map fun ps => (x, (ptrDecl (t0, false) ptrs).1, ps)
       else none
-    | _ => none
+    | some (_, true) => none
+    | none =>
+      if voidSpecs specs && ptrs.isEmpty then (lparams st params).map fun ps => (x, .void, ps)
+      else none
   | _ => none
 
 /-- The type of a parameter declaration of a function declarator that is
@@ -187,7 +198,11 @@ def lprotoDecl (st : String → Option (CompositeKind × String)) (specs : List 
       if ptrs.all (·.isEmpty) && decide (params.filterMap paramIdent).Nodup then
         (lprotoParams st params).map fun ts => (x, (ptrDecl (t0, false) ptrs).1, ts)
       else none
-    | _ => none
+    | some (_, true) => none
+    | none =>
+      if voidSpecs specs && ptrs.isEmpty && decide (params.filterMap paramIdent).Nodup then
+        (lprotoParams st params).map fun ts => (x, .void, ts)
+      else none
   | _ => none
 
 /-- Whether `σ` declares `x` as the function `x` of the return type `ret`
@@ -214,31 +229,38 @@ def lstores (σ : PEnv) : List CType → List Pointer → List SV → Mem → Ex
 defined, and each parameter, which denotes the object at its pointer of
 `ps` (§6.2.1p4, §6.9.1p9); `return` converts to the return type, and the
 calls mean what `call` says. -/
-def LFun.env (f : LFun) (call : String → List SV → Mem → Except Err (SV × Mem))
+def LFun.env (f : LFun) (call : String → List SV → Mem → Except Err (Option SV × Mem))
     (ps : List Pointer) : PEnv :=
   (f.params.zip ps).foldl (fun σ (xt, p) => σ.bind xt.1 (.obj xt.2 false p))
     { f.σ with ret := f.ret, call := call }
 
 /-- A call of the function `f`, of the name `g`, with the arguments `vs`
-in the memory `m` returns the value `v` and the memory `m'`, with the
-calls in the body meaning what `call` says: the frame is taken
+in the memory `m` returns the value `v`, if any, and the memory `m'`,
+with the calls in the body meaning what `call` says: the frame is taken
 (§5.2.4.1); the parameters are allocated (§6.2.4p6) and get the values
-of the arguments (§6.9.1p10, §6.5.2.2p4); the body runs to a `return`
-statement with the value `v`, converted to the return type (§6.8.6.4p3,
-§6.5.2.2p5), or, when `f` is `main`, returning `int`, to the `}` that
-ends it, which returns 0 (§6.9.1p12, §5.1.2.2.3p1); the frame is given
-back and the lifetimes of the parameters end (§6.2.4p2). A function
-other than `main` that reaches its `}` returns no value whose use is
-defined (§6.9.1p12): such a call has no meaning here. -/
-def LCall (P : LProg) (call : String → List SV → Mem → Except Err (SV × Mem)) (g : String)
-    (f : LFun) (vs : List SV) (m : Mem) (v : SV) (m' : Mem) : Prop :=
+of the arguments (§6.9.1p10, §6.5.2.2p4); then the body runs
+* to a `return` statement with the value `v`, converted to the return
+  type (§6.8.6.4p3, §6.5.2.2p5), which is not `void` (§6.8.6.4p1);
+* to a `return` statement without an expression, in a function that
+  returns `void`, which returns no value (§6.8.6.4p1, §6.5.2.2p5);
+* or to the `}` that ends it (§6.9.1p12): `main`, returning `int`,
+  returns 0 (§5.1.2.2.3p1); another function returns no value, whose
+  use is undefined (§6.9.1p12) where the function does not return
+  `void`; `main` returning another type has no meaning here;
+the frame is given back and the lifetimes of the parameters end
+(§6.2.4p2). -/
+def LCall (P : LProg) (call : String → List SV → Mem → Except Err (Option SV × Mem)) (g : String)
+    (f : LFun) (vs : List SV) (m : Mem) (v : Option SV) (m' : Mem) : Prop :=
   m.frames + f.frame ≤ P.room ∧
   ∃ m1 ps m2 m3,
     lalloc dm f.σ.tags { m with frames := m.frames + f.frame } (f.params.map (·.2)) =
       some (m1, ps) ∧
     lstores dm f.σ (f.params.map (·.2)) ps vs m1 = .ok m2 ∧
-    (LRun dm (f.env call ps) m2 (.compound f.body) none (.jump (.ret (some (f.ret, v))) m3) ∨
-      g = "main" ∧ f.ret = .int .int ∧ v = .int 0 ∧
+    ((∃ w, v = some w ∧ f.ret ≠ .void ∧
+        LRun dm (f.env call ps) m2 (.compound f.body) none (.jump (.ret (some (f.ret, w))) m3)) ∨
+      v = none ∧ f.ret = .void ∧
+        LRun dm (f.env call ps) m2 (.compound f.body) none (.jump (.ret none) m3) ∨
+      (if g = "main" then f.ret = .int .int ∧ v = some (.int 0) else v = none) ∧
         LRun dm (f.env call ps) m2 (.compound f.body) none (.ok .normal m3)) ∧
     m' = lkillM ps { m3 with frames := m3.frames - f.frame }
 
@@ -246,7 +268,7 @@ def LCall (P : LProg) (call : String → List SV → Mem → Except Err (SV × M
 `d`: at depth 0 no call returns; at depth `d + 1` a call returns only
 what the function's body returns with the calls in it meaning what a
 meaning at depth `d` says (§6.5.2.2p5, p11). -/
-def Justified (P : LProg) : Nat → (String → List SV → Mem → Except Err (SV × Mem)) → Prop
+def Justified (P : LProg) : Nat → (String → List SV → Mem → Except Err (Option SV × Mem)) → Prop
   | 0, call => ∀ g vs m r, call g vs m ≠ .ok r
   | d + 1, call => ∃ call', Justified P d call' ∧
       ∀ g vs m v m', call g vs m = .ok (v, m') →
@@ -254,7 +276,7 @@ def Justified (P : LProg) : Nat → (String → List SV → Mem → Except Err (
 
 /-- The function definitions of the fragment (§6.9.1), in the scope of
 the identifiers `σ`, the function among them (§6.2.1p4): the function
-returns a scalar type (§6.9.1p3); it has at most eight parameters, of
+returns a scalar type or `void` (§6.9.1p3); it has at most eight parameters, of
 distinct identifiers (§6.7p3), which may be used in expressions, of
 scalar object types of the fragment whose sizes fit in `ptrdiff_t`
 (`ldeclOk`, §6.9.1p9); and the block items of the body are of the
@@ -262,7 +284,7 @@ fragment with the parameters in scope, as objects (§6.2.1p4, §6.9.1p9),
 and with the return type to which `return` converts (§6.8.6.4p3). -/
 def lfunOk (dm : DataModel) (σ : PEnv) (ret : CType) (params : List (String × CType))
     (body : List Ast.BlockItem) : Bool :=
-  scalarTy ret && decide (params.length ≤ 8) && decide (params.map (·.1)).Nodup &&
+  (scalarTy ret || ret == .void) && decide (params.length ≤ 8) && decide (params.map (·.1)).Nodup &&
     params.all (fun xt => scalarTy xt.2 && ldeclOk dm σ xt.1 xt.2) &&
     litemsOk dm (params.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 false default)) { σ with ret := ret })
       body
@@ -495,9 +517,9 @@ call is in progress (§5.2.4.1). -/
 def LProg.Returns (P : LProg) (argv : Pointer) (m : Mem) (v : SV) (m' : Mem) : Prop :=
   ∃ d call f, Justified dm P d call ∧ P.funs "main" = some f ∧
     match f.params with
-    | [] => LCall dm P call "main" f [] m v m'
+    | [] => LCall dm P call "main" f [] m (some v) m'
     | _ :: _ => ∃ m1, LCall dm P call "main" f [.int 0, .ptr argv]
-        { m with frames := m.frames + P.startFrame } v m1 ∧
+        { m with frames := m.frames + P.startFrame } (some v) m1 ∧
       m' = { m1 with frames := m1.frames - P.startFrame }
 
 /-- The memory `m0` before the program starts has the objects `objs` with

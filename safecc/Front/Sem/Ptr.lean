@@ -79,8 +79,11 @@ structure PEnv where
   stags : String → Option (CompositeKind × String) := fun _ => none
   /-- What a call of each function does: from the values of the
   arguments and the memory, the value of the call and the memory when
-  the function returns (§6.5.2.2p5, p10), or how the call fails. -/
-  call : String → List SV → Mem → Except Err (SV × Mem) := fun _ _ _ => .error .unseq
+  the function returns (§6.5.2.2p5, p10), or how the call fails. A call
+  has no value (`none`) when the function returns `void` (§6.5.2.2p5,
+  §6.8.6.4p1) or reaches the `}` that ends it, where using the value is
+  undefined (§6.9.1p12). -/
+  call : String → List SV → Mem → Except Err (Option SV × Mem) := fun _ _ _ => .error .unseq
 
 /-- The layout of a structure type as the fragment has it: an offset for
 each member; the members have distinct names (§6.2.3p1, §6.7p3); and
