@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Sem.PEff
+import safecc.Front.Sem.ElabBitBase
 import safecc.Front.Sem.ElabPAssign
 import safecc.Front.Sem.Order
 import safecc.Front.Sem.ElabEff
@@ -98,6 +99,18 @@ theorem QL.mono {ce : Expr} {r r' : Mem → Except Err (SV × Mem × BFoot)}
   refine fun m hm v m' fp hv => ?_
   obtain ⟨fp', h'⟩ := hr m hm v m' fp hv
   exact h m hm v m' fp' h'
+
+/-- An rvalue that evaluates with no effect (`REv`): as `r` says, where
+`r` keeps the memory. -/
+theorem QR.ofREv {ce : Expr} {t : CType} {r : Mem → Except UB SV}
+    {R : Mem → Except Err (SV × Mem × BFoot)} (h : REv dm ctx env ce t r)
+    (hR : ∀ m, Small dm ctx m → ∀ v m' fp, R m = .ok (v, m', fp) → m' = m ∧ r m = .ok v) :
+    QR dm ctx env ce t R := by
+  obtain ⟨N, hN⟩ := h
+  refine fun m hm v m' fp hv => ?_
+  obtain ⟨he, hr⟩ := hR m hm v m' fp hv
+  rw [he]
+  exact ⟨(hN N (Nat.le_refl _) m hm v hr).1, hm, N, fun f hf => (hN f hf m hm v hr).2⟩
 
 theorem qbind_ok {α β : Type} {x : Except Err α} {f : α → Except Err β} {b : β} :
     (x >>= f) = .ok b ↔ ∃ a, x = .ok a ∧ f a = .ok b := by
@@ -1702,46 +1715,14 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
     · cases h
   | .member e arrow f, c, h => by
     simp only [qty] at h
-    split at h
-    · split at h
-      · split at h
-        · simp only [Option.ite_none_right_eq_some, Option.some.injEq] at h
-          obtain ⟨ho, rfl⟩ := h
-          exact ho
-        · cases h
-      · cases h
-    · cases h
+    repeat' split at h
+    all_goals first | (cases h; done) | (cases h; first | rfl | assumption)
   | .assign op l r, c, h => by
     have wl : ∀ {t q}, qty dm σ l = some (.lv t q) → objTy σ.tags t = true :=
       fun hl => qty_wf l hl
     simp only [qty] at h
-    split at h
-    · split at h
-      · split at h
-        · cases h; rfl
-        · cases h
-      · rename_i hl _
-        split at h
-        · cases h; exact wl hl
-        · cases h
-      · rename_i hl _
-        split at h
-        · cases h; exact wl hl
-        · cases h
-      · cases h
-    · split at h
-      · split at h
-        · cases h; rfl
-        · cases h
-      · rename_i hl _
-        split at h
-        · split at h
-          · split at h
-            · cases h; exact wl hl
-            · cases h
-          · cases h
-        · cases h
-      · cases h
+    repeat' split at h
+    all_goals first | (cases h; done) | (cases h; first | rfl | exact wl ‹_›)
   | .prefix _ l, c, h | .postfix _ l, c, h => by
     simp only [qty] at h
     split at h
@@ -2065,6 +2046,105 @@ theorem QRes.rval_nv (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl}
   cases hr
   exact h3
 
+/-- A member of a structure or union (§6.5.2.3), in parentheses or not. -/
+def bfExpr : Ast.Expr → Bool
+  | .member .. => true
+  | .paren e => bfExpr e
+  | _ => false
+
+/-- No integer constant expression is a member (§6.6p6). -/
+theorem iceVal_bfExpr : ∀ {e : Ast.Expr}, bfExpr e = true → iceVal dm σ e = none
+  | .member .., _ => by simp [iceVal]
+  | .paren e, h => by simp only [bfExpr] at h; simp only [iceVal]; exact iceVal_bfExpr h
+  | .ident _, h | .const _, h | .string _, h | .unary .., h | .binary .., h | .cond .., h
+  | .assign .., h | .comma .., h | .call .., h | .index .., h | .postfix .., h | .prefix .., h
+  | .cast .., h | .sizeofE _, h | .sizeofT _, h | .alignofT _, h | .generic .., h
+  | .compound .., h => by simp [bfExpr] at h
+
+/-- A simple assignment to a bit-field (§6.5.16.1p2, `Elab.bitAssign`):
+the core expression stores the value as the surface semantics does
+(`qbfStore`), in the bytes of the bit-field at `P`, through the
+elaborator's own object at `ps`, and gives the value of the bit-field
+after the store (§6.5.16p3). -/
+theorem QR.bfStore (hs : PSane dm) (hc : ctx.dm = dm) {lv ve : Expr} {P : SV} {b : BitF}
+    (hl : LEv dm ctx env lv (fun _ => .ok (.ptr
+      { P.toPtr with addr := (P.toPtr.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) })))
+    {core : Ident} {ps : Pointer} (hsc : (env.lookup core <|> ctx.globals.lookup core) = some ps)
+    (hk : bfType b.kind = true) (hw0 : 0 < b.width) (hwk : b.width ≤ dm.width b.kind)
+    (hsw : b.bit % 8 + b.width ≤ dm.width .uint)
+    (hj : ((b.bit / 8 + bfCount b.bit b.width : Nat) : Int) ≤ dm.maxValue (pdKind dm))
+    {R : Mem → Except Err (SV × Mem × BFoot)}
+    (hv : QR dm ctx env ve (.int b.kind) (qmap R fun _ w => .ok (.int (dm.convert b.kind w.toInt)))) :
+    QR dm ctx env (bfStoreExpr dm lv core ve b.bit b.width b.kind) (.int (bitKind dm b.kind b.width))
+      (qbfStore dm b ps (fun m => pure (P, m, {})) R) := by
+  intro m hm w m' fp h
+  obtain ⟨p, m1, f1, v, m2, f2, m3, y, h1, h2, hne, h3, h3r, h4, rfl⟩ := qbfStore_ok h
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h1
+  obtain ⟨rfl, rfl, rfl⟩ := h1
+  obtain ⟨-, hm2, N, hN⟩ := hv m hm (.int (dm.convert b.kind v.toInt)) m2 f2
+    (by simp [qmap, h2, bind, Except.bind, lift, pure, Except.pure, Except.mapError])
+  obtain ⟨hm4, hfit, N', hN'⟩ := bfStore_core hs hc hl hsc hne hk hw0 hwk hsw hj
+    (x := dm.convert b.kind v.toInt) hm hm2 ⟨N, fun f hf => by simpa [toVal, SV.toInt] using hN f hf⟩
+    h3 h3r h4
+  exact ⟨hfit, hm4, N', fun f hf => by simpa [toVal, SV.toInt] using hN' f hf⟩
+
+/-- What the elaborator gives for a bit-field of the fragment, which the
+surface semantics reads (§6.3.2.1p2, `bfMem`): an lvalue with its bits,
+whose conversion (`rval`, which keeps the state) is a value of the
+promoted type (§6.3.1.1p2) that refines `qrun`. -/
+def BfRes (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (e : Ast.Expr) (s : Elab.St)
+    (v : EV) (s' : Elab.St) (c : Cl) : Prop :=
+  bfExpr e = true ∧
+  ∃ k, c = .rv (.int k) ∧ PKeeps s s' ∧ ∃ v', Elab.rval v s' = .ok (v', s') ∧ v'.lv = false ∧
+    v'.fn = false ∧ v'.nullVoid = false ∧ v'.t = .int k ∧
+    QR dm ctx env v'.e (.int k) (fun m => qrun dm σ m e)
+
+/-- What the elaborator gives for an expression of the fragment: as
+`QRes` says, or for a bit-field as `BfRes` says. -/
+def QResB (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (e : Ast.Expr) (s : Elab.St)
+    (v : EV) (s' : Elab.St) (c : Cl) : Prop :=
+  QRes dm σ ctx env e s v s' c ∨ BfRes dm σ ctx env e s v s' c
+
+theorem QResB.pkeeps {e : Ast.Expr} {c : Cl} {s s1 : Elab.St} {v0 : EV}
+    (h : QResB dm σ ctx env e s v0 s1 c) : PKeeps s s1 := by
+  rcases h with h | ⟨_, _, _, hk, _⟩
+  · cases c <;> exact h.1
+  · exact hk
+
+/-- An lvalue of the fragment is no bit-field. -/
+theorem QResB.lv {e : Ast.Expr} {t : CType} {q : Bool} {s s1 : Elab.St} {v0 : EV}
+    (h : QResB dm σ ctx env e s v0 s1 (.lv t q)) : QRes dm σ ctx env e s v0 s1 (.lv t q) := by
+  rcases h with h | ⟨_, _, h, _⟩
+  · exact h
+  · cases h
+
+/-- An operand: the elaborator's value of it, converted (`rval`). -/
+theorem QResB.rval (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl} {s s1 s2 : Elab.St}
+    {v0 v : EV} (ha : PAgrees dm σ s ctx env) (hp : qty dm σ e = some c)
+    (h : QResB dm σ ctx env e s v0 s1 c)
+    (hr : Elab.rval v0 s1 = .ok (v, s2)) :
+    PKeeps s s2 ∧ v.lv = false ∧ v.fn = false ∧ v.t = c.vt ∧
+      QR dm ctx env v.e c.vt (fun m => qval dm σ m e) := by
+  rcases h with h | ⟨-, k, rfl, hk, v', h1, h2, h3, -, h4, h5⟩
+  · exact h.rval hs hc ha hp hr
+  · rw [h1] at hr
+    cases hr
+    refine ⟨hk, h2, h3, h4, h5.mono fun m _ w m' fp hw => ?_⟩
+    obtain ⟨v, f, h1, h2⟩ := qval_ok hw
+    simp only [hp, lconv, pure, Except.pure, Except.ok.injEq] at h2
+    subst h2
+    exact ⟨f, h1⟩
+
+theorem QResB.rval_nv (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl}
+    {s s1 s2 : Elab.St} {v0 v : EV} (ha : PAgrees dm σ s ctx env) (hp : qty dm σ e = some c)
+    (h : QResB dm σ ctx env e s v0 s1 c) (hr : Elab.rval v0 s1 = .ok (v, s2)) :
+    NVOk e v = true := by
+  rcases h with h | ⟨-, k, rfl, hk, v', h1, -, -, h3, -⟩
+  · exact h.rval_nv hs hc ha hp hr
+  · rw [h1] at hr
+    cases hr
+    simp [NVOk, h3]
+
 theorem qtyArgs_length : ∀ (as : List Ast.Expr) (ts : List CType),
     qtyArgs dm σ as ts = true → as.length = ts.length
   | [], [], _ => rfl
@@ -2257,7 +2337,7 @@ the type `t` of its parameter (§6.5.2.2p7). -/
 theorem QRes.arg (hs : PSane dm) (hc : ctx.dm = dm) {a : Ast.Expr} {c : Cl} {t : CType}
     {s s1 s2 s3 : Elab.St} {v0 v : EV} {e : Expr} {w : String} (ha : PAgrees dm σ s ctx env)
     (hp : qty dm σ a = some c) {nz : Bool} (hok : argOk (some c) nz t = true)
-    (hto : objTy σ.tags t = true) (h : QRes dm σ ctx env a s v0 s1 c) (hr : Elab.rval v0 s1 = .ok (v, s2))
+    (hto : objTy σ.tags t = true) (h : QResB dm σ ctx env a s v0 s1 c) (hr : Elab.rval v0 s1 = .ok (v, s2))
     (h3 : convertTo t v w s2 = .ok (e, s3)) :
     PKeeps s s3 ∧
       QR dm ctx env e t (qmap (ptrConvRun dm σ t (qty dm σ a) fun m => qval dm σ m a)
@@ -2299,7 +2379,7 @@ for the arguments of a call. -/
 def ElabBelow (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (N : Nat) : Prop :=
   ∀ (e : Ast.Expr) (n : Nat), n < N → ∀ {s : Elab.St} {c : Cl} {v : EV} {s' : Elab.St},
     PAgrees dm σ s ctx env → qty dm σ e = some c →
-    elabExpr n e s = .ok (v, s') → QRes dm σ ctx env e s v s' c
+    elabExpr n e s = .ok (v, s') → QResB dm σ ctx env e s v s' c
 
 /-- The arguments of a call of the fragment as the elaborator gives
 them (`ArgsOf`) evaluate in the core as `qrunArgs` says (`QArgs`), where
@@ -2393,13 +2473,14 @@ expression of classification `c` refines `qrun` (`QRes`). -/
 theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
     ∀ (e : Ast.Expr) (n : Nat) {s : Elab.St} {c : Cl} {v : EV} {s' : Elab.St},
       PAgrees dm σ s ctx env → qty dm σ e = some c →
-      elabExpr n e s = .ok (v, s') → QRes dm σ ctx env e s v s' c
+      elabExpr n e s = .ok (v, s') → QResB dm σ ctx env e s v s' c
   | e, 0, s, c, v, s', ha, ht, he => by
     rw [elabExpr] at he
     simp [err, throw, throwThe, MonadExceptOf.throw, bind, StateT.bind, get, getThe,
       MonadStateOf.get, StateT.get, Except.bind] at he
     split at he <;> cases he
   | .const (.int x k'), n + 1, s, c, v, s', ha, ht, he => by
+    refine Or.inl ?_
     simp only [qty] at ht
     split at ht
     · rename_i hin
@@ -2411,6 +2492,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         simp [qrun, pure, Except.pure] at hw ⊢; exact ⟨hw.1, hw.2.1⟩⟩
     · cases ht
   | .const (.char x k'), n + 1, s, c, v, s', ha, ht, he => by
+    refine Or.inl ?_
     simp only [qty] at ht
     split at ht
     · rename_i hin
@@ -2425,15 +2507,19 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
     simp only [qty] at ht
     rw [elabExpr] at he
     el_simp at he
-    have h := elab_peff hs hc e n ha ht he
-    cases c with
-    | lv t q =>
-      obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := h
-      exact ⟨h1, h2, h3, h4, h5, h6, h7, h8.mono fun m _ w m' fp hw => ⟨fp, by simpa [qrun] using hw⟩⟩
-    | rv t =>
-      obtain ⟨h1, h2, h3, h4, h5, h6⟩ := h
-      exact ⟨h1, h2, h3, h4, h5, h6.mono fun m _ w m' fp hw => ⟨fp, by simpa [qrun] using hw⟩⟩
+    rcases elab_peff hs hc e n ha ht he with h | ⟨hbe, k, hck, hk, v', h1, h2, h3, h4, h5, h6⟩
+    · refine Or.inl ?_
+      cases c with
+      | lv t q =>
+        obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := h
+        exact ⟨h1, h2, h3, h4, h5, h6, h7, h8.mono fun m _ w m' fp hw => ⟨fp, by simpa [qrun] using hw⟩⟩
+      | rv t =>
+        obtain ⟨h1, h2, h3, h4, h5, h6⟩ := h
+        exact ⟨h1, h2, h3, h4, h5, h6.mono fun m _ w m' fp hw => ⟨fp, by simpa [qrun] using hw⟩⟩
+    · exact Or.inr ⟨hbe, k, hck, hk, v', h1, h2, h3, h4, h5,
+        h6.mono fun m _ w m' fp hw => ⟨fp, by simpa [qrun] using hw⟩⟩
   | .ident x, n + 1, s, c, v, s', ha, ht, he => by
+    refine Or.inl ?_
     simp only [qty] at ht
     split at ht
     · cases ht
@@ -2486,6 +2572,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         · cases ht
       | fn _ _ _ => simp [hσ] at ht
   | .unary op e, n + 1, s, c, v, s', ha, ht, he => by
+    refine Or.inl ?_
     simp only [qty] at ht
     cases hpe : qty dm σ e with
     | none => simp [hpe] at ht
@@ -2502,7 +2589,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       cases ht
       el_simp at he
       obtain ⟨⟨v0, s0⟩, h1, he⟩ := bind_ok.1 he
-      obtain ⟨k1, f1, b1, l1, t1, q1, vol1, ev1⟩ := elab_peff hs hc e n ha hpe h1
+      obtain ⟨k1, f1, b1, l1, t1, q1, vol1, ev1⟩ := (elab_peff hs hc e n ha hpe h1).lv
       simp only [f1, b1, l1, Bool.false_eq_true, ite_false, Option.isSome_none] at he
       split at he
       · exact absurd he err_bind_ok
@@ -2625,6 +2712,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       · simp at ht; exact absurd ht.1 hn3
       · cases ht
   | .comma a b, n + 1, s, c, v, s', ha, ht, he => by
+    refine Or.inl ?_
     rw [qty_comma] at ht
     split at ht
     · rename_i cb hpa hpb
@@ -2708,6 +2796,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           ⟨fp, by simpa [qrun_comma, qval] using hw⟩
     · cases ht
   | .cond c0 a b, n + 1, s, c, v, s', ha, ht, he => by
+    refine Or.inl ?_
     have ht0 := ht
     simp only [qty] at ht
     split at ht
@@ -2841,6 +2930,8 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       · rename_i k tag q hb
         split at ht
         · rename_i o t hm
+          refine Or.inl ?_
+          have hbm0 : bfMem dm σ e arrow f = none := by simp [bfMem, hpe, hb, bfOf, hm]
           simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
           obtain ⟨hot, rfl⟩ := ht
           obtain ⟨ci, hci⟩ : ∃ ci, σ.tags.find? k tag = some ci := by
@@ -2858,7 +2949,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
               rw [elabExpr] at he
               el_simp at he
               obtain ⟨⟨v0, s0⟩, h1, he⟩ := bind_ok.1 he
-              obtain ⟨k1, f1, b1, l1, t1, q1, vol1, ev1⟩ := elab_peff hs hc e n ha hpe h1
+              obtain ⟨k1, f1, b1, l1, t1, q1, vol1, ev1⟩ := (elab_peff hs hc e n ha hpe h1).lv
               have ha1 := ha.keep k1
               dsimp only at he
               simp only [l1, t1, StateT.pure, pure, Except.pure] at he
@@ -2866,7 +2957,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
               refine ⟨k1, rfl, rfl, rfl, rfl, by simp [q1], vol1, ?_⟩
               refine (QL.member hc (memberOffset_ext ha.ctenv hm) ev1).mono fun m _ w m' fp hw => ?_
               refine ⟨fp, ?_⟩
-              simp only [qrun, Bool.false_eq_true, ↓reduceIte] at hw
+              simp only [qrun, hbm0, Bool.false_eq_true, ↓reduceIte] at hw
               simp only [hpe, Option.bind_some, Cl.base, Bool.false_eq_true, ↓reduceIte, hm] at hw
               exact hw
           | true =>
@@ -2897,11 +2988,23 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
               refine (QL.member hc (memberOffset_ext ha.ctenv hm) (QL.deref evb)).mono
                 fun m _ w m' fp hw => ?_
               refine ⟨fp, ?_⟩
-              simp only [qrun, ↓reduceIte, qval_def] at hw
+              simp only [qrun, hbm0, ↓reduceIte, qval_def] at hw
               simp only [hpe, Option.bind_some, Cl.base, ↓reduceIte, hvt, hm] at hw
               exact hw
             · cases hb
-        · cases ht
+        · -- a bit-field (§6.5.2.3p3, p4), read (§6.3.2.1p2)
+          split at ht
+          · rename_i b hbf
+            split at ht
+            · rename_i hbb
+              cases ht
+              obtain ⟨t0, q0, rfl⟩ := bfBase_lv hbb hpe hb
+              obtain ⟨kb, v', hr, hl, hf, hn, ht', ev⟩ := elab_bfRead hs hc ha hbb hpe hb hbf he
+              have hbm : bfMem dm σ e arrow f = some b := by simp [bfMem, hpe, hb, hbf]
+              refine Or.inr ⟨rfl, _, rfl, kb, v', hr, hl, hf, hn, ht', ?_⟩
+              exact QR.ofREv ev fun m _ w m' fp hw => qrun_bf hbb hpe hbm hw
+            · cases ht
+          · cases ht
       · cases ht
     · cases ht
   | .call f args, 1, s, c, v, s', ha, ht, he => by
@@ -2913,6 +3016,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
     | error => simp [h0] at he
     | ok x => rw [elabExpr] at h0; exact absurd h0 err_ok
   | .call f args, n + 2, s, c, v, s', ha, ht, he => by
+    refine Or.inl ?_
     cases f <;> try (simp [qty] at ht; done)
     rename_i f
     simp only [qty, callCl] at ht
@@ -2968,6 +3072,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       · cases ht
     · cases ht
   | .cast tn e, n + 1, s, c, v, s', ha, ht, he => by
+    refine Or.inl ?_
     simp only [qty, castCl] at ht
     cases hpe : qty dm σ e with
     | none =>
@@ -3108,6 +3213,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
   | .const (.str ..), _ + 1, _, _, _, _, _, ht, _
   | .const (.punct _), _ + 1, _, _, _, _, _, ht, _ => by simp [qty] at ht
   | .assign op l r, n + 1, s, c, v, s', ha, ht, he => by
+    refine Or.inl ?_
     by_cases hop : op = "="
     · subst hop
       rw [elabExpr] at he
@@ -3122,11 +3228,54 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       subst e2
       simp only [qty, ↓reduceIte] at ht
       split at ht
+      · -- a bit-field (§6.5.16.1p2)
+        rename_i kq hq
+        cases ht
+        obtain ⟨b, kr, ps, hqb, hvr, hσs, rfl⟩ := qbfAsg_some hq
+        obtain ⟨e, f, k, tag, q, rfl, hb, hty, hcq, hbf⟩ := qbf_some hqb
+        have hqe : qty dm σ e = some (.lv (.composite k tag) q) := (bfTy_qty e hb).2 hty
+        obtain ⟨bf, tb, hmo, -, -, -, -, -, -, hk, hw0, hwk, hsw, hj⟩ := bfOf_some hbf
+        obtain ⟨vb, rn, tr, k1, rfl, hrn, evb, volb, simb, -⟩ := elab_bfLv hs hc ha hb hqe hbf h1
+        have ha1 := ha.keep k1
+        obtain ⟨cr, hpr, hcr⟩ : ∃ cr, qty dm σ r = some cr ∧ cr.vt = .int kr := by
+          cases h : qty dm σ r <;> simp only [h, Option.map_none, Option.map_some,
+            reduceCtorEq, Option.some.injEq] at hvr
+          exact ⟨_, rfl, hvr⟩
+        obtain ⟨k2, -, -, t2, ev2⟩ := (elab_peff hs hc r n ha1 hpr h3).rval hs hc ha1 hpr h4
+        rw [hcr] at t2 ev2
+        simp only [bitEV, convertTo, t2, pure, StateT.pure, Except.pure, Except.ok.injEq,
+          Prod.mk.injEq] at h5
+        obtain ⟨rfl, rfl⟩ := h5
+        have ha2 := ha1.keep k2
+        obtain ⟨core, qt, st, hfind, -, -, -, hcore⟩ := ha2.obj _ _ _ _ hσs
+        unfold assignEV at he
+        simp only [show (bitEV vb k tag rn (σ.cq k tag f) b).bits.isSome = true from rfl,
+          ↓reduceIte] at he
+        rw [bitAssign_simple ha2.dm simb volb hk hsw hfind] at he
+        simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure,
+          Except.ok.injEq, Prod.mk.injEq] at he
+        obtain ⟨rfl, rfl⟩ := he
+        have hqty : qty dm σ (.member e false f) = some (.rv (.int (bfKind dm b.kind b.width))) := by
+          simp [qty, hqe, Cl.base, hmo, hbf, hb]
+        have hqbE : qbfE dm σ (.member e false f) = some (e, b) := by simp [qbfE, hqb]
+        have hpsσ : scratchPtr σ = some ps := by simp [scratchPtr, hσs]
+        have hl : LEv dm ctx env (.member vb.e k tag rn) (fun _ => .ok (.ptr
+            { (bfAddr dm σ e).toPtr with
+              addr := ((bfAddr dm σ e).toPtr.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) })) :=
+          (LEv.member hc (memberOffset_ext ha.ctenv hrn) evb).mono fun m _ w hw => by
+            rw [((qty_bfBase e hb hqe).2 m).1]
+            exact hw
+        refine ⟨k1.trans k2, rfl, rfl, rfl, by rw [bitKind_bfKind hs.sane hk hw0 hwk], ?_⟩
+        rw [← bitKind_bfKind hs.sane hk hw0 hwk]
+        refine (QR.bfStore hs hc hl hcore hk hw0 hwk hsw hj (QR.toKind hs.sane hc t2 ev2)).mono
+          fun m _ x m' fp hx => ⟨fp, ?_⟩
+        simpa [qrun, hqty, hqbE, hpsσ, qval] using hx
+      split at ht
       · rename_i k cr hpl hpr
         split at ht
         · rename_i kr hvt
           cases ht
-          obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := elab_peff hs hc l n ha hpl h1
+          obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := (elab_peff hs hc l n ha hpl h1).lv
           have ha1 := ha.keep k1
           obtain ⟨k2, -, -, t2, ev2⟩ := (elab_peff hs hc r n ha1 hpr h3).rval hs hc ha1 hpr h4
           rw [hvt] at t2 ev2
@@ -3149,7 +3298,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         obtain ⟨hvt, rfl⟩ := ht
         have hw : Cl.WF σ.tags (.lv (.pointer q t') false) := qty_wf l hpl
         simp only [Cl.WF, objTy, Bool.and_eq_true, Bool.not_eq_true'] at hw
-        obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := elab_peff hs hc l n ha hpl h1
+        obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := (elab_peff hs hc l n ha hpl h1).lv
         have ha1 := ha.keep k1
         have nv := (elab_peff hs hc r n ha1 hpr h3).rval_nv hs hc ha1 hpr h4
         obtain ⟨k2, l2, f2', t2, ev2⟩ := (elab_peff hs hc r n ha1 hpr h3).rval hs hc ha1 hpr h4
@@ -3194,7 +3343,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         obtain ⟨ci, hci⟩ := hw
         have hsa : sizeAlign dm σ.tags (.composite k tag) = some (ci.size, ci.align) := by
           simp [sizeAlign, hci]
-        obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := elab_peff hs hc l n ha hpl h1
+        obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := (elab_peff hs hc l n ha hpl h1).lv
         have ha1 := ha.keep k1
         obtain ⟨k2, -, -, t2, ev2⟩ := (elab_peff hs hc r n ha1 hpr h3).rval hs hc ha1 hpr h4
         rw [hvt] at t2 ev2
@@ -3228,7 +3377,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           obtain ⟨⟨r0, s3⟩, h3, he⟩ := bind_ok.1 he
           obtain ⟨⟨r1, s4⟩, h4, he⟩ := bind_ok.1 he
           simp only [assignArith_eq, haop] at he
-          obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := elab_peff hs hc l n ha hpl h1
+          obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := (elab_peff hs hc l n ha hpl h1).lv
           have ha1 := ha.keep k1
           obtain ⟨k2, -, -, t2, ev2⟩ := (elab_peff hs hc r n ha1 hpr h3).rval hs hc ha1 hpr h4
           rw [hvt] at t2 ev2
@@ -3269,7 +3418,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
             simp only [assignArith_eq, haop] at he
             have hw : Cl.WF σ.tags (.lv (.pointer q t') false) := qty_wf l hpl
             simp only [Cl.WF, objTy, Bool.and_eq_true, Bool.not_eq_true'] at hw
-            obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := elab_peff hs hc l n ha hpl h1
+            obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := (elab_peff hs hc l n ha hpl h1).lv
             have ha1 := ha.keep k1
             obtain ⟨k2, -, -, t2, ev2⟩ := (elab_peff hs hc r n ha1 hpr h3).rval hs hc ha1 hpr h4
             rw [hvt] at t2 ev2
@@ -3292,6 +3441,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         · cases ht
       · cases ht
   | .prefix dec l, n + 1, s, c, v, s', ha, ht, he => by
+    refine Or.inl ?_
     simp only [qty] at ht
     split at ht
     · rename_i k hpl
@@ -3299,7 +3449,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       rw [elabExpr] at he
       el_simp at he
       obtain ⟨⟨l1, s1⟩, h1, he⟩ := bind_ok.1 he
-      obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := elab_peff hs hc l n ha hpl h1
+      obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := (elab_peff hs hc l n ha hpl h1).lv
       obtain ⟨rfl, rfl⟩ := assignOpEV_int' (rk := .int) t1 b1 vol1 rfl he
       have hd : s'.dm = dm := (ha.keep k1).dm
       have h1i : dm.inRange .int 1 := by simpa [bit] using inRange_bit hs.sane true
@@ -3319,7 +3469,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       rw [elabExpr] at he
       el_simp at he
       obtain ⟨⟨l1, s1⟩, h1, he⟩ := bind_ok.1 he
-      obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := elab_peff hs hc l n ha hpl h1
+      obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := (elab_peff hs hc l n ha hpl h1).lv
       have h1i : dm.inRange .int 1 := by simpa [bit] using inRange_bit hs.sane true
       have evc := QR.const (env := env) hc h1i
       obtain ⟨sz, hsz, hpos⟩ := objTy_size hs σ.tags ha.pos t' hot
@@ -3343,6 +3493,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         simpa [qrun, hpl, qupd, SV.toInt_int, pure, Except.pure] using hx
     · cases ht
   | .postfix dec l, n + 1, s, c, v, s', ha, ht, he => by
+    refine Or.inl ?_
     simp only [qty] at ht
     split at ht
     · rename_i k hpl
@@ -3350,7 +3501,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       rw [elabExpr] at he
       el_simp at he
       obtain ⟨⟨l1, s1⟩, h1, he⟩ := bind_ok.1 he
-      obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := elab_peff hs hc l n ha hpl h1
+      obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := (elab_peff hs hc l n ha hpl h1).lv
       obtain ⟨rfl, rfl⟩ := assignOpEV_int' (rk := .int) t1 b1 vol1 rfl he
       have hd : s'.dm = dm := (ha.keep k1).dm
       have h1i : dm.inRange .int 1 := by simpa [bit] using inRange_bit hs.sane true
@@ -3370,7 +3521,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       rw [elabExpr] at he
       el_simp at he
       obtain ⟨⟨l1, s1⟩, h1, he⟩ := bind_ok.1 he
-      obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := elab_peff hs hc l n ha hpl h1
+      obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := (elab_peff hs hc l n ha hpl h1).lv
       have h1i : dm.inRange .int 1 := by simpa [bit] using inRange_bit hs.sane true
       have evc := QR.const (env := env) hc h1i
       obtain ⟨sz, hsz, hpos⟩ := objTy_size hs σ.tags ha.pos t' hot
@@ -3394,6 +3545,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         simpa [qrun, hpl, qupd, SV.toInt_int, pure, Except.pure] using hx
     · cases ht
   | .index a i, n + 1, s, c, v, s', ha, ht, he => by
+    refine Or.inl ?_
     simp only [qty] at ht
     split at ht
     · rename_i ca ci hpa hpi
@@ -3479,6 +3631,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       · cases ht
     · cases ht
   | .binary op a b, n + 1, s, c, v, s', ha, ht, he => by
+    refine Or.inl ?_
     simp only [qty] at ht
     split at ht
     · rename_i ca cb hpa hpb
@@ -3709,5 +3862,22 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       · cases ht
     · cases ht
 termination_by _ n => n
+
+/-- `elab_peff` with its earlier conclusion, `QRes`, for every expression
+that classifies as an lvalue: `BfRes` is for values only. -/
+theorem elab_peff_lv (hs : PSane dm) (hc : ctx.dm = dm) (e : Ast.Expr) (n : Nat)
+    {s : Elab.St} {t : CType} {q : Bool} {v : EV} {s' : Elab.St}
+    (ha : PAgrees dm σ s ctx env) (ht : qty dm σ e = some (.lv t q))
+    (he : elabExpr n e s = .ok (v, s')) : QRes dm σ ctx env e s v s' (.lv t q) :=
+  (elab_peff hs hc e n ha ht he).resolve_right fun ⟨_, _, h, _⟩ => by cases h
+
+/-- `elab_peff` with its earlier conclusion, `QRes`, for every expression
+that is neither a member nor a parenthesized one, as were all those
+the fragment had before bit-fields. -/
+theorem elab_peff_nonBf (hs : PSane dm) (hc : ctx.dm = dm) (e : Ast.Expr) (n : Nat)
+    {s : Elab.St} {c : Cl} {v : EV} {s' : Elab.St}
+    (ha : PAgrees dm σ s ctx env) (ht : qty dm σ e = some c) (hb : bfExpr e = false)
+    (he : elabExpr n e s = .ok (v, s')) : QRes dm σ ctx env e s v s' c :=
+  (elab_peff hs hc e n ha ht he).resolve_right fun h => by have := h.1; rw [hb] at this; cases this
 
 end safecc.Front.Sem

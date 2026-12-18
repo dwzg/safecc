@@ -1165,6 +1165,39 @@ theorem voidNull_erase (e : Ast.Expr) : voidNull dm σ.erase e = voidNull dm σ 
     | none => simp [h]
     | some d => cases d <;> simp [h, PDen.erase, enumOf]) rfl e
 
+theorem bfOf_erase : bfOf dm σ.erase = bfOf dm σ := rfl
+
+theorem bfTy_erase : ∀ e : Ast.Expr, bfTy σ.erase e = bfTy σ e
+  | .ident x => by
+    simp only [bfTy]
+    cases h : σ.ids x with
+    | none => simp [PEnv.erase, h]
+    | some d => cases d <;> simp [PEnv.erase, h, PDen.erase] <;> rfl
+  | .paren e => by simp only [bfTy]; exact bfTy_erase e
+  | .member e false f => by simp only [bfTy, bfTy_erase e]; rfl
+  | .member _ true _ | .const _ | .string _ | .unary .. | .binary .. | .cond .. | .assign ..
+  | .comma .. | .call .. | .index .. | .postfix .. | .prefix .. | .cast .. | .sizeofE _
+  | .sizeofT _ | .alignofT _ | .generic .. | .compound .. => by simp [bfTy]
+
+theorem qbf_erase (l : Ast.Expr) : qbf dm σ.erase l = qbf dm σ l := by
+  unfold qbf
+  split
+  · simp only [bfTy_erase]; rfl
+  · rfl
+
+theorem scratchPtr_erase : (scratchPtr σ.erase).isSome = (scratchPtr σ).isSome := by
+  unfold scratchPtr
+  cases h : σ.ids scratchId with
+  | none => simp [PEnv.erase, h]
+  | some d =>
+    cases d with
+    | obj t c p => simp only [PEnv.erase, h, Option.map_some, PDen.erase]; split <;> split <;> simp_all
+    | _ => simp [PEnv.erase, h, PDen.erase]
+
+theorem qbfAsg_erase (l : Ast.Expr) (c : Option Cl) : qbfAsg dm σ.erase l c = qbfAsg dm σ l c := by
+  unfold qbfAsg
+  rw [qbf_erase, scratchPtr_erase]
+
 /-- The types of expressions do not depend on where objects are
 (§6.5.1p2). -/
 theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
@@ -1172,7 +1205,7 @@ theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
     (motive_2 := fun as ts => qtyArgs dm σ.erase as ts = qtyArgs dm σ as ts) <;>
     first
     | (rw [qty, qty]; simp_all [castCl_erase, PDen.erase, constFree_erase, nullConst_erase,
-        callCl_erase, vcallB_erase, voidNull_erase]; done)
+        callCl_erase, vcallB_erase, voidNull_erase, bfOf_erase, qbfAsg_erase]; done)
     -- the comma operator, whose left operand is a void expression
     | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,
         vcallOk_not, voidArg_not, castCl_erase]; done)

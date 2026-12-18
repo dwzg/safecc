@@ -4245,7 +4245,7 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
       simp only [bind, StateT.bind, Except.bind] at he
       obtain ⟨⟨v0, s1⟩, h1, he⟩ := bind_ok.1 he
       obtain ⟨⟨v, s2⟩, h2, he⟩ := bind_ok.1 he
-      obtain ⟨k1, -, -, tv, hr⟩ := QRes.rval hs hc ha hq (elab_peff hs hc c _ ha hq h1) h2
+      obtain ⟨k1, -, -, tv, hr⟩ := QResB.rval hs hc ha hq (elab_peff hs hc c _ ha hq h1) h2
       rw [hvt] at tv hr
       have ha2 := ha.keep k1
       simp only [get, getThe, MonadStateOf.get, StateT.get, kindOf_int tv, set, MonadStateOf.set,
@@ -4292,8 +4292,8 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
           obtain ⟨⟨v0, s1⟩, h1, he⟩ := bind_ok.1 he
           obtain ⟨⟨v, s2⟩, h2, he⟩ := bind_ok.1 he
           have hq1 := elab_peff hs hc e _ ha hq h1
-          obtain ⟨k1, lv1, fv1, tv, hr⟩ := QRes.rval hs hc ha hq hq1 h2
-          have nv := QRes.rval_nv hs hc ha hq hq1 h2
+          obtain ⟨k1, lv1, fv1, tv, hr⟩ := QResB.rval hs hc ha hq hq1 h2
+          have nv := QResB.rval_nv hs hc ha hq hq1 h2
           obtain ⟨⟨ce, s3⟩, h3, he⟩ := bind_ok.1 he
           simp only [StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at he
           obtain ⟨rfl, rfl⟩ := he

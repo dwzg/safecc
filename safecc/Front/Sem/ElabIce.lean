@@ -312,7 +312,8 @@ theorem elab_iceVal (hs : PSane dm) (hc : ctx.dm = dm) {m0 : Mem} (hm : Small dm
     PKeeps s s' ∧ v.t = .int k ∧ v.lv = false ∧ v.fn = false ∧ v.nullVoid = false ∧
       ∃ N, ∀ f, N ≤ f → evalRv ctx env f v.e m0 = .ok (.int k x, m0) := by
   obtain ⟨hq, hr⟩ := iceVal_run e hi
-  obtain ⟨hk, hf, hl, hnv, ht, hQ⟩ := elab_peff hs hc e n ha hq he
+  obtain ⟨hk, hf, hl, hnv, ht, hQ⟩ := (elab_peff hs hc e n ha hq he).resolve_right
+    fun h => by rw [iceVal_bfExpr h.1] at hi; cases hi
   obtain ⟨fp, -, hrun⟩ := hr m0
   obtain ⟨-, -, N, hN⟩ := hQ m0 hm _ _ _ hrun
   exact ⟨hk, ht, hl, hf, NVOk.int hnv ht, N, fun f hf => by simpa [toVal, SV.toInt] using hN f hf⟩
