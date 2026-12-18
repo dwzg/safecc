@@ -158,18 +158,37 @@ def lfunDecl (dm : DataModel) (st : String → Option (CompositeKind × String))
       else none
   | _ => none
 
+/-- The size of the array declarator of a parameter of a function
+declarator that is not part of a definition (§6.7.6.2p1): none, or an
+integer constant (`litSize`, §6.4.4.1) greater than zero. -/
+def protoSize : Option Ast.Expr → Bool
+  | none => true
+  | some e => (litSize e).any (0 < ·)
+
 /-- The type of a parameter declaration of a function declarator that is
 not part of a definition (§6.7.6.3): declaration specifiers that name a
 type (`lbase`) and a declarator, abstract or not, of pointer declarators
-whose qualifiers are `const` (`ptrDecl`), the parameter not
-`const`-qualified. The identifier, if any, has function prototype scope
-(§6.2.1p4) and does not matter. -/
+whose qualifiers are `const` (`ptrDecl`), either
+* the identifier, or none, itself, the parameter not `const`-qualified;
+  or
+* an array declarator of the identifier, or of none, without
+  qualifiers, of a size that is none or an integer constant greater than
+  zero (`protoSize`), whose elements are of an integer or pointer type:
+  the parameter is adjusted to a pointer to the element type, not
+  `const`-qualified (§6.7.6.3p7), so `int []` declares an `int *`.
+The identifier, if any, has function prototype scope (§6.2.1p4) and does
+not matter. -/
 def lprotoParam (st : String → Option (CompositeKind × String)) : Ast.Param → Option CType
   | .mk specs (.mk ptrs d) =>
     match d, lbaseP st specs ptrs with
     | .ident _, some tc0 | .none, some tc0 =>
       let tc := ptrDecl tc0 ptrs
       if ptrs.all (·.all (· == "const")) && !tc.2 then some tc.1 else none
+    | .array (.ident _) [] sz, some tc0 | .array .none [] sz, some tc0 =>
+      let tc := ptrDecl tc0 ptrs
+      if ptrs.all (·.all (· == "const")) && scalarTy tc.1 && protoSize sz then
+        some (.pointer { const := tc.2 } tc.1)
+      else none
     | _, _ => none
 
 /-- The identifier of a parameter declaration, if it has one (§6.7.6.3p6,
