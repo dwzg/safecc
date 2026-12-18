@@ -31,10 +31,10 @@ theorem stbind_ok {α β : Type} {x : E α} {f : α → E β} {s : Elab.St} {r :
 theorem lprotoParam_some {st : String → Option (CompositeKind × String)} {p : Ast.Param}
     {t : CType} (h : lprotoParam st p = some t) :
     ∃ specs ptrs d t0 c0, p = .mk specs (.mk ptrs d) ∧ (d = .none ∨ ∃ x, d = .ident x) ∧
-      lbase st specs = some (t0, c0) ∧ ptrs.all (·.all (· == "const")) = true ∧
+      lbaseP st specs ptrs = some (t0, c0) ∧ ptrs.all (·.all (· == "const")) = true ∧
       (ptrDecl (t0, c0) ptrs).2 = false ∧ t = (ptrDecl (t0, c0) ptrs).1 := by
   obtain ⟨specs, ptrs, d⟩ := p
-  rcases hb : lbase st specs with _ | ⟨t0, c0⟩ <;> cases d <;>
+  rcases hb : lbaseP st specs ptrs with _ | ⟨t0, c0⟩ <;> cases d <;>
     simp only [lprotoParam, hb, reduceCtorEq] at h
   all_goals
     split at h
@@ -118,7 +118,7 @@ theorem elabParams_proto {st : String → Option (CompositeKind × String)} :
     rw [elabParams] at h
     simp only [bind, StateT.bind, Except.bind] at h
     obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
-    obtain ⟨rfl, rfl⟩ := elabSpecs_lbase hb ht h1
+    obtain ⟨rfl, rfl⟩ := elabSpecs_lbaseP hb ht h1
     simp only [Bool.false_eq_true, ↓reduceIte, bne_self_eq_false, Bool.or_self] at h
     have hsc := stripCount_bare hd hq
     rcases hd with rfl | ⟨x, rfl⟩ <;>
@@ -135,7 +135,7 @@ theorem elabParams_proto {st : String → Option (CompositeKind × String)} :
       refine ⟨rfl, ?_⟩
       simp only [List.map_cons, hr', List.cons.injEq, and_true]
       rw [hdi, ptrQ_fold _ _ _ hq, hc]
-      have hbt := lbase_baseTy hb ptrs
+      have hbt := lbaseP_baseTy hb
       generalize (ptrDecl (t0, c0) ptrs).1 = t at hbt ⊢
       cases t <;> first | rfl | simp [baseTy] at hbt
 
@@ -155,14 +155,13 @@ theorem lprotoParam_baseTy {st : String → Option (CompositeKind × String)} :
     refine ⟨?_, ?_⟩
     · intro a ha
       rcases List.mem_cons.1 ha with rfl | ha
-      · exact lbase_baseTy hb ptrs
+      · exact lbaseP_baseTy hb
       · exact ht a ha
     · intro a ha
       rcases List.mem_cons.1 ha with rfl | ha
       · refine ⟨specs, _, rfl, ?_, ptrs, rfl, hq⟩
         rintro rfl
-        rw [show lbase st [] = none by rfl] at hb
-        cases hb
+        exact lbaseP_ne_nil hb
       · exact hs a ha
 
 /-- The parameter type list of a function declaration of the fragment is
@@ -236,7 +235,7 @@ theorem lprotoDecl_some {st : String → Option (CompositeKind × String)} {spec
   unfold lprotoDecl at h
   split at h
   · rename_i ptrs x' pps
-    rcases hb : lbase st specs with _ | ⟨t0, _ | _⟩ <;> rw [hb] at h <;> dsimp only at h
+    rcases hb : lbaseP st specs ptrs with _ | ⟨t0, _ | _⟩ <;> rw [hb] at h <;> dsimp only at h
     · split at h
       · rename_i hp
         simp only [Bool.and_eq_true, List.isEmpty_iff] at hp
@@ -290,7 +289,7 @@ theorem elabDeclarator_proto {st : String → Option (CompositeKind × String)}
   dsimp only at h
   have hbt : (baseTy (ptrDecl (t0, false) ptrs).1 || (ptrDecl (t0, false) ptrs).1 == .void) = true := by
     rcases hb with hb | ⟨-, rfl, rfl⟩
-    · simp [lbase_baseTy hb ptrs]
+    · simp [lbaseP_baseTy hb]
     · simp [ptrDecl]
   have hf : isFunc (ptrDecl (t0, false) ptrs).1 = false := by
     revert hbt; cases (ptrDecl (t0, false) ptrs).1 <;> simp [baseTy, isFunc]

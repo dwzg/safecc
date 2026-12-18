@@ -716,7 +716,8 @@ the core gives the value of `e`, converted to the return type, with
 enough fuel for the run. -/
 def RetE (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (ce : Expr)
     (e : Ast.Expr) : Prop :=
-  ∀ m, Small dm ctx m → ∀ v m' fp, qval dm σ m e = .ok (v, m', fp) →
+  ∀ m, Small dm ctx m → ∀ v m' fp,
+    ptrConvRun dm σ σ.ret (qty dm σ e) (fun m => qval dm σ m e) m = .ok (v, m', fp) →
     Small dm ctx m' ∧ ∃ N, ∀ f, N ≤ f →
       evalRv ctx env f ce m = .ok (toVal σ.ret (retConv dm σ.ret v), m')
 
@@ -1121,15 +1122,17 @@ theorem elabStore_ok (hs : PSane dm) (hc : ctx.dm = dm) {t : CType} {e : Ast.Exp
     {n : Nat} (h1 : elabExpr n e s1 = .ok (v0, s2)) (h2 : rval v0 s2 = .ok (v, s3))
     (h3 : convertTo t v "initialization" s3 = .ok (val, s4)) :
     PKeeps s1 s4 ∧ RunP dm ctx env (.expr (.assign t lv val))
-      fun m => lstore dm σ m t r1 fun m => qval dm σ m e := by
+      fun m => lstore dm σ m t r1 (ptrConvRun dm σ t (qty dm σ e) fun m => qval dm σ m e) := by
   unfold linitOk at hok
   rcases hq : qty dm σ e with _ | cl <;> simp only [hq] at hok
   · cases hok
   have ev := elab_peff hs hc e n ha hq h1
   have nv := ev.rval_nv hs hc ha hq h2
   obtain ⟨k2, l2, f2, t2, ev2⟩ := ev.rval hs hc ha hq h2
+  have hmap : (some cl).map Cl.vt = some cl.vt := rfl
   cases t <;> rcases hvt : cl.vt <;> simp only [hvt] at hok <;> (try cases hok)
   · rw [hvt] at t2 ev2
+    rw [ptrConvRun_nptr _ (by simp)]
     simp only [convertTo, t2, pure, StateT.pure, Except.pure, Except.ok.injEq,
       Prod.mk.injEq] at h3
     obtain ⟨rfl, rfl⟩ := h3
@@ -1138,21 +1141,19 @@ theorem elabStore_ok (hs : PSane dm) (hc : ctx.dm = dm) {t : CType} {e : Ast.Exp
       fun m _ x m' fp hx => ⟨fp, ?_⟩
     simpa [qstore_qmap, SV.toInt_int] using hx
   · -- a null pointer constant (§6.3.2.3p3)
-    rw [hvt] at t2 ev2
+    rw [hvt] at t2 ev2 hmap
+    rw [ptrConvRun_int _ hmap]
     obtain ⟨rfl, ev3⟩ := QR.nullConvert hs hc (ha.keep k2) t2 l2 f2 (NVOk.int nv t2) ev2 h3
     refine ⟨k2, storeP_of ((QR.assign_ptr (σ := σ) hc hl ev3).mono
       fun m _ x m' fp hx => ⟨fp, ?_⟩)⟩
     simpa [qstore_qmap, pstore, SV.toPtr_ptr] using hx
-  · rename_i q u q' u'
-    simp only [beq_iff_eq] at hok
-    rw [hok] at hvt
+  · -- a pointer, converted as if by assignment (§6.5.16.1p1)
     rw [hvt] at t2 ev2
-    simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at hot
-    rw [convertTo_self nv t2 hot.2] at h3
-    simp only [Except.ok.injEq, Prod.mk.injEq] at h3
-    obtain ⟨rfl, rfl⟩ := h3
-    exact ⟨k2, storeP_of (QR.assign_ptr (σ := σ) hc hl ev2)⟩
+    obtain ⟨rfl, ev3⟩ := QR.ptrConvert hc hq (ha.keep k2) nv hvt t2 ev2 hok h3
+    rw [hq] at ev3
+    exact ⟨k2, storeP_of (QR.assign_ptr (σ := σ) hc hl ev3)⟩
   · rename_i k tag k' tag'
+    rw [ptrConvRun_nptr _ (by simp)]
     simp only [beq_iff_eq] at hok
     rw [hok] at hvt
     rw [hvt] at t2 ev2
@@ -2598,7 +2599,8 @@ theorem Leaves.runP (hs : PSane dm) (hc : ctx.dm = dm) {core : Ident} {p : Point
     have hv : lval dm σ sl = fun m => qval dm σ m sl.e := by
       funext m; simp [lval, e11]
     refine ⟨(.expr (.assign l.ty l.lv l.val),
-      fun m => lstore dm σ m sl.ty (lat dm σ p sl.path) fun m => qval dm σ m sl.e) :: L,
+      fun m => lstore dm σ m sl.ty (lat dm σ p sl.path)
+        (ptrConvRun dm σ sl.ty (qty dm σ sl.e) fun m => qval dm σ m sl.e)) :: L,
       by simp [e6, f1], ?_, ?_⟩
     · intro x hx
       rcases List.mem_cons.1 hx with rfl | hx
@@ -2606,7 +2608,8 @@ theorem Leaves.runP (hs : PSane dm) (hc : ctx.dm = dm) {core : Ident} {p : Point
       · exact f2 x hx
     · intro m
       simp only [List.foldlM_cons, lleaves, hv, e12]
-      cases lstore dm σ m sl.ty (lat dm σ p sl.path) (fun m => qval dm σ m sl.e) with
+      cases lstore dm σ m sl.ty (lat dm σ p sl.path)
+        (ptrConvRun dm σ sl.ty (qty dm σ sl.e) fun m => qval dm σ m sl.e) with
       | error _ => rfl
       | ok m1 => exact f3 m1
   | @chr S1 S2 l ls sl sls k v e1 e2 e3 e4 e5 e6 _ e8 e9 _ ih =>
@@ -2621,7 +2624,7 @@ theorem Leaves.runP (hs : PSane dm) (hc : ctx.dm = dm) {core : Ident} {p : Point
       · rw [e5, e2, e3]; exact chrP hs hc (e8 _ (QL.var hp)) v
       · exact f2 x hx
     · intro m
-      simp only [List.foldlM_cons, lleaves, hv, e9]
+      simp only [List.foldlM_cons, lleaves, hv, e9, ptrConvRun_nptr _ (t := sl.ty) (by simp [e2])]
       cases lstore dm σ m sl.ty (lat dm σ p sl.path) (fun m => .ok (.int v, m, {})) with
       | error _ => rfl
       | ok m1 => exact f3 m1
@@ -3494,6 +3497,7 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
             refine ⟨k1, agreeL_retv ?_⟩
             have hq2 := QR.toKind (k := k) hs.sane hc tv hr
             refine fun m hm w m' fp hw' => ?_
+            rw [hrt] at hw'
             obtain ⟨hfit, -, -⟩ := hr m hm w m' fp hw'
             cases w with
             | int x =>
@@ -3506,21 +3510,20 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
             obtain ⟨rfl, ev3⟩ := QR.nullConvert hs hc (ha.keep k1) tv lv1 fv1 (NVOk.int nv tv) hr h3
             refine ⟨k1, agreeL_retv ?_⟩
             refine fun m hm w m' fp hw' => ?_
+            have hmap : (qty dm σ e).map Cl.vt = some cl.vt := by rw [hq]; rfl
+            rw [hvt] at hmap
+            rw [ptrConvRun_int _ hmap] at hw'
             obtain ⟨-, hsm, N, hN⟩ := ev3 m hm _ m' fp (qmap_of hw' rfl)
             exact ⟨hsm, N, fun f hf => by rw [hrt]; exact hN f hf⟩
-          · -- a pointer
+          · -- a pointer, converted as if by assignment (§6.8.6.4p3, §6.5.16.1p1)
             rename_i q t q' t'
-            simp only [beq_iff_eq] at hok
-            rw [← hok] at hvt
-            rw [hvt] at tv hr hw
+            rw [hvt] at tv hr
             rw [hrt] at h3
-            simp only [objTy, Bool.and_eq_true] at hw
-            rw [convertTo_self nv tv hw.2] at h3
-            simp only [Except.ok.injEq, Prod.mk.injEq] at h3
-            obtain ⟨rfl, rfl⟩ := h3
+            obtain ⟨rfl, ev⟩ := QR.ptrConvert hc hq (ha.keep k1) nv hvt tv hr hok h3
             refine ⟨k1, agreeL_retv ?_⟩
             refine fun m hm w m' fp hw' => ?_
-            obtain ⟨-, hsm, N, hN⟩ := hr m hm w m' fp hw'
+            rw [hrt] at hw'
+            obtain ⟨-, hsm, N, hN⟩ := ev m hm w m' fp hw'
             refine ⟨hsm, N, fun f hf => ?_⟩
             rw [hrt, show toVal (.pointer q t) (retConv dm (.pointer q t) w) =
               toVal (.pointer q t) w from rfl]
@@ -3536,6 +3539,7 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
             obtain ⟨rfl, rfl⟩ := h3
             refine ⟨k1, agreeL_retv ?_⟩
             refine fun m hm w m' fp hw' => ?_
+            rw [hrt] at hw'
             obtain ⟨-, hsm, N, hN⟩ := hr m hm w m' fp hw'
             refine ⟨hsm, N, fun f hf => ?_⟩
             rw [hrt, show retConv dm (.composite ck tag) w = w from rfl]

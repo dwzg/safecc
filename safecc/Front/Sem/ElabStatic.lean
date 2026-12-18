@@ -287,35 +287,35 @@ theorem elab_leaf {env : C.Env} (hs : PSane dm) (hc : ctx.dm = dm)
     (h1 : elabExpr n e s1 = .ok (v0, s2)) (h2 : rval v0 s2 = .ok (v, s3))
     (h3 : convertTo t v "initialization" s3 = .ok (val, s4)) :
     PKeeps s1 s4 ∧ (scalarTy t = true →
-      QR dm ctx env val t (qmap (fun m => qval dm σ m e) fun _ w => .ok (storeV dm t w))) := by
+      QR dm ctx env val t (qmap (ptrConvRun dm σ t (qty dm σ e) fun m => qval dm σ m e)
+        fun _ w => .ok (storeV dm t w))) := by
   unfold linitOk at hok
   rcases hq : qty dm σ e with _ | cl <;> simp only [hq] at hok
   · cases hok
   have ev := elab_peff hs hc e n ha hq h1
   obtain ⟨k2, l2, f2, t2, ev2⟩ := ev.rval hs hc ha hq h2
   have nv := ev.rval_nv hs hc ha hq h2
+  have hmap : (some cl).map Cl.vt = some cl.vt := rfl
   cases t <;> rcases hvt : cl.vt <;> simp only [hvt] at hok <;> (try cases hok)
   · rename_i k k'
+    rw [ptrConvRun_nptr _ (by simp)]
     rw [hvt] at t2 ev2
     simp only [convertTo, t2, pure, StateT.pure, Except.pure, Except.ok.injEq,
       Prod.mk.injEq] at h3
     obtain ⟨rfl, rfl⟩ := h3
     exact ⟨k2, fun _ => QR.toKind (k := k) hs.sane hc t2 ev2⟩
   · -- a null pointer constant (§6.3.2.3p3)
-    rw [hvt] at t2 ev2
+    rw [hvt] at t2 ev2 hmap
+    rw [ptrConvRun_int _ hmap]
     obtain ⟨rfl, ev3⟩ := QR.nullConvert hs hc (ha.keep k2) t2 l2 f2 (NVOk.int nv t2) ev2 h3
     exact ⟨k2, fun _ => ev3⟩
-  · rename_i qq u qq' u'
-    simp only [beq_iff_eq] at hok
-    rw [hok] at hvt
+  · -- a pointer, converted as if by assignment (§6.5.16.1p1)
     rw [hvt] at t2 ev2
-    simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at hot
-    rw [convertTo_self nv t2 hot.2] at h3
-    simp only [Except.ok.injEq, Prod.mk.injEq] at h3
-    obtain ⟨rfl, rfl⟩ := h3
+    obtain ⟨rfl, ev3⟩ := QR.ptrConvert hc hq (ha.keep k2) nv hvt t2 ev2 hok h3
+    rw [hq] at ev3
     refine ⟨k2, fun _ m hm w m' fp hw => ?_⟩
     obtain ⟨w0, hw0, hw⟩ := qmap_ok hw
-    have hy := ev2 m hm _ _ _ hw0
+    have hy := ev3 m hm _ _ _ hw0
     obtain ⟨p, rfl⟩ := hy.1.ptr
     simp only [storeV, SV.toPtr_ptr, Except.ok.injEq] at hw
     subst hw
@@ -916,7 +916,7 @@ theorem leaves_items (hs : PSane dm) (hc : ctx.dm = dm)
     rw [hs0d] at hit
     have hv : lval dm σ sl = fun m => .ok (.int v, m, {}) := by
       funext m; simp [lval, e1]
-    simp only [lleaves, hv, e9] at h
+    simp only [lleaves, hv, e9, ptrConvRun_nptr _ (t := sl.ty) (by simp [e2])] at h
     obtain ⟨m2, s2', h⟩ := bind_ok.1 h
     obtain ⟨pv, m1', f1, -, -, -, el, -, -⟩ := lstore_ok s2'
     obtain ⟨g1, g2, g3⟩ := lat_ok (σ := σ) (p := p) sl.path _ 0

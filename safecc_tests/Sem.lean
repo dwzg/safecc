@@ -1879,4 +1879,34 @@ def lobjTys (src : String) : Option (List (String × CType)) :=
 -- end of the unit (§6.9.2p2), is not of the fragment
 #guard lobjsOf "int a[]; int main(void) { return 0; }" == none
 
+-- pointers to `void` as parameters and return types of functions
+-- (§6.7.6.3, §6.9.1p3), converted implicitly by `return` (§6.8.6.4p3)
+#guard lunitOf "void *id(void *p) { return p; }
+  int main(void) { int x = 3; int *q; q = id(&x); return *q - 3; }" == some ["id", "main"]
+#guard coreRun "void *id(void *p) { return p; }
+  int main(void) { int x = 3; int *q; q = id(&x); return *q - 3; }" == some 0
+#guard lunitOf "void *id(void *p); int main(void) { int x = 3; int *q; q = id(&x);
+  return *q - 3; } void *id(void *p) { return p; }" == some ["main", "id"]
+#guard lunitOf "int *f(void *p) { return p; } int main(void) { int x = 3; return *f(&x) - 3; }"
+  == some ["f", "main"]
+#guard lunitOf "void *f(int *p) { return p; } int main(void) { return f(0) != 0; }"
+  == some ["f", "main"]
+#guard lunitOf "int g(void *a[], int n) { return n; } int main(void) { return g(0, 0); }"
+  == some ["g", "main"]
+#guard lunitOf "void *f(const int *p) { return p; } int main(void) { return 0; }" == none
+#guard lunitOf "const void *f(void) { return 0; } int main(void) { return 0; }" == none
+-- converted implicitly by an initializer (§6.7.9p11), in a block and at
+-- file scope, in a list too
+#guard lunitOf "int main(void) { int x = 3; void *p = &x; int *q = p; return *q - 3; }"
+  == some ["main"]
+#guard lunitOf "int main(void) { int x = 3; void *a[2] = { &x, &x }; int *q = a[1];
+  return *q - 3; }" == some ["main"]
+#guard lunitOf "int x; void *p = &x; int main(void) { int *q = p; return *q; }" == some ["main"]
+#guard lunitOf "int x; void *a[2] = { &x, 0 }; int *q = (void *)&x;
+  int main(void) { int *r = a[0]; return *r + *q; }" == some ["main"]
+#guard coreRun "int x; void *a[2] = { &x, 0 }; int *q = (void *)&x;
+  int main(void) { int *r = a[0]; return *r + *q; }" == some 0
+#guard lunitOf "int main(void) { const int x = 3; void *p = &x; return 0; }" == none
+#guard lunitOf "int main(void) { int x; const void *p = &x; int *q = p; return 0; }" == none
+
 end SemTests
