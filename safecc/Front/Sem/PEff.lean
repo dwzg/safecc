@@ -315,10 +315,12 @@ def funTy : CType → Bool
 
 /-- Whether a value of type `vt` may be assigned to an object of the
 pointer type `t` (§6.5.16.1p1), `nz` saying whether the expression is a
-null pointer constant: a pointer of type `t`; a pointer to an object type
-and `t` a pointer to `void`, or a pointer to `void` and `t` a pointer to
-an object type, where `t` points to a type with all the qualifiers of
-the type `vt` points to (§6.5.16.1p1, third bullet; the fragment has
+null pointer constant: a pointer of type `t`; a pointer to a type and
+`t` a pointer to a qualified version of it (§6.5.16.1p1, second bullet,
+as `int *` to `const int *`); a pointer to an object type and `t` a
+pointer to `void`, or a pointer to `void` and `t` a pointer to an object
+type (§6.5.16.1p1, third bullet); in both cases `t` points to a type
+with all the qualifiers of the type `vt` points to (the fragment has
 only `const`); or a null pointer constant (§6.3.2.3p3). -/
 def ptrAsg (t vt : CType) (nz : Bool) : Bool :=
   vt == t || match vt with
@@ -326,7 +328,8 @@ def ptrAsg (t vt : CType) (nz : Bool) : Bool :=
     | .pointer r b =>
       match t with
       | .pointer q a =>
-        ((a == .void && !funTy b) || (b == .void && !funTy a)) && (q.const || !r.const)
+        (a == b || (a == .void && !funTy b) || (b == .void && !funTy a)) &&
+          (q.const || !r.const)
       | _ => false
     | _ => false
 

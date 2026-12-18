@@ -2118,4 +2118,22 @@ example (n : Nat) (e : Ast.Expr) (s s' : Elab.St) (hd : s.dm = dm) {w : Int} {p 
     p.2 = w ∧ s' = s :=
   elabICE_caseVal psane_lp64.sane hw hd he
 
+/-! ## Pointers converted to pointers to more qualified types -/
+
+-- a pointer to a type converted, as if by assignment, to a pointer to a
+-- qualified version of it (§6.5.16.1p1, §6.5.2.2p7, §6.7.9p11)
+#guard lunitOf "int f(const int *p) { return *p; } int main(void) { int x = 3; return f(&x) - 3; }"
+  == some ["f", "main"]
+#guard coreRun "int f(const int *p) { return *p; } int main(void) { int x = 3; return f(&x); }"
+  == some 3
+#guard lunitOf "int main(void) { int x = 3; const int *p; p = &x; return *p - 3; }"
+  == some ["main"]
+#guard lunitOf "int main(void) { int x = 3; int *q = &x; const int *p = q; return *p - 3; }"
+  == some ["main"]
+-- not the other way, nor between pointers to pointers (§6.5.16.1p1,
+-- §6.7.6.1p2: `const int *` and `int *` are not compatible)
+#guard lunitOf "int main(void) { const int x = 3; int *p; p = &x; return 0; }" == none
+#guard lunitOf "int main(void) { int x = 3; int *p = &x; const int **q; q = &p; return 0; }"
+  == none
+
 end SemTests
