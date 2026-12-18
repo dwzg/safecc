@@ -306,7 +306,7 @@ theorem elabDecl_prim {specs : List Ast.Spec} {ptrs : List (List String)} {dd : 
         used := core :: s.used
         ids := bindIds s.ids x (.var core ⟨t, (ptrDecl (.int k, c) ptrs).2, false⟩ false)
         blocks := addBlock s.blocks core t } := by
-  unfold elabDecl at h
+  unfold elabDecl elabDeclarators at h
   simp only [bind, StateT.bind, Except.bind, atFileScope, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure] at h
   simp only [List.isEmpty_cons, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
   simp only [StateT.bind] at h
@@ -564,7 +564,7 @@ theorem elabDecl_auto {specs : List Ast.Spec} {ptrs : List (List String)} {dd : 
       s' = { s3 with
         ids := bindIds s3.ids x (.var core ⟨t, (ptrDecl (.int k, c) ptrs).2, false⟩ false)
         blocks := addBlock s3.blocks core t } := by
-  unfold elabDecl at h
+  unfold elabDecl elabDeclarators at h
   simp only [bind, StateT.bind, Except.bind, atFileScope, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure] at h
   simp only [List.isEmpty_cons, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
   simp only [StateT.bind] at h
@@ -681,7 +681,7 @@ theorem elabDecl_base {specs : List Ast.Spec} {ptrs : List (List String)} {dd : 
         used := core :: s.used
         ids := bindIds s.ids x (.var core ⟨t, (ptrDecl (t0, c0) ptrs).2, false⟩ false)
         blocks := addBlock s.blocks core t } := by
-  unfold elabDecl at h
+  unfold elabDecl elabDeclarators at h
   simp only [bind, StateT.bind, Except.bind, atFileScope, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure] at h
   simp only [List.isEmpty_cons, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
   simp only [StateT.bind] at h
@@ -811,7 +811,7 @@ theorem elabDecl_baseAuto {specs : List Ast.Spec} {ptrs : List (List String)} {d
       s' = { s3 with
         ids := bindIds s3.ids x (.var core ⟨T, (ptrDecl (t0, c0) ptrs).2, false⟩ false)
         blocks := addBlock s3.blocks core T } := by
-  unfold elabDecl at h
+  unfold elabDecl elabDeclarators at h
   simp only [bind, StateT.bind, Except.bind, atFileScope, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure] at h
   simp only [List.isEmpty_cons, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
   simp only [StateT.bind] at h
@@ -887,7 +887,7 @@ theorem elabDecl_baseI {specs : List Ast.Spec} {ptrs : List (List String)} {x : 
       s' = { s3 with
         ids := bindIds s3.ids x (.var core ⟨(ptrDecl (t0, c0) ptrs).1, (ptrDecl (t0, c0) ptrs).2, false⟩ false)
         blocks := addBlock s3.blocks core (ptrDecl (t0, c0) ptrs).1 } := by
-  unfold elabDecl at h
+  unfold elabDecl elabDeclarators at h
   simp only [bind, StateT.bind, Except.bind, atFileScope, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure] at h
   simp only [List.isEmpty_cons, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
   simp only [StateT.bind] at h
@@ -1234,6 +1234,35 @@ theorem PEnv.erase_bind_obj (σ : PEnv) (x : String) (t : CType) (c : Bool) (p :
   funext y
   split <;> rfl
 
+theorem PEnv.withTy_erase (σ τ : PEnv) : (σ.withTy τ).erase = σ.erase.withTy τ := rfl
+
+theorem PEnv.erase_enter (σ : PEnv) : σ.erase.enter = σ.enter.erase := rfl
+
+theorem tagsS_erase (σ : PEnv) (st : Ast.Stmt) : tagsS dm σ.erase st = (tagsS dm σ st).erase := by
+  rw [show σ.erase = σ.erase.withTy σ from rfl, tagsS_withTy, tagsS_eq dm σ st]
+  rfl
+
+theorem tagsI_erase (σ : PEnv) (items : List Ast.BlockItem) :
+    tagsI dm σ.erase items = (tagsI dm σ items).erase := by
+  rw [show σ.erase = σ.erase.withTy σ from rfl, tagsI_withTy, tagsI_eq dm σ items]
+  rfl
+
+theorem ltagItem_eq {σ σ1 : PEnv} {d : Ast.Decl} {o : Option (String × CType × Bool × Option Ast.Init)}
+    (h : ltagItem dm σ d = some (σ1, o)) : σ1 = σ.withTy σ1 := by
+  have h2 := ltagItem_withTy dm σ σ d
+  rw [PEnv.withTy_self, h] at h2
+  simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at h2
+  exact h2.1
+
+theorem ltagItem_erase (σ : PEnv) (d : Ast.Decl) :
+    ltagItem dm σ.erase d = (ltagItem dm σ d).map fun r => (r.1.erase, r.2) := by
+  rw [show σ.erase = σ.erase.withTy σ from rfl, ltagItem_withTy]
+  rcases h : ltagItem dm σ d with _ | ⟨σ1, o⟩
+  · rfl
+  · simp only [Option.map_some]
+    rw [ltagItem_eq h]
+    rfl
+
 theorem linitOk_erase {t : CType} {e : Ast.Expr} : linitOk dm σ.erase t e = linitOk dm σ t e := by
   simp [linitOk, qty_erase, nullConst_erase]
 
@@ -1257,40 +1286,43 @@ theorem lstmtOk_erase : ∀ (σ : PEnv) (st : Ast.Stmt), lstmtOk dm σ.erase st 
   | σ, .return (some e) => by simp [lstmtOk, retOk, qty_erase, nullConst_erase]
   | σ, .ifThen c t => by simp [lstmtOk, pcondOk, qty_erase, lstmtOk_erase σ t]
   | σ, .ifElse c t e => by
-    simp [lstmtOk, pcondOk, qty_erase, lstmtOk_erase σ t, lstmtOk_erase σ e]
+    simp [lstmtOk, pcondOk, qty_erase, lstmtOk_erase σ t, tagsS_erase, lstmtOk_erase (tagsS dm σ t) e]
   | σ, .while c b => by simp [lstmtOk, pcondOk, qty_erase, lstmtOk_erase σ b]
-  | σ, .doWhile b c => by simp [lstmtOk, pcondOk, qty_erase, lstmtOk_erase σ b]
+  | σ, .doWhile b c => by simp [lstmtOk, pcondOk, qty_erase, tagsS_erase, lstmtOk_erase σ b]
   | σ, .for i c st b => by
     simp [lstmtOk, pcondOk_erase, peffOk_erase, lstmtOk_erase σ b]
-  | σ, .compound items => by simp [lstmtOk, litemsOk_erase σ items]
+  | σ, .compound items => by
+    simp only [lstmtOk]; rw [PEnv.erase_enter, litemsOk_erase σ.enter items]
   | σ, .labeled _ b => by simp [lstmtOk, lstmtOk_erase σ b]
   | σ, .default b => by simp [lstmtOk, lstmtOk_erase σ b]
   | σ, .case e b => by simp [lstmtOk, lstmtOk_erase σ b]
   | σ, .switch c b => by simp [lstmtOk, swKind, qty_erase, lstmtOk_erase σ b]
   | σ, .forDecl d c st b => by
     simp only [lstmtOk, PEnv.erase_stags]
+    rw [PEnv.erase_enter]
     split
     · rename_i x t k h
-      rw [ldeclOk_erase, ← pcondOk_erase (σ := σ.erase.bind x (.obj t k default)),
-        ← peffOk_erase (σ := σ.erase.bind x (.obj t k default)),
-        ← lstmtOk_erase (σ.erase.bind x (.obj t k default)) b, PEnv.erase_bind_erase,
-        pcondOk_erase, peffOk_erase, lstmtOk_erase (σ.bind x (.obj t k default)) b]
+      rw [ldeclOk_erase, ← pcondOk_erase (σ := σ.enter.erase.bind x (.obj t k default)),
+        ← peffOk_erase (σ := σ.enter.erase.bind x (.obj t k default)),
+        ← lstmtOk_erase (σ.enter.erase.bind x (.obj t k default)) b, PEnv.erase_bind_erase,
+        pcondOk_erase, peffOk_erase, lstmtOk_erase (σ.enter.bind x (.obj t k default)) b]
     · rename_i x t k e h
-      have e1 : ∀ t' : CType, (σ.erase.bind x (.obj t' k default)).erase =
-          (σ.bind x (.obj t' k default)).erase := fun t' => PEnv.erase_bind_erase σ x t' k
+      have e1 : ∀ t' : CType, (σ.enter.erase.bind x (.obj t' k default)).erase =
+          (σ.enter.bind x (.obj t' k default)).erase := fun t' => PEnv.erase_bind_erase σ.enter x t' k
       rw [PEnv.erase_tags, ldeclOk_erase,
-        ← pcondOk_erase (σ := σ.erase.bind x (.obj (ldim dm σ.tags t (some e)) k default)),
-        ← peffOk_erase (σ := σ.erase.bind x (.obj (ldim dm σ.tags t (some e)) k default)),
-        ← linitIOk_erase (σ := σ.erase.bind x (.obj t k default)),
-        ← lstmtOk_erase (σ.erase.bind x (.obj (ldim dm σ.tags t (some e)) k default)) b, e1, e1,
+        ← pcondOk_erase (σ := σ.enter.erase.bind x (.obj (ldim dm σ.tags t (some e)) k default)),
+        ← peffOk_erase (σ := σ.enter.erase.bind x (.obj (ldim dm σ.tags t (some e)) k default)),
+        ← linitIOk_erase (σ := σ.enter.erase.bind x (.obj t k default)),
+        ← lstmtOk_erase (σ.enter.erase.bind x (.obj (ldim dm σ.tags t (some e)) k default)) b, e1, e1,
         pcondOk_erase, peffOk_erase, linitIOk_erase,
-        lstmtOk_erase (σ.bind x (.obj (ldim dm σ.tags t (some e)) k default)) b]
+        lstmtOk_erase (σ.enter.bind x (.obj (ldim dm σ.tags t (some e)) k default)) b]
     · rfl
 
 theorem litemsOk_erase : ∀ (σ : PEnv) (items : List Ast.BlockItem),
     litemsOk dm σ.erase items = litemsOk dm σ items
   | σ, [] => rfl
-  | σ, .stmt _ s :: rest => by simp [litemsOk, lstmtOk_erase σ s, litemsOk_erase σ rest]
+  | σ, .stmt _ s :: rest => by
+    simp [litemsOk, lstmtOk_erase σ s, tagsS_erase, litemsOk_erase (tagsS dm σ s) rest]
   | σ, .decl _ d :: rest => by
     simp only [litemsOk, PEnv.erase_stags]
     split
@@ -1304,12 +1336,27 @@ theorem litemsOk_erase : ∀ (σ : PEnv) (items : List Ast.BlockItem),
         litemsOk_erase (σ.bind x (.obj (ldim dm σ.tags t (some e)) c default)) rest,
         ← linitIOk_erase (σ := σ.erase.bind x (.obj t c default)), PEnv.erase_bind_erase,
         linitIOk_erase]
-    · rfl
+    · rename_i hn
+      rw [ltagItem_erase]
+      rcases ltagItem dm σ d with _ | ⟨σ1, _ | ⟨x, t, c, _ | e⟩⟩
+      · rfl
+      · exact litemsOk_erase σ1 rest
+      · simp only [Option.map_some]
+        rw [ldeclOk_erase, ← litemsOk_erase (σ1.erase.bind x (.obj t c default)) rest,
+          PEnv.erase_bind_erase, litemsOk_erase (σ1.bind x (.obj t c default)) rest]
+      · simp only [Option.map_some]
+        rw [PEnv.erase_tags, ldeclOk_erase,
+          ← litemsOk_erase (σ1.erase.bind x (.obj (ldim dm σ1.tags t (some e)) c default)) rest,
+          PEnv.erase_bind_erase,
+          litemsOk_erase (σ1.bind x (.obj (ldim dm σ1.tags t (some e)) c default)) rest,
+          ← linitIOk_erase (σ := σ1.erase.bind x (.obj t c default)), PEnv.erase_bind_erase,
+          linitIOk_erase]
 end
 
-/-- A declaration of block items of the fragment. -/
+/-- A declaration of block items of the fragment that declares an
+object. -/
 theorem litemsOk_decl {l : Nat} {d : Ast.Decl} {rest : List Ast.BlockItem}
-    (h : litemsOk dm σ (.decl l d :: rest) = true) :
+    (h : litemsOk dm σ (.decl l d :: rest) = true) (hd0 : (ldecl dm σ.stags d).isSome = true) :
     ∃ x t c i, ldecl dm σ.stags d = some (x, t, c, i) ∧ ldeclOk dm σ x (ldim dm σ.tags t i) = true ∧
       litemsOk dm (σ.bind x (.obj (ldim dm σ.tags t i) c default)) rest = true := by
   simp only [litemsOk] at h
@@ -1320,14 +1367,29 @@ theorem litemsOk_decl {l : Nat} {d : Ast.Decl} {rest : List Ast.BlockItem}
   · rename_i x t c e hd
     simp only [Bool.and_eq_true] at h
     exact ⟨x, t, c, _, hd, h.1.1, h.2⟩
-  · cases h
+  · rename_i hn
+    obtain ⟨r, hr⟩ := Option.isSome_iff_exists.1 hd0
+    obtain ⟨x, t, c, i⟩ := r
+    cases i <;> simp_all
 
 /-- A `for` statement with a declaration is of the fragment as the block
-it is equivalent to is (§6.8.5.3p1). -/
-theorem lstmtOk_forDecl {d : Ast.Decl} {c st : Option Ast.Expr} {b : Ast.Stmt} :
-    lstmtOk dm σ (.forDecl d c st b) = litemsOk dm σ (forBlock d c st b) := by
-  simp only [lstmtOk, forBlock, litemsOk]
-  split <;> simp
+it is equivalent to is, where the declaration declares an object
+(§6.8.5p3, §6.8.5.3p1). -/
+theorem lstmtOk_forDecl {d : Ast.Decl} {c st : Option Ast.Expr} {b : Ast.Stmt}
+    (h : lstmtOk dm σ (.forDecl d c st b) = true) :
+    (ldecl dm σ.stags d).isSome = true ∧ litemsOk dm σ.enter (forBlock d c st b) = true := by
+  simp only [lstmtOk] at h
+  simp only [forBlock, litemsOk]
+  split at h
+  · rename_i hd
+    refine ⟨by simp [hd], ?_⟩
+    rw [show σ.enter.stags = σ.stags from rfl, hd]
+    simpa [litemsOk, lstmtOk] using h
+  · rename_i hd
+    refine ⟨by simp [hd], ?_⟩
+    rw [show σ.enter.stags = σ.stags from rfl, hd]
+    simpa [litemsOk, lstmtOk] using h
+  · cases h
 
 /-- The block items after a declaration are of the fragment wherever
 its object is. -/
@@ -1360,30 +1422,6 @@ theorem linitIOk_bind {x : String} {t t' : CType} {c : Bool} (p : Pointer) {i : 
     linitIOk dm (σ.bind x (.obj t c p)) t' i = linitIOk dm (σ.bind x (.obj t c default)) t' i := by
   rw [← linitIOk_erase, PEnv.erase_bind_obj, linitIOk_erase]
 
-/-- The objects a block of the fragment declares have a positive size
-that a `ptrdiff_t` holds (§6.2.6.1p2, §6.5.6p9). -/
-theorem litemsOk_sizes (hs : PSane dm) :
-    ∀ {σ : PEnv} {items : List Ast.BlockItem}, (∀ ci ∈ σ.tags, 0 < ci.size) →
-    litemsOk dm σ items = true →
-    ∀ t ∈ blockTys dm σ.tags σ.stags items, ∀ sz a, sizeAlign dm σ.tags t = some (sz, a) →
-      0 < sz ∧ (sz : Int) ≤ dm.maxValue (pdKind dm)
-  | _, [], _, _ => by simp [blockTys]
-  | σ, .stmt _ s :: rest, hpos, h => by
-    simp only [litemsOk, Bool.and_eq_true] at h
-    simpa [blockTys] using litemsOk_sizes hs hpos h.2
-  | σ, .decl _ d :: rest, hpos, h => by
-    obtain ⟨x, t, c, i, hd, hok, hr⟩ := litemsOk_decl h
-    have hr' := litemsOk_sizes hs (σ := σ.bind x (.obj (ldim dm σ.tags t i) c default)) hpos hr
-    simp only [blockTys, hd, List.mem_cons]
-    rintro t' (rfl | ht') sz a hsa
-    · simp only [ldeclOk, Bool.and_eq_true, Bool.not_eq_true'] at hok
-      obtain ⟨⟨-, hot⟩, hsz⟩ := hok
-      obtain ⟨a', ha', hp⟩ := objTy_size hs σ.tags hpos _ hot
-      rw [hsa] at ha' hsz
-      simp only [Option.some.injEq, Prod.mk.injEq] at ha'
-      simp only [Option.any_some, decide_eq_true_eq] at hsz
-      exact ⟨ha'.1 ▸ hp, hsz⟩
-    · exact hr' t' ht' sz a hsa
 
 /-! ## Blocks with objects -/
 

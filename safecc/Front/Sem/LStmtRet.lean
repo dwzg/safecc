@@ -63,7 +63,7 @@ theorem LExec.retConvd {σ : PEnv} {m : Mem} {st : Ast.Stmt} {t : Option Tgt} {r
   | .ifThenF _ => trivial
   | .ifThenErr _ => retConvd_lofErr
   | .ifElseT _ _ h => h.retConvd
-  | .ifElseF _ h => h.retConvd
+  | .ifElseF _ h => tagsS_ret dm σ _ ▸ h.retConvd
   | .ifElseErr _ => retConvd_lofErr
   | .whileF _ => trivial
   | .whileErr _ => retConvd_lofErr
@@ -109,7 +109,7 @@ theorem LExec.retConvd {σ : PEnv} {m : Mem} {st : Ast.Stmt} {t : Option Tgt} {r
   | .blockL _ h => retConvd_lkill h.retConvd
   | .ifThenL _ h => h.retConvd
   | .ifElseL1 _ h => h.retConvd
-  | .ifElseL2 _ h => h.retConvd
+  | .ifElseL2 _ h => tagsS_ret dm σ _ ▸ h.retConvd
   | .whileLBrk _ => trivial
   | .whileLErr h _ => h.retConvd
   | .whileLNext _ _ h => h.retConvd
@@ -136,11 +136,13 @@ theorem LCatch.retConvd {σ : PEnv} {st : Ast.Stmt} {r0 r : LRes} :
 theorem LItems.retConvd {σ : PEnv} {ps : List Pointer} {m : Mem} {items : List Ast.BlockItem}
     {t : Option Tgt} {r : LRes} : LItems dm σ ps m items t r → RetConvd dm σ.ret r
   | .nil => trivial
-  | .next _ h => h.retConvd
+  | .next _ h => tagsS_ret dm σ _ ▸ h.retConvd
   | .stop h _ => h.retConvd
-  | .nextL _ _ h => h.retConvd
+  | .nextL _ _ h => tagsS_ret dm σ _ ▸ h.retConvd
   | .stopL _ h _ => h.retConvd
-  | .skipL _ h => h.retConvd
+  | .skipL _ h => tagsS_ret dm σ _ ▸ h.retConvd
+  | .fwd h => PEnv.fwdTag_ret σ _ _ ▸ h.retConvd
+  | .tagDef hd h => PEnv.defBlock_ret hd ▸ h.retConvd
   | .decl _ _ h => h.retConvd
   | .declErr _ _ => trivial
   | .declI _ _ h => h.retConvd

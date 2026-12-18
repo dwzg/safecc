@@ -77,6 +77,14 @@ structure PEnv where
   /-- The structure and union tags in scope: the kind and the core tag of
   the type each declares (§6.2.3p1, §6.7.2.3p4, p7). -/
   stags : String → Option (CompositeKind × String) := fun _ => none
+  /-- How many structure and union types the translation unit has
+  declared before, in block scope or without a tag: each such
+  declaration declares a new type (§6.7.2.3p5–p7), whose core tag its
+  number makes unique (`Elab.blockTag`). -/
+  ntag : Nat := 0
+  /-- The tags declared in the innermost block (§6.2.1p4): a declaration
+  of one of them there declares no new type (§6.7.2.3p4, p7). -/
+  here : List String := []
   /-- What a call of each function does: from the values of the
   arguments and the memory, the value of the call and the memory when
   the function returns (§6.5.2.2p5, p10), or how the call fails. A call
@@ -393,5 +401,21 @@ def pval (m : Mem) (e : Ast.Expr) : Except UB SV := ev dm σ m e >>= lconv dm σ
 
 theorem pval_def (m : Mem) (e : Ast.Expr) :
     (ev dm σ m e >>= lconv dm σ m (pty dm σ e)) = pval dm σ m e := rfl
+
+/-- The identifiers, the return type and the calls of `σ`, with the
+structure and union tags and types of `τ`. -/
+def PEnv.withTy (σ τ : PEnv) : PEnv :=
+  { σ with tags := τ.tags, cq := τ.cq, stags := τ.stags, ntag := τ.ntag, here := τ.here }
+
+@[simp] theorem PEnv.withTy_self (σ : PEnv) : σ.withTy σ = σ := rfl
+
+@[simp] theorem PEnv.withTy_ids (σ τ : PEnv) : (σ.withTy τ).ids = σ.ids := rfl
+@[simp] theorem PEnv.withTy_ret (σ τ : PEnv) : (σ.withTy τ).ret = σ.ret := rfl
+@[simp] theorem PEnv.withTy_call (σ τ : PEnv) : (σ.withTy τ).call = σ.call := rfl
+@[simp] theorem PEnv.withTy_tags (σ τ : PEnv) : (σ.withTy τ).tags = τ.tags := rfl
+@[simp] theorem PEnv.withTy_cq (σ τ : PEnv) : (σ.withTy τ).cq = τ.cq := rfl
+@[simp] theorem PEnv.withTy_stags (σ τ : PEnv) : (σ.withTy τ).stags = τ.stags := rfl
+@[simp] theorem PEnv.withTy_ntag (σ τ : PEnv) : (σ.withTy τ).ntag = τ.ntag := rfl
+@[simp] theorem PEnv.withTy_here (σ τ : PEnv) : (σ.withTy τ).here = τ.here := rfl
 
 end safecc.Front.Sem

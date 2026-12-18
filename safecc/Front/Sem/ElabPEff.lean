@@ -2454,7 +2454,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         split at ht
         · rename_i hot
           cases ht
-          obtain ⟨core, qt, st, hf, hq, hcq, hv, hl⟩ := ha.obj x t q p hσ hot
+          obtain ⟨core, qt, st, hf, hq, hcq, hv, hl⟩ := ha.obj x t q p hσ
           rw [hf] at he
           have hv0 : (v.e = .var core ∧ v.t = t ∧ v.lv = true ∧ v.volatile = false ∧
               v.fn = false ∧ v.bits = none ∧ v.const = q) ∧ PKeeps s s' := by

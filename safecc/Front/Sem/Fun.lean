@@ -2,6 +2,7 @@
 import safecc.Front.Sem.LStmt
 import safecc.Front.Elab.Fp
 import safecc.Front.Elab.Basic
+import safecc.Front.Sem.TEnv
 
 /-!
 # Functions
@@ -303,13 +304,15 @@ distinct identifiers (§6.7p3), which may be used in expressions, of
 scalar object types of the fragment whose sizes fit in `ptrdiff_t`
 (`ldeclOk`, §6.9.1p9); and the block items of the body are of the
 fragment with the parameters in scope, as objects (§6.2.1p4, §6.9.1p9),
-and with the return type to which `return` converts (§6.8.6.4p3). -/
+and with the return type to which `return` converts (§6.8.6.4p3); the
+body is a block, in which no tag is declared yet (`PEnv.enter`,
+§6.2.1p4). -/
 def lfunOk (dm : DataModel) (σ : PEnv) (ret : CType) (params : List (String × CType))
     (body : List Ast.BlockItem) : Bool :=
   (scalarTy ret || ret == .void) && decide (params.length ≤ 8) && decide (params.map (·.1)).Nodup &&
     params.all (fun xt => scalarTy xt.2 && ldeclOk dm σ xt.1 xt.2) &&
-    litemsOk dm (params.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 false default)) { σ with ret := ret })
-      body
+    litemsOk dm (params.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 false default))
+      { σ with ret := ret, here := [] }) body
 
 /-- The declaration of a function that is not a definition, of the
 fragment (`lprotoDecl`, §6.7.6.3): one declarator, without an
@@ -318,29 +321,6 @@ def lprotoOf (st : String → Option (CompositeKind × String)) : Ast.Decl →
     Option (String × CType × List CType)
   | .decl specs [⟨d, none⟩] => lprotoDecl st specs d
   | _ => none
-
-/-- A member declaration of the fragment (§6.7.2.1p1), with the tags in
-scope `st`: declaration specifiers that name a type (`lbase`) and one
-member declarator without a width (§6.7.2.1p9), an identifier with
-pointer declarators whose qualifiers are `const` and array declarators
-(`ldirect`), as in a declaration of the fragment (`ldecl`). Its
-identifier, its type, and whether it is `const`-qualified (§6.7.3). -/
-def lmember (st : String → Option (CompositeKind × String)) :
-    Ast.StructDecl → Option (String × CType × Bool)
-  | .field specs [.mk (.mk ptrs dd) none] =>
-    match lbase st specs with
-    | some tc0 =>
-      if ptrs.all (·.all (· == "const")) then
-        let tc := ptrDecl tc0 ptrs
-        (ldirect litSize tc.1 dd).map fun (x, t) => (x, t, tc.2)
-      else none
-    | none => none
-  | _ => none
-
-/-- The tags the implementation gives its own structure types, which
-stand for types of several translation units (`Elab.renameTag`). No
-identifier is one (§6.4.2.1p1). -/
-def implTag (tag : String) : Bool := tag.startsWith ".args("
 
 /-- An initializer of an object with static storage duration of the
 fragment of the type `t`: not an expression of structure or union type,
@@ -373,10 +353,12 @@ the psABI's): it has members (§6.7.2.1p8), of distinct names
 (§6.7.2.1p1, §6.2.3p1), none a name of the implementation
 (`isRunMember`), of object types of the fragment that are complete
 (§6.7.2.1p3). A member declared `const` is `const`-qualified (§6.7.3).
-The tag is not one the implementation gives its own types (`implTag`). -/
+The tag is not one the implementation gives its own types (`implTag`),
+and has no `.`, as no identifier has (§6.4.2.1p1): the core tags of the
+types declared in blocks have one (`Elab.blockTag`). -/
 def PEnv.defTag (dm : DataModel) (σ : PEnv) (k : CompositeKind) (tag : String)
     (ms : List (String × CType × Bool)) : Option PEnv :=
-  if (σ.stags tag).isNone && !implTag tag &&
+  if (σ.stags tag).isNone && !implTag tag && !tag.toList.contains '.' &&
       ms.all (fun m => objTy σ.tags m.2.1 && !Elab.isRunMember m.1) then
     (TypeEnv.define dm σ.tags
       { kind := k, tag := tag, members := ms.map fun m => { name := m.1, ty := m.2.1 } }).map
@@ -415,7 +397,9 @@ of:
   declared as the same function of the same type (`ldeclared`: external
   linkage, §6.2.2p5, and compatible types, §6.2.7p2; the composite type
   is that type, §6.2.7p3), and which is the only definition of the
-  function (§6.9p3, p5);
+  function (§6.9p3, p5); the structure and union types its body
+  declares (`tagsS`) are types of the unit, but their tags are not in
+  scope after it (§6.2.1p4);
 * a declaration of a function with a prototype that is not a definition
   (`lprotoOf`, §6.7.6.3), which declares the identifier for the
   declarations after it (§6.2.1p4): either a new identifier, of a
@@ -485,7 +469,7 @@ def lunit (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer) 
       if ((σ.ids x).isNone || ldeclared σ x ret (params.map (·.2))) && lfunOk dm σ' ret params body
         && !implName x
       then
-        (lunit dm frame ptrs σ' rest).bind fun r =>
+        (lunit dm frame ptrs (tagsS dm σ' (.compound body)) rest).bind fun r =>
           if x ∈ r.1.map (·.1) then none
           else some ((x, { σ := σ', ret, params, body, frame := frame x }) :: r.1, r.2)
       else none

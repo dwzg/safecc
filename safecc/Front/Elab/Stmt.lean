@@ -169,28 +169,11 @@ def declareObj (x : String) (name : Ident) (ty : QType) (init : Option (List Ini
     set { s with objs := s.objs.push o }
     return ty
 
-/-- A declaration (§6.7), at file scope or in a block: the statements
-that initialize the automatic objects it declares. -/
-def elabDecl (d : Ast.Decl) : E (List Stmt) := do
-  match d with
-  | .assert e msg => elabAssert fuel e msg; return []
-  | .decl specs ds =>
-    let file ← atFileScope
-    -- `struct s;` declares a new type in this scope (§6.7.2.3p7)
-    match specs, ds with
-    | [.suRef u tag], [] =>
-      if (← lookupTagHere tag).isNone then
-        let kind : CompositeKind := if u then .union else .struct
-        let core ← newCoreTag tag kind
-        bindTag tag { isEnum := false, kind := kind, core := core }
-      return []
-    | _, _ => pure ()
-    -- §6.7p2: a declaration declares a declarator, a tag or enumeration constants
-    let declares : Ast.Spec → Bool
-      | .su _ (some _) _ | .suRef .. | .enum .. => true
-      | _ => false
-    if ds.isEmpty && !specs.any declares then err "a declaration that declares nothing (C17 6.7p2)"
-    let info ← elabSpecs fuel specs
+/-- The init-declarators `ds` of a declaration (§6.7) whose declaration
+specifiers give `info`, at file scope (`file`) or in a block: the
+statements that initialize the automatic objects they declare. -/
+def elabDeclarators (file : Bool) (info : SpecInfo) (ds : List Ast.InitDeclarator) :
+    E (List Stmt) := do
     if ds.isEmpty && (info.isInline || info.noreturn) then
       err "a function specifier in a declaration that declares no function (C17 6.7.4p2)"
     let mut out : List Stmt := []
@@ -324,6 +307,30 @@ def elabDecl (d : Ast.Decl) : E (List Stmt) := do
           | b :: bs => { s with blocks := (b ++ [(c, cty)]) :: bs }
           | [] => s
     return out
+
+/-- A declaration (§6.7), at file scope or in a block: the statements
+that initialize the automatic objects it declares. -/
+def elabDecl (d : Ast.Decl) : E (List Stmt) := do
+  match d with
+  | .assert e msg => elabAssert fuel e msg; return []
+  | .decl specs ds =>
+    let file ← atFileScope
+    -- `struct s;` declares a new type in this scope (§6.7.2.3p7)
+    match specs, ds with
+    | [.suRef u tag], [] =>
+      if (← lookupTagHere tag).isNone then
+        let kind : CompositeKind := if u then .union else .struct
+        let core ← if file then newCoreTag tag kind else newBlockTag tag kind
+        bindTag tag { isEnum := false, kind := kind, core := core }
+      return []
+    | _, _ => pure ()
+    -- §6.7p2: a declaration declares a declarator, a tag or enumeration constants
+    let declares : Ast.Spec → Bool
+      | .su _ (some _) _ | .suRef .. | .enum .. => true
+      | _ => false
+    if ds.isEmpty && !specs.any declares then err "a declaration that declares nothing (C17 6.7p2)"
+    let info ← elabSpecs fuel specs
+    elabDeclarators file info ds
 
 /-- Run `p` as the contents of a block (§6.8.2): its scope, and its
 objects at the head of the core block. -/

@@ -34,6 +34,26 @@ namespace safecc.Front.Elab
 
 open safecc.C
 
+/-- The core tag of the type of kind `kind` that a structure or union
+specifier with a member list and the tag `tag`, if any, defines: that
+of the type the tag declares in the current scope, which is not
+complete (§6.7.2.3p4); or a new one, of a new type (§6.7.2.3p6), which
+the tag then declares, in scope in the member list (§6.2.1p7). -/
+def structCore (kind : CompositeKind) : Option String → E String
+  | some x => do
+    match ← lookupTagHere x with
+    | some ti =>
+      if ti.isEnum || ti.kind != kind then
+        err s!"the tag '{x}' is of another kind (C17 6.7.2.3p2)"
+      if ((← get).tenv.find? kind ti.core).isSome then
+        err s!"the type {CType.composite kind ti.core} is defined again (C17 6.7.2.3p1)"
+      pure ti.core
+    | none =>
+      let core ← newTag x kind
+      bindTag x { isEnum := false, kind := kind, core := core }
+      pure core
+  | none => newBlockTag ".anon" kind
+
 mutual
 /-- The type declaration specifiers or a specifier-qualifier list give
 (§6.7, §6.7.2, §6.7.3). -/
@@ -95,7 +115,7 @@ def elabSpecs : Nat → List Ast.Spec → E SpecInfo
           if ti.isEnum || ti.kind != kind then err s!"the tag '{tag}' is of another kind (C17 6.7.2.3p2)"
           ty := some { ty := .composite kind ti.core }
         | none =>
-          let core ← newCoreTag tag kind
+          let core ← newTag tag kind
           bindTag tag { isEnum := false, kind := kind, core := core }
           ty := some { ty := .composite kind core }
       | .enum tag items _ =>
@@ -150,20 +170,7 @@ def elabStruct : Nat → Bool → Option String → List Ast.StructDecl → E CT
   | 0, _, _, _ => err "elaboration: out of fuel"
   | n + 1, u, tag, members => do
     let kind : CompositeKind := if u then .union else .struct
-    let core ← (match tag with
-      | some x => do
-        match ← lookupTagHere x with
-        | some ti =>
-          if ti.isEnum || ti.kind != kind then
-            err s!"the tag '{x}' is of another kind (C17 6.7.2.3p2)"
-          if ((← get).tenv.find? kind ti.core).isSome then
-            err s!"the type {CType.composite kind ti.core} is defined again (C17 6.7.2.3p1)"
-          pure ti.core
-        | none =>
-          let core ← newCoreTag x kind
-          bindTag x { isEnum := false, kind := kind, core := core }
-          pure core
-      | none => newCoreTag ".anon" kind : E String)
+    let core ← structCore kind tag
     let mut ms : List Member := []
     -- the names of the members, with those of anonymous structures and unions
     let mut names : List String := []

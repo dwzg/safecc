@@ -57,4 +57,16 @@ theorem memberOffset_ext {E E' : TypeEnv} (hx : TExt E E') {k : CompositeKind} {
   obtain ⟨ci, hci, h⟩ := h
   exact ⟨ci, hx k tag ci hci, h⟩
 
+/-- The structure and union types of the core program of the
+definitions `ds`, in order, after the types `E`, as start-up lays them
+out (`startup`, §6.7.2.1). -/
+def defineAll (dm : DataModel) : List CompositeDef → TypeEnv → Option TypeEnv
+  | [], E => some E
+  | d :: ds, E => (TypeEnv.define dm E d).bind (defineAll dm ds)
+
+/-- The tags the implementation gives its own structure types, which
+stand for types of several translation units (`Elab.renameTag`). No
+identifier is one (§6.4.2.1p1). -/
+def implTag (tag : String) : Bool := tag.startsWith ".args("
+
 end safecc.Front.Sem
