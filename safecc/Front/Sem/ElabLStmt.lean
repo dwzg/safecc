@@ -983,7 +983,7 @@ statement of `rest`, in which the identifier denotes the object
 (§6.2.1p4). -/
 theorem agreeL_items_decl (hcd : ctx.dm = dm) (hct : TExt σ.tags ctx.tenv) {k : IntKind} {cr : Stmt}
     {l : Nat} {d : Ast.Decl} {x : String} {t : CType} {c : Bool} {core : Ident} {p : Pointer}
-    {rest : List Ast.BlockItem} {sz a : Nat} (hd : ldecl σ.stags d = some (x, t, c, none))
+    {rest : List Ast.BlockItem} {sz a : Nat} (hd : ldecl dm σ.stags d = some (x, t, c, none))
     (hp : (env.lookup core <|> ctx.globals.lookup core) = some p)
     (hs : sizeAlign dm σ.tags t = some (sz, a))
     (h2 : AgreeLI dm (σ.bind x (.obj t c p)) ps k ctx env cr rest) :
@@ -1032,7 +1032,7 @@ theorem agreeL_items_decl (hcd : ctx.dm = dm) (hct : TExt σ.tags ctx.tenv) {k :
 /-- A declaration without an initializer, the last block item. -/
 theorem agreeL_items_decl1 (hcd : ctx.dm = dm) (hct : TExt σ.tags ctx.tenv) {k : IntKind}
     {l : Nat} {d : Ast.Decl} {x : String} {t : CType} {c : Bool} {core : Ident} {p : Pointer}
-    {sz a : Nat} (hd : ldecl σ.stags d = some (x, t, c, none))
+    {sz a : Nat} (hd : ldecl dm σ.stags d = some (x, t, c, none))
     (hp : (env.lookup core <|> ctx.globals.lookup core) = some p)
     (hs : sizeAlign dm σ.tags t = some (sz, a)) :
     AgreeLI dm σ [p] k ctx env (.uninit core t) [.decl l d] := by
@@ -1182,7 +1182,7 @@ core initializes the object (§6.2.4p6, §6.7.9p11), and runs the core
 statement of `rest`. -/
 theorem agreeL_items_init {k : IntKind} {cr : Stmt} {cs : Stmt}
     {l : Nat} {d : Ast.Decl} {x : String} {t : CType} {c : Bool} {i : Ast.Init} {p : Pointer}
-    {rest : List Ast.BlockItem} (hd : ldecl σ.stags d = some (x, t, c, some i))
+    {rest : List Ast.BlockItem} (hd : ldecl dm σ.stags d = some (x, t, c, some i))
     (hi : InitP dm (σ.bind x (.obj t c p)) ctx env cs (ldim dm σ.tags t (some i)) p i)
     (h2 : AgreeLI dm (σ.bind x (.obj (ldim dm σ.tags t (some i)) c p)) ps k ctx env cr rest) :
     AgreeLI dm σ (p :: ps) k ctx env (.seq cs cr) (.decl l d :: rest) := by
@@ -1229,7 +1229,7 @@ theorem agreeL_items_init {k : IntKind} {cr : Stmt} {cs : Stmt}
 /-- A declaration with an initializer, the last block item. -/
 theorem agreeL_items_init1 {k : IntKind} {cs : Stmt}
     {l : Nat} {d : Ast.Decl} {x : String} {t : CType} {c : Bool} {i : Ast.Init} {p : Pointer}
-    (hd : ldecl σ.stags d = some (x, t, c, some i))
+    (hd : ldecl dm σ.stags d = some (x, t, c, some i))
     (hi : InitP dm (σ.bind x (.obj t c p)) ctx env cs (ldim dm σ.tags t (some i)) p i) :
     AgreeLI dm σ [p] k ctx env cs [.decl l d] := by
   obtain ⟨hnl, hi⟩ := hi
@@ -2667,7 +2667,7 @@ the initializer completes, `ldim`, after it (§6.7.9p22). -/
 theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : String}
     {t : CType} {c : Bool} {items : List Ast.InitItem} {b : Bool} {s s' : Elab.St}
     {out : List Stmt} (ha0 : PAgrees dm σ s ctx env)
-    (hd : ldecl σ.stags d = some (x, t, c, some (.list items b)))
+    (hd : ldecl dm σ.stags d = some (x, t, c, some (.list items b)))
     (hio : linitIOk dm (σ.bind x (.obj t c default)) (ldim dm σ.tags t (some (.list items b)))
       (.list items b) = true)
     (hot : objTy σ.tags (ldim dm σ.tags t (some (.list items b))) = true)
@@ -2738,13 +2738,13 @@ theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : Str
         blocks := addBlock s3.blocks core T' } := by
     rcases lbaseP_cases hb with hb | ⟨-, hp, -, rfl⟩
     rotate_left
-    · exact elabDecl_baseAuto (fun _ _ _ h1 => elabSpecs_voidC hp h1) hq hl hdd
-        (isFunc_ldirect rfl hdd) h
+    · exact elabDecl_baseAuto (fun _ _ _ h1 => elabSpecs_voidC hp h1) hq hl
+        (sizeOk_lsize hs.sane ha0.dm) hdd (isFunc_ldirect rfl hdd) h
     rcases lbase_cases hb with ⟨ks, k, hp, hk, rfl⟩ | ⟨u, tag', k, core, hsu, htg, hk, rfl⟩
-    · exact elabDecl_baseAuto (fun _ _ _ h1 => elabSpecs_prim hp hk h1) hq hl hdd
-        (isFunc_ldirect rfl hdd) h
+    · exact elabDecl_baseAuto (fun _ _ _ h1 => elabSpecs_prim hp hk h1) hq hl
+        (sizeOk_lsize hs.sane ha0.dm) hdd (isFunc_ldirect rfl hdd) h
     · exact elabDecl_baseAuto (fun _ _ _ h1 => elabSpecs_su hsu (ha0.stag _ _ _ htg) rfl hk h1)
-        hq hl hdd (isFunc_ldirect rfl hdd) h
+        hq hl (sizeOk_lsize hs.sane ha0.dm) hdd (isFunc_ldirect rfl hdd) h
   have hsl' : ∀ p, lobj dm (σ.bind x (.obj t (ptrDecl (t0, c0) ptrs).2 p)).tags
       (lok dm (σ.bind x (.obj t (ptrDecl (t0, c0) ptrs).2 p))) lfuel T 0 [] (.list items b) =
       some sls := by
@@ -2859,7 +2859,7 @@ the scope of the identifier (§6.2.1p7, §6.7.9). -/
 theorem elabDecl_initP (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : String}
     {t : CType} {c : Bool} {i : Ast.Init} {s s' : Elab.St} {out : List Stmt}
     (ha : PAgrees dm σ s ctx env)
-    (hd : ldecl σ.stags d = some (x, t, c, some i))
+    (hd : ldecl dm σ.stags d = some (x, t, c, some i))
     (hdo : ldeclOk dm σ x (ldim dm σ.tags t (some i)) = true)
     (hio : linitIOk dm (σ.bind x (.obj t c default)) (ldim dm σ.tags t (some i)) i = true)
     (hl : 2 ≤ s.ids.length) (h : elabDecl d s = .ok (out, s')) :
@@ -2958,7 +2958,7 @@ theorem itemsC_decl (hs : PSane dm) (hc : ctx.dm = dm) {l : Nat} {d : Ast.Decl}
   · rename_i x t c hd
     simp only [Bool.and_eq_true] at hok
     obtain ⟨hdo, hrest⟩ := hok
-    obtain ⟨core, rfl, hcu, hcg, rfl⟩ := elabDecl_obj ha hd
+    obtain ⟨core, rfl, hcu, hcg, rfl⟩ := elabDecl_obj hs.sane ha hd
       (by simp only [ldeclOk, Bool.and_eq_true] at hdo; exact hdo.1.2) (by simpa using hl2) heq
     replace hcu : core ∉ s.used := hcu
     replace hcg : s.isGlobalName core = false := hcg
@@ -3387,7 +3387,7 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
         · cases he
         rename_i v heq
         obtain ⟨⟨k0, w'⟩, s1⟩ := v
-        obtain ⟨hw', hs1⟩ := elabICE_const hw ha.dm heq
+        obtain ⟨hw', hs1⟩ := elabICE_const hs.sane hw ha.dm heq
         simp only at hw'
         subst hw' s1
         simp only at he

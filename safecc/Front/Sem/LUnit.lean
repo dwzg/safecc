@@ -63,7 +63,7 @@ theorem ltagDecl_some {σ σ1 : PEnv} {dcl : Ast.Decl}
       members.mapM (lmember σ.stags) = some ms ∧
       σ.defTag dm (if u then .union else .struct) tag ms = some σ1 ∧
       ((ds = [] ∧ r = none) ∨
-        (ds ≠ [] ∧ ∃ r', r = some r' ∧ ldecl σ1.stags (.decl [.suRef u tag] ds) = some r')) := by
+        (ds ≠ [] ∧ ∃ r', r = some r' ∧ ldecl dm σ1.stags (.decl [.suRef u tag] ds) = some r')) := by
   unfold ltagDecl at h
   split at h
   · rename_i specs ds
@@ -107,8 +107,8 @@ defines (§6.7.2.3p6). -/
 def LObjDecl (dm : DataModel) (σ : PEnv) (dcl : Ast.Decl) (σ1 : PEnv)
     (r : String × CType × Bool × Option Ast.Init) : Prop :=
   lprotoOf σ.stags dcl = none ∧
-    ((ldecl σ.stags dcl = some r ∧ σ1 = σ) ∨
-      (ldecl σ.stags dcl = none ∧ ltagDecl dm σ dcl = some (σ1, some r)))
+    ((ldecl dm σ.stags dcl = some r ∧ σ1 = σ) ∨
+      (ldecl dm σ.stags dcl = none ∧ ltagDecl dm σ dcl = some (σ1, some r)))
 
 theorem LObjDecl.ids {σ σ1 : PEnv} {dcl : Ast.Decl} {r : String × CType × Bool × Option Ast.Init}
     (h : LObjDecl dm σ dcl σ1 r) : σ1.ids = σ.ids ∧ σ1.ret = σ.ret ∧ σ1.call = σ.call := by
@@ -138,7 +138,7 @@ theorem lunit_decl {σ : PEnv} {l : Nat} {dcl : Ast.Decl} {rest : Ast.TransUnit}
         some (fs, os') ∧
       os = { name := x, ty := ldim dm σ1.tags t init, init := init,
              σ := σ1.bind x (.obj t c (ptrs x)), const := c } :: os') ∨
-    (∃ σ1, lprotoOf σ.stags dcl = none ∧ ldecl σ.stags dcl = none ∧
+    (∃ σ1, lprotoOf σ.stags dcl = none ∧ ldecl dm σ.stags dcl = none ∧
       ltagDecl dm σ dcl = some (σ1, none) ∧ lunit dm frame ptrs σ1 rest = some (fs, os)) := by
   simp only [lunit] at h
   split at h
@@ -196,7 +196,7 @@ theorem lunit_fn {σ : PEnv} {l : Nat} {specs : List Ast.Spec} {d : Ast.Declarat
     {kr : List Ast.Decl} {body : List Ast.BlockItem} {rest : Ast.TransUnit}
     {fs : List (String × LFun)} {os : List LObj}
     (h : lunit dm frame ptrs σ (.fn l specs d kr body :: rest) = some (fs, os)) :
-    kr = [] ∧ ∃ x ret params fs', lfunDecl σ.stags specs d = some (x, ret, params) ∧
+    kr = [] ∧ ∃ x ret params fs', lfunDecl dm σ.stags specs d = some (x, ret, params) ∧
       ((σ.ids x).isNone || ldeclared σ x ret (params.map (·.2))) = true ∧
       lfunOk dm (σ.bind x (.fn x ret (params.map (·.2)))) ret params body = true ∧
       implName x = false ∧
