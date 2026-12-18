@@ -754,4 +754,39 @@ theorem laggOk_arr {E : TypeEnv} {M N : Nat} {e : CType}
   obtain ⟨⟨hN0, hNm⟩, -⟩ := h
   exact ⟨hN0, by simp only [lmax]; omega⟩
 
+/-- `ldim` keeps the declared type, or completes an array of unknown
+size (§6.7.6.2p4, §6.7.9p22). -/
+theorem ldim_cases (E : TypeEnv) (t : CType) (i : Option Ast.Init) :
+    ldim dm E t i = t ∨ ∃ e N, t = .array e 0 ∧ ldim dm E t i = .array e N := by
+  by_cases ht : ∀ e, t ≠ .array e 0
+  · exact .inl (ldim_ne i ht)
+  · obtain ⟨e, rfl⟩ : ∃ e, t = .array e 0 :=
+      Classical.byContradiction fun hc' => ht fun e he => hc' ⟨e, he⟩
+    right
+    cases i with
+    | none => exact ⟨e, 0, rfl, rfl⟩
+    | some i =>
+      simp only [ldim]
+      split
+      · exact ⟨e, _, rfl, rfl⟩
+      · exact ⟨e, _, rfl, rfl⟩
+
+/-- An expression initializes no array (§6.7.9p16): the type `ldim` gives
+for a declaration with an expression of the fragment as its initializer
+is the declared type. -/
+theorem ldim_expr {σ : PEnv} {t T : CType} {e : Ast.Expr}
+    (hT : ldim dm σ.tags t (some (.expr e)) = T) (hio : linitOk dm σ T e = true) : T = t := by
+  by_cases ht : ∀ e', t ≠ .array e' 0
+  · rw [← hT]; exact ldim_ne _ ht
+  · exfalso
+    obtain ⟨e', rfl⟩ : ∃ e', t = .array e' 0 :=
+      Classical.byContradiction fun hc' => ht fun e' he => hc' ⟨e', he⟩
+    have : ∃ N, T = .array e' N := by
+      subst hT; simp only [ldim]; split
+      · exact ⟨_, rfl⟩
+      · exact ⟨_, rfl⟩
+    obtain ⟨N, rfl⟩ := this
+    simp only [linitOk] at hio
+    split at hio <;> simp_all
+
 end safecc.Front.Sem

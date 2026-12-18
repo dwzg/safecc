@@ -219,7 +219,7 @@ theorem linitObjs_storeAll (hs : PSane dm) {ctx : Ctx Stmt} (hc : ctx.dm = dm)
     have hlk : ctx.globals.lookup g.name = some (ptrs o.name) := by rw [hgn]; exact hga o ho
     obtain ⟨id, a, hpid, ha, hab, hzero⟩ := hz o List.mem_cons_self
     simp only [storeAll, hlk]
-    rcases hinit with ⟨hi, hgi⟩ | ⟨i, i0, s, ty', s', hi, hu, hst, hpa⟩
+    rcases hinit with ⟨hi, hgi⟩ | ⟨t, i, i0, s, ty', s', hi, hu, hT, hst, hpa⟩
     · simp only [hgi, storeItems]
       simp only [linitObjs, hi, bind, Except.bind] at h
       exact linitObjs_storeAll hs hc hszs hgf hfp hga hfn hob hinj gs os' m m1 hr hsub'
@@ -236,8 +236,8 @@ theorem linitObjs_storeAll (hs : PSane dm) {ctx : Ctx Stmt} (hc : ctx.dm = dm)
         rw [linitI_ret]; exact h2
       obtain ⟨hsz, hszp⟩ := hszs o ho (by simp [hi])
       obtain ⟨-, hsi, -⟩ := staticInit_stores (ctx := ctx') (σ := { o.σ with ret := s.ret })
-        (x := o.name) (qt := { ty := o.ty, const := o.const }) hs hc hsz hszp hgf hfp hpa' rfl hu
-        (by exact hok) (by rw [linitIOk_ret]; exact hio i hi) hsm hx hpid ha hab hzero hst h2'
+        (x := o.name) (qt := { ty := t, const := o.const }) hs hc hsz hszp hgf hfp hpa' rfl hu
+        hT (by exact hok) (by rw [linitIOk_ret]; exact hio i hi) hsm hx hpid ha hab hzero hst h2'
       change storeItems dm ctx.globals ctx.funPtrs (ptrs o.name) g.init m = .ok m2 at hsi
       rw [hsi]
       have hoth := storeItems_other hpid hsi
@@ -323,9 +323,9 @@ theorem GlobalsR.mono {OS OS' : List LObj} (hs : ∀ o ∈ OS, o ∈ OS') :
   | _ :: _, _ :: _, h => by
     obtain ⟨⟨h1, h2, h3, h4⟩, h⟩ := h
     refine ⟨⟨h1, h2, h3, ?_⟩, GlobalsR.mono hs h⟩
-    rcases h4 with h4 | ⟨i, i0, s, ty', s', hi, hu, hst, hpa⟩
+    rcases h4 with h4 | ⟨t, i, i0, s, ty', s', hi, hu, hT, hst, hpa⟩
     · exact .inl h4
-    · exact .inr ⟨i, i0, s, ty', s', hi, hu, hst, fun ctx hc ht hga hfn =>
+    · exact .inr ⟨t, i, i0, s, ty', s', hi, hu, hT, hst, fun ctx hc ht hga hfn =>
         hpa ctx hc ht (fun o ho => hga o (hs o ho)) hfn⟩
   | [], _ :: _, h | _ :: _, [], h => h.elim
 

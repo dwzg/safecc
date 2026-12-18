@@ -204,4 +204,52 @@ theorem isFunc_ldirect {t0 t : CType} {c0 : Bool} {ptrs : List (List String)}
       exact this qs t0 c0 _
   · rfl
 
+/-- What the elaborator reads from the initializer list of an object of
+the declared type `t`, which the initializer completes to the type `T`
+(`ldim`, §6.7.9p22; `T` is `t` unless `t` is an array of unknown size,
+§6.7.6.2p4): the leaves of the surface semantics for `T`, and the type
+`completeArray` completes `t` to is `T`. -/
+theorem initObject_ldim (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {t T : CType}
+    {items : List Ast.InitItem} {b : Bool} {i0 : Ast.Init} {s s' : Elab.St}
+    {r : List Leaf × Nat} {sls : List LLeaf} (ha : PAgrees dm σ s ctx env)
+    (hT : ldim dm σ.tags t (some (.list items b)) = T)
+    (hag : laggOk dm σ.tags lfuel T = true)
+    (hagg : (∃ e len, T = .array e len) ∨ (∃ k tag, T = .composite k tag))
+    (hsl : lobj dm σ.tags (lok dm σ) lfuel T 0 [] (.list items b) = some sls)
+    (hi : unbraceAt t i0 = .list items b)
+    (h : initObject fuel t 0 lv0 i0 s = .ok (r, s')) :
+    Leaves dm σ ctx env lv0 s r.1 sls s' ∧ completeArray t r.2 = T := by
+  have hTt := ldim_ne (dm := dm) (E := σ.tags) (some (.list items b)) (t := t)
+  -- the declared type: as `T`, or an array of unknown size (§6.7.6.2p4)
+  have hcase : (t = T ∧ ∀ e, t ≠ .array e 0) ∨ ∃ e N, t = .array e 0 ∧ T = .array e N := by
+    by_cases ht : ∀ e, t ≠ .array e 0
+    · exact .inl ⟨hT ▸ (hTt ht).symm, ht⟩
+    · obtain ⟨e, rfl⟩ : ∃ e, t = .array e 0 :=
+        Classical.byContradiction fun hc' => ht fun e he => hc' ⟨e, he⟩
+      rcases hagg with ⟨e', N, rfl⟩ | ⟨k, tag, rfl⟩
+      · refine .inr ⟨e, N, rfl, ?_⟩
+        simp only [ldim] at hT
+        split at hT <;> (injection hT with h1 _; rw [h1])
+      · exfalso
+        simp only [ldim] at hT
+        split at hT <;> cases hT
+  have hagt : (∃ e len, t = .array e len) ∨ (∃ k tag, t = .composite k tag) := by
+    rcases hcase with ⟨rfl, -⟩ | ⟨e, N, rfl, -⟩
+    · exact hagg
+    · exact .inl ⟨_, _, rfl⟩
+  replace h := initObject_ub hagt hi h
+  rcases hcase with ⟨rfl, hne'⟩ | ⟨e, N, rfl, rfl⟩
+  · refine ⟨(flat_claims hs hc lv0 fuel).1 lfuel t 0 lv0 [] _ _ _ _ sls ha hag LvAt.nil hsl h,
+      ?_⟩
+    cases t with
+    | array e n =>
+      cases n with
+      | zero => exact absurd rfl (hne' e)
+      | succ n => rfl
+    | _ => rfl
+  · obtain ⟨hN0, hNl⟩ := laggOk_arr (M := 99999) hag
+    obtain ⟨hsp, hstr⟩ := ldim_span hN0 hNl hsl hT
+    obtain ⟨hu, hL⟩ := initObject_unknown (n := 99999) (M := 99999) hs hc ha hag hsl hsp hstr h
+    exact ⟨hL, by rw [hu]; rfl⟩
+
 end safecc.Front.Sem
