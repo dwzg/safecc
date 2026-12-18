@@ -94,7 +94,8 @@ theorem lstmtOk_call (cl : String → List SV → Mem → Except Err (SV × Mem)
       rw [bind_call, pcondOk_call, peffOk_call, lstmtOk_call cl _ b]
       rfl
     · rename_i x t k e h
-      rw [bind_call, pcondOk_call, peffOk_call, linitIOk_call, lstmtOk_call cl _ b]
+      rw [bind_call σ cl x (.obj (ldim dm σ.tags t (some e)) k default), bind_call σ cl x (.obj t k default),
+        pcondOk_call, peffOk_call, linitIOk_call, lstmtOk_call cl _ b]
       rfl
     · rfl
 
@@ -111,7 +112,8 @@ theorem litemsOk_call (cl : String → List SV → Mem → Except Err (SV × Mem
       rw [bind_call, litemsOk_call cl _ rest]
       rfl
     · rename_i x t c e h
-      rw [bind_call, litemsOk_call cl _ rest, linitIOk_call]
+      rw [bind_call σ cl x (.obj (ldim dm σ.tags t (some e)) c default), bind_call σ cl x (.obj t c default),
+        litemsOk_call cl _ rest, linitIOk_call]
       rfl
     · rfl
 end

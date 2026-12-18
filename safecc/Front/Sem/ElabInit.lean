@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Sem.ElabDecl
+import safecc.Front.Sem.LDim
 
 /-!
 # The elaborator on initializer lists
@@ -719,25 +720,6 @@ theorem first_leaf {E : TypeEnv} {ok : CType → Ast.Expr → Bool} {x : Ast.Exp
       · exact ih.1 _ _ _ _ _ _ _ _ _ _ h hl
       · cases h
 
-/-- A string literal of the surface semantics (`lstrOf`). -/
-theorem lstrOf_some {t : CType} {i : Ast.Init} {k : IntKind} {len : Nat} {x : Ast.Expr}
-    {k' : IntKind} {vs : List Nat} (h : lstrOf t i = some (k, len, x, k', vs)) :
-    t = .array (.int k) len ∧ (i = .expr x ∨ ∃ b, i = .list [.mk [] (.expr x)] b) ∧
-      lstr x = some (k', vs) := by
-  unfold lstrOf at h
-  split at h
-  · rename_i k0 len0 x0
-    obtain ⟨⟨k1, vs1⟩, h1, he⟩ := Option.map_eq_some_iff.1 h
-    simp only [Prod.mk.injEq] at he
-    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := he
-    exact ⟨rfl, .inl rfl, h1⟩
-  · rename_i k0 len0 x0 b
-    obtain ⟨⟨k1, vs1⟩, h1, he⟩ := Option.map_eq_some_iff.1 h
-    simp only [Prod.mk.injEq] at he
-    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := he
-    exact ⟨rfl, .inr ⟨b, rfl⟩, h1⟩
-  · cases h
-
 theorem lelide_str {x : Ast.Expr} {t : CType} (h : lelide (.expr x) t = true) : lstr x = none := by
   revert h; unfold lelide; split <;> simp_all
 
@@ -998,18 +980,39 @@ theorem sub_ok (hs : PSane dm) (hc : ctx.dm = dm) {lv0 lv : Expr} {path : List L
       simp only [memberOffset?, hci]
       exact memberOffset_go _ _ m o hnd (mem_zip_get h1 h2) rfl
 
+/-- The elaborator reads the items of a list for an array whatever the
+number of its elements: that it takes is `count`, and `unb`. -/
+theorem fieldObject_arr {e : CType} (L1 L2 : Nat) :
+    fieldObject (.array e L1) = fieldObject (.array e L2) := rfl
+
+theorem initItems_len {e : CType} (L1 L2 : Nat) : ∀ (n off : Nat) (lv : Expr)
+    (items : List Ast.InitItem) (braced first : Bool) (idx used count : Nat) (unb : Bool)
+    (acc : List Leaf),
+    initItems n (.array e L1) off lv items braced first idx used count unb acc =
+      initItems n (.array e L2) off lv items braced first idx used count unb acc
+  | 0, _, _, _, _, _, _, _, _, _, _ => by rw [initItems.eq_def, initItems.eq_def]
+  | n + 1, off, lv, [], braced, first, idx, used, count, unb, acc => by
+    rw [initItems.eq_def, initItems.eq_def]
+  | n + 1, off, lv, .mk desig i :: rest, braced, first, idx, used, count, unb, acc => by
+    rw [initItems.eq_def, initItems.eq_def]
+    dsimp only
+    simp only [initItems_len L1 L2 n, fieldObject_arr L1 L2, Bool.false_eq_true, ↓reduceIte]
+
 /-- The claim on `initItems`. -/
 def InitItemsC (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (lv0 : Expr) (n : Nat) :
     Prop :=
   ∀ (N : Nat) (t : CType) (off : Nat) (lv : Expr) (path : List LStep)
-    (items : List Ast.InitItem) (braced first : Bool) (idx used count count' : Nat)
+    (items : List Ast.InitItem) (braced first : Bool) (idx used count count' : Nat) (unb : Bool)
     (acc : List Leaf) (s s' : Elab.St) (r : List Leaf × List Ast.InitItem × Nat)
     (sls : List LLeaf) (rest : List Ast.InitItem),
     PAgrees dm σ s ctx env → laggOk dm σ.tags (N + 1) t = true → LvAt dm σ ctx env lv0 lv path →
-    lcount σ.tags t = some count' → ((∃ tag, t = .composite .union tag) ∨ count = count') →
+    lcount σ.tags t = some count' →
+    ((unb = false ∧ ((∃ tag, t = .composite .union tag) ∨ count = count')) ∨
+      (unb = true ∧ braced = true ∧ ∃ e L, t = .array e L)) →
     litems dm σ.tags (lok dm σ) n t off path items braced first idx count' = some (sls, rest) →
-    initItems n t off lv items braced first idx used count false acc s = .ok (r, s') →
-    r.2.1 = rest ∧ ∃ ls, r.1 = acc ++ ls ∧ Leaves dm σ ctx env lv0 s ls sls s'
+    initItems n t off lv items braced first idx used count unb acc s = .ok (r, s') →
+    r.2.1 = rest ∧ ∃ ls, r.1 = acc ++ ls ∧ Leaves dm σ ctx env lv0 s ls sls s' ∧
+      ((∃ e L, t = .array e L) → r.2.2 = max used (lspan path.length sls))
 
 
 theorem lfull_other {t : CType} (ht : ∀ tag, t = .composite .union tag → False) (b : Bool)
@@ -1042,10 +1045,68 @@ theorem finish_u {lv0 : Expr} {s s2 s3 : Elab.St} {acc ls1 ls2 : List Leaf} {P :
       Leaves dm σ ctx env lv0 s ls (lmark (.composite .union tag) off path j ++ sls1 ++ sls2) s3 :=
   ⟨P :: (ls1 ++ ls2), by simp, .pick hp rfl ho hty hb (h1.append h2)⟩
 
+/-- `finish_o`, and the elements the leaves span (§6.7.9p22). -/
+theorem finish_o' {lv0 : Expr} {s s2 s3 : Elab.St} {acc ls1 ls2 : List Leaf}
+    {sls1 sls2 : List LLeaf} {t : CType} {off j used u : Nat} {path : List LStep}
+    (ht : ∀ tag, t = .composite .union tag → False) (h1 : Leaves dm σ ctx env lv0 s ls1 sls1 s2)
+    (h2 : Leaves dm σ ctx env lv0 s2 ls2 sls2 s3)
+    (hu : (∃ e L, t = .array e L) → u = max (max used (j + 1)) (lspan path.length sls2))
+    (hsp : (∃ e L, t = .array e L) →
+      lspan path.length (lmark t off path j ++ sls1 ++ sls2) = max (j + 1) (lspan path.length sls2)) :
+    ∃ ls, acc ++ ls1 ++ ls2 = acc ++ ls ∧
+      Leaves dm σ ctx env lv0 s ls (lmark t off path j ++ sls1 ++ sls2) s3 ∧
+      ((∃ e L, t = .array e L) → u = max used (lspan path.length (lmark t off path j ++ sls1 ++ sls2))) := by
+  obtain ⟨ls, e, L⟩ := finish_o (acc := acc) (j := j) (off := off) (path := path) ht h1 h2
+  exact ⟨ls, e, L, fun ha => by rw [hu ha, hsp ha]; omega⟩
+
+/-- `finish_u`: a union is no array. -/
+theorem finish_u' {lv0 : Expr} {s s2 s3 : Elab.St} {acc ls1 ls2 : List Leaf} {P : Leaf}
+    {sls1 sls2 : List LLeaf} {tag : String} {off j u used : Nat} {path : List LStep}
+    (hp : P.pick = some j) (hb : P.bits = none) (ho : P.off = off)
+    (hty : P.ty = .composite .union tag)
+    (h1 : Leaves dm σ ctx env lv0 s ls1 sls1 s2) (h2 : Leaves dm σ ctx env lv0 s2 ls2 sls2 s3) :
+    ∃ ls, acc ++ [P] ++ ls1 ++ ls2 = acc ++ ls ∧
+      Leaves dm σ ctx env lv0 s ls (lmark (.composite .union tag) off path j ++ sls1 ++ sls2) s3 ∧
+      ((∃ e L, CType.composite .union tag = .array e L) →
+        u = max used (lspan path.length (lmark (.composite .union tag) off path j ++ sls1 ++ sls2))) :=
+  ⟨P :: (ls1 ++ ls2), by simp, .pick hp rfl ho hty hb (h1.append h2), fun ⟨_, _, he⟩ => by cases he⟩
+
+/-- The leaves of a subobject that takes an initializer are some. -/
+theorem ne_obj {E : TypeEnv} {ok : CType → Ast.Expr → Bool} {n N : Nat} {t : CType} {off : Nat}
+    {path : List LStep} {i : Ast.Init} {ls : List LLeaf} (hag : laggOk dm E N t = true)
+    (h : lobj dm E ok n t off path i = some ls) : ls ≠ [] :=
+  (lnonempty n).1 N t off path i ls hag h
+
+theorem ne_desig {E : TypeEnv} {ok : CType → Ast.Expr → Bool} {n N : Nat} {t : CType} {off : Nat}
+    {path : List LStep} {d : List Ast.Designator} {i : Ast.Init} {r r' : List Ast.InitItem}
+    {ls : List LLeaf} (hag : laggOk dm E N t = true)
+    (h : llist dm E ok n t off path (.mk d i :: r) false true = some (ls, r')) (hd : d ≠ []) :
+    ls ≠ [] := by
+  intro h0
+  obtain ⟨N', rfl⟩ : ∃ N', N = N' + 1 := by
+    cases N with
+    | zero => simp [laggOk] at hag
+    | succ N => exact ⟨N, rfl⟩
+  obtain ⟨-, h2⟩ := (lnonempty n).2.1 _ _ _ _ _ _ _ _ _ hag h h0
+  exact absurd (h2 _ _ _ rfl hd) (by simp)
+
+theorem ne_elide {E : TypeEnv} {ok : CType → Ast.Expr → Bool} {n N : Nat} {t : CType} {off : Nat}
+    {path : List LStep} {i : Ast.Init} {r r' : List Ast.InitItem}
+    {ls : List LLeaf} (hag : laggOk dm E N t = true)
+    (h : llist dm E ok n t off path (.mk [] i :: r) false false = some (ls, r'))
+    (hl : r'.length < r.length + 1) : ls ≠ [] := by
+  intro h0
+  obtain ⟨N', rfl⟩ : ∃ N', N = N' + 1 := by
+    cases N with
+    | zero => simp [laggOk] at hag
+    | succ N => exact ⟨N, rfl⟩
+  obtain ⟨rfl, -⟩ := (lnonempty n).2.1 _ _ _ _ _ _ _ _ _ hag h h0
+  simp at hl
+
 theorem initItemsC_succ (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {n : Nat}
     (ihO : InitObjC dm σ ctx env lv0 n) (ihL : InitListC dm σ ctx env lv0 n)
     (ihI : InitItemsC dm σ ctx env lv0 n) : InitItemsC dm σ ctx env lv0 (n + 1) := by
-  intro N t off lv path items braced first idx used count count' acc s s' r sls rest ha hag hlv
+  intro N t off lv path items braced first idx used count count' unb acc s s' r sls rest ha hag hlv
     hcnt hcc hsur h
   rcases items with _ | ⟨⟨desig, i⟩, rest0⟩
   · simp only [litems, Option.some.injEq, Prod.mk.injEq] at hsur
@@ -1053,7 +1114,7 @@ theorem initItemsC_succ (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {n : Nat
     rw [initItems.eq_def] at h
     simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
-    exact ⟨rfl, [], by simp, .nil⟩
+    exact ⟨rfl, [], by simp, .nil, fun _ => by simp⟩
   rw [initItems.eq_def] at h
   dsimp only at h
   simp only [litems] at hsur
@@ -1063,7 +1124,7 @@ theorem initItemsC_succ (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {n : Nat
       Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := hsur
     obtain ⟨rfl, rfl⟩ := h
-    exact ⟨rfl, [], by simp, .nil⟩
+    exact ⟨rfl, [], by simp, .nil, fun _ => by simp⟩
   simp only [hb, Bool.false_eq_true, ↓reduceIte] at hsur h
   rcases hd : ldesig dm σ.tags t idx desig with _ | ⟨j, d'⟩
   · rw [hd] at hsur; cases hsur
@@ -1187,31 +1248,45 @@ theorem initItemsC_succ (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {n : Nat
   split at hK
   case' h_1 =>
     rename_i tag
+    rcases hcc with ⟨rfl, -⟩ | ⟨-, -, e0, L0, he⟩
+    all_goals first | (cases he; done) | skip
     simp only [ge_iff_le, ↓reduceIte] at hK
     simp only [lfull] at hsur
   case' h_2 =>
     rename_i ht
-    rcases hcc with ⟨tag, rfl⟩ | rfl
+    rcases hcc with ⟨rfl, ⟨tag, rfl⟩ | rfl⟩ | ⟨rfl, hbr, e0, L0, rfl⟩
     · exact absurd rfl (ht tag)
-    simp only [Bool.not_false, Bool.true_and, Bool.false_eq_true, ↓reduceIte, ge_iff_le] at hK
-    rw [lfull_other ht] at hsur
+    all_goals first
+      | (have _ := hbr
+         subst hbr
+         -- an array of unknown size takes what the list has (§6.7.9p22)
+         rw [lfull_other ht] at hsur
+         split at hsur
+         · simp at hsur
+         rename_i hS)
+      | (simp only [Bool.not_false, Bool.true_and, Bool.false_eq_true, ↓reduceIte,
+           ge_iff_le] at hK
+         rw [lfull_other ht] at hsur)
   all_goals
-    split at hK
-    · rename_i hC
-      simp only [hC, ↓reduceIte] at hsur
-      cases hde : desig.isEmpty <;> cases braced <;>
-        simp only [hde, Bool.not_true, Bool.not_false, Bool.or_true, Bool.or_false,
-          Bool.false_eq_true, ↓reduceIte, reduceCtorEq, Option.some.injEq, Prod.mk.injEq
-          ] at hsur hK <;>
-        (try exact absurd hK err_bind_ok) <;> (try exact absurd hK err_ok) <;>
-        (try exact Option.noConfusion hsur)
-      all_goals
-        simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hK
-        obtain ⟨rfl, rfl⟩ := hsur
-        obtain ⟨rfl, rfl⟩ := hK
-        exact ⟨rfl, [], by simp, .nil⟩
-    rename_i hC
-    simp only [hC, Bool.false_eq_true, ↓reduceIte] at hsur
+    first
+      | (have _ := hS
+         simp only [Bool.not_true, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at hK)
+      | (split at hK
+         · rename_i hC
+           simp only [hC, ↓reduceIte] at hsur
+           cases hde : desig.isEmpty <;> cases braced <;>
+             simp only [hde, Bool.not_true, Bool.not_false, Bool.or_true, Bool.or_false,
+               Bool.false_eq_true, ↓reduceIte, reduceCtorEq, Option.some.injEq, Prod.mk.injEq
+               ] at hsur hK <;>
+             (try exact absurd hK err_bind_ok) <;> (try exact absurd hK err_ok) <;>
+             (try exact Option.noConfusion hsur)
+           all_goals
+             simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hK
+             obtain ⟨rfl, rfl⟩ := hsur
+             obtain ⟨rfl, rfl⟩ := hK
+             exact ⟨rfl, [], by simp, .nil, fun _ => by simp⟩
+         rename_i hC
+         simp only [hC, Bool.false_eq_true, ↓reduceIte] at hsur)
     obtain ⟨q, s2, hF, hK⟩ := sbind_ok' hK
     obtain ⟨hs2, soff, sty, slv, spath, rfl, hls, hlvS, hagS⟩ :=
       hfo q s2 hF (fun e len he => by
@@ -1221,6 +1296,11 @@ theorem initItemsC_succ (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {n : Nat
              simp only [lcount, Option.some.injEq] at hcnt
              subst hcnt
              simp only [decide_eq_true_eq] at hC
+             omega)
+          | (cases he
+             simp only [lcount, Option.some.injEq] at hcnt
+             subst hcnt
+             simp only [decide_eq_true_eq] at hS
              omega))
     subst s2
     rw [hls] at hsur
@@ -1238,13 +1318,16 @@ theorem initItemsC_succ (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {n : Nat
         obtain ⟨e1, L1⟩ := ihL N sty soff slv spath _ false true _ s3 x1 ls rest' ha hagS hlvS hl hL
         rw [e1] at hK
         have ha3 := ha.keep (L1.keeps hs hc ha)
-        obtain ⟨e2, ls3, e3, L2⟩ := ihI N _ off lv path _ braced false (j + 1) _ _ _ _ s3 s' r ls2
-          rest2 ha3 hag hlv hcnt (by first | exact hcc | exact .inr rfl) hI' hK
+        obtain ⟨e2, ls3, e3, L2, U2⟩ := ihI N _ off lv path _ _ false (j + 1) _ _ _ _ _ s3 s' r ls2
+          rest2 ha3 hag hlv hcnt
+          (by first | exact .inl ⟨rfl, .inl ⟨_, rfl⟩⟩ | exact .inl ⟨rfl, .inr rfl⟩ |
+            exact .inr ⟨rfl, rfl, _, _, rfl⟩) hI' hK
         refine ⟨e2, ?_⟩
         rw [e3]
         first
-          | exact finish_o ht L1 L2
-          | exact finish_u rfl rfl rfl rfl L1 L2
+          | exact finish_o' ht L1 L2 U2 (fun ⟨_, _, he⟩ => by
+              cases he; exact lspan_step hls ((lpaths n).2.1 _ _ _ _ _ _ _ _ hl) (ne_desig hagS hl (by simpa using hd')))
+          | exact finish_u' rfl rfl rfl rfl L1 L2
       · cases hsur
     rename_i hd'
     cases i with
@@ -1260,13 +1343,16 @@ theorem initItemsC_succ (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {n : Nat
         obtain ⟨rfl, rfl⟩ := he
         have L1 := ihO N sty soff slv spath _ _ s3 x1 ls ha hagS hlvS hl hO
         have ha3 := ha.keep (L1.keeps hs hc ha)
-        obtain ⟨e2, ls3, e3, L2⟩ := ihI N _ off lv path _ braced false (j + 1) _ _ _ _ s3 s' r ls2
-          rest2 ha3 hag hlv hcnt (by first | exact hcc | exact .inr rfl) hI' hK
+        obtain ⟨e2, ls3, e3, L2, U2⟩ := ihI N _ off lv path _ _ false (j + 1) _ _ _ _ _ s3 s' r ls2
+          rest2 ha3 hag hlv hcnt
+          (by first | exact .inl ⟨rfl, .inl ⟨_, rfl⟩⟩ | exact .inl ⟨rfl, .inr rfl⟩ |
+            exact .inr ⟨rfl, rfl, _, _, rfl⟩) hI' hK
         refine ⟨e2, ?_⟩
         rw [e3]
         first
-          | exact finish_o ht L1 L2
-          | exact finish_u rfl rfl rfl rfl L1 L2
+          | exact finish_o' ht L1 L2 U2 (fun ⟨_, _, he⟩ => by
+              cases he; exact lspan_step hls ((lpaths n).1 _ _ _ _ _ hl) (ne_obj hagS hl))
+          | exact finish_u' rfl rfl rfl rfl L1 L2
       · cases hsur
     | expr x =>
     dsimp only at hK
@@ -1323,13 +1409,16 @@ theorem initItemsC_succ (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {n : Nat
         rw [e1] at hK
         simp only [hlen, ↓reduceIte] at hK
         have ha3 := ha.keep (L1.keeps hs hc ha)
-        obtain ⟨e2, ls3, e3, L2⟩ := ihI N _ off lv path _ braced false (j + 1) _ _ _ _ s3 s' r ls2
-          rest2 ha3 hag hlv hcnt (by first | exact hcc | exact .inr rfl) hI' hK
+        obtain ⟨e2, ls3, e3, L2, U2⟩ := ihI N _ off lv path _ _ false (j + 1) _ _ _ _ _ s3 s' r ls2
+          rest2 ha3 hag hlv hcnt
+          (by first | exact .inl ⟨rfl, .inl ⟨_, rfl⟩⟩ | exact .inl ⟨rfl, .inr rfl⟩ |
+            exact .inr ⟨rfl, rfl, _, _, rfl⟩) hI' hK
         refine ⟨e2, ?_⟩
         rw [e3]
         first
-          | exact finish_o ht L1 L2
-          | exact finish_u rfl rfl rfl rfl L1 L2
+          | exact finish_o' ht L1 L2 U2 (fun ⟨_, _, he⟩ => by
+              cases he; exact lspan_step hls ((lpaths n).2.1 _ _ _ _ _ _ _ _ hl) (ne_elide hagS hl (by omega)))
+          | exact finish_u' rfl rfl rfl rfl L1 L2
       · cases hsur
     · -- an expression for a scalar (§6.7.9p11)
       simp only [hd', hel, Bool.false_eq_true, ↓reduceIte] at hsur
@@ -1360,13 +1449,16 @@ theorem initItemsC_succ (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {n : Nat
         obtain ⟨rfl, rfl⟩ := he
         have L1 := ihO N sty soff slv spath _ _ s3 x1 ls ha hagS hlvS hl hO
         have ha3 := ha.keep (L1.keeps hs hc ha)
-        obtain ⟨e2, ls3, e3, L2⟩ := ihI N _ off lv path _ braced false (j + 1) _ _ _ _ s3 s' r ls2
-          rest2 ha3 hag hlv hcnt (by first | exact hcc | exact .inr rfl) hI' hK
+        obtain ⟨e2, ls3, e3, L2, U2⟩ := ihI N _ off lv path _ _ false (j + 1) _ _ _ _ _ s3 s' r ls2
+          rest2 ha3 hag hlv hcnt
+          (by first | exact .inl ⟨rfl, .inl ⟨_, rfl⟩⟩ | exact .inl ⟨rfl, .inr rfl⟩ |
+            exact .inr ⟨rfl, rfl, _, _, rfl⟩) hI' hK
         refine ⟨e2, ?_⟩
         rw [e3]
         first
-          | exact finish_o ht L1 L2
-          | exact finish_u rfl rfl rfl rfl L1 L2
+          | exact finish_o' ht L1 L2 U2 (fun ⟨_, _, he⟩ => by
+              cases he; exact lspan_step hls ((lpaths n).1 _ _ _ _ _ hl) (ne_obj hagS hl))
+          | exact finish_u' rfl rfl rfl rfl L1 L2
       · cases hsur
 
 theorem initListC_succ {lv0 : Expr} {n : Nat} (ihI : InitItemsC dm σ ctx env lv0 n) :
@@ -1405,8 +1497,8 @@ theorem initListC_succ {lv0 : Expr} {n : Nat} (ihI : InitItemsC dm σ ctx env lv
     rcases hcc with h' | h'
     · exact .inl h'
     · rw [ha.tenv, hcnt] at h'; cases h'; exact .inr rfl
-  obtain ⟨e1, ls, e2, L⟩ := ihI N t off lv path items braced first 0 0 c' c [] s s' r sls rest ha
-    hag hlv hcnt hcc' hsur h
+  obtain ⟨e1, ls, e2, L, -⟩ := ihI N t off lv path items braced first 0 0 c' c false [] s s' r sls
+    rest ha hag hlv hcnt (.inl ⟨rfl, hcc'⟩) hsur h
   rw [List.nil_append] at e2
   exact ⟨e1, e2 ▸ L⟩
 

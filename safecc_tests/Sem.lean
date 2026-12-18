@@ -695,7 +695,7 @@ theorem lruni {σ : PEnv} {ps : List Pointer} {m : Mem} {items : List Ast.BlockI
 
 /-- A block that declares no objects. -/
 theorem lblk {m : Mem} {items : List Ast.BlockItem} {t : Option Tgt} {r : LRes}
-    (hb : blockTys σp.stags items = []) (h : LItemsRun dm σp [] m items t r) :
+    (hb : blockTys dm σp.tags σp.stags items = []) (h : LItemsRun dm σp [] m items t r) :
     LExec dm σp m (.compound items) t r := by
   cases t with
   | none => have := LExec.block (dm := dm) (by rw [hb]; rfl) h; rwa [lkill_nil] at this
@@ -1586,6 +1586,42 @@ example : ∃ m', LRun dm σp sm.1 (.compound [.decl 1 (.decl [.prim "char"]
     (.ok .normal m') :=
   ⟨_, lrun <| .block rfl <| lruni <| .declI rfl rfl (lruni .nil)⟩
 
+
+/-! ## Arrays of unknown size, completed by their initializers -/
+
+-- in a block, an array of unknown size has the elements up to the last
+-- its initializer initializes (§6.7.6.2p4, §6.7.9p22)
+#guard lunitOf "int main(void) { int a[] = {1, 2, 3}; return a[2] - 3; }" == some ["main"]
+#guard lunitOf "int main(void) { int a[] = {[4] = 1}; return a[4] - 1 + a[0]; }"
+  == some ["main"]
+#guard lunitOf "int main(void) { char s[] = \"ab\"; return s[1] - 98 + s[2]; }"
+  == some ["main"]
+#guard lunitOf "int main(void) { int m[][2] = {{1, 2}, {3, 4}, {5}}; return m[2][0] - 5 + m[2][1]; }"
+  == some ["main"]
+#guard lunitOf "int main(void) { int a[] = {1, [5] = 2, 3}; return a[6] - 3; }" == some ["main"]
+#guard lunitOf "int main(void) { int a[] = {1, 2}; int *p = a; return p[1] - 2; }"
+  == some ["main"]
+#guard coreRun "int main(void) { int a[] = {[4] = 1}; return a[4] - 1 + a[0]; }" == some 0
+#guard coreRun "int main(void) { int m[][2] = {{1, 2}, {3, 4}, {5}}; return m[2][0] - 5 + m[2][1]; }"
+  == some 0
+-- without an initializer, the type stays incomplete (§6.7p7)
+#guard lunitOf "int main(void) { int a[]; return 0; }" == none
+
+-- the sizes: 3 for `{1, 2, 3}`, 5 for `{[4] = 1}`, 3 for `"ab"`, and 3
+-- rows of two for `{{1, 2}, {3, 4}, {5}}`, 2 for `{1, 2, 3}` (§6.7.9p20)
+example : blockTys dm σp.tags σp.stags [.decl 1 (.decl [.prim "int"]
+    [⟨.mk [] (.array (.ident "a") [] none), some (lst [it (.expr (c 1)), it (.expr (c 2)),
+      it (.expr (c 3))])⟩])] = [.array (.int .int) 3] := by decide
+example : blockTys dm σp.tags σp.stags [.decl 1 (.decl [.prim "char"]
+    [⟨.mk [] (.array (.ident "s") [] none), some (.expr (str .char [97, 98]))⟩])] =
+    [.array (.int .char) 3] := by decide
+
+/-- A block with `char s[] = "ab";` is an execution of the fragment: `s`
+has three elements, the characters and the null character. -/
+example : ∃ m', LRun dm σp sm.1 (.compound [.decl 1 (.decl [.prim "char"]
+    [⟨.mk [] (.array (.ident "s") [] none), some (.expr (str .char [97, 98]))⟩])]) none
+    (.ok .normal m') :=
+  ⟨_, lrun <| .block rfl <| lruni <| .declI rfl rfl (lruni .nil)⟩
 
 /-! ## Structure and union types at file scope -/
 
