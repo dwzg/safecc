@@ -98,9 +98,15 @@ def isRunMember (f : String) : Bool := f.startsWith ".bf"
 /-- The core tag of the structure or union type that is the `n`-th
 declared in block scope, in prototype scope or without a tag (§6.2.1p4,
 §6.7.2.3p5–p7: each such declaration declares a new type), whose tag in
-the source is `x` (`.anon` for none). A tag of the source has no `.`
+the source is `x` (`anonTag` for none). A tag of the source has no `.`
 (§6.4.2.1p1), so no type declared at file scope has it. -/
 def blockTag (x : String) (n : Nat) : String := x ++ ".b" ++ toString n
+
+/-- The name the elaborator gives, as a tag, to a structure or union
+type without a tag (§6.7.2.3p6) in the scope of its declaration
+(`structCore`): no tag of the source is `.anon`, which has a `.`
+(§6.4.2.1p1). -/
+def anonTag : String := ".anon"
 
 /-- A function as a translation unit declares it, and whether the unit
 defines it. -/

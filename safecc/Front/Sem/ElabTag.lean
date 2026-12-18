@@ -489,4 +489,268 @@ theorem FileTags.define {dm : DataModel} (hs : PSane dm) {σ σ1 : PEnv} {s s' :
     · simp only [hkt, ↓reduceIte] at hq
       obtain ⟨ci', hci'⟩ := Option.isSome_iff_exists.1 (h.qdef k' tg f hq)
       rw [hx k' tg ci' hci']; rfl
+/-- **A definition of a structure or union type without a tag at file
+scope** (§6.7.2.1, §6.7.2.3p6): the elaborator gives the type the
+surface semantics has, a new one, of the next numbered core tag
+(`Elab.blockTag`), and keeps `FileTags` for the identifiers after the
+definition; it changes nothing of the state but the tags and the
+types. -/
+theorem FileTags.defineAnon {dm : DataModel} (hs : PSane dm) {σ σ1 : PEnv} {s s' : Elab.St}
+    {n : Nat} {u : Bool} {members : List Ast.StructDecl} {ms : List LMem}
+    {t : CType} (h : FileTags dm σ s) (hdm : s.dm = dm)
+    (hm : members.mapM (lfield (lscopeIn σ.stags none)) = some ms)
+    (hd : σ.defAnon dm (if u then .union else .struct) ms = some σ1)
+    (he : elabStruct (n + 1) u none members s = .ok (t, s')) :
+    t = .composite (if u then .union else .struct) (blockTag anonTag σ.ntag) ∧
+    FileTags dm σ1 s' ∧
+    ∃ ct tsrc tc tg mq te co bf, s' = { s with
+      coreTags := ct
+      tagSrc := tsrc
+      tagCount := tc
+      tags := tg
+      memberQuals := mq
+      tenv := te
+      composites := co
+      bitFields := bf } := by
+  obtain ⟨himpl, hms, hnd, p, E, hp, hE, rfl⟩ := defAnon_some hd
+  obtain ⟨f0, hf0, hl0⟩ := h.scope
+  have hku : ((if u then CompositeKind.union else .struct) == .union) = u := by cases u <;> rfl
+  rw [hku] at hp
+  obtain ⟨c0, S0, hc⟩ : ∃ c0 S0, structCore (if u then .union else .struct) none s =
+      .ok (c0, S0) := by
+    rw [elabStruct] at he
+    obtain ⟨c, s1, h1, -⟩ := stbind_ok he
+    exact ⟨c, s1, h1⟩
+  obtain ⟨S1, h1, h2⟩ := structCore_none hc
+  obtain ⟨hc0, hfr1, hfr2, hS1⟩ := newBlockTag_ok h1
+  have hcc : c0 = blockTag anonTag σ.ntag := by rw [hc0, h.cnt]
+  subst hcc hS1
+  have e2 := bindTag_ok h2
+  simp only [hf0] at e2
+  subst e2
+  generalize hcg : blockTag anonTag σ.ntag = tag at *
+  have hdot : '.' ∈ tag.toList := by rw [← hcg]; exact blockTag_dot _ _
+  have hdef : TypeEnv.define s.dm s.tenv
+      { kind := (if u then .union else .struct), tag := tag, members := p.final,
+        align := p.align } = some E := by rw [hdm, h.tenv]; exact hE
+  have hok : ∀ m ∈ ms, lmemOk s.dm s.tenv m = true := fun m hm' => by rw [h.tenv, hdm]; exact hms m hm'
+  have hpos : ∀ ci ∈ s.tenv, 0 < ci.size := by rw [h.tenv]; exact h.pos
+  have hT : TagsOk (lscopeIn σ.stags none) { s with
+      coreTags := tag :: s.coreTags
+      tagSrc := (tag, (if u then .union else .struct), anonTag, s.unit) :: s.tagSrc
+      tagCount := s.tagCount + 1
+      tags := [(anonTag, { isEnum := false, kind := (if u then .union else .struct),
+                           core := tag }) :: f0] } := by
+    intro tg k' c h'
+    simp only [lscopeIn] at h'
+    by_cases e : tg = anonTag
+    · simp [e] at h'
+    · simp only [e, ↓reduceIte] at h'
+      have : (tg == anonTag) = false := by simpa using e
+      simp [List.lookup_cons, this, hl0, h', tagInfoOf]
+  obtain ⟨rfl, rfl⟩ := elabStruct_coreF n u none members s s' t _ ms hm hok hnd
+    (by rw [hdm, h.tenv]; exact hp) hdef hpos (by rw [hdm]; exact hs) h.flex hc rfl rfl rfl hT he
+  refine ⟨rfl, ?_, _, _, _, _, _, _, _, _, rfl⟩
+  have hx : TExt σ.tags E := define_ext hE
+  obtain ⟨hnd0, hne⟩ := define_nodup hE
+  have hndp : ((plainsOf ms).map (·.1)).Nodup := plainsOf_nodup ms hnd
+  obtain ⟨ci, rfl, hci, hfind, hlay⟩ := define_cons hE
+  have hcm : ci.decl.members = p.final := by rw [hci]
+  simp only at hlay
+  have hinv := (lpack_inv ms {} p hp (fun _ h => h) ⟨fun _ h => (by cases h), fun _ h => (by cases h)⟩).final
+  -- the members have complete types, of positive sizes
+  have hsz : ∀ m ∈ ci.decl.members, ∃ a, sizeAlign dm σ.tags m.ty = some (szOf dm σ.tags m.ty, a) ∧
+      0 < szOf dm σ.tags m.ty := by
+    intro m hm'
+    rw [hcm] at hm'
+    rcases hinv m hm' with ⟨c, hc⟩ | ⟨-, len, hlen, e⟩
+    · have := hms _ hc
+      simp only [lmemOk, Bool.and_eq_true] at this
+      exact objTy_size hs σ.tags h.pos _ this.1.1
+    · rw [e]
+      exact objTy_size hs σ.tags h.pos _ (by simp [objTy]; omega)
+  have hszE : ∀ m ∈ ci.decl.members, szE dm (ci :: σ.tags) m.ty = szE dm σ.tags m.ty := by
+    intro m hm'
+    obtain ⟨a, ha, -⟩ := hsz m hm'
+    simp [szE, ha, sizeAlign_ext hx _ ha]
+  have hpos' : 0 < ci.size := by
+    obtain ⟨m0, ms0, hm0⟩ : ∃ m0 ms0, ci.decl.members = m0 :: ms0 := by
+      rw [hcm]
+      cases hfm : p.final with
+      | nil => exact absurd hfm hne
+      | cons m ms => exact ⟨_, _, rfl⟩
+    obtain ⟨a0, ha0, hp0⟩ := hsz m0 (by rw [hm0]; exact List.mem_cons_self)
+    rw [← hcm, hm0] at hlay
+    rcases hlay with ⟨-, e, hso, hsize⟩ | ⟨-, sz, al, hu, hsize⟩
+    · obtain ⟨h1, -, h3, -⟩ := structOffsets_lay _ _ _ _ _ _ hso
+      obtain ⟨o0, ho0⟩ : ∃ o0, ((m0 :: ms0).zip ci.offsets)[0]? = some (m0, o0) := by
+        cases hoff : ci.offsets with
+        | nil => rw [hoff] at h1; simp at h1
+        | cons o0 os => exact ⟨o0, by simp⟩
+      have := (h3 0 _ ho0).2
+      simp only [szE, ha0, Option.elim_some] at this
+      rw [hsize]
+      exact Nat.lt_of_lt_of_le (by omega) (le_alignUp e ci.align)
+    · have := unionSizeAlign_le hu ha0
+      rw [hsize]
+      exact Nat.lt_of_lt_of_le (by omega) (le_alignUp sz ci.align)
+  have hkind : ci.decl.kind = (if u then .union else .struct) := by rw [hci]
+  have htag : ci.decl.tag = tag := by rw [hci]
+  have hbk : ∀ k' tg, (k', tg) ≠ ((if u then .union else .struct), tag) →
+      ((if p.bfs.isEmpty then σ.bits else (((if u then .union else .struct), tag), p.bfs) :: σ.bits).lookup
+        (k', tg)) = σ.bits.lookup (k', tg) := by
+    intro k' tg hne'
+    split
+    · rfl
+    · have : ((k', tg) == ((if u then CompositeKind.union else .struct), tag)) = false := by
+        simpa using hne'
+      simp [List.lookup_cons, this]
+  have hbnone : ∀ k', σ.bits.lookup (k', tag) = none := by
+    intro k'
+    cases e : σ.bits.lookup (k', tag) with
+    | none => rfl
+    | some _ =>
+      have := h.bitsIn k' tag (by simp [e])
+      rw [← h.tenv, hfr1 k'] at this
+      cases this
+  refine ⟨rfl, h.flex, fun c hc => ?_, fun c hc m hm' => ?_, ?_, fun k' tg c hc b hb m hm' => ?_,
+    fun k' tg hb => ?_, fun k' tg f => ?_,
+    ⟨(anonTag, tagInfoOf ((if u then .union else .struct), tag)) :: f0, rfl, fun y => ?_⟩,
+    fun y hyd hy => ?_, fun tg c hc => ?_, fun c hc m hm' => ?_, ?_, fun d hd' => ?_,
+    fun y k' c hy => ?_, by simp [h.cnt], fun k' tg f hq => ?_⟩
+  · rcases List.mem_cons.1 hc with rfl | hc
+    · exact hpos'
+    · exact h.pos c hc
+  · rcases List.mem_cons.1 hc with rfl | hc
+    · rw [hcm] at hm'
+      rcases hinv m hm' with ⟨c, hc⟩ | ⟨hr, -⟩
+      · have := hms _ hc
+        simp only [lmemOk, Bool.and_eq_true, Bool.not_eq_true'] at this
+        simp [isAnonMember, this.1.2, this.2]
+      · simp [isAnonMember, hr]
+    · exact h.noAnon c hc m hm'
+  · simp only [h.bits]
+  · simp only [TypeEnv.find?, List.find?_cons] at hc
+    split at hc
+    · rename_i hkt
+      cases hc
+      simp only [Bool.and_eq_true, beq_iff_eq, hci] at hkt
+      obtain ⟨rfl, rfl⟩ := hkt
+      have hb' : b ∈ p.bfs := by
+        simp only at hb
+        by_cases hbe : p.bfs.isEmpty = true
+        · simp only [hbe, ↓reduceIte, hbnone, Option.getD_none] at hb
+          cases hb
+        · simp only [hbe, Bool.false_eq_true, ↓reduceIte, List.lookup_cons, beq_self_eq_true,
+            Option.getD_some] at hb
+          exact hb
+      obtain ⟨kb, wb, hbm⟩ := (lpack_inv ms {} p hp (fun _ h => h)
+        ⟨fun _ h => (by cases h), fun _ h => (by cases h)⟩).2 b hb'
+      have hbr : isRunMember b.name = false := by
+        have := hms _ hbm
+        simp [lmemOk] at this
+        exact this.2.2
+      rw [hcm] at hm'
+      rcases hinv m hm' with ⟨c, hc⟩ | ⟨hr, -⟩
+      · intro e
+        have := nodup_filterMap_eq LMem.name? ms hnd _ hc _ hbm m.name rfl (by simp [LMem.name?, e])
+        cases this
+      · intro e
+        rw [e, hbr] at hr
+        cases hr
+    · rename_i hkt
+      have hne' : (k', tg) ≠ ((if u then .union else .struct), tag) := by
+        intro e
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl⟩ := e
+        simp [hci] at hkt
+      simp only [hbk k' tg hne'] at hb
+      exact h.bitsOk k' tg c hc b hb m hm'
+  · simp only at hb
+    by_cases e : k' = (if u then .union else .struct) ∧ tg = tag
+    · obtain ⟨rfl, rfl⟩ := e
+      simp [TypeEnv.find?, hkind, htag]
+    · have hne' : (k', tg) ≠ ((if u then .union else .struct), tag) := by
+        intro e'; simp only [Prod.mk.injEq] at e'; exact e e'
+      rw [hbk k' tg hne'] at hb
+      obtain ⟨ci', hci'⟩ := Option.isSome_iff_exists.1 (h.bitsIn k' tg hb)
+      rw [hx k' tg ci' hci']; rfl
+  · simp only
+    rw [lookup_append', memberQs_lookup _ _ _ hndp]
+    by_cases hkt : k' = (if u then .union else .struct) ∧ tg = tag
+    · obtain ⟨rfl, rfl⟩ := hkt
+      simp only [true_and, and_self, ↓reduceIte]
+      split
+      · rename_i hc; simp [hc]
+      · rename_i hc
+        simp only [Bool.not_eq_true] at hc
+        simp [hc, hfr2 _ f]
+    · have : ¬(k' = (if u then .union else .struct) ∧ tg = tag ∧
+          (((plainsOf ms).lookup f).map (·.2)).getD false = true) := fun h' => hkt ⟨h'.1, h'.2.1⟩
+      simp only [this, hkt, ↓reduceIte, Option.none_or]
+      exact h.quals k' tg f
+  · simp only [List.lookup_cons]
+    by_cases e : y = anonTag
+    · subst e; simp [tagInfoOf]
+    · have : (y == anonTag) = false := by simpa using e
+      simp [this, e, hl0]
+  · simp only at hy
+    have hya : y ≠ anonTag := fun e => by subst e; simp at hy
+    have hyt : y ≠ tag := fun e => hyd (e ▸ hdot)
+    simp only [hya, ↓reduceIte] at hy
+    obtain ⟨e1, e2, e3, e4⟩ := h.undef y hyd hy
+    refine ⟨fun k' => ?_, fun k' f => ⟨?_, ?_⟩, ?_, ?_⟩
+    · simp only [TypeEnv.find?, List.find?_cons, htag]
+      simp only [show (tag == y) = false by simpa using Ne.symm hyt, Bool.and_false]
+      exact e1 k'
+    · simp only
+      rw [lookup_append', memberQs_lookup _ _ _ hndp]
+      simp [hyt, (e2 k' f).1]
+    · simp [hyt, (e2 k' f).2]
+    · simp only [List.mem_cons, not_or]; exact ⟨hyt, e3⟩
+    · exact e4
+  · simp only [TypeEnv.find?, List.find?_cons] at hc
+    split at hc
+    · rename_i hm'
+      cases hc
+      simp only [Bool.and_eq_true, beq_iff_eq] at hm'
+      rcases hlay with ⟨-, e, hso, -⟩ | ⟨hu, -⟩
+      · rw [← hcm] at hso
+        obtain ⟨h1, -, -, h4⟩ := structOffsets_lay _ _ _ _ _ _ hso
+        refine ⟨h1, by rw [hcm]; exact hnd0, fun i j a b ha hb hij => ?_⟩
+        have hma : a.1 ∈ ci.decl.members := (List.of_mem_zip (List.mem_of_getElem? ha)).1
+        have := h4 i j a b ha hb hij
+        rw [← hszE a.1 hma] at this
+        exact this
+      · rw [hm'.1] at hkind
+        rw [← hkind] at hu
+        cases hu
+    · exact (h.lay tg c hc).ext (fun m hm => h.complete c (List.mem_of_find?_eq_some hc) m hm) hx
+  · rcases List.mem_cons.1 hc with rfl | hc
+    · obtain ⟨a, ha, -⟩ := hsz m hm'
+      simp [sizeAlign_ext hx _ ha]
+    · obtain ⟨r, hr⟩ := Option.isSome_iff_exists.1 (h.complete c hc m hm')
+      simp [sizeAlign_ext hx _ hr]
+  · simp only [Array.toList_push, defineAll_append, h.comps, Option.bind_some]
+    exact hE
+  · simp only [Array.toList_push, List.mem_append, List.mem_singleton] at hd'
+    rcases hd' with hd' | rfl
+    · exact h.impl d hd'
+    · exact himpl
+  · simp only at hy
+    by_cases e : y = anonTag
+    · simp only [e, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hy
+      obtain ⟨rfl, rfl⟩ := hy
+      simp [TypeEnv.find?, hkind, htag]
+    · simp only [e, ↓reduceIte] at hy
+      obtain ⟨ci', hci'⟩ := Option.isSome_iff_exists.1 (h.stagsIn y k' c hy)
+      rw [hx k' c ci' hci']; rfl
+  · simp only at hq
+    by_cases hkt : k' = (if u then .union else .struct) ∧ tg = tag
+    · obtain ⟨rfl, rfl⟩ := hkt
+      simp [TypeEnv.find?, hkind, htag]
+    · simp only [hkt, ↓reduceIte] at hq
+      obtain ⟨ci', hci'⟩ := Option.isSome_iff_exists.1 (h.qdef k' tg f hq)
+      rw [hx k' tg ci' hci']; rfl
+
 end safecc.Front.Sem

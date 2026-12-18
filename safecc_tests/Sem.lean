@@ -2246,6 +2246,51 @@ int main(void) { struct P q = {5}; { struct P; struct P { int x; int y; } p = {1
 #guard coreRun "int main(void) { int r = 0; for (int i = 0; i < 2; i = i + 1) { union U { int x; } u = {i};
   r = r + u.x + 1; } return r; }" == some 3
 
+-- §6.7.2.3p6: a structure or union specifier without a tag declares a
+-- new type, in a block too; the elaborator names each by the number of
+-- such types before it
+def anonB : String := "int main(void) { struct { int x; int y; } v = {1, 2};
+  union { int a; char c; } u = {5}; struct { int x; } w; w.x = 4;
+  return v.y + u.a + w.x; }"
+#guard lunitOf anonB == some ["main"]
+#guard coreRun anonB == some 11
+#guard coreTagsOf anonB == some [".anon.b0", ".anon.b1", ".anon.b2"]
+-- it hides no tag in scope, and counts with the types declared by a tag
+def anonTagged : String := "struct P { int a; };
+int main(void) { struct { int x; } v = {1}; struct P p = {2}; struct Q { int q; } q = {3};
+  struct { long l; } w = {4}; return v.x + p.a + q.q + (int)w.l; }"
+#guard lunitOf anonTagged == some ["main"]
+#guard coreRun anonTagged == some 10
+#guard coreTagsOf anonTagged == some ["P", ".anon.b0", "Q.b1", ".anon.b2"]
+-- in a loop body: one type (§6.8.5p5)
+#guard coreRun "int main(void) { int r = 0; for (int i = 0; i < 3; i = i + 1) {
+  struct { int x; } p = {i}; r = r + p.x; } return r; }" == some 3
+-- §6.7p2: without a declarator it declares nothing
+#guard lunitOf "int main(void) { struct { int x; }; return 0; }" == none
+-- with several declarators it is kept whole (`Ast.splitUnit`), which the
+-- fragment does not take
+#guard lunitOf "int main(void) { struct { int x; } a, b; return 0; }" == none
+
+-- at file scope too, each specifier without a tag declares a new type,
+-- numbered with those of the blocks
+def anonF : String := "struct { int x; int y; } g = {1, 2};
+union { int a; char c; } h;
+int main(void) { struct { int z; } v = {3}; h.a = 4; return g.y + h.a + v.z; }
+struct { long l; } k = {5};"
+#guard lunitOf anonF == some ["main"]
+#guard lobjsOf anonF == some [("g", true), ("h", false), ("k", true)]
+#guard coreRun anonF == some 9
+#guard coreTagsOf anonF == some [".anon.b0", ".anon.b1", ".anon.b2", ".anon.b3"]
+-- with bit-fields, as a structure with a tag at file scope
+#guard lunitOf "struct { unsigned a : 3; int b : 5; } g; int main(void) { return g.a + g.b; }"
+  == some ["main"]
+#guard coreRun "struct { unsigned a : 3; int b : 5; } g;
+  int main(void) { g.a = 6; g.b = -9; return g.b + g.a; }" == some (-3)
+-- §6.7p2: without a declarator it declares nothing
+#guard lunitOf "struct { int x; }; int main(void) { return 0; }" == none
+-- outside the fragment: a member whose type is defined in the member list
+#guard lunitOf "struct P { struct { int a; } in; } p; int main(void) { return 0; }" == none
+
 /-! ## Structures with bit-fields (§6.7.2.1p9–p12) -/
 
 /-- The members and alignment of the core type the elaborator gives the

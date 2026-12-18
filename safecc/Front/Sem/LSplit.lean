@@ -200,7 +200,7 @@ theorem ltagDecl_single {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
     · cases h
   · cases h
 
-theorem defBlock_single {dm : DataModel} {σ σ2 : PEnv} {k : CompositeKind} {x : String}
+theorem defBlock_single {dm : DataModel} {σ σ2 : PEnv} {k : CompositeKind} {x : Option String}
     {members : List Ast.StructDecl} (hd : σ.defBlock dm k x members = some σ2) :
     fieldsSingle members = true := by
   unfold PEnv.defBlock at hd

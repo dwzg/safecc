@@ -2492,55 +2492,82 @@ theorem UInv.fileObj (hs : PSane dm) {σ σ2 : PEnv} {s s' : Elab.St} {dcl : Ast
       (fun _ => rfl) h.one hlo hO he
 
 /-- The structure type of the tag `tag` in scope (§6.7.2.3p9). -/
-theorem lbase_suRef {st : String → Option (CompositeKind × String)} {u : Bool} {tag : String}
-    (h : st tag = some ((if u then .union else .struct), tag)) :
-    lbase st [.suRef u tag] = some (.composite (if u then .union else .struct) tag, false) := by
+theorem lbase_suRef {st : String → Option (CompositeKind × String)} {u : Bool} {tag c : String}
+    (h : st tag = some ((if u then .union else .struct), c)) :
+    lbase st [.suRef u tag] = some (.composite (if u then .union else .struct) c, false) := by
   simp [lbase, primSpecs, suSpecs, constSpecs, h]
 
 /-- A declaration at file scope that defines a structure or union type
-(§6.7.2.1) elaborates its declaration specifiers, after which, without
-a declarator, it does nothing more (§6.7.2.3p6). -/
-theorem elabDecl_su {u : Bool} {tag : String} {members : List Ast.StructDecl}
+(§6.7.2.1), with a tag or with a declarator (§6.7p2), elaborates its
+declaration specifiers, after which, without a declarator, it does
+nothing more (§6.7.2.3p6). -/
+theorem elabDecl_su {u : Bool} {tag : Option String} {members : List Ast.StructDecl}
     {ds : List Ast.InitDeclarator} {s s' : Elab.St} {out : List Stmt}
-    (h : elabDecl (.decl [.su u (some tag) members] ds) s = .ok (out, s')) :
-    ∃ info s1, elabSpecs fuel [.su u (some tag) members] s = .ok (info, s1) ∧
+    (hx : tag.isSome = true ∨ ds ≠ [])
+    (h : elabDecl (.decl [.su u tag members] ds) s = .ok (out, s')) :
+    ∃ info s1, elabSpecs fuel [.su u tag members] s = .ok (info, s1) ∧
       (ds = [] → s' = s1) := by
   unfold elabDecl elabDeclarators at h
   simp only [bind, StateT.bind, Except.bind, atFileScope, get, getThe, MonadStateOf.get, StateT.get,
     pure, StateT.pure, Except.pure] at h
-  simp only [List.any_cons, List.any_nil, Bool.or_false, Bool.not_true, Bool.and_false,
-    Bool.false_eq_true, ↓reduceIte] at h
-  simp only [StateT.bind] at h
-  obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
-  refine ⟨info, s1, h1, fun hds => ?_⟩
-  subst hds
-  simp only [List.isEmpty_nil, Bool.true_and, List.forIn_nil] at h
-  split at h
-  · exact absurd h err_bind_ok
-  · simp only [StateT.bind, StateT.pure, bind, Except.bind, pure, Except.pure, Except.ok.injEq,
-      Prod.mk.injEq] at h
-    exact h.2.symm
+  rcases hx with hx | hx
+  · obtain ⟨y, rfl⟩ := Option.isSome_iff_exists.1 hx
+    simp only [List.any_cons, List.any_nil, Bool.or_false, Bool.not_true, Bool.and_false,
+      Bool.false_eq_true, ↓reduceIte] at h
+    simp only [StateT.bind] at h
+    obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
+    refine ⟨info, s1, h1, fun hds => ?_⟩
+    subst hds
+    simp only [List.isEmpty_nil, Bool.true_and, List.forIn_nil] at h
+    split at h
+    · exact absurd h err_bind_ok
+    · simp only [StateT.bind, StateT.pure, bind, Except.bind, pure, Except.pure, Except.ok.injEq,
+        Prod.mk.injEq] at h
+      exact h.2.symm
+  · cases ds with
+    | nil => exact absurd rfl hx
+    | cons d ds =>
+      simp only [List.isEmpty_cons, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
+      simp only [StateT.bind] at h
+      obtain ⟨⟨info, s1⟩, h1, -⟩ := bind_ok.1 h
+      exact ⟨info, s1, h1, fun hds => by cases hds⟩
 
 /-- The elaborator on the definition of a structure or union type at file
-scope (§6.7.2.1, §6.7.2.3p6): the scopes agree after it, with the tag in
-scope (§6.2.1p4); the functions and objects before it are in the scope
-of the types before it, which the types after it extend. -/
+scope (§6.7.2.1, §6.7.2.3p6), with a tag or without: the scopes agree
+after it, with the tag, or `tagOf none`, in scope (§6.2.1p4); the
+functions and objects before it are in the scope of the types before
+it, which the types after it extend. -/
 theorem UInv.tagDef (hs : PSane dm) {pre : List (String × LFun)} {σ σ1 : PEnv} {s s' : Elab.St}
     {n : Nat} {u : Bool}
-    {tag : String} {members : List Ast.StructDecl} {ms : List LMem} {t : CType}
+    {tag : Option String} {members : List Ast.StructDecl} {ms : List LMem} {t : CType}
     (h : UInv dm ptrs FS pre OS opre σ s)
-    (hm : members.mapM (lfield σ.stags) = some ms)
-    (hd : σ.defTag dm (if u then .union else .struct) tag ms = some σ1)
-    (he : elabStruct (n + 1) u (some tag) members s = .ok (t, s')) :
-    t = .composite (if u then .union else .struct) tag ∧ UInv dm ptrs FS pre OS opre σ1 s' := by
-  obtain ⟨ht, hft, ct, tsrc, tn, tg, mq, te, co, bf, rfl⟩ := FileTags.define hs h.ft h.edm h.one hm hd he
-  obtain ⟨_, _, _, _, _, _, E, _, hE, rfl⟩ := defTag_some hd
-  refine ⟨ht, ⟨⟨h.edm, h.guard, hft, h.scope, h.dcall, h.den, h.ids, h.oids,
-    fun y g r ps hy t ht => objTy_ext (define_ext hE) t (h.fnps y g r ps hy t ht), h.enum⟩, h.multi,
-    h.unit,
-    h.ld, h.one, h.ls.ids rfl, h.bound, h.funs, h.units, h.objs, h.obound,
-    fun yf hyf => ⟨(h.ftags yf hyf).1.trans (define_ext hE), (h.ftags yf hyf).2⟩,
-    fun o ho => (h.otags o ho).trans (define_ext hE), h.onodup⟩⟩
+    (hm : members.mapM (lfield (lscopeIn σ.stags tag)) = some ms)
+    (hd : σ.defTagO dm (if u then .union else .struct) tag ms = some σ1)
+    (he : elabStruct (n + 1) u tag members s = .ok (t, s')) :
+    ∃ c, t = .composite (if u then .union else .struct) c ∧
+      σ1.stags (tagOf tag) = some ((if u then .union else .struct), c) ∧
+      UInv dm ptrs FS pre OS opre σ1 s' := by
+  cases tag with
+  | some tag =>
+    obtain ⟨ht, hft, ct, tsrc, tn, tg, mq, te, co, bf, rfl⟩ :=
+      FileTags.define hs h.ft h.edm h.one hm hd he
+    obtain ⟨_, _, _, _, _, _, E, _, hE, rfl⟩ := defTag_some hd
+    refine ⟨tag, ht, by simp [tagOf], ⟨⟨h.edm, h.guard, hft, h.scope, h.dcall, h.den, h.ids, h.oids,
+      fun y g r ps hy t ht => objTy_ext (define_ext hE) t (h.fnps y g r ps hy t ht), h.enum⟩, h.multi,
+      h.unit,
+      h.ld, h.one, h.ls.ids rfl, h.bound, h.funs, h.units, h.objs, h.obound,
+      fun yf hyf => ⟨(h.ftags yf hyf).1.trans (define_ext hE), (h.ftags yf hyf).2⟩,
+      fun o ho => (h.otags o ho).trans (define_ext hE), h.onodup⟩⟩
+  | none =>
+    obtain ⟨ht, hft, ct, tsrc, tc, tg, mq, te, co, bf, rfl⟩ :=
+      FileTags.defineAnon hs h.ft h.edm hm hd he
+    obtain ⟨_, _, _, _, E, _, hE, rfl⟩ := defAnon_some hd
+    refine ⟨_, ht, by simp [tagOf], ⟨⟨h.edm, h.guard, hft, h.scope, h.dcall, h.den, h.ids, h.oids,
+      fun y g r ps hy t ht => objTy_ext (define_ext hE) t (h.fnps y g r ps hy t ht), h.enum⟩, h.multi,
+      h.unit,
+      h.ld, h.one, h.ls.ids rfl, h.bound, h.funs, h.units, h.objs, h.obound,
+      fun yf hyf => ⟨(h.ftags yf hyf).1.trans (define_ext hE), (h.ftags yf hyf).2⟩,
+      fun o ho => (h.otags o ho).trans (define_ext hE), h.onodup⟩⟩
 
 end
 
@@ -2556,24 +2583,22 @@ structure or union type and declares an object of it (§6.7.2.3p6,
 §6.9.2): the type, then the object, as `UInv.tagDef` and `UInv.objG`
 say. -/
 theorem UInv.tagObj (hs : PSane dm) {pre : List (String × LFun)} {σ σ1 σ2 : PEnv} {s s' : Elab.St}
-    {u : Bool} {tag : String}
+    {u : Bool} {tag : Option String}
     {members : List Ast.StructDecl} {ms : List LMem}
     {ds : List Ast.InitDeclarator} {x : String} {t : CType} {c : Bool} {init : Option Ast.Init}
     {out : List Stmt} {os2 : List (LObj × Bool)} (h : UInv dm ptrs FS pre OS opre σ s)
-    (hm : members.mapM (lfield σ.stags) = some ms)
-    (hd : σ.defTag dm (if u then .union else .struct) tag ms = some σ1)
-    (hdl : ldecl dm σ1.stags (.decl [.suRef u tag] ds) = some (x, t, c, init))
+    (hm : members.mapM (lfield (lscopeIn σ.stags tag)) = some ms)
+    (hd : σ.defTagO dm (if u then .union else .struct) tag ms = some σ1)
+    (hds : ds ≠ [])
+    (hdl : ldecl dm σ1.stags (.decl [.suRef u (tagOf tag)] ds) = some (x, t, c, init))
     (hlo : lobjDecl dm ptrs σ1 opre x t c init false = some (σ2, os2))
     (hO : ∀ p ∈ os2, p.1.name ∈ OS.map (·.name))
-    (he : elabDecl (.decl [.su u (some tag) members] ds) s = .ok (out, s')) :
+    (he : elabDecl (.decl [.su u tag members] ds) s = .ok (out, s')) :
     UInv dm ptrs FS pre OS os2 σ2 s' := by
-  obtain ⟨info, s1, h1, -⟩ := elabDecl_su he
+  obtain ⟨info, s1, h1, -⟩ := elabDecl_su (.inr hds) he
   rw [fuel_eq] at h1
   obtain ⟨t', S, hS⟩ := elabSpecs_su_ok h1
-  obtain ⟨rfl, hS1⟩ := h.tagDef hs hm hd hS
-  have hst1 : σ1.stags tag = some ((if u then .union else .struct), tag) := by
-    obtain ⟨_, _, _, _, _, _, E, _, _, rfl⟩ := defTag_some hd
-    simp
+  obtain ⟨c', rfl, hst1, hS1⟩ := h.tagDef hs hm hd hS
   refine hS1.lobj (ext := false) hs hdl (fun info' s2 h2 => ?_) (by intro h; cases h) h.one hlo hO he
   rw [fuel_eq] at h2
   obtain ⟨rfl, rfl⟩ := elabSpecs_def hS h2
@@ -2762,19 +2787,19 @@ theorem unit_loop (hs : PSane dm) {ptrs : String → Pointer} {FS : List (String
         exact unit_loop hs hnd hf hg rest _ s2 _ fsr _ s' h4 h1 hp hr
       · simp only at hext
         subst hext
-        obtain ⟨u, tag, members, ms, ds, rfl, hm, hdt, ⟨-, hr0⟩ | ⟨-, r', hr0, hdl⟩⟩ :=
+        obtain ⟨u, tag, members, ms, ds, rfl, hm, hdt, ⟨-, -, hr0⟩ | ⟨hds, r', hr0, hdl⟩⟩ :=
           ltagDecl_some htd
         · cases hr0
         · simp only [Option.some.injEq] at hr0
           subst hr0
-          have h4 := (h.line l).tagObj hs hm hdt hdl hlo hO h3
+          have h4 := (h.line l).tagObj hs hm hdt hds hdl hlo hO h3
           exact unit_loop hs hnd hf hg rest _ s2 _ fsr _ s' h4 h1 hp hr
-    · obtain ⟨u, tag, members, ms, ds, rfl, hm, hdt, ⟨rfl, -⟩ | ⟨hne, r', hr0, -⟩⟩ :=
+    · obtain ⟨u, tag, members, ms, ds, rfl, hm, hdt, ⟨rfl, htg, -⟩ | ⟨hne, r', hr0, -⟩⟩ :=
         ltagDecl_some htd
-      · obtain ⟨info, S1, hS1, hS⟩ := elabDecl_su h3
+      · obtain ⟨info, S1, hS1, hS⟩ := elabDecl_su (.inl htg) h3
         rw [fuel_eq] at hS1
         obtain ⟨t', S, hS2⟩ := elabSpecs_su_ok hS1
-        obtain ⟨rfl, h4⟩ := (h.line l).tagDef hs hm hdt hS2
+        obtain ⟨c', rfl, -, h4⟩ := (h.line l).tagDef hs hm hdt hS2
         obtain ⟨rfl, -⟩ := elabSpecs_def hS2 hS1
         rw [hS rfl] at hr
         exact unit_loop hs hnd hf hg rest _ _ _ fsr _ s' h4 h1 hp hr
