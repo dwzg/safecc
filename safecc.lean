@@ -150,6 +150,7 @@ import safecc.Front.Sem.ElabPStmt
 import safecc.Front.Sem.LStmt
 import safecc.Front.Sem.LStmtRet
 import safecc.Front.Sem.ElabDecl
+import safecc.Front.Sem.ElabInit
 import safecc.Front.Sem.ElabLStmt
 import safecc.Front.Sem.Fun
 import safecc.Front.Sem.ElabFun

@@ -875,17 +875,22 @@ def dcll (x : String) (n : Nat) (es : List Ast.Expr) : Ast.Decl :=
     some (.list [.mk [] (.list [.mk [] (.expr (c 1))] false)] true)⟩])])
 #guard lstmtOk dm σp (.compound [.decl 1 (.decl [.prim "int"]
   [⟨.mk [[]] (.array (.ident "q") [] (some (c 2))), some (.list [.mk [] (.expr (addr (idx a (c 1))))] false)⟩])])
+-- §6.7.9p6, p17: a designator `[1]` initializes element 1; §6.7.9p20:
+-- an array of arrays from a list without inner braces
+#guard lstmtOk dm σp (.compound [.decl 1 (.decl [.prim "int"]
+  [⟨.mk [] (.array (.ident "b") [] (some (c 2))),
+    some (.list [.mk [.index (c 1)] (.expr (c 1))] false)⟩])])
+#guard lstmtOk dm σp (.compound [.decl 1 (.decl [.prim "int"]
+  [⟨.mk [] (.array (.array (.ident "b") [] (some (c 2))) [] (some (c 2))),
+    some (.list [.mk [] (.expr (c 1))] false)⟩])])
 -- not of the fragment: more expressions than elements (§6.7.9p2), no
--- expression, a designator, an array of arrays, an expression of another
--- type
+-- expression, a designator past the end (§6.7.9p6), an expression of
+-- another type
 #guard !lstmtOk dm σp (.compound [.decl 1 (dcll "b" 2 [c 1, c 2, c 3])])
 #guard !lstmtOk dm σp (.compound [.decl 1 (dcll "b" 2 [])])
 #guard !lstmtOk dm σp (.compound [.decl 1 (.decl [.prim "int"]
   [⟨.mk [] (.array (.ident "b") [] (some (c 2))),
-    some (.list [.mk [.index (c 1)] (.expr (c 1))] false)⟩])])
-#guard !lstmtOk dm σp (.compound [.decl 1 (.decl [.prim "int"]
-  [⟨.mk [] (.array (.array (.ident "b") [] (some (c 2))) [] (some (c 2))),
-    some (.list [.mk [] (.expr (c 1))] false)⟩])])
+    some (.list [.mk [.index (c 2)] (.expr (c 1))] false)⟩])])
 #guard !lstmtOk dm σp (.compound [.decl 1 (dcll "b" 2 [addr (idx a (c 1))])])
 
 -- `int b[3] = {7};` stores 0 in `b[1]` and `b[2]`, then 7 in `b[0]`
@@ -913,7 +918,8 @@ def dclT (x : String) (es : List Ast.Expr) : Ast.Decl :=
 -- expression, a structure with a member that is no scalar
 #guard !lstmtOk dm σT (.compound [.decl 1 (dclT "t" [c 1, c 2, c 3, c 4])])
 #guard !lstmtOk dm σT (.compound [.decl 1 (dclT "t" [])])
-#guard !linitIOk dm σp (.composite .struct "S") (.list [.mk [] (.expr (c 1))] false)
+-- a structure with an array member (§6.7.9p17)
+#guard linitIOk dm σp (.composite .struct "S") (.list [.mk [] (.expr (c 1))] false)
 
 -- `struct T t = {7};` stores zero in `t.i` and `t.q`, then 7 in `t.c`
 example : ∃ m', LRun dm σT sm.1 (.compound [.decl 1 (dclT "t" [c 7])]) none
@@ -1223,5 +1229,125 @@ def coreRun (src : String) : Option Int :=
   == some 1
 -- the names of the implementation are no identifiers of the fragment
 #guard implName ".start" && implName ".argv" && implName "__safecc_fp_add" && !implName "main"
+
+/-! ## Initializer lists: nested aggregates, unions and designators (§6.7.9p17–p21) -/
+
+/-- An item of a list without designators, and one with. -/
+def it (i : Ast.Init) : Ast.InitItem := .mk [] i
+def ite' (e : Ast.Expr) : Ast.InitItem := .mk [] (.expr e)
+def lst (its : List Ast.InitItem) : Ast.Init := .list its false
+def atI (k : Nat) (i : Ast.Init) : Ast.InitItem := .mk [.index (c k)] i
+def atF (f : String) (i : Ast.Init) : Ast.InitItem := .mk [.field f] i
+
+/-- The leaves of a list for an object of type `t` of `σp`: the offset
+of each and the value of its expression, in order. -/
+def leavesOf (t : CType) (i : Ast.Init) : Option (List (Nat × Option Int)) :=
+  (lobj dm σp.tags (lok dm σp) lfuel t 0 [] i).map (·.map fun l => (l.off, caseVal dm l.e))
+
+/-- The value of `e` after the object of type `t` at `q` is initialized
+with `i` (`linitI`), from the memory `sm`. -/
+def initThen (t : CType) (q : Pointer) (i : Ast.Init) (e : Ast.Expr) : Option Int :=
+  match linitI dm σp sm.1 t q i with
+  | .ok m => match qval dm σp m e with
+    | .ok (.int x, _, _) => some x
+    | _ => none
+  | .error _ => none
+
+def int3 : CType := .array (.int .int) 3
+def tS : CType := .composite .struct "S"
+def tU : CType := .composite .union "U"
+
+-- §6.7.9p19: a later initializer for a subobject overrides an earlier
+-- one; both are leaves, in order, and a leaf without a designator goes
+-- on with the subobject after the last one designated (§6.7.9p17)
+#guard leavesOf int3 (lst [atI 2 (.expr (c 1)), atI 0 (.expr (c 2)), ite' (c 3), atI 0 (.expr (c 4))])
+  == some [(8, some 1), (0, some 2), (4, some 3), (0, some 4)]
+#guard initThen int3 arr.2.1
+  (lst [atI 2 (.expr (c 1)), atI 0 (.expr (c 2)), ite' (c 3), atI 0 (.expr (c 4))]) (idx a (c 0))
+  == some 4
+#guard initThen int3 arr.2.1
+  (lst [atI 2 (.expr (c 1)), atI 0 (.expr (c 2)), ite' (c 3), atI 0 (.expr (c 4))]) (idx a (c 1))
+  == some 3
+#guard initThen int3 arr.2.1
+  (lst [atI 2 (.expr (c 1)), atI 0 (.expr (c 2)), ite' (c 3), atI 0 (.expr (c 4))]) (idx a (c 2))
+  == some 1
+-- §6.7.9p21: the elements a list does not designate get zero
+#guard initThen int3 arr.2.1 (lst [atI 1 (.expr (c 9))]) (idx a (c 0)) == some 0
+#guard initThen int3 arr.2.1 (lst [atI 1 (.expr (c 9))]) (idx a (c 1)) == some 9
+#guard initThen int3 arr.2.1 (lst [atI 1 (.expr (c 9))]) (idx a (c 2)) == some 0
+
+-- a structure with an array member `y` (`struct S { int x; int *q; int y[2]; }`):
+-- fully braced (§6.7.9p17), with elided braces (§6.7.9p20), and with
+-- designators `.m` and `.m[k]` (§6.7.9p7, p18)
+#guard leavesOf tS (lst [ite' (c 1), ite' p, it (lst [ite' (c 7), ite' (c 8)])])
+  == some [(0, some 1), (8, none), (16, some 7), (20, some 8)]
+#guard leavesOf tS (lst [ite' (c 1), ite' p, ite' (c 7), ite' (c 8)])
+  == some [(0, some 1), (8, none), (16, some 7), (20, some 8)]
+#guard leavesOf tS (lst [atF "y" (.expr (c 5)), ite' (c 6)]) == some [(16, some 5), (20, some 6)]
+#guard leavesOf tS (lst [ite' (c 1), .mk [.field "y", .index (c 1)] (.expr (c 5))])
+  == some [(0, some 1), (20, some 5)]
+#guard initThen tS sm.2.1 (lst [ite' (c 1), ite' p, ite' (c 7), ite' (c 8)]) (idx (mem s' "y") (c 1))
+  == some 8
+#guard initThen tS sm.2.1 (lst [ite' (c 1), .mk [.field "y", .index (c 1)] (.expr (c 5))])
+  (idx (mem s' "y") (c 0)) == some 0
+#guard initThen tS sm.2.1 (lst [ite' (c 1), .mk [.field "y", .index (c 1)] (.expr (c 5))])
+  (idx (mem s' "y") (c 1)) == some 5
+#guard initThen tS sm.2.1 (lst [atF "y" (.expr (c 5)), ite' (c 6), atF "x" (.expr (c 2))])
+  (mem s' "x") == some 2
+-- §6.7.9p17: a union is initialized through its first member
+#guard leavesOf tU (lst [ite' (c 0x0304)]) == some [(0, some 0x0304)]
+#guard initThen tU sm.2.2.2.1 (lst [ite' (c 0x0304)]) (mem u "i") == some 0x0304
+#guard initThen tU sm.2.2.2.1 (lst [ite' (c 0x0304)]) (mem u "b") == some 4
+-- not of the fragment: two initializers for a union (§6.7.9p2), a
+-- designator of a member of a union, a designator of a member that is
+-- not there, `[k]` for a structure, `.m` for an array, an empty list
+-- for a subobject (§6.7.9p1)
+#guard leavesOf tU (lst [ite' (c 1), ite' (c 2)]) == none
+#guard leavesOf tU (lst [atF "b" (.expr (c 1))]) == none
+#guard leavesOf tS (lst [atF "z" (.expr (c 1))]) == none
+#guard leavesOf tS (lst [atI 0 (.expr (c 1))]) == none
+#guard leavesOf int3 (lst [atF "x" (.expr (c 1))]) == none
+#guard leavesOf tS (lst [ite' (c 1), ite' p, it (lst [])]) == none
+
+-- arrays of arrays, fully braced, with elided braces, and with
+-- designators that make an inner list's subobject the current one
+#guard lstmtOk dm σp (.compound [.decl 1 (.decl [.prim "int"]
+  [⟨.mk [] (.array (.array (.ident "b") [] (some (c 3))) [] (some (c 2))),
+    some (lst [it (lst [ite' (c 1), ite' (c 2)]), it (lst [ite' (c 3)])])⟩])])
+#guard leavesOf (.array int3 2) (lst [it (lst [ite' (c 1), ite' (c 2)]), it (lst [ite' (c 3)])])
+  == some [(0, some 1), (4, some 2), (12, some 3)]
+#guard leavesOf (.array int3 2) (lst [ite' (c 1), ite' (c 2), ite' (c 3), ite' (c 4)])
+  == some [(0, some 1), (4, some 2), (8, some 3), (12, some 4)]
+#guard leavesOf (.array int3 2) (lst [.mk [.index (c 1), .index (c 1)] (.expr (c 5)), ite' (c 6)])
+  == some [(16, some 5), (20, some 6)]
+#guard leavesOf (.array int3 2) (lst [ite' (c 1), ite' (c 2), ite' (c 3), ite' (c 4), ite' (c 5),
+  ite' (c 6), ite' (c 7)]) == none
+-- arrays of structures (`struct T { char c; int i; long *q; }`)
+#guard lstmtOk dm σT (.compound [.decl 1 (.decl [.suRef false "T"]
+  [⟨.mk [] (.array (.ident "x") [] (some (c 2))),
+    some (lst [it (lst [ite' (c 1), ite' (c 2)]), ite' (c 3)])⟩])])
+
+-- `int b[2][3] = {{1, 2}, [1] = {3}};` in a block of a function
+#guard lunitOf "int main(void) { int b[2][3] = {{1, 2}, [1] = {3}}; return b[1][0] - 3; }"
+  == some ["main"]
+-- and at file scope, where a later initializer overrides an earlier one,
+-- in the items of the start-up too (§6.7.9p19)
+#guard lobjsOf "int b[2][3] = {{1, 2}, [1] = {3}}; int main(void) { return b[1][0] - 3; }"
+  == some [("b", true)]
+#guard lobjsOf "int b[2][2] = {1, 2, 3}; int main(void) { return b[1][0] - 3; }"
+  == some [("b", true)]
+#guard initOf "int b[3] = {[2] = 1, [0] = 2, 3, [0] = 4}; int main(void) { return b[0] - 4; }"
+  == some [(8, 1), (0, 2), (4, 3), (0, 4)]
+#guard lobjsOf "int b[3] = {[2] = 1, [0] = 2, 3, [0] = 4}; int main(void) { return b[0] - 4; }"
+  == some [("b", true)]
+
+/-- A block with lists for nested aggregates, a union and designators is
+an execution of the fragment: `int b[2][2] = {1, [1][1] = 2};` stores
+zero in the scalars it leaves out, then its leaves. -/
+example : ∃ m', LRun dm σp sm.1 (.compound [.decl 1 (.decl [.prim "int"]
+    [⟨.mk [] (.array (.array (.ident "b") [] (some (c 2))) [] (some (c 2))),
+      some (lst [ite' (c 1), .mk [.index (c 1), .index (c 1)] (.expr (c 2))])⟩])]) none
+    (.ok .normal m') :=
+  ⟨_, lrun <| .block rfl <| lruni <| .declI rfl rfl (lruni .nil)⟩
 
 end SemTests

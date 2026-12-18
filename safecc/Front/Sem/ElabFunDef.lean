@@ -54,8 +54,8 @@ theorem linitIOk_call {t : CType} {i : Ast.Init} :
   cases i with
   | expr e => exact linitOk_call σ cl
   | list items b =>
-    have e : linitOk dm { σ with call := cl } = linitOk dm σ := by
-      funext t e; exact linitOk_call σ cl
+    have e : lok dm { σ with call := cl } = lok dm σ := by
+      funext t e; simp only [lok, linitOk_call σ cl]
     simp only [linitIOk, e]
 end
 
