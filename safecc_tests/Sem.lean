@@ -1146,7 +1146,10 @@ def qok (e : Ast.Expr) : Option (Int × Int) :=
 #guard qty dm σp (cast (tn ["void"]) (c 0)) matches none
 #guard peffOk dm σp (cast (tn ["void"]) (.postfix false (idx a (c 0))))
 #guard peffOk dm σp (cast (tn ["void"]) (cast (tn ["void"]) p))
-#guard !peffOk dm σp (cast (tn ["void"]) (cast (tn ["void"] 1) p))
+-- a pointer to `void` is an object pointer of the fragment (§6.2.5p19,
+-- p28), but it is not dereferenced (§6.5.3.2p4)
+#guard peffOk dm σp (cast (tn ["void"]) (cast (tn ["void"] 1) p))
+#guard !peffOk dm σp (cast (tn ["void"]) (deref (cast (tn ["void"] 1) p)))
 /-- The value of `r` after an expression evaluated for its side effects. -/
 def peffThen (e r : Ast.Expr) : Option Int :=
   match peff dm σp sm.1 e with
@@ -1773,5 +1776,73 @@ def σv : PEnv :=
 #guard coreRun "int g(int *p) { *p = 7; } int main(void) { int x = 0; return (g(&x), x - 7); }"
   == some 0
 #guard lunitOf "void f(void) { } int main(void) { return (0, f()); }" == none
+
+/-! ## Pointers to `void` and the conditional operator on pointers -/
+
+-- a pointer to `void` converted to and from a pointer to an object type
+-- by assignment and by passing an argument (§6.5.16.1p1, §6.5.2.2p7), and
+-- compared with one by `==` and `!=` (§6.5.9p2)
+#guard lunitOf "int main(void) { int x = 3; void *p; int *q; p = &x; q = p; return *q - 3; }"
+  == some ["main"]
+#guard lunitOf "int g(int *p) { return *p; }
+  int main(void) { int x = 0; void *v; v = &x; return g(v); }" == some ["g", "main"]
+#guard lunitOf "int main(void) { int x; void *p; p = &x; return !(p == &x) + (p != &x); }"
+  == some ["main"]
+#guard lunitOf "int main(void) { int x; const int *q; void *p; p = &x; q = p; return 0; }"
+  == some ["main"]
+-- `(void *)0` is a null pointer constant (§6.3.2.3p3)
+#guard lunitOf "int main(void) { int *q; q = (void *)0; return q != 0; }" == some ["main"]
+-- a pointer to `void` is not moved, subscripted or dereferenced (§6.5.6p2,
+-- §6.5.2.1p1, §6.5.3.2p4), nor compared by a relational operator with a
+-- pointer to an object type (§6.5.8p2)
+#guard lunitOf "int main(void) { int x; void *p; p = &x; p = p + 1; return 0; }" == none
+#guard lunitOf "int main(void) { int x; void *p; p = &x; p++; return 0; }" == none
+#guard lunitOf "int main(void) { int x; void *p; p = &x; return p[0]; }" == none
+#guard lunitOf "int main(void) { int x; void *p; p = &x; *p; return 0; }" == none
+#guard lunitOf "int main(void) { int x; void *p; p = &x; return p < &x; }" == none
+-- a conversion does not drop the `const` of what is pointed to (§6.5.16.1p1)
+#guard lunitOf "int main(void) { const int x = 3; void *p; p = &x; return 0; }" == none
+#guard lunitOf "int main(void) { int x; const void *p; int *q; p = &x; q = p; return 0; }"
+  == none
+-- the conversion is undefined if the pointer is not correctly aligned for
+-- the type it is converted to (§6.3.2.3p7)
+#guard qrun1 (asn p (cast (tn ["void"] 1) (bin .add (cast (tn ["unsigned", "char"] 1) p) (c 1))))
+  (c 0) matches some (.error .misaligned)
+#guard qrun1 (asn p (cast (tn ["void"] 1) (addr (idx a (c 2))))) (deref p)
+  matches some (.ok (8, 30))
+
+-- the conditional operator with two pointers to the same type, or a
+-- pointer and a null pointer constant (§6.5.15p3, p6): only the operand
+-- chosen is evaluated (§6.5.15p4)
+#guard qrun1 (deref (.cond (c 1) p (addr (idx a (c 2))))) (c 0) matches some (.ok (20, 0))
+#guard qrun1 (deref (.cond (c 0) p (addr (idx a (c 2))))) (c 0) matches some (.ok (30, 0))
+#guard qrun1 (bin .eq (.cond (c 0) p (c 0)) (c 0)) (c 0) matches some (.ok (1, 0))
+#guard qrun1 (bin .eq (.cond (c 1) (c 0) p) (c 0)) (c 0) matches some (.ok (1, 0))
+#guard qrun1 (deref (.cond (c 1) p (.postfix false p))) p matches some (.ok (20, 4))
+#guard qrun1 (deref (.cond (c 0) p (.postfix false p))) p matches some (.ok (20, 8))
+-- the types of the operands are those §6.5.15p3 allows
+#guard qty dm σp (.cond (c 1) p (cast (tn ["long"] 1) p)) matches none
+#guard qty dm σp (.cond (c 1) p (c 1)) matches none
+-- a pointer to `void` beside a pointer to an object type that is a cast
+-- may be the null pointer constant `(void *)0`, of the type of the other
+-- operand (§6.5.15p6): not of the fragment
+#guard qty dm σp (.cond (c 1) (cast (tn ["void"] 1) p) p) matches none
+#guard qty dm σp (.cond (c 1) (cast (tn ["void"] 1) p) (cast (tn ["void"] 1) p))
+  matches some (.rv (.pointer _ .void))
+#guard lunitOf "int main(void) { int x = 1; int y = 2; int *p; p = x ? &x : &y; return *p - 1; }"
+  == some ["main"]
+#guard lunitOf "int main(void) { int x = 1; int *p; p = x ? 0 : &x; return p != 0; }"
+  == some ["main"]
+-- a pointer to `void` and a pointer to an object type: a pointer to
+-- `void`; the result points to a type with the qualifiers of both
+-- (§6.5.15p6)
+#guard lunitOf "int main(void) { int x = 1; void *v; int *p; v = &x; p = x ? v : &x;
+  return *p - 1; }" == some ["main"]
+#guard lunitOf "int main(void) { int x = 1; const int y = 2; const int *p; p = x ? &x : &y;
+  return *p - 1; }" == some ["main"]
+#guard lunitOf "int main(void) { int x = 1; int *p; const int *q; q = &x;
+  p = x ? &x : q; return 0; }" == none
+#guard lunitOf "int main(void) { int x = 1; long y = 2; void *p; p = x ? &x : &y; return 0; }"
+  == none
 
 end SemTests

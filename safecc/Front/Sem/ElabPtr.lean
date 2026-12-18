@@ -834,16 +834,22 @@ theorem pty_wf : ∀ (e : Ast.Expr) {c : Cl}, pty dm σ e = some c → c.WF σ.t
       · split at h <;> cases h <;> rfl
       · rename_i q t h1 h2
         split at h
-        · cases h; rw [h1] at wa; exact wa
+        · split at h
+          · cases h; rw [h1] at wa; exact wa
+          · cases h
         · cases h
       · rename_i q t h1 h2
         split at h
-        · cases h; rw [h2] at wb; exact wb
+        · split at h
+          · cases h; rw [h2] at wb; exact wb
+          · cases h
         · cases h
       · split at h
         · cases h
         · split at h
-          · cases h; rfl
+          · split at h
+            · cases h; rfl
+            · cases h
           · split at h
             · cases h; rfl
             · cases h
@@ -1154,20 +1160,36 @@ theorem pdKind_eq : ptrdiffKind dm = pdKind dm := rfl
 theorem compatible_refl : ∀ t : CType, objTy σ.tags t = true → compatible t t = true
   | .int _, _ => by simp [compatible]
   | .pointer q t, h => by
-    simp only [objTy, Bool.and_eq_true] at h
-    simp [compatible, compatible_refl t h.2]
+    simp only [objTy, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
+    rcases h.2 with rfl | h2
+    · simp [compatible]
+    · simp [compatible, compatible_refl t h2]
   | .array t n, h => by
     simp only [objTy, Bool.and_eq_true] at h
     simp [compatible, compatible_refl t h.2]
   | .composite .., _ => by simp [compatible]
   | .void, h | .float _, h | .function .., h => by simp [objTy] at h
 
+/-- The type a pointer of the fragment points to, an object type or
+`void` (§6.2.5p19, p20), is compatible with itself (§6.2.7p1). -/
+theorem compatible_ptee {t : CType} (h : (t == .void || objTy σ.tags t) = true) :
+    compatible t t = true := by
+  simp only [Bool.or_eq_true, beq_iff_eq] at h
+  rcases h with rfl | h
+  · rfl
+  · exact compatible_refl t h
+
+/-- The type a pointer of the fragment points to is not a function type. -/
+theorem ptee_isFunc {t : CType} (h : (t == .void || objTy σ.tags t) = true) : isFunc t = false := by
+  cases t <;> simp_all [objTy, isFunc]
+
 theorem cmpEV_ptr {op : DataModel.CmpOp} {a b : EV} {qa qb : Quals} {t : CType}
-    (ha : a.t = .pointer qa t) (hb : b.t = .pointer qb t) (hot : objTy σ.tags t = true) (s : Elab.St) :
+    (ha : a.t = .pointer qa t) (hb : b.t = .pointer qb t) (hot : (t == .void || objTy σ.tags t) = true)
+    (s : Elab.St) :
     cmpEV op a b s = .ok ({ e := .ptrCmp op a.e b.e, t := tInt }, s) := by
-  have hnf : isFunc t = false := by cases t <;> simp_all [objTy, isFunc]
+  have hnf : isFunc t = false := ptee_isFunc hot
   unfold cmpEV
-  simp [ha, hb, isFloat, isArith, isInt, compatible_refl t hot, hnf, pure,
+  simp [ha, hb, isFloat, isArith, isInt, compatible_ptee hot, hnf, pure,
     StateT.pure, Except.pure]
 
 /-! ### Members of structures and unions -/
@@ -1828,13 +1850,12 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
         rename_i _ _ q t kb' hva hvb
         rw [hva] at tA evA hwa
         rw [hvb] at tB evB
-        simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at hwa
-        obtain ⟨sz, hsz, hpos⟩ := objTy_size hs σ.tags ha.pos t hwa.2
         simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
-        obtain ⟨hop, rfl⟩ := ht
+        obtain ⟨hop, hot, rfl⟩ := ht
+        obtain ⟨sz, hsz, hpos⟩ := objTy_size hs σ.tags ha.pos t hot
         rcases hop with rfl | rfl
         · have he := hadd rfl
-          rw [addEV_pi tA tB, ptrPlus_eq hs tA tB hwa.2 false sb1 (ha.keep hk)] at he
+          rw [addEV_pi tA tB, ptrPlus_eq hs tA tB hot false sb1 (ha.keep hk)] at he
           simp only [Bool.false_eq_true, ite_false, Except.ok.injEq, Prod.mk.injEq] at he
           obtain ⟨rfl, rfl⟩ := he
           refine ⟨hk, rfl, rfl, rfl, tA,
@@ -1846,7 +1867,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
           simp only [hx, hy, Except.bind]
           exact hw
         · dsimp only at he
-          simp only [tA, tB, ptrPlus_eq hs tA tB hwa.2 true sb1 (ha.keep hk), ite_true,
+          simp only [tA, tB, ptrPlus_eq hs tA tB hot true sb1 (ha.keep hk), ite_true,
             Except.ok.injEq, Prod.mk.injEq] at he
           obtain ⟨rfl, rfl⟩ := he
           refine ⟨hk, rfl, rfl, rfl, rfl,
@@ -1862,12 +1883,11 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
         rename_i _ _ ka' q t hva hvb
         rw [hva] at tA evA
         rw [hvb] at tB evB hwb
-        simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at hwb
-        obtain ⟨sz, hsz, -⟩ := objTy_size hs σ.tags ha.pos t hwb.2
         simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
-        obtain ⟨rfl, rfl⟩ := ht
+        obtain ⟨rfl, hot, rfl⟩ := ht
+        obtain ⟨sz, hsz, -⟩ := objTy_size hs σ.tags ha.pos t hot
         have he := hadd rfl
-        rw [addEV_ip tA tB, ptrPlus_eq hs tB tA hwb.2 false sb1 (ha.keep hk)] at he
+        rw [addEV_ip tA tB, ptrPlus_eq hs tB tA hot false sb1 (ha.keep hk)] at he
         simp only [Bool.false_eq_true, ite_false, Except.ok.injEq, Prod.mk.injEq] at he
         obtain ⟨rfl, rfl⟩ := he
         refine ⟨hk, rfl, rfl, rfl, tB,
@@ -1888,14 +1908,15 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
         have hte : ta = tb := Decidable.not_not.1 hne
         subst hte
         simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at hwa
-        obtain ⟨sz, hsz, -⟩ := objTy_size hs σ.tags ha.pos ta hwa.2
         split at ht
         · rename_i hop
           subst hop
-          cases ht
+          simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
+          obtain ⟨hot, rfl⟩ := ht
+          obtain ⟨sz, hsz, -⟩ := objTy_size hs σ.tags ha.pos ta hot
           dsimp only at he
-          simp only [tA, tB, compatible_refl ta hwa.2, Bool.not_true, Bool.false_eq_true, ite_false,
-            elemOf, objTy_isComplete hs hwa.2 sb1 (ha.keep hk), bind, StateT.bind, Except.bind, pure,
+          simp only [tA, tB, compatible_refl ta hot, Bool.not_true, Bool.false_eq_true, ite_false,
+            elemOf, objTy_isComplete hs hot sb1 (ha.keep hk), bind, StateT.bind, Except.bind, pure,
             StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq, ha.dm, pdKind_eq] at he
           obtain ⟨rfl, rfl⟩ := he
           refine ⟨hk, rfl, rfl, rfl, rfl,

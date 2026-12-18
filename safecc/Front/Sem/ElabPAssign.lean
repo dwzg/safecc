@@ -425,7 +425,7 @@ theorem elab_pasg (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {n : Nat} {s
         obtain ⟨k2, -, -, t2, ev2⟩ := (elab_ptr hs hc r n ha1 hpr h3).rval hs hc ha1 hpr h4
         rw [hvt] at t2 ev2
         rw [t1] at h5
-        simp only [convertTo, t2, nv, compatible_refl t' hw.2, Bool.true_or, Bool.not_true,
+        simp only [convertTo, t2, nv, compatible_ptee hw.2, Bool.true_or, Bool.not_true,
           Bool.and_not_self, Bool.or_self, Bool.false_eq_true, ↓reduceIte, beq_self_eq_true,
           pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h5
         obtain ⟨rfl, rfl⟩ := h5
@@ -530,6 +530,7 @@ theorem elab_pasg (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {n : Nat} {s
       · rename_i aop q t' cr haop hpl hpr
         split at ht
         · rename_i has
+          obtain ⟨has, hot⟩ := has
           split at ht
           · rename_i kr hvt
             cases ht
@@ -548,8 +549,8 @@ theorem elab_pasg (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {n : Nat} {s
             have ha1 := ha.keep k1
             obtain ⟨k2, -, -, t2, ev2⟩ := (elab_ptr hs hc r n ha1 hpr h3).rval hs hc ha1 hpr h4
             rw [hvt] at t2 ev2
-            obtain ⟨rfl, rfl⟩ := assignOpEV_ptr hs (ha1.keep k2) t1 hw.2 vol1 t2 has he
-            obtain ⟨sz, hsz, hpos⟩ := objTy_size hs σ.tags ha.pos t' hw.2
+            obtain ⟨rfl, rfl⟩ := assignOpEV_ptr hs (ha1.keep k2) t1 hot vol1 t2 has he
+            obtain ⟨sz, hsz, hpos⟩ := objTy_size hs σ.tags ha.pos t' hot
             have hsz' : sizeAlign ctx.dm ctx.tenv t' = some (szOf dm σ.tags t', sz) := by
               rw [hc, ha.ctenv]; exact hsz
             refine ⟨t1, ?_⟩
@@ -600,7 +601,8 @@ theorem elab_pasg (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {n : Nat} {s
         rw [← hx, ← hu.1, ← hu.2]
         simp [hp, h1', SV.toInt_int, hres, hm3, bind, Except.bind, pure, Except.pure]
     · rename_i q t' hpl
-      cases ht
+      simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
+      obtain ⟨hot, rfl⟩ := ht
       have hw : Cl.WF σ.tags (.lv (.pointer q t') false) := pty_wf l hpl
       simp only [Cl.WF, objTy, Bool.and_eq_true, Bool.not_eq_true'] at hw
       rw [elabExpr] at he
@@ -609,18 +611,18 @@ theorem elab_pasg (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {n : Nat} {s
       obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := elab_ptr hs hc l n ha hpl h1
       have h1i : dm.inRange .int 1 := by simpa [bit] using inRange_bit hs.sane true
       have evc := REv.const (env := env) hc h1i
-      obtain ⟨sz, hsz, hpos⟩ := objTy_size hs σ.tags ha.pos t' hw.2
+      obtain ⟨sz, hsz, hpos⟩ := objTy_size hs σ.tags ha.pos t' hot
       have hsz' : sizeAlign ctx.dm ctx.tenv t' = some (szOf dm σ.tags t', sz) := by
         rw [hc, ha.ctenv]; exact hsz
       cases dec
-      · obtain ⟨rfl, rfl⟩ := assignOpEV_ptr (rk := .int) hs (ha.keep k1) t1 hw.2 vol1 rfl
+      · obtain ⟨rfl, rfl⟩ := assignOpEV_ptr (rk := .int) hs (ha.keep k1) t1 hot vol1 rfl
           (Or.inl rfl) he
         refine ⟨t1, ?_⟩
         simp only [reduceCtorEq, ↓reduceIte]
         refine (MEv.ptrAssignAdd (q := q) hc hsz' ev1 evc).mono fun m _ x hx => ?_
         simp only [asg, ht0, Bool.false_eq_true, ↓reduceIte] at hx
         simpa [Functor.map, Except.map, SV.toInt_int, pure, Except.pure] using hx
-      · obtain ⟨rfl, rfl⟩ := assignOpEV_ptr (rk := .int) hs (ha.keep k1) t1 hw.2 vol1 rfl
+      · obtain ⟨rfl, rfl⟩ := assignOpEV_ptr (rk := .int) hs (ha.keep k1) t1 hot vol1 rfl
           (Or.inr rfl) he
         refine ⟨t1, ?_⟩
         simp only [↓reduceIte]
@@ -662,7 +664,8 @@ theorem elab_pasg (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {n : Nat} {s
         rw [← hx, ← hu.1, ← hu.2]
         simp [hp, h1', SV.toInt_int, hres, hm3, bind, Except.bind, pure, Except.pure]
     · rename_i q t' hpl
-      cases ht
+      simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
+      obtain ⟨hot, rfl⟩ := ht
       have hw : Cl.WF σ.tags (.lv (.pointer q t') false) := pty_wf l hpl
       simp only [Cl.WF, objTy, Bool.and_eq_true, Bool.not_eq_true'] at hw
       rw [elabExpr] at he
@@ -671,18 +674,18 @@ theorem elab_pasg (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {n : Nat} {s
       obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := elab_ptr hs hc l n ha hpl h1
       have h1i : dm.inRange .int 1 := by simpa [bit] using inRange_bit hs.sane true
       have evc := REv.const (env := env) hc h1i
-      obtain ⟨sz, hsz, hpos⟩ := objTy_size hs σ.tags ha.pos t' hw.2
+      obtain ⟨sz, hsz, hpos⟩ := objTy_size hs σ.tags ha.pos t' hot
       have hsz' : sizeAlign ctx.dm ctx.tenv t' = some (szOf dm σ.tags t', sz) := by
         rw [hc, ha.ctenv]; exact hsz
       cases dec
-      · obtain ⟨rfl, rfl⟩ := assignOpEV_ptr (rk := .int) hs (ha.keep k1) t1 hw.2 vol1 rfl
+      · obtain ⟨rfl, rfl⟩ := assignOpEV_ptr (rk := .int) hs (ha.keep k1) t1 hot vol1 rfl
           (Or.inl rfl) he
         refine ⟨t1, ?_⟩
         simp only [reduceCtorEq, ↓reduceIte]
         refine (MEv.ptrAssignAdd (q := q) hc hsz' ev1 evc).mono fun m _ x hx => ?_
         simp only [asg, ht0, Bool.false_eq_true, ↓reduceIte] at hx
         simpa [Functor.map, Except.map, SV.toInt_int, pure, Except.pure] using hx
-      · obtain ⟨rfl, rfl⟩ := assignOpEV_ptr (rk := .int) hs (ha.keep k1) t1 hw.2 vol1 rfl
+      · obtain ⟨rfl, rfl⟩ := assignOpEV_ptr (rk := .int) hs (ha.keep k1) t1 hot vol1 rfl
           (Or.inr rfl) he
         refine ⟨t1, ?_⟩
         simp only [↓reduceIte]

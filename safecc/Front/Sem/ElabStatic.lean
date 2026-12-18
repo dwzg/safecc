@@ -303,16 +303,15 @@ theorem elab_leaf {env : C.Env} (hs : PSane dm) (hc : ctx.dm = dm)
     exact ⟨k2, fun _ => QR.toKind (k := k) hs.sane hc t2 ev2⟩
   · -- a null pointer constant (§6.3.2.3p3)
     rw [hvt] at t2 ev2
-    obtain ⟨rfl, ev3⟩ := QR.nullConvert hs hc (ha.keep k2) t2 l2 f2 nv ev2 h3
+    obtain ⟨rfl, ev3⟩ := QR.nullConvert hs hc (ha.keep k2) t2 l2 f2 (NVOk.int nv t2) ev2 h3
     exact ⟨k2, fun _ => ev3⟩
   · rename_i qq u qq' u'
     simp only [beq_iff_eq] at hok
     rw [hok] at hvt
     rw [hvt] at t2 ev2
     simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at hot
-    simp only [convertTo, t2, nv, compatible_refl u hot.2, Bool.true_or, Bool.not_true,
-      Bool.and_not_self, Bool.or_self, Bool.false_eq_true, ↓reduceIte, beq_self_eq_true,
-      pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h3
+    rw [convertTo_self nv t2 hot.2] at h3
+    simp only [Except.ok.injEq, Prod.mk.injEq] at h3
     obtain ⟨rfl, rfl⟩ := h3
     refine ⟨k2, fun _ m hm w m' fp hw => ?_⟩
     obtain ⟨w0, hw0, hw⟩ := qmap_ok hw

@@ -57,7 +57,9 @@ def constFree : Nat → CType → Bool
 
 /-- The type of an assignment of the fragment, or `none` for an
 expression outside it (§6.5.16p3, §6.5.2.4p2, §6.5.3.1p2: the type of
-the left operand). -/
+the left operand). A pointer is moved by a compound assignment, an
+increment or a decrement only where it points to a complete object
+type (§6.5.16.2p1, §6.5.2.4p1, §6.5.3.1p1), not to `void`. -/
 def asgTy : Ast.Expr → Option CType
   | .assign op l r =>
     if op = "=" then
@@ -79,7 +81,7 @@ def asgTy : Ast.Expr → Option CType
         | .int _ => some (.int k)
         | _ => none
       | some aop, some (.lv (.pointer q t) false), some cr =>
-        if aop = .add ∨ aop = .sub then
+        if (aop = .add ∨ aop = .sub) ∧ objTy σ.tags t then
           match cr.vt with
           | .int _ => some (.pointer q t)
           | _ => none
@@ -88,7 +90,7 @@ def asgTy : Ast.Expr → Option CType
   | .prefix _ l | .postfix _ l =>
     match pty dm σ l with
     | some (.lv (.int k) false) => some (.int k)
-    | some (.lv (.pointer q t) false) => some (.pointer q t)
+    | some (.lv (.pointer q t) false) => if objTy σ.tags t then some (.pointer q t) else none
     | _ => none
   | _ => none
 

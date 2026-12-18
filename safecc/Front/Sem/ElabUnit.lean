@@ -447,7 +447,7 @@ theorem elabDecl_fileG {st : String → Option (CompositeKind × String)}
     {x : String} {t : CType} {c : Bool} {init : Option Ast.Init} {s0 s s' : Elab.St}
     {out : List Stmt} {E : TypeEnv} (hd : ldecl st (.decl specs' ds) = some (x, t, c, init))
     (hsp : ∀ info s1, elabSpecs fuel specs s0 = .ok (info, s1) → s1 = s ∧
-      ∀ t0 c0, lbase st specs' = some (t0, c0) → info = { ty := { ty := t0, const := c0 } })
+      ∀ ps t0 c0, lbaseP st specs' ps = some (t0, c0) → info = { ty := { ty := t0, const := c0 } })
     (hone0 : s0.ids.length ≤ 1) (hone : s.ids.length ≤ 1) (hot : objTy E t = true) (hinc : isIncompleteArray t = false)
     (hl : s.links.lookup x = none) (hm : s.multi = false) (hfi : s.funIdx x = none)
     (ho : s.objIdx x = none) (hint : s.links.any (fun l => l.2.1 == x && l.2.2) = false)
@@ -470,7 +470,7 @@ theorem elabDecl_fileG {st : String → Option (CompositeKind × String)}
   simp only [StateT.bind] at h
   obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
   obtain ⟨rfl, hinfo⟩ := hsp info s1 h1
-  obtain rfl := hinfo t0 c0 hb
+  obtain rfl := hinfo ptrs t0 c0 hb
   have hf : decide (s0.ids.length ≤ 1) = true := by simpa using hone0
   simp only [hf, Bool.false_eq_true, ↓reduceIte, Option.isSome_none, bne_self_eq_false,
     reduceCtorEq, Bool.false_and, Bool.and_false, Bool.not_true,
@@ -612,8 +612,8 @@ theorem elabDecl_file {st : String → Option (CompositeKind × String)} {dcl : 
         s' = objDef s s9 x t c items := by
   obtain ⟨specs, ptrs, dd, t0, c0, i0, rfl, -, hb, -⟩ := ldecl_some hd
   exact elabDecl_fileG hd (fun info s1 h1 => by
-    obtain ⟨rfl, rfl⟩ := elabSpecs_lbase hb ht h1
-    exact ⟨rfl, fun t1 c1 h' => by rw [hb] at h'; cases h'; rfl⟩) hone hone hot hinc hl hm hfi ho
+    obtain ⟨rfl, rfl⟩ := elabSpecs_lbaseP hb ht h1
+    exact ⟨rfl, fun _ t1 c1 h' => by cases lbaseP_unique hb h'; rfl⟩) hone hone hot hinc hl hm hfi ho
     hint hsi h
 
 /-! ## The function definitions of a translation unit -/
@@ -1683,7 +1683,7 @@ theorem UInv.objG (hs : PSane dm) {σ : PEnv} {s0 s s' : Elab.St} {specs specs' 
     (h : UInv dm ptrs FS pre OS opre σ s)
     (hd : ldecl σ.stags (.decl specs' ds) = some (x, t, c, init))
     (hsp : ∀ info s1, elabSpecs fuel specs s0 = .ok (info, s1) → s1 = s ∧
-      ∀ t0 c0, lbase σ.stags specs' = some (t0, c0) → info = { ty := { ty := t0, const := c0 } })
+      ∀ ps t0 c0, lbaseP σ.stags specs' ps = some (t0, c0) → info = { ty := { ty := t0, const := c0 } })
     (hone0 : s0.ids.length ≤ 1) (hx : σ.ids x = none)
     (hok : ldeclOk dm σ x t = true)
     (hio : init.all (linitIOk dm (σ.bind x (.obj t c (ptrs x))) t) = true)
@@ -1802,8 +1802,8 @@ theorem UInv.obj (hs : PSane dm) {σ : PEnv} {s s' : Elab.St} {dcl : Ast.Decl} {
       (σ.bind x (.obj t c (ptrs x))) s' := by
   obtain ⟨specs, ptrs', dd, t0, c0, i0, rfl, -, hb, -⟩ := ldecl_some hd
   exact h.objG hs hd (fun info s1 h1 => by
-    obtain ⟨rfl, rfl⟩ := elabSpecs_lbase hb h.ft.tagsOk h1
-    exact ⟨rfl, fun t1 c1 h' => by rw [hb] at h'; cases h'; rfl⟩) h.one hx hok hio hsto hO he
+    obtain ⟨rfl, rfl⟩ := elabSpecs_lbaseP hb h.ft.tagsOk h1
+    exact ⟨rfl, fun _ t1 c1 h' => by cases lbaseP_unique hb h'; rfl⟩) h.one hx hok hio hsto hO he
 
 /-- The structure type of the tag `tag` in scope (§6.7.2.3p9). -/
 theorem lbase_suRef {st : String → Option (CompositeKind × String)} {u : Bool} {tag : String}
@@ -1928,7 +1928,7 @@ theorem UInv.tagObj (hs : PSane dm) {σ σ1 : PEnv} {s s' : Elab.St} {u : Bool} 
   refine hS1.objG hs hdl (fun info' s2 h2 => ?_) h.one hx hok hio hsto hO he
   rw [fuel_eq] at h2
   obtain ⟨rfl, rfl⟩ := elabSpecs_def hS h2
-  exact ⟨rfl, fun t0 c0 hb => by rw [lbase_suRef hst1] at hb; cases hb; rfl⟩
+  exact ⟨rfl, fun _ t0 c0 hb => by simp only [lbaseP, lbase_suRef hst1] at hb; cases hb; rfl⟩
 
 end
 

@@ -239,7 +239,7 @@ def ldirect : CType → Ast.DirectDecl → Option (String × CType)
   | _, _ => none
 
 /-- A declaration of the fragment (§6.7): declaration specifiers that
-name a type (`lbase`, with the tags in scope `st`), and one declarator, an identifier with
+name a type (`lbaseP`, with the tags in scope `st`), and one declarator, an identifier with
 pointer declarators whose qualifiers are `const` and array declarators
 (`ldirect`). Its identifier, type,
 whether it is `const`-qualified, and its initializer, without the braces
@@ -247,7 +247,7 @@ the initializer of a scalar may be enclosed in (§6.7.9p11, `unbrace`). -/
 def ldecl (st : String → Option (CompositeKind × String)) :
     Ast.Decl → Option (String × CType × Bool × Option Ast.Init)
   | .decl specs [⟨.mk ptrs dd, init⟩] =>
-    match lbase st specs with
+    match lbaseP st specs ptrs with
     | some tc0 =>
       if ptrs.all (·.all (· == "const")) then
         let tc := ptrDecl tc0 ptrs

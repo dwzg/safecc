@@ -243,7 +243,8 @@ theorem leaf_vt (hs : PSane dm) (hc : ctx.dm = dm) {t : CType} {e : Ast.Expr}
   cases t <;> rcases hvt : cl.vt <;> simp only [hvt] at hok <;> (try cases hok) <;>
     simp only [scalarTy, Bool.false_eq_true] at hsc
   · exact .inl ⟨_, _, rfl, rfl⟩
-  · exact .inr (.inr ⟨_, _, _, rfl, rfl, l2, f2, nv⟩)
+  · rw [hvt] at t2
+    exact .inr (.inr ⟨_, _, _, rfl, rfl, l2, f2, NVOk.int nv t2⟩)
   · exact .inr (.inl ⟨_, _, _, _, rfl, rfl⟩)
 
 /-- What the elaboration of an expression that initializes a scalar of
