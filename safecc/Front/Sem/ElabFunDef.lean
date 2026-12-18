@@ -1036,6 +1036,18 @@ theorem funSt_ids {s : Elab.St} (hne : s.ids ≠ []) (x : String) (c : Ident)
       if y = x then some (.func c (.function ret tys false)) else s.ids.findSome? (·.lookup y) :=
   findSome_bindIds hne x y _
 
+/-- The parameters of a function definition of the fragment are of
+object types of the fragment (§6.9.1p7, `ldeclOk`). -/
+theorem lfunOk_objTy {σ : PEnv} {ret : CType} {params : List (String × CType)}
+    {body : List Ast.BlockItem} (h : lfunOk dm σ ret params body = true) :
+    ∀ t ∈ params.map (·.2), objTy σ.tags t = true := by
+  simp only [lfunOk, Bool.and_eq_true, List.all_eq_true] at h
+  intro t ht
+  obtain ⟨⟨x, t'⟩, hm, rfl⟩ := List.mem_map.1 ht
+  have h1 := h.1.2 _ hm
+  simp only [Bool.and_eq_true, ldeclOk] at h1
+  exact h1.2.1.2
+
 /-- The agreement of scopes as the elaborator declares the parameters of
 a function definition: the identifiers at file scope denote what they
 denote there, and the function's identifier denotes the function, in
@@ -1045,7 +1057,8 @@ theorem funSt_pagrees {ctx : Ctx Stmt} {σ0 : PEnv} {s0 : Elab.St} {x g : String
     {body : List Ast.BlockItem} {call' : String → List SV → Mem → Except Err (Option SV × Mem)}
     {p : Pointer} (ha : PAgrees dm { σ0 with call := call' } s0 ctx []) (hfo : FileObjs σ0 s0)
     (hfs : ∀ n, s0.funSigs.any (·.name == n) = true → fs.any (·.name == n) = true)
-    (hlen : tys.length ≤ 8) (hp : ctx.funPtrs.lookup c = some p)
+    (hlen : tys.length ≤ 8) (htys : ∀ t ∈ tys, objTy σ0.tags t = true)
+    (hp : ctx.funPtrs.lookup c = some p)
     (hcall : CallOk s0.dm ctx (coreFunType ret tys false) p ret tys (call' g)) :
     PAgrees dm { σ0.bind x (.fn g ret tys) with ret := ret, call := call' }
       (FunSt s0 x c lk fs ret tys body) ctx [] := by
@@ -1054,7 +1067,7 @@ theorem funSt_pagrees {ctx : Ctx Stmt} {σ0 : PEnv} {s0 : Elab.St} {x g : String
       if y = x then some (.fn g ret tys) else σ0.ids y := fun _ => rfl
   refine ⟨ha.dm, ha.guard, fun y t c' p' hy hot => ?_, fun y v hy => ?_, ha.tenv, ha.ctenv, ha.pos,
     ha.noRun, ha.noFlex, ha.quals, rfl, fun y t c' p' hy hot => ?_, List.cons_ne_nil _ _,
-    fun tg k c' h' => ha.stag tg k c' h', ha.lay, fun y g' r ps hy => ?_⟩
+    fun tg k c' h' => ha.stag tg k c' h', ha.lay, fun y g' r ps hy => ?_, fun y g' r ps hy => ?_⟩
   · rw [hb] at hy
     split at hy
     · cases hy
@@ -1088,6 +1101,11 @@ theorem funSt_pagrees {ctx : Ctx Stmt} {σ0 : PEnv} {s0 : Elab.St} {x g : String
     · rename_i hyx
       rw [hid]; simp only [hyx, ↓reduceIte]
       exact ha.fn y g' r ps hy
+  · rw [hb] at hy
+    split at hy
+    · cases hy
+      exact htys
+    · exact ha.fnps y g' r ps hy
 
 /-- The elaborator on a function definition of the fragment (§6.9.1):
 it adds a core function `fd` of the definition's return and parameter
@@ -1203,10 +1221,11 @@ theorem elabFun_ok (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarator}
   obtain ⟨hty, hnd, hfr, htl, hlen'⟩ := hpr.props (List.cons_ne_nil _ _)
   refine ⟨c, fd, hfd, hn, hr, by rw [hp, hty], by rw [hp]; exact hnd,
     fun ctx call' p hc ha hfo hcp hcall => ?_⟩
+  have hok0' := hok
   simp only [lfunOk, Bool.and_eq_true, decide_eq_true_eq] at hok
   obtain ⟨⟨⟨⟨-, hlen⟩, -⟩, -⟩, hokb⟩ := hok
   have ha0 := funSt_pagrees (x := x) (lk := lk) (fs := fs) (body := body) ha hfo hfs (by simpa using hlen)
-    hcp hcall
+    (lfunOk_objTy (σ := σ0.bind _ _) hok0') hcp hcall
   have hl2 : 2 ≤ i9.length := by
     rw [hlen']
     show 2 ≤ (bindIds sb.ids x _).length + 1

@@ -981,7 +981,7 @@ theorem agreeL_items_cons {k : IntKind} {cs cr : Stmt} {l : Nat} {st : Ast.Stmt}
 the core makes the object indeterminate (§6.2.4p6), and runs the core
 statement of `rest`, in which the identifier denotes the object
 (§6.2.1p4). -/
-theorem agreeL_items_decl (hcd : ctx.dm = dm) (hct : ctx.tenv = σ.tags) {k : IntKind} {cr : Stmt}
+theorem agreeL_items_decl (hcd : ctx.dm = dm) (hct : TExt σ.tags ctx.tenv) {k : IntKind} {cr : Stmt}
     {l : Nat} {d : Ast.Decl} {x : String} {t : CType} {c : Bool} {core : Ident} {p : Pointer}
     {rest : List Ast.BlockItem} {sz a : Nat} (hd : ldecl σ.stags d = some (x, t, c, none))
     (hp : (env.lookup core <|> ctx.globals.lookup core) = some p)
@@ -1030,7 +1030,7 @@ theorem agreeL_items_decl (hcd : ctx.dm = dm) (hct : ctx.tenv = σ.tags) {k : In
     exact h2.caseIn v h
 
 /-- A declaration without an initializer, the last block item. -/
-theorem agreeL_items_decl1 (hcd : ctx.dm = dm) (hct : ctx.tenv = σ.tags) {k : IntKind}
+theorem agreeL_items_decl1 (hcd : ctx.dm = dm) (hct : TExt σ.tags ctx.tenv) {k : IntKind}
     {l : Nat} {d : Ast.Decl} {x : String} {t : CType} {c : Bool} {core : Ident} {p : Pointer}
     {sz a : Nat} (hd : ldecl σ.stags d = some (x, t, c, none))
     (hp : (env.lookup core <|> ctx.globals.lookup core) = some p)
@@ -1149,7 +1149,7 @@ theorem elabStore_ok (hs : PSane dm) (hc : ctx.dm = dm) {t : CType} {e : Ast.Exp
     simpa [qstore_qmap, pstore, SV.toPtr_ptr] using hx
   · -- a pointer, converted as if by assignment (§6.5.16.1p1)
     rw [hvt] at t2 ev2
-    obtain ⟨rfl, ev3⟩ := QR.ptrConvert hc hq (ha.keep k2) nv hvt t2 ev2 hok h3
+    obtain ⟨rfl, ev3⟩ := QR.ptrConvert hc hq (ha.keep k2) nv hvt t2 ev2 hok (objTy_ptee hot) h3
     rw [hq] at ev3
     exact ⟨k2, storeP_of (QR.assign_ptr (σ := σ) hc hl ev3)⟩
   · rename_i k tag k' tag'
@@ -1282,7 +1282,7 @@ theorem lcoreOut_lkill {ids : List AllocId} {ps : List Pointer} (hk : KillsAs id
 /-- A block with objects: the core allocates them, runs the core
 statement of its block items with the identifiers of the declarations
 denoting them, and ends their lifetimes (§6.2.4p2, p6). -/
-theorem agreeL_blockD (hcd : ctx.dm = dm) (hct : ctx.tenv = σ.tags) {k : IntKind}
+theorem agreeL_blockD (hcd : ctx.dm = dm) (hct : TExt σ.tags ctx.tenv) {k : IntKind}
     {D : List (Ident × CType)} {body : Stmt} {items : List Ast.BlockItem}
     (hD : D.map (·.2) = blockTys dm σ.tags σ.stags items)
     (hsz : ∀ t ∈ blockTys dm σ.tags σ.stags items, ∀ sz a, sizeAlign dm σ.tags t = some (sz, a) →
@@ -2087,7 +2087,7 @@ theorem PAgrees.same {s s' : Elab.St} (h : PAgrees dm σ s ctx env) (hi : s'.ids
       obtain ⟨core, q, st, h1, h2⟩ := h.taken x t c p hx hot
       exact ⟨core, q, st, by rw [hi]; exact h1, by rw [hu, hgl]; exact h2⟩,
     by rw [hi]; exact h.scope, fun tg k c h' => by rw [htg]; exact h.stag tg k c h',
-    by rw [hd]; exact h.lay, fun x g r ps hx => by rw [hi, hd]; exact h.fn x g r ps hx⟩
+    by rw [hd]; exact h.lay, fun x g r ps hx => by rw [hi, hd]; exact h.fn x g r ps hx, h.fnps⟩
 
 theorem inBlockL_ok {p : E (List Stmt)} {Q : List Stmt → Prop} {s s' : Elab.St} {cs : Stmt}
     (ha : PAgrees dm σ s ctx env)
@@ -2212,7 +2212,7 @@ theorem PAgrees.bindObj {s : Elab.St} {env' : C.Env} (h : PAgrees dm σ s ctx en
   have hb : (σ.bind x (.obj t c p)).ids = fun y => if y = x then some (.obj t c p) else σ.ids y := rfl
   refine ⟨h.dm, h.guard, fun y t' c' p' hy hot => ?_, fun y v hy => ?_, h.tenv, h.ctenv, h.pos,
     h.noRun, h.noFlex, h.quals, h.ret, fun y t' c' p' hy hot => ?_, ?_, h.stag, h.lay,
-    fun y g r ps hy => ?_⟩
+    fun y g r ps hy => ?_, fun y g r ps hy => ?_⟩
   · simp only [findSome_bindIds h.scope]
     rw [hb] at hy
     by_cases hyx : y = x
@@ -2248,6 +2248,11 @@ theorem PAgrees.bindObj {s : Elab.St} {env' : C.Env} (h : PAgrees dm σ s ctx en
     · simp [hyx] at hy
     · simp only [hyx, ↓reduceIte] at hy ⊢
       exact h.fn y g r ps hy
+  · rw [hb] at hy
+    by_cases hyx : y = x
+    · simp [hyx] at hy
+    · simp only [hyx, ↓reduceIte] at hy
+      exact h.fnps y g r ps hy
 
 /-- The agreement of scopes after an identifier is bound again to what
 it denotes. -/
@@ -2262,7 +2267,7 @@ theorem PAgrees.rebind {s : Elab.St} (h : PAgrees dm σ s ctx env) {x : String} 
     · rfl
   refine ⟨h.dm, h.guard, fun y t c p hy hot => ?_, fun y v hy => ?_, h.tenv, h.ctenv, h.pos,
     h.noRun, h.noFlex, h.quals, h.ret, fun y t c p hy hot => ?_, ?_, h.stag, h.lay,
-    fun y g r ps hy => ?_⟩
+    fun y g r ps hy => ?_, fun y g r ps hy => ?_⟩
   · show ∃ core q st, (bindIds s.ids x b).findSome? (·.lookup y) = _ ∧ _
     rw [key]; exact h.obj y t c p hy hot
   · show (bindIds s.ids x b).findSome? (·.lookup y) = _
@@ -2273,6 +2278,7 @@ theorem PAgrees.rebind {s : Elab.St} (h : PAgrees dm σ s ctx env) {x : String} 
     cases hs : s.ids <;> simp [bindIds]
   · show ∃ core p, (bindIds s.ids x b).findSome? (·.lookup y) = _ ∧ _
     rw [key]; exact h.fn y g r ps hy
+  · exact h.fnps y g r ps hy
 
 /-- The agreement of scopes after the identifier of an object is bound
 again to it, with the type its initializer completes (§6.7.9p22): it
@@ -2289,7 +2295,7 @@ theorem PAgrees.rebindObj {s : Elab.St} {x : String} {t T : CType} {c : Bool} {c
     rfl
   refine ⟨h.dm, h.guard, fun y t' c' p' hy hot => ?_, fun y v hy => ?_, h.tenv, h.ctenv, h.pos,
     h.noRun, h.noFlex, h.quals, h.ret, fun y t' c' p' hy hot => ?_, ?_, h.stag, h.lay,
-    fun y g r ps hy => ?_⟩
+    fun y g r ps hy => ?_, fun y g r ps hy => ?_⟩
   · simp only [findSome_bindIds h.scope]
     rw [hb] at hy
     by_cases hyx : y = x
@@ -2320,6 +2326,11 @@ theorem PAgrees.rebindObj {s : Elab.St} {x : String} {t T : CType} {c : Bool} {c
     · simp [hyx] at hy
     · simp only [hyx, ↓reduceIte] at hy ⊢
       exact h.fn y g r ps (by rw [hb0]; simpa [hyx] using hy)
+  · rw [hb] at hy
+    by_cases hyx : y = x
+    · simp [hyx] at hy
+    · simp only [hyx, ↓reduceIte] at hy
+      exact h.fnps y g r ps (by rw [hb0]; simpa [hyx] using hy)
 
 /-- The agreement of scopes in a block whose objects have names no
 object in scope has. -/
@@ -2327,7 +2338,7 @@ theorem PAgrees.fresh {s : Elab.St} (h : PAgrees dm σ s ctx env) {D : List (Ide
     (hD : ∀ c ∈ D.map (·.1), c ∉ s.used ∧ s.isGlobalName c = false) (ps : List Pointer) :
     PAgrees dm σ s ctx (benv D ps env) := by
   refine ⟨h.dm, h.guard, fun y t c p hy hot => ?_, h.enum, h.tenv, h.ctenv, h.pos, h.noRun,
-    h.noFlex, h.quals, h.ret, h.taken, h.scope, h.stag, h.lay, h.fn⟩
+    h.noFlex, h.quals, h.ret, h.taken, h.scope, h.stag, h.lay, h.fn, h.fnps⟩
   obtain ⟨core, q, st, h1, h2, h3, h4, h5⟩ := h.obj y t c p hy hot
   obtain ⟨core', q', st', h1', h2'⟩ := h.taken y t c p hy hot
   rw [h1] at h1'
@@ -3519,7 +3530,8 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
             rename_i q t q' t'
             rw [hvt] at tv hr
             rw [hrt] at h3
-            obtain ⟨rfl, ev⟩ := QR.ptrConvert hc hq (ha.keep k1) nv hvt tv hr hok h3
+            simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hok
+            obtain ⟨rfl, ev⟩ := QR.ptrConvert hc hq (ha.keep k1) nv hvt tv hr hok.1 hok.2 h3
             refine ⟨k1, agreeL_retv ?_⟩
             refine fun m hm w m' fp hw' => ?_
             rw [hrt] at hw'

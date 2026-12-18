@@ -274,7 +274,7 @@ scalar parameters and a scalar or `void` return type; as `lcall_core`. -/
 theorem lcall_coreR (hs : PSane dm) (hc : ctx.dm = dm) {P : LProg}
     {call' : String → List SV → Mem → Except Err (Option SV × Mem)} {g : String} {f : LFun} {fd : FunDef}
     {core : Ident} {p : Pointer} {id : AllocId}
-    (hct : ctx.tenv = f.σ.tags) (hpos : ∀ ci ∈ f.σ.tags, 0 < ci.size)
+    (hct : TExt f.σ.tags ctx.tenv) (hpos : ∀ ci ∈ f.σ.tags, 0 < ci.size)
     (hfp : ctx.funPtrs.lookup core = some p) (hpid : p.prov = .alloc id)
     (hf : ctx.funcs.lookup id = some fd)
     (hframe : ctx.platform.frame fd.name = f.frame) (hroom : ctx.platform.frameRoom = P.room)
@@ -397,7 +397,7 @@ does (`hmn`). -/
 theorem lcall_core (hs : PSane dm) (hc : ctx.dm = dm) {P : LProg}
     {call' : String → List SV → Mem → Except Err (Option SV × Mem)} {g : String} {f : LFun} {fd : FunDef}
     {core : Ident} {p : Pointer} {id : AllocId} {k : IntKind}
-    (hct : ctx.tenv = f.σ.tags) (hpos : ∀ ci ∈ f.σ.tags, 0 < ci.size)
+    (hct : TExt f.σ.tags ctx.tenv) (hpos : ∀ ci ∈ f.σ.tags, 0 < ci.size)
     (hfp : ctx.funPtrs.lookup core = some p) (hpid : p.prov = .alloc id)
     (hf : ctx.funcs.lookup id = some fd)
     (hframe : ctx.platform.frame fd.name = f.frame) (hroom : ctx.platform.frameRoom = P.room)

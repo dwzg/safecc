@@ -1424,14 +1424,14 @@ def allocStep (ctx : Ctx Stmt) : C.Env × List AllocId → Ident × CType → Ac
 theorem allocObjects_eq (D : List (Ident × CType)) :
     allocObjects ctx env D = D.foldlM (allocStep ctx) (env, []) := rfl
 
-theorem sizeAlignOf_eq (hcd : ctx.dm = dm) (hct : ctx.tenv = σ.tags) {t : CType} {sz a : Nat}
+theorem sizeAlignOf_eq (hcd : ctx.dm = dm) (hct : TExt σ.tags ctx.tenv) {t : CType} {sz a : Nat}
     (h : sizeAlign dm σ.tags t = some (sz, a)) (m : Mem) :
     sizeAlignOf ctx t m = .ok ((sz, a), m) := by
-  simp [sizeAlignOf, hcd, hct, h, pure, StateT.pure, Except.pure]
+  simp [sizeAlignOf, hcd, sizeAlign_ext hct t h, pure, StateT.pure, Except.pure]
 
 /-- Allocating the objects of a block, as the core interpreter does, is
 allocating them as the semantics does (§6.2.4p6). -/
-theorem allocFold_some (hcd : ctx.dm = dm) (hct : ctx.tenv = σ.tags) :
+theorem allocFold_some (hcd : ctx.dm = dm) (hct : TExt σ.tags ctx.tenv) :
     ∀ (D : List (Ident × CType)) (env0 : C.Env) (ids0 : List AllocId) (m m1 : Mem)
       (ps : List Pointer), lalloc dm σ.tags m (D.map (·.2)) = some (m1, ps) →
     ∃ ids, D.foldlM (allocStep ctx) (env0, ids0) m = .ok ((benv D ps env0, ids ++ ids0), m1) ∧
@@ -1593,7 +1593,7 @@ theorem exec_block (f : Nat) (D : List (Ident × CType)) (body : Stmt) (t : Opti
 
 /-- A declaration without an initializer makes its object indeterminate
 (§6.2.4p6). -/
-theorem exec_uninit (hcd : ctx.dm = dm) (hct : ctx.tenv = σ.tags) {f : Nat} {c : Ident} {t : CType}
+theorem exec_uninit (hcd : ctx.dm = dm) (hct : TExt σ.tags ctx.tenv) {f : Nat} {c : Ident} {t : CType}
     {p : Pointer} {m : Mem} {sz a : Nat} (hp : (env.lookup c <|> ctx.globals.lookup c) = some p)
     (hs : sizeAlign dm σ.tags t = some (sz, a)) :
     execStmt ctx env (f + 1) (.uninit c t) none m =
@@ -1601,8 +1601,8 @@ theorem exec_uninit (hcd : ctx.dm = dm) (hct : ctx.tenv = σ.tags) {f : Nat} {c 
       | .ok m' => .ok (.normal, m')
       | .error u => .error (.ub u) := by
   rw [execStmt]
-  simp only [bind, StateT.bind, act, uninitVar, lookupVar, hp, uninitAt, sizeAlignOf, hcd, hct, hs,
-    lundef, pure, StateT.pure, Except.pure, get, getThe, MonadStateOf.get, StateT.get, liftUB, set,
+  simp only [bind, StateT.bind, act, uninitVar, lookupVar, hp, uninitAt, sizeAlignOf, hcd,
+    sizeAlign_ext hct t hs, hs, lundef, pure, StateT.pure, Except.pure, get, getThe, MonadStateOf.get, StateT.get, liftUB, set,
     MonadStateOf.set, StateT.set]
   rcases h : m.storeBytes p (List.replicate sz .uninit) a with u | m' <;>
     simp [h, Except.bind, throw, throwThe, MonadExceptOf.throw, StateT.lift, StateT.pure, pure,

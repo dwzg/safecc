@@ -155,13 +155,15 @@ return type, a structure or union type; a pointer that may be assigned
 to an object of the pointer return type, of that type or, where one of
 the two points to `void`, of another (`ptrAsg`); or a null pointer
 constant in a function that returns a pointer (§6.8.6.4p1, p3,
-§6.5.16.1p1, §6.3.2.3p3). -/
+§6.5.16.1p1, §6.3.2.3p3). A pointer return type points to `void` or to
+an object type of the types in scope (§6.2.5p1, §6.7.2.3p4), which the
+declarations of the fragment always give. -/
 def retOk (e : Ast.Expr) : Bool :=
   match qty dm σ e with
   | some cl =>
     match σ.ret, cl.vt with
     | .int _, .int _ => true
-    | .pointer .., .pointer .. => ptrAsg σ.ret cl.vt false
+    | .pointer _ u, .pointer .. => ptrAsg σ.ret cl.vt false && (u == .void || objTy σ.tags u)
     | .composite .., .composite .. => σ.ret == cl.vt
     | .pointer .., .int _ => nullConst dm σ e
     | _, _ => false

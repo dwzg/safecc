@@ -170,7 +170,7 @@ def LvAt (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (lv0 lv : E
 theorem LvAt.nil {lv0 : Expr} : LvAt dm σ ctx env lv0 lv0 [] := fun _ h => h
 
 /-- Element `j` of an array (§6.5.2.1p2). -/
-theorem LvAt.elem (hs : PSane dm) (hc : ctx.dm = dm) (hct : ctx.tenv = σ.tags)
+theorem LvAt.elem (hs : PSane dm) (hc : ctx.dm = dm) (hct : TExt σ.tags ctx.tenv)
     (hpos : ∀ ci ∈ σ.tags, 0 < ci.size) {lv0 lv : Expr} {path : List LStep}
     (h : LvAt dm σ ctx env lv0 lv path) {elem : CType} (hot : objTy σ.tags elem = true) {j : Nat}
     (hj : (j : Int) ≤ dm.maxValue (pdKind dm)) :
@@ -178,17 +178,17 @@ theorem LvAt.elem (hs : PSane dm) (hc : ctx.dm = dm) (hct : ctx.tenv = σ.tags)
   intro r hr
   rw [List.foldl_append]
   obtain ⟨a, hsz, -⟩ := objTy_size hs σ.tags hpos elem hot
-  exact QL.deref (q := {}) (QR.ptrAdd (σ := σ) (by rw [hc, hct]; exact hsz) (QR.decay (h r hr))
+  exact QL.deref (q := {}) (QR.ptrAdd (σ := σ) (by rw [hc]; exact sizeAlign_ext hct _ hsz) (QR.decay (h r hr))
     (QR.const hc ⟨Int.le_trans (minValue_le_zero _) (Int.natCast_nonneg j), hj⟩))
 
 /-- A member of a structure or union (§6.5.2.3p3). -/
-theorem LvAt.mem (hc : ctx.dm = dm) (hct : ctx.tenv = σ.tags) {lv0 lv : Expr}
+theorem LvAt.mem (hc : ctx.dm = dm) (hct : TExt σ.tags ctx.tenv) {lv0 lv : Expr}
     {path : List LStep} (h : LvAt dm σ ctx env lv0 lv path) {k : CompositeKind} {tag f : String}
     {o : Nat} {t : CType} (hm : memberOffset? σ.tags k tag f = some (o, t)) :
     LvAt dm σ ctx env lv0 (.member lv k tag f) (path ++ [.mem o]) := by
   intro r hr
   rw [List.foldl_append]
-  exact QL.member hc (by rw [hct]; exact hm) (h r hr)
+  exact QL.member hc (memberOffset_ext hct hm) (h r hr)
 
 /-! ## Leaves -/
 
@@ -776,7 +776,7 @@ theorem szOf_int (E : TypeEnv) (k : IntKind) : szOf dm E (.int k) = dm.sizeOf k 
 
 /-- The leaves of characters of a string literal, at indices of the
 array (§6.7.9p14). -/
-theorem chars_leaves (hs : PSane dm) (hc : ctx.dm = dm) (hct : ctx.tenv = σ.tags)
+theorem chars_leaves (hs : PSane dm) (hc : ctx.dm = dm) (hct : TExt σ.tags ctx.tenv)
     (hpos : ∀ ci ∈ σ.tags, 0 < ci.size) {lv0 lv : Expr} {path : List LStep}
     (hlv : LvAt dm σ ctx env lv0 lv path) {e : IntKind} {off len : Nat} {x : Ast.Expr}
     {s : Elab.St} (hlen : (len : Int) ≤ dm.maxValue (pdKind dm)) :
