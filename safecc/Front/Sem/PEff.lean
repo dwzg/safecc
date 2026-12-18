@@ -158,6 +158,18 @@ def ltyName (st : String → Option (CompositeKind × String)) : Ast.TypeName �
     | none => none
   | _ => none
 
+/-- Whether a type name is `void` (§6.7.2p2, §6.7.7). -/
+def voidName : Ast.TypeName → Bool
+  | .mk [.prim "void"] (.mk [] .none) => true
+  | _ => false
+
+/-- The left operand of a comma operator evaluated as a void expression
+(§6.5.17p2): the operand of a cast to `void` (§6.5.4p2, §6.3.2.2p1),
+which is evaluated for its side effects; or the operand itself. -/
+def voidArg : Ast.Expr → Ast.Expr
+  | .cast tn e => if voidName tn then e else .cast tn e
+  | e => e
+
 /-- The conversion of `v` to a pointer to objects of type `t`, of the
 structure and union types `E`, by a cast (§6.5.4p5), in the memory `m`:
 - a pointer to an object type is the same pointer, whose behaviour is
@@ -201,15 +213,124 @@ def pToInt (dm : DataModel) (k : IntKind) (m : Mem) (p : Pointer) : Except UB (S
 
 variable (dm : DataModel) (σ : PEnv)
 
+/-- The value of an enumeration constant an identifier denotes
+(§6.4.4.3p2), if it denotes one. -/
+def enumOf : Option PDen → Option Int
+  | some (.enumC v) => some v
+  | _ => none
+
+/-- The type and the value of an integer constant expression of the
+fragment (§6.6p6): integer constants, character constants and
+enumeration constants (§6.4.4.1, §6.4.4.4, §6.4.4.3), and the operators
+of the fragment on them (§6.6p3: not the comma operator, nor an
+assignment, an increment or a call), with casts of them to integer types;
+or `none`. The value is that of the evaluation of the expression
+(§6.6p11), with the type the operators give it (§6.3.1.1, §6.3.1.8). An
+expression whose evaluation is undefined, as a division by zero or an
+overflow, has no value: it is not a constant expression (§6.6p4). The
+two operands of `&&`, `||` and the three of `?:` must have values. -/
+def iceVal : Ast.Expr → Option (IntKind × Int)
+  | .const (.int v k) | .const (.char v k) => if dm.inRange k v then some (k, v) else none
+  | .ident x =>
+    if reserved x then none
+    else match enumOf (σ.ids x) with
+      | some v => if dm.inRange .int v then some (.int, v) else none
+      | none => none
+  | .paren e => iceVal e
+  | .unary op e =>
+    match iceVal e with
+    | some (k, x) =>
+      let k' := dm.promote k
+      if op = "+" then some (k', dm.convert k' x)
+      else if op = "-" then (dm.neg k' (dm.convert k' x)).toOption.map ((k', ·))
+      else if op = "~" then some (k', dm.bnot k' (dm.convert k' x))
+      else if op = "!" then some (.int, bit (x == 0))
+      else none
+    | none => none
+  | .cast tn e =>
+    match ltyName σ.stags tn, iceVal e with
+    | some (.int k), some (_, x) => some (k, dm.convert k x)
+    | _, _ => none
+  | .binary op a b =>
+    match iceVal a, iceVal b with
+    | some (ka, x), some (kb, y) =>
+      match op with
+      | .land => some (.int, bit (x != 0 && y != 0))
+      | .lor => some (.int, bit (x != 0 || y != 0))
+      | op =>
+        let k := dm.commonKind ka kb
+        match arithOf op, cmpOf op with
+        | some aop, _ =>
+          if aop.isShift then
+            (dm.arith aop (dm.promote ka) (dm.convert (dm.promote ka) x)
+              (dm.convert (dm.promote kb) y)).toOption.map ((dm.promote ka, ·))
+          else (dm.arith aop k (dm.convert k x) (dm.convert k y)).toOption.map ((k, ·))
+        | none, some cop => some (.int, DataModel.cmp cop (dm.convert k x) (dm.convert k y))
+        | none, none => none
+    | _, _ => none
+  | .cond c a b =>
+    match iceVal c, iceVal a, iceVal b with
+    | some (_, x), some (ka, y), some (kb, z) =>
+      let k := dm.commonKind ka kb
+      some (k, dm.convert k (if x != 0 then y else z))
+    | _, _, _ => none
+  | _ => none
+
+/-- The integer constant expressions do not depend on the objects in
+scope, only on the enumeration constants and the tags. -/
+theorem iceVal_congr {σ' : PEnv} (hid : ∀ x, enumOf (σ'.ids x) = enumOf (σ.ids x))
+    (hst : σ'.stags = σ.stags) (e : Ast.Expr) : iceVal dm σ' e = iceVal dm σ e := by
+  induction e using iceVal.induct (dm := dm) (σ := σ) <;> rw [iceVal, iceVal] <;> simp_all
+
+/-- Whether an expression is a null pointer constant (§6.3.2.3p3): an
+integer constant expression with the value 0 (`iceVal`, §6.6p6). -/
+def nullConst (e : Ast.Expr) : Bool :=
+  match iceVal dm σ e with
+  | some (_, 0) => true
+  | _ => false
+
+theorem nullConst_congr {σ' : PEnv} (hid : ∀ x, enumOf (σ'.ids x) = enumOf (σ.ids x))
+    (hst : σ'.stags = σ.stags) (e : Ast.Expr) : nullConst dm σ' e = nullConst dm σ e := by
+  simp only [nullConst, iceVal_congr dm σ hid hst]
+
+/-- Whether a value of type `vt` may be assigned to an object of the
+pointer type `t` (§6.5.16.1p1), `nz` saying whether the expression is a
+null pointer constant: a pointer of type `t`, or a null pointer constant
+(§6.3.2.3p3). -/
+def ptrAsg (t vt : CType) (nz : Bool) : Bool :=
+  vt == t || match vt with
+    | .int _ => nz
+    | _ => false
+
 /-- Whether an argument of the classification `c` may be passed to a
-parameter of the type `t`, as by assignment (§6.5.2.2p7, §6.5.16.1p1):
-an integer to an integer, a pointer to a pointer of its type. -/
-def argOk : Option Cl → CType → Bool
-  | some c, .int _ => match c.vt with
+parameter of the type `t`, as by assignment (§6.5.2.2p7, §6.5.16.1p1),
+`nz` saying whether it is a null pointer constant: an integer to an
+integer, a pointer to a pointer of its type or a null pointer constant
+(`ptrAsg`). -/
+def argOk : Option Cl → Bool → CType → Bool
+  | some c, _, .int _ => match c.vt with
     | .int _ => true
     | _ => false
-  | some c, t@(.pointer ..) => c.vt == t
-  | _, _ => false
+  | some c, nz, t@(.pointer ..) => ptrAsg t c.vt nz
+  | _, _, _ => false
+
+/-- The classification of a cast to the type name `tn` of an operand of
+the classification `c` (§6.5.4p2, p3): of an integer or a pointer to an
+object type to an integer type, or of a pointer to an object type or an
+integer to a pointer to an object type, a value of that type. -/
+def castCl (tn : Ast.TypeName) (c : Option Cl) : Option Cl :=
+  match ltyName σ.stags tn, c with
+  | some (.int k), some c =>
+    match c.vt with
+    | .int _ | .pointer .. => some (.rv (.int k))
+    | _ => none
+  | some (.pointer q t), some c =>
+    if objTy σ.tags (.pointer q t) then
+      match c.vt with
+      | .pointer .. | .int _ => some (.rv (.pointer q t))
+      | _ => none
+    else none
+  | _, _ => none
 
 mutual
 /-- The classification of an expression of the fragment, or `none` for
@@ -223,7 +344,12 @@ returns a scalar, with arguments that may be passed to its parameters
 to a type name of the fragment (`ltyName`) of an integer or a pointer to
 an object type to an integer type, or of a pointer to an object type or
 an integer to a pointer to an object type, a value of that type
-(§6.5.4p2, p3, p5, §6.3.1.3, §6.3.2.3p3, p5–p7). -/
+(§6.5.4p2, p3, p5, §6.3.1.3, §6.3.2.3p3, p5–p7, `castCl`). A null
+pointer constant (`nullConst`, §6.3.2.3p3) may be assigned to a pointer
+object (§6.5.16.1p1, `ptrAsg`), passed to a pointer parameter
+(§6.5.2.2p7, `argOk`) and compared with a pointer by `==` and `!=`
+(§6.5.9p2). The left operand of a comma operator may be a cast to `void`
+(§6.5.17p2, `voidArg`). -/
 def qty : Ast.Expr → Option Cl
   | .const (.int v k) => if dm.inRange k v then some (.rv (.int k)) else none
   | .const (.char v k) => if dm.inRange k v then some (.rv (.int k)) else none
@@ -252,19 +378,7 @@ def qty : Ast.Expr → Option Cl
           else none
         | _ => none
     | none => none
-  | .cast tn e =>
-    match ltyName σ.stags tn, qty e with
-    | some (.int k), some c =>
-      match c.vt with
-      | .int _ | .pointer .. => some (.rv (.int k))
-      | _ => none
-    | some (.pointer q t), some c =>
-      if objTy σ.tags (.pointer q t) then
-        match c.vt with
-        | .pointer .. | .int _ => some (.rv (.pointer q t))
-        | _ => none
-      else none
-    | _, _ => none
+  | .cast tn e => castCl σ tn (qty e)
   | .index a i =>
     match qty a, qty i with
     | some ca, some ci =>
@@ -283,8 +397,13 @@ def qty : Ast.Expr → Option Cl
           some (.rv (.int (dm.commonKind ka kb)))
         | .lt | .gt | .le | .ge | .eq | .ne | .land | .lor => some (.rv (.int .int))
       | .pointer q t, .int _ =>
-        if op = .add ∨ op = .sub then some (.rv (.pointer q t)) else none
-      | .int _, .pointer q t => if op = .add then some (.rv (.pointer q t)) else none
+        if op = .add ∨ op = .sub then some (.rv (.pointer q t))
+        else if (op = .eq ∨ op = .ne) ∧ nullConst dm σ b then some (.rv (.int .int))
+        else none
+      | .int _, .pointer q t =>
+        if op = .add then some (.rv (.pointer q t))
+        else if (op = .eq ∨ op = .ne) ∧ nullConst dm σ a then some (.rv (.int .int))
+        else none
       | .pointer _ ta, .pointer _ tb =>
         if ta ≠ tb then none
         else if op = .sub then some (.rv (.int (pdKind dm)))
@@ -299,6 +418,11 @@ def qty : Ast.Expr → Option Cl
       | .int _, .int ka, .int kb => some (.rv (.int (dm.commonKind ka kb)))
       | _, _, _ => none
     | _, _, _ => none
+  | .comma (.cast tn e) b =>
+    -- the left operand is `voidArg a` (`qty_comma`)
+    match (if voidName tn then qty e else castCl σ tn (qty e)), qty b with
+    | some _, some cb => some (.rv cb.vt)
+    | _, _ => none
   | .comma a b =>
     match qty a, qty b with
     | some _, some cb => some (.rv cb.vt)
@@ -321,7 +445,7 @@ def qty : Ast.Expr → Option Cl
         | .int _ => some (.rv (.int k))
         | _ => none
       | some (.lv (.pointer q t) false), some cr =>
-        if cr.vt = .pointer q t then some (.rv (.pointer q t)) else none
+        if ptrAsg (.pointer q t) cr.vt (nullConst dm σ r) then some (.rv (.pointer q t)) else none
       | some (.lv (.composite k tag) false), some cr =>
         if cr.vt = .composite k tag ∧ constFree σ (σ.tags.length + 1) (.composite k tag) = true
         then some (.rv (.composite k tag)) else none
@@ -360,7 +484,7 @@ type. -/
 def qtyArgs : List Ast.Expr → List CType → Bool
   | [], [] => true
   | a :: as, t :: ts =>
-    argOk (qty a) t && qtyArgs as ts
+    argOk (qty a) (nullConst dm σ a) t && qtyArgs as ts
   | _, _ => false
 end
 
@@ -469,10 +593,12 @@ def qupd (t : CType) (aop : DataModel.ArithOp) (kr : IntKind) (post : Bool)
 
 /-- The value `v` of an argument, converted as if by assignment to the
 type `t` of its parameter (§6.5.2.2p7, §6.5.16.1p2, §6.3.1.3): an integer
-to the kind of an integer parameter; a pointer stays as it is. -/
+to the kind of an integer parameter; a pointer stays as it is, and a
+null pointer constant becomes the null pointer (§6.3.2.3p3). -/
 def argConv (t : CType) (v : SV) : SV :=
   match t with
   | .int k => .int (dm.convert k v.toInt)
+  | .pointer .. => .ptr v.toPtr
   | _ => v
 
 /-- An argument by `r1`, then the others by `R`: they are unsequenced
@@ -492,6 +618,22 @@ def qcall (R : Mem → Except Err (List SV × Mem × BFoot))
   let (vs, m1, fp) ← R m
   let (v, m2) ← call vs m1
   pure (v, m2, fp.settle)
+
+/-- A cast to the type name `tn` of an operand of the classification `c`,
+which `r` evaluates (§6.5.4p5): an integer converted as §6.3.1.3 says,
+with the result the implementation defines where §6.3.1.3p3 leaves it to
+it (`convert`), a pointer to an integer as `pToInt` says, and to a
+pointer as `pconv` says. -/
+def castRun (tn : Ast.TypeName) (c : Option Cl) (r : Mem → Except Err (SV × Mem × BFoot))
+    (m : Mem) : Except Err (SV × Mem × BFoot) :=
+  match ltyName σ.stags tn, c.map Cl.vt with
+  | some (.int k), some (.pointer ..) => qmapM r (fun m1 v => pToInt dm k m1 v.toPtr) m
+  | _, _ =>
+    qmap r (fun m1 v =>
+      match ltyName σ.stags tn with
+      | some (.int k) => pure (.int (dm.convert k v.toInt))
+      | some (.pointer _ t) => pconv dm σ.tags t m1 v
+      | _ => pure v) m
 
 mutual
 /-- What an expression of the fragment evaluates to in memory `m` (the
@@ -528,16 +670,7 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
         else if op = "~" then pure (.int (dm.bnot k (dm.convert k x)))
         else if op = "!" then pure (.int (bit (x == 0)))
         else pure (.int (dm.convert k x))) m
-  | .cast tn e =>
-    match ltyName σ.stags tn, (qty dm σ e).map Cl.vt with
-    | some (.int k), some (.pointer ..) =>
-      qmapM (fun m => qrun m e >>= qconv dm σ (qty dm σ e)) (fun m1 v => pToInt dm k m1 v.toPtr) m
-    | _, _ =>
-      qmap (fun m => qrun m e >>= qconv dm σ (qty dm σ e)) (fun m1 v =>
-        match ltyName σ.stags tn with
-        | some (.int k) => pure (.int (dm.convert k v.toInt))
-        | some (.pointer _ t) => pconv dm σ.tags t m1 v
-        | _ => pure v) m
+  | .cast tn e => castRun dm σ tn (qty dm σ e) (fun m => qrun m e >>= qconv dm σ (qty dm σ e)) m
   | .index a i =>
     match (qty dm σ a).map Cl.vt, (qty dm σ i).map Cl.vt with
     | some (.pointer _ t), _ =>
@@ -565,18 +698,22 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
           fun _ vb => pure (.int (bit (vb.toInt != 0)))) m1
       else pure (.int 1, m1, fa.settle)
     | op =>
-      match ta, tb with
-      | .int _, .pointer _ t =>
+      match ta, tb, cmpOf op with
+      | .int _, .pointer _ t, none =>
         qbin (fun m => qrun m b >>= qconv dm σ (qty dm σ b))
           (fun m => qrun m a >>= qconv dm σ (qty dm σ a))
           (fun m2 vb va => padd dm σ m2 t vb.toPtr va.toInt) m
-      | _, _ =>
+      | _, _, _ =>
       qbin (fun m => qrun m a >>= qconv dm σ (qty dm σ a))
         (fun m => qrun m b >>= qconv dm σ (qty dm σ b)) (fun m2 va vb =>
           match ta, tb with
           | .pointer _ t, .int _ =>
-            if op = .add then padd dm σ m2 t va.toPtr vb.toInt
-            else padd dm σ m2 t va.toPtr (-vb.toInt)
+            match cmpOf op with
+            | some cop => pcmp m2 cop va.toPtr vb.toPtr
+            | none =>
+              if op = .add then padd dm σ m2 t va.toPtr vb.toInt
+              else padd dm σ m2 t va.toPtr (-vb.toInt)
+          | .int _, .pointer _ _ => pcmp m2 ((cmpOf op).getD .eq) va.toPtr vb.toPtr
           | .pointer _ t, .pointer _ _ =>
             match cmpOf op with
             | some cop => pcmp m2 cop va.toPtr vb.toPtr
@@ -604,6 +741,12 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
     else
       qseq fc (qmap (fun m => qrun m b >>= qconv dm σ (qty dm σ b))
         fun _ vb => pure (.int (dm.convert k vb.toInt))) m1
+  | .comma (.cast tn e) b => do
+    -- the left operand is `qval m (voidArg a)` (`qrun_comma`)
+    let (_, m1, fa) ← if voidName tn then qrun m e >>= qconv dm σ (qty dm σ e)
+      else castRun dm σ tn (qty dm σ e) (fun m => qrun m e >>= qconv dm σ (qty dm σ e)) m >>=
+        qconv dm σ (qty dm σ (.cast tn e))
+    qseq fa (fun m => qrun m b >>= qconv dm σ (qty dm σ b)) m1
   | .comma a b => do
     let (_, m1, fa) ← qrun m a >>= qconv dm σ (qty dm σ a)
     qseq fa (fun m => qrun m b >>= qconv dm σ (qty dm σ b)) m1
@@ -668,5 +811,30 @@ side effects and its accesses: what it evaluates to, converted as an
 lvalue. -/
 def qval (m : Mem) (e : Ast.Expr) : Except Err (SV × Mem × BFoot) :=
   qrun dm σ m e >>= qconv dm σ (qty dm σ e)
+
+/-- The comma operator classifies its left operand as `voidArg` says
+(§6.5.17p2). -/
+theorem qty_comma (a b : Ast.Expr) : qty dm σ (.comma a b) =
+    match qty dm σ (voidArg a), qty dm σ b with
+    | some _, some cb => some (.rv cb.vt)
+    | _, _ => none := by
+  cases a with
+  | cast tn e =>
+    rw [qty.eq_10]
+    by_cases hv : voidName tn = true <;>
+      simp only [voidArg, hv, Bool.false_eq_true, ↓reduceIte] <;> rfl
+  | _ => rfl
+
+/-- The comma operator evaluates its left operand as `voidArg` says
+(§6.5.17p2). -/
+theorem qrun_comma (m : Mem) (a b : Ast.Expr) : qrun dm σ m (.comma a b) = (do
+    let (_, m1, fa) ← qval dm σ m (voidArg a)
+    qseq fa (fun m => qrun dm σ m b >>= qconv dm σ (qty dm σ b)) m1) := by
+  cases a with
+  | cast tn e =>
+    rw [qrun.eq_12]
+    by_cases hv : voidName tn = true <;>
+      simp only [voidArg, hv, Bool.false_eq_true, ↓reduceIte] <;> rfl
+  | _ => rfl
 
 end safecc.Front.Sem

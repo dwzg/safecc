@@ -1127,7 +1127,7 @@ theorem elabStore_ok (hs : PSane dm) (hc : ctx.dm = dm) {t : CType} {e : Ast.Exp
   · cases hok
   have ev := elab_peff hs hc e n ha hq h1
   have nv := ev.rval_nv hs hc ha hq h2
-  obtain ⟨k2, -, -, t2, ev2⟩ := ev.rval hs hc ha hq h2
+  obtain ⟨k2, l2, f2, t2, ev2⟩ := ev.rval hs hc ha hq h2
   cases t <;> rcases hvt : cl.vt <;> simp only [hvt] at hok <;> (try cases hok)
   · rw [hvt] at t2 ev2
     simp only [convertTo, t2, pure, StateT.pure, Except.pure, Except.ok.injEq,
@@ -1137,6 +1137,12 @@ theorem elabStore_ok (hs : PSane dm) (hc : ctx.dm = dm) {t : CType} {e : Ast.Exp
     refine (QR.assign_int (σ := σ) hs.sane hc hl (QR.toKind hs.sane hc t2 ev2)).mono
       fun m _ x m' fp hx => ⟨fp, ?_⟩
     simpa [qstore_qmap, SV.toInt_int] using hx
+  · -- a null pointer constant (§6.3.2.3p3)
+    rw [hvt] at t2 ev2
+    obtain ⟨rfl, ev3⟩ := QR.nullConvert hs hc (ha.keep k2) t2 l2 f2 nv ev2 h3
+    refine ⟨k2, storeP_of ((QR.assign_ptr (σ := σ) hc hl ev3).mono
+      fun m _ x m' fp hx => ⟨fp, ?_⟩)⟩
+    simpa [qstore_qmap, pstore, SV.toPtr_ptr] using hx
   · rename_i q u q' u'
     simp only [beq_iff_eq] at hok
     rw [hok] at hvt
@@ -3296,7 +3302,7 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
           obtain ⟨⟨v0, s1⟩, h1, he⟩ := bind_ok.1 he
           obtain ⟨⟨v, s2⟩, h2, he⟩ := bind_ok.1 he
           have hq1 := elab_peff hs hc e _ ha hq h1
-          obtain ⟨k1, -, -, tv, hr⟩ := QRes.rval hs hc ha hq hq1 h2
+          obtain ⟨k1, lv1, fv1, tv, hr⟩ := QRes.rval hs hc ha hq hq1 h2
           have nv := QRes.rval_nv hs hc ha hq hq1 h2
           obtain ⟨⟨ce, s3⟩, h3, he⟩ := bind_ok.1 he
           simp only [StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at he
@@ -3321,6 +3327,14 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
               obtain ⟨-, hsm, N, hN⟩ := hq2 m hm _ m' fp (qmap_of hw' rfl)
               exact ⟨hsm, N, fun f hf => by rw [hrt]; exact hN f hf⟩
             | _ => cases hfit
+          · -- a null pointer constant (§6.3.2.3p3)
+            rw [hvt] at tv hr
+            rw [hrt] at h3
+            obtain ⟨rfl, ev3⟩ := QR.nullConvert hs hc (ha.keep k1) tv lv1 fv1 nv hr h3
+            refine ⟨k1, agreeL_retv ?_⟩
+            refine fun m hm w m' fp hw' => ?_
+            obtain ⟨-, hsm, N, hN⟩ := ev3 m hm _ m' fp (qmap_of hw' rfl)
+            exact ⟨hsm, N, fun f hf => by rw [hrt]; exact hN f hf⟩
           · -- a pointer
             rename_i q t q' t'
             simp only [beq_iff_eq] at hok

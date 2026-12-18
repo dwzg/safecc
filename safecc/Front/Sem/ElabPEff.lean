@@ -741,6 +741,125 @@ theorem QR.nullCast (hs : PSane dm) (hc : ctx.dm = dm) {tenv : TypeEnv}
   rw [evalRv]
   simp [toVal, SV.toPtr, pure, StateT.pure, Except.pure]
 
+/-- A null pointer constant (§6.3.2.3p3) converted implicitly to a
+pointer type, as by assignment (§6.5.16.1p1, p2), or compared with a
+pointer (§6.5.9p5): the core has the null pointer, and does not evaluate
+the constant, whose evaluation the surface semantics makes: it leaves
+memory as it is (`closed_const`). -/
+theorem QR.nullConv (hs : PSane dm) (hc : ctx.dm = dm) {tenv : TypeEnv}
+    (hte : ctx.tenv = tenv) {static : Ident → Bool} {q : Quals} {t t' : CType}
+    {ka k0 : IntKind} {ce : Expr} {r : Mem → Except Err (SV × Mem × BFoot)}
+    (h : QR dm ctx env ce (.int ka) r) (hcl : closedConst ce = true)
+    (hv : Elab.constVal dm tenv static ce = some (.int k0 0)) :
+    QR dm ctx env (.nullPtr t') (.pointer q t) (qmap r fun _ v => .ok (.ptr v.toPtr)) := by
+  refine fun m hm w m' fp hw => ?_
+  obtain ⟨v, hr, hv'⟩ := qmap_ok hw
+  obtain ⟨hf, hm1, N, hN⟩ := h m hm _ _ _ hr
+  obtain ⟨x, rfl, -⟩ := hf.int
+  obtain ⟨e1, -, -⟩ := closed_const hc hte hs.size hcl hv (hN N (Nat.le_refl _))
+  subst m'
+  simp only [SV.toPtr, Except.ok.injEq] at hv'
+  subst hv'
+  refine ⟨trivial, hm, 1, fun f hf => ?_⟩
+  obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+  rw [evalRv]
+  simp [toVal, SV.toPtr, pure, StateT.pure, Except.pure]
+
+/-- The elaborator's test for a null pointer constant (`isNullConst`,
+§6.3.2.3p3) on an integer value: an integer constant expression
+(`iceExpr`, §6.6p6) that it folds to 0. -/
+theorem isNullConst_int {v : EV} {ka : IntKind} (ht : v.t = .int ka) (hl : v.lv = false)
+    (hf : v.fn = false) (nv : v.nullVoid = false) {s s' : Elab.St} {b : Bool}
+    (h : isNullConst v s = .ok (b, s')) :
+    s' = s ∧ (b = true → iceExpr v.e = true ∧
+      ∃ k0, Elab.constVal s.dm s.tenv (fun x => s.isGlobalName x) v.e = some (.int k0 0)) := by
+  simp only [isNullConst, nv, intConstOf, hl, hf, ht, isInt, cval, bind, StateT.bind, get,
+    getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure, Except.bind,
+    Bool.false_eq_true, ↓reduceIte, Bool.or_self, Bool.not_true] at h
+  rcases hcv : Elab.constVal s.dm s.tenv (fun x => s.isGlobalName x) v.e with
+    _ | ⟨k0, x0⟩ | ⟨b', a⟩ | qb <;> rw [hcv] at h <;> obtain ⟨rfl, rfl⟩ := h <;>
+    simp
+
+/-- An integer converted as if by assignment to a pointer type
+(`convertTo`, §6.5.16.1p1): the elaborator takes only a null pointer
+constant, which it makes the null pointer (§6.3.2.3p3). -/
+theorem convertTo_null {q : Quals} {u : CType} {v : EV} {ka : IntKind} (ht : v.t = .int ka)
+    (hl : v.lv = false) (hf : v.fn = false) (nv : v.nullVoid = false) {w : String}
+    {s s' : Elab.St} {e : Expr} (h : convertTo (.pointer q u) v w s = .ok (e, s')) :
+    e = .nullPtr (.pointer q u) ∧ s' = s ∧ iceExpr v.e = true ∧
+      ∃ k0, Elab.constVal s.dm s.tenv (fun x => s.isGlobalName x) v.e = some (.int k0 0) := by
+  simp only [convertTo, ht] at h
+  obtain ⟨⟨b, s1⟩, h1, h⟩ := bind_ok.1 h
+  obtain ⟨rfl, hb⟩ := isNullConst_int ht hl hf nv h1
+  cases b
+  · simp [err, throw, throwThe, MonadExceptOf.throw] at h
+    all_goals cases h
+  · simp only [↓reduceIte, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨rfl, rfl, hb rfl⟩
+
+/-- The comparison of a pointer with an integer (§6.5.9p2): the
+elaborator takes only a null pointer constant, which it makes the null
+pointer of the type of the pointer (§6.3.2.3p3, §6.5.9p5). -/
+theorem cmpEV_pnull {op : DataModel.CmpOp} {a b : EV} {q : Quals} {t : CType} {ka : IntKind}
+    (ht : a.t = .pointer q t) (hb : b.t = .int ka) (hl : b.lv = false) (hf : b.fn = false)
+    (nv : b.nullVoid = false) {s s' : Elab.St} {v : EV} (h : cmpEV op a b s = .ok (v, s')) :
+    v = { e := .ptrCmp op a.e (.nullPtr a.t), t := tInt } ∧ s' = s ∧ iceExpr b.e = true ∧
+      ∃ k0, Elab.constVal s.dm s.tenv (fun x => s.isGlobalName x) b.e = some (.int k0 0) := by
+  unfold cmpEV at h
+  simp only [ht, hb, isFloat, isArith, Bool.false_or, Bool.false_and, Bool.false_eq_true,
+    ↓reduceIte] at h
+  obtain ⟨⟨c, s1⟩, h1, h⟩ := bind_ok.1 h
+  obtain ⟨rfl, hc⟩ := isNullConst_int hb hl hf nv h1
+  cases c
+  · simp [err, throw, throwThe, MonadExceptOf.throw] at h
+    all_goals cases h
+  · by_cases heq : (op == .eq || op == .ne) = true
+    · simp only [heq, Bool.and_self, ↓reduceIte, pure, StateT.pure, Except.pure,
+        Except.ok.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ⟨by rw [ht], rfl, hc rfl⟩
+    · simp only [heq, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
+      simp [err, throw, throwThe, MonadExceptOf.throw] at h
+      all_goals cases h
+
+/-- The comparison of an integer with a pointer (§6.5.9p2), as
+`cmpEV_pnull`. -/
+theorem cmpEV_nullp {op : DataModel.CmpOp} {a b : EV} {q : Quals} {t : CType} {ka : IntKind}
+    (ha : a.t = .int ka) (ht : b.t = .pointer q t) (hl : a.lv = false) (hf : a.fn = false)
+    (nv : a.nullVoid = false) {s s' : Elab.St} {v : EV} (h : cmpEV op a b s = .ok (v, s')) :
+    v = { e := .ptrCmp op (.nullPtr b.t) b.e, t := tInt } ∧ s' = s ∧ iceExpr a.e = true ∧
+      ∃ k0, Elab.constVal s.dm s.tenv (fun x => s.isGlobalName x) a.e = some (.int k0 0) := by
+  unfold cmpEV at h
+  simp only [ht, ha, isFloat, isArith, Bool.false_or, Bool.false_and,
+    Bool.false_eq_true, ↓reduceIte] at h
+  obtain ⟨⟨c, s1⟩, h1, h⟩ := bind_ok.1 h
+  obtain ⟨rfl, hc⟩ := isNullConst_int ha hl hf nv h1
+  cases c
+  · simp [err, throw, throwThe, MonadExceptOf.throw] at h
+    all_goals cases h
+  · by_cases heq : (op == .eq || op == .ne) = true
+    · simp only [heq, Bool.and_self, ↓reduceIte, pure, StateT.pure, Except.pure,
+        Except.ok.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ⟨by rw [ht], rfl, hc rfl⟩
+    · simp only [heq, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
+      simp [err, throw, throwThe, MonadExceptOf.throw] at h
+      all_goals cases h
+
+/-- A null pointer constant converted as if by assignment to the pointer
+type `t` (§6.5.16.1p1, p2, §6.3.2.3p3): the null pointer, which the
+surface semantics gets from the value of the constant. -/
+theorem QR.nullConvert (hs : PSane dm) (hc : ctx.dm = dm) {s s' : Elab.St}
+    (ha : PAgrees dm σ s ctx env) {q : Quals} {u : CType} {v : EV} {ka : IntKind}
+    (ht : v.t = .int ka) (hl : v.lv = false) (hf : v.fn = false) (nv : v.nullVoid = false)
+    {w : String} {e : Expr} {r : Mem → Except Err (SV × Mem × BFoot)}
+    (hr : QR dm ctx env v.e (.int ka) r) (h : convertTo (.pointer q u) v w s = .ok (e, s')) :
+    s' = s ∧ QR dm ctx env e (.pointer q u) (qmap r fun _ v => .ok (.ptr v.toPtr)) := by
+  obtain ⟨rfl, rfl, hice, k0, hcv⟩ := convertTo_null ht hl hf nv h
+  rw [ha.dm, ha.tenv] at hcv
+  exact ⟨rfl, QR.nullConv hs hc ha.ctenv hr (iceExpr_closed _ hice) hcv⟩
+
 theorem qseq_ok {f : BFoot} {r : Mem → Except Err (SV × Mem × BFoot)} {m m' : Mem} {v : SV}
     {fp : BFoot} (h : qseq f r m = .ok (v, m', fp)) : ∃ f', r m = .ok (v, m', f') := by
   unfold qseq at h
@@ -869,6 +988,30 @@ theorem QR.comma {t1 t2 : CType} {e1 e2 : Expr} {r1 r2 : Mem → Except Err (SV 
   have hp2 := hN2 f (by omega)
   rw [evalRv]
   ev_simp [hp1, hp2]
+
+/-- `(void)E1, E2` (§6.5.17p2, §6.5.4p2): the core evaluates `E1` and
+converts its value to `void`, which changes nothing (§6.3.2.2p1). -/
+theorem QR.commaVoid {t1 t2 src : CType} {e1 e2 : Expr}
+    {r1 r2 : Mem → Except Err (SV × Mem × BFoot)}
+    (h1 : QR dm ctx env e1 t1 r1) (h2 : QR dm ctx env e2 t2 r2) :
+    QR dm ctx env (.comma (.cast src .void e1) e2) t2 (fun m => do
+      let (_, m1, f1) ← r1 m
+      qseq f1 r2 m1) := by
+  refine fun m hm v m' fp hv => ?_
+  obtain ⟨⟨w, m1, f1⟩, hw, hv⟩ := qbind_ok.1 hv
+  obtain ⟨f2, hw2⟩ := qseq_ok hv
+  obtain ⟨-, hm1, N1, hN1⟩ := h1 m hm _ _ _ hw
+  obtain ⟨hf2, hm2, N2, hN2⟩ := h2 m1 hm1 _ _ _ hw2
+  refine ⟨hf2, hm2, max N1 N2 + 2, fun f hf => ?_⟩
+  obtain ⟨f, rfl⟩ : ∃ g, f = g + 2 := ⟨f - 2, by omega⟩
+  have hp1 := hN1 f (by omega)
+  have hp2 := hN2 (f + 1) (by omega)
+  have hc1 : ∃ x, evalRv ctx env (f + 1) (.cast src .void e1) m = .ok (x, m1) := by
+    rw [evalRv]
+    simp [hp1, bind, StateT.bind, Except.bind, act, castVal, pure, StateT.pure, Except.pure]
+  obtain ⟨x, hx⟩ := hc1
+  rw [evalRv]
+  ev_simp [hx, hp2]
 
 theorem QR.ptrDiff (hs : PSane dm) (hc : ctx.dm = dm) {q q' : Quals} {t t' : CType} {a : Nat}
     (hsz : sizeAlign ctx.dm ctx.tenv t = some (szOf dm σ.tags t, a)) {e1 e2 : Expr}
@@ -1289,11 +1432,15 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
       · rename_i q t h1 h2
         split at h
         · cases h; rw [h1] at wa; exact wa
-        · cases h
+        · split at h
+          · cases h; rfl
+          · cases h
       · rename_i q t h1 h2
         split at h
         · cases h; rw [h2] at wb; exact wb
-        · cases h
+        · split at h
+          · cases h; rfl
+          · cases h
       · split at h
         · cases h
         · split at h
@@ -1311,7 +1458,7 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
       · cases h
     · cases h
   | .comma a b, c, h => by
-    simp only [qty] at h
+    rw [qty_comma] at h
     split at h
     · rename_i ca cb ha hb
       cases h
@@ -1381,7 +1528,7 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
   | .string _, _, h | .generic .., _, h
   | .compound .., _, h | .sizeofE _, _, h
   | .cast tn e, c, h => by
-    simp only [qty] at h
+    simp only [qty, castCl] at h
     repeat' split at h
     all_goals first | (cases h; done) | (cases h; first | rfl | assumption)
   | .sizeofT _, _, h | .alignofT _, _, h
@@ -1436,6 +1583,69 @@ theorem qmap_pure (r : Mem → Except Err (SV × Mem × BFoot)) :
   cases h : r m with
   | error e => simp [bind, Except.bind]
   | ok x => obtain ⟨v, m1, f⟩ := x; simp [bind, Except.bind, lift, Except.mapError, pure, Except.pure]
+
+theorem qbin_qmap2 (r1 r2 : Mem → Except Err (SV × Mem × BFoot)) (c2 : SV → SV)
+    (g : Mem → SV → SV → Except UB SV) :
+    qbin r1 (qmap r2 fun _ v => .ok (c2 v)) g = qbin r1 r2 (fun m v1 v2 => g m v1 (c2 v2)) := by
+  have := qbin_qmap r1 r2 id c2 g
+  simp only [id] at this
+  rw [← this]
+  congr 1
+  exact (qmap_pure r1).symm
+
+theorem qbin_qmap1 (r1 r2 : Mem → Except Err (SV × Mem × BFoot)) (c1 : SV → SV)
+    (g : Mem → SV → SV → Except UB SV) :
+    qbin (qmap r1 fun _ v => .ok (c1 v)) r2 g = qbin r1 r2 (fun m v1 v2 => g m (c1 v1) v2) := by
+  have := qbin_qmap r1 r2 c1 id g
+  simp only [id] at this
+  rw [← this]
+  congr 1
+  exact (qmap_pure r2).symm
+
+/-- The type name `void` names `void` (§6.7.2p2, §6.7.7). -/
+theorem elabTypeName_void {n : Nat} {tn : Ast.TypeName} {s s' : Elab.St} {qt : QType}
+    (hv : voidName tn = true) (h : elabTypeName n tn s = .ok (qt, s')) :
+    s' = s ∧ qt.ty = .void := by
+  obtain ⟨specs, ⟨ptrs, d⟩⟩ := tn
+  have e1 : specs = [.prim "void"] ∧ ptrs = [] ∧ d = .none := by
+    unfold voidName at hv
+    split at hv
+    · rename_i h'; cases h'; exact ⟨rfl, rfl, rfl⟩
+    · cases hv
+  obtain ⟨rfl, rfl, rfl⟩ := e1
+  cases n with
+  | zero => rw [elabTypeName] at h; exact absurd h err_ok
+  | succ n =>
+  rw [elabTypeName] at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  rcases h1 : elabSpecs n [.prim "void"] s with _ | ⟨info, s1⟩ <;> simp only [h1] at h
+  · cases h
+  have hsp : s1 = s ∧ info = { ty := { ty := .void } } := by
+    cases n with
+    | zero => rw [elabSpecs] at h1; exact absurd h1 err_ok
+    | succ n =>
+    rw [elabSpecs] at h1
+    simp only [bind, StateT.bind, Except.bind] at h1
+    rw [forIn_yield _ _ specStep] at h1
+    · rw [specStep_fold [.prim "void"] (ks := ["void"]) (c := false) _ _ _ rfl] at h1
+      have ht : (({} : PrimCount).add "void").type = .ok .void := rfl
+      have hz : (({} : PrimCount).add "void").total ≠ 0 := by decide
+      simp [ht, hz, pure, StateT.pure, Except.pure] at h1
+      exact ⟨h1.2.symm, h1.1.symm⟩
+    · intro x hx b s
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
+      subst hx
+      rfl
+  obtain ⟨e1, rfl⟩ := hsp
+  subst s1
+  simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, StateT.bind] at h
+  rcases h2 : elabDeclarator n { ty := .void } (.mk [] .none) s with _ | ⟨di, s2⟩ <;>
+    simp only [h2] at h
+  · cases h
+  obtain ⟨rfl, rfl⟩ := elabDeclarator_none rfl h2
+  simp only [pure, StateT.pure, Except.pure] at h
+  obtain ⟨rfl, rfl⟩ := h
+  exact ⟨rfl, rfl⟩
 
 /-- What the elaborator gives for an expression of the fragment of
 classification `c`: the state kept, the flags of `c`, and a core
@@ -1555,13 +1765,13 @@ theorem qtyArgs_length : ∀ (as : List Ast.Expr) (ts : List CType),
 the type `t` of its parameter (§6.5.2.2p7). -/
 theorem QRes.arg (hs : PSane dm) (hc : ctx.dm = dm) {a : Ast.Expr} {c : Cl} {t : CType}
     {s s1 s2 s3 : Elab.St} {v0 v : EV} {e : Expr} {w : String} (ha : PAgrees dm σ s ctx env)
-    (hp : qty dm σ a = some c) (hok : argOk (some c) t = true)
+    (hp : qty dm σ a = some c) {nz : Bool} (hok : argOk (some c) nz t = true)
     (h : QRes dm σ ctx env a s v0 s1 c) (hr : Elab.rval v0 s1 = .ok (v, s2))
     (h3 : convertTo t v w s2 = .ok (e, s3)) :
     PKeeps s s3 ∧
       QR dm ctx env e t (qmap (fun m => qval dm σ m a) fun _ x => .ok (argConv dm t x)) := by
   have nv := h.rval_nv hs hc ha hp hr
-  obtain ⟨k2, -, -, t2, ev2⟩ := h.rval hs hc ha hp hr
+  obtain ⟨k2, l2, f2, t2, ev2⟩ := h.rval hs hc ha hp hr
   have hw := (qty_wf a hp).vt
   cases t with
   | int k =>
@@ -1574,21 +1784,28 @@ theorem QRes.arg (hs : PSane dm) (hc : ctx.dm = dm) {a : Ast.Expr} {c : Cl} {t :
     exact ⟨k2, QR.toKind hs.sane hc t2 ev2⟩
   | void | float _ | array _ _ | function _ _ _ | composite _ _ => simp [argOk] at hok
   | pointer q u =>
-    unfold argOk at hok
-    simp only [beq_iff_eq] at hok
-    rw [hok] at t2 ev2 hw
-    simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at hw
-    simp only [convertTo, t2, nv, compatible_refl u hw.2, Bool.true_or, Bool.not_true,
-      Bool.and_not_self, Bool.or_self, Bool.false_eq_true, ↓reduceIte, beq_self_eq_true,
-      pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h3
-    obtain ⟨rfl, rfl⟩ := h3
-    refine ⟨k2, ev2.mono fun m _ x m' fp hx => ?_⟩
-    simp only [qmap, argConv] at hx
-    obtain ⟨⟨y, m1, f1⟩, e1, hx⟩ := qbind_ok.1 hx
-    simp only [lift, bind, Except.bind, pure, Except.pure
-      ] at hx
-    obtain ⟨rfl, rfl, rfl⟩ := hx
-    exact ⟨_, e1⟩
+    simp only [argOk, ptrAsg, Bool.or_eq_true, beq_iff_eq] at hok
+    rcases hok with hok | hok
+    · rw [hok] at t2 ev2 hw
+      simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at hw
+      simp only [convertTo, t2, nv, compatible_refl u hw.2, Bool.true_or, Bool.not_true,
+        Bool.and_not_self, Bool.or_self, Bool.false_eq_true, ↓reduceIte, beq_self_eq_true,
+        pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h3
+      obtain ⟨rfl, rfl⟩ := h3
+      refine ⟨k2, fun m hm x m' fp hx => ?_⟩
+      simp only [qmap, argConv] at hx
+      obtain ⟨⟨y, m1, f1⟩, e1, hx⟩ := qbind_ok.1 hx
+      simp only [lift, bind, Except.bind, pure, Except.pure, Except.mapError,
+        Except.ok.injEq, Prod.mk.injEq] at hx
+      obtain ⟨rfl, rfl, rfl⟩ := hx
+      have hy := ev2 m hm _ _ _ e1
+      obtain ⟨p, rfl⟩ := hy.1.ptr
+      exact hy
+    · rcases hvt : c.vt with _ | ka | _ | _ | _ | _ | _ <;> simp only [hvt] at hok <;>
+        try cases hok
+      rw [hvt] at t2 ev2
+      obtain ⟨rfl, ev⟩ := QR.nullConvert hs hc (ha.keep k2) t2 l2 f2 nv ev2 h3
+      exact ⟨k2, by simpa only [argConv] using ev⟩
 
 /-- The elaborator is correct on the fragment: what it gives for an
 expression of classification `c` refines `qrun` (`QRes`). -/
@@ -1807,7 +2024,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           simpa [qrun, qval, qmap_qmap, kindOfCl, hpe, hvt, SV.toInt_int, Functor.map, show ("~" : String) ≠ "&" by decide, show ("~" : String) ≠ "*" by decide, show ("~" : String) ≠ "-" by decide, ite_false, ite_true, pure, Except.pure] using hw
       · cases ht
   | .comma a b, n + 1, s, c, v, s', ha, ht, he => by
-    simp only [qty] at ht
+    rw [qty_comma] at ht
     split at ht
     · rename_i ca cb hpa hpb
       cases ht
@@ -1815,13 +2032,57 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       el_simp at he
       obtain ⟨⟨a0, sa0⟩, h1, he⟩ := bind_ok.1 he
       obtain ⟨⟨a1, sa1⟩, h2, he⟩ := bind_ok.1 he
-      obtain ⟨ka, -, -, -, eva⟩ := (elab_peff hs hc a n ha hpa h1).rval hs hc ha hpa h2
+      -- the left operand, or the operand of a cast of it to `void` (§6.5.17p2)
+      have key : ∃ e1 t1, PKeeps s sa1 ∧
+          QR dm ctx env e1 t1 (fun m => qval dm σ m (voidArg a)) ∧
+          (a1.e = e1 ∨ ∃ src, a1.e = .cast src .void e1) := by
+        by_cases hv : ∃ tn x, a = .cast tn x ∧ voidName tn = true
+        · obtain ⟨tn, x, rfl, hv⟩ := hv
+          simp only [voidArg, hv, ↓reduceIte] at hpa ⊢
+          cases n with
+          | zero => rw [elabExpr] at h1; exact absurd h1 err_ok
+          | succ n =>
+          rw [elabExpr] at h1
+          simp only [bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
+            Except.pure, Except.bind] at h1
+          rcases h0 : elabTypeName n tn s with _ | ⟨qt, s0⟩ <;>
+            simp only [h0, reduceCtorEq] at h1
+          obtain ⟨e0, hqt⟩ := elabTypeName_void hv h0
+          subst s0
+          rcases h3 : elabExpr n x s with _ | ⟨w0, s3⟩ <;> simp only [h3, reduceCtorEq] at h1
+          rcases h4 : rval w0 s3 with _ | ⟨w, s4⟩ <;> simp only [h4, reduceCtorEq] at h1
+          rw [hqt] at h1
+          simp only [] at h1
+          obtain ⟨rfl, rfl⟩ := h1
+          rw [rval_plain rfl rfl, Except.ok.injEq, Prod.mk.injEq] at h2
+          obtain ⟨rfl, rfl⟩ := h2
+          obtain ⟨k, -, -, -, ev⟩ := (elab_peff hs hc x n ha hpa h3).rval hs hc ha hpa h4
+          exact ⟨_, _, k, ev, .inr ⟨_, rfl⟩⟩
+        · have hva : voidArg a = a := by
+            cases a with
+            | cast tn x =>
+              have : voidName tn = false := by
+                cases h : voidName tn
+                · rfl
+                · exact absurd ⟨tn, x, rfl, h⟩ hv
+              simp [voidArg, this]
+            | _ => rfl
+          rw [hva] at hpa ⊢
+          obtain ⟨ka, -, -, -, eva⟩ := (elab_peff hs hc a n ha hpa h1).rval hs hc ha hpa h2
+          exact ⟨_, _, ka, eva, .inl rfl⟩
+      obtain ⟨e1, t1, ka, eva, hae⟩ := key
       obtain ⟨⟨b0, sb0⟩, h3, he⟩ := bind_ok.1 he
       obtain ⟨⟨b1, sb1⟩, h4, he⟩ := bind_ok.1 he
-      obtain ⟨kb, -, -, tb, evb⟩ := (elab_peff hs hc b n (ha.keep ka) hpb h3).rval hs hc (ha.keep ka) hpb h4
+      obtain ⟨kb, -, -, tb, evb⟩ :=
+        (elab_peff hs hc b n (ha.keep ka) hpb h3).rval hs hc (ha.keep ka) hpb h4
       cases he
-      refine ⟨ka.trans kb, rfl, rfl, rfl, tb, (QR.comma eva evb).mono fun m _ w m' fp hw => ?_⟩
-      exact ⟨fp, by simpa [qrun, qval] using hw⟩
+      refine ⟨ka.trans kb, rfl, rfl, rfl, tb, ?_⟩
+      dsimp only
+      rcases hae with hae | ⟨src, hae⟩ <;> rw [hae]
+      · exact (QR.comma eva evb).mono fun m _ w m' fp hw =>
+          ⟨fp, by simpa [qrun_comma, qval] using hw⟩
+      · exact (QR.commaVoid eva evb).mono fun m _ w m' fp hw =>
+          ⟨fp, by simpa [qrun_comma, qval] using hw⟩
     · cases ht
   | .cond c0 a b, n + 1, s, c, v, s', ha, ht, he => by
     simp only [qty] at ht
@@ -1995,7 +2256,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       · cases ht
     · cases ht
   | .cast tn e, n + 1, s, c, v, s', ha, ht, he => by
-    simp only [qty] at ht
+    simp only [qty, castCl] at ht
     cases hpe : qty dm σ e with
     | none =>
       rcases htn : ltyName σ.stags tn with _ | t
@@ -2026,7 +2287,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         simp only [t1, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at he
         obtain ⟨rfl, rfl⟩ := he
         refine ⟨k1, rfl, rfl, rfl, rfl, (QR.toKind hs.sane hc t1 ev1).mono fun m _ w m' fp hw => ?_⟩
-        simp only [qrun, htn, qval_def] at hw
+        simp only [qrun, castRun, htn, qval_def] at hw
         exact ⟨fp, by simpa [hpe, hvt, pure, Except.pure] using hw⟩
       · simp only [Option.some.injEq] at ht
         subst ht
@@ -2035,7 +2296,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
             qmapM (fun m => qval dm σ m e) (fun m1 v => pToInt dm k m1 v.toPtr) m =
               .ok (w, m', fp) := by
           intro m w m' fp hw
-          simp only [qrun, htn, qval_def] at hw
+          simp only [qrun, castRun, htn, qval_def] at hw
           simpa [hpe, hvt] using hw
         simp only [t1, cval, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
           StateT.pure, Except.pure, Except.bind] at he
@@ -2068,7 +2329,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
             qmap (fun m => qval dm σ m e) (fun m1 v => pconv dm σ.tags u m1 v) m =
               .ok (w, m', fp) := by
           intro m w m' fp hw
-          simp only [qrun, htn, qval_def] at hw
+          simp only [qrun, castRun, htn, qval_def] at hw
           simpa [hpe] using hw
         rcases hvt : ce.vt with _ | ka | _ | ⟨q', t'⟩ | _ | _ | _ <;>
           simp only [hvt, reduceCtorEq] at ht
@@ -2177,7 +2438,25 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := elab_peff hs hc l n ha hpl h1
         have ha1 := ha.keep k1
         have nv := (elab_peff hs hc r n ha1 hpr h3).rval_nv hs hc ha1 hpr h4
-        obtain ⟨k2, -, -, t2, ev2⟩ := (elab_peff hs hc r n ha1 hpr h3).rval hs hc ha1 hpr h4
+        obtain ⟨k2, l2, f2', t2, ev2⟩ := (elab_peff hs hc r n ha1 hpr h3).rval hs hc ha1 hpr h4
+        simp only [ptrAsg, Bool.or_eq_true, beq_iff_eq] at hvt
+        rcases hvt with hvt | hvt
+        rotate_left
+        · -- a null pointer constant (§6.3.2.3p3)
+          rcases hct : cr.vt with _ | ka | _ | _ | _ | _ | _ <;> simp only [hct] at hvt <;>
+            try cases hvt
+          rw [hct] at t2 ev2
+          rw [t1] at h5
+          obtain ⟨rfl, ev⟩ := QR.nullConvert hs hc (ha1.keep k2) t2 l2 f2' nv ev2 h5
+          have hae : assignEV l1 x5 s5 = .ok (v, s') := by assumption
+          unfold assignEV at hae
+          simp only [b1, vol1, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, Bool.not_false,
+            pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hae
+          obtain ⟨rfl, rfl⟩ := hae
+          refine ⟨k1.trans k2, rfl, rfl, rfl, t1, ?_⟩
+          rw [t1]
+          refine (QR.assign_ptr (σ := σ) hc ev1 ev).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
+          simpa [qrun, qval, hpl, qstore_qmap, pstore, SV.toPtr] using hx
         rw [hvt] at t2 ev2
         rw [t1] at h5
         simp only [convertTo, t2, nv, compatible_refl t' hw.2, Bool.true_or, Bool.not_true,
@@ -2486,10 +2765,12 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       el_simp at he
       obtain ⟨⟨a0, sa0⟩, h1, he⟩ := bind_ok.1 he
       obtain ⟨⟨a1, sa1⟩, h2, he⟩ := bind_ok.1 he
-      obtain ⟨kpa, -, -, tA, evA⟩ := (elab_peff hs hc a n ha hpa h1).rval hs hc ha hpa h2
+      have nvA := (elab_peff hs hc a n ha hpa h1).rval_nv hs hc ha hpa h2
+      obtain ⟨kpa, lA, fA, tA, evA⟩ := (elab_peff hs hc a n ha hpa h1).rval hs hc ha hpa h2
       obtain ⟨⟨b0, sb0⟩, h3, he⟩ := bind_ok.1 he
       obtain ⟨⟨b1, sb1⟩, h4, he⟩ := bind_ok.1 he
-      obtain ⟨kpb, -, -, tB, evB⟩ := (elab_peff hs hc b n (ha.keep kpa) hpb h3).rval hs hc (ha.keep kpa) hpb h4
+      have nvB := (elab_peff hs hc b n (ha.keep kpa) hpb h3).rval_nv hs hc (ha.keep kpa) hpb h4
+      obtain ⟨kpb, lB, fB, tB, evB⟩ := (elab_peff hs hc b n (ha.keep kpa) hpb h3).rval hs hc (ha.keep kpa) hpb h4
       have hk := kpa.trans kpb
       have hg : sb1.guard = false := hk.guard.trans ha.guard
       have hd : sb1.dm = dm := hk.dm.trans ha.dm
@@ -2549,8 +2830,26 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         rw [hvb] at tB evB
         simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at hwa
         obtain ⟨sz, hsz, hpos⟩ := objTy_size hs σ.tags ha.pos t hwa.2
-        simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
-        obtain ⟨hop, rfl⟩ := ht
+        split at ht
+        rotate_left
+        · -- a comparison with a null pointer constant (§6.5.9p2)
+          split at ht
+          · rename_i hop
+            cases ht
+            obtain ⟨hop, -⟩ := hop
+            rcases hop with rfl | rfl
+            all_goals dsimp only at he
+            all_goals simp only [arithOp, cmpOp] at he
+            all_goals obtain ⟨rfl, rfl, hice, k0, hcv⟩ := cmpEV_pnull tA tB lB fB nvB he
+            all_goals rw [hd, (ha.keep hk).tenv] at hcv
+            all_goals refine ⟨hk, rfl, rfl, rfl, rfl, (QR.ptrCmp hs.sane evA
+              (QR.nullConv (q := q) (t := t) hs hc ha.ctenv evB (iceExpr_closed _ hice) hcv)).mono
+                fun m _ w m' fp hw => ⟨fp, ?_⟩⟩
+            all_goals simpa [qrun, qval, hpa, hpb, hva, hvb, cmpOf, qbin_qmap2, SV.toPtr_ptr]
+              using hw
+          · cases ht
+        rename_i hop
+        cases ht
         rcases hop with rfl | rfl
         · have he := hadd rfl
           rw [addEV_pi tA tB, ptrPlus_eq hs tA tB hwa.2 false sb1 (ha.keep hk)] at he
@@ -2576,8 +2875,27 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         rw [hvb] at tB evB hwb
         simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at hwb
         obtain ⟨sz, hsz, -⟩ := objTy_size hs σ.tags ha.pos t hwb.2
-        simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
-        obtain ⟨rfl, rfl⟩ := ht
+        split at ht
+        rotate_left
+        · -- a comparison with a null pointer constant (§6.5.9p2)
+          split at ht
+          · rename_i hop
+            cases ht
+            obtain ⟨hop, -⟩ := hop
+            rcases hop with rfl | rfl
+            all_goals dsimp only at he
+            all_goals simp only [arithOp, cmpOp] at he
+            all_goals obtain ⟨rfl, rfl, hice, k0, hcv⟩ := cmpEV_nullp tA tB lA fA nvA he
+            all_goals rw [hd, (ha.keep hk).tenv] at hcv
+            all_goals refine ⟨hk, rfl, rfl, rfl, rfl, (QR.ptrCmp hs.sane
+              (QR.nullConv (q := q) (t := t) hs hc ha.ctenv evA (iceExpr_closed _ hice) hcv) evB).mono
+                fun m _ w m' fp hw => ⟨fp, ?_⟩⟩
+            all_goals simpa [qrun, qval, hpa, hpb, hva, hvb, cmpOf, qbin_qmap1, SV.toPtr_ptr]
+              using hw
+          · cases ht
+        rename_i hop
+        subst hop
+        cases ht
         have he := hadd rfl
         rw [addEV_ip tA tB, ptrPlus_eq hs tB tA hwb.2 false sb1 (ha.keep hk)] at he
         simp only [Bool.false_eq_true, ite_false, Except.ok.injEq, Prod.mk.injEq] at he
