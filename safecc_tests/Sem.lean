@@ -5,6 +5,7 @@ import safecc.Front.Sem.Order
 import safecc.Front.Sem.ElabPtr
 import safecc.Front.Sem.ElabPAssign
 import safecc.Front.Sem.ElabPEff
+import safecc.Front.Sem.ElabIce
 import safecc.Front.Sem.ElabPStmt
 import safecc.Front.Sem.ElabLStmt
 import safecc.Front.Sem.Fun
@@ -1936,5 +1937,73 @@ def lobjTys (src : String) : Option (List (String × CType)) :=
 -- not a structure (§6.5.13p2)
 #guard lunitOf "struct s { int a; }; int main(void) { struct s v; v.a = 0; return v && 1; }"
   == none
+
+/-! ## Integer constant expressions and the elaborator (§6.6p6) -/
+
+/-- The surface semantics with the enumeration constant `RED = 2`. -/
+def σe : PEnv := { σp with ids := fun y => if y == "RED" then some (.enumC 2) else σp.ids y }
+
+/-- The elaborator's state with `RED = 2` in scope. -/
+def stE : Elab.St := { dm := dm, ids := [[("RED", .enumConst 2)]] }
+
+/-- What the elaborator makes of an expression: whether its core
+expression is an integer constant expression (`iceExpr`), and what it
+folds it to. -/
+def elabIce (e : Ast.Expr) : Option (Bool × Option Elab.CVal) :=
+  match Elab.elabExpr 50 e stE with
+  | .ok (v, s) => some (Elab.iceExpr v.e, Elab.constVal s.dm s.tenv (fun x => s.isGlobalName x) v.e)
+  | .error _ => none
+
+/-- `iceVal` and the elaborator agree on `e` (`elab_iceVal_const`,
+`elabICE_iceVal`, `isNullConst_iceVal`): the elaborator's core expression is
+an integer constant expression that it folds to the value `iceVal` gives,
+`elabICE` gives that type and value, and `isNullConst` says what `nullConst`
+says. -/
+def iceAgrees (e : Ast.Expr) : Bool :=
+  match iceVal dm σe e, elabIce e, (Elab.elabICE 50 e "e" stE).toOption,
+    (Elab.elabExpr 50 e stE).toOption.bind fun (v, s) => (Elab.isNullConst v s).toOption with
+  | some (k, x), some (true, some (.int k' x')), some ((k2, x2), _), some (b, _) =>
+    k == k' && x == x' && k == k2 && x == x2 && b == nullConst dm σe e
+  | _, _, _, _ => false
+
+def ice : Ast.Expr := .ident "RED"
+
+#guard [c 0, c 7 .ulong, .const (.char 97 .int), ice, bin .sub (c 3) (c 3), bin .sub ice (c 2),
+  cast (tn ["unsigned", "char"]) (c 256), cast (tn ["_Bool"]) (c 3), cast (tn ["char"]) (c 300),
+  .cond (c 1) (c 0) (c 2 .long), .cond (c 0) (c 1 .uint) ice, bin .land (c 0) (c 1),
+  bin .lor (c 0) ice, .unary "+" (.const (.char 3 .char)), .unary "-" (c 3 .uint),
+  .unary "!" (c 3 .uint), .unary "~" (c 3 .long), bin .shl (c 1 .long) (c 3 .uint),
+  bin .lt (c 1 .long) (c 3 .uint), bin .eq (neg (c 1)) (c 4294967295 .uint),
+  bin .mul (c 6) (c 7), bin .rem (neg (c 7)) (c 2), bin .bxor (c 5) (c 3 .ullong),
+  .paren (bin .ne (c 1) (c 1))].all iceAgrees
+-- the value, the type, and the null pointer constants (§6.3.2.3p3)
+#guard iceVal dm σe (bin .sub ice (c 2)) == some (.int, 0) && nullConst dm σe (bin .sub ice (c 2))
+#guard iceVal dm σe (.cond (c 0) (c 1 .uint) ice) == some (.uint, 2)
+#guard iceVal dm σe (.unary "-" (c 3 .uint)) == some (.uint, 4294967293)
+-- not integer constant expressions (§6.6p3, p4): no value, and the
+-- elaborator's `elabICE` rejects them too
+#guard iceVal dm σe (bin .div (c 1) (c 0)) == none && (Elab.elabICE 50 (bin .div (c 1) (c 0)) "e" stE).toOption.isNone
+#guard iceVal dm σe (.comma (c 1) (c 0)) == none
+#guard iceVal dm σe a == none
+
+/-- The theorem applies: the elaborator's `elabICE` gives the type and the
+value of an integer constant expression of the fragment. -/
+example (n : Nat) (e : Ast.Expr) (s s' : Elab.St) (ctx : Ctx Stmt) (env : C.Env) {m0 : Mem}
+    (hm : Small dm ctx m0) (ha : PAgrees dm σp s ctx env) (hc : ctx.dm = dm)
+    {k k' : IntKind} {x x' : Int} (hi : iceVal dm σp e = some (k, x))
+    (hst : ∀ y, s'.isGlobalName y = true → env.lookup y = none)
+    (hgf : ∀ y q, ctx.funPtrs.lookup y = some q → ctx.globals.lookup y = none)
+    (hfp : ∀ f, f.startsWith Elab.Fp.pre = true → ctx.funPtrs.lookup f = none)
+    (he : Elab.elabICE (n + 1) e "e" s = .ok ((k', x'), s')) : k' = k ∧ x' = x :=
+  elabICE_iceVal psane_lp64 hc hm ha hi hst hgf hfp he
+
+/-- The theorem applies: the elaborator's null pointer constants are the
+surface semantics'. -/
+example (n : Nat) (e : Ast.Expr) (s s' s'' : Elab.St) (ctx : Ctx Stmt) (env : C.Env) {m0 : Mem}
+    (hm : Small dm ctx m0) (ha : PAgrees dm σp s ctx env) (hc : ctx.dm = dm)
+    {k : IntKind} {x : Int} {v : Elab.EV} {b : Bool} (hi : iceVal dm σp e = some (k, x))
+    (he : Elab.elabExpr n e s = .ok (v, s')) (hn : Elab.isNullConst v s' = .ok (b, s'')) :
+    b = true → nullConst dm σp e = true :=
+  (isNullConst_iceVal psane_lp64 hc hm ha hi he hn).2.1
 
 end SemTests
