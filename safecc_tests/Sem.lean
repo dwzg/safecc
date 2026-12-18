@@ -2372,6 +2372,24 @@ def surfLayout (ms : List LMem) :
   int f(int v) { g.b = v; return g.b; }
   int main(void) { int x = (g.a = 13); g.b = -2; int y = f(9); return x * 100 + y * 10 + g.a; }"
   == some 595
+-- compound assignment and prefix `++`/`--` on bit-fields (§6.5.16.2p3,
+-- §6.5.3.1p2): `E op= y` stores `E op (y)` converted to the bit-field
+#guard lunitOf "struct S { int a : 3; unsigned b : 5; } g;
+  int main(void) { g.a = 1; g.a += 2; g.b -= 1; ++g.a; --g.b; g.b <<= 1; return g.a + g.b; }"
+  == some ["main"]
+#guard coreRun "struct S { int a : 3; unsigned b : 5; } g;
+  int main(void) { g.a = 1; g.a += 2; g.b -= 1; ++g.a; --g.b; g.b <<= 1; return g.a + g.b; }"
+  == some 24
+#guard lunitOf "struct S { unsigned a : 4; int c; } g;
+  int f(int v) { g.c = v; g.a *= v + 1; int x = (g.a |= 1); return x + (g.a ^= 3); }
+  int main(void) { g.a = 3; return f(2) * 10 + g.a; }" == some ["f", "main"]
+#guard coreRun "struct S { unsigned a : 4; int c; } g;
+  int f(int v) { g.c = v; g.a *= v + 1; int x = (g.a |= 1); return x + (g.a ^= 3); }
+  int main(void) { g.a = 3; return f(2) * 10 + g.a; }" == some 200
+-- not yet: postfix `++`/`--` on a bit-field (the elaborator keeps the old
+-- value in a temporary of the block)
+#guard lunitOf "struct S { int a : 3; } g; int main(void) { g.a++; return g.a; }" == none
+#guard lunitOf "struct S { int a : 3; } g; int main(void) { return g.a--; }" == none
 -- not yet of the fragment: an automatic object without an initializer
 -- (the elaborator zeroes its bit-fields), initializer lists
 #guard lunitOf "struct S { unsigned a : 3; }; int main(void) { struct S s; return 0; }" == none
@@ -2544,11 +2562,26 @@ def bunseq (e : Ast.Expr) : Bool :=
 #guard bunseq (bin .add (setB (mem g' "a") (c 1)) (mem g' "b"))
 #guard !bunseq (bin .add (setB (mem g' "a") (c 1)) (mem g' "c"))
 #guard bval (bin .add (setB (mem g' "a") (c 1)) (mem g' "c")) (mem g' "a") == some ((8, 1))
+-- compound assignment (§6.5.16.2p3) and prefix `++`/`--` (§6.5.3.1p2):
+-- the value of the bit-field, promoted, and the operand, converted to
+-- the bit-field's type
+#guard qty dm (σB) (.assign "+=" (mem g' "a") (c 1)) matches some (.rv (.int .int))
+#guard bval (.assign "+=" (mem g' "a") (c 1)) (mem g' "a") == some ((6, 6))
+#guard bval (.assign "+=" (mem g' "a") (c 4)) (mem g' "a") == some ((1, 1))
+#guard bval (.assign "-=" (mem g' "b") (c 6)) (mem g' "b") == some ((7, 7))
+#guard bval (.assign "<<=" (mem g' "a") (c 1)) (mem g' "b") == some ((2, -3))
+#guard bval (.prefix false (mem g' "a")) (mem g' "a") == some ((6, 6))
+#guard bval (.prefix true (mem g' "b")) (mem g' "b") == some ((-4, -4))
+#guard bunseq (bin .add (.assign "+=" (mem g' "a") (c 1)) (mem g' "b"))
+#guard bunseq (bin .add (.prefix false (mem g' "a")) (setB (mem g' "b") (c 2)))
+#guard !bunseq (bin .add (.assign "+=" (mem g' "a") (c 1)) (mem g' "c"))
 -- not yet of the fragment: a store where the elaborator's object is not
--- in scope, a store through `->`, compound assignment
+-- in scope, a store through `->`, postfix `++`/`--`
 #guard (qty dm (σB false) (setB (mem g' "a") (c 1))).isNone
+#guard (qty dm (σB false) (.assign "+=" (mem g' "a") (c 1))).isNone
 #guard (qty dm (σB) (setB (arw pg' "a") (c 1))).isNone
-#guard (qty dm (σB) (.assign "+=" (mem g' "a") (c 1))).isNone
+#guard (qty dm (σB) (.assign "+=" (arw pg' "a") (c 1))).isNone
+#guard (qty dm (σB) (.postfix false (mem g' "a"))).isNone
 /-! ## Objects declared more than once at file scope (§6.2.2p2, §6.9.2) -/
 
 /-- The types of the objects `lunit` reads from a source text. -/

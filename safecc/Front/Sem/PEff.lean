@@ -742,6 +742,11 @@ def qty : Ast.Expr → Option Cl
         then some (.rv (.composite k tag)) else none
       | _, _ => none
     else
+      -- a compound assignment to a bit-field that is not `const`, of an
+      -- integer (§6.5.16.2p1, p3)
+      match compoundOf op, qbfAsg dm σ l (qty r) with
+      | some _, some k => some (.rv (.int k))
+      | _, _ =>
       match compoundOf op, qty l, qty r with
       | some _, some (.lv (.int k) false), some cr =>
         match cr.vt with
@@ -756,7 +761,17 @@ def qty : Ast.Expr → Option Cl
           else none
         else none
       | _, _, _ => none
-  | .prefix _ l | .postfix _ l =>
+  | .prefix _ l =>
+    match qty l with
+    | some (.lv (.int k) false) => some (.rv (.int k))
+    | some (.lv (.pointer q t) false) => if objTy σ.tags t then some (.rv (.pointer q t)) else none
+    | _ =>
+      -- `++E` and `--E` on a bit-field that is not `const`: `E += 1` and
+      -- `E -= 1` (§6.5.3.1p2)
+      match qbfAsg dm σ l (some (.rv (.int .int))) with
+      | some k => some (.rv (.int k))
+      | none => none
+  | .postfix _ l =>
     match qty l with
     | some (.lv (.int k) false) => some (.rv (.int k))
     | some (.lv (.pointer q t) false) => if objTy σ.tags t then some (.rv (.pointer q t)) else none
@@ -1018,6 +1033,23 @@ def bfStoreBytes (q : Pointer) (bit w U : Nat) (m : Mem) : Nat → Except UB Mem
     let _ ← readInt dm m'' .uchar p
     pure m''
 
+/-- The value a compound assignment `E op= y` to a bit-field stores
+(§6.5.16.2p3: `E = E op (y)` with `E` evaluated once): the value of the
+bit-field by `R1`, promoted to `ck` (§6.3.1.1p2), and the value of `y` by
+`R2`, of kind `kr`, unsequenced (§6.5p2), converted by the usual
+arithmetic conversions (§6.3.1.8), or each promoted for a shift
+(§6.5.7p3), and the operation (`DataModel.arith`, undefined where
+§6.5.5p5, §6.5.5p6 and §6.5.7p3, p4 say). The bit-field is converted
+from it as by simple assignment (`qbfStore`). -/
+def qbfUpd (aop : DataModel.ArithOp) (ck kr : IntKind)
+    (R1 R2 : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) :=
+  qbin (qmap R1 fun _ w => .ok (.int (dm.convert
+      (if aop.isShift then dm.promote ck else dm.commonKind ck kr) w.toInt)))
+    (qmap R2 fun _ w => .ok (.int (dm.convert
+      (if aop.isShift then dm.promote kr else dm.commonKind ck kr) w.toInt)))
+    fun _ v1 v2 => (dm.arith aop (if aop.isShift then dm.promote ck else dm.commonKind ck kr)
+      v1.toInt v2.toInt).map .int
+
 /-- A simple assignment to the bit-field `b` of the structure that the
 lvalue `r1` evaluates to, of the value of the right operand `r2`
 (§6.5.16.1p2): the operands are unsequenced, and their accesses must not
@@ -1233,20 +1265,33 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
           (fun m1 m2 p y => qupd dm σ t ((compoundOf op).getD .add) (kindOfCl (qty dm σ r)) false
             m1 m2 p y) m
     | _ =>
-      -- a simple assignment to a bit-field
+      -- a simple or compound assignment to a bit-field
       match qbfE dm σ l, scratchPtr σ with
       | some (e, b), some ps =>
         if op = "=" then
           qbfStore dm b ps (fun m => pure (bfAddr dm σ e, m, {}))
             (fun m => qrun m r >>= qconv dm σ (qty dm σ r)) m
-        else pure (.int 0, m, {})
+        else
+          match compoundOf op with
+          | some aop =>
+            qbfStore dm b ps (fun m => pure (bfAddr dm σ e, m, {}))
+              (qbfUpd dm aop (bfKind dm b.kind b.width) (kindOfCl (qty dm σ r)) (fun m => qrun m l)
+                (fun m => qrun m r >>= qconv dm σ (qty dm σ r))) m
+          | none => pure (.int 0, m, {})
       | _, _ => pure (.int 0, m, {})
   | .prefix dec l =>
     match qty dm σ l with
     | some (.lv t _) =>
       qstore dm σ t true (fun m => qrun m l) (fun m => pure (.int 1, m, {}))
         (fun m1 m2 p y => qupd dm σ t (if dec then .sub else .add) .int false m1 m2 p y) m
-    | _ => pure (.int 0, m, {})
+    | _ =>
+      -- `++E` or `--E` on a bit-field: `E += 1` or `E -= 1` (§6.5.3.1p2)
+      match qbfE dm σ l, scratchPtr σ with
+      | some (e, b), some ps =>
+        qbfStore dm b ps (fun m => pure (bfAddr dm σ e, m, {}))
+          (qbfUpd dm (if dec then .sub else .add) (bfKind dm b.kind b.width) .int
+            (fun m => qrun m l) (fun m => pure (.int 1, m, {}))) m
+      | _, _ => pure (.int 0, m, {})
   | .postfix dec l =>
     match qty dm σ l with
     | some (.lv t _) =>

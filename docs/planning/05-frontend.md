@@ -621,8 +621,19 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      now takes the units whose only object is that one, at the pointer
      the start-up gives it (`ctx.globals`): with `ptrs` arbitrary the
      surface would store the bits through an object the core program
-     does not have. Also not yet: compound assignment and `++`/`--`
-     on bit-fields, bit-fields read through an lvalue that is not
+     does not have.
+     Compound assignment `E.f op= y` and prefix `++`/`--` on such a
+     bit-field are of the fragment too (`qbfUpd`, §6.5.16.2p3,
+     §6.5.3.1p2): the value of the bit-field, promoted, and `y`,
+     converted by the usual arithmetic conversions (each promoted for a
+     shift), unsequenced, then stored as by simple assignment
+     (`qbfStore`). The elaborator lowers them as the simple
+     assignment, with the read of the bit-field in the new value
+     (`assignOpEV_bit`, `QR.bfOp`), through the same scratch object.
+     Not yet: postfix `++`/`--` on bit-fields (`bitAssign` keeps the
+     old value in a temporary of the block; it could be recomputed from
+     the scratch object for all but `_Bool`), stores through `->`,
+     bit-fields read through an lvalue that is not
      simple, `volatile` bit-fields, and the other temporaries (the
      pointer of `bitAssign` for a non-simple lvalue, `rval`'s for a
      multi-byte bit-field read through an lvalue with side effects,
