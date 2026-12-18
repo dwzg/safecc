@@ -114,7 +114,7 @@ theorem ltagDecl_some {σ σ1 : PEnv} {dcl : Ast.Decl}
       σ.defTagO dm (if u then .union else .struct) tag ms = some σ1 ∧
       ((ds = [] ∧ tag.isSome = true ∧ r = none) ∨
         (ds ≠ [] ∧ ∃ r', r = some r' ∧
-          ldecl dm σ1.stags (.decl [.suRef u (tagOf tag)] ds) = some r')) := by
+          ldecl dm σ1.ecs σ1.stags (.decl [.suRef u (tagOf tag)] ds) = some r')) := by
   unfold ltagDecl at h
   split at h
   · rename_i specs ds
@@ -216,8 +216,8 @@ type the declaration defines (§6.7.2.3p6). -/
 def LObjDecl (dm : DataModel) (σ : PEnv) (dcl : Ast.Decl) (σ1 : PEnv)
     (r : String × CType × Bool × Option Ast.Init × Bool) : Prop :=
   lprotoOf σ.stags dcl = none ∧
-    ((lfileDecl dm σ.stags dcl = some r ∧ σ1 = σ) ∨
-      (lfileDecl dm σ.stags dcl = none ∧ r.2.2.2.2 = false ∧
+    ((lfileDecl dm σ.ecs σ.stags dcl = some r ∧ σ1 = σ) ∨
+      (lfileDecl dm σ.ecs σ.stags dcl = none ∧ r.2.2.2.2 = false ∧
         ltagDecl dm σ dcl = some (σ1, some (r.1, r.2.1, r.2.2.1, r.2.2.2.1))))
 
 theorem LObjDecl.ids {σ σ1 : PEnv} {dcl : Ast.Decl} {r : String × CType × Bool × Option Ast.Init × Bool}
@@ -295,9 +295,9 @@ theorem lunitA_decl {σ : PEnv} {os : List (LObj × Bool)} {l : Nat} {dcl : Ast.
     (∃ σ1 x t c init ext σ2 os2, LObjDecl dm σ dcl σ1 (x, t, c, init, ext) ∧
       lobjDecl dm ptrs σ1 os x t c init ext = some (σ2, os2) ∧
       lunitA dm frame ptrs σ2 os2 rest = some (fs, os')) ∨
-    (∃ σ1, lprotoOf σ.stags dcl = none ∧ lfileDecl dm σ.stags dcl = none ∧
+    (∃ σ1, lprotoOf σ.stags dcl = none ∧ lfileDecl dm σ.ecs σ.stags dcl = none ∧
       ltagDecl dm σ dcl = some (σ1, none) ∧ lunitA dm frame ptrs σ1 os rest = some (fs, os')) ∨
-    (∃ σ1, lprotoOf σ.stags dcl = none ∧ lfileDecl dm σ.stags dcl = none ∧
+    (∃ σ1, lprotoOf σ.stags dcl = none ∧ lfileDecl dm σ.ecs σ.stags dcl = none ∧
       ltagDecl dm σ dcl = none ∧ lenumDecl dm σ dcl = some σ1 ∧
       (lenumDeclIds dcl).all (fun y => (σ.ids y).isNone) = true ∧
       lunitA dm frame ptrs σ1 os rest = some (fs, os')) := by

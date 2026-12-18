@@ -165,10 +165,11 @@ theorem lstmtOk_call (cl : String → List SV → Mem → Except Err (Option SV 
       litemsOk_call cl σ.enter items]
   | σ, .labeled _ b => by simp [lstmtOk, lstmtOk_call cl σ b]
   | σ, .default b => by simp [lstmtOk, lstmtOk_call cl σ b]
-  | σ, .case e b => by simp [lstmtOk, lstmtOk_call cl σ b]
+  | σ, .case e b => by simp [lstmtOk, lstmtOk_call cl σ b]; rfl
   | σ, .switch c b => by simp [lstmtOk, swKind, qty_call, lstmtOk_call cl σ b]
   | σ, .forDecl d c st b => by
     simp only [lstmtOk]
+    rw [show ({ σ with call := cl } : PEnv).ecs = σ.ecs from rfl]
     rw [show ({ σ with call := cl } : PEnv).enter = { σ.enter with call := cl } from rfl]
     split
     · rename_i x t k h
@@ -191,6 +192,7 @@ theorem litemsOk_call (cl : String → List SV → Mem → Except Err (Option SV
     rw [tagsS_withCall, lstmtOk_call cl σ s, litemsOk_call cl (tagsS dm σ s) rest]
   | σ, .decl _ d :: rest => by
     simp only [litemsOk]
+    rw [show ({ σ with call := cl } : PEnv).ecs = σ.ecs from rfl]
     split
     · rename_i x t c h
       rw [bind_call, litemsOk_call cl _ rest]
@@ -378,11 +380,11 @@ theorem elabDeclarator_parr {n : Nat} {t0 : CType} {c0 : Bool} {ptrs : List (Lis
     rcases sz with _ | e
     · simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h1
       exact h1.2.symm
-    · obtain ⟨v, hv, hv0⟩ : ∃ v, lsize dm e = some v ∧ 0 < v := by
+    · obtain ⟨v, hv, hv0⟩ : ∃ v, lsize dm (fun _ => none) e = some v ∧ 0 < v := by
         simpa [lparamSize, Option.any_eq_true] using hsz
       simp only [StateT.bind] at h1
       obtain ⟨⟨⟨k1, r2⟩, s3⟩, h3, h5⟩ := bind_ok.1 h1
-      obtain ⟨rfl, hr⟩ := sizeOk_lsize hs hdm e v _ _ _ _ hv h3
+      obtain ⟨rfl, hr⟩ := sizeOk_lsize0 hs hdm e v _ _ _ _ hv h3
       simp only at hr
       subst hr
       have hv' : ¬ (r2 ≤ 0) := by omega

@@ -138,12 +138,12 @@ identifier denotes it, with the type `declareObj` gives, the composite
 of the types of its declarations (§6.2.7p4); with an initializer, the
 object is in scope in it (§6.2.1p7), and the constant initializer
 (`staticInit`, §6.7.9p4) defines it (§6.9.2p1). -/
-theorem elabDecl_fileObj {st : String → Option (CompositeKind × String)}
+theorem elabDecl_fileObj {ec : String → Option Int} {st : String → Option (CompositeKind × String)}
     {specs specs' : List Ast.Spec} {ds : List Ast.InitDeclarator}
     {x : String} {t : CType} {c : Bool} {init : Option Ast.Init} {s0 s s' : Elab.St}
     {out : List Stmt} {stg : Option String} {lk : List (String × Ident × Bool)}
-    (hs : Sane dm) (hdm : s.dm = dm)
-    (hd : ldecl dm st (.decl specs' ds) = some (x, t, c, init))
+    (hs : Sane dm) (hia : IceAgrees dm (PEnv.ofEcs ec) s)
+    (hd : ldecl dm ec st (.decl specs' ds) = some (x, t, c, init))
     (hstg : stg = none ∨ stg = some "extern")
     (hsp : ∀ info s1, elabSpecs fuel specs s0 = .ok (info, s1) → s1 = s ∧
       ∀ ps t0 c0, lbaseP st specs' ps = some (t0, c0) →
@@ -186,7 +186,7 @@ theorem elabDecl_fileObj {st : String → Option (CompositeKind × String)}
   obtain ⟨rfl, rfl⟩ := h
   obtain ⟨⟨st', s4⟩, h4, h⟩ := bind_ok.1 h3
   obtain ⟨⟨di, s5⟩, h5, h4⟩ := bind_ok.1 h4
-  obtain ⟨rfl, rfl⟩ := elabDeclarator_ldirect (sizeOk_lsize hs hdm) hq
+  obtain ⟨rfl, rfl⟩ := elabDeclarator_ldirect (sizeOk_lsize hs hia) hq
     (by rw [ptrQ_fold _ _ _ hq]; exact hdd) h5
   rw [ptrQ_fold _ _ _ hq] at h4
   simp only [hc, hft, hT, hAR, Bool.false_eq_true, ↓reduceIte, Bool.or_self] at h4

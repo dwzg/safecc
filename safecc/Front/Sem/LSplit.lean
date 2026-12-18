@@ -93,8 +93,8 @@ theorem voidSpecs_single {specs : List Ast.Spec} (h : voidSpecs specs = true) :
   · rfl
   · cases h
 
-theorem ldecl_single {dm : DataModel} {st : String → Option (CompositeKind × String)}
-    {d : Ast.Decl} {r : String × CType × Bool × Option Ast.Init} (h : ldecl dm st d = some r) :
+theorem ldecl_single {dm : DataModel} {ec : String → Option Int} {st : String → Option (CompositeKind × String)}
+    {d : Ast.Decl} {r : String × CType × Bool × Option Ast.Init} (h : ldecl dm ec st d = some r) :
     declSingle d = true := by
   unfold ldecl at h
   split at h
@@ -166,10 +166,10 @@ theorem lprotoOf_single {st : String → Option (CompositeKind × String)} {d : 
     · cases h
   · cases h
 
-theorem ldecl_suRef_len {dm : DataModel} {st : String → Option (CompositeKind × String)}
+theorem ldecl_suRef_len {dm : DataModel} {ec : String → Option Int} {st : String → Option (CompositeKind × String)}
     {u : Bool} {x : String} {ds : List Ast.InitDeclarator}
     {r : String × CType × Bool × Option Ast.Init}
-    (h : ldecl dm st (.decl [.suRef u x] ds) = some r) : ds.length ≤ 1 := by
+    (h : ldecl dm ec st (.decl [.suRef u x] ds) = some r) : ds.length ≤ 1 := by
   have := ldecl_single h
   simp only [declSingle, Bool.and_eq_true, decide_eq_true_eq] at this
   exact this.1
@@ -313,9 +313,9 @@ theorem lfunDecl_single {dm : DataModel} {st : String → Option (CompositeKind 
       · cases h
   · cases h
 
-theorem lfileDecl_single {dm : DataModel} {st : String → Option (CompositeKind × String)}
+theorem lfileDecl_single {dm : DataModel} {ec : String → Option Int} {st : String → Option (CompositeKind × String)}
     {d : Ast.Decl} {r : String × CType × Bool × Option Ast.Init × Bool}
-    (h : lfileDecl dm st d = some r) : declSingle d = true := by
+    (h : lfileDecl dm ec st d = some r) : declSingle d = true := by
   unfold lfileDecl at h
   split at h
   · rename_i hd; exact ldecl_single hd

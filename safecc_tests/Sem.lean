@@ -708,10 +708,10 @@ theorem lblk {m : Mem} {items : List Ast.BlockItem} {t : Option Tgt} {r : LRes}
 -- §6.8.4.2p1: the controlling expression has integer type
 #guard !lstmtOk dm σp (.switch p .break)
 -- §6.8.4.2p3: the labels of a nested `switch` are its own
-#guard hasL dm (.case .int 10) (.compound [.stmt 1 (.case (c 10) .break)])
-#guard !hasL dm (.case .int 10) (.compound [.stmt 1 (.switch a (.case (c 10) .break))])
+#guard hasL dm (fun _ => none) (.case .int 10) (.compound [.stmt 1 (.case (c 10) .break)])
+#guard !hasL dm (fun _ => none) (.case .int 10) (.compound [.stmt 1 (.switch a (.case (c 10) .break))])
 -- but its ordinary labels are not (§6.8.6.1p1)
-#guard hasL dm (.named "L") (.compound [.stmt 1 (.switch a (.labeled "L" .break))])
+#guard hasL dm (fun _ => none) (.named "L") (.compound [.stmt 1 (.switch a (.labeled "L" .break))])
 -- §6.8.4.2p4: control jumps to `case 10`, falls through to `case 20`, and
 -- `break` ends the `switch` (§6.8.6.3p2)
 #guard (readInt dm (pset1 (pclr sm.1)) .int arr.2.1,
@@ -762,32 +762,32 @@ def dcl (specs : List Ast.Spec) (ptrs : List (List String)) (x : String) : Ast.D
   .decl specs [⟨.mk ptrs (.ident x), none⟩]
 
 -- §6.7.2p2: the type specifiers name a type in any order
-#guard (ldecl dm (fun _ => none) (dcl [.prim "long", .prim "unsigned", .prim "int"] [] "x")).map
+#guard (ldecl dm (fun _ => none) (fun _ => none) (dcl [.prim "long", .prim "unsigned", .prim "int"] [] "x")).map
   (·.2.1)
   == some (.int .ulong)
-#guard (ldecl dm (fun _ => none) (dcl [.prim "int", .qual "const", .prim "short"] [] "x")).map
+#guard (ldecl dm (fun _ => none) (fun _ => none) (dcl [.prim "int", .qual "const", .prim "short"] [] "x")).map
   (·.2.2.1)
   == some true
-#guard ldecl dm (fun _ => none) (dcl [.prim "long", .prim "long", .prim "long"] [] "x") |>.isNone
-#guard ldecl dm (fun _ => none) (dcl [.prim "signed", .prim "unsigned"] [] "x") |>.isNone
+#guard ldecl dm (fun _ => none) (fun _ => none) (dcl [.prim "long", .prim "long", .prim "long"] [] "x") |>.isNone
+#guard ldecl dm (fun _ => none) (fun _ => none) (dcl [.prim "signed", .prim "unsigned"] [] "x") |>.isNone
 -- §6.7.6.1p1: `const int *const *p` is a pointer to a `const` pointer to
 -- `const int`, and is not `const`
-#guard (ldecl dm (fun _ => none) (dcl [.qual "const", .prim "int"] [["const"], []] "p")).map (·.2.1)
+#guard (ldecl dm (fun _ => none) (fun _ => none) (dcl [.qual "const", .prim "int"] [["const"], []] "p")).map (·.2.1)
   == some (.pointer { const := true } (.pointer { const := true } (.int .int)))
-#guard (ldecl dm (fun _ => none) (dcl [.qual "const", .prim "int"] [["const"], []] "p")).map
+#guard (ldecl dm (fun _ => none) (fun _ => none) (dcl [.qual "const", .prim "int"] [["const"], []] "p")).map
   (·.2.2.1) == some false
 -- §6.7.2.3p7: `struct S` names the structure type the tag `S` in scope
 -- declares, `const` or not; a tag of a union is not a structure tag
 -- (§6.7.2.3p2), and a tag not in scope is not of the fragment
-#guard (ldecl dm (fun t => if t = "S" then some (.struct, "S.1") else none)
+#guard (ldecl dm (fun _ => none) (fun t => if t = "S" then some (.struct, "S.1") else none)
   (dcl [.qual "const", .suRef false "S"] [] "x")).map (·.2.1) == some (.composite .struct "S.1")
-#guard (ldecl dm (fun t => if t = "S" then some (.struct, "S.1") else none)
+#guard (ldecl dm (fun _ => none) (fun t => if t = "S" then some (.struct, "S.1") else none)
   (dcl [.suRef false "S", .qual "const"] [[]] "p")).map (·.2.1)
   == some (.pointer { const := true } (.composite .struct "S.1"))
-#guard ldecl dm (fun t => if t = "S" then some (.struct, "S.1") else none)
+#guard ldecl dm (fun _ => none) (fun t => if t = "S" then some (.struct, "S.1") else none)
   (dcl [.suRef true "S"] [] "x") |>.isNone
-#guard ldecl dm (fun _ => none) (dcl [.suRef false "S"] [] "x") |>.isNone
-#guard ldecl dm (fun t => if t = "S" then some (.struct, "S.1") else none)
+#guard ldecl dm (fun _ => none) (fun _ => none) (dcl [.suRef false "S"] [] "x") |>.isNone
+#guard ldecl dm (fun _ => none) (fun t => if t = "S" then some (.struct, "S.1") else none)
   (dcl [.suRef false "S", .prim "int"] [] "x") |>.isNone
 
 -- §6.2.4p6: a block allocates its objects as it is entered, an object
@@ -1269,7 +1269,7 @@ def atF (f : String) (i : Ast.Init) : Ast.InitItem := .mk [.field f] i
 of each and the value of its expression, in order. -/
 def leavesOf (t : CType) (i : Ast.Init) : Option (List (Nat × Option Int)) :=
   (lobj dm σp.tags (lok dm σp) lfuel t 0 [] i).map
-    (·.filterMap fun l => if l.pk.isNone then some (l.off, caseVal dm l.e) else none)
+    (·.filterMap fun l => if l.pk.isNone then some (l.off, caseVal dm (fun _ => none) l.e) else none)
 
 /-- The value of `e` after the object of type `t` at `q` is initialized
 with `i` (`linitI`), from the memory `sm`. -/
@@ -2082,10 +2082,10 @@ example (ctx : Ctx Stmt) (env : C.Env) (hc : ctx.dm = DataModel.lp64) {lv : Expr
 
 -- the value of an integer constant expression (`caseVal`), and the size of
 -- an array (`lsize`), an integer constant as before
-#guard lsize dm (bin .mul (c 2) (c 3)) == some 6 && lsize dm (c 4) == some 4
-#guard caseVal dm (cast (tn ["char"]) (c 300)) == some 44
-#guard caseVal dm (neg (c 1)) == some (-1)
-#guard caseVal dm (bin .div (c 1) (c 0)) == none && caseVal dm (.comma (c 1) (c 2)) == none
+#guard lsize dm (fun _ => none) (bin .mul (c 2) (c 3)) == some 6 && lsize dm (fun _ => none) (c 4) == some 4
+#guard caseVal dm (fun _ => none) (cast (tn ["char"]) (c 300)) == some 44
+#guard caseVal dm (fun _ => none) (neg (c 1)) == some (-1)
+#guard caseVal dm (fun _ => none) (bin .div (c 1) (c 0)) == none && caseVal dm (fun _ => none) (.comma (c 1) (c 2)) == none
 -- the size of an array (§6.7.6.2p1), at file scope and in a block
 #guard lobjsOf "int a[2*3]; int main(void) { int b[4-1] = {1, 2, 3}; return b[2] - 3 + a[5]; }"
   == some [("a", false)]
@@ -2127,7 +2127,7 @@ example (ctx : Ctx Stmt) (env : C.Env) (hc : ctx.dm = DataModel.lp64) {lv : Expr
 /-- The theorem applies in any scope: `elabICE` gives the value of an
 integer constant expression of the fragment, with the state unchanged. -/
 example (n : Nat) (e : Ast.Expr) (s s' : Elab.St) (hd : s.dm = dm) {w : Int} {p : IntKind × Int}
-    (hw : caseVal dm e = some w) (he : Elab.elabICE n e "e" s = .ok (p, s')) :
+    (hw : caseVal dm (fun _ => none) e = some w) (he : Elab.elabICE n e "e" s = .ok (p, s')) :
     p.2 = w ∧ s' = s :=
   elabICE_caseVal psane_lp64.sane hw hd he
 
@@ -2676,9 +2676,54 @@ def ltysOf (src : String) : Option (List CType) :=
   return r + A; }" == some 9
 #guard lunitOf "int f(int A) { enum { B = 3 }; return A + B; } int main(void) { return f(1); }"
   == some ["f", "main"]
--- not yet of the fragment: an enumeration constant in a `case` label or
--- the size of an array, a tag, an object of an enumerated type
-#guard lunitOf "int main(void) { enum { A }; switch (0) { case A: return 1; } return 0; }" == none
+-- in a `case` label, an integer constant expression (§6.6p6, §6.8.4.2p3)
+#guard lunitOf "int main(void) { enum { A }; switch (0) { case A: return 1; } return 0; }"
+  == some ["main"]
+#guard coreRun "int main(void) { enum { A }; switch (0) { case A: return 1; } return 0; }"
+  == some 1
+#guard lunitOf "enum { A = 1, B }; int f(int x) { switch (x) { case A: return 10;
+  case B + 1: return 30; default: return 0; } } int main(void) { return f(3); }"
+  == some ["f", "main"]
+#guard coreRun "enum { A = 1, B }; int f(int x) { switch (x) { case A: return 10;
+  case B + 1: return 30; default: return 0; } } int main(void) { return f(3); }" == some 30
+-- declared in the body of the `switch`, before the label (§6.2.1p7)
+#guard lunitOf "int main(void) { switch (2) { enum { A, B, C }; case C: return 5; } return 0; }"
+  == some ["main"]
+#guard coreRun "int main(void) { switch (2) { enum { A, B, C }; case C: return 5; } return 0; }"
+  == some 5
+-- an object that hides the enumeration constant: not a constant (§6.2.1p4)
+#guard lunitOf "enum { A }; int main(void) { switch (0) { int A; case A: return 1; } return 0; }"
+  == none
+-- the label of a `switch` with the enumeration constants of its scope
+#guard hasLI Target.rv64.dataModel (fun _ => none) (.case .int 3)
+  [.decl 0 (.decl [.enum none [.mk "A" (some (.const (.int 3 .int)))] false] []),
+   .stmt 0 (.case (.ident "A") (.expr none))]
+#guard !hasLI Target.rv64.dataModel (fun x => if x = "A" then some 3 else none) (.case .int 3)
+  [.decl 0 (.decl [.prim "int"] [⟨.mk [] (.ident "A"), none⟩]),
+   .stmt 0 (.case (.ident "A") (.expr none))]
+-- in the size of an array (§6.7.6.2p1, §6.6p6), at file scope and in a block
+#guard lunitOf "int g[3]; int main(void) { g[2] = 4; return g[2]; }" == some ["main"]
+#guard lunitOf "enum { N = 3 }; int g[N]; int main(void) { g[2] = 4; return g[2]; }" == some ["main"]
+#guard coreRun "enum { N = 3 }; int g[N]; int main(void) { g[2] = 4; return g[2]; }" == some 4
+#guard lunitOf "int main(void) { enum { N = 2 }; int a[N + 1]; a[2] = 5; return a[2]; }"
+  == some ["main"]
+#guard coreRun "int main(void) { enum { N = 2 }; int a[N + 1]; a[2] = 5; return a[2]; }"
+  == some 5
+#guard lunitOf "enum { N = 2 }; int main(void) { int a[N]; a[1] = 1; { enum { N = 4 }; int b[N];
+  b[3] = 2; return a[1] + b[3]; } }" == some ["main"]
+#guard coreRun "enum { N = 2 }; int main(void) { int a[N]; a[1] = 1; { enum { N = 4 }; int b[N];
+  b[3] = 2; return a[1] + b[3]; } }" == some 3
+-- an object that hides the enumeration constant: not a constant (§6.2.1p4)
+#guard lunitOf "enum { N = 2 }; int main(void) { int N = 1; int a[N]; return 0; }" == none
+-- the types the block allocates follow the enumeration constants in scope
+#guard blockTys Target.rv64.dataModel PEnv.noIds
+  [.decl 0 (.decl [.enum none [.mk "N" (some (.const (.int 3 .int)))] false] []),
+   .decl 0 (.decl [.prim "int"] [⟨.mk [] (.array (.ident "a") [] (some (.ident "N"))), none⟩])]
+  == [.array (.int .int) 3]
+-- not yet of the fragment: an enumeration constant in the size of an
+-- array declared with the definition of a structure type in a block, a
+-- tag, an object of an enumerated type
+#guard lunitOf "int main(void) { enum { N = 2 }; struct S { int x; } a[N]; return 0; }" == none
 #guard lunitOf "enum E { A }; int main(void) { return A; }" == none
 
 end SemTests

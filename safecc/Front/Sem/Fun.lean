@@ -83,7 +83,7 @@ structure LProg where
 greater than zero. -/
 def lparamSize (dm : DataModel) : Option Ast.Expr → Bool
   | none => true
-  | some e => (lsize dm e).any (0 < ·)
+  | some e => (lsize dm (fun _ => none) e).any (0 < ·)
 
 /-- A parameter declaration of a function definition of the fragment
 (§6.7.6.3, §6.9.1p5): declaration specifiers that name a type
@@ -575,7 +575,8 @@ def ltagDecl (dm : DataModel) (σ : PEnv) :
     | some (u, tag, ms) =>
       match σ.defTagO dm (if u then .union else .struct) tag ms, ds with
       | some σ1, [] => if tag.isSome then some (σ1, none) else none
-      | some σ1, _ => (ldecl dm σ1.stags (.decl [.suRef u (tagOf tag)] ds)).map fun r => (σ1, some r)
+      | some σ1, _ =>
+        (ldecl dm σ1.ecs σ1.stags (.decl [.suRef u (tagOf tag)] ds)).map fun r => (σ1, some r)
       | none, _ => none
     | none => none
   | _ => none
@@ -592,14 +593,15 @@ one with `extern` first and no initializer (§6.7.1, §6.9.2p1, p2), which
 is then no definition. Its identifier, type, whether it is
 `const`-qualified, its initializer, and whether it is declared with
 `extern`. -/
-def lfileDecl (st : String → Option (CompositeKind × String)) (dcl : Ast.Decl) :
+def lfileDecl (ec : String → Option Int) (st : String → Option (CompositeKind × String))
+    (dcl : Ast.Decl) :
     Option (String × CType × Bool × Option Ast.Init × Bool) :=
-  match ldecl dm st dcl with
+  match ldecl dm ec st dcl with
   | some (x, t, c, init) => some (x, t, c, init, false)
   | none =>
     match lextern dcl with
     | some d =>
-      match ldecl dm st d with
+      match ldecl dm ec st d with
       | some (x, t, c, none) => some (x, t, c, none, true)
       | _ => none
     | none => none
@@ -767,7 +769,7 @@ def lunitA (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer)
       else if ldeclared σ x ret tys then lunitA dm frame ptrs σ os rest
       else none
     | none =>
-      match lfileDecl dm σ.stags dcl with
+      match lfileDecl dm σ.ecs σ.stags dcl with
       | some (x, t, c, init, ext) =>
         match lobjDecl dm ptrs σ os x t c init ext with
         | some (σ1, os1) => lunitA dm frame ptrs σ1 os1 rest

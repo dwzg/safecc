@@ -188,9 +188,9 @@ theorem autoStores_arr {e : CType} {c' : Bool} {lv : Expr} {leaves : List Leaf} 
   rw [show completeArray (.array e 0) N = .array e N from rfl, this]
 
 /-- `isFunc` of a declared type of the fragment. -/
-theorem isFunc_ldirect {t0 t : CType} {c0 : Bool} {ptrs : List (List String)}
+theorem isFunc_ldirect {ec : String → Option Int} {t0 t : CType} {c0 : Bool} {ptrs : List (List String)}
     {dd : Ast.DirectDecl} {x : String} (h0 : isFunc t0 = false)
-    (h : ldirect (lsize dm) (ptrDecl (t0, c0) ptrs).1 dd = some (x, t)) : isFunc t = false := by
+    (h : ldirect (lsize dm ec) (ptrDecl (t0, c0) ptrs).1 dd = some (x, t)) : isFunc t = false := by
   rcases ldirect_cases dd h with ⟨-, rfl⟩ | ⟨e, n, rfl⟩
   · cases ptrs with
     | nil => exact h0

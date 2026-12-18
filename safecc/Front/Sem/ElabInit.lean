@@ -597,7 +597,7 @@ theorem memberPath_direct {s : Elab.St} {k : CompositeKind} {tag f : String} {fs
 
 /-- The constant of a `case` label or of an array designator of the
 fragment (§6.6p6), as the elaborator finds it (`elabICE_caseVal`). -/
-theorem elabICE_const (hs : Sane dm) {e : Ast.Expr} {w : Int} (hw : caseVal dm e = some w)
+theorem elabICE_const (hs : Sane dm) {e : Ast.Expr} {w : Int} (hw : caseVal dm (fun _ => none) e = some w)
     {n : Nat} {what : String} {s s' : Elab.St} {p : IntKind × Int} (hd : s.dm = dm)
     (h : elabICE n e what s = .ok (p, s')) : p.2 = w ∧ s' = s :=
   elabICE_caseVal hs hw hd h

@@ -448,17 +448,52 @@ theorem elabICE_ice (hs : Sane dm) {e : Ast.Expr} {n : Nat} {what : String} {s s
   obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h5
   exact ⟨rfl, rfl, rfl⟩
 
+/-- The enumeration constants of `σ` alone (`PEnv.ofEcs`) agree with the
+elaborator's state where `σ` does. -/
+theorem IceAgrees.ofEcs {s : Elab.St} (h : IceAgrees dm σ s) : IceAgrees dm (PEnv.ofEcs σ.ecs) s :=
+  ⟨h.dm, fun x v hx => h.enum x v (by
+      simp only [PEnv.ofEcs, PEnv.ecs, Option.map_eq_some_iff] at hx
+      obtain ⟨w, hw, hv⟩ := hx
+      cases hv
+      unfold enumOf at hw
+      split at hw <;> simp_all),
+    fun _ _ _ h => by simp [PEnv.ofEcs] at h⟩
+
+/-- Without enumeration constants, the state need only have the data
+model. -/
+theorem IceAgrees.noEcs {s : Elab.St} (h : s.dm = dm) : IceAgrees dm (PEnv.ofEcs fun _ => none) s :=
+  ⟨h, fun _ _ h => by simp [PEnv.ofEcs] at h, fun _ _ _ h => by simp [PEnv.ofEcs] at h⟩
+
+theorem enumOf_map (o : Option Int) : enumOf (o.map PDen.enumC) = o := by
+  cases o <;> rfl
+
+/-- The constants of `case` labels, array sizes and designators with the
+enumeration constants of `σ` in scope are those of the integer constant
+expressions in `σ` (§6.6p6). -/
+theorem caseVal_ecs (e : Ast.Expr) : caseVal dm σ.ecs e = (iceVal dm σ e).map (·.2) := by
+  unfold caseVal
+  rw [iceVal_congrE dm σ (fun x => by simp only [PEnv.ofEcs, enumOf_map]; rfl) e]
+
 /-- **The constants of the fragment as the elaborator folds them**: the
 constant of a `case` label (§6.8.4.2p3), an array designator (§6.7.9p6)
-and the size of an array (§6.7.6.2p1) of the fragment (`caseVal`) are
-what `elabICE` gives, in any scope, and its state is unchanged. -/
-theorem elabICE_caseVal (hs : Sane dm) {e : Ast.Expr} {w : Int} (hw : caseVal dm e = some w)
-    {n : Nat} {what : String} {s s' : Elab.St} {p : IntKind × Int} (hd : s.dm = dm)
+and the size of an array (§6.7.6.2p1) of the fragment (`caseVal`), with
+the enumeration constants `ec` in scope, are what `elabICE` gives where
+the elaborator has them, in any scope, and its state is unchanged. -/
+theorem elabICE_caseValE (hs : Sane dm) {ec : String → Option Int} {e : Ast.Expr} {w : Int}
+    (hw : caseVal dm ec e = some w) {n : Nat} {what : String} {s s' : Elab.St}
+    {p : IntKind × Int} (ha : IceAgrees dm (PEnv.ofEcs ec) s)
     (h : elabICE n e what s = .ok (p, s')) : p.2 = w ∧ s' = s := by
   obtain ⟨⟨k, x⟩, hi, rfl⟩ := Option.map_eq_some_iff.1 hw
   obtain ⟨k', x'⟩ := p
-  obtain ⟨rfl, -, rfl⟩ := elabICE_ice hs (IceAgrees.noIds hd) hi h
+  obtain ⟨rfl, -, rfl⟩ := elabICE_ice hs ha hi h
   exact ⟨rfl, rfl⟩
+
+/-- `elabICE_caseValE` without enumeration constants. -/
+theorem elabICE_caseVal (hs : Sane dm) {e : Ast.Expr} {w : Int}
+    (hw : caseVal dm (fun _ => none) e = some w)
+    {n : Nat} {what : String} {s s' : Elab.St} {p : IntKind × Int} (hd : s.dm = dm)
+    (h : elabICE n e what s = .ok (p, s')) : p.2 = w ∧ s' = s :=
+  elabICE_caseValE hs hw (IceAgrees.noEcs hd) h
 
 /-- A function that gives the sizes of array declarators (`ldirect`) as
 `elabICE` gives them in the state `s`, which it leaves unchanged. -/
@@ -520,15 +555,21 @@ theorem sizeOk_lit (s : Elab.St) : SizeOk litSize s :=
 
 /-- The sizes of the array declarators of a declaration of the fragment
 (`lsize`) are those the elaborator gives them. -/
-theorem sizeOk_lsize (hs : Sane dm) {s : Elab.St} (hd : s.dm = dm) : SizeOk (lsize dm) s := by
+theorem sizeOk_lsize (hs : Sane dm) {ec : String → Option Int} {s : Elab.St}
+    (ha : IceAgrees dm (PEnv.ofEcs ec) s) : SizeOk (lsize dm ec) s := by
   intro e v n what p s' hv h
   unfold lsize at hv
   rcases hl : litSize e with _ | y <;> rw [hl] at hv
-  · obtain ⟨h1, h2⟩ := elabICE_caseVal hs hv hd h
+  · obtain ⟨h1, h2⟩ := elabICE_caseValE hs hv ha h
     exact ⟨h2, h1⟩
   · simp only [Option.some_or, Option.some.injEq] at hv
     subst hv
     exact elabICE_litSize hl h
+
+/-- `sizeOk_lsize` without enumeration constants. -/
+theorem sizeOk_lsize0 (hs : Sane dm) {s : Elab.St} (hd : s.dm = dm) :
+    SizeOk (lsize dm fun _ => none) s :=
+  sizeOk_lsize hs (IceAgrees.noEcs hd)
 
 theorem isVoidPtr_ne {q : Quals} {p : CType} (h : ¬CType.pointer q p = .pointer {} .void) :
     (isVoidPtr (.pointer q p) && q == {}) = false := by
