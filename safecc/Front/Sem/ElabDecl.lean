@@ -1266,6 +1266,46 @@ theorem PEnv.erase_bind_obj (σ : PEnv) (x : String) (t : CType) (c : Bool) (p :
   funext y
   split <;> rfl
 
+theorem PEnv.erase_bindD (σ : PEnv) (x : String) (d : PDen) :
+    (σ.bind x d).erase = σ.erase.bind x d.erase := by
+  simp only [PEnv.erase, PEnv.bind]
+  congr 1
+  funext y
+  split <;> rfl
+
+theorem PEnv.erase_erase (σ : PEnv) : σ.erase.erase = σ.erase := by
+  simp only [PEnv.erase, Option.map_map, Function.comp_def, PDen.erase_erase]
+
+theorem enumOf_erase (o : Option PDen) : enumOf (o.map PDen.erase) = enumOf o := by
+  rcases o with _ | d
+  · rfl
+  · cases d <;> rfl
+
+/-- The enumeration constants an enumeration declares do not depend on
+where the objects in scope are. -/
+theorem lenumerators_erase : ∀ (σ τ : PEnv) (items : List Ast.Enumerator) (n : Int),
+    τ.erase = σ.erase →
+    (lenumerators dm τ items n).map PEnv.erase = (lenumerators dm σ items n).map PEnv.erase
+  | σ, τ, [], n, h => by simp [lenumerators, h]
+  | σ, τ, .mk x v :: rest, n, h => by
+    have hi : ∀ e, iceVal dm τ e = iceVal dm σ e := fun e => by
+      refine iceVal_congr dm σ (fun y => ?_) (by simpa using congrArg PEnv.stags h) e
+      have := congrArg (fun ρ : PEnv => enumOf (ρ.ids y)) h
+      simpa [enumOf_erase] using this
+    simp only [lenumerators, hi]
+    split
+    · split
+      · exact lenumerators_erase _ _ rest _ (by rw [PEnv.erase_bindD, PEnv.erase_bindD, h])
+      · rfl
+    · rfl
+
+theorem lenumDecl_erase (σ τ : PEnv) (d : Ast.Decl) (h : τ.erase = σ.erase) :
+    (lenumDecl dm τ d).map PEnv.erase = (lenumDecl dm σ d).map PEnv.erase := by
+  unfold lenumDecl
+  split
+  · exact lenumerators_erase σ τ _ 0 h
+  · rfl
+
 theorem PEnv.withTy_erase (σ τ : PEnv) : (σ.withTy τ).erase = σ.erase.withTy τ := rfl
 
 theorem PEnv.erase_enter (σ : PEnv) : σ.erase.enter = σ.enter.erase := rfl
@@ -1371,7 +1411,12 @@ theorem litemsOk_erase : ∀ (σ : PEnv) (items : List Ast.BlockItem),
     · rename_i hn
       rw [ltagItem_erase]
       rcases ltagItem dm σ d with _ | ⟨σ1, _ | ⟨x, t, c, _ | e⟩⟩
-      · rfl
+      · have e := lenumDecl_erase (dm := dm) σ σ.erase d (PEnv.erase_erase σ)
+        simp only [Option.map_none]
+        rcases h1 : lenumDecl dm σ.erase d with _ | σ1' <;>
+          rcases h2 : lenumDecl dm σ d with _ | σ1 <;> simp only [h1, h2, Option.map_none,
+            Option.map_some, reduceCtorEq, Option.some.injEq] at e ⊢
+        rw [← litemsOk_erase σ1' rest, e, litemsOk_erase σ1 rest]
       · exact litemsOk_erase σ1 rest
       · simp only [Option.map_some]
         rw [ldeclOk_erase, PEnv.erase_tags, ← litemsOk_erase (σ1.erase.bind x (.obj t c default)) rest,

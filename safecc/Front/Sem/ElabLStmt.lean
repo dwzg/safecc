@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Sem.ElabTagBase
+import safecc.Front.Sem.ElabEnum
 
 /-!
 # The elaborator on `switch`, labels, `goto` and `return`
@@ -990,6 +991,8 @@ theorem LItems.hasTgt : ∀ {σ ps m items t r}, LItems dm σ ps m items t r →
     simp [hasLI, LItemsRun.hasTgt h _ e]
   | _, _, _, _, _, _, .tagDef _ h, _, e => by
     have := LItems.hasTgt h _ e; simpa [hasLI] using this
+  | _, _, _, _, _, _, .enumD _ h, _, e => by
+    simp [hasLI, LItemsRun.hasTgt h _ e]
 
 theorem LItemsRun.hasTgt : ∀ {σ ps m items t r}, LItemsRun dm σ ps m items t r → ∀ g, t = some g →
     hasLI dm g items = true
@@ -1079,6 +1082,7 @@ theorem agreeL_items_decl (hcd : ctx.dm = dm) (hct : TExt σ.tags ctx.tenv) {k :
     cases hr with
     | fwd _ => simp [ldecl_nil] at hd
     | tagDef _ _ => simp [ldecl_su] at hd
+    | enumD _ _ => simp [ldecl_nil] at hd
     | decl hd' hu hb =>
       rw [hd] at hd'
       simp only [Option.some.injEq, Prod.mk.injEq] at hd'
@@ -1126,6 +1130,7 @@ theorem agreeL_items_decl1 (hcd : ctx.dm = dm) (hct : TExt σ.tags ctx.tenv) {k 
   cases hr with
   | fwd _ => simp [ldecl_nil] at hd
   | tagDef _ _ => simp [ldecl_su] at hd
+  | enumD _ _ => simp [ldecl_nil] at hd
   | decl hd' hu hb =>
     rw [hd] at hd'
     simp only [Option.some.injEq, Prod.mk.injEq] at hd'
@@ -1223,6 +1228,23 @@ theorem agreeL_items_tagDef {k : IntKind} {cr : Stmt} {l : Nat} {rest : List Ast
     fun t hk => by rw [h.lab t hk]; rfl, h.caseIn⟩
 
 end
+
+/-- A declaration of enumeration constants in a block (§6.7.2.2), then
+the block items `rest`: the core statement of `rest`, in which the
+enumerators denote their constants (§6.2.1p7). -/
+theorem agreeL_items_enum {k : IntKind} {cr : Stmt} {l : Nat} {items : List Ast.Enumerator}
+    {c : Bool} {rest : List Ast.BlockItem} {σ1 : PEnv} (he : lenumerators dm σ items 0 = some σ1)
+    (h : AgreeLI dm σ1 ps k ctx env cr rest) :
+    AgreeLI dm σ ps k ctx env cr (.decl l (.decl [.enum none items c] []) :: rest) := by
+  have H : ∀ {m t r}, LItems dm σ ps m (.decl l (.decl [.enum none items c] []) :: rest) t r →
+      LItemsRun dm σ1 ps m rest t r := by
+    intro m t r h0
+    cases h0 with
+    | enumD he' h1 => rw [he] at he'; cases he'; exact h1
+    | decl hd _ _ | declErr hd _ | declI hd _ _ | declIErr hd _ | declL hd _ =>
+      simp [ldecl_nil] at hd
+  exact ⟨fun m t r hm hr hk hf => h.fwd m t r hm (itemsRun_tag H hr) hk hf,
+    fun t hk => by rw [h.lab t hk]; rfl, h.caseIn⟩
 
 /-! ## Initializers -/
 
@@ -1371,6 +1393,7 @@ theorem agreeL_items_init {k : IntKind} {cr : Stmt} {cs : Stmt}
     cases hr with
     | fwd _ => simp [ldecl_nil] at hd
     | tagDef _ _ => simp [ldecl_su] at hd
+    | enumD _ _ => simp [ldecl_nil] at hd
     | decl hd' _ _ => simp [hd] at hd'
     | declErr hd' _ => simp [hd] at hd'
     | declI hd' hu hb =>
@@ -1415,6 +1438,7 @@ theorem agreeL_items_init1 {k : IntKind} {cs : Stmt}
   cases hr with
   | fwd _ => simp [ldecl_nil] at hd
   | tagDef _ _ => simp [ldecl_su] at hd
+  | enumD _ _ => simp [ldecl_nil] at hd
   | decl hd' _ _ => simp [hd] at hd'
   | declErr hd' _ => simp [hd] at hd'
   | declI hd' hu hb =>
@@ -2511,6 +2535,49 @@ theorem PAgrees.rebind {s : Elab.St} (h : PAgrees dm σ s ctx env) {x : String} 
   · show ∃ core p, (bindIds s.ids x b).findSome? (·.lookup y) = _ ∧ _
     rw [key]; exact h.fn y g r ps hy
   · exact h.fnps y g r ps hy
+
+/-- The agreement of scopes after an identifier is declared an
+enumeration constant of the value `v` (§6.7.2.2p3), in the innermost
+scope of the elaborator (§6.2.1p4). -/
+theorem PAgrees.bindEnum {s : Elab.St} (h : PAgrees dm σ s ctx env) (x : String) (v : Int) :
+    PAgrees dm (σ.bind x (.enumC v)) { s with ids := bindIds s.ids x (.enumConst v) } ctx env := by
+  have hb : (σ.bind x (.enumC v)).ids = fun y => if y = x then some (.enumC v) else σ.ids y := rfl
+  refine ⟨h.dm, h.guard, fun y t c p hy => ?_, fun y w hy => ?_, h.tenv, h.ctenv, h.pos,
+    h.noAnon, h.bits, h.bitsOk, h.bitsIn, h.noFlex, h.quals, h.ret, fun y t c p hy => ?_, ?_, h.stag,
+    h.lay, fun y g r ps hy => ?_, fun y g r ps hy => ?_, h.cnt, h.comps, h.impl, h.complete, h.qdef⟩
+  · simp only [findSome_bindIds h.scope]
+    rw [hb] at hy
+    by_cases hyx : y = x
+    · simp [hyx] at hy
+    · simp only [hyx, ↓reduceIte] at hy ⊢
+      exact h.obj y t c p hy
+  · simp only [findSome_bindIds h.scope]
+    rw [hb] at hy
+    by_cases hyx : y = x
+    · simp only [hyx, ↓reduceIte, Option.some.injEq, PDen.enumC.injEq] at hy ⊢
+      rw [hy]
+    · simp only [hyx, ↓reduceIte] at hy ⊢
+      exact h.enum y w hy
+  · simp only [findSome_bindIds h.scope]
+    rw [hb] at hy
+    by_cases hyx : y = x
+    · simp [hyx] at hy
+    · simp only [hyx, ↓reduceIte] at hy ⊢
+      exact h.taken y t c p hy
+  · cases hs : s.ids with
+    | nil => exact absurd hs h.scope
+    | cons f fs => simp [bindIds]
+  · simp only [findSome_bindIds h.scope]
+    rw [hb] at hy
+    by_cases hyx : y = x
+    · simp [hyx] at hy
+    · simp only [hyx, ↓reduceIte] at hy ⊢
+      exact h.fn y g r ps hy
+  · rw [hb] at hy
+    by_cases hyx : y = x
+    · simp [hyx] at hy
+    · simp only [hyx, ↓reduceIte] at hy
+      exact h.fnps y g r ps hy
 
 /-- The agreement of scopes after the identifier of an object is bound
 again to it, with the type its initializer completes (§6.7.9p22): it
@@ -3858,13 +3925,13 @@ theorem itemsC_tagDef (hs : PSane dm) (hc : ctx.dm = dm) {l : Nat} {u : Bool} {x
     (hq : ItemsH dm ctx rest q bs) (heq2 : q s2 = .ok (cr, s3)) :
     ItemsC dm ctx σ (.decl l (.decl [.su u (some x) members] ds) :: rest) s (out ++ cr) s3 B bs := by
   rcases hdb : σ.defBlock dm (if u then .union else .struct) x members with _ | σ1
-  · simp [litemsOk, ldecl_su, ltagItem, hdb] at hok
+  · simp [litemsOk, lenumDecl, ldecl_su, ltagItem, hdb] at hok
   have htI : tagsI dm σ (.decl l (.decl [.su u (some x) members] ds) :: rest) = tagsI dm σ1 rest := by
     cases ds with
     | nil => simp [tagsI, tagsD, ltagItem, hdb]
     | cons d ds' =>
       rcases hd : ldecl dm σ1.stags (.decl [.suRef u x] (d :: ds')) with _ | r
-      · simp [litemsOk, ldecl_su, ltagItem, hdb, hd] at hok
+      · simp [litemsOk, lenumDecl, ldecl_su, ltagItem, hdb, hd] at hok
       · simp [tagsI, tagsD, ltagItem, hdb, hd]
   rw [htI] at htx
   obtain ⟨info, S1, h1, h2⟩ := elabDecl_suDef hl2 heq
@@ -3898,7 +3965,7 @@ theorem itemsC_tagDef (hs : PSane dm) (hc : ctx.dm = dm) {l : Nat} {u : Bool} {x
         (ldecl dm σ1.stags (.decl [.suRef u x] (d :: ds'))).map (fun r => (σ1, some r)) := by
       simp [ltagItem, hdb]
     rcases hd : ldecl dm σ1.stags (.decl [.suRef u x] (d :: ds')) with _ | ⟨x', t, c', i⟩
-    · simp [litemsOk, ldecl_su, e, hd] at hok
+    · simp [litemsOk, lenumDecl, ldecl_su, e, hd] at hok
     have hok' : litemsOk dm σ1 (.decl l (.decl [.suRef u x] (d :: ds')) :: rest) = true := by
       simp only [litemsOk, ldecl_su, e, hd, Option.map_some] at hok
       simp only [litemsOk, hd]
@@ -3921,6 +3988,73 @@ theorem itemsC_tagDef (hs : PSane dm) (hc : ctx.dm = dm) {l : Nat} {u : Bool} {x
       by rw [hbT]; exact hD, hn, hfr D hf, hu,
       fun env' ps ha' hpe => agreeL_items_tagDef hdb ?_⟩
     exact (hag env' ps (hA env' ha') hpe).retop htop
+
+/-- A declaration of enumeration constants in a block (§6.7.2.2), then
+the block items `rest`, which the elaborator elaborates with `q`: the
+elaborator binds the enumerators to their values in the innermost scope,
+as the surface semantics does (`lenumerators`). -/
+theorem itemsC_enum (hs : PSane dm) {l : Nat} {items : List Ast.Enumerator} {c : Bool}
+    {rest : List Ast.BlockItem} {s s2 s3 : Elab.St} {out cr : List Stmt}
+    {B : List (Ident × CType)} {bs : List (List (Ident × CType))} {σ1 : PEnv}
+    (hen : lenumerators dm σ items 0 = some σ1)
+    (hok : litemsOk dm σ (.decl l (.decl [.enum none items c] []) :: rest) = true)
+    (ha : PAgrees dm σ s ctx env) (hh : HereAg σ s)
+    (htx : TExt (tagsI dm σ (.decl l (.decl [.enum none items c] []) :: rest)).tags ctx.tenv)
+    (hB : s.blocks = B :: bs) (hl2 : 2 ≤ s.ids.length)
+    (heq : elabDecl (.decl [.enum none items c] []) s = .ok (out, s2)) {q : E (List Stmt)}
+    (hq : ItemsH dm ctx rest q bs) (heq2 : q s2 = .ok (cr, s3)) :
+    ItemsC dm ctx σ (.decl l (.decl [.enum none items c] []) :: rest) s (out ++ cr) s3 B bs := by
+  have hd : lenumDecl dm σ (.decl [.enum none items c] []) = some σ1 := hen
+  have hok' : litemsOk dm σ1 rest = true := by
+    simpa [litemsOk, ldecl_nil, ltagItem, hd] using hok
+  have htI : tagsI dm σ (.decl l (.decl [.enum none items c] []) :: rest) = tagsI dm σ rest := by
+    simp [tagsI, tagsD, ltagItem]
+  have hbT : blockTys dm σ (.decl l (.decl [.enum none items c] []) :: rest) = blockTys dm σ rest := by
+    simp [blockTys, ldecl_nil, ltagItem]
+  have hw := lenumDecl_withTy hd
+  have htI1 : tagsI dm σ1 rest = σ1.withTy (tagsI dm σ rest) := by
+    conv => lhs; rw [hw]
+    exact tagsI_withTy dm σ1 σ rest
+  have hbT1 : blockTys dm σ1 rest = blockTys dm σ rest := by
+    rw [hw, blockTys_withTy]
+  obtain ⟨rfl, h2⟩ := elabDecl_enum heq
+  -- the enumerators, as the elaborator binds them in the innermost scope
+  let P : PEnv → Elab.St → Prop := fun σ' s' =>
+    (∃ I, s' = { s with ids := I } ∧ I.drop 1 = s.ids.drop 1 ∧ I.length = s.ids.length) ∧
+      (∃ f, σ' = { σ with ids := f }) ∧ (∀ env', PAgrees dm σ s ctx env' → PAgrees dm σ' s' ctx env') ∧
+      PAgrees dm σ' s' ctx env
+  have hP : P σ1 s2 := by
+    refine elabEnumerators_inv hs.sane P (fun _ _ h => h.2.2.2.ice) ?_ 99999 items 0 σ σ1 s s2
+      ⟨⟨s.ids, rfl, rfl, rfl⟩, ⟨σ.ids, rfl⟩, fun _ h => h, ha⟩ hen h2
+    rintro σ' s' x v ⟨⟨I, rfl, hI1, hI2⟩, ⟨f, rfl⟩, hA, ha'⟩ -
+    have hne : I ≠ [] := ha'.scope
+    refine ⟨⟨bindIds I x (.enumConst v), rfl, ?_, ?_⟩, ⟨_, rfl⟩,
+      fun env' h' => (hA env' h').bindEnum x v, ha'.bindEnum x v⟩
+    · obtain ⟨g, gs, rfl⟩ : ∃ g gs, I = g :: gs := by
+        cases I with
+        | nil => exact absurd rfl hne
+        | cons g gs => exact ⟨g, gs, rfl⟩
+      simpa [bindIds] using hI1
+    · obtain ⟨g, gs, rfl⟩ : ∃ g gs, I = g :: gs := by
+        cases I with
+        | nil => exact absurd rfl hne
+        | cons g gs => exact ⟨g, gs, rfl⟩
+      simpa [bindIds] using hI2
+  obtain ⟨⟨I, rfl, hI1, hI2⟩, ⟨f, rfl⟩, hA, ha2⟩ := hP
+  have hh2 : HereAg { σ with ids := f } { s with ids := I } := hh.congr rfl rfl rfl
+  have htx' : TExt (tagsI dm { σ with ids := f } rest).tags ctx.tenv := by
+    rw [htI1]; rw [htI] at htx; exact htx
+  obtain ⟨k2, D, hb3, hD, hn, hfr, hu, hag⟩ :=
+    hq _ env _ cr s3 B hok' ha2 hh2 htx' hB (by rw [hI2]; exact hl2) heq2
+  have k1 : IKeeps σ { σ with ids := f } s { s with ids := I } :=
+    ⟨hI1, hI2, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h, rfl, rfl, rfl, ha2.tyAg,
+      TExt.refl _, fun _ _ => ⟨fun _ => rfl, fun _ _ => rfl, fun _ _ => rfl, Iff.rfl⟩⟩
+  refine ⟨?_, D, hb3, by rw [hbT, ← hbT1]; exact hD, hn, hfr, hu, fun env' ps ha' hpe => ?_⟩
+  · rw [htI]
+    refine (k1.trans k2).congr rfl rfl ?_ ?_ ?_ ?_ <;> rw [htI1] <;> try rfl
+    rw [tagsI_bits]; rfl
+  · simp only [List.nil_append]
+    exact agreeL_items_enum hen (hag env' ps (hA env' ha') hpe)
 
 /-- The claim for statements and block items at one fuel of the
 elaborator. -/
@@ -4404,7 +4538,12 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
         · have hok' := hok
           simp only [litemsOk, hd] at hok'
           rcases ht : ltagItem dm σ d with _ | ⟨σ1, o⟩
-          · rw [ht] at hok'; cases hok'
+          · rw [ht] at hok'
+            rcases hen : lenumDecl dm σ d with _ | σ1
+            · rw [hen] at hok'; cases hok'
+            obtain ⟨items, c, rfl, hen'⟩ := lenumDecl_some hen
+            exact (itemsC_enum hs (s := { s with line := l }) hen' hok ha1 hh1 htx hB hl2 heq hq
+              heq2).unline
           have hshape : (∃ u x, d = .decl [.suRef u x] []) ∨
               (∃ u x members ds, d = .decl [.su u (some x) members] ds) := by
             unfold ltagItem at ht

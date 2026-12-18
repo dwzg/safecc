@@ -690,9 +690,12 @@ declaration is one of:
   §6.7.2.3p6), in scope for the declarations after it (§6.2.1p4), and
   not before it (§6.2.1p7: a function defined before it does not see
   it), without a declarator or with the declarator of an object of the
-  type, which is then as a declaration of an object above.
-No identifier the unit declares is a name of the implementation
-(`implName`).
+  type, which is then as a declaration of an object above;
+* a declaration of enumeration constants (`lenumDecl`, §6.7.2.2), none
+  of whose identifiers is declared before it (§6.7p3), in scope for the
+  declarations after it (§6.2.1p4, p7).
+No function or object the unit declares has a name of the
+implementation (`implName`).
 Each function `x` is the function `x` of `PDen.fn`, whose frame takes
 `frame x` (§5.2.4.1). At the end of the unit each object is defined
 (§6.9.2p2, `lfinish`): an object only declared with `extern` is not of
@@ -726,7 +729,13 @@ def lunitA (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer)
           match lobjDecl dm ptrs σ1 os x t c init false with
           | some (σ2, os2) => lunitA dm frame ptrs σ2 os2 rest
           | none => none
-        | none => none
+        | none =>
+          match lenumDecl dm σ dcl with
+          | some σ1 =>
+            if (lenumDeclIds dcl).all (fun y => (σ.ids y).isNone) then
+              lunitA dm frame ptrs σ1 os rest
+            else none
+          | none => none
   | σ, os, .fn _ specs d [] body :: rest =>
     match lfunDecl dm σ.stags specs d with
     | some (x, ret, params) =>

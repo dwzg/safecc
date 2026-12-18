@@ -115,6 +115,31 @@ theorem ltagItem_call (cl : String → List SV → Mem → Except Err (Option SV
     rw [ltagItem_eq h]
     rfl
 
+/-- The enumeration constants an enumeration declares do not depend on
+what calls mean. -/
+theorem lenumerators_call (cl : String → List SV → Mem → Except Err (Option SV × Mem)) :
+    ∀ (σ : PEnv) (items : List Ast.Enumerator) (n : Int),
+      lenumerators dm { σ with call := cl } items n =
+        (lenumerators dm σ items n).map fun r => { r with call := cl }
+  | σ, [], n => rfl
+  | σ, .mk x v :: rest, n => by
+    have hi : ∀ e, iceVal dm { σ with call := cl } e = iceVal dm σ e := fun e =>
+      iceVal_congr dm σ (σ' := { σ with call := cl }) (fun _ => rfl) rfl e
+    simp only [lenumerators, hi]
+    split
+    · split
+      · exact lenumerators_call cl (σ.bind x (.enumC _)) rest _
+      · rfl
+    · rfl
+
+theorem lenumDecl_call (cl : String → List SV → Mem → Except Err (Option SV × Mem)) (σ : PEnv)
+    (d : Ast.Decl) : lenumDecl dm { σ with call := cl } d =
+      (lenumDecl dm σ d).map fun r => { r with call := cl } := by
+  unfold lenumDecl
+  split
+  · exact lenumerators_call cl σ _ 0
+  · rfl
+
 mutual
 /-- Whether a statement is of the fragment does not depend on what
 calls mean. -/
@@ -177,7 +202,11 @@ theorem litemsOk_call (cl : String → List SV → Mem → Except Err (Option SV
     · rename_i hn
       rw [ltagItem_call]
       rcases ltagItem dm σ d with _ | ⟨σ1, _ | ⟨x, t, c, _ | e⟩⟩
-      · rfl
+      · simp only [Option.map_none]
+        rw [lenumDecl_call]
+        rcases lenumDecl dm σ d with _ | σ1
+        · rfl
+        · exact litemsOk_call cl σ1 rest
       · exact litemsOk_call cl σ1 rest
       · simp only [Option.map_some]
         rw [bind_call, litemsOk_call cl _ rest]

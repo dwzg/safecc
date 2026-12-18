@@ -97,9 +97,8 @@ def LRes.bad : LRes → Bool
 variable (dm : DataModel) (σ : PEnv)
 
 /-- No identifier in scope and no tag: where the integer constant
-expressions of the fragment are taken, which have no enumeration
-constant, as no declaration of the fragment declares one (§6.4.4.3,
-§6.7.2.2). -/
+expressions of `case` labels and of the sizes of arrays of the fragment
+are taken, which have no enumeration constant (§6.4.4.3, §6.7.2.2). -/
 def PEnv.noIds : PEnv := { ids := fun _ => none }
 
 /-- The value of an integer constant expression of the fragment (§6.6p6,
@@ -368,6 +367,130 @@ def ltagItem (dm : DataModel) (σ : PEnv) :
     | some σ1, _ => (ldecl dm σ1.stags (.decl [.suRef u x] ds)).map fun r => (σ1, some r)
     | none, _ => none
   | _ => none
+
+/-- The identifiers `σ` after the enumerators `items` of an enumeration
+(§6.7.2.2), where an enumerator without a value has the value `next`, or
+`none` if they are not of the fragment. Each enumerator declares its
+identifier an enumeration constant (§6.4.4.3p2, §6.7.2.2p3), in scope
+just after the enumerator (§6.2.1p7), with the value of its integer
+constant expression (`iceVal`, §6.6p6) or, without one, that of the
+enumerator before it plus 1, or 0 for the first (§6.7.2.2p3); the value
+is representable as an `int` (§6.7.2.2p2). -/
+def lenumerators (dm : DataModel) (σ : PEnv) : List Ast.Enumerator → Int → Option PEnv
+  | [], _ => some σ
+  | .mk x v :: rest, next =>
+    match (match v with
+      | some e => (iceVal dm σ e).map (·.2)
+      | none => some next) with
+    | some w => if dm.inRange .int w then lenumerators dm (σ.bind x (.enumC w)) rest (w + 1) else none
+    | none => none
+
+/-- A declaration of the fragment that declares enumeration constants
+(§6.7p2, §6.7.2.2): an enumeration without a tag and without a
+declarator, `enum { ... };`, with the identifiers `σ`. The identifiers
+after it (`lenumerators`); the declaration declares no object. -/
+def lenumDecl (dm : DataModel) (σ : PEnv) : Ast.Decl → Option PEnv
+  | .decl [.enum none items _] [] => lenumerators dm σ items 0
+  | _ => none
+
+/-- The enumerators of an enumeration declare enumeration constants and
+nothing else (§6.7.2.2p3): the identifiers after them are those before,
+but for some that now denote enumeration constants. -/
+theorem lenumerators_some {dm : DataModel} :
+    ∀ {σ σ1 : PEnv} {items : List Ast.Enumerator} {next : Int},
+    lenumerators dm σ items next = some σ1 →
+    ∃ f : String → Option PDen, σ1 = { σ with ids := f } ∧
+      ∀ y, f y = σ.ids y ∨ ∃ v, f y = some (.enumC v)
+  | σ, σ1, [], _, h => by
+    simp only [lenumerators, Option.some.injEq] at h
+    subst h
+    exact ⟨σ.ids, rfl, fun _ => .inl rfl⟩
+  | σ, σ1, .mk x v :: rest, next, h => by
+    simp only [lenumerators] at h
+    split at h
+    · rename_i w _
+      split at h
+      · obtain ⟨f, rfl, hf⟩ := lenumerators_some h
+        refine ⟨f, rfl, fun y => ?_⟩
+        rcases hf y with e | e
+        · by_cases hy : y = x
+          · subst hy; exact .inr ⟨w, by rw [e]; simp [PEnv.bind]⟩
+          · exact .inl (by rw [e]; simp [PEnv.bind, hy])
+        · exact .inr e
+      · cases h
+    · cases h
+
+/-- The identifiers an enumeration declares (§6.7.2.2p3), those of its
+enumerators. -/
+def lenumIds : List Ast.Enumerator → List String
+  | [] => []
+  | .mk x _ :: rest => x :: lenumIds rest
+
+/-- The enumerators of an enumeration declare their own identifiers and
+no other (§6.7.2.2p3): an identifier not among them denotes after them
+what it denotes before. -/
+theorem lenumerators_other {dm : DataModel} :
+    ∀ {σ σ1 : PEnv} {items : List Ast.Enumerator} {next : Int},
+    lenumerators dm σ items next = some σ1 → ∀ y, y ∉ lenumIds items → σ1.ids y = σ.ids y
+  | σ, σ1, [], _, h, _, _ => by
+    simp only [lenumerators, Option.some.injEq] at h
+    subst h; rfl
+  | σ, σ1, .mk x v :: rest, next, h, y, hy => by
+    simp only [lenumIds, List.mem_cons, not_or] at hy
+    simp only [lenumerators] at h
+    split at h
+    · split at h
+      · rw [lenumerators_other h y hy.2]
+        simp [PEnv.bind, hy.1]
+      · cases h
+    · cases h
+
+theorem lenumerators_ret {dm : DataModel} {σ σ1 : PEnv} {items : List Ast.Enumerator} {next : Int}
+    (h : lenumerators dm σ items next = some σ1) : σ1.ret = σ.ret := by
+  obtain ⟨f, rfl, -⟩ := lenumerators_some h; rfl
+
+theorem lenumDecl_some {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
+    (h : lenumDecl dm σ d = some σ1) :
+    ∃ items c, d = .decl [.enum none items c] [] ∧ lenumerators dm σ items 0 = some σ1 := by
+  unfold lenumDecl at h
+  split at h
+  · exact ⟨_, _, rfl, h⟩
+  · cases h
+
+/-- The identifiers a declaration of enumeration constants declares
+(§6.7.2.2p3, `lenumDecl`). -/
+def lenumDeclIds : Ast.Decl → List String
+  | .decl [.enum none items _] [] => lenumIds items
+  | _ => []
+
+/-- A declaration of enumeration constants none of whose identifiers is
+declared before it (§6.7p3) keeps what each identifier declared before
+it denotes. -/
+theorem lenumDecl_keep {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
+    (h : lenumDecl dm σ d = some σ1)
+    (hf : (lenumDeclIds d).all (fun y => (σ.ids y).isNone) = true) :
+    ∀ y, (σ.ids y).isSome = true → σ1.ids y = σ.ids y := by
+  obtain ⟨items, c, rfl, h⟩ := lenumDecl_some h
+  intro y hy
+  refine lenumerators_other h y fun hm => ?_
+  have := List.all_eq_true.1 hf y hm
+  simp only [Option.isNone_iff_eq_none] at this
+  simp [this] at hy
+
+/-- After a declaration of enumeration constants, the identifiers that
+denote no enumeration constant denote what they did before it. -/
+theorem lenumDecl_ids {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
+    (h : lenumDecl dm σ d = some σ1) :
+    σ1 = { σ with ids := σ1.ids } ∧ ∀ y, σ1.ids y = σ.ids y ∨ ∃ v, σ1.ids y = some (.enumC v) := by
+  obtain ⟨_, _, -, h⟩ := lenumDecl_some h
+  obtain ⟨f, rfl, hf⟩ := lenumerators_some h
+  exact ⟨rfl, hf⟩
+
+/-- A declaration of enumeration constants declares no tag and no type. -/
+theorem lenumDecl_withTy {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
+    (h : lenumDecl dm σ d = some σ1) : σ1 = σ1.withTy σ := by
+  obtain ⟨e, -⟩ := lenumDecl_ids h
+  rw [e]; rfl
 
 /-- The identifiers `σ` with the structure and union types of `σ'`, which
 has more of them: the types that the text from `σ` to `σ'` declares are
@@ -1189,7 +1312,8 @@ declarations of the fragment, without an initializer or with one; the
 identifier a declaration declares is in scope after its declarator
 (§6.2.1p4, p7), with the type of the declaration in its initializer,
 and with the type the initializer completes after it (`ldim`,
-§6.7.9p22). -/
+§6.7.9p22); and declarations of enumeration constants (`lenumDecl`),
+which are in scope after them (§6.2.1p7). -/
 def litemsOk (σ : PEnv) : List Ast.BlockItem → Bool
   | [] => true
   | .stmt _ s :: rest => lstmtOk σ s && litemsOk (tagsS dm σ s) rest
@@ -1211,7 +1335,10 @@ def litemsOk (σ : PEnv) : List Ast.BlockItem → Bool
         ldeclOk dm σ1 x (ldim dm σ1.tags t (some i)) &&
           linitIOk dm (σ1.bind x (.obj t c default)) (ldim dm σ1.tags t (some i)) i &&
           litemsOk (σ1.bind x (.obj (ldim dm σ1.tags t (some i)) c default)) rest
-      | none => false
+      | none =>
+        match lenumDecl dm σ d with
+        | some σ1 => litemsOk σ1 rest
+        | none => false
 end
 
 mutual
@@ -1388,7 +1515,9 @@ inductive LCatch : PEnv → Ast.Stmt → LRes → LRes → Prop
 in them (§6.8p3), with the identifiers `σ` and the objects `ps` of the
 declarations among them: a declaration binds its identifier to the next
 object for the items after it (§6.2.1p4, p7), and, where it is reached,
-makes it indeterminate or initializes it (§6.2.4p6). -/
+makes it indeterminate or initializes it (§6.2.4p6); a declaration of
+enumeration constants (`lenumDecl`) declares them for the items after it
+(§6.7.2.2p3), and does nothing where it is reached. -/
 inductive LItems : PEnv → List Pointer → Mem → List Ast.BlockItem → Option Tgt → LRes → Prop
   | nil {σ m} : LItems σ [] m [] none (.ok .normal m)
   | next {σ ps m l s rest m' r} : LRun σ m s none (.ok .normal m') →
@@ -1424,6 +1553,9 @@ inductive LItems : PEnv → List Pointer → Mem → List Ast.BlockItem → Opti
       σ.defBlock dm (if u then .union else .struct) x members = some σ1 →
       LItems σ1 ps m (.decl l (.decl [.suRef u x] ds) :: rest) tg r →
       LItems σ ps m (.decl l (.decl [.su u (some x) members] ds) :: rest) tg r
+  | enumD {σ ps m l items c rest tg σ1 r} : lenumerators dm σ items 0 = some σ1 →
+      LItemsRun σ1 ps m rest tg r →
+      LItems σ ps m (.decl l (.decl [.enum none items c] []) :: rest) tg r
 
 /-- `LRun` for block items. -/
 inductive LItemsRun : PEnv → List Pointer → Mem → List Ast.BlockItem → Option Tgt → LRes → Prop
