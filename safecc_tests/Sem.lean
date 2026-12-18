@@ -1489,5 +1489,83 @@ def tvoid : Ast.TypeName := tn ["void"]
 #guard lunitOf "int main(void) { int x = 1; return ((void)(x = 3), x) - 3; }" == some ["main"]
 #guard coreRun "int main(void) { int x = 1; return ((void)(x = 3), x); }" == some 3
 #guard lunitOf "int main(void) { int x = 1; return (x, (void)x); }" == none
+/-! ## String literals for arrays of characters (§6.7.9p14) -/
+
+/-- A string literal of the kind `k` with the elements `vs`. -/
+def str (k : IntKind) (vs : List Nat) : Ast.Expr := .string (.str k vs)
+
+/-- The leaves of an initializer for an object of type `t` of `σp`: the
+offset of each and the character it stores, if any. -/
+def charsOf (E : TypeEnv) (t : CType) (i : Ast.Init) : Option (List (Nat × Option Int)) :=
+  (lobj dm E (lok dm σp) lfuel t 0 [] i).map (·.map fun l => (l.off, l.cv))
+
+def char5 : CType := .array (.int .char) 5
+
+-- the characters, and the null character if there is room (§6.7.9p14);
+-- the elements after it get zero (§6.7.9p21)
+#guard charsOf [] char5 (lst [ite' (str .char [97, 98])])
+  == some [(0, some 97), (1, some 98), (2, some 0)]
+#guard charsOf [] (.array (.int .char) 2) (lst [ite' (str .char [97, 98])])
+  == some [(0, some 97), (1, some 98)]
+#guard charsOf [] (.array (.int .uchar) 3) (lst [ite' (.paren (str .char [255]))])
+  == some [(0, some 255), (1, some 0)]
+-- a literal without braces is read as in braces
+#guard match unbraceAt char5 (.expr (str .char [97])) with
+  | .list [.mk [] (.expr (.string _))] false => true
+  | _ => false
+#guard match unbraceAt char5 (.expr (c 1)) with
+  | .expr _ => true
+  | _ => false
+-- a wide string literal for an array of `int` (`wchar_t` on RISC-V)
+#guard charsOf [] int3 (lst [ite' (str .int [0x263A])]) == some [(0, some 0x263A), (4, some 0)]
+-- strings for the elements of an array of arrays, with and without braces
+#guard charsOf [] (.array (.array (.int .char) 3) 2)
+    (lst [ite' (str .char [97, 98]), it (lst [ite' (str .char [99])])])
+  == some [(0, some 97), (1, some 98), (2, some 0), (3, some 99), (4, some 0)]
+-- not of the fragment: a literal longer than the array (§6.7.9p2), a
+-- character string literal for an array of `int` or of `_Bool`, a wide
+-- one for an array of `char` (§6.7.9p14, p15), and a literal for a scalar
+#guard charsOf [] (.array (.int .char) 1) (lst [ite' (str .char [97, 98])]) == none
+#guard charsOf [] int3 (lst [ite' (str .char [97])]) == none
+#guard charsOf [] (.array (.int .bool) 3) (lst [ite' (str .char [1])]) == none
+#guard charsOf [] char5 (lst [ite' (str .int [97])]) == none
+#guard charsOf [] (.int .int) (.expr (str .char [97])) == none
+
+/-- `struct N { char n[4]; int x; }`, laid out as on LP64. -/
+def tagsN : TypeEnv :=
+  (TypeEnv.define dm [] { kind := .struct, tag := "N", members :=
+    [⟨"n", .array (.int .char) 4⟩, ⟨"x", .int .int⟩] }).getD []
+
+-- a member initialized by a string literal: `struct N v = { "abc", 1 };`
+#guard charsOf tagsN (.composite .struct "N") (lst [ite' (str .char [97, 98, 99]), ite' (c 1)])
+  == some [(0, some 97), (1, some 98), (2, some 99), (3, some 0), (4, none)]
+#guard charsOf tagsN (.composite .struct "N") (lst [atF "x" (.expr (c 1)), atF "n" (.expr (str .char [97]))])
+  == some [(4, none), (0, some 97), (1, some 0)]
+#guard charsOf tagsN (.composite .struct "N") (lst [it (lst [ite' (str .char [97])])])
+  == some [(0, some 97), (1, some 0)]
+
+-- in a block, and at file scope, where the start-up stores the characters
+#guard lunitOf "int main(void) { char s[5] = \"ab\"; return s[1] - 98 + s[2] + s[4]; }"
+  == some ["main"]
+#guard coreRun "int main(void) { char s[5] = \"ab\"; return s[1] - 98 + s[2] + s[4]; }"
+  == some 0
+#guard lunitOf "int main(void) { char s[2] = \"ab\"; return s[1] - 98; }" == some ["main"]
+#guard lunitOf "int main(void) { char s[3] = {\"ab\"}; return s[1] - 98; }" == some ["main"]
+#guard lunitOf "int main(void) { char s[2][3] = { \"ab\", \"c\" }; return s[1][0] - 99; }"
+  == some ["main"]
+#guard lunitOf "int main(void) { int w[2] = L\"a\"; return w[0] - 97; }" == some ["main"]
+#guard lunitOf "int main(void) { char s[1] = \"ab\"; return 0; }" == none
+#guard lunitOf "int main(void) { int s[3] = \"ab\"; return 0; }" == none
+#guard lobjsOf "char s[5] = \"ab\"; int main(void) { return s[1] - 98; }" == some [("s", true)]
+#guard initOf "char s[5] = \"ab\"; int main(void) { return s[1] - 98; }"
+  == some [(0, 97), (1, 98), (2, 0)]
+
+/-- A block with `char s[4] = "ab";` is an execution of the fragment: it
+stores zero in `s[3]`, then the characters and the null character. -/
+example : ∃ m', LRun dm σp sm.1 (.compound [.decl 1 (.decl [.prim "char"]
+    [⟨.mk [] (.array (.ident "s") [] (some (c 4))), some (.expr (str .char [97, 98]))⟩])]) none
+    (.ok .normal m') :=
+  ⟨_, lrun <| .block rfl <| lruni <| .declI rfl rfl (lruni .nil)⟩
+
 
 end SemTests

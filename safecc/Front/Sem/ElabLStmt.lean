@@ -2461,6 +2461,23 @@ theorem zeroP (hs : PSane dm) (hc : ctx.dm = dm) {elem : CType} {lv : Expr}
       fun m _ x m' fp hx => ⟨fp, by simpa [lzero] using hx⟩)
   | _ => simp [scalarTy] at hsc
 
+/-- The store of a character of a string literal that initializes an
+array (§6.7.9p14): the core stores the character converted to the type
+of the element. -/
+theorem chrP (hs : PSane dm) (hc : ctx.dm = dm) {k : IntKind} {lv : Expr}
+    {r1 : Mem → Except Err (SV × Mem × BFoot)} (hl : QL dm ctx env lv r1) (v : Int) :
+    RunP dm ctx env (.expr (.assign (.int k) lv (.intConst k (dm.convert k v))))
+      fun m => lstore dm σ m (.int k) r1 fun m => .ok (.int v, m, {}) := by
+  refine storeP_of ((QR.assign_int (σ := σ) hs.sane hc hl
+    (QR.const hc (dm.convert_inRange _ _ (hs.sane.width k)))).mono
+    fun m _ x m' fp hx => ⟨fp, ?_⟩)
+  have e : (fun m => (Except.ok (SV.int (dm.convert k v), m, ({} : BFoot)) :
+      Except Err (SV × Mem × BFoot))) =
+      qmap (fun m => .ok (.int v, m, {})) fun _ w => .ok (.int (dm.convert k w.toInt)) := by
+    funext m; simp [qmap, SV.toInt_int]; rfl
+  rw [e, qstore_qmap]
+  simpa [convert_convert hs.sane] using hx
+
 /-- Statements in sequence, each of which runs as its function says:
 they run as the functions one after the other (§6.8.3p2). -/
 theorem RunP.seqsF : ∀ (l : List (Stmt × (Mem → Except Err Mem))), l ≠ [] →
@@ -2527,11 +2544,13 @@ theorem Leaves.runP (hs : PSane dm) (hc : ctx.dm = dm) {core : Ident} {p : Point
   | pick hp' _ _ ih =>
     obtain ⟨L, f1, f2, f3⟩ := ih ha
     exact ⟨L, by simp [hp', f1], f2, f3⟩
-  | @leaf S1 S2 S3 S4 S5 l ls sl sls n v0 v e1 e2 e3 e4 e5 e6 _ e8 e9 e10 _ ih =>
+  | @leaf S1 S2 S3 S4 S5 l ls sl sls n v0 v e1 e2 e3 e4 e5 e6 _ e8 e9 e10 e11 _ ih =>
     have hok : linitOk dm σ sl.ty sl.e = true := by
       simp only [lok, Bool.and_eq_true] at e9; exact e9.2
     obtain ⟨k, hr⟩ := elabStore_ok hs hc ha hok e10 (e8 _ (QL.var hp)) e1 e2 e3
     obtain ⟨L, f1, f2, f3⟩ := ih (ha.keep k)
+    have hv : lval dm σ sl = fun m => qval dm σ m sl.e := by
+      funext m; simp [lval, e11]
     refine ⟨(.expr (.assign l.ty l.lv l.val),
       fun m => lstore dm σ m sl.ty (lat dm σ p sl.path) fun m => qval dm σ m sl.e) :: L,
       by simp [e6, f1], ?_, ?_⟩
@@ -2540,8 +2559,24 @@ theorem Leaves.runP (hs : PSane dm) (hc : ctx.dm = dm) {core : Ident} {p : Point
       · rw [e5]; exact hr.congr fun _ => rfl
       · exact f2 x hx
     · intro m
-      simp only [List.foldlM_cons, lleaves]
+      simp only [List.foldlM_cons, lleaves, hv]
       cases lstore dm σ m sl.ty (lat dm σ p sl.path) (fun m => qval dm σ m sl.e) with
+      | error _ => rfl
+      | ok m1 => exact f3 m1
+  | @chr S1 S2 l ls sl sls k v e1 e2 e3 e4 e5 e6 _ e8 _ ih =>
+    obtain ⟨L, f1, f2, f3⟩ := ih ha
+    have hv : lval dm σ sl = fun m => .ok (.int v, m, {}) := by
+      funext m; simp [lval, e1]
+    refine ⟨(.expr (.assign l.ty l.lv l.val),
+      fun m => lstore dm σ m sl.ty (lat dm σ p sl.path) fun m => .ok (.int v, m, {})) :: L,
+      by simp [e6, f1], ?_, ?_⟩
+    · intro x hx
+      rcases List.mem_cons.1 hx with rfl | hx
+      · rw [e5, e2, e3]; exact chrP hs hc (e8 _ (QL.var hp)) v
+      · exact f2 x hx
+    · intro m
+      simp only [List.foldlM_cons, lleaves, hv]
+      cases lstore dm σ m sl.ty (lat dm σ p sl.path) (fun m => .ok (.int v, m, {})) with
       | error _ => rfl
       | ok m1 => exact f3 m1
 
@@ -2609,21 +2644,20 @@ theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : Str
     · rfl
   -- the declaration
   obtain ⟨specs, ptrs, dd, t0, c0, i0, rfl, hi, hb, hq, hdd, rfl⟩ := ldecl_some hd
-  obtain ⟨i1, rfl, rfl⟩ : ∃ i1, i0 = some i1 ∧ i1 = .list items b := by
+  obtain ⟨i1, rfl, hi1⟩ : ∃ i1, i0 = some i1 ∧ unbraceAt t i1 = .list items b := by
     cases i0 with
     | none => cases hi
     | some i1 =>
       simp only [Option.map_some, Option.some.injEq] at hi
-      rcases hagg' with ⟨e, len, rfl⟩ | ⟨k, tag, rfl⟩ <;> simp only [unbraceAt] at hi <;>
-        exact ⟨_, rfl, hi.symm⟩
+      exact ⟨_, rfl, hi.symm⟩
   have hA : ∀ (core : Ident) (s1 : Elab.St) (r : List Stmt × CType) (s2 : Elab.St),
       autoInit { ty := t, const := (ptrDecl (t0, c0) ptrs).2 } (.var core)
-        (.list items b) s1 = .ok (r, s2) → r.2 = t :=
+        i1 s1 = .ok (r, s2) → r.2 = t :=
     fun _ _ _ _ h => autoInit_ty hinc h
   obtain ⟨core, hcu, hcg, stmts, s3, hauto, rfl, rfl⟩ : ∃ core, core ∉ s.used ∧
       s.isGlobalName core = false ∧ ∃ stmts s3,
       autoInit { ty := t, const := (ptrDecl (t0, c0) ptrs).2 } (.var core)
-        (.list items b) { s with
+        i1 { s with
         used := core :: s.used
         ids := bindIds s.ids x (.var core ⟨t, (ptrDecl (t0, c0) ptrs).2, false⟩ false) } =
         .ok ((stmts, t), s3) ∧
@@ -2643,6 +2677,7 @@ theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : Str
   -- the leaves of the elaborator
   unfold autoInit at hauto
   obtain ⟨⟨⟨leaves, used⟩, s0⟩, hO, hauto⟩ := bind_ok.1 hauto
+  replace hO := initObject_ub hagg' hi1 hO
   obtain ⟨⟨⟨es, ty⟩, s2⟩, hAS, hauto⟩ := bind_ok.1 hauto
   simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hauto
   obtain ⟨⟨rfl, hty⟩, rfl⟩ := hauto
@@ -2653,9 +2688,7 @@ theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : Str
   have ha1 := ha.keep k1
   have hsc : ∀ l ∈ sls, scalarTy l.ty = true := by
     intro l hl'
-    have := hL.oks l hl'
-    simp only [lok, Bool.and_eq_true] at this
-    exact this.1
+    exact hL.scalars l hl'
   obtain ⟨rfl, -, zs, hZS, hes⟩ := autoStores_gen hs hc ha1 hag hagg' hL.marks hL.vals hsc hAS
   subst hes
   refine ⟨k1, seqs_noLabel _ (fun a ha lb => by

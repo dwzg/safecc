@@ -334,13 +334,14 @@ theorem staticInit_state {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env} (hs : PSane 
     exact ⟨k1, by simp⟩
   · obtain ⟨elem, len, rfl⟩ : ∃ elem len, t = .array elem len := by
       cases t <;> simp_all [scalarTy, objTy, TypeEnv.find?]
-    simp only [unbraceAt] at hio
-    obtain ⟨items, b, rfl⟩ : ∃ items b, i0 = .list items b := by
-      cases i0 with
-      | expr e =>
+    obtain ⟨items, b, hi⟩ : ∃ items b, unbraceAt (.array elem len) i0 = .list items b := by
+      rcases hu : unbraceAt (.array elem len) i0 with e | ⟨items, b⟩
+      · rw [hu] at hio
         simp only [linitIOk, linitOk] at hio
         split at hio <;> simp_all
-      | list items b => exact ⟨items, b, rfl⟩
+      · exact ⟨items, b, rfl⟩
+    rw [hi] at hio
+    replace h1 := initObject_ub (.inl ⟨_, _, rfl⟩) hi h1
     simp only [linitIOk, Bool.and_eq_true] at hio
     obtain ⟨⟨hag, -⟩, hls⟩ := hio
     rcases hsl : lobj dm σ.tags (lok dm σ) lfuel _ 0 [] (.list items b) with _ | sls <;>
