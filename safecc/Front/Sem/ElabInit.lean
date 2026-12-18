@@ -265,8 +265,14 @@ inductive Leaves (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (lv
       convertTo sl.ty v "initialization" s2 = .ok (l.val, s3) →
       l.off = sl.off → l.ty = sl.ty → l.pick = none → l.bits = none →
       LvAt dm σ ctx env lv0 l.lv sl.path → lok dm σ sl.ty sl.e = true →
-      objTy σ.tags sl.ty = true →
+      objTy σ.tags sl.ty = true → sl.cv = none →
       Leaves dm σ ctx env lv0 s3 ls sls s' → Leaves dm σ ctx env lv0 s (l :: ls) (sl :: sls) s'
+  | chr {s s' : Elab.St} {l : Leaf} {ls : List Leaf} {sl : LLeaf} {sls : List LLeaf}
+      {k : IntKind} {v : Int} :
+      sl.cv = some v → sl.ty = .int k → l.val = .intConst k (dm.convert k v) →
+      l.off = sl.off → l.ty = sl.ty → l.pick = none → l.bits = none →
+      LvAt dm σ ctx env lv0 l.lv sl.path →
+      Leaves dm σ ctx env lv0 s ls sls s' → Leaves dm σ ctx env lv0 s (l :: ls) (sl :: sls) s'
 
 theorem Leaves.append {lv0 : Expr} {s1 s2 s3 : Elab.St} {ls1 ls2 : List Leaf}
     {sls1 sls2 : List LLeaf} (h1 : Leaves dm σ ctx env lv0 s1 ls1 sls1 s2)
@@ -275,7 +281,9 @@ theorem Leaves.append {lv0 : Expr} {s1 s2 s3 : Elab.St} {ls1 ls2 : List Leaf}
   induction h1 with
   | nil => exact h2
   | pick hp hb _ ih => exact .pick hp hb (ih h2)
-  | leaf e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 _ ih => exact .leaf e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 (ih h2)
+  | leaf e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 _ ih =>
+    exact .leaf e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 (ih h2)
+  | chr e1 e2 e3 e4 e5 e6 e7 e8 _ ih => exact .chr e1 e2 e3 e4 e5 e6 e7 e8 (ih h2)
 
 /-- What the elaboration of the expressions of leaves keeps. -/
 theorem Leaves.keeps (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {s s' : Elab.St}
@@ -284,9 +292,10 @@ theorem Leaves.keeps (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {s s' : Ela
   induction h with
   | nil => exact PKeeps.refl _
   | pick _ _ _ ih => exact ih ha
-  | leaf e1 e2 e3 _ _ _ _ _ e9 _ _ ih =>
+  | leaf e1 e2 e3 _ _ _ _ _ e9 _ _ _ ih =>
     have k := leaf_keeps hs hc ha e9 e1 e2 e3
     exact k.trans (ih (ha.keep k))
+  | chr _ _ _ _ _ _ _ _ _ ih => exact ih ha
 
 /-- The leaves that give values (§6.7.9p17). -/
 theorem Leaves.vals {lv0 : Expr} {s s' : Elab.St} {ls : List Leaf} {sls : List LLeaf}
@@ -296,7 +305,8 @@ theorem Leaves.vals {lv0 : Expr} {s s' : Elab.St} {ls : List Leaf} {sls : List L
   induction h with
   | nil => rfl
   | pick hp _ _ ih => simpa [hp] using ih
-  | leaf _ _ _ e4 e5 e6 _ _ _ _ _ ih => simp [e6, e4, e5, ih]
+  | leaf _ _ _ e4 e5 e6 _ _ _ _ _ _ ih => simp [e6, e4, e5, ih]
+  | chr _ _ _ e4 e5 e6 _ _ _ ih => simp [e6, e4, e5, ih]
 
 theorem Leaves.marks {lv0 : Expr} {s s' : Elab.St} {ls : List Leaf} {sls : List LLeaf}
     (h : Leaves dm σ ctx env lv0 s ls sls s') :
@@ -308,22 +318,32 @@ theorem Leaves.marks {lv0 : Expr} {s s' : Elab.St} {ls : List Leaf} {sls : List 
     rcases List.mem_cons.1 hl with rfl | hl
     · exact ⟨.inr hp, hb⟩
     · exact ih l hl
-  | leaf _ _ _ _ _ e6 e7 _ _ _ _ ih =>
+  | leaf _ _ _ _ _ e6 e7 _ _ _ _ _ ih =>
+    intro l hl
+    rcases List.mem_cons.1 hl with rfl | hl
+    · exact ⟨.inl e6, e7⟩
+    · exact ih l hl
+  | chr _ _ _ _ _ e6 e7 _ _ ih =>
     intro l hl
     rcases List.mem_cons.1 hl with rfl | hl
     · exact ⟨.inl e6, e7⟩
     · exact ih l hl
 
-/-- Each surface leaf initializes a scalar (§6.7.9p11). -/
-theorem Leaves.oks {lv0 : Expr} {s s' : Elab.St} {ls : List Leaf} {sls : List LLeaf}
-    (h : Leaves dm σ ctx env lv0 s ls sls s') : ∀ l ∈ sls, lok dm σ l.ty l.e = true := by
+/-- Each surface leaf initializes a scalar (§6.7.9p11, p14). -/
+theorem Leaves.scalars {lv0 : Expr} {s s' : Elab.St} {ls : List Leaf} {sls : List LLeaf}
+    (h : Leaves dm σ ctx env lv0 s ls sls s') : ∀ l ∈ sls, scalarTy l.ty = true := by
   induction h with
   | nil => simp
   | pick _ _ _ ih => exact ih
-  | leaf _ _ _ _ _ _ _ _ e9 _ _ ih =>
+  | leaf _ _ _ _ _ _ _ _ e9 _ _ _ ih =>
     intro l hl
     rcases List.mem_cons.1 hl with rfl | hl
-    · exact e9
+    · simp only [lok, Bool.and_eq_true] at e9; exact e9.1
+    · exact ih l hl
+  | chr _ e2 _ _ _ _ _ _ _ ih =>
+    intro l hl
+    rcases List.mem_cons.1 hl with rfl | hl
+    · rw [e2]; rfl
     · exact ih l hl
 
 /-! ## The subobjects of the elaborator -/
@@ -601,22 +621,37 @@ theorem elabICE_const {e : Ast.Expr} {w : Int} (hw : caseVal dm e = some w) {n :
 
 /-- An expression for a scalar, not a subaggregate (§6.7.9p11), is its
 leaf. -/
+theorem lstrOf_expr {t : CType} {x : Ast.Expr} (hx : lstr x = none) :
+    lstrOf t (.expr x) = none := by
+  unfold lstrOf; split <;> simp_all
+
+theorem lstrOf_one {t : CType} {x : Ast.Expr} {b : Bool} (hx : lstr x = none) :
+    lstrOf t (.list [.mk [] (.expr x)] b) = none := by
+  unfold lstrOf; split <;> simp_all
+
+theorem lstrOf_list {t : CType} {items : List Ast.InitItem} {b : Bool}
+    (hx : ∀ x, items = [.mk [] (.expr x)] → lstr x = none) :
+    lstrOf t (.list items b) = none := by
+  unfold lstrOf; split <;> simp_all
+
 theorem lobj_expr {E : TypeEnv} {ok : CType → Ast.Expr → Bool} {x : Ast.Expr} {n : Nat}
     {t : CType} {off : Nat} {path : List LStep} {ls : List LLeaf}
+    (hx : lstrOf t (.expr x) = none)
     (h : lobj dm E ok n t off path (.expr x) = some ls) :
-    ls = [⟨off, t, path, x⟩] ∧ ok t x = true ∧ lelide (.expr x) t = false := by
+    ls = [⟨off, t, path, x, none⟩] ∧ ok t x = true ∧ lelide (.expr x) t = false := by
   cases n with
   | zero => simp [lobj] at h
   | succ n =>
-    cases t <;> simp only [lobj, reduceCtorEq] at h <;> (try split at h) <;>
+    simp only [lobj, hx] at h
+    cases t <;> simp only [reduceCtorEq] at h <;> (try split at h) <;>
       (try simp only [Option.some.injEq, reduceCtorEq] at h) <;> (try cases h) <;>
       exact ⟨rfl, by assumption, rfl⟩
 
 /-- An expression that starts a list without braces for a subaggregate
 (§6.7.9p20), and that the list takes, is a leaf of it: it initializes a
 scalar. -/
-theorem first_leaf {E : TypeEnv} {ok : CType → Ast.Expr → Bool} {x : Ast.Expr} :
-    ∀ n : Nat,
+theorem first_leaf {E : TypeEnv} {ok : CType → Ast.Expr → Bool} {x : Ast.Expr}
+    (hx : lstr x = none) : ∀ n : Nat,
     (∀ (t : CType) (off : Nat) (path : List LStep) (rest : List Ast.InitItem)
       (braced first : Bool) (idx count : Nat) (sls : List LLeaf) (rest' : List Ast.InitItem),
       litems dm E ok n t off path (.mk [] (.expr x) :: rest) braced first idx count =
@@ -629,7 +664,7 @@ theorem first_leaf {E : TypeEnv} {ok : CType → Ast.Expr → Bool} {x : Ast.Exp
   | 0 => ⟨fun _ _ _ _ _ _ _ _ _ _ h => by simp [litems] at h,
       fun _ _ _ _ _ _ _ _ h => by simp [llist] at h⟩
   | n + 1 => by
-    have ih := first_leaf (E := E) (ok := ok) (x := x) n
+    have ih := first_leaf (E := E) (ok := ok) hx n
     refine ⟨fun t off path rest braced first idx count sls rest' h hl => ?_,
       fun t off path rest braced first sls rest' h hl => ?_⟩
     · simp only [litems, List.isEmpty_nil, Bool.not_true, Bool.false_and, Bool.false_eq_true,
@@ -660,13 +695,54 @@ theorem first_leaf {E : TypeEnv} {ok : CType → Ast.Expr → Bool} {x : Ast.Exp
             obtain ⟨⟨ls2, r2⟩, -, he⟩ := Option.map_eq_some_iff.1 h
             simp only [Prod.mk.injEq] at he
             obtain ⟨rfl, -⟩ := he
-            obtain ⟨rfl, hok, -⟩ := lobj_expr h1
+            obtain ⟨rfl, hok, -⟩ := lobj_expr (lstrOf_expr hx) h1
             exact ⟨_, List.mem_append_left _ (List.mem_singleton_self _), rfl, hok⟩
           · cases h
     · simp only [llist] at h
       split at h
       · exact ih.1 _ _ _ _ _ _ _ _ _ _ h hl
       · cases h
+
+/-- A string literal of the surface semantics (`lstrOf`). -/
+theorem lstrOf_some {t : CType} {i : Ast.Init} {k : IntKind} {len : Nat} {x : Ast.Expr}
+    {k' : IntKind} {vs : List Nat} (h : lstrOf t i = some (k, len, x, k', vs)) :
+    t = .array (.int k) len ∧ (i = .expr x ∨ ∃ b, i = .list [.mk [] (.expr x)] b) ∧
+      lstr x = some (k', vs) := by
+  unfold lstrOf at h
+  split at h
+  · rename_i k0 len0 x0
+    obtain ⟨⟨k1, vs1⟩, h1, he⟩ := Option.map_eq_some_iff.1 h
+    simp only [Prod.mk.injEq] at he
+    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := he
+    exact ⟨rfl, .inl rfl, h1⟩
+  · rename_i k0 len0 x0 b
+    obtain ⟨⟨k1, vs1⟩, h1, he⟩ := Option.map_eq_some_iff.1 h
+    simp only [Prod.mk.injEq] at he
+    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := he
+    exact ⟨rfl, .inr ⟨b, rfl⟩, h1⟩
+  · cases h
+
+theorem lelide_str {x : Ast.Expr} {t : CType} (h : lelide (.expr x) t = true) : lstr x = none := by
+  revert h; unfold lelide; split <;> simp_all
+
+/-- An expression for an aggregate or union is a string literal for an
+array of characters (§6.7.9p14). -/
+theorem lobj_expr_agg {E : TypeEnv} {ok : CType → Ast.Expr → Bool} {x : Ast.Expr} {n : Nat}
+    {t : CType} {off : Nat} {path : List LStep} {ls : List LLeaf}
+    (h : lobj dm E ok n t off path (.expr x) = some ls) :
+    (∀ e l, t = .array e l → ∃ k len, t = .array (.int k) len ∧ (lstr x).isSome = true) ∧
+      ∀ k tag, t = .composite k tag → False := by
+  cases n with
+  | zero => simp [lobj] at h
+  | succ n =>
+    simp only [lobj] at h
+    rcases hso : lstrOf t (.expr x) with _ | ⟨k, len, x', k', vs⟩
+    · rw [hso] at h
+      dsimp only at h
+      refine ⟨fun e l he => ?_, fun k tag he => ?_⟩ <;> subst he <;> simp at h
+    · obtain ⟨rfl, hi, hx⟩ := lstrOf_some hso
+      rcases hi with hi | ⟨b, hi⟩ <;> cases hi
+      exact ⟨fun _ _ _ => ⟨_, _, rfl, by simp [hx]⟩, fun _ _ h => by cases h⟩
 
 /-! ## The leaves of an initializer list -/
 
@@ -692,56 +768,142 @@ theorem bind_ok' {α β : Type} {x : E α} {f : α → E β} {s : Elab.St} {r : 
     (h : (x >>= f) s = .ok r) : ∃ a s1, x s = .ok (a, s1) ∧ f a s1 = .ok r :=
   sbind_ok' h
 
-theorem initObjC_succ {lv0 : Expr} {n : Nat}
+/-- The elaborator's string literal is the surface semantics' (§6.4.5). -/
+theorem asString_eq (x : Ast.Expr) : asString x = lstr x := by
+  fun_induction asString x <;> simp_all [lstr]
+
+theorem szOf_int (E : TypeEnv) (k : IntKind) : szOf dm E (.int k) = dm.sizeOf k := by
+  simp [szOf, sizeAlign]
+
+/-- The leaves of characters of a string literal, at indices of the
+array (§6.7.9p14). -/
+theorem chars_leaves (hs : PSane dm) (hc : ctx.dm = dm) (hct : ctx.tenv = σ.tags)
+    (hpos : ∀ ci ∈ σ.tags, 0 < ci.size) {lv0 lv : Expr} {path : List LStep}
+    (hlv : LvAt dm σ ctx env lv0 lv path) {e : IntKind} {off len : Nat} {x : Ast.Expr}
+    {s : Elab.St} (hlen : (len : Int) ≤ dm.maxValue (pdKind dm)) :
+    ∀ L : List (Nat × Nat), (∀ q ∈ L, q.1 < len) →
+    Leaves dm σ ctx env lv0 s
+      (L.map fun q => (⟨off + q.1 * dm.sizeOf e, .int e,
+        elemLv dm (.int e) lv q.1, .intConst e (dm.convert e q.2), none, none⟩ : Leaf))
+      (L.map fun q => (⟨off + q.1 * szOf dm σ.tags (.int e), .int e,
+        path ++ [.elem (.int e) q.1], x, some (q.2 : Int)⟩ : LLeaf)) s
+  | [], _ => .nil
+  | (i, v) :: L, hL => by
+    have hi := hL (i, v) (List.mem_cons_self ..)
+    refine .chr rfl rfl rfl (by simp [szOf_int]) rfl rfl rfl
+      (LvAt.elem hs hc hct hpos hlv rfl (by simp only at hi; omega))
+      (chars_leaves hs hc hct hpos hlv hlen L fun q hq => hL q (List.mem_cons_of_mem _ hq))
+
+/-- A string literal that initializes an array of characters
+(§6.7.9p14): the elaborator's leaves are those of the surface
+semantics. -/
+theorem stringLeaves_ok (hs : PSane dm) (hc : ctx.dm = dm) {lv0 lv : Expr}
+    {path : List LStep} {N : Nat} {e k : IntKind} {len off : Nat} {x : Ast.Expr}
+    {vs : List Nat} {s s' : Elab.St} {r : List Leaf × Nat} {sls : List LLeaf}
+    (ha : PAgrees dm σ s ctx env) (hag : laggOk dm σ.tags N (.array (.int e) len) = true)
+    (hlv : LvAt dm σ ctx env lv0 lv path)
+    (hsur : (if lstrFits dm k e then lchars dm σ.tags e len off path x vs else none) = some sls)
+    (h : stringLeaves e len off lv vs s = .ok (r, s')) :
+    Leaves dm σ ctx env lv0 s r.1 sls s' := by
+  obtain ⟨N, rfl⟩ : ∃ N', N = N' + 1 := by
+    cases N with
+    | zero => simp [laggOk] at hag
+    | succ N => exact ⟨N, rfl⟩
+  simp only [laggOk, Bool.and_eq_true, bne_iff_ne, ne_eq, decide_eq_true_eq] at hag
+  obtain ⟨⟨hl0, hlm⟩, -⟩ := hag
+  have hf : lstrFits dm k e = true := by
+    cases hf : lstrFits dm k e
+    · simp [hf] at hsur
+    · rfl
+  simp only [hf, ↓reduceIte, lchars] at hsur
+  split at hsur
+  · cases hsur
+  rename_i hvl
+  simp only [Option.some.injEq] at hsur
+  subst hsur
+  simp only [stringLeaves, get, getThe, MonadStateOf.get, StateT.get, bind, StateT.bind,
+    Except.bind, pure, Except.pure] at h
+  rw [ha.dm] at h
+  have hc1 : (len != 0 && decide (vs.length > len)) = false := by
+    simp only [Bool.and_eq_false_iff, bne_eq_false_iff_eq, decide_eq_false_iff_not]; omega
+  simp only [hc1, Bool.false_eq_true, ↓reduceIte] at h
+  have hc2 : (len == 0 || decide (vs.length < len)) = decide (vs.length < len) := by
+    simp [hl0]
+  simp only [hc2] at h
+  obtain ⟨rfl, rfl⟩ := h
+  try simp only [decide_eq_true_eq]
+  refine chars_leaves hs hc ha.ctenv ha.pos hlv hlm _ fun q hq => ?_
+  have := (List.of_mem_zip hq).1
+  simp only [List.mem_range] at this
+  split at this <;> (try simp only [List.length_append, List.length_cons, List.length_nil] at this) <;>
+    omega
+
+theorem get_bind_ok {β : Type} {f : Elab.St → E β} {s : Elab.St} {r : β × Elab.St}
+    (h : (get >>= f) s = .ok r) : f s s = .ok r := by
+  simpa [bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, Except.bind, pure,
+    Except.pure] using h
+
+theorem initObjC_succ (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {n : Nat}
     (ihO : InitObjC dm σ ctx env lv0 n) (ihL : InitListC dm σ ctx env lv0 n) :
     InitObjC dm σ ctx env lv0 (n + 1) := by
   intro N t off lv path i s s' r sls ha hag hlv hsur h
+  rcases hso : lstrOf t i with _ | ⟨k, len, x, k', vs⟩
+  case some =>
+    -- a string literal, perhaps in braces (§6.7.9p14)
+    obtain ⟨rfl, hi, hx⟩ := lstrOf_some hso
+    simp only [lobj, hso] at hsur
+    rw [initObject.eq_def] at h
+    rcases hi with rfl | ⟨b, rfl⟩ <;> dsimp only at h <;> rw [asString_eq, hx] at h <;>
+      dsimp only at h <;> have h := get_bind_ok h <;> try dsimp only at h
+    · split at h
+      · exact absurd h err_bind_ok
+      · exact stringLeaves_ok hs hc ha hag hlv hsur h
+    · split at h
+      · exact stringLeaves_ok hs hc ha hag hlv hsur h
+      · exact absurd h err_ok
   -- a list for an aggregate or union
   have hlist : ∀ (items : List Ast.InitItem) (b : Bool) (a : List Leaf × List Ast.InitItem × Nat)
-      (s1 : Elab.St), lobj dm σ.tags (lok dm σ) (n + 1) t off path (.list items b) = some sls →
+      (s1 : Elab.St), lstrOf t (.list items b) = none →
+      lobj dm σ.tags (lok dm σ) (n + 1) t off path (.list items b) = some sls →
       (∃ e l, t = .array e l) ∨ (∃ k tag, t = .composite k tag) →
       initList n t off lv items true true s = .ok (a, s1) →
       a.2.1 = [] ∧ Leaves dm σ ctx env lv0 s a.1 sls s1 := by
-    intro items b a s1 hs1 hag' h1
+    intro items b a s1 hn hs1 hag' h1
     have key : ∀ ls, llist dm σ.tags (lok dm σ) n t off path items true true = some (ls, []) →
         sls = ls → a.2.1 = [] ∧ Leaves dm σ ctx env lv0 s a.1 sls s1 := by
       rintro ls hl rfl
       exact ihL N t off lv path items true true s s1 a sls [] ha hag hlv hl h1
-    rcases hag' with ⟨e, l, rfl⟩ | ⟨k, tag, rfl⟩ <;> simp only [lobj] at hs1 <;>
+    rcases hag' with ⟨e, l, rfl⟩ | ⟨k, tag, rfl⟩ <;> simp only [lobj, hn] at hs1 <;>
       split at hs1 <;> (try cases hs1) <;> split at hs1 <;> (try cases hs1) <;>
       exact key _ (by assumption) rfl
   rw [initObject.eq_def] at h
   dsimp only at h
   split at h
-  · simp [lobj] at hsur
+  · rename_i e len x
+    have hx : asString x = none := by
+      rw [asString_eq]
+      simpa [lstrOf] using hso
+    simp only [hx] at h
+    exact absurd h err_ok
   · rename_i e len x b
     have hx : asString x = none := by
-      rcases hx : asString x with _ | p
-      · rfl
-      exfalso
-      simp only [lobj, List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte] at hsur
-      split at hsur
-      · rename_i ls hl
-        obtain ⟨l, -, rfl, hok⟩ := (first_leaf n).2 _ _ _ [] true true _ _ hl (by simp)
-        have := lok_qty hok
-        rw [asString_qty hx] at this
-        cases this
-      · cases hsur
+      rw [asString_eq]
+      simpa [lstrOf] using hso
     simp only [hx, bind, StateT.bind, Except.bind] at h
     split at h
     · cases h
     rename_i a ha'
     simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
-    exact (hlist _ b a.1 a.2 hsur (.inl ⟨_, _, rfl⟩) ha').2
+    exact (hlist _ b a.1 a.2 hso hsur (.inl ⟨_, _, rfl⟩) ha').2
   · exact absurd h err_ok
-  · simp [lobj] at hsur
+  · simp [lobj, hso] at hsur
   · rename_i elem len items b _
     simp only [bind, StateT.bind, Except.bind] at h
     split at h
     · cases h
     rename_i a ha'
-    obtain ⟨e1, e2⟩ := hlist _ b a.1 a.2 hsur (.inl ⟨_, _, rfl⟩) ha'
+    obtain ⟨e1, e2⟩ := hlist _ b a.1 a.2 hso hsur (.inl ⟨_, _, rfl⟩) ha'
     simp only [e1, List.isEmpty_nil, Bool.not_true, Bool.false_eq_true, ↓reduceIte, pure,
       StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
@@ -751,18 +913,18 @@ theorem initObjC_succ {lv0 : Expr} {n : Nat}
     split at h
     · cases h
     rename_i a ha'
-    obtain ⟨e1, e2⟩ := hlist _ b a.1 a.2 hsur (.inr ⟨_, _, rfl⟩) ha'
+    obtain ⟨e1, e2⟩ := hlist _ b a.1 a.2 hso hsur (.inr ⟨_, _, rfl⟩) ha'
     simp only [e1, List.isEmpty_nil, Bool.not_true, Bool.false_eq_true, ↓reduceIte, pure,
       StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     exact e2
   · rename_i x h0 h1 h2
-    have hs1 : sls = [⟨off, t, path, x⟩] ∧ lok dm σ t x = true := by
+    have hs1 : sls = [⟨off, t, path, x, none⟩] ∧ lok dm σ t x = true := by
       cases t with
       | array => exact absurd rfl (h1 _ _)
       | composite => exact absurd rfl (h2 _ _)
       | _ =>
-        simp only [lobj] at hsur
+        simp only [lobj, hso] at hsur
         split at hsur
         · simp only [Option.some.injEq] at hsur
           exact ⟨hsur.symm, by assumption⟩
@@ -773,14 +935,14 @@ theorem initObjC_succ {lv0 : Expr} {n : Nat}
     obtain ⟨val, s3, e3, h⟩ := sbind_ok' h
     simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
-    exact .leaf e1 e2 e3 rfl rfl rfl rfl hlv hok (laggOk_obj hag) .nil
+    exact .leaf e1 e2 e3 rfl rfl rfl rfl hlv hok (laggOk_obj hag) rfl .nil
   · rename_i i' b h0 h1 h2
     have : lobj dm σ.tags (lok dm σ) (n + 1) t off path (.list [.mk [] i'] b) =
         lobj dm σ.tags (lok dm σ) n t off path i' := by
       cases t with
       | array => exact absurd rfl (h1 _ _)
       | composite => exact absurd rfl (h2 _ _)
-      | _ => simp only [lobj]
+      | _ => simp only [lobj, lstrOf]
     rw [this] at hsur
     exact ihO N t off lv path i' s s' r sls ha hag hlv hsur h
   · exact absurd h err_ok
@@ -1079,7 +1241,7 @@ theorem initItemsC_succ (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {n : Nat
         obtain ⟨⟨ls2, rest2⟩, hI', he⟩ := Option.map_eq_some_iff.1 hsur
         simp only [Prod.mk.injEq] at he
         obtain ⟨rfl, rfl⟩ := he
-        obtain ⟨l, -, -, hok⟩ := (first_leaf n).2 _ _ _ _ _ _ _ _ hl (by omega)
+        obtain ⟨l, -, -, hok⟩ := (first_leaf (lelide_str hel) n).2 _ _ _ _ _ _ _ _ hl (by omega)
         have hb : b = false ∧ s4 = s := by
           clear hKW
           split at hW
@@ -1130,19 +1292,28 @@ theorem initItemsC_succ (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {n : Nat
       · cases hsur
     · -- an expression for a scalar (§6.7.9p11)
       simp only [hd', hel, Bool.false_eq_true, ↓reduceIte] at hsur
-      have hb : b = true ∧ s4 = s := by
-        clear hKW
-        split at hW
-        · simp [lelide] at hel
-        · simp [lelide] at hel
-        · simp [lelide] at hel
-        · simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hW
-          exact ⟨hW.1.symm, hW.2.symm⟩
-      obtain ⟨rfl, rfl⟩ := hb
-      simp only [↓reduceIte] at hKW
-      obtain ⟨x1, s3, hO, hK⟩ := sbind_ok' hKW
       split at hsur
       · rename_i ls hl
+        have hb : b = true ∧ s4 = s := by
+          clear hKW
+          have hag := lobj_expr_agg hl
+          split at hW
+          · rename_i e0 l0
+            obtain ⟨k0, len0, he0, hxs⟩ := hag.1 _ _ rfl
+            rw [asString_eq] at hW
+            simp only [hxs, pure, StateT.pure, Except.pure, Except.ok.injEq,
+              Prod.mk.injEq] at hW
+            exact ⟨hW.1.symm, hW.2.symm⟩
+          · rename_i e0 l0 hne
+            obtain ⟨k0, len0, he0, -⟩ := hag.1 _ _ rfl
+            cases he0
+            first | exact (hne _ _ rfl).elim | exact (hne _ _ rfl rfl).elim | simp_all
+          · exact absurd rfl (hag.2 _ _)
+          · simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hW
+            exact ⟨hW.1.symm, hW.2.symm⟩
+        obtain ⟨rfl, rfl⟩ := hb
+        simp only [↓reduceIte] at hKW
+        obtain ⟨x1, s3, hO, hK⟩ := sbind_ok' hKW
         obtain ⟨⟨ls2, rest2⟩, hI', he⟩ := Option.map_eq_some_iff.1 hsur
         simp only [Prod.mk.injEq] at he
         obtain ⟨rfl, rfl⟩ := he
@@ -1199,6 +1370,55 @@ theorem initListC_succ {lv0 : Expr} {n : Nat} (ihI : InitItemsC dm σ ctx env lv
   rw [List.nil_append] at e2
   exact ⟨e1, e2 ▸ L⟩
 
+/-- A string literal that initializes an array, not in braces, is read
+as in braces (§6.7.9p14, `unbraceAt`). -/
+theorem initObject_unbraceAt {e : CType} {len n off : Nat} {lv : Expr} {i0 : Ast.Init}
+    {items : List Ast.InitItem} {b : Bool} {s : Elab.St} {r : (List Leaf × Nat) × Elab.St}
+    (hi : unbraceAt (.array e len) i0 = .list items b)
+    (h : initObject n (.array e len) off lv i0 s = .ok r) :
+    initObject n (.array e len) off lv (.list items b) s = .ok r := by
+  cases i0 with
+  | list items' b' => simp only [unbraceAt] at hi; rw [← hi]; exact h
+  | expr x =>
+    simp only [unbraceAt] at hi
+    split at hi
+    · rename_i hxs
+      simp only [Ast.Init.list.injEq] at hi
+      obtain ⟨rfl, rfl⟩ := hi
+      obtain ⟨⟨k', vs⟩, hx⟩ := Option.isSome_iff_exists.1 hxs
+      cases n with
+      | zero => rw [initObject.eq_def] at h; exact absurd h err_ok
+      | succ n =>
+        cases e with
+        | int k =>
+          rw [initObject.eq_def] at h ⊢
+          dsimp only at h ⊢
+          rw [asString_eq, hx] at h ⊢
+          dsimp only at h ⊢
+          have h := get_bind_ok h
+          simp only [bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, Except.bind,
+            pure, Except.pure]
+          split at h
+          · exact absurd h err_bind_ok
+          · rename_i hf
+            simp only [Bool.not_eq_true'] at hf
+            simp only [hf, ↓reduceIte]
+            exact h
+        | _ => rw [initObject.eq_def] at h; exact absurd h err_ok
+    · cases hi
+
+/-- The initializer of an array, a structure or a union, read as the
+list `unbraceAt` gives (§6.7.9p14, p16). -/
+theorem initObject_ub {t : CType} {n off : Nat} {lv : Expr} {i0 : Ast.Init}
+    {items : List Ast.InitItem} {b : Bool} {s : Elab.St} {r : (List Leaf × Nat) × Elab.St}
+    (ht : (∃ e len, t = .array e len) ∨ (∃ k tag, t = .composite k tag))
+    (hi : unbraceAt t i0 = .list items b)
+    (h : initObject n t off lv i0 s = .ok r) :
+    initObject n t off lv (.list items b) s = .ok r := by
+  rcases ht with ⟨e, len, rfl⟩ | ⟨k, tag, rfl⟩
+  · exact initObject_unbraceAt hi h
+  · simp only [unbraceAt] at hi; rw [← hi]; exact h
+
 /-- The elaborator reads an initializer list as the surface semantics
 does (§6.7.9p17–p20): by induction on the depth. -/
 theorem flat_claims (hs : PSane dm) (hc : ctx.dm = dm) (lv0 : Expr) :
@@ -1208,7 +1428,7 @@ theorem flat_claims (hs : PSane dm) (hc : ctx.dm = dm) (lv0 : Expr) :
     by unfold InitItemsC; intros; rename_i h; rw [initItems.eq_def] at h; exact absurd h err_ok⟩
   | n + 1 =>
     have ih := flat_claims hs hc lv0 n
-    ⟨initObjC_succ ih.1 ih.2.1, initListC_succ ih.2.2, initItemsC_succ hs hc ih.1 ih.2.1 ih.2.2⟩
+    ⟨initObjC_succ hs hc ih.1 ih.2.1, initListC_succ ih.2.2, initItemsC_succ hs hc ih.1 ih.2.1 ih.2.2⟩
 
 /-! ## Implicit initialization -/
 

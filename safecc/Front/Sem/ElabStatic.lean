@@ -395,8 +395,8 @@ theorem store_leaf (hs : PSane dm) (hc : ctx.dm = dm)
     (hszp : dm.sizeOf (sizeKind dm) = dm.sizeofPointer)
     (hgf : ∀ y q, ctx.funPtrs.lookup y = some q → ctx.globals.lookup y = none)
     (hfp : ∀ f, f.startsWith Fp.pre = true → ctx.funPtrs.lookup f = none)
-    {val : Expr} {e : Ast.Expr} {t : CType} (hsc : scalarTy t = true)
-    (hQ : QR dm ctx [] val t (qmap (fun m => qval dm σ m e) fun _ w => .ok (storeV dm t w)))
+    {val : Expr} {r2 : Mem → Except Err (SV × Mem × BFoot)} {t : CType} (hsc : scalarTy t = true)
+    (hQ : QR dm ctx [] val t (qmap r2 fun _ w => .ok (storeV dm t w)))
     {static : Ident → Bool} {c : CVal} (hcv : Elab.constVal dm σ.tags static val = some c)
     (hte : ctx.tenv = σ.tags)
     {l : Leaf} {it : InitItem} (hlt : l.ty = t) (hit : leafItem dm l c = some it)
@@ -407,7 +407,7 @@ theorem store_leaf (hs : PSane dm) (hc : ctx.dm = dm)
       q.addr = p.addr + l.off)
     {r1 : Mem → Except Err (SV × Mem × BFoot)}
     (hr1 : ∀ x, r1 m = .ok x → x.1.toPtr = q ∧ x.2.1 = m)
-    (hl : lstore dm σ m t r1 (fun m => qval dm σ m e) = .ok m') :
+    (hl : lstore dm σ m t r1 r2 = .ok m') :
     storeItem dm ctx.globals ctx.funPtrs p m it = .ok m' := by
   obtain ⟨pv, m1, f1, w, m2, f2, e1, e2, e3⟩ := lstore_ok hl
   obtain ⟨hpv, hm1⟩ := hr1 _ e1
@@ -492,23 +492,38 @@ theorem lobj_inv {E : TypeEnv} {ok : CType → Ast.Expr → Bool} (I : Nat → L
     obtain ⟨ihO, ihL, ihI⟩ := lobj_inv I hI n
     refine ⟨fun t off path i ls hi h => ?_, fun t off path items b f r hi h => ?_,
       fun t off path items b f idx count r hi h => ?_⟩
-    · cases i with
+    · rcases hso : lstrOf t i with _ | ⟨k, len, x, k', vs⟩
+      case some =>
+        -- the characters of a string literal (§6.7.9p14)
+        obtain ⟨rfl, -, -⟩ := lstrOf_some hso
+        simp only [lobj, hso] at h
+        split at h
+        · simp only [lchars] at h
+          split at h
+          · cases h
+          simp only [Option.some.injEq] at h
+          subst h
+          intro l hl
+          obtain ⟨⟨j, v⟩, -, rfl⟩ := List.mem_map.1 hl
+          exact hI (.array (.int k) len) off path j _ rfl hi
+        · cases h
+      cases i with
       | expr x =>
-        obtain ⟨rfl, -, -⟩ := lobj_expr h
+        obtain ⟨rfl, -, -⟩ := lobj_expr hso h
         intro l hl; simp only [List.mem_singleton] at hl; subst hl; exact hi
       | list items b2 =>
         have hA : ∀ (hl : llist dm E ok n t off path items true true = some (ls, [])), ∀ l ∈ ls,
             I l.off l.path := fun hl => ihL _ _ _ _ _ _ _ hi hl
         cases t
         case array | composite =>
-          simp only [lobj] at h
+          simp only [lobj, hso] at h
           split at h
           · cases h
           · split at h
             · rename_i heq; cases h; exact hA heq
             · cases h
         all_goals
-          rcases items with _ | ⟨⟨_ | ⟨d, ds⟩, i'⟩, _ | ⟨it2, rest⟩⟩ <;> simp only [lobj] at h <;>
+          rcases items with _ | ⟨⟨_ | ⟨d, ds⟩, i'⟩, _ | ⟨it2, rest⟩⟩ <;> simp only [lobj, hso] at h <;>
             first | cases h | exact ihO _ _ _ _ _ hi h
     · simp only [llist] at h
       split at h
@@ -784,7 +799,7 @@ theorem Leaves.scalarLeaf {env : C.Env} {lv0 : Expr} {S S' : Elab.St} {ls : List
     rcases List.mem_cons.1 hl with rfl | hl
     · exact .inl hp
     · exact ih l hl
-  | @leaf S1 S2 S3 S4 S5 l ls sl sls n v0 v e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 _ ih =>
+  | @leaf S1 S2 S3 S4 S5 l ls sl sls n v0 v e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 _ _ ih =>
     intro l' hl
     rcases List.mem_cons.1 hl with rfl | hl
     · refine .inr ⟨e6, e7, ?_⟩
@@ -793,6 +808,11 @@ theorem Leaves.scalarLeaf {env : C.Env} {lv0 : Expr} {S S' : Elab.St} {ls : List
       have := e9.1
       revert this
       cases sl.ty <;> simp [scalarTy, isFloat]
+    · exact ih l' hl
+  | chr _ e2 _ _ e5 e6 e7 _ _ ih =>
+    intro l' hl
+    rcases List.mem_cons.1 hl with rfl | hl
+    · exact .inr ⟨e6, e7, by rw [e5, e2]; rfl⟩
     · exact ih l' hl
 
 /-- The zeros of the scalars a list leaves out (`lzeros`) change nothing
@@ -838,7 +858,7 @@ theorem leaves_items (hs : PSane dm) (hc : ctx.dm = dm)
     intro its m m1 ha hof hA hm hx hb h
     simp only [List.filter_cons, hp, Option.isNone_some, Bool.false_eq_true, ↓reduceIte] at hA
     exact ih its m m1 ha hof hA hm hx hb h
-  | @leaf S1 S2 S3 S4 S5 l ls sl sls n v0 v e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 _ ih =>
+  | @leaf S1 S2 S3 S4 S5 l ls sl sls n v0 v e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 _ ih =>
     intro its m m1 ha hof hA hm hx hb h
     simp only [List.filter_cons, e6, Option.isNone_none, ↓reduceIte] at hA
     obtain ⟨it, its', rfl, ⟨c, hcv, hit⟩, hA'⟩ : ∃ it its', its = it :: its' ∧
@@ -850,7 +870,9 @@ theorem leaves_items (hs : PSane dm) (hc : ctx.dm = dm)
     rw [hs0d] at hit
     simp only [lok, Bool.and_eq_true] at e9
     obtain ⟨k1, hQ⟩ := elab_leaf hs hc ha e9.2 e10 e1 e2 e3
-    simp only [lleaves] at h
+    have hv : lval dm σ sl = fun m => qval dm σ m sl.e := by
+      funext m; simp [lval, e11]
+    simp only [lleaves, hv] at h
     obtain ⟨m2, s2', h⟩ := bind_ok.1 h
     obtain ⟨pv, m1', f1, -, -, -, el, -, -⟩ := lstore_ok s2'
     obtain ⟨g1, g2, g3⟩ := lat_ok (σ := σ) (p := p) sl.path _ 0
@@ -865,6 +887,43 @@ theorem leaves_items (hs : PSane dm) (hc : ctx.dm = dm)
     simp only [storeItems, hst]
     obtain ⟨q, bs, hq⟩ := storeItem_bytes hst
     exact ih its' m2 m1 (ha.keep k1) (fun sl' h' => hof sl' (List.mem_cons_of_mem _ h')) hA'
+      (storeItem_small hm hst) (hx.store hq) (hb.store hq) h
+  | @chr S1 S2 l ls sl sls k v e1 e2 e3 e4 e5 e6 e7 e8 _ ih =>
+    intro its m m1 ha hof hA hm hx hb h
+    simp only [List.filter_cons, e6, Option.isNone_none, ↓reduceIte] at hA
+    obtain ⟨it, its', rfl, ⟨c, hcv, hit⟩, hA'⟩ : ∃ it its', its = it :: its' ∧
+        LeafOk s0 l it ∧ AllItems s0 (ls.filter (·.pick.isNone)) its' := by
+      cases its with
+      | nil => exact hA.elim
+      | cons it its' => exact ⟨it, its', rfl, hA.1, hA.2⟩
+    rw [hs0d, hs0t] at hcv
+    rw [hs0d] at hit
+    have hv : lval dm σ sl = fun m => .ok (.int v, m, {}) := by
+      funext m; simp [lval, e1]
+    simp only [lleaves, hv] at h
+    obtain ⟨m2, s2', h⟩ := bind_ok.1 h
+    obtain ⟨pv, m1', f1, -, -, -, el, -, -⟩ := lstore_ok s2'
+    obtain ⟨g1, g2, g3⟩ := lat_ok (σ := σ) (p := p) sl.path _ 0
+      (fun m x h => by cases h; exact ⟨rfl, rfl, rfl⟩) m _ el
+    simp only at g1 g2 g3
+    subst m1'
+    obtain ⟨ho1, ho2⟩ := hof sl (List.mem_cons_self ..)
+    have hQ : QR dm ctx [] l.val sl.ty (qmap (fun m => .ok (.int v, m, {}))
+        fun _ w => .ok (storeV dm sl.ty w)) := by
+      rw [e3, e2]
+      have e : qmap (fun m => (.ok (.int v, m, {}) : Except Err (SV × Mem × BFoot)))
+          (fun _ w => .ok (storeV dm (.int k) w)) =
+          fun m => .ok (.int (dm.convert k v), m, {}) := by
+        funext m; simp [qmap, storeV, SV.toInt_int]; rfl
+      rw [e]
+      exact QR.const hc (dm.convert_inRange _ _ (hs.sane.width k))
+    have hst := store_leaf (σ := σ) hs hc hsz hszp hgf hfp (by rw [e2]; rfl) hQ hcv ha.ctenv e5
+      hit hm hx (p := p) (q := pv.toPtr) g2
+      (fun hq => by rw [e4]; exact addr_at hszp hm hb g2 (by rw [g3, Nat.add_zero, ← ho1]) ho2 hq)
+      (fun x hx => by rw [el] at hx; cases hx; exact ⟨rfl, rfl⟩) s2'
+    simp only [storeItems, hst]
+    obtain ⟨q, bs, hq⟩ := storeItem_bytes hst
+    exact ih its' m2 m1 ha (fun sl' h' => hof sl' (List.mem_cons_of_mem _ h')) hA'
       (storeItem_small hm hst) (hx.store hq) (hb.store hq) h
 
 /-- An initializer list of the fragment (`linitIOk`): for an array, a
@@ -1023,13 +1082,8 @@ theorem staticInit_stores (hs : PSane dm) (hc : ctx.dm = dm)
       | addr b d => cases b <;> simp [leafItem] at hit
       | _ => simp [leafItem] at hit
   | list its0 b =>
-    have hi0 : i0 = .list its0 b := by
-      cases t with
-      | array => simpa [unbraceAt] using hi
-      | composite => simpa [unbraceAt] using hi
-      | _ => simp [linitIOk] at hio
-    subst hi0
-    obtain ⟨sls, hag, -, hsl, hne, hin⟩ := linitIOk_list hio
+    obtain ⟨sls, hag, hagg, hsl, hne, hin⟩ := linitIOk_list hio
+    replace hio0 := initObject_ub hagg hi hio0
     have hL := (flat_claims (σ := σ) hs hc (.var "") lfuel).1 lfuel t 0 (.var "") [] _ _ _ _
       sls ha hag LvAt.nil hsl hio0
     have k1 := hL.keeps hs hc ha
@@ -1114,13 +1168,8 @@ theorem staticInit_keeps {env : C.Env} (hs : PSane dm) (hc : ctx.dm = dm)
       | addr b d => cases b <;> simp [leafItem] at hit
       | _ => simp [leafItem] at hit
   | list its0 b =>
-    have hi0 : i0 = .list its0 b := by
-      cases t with
-      | array => simpa [unbraceAt] using hi
-      | composite => simpa [unbraceAt] using hi
-      | _ => simp [linitIOk] at hio
-    subst hi0
-    obtain ⟨sls, hag, -, hsl, hne, hin⟩ := linitIOk_list hio
+    obtain ⟨sls, hag, hagg, hsl, hne, hin⟩ := linitIOk_list hio
+    replace hio0 := initObject_ub hagg hi hio0
     have hL := (flat_claims (σ := σ) hs hc (.var "") lfuel).1 lfuel t 0 (.var "") [] _ _ _ _
       sls ha hag LvAt.nil hsl hio0
     have k1 := hL.keeps hs hc ha

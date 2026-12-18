@@ -71,8 +71,10 @@ theorem linitI_ret (m : Mem) (t : CType) (p : Pointer) (i : Ast.Init) :
     linitI dm { σ with ret := r } m t p i = linitI dm σ m t p i := by
   have h1 : lzeros dm { σ with ret := r } = lzeros dm σ := by
     funext p zs; induction zs <;> funext m <;> simp_all [lzeros, lstore_ret, lat_ret]
+  have hv : lval dm { σ with ret := r } = lval dm σ := by
+    funext l m; simp only [lval, qval_ret]
   have h2 : lleaves dm { σ with ret := r } = lleaves dm σ := by
-    funext p ls; induction ls <;> funext m <;> simp_all [lleaves, lstore_ret, lat_ret, qval_ret]
+    funext p ls; induction ls <;> funext m <;> simp_all [lleaves, lstore_ret, lat_ret]
   have h3 : lok dm { σ with ret := r } = lok dm σ := by
     funext t e; simp only [lok, linitOk, qty_ret, nullConst_ret]
   cases i <;> simp only [linitI, linit, lstore_ret, qval_ret, h1, h2, h3]

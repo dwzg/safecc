@@ -190,13 +190,26 @@ def unbrace : Ast.Init → Ast.Init
   | .list [.mk [] i] _ => i
   | i => i
 
+/-- The string literal an expression is, perhaps in parentheses
+(§6.5.1p5, §6.4.5): the kind of its elements and their values. -/
+def lstr : Ast.Expr → Option (IntKind × List Nat)
+  | .string (.str k vs) => some (k, vs)
+  | .paren e => lstr e
+  | _ => none
+
 /-- The initializer of an object of type `t` without the braces of a
 scalar (`unbrace`): the braces of the initializer of an array are those
 of its list (§6.7.9p16), and those of the initializer of a structure or
-union those of the list of its members (§6.7.9p13, p16). -/
+union those of the list of its members (§6.7.9p13, p16). A string
+literal that initializes an array may be in braces or not (§6.7.9p14):
+here it is. -/
 def unbraceAt (t : CType) (i : Ast.Init) : Ast.Init :=
   match t with
-  | .array .. | .composite .. => i
+  | .array .. =>
+    match i with
+    | .expr x => if (lstr x).isSome then .list [.mk [] (.expr x)] false else i
+    | _ => i
+  | .composite .. => i
   | _ => unbrace i
 
 /-- The expressions of an initializer list without designators whose
@@ -364,6 +377,9 @@ structure LLeaf where
   ty : CType
   path : List LStep
   e : Ast.Expr
+  /-- The value of a character of a string literal that initializes an
+  array (§6.7.9p14): the scalar gets it, not the value of `e`. -/
+  cv : Option Int
 
 /-- The number of subobjects of an aggregate or union of type `t`, of
 the structure and union types `E`, for an initializer list: the
@@ -423,11 +439,44 @@ def lfull (t : CType) (nodesig : Bool) (idx count : Nat) : Bool :=
 
 /-- Whether the initializer `i` for a subobject of type `t` starts a list
 without braces for it (§6.7.9p20): an expression for an aggregate or a
-union (one of its type is not of the fragment). -/
+union (one of its type is not of the fragment), but a string literal,
+which initializes an array of characters as a whole (§6.7.9p14), and
+which starts no list without braces in the fragment. -/
 def lelide (i : Ast.Init) (t : CType) : Bool :=
   match i, t with
-  | .expr _, .array .. | .expr _, .composite .. => true
+  | .expr x, .array .. | .expr x, .composite .. => (lstr x).isNone
   | _, _ => false
+
+/-- Whether a string literal whose elements have kind `k` may initialize
+an array whose elements have kind `e` (§6.7.9p14, p15): a character
+string literal an array of a character type, a wide string literal an
+array of a compatible type, here of the same size and signedness, but
+not `_Bool`. -/
+def lstrFits (k e : IntKind) : Bool :=
+  if k == .char then e == .char || e == .schar || e == .uchar
+  else dm.sizeOf k == dm.sizeOf e && dm.isSigned k == dm.isSigned e && e != .bool
+
+/-- A string literal that the initializer `i` of an object of type `t`
+is, perhaps in braces (§6.7.9p14): for an array whose elements have an
+integer type, the kind of its elements, its length, the literal, the kind
+of its elements and their values. -/
+def lstrOf : CType → Ast.Init → Option (IntKind × Nat × Ast.Expr × IntKind × List Nat)
+  | .array (.int k) len, .expr x | .array (.int k) len, .list [.mk [] (.expr x)] _ =>
+    (lstr x).map fun (k', vs) => (k, len, x, k', vs)
+  | _, _ => none
+
+/-- The leaves of the string literal `x`, of the values `vs`, that
+initializes the array of `len` elements of kind `k` at the offset `off`,
+which `path` leads to: successive characters of the literal, the
+terminating null character too if there is room, initialize the
+elements of the array, from the first on (§6.7.9p14). A literal longer
+than the array is not allowed (§6.7.9p2). -/
+def lchars (E : TypeEnv) (k : IntKind) (len off : Nat) (path : List LStep) (x : Ast.Expr)
+    (vs : List Nat) : Option (List LLeaf) :=
+  if len < vs.length then none else
+  let all := if vs.length < len then vs ++ [0] else vs
+  some ((List.range all.length).zip all |>.map fun (i, v) =>
+    ⟨off + i * szOf dm E (.int k), .int k, path ++ [.elem (.int k) i], x, some (v : Int)⟩)
 
 mutual
 /-- The leaves of the initializer `i` of the subobject of type `t` at the
@@ -435,13 +484,17 @@ offset `off`, which `path` leads to, of the structure and union types
 `E`, where `ok t e` says whether the expression `e` may initialize a
 scalar of type `t`: an expression initializes a scalar (§6.7.9p11), and
 may be in braces (§6.7.9p11); a list in braces initializes an array, a
-structure or a union (`llist`, §6.7.9p16, p17). An expression for an
-array, a structure or a union, and an empty list (§6.7.9p1), are not of
-the fragment. -/
+structure or a union (`llist`, §6.7.9p16, p17); a string literal,
+perhaps in braces, an array of characters (`lchars`, §6.7.9p14). Another
+expression for an array, a structure or a union, and an empty list
+(§6.7.9p1), are not of the fragment. -/
 def lobj (E : TypeEnv) (ok : CType → Ast.Expr → Bool) :
     Nat → CType → Nat → List LStep → Ast.Init → Option (List LLeaf)
   | 0, _, _, _, _ => none
   | n + 1, t, off, path, i =>
+    match lstrOf t i with
+    | some (k, len, x, k', vs) => if lstrFits dm k' k then lchars dm E k len off path x vs else none
+    | none =>
     match t, i with
     | .array .., .list items _ | .composite .., .list items _ =>
       if items.isEmpty then none else
@@ -449,7 +502,7 @@ def lobj (E : TypeEnv) (ok : CType → Ast.Expr → Bool) :
       | some (ls, []) => some ls
       | _ => none
     | .array .., .expr _ | .composite .., .expr _ => none
-    | _, .expr x => if ok t x then some [⟨off, t, path, x⟩] else none
+    | _, .expr x => if ok t x then some [⟨off, t, path, x, none⟩] else none
     | _, .list [.mk [] i'] _ => lobj E ok n t off path i'
     | _, .list .. => none
   termination_by structural n _ _ _ _ => n
@@ -573,12 +626,19 @@ def lzeros (σ : PEnv) (p : Pointer) : List (Nat × CType × List LStep) → Mem
     let m ← lstore dm σ m t (lat dm σ p path) fun m => .ok (lzero t, m, {})
     lzeros σ p zs m
 
+/-- The value a leaf gives its scalar: a character of a string literal
+(§6.7.9p14), or the value of its expression (§6.7.9p11). -/
+def lval (l : LLeaf) (m : Mem) : Except Err (SV × Mem × BFoot) :=
+  match l.cv with
+  | some v => .ok (.int v, m, {})
+  | none => qval dm σ m l.e
+
 /-- Each leaf of `ls` stores the value of its expression in its scalar,
 as by simple assignment (§6.7.9p11, §6.5.16.1p2), in order. -/
 def lleaves (σ : PEnv) (p : Pointer) : List LLeaf → Mem → Except Err Mem
   | [], m => .ok m
   | l :: ls, m => do
-    let m ← lstore dm σ m l.ty (lat dm σ p l.path) fun m => qval dm σ m l.e
+    let m ← lstore dm σ m l.ty (lat dm σ p l.path) (lval dm σ l)
     lleaves σ p ls m
 
 /-- How deep an initializer may nest: a limit of the implementation
