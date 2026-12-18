@@ -47,7 +47,7 @@ theorem lconv_ret : lconv dm { σ with ret := r } = lconv dm σ := rfl
 theorem qstore_ret : qstore dm { σ with ret := r } = qstore dm σ := rfl
 theorem qupd_ret : qupd dm { σ with ret := r } = qupd dm σ := rfl
 theorem lstore_ret : lstore dm { σ with ret := r } = lstore dm σ := rfl
-theorem lelem_ret : lelem dm { σ with ret := r } = lelem dm σ := rfl
+theorem lat_ret : lat dm { σ with ret := r } = lat dm σ := rfl
 
 /-- The evaluation of an expression does not depend on the return type of
 the function it is in: only a `return` statement converts to it
@@ -69,16 +69,12 @@ the function it is in (§6.7.9p11, §6.8.6.4p3). -/
 theorem linitI_ret (m : Mem) (t : CType) (p : Pointer) (i : Ast.Init) :
     linitI dm { σ with ret := r } m t p i = linitI dm σ m t p i := by
   have h1 : lzeros dm { σ with ret := r } = lzeros dm σ := by
-    funext t p is; induction is <;> funext m <;> simp_all [lzeros, lstore_ret, lelem_ret]
-  have h2 : linits dm { σ with ret := r } = linits dm σ := by
-    funext t p i es
-    induction es generalizing i <;> funext m <;> simp_all [linits, lstore_ret, lelem_ret, qval_ret]
-  have h3 : lmzeros dm { σ with ret := r } = lmzeros dm σ := by
-    funext p mos; induction mos <;> funext m <;> simp_all [lmzeros, lstore_ret]
-  have h4 : lminits dm { σ with ret := r } = lminits dm σ := by
-    funext p mos es
-    induction mos generalizing es <;> cases es <;> funext m <;> simp_all [lminits, lstore_ret, qval_ret]
-  cases i <;> simp only [linitI, linit, lstore_ret, qval_ret, h1, h2, h3, h4]
+    funext p zs; induction zs <;> funext m <;> simp_all [lzeros, lstore_ret, lat_ret]
+  have h2 : lleaves dm { σ with ret := r } = lleaves dm σ := by
+    funext p ls; induction ls <;> funext m <;> simp_all [lleaves, lstore_ret, lat_ret, qval_ret]
+  have h3 : lok dm { σ with ret := r } = lok dm σ := by
+    funext t e; simp only [lok, linitOk, qty_ret]
+  cases i <;> simp only [linitI, linit, lstore_ret, qval_ret, h1, h2, h3]
 
 end
 
@@ -538,7 +534,7 @@ theorem linitObjs_storeAll (hs : PSane dm) {ctx : Ctx Stmt} (hc : ctx.dm = dm)
         rw [linitI_ret]; exact h2
       obtain ⟨hsz, hszp⟩ := hszs o ho (by simp [hi])
       obtain ⟨-, hsi, -⟩ := staticInit_stores (σ := { o.σ with ret := s.ret }) (x := o.name)
-        (qt := { ty := o.ty, const := o.const }) hs hc hsz hszp hgf hfp (by simp [hot]) hpa' rfl hu
+        (qt := { ty := o.ty, const := o.const }) hs hc hsz hszp hgf hfp hpa' rfl hu
         (by exact hok) (by rw [linitIOk_ret]; exact hio i hi) hsm hx hpid ha hab hzero hst h2'
       rw [hsi]
       have hoth := storeItems_other hpid hsi

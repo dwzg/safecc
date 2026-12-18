@@ -1191,3 +1191,13 @@ their own (`safecc/Rv/Timed.lean`) was designed for this project.
   §6.2.3p1 and §6.7p3 (distinct member names). The proof of the
   allocation of a block's objects was written for this project, after
   `allocObjects` of the core interpreter (`safecc/C/Interp.lean`).
+  2026-12-18, with nested initializer lists, elided braces, unions and
+  designators, at block and file scope
+  (`safecc/Front/Sem/ElabInit.lean`), from §6.7.9p6 and p7
+  (designators), p17 and p18 (the current object), p19 (a later
+  initializer overrides an earlier one), p20 (elided braces), p21 and
+  p10 (implicit zeros), §6.7.2.1p16 (the members of a union at offset
+  0) and §6.5.2.1p2, §6.5.2.3p3 and §6.5.6p8 (the steps to a
+  subobject). The surface reading of a list (`lobj`, `llist`,
+  `litems`) and the proof that it agrees with the elaborator's
+  (`initObject`, `flat_claims`) were written for this project.

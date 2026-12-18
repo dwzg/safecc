@@ -250,13 +250,19 @@ theorem forIn_stInv {α β : Type} (P : Elab.St → Prop) {l : List α} {f : α 
     | yield b' => exact ih (fun a ha => hf a (List.mem_cons_of_mem _ ha)) b' s1 r s' hs1 h
 
 theorem staticItems_state {t : QType} {leaves : List Leaf} {used : Nat} {s s' : Elab.St}
-    {r : List InitItem × CType} (hl : ∀ l ∈ leaves, l.pick = none ∧ l.bits = none)
+    {r : List InitItem × CType}
+    (hl : ∀ l ∈ leaves, (l.pick = none ∨ l.pick = some 0) ∧ l.bits = none)
     (h : staticItems t leaves used s = .ok (r, s')) : ∃ refs, s' = { s with refs := refs } := by
   unfold staticItems at h
   simp only [bind, StateT.bind, Except.bind] at h
   obtain ⟨⟨rl, s1⟩, h1, h⟩ := bind_ok.1 h
-  obtain ⟨e1, e2⟩ := resolveUnions_none (fun l hl' => (hl l hl').1) h1
-  rw [e1, e2] at h
+  obtain ⟨e1, -, e2⟩ := resolveUnions_zero (fun l hl' => (hl l hl').1) h1
+  subst s1
+  have hl2 : ∀ l ∈ rl.1, l.bits = none := by
+    rw [e1]
+    intro l hm
+    exact (hl l (List.mem_filter.1 hm).1).2
+  clear hl e1
   simp only [get, getThe, MonadStateOf.get, StateT.get, pure, Except.pure] at h
   obtain ⟨⟨st1, s2⟩, h2, h⟩ := bind_ok.1 h
   have hP2 : ∃ refs, s2 = { s with refs := refs } := by
@@ -267,7 +273,7 @@ theorem staticItems_state {t : QType} {leaves : List Leaf} {used : Nat} {s s' : 
     simp only [Elab.cval, get, getThe, MonadStateOf.get, StateT.get, bind, StateT.bind, pure,
       StateT.pure, Except.bind, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hc
     obtain ⟨-, rfl⟩ := hc
-    rw [(hl l hl').2] at h
+    rw [hl2 l hl'] at h
     dsimp only at h
     obtain ⟨cv2, S2, hc, h⟩ := stbind_ok h
     simp only [Elab.cval, get, getThe, MonadStateOf.get, StateT.get, bind, StateT.bind, pure,
@@ -295,25 +301,6 @@ theorem staticItems_state {t : QType} {leaves : List Leaf} {used : Nat} {s s' : 
   subst hs3
   simp only [StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
   exact ⟨refs, h.2.symm⟩
-theorem leavesKeep {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env} (hs : PSane dm) (hc : ctx.dm = dm) {elem : CType} {lv : Expr} {off : Nat}
-    (hot : objTy σ.tags elem = true) :
-    ∀ (es : List Ast.Expr) (j : Nat) (S S' : Elab.St) (ls : List Leaf),
-    LeavesOf elem lv off j es S ls S' → PAgrees dm σ S ctx env →
-    (∀ e ∈ es, linitOk dm σ elem e = true) →
-    PKeeps S S' ∧ ∀ l ∈ ls, l.pick = none ∧ l.bits = none
-  | [], j, S, S', ls, hL, _, _ => by
-    obtain ⟨rfl, rfl⟩ := hL
-    exact ⟨PKeeps.refl _, by simp⟩
-  | e :: es, j, S, S', ls, hL, ha, hok => by
-    obtain ⟨sz, n, v0, s1, v, s2, val, s3, ls', -, h1, h2, h3, rfl, hL'⟩ := hL
-    obtain ⟨k1, -⟩ := elabStore_ok (r1 := fun _ => .error .unseq) (lv := lv) hs hc ha
-      (hok e (List.mem_cons_self ..)) hot (fun _ _ _ _ _ h => by cases h) h1 h2 h3
-    obtain ⟨k2, hl⟩ := leavesKeep hs hc hot es (j + 1) s3 S' ls' hL' (ha.keep k1)
-      (fun e he => hok e (List.mem_cons_of_mem _ he))
-    refine ⟨k1.trans k2, fun l hl' => ?_⟩
-    rcases List.mem_cons.1 hl' with rfl | hl'
-    · exact ⟨rfl, rfl⟩
-    · exact hl l hl'
 
 /-- What the constant initializer of an object with static storage
 duration of the fragment does to the elaborator's state (§6.7.9p4): it
@@ -328,7 +315,7 @@ theorem staticInit_state {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env} (hs : PSane 
   unfold staticInit at h
   simp only [bind, StateT.bind, Except.bind] at h
   obtain ⟨⟨⟨leaves, used⟩, s1⟩, h1, h⟩ := bind_ok.1 h
-  suffices hk : PKeeps s s1 ∧ ∀ l ∈ leaves, l.pick = none ∧ l.bits = none by
+  suffices hk : PKeeps s s1 ∧ ∀ l ∈ leaves, (l.pick = none ∨ l.pick = some 0) ∧ l.bits = none by
     obtain ⟨refs, rfl⟩ := staticItems_state hk.2 h
     exact ⟨s1, refs, hk.1, rfl⟩
   by_cases hsc : scalarTy t = true
@@ -354,24 +341,14 @@ theorem staticInit_state {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env} (hs : PSane 
         simp only [linitIOk, linitOk] at hio
         split at hio <;> simp_all
       | list items b => exact ⟨items, b, rfl⟩
-    obtain ⟨es, hes, hio⟩ : ∃ es, listExprs items = some es ∧ (scalarTy elem && !es.isEmpty &&
-        decide (es.length ≤ len) && es.all (linitOk dm σ elem)) = true := by
-      rcases hx : listExprs items with _ | es <;> simp only [linitIOk, hx] at hio
-      · cases hio
-      · exact ⟨es, rfl, hio⟩
-    simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, Bool.not_eq_true',
-      List.isEmpty_eq_false_iff] at hio
-    obtain ⟨⟨⟨hsc', hne⟩, hle⟩, hok⟩ := hio
-    have hlen : 0 < len := by
-      have := List.length_pos_iff.2 hne; omega
-    obtain ⟨ls, u, hL, he⟩ := initObject_list (n := 99998) hsc' hlen hes hle
-      (fun e he => linitOk_asString (hok e he)) h1
-    simp only [Prod.mk.injEq] at he
-    obtain ⟨rfl, rfl⟩ := he
-    clear h
-    have hotE : objTy σ.tags elem = true := by
-      simp only [objTy, Bool.and_eq_true] at hot; exact hot.2
-    exact leavesKeep hs hc hotE es 0 s s1 _ hL ha hok
+    simp only [linitIOk, Bool.and_eq_true] at hio
+    obtain ⟨⟨hag, -⟩, hls⟩ := hio
+    rcases hsl : lobj dm σ.tags (lok dm σ) lfuel _ 0 [] (.list items b) with _ | sls <;>
+      rw [hsl] at hls
+    · cases hls
+    have hL := (flat_claims (σ := σ) hs hc (.var "") lfuel).1 lfuel _ 0 (.var "") [] _ _ _ _
+      sls ha hag LvAt.nil hsl h1
+    exact ⟨hL.keeps hs hc ha, hL.marks⟩
 /-- An object with static storage duration of the translation unit `u`
 with external linkage (§6.2.2p5), declared once (§6.9.2), of the type `t`,
 `const`-qualified if `c` (§6.7.3). -/
@@ -1285,9 +1262,11 @@ theorem linitIOk_ret (σ : PEnv) (r : CType) {t : CType} {i : Ast.Init} :
     linitIOk dm { σ with ret := r } t i = linitIOk dm σ t i := by
   have e : linitOk dm { σ with ret := r } = linitOk dm σ := by
     funext t e; simp [linitOk, qty_ret]
+  have e2 : lok dm { σ with ret := r } = lok dm σ := by
+    funext t e'; simp only [lok, e]
   cases i with
   | expr e' => simp only [linitIOk, e]
-  | list items b => simp only [linitIOk, e]
+  | list items b => simp only [linitIOk, e2]
 
 /-- The constant initializer of an object, elaborated in a state whose
 scopes agree with the identifiers in scope there (§6.2.1p7), keeps what
