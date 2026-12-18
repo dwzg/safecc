@@ -248,7 +248,11 @@ theorem litemsOk_declSingle {dm : DataModel} {σ : PEnv} {l : Nat} {d : Ast.Decl
     · rename_i ht
       simp only [Bool.and_eq_true] at h
       exact ⟨ltagItem_single ht, _, h.2⟩
-    · cases h
+    · split at h
+      · rename_i he
+        obtain ⟨items, c, rfl, -⟩ := lenumDecl_some he
+        exact ⟨rfl, _, h⟩
+      · cases h
 
 mutual
 /-- A statement of the fragment has declarations with at most one
@@ -365,7 +369,13 @@ theorem lunitA_single {dm : DataModel} {frame : String → Nat} {ptrs : String �
           split at h
           · exact lunitA_single _ _ rest r h
           · cases h
-        · cases h
+        · split at h
+          · rename_i he
+            obtain ⟨items, c, rfl, -⟩ := lenumDecl_some he
+            split at h
+            · exact ⟨rfl, lunitA_single _ _ rest r h⟩
+            · cases h
+          · cases h
   | σ, os, .fn l specs d kr body :: rest, r, h => by
     cases kr with
     | cons _ _ => simp [lunitA] at h

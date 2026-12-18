@@ -10,7 +10,9 @@ the objects of the unit: their identifiers are distinct and declared by
 no declaration before them (§6.9p3, p5, §6.7p3), none is a name of the
 implementation, and each is of the fragment in its scope (§6.2.1p4,
 p7). A definition of a structure or union type (`ltagDecl`, §6.7.2.1,
-§6.7.2.3p6) declares no identifier.
+§6.7.2.3p6) declares no identifier; a declaration of enumeration
+constants (`lenumDecl`, §6.7.2.2) declares neither a function nor an
+object.
 -/
 
 namespace safecc.Front.Sem
@@ -247,7 +249,11 @@ theorem lunitA_decl {σ : PEnv} {os : List (LObj × Bool)} {l : Nat} {dcl : Ast.
       lobjDecl dm ptrs σ1 os x t c init ext = some (σ2, os2) ∧
       lunitA dm frame ptrs σ2 os2 rest = some (fs, os')) ∨
     (∃ σ1, lprotoOf σ.stags dcl = none ∧ lfileDecl dm σ.stags dcl = none ∧
-      ltagDecl dm σ dcl = some (σ1, none) ∧ lunitA dm frame ptrs σ1 os rest = some (fs, os')) := by
+      ltagDecl dm σ dcl = some (σ1, none) ∧ lunitA dm frame ptrs σ1 os rest = some (fs, os')) ∨
+    (∃ σ1, lprotoOf σ.stags dcl = none ∧ lfileDecl dm σ.stags dcl = none ∧
+      ltagDecl dm σ dcl = none ∧ lenumDecl dm σ dcl = some σ1 ∧
+      (lenumDeclIds dcl).all (fun y => (σ.ids y).isNone) = true ∧
+      lunitA dm frame ptrs σ1 os rest = some (fs, os')) := by
   simp only [lunitA] at h
   split at h
   · rename_i x ret tys hp
@@ -279,13 +285,20 @@ theorem lunitA_decl {σ : PEnv} {os : List (LObj × Bool)} {l : Nat} {dcl : Ast.
     · rename_i hd
       split at h
       · rename_i σ1 ht
-        exact .inr (.inr ⟨σ1, hp, hd, ht, h⟩)
+        exact .inr (.inr (.inl ⟨σ1, hp, hd, ht, h⟩))
       · rename_i σ1 x t c init ht
         split at h
         · rename_i σ2 os2 ho
           exact .inr (.inl ⟨σ1, x, t, c, init, false, σ2, os2, ⟨hp, .inr ⟨hd, rfl, ht⟩⟩, ho, h⟩)
         · cases h
-      · cases h
+      · rename_i ht
+        split at h
+        · rename_i σ1 he
+          split at h
+          · rename_i hf
+            exact .inr (.inr (.inr ⟨σ1, hp, hd, ht, he, hf, h⟩))
+          · cases h
+        · cases h
 
 /-- What `lunitA` reads from a function definition (§6.9.1): a definition
 with a prototype, of a new identifier or of one declared as the same
@@ -344,7 +357,7 @@ theorem lunitA_names :
     obtain ⟨rfl, -⟩ := lunitA_nil h; simp
   | .decl _ _ :: rest, _, _, _, _, h => by
     rcases lunitA_decl h with ⟨_, _, _, _, ⟨_, h1, _⟩ | ⟨_, _, h1⟩⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, _, h1⟩ | ⟨_, _, _, _, h1⟩ <;>
+      ⟨_, _, _, _, _, _, _, _, _, _, h1⟩ | ⟨_, _, _, _, h1⟩ | ⟨_, _, _, _, _, _, h1⟩ <;>
     exact lunitA_names rest _ _ _ _ h1
   | .fn .. :: rest, _, _, _, _, h => by
     obtain ⟨_, _, _, _, _, _, _, _, _, h1, hx, rfl⟩ := lunitA_fn h
@@ -361,7 +374,7 @@ theorem lunitA_mem :
     obtain ⟨rfl, -⟩ := lunitA_nil h; simp at hx
   | _, _, .decl _ _ :: _, _, _, h, x, f, hx => by
     rcases lunitA_decl h with ⟨_, _, _, _, ⟨_, h1, _⟩ | ⟨_, _, h1⟩⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, _, h1⟩ | ⟨_, _, _, _, h1⟩ <;>
+      ⟨_, _, _, _, _, _, _, _, _, _, h1⟩ | ⟨_, _, _, _, h1⟩ | ⟨_, _, _, _, _, _, h1⟩ <;>
     exact lunitA_mem h1 x f hx
   | _, _, .fn .. :: _, _, _, h, x, f, hx => by
     obtain ⟨_, y, _, _, _, _, _, hok, _, h1, _, rfl⟩ := lunitA_fn h
@@ -385,7 +398,7 @@ theorem lunitA_noImpl :
     obtain ⟨rfl, -⟩ := lunitA_nil h; simp at hy
   | _, _, .decl _ _ :: _, _, _, h, y, hy => by
     rcases lunitA_decl h with ⟨_, _, _, _, ⟨_, h1, _⟩ | ⟨_, _, h1⟩⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, _, h1⟩ | ⟨_, _, _, _, h1⟩ <;>
+      ⟨_, _, _, _, _, _, _, _, _, _, h1⟩ | ⟨_, _, _, _, h1⟩ | ⟨_, _, _, _, _, _, h1⟩ <;>
     exact lunitA_noImpl h1 y hy
   | _, _, .fn .. :: _, _, _, h, y, hy => by
     obtain ⟨_, x, _, _, _, _, _, _, hi, h1, _, rfl⟩ := lunitA_fn h
@@ -421,6 +434,15 @@ theorem AccOk.bindNe {σ : PEnv} {os : List (LObj × Bool)} (h : AccOk dm ptrs �
 theorem AccOk.ids {σ σ' : PEnv} {os : List (LObj × Bool)} (h : AccOk dm ptrs σ os)
     (he : σ'.ids = σ.ids) : AccOk dm ptrs σ' os :=
   fun p hp => ⟨by rw [he]; exact (h p hp).1, (h p hp).2⟩
+
+/-- A declaration of enumeration constants none of whose identifiers is
+declared before it (§6.7p3) keeps what the objects declared so far have
+(`AccOk`). -/
+theorem AccOk.enum {σ σ1 : PEnv} {os : List (LObj × Bool)} (h : AccOk dm ptrs σ os)
+    {d : Ast.Decl} (he : lenumDecl dm σ d = some σ1)
+    (hf : (lenumDeclIds d).all (fun y => (σ.ids y).isNone) = true) : AccOk dm ptrs σ1 os :=
+  fun p hp => ⟨by rw [lenumDecl_keep he hf _ (by rw [(h p hp).1]; rfl)]; exact (h p hp).1,
+    (h p hp).2⟩
 
 /-- A declaration of an object keeps what the objects declared so far
 have (`AccOk`). -/
@@ -517,11 +539,13 @@ theorem lunitA_objs :
     exact ⟨h6, h7⟩
   | σ, _, .decl _ _ :: _, _, _, h, ha, o, ho => by
     rcases lunitA_decl h with ⟨x, _, _, _, ⟨hx, h1, _⟩ | ⟨_, _, h1⟩⟩ |
-      ⟨σ1, x, t, c, init, ext, σ2, os2, hld, hd, h1⟩ | ⟨σ1, _, _, ht, h1⟩
+      ⟨σ1, x, t, c, init, ext, σ2, os2, hld, hd, h1⟩ | ⟨σ1, _, _, ht, h1⟩ |
+      ⟨σ1, _, _, _, he, hfr, h1⟩
     · exact lunitA_objs h1 (ha.bindNe (by simp [hx])) o ho
     · exact lunitA_objs h1 ha o ho
     · exact lunitA_objs h1 ((ha.ids hld.ids.1).objDecl hd) o ho
     · exact lunitA_objs h1 (ha.ids (ltagDecl_ids ht).1) o ho
+    · exact lunitA_objs h1 (ha.enum he hfr) o ho
   | σ, _, .fn .. :: _, _, _, h, ha, o, ho => by
     obtain ⟨_, x, ret, params, _, _, hc, _, _, h1, _, rfl⟩ := lunitA_fn h
     refine lunitA_objs h1 ((ha.bindNe fun t c q he => ?_).ids (tagsS_ids _ _ _)) o ho
@@ -543,7 +567,8 @@ theorem lunitA_objFresh :
     exact .inl (List.mem_map_of_mem hp)
   | σ, os, .decl _ _ :: _, _, _, h, o, ho => by
     rcases lunitA_decl h with ⟨x, _, _, _, ⟨hx, h1, _⟩ | ⟨_, _, h1⟩⟩ |
-      ⟨σ1, x, t, c, init, ext, σ2, os2, hld, hd, h1⟩ | ⟨σ1, _, _, ht, h1⟩
+      ⟨σ1, x, t, c, init, ext, σ2, os2, hld, hd, h1⟩ | ⟨σ1, _, _, ht, h1⟩ |
+      ⟨σ1, _, _, _, he, hfr, h1⟩
     · rcases lunitA_objFresh h1 o ho with h2 | h2
       · exact .inl h2
       · by_cases e : o.name = x
@@ -569,6 +594,11 @@ theorem lunitA_objFresh :
           · rw [bind_ids_ne e] at h2; exact .inr h2
     · rw [← (ltagDecl_ids ht).1]
       exact lunitA_objFresh h1 o ho
+    · rcases lunitA_objFresh h1 o ho with h2 | h2
+      · exact .inl h2
+      · rcases (lenumDecl_ids he).2 o.name with e | ⟨v, e⟩ <;> rw [e] at h2
+        · exact .inr h2
+        · cases h2
   | σ, _, .fn .. :: _, _, _, h, o, ho => by
     obtain ⟨_, x, _, _, _, _, _, _, _, h1, _, rfl⟩ := lunitA_fn h
     rcases lunitA_objFresh h1 o ho with h2 | h2
@@ -589,7 +619,8 @@ theorem lunitA_objSub :
     exact List.mem_map_of_mem (f := fun p => p.1.name) hp
   | σ, os, .decl _ _ :: _, _, _, h, p, hp => by
     rcases lunitA_decl h with ⟨x, _, _, _, ⟨hx, h1, _⟩ | ⟨_, _, h1⟩⟩ |
-      ⟨σ1, x, t, c, init, ext, σ2, os2, hld, hd, h1⟩ | ⟨σ1, _, _, ht, h1⟩
+      ⟨σ1, x, t, c, init, ext, σ2, os2, hld, hd, h1⟩ | ⟨σ1, _, _, ht, h1⟩ |
+      ⟨σ1, _, _, _, he, hfr, h1⟩
     · exact lunitA_objSub h1 p hp
     · exact lunitA_objSub h1 p hp
     · rcases lobjDecl_some hd with ⟨-, -, -, -, -, -, rfl⟩ | ⟨T0, p0, -, -, -, -, -, -, -, rfl⟩
@@ -598,6 +629,7 @@ theorem lunitA_objSub :
           (ldim dm σ1.tags t init)) init (σ1.bind x (.obj (lcomposite T0 t) c (ptrs x))) ext) hp)
         unfold lupd at this
         split at this <;> exact this
+    · exact lunitA_objSub h1 p hp
     · exact lunitA_objSub h1 p hp
   | σ, _, .fn .. :: _, _, _, h, p, hp => by
     obtain ⟨_, x, _, _, _, _, _, _, _, h1, _, rfl⟩ := lunitA_fn h
@@ -614,7 +646,8 @@ theorem lunitA_funFresh :
     obtain ⟨rfl, -⟩ := lunitA_nil h; simp at hy
   | σ, _, .decl _ _ :: _, _, _, h, y, hy => by
     rcases lunitA_decl h with ⟨x, _, _, _, ⟨hn, h1, _⟩ | ⟨_, _, h1⟩⟩ |
-      ⟨σ1, x, t, c, init, ext, σ2, os2, hld, hd, h1⟩ | ⟨σ1, _, _, ht, h1⟩
+      ⟨σ1, x, t, c, init, ext, σ2, os2, hld, hd, h1⟩ | ⟨σ1, _, _, ht, h1⟩ |
+      ⟨σ1, _, _, _, he, hfr, h1⟩
     · have := lunitA_funFresh h1 y hy
       by_cases e : y = x
       · subst e; exact .inl hn
@@ -629,6 +662,10 @@ theorem lunitA_funFresh :
         · rwa [bind_ids_ne e] at this
     · rw [← (ltagDecl_ids ht).1]
       exact lunitA_funFresh h1 y hy
+    · have := lunitA_funFresh h1 y hy
+      rcases (lenumDecl_ids he).2 y with e | ⟨v, e⟩ <;> rw [e] at this
+      · exact this
+      · rcases this with h | ⟨_, _, h⟩ <;> cases h
   | σ, _, .fn .. :: _, _, _, h, y, hy => by
     obtain ⟨_, x, ret, params, fs', _, hc, _, _, h1, _, rfl⟩ := lunitA_fn h
     have hx : σ.ids x = none ∨ ∃ r ps, σ.ids x = some (.fn x r ps) := by
@@ -666,7 +703,8 @@ theorem lunitA_distinct :
     exact hn
   | σ, os, .decl _ _ :: _, _, _, h, ha, hn => by
     rcases lunitA_decl h with ⟨x, _, _, _, ⟨hx, h1, _⟩ | ⟨_, _, h1⟩⟩ |
-      ⟨σ1, x, t, c, init, ext, σ2, os2, hld, hd, h1⟩ | ⟨σ1, _, _, ht, h1⟩
+      ⟨σ1, x, t, c, init, ext, σ2, os2, hld, hd, h1⟩ | ⟨σ1, _, _, ht, h1⟩ |
+      ⟨σ1, _, _, _, he, hfr, h1⟩
     · exact lunitA_distinct h1 (ha.bindNe (by simp [hx])) hn
     · exact lunitA_distinct h1 ha hn
     · have ha1 := ha.ids hld.ids.1
@@ -681,6 +719,7 @@ theorem lunitA_distinct :
         exact ha1.ne (by simp [hx]) p hp
       · rw [lupd_names]; exact hn
     · exact lunitA_distinct h1 (ha.ids (ltagDecl_ids ht).1) hn
+    · exact lunitA_distinct h1 (ha.enum he hfr) hn
   | σ, os, .fn .. :: _, _, _, h, ha, hn => by
     obtain ⟨_, x, ret, params, _, _, hc, _, _, h1, _, rfl⟩ := lunitA_fn h
     have hxo : ∀ t c q, σ.ids x ≠ some (.obj t c q) := by

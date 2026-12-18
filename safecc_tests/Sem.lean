@@ -2541,5 +2541,45 @@ def ltysOf (src : String) : Option (List CType) :=
   == some [("a", true), ("p", true)]
 #guard coreRun "int a[2]; int *p = a; int a[] = {1, 2}; int main(void) { return *p - 1; }"
   == some 0
+/-! ### Enumeration constants (§6.7.2.2) -/
+
+-- the values: given, or the one before plus 1, from 0 (§6.7.2.2p3)
+#guard ((lenumerators Target.rv64.dataModel { ids := fun _ => none }
+  [.mk "A" none, .mk "B" (some (.const (.int 5 .int))), .mk "C" none] 0).map
+    fun σ => [enumOf (σ.ids "A"), enumOf (σ.ids "B"), enumOf (σ.ids "C")]) ==
+  some [some 0, some 5, some 6]
+-- an enumerator is in scope just after it (§6.2.1p7)
+#guard ((lenumerators Target.rv64.dataModel { ids := fun _ => none }
+  [.mk "A" (some (.const (.int 3 .int))), .mk "B" (some (.binary .mul (.ident "A")
+    (.const (.int 2 .int)))), .mk "C" none] 0).map fun σ => enumOf (σ.ids "C")) == some (some 7)
+-- a value not representable as an int (§6.7.2.2p2)
+#guard (lenumerators Target.rv64.dataModel { ids := fun _ => none }
+  [.mk "A" (some (.const (.int 2147483647 .int))), .mk "B" none] 0).isNone
+-- at file scope
+#guard lunitOf "enum { A, B = 5, C }; int main(void) { return A + B + C; }" == some ["main"]
+#guard coreRun "enum { A, B = 5, C }; int main(void) { return A + B + C; }" == some 11
+-- at file scope an enumerator is no identifier declared before it (§6.7p3)
+#guard lunitOf "int A; enum { A }; int main(void) { return 0; }" == none
+#guard lunitOf "enum { A }; enum { A }; int main(void) { return 0; }" == none
+#guard lunitOf "enum { A = 3, B = A * 2, C }; int main(void) { return C; }" == some ["main"]
+#guard coreRun "enum { A = 3, B = A * 2, C }; int main(void) { return C; }" == some 7
+#guard lobjsOf "enum { N = 4 }; int g = N; int main(void) { return g; }" == some [("g", true)]
+#guard coreRun "enum { N = 4 }; int g = N; int main(void) { return g; }" == some 4
+#guard lunitOf "enum { A = 2147483647, B }; int main(void) { return 0; }" == none
+#guard coreRun "enum { A = 2147483647, B }; int main(void) { return 0; }" == none
+-- in a block, where an enumerator hides a declaration of an enclosing
+-- scope (§6.2.1p4)
+#guard lunitOf "int main(void) { enum { A = 2, B }; int x = B; return x * A; }" == some ["main"]
+#guard coreRun "int main(void) { enum { A = 2, B }; int x = B; return x * A; }" == some 6
+#guard lunitOf "enum { A = 1 }; int main(void) { int r = A; { enum { A = 7 }; r = r + A; }
+  return r + A; }" == some ["main"]
+#guard coreRun "enum { A = 1 }; int main(void) { int r = A; { enum { A = 7 }; r = r + A; }
+  return r + A; }" == some 9
+#guard lunitOf "int f(int A) { enum { B = 3 }; return A + B; } int main(void) { return f(1); }"
+  == some ["f", "main"]
+-- not yet of the fragment: an enumeration constant in a `case` label or
+-- the size of an array, a tag, an object of an enumerated type
+#guard lunitOf "int main(void) { enum { A }; switch (0) { case A: return 1; } return 0; }" == none
+#guard lunitOf "enum E { A }; int main(void) { return A; }" == none
 
 end SemTests

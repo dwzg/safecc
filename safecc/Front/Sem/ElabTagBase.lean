@@ -1210,7 +1210,15 @@ theorem litemsOk_sizes (hs : PSane dm) :
         rcases List.mem_cons.1 ht' with rfl | ht'
         · exact ldeclOk_size hs ((tagsI_ext σ1 rest).trans hx) hpos h.1.1
         · exact litemsOk_sizes hs hx' hpos h.2 t' (by rwa [blockTys_bind])
-      · cases h
+      · rename_i h1
+        rw [h1] at hx ⊢
+        split at h
+        · rename_i σ1 he
+          have e := lenumDecl_withTy he
+          intro t' ht'
+          refine litemsOk_sizes hs (σ := σ1) (by rw [e, tagsI_withTy]; exact hx) hpos h t' ?_
+          rw [e, blockTys_withTy]; exact ht'
+        · cases h
 
 /-- **A definition of a structure or union type** (§6.7.2.1, §6.7.2.3p6):
 the types of the elaborator after it, with the qualifiers of the members
