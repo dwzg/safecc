@@ -117,7 +117,7 @@ theorem QArgs.cons {ce : Expr} {ces : List Expr} {t : CType} {ts : List CType}
 /-- A call of the core function at `p`, the address of `core`: the
 arguments, then the call (§6.5.2.2p10). -/
 theorem QR.call {core : Ident} {p : Pointer} {fty r : CType} {ps : List CType} {ces : List Expr}
-    {R : Mem → Except Err (List SV × Mem × BFoot)} {call : List SV → Mem → Except Err (SV × Mem)}
+    {R : Mem → Except Err (List SV × Mem × BFoot)} {call : List SV → Mem → Except Err (Option SV × Mem)}
     (hp : ctx.funPtrs.lookup core = some p) (hR : QArgs dm ctx env ces ps R)
     (hc : CallOk dm ctx fty p r ps call) :
     QR dm ctx env (.call fty (.funcAddr core) ces) r (qcall R call) := by
@@ -125,10 +125,13 @@ theorem QR.call {core : Ident} {p : Pointer} {fty r : CType} {ps : List CType} {
   unfold qcall at h
   obtain ⟨⟨vs, m1, fp1⟩, e1, h⟩ := qbind_ok.1 h
   obtain ⟨⟨v2, m2⟩, e2, h⟩ := qbind_ok.1 h
+  rcases v2 with _ | v2
+  · simp [throw, throwThe, MonadExceptOf.throw] at h
   simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
   obtain ⟨rfl, rfl, rfl⟩ := h
   obtain ⟨fvs, hm1, N1, hN1⟩ := hR m hm vs m1 fp1 e1
-  obtain ⟨fv, hm2, N2, hN2⟩ := hc m1 hm1 vs fvs v2 m2 e2
+  obtain ⟨hm2, w, N2, hN2, hw⟩ := hc m1 hm1 vs fvs _ m2 e2
+  obtain ⟨fv, rfl⟩ := hw _ rfl
   refine ⟨fv, hm2, max N1 N2 + 2, fun f hf => ?_⟩
   obtain ⟨g, rfl⟩ : ∃ g, f = g + 2 := ⟨f - 2, by omega⟩
   rw [evalRv]

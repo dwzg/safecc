@@ -37,20 +37,21 @@ def LFun.tys (f : LFun) : List CType := f.params.map (·.2)
 /-- The core function at `ptr g` computes each call of the function `g`
 of `P` as `call g` says (`CallOk`). -/
 def CallsOk (dm : DataModel) (ctx : Ctx Stmt) (P : LProg) (ptr : String → Pointer)
-    (call : String → List SV → Mem → Except Err (SV × Mem)) : Prop :=
+    (call : String → List SV → Mem → Except Err (Option SV × Mem)) : Prop :=
   ∀ g f, P.funs g = some f →
     CallOk dm ctx (Elab.coreFunType f.ret f.tys false) (ptr g) f.ret f.tys (call g)
 
 /-- The core function at `ptr g` computes each call of the function `g`
 of `P` that returns, with the calls in its body meaning what `call'`
-says (`LCall`). -/
+says (`LCall`): the same memory, and the same value where the call
+has one. -/
 def BodiesOk (dm : DataModel) (ctx : Ctx Stmt) (P : LProg) (ptr : String → Pointer)
-    (call' : String → List SV → Mem → Except Err (SV × Mem)) : Prop :=
+    (call' : String → List SV → Mem → Except Err (Option SV × Mem)) : Prop :=
   ∀ g f, P.funs g = some f → ∀ m, Small dm ctx m → ∀ vs, FitsAll dm f.tys vs →
-    ∀ v m', LCall dm P call' g f vs m v m' →
-      Fits dm f.ret v ∧ Small dm ctx m' ∧
-        ∃ N, ∀ n, N ≤ n → callFun ctx n (Elab.coreFunType f.ret f.tys false) (.ptr (ptr g))
-          (List.zipWith toVal f.tys vs) m = .ok (toVal f.ret v, m')
+    ∀ ov m', LCall dm P call' g f vs m ov m' →
+      Small dm ctx m' ∧ ∃ w N, (∀ n, N ≤ n → callFun ctx n (Elab.coreFunType f.ret f.tys false)
+          (.ptr (ptr g)) (List.zipWith toVal f.tys vs) m = .ok (w, m')) ∧
+        ∀ v, ov = some v → Fits dm f.ret v ∧ w = toVal f.ret v
 
 /-- The meanings of the calls of a program at every depth are computed
 by the core calls, if the core function of each function computes what
@@ -67,10 +68,11 @@ theorem justified_callOk {P : LProg} {ptr : String → Pointer}
     obtain ⟨f', hf', hl⟩ := hcall g vs m v m' hc
     rw [hf] at hf'
     cases hf'
-    exact hB g f hf m hm vs hvs v m' hl
+    obtain ⟨hm', w, N, hN, hw⟩ := hB g f hf m hm vs hvs v m' hl
+    exact ⟨hm', w, N, hN, hw⟩
 
 /-- The parameters do not change the return type (§6.8.6.4p3). -/
-theorem LFun.env_ret (f : LFun) (call : String → List SV → Mem → Except Err (SV × Mem))
+theorem LFun.env_ret (f : LFun) (call : String → List SV → Mem → Except Err (Option SV × Mem))
     (ps : List Pointer) : (f.env call ps).ret = f.ret := by
   unfold LFun.env
   generalize f.params.zip ps = l
@@ -211,6 +213,19 @@ theorem AgreeRet.seq {σ : PEnv} {env : C.Env} {cs : Stmt} {st : Ast.Stmt}
   rw [execStmt]
   simp only [bind, StateT.bind, Except.bind, hf, pure, StateT.pure, Except.pure]
 
+/-- The core statement `cs` completes at each completion of `st` from its
+beginning, from a small memory (§6.9.1p12): what a call of a function
+other than `main` that reaches its `}` needs of its body
+(`lcall_coreR`). -/
+def AgreeNorm (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (cs : Stmt)
+    (st : Ast.Stmt) : Prop :=
+  ∀ m m', Small dm ctx m → LRun dm σ m st none (.ok .normal m') →
+    Small dm ctx m' ∧ ∃ f, execStmt ctx env f cs none m = .ok (.normal, m')
+
+theorem AgreeL.agreeNorm {k : IntKind} {σ : PEnv} {env : C.Env} {cs : Stmt} {st : Ast.Stmt}
+    (h : AgreeL dm σ k ctx env cs st) : AgreeNorm dm σ ctx env cs st :=
+  fun _ _ hm hr => h.fwdN hm hr rfl
+
 /-- The core statement `cs`, the body of the core function `name`, gives
 the value 0 of the call at each completion of `st` from its beginning,
 from a small memory (§6.9.1p12, §5.1.2.2.3p1): it completes too, as the
@@ -252,18 +267,18 @@ theorem AgreeL.agreeEnd_ret0 {k : IntKind} {σ : PEnv} {env : C.Env} {cs : Stmt}
   ev_simp [e, e2]
 
 /-- A core function whose body agrees with the body of the function `f`,
-of the name `g`, on the `return`s that end it (`AgreeRet`) and, when
-`f` is `main`, on its completions (`AgreeEnd`) computes each call of `f`
-that returns (`LCall`), for scalar parameters and return type; as
-`lcall_core`. -/
+of the name `g`, on the `return`s that end it (`AgreeRet`) and on its
+completions, as the body of `main` (`AgreeEnd`) or of another function
+(`AgreeNorm`), computes each call of `f` that returns (`LCall`), for
+scalar parameters and a scalar or `void` return type; as `lcall_core`. -/
 theorem lcall_coreR (hs : PSane dm) (hc : ctx.dm = dm) {P : LProg}
-    {call' : String → List SV → Mem → Except Err (SV × Mem)} {g : String} {f : LFun} {fd : FunDef}
+    {call' : String → List SV → Mem → Except Err (Option SV × Mem)} {g : String} {f : LFun} {fd : FunDef}
     {core : Ident} {p : Pointer} {id : AllocId}
     (hct : ctx.tenv = f.σ.tags) (hpos : ∀ ci ∈ f.σ.tags, 0 < ci.size)
     (hfp : ctx.funPtrs.lookup core = some p) (hpid : p.prov = .alloc id)
     (hf : ctx.funcs.lookup id = some fd)
     (hframe : ctx.platform.frame fd.name = f.frame) (hroom : ctx.platform.frameRoom = P.room)
-    (hret : fd.ret = f.ret) (hrt : scalarTy f.ret = true)
+    (hret : fd.ret = f.ret) (hrt : scalarTy f.ret = true ∨ f.ret = .void)
     (hpt : fd.params.map (·.2) = f.tys) (hnd : (fd.params.map (·.1)).Nodup)
     (hty : ∀ t ∈ f.tys, scalarTy t = true ∧ objTy f.σ.tags t = true)
     (hsz : ∀ t ∈ f.tys, (szOf dm f.σ.tags t : Int) ≤ dm.maxValue (pdKind dm))
@@ -271,12 +286,14 @@ theorem lcall_coreR (hs : PSane dm) (hc : ctx.dm = dm) {P : LProg}
     (hbody : ∀ ps : List Pointer, ps.length = f.params.length →
       AgreeRet dm (f.env call' ps) ctx (benv fd.params ps []) fd.body (.compound f.body))
     (hend : g = "main" → ∀ ps : List Pointer, ps.length = f.params.length →
-      AgreeEnd dm (f.env call' ps) ctx (benv fd.params ps []) fd.name fd.body (.compound f.body)) :
-    ∀ m, Small dm ctx m → ∀ vs, FitsAll dm f.tys vs → ∀ v m', LCall dm P call' g f vs m v m' →
-      Fits dm f.ret v ∧ Small dm ctx m' ∧
-        ∃ N, ∀ n, N ≤ n → callFun ctx n (Elab.coreFunType f.ret f.tys false) (.ptr p)
-          (List.zipWith toVal f.tys vs) m = .ok (toVal f.ret v, m') := by
-  intro m hm vs hvs v m' ⟨hroomL, m1, ps, m2, m3, hal, hst, hrun, hm'⟩
+      AgreeEnd dm (f.env call' ps) ctx (benv fd.params ps []) fd.name fd.body (.compound f.body))
+    (hnorm : g ≠ "main" → ∀ ps : List Pointer, ps.length = f.params.length →
+      AgreeNorm dm (f.env call' ps) ctx (benv fd.params ps []) fd.body (.compound f.body)) :
+    ∀ m, Small dm ctx m → ∀ vs, FitsAll dm f.tys vs → ∀ ov m', LCall dm P call' g f vs m ov m' →
+      Small dm ctx m' ∧ ∃ w N, (∀ n, N ≤ n → callFun ctx n (Elab.coreFunType f.ret f.tys false)
+          (.ptr p) (List.zipWith toVal f.tys vs) m = .ok (w, m')) ∧
+        ∀ v, ov = some v → Fits dm f.ret v ∧ w = toVal f.ret v := by
+  intro m hm vs hvs ov m' ⟨hroomL, m1, ps, m2, m3, hal, hst, hrun, hm'⟩
   subst hm'
   -- the parameters: allocated as `lalloc` does, then the arguments stored
   have hsz' : ∀ t ∈ f.params.map (·.2), ∀ sz a, sizeAlign dm f.σ.tags t = some (sz, a) →
@@ -295,29 +312,54 @@ theorem lcall_coreR (hs : PSane dm) (hc : ctx.dm = dm) {P : LProg}
   have hkm : ∀ m, ids.foldl Mem.kill m = lkillM ps m := hk
   -- the body ends, by a `return` or at its `}`, and the core leaves the
   -- function with the value of the call
-  obtain ⟨hv, hr, fu, o, hg, hleave⟩ : Fits dm f.ret v ∧ Small dm ctx m3 ∧ ∃ fu o,
+  obtain ⟨hr, fu, o, w, hg, hleave, hv⟩ : Small dm ctx m3 ∧ ∃ fu o w,
       execStmt ctx (benv fd.params ps []) fu fd.body none m2 = .ok (o, m3) ∧
-      leaveFun ctx fd ids o m3 =
-        .ok (toVal f.ret v, lkillM ps { m3 with frames := m3.frames - f.frame }) := by
-    rcases hrun with hrun | ⟨rfl, hfr, rfl, hrun⟩
-    · obtain ⟨hr, fu, hg⟩ := hbody ps (hl.trans hlf) m2 _ m3 hm2 hrun
+      leaveFun ctx fd ids o m3 = .ok (w, lkillM ps { m3 with frames := m3.frames - f.frame }) ∧
+      ∀ v, ov = some v → Fits dm f.ret v ∧ w = toVal f.ret v := by
+    rcases hrun with ⟨v, rfl, hnv, hrun⟩ | ⟨rfl, hvd, hrun⟩ | ⟨hov, hrun⟩
+    · have hrt' : scalarTy f.ret = true := hrt.resolve_right hnv
+      obtain ⟨hr, fu, hg⟩ := hbody ps (hl.trans hlf) m2 _ m3 hm2 hrun
       have hrc := hrun.retConvd
       rw [LFun.env_ret] at hrc
       obtain ⟨-, w, rfl⟩ := hrc
       simp only [lcoreOut] at hg
-      refine ⟨fits_retConv_scalar hs.sane hrt w, hr, fu, _, hg, ?_⟩
-      have := retCheck_scalar hrt (retConv dm f.ret w)
-      ev_simp [leaveFun, popFrame, killAll, hframe, hret, hkm, this, modify, modifyGet,
+      refine ⟨hr, fu, _, toVal f.ret (retConv dm f.ret w), hg, ?_, fun v' hv' => ?_⟩
+      · have := retCheck_scalar hrt' (retConv dm f.ret w)
+        ev_simp [leaveFun, popFrame, killAll, hframe, hret, hkm, this, modify, modifyGet,
+          MonadStateOf.modifyGet, StateT.modifyGet]
+      · cases hv'
+        exact ⟨fits_retConv_scalar hs.sane hrt' w, rfl⟩
+    · obtain ⟨hr, fu, hg⟩ := hbody ps (hl.trans hlf) m2 _ m3 hm2 hrun
+      simp only [lcoreOut] at hg
+      refine ⟨hr, fu, _, .void, hg, ?_, fun v' hv' => by cases hv'⟩
+      ev_simp [leaveFun, popFrame, killAll, hframe, hret, hvd, hkm, modify, modifyGet,
         MonadStateOf.modifyGet, StateT.modifyGet]
-    · obtain ⟨hr, fu, o, hg, ho⟩ := hend rfl ps (hl.trans hlf) m2 m3 hm2 hrun
-      refine ⟨by rw [hfr]; exact inRange_zero hs.sane _, hr, fu, o, hg, ?_⟩
-      rcases ho with ⟨rfl, hn⟩ | rfl
-      · have hfm : ctx.platform.frame ctx.mainName = f.frame := hn ▸ hframe
-        ev_simp [leaveFun, popFrame, killAll, hfm, hret, hfr, hkm, hn, toVal, SV.toInt,
-          modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet]
-      · ev_simp [leaveFun, popFrame, killAll, hframe, hret, hfr, hkm, retCheck, toVal, SV.toInt,
-          modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet]
-  refine ⟨hv, (Small.frames hr _).killAll ps, fu + 1, fun n hn => ?_⟩
+    · by_cases hgm : g = "main"
+      · simp only [hgm, ↓reduceIte] at hov
+        obtain ⟨hfr, rfl⟩ := hov
+        obtain ⟨hr, fu, o, hg, ho⟩ := hend hgm ps (hl.trans hlf) m2 m3 hm2 hrun
+        refine ⟨hr, fu, o, .int .int 0, hg, ?_, fun v' hv' => ?_⟩
+        · rcases ho with ⟨rfl, hn⟩ | rfl
+          · have hfm : ctx.platform.frame ctx.mainName = f.frame := hn ▸ hframe
+            ev_simp [leaveFun, popFrame, killAll, hfm, hret, hfr, hkm, hn,
+              modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet]
+          · ev_simp [leaveFun, popFrame, killAll, hframe, hret, hfr, hkm, retCheck,
+              modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet]
+        · cases hv'
+          rw [hfr]
+          exact ⟨inRange_zero hs.sane _, rfl⟩
+      · simp only [hgm, ↓reduceIte] at hov
+        subst hov
+        obtain ⟨hr, fu, hg⟩ := hnorm hgm ps (hl.trans hlf) m2 m3 hm2 hrun
+        refine ⟨hr, fu, .normal, if fd.ret == .void then .void
+          else if fd.name == ctx.mainName then .int .int 0 else .missing, hg, ?_,
+          fun v' hv' => by cases hv'⟩
+        ev_simp [leaveFun, popFrame, killAll, hframe, hkm, modify, modifyGet,
+          MonadStateOf.modifyGet, StateT.modifyGet]
+        split
+        · rfl
+        · split <;> rfl
+  refine ⟨(Small.frames hr _).killAll ps, w, fu + 1, fun n hn => ?_, hv⟩
   obtain ⟨n, rfl⟩ : ∃ n', n = n' + 1 := ⟨n - 1, by omega⟩
   -- entering the function
   have hlook := lookupFun_ok hm.2 hfp hpid hf (by rw [hframe, hroom]; exact hroomL)
@@ -344,32 +386,34 @@ theorem lcall_coreR (hs : PSane dm) (hc : ctx.dm = dm) {P : LProg}
 
 /-- A core function whose body agrees with the body of the function `f`
 computes each call of `f` that returns (`LCall`), for scalar parameters
-and return type (§6.9.1p9, p10, §6.5.2.2p4, p5, §6.8.6.4p3): the value
-is one of the return type, the memory after it is small, and the core
-call gives the value and the memory with enough fuel. The size of each
+and a scalar or `void` return type (§6.9.1p9, p10, §6.5.2.2p4, p5,
+§6.8.6.4p3): the memory after it is small, the core call gives the
+memory with enough fuel, and the value, if the call has one, which is
+one of the return type. The size of each
 parameter fits in `ptrdiff_t` (`hsz`), as the size of an object a
 declaration of the fragment declares does (`ldeclOk`). A call of `main`
 that reaches its `}` returns 0 (§5.1.2.2.3p1), as the core's `main`
 does (`hmn`). -/
 theorem lcall_core (hs : PSane dm) (hc : ctx.dm = dm) {P : LProg}
-    {call' : String → List SV → Mem → Except Err (SV × Mem)} {g : String} {f : LFun} {fd : FunDef}
+    {call' : String → List SV → Mem → Except Err (Option SV × Mem)} {g : String} {f : LFun} {fd : FunDef}
     {core : Ident} {p : Pointer} {id : AllocId} {k : IntKind}
     (hct : ctx.tenv = f.σ.tags) (hpos : ∀ ci ∈ f.σ.tags, 0 < ci.size)
     (hfp : ctx.funPtrs.lookup core = some p) (hpid : p.prov = .alloc id)
     (hf : ctx.funcs.lookup id = some fd)
     (hframe : ctx.platform.frame fd.name = f.frame) (hroom : ctx.platform.frameRoom = P.room)
-    (hret : fd.ret = f.ret) (hrt : scalarTy f.ret = true)
+    (hret : fd.ret = f.ret) (hrt : scalarTy f.ret = true ∨ f.ret = .void)
     (hpt : fd.params.map (·.2) = f.tys) (hnd : (fd.params.map (·.1)).Nodup)
     (hty : ∀ t ∈ f.tys, scalarTy t = true ∧ objTy f.σ.tags t = true)
     (hsz : ∀ t ∈ f.tys, (szOf dm f.σ.tags t : Int) ≤ dm.maxValue (pdKind dm))
     (h8 : f.params.length ≤ 8) (hmn : g = "main" → fd.name = ctx.mainName)
     (hbody : ∀ ps : List Pointer, ps.length = f.params.length →
       AgreeL dm (f.env call' ps) k ctx (benv fd.params ps []) fd.body (.compound f.body)) :
-    ∀ m, Small dm ctx m → ∀ vs, FitsAll dm f.tys vs → ∀ v m', LCall dm P call' g f vs m v m' →
-      Fits dm f.ret v ∧ Small dm ctx m' ∧
-        ∃ N, ∀ n, N ≤ n → callFun ctx n (Elab.coreFunType f.ret f.tys false) (.ptr p)
-          (List.zipWith toVal f.tys vs) m = .ok (toVal f.ret v, m') :=
+    ∀ m, Small dm ctx m → ∀ vs, FitsAll dm f.tys vs → ∀ ov m', LCall dm P call' g f vs m ov m' →
+      Small dm ctx m' ∧ ∃ w N, (∀ n, N ≤ n → callFun ctx n (Elab.coreFunType f.ret f.tys false)
+          (.ptr p) (List.zipWith toVal f.tys vs) m = .ok (w, m')) ∧
+        ∀ v, ov = some v → Fits dm f.ret v ∧ w = toVal f.ret v :=
   lcall_coreR hs hc hct hpos hfp hpid hf hframe hroom hret hrt hpt hnd hty hsz h8
-    (fun ps hl => (hbody ps hl).ret) fun hg ps hl => (hbody ps hl).agreeEnd (hmn hg)
+    (fun ps hl => (hbody ps hl).ret) (fun hg ps hl => (hbody ps hl).agreeEnd (hmn hg))
+    fun _ ps hl => (hbody ps hl).agreeNorm
 
 end safecc.Front.Sem

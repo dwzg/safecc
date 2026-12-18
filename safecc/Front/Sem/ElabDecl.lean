@@ -1175,8 +1175,26 @@ theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
   all_goals (split <;> (try rfl) <;> rename_i heq <;> simp only [Option.map_eq_some_iff] at heq <;>
     obtain ⟨d, hd, he⟩ := heq <;> cases d <;> simp_all [PDen.erase])
 
+theorem qtyArgs_erase : ∀ (as : List Ast.Expr) (ts : List CType),
+    qtyArgs dm σ.erase as ts = qtyArgs dm σ as ts
+  | [], [] => rfl
+  | a :: as, t :: ts => by simp only [qtyArgs, qty_erase, nullConst_erase, qtyArgs_erase as ts]
+  | [], _ :: _ | _ :: _, [] => rfl
+
+theorem vcallOk_erase (e : Ast.Expr) : vcallOk dm σ.erase e = vcallOk dm σ e := by
+  cases e with
+  | call f args =>
+    cases f with
+    | ident f =>
+      simp only [vcallOk, PEnv.erase]
+      cases h : σ.ids f with
+      | none => rfl
+      | some d => cases d <;> simp [PDen.erase, ← qtyArgs_erase (σ := σ)] <;> rfl
+    | _ => rfl
+  | _ => rfl
+
 theorem peffOk_erase : peffOk dm σ.erase = peffOk dm σ := by
-  funext e; simp [peffOk, qty_erase]
+  funext e; simp [peffOk, qty_erase, vcallOk_erase]
 
 theorem pcondOk_erase : pcondOk dm σ.erase = pcondOk dm σ := by
   funext e; simp [pcondOk, qty_erase]
@@ -1225,7 +1243,7 @@ mutual
 objects are. -/
 theorem lstmtOk_erase : ∀ (σ : PEnv) (st : Ast.Stmt), lstmtOk dm σ.erase st = lstmtOk dm σ st
   | σ, .expr none | σ, .break | σ, .continue | σ, .goto _ | σ, .return none => by simp [lstmtOk]
-  | σ, .expr (some e) => by simp [lstmtOk, peffOk, qty_erase]
+  | σ, .expr (some e) => by simp [lstmtOk, peffOk, qty_erase, vcallOk_erase]
   | σ, .return (some e) => by simp [lstmtOk, retOk, qty_erase, nullConst_erase]
   | σ, .ifThen c t => by simp [lstmtOk, pcondOk, qty_erase, lstmtOk_erase σ t]
   | σ, .ifElse c t e => by

@@ -230,21 +230,30 @@ theorem inScope_proto {st : String → Option (CompositeKind × String)} {pps : 
 theorem lprotoDecl_some {st : String → Option (CompositeKind × String)} {specs : List Ast.Spec}
     {d : Ast.Declarator} {x : String} {ret : CType} {tys : List CType}
     (h : lprotoDecl st specs d = some (x, ret, tys)) :
-    ∃ ptrs pps t0, d = .mk ptrs (.func (.ident x) pps false) ∧ lbase st specs = some (t0, false) ∧
+    ∃ ptrs pps t0, d = .mk ptrs (.func (.ident x) pps false) ∧ RetSpecs st specs t0 ptrs ∧
       ptrs.all (·.isEmpty) = true ∧ lprotoParams st pps = some tys ∧
       ret = (ptrDecl (t0, false) ptrs).1 := by
   unfold lprotoDecl at h
   split at h
   · rename_i ptrs x' pps
-    rcases hb : lbase st specs with _ | ⟨t0, _ | _⟩ <;> rw [hb] at h <;> try cases h
-    dsimp only at h
-    split at h
-    · rename_i hp
-      simp only [Bool.and_eq_true] at hp
-      obtain ⟨ps, hps, he⟩ := Option.map_eq_some_iff.1 h
-      simp only [Prod.mk.injEq] at he
-      obtain ⟨rfl, rfl, rfl⟩ := he
-      exact ⟨ptrs, pps, t0, rfl, rfl, hp.1, hps, rfl⟩
+    rcases hb : lbase st specs with _ | ⟨t0, _ | _⟩ <;> rw [hb] at h <;> dsimp only at h
+    · split at h
+      · rename_i hp
+        simp only [Bool.and_eq_true, List.isEmpty_iff] at hp
+        obtain ⟨⟨hv, rfl⟩, -⟩ := hp
+        obtain ⟨ps, hps, he⟩ := Option.map_eq_some_iff.1 h
+        simp only [Prod.mk.injEq] at he
+        obtain ⟨rfl, rfl, rfl⟩ := he
+        exact ⟨[], pps, .void, rfl, .inr ⟨hv, rfl, rfl⟩, rfl, hps, rfl⟩
+      · cases h
+    · split at h
+      · rename_i hp
+        simp only [Bool.and_eq_true] at hp
+        obtain ⟨ps, hps, he⟩ := Option.map_eq_some_iff.1 h
+        simp only [Prod.mk.injEq] at he
+        obtain ⟨rfl, rfl, rfl⟩ := he
+        exact ⟨ptrs, pps, t0, rfl, .inl hb, hp.1, hps, rfl⟩
+      · cases h
     · cases h
   · cases h
 
@@ -254,7 +263,7 @@ prototype, with no `__counted_by`. -/
 theorem elabDeclarator_proto {st : String → Option (CompositeKind × String)}
     {specs : List Ast.Spec} {ptrs : List (List String)} {x : String} {pps : List Ast.Param}
     {t0 : CType} {tys : List CType} {n : Nat} {s s' : Elab.St} {di : DeclInfo}
-    (hb : lbase st specs = some (t0, false)) (hpt : ptrs.all (·.isEmpty) = true)
+    (hb : RetSpecs st specs t0 ptrs) (hpt : ptrs.all (·.isEmpty) = true)
     (hps : lprotoParams st pps = some tys) (ht : TagsOk st s)
     (h : elabDeclarator n { ty := t0, const := false } (.mk ptrs (.func (.ident x) pps false)) s =
       .ok (di, s')) :
@@ -279,12 +288,16 @@ theorem elabDeclarator_proto {st : String → Option (CompositeKind × String)}
   dsimp only at h
   rw [elabDirect.eq_def] at h
   dsimp only at h
-  have hbt := lbase_baseTy hb ptrs
+  have hbt : (baseTy (ptrDecl (t0, false) ptrs).1 || (ptrDecl (t0, false) ptrs).1 == .void) = true := by
+    rcases hb with hb | ⟨-, rfl, rfl⟩
+    · simp [lbase_baseTy hb ptrs]
+    · simp [ptrDecl]
   have hf : isFunc (ptrDecl (t0, false) ptrs).1 = false := by
     revert hbt; cases (ptrDecl (t0, false) ptrs).1 <;> simp [baseTy, isFunc]
   simp only [hf, hid, hne, Bool.false_eq_true, ↓reduceIte, Option.isSome_none] at h
   generalize (ptrDecl (t0, false) ptrs).1 = r at h hbt ⊢
-  cases r <;> simp only [baseTy, Bool.false_eq_true] at hbt <;> dsimp only at h <;>
+  cases r <;> simp only [baseTy, Bool.false_or, beq_self_eq_true,
+    reduceCtorEq, beq_iff_eq] at hbt <;> dsimp only at h <;>
   · rcases h1 : inScope (elabParams n pps) s with _ | ⟨r, s1⟩
     · simp only [bind, StateT.bind, h1, Except.bind] at h; cases h
     obtain ⟨rfl, hr⟩ := inScope_proto hps ht h1
@@ -362,7 +375,7 @@ theorem elabDecl_proto {st : String → Option (CompositeKind × String)} {specs
   simp only [List.isEmpty_cons, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
   simp only [StateT.bind] at h
   obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
-  obtain ⟨rfl, rfl⟩ := elabSpecs_lbase hb ht h1
+  obtain ⟨rfl, rfl⟩ := elabSpecs_ret hb ht h1
   have hf : decide (s1.ids.length ≤ 1) = true := by simpa using hone
   simp only [hf, Bool.false_eq_true, ↓reduceIte, Option.isSome_none, bne_self_eq_false,
     reduceCtorEq, Bool.false_and, Bool.and_false, Bool.not_true,

@@ -611,13 +611,17 @@ def qargsCons (r1 : Mem → Except Err (SV × Mem × BFoot))
   if f1.clash f2 then throw .unseq
   pure (v :: vs, m2, f1.union f2)
 
-/-- A call: its arguments by `R`, then, after the sequence point before
-the call (§6.5.2.2p10), the function as `call` says. -/
+/-- A call whose value is used: its arguments by `R`, then, after the
+sequence point before the call (§6.5.2.2p10), the function as `call`
+says. Using the value of a call of a function that reached the `}` that
+ends it, which has none, is undefined (§6.9.1p12). -/
 def qcall (R : Mem → Except Err (List SV × Mem × BFoot))
-    (call : List SV → Mem → Except Err (SV × Mem)) (m : Mem) : Except Err (SV × Mem × BFoot) := do
+    (call : List SV → Mem → Except Err (Option SV × Mem)) (m : Mem) : Except Err (SV × Mem × BFoot) := do
   let (vs, m1, fp) ← R m
   let (v, m2) ← call vs m1
-  pure (v, m2, fp.settle)
+  match v with
+  | some v => pure (v, m2, fp.settle)
+  | none => throw (.ub .missingReturn)
 
 /-- A cast to the type name `tn` of an operand of the classification `c`,
 which `r` evaluates (§6.5.4p5): an integer converted as §6.3.1.3 says,

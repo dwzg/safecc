@@ -272,18 +272,24 @@ theorem coreFuns_ofG {ctx : Ctx Stmt} {E : TypeEnv} {fs : List (String × LFun)}
       ctx.funcs.lookup id = some fd)
     (hel : ∀ fd ∈ funs, ∃ f, fs.lookup fd.name = some f ∧ fd.ret = f.ret ∧
       fd.params.map (·.2) = f.tys ∧ (fd.params.map (·.1)).Nodup ∧
-      ∀ (ctx : Ctx Stmt) (call' : String → List SV → Mem → Except Err (SV × Mem)),
+      ∀ (ctx : Ctx Stmt) (call' : String → List SV → Mem → Except Err (Option SV × Mem)),
         ctx.dm = dm → ctx.tenv = E → GlobalsAt ptrs os ctx →
         (∀ g f', fs.lookup g = some f' → ∃ p, ctx.funPtrs.lookup g = some p ∧
           CallOk dm ctx (Elab.coreFunType f'.ret f'.tys false) p f'.ret f'.tys (call' g)) →
         ∀ qs : List Pointer, qs.length = f.params.length →
           AgreeRet dm (f.env call' qs) ctx (benv fd.params qs []) fd.body (.compound f.body))
     (hend : ∀ fd ∈ funs, fd.name = "main" → ∀ f, fs.lookup fd.name = some f →
-      ∀ call' : String → List SV → Mem → Except Err (SV × Mem),
+      ∀ call' : String → List SV → Mem → Except Err (Option SV × Mem),
         (∀ g f', fs.lookup g = some f' → ∃ p, ctx.funPtrs.lookup g = some p ∧
           CallOk dm ctx (Elab.coreFunType f'.ret f'.tys false) p f'.ret f'.tys (call' g)) →
         ∀ qs : List Pointer, qs.length = f.params.length →
           AgreeEnd dm (f.env call' qs) ctx (benv fd.params qs []) fd.name fd.body (.compound f.body))
+    (hnorm : ∀ fd ∈ funs, fd.name ≠ "main" → ∀ f, fs.lookup fd.name = some f →
+      ∀ call' : String → List SV → Mem → Except Err (Option SV × Mem),
+        (∀ g f', fs.lookup g = some f' → ∃ p, ctx.funPtrs.lookup g = some p ∧
+          CallOk dm ctx (Elab.coreFunType f'.ret f'.tys false) p f'.ret f'.tys (call' g)) →
+        ∀ qs : List Pointer, qs.length = f.params.length →
+          AgreeNorm dm (f.env call' qs) ctx (benv fd.params qs []) fd.body (.compound f.body))
     (hdm : ctx.dm = dm) (htenv : ctx.tenv = E) (hga : GlobalsAt ptrs os ctx) :
     CoreFuns dm ctx fs := by
   intro x f hx
@@ -296,7 +302,8 @@ theorem coreFuns_ofG {ctx : Ctx Stmt} {E : TypeEnv} {fs : List (String × LFun)}
   rw [hx] at hf'
   cases hf'
   exact ⟨p, id, fd, hp, hpid, hf, rfl, hret, hpt, hnd, fun call' hok qs hq =>
-    ⟨hbody ctx call' hdm htenv hga hok qs hq, fun hn => hend fd hfd hn f hx call' hok qs hq⟩⟩
+    ⟨hbody ctx call' hdm htenv hga hok qs hq, fun hn => hend fd hfd hn f hx call' hok qs hq,
+      fun hn => hnorm fd hfd hn f hx call' hok qs hq⟩⟩
 
 /-! ## The arguments of `main` -/
 
@@ -453,7 +460,8 @@ theorem start_call (hs : PSane dm) {ctx : Ctx Stmt} (hc : ctx.dm = dm) {frame : 
   have hfit : FitsAll dm f.tys [.int 0, .ptr ap] := by
     rw [htys]; exact ⟨inRange_zero hs.sane _, trivial, trivial⟩
   have hroomL := hl.1
-  obtain ⟨hv, -, N, hN⟩ := hB "main" f (by rw [hP]; exact hf) _ (hm.frames _) _ hfit v m1 hl
+  obtain ⟨-, w, N, hN, hw⟩ := hB "main" f (by rw [hP]; exact hf) _ (hm.frames _) _ hfit _ m1 hl
+  obtain ⟨hv, rfl⟩ := hw v rfl
   rw [hret] at hv
   refine ⟨hv, N + 8, fun n hn => ?_⟩
   obtain ⟨k, rfl⟩ : ∃ k, n = k + 8 := ⟨n - 8, by omega⟩
@@ -702,7 +710,7 @@ theorem withRet0_facts {E : TypeEnv} {ptrs : String → Pointer} {fs : List (Str
     {os : List LObj} {funs : List FunDef}
     (hel : ∀ fd ∈ funs, ∃ f, fs.lookup fd.name = some f ∧ fd.ret = f.ret ∧
       fd.params.map (·.2) = f.tys ∧ (fd.params.map (·.1)).Nodup ∧
-      ∀ (ctx : Ctx Stmt) (call' : String → List SV → Mem → Except Err (SV × Mem)),
+      ∀ (ctx : Ctx Stmt) (call' : String → List SV → Mem → Except Err (Option SV × Mem)),
         ctx.dm = dm → ctx.tenv = E → GlobalsAt ptrs os ctx →
         (∀ g f', fs.lookup g = some f' → ∃ p, ctx.funPtrs.lookup g = some p ∧
           CallOk dm ctx (Elab.coreFunType f'.ret f'.tys false) p f'.ret f'.tys (call' g)) →
@@ -710,7 +718,7 @@ theorem withRet0_facts {E : TypeEnv} {ptrs : String → Pointer} {fs : List (Str
           AgreeL dm (f.env call' qs) .int ctx (benv fd.params qs []) fd.body (.compound f.body)) :
     ∀ fd ∈ funs.map withRet0, ∃ f, fs.lookup fd.name = some f ∧ fd.ret = f.ret ∧
       fd.params.map (·.2) = f.tys ∧ (fd.params.map (·.1)).Nodup ∧
-      ∀ (ctx : Ctx Stmt) (call' : String → List SV → Mem → Except Err (SV × Mem)),
+      ∀ (ctx : Ctx Stmt) (call' : String → List SV → Mem → Except Err (Option SV × Mem)),
         ctx.dm = dm → ctx.tenv = E → GlobalsAt ptrs os ctx →
         (∀ g f', fs.lookup g = some f' → ∃ p, ctx.funPtrs.lookup g = some p ∧
           CallOk dm ctx (Elab.coreFunType f'.ret f'.tys false) p f'.ret f'.tys (call' g)) →
@@ -730,7 +738,7 @@ def ElFacts (dm : DataModel) (E : TypeEnv) (ptrs : String → Pointer)
     (fs : List (String × LFun)) (os : List LObj) (funs : List FunDef) : Prop :=
   ∀ fd ∈ funs, ∃ f, fs.lookup fd.name = some f ∧ fd.ret = f.ret ∧
     fd.params.map (·.2) = f.tys ∧ (fd.params.map (·.1)).Nodup ∧
-    ∀ (ctx : Ctx Stmt) (call' : String → List SV → Mem → Except Err (SV × Mem)),
+    ∀ (ctx : Ctx Stmt) (call' : String → List SV → Mem → Except Err (Option SV × Mem)),
       ctx.dm = dm → ctx.tenv = E → GlobalsAt ptrs os ctx →
       (∀ g f', fs.lookup g = some f' → ∃ p, ctx.funPtrs.lookup g = some p ∧
         CallOk dm ctx (Elab.coreFunType f'.ret f'.tys false) p f'.ret f'.tys (call' g)) →
@@ -743,7 +751,7 @@ theorem elFacts_end {ptrs : String → Pointer} {fs : List (String × LFun)} {os
     {funs : List FunDef} {E : TypeEnv} (hel : ElFacts dm E ptrs fs os funs) {ctx : Ctx Stmt}
     (hdm : ctx.dm = dm) (htenv : ctx.tenv = E) (hga : GlobalsAt ptrs os ctx) (hmn : ctx.mainName = "main") :
     ∀ fd ∈ funs, fd.name = "main" → ∀ f, fs.lookup fd.name = some f →
-      ∀ call' : String → List SV → Mem → Except Err (SV × Mem),
+      ∀ call' : String → List SV → Mem → Except Err (Option SV × Mem),
         (∀ g f', fs.lookup g = some f' → ∃ p, ctx.funPtrs.lookup g = some p ∧
           CallOk dm ctx (Elab.coreFunType f'.ret f'.tys false) p f'.ret f'.tys (call' g)) →
         ∀ qs : List Pointer, qs.length = f.params.length →
@@ -755,13 +763,48 @@ theorem elFacts_end {ptrs : String → Pointer} {fs : List (String × LFun)} {os
   cases h1
   exact (h5 ctx call' hdm htenv hga hok qs hq).agreeEnd (by rw [hn, hmn])
 
+/-- A core function other than `main` completes as the body of its
+function does (§6.9.1p12). -/
+theorem elFacts_norm {ptrs : String → Pointer} {fs : List (String × LFun)} {os : List LObj}
+    {funs : List FunDef} {E : TypeEnv} (hel : ElFacts dm E ptrs fs os funs) {ctx : Ctx Stmt}
+    (hdm : ctx.dm = dm) (htenv : ctx.tenv = E) (hga : GlobalsAt ptrs os ctx) :
+    ∀ fd ∈ funs, fd.name ≠ "main" → ∀ f, fs.lookup fd.name = some f →
+      ∀ call' : String → List SV → Mem → Except Err (Option SV × Mem),
+        (∀ g f', fs.lookup g = some f' → ∃ p, ctx.funPtrs.lookup g = some p ∧
+          CallOk dm ctx (Elab.coreFunType f'.ret f'.tys false) p f'.ret f'.tys (call' g)) →
+        ∀ qs : List Pointer, qs.length = f.params.length →
+          AgreeNorm dm (f.env call' qs) ctx (benv fd.params qs []) fd.body (.compound f.body) := by
+  intro fd hfd _ f hf call' hok qs hq
+  obtain ⟨f', h1, -, -, -, h5⟩ := hel fd hfd
+  rw [hf] at h1
+  cases h1
+  exact (h5 ctx call' hdm htenv hga hok qs hq).agreeNorm
+
+/-- `withRet0` changes no function other than `main`. -/
+theorem withRet0_norm {ptrs : String → Pointer} {fs : List (String × LFun)} {os : List LObj}
+    {funs : List FunDef} {E : TypeEnv} (hel : ElFacts dm E ptrs fs os funs) {ctx : Ctx Stmt}
+    (hdm : ctx.dm = dm) (htenv : ctx.tenv = E) (hga : GlobalsAt ptrs os ctx) :
+    ∀ fd ∈ funs.map withRet0, fd.name ≠ "main" → ∀ f, fs.lookup fd.name = some f →
+      ∀ call' : String → List SV → Mem → Except Err (Option SV × Mem),
+        (∀ g f', fs.lookup g = some f' → ∃ p, ctx.funPtrs.lookup g = some p ∧
+          CallOk dm ctx (Elab.coreFunType f'.ret f'.tys false) p f'.ret f'.tys (call' g)) →
+        ∀ qs : List Pointer, qs.length = f.params.length →
+          AgreeNorm dm (f.env call' qs) ctx (benv fd.params qs []) fd.body (.compound f.body) := by
+  intro fd hfd hn
+  obtain ⟨fd0, hfd0, rfl⟩ := List.mem_map.1 hfd
+  have e : withRet0 fd0 = fd0 := by
+    rw [withRet0_name] at hn
+    simp [withRet0, hn]
+  rw [e] at hn ⊢
+  exact elFacts_norm hel hdm htenv hga fd0 hfd0 hn
+
 /-- `main`, which `withRet0` ends with `return 0;`, returns 0 where its
 body completes (§5.1.2.2.3p1). -/
 theorem withRet0_end {ptrs : String → Pointer} {fs : List (String × LFun)} {os : List LObj}
     {funs : List FunDef} {E : TypeEnv} (hel : ElFacts dm E ptrs fs os funs) {ctx : Ctx Stmt}
     (hdm : ctx.dm = dm) (htenv : ctx.tenv = E) (hga : GlobalsAt ptrs os ctx) (h0 : ctx.dm.inRange .int 0) :
     ∀ fd ∈ funs.map withRet0, fd.name = "main" → ∀ f, fs.lookup fd.name = some f →
-      ∀ call' : String → List SV → Mem → Except Err (SV × Mem),
+      ∀ call' : String → List SV → Mem → Except Err (Option SV × Mem),
         (∀ g f', fs.lookup g = some f' → ∃ p, ctx.funPtrs.lookup g = some p ∧
           CallOk dm ctx (Elab.coreFunType f'.ret f'.tys false) p f'.ret f'.tys (call' g)) →
         ∀ qs : List Pointer, qs.length = f.params.length →
@@ -864,7 +907,8 @@ theorem elabUnit_runStatic {t : Target} {pf : Platform} {frame : String → Nat}
       (fun fd hfd => by
         obtain ⟨f, h1, h2, h3, h4, h5⟩ := hel fd hfd
         exact ⟨f, h1, h2, h3, h4, fun ctx call' a b c d qs hq => (h5 ctx call' a b c d qs hq).ret⟩)
-      (elFacts_end hel hdm htenv hga (by rw [startProgram_mainName hst, hmn])) hdm htenv hga
+      (elFacts_end hel hdm htenv hga (by rw [startProgram_mainName hst, hmn]))
+      (elFacts_norm hel hdm htenv hga) hdm htenv hga
     obtain ⟨hv, hN⟩ := prog_main hs hdm hu hft' hpos hcf rfl (by rw [hpf, hfr]) (by rw [hpf])
       htenv ⟨f, hfm, hret, hp⟩ hsm hret'
     rw [show corePtr ctx "main" = mainPtr by simp [corePtr, ← hmn, hmp]] at hN
@@ -898,6 +942,7 @@ theorem elabUnit_runStatic {t : Target} {pf : Platform} {frame : String → Nat}
       (withRet0_facts hel)
       (withRet0_end hel hdm htenv (fun o ho => hga o (List.mem_append_left _ ho))
         (by rw [hdm]; exact inRange_zero hs.sane _))
+      (withRet0_norm hel hdm htenv fun o ho => hga o (List.mem_append_left _ ho))
       hdm htenv fun o ho => hga o (List.mem_append_left _ ho)
     obtain ⟨sp, id, hsp, hspid, hsf⟩ := hptr startFun (by rw [hfuns]; simp)
     obtain ⟨hv, hN⟩ := start_call hs hdm hu hft' hpos hcf rfl (by rw [hpf, hfr]) (by rw [hpf]) rfl
@@ -961,7 +1006,8 @@ theorem elabUnit_run {t : Target} {pf : Platform} {frame : String → Nat}
       (fun fd hfd => by
         obtain ⟨f, h1, h2, h3, h4, h5⟩ := hel fd hfd
         exact ⟨f, h1, h2, h3, h4, fun ctx call' a b c d qs hq => (h5 ctx call' a b c d qs hq).ret⟩)
-      (elFacts_end hel hdm htenv hgae (by rw [startProgram_mainName hst, hmn])) hdm htenv hgae
+      (elFacts_end hel hdm htenv hgae (by rw [startProgram_mainName hst, hmn]))
+      (elFacts_norm hel hdm htenv hgae) hdm htenv hgae
     obtain ⟨hv, hN⟩ := prog_main hs hdm hu hft' hpos hcf rfl (by rw [hpf, hfr]) (by rw [hpf]; rfl)
       htenv ⟨f, hfm, hret, hp⟩ hsm hr
     rw [show corePtr ctx "main" = mainPtr by simp [corePtr, ← hmn, hmp]] at hN
@@ -984,7 +1030,8 @@ theorem elabUnit_run {t : Target} {pf : Platform} {frame : String → Nat}
     have hcf := coreFuns_ofG (by rw [withRet0_names]; exact hfnames)
       (fun fd hfd => hptr fd (by rw [hfuns]; exact List.mem_append_left _ hfd))
       (withRet0_facts hel)
-      (withRet0_end hel hdm htenv hgae (by rw [hdm]; exact inRange_zero hs.sane _)) hdm htenv hgae
+      (withRet0_end hel hdm htenv hgae (by rw [hdm]; exact inRange_zero hs.sane _))
+      (withRet0_norm hel hdm htenv hgae) hdm htenv hgae
     obtain ⟨sp, id, hsp, hspid, hsf⟩ := hptr startFun (by rw [hfuns]; simp)
     have hap := hga argvObj (by simp)
     obtain ⟨hv, hN⟩ := start_call hs hdm hu hft' hpos hcf rfl (by rw [hpf, hfr]) (by rw [hpf]; rfl)
