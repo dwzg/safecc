@@ -1242,7 +1242,8 @@ def atF (f : String) (i : Ast.Init) : Ast.InitItem := .mk [.field f] i
 /-- The leaves of a list for an object of type `t` of `σp`: the offset
 of each and the value of its expression, in order. -/
 def leavesOf (t : CType) (i : Ast.Init) : Option (List (Nat × Option Int)) :=
-  (lobj dm σp.tags (lok dm σp) lfuel t 0 [] i).map (·.map fun l => (l.off, caseVal dm l.e))
+  (lobj dm σp.tags (lok dm σp) lfuel t 0 [] i).map
+    (·.filterMap fun l => if l.pk.isNone then some (l.off, caseVal dm l.e) else none)
 
 /-- The value of `e` after the object of type `t` at `q` is initialized
 with `i` (`linitI`), from the memory `sm`. -/
@@ -1298,12 +1299,30 @@ def tU : CType := .composite .union "U"
 #guard leavesOf tU (lst [ite' (c 0x0304)]) == some [(0, some 0x0304)]
 #guard initThen tU sm.2.2.2.1 (lst [ite' (c 0x0304)]) (mem u "i") == some 0x0304
 #guard initThen tU sm.2.2.2.1 (lst [ite' (c 0x0304)]) (mem u "b") == some 4
+-- §6.7.9p7, p17: `.m =` initializes a union through the member `m`
+#guard leavesOf tU (lst [atF "b" (.expr (c 1))]) == some [(0, some 1)]
+#guard leavesOf tU (lst [atF "i" (.expr (c 1))]) == some [(0, some 1)]
+#guard linitIOk dm σp tU (lst [atF "b" (.expr (c 1))])
+#guard initThen tU sm.2.2.2.1 (lst [atF "b" (.expr (c 0x0507))]) (mem u "b") == some 7
+#guard initThen tU sm.2.2.2.1 (lst [atF "i" (.expr (c 0x0507))]) (mem u "i") == some 0x0507
+-- §6.7.9p19: the same member twice, the last one counts
+#guard linitIOk dm σp tU (lst [atF "b" (.expr (c 1)), atF "b" (.expr (c 2))])
+#guard initThen tU sm.2.2.2.1 (lst [atF "b" (.expr (c 1)), atF "b" (.expr (c 2))]) (mem u "b")
+  == some 2
+-- the lists of unions in an array: each union through its own member
+#guard linitIOk dm σp (.array tU 2) (lst [it (lst [atF "b" (.expr (c 1))]), ite' (c 2)])
+#guard leavesOf (.array tU 2) (lst [it (lst [atF "b" (.expr (c 1))]), ite' (c 2)])
+  == some [(0, some 1), (4, some 2)]
 -- not of the fragment: two initializers for a union (§6.7.9p2), a
--- designator of a member of a union, a designator of a member that is
--- not there, `[k]` for a structure, `.m` for an array, an empty list
--- for a subobject (§6.7.9p1)
+-- union initialized through two members (§6.7.9p19 leaves the bytes of
+-- the other member to the implementation), a designator of a member
+-- that is not there, `[k]` for a structure, `.m` for an array, an empty
+-- list for a subobject (§6.7.9p1)
 #guard leavesOf tU (lst [ite' (c 1), ite' (c 2)]) == none
-#guard leavesOf tU (lst [atF "b" (.expr (c 1))]) == none
+#guard leavesOf tU (lst [atF "b" (.expr (c 1)), ite' (c 2)]) == none
+#guard !linitIOk dm σp tU (lst [atF "b" (.expr (c 1)), atF "i" (.expr (c 2))])
+#guard !linitIOk dm σp tU (lst [ite' (c 1), atF "b" (.expr (c 2))])
+#guard leavesOf tU (lst [atF "z" (.expr (c 1))]) == none
 #guard leavesOf tS (lst [atF "z" (.expr (c 1))]) == none
 #guard leavesOf tS (lst [atI 0 (.expr (c 1))]) == none
 #guard leavesOf int3 (lst [atF "x" (.expr (c 1))]) == none
