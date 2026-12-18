@@ -1931,12 +1931,14 @@ theorem convertTo_self {e : Ast.Expr} {v : EV} {q : Quals} {u : CType} (nv : NVO
       pure, StateT.pure, Except.pure]
 
 /-- A pointer converted as if by assignment to a pointer type other
-than its own, one of them a pointer to `void` (§6.5.16.1p1): the
-elaborator casts it (§6.3.2.3p1, p7), or gives the null pointer of the
-type for a null pointer constant of type `void *` (§6.3.2.3p3). -/
+than its own, to the same type with more qualifiers, or one of them a
+pointer to `void` (§6.5.16.1p1): the elaborator casts it (§6.3.2.3p1,
+p2, p7), or gives the null pointer of the type for a null pointer
+constant of type `void *` (§6.3.2.3p3). -/
 theorem convertTo_vptr {v : EV} {q r : Quals} {a b : CType}
     (ht : v.t = .pointer r b) (hne : CType.pointer r b ≠ .pointer q a)
-    (hv : ((a == .void && !funTy b) || (b == .void && !funTy a)) = true)
+    (hv : (a == b || (a == .void && !funTy b) || (b == .void && !funTy a)) = true)
+    (ha : (a == .void || objTy σ.tags a) = true)
     (hq : (q.const || !r.const) = true) (hrv : r.volatile = false) {w : String} {s : Elab.St} :
     convertTo (.pointer q a) v w s =
       .ok (if v.nullVoid then .nullPtr (.pointer q a) else .cast v.t (.pointer q a) v.e, s) := by
@@ -1945,7 +1947,12 @@ theorem convertTo_vptr {v : EV} {q r : Quals} {a b : CType}
   · simp only [Bool.not_eq_true] at hn
     have hc : (compatible a b || (a == .void && !isFunc b) || (b == .void && !isFunc a)) = true := by
       have e : ∀ t : CType, funTy t = isFunc t := fun t => by cases t <;> rfl
-      rw [← e, ← e, Bool.or_assoc, hv, Bool.or_true]
+      by_cases hab : a = b
+      · subst hab
+        simp [compatible_ptee ha]
+      · have hab' : (a == b) = false := by simpa using hab
+        rw [hab', Bool.false_or] at hv
+        rw [← e, ← e, Bool.or_assoc, hv, Bool.or_true]
     have hq' : ((r.const && !q.const) || (r.volatile && !q.volatile)) = false := by
       cases hc' : q.const <;> cases hr' : r.const <;> simp_all
     have hne' : (CType.pointer r b == CType.pointer q a) = false := by simpa using hne
@@ -2104,10 +2111,12 @@ theorem QR.ptrConvert (hc : ctx.dm = dm) {a : Ast.Expr} {c : Cl} {s : Elab.St} {
     simp only [Except.ok.injEq, Prod.mk.injEq] at h3
     obtain ⟨rfl, rfl⟩ := h3
     exact ⟨rfl, ev2⟩
-  · have hok' : (((u == .void && !funTy b) || (b == .void && !funTy u)) &&
+  · have hok' : ((u == b || (u == .void && !funTy b) || (b == .void && !funTy u)) &&
         (q.const || !r'.const)) = true := by simpa [ptrAsg, hne] using hok
     rw [Bool.and_eq_true] at hok'
-    rw [convertTo_vptr t2 hne hok'.1 hok'.2 hw.1] at h3
+    have hu' : (u == .void || objTy σ.tags u) = true := by
+      rcases hu with rfl | h <;> simp [*]
+    rw [convertTo_vptr t2 hne hok'.1 hu' hok'.2 hw.1] at h3
     simp only [Except.ok.injEq, Prod.mk.injEq] at h3
     obtain ⟨rfl, rfl⟩ := h3
     rw [ptrConvRun_ne _ hmap hne]
