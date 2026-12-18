@@ -226,9 +226,15 @@ def listExprs : List Ast.InitItem → Option (List Ast.Expr)
 /-- The identifier a direct declarator of the fragment declares, and its
 type, from the type `t` its pointer declarators give: array declarators
 whose size is an integer constant greater than zero, without
-qualifiers, from the outside in (§6.7.6.2p1, p3, §6.7.6p3). -/
+qualifiers, from the outside in (§6.7.6.2p1, p3, §6.7.6p3). The array
+declarator of the identifier itself may have no size: its type is then
+an array of unknown size, `.array t 0`, an incomplete type (§6.7.6.2p4),
+which an initializer completes (`ldim`, §6.7.9p22). The element type of
+an array is complete (§6.7.6.2p1): no other array declarator may lack
+the size. -/
 def ldirect : CType → Ast.DirectDecl → Option (String × CType)
   | t, .ident x => some (x, t)
+  | t, .array (.ident x) [] none => some (x, .array t 0)
   | t, .array d [] (some (.const (.int v _))) => if 0 < v then ldirect (.array t v) d else none
   | _, _ => none
 
@@ -249,16 +255,6 @@ def ldecl (st : String → Option (CompositeKind × String)) :
       else none
     | none => none
   | _ => none
-
-/-- The types of the objects the declarations of block items declare,
-in order. -/
-def blockTys (st : String → Option (CompositeKind × String)) : List Ast.BlockItem → List CType
-  | [] => []
-  | .decl _ d :: rest =>
-    match ldecl st d with
-    | some (_, t, _) => t :: blockTys st rest
-    | none => blockTys st rest
-  | .stmt .. :: rest => blockTys st rest
 
 /-- Allocate the objects of the types `ts`, as a block is entered
 (§6.2.4p6): the memory then and pointers to them, or `none` if they do
@@ -726,6 +722,56 @@ def linitIOk (σ : PEnv) (t : CType) : Ast.Init → Bool
       ls.all fun l => decide (l.off + szOf dm σ.tags l.ty ≤ szOf dm σ.tags t)
     | none => false
 
+/-- More elements than an array of the fragment may have: one more than
+the largest value of `ptrdiff_t` (§6.5.6p9, §7.19p2; `laggOk`,
+`ldeclOk`). An array of unknown size is read with this many (`ldim`,
+§6.7.9p22). -/
+def lmax : Nat := (dm.maxValue (pdKind dm)).toNat + 1
+
+/-- One more than the index of the element of an array (§6.5.2.1p2), `k`
+steps from the object, that the leaf `l` is in; zero if it is in none. -/
+def lidx (k : Nat) (l : LLeaf) : Nat :=
+  match l.path[k]? with
+  | some (.elem _ i) => i + 1
+  | _ => 0
+
+/-- One more than the largest index of an element of an array with a
+leaf, where `k` steps lead to the array from the object: the number of
+elements up to the last one with an initializer (§6.7.9p22). -/
+def lspan (k : Nat) (ls : List LLeaf) : Nat :=
+  ls.foldr (fun l n => max (lidx k l) n) 0
+
+/-- The type of the object that a declaration of the type `t` with the
+initializer `i` declares, of the structure and union types `E`: an
+array of unknown size is completed by its initializer, at the end of
+it (§6.7.9p22). Its size is then that of the largest indexed element
+with an initializer, of the leaves of the list (`lobj`, §6.7.9p17,
+p20, whatever their expressions), or for a string literal its length
+with its null character (§6.7.9p14). A list whose leaves are not of
+the fragment leaves the type incomplete, which is then not of the
+fragment (`ldeclOk`). Any other type is complete already: `t`. -/
+def ldim (E : TypeEnv) (t : CType) : Option Ast.Init → CType
+  | none => t
+  | some i =>
+    match t with
+    | .array e 0 =>
+      match lobj dm E (fun _ _ => true) lfuel (.array e (lmax dm)) 0 [] i with
+      | some ls => .array e (lspan 0 ls)
+      | none => t
+    | _ => t
+
+/-- The types of the objects the declarations of block items declare,
+in order, completed by their initializers (`ldim`, §6.7.9p22), which
+are allocated as the block is entered (§6.2.4p6). -/
+def blockTys (E : TypeEnv) (st : String → Option (CompositeKind × String)) :
+    List Ast.BlockItem → List CType
+  | [] => []
+  | .decl _ d :: rest =>
+    match ldecl st d with
+    | some (_, t, _, i) => ldim dm E t i :: blockTys E st rest
+    | none => blockTys E st rest
+  | .stmt .. :: rest => blockTys E st rest
+
 /-- A `for` statement whose first clause is a declaration, as the block
 it is equivalent to: the scope of the identifiers the declaration
 declares is the rest of the declaration and the whole loop, and the
@@ -759,19 +805,22 @@ def lstmtOk (σ : PEnv) : Ast.Stmt → Bool
         st.all (peffOk dm (σ.bind x (.obj t k default))) &&
         lstmtOk (σ.bind x (.obj t k default)) b)
     | some (x, t, k, some i) =>
-      ldeclOk dm σ x t && linitIOk dm (σ.bind x (.obj t k default)) t i &&
-        (c.all (pcondOk dm (σ.bind x (.obj t k default))) &&
-          st.all (peffOk dm (σ.bind x (.obj t k default))) &&
-          lstmtOk (σ.bind x (.obj t k default)) b)
+      ldeclOk dm σ x (ldim dm σ.tags t (some i)) &&
+        linitIOk dm (σ.bind x (.obj t k default)) (ldim dm σ.tags t (some i)) i &&
+        (c.all (pcondOk dm (σ.bind x (.obj (ldim dm σ.tags t (some i)) k default))) &&
+          st.all (peffOk dm (σ.bind x (.obj (ldim dm σ.tags t (some i)) k default))) &&
+          lstmtOk (σ.bind x (.obj (ldim dm σ.tags t (some i)) k default)) b)
     | _ => false
   | .labeled _ b | .default b => lstmtOk σ b
   | .case e b => (caseVal dm e).isSome && lstmtOk σ b
   | .switch c b => (swKind dm σ c).isSome && lstmtOk σ b
 
 /-- Whether block items are of the fragment: statements, and
-declarations of the fragment, without an initializer or with an
-expression; the identifier a declaration declares is in scope after its
-declarator (§6.2.1p4, p7). -/
+declarations of the fragment, without an initializer or with one; the
+identifier a declaration declares is in scope after its declarator
+(§6.2.1p4, p7), with the type of the declaration in its initializer,
+and with the type the initializer completes after it (`ldim`,
+§6.7.9p22). -/
 def litemsOk (σ : PEnv) : List Ast.BlockItem → Bool
   | [] => true
   | .stmt _ s :: rest => lstmtOk σ s && litemsOk σ rest
@@ -779,8 +828,9 @@ def litemsOk (σ : PEnv) : List Ast.BlockItem → Bool
     match ldecl σ.stags d with
     | some (x, t, c, none) => ldeclOk dm σ x t && litemsOk (σ.bind x (.obj t c default)) rest
     | some (x, t, c, some i) =>
-      ldeclOk dm σ x t && linitIOk dm (σ.bind x (.obj t c default)) t i &&
-        litemsOk (σ.bind x (.obj t c default)) rest
+      ldeclOk dm σ x (ldim dm σ.tags t (some i)) &&
+        linitIOk dm (σ.bind x (.obj t c default)) (ldim dm σ.tags t (some i)) i &&
+        litemsOk (σ.bind x (.obj (ldim dm σ.tags t (some i)) c default)) rest
     | _ => false
 end
 
@@ -863,9 +913,9 @@ inductive LExec : PEnv → Mem → Ast.Stmt → Option Tgt → LRes → Prop
   | retv {σ m e v m' fp} : qval dm σ m e = .ok (v, m', fp) →
       LExec σ m (.return (some e)) none (.jump (.ret (some (σ.ret, retConv dm σ.ret v))) m')
   | retvErr {σ m e x} : qval dm σ m e = .error x → LExec σ m (.return (some e)) none (lofErr x)
-  | block {σ m items m1 ps r} : lalloc dm σ.tags m (blockTys σ.stags items) = some (m1, ps) →
+  | block {σ m items m1 ps r} : lalloc dm σ.tags m (blockTys dm σ.tags σ.stags items) = some (m1, ps) →
       LItemsRun σ ps m1 items none r → LExec σ m (.compound items) none (lkill ps r)
-  | blockOom {σ m items t} : lalloc dm σ.tags m (blockTys σ.stags items) = none →
+  | blockOom {σ m items t} : lalloc dm σ.tags m (blockTys dm σ.tags σ.stags items) = none →
       LExec σ m (.compound items) t .oom
   | forDecl {σ m d c st b t r} :
       LExec σ m (.compound [.decl 0 d, .stmt 0 (.for none c st b)]) t r →
@@ -895,7 +945,7 @@ inductive LExec : PEnv → Mem → Ast.Stmt → Option Tgt → LRes → Prop
       LExec σ m (.case e b) (some t) r
   | defaultHit {σ m b r} : LRun σ m b none r → LExec σ m (.default b) (some .dflt) r
   | defaultL {σ m b t r} : t ≠ .dflt → LRun σ m b (some t) r → LExec σ m (.default b) (some t) r
-  | blockL {σ m items t m1 ps r} : lalloc dm σ.tags m (blockTys σ.stags items) = some (m1, ps) →
+  | blockL {σ m items t m1 ps r} : lalloc dm σ.tags m (blockTys dm σ.tags σ.stags items) = some (m1, ps) →
       LItemsRun σ ps m1 items (some t) r → LExec σ m (.compound items) (some t) (lkill ps r)
   | ifThenL {σ m c b t r} : hasL dm t b = true → LRun σ m b (some t) r →
       LExec σ m (.ifThen c b) (some t) r
@@ -969,14 +1019,14 @@ inductive LItems : PEnv → List Pointer → Mem → List Ast.BlockItem → Opti
   | declErr {σ p ps m l d rest x t c u} : ldecl σ.stags d = some (x, t, c, none) →
       lundef dm σ.tags m p t = .error u → LItems σ (p :: ps) m (.decl l d :: rest) none (.ub u)
   | declI {σ p ps m l d rest x t c i m1 r} : ldecl σ.stags d = some (x, t, c, some i) →
-      linitI dm (σ.bind x (.obj t c p)) m t p i = .ok m1 →
-      LItemsRun (σ.bind x (.obj t c p)) ps m1 rest none r →
+      linitI dm (σ.bind x (.obj t c p)) m (ldim dm σ.tags t (some i)) p i = .ok m1 →
+      LItemsRun (σ.bind x (.obj (ldim dm σ.tags t (some i)) c p)) ps m1 rest none r →
       LItems σ (p :: ps) m (.decl l d :: rest) none r
   | declIErr {σ p ps m l d rest x t c i u} : ldecl σ.stags d = some (x, t, c, some i) →
-      linitI dm (σ.bind x (.obj t c p)) m t p i = .error u →
+      linitI dm (σ.bind x (.obj t c p)) m (ldim dm σ.tags t (some i)) p i = .error u →
       LItems σ (p :: ps) m (.decl l d :: rest) none (lofErr u)
   | declL {σ p ps m l d rest x t c i tg r} : ldecl σ.stags d = some (x, t, c, i) →
-      LItemsRun (σ.bind x (.obj t c p)) ps m rest (some tg) r →
+      LItemsRun (σ.bind x (.obj (ldim dm σ.tags t i) c p)) ps m rest (some tg) r →
       LItems σ (p :: ps) m (.decl l d :: rest) (some tg) r
 
 /-- `LRun` for block items. -/
