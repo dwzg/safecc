@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Sem.ElabFun
+import safecc.Front.Sem.ElabTag
 
 /-!
 # Program start-up of a program of functions
@@ -462,10 +463,11 @@ theorem alloc_unexposed {m m' : Mem} {k : AllocKind} {sz al : Nat} {ro : Bool}
       · cases ha
   · cases h
 
-/-- Without composites, a complete object type has at least one byte
-(§6.2.5p20, §6.5.3.4p2, §6.7.6.2p1: arrays have at least one element). -/
-theorem sizeAlign_pos (hs : PSane dm) :
-    ∀ (t : CType) {sz al : Nat}, sizeAlign dm [] t = some (sz, al) → 0 < sz
+/-- With structure and union types of nonzero size (§6.2.5p20), a
+complete object type has at least one byte (§6.5.3.4p2, §6.7.6.2p1:
+arrays have at least one element). -/
+theorem sizeAlign_posE (hs : PSane dm) {E : TypeEnv} (hE : ∀ ci ∈ E, 0 < ci.size) :
+    ∀ (t : CType) {sz al : Nat}, sizeAlign dm E t = some (sz, al) → 0 < sz
   | .void, _, _, h => by simp [sizeAlign] at h
   | .int k, _, _, h => by
     simp only [sizeAlign, Option.some.injEq, Prod.mk.injEq] at h
@@ -483,24 +485,52 @@ theorem sizeAlign_pos (hs : PSane dm) :
     · rename_i s a ht
       simp only [Option.some.injEq, Prod.mk.injEq] at h
       rw [← h.1]
-      exact Nat.mul_pos (by omega) (sizeAlign_pos hs t ht)
+      exact Nat.mul_pos (by omega) (sizeAlign_posE hs hE t ht)
     · cases h
   | .function .., _, _, h => by simp [sizeAlign] at h
-  | .composite .., _, _, h => by simp [sizeAlign, TypeEnv.find?] at h
+  | .composite k tag, _, _, h => by
+    simp only [sizeAlign, Option.map_eq_some_iff, Prod.mk.injEq] at h
+    obtain ⟨ci, hci, rfl, -⟩ := h
+    simp only [TypeEnv.find?] at hci
+    exact hE ci (List.mem_of_find?_eq_some hci)
+
+/-- Without composites, a complete object type has at least one byte
+(§6.2.5p20, §6.5.3.4p2, §6.7.6.2p1: arrays have at least one element). -/
+theorem sizeAlign_pos (hs : PSane dm) :
+    ∀ (t : CType) {sz al : Nat}, sizeAlign dm [] t = some (sz, al) → 0 < sz :=
+  sizeAlign_posE hs (fun _ h => by cases h)
+
+/-- The loop of start-up over the structure and union types defines them
+one after the other (`defineAll`, §6.7.2.1). -/
+theorem foldlM_define (dm : DataModel) :
+    ∀ (l : List CompositeDef) (env E : TypeEnv), defineAll dm l env = some E →
+      l.foldlM (m := Except Stop) (init := env) (fun env d =>
+        match TypeEnv.define dm env d with
+        | some env' => .ok env'
+        | none => .error (.stuck s!"invalid composite definition {d.tag}")) = .ok E
+  | [], env, E, h => by
+    simp only [defineAll, Option.some.injEq] at h
+    subst h; rfl
+  | d :: l, env, E, h => by
+    simp only [defineAll, Option.bind_eq_some_iff] at h
+    obtain ⟨env', h1, h2⟩ := h
+    simp only [List.foldlM_cons, h1, bind, Except.bind]
+    exact foldlM_define dm l env' E h2
 
 /-- The object `g` with static storage duration is, in `m`, at its
 pointer in `gl`: an allocation for an object, alive and writable, of the
 size of its type and zero-filled (§6.2.4p3, §6.7.9p10). -/
-def GlobalAt (dm : DataModel) (gl : List (Ident × Pointer)) (m : Mem) (g : GlobalVar) : Prop :=
+def GlobalAt (dm : DataModel) (E : TypeEnv) (gl : List (Ident × Pointer)) (m : Mem)
+    (g : GlobalVar) : Prop :=
   ∃ p id a sz al, gl.lookup g.name = some p ∧ p.prov = .alloc id ∧ m.allocs[id]? = some a ∧
-    a.base = p.addr ∧ sizeAlign dm [] g.ty = some (sz, al) ∧ a.size = sz ∧
+    a.base = p.addr ∧ sizeAlign dm E g.ty = some (sz, al) ∧ a.size = sz ∧
     a.bytes = List.replicate sz (.byte 0 .empty) ∧ a.kind = .object ∧ a.live = true ∧
     a.readOnly = false
 
-theorem GlobalAt.mono {gl gl' : List (Ident × Pointer)} {m m' : Mem} {g : GlobalVar}
-    (h : GlobalAt dm gl m g) (hl : gl'.lookup g.name = gl.lookup g.name)
+theorem GlobalAt.mono {E : TypeEnv} {gl gl' : List (Ident × Pointer)} {m m' : Mem}
+    {g : GlobalVar} (h : GlobalAt dm E gl m g) (hl : gl'.lookup g.name = gl.lookup g.name)
     (hm : ∀ (i : AllocId) (a : Allocation), m.allocs[i]? = some a → m'.allocs[i]? = some a) :
-    GlobalAt dm gl' m' g := by
+    GlobalAt dm E gl' m' g := by
   obtain ⟨p, id, a, sz, al, h1, h2, h3, h4⟩ := h
   exact ⟨p, id, a, sz, al, hl.trans h1, h2, hm id a h3, h4⟩
 
@@ -510,31 +540,31 @@ larger than the largest value of `ptrdiff_t` (§5.2.4.1); each pointer is
 to an allocation, of an object of `G`, and distinct objects are distinct
 allocations (§6.2.4p2); each object of `G` is at its pointer
 (`GlobalAt`). -/
-def GlobalsInv (dm : DataModel) (G : List GlobalVar)
+def GlobalsInv (dm : DataModel) (E : TypeEnv) (G : List GlobalVar)
     (s : Mem × List (Ident × Pointer) × List (Ident × AllocId)) : Prop :=
   (∀ a ∈ s.1.allocs, (a.size : Int) ≤ dm.maxValue (pdKind dm)) ∧
   (∀ x p, s.2.1.lookup x = some p →
     x ∈ G.map (·.name) ∧ ∃ id, p.prov = .alloc id ∧ id < s.1.allocs.length) ∧
   (∀ x y p q id, s.2.1.lookup x = some p → s.2.1.lookup y = some q →
     p.prov = .alloc id → q.prov = .alloc id → x = y) ∧
-  (∀ g ∈ G, GlobalAt dm s.2.1 s.1 g)
+  (∀ g ∈ G, GlobalAt dm E s.2.1 s.1 g)
 
 /-- The loop of start-up that allocates the objects with static storage
 duration `G` after the objects `F` keeps `GlobalsInv`, for objects of
 distinct names whose sizes are no larger than the largest value of
 `ptrdiff_t`, if each step allocates its object zero-filled (§6.7.9p10). -/
-theorem forIn_globals (hs : PSane dm) :
+theorem forIn_globals (hs : PSane dm) {E : TypeEnv} (hE : ∀ ci ∈ E, 0 < ci.size) :
     ∀ (G F : List GlobalVar)
     (f : GlobalVar → Mem × List (Ident × Pointer) × List (Ident × AllocId) →
       Except Stop (ForInStep (Mem × List (Ident × Pointer) × List (Ident × AllocId))))
     (s r : Mem × List (Ident × Pointer) × List (Ident × AllocId)),
-    (∀ g s r, f g s = .ok r → ∃ m' id sz al, sizeAlign dm [] g.ty = some (sz, al) ∧
+    (∀ g s r, f g s = .ok r → ∃ m' id sz al, sizeAlign dm E g.ty = some (sz, al) ∧
       s.1.alloc .object sz al false (List.replicate sz (.byte 0 .empty)) = some (m', id) ∧
       r = .yield (m', (g.name, ⟨.alloc id, m'.allocs[id]!.base⟩) :: s.2.1, (g.name, id) :: s.2.2)) →
-    (∀ g ∈ G, ∀ sz al, sizeAlign dm [] g.ty = some (sz, al) →
+    (∀ g ∈ G, ∀ sz al, sizeAlign dm E g.ty = some (sz, al) →
       (sz : Int) ≤ dm.maxValue (pdKind dm)) →
-    ((F ++ G).map (·.name)).Nodup → GlobalsInv dm F s → forIn G s f = .ok r →
-    GlobalsInv dm (F ++ G) r
+    ((F ++ G).map (·.name)).Nodup → GlobalsInv dm E F s → forIn G s f = .ok r →
+    GlobalsInv dm E (F ++ G) r
   | [], F, f, s, r, _, _, _, hi, h => by
     simp only [List.forIn_nil] at h; cases h; simpa using hi
   | g :: G, F, f, s, r, hf, hsz, hn, hi, h => by
@@ -543,7 +573,7 @@ theorem forIn_globals (hs : PSane dm) :
     · cases h
     rename_i r0 hr0
     obtain ⟨m', id, sz, al, hsa, ha, rfl⟩ := hf g s r0 hr0
-    have hpos := sizeAlign_pos hs g.ty hsa
+    have hpos := sizeAlign_posE hs hE g.ty hsa
     have hmax : max sz 1 = sz := by omega
     obtain ⟨a, hal, hid, hk, hasz, hlive, hro, hbytes⟩ := alloc_eq ha
     rw [hmax] at hasz hbytes
@@ -563,7 +593,7 @@ theorem forIn_globals (hs : PSane dm) :
       exact (List.nodup_append.1 hn).2.2 _ (List.mem_map_of_mem hg') _ (by simp) heq
     have e : F ++ g :: G = (F ++ [g]) ++ G := by simp
     rw [e] at hn ⊢
-    refine forIn_globals hs G (F ++ [g]) f _ r hf
+    refine forIn_globals hs hE G (F ++ [g]) f _ r hf
       (fun g' hg' => hsz g' (List.mem_cons_of_mem _ hg')) hn ⟨?_, ?_, ?_, ?_⟩ h
     · intro b hb
       dsimp only at hb
@@ -615,8 +645,10 @@ theorem forIn_globals (hs : PSane dm) :
         simp
 
 /-- Program start-up (§5.1.2.2.1) for a program of functions and objects
-with static storage duration, of distinct names, without structure
-types: the context has the target's data model, no composites, the
+with static storage duration, of distinct names, and of structure and
+union types that define, one after the other, the type environment `E`
+of types of nonzero size (§6.2.5p20, §6.7.2.1): the context has the
+target's data model, the types `E`, the
 platform and the name of `main`, whose pointer start-up gives; each
 function of the program is the core function at its pointer (§6.5.2.2p1).
 There is a small memory `m0`, the functions where they are (§6.2.4p2), in
@@ -628,20 +660,21 @@ then placing the `const` objects in read-only storage (`markRO`,
 (§6.7.9p10). No allocation of `m0` has had its address exposed (TS
 6010), and each pointer to a function is that of a function of the
 program. -/
-theorem startProgram_globalsRO {t : Target} {prog : Program} {pf : Platform} {ctx : Ctx Stmt}
-    {m : Mem} {mainPtr : Pointer} (hs : PSane t.dataModel) (hc : prog.composites = [])
+theorem startProgram_globalsE {t : Target} {prog : Program} {pf : Platform} {ctx : Ctx Stmt}
+    {m : Mem} {mainPtr : Pointer} (hs : PSane t.dataModel) {E : TypeEnv}
+    (hc : defineAll t.dataModel prog.composites [] = some E) (hpos : ∀ ci ∈ E, 0 < ci.size)
     (hn : (prog.funs.map (·.name)).Nodup) (hgn : (prog.globals.map (·.name)).Nodup)
-    (hsz : ∀ g ∈ prog.globals, ∃ sz al, sizeAlign t.dataModel [] g.ty = some (sz, al) ∧
+    (hsz : ∀ g ∈ prog.globals, ∃ sz al, sizeAlign t.dataModel E g.ty = some (sz, al) ∧
       (sz : Int) ≤ t.dataModel.maxValue (pdKind t.dataModel))
     (h : startProgram t prog pf = .ok (ctx, m, mainPtr)) :
-    ctx.dm = t.dataModel ∧ ctx.tenv = [] ∧ ctx.platform = pf ∧
+    ctx.dm = t.dataModel ∧ ctx.tenv = E ∧ ctx.platform = pf ∧
     ctx.mainName = prog.main ∧ ctx.funPtrs.lookup prog.main = some mainPtr ∧
     (∀ fd ∈ prog.funs, ∃ p id, ctx.funPtrs.lookup fd.name = some p ∧ p.prov = .alloc id ∧
       ctx.funcs.lookup id = some fd) ∧
     ∃ m0, Small t.dataModel ctx m0 ∧
       (∀ g ∈ prog.globals, ∃ p id a sz al, ctx.globals.lookup g.name = some p ∧
         p.prov = .alloc id ∧ m0.allocs[id]? = some a ∧ a.base = p.addr ∧
-        sizeAlign t.dataModel [] g.ty = some (sz, al) ∧ a.size = sz ∧
+        sizeAlign t.dataModel E g.ty = some (sz, al) ∧ a.size = sz ∧
         a.bytes = List.replicate sz (.byte 0 .empty) ∧ a.kind = .object ∧ a.live = true ∧
         a.readOnly = false) ∧
       (∀ x p, ctx.globals.lookup x = some p → x ∈ prog.globals.map (·.name)) ∧
@@ -655,7 +688,13 @@ theorem startProgram_globalsRO {t : Target} {prog : Program} {pf : Platform} {ct
       (∀ (id : AllocId) (a : Allocation), m0.allocs[id]? = some a → a.exposed = false) ∧
       (∀ c p, ctx.funPtrs.lookup c = some p → c ∈ prog.funs.map (·.name)) := by
   unfold startProgram initProgram startup at h
-  simp only [hc, bind, Except.bind, List.foldlM_nil, pure, Except.pure] at h
+  have hf : List.foldlM (fun env d => match TypeEnv.define t.dataModel env d with
+      | some env' => Except.ok env'
+      | none => Except.error (Stop.stuck (toString "invalid composite definition " ++ toString d.tag)))
+      [] prog.composites = Except.ok E := foldlM_define _ _ _ _ hc
+  simp only [bind, Except.bind, pure, Except.pure] at h
+  erw [hf] at h
+  simp only at h
   split at h
   · cases h
   rename_i v hv
@@ -683,14 +722,14 @@ theorem startProgram_globalsRO {t : Target} {prog : Program} {pf : Platform} {ct
   · cases h
   rename_i mp hmp
   cases h
-  have hsz' : ∀ g ∈ prog.globals, ∀ sz al, sizeAlign t.dataModel [] g.ty = some (sz, al) →
+  have hsz' : ∀ g ∈ prog.globals, ∀ sz al, sizeAlign t.dataModel E g.ty = some (sz, al) →
       (sz : Int) ≤ t.dataModel.maxValue (pdKind t.dataModel) := by
     intro g hg sz al ha
     obtain ⟨sz', al', ha', hle⟩ := hsz g hg
     rw [ha] at ha'
     cases ha'
     exact hle
-  obtain ⟨hG1, hG2, hG3, hG4⟩ := forIn_globals hs prog.globals [] _ _ g1 (by
+  obtain ⟨hG1, hG2, hG3, hG4⟩ := forIn_globals hs hpos prog.globals [] _ _ g1 (by
       intro g s r0 hr0
       split at hr0
       · split at hr0
@@ -744,7 +783,7 @@ theorem startProgram_globalsRO {t : Target} {prog : Program} {pf : Platform} {ct
   subst e3
   dsimp only at hmp ⊢
   have hsm : Small t.dataModel
-      ({ platform := pf, dm := t.dataModel, tenv := [], globals := g1.snd.fst,
+      ({ platform := pf, dm := t.dataModel, tenv := E, globals := g1.snd.fst,
          funPtrs := r.snd.fst, funcs := r.snd.snd.zip prog.funs.reverse,
          mainName := prog.main } : Ctx Stmt) r.1 := by
     refine ⟨fun a ha => ?_, fun c p hp => ?_⟩
@@ -796,6 +835,38 @@ theorem startProgram_globalsRO {t : Target} {prog : Program} {pf : Platform} {ct
         rw [beq_iff_eq.1 hc]; exact hf
       · exact hi c p hp
     · cases h0
+
+
+/-- `startProgram_globalsE` for a program without structure types: the
+context has no composites. -/
+theorem startProgram_globalsRO {t : Target} {prog : Program} {pf : Platform} {ctx : Ctx Stmt}
+    {m : Mem} {mainPtr : Pointer} (hs : PSane t.dataModel) (hc : prog.composites = [])
+    (hn : (prog.funs.map (·.name)).Nodup) (hgn : (prog.globals.map (·.name)).Nodup)
+    (hsz : ∀ g ∈ prog.globals, ∃ sz al, sizeAlign t.dataModel [] g.ty = some (sz, al) ∧
+      (sz : Int) ≤ t.dataModel.maxValue (pdKind t.dataModel))
+    (h : startProgram t prog pf = .ok (ctx, m, mainPtr)) :
+    ctx.dm = t.dataModel ∧ ctx.tenv = [] ∧ ctx.platform = pf ∧
+    ctx.mainName = prog.main ∧ ctx.funPtrs.lookup prog.main = some mainPtr ∧
+    (∀ fd ∈ prog.funs, ∃ p id, ctx.funPtrs.lookup fd.name = some p ∧ p.prov = .alloc id ∧
+      ctx.funcs.lookup id = some fd) ∧
+    ∃ m0, Small t.dataModel ctx m0 ∧
+      (∀ g ∈ prog.globals, ∃ p id a sz al, ctx.globals.lookup g.name = some p ∧
+        p.prov = .alloc id ∧ m0.allocs[id]? = some a ∧ a.base = p.addr ∧
+        sizeAlign t.dataModel [] g.ty = some (sz, al) ∧ a.size = sz ∧
+        a.bytes = List.replicate sz (.byte 0 .empty) ∧ a.kind = .object ∧ a.live = true ∧
+        a.readOnly = false) ∧
+      (∀ x p, ctx.globals.lookup x = some p → x ∈ prog.globals.map (·.name)) ∧
+      (∀ x y p q id, ctx.globals.lookup x = some p → ctx.globals.lookup y = some q →
+        p.prov = .alloc id → q.prov = .alloc id → x = y) ∧
+      (∀ x c p q, ctx.globals.lookup x = some p → ctx.funPtrs.lookup c = some q →
+        p.prov ≠ q.prov) ∧
+      (∃ m2, storeAll t.dataModel ctx.globals ctx.funPtrs prog.globals m0 = .ok m2 ∧
+        m = markRO ctx.globals prog.globals m2) ∧
+      Small t.dataModel ctx m ∧
+      (∀ (id : AllocId) (a : Allocation), m0.allocs[id]? = some a → a.exposed = false) ∧
+      (∀ c p, ctx.funPtrs.lookup c = some p → c ∈ prog.funs.map (·.name)) := by
+  have := startProgram_globalsE hs (E := []) (by rw [hc]; rfl) (fun _ h => by cases h) hn hgn hsz h
+  exact this
 
 /-- Program start-up (§5.1.2.2.1) for a program of functions and objects
 with static storage duration, of distinct names, none `const`, without

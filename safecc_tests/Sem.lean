@@ -1587,4 +1587,52 @@ example : ∃ m', LRun dm σp sm.1 (.compound [.decl 1 (.decl [.prim "char"]
   ⟨_, lrun <| .block rfl <| lruni <| .declI rfl rfl (lruni .nil)⟩
 
 
+/-! ## Structure and union types at file scope -/
+
+-- a structure with an array member and a union, defined with their
+-- objects, initialized by lists (§6.7.2.1, §6.7.9p17, p20)
+#guard lunitOf "struct P { int x; int y[2]; } p = { 1, { 2, 3 } };
+  union U { int i; char c; } u = { 5 }; int main(void) { return p.y[1] + u.i; }" == some ["main"]
+#guard lobjsOf "struct P { int x; int y[2]; } p = { 1, { 2, 3 } };
+  union U { int i; char c; } u = { 5 }; int main(void) { return p.y[1] + u.i; }"
+  == some [("p", true), ("u", true)]
+-- the type first, then objects of it, by its tag (§6.7.2.3p7)
+#guard lobjsOf "struct P { int x; int y[2]; }; struct P p = { 1, { 2, 3 } }; struct P q;
+  int main(void) { return p.y[1] - 3 + q.x; }" == some [("p", true), ("q", false)]
+-- an array of structures, and a structure with a member of structure type
+#guard lobjsOf "struct P { int x; long y; }; struct P a[2] = { { 1, 2 }, { 3, 4 } };
+  struct Q { struct P p; char c; } q = { { 5, 6 }, 7 };
+  int main(void) { return a[1].x + q.p.x - 8; }" == some [("a", true), ("q", true)]
+-- `const` objects of structure type, and a pointer to one in an initializer
+#guard lobjsOf "struct P { int x; int y; }; const struct P c = { 1, 2 }; const struct P *pc = &c;
+  int main(void) { return pc->y - 2; }" == some [("c", true), ("pc", true)]
+-- a type defined after a function is not of the fragment
+#guard lunitOf "int f(void) { return 0; } struct P { int x; } p = { 1 };
+  int main(void) { return p.x - 1; }" == none
+-- an initializer of structure type that is an expression is no constant
+-- expression (§6.6p7, §6.7.9p4)
+#guard lobjsOf "struct P { int x; }; struct P p = { 1 }; struct P q = p;
+  int main(void) { return q.x - 1; }" == none
+-- a tag defined twice at file scope (§6.7.2.3p1)
+#guard lobjsOf "struct P { int x; }; struct P { int x; }; int main(void) { return 0; }" == none
+
+-- the items of the constant initializers: `p`'s members at their offsets
+-- (§6.7.2.1p15), and the first member of `u` (§6.7.9p17)
+#guard initOf "struct P { int x; int y[2]; } p = { 1, { 2, 3 } };
+  union U { int i; char c; } u = { 5 }; int main(void) { return p.y[1] + u.i; }"
+  == some [(0, 1), (4, 2), (8, 3)]
+#guard initOf "union U { int i; char c; } u = { 5 }; int main(void) { return u.i - 5; }"
+  == some [(0, 5)]
+#guard initOf "struct P { char c; long y; }; struct P a[2] = { { 1, 2 }, { 3, 4 } };
+  int main(void) { return 0; }" == some [(0, 1), (8, 2), (16, 3), (24, 4)]
+
+-- with designators of union members and string literals (§6.7.9p7, p14)
+#guard lobjsOf "union U { int i; char c; } u = { .c = 7 };
+  struct S { char s[4]; int n; } t = { \"ab\", 2 };
+  int main(void) { return u.c - 7 + t.n - 2; }" == some [("u", true), ("t", true)]
+-- the string's characters and its null character; the rest of `s` stays
+-- zero (§6.7.9p10, p21)
+#guard initOf "struct S { char s[4]; int n; } t = { \"ab\", 2 }; int main(void) { return 0; }"
+  == some [(0, 97), (1, 98), (2, 0), (4, 2)]
+
 end SemTests

@@ -882,12 +882,14 @@ theorem pty_wf : ∀ (e : Ast.Expr) {c : Cl}, pty dm σ e = some c → c.WF σ.t
 
 /-- What the elaborator has of the program (translation phase 8,
 §5.1.1.2): the objects and functions declared and defined, the
-identifiers with linkage (§6.2.2), the structure and union types, and
-the translation unit. -/
+identifiers with linkage (§6.2.2), the structure and union types, the
+translation unit, and the core tags the structure and union types take
+(§6.7.2.3p5). -/
 def progOf (s : Elab.St) :
     Array GlobalObj × Array FunSig × Array FunDef × Array Nat × List (String × Ident × Bool) ×
-      Array CompositeDef × Bool × Nat × Bool :=
-  (s.objs, s.funSigs, s.funs, s.funUnits, s.links, s.composites, s.ld, s.unit, s.multi)
+      Array CompositeDef × Bool × Nat × Bool × (List String × List (String × Nat)) :=
+  (s.objs, s.funSigs, s.funs, s.funUnits, s.links, s.composites, s.ld, s.unit, s.multi,
+    (s.coreTags, s.tagNext))
 
 /-- What the elaboration of an expression keeps of the elaborator's
 state. -/
