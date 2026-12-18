@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-import safecc.Front.Sem.ElabPEff
+import safecc.Front.Sem.ElabTyName
 import safecc.Front.Sem.LStmt
+import safecc.Front.Sem.ConstVal
 
 /-!
 # Integer constant expressions folded by the elaborator, in any scope
@@ -157,16 +158,29 @@ theorem constVal_toKind (hs : Sane dm) {v : EV} {k0 k : IntKind} {x : Int} {tenv
   · have : (CType.int k0 == CType.int k) = false := by simp [hk]
     simp [this, Elab.constVal, hv]
 
+/-- A conversion of a core integer constant expression to an integer
+type (`Elab.toKind`, §6.3.1.3) is one (§6.6p6). -/
+theorem iceExpr_toKind {v : EV} {k0 : IntKind} (k : IntKind) (ht : v.t = .int k0)
+    (hi : iceExpr v.e = true) : iceExpr (Elab.toKind k v) = true := by
+  unfold Elab.toKind
+  rw [ht]
+  split
+  · exact hi
+  · simpa [iceExpr] using hi
+
 /-- **What the elaborator gives for an integer constant expression**
 (§6.6p6, p11), in any scope: for an expression of the fragment whose
 type and value are `k` and `x` (`iceVal`), the elaborator's core
 expression is a value of type `k`, not an lvalue nor a function, which
-it folds (`Elab.constVal`) to `x`; and its state is unchanged. -/
+it folds (`Elab.constVal`) to `x`, an integer constant expression of the
+elaborator too (`iceExpr`) and no null pointer constant of type `void *`
+(`nullVoid`); and its state is unchanged. -/
 theorem elab_ice (hs : Sane dm) :
     ∀ (e : Ast.Expr) (n : Nat) {s : Elab.St} {k : IntKind} {x : Int} {v : EV} {s' : Elab.St},
       IceAgrees dm σ s → iceVal dm σ e = some (k, x) → elabExpr n e s = .ok (v, s') →
       s' = s ∧ v.t = .int k ∧ v.lv = false ∧ v.fn = false ∧
-        ∀ tenv static, Elab.constVal dm tenv static v.e = some (.int k x)
+        (∀ tenv static, Elab.constVal dm tenv static v.e = some (.int k x)) ∧
+        v.nullVoid = false ∧ iceExpr v.e = true
   | e, 0, s, k, x, v, s', ha, hi, he => by
     rw [elabExpr] at he
     simp [err, throw, throwThe, MonadExceptOf.throw, bind, StateT.bind, get, getThe,
@@ -181,7 +195,7 @@ theorem elab_ice (hs : Sane dm) :
     rw [elabExpr] at he
     el_simp at he
     cases he
-    exact ⟨rfl, rfl, rfl, rfl, fun _ _ => by simp [Elab.constVal, hin]⟩
+    exact ⟨rfl, rfl, rfl, rfl, fun _ _ => by simp [Elab.constVal, hin], rfl, rfl⟩
   | .paren e, n + 1, s, k, x, v, s', ha, hi, he => by
     simp only [iceVal] at hi
     rw [elabExpr] at he
@@ -210,7 +224,7 @@ theorem elab_ice (hs : Sane dm) :
       rw [ha.enum y _ hσ] at he
       simp only [StateT.pure, pure, Except.pure] at he
       cases he
-      exact ⟨rfl, rfl, rfl, rfl, fun _ _ => by simp [Elab.constVal, hin]⟩
+      exact ⟨rfl, rfl, rfl, rfl, fun _ _ => by simp [Elab.constVal, hin], rfl, rfl⟩
   | .unary op e, n + 1, s, k, x, v, s', ha, hi, he => by
     simp only [iceVal] at hi
     rcases hie : iceVal dm σ e with _ | ⟨k0, x0⟩ <;> rw [hie] at hi
@@ -229,12 +243,12 @@ theorem elab_ice (hs : Sane dm) :
       el_simp at he
       obtain ⟨⟨a0, sa0⟩, h1, he⟩ := bind_ok.1 he
       obtain ⟨⟨a1, sa1⟩, h2, he⟩ := bind_ok.1 he
-      obtain ⟨rfl, ta, la, fa, ca⟩ := elab_ice hs e n ha hie h1
+      obtain ⟨rfl, ta, la, fa, ca, -, ia⟩ := elab_ice hs e n ha hie h1
       rw [rval_plain fa la] at h2
       cases h2
       simp only [requireScalar_int ta, truth_int ta] at he
       cases he
-      refine ⟨rfl, rfl, rfl, rfl, fun tenv static => ?_⟩
+      refine ⟨rfl, rfl, rfl, rfl, fun tenv static => ?_, rfl, by simp [iceExpr, ia]⟩
       by_cases hx : x0 = 0 <;> simp [Elab.constVal, ca, CVal.truth, hx, bit]
     · rename_i hn1 hn2 hn3
       have hop : op = "+" ∨ op = "-" ∨ op = "~" := by
@@ -247,7 +261,7 @@ theorem elab_ice (hs : Sane dm) :
       el_simp at he
       obtain ⟨⟨a0, sa0⟩, h1, he⟩ := bind_ok.1 he
       obtain ⟨⟨a1, sa1⟩, h2, he⟩ := bind_ok.1 he
-      obtain ⟨rfl, ta, la, fa, ca⟩ := elab_ice hs e n ha hie h1
+      obtain ⟨rfl, ta, la, fa, ca, -, ia⟩ := elab_ice hs e n ha hie h1
       rw [rval_plain fa la] at h2
       cases h2
       have hf : isFloat a0.t = false := by rw [ta]; rfl
@@ -261,7 +275,7 @@ theorem elab_ice (hs : Sane dm) :
         obtain ⟨rfl, rfl⟩ := hi
         simp only [↓reduceIte, beq_self_eq_true, hd] at he
         cases he
-        exact ⟨rfl, rfl, rfl, rfl, ck⟩
+        exact ⟨rfl, rfl, rfl, rfl, ck, rfl, by simp [iceExpr_toKind _ ta ia]⟩
       · simp only [show ("-" : String) ≠ "+" by decide, ↓reduceIte] at hi
         obtain ⟨z, hz, hz'⟩ := omap_toOption.1 hi
         simp only [Prod.mk.injEq] at hz'
@@ -270,14 +284,16 @@ theorem elab_ice (hs : Sane dm) :
           Bool.false_eq_true] at he
         cases he
         exact ⟨rfl, rfl, rfl, rfl, fun tenv static => by
-          simp [Elab.constVal, ck tenv static, okVal_ok hz]⟩
+          simp [Elab.constVal, ck tenv static, okVal_ok hz],
+            rfl, by simp [iceExpr, iceExpr_toKind _ ta ia]⟩
       · simp only [show ("~" : String) ≠ "+" by decide, show ("~" : String) ≠ "-" by decide,
           ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hi
         obtain ⟨rfl, rfl⟩ := hi
         simp only [↓reduceIte, beq_self_eq_true, hd, show ("~" == "+") = false by decide,
           show ("~" == "-") = false by decide, Bool.false_eq_true] at he
         cases he
-        exact ⟨rfl, rfl, rfl, rfl, fun tenv static => by simp [Elab.constVal, ck tenv static]⟩
+        exact ⟨rfl, rfl, rfl, rfl, fun tenv static => by simp [Elab.constVal, ck tenv static],
+          rfl, by simp [iceExpr, iceExpr_toKind _ ta ia]⟩
   | .cast tn e, n + 1, s, k, x, v, s', ha, hi, he => by
     simp only [iceVal] at hi
     split at hi
@@ -291,11 +307,12 @@ theorem elab_ice (hs : Sane dm) :
       obtain ⟨hs0, hqt⟩ := elabTypeName_ltyName ha.stag hlt h0
       rw [hs0] at he
       rcases h1 : elabExpr n e s with _ | ⟨a0, sa0⟩ <;> simp only [h1, reduceCtorEq] at he
-      obtain ⟨rfl, ta, la, fa, ca⟩ := elab_ice hs e n ha hie h1
+      obtain ⟨rfl, ta, la, fa, ca, -, ia⟩ := elab_ice hs e n ha hie h1
       rw [rval_plain fa la] at he
       simp only [hqt, ta, StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at he
       obtain ⟨rfl, rfl⟩ := he
-      exact ⟨rfl, rfl, rfl, rfl, fun tenv static => constVal_toKind hs ta r0 (ca _ _)⟩
+      exact ⟨rfl, rfl, rfl, rfl, fun tenv static => constVal_toKind hs ta r0 (ca _ _),
+        rfl, by simp [iceExpr_toKind _ ta ia]⟩
     · cases hi
   | .binary op a b, n + 1, s, k, x, v, s', ha, hi, he => by
     simp only [iceVal] at hi
@@ -311,12 +328,12 @@ theorem elab_ice (hs : Sane dm) :
     el_simp at he
     obtain ⟨⟨a0, sa0⟩, h1, he⟩ := bind_ok.1 he
     obtain ⟨⟨a1, sa1⟩, h2, he⟩ := bind_ok.1 he
-    obtain ⟨rfl, tA, lA, fA, cA⟩ := elab_ice hs a n ha hia h1
+    obtain ⟨rfl, tA, lA, fA, cA, -, iA⟩ := elab_ice hs a n ha hia h1
     rw [rval_plain fA lA] at h2
     cases h2
     obtain ⟨⟨b0, sb0⟩, h3, he⟩ := bind_ok.1 he
     obtain ⟨⟨b1, sb1⟩, h4, he⟩ := bind_ok.1 he
-    obtain ⟨rfl, tB, lB, fB, cB⟩ := elab_ice hs b n ha hib h3
+    obtain ⟨rfl, tB, lB, fB, cB, -, iB⟩ := elab_ice hs b n ha hib h3
     rw [rval_plain fB lB] at h4
     cases h4
     have ck := fun (k : IntKind) tenv static =>
@@ -337,10 +354,12 @@ theorem elab_ice (hs : Sane dm) :
       | (obtain ⟨z, hz, hz'⟩ := omap_toOption.1 hi
          simp only [Prod.mk.injEq] at hz'
          obtain ⟨rfl, rfl⟩ := hz'
-         refine ⟨rfl, rfl, rfl, rfl, fun tenv static => ?_⟩
+         refine ⟨rfl, rfl, rfl, rfl, fun tenv static => ?_,
+           rfl, by simp [iceExpr, iceExpr_toKind _ tA iA, iceExpr_toKind _ tB iB]⟩
          simp [Elab.constVal, ck, ckb, okVal_ok hz])
       | (obtain ⟨rfl, rfl⟩ := hi
-         refine ⟨rfl, rfl, rfl, rfl, fun tenv static => ?_⟩
+         refine ⟨rfl, rfl, rfl, rfl, fun tenv static => ?_,
+           rfl, by simp [iceExpr, iceExpr_toKind _ tA iA, iceExpr_toKind _ tB iB, iA, iB]⟩
          first
            | (simp [Elab.constVal, ck, ckb]; done)
            | (simp [Elab.constVal, ck, ckb, DataModel.arith, okVal]; done)
@@ -358,24 +377,25 @@ theorem elab_ice (hs : Sane dm) :
       el_simp at he
       obtain ⟨⟨c0, sc0⟩, h1, he⟩ := bind_ok.1 he
       obtain ⟨⟨c1, sc1⟩, h2, he⟩ := bind_ok.1 he
-      obtain ⟨rfl, tC, lC, fC, cC⟩ := elab_ice hs c n ha hic h1
+      obtain ⟨rfl, tC, lC, fC, cC, -, iC⟩ := elab_ice hs c n ha hic h1
       rw [rval_plain fC lC] at h2
       cases h2
       simp only [requireScalar_int tC, truth_int tC] at he
       obtain ⟨⟨a0, sa0⟩, h3, he⟩ := bind_ok.1 he
       obtain ⟨⟨a1, sa1⟩, h4, he⟩ := bind_ok.1 he
-      obtain ⟨rfl, tA, lA, fA, cA⟩ := elab_ice hs a n ha hia h3
+      obtain ⟨rfl, tA, lA, fA, cA, -, iA⟩ := elab_ice hs a n ha hia h3
       rw [rval_plain fA lA] at h4
       cases h4
       obtain ⟨⟨b0, sb0⟩, h5, he⟩ := bind_ok.1 he
       obtain ⟨⟨b1, sb1⟩, h6, he⟩ := bind_ok.1 he
-      obtain ⟨rfl, tB, lB, fB, cB⟩ := elab_ice hs b n ha hib h5
+      obtain ⟨rfl, tB, lB, fB, cB, -, iB⟩ := elab_ice hs b n ha hib h5
       rw [rval_plain fB lB] at h6
       cases h6
       simp only [tA, tB, isFloat, isArith, Bool.or_false, Bool.false_and, Bool.false_eq_true,
         ↓reduceIte, ha.dm, StateT.pure, pure, Except.pure] at he
       cases he
-      refine ⟨rfl, rfl, rfl, rfl, fun tenv static => ?_⟩
+      refine ⟨rfl, rfl, rfl, rfl, fun tenv static => ?_,
+        rfl, by simp [iceExpr, iceExpr_toKind _ tA iA, iceExpr_toKind _ tB iB, iC]⟩
       have h1 := constVal_toKind (tenv := tenv) (static := static)
         (k := dm.commonKind ka kb) hs tA ra (cA _ _)
       have h2 := constVal_toKind (tenv := tenv) (static := static)
@@ -415,7 +435,7 @@ theorem elabICE_ice (hs : Sane dm) {e : Ast.Expr} {n : Nat} {what : String} {s s
   rw [elabICE] at he
   simp only [st_bind_ok] at he
   obtain ⟨v0, s1, h1, v, s2, h2, he⟩ := he
-  obtain ⟨rfl, ht, hl, hf, hc⟩ := elab_ice hs e n ha hi h1
+  obtain ⟨rfl, ht, hl, hf, hc, -, -⟩ := elab_ice hs e n ha hi h1
   rw [rval_plain hf hl] at h2
   simp only [Except.ok.injEq, Prod.mk.injEq] at h2
   obtain ⟨rfl, rfl⟩ := h2
@@ -509,5 +529,127 @@ theorem sizeOk_lsize (hs : Sane dm) {s : Elab.St} (hd : s.dm = dm) : SizeOk (lsi
   · simp only [Option.some_or, Option.some.injEq] at hv
     subst hv
     exact elabICE_litSize hl h
+
+theorem isVoidPtr_ne {q : Quals} {p : CType} (h : ¬CType.pointer q p = .pointer {} .void) :
+    (isVoidPtr (.pointer q p) && q == {}) = false := by
+  cases p <;> simp_all [isVoidPtr]
+
+/-- An expression that is not a cast (`castE`) is not a null pointer
+constant of type `void *` (`voidNull`, §6.3.2.3p3). -/
+theorem voidNull_castE : ∀ x : Ast.Expr, castE x = false → voidNull dm σ x = some false
+  | .paren e, h => by
+    simp only [castE] at h
+    simp only [voidNull]
+    exact voidNull_castE e h
+  | .cast .., h => by simp [castE] at h
+  | .const _, _ | .ident _, _ | .unary .., _ | .binary .., _ | .cond .., _ | .string _, _
+  | .generic .., _ | .index .., _ | .call .., _ | .member .., _ | .postfix .., _
+  | .compound .., _ | .prefix .., _ | .sizeofE _, _ | .sizeofT _, _ | .alignofT _, _
+  | .assign .., _ | .comma .., _ => by simp [voidNull]
+
+/-- **The null pointer constants of type `void *` of the surface semantics
+and of the elaborator agree** (§6.3.2.3p3): for a cast (`castE`), in
+parentheses or not, whether the elaborator marks it as a null pointer
+constant of type `void *` (`nullVoid`) is what `voidNull` says, where it
+says it: a cast to `void *` of an integer constant expression of the
+fragment (`iceVal`) is one if the value is 0 (`elab_ice`), and a cast to
+another type of the fragment is none. -/
+theorem elab_voidNull (hs : Sane dm) :
+    ∀ (x : Ast.Expr) (n : Nat) {s s' : Elab.St} {v : EV} {b : Bool},
+      IceAgrees dm σ s → castE x = true → voidNull dm σ x = some b →
+      elabExpr n x s = .ok (v, s') → v.lv = false ∧ v.fn = false ∧ v.nullVoid = b
+  | x, 0, s, s', v, b, ha, hx, hb, he => by
+    rw [elabExpr] at he
+    simp [err, throw, throwThe, MonadExceptOf.throw, bind, StateT.bind, get, getThe,
+      MonadStateOf.get, StateT.get, Except.bind] at he
+    split at he <;> cases he
+  | .paren e, n + 1, s, s', v, b, ha, hx, hb, he => by
+    simp only [castE] at hx
+    simp only [voidNull] at hb
+    rw [elabExpr] at he
+    el_simp at he
+    exact elab_voidNull hs e n ha hx hb he
+  | .cast tn e, n + 1, s, s', v, b, ha, hx, hb, he => by
+    simp only [voidNull] at hb
+    rw [elabExpr] at he
+    el_simp at he
+    rcases hl : ltyName σ.stags tn with _ | t
+    · simp [hl] at hb
+    rcases h0 : elabTypeName n tn s with _ | ⟨qt, s0⟩ <;> simp only [h0, reduceCtorEq] at he
+    obtain ⟨hs0, hqt⟩ := elabTypeName_ltyName ha.stag hl h0
+    rw [hs0] at he
+    rcases h1 : elabExpr n e s with _ | ⟨a0, sa0⟩ <;> simp only [h1, reduceCtorEq] at he
+    rcases h2 : rval a0 sa0 with _ | ⟨a1, sa1⟩ <;> simp only [h2, reduceCtorEq] at he
+    rw [hqt] at he
+    by_cases hv : t = .pointer {} .void
+    · subst hv
+      simp only [hl, ↓reduceIte] at hb
+      rcases hie : iceVal dm σ e with _ | ⟨k, x0⟩ <;> simp only [hie, reduceCtorEq,
+        Option.some.injEq] at hb
+      subst hb
+      obtain ⟨hsa, ta, la, fa, ca, na, ia⟩ := elab_ice hs e n ha hie h1
+      subst hsa
+      rw [rval_plain fa la] at h2
+      simp only [Except.ok.injEq, Prod.mk.injEq] at h2
+      obtain ⟨rfl, rfl⟩ := h2
+      have hn : isNullConst a0 sa0 = .ok (x0 == 0, sa0) := by
+        simp [isNullConst, na, intConstOf, la, fa, ta, isInt, Elab.cval, ia, ha.dm, ca, bind,
+          StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure,
+          Except.pure, Except.bind]
+      rw [ta] at he
+      dsimp only at he
+      simp only [StateT.bind, hn, bind, Except.bind] at he
+      split at he
+      · rename_i hz
+        simp only [StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at he
+        obtain ⟨rfl, rfl⟩ := he
+        simp [hz, isVoidPtr]
+      · rename_i hz
+        simp only [StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at he
+        obtain ⟨rfl, rfl⟩ := he
+        simpa using hz
+    · simp only [hl, hv, ↓reduceIte, Option.isSome_some, Option.some.injEq] at hb
+      subst hb
+      generalize a1.t = u at he
+      have hpure : ∀ {w : EV} {s1 : Elab.St}, (StateT.pure w : E EV) s1 = .ok (v, s') → w = v := by
+        intro w s1 h
+        simp only [StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+        exact h.1
+      cases t <;> cases u <;> dsimp only at he
+      all_goals first
+        | (obtain rfl := hpure he; exact ⟨rfl, rfl, rfl⟩)
+        | exact absurd he err_ok
+        | (obtain ⟨z, s1, -, he⟩ := st_bind_ok.1 he
+           obtain rfl := hpure he
+           exact ⟨rfl, rfl, rfl⟩)
+        | skip
+      case neg.int.pointer =>
+        obtain ⟨z, s1, -, he⟩ := st_bind_ok.1 he
+        split at he
+        · split at he
+          · obtain ⟨z2, s2, -, he⟩ := st_bind_ok.1 he
+            obtain rfl := hpure he
+            exact ⟨rfl, rfl, rfl⟩
+          · obtain rfl := hpure he
+            exact ⟨rfl, rfl, rfl⟩
+        · obtain rfl := hpure he
+          exact ⟨rfl, rfl, rfl⟩
+      case neg.pointer.int =>
+        obtain ⟨z, s1, -, he⟩ := st_bind_ok.1 he
+        split at he
+        · obtain rfl := hpure he
+          exact ⟨rfl, rfl, isVoidPtr_ne hv⟩
+        · obtain rfl := hpure he
+          exact ⟨rfl, rfl, rfl⟩
+  | .const _, n + 1, _, _, _, _, _, hx, _, _ | .ident _, n + 1, _, _, _, _, _, hx, _, _
+  | .unary .., n + 1, _, _, _, _, _, hx, _, _ | .binary .., n + 1, _, _, _, _, _, hx, _, _
+  | .cond .., n + 1, _, _, _, _, _, hx, _, _ | .string _, n + 1, _, _, _, _, _, hx, _, _
+  | .generic .., n + 1, _, _, _, _, _, hx, _, _ | .index .., n + 1, _, _, _, _, _, hx, _, _
+  | .call .., n + 1, _, _, _, _, _, hx, _, _ | .member .., n + 1, _, _, _, _, _, hx, _, _
+  | .postfix .., n + 1, _, _, _, _, _, hx, _, _ | .compound .., n + 1, _, _, _, _, _, hx, _, _
+  | .prefix .., n + 1, _, _, _, _, _, hx, _, _ | .sizeofE _, n + 1, _, _, _, _, _, hx, _, _
+  | .sizeofT _, n + 1, _, _, _, _, _, hx, _, _ | .alignofT _, n + 1, _, _, _, _, _, hx, _, _
+  | .assign .., n + 1, _, _, _, _, _, hx, _, _ | .comma .., n + 1, _, _, _, _, _, hx, _, _ => by
+    simp [castE] at hx
 
 end safecc.Front.Sem

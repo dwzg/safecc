@@ -37,11 +37,15 @@ theorem vcallB_call : vcallB { σ with call := cl } = vcallB σ := rfl
 theorem nullConst_call (e : Ast.Expr) : nullConst dm { σ with call := cl } e = nullConst dm σ e :=
   nullConst_congr dm σ (σ' := { σ with call := cl }) (fun _ => rfl) rfl e
 
+theorem voidNull_call (e : Ast.Expr) : voidNull dm { σ with call := cl } e = voidNull dm σ e :=
+  voidNull_congr dm σ (σ' := { σ with call := cl }) (fun _ => rfl) rfl e
+
 theorem qty_call (e : Ast.Expr) : qty dm { σ with call := cl } e = qty dm σ e := by
   induction e using qty.induct (dm := dm) (σ := σ)
     (motive_2 := fun as ts => qtyArgs dm { σ with call := cl } as ts = qtyArgs dm σ as ts) <;>
     first
-    | (rw [qty, qty]; simp_all [castCl_call, constFree_call, nullConst_call, callCl_call]; done)
+    | (rw [qty, qty]; simp_all [castCl_call, constFree_call, nullConst_call, callCl_call,
+        voidNull_call]; done)
     -- the comma operator, whose left operand is a void expression
     | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,
         vcallOk_callId, vcallOk_not, voidArg_not, qty_callId, castCl_call, callCl_call,

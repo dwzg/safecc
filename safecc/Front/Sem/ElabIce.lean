@@ -525,7 +525,7 @@ theorem isNullConst_iceVal (hs : PSane dm) (hc : ctx.dm = dm) {m0 : Mem} (hm : S
     obtain ⟨rfl, rfl⟩ := hw
     rw [← ha'.dm] at hcv
     obtain ⟨rfl, -⟩ := hb
-    simp only [isNullConst, hnv, intConstOf, hl, hf, ht, isInt, cval, bind, StateT.bind, get,
+    simp only [isNullConst, hnv, intConstOf, hl, hf, ht, isInt, Elab.cval, bind, StateT.bind, get,
       getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure, Except.bind,
       Bool.false_eq_true, ↓reduceIte, Bool.or_self, Bool.not_true, hcv, hice] at hn
     simp only [Except.ok.injEq, Prod.mk.injEq] at hn
@@ -554,7 +554,7 @@ theorem elabICE_iceVal (hs : PSane dm) (hc : ctx.dm = dm) {m0 : Mem} (hm : Small
   rw [rval_plain hf hl] at h2
   simp only [Except.ok.injEq, Prod.mk.injEq] at h2
   obtain ⟨rfl, rfl⟩ := h2
-  simp only [cval, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure,
+  simp only [Elab.cval, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure,
     st_bind_ok] at he
   obtain ⟨c, m1, ⟨a1, m2, h3, h4⟩, h5⟩ := he
   simp only [Except.ok.injEq, Prod.mk.injEq] at h3 h4
