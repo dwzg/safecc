@@ -813,20 +813,10 @@ theorem lprotoDecl_objTy {st : String → Option (CompositeKind × String)} {E :
         Option.some.injEq] at h
       obtain ⟨t1, h1, ts', h2, rfl⟩ := h
       rcases List.mem_cons.1 ht with rfl | ht
-      · obtain ⟨specs', ⟨ptrs', d'⟩⟩ := p
-        simp only [lprotoParam] at h1
-        split at h1
-        · rename_i tc0 hb
-          split at h1
-          · cases h1
-            exact lbaseP_objTy hst hb
-          · cases h1
-        · rename_i tc0 hb
-          split at h1
-          · cases h1
-            exact lbaseP_objTy hst hb
-          · cases h1
-        · cases h1
+      · obtain ⟨specs', ptrs', d', t0, c0, rfl, hb, -, hcase⟩ := lprotoParam_some h1
+        rcases hcase with ⟨-, -, rfl⟩ | ⟨-, -, -, -, -, -, rfl⟩
+        · exact lbaseP_objTy hst hb
+        · simp [objTy, lbaseP_objTy hst hb]
       · exact ih ts' h2 t ht
   unfold lprotoParams at hps
   split at hps

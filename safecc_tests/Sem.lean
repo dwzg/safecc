@@ -2136,4 +2136,23 @@ example (n : Nat) (e : Ast.Expr) (s s' : Elab.St) (hd : s.dm = dm) {w : Int} {p 
 #guard lunitOf "int main(void) { int x = 3; int *p = &x; const int **q; q = &p; return 0; }"
   == none
 
+/-! ## Parameters of function declarations declared as arrays -/
+
+-- adjusted to pointers to the element type (§6.7.6.3p7), named or not,
+-- of a size that is none or an integer constant greater than zero
+#guard lunitOf "int f(int []); int main(void) { int a[2] = {1, 2}; return f(a) - 3; }
+  int f(int a[]) { return a[0] + a[1]; }" == some ["main", "f"]
+#guard coreRun "int f(int []); int main(void) { int a[2] = {1, 2}; return f(a); }
+  int f(int a[]) { return a[0] + a[1]; }" == some 3
+#guard lunitOf "int f(int a[2]); int main(void) { int a[2] = {1, 2}; return f(a) - 3; }
+  int f(int *a) { return a[0] + a[1]; }" == some ["main", "f"]
+#guard lunitOf "int g(char *[]); int main(void) { return 0; } int g(char **p) { return 0; }"
+  == some ["main", "g"]
+#guard lunitOf "int g(const int [3]); int main(void) { return 0; }
+  int g(const int *p) { return 0; }" == some ["main", "g"]
+-- the size is greater than zero (§6.7.6.2p1); a declaration of the
+-- function of another type is not of the fragment (§6.7p4)
+#guard lunitOf "int g(int [0]); int main(void) { return 0; } int g(int *p) { return 0; }" == none
+#guard lunitOf "int g(int []); int main(void) { return 0; } int g(long *p) { return 0; }" == none
+
 end SemTests
