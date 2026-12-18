@@ -3,6 +3,7 @@ import safecc.Front.Sem.ElabStmt
 import safecc.Front.Sem.ElabEff
 import safecc.Front.Sem.Order
 import safecc.Front.Sem.ElabPtr
+import safecc.Front.Sem.ElabBit
 import safecc.Front.Sem.ElabPAssign
 import safecc.Front.Sem.ElabPEff
 import safecc.Front.Sem.ElabIce
@@ -2005,5 +2006,41 @@ example (n : Nat) (e : Ast.Expr) (s s' s'' : Elab.St) (ctx : Ctx Stmt) (env : C.
     (he : Elab.elabExpr n e s = .ok (v, s')) (hn : Elab.isNullConst v s' = .ok (b, s'')) :
     b = true → nullConst dm σp e = true :=
   (isNullConst_iceVal psane_lp64 hc hm ha hi he hn).2.1
+
+
+/-! ### Bit-fields (§6.7.2.1p9–p11) -/
+
+-- the value of a bit-field from its bits: two's complement for `int`
+-- (§6.2.6.2p2), unsigned for `unsigned int` and `_Bool`
+#guard bfValue DataModel.lp64 .int 3 5 == -3 && bfValue DataModel.lp64 .int 3 3 == 3
+#guard bfValue DataModel.lp64 .uint 3 5 == 5 && bfValue DataModel.lp64 .bool 1 1 == 1
+#guard bfValue DataModel.lp64 .int 32 4294967295 == -1
+-- promoted to `int` where it has all the values (§6.3.1.1p2)
+#guard bfKind DataModel.lp64 .uint 31 == .int && bfKind DataModel.lp64 .uint 32 == .uint
+#guard bfKind DataModel.lp64 .int 32 == .int && bfKind DataModel.lp64 .bool 1 == .int
+-- and so does the elaborator
+#guard (List.range 33).all fun w =>
+  [IntKind.int, .uint].all fun k => Elab.bitKind DataModel.lp64 k w == bfKind DataModel.lp64 k w
+-- storing: the value modulo 2 ^ w (§6.3.1.3p2); -1 in 3 bits reads back as -1
+#guard bfBits 3 (-1) == 7 && bfValue DataModel.lp64 .int 3 (bfBits 3 (-1)) == -1
+#guard bfBits 3 9 == 1 && bfValue DataModel.lp64 .uint 3 (bfBits 3 9) == 1
+-- the bytes: 5 bits from bit 6 are bits 6, 7 of byte 0 and bits 0 to 2 of
+-- byte 1; the other bits keep their values (§3.14p2)
+#guard bfMask 6 5 0 == 0xc0 && bfMask 6 5 1 == 0x07 && bfCount 6 5 == 2
+#guard bfByte 6 5 0 (0x1f <<< 6) 0x3f == 0xff && bfByte 6 5 1 (0x1f <<< 6) 0xf8 == 0xff
+#guard bfByte 6 5 0 0 0xff == 0x3f && bfByte 6 5 1 0 0xff == 0xf8
+-- a byte that is all the bit-field's is written without its old value
+#guard bfMask 0 16 1 == 255 && bfByte 0 16 1 0xab00 0x12 == 0xab
+
+/-- The theorem applies: the elaborator's code that reads a bit-field
+(`Elab.rval`) gives the surface value. -/
+example (ctx : Ctx Stmt) (env : C.Env) (hc : ctx.dm = DataModel.lp64) {lv : Expr}
+    {r : Mem → Except UB SV} (h : LEv DataModel.lp64 ctx env lv r) :
+    REv DataModel.lp64 ctx env (Elab.bitValue DataModel.lp64 (Elab.bitWork DataModel.lp64 13 7)
+        (Elab.bitLoad DataModel.lp64 (fun i => Elab.elemLv DataModel.lp64 (.int .uchar) lv i) 13 7)
+        7 .int) (.int (Elab.bitKind DataModel.lp64 .int 7))
+      (fun m => (r m).bind fun v => (bfRaw DataModel.lp64 m v.toPtr 13 (bfCount 13 7)).map
+        fun x => .int (bfValue DataModel.lp64 .int 7 (x / 2 ^ (13 % 8) % 2 ^ 7))) :=
+  REv.bitRead psane_lp64 hc h rfl (by decide) (by decide) (by decide) (by decide)
 
 end SemTests
