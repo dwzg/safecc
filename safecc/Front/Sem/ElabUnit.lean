@@ -26,7 +26,7 @@ external linkage (§6.2.2p5) and defined if a definition came before
 (`LinkSigs`), and binds each identifier at file scope to its core
 function, of the same name (`UInv`); the elaboration of the body keeps what the elaborator has of
 the program (`progOf`). The end of the unit (`closeUnit_ok`) and the
-program (`link_ok`, translation phase 8, §5.1.1.2) then keep every
+program (`link_okG`, translation phase 8, §5.1.1.2) then keep every
 function.
 -/
 
@@ -856,10 +856,10 @@ theorem lunit_objs {frame : String → Nat} {ptrs : String → Pointer} :
           simp only [Prod.mk.injEq] at h2
           obtain ⟨rfl, rfl⟩ := h2
           rcases List.mem_cons.1 ho with rfl | ho
-          · refine ⟨ht, by simp [PEnv.bind], hc.1.2, fun i hi => ?_⟩
+          · refine ⟨ht, by simp [PEnv.bind], hc.1.1.2, fun i hi => ?_⟩
             have hi' : init = some i := hi
             subst hi'
-            simpa using hc.2
+            simpa using hc.1.2
           · exact lunit_objs h1 ht o ho
         · cases h
       · cases h
@@ -1963,7 +1963,7 @@ theorem unit_loop (hs : PSane dm) {ptrs : String → Pointer} {FS : List (String
         split at hu
         · rename_i hc
           simp only [Bool.and_eq_true, Option.isNone_iff_eq_none] at hc
-          obtain ⟨⟨hx, hok⟩, hio⟩ := hc
+          obtain ⟨⟨⟨hx, hok⟩, hio⟩, -⟩ := hc
           obtain ⟨r', h1, h2⟩ := Option.map_eq_some_iff.1 hu
           simp only [Prod.mk.injEq] at h2
           obtain ⟨rfl, rfl⟩ := h2
@@ -2057,27 +2057,57 @@ initializer, none for a tentative definition (§6.9.2p2). -/
 def globalOf (o : GlobalObj) : GlobalVar :=
   { name := o.name, ty := o.cty.getD o.ty.ty, readOnly := o.ty.const, init := o.init.getD [] }
 
+/-- The object the core program has for the arguments of `main`
+(§5.1.2.2.1p2): an array of one `char *`, zero-filled, so a null pointer
+(§6.7.9p10). -/
+def argvG : GlobalVar := { name := ".argv", ty := argvTy }
+
+/-- The type of `int main(int, char **)` (§5.1.2.2.1p1). -/
+def mainArgsTy : CType := .function (.int .int) [.int .int, argvParamTy] false
+
+/-- The call of `main` the start-up makes, with `argc` 0 and `argv` the
+array `.argv` (§5.1.2.2.1p2). -/
+def startCall : Expr := .call mainArgsTy (.funcAddr "main") [.intConst .int 0, .decay (.var ".argv")]
+
+/-- The entry point of a program whose `main` has parameters: it returns
+what the call `startCall` returns (§5.1.2.2.3). -/
+def startFun : FunDef :=
+  { name := ".start", ret := .int .int, params := [], body := Stmt.return (some startCall) }
+
+/-- `main`, which returns 0 when it reaches its closing `}` (§5.1.2.2.3),
+and the other functions as they are. -/
+def withRet0 (fd : FunDef) : FunDef :=
+  if fd.name == "main" then { fd with body := .seq fd.body (Stmt.return (some (.intConst .int 0))) }
+  else fd
+
 /-- The program of one translation unit of function definitions and
 objects with static storage duration (translation phase 8, §5.1.1.2):
 each function is defined in it, once, by an external definition
-(§6.9p5); `main` is defined as `int main(void)` (§5.1.2.2.1); each
-object is defined once, with a complete type (§6.9.2p2, p3); and the
-program has the core functions of the definitions, the objects, in
-order, and no structure or union type. -/
-theorem link_ok {s : Elab.St} {prog : Program} {used : List String} (hm : s.multi = false)
+(§6.9p5); `main` is defined as `int main(void)` or `int main(int, char
+**)` (§5.1.2.2.1p1); each object is defined once, with a complete type
+(§6.9.2p2, p3); and the program has no structure or union type. Without
+parameters, it has the core functions of the definitions and the
+objects, in order, and its entry point is `main`; with, it also has the
+object `argvG` after the others, `main` returns 0 at its end
+(`withRet0`, §5.1.2.2.3), and its entry point is the function
+`startFun`, after the others. -/
+theorem link_okG {s : Elab.St} {prog : Program} {used : List String} (hm : s.multi = false)
     (hc : s.composites = #[]) (hld : s.ld = false)
     (hob : ∀ o ∈ s.objs.toList, (o.init.isSome || o.tentative) = true ∧ o.align = 0 ∧
       (sizeAlign s.dm s.tenv o.ty.ty).isSome = true)
     (hsig : ∀ g ∈ s.funSigs.toList, g.defined = true ∧ g.inlineOnly = false ∧ g.old = none)
-    (hmain : ∀ g ∈ s.funSigs.toList, g.name = "main" → ∃ r, g.ty = .function r [] false)
+    (hmain : ∀ g ∈ s.funSigs.toList, g.name = "main" →
+      ∃ r, g.ty = .function r [] false ∨ g.ty = .function r [.int .int, argvParamTy] false)
     (hfu : ∀ x ∈ s.funs.toList.zip s.funUnits.toList, ∃ g ∈ s.funSigs.toList,
       g.name = x.1.name ∧ g.unit = x.2)
     (hlen : s.funs.size ≤ s.funUnits.size)
     (he : link s = .ok (prog, used)) :
-    prog.globals = s.objs.toList.map globalOf ∧ prog.composites = [] ∧ prog.main = "main" ∧
-      prog.funs = s.funs.toList ∧
+    prog.composites = [] ∧
       ∃ g ∈ s.funSigs.toList, g.name = "main" ∧ g.internal = false ∧
-        g.ty = .function (.int .int) [] false := by
+        ((g.ty = .function (.int .int) [] false ∧ prog.globals = s.objs.toList.map globalOf ∧
+          prog.main = "main" ∧ prog.funs = s.funs.toList) ∨
+         (g.ty = mainArgsTy ∧ prog.globals = s.objs.toList.map globalOf ++ [argvG] ∧
+          prog.main = ".start" ∧ prog.funs = s.funs.toList.map withRet0 ++ [startFun])) := by
   unfold link at he
   simp only [hm, bind, Except.bind, Bool.false_eq_true, ↓reduceIte] at he
   rw [forIn_except_yield _ _ (fun b f => (f.name, f.unit) :: b) (fun g hg b => by
@@ -2128,17 +2158,41 @@ theorem link_ok {s : Elab.St} {prog : Program} {used : List String} (hm : s.mult
     obtain ⟨-, -, hold⟩ := hsig f hf1
     obtain ⟨r, hr⟩ := hmain f hf1 hf2
     simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte, List.find?_cons, hk f hf1,
-      hold, hr] at he
-    by_cases hr0 : r = .int .int
-    · subst hr0
-      simp only [beq_self_eq_true, ↓reduceIte, pure, Except.pure, Bool.not_false,
-        Except.ok.injEq, Prod.mk.injEq] at he
-      obtain ⟨rfl, -⟩ := he
-      exact ⟨by simp, rfl, rfl, rfl, f, hf1,
-        hf2, hf3, hr⟩
-    · have h1 : (CType.function r [] false == .function (.int .int) [] false) = false := by
-        simp [hr0]
-      simp [h1, throw, throwThe, MonadExceptOf.throw] at he
+      hold] at he
+    rcases hr with hr | hr
+    · rw [hr] at he
+      by_cases hr0 : r = .int .int
+      · subst hr0
+        simp only [beq_self_eq_true, ↓reduceIte, pure, Except.pure, Bool.not_false,
+          Except.ok.injEq, Prod.mk.injEq] at he
+        obtain ⟨rfl, -⟩ := he
+        exact ⟨rfl, f, hf1, hf2, hf3, .inl ⟨hr, by simp, rfl, rfl⟩⟩
+      · have h1 : (CType.function r [] false == .function (.int .int) [] false) = false := by
+          simp [hr0]
+        have h2 : (CType.function r [] false ==
+            .function (.int .int) [.int .int, .pointer {} (.pointer {} (.int .char))] false) =
+              false := by
+          simp
+        simp [h1, h2, throw, throwThe, MonadExceptOf.throw] at he
+    · rw [hr] at he
+      by_cases hr0 : r = .int .int
+      · subst hr0
+        have h1 : (CType.function (.int .int) [.int .int, argvParamTy] false ==
+            .function (.int .int) [] false) = false := by
+          simp
+        simp only [↓reduceIte, argvParamTy, beq_self_eq_true, pure,
+          Except.pure] at he
+        obtain ⟨rfl, -⟩ := he
+        refine ⟨rfl, f, hf1, hf2, hf3, .inr ⟨hr, by simp [argvG, argvTy], rfl, ?_⟩⟩
+        rfl
+      · have h1 : (CType.function r [.int .int, argvParamTy] false ==
+            .function (.int .int) [] false) = false := by
+          simp
+        have h2 : (CType.function r [.int .int, argvParamTy] false ==
+            .function (.int .int) [.int .int, .pointer {} (.pointer {} (.int .char))] false) =
+              false := by
+          simp [hr0]
+        simp [h1, h2, throw, throwThe, MonadExceptOf.throw] at he
 
 section
 variable {ptrs : String → Pointer} {FS pre : List (String × LFun)} {OS opre : List LObj}
@@ -2218,33 +2272,42 @@ theorem forIn_st_yield {α : Type} (l : List α) (f : α → PUnit → E (ForInS
 
 /-- The elaborator proved on a translation unit of function definitions
 and declarations of objects with static storage duration of the fragment
-(§6.9, §6.9.1, §6.9.2) whose `main` has no parameters (§5.1.2.2.1), with
-the objects at `ptrs`: the core program has the objects of the unit, in
-order (`GlobalsR`), each with the items of its constant initializer
-(§6.7.9p4) or none (§6.9.2p2); one function for each definition, of the
-same name, in order, and no structure or union type; its entry point is
-`main`, defined as `int main(void)`; and each core function computes its
-definition: wherever its parameters are (§6.9.1p9), its body agrees with
-the body of the definition in the environment of the function, if the
-objects are at `ptrs` and the calls of the functions of the unit compute
-what `call'` says (§6.5.2.2). -/
-theorem elabUnit_prog (hs : PSane dm) {tu : Ast.TransUnit} {fs : List (String × LFun)}
+(§6.9, §6.9.1, §6.9.2) whose `main` has no parameters or the parameters
+`int, char **` (§5.1.2.2.1p1), with the objects at `ptrs`: the core
+program has no structure or union type; `main` returns `int`; there are
+core functions `funs`, one for each definition, of the same name, in
+order, each of which computes its definition: wherever its parameters
+are (§6.9.1p9), its body agrees with the body of the definition in the
+environment of the function, if the objects are at `ptrs` and the calls
+of the functions of the unit compute what `call'` says (§6.5.2.2). If
+`main` has no parameters, the core program has the objects of the unit,
+in order (`GlobalsR`), the functions `funs`, and its entry point is
+`main`; if it has, the core program has the objects of the unit and then
+the object `argvG` for the arguments (§5.1.2.2.1p2), the functions
+`funs`, of which `main` returns 0 at its end (`withRet0`, §5.1.2.2.3),
+and then the entry point `startFun`, which calls `main`. -/
+theorem elabUnit_progG (hs : PSane dm) {tu : Ast.TransUnit} {fs : List (String × LFun)}
     {os : List LObj} {prog : Program} {used : List String} (frame : String → Nat)
     (ptrs : String → Pointer)
     (hu : lunit dm frame ptrs { ids := fun _ => none } tu = some (fs, os))
-    (hmain : ∀ f, fs.lookup "main" = some f → f.params = [])
+    (hmain : ∀ f, fs.lookup "main" = some f →
+      f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
     (he : elabUnit dm tu = .ok (prog, used)) :
-    GlobalsR dm ptrs fs os prog.globals os ∧ prog.composites = [] ∧ prog.main = "main" ∧
-    prog.funs.map (·.name) = fs.map (·.1) ∧
-    (∃ f, fs.lookup "main" = some f ∧ f.ret = .int .int ∧ f.params = []) ∧
-    ∀ fd ∈ prog.funs, ∃ f, fs.lookup fd.name = some f ∧ fd.ret = f.ret ∧
+    prog.composites = [] ∧ ∃ f, fs.lookup "main" = some f ∧ f.ret = .int .int ∧
+    ∃ funs : List FunDef, funs.map (·.name) = fs.map (·.1) ∧
+    (∀ fd ∈ funs, ∃ f, fs.lookup fd.name = some f ∧ fd.ret = f.ret ∧
       fd.params.map (·.2) = f.tys ∧ (fd.params.map (·.1)).Nodup ∧
       ∀ (ctx : Ctx Stmt) (call' : String → List SV → Mem → Except Err (SV × Mem)),
         ctx.dm = dm → ctx.tenv = [] → GlobalsAt ptrs os ctx →
         (∀ g f', fs.lookup g = some f' → ∃ p, ctx.funPtrs.lookup g = some p ∧
           CallOk dm ctx (Elab.coreFunType f'.ret f'.tys false) p f'.ret f'.tys (call' g)) →
         ∀ qs : List Pointer, qs.length = f.params.length →
-          AgreeL dm (f.env call' qs) .int ctx (benv fd.params qs []) fd.body (.compound f.body) := by
+          AgreeL dm (f.env call' qs) .int ctx (benv fd.params qs []) fd.body (.compound f.body)) ∧
+    ((f.params = [] ∧ GlobalsR dm ptrs fs os prog.globals os ∧ prog.main = "main" ∧
+        prog.funs = funs) ∨
+     (f.params.map (·.2) = [.int .int, argvParamTy] ∧ ∃ gs, GlobalsR dm ptrs fs os gs os ∧
+        prog.globals = gs ++ [argvG] ∧ prog.main = ".start" ∧
+        prog.funs = funs.map withRet0 ++ [startFun])) := by
   have hnd := lunit_names tu _ fs os hu
   unfold elabUnit elabUnits at he
   have h2 : ¬ ([("", tu)].length > 1) := by simp
@@ -2309,7 +2372,7 @@ theorem elabUnit_prog (hs : PSane dm) {tu : Ast.TransUnit} {fs : List (String ×
         g.internal = false ∧ g.inlineOnly = false := fun g hg => by
     obtain ⟨f, hf, hty, hd, h1, h2, h3, h4⟩ := hI.sig_mem hg
     exact ⟨f, hf, hty, hd.2 (lookup_mem_keys hf), h1, h2, h3, h4⟩
-  obtain ⟨hg, hcomp, hmn, hfuns, g, hg1, hg2, -, hg3⟩ := link_ok (by exact hI.multi)
+  obtain ⟨hcomp, g, hg1, hg2, -, hcase⟩ := link_okG (by exact hI.multi)
     (by exact hI.comps) (by exact hI.ld) (by exact hob)
     (fun g hg => by
       obtain ⟨_, _, _, h1, h2, _, _, h3⟩ := hdef g hg
@@ -2319,8 +2382,9 @@ theorem elabUnit_prog (hs : PSane dm) {tu : Ast.TransUnit} {fs : List (String ×
       refine ⟨f.ret, ?_⟩
       rw [hty]
       rw [hn] at hf
-      have hp := hmain _ hf
-      simp [LFun.tys, hp])
+      rcases hmain _ hf with hp | hp
+      · exact .inl (by simp [LFun.tys, hp])
+      · exact .inr (by simp only [LFun.tys, hp]))
     (fun x hx => by
       obtain ⟨f, hmf, -⟩ := hI.funs.mem x.1 (List.of_mem_zip hx).1
       obtain ⟨g, hg, h1, h2⟩ := hI.mem_sig hmf
@@ -2331,17 +2395,68 @@ theorem elabUnit_prog (hs : PSane dm) {tu : Ast.TransUnit} {fs : List (String ×
       rw [← h3]
       exact h2)
     (by exact hlen) he
-  change prog.funs = s0.funs.toList at hfuns
   change g ∈ s0.funSigs.toList at hg1
   obtain ⟨f, hlm, ht, -⟩ := hdef g hg1
   rw [hg2] at hlm
-  rw [hg3] at ht
-  simp only [CType.function.injEq] at ht
-  refine ⟨by rw [hg]; exact hI.objs.globals, hcomp, hmn, by rw [hfuns]; exact hI.funs.names,
-    ⟨f, hlm, ht.1.symm, hmain _ hlm⟩, fun fd hfd => ?_⟩
-  rw [hfuns] at hfd
-  obtain ⟨f, hf, hok⟩ := hI.funs.mem fd hfd
-  exact ⟨f, lookup_of_mem hnd hf, hok⟩
+  have hfs : ∀ fd ∈ s0.funs.toList, ∃ f, fs.lookup fd.name = some f ∧ fd.ret = f.ret ∧
+      fd.params.map (·.2) = f.tys ∧ (fd.params.map (·.1)).Nodup ∧
+      ∀ (ctx : Ctx Stmt) (call' : String → List SV → Mem → Except Err (SV × Mem)),
+        ctx.dm = dm → ctx.tenv = [] → GlobalsAt ptrs os ctx →
+        (∀ g f', fs.lookup g = some f' → ∃ p, ctx.funPtrs.lookup g = some p ∧
+          CallOk dm ctx (Elab.coreFunType f'.ret f'.tys false) p f'.ret f'.tys (call' g)) →
+        ∀ qs : List Pointer, qs.length = f.params.length →
+          AgreeL dm (f.env call' qs) .int ctx (benv fd.params qs []) fd.body (.compound f.body) :=
+    fun fd hfd => by
+      obtain ⟨f, hf, hok⟩ := hI.funs.mem fd hfd
+      exact ⟨f, lookup_of_mem hnd hf, hok⟩
+  rcases hcase with ⟨hg3, hg, hmn, hfuns⟩ | ⟨hg3, hg, hmn, hfuns⟩
+  · rw [hg3] at ht
+    simp only [CType.function.injEq] at ht
+    refine ⟨hcomp, f, hlm, ht.1.symm, s0.funs.toList, hI.funs.names, hfs, .inl ⟨?_, ?_, hmn, hfuns⟩⟩
+    · have : f.tys = [] := ht.2.1.symm
+      simpa [LFun.tys] using this
+    · rw [hg]; exact hI.objs.globals
+  · rw [hg3, mainArgsTy] at ht
+    simp only [CType.function.injEq] at ht
+    exact ⟨hcomp, f, hlm, ht.1.symm, s0.funs.toList, hI.funs.names, hfs,
+      .inr ⟨ht.2.1.symm, _, hI.objs.globals, hg, hmn, hfuns⟩⟩
+
+/-- The elaborator proved on a translation unit of function definitions
+and declarations of objects with static storage duration of the fragment
+(§6.9, §6.9.1, §6.9.2) whose `main` has no parameters (§5.1.2.2.1), with
+the objects at `ptrs`: the core program has the objects of the unit, in
+order (`GlobalsR`), each with the items of its constant initializer
+(§6.7.9p4) or none (§6.9.2p2); one function for each definition, of the
+same name, in order, and no structure or union type; its entry point is
+`main`, defined as `int main(void)`; and each core function computes its
+definition: wherever its parameters are (§6.9.1p9), its body agrees with
+the body of the definition in the environment of the function, if the
+objects are at `ptrs` and the calls of the functions of the unit compute
+what `call'` says (§6.5.2.2). -/
+theorem elabUnit_prog (hs : PSane dm) {tu : Ast.TransUnit} {fs : List (String × LFun)}
+    {os : List LObj} {prog : Program} {used : List String} (frame : String → Nat)
+    (ptrs : String → Pointer)
+    (hu : lunit dm frame ptrs { ids := fun _ => none } tu = some (fs, os))
+    (hmain : ∀ f, fs.lookup "main" = some f → f.params = [])
+    (he : elabUnit dm tu = .ok (prog, used)) :
+    GlobalsR dm ptrs fs os prog.globals os ∧ prog.composites = [] ∧ prog.main = "main" ∧
+    prog.funs.map (·.name) = fs.map (·.1) ∧
+    (∃ f, fs.lookup "main" = some f ∧ f.ret = .int .int ∧ f.params = []) ∧
+    ∀ fd ∈ prog.funs, ∃ f, fs.lookup fd.name = some f ∧ fd.ret = f.ret ∧
+      fd.params.map (·.2) = f.tys ∧ (fd.params.map (·.1)).Nodup ∧
+      ∀ (ctx : Ctx Stmt) (call' : String → List SV → Mem → Except Err (SV × Mem)),
+        ctx.dm = dm → ctx.tenv = [] → GlobalsAt ptrs os ctx →
+        (∀ g f', fs.lookup g = some f' → ∃ p, ctx.funPtrs.lookup g = some p ∧
+          CallOk dm ctx (Elab.coreFunType f'.ret f'.tys false) p f'.ret f'.tys (call' g)) →
+        ∀ qs : List Pointer, qs.length = f.params.length →
+          AgreeL dm (f.env call' qs) .int ctx (benv fd.params qs []) fd.body (.compound f.body) := by
+  obtain ⟨hcomp, f, hlm, hret, funs, hnames, hfs, hcase⟩ :=
+    elabUnit_progG hs frame ptrs hu (fun f h => .inl (hmain f h)) he
+  rcases hcase with ⟨hp, hg, hmn, hfuns⟩ | ⟨hp, -⟩
+  · subst hfuns
+    exact ⟨hg, hcomp, hmn, hnames, ⟨f, hlm, hret, hp⟩, hfs⟩
+  · rw [hmain f hlm] at hp
+    simp at hp
 
 /-- The elaborator proved on a translation unit of function definitions
 of the fragment (§6.9, §6.9.1), without objects, whose `main` has no

@@ -70,6 +70,9 @@ structure LProg where
   /-- The objects with static storage duration (§6.2.4p3), in the order
   of their declarations. -/
   objs : List LObj := []
+  /-- The room the frame of the start-up takes, from which `main` is
+  called when it has parameters (§5.1.2.2.1p1, §5.2.4.1). -/
+  startFrame : Nat := 0
 
 /-- A parameter declaration of a function definition of the fragment
 (§6.7.6.3, §6.9.1p5): declaration specifiers that name a type
@@ -84,6 +87,13 @@ def lparam (st : String → Option (CompositeKind × String)) : Ast.Param → Op
       if ptrs.all (·.all (· == "const")) && !tc.2 then some (x, tc.1) else none
     | none => none
   | _ => none
+
+/-- The names the implementation gives its own functions and objects:
+those of its floating helper functions (§7.1.3p1), the function `.start`
+that calls `main` with arguments and the object `.argv` for them
+(§5.1.2.2.1p2). No identifier is one (§6.4.2.1p1), and no declaration of
+the fragment declares one. -/
+def implName (x : String) : Bool := x.startsWith Elab.Fp.pre || x == ".start" || x == ".argv"
 
 /-- The parameter type list of a function definition of the fragment:
 `void`, for no parameters (§6.7.6.3p10), or declarations of named
@@ -259,6 +269,8 @@ of:
   (§6.2.2p5), is at `ptrs x`, and is in scope in its initializer
   (§6.2.1p7), which `linitIOk` says is of the fragment. Another
   declaration of the same object is not of the fragment.
+No identifier the unit declares is a name of the implementation
+(`implName`).
 Each function `x` is the function `x` of `PDen.fn`, whose frame takes
 `frame x` (§5.2.4.1). The function definitions, in order, and the
 objects, in order. -/
@@ -279,7 +291,7 @@ def lunit (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer) 
       match ldecl σ.stags dcl with
       | some (x, t, c, init) =>
         let σ' := σ.bind x (.obj t c (ptrs x))
-        if (σ.ids x).isNone && ldeclOk dm σ x t && init.all (linitIOk dm σ' t) then
+        if (σ.ids x).isNone && ldeclOk dm σ x t && init.all (linitIOk dm σ' t) && !implName x then
           (lunit dm frame ptrs σ' rest).map fun r =>
             (r.1, { name := x, ty := t, init := init, σ := σ', const := c } :: r.2)
         else none
@@ -289,7 +301,7 @@ def lunit (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer) 
     | some (x, ret, params) =>
       let σ' := σ.bind x (.fn x ret (params.map (·.2)))
       if ((σ.ids x).isNone || ldeclared σ x ret (params.map (·.2))) && lfunOk dm σ' ret params body
-        && !x.startsWith Elab.Fp.pre
+        && !implName x
       then
         (lunit dm frame ptrs σ' rest).bind fun r =>
           if x ∈ r.1.map (·.1) then none
@@ -303,12 +315,46 @@ for the frames of the calls in progress (§5.2.4.1). -/
 def LProg.ofList (fs : List (String × LFun)) (room : Nat) : LProg :=
   { funs := fun g => fs.lookup g, room }
 
+/-- The type of the second parameter of `main` when it has parameters,
+`char **` (§5.1.2.2.1p1: `char *argv[]`, adjusted by §6.7.6.3p7). -/
+def argvParamTy : CType := .pointer {} (.pointer {} (.int .char))
+
+/-- The type of the object the environment provides for the arguments of
+`main`, an array of one `char *` (§5.1.2.2.1p2). -/
+def argvTy : CType := .array (.pointer {} (.int .char)) 1
+
+/-- The object the environment provides for the arguments of `main`
+(§5.1.2.2.1p2): the program is started without arguments, so `argc` is 0
+and `argv[argc]` is the only element, a null pointer. It has static
+storage duration (§6.2.4p3), is writable, as the implementation's is
+(§5.1.2.2.1p2 does not ask it to be), and has no initializer, so its
+bytes are all zero, a null pointer (§6.7.9p10). Its name `.argv` is no identifier
+(`implName`). -/
+def argvObj : LObj :=
+  { name := ".argv", ty := argvTy, init := none, σ := { ids := fun _ => none } }
+
+/-- The objects the environment provides for `main` (§5.1.2.2.1p2): the
+array `argv` points to, when `main` has parameters; none otherwise. -/
+def argvObjs : Option LFun → List LObj
+  | some f => if f.params.isEmpty then [] else [argvObj]
+  | none => []
+
 /-- A program returns from `main` the value `v`, with the memory `m'`,
 when it starts with the memory `m` (§5.1.2.2.1, §5.1.2.2.3): for some
-depth of calls, a call of `main` without arguments, with the calls
-meaning what a meaning of the calls at that depth says, returns them. -/
-def LProg.Returns (P : LProg) (m : Mem) (v : SV) (m' : Mem) : Prop :=
-  ∃ d call f, Justified dm P d call ∧ P.funs "main" = some f ∧ LCall dm P call f [] m v m'
+depth of calls, with the calls meaning what a meaning of the calls at
+that depth says, a call of `main` returns them. A `main` without
+parameters is called without arguments. A `main` with parameters
+(`int argc, char *argv[]`) is called with `argc` 0 and `argv` the
+pointer `argv` to the object the environment provides (`argvObj`,
+§5.1.2.2.1p2), from the start-up, whose frame takes `P.startFrame` while the
+call is in progress (§5.2.4.1). -/
+def LProg.Returns (P : LProg) (argv : Pointer) (m : Mem) (v : SV) (m' : Mem) : Prop :=
+  ∃ d call f, Justified dm P d call ∧ P.funs "main" = some f ∧
+    match f.params with
+    | [] => LCall dm P call f [] m v m'
+    | _ :: _ => ∃ m1, LCall dm P call f [.int 0, .ptr argv]
+        { m with frames := m.frames + P.startFrame } v m1 ∧
+      m' = { m1 with frames := m1.frames - P.startFrame }
 
 /-- The memory `m0` before the program starts has the objects `objs` with
 static storage duration at the pointers `ptrs`: each is an object of its
@@ -361,8 +407,11 @@ def lprotect (ptrs : String → Pointer) (objs : List LObj) (m : Mem) : Mem :=
 pointers `ptrs` in the memory `m0` returns from `main` the value `v`,
 with the memory `m'` (§5.1.2.2.1, §5.1.2.2.3): its objects are
 initialized (§5.1.2p1), the `const` ones are then in read-only storage
-(`lprotect`, §6.7.3p6), and `main` returns `v` (`LProg.Returns`). -/
+(`lprotect`, §6.7.3p6), and `main` returns `v` (`LProg.Returns`), with
+the object for the arguments, if any, at `ptrs ".argv"` (`argvObj`,
+§5.1.2.2.1p2). -/
 def LProg.RunsFrom (P : LProg) (ptrs : String → Pointer) (m0 : Mem) (v : SV) (m' : Mem) : Prop :=
-  ∃ m1, linitObjs dm ptrs P.objs m0 = .ok m1 ∧ P.Returns dm (lprotect ptrs P.objs m1) v m'
+  ∃ m1, linitObjs dm ptrs P.objs m0 = .ok m1 ∧
+    P.Returns dm (ptrs ".argv") (lprotect ptrs P.objs m1) v m'
 
 end safecc.Front.Sem

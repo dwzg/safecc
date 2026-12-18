@@ -1104,4 +1104,63 @@ def sp : Ast.TypeName := .mk [.suRef false "S"] (.mk [[]] .none)
 #guard qty dm σp (cast (.mk [.suRef false "S"] (.mk [] .none)) s') matches none
 #guard qty dm σp (cast (.mk [.prim "int"] (.mk [["volatile"]] .none)) p) matches none
 
+/-! ## `main` with parameters (§5.1.2.2.1) -/
+
+/-- The value `main` returns, when its body is one `return` statement,
+from the call `LProg.Returns` makes: with the object for the arguments
+(`argvObj`, zero bytes, §6.7.9p10) in the memory, `argc` 0 and `argv`
+pointing to it (§5.1.2.2.1p2); without arguments if `main` has no
+parameters. -/
+def mainRet (src : String) : Option Int :=
+  match (Mem.empty 64).alloc .object 8 8 false (List.replicate 8 (.byte 0 .empty)) with
+  | some (m, i) =>
+    let ap : Pointer := ⟨.alloc i, (m.allocs.getD i default).base⟩
+    match (lunitIn (fun _ => default) src).bind fun r => r.1.lookup "main" with
+    | some f =>
+      let args : List SV := match f.params with | [] => [] | _ :: _ => [.int 0, .ptr ap]
+      match lalloc dm f.σ.tags m (f.params.map (·.2)) with
+      | some (m1, ps) =>
+        match lstores dm f.σ (f.params.map (·.2)) ps args m1, f.body with
+        | .ok m2, [.stmt _ (.return (some e))] =>
+          match qval dm (f.env (fun _ _ _ => .error .unseq) ps) m2 e with
+          | .ok (v, _, _) => some (retConv dm f.ret v).toInt
+          | .error _ => none
+        | _, _ => none
+      | none => none
+    | none => none
+  | none => none
+
+/-- The exit status of the core program the elaborator gives for a
+source text. -/
+def coreRun (src : String) : Option Int :=
+  match Id.run (safecc.Front.parseFile Target.rv64 (fun _ => (none : Option String)) "main.c"
+      (src ++ "\n")) with
+  | .ok tu => match Elab.elabUnit Target.rv64.dataModel tu with
+    | .ok (p, _) => (runProgram Target.rv64 p).toOption
+    | .error _ => none
+  | .error _ => none
+
+-- `int main(int argc, char **argv)` is of the fragment, with the
+-- parameter types the end-to-end theorems take
+#guard lunitOf "int main(int argc, char **argv) { return argc + (argv[0] == (char *)0); }"
+  == some ["main"]
+#guard (lunitIn (fun _ => default) "int main(int argc, char **argv) { return argc; }").map
+  (·.1.map fun x => x.2.params.map (·.2) == [.int .int, argvParamTy]) == some [true]
+-- the environment provides the object for the arguments when `main` has
+-- parameters, and none otherwise
+#guard (lunitIn (fun _ => default) "int main(int argc, char **argv) { return argc; }").map
+  (fun r => (argvObjs (r.1.lookup "main")).map (·.name)) == some [".argv"]
+#guard (lunitIn (fun _ => default) "int main(void) { return 0; }").map
+  (fun r => (argvObjs (r.1.lookup "main")).map (·.name)) == some []
+-- §5.1.2.2.1p2: `argc` is 0 and `argv[argc]` a null pointer
+#guard mainRet "int main(int argc, char **argv) { return argc + (argv[0] == (char *)0); }"
+  == some 1
+#guard mainRet "int main(int argc, char **argv) { return argv[argc] == (char *)0; }" == some 1
+#guard mainRet "int main(void) { return 7; }" == some 7
+-- the core program computes the same
+#guard coreRun "int main(int argc, char **argv) { return argc + (argv[0] == (char *)0); }"
+  == some 1
+-- the names of the implementation are no identifiers of the fragment
+#guard implName ".start" && implName ".argv" && implName "__safecc_fp_add" && !implName "main"
+
 end SemTests

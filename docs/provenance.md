@@ -1140,6 +1140,13 @@ their own (`safecc/Rv/Timed.lean`) was designed for this project.
   8), §5.1.2.2.1 and §5.1.2.2.3 (program start-up and termination),
   §6.2.4p2 and §6.9p5. The definitions and proofs were written for this
   project.
+- **Extended:** 2026-12-18, with `int main(int argc, char **argv)`
+  (`argvObj`, `LProg.Returns` in `safecc/Front/Sem/Fun.lean`,
+  `start_call` in `safecc/Front/Sem/ElabRun.lean`), from §5.1.2.2.1p1
+  and p2 (the parameters of `main`; `argc` nonnegative, `argv[argc]` a
+  null pointer), §6.7.6.3p7 (`char *argv[]` is
+  `char **argv`), §6.4.2.1p1 and §7.1.3p1 (the implementation's own
+  names are no identifiers) and §6.7.9p10. No other source was used.
 
 ## The elaborator proved: statements over pointers (`safecc/Front/Sem/PStmt.lean`, `safecc/Front/Sem/ElabPStmt.lean`)
 - **Sources:** ISO/IEC 9899:2017 (N2176): the controlling expression of
