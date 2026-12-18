@@ -1017,7 +1017,8 @@ program (`constVal_eval`); the memory is small, and nothing in it has had its
 address exposed (TS 6010), so that a pointer constant without an object
 has no provenance.
 
-The type is the type of the object, and the elaborator's state is what
+The type `T` is the type of the object, the declared type `t` completed by
+the initializer (`ldim`, §6.7.9p22), and the elaborator's state is what
 the elaboration of the expressions of the initializer keeps (`PKeeps`),
 with the names of the objects and functions the initializer takes the
 address of noted in `refs` (`noteRef`). -/
@@ -1026,19 +1027,20 @@ theorem staticInit_stores (hs : PSane dm) (hc : ctx.dm = dm)
     (hszp : dm.sizeOf (sizeKind dm) = dm.sizeofPointer)
     (hgf : ∀ y q, ctx.funPtrs.lookup y = some q → ctx.globals.lookup y = none)
     (hfp : ∀ f, f.startsWith Fp.pre = true → ctx.funPtrs.lookup f = none)
-    {s s' : Elab.St} {x : String} {qt : QType} {t : CType} {i0 i : Ast.Init}
+    {s s' : Elab.St} {x : String} {qt : QType} {t T : CType} {i0 i : Ast.Init}
     {items : List InitItem} {ty : CType}
     (ha : PAgrees dm σ s ctx []) (hqt : qt.ty = t) (hi : unbraceAt t i0 = i)
-    (hok : ldeclOk dm σ x t = true) (hio : linitIOk dm σ t i = true)
+    (hT : ldim dm σ.tags t (some i) = T)
+    (hok : ldeclOk dm σ x T = true) (hio : linitIOk dm σ T i = true)
     {p : Pointer} {id : AllocId} {a : Allocation} {m m1 : Mem}
     (hm : Small dm ctx m) (hx : NoExposed m)
     (hp : p.prov = .alloc id) (hal : m.allocs[id]? = some a) (hb : a.base = p.addr)
     (hzero : a.bytes = List.replicate a.size (.byte 0 .empty))
     (he : staticInit qt i0 s = .ok ((items, ty), s'))
-    (hr : linitI dm σ m t p i = .ok m1) :
-    ty = t ∧ storeItems dm ctx.globals ctx.funPtrs p items m = .ok m1 ∧
+    (hr : linitI dm σ m T p i = .ok m1) :
+    ty = T ∧ storeItems dm ctx.globals ctx.funPtrs p items m = .ok m1 ∧
       ∃ s0 rs, PKeeps s s0 ∧ s' = { s0 with refs := rs ++ s0.refs } := by
-  have hot : objTy σ.tags t = true := by
+  have hot : objTy σ.tags T = true := by
     simp only [ldeclOk, Bool.and_eq_true] at hok
     exact hok.1.2
   have hbase : BaseAt p m := fun id' a' hp' ha' => by
@@ -1049,10 +1051,12 @@ theorem staticInit_stores (hs : PSane dm) (hc : ctx.dm = dm)
     exact hb
   unfold staticInit at he
   obtain ⟨⟨⟨leaves, used⟩, s0⟩, hio0, hsi⟩ := bind_ok.1 he
-  rw [show fuel = 99998 + 1 + 1 from rfl, hqt] at hio0
+  rw [hqt] at hio0
   cases i with
   | expr e =>
-    have hio' : linitOk dm σ t e = true := hio
+    have hio' : linitOk dm σ T e = true := hio
+    obtain rfl : t = T := (ldim_expr hT hio').symm
+    rw [show fuel = 99998 + 1 + 1 from rfl] at hio0
     by_cases hsc : scalarTy t = true
     · -- a scalar
       have hu : unbrace i0 = .expr e := by rw [← unbraceAt_scalar hsc, hi]
@@ -1098,9 +1102,7 @@ theorem staticInit_stores (hs : PSane dm) (hc : ctx.dm = dm)
       | _ => simp [leafItem] at hit
   | list its0 b =>
     obtain ⟨sls, hag, hagg, hsl, hne, hin⟩ := linitIOk_list hio
-    replace hio0 := initObject_ub hagg hi hio0
-    have hL := (flat_claims (σ := σ) hs hc (.var "") lfuel).1 lfuel t 0 (.var "") [] _ _ _ _
-      sls ha hag LvAt.nil hsl hio0
+    obtain ⟨hL, hcT⟩ := initObject_ldim (env := []) hs hc ha hT hag hagg hsl hi hio0
     have k1 := hL.keeps hs hc ha
     obtain ⟨hty, ⟨rs, rfl⟩, hA⟩ :=
       staticItems_scalar (Leaves.scalarLeaf hL) (hL.pickOk hne).1 hsi
@@ -1109,14 +1111,14 @@ theorem staticInit_stores (hs : PSane dm) (hc : ctx.dm = dm)
     obtain ⟨m2, e2, hr⟩ := bind_ok.1 hr
     rw [lzeros_same hp hal hzero _ _
       (fun z hz => lscalars_scalar _ _ _ _ _ hag z (List.mem_filter.1 hz).1) e2] at hr
-    refine ⟨by rw [hty, hqt]; exact completeArray_agg hag, ?_, s0, rs, k1, rfl⟩
-    have hszt : szOf dm σ.tags t < 2 ^ (8 * dm.sizeofPointer) := by
+    refine ⟨by rw [hty, hqt]; exact hcT, ?_, s0, rs, k1, rfl⟩
+    have hszt : szOf dm σ.tags T < 2 ^ (8 * dm.sizeofPointer) := by
       simp only [ldeclOk, Bool.and_eq_true] at hok
       have h2 := hok.2
       have hlt := maxValue_pd_lt hszp
       rw [szOf_elim]
       revert h2
-      cases sizeAlign dm σ.tags t with
+      cases sizeAlign dm σ.tags T with
       | none => intro _; exact Nat.two_pow_pos _
       | some pa =>
         intro h2
@@ -1132,24 +1134,28 @@ static storage duration of the fragment does to the elaborator's state
 (`staticInit`): it keeps what the elaboration of its expressions keeps
 (`PKeeps`: the scopes, the types, the program, …), and notes in `refs`
 the names of the objects and functions whose address it takes
-(`noteRef`, §6.6p9); the type is that of the object (§6.7.9p22 does not
-apply: the array of the fragment has a size). -/
+(`noteRef`, §6.6p9); the type is that of the object, which the
+initializer completes if it is an array of unknown size (`ldim`,
+§6.7.9p22). -/
 theorem staticInit_keeps {env : C.Env} (hs : PSane dm) (hc : ctx.dm = dm)
-    {s s' : Elab.St} {x : String} {qt : QType} {t : CType} {i0 i : Ast.Init}
+    {s s' : Elab.St} {x : String} {qt : QType} {t T : CType} {i0 i : Ast.Init}
     {items : List InitItem} {ty : CType}
     (ha : PAgrees dm σ s ctx env) (hqt : qt.ty = t) (hi : unbraceAt t i0 = i)
-    (hok : ldeclOk dm σ x t = true) (hio : linitIOk dm σ t i = true)
+    (hT : ldim dm σ.tags t (some i) = T)
+    (hok : ldeclOk dm σ x T = true) (hio : linitIOk dm σ T i = true)
     (he : staticInit qt i0 s = .ok ((items, ty), s')) :
-    ty = t ∧ ∃ s0 rs, PKeeps s s0 ∧ s' = { s0 with refs := rs ++ s0.refs } := by
-  have hot : objTy σ.tags t = true := by
+    ty = T ∧ ∃ s0 rs, PKeeps s s0 ∧ s' = { s0 with refs := rs ++ s0.refs } := by
+  have hot : objTy σ.tags T = true := by
     simp only [ldeclOk, Bool.and_eq_true] at hok
     exact hok.1.2
   unfold staticInit at he
   obtain ⟨⟨⟨leaves, used⟩, s0⟩, hio0, hsi⟩ := bind_ok.1 he
-  rw [show fuel = 99998 + 1 + 1 from rfl, hqt] at hio0
+  rw [hqt] at hio0
   cases i with
   | expr e =>
-    have hio' : linitOk dm σ t e = true := hio
+    have hio' : linitOk dm σ T e = true := hio
+    obtain rfl : t = T := (ldim_expr hT hio').symm
+    rw [show fuel = 99998 + 1 + 1 from rfl] at hio0
     by_cases hsc : scalarTy t = true
     · have hu : unbrace i0 = .expr e := by rw [← unbraceAt_scalar hsc, hi]
       obtain ⟨n', v0, s1, v, s2, val, h1, h2, h3, hr0⟩ := initObject_scalar _ hsc hu hio0
@@ -1185,13 +1191,11 @@ theorem staticInit_keeps {env : C.Env} (hs : PSane dm) (hc : ctx.dm = dm)
       | _ => simp [leafItem] at hit
   | list its0 b =>
     obtain ⟨sls, hag, hagg, hsl, hne, hin⟩ := linitIOk_list hio
-    replace hio0 := initObject_ub hagg hi hio0
-    have hL := (flat_claims (σ := σ) hs hc (.var "") lfuel).1 lfuel t 0 (.var "") [] _ _ _ _
-      sls ha hag LvAt.nil hsl hio0
+    obtain ⟨hL, hcT⟩ := initObject_ldim hs hc ha hT hag hagg hsl hi hio0
     have k1 := hL.keeps hs hc ha
     obtain ⟨hty, ⟨rs, rfl⟩, hA⟩ :=
       staticItems_scalar (Leaves.scalarLeaf hL) (hL.pickOk hne).1 hsi
-    exact ⟨by rw [hty, hqt]; exact completeArray_agg hag, s0, rs, k1, rfl⟩
+    exact ⟨by rw [hty, hqt]; exact hcT, s0, rs, k1, rfl⟩
 
 /-- The start-up's stores expose no address. -/
 theorem NoExposed.storeItems {gl fp : List (Ident × Pointer)} {p : Pointer} :

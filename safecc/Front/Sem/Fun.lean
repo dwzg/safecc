@@ -413,8 +413,13 @@ of:
   p2), of an identifier no declaration before it declares: the object
   has static storage duration (§6.2.4p3) and external linkage
   (§6.2.2p5), is at `ptrs x`, and is in scope in its initializer
-  (§6.2.1p7), which `linitIOk` and `lstaticOk` say is of the fragment. Another
-  declaration of the same object is not of the fragment;
+  (§6.2.1p7), with the declared type, which `linitIOk` and `lstaticOk`
+  say is of the fragment. An array of unknown size is completed by its
+  initializer (`ldim`, §6.7.9p22, §6.7.6.2p4): the object has the
+  completed type, which the identifier has after the declaration. A
+  declaration without an initializer of an array of unknown size is not
+  of the fragment (§6.9.2p2 would complete it at the end of the unit).
+  Another declaration of the same object is not of the fragment;
 * the definition of a structure or union type (`ltagDecl`, §6.7.2.1,
   §6.7.2.3p6), in scope for the declarations after it (§6.2.1p4),
   without a declarator or with the declarator of an object of the type,
@@ -444,20 +449,22 @@ def lunit (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer) 
       match ldecl σ.stags dcl with
       | some (x, t, c, init) =>
         let σ' := σ.bind x (.obj t c (ptrs x))
-        if (σ.ids x).isNone && ldeclOk dm σ x t && init.all (linitIOk dm σ' t) &&
-            init.all (lstaticOk t) && !implName x then
-          (lunit dm frame ptrs σ' rest).map fun r =>
-            (r.1, { name := x, ty := t, init := init, σ := σ', const := c } :: r.2)
+        let T := ldim dm σ.tags t init
+        if (σ.ids x).isNone && ldeclOk dm σ x T && init.all (linitIOk dm σ' T) &&
+            init.all (lstaticOk T) && !implName x then
+          (lunit dm frame ptrs (σ.bind x (.obj T c (ptrs x))) rest).map fun r =>
+            (r.1, { name := x, ty := T, init := init, σ := σ', const := c } :: r.2)
         else none
       | none =>
         match ltagDecl dm σ dcl with
         | some (σ1, none) => lunit dm frame ptrs σ1 rest
         | some (σ1, some (x, t, c, init)) =>
           let σ' := σ1.bind x (.obj t c (ptrs x))
-          if (σ1.ids x).isNone && ldeclOk dm σ1 x t && init.all (linitIOk dm σ' t) &&
-            init.all (lstaticOk t) && !implName x then
-            (lunit dm frame ptrs σ' rest).map fun r =>
-              (r.1, { name := x, ty := t, init := init, σ := σ', const := c } :: r.2)
+          let T := ldim dm σ1.tags t init
+          if (σ1.ids x).isNone && ldeclOk dm σ1 x T && init.all (linitIOk dm σ' T) &&
+            init.all (lstaticOk T) && !implName x then
+            (lunit dm frame ptrs (σ1.bind x (.obj T c (ptrs x))) rest).map fun r =>
+              (r.1, { name := x, ty := T, init := init, σ := σ', const := c } :: r.2)
           else none
         | none => none
   | σ, .fn _ specs d [] body :: rest =>

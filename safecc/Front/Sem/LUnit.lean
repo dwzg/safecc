@@ -140,11 +140,13 @@ theorem lunit_decl {σ : PEnv} {l : Nat} {dcl : Ast.Decl} {rest : Ast.TransUnit}
         ((σ.ids x).isSome = true ∧ ldeclared σ x ret tys = true ∧
           lunit dm frame ptrs σ rest = some (fs, os)))) ∨
     (∃ σ1 x t c init os', LObjDecl dm σ dcl σ1 (x, t, c, init) ∧ σ1.ids x = none ∧
-      ldeclOk dm σ1 x t = true ∧ init.all (linitIOk dm (σ1.bind x (.obj t c (ptrs x))) t) = true ∧
-      init.all (lstaticOk t) = true ∧ implName x = false ∧
-      lunit dm frame ptrs (σ1.bind x (.obj t c (ptrs x))) rest = some (fs, os') ∧
-      os = { name := x, ty := t, init := init, σ := σ1.bind x (.obj t c (ptrs x)), const := c } ::
-        os') ∨
+      ldeclOk dm σ1 x (ldim dm σ1.tags t init) = true ∧
+      init.all (linitIOk dm (σ1.bind x (.obj t c (ptrs x))) (ldim dm σ1.tags t init)) = true ∧
+      init.all (lstaticOk (ldim dm σ1.tags t init)) = true ∧ implName x = false ∧
+      lunit dm frame ptrs (σ1.bind x (.obj (ldim dm σ1.tags t init) c (ptrs x))) rest =
+        some (fs, os') ∧
+      os = { name := x, ty := ldim dm σ1.tags t init, init := init,
+             σ := σ1.bind x (.obj t c (ptrs x)), const := c } :: os') ∨
     (∃ σ1, lprotoOf σ.stags dcl = none ∧ ldecl σ.stags dcl = none ∧
       ltagDecl dm σ dcl = some (σ1, none) ∧ lunit dm frame ptrs σ1 rest = some (fs, os)) := by
   simp only [lunit] at h
@@ -277,13 +279,15 @@ theorem lunit_mem :
     · exact lunit_mem h1 x f hx
 
 /-- The objects `lunit` reads from a translation unit: each is in a scope
-in which its identifier denotes it, at its pointer (§6.2.1p7), its
-declaration is of the fragment, and so is its initializer, if it has
-one. -/
+in which its identifier denotes it, at its pointer, with the declared
+type (§6.2.1p7), which its initializer completes to its type (`ldim`,
+§6.7.9p22), its declaration is of the fragment, and so is its
+initializer, if it has one. -/
 theorem lunit_objs :
     ∀ {σ : PEnv} {tu : Ast.TransUnit} {fs : List (String × LFun)} {os : List LObj},
     lunit dm frame ptrs σ tu = some (fs, os) →
-    ∀ o ∈ os, o.σ.ids o.name = some (.obj o.ty o.const (ptrs o.name)) ∧
+    ∀ o ∈ os, (∃ t, o.σ.ids o.name = some (.obj t o.const (ptrs o.name)) ∧
+        ldim dm o.σ.tags t o.init = o.ty) ∧
       ldeclOk dm o.σ o.name o.ty = true ∧
       ∀ i, o.init = some i → linitIOk dm o.σ o.ty i = true ∧ lstaticOk o.ty i = true
   | _, [], fs, os, h, o, ho => by
@@ -295,7 +299,8 @@ theorem lunit_objs :
     · exact lunit_objs h1 o ho
     · exact lunit_objs h1 o ho
     · rcases List.mem_cons.1 ho with rfl | ho
-      · refine ⟨by simp [PEnv.bind], by simpa [ldeclOk, PEnv.bind] using hok, fun i hi => ?_⟩
+      · refine ⟨⟨t, by simp [PEnv.bind], rfl⟩, by simpa [ldeclOk, PEnv.bind] using hok,
+          fun i hi => ?_⟩
         have hi' : init = some i := hi
         subst hi'
         exact ⟨by simpa using hio, by simpa using hst⟩

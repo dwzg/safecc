@@ -1845,4 +1845,38 @@ def σv : PEnv :=
 #guard lunitOf "int main(void) { int x = 1; long y = 2; void *p; p = x ? &x : &y; return 0; }"
   == none
 
+/-! ## Arrays of unknown size at file scope -/
+
+/-- The identifiers and types of the objects `lunit` reads from a source text. -/
+def lobjTys (src : String) : Option (List (String × CType)) :=
+  (lunitIn (fun _ => default) src).map (·.2.map fun o => (o.name, o.ty))
+
+-- an object with static storage duration of an array of unknown size has
+-- the elements up to the last its initializer initializes (§6.7.9p22, §6.9.2)
+#guard lobjTys "int a[] = {1, 2, 3}; int main(void) { return a[2] - 3; }"
+  == some [("a", .array (.int .int) 3)]
+#guard lobjTys "char s[] = \"ab\"; int main(void) { return s[1] - 98 + s[2]; }"
+  == some [("s", .array (.int .char) 3)]
+#guard lobjTys "int m[][2] = {{1, 2}, {3, 4}, {5}}; int main(void) { return m[2][0] - 5 + m[2][1]; }"
+  == some [("m", .array (.array (.int .int) 2) 3)]
+#guard lobjTys "int a[] = {[4] = 1}; int *p = a + 4; int main(void) { return *p - 1 + a[0]; }"
+  == some [("a", .array (.int .int) 5), ("p", .pointer {} (.int .int))]
+#guard lobjTys "const int t[] = {1, [5] = 2, 3}; int main(void) { return t[6] - 3; }"
+  == some [("t", .array (.int .int) 7)]
+#guard lobjTys "struct P { int x; long y; } ps[] = { { 1, 2 }, { 3, 4 } };
+  int main(void) { return ps[1].x - 3; }" == some [("ps", .array (.composite .struct "P") 2)]
+#guard coreRun "int a[] = {[4] = 1}; int *p = a + 4; int main(void) { return *p - 1 + a[0]; }"
+  == some 0
+#guard coreRun "int m[][2] = {{1, 2}, {3, 4}, {5}}; int main(void) { return m[2][0] - 5 + m[2][1]; }"
+  == some 0
+#guard coreRun "char s[] = \"ab\"; int main(void) { return s[1] - 98 + s[2]; }" == some 0
+-- an array of pointers, initialized with addresses (§6.6p9)
+#guard lobjTys "int x; int *a[] = {&x, &x}; int main(void) { *a[1] = 2; return x - 2; }"
+  == some [("x", .int .int), ("a", .array (.pointer {} (.int .int)) 2)]
+#guard coreRun "int x; int *a[] = {&x, &x}; int main(void) { *a[1] = 2; return x - 2; }"
+  == some 0
+-- without an initializer, a tentative definition, completed only at the
+-- end of the unit (§6.9.2p2), is not of the fragment
+#guard lobjsOf "int a[]; int main(void) { return 0; }" == none
+
 end SemTests
