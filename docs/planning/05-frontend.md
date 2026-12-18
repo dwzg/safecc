@@ -526,9 +526,9 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      its bytes (§6.2.6.1p4). The layout is the implementation's
      (§6.7.2.1p15–p17): the surface semantics takes the core
      semantics' `TypeEnv`, and `elab_ptr` assumes that the elaborator
-     and the core program have that one, without bit-fields, flexible
-     array members, anonymous members or `volatile` members
-     (`PAgrees`).
+     and the core program have that one, without flexible array
+     members, anonymous members or `volatile` members, and with the
+     elaborator's bit-fields (`PAgrees`: `bits`, `bitsOk`).
      Bit-fields have a surface semantics of their own
      (`safecc.Front.Sem.BitField`), not yet part of a fragment: where a
      bit-field of type `_Bool`, `int` or `unsigned int` lies (`BitF`:
@@ -541,13 +541,50 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      elaborator's core code computes these: the read of a bit-field
      that is not `volatile` (`REv.bitRead`), the bits it stores
      (`REv.bitsShifted`), the new value of each byte (`REv.bitByte`)
-     and the value of the assignment (`REv.bitStored`). Open: the
-     layout of a structure with bit-fields in the surface semantics and
-     `elabStruct_ok` for it, `PAgrees` with bit-fields (its `noRun`, on
-     which declarations and initializers rely), the member access of
-     the fragments, and the sequence of byte stores, which goes through
-     a temporary object of the elaborator (`bitAssign`) that no proof
-     handles yet.
+     and the value of the assignment (`REv.bitStored`).
+     A structure type with bit-fields is of the fragments
+     (`PEnv.defTag`): its member declarations are `LMem`s, ordinary
+     members and bit-fields of type `_Bool`, `int` or `unsigned int`,
+     and its layout is `lpack`, the psABI's (§6.7.2.1p11,
+     implementation-defined): bit-fields that follow each other become
+     one member of the core type, an array of `unsigned char` named
+     `.bfN`, and each named one a `BitField` of `PEnv.bits`.
+     `elabStruct_ok` proves that the elaborator gives that layout, those
+     bit-fields and that alignment, and `FileTags`/`PAgrees` carry
+     `s.bitFields = σ.bits` and that no bit-field has the name of a
+     member of the core type (`bitsOk`): the elaborator selects an
+     ordinary member as before (`selectMember_agree`), and none called
+     `.bfN`, which no member of the source is. A program may declare
+     such structures, objects of them with static storage duration or
+     with an initializer that is an expression, and use their ordinary
+     members. Not yet of the fragments: structure types with
+     bit-fields defined in a block (`lmember` of `ltagItem` takes no
+     width; block-scope types have no `PEnv.bits`); unions with bit-fields;
+     initializer lists for them (`laggOk`); automatic objects of them
+     without an initializer (`lnoBits`: the elaborator zeroes the bytes
+     of their bit-fields, of which the surface semantics says nothing);
+     and the bit-fields themselves in expressions, which the surface
+     semantics does not find (`memberOffset?`).
+     The last needs the elaborator's temporaries. `tempVar` adds an
+     object to the innermost block (`St.blocks`), which the core
+     program allocates with the others (`allocObjects`): a separate
+     allocation that the surface semantics does not have, written by
+     the core code only. Every refinement relation here (`QR`, `REv`,
+     `CallOk`, `RunP`, the end-to-end `elabUnit_runStatic`) compares
+     memories for equality, and a block's objects are those of its
+     declarations (`agreeL_blockD`, `PKeeps.blocks`); the temporaries
+     of `bitAssign` (always one for the shifted value, one for a
+     pointer when the lvalue is not simple) and of `rval` (a bit-field
+     of more than one byte read through an lvalue with side effects)
+     break both. So do those of `assignEV` and `volatileUpdate` for
+     `volatile` objects, `fpAssignOp`, calls with more than eight or
+     variadic arguments (`Expr.lean`), and compound literals. A proof
+     for them needs either a memory relation up to the elaborator's
+     hidden objects, everywhere the proofs compare memories, or a
+     surface semantics that allocates them too (an oracle per block, as
+     `frame` is per function) with an invariant that no pointer to them
+     escapes; neither is done. A narrower route for bit-fields is a
+     store without a temporary where the bit-field lies in one byte.
      The sixth fragment (`safecc.Front.Sem.PAssign`) is the simple
      assignment `E1 = E2` whose operands are expressions of the fifth
      and whose left operand designates an object of integer or pointer

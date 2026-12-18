@@ -2862,9 +2862,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
               have ha1 := ha.keep k1
               dsimp only at he
               simp only [l1, t1, StateT.pure, pure, Except.pure] at he
-              rw [selectMember_eq ha1.tenv hci (ha.noRun ci (List.mem_of_find?_eq_some hci))
-                (ha1.noFlex k tag) (ha1.quals k tag f) t1 hm] at he
-              cases he
+              cases selectMember_agree ha1 hci t1 hm he
               refine ⟨k1, rfl, rfl, rfl, rfl, by simp [q1], vol1, ?_⟩
               refine (QL.member hc (memberOffset_ext ha.ctenv hm) ev1).mono fun m _ w m' fp hw => ?_
               refine ⟨fp, ?_⟩
@@ -2894,9 +2892,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
               cases h1
               dsimp only at he
               simp only [StateT.pure, pure, Except.pure] at he
-              rw [selectMember_eq hab.tenv hci (ha.noRun ci (List.mem_of_find?_eq_some hci))
-                (hab.noFlex k tag) (hab.quals k tag f) rfl hm] at he
-              cases he
+              cases selectMember_agree hab hci rfl hm he
               refine ⟨kb, rfl, rfl, rfl, rfl, rfl, hw.1, ?_⟩
               refine (QL.member hc (memberOffset_ext ha.ctenv hm) (QL.deref evb)).mono
                 fun m _ w m' fp hw => ?_

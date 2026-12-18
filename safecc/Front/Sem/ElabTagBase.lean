@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Sem.ElabDim
+import safecc.Front.Sem.Fun
 
 /-!
 # The elaborator on definitions of structure and union types: the members
@@ -126,6 +127,88 @@ theorem lmember_some {st : String → Option (CompositeKind × String)} {d : Ast
       exact ⟨specs, ptrs, dd, t0, c0, rfl, hp, hq, hd, rfl⟩
     · cases h
   · cases h
+
+theorem lfield_plain {st : String → Option (CompositeKind × String)} {d : Ast.StructDecl}
+    {x : String} {t : CType} {c : Bool} (h : lfield st d = some (.plain x t c)) :
+    ∃ specs ptrs dd t0 c0, d = .field specs [.mk (.mk ptrs dd) none] ∧
+      lbase st specs = some (t0, c0) ∧ ptrs.all (·.all (· == "const")) = true ∧
+      ldirect litSize (ptrDecl (t0, c0) ptrs).1 dd = some (x, t) ∧
+      (ptrDecl (t0, c0) ptrs).2 = c := by
+  unfold lfield at h
+  split at h
+  · rename_i specs ptrs dd
+    rcases hp : lbase st specs with _ | ⟨t0, c0⟩ <;> simp only [hp] at h
+    · cases h
+    split at h
+    · rename_i hq
+      obtain ⟨⟨x', t'⟩, hd, h⟩ := Option.map_eq_some_iff.1 h
+      simp only [LMem.plain.injEq] at h
+      obtain ⟨rfl, rfl, rfl⟩ := h
+      exact ⟨specs, ptrs, dd, t0, c0, rfl, hp, hq, hd, rfl⟩
+    · cases h
+  · split at h
+    · split at h
+      · split at h <;> cases h
+      · cases h
+    · cases h
+  · cases h
+
+theorem lfield_bits {st : String → Option (CompositeKind × String)} {d : Ast.StructDecl}
+    {x : Option String} {k : IntKind} {w : Nat} (h : lfield st d = some (.bits x k w)) :
+    ∃ specs dd we wi, d = .field specs [.mk (.mk [] dd) (some we)] ∧
+      lbase st specs = some (.int k, false) ∧ litSize we = some wi ∧ 0 ≤ wi ∧ w = wi.toNat ∧
+      ((∃ y, dd = .ident y ∧ x = some y) ∨ (dd = .none ∧ x = none)) := by
+  unfold lfield at h
+  split at h
+  · rename_i specs ptrs dd
+    rcases hp : lbase st specs with _ | ⟨t0, c0⟩ <;> simp only [hp] at h
+    · cases h
+    split at h
+    · obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.1 h; cases h
+    · cases h
+  · rename_i specs dd we
+    split at h
+    · rename_i k' wi hb hw
+      split at h
+      · rename_i h0
+        split at h
+        · rename_i y
+          simp only [Option.some.injEq, LMem.bits.injEq] at h
+          obtain ⟨rfl, rfl, rfl⟩ := h
+          exact ⟨specs, _, we, wi, rfl, hb, hw, h0, rfl, .inl ⟨y, rfl, rfl⟩⟩
+        · simp only [Option.some.injEq, LMem.bits.injEq] at h
+          obtain ⟨rfl, rfl, rfl⟩ := h
+          exact ⟨specs, _, we, wi, rfl, hb, hw, h0, rfl, .inr ⟨rfl, rfl⟩⟩
+        · cases h
+      · cases h
+    · cases h
+  · cases h
+
+/-- A layout from the members `l1 ++ l2` is that from `l1`, then from
+`l2`. -/
+theorem lpack_append (dm : DataModel) (E : TypeEnv) (u : Bool) :
+    ∀ (l1 l2 : List LMem) (p : LPack),
+      lpack dm E u p (l1 ++ l2) = (lpack dm E u p l1).bind fun q => lpack dm E u q l2
+  | [], l2, p => by simp [lpack]
+  | .plain x t c :: l1, l2, p => by
+    simp only [List.cons_append, lpack]
+    split <;> simp [lpack_append dm E u l1 l2]
+  | .bits x k w :: l1, l2, p => by
+    simp only [List.cons_append, lpack]
+    split
+    · rfl
+    · split <;> simp [lpack_append dm E u l1 l2]
+
+theorem lpack_snoc {dm : DataModel} {E : TypeEnv} {u : Bool} {pre rest : List LMem} {m : LMem}
+    {q r : LPack} (h0 : lpack dm E u {} pre = some q)
+    (h : lpack dm E u {} (pre ++ m :: rest) = some r) :
+    ∃ q', lpack dm E u q [m] = some q' ∧ lpack dm E u {} (pre ++ [m]) = some q' := by
+  rw [lpack_append, h0, Option.bind_some, show m :: rest = [m] ++ rest from rfl,
+    lpack_append] at h
+  rcases h1 : lpack dm E u q [m] with _ | q'
+  · rw [h1] at h; cases h
+  · exact ⟨q', rfl, by rw [lpack_append, h0, Option.bind_some, h1]⟩
+
 
 theorem hasFlex_nil {s : Elab.St} (h : s.flex = []) : ∀ n t, hasFlex s n t = false
   | 0, _ => by simp [hasFlex]
@@ -336,12 +419,248 @@ theorem elabStruct_core (n : Nat) (u : Bool) (tag : Option String) (members : Li
   exact ⟨rfl, rfl⟩
 
 
-set_option maxHeartbeats 1000000 in
+theorem plainsOf_snoc_plain (pms : List LMem) (y : String) (ty : CType) (cq : Bool) :
+    plainsOf (pms ++ [.plain y ty cq]) = plainsOf pms ++ [(y, ty, cq)] := by
+  simp [plainsOf]
+
+theorem plainsOf_snoc_bits (pms : List LMem) (y : Option String) (k : IntKind) (w : Nat) :
+    plainsOf (pms ++ [.bits y k w]) = plainsOf pms := by
+  simp [plainsOf]
+
+theorem names_rev_contains {pms : List LMem} {m : LMem} {rest : List LMem} {y : String}
+    (hnd : ((pms ++ m :: rest).filterMap LMem.name?).Nodup) (hy : m.name? = some y) :
+    ((pms.filterMap LMem.name?).reverse.contains y) = false := by
+  simp only [List.filterMap_append, List.filterMap_cons, hy] at hnd
+  have := (List.nodup_append.1 hnd).2.2
+  simp only [List.contains_eq_mem, List.mem_reverse, decide_eq_false_iff_not]
+  intro h
+  exact this _ h _ List.mem_cons_self rfl
+
+
+set_option maxHeartbeats 4000000 in
+/-- A structure or union specifier with a member list of the fragment at
+file scope (`lfield`, with the tags `st` in scope in it, bit-fields
+too) whose core tag is `c` (`structCore`): the elaborator defines the
+type of the layout `lpack` gives (the psABI's, §6.7.2.1p11), with its
+bit-fields and the `const` members. -/
+theorem elabStruct_coreF (n : Nat) (u : Bool) (tag : Option String) (members : List Ast.StructDecl)
+  (s s' : Elab.St) (t : CType)
+  (st : String → Option (CompositeKind × String)) (ms : List LMem)
+  (hm : members.mapM (lfield st) = some ms)
+  (hok : ∀ m ∈ ms, lmemOk s.dm s.tenv m = true)
+  (hnd : (ms.filterMap LMem.name?).Nodup)
+  {p : LPack} (hp : lpack s.dm s.tenv u {} ms = some p) {E : TypeEnv} {c2 : String} {S0 : Elab.St}
+  (hdef : TypeEnv.define s.dm s.tenv
+    { kind := (if u then .union else .struct), tag := c2, members := p.final, align := p.align } = some E)
+  (hpos : ∀ ci ∈ s.tenv, 0 < ci.size) (hs : PSane s.dm)
+  (hfl : s.flex = [])
+  (hcore : structCore (if u then .union else .struct) tag s = .ok (c2, S0))
+  (hS0d : S0.dm = s.dm) (hS0t : S0.tenv = s.tenv) (hS0f : S0.flex = s.flex)
+  (hT : TagsOk st S0)
+  (he : elabStruct (n+1) u tag members s = .ok (t, s')) :
+    t = .composite (if u then .union else .struct) c2 ∧
+    s' = { S0 with
+      memberQuals := memberQs (if u then .union else .struct) c2 (plainsOf ms) ++ S0.memberQuals
+      tenv := E
+      composites := S0.composites.push
+        { kind := (if u then .union else .struct), tag := c2, members := p.final, align := p.align }
+      bitFields := if p.bfs.isEmpty then S0.bitFields
+        else (((if u then .union else .struct : CompositeKind), c2), p.bfs) :: S0.bitFields } := by
+  rw [elabStruct] at he
+  simp only [bind] at he
+  obtain ⟨c, s1, h1, he⟩ := stbind_ok he
+  rw [hcore] at h1
+  simp only [Except.ok.injEq, Prod.mk.injEq] at h1
+  obtain ⟨rfl, rfl⟩ := h1
+  obtain ⟨r, sL, hL, he⟩ := stbind_ok he
+  replace hS0f : S0.flex = [] := hS0f.trans hfl
+  have := forIn_pre members (fun pre (b : List Member × List String × Nat × Nat × Option Nat × Nat × List BitField × List Member × Nat × Option (String × CType × Bool × Bool) × Nat) sx =>
+      ∃ pms q, pre.mapM (lfield st) = some pms ∧ lpack s.dm s.tenv u {} pms = some q ∧
+        b = (q.ms, (pms.filterMap LMem.name?).reverse, q.cur, q.bitpos, q.start, q.runs, q.bfs, [],
+          q.align, none, 1) ∧
+        sx = { S0 with memberQuals := memberQs (if u then .union else .struct) c2 (plainsOf pms) ++ S0.memberQuals })
+      _ ?step members [] _ _ _ _ rfl ?init hL
+  case init => exact ⟨[], {}, rfl, rfl, rfl, rfl⟩
+  case step =>
+    intro pre x rest b sx r s'' hpre hI hf
+    obtain ⟨pms, q, hpm, hq, rfl, rfl⟩ := hI
+    obtain ⟨pms', m, rms, hpm', hxm, hrm, hms⟩ := mapM_split _ pre x rest ms (by rw [hpre]; exact hm)
+    rw [hpm] at hpm'
+    cases hpm'
+    obtain ⟨q', hq1, hq'⟩ := lpack_snoc hq (by rw [← hms]; exact hp)
+    have hmok : lmemOk s.dm s.tenv m = true := hok m (by rw [hms]; simp)
+    have hTx : TagsOk st { S0 with memberQuals := memberQs (if u then .union else .struct) c2 (plainsOf pms) ++ S0.memberQuals } :=
+      hT
+    dsimp only at hf
+    simp only [Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at hf
+    cases m with
+    | plain y ty cq =>
+      obtain ⟨specs, ptrs, dd, t0, c0, rfl, hb, hqc, hdd, hc⟩ := lfield_plain hxm
+      obtain ⟨info, s5, h5, hf⟩ := stbind_ok hf
+      obtain ⟨rfl, rfl⟩ := elabSpecs_lbase hb hTx h5
+      simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte] at hf
+      obtain ⟨r2, s6, h6, hf⟩ := stbind_ok hf
+      simp only [List.forIn_cons, List.forIn_nil] at h6
+      obtain ⟨r3, s7, h7, h6⟩ := stbind_ok h6
+      simp only [Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at h7
+      obtain ⟨di, s8, h8, h7⟩ := stbind_ok h7
+      obtain ⟨rfl, rfl⟩ := elabDeclarator_ldirect (sizeOk_lit _) hqc
+        (by rw [ptrQ_fold _ _ _ hqc]; exact hdd) h8
+      rw [ptrQ_fold _ _ _ hqc] at h7
+      simp only at h7
+      have hny := names_rev_contains (by rw [← hms]; exact hnd) (y := y) rfl
+      simp only [hny, Bool.false_eq_true, ↓reduceIte] at h7
+      have hot : objTy s.tenv ty = true := by
+        simp only [lmemOk, Bool.and_eq_true] at hmok; exact hmok.1.1
+      obtain ⟨al, hsa, hsz⟩ := objTy_size hs _ hpos ty hot
+      split at h7
+      · simp [objTy] at hot
+      obtain ⟨b4, s9, h9, h7⟩ := stbind_ok h7
+      rw [isComplete_eq] at h9
+      simp only [Except.ok.injEq, Prod.mk.injEq] at h9
+      obtain ⟨rfl, rfl⟩ := h9
+      simp only [hS0d, hS0t, hsa, Option.isSome_some, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h7
+      have hal : ∀ sx : Elab.St, sx.dm = s.dm → sx.tenv = s.tenv → alignOf ty sx = .ok (al, sx) :=
+        fun sx h1 h2 => alignOf_eq (by rw [h1, h2]; exact hsa)
+      have hso : ∀ sx : Elab.St, sx.dm = s.dm → sx.tenv = s.tenv →
+          Elab.sizeOf ty sx = .ok (szOf s.dm s.tenv ty, sx) :=
+        fun sx h1 h2 => sizeOf_eq (by rw [h1, h2]; exact hsa)
+      have hfx : ∀ sx : Elab.St, sx.flex = [] → hasFlex sx fuel ty = false := fun sx h => hasFlex_nil h _ _
+      simp only [lpack, hsa] at hq1
+      cases hq1
+      rw [hc] at h7
+      cases u <;> cases cq <;>
+      simp only [StateT.bind, get, getThe, MonadStateOf.get, StateT.get, bind, Except.bind, pure,
+        StateT.pure, Except.pure, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet,
+        checkAlignas_zero, hal, hso, hfx, hS0f, Bool.and_false, Bool.or_false,
+        Nat.max_zero, Nat.lt_irrefl, Nat.not_lt_zero, gt_iff_lt, ↓reduceIte, Bool.false_eq_true,
+        Bool.not_false] at h7 <;>
+      · simp only [Except.ok.injEq, Prod.mk.injEq] at h7
+        obtain ⟨rfl, rfl⟩ := h7
+        simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h6 hf
+        obtain ⟨rfl, rfl⟩ := h6
+        obtain ⟨rfl, rfl⟩ := hf
+        refine ⟨_, rfl, _, _, mapM_snoc _ hpm hxm, hq', ?_, ?_⟩
+        · rcases hst : q.start with _ | st
+          · simp [LPack.close, hst, List.filterMap_append, LMem.name?]
+          · by_cases hl : (q.bitpos + 7) / 8 - st = 0 <;>
+              simp [LPack.close, hst, hl, List.filterMap_append, LMem.name?]
+        · simp [memberQs_snoc, plainsOf_snoc_plain, hS0d, hS0t, hS0f]
+    | bits y k w =>
+      obtain ⟨specs, dd, we, wi, rfl, hb, hw, h0, rfl, hdd⟩ := lfield_bits hxm
+      cases u
+      case true => simp [lpack] at hq1
+      simp only [lmemOk, Bool.and_eq_true, decide_eq_true_eq, Option.all_eq_true] at hmok
+      obtain ⟨⟨hk, hwle⟩, hy⟩ := hmok
+      obtain ⟨info, s5, h5, hf⟩ := stbind_ok hf
+      obtain ⟨rfl, rfl⟩ := elabSpecs_lbase hb hTx h5
+      simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte] at hf
+      obtain ⟨r2, s6, h6, hf⟩ := stbind_ok hf
+      simp only [List.forIn_cons, List.forIn_nil] at h6
+      obtain ⟨r3, s7, h7, h6⟩ := stbind_ok h6
+      simp only [Option.isSome_none, Bool.false_eq_true, ↓reduceIte, bne_self_eq_false] at h7
+      obtain ⟨di, s8, h8, h7⟩ := stbind_ok h7
+      have hdi : s8 = { S0 with memberQuals := memberQs .struct c2 (plainsOf pms) ++ S0.memberQuals } ∧
+          di = { name := y, ty := { ty := .int k, const := false } } := by
+        rcases hdd with ⟨y', rfl, rfl⟩ | ⟨rfl, rfl⟩
+        · have := elabDeclarator_ldirect (sz := litSize) (sizeOk_lit _) (ptrs := []) rfl rfl h8
+          simpa using this
+        · have := elabDeclarator_none (ptrs := []) rfl h8
+          simpa using this
+      obtain ⟨rfl, rfl⟩ := hdi
+      simp only at h7
+      obtain ⟨⟨kw, wv⟩, s9, h9, h7⟩ := stbind_ok h7
+      obtain ⟨rfl, hwv⟩ := elabICE_litSize hw h9
+      simp only at hwv
+      subst hwv
+      simp only [StateT.bind, get, getThe, MonadStateOf.get, StateT.get, bind, Except.bind, pure,
+        Except.pure, hS0d] at h7
+      have hbits : ((if (k == IntKind.bool) = true then 1 else s.dm.width k : Nat)) =
+          (if k = .bool then 1 else s.dm.width k) := by
+        by_cases e : k = .bool <;> simp [e]
+      have hc1 : (decide (wv < 0) ||
+          decide (wv > (((if (k == IntKind.bool) = true then 1 else s.dm.width k : Nat)) : Int))) = false := by
+        rw [hbits]
+        simp only [Bool.or_eq_false_iff, decide_eq_false_iff_not, Int.not_lt, gt_iff_lt]
+        exact ⟨h0, by omega⟩
+      have hc2 : (wv.toNat == 0 && y.isSome) = false := by
+        rcases y with _ | x
+        · simp
+        · have := (hy x rfl).1; simp; omega
+      simp only [hc1, hc2, Bool.false_eq_true, ↓reduceIte, Bool.or_false] at h7
+      simp only [lpack, Bool.false_eq_true, ↓reduceIte] at hq1
+      have hnm : ∀ x, y = some x → ((pms.filterMap LMem.name?).reverse.contains x) = false :=
+        fun x hx => names_rev_contains (by rw [← hms]; exact hnd) (m := .bits y k _)
+          (by simp [LMem.name?, hx])
+      by_cases hcr : (if q.start.isNone then 8 * q.cur else q.bitpos) / (8 * s.dm.sizeOf k) =
+          ((if q.start.isNone then 8 * q.cur else q.bitpos) + wv.toNat - 1) / (8 * s.dm.sizeOf k) <;>
+      by_cases hw0 : wv.toNat = 0 <;>
+      rcases hst : q.start with _ | st <;>
+      rcases y with _ | x <;>
+      simp only [hst, Option.isNone_none, Option.isNone_some, ↓reduceIte, Bool.false_eq_true] at hcr <;>
+      simp only [hst, hw0, hcr, Option.isNone_none, Option.isNone_some, Option.getD_none, Option.getD_some,
+        beq_self_eq_true, beq_iff_eq, ↓reduceIte, Bool.false_eq_true, bne_self_eq_false, bne_iff_ne, ne_eq,
+        not_false_eq_true, not_true_eq_false, hnm] at h7 hq1 <;>
+      first
+      | (have := (hy _ rfl).1; omega)
+      | (simp only [StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq,
+            Option.some.injEq] at h7 hq1
+         obtain ⟨rfl, rfl⟩ := h7
+         subst hq1
+         simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h6 hf
+         obtain ⟨rfl, rfl⟩ := h6
+         obtain ⟨rfl, rfl⟩ := hf
+         refine ⟨_, rfl, _, _, mapM_snoc _ hpm hxm, hq', ?_, ?_⟩
+         · simp [List.filterMap_append, LMem.name?]
+         · simp [plainsOf_snoc_bits, hS0d, hS0t, hS0f])
+  obtain ⟨pms, q, hpm, hq, rfl, rfl⟩ := this
+  rw [hm] at hpm
+  cases hpm
+  rw [hp] at hq
+  cases hq
+  dsimp only at he
+  have hne : (List.filterMap LMem.name? ms).reverse.isEmpty = false := by
+    cases h : (List.filterMap LMem.name? ms).reverse.isEmpty
+    · rfl
+    · exfalso
+      rcases hst : p.start with _ | st <;> simp only [hst, h, ↓reduceIte] at he
+      · exact absurd he err_bind_ok
+      · split at he <;> exact absurd he err_bind_ok
+  rcases hst : p.start with _ | st
+  · simp only [hst, hne, Bool.false_eq_true, ↓reduceIte, List.append_nil, bind, StateT.bind, get,
+      getThe, MonadStateOf.get, StateT.get, Except.bind, pure, Except.pure] at he
+    have hf : p.final = p.ms := by simp [LPack.final, hst]
+    · rw [← hf, hS0d, hS0t, hdef] at he
+      simp only [set, StateT.set, MonadStateOf.set, StateT.bind, StateT.pure, pure, Except.pure] at he
+      obtain ⟨rfl, rfl⟩ := he
+      exact ⟨rfl, by rw [← hS0d]⟩
+  · by_cases hl : (p.bitpos + 7) / 8 - st > 0
+    · simp only [hst, hl, hne, Bool.false_eq_true, ↓reduceIte, List.append_nil, bind, StateT.bind, get,
+        getThe, MonadStateOf.get, StateT.get, Except.bind, pure, Except.pure] at he
+      have hf : p.final = p.ms ++
+          [({ name := s!".bf{p.runs}", ty := .array (.int .uchar) ((p.bitpos + 7) / 8 - st) } : Member)] := by
+        simp [LPack.final, hst, hl]
+      rw [← hf, hS0d, hS0t, hdef] at he
+      simp only [set, StateT.set, MonadStateOf.set, StateT.bind, StateT.pure, pure, Except.pure] at he
+      obtain ⟨rfl, rfl⟩ := he
+      exact ⟨rfl, by rw [← hS0d]⟩
+    · simp only [hst, hl, hne, Bool.false_eq_true, ↓reduceIte, List.append_nil, bind, StateT.bind, get,
+        getThe, MonadStateOf.get, StateT.get, Except.bind, pure, Except.pure] at he
+      have hf : p.final = p.ms := by simp [LPack.final, hst, hl]
+      rw [← hf, hS0d, hS0t, hdef] at he
+      simp only [set, StateT.set, MonadStateOf.set, StateT.bind, StateT.pure, pure, Except.pure] at he
+      obtain ⟨rfl, rfl⟩ := he
+      exact ⟨rfl, by rw [← hS0d]⟩
+
+
 theorem elabStruct_ok (n : Nat) (u : Bool) (tag : String) (members : List Ast.StructDecl) (s s' : Elab.St) (t : CType)
-  (st : String → Option (CompositeKind × String)) (ms : List (String × CType × Bool))
-  (hm : members.mapM (lmember st) = some ms)
-  (hok : ∀ m ∈ ms, objTy s.tenv m.2.1 = true) {E : TypeEnv}
-  (hdef : TypeEnv.define s.dm s.tenv { kind := if u then .union else .struct, tag := tag, members := coreMembers ms } = some E)
+  (st : String → Option (CompositeKind × String)) (ms : List LMem)
+  (hm : members.mapM (lfield st) = some ms)
+  (hok : ∀ m ∈ ms, lmemOk s.dm s.tenv m = true)
+  (hnd : (ms.filterMap LMem.name?).Nodup)
+  {p : LPack} (hp : lpack s.dm s.tenv u {} ms = some p) {E : TypeEnv}
+  (hdef : TypeEnv.define s.dm s.tenv
+    { kind := (if u then .union else .struct), tag := tag, members := p.final, align := p.align } = some E)
   (hpos : ∀ ci ∈ s.tenv, 0 < ci.size) (hs : PSane s.dm)
   (hfl : s.flex = [])
   (f0 : List (String × TagInfo)) (fs0 : List (List (String × TagInfo))) (htg : s.tags = f0 :: fs0)
@@ -355,9 +674,12 @@ theorem elabStruct_ok (n : Nat) (u : Bool) (tag : String) (members : List Ast.St
       tagSrc := (tag, (if u then .union else .struct : CompositeKind), tag, s.unit) :: s.tagSrc
       tagNext := (tag, 1) :: s.tagNext.filter (·.1 != tag)
       tags := ((tag, ({ isEnum := false, kind := if u then .union else .struct, core := tag } : TagInfo)) :: f0) :: fs0
-      memberQuals := memberQs (if u then .union else .struct) tag ms ++ s.memberQuals
+      memberQuals := memberQs (if u then .union else .struct) tag (plainsOf ms) ++ s.memberQuals
       tenv := E
-      composites := s.composites.push { kind := if u then .union else .struct, tag := tag, members := coreMembers ms } } := by
+      composites := s.composites.push
+        { kind := (if u then .union else .struct), tag := tag, members := p.final, align := p.align }
+      bitFields := if p.bfs.isEmpty then s.bitFields
+        else (((if u then .union else .struct : CompositeKind), tag), p.bfs) :: s.bitFields } := by
   have hd : lookupTagHere tag s = .ok (none, s) := by
     simp only [lookupTagHere, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
       StateT.pure, Except.pure, Except.bind]; rw [hhere]
@@ -379,8 +701,8 @@ theorem elabStruct_ok (n : Nat) (u : Bool) (tag : String) (members : List Ast.St
     Except.pure, Except.ok.injEq, Prod.mk.injEq] at hc'
   obtain ⟨rfl, rfl⟩ := hc'
   subst hk
-  obtain ⟨rfl, rfl⟩ := elabStruct_core n u (some tag) members s s' t st ms hm hok hdef hpos hs hfl hc
-    rfl rfl rfl (hT _ rfl) he
+  obtain ⟨rfl, rfl⟩ := elabStruct_coreF n u (some tag) members s s' t st ms hm hok hnd hp hdef hpos hs
+    hfl hc rfl rfl rfl (hT _ rfl) he
   exact ⟨rfl, rfl⟩
 
 /-- The declaration specifiers of a definition of a structure or union
@@ -660,7 +982,8 @@ variable {dm : DataModel}
 
 theorem PEnv.defineTag_some {σ σ1 : PEnv} {k : CompositeKind} {c : String}
     {ms : List (String × CType × Bool)} (h : σ.defineTag dm k c ms = some σ1) :
-    implTag c = false ∧ (∀ m ∈ ms, objTy σ.tags m.2.1 = true ∧ Elab.isRunMember m.1 = false) ∧
+    implTag c = false ∧ (∀ m ∈ ms, objTy σ.tags m.2.1 = true ∧ Elab.isRunMember m.1 = false ∧
+      m.1.startsWith "." = false) ∧
     ∃ E, TypeEnv.define dm σ.tags
         { kind := k, tag := c, members := ms.map fun m => { name := m.1, ty := m.2.1 } } = some E ∧
       σ1 = { σ with tags := E, cq := fun k' tg f =>
@@ -670,7 +993,8 @@ theorem PEnv.defineTag_some {σ σ1 : PEnv} {k : CompositeKind} {c : String}
   · rename_i hc
     simp only [List.all_eq_true, Bool.and_eq_true, Bool.not_eq_true'] at hc
     obtain ⟨E, hE, rfl⟩ := Option.map_eq_some_iff.1 h
-    exact ⟨by simpa using hc.1, hc.2, E, hE, rfl⟩
+    exact ⟨by simpa using hc.1, fun m hm => ⟨(hc.2 m hm).1.1, (hc.2 m hm).1.2, (hc.2 m hm).2⟩,
+      E, hE, rfl⟩
   · cases h
 
 theorem PEnv.defineTag_ext {σ σ1 : PEnv} {k : CompositeKind} {c : String}
@@ -848,7 +1172,7 @@ theorem litemsOk_sizes (hs : PSane dm) :
         rwa [tagsI_bind]
       intro t' ht'
       rcases List.mem_cons.1 ht' with rfl | ht'
-      · exact ldeclOk_size hs ((tagsI_ext σ rest).trans hx) hpos h.1
+      · exact ldeclOk_size hs ((tagsI_ext σ rest).trans hx) hpos h.1.1
       · exact litemsOk_sizes hs hx' hpos h.2 t' (by rwa [blockTys_bind])
     · rename_i x t c e hd
       rw [hd]
@@ -875,7 +1199,7 @@ theorem litemsOk_sizes (hs : PSane dm) :
           rwa [tagsI_bind]
         intro t' ht'
         rcases List.mem_cons.1 ht' with rfl | ht'
-        · exact ldeclOk_size hs ((tagsI_ext σ1 rest).trans hx) hpos h.1
+        · exact ldeclOk_size hs ((tagsI_ext σ1 rest).trans hx) hpos h.1.1
         · exact litemsOk_sizes hs hx' hpos h.2 t' (by rwa [blockTys_bind])
       · rename_i σ1 x t c e h1
         rw [h1] at hx ⊢
@@ -896,7 +1220,8 @@ theorem TyAg.define (hs : PSane dm) {σ σ1 : PEnv} {s s' : Elab.St} {k : Compos
     (hd : σ.defineTag dm k c ms = some σ1) (ht : s'.tenv = σ1.tags)
     (hq : s'.memberQuals = memberQs k c ms ++ s.memberQuals)
     (hco : s'.composites = s.composites.push { kind := k, tag := c, members := coreMembers ms })
-    (hf : s'.flex = s.flex) (hd' : s'.dm = s.dm) (hn : s'.tagCount = s.tagCount) :
+    (hf : s'.flex = s.flex) (hd' : s'.dm = s.dm) (hn : s'.tagCount = s.tagCount)
+    (hbf : s'.bitFields = s.bitFields) :
     TyAg σ1 s' := by
   obtain ⟨himpl, hms, E, hE, rfl⟩ := PEnv.defineTag_some hd
   have hx : TExt σ.tags E := define_ext hE
@@ -941,7 +1266,8 @@ theorem TyAg.define (hs : PSane dm) {σ σ1 : PEnv} {s s' : Elab.St} {k : Compos
   have htag : ci.decl.tag = c := by rw [hci]
   have hcomplete : ∀ ci' ∈ σ.tags, ∀ m ∈ ci'.decl.members, (sizeAlign dm σ.tags m.ty).isSome = true := by
     have := h.complete; rwa [← hdm]
-  refine ⟨ht, fun c' hc => ?_, fun c' hc m hm' => ?_, hf.trans h.flex, fun k' tg f => ?_,
+  refine ⟨ht, fun c' hc => ?_, fun c' hc m hm' => ?_, hbf.trans h.bits,
+    fun k' tg f hf' b hb m hm' => ?_, fun k' tg hb => ?_, hf.trans h.flex, fun k' tg f => ?_,
     fun tg c' hc => ?_, by rw [hn, h.cnt], ?_, fun d hd2 => ?_, fun c' hc m hm' => ?_,
     fun k' tg f hq' => ?_⟩
   · rcases List.mem_cons.1 hc with rfl | hc
@@ -950,8 +1276,26 @@ theorem TyAg.define (hs : PSane dm) {σ σ1 : PEnv} {s s' : Elab.St} {k : Compos
   · rcases List.mem_cons.1 hc with rfl | hc
     · rw [hcm] at hm'
       obtain ⟨m', hm2, rfl⟩ := List.mem_map.1 hm'
-      exact (hms m' hm2).2
-    · exact h.noRun c' hc m hm'
+      simp [isAnonMember, (hms m' hm2).2.2]
+    · exact h.noAnon c' hc m hm'
+  · simp only [TypeEnv.find?, List.find?_cons] at hf'
+    split at hf'
+    · rename_i hkt
+      cases hf'
+      simp only [Bool.and_eq_true, beq_iff_eq, hkind, htag] at hkt
+      obtain ⟨rfl, rfl⟩ := hkt
+      have hf0 : σ.tags.find? k c = none := by simpa using hfind
+      have hnone : (σ.bits.lookup (k, c)).isSome = false := by
+        cases e : (σ.bits.lookup (k, c)).isSome
+        · rfl
+        · have := h.bitsIn _ _ e
+          rw [hf0] at this
+          cases this
+      have hn' : σ.bits.lookup (k, c) = none := by simpa using hnone
+      simp [hn'] at hb
+    · exact h.bitsOk k' tg f hf' b hb m hm'
+  · obtain ⟨ci', hci'⟩ := Option.isSome_iff_exists.1 (h.bitsIn k' tg hb)
+    rw [hx k' tg ci' hci']; rfl
   · simp only
     rw [hq, lookup_append', memberQs_lookup _ _ _ hnd]
     by_cases hkt : k' = k ∧ tg = c

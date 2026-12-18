@@ -29,38 +29,43 @@ theorem bind_ids_self {σ : PEnv} {x : String} {d : PDen} : (σ.bind x d).ids x 
 /-! ## Definitions of structure and union types -/
 
 theorem defTag_some {σ σ1 : PEnv} {k : CompositeKind} {tag : String}
-    {ms : List (String × CType × Bool)} (h : σ.defTag dm k tag ms = some σ1) :
+    {ms : List LMem} (h : σ.defTag dm k tag ms = some σ1) :
     σ.stags tag = none ∧ implTag tag = false ∧ tag.toList.contains '.' = false ∧
-    (∀ m ∈ ms, objTy σ.tags m.2.1 = true ∧ Elab.isRunMember m.1 = false) ∧
-    ∃ E, TypeEnv.define dm σ.tags
-        { kind := k, tag := tag, members := ms.map fun m => { name := m.1, ty := m.2.1 } } =
+    (∀ m ∈ ms, lmemOk dm σ.tags m = true) ∧ (ms.filterMap LMem.name?).Nodup ∧
+    ∃ p E, lpack dm σ.tags (k == .union) {} ms = some p ∧
+      TypeEnv.define dm σ.tags { kind := k, tag := tag, members := p.final, align := p.align } =
         some E ∧
       σ1 = { σ with
         tags := E
         stags := fun y => if y = tag then some (k, tag) else σ.stags y
         cq := fun k' tg f =>
-          if k' = k ∧ tg = tag then ((ms.lookup f).map (·.2)).getD false else σ.cq k' tg f } := by
+          if k' = k ∧ tg = tag then (((plainsOf ms).lookup f).map (·.2)).getD false
+          else σ.cq k' tg f
+        bits := if p.bfs.isEmpty then σ.bits else ((k, tag), p.bfs) :: σ.bits } := by
   unfold PEnv.defTag at h
   split at h
   · rename_i hc
     simp only [Bool.and_eq_true, Option.isNone_iff_eq_none, List.all_eq_true,
-      Bool.not_eq_true'] at hc
-    obtain ⟨E, hE, rfl⟩ := Option.map_eq_some_iff.1 h
-    exact ⟨hc.1.1.1, hc.1.1.2, hc.1.2, hc.2, E, hE, rfl⟩
+      Bool.not_eq_true', decide_eq_true_eq] at hc
+    split at h
+    · rename_i p hp
+      obtain ⟨E, hE, rfl⟩ := Option.map_eq_some_iff.1 h
+      exact ⟨hc.1.1.1.1, hc.1.1.1.2, hc.1.1.2, hc.1.2, hc.2, p, E, hp, hE, rfl⟩
+    · cases h
   · cases h
 
 /-- A definition of a structure or union type declares no identifier
 (§6.7.2.3p6). -/
 theorem defTag_ids {σ σ1 : PEnv} {k : CompositeKind} {tag : String}
-    {ms : List (String × CType × Bool)} (h : σ.defTag dm k tag ms = some σ1) :
+    {ms : List LMem} (h : σ.defTag dm k tag ms = some σ1) :
     σ1.ids = σ.ids ∧ σ1.ret = σ.ret ∧ σ1.call = σ.call := by
-  obtain ⟨_, _, _, _, E, _, rfl⟩ := defTag_some h
+  obtain ⟨_, _, _, _, _, _, E, _, _, rfl⟩ := defTag_some h
   exact ⟨rfl, rfl, rfl⟩
 
 theorem ltagDecl_some {σ σ1 : PEnv} {dcl : Ast.Decl}
     {r : Option (String × CType × Bool × Option Ast.Init)} (h : ltagDecl dm σ dcl = some (σ1, r)) :
     ∃ u tag members ms ds, dcl = .decl [.su u (some tag) members] ds ∧
-      members.mapM (lmember σ.stags) = some ms ∧
+      members.mapM (lfield σ.stags) = some ms ∧
       σ.defTag dm (if u then .union else .struct) tag ms = some σ1 ∧
       ((ds = [] ∧ r = none) ∨
         (ds ≠ [] ∧ ∃ r', r = some r' ∧ ldecl dm σ1.stags (.decl [.suRef u tag] ds) = some r')) := by

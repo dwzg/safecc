@@ -9,6 +9,7 @@ import safecc.Front.Sem.ElabPEff
 import safecc.Front.Sem.ElabIce
 import safecc.Front.Sem.ElabPStmt
 import safecc.Front.Sem.ElabLStmt
+import safecc.Front.Sem.ElabTag
 import safecc.Front.Sem.Fun
 import safecc.Front.Parse
 import safecc.Front.Elab.Link
@@ -2240,5 +2241,112 @@ int main(void) { struct P q = {5}; { struct P; struct P { int x; int y; } p = {1
 -- a `for` declaration of an object of a structure type defined in the body
 #guard coreRun "int main(void) { int r = 0; for (int i = 0; i < 2; i = i + 1) { union U { int x; } u = {i};
   r = r + u.x + 1; } return r; }" == some 3
+
+/-! ## Structures with bit-fields (§6.7.2.1p9–p12) -/
+
+/-- The members and alignment of the core type the elaborator gives the
+first structure type of a source text. -/
+def coreLayout (src : String) : Option (List (String × CType) × Nat) :=
+  match Id.run (safecc.Front.parseFile Target.rv64 (fun _ => (none : Option String)) "main.c"
+      (src ++ "\n")) with
+  | .ok tu => match Elab.elabUnit Target.rv64.dataModel tu with
+    | .ok (p, _) => p.composites.head?.map fun cd => (cd.members.map fun m => (m.name, m.ty), cd.align)
+    | .error _ => none
+  | .error _ => none
+
+/-- The surface layout (`lpack`) of the members `ms` of a structure: the
+members and alignment of its core type, and the bit-fields. -/
+def surfLayout (ms : List LMem) :
+    Option (List (String × CType) × Nat × List (String × String × Nat × Nat)) :=
+  (lpack Target.rv64.dataModel [] false {} ms).map fun p =>
+    (p.final.map fun m => (m.name, m.ty), p.align, p.bfs.map fun b => (b.name, b.run, b.bit, b.width))
+
+-- the psABI's layout: bit-fields share a storage unit while they fit
+-- in one of their declared type, and the structure is aligned as it
+#guard surfLayout [.bits (some "a") .uint 3, .bits (some "b") .uint 5, .plain "c" (.int .int) false]
+  == some ([(".bf0", .array (.int .uchar) 1), ("c", .int .int)], 4,
+    [("a", ".bf0", 0, 3), ("b", ".bf0", 3, 5)])
+#guard coreLayout "struct S { unsigned a : 3; unsigned b : 5; int c; }; struct S g;
+  int main(void) { return 0; }" == some ([(".bf0", .array (.int .uchar) 1), ("c", .int .int)], 4)
+-- a bit-field that would cross a unit starts the next; `: 0` ends the unit
+#guard surfLayout [.plain "x" (.int .char) false, .bits (some "a") .uint 30, .bits none .int 0,
+    .bits (some "f") .bool 1, .bits none .uint 3, .bits (some "b") .int 31]
+  == some ([("x", .int .char), (".bf0", .array (.int .uchar) 15)], 4,
+    [("a", ".bf0", 24, 30), ("f", ".bf0", 56, 1), ("b", ".bf0", 88, 31)])
+#guard coreLayout "struct S { char x; unsigned a : 30; int : 0; _Bool f : 1; unsigned : 3;
+  int b : 31; }; struct S g; int main(void) { return 0; }"
+  == some ([("x", .int .char), (".bf0", .array (.int .uchar) 15)], 4)
+-- no union has a bit-field in the fragment
+#guard (lpack Target.rv64.dataModel [] true {} [.bits (some "a") .uint 3]).isNone
+-- structure types with bit-fields are of the fragment, and objects of
+-- them with static storage duration, whose ordinary members a program
+-- may use
+#guard lunitOf "struct S { unsigned a : 3; }; int main(void) { return 0; }" == some ["main"]
+#guard lunitOf "struct S { unsigned a : 3; }; struct S s; int main(void) { return 0; }"
+  == some ["main"]
+#guard lunitOf "struct S { unsigned a : 3; unsigned b : 5; int c; }; struct S g;
+  int main(void) { g.c = 4; return g.c; }" == some ["main"]
+#guard coreRun "struct S { unsigned a : 3; unsigned b : 5; int c; }; struct S g;
+  int main(void) { g.c = 4; return g.c; }" == some 4
+#guard lunitOf "struct S { char x; unsigned a : 3; int c; }; struct S g;
+  int main(void) { struct S *p = &g; p->c = 4; return p->c + p->x; }" == some ["main"]
+#guard lunitOf "struct S { unsigned a : 3; int c; }; struct S g;
+  int main(void) { struct S h = g; return h.c; }" == some ["main"]
+-- not yet of the fragment: the bit-fields themselves in expressions, an
+-- automatic object without an initializer (the elaborator zeroes its
+-- bit-fields), initializer lists
+#guard lunitOf "struct S { char x; unsigned a : 3; int c; }; struct S g;
+  int main(void) { return g.a; }" == none
+#guard lunitOf "struct S { unsigned a : 3; }; int main(void) { struct S s; return 0; }" == none
+-- not yet of the fragment: a structure type with bit-fields defined in a
+-- block (§6.2.1p4)
+#guard lunitOf "int main(void) { struct S { unsigned a : 3; int c; } s = {1, 2}; return s.c; }"
+  == none
+#guard lunitOf "int main(void) { struct S { unsigned a : 3; int c; }; return 0; }" == none
+-- but block-scope structure types without them are
+#guard lunitOf "int main(void) { struct S { int c; }; return 0; }" == some ["main"]
+#guard lunitOf "struct S { unsigned a : 3; int b; }; int main(void) { struct S s = {1, 2};
+  return 0; }" == none
+-- not C, or not of the fragment: a width greater than that of the type
+-- (§6.7.2.1p4), a named bit-field of width 0 (§6.7.2.1p4), a type other
+-- than `_Bool`, `int` and `unsigned int` (§6.7.2.1p5), two members of a
+-- name (§6.7.2.1p2 via §6.2.3p1), a union with a bit-field
+#guard lunitOf "struct S { unsigned a : 33; }; int main(void) { return 0; }" == none
+#guard lunitOf "struct S { unsigned a : 0; }; int main(void) { return 0; }" == none
+#guard lunitOf "struct S { long a : 3; }; int main(void) { return 0; }" == none
+#guard lunitOf "struct S { unsigned a : 3; int a; }; int main(void) { return 0; }" == none
+#guard lunitOf "union U { unsigned a : 3; int b; }; int main(void) { return 0; }" == none
+-- the core program reads and stores bit-fields (§6.7.2.1p10, §6.3.1.3p3)
+#guard coreRun "struct S { unsigned a : 3; int b : 4; }; struct S s;
+  int main(void) { s.a = 5; s.b = -3; return s.a + s.b; }" == some 2
+#guard coreRun "struct S { unsigned a : 3; int b : 4; int c; };
+  int main(void) { struct S s; s.a = 9; s.b = 7; s.b++; s.c = 2; return s.a + s.b + s.c; }"
+  == some (-5)
+
+/-- The theorem applies: the elaborator gives a structure type with
+bit-fields the surface layout (`lpack`), with its bit-fields. -/
+example (n : Nat) (u : Bool) (tag : String) (members : List Ast.StructDecl) (s s' : Elab.St)
+    (t : CType) (stags : String → Option (CompositeKind × String)) (ms : List LMem) (p : LPack)
+    (E : TypeEnv) (hm : members.mapM (lfield stags) = some ms)
+    (hok : ∀ m ∈ ms, lmemOk s.dm s.tenv m = true) (hnd : (ms.filterMap LMem.name?).Nodup)
+    (hp : lpack s.dm s.tenv u {} ms = some p)
+    (hdef : TypeEnv.define s.dm s.tenv
+      (CompositeDef.mk (if u then .union else .struct) tag p.final p.align) = some E)
+    (hpos : ∀ ci ∈ s.tenv, 0 < ci.size) (hs : PSane s.dm) (hfl : s.flex = [])
+    (f0 : List (String × Elab.TagInfo)) (fs0 : List (List (String × Elab.TagInfo)))
+    (htg : s.tags = f0 :: fs0)
+    (hT : ∀ (s1 : Elab.St), s1.tags =
+      ((tag, Elab.TagInfo.mk false (if u then .union else .struct) tag) :: f0) :: fs0 →
+      TagsOk stags s1)
+    (hhere : s.tags.head?.bind (·.lookup tag) = none) (hfile : s.ids.length ≤ 1)
+    (hct : tag ∉ s.coreTags)
+    (hnx : s.tagNext.lookup tag = none)
+    (he : Elab.elabStruct (n + 1) u (some tag) members s = .ok (t, s')) :
+    t = .composite (if u then .union else .struct) tag ∧
+      s'.bitFields = if p.bfs.isEmpty then s.bitFields
+        else (((if u then .union else .struct), tag), p.bfs) :: s.bitFields := by
+  obtain ⟨rfl, rfl⟩ := elabStruct_ok n u tag members s s' t stags ms hm hok hnd hp hdef hpos hs hfl
+    f0 fs0 htg hT hhere hfile hct hnx he
+  exact ⟨rfl, rfl⟩
 
 end SemTests

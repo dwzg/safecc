@@ -67,7 +67,37 @@ theorem laggOk_mem {E : TypeEnv} {n : Nat} {k : CompositeKind} {tag : String} {c
     ci.decl.members ≠ [] ∧ ∀ m ∈ ci.decl.members, laggOk dm E n m.ty = true := by
   simp only [laggOk, hci, Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff,
     List.all_eq_true] at h
-  exact h.1
+  exact ⟨h.1.1, fun m hm => (h.1.2 m hm).2⟩
+
+/-- The structures and unions of `laggOk` have no bit-fields: no member
+the elaborator gives them (§6.7.2.1p9). -/
+theorem laggOk_runs {E : TypeEnv} {n : Nat} {t : CType} (h : laggOk dm E (n + 1) t = true) :
+    ∀ k tag ci, t = .composite k tag → E.find? k tag = some ci →
+      ∀ m ∈ ci.decl.members, isRunMember m.name = false := by
+  rintro k tag ci rfl hci m hm
+  simp only [laggOk, hci, Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true] at h
+  exact (h.1.2 m hm).1
+
+/-- An object of a type of `laggOk` has no bit-fields. -/
+theorem laggOk_lnoBits {E : TypeEnv} : ∀ {n m : Nat} {t : CType}, laggOk dm E n t = true →
+    lnoBits E m t = true
+  | 0, _, _, h => by simp [laggOk] at h
+  | _ + 1, 0, t, _ => by cases t <;> rfl
+  | n + 1, m + 1, .array t len, h => by
+    simp only [laggOk, Bool.and_eq_true] at h
+    simp only [lnoBits]
+    exact laggOk_lnoBits h.2
+  | n + 1, m + 1, .composite k tag, h => by
+    simp only [laggOk] at h
+    simp only [lnoBits]
+    split at h
+    · rename_i ci hci
+      simp only [Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true] at h
+      simp only [List.all_eq_true, Bool.and_eq_true, Bool.not_eq_true']
+      exact fun x hx => ⟨(h.1.2 x hx).1, laggOk_lnoBits (h.1.2 x hx).2⟩
+    · cases h
+  | _ + 1, _ + 1, .int _, _ | _ + 1, _ + 1, .pointer .., _ | _ + 1, _ + 1, .void, _
+  | _ + 1, _ + 1, .float _, _ | _ + 1, _ + 1, .function .., _ => rfl
 
 /-- The members of a union of `laggOk`: distinct names, each at an offset
 (§6.7.2.1p16). -/
@@ -93,33 +123,9 @@ theorem laggOk_mono {E : TypeEnv} : ∀ {n : Nat} {t : CType}, laggOk dm E n t =
     split at h
     · rename_i ci hci
       simp only [Bool.and_eq_true, List.all_eq_true] at h ⊢
-      exact ⟨⟨h.1.1, fun m hm => laggOk_mono (h.1.2 m hm)⟩, h.2⟩
+      exact ⟨⟨h.1.1, fun m hm => ⟨(h.1.2 m hm).1, laggOk_mono (h.1.2 m hm).2⟩⟩, h.2⟩
     · cases h
   | n + 1, .void, h | n + 1, .float _, h | n + 1, .function .., h => by simp [laggOk] at h
-
-/-- The structures and unions have no bit-fields: no object has. -/
-theorem hasBitFields_noRun {s : Elab.St}
-    (hrun : ∀ ci ∈ s.tenv, ∀ m ∈ ci.decl.members, isRunMember m.name = false) :
-    ∀ (n : Nat) (t : CType), hasBitFields s n t = false
-  | 0, _ => by simp [hasBitFields]
-  | n + 1, .array t _ => by simp only [hasBitFields]; exact hasBitFields_noRun hrun n t
-  | n + 1, .composite k tag => by
-    simp only [hasBitFields]
-    split
-    · rename_i ci hci
-      rw [List.any_eq_false]
-      intro m hm
-      simp [hrun ci (List.mem_of_find?_eq_some hci) m hm, hasBitFields_noRun hrun n m.ty]
-    · rfl
-  | n + 1, .int _ | n + 1, .void | n + 1, .float _ | n + 1, .pointer .. | n + 1, .function .. => by
-    simp [hasBitFields]
-
-theorem bitZero_noRun {s : Elab.St}
-    (hrun : ∀ ci ∈ s.tenv, ∀ m ∈ ci.decl.members, isRunMember m.name = false) (t : CType)
-    (lv : Expr) : bitZero fuel t lv s = .ok ([], s) := by
-  rw [show fuel = 99999 + 1 from rfl, bitZero]
-  simp [hasBitFields_noRun hrun, get, getThe, MonadStateOf.get, StateT.get, bind,
-    StateT.bind, Except.bind, pure, StateT.pure, Except.pure]
 
 /-- The members of a structure or union without bit-fields, as the
 source has them (§6.7.2.1p12): each member, with its number and offset. -/
@@ -382,7 +388,8 @@ theorem Leaves.scalars {lv0 : Expr} {s s' : Elab.St} {ls : List Leaf} {sls : Lis
 initializer list: that of the surface semantics, but for a union, which
 takes one initializer whatever the number (§6.7.9p17). -/
 theorem fieldCount_ok {t : CType} {s s' : Elab.St} {c : Nat}
-    (hrun : ∀ ci ∈ s.tenv, ∀ m ∈ ci.decl.members, isRunMember m.name = false)
+    (hrun : ∀ k tag ci, t = .composite k tag → s.tenv.find? k tag = some ci →
+      ∀ m ∈ ci.decl.members, isRunMember m.name = false)
     (hlay : ∀ tag ci, s.tenv.find? .struct tag = some ci →
       ci.offsets.length = ci.decl.members.length)
     (h : fieldCount t s = .ok (c, s')) :
@@ -396,7 +403,7 @@ theorem fieldCount_ok {t : CType} {s s' : Elab.St} {c : Nat}
       rw [hci] at h
       exact absurd h err_ok
     · simp only [fieldCount, get, getThe, MonadStateOf.get, StateT.get, bind, StateT.bind,
-        Except.bind, pure, Except.pure, fields_noRun hci (hrun ci (List.mem_of_find?_eq_some hci)),
+        Except.bind, pure, Except.pure, fields_noRun hci (hrun k tag ci rfl hci),
         StateT.pure, Except.ok.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
       refine ⟨rfl, ?_⟩
@@ -440,7 +447,8 @@ of a structure or union without bit-fields, of the number `i` in the
 core type. -/
 theorem fieldObject_ok {t : CType} {off : Nat} {lv : Expr} {i : Nat} {s s' : Elab.St}
     {r : Nat × CType × Expr × Option (Nat × Nat) × Nat}
-    (hrun : ∀ ci ∈ s.tenv, ∀ m ∈ ci.decl.members, isRunMember m.name = false)
+    (hrun : ∀ k tag ci, t = .composite k tag → s.tenv.find? k tag = some ci →
+      ∀ m ∈ ci.decl.members, isRunMember m.name = false)
     (h : fieldObject t off lv i s = .ok (r, s')) :
     s' = s ∧ ((∃ elem len, t = .array elem len ∧
         r = (off + i * szOf s.dm s.tenv elem, elem, elemLv s.dm elem lv i, none, i)) ∨
@@ -467,7 +475,7 @@ theorem fieldObject_ok {t : CType} {off : Nat} {lv : Expr} {i : Nat} {s s' : Ela
       exact absurd h err_ok
     · simp only [fieldObject, get, getThe, MonadStateOf.get, StateT.get, bind, StateT.bind,
         Except.bind, pure, Except.pure] at h
-      rw [fields_noRun hci (hrun ci (List.mem_of_find?_eq_some hci))] at h
+      rw [fields_noRun hci (hrun k tag ci rfl hci)] at h
       dsimp only at h
       rw [plain_get] at h
       rcases h1 : ci.decl.members[i]? with _ | m <;> rcases h2 : ci.offsets[i]? with _ | o <;>
@@ -916,8 +924,9 @@ theorem sub_ok (hs : PSane dm) (hc : ctx.dm = dm) {lv0 lv : Expr} {path : List L
     s2 = s ∧ ∃ soff sty slv spath, q = (soff, sty, slv, none, j) ∧
       lsub dm σ.tags t off path j = some (soff, sty, spath) ∧
       LvAt dm σ ctx env lv0 slv spath ∧ laggOk dm σ.tags N sty = true := by
-  have hrun : ∀ ci ∈ s.tenv, ∀ m ∈ ci.decl.members, isRunMember m.name = false := by
-    rw [ha.tenv]; exact ha.noRun
+  have hrun : ∀ k tag ci, t = .composite k tag → s.tenv.find? k tag = some ci →
+      ∀ m ∈ ci.decl.members, isRunMember m.name = false := by
+    rw [ha.tenv]; exact laggOk_runs hag
   obtain ⟨rfl, hq⟩ := fieldObject_ok hrun hF
   refine ⟨rfl, ?_⟩
   rcases hq with ⟨elem, len, rfl, rfl⟩ | ⟨k, tag, ci, m, o, rfl, hci, h1, h2, rfl⟩
@@ -1131,7 +1140,7 @@ theorem initItemsC_succ (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {n : Nat
           simp only [Prod.mk.injEq] at he
           obtain ⟨rfl, rfl⟩ := he
           have hci' : s.tenv.find? .struct tag = some ci := by rw [ha.tenv]; exact hci
-          have hrun := ha.noRun ci (List.mem_of_find?_eq_some hci)
+          have hrun := laggOk_runs hag _ _ ci rfl hci
           obtain ⟨hlen, -, -⟩ := ha.lay tag ci hci
           have hfs := fields_noRun hci' hrun
           have hnm := fields_names hci' hrun hlen hfs
@@ -1167,7 +1176,7 @@ theorem initItemsC_succ (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {n : Nat
           simp only [Prod.mk.injEq] at he
           obtain ⟨rfl, rfl⟩ := he
           have hci' : s.tenv.find? .union tag = some ci := by rw [ha.tenv]; exact hci
-          have hrun := ha.noRun ci (List.mem_of_find?_eq_some hci)
+          have hrun := laggOk_runs hag _ _ ci rfl hci
           obtain ⟨hlen, -⟩ := laggOk_union hag hci
           have hfs := fields_noRun hci' hrun
           have hnm := fields_names hci' hrun hlen hfs
@@ -1437,8 +1446,9 @@ theorem initListC_succ {lv0 : Expr} {n : Nat} (ihI : InitItemsC dm σ ctx env lv
   rw [initList.eq_def] at h
   dsimp only at h
   obtain ⟨c', s1, hFC, h⟩ := bind_ok' h
-  have hrun : ∀ ci ∈ s.tenv, ∀ m ∈ ci.decl.members, isRunMember m.name = false := by
-    rw [ha.tenv]; exact ha.noRun
+  have hrun : ∀ k tag ci, t = .composite k tag → s.tenv.find? k tag = some ci →
+      ∀ m ∈ ci.decl.members, isRunMember m.name = false := by
+    rw [ha.tenv]; exact laggOk_runs hag
   have hlay : ∀ tag ci, s.tenv.find? .struct tag = some ci →
       ci.offsets.length = ci.decl.members.length := fun tag ci hci => by
     rw [ha.tenv] at hci; exact (ha.lay tag ci hci).1
@@ -1915,9 +1925,7 @@ theorem autoStores_gen (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {N : Nat}
   rcases hagg with ⟨e, len, rfl⟩ | ⟨k, tag, rfl⟩ <;>
     simp only [hct, hw, Bool.not_false, Bool.and_true, ↓reduceIte] at h
   all_goals
-    have hrun : ∀ ci ∈ s1.tenv, ∀ m ∈ ci.decl.members, isRunMember m.name = false := by
-      rw [ha.tenv]; exact ha.noRun
-    rw [bind_of (bitZero_noRun hrun _ lv0)] at h
+    rw [bind_of (bitZero_lnoBits (laggOk_lnoBits hag) ha.tenv lv0)] at h
     rw [bind_of (forIn_eq (leaves.filter fun l => l.pick.isNone) []
       (g := fun l cov => (l.off, szOf dm σ.tags l.ty) :: cov) ?hc)] at h
     case hc =>

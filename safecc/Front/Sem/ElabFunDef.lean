@@ -990,7 +990,7 @@ theorem ParamsRun.pagrees {ctx : Ctx Stmt} {env : C.Env} : ∀ {l : List (String
         used := c :: s.used
         ids := bindIds s.ids x (.var c { ty := t' } false)
         registers := rg } ctx env :=
-      h1.same rfl rfl rfl rfl rfl rfl rfl rfl (fun _ => rfl) rfl rfl rfl
+      h1.same rfl rfl rfl rfl rfl rfl rfl rfl (fun _ => rfl) rfl rfl rfl rfl
     show PAgrees dm (bindParams (σ.bind x (.obj t' false q)) l qs) s' ctx env
     exact ParamsRun.pagrees h h2 hp
   | (_, _) :: _, _, (_, _) :: _, _, _, [], h, _, hp => hp.elim
@@ -1026,6 +1026,12 @@ theorem bindParams_enter (σ : PEnv) (l : List (String × CType)) (qs : List Poi
 theorem bindParams_tags (σ : PEnv) (l : List (String × CType)) (qs : List Pointer) :
     (bindParams σ l qs).tags = σ.tags := by
   rw [← PEnv.withTy_self σ, bindParams_withTy]; rfl
+
+theorem bindParams_bits : ∀ (σ : PEnv) (l : List (String × CType)) (qs : List Pointer),
+    (bindParams σ l qs).bits = σ.bits
+  | _, [], _ => rfl
+  | _, _ :: _, [] => rfl
+  | σ, (x, t) :: l, q :: qs => bindParams_bits (σ.bind x (.obj t false q)) l qs
 
 theorem bindParams_cq (σ : PEnv) (l : List (String × CType)) (qs : List Pointer) :
     (bindParams σ l qs).cq = σ.cq := by
@@ -1125,7 +1131,7 @@ theorem funSt_pagrees {ctx : Ctx Stmt} {σ0 : PEnv} {s0 : Elab.St} {x g : String
   have hb : ∀ y, ({ σ0.bind x (.fn g ret tys) with ret := ret, call := call' } : PEnv).ids y =
       if y = x then some (.fn g ret tys) else σ0.ids y := fun _ => rfl
   refine ⟨ha.dm, ha.guard, fun y t c' p' hy => ?_, fun y v hy => ?_, ha.tenv, ha.ctenv, ha.pos,
-    ha.noRun, ha.noFlex, ha.quals, rfl, fun y t c' p' hy => ?_, List.cons_ne_nil _ _,
+    ha.noAnon, ha.bits, ha.bitsOk, ha.bitsIn, ha.noFlex, ha.quals, rfl, fun y t c' p' hy => ?_, List.cons_ne_nil _ _,
     fun tg k c' h' => ha.stag tg k c' h', ha.lay, fun y g' r ps hy => ?_, fun y g' r ps hy => ?_,
     ha.cnt, ha.comps, ha.impl, ha.complete, ha.qdef⟩
   · rw [hb] at hy

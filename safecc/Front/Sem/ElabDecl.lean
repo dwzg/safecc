@@ -622,31 +622,31 @@ theorem elabDecl_auto {specs : List Ast.Spec} {ptrs : List (List String)} {dd : 
 
 /-! ## Structure and union types -/
 
-/-- Without bit-fields in the structure and union types, no object has
-them (§6.7.2.1p10). -/
-theorem hasBitFields_none {s : Elab.St}
-    (hbf : ∀ ci ∈ s.tenv, ∀ m ∈ ci.decl.members, isRunMember m.name = false) :
-    ∀ (n : Nat) (t : CType), hasBitFields s n t = false
-  | 0, _ => by simp [hasBitFields]
-  | n + 1, .array t _ => by simp only [hasBitFields]; exact hasBitFields_none hbf n t
-  | n + 1, .composite k tag => by
+/-- An object of a type of `lnoBits` has no bit-fields. -/
+theorem hasBitFields_lnoBits {s : Elab.St} :
+    ∀ {n : Nat} {t : CType}, lnoBits s.tenv n t = true → hasBitFields s n t = false
+  | 0, _, _ => by simp [hasBitFields]
+  | n + 1, .array t _, h => by
+    simp only [hasBitFields]; simp only [lnoBits] at h; exact hasBitFields_lnoBits h
+  | n + 1, .composite k tag, h => by
     simp only [hasBitFields]
+    simp only [lnoBits] at h
     split
     · rename_i ci hci
+      rw [hci] at h
+      simp only [List.all_eq_true, Bool.and_eq_true, Bool.not_eq_true'] at h
       rw [List.any_eq_false]
       intro m hm
-      simp [hbf ci (List.mem_of_find?_eq_some hci) m hm, hasBitFields_none hbf n]
+      simp [(h m hm).1, hasBitFields_lnoBits (h m hm).2]
     · rfl
-  | n + 1, .int _ | n + 1, .pointer .. | n + 1, .void | n + 1, .float _ | n + 1, .function .. => by
-    simp [hasBitFields]
+  | n + 1, .int _, _ | n + 1, .pointer .., _ | n + 1, .void, _ | n + 1, .float _, _
+  | n + 1, .function .., _ => by simp [hasBitFields]
 
-theorem bitZero_none {E : TypeEnv}
-    (hbf : ∀ ci ∈ E, ∀ m ∈ ci.decl.members, isRunMember m.name = false) {s : Elab.St}
-    (hE : s.tenv = E) (t : CType) (lv : Expr) :
-    bitZero fuel t lv s = .ok ([], s) := by
+theorem bitZero_lnoBits {E : TypeEnv} {t : CType} (h : lnoBits E fuel t = true) {s : Elab.St}
+    (hE : s.tenv = E) (lv : Expr) : bitZero fuel t lv s = .ok ([], s) := by
   subst hE
   rw [show fuel = 99999 + 1 from rfl, bitZero]
-  simp [hasBitFields_none hbf, get, getThe, MonadStateOf.get, StateT.get, bind,
+  simp [hasBitFields_lnoBits h, get, getThe, MonadStateOf.get, StateT.get, bind,
     StateT.bind, Except.bind, pure, StateT.pure, Except.pure]
 
 theorem isComplete_eq (t : CType) (s : Elab.St) :
@@ -672,8 +672,7 @@ theorem elabDecl_base {specs : List Ast.Spec} {ptrs : List (List String)} {dd : 
       s1 = s ∧ info = { ty := { ty := t0, const := c0 } })
     (hq : ptrs.all (·.all (· == "const")) = true) (hl : 2 ≤ s.ids.length)
     (hsz : SizeOk sz s) (hdd : ldirect sz (ptrDecl (t0, c0) ptrs).1 dd = some (x, t))
-    (hot : objTy s.tenv t = true)
-    (hbf : ∀ ci ∈ s.tenv, ∀ m ∈ ci.decl.members, isRunMember m.name = false)
+    (hot : objTy s.tenv t = true) (hbf : lnoBits s.tenv fuel t = true)
     (h : elabDecl (.decl specs [⟨.mk ptrs dd, none⟩]) s = .ok (out, s')) :
     ∃ core, out = [.uninit core t] ∧ core ∉ s.used ∧
       s.isGlobalName core = false ∧
@@ -714,7 +713,7 @@ theorem elabDecl_base {specs : List Ast.Spec} {ptrs : List (List String)} {dd : 
   simp only [bindId, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure, Except.pure,
     Except.ok.injEq, Prod.mk.injEq, hids] at h8
   obtain ⟨-, rfl⟩ := h8
-  simp only [bitZero_none hbf] at h4
+  simp only [bitZero_lnoBits hbf] at h4
   simp only [bind, Except.bind] at h4
   rw [isComplete_eq] at h4
   cases hsa : (sizeAlign s5.dm s5.tenv t).isSome
@@ -1060,7 +1059,7 @@ theorem elabDecl_obj {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env}
     {t : CType}
     {c : Bool}
     {out : List Stmt} (hd : ldecl dm σ.stags d = some (x, t, c, none)) (hot : objTy σ.tags t = true)
-    (hl : 2 ≤ s.ids.length) (h : elabDecl d s = .ok (out, s')) :
+    (hnb : lnoBits σ.tags fuel t = true) (hl : 2 ≤ s.ids.length) (h : elabDecl d s = .ok (out, s')) :
     ∃ core, out = [.uninit core t] ∧ core ∉ s.used ∧ s.isGlobalName core = false ∧
       s' = { s with
         used := core :: s.used
@@ -1073,12 +1072,12 @@ theorem elabDecl_obj {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env}
     rcases lbaseP_cases hb with hb | ⟨-, hp, -, rfl⟩
     rotate_left
     · exact elabDecl_base (fun _ _ _ h1 => elabSpecs_voidC hp h1) hq hl
-        (sizeOk_lsize hs ha.dm) hdd (by rw [ha.tenv]; exact hot) (by rw [ha.tenv]; exact ha.noRun) h
+        (sizeOk_lsize hs ha.dm) hdd (by rw [ha.tenv]; exact hot) (by rw [ha.tenv]; exact hnb) h
     rcases lbase_cases hb with ⟨ks, k, hp, hk, rfl⟩ | ⟨u, tag, k, core, hsu, htg, hk, rfl⟩
     · exact elabDecl_prim hp hk hq hl (sizeOk_lsize hs ha.dm) hdd
         (fun e he => by subst he; simp [objTy] at hot) h
     · exact elabDecl_base (fun _ _ _ h1 => elabSpecs_su hsu (ha.stag _ _ _ htg) rfl hk h1) hq hl
-        (sizeOk_lsize hs ha.dm) hdd (by rw [ha.tenv]; exact hot) (by rw [ha.tenv]; exact ha.noRun) h
+        (sizeOk_lsize hs ha.dm) hdd (by rw [ha.tenv]; exact hot) (by rw [ha.tenv]; exact hnb) h
 
 theorem unbraceAt_scalar {t : CType} {i : Ast.Init} (ht : scalarTy t = true) :
     unbraceAt t i = unbrace i := by
@@ -1302,7 +1301,7 @@ theorem lstmtOk_erase : ∀ (σ : PEnv) (st : Ast.Stmt), lstmtOk dm σ.erase st 
     rw [PEnv.erase_enter]
     split
     · rename_i x t k h
-      rw [ldeclOk_erase, ← pcondOk_erase (σ := σ.enter.erase.bind x (.obj t k default)),
+      rw [ldeclOk_erase, PEnv.erase_tags, ← pcondOk_erase (σ := σ.enter.erase.bind x (.obj t k default)),
         ← peffOk_erase (σ := σ.enter.erase.bind x (.obj t k default)),
         ← lstmtOk_erase (σ.enter.erase.bind x (.obj t k default)) b, PEnv.erase_bind_erase,
         pcondOk_erase, peffOk_erase, lstmtOk_erase (σ.enter.bind x (.obj t k default)) b]
@@ -1327,7 +1326,7 @@ theorem litemsOk_erase : ∀ (σ : PEnv) (items : List Ast.BlockItem),
     simp only [litemsOk, PEnv.erase_stags]
     split
     · rename_i x t c h
-      rw [ldeclOk_erase, ← litemsOk_erase (σ.erase.bind x (.obj t c default)) rest,
+      rw [ldeclOk_erase, PEnv.erase_tags, ← litemsOk_erase (σ.erase.bind x (.obj t c default)) rest,
         PEnv.erase_bind_erase, litemsOk_erase (σ.bind x (.obj t c default)) rest]
     · rename_i x t c e h
       rw [PEnv.erase_tags, ldeclOk_erase,
@@ -1342,7 +1341,7 @@ theorem litemsOk_erase : ∀ (σ : PEnv) (items : List Ast.BlockItem),
       · rfl
       · exact litemsOk_erase σ1 rest
       · simp only [Option.map_some]
-        rw [ldeclOk_erase, ← litemsOk_erase (σ1.erase.bind x (.obj t c default)) rest,
+        rw [ldeclOk_erase, PEnv.erase_tags, ← litemsOk_erase (σ1.erase.bind x (.obj t c default)) rest,
           PEnv.erase_bind_erase, litemsOk_erase (σ1.bind x (.obj t c default)) rest]
       · simp only [Option.map_some]
         rw [PEnv.erase_tags, ldeclOk_erase,
@@ -1363,7 +1362,7 @@ theorem litemsOk_decl {l : Nat} {d : Ast.Decl} {rest : List Ast.BlockItem}
   split at h
   · rename_i x t c hd
     simp only [Bool.and_eq_true] at h
-    exact ⟨x, t, c, none, hd, h.1, h.2⟩
+    exact ⟨x, t, c, none, hd, h.1.1, h.2⟩
   · rename_i x t c e hd
     simp only [Bool.and_eq_true] at h
     exact ⟨x, t, c, _, hd, h.1.1, h.2⟩
