@@ -720,9 +720,11 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      functions with prototypes that are not definitions (forward calls
      and mutual recursion: each declared function is defined in the
      unit, with the same type, §6.2.2p5, §6.2.7p2;
-     `safecc.Front.Sem.ElabProto`), with `int main(void)`,
-     means what its core program computes (`elabUnit_run`,
-     `safecc.Front.Sem.ElabProg`): what `main` returns at some depth of
+     `safecc.Front.Sem.ElabProto`), with `int main(void)` or `int
+     main(int argc, char **argv)` (called with `argc` 0 and `argv`
+     pointing to an array of one null pointer the environment provides,
+     §5.1.2.2.1p2), means what its core program computes (`elabUnit_run`,
+     `safecc.Front.Sem.ElabRun`): what `main` returns at some depth of
      calls (`LProg.Returns`), the core program returns from `main` and
      exits with (§5.1.2.2.3), when its start-up succeeds; the start-up
      gives the memory the invariant asks for (`startProgram_funs`).

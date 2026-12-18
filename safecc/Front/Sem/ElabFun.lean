@@ -185,16 +185,39 @@ theorem fits_retConv_scalar (hs : Sane dm) {rt : CType} (h : scalarTy rt = true)
   · exact dm.convert_inRange _ _ (hs.width _)
   · trivial
 
+/-- The core statement `cs` gives each `return` that ends an execution of
+`st` from its beginning, from a small memory (§6.8.6.4): what a call
+needs of the body of a function (`lcall_coreR`). -/
+def AgreeRet (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (cs : Stmt)
+    (st : Ast.Stmt) : Prop :=
+  ∀ m v m', Small dm ctx m → LRun dm σ m st none (.jump (.ret v) m') →
+    Small dm ctx m' ∧ ∃ f, execStmt ctx env f cs none m = lcoreOut (.jump (.ret v) m')
+
+theorem AgreeL.ret {k : IntKind} {σ : PEnv} {env : C.Env} {cs : Stmt} {st : Ast.Stmt}
+    (h : AgreeL dm σ k ctx env cs st) : AgreeRet dm σ ctx env cs st :=
+  fun _ _ _ hm hr => h.fwdN hm hr rfl
+
+/-- A statement after one that returns is not reached (§6.8.6.4p2): the
+core `cs; s2` returns as `cs` does. -/
+theorem AgreeRet.seq {σ : PEnv} {env : C.Env} {cs : Stmt} {st : Ast.Stmt}
+    (h : AgreeRet dm σ ctx env cs st) (s2 : Stmt) : AgreeRet dm σ ctx env (.seq cs s2) st := by
+  intro m v m' hm hr
+  obtain ⟨hm', f, hf⟩ := h m v m' hm hr
+  refine ⟨hm', f + 1, ?_⟩
+  have e : ∃ o, lcoreOut (.jump (.ret v) m') = .ok (.ret o, m') := by
+    rcases v with _ | ⟨t, w⟩ <;> exact ⟨_, rfl⟩
+  obtain ⟨o, ho⟩ := e
+  rw [ho] at hf ⊢
+  rw [execStmt]
+  simp only [bind, StateT.bind, Except.bind, hf, pure, StateT.pure, Except.pure]
+
 /-- A core function whose body agrees with the body of the function `f`
-computes each call of `f` that returns (`LCall`), for scalar parameters
-and return type (§6.9.1p9, p10, §6.5.2.2p4, p5, §6.8.6.4p3): the value
-is one of the return type, the memory after it is small, and the core
-call gives the value and the memory with enough fuel. The size of each
-parameter fits in `ptrdiff_t` (`hsz`), as the size of an object a
-declaration of the fragment declares does (`ldeclOk`). -/
-theorem lcall_core (hs : PSane dm) (hc : ctx.dm = dm) {P : LProg}
+on the `return`s that end it (`AgreeRet`) computes each call of `f` that
+returns (`LCall`), for scalar parameters and return type; as
+`lcall_core`. -/
+theorem lcall_coreR (hs : PSane dm) (hc : ctx.dm = dm) {P : LProg}
     {call' : String → List SV → Mem → Except Err (SV × Mem)} {f : LFun} {fd : FunDef}
-    {core : Ident} {p : Pointer} {id : AllocId} {k : IntKind}
+    {core : Ident} {p : Pointer} {id : AllocId}
     (hct : ctx.tenv = f.σ.tags) (hpos : ∀ ci ∈ f.σ.tags, 0 < ci.size)
     (hfp : ctx.funPtrs.lookup core = some p) (hpid : p.prov = .alloc id)
     (hf : ctx.funcs.lookup id = some fd)
@@ -205,7 +228,7 @@ theorem lcall_core (hs : PSane dm) (hc : ctx.dm = dm) {P : LProg}
     (hsz : ∀ t ∈ f.tys, (szOf dm f.σ.tags t : Int) ≤ dm.maxValue (pdKind dm))
     (h8 : f.params.length ≤ 8)
     (hbody : ∀ ps : List Pointer, ps.length = f.params.length →
-      AgreeL dm (f.env call' ps) k ctx (benv fd.params ps []) fd.body (.compound f.body)) :
+      AgreeRet dm (f.env call' ps) ctx (benv fd.params ps []) fd.body (.compound f.body)) :
     ∀ m, Small dm ctx m → ∀ vs, FitsAll dm f.tys vs → ∀ v m', LCall dm P call' f vs m v m' →
       Fits dm f.ret v ∧ Small dm ctx m' ∧
         ∃ N, ∀ n, N ≤ n → callFun ctx n (Elab.coreFunType f.ret f.tys false) (.ptr p)
@@ -226,7 +249,7 @@ theorem lcall_core (hs : PSane dm) (hc : ctx.dm = dm) {P : LProg}
   obtain ⟨ids, h1, hk, hl⟩ := allocFold_some hc hct fd.params [] [] _ m1 ps hal'
   have hlf : fd.params.length = f.params.length := by
     rw [← List.length_map (f := (·.2)), hpt]; simp [LFun.tys]
-  obtain ⟨hr, g, hg⟩ := (hbody ps (hl.trans hlf)).fwdN hm2 hrun rfl
+  obtain ⟨hr, g, hg⟩ := hbody ps (hl.trans hlf) m2 _ m3 hm2 hrun
   -- the value returned
   have hrc := hrun.retConvd
   rw [LFun.env_ret] at hrc
@@ -264,5 +287,33 @@ theorem lcall_core (hs : PSane dm) (hc : ctx.dm = dm) {P : LProg}
       MonadStateOf.modifyGet, StateT.modifyGet]
   rw [callFun]
   ev_simp [hent, hexec, hleave]
+
+/-- A core function whose body agrees with the body of the function `f`
+computes each call of `f` that returns (`LCall`), for scalar parameters
+and return type (§6.9.1p9, p10, §6.5.2.2p4, p5, §6.8.6.4p3): the value
+is one of the return type, the memory after it is small, and the core
+call gives the value and the memory with enough fuel. The size of each
+parameter fits in `ptrdiff_t` (`hsz`), as the size of an object a
+declaration of the fragment declares does (`ldeclOk`). -/
+theorem lcall_core (hs : PSane dm) (hc : ctx.dm = dm) {P : LProg}
+    {call' : String → List SV → Mem → Except Err (SV × Mem)} {f : LFun} {fd : FunDef}
+    {core : Ident} {p : Pointer} {id : AllocId} {k : IntKind}
+    (hct : ctx.tenv = f.σ.tags) (hpos : ∀ ci ∈ f.σ.tags, 0 < ci.size)
+    (hfp : ctx.funPtrs.lookup core = some p) (hpid : p.prov = .alloc id)
+    (hf : ctx.funcs.lookup id = some fd)
+    (hframe : ctx.platform.frame fd.name = f.frame) (hroom : ctx.platform.frameRoom = P.room)
+    (hret : fd.ret = f.ret) (hrt : scalarTy f.ret = true)
+    (hpt : fd.params.map (·.2) = f.tys) (hnd : (fd.params.map (·.1)).Nodup)
+    (hty : ∀ t ∈ f.tys, scalarTy t = true ∧ objTy f.σ.tags t = true)
+    (hsz : ∀ t ∈ f.tys, (szOf dm f.σ.tags t : Int) ≤ dm.maxValue (pdKind dm))
+    (h8 : f.params.length ≤ 8)
+    (hbody : ∀ ps : List Pointer, ps.length = f.params.length →
+      AgreeL dm (f.env call' ps) k ctx (benv fd.params ps []) fd.body (.compound f.body)) :
+    ∀ m, Small dm ctx m → ∀ vs, FitsAll dm f.tys vs → ∀ v m', LCall dm P call' f vs m v m' →
+      Fits dm f.ret v ∧ Small dm ctx m' ∧
+        ∃ N, ∀ n, N ≤ n → callFun ctx n (Elab.coreFunType f.ret f.tys false) (.ptr p)
+          (List.zipWith toVal f.tys vs) m = .ok (toVal f.ret v, m') :=
+  lcall_coreR hs hc hct hpos hfp hpid hf hframe hroom hret hrt hpt hnd hty hsz h8
+    fun ps hl => (hbody ps hl).ret
 
 end safecc.Front.Sem
