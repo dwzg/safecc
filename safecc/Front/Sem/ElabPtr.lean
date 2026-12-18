@@ -38,18 +38,21 @@ structure PSane (dm : DataModel) : Prop where
   signed : dm.isSigned (pdKind dm) = true
   long : ∀ x, dm.inRange (pdKind dm) x → dm.inRange .long x
   ptr : 0 < dm.sizeofPointer
+  /-- `size_t` has the size of `unsigned long`, the type through which the
+  core converts an integer to a pointer (`Interp.castVal`). -/
+  size : dm.sizeOf (Elab.sizeKind dm) = dm.sizeofLong
 
 theorem psane_lp64 : PSane DataModel.lp64 :=
   ⟨sane_lp64, by decide, fun x h => by
     have e : pdKind DataModel.lp64 = .long := by decide
-    rwa [e] at h, by decide⟩
+    rwa [e] at h, by decide, by decide⟩
 
 theorem psane_ilp32 : PSane DataModel.ilp32 :=
   ⟨sane_ilp32, by decide, fun x h => by
     have e : pdKind DataModel.ilp32 = .int := by decide
     rw [e] at h
     simpa [DataModel.inRange, DataModel.minValue, DataModel.maxValue, DataModel.isSigned,
-      DataModel.width, DataModel.ilp32, DataModel.sizeOf] using h, by decide⟩
+      DataModel.width, DataModel.ilp32, DataModel.sizeOf] using h, by decide, by decide⟩
 
 /-- The functions of the core program are where its pointers to them say:
 each is an allocation of the memory, at the address of the pointer

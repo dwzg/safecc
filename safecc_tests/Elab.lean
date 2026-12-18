@@ -196,6 +196,23 @@ def body (src : String) : String :=
 #guard rejects (mainOf "return x;") "'x' is not declared (C17 6.5.1p2)"
 #guard rejects (mainOf "const int k = 1; k = 2; return k;") "const-qualified type (C17 6.5.16p2)"
 #guard rejects (mainOf "int *p; p = 5; return 0;") "an integer is converted to the pointer type"
+-- §6.3.2.3p3: a null pointer constant is an integer constant expression
+-- (§6.6p6) with the value 0, or one cast to `void *`. An expression with an
+-- object among its operands is none, even where it is not evaluated and its
+-- value is 0. `offsetof` (§7.19p3), an integer constant expression, is
+-- folded from `(size_t)&((type *)0)->member`, and so is an integer cast from
+-- an address constant with no object (§6.6p10).
+#guard val "int *p = 1 - 1; char *q = (void *)(2 * 0); return (p == 0) + (q == (char)256) + !p;" = "exit 3"
+#guard val "int *p; p = sizeof(int) - 4; return p == (1 ? 0 : 1);" = "exit 1"
+#guard val "int *p = (long)&((struct s { int a, b; } *)0)->a; return !p;" = "exit 1"
+#guard rejects (mainOf "int z = 0; int *p = 1 ? 0 : z; return 0;")
+  "an integer is converted to the pointer type"
+#guard rejects (mainOf "int z = 0; int *p = 0 && z; return 0;")
+  "an integer is converted to the pointer type"
+#guard rejects (mainOf "int z = 0; int *p = (long)(char *)(1 ? 0 : z); return 0;")
+  "an integer is converted to the pointer type"
+#guard val "return (long)&((struct s { int a, b; } *)0)->b + (long)(char *)16 + (_Bool)(char *)2;" = "exit 21"
+#guard val "int z = 0; return (long)(char *)(1 ? 0 : z) + (long)(char *)(z ? 3 : 5);" = "exit 5"
 #guard rejects (mainOf "int i; long *p = &i; return 0;") "are not compatible (C17 6.5.16.1p1)"
 #guard rejects (mainOf "const int k = 1; int *p = &k; return 0;") "discards qualifiers (C17 6.5.16.1p1)"
 #guard rejects (mainOf "void *v = 0; int (*g)(void) = v; return 0;") "are not compatible (C17 6.5.16.1p1)"

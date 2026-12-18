@@ -24,9 +24,22 @@ open safecc.C
 
 variable (dm : DataModel) (σ : PEnv)
 
+/-- Whether a type name is `void` (§6.7.2p2, §6.7.7). -/
+def voidName : Ast.TypeName → Bool
+  | .mk [.prim "void"] (.mk [] .none) => true
+  | _ => false
+
+/-- The operand of the casts to `void` that an expression is, if any
+(§6.5.4p2): a cast to `void` evaluates its operand as a void expression,
+for its side effects, and discards the value (§6.3.2.2p1). -/
+def unvoid : Ast.Expr → Ast.Expr
+  | .cast tn e => if voidName tn then unvoid e else .cast tn e
+  | e => e
+
 /-- The memory after an expression evaluated as a void expression, for
-its side effects (§6.8.3p2), or how its evaluation fails. -/
-def peff (m : Mem) (e : Ast.Expr) : Except Err Mem := (qval dm σ m e).map fun p => p.2.1
+its side effects (§6.8.3p2), or how its evaluation fails. A cast to
+`void` evaluates its operand so (§6.3.2.2p1, `unvoid`). -/
+def peff (m : Mem) (e : Ast.Expr) : Except Err Mem := (qval dm σ m (unvoid e)).map fun p => p.2.1
 
 /-- The value of a controlling expression, compared with 0, and the
 memory after its side effects (§6.8p4). An integer is its own value; a
@@ -56,8 +69,9 @@ def pcondOk (e : Ast.Expr) : Bool :=
   | none => false
 
 /-- Whether an expression of the fragment may be evaluated for its
-side effects. -/
-def peffOk (e : Ast.Expr) : Bool := (qty dm σ e).isSome
+side effects: an expression of the fragment, cast to `void` or not
+(§6.3.2.2p1, §6.5.4p2). -/
+def peffOk (e : Ast.Expr) : Bool := (qty dm σ (unvoid e)).isSome
 
 mutual
 /-- Whether a statement is of the fragment. -/

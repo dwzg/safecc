@@ -118,16 +118,34 @@ theorem condP_some {ce : Expr} {t : CType} {c : Ast.Expr} (ht : isIntPtr t = tru
   | _ => simp [isIntPtr] at ht
 
 theorem stepP_some {ce : Expr} {t : CType} {e : Ast.Expr}
-    (h : QR dm ctx env ce t (fun m => qval dm σ m e)) :
+    (h : QR dm ctx env ce t (fun m => qval dm σ m e)) (hu : unvoid e = e) :
     StepP dm σ ctx env (some ce) (some e) := by
   refine fun m hm m' hx => ?_
-  simp only [stepv, peff] at hx
+  simp only [stepv, peff, hu] at hx
   rcases hq : qval dm σ m e with x | ⟨v, m1, fp⟩ <;> rw [hq] at hx
   · cases hx
   · simp only [Except.map, Except.ok.injEq] at hx
     subst hx
     obtain ⟨-, hsm, N, hN⟩ := h m hm v m1 fp hq
     exact ⟨hsm, N, fun f hf => by simp [cstep, hN f hf, effOf]⟩
+
+/-- A cast to `void` (§6.5.4p2, §6.3.2.2p1): the core evaluates the
+operand, and the conversion to `void` changes nothing. -/
+theorem stepP_void {ce : Expr} {src : CType} {tn : Ast.TypeName} {e : Ast.Expr}
+    (h : StepP dm σ ctx env (some ce) (some e)) (hv : voidName tn = true) :
+    StepP dm σ ctx env (some (.cast src .void ce)) (some (.cast tn e)) := by
+  refine fun m hm m' hx => ?_
+  simp only [stepv, peff, unvoid, hv, ↓reduceIte] at hx
+  obtain ⟨hsm, N, hN⟩ := h m hm m' (by simpa only [stepv, peff] using hx)
+  refine ⟨hsm, N + 1, fun f hf => ?_⟩
+  obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+  have h1 := hN f (by omega)
+  simp only [cstep, effOf] at h1 ⊢
+  rw [evalRv]
+  rcases he : evalRv ctx env f ce m with x | ⟨w, m1⟩ <;> rw [he] at h1
+  · cases h1
+  · cases h1
+    simp [he, bind, StateT.bind, Except.bind, act, castVal, pure, StateT.pure, Except.pure]
 
 /-! ## Statements -/
 
@@ -519,18 +537,113 @@ theorem elabCondP_ok (hs : PSane dm) (hc : ctx.dm = dm) {c : Ast.Expr} {w : Stri
     exact ⟨k, condP_some (by rfl) hr⟩
   | _ => rw [hvt] at hip; cases hip
 
+/-- The type name `void` names `void` (§6.7.2p2, §6.7.7). -/
+theorem elabTypeName_void {n : Nat} {tn : Ast.TypeName} {s s' : Elab.St} {qt : QType}
+    (hv : voidName tn = true) (h : elabTypeName n tn s = .ok (qt, s')) :
+    s' = s ∧ qt.ty = .void := by
+  obtain ⟨specs, ⟨ptrs, d⟩⟩ := tn
+  have e1 : specs = [.prim "void"] ∧ ptrs = [] ∧ d = .none := by
+    unfold voidName at hv
+    split at hv
+    · rename_i h'; cases h'; exact ⟨rfl, rfl, rfl⟩
+    · cases hv
+  obtain ⟨rfl, rfl, rfl⟩ := e1
+  cases n with
+  | zero => rw [elabTypeName] at h; exact absurd h err_ok
+  | succ n =>
+  rw [elabTypeName] at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  rcases h1 : elabSpecs n [.prim "void"] s with _ | ⟨info, s1⟩ <;> simp only [h1] at h
+  · cases h
+  have hsp : s1 = s ∧ info = { ty := { ty := .void } } := by
+    cases n with
+    | zero => rw [elabSpecs] at h1; exact absurd h1 err_ok
+    | succ n =>
+    rw [elabSpecs] at h1
+    simp only [bind, StateT.bind, Except.bind] at h1
+    rw [forIn_yield _ _ specStep] at h1
+    · rw [specStep_fold [.prim "void"] (ks := ["void"]) (c := false) _ _ _ rfl] at h1
+      have ht : (({} : PrimCount).add "void").type = .ok .void := rfl
+      have hz : (({} : PrimCount).add "void").total ≠ 0 := by decide
+      simp [ht, hz, pure, StateT.pure, Except.pure] at h1
+      exact ⟨h1.2.symm, h1.1.symm⟩
+    · intro x hx b s
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
+      subst hx
+      rfl
+  obtain ⟨e1, rfl⟩ := hsp
+  subst s1
+  simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, StateT.bind] at h
+  rcases h2 : elabDeclarator n { ty := .void } (.mk [] .none) s with _ | ⟨di, s2⟩ <;>
+    simp only [h2] at h
+  · cases h
+  obtain ⟨rfl, rfl⟩ := elabDeclarator_none rfl h2
+  simp only [pure, StateT.pure, Except.pure] at h
+  obtain ⟨rfl, rfl⟩ := h
+  exact ⟨rfl, rfl⟩
+
+/-- What the elaborator gives for an expression of the fragment that is
+not a cast to `void`, evaluated for its side effects. -/
+theorem elabEffQ (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {n : Nat}
+    {s s1 s2 : Elab.St} {v0 v : EV} (ha : PAgrees dm σ s ctx env) (hu : unvoid e = e)
+    (hok : peffOk dm σ e = true) (h1 : elabExpr n e s = .ok (v0, s1))
+    (h2 : rval v0 s1 = .ok (v, s2)) :
+    PKeeps s s2 ∧ StepP dm σ ctx env (some v.e) (some e) := by
+  rw [peffOk, hu] at hok
+  obtain ⟨cl, hq⟩ := Option.isSome_iff_exists.1 hok
+  obtain ⟨k, -, -, -, hr⟩ := QRes.rval hs hc ha hq (elab_peff hs hc e _ ha hq h1) h2
+  exact ⟨k, stepP_some hr hu⟩
+
+/-- What the elaborator gives for an expression of the fragment, cast to
+`void` or not (§6.3.2.2p1, §6.5.4p2), evaluated for its side effects. -/
+theorem elabEffV (hs : PSane dm) (hc : ctx.dm = dm) : ∀ (e : Ast.Expr) (n : Nat)
+    {s s1 s2 : Elab.St} {v0 v : EV}, PAgrees dm σ s ctx env → peffOk dm σ e = true →
+    elabExpr n e s = .ok (v0, s1) → rval v0 s1 = .ok (v, s2) →
+    PKeeps s s2 ∧ StepP dm σ ctx env (some v.e) (some e)
+  | .cast tn e, n, s, s1, s2, v0, v, ha, hok, h1, h2 => by
+    by_cases hv : voidName tn = true
+    · have hok' : peffOk dm σ e = true := by simpa [peffOk, unvoid, hv] using hok
+      cases n with
+      | zero => rw [elabExpr] at h1; exact absurd h1 err_ok
+      | succ n =>
+      rw [elabExpr] at h1
+      simp only [bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
+        Except.pure, Except.bind] at h1
+      rcases h0 : elabTypeName n tn s with _ | ⟨qt, s0⟩ <;> simp only [h0, reduceCtorEq] at h1
+      obtain ⟨e0, hqt⟩ := elabTypeName_void hv h0
+      subst s0
+      rcases h3 : elabExpr n e s with _ | ⟨w0, s3⟩ <;> simp only [h3, reduceCtorEq] at h1
+      rcases h4 : rval w0 s3 with _ | ⟨w, s4⟩ <;> simp only [h4, reduceCtorEq] at h1
+      rw [hqt] at h1
+      simp only [] at h1
+      obtain ⟨rfl, rfl⟩ := h1
+      rw [rval_plain rfl rfl, Except.ok.injEq, Prod.mk.injEq] at h2
+      obtain ⟨rfl, rfl⟩ := h2
+      obtain ⟨k, hst⟩ := elabEffV hs hc e n ha hok' h3 h4
+      exact ⟨k, stepP_void hst hv⟩
+    · exact elabEffQ hs hc ha (by simp [unvoid, hv]) hok h1 h2
+  | .const c, _, _, _, _, _, _, ha, hok, h1, h2 | .ident _, _, _, _, _, _, _, ha, hok, h1, h2
+  | .paren _, _, _, _, _, _, _, ha, hok, h1, h2 | .unary .., _, _, _, _, _, _, ha, hok, h1, h2
+  | .index .., _, _, _, _, _, _, ha, hok, h1, h2 | .binary .., _, _, _, _, _, _, ha, hok, h1, h2
+  | .cond .., _, _, _, _, _, _, ha, hok, h1, h2 | .comma .., _, _, _, _, _, _, ha, hok, h1, h2
+  | .member .., _, _, _, _, _, _, ha, hok, h1, h2 | .assign .., _, _, _, _, _, _, ha, hok, h1, h2
+  | .prefix .., _, _, _, _, _, _, ha, hok, h1, h2 | .postfix .., _, _, _, _, _, _, ha, hok, h1, h2
+  | .call .., _, _, _, _, _, _, ha, hok, h1, h2 | .string _, _, _, _, _, _, _, ha, hok, h1, h2
+  | .generic .., _, _, _, _, _, _, ha, hok, h1, h2
+  | .compound .., _, _, _, _, _, _, ha, hok, h1, h2
+  | .sizeofE _, _, _, _, _, _, _, ha, hok, h1, h2 | .sizeofT _, _, _, _, _, _, _, ha, hok, h1, h2
+  | .alignofT _, _, _, _, _, _, _, ha, hok, h1, h2 =>
+    elabEffQ hs hc ha rfl hok h1 h2
+
 theorem elabEffectP_ok (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {s s' : Elab.St}
     {ce : Expr} (ha : PAgrees dm σ s ctx env) (hok : peffOk dm σ e = true)
     (he : elabEffect e s = .ok (ce, s')) :
     PKeeps s s' ∧ StepP dm σ ctx env (some ce) (some e) := by
-  unfold peffOk at hok
-  obtain ⟨cl, hq⟩ := Option.isSome_iff_exists.1 hok
   unfold elabEffect at he
   simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure] at he
   obtain ⟨⟨v0, s1⟩, h1, he⟩ := bind_ok.1 he
   rcases h2 : rval v0 s1 with _ | ⟨v, s2⟩ <;> rw [h2] at he <;> cases he
-  obtain ⟨k, -, -, -, hr⟩ := QRes.rval hs hc ha hq (elab_peff hs hc e _ ha hq h1) h2
-  exact ⟨k, stepP_some hr⟩
+  exact elabEffV hs hc e _ ha hok h1 h2
 
 theorem PAgrees.push {s s' : Elab.St} (h : PAgrees dm σ s ctx env)
     (hi : s'.ids = [] :: s.ids) (hd : s'.dm = s.dm) (hg : s'.guard = s.guard)
