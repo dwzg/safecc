@@ -1647,9 +1647,19 @@ example : ∃ m', LRun dm σp sm.1 (.compound [.decl 1 (.decl [.prim "char"]
 -- `const` objects of structure type, and a pointer to one in an initializer
 #guard lobjsOf "struct P { int x; int y; }; const struct P c = { 1, 2 }; const struct P *pc = &c;
   int main(void) { return pc->y - 2; }" == some [("c", true), ("pc", true)]
--- a type defined after a function is not of the fragment
+-- a type defined after a function is in scope after its definition
+-- (§6.2.1p4, p7), for the declarations and functions after it
 #guard lunitOf "int f(void) { return 0; } struct P { int x; } p = { 1 };
-  int main(void) { return p.x - 1; }" == none
+  int main(void) { return p.x - 1; }" == some ["f", "main"]
+#guard lunitOf "int f(void); struct P { int x; int y; };
+  int g(struct P *q) { return q->y; } struct Q { struct P p; long z; };
+  int main(void) { struct Q v; v.p.y = 2; v.z = 1; return g(&v.p) - 2 + f(); }
+  int f(void) { struct P w; w.x = 0; return w.x; }" == some ["g", "main", "f"]
+-- but not before it: a function defined before the tag does not see it
+#guard lunitOf "int f(void) { struct P v; v.x = 1; return v.x; } struct P { int x; };
+  int main(void) { return f() - 1; }" == none
+#guard lunitOf "int f(struct P *q); struct P { int x; };
+  int main(void) { return 0; }" == none
 -- an initializer of structure type that is an expression is no constant
 -- expression (§6.6p7, §6.7.9p4)
 #guard lobjsOf "struct P { int x; }; struct P p = { 1 }; struct P q = p;

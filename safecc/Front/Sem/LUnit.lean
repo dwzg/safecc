@@ -97,14 +97,6 @@ theorem ltagDecl_ids {σ σ1 : PEnv} {dcl : Ast.Decl}
   obtain ⟨u, tag, members, ms, ds, _, _, h2, _⟩ := ltagDecl_some h
   exact defTag_ids h2
 
-/-- A declaration that defines a structure or union type is no
-declaration of a function or of an object alone. -/
-theorem ltagDecl_others {σ σ1 : PEnv} {dcl : Ast.Decl} {l : Nat}
-    {r : Option (String × CType × Bool × Option Ast.Init)} (h : ltagDecl dm σ dcl = some (σ1, r)) :
-    noTagDefs [.decl l dcl] = false := by
-  obtain ⟨u, tag, members, _, ds, rfl, _⟩ := ltagDecl_some h
-  rfl
-
 /-! ## What `lunit` reads from an external declaration -/
 
 /-- The object a declaration at file scope declares, of the identifier
@@ -128,13 +120,12 @@ variable {frame : String → Nat} {ptrs : String → Pointer}
 
 /-- What `lunit` reads from a declaration at file scope: a declaration of
 a function that is not a definition, of a new identifier or of one
-declared as the same function, after which no structure or union type is
-defined; a declaration of an object (`LObjDecl`); or the definition of a
+declared as the same function; a declaration of an object (`LObjDecl`); or the definition of a
 structure or union type without a declarator. -/
 theorem lunit_decl {σ : PEnv} {l : Nat} {dcl : Ast.Decl} {rest : Ast.TransUnit}
     {fs : List (String × LFun)} {os : List LObj}
     (h : lunit dm frame ptrs σ (.decl l dcl :: rest) = some (fs, os)) :
-    (∃ x ret tys, lprotoOf σ.stags dcl = some (x, ret, tys) ∧ noTagDefs rest = true ∧
+    (∃ x ret tys, lprotoOf σ.stags dcl = some (x, ret, tys) ∧
       ((σ.ids x = none ∧ lunit dm frame ptrs (σ.bind x (.fn x ret tys)) rest = some (fs, os) ∧
           ∃ f, fs.lookup x = some f ∧ f.ret = ret ∧ f.params.map (·.2) = tys) ∨
         ((σ.ids x).isSome = true ∧ ldeclared σ x ret tys = true ∧
@@ -153,26 +144,23 @@ theorem lunit_decl {σ : PEnv} {l : Nat} {dcl : Ast.Decl} {rest : Ast.TransUnit}
   split at h
   · rename_i x ret tys hp
     split at h
-    · rename_i hn
-      split at h
-      · rename_i hx
-        simp only [Option.isNone_iff_eq_none] at hx
-        obtain ⟨r, h1, h2⟩ := Option.bind_eq_some_iff.1 h
+    · rename_i hx
+      simp only [Option.isNone_iff_eq_none] at hx
+      obtain ⟨r, h1, h2⟩ := Option.bind_eq_some_iff.1 h
+      split at h2
+      · rename_i f hf
         split at h2
-        · rename_i f hf
-          split at h2
-          · rename_i hc
-            cases h2
-            exact .inl ⟨x, ret, tys, hp, hn, .inl ⟨hx, h1, f, hf, hc.1, hc.2⟩⟩
-          · cases h2
+        · rename_i hc
+          cases h2
+          exact .inl ⟨x, ret, tys, hp, .inl ⟨hx, h1, f, hf, hc.1, hc.2⟩⟩
         · cases h2
-      · rename_i hx
-        split at h
-        · rename_i hd
-          simp only [Option.isNone_iff_eq_none] at hx
-          exact .inl ⟨x, ret, tys, hp, hn, .inr ⟨Option.isSome_iff_ne_none.2 hx, hd, h⟩⟩
-        · cases h
-    · cases h
+      · cases h2
+    · rename_i hx
+      split at h
+      · rename_i hd
+        simp only [Option.isNone_iff_eq_none] at hx
+        exact .inl ⟨x, ret, tys, hp, .inr ⟨Option.isSome_iff_ne_none.2 hx, hd, h⟩⟩
+      · cases h
   · rename_i hp
     split at h
     · rename_i x t c init hd
@@ -203,7 +191,7 @@ theorem lunit_decl {σ : PEnv} {l : Nat} {dcl : Ast.Decl} {rest : Ast.TransUnit}
 
 /-- What `lunit` reads from a function definition (§6.9.1): a definition
 with a prototype, of a new identifier or of one declared as the same
-function, after which no structure or union type is defined. -/
+function. -/
 theorem lunit_fn {σ : PEnv} {l : Nat} {specs : List Ast.Spec} {d : Ast.Declarator}
     {kr : List Ast.Decl} {body : List Ast.BlockItem} {rest : Ast.TransUnit}
     {fs : List (String × LFun)} {os : List LObj}
@@ -211,7 +199,7 @@ theorem lunit_fn {σ : PEnv} {l : Nat} {specs : List Ast.Spec} {d : Ast.Declarat
     kr = [] ∧ ∃ x ret params fs', lfunDecl σ.stags specs d = some (x, ret, params) ∧
       ((σ.ids x).isNone || ldeclared σ x ret (params.map (·.2))) = true ∧
       lfunOk dm (σ.bind x (.fn x ret (params.map (·.2)))) ret params body = true ∧
-      implName x = false ∧ noTagDefs rest = true ∧
+      implName x = false ∧
       lunit dm frame ptrs (σ.bind x (.fn x ret (params.map (·.2)))) rest = some (fs', os) ∧
       x ∉ fs'.map (·.1) ∧
       fs = (x, LFun.mk (σ.bind x (.fn x ret (params.map (·.2)))) ret params body (frame x)) ::
@@ -232,7 +220,7 @@ theorem lunit_fn {σ : PEnv} {l : Nat} {specs : List Ast.Spec} {d : Ast.Declarat
         · rename_i hx
           simp only [Option.some.injEq, Prod.mk.injEq] at h2
           obtain ⟨rfl, rfl⟩ := h2
-          exact ⟨x, ret, params, r.1, hd, hc.1.1.1, hc.1.1.2, hc.1.2, hc.2, h1, hx, rfl⟩
+          exact ⟨x, ret, params, r.1, hd, hc.1.1, hc.1.2, hc.2, h1, hx, rfl⟩
       · cases h
     · cases h
 
@@ -247,11 +235,11 @@ theorem lunit_names :
     simp only [lunit, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, _⟩ := h; simp
   | .decl _ _ :: rest, _, _, _, h => by
-    rcases lunit_decl h with ⟨_, _, _, _, _, ⟨_, h1, _⟩ | ⟨_, _, h1⟩⟩ |
+    rcases lunit_decl h with ⟨_, _, _, _, ⟨_, h1, _⟩ | ⟨_, _, h1⟩⟩ |
       ⟨_, _, _, _, _, _, _, _, _, _, _, _, h1, rfl⟩ | ⟨_, _, _, _, h1⟩ <;>
     exact lunit_names rest _ _ _ h1
   | .fn .. :: rest, _, _, _, h => by
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, h1, hx, rfl⟩ := lunit_fn h
+    obtain ⟨_, _, _, _, _, _, _, _, _, h1, hx, rfl⟩ := lunit_fn h
     exact List.nodup_cons.2 ⟨hx, lunit_names rest _ _ _ h1⟩
 
 /-- The functions `lunit` reads from a translation unit: each takes the
@@ -264,11 +252,11 @@ theorem lunit_mem :
     simp only [lunit, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, _⟩ := h; simp at hx
   | _, .decl _ _ :: _, _, _, h, x, f, hx => by
-    rcases lunit_decl h with ⟨_, _, _, _, _, ⟨_, h1, _⟩ | ⟨_, _, h1⟩⟩ |
+    rcases lunit_decl h with ⟨_, _, _, _, ⟨_, h1, _⟩ | ⟨_, _, h1⟩⟩ |
       ⟨_, _, _, _, _, _, _, _, _, _, _, _, h1, rfl⟩ | ⟨_, _, _, _, h1⟩ <;>
     exact lunit_mem h1 x f hx
   | _, .fn .. :: _, _, _, h, x, f, hx => by
-    obtain ⟨_, y, _, _, _, _, _, hok, _, _, h1, _, rfl⟩ := lunit_fn h
+    obtain ⟨_, y, _, _, _, _, _, hok, _, h1, _, rfl⟩ := lunit_fn h
     simp only [List.lookup_cons] at hx
     split at hx
     · cases hx
@@ -294,7 +282,7 @@ theorem lunit_objs :
     simp only [lunit, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨_, rfl⟩ := h; simp at ho
   | _, .decl _ _ :: _, _, _, h, o, ho => by
-    rcases lunit_decl h with ⟨_, _, _, _, _, ⟨_, h1, _⟩ | ⟨_, _, h1⟩⟩ |
+    rcases lunit_decl h with ⟨_, _, _, _, ⟨_, h1, _⟩ | ⟨_, _, h1⟩⟩ |
       ⟨σ1, x, t, c, init, os', _, _, hok, hio, hst, _, h1, rfl⟩ | ⟨_, _, _, _, h1⟩
     · exact lunit_objs h1 o ho
     · exact lunit_objs h1 o ho
@@ -307,7 +295,7 @@ theorem lunit_objs :
       · exact lunit_objs h1 o ho
     · exact lunit_objs h1 o ho
   | _, .fn .. :: _, _, _, h, o, ho => by
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, h1, _, rfl⟩ := lunit_fn h
+    obtain ⟨_, _, _, _, _, _, _, _, _, h1, _, rfl⟩ := lunit_fn h
     exact lunit_objs h1 o ho
 
 /-- The objects of a translation unit are declared by no declaration
@@ -319,7 +307,7 @@ theorem lunit_objFresh :
     simp only [lunit, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨_, rfl⟩ := h; simp at ho
   | σ, .decl _ _ :: _, _, _, h, o, ho => by
-    rcases lunit_decl h with ⟨x, _, _, _, _, ⟨_, h1, _⟩ | ⟨_, _, h1⟩⟩ |
+    rcases lunit_decl h with ⟨x, _, _, _, ⟨_, h1, _⟩ | ⟨_, _, h1⟩⟩ |
       ⟨σ1, x, t, c, init, os', hd, hx, _, _, _, _, h1, rfl⟩ | ⟨σ1, _, _, ht, h1⟩
     · have := lunit_objFresh h1 o ho
       by_cases e : o.name = x
@@ -336,7 +324,7 @@ theorem lunit_objFresh :
     · rw [← (ltagDecl_ids ht).1]
       exact lunit_objFresh h1 o ho
   | σ, .fn .. :: _, _, _, h, o, ho => by
-    obtain ⟨_, x, _, _, _, _, _, _, _, _, h1, _, rfl⟩ := lunit_fn h
+    obtain ⟨_, x, _, _, _, _, _, _, _, h1, _, rfl⟩ := lunit_fn h
     have := lunit_objFresh h1 o ho
     by_cases e : o.name = x
     · rw [e, bind_ids_self] at this; cases this
@@ -352,7 +340,7 @@ theorem lunit_funFresh :
     simp only [lunit, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, _⟩ := h; simp at hy
   | σ, .decl _ _ :: _, _, _, h, y, hy => by
-    rcases lunit_decl h with ⟨x, _, _, _, _, ⟨hn, h1, _⟩ | ⟨_, _, h1⟩⟩ |
+    rcases lunit_decl h with ⟨x, _, _, _, ⟨hn, h1, _⟩ | ⟨_, _, h1⟩⟩ |
       ⟨σ1, x, t, c, init, os', hd, hx, _, _, _, _, h1, rfl⟩ | ⟨σ1, _, _, ht, h1⟩
     · have := lunit_funFresh h1 y hy
       by_cases e : y = x
@@ -368,7 +356,7 @@ theorem lunit_funFresh :
     · rw [← (ltagDecl_ids ht).1]
       exact lunit_funFresh h1 y hy
   | σ, .fn .. :: _, _, _, h, y, hy => by
-    obtain ⟨_, x, ret, params, fs', _, hc, _, _, _, h1, _, rfl⟩ := lunit_fn h
+    obtain ⟨_, x, ret, params, fs', _, hc, _, _, h1, _, rfl⟩ := lunit_fn h
     have hx : σ.ids x = none ∨ ∃ r ps, σ.ids x = some (.fn x r ps) := by
       simp only [Bool.or_eq_true] at hc
       rcases hc with hn | hd
@@ -399,11 +387,11 @@ theorem lunit_noImpl :
     simp only [lunit, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, _⟩ := h; simp at hy
   | _, .decl _ _ :: _, _, _, h, y, hy => by
-    rcases lunit_decl h with ⟨_, _, _, _, _, ⟨_, h1, _⟩ | ⟨_, _, h1⟩⟩ |
+    rcases lunit_decl h with ⟨_, _, _, _, ⟨_, h1, _⟩ | ⟨_, _, h1⟩⟩ |
       ⟨_, _, _, _, _, _, _, _, _, _, _, _, h1, rfl⟩ | ⟨_, _, _, _, h1⟩ <;>
     exact lunit_noImpl h1 y hy
   | _, .fn .. :: _, _, _, h, y, hy => by
-    obtain ⟨_, x, _, _, _, _, _, _, hi, _, h1, _, rfl⟩ := lunit_fn h
+    obtain ⟨_, x, _, _, _, _, _, _, hi, h1, _, rfl⟩ := lunit_fn h
     simp only [List.map_cons, List.mem_cons] at hy
     rcases hy with rfl | hy
     · exact hi
@@ -418,7 +406,7 @@ theorem lunit_objImpl :
     simp only [lunit, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨_, rfl⟩ := h; simp at ho
   | _, .decl _ _ :: _, _, _, h, o, ho => by
-    rcases lunit_decl h with ⟨_, _, _, _, _, ⟨_, h1, _⟩ | ⟨_, _, h1⟩⟩ |
+    rcases lunit_decl h with ⟨_, _, _, _, ⟨_, h1, _⟩ | ⟨_, _, h1⟩⟩ |
       ⟨_, _, _, _, _, _, _, _, _, _, _, hi, h1, rfl⟩ | ⟨_, _, _, _, h1⟩
     · exact lunit_objImpl h1 o ho
     · exact lunit_objImpl h1 o ho
@@ -427,7 +415,7 @@ theorem lunit_objImpl :
       · exact lunit_objImpl h1 o ho
     · exact lunit_objImpl h1 o ho
   | _, .fn .. :: _, _, _, h, o, ho => by
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, h1, _, rfl⟩ := lunit_fn h
+    obtain ⟨_, _, _, _, _, _, _, _, _, h1, _, rfl⟩ := lunit_fn h
     exact lunit_objImpl h1 o ho
 
 /-- The objects of a translation unit have distinct identifiers, and no
@@ -440,7 +428,7 @@ theorem lunit_distinct :
     simp only [lunit, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h; simp
   | _, .decl _ _ :: _, _, _, h => by
-    rcases lunit_decl h with ⟨_, _, _, _, _, ⟨_, h1, _⟩ | ⟨_, _, h1⟩⟩ |
+    rcases lunit_decl h with ⟨_, _, _, _, ⟨_, h1, _⟩ | ⟨_, _, h1⟩⟩ |
       ⟨σ1, x, t, c, init, os', _, _, _, _, _, _, h1, rfl⟩ | ⟨_, _, _, _, h1⟩
     · exact lunit_distinct h1
     · exact lunit_distinct h1
@@ -459,7 +447,7 @@ theorem lunit_distinct :
         · exact hd y hy o ho
     · exact lunit_distinct h1
   | _, .fn .. :: _, _, _, h => by
-    obtain ⟨_, x, _, _, _, _, _, _, _, _, h1, _, rfl⟩ := lunit_fn h
+    obtain ⟨_, x, _, _, _, _, _, _, _, h1, _, rfl⟩ := lunit_fn h
     obtain ⟨hn, hd⟩ := lunit_distinct h1
     refine ⟨hn, fun y hy o ho => ?_⟩
     simp only [List.map_cons, List.mem_cons] at hy

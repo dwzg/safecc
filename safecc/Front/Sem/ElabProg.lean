@@ -99,7 +99,7 @@ calls in its body (§6.5.2.2p5, §6.9.1p10). -/
 theorem prog_bodiesOk (hs : PSane dm) (hc : ctx.dm = dm) {frame : String → Nat} {σ : PEnv}
     {ptrs : String → Pointer} {tu : Ast.TransUnit} {fs : List (String × LFun)} {os : List LObj}
     {P : LProg} (hu : lunit dm frame ptrs σ tu = some (fs, os)) {E : TypeEnv}
-    (hft : ∀ g f, fs.lookup g = some f → f.σ.tags = E) (hpos : ∀ ci ∈ E, 0 < ci.size)
+    (hft : ∀ g f, fs.lookup g = some f → TExt f.σ.tags E ∧ ∀ ci ∈ f.σ.tags, 0 < ci.size)
     (hcf : CoreFuns dm ctx fs) (hP : P.funs = fun g => fs.lookup g)
     (hfr : ctx.platform.frame = frame) (hroom : ctx.platform.frameRoom = P.room)
     (htenv : ctx.tenv = E) (call' : String → List SV → Mem → Except Err (Option SV × Mem))
@@ -120,7 +120,7 @@ theorem prog_bodiesOk (hs : PSane dm) (hc : ctx.dm = dm) {frame : String → Nat
     refine ⟨p', hp', ?_⟩
     have := hok g' f' (by rw [hP]; exact hf')
     rwa [show corePtr ctx g' = p' by simp [corePtr, hp']] at this
-  exact lcall_coreR hs hc (htenv.trans ht.symm) (by rw [ht]; exact hpos) hp hpid hfd
+  exact lcall_coreR hs hc (by rw [htenv]; exact ht.1) ht.2 hp hpid hfd
     (by rw [hfr, hname, hfm]) hroom hret hrt hpt hnd (fun t h => ⟨(hty t h).1, (hty t h).2.1⟩)
     (fun t h => (hty t h).2.2) h8 (fun qs hq => (hbody call' hok' qs hq).1)
     (fun hg qs hq => (hbody call' hok' qs hq).2.1 hg) fun hg qs hq => (hbody call' hok' qs hq).2.2 hg
@@ -132,7 +132,7 @@ the meaning of the calls at that depth (`justified_callOk`). -/
 theorem prog_main (hs : PSane dm) (hc : ctx.dm = dm) {frame : String → Nat} {σ : PEnv}
     {ptrs : String → Pointer} {tu : Ast.TransUnit} {fs : List (String × LFun)} {os : List LObj}
     {P : LProg} (hu : lunit dm frame ptrs σ tu = some (fs, os)) {E : TypeEnv}
-    (hft : ∀ g f, fs.lookup g = some f → f.σ.tags = E) (hpos : ∀ ci ∈ E, 0 < ci.size)
+    (hft : ∀ g f, fs.lookup g = some f → TExt f.σ.tags E ∧ ∀ ci ∈ f.σ.tags, 0 < ci.size)
     (hcf : CoreFuns dm ctx fs) (hP : P.funs = fun g => fs.lookup g)
     (hfr : ctx.platform.frame = frame) (hroom : ctx.platform.frameRoom = P.room)
     (htenv : ctx.tenv = E)
@@ -147,8 +147,8 @@ theorem prog_main (hs : PSane dm) (hc : ctx.dm = dm) {frame : String → Nat} {�
   rw [hf2] at hf'
   cases hf'
   rw [hps] at hl
-  have hB := prog_bodiesOk hs hc hu hft hpos hcf hP hfr hroom htenv call
-    (justified_callOk (prog_bodiesOk hs hc hu hft hpos hcf hP hfr hroom htenv) d call hJ)
+  have hB := prog_bodiesOk hs hc hu hft hcf hP hfr hroom htenv call
+    (justified_callOk (prog_bodiesOk hs hc hu hft hcf hP hfr hroom htenv) d call hJ)
   have htys : f.tys = [] := by simp [LFun.tys, hps]
   obtain ⟨-, w, N, hN, hw⟩ := hB "main" f hf m hm [] (by rw [htys]; trivial) _ m' hl
   obtain ⟨hv, rfl⟩ := hw v rfl

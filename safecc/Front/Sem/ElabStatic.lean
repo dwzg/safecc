@@ -311,7 +311,7 @@ theorem elab_leaf {env : C.Env} (hs : PSane dm) (hc : ctx.dm = dm)
     exact ⟨k2, fun _ => ev3⟩
   · -- a pointer, converted as if by assignment (§6.5.16.1p1)
     rw [hvt] at t2 ev2
-    obtain ⟨rfl, ev3⟩ := QR.ptrConvert hc hq (ha.keep k2) nv hvt t2 ev2 hok h3
+    obtain ⟨rfl, ev3⟩ := QR.ptrConvert hc hq (ha.keep k2) nv hvt t2 ev2 hok (objTy_ptee hot) h3
     rw [hq] at ev3
     refine ⟨k2, fun _ m hm w m' fp hw => ?_⟩
     obtain ⟨w0, hw0, hw⟩ := qmap_ok hw
@@ -399,7 +399,7 @@ theorem store_leaf (hs : PSane dm) (hc : ctx.dm = dm)
     {val : Expr} {r2 : Mem → Except Err (SV × Mem × BFoot)} {t : CType} (hsc : scalarTy t = true)
     (hQ : QR dm ctx [] val t (qmap r2 fun _ w => .ok (storeV dm t w)))
     {static : Ident → Bool} {c : CVal} (hcv : Elab.constVal dm σ.tags static val = some c)
-    (hte : ctx.tenv = σ.tags)
+    (hte : TExt σ.tags ctx.tenv)
     {l : Leaf} {it : InitItem} (hlt : l.ty = t) (hit : leafItem dm l c = some it)
     {m m' : Mem} {p q : Pointer} (hm : Small dm ctx m) (hx : NoExposed m)
     (hqp : q.prov = p.prov)

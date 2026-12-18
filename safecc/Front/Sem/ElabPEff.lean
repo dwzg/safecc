@@ -678,8 +678,8 @@ theorem pconv_ptr {E : TypeEnv} {t : CType} {m : Mem} {p : Pointer} {w : SV}
 
 /-- A pointer converted by a cast to a pointer to objects of type `t`
 (§6.3.2.3p7): the core program checks its alignment as `pconv` does. -/
-theorem QR.ptrCast (hc : ctx.dm = dm) {E : TypeEnv} (hE : ctx.tenv = E) {q q' : Quals}
-    {t t' : CType} {ce : Expr} {r : Mem → Except Err (SV × Mem × BFoot)}
+theorem QR.ptrCast (hc : ctx.dm = dm) {E : TypeEnv} {q q' : Quals}
+    {t t' : CType} (hE : sizeAlign dm ctx.tenv t = sizeAlign dm E t) {ce : Expr} {r : Mem → Except Err (SV × Mem × BFoot)}
     (h : QR dm ctx env ce (.pointer q' t') r) (src : CType) :
     QR dm ctx env (.cast src (.pointer q t) ce) (.pointer q t)
       (qmap r fun m v => pconv dm E t m v) := by
@@ -689,12 +689,12 @@ theorem QR.ptrCast (hc : ctx.dm = dm) {E : TypeEnv} (hE : ctx.tenv = E) {q q' : 
   subst e
   refine ⟨trivial, ?_⟩
   unfold pconv at hv
-  rcases hsa : sizeAlign dm E t with _ | ⟨sz, al⟩ <;> simp only [hsa] at hv
-  · ev_simp [toVal, SV.toPtr, Interp.castVal, hc, hE, hsa]
+  rcases hsa : sizeAlign dm E t with _ | ⟨sz, al⟩ <;> simp only [hsa] at hv <;> rw [hsa] at hE
+  · ev_simp [toVal, SV.toPtr, Interp.castVal, hc, hE]
   · split at hv
     · cases hv
     · rename_i hn
-      ev_simp [toVal, SV.toPtr, Interp.castVal, hc, hE, hsa]
+      ev_simp [toVal, SV.toPtr, Interp.castVal, hc, hE]
       have hn' : ¬(¬p = .null ∧ ¬al = 0 ∧ ¬p.addr % al = 0) := by simpa using hn
       simp only [hn', ↓reduceIte]
       rfl
@@ -795,7 +795,7 @@ which the elaborator folds, as `offsetof` (§7.19p3): the integer constant
 is what `pToInt` gives, and the memory is left as it is, the object the
 pointer points to, if any, being exposed already (TS 6010). -/
 theorem QR.ptrToIntConst (hs : PSane dm) (hc : ctx.dm = dm) {tenv : TypeEnv}
-    (hte : ctx.tenv = tenv) {static : Ident → Bool} {q : Quals} {t : CType} {k : IntKind}
+    (hte : TExt tenv ctx.tenv) {static : Ident → Bool} {q : Quals} {t : CType} {k : IntKind}
     {ce : Expr} {a : Int} {r : Mem → Except Err (SV × Mem × BFoot)}
     (h : QR dm ctx env ce (.pointer q t) r) (hcl : closedConst ce = true)
     (hv : Elab.constVal dm tenv static ce = some (.addr none a)) :
@@ -847,7 +847,7 @@ with the value 0 that the elaborator folds (`closedConst`), converted to
 a pointer type: the null pointer, as the integer 0 converted by `pconv`
 (§6.3.2.3p5). -/
 theorem QR.nullCast (hs : PSane dm) (hc : ctx.dm = dm) {tenv : TypeEnv}
-    (hte : ctx.tenv = tenv) {static : Ident → Bool} {E : TypeEnv} {q : Quals} {t t' : CType}
+    (hte : TExt tenv ctx.tenv) {static : Ident → Bool} {E : TypeEnv} {q : Quals} {t t' : CType}
     {ka k0 : IntKind} {ce : Expr} {r : Mem → Except Err (SV × Mem × BFoot)}
     (h : QR dm ctx env ce (.int ka) r) (hcl : closedConst ce = true)
     (hv : Elab.constVal dm tenv static ce = some (.int k0 0)) :
@@ -876,7 +876,7 @@ pointer (§6.5.9p5): the core has the null pointer, and does not evaluate
 the constant, whose evaluation the surface semantics makes: it leaves
 memory as it is (`closed_const`). -/
 theorem QR.nullConv (hs : PSane dm) (hc : ctx.dm = dm) {tenv : TypeEnv}
-    (hte : ctx.tenv = tenv) {static : Ident → Bool} {q : Quals} {t t' : CType}
+    (hte : TExt tenv ctx.tenv) {static : Ident → Bool} {q : Quals} {t t' : CType}
     {ka k0 : IntKind} {ce : Expr} {r : Mem → Except Err (SV × Mem × BFoot)}
     (h : QR dm ctx env ce (.int ka) r) (hcl : closedConst ce = true)
     (hv : Elab.constVal dm tenv static ce = some (.int k0 0)) :
@@ -1421,7 +1421,7 @@ theorem QR.assign_ptr (hc : ctx.dm = dm) {q : Quals} {t : CType} {ce1 ce2 : Expr
         sizeAlign, hc, hm4, h3, hx, set, StateT.set, MonadStateOf.set]
 
 theorem QR.assign_agg {k : CompositeKind} {tag : String} {n a : Nat} (hc : ctx.dm = dm)
-    (hsz : sizeAlign dm σ.tags (.composite k tag) = some (n, a)) (hte : ctx.tenv = σ.tags)
+    (hsz : sizeAlign dm σ.tags (.composite k tag) = some (n, a)) (hte : TExt σ.tags ctx.tenv)
     {ce1 ce2 : Expr} {r1 r2 : Mem → Except Err (SV × Mem × BFoot)} (h1 : QL dm ctx env ce1 r1)
     (h2 : QR dm ctx env ce2 (.composite k tag) r2) :
     QR dm ctx env (.assign (.composite k tag) ce1 ce2) (.composite k tag)
@@ -1448,7 +1448,7 @@ theorem QR.assign_agg {k : CompositeKind} {tag : String} {n a : Nat} (hc : ctx.d
       subst hw1
       refine ⟨hm2.store hm4, trivial, ?_⟩
       have hsz' : sizeAlign ctx.dm ctx.tenv (.composite k tag) = some (n, a) := by
-        rw [hc, hte]; exact hsz
+        rw [hc]; exact sizeAlign_ext hte _ hsz
       ev_simp [toVal, assignVal, storeVal, loadVal, Interp.sizeAlignOf, hsz', hlen, hm4,
         hx, set, StateT.set, MonadStateOf.set]
   · cases hm4
@@ -2033,7 +2033,7 @@ theorem rval_qval (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl} {s 
       · unfold rval
         simp [hf, hl, hb, ht, pure, StateT.pure, Except.pure, isComplete, bind, StateT.bind,
           get, getThe, MonadStateOf.get, StateT.get, Except.bind, ha.dm, ha.tenv, hsa]
-      · refine (QR.load_agg (by rw [hc, ha.ctenv]; exact hsa) hr).mono fun m _ w m' fp hw => ?_
+      · refine (QR.load_agg (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsa) hr).mono fun m _ w m' fp hw => ?_
         obtain ⟨v, f, h1, h2⟩ := qval_ok hw
         simp only [hp, lconv, hsa] at h2
         exact ⟨f, qmap_of h1 h2⟩
@@ -2093,6 +2093,7 @@ theorem QR.ptrConvert (hc : ctx.dm = dm) {a : Ast.Expr} {c : Cl} {s : Elab.St} {
     (hvt : c.vt = .pointer r' b) (t2 : v.t = .pointer r' b)
     (ev2 : QR dm ctx env v.e (.pointer r' b) fun m => qval dm σ m a)
     (hok : ptrAsg (.pointer q u) (.pointer r' b) nz = true) {w : String} {e : Expr} {s3 : Elab.St}
+    (hu : u = .void ∨ objTy σ.tags u = true)
     (h3 : convertTo (.pointer q u) v w s = .ok (e, s3)) :
     s3 = s ∧ QR dm ctx env e (.pointer q u) (ptrConvRun dm σ (.pointer q u) (qty dm σ a)
       fun m => qval dm σ m a) := by
@@ -2122,7 +2123,7 @@ theorem QR.ptrConvert (hc : ctx.dm = dm) {a : Ast.Expr} {c : Cl} {s : Elab.St} {
       cases h1
       rw [h2] at ev2
       exact QR.nullVoidConv ev2
-    · exact QR.ptrCast hc ha.ctenv ev2 _
+    · exact QR.ptrCast hc (sizeAlign_objTy_ext ha.ctenv hu) ev2 _
 
 /-- A pointer operand of a conditional operator converted to the pointer
 type `T` of the result (§6.5.15p6): a null pointer constant `(void *)0`
@@ -2131,7 +2132,8 @@ converts it if `T` is not its type (`condArm`). -/
 theorem QR.condPtrArm (hc : ctx.dm = dm) {x : Ast.Expr} {cx : Cl} {s : Elab.St}
     (hp : qty dm σ x = some cx) (ha : PAgrees dm σ s ctx env) {v : EV} (nv : NVOk x v = true)
     {q r' : Quals} {u b : CType} (hvt : cx.vt = .pointer r' b) (t2 : v.t = .pointer r' b)
-    (ev : QR dm ctx env v.e (.pointer r' b) fun m => qval dm σ m x) :
+    (ev : QR dm ctx env v.e (.pointer r' b) fun m => qval dm σ m x)
+    (hu : u = .void ∨ objTy σ.tags u = true) :
     QR dm ctx env (if v.nullVoid then .nullPtr (.pointer q u)
         else if CType.pointer r' b == .pointer q u then v.e
         else .cast (.pointer r' b) (.pointer q u) v.e) (.pointer q u)
@@ -2162,7 +2164,7 @@ theorem QR.condPtrArm (hc : ctx.dm = dm) {x : Ast.Expr} {cx : Cl} {s : Elab.St}
       rw [h2] at ev
       exact QR.nullVoidConv ev
     · simp only [beq_false_of_ne hne, Bool.false_eq_true, ↓reduceIte]
-      exact QR.ptrCast hc ha.ctenv ev _
+      exact QR.ptrCast hc (sizeAlign_objTy_ext ha.ctenv hu) ev _
 
 /-- The type the elaborator gives a conditional operator with two pointer
 operands (§6.5.15p6) is the one `condPtr` gives: a null pointer constant
@@ -2238,7 +2240,7 @@ the type `t` of its parameter (§6.5.2.2p7). -/
 theorem QRes.arg (hs : PSane dm) (hc : ctx.dm = dm) {a : Ast.Expr} {c : Cl} {t : CType}
     {s s1 s2 s3 : Elab.St} {v0 v : EV} {e : Expr} {w : String} (ha : PAgrees dm σ s ctx env)
     (hp : qty dm σ a = some c) {nz : Bool} (hok : argOk (some c) nz t = true)
-    (h : QRes dm σ ctx env a s v0 s1 c) (hr : Elab.rval v0 s1 = .ok (v, s2))
+    (hto : objTy σ.tags t = true) (h : QRes dm σ ctx env a s v0 s1 c) (hr : Elab.rval v0 s1 = .ok (v, s2))
     (h3 : convertTo t v w s2 = .ok (e, s3)) :
     PKeeps s s3 ∧
       QR dm ctx env e t (qmap (ptrConvRun dm σ t (qty dm σ a) fun m => qval dm σ m a)
@@ -2270,7 +2272,7 @@ theorem QRes.arg (hs : PSane dm) (hc : ctx.dm = dm) {a : Ast.Expr} {c : Cl} {t :
       exact ⟨k2, by simpa only [argConv] using ev⟩
     · simp [ptrAsg] at hok
     · rw [hvt] at t2 ev2
-      obtain ⟨rfl, ev⟩ := QR.ptrConvert hc hp (ha.keep k2) nv hvt t2 ev2 hok h3
+      obtain ⟨rfl, ev⟩ := QR.ptrConvert hc hp (ha.keep k2) nv hvt t2 ev2 hok (objTy_ptee hto) h3
       exact ⟨k2, QR.argPtr ev⟩
     all_goals simp [ptrAsg] at hok
 
@@ -2288,22 +2290,26 @@ the elaborator is correct below the fuel `N`. -/
 theorem argsOf_qargsB (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat}
     (ih : ElabBelow dm σ ctx env N) :
     ∀ (as : List Ast.Expr) (ts : List CType) (i : Nat) (s0 s1 : Elab.St) (es : List Expr),
-      PAgrees dm σ s0 ctx env → qtyArgs dm σ as ts = true → ArgsOf N as ts i s0 es s1 →
+      PAgrees dm σ s0 ctx env → qtyArgs dm σ as ts = true → (∀ t ∈ ts, objTy σ.tags t = true) →
+      ArgsOf N as ts i s0 es s1 →
       PKeeps s0 s1 ∧ QArgs dm ctx env es ts (fun m => qrunArgs dm σ m as ts)
-  | [], [], _, _, _, _, _, _, hA => by
+  | [], [], _, _, _, _, _, _, _, hA => by
     obtain ⟨rfl, rfl⟩ := hA
     exact ⟨PKeeps.refl _, QArgs.nil⟩
-  | a :: as, t :: ts, i, s0, s1, es, ha0, hq, hA => by
+  | a :: as, t :: ts, i, s0, s1, es, ha0, hq, hts, hA => by
     obtain ⟨n', hn', v0, s2, v1, s3, e, s4, es', h1, h2, h3, rfl, hA⟩ := hA
     simp only [qtyArgs, Bool.and_eq_true] at hq
     obtain ⟨hq1, hq2⟩ := hq
     rcases hqa : qty dm σ a with _ | ca
     · simp [hqa, argOk] at hq1
     rw [hqa] at hq1
-    obtain ⟨k1, ev⟩ := QRes.arg hs hc ha0 hqa hq1 (ih a n' hn' ha0 hqa h1) h2 h3
-    obtain ⟨k2, evs⟩ := argsOf_qargsB hs hc ih as ts (i + 1) s4 s1 es' (ha0.keep k1) hq2 hA
+    obtain ⟨k1, ev⟩ := QRes.arg hs hc ha0 hqa hq1 (hts t List.mem_cons_self)
+      (ih a n' hn' ha0 hqa h1) h2 h3
+    obtain ⟨k2, evs⟩ := argsOf_qargsB hs hc ih as ts (i + 1) s4 s1 es' (ha0.keep k1) hq2
+      (fun t' h' => hts t' (List.mem_cons_of_mem _ h')) hA
     exact ⟨k1.trans k2, QArgs.cons ev evs⟩
-  | [], _ :: _, _, _, _, _, _, _, hA | _ :: _, [], _, _, _, _, _, _, hA => by simp [ArgsOf] at hA
+  | [], _ :: _, _, _, _, _, _, _, _, hA | _ :: _, [], _, _, _, _, _, _, _, hA => by
+    simp [ArgsOf] at hA
 
 /-- A call that may be evaluated as a void expression is a call of a
 function with a prototype, which an identifier that is not reserved
@@ -2359,7 +2365,8 @@ theorem elab_callD (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow 
     obtain ⟨rfl, rfl⟩ := h2
     have k0 : PKeeps s { s with refs := core :: s.refs } :=
       ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h, rfl, rfl⟩
-    obtain ⟨k1, hQ⟩ := argsOf_qargsB hs hc ih args ps 1 _ _ named (ha.keep k0) hqa hargs
+    obtain ⟨k1, hQ⟩ := argsOf_qargsB hs hc ih args ps 1 _ _ named (ha.keep k0) hqa
+      (ha.fnps f g r ps hσ) hargs
     refine ⟨k0.trans k1, ?_⟩
     simpa only [qdisc, callRun, hσ, ↓reduceIte] using QD.call hp hQ hcall
 
@@ -2747,8 +2754,11 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         refine ⟨hk, rfl, rfl, rfl, rfl, ?_⟩
         have hq : (qty dm σ (.cond c0 a b)).map Cl.vt = some (.pointer q u) := by
           rw [ht0]; rfl
-        refine (QR.cond evc (QR.condPtrArm hc hpa ha nvA hva tA evA)
-          (QR.condPtrArm hc hpb ha nvB hvb tB evB)).mono fun m _ w m' fp hw => ?_
+        have hu := objTy_ptee (E := σ.tags) (q := q) (u := u) (by
+          have := qty_wf _ ht0
+          exact this)
+        refine (QR.cond evc (QR.condPtrArm hc hpa ha nvA hva tA evA hu)
+          (QR.condPtrArm hc hpb ha nvB hvb tB evB hu)).mono fun m _ w m' fp hw => ?_
         exact ⟨fp, by simpa [qrun, qval, hq] using hw⟩
       · -- a pointer and a null pointer constant (§6.5.15p3, p6)
         rename_i qa ta kb _ hva hvb
@@ -2837,7 +2847,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
                 (ha1.noFlex k tag) (ha1.quals k tag f) t1 hm] at he
               cases he
               refine ⟨k1, rfl, rfl, rfl, rfl, by simp [q1], vol1, ?_⟩
-              refine (QL.member hc (by rw [ha.ctenv]; exact hm) ev1).mono fun m _ w m' fp hw => ?_
+              refine (QL.member hc (memberOffset_ext ha.ctenv hm) ev1).mono fun m _ w m' fp hw => ?_
               refine ⟨fp, ?_⟩
               simp only [qrun, Bool.false_eq_true, ↓reduceIte] at hw
               simp only [hpe, Option.bind_some, Cl.base, Bool.false_eq_true, ↓reduceIte, hm] at hw
@@ -2869,7 +2879,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
                 (hab.noFlex k tag) (hab.quals k tag f) rfl hm] at he
               cases he
               refine ⟨kb, rfl, rfl, rfl, rfl, rfl, hw.1, ?_⟩
-              refine (QL.member hc (by rw [ha.ctenv]; exact hm) (QL.deref evb)).mono
+              refine (QL.member hc (memberOffset_ext ha.ctenv hm) (QL.deref evb)).mono
                 fun m _ w m' fp hw => ?_
               refine ⟨fp, ?_⟩
               simp only [qrun, ↓reduceIte, qval_def] at hw
@@ -2909,19 +2919,19 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h, rfl, rfl⟩
         have key : ∀ (as : List Ast.Expr) (ts : List CType) (i : Nat) (s0 s1 : Elab.St)
             (es : List Expr), PAgrees dm σ s0 ctx env → qtyArgs dm σ as ts = true →
-            ArgsOf (n + 2) as ts i s0 es s1 →
+            (∀ t ∈ ts, objTy σ.tags t = true) → ArgsOf (n + 2) as ts i s0 es s1 →
             PKeeps s0 s1 ∧ QArgs dm ctx env es ts (fun m => qrunArgs dm σ m as ts) := by
           intro as
           induction as with
           | nil =>
-            intro ts i s0 s1 es _ _ hA
+            intro ts i s0 s1 es _ _ _ hA
             cases ts with
             | nil =>
               obtain ⟨rfl, rfl⟩ := hA
               exact ⟨PKeeps.refl _, QArgs.nil⟩
             | cons => simp [ArgsOf] at hA
           | cons a as ih =>
-            intro ts i s0 s1 es ha0 hq hA
+            intro ts i s0 s1 es ha0 hq hts hA
             cases ts with
             | nil => simp [ArgsOf] at hA
             | cons t ts =>
@@ -2931,11 +2941,12 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
               rcases hqa : qty dm σ a with _ | ca
               · simp [hqa, argOk] at hq1
               rw [hqa] at hq1
-              obtain ⟨k1, ev⟩ :=
-                QRes.arg hs hc ha0 hqa hq1 (elab_peff hs hc a n' ha0 hqa h1) h2 h3
-              obtain ⟨k2, evs⟩ := ih ts (i + 1) s4 s1 es' (ha0.keep k1) hq2 hA
+              obtain ⟨k1, ev⟩ := QRes.arg hs hc ha0 hqa hq1 (hts t List.mem_cons_self)
+                (elab_peff hs hc a n' ha0 hqa h1) h2 h3
+              obtain ⟨k2, evs⟩ := ih ts (i + 1) s4 s1 es' (ha0.keep k1) hq2
+                (fun t' h' => hts t' (List.mem_cons_of_mem _ h')) hA
               exact ⟨k1.trans k2, QArgs.cons ev evs⟩
-        obtain ⟨k1, hQ⟩ := key args ps 1 _ s' named (ha.keep k0) hqa hargs
+        obtain ⟨k1, hQ⟩ := key args ps 1 _ s' named (ha.keep k0) hqa (ha.fnps f g r ps hσ) hargs
         refine ⟨k0.trans k1, rfl, rfl, rfl, rfl, (QR.call hp hQ hcall).mono
           fun m _ x m' fp hx => ⟨fp, ?_⟩⟩
         simpa only [qrun_callId, callRun, hσ, Bool.false_eq_true, ↓reduceIte] using hx
@@ -3036,7 +3047,8 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
             rw [pconv_ptr hpc]
             exact ⟨hf, hm', hN⟩
           · simp only [heq, beq_iff_eq, ↓reduceIte]
-            exact (QR.ptrCast hc ha.ctenv ev1 _).mono fun m _ w m' fp hw => ⟨fp, hr m w m' fp hw⟩
+            exact (QR.ptrCast hc (sizeAlign_objTy_ext ha.ctenv (objTy_ptee hot)) ev1 _).mono
+              fun m _ w m' fp hw => ⟨fp, hr m w m' fp hw⟩
         · simp only [Option.some.injEq] at ht
           subst ht
           rw [hvt] at t1 ev1
@@ -3130,7 +3142,8 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           -- a pointer, converted (§6.5.16.1p1, p2)
           rw [hct] at t2 ev2
           rw [t1] at h5
-          obtain ⟨rfl, ev⟩ := QR.ptrConvert hc hpr (ha1.keep k2) nv hct t2 ev2 hvt h5
+          obtain ⟨rfl, ev⟩ := QR.ptrConvert hc hpr (ha1.keep k2) nv hct t2 ev2 hvt
+            (objTy_ptee (qty_wf l hpl)) h5
           have hae : assignEV l1 x5 s5 = .ok (v, s') := by assumption
           unfold assignEV at hae
           simp only [b1, vol1, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, Bool.not_false,
@@ -3246,7 +3259,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
             obtain ⟨rfl, rfl⟩ := assignOpEV_ptr hs (ha1.keep k2) t1 hot vol1 t2 has he
             obtain ⟨sz, hsz, hpos⟩ := objTy_size hs σ.tags ha.pos t' hot
             have hsz' : sizeAlign ctx.dm ctx.tenv t' = some (szOf dm σ.tags t', sz) := by
-              rw [hc, ha.ctenv]; exact hsz
+              rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz
             refine ⟨k1.trans k2, rfl, rfl, rfl, t1, ?_⟩
             rw [t1]
             rcases has with rfl | rfl
@@ -3294,7 +3307,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       have evc := QR.const (env := env) hc h1i
       obtain ⟨sz, hsz, hpos⟩ := objTy_size hs σ.tags ha.pos t' hot
       have hsz' : sizeAlign ctx.dm ctx.tenv t' = some (szOf dm σ.tags t', sz) := by
-        rw [hc, ha.ctenv]; exact hsz
+        rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz
       cases dec
       · obtain ⟨rfl, rfl⟩ := assignOpEV_ptr (rk := .int) hs (ha.keep k1) t1 hot vol1 rfl
           (Or.inl rfl) he
@@ -3345,7 +3358,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       have evc := QR.const (env := env) hc h1i
       obtain ⟨sz, hsz, hpos⟩ := objTy_size hs σ.tags ha.pos t' hot
       have hsz' : sizeAlign ctx.dm ctx.tenv t' = some (szOf dm σ.tags t', sz) := by
-        rw [hc, ha.ctenv]; exact hsz
+        rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz
       cases dec
       · obtain ⟨rfl, rfl⟩ := assignOpEV_ptr (rk := .int) hs (ha.keep k1) t1 hot vol1 rfl
           (Or.inl rfl) he
@@ -3424,7 +3437,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at hwa
         obtain ⟨sz, hsz, -⟩ := objTy_size hs σ.tags ha.pos t hot
         refine ⟨hk, rfl, rfl, rfl, rfl, rfl, hwa.1, ?_⟩
-        refine (QL.deref (QR.ptrAdd (by rw [hc, ha.ctenv]; exact hsz) evA evI)).mono fun m _ w m' fp hw => ?_
+        refine (QL.deref (QR.ptrAdd (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evA evI)).mono fun m _ w m' fp hw => ?_
         refine ⟨fp, ?_⟩
         simpa [qrun, qval, hpa, hpi, hva, hvi, Functor.map, SV.toInt_int,
           pure, Except.pure] using hw
@@ -3442,7 +3455,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at hwi
         obtain ⟨sz, hsz, -⟩ := objTy_size hs σ.tags ha.pos t hot
         refine ⟨hk, rfl, rfl, rfl, rfl, rfl, hwi.1, ?_⟩
-        refine (QL.deref (QR.ptrAdd (by rw [hc, ha.ctenv]; exact hsz) evI evA)).mono fun m _ w m' fp hw => ?_
+        refine (QL.deref (QR.ptrAdd (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evI evA)).mono fun m _ w m' fp hw => ?_
         refine ⟨fp, ?_⟩
         simpa [qrun, qval, hpa, hpi, hva, hvi, Functor.map, SV.toInt_int,
           pure, Except.pure] using hw
@@ -3571,7 +3584,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           simp only [Bool.false_eq_true, ite_false, Except.ok.injEq, Prod.mk.injEq] at he
           obtain ⟨rfl, rfl⟩ := he
           refine ⟨hk, rfl, rfl, rfl, tA,
-            (QR.ptrAdd (by rw [hc, ha.ctenv]; exact hsz) evA evB).mono fun m _ w m' fp hw => ?_⟩
+            (QR.ptrAdd (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evA evB).mono fun m _ w m' fp hw => ?_⟩
           refine ⟨fp, ?_⟩
           simpa [qrun, qval, hpa, hpb, hva, hvb, cmpOf, Functor.map, SV.toInt_int,
             pure, Except.pure] using hw
@@ -3580,7 +3593,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
             Except.ok.injEq, Prod.mk.injEq] at he
           obtain ⟨rfl, rfl⟩ := he
           refine ⟨hk, rfl, rfl, rfl, rfl,
-            (QR.ptrSub hs hc (by rw [hc, ha.ctenv]; exact hsz) hpos tB evA evB).mono fun m _ w m' fp hw => ?_⟩
+            (QR.ptrSub hs hc (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) hpos tB evA evB).mono fun m _ w m' fp hw => ?_⟩
           refine ⟨fp, ?_⟩
           simpa [qrun, qval, hpa, hpb, hva, hvb, cmpOf, Functor.map, SV.toInt_int,
             pure, Except.pure] using hw
@@ -3616,7 +3629,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         simp only [Bool.false_eq_true, ite_false, Except.ok.injEq, Prod.mk.injEq] at he
         obtain ⟨rfl, rfl⟩ := he
         refine ⟨hk, rfl, rfl, rfl, tB,
-          (QR.ptrAdd (by rw [hc, ha.ctenv]; exact hsz) evB evA).mono fun m _ w m' fp hw => ?_⟩
+          (QR.ptrAdd (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evB evA).mono fun m _ w m' fp hw => ?_⟩
         refine ⟨fp, ?_⟩
         simpa [qrun, qval, hpa, hpb, hva, hvb, cmpOf, Functor.map, SV.toInt_int,
           pure, Except.pure] using hw
@@ -3658,7 +3671,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
             StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq, ha.dm, pdKind_eq] at he
           obtain ⟨rfl, rfl⟩ := he
           refine ⟨hk, rfl, rfl, rfl, rfl,
-            (QR.ptrDiff hs hc (by rw [hc, ha.ctenv]; exact hsz) evA evB).mono fun m _ w m' fp hw => ?_⟩
+            (QR.ptrDiff hs hc (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evA evB).mono fun m _ w m' fp hw => ?_⟩
           refine ⟨fp, ?_⟩
           simpa [qrun, qval, hpa, hpb, hva, hvb, cmpOf, Functor.map, SV.toInt_int,
             pure, Except.pure] using hw

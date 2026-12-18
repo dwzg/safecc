@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Sem.Ptr
 import safecc.Front.Sem.ElabInt
+import safecc.Front.Sem.TEnv
 
 /-!
 # The elaborator on pointers, arrays, structures and unions
@@ -103,6 +104,36 @@ theorem objTy_size (hs : PSane dm) (E : TypeEnv) (hpos : ∀ ci ∈ E, 0 < ci.si
     · simp only [szOf, e, Option.map_some, Option.getD_some]
       exact hpos ci (List.mem_of_find?_eq_some hci)
   | .void, h | .float _, h | .function .., h => by simp [objTy] at h
+
+/-- An object type of the fragment is complete (§6.2.5p1). -/
+theorem objTy_isSome {E : TypeEnv} : ∀ t, objTy E t = true → (sizeAlign dm E t).isSome = true
+  | .int _, _ | .pointer .., _ => rfl
+  | .array t n, h => by
+    simp only [objTy, Bool.and_eq_true, bne_iff_ne, ne_eq] at h
+    obtain ⟨r, hr⟩ := Option.isSome_iff_exists.1 (objTy_isSome t h.2)
+    simp [sizeAlign, h.1, hr]
+  | .composite k tag, h => by
+    simp only [objTy, Option.isSome_iff_exists] at h
+    obtain ⟨ci, hci⟩ := h
+    simp [sizeAlign, hci]
+  | .void, h | .float _, h | .function .., h => by simp [objTy] at h
+
+/-- What a pointer type of the fragment points to: `void` or an object
+type of the fragment (§6.2.5p20). -/
+theorem objTy_ptee {E : TypeEnv} {q : Quals} {u : CType} (h : objTy E (.pointer q u) = true) :
+    u = .void ∨ objTy E u = true := by
+  simp only [objTy, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
+  exact h.2
+
+/-- `void` and the object types of the fragment of the structure and
+union types `E` have the size and alignment they have in `E` in any
+extension of `E` (§6.2.1p4). -/
+theorem sizeAlign_objTy_ext {E E' : TypeEnv} (hx : TExt E E') {t : CType}
+    (h : t = .void ∨ objTy E t = true) : sizeAlign dm E' t = sizeAlign dm E t := by
+  rcases h with rfl | h
+  · rfl
+  · obtain ⟨r, hr⟩ := Option.isSome_iff_exists.1 (objTy_isSome (dm := dm) t h)
+    rw [hr, sizeAlign_ext hx t hr]
 
 /-- A step `p + n` that stays in an object of a small memory, by elements
 of at least one byte, is no longer than the largest value of
@@ -955,9 +986,10 @@ def CallOk (dm : DataModel) (ctx : Ctx Stmt) (fty : CType) (p : Pointer) (r : CT
 /-- The elaborator's scopes agree with the identifiers of the surface
 semantics, and the core environment with the objects; the elaborator
 and the core program have the structure and union types of the surface
-semantics, with their layout, and none has a bit-field, a flexible
-array member or a `volatile` member; the checks of the safe profile are
-off. -/
+semantics, with their layout, and the core program has them among its
+types, which may also have the types the unit defines after the point
+(`TExt`, §6.2.1p4); none has a bit-field, a flexible array member or a
+`volatile` member; the checks of the safe profile are off. -/
 structure PAgrees (dm : DataModel) (σ : PEnv) (s : Elab.St) (ctx : Ctx Stmt) (env : C.Env) :
     Prop where
   dm : s.dm = dm
@@ -967,7 +999,7 @@ structure PAgrees (dm : DataModel) (σ : PEnv) (s : Elab.St) (ctx : Ctx Stmt) (e
       q.volatile = false ∧ (env.lookup core <|> ctx.globals.lookup core) = some p
   enum : ∀ x v, σ.ids x = some (.enumC v) → s.ids.findSome? (·.lookup x) = some (.enumConst v)
   tenv : s.tenv = σ.tags
-  ctenv : ctx.tenv = σ.tags
+  ctenv : TExt σ.tags ctx.tenv
   pos : ∀ ci ∈ σ.tags, 0 < ci.size
   noRun : ∀ ci ∈ σ.tags, ∀ m ∈ ci.decl.members, isRunMember m.name = false
   noFlex : ∀ k tag, s.flex.lookup (k, tag) = none
@@ -993,6 +1025,9 @@ structure PAgrees (dm : DataModel) (σ : PEnv) (s : Elab.St) (ctx : Ctx Stmt) (e
     s.ids.findSome? (·.lookup x) = some (.func core (.function r ps false)) ∧ ps.length ≤ 8 ∧
       ctx.funPtrs.lookup core = some p ∧
       CallOk s.dm ctx (Elab.coreFunType r ps false) p r ps (σ.call g)
+  /-- The parameters of a function in scope are of object types of the
+  fragment (§6.7.6.3p4, §6.9.1p7). -/
+  fnps : ∀ x g r ps, σ.ids x = some (.fn g r ps) → ∀ t ∈ ps, objTy σ.tags t = true
 
 theorem PAgrees.keep {s s' : Elab.St} (h : PAgrees dm σ s ctx env) (hk : PKeeps s s') :
     PAgrees dm σ s' ctx env :=
@@ -1005,7 +1040,8 @@ theorem PAgrees.keep {s s' : Elab.St} (h : PAgrees dm σ s ctx env) (hk : PKeeps
       obtain ⟨core, q, st, h1, h2⟩ := h.taken x t c p hx ht
       exact ⟨core, q, st, by rw [hk.ids]; exact h1, h2.imp (hk.used core) (hk.glob core)⟩,
     by rw [hk.ids]; exact h.scope, fun tg k c h' => by rw [hk.tags]; exact h.stag tg k c h',
-    by rw [hk.dm]; exact h.lay, fun x g r ps hx => by rw [hk.ids, hk.dm]; exact h.fn x g r ps hx⟩
+    by rw [hk.dm]; exact h.lay, fun x g r ps hx => by rw [hk.ids, hk.dm]; exact h.fn x g r ps hx,
+    h.fnps⟩
 
 /-- What the elaborator gives for an expression of the fragment of the
 classification `c`: an lvalue that evaluates to the pointer to its
@@ -1075,7 +1111,7 @@ theorem rval_pval (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl} {s 
       · unfold rval
         simp [hf, hl, hb, ht, pure, StateT.pure, Except.pure, isComplete, bind, StateT.bind,
           get, getThe, MonadStateOf.get, StateT.get, Except.bind, ha.dm, ha.tenv, hsa]
-      · refine (REv.load_agg (by rw [hc, ha.ctenv]; exact hsa) hr).mono fun m _ w hw => ?_
+      · refine (REv.load_agg (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsa) hr).mono fun m _ w hw => ?_
         simp only [pval, hp] at hw
         obtain ⟨w', hw', e'⟩ := mbind_ok.1 hw
         simp only [lconv, hsa] at e'
@@ -1618,7 +1654,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
                 (ha1.noFlex k tag) (ha1.quals k tag f) t1 hm] at he
               cases he
               refine ⟨k1, rfl, rfl, rfl, rfl, by simp [q1], vol1, ?_⟩
-              refine (LEv.member hc (by rw [ha.ctenv]; exact hm) ev1).mono fun m _ w hw => ?_
+              refine (LEv.member hc (memberOffset_ext ha.ctenv hm) ev1).mono fun m _ w hw => ?_
               simp only [ev] at hw
               simp only [hpe, Option.bind_some, Cl.base, Bool.false_eq_true, ↓reduceIte, hm] at hw
               exact hw
@@ -1649,7 +1685,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
                 (hab.noFlex k tag) (hab.quals k tag f) rfl hm] at he
               cases he
               refine ⟨kb, rfl, rfl, rfl, rfl, rfl, hw.1, ?_⟩
-              refine (LEv.member hc (by rw [ha.ctenv]; exact hm) (LEv.deref evb)).mono
+              refine (LEv.member hc (memberOffset_ext ha.ctenv hm) (LEv.deref evb)).mono
                 fun m _ w hw => ?_
               simp only [ev] at hw
               simp only [hpe, Option.bind_some, Cl.base, ↓reduceIte, hvt, hm] at hw
@@ -1736,7 +1772,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
         simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at hwa
         obtain ⟨sz, hsz, -⟩ := objTy_size hs σ.tags ha.pos t hot
         refine ⟨hk, rfl, rfl, rfl, rfl, rfl, hwa.1, ?_⟩
-        refine (LEv.deref (REv.ptrAdd (by rw [hc, ha.ctenv]; exact hsz) evA evI)).mono fun m _ w hw => ?_
+        refine (LEv.deref (REv.ptrAdd (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evA evI)).mono fun m _ w hw => ?_
         simp only [ev, pval_def] at hw
         simp only [hpa, Option.map_some, hva] at hw
         exact hw
@@ -1754,7 +1790,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
         simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at hwi
         obtain ⟨sz, hsz, -⟩ := objTy_size hs σ.tags ha.pos t hot
         refine ⟨hk, rfl, rfl, rfl, rfl, rfl, hwi.1, ?_⟩
-        refine (LEv.deref (REv.ptrAdd (by rw [hc, ha.ctenv]; exact hsz) evI evA)).mono fun m _ w hw => ?_
+        refine (LEv.deref (REv.ptrAdd (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evI evA)).mono fun m _ w hw => ?_
         simp only [ev, pval_def] at hw
         simp only [hpa, hpi, Option.map_some, hva, hvi] at hw
         obtain ⟨x, hx, hw⟩ := mbind_ok.1 hw
@@ -1859,7 +1895,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
           simp only [Bool.false_eq_true, ite_false, Except.ok.injEq, Prod.mk.injEq] at he
           obtain ⟨rfl, rfl⟩ := he
           refine ⟨hk, rfl, rfl, rfl, tA,
-            (REv.ptrAdd (by rw [hc, ha.ctenv]; exact hsz) evA evB).mono fun m _ w hw => ?_⟩
+            (REv.ptrAdd (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evA evB).mono fun m _ w hw => ?_⟩
           simp only [ev, pval_def] at hw
           simp only [hpa, hpb, Option.map_some, Option.getD_some, hva, hvb, ite_true] at hw
           obtain ⟨x, hx, hw⟩ := mbind_ok.1 hw
@@ -1871,7 +1907,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
             Except.ok.injEq, Prod.mk.injEq] at he
           obtain ⟨rfl, rfl⟩ := he
           refine ⟨hk, rfl, rfl, rfl, rfl,
-            (REv.ptrSub hs hc (by rw [hc, ha.ctenv]; exact hsz) hpos tB evA evB).mono fun m _ w hw => ?_⟩
+            (REv.ptrSub hs hc (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) hpos tB evA evB).mono fun m _ w hw => ?_⟩
           simp only [ev, pval_def] at hw
           simp only [hpa, hpb, Option.map_some, Option.getD_some, hva, hvb, reduceCtorEq,
             ite_false] at hw
@@ -1891,7 +1927,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
         simp only [Bool.false_eq_true, ite_false, Except.ok.injEq, Prod.mk.injEq] at he
         obtain ⟨rfl, rfl⟩ := he
         refine ⟨hk, rfl, rfl, rfl, tB,
-          (REv.ptrAdd (by rw [hc, ha.ctenv]; exact hsz) evB evA).mono fun m _ w hw => ?_⟩
+          (REv.ptrAdd (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evB evA).mono fun m _ w hw => ?_⟩
         simp only [ev, pval_def] at hw
         simp only [hpa, hpb, Option.map_some, Option.getD_some, hva, hvb] at hw
         obtain ⟨x, hx, hw⟩ := mbind_ok.1 hw
@@ -1920,7 +1956,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
             StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq, ha.dm, pdKind_eq] at he
           obtain ⟨rfl, rfl⟩ := he
           refine ⟨hk, rfl, rfl, rfl, rfl,
-            (REv.ptrDiff hs hc (by rw [hc, ha.ctenv]; exact hsz) evA evB).mono fun m _ w hw => ?_⟩
+            (REv.ptrDiff hs hc (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evA evB).mono fun m _ w hw => ?_⟩
           simp only [ev, pval_def] at hw
           simp only [hpa, hpb, Option.map_some, Option.getD_some, hva, hvb, cmpOf] at hw
           obtain ⟨x, hx, hw⟩ := mbind_ok.1 hw

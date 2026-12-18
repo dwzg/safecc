@@ -343,38 +343,6 @@ theorem elabSpecs_def {n : Nat} {u : Bool} {tag : String} {members : List Ast.St
 
 /-! ## Layouts -/
 
-/-- The structure and union types `E'` have those of `E`, with the same
-layout: `E'` defines more types after them (§6.7.2.1, §6.2.1p4). -/
-def TExt (E E' : TypeEnv) : Prop :=
-  ∀ k tag ci, E.find? k tag = some ci → E'.find? k tag = some ci
-
-theorem TExt.refl (E : TypeEnv) : TExt E E := fun _ _ _ h => h
-
-theorem TExt.trans {E1 E2 E3 : TypeEnv} (h1 : TExt E1 E2) (h2 : TExt E2 E3) : TExt E1 E3 :=
-  fun k tag ci h => h2 k tag ci (h1 k tag ci h)
-
-theorem TExt.nil (E : TypeEnv) : TExt [] E := fun _ _ _ h => by simp [TypeEnv.find?] at h
-
-theorem sizeAlign_ext {dm : DataModel} {E E' : TypeEnv} (hx : TExt E E') :
-    ∀ (t : CType) {r : Nat × Nat}, sizeAlign dm E t = some r → sizeAlign dm E' t = some r
-  | .void, _, h | .int _, _, h | .pointer .., _, h | .function .., _, h => h
-  | .float k, _, h => by cases k <;> exact h
-  | .array t n, r, h => by
-    rw [sizeAlign] at h ⊢
-    split at h
-    · cases h
-    rename_i hn
-    rcases ht : sizeAlign dm E t with _ | ⟨s, a⟩ <;> rw [ht] at h
-    · cases h
-    rw [sizeAlign_ext hx t ht]
-    simp only [hn, ↓reduceIte]
-    exact h
-  | .composite k tag, r, h => by
-    simp only [sizeAlign] at h ⊢
-    obtain ⟨ci, hci, rfl⟩ := Option.map_eq_some_iff.1 h
-    rw [hx k tag ci hci]
-    rfl
-
 theorem objTy_ext {E E' : TypeEnv} (hx : TExt E E') : ∀ t, objTy E t = true → objTy E' t = true
   | .int _, h => h
   | .pointer q t, h => by
@@ -555,6 +523,8 @@ structure FileTags (dm : DataModel) (σ : PEnv) (s : Elab.St) : Prop where
   complete : ∀ ci ∈ σ.tags, ∀ m ∈ ci.decl.members, (sizeAlign dm σ.tags m.ty).isSome = true
   comps : defineAll dm s.composites.toList [] = some σ.tags
   impl : ∀ d ∈ s.composites.toList, implTag d.tag = false
+  /-- A tag in scope declares a complete type (§6.7.2.1p8). -/
+  stagsIn : ∀ y k c, σ.stags y = some (k, c) → (σ.tags.find? k c).isSome = true
 
 /-- At the start of a translation unit no structure or union type is
 declared (§6.2.1p4). -/
@@ -565,7 +535,7 @@ theorem FileTags.init {dm : DataModel} {s : Elab.St} (ht : s.tenv = []) (hf : s.
   refine ⟨ht, hf, fun _ h => (by cases h), fun _ h => (by cases h), fun k tag f => (by simp [hq]),
     ⟨[], hs, fun y => rfl⟩, fun y _ => ⟨fun k => rfl, fun k f => (by simp [hq]), (by simp [hc]),
       (by simp [hn])⟩, fun tag ci h => (by cases h), fun _ h => (by cases h),
-    (by simp [hco, defineAll]), (by simp [hco])⟩
+    (by simp [hco, defineAll]), (by simp [hco]), fun _ _ _ h => (by cases h)⟩
 
 /-- The tags in scope at file scope name their types in the elaborator. -/
 theorem FileTags.tagsOk {dm : DataModel} {σ : PEnv} {s : Elab.St} (h : FileTags dm σ s) :
@@ -582,11 +552,11 @@ theorem FileTags.keep {dm : DataModel} {σ σ' : PEnv} {s s' : Elab.St} (h : Fil
     (ht : s'.tenv = s.tenv) (hf : s'.flex = s.flex) (hq : s'.memberQuals = s.memberQuals)
     (hs : s'.tags = s.tags) (hc : s'.coreTags = s.coreTags) (hn : s'.tagNext = s.tagNext)
     (hco : s'.composites = s.composites) : FileTags dm σ' s' := by
-  obtain ⟨h1, h2, h3, h4, h5, ⟨f0, h6, h6'⟩, h7, h8, h9, h10, h11⟩ := h
+  obtain ⟨h1, h2, h3, h4, h5, ⟨f0, h6, h6'⟩, h7, h8, h9, h10, h11, h12⟩ := h
   refine ⟨by rw [ht, htg, h1], by rw [hf, h2], by rw [htg]; exact h3, by rw [htg]; exact h4,
     by rw [hq, hcq]; exact h5, ⟨f0, by rw [hs, h6], by rw [hst]; exact h6'⟩, fun y hy => ?_,
     by rw [htg]; exact h8, by rw [htg]; exact h9, by rw [hco, htg]; exact h10,
-    by rw [hco]; exact h11⟩
+    by rw [hco]; exact h11, by rw [hst, htg]; exact h12⟩
   rw [hst] at hy
   obtain ⟨e1, e2, e3, e4⟩ := h7 y hy
   exact ⟨by rw [htg]; exact e1, by rw [hq, hcq]; exact e2, by rw [hc]; exact e3, by rw [hn]; exact e4⟩
@@ -775,7 +745,8 @@ theorem FileTags.define {dm : DataModel} (hs : PSane dm) {σ σ1 : PEnv} {s s' :
   have htag : ci.decl.tag = tag := by rw [hci]
   refine ⟨rfl, h.flex, fun c hc => ?_, fun c hc m hm' => ?_, fun k' tg f => ?_,
     ⟨(tag, tagInfoOf ((if u then .union else .struct), tag)) :: f0, rfl, fun y => ?_⟩,
-    fun y hy => ?_, fun tg c hc => ?_, fun c hc m hm' => ?_, ?_, fun d hd' => ?_⟩
+    fun y hy => ?_, fun tg c hc => ?_, fun c hc m hm' => ?_, ?_, fun d hd' => ?_,
+    fun y k' c hy => ?_⟩
   · rcases List.mem_cons.1 hc with rfl | hc
     · exact hpos'
     · exact h.pos c hc
@@ -848,4 +819,12 @@ theorem FileTags.define {dm : DataModel} (hs : PSane dm) {σ σ1 : PEnv} {s s' :
     rcases hd' with hd' | rfl
     · exact h.impl d hd'
     · exact himpl
+  · simp only at hy
+    by_cases e : y = tag
+    · simp only [e, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hy
+      obtain ⟨rfl, rfl⟩ := hy
+      simp [TypeEnv.find?, hkind, htag]
+    · simp only [e, ↓reduceIte] at hy
+      obtain ⟨ci', hci'⟩ := Option.isSome_iff_exists.1 (h.stagsIn y k' c hy)
+      rw [hx k' c ci' hci']; rfl
 end safecc.Front.Sem

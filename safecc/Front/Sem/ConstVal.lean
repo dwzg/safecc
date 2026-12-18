@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Elab.Basic
 import safecc.C.Interp
+import safecc.Front.Sem.TEnv
 
 /-!
 # The constants of the elaborator and the core
@@ -417,7 +418,7 @@ def LvOk (dm : DataModel) (tenv : TypeEnv) (static : Ident → Bool) (ctx : Ctx 
     evalLv ctx env fuel e m = .ok (p, m') →
       m' = m ∧ CValIs ctx (.addr b off) (.ptr p) ∧ CExp m (.addr b off) (.ptr p)
 
-theorem lv_ok (hdm : ctx.dm = dm) (hte : ctx.tenv = tenv) (hst : ∀ x, static x = true → env.lookup x = none)
+theorem lv_ok (hdm : ctx.dm = dm) (hte : TExt tenv ctx.tenv) (hst : ∀ x, static x = true → env.lookup x = none)
     {n : Nat} (hR : RvOk dm tenv static ctx env n) (hL : LvOk dm tenv static ctx env n) :
     LvOk dm tenv static ctx env (n + 1) := by
   intro e b off p m m' hc he
@@ -453,7 +454,7 @@ theorem lv_ok (hdm : ctx.dm = dm) (hte : ctx.tenv = tenv) (hst : ∀ x, static x
       simp only [evalLv, st_bind_ok, act_ok] at he
       obtain ⟨q, m1, hq, hp⟩ := he
       obtain ⟨o', t', ho', rfl, rfl⟩ := memberPtr_ok hp
-      rw [hte, ho] at ho'
+      rw [memberOffset_ext hte ho] at ho'
       cases ho'
       obtain ⟨rfl, ih, hx⟩ := hL e none off' q m _ ha hq
       refine ⟨rfl, ?_⟩
@@ -467,7 +468,7 @@ theorem lv_ok (hdm : ctx.dm = dm) (hte : ctx.tenv = tenv) (hst : ∀ x, static x
       simp only [evalLv, st_bind_ok, act_ok] at he
       obtain ⟨q, m1, hq, hp⟩ := he
       obtain ⟨o', t', ho', rfl, rfl⟩ := memberPtr_ok hp
-      rw [hte, ho] at ho'
+      rw [memberOffset_ext hte ho] at ho'
       cases ho'
       obtain ⟨rfl, ih, hx⟩ := hL e b off' q m _ ha hq
       refine ⟨rfl, ?_⟩
@@ -484,7 +485,7 @@ theorem lv_ok (hdm : ctx.dm = dm) (hte : ctx.tenv = tenv) (hst : ∀ x, static x
     · cases hc
   | _ => simp [constAddr] at hc
 
-theorem rv_ok (hdm : ctx.dm = dm) (hte : ctx.tenv = tenv)
+theorem rv_ok (hdm : ctx.dm = dm) (hte : TExt tenv ctx.tenv)
     (hsz : dm.sizeOf (sizeKind dm) = dm.sizeofLong)
     (hgf : ∀ x p, ctx.funPtrs.lookup x = some p → ctx.globals.lookup x = none)
     (hfp : ∀ f, f.startsWith Fp.pre = true → ctx.funPtrs.lookup f = none)
@@ -628,7 +629,7 @@ theorem rv_ok (hdm : ctx.dm = dm) (hte : ctx.tenv = tenv)
       obtain ⟨rfl, rfl, -⟩ := hR b _ _ _ _ hb h2
       obtain ⟨k', n', s', al', r, hv, hs', hr, rfl, rfl⟩ := ptrAddVal_ok h3
       cases hv
-      rw [hdm, hte, hs] at hs'
+      rw [hdm, sizeAlign_ext hte _ hs] at hs'
       cases hs'
       obtain ⟨hprov, haddr⟩ := ptrAdd_ok hr
       refine ⟨rfl, ?_⟩
@@ -781,7 +782,7 @@ theorem rv_ok (hdm : ctx.dm = dm) (hte : ctx.tenv = tenv)
   | _ => simp [Elab.constVal] at hc
 
 /-- Both conclusions, for every fuel. -/
-theorem const_ok (hdm : ctx.dm = dm) (hte : ctx.tenv = tenv)
+theorem const_ok (hdm : ctx.dm = dm) (hte : TExt tenv ctx.tenv)
     (hsz : dm.sizeOf (sizeKind dm) = dm.sizeofLong)
     (hst : ∀ x, static x = true → env.lookup x = none)
     (hgf : ∀ x p, ctx.funPtrs.lookup x = some p → ctx.globals.lookup x = none)
@@ -804,7 +805,7 @@ the layouts; `size_t` has the size of `unsigned long` (both targets,
 to have static storage duration are not local variables; no function is
 also an object with static storage duration; the floating operations the
 elaborator folds are not functions of the program. -/
-theorem constVal_eval (hdm : ctx.dm = dm) (hte : ctx.tenv = tenv)
+theorem constVal_eval (hdm : ctx.dm = dm) (hte : TExt tenv ctx.tenv)
     (hsz : dm.sizeOf (sizeKind dm) = dm.sizeofLong)
     (hst : ∀ x, static x = true → env.lookup x = none)
     (hgf : ∀ x p, ctx.funPtrs.lookup x = some p → ctx.globals.lookup x = none)
@@ -818,7 +819,7 @@ theorem constVal_eval (hdm : ctx.dm = dm) (hte : ctx.tenv = tenv)
 
 /-- The address an lvalue of a constant expression designates
 (`Elab.constAddr`, §6.6p9) is the pointer the core evaluates it to. -/
-theorem constAddr_eval (hdm : ctx.dm = dm) (hte : ctx.tenv = tenv)
+theorem constAddr_eval (hdm : ctx.dm = dm) (hte : TExt tenv ctx.tenv)
     (hsz : dm.sizeOf (sizeKind dm) = dm.sizeofLong)
     (hst : ∀ x, static x = true → env.lookup x = none)
     (hgf : ∀ x p, ctx.funPtrs.lookup x = some p → ctx.globals.lookup x = none)

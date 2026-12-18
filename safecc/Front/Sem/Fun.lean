@@ -383,15 +383,6 @@ def ltagDecl (dm : DataModel) (σ : PEnv) :
     | none => none
   | _ => none
 
-/-- Whether no declaration of the external declarations `tu` defines a
-structure or union type (§6.7.2.1). -/
-def noTagDefs (tu : Ast.TransUnit) : Bool :=
-  tu.all fun
-    | .decl _ (.decl specs _) => !specs.any fun
-      | .su .. => true
-      | _ => false
-    | _ => true
-
 /-- The function definitions and the objects with static storage
 duration of a translation unit of the fragment (§6.9p1, §6.9.1, §6.9.2),
 from the identifiers `σ` at file scope. Each external declaration is one
@@ -421,12 +412,12 @@ of:
   of the fragment (§6.9.2p2 would complete it at the end of the unit).
   Another declaration of the same object is not of the fragment;
 * the definition of a structure or union type (`ltagDecl`, §6.7.2.1,
-  §6.7.2.3p6), in scope for the declarations after it (§6.2.1p4),
-  without a declarator or with the declarator of an object of the type,
-  which is then as a declaration of an object above.
+  §6.7.2.3p6), in scope for the declarations after it (§6.2.1p4), and
+  not before it (§6.2.1p7: a function defined before it does not see
+  it), without a declarator or with the declarator of an object of the
+  type, which is then as a declaration of an object above.
 No identifier the unit declares is a name of the implementation
-(`implName`), and the structure and union types are all defined before
-the first declaration of a function (`noTagDefs`).
+(`implName`).
 Each function `x` is the function `x` of `PDen.fn`, whose frame takes
 `frame x` (§5.2.4.1). The function definitions, in order, and the
 objects, in order. -/
@@ -436,14 +427,12 @@ def lunit (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer) 
   | σ, .decl _ dcl :: rest =>
     match lprotoOf σ.stags dcl with
     | some (x, ret, tys) =>
-      if noTagDefs rest then
-        if (σ.ids x).isNone then
-          (lunit dm frame ptrs (σ.bind x (.fn x ret tys)) rest).bind fun r =>
-            match r.1.lookup x with
-            | some f => if f.ret = ret ∧ f.params.map (·.2) = tys then some r else none
-            | none => none
-        else if ldeclared σ x ret tys then lunit dm frame ptrs σ rest
-        else none
+      if (σ.ids x).isNone then
+        (lunit dm frame ptrs (σ.bind x (.fn x ret tys)) rest).bind fun r =>
+          match r.1.lookup x with
+          | some f => if f.ret = ret ∧ f.params.map (·.2) = tys then some r else none
+          | none => none
+      else if ldeclared σ x ret tys then lunit dm frame ptrs σ rest
       else none
     | none =>
       match ldecl σ.stags dcl with
@@ -472,7 +461,7 @@ def lunit (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer) 
     | some (x, ret, params) =>
       let σ' := σ.bind x (.fn x ret (params.map (·.2)))
       if ((σ.ids x).isNone || ldeclared σ x ret (params.map (·.2))) && lfunOk dm σ' ret params body
-        && !implName x && noTagDefs rest
+        && !implName x
       then
         (lunit dm frame ptrs σ' rest).bind fun r =>
           if x ∈ r.1.map (·.1) then none

@@ -110,7 +110,7 @@ theorem MEv.assign_ptr (hc : ctx.dm = dm) {q : Quals} {t : CType} {ce1 ce2 : Exp
         sizeAlign, hc, hm1, h3, hx, set, StateT.set, MonadStateOf.set]
 
 theorem MEv.assign_agg (hc : ctx.dm = dm) {k : CompositeKind} {tag : String} {n a : Nat}
-    (hsz : sizeAlign dm σ.tags (.composite k tag) = some (n, a)) (hte : ctx.tenv = σ.tags)
+    (hsz : sizeAlign dm σ.tags (.composite k tag) = some (n, a)) (hte : TExt σ.tags ctx.tenv)
     {ce1 ce2 : Expr} {r1 r2 : Mem → Except UB SV} (h1 : LEv dm ctx env ce1 r1)
     (h2 : REv dm ctx env ce2 (.composite k tag) r2) :
     MEv dm ctx env (.assign (.composite k tag) ce1 ce2) (.composite k tag) (fun m => do
@@ -144,7 +144,7 @@ theorem MEv.assign_agg (hc : ctx.dm = dm) {k : CompositeKind} {tag : String} {n 
       subst hw1
       refine ⟨trivial, ?_⟩
       have hsz' : sizeAlign ctx.dm ctx.tenv (.composite k tag) = some (n, a) := by
-        rw [hc, hte]; exact hsz
+        rw [hc]; exact sizeAlign_ext hte _ hsz
       obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
       rw [evalRv]
       simp only [Nat.add_sub_cancel] at hq hv'
@@ -552,7 +552,7 @@ theorem elab_pasg (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {n : Nat} {s
             obtain ⟨rfl, rfl⟩ := assignOpEV_ptr hs (ha1.keep k2) t1 hot vol1 t2 has he
             obtain ⟨sz, hsz, hpos⟩ := objTy_size hs σ.tags ha.pos t' hot
             have hsz' : sizeAlign ctx.dm ctx.tenv t' = some (szOf dm σ.tags t', sz) := by
-              rw [hc, ha.ctenv]; exact hsz
+              rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz
             refine ⟨t1, ?_⟩
             rcases has with rfl | rfl
             · simp only [reduceCtorEq, ↓reduceIte]
@@ -613,7 +613,7 @@ theorem elab_pasg (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {n : Nat} {s
       have evc := REv.const (env := env) hc h1i
       obtain ⟨sz, hsz, hpos⟩ := objTy_size hs σ.tags ha.pos t' hot
       have hsz' : sizeAlign ctx.dm ctx.tenv t' = some (szOf dm σ.tags t', sz) := by
-        rw [hc, ha.ctenv]; exact hsz
+        rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz
       cases dec
       · obtain ⟨rfl, rfl⟩ := assignOpEV_ptr (rk := .int) hs (ha.keep k1) t1 hot vol1 rfl
           (Or.inl rfl) he
@@ -676,7 +676,7 @@ theorem elab_pasg (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {n : Nat} {s
       have evc := REv.const (env := env) hc h1i
       obtain ⟨sz, hsz, hpos⟩ := objTy_size hs σ.tags ha.pos t' hot
       have hsz' : sizeAlign ctx.dm ctx.tenv t' = some (szOf dm σ.tags t', sz) := by
-        rw [hc, ha.ctenv]; exact hsz
+        rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz
       cases dec
       · obtain ⟨rfl, rfl⟩ := assignOpEV_ptr (rk := .int) hs (ha.keep k1) t1 hot vol1 rfl
           (Or.inl rfl) he

@@ -104,7 +104,7 @@ and calls nothing (`closedConst`), which `Elab.constVal` folds to `c`, it
 leaves memory as it is and its value is `c` (`CValIs`); a pointer with a
 null base has the provenance of an exposed object, if any (`CExp`). -/
 theorem closed_const {dm : DataModel} {tenv : TypeEnv} {static : Ident → Bool}
-    {ctx : Ctx Stmt} {env : C.Env} (hdm : ctx.dm = dm) (hte : ctx.tenv = tenv)
+    {ctx : Ctx Stmt} {env : C.Env} (hdm : ctx.dm = dm) (hte : TExt tenv ctx.tenv)
     (hsz : dm.sizeOf (sizeKind dm) = dm.sizeofLong)
     {fuel : Nat} {e : Expr} {c : CVal} {w : Value} {m m' : Mem}
     (hcl : closedConst e = true) (h : Elab.constVal dm tenv static e = some c)

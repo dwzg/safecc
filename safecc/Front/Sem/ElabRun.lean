@@ -437,7 +437,7 @@ takes for it. -/
 theorem start_call (hs : PSane dm) {ctx : Ctx Stmt} (hc : ctx.dm = dm) {frame : String → Nat}
     {σ : PEnv} {ptrs : String → Pointer} {tu : Ast.TransUnit} {fs : List (String × LFun)}
     {os : List LObj} {P : LProg} (hu : lunit dm frame ptrs σ tu = some (fs, os)) {E : TypeEnv}
-    (hft : ∀ g f, fs.lookup g = some f → f.σ.tags = E) (hpos : ∀ ci ∈ E, 0 < ci.size)
+    (hft : ∀ g f, fs.lookup g = some f → TExt f.σ.tags E ∧ ∀ ci ∈ f.σ.tags, 0 < ci.size)
     (hcf : CoreFuns dm ctx fs) (hP : P.funs = fun g => fs.lookup g)
     (hfr : ctx.platform.frame = frame) (hroom : ctx.platform.frameRoom = P.room)
     (hstart : P.startFrame = frame ".start") (htenv : ctx.tenv = E)
@@ -459,8 +459,8 @@ theorem start_call (hs : PSane dm) {ctx : Ctx Stmt} (hc : ctx.dm = dm) {frame : 
     | cons x xs => exact ⟨x, xs, rfl⟩
   rw [hxs] at hl
   obtain ⟨m1, hl, rfl⟩ := hl
-  have hB := prog_bodiesOk hs hc hu hft hpos hcf hP hfr hroom htenv call
-    (justified_callOk (prog_bodiesOk hs hc hu hft hpos hcf hP hfr hroom htenv) d call hJ)
+  have hB := prog_bodiesOk hs hc hu hft hcf hP hfr hroom htenv call
+    (justified_callOk (prog_bodiesOk hs hc hu hft hcf hP hfr hroom htenv) d call hJ)
   have htys : f.tys = [.int .int, argvParamTy] := hps
   have hfit : FitsAll dm f.tys [.int 0, .ptr ap] := by
     rw [htys]; exact ⟨inRange_zero hs.sane _, trivial, trivial⟩
@@ -846,8 +846,8 @@ theorem startProgram_mainName {t : Target} {prog : Program} {pf : Platform} {ctx
 duration.** A translation unit of function definitions, declarations of
 functions and definitions of objects with static storage duration of the
 fragment, `const`-qualified or not, of structure and union types defined
-before the first function among others (`lunit`, §6.9.1, §6.9.2,
-§6.7.6.3, §6.7.3, §6.7.2.1), with `int main(void)` or `int main(int argc, char **argv)`
+among them at file scope, each in scope after its definition (`lunit`,
+§6.9.1, §6.9.2, §6.7.6.3, §6.7.3, §6.7.2.1, §6.2.1p4, p7), with `int main(void)` or `int main(int argc, char **argv)`
 (§5.1.2.2.1p1), means what the core program the elaborator gives for it
 computes (§5.1.1.2, §5.1.2.2), on the targets' data models (`size_t` is
 `unsigned long`, of the size of a pointer). When the core program starts
@@ -891,7 +891,8 @@ theorem elabUnit_runStatic {t : Target} {pf : Platform} {frame : String → Nat}
   obtain ⟨E, hco, hpos, -, hft, hot, f, hfm, hret, funs, hfnames, hel, hcase⟩ :=
     elabUnit_progG hs frame ptrs hu hmain he
   have hob := lunit_objs hu
-  have hft' : ∀ g f, fs.lookup g = some f → f.σ.tags = E := fun g f hf =>
+  have hft' : ∀ g f, fs.lookup g = some f → TExt f.σ.tags E ∧ ∀ ci ∈ f.σ.tags, 0 < ci.size :=
+    fun g f hf =>
     hft (g, f) (lookup_mem hf)
   rw [hfm]
   rcases hcase with ⟨hp, hgr, hmn, hfuns⟩ | ⟨hp, gs, hgr, hgl, hmn, hfuns⟩
@@ -914,7 +915,7 @@ theorem elabUnit_runStatic {t : Target} {pf : Platform} {frame : String → Nat}
         exact ⟨f, h1, h2, h3, h4, fun ctx call' a b c d qs hq => (h5 ctx call' a b c d qs hq).ret⟩)
       (elFacts_end hel hdm htenv hga (by rw [startProgram_mainName hst, hmn]))
       (elFacts_norm hel hdm htenv hga) hdm htenv hga
-    obtain ⟨hv, hN⟩ := prog_main hs hdm hu hft' hpos hcf rfl (by rw [hpf, hfr]) (by rw [hpf])
+    obtain ⟨hv, hN⟩ := prog_main hs hdm hu hft' hcf rfl (by rw [hpf, hfr]) (by rw [hpf])
       htenv ⟨f, hfm, hret, hp⟩ hsm hret'
     rw [show corePtr ctx "main" = mainPtr by simp [corePtr, ← hmn, hmp]] at hN
     exact run_finish hst hv hN
@@ -950,7 +951,7 @@ theorem elabUnit_runStatic {t : Target} {pf : Platform} {frame : String → Nat}
       (withRet0_norm hel hdm htenv fun o ho => hga o (List.mem_append_left _ ho))
       hdm htenv fun o ho => hga o (List.mem_append_left _ ho)
     obtain ⟨sp, id, hsp, hspid, hsf⟩ := hptr startFun (by rw [hfuns]; simp)
-    obtain ⟨hv, hN⟩ := start_call hs hdm hu hft' hpos hcf rfl (by rw [hpf, hfr]) (by rw [hpf]) rfl
+    obtain ⟨hv, hN⟩ := start_call hs hdm hu hft' hcf rfl (by rw [hpf, hfr]) (by rw [hpf]) rfl
       htenv hfm hret hp hsp hspid hsf (hga argvObj (by simp)) hsm hret'
     have hsp' : ctx.funPtrs.lookup ".start" = some sp := hsp
     rw [hmn, hsp'] at hmp
@@ -989,7 +990,8 @@ theorem elabUnit_run {t : Target} {pf : Platform} {frame : String → Nat}
       (fun x => (ctx.globals.lookup x).getD default) x = p := fun x p h => by simp [h]
   obtain ⟨E, hco, hpos, -, hft, -, f, hfm, hret, funs, hfnames, hel, hcase⟩ :=
     elabUnit_progG hs frame ptrs hu hmain he
-  have hft' : ∀ g f, fs.lookup g = some f → f.σ.tags = E := fun g f hf =>
+  have hft' : ∀ g f, fs.lookup g = some f → TExt f.σ.tags E ∧ ∀ ci ∈ f.σ.tags, 0 < ci.size :=
+    fun g f hf =>
     hft (g, f) (lookup_mem hf)
   have hgae : GlobalsAt ptrs [] ctx := fun o ho => by cases ho
   have hnil : ∀ {gs : List GlobalVar}, GlobalsR t.dataModel ptrs fs [] gs [] → gs = [] := by
@@ -1013,7 +1015,7 @@ theorem elabUnit_run {t : Target} {pf : Platform} {frame : String → Nat}
         exact ⟨f, h1, h2, h3, h4, fun ctx call' a b c d qs hq => (h5 ctx call' a b c d qs hq).ret⟩)
       (elFacts_end hel hdm htenv hgae (by rw [startProgram_mainName hst, hmn]))
       (elFacts_norm hel hdm htenv hgae) hdm htenv hgae
-    obtain ⟨hv, hN⟩ := prog_main hs hdm hu hft' hpos hcf rfl (by rw [hpf, hfr]) (by rw [hpf]; rfl)
+    obtain ⟨hv, hN⟩ := prog_main hs hdm hu hft' hcf rfl (by rw [hpf, hfr]) (by rw [hpf]; rfl)
       htenv ⟨f, hfm, hret, hp⟩ hsm hr
     rw [show corePtr ctx "main" = mainPtr by simp [corePtr, ← hmn, hmp]] at hN
     exact run_finish hst hv hN
@@ -1039,7 +1041,7 @@ theorem elabUnit_run {t : Target} {pf : Platform} {frame : String → Nat}
       (withRet0_norm hel hdm htenv hgae) hdm htenv hgae
     obtain ⟨sp, id, hsp, hspid, hsf⟩ := hptr startFun (by rw [hfuns]; simp)
     have hap := hga argvObj (by simp)
-    obtain ⟨hv, hN⟩ := start_call hs hdm hu hft' hpos hcf rfl (by rw [hpf, hfr]) (by rw [hpf]; rfl)
+    obtain ⟨hv, hN⟩ := start_call hs hdm hu hft' hcf rfl (by rw [hpf, hfr]) (by rw [hpf]; rfl)
       rfl htenv hfm hret hp hsp hspid hsf hap hsm hr
     have hsp' : ctx.funPtrs.lookup ".start" = some sp := hsp
     rw [hmn, hsp'] at hmp
