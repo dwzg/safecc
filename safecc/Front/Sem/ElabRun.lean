@@ -2,6 +2,7 @@
 import safecc.Front.Sem.ElabProg
 import safecc.Front.Sem.ElabStatic
 import safecc.Front.Sem.ElabUnit
+import safecc.Front.Sem.LSplit
 
 /-!
 # The elaborator proved on programs with objects of static storage duration
@@ -847,7 +848,9 @@ duration.** A translation unit of function definitions, declarations of
 functions and definitions of objects with static storage duration of the
 fragment, `const`-qualified or not, of structure and union types defined
 among them at file scope, each in scope after its definition (`lunit`,
-§6.9.1, §6.9.2, §6.7.6.3, §6.7.3, §6.7.2.1, §6.2.1p4, p7), with `int main(void)` or `int main(int argc, char **argv)`
+§6.9.1, §6.9.2, §6.7.6.3, §6.7.3, §6.7.2.1, §6.2.1p4, p7), once each
+declaration and member declaration has one declarator (`Ast.splitUnit`,
+§6.7p1, §6.7.2.1p1, §6.7.6p3), with `int main(void)` or `int main(int argc, char **argv)`
 (§5.1.2.2.1p1), means what the core program the elaborator gives for it
 computes (§5.1.1.2, §5.1.2.2), on the targets' data models (`size_t` is
 `unsigned long`, of the size of a pointer). When the core program starts
@@ -868,7 +871,7 @@ theorem elabUnit_runStatic {t : Target} {pf : Platform} {frame : String → Nat}
     {used : List String} {ctx : Ctx Stmt} {m : Mem} {mainPtr : Pointer} (hs : PSane t.dataModel)
     (hdmt : t.dataModel = .lp64 ∨ t.dataModel = .ilp32)
     (hu : lunit t.dataModel frame (fun x => (ctx.globals.lookup x).getD default)
-      { ids := fun _ => none } tu = some (fs, os))
+      { ids := fun _ => none } (Ast.splitUnit tu) = some (fs, os))
     (hmain : ∀ f, fs.lookup "main" = some f →
       f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
     (he : Elab.elabUnit t.dataModel tu = .ok (prog, used))
@@ -975,7 +978,7 @@ theorem elabUnit_run {t : Target} {pf : Platform} {frame : String → Nat}
     {tu : Ast.TransUnit} {fs : List (String × LFun)} {prog : Program} {used : List String}
     {ctx : Ctx Stmt} {m : Mem} {mainPtr : Pointer} (hs : PSane t.dataModel)
     {ptrs : String → Pointer}
-    (hu : lunit t.dataModel frame ptrs { ids := fun _ => none } tu = some (fs, []))
+    (hu : lunit t.dataModel frame ptrs { ids := fun _ => none } (Ast.splitUnit tu) = some (fs, []))
     (hmain : ∀ f, fs.lookup "main" = some f →
       f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
     (he : Elab.elabUnit t.dataModel tu = .ok (prog, used))
@@ -1047,5 +1050,49 @@ theorem elabUnit_run {t : Target} {pf : Platform} {frame : String → Nat}
     rw [hmn, hsp'] at hmp
     cases hmp
     exact run_finish hst hv hN
+
+
+/-- `elabUnit_runStatic` with the hypothesis on the unit itself, as
+before declarations were given one declarator each: `lunit` takes the
+`Ast.splitUnit` of each unit it takes (`lunit_splitUnit`), so the
+theorem on the `Ast.splitUnit` is at least as strong. -/
+theorem elabUnit_runStatic' {t : Target} {pf : Platform} {frame : String → Nat}
+    {tu : Ast.TransUnit} {fs : List (String × LFun)} {os : List LObj} {prog : Program}
+    {used : List String} {ctx : Ctx Stmt} {m : Mem} {mainPtr : Pointer} (hs : PSane t.dataModel)
+    (hdmt : t.dataModel = .lp64 ∨ t.dataModel = .ilp32)
+    (hu : lunit t.dataModel frame (fun x => (ctx.globals.lookup x).getD default)
+      { ids := fun _ => none } tu = some (fs, os))
+    (hmain : ∀ f, fs.lookup "main" = some f →
+      f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
+    (he : Elab.elabUnit t.dataModel tu = .ok (prog, used))
+    (hst : startProgram t prog pf = .ok (ctx, m, mainPtr)) (hfr : pf.frame = frame) :
+    ∃ m0, ZeroObjs t.dataModel (os ++ argvObjs (fs.lookup "main"))
+        (fun x => (ctx.globals.lookup x).getD default) m0 ∧
+      ∀ v m', ({ funs := fun g => fs.lookup g, room := pf.frameRoom, objs := os,
+                 startFrame := frame ".start" } : LProg).RunsFrom
+          t.dataModel (fun x => (ctx.globals.lookup x).getD default) m0 v m' →
+        t.dataModel.inRange .int v.toInt ∧ ∃ N, ∀ n, N ≤ n →
+          runMain t prog pf n = .ok (.int .int v.toInt, m') ∧
+            runProgram t prog n pf = .ok v.toInt :=
+  elabUnit_runStatic hs hdmt (lunit_splitUnit hu) hmain he hst hfr
+
+/-- `elabUnit_run` with the hypothesis on the unit itself
+(`lunit_splitUnit`), as `elabUnit_runStatic'`. -/
+theorem elabUnit_run' {t : Target} {pf : Platform} {frame : String → Nat}
+    {tu : Ast.TransUnit} {fs : List (String × LFun)} {prog : Program} {used : List String}
+    {ctx : Ctx Stmt} {m : Mem} {mainPtr : Pointer} (hs : PSane t.dataModel)
+    {ptrs : String → Pointer}
+    (hu : lunit t.dataModel frame ptrs { ids := fun _ => none } tu = some (fs, []))
+    (hmain : ∀ f, fs.lookup "main" = some f →
+      f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
+    (he : Elab.elabUnit t.dataModel tu = .ok (prog, used))
+    (hst : startProgram t prog pf = .ok (ctx, m, mainPtr)) (hfr : pf.frame = frame)
+    {v : SV} {m' : Mem}
+    (hr : ({ LProg.ofList fs pf.frameRoom with startFrame := frame ".start" } : LProg).Returns
+      t.dataModel ((ctx.globals.lookup ".argv").getD default) m v m') :
+    t.dataModel.inRange .int v.toInt ∧ ∃ N, ∀ n, N ≤ n →
+      runMain t prog pf n = .ok (.int .int v.toInt, m') ∧
+        runProgram t prog n pf = .ok v.toInt :=
+  elabUnit_run hs (lunit_splitUnit hu) hmain he hst hfr hr
 
 end safecc.Front.Sem

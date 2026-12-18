@@ -2488,7 +2488,7 @@ and then the entry point `startFun`, which calls `main`. -/
 theorem elabUnit_progG (hs : PSane dm) {tu : Ast.TransUnit} {fs : List (String × LFun)}
     {os : List LObj} {prog : Program} {used : List String} (frame : String → Nat)
     (ptrs : String → Pointer)
-    (hu : lunit dm frame ptrs { ids := fun _ => none } tu = some (fs, os))
+    (hu : lunit dm frame ptrs { ids := fun _ => none } (Ast.splitUnit tu) = some (fs, os))
     (hmain : ∀ f, fs.lookup "main" = some f →
       f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
     (he : elabUnit dm tu = .ok (prog, used)) :
@@ -2511,11 +2511,12 @@ theorem elabUnit_progG (hs : PSane dm) {tu : Ast.TransUnit} {fs : List (String �
      (f.params.map (·.2) = [.int .int, argvParamTy] ∧ ∃ gs, GlobalsR dm ptrs fs os gs os ∧
         prog.globals = gs ++ [argvG] ∧ prog.main = ".start" ∧
         prog.funs = funs.map withRet0 ++ [startFun])) := by
-  have hnd := lunit_names tu _ fs os hu
   unfold elabUnit elabUnits at he
   have h2 : ¬ ([("", tu)].length > 1) := by simp
   simp only [h2, ↓reduceIte, List.forIn_cons, List.forIn_nil, bind, StateT.run,
     StateT.bind, Except.bind] at he
+  generalize Ast.splitUnit tu = tu' at hu he
+  have hnd := lunit_names tu' _ fs os hu
   obtain ⟨⟨u3, s3⟩, h3, he⟩ := bind_ok.1 he
   obtain ⟨⟨u2, s2⟩, h2, h3⟩ := bind_ok.1 h3
   obtain ⟨⟨u2', s2'⟩, h2', h2⟩ := bind_ok.1 h2
@@ -2545,7 +2546,7 @@ theorem elabUnit_progG (hs : PSane dm) {tu : Ast.TransUnit} {fs : List (String �
       obtain ⟨⟨out, s5⟩, h5, h⟩ := bind_ok.1 h
       simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
-      exact ⟨rfl, out, h5⟩) tu _ _ [] fs [] os s0 hinit hu rfl rfl h0
+      exact ⟨rfl, out, h5⟩) tu' _ _ [] fs [] os s0 hinit hu rfl rfl h0
   dsimp only at h1'
   have e1 := closeUnit_ok h1'
   subst e1
@@ -2662,7 +2663,7 @@ says (§6.5.2.2). -/
 theorem elabUnit_prog (hs : PSane dm) {tu : Ast.TransUnit} {fs : List (String × LFun)}
     {os : List LObj} {prog : Program} {used : List String} (frame : String → Nat)
     (ptrs : String → Pointer)
-    (hu : lunit dm frame ptrs { ids := fun _ => none } tu = some (fs, os))
+    (hu : lunit dm frame ptrs { ids := fun _ => none } (Ast.splitUnit tu) = some (fs, os))
     (hmain : ∀ f, fs.lookup "main" = some f → f.params = [])
     (he : elabUnit dm tu = .ok (prog, used)) :
     ∃ E, defineAll dm prog.composites [] = some E ∧ (prog.composites = [] → E = []) ∧
@@ -2699,7 +2700,7 @@ and the calls of the functions of the unit compute what `call'` says
 (§6.5.2.2). -/
 theorem elabUnit_funs (hs : PSane dm) {tu : Ast.TransUnit} {fs : List (String × LFun)}
     {prog : Program} {used : List String} (frame : String → Nat) (ptrs : String → Pointer)
-    (hu : lunit dm frame ptrs { ids := fun _ => none } tu = some (fs, []))
+    (hu : lunit dm frame ptrs { ids := fun _ => none } (Ast.splitUnit tu) = some (fs, []))
     (hmain : ∀ f, fs.lookup "main" = some f → f.params = [])
     (he : elabUnit dm tu = .ok (prog, used)) :
     ∃ E, defineAll dm prog.composites [] = some E ∧ (prog.composites = [] → E = []) ∧

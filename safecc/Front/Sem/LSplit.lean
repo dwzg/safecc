@@ -1,0 +1,384 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.Front.Sem.LUnit
+import safecc.Front.Split
+
+/-!
+# The fragment has declarations with one declarator each
+
+The declarations and member declarations the surface semantics reads
+(`ldecl`, `lmember`, `lfield`, `lprotoOf`, `ltagDecl`, `ltagItem`) have
+at most one declarator each (§6.7p1, §6.7.2.1p1). So a translation unit
+of the fragment (`lunit`) is its own `Ast.splitUnit` (`lunit_single`),
+and `lunit` takes it as it takes its `Ast.splitUnit` (`lunit_splitUnit`):
+the end-to-end theorems, whose hypothesis is on the `Ast.splitUnit` of
+the unit, hold of every unit `lunit` takes.
+-/
+
+namespace safecc.Front.Sem
+
+open safecc.C safecc.Front.Ast
+
+theorem constSpecs_single : ∀ ss : List Ast.Spec, constSpecs ss = true → specsSingle ss = true
+  | [], _ => rfl
+  | .qual q :: ss, h => by
+    by_cases hq : q = "const"
+    · subst hq
+      simp only [constSpecs] at h
+      simp [specsSingle, specSingle, constSpecs_single ss h]
+    · simp [constSpecs, hq] at h
+  | .storage _ :: _, h | .prim _ :: _, h | .func _ :: _, h | .su .. :: _, h | .suRef .. :: _, h
+  | .enum .. :: _, h | .enumRef _ :: _, h | .typedefName _ :: _, h | .alignasT _ :: _, h
+  | .alignasE _ :: _, h => by simp [constSpecs] at h
+
+theorem primSpecs_single : ∀ (ss : List Ast.Spec) (r : List String × Bool),
+    primSpecs ss = some r → specsSingle ss = true
+  | [], _, _ => rfl
+  | .prim k :: ss, r, h => by
+    simp only [primSpecs, Option.map_eq_some_iff] at h
+    obtain ⟨r', h', -⟩ := h
+    simp [specsSingle, specSingle, primSpecs_single ss r' h']
+  | .qual q :: ss, r, h => by
+    by_cases hq : q = "const"
+    · subst hq
+      simp only [primSpecs, Option.map_eq_some_iff] at h
+      obtain ⟨r', h', -⟩ := h
+      simp [specsSingle, specSingle, primSpecs_single ss r' h']
+    · simp [primSpecs, hq] at h
+  | .storage _ :: _, _, h | .func _ :: _, _, h | .su .. :: _, _, h | .suRef .. :: _, _, h
+  | .enum .. :: _, _, h | .enumRef _ :: _, _, h | .typedefName _ :: _, _, h
+  | .alignasT _ :: _, _, h | .alignasE _ :: _, _, h => by simp [primSpecs] at h
+
+theorem suSpecs_single : ∀ (ss : List Ast.Spec) (r : Bool × String × Bool),
+    suSpecs ss = some r → specsSingle ss = true
+  | [], _, h => by simp [suSpecs] at h
+  | .suRef u tag :: ss, r, h => by
+    simp only [suSpecs] at h
+    split at h
+    · rename_i hc; simp [specsSingle, specSingle, constSpecs_single ss hc]
+    · cases h
+  | .qual q :: ss, r, h => by
+    by_cases hq : q = "const"
+    · subst hq
+      simp only [suSpecs, Option.map_eq_some_iff] at h
+      obtain ⟨r', h', -⟩ := h
+      simp [specsSingle, specSingle, suSpecs_single ss r' h']
+    · simp [suSpecs, hq] at h
+  | .storage _ :: _, _, h | .prim _ :: _, _, h | .func _ :: _, _, h | .su .. :: _, _, h
+  | .enum .. :: _, _, h | .enumRef _ :: _, _, h | .typedefName _ :: _, _, h
+  | .alignasT _ :: _, _, h | .alignasE _ :: _, _, h => by simp [suSpecs] at h
+
+theorem lbase_single {st : String → Option (CompositeKind × String)} {specs : List Ast.Spec}
+    {r : CType × Bool} (h : lbase st specs = some r) : specsSingle specs = true := by
+  unfold lbase at h
+  rcases hp : primSpecs specs with _ | r1
+  · rcases hs : suSpecs specs with _ | r2
+    · simp [hp, hs] at h
+    · exact suSpecs_single _ _ hs
+  · exact primSpecs_single _ _ hp
+
+theorem lbaseP_single {st : String → Option (CompositeKind × String)} {specs : List Ast.Spec}
+    {ptrs : List (List String)} {r : CType × Bool} (h : lbaseP st specs ptrs = some r) :
+    specsSingle specs = true := by
+  unfold lbaseP at h
+  rcases hb : lbase st specs with _ | r1
+  · rcases hp : primSpecs specs with _ | r2
+    · simp [hb, hp] at h
+    · exact primSpecs_single _ _ hp
+  · exact lbase_single hb
+
+theorem voidSpecs_single {specs : List Ast.Spec} (h : voidSpecs specs = true) :
+    specsSingle specs = true := by
+  unfold voidSpecs at h
+  split at h
+  · rfl
+  · cases h
+
+theorem ldecl_single {dm : DataModel} {st : String → Option (CompositeKind × String)}
+    {d : Ast.Decl} {r : String × CType × Bool × Option Ast.Init} (h : ldecl dm st d = some r) :
+    declSingle d = true := by
+  unfold ldecl at h
+  split at h
+  · rename_i specs ptrs dd init
+    split at h
+    · rename_i tc0 hb
+      simp [declSingle, lbaseP_single hb]
+    · cases h
+  · cases h
+
+theorem lmember_single {st : String → Option (CompositeKind × String)} {m : Ast.StructDecl}
+    {r : String × CType × Bool} (h : lmember st m = some r) : fieldsSingle [m] = true := by
+  unfold lmember at h
+  split at h
+  · rename_i specs ptrs dd
+    split at h
+    · rename_i tc0 hb
+      simp [fieldsSingle, lbase_single hb]
+    · cases h
+  · cases h
+
+theorem lfield_single {st : String → Option (CompositeKind × String)} {m : Ast.StructDecl}
+    {r : LMem} (h : lfield st m = some r) : fieldsSingle [m] = true := by
+  unfold lfield at h
+  split at h
+  · rename_i specs ptrs dd
+    split at h
+    · rename_i tc0 hb
+      simp [fieldsSingle, lbase_single hb]
+    · cases h
+  · rename_i specs dd we
+    split at h
+    · rename_i hb _
+      simp [fieldsSingle, lbase_single hb]
+    · cases h
+  · cases h
+
+theorem mapM_fieldsSingle {α : Type} {f : Ast.StructDecl → Option α}
+    (hf : ∀ m r, f m = some r → fieldsSingle [m] = true) :
+    ∀ (ms : List Ast.StructDecl) (rs : List α), ms.mapM f = some rs → fieldsSingle ms = true
+  | [], _, _ => rfl
+  | m :: ms, rs, h => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨r, h1, rs', h2, -⟩ := h
+    have h3 := hf m r h1
+    have h4 := mapM_fieldsSingle hf ms rs' h2
+    cases m with
+    | field ss ds =>
+      simp only [fieldsSingle, Bool.and_true, Bool.and_eq_true] at h3
+      simp [fieldsSingle, h3.1, h3.2, h4]
+    | assert => simp [fieldsSingle, h4]
+
+theorem lprotoOf_single {st : String → Option (CompositeKind × String)} {d : Ast.Decl}
+    {r : String × CType × List CType} (h : lprotoOf st d = some r) : declSingle d = true := by
+  unfold lprotoOf at h
+  split at h
+  · rename_i specs dd
+    unfold lprotoDecl at h
+    split at h
+    · split at h
+      · rename_i hb
+        simp [declSingle, lbaseP_single hb]
+      · cases h
+      · split at h
+        · rename_i hv
+          simp only [Bool.and_eq_true] at hv
+          simp [declSingle, voidSpecs_single hv.1.1]
+        · cases h
+    · cases h
+  · cases h
+
+theorem ldecl_suRef_len {dm : DataModel} {st : String → Option (CompositeKind × String)}
+    {u : Bool} {x : String} {ds : List Ast.InitDeclarator}
+    {r : String × CType × Bool × Option Ast.Init}
+    (h : ldecl dm st (.decl [.suRef u x] ds) = some r) : ds.length ≤ 1 := by
+  have := ldecl_single h
+  simp only [declSingle, Bool.and_eq_true, decide_eq_true_eq] at this
+  exact this.1
+
+theorem ltagDecl_single {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
+    {o : Option (String × CType × Bool × Option Ast.Init)} (h : ltagDecl dm σ d = some (σ1, o)) :
+    declSingle d = true := by
+  unfold ltagDecl at h
+  split at h
+  · rename_i specs ds
+    split at h
+    · rename_i u tag ms hs
+      unfold ltagSpec at hs
+      split at hs
+      · rename_i u' tag' members
+        simp only [Option.map_eq_some_iff] at hs
+        obtain ⟨ms', hm, -⟩ := hs
+        have hf := mapM_fieldsSingle (fun m r h => lfield_single h) members ms' hm
+        have hl : ds.length ≤ 1 := by
+          split at h
+          · simp
+          · simp only [Option.map_eq_some_iff] at h
+            obtain ⟨r, hr, -⟩ := h
+            exact ldecl_suRef_len hr
+          · cases h
+        simp [declSingle, specsSingle, specSingle, hf, hl]
+      · cases hs
+    · cases h
+  · cases h
+
+theorem defBlock_single {dm : DataModel} {σ σ2 : PEnv} {k : CompositeKind} {x : String}
+    {members : List Ast.StructDecl} (hd : σ.defBlock dm k x members = some σ2) :
+    fieldsSingle members = true := by
+  unfold PEnv.defBlock at hd
+  split at hd
+  · rename_i hm _
+    exact mapM_fieldsSingle (fun m r h => lmember_single h) members _ hm
+  · cases hd
+
+theorem ltagItem_single {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
+    {o : Option (String × CType × Bool × Option Ast.Init)} (h : ltagItem dm σ d = some (σ1, o)) :
+    declSingle d = true := by
+  unfold ltagItem at h
+  split at h
+  · rfl
+  · rename_i u x members ds
+    split at h
+    · rename_i hd
+      simp [declSingle, specsSingle, specSingle, defBlock_single hd]
+    · rename_i hd _
+      simp only [Option.map_eq_some_iff] at h
+      obtain ⟨r, hr, -⟩ := h
+      simp [declSingle, specsSingle, specSingle, defBlock_single hd, ldecl_suRef_len hr]
+    · cases h
+  · cases h
+
+/-- The block items after a declaration of block items of the fragment
+are of the fragment, with some identifiers; and the declaration has at
+most one declarator. -/
+theorem litemsOk_declSingle {dm : DataModel} {σ : PEnv} {l : Nat} {d : Ast.Decl}
+    {rest : List Ast.BlockItem} (h : litemsOk dm σ (.decl l d :: rest) = true) :
+    declSingle d = true ∧ ∃ σ', litemsOk dm σ' rest = true := by
+  simp only [litemsOk] at h
+  split at h
+  · rename_i hd
+    simp only [Bool.and_eq_true] at h
+    exact ⟨ldecl_single hd, _, h.2⟩
+  · rename_i hd
+    simp only [Bool.and_eq_true] at h
+    exact ⟨ldecl_single hd, _, h.2⟩
+  · split at h
+    · rename_i ht; exact ⟨ltagItem_single ht, _, h⟩
+    · rename_i ht
+      simp only [Bool.and_eq_true] at h
+      exact ⟨ltagItem_single ht, _, h.2⟩
+    · rename_i ht
+      simp only [Bool.and_eq_true] at h
+      exact ⟨ltagItem_single ht, _, h.2⟩
+    · cases h
+
+mutual
+/-- A statement of the fragment has declarations with at most one
+declarator each. -/
+theorem lstmtOk_single {dm : DataModel} : ∀ (σ : PEnv) (s : Ast.Stmt),
+    lstmtOk dm σ s = true → stmtSingle s = true
+  | σ, .labeled _ b, h | σ, .default b, h => by
+    simp only [lstmtOk] at h; simpa [stmtSingle] using lstmtOk_single σ b h
+  | σ, .case _ b, h | σ, .switch _ b, h | σ, .ifThen _ b, h | σ, .while _ b, h
+  | σ, .doWhile b _, h => by
+    simp only [lstmtOk, Bool.and_eq_true] at h
+    simpa [stmtSingle] using lstmtOk_single σ b h.2
+  | σ, .for _ _ _ b, h => by
+    simp only [lstmtOk, Bool.and_eq_true] at h
+    simpa [stmtSingle] using lstmtOk_single σ b h.2
+  | σ, .ifElse _ t e, h => by
+    simp only [lstmtOk, Bool.and_eq_true] at h
+    simp [stmtSingle, lstmtOk_single σ t h.1.2, lstmtOk_single _ e h.2]
+  | σ, .compound items, h => by
+    simp only [lstmtOk] at h
+    simpa [stmtSingle] using litemsOk_single σ.enter items h
+  | σ, .forDecl d c st b, h => by
+    simp only [lstmtOk] at h
+    simp only [stmtSingle]
+    split at h
+    · simp only [Bool.and_eq_true] at h
+      exact lstmtOk_single _ b h.2.2
+    · simp only [Bool.and_eq_true] at h
+      exact lstmtOk_single _ b h.2.2
+    · cases h
+  | _, .expr _, _ | _, .goto _, _ | _, .continue, _ | _, .break, _ | _, .return _, _ => rfl
+
+/-- Block items of the fragment have declarations with at most one
+declarator each. -/
+theorem litemsOk_single {dm : DataModel} : ∀ (σ : PEnv) (items : List Ast.BlockItem),
+    litemsOk dm σ items = true → itemsSingle items = true
+  | _, [], _ => rfl
+  | σ, .stmt _ s :: rest, h => by
+    simp only [litemsOk, Bool.and_eq_true] at h
+    simp [itemsSingle, lstmtOk_single σ s h.1, litemsOk_single _ rest h.2]
+  | σ, .decl l d :: rest, h => by
+    obtain ⟨h1, σ', h2⟩ := litemsOk_declSingle h
+    simp [itemsSingle, h1, litemsOk_single σ' rest h2]
+end
+
+theorem lfunDecl_single {dm : DataModel} {st : String → Option (CompositeKind × String)}
+    {specs : List Ast.Spec} {d : Ast.Declarator} {r : String × CType × List (String × CType)}
+    (h : lfunDecl dm st specs d = some r) : specsSingle specs = true := by
+  unfold lfunDecl at h
+  split at h
+  · split at h
+    · rename_i hb; exact lbaseP_single hb
+    · cases h
+    · split at h
+      · rename_i hv
+        simp only [Bool.and_eq_true] at hv
+        exact voidSpecs_single hv.1
+      · cases h
+  · cases h
+
+/-- **A translation unit of the fragment has declarations with at most
+one declarator each** (§6.7p1, §6.7.2.1p1). -/
+theorem lunit_single {dm : DataModel} {frame : String → Nat} {ptrs : String → Pointer} :
+    ∀ (σ : PEnv) (tu : Ast.TransUnit) (r : List (String × LFun) × List LObj),
+      lunit dm frame ptrs σ tu = some r → tu.all extSingle = true
+  | _, [], _, _ => rfl
+  | σ, .decl l dcl :: rest, r, h => by
+    simp only [lunit] at h
+    simp only [List.all_cons, extSingle, Bool.and_eq_true]
+    split at h
+    · rename_i x ret tys hp
+      refine ⟨lprotoOf_single hp, ?_⟩
+      split at h
+      · simp only [Option.bind_eq_some_iff] at h
+        obtain ⟨r', h1, -⟩ := h
+        exact lunit_single _ rest r' h1
+      · split at h
+        · exact lunit_single _ rest r h
+        · cases h
+    · split at h
+      · rename_i x t c init hd
+        refine ⟨ldecl_single hd, ?_⟩
+        split at h
+        · simp only [Option.map_eq_some_iff] at h
+          obtain ⟨r', h1, -⟩ := h
+          exact lunit_single _ rest r' h1
+        · cases h
+      · split at h
+        · rename_i σ1 ht
+          exact ⟨ltagDecl_single ht, lunit_single _ rest r h⟩
+        · rename_i σ1 x t c init ht
+          refine ⟨ltagDecl_single ht, ?_⟩
+          split at h
+          · simp only [Option.map_eq_some_iff] at h
+            obtain ⟨r', h1, -⟩ := h
+            exact lunit_single _ rest r' h1
+          · cases h
+        · cases h
+  | σ, .fn l specs d kr body :: rest, r, h => by
+    cases kr with
+    | cons _ _ => simp [lunit] at h
+    | nil =>
+    simp only [lunit] at h
+    split at h
+    · rename_i x ret params hf
+      split at h
+      · rename_i hok
+        simp only [Bool.and_eq_true] at hok
+        simp only [Option.bind_eq_some_iff] at h
+        obtain ⟨r', h1, -⟩ := h
+        have hb := hok.1.2
+        unfold lfunOk at hb
+        simp only [Bool.and_eq_true] at hb
+        simp [extSingle, lfunDecl_single hf, litemsOk_single _ body hb.2,
+          lunit_single _ rest r' h1]
+      · cases h
+    · cases h
+
+/-- A translation unit of the fragment is its own `Ast.splitUnit`. -/
+theorem lunit_splitUnit_eq {dm : DataModel} {frame : String → Nat} {ptrs : String → Pointer}
+    {σ : PEnv} {tu : Ast.TransUnit} {r : List (String × LFun) × List LObj}
+    (h : lunit dm frame ptrs σ tu = some r) : Ast.splitUnit tu = tu :=
+  splitUnit_single tu (lunit_single σ tu r h)
+
+/-- **`lunit` takes the `Ast.splitUnit` of every unit it takes**, as it
+takes the unit: the hypothesis of the end-to-end theorems on the
+`Ast.splitUnit` of a unit is no stronger than that on the unit. -/
+theorem lunit_splitUnit {dm : DataModel} {frame : String → Nat} {ptrs : String → Pointer}
+    {σ : PEnv} {tu : Ast.TransUnit} {r : List (String × LFun) × List LObj}
+    (h : lunit dm frame ptrs σ tu = some r) : lunit dm frame ptrs σ (Ast.splitUnit tu) = some r := by
+  rw [lunit_splitUnit_eq h]; exact h
+
+end safecc.Front.Sem
