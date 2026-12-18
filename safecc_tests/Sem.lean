@@ -1741,4 +1741,37 @@ def σv : PEnv :=
 #guard lunitOf "void f(void) { } int main(void) { int x = f(); return 0; }" == none
 #guard lunitOf "void f(void) { } int main(void) { if (f()) return 1; return 0; }" == none
 
+-- a call of a function that returns `void`, or that reaches its `}`, as
+-- the left operand of a comma operator, cast to `void` or not: a void
+-- expression (§6.5.17p2, §6.3.2.2p1), whose value, if any, is discarded
+#guard (qty dm σv (.comma (call "clr" []) (c 1))).isSome
+#guard (qty dm σv (.comma (cast (tn ["void"]) (call "clr" [])) (c 1))).isSome
+#guard (match qval dm σv sm.1 (.comma (call "clr" []) (c 1)) with
+  | .ok (.int 1, _, _) => true
+  | _ => false)
+#guard (match qval dm σv sm.1 (.comma (cast (tn ["void"]) (call "nov" [])) (c 2)) with
+  | .ok (.int 2, _, _) => true
+  | _ => false)
+#guard (match qval dm σv sm.1 (.comma (call "nov" []) (c 2)) with
+  | .ok (.int 2, _, _) => true
+  | _ => false)
+-- not: a `void` value as the right operand (§6.3.2.2p1), arguments that
+-- may not be passed (§6.5.2.2p2), a cast of a `void` value to `int`
+-- (§6.5.4p2)
+#guard (qty dm σv (.comma (c 1) (call "clr" []))).isNone
+#guard (qty dm σv (.comma (call "clr" [c 1]) (c 1))).isNone
+#guard (qty dm σv (.comma (cast (tn ["int"]) (call "clr" [])) (c 1))).isNone
+-- in programs
+#guard lunitOf "void set(int *p, int v) { *p = v; }
+  int main(void) { int x = 0; int y = (set(&x, 3), x + 1); (void)set(&x, 1), y = y + x;
+  return y - 5; }" == some ["set", "main"]
+#guard coreRun "void set(int *p, int v) { *p = v; }
+  int main(void) { int x = 0; int y = (set(&x, 3), x + 1); (void)set(&x, 1), y = y + x;
+  return y - 5; }" == some 0
+#guard lunitOf "int g(int *p) { *p = 7; } int main(void) { int x = 0; return (g(&x), x - 7); }"
+  == some ["g", "main"]
+#guard coreRun "int g(int *p) { *p = 7; } int main(void) { int x = 0; return (g(&x), x - 7); }"
+  == some 0
+#guard lunitOf "void f(void) { } int main(void) { return (0, f()); }" == none
+
 end SemTests

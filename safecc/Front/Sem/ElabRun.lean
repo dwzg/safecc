@@ -49,6 +49,7 @@ theorem qupd_ret : qupd dm { σ with ret := r } = qupd dm σ := rfl
 theorem lstore_ret : lstore dm { σ with ret := r } = lstore dm σ := rfl
 theorem lat_ret : lat dm { σ with ret := r } = lat dm σ := rfl
 theorem castRun_ret : castRun dm { σ with ret := r } = castRun dm σ := rfl
+theorem callRun_ret : callRun { σ with ret := r } = callRun σ := rfl
 
 /-- The evaluation of an expression does not depend on the return type of
 the function it is in: only a `return` statement converts to it
@@ -59,7 +60,7 @@ theorem qrun_ret (m : Mem) (e : Ast.Expr) : qrun dm { σ with ret := r } m e = q
     first
     | rfl
     | (rw [qrun.eq_def, qrun.eq_def] <;> simp_all [qty_ret, qconv_ret, padd_ret, pdiff_ret,
-        pstore_ret, lconv_ret, qstore_ret, qupd_ret, castRun_ret]; done)
+        pstore_ret, lconv_ret, qstore_ret, qupd_ret, castRun_ret, callRun_ret]; done)
     | (rw [qrunArgs.eq_def, qrunArgs.eq_def] <;> simp_all [qty_ret, qconv_ret]; done)
 
 theorem qval_ret : qval dm { σ with ret := r } = qval dm σ := by

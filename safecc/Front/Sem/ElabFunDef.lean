@@ -30,6 +30,10 @@ theorem constFree_call {n : Nat} {t : CType} : constFree { σ with call := cl } 
 
 theorem castCl_call : castCl { σ with call := cl } = castCl σ := rfl
 
+theorem callCl_call : callCl { σ with call := cl } = callCl σ := rfl
+
+theorem vcallB_call : vcallB { σ with call := cl } = vcallB σ := rfl
+
 theorem nullConst_call (e : Ast.Expr) : nullConst dm { σ with call := cl } e = nullConst dm σ e :=
   nullConst_congr dm σ (σ' := { σ with call := cl }) (fun _ => rfl) rfl e
 
@@ -37,12 +41,18 @@ theorem qty_call (e : Ast.Expr) : qty dm { σ with call := cl } e = qty dm σ e 
   induction e using qty.induct (dm := dm) (σ := σ)
     (motive_2 := fun as ts => qtyArgs dm { σ with call := cl } as ts = qtyArgs dm σ as ts) <;>
     first
-    | (rw [qty, qty]; simp_all [castCl_call, constFree_call, nullConst_call]; done)
+    | (rw [qty, qty]; simp_all [castCl_call, constFree_call, nullConst_call, callCl_call]; done)
+    -- the comma operator, whose left operand is a void expression
+    | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,
+        vcallOk_callId, vcallOk_not, voidArg_not, qty_callId, castCl_call, callCl_call,
+        vcallB_call]; done)
     | rfl
     | (simp only [qtyArgs]; simp_all [nullConst_call]; done)
     | (rw [qtyArgs.eq_def, qtyArgs.eq_def]; split <;> simp_all [nullConst_call]; done)
     | (rename_i as ts _ _; cases as <;> cases ts <;> simp_all [qtyArgs]; done)
-    | (rw [qty.eq_def, qty.eq_def]; try (split <;> simp_all))
+    | (rw [qty.eq_def, qty.eq_def]; try (split <;> simp_all)
+       -- the catch-all case, against a comma whose left operand is a cast of a call
+       all_goals try (rename_i h; exact (h _ _ _ _ rfl rfl rfl rfl).elim))
 
 theorem qtyArgs_call : ∀ (as : List Ast.Expr) (ts : List CType),
     qtyArgs dm { σ with call := cl } as ts = qtyArgs dm σ as ts
@@ -54,12 +64,12 @@ theorem vcallOk_call' (e : Ast.Expr) : vcallOk dm { σ with call := cl } e = vca
   cases e with
   | call f args =>
     cases f with
-    | ident f => simp only [vcallOk, qtyArgs_call]
+    | ident f => simp only [vcallOk, qtyArgs_call, vcallB_call]
     | _ => rfl
   | _ => rfl
 
 theorem peffOk_call : peffOk dm { σ with call := cl } = peffOk dm σ := by
-  funext e; simp [peffOk, qty_call, vcallOk_call']
+  funext e; simp [peffOk, discOk, qty_call, vcallOk_call']
 
 theorem pcondOk_call : pcondOk dm { σ with call := cl } = pcondOk dm σ := by
   funext e; simp [pcondOk, qty_call]
@@ -87,7 +97,7 @@ calls mean. -/
 theorem lstmtOk_call (cl : String → List SV → Mem → Except Err (Option SV × Mem)) :
     ∀ (σ : PEnv) (st : Ast.Stmt), lstmtOk dm { σ with call := cl } st = lstmtOk dm σ st
   | σ, .expr none | σ, .break | σ, .continue | σ, .goto _ | σ, .return none => by simp [lstmtOk]
-  | σ, .expr (some e) => by simp [lstmtOk, peffOk, qty_call, vcallOk_call']
+  | σ, .expr (some e) => by simp [lstmtOk, peffOk, discOk, qty_call, vcallOk_call']
   | σ, .return (some e) => by simp [lstmtOk, retOk, qty_call, nullConst_call]
   | σ, .ifThen c t => by simp [lstmtOk, pcondOk, qty_call, lstmtOk_call cl σ t]
   | σ, .ifElse c t e => by

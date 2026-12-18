@@ -117,17 +117,6 @@ theorem condP_some {ce : Expr} {t : CType} {c : Ast.Expr} (ht : isIntPtr t = tru
     | _ => simp [Fits] at hfit
   | _ => simp [isIntPtr] at ht
 
-/-- An expression that is not a call of a function an identifier
-denotes is evaluated as a void expression as its value is (`qdisc`). -/
-theorem qdisc_qval {e : Ast.Expr} (hn : ∀ f args, e ≠ .call (.ident f) args) (m : Mem) :
-    qdisc dm σ m e = qval dm σ m e := by
-  cases e with
-  | call f args =>
-    cases f with
-    | ident f => exact absurd rfl (hn f args)
-    | _ => rfl
-  | _ => rfl
-
 /-- Only a call is a call of a function that returns `void`. -/
 theorem vcallOk_call {e : Ast.Expr} (h : vcallOk dm σ e = true) :
     ∃ f args, e = .call (.ident f) args := by
@@ -143,7 +132,7 @@ theorem stepP_some {ce : Expr} {t : CType} {e : Ast.Expr}
     (hn : ∀ f args, e ≠ .call (.ident f) args) :
     StepP dm σ ctx env (some ce) (some e) := by
   refine fun m hm m' hx => ?_
-  simp only [stepv, peff, hu, qdisc_qval hn] at hx
+  simp only [stepv, peff, hu, qdisc_qval dm σ hn] at hx
   rcases hq : qval dm σ m e with x | ⟨v, m1, fp⟩ <;> rw [hq] at hx
   · cases hx
   · simp only [Except.map, Except.ok.injEq] at hx
@@ -559,53 +548,21 @@ theorem elabCondP_ok (hs : PSane dm) (hc : ctx.dm = dm) {c : Ast.Expr} {w : Stri
     exact ⟨k, condP_some (by rfl) hr⟩
   | _ => rw [hvt] at hip; cases hip
 
-/-- The arguments of a call of the fragment as the elaborator gives
-them (`ArgsOf`) evaluate in the core as `qrunArgs` says (`QArgs`). -/
-theorem argsOf_qargs (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} :
-    ∀ (as : List Ast.Expr) (ts : List CType) (i : Nat) (s0 s1 : Elab.St) (es : List Expr),
-      PAgrees dm σ s0 ctx env → qtyArgs dm σ as ts = true → ArgsOf N as ts i s0 es s1 →
-      PKeeps s0 s1 ∧ QArgs dm ctx env es ts (fun m => qrunArgs dm σ m as ts)
-  | [], [], _, _, _, _, _, _, hA => by
-    obtain ⟨rfl, rfl⟩ := hA
-    exact ⟨PKeeps.refl _, QArgs.nil⟩
-  | a :: as, t :: ts, i, s0, s1, es, ha0, hq, hA => by
-    obtain ⟨n', -, v0, s2, v1, s3, e, s4, es', h1, h2, h3, rfl, hA⟩ := hA
-    simp only [qtyArgs, Bool.and_eq_true] at hq
-    obtain ⟨hq1, hq2⟩ := hq
-    rcases hqa : qty dm σ a with _ | ca
-    · simp [hqa, argOk] at hq1
-    rw [hqa] at hq1
-    obtain ⟨k1, ev⟩ := QRes.arg hs hc ha0 hqa hq1 (elab_peff hs hc a n' ha0 hqa h1) h2 h3
-    obtain ⟨k2, evs⟩ := argsOf_qargs hs hc as ts (i + 1) s4 s1 es' (ha0.keep k1) hq2 hA
-    exact ⟨k1.trans k2, QArgs.cons ev evs⟩
-  | [], _ :: _, _, _, _, _, _, _, hA | _ :: _, [], _, _, _, _, _, _, hA => by simp [ArgsOf] at hA
-
-/-- A call of the function at `p`, the address of `core`, evaluated as a
-void expression (§6.8.3p2): the core evaluates the arguments and calls
-the function, which returns a value, used or not, in the memory the
-call leaves (§6.5.2.2p5, §6.9.1p12). -/
-theorem stepP_call {core : Ident} {p : Pointer} {fty r : CType} {ps : List CType}
-    {ces : List Expr} {f : String} {g : String} {args : List Ast.Expr}
-    (hσ : σ.ids f = some (.fn g r ps)) (hp : ctx.funPtrs.lookup core = some p)
-    (hR : QArgs dm ctx env ces ps (fun m => qrunArgs dm σ m args ps))
-    (hc : CallOk dm ctx fty p r ps (σ.call g)) :
-    StepP dm σ ctx env (some (.call fty (.funcAddr core) ces)) (some (.call (.ident f) args)) := by
-  intro m hm m' hx
-  simp only [stepv, peff, unvoid, qdisc, hσ, qcallD] at hx
-  rcases hq : qrunArgs dm σ m args ps with x | ⟨vs, m1, fp1⟩ <;> rw [hq] at hx
+/-- An expression the core evaluates as a void expression as `qdisc`
+says, evaluated for its side effects (§6.8.3p2). -/
+theorem stepP_qd {ce : Expr} {e : Ast.Expr}
+    (h : QD dm ctx env ce (fun m => qdisc dm σ m e)) (hu : unvoid e = e) :
+    StepP dm σ ctx env (some ce) (some e) := by
+  refine fun m hm m' hx => ?_
+  simp only [stepv, peff, hu] at hx
+  rcases hq : qdisc dm σ m e with x | ⟨v, m1, fp⟩ <;> rw [hq] at hx
   · cases hx
-  rcases hk : σ.call g vs m1 with x | ⟨ov, m2⟩ <;>
-    simp only [hk, bind, Except.bind, pure, Except.pure, Except.map, reduceCtorEq,
-      Except.ok.injEq] at hx
-  subst hx
-  obtain ⟨fvs, hm1, N1, hN1⟩ := hR m hm vs m1 fp1 hq
-  obtain ⟨hm2, w, N2, hN2, -⟩ := hc m1 hm1 vs fvs ov m2 hk
-  refine ⟨hm2, max N1 N2 + 3, fun n hn => ?_⟩
-  obtain ⟨g', rfl⟩ : ∃ g', n = g' + 3 := ⟨n - 3, by omega⟩
-  simp only [cstep, effOf]
-  rw [evalRv]
-  simp only [evalRv, funcVal, hp, act, bind, StateT.bind, Except.bind, pure, StateT.pure,
-    Except.pure, hN1 (g' + 2) (by omega), hN2 (g' + 2) (by omega)]
+  · simp only [Except.map, Except.ok.injEq] at hx
+    subst hx
+    obtain ⟨hsm, N, hN⟩ := h m hm v m1 fp hq
+    refine ⟨hsm, N + 1, fun f hf => ?_⟩
+    obtain ⟨x, hx⟩ := hN f (by omega)
+    simp [cstep, hx, effOf]
 
 /-- What the elaborator gives for a call of a function an identifier
 denotes, evaluated for its side effects (§6.8.3p2): its value, if any,
@@ -616,48 +573,8 @@ theorem elabEffCall (hs : PSane dm) (hc : ctx.dm = dm) {f : String} {args : List
     (h1 : elabExpr n (.call (.ident f) args) s = .ok (v0, s1))
     (h2 : rval v0 s1 = .ok (v, s2)) :
     PKeeps s s2 ∧ StepP dm σ ctx env (some v.e) (some (.call (.ident f) args)) := by
-  obtain ⟨hr, g, r, ps, hσ, hqa⟩ : reserved f = false ∧ ∃ g r ps,
-      σ.ids f = some (.fn g r ps) ∧ qtyArgs dm σ args ps = true := by
-    simp only [peffOk, unvoid, Bool.or_eq_true] at hok
-    rcases hok with hq | hv
-    · simp only [qty] at hq
-      split at hq
-      · simp at hq
-      rename_i hr
-      split at hq
-      · rename_i g r ps hσ
-        split at hq
-        · rename_i hb
-          simp only [Bool.and_eq_true] at hb
-          exact ⟨by simpa using hr, g, r, ps, hσ, hb.2⟩
-        · simp at hq
-      · simp at hq
-    · simp only [vcallOk, Bool.and_eq_true, Bool.not_eq_true'] at hv
-      obtain ⟨hr, hv⟩ := hv
-      split at hv
-      · rename_i g r ps hσ
-        simp only [Bool.and_eq_true] at hv
-        exact ⟨hr, g, r, ps, hσ, hv.2⟩
-      · simp at hv
-  obtain ⟨core, p, hx, h8, hp, hcall⟩ := ha.fn f g r ps hσ
-  rw [ha.dm] at hcall
-  match n, h1 with
-  | 0, h1 => rw [elabExpr] at h1; exact absurd h1 err_ok
-  | 1, h1 =>
-    rw [elabExpr] at h1
-    el_simp at h1
-    cases h0 : elabExpr 0 (Ast.Expr.ident f) s with
-    | error => simp [h0] at h1
-    | ok x => rw [elabExpr] at h0; exact absurd h0 err_ok
-  | n + 2, h1 =>
-    obtain ⟨named, hargs, rfl⟩ :=
-      elabExpr_call hx hr ha.guard (qtyArgs_length args ps hqa) h8 h1
-    rw [rval_plain rfl rfl, Except.ok.injEq, Prod.mk.injEq] at h2
-    obtain ⟨rfl, rfl⟩ := h2
-    have k0 : PKeeps s { s with refs := core :: s.refs } :=
-      ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h, rfl, rfl⟩
-    obtain ⟨k1, hQ⟩ := argsOf_qargs hs hc args ps 1 _ _ named (ha.keep k0) hqa hargs
-    exact ⟨k0.trans k1, stepP_call hσ hp hQ hcall⟩
+  obtain ⟨k, ev⟩ := elab_callD hs hc (fun e n' _ => elab_peff hs hc e n') ha hok h1 h2
+  exact ⟨k, stepP_qd ev rfl⟩
 
 /-- What the elaborator gives for an expression of the fragment that is
 not a cast to `void`, evaluated for its side effects. -/

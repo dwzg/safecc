@@ -332,6 +332,35 @@ def castCl (tn : Ast.TypeName) (c : Option Cl) : Option Cl :=
     else none
   | _, _ => none
 
+/-- The classification of a call of the function an identifier `f`
+denotes, whose arguments may be passed to the parameters of the types
+`ps` when `q ps`: a value of its return type, for a function with a
+prototype that returns a scalar (§6.5.2.2p1, p2, p5). -/
+def callCl (f : String) (q : List CType → Bool) : Option Cl :=
+  if reserved f then none
+  else match σ.ids f with
+    | some (.fn _ r ps) => if r.isScalar && objTy σ.tags r && q ps then some (.rv r) else none
+    | _ => none
+
+/-- The parameter types of the function that returns `void` an
+identifier `f` denotes, with a prototype (§6.7.6.3p1, §6.5.2.2p5), or
+`none`. -/
+def vret (f : String) : Option (List CType) :=
+  if reserved f then none
+  else match σ.ids f with
+    | some (.fn _ .void ps) => some ps
+    | _ => none
+
+/-- Whether a call of the function an identifier `f` denotes is a call
+of a function that returns `void` (`vret`), whose arguments may be
+passed to its parameters when `q` says so (§6.5.2.2p1, p2): an
+expression of type `void` (§6.5.2.2p5), which may only be evaluated as
+a void expression (§6.3.2.2p1). -/
+def vcallB (f : String) (q : List CType → Bool) : Bool :=
+  match vret σ f with
+  | some ps => q ps
+  | none => false
+
 mutual
 /-- The classification of an expression of the fragment, or `none` for
 an expression outside it: as `pty`, with operands of the fragment, and
@@ -348,8 +377,10 @@ an integer to a pointer to an object type, a value of that type
 pointer constant (`nullConst`, §6.3.2.3p3) may be assigned to a pointer
 object (§6.5.16.1p1, `ptrAsg`), passed to a pointer parameter
 (§6.5.2.2p7, `argOk`) and compared with a pointer by `==` and `!=`
-(§6.5.9p2). The left operand of a comma operator may be a cast to `void`
-(§6.5.17p2, `voidArg`). -/
+(§6.5.9p2). The left operand of a comma operator, a void expression
+(§6.5.17p2), may be a cast to `void` (`voidArg`), and, cast or not, a
+call of a function that returns `void` with arguments that may be passed
+to its parameters (`vcallB`, §6.5.2.2p5, §6.3.2.2p1). -/
 def qty : Ast.Expr → Option Cl
   | .const (.int v k) => if dm.inRange k v then some (.rv (.int k)) else none
   | .const (.char v k) => if dm.inRange k v then some (.rv (.int k)) else none
@@ -418,10 +449,21 @@ def qty : Ast.Expr → Option Cl
       | .int _, .int ka, .int kb => some (.rv (.int (dm.commonKind ka kb)))
       | _, _, _ => none
     | _, _, _ => none
+  | .comma (.cast tn (.call (.ident f) args)) b =>
+    -- the left operand is `voidArg a`, a void expression (`qty_comma`)
+    match (if voidName tn then
+        (callCl σ f fun ps => qtyArgs args ps).isSome || vcallB σ f fun ps => qtyArgs args ps
+      else (castCl σ tn (callCl σ f fun ps => qtyArgs args ps)).isSome), qty b with
+    | true, some cb => some (.rv cb.vt)
+    | _, _ => none
   | .comma (.cast tn e) b =>
-    -- the left operand is `voidArg a` (`qty_comma`)
     match (if voidName tn then qty e else castCl σ tn (qty e)), qty b with
     | some _, some cb => some (.rv cb.vt)
+    | _, _ => none
+  | .comma (.call (.ident f) args) b =>
+    match (callCl σ f fun ps => qtyArgs args ps).isSome || (vcallB σ f fun ps => qtyArgs args ps),
+      qty b with
+    | true, some cb => some (.rv cb.vt)
     | _, _ => none
   | .comma a b =>
     match qty a, qty b with
@@ -468,12 +510,7 @@ def qty : Ast.Expr → Option Cl
     | some (.lv (.int k) false) => some (.rv (.int k))
     | some (.lv (.pointer q t) false) => some (.rv (.pointer q t))
     | _ => none
-  | .call (.ident f) args =>
-    if reserved f then none
-    else match σ.ids f with
-      | some (.fn _ r ps) =>
-        if r.isScalar && objTy σ.tags r && qtyArgs args ps then some (.rv r) else none
-      | _ => none
+  | .call (.ident f) args => callCl σ f fun ps => qtyArgs args ps
   | _ => none
 
 /-- Whether the arguments `args` of a call of the fragment may be passed
@@ -623,6 +660,27 @@ def qcall (R : Mem → Except Err (List SV × Mem × BFoot))
   | some v => pure (v, m2, fp.settle)
   | none => throw (.ub .missingReturn)
 
+/-- A call evaluated as a void expression (§6.8.3p2, §6.3.2.2p1,
+§6.5.17p2): its arguments by `R`, then, after the sequence point before
+the call (§6.5.2.2p10), the function as `call` says. The value is
+discarded, so a call without one is defined: of a function that returns
+`void` (§6.5.2.2p5) or that reaches the `}` that ends it, whose value is
+not used (§6.9.1p12). The value here stands for nothing. -/
+def qcallD (R : Mem → Except Err (List SV × Mem × BFoot))
+    (call : List SV → Mem → Except Err (Option SV × Mem)) (m : Mem) : Except Err (SV × Mem × BFoot) := do
+  let (vs, m1, fp) ← R m
+  let (v, m2) ← call vs m1
+  pure (v.getD (.int 0), m2, fp.settle)
+
+/-- A call of the function an identifier `f` denotes, whose arguments
+for the parameters of the types `ps` are evaluated by `R ps`, as
+`qcall` says, or, as a void expression (`d`), as `qcallD` says. -/
+def callRun (f : String) (R : List CType → Mem → Except Err (List SV × Mem × BFoot)) (d : Bool)
+    (m : Mem) : Except Err (SV × Mem × BFoot) :=
+  match σ.ids f with
+  | some (.fn g _ ps) => if d then qcallD (R ps) (σ.call g) m else qcall (R ps) (σ.call g) m
+  | _ => pure (.int 0, m, {})
+
 /-- A cast to the type name `tn` of an operand of the classification `c`,
 which `r` evaluates (§6.5.4p5): an integer converted as §6.3.1.3 says,
 with the result the implementation defines where §6.3.1.3p3 leaves it to
@@ -745,11 +803,21 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
     else
       qseq fc (qmap (fun m => qrun m b >>= qconv dm σ (qty dm σ b))
         fun _ vb => pure (.int (dm.convert k vb.toInt))) m1
+  | .comma (.cast tn (.call (.ident f) args)) b => do
+    -- the left operand is `qdisc m (voidArg a)` (`qrun_comma`)
+    let (_, m1, fa) ← if voidName tn then callRun σ f (fun ps m => qrunArgs m args ps) true m
+      else castRun dm σ tn (qty dm σ (.call (.ident f) args)) (fun m =>
+          callRun σ f (fun ps m => qrunArgs m args ps) false m >>=
+            qconv dm σ (qty dm σ (.call (.ident f) args))) m >>=
+        qconv dm σ (qty dm σ (.cast tn (.call (.ident f) args)))
+    qseq fa (fun m => qrun m b >>= qconv dm σ (qty dm σ b)) m1
   | .comma (.cast tn e) b => do
-    -- the left operand is `qval m (voidArg a)` (`qrun_comma`)
     let (_, m1, fa) ← if voidName tn then qrun m e >>= qconv dm σ (qty dm σ e)
       else castRun dm σ tn (qty dm σ e) (fun m => qrun m e >>= qconv dm σ (qty dm σ e)) m >>=
         qconv dm σ (qty dm σ (.cast tn e))
+    qseq fa (fun m => qrun m b >>= qconv dm σ (qty dm σ b)) m1
+  | .comma (.call (.ident f) args) b => do
+    let (_, m1, fa) ← callRun σ f (fun ps m => qrunArgs m args ps) true m
     qseq fa (fun m => qrun m b >>= qconv dm σ (qty dm σ b)) m1
   | .comma a b => do
     let (_, m1, fa) ← qrun m a >>= qconv dm σ (qty dm σ a)
@@ -792,10 +860,7 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
       qstore dm σ t true (fun m => qrun m l) (fun m => pure (.int 1, m, {}))
         (fun m1 m2 p y => qupd dm σ t (if dec then .sub else .add) .int true m1 m2 p y) m
     | _ => pure (.int 0, m, {})
-  | .call (.ident f) args =>
-    match σ.ids f with
-    | some (.fn g _ ps) => qcall (fun m => qrunArgs m args ps) (σ.call g) m
-    | _ => pure (.int 0, m, {})
+  | .call (.ident f) args => callRun σ f (fun ps m => qrunArgs m args ps) false m
   | _ => pure (.int 0, m, {})
 
 /-- The values of the arguments `args` of a call, for parameters of the
@@ -816,29 +881,155 @@ lvalue. -/
 def qval (m : Mem) (e : Ast.Expr) : Except Err (SV × Mem × BFoot) :=
   qrun dm σ m e >>= qconv dm σ (qty dm σ e)
 
-/-- The comma operator classifies its left operand as `voidArg` says
-(§6.5.17p2). -/
-theorem qty_comma (a b : Ast.Expr) : qty dm σ (.comma a b) =
-    match qty dm σ (voidArg a), qty dm σ b with
-    | some _, some cb => some (.rv cb.vt)
-    | _, _ => none := by
-  cases a with
-  | cast tn e =>
-    rw [qty.eq_10]
-    by_cases hv : voidName tn = true <;>
-      simp only [voidArg, hv, Bool.false_eq_true, ↓reduceIte] <;> rfl
+/-- Whether an expression is a call of a function that returns `void`,
+which an identifier denotes, with a prototype and arguments that may be
+passed to its parameters (`vcallB`, `qtyArgs`, §6.5.2.2p1, p2): an
+expression of type `void` (§6.5.2.2p5), which may only be evaluated as
+a void expression (§6.3.2.2p1). -/
+def vcallOk : Ast.Expr → Bool
+  | .call (.ident f) args => vcallB σ f fun ps => qtyArgs dm σ args ps
+  | _ => false
+
+/-- Whether an expression of the fragment may be evaluated as a void
+expression (§6.3.2.2p1): an expression of the fragment, or a call of a
+function that returns `void` (`vcallOk`). -/
+def discOk (e : Ast.Expr) : Bool := (qty dm σ e).isSome || vcallOk dm σ e
+
+/-- An expression evaluated as a void expression, for its side effects
+(§6.8.3p2, §6.5.17p2): a call of a function an identifier denotes
+discards its value, if any (`qcallD`, §6.5.2.2p5, §6.9.1p12); another
+expression is evaluated as `qval` says. -/
+def qdisc (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
+  | .call (.ident f) args => callRun σ f (fun ps m => qrunArgs dm σ m args ps) true m
+  | e => qval dm σ m e
+
+/-- Only a call is a call of a function that returns `void`. -/
+theorem vcallOk_not {e : Ast.Expr} (h : ∀ f args, e ≠ .call (.ident f) args) :
+    vcallOk dm σ e = false := by
+  cases e with
+  | call f args =>
+    cases f with
+    | ident f => exact absurd rfl (h f args)
+    | _ => rfl
   | _ => rfl
 
-/-- The comma operator evaluates its left operand as `voidArg` says
-(§6.5.17p2). -/
-theorem qrun_comma (m : Mem) (a b : Ast.Expr) : qrun dm σ m (.comma a b) = (do
-    let (_, m1, fa) ← qval dm σ m (voidArg a)
-    qseq fa (fun m => qrun dm σ m b >>= qconv dm σ (qty dm σ b)) m1) := by
-  cases a with
-  | cast tn e =>
-    rw [qrun.eq_12]
-    by_cases hv : voidName tn = true <;>
-      simp only [voidArg, hv, Bool.false_eq_true, ↓reduceIte] <;> rfl
+/-- An expression that is not a call of a function an identifier
+denotes is evaluated as a void expression as its value is (`qdisc`). -/
+theorem qdisc_qval {e : Ast.Expr} (hn : ∀ f args, e ≠ .call (.ident f) args) (m : Mem) :
+    qdisc dm σ m e = qval dm σ m e := by
+  cases e with
+  | call f args =>
+    cases f with
+    | ident f => exact absurd rfl (hn f args)
+    | _ => rfl
   | _ => rfl
+
+theorem voidArg_not {a : Ast.Expr} (h : ∀ tn e, a ≠ .cast tn e) : voidArg a = a := by
+  cases a with
+  | cast tn e => exact absurd rfl (h tn e)
+  | _ => rfl
+
+theorem qty_cast (tn : Ast.TypeName) (x : Ast.Expr) :
+    qty dm σ (.cast tn x) = castCl σ tn (qty dm σ x) := by
+  rw [qty]
+
+theorem qty_callId (f : String) (args : List Ast.Expr) :
+    qty dm σ (.call (.ident f) args) = callCl σ f fun ps => qtyArgs dm σ args ps := by
+  rw [qty]
+
+theorem qrun_cast (m : Mem) (tn : Ast.TypeName) (x : Ast.Expr) :
+    qrun dm σ m (.cast tn x) =
+      castRun dm σ tn (qty dm σ x) (fun m => qrun dm σ m x >>= qconv dm σ (qty dm σ x)) m := by
+  rw [qrun]
+
+theorem qrun_callId (m : Mem) (f : String) (args : List Ast.Expr) :
+    qrun dm σ m (.call (.ident f) args) =
+      callRun σ f (fun ps m => qrunArgs dm σ m args ps) false m := by
+  rw [qrun]
+
+theorem vcallOk_callId (f : String) (args : List Ast.Expr) :
+    vcallOk dm σ (.call (.ident f) args) = vcallB σ f fun ps => qtyArgs dm σ args ps := rfl
+
+/-- A cast as the left operand of a comma operator: to `void`, its
+operand is the void expression (§6.5.4p2, §6.3.2.2p1); to another type,
+the cast is. -/
+theorem discOk_voidArg_cast (tn : Ast.TypeName) (e : Ast.Expr) :
+    discOk dm σ (voidArg (.cast tn e)) =
+      if voidName tn then discOk dm σ e else (castCl σ tn (qty dm σ e)).isSome := by
+  by_cases h : voidName tn = true
+  · simp only [voidArg, h, ↓reduceIte]
+  · simp only [voidArg, h, Bool.false_eq_true, ↓reduceIte, discOk, qty_cast, Bool.or_eq_left_iff_imp]
+    intro hv; cases hv
+
+theorem match_isSome (o o2 : Option Cl) :
+    (match o, o2 with
+      | some _, some cb => some (Cl.rv cb.vt)
+      | _, _ => none) =
+    (match o.isSome, o2 with
+      | true, some cb => some (Cl.rv cb.vt)
+      | _, _ => none) := by
+  cases o <;> cases o2 <;> rfl
+
+/-- The comma operator classifies its left operand as `voidArg` says,
+as a void expression (`discOk`, §6.5.17p2). -/
+theorem qty_comma (a b : Ast.Expr) : qty dm σ (.comma a b) =
+    match discOk dm σ (voidArg a), qty dm σ b with
+    | true, some cb => some (.rv cb.vt)
+    | _, _ => none := by
+  by_cases hx : ∃ tn f args, a = .cast tn (.call (.ident f) args)
+  · obtain ⟨tn, f, args, rfl⟩ := hx
+    rw [qty.eq_10]
+    by_cases hv : voidName tn = true
+    · simp only [hv, ↓reduceIte, voidArg, discOk, vcallOk, qty_callId]
+    · simp only [hv, Bool.false_eq_true, ↓reduceIte, voidArg, discOk, vcallOk, qty_cast,
+        qty_callId, Bool.or_false]
+  by_cases hc : ∃ tn e, a = .cast tn e
+  · obtain ⟨tn, e, rfl⟩ := hc
+    have hn : ∀ f args, e ≠ .call (.ident f) args := fun f args h => hx ⟨tn, f, args, by rw [h]⟩
+    rw [qty.eq_11 _ _ _ _ _ hn]
+    by_cases hv : voidName tn = true
+    · simp only [hv, ↓reduceIte, voidArg, discOk, vcallOk_not dm σ hn, Bool.or_false]
+      exact match_isSome _ _
+    · simp only [hv, Bool.false_eq_true, ↓reduceIte, voidArg, discOk, vcallOk, qty_cast,
+        Bool.or_false]
+      exact match_isSome _ _
+  by_cases hk : ∃ f args, a = .call (.ident f) args
+  · obtain ⟨f, args, rfl⟩ := hk
+    rw [qty.eq_12]
+    simp only [voidArg, discOk, vcallOk, qty_callId]
+  have hn : ∀ f args, a ≠ .call (.ident f) args := fun f args h => hk ⟨f, args, h⟩
+  have hc' : ∀ tn e, a ≠ .cast tn e := fun tn e h => hc ⟨tn, e, h⟩
+  rw [qty.eq_13 _ _ _ _ (fun tn f args h => hx ⟨tn, f, args, h⟩) (fun tn e h => hc ⟨tn, e, h⟩)
+    (fun f args h => hk ⟨f, args, h⟩)]
+  simp only [voidArg_not hc', discOk, vcallOk_not dm σ hn, Bool.or_false]
+  exact match_isSome _ _
+
+/-- The comma operator evaluates its left operand as `voidArg` says, as
+a void expression (`qdisc`, §6.5.17p2). -/
+theorem qrun_comma (m : Mem) (a b : Ast.Expr) : qrun dm σ m (.comma a b) = (do
+    let (_, m1, fa) ← qdisc dm σ m (voidArg a)
+    qseq fa (fun m => qrun dm σ m b >>= qconv dm σ (qty dm σ b)) m1) := by
+  by_cases hx : ∃ tn f args, a = .cast tn (.call (.ident f) args)
+  · obtain ⟨tn, f, args, rfl⟩ := hx
+    rw [qrun.eq_12]
+    by_cases hv : voidName tn = true
+    · simp only [hv, ↓reduceIte, voidArg, qdisc]
+    · simp only [hv, Bool.false_eq_true, ↓reduceIte, voidArg, qdisc, qval, qrun_cast, qrun_callId]
+  by_cases hc : ∃ tn e, a = .cast tn e
+  · obtain ⟨tn, e, rfl⟩ := hc
+    have hn : ∀ f args, e ≠ .call (.ident f) args := fun f args h => hx ⟨tn, f, args, by rw [h]⟩
+    rw [qrun.eq_13 _ _ _ _ _ _ hn]
+    by_cases hv : voidName tn = true
+    · simp only [hv, ↓reduceIte, voidArg, qdisc_qval dm σ hn, qval]
+    · simp only [hv, Bool.false_eq_true, ↓reduceIte, voidArg, qdisc, qval, qrun_cast]
+  by_cases hk : ∃ f args, a = .call (.ident f) args
+  · obtain ⟨f, args, rfl⟩ := hk
+    rw [qrun.eq_14]
+    simp only [voidArg, qdisc]
+  have hn : ∀ f args, a ≠ .call (.ident f) args := fun f args h => hk ⟨f, args, h⟩
+  have hc' : ∀ tn e, a ≠ .cast tn e := fun tn e h => hc ⟨tn, e, h⟩
+  rw [qrun.eq_15 _ _ _ _ _ (fun tn f args h => hx ⟨tn, f, args, h⟩) (fun tn e h => hc ⟨tn, e, h⟩)
+    (fun f args h => hk ⟨f, args, h⟩)]
+  simp only [voidArg_not hc', qdisc_qval dm σ hn, qval]
 
 end safecc.Front.Sem
