@@ -968,11 +968,12 @@ example (n : Nat) (st : Ast.Stmt) (s s' : Elab.St) (ctx : Ctx Stmt) (env : C.Env
 /-! ## Translation units of function definitions (`lunit`) -/
 
 /-- The functions and objects `lunit` reads from a source text, with the
-objects at the pointers `ptrs`. -/
+objects at the pointers `ptrs`, after each declaration is given one
+declarator (`Ast.splitUnit`), as the end-to-end theorems take it. -/
 def lunitIn (ptrs : String → Pointer) (src : String) : Option (List (String × LFun) × List LObj) :=
   match Id.run (safecc.Front.parseFile Target.rv64 (fun _ => (none : Option String)) "main.c"
       (src ++ "\n")) with
-  | .ok tu => lunit Target.rv64.dataModel (fun _ => 0) ptrs { ids := fun _ => none } tu
+  | .ok tu => lunit Target.rv64.dataModel (fun _ => 0) ptrs { ids := fun _ => none } (Ast.splitUnit tu)
   | .error _ => none
 
 /-- The identifiers of the functions `lunit` reads from a source text. -/
@@ -2170,8 +2171,10 @@ example (n : Nat) (st : Ast.Stmt) (s s' : Elab.St) (ctx : Ctx Stmt) (env : C.Env
     ∃ f, Interp.execStmt ctx env f cs none m = lcoreOut r :=
   (elab_lstmt psane_lp64 hc hok ha hnt he hm hr hf).2
 
--- a member declaration of the fragment declares one member (`lmember`)
-#guard lunitOf "struct P { int x, y; }; int main(void) { return 0; }" == none
+-- a member declaration of the fragment declares one member (`lmember`);
+-- members declared together are first given one declaration each
+-- (`Ast.splitUnit`)
+#guard lunitOf "struct P { int x, y; }; int main(void) { return 0; }" == some ["main"]
 
 /-- The types of the core program the elaborator gives for a source
 text, by their tags. -/
@@ -2348,5 +2351,41 @@ example (n : Nat) (u : Bool) (tag : String) (members : List Ast.StructDecl) (s s
   obtain ⟨rfl, rfl⟩ := elabStruct_ok n u tag members s s' t stags ms hm hok hnd hp hdef hpos hs hfl
     f0 fs0 htg hT hhere hfile hct hnx he
   exact ⟨rfl, rfl⟩
+
+
+/-! ## Several declarators in one declaration (`Ast.splitUnit`, §6.7p1, §6.7.2.1p1) -/
+
+-- at file scope and in blocks, with initializers that use the identifiers
+-- declared before them (§6.2.1p7)
+#guard lobjsOf "int x = 1, *p = &x, a[2]; int main(void) { return *p + a[1]; }"
+  == some [("x", true), ("p", true), ("a", false)]
+#guard lunitOf "int main(void) { int x = 1, *p = &x, a[2]; a[0] = *p; return a[0]; }"
+  == some ["main"]
+#guard coreRun "int main(void) { int x = 1, *p = &x, a[2]; a[0] = *p + 1; return a[0] + x; }"
+  == some 3
+#guard coreRun "int x = 1, *p = &x, a[2] = {5, 6}; int main(void) { return *p + a[1]; }" == some 7
+-- members declared together, at file scope and in blocks
+#guard lunitOf "struct P { int x, y; }; int main(void) { struct P p = {1, 2}; return p.y; }"
+  == some ["main"]
+#guard lunitOf "int main(void) { struct P { int x, y, *q; } p = {1, 2, 0}, r; r = p;
+  return r.x + p.y; }" == some ["main"]
+#guard coreRun "int main(void) { struct P { int x, y, *q; } p = {1, 2, 0}, r; r = p;
+  return r.x + p.y; }" == some 3
+-- the type a declaration defines is the type of each of its declarators
+#guard lobjsOf "struct S { long a, b; } s = {1, 2}, t; int main(void) { t = s; return t.b; }"
+  == some [("s", true), ("t", false)]
+#guard coreRun "struct S { long a, b; } s = {1, 2}, t; int main(void) { t = s; return t.b; }"
+  == some 2
+-- typedef names declared together
+#guard coreRun "typedef int T, *PT; int main(void) { T x = 2; PT p = &x; return *p; }" == some 2
+-- a declaration that is kept whole: a typedef name the declaration hides
+-- (§6.2.1p4), a type without a tag (§6.7.2.3p5)
+#guard (Ast.splitDecl (.decl [.typedefName "T"] [⟨.mk [] (.ident "T"), none⟩,
+  ⟨.mk [] (.ident "U"), none⟩])).length == 1
+#guard (Ast.splitDecl (.decl [.su false none []] [⟨.mk [] (.ident "a"), none⟩,
+  ⟨.mk [] (.ident "b"), none⟩])).length == 1
+#guard (Ast.splitDecl (.decl [.su false (some "S") []] [⟨.mk [] (.ident "a"), none⟩,
+  ⟨.mk [] (.ident "b"), none⟩])).length == 2
+#guard coreRun "typedef int T; int main(void) { T T = 3, U = T; return U; }" == some 3
 
 end SemTests

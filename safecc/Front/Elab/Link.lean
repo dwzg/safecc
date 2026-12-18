@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Elab.Stmt
+import safecc.Front.Split
 
 /-!
 # Translation units and the program
@@ -301,14 +302,16 @@ def link (s : St) : Except String (Program × List String) := do
 /-- The core program of translation units (§6.9), each with the name of
 its file, for the data model `dm`. An error in a unit of several names
 the file. With `guard`, the indices of arrays are checked (`guardIndex`),
-as the safe profile takes them. -/
+as the safe profile takes them. Each declaration is first given one
+declarator (`Ast.splitUnit`, §6.7p1, §6.7.2.1p1). -/
 def elabUnits (dm : DataModel) (tus : List (String × Ast.TransUnit)) (guard : Bool := false) :
     Except String (Program × List String) := do
   let multi := tus.length > 1
   let run : E Unit := do
     for (file, tu) in tus do
       let unit : E Unit := do
-        for d in tu do
+        -- each declaration with one declarator (§6.7p1, `Ast.splitUnit`)
+        for d in Ast.splitUnit tu do
           match d with
           | .fn l specs d kr body =>
             modify fun s => { s with line := l }
