@@ -251,17 +251,19 @@ theorem forIn_stInv {α β : Type} (P : Elab.St → Prop) {l : List α} {f : α 
 
 theorem staticItems_state {t : QType} {leaves : List Leaf} {used : Nat} {s s' : Elab.St}
     {r : List InitItem × CType}
-    (hl : ∀ l ∈ leaves, (l.pick = none ∨ l.pick = some 0) ∧ l.bits = none)
+    (hl : ∀ l ∈ leaves, l.bits = none)
+    (hcons : ∀ l ∈ leaves, ∀ l' ∈ leaves, ∀ j j', l.pick = some j → l'.pick = some j' →
+      l.off = l'.off → l.ty = l'.ty → j = j')
     (h : staticItems t leaves used s = .ok (r, s')) : ∃ refs, s' = { s with refs := refs } := by
   unfold staticItems at h
   simp only [bind, StateT.bind, Except.bind] at h
   obtain ⟨⟨rl, s1⟩, h1, h⟩ := bind_ok.1 h
-  obtain ⟨e1, -, e2⟩ := resolveUnions_zero (fun l hl' => (hl l hl').1) h1
+  obtain ⟨e1, e2, -⟩ := resolveUnions_ok hcons h1
   subst s1
   have hl2 : ∀ l ∈ rl.1, l.bits = none := by
     rw [e1]
     intro l hm
-    exact (hl l (List.mem_filter.1 hm).1).2
+    exact hl l (List.mem_filter.1 hm).1
   clear hl e1
   simp only [get, getThe, MonadStateOf.get, StateT.get, pure, Except.pure] at h
   obtain ⟨⟨st1, s2⟩, h2, h⟩ := bind_ok.1 h
@@ -315,8 +317,10 @@ theorem staticInit_state {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env} (hs : PSane 
   unfold staticInit at h
   simp only [bind, StateT.bind, Except.bind] at h
   obtain ⟨⟨⟨leaves, used⟩, s1⟩, h1, h⟩ := bind_ok.1 h
-  suffices hk : PKeeps s s1 ∧ ∀ l ∈ leaves, (l.pick = none ∨ l.pick = some 0) ∧ l.bits = none by
-    obtain ⟨refs, rfl⟩ := staticItems_state hk.2 h
+  suffices hk : PKeeps s s1 ∧ (∀ l ∈ leaves, l.bits = none) ∧
+      ∀ l ∈ leaves, ∀ l' ∈ leaves, ∀ j j', l.pick = some j → l'.pick = some j' →
+        l.off = l'.off → l.ty = l'.ty → j = j' by
+    obtain ⟨refs, rfl⟩ := staticItems_state hk.2.1 hk.2.2 h
     exact ⟨s1, refs, hk.1, rfl⟩
   by_cases hsc : scalarTy t = true
   · rw [unbraceAt_scalar hsc] at hio
@@ -331,7 +335,7 @@ theorem staticInit_state {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env} (hs : PSane 
     obtain ⟨rfl, rfl⟩ := hr
     obtain ⟨k1, -⟩ := elabStore_ok (r1 := fun _ => .error .unseq) (lv := .var "") hs hc ha
       hio hot (fun _ _ _ _ _ h => by cases h) h2 h3 h4
-    exact ⟨k1, by simp⟩
+    exact ⟨k1, by simp, by simp⟩
   · obtain ⟨elem, len, rfl⟩ : ∃ elem len, t = .array elem len := by
       cases t <;> simp_all [scalarTy, objTy, TypeEnv.find?]
     obtain ⟨items, b, hi⟩ : ∃ items b, unbraceAt (.array elem len) i0 = .list items b := by
@@ -349,7 +353,8 @@ theorem staticInit_state {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env} (hs : PSane 
     · cases hls
     have hL := (flat_claims (σ := σ) hs hc (.var "") lfuel).1 lfuel _ 0 (.var "") [] _ _ _ _
       sls ha hag LvAt.nil hsl h1
-    exact ⟨hL.keeps hs hc ha, hL.marks⟩
+    simp only [Bool.and_eq_true] at hls
+    exact ⟨hL.keeps hs hc ha, hL.marks, (hL.pickOk hls.1.2).1⟩
 /-- An object with static storage duration of the translation unit `u`
 with external linkage (§6.2.2p5), declared once (§6.9.2), of the type `t`,
 `const`-qualified if `c` (§6.7.3). -/

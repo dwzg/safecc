@@ -95,31 +95,33 @@ that is not a bit-field, and not of floating type (§6.7.9p17). -/
 def ScalarLeaf (l : Leaf) : Prop :=
   l.pick = none ∧ l.bits = none ∧ isFloat l.ty = false
 
-/-- `staticItems` on leaves of the fragment, values and marks that the
-first member of a union is initialized (§6.7.9p17): the completed type,
+/-- `staticItems` on leaves of the fragment, values and marks that a
+union is initialized through one member, the same for each union (§6.7.9p17): the completed type,
 the names whose address the constants take noted in `refs` (`noteRef`),
 and one item for each value, the item of its constant, in order
 (§6.7.9p4). -/
 theorem staticItems_scalar {t : QType} {leaves : List Leaf} {used : Nat} {s s' : Elab.St}
-    {items : List InitItem} {ty : CType} (hl : ∀ l ∈ leaves, l.pick = some 0 ∨ ScalarLeaf l)
+    {items : List InitItem} {ty : CType} (hl : ∀ l ∈ leaves, l.pick.isSome ∨ ScalarLeaf l)
+    (hcons : ∀ l ∈ leaves, ∀ l' ∈ leaves, ∀ j j', l.pick = some j → l'.pick = some j' →
+      l.off = l'.off → l.ty = l'.ty → j = j')
     (h : staticItems t leaves used s = .ok ((items, ty), s')) :
     ty = completeArray t.ty used ∧ (∃ rs, s' = { s with refs := rs ++ s.refs }) ∧
       AllItems s (leaves.filter (·.pick.isNone)) items := by
   unfold staticItems at h
   obtain ⟨⟨⟨lv1, pk⟩, s0⟩, h0, -⟩ := bind_ok.1 h
-  obtain ⟨e0, -, hs0⟩ := resolveUnions_zero
-    (fun l hl' => (hl l hl').elim .inr fun h => .inl h.1) h0
+  obtain ⟨e0, hs0, -⟩ := resolveUnions_ok hcons h0
   simp only at e0
   subst e0 hs0
   have hl' : ∀ l ∈ leaves.filter (·.pick.isNone), ScalarLeaf l := by
     intro l hm
     obtain ⟨hm, hn⟩ := List.mem_filter.1 hm
     rcases hl l hm with h | h
-    · simp [h] at hn
+    · rw [Option.isSome_iff_ne_none] at h
+      exact absurd (Option.isNone_iff_eq_none.1 hn) h
     · exact h
   rw [bind_of h0] at h
   dsimp only at h
-  clear hl h0
+  clear hl hcons h0
   generalize leaves.filter (·.pick.isNone) = leaves at hl' h ⊢
   rw [bind_of (show (get : E Elab.St) s0 = .ok (s0, s0) from rfl)] at h
   obtain ⟨⟨⟨its, bytes⟩, s2⟩, h1, h⟩ := bind_ok.1 h
@@ -477,6 +479,13 @@ theorem store_leaf (hs : PSane dm) (hc : ctx.dm = dm)
 
 /-- A property of the subobjects of an object that each step to a
 subobject keeps (`lsub`) holds of each leaf of an initializer of it. -/
+theorem mem_lmark {t : CType} {off j : Nat} {path : List LStep} {l : LLeaf}
+    (h : l ∈ lmark t off path j) : l.off = off ∧ l.path = path := by
+  unfold lmark at h
+  split at h
+  · simp only [List.mem_singleton] at h; subst h; exact ⟨rfl, rfl⟩
+  · cases h
+
 theorem lobj_inv {E : TypeEnv} {ok : CType → Ast.Expr → Bool} (I : Nat → List LStep → Prop)
     (hI : ∀ t off path i r, lsub dm E t off path i = some r → I off path → I r.1 r.2.2) :
     ∀ n : Nat,
@@ -555,7 +564,9 @@ theorem lobj_inv {E : TypeEnv} {ok : CType → Ast.Expr → Bool} (I : Nat → L
             subst he
             intro l hl
             rcases List.mem_append.1 hl with hl | hl
-            · exact ihL _ _ _ _ _ _ _ hi' h1 l hl
+            · rcases List.mem_append.1 hl with hl | hl
+              · obtain ⟨e1, e2⟩ := mem_lmark hl; rw [e1, e2]; exact hi
+              · exact ihL _ _ _ _ _ _ _ hi' h1 l hl
             · exact ihI _ _ _ _ _ _ _ _ _ hi h2 l hl
           · cases h
         · split at h
@@ -567,7 +578,9 @@ theorem lobj_inv {E : TypeEnv} {ok : CType → Ast.Expr → Bool} (I : Nat → L
               subst he
               intro l hl
               rcases List.mem_append.1 hl with hl | hl
-              · exact ihL _ _ _ _ _ _ _ hi' h1 l hl
+              · rcases List.mem_append.1 hl with hl | hl
+                · obtain ⟨e1, e2⟩ := mem_lmark hl; rw [e1, e2]; exact hi
+                · exact ihL _ _ _ _ _ _ _ hi' h1 l hl
               · exact ihI _ _ _ _ _ _ _ _ _ hi h2 l hl
             · cases h
           · split at h
@@ -576,7 +589,9 @@ theorem lobj_inv {E : TypeEnv} {ok : CType → Ast.Expr → Bool} (I : Nat → L
               subst he
               intro l hl
               rcases List.mem_append.1 hl with hl | hl
-              · exact ihO _ _ _ _ _ hi' h1 l hl
+              · rcases List.mem_append.1 hl with hl | hl
+                · obtain ⟨e1, e2⟩ := mem_lmark hl; rw [e1, e2]; exact hi
+                · exact ihO _ _ _ _ _ hi' h1 l hl
               · exact ihI _ _ _ _ _ _ _ _ _ hi h2 l hl
             · cases h
 
@@ -614,12 +629,13 @@ theorem lobj_poff {E : TypeEnv} {ok : CType → Ast.Expr → Bool} {n : Nat} {t 
     t 0 [] i ls rfl h
 
 /-- The scalars of an object of the fragment are integers and pointers. -/
-theorem lscalars_scalar {E : TypeEnv} : ∀ (n N : Nat) (t : CType) (off : Nat) (path : List LStep),
-    laggOk dm E N t = true → ∀ z ∈ lscalars dm E n t off path, scalarTy z.2.1 = true
+theorem lscalars_scalar {E : TypeEnv} {pk : Nat → CType → Nat} :
+    ∀ (n N : Nat) (t : CType) (off : Nat) (path : List LStep),
+    laggOk dm E N t = true → ∀ z ∈ lscalars dm E pk n t off path, scalarTy z.2.1 = true
   | 0, _, _, _, _, _ => by simp [lscalars]
   | n + 1, N, t, off, path, ha => by
     have hsub : ∀ i, ∀ z ∈ (match lsub dm E t off path i with
-        | some (o, t', p') => lscalars dm E n t' o p'
+        | some (o, t', p') => lscalars dm E pk n t' o p'
         | none => []), scalarTy z.2.1 = true := by
       intro i z hz
       split at hz
@@ -646,7 +662,7 @@ theorem lscalars_scalar {E : TypeEnv} : ∀ (n N : Nat) (t : CType) (off : Nat) 
     simp only [lscalars] at ⊢
     intro z hz
     split at hz
-    · exact hsub 0 z hz
+    · exact hsub _ z hz
     · obtain ⟨i, -, hz⟩ := List.mem_flatMap.1 hz; exact hsub i z hz
     · split at hz
       · obtain ⟨i, -, hz⟩ := List.mem_flatMap.1 hz; exact hsub i z hz
@@ -787,19 +803,19 @@ theorem addr_at (hszp : dm.sizeOf (sizeKind dm) = dm.sizeofPointer) {p q : Point
   rw [mod_cancel hmod (by omega) hoff]
 
 /-- A leaf of a list of the fragment is a value of a scalar that is not
-floating, or a mark that the first member of a union is initialized
-(§6.7.9p17). -/
+floating, or a mark that a union is initialized through one of its
+members (§6.7.9p17). -/
 theorem Leaves.scalarLeaf {env : C.Env} {lv0 : Expr} {S S' : Elab.St} {ls : List Leaf}
     {sls : List LLeaf} (h : Leaves dm σ ctx env lv0 S ls sls S') :
-    ∀ l ∈ ls, l.pick = some 0 ∨ ScalarLeaf l := by
+    ∀ l ∈ ls, l.pick.isSome ∨ ScalarLeaf l := by
   induction h with
   | nil => simp
-  | pick hp _ _ ih =>
+  | pick hp _ _ _ _ _ ih =>
     intro l hl
     rcases List.mem_cons.1 hl with rfl | hl
-    · exact .inl hp
+    · exact .inl (by simp [hp])
     · exact ih l hl
-  | @leaf S1 S2 S3 S4 S5 l ls sl sls n v0 v e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 _ _ ih =>
+  | @leaf S1 S2 S3 S4 S5 l ls sl sls n v0 v e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 _ _ _ ih =>
     intro l' hl
     rcases List.mem_cons.1 hl with rfl | hl
     · refine .inr ⟨e6, e7, ?_⟩
@@ -809,7 +825,7 @@ theorem Leaves.scalarLeaf {env : C.Env} {lv0 : Expr} {S S' : Elab.St} {ls : List
       revert this
       cases sl.ty <;> simp [scalarTy, isFloat]
     · exact ih l' hl
-  | chr _ e2 _ _ e5 e6 e7 _ _ ih =>
+  | chr _ e2 _ _ e5 e6 e7 _ _ _ ih =>
     intro l' hl
     rcases List.mem_cons.1 hl with rfl | hl
     · exact .inr ⟨e6, e7, by rw [e5, e2]; rfl⟩
@@ -854,11 +870,12 @@ theorem leaves_items (hs : PSane dm) (hc : ctx.dm = dm)
     cases its with
     | nil => simp only [lleaves, Except.ok.injEq] at h; subst h; rfl
     | cons => exact hA.elim
-  | pick hp _ _ ih =>
+  | pick hp e2 _ _ _ _ ih =>
     intro its m m1 ha hof hA hm hx hb h
     simp only [List.filter_cons, hp, Option.isNone_some, Bool.false_eq_true, ↓reduceIte] at hA
-    exact ih its m m1 ha hof hA hm hx hb h
-  | @leaf S1 S2 S3 S4 S5 l ls sl sls n v0 v e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 _ ih =>
+    simp only [lleaves, e2] at h
+    exact ih its m m1 ha (fun sl' h' => hof sl' (List.mem_cons_of_mem _ h')) hA hm hx hb h
+  | @leaf S1 S2 S3 S4 S5 l ls sl sls n v0 v e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 _ ih =>
     intro its m m1 ha hof hA hm hx hb h
     simp only [List.filter_cons, e6, Option.isNone_none, ↓reduceIte] at hA
     obtain ⟨it, its', rfl, ⟨c, hcv, hit⟩, hA'⟩ : ∃ it its', its = it :: its' ∧
@@ -872,7 +889,7 @@ theorem leaves_items (hs : PSane dm) (hc : ctx.dm = dm)
     obtain ⟨k1, hQ⟩ := elab_leaf hs hc ha e9.2 e10 e1 e2 e3
     have hv : lval dm σ sl = fun m => qval dm σ m sl.e := by
       funext m; simp [lval, e11]
-    simp only [lleaves, hv] at h
+    simp only [lleaves, hv, e12] at h
     obtain ⟨m2, s2', h⟩ := bind_ok.1 h
     obtain ⟨pv, m1', f1, -, -, -, el, -, -⟩ := lstore_ok s2'
     obtain ⟨g1, g2, g3⟩ := lat_ok (σ := σ) (p := p) sl.path _ 0
@@ -888,7 +905,7 @@ theorem leaves_items (hs : PSane dm) (hc : ctx.dm = dm)
     obtain ⟨q, bs, hq⟩ := storeItem_bytes hst
     exact ih its' m2 m1 (ha.keep k1) (fun sl' h' => hof sl' (List.mem_cons_of_mem _ h')) hA'
       (storeItem_small hm hst) (hx.store hq) (hb.store hq) h
-  | @chr S1 S2 l ls sl sls k v e1 e2 e3 e4 e5 e6 e7 e8 _ ih =>
+  | @chr S1 S2 l ls sl sls k v e1 e2 e3 e4 e5 e6 e7 e8 e9 _ ih =>
     intro its m m1 ha hof hA hm hx hb h
     simp only [List.filter_cons, e6, Option.isNone_none, ↓reduceIte] at hA
     obtain ⟨it, its', rfl, ⟨c, hcv, hit⟩, hA'⟩ : ∃ it its', its = it :: its' ∧
@@ -900,7 +917,7 @@ theorem leaves_items (hs : PSane dm) (hc : ctx.dm = dm)
     rw [hs0d] at hit
     have hv : lval dm σ sl = fun m => .ok (.int v, m, {}) := by
       funext m; simp [lval, e1]
-    simp only [lleaves, hv] at h
+    simp only [lleaves, hv, e9] at h
     obtain ⟨m2, s2', h⟩ := bind_ok.1 h
     obtain ⟨pv, m1', f1, -, -, -, el, -, -⟩ := lstore_ok s2'
     obtain ⟨g1, g2, g3⟩ := lat_ok (σ := σ) (p := p) sl.path _ 0
@@ -933,16 +950,15 @@ theorem linitIOk_list {t : CType} {items : List Ast.InitItem} {b : Bool}
     (h : linitIOk dm σ t (.list items b) = true) : ∃ sls,
     laggOk dm σ.tags lfuel t = true ∧
     ((∃ e len, t = .array e len) ∨ (∃ k tag, t = .composite k tag)) ∧
-    lobj dm σ.tags (lok dm σ) lfuel t 0 [] (.list items b) = some sls ∧ sls ≠ [] ∧
+    lobj dm σ.tags (lok dm σ) lfuel t 0 [] (.list items b) = some sls ∧ lpkOk sls = true ∧
     ∀ l ∈ sls, l.off + szOf dm σ.tags l.ty ≤ szOf dm σ.tags t := by
   simp only [linitIOk, Bool.and_eq_true] at h
   obtain ⟨⟨hag, hagg⟩, hls⟩ := h
   rcases hsl : lobj dm σ.tags (lok dm σ) lfuel t 0 [] (.list items b) with _ | sls <;>
     rw [hsl] at hls
   · cases hls
-  simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff, List.all_eq_true,
-    decide_eq_true_eq] at hls
-  refine ⟨sls, hag, ?_, rfl, hls.1, hls.2⟩
+  simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at hls
+  refine ⟨sls, hag, ?_, rfl, hls.1.2, hls.2⟩
   revert hagg; cases t <;> simp
 
 /-- An array of the fragment has a length: completing it changes nothing. -/
@@ -1050,7 +1066,7 @@ theorem staticInit_stores (hs : PSane dm) (hc : ctx.dm = dm)
         simp only [List.mem_singleton] at hl
         subst hl
         refine .inr ⟨rfl, rfl, ?_⟩
-        cases t <;> simp_all [scalarTy, isFloat]) hsi
+        cases t <;> simp_all [scalarTy, isFloat]) (by simp) hsi
       obtain ⟨it, rfl, c, hcv, hit⟩ := AllItems.one (by simpa using hA)
       rw [ha0.dm, ha0.tenv] at hcv
       rw [ha0.dm] at hit
@@ -1075,7 +1091,7 @@ theorem staticInit_stores (hs : PSane dm) (hc : ctx.dm = dm)
       obtain ⟨-, -, hA⟩ := staticItems_scalar (fun l hl => by
         simp only [List.mem_singleton] at hl
         subst hl
-        exact .inr ⟨rfl, rfl, rfl⟩) hsi
+        exact .inr ⟨rfl, rfl, rfl⟩) (by simp) hsi
       obtain ⟨it, -, c, -, hit⟩ := AllItems.one (by simpa using hA)
       exfalso
       cases c with
@@ -1087,7 +1103,8 @@ theorem staticInit_stores (hs : PSane dm) (hc : ctx.dm = dm)
     have hL := (flat_claims (σ := σ) hs hc (.var "") lfuel).1 lfuel t 0 (.var "") [] _ _ _ _
       sls ha hag LvAt.nil hsl hio0
     have k1 := hL.keeps hs hc ha
-    obtain ⟨hty, ⟨rs, rfl⟩, hA⟩ := staticItems_scalar (Leaves.scalarLeaf hL) hsi
+    obtain ⟨hty, ⟨rs, rfl⟩, hA⟩ :=
+      staticItems_scalar (Leaves.scalarLeaf hL) (hL.pickOk hne).1 hsi
     have ha0 := ha.keep k1
     simp only [linitI, hsl] at hr
     obtain ⟨m2, e2, hr⟩ := bind_ok.1 hr
@@ -1144,7 +1161,7 @@ theorem staticInit_keeps {env : C.Env} (hs : PSane dm) (hc : ctx.dm = dm)
         simp only [List.mem_singleton] at hl
         subst hl
         refine .inr ⟨rfl, rfl, ?_⟩
-        cases t <;> simp_all [scalarTy, isFloat]) hsi
+        cases t <;> simp_all [scalarTy, isFloat]) (by simp) hsi
       refine ⟨?_, s0, rs, k1, rfl⟩
       rw [hty, hqt]
       cases t <;> simp_all [scalarTy, completeArray]
@@ -1161,7 +1178,7 @@ theorem staticInit_keeps {env : C.Env} (hs : PSane dm) (hc : ctx.dm = dm)
       obtain ⟨-, -, hA⟩ := staticItems_scalar (fun l hl => by
         simp only [List.mem_singleton] at hl
         subst hl
-        exact .inr ⟨rfl, rfl, rfl⟩) hsi
+        exact .inr ⟨rfl, rfl, rfl⟩) (by simp) hsi
       obtain ⟨it, -, c, -, hit⟩ := AllItems.one (by simpa using hA)
       exfalso
       cases c with
@@ -1173,7 +1190,8 @@ theorem staticInit_keeps {env : C.Env} (hs : PSane dm) (hc : ctx.dm = dm)
     have hL := (flat_claims (σ := σ) hs hc (.var "") lfuel).1 lfuel t 0 (.var "") [] _ _ _ _
       sls ha hag LvAt.nil hsl hio0
     have k1 := hL.keeps hs hc ha
-    obtain ⟨hty, ⟨rs, rfl⟩, hA⟩ := staticItems_scalar (Leaves.scalarLeaf hL) hsi
+    obtain ⟨hty, ⟨rs, rfl⟩, hA⟩ :=
+      staticItems_scalar (Leaves.scalarLeaf hL) (hL.pickOk hne).1 hsi
     exact ⟨by rw [hty, hqt]; exact completeArray_agg hag, s0, rs, k1, rfl⟩
 
 /-- The start-up's stores expose no address. -/

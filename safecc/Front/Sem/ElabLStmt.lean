@@ -2541,10 +2541,10 @@ theorem Leaves.runP (hs : PSane dm) (hc : ctx.dm = dm) {core : Ident} {p : Point
       ∀ m, L.foldlM (fun m x => x.2 m) m = lleaves dm σ p sls m := by
   induction h with
   | nil => exact ⟨[], rfl, by simp, fun m => rfl⟩
-  | pick hp' _ _ ih =>
+  | pick hp' e2 _ _ _ _ ih =>
     obtain ⟨L, f1, f2, f3⟩ := ih ha
-    exact ⟨L, by simp [hp', f1], f2, f3⟩
-  | @leaf S1 S2 S3 S4 S5 l ls sl sls n v0 v e1 e2 e3 e4 e5 e6 _ e8 e9 e10 e11 _ ih =>
+    exact ⟨L, by simp [hp', f1], f2, fun m => by simp only [lleaves, e2]; exact f3 m⟩
+  | @leaf S1 S2 S3 S4 S5 l ls sl sls n v0 v e1 e2 e3 e4 e5 e6 _ e8 e9 e10 e11 e12 _ ih =>
     have hok : linitOk dm σ sl.ty sl.e = true := by
       simp only [lok, Bool.and_eq_true] at e9; exact e9.2
     obtain ⟨k, hr⟩ := elabStore_ok hs hc ha hok e10 (e8 _ (QL.var hp)) e1 e2 e3
@@ -2559,11 +2559,11 @@ theorem Leaves.runP (hs : PSane dm) (hc : ctx.dm = dm) {core : Ident} {p : Point
       · rw [e5]; exact hr.congr fun _ => rfl
       · exact f2 x hx
     · intro m
-      simp only [List.foldlM_cons, lleaves, hv]
+      simp only [List.foldlM_cons, lleaves, hv, e12]
       cases lstore dm σ m sl.ty (lat dm σ p sl.path) (fun m => qval dm σ m sl.e) with
       | error _ => rfl
       | ok m1 => exact f3 m1
-  | @chr S1 S2 l ls sl sls k v e1 e2 e3 e4 e5 e6 _ e8 _ ih =>
+  | @chr S1 S2 l ls sl sls k v e1 e2 e3 e4 e5 e6 _ e8 e9 _ ih =>
     obtain ⟨L, f1, f2, f3⟩ := ih ha
     have hv : lval dm σ sl = fun m => .ok (.int v, m, {}) := by
       funext m; simp [lval, e1]
@@ -2575,7 +2575,7 @@ theorem Leaves.runP (hs : PSane dm) (hc : ctx.dm = dm) {core : Ident} {p : Point
       · rw [e5, e2, e3]; exact chrP hs hc (e8 _ (QL.var hp)) v
       · exact f2 x hx
     · intro m
-      simp only [List.foldlM_cons, lleaves, hv]
+      simp only [List.foldlM_cons, lleaves, hv, e9]
       cases lstore dm σ m sl.ty (lat dm σ p sl.path) (fun m => .ok (.int v, m, {})) with
       | error _ => rfl
       | ok m1 => exact f3 m1
@@ -2632,8 +2632,8 @@ theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : Str
     lfuel t 0 [] (.list items b) with _ | sls
   · rw [hsl] at hls; cases hls
   rw [hsl] at hls
-  simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff] at hls
-  obtain ⟨hne, -⟩ := hls
+  simp only [Bool.and_eq_true] at hls
+  obtain ⟨⟨hne, hpkok⟩, -⟩ := hls
   have hinc : isIncompleteArray t = false := by
     rcases hagg' with ⟨e, len, rfl⟩ | ⟨k, tag, rfl⟩
     · simp only [lfuel, laggOk, Bool.and_eq_true, bne_iff_ne, ne_eq] at hag
@@ -2686,10 +2686,9 @@ theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : Str
     ha hag LvAt.nil hsl' hO
   have k1 := hL.keeps hs hc ha
   have ha1 := ha.keep k1
-  have hsc : ∀ l ∈ sls, scalarTy l.ty = true := by
-    intro l hl'
-    exact hL.scalars l hl'
-  obtain ⟨rfl, -, zs, hZS, hes⟩ := autoStores_gen hs hc ha1 hag hagg' hL.marks hL.vals hsc hAS
+  obtain ⟨hcons, hpk, hpk0⟩ := hL.pickOk hpkok
+  obtain ⟨rfl, -, zs, hZS, hes⟩ :=
+    autoStores_gen hs hc ha1 hag hagg' hL.marks hcons hpk hpk0 hL.vals hL.scalars hAS
   subst hes
   refine ⟨k1, seqs_noLabel _ (fun a ha lb => by
     obtain ⟨_, -, rfl⟩ := List.mem_map.1 ha; rfl), ?_⟩
@@ -2701,7 +2700,10 @@ theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : Str
     have h2 := congrArg List.length hL.vals
     simp only [hL0, List.map_nil, List.length_nil, List.length_map] at this h2
     rw [← this] at h2
-    exact hne (List.length_eq_zero_iff.1 h2.symm)
+    obtain ⟨l, hl, hn⟩ := List.any_eq_true.1 hne
+    have : l ∈ sls.filter fun l => l.pk.isNone := List.mem_filter.2 ⟨hl, hn⟩
+    rw [List.length_eq_zero_iff.1 h2.symm] at this
+    cases this
   have hR := RunP.seqsF (Z ++ L) (by simp [hLne]) fun y hy => by
     rcases List.mem_append.1 hy with hy | hy
     · exact z2 y hy
