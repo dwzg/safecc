@@ -2295,11 +2295,18 @@ def surfLayout (ms : List LMem) :
   int main(void) { struct S *p = &g; p->c = 4; return p->c + p->x; }" == some ["main"]
 #guard lunitOf "struct S { unsigned a : 3; int c; }; struct S g;
   int main(void) { struct S h = g; return h.c; }" == some ["main"]
--- not yet of the fragment: the bit-fields themselves in expressions, an
--- automatic object without an initializer (the elaborator zeroes its
--- bit-fields), initializer lists
+-- a bit-field read (§6.3.2.1p2)
 #guard lunitOf "struct S { char x; unsigned a : 3; int c; }; struct S g;
-  int main(void) { return g.a; }" == none
+  int main(void) { return g.a; }" == some ["main"]
+#guard lunitOf "struct S { char x; unsigned a : 3; int b : 5; }; struct S g;
+  int main(void) { struct S *p = &g; return p->b + g.a; }" == some ["main"]
+#guard coreRun "struct S { char x; unsigned a : 3; int b : 5; }; struct S g;
+  int main(void) { struct S *p = &g; g.a = 6; g.b = -9; return p->b + g.a; }" == some (-3)
+-- not yet of the fragment: a store (the elaborator's own object is not
+-- in `σ` at the statement level), an automatic object without an
+-- initializer (the elaborator zeroes its bit-fields), initializer lists
+#guard lunitOf "struct S { char x; unsigned a : 3; int c; }; struct S g;
+  int main(void) { g.a = 1; return g.a; }" == none
 #guard lunitOf "struct S { unsigned a : 3; }; int main(void) { struct S s; return 0; }" == none
 -- not yet of the fragment: a structure type with bit-fields defined in a
 -- block (§6.2.1p4)
@@ -2387,5 +2394,93 @@ example (n : Nat) (u : Bool) (tag : String) (members : List Ast.StructDecl) (s s
 #guard (Ast.splitDecl (.decl [.su false (some "S") []] [⟨.mk [] (.ident "a"), none⟩,
   ⟨.mk [] (.ident "b"), none⟩])).length == 2
 #guard coreRun "typedef int T; int main(void) { T T = 3, U = T; return U; }" == some 3
+
+-- the core program stores through the elaborator's one object: the value
+-- of the assignment is the bit-field's after it (§6.5.16p3), and the
+-- other bit-fields of the byte keep theirs
+#guard coreRun "struct S { unsigned a : 3; int b : 4; }; struct S s;
+  int main(void) { int x = (s.a = 13); s.b = -2; int y = (s.b = 9); return x * 100 + y * 10 + s.a; }"
+  == some (500 - 70 + 5)
+#guard coreRun "struct S { unsigned a : 3; int b : 4; } s, t;
+  int main(void) { s.a = t.a = 7; t.b = s.a - 9; return s.a + t.a + t.b; }" == some 12
+
+/-! ### Bit-fields in expressions (§6.3.2.1p2, §6.5.16.1p2) -/
+
+/-- `struct B { unsigned a : 3; int b : 4; int c; }`, as the psABI lays
+it out: `a` and `b` in the byte `.bf0`. -/
+def tagsB : TypeEnv :=
+  let d : CompositeDef := { kind := .struct, tag := "B", members :=
+    [⟨".bf0", .array (.int .uchar) 1⟩, ⟨"c", .int .int⟩] }
+  (TypeEnv.define dm [] d).getD []
+
+/-- `struct B g = {5, -3, 7};`, `struct B *pg = &g;` and the
+elaborator's own object. -/
+def bm : Mem × Pointer × Pointer × Pointer :=
+  match (Mem.empty 64).alloc .object 8 4 false (Mem.encodeInt 4 109 ++ Mem.encodeInt 4 7) with
+  | some (m, id) =>
+    let pg : Pointer := ⟨.alloc id, (m.allocs.getD id default).base⟩
+    match m.alloc .object 8 8 false (Mem.encodePtr 8 pg) with
+    | some (m, id') =>
+      let ppg : Pointer := ⟨.alloc id', (m.allocs.getD id' default).base⟩
+      match m.alloc .object 8 8 false (Mem.encodeInt 8 0) with
+      | some (m, i) => (m, pg, ppg, ⟨.alloc i, (m.allocs.getD i default).base⟩)
+      | none => (m, pg, ppg, Pointer.null)
+    | none => (m, pg, Pointer.null, Pointer.null)
+  | none => (Mem.empty 64, Pointer.null, Pointer.null, Pointer.null)
+
+def σB (scratch : Bool := true) : PEnv where
+  ids y :=
+    if y == "g" then some (.obj (.composite .struct "B") false bm.2.1)
+    else if y == "pg" then some (.obj (.pointer {} (.composite .struct "B")) false bm.2.2.1)
+    else if y == ".scratch" && scratch then some (.obj (.int .ullong) false bm.2.2.2)
+    else none
+  tags := tagsB
+  bits := [((.struct, "B"), [⟨"a", ".bf0", 0, 3, .uint⟩, ⟨"b", ".bf0", 3, 4, .int⟩])]
+
+def g' : Ast.Expr := .ident "g"
+def pg' : Ast.Expr := .ident "pg"
+def setB (l r : Ast.Expr) : Ast.Expr := .assign "=" l r
+
+/-- The value of `e`, then that of `r` in the memory after it. -/
+def bval (e r : Ast.Expr) (σ : PEnv := σB) : Option (Int × Int) :=
+  match qval dm σ bm.1 e with
+  | .ok (w, m', _) =>
+    match qval dm σ m' r with
+    | .ok (.int y, _, _) => some (w.toInt, y)
+    | _ => none
+  | _ => none
+
+/-- Whether `e` is undefined for two unsequenced accesses (§6.5p2). -/
+def bunseq (e : Ast.Expr) : Bool :=
+  match qval dm σB bm.1 e with
+  | .error .unseq => true
+  | _ => false
+
+-- a bit-field is read with its type, promoted (§6.3.1.1p2), the value of its bits
+#guard qty dm (σB) (mem g' "a") matches some (.rv (.int .int))
+#guard bval (mem g' "a") (mem g' "c") == some ((5, 7))
+#guard bval (mem g' "b") (mem g' "c") == some ((-3, 7))
+#guard bval (arw pg' "b") (arw pg' "a") == some ((-3, 5))
+-- `&` of a bit-field is not C (§6.5.3.2p1)
+#guard (qty dm (σB) (.unary "&" (mem g' "a"))).isNone
+-- a store converts the value to the bit-field's type (§6.3.1.3p2) and
+-- gives the value of the bit-field after it (§6.5.16p3); the other
+-- bit-field in the byte keeps its value
+#guard qty dm (σB) (setB (mem g' "a") (c 13)) matches some (.rv (.int .int))
+#guard bval (setB (mem g' "a") (c 13)) (mem g' "a") == some ((5, 5))
+#guard bval (setB (mem g' "a") (c 13)) (mem g' "b") == some ((5, -3))
+#guard bval (setB (mem g' "b") (c 6)) (mem g' "a") == some ((6, 5))
+#guard bval (setB (mem g' "b") (c 6)) (mem g' "b") == some ((6, 6))
+-- two unsequenced stores to bit-fields of one memory location (§3.14,
+-- §6.5p2), or a store and a read of it, are undefined
+#guard bunseq (bin .add (setB (mem g' "a") (c 1)) (setB (mem g' "b") (c 2)))
+#guard bunseq (bin .add (setB (mem g' "a") (c 1)) (mem g' "b"))
+#guard !bunseq (bin .add (setB (mem g' "a") (c 1)) (mem g' "c"))
+#guard bval (bin .add (setB (mem g' "a") (c 1)) (mem g' "c")) (mem g' "a") == some ((8, 1))
+-- not yet of the fragment: a store where the elaborator's object is not
+-- in scope, a store through `->`, compound assignment
+#guard (qty dm (σB false) (setB (mem g' "a") (c 1))).isNone
+#guard (qty dm (σB) (setB (arw pg' "a") (c 1))).isNone
+#guard (qty dm (σB) (.assign "+=" (mem g' "a") (c 1))).isNone
 
 end SemTests

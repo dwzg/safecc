@@ -527,7 +527,7 @@ theorem elabCondP_ok (hs : PSane dm) (hc : ctx.dm = dm) {c : Ast.Expr} {w : Stri
   simp only [bind, StateT.bind, Except.bind] at he
   obtain ⟨⟨v0, s1⟩, h1, he⟩ := bind_ok.1 he
   obtain ⟨⟨v, s2⟩, h2, he⟩ := bind_ok.1 he
-  obtain ⟨k, -, -, tv, hr⟩ := QRes.rval hs hc ha hq (elab_peff hs hc c _ ha hq h1) h2
+  obtain ⟨k, -, -, tv, hr⟩ := QResB.rval hs hc ha hq (elab_peff hs hc c _ ha hq h1) h2
   have hg : s2.guard = false := (ha.keep k).guard
   cases hvt : cl.vt with
   | int ik =>
@@ -593,7 +593,7 @@ theorem elabEffQ (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {n : Nat}
     · exact h
     · exact absurd (vcallOk_call h) hcl
   obtain ⟨cl, hq⟩ := Option.isSome_iff_exists.1 hok'
-  obtain ⟨k, -, -, -, hr⟩ := QRes.rval hs hc ha hq (elab_peff hs hc e _ ha hq h1) h2
+  obtain ⟨k, -, -, -, hr⟩ := QResB.rval hs hc ha hq (elab_peff hs hc e _ ha hq h1) h2
   exact ⟨k, stepP_some hr hu hn⟩
 
 /-- What the elaborator gives for an expression of the fragment, cast to

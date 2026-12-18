@@ -144,6 +144,7 @@ import safecc.Front.Sem.Ptr
 import safecc.Front.Sem.BitField
 import safecc.Front.Sem.ElabPtr
 import safecc.Front.Sem.ElabBit
+import safecc.Front.Sem.ElabBitBase
 import safecc.Front.Sem.ElabPAssign
 import safecc.Front.Sem.PEff
 import safecc.Front.Sem.ElabTyName

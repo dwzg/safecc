@@ -205,6 +205,35 @@ def tempVar (t : CType) : E Ident := do
   | [] => err "an expression that needs a temporary object outside a function"
   return c
 
+/-- The name of the elaborator's own object `.scratch`, an `unsigned long
+long` with static storage duration: no identifier of the source has it
+(§6.4.2.1), and no other object of the core program. -/
+def scratchName : String := ".scratch"
+
+/-- The elaborator's own object for a value that it computes and uses at
+once, between two points of the evaluation where no expression of the
+source is evaluated and no function is called: the new value of a
+bit-field that an assignment stores (`bitAssign`), converted to the
+object's type. One object serves the
+whole program, with static storage duration: no two such values are kept
+at the same time, and no call can happen while one is (§5.1.2.3p6: what
+it holds is not observable). The program has it from its first use on;
+the identifier `.scratch` names it in file scope. -/
+def scratchVar : E Ident := do
+  match ← lookupId scratchName with
+  | some (.var c _ _) => return c
+  | _ =>
+    let s ← get
+    let objs := if s.isGlobalName scratchName then s.objs else
+      s.objs.push { name := scratchName, ty := { ty := .int .ullong }, init := some [],
+                    unit := s.unit }
+    let b : Binding := .var scratchName { ty := .int .ullong } true
+    let ids := match s.ids.reverse with
+      | f :: fs => (((scratchName, b) :: f) :: fs).reverse
+      | [] => [[(scratchName, b)]]
+    set { s with objs := objs, ids := ids }
+    return scratchName
+
 /-- Whether evaluating a core lvalue twice is the same as evaluating it
 once: it names an object, or a member of one. -/
 def simpleLv : Expr → Bool
@@ -1092,13 +1121,17 @@ def bitAssign (l : EV) (new : EV → E Expr) (post : Bool) (simple : Bool := fal
     pre := pre ++ [.assign (.int rk) (.var old) read]
     cur := { e := .load (.int rk) (.var old), t := .int rk }
   let v ← new cur
-  -- the new bits, at their place in the bytes
-  let tmp ← tempVar (.int wk)
-  let u : Expr := if k == wk then v else .cast (.int k) (.int wk) v
+  -- the new value, kept in the elaborator's own object until it is stored
+  -- and the value of the expression is computed: `stored` gives its bits,
+  -- at their place in the bytes
+  let tmp ← scratchVar
+  let ull : CType := .int .ullong
+  let set := Expr.assign ull (.var tmp) (if k == .ullong then v else .cast (.int k) ull v)
+  let u : Expr := .load ull (.var tmp)
+  let u : Expr := if k == .ullong then u else .cast ull (.int k) u
+  let u : Expr := if k == wk then u else .cast (.int k) (.int wk) u
   let u := if w ≥ dm.width wk then u else .binop .band wk u (.intConst wk (2 ^ w - 1))
-  let us := if bit % 8 == 0 then u else .binop .shl wk u (.intConst .int (bit % 8))
-  let set := Expr.assign (.int wk) (.var tmp) us
-  let stored : Expr := .load (.int wk) (.var tmp)
+  let stored := if bit % 8 == 0 then u else .binop .shl wk u (.intConst .int (bit % 8))
   let stores := match raw with
     | some (c, _) =>
       -- the bytes with the new bits, each written by a volatile access

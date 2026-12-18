@@ -563,28 +563,66 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      initializer lists for them (`laggOk`); automatic objects of them
      without an initializer (`lnoBits`: the elaborator zeroes the bytes
      of their bit-fields, of which the surface semantics says nothing);
-     and the bit-fields themselves in expressions, which the surface
-     semantics does not find (`memberOffset?`).
-     The last needs the elaborator's temporaries. `tempVar` adds an
+     and bit-fields in expressions other than those below.
+     Bit-fields in expressions (`elab_peff`, ElabBitBase.lean): a
+     read `E.f` or `E->f` where `E` is an identifier, a parenthesized
+     one or a `.` member chain of one (`bfBase`), and a simple
+     assignment `E.f = e` to a bit-field that is not `const`, of an
+     integer `e`. The surface semantics finds the bit-field with
+     `bfOf` (`PEnv.bits`), reads its bytes (`bfRead`, §6.3.2.1p2) and
+     stores them (`qbfStore`, `bfStoreBytes`, §6.5.16.1p2); both
+     accesses touch the bytes of the storage unit, a memory location
+     (§3.14), which the unsequenced check sees as the core's footprint
+     does. `&` of a bit-field stays an error (§6.5.3.2p1): `qty` makes
+     the member an rvalue. `elab_peff` now concludes `QResB`, `QRes` or
+     `BfRes` (a bit-field lvalue whose `rval` is the read); the
+     end-to-end theorems are unchanged.
+     The elaborator's temporaries were the obstacle. `tempVar` adds an
      object to the innermost block (`St.blocks`), which the core
      program allocates with the others (`allocObjects`): a separate
      allocation that the surface semantics does not have, written by
      the core code only. Every refinement relation here (`QR`, `REv`,
      `CallOk`, `RunP`, the end-to-end `elabUnit_runStatic`) compares
      memories for equality, and a block's objects are those of its
-     declarations (`agreeL_blockD`, `PKeeps.blocks`); the temporaries
-     of `bitAssign` (always one for the shifted value, one for a
-     pointer when the lvalue is not simple) and of `rval` (a bit-field
-     of more than one byte read through an lvalue with side effects)
-     break both. So do those of `assignEV` and `volatileUpdate` for
-     `volatile` objects, `fpAssignOp`, calls with more than eight or
-     variadic arguments (`Expr.lean`), and compound literals. A proof
-     for them needs either a memory relation up to the elaborator's
-     hidden objects, everywhere the proofs compare memories, or a
-     surface semantics that allocates them too (an oracle per block, as
-     `frame` is per function) with an invariant that no pointer to them
-     escapes; neither is done. A narrower route for bit-fields is a
-     store without a temporary where the bit-field lies in one byte.
+     declarations (`agreeL_blockD`, `PKeeps.blocks`). Two designs were
+     weighed: (a) a memory relation up to hidden objects, used
+     everywhere the proofs compare memories; (b) a surface semantics
+     that allocates them too (an oracle per block, as `frame` is per
+     function) with an invariant that no pointer to them escapes.
+     Design (a) changes about 220 uses of `QR`/`REv`, and every lemma
+     about loads and stores would have to carry the relation. Design
+     (b) per occurrence would make every statement rule mirror the
+     elaborator's numbering of temporaries. The one taken is (b) in its
+     smallest form: the value temporary of a bit-field store is now one
+     object of the elaborator, `.scratch` (`Elab.scratchVar`, an
+     `unsigned long long` with static storage duration, added to the
+     unit when first used and bound at file scope). Its value is live
+     only between the store of the new value and the stores of the
+     bytes, where no source expression is evaluated, so one object
+     serves every store. The surface semantics knows it as an object of
+     `σ.ids` (`scratchPtr`), so `PAgrees.obj` relates it as any other
+     static object with no new invariant, and `qbfStore` writes the
+     same value to it, so the memories stay equal. The program cannot
+     name it (its name is no identifier), and a store through the
+     lvalue to its allocation is undefined in the surface semantics
+     (`invalidDeref`, a different provenance), which is what the
+     proof of the byte stores needs. Since `Small` does not carry
+     `Mem.WF`, the surface semantics reads back the object and each
+     byte after it writes them, as the core's assignment does.
+     Not yet: the statement level binds no `.scratch` in `σ` (the
+     elaborator adds it on first use; binding it at the start of every
+     unit, in `PEnv` and in the elaborator, is the next step), so
+     stores are proved in `elab_peff` but are not yet in the
+     end-to-end fragment, while reads are (`lunitOf` takes
+     `return g.a;`). Also not yet: compound assignment and `++`/`--`
+     on bit-fields, bit-fields read through an lvalue that is not
+     simple, `volatile` bit-fields, and the other temporaries (the
+     pointer of `bitAssign` for a non-simple lvalue, `rval`'s for a
+     multi-byte bit-field read through an lvalue with side effects,
+     those of `assignEV` and `volatileUpdate` for `volatile` objects,
+     `fpAssignOp`, calls with more than eight or variadic arguments,
+     compound literals). Those whose live range has no evaluation of
+     source code in it can share the scratch object in the same way.
      The sixth fragment (`safecc.Front.Sem.PAssign`) is the simple
      assignment `E1 = E2` whose operands are expressions of the fifth
      and whose left operand designates an object of integer or pointer
