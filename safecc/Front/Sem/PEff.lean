@@ -350,6 +350,21 @@ def castE : Ast.Expr → Bool
   | .paren e => castE e
   | _ => false
 
+/-- Whether a type is a scalar type of the fragment, an integer or a
+pointer type (§6.2.5p21): the type an operand of `!`, `&&` or `||` and
+the first operand of `?:` must have (§6.5.3.3p1, §6.5.13p2, §6.5.14p2,
+§6.5.15p2). -/
+def testTy : CType → Bool
+  | .int _ | .pointer .. => true
+  | _ => false
+
+/-- The type of an operand that the first operand of `?:` compares with
+0 (§6.5.15p4) is taken to have: an integer type itself, and a pointer
+type `int`, the type of its comparison with 0 (§6.5.9p3, `qtest`). -/
+def condTy : CType → CType
+  | .pointer .. => .int .int
+  | t => t
+
 /-- The type of a conditional operator whose second and third operands
 are pointers, to `ta` with the qualifiers `qa` and to `tb` with the
 qualifiers `qb` (§6.5.15p3, p6): a pointer to the type both point to,
@@ -440,11 +455,14 @@ fragment, but it is not dereferenced (§6.5.3.2p4) nor moved, by `+`,
 object type. A pointer to `void` and a pointer to an object type are
 converted to each other by assignment and by passing an argument
 (§6.5.16.1p1, `ptrAsg`), and compared by `==` and `!=` (§6.5.9p2). The
-second and third operands of a conditional operator with an integer
-first operand are two integers, a value of their common type
-(§6.5.15p5), two pointers, a value of the pointer type `condPtr` gives
-(§6.5.15p3, p6), or a pointer and a null pointer constant, a value of
-the type of the pointer (§6.5.15p3, p6). -/
+second and third operands of a conditional operator with a first
+operand of scalar type (§6.5.15p2, `condTy`) are two integers, a value
+of their common type (§6.5.15p5), two pointers, a value of the pointer
+type `condPtr` gives (§6.5.15p3, p6), or a pointer and a null pointer
+constant, a value of the type of the pointer (§6.5.15p3, p6). The
+operand of `!` and the operands of `&&` and `||` are of scalar types,
+integer or pointer (`testTy`), and the result an `int` (§6.5.3.3p1, p5,
+§6.5.13p2, p3, §6.5.14p2, p3). -/
 def qty : Ast.Expr → Option Cl
   | .const (.int v k) => if dm.inRange k v then some (.rv (.int k)) else none
   | .const (.char v k) => if dm.inRange k v then some (.rv (.int k)) else none
@@ -471,6 +489,7 @@ def qty : Ast.Expr → Option Cl
           if op = "+" ∨ op = "-" ∨ op = "~" then some (.rv (.int (dm.promote k)))
           else if op = "!" then some (.rv (.int .int))
           else none
+        | .pointer .. => if op = "!" then some (.rv (.int .int)) else none
         | _ => none
     | none => none
   | .cast tn e => castCl σ tn (qty e)
@@ -484,6 +503,7 @@ def qty : Ast.Expr → Option Cl
   | .binary op a b =>
     match qty a, qty b with
     | some ca, some cb =>
+      if (op = .land ∨ op = .lor) ∧ testTy ca.vt ∧ testTy cb.vt then some (.rv (.int .int)) else
       match ca.vt, cb.vt with
       | .int ka, .int kb =>
         match op with
@@ -514,7 +534,7 @@ def qty : Ast.Expr → Option Cl
   | .cond c a b =>
     match qty c, qty a, qty b with
     | some cc, some ca, some cb =>
-      match cc.vt, ca.vt, cb.vt with
+      match condTy cc.vt, ca.vt, cb.vt with
       | .int _, .int ka, .int kb => some (.rv (.int (dm.commonKind ka kb)))
       | .int _, .pointer qa ta, .pointer qb tb =>
         (condPtr qa ta qb tb (castE a) (castE b)).map Cl.rv
@@ -772,6 +792,20 @@ def ptrConvRun (t : CType) (c : Option Cl) (r : Mem → Except Err (SV × Mem ×
     if CType.pointer r' b = .pointer q a then r else qmap r fun m v => pconv dm σ.tags a m v
   | _, _ => r
 
+/-- An operand by `r`, of the classification `c`, that `!`, `&&`, `||`
+or the first operand of `?:` compares with 0 (§6.5.3.3p5, §6.5.13p3,
+§6.5.14p3, §6.5.15p4): an integer itself, and a pointer the integer 1
+if it compares unequal to a null pointer, 0 if it compares equal
+(§6.5.9p6, §6.3.2.3p3), which `Mem.ptrEq` says, with the undefined
+cases it has. -/
+def qtest (c : Option Cl) (r : Mem → Except Err (SV × Mem × BFoot)) :
+    Mem → Except Err (SV × Mem × BFoot) :=
+  match c.map Cl.vt with
+  | some (.pointer ..) => qmap r fun m v => do
+    let b ← m.ptrEq v.toPtr .null
+    pure (.int (bit !b))
+  | _ => r
+
 /-- An operand of a conditional operator by `r`, of the classification
 `c`, converted to the pointer type `t` of the result (§6.5.15p5, p6): a
 null pointer constant the null pointer (§6.3.2.3p3), and a pointer as
@@ -816,7 +850,10 @@ pointer to an integer as `pToInt` says, and to a pointer as `pconv`
 says. A conditional operator evaluates its first operand, then, after a
 sequence point, only the second operand if the first is not 0 and only
 the third if it is (§6.5.15p4), converted to the type of the result
-(§6.5.15p5, p6; `condArm` for a pointer). An operand converted as if by
+(§6.5.15p5, p6; `condArm` for a pointer). The first operand of `?:`, the
+operand of `!` and the operands of `&&` and `||` are compared with 0 as
+`qtest` says: a pointer with a null pointer (§6.5.3.3p5, §6.5.13p3,
+§6.5.14p3, §6.5.15p4). An operand converted as if by
 assignment from a pointer to another pointer type is converted as
 `ptrConvRun` says (§6.5.16.1p2). -/
 def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
@@ -830,7 +867,8 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
   | .paren e => qrun m e
   | .unary op e =>
     if op = "&" then qrun m e
-    else qmap (fun m => qrun m e >>= qconv dm σ (qty dm σ e)) (fun _ v =>
+    else qmap (if op = "!" then qtest (qty dm σ e) (fun m => qrun m e >>= qconv dm σ (qty dm σ e))
+      else fun m => qrun m e >>= qconv dm σ (qty dm σ e)) (fun _ v =>
       if op = "*" then pure v
       else
         let x := v.toInt
@@ -856,14 +894,14 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
     let tb := ((qty dm σ b).map Cl.vt).getD (.int .int)
     match op with
     | .land => do
-      let (va, m1, fa) ← qrun m a >>= qconv dm σ (qty dm σ a)
+      let (va, m1, fa) ← qtest (qty dm σ a) (fun m => qrun m a >>= qconv dm σ (qty dm σ a)) m
       if va.toInt == 0 then pure (.int 0, m1, fa.settle)
-      else qseq fa (qmap (fun m => qrun m b >>= qconv dm σ (qty dm σ b))
+      else qseq fa (qmap (qtest (qty dm σ b) fun m => qrun m b >>= qconv dm σ (qty dm σ b))
         fun _ vb => pure (.int (bit (vb.toInt != 0)))) m1
     | .lor => do
-      let (va, m1, fa) ← qrun m a >>= qconv dm σ (qty dm σ a)
+      let (va, m1, fa) ← qtest (qty dm σ a) (fun m => qrun m a >>= qconv dm σ (qty dm σ a)) m
       if va.toInt == 0 then
-        qseq fa (qmap (fun m => qrun m b >>= qconv dm σ (qty dm σ b))
+        qseq fa (qmap (qtest (qty dm σ b) fun m => qrun m b >>= qconv dm σ (qty dm σ b))
           fun _ vb => pure (.int (bit (vb.toInt != 0)))) m1
       else pure (.int 1, m1, fa.settle)
     | op =>
@@ -903,7 +941,7 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
             | none, none => pure (.int 0)) m
   | .cond c a b => do
     let k := dm.commonKind (kindOfCl (qty dm σ a)) (kindOfCl (qty dm σ b))
-    let (vc, m1, fc) ← qrun m c >>= qconv dm σ (qty dm σ c)
+    let (vc, m1, fc) ← qtest (qty dm σ c) (fun m => qrun m c >>= qconv dm σ (qty dm σ c)) m
     match (qty dm σ (.cond c a b)).map Cl.vt with
     | some (.pointer q t) =>
       if vc.toInt != 0 then

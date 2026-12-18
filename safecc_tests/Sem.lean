@@ -1909,4 +1909,22 @@ def lobjTys (src : String) : Option (List (String × CType)) :=
 #guard lunitOf "int main(void) { const int x = 3; void *p = &x; return 0; }" == none
 #guard lunitOf "int main(void) { int x; const void *p = &x; int *q = p; return 0; }" == none
 
+
+-- an operand of pointer type of `!`, `&&` and `||`, and the first operand
+-- of `?:`, compared with a null pointer (§6.5.3.3p5, §6.5.13p3, §6.5.14p3,
+-- §6.5.15p4)
+#guard qrun1 (.unary "!" p) (c 0) matches some (.ok (0, 0))
+#guard qrun1 (.unary "!" (cast (tn ["int"] 1) (c 0))) (c 0) matches some (.ok (1, 0))
+#guard qrun1 (bin .land p (c 2)) (c 0) matches some (.ok (1, 0))
+#guard qrun1 (bin .lor (c 0) (cast (tn ["int"] 1) (c 0))) (c 0) matches some (.ok (0, 0))
+#guard qrun1 (.cond p (c 3) (c 4)) (c 0) matches some (.ok (3, 0))
+#guard qrun1 (.cond (cast (tn ["int"] 1) (c 0)) (c 3) (c 4)) (c 0) matches some (.ok (4, 0))
+#guard lunitOf "int main(void) { int x = 3; int *p = &x; int *q = 0;
+  return !p + (p && x) + (q || x) + (q ? 5 : 0) + (p ? 0 : 7) - 2; }" == some ["main"]
+#guard coreRun "int main(void) { int x = 3; int *p = &x; int *q = 0;
+  return !p + (p && x) + (q || x) + (q ? 5 : 0) + (p ? 0 : 7) - 2; }" == some 0
+-- not a structure (§6.5.13p2)
+#guard lunitOf "struct s { int a; }; int main(void) { struct s v; v.a = 0; return v && 1; }"
+  == none
+
 end SemTests
