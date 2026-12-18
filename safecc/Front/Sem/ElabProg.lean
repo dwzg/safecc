@@ -42,8 +42,9 @@ variable {ctx : Ctx Stmt}
 /-- What the core program has of each function of the program `fs`: a
 pointer to a core function of the same identifier, return type and
 parameter types, with distinct parameters, whose body agrees with the
-body of the function when the core calls compute the calls (`CallOk`).
--/
+body of the function on its `return`s and, for `main`, on its
+completions (§5.1.2.2.3p1), when the core calls compute the calls
+(`CallOk`). -/
 def CoreFuns (dm : DataModel) (ctx : Ctx Stmt) (fs : List (String × LFun)) : Prop :=
   ∀ x f, fs.lookup x = some f → ∃ p id fd, ctx.funPtrs.lookup x = some p ∧
     p.prov = .alloc id ∧ ctx.funcs.lookup id = some fd ∧ fd.name = x ∧ fd.ret = f.ret ∧
@@ -52,14 +53,16 @@ def CoreFuns (dm : DataModel) (ctx : Ctx Stmt) (fs : List (String × LFun)) : Pr
       (∀ g f', fs.lookup g = some f' → ∃ p, ctx.funPtrs.lookup g = some p ∧
         CallOk dm ctx (Elab.coreFunType f'.ret f'.tys false) p f'.ret f'.tys (call' g)) →
       ∀ qs : List Pointer, qs.length = f.params.length →
-        AgreeRet dm (f.env call' qs) ctx (benv fd.params qs []) fd.body (.compound f.body)
+        AgreeRet dm (f.env call' qs) ctx (benv fd.params qs []) fd.body (.compound f.body) ∧
+        (x = "main" →
+          AgreeEnd dm (f.env call' qs) ctx (benv fd.params qs []) fd.name fd.body (.compound f.body))
 
 /-- The core pointer to the function `g`. -/
 def corePtr (ctx : Ctx Stmt) (g : String) : Pointer := (ctx.funPtrs.lookup g).getD default
 
 /-- The core program has each function of `fs` (`CoreFuns`) when its
 functions are those of `fs`, each at its pointer, and the body of each
-agrees with the body of its function. -/
+agrees with the body of its function; the core's `main` is `main`. -/
 theorem coreFuns_of {fs : List (String × LFun)} {funs : List (Fun Stmt)}
     (hnames : funs.map (·.name) = fs.map (·.1))
     (hptr : ∀ fd ∈ funs, ∃ p id, ctx.funPtrs.lookup fd.name = some p ∧ p.prov = .alloc id ∧
@@ -72,7 +75,8 @@ theorem coreFuns_of {fs : List (String × LFun)} {funs : List (Fun Stmt)}
           CallOk dm ctx (Elab.coreFunType f'.ret f'.tys false) p f'.ret f'.tys (call' g)) →
         ∀ qs : List Pointer, qs.length = f.params.length →
           AgreeL dm (f.env call' qs) .int ctx (benv fd.params qs []) fd.body (.compound f.body))
-    (hdm : ctx.dm = dm) (htenv : ctx.tenv = []) : CoreFuns dm ctx fs := by
+    (hdm : ctx.dm = dm) (htenv : ctx.tenv = []) (hmn : ctx.mainName = "main") :
+    CoreFuns dm ctx fs := by
   intro x f hx
   have hm : x ∈ funs.map (·.name) := by
     rw [hnames]
@@ -83,7 +87,8 @@ theorem coreFuns_of {fs : List (String × LFun)} {funs : List (Fun Stmt)}
   rw [hx] at hf'
   cases hf'
   exact ⟨p, id, fd, hp, hpid, hf, rfl, hret, hpt, hnd, fun call' hok qs hq =>
-    (hbody ctx call' hdm htenv hok qs hq).ret⟩
+    ⟨(hbody ctx call' hdm htenv hok qs hq).ret, fun hx =>
+      (hbody ctx call' hdm htenv hok qs hq).agreeEnd (by rw [hx, hmn])⟩⟩
 
 /-- The core function of each function of a program of the fragment
 computes each call of it that returns, when the core calls compute the
@@ -103,13 +108,17 @@ theorem prog_bodiesOk (hs : PSane dm) (hc : ctx.dm = dm) {frame : String → Nat
   obtain ⟨p, id, fd, hp, hpid, hfd, hname, hret, hpt, hnd, hbody⟩ := hcf g f hf
   have hptr : corePtr ctx g = p := by simp [corePtr, hp]
   rw [hptr]
-  refine lcall_coreR hs hc (htenv.trans ht.symm) (by simp [ht]) hp hpid hfd
+  have hok' : ∀ g' f', fs.lookup g' = some f' → ∃ p, ctx.funPtrs.lookup g' = some p ∧
+      CallOk dm ctx (Elab.coreFunType f'.ret f'.tys false) p f'.ret f'.tys (call' g') := by
+    intro g' f' hf'
+    obtain ⟨p', -, -, hp', -⟩ := hcf g' f' hf'
+    refine ⟨p', hp', ?_⟩
+    have := hok g' f' (by rw [hP]; exact hf')
+    rwa [show corePtr ctx g' = p' by simp [corePtr, hp']] at this
+  exact lcall_coreR hs hc (htenv.trans ht.symm) (by simp [ht]) hp hpid hfd
     (by rw [hfr, hname, hfm]) hroom hret hrt hpt hnd (fun t h => ⟨(hty t h).1, (hty t h).2.1⟩)
-    (fun t h => (hty t h).2.2) h8 (hbody call' fun g' f' hf' => ?_)
-  obtain ⟨p', -, -, hp', -⟩ := hcf g' f' hf'
-  refine ⟨p', hp', ?_⟩
-  have := hok g' f' (by rw [hP]; exact hf')
-  rwa [show corePtr ctx g' = p' by simp [corePtr, hp']] at this
+    (fun t h => (hty t h).2.2) h8 (fun qs hq => (hbody call' hok' qs hq).1)
+    fun hg qs hq => (hbody call' hok' qs hq).2 hg
 
 /-- What a program of the fragment returns from `main` (`LProg.Returns`),
 the core call of `main` returns, with enough fuel (§5.1.2.2.3,

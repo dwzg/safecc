@@ -47,7 +47,7 @@ says (`LCall`). -/
 def BodiesOk (dm : DataModel) (ctx : Ctx Stmt) (P : LProg) (ptr : String → Pointer)
     (call' : String → List SV → Mem → Except Err (SV × Mem)) : Prop :=
   ∀ g f, P.funs g = some f → ∀ m, Small dm ctx m → ∀ vs, FitsAll dm f.tys vs →
-    ∀ v m', LCall dm P call' f vs m v m' →
+    ∀ v m', LCall dm P call' g f vs m v m' →
       Fits dm f.ret v ∧ Small dm ctx m' ∧
         ∃ N, ∀ n, N ≤ n → callFun ctx n (Elab.coreFunType f.ret f.tys false) (.ptr (ptr g))
           (List.zipWith toVal f.tys vs) m = .ok (toVal f.ret v, m')
@@ -211,12 +211,53 @@ theorem AgreeRet.seq {σ : PEnv} {env : C.Env} {cs : Stmt} {st : Ast.Stmt}
   rw [execStmt]
   simp only [bind, StateT.bind, Except.bind, hf, pure, StateT.pure, Except.pure]
 
-/-- A core function whose body agrees with the body of the function `f`
-on the `return`s that end it (`AgreeRet`) computes each call of `f` that
-returns (`LCall`), for scalar parameters and return type; as
+/-- The core statement `cs`, the body of the core function `name`, gives
+the value 0 of the call at each completion of `st` from its beginning,
+from a small memory (§6.9.1p12, §5.1.2.2.3p1): it completes too, as the
+body of the core's `main`, which then returns 0 (`leaveFun`), or it
+returns 0. What a call of `main` that reaches its `}` needs of its body
+(`lcall_coreR`). -/
+def AgreeEnd (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (name : Ident)
+    (cs : Stmt) (st : Ast.Stmt) : Prop :=
+  ∀ m m', Small dm ctx m → LRun dm σ m st none (.ok .normal m') →
+    Small dm ctx m' ∧ ∃ f o, execStmt ctx env f cs none m = .ok (o, m') ∧
+      (o = .normal ∧ name = ctx.mainName ∨ o = .ret (some (.int .int 0)))
+
+/-- The body of the core's `main` completes as the body of the function
+does (§5.1.2.2.3p1). -/
+theorem AgreeL.agreeEnd {k : IntKind} {σ : PEnv} {env : C.Env} {cs : Stmt} {st : Ast.Stmt}
+    {name : Ident} (h : AgreeL dm σ k ctx env cs st) (hn : name = ctx.mainName) :
+    AgreeEnd dm σ ctx env name cs st := fun _ _ hm hr => by
+  obtain ⟨hs, f, hf⟩ := h.fwdN hm hr rfl
+  exact ⟨hs, f, .normal, hf, .inl ⟨rfl, hn⟩⟩
+
+/-- A body followed by `return 0;` returns 0 where the body completes
+(§6.8.6.4p3, §5.1.2.2.3p1). -/
+theorem AgreeL.agreeEnd_ret0 {k : IntKind} {σ : PEnv} {env : C.Env} {cs : Stmt} {st : Ast.Stmt}
+    {name : Ident} (h : AgreeL dm σ k ctx env cs st) (h0 : ctx.dm.inRange .int 0) :
+    AgreeEnd dm σ ctx env name (.seq cs (Stmt.return (some (.intConst .int 0)))) st :=
+  fun m m' hm hr => by
+  obtain ⟨hs, f, hf⟩ := h.fwdN hm hr rfl
+  refine ⟨hs, f + 3, _, ?_, .inr rfl⟩
+  have e : execStmt ctx env (f + 2) cs none m = .ok (.normal, m') := by
+    rw [execStmt_mono _ _ _ (by omega : f ≤ f + 2) m (by rw [hf]; simp [lcoreOut]), hf]
+    rfl
+  have e2 : execStmt ctx env (f + 2) (Stmt.return (some (.intConst .int 0))) none m' =
+      .ok (.ret (some (.int .int 0)), m') := by
+    rw [execStmt]
+    have : evalRv ctx env (f + 1) (.intConst .int 0) m' = .ok (.int .int 0, m') := by
+      rw [evalRv]; ev_simp [Interp.constVal, h0]
+    ev_simp [this]
+  rw [execStmt]
+  ev_simp [e, e2]
+
+/-- A core function whose body agrees with the body of the function `f`,
+of the name `g`, on the `return`s that end it (`AgreeRet`) and, when
+`f` is `main`, on its completions (`AgreeEnd`) computes each call of `f`
+that returns (`LCall`), for scalar parameters and return type; as
 `lcall_core`. -/
 theorem lcall_coreR (hs : PSane dm) (hc : ctx.dm = dm) {P : LProg}
-    {call' : String → List SV → Mem → Except Err (SV × Mem)} {f : LFun} {fd : FunDef}
+    {call' : String → List SV → Mem → Except Err (SV × Mem)} {g : String} {f : LFun} {fd : FunDef}
     {core : Ident} {p : Pointer} {id : AllocId}
     (hct : ctx.tenv = f.σ.tags) (hpos : ∀ ci ∈ f.σ.tags, 0 < ci.size)
     (hfp : ctx.funPtrs.lookup core = some p) (hpid : p.prov = .alloc id)
@@ -228,8 +269,10 @@ theorem lcall_coreR (hs : PSane dm) (hc : ctx.dm = dm) {P : LProg}
     (hsz : ∀ t ∈ f.tys, (szOf dm f.σ.tags t : Int) ≤ dm.maxValue (pdKind dm))
     (h8 : f.params.length ≤ 8)
     (hbody : ∀ ps : List Pointer, ps.length = f.params.length →
-      AgreeRet dm (f.env call' ps) ctx (benv fd.params ps []) fd.body (.compound f.body)) :
-    ∀ m, Small dm ctx m → ∀ vs, FitsAll dm f.tys vs → ∀ v m', LCall dm P call' f vs m v m' →
+      AgreeRet dm (f.env call' ps) ctx (benv fd.params ps []) fd.body (.compound f.body))
+    (hend : g = "main" → ∀ ps : List Pointer, ps.length = f.params.length →
+      AgreeEnd dm (f.env call' ps) ctx (benv fd.params ps []) fd.name fd.body (.compound f.body)) :
+    ∀ m, Small dm ctx m → ∀ vs, FitsAll dm f.tys vs → ∀ v m', LCall dm P call' g f vs m v m' →
       Fits dm f.ret v ∧ Small dm ctx m' ∧
         ∃ N, ∀ n, N ≤ n → callFun ctx n (Elab.coreFunType f.ret f.tys false) (.ptr p)
           (List.zipWith toVal f.tys vs) m = .ok (toVal f.ret v, m') := by
@@ -249,12 +292,32 @@ theorem lcall_coreR (hs : PSane dm) (hc : ctx.dm = dm) {P : LProg}
   obtain ⟨ids, h1, hk, hl⟩ := allocFold_some hc hct fd.params [] [] _ m1 ps hal'
   have hlf : fd.params.length = f.params.length := by
     rw [← List.length_map (f := (·.2)), hpt]; simp [LFun.tys]
-  obtain ⟨hr, g, hg⟩ := hbody ps (hl.trans hlf) m2 _ m3 hm2 hrun
-  -- the value returned
-  have hrc := hrun.retConvd
-  rw [LFun.env_ret] at hrc
-  obtain ⟨-, w, rfl⟩ := hrc
-  refine ⟨fits_retConv_scalar hs.sane hrt w, (Small.frames hr _).killAll ps, g + 1, fun n hn => ?_⟩
+  have hkm : ∀ m, ids.foldl Mem.kill m = lkillM ps m := hk
+  -- the body ends, by a `return` or at its `}`, and the core leaves the
+  -- function with the value of the call
+  obtain ⟨hv, hr, fu, o, hg, hleave⟩ : Fits dm f.ret v ∧ Small dm ctx m3 ∧ ∃ fu o,
+      execStmt ctx (benv fd.params ps []) fu fd.body none m2 = .ok (o, m3) ∧
+      leaveFun ctx fd ids o m3 =
+        .ok (toVal f.ret v, lkillM ps { m3 with frames := m3.frames - f.frame }) := by
+    rcases hrun with hrun | ⟨rfl, hfr, rfl, hrun⟩
+    · obtain ⟨hr, fu, hg⟩ := hbody ps (hl.trans hlf) m2 _ m3 hm2 hrun
+      have hrc := hrun.retConvd
+      rw [LFun.env_ret] at hrc
+      obtain ⟨-, w, rfl⟩ := hrc
+      simp only [lcoreOut] at hg
+      refine ⟨fits_retConv_scalar hs.sane hrt w, hr, fu, _, hg, ?_⟩
+      have := retCheck_scalar hrt (retConv dm f.ret w)
+      ev_simp [leaveFun, popFrame, killAll, hframe, hret, hkm, this, modify, modifyGet,
+        MonadStateOf.modifyGet, StateT.modifyGet]
+    · obtain ⟨hr, fu, o, hg, ho⟩ := hend rfl ps (hl.trans hlf) m2 m3 hm2 hrun
+      refine ⟨by rw [hfr]; exact inRange_zero hs.sane _, hr, fu, o, hg, ?_⟩
+      rcases ho with ⟨rfl, hn⟩ | rfl
+      · have hfm : ctx.platform.frame ctx.mainName = f.frame := hn ▸ hframe
+        ev_simp [leaveFun, popFrame, killAll, hfm, hret, hfr, hkm, hn, toVal, SV.toInt,
+          modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet]
+      · ev_simp [leaveFun, popFrame, killAll, hframe, hret, hfr, hkm, retCheck, toVal, SV.toInt,
+          modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet]
+  refine ⟨hv, (Small.frames hr _).killAll ps, fu + 1, fun n hn => ?_⟩
   obtain ⟨n, rfl⟩ : ∃ n', n = n' + 1 := ⟨n - 1, by omega⟩
   -- entering the function
   have hlook := lookupFun_ok hm.2 hfp hpid hf (by rw [hframe, hroom]; exact hroomL)
@@ -274,17 +337,8 @@ theorem lcall_coreR (hs : PSane dm) (hc : ctx.dm = dm) {P : LProg}
     ev_simp [enterFun, bindParams, asPtr, hlook, hty', hlen, allocObjects_eq, h1]
     erw [hstores]
   -- the body
-  have hexec : execStmt ctx (benv fd.params ps []) n fd.body none m2 =
-      .ok (.ret (some (toVal f.ret (retConv dm f.ret w))), m3) := by
-    rw [execStmt_mono _ _ _ (by omega : g ≤ n) m2 (by rw [hg]; simp [lcoreOut]), hg]
-    rfl
-  -- leaving it
-  have hleave : leaveFun ctx fd ids (.ret (some (toVal f.ret (retConv dm f.ret w)))) m3 =
-      .ok (toVal f.ret (retConv dm f.ret w), lkillM ps { m3 with frames := m3.frames - f.frame }) := by
-    have := retCheck_scalar hrt (retConv dm f.ret w)
-    have hkm : ∀ m, ids.foldl Mem.kill m = lkillM ps m := hk
-    ev_simp [leaveFun, popFrame, killAll, hframe, hret, hkm, this, modify, modifyGet,
-      MonadStateOf.modifyGet, StateT.modifyGet]
+  have hexec : execStmt ctx (benv fd.params ps []) n fd.body none m2 = .ok (o, m3) := by
+    rw [execStmt_mono _ _ _ (by omega : fu ≤ n) m2 (by rw [hg]; simp), hg]
   rw [callFun]
   ev_simp [hent, hexec, hleave]
 
@@ -294,9 +348,11 @@ and return type (§6.9.1p9, p10, §6.5.2.2p4, p5, §6.8.6.4p3): the value
 is one of the return type, the memory after it is small, and the core
 call gives the value and the memory with enough fuel. The size of each
 parameter fits in `ptrdiff_t` (`hsz`), as the size of an object a
-declaration of the fragment declares does (`ldeclOk`). -/
+declaration of the fragment declares does (`ldeclOk`). A call of `main`
+that reaches its `}` returns 0 (§5.1.2.2.3p1), as the core's `main`
+does (`hmn`). -/
 theorem lcall_core (hs : PSane dm) (hc : ctx.dm = dm) {P : LProg}
-    {call' : String → List SV → Mem → Except Err (SV × Mem)} {f : LFun} {fd : FunDef}
+    {call' : String → List SV → Mem → Except Err (SV × Mem)} {g : String} {f : LFun} {fd : FunDef}
     {core : Ident} {p : Pointer} {id : AllocId} {k : IntKind}
     (hct : ctx.tenv = f.σ.tags) (hpos : ∀ ci ∈ f.σ.tags, 0 < ci.size)
     (hfp : ctx.funPtrs.lookup core = some p) (hpid : p.prov = .alloc id)
@@ -306,14 +362,14 @@ theorem lcall_core (hs : PSane dm) (hc : ctx.dm = dm) {P : LProg}
     (hpt : fd.params.map (·.2) = f.tys) (hnd : (fd.params.map (·.1)).Nodup)
     (hty : ∀ t ∈ f.tys, scalarTy t = true ∧ objTy f.σ.tags t = true)
     (hsz : ∀ t ∈ f.tys, (szOf dm f.σ.tags t : Int) ≤ dm.maxValue (pdKind dm))
-    (h8 : f.params.length ≤ 8)
+    (h8 : f.params.length ≤ 8) (hmn : g = "main" → fd.name = ctx.mainName)
     (hbody : ∀ ps : List Pointer, ps.length = f.params.length →
       AgreeL dm (f.env call' ps) k ctx (benv fd.params ps []) fd.body (.compound f.body)) :
-    ∀ m, Small dm ctx m → ∀ vs, FitsAll dm f.tys vs → ∀ v m', LCall dm P call' f vs m v m' →
+    ∀ m, Small dm ctx m → ∀ vs, FitsAll dm f.tys vs → ∀ v m', LCall dm P call' g f vs m v m' →
       Fits dm f.ret v ∧ Small dm ctx m' ∧
         ∃ N, ∀ n, N ≤ n → callFun ctx n (Elab.coreFunType f.ret f.tys false) (.ptr p)
           (List.zipWith toVal f.tys vs) m = .ok (toVal f.ret v, m') :=
   lcall_coreR hs hc hct hpos hfp hpid hf hframe hroom hret hrt hpt hnd hty hsz h8
-    fun ps hl => (hbody ps hl).ret
+    (fun ps hl => (hbody ps hl).ret) fun hg ps hl => (hbody ps hl).agreeEnd (hmn hg)
 
 end safecc.Front.Sem
