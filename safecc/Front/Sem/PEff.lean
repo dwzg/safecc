@@ -298,6 +298,93 @@ theorem iceVal_congr {σ' : PEnv} (hid : ∀ x, enumOf (σ'.ids x) = enumOf (σ.
     (hst : σ'.stags = σ.stags) (e : Ast.Expr) : iceVal dm σ' e = iceVal dm σ e := by
   induction e using iceVal.induct (dm := dm) (σ := σ) <;> rw [iceVal, iceVal] <;> simp_all
 
+/-- Specifiers that give an integer type give it whatever the tags in
+scope (§6.7.2p2): only a structure or union specifier needs them. -/
+theorem lbase_int {st st' : String → Option (CompositeKind × String)} {specs : List Ast.Spec}
+    {k : IntKind} {c : Bool} (h : lbase st specs = some (.int k, c)) :
+    lbase st' specs = some (.int k, c) := by
+  unfold lbase at h ⊢
+  split at h
+  · exact h
+  · split at h
+    · split at h
+      · split at h <;> simp at h
+      · cases h
+    · cases h
+
+theorem ptrDecl_ne_int : ∀ (tc : CType × Bool) (q : List String) (qs : List (List String))
+    (k : IntKind), (ptrDecl tc (q :: qs)).1 ≠ .int k
+  | (t, c), q, [], k => by simp [ptrDecl]
+  | (t, c), q, q' :: qs, k => by
+    rw [ptrDecl]
+    exact ptrDecl_ne_int _ q' qs k
+
+/-- A type name that names an integer type names it whatever the tags in
+scope (§6.7.7p2). -/
+theorem ltyName_int {st st' : String → Option (CompositeKind × String)} {tn : Ast.TypeName}
+    {k : IntKind} (h : ltyName st tn = some (.int k)) : ltyName st' tn = some (.int k) := by
+  unfold ltyName at h ⊢
+  split at h
+  · rename_i specs ptrs
+    split at h
+    · rename_i tc0 hb
+      split at h
+      · rename_i hq
+        simp only [Option.some.injEq] at h
+        cases ptrs with
+        | cons q qs => exact absurd h (ptrDecl_ne_int _ q qs k)
+        | nil =>
+          simp only [ptrDecl] at h
+          obtain ⟨t0, c0⟩ := tc0
+          simp only at h
+          subst h
+          unfold lbaseP at hb ⊢
+          split at hb
+          · rename_i tc hb2
+            cases hb
+            rw [lbase_int hb2]
+            simp [ptrDecl]
+          · split at hb
+            · split at hb <;> simp_all
+            · cases hb
+      · cases h
+    · cases h
+  · cases h
+
+theorem ltyName_int_iff (st st' : String → Option (CompositeKind × String)) (tn : Ast.TypeName)
+    (k : IntKind) : ltyName st tn = some (.int k) ↔ ltyName st' tn = some (.int k) :=
+  ⟨ltyName_int, ltyName_int⟩
+
+/-- The integer constant expressions do not depend on the objects in
+scope, nor on the tags, only on the enumeration constants (§6.6p6): a
+cast in one is to an integer type (`ltyName_int`). -/
+theorem iceVal_congrE {σ' : PEnv} (hid : ∀ x, enumOf (σ'.ids x) = enumOf (σ.ids x)) :
+    ∀ (e : Ast.Expr), iceVal dm σ' e = iceVal dm σ e
+  | .cast tn e => by
+    rw [iceVal, iceVal, iceVal_congrE hid e]
+    rcases h : ltyName σ.stags tn with _ | t
+    · rcases h' : ltyName σ'.stags tn with _ | t'
+      · rfl
+      · cases t' <;> try rfl
+        rw [ltyName_int h'] at h; cases h
+    · cases t
+      case int k => rw [ltyName_int h]
+      all_goals
+        rcases h' : ltyName σ'.stags tn with _ | t'
+        · rfl
+        · cases t' <;> try rfl
+          rw [ltyName_int h'] at h; cases h
+  | .const t => by cases t <;> simp only [iceVal]
+  | .ident x => by rw [iceVal, iceVal, hid]
+  | .paren e => by rw [iceVal, iceVal, iceVal_congrE hid e]
+  | .unary op e => by rw [iceVal, iceVal, iceVal_congrE hid e]
+  | .binary op a b => by rw [iceVal, iceVal, iceVal_congrE hid a, iceVal_congrE hid b]
+  | .cond c a b => by
+    rw [iceVal, iceVal, iceVal_congrE hid c, iceVal_congrE hid a, iceVal_congrE hid b]
+  | .string _ | .generic .. | .index .. | .call .. | .member .. | .postfix ..
+  | .compound .. | .prefix .. | .sizeofE _ | .sizeofT _ | .alignofT _ | .assign .. | .comma .. => by
+    simp only [iceVal]
+
 /-- Whether an expression is a null pointer constant (§6.3.2.3p3): an
 integer constant expression with the value 0 (`iceVal`, §6.6p6). -/
 def nullConst (e : Ast.Expr) : Bool :=

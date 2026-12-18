@@ -1079,12 +1079,12 @@ theorem tagsI_ext : ∀ (σ : PEnv) (items : List Ast.BlockItem), TExt σ.tags (
     simp only [tagsI]; exact (tagsD_ext σ d).trans (tagsI_ext _ rest)
 end
 
-theorem ldecl_nil (st : String → Option (CompositeKind × String)) (specs : List Ast.Spec) :
-    ldecl dm st (.decl specs []) = none := by simp [ldecl]
+theorem ldecl_nil (ec : String → Option Int) (st : String → Option (CompositeKind × String)) (specs : List Ast.Spec) :
+    ldecl dm ec st (.decl specs []) = none := by simp [ldecl]
 
-theorem ldecl_su (st : String → Option (CompositeKind × String)) (u : Bool) (x : Option String)
+theorem ldecl_su (ec : String → Option Int) (st : String → Option (CompositeKind × String)) (u : Bool) (x : Option String)
     (members : List Ast.StructDecl) (ds : List Ast.InitDeclarator) :
-    ldecl dm st (.decl [.su u x members] ds) = none := by
+    ldecl dm ec st (.decl [.su u x members] ds) = none := by
   unfold ldecl
   split
   · rename_i specs ptrs dd init he
@@ -1093,8 +1093,8 @@ theorem ldecl_su (st : String → Option (CompositeKind × String)) (u : Bool) (
     simp [lbaseP, lbase, primSpecs, suSpecs]
   · rfl
 
-theorem ltagItem_ldecl {st : String → Option (CompositeKind × String)} {σ : PEnv} {d : Ast.Decl}
-    {r : String × CType × Bool × Option Ast.Init} (h : ldecl dm st d = some r) : ltagItem dm σ d = none := by
+theorem ltagItem_ldecl {ec : String → Option Int} {st : String → Option (CompositeKind × String)} {σ : PEnv} {d : Ast.Decl}
+    {r : String × CType × Bool × Option Ast.Init} (h : ldecl dm ec st d = some r) : ltagItem dm σ d = none := by
   unfold ltagItem
   split
   · simp [ldecl] at h
@@ -1110,27 +1110,99 @@ theorem ltagItem_ldecl {st : String → Option (CompositeKind × String)} {σ : 
   · rfl
 
 theorem tagsD_ldecl {σ : PEnv} {d : Ast.Decl} {r : String × CType × Bool × Option Ast.Init}
-    (h : ldecl dm σ.stags d = some r) : tagsD dm σ d = σ := by
+    (h : ldecl dm σ.ecs σ.stags d = some r) : tagsD dm σ d = σ := by
   unfold tagsD; rw [ltagItem_ldecl h]
 
-theorem blockTys_withTy : ∀ (σ τ : PEnv) (items : List Ast.BlockItem),
-    blockTys dm (σ.withTy τ) items = blockTys dm τ items
-  | σ, τ, [] => rfl
-  | σ, τ, .stmt _ s :: rest => by
-    simp only [blockTys]; rw [tagsS_withTy]; exact blockTys_withTy σ _ rest
-  | σ, τ, .decl _ d :: rest => by
-    simp only [blockTys, PEnv.withTy_stags, PEnv.withTy_tags]
+theorem lenumerators_withTy (σ τ : PEnv) :
+    ∀ (items : List Ast.Enumerator) (n : Int),
+    lenumerators dm (σ.withTy τ) items n = (lenumerators dm σ items n).map (·.withTy τ)
+  | [], _ => rfl
+  | .mk x v :: rest, n => by
+    have hi : ∀ e, iceVal dm (σ.withTy τ) e = iceVal dm σ e :=
+      iceVal_congrE dm σ (fun _ => rfl)
+    simp only [lenumerators, hi]
     split
-    · rw [blockTys_withTy]
-    · rw [ltagItem_withTy]
-      rcases ltagItem dm τ d with _ | ⟨σ1, _ | ⟨x, t, c, i⟩⟩
-      · exact blockTys_withTy σ τ rest
-      · exact blockTys_withTy σ σ1 rest
-      · simp only [Option.map_some, PEnv.withTy_tags]; rw [blockTys_withTy]
+    · split
+      · rw [show (σ.withTy τ).bind x (.enumC _) = (σ.bind x (.enumC _)).withTy τ from rfl]
+        exact lenumerators_withTy _ τ rest _
+      · rfl
+    · rfl
 
-theorem blockTys_bind (σ : PEnv) (x : String) (d : PDen) (items : List Ast.BlockItem) :
-    blockTys dm (σ.bind x d) items = blockTys dm σ items := by
-  rw [show σ.bind x d = (σ.bind x d).withTy σ from rfl, blockTys_withTy]
+theorem lenumDecl_withTy' (σ τ : PEnv) (d : Ast.Decl) :
+    lenumDecl dm (σ.withTy τ) d = (lenumDecl dm σ d).map (·.withTy τ) := by
+  unfold lenumDecl
+  split
+  · exact lenumerators_withTy σ τ _ 0
+  · rfl
+
+theorem lenumDecl_ecs {σ τ σ1 : PEnv} {d : Ast.Decl} (he : τ.ecs = σ.ecs)
+    (h : lenumDecl dm σ d = some σ1) : ∃ τ1, lenumDecl dm τ d = some τ1 ∧ τ1.ecs = σ1.ecs := by
+  obtain ⟨items, c, rfl, h1⟩ := lenumDecl_some h
+  obtain ⟨τ1, h2, e⟩ := lenumerators_ecs he h1
+  exact ⟨τ1, by simpa [lenumDecl] using h2, e⟩
+
+/-- The types of the objects of a block depend on the identifiers in
+scope only through the enumeration constants (`blockTys`). -/
+theorem blockTys_withTy : ∀ (σ τ : PEnv) (items : List Ast.BlockItem), σ.ecs = τ.ecs →
+    blockTys dm (σ.withTy τ) items = blockTys dm τ items
+  | σ, τ, [], _ => rfl
+  | σ, τ, .stmt _ s :: rest, he => by
+    simp only [blockTys]; rw [tagsS_withTy]
+    exact blockTys_withTy σ _ rest (by rw [tagsS_ecs, he])
+  | σ, τ, .decl _ d :: rest, he => by
+    have he' : (σ.withTy τ).ecs = τ.ecs := he
+    simp only [blockTys, PEnv.withTy_stags, PEnv.withTy_tags, he']
+    split
+    · rename_i x t c i _
+      rw [show (σ.withTy τ).bind x (.obj (ldim dm τ.tags t i) c default) =
+        (σ.bind x (.obj (ldim dm τ.tags t i) c default)).withTy
+          (τ.bind x (.obj (ldim dm τ.tags t i) c default)) from rfl,
+        blockTys_withTy _ _ rest (by rw [PEnv.bind_ecs, PEnv.bind_ecs, he])]
+    · rw [ltagItem_withTy]
+      rcases h1 : ltagItem dm τ d with _ | ⟨σ1, _ | ⟨x, t, c, i⟩⟩
+      · simp only [Option.map_none]
+        rw [lenumDecl_withTy']
+        rcases hσ : lenumDecl dm σ d with _ | σ1
+        · rcases hτ : lenumDecl dm τ d with _ | τ1
+          · exact blockTys_withTy σ τ rest he
+          · obtain ⟨σ2, h2, -⟩ := lenumDecl_ecs he hτ
+            rw [hσ] at h2; cases h2
+        · obtain ⟨τ1, hτ, e1⟩ := lenumDecl_ecs he.symm hσ
+          rw [hτ]
+          simp only [Option.map_some]
+          obtain ⟨items, c, rfl, h3⟩ := lenumDecl_some hτ
+          obtain ⟨f, rfl, -⟩ := lenumerators_some h3
+          exact blockTys_withTy σ1 _ rest e1.symm
+      · have e1 : σ1 = τ.withTy σ1 := by
+          have h2 := ltagItem_withTy dm τ τ d
+          rw [PEnv.withTy_self, h1] at h2
+          simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at h2
+          exact h2.1
+        exact blockTys_withTy σ σ1 rest (by rw [he, e1]; rfl)
+      · have e1 : σ1 = τ.withTy σ1 := by
+          have h2 := ltagItem_withTy dm τ τ d
+          rw [PEnv.withTy_self, h1] at h2
+          simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at h2
+          exact h2.1
+        simp only [Option.map_some, PEnv.withTy_tags]
+        rw [show (σ.withTy σ1).bind x (.obj (ldim dm σ1.tags t i) c default) =
+          (σ.bind x (.obj (ldim dm σ1.tags t i) c default)).withTy
+            (σ1.bind x (.obj (ldim dm σ1.tags t i) c default)) from rfl,
+          blockTys_withTy _ _ rest (by rw [PEnv.bind_ecs, PEnv.bind_ecs, he, e1]; rfl)]
+
+/-- Binding an identifier to an object as another object does not change
+the types of the objects of a block. -/
+theorem blockTys_bindObj (σ : PEnv) (x : String) (t t' : CType) (c c' : Bool) (p p' : Pointer)
+    (items : List Ast.BlockItem) :
+    blockTys dm (σ.bind x (.obj t c p)) items = blockTys dm (σ.bind x (.obj t' c' p')) items := by
+  rw [show σ.bind x (.obj t c p) = (σ.bind x (.obj t c p)).withTy (σ.bind x (.obj t' c' p')) from rfl,
+    blockTys_withTy]
+  rw [PEnv.bind_ecs, PEnv.bind_ecs]; rfl
+
+theorem blockTys_mem_bind {σ : PEnv} {x : String} {t T : CType} {c C : Bool} {p P : Pointer}
+    {items : List Ast.BlockItem} {u : CType} (h : u ∈ blockTys dm (σ.bind x (.obj t c p)) items) :
+    u ∈ blockTys dm (σ.bind x (.obj T C P)) items := by
+  rwa [blockTys_bindObj σ x T t C c P p]
 
 /-- The objects a block of the fragment declares have a positive size
 that a `ptrdiff_t` holds (§6.2.6.1p2, §6.5.6p9), in the types `E` that
@@ -1178,7 +1250,7 @@ theorem litemsOk_sizes (hs : PSane dm) :
       intro t' ht'
       rcases List.mem_cons.1 ht' with rfl | ht'
       · exact ldeclOk_size hs ((tagsI_ext σ rest).trans hx) hpos h.1.1
-      · exact litemsOk_sizes hs hx' hpos h.2 t' (by rwa [blockTys_bind])
+      · exact litemsOk_sizes hs hx' hpos h.2 t' (blockTys_mem_bind ht')
     · rename_i x t c e hd
       rw [hd]
       simp only [Bool.and_eq_true] at h
@@ -1188,7 +1260,7 @@ theorem litemsOk_sizes (hs : PSane dm) :
       intro t' ht'
       rcases List.mem_cons.1 ht' with rfl | ht'
       · exact ldeclOk_size hs ((tagsI_ext σ rest).trans hx) hpos h.1.1
-      · exact litemsOk_sizes hs hx' hpos h.2 t' (by rwa [blockTys_bind])
+      · exact litemsOk_sizes hs hx' hpos h.2 t' (blockTys_mem_bind ht')
     · rename_i hn
       rw [hn]
       simp only
@@ -1205,7 +1277,7 @@ theorem litemsOk_sizes (hs : PSane dm) :
         intro t' ht'
         rcases List.mem_cons.1 ht' with rfl | ht'
         · exact ldeclOk_size hs ((tagsI_ext σ1 rest).trans hx) hpos h.1.1
-        · exact litemsOk_sizes hs hx' hpos h.2 t' (by rwa [blockTys_bind])
+        · exact litemsOk_sizes hs hx' hpos h.2 t' (blockTys_mem_bind ht')
       · rename_i σ1 x t c e h1
         rw [h1] at hx ⊢
         simp only [Bool.and_eq_true] at h
@@ -1214,7 +1286,7 @@ theorem litemsOk_sizes (hs : PSane dm) :
         intro t' ht'
         rcases List.mem_cons.1 ht' with rfl | ht'
         · exact ldeclOk_size hs ((tagsI_ext σ1 rest).trans hx) hpos h.1.1
-        · exact litemsOk_sizes hs hx' hpos h.2 t' (by rwa [blockTys_bind])
+        · exact litemsOk_sizes hs hx' hpos h.2 t' (blockTys_mem_bind ht')
       · rename_i h1
         rw [h1] at hx ⊢
         split at h
@@ -1222,7 +1294,7 @@ theorem litemsOk_sizes (hs : PSane dm) :
           have e := lenumDecl_withTy he
           intro t' ht'
           refine litemsOk_sizes hs (σ := σ1) (by rw [e, tagsI_withTy]; exact hx) hpos h t' ?_
-          rw [e, blockTys_withTy]; exact ht'
+          simpa only [he] using ht'
         · cases h
 
 /-- **A definition of a structure or union type** (§6.7.2.1, §6.7.2.3p6):

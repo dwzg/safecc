@@ -473,11 +473,11 @@ initializer, the declaration is a tentative definition (§6.9.2p2), or
 none with `extern`; with one, the object is in scope in it (§6.2.1p7),
 and the constant initializer (`staticInit`, §6.7.9p4) defines it
 (§6.9.2p1). `hsi` says what the initializer keeps of the state. -/
-theorem elabDecl_fileG {st : String → Option (CompositeKind × String)}
+theorem elabDecl_fileG {ec : String → Option Int} {st : String → Option (CompositeKind × String)}
     {specs specs' : List Ast.Spec} {ds : List Ast.InitDeclarator}
     {x : String} {t : CType} {c : Bool} {init : Option Ast.Init} {s0 s s' : Elab.St}
-    {out : List Stmt} {ext : Bool} (hs : Sane dm) (hdm : s.dm = dm)
-    (hd : ldecl dm st (.decl specs' ds) = some (x, t, c, init))
+    {out : List Stmt} {ext : Bool} (hs : Sane dm) (hia : IceAgrees dm (PEnv.ofEcs ec) s)
+    (hd : ldecl dm ec st (.decl specs' ds) = some (x, t, c, init))
     (hsp : ∀ info s1, elabSpecs fuel specs s0 = .ok (info, s1) → s1 = s ∧
       ∀ ps t0 c0, lbaseP st specs' ps = some (t0, c0) →
         info = { ty := { ty := t0, const := c0 }, storage := if ext then some "extern" else none })
@@ -495,7 +495,7 @@ theorem elabDecl_fileG {st : String → Option (CompositeKind × String)}
         s' = objDef s s9 x (if isIncompleteArray t then ty' else t) c items := by
   have hstg : (if ext then some "extern" else none) = none ∨
       (if ext then some "extern" else none) = some "extern" := by cases ext <;> simp
-  obtain ⟨th, hth⟩ := elabDecl_fileObj hs hdm hd hstg hsp hone0 hft
+  obtain ⟨th, hth⟩ := elabDecl_fileObj hs hia hd hstg hsp hone0 hft
     (fun cn s1 h1 => linkName_newO hstg hl hm h1) h
   refine ⟨th, ?_⟩
   have hint' : ((x, x, false) :: s.links).any (fun l => l.2.1 == x && l.2.2) = false := by
@@ -1820,8 +1820,8 @@ theorem ptrDecl_notFunc : ∀ (ptrs : List (List String)) (tc : CType × Bool), 
   | _ :: qs, (_, _), _ => ptrDecl_notFunc qs _ rfl
 
 /-- A declaration of the fragment declares no function (§6.7.6.3). -/
-theorem ldecl_notFunc {st : String → Option (CompositeKind × String)} {d : Ast.Decl}
-    {x : String} {t : CType} {c : Bool} {i : Option Ast.Init} (h : ldecl dm st d = some (x, t, c, i)) :
+theorem ldecl_notFunc {ec : String → Option Int} {st : String → Option (CompositeKind × String)} {d : Ast.Decl}
+    {x : String} {t : CType} {c : Bool} {i : Option Ast.Init} (h : ldecl dm ec st d = some (x, t, c, i)) :
     isFunc t = false := by
   obtain ⟨specs, ptrs, dd, t0, c0, i0, -, -, hb, -, hdd, -⟩ := ldecl_some h
   rcases ldirect_cases dd hdd with ⟨-, rfl⟩ | ⟨e, n, rfl⟩
@@ -1848,7 +1848,7 @@ theorem UInv.objG (hs : PSane dm) {σ : PEnv} {s0 s s' : Elab.St} {specs specs' 
     {ds : List Ast.InitDeclarator} {x : String}
     {t : CType} {c : Bool} {init : Option Ast.Init} {ext : Bool} {out : List Stmt}
     (h : UInv dm ptrs FS pre OS opre σ s)
-    (hd : ldecl dm σ.stags (.decl specs' ds) = some (x, t, c, init))
+    (hd : ldecl dm σ.ecs σ.stags (.decl specs' ds) = some (x, t, c, init))
     (hsp : ∀ info s1, elabSpecs fuel specs s0 = .ok (info, s1) → s1 = s ∧
       ∀ ps t0 c0, lbaseP σ.stags specs' ps = some (t0, c0) →
         info = { ty := { ty := t0, const := c0 }, storage := if ext then some "extern" else none })
@@ -1908,7 +1908,7 @@ theorem UInv.objG (hs : PSane dm) {σ : PEnv} {s0 s s' : Elab.St} {specs specs' 
     have kp := k.prog
     simp only [progOf, Prod.mk.injEq] at kp
     exact ⟨kp.1, kp.2.1, kp.2.2.2.2.2.2.2.1⟩
-  obtain ⟨th, hth⟩ := elabDecl_fileG hs.sane h.edm hd hsp hone0 hft hl h.multi hfi hob hint0
+  obtain ⟨th, hth⟩ := elabDecl_fileG hs.sane (IceAgrees.ofEcs ⟨h.edm, h.enum, h.ft.tagsOk⟩) hd hsp hone0 hft hl h.multi hfi hob hint0
     hsi he
   have hbound : ∀ y ∈ pre.map (·.1), ∃ r ps, (σ.bind x (.obj T c (ptrs x))).ids y =
       some (.fn y r ps) := fun y hy => by
@@ -2253,7 +2253,7 @@ theorem UInv.redeclG (hs : PSane dm) {σ : PEnv} {s0 s s' : Elab.St}
     {specs specs' : List Ast.Spec} {ds : List Ast.InitDeclarator} {x : String}
     {t T0 : CType} {c : Bool} {p0 : Pointer} {init : Option Ast.Init} {ext : Bool}
     {out : List Stmt} (h : UInv dm ptrs FS pre OS opre σ s)
-    (hd : ldecl dm σ.stags (.decl specs' ds) = some (x, t, c, init))
+    (hd : ldecl dm σ.ecs σ.stags (.decl specs' ds) = some (x, t, c, init))
     (hsp : ∀ info s1, elabSpecs fuel specs s0 = .ok (info, s1) → s1 = s ∧
       ∀ ps t0 c0, lbaseP σ.stags specs' ps = some (t0, c0) →
         info = { ty := { ty := t0, const := c0 }, storage := if ext then some "extern" else none })
@@ -2278,7 +2278,7 @@ theorem UInv.redeclG (hs : PSane dm) {σ : PEnv} {s0 s s' : Elab.St}
   obtain ⟨hT0, hc0, rfl⟩ := hob
   have hstg : (if ext then some "extern" else none) = none ∨
       (if ext then some "extern" else none) = some "extern" := by cases ext <;> simp
-  obtain ⟨th, hth⟩ := elabDecl_fileObj hs.sane h.edm hd hstg hsp hone0 (ldecl_notFunc hd)
+  obtain ⟨th, hth⟩ := elabDecl_fileObj hs.sane (IceAgrees.ofEcs ⟨h.edm, h.enum, h.ft.tagsOk⟩) hd hstg hsp hone0 (ldecl_notFunc hd)
     (lk := s.links) (fun cn s1 h1 => by
       obtain ⟨rfl, rfl⟩ := linkName_oldO hstg hl hids h1
       exact ⟨rfl, rfl⟩) he
@@ -2416,7 +2416,7 @@ theorem UInv.lobj (hs : PSane dm) {σ σ2 : PEnv} {s0 s s' : Elab.St}
     {specs specs' : List Ast.Spec} {ds : List Ast.InitDeclarator} {x : String}
     {t : CType} {c : Bool} {init : Option Ast.Init} {ext : Bool} {out : List Stmt}
     {os2 : List (LObj × Bool)} (h : UInv dm ptrs FS pre OS opre σ s)
-    (hd : ldecl dm σ.stags (.decl specs' ds) = some (x, t, c, init))
+    (hd : ldecl dm σ.ecs σ.stags (.decl specs' ds) = some (x, t, c, init))
     (hsp : ∀ info s1, elabSpecs fuel specs s0 = .ok (info, s1) → s1 = s ∧
       ∀ ps t0 c0, lbaseP σ.stags specs' ps = some (t0, c0) →
         info = { ty := { ty := t0, const := c0 }, storage := if ext then some "extern" else none })
@@ -2439,10 +2439,10 @@ theorem UInv.lobj (hs : PSane dm) {σ σ2 : PEnv} {s0 s s' : Elab.St}
 /-- What `lfileDecl` reads from a declaration: a declaration of the
 fragment (`ldecl`), with `extern` first if it is declared with `extern`,
 and then without an initializer (§6.7.1, §6.9.2). -/
-theorem lfileDecl_some {st : String → Option (CompositeKind × String)} {dcl : Ast.Decl}
+theorem lfileDecl_some {ec : String → Option Int} {st : String → Option (CompositeKind × String)} {dcl : Ast.Decl}
     {x : String} {t : CType} {c : Bool} {init : Option Ast.Init} {ext : Bool}
-    (h : lfileDecl dm st dcl = some (x, t, c, init, ext)) :
-    ∃ specs specs' ds, dcl = .decl specs ds ∧ ldecl dm st (.decl specs' ds) = some (x, t, c, init) ∧
+    (h : lfileDecl dm ec st dcl = some (x, t, c, init, ext)) :
+    ∃ specs specs' ds, dcl = .decl specs ds ∧ ldecl dm ec st (.decl specs' ds) = some (x, t, c, init) ∧
       ((ext = false ∧ specs = specs') ∨
         (ext = true ∧ specs = .storage "extern" :: specs' ∧ init = none)) := by
   unfold lfileDecl at h
@@ -2473,7 +2473,7 @@ fragment, with or without `extern` (`lfileDecl`, `lobjDecl`, §6.9.2). -/
 theorem UInv.fileObj (hs : PSane dm) {σ σ2 : PEnv} {s s' : Elab.St} {dcl : Ast.Decl}
     {x : String} {t : CType} {c : Bool} {init : Option Ast.Init} {ext : Bool} {out : List Stmt}
     {os2 : List (LObj × Bool)} (h : UInv dm ptrs FS pre OS opre σ s)
-    (hd : lfileDecl dm σ.stags dcl = some (x, t, c, init, ext))
+    (hd : lfileDecl dm σ.ecs σ.stags dcl = some (x, t, c, init, ext))
     (hlo : lobjDecl dm ptrs σ opre x t c init ext = some (σ2, os2))
     (hO : ∀ p ∈ os2, p.1.name ∈ OS.map (·.name))
     (he : elabDecl dcl s = .ok (out, s')) :
@@ -2590,7 +2590,7 @@ theorem UInv.tagObj (hs : PSane dm) {pre : List (String × LFun)} {σ σ1 σ2 : 
     (hm : members.mapM (lfield (lscopeIn σ.stags tag)) = some ms)
     (hd : σ.defTagO dm (if u then .union else .struct) tag ms = some σ1)
     (hds : ds ≠ [])
-    (hdl : ldecl dm σ1.stags (.decl [.suRef u (tagOf tag)] ds) = some (x, t, c, init))
+    (hdl : ldecl dm σ1.ecs σ1.stags (.decl [.suRef u (tagOf tag)] ds) = some (x, t, c, init))
     (hlo : lobjDecl dm ptrs σ1 opre x t c init false = some (σ2, os2))
     (hO : ∀ p ∈ os2, p.1.name ∈ OS.map (·.name))
     (he : elabDecl (.decl [.su u tag members] ds) s = .ok (out, s')) :

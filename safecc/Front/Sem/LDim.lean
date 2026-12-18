@@ -505,7 +505,7 @@ theorem litems_more {E : TypeEnv} {ok : CType → Ast.Expr → Bool} {e : CType}
       rcases desig with _ | ⟨d0, ds⟩
       · rfl
       · cases d0 with
-        | index x => simp only [ldesig]; cases caseVal dm x <;> rfl
+        | index x => simp only [ldesig]; cases caseVal dm (fun _ => none) x <;> rfl
         | field f => rfl
     rw [hd] at h
     rw [hd2]
