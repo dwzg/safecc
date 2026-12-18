@@ -150,8 +150,10 @@ def retConv (rt : CType) (v : SV) : SV :=
   | _ => v
 
 /-- Whether the expression of a `return` statement is of the fragment:
-of integer type, in a function that returns an integer type, or of the
-return type, a pointer, structure or union type, or a null pointer
+of integer type, in a function that returns an integer type; of the
+return type, a structure or union type; a pointer that may be assigned
+to an object of the pointer return type, of that type or, where one of
+the two points to `void`, of another (`ptrAsg`); or a null pointer
 constant in a function that returns a pointer (§6.8.6.4p1, p3,
 §6.5.16.1p1, §6.3.2.3p3). -/
 def retOk (e : Ast.Expr) : Bool :=
@@ -159,7 +161,8 @@ def retOk (e : Ast.Expr) : Bool :=
   | some cl =>
     match σ.ret, cl.vt with
     | .int _, .int _ => true
-    | .pointer .., .pointer .. | .composite .., .composite .. => σ.ret == cl.vt
+    | .pointer .., .pointer .. => ptrAsg σ.ret cl.vt false
+    | .composite .., .composite .. => σ.ret == cl.vt
     | .pointer .., .int _ => nullConst dm σ e
     | _, _ => false
   | none => false
@@ -314,14 +317,14 @@ def lstore (σ : PEnv) (m : Mem) (t : CType) (r1 r2 : Mem → Except Err (SV × 
 /-- The initialization of the object of type `t` at `p` with the
 expression `e`, in the scope of the identifier of the object (§6.2.1p7):
 the value of `e`, converted as for simple assignment (§6.7.9p11,
-§6.5.16.1p2), is stored in the object, as by an assignment expression
+§6.5.16.1p2; `ptrConvRun` for a pointer of another type), is stored in the object, as by an assignment expression
 (`qrun`). An object with an initializer does not become indeterminate
 where its declaration is reached: the initialization is performed
 instead (§6.2.4p6). As for an assignment, a side effect of `e` on the
 object is unsequenced with the store (§6.5p2): the semantics leaves it
 undefined. -/
 def linit (σ : PEnv) (m : Mem) (t : CType) (p : Pointer) (e : Ast.Expr) : Except Err Mem :=
-  lstore dm σ m t (fun m => .ok (.ptr p, m, {})) (fun m => qval dm σ m e)
+  lstore dm σ m t (fun m => .ok (.ptr p, m, {})) (ptrConvRun dm σ t (qty dm σ e) fun m => qval dm σ m e)
 
 /-- The zero of a scalar type: `0` or a null pointer (§6.7.9p10). -/
 def lzero : CType → SV
@@ -330,15 +333,16 @@ def lzero : CType → SV
 
 /-- Whether the expression `e` may initialize an object of type `t`
 (§6.7.9p11, p13, §6.5.16.1p1): an integer an integer object, a pointer
-of the type of a pointer object or a null pointer constant (§6.3.2.3p3)
-a pointer object, a structure or union of the type of a structure or
-union object. -/
+that may be assigned to it (`ptrAsg`: of its type or, where one of the
+two points to `void`, of another) or a null pointer constant
+(§6.3.2.3p3) a pointer object, a structure or union of the type of a
+structure or union object. -/
 def linitOk (σ : PEnv) (t : CType) (e : Ast.Expr) : Bool :=
   match qty dm σ e with
   | some cl =>
     match t, cl.vt with
     | .int _, .int _ => true
-    | .pointer .., .pointer .. => cl.vt == t
+    | .pointer .., .pointer .. => ptrAsg t cl.vt false
     | .pointer .., .int _ => nullConst dm σ e
     | .composite .., .composite .. => cl.vt == t
     | _, _ => false
@@ -665,15 +669,15 @@ def lval (l : LLeaf) (m : Mem) : Except Err (SV × Mem × BFoot) :=
   | none => qval dm σ m l.e
 
 /-- Each leaf of `ls` stores the value of its expression in its scalar,
-as by simple assignment (§6.7.9p11, §6.5.16.1p2), in order; a mark
-stores nothing. -/
+as by simple assignment (§6.7.9p11, §6.5.16.1p2; `ptrConvRun` for a
+pointer of another type), in order; a mark stores nothing. -/
 def lleaves (σ : PEnv) (p : Pointer) : List LLeaf → Mem → Except Err Mem
   | [], m => .ok m
   | l :: ls, m =>
     match l.pk with
     | some _ => lleaves σ p ls m
     | none => do
-      let m ← lstore dm σ m l.ty (lat dm σ p l.path) (lval dm σ l)
+      let m ← lstore dm σ m l.ty (lat dm σ p l.path) (ptrConvRun dm σ l.ty (qty dm σ l.e) (lval dm σ l))
       lleaves σ p ls m
 
 /-- How deep an initializer may nest: a limit of the implementation
@@ -845,7 +849,8 @@ beginning, the rules are those of `Exec`, and:
   a `break` in the body ends the `switch` (`brkN`, §6.8.6.3p2).
 - `goto` jumps out of the statement with its label (§6.8.6.1p2), and
   `return` jumps out of it (§6.8.6.4p2), with the value of its
-  expression converted to the return type of the function (§6.8.6.4p3);
+  expression converted to the return type of the function (§6.8.6.4p3),
+  a pointer to another pointer type as `ptrConvRun` says (§6.5.16.1p2);
 - a compound statement allocates the objects its declarations declare,
   executes its block items, and ends their lifetimes (§6.2.4p6), or ends
   with `oom` if they do not fit in the address space; a `for` statement
@@ -910,9 +915,10 @@ inductive LExec : PEnv → Mem → Ast.Stmt → Option Tgt → LRes → Prop
   | cont {σ m} : LExec σ m .continue none (.ok .cont m)
   | goto {σ m l} : LExec σ m (.goto l) none (.jump (.goto l) m)
   | ret {σ m} : LExec σ m (.return none) none (.jump (.ret none) m)
-  | retv {σ m e v m' fp} : qval dm σ m e = .ok (v, m', fp) →
+  | retv {σ m e v m' fp} : ptrConvRun dm σ σ.ret (qty dm σ e) (fun m => qval dm σ m e) m = .ok (v, m', fp) →
       LExec σ m (.return (some e)) none (.jump (.ret (some (σ.ret, retConv dm σ.ret v))) m')
-  | retvErr {σ m e x} : qval dm σ m e = .error x → LExec σ m (.return (some e)) none (lofErr x)
+  | retvErr {σ m e x} : ptrConvRun dm σ σ.ret (qty dm σ e) (fun m => qval dm σ m e) m = .error x →
+      LExec σ m (.return (some e)) none (lofErr x)
   | block {σ m items m1 ps r} : lalloc dm σ.tags m (blockTys dm σ.tags σ.stags items) = some (m1, ps) →
       LItemsRun σ ps m1 items none r → LExec σ m (.compound items) none (lkill ps r)
   | blockOom {σ m items t} : lalloc dm σ.tags m (blockTys dm σ.tags σ.stags items) = none →

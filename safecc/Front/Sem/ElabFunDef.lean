@@ -185,7 +185,7 @@ that name the type `t0` (`lbase`), or `void` without pointer declarators
 (§6.9.1p3). -/
 def RetSpecs (st : String → Option (CompositeKind × String)) (specs : List Ast.Spec) (t0 : CType)
     (ptrs : List (List String)) : Prop :=
-  lbase st specs = some (t0, false) ∨ voidSpecs specs = true ∧ t0 = .void ∧ ptrs = []
+  lbaseP st specs ptrs = some (t0, false) ∨ voidSpecs specs = true ∧ t0 = .void ∧ ptrs = []
 
 theorem voidSpecs_eq {specs : List Ast.Spec} (h : voidSpecs specs = true) :
     specs = [.prim "void"] := by
@@ -199,6 +199,20 @@ theorem lbase_baseTy {st : String → Option (CompositeKind × String)} {specs :
     baseTy (ptrDecl (t0, c0) ptrs).1 = true := by
   apply baseTy_ptrDecl
   rcases lbase_ty hb with ⟨k, rfl⟩ | ⟨k, tag, rfl⟩ <;> rfl
+
+theorem lbaseP_baseTy {st : String → Option (CompositeKind × String)} {specs : List Ast.Spec}
+    {ptrs : List (List String)} {t0 : CType} {c0 : Bool} (hb : lbaseP st specs ptrs = some (t0, c0)) :
+    baseTy (ptrDecl (t0, c0) ptrs).1 = true := by
+  rcases lbaseP_cases hb with hb | ⟨-, -, hp, rfl⟩
+  · exact lbase_baseTy hb ptrs
+  · cases ptrs with
+    | nil => exact absurd rfl hp
+    | cons _ qs => exact baseTy_ptrDecl qs _ _ rfl
+
+theorem lbaseP_ne_nil {st : String → Option (CompositeKind × String)} {ptrs : List (List String)}
+    {tc : CType × Bool} (hb : lbaseP st [] ptrs = some tc) : False := by
+  have hk : primKind [] = none := rfl
+  simp [lbaseP, lbase, primSpecs, hk] at hb
 
 theorem stripCount_const {ptrs : List (List String)} {x : String}
     (hq : ptrs.all (·.all (· == "const")) = true) :
@@ -222,7 +236,7 @@ with pointer declarators, or an array declarator of one, adjusted to a
 pointer (§6.7.6.3p7). -/
 theorem lparam_cases {st : String → Option (CompositeKind × String)} {p : Ast.Param}
     {xt : String × CType} (h : lparam st p = some xt) :
-    ∃ specs ptrs t0 c0, lbase st specs = some (t0, c0) ∧ ptrs.all (·.all (· == "const")) = true ∧
+    ∃ specs ptrs t0 c0, lbaseP st specs ptrs = some (t0, c0) ∧ ptrs.all (·.all (· == "const")) = true ∧
       ((p = .mk specs (.mk ptrs (.ident xt.1)) ∧ (ptrDecl (t0, c0) ptrs).2 = false ∧
           xt.2 = (ptrDecl (t0, c0) ptrs).1) ∨
         ∃ sz, p = .mk specs (.mk ptrs (.array (.ident xt.1) [] sz)) ∧
@@ -232,7 +246,7 @@ theorem lparam_cases {st : String → Option (CompositeKind × String)} {p : Ast
   cases dd with
   | ident x =>
     simp only [lparam] at h
-    rcases hb : lbase st specs with _ | ⟨t0, c0⟩ <;> rw [hb] at h
+    rcases hb : lbaseP st specs ptrs with _ | ⟨t0, c0⟩ <;> rw [hb] at h
     · cases h
     · dsimp only at h
       split at h
@@ -247,7 +261,7 @@ theorem lparam_cases {st : String → Option (CompositeKind × String)} {p : Ast
       cases q with
       | nil =>
         simp only [lparam] at h
-        rcases hb : lbase st specs with _ | ⟨t0, c0⟩ <;> rw [hb] at h
+        rcases hb : lbaseP st specs ptrs with _ | ⟨t0, c0⟩ <;> rw [hb] at h
         · cases h
         · dsimp only at h
           split at h
@@ -357,7 +371,7 @@ theorem elabParams_ok {st : String → Option (CompositeKind × String)} :
     · rw [elabParams] at h
       simp only [bind, StateT.bind, Except.bind] at h
       obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
-      obtain ⟨rfl, rfl⟩ := elabSpecs_lbase hb ht h1
+      obtain ⟨rfl, rfl⟩ := elabSpecs_lbaseP hb ht h1
       simp only [Bool.false_eq_true, ↓reduceIte, bne_self_eq_false, Bool.or_self] at h
       have hsq : stripArrayQuals (.mk ptrs (.ident x)) = (.mk ptrs (.ident x), []) := by
         simp [stripArrayQuals, stripDirectQuals]
@@ -371,13 +385,13 @@ theorem elabParams_ok {st : String → Option (CompositeKind × String)} :
       obtain ⟨rfl, rfl⟩ := h
       refine ⟨rfl, ?_⟩
       rw [ptrQ_fold _ _ _ hq, hc]
-      have hbt := lbase_baseTy hb ptrs
+      have hbt := lbaseP_baseTy hb
       generalize (ptrDecl (t0, c0) ptrs).1 = t at hbt ⊢
       cases t <;> simp_all [adjustParam, baseTy]
     · rw [elabParams] at h
       simp only [bind, StateT.bind, Except.bind] at h
       obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
-      obtain ⟨rfl, rfl⟩ := elabSpecs_lbase hb ht h1
+      obtain ⟨rfl, rfl⟩ := elabSpecs_lbaseP hb ht h1
       simp only [Bool.false_eq_true, ↓reduceIte, bne_self_eq_false, Bool.or_self] at h
       have hsq : stripArrayQuals (.mk ptrs (.array (.ident x) [] sz)) =
           (.mk ptrs (.array (.ident x) [] sz), []) := by
@@ -483,7 +497,7 @@ theorem elabSpecs_ret {st : String → Option (CompositeKind × String)} {specs 
     (h : elabSpecs n specs s = .ok (info, s')) :
     s' = s ∧ info = { ty := { ty := t0, const := false } } := by
   rcases hb with hb | ⟨hv, rfl, -⟩
-  · exact elabSpecs_lbase hb ht h
+  · exact elabSpecs_lbaseP hb ht h
   · rw [voidSpecs_eq hv] at h
     exact elabSpecs_void h
 
@@ -496,7 +510,7 @@ theorem lfunDecl_some {st : String → Option (CompositeKind × String)} {specs 
   unfold lfunDecl at h
   split at h
   · rename_i ptrs x' pps
-    rcases hb : lbase st specs with _ | ⟨t0, _ | _⟩ <;> rw [hb] at h <;> dsimp only at h
+    rcases hb : lbaseP st specs ptrs with _ | ⟨t0, _ | _⟩ <;> rw [hb] at h <;> dsimp only at h
     · split at h
       · rename_i hp
         simp only [Bool.and_eq_true, List.isEmpty_iff] at hp
@@ -558,10 +572,9 @@ theorem lparam_some {st : String → Option (CompositeKind × String)} {p : Ast.
   obtain ⟨specs, ptrs, t0, c0, hb, -, hcase⟩ := lparam_cases h
   have hne : specs ≠ [] := by
     rintro rfl
-    rw [show lbase st [] = none by rfl] at hb
-    cases hb
+    exact lbaseP_ne_nil hb
   rcases hcase with ⟨rfl, -, he⟩ | ⟨sz, rfl, -, -, he⟩
-  · exact ⟨_, _, rfl, hne, by rw [he]; exact lbase_baseTy hb ptrs⟩
+  · exact ⟨_, _, rfl, hne, by rw [he]; exact lbaseP_baseTy hb⟩
   · exact ⟨_, _, rfl, hne, by rw [he]; rfl⟩
 
 theorem mapM_lparam {st : String → Option (CompositeKind × String)} :
@@ -674,7 +687,7 @@ theorem elabDeclarator_fun {st : String → Option (CompositeKind × String)} {s
   dsimp only at h
   have hbt : (baseTy (ptrDecl (t0, false) ptrs).1 || (ptrDecl (t0, false) ptrs).1 == .void) = true := by
     rcases hb with hb | ⟨-, rfl, rfl⟩
-    · simp [lbase_baseTy hb ptrs]
+    · simp [lbaseP_baseTy hb]
     · simp [ptrDecl]
   have hf : isFunc (ptrDecl (t0, false) ptrs).1 = false := by
     revert hbt; cases (ptrDecl (t0, false) ptrs).1 <;> simp [baseTy, isFunc]

@@ -955,6 +955,15 @@ theorem ptrConvRun_int {t : CType} {c : Option Cl} {k : IntKind}
   · rename_i heq; rw [h] at heq; cases heq
   · rfl
 
+/-- An operand converted as if by assignment to a type that is not a
+pointer type: `ptrConvRun` leaves it as it is. -/
+theorem ptrConvRun_nptr {t : CType} {c : Option Cl} (r : Mem → Except Err (SV × Mem × BFoot))
+    (h : ∀ q a, t ≠ .pointer q a) : ptrConvRun dm σ t c r = r := by
+  unfold ptrConvRun
+  split
+  · rename_i heq; exact absurd rfl (h _ _)
+  · rfl
+
 theorem ptrConvRun_ne {q r' : Quals} {a b : CType} {c : Option Cl}
     (r : Mem → Except Err (SV × Mem × BFoot)) (h : c.map Cl.vt = some (.pointer r' b))
     (hne : CType.pointer r' b ≠ .pointer q a) :

@@ -96,13 +96,13 @@ declarators whose qualifiers are `const` (`ptrDecl`), either
 Its identifier and type. -/
 def lparam (st : String → Option (CompositeKind × String)) : Ast.Param → Option (String × CType)
   | .mk specs (.mk ptrs (.ident x)) =>
-    match lbase st specs with
+    match lbaseP st specs ptrs with
     | some tc0 =>
       let tc := ptrDecl tc0 ptrs
       if ptrs.all (·.all (· == "const")) && !tc.2 then some (x, tc.1) else none
     | none => none
   | .mk specs (.mk ptrs (.array (.ident x) [] sz)) =>
-    match lbase st specs with
+    match lbaseP st specs ptrs with
     | some tc0 =>
       let tc := ptrDecl tc0 ptrs
       if ptrs.all (·.all (· == "const")) && scalarTy tc.1 && lparamSize sz then
@@ -144,7 +144,7 @@ parameters. -/
 def lfunDecl (st : String → Option (CompositeKind × String)) (specs : List Ast.Spec) :
     Ast.Declarator → Option (String × CType × List (String × CType))
   | .mk ptrs (.func (.ident x) params false) =>
-    match lbase st specs with
+    match lbaseP st specs ptrs with
     | some (t0, false) =>
       if ptrs.all (·.isEmpty) then
         (lparams st params).map fun ps => (x, (ptrDecl (t0, false) ptrs).1, ps)
@@ -163,7 +163,7 @@ whose qualifiers are `const` (`ptrDecl`), the parameter not
 (§6.2.1p4) and does not matter. -/
 def lprotoParam (st : String → Option (CompositeKind × String)) : Ast.Param → Option CType
   | .mk specs (.mk ptrs d) =>
-    match d, lbase st specs with
+    match d, lbaseP st specs ptrs with
     | .ident _, some tc0 | .none, some tc0 =>
       let tc := ptrDecl tc0 ptrs
       if ptrs.all (·.all (· == "const")) && !tc.2 then some tc.1 else none
@@ -193,7 +193,7 @@ parameter types. -/
 def lprotoDecl (st : String → Option (CompositeKind × String)) (specs : List Ast.Spec) :
     Ast.Declarator → Option (String × CType × List CType)
   | .mk ptrs (.func (.ident x) params false) =>
-    match lbase st specs with
+    match lbaseP st specs ptrs with
     | some (t0, false) =>
       if ptrs.all (·.isEmpty) && decide (params.filterMap paramIdent).Nodup then
         (lprotoParams st params).map fun ts => (x, (ptrDecl (t0, false) ptrs).1, ts)
