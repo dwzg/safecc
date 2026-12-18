@@ -11,7 +11,8 @@ allocates and initializes with the values of the arguments (§6.9.1p9,
 p10, §6.5.2.2p4), the body runs with the identifiers in scope where the
 function is defined and the parameters denoting those objects, and the
 value of the `return` statement that ends it, converted to the return
-type (§6.8.6.4p3), is the value of the call (§6.5.2.2p5); the lifetimes
+type (§6.8.6.4p3), is the value of the call (§6.5.2.2p5), or, for
+`main`, 0 when the body reaches its `}` (§5.1.2.2.3p1); the lifetimes
 of the parameters end and the frame is given back (`LCall`).
 
 The expressions of the fragment are functions of the memory (`qrun`), so
@@ -74,17 +75,38 @@ structure LProg where
   called when it has parameters (§5.1.2.2.1p1, §5.2.4.1). -/
   startFrame : Nat := 0
 
+/-- The size of the array declarator of a parameter of the fragment
+(§6.7.6.2p1): none, or an integer constant greater than zero. -/
+def lparamSize : Option Ast.Expr → Bool
+  | none => true
+  | some (.const (.int v _)) => 0 < v
+  | some _ => false
+
 /-- A parameter declaration of a function definition of the fragment
 (§6.7.6.3, §6.9.1p5): declaration specifiers that name a type
 (`lbase`) and a declarator that is an identifier with pointer
-declarators whose qualifiers are `const` (`ptrDecl`), the parameter not
-`const`-qualified. Its identifier and type. -/
+declarators whose qualifiers are `const` (`ptrDecl`), either
+* the identifier itself, the parameter not `const`-qualified; or
+* an array declarator of the identifier, without qualifiers, of a size
+  that is none or an integer constant greater than zero (`lparamSize`),
+  whose elements are of an integer or pointer type: the parameter is
+  adjusted to a pointer to the element type, not `const`-qualified
+  (§6.7.6.3p7), so `char *argv[]` declares `argv` a `char **`.
+Its identifier and type. -/
 def lparam (st : String → Option (CompositeKind × String)) : Ast.Param → Option (String × CType)
   | .mk specs (.mk ptrs (.ident x)) =>
     match lbase st specs with
     | some tc0 =>
       let tc := ptrDecl tc0 ptrs
       if ptrs.all (·.all (· == "const")) && !tc.2 then some (x, tc.1) else none
+    | none => none
+  | .mk specs (.mk ptrs (.array (.ident x) [] sz)) =>
+    match lbase st specs with
+    | some tc0 =>
+      let tc := ptrDecl tc0 ptrs
+      if ptrs.all (·.all (· == "const")) && scalarTy tc.1 && lparamSize sz then
+        some (x, .pointer { const := tc.2 } tc.1)
+      else none
     | none => none
   | _ => none
 
@@ -196,21 +218,27 @@ def LFun.env (f : LFun) (call : String → List SV → Mem → Except Err (SV ×
   (f.params.zip ps).foldl (fun σ (xt, p) => σ.bind xt.1 (.obj xt.2 false p))
     { f.σ with ret := f.ret, call := call }
 
-/-- A call of `f` with the arguments `vs` in the memory `m` returns the
-value `v` and the memory `m'`, with the calls in the body meaning what
-`call` says: the frame is taken (§5.2.4.1); the parameters are
-allocated (§6.2.4p6) and get the values of the arguments (§6.9.1p10,
-§6.5.2.2p4); the body runs to a `return` statement with the value `v`,
-converted to the return type (§6.8.6.4p3, §6.5.2.2p5); the frame is
-given back and the lifetimes of the parameters end (§6.2.4p2). -/
-def LCall (P : LProg) (call : String → List SV → Mem → Except Err (SV × Mem)) (f : LFun)
-    (vs : List SV) (m : Mem) (v : SV) (m' : Mem) : Prop :=
+/-- A call of the function `f`, of the name `g`, with the arguments `vs`
+in the memory `m` returns the value `v` and the memory `m'`, with the
+calls in the body meaning what `call` says: the frame is taken
+(§5.2.4.1); the parameters are allocated (§6.2.4p6) and get the values
+of the arguments (§6.9.1p10, §6.5.2.2p4); the body runs to a `return`
+statement with the value `v`, converted to the return type (§6.8.6.4p3,
+§6.5.2.2p5), or, when `f` is `main`, returning `int`, to the `}` that
+ends it, which returns 0 (§6.9.1p12, §5.1.2.2.3p1); the frame is given
+back and the lifetimes of the parameters end (§6.2.4p2). A function
+other than `main` that reaches its `}` returns no value whose use is
+defined (§6.9.1p12): such a call has no meaning here. -/
+def LCall (P : LProg) (call : String → List SV → Mem → Except Err (SV × Mem)) (g : String)
+    (f : LFun) (vs : List SV) (m : Mem) (v : SV) (m' : Mem) : Prop :=
   m.frames + f.frame ≤ P.room ∧
   ∃ m1 ps m2 m3,
     lalloc dm f.σ.tags { m with frames := m.frames + f.frame } (f.params.map (·.2)) =
       some (m1, ps) ∧
     lstores dm f.σ (f.params.map (·.2)) ps vs m1 = .ok m2 ∧
-    LRun dm (f.env call ps) m2 (.compound f.body) none (.jump (.ret (some (f.ret, v))) m3) ∧
+    (LRun dm (f.env call ps) m2 (.compound f.body) none (.jump (.ret (some (f.ret, v))) m3) ∨
+      g = "main" ∧ f.ret = .int .int ∧ v = .int 0 ∧
+        LRun dm (f.env call ps) m2 (.compound f.body) none (.ok .normal m3)) ∧
     m' = lkillM ps { m3 with frames := m3.frames - f.frame }
 
 /-- The meanings of the calls of the program `P` at the depth of calls
@@ -221,7 +249,7 @@ def Justified (P : LProg) : Nat → (String → List SV → Mem → Except Err (
   | 0, call => ∀ g vs m r, call g vs m ≠ .ok r
   | d + 1, call => ∃ call', Justified P d call' ∧
       ∀ g vs m v m', call g vs m = .ok (v, m') →
-        ∃ f, P.funs g = some f ∧ LCall dm P call' f vs m v m'
+        ∃ f, P.funs g = some f ∧ LCall dm P call' g f vs m v m'
 
 /-- The function definitions of the fragment (§6.9.1), in the scope of
 the identifiers `σ`, the function among them (§6.2.1p4): the function
@@ -342,7 +370,9 @@ def argvObjs : Option LFun → List LObj
 /-- A program returns from `main` the value `v`, with the memory `m'`,
 when it starts with the memory `m` (§5.1.2.2.1, §5.1.2.2.3): for some
 depth of calls, with the calls meaning what a meaning of the calls at
-that depth says, a call of `main` returns them. A `main` without
+that depth says, a call of `main` returns them, by a `return` statement
+or by reaching the `}` that ends it, which returns 0 (`LCall`,
+§5.1.2.2.3p1). A `main` without
 parameters is called without arguments. A `main` with parameters
 (`int argc, char *argv[]`) is called with `argc` 0 and `argv` the
 pointer `argv` to the object the environment provides (`argvObj`,
@@ -351,8 +381,8 @@ call is in progress (§5.2.4.1). -/
 def LProg.Returns (P : LProg) (argv : Pointer) (m : Mem) (v : SV) (m' : Mem) : Prop :=
   ∃ d call f, Justified dm P d call ∧ P.funs "main" = some f ∧
     match f.params with
-    | [] => LCall dm P call f [] m v m'
-    | _ :: _ => ∃ m1, LCall dm P call f [.int 0, .ptr argv]
+    | [] => LCall dm P call "main" f [] m v m'
+    | _ :: _ => ∃ m1, LCall dm P call "main" f [.int 0, .ptr argv]
         { m with frames := m.frames + P.startFrame } v m1 ∧
       m' = { m1 with frames := m1.frames - P.startFrame }
 

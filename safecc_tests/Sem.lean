@@ -1350,4 +1350,66 @@ example : ∃ m', LRun dm σp sm.1 (.compound [.decl 1 (.decl [.prim "int"]
     (.ok .normal m') :=
   ⟨_, lrun <| .block rfl <| lruni <| .declI rfl rfl (lruni .nil)⟩
 
+
+/-! ## Reaching the `}` of a function (§6.9.1p12, §5.1.2.2.3p1) -/
+
+/-- `int main(void) {}`. -/
+def mainEmpty : LFun := { σ := σp, ret := .int .int, params := [], body := [], frame := 0 }
+
+/-- A call of `main` that reaches the `}` that ends it returns 0
+(§5.1.2.2.3p1). -/
+example : (LProg.ofList [("main", mainEmpty)] 0).Returns dm default (Mem.empty 64) (.int 0)
+    (Mem.empty 64) := by
+  refine ⟨0, fun _ _ _ => .error .unseq, mainEmpty, ⟨?_, rfl, ?_⟩⟩
+  · intro _ _ _ _ h; cases h
+  exact ⟨Nat.le_refl _, _, [], _, _, rfl, rfl,
+    .inr ⟨rfl, rfl, rfl, .run (.block rfl (.run .nil (.pass fun _ _ h => nomatch h)))
+      (.pass fun _ _ h => nomatch h)⟩, rfl⟩
+
+-- only `main` returns 0 there; another function returns no value whose
+-- use is defined (§6.9.1p12): a call of it that returns ends with `return`
+example (call : String → List SV → Mem → Except Err (SV × Mem)) (f : LFun) (vs : List SV)
+    (m m' : Mem) (v : SV) (h : LCall dm (LProg.ofList [] 0) call "f" f vs m v m') :
+    ∃ ps m2 m3, LRun dm (f.env call ps) m2 (.compound f.body) none
+      (.jump (.ret (some (f.ret, v))) m3) := by
+  obtain ⟨-, -, ps, m2, m3, -, -, hr | ⟨he, -⟩, -⟩ := h
+  · exact ⟨ps, m2, m3, hr⟩
+  · exact absurd he (by decide)
+-- the core program returns 0 there too, with or without parameters
+#guard lunitOf "int main(void) { int x = 1; }" == some ["main"]
+#guard coreRun "int main(void) { int x = 1; }" == some 0
+#guard coreRun "int main(int argc, char **argv) { if (argc) return 3; }" == some 0
+
+/-! ## Parameters declared as arrays (§6.7.6.3p7) -/
+
+/-- The types of the parameters of the functions `lunit` reads. -/
+def paramTys (src : String) : Option (List (List CType)) :=
+  (lunitIn (fun _ => default) src).map (·.1.map fun x => x.2.params.map (·.2))
+
+-- `char *argv[]` is adjusted to `char **` (§5.1.2.2.1p1)
+#guard paramTys "int main(int argc, char *argv[]) { return argc; }" ==
+  some [[.int .int, argvParamTy]]
+#guard mainRet "int main(int argc, char *argv[]) { return argv[argc] == (char *)0; }" == some 1
+#guard coreRun "int main(int argc, char *argv[]) { return argv[argc] == (char *)0; }" == some 1
+-- without a size or of a size, of elements of an integer or pointer type,
+-- `const` or not
+#guard paramTys "int f(int a[], const int b[10], int *c[3]) { return a[0] + b[1] + *c[2]; }
+  int main(void) { return 0; }" ==
+  some [[.pointer {} (.int .int), .pointer { const := true } (.int .int),
+    .pointer {} (.pointer {} (.int .int))], []]
+-- the parameter is a pointer object, which may be modified
+#guard lunitOf "int f(int a[]) { a = a + 1; return *a; }
+  int main(void) { int x[2] = {4, 5}; return f(x); }" == some ["f", "main"]
+#guard coreRun "int f(int a[]) { a = a + 1; return *a; }
+  int main(void) { int x[2] = {4, 5}; return f(x); }" == some 5
+-- outside the fragment: a size that is not greater than zero (§6.7.6.2p1),
+-- qualifiers or `static` in the declarator, arrays of arrays, and of
+-- structures
+#guard paramTys "int f(int a[0]) { return 0; } int main(void) { return 0; }" == none
+#guard paramTys "int f(int a[static 2]) { return 0; } int main(void) { return 0; }" == none
+#guard paramTys "int f(int a[const]) { return 0; } int main(void) { return 0; }" == none
+#guard paramTys "int f(int a[2][3]) { return 0; } int main(void) { return 0; }" == none
+#guard paramTys "struct S { int x; }; int f(struct S a[]) { return 0; } int main(void) { return 0; }"
+  == none
+
 end SemTests
