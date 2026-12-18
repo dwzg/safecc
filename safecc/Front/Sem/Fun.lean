@@ -531,10 +531,142 @@ def ltagDecl (dm : DataModel) (σ : PEnv) :
     | none => none
   | _ => none
 
+/-- A declaration with the storage-class specifier `extern` first
+(§6.7.1), as the declaration without it. -/
+def lextern : Ast.Decl → Option Ast.Decl
+  | .decl (.storage "extern" :: specs) ds => some (.decl specs ds)
+  | _ => none
+
+/-- A declaration of an object of the fragment at file scope, with the
+identifiers in scope `st`: a declaration of the fragment (`ldecl`); or
+one with `extern` first and no initializer (§6.7.1, §6.9.2p1, p2), which
+is then no definition. Its identifier, type, whether it is
+`const`-qualified, its initializer, and whether it is declared with
+`extern`. -/
+def lfileDecl (st : String → Option (CompositeKind × String)) (dcl : Ast.Decl) :
+    Option (String × CType × Bool × Option Ast.Init × Bool) :=
+  match ldecl dm st dcl with
+  | some (x, t, c, init) => some (x, t, c, init, false)
+  | none =>
+    match lextern dcl with
+    | some d =>
+      match ldecl dm st d with
+      | some (x, t, c, none) => some (x, t, c, none, true)
+      | _ => none
+    | none => none
+
+/-- Whether a type is an array of unknown size (§6.7.6.2p4), an
+incomplete type (§6.2.5p22), which the fragment writes `.array t 0`. -/
+def lincomplete : CType → Bool
+  | .array _ 0 => true
+  | _ => false
+
+/-- The type of an object of the type `t` that has no initializer at the
+end of the translation unit (§6.9.2p2): an array of unknown size has one
+element, as if its initializer were `{ 0 }` (EXAMPLE 2 of §6.9.2p5);
+any other type is `t`. -/
+def lfill : CType → CType
+  | .array e 0 => .array e 1
+  | t => t
+
+/-- Whether two types of objects of the fragment are compatible
+(§6.2.7p1): the same type, or arrays of the same element type of which
+at most one has a known size, or both the same size (§6.7.6.2p6). -/
+def lcompat : CType → CType → Bool
+  | .array e n, .array e' n' => decide (e = e') && (n == n' || n == 0 || n' == 0)
+  | t, t' => decide (t = t')
+
+/-- The composite type of two compatible types (§6.2.7p3): the array of
+known size, if one is (§6.2.7p3, first item); otherwise the type. -/
+def lcomposite (t t' : CType) : CType := if lincomplete t then t' else t
+
+/-- The object of the first declaration of the identifier `x` at file
+scope (§6.9.2), with the identifiers in scope `σ` and the objects `os`
+declared before it, each with whether it is defined so far: an object of
+the declared type `t`, `const`-qualified if `c` (§6.7.3), with the
+initializer `init`, declared with `extern` if `ext`. It has static
+storage duration (§6.2.4p3) and external linkage (§6.2.2p5), is at
+`ptrs x`, and is in scope in its initializer (§6.2.1p7), with the
+declared type, which `linitIOk` and `lstaticOk` say is of the fragment.
+An array of unknown size is completed by its initializer (`ldim`,
+§6.7.9p22), or, without one, at the end of the unit (`lfill`,
+§6.9.2p2). The declaration is a definition unless it is declared with
+`extern` (§6.9.2p1, p2). The identifiers in scope after it and the
+objects. -/
+def lnewObj (ptrs : String → Pointer) (σ : PEnv) (os : List (LObj × Bool)) (x : String)
+    (t : CType) (c : Bool) (init : Option Ast.Init) (ext : Bool) :
+    Option (PEnv × List (LObj × Bool)) :=
+  let T := ldim dm σ.tags t init
+  let σ' := σ.bind x (.obj t c (ptrs x))
+  if ldeclOk dm σ x (if init.isSome then T else lfill T) && init.all (linitIOk dm σ' T) &&
+      init.all (lstaticOk T) && !implName x then
+    some (σ.bind x (.obj T c (ptrs x)),
+      os ++ [({ name := x, ty := T, init := init, σ := σ', const := c }, !ext)])
+  else none
+
+/-- The object `p` after a declaration of the identifier `x` at file
+scope that declares it again (§6.2.2p2): of the composite type `C`
+(§6.2.7p3), with the initializer `init` if it has one, in the scope `σ'`
+of the declaration if so, or if the object has no initializer yet;
+defined if it was, or if the declaration is a definition, not declared
+with `extern` (§6.9.2p1, p2). Any other object is as it was. -/
+def lupd (x : String) (C : CType) (init : Option Ast.Init) (σ' : PEnv) (ext : Bool)
+    (p : LObj × Bool) : LObj × Bool :=
+  if p.1.name = x then
+    let o := p.1
+    ({ o with ty := C, init := init.or o.init,
+              σ := if init.isNone && o.init.isSome then o.σ else σ' }, p.2 || !ext)
+  else p
+
+/-- A declaration at file scope of the identifier `x` that an earlier
+declaration declares as the object of the type `T0`, `const`-qualified
+if `c0`, with the identifiers in scope `σ` and the objects `os` (§6.2.2p2,
+§6.9.2): of the declared type `t`, `const`-qualified if `c`, with the
+initializer `init`, declared with `extern` if `ext`. It declares the
+same object (external linkage, §6.2.2p4, p5), with the same
+qualification and a compatible type (§6.7p4, §6.7.3p10, `lcompat`), the
+declared type completed by the initializer (§6.7.9p22); the identifier
+has the composite type after it (§6.2.7p4, `lcomposite`), and in its
+initializer, if any, where it is in scope (§6.2.1p7), the composite of
+the type before and the declared type. At most one declaration of an
+object has an initializer (§6.9p5); the object is of the fragment once
+complete (`lfill`, §6.9.2p2). -/
+def lredecl (ptrs : String → Pointer) (σ : PEnv) (os : List (LObj × Bool)) (x : String)
+    (T0 : CType) (c0 : Bool) (t : CType) (c : Bool) (init : Option Ast.Init) (ext : Bool) :
+    Option (PEnv × List (LObj × Bool)) :=
+  let T := ldim dm σ.tags t init
+  let C := lcomposite T0 T
+  let σ' := σ.bind x (.obj (lcomposite T0 t) c (ptrs x))
+  if c0 == c && lcompat T0 T && ldeclOk dm σ x (if init.isSome then T else lfill C) &&
+      init.all (linitIOk dm σ' T) && init.all (lstaticOk T) &&
+      !(init.isSome && os.any fun p => p.1.name == x && p.1.init.isSome) then
+    some (σ.bind x (.obj C c (ptrs x)), os.map (lupd x C init σ' ext))
+  else none
+
+/-- A declaration of an object at file scope of the identifier `x`, with
+the identifiers in scope `σ` and the objects `os` declared before it: the
+first declaration of `x` (`lnewObj`), or another declaration of the
+object `x` denotes (`lredecl`, §6.2.2p2, §6.9.2). An identifier that
+denotes a function is not declared as an object (§6.7p3). -/
+def lobjDecl (ptrs : String → Pointer) (σ : PEnv) (os : List (LObj × Bool)) (x : String)
+    (t : CType) (c : Bool) (init : Option Ast.Init) (ext : Bool) :
+    Option (PEnv × List (LObj × Bool)) :=
+  match σ.ids x with
+  | none => lnewObj dm ptrs σ os x t c init ext
+  | some (.obj T0 c0 _) => lredecl dm ptrs σ os x T0 c0 t c init ext
+  | some _ => none
+
+/-- The objects of a translation unit at its end (§6.9.2p2): each is
+defined, by a declaration with an initializer or a tentative
+definition, and an array of unknown size has one element (`lfill`). -/
+def lfinish (os : List (LObj × Bool)) : Option (List LObj) :=
+  if os.all (·.2) then some (os.map fun p => { p.1 with ty := lfill p.1.ty }) else none
+
 /-- The function definitions and the objects with static storage
 duration of a translation unit of the fragment (§6.9p1, §6.9.1, §6.9.2),
-from the identifiers `σ` at file scope. Each external declaration is one
-of:
+from the identifiers `σ` at file scope and the objects `os` declared
+before, each with whether it is defined so far. Each external
+declaration is one of:
 * the definition of a function with a prototype (`lfunDecl`, `lfunOk`),
   in the scope of the declarations before it and of itself (§6.2.1p4,
   §6.9.1p11), whose identifier has no declaration before it or is
@@ -549,18 +681,11 @@ of:
   declarations after it (§6.2.1p4): either a new identifier, of a
   function the translation unit defines later with the same type, or
   the same function again, of the same type;
-* a declaration of an object of the fragment (`ldecl`, `ldeclOk`),
-  `const`-qualified or not (§6.7.3), that is a definition (§6.9.2p1,
-  p2), of an identifier no declaration before it declares: the object
-  has static storage duration (§6.2.4p3) and external linkage
-  (§6.2.2p5), is at `ptrs x`, and is in scope in its initializer
-  (§6.2.1p7), with the declared type, which `linitIOk` and `lstaticOk`
-  say is of the fragment. An array of unknown size is completed by its
-  initializer (`ldim`, §6.7.9p22, §6.7.6.2p4): the object has the
-  completed type, which the identifier has after the declaration. A
-  declaration without an initializer of an array of unknown size is not
-  of the fragment (§6.9.2p2 would complete it at the end of the unit).
-  Another declaration of the same object is not of the fragment;
+* a declaration of an object of the fragment (`lfileDecl`, `lobjDecl`),
+  `const`-qualified or not (§6.7.3), with `extern` or without: the first
+  declaration of its identifier, or another declaration of the same
+  object (§6.2.2p2, §6.9.2p2), of a compatible type, after which the
+  identifier has the composite type (§6.2.7p4);
 * the definition of a structure or union type (`ltagDecl`, §6.7.2.1,
   §6.7.2.3p6), in scope for the declarations after it (§6.2.1p4), and
   not before it (§6.2.1p7: a function defined before it does not see
@@ -569,56 +694,60 @@ of:
 No identifier the unit declares is a name of the implementation
 (`implName`).
 Each function `x` is the function `x` of `PDen.fn`, whose frame takes
-`frame x` (§5.2.4.1). The function definitions, in order, and the
-objects, in order. -/
-def lunit (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer) :
-    PEnv → Ast.TransUnit → Option (List (String × LFun) × List LObj)
-  | _, [] => some ([], [])
-  | σ, .decl _ dcl :: rest =>
+`frame x` (§5.2.4.1). At the end of the unit each object is defined
+(§6.9.2p2, `lfinish`): an object only declared with `extern` is not of
+the fragment. The function definitions, in order, and the objects, in
+the order of their first declarations, each with its composite type, its
+initializer, if any (§6.9.2p2: one definition of the object, with the
+composite type and the initializer, or as if with `{ 0 }`). -/
+def lunitA (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer) :
+    PEnv → List (LObj × Bool) → Ast.TransUnit → Option (List (String × LFun) × List LObj)
+  | _, os, [] => (lfinish os).map fun os' => ([], os')
+  | σ, os, .decl _ dcl :: rest =>
     match lprotoOf σ.stags dcl with
     | some (x, ret, tys) =>
       if (σ.ids x).isNone then
-        (lunit dm frame ptrs (σ.bind x (.fn x ret tys)) rest).bind fun r =>
+        (lunitA dm frame ptrs (σ.bind x (.fn x ret tys)) os rest).bind fun r =>
           match r.1.lookup x with
           | some f => if f.ret = ret ∧ f.params.map (·.2) = tys then some r else none
           | none => none
-      else if ldeclared σ x ret tys then lunit dm frame ptrs σ rest
+      else if ldeclared σ x ret tys then lunitA dm frame ptrs σ os rest
       else none
     | none =>
-      match ldecl dm σ.stags dcl with
-      | some (x, t, c, init) =>
-        let σ' := σ.bind x (.obj t c (ptrs x))
-        let T := ldim dm σ.tags t init
-        if (σ.ids x).isNone && ldeclOk dm σ x T && init.all (linitIOk dm σ' T) &&
-            init.all (lstaticOk T) && !implName x then
-          (lunit dm frame ptrs (σ.bind x (.obj T c (ptrs x))) rest).map fun r =>
-            (r.1, { name := x, ty := T, init := init, σ := σ', const := c } :: r.2)
-        else none
+      match lfileDecl dm σ.stags dcl with
+      | some (x, t, c, init, ext) =>
+        match lobjDecl dm ptrs σ os x t c init ext with
+        | some (σ1, os1) => lunitA dm frame ptrs σ1 os1 rest
+        | none => none
       | none =>
         match ltagDecl dm σ dcl with
-        | some (σ1, none) => lunit dm frame ptrs σ1 rest
+        | some (σ1, none) => lunitA dm frame ptrs σ1 os rest
         | some (σ1, some (x, t, c, init)) =>
-          let σ' := σ1.bind x (.obj t c (ptrs x))
-          let T := ldim dm σ1.tags t init
-          if (σ1.ids x).isNone && ldeclOk dm σ1 x T && init.all (linitIOk dm σ' T) &&
-            init.all (lstaticOk T) && !implName x then
-            (lunit dm frame ptrs (σ1.bind x (.obj T c (ptrs x))) rest).map fun r =>
-              (r.1, { name := x, ty := T, init := init, σ := σ', const := c } :: r.2)
-          else none
+          match lobjDecl dm ptrs σ1 os x t c init false with
+          | some (σ2, os2) => lunitA dm frame ptrs σ2 os2 rest
+          | none => none
         | none => none
-  | σ, .fn _ specs d [] body :: rest =>
+  | σ, os, .fn _ specs d [] body :: rest =>
     match lfunDecl dm σ.stags specs d with
     | some (x, ret, params) =>
       let σ' := σ.bind x (.fn x ret (params.map (·.2)))
       if ((σ.ids x).isNone || ldeclared σ x ret (params.map (·.2))) && lfunOk dm σ' ret params body
         && !implName x
       then
-        (lunit dm frame ptrs (tagsS dm σ' (.compound body)) rest).bind fun r =>
+        (lunitA dm frame ptrs (tagsS dm σ' (.compound body)) os rest).bind fun r =>
           if x ∈ r.1.map (·.1) then none
           else some ((x, { σ := σ', ret, params, body, frame := frame x }) :: r.1, r.2)
       else none
     | none => none
-  | _, _ => none
+  | _, _, _ => none
+
+/-- The function definitions and the objects with static storage
+duration of a translation unit of the fragment (§6.9p1, §6.9.1, §6.9.2),
+from the identifiers `σ` at file scope (`lunitA`, without objects
+declared before). -/
+def lunit (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer) (σ : PEnv)
+    (tu : Ast.TransUnit) : Option (List (String × LFun) × List LObj) :=
+  lunitA dm frame ptrs σ [] tu
 
 /-- The program of the function definitions `fs`, with the room `room`
 for the frames of the calls in progress (§5.2.4.1). -/

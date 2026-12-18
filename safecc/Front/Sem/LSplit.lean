@@ -309,14 +309,37 @@ theorem lfunDecl_single {dm : DataModel} {st : String → Option (CompositeKind 
       · cases h
   · cases h
 
+theorem lfileDecl_single {dm : DataModel} {st : String → Option (CompositeKind × String)}
+    {d : Ast.Decl} {r : String × CType × Bool × Option Ast.Init × Bool}
+    (h : lfileDecl dm st d = some r) : declSingle d = true := by
+  unfold lfileDecl at h
+  split at h
+  · rename_i hd; exact ldecl_single hd
+  · split at h
+    · rename_i d' he
+      split at h
+      · rename_i hd
+        have h1 := ldecl_single hd
+        unfold lextern at he
+        split at he
+        · rename_i specs ds
+          simp only [Option.some.injEq] at he
+          subst he
+          simp only [declSingle, Bool.and_eq_true] at h1
+          simp [declSingle, specsSingle, specSingle, h1.1, h1.2]
+        · cases he
+      · cases h
+    · cases h
+
 /-- **A translation unit of the fragment has declarations with at most
 one declarator each** (§6.7p1, §6.7.2.1p1). -/
-theorem lunit_single {dm : DataModel} {frame : String → Nat} {ptrs : String → Pointer} :
-    ∀ (σ : PEnv) (tu : Ast.TransUnit) (r : List (String × LFun) × List LObj),
-      lunit dm frame ptrs σ tu = some r → tu.all extSingle = true
-  | _, [], _, _ => rfl
-  | σ, .decl l dcl :: rest, r, h => by
-    simp only [lunit] at h
+theorem lunitA_single {dm : DataModel} {frame : String → Nat} {ptrs : String → Pointer} :
+    ∀ (σ : PEnv) (os : List (LObj × Bool)) (tu : Ast.TransUnit)
+      (r : List (String × LFun) × List LObj),
+      lunitA dm frame ptrs σ os tu = some r → tu.all extSingle = true
+  | _, _, [], _, _ => rfl
+  | σ, os, .decl l dcl :: rest, r, h => by
+    simp only [lunitA] at h
     simp only [List.all_cons, extSingle, Bool.and_eq_true]
     split at h
     · rename_i x ret tys hp
@@ -324,34 +347,30 @@ theorem lunit_single {dm : DataModel} {frame : String → Nat} {ptrs : String �
       split at h
       · simp only [Option.bind_eq_some_iff] at h
         obtain ⟨r', h1, -⟩ := h
-        exact lunit_single _ rest r' h1
+        exact lunitA_single _ _ rest r' h1
       · split at h
-        · exact lunit_single _ rest r h
+        · exact lunitA_single _ _ rest r h
         · cases h
     · split at h
-      · rename_i x t c init hd
-        refine ⟨ldecl_single hd, ?_⟩
+      · rename_i x t c init ext hd
+        refine ⟨lfileDecl_single hd, ?_⟩
         split at h
-        · simp only [Option.map_eq_some_iff] at h
-          obtain ⟨r', h1, -⟩ := h
-          exact lunit_single _ rest r' h1
+        · exact lunitA_single _ _ rest r h
         · cases h
       · split at h
         · rename_i σ1 ht
-          exact ⟨ltagDecl_single ht, lunit_single _ rest r h⟩
+          exact ⟨ltagDecl_single ht, lunitA_single _ _ rest r h⟩
         · rename_i σ1 x t c init ht
           refine ⟨ltagDecl_single ht, ?_⟩
           split at h
-          · simp only [Option.map_eq_some_iff] at h
-            obtain ⟨r', h1, -⟩ := h
-            exact lunit_single _ rest r' h1
+          · exact lunitA_single _ _ rest r h
           · cases h
         · cases h
-  | σ, .fn l specs d kr body :: rest, r, h => by
+  | σ, os, .fn l specs d kr body :: rest, r, h => by
     cases kr with
-    | cons _ _ => simp [lunit] at h
+    | cons _ _ => simp [lunitA] at h
     | nil =>
-    simp only [lunit] at h
+    simp only [lunitA] at h
     split at h
     · rename_i x ret params hf
       split at h
@@ -363,9 +382,14 @@ theorem lunit_single {dm : DataModel} {frame : String → Nat} {ptrs : String �
         unfold lfunOk at hb
         simp only [Bool.and_eq_true] at hb
         simp [extSingle, lfunDecl_single hf, litemsOk_single _ body hb.2,
-          lunit_single _ rest r' h1]
+          lunitA_single _ _ rest r' h1]
       · cases h
     · cases h
+
+theorem lunit_single {dm : DataModel} {frame : String → Nat} {ptrs : String → Pointer}
+    (σ : PEnv) (tu : Ast.TransUnit) (r : List (String × LFun) × List LObj)
+    (h : lunit dm frame ptrs σ tu = some r) : tu.all extSingle = true :=
+  lunitA_single σ [] tu r h
 
 /-- A translation unit of the fragment is its own `Ast.splitUnit`. -/
 theorem lunit_splitUnit_eq {dm : DataModel} {frame : String → Nat} {ptrs : String → Pointer}
