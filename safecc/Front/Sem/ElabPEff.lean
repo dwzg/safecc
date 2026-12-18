@@ -3,6 +3,7 @@ import safecc.Front.Sem.PEff
 import safecc.Front.Sem.ElabPAssign
 import safecc.Front.Sem.Order
 import safecc.Front.Sem.ElabEff
+import safecc.Front.Sem.ElabConst
 import safecc.Front.Sem.ElabCall
 import safecc.Front.Sem.ElabTyName
 import safecc.Front.Sem.ElabCast
@@ -902,7 +903,7 @@ theorem isNullConst_int {v : EV} {ka : IntKind} (ht : v.t = .int ka) (hl : v.lv 
     (h : isNullConst v s = .ok (b, s')) :
     s' = s ∧ (b = true → iceExpr v.e = true ∧
       ∃ k0, Elab.constVal s.dm s.tenv (fun x => s.isGlobalName x) v.e = some (.int k0 0)) := by
-  simp only [isNullConst, nv, intConstOf, hl, hf, ht, isInt, cval, bind, StateT.bind, get,
+  simp only [isNullConst, nv, intConstOf, hl, hf, ht, isInt, Elab.cval, bind, StateT.bind, get,
     getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure, Except.bind,
     Bool.false_eq_true, ↓reduceIte, Bool.or_self, Bool.not_true] at h
   rcases hcv : Elab.constVal s.dm s.tenv (fun x => s.isGlobalName x) v.e with
@@ -1674,13 +1675,8 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
         split at h
         · cases h
           simp [Cl.WF, objTy, wa.1, wb.1, wa.2]
-        · split at h
-          · cases h
-            simp [Cl.WF, objTy, wa.1, wb.1]
-          · split at h
-            · cases h
-              simp [Cl.WF, objTy, wa.1, wb.1]
-            · cases h
+        · split at h <;> (try split at h) <;> cases h <;>
+            simp [Cl.WF, objTy, wa.1, wb.1, wa.2, wb.2]
       · split at h
         · cases h
           rename_i hva _ _
@@ -2166,16 +2162,34 @@ theorem QR.condPtrArm (hc : ctx.dm = dm) {x : Ast.Expr} {cx : Cl} {s : Elab.St}
     · simp only [beq_false_of_ne hne, Bool.false_eq_true, ↓reduceIte]
       exact QR.ptrCast hc (sizeAlign_objTy_ext ha.ctenv hu) ev _
 
+/-- Whether the elaborator marks an operand as a null pointer constant of
+type `void *` (`nullVoid`, §6.3.2.3p3) is what the surface semantics
+says (`voidNull`), where it says it: an operand that is not a cast is
+none (`NVOk`), and for a cast, `elab_voidNull`. -/
+theorem nv_voidNull (hs : Sane dm) {x : Ast.Expr} {n : Nat} {s s1 s2 : Elab.St} {v0 v : EV}
+    {b : Bool} (ha : IceAgrees dm σ s) (h1 : elabExpr n x s = .ok (v0, s1))
+    (h2 : Elab.rval v0 s1 = .ok (v, s2)) (nv : NVOk x v = true)
+    (hb : voidNull dm σ x = some b) : v.nullVoid = b := by
+  cases hc : castE x
+  · rw [voidNull_castE x hc] at hb
+    cases hb
+    exact NVOk.cast nv hc
+  · obtain ⟨hl, hf, hn⟩ := elab_voidNull hs x n ha hc hb h1
+    rw [rval_plain hf hl] at h2
+    simp only [Except.ok.injEq, Prod.mk.injEq] at h2
+    obtain ⟨rfl, rfl⟩ := h2
+    exact hn
+
 /-- The type the elaborator gives a conditional operator with two pointer
-operands (§6.5.15p6) is the one `condPtr` gives: a null pointer constant
-`(void *)0` is a cast (`NVOk`), so where `condPtr` takes a pointer to
-`void` that is not a cast beside a pointer to an object type, neither is
-a null pointer constant. -/
+operands (§6.5.15p6) is the one `condPtr` gives, where the elaborator's
+null pointer constants of type `void *` (`nullVoid`) are the surface
+semantics' (`voidNull`, `nv_voidNull`). -/
 theorem condPtr_sel {a1 b1 : EV} {x y : Ast.Expr} {qa qb : Quals} {ta tb T : CType}
-    (nvA : NVOk x a1 = true) (nvB : NVOk y b1 = true) (tA : a1.t = .pointer qa ta)
-    (tB : b1.t = .pointer qb tb) (wa : (ta == .void || objTy σ.tags ta) = true)
+    (nvA : ∀ b, voidNull dm σ x = some b → a1.nullVoid = b)
+    (nvB : ∀ b, voidNull dm σ y = some b → b1.nullVoid = b)
+    (wa : (ta == .void || objTy σ.tags ta) = true)
     (wb : (tb == .void || objTy σ.tags tb) = true)
-    (hT : condPtr qa ta qb tb (castE x) (castE y) = some T) :
+    (hT : condPtr qa ta qb tb (voidNull dm σ x) (voidNull dm σ y) = some T) :
     ∃ q u, T = .pointer q u ∧
       (if a1.nullVoid = true then StateT.pure (CType.pointer
               { const := qa.const || qb.const, volatile := qa.volatile || qb.volatile } tb)
@@ -2199,41 +2213,35 @@ theorem condPtr_sel {a1 b1 : EV} {x y : Ast.Expr} {qa qb : Quals} {ta tb T : CTy
     cases hT
     refine ⟨_, _, rfl, ?_⟩
     simp [compatible_ptee wa]
-  · rename_i hab
-    have nb : b1.nullVoid = false := by
-      cases hn : b1.nullVoid
-      · rfl
-      · have hcb : castE y = true := (by simpa [NVOk, hn] using nvB : _ ∧ _).2
-        obtain ⟨h1, -⟩ := NVOk.null nvB hn
-        rw [tB] at h1
-        cases h1
-        simp [hab, hcb] at hT
-    split at hT
-    · rename_i hv
-      obtain ⟨rfl, hca⟩ := hv
-      cases hT
-      have na := NVOk.cast nvA hca
-      have hcm : compatible .void tb = false := by
-        cases tb <;> simp_all [compatible]
-      refine ⟨_, _, rfl, ?_⟩
-      simp [na, nb, hcm, hfb]
-    · split at hT
+  rename_i hab
+  rcases hx : voidNull dm σ x with _ | (_ | _)
+  · simp [hx] at hT
+  · have na := nvA _ hx
+    rcases hy : voidNull dm σ y with _ | (_ | _)
+    · simp [hx, hy] at hT
+    · have nb := nvB _ hy
+      simp only [hx, hy] at hT
+      split at hT
       · rename_i hv
-        obtain ⟨rfl, hcb⟩ := hv
         cases hT
-        have na : a1.nullVoid = false := by
-          cases hn : a1.nullVoid
-          · rfl
-          · obtain ⟨h1, -⟩ := NVOk.null nvA hn
-            rw [tA] at h1
-            cases h1
-            exact absurd rfl hab
-        have hcm : compatible ta .void = false := by
-          cases ta <;> simp_all [compatible]
-        have hta : (ta == CType.void) = false := by simpa using hab
+        have hcm : compatible ta tb = false := by
+          rcases hv with rfl | rfl
+          · cases tb <;> simp_all [compatible]
+          · cases ta <;> simp_all [compatible]
         refine ⟨_, _, rfl, ?_⟩
-        simp [na, nb, hcm, hfa, hta]
+        rcases hv with rfl | rfl
+        · simp [na, nb, hcm, hfb]
+        · have hta : (ta == CType.void) = false := by simpa using hab
+          simp [na, nb, hcm, hfa, hta]
       · cases hT
+    · have nb := nvB _ hy
+      simp only [hx, hy, Option.some.injEq] at hT
+      subst hT
+      exact ⟨_, _, rfl, by simp [na, nb]⟩
+  · have na := nvA _ hx
+    simp only [hx, Option.some.injEq] at hT
+    subst hT
+    exact ⟨_, _, rfl, by simp [na]⟩
 
 /-- An argument of a call: its value, converted as if by assignment to
 the type `t` of its parameter (§6.5.2.2p7). -/
@@ -2746,7 +2754,9 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         simp only [tA, tB, isFloat, isArith, Bool.or_false, Bool.false_and, Bool.false_eq_true,
           ↓reduceIte] at he
         obtain ⟨T, hT, rfl⟩ := Option.map_eq_some_iff.1 ht
-        obtain ⟨q, u, rfl, hsel⟩ := condPtr_sel nvA nvB tA tB wa.2 wb.2 hT
+        obtain ⟨q, u, rfl, hsel⟩ := condPtr_sel
+          (fun _ hn => nv_voidNull hs.sane ha1.ice h3 h4 nvA hn)
+          (fun _ hn => nv_voidNull hs.sane (ha1.keep ka').ice h5 h6 nvB hn) wa.2 wb.2 hT
         rw [hsel] at he
         simp only [StateT.bind, StateT.pure, bind, Except.bind, pure, Except.pure,
           Except.ok.injEq, Prod.mk.injEq] at he
@@ -2995,7 +3005,8 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           intro m w m' fp hw
           simp only [qrun, castRun, htn, qval_def] at hw
           simpa [hpe, hvt] using hw
-        simp only [t1, cval, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
+        simp only [t1, Elab.cval, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get,
+          pure,
           StateT.pure, Except.pure, Except.bind] at he
         have hcast : v = { e := .cast (.pointer q' t') (.int k) v1.e, t := .int k } → s' = s2 →
             QRes dm σ ctx env (.cast tn e) s v s' (.rv (.int k)) := by
@@ -3052,7 +3063,8 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         · simp only [Option.some.injEq] at ht
           subst ht
           rw [hvt] at t1 ev1
-          simp only [t1, isNullConst, NVOk.int nv t1, intConstOf, l1, f1, isInt, cval, bind, StateT.bind, get,
+          simp only [t1, isNullConst, NVOk.int nv t1, intConstOf, l1, f1, isInt, Elab.cval, bind,
+            StateT.bind, get,
             getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure, Except.bind,
             Bool.false_eq_true, ↓reduceIte, Bool.or_self, Bool.not_true] at he
           have hcast : v = { e := .cast (.int ka) (.pointer q u) v1.e, t := .pointer q u } →

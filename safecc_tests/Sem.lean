@@ -1844,9 +1844,24 @@ def σv : PEnv :=
 #guard qty dm σp (.cond (c 1) p (cast (tn ["long"] 1) p)) matches none
 #guard qty dm σp (.cond (c 1) p (c 1)) matches none
 -- a pointer to `void` beside a pointer to an object type that is a cast
--- may be the null pointer constant `(void *)0`, of the type of the other
--- operand (§6.5.15p6): not of the fragment
+-- of what is no integer constant expression: not of the fragment
 #guard qty dm σp (.cond (c 1) (cast (tn ["void"] 1) p) p) matches none
+-- a null pointer constant `(void *)0` takes the type of the other
+-- operand (§6.3.2.3p3, §6.5.15p6); `(void *)1` is a pointer to `void`
+#guard qty dm σp (.cond (c 1) (cast (tn ["void"] 1) (c 0)) p) matches
+  some (.rv (.pointer _ (.int .int)))
+#guard qty dm σp (.cond (c 1) p (.paren (cast (tn ["void"] 1) (bin .sub (c 1) (c 1))))) matches
+  some (.rv (.pointer _ (.int .int)))
+#guard qty dm σp (.cond (c 1) (cast (tn ["void"] 1) (c 1)) p) matches some (.rv (.pointer _ .void))
+#guard lunitOf "int main(void) { int x = 3; return *(x ? &x : (void *)0) - 3; }" == some ["main"]
+#guard lunitOf "int main(void) { int x = 3; return *(x ? (void *)(1 - 1) : &x) - 3; }"
+  == some ["main"]
+#guard coreRun "int main(void) { int x = 3; return *(x ? &x : ((void *)0)); }" == some 3
+#guard lunitOf "int main(void) { int x = 3; int *p = x ? &x : (void *)0; return p == 0; }"
+  == some ["main"]
+-- `(void *)1` is no null pointer constant: the result is a pointer to
+-- `void`, which is not dereferenced (§6.5.3.2p2)
+#guard lunitOf "int main(void) { int x = 3; return *(x ? &x : (void *)1); }" == none
 #guard qty dm σp (.cond (c 1) (cast (tn ["void"] 1) p) (cast (tn ["void"] 1) p))
   matches some (.rv (.pointer _ .void))
 #guard lunitOf "int main(void) { int x = 1; int y = 2; int *p; p = x ? &x : &y; return *p - 1; }"

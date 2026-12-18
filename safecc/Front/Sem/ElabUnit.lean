@@ -1235,13 +1235,18 @@ theorem nullConst_ret (σ : PEnv) (r : CType) (e : Ast.Expr) :
     nullConst dm { σ with ret := r } e = nullConst dm σ e :=
   nullConst_congr dm σ (σ' := { σ with ret := r }) (fun _ => rfl) rfl e
 
+theorem voidNull_ret (σ : PEnv) (r : CType) (e : Ast.Expr) :
+    voidNull dm { σ with ret := r } e = voidNull dm σ e :=
+  voidNull_congr dm σ (σ' := { σ with ret := r }) (fun _ => rfl) rfl e
+
 /-- The type of an expression does not depend on the return type of the
 function it is in (§6.5). -/
 theorem qty_ret (σ : PEnv) (r : CType) (e : Ast.Expr) : qty dm { σ with ret := r } e = qty dm σ e := by
   induction e using qty.induct (dm := dm) (σ := σ)
     (motive_2 := fun as ts => qtyArgs dm { σ with ret := r } as ts = qtyArgs dm σ as ts) <;>
     first
-    | (rw [qty, qty]; simp_all [castCl_ret, constFree_ret, nullConst_ret, callCl_ret]; done)
+    | (rw [qty, qty]; simp_all [castCl_ret, constFree_ret, nullConst_ret, callCl_ret,
+        voidNull_ret]; done)
     -- the comma operator, whose left operand is a void expression
     | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,
         vcallOk_callId, vcallOk_not, voidArg_not, qty_callId, castCl_ret, callCl_ret,

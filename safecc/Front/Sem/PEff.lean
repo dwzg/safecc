@@ -365,22 +365,53 @@ def condTy : CType → CType
   | .pointer .. => .int .int
   | t => t
 
+/-- Whether an operand of pointer type of a conditional operator is a
+null pointer constant of type `void *`: an integer constant expression
+with the value 0 (`iceVal`, §6.6p6) cast to `void *` (§6.3.2.3p3), in
+parentheses or not (§6.5.1p5). `some true` if it is; `some false` if it
+is not, for an expression that is not a cast to `void *` (`castE`), nor
+one of an integer constant expression of the fragment; and `none` for a
+cast to `void *` of another expression, which the fragment takes beside
+a pointer of another type only where it does not matter (`condPtr`). -/
+def voidNull : Ast.Expr → Option Bool
+  | .paren e => voidNull e
+  | .cast tn e =>
+    if ltyName σ.stags tn = some (.pointer {} .void) then
+      match iceVal dm σ e with
+      | some (_, x) => some (x == 0)
+      | none => none
+    else if (ltyName σ.stags tn).isSome then some false
+    else none
+  | _ => some false
+
+/-- Whether an operand is a null pointer constant of type `void *` does
+not depend on the objects in scope, only on the enumeration constants and
+the tags (`iceVal_congr`). -/
+theorem voidNull_congr {σ' : PEnv} (hid : ∀ x, enumOf (σ'.ids x) = enumOf (σ.ids x))
+    (hst : σ'.stags = σ.stags) (e : Ast.Expr) : voidNull dm σ' e = voidNull dm σ e := by
+  induction e using voidNull.induct (dm := dm) (σ := σ) <;>
+    simp_all [voidNull, iceVal_congr dm σ hid hst]
+
 /-- The type of a conditional operator whose second and third operands
 are pointers, to `ta` with the qualifiers `qa` and to `tb` with the
-qualifiers `qb` (§6.5.15p3, p6): a pointer to the type both point to,
-or, where one points to `void` and the other to an object type, a
-pointer to `void`, with the qualifiers of both (§6.5.15p6). `ca` and
-`cb` say whether the operands are casts: a null pointer constant
-`(void *)0` takes the type of the other operand (§6.5.15p6), so the
-fragment takes a pointer to `void` beside a pointer to an object type
-only where it is not a cast (`castE`). -/
-def condPtr (qa : Quals) (ta : CType) (qb : Quals) (tb : CType) (ca cb : Bool) :
+qualifiers `qb` (§6.5.15p3, p6): a pointer to the type both point to; if
+one operand is a null pointer constant of type `void *`, a pointer to
+the type the other points to; otherwise, where one points to `void` and
+the other to an object type, a pointer to `void`; each with the
+qualifiers of both (§6.5.15p6). `na` and `nb` say whether the operands
+are null pointer constants of type `void *` (`voidNull`); where that is
+not known, the fragment takes them beside a pointer to another type
+only if that one is such a constant. -/
+def condPtr (qa : Quals) (ta : CType) (qb : Quals) (tb : CType) (na nb : Option Bool) :
     Option CType :=
   let q : Quals := { const := qa.const || qb.const, volatile := qa.volatile || qb.volatile }
   if ta = tb then some (.pointer q ta)
-  else if ta = .void ∧ ca = false then some (.pointer q .void)
-  else if tb = .void ∧ cb = false then some (.pointer q .void)
-  else none
+  else match na, nb with
+    | some true, _ => some (.pointer q tb)
+    | some false, some true => some (.pointer q ta)
+    | some false, some false =>
+      if ta = .void ∨ tb = .void then some (.pointer q .void) else none
+    | _, _ => none
 
 /-- The classification of a cast to the type name `tn` of an operand of
 the classification `c` (§6.5.4p2, p3): of an integer or a pointer to an
@@ -537,7 +568,7 @@ def qty : Ast.Expr → Option Cl
       match condTy cc.vt, ca.vt, cb.vt with
       | .int _, .int ka, .int kb => some (.rv (.int (dm.commonKind ka kb)))
       | .int _, .pointer qa ta, .pointer qb tb =>
-        (condPtr qa ta qb tb (castE a) (castE b)).map Cl.rv
+        (condPtr qa ta qb tb (voidNull dm σ a) (voidNull dm σ b)).map Cl.rv
       | .int _, .pointer qa ta, .int _ =>
         if nullConst dm σ b then some (.rv (.pointer qa ta)) else none
       | .int _, .int _, .pointer qb tb =>

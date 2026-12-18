@@ -1160,6 +1160,12 @@ theorem vcallB_erase (f : String) (q : List CType → Bool) :
   | none => rfl
   | some d => cases d <;> rfl
 
+theorem voidNull_erase (e : Ast.Expr) : voidNull dm σ.erase e = voidNull dm σ e :=
+  voidNull_congr dm σ (σ' := σ.erase) (fun x => by
+    cases h : σ.ids x with
+    | none => simp [h]
+    | some d => cases d <;> simp [h, PDen.erase, enumOf]) rfl e
+
 /-- The types of expressions do not depend on where objects are
 (§6.5.1p2). -/
 theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
@@ -1167,7 +1173,7 @@ theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
     (motive_2 := fun as ts => qtyArgs dm σ.erase as ts = qtyArgs dm σ as ts) <;>
     first
     | (rw [qty, qty]; simp_all [castCl_erase, PDen.erase, constFree_erase, nullConst_erase,
-        callCl_erase, vcallB_erase]; done)
+        callCl_erase, vcallB_erase, voidNull_erase]; done)
     -- the comma operator, whose left operand is a void expression
     | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,
         vcallOk_not, voidArg_not, castCl_erase]; done)
