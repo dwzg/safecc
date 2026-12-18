@@ -1139,7 +1139,7 @@ theorem elabStore_ok (hs : PSane dm) (hc : ctx.dm = dm) {t : CType} {e : Ast.Exp
     simpa [qstore_qmap, SV.toInt_int] using hx
   · -- a null pointer constant (§6.3.2.3p3)
     rw [hvt] at t2 ev2
-    obtain ⟨rfl, ev3⟩ := QR.nullConvert hs hc (ha.keep k2) t2 l2 f2 nv ev2 h3
+    obtain ⟨rfl, ev3⟩ := QR.nullConvert hs hc (ha.keep k2) t2 l2 f2 (NVOk.int nv t2) ev2 h3
     refine ⟨k2, storeP_of ((QR.assign_ptr (σ := σ) hc hl ev3).mono
       fun m _ x m' fp hx => ⟨fp, ?_⟩)⟩
     simpa [qstore_qmap, pstore, SV.toPtr_ptr] using hx
@@ -1148,9 +1148,8 @@ theorem elabStore_ok (hs : PSane dm) (hc : ctx.dm = dm) {t : CType} {e : Ast.Exp
     rw [hok] at hvt
     rw [hvt] at t2 ev2
     simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at hot
-    simp only [convertTo, t2, nv, compatible_refl u hot.2, Bool.true_or, Bool.not_true,
-      Bool.and_not_self, Bool.or_self, Bool.false_eq_true, ↓reduceIte, beq_self_eq_true,
-      pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h3
+    rw [convertTo_self nv t2 hot.2] at h3
+    simp only [Except.ok.injEq, Prod.mk.injEq] at h3
     obtain ⟨rfl, rfl⟩ := h3
     exact ⟨k2, storeP_of (QR.assign_ptr (σ := σ) hc hl ev2)⟩
   · rename_i k tag k' tag'
@@ -2723,6 +2722,10 @@ theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : Str
       s' = { s3 with
         ids := bindIds s3.ids x (.var core ⟨T', (ptrDecl (t0, c0) ptrs).2, false⟩ false)
         blocks := addBlock s3.blocks core T' } := by
+    rcases lbaseP_cases hb with hb | ⟨-, hp, -, rfl⟩
+    rotate_left
+    · exact elabDecl_baseAuto (fun _ _ _ h1 => elabSpecs_voidC hp h1) hq hl hdd
+        (isFunc_ldirect rfl hdd) h
     rcases lbase_cases hb with ⟨ks, k, hp, hk, rfl⟩ | ⟨u, tag', k, core, hsu, htg, hk, rfl⟩
     · exact elabDecl_baseAuto (fun _ _ _ h1 => elabSpecs_prim hp hk h1) hq hl hdd
         (isFunc_ldirect rfl hdd) h
@@ -3500,7 +3503,7 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
           · -- a null pointer constant (§6.3.2.3p3)
             rw [hvt] at tv hr
             rw [hrt] at h3
-            obtain ⟨rfl, ev3⟩ := QR.nullConvert hs hc (ha.keep k1) tv lv1 fv1 nv hr h3
+            obtain ⟨rfl, ev3⟩ := QR.nullConvert hs hc (ha.keep k1) tv lv1 fv1 (NVOk.int nv tv) hr h3
             refine ⟨k1, agreeL_retv ?_⟩
             refine fun m hm w m' fp hw' => ?_
             obtain ⟨-, hsm, N, hN⟩ := ev3 m hm _ m' fp (qmap_of hw' rfl)
@@ -3512,9 +3515,8 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
             rw [hvt] at tv hr hw
             rw [hrt] at h3
             simp only [objTy, Bool.and_eq_true] at hw
-            simp only [convertTo, tv, nv, compatible_refl t hw.2, Bool.true_or, Bool.not_true,
-              Bool.and_not_self, Bool.or_self, Bool.false_eq_true, ↓reduceIte, beq_self_eq_true,
-              pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h3
+            rw [convertTo_self nv tv hw.2] at h3
+            simp only [Except.ok.injEq, Prod.mk.injEq] at h3
             obtain ⟨rfl, rfl⟩ := h3
             refine ⟨k1, agreeL_retv ?_⟩
             refine fun m hm w m' fp hw' => ?_

@@ -130,6 +130,27 @@ theorem elabSpecs_prim {n : Nat} {specs : List Ast.Spec} {s s' : Elab.St} {info 
     exact ⟨h.2.symm, h.1.symm⟩
   · intro x hx b s
     obtain ⟨k, rfl⟩ | rfl := primSpecs_mem hp hx <;> rfl
+
+/-- The declaration specifiers `void`, `const` or not, give `void`, and
+nothing else (§6.7.2p2, §6.7.3). -/
+theorem elabSpecs_voidC {n : Nat} {specs : List Ast.Spec} {s s' : Elab.St} {info : SpecInfo}
+    {c : Bool} (hp : primSpecs specs = some (["void"], c))
+    (h : elabSpecs n specs s = .ok (info, s')) :
+    s' = s ∧ info = { ty := { ty := .void, const := c } } := by
+  cases n with
+  | zero => rw [elabSpecs] at h; exact absurd h err_ok
+  | succ n =>
+  rw [elabSpecs] at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  rw [forIn_yield _ _ specStep] at h
+  · rw [specStep_fold specs _ _ _ hp] at h
+    have ht : (({} : PrimCount).add "void").type = .ok .void := rfl
+    have hz : (({} : PrimCount).add "void").total ≠ 0 := by decide
+    simp [ht, hz, pure, StateT.pure, Except.pure] at h
+    exact ⟨h.2.symm, h.1.symm⟩
+  · intro x hx b s
+    obtain ⟨k, rfl⟩ | rfl := primSpecs_mem hp hx <;> rfl
+
 /-- The type a pointer declarator with the qualifiers `q` makes of `t`
 (§6.7.6.1p1), as the elaborator has it. -/
 def ptrQ (t : QType) (q : List String) : QType :=
@@ -287,6 +308,53 @@ theorem lbase_cases {st : String → Option (CompositeKind × String)} {specs : 
     obtain ⟨rfl, rfl⟩ := h
     exact .inl ⟨ks, k, rfl, hk, rfl⟩
 
+theorem lbaseP_cases {st : String → Option (CompositeKind × String)} {specs : List Ast.Spec}
+    {ptrs : List (List String)} {t0 : CType} {c0 : Bool} (h : lbaseP st specs ptrs = some (t0, c0)) :
+    lbase st specs = some (t0, c0) ∨
+      (lbase st specs = none ∧ primSpecs specs = some (["void"], c0) ∧ ptrs ≠ [] ∧ t0 = .void) := by
+  unfold lbaseP at h
+  rcases hb : lbase st specs with _ | tc <;> simp only [hb] at h
+  · right
+    rcases hp : primSpecs specs with _ | ⟨ks, c⟩ <;> simp only [hp] at h
+    · cases h
+    split at h
+    · rename_i hv
+      obtain ⟨rfl, hne⟩ := hv
+      cases h
+      exact ⟨rfl, rfl, hne, rfl⟩
+    · cases h
+  · exact .inl h
+
+/-- The type of `lbaseP` does not depend on the pointer declarators,
+where it has one. -/
+theorem lbaseP_unique {st : String → Option (CompositeKind × String)} {specs : List Ast.Spec}
+    {p1 p2 : List (List String)} {a b : CType × Bool} (h1 : lbaseP st specs p1 = some a)
+    (h2 : lbaseP st specs p2 = some b) : a = b := by
+  obtain ⟨t1, c1⟩ := a
+  obtain ⟨t2, c2⟩ := b
+  rcases lbaseP_cases h1 with h1 | ⟨hn1, hp1, -, rfl⟩ <;>
+    rcases lbaseP_cases h2 with h2 | ⟨hn2, hp2, -, rfl⟩
+  · rw [h1] at h2; exact Option.some.inj h2
+  · rw [h1] at hn2; cases hn2
+  · rw [h2] at hn1; cases hn1
+  · rw [hp1] at hp2; cases hp2; rfl
+
+/-- The declaration specifiers of `lbaseP` give its type, and nothing
+else, where the tags in scope `st` name the same types in the elaborator
+(§6.7.2p2, §6.7.2.3p7, §6.7.3). -/
+theorem elabSpecs_lbaseP {st : String → Option (CompositeKind × String)} {specs : List Ast.Spec}
+    {ptrs : List (List String)} {t0 : CType} {c0 : Bool} {n : Nat} {s s' : Elab.St}
+    {info : SpecInfo} (hb : lbaseP st specs ptrs = some (t0, c0))
+    (hst : ∀ tg k c, st tg = some (k, c) →
+      s.tags.findSome? (·.lookup tg) = some { isEnum := false, kind := k, core := c })
+    (h : elabSpecs n specs s = .ok (info, s')) :
+    s' = s ∧ info = { ty := { ty := t0, const := c0 } } := by
+  rcases lbaseP_cases hb with hb | ⟨-, hp, -, rfl⟩
+  · rcases lbase_cases hb with ⟨ks, k, hp, hk, rfl⟩ | ⟨u, tag, k, core, hsu, htg, hk, rfl⟩
+    · exact elabSpecs_prim hp hk h
+    · exact elabSpecs_su hsu (hst _ _ _ htg) rfl hk h
+  · exact elabSpecs_voidC hp h
+
 /-! ## Type names -/
 
 /-- An abstract declarator of pointer declarators whose qualifiers are
@@ -329,17 +397,14 @@ theorem elabTypeName_ltyName {st : String → Option (CompositeKind × String)} 
   cases d
   all_goals first | (simp [ltyName] at ht; done) | skip
   simp only [ltyName] at ht
-  rcases hb : lbase st specs with _ | ⟨t0, c0⟩ <;> simp only [hb] at ht
+  rcases hb : lbaseP st specs ptrs with _ | ⟨t0, c0⟩ <;> simp only [hb] at ht
   · cases ht
   by_cases hq : ptrs.all (·.all (· == "const")) = true
   · simp only [hq, ↓reduceIte, Option.some.injEq] at ht
     subst ht
     have hs : ∀ n info s1, elabSpecs n specs s = .ok (info, s1) →
-        s1 = s ∧ info = { ty := { ty := t0, const := c0 } } := by
-      intro n info s1 h1
-      rcases lbase_cases hb with ⟨ks, k, hp, hk, rfl⟩ | ⟨u, tag, k, core, hsu, htg, hk, rfl⟩
-      · exact elabSpecs_prim hp hk h1
-      · exact elabSpecs_su hsu (hst _ _ _ htg) rfl hk h1
+        s1 = s ∧ info = { ty := { ty := t0, const := c0 } } :=
+      fun _ _ _ h1 => elabSpecs_lbaseP hb hst h1
     cases n with
     | zero => rw [elabTypeName] at h; exact absurd h err_ok
     | succ n =>

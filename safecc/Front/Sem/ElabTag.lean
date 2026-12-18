@@ -378,8 +378,8 @@ theorem sizeAlign_ext {dm : DataModel} {E E' : TypeEnv} (hx : TExt E E') :
 theorem objTy_ext {E E' : TypeEnv} (hx : TExt E E') : ∀ t, objTy E t = true → objTy E' t = true
   | .int _, h => h
   | .pointer q t, h => by
-    simp only [objTy, Bool.and_eq_true] at h ⊢
-    exact ⟨h.1, objTy_ext hx t h.2⟩
+    simp only [objTy, Bool.and_eq_true, Bool.or_eq_true] at h ⊢
+    exact ⟨h.1, h.2.imp id (objTy_ext hx t)⟩
   | .array t n, h => by
     simp only [objTy, Bool.and_eq_true] at h ⊢
     exact ⟨h.1, objTy_ext hx t h.2⟩

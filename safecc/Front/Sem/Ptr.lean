@@ -96,12 +96,15 @@ def StructLayout (dm : DataModel) (E : TypeEnv) (ci : CompositeInfo) : Prop :=
     a.2 + (sizeAlign dm E a.1.ty).elim 0 (·.1) ≤ b.2
 
 /-- The object types of the fragment, for the structure and union types
-`E`: integer types, pointers to them that are not `volatile`, arrays of
-a known positive length of them, and complete structure and union types
-(§6.2.5p20). -/
+`E`: integer types, pointers to them or to `void` that are not
+`volatile` (§6.2.5p19, p28), arrays of a known positive length of them,
+and complete structure and union types (§6.2.5p20). `void` itself is
+not one: it is an incomplete type that cannot be completed (§6.2.5p19),
+so that no object has it, and a pointer to it can be neither
+dereferenced to an lvalue (§6.5.3.2p4) nor added to (§6.5.6p2). -/
 def objTy (E : TypeEnv) : CType → Bool
   | .int _ => true
-  | .pointer q t => !q.volatile && objTy E t
+  | .pointer q t => !q.volatile && (t == .void || objTy E t)
   | .array t n => n != 0 && objTy E t
   | .composite k tag => (E.find? k tag).isSome
   | _ => false
@@ -144,7 +147,9 @@ def pdKind : IntKind := Front.ptrKind dm
 
 /-- The classification of an expression of the fragment, or `none` for
 an expression outside it. The integer operators are those of the first
-fragment (`ty`), on operands whose values are integers. -/
+fragment (`ty`), on operands whose values are integers. A pointer is
+moved by an integer, and two pointers are subtracted, only where they
+point to an object type of the fragment, not to `void` (§6.5.6p2, p3). -/
 def pty : Ast.Expr → Option Cl
   | .const (.int v k) => if dm.inRange k v then some (.rv (.int k)) else none
   | .const (.char v k) => if dm.inRange k v then some (.rv (.int k)) else none
@@ -191,11 +196,17 @@ def pty : Ast.Expr → Option Cl
           some (.rv (.int (dm.commonKind ka kb)))
         | .lt | .gt | .le | .ge | .eq | .ne | .land | .lor => some (.rv (.int .int))
       | .pointer q t, .int _ =>
-        if op = .add ∨ op = .sub then some (.rv (.pointer q t)) else none
-      | .int _, .pointer q t => if op = .add then some (.rv (.pointer q t)) else none
+        if op = .add ∨ op = .sub then
+          if objTy σ.tags t then some (.rv (.pointer q t)) else none
+        else none
+      | .int _, .pointer q t =>
+        if op = .add then
+          if objTy σ.tags t then some (.rv (.pointer q t)) else none
+        else none
       | .pointer _ ta, .pointer _ tb =>
         if ta ≠ tb then none
-        else if op = .sub then some (.rv (.int (pdKind dm)))
+        else if op = .sub then
+          if objTy σ.tags ta then some (.rv (.int (pdKind dm))) else none
         else if (cmpOf op).isSome then some (.rv (.int .int))
         else none
       | _, _ => none

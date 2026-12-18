@@ -1034,9 +1034,15 @@ theorem suSpecs_mem' : ∀ (ss : List Ast.Spec) (r : Bool × String × Bool), su
 /-- The specifiers of a declaration of the fragment are type specifiers
 and `const`. -/
 theorem lbase_mem {st : String → Option (CompositeKind × String)} {specs : List Ast.Spec}
-    {r : CType × Bool} {x : Ast.Spec} (h : lbase st specs = some r) (hx : x ∈ specs) :
+    {ptrs : List (List String)} {r : CType × Bool} {x : Ast.Spec} (h : lbaseP st specs ptrs = some r)
+    (hx : x ∈ specs) :
     (∃ k, x = .prim k) ∨ x = .qual "const" ∨ ∃ u tag, x = .suRef u tag := by
   rcases r with ⟨t0, c0⟩
+  rcases lbaseP_cases h with h | ⟨-, hp, -, -⟩
+  rotate_left
+  · rcases primSpecs_mem hp hx with h | h
+    · exact .inl h
+    · exact .inr (.inl h)
   rcases lbase_cases h with ⟨ks, k, hp, -, -⟩ | ⟨u, tag, k, core, hs, -, -, -⟩
   · rcases primSpecs_mem hp hx with h | h
     · exact .inl h
@@ -1048,13 +1054,13 @@ theorem lbase_mem {st : String → Option (CompositeKind × String)} {specs : Li
 theorem ldecl_some {st : String → Option (CompositeKind × String)} {d : Ast.Decl} {x : String}
     {t : CType} {c : Bool} {i : Option Ast.Init}
     (h : ldecl st d = some (x, t, c, i)) : ∃ specs ptrs dd t0 c0 i0,
-    d = .decl specs [⟨.mk ptrs dd, i0⟩] ∧ i = i0.map (unbraceAt t) ∧ lbase st specs = some (t0, c0) ∧
+    d = .decl specs [⟨.mk ptrs dd, i0⟩] ∧ i = i0.map (unbraceAt t) ∧ lbaseP st specs ptrs = some (t0, c0) ∧
       ptrs.all (·.all (· == "const")) = true ∧
       ldirect (ptrDecl (t0, c0) ptrs).1 dd = some (x, t) ∧ (ptrDecl (t0, c0) ptrs).2 = c := by
   unfold ldecl at h
   split at h
   · rename_i specs ptrs dd i'
-    rcases hp : lbase st specs with _ | ⟨t0, c0⟩ <;> simp only [hp] at h
+    rcases hp : lbaseP st specs ptrs with _ | ⟨t0, c0⟩ <;> simp only [hp] at h
     · cases h
     split at h
     · rename_i hq
@@ -1084,6 +1090,10 @@ theorem elabDecl_obj {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env}
   cases i0 with
   | some _ => cases hi
   | none =>
+    rcases lbaseP_cases hb with hb | ⟨-, hp, -, rfl⟩
+    rotate_left
+    · exact elabDecl_base (fun _ _ _ h1 => elabSpecs_voidC hp h1) hq hl
+        hdd (by rw [ha.tenv]; exact hot) (by rw [ha.tenv]; exact ha.noRun) h
     rcases lbase_cases hb with ⟨ks, k, hp, hk, rfl⟩ | ⟨u, tag, k, core, hsu, htg, hk, rfl⟩
     · exact elabDecl_prim hp hk hq hl hdd (fun e he => by subst he; simp [objTy] at hot) h
     · exact elabDecl_base (fun _ _ _ h1 => elabSpecs_su hsu (ha.stag _ _ _ htg) rfl hk h1) hq hl
@@ -1123,10 +1133,7 @@ theorem elabDecl_init {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env
         · exact .inl ⟨ht, by rw [← unbraceAt_scalar ht]; exact hi.symm⟩
         · refine .inr ⟨⟨k, tag, ht⟩, ?_⟩
           rw [ht] at hi; exact hi.symm
-      rcases lbase_cases hb with ⟨ks, k, hp, hk, rfl⟩ | ⟨u, tag, k, core, hsu, htg, hk, rfl⟩
-      · exact elabDecl_baseI (fun _ _ _ h1 => elabSpecs_prim hp hk h1) hq hl hx h
-      · exact elabDecl_baseI (fun _ _ _ h1 => elabSpecs_su hsu (ha.stag _ _ _ htg) rfl hk h1)
-          hq hl hx h
+      exact elabDecl_baseI (fun _ _ _ h1 => elabSpecs_lbaseP hb ha.stag h1) hq hl hx h
   · rcases ht with ht | ⟨_, _, ht⟩
     · simp [scalarTy] at ht
     · cases ht
