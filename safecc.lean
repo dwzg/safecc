@@ -167,6 +167,7 @@ import safecc.Front.Sem.ElabTag
 import safecc.Front.Sem.ElabFun
 import safecc.Front.Sem.ElabFunDef
 import safecc.Front.Sem.ElabProto
+import safecc.Front.Sem.ElabObjDecl
 import safecc.Front.Sem.ElabUnit
 import safecc.Front.Sem.ElabStart
 import safecc.Front.Sem.ElabStatic

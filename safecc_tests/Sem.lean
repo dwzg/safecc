@@ -1045,9 +1045,10 @@ def lobjsOf (src : String) : Option (List (String × Bool)) :=
 -- an assignment to a `const` object is not (§6.5.16p2, §6.3.2.1p1)
 #guard lobjsOf "const int c = 1; int main(void) { c = 2; return c; }" == none
 #guard lobjsOf "const int t[2] = {1, 2}; int main(void) { t[0] = 2; return 0; }" == none
--- a redeclaration of an object, even a tentative definition (§6.9.2p2), is outside it
-#guard lobjsOf "int x; int x = 1; int main(void) { return x - 1; }" == none
-#guard lobjsOf "int x = 1; int x; int main(void) { return x - 1; }" == none
+-- declarations of an object again (§6.2.2p2, §6.9.2p2): one object, with
+-- the initializer of the one declaration that has one
+#guard lobjsOf "int x; int x = 1; int main(void) { return x - 1; }" == some [("x", true)]
+#guard lobjsOf "int x = 1; int x; int main(void) { return x - 1; }" == some [("x", true)]
 -- an object and a function of the same identifier (§6.7p3)
 #guard lobjsOf "int f; int f(void) { return 0; } int main(void) { return 0; }" == none
 
@@ -1914,8 +1915,8 @@ def lobjTys (src : String) : Option (List (String × CType)) :=
 #guard coreRun "int x; int *a[] = {&x, &x}; int main(void) { *a[1] = 2; return x - 2; }"
   == some 0
 -- without an initializer, a tentative definition, completed only at the
--- end of the unit (§6.9.2p2), is not of the fragment
-#guard lobjsOf "int a[]; int main(void) { return 0; }" == none
+-- end of the unit (§6.9.2p2), to one element
+#guard lobjsOf "int a[]; int main(void) { return 0; }" == some [("a", false)]
 
 -- pointers to `void` as parameters and return types of functions
 -- (§6.7.6.3, §6.9.1p3), converted implicitly by `return` (§6.8.6.4p3)
@@ -2482,5 +2483,63 @@ def bunseq (e : Ast.Expr) : Bool :=
 #guard (qty dm (σB false) (setB (mem g' "a") (c 1))).isNone
 #guard (qty dm (σB) (setB (arw pg' "a") (c 1))).isNone
 #guard (qty dm (σB) (.assign "+=" (mem g' "a") (c 1))).isNone
+/-! ## Objects declared more than once at file scope (§6.2.2p2, §6.9.2) -/
+
+/-- The types of the objects `lunit` reads from a source text. -/
+def ltysOf (src : String) : Option (List CType) :=
+  (lunitIn (fun _ => default) src).map (·.2.map (·.ty))
+
+-- tentative definitions and a definition: one object, defined by it (§6.9.2p2)
+#guard lobjsOf "int x; int x = 3; int x; int main(void) { return x - 3; }" == some [("x", true)]
+#guard coreRun "int x; int x = 3; int x; int main(void) { return x - 3; }" == some 0
+-- only tentative definitions: as if with the initializer 0 (§6.9.2p2)
+#guard lobjsOf "int x; int x; int main(void) { return x; }" == some [("x", false)]
+-- `extern`, then the definition (§6.2.2p4, §6.9.2p1)
+#guard lobjsOf "extern int y; int y = 2; int main(void) { return y - 2; }" == some [("y", true)]
+#guard coreRun "extern int y; int y = 2; int main(void) { return y - 2; }" == some 0
+#guard lobjsOf "int y = 2; extern int y; int main(void) { return y - 2; }" == some [("y", true)]
+#guard lobjsOf "extern int y; int y; int main(void) { return y; }" == some [("y", false)]
+-- a function before the definition sees the declaration with `extern`
+#guard lobjsOf "extern int y; int f(void) { return y; } int y = 2; int main(void) { return f() - 2; }"
+  == some [("y", true)]
+#guard coreRun "extern int y; int f(void) { return y; } int y = 2; int main(void) { return f() - 2; }"
+  == some 0
+-- the composite type (§6.2.7p3): the array of known size
+#guard ltysOf "int a[]; int a[3]; int main(void) { return a[2]; }" == some [.array (.int .int) 3]
+#guard coreRun "int a[]; int a[3]; int main(void) { a[2] = 4; return a[2]; }" == some 4
+#guard ltysOf "int a[3]; int a[]; int main(void) { return a[2]; }" == some [.array (.int .int) 3]
+#guard ltysOf "int a[]; int a[] = {1, 2}; int main(void) { return a[1] - 2; }"
+  == some [.array (.int .int) 2]
+#guard ltysOf "int a[] = {1, 2}; extern int a[]; int main(void) { return a[1] - 2; }"
+  == some [.array (.int .int) 2]
+#guard coreRun "int a[]; int a[] = {1, 2}; int main(void) { return a[1] - 2; }" == some 0
+-- an array of unknown size only tentatively defined has one element (§6.9.2p2, EXAMPLE 2 of
+-- §6.9.2p5)
+#guard ltysOf "int a[]; int main(void) { return 0; }" == some [.array (.int .int) 1]
+#guard coreRun "int a[]; int main(void) { a[0] = 5; return a[0]; }" == some 5
+-- before the end of the unit its type is incomplete (§6.2.5p22), which
+-- expressions of the fragment do not use
+#guard ltysOf "int a[]; int main(void) { return a[0]; }" == none
+-- an object declared with `extern` only is not defined by the unit: outside it
+#guard lobjsOf "extern int z; int main(void) { return 0; }" == none
+#guard lobjsOf "extern int z; int main(void) { return z; }" == none
+#guard coreRun "extern int z; int main(void) { return z; }" == none
+-- incompatible types (§6.7p4, §6.2.7p1), qualifications (§6.7.3p10), two
+-- definitions (§6.9p5), an object and a function (§6.7p3)
+#guard lobjsOf "int x; long x; int main(void) { return 0; }" == none
+#guard lobjsOf "int x; const int x; int main(void) { return 0; }" == none
+#guard lobjsOf "int a[2]; int a[3]; int main(void) { return 0; }" == none
+#guard lobjsOf "int x = 1; int x = 1; int main(void) { return 0; }" == none
+#guard lobjsOf "int f(void); int f; int main(void) { return 0; }" == none
+#guard lobjsOf "int x; int x(void); int main(void) { return 0; }" == none
+-- the object is in scope in the initializer of its definition (§6.2.1p7),
+-- and in the declarations after one
+#guard lobjsOf "int x; int *p = &x; int x = 1; int main(void) { return *p - 1; }"
+  == some [("x", true), ("p", true)]
+#guard coreRun "int x; int *p = &x; int x = 1; int main(void) { return *p - 1; }" == some 0
+#guard lobjsOf "int a[2]; int *p = a; int a[] = {1, 2}; int main(void) { return *p - 1; }"
+  == some [("a", true), ("p", true)]
+#guard coreRun "int a[2]; int *p = a; int a[] = {1, 2}; int main(void) { return *p - 1; }"
+  == some 0
 
 end SemTests
