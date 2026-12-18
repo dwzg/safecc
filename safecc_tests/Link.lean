@@ -169,8 +169,8 @@ def hdr : String :=
               "int geto(struct o *p) { return p->secret; }"] = "exit 737"
 -- the compatible types of the two units are one type of the core program
 #guard tags [hdr ++ "int main(void) { return 0; }", hdr ++ "struct o { int secret; };"]
-  = ["a", "b", ".anon", "o__1"]
-#guard tags [hdr ++ "int main(void) { return 0; }"] = ["a", "b", ".anon"]
+  = ["a", "b", ".anon.b0", "o__1"]
+#guard tags [hdr ++ "int main(void) { return 0; }"] = ["a", "b", ".anon.b0"]
 -- types with the tag and other members are two types
 #guard tags ["struct p { int x; }; int main(void) { struct p v = { 1 }; return v.x; }",
              "struct p { long x; }; long g(void) { struct p v = { 2 }; return v.x; }"] = ["p", "p__1"]

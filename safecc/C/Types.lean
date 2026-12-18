@@ -55,6 +55,16 @@ inductive CType where
   | composite (kind : CompositeKind) (tag : String)
   deriving Inhabited
 
+/-- The tag of a structure or union type as the source names it: the core
+tag without the suffix `.b<n>` the front end adds to the tags of types
+declared in block scope or without a tag. -/
+def sourceTag (tag : String) : String :=
+  match tag.splitOn ".b" with
+  | [] | [_] => tag
+  | parts =>
+    let last := parts.getLast!
+    if !last.isEmpty && last.all Char.isDigit then ".b".intercalate parts.dropLast else tag
+
 mutual
 /-- Render a type in a C-like notation, for diagnostics. (Structurally
 recursive; the derived `Repr` for nested inductives would be a `partial
@@ -74,8 +84,8 @@ def CType.render : CType → String
     -- type of a function without a prototype (§6.7.6.3p14)
     r.render ++ "(" ++ CType.renderList ps ++
       (if v then (if ps.isEmpty then "" else ", ...") else "") ++ ")"
-  | .composite .struct tag => "struct " ++ tag
-  | .composite .union tag => "union " ++ tag
+  | .composite .struct tag => "struct " ++ sourceTag tag
+  | .composite .union tag => "union " ++ sourceTag tag
 
 /-- Render a comma-separated list of types. -/
 def CType.renderList : List CType → String
