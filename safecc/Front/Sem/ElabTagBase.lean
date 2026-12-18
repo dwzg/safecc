@@ -707,10 +707,10 @@ theorem elabStruct_ok (n : Nat) (u : Bool) (tag : String) (members : List Ast.St
 
 /-- The declaration specifiers of a definition of a structure or union
 type give the type the definition gives (§6.7.2.1, §6.7.2.3p6). -/
-theorem elabSpecs_def {n : Nat} {u : Bool} {tag : String} {members : List Ast.StructDecl}
+theorem elabSpecs_def {n : Nat} {u : Bool} {tag : Option String} {members : List Ast.StructDecl}
     {s s' s2 : Elab.St} {info : SpecInfo} {k : CompositeKind} {c : String}
-    (hs : elabStruct n u (some tag) members s = .ok (.composite k c, s2))
-    (h : elabSpecs (n + 1) [.su u (some tag) members] s = .ok (info, s')) :
+    (hs : elabStruct n u tag members s = .ok (.composite k c, s2))
+    (h : elabSpecs (n + 1) [.su u tag members] s = .ok (info, s')) :
     s' = s2 ∧ info = { ty := { ty := .composite k c } } := by
   rw [elabSpecs] at h
   simp only [bind, List.forIn_cons, List.forIn_nil, Option.isSome_none, Bool.false_eq_true,
@@ -962,10 +962,10 @@ theorem lookup_append' {α β : Type} [BEq α] (a : α) :
 
 /-- The declaration specifiers of a definition of a structure or union
 type elaborate its definition (§6.7.2.1). -/
-theorem elabSpecs_su_ok {n : Nat} {u : Bool} {tag : String} {members : List Ast.StructDecl}
+theorem elabSpecs_su_ok {n : Nat} {u : Bool} {tag : Option String} {members : List Ast.StructDecl}
     {s s' : Elab.St} {info : SpecInfo}
-    (h : elabSpecs (n + 1) [.su u (some tag) members] s = .ok (info, s')) :
-    ∃ t s2, elabStruct n u (some tag) members s = .ok (t, s2) := by
+    (h : elabSpecs (n + 1) [.su u tag members] s = .ok (info, s')) :
+    ∃ t s2, elabStruct n u tag members s = .ok (t, s2) := by
   rw [elabSpecs] at h
   simp only [bind, List.forIn_cons, List.forIn_nil, Option.isSome_none, Bool.false_eq_true,
     ↓reduceIte] at h
@@ -1006,10 +1006,13 @@ theorem PEnv.defineTag_ext {σ σ1 : PEnv} {k : CompositeKind} {c : String}
 @[simp] theorem PEnv.fwdTag_tags (σ : PEnv) (k : CompositeKind) (x : String) :
     (σ.fwdTag k x).tags = σ.tags := by unfold PEnv.fwdTag; split <;> rfl
 
-theorem PEnv.defBlock_some {σ σ1 : PEnv} {k : CompositeKind} {x : String}
+@[simp] theorem PEnv.declTag_tags (σ : PEnv) (k : CompositeKind) (o : Option String) :
+    (σ.declTag k o).tags = σ.tags := by cases o <;> simp [PEnv.declTag, PEnv.freshTag]
+
+theorem PEnv.defBlock_some {σ σ1 : PEnv} {k : CompositeKind} {x : Option String}
     {members : List Ast.StructDecl} (h : σ.defBlock dm k x members = some σ1) :
-    ∃ ms c, members.mapM (lmember (σ.fwdTag k x).stags) = some ms ∧
-      (σ.fwdTag k x).stags x = some (k, c) ∧ (σ.fwdTag k x).defineTag dm k c ms = some σ1 := by
+    ∃ ms c, members.mapM (lmember (σ.declTag k x).stags) = some ms ∧
+      (σ.declTag k x).stags (tagOf x) = some (k, c) ∧ (σ.declTag k x).defineTag dm k c ms = some σ1 := by
   unfold PEnv.defBlock at h
   split at h
   · rename_i ms k' c hm hs
@@ -1020,7 +1023,7 @@ theorem PEnv.defBlock_some {σ σ1 : PEnv} {k : CompositeKind} {x : String}
     · cases h
   · cases h
 
-theorem PEnv.defBlock_ext {σ σ1 : PEnv} {k : CompositeKind} {x : String}
+theorem PEnv.defBlock_ext {σ σ1 : PEnv} {k : CompositeKind} {x : Option String}
     {members : List Ast.StructDecl} (h : σ.defBlock dm k x members = some σ1) :
     TExt σ.tags σ1.tags := by
   obtain ⟨ms, c, -, -, hd⟩ := PEnv.defBlock_some h
@@ -1036,9 +1039,11 @@ theorem ltagItem_ext {σ σ1 : PEnv} {d : Ast.Decl} {o : Option (String × CType
     simpa using TExt.refl σ.tags
   · split at h
     · rename_i hd
-      simp only [Option.some.injEq, Prod.mk.injEq] at h
-      obtain ⟨rfl, -⟩ := h
-      exact PEnv.defBlock_ext hd
+      split at h
+      · simp only [Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, -⟩ := h
+        exact PEnv.defBlock_ext hd
+      · cases h
     · rename_i hd _
       obtain ⟨r, -, h⟩ := Option.map_eq_some_iff.1 h
       simp only [Prod.mk.injEq] at h

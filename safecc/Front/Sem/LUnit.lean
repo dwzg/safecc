@@ -64,13 +64,57 @@ theorem defTag_ids {σ σ1 : PEnv} {k : CompositeKind} {tag : String}
   obtain ⟨_, _, _, _, _, _, E, _, _, rfl⟩ := defTag_some h
   exact ⟨rfl, rfl, rfl⟩
 
+/-- A definition of a structure or union type without a tag at file
+scope (`PEnv.defAnon`). -/
+theorem defAnon_some {σ σ1 : PEnv} {k : CompositeKind} {ms : List LMem}
+    (h : σ.defAnon dm k ms = some σ1) :
+    implTag (Elab.blockTag Elab.anonTag σ.ntag) = false ∧
+    (∀ m ∈ ms, lmemOk dm σ.tags m = true) ∧ (ms.filterMap LMem.name?).Nodup ∧
+    ∃ p E, lpack dm σ.tags (k == .union) {} ms = some p ∧
+      TypeEnv.define dm σ.tags
+          { kind := k, tag := Elab.blockTag Elab.anonTag σ.ntag, members := p.final,
+            align := p.align } = some E ∧
+      σ1 = { σ with
+        tags := E
+        stags := fun y =>
+          if y = Elab.anonTag then some (k, Elab.blockTag Elab.anonTag σ.ntag) else σ.stags y
+        ntag := σ.ntag + 1
+        cq := fun k' tg f =>
+          if k' = k ∧ tg = Elab.blockTag Elab.anonTag σ.ntag then
+            (((plainsOf ms).lookup f).map (·.2)).getD false
+          else σ.cq k' tg f
+        bits := if p.bfs.isEmpty then σ.bits
+          else ((k, Elab.blockTag Elab.anonTag σ.ntag), p.bfs) :: σ.bits } := by
+  unfold PEnv.defAnon at h
+  split at h
+  · rename_i hc
+    simp only [Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hc
+    split at h
+    · rename_i p hp
+      obtain ⟨E, hE, rfl⟩ := Option.map_eq_some_iff.1 h
+      exact ⟨hc.1.1, hc.1.2, hc.2, p, E, hp, hE, rfl⟩
+    · cases h
+  · cases h
+
+/-- A definition of a structure or union type at file scope declares no
+identifier (§6.7.2.3p6). -/
+theorem defTagO_ids {σ σ1 : PEnv} {k : CompositeKind} {tag : Option String}
+    {ms : List LMem} (h : σ.defTagO dm k tag ms = some σ1) :
+    σ1.ids = σ.ids ∧ σ1.ret = σ.ret ∧ σ1.call = σ.call := by
+  cases tag with
+  | some tag => exact defTag_ids h
+  | none =>
+    obtain ⟨_, _, _, _, E, _, _, rfl⟩ := defAnon_some h
+    exact ⟨rfl, rfl, rfl⟩
+
 theorem ltagDecl_some {σ σ1 : PEnv} {dcl : Ast.Decl}
     {r : Option (String × CType × Bool × Option Ast.Init)} (h : ltagDecl dm σ dcl = some (σ1, r)) :
-    ∃ u tag members ms ds, dcl = .decl [.su u (some tag) members] ds ∧
-      members.mapM (lfield σ.stags) = some ms ∧
-      σ.defTag dm (if u then .union else .struct) tag ms = some σ1 ∧
-      ((ds = [] ∧ r = none) ∨
-        (ds ≠ [] ∧ ∃ r', r = some r' ∧ ldecl dm σ1.stags (.decl [.suRef u tag] ds) = some r')) := by
+    ∃ u tag members ms ds, dcl = .decl [.su u tag members] ds ∧
+      members.mapM (lfield (lscopeIn σ.stags tag)) = some ms ∧
+      σ.defTagO dm (if u then .union else .struct) tag ms = some σ1 ∧
+      ((ds = [] ∧ tag.isSome = true ∧ r = none) ∨
+        (ds ≠ [] ∧ ∃ r', r = some r' ∧
+          ldecl dm σ1.stags (.decl [.suRef u (tagOf tag)] ds) = some r')) := by
   unfold ltagDecl at h
   split at h
   · rename_i specs ds
@@ -85,9 +129,12 @@ theorem ltagDecl_some {σ σ1 : PEnv} {dcl : Ast.Decl}
         refine ⟨u', tag', members, ms', ds, rfl, hm, ?_⟩
         split at h
         · rename_i σ2 h2
-          simp only [Option.some.injEq, Prod.mk.injEq] at h
-          obtain ⟨rfl, rfl⟩ := h
-          exact ⟨h2, .inl ⟨rfl, rfl⟩⟩
+          split at h
+          · rename_i ht
+            simp only [Option.some.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl⟩ := h
+            exact ⟨h2, .inl ⟨rfl, ht, rfl⟩⟩
+          · cases h
         · rename_i dsx σ2 h2 hne
           obtain ⟨r', h3, h4⟩ := Option.map_eq_some_iff.1 h
           simp only [Prod.mk.injEq] at h4
@@ -102,7 +149,7 @@ theorem ltagDecl_ids {σ σ1 : PEnv} {dcl : Ast.Decl}
     {r : Option (String × CType × Bool × Option Ast.Init)} (h : ltagDecl dm σ dcl = some (σ1, r)) :
     σ1.ids = σ.ids ∧ σ1.ret = σ.ret ∧ σ1.call = σ.call := by
   obtain ⟨u, tag, members, ms, ds, _, _, h2, _⟩ := ltagDecl_some h
-  exact defTag_ids h2
+  exact defTagO_ids h2
 
 /-! ## Types of objects declared more than once -/
 

@@ -1205,13 +1205,13 @@ theorem LCatchI.map {σ σ1 : PEnv} {ps : List Pointer} {I J : List Ast.BlockIte
 end
 
 section
-variable {u : Bool} {x : String} {members : List Ast.StructDecl} {ds : List Ast.InitDeclarator}
+variable {u : Bool} {x : Option String} {members : List Ast.StructDecl} {ds : List Ast.InitDeclarator}
   {σ1 : PEnv} (hd : σ.defBlock dm (if u then .union else .struct) x members = some σ1)
 include hd
 
 theorem LItems.tagDef' {ps : List Pointer} {m : Mem} {l : Nat} {rest : List Ast.BlockItem} {t : Option Tgt} {r : LRes}
-    (h0 : LItems dm σ ps m (.decl l (.decl [.su u (some x) members] ds) :: rest) t r) :
-    LItems dm σ1 ps m (.decl l (.decl [.suRef u x] ds) :: rest) t r := by
+    (h0 : LItems dm σ ps m (.decl l (.decl [.su u x members] ds) :: rest) t r) :
+    LItems dm σ1 ps m (.decl l (.decl [.suRef u (tagOf x)] ds) :: rest) t r := by
   cases h0 with
   | tagDef hd' h1 => rw [hd] at hd'; cases hd'; exact h1
   | decl hd _ _ | declErr hd _ | declI hd _ _ | declIErr hd _ | declL hd _ =>
@@ -1222,8 +1222,8 @@ theorem LItems.tagDef' {ps : List Pointer} {m : Mem} {l : Nat} {rest : List Ast.
 the declaration of `ds` with the type by its tag, with the identifiers
 after the definition. -/
 theorem agreeL_items_tagDef {k : IntKind} {cr : Stmt} {l : Nat} {rest : List Ast.BlockItem}
-    (h : AgreeLI dm σ1 ps k ctx env cr (.decl l (.decl [.suRef u x] ds) :: rest)) :
-    AgreeLI dm σ ps k ctx env cr (.decl l (.decl [.su u (some x) members] ds) :: rest) :=
+    (h : AgreeLI dm σ1 ps k ctx env cr (.decl l (.decl [.suRef u (tagOf x)] ds) :: rest)) :
+    AgreeLI dm σ ps k ctx env cr (.decl l (.decl [.su u x members] ds) :: rest) :=
   ⟨fun m t r hm hr hk hf => h.fwd m t r hm (LItemsRun.map (LItems.tagDef' hd) (fun _ => rfl) hr) hk hf,
     fun t hk => by rw [h.lab t hk]; rfl, h.caseIn⟩
 
@@ -3299,21 +3299,33 @@ theorem elabDecl_fwd {u : Bool} {x : String} {s s' : Elab.St} {out : List Stmt}
     exact ⟨rfl, .inr ⟨rfl, rfl⟩⟩
 
 /-- A declaration in a block that defines a structure or union type
-(§6.7.2.1): its declaration specifiers, then its declarators. -/
-theorem elabDecl_suDef {u : Bool} {x : String} {members : List Ast.StructDecl}
+(§6.7.2.1), with a tag or with a declarator (§6.7p2): its declaration
+specifiers, then its declarators. -/
+theorem elabDecl_suDef {u : Bool} {x : Option String} {members : List Ast.StructDecl}
     {ds : List Ast.InitDeclarator} {s s' : Elab.St} {out : List Stmt} (hl : 2 ≤ s.ids.length)
-    (h : elabDecl (.decl [.su u (some x) members] ds) s = .ok (out, s')) :
-    ∃ info s1, elabSpecs fuel [.su u (some x) members] s = .ok (info, s1) ∧
+    (hx : x.isSome = true ∨ ds ≠ [])
+    (h : elabDecl (.decl [.su u x members] ds) s = .ok (out, s')) :
+    ∃ info s1, elabSpecs fuel [.su u x members] s = .ok (info, s1) ∧
       elabDeclarators false info ds s1 = .ok (out, s') := by
   unfold elabDecl at h
   simp only [bind, StateT.bind, Except.bind, atFileScope, get, getThe, MonadStateOf.get,
     StateT.get, pure, StateT.pure, Except.pure] at h
   have hf : decide (s.ids.length ≤ 1) = false := by simp; omega
-  simp only [hf, List.any_cons, List.any_nil, Bool.or_false, Bool.not_true, Bool.and_false,
-    Bool.false_eq_true, ↓reduceIte] at h
-  simp only [StateT.bind] at h
-  obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
-  exact ⟨info, s1, h1, h⟩
+  suffices H : StateT.bind (elabSpecs fuel [.su u x members])
+      (fun info => elabDeclarators false info ds) s = .ok (out, s') by
+    simp only [StateT.bind] at H
+    obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 H
+    exact ⟨info, s1, h1, h⟩
+  rcases hx with hx | hx
+  · obtain ⟨y, rfl⟩ := Option.isSome_iff_exists.1 hx
+    simp only [hf, List.any_cons, List.any_nil, Bool.or_false, Bool.not_true, Bool.and_false,
+      Bool.false_eq_true, ↓reduceIte] at h
+    exact h
+  · cases ds with
+    | nil => exact absurd rfl hx
+    | cons _ _ =>
+      simp only [hf, List.isEmpty_cons, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
+      exact h
 
 /-- A declaration in a block of objects of a structure or union type by
 its tag, whose specifiers give `info` and change nothing: its
@@ -3637,24 +3649,24 @@ theorem findSome_push {f : List (String × TagInfo)} {fs : List (List (String ×
     simp [List.findSome?, List.lookup, this, e]
 
 /-- The surface semantics and the elaborator after a new type declared in
-a block by its tag `x` (§6.7.2.3p7), with the core tag `c`, of the kind
-`k`: the elaborator has bound the tag in the innermost scope. -/
-theorem fwdState {σ : PEnv} {s : Elab.St} {k : CompositeKind} {x : String} (ha : PAgrees dm σ s ctx env)
-    (hh : HereAg σ s) (hx : x ∉ σ.here) {f : List (String × TagInfo)}
+a block by the name `x` (§6.7.2.3p6, p7), with the core tag `c`, of the
+kind `k`: the elaborator has bound the name in the innermost scope. -/
+theorem freshState {σ : PEnv} {s : Elab.St} {k : CompositeKind} {x : String} (ha : PAgrees dm σ s ctx env)
+    (hh : HereAg σ s) {f : List (String × TagInfo)}
     {fs : List (List (String × TagInfo))} (hf : s.tags = f :: fs) :
     let c := blockTag x σ.ntag
     let s2 : Elab.St := { s with
       coreTags := c :: s.coreTags, tagSrc := (c, k, x, s.unit) :: s.tagSrc,
       tagCount := s.tagCount + 1,
       tags := ((x, { isEnum := false, kind := k, core := c }) :: f) :: fs }
-    PAgrees dm (σ.fwdTag k x) s2 ctx env ∧ HereAg (σ.fwdTag k x) s2 ∧
-      IKeeps σ (σ.fwdTag k x) s s2 := by
+    PAgrees dm (σ.freshTag k x) s2 ctx env ∧ HereAg (σ.freshTag k x) s2 ∧
+      IKeeps σ (σ.freshTag k x) s s2 := by
   intro c s2
-  have hfw : σ.fwdTag k x = { σ with
+  have hfw : σ.freshTag k x = { σ with
       stags := fun y => if y = x then some (k, c) else σ.stags y
       ntag := σ.ntag + 1
-      here := x :: σ.here } := by simp [PEnv.fwdTag, hx]; rfl
-  have hty : TyAg (σ.fwdTag k x) s2 := by
+      here := x :: σ.here } := rfl
+  have hty : TyAg (σ.freshTag k x) s2 := by
     rw [hfw]
     have t0 := ha.tyAg
     exact ⟨t0.tenv, t0.pos, t0.noAnon, t0.bits, t0.bitsOk, t0.bitsIn, t0.flex, t0.quals, t0.lay, by simp [s2, t0.cnt], t0.comps,
@@ -3696,6 +3708,22 @@ theorem fwdState {σ : PEnv} {s : Elab.St} {k : CompositeKind} {x : String} (ha 
     · simp only [e, ↓reduceIte]
       exact hh.2.1 tg (htg.resolve_left e)
   · simp [s2]
+
+/-- The surface semantics and the elaborator after a new type declared in
+a block by its tag `x` (§6.7.2.3p7), with the core tag `c`, of the kind
+`k`: the elaborator has bound the tag in the innermost scope. -/
+theorem fwdState {σ : PEnv} {s : Elab.St} {k : CompositeKind} {x : String} (ha : PAgrees dm σ s ctx env)
+    (hh : HereAg σ s) (hx : x ∉ σ.here) {f : List (String × TagInfo)}
+    {fs : List (List (String × TagInfo))} (hf : s.tags = f :: fs) :
+    let c := blockTag x σ.ntag
+    let s2 : Elab.St := { s with
+      coreTags := c :: s.coreTags, tagSrc := (c, k, x, s.unit) :: s.tagSrc,
+      tagCount := s.tagCount + 1,
+      tags := ((x, { isEnum := false, kind := k, core := c }) :: f) :: fs }
+    PAgrees dm (σ.fwdTag k x) s2 ctx env ∧ HereAg (σ.fwdTag k x) s2 ∧
+      IKeeps σ (σ.fwdTag k x) s s2 := by
+  rw [PEnv.fwdTag_fresh hx]
+  exact freshState ha hh hf
 
 /-- The declaration specifiers `struct x` or `union x` with the tag in
 scope (§6.7.2.3p9). -/
@@ -3756,6 +3784,20 @@ theorem structCore_block {K : CompositeKind} {x : String} {s S0 : Elab.St} {c : 
     · exact absurd h err_bind_ok
     simp only [StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
     exact ⟨h.1.symm, h.2.symm⟩
+/-- The core tag of a definition of a structure or union type without a
+tag (§6.7.2.3p6): a new one, which `anonTag` names in the current
+scope. -/
+theorem structCore_none {K : CompositeKind} {s S0 : Elab.St} {c : String}
+    (h : structCore K none s = .ok (c, S0)) :
+    ∃ S1, newBlockTag anonTag K s = .ok (c, S1) ∧
+      bindTag anonTag { isEnum := false, kind := K, core := c } S1 = .ok ((), S0) := by
+  simp only [structCore, bind] at h
+  obtain ⟨c1, S1, h1, h⟩ := stbind_ok h
+  obtain ⟨⟨⟩, S2, h2, h⟩ := stbind_ok h
+  simp only [StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+  obtain ⟨rfl, rfl⟩ := h
+  exact ⟨S1, h1, h2⟩
+
 /-- The tags in scope: those of the innermost scope first. -/
 theorem findSome_head {f : List (String × TagInfo)} {fs : List (List (String × TagInfo))}
     {x : String} {ti : TagInfo} (h : f.lookup x = some ti) :
@@ -3763,23 +3805,24 @@ theorem findSome_head {f : List (String × TagInfo)} {fs : List (List (String ×
   simp [List.findSome?, h]
 
 /-- The elaborator on the definition of a structure or union type with
-the tag `x` in a block (§6.7.2.1, §6.7.2.3p6): the scopes agree after
-it, with the identifiers `σ1` of `PEnv.defBlock`. -/
-theorem elabStruct_block (hs : PSane dm) {σ1 : PEnv} {s s1 : Elab.St} {u : Bool} {x : String}
+the tag `x`, if any, in a block (§6.7.2.1, §6.7.2.3p6): the scopes agree
+after it, with the identifiers `σ1` of `PEnv.defBlock`. -/
+theorem elabStruct_block (hs : PSane dm) {σ1 : PEnv} {s s1 : Elab.St} {u : Bool} {x : Option String}
     {members : List Ast.StructDecl} {t : CType} {n : Nat}
     (ha : PAgrees dm σ s ctx env) (hh : HereAg σ s) (hl2 : 2 ≤ s.ids.length)
     (hdb : σ.defBlock dm (if u then .union else .struct) x members = some σ1)
     (hct : TExt σ1.tags ctx.tenv)
-    (he : elabStruct (n + 1) u (some x) members s = .ok (t, s1)) :
+    (he : elabStruct (n + 1) u x members s = .ok (t, s1)) :
     ∃ c, t = .composite (if u then .union else .struct) c ∧
-      σ1.stags x = some (if u then .union else .struct, c) ∧ x ∈ σ1.here ∧ HereAg σ1 s1 ∧
+      σ1.stags (tagOf x) = some (if u then .union else .struct, c) ∧ tagOf x ∈ σ1.here ∧
+      HereAg σ1 s1 ∧
       IKeeps σ σ1 s s1 ∧ s1.ids = s.ids ∧ s1.blocks = s.blocks ∧ s1.used = s.used ∧
       (∀ c, s1.isGlobalName c = s.isGlobalName c) ∧ s1.switches = s.switches ∧
       ∀ env', PAgrees dm σ s ctx env' → PAgrees dm σ1 s1 ctx env' := by
   obtain ⟨ms, c, hm, hst, hdt⟩ := PEnv.defBlock_some hdb
   have hdt' := hdt
   obtain ⟨himpl, hms, E, hE, rfl⟩ := PEnv.defineTag_some hdt'
-  obtain ⟨c0, S0, hc⟩ : ∃ c0 S0, structCore (if u then .union else .struct) (some x) s =
+  obtain ⟨c0, S0, hc⟩ : ∃ c0 S0, structCore (if u then .union else .struct) x s =
       .ok (c0, S0) := by
     rw [elabStruct] at he
     obtain ⟨c, s1, h1, -⟩ := stbind_ok he
@@ -3788,16 +3831,35 @@ theorem elabStruct_block (hs : PSane dm) {σ1 : PEnv} {s s1 : Elab.St} {u : Bool
   -- the type the tag declares in the block, before its members
   have pre : c0 = c ∧ '.' ∈ c.toList ∧
       (∀ env', PAgrees dm σ s ctx env' →
-        PAgrees dm (σ.fwdTag (if u then .union else .struct) x) S0 ctx env') ∧
-      HereAg (σ.fwdTag (if u then .union else .struct) x) S0 ∧
-      IKeeps σ (σ.fwdTag (if u then .union else .struct) x) s S0 ∧
-      x ∈ (σ.fwdTag (if u then .union else .struct) x).here ∧ S0.ids = s.ids ∧
+        PAgrees dm (σ.declTag (if u then .union else .struct) x) S0 ctx env') ∧
+      HereAg (σ.declTag (if u then .union else .struct) x) S0 ∧
+      IKeeps σ (σ.declTag (if u then .union else .struct) x) s S0 ∧
+      tagOf x ∈ (σ.declTag (if u then .union else .struct) x).here ∧ S0.ids = s.ids ∧
       S0.blocks = s.blocks ∧ S0.used = s.used ∧ (∀ c, S0.isGlobalName c = s.isGlobalName c) ∧
       S0.switches = s.switches ∧ S0.flex = s.flex ∧ S0.tenv = s.tenv ∧ S0.dm = s.dm := by
     obtain ⟨f, fs, hf⟩ : ∃ f fs, s.tags = f :: fs := by
       cases e : s.tags with
       | nil => exact absurd e hh.2.2
       | cons f fs => exact ⟨f, fs, rfl⟩
+    cases x with
+    | none =>
+    obtain ⟨S1, h1, h2⟩ := structCore_none hc
+    have hc' : c = blockTag anonTag σ.ntag := by
+      simp only [PEnv.declTag, PEnv.freshTag, tagOf, ↓reduceIte, Option.some.injEq,
+        Prod.mk.injEq] at hst
+      exact hst.2.symm
+    obtain ⟨rfl, -, -, rfl⟩ := newBlockTag_ok h1
+    have e2 := bindTag_ok h2
+    simp only [hf] at e2
+    subst e2 hc'
+    rw [show blockTag anonTag s.tagCount = blockTag anonTag σ.ntag by rw [ha.cnt]]
+    have F := fun env' (ha' : PAgrees dm σ s ctx env') =>
+      freshState (k := if u then .union else .struct) (x := anonTag) ha' hh hf
+    obtain ⟨-, hh2, k1⟩ := F env ha
+    exact ⟨rfl, blockTag_dot anonTag σ.ntag, fun env' ha' => (F env' ha').1, hh2, k1,
+      by simp [PEnv.declTag, PEnv.freshTag, tagOf], rfl, rfl, rfl, fun _ => rfl, rfl, rfl, rfl, rfl⟩
+    | some x =>
+    simp only [PEnv.declTag, tagOf] at hst ⊢
     rcases structCore_block hl2 hc with ⟨hn, S1, h1, h2⟩ | ⟨ti, hti, rfl, rfl⟩
     · have hxh : x ∉ σ.here := fun h => by
         have := (hh.1 x).2 h; rw [hn] at this; cases this
@@ -3834,7 +3896,7 @@ theorem elabStruct_block (hs : PSane dm) {σ1 : PEnv} {s s1 : Elab.St} {u : Bool
     rw [hdmS, ha.tenv]; simpa [coreMembers] using hE
   have hok : ∀ m ∈ ms, objTy s.tenv m.2.1 = true := fun m hm' => by
     rw [ha.tenv]; simpa using (hms m hm').1
-  obtain ⟨rfl, hs1⟩ := elabStruct_core n u (some x) members s s1 t (σ.fwdTag (if u then .union else .struct) x).stags ms hm hok hdef
+  obtain ⟨rfl, hs1⟩ := elabStruct_core n u x members s s1 t (σ.declTag (if u then .union else .struct) x).stags ms hm hok hdef
     (by rw [ha.tenv]; exact ha.pos) (by rw [hdmS]; exact hs) ha.tyAg.flex hc hd0 ht0 hf0 ha0.stag he
   have hty : TyAg _ s1 := TyAg.define hs ha0.tyAg (hd0.trans hdmS) hdt (by rw [hs1]) (by rw [hs1])
     (by rw [hs1]) (by rw [hs1]) (by rw [hs1]) (by rw [hs1]) (by rw [hs1])
@@ -3910,49 +3972,60 @@ theorem itemsC_fwd {l : Nat} {u : Bool} {x : String} {rest : List Ast.BlockItem}
     have := hag env' ps ha' hpe
     exact agreeL_items_fwd (by rw [hK, hfw]; exact this)
 
-/-- The definition of a structure or union type with the tag `x` in a
-block (§6.7.2.1, §6.7.2.3p6), with the declarators `ds`, then the block
+/-- The definition of a structure or union type with the tag `x`, if
+any, in a block (§6.7.2.1, §6.7.2.3p6), with the declarators `ds`, then the block
 items `rest`, which the elaborator elaborates with `q`. -/
-theorem itemsC_tagDef (hs : PSane dm) (hc : ctx.dm = dm) {l : Nat} {u : Bool} {x : String}
+theorem itemsC_tagDef (hs : PSane dm) (hc : ctx.dm = dm) {l : Nat} {u : Bool} {x : Option String}
     {members : List Ast.StructDecl} {ds : List Ast.InitDeclarator} {rest : List Ast.BlockItem}
     {s s2 s3 : Elab.St} {out cr : List Stmt} {B : List (Ident × CType)}
     {bs : List (List (Ident × CType))}
-    (hok : litemsOk dm σ (.decl l (.decl [.su u (some x) members] ds) :: rest) = true)
+    (hok : litemsOk dm σ (.decl l (.decl [.su u x members] ds) :: rest) = true)
     (ha : PAgrees dm σ s ctx env) (hh : HereAg σ s)
-    (htx : TExt (tagsI dm σ (.decl l (.decl [.su u (some x) members] ds) :: rest)).tags ctx.tenv)
+    (htx : TExt (tagsI dm σ (.decl l (.decl [.su u x members] ds) :: rest)).tags ctx.tenv)
     (hB : s.blocks = B :: bs) (hl2 : 2 ≤ s.ids.length)
-    (heq : elabDecl (.decl [.su u (some x) members] ds) s = .ok (out, s2)) {q : E (List Stmt)}
+    (heq : elabDecl (.decl [.su u x members] ds) s = .ok (out, s2)) {q : E (List Stmt)}
     (hq : ItemsH dm ctx rest q bs) (heq2 : q s2 = .ok (cr, s3)) :
-    ItemsC dm ctx σ (.decl l (.decl [.su u (some x) members] ds) :: rest) s (out ++ cr) s3 B bs := by
+    ItemsC dm ctx σ (.decl l (.decl [.su u x members] ds) :: rest) s (out ++ cr) s3 B bs := by
   rcases hdb : σ.defBlock dm (if u then .union else .struct) x members with _ | σ1
   · simp [litemsOk, lenumDecl, ldecl_su, ltagItem, hdb] at hok
-  have htI : tagsI dm σ (.decl l (.decl [.su u (some x) members] ds) :: rest) = tagsI dm σ1 rest := by
+  have hxs : x.isSome = true ∨ ds ≠ [] := by
     cases ds with
-    | nil => simp [tagsI, tagsD, ltagItem, hdb]
+    | cons _ _ => exact .inr (List.cons_ne_nil _ _)
+    | nil =>
+      cases x with
+      | some _ => exact .inl rfl
+      | none => simp [litemsOk, lenumDecl, ldecl_su, ltagItem, hdb] at hok
+  have htI : tagsI dm σ (.decl l (.decl [.su u x members] ds) :: rest) = tagsI dm σ1 rest := by
+    cases ds with
+    | nil =>
+      have hxs' : x.isSome = true := hxs.resolve_right (fun h => h rfl)
+      simp [tagsI, tagsD, ltagItem, hdb, hxs']
     | cons d ds' =>
-      rcases hd : ldecl dm σ1.stags (.decl [.suRef u x] (d :: ds')) with _ | r
+      rcases hd : ldecl dm σ1.stags (.decl [.suRef u (tagOf x)] (d :: ds')) with _ | r
       · simp [litemsOk, lenumDecl, ldecl_su, ltagItem, hdb, hd] at hok
       · simp [tagsI, tagsD, ltagItem, hdb, hd]
   rw [htI] at htx
-  obtain ⟨info, S1, h1, h2⟩ := elabDecl_suDef hl2 heq
+  obtain ⟨info, S1, h1, h2⟩ := elabDecl_suDef hl2 hxs heq
   rw [show fuel = 99998 + 1 + 1 from rfl] at h1
   obtain ⟨t', S, hS⟩ := elabSpecs_su_ok h1
   obtain ⟨c, rfl, hst1, hx1, hh1, k1, hi1, hb1, hu1, hg1, hsw1, hA⟩ :=
     elabStruct_block hs ha hh hl2 hdb ((tagsI_ext σ1 rest).trans htx) hS
   obtain ⟨rfl, rfl⟩ := elabSpecs_def hS h1
-  have hfw : σ1.fwdTag (if u then .union else .struct) x = σ1 := by simp [PEnv.fwdTag, hx1]
+  have hfw : σ1.fwdTag (if u then .union else .struct) (tagOf x) = σ1 := by simp [PEnv.fwdTag, hx1]
   have htop : topK S1 = topK s := by simp only [topK, hsw1]
   have hfr : ∀ D : List (Ident × CType), (∀ c ∈ D.map (·.1), c ∉ S1.used ∧ S1.isGlobalName c = false) →
       ∀ c ∈ D.map (·.1), c ∉ s.used ∧ s.isGlobalName c = false := fun D h c hc' => by
     rw [← hu1, ← hg1]; exact h c hc'
   cases ds with
   | nil =>
-    have hok' : litemsOk dm σ1 rest = true := by simpa [litemsOk, ldecl_su, ltagItem, hdb] using hok
+    have hxs' : x.isSome = true := hxs.resolve_right (fun h => h rfl)
+    have hok' : litemsOk dm σ1 rest = true := by
+      simpa [litemsOk, ldecl_su, ltagItem, hdb, hxs'] using hok
     rw [elabDeclarators_nil rfl rfl] at h2
     simp only [Except.ok.injEq, Prod.mk.injEq] at h2
     obtain ⟨rfl, rfl⟩ := h2
-    have hbT : blockTys dm σ (.decl l (.decl [.su u (some x) members] []) :: rest) =
-        blockTys dm σ1 rest := by simp [blockTys, ldecl_su, ltagItem, hdb]
+    have hbT : blockTys dm σ (.decl l (.decl [.su u x members] []) :: rest) =
+        blockTys dm σ1 rest := by simp [blockTys, ldecl_su, ltagItem, hdb, hxs']
     obtain ⟨k2, D, hb3, hD, hn, hf, hu, hag⟩ :=
       hq σ1 env S1 cr s3 B hok' (hA env ha) hh1 htx (by rw [hb1]; exact hB) (by rw [hi1]; exact hl2)
         heq2
@@ -3961,25 +4034,25 @@ theorem itemsC_tagDef (hs : PSane dm) (hc : ctx.dm = dm) {l : Nat} {u : Bool} {x
     rw [hfw]
     exact (hag env' ps (hA env' ha') hpe).retop htop
   | cons d ds' =>
-    have e : ltagItem dm σ (.decl [.su u (some x) members] (d :: ds')) =
-        (ldecl dm σ1.stags (.decl [.suRef u x] (d :: ds'))).map (fun r => (σ1, some r)) := by
+    have e : ltagItem dm σ (.decl [.su u x members] (d :: ds')) =
+        (ldecl dm σ1.stags (.decl [.suRef u (tagOf x)] (d :: ds'))).map (fun r => (σ1, some r)) := by
       simp [ltagItem, hdb]
-    rcases hd : ldecl dm σ1.stags (.decl [.suRef u x] (d :: ds')) with _ | ⟨x', t, c', i⟩
+    rcases hd : ldecl dm σ1.stags (.decl [.suRef u (tagOf x)] (d :: ds')) with _ | ⟨x', t, c', i⟩
     · simp [litemsOk, lenumDecl, ldecl_su, e, hd] at hok
-    have hok' : litemsOk dm σ1 (.decl l (.decl [.suRef u x] (d :: ds')) :: rest) = true := by
+    have hok' : litemsOk dm σ1 (.decl l (.decl [.suRef u (tagOf x)] (d :: ds')) :: rest) = true := by
       simp only [litemsOk, ldecl_su, e, hd, Option.map_some] at hok
       simp only [litemsOk, hd]
       cases i <;> exact hok
-    have hbT : blockTys dm σ (.decl l (.decl [.su u (some x) members] (d :: ds')) :: rest) =
-        blockTys dm σ1 (.decl l (.decl [.suRef u x] (d :: ds')) :: rest) := by
+    have hbT : blockTys dm σ (.decl l (.decl [.su u x members] (d :: ds')) :: rest) =
+        blockTys dm σ1 (.decl l (.decl [.suRef u (tagOf x)] (d :: ds')) :: rest) := by
       simp [blockTys, ldecl_su, e, hd]
-    have hsp : elabSpecs fuel [.suRef u x] S1 =
+    have hsp : elabSpecs fuel [.suRef u (tagOf x)] S1 =
         .ok ({ ty := { ty := .composite (if u then .union else .struct) c } }, S1) := by
       rw [show fuel = 99999 + 1 from rfl]
-      exact elabSpecs_suRef_ok ((hA env ha).stag x _ c hst1) rfl rfl
-    have heq' : elabDecl (.decl [.suRef u x] (d :: ds')) S1 = .ok (out, s2) := by
+      exact elabSpecs_suRef_ok ((hA env ha).stag (tagOf x) _ c hst1) rfl rfl
+    have heq' : elabDecl (.decl [.suRef u (tagOf x)] (d :: ds')) S1 = .ok (out, s2) := by
       rw [elabDecl_suRef (by rw [hi1]; exact hl2) (List.cons_ne_nil _ _) hsp]; exact h2
-    have htx' : TExt (tagsI dm σ1 (.decl l (.decl [.suRef u x] (d :: ds')) :: rest)).tags
+    have htx' : TExt (tagsI dm σ1 (.decl l (.decl [.suRef u (tagOf x)] (d :: ds')) :: rest)).tags
         ctx.tenv := by simp only [tagsI, tagsD_ldecl hd]; exact htx
     obtain ⟨k2, D, hb3, hD, hn, hf, hu, hag⟩ :=
       itemsC_decl hs hc (by simp [hd]) hok' (hA env ha) hh1 htx' (by rw [hb1]; exact hB)
@@ -4545,7 +4618,7 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
             exact (itemsC_enum hs (s := { s with line := l }) hen' hok ha1 hh1 htx hB hl2 heq hq
               heq2).unline
           have hshape : (∃ u x, d = .decl [.suRef u x] []) ∨
-              (∃ u x members ds, d = .decl [.su u (some x) members] ds) := by
+              (∃ u x members ds, d = .decl [.su u x members] ds) := by
             unfold ltagItem at ht
             split at ht
             · exact .inl ⟨_, _, rfl⟩
@@ -4637,11 +4710,11 @@ theorem elab_lstmtT (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} {st : Ast.Stmt}
   ((lstmtClaim hs hc n σ env).1 st s cs s' hok ha htx he).2.fwdN hm hr hf
 
 /-- Whether a declaration may declare a tag (`ltagItem`): `struct S;`,
-or one whose specifier defines a structure or union type with a tag
-(§6.7.2.3p6, p7). -/
+or one whose specifier defines a structure or union type, with a tag or
+without (§6.7.2.3p6, p7). -/
 def declTag : Ast.Decl → Bool
   | .decl [.suRef ..] [] => true
-  | .decl [.su _ (some _) _] _ => true
+  | .decl [.su ..] _ => true
   | _ => false
 
 theorem ltagItem_none_of {σ : PEnv} {d : Ast.Decl} (h : declTag d = false) :

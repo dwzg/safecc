@@ -339,32 +339,62 @@ def PEnv.fwdTag (σ : PEnv) (k : CompositeKind) (x : String) : PEnv :=
     ntag := σ.ntag + 1
     here := x :: σ.here }
 
+/-- The identifiers `σ` in a block after the name `x` declares there a
+new structure or union type of the kind `k`, not complete yet
+(§6.7.2.3p6, p7), which hides a type of the name in an enclosing scope
+(§6.2.1p4), and whose core tag is unique (`Elab.blockTag`). -/
+def PEnv.freshTag (σ : PEnv) (k : CompositeKind) (x : String) : PEnv :=
+  { σ with
+    stags := fun y => if y = x then some (k, Elab.blockTag x σ.ntag) else σ.stags y
+    ntag := σ.ntag + 1
+    here := x :: σ.here }
+
+/-- The name by which the declarators of a definition of a structure or
+union type with the tag `o`, if any, name the type: the tag, or, for a
+type without a tag, `Elab.anonTag`, which is no tag of the source, as it
+has a `.` (§6.4.2.1p1). -/
+def tagOf : Option String → String
+  | some x => x
+  | none => Elab.anonTag
+
+/-- The identifiers `σ` in a block as the member list of a definition of a
+structure or union type of the kind `k` with the tag `o`, if any, begins
+(§6.2.1p7): with a tag, the tag declares a type as `PEnv.fwdTag` says
+(§6.7.2.3p4, p7); without one, the type is a new type (§6.7.2.3p6),
+which `tagOf none` names (`PEnv.freshTag`). -/
+def PEnv.declTag (σ : PEnv) (k : CompositeKind) : Option String → PEnv
+  | some x => σ.fwdTag k x
+  | none => σ.freshTag k Elab.anonTag
+
 /-- The identifiers `σ` in a block after the definition of a structure or
-union type of the kind `k` and the tag `x` with the member declarations
-`members` (§6.7.2.1, §6.7.2.3p6), or `none` if it is not of the
-fragment: the tag declares a type in the block, as `PEnv.fwdTag` says,
-in scope in the members (§6.2.1p7), each of the fragment (`lmember`);
-that type, of the kind `k`, is completed (`PEnv.defineTag`). -/
-def PEnv.defBlock (dm : DataModel) (σ : PEnv) (k : CompositeKind) (x : String)
+union type of the kind `k` and the tag `o`, if any, with the member
+declarations `members` (§6.7.2.1, §6.7.2.3p6), or `none` if it is not of
+the fragment: the type is declared in the block, as `PEnv.declTag`
+says, in scope in the members (§6.2.1p7), each of the fragment
+(`lmember`); that type, of the kind `k`, is completed
+(`PEnv.defineTag`). -/
+def PEnv.defBlock (dm : DataModel) (σ : PEnv) (k : CompositeKind) (o : Option String)
     (members : List Ast.StructDecl) : Option PEnv :=
-  match members.mapM (lmember (σ.fwdTag k x).stags), (σ.fwdTag k x).stags x with
-  | some ms, some (k', c) => if k' = k then (σ.fwdTag k x).defineTag dm k c ms else none
+  match members.mapM (lmember (σ.declTag k o).stags), (σ.declTag k o).stags (tagOf o) with
+  | some ms, some (k', c) => if k' = k then (σ.declTag k o).defineTag dm k c ms else none
   | _, _ => none
 
 /-- A declaration of the fragment in a block that declares a structure or
-union tag (§6.7.2.3), with the identifiers `σ`: `struct x;` or `union
-x;` (`PEnv.fwdTag`, §6.7.2.3p7); or the definition of a structure or
-union type with a tag (`PEnv.defBlock`), without a declarator, or with
-the declarator of an object of the type, which is declared as with the
-type the tag now declares (`ldecl`, §6.7.2.3p6). The identifiers after
-the tag is declared, and the object, if any. -/
+union tag (§6.7.2.3): `struct x;` or `union x;` (`PEnv.fwdTag`,
+§6.7.2.3p7); or the definition of a structure or union type
+(`PEnv.defBlock`), with a tag and without a declarator, or with the
+declarator of an object of the type, which is declared as with the type
+the tag now declares (`ldecl`, §6.7.2.3p6), or, for a type without a
+tag, `tagOf none`. A declaration without a declarator that defines a
+type without a tag declares nothing, which a declaration must (§6.7p2).
+The identifiers after the tag is declared, and the object, if any. -/
 def ltagItem (dm : DataModel) (σ : PEnv) :
     Ast.Decl → Option (PEnv × Option (String × CType × Bool × Option Ast.Init))
   | .decl [.suRef u x] [] => some (σ.fwdTag (if u then .union else .struct) x, none)
-  | .decl [.su u (some x) members] ds =>
-    match σ.defBlock dm (if u then .union else .struct) x members, ds with
-    | some σ1, [] => some (σ1, none)
-    | some σ1, _ => (ldecl dm σ1.stags (.decl [.suRef u x] ds)).map fun r => (σ1, some r)
+  | .decl [.su u o members] ds =>
+    match σ.defBlock dm (if u then .union else .struct) o members, ds with
+    | some σ1, [] => if o.isSome then some (σ1, none) else none
+    | some σ1, _ => (ldecl dm σ1.stags (.decl [.suRef u (tagOf o)] ds)).map fun r => (σ1, some r)
     | none, _ => none
   | _ => none
 
@@ -548,6 +578,19 @@ theorem PEnv.fwdTag_withTy (σ τ : PEnv) (k : CompositeKind) (x : String) :
   · simp only [PEnv.withTy_here, h, ite_true]
   · simp only [PEnv.withTy_here, h, ite_false]; rfl
 
+theorem PEnv.freshTag_withTy (σ τ : PEnv) (k : CompositeKind) (x : String) :
+    (σ.withTy τ).freshTag k x = σ.withTy (τ.freshTag k x) := rfl
+
+theorem PEnv.fwdTag_fresh {σ : PEnv} {k : CompositeKind} {x : String} (h : x ∉ σ.here) :
+    σ.fwdTag k x = σ.freshTag k x := by
+  simp only [PEnv.fwdTag, h, ite_false]; rfl
+
+theorem PEnv.declTag_withTy (σ τ : PEnv) (k : CompositeKind) (o : Option String) :
+    (σ.withTy τ).declTag k o = σ.withTy (τ.declTag k o) := by
+  cases o with
+  | some x => exact PEnv.fwdTag_withTy σ τ k x
+  | none => rfl
+
 theorem PEnv.defineTag_withTy (dm : DataModel) (σ τ : PEnv) (k : CompositeKind) (c : String)
     (ms : List (String × CType × Bool)) :
     (σ.withTy τ).defineTag dm k c ms = (τ.defineTag dm k c ms).map σ.withTy := by
@@ -559,11 +602,11 @@ theorem PEnv.defineTag_withTy (dm : DataModel) (σ τ : PEnv) (k : CompositeKind
     cases TypeEnv.define dm τ.tags _ <;> rfl
   · simp only [h, Bool.false_eq_true, ite_false]; rfl
 
-theorem PEnv.defBlock_withTy (dm : DataModel) (σ τ : PEnv) (k : CompositeKind) (x : String)
+theorem PEnv.defBlock_withTy (dm : DataModel) (σ τ : PEnv) (k : CompositeKind) (x : Option String)
     (members : List Ast.StructDecl) :
     (σ.withTy τ).defBlock dm k x members = (τ.defBlock dm k x members).map σ.withTy := by
   unfold PEnv.defBlock
-  rw [PEnv.fwdTag_withTy]
+  rw [PEnv.declTag_withTy]
   simp only [PEnv.withTy_stags]
   split
   · split
@@ -583,7 +626,7 @@ theorem PEnv.fwdTag_eq (σ : PEnv) (k : CompositeKind) (x : String) :
 @[simp] theorem PEnv.fwdTag_call (σ : PEnv) (k : CompositeKind) (x : String) :
     (σ.fwdTag k x).call = σ.call := by rw [PEnv.fwdTag_eq]; rfl
 
-theorem PEnv.defBlock_eq {dm : DataModel} {σ σ1 : PEnv} {k : CompositeKind} {x : String}
+theorem PEnv.defBlock_eq {dm : DataModel} {σ σ1 : PEnv} {k : CompositeKind} {x : Option String}
     {members : List Ast.StructDecl} (h : σ.defBlock dm k x members = some σ1) :
     σ1 = σ.withTy σ1 := by
   have h2 := PEnv.defBlock_withTy dm σ σ k x members
@@ -591,15 +634,15 @@ theorem PEnv.defBlock_eq {dm : DataModel} {σ σ1 : PEnv} {k : CompositeKind} {x
   simp only [Option.map_some, Option.some.injEq] at h2
   exact h2
 
-theorem PEnv.defBlock_ret {dm : DataModel} {σ σ1 : PEnv} {k : CompositeKind} {x : String}
+theorem PEnv.defBlock_ret {dm : DataModel} {σ σ1 : PEnv} {k : CompositeKind} {x : Option String}
     {members : List Ast.StructDecl} (h : σ.defBlock dm k x members = some σ1) : σ1.ret = σ.ret := by
   rw [PEnv.defBlock_eq h]; rfl
 
-theorem PEnv.defBlock_ids {dm : DataModel} {σ σ1 : PEnv} {k : CompositeKind} {x : String}
+theorem PEnv.defBlock_ids {dm : DataModel} {σ σ1 : PEnv} {k : CompositeKind} {x : Option String}
     {members : List Ast.StructDecl} (h : σ.defBlock dm k x members = some σ1) : σ1.ids = σ.ids := by
   rw [PEnv.defBlock_eq h]; rfl
 
-theorem PEnv.defBlock_call {dm : DataModel} {σ σ1 : PEnv} {k : CompositeKind} {x : String}
+theorem PEnv.defBlock_call {dm : DataModel} {σ σ1 : PEnv} {k : CompositeKind} {x : Option String}
     {members : List Ast.StructDecl} (h : σ.defBlock dm k x members = some σ1) :
     σ1.call = σ.call := by
   rw [PEnv.defBlock_eq h]; rfl
@@ -1549,10 +1592,10 @@ inductive LItems : PEnv → List Pointer → Mem → List Ast.BlockItem → Opti
   | fwd {σ ps m l u x rest tg r} :
       LItemsRun (σ.fwdTag (if u then .union else .struct) x) ps m rest tg r →
       LItems σ ps m (.decl l (.decl [.suRef u x] []) :: rest) tg r
-  | tagDef {σ ps m l u x members ds rest tg σ1 r} :
-      σ.defBlock dm (if u then .union else .struct) x members = some σ1 →
-      LItems σ1 ps m (.decl l (.decl [.suRef u x] ds) :: rest) tg r →
-      LItems σ ps m (.decl l (.decl [.su u (some x) members] ds) :: rest) tg r
+  | tagDef {σ ps m l u o members ds rest tg σ1 r} :
+      σ.defBlock dm (if u then .union else .struct) o members = some σ1 →
+      LItems σ1 ps m (.decl l (.decl [.suRef u (tagOf o)] ds) :: rest) tg r →
+      LItems σ ps m (.decl l (.decl [.su u o members] ds) :: rest) tg r
   | enumD {σ ps m l items c rest tg σ1 r} : lenumerators dm σ items 0 = some σ1 →
       LItemsRun σ1 ps m rest tg r →
       LItems σ ps m (.decl l (.decl [.enum none items c] []) :: rest) tg r

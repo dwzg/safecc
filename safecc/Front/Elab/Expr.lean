@@ -38,7 +38,12 @@ open safecc.C
 specifier with a member list and the tag `tag`, if any, defines: that
 of the type the tag declares in the current scope, which is not
 complete (§6.7.2.3p4); or a new one, of a new type (§6.7.2.3p6), which
-the tag then declares, in scope in the member list (§6.2.1p7). -/
+the tag then declares, in scope in the member list (§6.2.1p7). Without
+a tag the type is always a new one (§6.7.2.3p6), which the name `.anon`
+then declares in the current scope, as a tag would: no tag of the source
+is that name, which has a `.` (§6.4.2.1p1), so none can refer to the
+type, but the declarators of the declaration name it as they name a
+type with a tag (`anonTag`). -/
 def structCore (kind : CompositeKind) : Option String → E String
   | some x => do
     match ← lookupTagHere x with
@@ -52,7 +57,10 @@ def structCore (kind : CompositeKind) : Option String → E String
       let core ← newTag x kind
       bindTag x { isEnum := false, kind := kind, core := core }
       pure core
-  | none => newBlockTag ".anon" kind
+  | none => do
+    let core ← newBlockTag anonTag kind
+    bindTag anonTag { isEnum := false, kind := kind, core := core }
+    pure core
 
 mutual
 /-- The type declaration specifiers or a specifier-qualifier list give
