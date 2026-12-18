@@ -652,13 +652,14 @@ theorem PAgrees.push {s s' : Elab.St} (h : PAgrees dm σ s ctx env)
     (ht : s'.tenv = s.tenv) (hf : s'.flex = s.flex) (hq : s'.memberQuals = s.memberQuals)
     (hr : s'.ret = s.ret) (hu : s'.used = s.used)
     (hgl : ∀ c, s'.isGlobalName c = s.isGlobalName c) (htg : s'.tags = [] :: s.tags)
-    (hcn : s'.tagCount = s.tagCount) (hco : s'.composites = s.composites) :
+    (hcn : s'.tagCount = s.tagCount) (hco : s'.composites = s.composites)
+    (hbf : s'.bitFields = s.bitFields) :
     PAgrees dm σ s' ctx env :=
   have key : ∀ x, ([] :: s.ids).findSome? (·.lookup x) = s.ids.findSome? (·.lookup x) :=
     fun _ => rfl
   ⟨hd.trans h.dm, hg.trans h.guard, fun x t c p hx => by
     rw [hi, key]; exact h.obj x t c p hx, fun x v hx => by rw [hi, key]; exact h.enum x v hx,
-    ht.trans h.tenv, h.ctenv, h.pos, h.noRun,
+    ht.trans h.tenv, h.ctenv, h.pos, h.noAnon, hbf.trans h.bits, h.bitsOk, h.bitsIn,
     fun k tag => by rw [hf]; exact h.noFlex k tag,
     fun k tag f => by rw [hq]; exact h.quals k tag f, hr.trans h.ret,
     fun x t c p hx => by
@@ -687,7 +688,7 @@ theorem inBlockP_ok {p : E (List Stmt)} {Q : List Stmt → Prop} {s s' : Elab.St
   obtain ⟨css, s2⟩ := v
   cases hr
   obtain ⟨⟨i2, d2, b2, g2, t2, f2, q2, w2, r2, u2, l2, tg2, pg2⟩, hq⟩ :=
-    hp _ css s2 (by exact ha.push rfl rfl rfl rfl rfl rfl rfl rfl (fun _ => rfl) rfl rfl rfl) heq
+    hp _ css s2 (by exact ha.push rfl rfl rfl rfl rfl rfl rfl rfl (fun _ => rfl) rfl rfl rfl rfl) heq
   simp only at i2 d2 b2 g2 t2 f2 q2 w2 r2 tg2 h
   rw [b2] at h
   simp only [List.head?_cons, StateT.pure, Except.pure, pure] at h

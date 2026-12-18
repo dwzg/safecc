@@ -3,6 +3,7 @@ import safecc.Front.Sem.LStmt
 import safecc.Front.Elab.Fp
 import safecc.Front.Elab.Basic
 import safecc.Front.Sem.TEnv
+import safecc.Front.Sem.BitField
 
 /-!
 # Functions
@@ -331,14 +332,153 @@ def lstaticOk (t : CType) : Ast.Init → Bool
     | _ => true
   | .list .. => true
 
+/-- A member declaration of the fragment (§6.7.2.1p1, p9): an ordinary
+member `x` of type `t`, `const`-qualified or not (§6.7.3); or a
+bit-field of the declared type `k` and the width `w`, with a name or
+without (§6.7.2.1p4, p12). -/
+inductive LMem where
+  | plain (x : String) (t : CType) (c : Bool)
+  | bits (x : Option String) (k : IntKind) (w : Nat)
+
+/-- The name a member declaration declares, if any. -/
+def LMem.name? : LMem → Option String
+  | .plain x .. => some x
+  | .bits x .. => x
+
+/-- The ordinary members of the member declarations `ms`: name, type and
+whether `const`-qualified. -/
+def plainsOf (ms : List LMem) : List (String × CType × Bool) :=
+  ms.filterMap fun
+    | .plain x t c => some (x, t, c)
+    | .bits .. => none
+
+/-- A member declaration of the fragment at file scope (§6.7.2.1p1),
+with the tags in scope `st` (`lmember`, and bit-fields): declaration specifiers that name a type (`lbase`) and one
+member declarator. Without a width (§6.7.2.1p9), an identifier with
+pointer declarators whose qualifiers are `const` and array declarators
+(`ldirect`), as in a declaration of the fragment (`ldecl`): its
+identifier, its type, and whether it is `const`-qualified (§6.7.3).
+With a width, an integer constant (§6.7.2.1p4, `litSize`), a bit-field
+of an integer type that is not `const`-qualified, with an identifier
+or without (§6.7.2.1p12). -/
+def lfield (st : String → Option (CompositeKind × String)) : Ast.StructDecl → Option LMem
+  | .field specs [.mk (.mk ptrs dd) none] =>
+    match lbase st specs with
+    | some tc0 =>
+      if ptrs.all (·.all (· == "const")) then
+        let tc := ptrDecl tc0 ptrs
+        (ldirect litSize tc.1 dd).map fun (x, t) => .plain x t tc.2
+      else none
+    | none => none
+  | .field specs [.mk (.mk [] dd) (some we)] =>
+    match lbase st specs, litSize we with
+    | some (.int k, false), some w =>
+      if 0 ≤ w then
+        match dd with
+        | .ident x => some (.bits (some x) k w.toNat)
+        | .none => some (.bits none k w.toNat)
+        | _ => none
+      else none
+    | _, _ => none
+  | _ => none
+
+/-- How far the layout of a structure or union has come
+(§6.7.2.1p11, p15–p17; the psABI's): the members of the core type so
+far (`ms`), the offset after them (`cur`), the next bit of the
+bit-fields from the start of the structure (`bitpos`), the offset of
+the run of bit-fields in progress (`start`), the number of runs and
+other members of the implementation so far (`runs`), the named
+bit-fields (`bfs`), and the least alignment of the type. -/
+structure LPack where
+  ms : List Member := []
+  cur : Nat := 0
+  bitpos : Nat := 0
+  start : Option Nat := none
+  runs : Nat := 0
+  bfs : List Elab.BitField := []
+  align : Nat := 1
+
+/-- The run of bit-fields in progress ends (before an ordinary member,
+§6.7.2.1p11): its bytes, from its offset to the byte of its last bit,
+are a member of the core type, an array of `unsigned char`, which no
+member of the source is called (`isRunMember`). -/
+def LPack.close (p : LPack) : LPack :=
+  match p.start with
+  | some st =>
+    if (p.bitpos + 7) / 8 - st = 0 then p
+    else { p with ms := p.ms ++ [{ name := s!".bf{p.runs}", ty := .array (.int .uchar) ((p.bitpos + 7) / 8 - st) }],
+                  cur := st + ((p.bitpos + 7) / 8 - st), runs := p.runs + 1 }
+  | none => p
+
+/-- The members of the core type at the end of the layout: the run of
+bit-fields in progress is the last, if it has bytes. -/
+def LPack.final (p : LPack) : List Member :=
+  match p.start with
+  | some st =>
+    if (p.bitpos + 7) / 8 - st > 0 then
+      p.ms ++ [{ name := s!".bf{p.runs}", ty := .array (.int .uchar) ((p.bitpos + 7) / 8 - st) }]
+    else p.ms
+  | none => p.ms
+
+/-- **The layout of the members `ms` of a structure (`u` false) or union
+(`u` true)** (§6.7.2.1p11, p15–p17; implementation-defined, the
+psABI's, RISC-V ELF psABI, "Bit-fields"), with the types `E`. An
+ordinary member of a structure is at the next offset its type's
+alignment allows, after the bit-fields before it; that of a union at
+offset 0. The bit-fields of a structure that follow each other are
+allocated from the least significant bit of the first byte after the
+members before them on, each inside a unit of its declared type
+aligned as that type (a unit of the size of the type, at an offset
+that is a multiple of it): a bit-field that would cross the end of a
+unit starts the next one; a bit-field of width 0 ends the unit
+(§6.7.2.1p12). The structure is aligned as the declared types of its
+named bit-fields (`align`). A union of the fragment has no bit-fields. -/
+def lpack (dm : DataModel) (E : TypeEnv) (u : Bool) : LPack → List LMem → Option LPack
+  | p, [] => some p
+  | p, .plain x t _ :: ms =>
+    match sizeAlign dm E t with
+    | some (sz, al) =>
+      lpack dm E u { p.close with
+        ms := p.close.ms ++ [{ name := x, ty := t }]
+        cur := (if u then 0 else alignUp p.close.cur al) + sz
+        start := none } ms
+    | none => none
+  | p, .bits x k w :: ms =>
+    if u then none else
+    let st := p.start.getD p.cur
+    let bp := if p.start.isNone then 8 * p.cur else p.bitpos
+    let unit := 8 * dm.sizeOf k
+    if w = 0 then lpack dm E u { p with start := some st, bitpos := alignUp bp unit } ms
+    else
+      let bp := if bp / unit ≠ (bp + w - 1) / unit then alignUp bp unit else bp
+      let p' : LPack := match x with
+        | some y =>
+          { p with bfs := p.bfs ++ [{ name := y, run := s!".bf{p.runs}", bit := bp - 8 * st,
+                                      width := w, kind := k }],
+                   align := max p.align (dm.sizeOf k) }
+        | none => p
+      lpack dm E u { p' with start := some st, bitpos := bp + w } ms
+
+/-- A member declaration of the fragment with the types `E`: an
+ordinary member of a complete object type of the fragment
+(§6.7.2.1p3); a bit-field of type `_Bool`, `int` or `unsigned int`
+(§6.7.2.1p5, `bfType`) whose width is at most that of its type, and
+positive if it has a name (§6.7.2.1p4). No name is one of the
+implementation, which begin with `.` (`isRunMember`, `isAnonMember`). -/
+def lmemOk (dm : DataModel) (E : TypeEnv) : LMem → Bool
+  | .plain x t _ => objTy E t && !Elab.isRunMember x && !x.startsWith "."
+  | .bits x k w =>
+    bfType k && decide (w ≤ (if k = .bool then 1 else dm.width k)) &&
+      x.all fun y => decide (0 < w) && !Elab.isRunMember y
+
 /-- Declaration specifiers of the fragment that define a structure or
 union type (§6.7.2.1, §6.7.2.3p6): one structure (`u` false) or union
 (`u` true) specifier, with a tag and a list of member declarations of
-the fragment (`lmember`), in which the tags in scope are `st`. Whether
+the fragment (`lfield`), in which the tags in scope are `st`. Whether
 it is a union, its tag and its members. -/
 def ltagSpec (st : String → Option (CompositeKind × String)) :
-    List Ast.Spec → Option (Bool × String × List (String × CType × Bool))
-  | [.su u (some tag) members] => (members.mapM (lmember st)).map fun ms => (u, tag, ms)
+    List Ast.Spec → Option (Bool × String × List LMem)
+  | [.su u (some tag) members] => (members.mapM (lfield st)).map fun ms => (u, tag, ms)
   | _ => none
 
 /-- The identifiers in scope `σ` after the definition at file scope of
@@ -346,27 +486,31 @@ the structure or union type of the kind `k`, the tag `tag` and the
 members `ms` (§6.7.2.1, §6.7.2.3p6), or `none` if the definition is not
 of the fragment. No declaration before it declares the tag
 (§6.7.2.3p1, p4), which now declares the type; its core tag is the tag,
-which is unique at file scope. The type is complete (§6.7.2.1p8), with
-the layout the implementation defines (`TypeEnv.define`: the offsets of
-the members, the size and the alignment, §6.7.2.1p15–p17, §6.2.5p25;
-the psABI's): it has members (§6.7.2.1p8), of distinct names
-(§6.7.2.1p1, §6.2.3p1), none a name of the implementation
-(`isRunMember`), of object types of the fragment that are complete
-(§6.7.2.1p3). A member declared `const` is `const`-qualified (§6.7.3).
-The tag is not one the implementation gives its own types (`implTag`),
-and has no `.`, as no identifier has (§6.4.2.1p1): the core tags of the
+which is unique at file scope. The members are of the fragment
+(`lmemOk`) and have distinct names (§6.7.2.1p1, §6.2.3p1). The type is
+complete (§6.7.2.1p8), with the layout the implementation defines
+(`lpack`; `TypeEnv.define`: the offsets of the members, the size and
+the alignment, §6.7.2.1p11, p15–p17, §6.2.5p25; the psABI's): its
+bit-fields are in the members of the core type that hold their runs
+(`bits`). A member declared `const` is `const`-qualified (§6.7.3). The
+tag is not one the implementation gives its own types (`implTag`), and
+has no `.`, as no identifier has (§6.4.2.1p1): the core tags of the
 types declared in blocks have one (`Elab.blockTag`). -/
 def PEnv.defTag (dm : DataModel) (σ : PEnv) (k : CompositeKind) (tag : String)
-    (ms : List (String × CType × Bool)) : Option PEnv :=
+    (ms : List LMem) : Option PEnv :=
   if (σ.stags tag).isNone && !implTag tag && !tag.toList.contains '.' &&
-      ms.all (fun m => objTy σ.tags m.2.1 && !Elab.isRunMember m.1) then
-    (TypeEnv.define dm σ.tags
-      { kind := k, tag := tag, members := ms.map fun m => { name := m.1, ty := m.2.1 } }).map
-      fun E => { σ with
-        tags := E
-        stags := fun y => if y = tag then some (k, tag) else σ.stags y
-        cq := fun k' tg f =>
-          if k' = k ∧ tg = tag then ((ms.lookup f).map (·.2)).getD false else σ.cq k' tg f }
+      ms.all (lmemOk dm σ.tags) && decide (ms.filterMap LMem.name?).Nodup then
+    match lpack dm σ.tags (k == .union) {} ms with
+    | some p =>
+      (TypeEnv.define dm σ.tags { kind := k, tag := tag, members := p.final, align := p.align }).map
+        fun E => { σ with
+          tags := E
+          stags := fun y => if y = tag then some (k, tag) else σ.stags y
+          cq := fun k' tg f =>
+            if k' = k ∧ tg = tag then (((plainsOf ms).lookup f).map (·.2)).getD false
+            else σ.cq k' tg f
+          bits := if p.bfs.isEmpty then σ.bits else ((k, tag), p.bfs) :: σ.bits }
+    | none => none
   else none
 
 /-- A declaration of the fragment at file scope that defines a structure

@@ -311,14 +311,15 @@ or `none` if the definition is not of the fragment: the type gets the
 layout the implementation defines (`TypeEnv.define`: the offsets of the
 members, the size and the alignment, §6.7.2.1p15–p17, §6.2.5p25; the
 psABI's), which needs members (§6.7.2.1p8) of distinct names
-(§6.7.2.1p1, §6.2.3p1), none a name of the implementation
-(`isRunMember`), of object types of the fragment, which are complete
-(§6.7.2.1p3), and a type not complete yet, whose core tag is not one the
+(§6.7.2.1p1, §6.2.3p1), none a name of the implementation, which begin
+with `.` (`isRunMember`, `isAnonMember`), of object types of the
+fragment, which are complete (§6.7.2.1p3), and a type not complete yet, whose core tag is not one the
 implementation gives its own types (`implTag`). A member declared
 `const` is `const`-qualified (§6.7.3). -/
 def PEnv.defineTag (dm : DataModel) (σ : PEnv) (k : CompositeKind) (c : String)
     (ms : List (String × CType × Bool)) : Option PEnv :=
-  if !implTag c && ms.all (fun m => objTy σ.tags m.2.1 && !Elab.isRunMember m.1) then
+  if !implTag c && ms.all (fun m => objTy σ.tags m.2.1 && !Elab.isRunMember m.1 &&
+      !m.1.startsWith ".") then
     (TypeEnv.define dm σ.tags
       { kind := k, tag := c, members := ms.map fun m => { name := m.1, ty := m.2.1 } }).map
       fun E => { σ with
@@ -429,7 +430,8 @@ theorem PEnv.defineTag_withTy (dm : DataModel) (σ τ : PEnv) (k : CompositeKind
     (σ.withTy τ).defineTag dm k c ms = (τ.defineTag dm k c ms).map σ.withTy := by
   unfold PEnv.defineTag
   simp only [PEnv.withTy_tags]
-  by_cases h : (!implTag c && ms.all fun m => objTy τ.tags m.2.1 && !Elab.isRunMember m.1) = true
+  by_cases h : (!implTag c && ms.all fun m => objTy τ.tags m.2.1 && !Elab.isRunMember m.1 &&
+      !m.1.startsWith ".") = true
   · simp only [h, ite_true]
     cases TypeEnv.define dm τ.tags _ <;> rfl
   · simp only [h, Bool.false_eq_true, ite_false]; rfl
@@ -542,6 +544,12 @@ theorem tagsI_eq (dm : DataModel) (σ : PEnv) (items : List Ast.BlockItem) :
   conv => lhs; rw [← PEnv.withTy_self σ]
   exact tagsI_withTy dm σ σ items
 
+/-- The bit-fields of the types are those of file scope: no block item
+changes them (block-scope types have none). -/
+theorem tagsI_bits (dm : DataModel) (σ : PEnv) (items : List Ast.BlockItem) :
+    (tagsI dm σ items).bits = σ.bits := by
+  rw [tagsI_eq dm σ items]; rfl
+
 @[simp] theorem tagsS_ids (dm : DataModel) (σ : PEnv) (s : Ast.Stmt) : (tagsS dm σ s).ids = σ.ids := by
   rw [tagsS_eq]; rfl
 @[simp] theorem tagsS_ret (dm : DataModel) (σ : PEnv) (s : Ast.Stmt) : (tagsS dm σ s).ret = σ.ret := by
@@ -624,6 +632,20 @@ def lundef (E : TypeEnv) (m : Mem) (p : Pointer) (t : CType) : Except UB Mem :=
   match sizeAlign dm E t with
   | some (sz, a) => m.storeBytes p (List.replicate sz .uninit) a
   | none => .ok m
+
+/-- Whether an object of type `t` has no bit-field (§6.7.2.1p9, p10):
+none of its structures and unions has a member the implementation
+gives the bit-fields (`Elab.isRunMember`). An automatic object
+without an initializer is of the fragment if it has none: the
+elaborator gives the bytes of the bit-fields of one the value zero, of
+which §6.7.9p10 says nothing. -/
+def lnoBits (E : TypeEnv) : Nat → CType → Bool
+  | n + 1, .array t _ => lnoBits E n t
+  | n + 1, .composite k tag =>
+    match E.find? k tag with
+    | some ci => ci.decl.members.all fun m => !Elab.isRunMember m.name && lnoBits E n m.ty
+    | none => true
+  | _, _ => true
 
 /-- Whether the declaration of an object `x` of type `t` is of the
 fragment: `x` may be used in an expression, `t` is an object type of
@@ -965,8 +987,9 @@ def lpkOk (ls : List LLeaf) : Bool :=
 fragment as far as the type goes: its scalars are integers and pointers
 of the fragment, its arrays have a length greater than zero that is a
 value of `ptrdiff_t`, and its structures and unions are complete and
-have members (§6.7.2.1p8), those of a union with distinct names, each at
-an offset of its layout (§6.7.2.1p16). -/
+have members (§6.7.2.1p8) and no bit-fields (§6.7.2.1p9), those of a
+union with distinct names, each at an offset of its layout
+(§6.7.2.1p16). -/
 def laggOk (E : TypeEnv) : Nat → CType → Bool
   | 0, _ => false
   | _ + 1, .int _ => true
@@ -975,7 +998,8 @@ def laggOk (E : TypeEnv) : Nat → CType → Bool
     len != 0 && decide ((len : Int) ≤ dm.maxValue (pdKind dm)) && laggOk E n t
   | n + 1, .composite k tag =>
     match E.find? k tag with
-    | some ci => !ci.decl.members.isEmpty && ci.decl.members.all (fun m => laggOk E n m.ty) &&
+    | some ci => !ci.decl.members.isEmpty &&
+      ci.decl.members.all (fun m => !Elab.isRunMember m.name && laggOk E n m.ty) &&
       (k != .union || (ci.offsets.length == ci.decl.members.length &&
         decide (ci.decl.members.map (·.name)).Nodup))
     | none => false
@@ -1145,7 +1169,8 @@ def lstmtOk (σ : PEnv) : Ast.Stmt → Bool
     -- declares an object (`lstmtOk_forDecl`, §6.8.5p3)
     match ldecl dm σ.stags d with
     | some (x, t, k, none) =>
-      ldeclOk dm σ.enter x t && (c.all (pcondOk dm (σ.enter.bind x (.obj t k default))) &&
+      ldeclOk dm σ.enter x t && lnoBits σ.tags Elab.fuel t &&
+        (c.all (pcondOk dm (σ.enter.bind x (.obj t k default))) &&
         st.all (peffOk dm (σ.enter.bind x (.obj t k default))) &&
         lstmtOk (σ.enter.bind x (.obj t k default)) b)
     | some (x, t, k, some i) =>
@@ -1170,7 +1195,8 @@ def litemsOk (σ : PEnv) : List Ast.BlockItem → Bool
   | .stmt _ s :: rest => lstmtOk σ s && litemsOk (tagsS dm σ s) rest
   | .decl _ d :: rest =>
     match ldecl dm σ.stags d with
-    | some (x, t, c, none) => ldeclOk dm σ x t && litemsOk (σ.bind x (.obj t c default)) rest
+    | some (x, t, c, none) =>
+      ldeclOk dm σ x t && lnoBits σ.tags Elab.fuel t && litemsOk (σ.bind x (.obj t c default)) rest
     | some (x, t, c, some i) =>
       ldeclOk dm σ x (ldim dm σ.tags t (some i)) &&
         linitIOk dm (σ.bind x (.obj t c default)) (ldim dm σ.tags t (some i)) i &&
@@ -1179,7 +1205,8 @@ def litemsOk (σ : PEnv) : List Ast.BlockItem → Bool
       match ltagItem dm σ d with
       | some (σ1, none) => litemsOk σ1 rest
       | some (σ1, some (x, t, c, none)) =>
-        ldeclOk dm σ1 x t && litemsOk (σ1.bind x (.obj t c default)) rest
+        ldeclOk dm σ1 x t && lnoBits σ1.tags Elab.fuel t &&
+          litemsOk (σ1.bind x (.obj t c default)) rest
       | some (σ1, some (x, t, c, some i)) =>
         ldeclOk dm σ1 x (ldim dm σ1.tags t (some i)) &&
           linitIOk dm (σ1.bind x (.obj t c default)) (ldim dm σ1.tags t (some i)) i &&

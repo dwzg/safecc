@@ -2,6 +2,7 @@
 import safecc.Front.Sem.Int
 import safecc.Front.Sem.Effect
 import safecc.Front.Headers
+import safecc.Front.Elab.Basic
 
 /-!
 # The surface semantics of pointers, arrays, structures and unions
@@ -92,6 +93,12 @@ structure PEnv where
   §6.8.6.4p1) or reaches the `}` that ends it, where using the value is
   undefined (§6.9.1p12). -/
   call : String → List SV → Mem → Except Err (Option SV × Mem) := fun _ _ _ => .error .unseq
+  /-- The bit-fields of the structure types (§6.7.2.1p9, p11): for a
+  type, its named bit-fields, each in the member of the core type that
+  holds the run of bit-fields it belongs to, from a bit of that member,
+  with its width and declared type (the psABI's layout, as
+  `PEnv.defTag` lays it out). -/
+  bits : List ((CompositeKind × String) × List Elab.BitField) := []
 
 /-- The layout of a structure type as the fragment has it: an offset for
 each member; the members have distinct names (§6.2.3p1, §6.7p3); and

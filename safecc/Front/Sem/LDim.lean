@@ -199,7 +199,7 @@ theorem laggOk_lsub {E : TypeEnv} {N : Nat} {t : CType} {off : Nat} {path : List
         simp only [Option.some.injEq, Prod.mk.injEq] at h
         obtain ⟨-, rfl, -⟩ := h
         simp only [laggOk, hci, Bool.and_eq_true, List.all_eq_true] at hag
-        exact hag.1.2 m (List.mem_of_getElem? hm)
+        exact (hag.1.2 m (List.mem_of_getElem? hm)).2
       · cases h
     · cases h
   · cases h
