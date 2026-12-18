@@ -981,9 +981,17 @@ def lunitOf (src : String) : Option (List String) :=
   (lunitIn (fun _ => default) src).map (·.1.map (·.1))
 
 /-- The identifiers of the objects `lunit` reads from a source text, each
-with whether it has an initializer. -/
+with whether it has an initializer, but the implementation's own object
+(`scratchObj`), which is the first of each unit. -/
 def lobjsOf (src : String) : Option (List (String × Bool)) :=
-  (lunitIn (fun _ => default) src).map (·.2.map fun o => (o.name, o.init.isSome))
+  (lunitIn (fun _ => default) src).map fun r =>
+    (r.2.drop 1).map fun o => (o.name, o.init.isSome)
+
+-- each unit has the implementation's own object first, without an initializer
+#guard (lunitIn (fun _ => default) "int x; int main(void) { return x; }").map
+  (·.2.map fun o => (o.name, o.init.isSome)) == some [(".scratch", false), ("x", false)]
+#guard (lunitIn (fun _ => default) "int main(void) { return 0; }").map
+  (·.2.map (·.name)) == some [".scratch"]
 
 -- recursion: the identifier of a function is in scope in its body (§6.2.1p4)
 #guard lunitOf "int fact(int n) { if (n <= 1) return 1; return n * fact(n - 1); }
@@ -1037,7 +1045,7 @@ def lobjsOf (src : String) : Option (List (String × Bool)) :=
 -- `const` objects (§6.7.3), which start-up places in read-only storage (§6.7.3p6)
 #guard lobjsOf "const int c = 1; int main(void) { return c - 1; }" == some [("c", true)]
 #guard (lunitIn (fun _ => default) "const int c = 1; int main(void) { return c - 1; }").map
-  (·.2.map (·.const)) == some [true]
+  (·.2.map (·.const)) == some [false, true]
 #guard lobjsOf "const int t[3] = {1, 2, 3}; int main(void) { return t[2] - 3; }"
   == some [("t", true)]
 #guard lobjsOf "int x; int *const p = &x; const int z; int main(void) { *p = 1; return x - 1; }"
@@ -1058,12 +1066,13 @@ def lobjsOf (src : String) : Option (List (String × Bool)) :=
 /-! ## Constant initializers (`Elab.constVal`, `constVal_eval`) -/
 
 /-- The integer items of the constant initializer of the first object of
-a source text, each with its offset. -/
+a source text, each with its offset (after the elaborator's own object,
+`.scratch`, which is the first of the core program). -/
 def initOf (src : String) : Option (List (Nat × Int)) :=
   match Id.run (safecc.Front.parseFile Target.rv64 (fun _ => (none : Option String)) "main.c"
       (src ++ "\n")) with
   | .ok tu => match Elab.elabUnit Target.rv64.dataModel tu with
-    | .ok (p, _) => p.globals.head?.map (·.init.filterMap fun | .int o _ v => some (o, v) | _ => none)
+    | .ok (p, _) => (p.globals.drop 1).head?.map (·.init.filterMap fun | .int o _ v => some (o, v) | _ => none)
     | .error _ => none
   | .error _ => none
 
@@ -1888,7 +1897,7 @@ def σv : PEnv :=
 
 /-- The identifiers and types of the objects `lunit` reads from a source text. -/
 def lobjTys (src : String) : Option (List (String × CType)) :=
-  (lunitIn (fun _ => default) src).map (·.2.map fun o => (o.name, o.ty))
+  (lunitIn (fun _ => default) src).map fun r => (r.2.drop 1).map fun o => (o.name, o.ty)
 
 -- an object with static storage duration of an array of unknown size has
 -- the elements up to the last its initializer initializes (§6.7.9p22, §6.9.2)
@@ -2348,11 +2357,23 @@ def surfLayout (ms : List LMem) :
   int main(void) { struct S *p = &g; return p->b + g.a; }" == some ["main"]
 #guard coreRun "struct S { char x; unsigned a : 3; int b : 5; }; struct S g;
   int main(void) { struct S *p = &g; g.a = 6; g.b = -9; return p->b + g.a; }" == some (-3)
--- not yet of the fragment: a store (the elaborator's own object is not
--- in `σ` at the statement level), an automatic object without an
--- initializer (the elaborator zeroes its bit-fields), initializer lists
+-- a store at statement level: the implementation's own object is in
+-- scope in the whole unit
 #guard lunitOf "struct S { char x; unsigned a : 3; int c; }; struct S g;
-  int main(void) { g.a = 1; return g.a; }" == none
+  int main(void) { g.a = 1; return g.a; }" == some ["main"]
+#guard lunitOf "struct S { int a : 3; } g; int main(void) { g.a = 1; return g.a; }"
+  == some ["main"]
+#guard coreRun "struct S { int a : 3; } g; int main(void) { g.a = 1; return g.a; }" == some 1
+#guard lunitOf "struct S { unsigned a : 3; int b : 5; } g;
+  int f(int v) { g.b = v; return g.b; }
+  int main(void) { int x = (g.a = 13); g.b = -2; int y = f(9); return x * 100 + y * 10 + g.a; }"
+  == some ["f", "main"]
+#guard coreRun "struct S { unsigned a : 3; int b : 5; } g;
+  int f(int v) { g.b = v; return g.b; }
+  int main(void) { int x = (g.a = 13); g.b = -2; int y = f(9); return x * 100 + y * 10 + g.a; }"
+  == some 595
+-- not yet of the fragment: an automatic object without an initializer
+-- (the elaborator zeroes its bit-fields), initializer lists
 #guard lunitOf "struct S { unsigned a : 3; }; int main(void) { struct S s; return 0; }" == none
 -- not yet of the fragment: a structure type with bit-fields defined in a
 -- block (§6.2.1p4)
@@ -2532,7 +2553,7 @@ def bunseq (e : Ast.Expr) : Bool :=
 
 /-- The types of the objects `lunit` reads from a source text. -/
 def ltysOf (src : String) : Option (List CType) :=
-  (lunitIn (fun _ => default) src).map (·.2.map (·.ty))
+  (lunitIn (fun _ => default) src).map fun r => (r.2.drop 1).map (·.ty)
 
 -- tentative definitions and a definition: one object, defined by it (§6.9.2p2)
 #guard lobjsOf "int x; int x = 3; int x; int main(void) { return x - 3; }" == some [("x", true)]

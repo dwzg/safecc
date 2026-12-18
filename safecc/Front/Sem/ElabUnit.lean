@@ -3195,16 +3195,70 @@ theorem elabUnit_progG (hs : PSane dm) {tu : Ast.TransUnit} {fs : List (String �
   obtain ⟨⟨u2', s2'⟩, h2', h2⟩ := bind_ok.1 h2
   obtain ⟨⟨u1, s1⟩, h1', h2'⟩ := bind_ok.1 h2'
   obtain ⟨⟨u0, s0⟩, h0, h1'⟩ := bind_ok.1 h1'
-  have hinit : UInv dm ptrs fs [] os [] { ids := fun _ => none }
-      { dm := dm, multi := decide False, files := (List.map (fun x => x.fst) [("", tu)]).toArray } :=
-    ⟨⟨rfl, rfl, FileTags.init rfl rfl rfl rfl rfl rfl rfl rfl rfl, (by simp), rfl,
-      (fun _ _ h => by cases h), (fun _ _ _ h => by cases h), (fun _ _ _ _ h => by cases h),
-      (fun _ _ _ _ h => by cases h), (fun _ _ h => by cases h)⟩,
-      rfl, rfl, rfl, (by simp),
-      ⟨(fun _ h => by cases h), (fun _ h => by cases h), (fun _ h => by simp at h), (by simp),
-        (fun _ _ _ _ h => by cases h)⟩,
-      (fun _ h => by cases h), trivial, rfl, trivial, (fun _ h => by cases h),
-      (fun _ h => by cases h), (fun _ h => by cases h), List.nodup_nil⟩
+  obtain ⟨hdo, huA⟩ := lunit_some hu
+  let sI : Elab.St :=
+    { dm := dm, multi := decide False, files := (List.map (fun x => x.fst) [("", tu)]).toArray }
+  let sA : Elab.St :=
+    { dm := dm, multi := decide False, files := (List.map (fun x => x.fst) [("", tu)]).toArray,
+      links := [(Elab.scratchName, Elab.scratchName, false)],
+      ids := [[(Elab.scratchName, .var Elab.scratchName { ty := .int .ullong } true)]],
+      objs := #[{ name := Elab.scratchName, ty := { ty := .int .ullong }, tentative := true }] }
+  dsimp only at h0
+  have hany : ∀ {α : Type} (p : α → Bool), (#[] : Array α).any p = false := by
+    intro α p; simp
+  simp only [Elab.St.isGlobalName, hany, Bool.or_false, Bool.false_eq_true,
+    ↓reduceIte, List.reverse_cons, List.reverse_nil, List.nil_append] at h0
+  change (forIn tu' PUnit.unit _ : Elab.E PUnit) sA = Except.ok (u0, s0) at h0
+  have hsin : scratchId ∈ os.map (·.name) := lunitA_objSub huA _ (List.mem_singleton_self _)
+  have hinit : UInv dm ptrs fs [] os [(scratchObj (ptrs scratchId), true)]
+      (withScratch { ids := fun _ => none } (ptrs scratchId)) sA :=
+    ⟨⟨rfl, rfl, (FileTags.init (s := sI) (dm := dm) rfl rfl rfl rfl rfl rfl rfl rfl rfl).keep rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+          rfl rfl, (by simp), rfl,
+      (fun y d h => by
+        simp only [withScratch, PEnv.bind] at h
+        split at h
+        · cases h; subst_vars; exact .inr (.inl ⟨_, _, rfl, hsin⟩)
+        · cases h),
+      (fun y _ _ h => by
+        simp only [withScratch, PEnv.bind] at h
+        split at h <;> cases h),
+      (fun y _ _ _ h => by
+        simp only [withScratch, PEnv.bind] at h
+        split at h
+        · cases h; subst_vars
+          exact ⟨by simp [sA, Elab.scratchName, scratchId], by simp [sA, Elab.scratchName, scratchId]⟩
+        · cases h),
+      (fun y _ _ _ h => by
+        simp only [withScratch, PEnv.bind] at h
+        split at h <;> cases h),
+      (fun y _ h => by
+        simp only [withScratch, PEnv.bind] at h
+        split at h <;> cases h)⟩,
+      rfl, rfl, rfl, (by simp [sA]),
+      ⟨(fun l hl => by
+          simp only [sA, List.mem_singleton] at hl
+          subst hl
+          simp [withScratch, PEnv.bind, Elab.scratchName, scratchId]),
+        (fun y hy _ => by
+          simp only [withScratch, PEnv.bind] at hy
+          split at hy
+          · subst_vars; simp [sA, Elab.scratchName, scratchId]
+          · simp at hy),
+        (fun _ h => by simp [sA] at h), (by simp [sA]),
+        (fun y _ _ _ h => by
+          simp only [withScratch, PEnv.bind] at h
+          split at h <;> cases h)⟩,
+      (fun _ h => by cases h), trivial, rfl,
+      ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, .inl ⟨rfl, rfl⟩⟩, trivial⟩,
+      (fun p hp => by
+        simp only [List.mem_singleton] at hp
+        subst hp
+        exact bind_ids_self), (fun _ h => by cases h),
+      (fun p hp => by
+        simp only [List.mem_singleton] at hp
+        subst hp
+        exact TExt.refl _),
+      by simp⟩
   cases u0
   obtain ⟨σ', acc, hI, hall, hOS⟩ := unit_loop hs hnd (fun l specs d kr body u s r s' h => by
       simp only [StateT.bind, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, bind,
@@ -3219,7 +3273,7 @@ theorem elabUnit_progG (hs : PSane dm) {tu : Ast.TransUnit} {fs : List (String �
       obtain ⟨⟨out, s5⟩, h5, h⟩ := bind_ok.1 h
       simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
-      exact ⟨rfl, out, h5⟩) tu' _ _ [] fs [] s0 hinit hu rfl h0
+      exact ⟨rfl, out, h5⟩) tu' _ _ [] fs _ s0 hinit huA rfl h0
   dsimp only at h1'
   have e1 := closeUnit_ok h1'
   subst e1

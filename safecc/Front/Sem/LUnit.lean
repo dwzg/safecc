@@ -787,20 +787,42 @@ theorem lunitA_distinct :
         cases h2
     · exact hd y hy o ho
 
-/-! ## Translation units without objects declared before -/
+/-! ## Translation units, from the implementation's own object on -/
+
+theorem lunit_some {σ : PEnv} {tu : Ast.TransUnit} {r : List (String × LFun) × List LObj}
+    (h : lunit dm frame ptrs σ tu = some r) :
+    ldeclOk dm (scratchObj (ptrs scratchId)).σ scratchId (.int .ullong) = true ∧
+      lunitA dm frame ptrs (withScratch σ (ptrs scratchId)) [(scratchObj (ptrs scratchId), true)] tu
+        = some r := by
+  unfold lunit at h
+  split at h
+  · exact ⟨by assumption, h⟩
+  · cases h
+
+/-- The implementation's own object has what the objects declared so far
+have (`AccOk`). -/
+theorem accOk_scratch {σ : PEnv}
+    (h : ldeclOk dm (scratchObj (ptrs scratchId)).σ scratchId (.int .ullong) = true) :
+    AccOk dm ptrs (withScratch σ (ptrs scratchId)) [(scratchObj (ptrs scratchId), true)] := by
+  intro p hp
+  rw [List.mem_singleton] at hp
+  subst hp
+  refine ⟨bind_ids_self, ⟨_, _, bind_ids_self⟩, h, ?_, by simp [scratchObj, scratchId, implName]; decide⟩
+  intro i hi
+  simp [scratchObj] at hi
 
 theorem lunit_names (tu : Ast.TransUnit) (σ : PEnv) (fs : List (String × LFun)) (os : List LObj)
     (h : lunit dm frame ptrs σ tu = some (fs, os)) : (fs.map (·.1)).Nodup :=
-  lunitA_names tu σ [] fs os h
+  lunitA_names tu _ _ fs os (lunit_some h).2
 
 theorem lunit_mem {σ : PEnv} {tu : Ast.TransUnit} {fs : List (String × LFun)} {os : List LObj}
     (h : lunit dm frame ptrs σ tu = some (fs, os)) :
     ∀ x f, fs.lookup x = some f → f.frame = frame x ∧ lfunOk dm f.σ f.ret f.params f.body = true :=
-  lunitA_mem h
+  lunitA_mem (lunit_some h).2
 
 theorem lunit_noImpl {σ : PEnv} {tu : Ast.TransUnit} {fs : List (String × LFun)} {os : List LObj}
     (h : lunit dm frame ptrs σ tu = some (fs, os)) : ∀ y ∈ fs.map (·.1), implName y = false :=
-  lunitA_noImpl h
+  lunitA_noImpl (lunit_some h).2
 
 /-- The objects `lunit` reads from a translation unit: each is in a scope
 in which its identifier denotes an object at its pointer (§6.2.1p7), its
@@ -811,20 +833,20 @@ theorem lunit_objs {σ : PEnv} {tu : Ast.TransUnit} {fs : List (String × LFun)}
     ∀ o ∈ os, (∃ t c, o.σ.ids o.name = some (.obj t c (ptrs o.name))) ∧
       ldeclOk dm o.σ o.name o.ty = true ∧
       ∀ i, o.init = some i → linitIOk dm o.σ o.ty i = true ∧ lstaticOk o.ty i = true :=
-  fun o ho => (lunitA_objs h (fun _ h => by cases h) o ho).1
+  fun o ho => (lunitA_objs (lunit_some h).2 (accOk_scratch (lunit_some h).1) o ho).1
 
 /-- No object of a translation unit of the fragment has a name of the
 implementation (`implName`), such as `.argv`. -/
 theorem lunit_objImpl {σ : PEnv} {tu : Ast.TransUnit} {fs : List (String × LFun)}
     {os : List LObj} (h : lunit dm frame ptrs σ tu = some (fs, os)) :
     ∀ o ∈ os, implName o.name = false :=
-  fun o ho => (lunitA_objs h (fun _ h => by cases h) o ho).2
+  fun o ho => (lunitA_objs (lunit_some h).2 (accOk_scratch (lunit_some h).1) o ho).2
 
 /-- The objects of a translation unit have distinct identifiers, and no
 function has the identifier of an object (§6.9p3, §6.9p5, §6.7p3). -/
 theorem lunit_distinct {σ : PEnv} {tu : Ast.TransUnit} {fs : List (String × LFun)}
     {os : List LObj} (h : lunit dm frame ptrs σ tu = some (fs, os)) :
     (os.map (·.name)).Nodup ∧ ∀ y ∈ fs.map (·.1), ∀ o ∈ os, y ≠ o.name :=
-  lunitA_distinct h (fun _ h => by cases h) List.nodup_nil
+  lunitA_distinct (lunit_some h).2 (accOk_scratch (lunit_some h).1) (by simp)
 
 end safecc.Front.Sem

@@ -850,6 +850,108 @@ theorem startProgram_mainName {t : Target} {prog : Program} {pf : Platform} {ctx
   · cases hv
     rfl
 
+/-- `elabUnit_runStatic`, with the memory the core start-up gives: the
+one the surface semantics has once it initializes the objects
+(`linitObjs`) and protects the `const` ones (`lprotect`). -/
+theorem elabUnit_runStaticM {t : Target} {pf : Platform} {frame : String → Nat}
+    {tu : Ast.TransUnit} {fs : List (String × LFun)} {os : List LObj} {prog : Program}
+    {used : List String} {ctx : Ctx Stmt} {m : Mem} {mainPtr : Pointer} (hs : PSane t.dataModel)
+    (hdmt : t.dataModel = .lp64 ∨ t.dataModel = .ilp32)
+    (hu : lunit t.dataModel frame (fun x => (ctx.globals.lookup x).getD default)
+      { ids := fun _ => none } (Ast.splitUnit tu) = some (fs, os))
+    (hmain : ∀ f, fs.lookup "main" = some f →
+      f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
+    (he : Elab.elabUnit t.dataModel tu = .ok (prog, used))
+    (hst : startProgram t prog pf = .ok (ctx, m, mainPtr)) (hfr : pf.frame = frame) :
+    ∃ m0, ZeroObjs t.dataModel (os ++ argvObjs (fs.lookup "main"))
+        (fun x => (ctx.globals.lookup x).getD default) m0 ∧
+      (∀ m1, linitObjs t.dataModel (fun x => (ctx.globals.lookup x).getD default) os m0 = .ok m1 →
+        m = lprotect (fun x => (ctx.globals.lookup x).getD default) os m1) ∧
+      ∀ v m', ({ funs := fun g => fs.lookup g, room := pf.frameRoom, objs := os,
+                 startFrame := frame ".start" } : LProg).RunsFrom
+          t.dataModel (fun x => (ctx.globals.lookup x).getD default) m0 v m' →
+        t.dataModel.inRange .int v.toInt ∧ ∃ N, ∀ n, N ≤ n →
+          runMain t prog pf n = .ok (.int .int v.toInt, m') ∧
+            runProgram t prog n pf = .ok v.toInt := by
+  have hsz : t.dataModel.sizeOf (sizeKind t.dataModel) = t.dataModel.sizeofLong := by
+    rcases hdmt with e | e <;> rw [e] <;> decide
+  have hszp : t.dataModel.sizeOf (sizeKind t.dataModel) = t.dataModel.sizeofPointer := by
+    rcases hdmt with e | e <;> rw [e] <;> decide
+  generalize hptrs : (fun x => (ctx.globals.lookup x).getD default) = ptrs at hu ⊢
+  have hptrs' : ∀ x p, ctx.globals.lookup x = some p → ptrs x = p := fun x p h => by
+    rw [← hptrs]; simp [h]
+  obtain ⟨E, hco, hpos, -, hft, hot, f, hfm, hret, funs, hfnames, hel, hcase⟩ :=
+    elabUnit_progG hs frame ptrs hu hmain he
+  have hob := lunit_objs hu
+  have hft' : ∀ g f, fs.lookup g = some f → TExt f.σ.tags E ∧ ∀ ci ∈ f.σ.tags, 0 < ci.size :=
+    fun g f hf =>
+    hft (g, f) (lookup_mem hf)
+  rw [hfm]
+  rcases hcase with ⟨hp, hgr, hmn, hfuns⟩ | ⟨hp, gs, hgr, hgl, hmn, hfuns⟩
+  · -- `int main(void)`
+    have hE : argvObjs (some f) = [] := by simp [argvObjs, hp]
+    rw [hE, List.append_nil]
+    obtain ⟨hond, hdisj⟩ := lunit_distinct hu
+    obtain ⟨hdm, htenv, hpf, hmp, hptr, hga, m0, hzero, hrun⟩ := static_start hs hptrs' hgr hco
+      hpos (by rw [hfuns, hfnames]; exact lunit_names _ _ _ _ hu)
+      (fun o ho => ⟨hot o ho, (hob o ho).2.1, fun i hi => ((hob o ho).2.2 i hi).1⟩)
+      (fun _ _ _ => ⟨hsz, hszp⟩) hond (by rw [hfuns, hfnames]; exact hdisj)
+      (by rw [hfuns, hfnames]; exact lunit_noFp hu)
+      (fun g f hf => by rw [hfuns, hfnames]; exact lookup_mem_keys hf) hst
+    refine ⟨m0, hzero, fun m1 hl => (hrun m1 hl).1, fun v m' hr => ?_⟩
+    obtain ⟨m1, hl, hret'⟩ := hr
+    obtain ⟨rfl, hsm⟩ := hrun m1 hl
+    have hcf := coreFuns_ofG hfnames (fun fd hfd => hptr fd (by rw [hfuns]; exact hfd))
+      (fun fd hfd => by
+        obtain ⟨f, h1, h2, h3, h4, h5⟩ := hel fd hfd
+        exact ⟨f, h1, h2, h3, h4, fun ctx call' a b c d qs hq => (h5 ctx call' a b c d qs hq).ret⟩)
+      (elFacts_end hel hdm htenv hga (by rw [startProgram_mainName hst, hmn]))
+      (elFacts_norm hel hdm htenv hga) hdm htenv hga
+    obtain ⟨hv, hN⟩ := prog_main hs hdm hu hft' hcf rfl (by rw [hpf, hfr]) (by rw [hpf])
+      htenv ⟨f, hfm, hret, hp⟩ hsm hret'
+    rw [show corePtr ctx "main" = mainPtr by simp [corePtr, ← hmn, hmp]] at hN
+    exact run_finish hst hv hN
+  · -- `int main(int argc, char **argv)`
+    have hE : argvObjs (some f) = [argvObj] := by
+      have : f.params ≠ [] := fun h => by rw [h] at hp; cases hp
+      simp [argvObjs, this]
+    rw [hE]
+    obtain ⟨hnd, hond, hdisj, hfp, hfn⟩ := args_names hu hfnames
+    have hgr' : GlobalsR t.dataModel ptrs fs (os ++ [argvObj]) prog.globals (os ++ [argvObj]) := by
+      rw [hgl]; exact (hgr.append globalsR_argv).mono fun o ho => List.mem_append_left _ ho
+    obtain ⟨hdm, htenv, hpf, hmp, hptr, hga, m0, hzero, hrun⟩ := static_start hs hptrs' hgr' hco
+      hpos (by rw [hfuns]; exact hnd)
+      (fun o ho => by
+        rcases List.mem_append.1 ho with ho | ho
+        · exact ⟨hot o ho, (hob o ho).2.1, fun i hi => ((hob o ho).2.2 i hi).1⟩
+        · rw [List.mem_singleton] at ho
+          subst ho
+          exact argvObj_ok (main_ptrBound hu hfm hp) E)
+      (fun _ _ _ => ⟨hsz, hszp⟩) hond (by rw [hfuns]; exact hdisj) (by rw [hfuns]; exact hfp)
+      (fun g f hf => by rw [hfuns]; exact hfn g f hf) hst
+    have hnone : ∀ o ∈ [argvObj], o.init = none := by simp [argvObj]
+    have hconst : ∀ o ∈ [argvObj], o.const = false := by simp [argvObj]
+    refine ⟨m0, hzero, fun m1 hl => ?_, fun v m' hr => ?_⟩
+    · have := (hrun m1 (by rw [linitObjs_append _ _ hnone]; exact hl)).1
+      rwa [lprotect_append _ _ _ hconst] at this
+    obtain ⟨m1, hl, hret'⟩ := hr
+    obtain ⟨rfl, hsm⟩ := hrun m1 (by rw [linitObjs_append _ _ hnone]; exact hl)
+    rw [lprotect_append _ _ _ hconst] at hsm hst
+    have hcf := coreFuns_ofG (by rw [withRet0_names]; exact hfnames)
+      (fun fd hfd => hptr fd (by rw [hfuns]; exact List.mem_append_left _ hfd))
+      (withRet0_facts hel)
+      (withRet0_end hel hdm htenv (fun o ho => hga o (List.mem_append_left _ ho))
+        (by rw [hdm]; exact inRange_zero hs.sane _))
+      (withRet0_norm hel hdm htenv fun o ho => hga o (List.mem_append_left _ ho))
+      hdm htenv fun o ho => hga o (List.mem_append_left _ ho)
+    obtain ⟨sp, id, hsp, hspid, hsf⟩ := hptr startFun (by rw [hfuns]; simp)
+    obtain ⟨hv, hN⟩ := start_call hs hdm hu hft' hcf rfl (by rw [hpf, hfr]) (by rw [hpf]) rfl
+      htenv hfm hret hp hsp hspid hsf (hga argvObj (by simp)) hsm hret'
+    have hsp' : ctx.funPtrs.lookup ".start" = some sp := hsp
+    rw [hmn, hsp'] at hmp
+    cases hmp
+    exact run_finish hst hv hN
+
 /-- **The elaborator proved on programs with objects of static storage
 duration.** A translation unit of function definitions, declarations of
 functions and definitions of objects with static storage duration of the
@@ -891,86 +993,14 @@ theorem elabUnit_runStatic {t : Target} {pf : Platform} {frame : String → Nat}
         t.dataModel.inRange .int v.toInt ∧ ∃ N, ∀ n, N ≤ n →
           runMain t prog pf n = .ok (.int .int v.toInt, m') ∧
             runProgram t prog n pf = .ok v.toInt := by
-  have hsz : t.dataModel.sizeOf (sizeKind t.dataModel) = t.dataModel.sizeofLong := by
-    rcases hdmt with e | e <;> rw [e] <;> decide
-  have hszp : t.dataModel.sizeOf (sizeKind t.dataModel) = t.dataModel.sizeofPointer := by
-    rcases hdmt with e | e <;> rw [e] <;> decide
-  generalize hptrs : (fun x => (ctx.globals.lookup x).getD default) = ptrs at hu ⊢
-  have hptrs' : ∀ x p, ctx.globals.lookup x = some p → ptrs x = p := fun x p h => by
-    rw [← hptrs]; simp [h]
-  obtain ⟨E, hco, hpos, -, hft, hot, f, hfm, hret, funs, hfnames, hel, hcase⟩ :=
-    elabUnit_progG hs frame ptrs hu hmain he
-  have hob := lunit_objs hu
-  have hft' : ∀ g f, fs.lookup g = some f → TExt f.σ.tags E ∧ ∀ ci ∈ f.σ.tags, 0 < ci.size :=
-    fun g f hf =>
-    hft (g, f) (lookup_mem hf)
-  rw [hfm]
-  rcases hcase with ⟨hp, hgr, hmn, hfuns⟩ | ⟨hp, gs, hgr, hgl, hmn, hfuns⟩
-  · -- `int main(void)`
-    have hE : argvObjs (some f) = [] := by simp [argvObjs, hp]
-    rw [hE, List.append_nil]
-    obtain ⟨hond, hdisj⟩ := lunit_distinct hu
-    obtain ⟨hdm, htenv, hpf, hmp, hptr, hga, m0, hzero, hrun⟩ := static_start hs hptrs' hgr hco
-      hpos (by rw [hfuns, hfnames]; exact lunit_names _ _ _ _ hu)
-      (fun o ho => ⟨hot o ho, (hob o ho).2.1, fun i hi => ((hob o ho).2.2 i hi).1⟩)
-      (fun _ _ _ => ⟨hsz, hszp⟩) hond (by rw [hfuns, hfnames]; exact hdisj)
-      (by rw [hfuns, hfnames]; exact lunit_noFp hu)
-      (fun g f hf => by rw [hfuns, hfnames]; exact lookup_mem_keys hf) hst
-    refine ⟨m0, hzero, fun v m' hr => ?_⟩
-    obtain ⟨m1, hl, hret'⟩ := hr
-    obtain ⟨rfl, hsm⟩ := hrun m1 hl
-    have hcf := coreFuns_ofG hfnames (fun fd hfd => hptr fd (by rw [hfuns]; exact hfd))
-      (fun fd hfd => by
-        obtain ⟨f, h1, h2, h3, h4, h5⟩ := hel fd hfd
-        exact ⟨f, h1, h2, h3, h4, fun ctx call' a b c d qs hq => (h5 ctx call' a b c d qs hq).ret⟩)
-      (elFacts_end hel hdm htenv hga (by rw [startProgram_mainName hst, hmn]))
-      (elFacts_norm hel hdm htenv hga) hdm htenv hga
-    obtain ⟨hv, hN⟩ := prog_main hs hdm hu hft' hcf rfl (by rw [hpf, hfr]) (by rw [hpf])
-      htenv ⟨f, hfm, hret, hp⟩ hsm hret'
-    rw [show corePtr ctx "main" = mainPtr by simp [corePtr, ← hmn, hmp]] at hN
-    exact run_finish hst hv hN
-  · -- `int main(int argc, char **argv)`
-    have hE : argvObjs (some f) = [argvObj] := by
-      have : f.params ≠ [] := fun h => by rw [h] at hp; cases hp
-      simp [argvObjs, this]
-    rw [hE]
-    obtain ⟨hnd, hond, hdisj, hfp, hfn⟩ := args_names hu hfnames
-    have hgr' : GlobalsR t.dataModel ptrs fs (os ++ [argvObj]) prog.globals (os ++ [argvObj]) := by
-      rw [hgl]; exact (hgr.append globalsR_argv).mono fun o ho => List.mem_append_left _ ho
-    obtain ⟨hdm, htenv, hpf, hmp, hptr, hga, m0, hzero, hrun⟩ := static_start hs hptrs' hgr' hco
-      hpos (by rw [hfuns]; exact hnd)
-      (fun o ho => by
-        rcases List.mem_append.1 ho with ho | ho
-        · exact ⟨hot o ho, (hob o ho).2.1, fun i hi => ((hob o ho).2.2 i hi).1⟩
-        · rw [List.mem_singleton] at ho
-          subst ho
-          exact argvObj_ok (main_ptrBound hu hfm hp) E)
-      (fun _ _ _ => ⟨hsz, hszp⟩) hond (by rw [hfuns]; exact hdisj) (by rw [hfuns]; exact hfp)
-      (fun g f hf => by rw [hfuns]; exact hfn g f hf) hst
-    refine ⟨m0, hzero, fun v m' hr => ?_⟩
-    obtain ⟨m1, hl, hret'⟩ := hr
-    have hnone : ∀ o ∈ [argvObj], o.init = none := by simp [argvObj]
-    have hconst : ∀ o ∈ [argvObj], o.const = false := by simp [argvObj]
-    obtain ⟨rfl, hsm⟩ := hrun m1 (by rw [linitObjs_append _ _ hnone]; exact hl)
-    rw [lprotect_append _ _ _ hconst] at hsm hst
-    have hcf := coreFuns_ofG (by rw [withRet0_names]; exact hfnames)
-      (fun fd hfd => hptr fd (by rw [hfuns]; exact List.mem_append_left _ hfd))
-      (withRet0_facts hel)
-      (withRet0_end hel hdm htenv (fun o ho => hga o (List.mem_append_left _ ho))
-        (by rw [hdm]; exact inRange_zero hs.sane _))
-      (withRet0_norm hel hdm htenv fun o ho => hga o (List.mem_append_left _ ho))
-      hdm htenv fun o ho => hga o (List.mem_append_left _ ho)
-    obtain ⟨sp, id, hsp, hspid, hsf⟩ := hptr startFun (by rw [hfuns]; simp)
-    obtain ⟨hv, hN⟩ := start_call hs hdm hu hft' hcf rfl (by rw [hpf, hfr]) (by rw [hpf]) rfl
-      htenv hfm hret hp hsp hspid hsf (hga argvObj (by simp)) hsm hret'
-    have hsp' : ctx.funPtrs.lookup ".start" = some sp := hsp
-    rw [hmn, hsp'] at hmp
-    cases hmp
-    exact run_finish hst hv hN
+  obtain ⟨m0, h1, -, h3⟩ := elabUnit_runStaticM hs hdmt hu hmain he hst hfr
+  exact ⟨m0, h1, h3⟩
 
 /-- **The elaborator proved on programs of functions.** A translation
 unit of function definitions and declarations of functions of the
-fragment, without objects (`lunit`, §6.9.1, §6.7.6.3), with `int
+fragment, without objects of its own (`lunit`, §6.9.1, §6.7.6.3: its
+only object is the implementation's, `scratchObj`, which the start-up
+puts at `ctx.globals`), with `int
 main(void)` or `int main(int argc, char **argv)` (§5.1.2.2.1p1), means
 what the core program the elaborator gives for it computes (§5.1.1.2,
 §5.1.2.2): when the core program starts (the start-up may fail on a lack
@@ -984,8 +1014,9 @@ fuel. -/
 theorem elabUnit_run {t : Target} {pf : Platform} {frame : String → Nat}
     {tu : Ast.TransUnit} {fs : List (String × LFun)} {prog : Program} {used : List String}
     {ctx : Ctx Stmt} {m : Mem} {mainPtr : Pointer} (hs : PSane t.dataModel)
-    {ptrs : String → Pointer}
-    (hu : lunit t.dataModel frame ptrs { ids := fun _ => none } (Ast.splitUnit tu) = some (fs, []))
+    (hu : lunit t.dataModel frame (fun x => (ctx.globals.lookup x).getD default)
+      { ids := fun _ => none } (Ast.splitUnit tu) =
+        some (fs, [scratchObj ((ctx.globals.lookup scratchId).getD default)]))
     (hmain : ∀ f, fs.lookup "main" = some f →
       f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
     (he : Elab.elabUnit t.dataModel tu = .ok (prog, used))
@@ -996,68 +1027,84 @@ theorem elabUnit_run {t : Target} {pf : Platform} {frame : String → Nat}
     t.dataModel.inRange .int v.toInt ∧ ∃ N, ∀ n, N ≤ n →
       runMain t prog pf n = .ok (.int .int v.toInt, m') ∧
         runProgram t prog n pf = .ok v.toInt := by
-  have hptrs' : ∀ x p, ctx.globals.lookup x = some p →
-      (fun x => (ctx.globals.lookup x).getD default) x = p := fun x p h => by simp [h]
-  obtain ⟨E, hco, hpos, -, hft, -, f, hfm, hret, funs, hfnames, hel, hcase⟩ :=
+  change lunit t.dataModel frame (fun x => (ctx.globals.lookup x).getD default) _ _ =
+    some (fs, [scratchObj ((fun x => (ctx.globals.lookup x).getD default) scratchId)]) at hu
+  change LProg.Returns _ _ ((fun x => (ctx.globals.lookup x).getD default) ".argv") m v m' at hr
+  generalize hptrs : (fun x => (ctx.globals.lookup x).getD default) = ptrs at hu hr
+  generalize hos : [scratchObj (ptrs scratchId)] = os at hu
+  have hptrs' : ∀ x p, ctx.globals.lookup x = some p → ptrs x = p := fun x p h => by
+    rw [← hptrs]; simp [h]
+  have hnone : ∀ o ∈ os, o.init = none := by rw [← hos]; simp [scratchObj]
+  have hconst : ∀ o ∈ os, o.const = false := by rw [← hos]; simp [scratchObj]
+  have hprot : ∀ m, lprotect ptrs os m = m := fun m => by rw [← hos]; simp [lprotect, scratchObj]
+  obtain ⟨E, hco, hpos, -, hft, hot, f, hfm, hret, funs, hfnames, hel, hcase⟩ :=
     elabUnit_progG hs frame ptrs hu hmain he
+  have hob := lunit_objs hu
   have hft' : ∀ g f, fs.lookup g = some f → TExt f.σ.tags E ∧ ∀ ci ∈ f.σ.tags, 0 < ci.size :=
     fun g f hf =>
     hft (g, f) (lookup_mem hf)
-  have hgae : GlobalsAt ptrs [] ctx := fun o ho => by cases ho
-  have hnil : ∀ {gs : List GlobalVar}, GlobalsR t.dataModel ptrs fs [] gs [] → gs = [] := by
-    intro gs h
-    cases gs with
-    | nil => rfl
-    | cons _ _ => exact h.elim
   rcases hcase with ⟨hp, hgr, hmn, hfuns⟩ | ⟨hp, gs, hgr, hgl, hmn, hfuns⟩
   · -- `int main(void)`
-    have hg := hnil hgr
-    obtain ⟨hdm, htenv, hpf, hmp, hptr, -, m0, -, hrun⟩ :=
-      static_start (OS := []) (FS := fs) hs hptrs' (by rw [hg]; trivial) hco hpos
-      (by rw [hfuns, hfnames]; exact lunit_names _ _ _ _ hu)
-      (fun o ho => by cases ho) (fun o ho => by cases ho) List.nodup_nil (fun _ _ o ho => by cases ho)
+    obtain ⟨hond, hdisj⟩ := lunit_distinct hu
+    obtain ⟨hdm, htenv, hpf, hmp, hptr, hga, m0, -, hrun⟩ := static_start hs hptrs' hgr hco
+      hpos (by rw [hfuns, hfnames]; exact lunit_names _ _ _ _ hu)
+      (fun o ho => ⟨hot o ho, (hob o ho).2.1, fun i hi => ((hob o ho).2.2 i hi).1⟩)
+      (fun o ho h => by rw [hnone o ho] at h; cases h) hond (by rw [hfuns, hfnames]; exact hdisj)
       (by rw [hfuns, hfnames]; exact lunit_noFp hu)
       (fun g f hf => by rw [hfuns, hfnames]; exact lookup_mem_keys hf) hst
-    obtain ⟨rfl, hsm⟩ := hrun m0 rfl
+    obtain ⟨hm, hsm⟩ := hrun m0 (linitObjs_none _ _ _ hnone)
+    rw [hprot] at hm
+    subst hm
     have hcf := coreFuns_ofG hfnames (fun fd hfd => hptr fd (by rw [hfuns]; exact hfd))
       (fun fd hfd => by
         obtain ⟨f, h1, h2, h3, h4, h5⟩ := hel fd hfd
         exact ⟨f, h1, h2, h3, h4, fun ctx call' a b c d qs hq => (h5 ctx call' a b c d qs hq).ret⟩)
-      (elFacts_end hel hdm htenv hgae (by rw [startProgram_mainName hst, hmn]))
-      (elFacts_norm hel hdm htenv hgae) hdm htenv hgae
+      (elFacts_end hel hdm htenv hga (by rw [startProgram_mainName hst, hmn]))
+      (elFacts_norm hel hdm htenv hga) hdm htenv hga
     obtain ⟨hv, hN⟩ := prog_main hs hdm hu hft' hcf rfl (by rw [hpf, hfr]) (by rw [hpf]; rfl)
       htenv ⟨f, hfm, hret, hp⟩ hsm hr
     rw [show corePtr ctx "main" = mainPtr by simp [corePtr, ← hmn, hmp]] at hN
     exact run_finish hst hv hN
   · -- `int main(int argc, char **argv)`
-    have hg := hnil hgr
-    subst hg
     obtain ⟨hnd, hond, hdisj, hfp, hfn⟩ := args_names hu hfnames
-    obtain ⟨hdm, htenv, hpf, hmp, hptr, hga, m0, -, hrun⟩ :=
-      static_start (OS := [argvObj]) (FS := fs) hs hptrs' (by rw [hgl]; exact globalsR_argv) hco
+    have hgr' : GlobalsR t.dataModel ptrs fs (os ++ [argvObj]) prog.globals (os ++ [argvObj]) := by
+      rw [hgl]; exact (hgr.append globalsR_argv).mono fun o ho => List.mem_append_left _ ho
+    obtain ⟨hdm, htenv, hpf, hmp, hptr, hga, m0, -, hrun⟩ := static_start hs hptrs' hgr' hco
       hpos (by rw [hfuns]; exact hnd)
       (fun o ho => by
-        rw [List.mem_singleton] at ho
-        subst ho
-        exact argvObj_ok (main_ptrBound hu hfm hp) E)
-      (fun o ho h => by rw [List.mem_singleton] at ho; subst ho; cases h)
-      (by simp) (by rw [hfuns]; simpa using hdisj) (by rw [hfuns]; exact hfp)
+        rcases List.mem_append.1 ho with ho | ho
+        · exact ⟨hot o ho, (hob o ho).2.1, fun i hi => ((hob o ho).2.2 i hi).1⟩
+        · rw [List.mem_singleton] at ho
+          subst ho
+          exact argvObj_ok (main_ptrBound hu hfm hp) E)
+      (fun o ho h => by
+        rcases List.mem_append.1 ho with ho | ho
+        · rw [hnone o ho] at h; cases h
+        · rw [List.mem_singleton] at ho; subst ho; cases h)
+      hond (by rw [hfuns]; exact hdisj) (by rw [hfuns]; exact hfp)
       (fun g f hf => by rw [hfuns]; exact hfn g f hf) hst
-    obtain ⟨rfl, hsm⟩ := hrun m0 (linitObjs_none _ _ _ (by simp [argvObj]))
+    have hnone' : ∀ o ∈ os ++ [argvObj], o.init = none := by
+      intro o ho
+      rcases List.mem_append.1 ho with ho | ho
+      · exact hnone o ho
+      · rw [List.mem_singleton] at ho; subst ho; rfl
+    have hconst' : ∀ o ∈ [argvObj], o.const = false := by simp [argvObj]
+    obtain ⟨hm, hsm⟩ := hrun m0 (linitObjs_none _ _ _ hnone')
+    rw [lprotect_append _ _ _ hconst', hprot] at hm
+    subst hm
+    have hga' : GlobalsAt ptrs os ctx := fun o ho => hga o (List.mem_append_left _ ho)
     have hcf := coreFuns_ofG (by rw [withRet0_names]; exact hfnames)
       (fun fd hfd => hptr fd (by rw [hfuns]; exact List.mem_append_left _ hfd))
       (withRet0_facts hel)
-      (withRet0_end hel hdm htenv hgae (by rw [hdm]; exact inRange_zero hs.sane _))
-      (withRet0_norm hel hdm htenv hgae) hdm htenv hgae
+      (withRet0_end hel hdm htenv hga' (by rw [hdm]; exact inRange_zero hs.sane _))
+      (withRet0_norm hel hdm htenv hga') hdm htenv hga'
     obtain ⟨sp, id, hsp, hspid, hsf⟩ := hptr startFun (by rw [hfuns]; simp)
-    have hap := hga argvObj (by simp)
     obtain ⟨hv, hN⟩ := start_call hs hdm hu hft' hcf rfl (by rw [hpf, hfr]) (by rw [hpf]; rfl)
-      rfl htenv hfm hret hp hsp hspid hsf hap hsm hr
+      rfl htenv hfm hret hp hsp hspid hsf (hga argvObj (by simp)) hsm hr
     have hsp' : ctx.funPtrs.lookup ".start" = some sp := hsp
     rw [hmn, hsp'] at hmp
     cases hmp
     exact run_finish hst hv hN
-
 
 /-- `elabUnit_runStatic` with the hypothesis on the unit itself, as
 before declarations were given one declarator each: `lunit` takes the
@@ -1088,8 +1135,9 @@ theorem elabUnit_runStatic' {t : Target} {pf : Platform} {frame : String → Nat
 theorem elabUnit_run' {t : Target} {pf : Platform} {frame : String → Nat}
     {tu : Ast.TransUnit} {fs : List (String × LFun)} {prog : Program} {used : List String}
     {ctx : Ctx Stmt} {m : Mem} {mainPtr : Pointer} (hs : PSane t.dataModel)
-    {ptrs : String → Pointer}
-    (hu : lunit t.dataModel frame ptrs { ids := fun _ => none } tu = some (fs, []))
+    (hu : lunit t.dataModel frame (fun x => (ctx.globals.lookup x).getD default)
+      { ids := fun _ => none } tu =
+        some (fs, [scratchObj ((ctx.globals.lookup scratchId).getD default)]))
     (hmain : ∀ f, fs.lookup "main" = some f →
       f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
     (he : Elab.elabUnit t.dataModel tu = .ok (prog, used))
