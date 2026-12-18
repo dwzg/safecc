@@ -595,8 +595,9 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      elaborator's numbering of temporaries. The one taken is (b) in its
      smallest form: the value temporary of a bit-field store is now one
      object of the elaborator, `.scratch` (`Elab.scratchVar`, an
-     `unsigned long long` with static storage duration, added to the
-     unit when first used and bound at file scope). Its value is live
+     `unsigned long long` with static storage duration, declared at
+     the start of every unit, with external linkage, so it is the
+     first object of every program, and bound at file scope). Its value is live
      only between the store of the new value and the stores of the
      bytes, where no source expression is evaluated, so one object
      serves every store. The surface semantics knows it as an object of
@@ -609,12 +610,18 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      proof of the byte stores needs. Since `Small` does not carry
      `Mem.WF`, the surface semantics reads back the object and each
      byte after it writes them, as the core's assignment does.
-     Not yet: the statement level binds no `.scratch` in `σ` (the
-     elaborator adds it on first use; binding it at the start of every
-     unit, in `PEnv` and in the elaborator, is the next step), so
-     stores are proved in `elab_peff` but are not yet in the
-     end-to-end fragment, while reads are (`lunitOf` takes
-     `return g.a;`). Also not yet: compound assignment and `++`/`--`
+     The statement level has it too: `lunit` declares it
+     (`scratchObj`, at `ptrs scratchId`, `withScratch`) before the
+     declarations of the unit, as the first of its objects, and the
+     elaborator declares it first in each unit (`elabUnits`), so the
+     invariant of the unit (`UInv`) holds from its start and the
+     end-to-end theorems cover bit-field stores
+     (`struct S { int a : 3; } g; int main(void) { g.a = 1; return
+     g.a; }`). It costs every program 8 bytes of `.bss`. `elabUnit_run`
+     now takes the units whose only object is that one, at the pointer
+     the start-up gives it (`ctx.globals`): with `ptrs` arbitrary the
+     surface would store the bits through an object the core program
+     does not have. Also not yet: compound assignment and `++`/`--`
      on bit-fields, bit-fields read through an lvalue that is not
      simple, `volatile` bit-fields, and the other temporaries (the
      pointer of `bitAssign` for a non-simple lvalue, `rval`'s for a

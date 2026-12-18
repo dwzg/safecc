@@ -63,7 +63,7 @@ def tags (srcs : List String) : List String := match core srcs with
 #guard funs ["static int f(void) { return 1; } int g(void); int main(void) { return f() + g(); }",
              "static int f(void) { return 2; } int g(void) { return f(); }"] = ["f.u0", "main", "f.u1", "g"]
 #guard objs ["static int x; int y; int main(void) { return x + y; }", "static int x; extern int y; int g(void) { return x + y; }"]
-  = ["x.u0", "y", "x.u1"]
+  = [".scratch", "x.u0", "y", "x.u1"]
 -- the names of a program of one unit are those of the source
 #guard funs ["static int f(void) { return 1; } int main(void) { return f(); }"] = ["f", "main"]
 -- an object with internal linkage in one unit, external in another

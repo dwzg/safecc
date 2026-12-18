@@ -310,6 +310,8 @@ def elabUnits (dm : DataModel) (tus : List (String × Ast.TransUnit)) (guard : B
   let run : E Unit := do
     for (file, tu) in tus do
       let unit : E Unit := do
+        -- the elaborator's own object, in scope in the whole unit
+        let _ ← scratchVar
         -- each declaration with one declarator (§6.7p1, `Ast.splitUnit`)
         for d in Ast.splitUnit tu do
           match d with

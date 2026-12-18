@@ -217,21 +217,22 @@ bit-field that an assignment stores (`bitAssign`), converted to the
 object's type. One object serves the
 whole program, with static storage duration: no two such values are kept
 at the same time, and no call can happen while one is (§5.1.2.3p6: what
-it holds is not observable). The program has it from its first use on;
-the identifier `.scratch` names it in file scope. -/
+it holds is not observable). Each translation unit declares it first
+(`elabUnits`), with external linkage, so the program has one; the
+identifier `.scratch` names it in file scope. -/
 def scratchVar : E Ident := do
   match ← lookupId scratchName with
   | some (.var c _ _) => return c
   | _ =>
     let s ← get
     let objs := if s.isGlobalName scratchName then s.objs else
-      s.objs.push { name := scratchName, ty := { ty := .int .ullong }, init := some [],
+      s.objs.push { name := scratchName, ty := { ty := .int .ullong }, tentative := true,
                     unit := s.unit }
     let b : Binding := .var scratchName { ty := .int .ullong } true
     let ids := match s.ids.reverse with
       | f :: fs => (((scratchName, b) :: f) :: fs).reverse
       | [] => [[(scratchName, b)]]
-    set { s with objs := objs, ids := ids }
+    set { s with objs := objs, ids := ids, links := (scratchName, scratchName, false) :: s.links }
     return scratchName
 
 /-- Whether evaluating a core lvalue twice is the same as evaluating it
