@@ -1158,19 +1158,39 @@ theorem nullConst_erase (e : Ast.Expr) : nullConst dm σ.erase e = nullConst dm 
     | none => simp [h]
     | some d => cases d <;> simp [h, PDen.erase, enumOf]) rfl e
 
+theorem callCl_erase (f : String) (q : List CType → Bool) :
+    callCl σ.erase f q = callCl σ f q := by
+  simp only [callCl, PEnv.erase_ids, PEnv.erase_tags]
+  cases h : σ.ids f with
+  | none => rfl
+  | some d => cases d <;> rfl
+
+theorem vcallB_erase (f : String) (q : List CType → Bool) :
+    vcallB σ.erase f q = vcallB σ f q := by
+  simp only [vcallB, vret, PEnv.erase_ids]
+  cases h : σ.ids f with
+  | none => rfl
+  | some d => cases d <;> rfl
+
 /-- The types of expressions do not depend on where objects are
 (§6.5.1p2). -/
 theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
   induction e using qty.induct (dm := dm) (σ := σ)
     (motive_2 := fun as ts => qtyArgs dm σ.erase as ts = qtyArgs dm σ as ts) <;>
     first
-    | (rw [qty, qty]; simp_all [castCl_erase, PDen.erase, constFree_erase, nullConst_erase]; done)
+    | (rw [qty, qty]; simp_all [castCl_erase, PDen.erase, constFree_erase, nullConst_erase,
+        callCl_erase, vcallB_erase]; done)
+    -- the comma operator, whose left operand is a void expression
+    | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,
+        vcallOk_not, voidArg_not, castCl_erase]; done)
     | rfl
     | (simp only [qtyArgs]; simp_all [nullConst_erase]; done)
     | (rw [qtyArgs.eq_def, qtyArgs.eq_def]; split <;> simp_all; done)
     -- the arguments of a call, but for the shapes above
     | (rename_i as ts _ _; cases as <;> cases ts <;> simp_all [qtyArgs]; done)
-    | (rw [qty.eq_def, qty.eq_def]; try (split <;> simp_all))
+    | (rw [qty.eq_def, qty.eq_def]; try (split <;> simp_all)
+       -- the catch-all case, against a comma whose left operand is a cast of a call
+       all_goals try (rename_i h; exact (h _ _ _ _ rfl rfl rfl rfl).elim))
   -- an identifier that denotes a function
   all_goals (split <;> (try rfl) <;> rename_i heq <;> simp only [Option.map_eq_some_iff] at heq <;>
     obtain ⟨d, hd, he⟩ := heq <;> cases d <;> simp_all [PDen.erase])
@@ -1185,16 +1205,12 @@ theorem vcallOk_erase (e : Ast.Expr) : vcallOk dm σ.erase e = vcallOk dm σ e :
   cases e with
   | call f args =>
     cases f with
-    | ident f =>
-      simp only [vcallOk, PEnv.erase]
-      cases h : σ.ids f with
-      | none => rfl
-      | some d => cases d <;> simp [PDen.erase, ← qtyArgs_erase (σ := σ)] <;> rfl
+    | ident f => simp only [vcallOk, vcallB_erase, qtyArgs_erase]
     | _ => rfl
   | _ => rfl
 
 theorem peffOk_erase : peffOk dm σ.erase = peffOk dm σ := by
-  funext e; simp [peffOk, qty_erase, vcallOk_erase]
+  funext e; simp [peffOk, discOk, qty_erase, vcallOk_erase]
 
 theorem pcondOk_erase : pcondOk dm σ.erase = pcondOk dm σ := by
   funext e; simp [pcondOk, qty_erase]
@@ -1243,7 +1259,7 @@ mutual
 objects are. -/
 theorem lstmtOk_erase : ∀ (σ : PEnv) (st : Ast.Stmt), lstmtOk dm σ.erase st = lstmtOk dm σ st
   | σ, .expr none | σ, .break | σ, .continue | σ, .goto _ | σ, .return none => by simp [lstmtOk]
-  | σ, .expr (some e) => by simp [lstmtOk, peffOk, qty_erase, vcallOk_erase]
+  | σ, .expr (some e) => by simp [lstmtOk, peffOk, discOk, qty_erase, vcallOk_erase]
   | σ, .return (some e) => by simp [lstmtOk, retOk, qty_erase, nullConst_erase]
   | σ, .ifThen c t => by simp [lstmtOk, pcondOk, qty_erase, lstmtOk_erase σ t]
   | σ, .ifElse c t e => by

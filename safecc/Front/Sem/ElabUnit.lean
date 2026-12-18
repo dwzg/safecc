@@ -1131,6 +1131,10 @@ theorem constFree_ret (σ : PEnv) (r : CType) {n : Nat} {t : CType} :
 
 theorem castCl_ret (σ : PEnv) (r : CType) : castCl { σ with ret := r } = castCl σ := rfl
 
+theorem callCl_ret (σ : PEnv) (r : CType) : callCl { σ with ret := r } = callCl σ := rfl
+
+theorem vcallB_ret (σ : PEnv) (r : CType) : vcallB { σ with ret := r } = vcallB σ := rfl
+
 theorem nullConst_ret (σ : PEnv) (r : CType) (e : Ast.Expr) :
     nullConst dm { σ with ret := r } e = nullConst dm σ e :=
   nullConst_congr dm σ (σ' := { σ with ret := r }) (fun _ => rfl) rfl e
@@ -1141,12 +1145,18 @@ theorem qty_ret (σ : PEnv) (r : CType) (e : Ast.Expr) : qty dm { σ with ret :=
   induction e using qty.induct (dm := dm) (σ := σ)
     (motive_2 := fun as ts => qtyArgs dm { σ with ret := r } as ts = qtyArgs dm σ as ts) <;>
     first
-    | (rw [qty, qty]; simp_all [castCl_ret, constFree_ret, nullConst_ret]; done)
+    | (rw [qty, qty]; simp_all [castCl_ret, constFree_ret, nullConst_ret, callCl_ret]; done)
+    -- the comma operator, whose left operand is a void expression
+    | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,
+        vcallOk_callId, vcallOk_not, voidArg_not, qty_callId, castCl_ret, callCl_ret,
+        vcallB_ret]; done)
     | rfl
     | (simp only [qtyArgs]; simp_all [nullConst_ret]; done)
     | (rw [qtyArgs.eq_def, qtyArgs.eq_def]; split <;> simp_all [nullConst_ret]; done)
     | (rename_i as ts _ _; cases as <;> cases ts <;> simp_all [qtyArgs]; done)
-    | (rw [qty.eq_def, qty.eq_def]; try (split <;> simp_all))
+    | (rw [qty.eq_def, qty.eq_def]; try (split <;> simp_all)
+       -- the catch-all case, against a comma whose left operand is a cast of a call
+       all_goals try (rename_i h; exact (h _ _ _ _ rfl rfl rfl rfl).elim))
 
 theorem linitIOk_ret (σ : PEnv) (r : CType) {t : CType} {i : Ast.Init} :
     linitIOk dm { σ with ret := r } t i = linitIOk dm σ t i := by

@@ -31,29 +31,6 @@ def unvoid : Ast.Expr → Ast.Expr
   | .cast tn e => if voidName tn then unvoid e else .cast tn e
   | e => e
 
-/-- A call evaluated as a void expression (§6.8.3p2, §6.3.2.2p1): its
-arguments by `R`, then, after the sequence point before the call
-(§6.5.2.2p10), the function as `call` says. The value is discarded, so
-a call without one is defined: of a function that returns `void`
-(§6.5.2.2p5) or that reaches the `}` that ends it, whose value is not
-used (§6.9.1p12). The value here stands for nothing. -/
-def qcallD (R : Mem → Except Err (List SV × Mem × BFoot))
-    (call : List SV → Mem → Except Err (Option SV × Mem)) (m : Mem) : Except Err (SV × Mem × BFoot) := do
-  let (vs, m1, fp) ← R m
-  let (v, m2) ← call vs m1
-  pure (v.getD (.int 0), m2, fp.settle)
-
-/-- An expression evaluated as a void expression, for its side effects
-(§6.8.3p2): a call of a function an identifier denotes discards its
-value, if any (`qcallD`, §6.5.2.2p5, §6.9.1p12); another expression is
-evaluated as `qval` says. -/
-def qdisc (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
-  | .call (.ident f) args =>
-    match σ.ids f with
-    | some (.fn g _ ps) => qcallD (fun m => qrunArgs dm σ m args ps) (σ.call g) m
-    | _ => qval dm σ m (.call (.ident f) args)
-  | e => qval dm σ m e
-
 /-- The memory after an expression evaluated as a void expression, for
 its side effects (§6.8.3p2), or how its evaluation fails (`qdisc`). A
 cast to `void` evaluates its operand so (§6.3.2.2p1, `unvoid`). -/
@@ -86,23 +63,11 @@ def pcondOk (e : Ast.Expr) : Bool :=
   | some c => isIntPtr c.vt
   | none => false
 
-/-- Whether an expression is a call of a function that returns `void`,
-which an identifier denotes, with a prototype and arguments that may be
-passed to its parameters (`qtyArgs`, §6.5.2.2p1, p2): an expression of
-type `void` (§6.5.2.2p5), which may only be evaluated as a void
-expression (§6.3.2.2p1). -/
-def vcallOk : Ast.Expr → Bool
-  | .call (.ident f) args =>
-    !reserved f && match σ.ids f with
-      | some (.fn _ r ps) => r == .void && qtyArgs dm σ args ps
-      | _ => false
-  | _ => false
-
 /-- Whether an expression of the fragment may be evaluated for its
 side effects: an expression of the fragment, or a call of a function
-that returns `void` (`vcallOk`), cast to `void` or not (§6.3.2.2p1,
+that returns `void` (`discOk`), cast to `void` or not (§6.3.2.2p1,
 §6.5.4p2). -/
-def peffOk (e : Ast.Expr) : Bool := (qty dm σ (unvoid e)).isSome || vcallOk dm σ (unvoid e)
+def peffOk (e : Ast.Expr) : Bool := discOk dm σ (unvoid e)
 
 mutual
 /-- Whether a statement is of the fragment. -/
