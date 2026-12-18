@@ -529,6 +529,25 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      and the core program have that one, without bit-fields, flexible
      array members, anonymous members or `volatile` members
      (`PAgrees`).
+     Bit-fields have a surface semantics of their own
+     (`safecc.Front.Sem.BitField`), not yet part of a fragment: where a
+     bit-field of type `_Bool`, `int` or `unsigned int` lies (`BitF`:
+     the psABI's layout, its bits from bit `bit` of the bytes from an
+     offset, least significant first), its value from those bytes
+     (`bfRead`: two's complement for `int`, promoted as §6.3.1.1p2 says,
+     `bfKind`), the bits a stored value leaves (`bfBits`, modulo
+     `2 ^ w`) and the bytes it changes (`bfByte`: the other bits keep
+     their values). `safecc.Front.Sem.ElabBit` proves that the
+     elaborator's core code computes these: the read of a bit-field
+     that is not `volatile` (`REv.bitRead`), the bits it stores
+     (`REv.bitsShifted`), the new value of each byte (`REv.bitByte`)
+     and the value of the assignment (`REv.bitStored`). Open: the
+     layout of a structure with bit-fields in the surface semantics and
+     `elabStruct_ok` for it, `PAgrees` with bit-fields (its `noRun`, on
+     which declarations and initializers rely), the member access of
+     the fragments, and the sequence of byte stores, which goes through
+     a temporary object of the elaborator (`bitAssign`) that no proof
+     handles yet.
      The sixth fragment (`safecc.Front.Sem.PAssign`) is the simple
      assignment `E1 = E2` whose operands are expressions of the fifth
      and whose left operand designates an object of integer or pointer
