@@ -852,7 +852,9 @@ def elabExpr : Nat → Ast.Expr → E EV
         -- an address without an object is its integer: `offsetof` (§7.19p3)
         -- is a constant in the core program too
         match ← cval v.e with
-        | some (.addr none a) => return { e := .intConst k ((← get).dm.convert k a), t := t }
+        | some (.addr none a) =>
+          if closedConst v.e then return { e := .intConst k ((← get).dm.convert k a), t := t }
+          else return { e := .cast v.t t v.e, t := t }
         | _ => return { e := .cast v.t t v.e, t := t }
       | .pointer q _, .int _ =>
         if ← isNullConst v then

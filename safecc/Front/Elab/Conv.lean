@@ -160,10 +160,40 @@ def intConstOf (v : EV) : E (Option Int) := do
   | some (.int _ x) => return some x
   | _ => return none
 
-/-- Whether an expression is a null pointer constant (§6.3.2.3p3). -/
+/-- Whether a core expression is an integer constant expression
+(§6.6p6): integer constants (to which the elaborator folds enumeration
+constants, character constants and `sizeof`, §6.6p6) and the integer
+operators and casts from an integer type to an integer type on them. An
+address constant (§6.6p9) is none, nor is an integer cast from one, as
+in `(int)(char *)0` or `!&x`: their operands are not those of §6.6p6. A
+floating constant cast to an integer type is left out: such a constant
+expression is not taken for a null pointer constant. -/
+def iceExpr : Expr → Bool
+  | .intConst .. => true
+  | .unop _ _ e | .lnot e => iceExpr e
+  | .cast (.int _) (.int _) e => iceExpr e
+  | .binop _ _ a b | .cmp _ _ a b | .logAnd a b | .logOr a b => iceExpr a && iceExpr b
+  | .cond c a b => iceExpr c && iceExpr a && iceExpr b
+  | _ => false
+
+/-- Whether a core expression designates no object and no function and
+calls nothing: if it is a constant expression (§6.6), what it evaluates
+to does not depend on where the objects and the functions are. -/
+def closedConst : Expr → Bool
+  | .intConst .. | .nullPtr _ => true
+  | .deref e | .addrOf e | .decay e | .unop _ _ e | .lnot e | .cast _ _ e
+  | .member e _ _ _ => closedConst e
+  | .binop _ _ a b | .cmp _ _ a b | .ptrAdd _ a b | .logAnd a b | .logOr a b =>
+    closedConst a && closedConst b
+  | .cond c a b => closedConst c && closedConst a && closedConst b
+  | _ => false
+
+/-- Whether an expression is a null pointer constant (§6.3.2.3p3): an
+integer constant expression (`iceExpr`, §6.6p6) with the value 0, or
+such an expression cast to `void *` (`nullVoid`). -/
 def isNullConst (v : EV) : E Bool := do
   if v.nullVoid then return true
-  return (← intConstOf v) == some 0
+  return iceExpr v.e && (← intConstOf v) == some 0
 
 /-- A new object of the current function for a value the elaborator has
 to keep: declared in the innermost block. -/

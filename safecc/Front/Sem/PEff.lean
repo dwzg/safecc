@@ -158,26 +158,44 @@ def ltyName (st : String → Option (CompositeKind × String)) : Ast.TypeName �
     | none => none
   | _ => none
 
-/-- Whether an expression is the integer constant `0`, a null pointer
-constant (§6.3.2.3p3). -/
-def nullLit : Ast.Expr → Bool
-  | .const (.int 0 _) => true
-  | _ => false
-
 /-- The conversion of `v` to a pointer to objects of type `t`, of the
-structure and union types `E`, by a cast (§6.5.4p5): a pointer to an
-object type is the same pointer, whose behaviour is undefined if it is
-not correctly aligned for `t` (§6.3.2.3p7, §6.2.8p1; the alignment the
-implementation defines, the psABI's); the null pointer constant `0`
-becomes the null pointer (§6.3.2.3p3). -/
-def pconv (dm : DataModel) (E : TypeEnv) (t : CType) (v : SV) : Except UB SV :=
+structure and union types `E`, by a cast (§6.5.4p5), in the memory `m`:
+- a pointer to an object type is the same pointer, whose behaviour is
+  undefined if it is not correctly aligned for `t` (§6.3.2.3p7, §6.2.8p1;
+  the alignment the implementation defines, the psABI's);
+- an integer gives the pointer the implementation defines (§6.3.2.3p5):
+  the integer, taken modulo the address space (`unsigned long` has the
+  width of a pointer), is the address, and the provenance is that of the
+  object whose address was exposed by a conversion to an integer and
+  whose bytes, or the byte past them, the address designates, if one is
+  live, as in TS 6010 (`Mem.intToPtr`); the integer 0 gives the null
+  pointer, so that a null pointer constant gives it too (§6.3.2.3p3). The
+  pointer is not checked for alignment: §6.3.2.3p5 leaves the result to
+  the implementation, which does not make it undefined. -/
+def pconv (dm : DataModel) (E : TypeEnv) (t : CType) (m : Mem) (v : SV) : Except UB SV :=
   match v with
   | .ptr p =>
     match sizeAlign dm E t with
     | some (_, al) =>
       if p != .null ∧ al ≠ 0 ∧ p.addr % al ≠ 0 then throw .misaligned else pure (.ptr p)
     | none => pure (.ptr p)
-  | _ => pure (.ptr .null)
+  | v => pure (.ptr (m.intToPtr (dm.convert .ulong v.toInt).toNat))
+
+/-- The conversion of the pointer `p` to the integer type `k` by a cast
+(§6.5.4p5), in the memory `m`: the value and the memory after it.
+- To `_Bool`: 0 for a null pointer, 1 otherwise (§6.3.1.2p1); the
+  comparison of a pointer to an object whose lifetime has ended is
+  undefined (§6.2.4p2).
+- To another integer type: the integer the implementation defines
+  (§6.3.2.3p6): the address of `p`; the behaviour is undefined if it is
+  not in the range of `k` (§6.3.2.3p6). The conversion exposes the object
+  `p` points to, as in TS 6010 (`Mem.ptrToInt`): converting the address
+  back to a pointer gives a pointer to it (§6.3.2.3p5, `pconv`). -/
+def pToInt (dm : DataModel) (k : IntKind) (m : Mem) (p : Pointer) : Except UB (SV × Mem) :=
+  if k = .bool then (fun b => (.int (if b then 0 else 1), m)) <$> m.ptrEq p .null
+  else
+    let r := m.ptrToInt p
+    if dm.inRange k r.2 then pure (.int r.2, r.1) else throw .ptrToIntRange
 
 /-! ### Expressions -/
 
@@ -202,10 +220,10 @@ the type of its left operand, under the constraints of `asgTy`
 call of a function an identifier denotes, which has a prototype and
 returns a scalar, with arguments that may be passed to its parameters
 (`qtyArgs`), a value of its return type (§6.5.2.2p1, p2, p5); a cast
-to a type name of the fragment (`ltyName`) of an integer to an integer
-type, of a pointer to an object type to another such pointer type, or of
-the null pointer constant `0` to such a pointer type, a value of that
-type (§6.5.4p2, p3, p5, §6.3.1.3, §6.3.2.3p3, p7). -/
+to a type name of the fragment (`ltyName`) of an integer or a pointer to
+an object type to an integer type, or of a pointer to an object type or
+an integer to a pointer to an object type, a value of that type
+(§6.5.4p2, p3, p5, §6.3.1.3, §6.3.2.3p3, p5–p7). -/
 def qty : Ast.Expr → Option Cl
   | .const (.int v k) => if dm.inRange k v then some (.rv (.int k)) else none
   | .const (.char v k) => if dm.inRange k v then some (.rv (.int k)) else none
@@ -238,13 +256,12 @@ def qty : Ast.Expr → Option Cl
     match ltyName σ.stags tn, qty e with
     | some (.int k), some c =>
       match c.vt with
-      | .int _ => some (.rv (.int k))
+      | .int _ | .pointer .. => some (.rv (.int k))
       | _ => none
     | some (.pointer q t), some c =>
       if objTy σ.tags (.pointer q t) then
         match c.vt with
-        | .pointer .. => some (.rv (.pointer q t))
-        | .int _ => if nullLit e then some (.rv (.pointer q t)) else none
+        | .pointer .. | .int _ => some (.rv (.pointer q t))
         | _ => none
       else none
     | _, _ => none
@@ -380,6 +397,15 @@ def qmap (r : Mem → Except Err (SV × Mem × BFoot)) (g : Mem → SV → Excep
   let w ← lift (g m1 v)
   pure (w, m1, f)
 
+/-- An evaluation by `r`, then a step `g` on its value that touches no
+bytes but may change the memory otherwise (a conversion of a pointer to
+an integer, which exposes the object, `pToInt`). -/
+def qmapM (r : Mem → Except Err (SV × Mem × BFoot)) (g : Mem → SV → Except UB (SV × Mem)) :
+    Mem → Except Err (SV × Mem × BFoot) := fun m => do
+  let (v, m1, f) ← r m
+  let (w, m2) ← lift (g m1 v)
+  pure (w, m2, f)
+
 /-- Two unsequenced operands (§6.5p3), evaluated from left to right, then
 the operator `g` on their values. Their accesses must not clash (§6.5p2). -/
 def qbin (r1 r2 : Mem → Except Err (SV × Mem × BFoot)) (g : Mem → SV → SV → Except UB SV) :
@@ -480,7 +506,8 @@ caller (§6.5.2.2p10), so its accesses are not among those the checks
 of §6.5p2 compare. A cast converts the value of its operand to the type
 it names (§6.5.4p5): an integer as §6.3.1.3 says, with the result the
 implementation defines where §6.3.1.3p3 leaves it to it (`convert`), a
-pointer as `pconv` says. -/
+pointer to an integer as `pToInt` says, and to a pointer as `pconv`
+says. -/
 def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
   | .const (.int v _) => pure (.int v, m, {})
   | .const (.char v _) => pure (.int v, m, {})
@@ -502,11 +529,15 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
         else if op = "!" then pure (.int (bit (x == 0)))
         else pure (.int (dm.convert k x))) m
   | .cast tn e =>
-    qmap (fun m => qrun m e >>= qconv dm σ (qty dm σ e)) (fun _ v =>
-      match ltyName σ.stags tn with
-      | some (.int k) => pure (.int (dm.convert k v.toInt))
-      | some (.pointer _ t) => pconv dm σ.tags t v
-      | _ => pure v) m
+    match ltyName σ.stags tn, (qty dm σ e).map Cl.vt with
+    | some (.int k), some (.pointer ..) =>
+      qmapM (fun m => qrun m e >>= qconv dm σ (qty dm σ e)) (fun m1 v => pToInt dm k m1 v.toPtr) m
+    | _, _ =>
+      qmap (fun m => qrun m e >>= qconv dm σ (qty dm σ e)) (fun m1 v =>
+        match ltyName σ.stags tn with
+        | some (.int k) => pure (.int (dm.convert k v.toInt))
+        | some (.pointer _ t) => pconv dm σ.tags t m1 v
+        | _ => pure v) m
   | .index a i =>
     match (qty dm σ a).map Cl.vt, (qty dm σ i).map Cl.vt with
     | some (.pointer _ t), _ =>

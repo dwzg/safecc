@@ -1003,8 +1003,10 @@ def lobjsOf (src : String) : Option (List (String × Bool)) :=
 #guard lunitOf "int main(void) { int x = 3; unsigned char *p = (unsigned char *)&x;
   return *p - 3; }" == some ["main"]
 #guard lunitOf "int main(void) { int *p = (int *)0; return p == (int *)0; }" == some ["main"]
--- a cast of a pointer to an integer is outside the fragment
-#guard lunitOf "int main(void) { int x; return (int)(long)&x; }" == none
+-- a cast of a pointer to an integer and back (§6.3.2.3p5, p6)
+#guard lunitOf "int main(void) { int x = 0; return *(int *)(long)&x; }" == some ["main"]
+-- a null pointer constant other than `0` (§6.3.2.3p3)
+#guard lunitOf "int main(void) { int *p = (int *)(2 - 2); return p == (int *)0; }" == some ["main"]
 -- objects with static storage duration (§6.9.2)
 #guard lunitOf "int x = 3; int main(void) { return x - 3; }" == some ["main"]
 #guard lobjsOf "int x = 3; int main(void) { return x - 3; }" == some [("x", true)]
@@ -1095,12 +1097,71 @@ def sp : Ast.TypeName := .mk [.suRef false "S"] (.mk [[]] .none)
 #guard (match qval dm σp sm.1 (cast (tn ["int"] 1) (c 0)) with
   | .ok (.ptr q, _, _) => q == Pointer.null
   | _ => false)
--- outside the fragment: another integer to a pointer, a pointer to an
--- integer (§6.3.2.3p5, p6), a cast to `void`, to a structure, or to a
--- `volatile` type
-#guard qty dm σp (cast (tn ["int"] 1) (c 1)) matches none
-#guard qty dm σp (cast (tn ["long"]) p) matches none
+-- §6.3.2.3p3: any integer constant expression with the value 0 is a null
+-- pointer constant, which converts to the null pointer
+#guard (match qval dm σp sm.1 (cast (tn ["int"] 1) (bin .sub (c 3) (c 3))) with
+  | .ok (.ptr q, _, _) => q == Pointer.null
+  | _ => false)
+/-- The value of an expression of the fragment, in the memory of `sm`. -/
+def qok (e : Ast.Expr) : Option (Int × Int) :=
+  match qrun1 e (c 0) with
+  | some (.ok r) => some r
+  | _ => none
+
+-- §6.3.2.3p6: a pointer to an integer, the address, as the implementation
+-- defines it; `p` points to `a[1]`
+#guard qty dm σp (cast (tn ["long"]) p) matches some (.rv (.int .long))
+#guard qok (cast (tn ["long"]) p) == some (pbase + 4, 0)
+-- the address of the null pointer is 0
+#guard qok (cast (tn ["long"]) (cast (tn ["int"] 1) (c 0))) == some (0, 0)
+-- undefined where the address is outside the range of the type
+#guard qrun1 (cast (tn ["signed", "char"]) p) (c 0) matches some (.error .ptrToIntRange)
+-- §6.3.1.2p1: to `_Bool`, 0 for a null pointer and 1 otherwise
+#guard qrun1 (cast (tn ["_Bool"]) p) (c 0) matches some (.ok (1, 0))
+#guard qrun1 (cast (tn ["_Bool"]) (cast (tn ["int"] 1) (c 0))) (c 0) matches some (.ok (0, 0))
+-- §6.3.2.3p5: an integer to a pointer, as the implementation defines it:
+-- the address is the integer; an address converted from a pointer gives
+-- the pointer back, the conversion having exposed the object (TS 6010)
+#guard qty dm σp (cast (tn ["int"] 1) (c 1)) matches some (.rv (.pointer _ (.int .int)))
+#guard (match qval dm σp sm.1 (cast (tn ["int"] 1) (c 5)) with
+  | .ok (.ptr q, _, _) => q.addr == 5 && q.prov == .empty
+  | _ => false)
+#guard qrun1 (deref (cast (tn ["int"] 1) (cast (tn ["long"]) p))) (c 0) matches some (.ok (20, 0))
+#guard qrun1 (deref (cast (tn ["int"] 1) (bin .add (cast (tn ["long"]) p) (c 4 .long)))) (c 0)
+  matches some (.ok (30, 0))
+-- the same address, not exposed: the pointer points to no object, and
+-- reading through it is undefined
+#guard qrun1 (deref (cast (tn ["int"] 1) (c (pbase + 4).toNat .long))) (c 0) matches some (.error _)
+-- not converted back to a pointer, the integer is not misaligned
+#guard qok (cast (tn ["long"]) (cast (tn ["int"] 1) (bin .add (cast (tn ["long"]) p) (c 1 .long))))
+  == some (pbase + 5, 0)
+-- §6.3.2.2p1, §6.5.4p2: a cast to `void` is no value of the fragment, but
+-- an expression statement evaluates its operand for its side effects
 #guard qty dm σp (cast (tn ["void"]) (c 0)) matches none
+#guard peffOk dm σp (cast (tn ["void"]) (.postfix false (idx a (c 0))))
+#guard peffOk dm σp (cast (tn ["void"]) (cast (tn ["void"]) p))
+#guard !peffOk dm σp (cast (tn ["void"]) (cast (tn ["void"] 1) p))
+/-- The value of `r` after an expression evaluated for its side effects. -/
+def peffThen (e r : Ast.Expr) : Option Int :=
+  match peff dm σp sm.1 e with
+  | .ok m' =>
+    match pval dm σp m' r with
+    | .ok (.int y) => some y
+    | _ => none
+  | _ => none
+
+#guard peffThen (cast (tn ["void"]) (.postfix false (idx a (c 0)))) (idx a (c 0)) == some 11
+#guard peffThen (cast (tn ["void"]) (cast (tn ["void"]) (idx a (c 2)))) (idx a (c 2)) == some 30
+-- the operand is converted as an lvalue: reading through a pointer to no
+-- object is undefined, and so is an unsequenced modification (§6.5p2)
+#guard peff dm σp sm.1 (cast (tn ["void"]) (deref (cast (tn ["int"] 1) (c 8 .long))))
+  matches .error (.ub _)
+#guard peff dm σp sm.1 (cast (tn ["void"])
+  (bin .add (.postfix false (idx a (c 0))) (.postfix false (idx a (c 0))))) matches .error .unseq
+#guard lunitOf "int f(int x) { return x; }
+  int main(void) { int x = 0; (void)x; (void)(x = 2); (void)f(x); for ((void)0; x; (void)x--) ;
+  return x; }" == some ["f", "main"]
+-- outside the fragment: a cast to a structure, or to a `volatile` type
 #guard qty dm σp (cast (.mk [.suRef false "S"] (.mk [] .none)) s') matches none
 #guard qty dm σp (cast (.mk [.prim "int"] (.mk [["volatile"]] .none)) p) matches none
 
