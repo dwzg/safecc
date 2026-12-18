@@ -1101,15 +1101,23 @@ variable {dm : DataModel} {σ : PEnv}
 theorem constFree_erase {n : Nat} {t : CType} : constFree σ.erase n t = constFree σ n t := by
   induction n generalizing t <;> cases t <;> simp [constFree, *]
 
+theorem castCl_erase : castCl σ.erase = castCl σ := rfl
+
+theorem nullConst_erase (e : Ast.Expr) : nullConst dm σ.erase e = nullConst dm σ e :=
+  nullConst_congr dm σ (σ' := σ.erase) (fun x => by
+    cases h : σ.ids x with
+    | none => simp [h]
+    | some d => cases d <;> simp [h, PDen.erase, enumOf]) rfl e
+
 /-- The types of expressions do not depend on where objects are
 (§6.5.1p2). -/
 theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
   induction e using qty.induct (dm := dm) (σ := σ)
     (motive_2 := fun as ts => qtyArgs dm σ.erase as ts = qtyArgs dm σ as ts) <;>
     first
-    | (rw [qty, qty]; simp_all [PDen.erase, constFree_erase]; done)
+    | (rw [qty, qty]; simp_all [castCl_erase, PDen.erase, constFree_erase, nullConst_erase]; done)
     | rfl
-    | (simp only [qtyArgs]; simp_all; done)
+    | (simp only [qtyArgs]; simp_all [nullConst_erase]; done)
     | (rw [qtyArgs.eq_def, qtyArgs.eq_def]; split <;> simp_all; done)
     -- the arguments of a call, but for the shapes above
     | (rename_i as ts _ _; cases as <;> cases ts <;> simp_all [qtyArgs]; done)
@@ -1150,7 +1158,7 @@ theorem PEnv.erase_bind_obj (σ : PEnv) (x : String) (t : CType) (c : Bool) (p :
   split <;> rfl
 
 theorem linitOk_erase {t : CType} {e : Ast.Expr} : linitOk dm σ.erase t e = linitOk dm σ t e := by
-  simp [linitOk, qty_erase]
+  simp [linitOk, qty_erase, nullConst_erase]
 
 theorem linitIOk_erase {t : CType} {i : Ast.Init} : linitIOk dm σ.erase t i = linitIOk dm σ t i := by
   cases i with
@@ -1169,7 +1177,7 @@ objects are. -/
 theorem lstmtOk_erase : ∀ (σ : PEnv) (st : Ast.Stmt), lstmtOk dm σ.erase st = lstmtOk dm σ st
   | σ, .expr none | σ, .break | σ, .continue | σ, .goto _ | σ, .return none => by simp [lstmtOk]
   | σ, .expr (some e) => by simp [lstmtOk, peffOk, qty_erase]
-  | σ, .return (some e) => by simp [lstmtOk, retOk, qty_erase]
+  | σ, .return (some e) => by simp [lstmtOk, retOk, qty_erase, nullConst_erase]
   | σ, .ifThen c t => by simp [lstmtOk, pcondOk, qty_erase, lstmtOk_erase σ t]
   | σ, .ifElse c t e => by
     simp [lstmtOk, pcondOk, qty_erase, lstmtOk_erase σ t, lstmtOk_erase σ e]
@@ -1252,6 +1260,7 @@ theorem linitOk_cases {t : CType} {e : Ast.Expr} (h : linitOk dm σ t e = true) 
   unfold linitOk at h
   split at h
   · split at h
+    · exact .inl rfl
     · exact .inl rfl
     · exact .inl rfl
     · exact .inr ⟨_, _, rfl⟩

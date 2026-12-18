@@ -601,7 +601,7 @@ def qrunF (e : Ast.Expr) : Option (Except UB Int) :=
 #guard (qty dm σf (call "add" [c 1])).isNone
 #guard (qty dm σf (call "add" [c 1, p])).isNone
 #guard qty dm σf (call "at" [p]) matches some (.rv (.pointer _ (.int .int)))
-#guard (qty dm σf (call "at" [c 0])).isNone
+#guard (qty dm σf (call "at" [c 1])).isNone
 #guard (qty dm σf (call "a" [c 0])).isNone
 -- the arguments are evaluated, then the function called (§6.5.2.2p10)
 #guard qrunF (call "add" [c 40, c 2]) matches some (.ok 42)
@@ -1411,5 +1411,83 @@ def paramTys (src : String) : Option (List (List CType)) :=
 #guard paramTys "int f(int a[2][3]) { return 0; } int main(void) { return 0; }" == none
 #guard paramTys "struct S { int x; }; int f(struct S a[]) { return 0; } int main(void) { return 0; }"
   == none
+/-! ## Null pointer constants converted implicitly (§6.3.2.3p3) -/
+
+-- §6.6p6: the integer constant expressions with the value 0
+#guard nullConst dm σp (c 0) && nullConst dm σp (bin .sub (c 3) (c 3)) &&
+  nullConst dm σp (cast (tn ["unsigned", "char"]) (c 256)) &&
+  nullConst dm σp (.cond (c 1) (c 0) (c 2)) && nullConst dm σp (bin .land (c 0) (c 1))
+-- not one: another value, an object, an undefined evaluation (§6.6p4), a
+-- comma (§6.6p3), a cast to a pointer type
+#guard !nullConst dm σp (c 1) && !nullConst dm σp (bin .sub (idx a (c 0)) (idx a (c 0))) &&
+  !nullConst dm σp (bin .div (c 0) (c 0)) && !nullConst dm σp (.comma (c 1) (c 0)) &&
+  !nullConst dm σp (cast (tn ["int"] 1) (c 0))
+-- §6.5.16.1p1: assigned to a pointer, the null pointer (§6.3.2.3p3)
+#guard qty dm σp (asn p (c 0)) matches some (.rv (.pointer _ (.int .int)))
+#guard qty dm σp (asn p (bin .sub (c 3) (c 3))) matches some (.rv (.pointer _ (.int .int)))
+#guard (match qval dm σp sm.1 (.comma (asn p (bin .mul (c 0) (c 7))) p) with
+  | .ok (.ptr q, _, _) => q == Pointer.null
+  | _ => false)
+-- an integer that is not a null pointer constant is not (§6.5.16.1p1)
+#guard qty dm σp (asn p (c 1)) matches none
+#guard qty dm σp (asn p (bin .sub (idx a (c 0)) (idx a (c 0)))) matches none
+-- §6.5.9p2, p5: `==` and `!=` with a pointer, in either order
+#guard qty dm σp (bin .eq p (c 0)) matches some (.rv (.int .int))
+#guard qrun1 (bin .eq p (c 0)) (c 0) matches some (.ok (0, 0))
+#guard qrun1 (bin .ne (bin .sub (c 1) (c 1)) p) (c 0) matches some (.ok (1, 0))
+#guard qrun1 (.comma (asn p (c 0)) (bin .eq (c 0) p)) (c 0) matches some (.ok (1, 0))
+-- not `<` (§6.5.8p2), nor another integer (§6.5.9p2)
+#guard qty dm σp (bin .lt p (c 0)) matches none
+#guard qty dm σp (bin .eq p (c 2)) matches none
+-- undefined: the null pointer does not point to an object (§6.5.3.2p4)
+#guard qrun1 (.comma (asn p (c 0)) (deref p)) (c 0) matches some (.error _)
+-- §6.5.2.2p7: an argument for a pointer parameter
+#guard qty dm σf (call "at" [c 0]) matches some (.rv (.pointer _ (.int .int)))
+#guard qty dm σf (call "at" [c 1]) matches none
+#guard qrunF (bin .eq (call "at" [bin .sub (c 2) (c 2)]) (c 0)) matches some (.ok 1)
+
+-- end to end: initializers in a block and at file scope (§6.7.9p11),
+-- `return` (§6.8.6.4p3), arguments (§6.5.2.2p7), assignments and
+-- comparisons
+#guard lunitOf "int main(void) { int *p = 0; return p == 0; }" == some ["main"]
+#guard mainRet "int main(void) { return ((int *)0 != 0) + (0 == (int *)(1 - 1)); }" == some 1
+#guard coreRun "int main(void) { int *p = 3 - 3; return (p != 0) + (0 == p); }" == some 1
+#guard lobjsOf "int *p = 0; int main(void) { return p == 0; }" == some [("p", true)]
+#guard coreRun "int *p = 0; int main(void) { return p == 0; }" == some 1
+#guard lunitOf "int *f(void) { return 0; } int g(int *p) { return p == 0; }
+  int main(void) { int x = 1; int *q = &x; q = (unsigned char)256; return g(0) + g(q) + (f() == 0); }"
+  == some ["f", "g", "main"]
+#guard coreRun "int *f(void) { return 0; } int g(int *p) { return p == 0; }
+  int main(void) { int x = 1; int *q = &x; q = (unsigned char)256; return g(0) + g(q) + (f() == 0); }"
+  == some 3
+-- not: an integer other than a null pointer constant (§6.5.16.1p1)
+#guard lunitOf "int main(void) { int *p = 1; return 0; }" == none
+#guard lunitOf "int main(void) { int x = 0; int *p = x; return 0; }" == none
+#guard lunitOf "int *f(void) { return 2; } int main(void) { return 0; }" == none
+#guard lunitOf "int g(int *p) { return 0; } int main(void) { return g(1); }" == none
+#guard lunitOf "int main(void) { int *p = 0; return p < 0; }" == none
+-- undefined: the null pointer dereferenced (§6.5.3.2p4)
+#guard mainRet "int main(void) { return *(int *)0; }" == none
+
+/-! ## A cast to `void` as the left operand of a comma (§6.5.17p2, §6.3.2.2p1) -/
+
+def tvoid : Ast.TypeName := tn ["void"]
+#guard qty dm σp (.comma (cast tvoid (idx a (c 0))) (idx a (c 1))) matches some (.rv (.int .int))
+-- the operand is evaluated for its side effects, then the right operand
+#guard qrun1 (.comma (cast tvoid (asn (idx a (c 0)) (c 5))) (idx a (c 0))) (c 0)
+  matches some (.ok (5, 0))
+#guard qrun1 (.comma (cast tvoid (.postfix false p)) (deref p)) (c 0) matches some (.ok (30, 0))
+-- not: a void expression as the right operand or as an operand of `+`
+-- (§6.3.2.2p1), a cast to `void` of an operand outside the fragment
+#guard qty dm σp (.comma (c 1) (cast tvoid (c 0))) matches none
+#guard qty dm σp (bin .add (cast tvoid (c 1)) (c 0)) matches none
+#guard qty dm σp (.comma (cast tvoid (.ident "nope")) (c 0)) matches none
+-- undefined: the evaluation of the operand (§6.5.5p5)
+#guard qrun1 (.comma (cast tvoid (bin .div (idx a (c 0)) (c 0))) (c 0)) (c 0) matches some (.error _)
+-- end to end
+#guard mainRet "int main(void) { return ((void)2, 5); }" == some 5
+#guard lunitOf "int main(void) { int x = 1; return ((void)(x = 3), x) - 3; }" == some ["main"]
+#guard coreRun "int main(void) { int x = 1; return ((void)(x = 3), x); }" == some 3
+#guard lunitOf "int main(void) { int x = 1; return (x, (void)x); }" == none
 
 end SemTests

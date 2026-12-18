@@ -537,51 +537,6 @@ theorem elabCondP_ok (hs : PSane dm) (hc : ctx.dm = dm) {c : Ast.Expr} {w : Stri
     exact ⟨k, condP_some (by rfl) hr⟩
   | _ => rw [hvt] at hip; cases hip
 
-/-- The type name `void` names `void` (§6.7.2p2, §6.7.7). -/
-theorem elabTypeName_void {n : Nat} {tn : Ast.TypeName} {s s' : Elab.St} {qt : QType}
-    (hv : voidName tn = true) (h : elabTypeName n tn s = .ok (qt, s')) :
-    s' = s ∧ qt.ty = .void := by
-  obtain ⟨specs, ⟨ptrs, d⟩⟩ := tn
-  have e1 : specs = [.prim "void"] ∧ ptrs = [] ∧ d = .none := by
-    unfold voidName at hv
-    split at hv
-    · rename_i h'; cases h'; exact ⟨rfl, rfl, rfl⟩
-    · cases hv
-  obtain ⟨rfl, rfl, rfl⟩ := e1
-  cases n with
-  | zero => rw [elabTypeName] at h; exact absurd h err_ok
-  | succ n =>
-  rw [elabTypeName] at h
-  simp only [bind, StateT.bind, Except.bind] at h
-  rcases h1 : elabSpecs n [.prim "void"] s with _ | ⟨info, s1⟩ <;> simp only [h1] at h
-  · cases h
-  have hsp : s1 = s ∧ info = { ty := { ty := .void } } := by
-    cases n with
-    | zero => rw [elabSpecs] at h1; exact absurd h1 err_ok
-    | succ n =>
-    rw [elabSpecs] at h1
-    simp only [bind, StateT.bind, Except.bind] at h1
-    rw [forIn_yield _ _ specStep] at h1
-    · rw [specStep_fold [.prim "void"] (ks := ["void"]) (c := false) _ _ _ rfl] at h1
-      have ht : (({} : PrimCount).add "void").type = .ok .void := rfl
-      have hz : (({} : PrimCount).add "void").total ≠ 0 := by decide
-      simp [ht, hz, pure, StateT.pure, Except.pure] at h1
-      exact ⟨h1.2.symm, h1.1.symm⟩
-    · intro x hx b s
-      simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
-      subst hx
-      rfl
-  obtain ⟨e1, rfl⟩ := hsp
-  subst s1
-  simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, StateT.bind] at h
-  rcases h2 : elabDeclarator n { ty := .void } (.mk [] .none) s with _ | ⟨di, s2⟩ <;>
-    simp only [h2] at h
-  · cases h
-  obtain ⟨rfl, rfl⟩ := elabDeclarator_none rfl h2
-  simp only [pure, StateT.pure, Except.pure] at h
-  obtain ⟨rfl, rfl⟩ := h
-  exact ⟨rfl, rfl⟩
-
 /-- What the elaborator gives for an expression of the fragment that is
 not a cast to `void`, evaluated for its side effects. -/
 theorem elabEffQ (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {n : Nat}

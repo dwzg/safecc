@@ -151,14 +151,16 @@ def retConv (rt : CType) (v : SV) : SV :=
 
 /-- Whether the expression of a `return` statement is of the fragment:
 of integer type, in a function that returns an integer type, or of the
-return type, a pointer, structure or union type (§6.8.6.4p1, p3,
-§6.5.16.1p1). -/
+return type, a pointer, structure or union type, or a null pointer
+constant in a function that returns a pointer (§6.8.6.4p1, p3,
+§6.5.16.1p1, §6.3.2.3p3). -/
 def retOk (e : Ast.Expr) : Bool :=
   match qty dm σ e with
   | some cl =>
     match σ.ret, cl.vt with
     | .int _, .int _ => true
     | .pointer .., .pointer .. | .composite .., .composite .. => σ.ret == cl.vt
+    | .pointer .., .int _ => nullConst dm σ e
     | _, _ => false
   | none => false
 
@@ -319,14 +321,16 @@ def lzero : CType → SV
 
 /-- Whether the expression `e` may initialize an object of type `t`
 (§6.7.9p11, p13, §6.5.16.1p1): an integer an integer object, a pointer
-of the type of a pointer object, a structure or union of the type of a
-structure or union object. -/
+of the type of a pointer object or a null pointer constant (§6.3.2.3p3)
+a pointer object, a structure or union of the type of a structure or
+union object. -/
 def linitOk (σ : PEnv) (t : CType) (e : Ast.Expr) : Bool :=
   match qty dm σ e with
   | some cl =>
     match t, cl.vt with
     | .int _, .int _ => true
     | .pointer .., .pointer .. => cl.vt == t
+    | .pointer .., .int _ => nullConst dm σ e
     | .composite .., .composite .. => cl.vt == t
     | _, _ => false
   | none => false

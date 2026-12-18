@@ -28,14 +28,19 @@ variable (σ : PEnv) (cl : String → List SV → Mem → Except Err (SV × Mem)
 theorem constFree_call {n : Nat} {t : CType} : constFree { σ with call := cl } n t = constFree σ n t := by
   induction n generalizing t <;> cases t <;> simp [constFree, *]
 
+theorem castCl_call : castCl { σ with call := cl } = castCl σ := rfl
+
+theorem nullConst_call (e : Ast.Expr) : nullConst dm { σ with call := cl } e = nullConst dm σ e :=
+  nullConst_congr dm σ (σ' := { σ with call := cl }) (fun _ => rfl) rfl e
+
 theorem qty_call (e : Ast.Expr) : qty dm { σ with call := cl } e = qty dm σ e := by
   induction e using qty.induct (dm := dm) (σ := σ)
     (motive_2 := fun as ts => qtyArgs dm { σ with call := cl } as ts = qtyArgs dm σ as ts) <;>
     first
-    | (rw [qty, qty]; simp_all [constFree_call]; done)
+    | (rw [qty, qty]; simp_all [castCl_call, constFree_call, nullConst_call]; done)
     | rfl
-    | (simp only [qtyArgs]; simp_all; done)
-    | (rw [qtyArgs.eq_def, qtyArgs.eq_def]; split <;> simp_all; done)
+    | (simp only [qtyArgs]; simp_all [nullConst_call]; done)
+    | (rw [qtyArgs.eq_def, qtyArgs.eq_def]; split <;> simp_all [nullConst_call]; done)
     | (rename_i as ts _ _; cases as <;> cases ts <;> simp_all [qtyArgs]; done)
     | (rw [qty.eq_def, qty.eq_def]; try (split <;> simp_all))
 
@@ -47,7 +52,7 @@ theorem pcondOk_call : pcondOk dm { σ with call := cl } = pcondOk dm σ := by
 
 theorem linitOk_call {t : CType} {e : Ast.Expr} :
     linitOk dm { σ with call := cl } t e = linitOk dm σ t e := by
-  simp [linitOk, qty_call]
+  simp [linitOk, qty_call, nullConst_call]
 
 theorem linitIOk_call {t : CType} {i : Ast.Init} :
     linitIOk dm { σ with call := cl } t i = linitIOk dm σ t i := by
@@ -69,7 +74,7 @@ theorem lstmtOk_call (cl : String → List SV → Mem → Except Err (SV × Mem)
     ∀ (σ : PEnv) (st : Ast.Stmt), lstmtOk dm { σ with call := cl } st = lstmtOk dm σ st
   | σ, .expr none | σ, .break | σ, .continue | σ, .goto _ | σ, .return none => by simp [lstmtOk]
   | σ, .expr (some e) => by simp [lstmtOk, peffOk, qty_call]
-  | σ, .return (some e) => by simp [lstmtOk, retOk, qty_call]
+  | σ, .return (some e) => by simp [lstmtOk, retOk, qty_call, nullConst_call]
   | σ, .ifThen c t => by simp [lstmtOk, pcondOk, qty_call, lstmtOk_call cl σ t]
   | σ, .ifElse c t e => by
     simp [lstmtOk, pcondOk, qty_call, lstmtOk_call cl σ t, lstmtOk_call cl σ e]

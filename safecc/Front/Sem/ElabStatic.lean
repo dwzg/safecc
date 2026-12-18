@@ -231,10 +231,12 @@ section
 variable {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt}
 
 /-- The value a store as by assignment stores in an object of type `t`:
-an integer converted to the type of the object (§6.5.16.1p2, §6.3.1.3). -/
+an integer converted to the type of the object (§6.5.16.1p2, §6.3.1.3);
+a pointer, or the null pointer for a null pointer constant (§6.3.2.3p3). -/
 def storeV (dm : DataModel) (t : CType) (v : SV) : SV :=
   match t with
   | .int k => .int (dm.convert k v.toInt)
+  | .pointer .. => .ptr v.toPtr
   | _ => v
 
 /-- What a store as by assignment (`lstore`) does: the lvalue, the value,
@@ -250,7 +252,8 @@ theorem lstore_ok {m m' : Mem} {t : CType} {r1 r2 : Mem → Except Err (SV × Me
   obtain ⟨w1, -, hg⟩ := mbind_ok.1 hg
   simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hg
   obtain ⟨-, rfl⟩ := hg
-  exact ⟨pv, m1, f1, v, m2, f2, h1, h2, hm4⟩
+  refine ⟨pv, m1, f1, v, m2, f2, h1, h2, ?_⟩
+  cases t <;> exact hm4
 
 /-- The store of zero (`lzero`) in a scalar of an allocation whose bytes
 are zero changes nothing (§6.7.9p10). -/
@@ -287,7 +290,7 @@ theorem elab_leaf {env : C.Env} (hs : PSane dm) (hc : ctx.dm = dm)
   rcases hq : qty dm σ e with _ | cl <;> simp only [hq] at hok
   · cases hok
   have ev := elab_peff hs hc e n ha hq h1
-  obtain ⟨k2, -, -, t2, ev2⟩ := ev.rval hs hc ha hq h2
+  obtain ⟨k2, l2, f2, t2, ev2⟩ := ev.rval hs hc ha hq h2
   have nv := ev.rval_nv hs hc ha hq h2
   cases t <;> rcases hvt : cl.vt <;> simp only [hvt] at hok <;> (try cases hok)
   · rename_i k k'
@@ -296,6 +299,10 @@ theorem elab_leaf {env : C.Env} (hs : PSane dm) (hc : ctx.dm = dm)
       Prod.mk.injEq] at h3
     obtain ⟨rfl, rfl⟩ := h3
     exact ⟨k2, fun _ => QR.toKind (k := k) hs.sane hc t2 ev2⟩
+  · -- a null pointer constant (§6.3.2.3p3)
+    rw [hvt] at t2 ev2
+    obtain ⟨rfl, ev3⟩ := QR.nullConvert hs hc (ha.keep k2) t2 l2 f2 nv ev2 h3
+    exact ⟨k2, fun _ => ev3⟩
   · rename_i qq u qq' u'
     simp only [beq_iff_eq] at hok
     rw [hok] at hvt
@@ -305,11 +312,13 @@ theorem elab_leaf {env : C.Env} (hs : PSane dm) (hc : ctx.dm = dm)
       Bool.and_not_self, Bool.or_self, Bool.false_eq_true, ↓reduceIte, beq_self_eq_true,
       pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h3
     obtain ⟨rfl, rfl⟩ := h3
-    refine ⟨k2, fun _ => ?_⟩
-    have e : (fun _ w => .ok (storeV dm (.pointer qq u) w) : Mem → SV → Except UB SV) =
-        fun _ v => pure v := rfl
-    rw [e, qmap_pure]
-    exact ev2
+    refine ⟨k2, fun _ m hm w m' fp hw => ?_⟩
+    obtain ⟨w0, hw0, hw⟩ := qmap_ok hw
+    have hy := ev2 m hm _ _ _ hw0
+    obtain ⟨p, rfl⟩ := hy.1.ptr
+    simp only [storeV, SV.toPtr_ptr, Except.ok.injEq] at hw
+    subst hw
+    exact hy
   · rename_i k tag k' tag'
     simp only [beq_iff_eq] at hok
     rw [hok] at hvt

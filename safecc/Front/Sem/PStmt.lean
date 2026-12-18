@@ -24,11 +24,6 @@ open safecc.C
 
 variable (dm : DataModel) (σ : PEnv)
 
-/-- Whether a type name is `void` (§6.7.2p2, §6.7.7). -/
-def voidName : Ast.TypeName → Bool
-  | .mk [.prim "void"] (.mk [] .none) => true
-  | _ => false
-
 /-- The operand of the casts to `void` that an expression is, if any
 (§6.5.4p2): a cast to `void` evaluates its operand as a void expression,
 for its side effects, and discards the value (§6.3.2.2p1). -/

@@ -187,9 +187,13 @@ alone. -/
 theorem convertTo_state {t : CType} {v : EV} {w : String} {s s' : Elab.St} {x : Expr}
     (h : convertTo t v w s = .ok (x, s'))
     (ht : (∃ k k', t = .int k ∧ v.t = .int k') ∨
-      (∃ q a q' b, t = .pointer q a ∧ v.t = .pointer q' b)) :
+      (∃ q a q' b, t = .pointer q a ∧ v.t = .pointer q' b) ∨
+      (∃ q a k', t = .pointer q a ∧ v.t = .int k' ∧ v.lv = false ∧ v.fn = false ∧
+        v.nullVoid = false)) :
     s' = s := by
-  rcases ht with ⟨k, k', rfl, hv⟩ | ⟨q, a, q', b, rfl, hv⟩
+  rcases ht with ⟨k, k', rfl, hv⟩ | ⟨q, a, q', b, rfl, hv⟩ | ⟨q, a, k', rfl, hv, hl, hf, nv⟩
+  rotate_left 2
+  · exact (convertTo_null hv hl hf nv h).2.1
   · simp only [convertTo, hv, pure, StateT.pure, Except.pure, Except.ok.injEq,
       Prod.mk.injEq] at h
     exact h.2.symm
@@ -212,20 +216,24 @@ theorem leaf_vt (hs : PSane dm) (hc : ctx.dm = dm) {t : CType} {e : Ast.Expr}
     (hok : lok dm σ t e = true) {n : Nat} (h1 : elabExpr n e s1 = .ok (v0, s2))
     (h2 : rval v0 s2 = .ok (v, s3)) :
     PKeeps s1 s3 ∧ ((∃ k k', t = .int k ∧ v.t = .int k') ∨
-      (∃ q a q' b, t = .pointer q a ∧ v.t = .pointer q' b)) := by
+      (∃ q a q' b, t = .pointer q a ∧ v.t = .pointer q' b) ∨
+      (∃ q a k', t = .pointer q a ∧ v.t = .int k' ∧ v.lv = false ∧ v.fn = false ∧
+        v.nullVoid = false)) := by
   simp only [lok, Bool.and_eq_true] at hok
   obtain ⟨hsc, hok⟩ := hok
   unfold linitOk at hok
   rcases hq : qty dm σ e with _ | cl <;> simp only [hq] at hok
   · cases hok
   have ev := elab_peff hs hc e n ha hq h1
-  obtain ⟨k2, -, -, t2, -⟩ := ev.rval hs hc ha hq h2
+  have nv := ev.rval_nv hs hc ha hq h2
+  obtain ⟨k2, l2, f2, t2, -⟩ := ev.rval hs hc ha hq h2
   refine ⟨k2, ?_⟩
   rw [t2]
   cases t <;> rcases hvt : cl.vt <;> simp only [hvt] at hok <;> (try cases hok) <;>
     simp only [scalarTy, Bool.false_eq_true] at hsc
   · exact .inl ⟨_, _, rfl, rfl⟩
-  · exact .inr ⟨_, _, _, _, rfl, rfl⟩
+  · exact .inr (.inr ⟨_, _, _, rfl, rfl, l2, f2, nv⟩)
+  · exact .inr (.inl ⟨_, _, _, _, rfl, rfl⟩)
 
 /-- What the elaboration of an expression that initializes a scalar of
 the fragment keeps. -/
@@ -1096,7 +1104,8 @@ theorem initItemsC_succ (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {n : Nat
             obtain ⟨-, ht⟩ := leaf_vt hs hc ha hok hE hR
             refine ⟨?_, hW.2.symm⟩
             rw [← hW.1]
-            rcases ht with ⟨k, k', -, hv⟩ | ⟨q, a, q', b', -, hv⟩ <;> simp [hv]
+            rcases ht with ⟨k, k', -, hv⟩ | ⟨q, a, q', b', -, hv⟩ | ⟨q, a, k', -, hv, -⟩ <;>
+              simp [hv]
           · rename_i h1 h2 h3
             exfalso
             cases sty with
