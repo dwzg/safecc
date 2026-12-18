@@ -159,6 +159,7 @@ import safecc.Front.Sem.ElabInit
 import safecc.Front.Sem.ElabLStmt
 import safecc.Front.Sem.Fun
 import safecc.Front.Sem.LUnit
+import safecc.Front.Sem.ElabTagBase
 import safecc.Front.Sem.ElabTag
 import safecc.Front.Sem.ElabFun
 import safecc.Front.Sem.ElabFunDef

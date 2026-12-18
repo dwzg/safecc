@@ -574,6 +574,23 @@ def newCoreTag (x : String) (kind : CompositeKind := .struct) : E String := do
                tagNext := (x, i + 1) :: s.tagNext.filter (·.1 != x) }
   return c
 
+/-- A new tag for the core program, for a type of kind `kind` with the
+source tag `x` declared in block scope, in prototype scope or without a
+tag: `blockTag` of the number of such types before it. -/
+def newBlockTag (x : String) (kind : CompositeKind := .struct) : E String := do
+  let s ← get
+  let c := blockTag x s.tagCount
+  if s.coreTags.contains c || s.tenv.any (·.decl.tag == c) || s.memberQuals.any (·.1.2.1 == c) then
+    err s!"elaboration: the tag {c} is taken"
+  set { s with coreTags := c :: s.coreTags, tagSrc := (c, kind, x, s.unit) :: s.tagSrc,
+               tagCount := s.tagCount + 1 }
+  return c
+
+/-- A new tag for the core program, for a type of kind `kind` with the
+source tag `x`: `newCoreTag` at file scope, `newBlockTag` elsewhere. -/
+def newTag (x : String) (kind : CompositeKind := .struct) : E String := do
+  if (← atFileScope) then newCoreTag x kind else newBlockTag x kind
+
 /-- The type of the core object for an object of type `t` that is
 declared with the alignment `a` (`_Alignas`, §6.7.5): `t`, or if `a` is
 stricter than the alignment of `t`, a structure with one member of type

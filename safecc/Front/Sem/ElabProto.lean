@@ -20,14 +20,6 @@ open safecc.C safecc.Front.Elab
 
 /-! ## The declarator -/
 
-theorem stbind_ok {α β : Type} {x : E α} {f : α → E β} {s : Elab.St} {r : β × Elab.St}
-    (h : StateT.bind x f s = .ok r) : ∃ a s1, x s = .ok (a, s1) ∧ f a s1 = .ok r := by
-  simp only [StateT.bind, bind, Except.bind] at h
-  split at h
-  · cases h
-  · rename_i v hv
-    exact ⟨v.1, v.2, hv, h⟩
-
 theorem lprotoParam_some {st : String → Option (CompositeKind × String)} {p : Ast.Param}
     {t : CType} (h : lprotoParam st p = some t) :
     ∃ specs ptrs d t0 c0, p = .mk specs (.mk ptrs d) ∧
@@ -480,7 +472,7 @@ theorem elabDecl_proto {st : String → Option (CompositeKind × String)} {specs
     s' = { s with links := lk, funSigs := sigs,
                   ids := bindIds s.ids x (.func x (.function ret tys false)) } := by
   obtain ⟨ptrs, pps, t0, rfl, hb, hpt, hps, rfl⟩ := lprotoDecl_some hd
-  unfold elabDecl at h
+  unfold elabDecl elabDeclarators at h
   simp only [bind, StateT.bind, Except.bind, atFileScope, get, getThe, MonadStateOf.get, StateT.get,
     pure, StateT.pure, Except.pure] at h
   simp only [List.isEmpty_cons, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h

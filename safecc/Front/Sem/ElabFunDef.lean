@@ -95,6 +95,23 @@ end
 theorem bind_call (σ : PEnv) (cl : String → List SV → Mem → Except Err (Option SV × Mem)) (x : String)
     (d : PDen) : ({ σ with call := cl } : PEnv).bind x d = { σ.bind x d with call := cl } := rfl
 
+theorem tagsS_withCall (cl : String → List SV → Mem → Except Err (Option SV × Mem)) (σ : PEnv)
+    (st : Ast.Stmt) : tagsS dm { σ with call := cl } st = { tagsS dm σ st with call := cl } := by
+  rw [show ({ σ with call := cl } : PEnv) = ({ σ with call := cl } : PEnv).withTy σ from rfl,
+    tagsS_withTy, tagsS_eq dm σ st]
+  rfl
+
+theorem ltagItem_call (cl : String → List SV → Mem → Except Err (Option SV × Mem)) (σ : PEnv)
+    (d : Ast.Decl) : ltagItem dm { σ with call := cl } d =
+      (ltagItem dm σ d).map fun r => ({ r.1 with call := cl }, r.2) := by
+  rw [show ({ σ with call := cl } : PEnv) = ({ σ with call := cl } : PEnv).withTy σ from rfl,
+    ltagItem_withTy]
+  rcases h : ltagItem dm σ d with _ | ⟨σ1, o⟩
+  · rfl
+  · simp only [Option.map_some]
+    rw [ltagItem_eq h]
+    rfl
+
 mutual
 /-- Whether a statement is of the fragment does not depend on what
 calls mean. -/
@@ -105,24 +122,33 @@ theorem lstmtOk_call (cl : String → List SV → Mem → Except Err (Option SV 
   | σ, .return (some e) => by simp [lstmtOk, retOk, qty_call, nullConst_call]
   | σ, .ifThen c t => by simp [lstmtOk, pcondOk, qty_call, lstmtOk_call cl σ t]
   | σ, .ifElse c t e => by
-    simp [lstmtOk, pcondOk, qty_call, lstmtOk_call cl σ t, lstmtOk_call cl σ e]
+    simp only [lstmtOk]
+    rw [tagsS_withCall, lstmtOk_call cl (tagsS dm σ t) e, lstmtOk_call cl σ t]
+    simp [pcondOk, qty_call]
   | σ, .while c b => by simp [lstmtOk, pcondOk, qty_call, lstmtOk_call cl σ b]
-  | σ, .doWhile b c => by simp [lstmtOk, pcondOk, qty_call, lstmtOk_call cl σ b]
+  | σ, .doWhile b c => by
+    simp only [lstmtOk]
+    rw [tagsS_withCall, lstmtOk_call cl σ b, pcondOk_call]
   | σ, .for i c st b => by
     simp [lstmtOk, pcondOk_call, peffOk_call, lstmtOk_call cl σ b]
-  | σ, .compound items => by simp [lstmtOk, litemsOk_call cl σ items]
+  | σ, .compound items => by
+    simp only [lstmtOk]
+    rw [show ({ σ with call := cl } : PEnv).enter = { σ.enter with call := cl } from rfl,
+      litemsOk_call cl σ.enter items]
   | σ, .labeled _ b => by simp [lstmtOk, lstmtOk_call cl σ b]
   | σ, .default b => by simp [lstmtOk, lstmtOk_call cl σ b]
   | σ, .case e b => by simp [lstmtOk, lstmtOk_call cl σ b]
   | σ, .switch c b => by simp [lstmtOk, swKind, qty_call, lstmtOk_call cl σ b]
   | σ, .forDecl d c st b => by
     simp only [lstmtOk]
+    rw [show ({ σ with call := cl } : PEnv).enter = { σ.enter with call := cl } from rfl]
     split
     · rename_i x t k h
       rw [bind_call, pcondOk_call, peffOk_call, lstmtOk_call cl _ b]
       rfl
     · rename_i x t k e h
-      rw [bind_call σ cl x (.obj (ldim dm σ.tags t (some e)) k default), bind_call σ cl x (.obj t k default),
+      rw [bind_call σ.enter cl x (.obj (ldim dm σ.tags t (some e)) k default),
+        bind_call σ.enter cl x (.obj t k default),
         pcondOk_call, peffOk_call, linitIOk_call, lstmtOk_call cl _ b]
       rfl
     · rfl
@@ -132,7 +158,9 @@ calls mean. -/
 theorem litemsOk_call (cl : String → List SV → Mem → Except Err (Option SV × Mem)) :
     ∀ (σ : PEnv) (items : List Ast.BlockItem), litemsOk dm { σ with call := cl } items = litemsOk dm σ items
   | σ, [] => rfl
-  | σ, .stmt _ s :: rest => by simp [litemsOk, lstmtOk_call cl σ s, litemsOk_call cl σ rest]
+  | σ, .stmt _ s :: rest => by
+    simp only [litemsOk]
+    rw [tagsS_withCall, lstmtOk_call cl σ s, litemsOk_call cl (tagsS dm σ s) rest]
   | σ, .decl _ d :: rest => by
     simp only [litemsOk]
     split
@@ -143,26 +171,21 @@ theorem litemsOk_call (cl : String → List SV → Mem → Except Err (Option SV
       rw [bind_call σ cl x (.obj (ldim dm σ.tags t (some e)) c default), bind_call σ cl x (.obj t c default),
         litemsOk_call cl _ rest, linitIOk_call]
       rfl
-    · rfl
+    · rename_i hn
+      rw [ltagItem_call]
+      rcases ltagItem dm σ d with _ | ⟨σ1, _ | ⟨x, t, c, _ | e⟩⟩
+      · rfl
+      · exact litemsOk_call cl σ1 rest
+      · simp only [Option.map_some]
+        rw [bind_call, litemsOk_call cl _ rest]
+        rfl
+      · simp only [Option.map_some]
+        rw [bind_call σ1 cl x (.obj (ldim dm σ1.tags t (some e)) c default),
+          bind_call σ1 cl x (.obj t c default), litemsOk_call cl _ rest, linitIOk_call]
+        rfl
 end
 
 /-! ## Declarators of function definitions -/
-
-/-- The tags in scope name the same types in the elaborator. -/
-def TagsOk (st : String → Option (CompositeKind × String)) (s : Elab.St) : Prop :=
-  ∀ tg k c, st tg = some (k, c) →
-    s.tags.findSome? (·.lookup tg) = some { isEnum := false, kind := k, core := c }
-
-/-- The declaration specifiers of the fragment give the type `lbase`
-gives, and nothing else (§6.7.2p2, §6.7.2.3p7, §6.7.3). -/
-theorem elabSpecs_lbase {st : String → Option (CompositeKind × String)} {specs : List Ast.Spec}
-    {t0 : CType} {c0 : Bool} {n : Nat} {s s' : Elab.St} {info : SpecInfo}
-    (hb : lbase st specs = some (t0, c0)) (ht : TagsOk st s)
-    (h : elabSpecs n specs s = .ok (info, s')) :
-    s' = s ∧ info = { ty := { ty := t0, const := c0 } } := by
-  rcases lbase_cases hb with ⟨ks, k, hp, hk, rfl⟩ | ⟨u, tag, k, core, hsu, htg, hk, rfl⟩
-  · exact elabSpecs_prim hp hk h
-  · exact elabSpecs_su hsu (ht _ _ _ htg) rfl hk h
 
 /-- The types `lbase` gives are integer and structure or union types. -/
 theorem lbase_ty {st : String → Option (CompositeKind × String)} {specs : List Ast.Spec}
@@ -756,12 +779,6 @@ theorem elabDeclarator_fun {st : String → Option (CompositeKind × String)} {s
 
 /-! ## The function definition -/
 
-/-- Unfold the monad of the elaborator in `h`. -/
-macro "esimp " h:ident : tactic => `(tactic| simp [err, throw, throwThe, MonadExceptOf.throw,
-  StateT.lift, get, getThe, MonadStateOf.get, StateT.get, set, MonadStateOf.set, StateT.set,
-  modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, bind, StateT.bind, Except.bind,
-  pure, StateT.pure, Except.pure] at $h:ident)
-
 theorem stripIdents_fun {ptrs : List (List String)} {x : String} {pps : List Ast.Param}
     (h : Ast.identList? pps = none) :
     stripIdents (.mk ptrs (.func (.ident x) pps false)) = (.mk ptrs (.func (.ident x) pps false), none) := by
@@ -973,7 +990,7 @@ theorem ParamsRun.pagrees {ctx : Ctx Stmt} {env : C.Env} : ∀ {l : List (String
         used := c :: s.used
         ids := bindIds s.ids x (.var c { ty := t' } false)
         registers := rg } ctx env :=
-      h1.same rfl rfl rfl rfl rfl rfl rfl rfl (fun _ => rfl) rfl
+      h1.same rfl rfl rfl rfl rfl rfl rfl rfl (fun _ => rfl) rfl rfl rfl
     show PAgrees dm (bindParams (σ.bind x (.obj t' false q)) l qs) s' ctx env
     exact ParamsRun.pagrees h h2 hp
   | (_, _) :: _, _, (_, _) :: _, _, _, [], h, _, hp => hp.elim
@@ -985,6 +1002,45 @@ theorem bindParams_call (cl : String → List SV → Mem → Except Err (Option 
   | _, [], _ => rfl
   | _, _ :: _, [] => rfl
   | σ, (x, t) :: l, q :: qs => bindParams_call cl (σ.bind x (.obj t false q)) l qs
+
+theorem bindParams_withTy : ∀ (σ τ : PEnv) (l : List (String × CType)) (qs : List Pointer),
+    bindParams (σ.withTy τ) l qs = (bindParams σ l qs).withTy τ
+  | _, _, [], _ => rfl
+  | _, _, _ :: _, [] => rfl
+  | σ, τ, (x, t) :: l, q :: qs => bindParams_withTy (σ.bind x (.obj t false q)) τ l qs
+
+theorem tagsI_enter_ret_call (σ : PEnv) (r : CType)
+    (cl : String → List SV → Mem → Except Err (Option SV × Mem)) (items : List Ast.BlockItem) :
+    (tagsI dm ({ σ with ret := r, call := cl } : PEnv).enter items).tags =
+      (tagsI dm σ.enter items).tags := by
+  rw [show ({ σ with ret := r, call := cl } : PEnv).enter =
+    ({ σ with ret := r, call := cl } : PEnv).enter.withTy σ.enter from rfl, tagsI_withTy]
+  rfl
+
+/-- The parameters as a block is entered: no tag is declared in it yet. -/
+theorem bindParams_enter (σ : PEnv) (l : List (String × CType)) (qs : List Pointer) :
+    (bindParams σ l qs).enter = (bindParams σ l qs).withTy σ.enter := by
+  conv => lhs; rw [← PEnv.withTy_self σ, bindParams_withTy]
+  rfl
+
+theorem bindParams_tags (σ : PEnv) (l : List (String × CType)) (qs : List Pointer) :
+    (bindParams σ l qs).tags = σ.tags := by
+  rw [← PEnv.withTy_self σ, bindParams_withTy]; rfl
+
+theorem bindParams_cq (σ : PEnv) (l : List (String × CType)) (qs : List Pointer) :
+    (bindParams σ l qs).cq = σ.cq := by
+  rw [← PEnv.withTy_self σ, bindParams_withTy]; rfl
+
+/-- The structure and union types the body of a function declares, with
+its parameters in scope, are those it declares without them. -/
+theorem tagsI_params (σ : PEnv) (r : CType) (cl : String → List SV → Mem → Except Err (Option SV × Mem))
+    (l : List (String × CType)) (qs : List Pointer) (items : List Ast.BlockItem) :
+    tagsI dm (bindParams { σ with ret := r, call := cl } l qs).enter items =
+      (bindParams { σ with ret := r, call := cl } l qs).enter.withTy (tagsI dm σ.enter items) := by
+  rw [bindParams_enter, tagsI_withTy,
+    show ({ σ with ret := r, call := cl } : PEnv).enter =
+      ({ σ with ret := r, call := cl } : PEnv).enter.withTy σ.enter from rfl, tagsI_withTy]
+  rfl
 
 theorem PEnv.erase_bind' (σ : PEnv) (x : String) (d : PDen) :
     (σ.bind x d).erase = σ.erase.bind x d.erase := by
@@ -1029,7 +1085,7 @@ def FunSt (s : Elab.St) (x : String) (c : Ident) (lk : List (String × Ident × 
 /-- The objects in scope at file scope are objects of the program: their
 core names are those of objects with static storage duration (§6.2.4p3). -/
 def FileObjs (σ : PEnv) (s : Elab.St) : Prop :=
-  ∀ y t c p, σ.ids y = some (.obj t c p) → objTy σ.tags t = true → ∃ core q st,
+  ∀ y t c p, σ.ids y = some (.obj t c p) → ∃ core q st,
     s.ids.findSome? (·.lookup y) = some (.var core q st) ∧ s.isGlobalName core = true
 
 theorem funSt_ids {s : Elab.St} (hne : s.ids ≠ []) (x : String) (c : Ident)
@@ -1068,15 +1124,16 @@ theorem funSt_pagrees {ctx : Ctx Stmt} {σ0 : PEnv} {s0 : Elab.St} {x g : String
   have hid := funSt_ids ha.scope x c lk fs ret tys body
   have hb : ∀ y, ({ σ0.bind x (.fn g ret tys) with ret := ret, call := call' } : PEnv).ids y =
       if y = x then some (.fn g ret tys) else σ0.ids y := fun _ => rfl
-  refine ⟨ha.dm, ha.guard, fun y t c' p' hy hot => ?_, fun y v hy => ?_, ha.tenv, ha.ctenv, ha.pos,
-    ha.noRun, ha.noFlex, ha.quals, rfl, fun y t c' p' hy hot => ?_, List.cons_ne_nil _ _,
-    fun tg k c' h' => ha.stag tg k c' h', ha.lay, fun y g' r ps hy => ?_, fun y g' r ps hy => ?_⟩
+  refine ⟨ha.dm, ha.guard, fun y t c' p' hy => ?_, fun y v hy => ?_, ha.tenv, ha.ctenv, ha.pos,
+    ha.noRun, ha.noFlex, ha.quals, rfl, fun y t c' p' hy => ?_, List.cons_ne_nil _ _,
+    fun tg k c' h' => ha.stag tg k c' h', ha.lay, fun y g' r ps hy => ?_, fun y g' r ps hy => ?_,
+    ha.cnt, ha.comps, ha.impl, ha.complete, ha.qdef⟩
   · rw [hb] at hy
     split at hy
     · cases hy
     rename_i hyx
     rw [hid]; simp only [hyx, ↓reduceIte]
-    exact ha.obj y t c' p' hy hot
+    exact ha.obj y t c' p' hy
   · rw [hb] at hy
     split at hy
     · cases hy
@@ -1088,7 +1145,7 @@ theorem funSt_pagrees {ctx : Ctx Stmt} {σ0 : PEnv} {s0 : Elab.St} {x g : String
     · cases hy
     rename_i hyx
     rw [hid]; simp only [hyx, ↓reduceIte]
-    obtain ⟨core, q, st, h1, h2⟩ := hfo y t c' p' hy hot
+    obtain ⟨core, q, st, h1, h2⟩ := hfo y t c' p' hy
     refine ⟨core, q, st, h1, .inr ?_⟩
     simp only [Elab.St.isGlobalName, Bool.or_eq_true] at h2 ⊢
     rcases h2 with h2 | h2
@@ -1129,6 +1186,7 @@ theorem elabFun_ok (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarator}
       fd.params.map (·.2) = params.map (·.2) ∧ (fd.params.map (·.1)).Nodup ∧
       ∀ (ctx : Ctx Stmt) (call' : String → List SV → Mem → Except Err (Option SV × Mem)) (p : Pointer),
         ctx.dm = dm → PAgrees dm { σ0 with call := call' } s0 ctx [] → FileObjs σ0 s0 →
+        TExt (tagsS dm (σ0.bind x (.fn g ret (params.map (·.2)))) (.compound body)).tags ctx.tenv →
         ctx.funPtrs.lookup c = some p →
         CallOk s0.dm ctx (coreFunType ret (params.map (·.2)) false) p ret (params.map (·.2))
           (call' g) →
@@ -1223,7 +1281,7 @@ theorem elabFun_ok (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarator}
   obtain ⟨c, lk, fs, ps, u9, i9, r9, css, sQ, hfs, hpr, h9, hids, fd, hfd, hn, hr, hp, hbody⟩ := key
   obtain ⟨hty, hnd, hfr, htl, hlen'⟩ := hpr.props (List.cons_ne_nil _ _)
   refine ⟨c, fd, hfd, hn, hr, by rw [hp, hty], by rw [hp]; exact hnd,
-    fun ctx call' p hc ha hfo hcp hcall => ?_⟩
+    fun ctx call' p hc ha hfo htb hcp hcall => ?_⟩
   have hok0' := hok
   simp only [lfunOk, Bool.and_eq_true, decide_eq_true_eq] at hok
   obtain ⟨⟨⟨⟨-, hlen⟩, -⟩, -⟩, hokb⟩ := hok
@@ -1236,18 +1294,30 @@ theorem elabFun_ok (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarator}
   have main : ∀ qs : List Pointer, qs.length = params.length →
       litemsOk dm (bindParams { σ0.bind x (.fn g (ptrDecl (t0, false) ptrs).1 (params.map (·.2))) with
         ret := (ptrDecl (t0, false) ptrs).1
-        call := call' } params qs) body = true ∧
+        call := call' } params qs).enter body = true ∧
       PAgrees dm (bindParams { σ0.bind x (.fn g (ptrDecl (t0, false) ptrs).1 (params.map (·.2))) with
         ret := (ptrDecl (t0, false) ptrs).1
-        call := call' } params qs)
+        call := call' } params qs).enter
         { FunSt sb x c lk fs (ptrDecl (t0, false) ptrs).1 (params.map (·.2)) body with
-          used := u9, ids := i9, registers := r9 } ctx (benv ps qs []) := by
+          used := u9, ids := i9, registers := r9 } ctx (benv ps qs []) ∧
+      TExt (tagsI dm (bindParams { σ0.bind x (.fn g (ptrDecl (t0, false) ptrs).1 (params.map (·.2))) with
+        ret := (ptrDecl (t0, false) ptrs).1
+        call := call' } params qs).enter body).tags ctx.tenv := by
     intro qs hl
-    refine ⟨litemsOk_params call' hl hokb, hpr.pagrees (ha0.fresh hfr qs) ?_⟩
-    apply benv_new ps qs [] hnd
-    rw [hl, ← List.length_map (f := (·.2)), ← hty, List.length_map]
-  obtain ⟨hok0, ha1⟩ := main (params.map fun _ => default) (by simp)
-  obtain ⟨k, -⟩ := (lstmtClaim hs hc fuel _ _).2 body _ css sQ [] [] hok0 ha1 rfl hl2 h9
+    refine ⟨?_, (hpr.pagrees (ha0.fresh hfr qs) ?_).enter, ?_⟩
+    · rw [bindParams_enter, ← bindParams_withTy]
+      exact litemsOk_params call' hl hokb
+    · apply benv_new ps qs [] hnd
+      rw [hl, ← List.length_map (f := (·.2)), ← hty, List.length_map]
+    · rw [bindParams_enter, tagsI_withTy, PEnv.withTy_tags, tagsI_enter_ret_call]
+      rw [tagsS_compound] at htb
+      exact htb
+  have hh : ∀ (σ' : PEnv), σ'.here = [] → HereAg σ'
+      { FunSt sb x c lk fs (ptrDecl (t0, false) ptrs).1 (params.map (·.2)) body with
+          used := u9, ids := i9, registers := r9 } := fun σ' he =>
+    ⟨fun tg => by simp [FunSt, he], fun tg h => (by rw [he] at h; cases h), by simp [FunSt]⟩
+  obtain ⟨hok0, ha1, ht1⟩ := main (params.map fun _ => default) (by simp)
+  obtain ⟨k, -⟩ := (lstmtClaim hs hc fuel _ _).2 body _ css sQ [] [] hok0 ha1 (hh _ rfl) ht1 rfl hl2 h9
   refine ⟨?_, fun qs hl => ?_⟩
   · rw [hids, ← List.drop_one, k.ids]
     dsimp only
@@ -1255,12 +1325,12 @@ theorem elabFun_ok (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarator}
     show (bindIds sb.ids x _).findSome? _ = _
     rw [findSome_bindIds ha.scope]
     simp
-  · obtain ⟨hokq, haq⟩ := main qs hl
-    obtain ⟨-, -, D, hbD, hD, hnD, hfD, -, hag⟩ :=
-      (lstmtClaim hs hc fuel _ _).2 body _ css sQ [] [] hokq haq rfl hl2 h9
+  · obtain ⟨hokq, haq, htq⟩ := main qs hl
+    obtain ⟨kq, D, hbD, hD, hnD, hfD, -, hag⟩ :=
+      (lstmtClaim hs hc fuel _ _).2 body _ css sQ [] [] hokq haq (hh _ rfl) htq rfl hl2 h9
     rw [hbody, hbD, hp]
     simp only [List.nil_append, List.head?_cons, Option.getD_some]
-    exact agreeL_blockD hc haq.ctenv hD (litemsOk_sizes hs haq.pos hokq)
+    exact agreeL_blockD hc htq hD (litemsOk_sizes hs (TExt.refl _) kq.ty.pos hokq)
       (fun qs' hl' => hag _ qs' (haq.fresh hfD qs') (benv_new D qs' _ hnD hl'))
 
 end safecc.Front.Sem

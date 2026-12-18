@@ -924,9 +924,9 @@ translation unit, and the core tags the structure and union types take
 (§6.7.2.3p5). -/
 def progOf (s : Elab.St) :
     Array GlobalObj × Array FunSig × Array FunDef × Array Nat × List (String × Ident × Bool) ×
-      Array CompositeDef × Bool × Nat × Bool × (List String × List (String × Nat)) :=
+      Array CompositeDef × Bool × Nat × Bool × (List String × List (String × Nat)) × Nat :=
   (s.objs, s.funSigs, s.funs, s.funUnits, s.links, s.composites, s.ld, s.unit, s.multi,
-    (s.coreTags, s.tagNext))
+    (s.coreTags, s.tagNext), s.tagCount)
 
 /-- What the elaboration of an expression keeps of the elaborator's
 state. -/
@@ -994,7 +994,7 @@ structure PAgrees (dm : DataModel) (σ : PEnv) (s : Elab.St) (ctx : Ctx Stmt) (e
     Prop where
   dm : s.dm = dm
   guard : s.guard = false
-  obj : ∀ x t c p, σ.ids x = some (.obj t c p) → objTy σ.tags t = true → ∃ core q st,
+  obj : ∀ x t c p, σ.ids x = some (.obj t c p) → ∃ core q st,
     s.ids.findSome? (·.lookup x) = some (.var core q st) ∧ q.ty = t ∧ q.const = c ∧
       q.volatile = false ∧ (env.lookup core <|> ctx.globals.lookup core) = some p
   enum : ∀ x v, σ.ids x = some (.enumC v) → s.ids.findSome? (·.lookup x) = some (.enumConst v)
@@ -1007,7 +1007,7 @@ structure PAgrees (dm : DataModel) (σ : PEnv) (s : Elab.St) (ctx : Ctx Stmt) (e
   ret : s.ret = σ.ret
   /-- The core name of an object in scope is that of an object of the
   function or of the program, which no other object takes. -/
-  taken : ∀ x t c p, σ.ids x = some (.obj t c p) → objTy σ.tags t = true → ∃ core q st,
+  taken : ∀ x t c p, σ.ids x = some (.obj t c p) → ∃ core q st,
     s.ids.findSome? (·.lookup x) = some (.var core q st) ∧
       (core ∈ s.used ∨ s.isGlobalName core = true)
   /-- The elaborator is in a function, not at file scope. -/
@@ -1028,20 +1028,169 @@ structure PAgrees (dm : DataModel) (σ : PEnv) (s : Elab.St) (ctx : Ctx Stmt) (e
   /-- The parameters of a function in scope are of object types of the
   fragment (§6.7.6.3p4, §6.9.1p7). -/
   fnps : ∀ x g r ps, σ.ids x = some (.fn g r ps) → ∀ t ∈ ps, objTy σ.tags t = true
+  /-- The number of the structure and union types declared before in
+  block scope or without a tag (`Elab.newBlockTag`). -/
+  cnt : s.tagCount = σ.ntag
+  /-- The core program's structure and union types are those of the
+  surface semantics, in the order they were completed (§6.7.2.1p8). -/
+  comps : defineAll s.dm s.composites.toList [] = some σ.tags
+  impl : ∀ d ∈ s.composites.toList, implTag d.tag = false
+  /-- The members of the structure and union types have complete types
+  (§6.7.2.1p3). -/
+  complete : ∀ ci ∈ σ.tags, ∀ m ∈ ci.decl.members, (sizeAlign s.dm σ.tags m.ty).isSome = true
+  /-- Only the members of a type that is defined are `const` (§6.7.2.1). -/
+  qdef : ∀ k tg f, σ.cq k tg f = true → (σ.tags.find? k tg).isSome = true
 
 theorem PAgrees.keep {s s' : Elab.St} (h : PAgrees dm σ s ctx env) (hk : PKeeps s s') :
     PAgrees dm σ s' ctx env :=
-  ⟨hk.dm.trans h.dm, hk.guard.trans h.guard, fun x t c p hx ht => by
-    rw [hk.ids]; exact h.obj x t c p hx ht, fun x v hx => by rw [hk.ids]; exact h.enum x v hx,
+  ⟨hk.dm.trans h.dm, hk.guard.trans h.guard, fun x t c p hx => by
+    rw [hk.ids]; exact h.obj x t c p hx, fun x v hx => by rw [hk.ids]; exact h.enum x v hx,
     hk.tenv.trans h.tenv, h.ctenv, h.pos, h.noRun,
     fun k tag => by rw [hk.flex]; exact h.noFlex k tag,
     fun k tag f => by rw [hk.memberQuals]; exact h.quals k tag f, hk.ret.trans h.ret,
-    fun x t c p hx ht => by
-      obtain ⟨core, q, st, h1, h2⟩ := h.taken x t c p hx ht
+    fun x t c p hx => by
+      obtain ⟨core, q, st, h1, h2⟩ := h.taken x t c p hx
       exact ⟨core, q, st, by rw [hk.ids]; exact h1, h2.imp (hk.used core) (hk.glob core)⟩,
     by rw [hk.ids]; exact h.scope, fun tg k c h' => by rw [hk.tags]; exact h.stag tg k c h',
     by rw [hk.dm]; exact h.lay, fun x g r ps hx => by rw [hk.ids, hk.dm]; exact h.fn x g r ps hx,
-    h.fnps⟩
+    h.fnps, by rw [← h.cnt]; exact congrArg (·.2.2.2.2.2.2.2.2.2.2) hk.prog,
+    by rw [show s'.composites = s.composites from congrArg (·.2.2.2.2.2.1) hk.prog, hk.dm]; exact h.comps,
+    by rw [show s'.composites = s.composites from congrArg (·.2.2.2.2.2.1) hk.prog]; exact h.impl,
+    by rw [hk.dm]; exact h.complete, h.qdef⟩
+
+theorem objTy_ext {E E' : TypeEnv} (hx : TExt E E') : ∀ t, objTy E t = true → objTy E' t = true
+  | .int _, h => h
+  | .pointer q t, h => by
+    simp only [objTy, Bool.and_eq_true, Bool.or_eq_true] at h ⊢
+    exact ⟨h.1, h.2.imp id (objTy_ext hx t)⟩
+  | .array t n, h => by
+    simp only [objTy, Bool.and_eq_true] at h ⊢
+    exact ⟨h.1, objTy_ext hx t h.2⟩
+  | .composite k tag, h => by
+    simp only [objTy, Option.isSome_iff_exists] at h ⊢
+    obtain ⟨ci, hci⟩ := h
+    exact ⟨ci, hx k tag ci hci⟩
+  | .void, h | .float _, h | .function .., h => h
+
+/-- What the elaborator has of the program but for its structure and
+union types. -/
+def progOf' (s : Elab.St) : Array GlobalObj × Array FunSig × Array FunDef × Array Nat ×
+    List (String × Ident × Bool) × Bool × Nat × Bool × List (String × Nat) :=
+  (s.objs, s.funSigs, s.funs, s.funUnits, s.links, s.ld, s.unit, s.multi, s.tagNext)
+
+theorem progOf'_eq {s s' : Elab.St} (h : progOf s' = progOf s) : progOf' s' = progOf' s := by
+  simp only [progOf, Prod.mk.injEq] at h
+  simp only [progOf', h]
+
+/-- The structure and union types of the elaborator are those of the
+surface semantics `σ`, as `PAgrees` says (§6.7.2.1, §6.7.2.3). -/
+structure TyAg (σ : PEnv) (s : Elab.St) : Prop where
+  tenv : s.tenv = σ.tags
+  pos : ∀ ci ∈ σ.tags, 0 < ci.size
+  noRun : ∀ ci ∈ σ.tags, ∀ m ∈ ci.decl.members, isRunMember m.name = false
+  flex : s.flex = []
+  quals : ∀ k tag f, (s.memberQuals.lookup (k, tag, f)).getD (false, false) = (σ.cq k tag f, false)
+  lay : ∀ tag ci, σ.tags.find? .struct tag = some ci → StructLayout s.dm σ.tags ci
+  cnt : s.tagCount = σ.ntag
+  comps : defineAll s.dm s.composites.toList [] = some σ.tags
+  impl : ∀ d ∈ s.composites.toList, implTag d.tag = false
+  complete : ∀ ci ∈ σ.tags, ∀ m ∈ ci.decl.members, (sizeAlign s.dm σ.tags m.ty).isSome = true
+  qdef : ∀ k tg f, σ.cq k tg f = true → (σ.tags.find? k tg).isSome = true
+
+/-- The elaborator's state after a statement, in which the surface
+semantics continues with `σ'`: as `PKeeps`, but the statement may
+declare structure and union types in its blocks (§6.2.1p4,
+§6.7.2.3p5), which are those of `σ'`; their core tags have a `.`, which
+no identifier has (§6.4.2.1p1), so the types with other tags are those
+before it. -/
+structure SKeeps (σ σ' : PEnv) (s s' : Elab.St) : Prop where
+  ids : s'.ids = s.ids
+  dm : s'.dm = s.dm
+  blocks : s'.blocks = s.blocks
+  guard : s'.guard = s.guard
+  swk : s'.switches.map (·.1) = s.switches.map (·.1)
+  ret : s'.ret = s.ret
+  used : ∀ c, c ∈ s.used → c ∈ s'.used
+  glob : ∀ c, s.isGlobalName c = true → s'.isGlobalName c = true
+  tags : s'.tags = s.tags
+  prog : progOf' s' = progOf' s
+  ty : TyAg σ' s'
+  ext : TExt σ.tags σ'.tags
+  same : σ' = σ.withTy σ'
+  stags : σ'.stags = σ.stags
+  here : σ'.here = σ.here
+  undot : ∀ y, '.' ∉ y.toList → (∀ k, σ'.tags.find? k y = σ.tags.find? k y) ∧
+    (∀ k f, s'.memberQuals.lookup (k, y, f) = s.memberQuals.lookup (k, y, f)) ∧
+    (∀ k f, σ'.cq k y f = σ.cq k y f) ∧ (y ∈ s'.coreTags ↔ y ∈ s.coreTags)
+
+theorem PAgrees.tyAg {s : Elab.St} (h : PAgrees dm σ s ctx env) : TyAg σ s :=
+  ⟨h.tenv, h.pos, h.noRun, by
+    have := h.noFlex
+    cases hf : s.flex with
+    | nil => rfl
+    | cons a l =>
+      have := this a.1.1 a.1.2
+      rw [hf] at this
+      simp [List.lookup] at this, h.quals, h.lay, h.cnt, h.comps, h.impl, h.complete, h.qdef⟩
+
+theorem TyAg.keep {s s' : Elab.St} (h : TyAg σ s) (hk : PKeeps s s') : TyAg σ s' :=
+  ⟨hk.tenv.trans h.tenv, h.pos, h.noRun, hk.flex.trans h.flex,
+    fun k tag f => by rw [hk.memberQuals]; exact h.quals k tag f, by rw [hk.dm]; exact h.lay,
+    by rw [← h.cnt]; exact congrArg (·.2.2.2.2.2.2.2.2.2.2) hk.prog,
+    by rw [show s'.composites = s.composites from congrArg (·.2.2.2.2.2.1) hk.prog, hk.dm]; exact h.comps,
+    by rw [show s'.composites = s.composites from congrArg (·.2.2.2.2.2.1) hk.prog]; exact h.impl,
+    by rw [hk.dm]; exact h.complete, h.qdef⟩
+
+theorem PKeeps.skeeps {s s' : Elab.St} (hk : PKeeps s s') (h : TyAg σ s) : SKeeps σ σ s s' :=
+  ⟨hk.ids, hk.dm, hk.blocks, hk.guard, hk.swk, hk.ret, hk.used, hk.glob, hk.tags,
+    progOf'_eq hk.prog, h.keep hk, TExt.refl _, rfl, rfl, rfl, fun y _ =>
+    ⟨fun _ => rfl, fun k f => by rw [hk.memberQuals], fun _ _ => rfl, by
+      rw [show s'.coreTags = s.coreTags from congrArg (·.2.2.2.2.2.2.2.2.2.1.1) hk.prog]⟩⟩
+
+theorem SKeeps.trans {σ1 σ2 σ3 : PEnv} {s1 s2 s3 : Elab.St} (h1 : SKeeps σ1 σ2 s1 s2)
+    (h2 : SKeeps σ2 σ3 s2 s3) : SKeeps σ1 σ3 s1 s3 :=
+  ⟨h2.ids.trans h1.ids, h2.dm.trans h1.dm, h2.blocks.trans h1.blocks, h2.guard.trans h1.guard,
+    h2.swk.trans h1.swk, h2.ret.trans h1.ret, fun c h => h2.used c (h1.used c h),
+    fun c h => h2.glob c (h1.glob c h), h2.tags.trans h1.tags, h2.prog.trans h1.prog, h2.ty,
+    h1.ext.trans h2.ext, by rw [h2.same, h1.same]; rfl, h2.stags.trans h1.stags,
+    h2.here.trans h1.here, fun y hy =>
+    ⟨fun k => ((h2.undot y hy).1 k).trans ((h1.undot y hy).1 k),
+      fun k f => ((h2.undot y hy).2.1 k f).trans ((h1.undot y hy).2.1 k f),
+      fun k f => ((h2.undot y hy).2.2.1 k f).trans ((h1.undot y hy).2.2.1 k f),
+      (h2.undot y hy).2.2.2.trans (h1.undot y hy).2.2.2⟩⟩
+
+theorem SKeeps.pkeeps {σ' : PEnv} {s1 s2 s3 : Elab.St} (h1 : SKeeps σ σ' s1 s2)
+    (h2 : PKeeps s2 s3) : SKeeps σ σ' s1 s3 :=
+  h1.trans (h2.skeeps h1.ty)
+
+theorem PKeeps.sthen {σ' : PEnv} {s1 s2 s3 : Elab.St} (h1 : PKeeps s1 s2) (ha : TyAg σ s1)
+    (h2 : SKeeps σ σ' s2 s3) : SKeeps σ σ' s1 s3 :=
+  (h1.skeeps ha).trans h2
+
+/-- The agreement of scopes after a statement that may declare
+structure and union types in its blocks: the types are those of `σ'`
+(§6.2.1p4). -/
+theorem PAgrees.adopt {σ' : PEnv} {s s' : Elab.St} (h : PAgrees dm σ s ctx env)
+    (hk : SKeeps σ σ' s s') (hct : TExt σ'.tags ctx.tenv) : PAgrees dm σ' s' ctx env := by
+  have hi : σ'.ids = σ.ids := by rw [hk.same]; rfl
+  have hr : σ'.ret = σ.ret := by rw [hk.same]; rfl
+  have hc : σ'.call = σ.call := by rw [hk.same]; rfl
+  exact ⟨hk.dm.trans h.dm, hk.guard.trans h.guard, fun x t c p hx => by
+    rw [hk.ids]; rw [hi] at hx; exact h.obj x t c p hx, fun x v hx => by
+    rw [hk.ids]; rw [hi] at hx; exact h.enum x v hx,
+    hk.ty.tenv, hct, hk.ty.pos, hk.ty.noRun,
+    fun k tag => by rw [hk.ty.flex]; rfl, hk.ty.quals, by rw [hk.ret, hr]; exact h.ret,
+    fun x t c p hx => by
+      rw [hi] at hx
+      obtain ⟨core, q, st, h1, h2⟩ := h.taken x t c p hx
+      exact ⟨core, q, st, by rw [hk.ids]; exact h1, h2.imp (hk.used core) (hk.glob core)⟩,
+    by rw [hk.ids]; exact h.scope, fun tg k c h' => by
+      rw [hk.tags]; rw [hk.stags] at h'; exact h.stag tg k c h',
+    hk.ty.lay, fun x g r ps hx => by
+      rw [hi] at hx; rw [hk.ids, hk.dm, hc]; exact h.fn x g r ps hx,
+    fun x g r ps hx t ht => by
+      rw [hi] at hx; exact objTy_ext hk.ext t (h.fnps x g r ps hx t ht),
+    hk.ty.cnt, hk.ty.comps, hk.ty.impl, hk.ty.complete, hk.ty.qdef⟩
 
 /-- What the elaborator gives for an expression of the fragment of the
 classification `c`: an lvalue that evaluates to the pointer to its
@@ -1388,7 +1537,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
         split at ht
         · rename_i hot
           cases ht
-          obtain ⟨core, qt, st, hf, hq, hcq, hv, hl⟩ := ha.obj x t q p hσ hot
+          obtain ⟨core, qt, st, hf, hq, hcq, hv, hl⟩ := ha.obj x t q p hσ
           rw [hf] at he
           have hv0 : (v.e = .var core ∧ v.t = t ∧ v.lv = true ∧ v.volatile = false ∧
               v.fn = false ∧ v.bits = none ∧ v.const = q) ∧ PKeeps s s' := by

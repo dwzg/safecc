@@ -30,7 +30,7 @@ theorem bind_ids_self {σ : PEnv} {x : String} {d : PDen} : (σ.bind x d).ids x 
 
 theorem defTag_some {σ σ1 : PEnv} {k : CompositeKind} {tag : String}
     {ms : List (String × CType × Bool)} (h : σ.defTag dm k tag ms = some σ1) :
-    σ.stags tag = none ∧ implTag tag = false ∧
+    σ.stags tag = none ∧ implTag tag = false ∧ tag.toList.contains '.' = false ∧
     (∀ m ∈ ms, objTy σ.tags m.2.1 = true ∧ Elab.isRunMember m.1 = false) ∧
     ∃ E, TypeEnv.define dm σ.tags
         { kind := k, tag := tag, members := ms.map fun m => { name := m.1, ty := m.2.1 } } =
@@ -46,7 +46,7 @@ theorem defTag_some {σ σ1 : PEnv} {k : CompositeKind} {tag : String}
     simp only [Bool.and_eq_true, Option.isNone_iff_eq_none, List.all_eq_true,
       Bool.not_eq_true'] at hc
     obtain ⟨E, hE, rfl⟩ := Option.map_eq_some_iff.1 h
-    exact ⟨hc.1.1, hc.1.2, hc.2, E, hE, rfl⟩
+    exact ⟨hc.1.1.1, hc.1.1.2, hc.1.2, hc.2, E, hE, rfl⟩
   · cases h
 
 /-- A definition of a structure or union type declares no identifier
@@ -54,7 +54,7 @@ theorem defTag_some {σ σ1 : PEnv} {k : CompositeKind} {tag : String}
 theorem defTag_ids {σ σ1 : PEnv} {k : CompositeKind} {tag : String}
     {ms : List (String × CType × Bool)} (h : σ.defTag dm k tag ms = some σ1) :
     σ1.ids = σ.ids ∧ σ1.ret = σ.ret ∧ σ1.call = σ.call := by
-  obtain ⟨_, _, _, E, _, rfl⟩ := defTag_some h
+  obtain ⟨_, _, _, _, E, _, rfl⟩ := defTag_some h
   exact ⟨rfl, rfl, rfl⟩
 
 theorem ltagDecl_some {σ σ1 : PEnv} {dcl : Ast.Decl}
@@ -200,7 +200,8 @@ theorem lunit_fn {σ : PEnv} {l : Nat} {specs : List Ast.Spec} {d : Ast.Declarat
       ((σ.ids x).isNone || ldeclared σ x ret (params.map (·.2))) = true ∧
       lfunOk dm (σ.bind x (.fn x ret (params.map (·.2)))) ret params body = true ∧
       implName x = false ∧
-      lunit dm frame ptrs (σ.bind x (.fn x ret (params.map (·.2)))) rest = some (fs', os) ∧
+      lunit dm frame ptrs (tagsS dm (σ.bind x (.fn x ret (params.map (·.2)))) (.compound body)) rest =
+        some (fs', os) ∧
       x ∉ fs'.map (·.1) ∧
       fs = (x, LFun.mk (σ.bind x (.fn x ret (params.map (·.2)))) ret params body (frame x)) ::
         fs' := by
@@ -327,8 +328,8 @@ theorem lunit_objFresh :
     obtain ⟨_, x, _, _, _, _, _, _, _, h1, _, rfl⟩ := lunit_fn h
     have := lunit_objFresh h1 o ho
     by_cases e : o.name = x
-    · rw [e, bind_ids_self] at this; cases this
-    · rwa [bind_ids_ne e] at this
+    · rw [tagsS_ids, e, bind_ids_self] at this; cases this
+    · rwa [tagsS_ids, bind_ids_ne e] at this
 
 /-- The functions a translation unit defines are declared by no
 declaration before it, or as functions (§6.9.1, §6.2.2p2). -/
@@ -375,7 +376,7 @@ theorem lunit_funFresh :
         simp only [List.map_cons, List.mem_cons] at hy
         exact hy.resolve_left e
       have := lunit_funFresh h1 y hy'
-      rwa [bind_ids_ne e] at this
+      rwa [tagsS_ids, bind_ids_ne e] at this
 
 /-- No function of a translation unit of the fragment has a name of the
 implementation (`implName`): of its floating helper functions
@@ -454,7 +455,7 @@ theorem lunit_distinct :
     rcases hy with rfl | hy
     · intro e
       have := lunit_objFresh h1 o ho
-      rw [← e, bind_ids_self] at this
+      rw [tagsS_ids, ← e, bind_ids_self] at this
       cases this
     · exact hd y hy o ho
 

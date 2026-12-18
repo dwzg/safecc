@@ -1,5 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Sem.PStmt
+import safecc.Front.Elab.Basic
+import safecc.Front.Sem.TEnv
 
 /-!
 # `switch`, labels, `goto` and `return`
@@ -284,6 +286,309 @@ def ldecl (st : String → Option (CompositeKind × String)) :
       else none
     | none => none
   | _ => none
+
+/-- A member declaration of the fragment (§6.7.2.1p1), with the tags in
+scope `st`: declaration specifiers that name a type (`lbase`) and one
+member declarator without a width (§6.7.2.1p9), an identifier with
+pointer declarators whose qualifiers are `const` and array declarators
+(`ldirect`), as in a declaration of the fragment (`ldecl`). Its
+identifier, its type, and whether it is `const`-qualified (§6.7.3). -/
+def lmember (st : String → Option (CompositeKind × String)) :
+    Ast.StructDecl → Option (String × CType × Bool)
+  | .field specs [.mk (.mk ptrs dd) none] =>
+    match lbase st specs with
+    | some tc0 =>
+      if ptrs.all (·.all (· == "const")) then
+        let tc := ptrDecl tc0 ptrs
+        (ldirect litSize tc.1 dd).map fun (x, t) => (x, t, tc.2)
+      else none
+    | none => none
+  | _ => none
+
+/-- The identifiers `σ` after the structure or union type of the kind `k`
+and the core tag `c` is completed with the members `ms` (§6.7.2.1p8),
+or `none` if the definition is not of the fragment: the type gets the
+layout the implementation defines (`TypeEnv.define`: the offsets of the
+members, the size and the alignment, §6.7.2.1p15–p17, §6.2.5p25; the
+psABI's), which needs members (§6.7.2.1p8) of distinct names
+(§6.7.2.1p1, §6.2.3p1), none a name of the implementation
+(`isRunMember`), of object types of the fragment, which are complete
+(§6.7.2.1p3), and a type not complete yet, whose core tag is not one the
+implementation gives its own types (`implTag`). A member declared
+`const` is `const`-qualified (§6.7.3). -/
+def PEnv.defineTag (dm : DataModel) (σ : PEnv) (k : CompositeKind) (c : String)
+    (ms : List (String × CType × Bool)) : Option PEnv :=
+  if !implTag c && ms.all (fun m => objTy σ.tags m.2.1 && !Elab.isRunMember m.1) then
+    (TypeEnv.define dm σ.tags
+      { kind := k, tag := c, members := ms.map fun m => { name := m.1, ty := m.2.1 } }).map
+      fun E => { σ with
+        tags := E
+        cq := fun k' tg f =>
+          if k' = k ∧ tg = c then ((ms.lookup f).map (·.2)).getD false else σ.cq k' tg f }
+  else none
+
+/-- The identifiers `σ` in a block after `struct x` or `union x` (`k`) is
+declared there (§6.7.2.3p7): if the tag is declared in the block, it
+declares what it did (§6.7.2.3p4); else it now declares a new type, not
+complete yet, which hides a type of the tag in an enclosing scope
+(§6.2.1p4), and whose core tag is unique (`Elab.blockTag`). -/
+def PEnv.fwdTag (σ : PEnv) (k : CompositeKind) (x : String) : PEnv :=
+  if x ∈ σ.here then σ
+  else { σ with
+    stags := fun y => if y = x then some (k, Elab.blockTag x σ.ntag) else σ.stags y
+    ntag := σ.ntag + 1
+    here := x :: σ.here }
+
+/-- The identifiers `σ` in a block after the definition of a structure or
+union type of the kind `k` and the tag `x` with the member declarations
+`members` (§6.7.2.1, §6.7.2.3p6), or `none` if it is not of the
+fragment: the tag declares a type in the block, as `PEnv.fwdTag` says,
+in scope in the members (§6.2.1p7), each of the fragment (`lmember`);
+that type, of the kind `k`, is completed (`PEnv.defineTag`). -/
+def PEnv.defBlock (dm : DataModel) (σ : PEnv) (k : CompositeKind) (x : String)
+    (members : List Ast.StructDecl) : Option PEnv :=
+  match members.mapM (lmember (σ.fwdTag k x).stags), (σ.fwdTag k x).stags x with
+  | some ms, some (k', c) => if k' = k then (σ.fwdTag k x).defineTag dm k c ms else none
+  | _, _ => none
+
+/-- A declaration of the fragment in a block that declares a structure or
+union tag (§6.7.2.3), with the identifiers `σ`: `struct x;` or `union
+x;` (`PEnv.fwdTag`, §6.7.2.3p7); or the definition of a structure or
+union type with a tag (`PEnv.defBlock`), without a declarator, or with
+the declarator of an object of the type, which is declared as with the
+type the tag now declares (`ldecl`, §6.7.2.3p6). The identifiers after
+the tag is declared, and the object, if any. -/
+def ltagItem (dm : DataModel) (σ : PEnv) :
+    Ast.Decl → Option (PEnv × Option (String × CType × Bool × Option Ast.Init))
+  | .decl [.suRef u x] [] => some (σ.fwdTag (if u then .union else .struct) x, none)
+  | .decl [.su u (some x) members] ds =>
+    match σ.defBlock dm (if u then .union else .struct) x members, ds with
+    | some σ1, [] => some (σ1, none)
+    | some σ1, _ => (ldecl dm σ1.stags (.decl [.suRef u x] ds)).map fun r => (σ1, some r)
+    | none, _ => none
+  | _ => none
+
+/-- The identifiers `σ` with the structure and union types of `σ'`, which
+has more of them: the types that the text from `σ` to `σ'` declares are
+not in scope after it (§6.2.1p4), but they are types of the translation
+unit, with their own core tags (`Elab.blockTag`). -/
+def PEnv.adopt (σ σ' : PEnv) : PEnv := { σ with tags := σ'.tags, cq := σ'.cq, ntag := σ'.ntag }
+
+/-- The identifiers `σ` as a block is entered: no tag is declared in it
+yet (§6.2.1p4). -/
+def PEnv.enter (σ : PEnv) : PEnv := { σ with here := [] }
+
+@[simp] theorem PEnv.enter_tags (σ : PEnv) : σ.enter.tags = σ.tags := rfl
+@[simp] theorem PEnv.enter_ids (σ : PEnv) : σ.enter.ids = σ.ids := rfl
+@[simp] theorem PEnv.enter_stags (σ : PEnv) : σ.enter.stags = σ.stags := rfl
+@[simp] theorem PEnv.enter_cq (σ : PEnv) : σ.enter.cq = σ.cq := rfl
+@[simp] theorem PEnv.enter_ret (σ : PEnv) : σ.enter.ret = σ.ret := rfl
+@[simp] theorem PEnv.enter_call (σ : PEnv) : σ.enter.call = σ.call := rfl
+@[simp] theorem PEnv.enter_ntag (σ : PEnv) : σ.enter.ntag = σ.ntag := rfl
+@[simp] theorem PEnv.enter_here (σ : PEnv) : σ.enter.here = [] := rfl
+
+/-- The identifiers `σ` in a block after the declaration `d`, as far as
+the tags are concerned (`ltagItem`). -/
+def tagsD (dm : DataModel) (σ : PEnv) (d : Ast.Decl) : PEnv :=
+  match ltagItem dm σ d with
+  | some (σ1, _) => σ1
+  | none => σ
+
+mutual
+/-- The identifiers `σ` after the statement `s` with the structure and
+union types its blocks declare (`PEnv.adopt`, §6.7.2.3); a statement
+whose substatement is not a block is a block too (§6.8.4p3, §6.8.5p5),
+but declares nothing there. -/
+def tagsS (dm : DataModel) (σ : PEnv) : Ast.Stmt → PEnv
+  | .compound items => σ.adopt (tagsI dm σ.enter items)
+  | .ifThen _ t | .while _ t | .doWhile t _ | .for _ _ _ t | .labeled _ t | .case _ t
+  | .default t | .switch _ t => tagsS dm σ t
+  | .ifElse _ t e => tagsS dm (tagsS dm σ t) e
+  | .forDecl d _ _ b => σ.adopt (tagsS dm (tagsD dm σ.enter d) b)
+  | .expr _ | .goto _ | .continue | .break | .return _ => σ
+
+/-- `tagsS` for block items: the identifiers after them, as far as the
+tags are concerned. -/
+def tagsI (dm : DataModel) (σ : PEnv) : List Ast.BlockItem → PEnv
+  | [] => σ
+  | .stmt _ s :: rest => tagsI dm (tagsS dm σ s) rest
+  | .decl _ d :: rest => tagsI dm (tagsD dm σ d) rest
+end
+
+theorem PEnv.withTy_withTy (σ τ ρ : PEnv) : (σ.withTy τ).withTy ρ = σ.withTy ρ := rfl
+
+theorem PEnv.fwdTag_withTy (σ τ : PEnv) (k : CompositeKind) (x : String) :
+    (σ.withTy τ).fwdTag k x = σ.withTy (τ.fwdTag k x) := by
+  unfold PEnv.fwdTag
+  by_cases h : x ∈ τ.here
+  · simp only [PEnv.withTy_here, h, ite_true]
+  · simp only [PEnv.withTy_here, h, ite_false]; rfl
+
+theorem PEnv.defineTag_withTy (dm : DataModel) (σ τ : PEnv) (k : CompositeKind) (c : String)
+    (ms : List (String × CType × Bool)) :
+    (σ.withTy τ).defineTag dm k c ms = (τ.defineTag dm k c ms).map σ.withTy := by
+  unfold PEnv.defineTag
+  simp only [PEnv.withTy_tags]
+  by_cases h : (!implTag c && ms.all fun m => objTy τ.tags m.2.1 && !Elab.isRunMember m.1) = true
+  · simp only [h, ite_true]
+    cases TypeEnv.define dm τ.tags _ <;> rfl
+  · simp only [h, Bool.false_eq_true, ite_false]; rfl
+
+theorem PEnv.defBlock_withTy (dm : DataModel) (σ τ : PEnv) (k : CompositeKind) (x : String)
+    (members : List Ast.StructDecl) :
+    (σ.withTy τ).defBlock dm k x members = (τ.defBlock dm k x members).map σ.withTy := by
+  unfold PEnv.defBlock
+  rw [PEnv.fwdTag_withTy]
+  simp only [PEnv.withTy_stags]
+  split
+  · split
+    · rw [PEnv.defineTag_withTy]
+    · rfl
+  · rfl
+
+theorem PEnv.fwdTag_eq (σ : PEnv) (k : CompositeKind) (x : String) :
+    σ.fwdTag k x = σ.withTy (σ.fwdTag k x) := by
+  conv => lhs; rw [← PEnv.withTy_self σ]
+  exact PEnv.fwdTag_withTy σ σ k x
+
+@[simp] theorem PEnv.fwdTag_ids (σ : PEnv) (k : CompositeKind) (x : String) :
+    (σ.fwdTag k x).ids = σ.ids := by rw [PEnv.fwdTag_eq]; rfl
+@[simp] theorem PEnv.fwdTag_ret (σ : PEnv) (k : CompositeKind) (x : String) :
+    (σ.fwdTag k x).ret = σ.ret := by rw [PEnv.fwdTag_eq]; rfl
+@[simp] theorem PEnv.fwdTag_call (σ : PEnv) (k : CompositeKind) (x : String) :
+    (σ.fwdTag k x).call = σ.call := by rw [PEnv.fwdTag_eq]; rfl
+
+theorem PEnv.defBlock_eq {dm : DataModel} {σ σ1 : PEnv} {k : CompositeKind} {x : String}
+    {members : List Ast.StructDecl} (h : σ.defBlock dm k x members = some σ1) :
+    σ1 = σ.withTy σ1 := by
+  have h2 := PEnv.defBlock_withTy dm σ σ k x members
+  rw [PEnv.withTy_self, h] at h2
+  simp only [Option.map_some, Option.some.injEq] at h2
+  exact h2
+
+theorem PEnv.defBlock_ret {dm : DataModel} {σ σ1 : PEnv} {k : CompositeKind} {x : String}
+    {members : List Ast.StructDecl} (h : σ.defBlock dm k x members = some σ1) : σ1.ret = σ.ret := by
+  rw [PEnv.defBlock_eq h]; rfl
+
+theorem PEnv.defBlock_ids {dm : DataModel} {σ σ1 : PEnv} {k : CompositeKind} {x : String}
+    {members : List Ast.StructDecl} (h : σ.defBlock dm k x members = some σ1) : σ1.ids = σ.ids := by
+  rw [PEnv.defBlock_eq h]; rfl
+
+theorem PEnv.defBlock_call {dm : DataModel} {σ σ1 : PEnv} {k : CompositeKind} {x : String}
+    {members : List Ast.StructDecl} (h : σ.defBlock dm k x members = some σ1) :
+    σ1.call = σ.call := by
+  rw [PEnv.defBlock_eq h]; rfl
+
+theorem ltagItem_withTy (dm : DataModel) (σ τ : PEnv) (d : Ast.Decl) :
+    ltagItem dm (σ.withTy τ) d = (ltagItem dm τ d).map fun r => (σ.withTy r.1, r.2) := by
+  unfold ltagItem
+  split
+  · simp [PEnv.fwdTag_withTy]
+  · rw [PEnv.defBlock_withTy]
+    cases τ.defBlock dm _ _ _ with
+    | none => rfl
+    | some σ1 =>
+      simp only [Option.map_some]
+      split <;> simp_all
+      subst_vars
+      rw [PEnv.withTy_stags]
+      cases ldecl dm σ1.stags _ <;> rfl
+  · rfl
+
+theorem tagsD_withTy (dm : DataModel) (σ τ : PEnv) (d : Ast.Decl) :
+    tagsD dm (σ.withTy τ) d = σ.withTy (tagsD dm τ d) := by
+  unfold tagsD
+  rw [ltagItem_withTy]
+  cases ltagItem dm τ d with
+  | none => rfl
+  | some r => rfl
+
+mutual
+theorem tagsS_withTy (dm : DataModel) : ∀ (σ τ : PEnv) (s : Ast.Stmt),
+    tagsS dm (σ.withTy τ) s = σ.withTy (tagsS dm τ s)
+  | σ, τ, .compound items => by
+    simp only [tagsS]
+    rw [show (σ.withTy τ).enter = σ.withTy τ.enter from rfl, tagsI_withTy dm σ τ.enter items]
+    rfl
+  | σ, τ, .ifThen _ t | σ, τ, .while _ t | σ, τ, .doWhile t _ | σ, τ, .for _ _ _ t
+  | σ, τ, .labeled _ t | σ, τ, .case _ t | σ, τ, .default t | σ, τ, .switch _ t => by
+    simp only [tagsS]; exact tagsS_withTy dm σ τ t
+  | σ, τ, .ifElse _ t e => by
+    simp only [tagsS]; rw [tagsS_withTy dm σ τ t, tagsS_withTy dm σ _ e]
+  | σ, τ, .forDecl d _ _ b => by
+    simp only [tagsS]
+    rw [show (σ.withTy τ).enter = σ.withTy τ.enter from rfl, tagsD_withTy, tagsS_withTy dm σ _ b]
+    rfl
+  | σ, τ, .expr _ | σ, τ, .goto _ | σ, τ, .continue | σ, τ, .break | σ, τ, .return _ => rfl
+
+theorem tagsI_withTy (dm : DataModel) : ∀ (σ τ : PEnv) (items : List Ast.BlockItem),
+    tagsI dm (σ.withTy τ) items = σ.withTy (tagsI dm τ items)
+  | σ, τ, [] => rfl
+  | σ, τ, .stmt _ s :: rest => by
+    simp only [tagsI]; rw [tagsS_withTy dm σ τ s, tagsI_withTy dm σ _ rest]
+  | σ, τ, .decl _ d :: rest => by
+    simp only [tagsI]; rw [tagsD_withTy, tagsI_withTy dm σ _ rest]
+end
+
+/-- The identifiers after a statement, but for the tags, are those
+before it. -/
+theorem tagsS_eq (dm : DataModel) (σ : PEnv) (s : Ast.Stmt) :
+    tagsS dm σ s = σ.withTy (tagsS dm σ s) := by
+  conv => lhs; rw [← PEnv.withTy_self σ]
+  exact tagsS_withTy dm σ σ s
+
+theorem tagsI_eq (dm : DataModel) (σ : PEnv) (items : List Ast.BlockItem) :
+    tagsI dm σ items = σ.withTy (tagsI dm σ items) := by
+  conv => lhs; rw [← PEnv.withTy_self σ]
+  exact tagsI_withTy dm σ σ items
+
+@[simp] theorem tagsS_ids (dm : DataModel) (σ : PEnv) (s : Ast.Stmt) : (tagsS dm σ s).ids = σ.ids := by
+  rw [tagsS_eq]; rfl
+@[simp] theorem tagsS_ret (dm : DataModel) (σ : PEnv) (s : Ast.Stmt) : (tagsS dm σ s).ret = σ.ret := by
+  rw [tagsS_eq]; rfl
+@[simp] theorem tagsS_call (dm : DataModel) (σ : PEnv) (s : Ast.Stmt) :
+    (tagsS dm σ s).call = σ.call := by
+  rw [tagsS_eq]; rfl
+@[simp] theorem tagsI_ids (dm : DataModel) (σ : PEnv) (items : List Ast.BlockItem) :
+    (tagsI dm σ items).ids = σ.ids := by
+  rw [tagsI_eq]; rfl
+@[simp] theorem tagsI_ret (dm : DataModel) (σ : PEnv) (items : List Ast.BlockItem) :
+    (tagsI dm σ items).ret = σ.ret := by
+  rw [tagsI_eq]; rfl
+@[simp] theorem tagsI_call (dm : DataModel) (σ : PEnv) (items : List Ast.BlockItem) :
+    (tagsI dm σ items).call = σ.call := by
+  rw [tagsI_eq]; rfl
+
+/-- The tags in scope after a statement are those before it (§6.2.1p4). -/
+theorem tagsS_scope (dm : DataModel) : ∀ (σ : PEnv) (s : Ast.Stmt),
+    (tagsS dm σ s).stags = σ.stags ∧ (tagsS dm σ s).here = σ.here
+  | σ, .compound items => ⟨rfl, rfl⟩
+  | σ, .ifThen _ t | σ, .while _ t | σ, .doWhile t _ | σ, .for _ _ _ t
+  | σ, .labeled _ t | σ, .case _ t | σ, .default t | σ, .switch _ t => by
+    simp only [tagsS]; exact tagsS_scope dm σ t
+  | σ, .ifElse _ t e => by
+    simp only [tagsS]
+    obtain ⟨h1, h2⟩ := tagsS_scope dm σ t
+    obtain ⟨h3, h4⟩ := tagsS_scope dm (tagsS dm σ t) e
+    exact ⟨h3.trans h1, h4.trans h2⟩
+  | σ, .forDecl d _ _ b => ⟨rfl, rfl⟩
+  | σ, .expr _ | σ, .goto _ | σ, .continue | σ, .break | σ, .return _ => ⟨rfl, rfl⟩
+
+@[simp] theorem tagsS_stags (dm : DataModel) (σ : PEnv) (s : Ast.Stmt) :
+    (tagsS dm σ s).stags = σ.stags := (tagsS_scope dm σ s).1
+@[simp] theorem tagsS_here (dm : DataModel) (σ : PEnv) (s : Ast.Stmt) :
+    (tagsS dm σ s).here = σ.here := (tagsS_scope dm σ s).2
+
+/-- `σ` binds `x` to `d` after a statement if it does before it. -/
+theorem tagsS_bind (dm : DataModel) (σ : PEnv) (x : String) (d : PDen) (s : Ast.Stmt) :
+    tagsS dm (σ.bind x d) s = (tagsS dm σ s).bind x d := by
+  rw [show σ.bind x d = (σ.bind x d).withTy σ from rfl, tagsS_withTy, tagsS_eq dm σ s]
+  rfl
+
+theorem tagsI_bind (dm : DataModel) (σ : PEnv) (x : String) (d : PDen) (items : List Ast.BlockItem) :
+    tagsI dm (σ.bind x d) items = (tagsI dm σ items).bind x d := by
+  rw [show σ.bind x d = (σ.bind x d).withTy σ from rfl, tagsI_withTy, tagsI_eq dm σ items]
+  rfl
 
 /-- Allocate the objects of the types `ts`, as a block is entered
 (§6.2.4p6): the memory then and pointers to them, or `none` if they do
@@ -792,15 +1097,20 @@ def ldim (E : TypeEnv) (t : CType) : Option Ast.Init → CType
 
 /-- The types of the objects the declarations of block items declare,
 in order, completed by their initializers (`ldim`, §6.7.9p22), which
-are allocated as the block is entered (§6.2.4p6). -/
-def blockTys (E : TypeEnv) (st : String → Option (CompositeKind × String)) :
-    List Ast.BlockItem → List CType
+are allocated as the block is entered (§6.2.4p6), with the identifiers
+`σ`: those of the declarations of tags (`ltagItem`) and of the types
+declared in the statements before them (`tagsS`) count. -/
+def blockTys (σ : PEnv) : List Ast.BlockItem → List CType
   | [] => []
   | .decl _ d :: rest =>
-    match ldecl dm st d with
-    | some (_, t, _, i) => ldim dm E t i :: blockTys E st rest
-    | none => blockTys E st rest
-  | .stmt .. :: rest => blockTys E st rest
+    match ldecl dm σ.stags d with
+    | some (_, t, _, i) => ldim dm σ.tags t i :: blockTys σ rest
+    | none =>
+      match ltagItem dm σ d with
+      | some (σ1, some (_, t, _, i)) => ldim dm σ1.tags t i :: blockTys σ1 rest
+      | some (σ1, none) => blockTys σ1 rest
+      | none => blockTys σ rest
+  | .stmt _ s :: rest => blockTys (tagsS dm σ s) rest
 
 /-- A `for` statement whose first clause is a declaration, as the block
 it is equivalent to: the scope of the identifiers the declaration
@@ -822,24 +1132,28 @@ def lstmtOk (σ : PEnv) : Ast.Stmt → Bool
   | .expr (some e) => peffOk dm σ e
   | .return (some e) => retOk dm σ e
   | .ifThen c t => pcondOk dm σ c && lstmtOk σ t
-  | .ifElse c t e => pcondOk dm σ c && lstmtOk σ t && lstmtOk σ e
-  | .while c b | .doWhile b c => pcondOk dm σ c && lstmtOk σ b
+  | .ifElse c t e => pcondOk dm σ c && lstmtOk σ t && lstmtOk (tagsS dm σ t) e
+  | .while c b => pcondOk dm σ c && lstmtOk σ b
+  -- the controlling expression is reached after the body, with the types
+  -- it declares (`tagsS`)
+  | .doWhile b c => pcondOk dm (tagsS dm σ b) c && lstmtOk σ b
   | .for i c st b =>
     i.all (peffOk dm σ) && c.all (pcondOk dm σ) && st.all (peffOk dm σ) && lstmtOk σ b
-  | .compound items => litemsOk σ items
+  | .compound items => litemsOk σ.enter items
   | .forDecl d c st b =>
-    -- `litemsOk σ (forBlock d c st b)` (`lstmtOk_forDecl`)
+    -- `litemsOk σ.enter (forBlock d c st b)`, where the declaration
+    -- declares an object (`lstmtOk_forDecl`, §6.8.5p3)
     match ldecl dm σ.stags d with
     | some (x, t, k, none) =>
-      ldeclOk dm σ x t && (c.all (pcondOk dm (σ.bind x (.obj t k default))) &&
-        st.all (peffOk dm (σ.bind x (.obj t k default))) &&
-        lstmtOk (σ.bind x (.obj t k default)) b)
+      ldeclOk dm σ.enter x t && (c.all (pcondOk dm (σ.enter.bind x (.obj t k default))) &&
+        st.all (peffOk dm (σ.enter.bind x (.obj t k default))) &&
+        lstmtOk (σ.enter.bind x (.obj t k default)) b)
     | some (x, t, k, some i) =>
-      ldeclOk dm σ x (ldim dm σ.tags t (some i)) &&
-        linitIOk dm (σ.bind x (.obj t k default)) (ldim dm σ.tags t (some i)) i &&
-        (c.all (pcondOk dm (σ.bind x (.obj (ldim dm σ.tags t (some i)) k default))) &&
-          st.all (peffOk dm (σ.bind x (.obj (ldim dm σ.tags t (some i)) k default))) &&
-          lstmtOk (σ.bind x (.obj (ldim dm σ.tags t (some i)) k default)) b)
+      ldeclOk dm σ.enter x (ldim dm σ.tags t (some i)) &&
+        linitIOk dm (σ.enter.bind x (.obj t k default)) (ldim dm σ.tags t (some i)) i &&
+        (c.all (pcondOk dm (σ.enter.bind x (.obj (ldim dm σ.tags t (some i)) k default))) &&
+          st.all (peffOk dm (σ.enter.bind x (.obj (ldim dm σ.tags t (some i)) k default))) &&
+          lstmtOk (σ.enter.bind x (.obj (ldim dm σ.tags t (some i)) k default)) b)
     | _ => false
   | .labeled _ b | .default b => lstmtOk σ b
   | .case e b => (caseVal dm e).isSome && lstmtOk σ b
@@ -853,7 +1167,7 @@ and with the type the initializer completes after it (`ldim`,
 §6.7.9p22). -/
 def litemsOk (σ : PEnv) : List Ast.BlockItem → Bool
   | [] => true
-  | .stmt _ s :: rest => lstmtOk σ s && litemsOk σ rest
+  | .stmt _ s :: rest => lstmtOk σ s && litemsOk (tagsS dm σ s) rest
   | .decl _ d :: rest =>
     match ldecl dm σ.stags d with
     | some (x, t, c, none) => ldeclOk dm σ x t && litemsOk (σ.bind x (.obj t c default)) rest
@@ -861,7 +1175,16 @@ def litemsOk (σ : PEnv) : List Ast.BlockItem → Bool
       ldeclOk dm σ x (ldim dm σ.tags t (some i)) &&
         linitIOk dm (σ.bind x (.obj t c default)) (ldim dm σ.tags t (some i)) i &&
         litemsOk (σ.bind x (.obj (ldim dm σ.tags t (some i)) c default)) rest
-    | _ => false
+    | none =>
+      match ltagItem dm σ d with
+      | some (σ1, none) => litemsOk σ1 rest
+      | some (σ1, some (x, t, c, none)) =>
+        ldeclOk dm σ1 x t && litemsOk (σ1.bind x (.obj t c default)) rest
+      | some (σ1, some (x, t, c, some i)) =>
+        ldeclOk dm σ1 x (ldim dm σ1.tags t (some i)) &&
+          linitIOk dm (σ1.bind x (.obj t c default)) (ldim dm σ1.tags t (some i)) i &&
+          litemsOk (σ1.bind x (.obj (ldim dm σ1.tags t (some i)) c default)) rest
+      | none => false
 end
 
 mutual
@@ -881,7 +1204,11 @@ beginning, the rules are those of `Exec`, and:
   executes its block items, and ends their lifetimes (§6.2.4p6), or ends
   with `oom` if they do not fit in the address space; a `for` statement
   whose first clause is a declaration runs as the block it is equivalent
-  to (`forBlock`, §6.8.5.3p1).
+  to (`forBlock`, §6.8.5.3p1);
+- what follows a substatement, the second substatement of `if` and the
+  controlling expression of `do`, has the structure and union types the
+  substatement declares (`tagsS`), whose tags are not in scope there
+  (§6.2.1p4) but which are types of the program.
 A substatement runs as `LRun` says. From a label: the statement whose
 label it is runs from its beginning; a `switch` runs its body from an
 ordinary label;
@@ -899,7 +1226,7 @@ inductive LExec : PEnv → Mem → Ast.Stmt → Option Tgt → LRes → Prop
   | ifThenErr {σ m c t x} : pcval dm σ m c = .error x → LExec σ m (.ifThen c t) none (lofErr x)
   | ifElseT {σ m c t e x m1 r} : pcval dm σ m c = .ok (x, m1) → x ≠ 0 → LRun σ m1 t none r →
       LExec σ m (.ifElse c t e) none r
-  | ifElseF {σ m c t e m1 r} : pcval dm σ m c = .ok (0, m1) → LRun σ m1 e none r →
+  | ifElseF {σ m c t e m1 r} : pcval dm σ m c = .ok (0, m1) → LRun (tagsS dm σ t) m1 e none r →
       LExec σ m (.ifElse c t e) none r
   | ifElseErr {σ m c t e x} : pcval dm σ m c = .error x → LExec σ m (.ifElse c t e) none (lofErr x)
   | whileF {σ m c b m1} : pcval dm σ m c = .ok (0, m1) → LExec σ m (.while c b) none (.ok .normal m1)
@@ -913,11 +1240,11 @@ inductive LExec : PEnv → Mem → Ast.Stmt → Option Tgt → LRes → Prop
       LExec σ m (.while c b) none r
   | doBrk {σ m b c m'} : LRun σ m b none (.ok .brk m') → LExec σ m (.doWhile b c) none (.ok .normal m')
   | doBodyErr {σ m b c r} : LRun σ m b none r → r.failed = true → LExec σ m (.doWhile b c) none r
-  | doF {σ m b c o m' m1} : LRun σ m b none (.ok o m') → o ≠ .brk → pcval dm σ m' c = .ok (0, m1) →
+  | doF {σ m b c o m' m1} : LRun σ m b none (.ok o m') → o ≠ .brk → pcval dm (tagsS dm σ b) m' c = .ok (0, m1) →
       LExec σ m (.doWhile b c) none (.ok .normal m1)
-  | doCondErr {σ m b c o m' x} : LRun σ m b none (.ok o m') → o ≠ .brk → pcval dm σ m' c = .error x →
+  | doCondErr {σ m b c o m' x} : LRun σ m b none (.ok o m') → o ≠ .brk → pcval dm (tagsS dm σ b) m' c = .error x →
       LExec σ m (.doWhile b c) none (lofErr x)
-  | doNext {σ m b c o m' x m1 r} : LRun σ m b none (.ok o m') → o ≠ .brk → pcval dm σ m' c = .ok (x, m1) →
+  | doNext {σ m b c o m' x m1 r} : LRun σ m b none (.ok o m') → o ≠ .brk → pcval dm (tagsS dm σ b) m' c = .ok (x, m1) →
       x ≠ 0 → LExec σ m1 (.doWhile b c) none r → LExec σ m (.doWhile b c) none r
   | forInit {σ m i c st b m1 r} : peff dm σ m i = .ok m1 → LExec σ m1 (.for none c st b) none r →
       LExec σ m (.for (some i) c st b) none r
@@ -945,9 +1272,10 @@ inductive LExec : PEnv → Mem → Ast.Stmt → Option Tgt → LRes → Prop
       LExec σ m (.return (some e)) none (.jump (.ret (some (σ.ret, retConv dm σ.ret v))) m')
   | retvErr {σ m e x} : ptrConvRun dm σ σ.ret (qty dm σ e) (fun m => qval dm σ m e) m = .error x →
       LExec σ m (.return (some e)) none (lofErr x)
-  | block {σ m items m1 ps r} : lalloc dm σ.tags m (blockTys dm σ.tags σ.stags items) = some (m1, ps) →
-      LItemsRun σ ps m1 items none r → LExec σ m (.compound items) none (lkill ps r)
-  | blockOom {σ m items t} : lalloc dm σ.tags m (blockTys dm σ.tags σ.stags items) = none →
+  | block {σ m items m1 ps r} :
+      lalloc dm (tagsI dm σ.enter items).tags m (blockTys dm σ.enter items) = some (m1, ps) →
+      LItemsRun σ.enter ps m1 items none r → LExec σ m (.compound items) none (lkill ps r)
+  | blockOom {σ m items t} : lalloc dm (tagsI dm σ.enter items).tags m (blockTys dm σ.enter items) = none →
       LExec σ m (.compound items) t .oom
   | forDecl {σ m d c st b t r} :
       LExec σ m (.compound [.decl 0 d, .stmt 0 (.for none c st b)]) t r →
@@ -977,13 +1305,14 @@ inductive LExec : PEnv → Mem → Ast.Stmt → Option Tgt → LRes → Prop
       LExec σ m (.case e b) (some t) r
   | defaultHit {σ m b r} : LRun σ m b none r → LExec σ m (.default b) (some .dflt) r
   | defaultL {σ m b t r} : t ≠ .dflt → LRun σ m b (some t) r → LExec σ m (.default b) (some t) r
-  | blockL {σ m items t m1 ps r} : lalloc dm σ.tags m (blockTys dm σ.tags σ.stags items) = some (m1, ps) →
-      LItemsRun σ ps m1 items (some t) r → LExec σ m (.compound items) (some t) (lkill ps r)
+  | blockL {σ m items t m1 ps r} :
+      lalloc dm (tagsI dm σ.enter items).tags m (blockTys dm σ.enter items) = some (m1, ps) →
+      LItemsRun σ.enter ps m1 items (some t) r → LExec σ m (.compound items) (some t) (lkill ps r)
   | ifThenL {σ m c b t r} : hasL dm t b = true → LRun σ m b (some t) r →
       LExec σ m (.ifThen c b) (some t) r
   | ifElseL1 {σ m c a b t r} : hasL dm t a = true → LRun σ m a (some t) r →
       LExec σ m (.ifElse c a b) (some t) r
-  | ifElseL2 {σ m c a b t r} : hasL dm t a = false → LRun σ m b (some t) r →
+  | ifElseL2 {σ m c a b t r} : hasL dm t a = false → LRun (tagsS dm σ a) m b (some t) r →
       LExec σ m (.ifElse c a b) (some t) r
   | whileLBrk {σ m c b t m'} : LRun σ m b (some t) (.ok .brk m') →
       LExec σ m (.while c b) (some t) (.ok .normal m')
@@ -995,12 +1324,12 @@ inductive LExec : PEnv → Mem → Ast.Stmt → Option Tgt → LRes → Prop
       LExec σ m (.doWhile b c) (some t) (.ok .normal m')
   | doLErr {σ m b c t r} : LRun σ m b (some t) r → r.failed = true →
       LExec σ m (.doWhile b c) (some t) r
-  | doLF {σ m b c t o m' m1} : LRun σ m b (some t) (.ok o m') → o ≠ .brk → pcval dm σ m' c = .ok (0, m1) →
+  | doLF {σ m b c t o m' m1} : LRun σ m b (some t) (.ok o m') → o ≠ .brk → pcval dm (tagsS dm σ b) m' c = .ok (0, m1) →
       LExec σ m (.doWhile b c) (some t) (.ok .normal m1)
   | doLCondErr {σ m b c t o m' x} : LRun σ m b (some t) (.ok o m') → o ≠ .brk →
-      pcval dm σ m' c = .error x → LExec σ m (.doWhile b c) (some t) (lofErr x)
+      pcval dm (tagsS dm σ b) m' c = .error x → LExec σ m (.doWhile b c) (some t) (lofErr x)
   | doLNext {σ m b c t o m' x m1 r} : LRun σ m b (some t) (.ok o m') → o ≠ .brk →
-      pcval dm σ m' c = .ok (x, m1) → x ≠ 0 → LExec σ m1 (.doWhile b c) none r →
+      pcval dm (tagsS dm σ b) m' c = .ok (x, m1) → x ≠ 0 → LExec σ m1 (.doWhile b c) none r →
       LExec σ m (.doWhile b c) (some t) r
   | forInitL {σ m i c st b t r} : LExec σ m (.for none c st b) (some t) r →
       LExec σ m (.for (some i) c st b) (some t) r
@@ -1035,15 +1364,16 @@ object for the items after it (§6.2.1p4, p7), and, where it is reached,
 makes it indeterminate or initializes it (§6.2.4p6). -/
 inductive LItems : PEnv → List Pointer → Mem → List Ast.BlockItem → Option Tgt → LRes → Prop
   | nil {σ m} : LItems σ [] m [] none (.ok .normal m)
-  | next {σ ps m l s rest m' r} : LRun σ m s none (.ok .normal m') → LItemsRun σ ps m' rest none r →
+  | next {σ ps m l s rest m' r} : LRun σ m s none (.ok .normal m') →
+      LItemsRun (tagsS dm σ s) ps m' rest none r →
       LItems σ ps m (.stmt l s :: rest) none r
   | stop {σ ps m l s rest r} : LRun σ m s none r → (∀ m', r ≠ .ok .normal m') →
       LItems σ ps m (.stmt l s :: rest) none r
   | nextL {σ ps m l s rest t m' r} : hasL dm t s = true → LRun σ m s (some t) (.ok .normal m') →
-      LItemsRun σ ps m' rest none r → LItems σ ps m (.stmt l s :: rest) (some t) r
+      LItemsRun (tagsS dm σ s) ps m' rest none r → LItems σ ps m (.stmt l s :: rest) (some t) r
   | stopL {σ ps m l s rest t r} : hasL dm t s = true → LRun σ m s (some t) r →
       (∀ m', r ≠ .ok .normal m') → LItems σ ps m (.stmt l s :: rest) (some t) r
-  | skipL {σ ps m l s rest t r} : hasL dm t s = false → LItemsRun σ ps m rest (some t) r →
+  | skipL {σ ps m l s rest t r} : hasL dm t s = false → LItemsRun (tagsS dm σ s) ps m rest (some t) r →
       LItems σ ps m (.stmt l s :: rest) (some t) r
   | decl {σ p ps m l d rest x t c m1 r} : ldecl dm σ.stags d = some (x, t, c, none) →
       lundef dm σ.tags m p t = .ok m1 → LItemsRun (σ.bind x (.obj t c p)) ps m1 rest none r →
@@ -1060,6 +1390,13 @@ inductive LItems : PEnv → List Pointer → Mem → List Ast.BlockItem → Opti
   | declL {σ p ps m l d rest x t c i tg r} : ldecl dm σ.stags d = some (x, t, c, i) →
       LItemsRun (σ.bind x (.obj (ldim dm σ.tags t i) c p)) ps m rest (some tg) r →
       LItems σ (p :: ps) m (.decl l d :: rest) (some tg) r
+  | fwd {σ ps m l u x rest tg r} :
+      LItemsRun (σ.fwdTag (if u then .union else .struct) x) ps m rest tg r →
+      LItems σ ps m (.decl l (.decl [.suRef u x] []) :: rest) tg r
+  | tagDef {σ ps m l u x members ds rest tg σ1 r} :
+      σ.defBlock dm (if u then .union else .struct) x members = some σ1 →
+      LItems σ1 ps m (.decl l (.decl [.suRef u x] ds) :: rest) tg r →
+      LItems σ ps m (.decl l (.decl [.su u (some x) members] ds) :: rest) tg r
 
 /-- `LRun` for block items. -/
 inductive LItemsRun : PEnv → List Pointer → Mem → List Ast.BlockItem → Option Tgt → LRes → Prop

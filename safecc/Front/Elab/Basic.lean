@@ -95,6 +95,13 @@ structure BitField where
 elaborator names it `.bfN`, which no member of the source is called. -/
 def isRunMember (f : String) : Bool := f.startsWith ".bf"
 
+/-- The core tag of the structure or union type that is the `n`-th
+declared in block scope, in prototype scope or without a tag (§6.2.1p4,
+§6.7.2.3p5–p7: each such declaration declares a new type), whose tag in
+the source is `x` (`.anon` for none). A tag of the source has no `.`
+(§6.4.2.1p1), so no type declared at file scope has it. -/
+def blockTag (x : String) (n : Nat) : String := x ++ ".b" ++ toString n
+
 /-- A function as a translation unit declares it, and whether the unit
 defines it. -/
 structure FunSig where
@@ -146,6 +153,10 @@ structure St where
   after the last one that was given. -/
   tagNext : List (String × Nat) := []
   nameNext : List (String × Nat) := []
+  /-- How many structure and union types have been declared in block
+  scope, in prototype scope or without a tag (`newBlockTag`): the number
+  that makes the core tag of the next one unique (`blockTag`). -/
+  tagCount : Nat := 0
   /-- The number of the translation unit being elaborated, and whether
   the program has more than one. -/
   unit : Nat := 0

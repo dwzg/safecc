@@ -651,22 +651,24 @@ theorem PAgrees.push {s s' : Elab.St} (h : PAgrees dm σ s ctx env)
     (hi : s'.ids = [] :: s.ids) (hd : s'.dm = s.dm) (hg : s'.guard = s.guard)
     (ht : s'.tenv = s.tenv) (hf : s'.flex = s.flex) (hq : s'.memberQuals = s.memberQuals)
     (hr : s'.ret = s.ret) (hu : s'.used = s.used)
-    (hgl : ∀ c, s'.isGlobalName c = s.isGlobalName c) (htg : s'.tags = [] :: s.tags) :
+    (hgl : ∀ c, s'.isGlobalName c = s.isGlobalName c) (htg : s'.tags = [] :: s.tags)
+    (hcn : s'.tagCount = s.tagCount) (hco : s'.composites = s.composites) :
     PAgrees dm σ s' ctx env :=
   have key : ∀ x, ([] :: s.ids).findSome? (·.lookup x) = s.ids.findSome? (·.lookup x) :=
     fun _ => rfl
-  ⟨hd.trans h.dm, hg.trans h.guard, fun x t c p hx hot => by
-    rw [hi, key]; exact h.obj x t c p hx hot, fun x v hx => by rw [hi, key]; exact h.enum x v hx,
+  ⟨hd.trans h.dm, hg.trans h.guard, fun x t c p hx => by
+    rw [hi, key]; exact h.obj x t c p hx, fun x v hx => by rw [hi, key]; exact h.enum x v hx,
     ht.trans h.tenv, h.ctenv, h.pos, h.noRun,
     fun k tag => by rw [hf]; exact h.noFlex k tag,
     fun k tag f => by rw [hq]; exact h.quals k tag f, hr.trans h.ret,
-    fun x t c p hx hot => by
-      obtain ⟨core, q, st, h1, h2⟩ := h.taken x t c p hx hot
+    fun x t c p hx => by
+      obtain ⟨core, q, st, h1, h2⟩ := h.taken x t c p hx
       exact ⟨core, q, st, by rw [hi, key]; exact h1, by rw [hu, hgl]; exact h2⟩,
     by rw [hi]; exact List.cons_ne_nil _ _, fun tg k c h' => by
       rw [htg]; exact h.stag tg k c h', by rw [hd]; exact h.lay,
     fun x g r ps hx => by rw [hi, key, hd]; exact h.fn x g r ps hx,
-    h.fnps⟩
+    h.fnps, hcn.trans h.cnt, by rw [hco, hd]; exact h.comps, by rw [hco]; exact h.impl,
+    by rw [hd]; exact h.complete, h.qdef⟩
 
 theorem inBlockP_ok {p : E (List Stmt)} {Q : List Stmt → Prop} {s s' : Elab.St} {cs : Stmt}
     (ha : PAgrees dm σ s ctx env)
@@ -685,7 +687,7 @@ theorem inBlockP_ok {p : E (List Stmt)} {Q : List Stmt → Prop} {s s' : Elab.St
   obtain ⟨css, s2⟩ := v
   cases hr
   obtain ⟨⟨i2, d2, b2, g2, t2, f2, q2, w2, r2, u2, l2, tg2, pg2⟩, hq⟩ :=
-    hp _ css s2 (by exact ha.push rfl rfl rfl rfl rfl rfl rfl rfl (fun _ => rfl) rfl) heq
+    hp _ css s2 (by exact ha.push rfl rfl rfl rfl rfl rfl rfl rfl (fun _ => rfl) rfl rfl rfl) heq
   simp only at i2 d2 b2 g2 t2 f2 q2 w2 r2 tg2 h
   rw [b2] at h
   simp only [List.head?_cons, StateT.pure, Except.pure, pure] at h

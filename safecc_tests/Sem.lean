@@ -697,7 +697,7 @@ theorem lruni {σ : PEnv} {ps : List Pointer} {m : Mem} {items : List Ast.BlockI
 
 /-- A block that declares no objects. -/
 theorem lblk {m : Mem} {items : List Ast.BlockItem} {t : Option Tgt} {r : LRes}
-    (hb : blockTys dm σp.tags σp.stags items = []) (h : LItemsRun dm σp [] m items t r) :
+    (hb : blockTys dm σp.enter items = []) (h : LItemsRun dm σp.enter [] m items t r) :
     LExec dm σp m (.compound items) t r := by
   cases t with
   | none => have := LExec.block (dm := dm) (by rw [hb]; rfl) h; rwa [lkill_nil] at this
@@ -958,10 +958,11 @@ example : ∃ m', LRun dm σp sm.1 (.forDecl (dcli [.prim "int"] [] "i" (c 0)) n
 and blocks that declare objects. -/
 example (n : Nat) (st : Ast.Stmt) (s s' : Elab.St) (ctx : Ctx Stmt) (env : C.Env) (cs : Stmt)
     (ha : PAgrees dm σp s ctx env) (hc : ctx.dm = dm) (hok : lstmtOk dm σp st = true)
+    (htx : TExt (Sem.tagsS dm σp st).tags ctx.tenv)
     (he : Elab.elabStmt n st s = .ok (cs, s')) (m : Mem) (r : LRes) (hm : Small dm ctx m)
     (hr : LRun dm σp m st none r) (hf : r.bad = false) :
     ∃ f, Interp.execStmt ctx env f cs none m = lcoreOut r :=
-  (elab_lstmt psane_lp64 hc hok ha he hm hr hf).2
+  (elab_lstmtT psane_lp64 hc hok ha htx he hm hr hf).2
 
 /-! ## Translation units of function definitions (`lunit`) -/
 
@@ -1624,10 +1625,10 @@ example : ∃ m', LRun dm σp sm.1 (.compound [.decl 1 (.decl [.prim "char"]
 
 -- the sizes: 3 for `{1, 2, 3}`, 5 for `{[4] = 1}`, 3 for `"ab"`, and 3
 -- rows of two for `{{1, 2}, {3, 4}, {5}}`, 2 for `{1, 2, 3}` (§6.7.9p20)
-example : blockTys dm σp.tags σp.stags [.decl 1 (.decl [.prim "int"]
+example : blockTys dm σp [.decl 1 (.decl [.prim "int"]
     [⟨.mk [] (.array (.ident "a") [] none), some (lst [it (.expr (c 1)), it (.expr (c 2)),
       it (.expr (c 3))])⟩])] = [.array (.int .int) 3] := by decide
-example : blockTys dm σp.tags σp.stags [.decl 1 (.decl [.prim "char"]
+example : blockTys dm σp [.decl 1 (.decl [.prim "char"]
     [⟨.mk [] (.array (.ident "s") [] none), some (.expr (str .char [97, 98]))⟩])] =
     [.array (.int .char) 3] := by decide
 
@@ -2154,5 +2155,90 @@ example (n : Nat) (e : Ast.Expr) (s s' : Elab.St) (hd : s.dm = dm) {w : Int} {p 
 -- function of another type is not of the fragment (§6.7p4)
 #guard lunitOf "int g(int [0]); int main(void) { return 0; } int g(int *p) { return 0; }" == none
 #guard lunitOf "int g(int []); int main(void) { return 0; } int g(long *p) { return 0; }" == none
+
+/-! ## Structure and union types declared in blocks (§6.2.1p4, §6.7.2.3) -/
+
+-- `elab_lstmt` applies to the statements whose blocks declare no tag
+#guard noTagDecl sw && noTagDecl gt
+#guard !noTagDecl (.compound [.decl 1 (.decl [.suRef false "P"] [])])
+example (n : Nat) (st : Ast.Stmt) (s s' : Elab.St) (ctx : Ctx Stmt) (env : C.Env) (cs : Stmt)
+    (ha : PAgrees dm σp s ctx env) (hc : ctx.dm = dm) (hok : lstmtOk dm σp st = true)
+    (hnt : noTagDecl st = true)
+    (he : Elab.elabStmt n st s = .ok (cs, s')) (m : Mem) (r : LRes) (hm : Small dm ctx m)
+    (hr : LRun dm σp m st none r) (hf : r.bad = false) :
+    ∃ f, Interp.execStmt ctx env f cs none m = lcoreOut r :=
+  (elab_lstmt psane_lp64 hc hok ha hnt he hm hr hf).2
+
+-- a member declaration of the fragment declares one member (`lmember`)
+#guard lunitOf "struct P { int x, y; }; int main(void) { return 0; }" == none
+
+/-- The types of the core program the elaborator gives for a source
+text, by their tags. -/
+def coreTagsOf (src : String) : Option (List String) :=
+  match Id.run (safecc.Front.parseFile Target.rv64 (fun _ => (none : Option String)) "main.c"
+      (src ++ "\n")) with
+  | .ok tu => match Elab.elabUnit Target.rv64.dataModel tu with
+    | .ok (p, _) => some (p.composites.map (·.tag))
+    | .error _ => none
+  | .error _ => none
+
+/-- A structure type defined in a function body, and an object of it. -/
+def blkP : String := "int f(void) { struct P { int x; int y; } p = {1, 2}; return p.y; }
+int main(void) { return f(); }"
+#guard lunitOf blkP == some ["f", "main"]
+#guard coreRun blkP == some 2
+-- its core tag has a `.`, which no identifier has (§6.4.2.1p1)
+#guard coreTagsOf blkP == some ["P.b0"]
+-- §6.2.1p4: a tag declared in a block hides the tag of the enclosing
+-- scope until the end of the block
+def shadowP : String := "struct P { int a; };
+int main(void) { struct P q = {5}; int r = 0;
+  { struct P { int x; int y; } p = {1, 2}; r = p.y; }
+  { struct P z = {3}; r = r + z.a; }
+  return r + q.a; }"
+#guard lunitOf shadowP == some ["main"]
+#guard coreRun shadowP == some 10
+#guard coreTagsOf shadowP == some ["P", "P.b0"]
+-- the tag is not in scope after the block (§6.2.1p4)
+#guard lunitOf "int main(void) { { struct P { int x; } p = {1}; } struct P q; return 0; }" == none
+-- the tag of a block is not in scope at file scope after the function
+#guard lunitOf "int f(void) { struct P { int x; } p = {1}; return p.x; }
+struct P g; int main(void) { return 0; }" == none
+-- the same tag in two functions names two types
+def twoF : String := "int f(void) { struct P { int x; } p = {1}; return p.x; }
+int g(void) { struct P { int x; int y; } p = {2, 3}; return p.y; }
+int main(void) { return f() + g(); }"
+#guard lunitOf twoF == some ["f", "g", "main"]
+#guard coreRun twoF == some 4
+#guard coreTagsOf twoF == some ["P.b0", "P.b1"]
+-- a file-scope definition after a function that defines a type in a block
+#guard coreRun "int f(void) { struct P { int x; } p = {4}; return p.x; }
+struct P { int a; int b; }; int main(void) { struct P q = {1, 2}; return f() + q.b; }" == some 6
+-- a definition in a loop body: one type, not one for each iteration
+-- (§6.8.5p5, §6.2.4p6)
+def loopP : String := "int main(void) { int i = 0; int r = 0;
+  while (i < 3) { struct P { int x; } p = {i}; r = r + p.x; i = i + 1; }
+  return r; }"
+#guard lunitOf loopP == some ["main"]
+#guard coreRun loopP == some 3
+#guard coreTagsOf loopP == some ["P.b0"]
+-- the controlling expression of `do` is after its body
+#guard coreRun "int main(void) { int r = 0; do { struct P { int x; } p = {4}; r = p.x; } while (0);
+  return r; }" == some 4
+-- §6.7.2.3p7: `struct P;` declares a new incomplete type in the block,
+-- hiding the outer `struct P`; its definition in the block completes it
+def fwdP : String := "struct P { int a; };
+int main(void) { struct P q = {5}; { struct P; struct P { int x; int y; } p = {1, 2}; q.a = q.a + p.y; }
+  return q.a; }"
+#guard lunitOf fwdP == some ["main"]
+#guard coreRun fwdP == some 7
+-- a tag defined twice in the same block (§6.7.2.3p1)
+#guard lunitOf "int main(void) { struct P { int x; } p = {1}; struct P { int y; } q = {2};
+  return 0; }" == none
+#guard coreRun "int main(void) { struct P { int x; } p = {1}; struct P { int y; } q = {2};
+  return 0; }" == none
+-- a `for` declaration of an object of a structure type defined in the body
+#guard coreRun "int main(void) { int r = 0; for (int i = 0; i < 2; i = i + 1) { union U { int x; } u = {i};
+  r = r + u.x + 1; } return r; }" == some 3
 
 end SemTests
