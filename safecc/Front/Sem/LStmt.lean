@@ -94,12 +94,19 @@ def LRes.bad : LRes → Bool
 
 variable (dm : DataModel) (σ : PEnv)
 
-/-- The value of the constant expression of a `case` label of the
-fragment: an integer or character constant of its type (§6.4.4.1p5,
-§6.4.4.4p10). -/
-def caseVal : Ast.Expr → Option Int
-  | .const (.int v k) | .const (.char v k) => if dm.inRange k v then some v else none
-  | _ => none
+/-- No identifier in scope and no tag: where the integer constant
+expressions of the fragment are taken, which have no enumeration
+constant, as no declaration of the fragment declares one (§6.4.4.3,
+§6.7.2.2). -/
+def PEnv.noIds : PEnv := { ids := fun _ => none }
+
+/-- The value of an integer constant expression of the fragment (§6.6p6,
+`iceVal`): integer and character constants (§6.4.4.1p5, §6.4.4.4p10),
+the operators of the fragment on them and casts of them to integer
+types. It is the constant of a `case` label (§6.8.4.2p3), an array
+designator (§6.7.9p6) and, but for an integer constant, which needs no
+evaluation, the size of an array (§6.7.6.2p1, `lsize`). -/
+def caseVal (e : Ast.Expr) : Option Int := (iceVal dm PEnv.noIds e).map (·.2)
 
 /-- Whether `case e:` is the label `t`: its constant, converted to the
 promoted type of the controlling expression, is the value (§6.8.4.2p5). -/
@@ -230,23 +237,40 @@ def listExprs : List Ast.InitItem → Option (List Ast.Expr)
 
 /-- The identifier a direct declarator of the fragment declares, and its
 type, from the type `t` its pointer declarators give: array declarators
-whose size is an integer constant greater than zero, without
-qualifiers, from the outside in (§6.7.6.2p1, p3, §6.7.6p3). The array
+whose size `sz` takes, an integer constant expression (§6.6p6), is
+greater than zero, without qualifiers, from the outside in (§6.7.6.2p1,
+p3, §6.7.6p3). The array
 declarator of the identifier itself may have no size: its type is then
 an array of unknown size, `.array t 0`, an incomplete type (§6.7.6.2p4),
 which an initializer completes (`ldim`, §6.7.9p22). The element type of
 an array is complete (§6.7.6.2p1): no other array declarator may lack
 the size. -/
-def ldirect : CType → Ast.DirectDecl → Option (String × CType)
+def ldirect (sz : Ast.Expr → Option Int) : CType → Ast.DirectDecl → Option (String × CType)
   | t, .ident x => some (x, t)
   | t, .array (.ident x) [] none => some (x, .array t 0)
-  | t, .array d [] (some (.const (.int v _))) => if 0 < v then ldirect (.array t v) d else none
+  | t, .array d [] (some e) =>
+    match sz e with
+    | some v => if 0 < v then ldirect sz (.array t v.toNat) d else none
+    | none => none
   | _, _ => none
+
+/-- The size of an array declarator that is an integer constant
+(§6.4.4.1, §6.7.6.2p1), the sizes of the members of a structure or a
+union of the fragment (`lmember`). -/
+def litSize : Ast.Expr → Option Int
+  | .const (.int v _) => some v
+  | _ => none
+
+/-- The size of an array declarator of a declaration of the fragment
+(§6.7.6.2p1): an integer constant (`litSize`), or the value of an
+integer constant expression (§6.6p6, `caseVal`). -/
+def lsize (e : Ast.Expr) : Option Int := (litSize e).or (caseVal dm e)
 
 /-- A declaration of the fragment (§6.7): declaration specifiers that
 name a type (`lbaseP`, with the tags in scope `st`), and one declarator, an identifier with
 pointer declarators whose qualifiers are `const` and array declarators
-(`ldirect`). Its identifier, type,
+(`ldirect`), whose sizes are integer constant expressions (`lsize`).
+Its identifier, type,
 whether it is `const`-qualified, and its initializer, without the braces
 the initializer of a scalar may be enclosed in (§6.7.9p11, `unbrace`). -/
 def ldecl (st : String → Option (CompositeKind × String)) :
@@ -256,7 +280,7 @@ def ldecl (st : String → Option (CompositeKind × String)) :
     | some tc0 =>
       if ptrs.all (·.all (· == "const")) then
         let tc := ptrDecl tc0 ptrs
-        (ldirect tc.1 dd).map fun (x, t) => (x, t, tc.2, init.map (unbraceAt t))
+        (ldirect (lsize dm) tc.1 dd).map fun (x, t) => (x, t, tc.2, init.map (unbraceAt t))
       else none
     | none => none
   | _ => none
@@ -773,7 +797,7 @@ def blockTys (E : TypeEnv) (st : String → Option (CompositeKind × String)) :
     List Ast.BlockItem → List CType
   | [] => []
   | .decl _ d :: rest =>
-    match ldecl st d with
+    match ldecl dm st d with
     | some (_, t, _, i) => ldim dm E t i :: blockTys E st rest
     | none => blockTys E st rest
   | .stmt .. :: rest => blockTys E st rest
@@ -805,7 +829,7 @@ def lstmtOk (σ : PEnv) : Ast.Stmt → Bool
   | .compound items => litemsOk σ items
   | .forDecl d c st b =>
     -- `litemsOk σ (forBlock d c st b)` (`lstmtOk_forDecl`)
-    match ldecl σ.stags d with
+    match ldecl dm σ.stags d with
     | some (x, t, k, none) =>
       ldeclOk dm σ x t && (c.all (pcondOk dm (σ.bind x (.obj t k default))) &&
         st.all (peffOk dm (σ.bind x (.obj t k default))) &&
@@ -831,7 +855,7 @@ def litemsOk (σ : PEnv) : List Ast.BlockItem → Bool
   | [] => true
   | .stmt _ s :: rest => lstmtOk σ s && litemsOk σ rest
   | .decl _ d :: rest =>
-    match ldecl σ.stags d with
+    match ldecl dm σ.stags d with
     | some (x, t, c, none) => ldeclOk dm σ x t && litemsOk (σ.bind x (.obj t c default)) rest
     | some (x, t, c, some i) =>
       ldeclOk dm σ x (ldim dm σ.tags t (some i)) &&
@@ -1021,19 +1045,19 @@ inductive LItems : PEnv → List Pointer → Mem → List Ast.BlockItem → Opti
       (∀ m', r ≠ .ok .normal m') → LItems σ ps m (.stmt l s :: rest) (some t) r
   | skipL {σ ps m l s rest t r} : hasL dm t s = false → LItemsRun σ ps m rest (some t) r →
       LItems σ ps m (.stmt l s :: rest) (some t) r
-  | decl {σ p ps m l d rest x t c m1 r} : ldecl σ.stags d = some (x, t, c, none) →
+  | decl {σ p ps m l d rest x t c m1 r} : ldecl dm σ.stags d = some (x, t, c, none) →
       lundef dm σ.tags m p t = .ok m1 → LItemsRun (σ.bind x (.obj t c p)) ps m1 rest none r →
       LItems σ (p :: ps) m (.decl l d :: rest) none r
-  | declErr {σ p ps m l d rest x t c u} : ldecl σ.stags d = some (x, t, c, none) →
+  | declErr {σ p ps m l d rest x t c u} : ldecl dm σ.stags d = some (x, t, c, none) →
       lundef dm σ.tags m p t = .error u → LItems σ (p :: ps) m (.decl l d :: rest) none (.ub u)
-  | declI {σ p ps m l d rest x t c i m1 r} : ldecl σ.stags d = some (x, t, c, some i) →
+  | declI {σ p ps m l d rest x t c i m1 r} : ldecl dm σ.stags d = some (x, t, c, some i) →
       linitI dm (σ.bind x (.obj t c p)) m (ldim dm σ.tags t (some i)) p i = .ok m1 →
       LItemsRun (σ.bind x (.obj (ldim dm σ.tags t (some i)) c p)) ps m1 rest none r →
       LItems σ (p :: ps) m (.decl l d :: rest) none r
-  | declIErr {σ p ps m l d rest x t c i u} : ldecl σ.stags d = some (x, t, c, some i) →
+  | declIErr {σ p ps m l d rest x t c i u} : ldecl dm σ.stags d = some (x, t, c, some i) →
       linitI dm (σ.bind x (.obj t c p)) m (ldim dm σ.tags t (some i)) p i = .error u →
       LItems σ (p :: ps) m (.decl l d :: rest) none (lofErr u)
-  | declL {σ p ps m l d rest x t c i tg r} : ldecl σ.stags d = some (x, t, c, i) →
+  | declL {σ p ps m l d rest x t c i tg r} : ldecl dm σ.stags d = some (x, t, c, i) →
       LItemsRun (σ.bind x (.obj (ldim dm σ.tags t i) c p)) ps m rest (some tg) r →
       LItems σ (p :: ps) m (.decl l d :: rest) (some tg) r
 

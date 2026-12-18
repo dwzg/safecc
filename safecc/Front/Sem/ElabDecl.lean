@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Sem.LStmt
 import safecc.Front.Sem.ElabPStmt
+import safecc.Front.Sem.ElabConst
 
 /-!
 # The elaborator on declarations
@@ -22,47 +23,16 @@ namespace safecc.Front.Sem
 
 open safecc.C safecc.Front.Elab
 
-/-- The size of an array declarator of the fragment, an integer constant
-(§6.6p6). -/
-theorem elabICE_lit {n : Nat} {v : Nat} {k : IntKind} {w : String} {s s' : Elab.St}
-    {r : IntKind × Int} (h : elabICE n (.const (.int v k)) w s = .ok (r, s')) :
-    s' = s ∧ r = (k, (v : Int)) := by
-  cases n with
-  | zero => rw [elabICE] at h; exact absurd h err_ok
-  | succ n =>
-  rw [elabICE] at h
-  simp only [bind, StateT.bind, Except.bind] at h
-  cases n with
-  | zero =>
-    rw [elabExpr] at h; simp [err, throw, throwThe, MonadExceptOf.throw, bind, StateT.bind,
-      get, getThe, MonadStateOf.get, StateT.get, Except.bind, StateT.lift, pure, Except.pure] at h
-  | succ n =>
-  rw [elabExpr] at h
-  simp only [bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
-    Except.pure, Except.bind, StateT.pure] at h
-  rw [rval_plain rfl rfl] at h
-  simp only at h
-  rcases hc : Elab.cval (.intConst k ↑v) s with _ | ⟨cv, s2⟩ <;> rw [hc] at h
-  · cases h
-  simp only [Elab.cval, get, getThe, MonadStateOf.get, StateT.get, bind, StateT.bind,
-    pure, StateT.pure, Except.pure, Except.bind, Except.ok.injEq, Prod.mk.injEq] at hc
-  obtain ⟨rfl, rfl⟩ := hc
-  dsimp only at h
-  simp only [Elab.constVal] at h
-  by_cases hin : s.dm.inRange k ↑v
-  · simp only [hin, decide_true, ↓reduceIte, StateT.pure, pure, Except.pure, Except.ok.injEq,
-      Prod.mk.injEq] at h
-    exact ⟨h.2.symm, h.1.symm⟩
-  · simp only [hin, decide_false, Bool.false_eq_true, ↓reduceIte] at h
-    exact absurd h err_ok
+variable {sz : Ast.Expr → Option Int}
 
-/-- An array declarator of the fragment: with an integer constant as its
-size, or without a size for the identifier itself (§6.7.6.2p4). -/
+/-- An array declarator of the fragment: with a size, which `sz` gives,
+greater than zero, or without a size for the identifier itself
+(§6.7.6.2p1, p4). -/
 theorem ldirect_array {t t' : CType} {d : Ast.DirectDecl} {qs : List String}
-    {sz : Option Ast.Expr} {x : String} (h : ldirect t (.array d qs sz) = some (x, t')) :
-    (∃ v k, qs = [] ∧ sz = some (.const (.int v k)) ∧ 0 < v ∧
-      ldirect (.array t v) d = some (x, t')) ∨
-    (qs = [] ∧ sz = none ∧ d = .ident x ∧ t' = .array t 0) := by
+    {so : Option Ast.Expr} {x : String} (h : ldirect sz t (.array d qs so) = some (x, t')) :
+    (∃ e v, qs = [] ∧ so = some e ∧ sz e = some v ∧ 0 < v ∧
+      ldirect sz (.array t v.toNat) d = some (x, t')) ∨
+    (qs = [] ∧ so = none ∧ d = .ident x ∧ t' = .array t 0) := by
   unfold ldirect at h
   split at h
   · rename_i heq; cases heq
@@ -76,16 +46,19 @@ theorem ldirect_array {t t' : CType} {d : Ast.DirectDecl} {qs : List String}
     simp only [Ast.DirectDecl.array.injEq] at heq
     obtain ⟨rfl, rfl, rfl⟩ := heq
     split at h
-    · exact .inl ⟨_, _, rfl, rfl, by assumption, h⟩
+    · split at h
+      · exact .inl ⟨_, _, rfl, rfl, by assumption, by assumption, h⟩
+      · cases h
     · cases h
   · cases h
 
 /-- The elaborator gives the type of `ldirect` to a direct declarator of
 the fragment (§6.7.6.2p3). -/
-theorem elabDirect_ldirect : ∀ (dd : Ast.DirectDecl) (n : Nat) (q : QType) {s s' : Elab.St}
-    {di : DeclInfo} {x : String} {t : CType}, ldirect q.ty dd = some (x, t) →
+theorem elabDirect_ldirect {s : Elab.St} (hsz : SizeOk sz s) :
+    ∀ (dd : Ast.DirectDecl) (n : Nat) (q : QType) {s' : Elab.St}
+    {di : DeclInfo} {x : String} {t : CType}, ldirect sz q.ty dd = some (x, t) →
     elabDirect n q dd s = .ok (di, s') → s' = s ∧ di = { name := some x, ty := { q with ty := t } }
-  | .ident y, n, q, s, s', di, x, t, hd, h => by
+  | .ident y, n, q, s', di, x, t, hd, h => by
     simp only [ldirect, Option.some.injEq, Prod.mk.injEq] at hd
     obtain ⟨rfl, rfl⟩ := hd
     cases n with
@@ -94,8 +67,8 @@ theorem elabDirect_ldirect : ∀ (dd : Ast.DirectDecl) (n : Nat) (q : QType) {s 
       rw [elabDirect] at h
       simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
       exact ⟨h.2.symm, h.1.symm⟩
-  | .array d qs sz, n, q, s, s', di, x, t, hd, h => by
-    rcases ldirect_array hd with ⟨v, k0, rfl, rfl, hv, hd⟩ | ⟨rfl, rfl, rfl, rfl⟩
+  | .array d qs so, n, q, s', di, x, t, hd, h => by
+    rcases ldirect_array hd with ⟨e, v, rfl, rfl, hsv, hv, hd⟩ | ⟨rfl, rfl, rfl, rfl⟩
     rotate_left
     · cases n with
       | zero => rw [elabDirect] at h; exact absurd h err_ok
@@ -134,23 +107,25 @@ theorem elabDirect_ldirect : ∀ (dd : Ast.DirectDecl) (n : Nat) (q : QType) {s 
       · exact absurd h err_bind_ok
       obtain ⟨⟨len, s2⟩, h1, h⟩ := bind_ok.1 h
       simp only [StateT.bind] at h1
-      obtain ⟨⟨r, s3⟩, h3, h1⟩ := bind_ok.1 h1
-      obtain ⟨rfl, rfl⟩ := elabICE_lit h3
-      have hv' : ¬ ((v : Int) ≤ 0) := by omega
-      simp only [hv', ↓reduceIte, StateT.pure, pure, Except.pure, Int.toNat_natCast,
-        Except.ok.injEq, Prod.mk.injEq] at h1
-      obtain ⟨rfl, rfl⟩ := h1
-      obtain ⟨rfl, rfl⟩ := elabDirect_ldirect d n _ hd h
+      obtain ⟨⟨⟨k1, r2⟩, s3⟩, h3, h4⟩ := bind_ok.1 h1
+      obtain ⟨rfl, hr⟩ := hsz e v _ _ _ _ hsv h3
+      simp only at hr
+      subst hr
+      have hv' : ¬ (r2 ≤ 0) := by omega
+      simp only [hv', ↓reduceIte, StateT.pure, pure, Except.pure,
+        Except.ok.injEq, Prod.mk.injEq] at h4
+      obtain ⟨rfl, rfl⟩ := h4
+      obtain ⟨rfl, rfl⟩ := elabDirect_ldirect hsz d n _ hd h
       exact ⟨rfl, rfl⟩
-  | .none, _, _, _, _, _, _, _, hd, _ | .paren _, _, _, _, _, _, _, _, hd, _
-  | .func .., _, _, _, _, _, _, _, hd, _ => by
+  | .none, _, _, _, _, _, _, hd, _ | .paren _, _, _, _, _, _, _, hd, _
+  | .func .., _, _, _, _, _, _, hd, _ => by
     simp [ldirect] at hd
 /-- The elaborator gives the type of `ldirect` to a declarator of the
 fragment (§6.7.6.1p1, §6.7.6.2p3). -/
 theorem elabDeclarator_ldirect {n : Nat} {base : QType} {ptrs : List (List String)}
     {dd : Ast.DirectDecl} {x : String} {t : CType} {s s' : Elab.St} {di : DeclInfo}
-    (hq : ptrs.all (·.all (· == "const")) = true)
-    (hd : ldirect (ptrs.foldl ptrQ base).ty dd = some (x, t))
+    (hsz : SizeOk sz s) (hq : ptrs.all (·.all (· == "const")) = true)
+    (hd : ldirect sz (ptrs.foldl ptrQ base).ty dd = some (x, t))
     (h : elabDeclarator n base (.mk ptrs dd) s = .ok (di, s')) :
     s' = s ∧ di = { name := some x, ty := { ptrs.foldl ptrQ base with ty := t } } := by
   cases n with
@@ -159,7 +134,7 @@ theorem elabDeclarator_ldirect {n : Nat} {base : QType} {ptrs : List (List Strin
   rw [elabDeclarator] at h
   simp only [bind, StateT.bind, Except.bind] at h
   rw [forIn_yield _ _ ptrQ] at h
-  · exact elabDirect_ldirect dd n _ hd h
+  · exact elabDirect_ldirect hsz dd n _ hd h
   · intro q hq' b s
     have hc : q.all (· == "const") = true := List.all_eq_true.1 hq q hq'
     have ha : q.contains "_Atomic" = false := allConst_contains hc (by decide)
@@ -176,20 +151,20 @@ def plainTy : CType → Bool
 /-- The type a declarator of the fragment gives, from a type of
 `plainTy`: one of `plainTy`, or an array of unknown size of one. -/
 theorem ldirect_plain' : ∀ {t t' : CType} (dd : Ast.DirectDecl) {x : String},
-    plainTy t = true → ldirect t dd = some (x, t') →
+    plainTy t = true → ldirect sz t dd = some (x, t') →
       plainTy t' = true ∨ ∃ e, t' = .array e 0 ∧ plainTy e = true
   | _, _, .ident _, _, ht, h => by
     simp only [ldirect, Option.some.injEq, Prod.mk.injEq] at h
     rw [← h.2]; exact .inl ht
   | _, _, .array d _ _, _, ht, h => by
-    rcases ldirect_array h with ⟨v, _, rfl, rfl, hv, h⟩ | ⟨rfl, rfl, rfl, rfl⟩
+    rcases ldirect_array h with ⟨_, v, rfl, rfl, -, hv, h⟩ | ⟨rfl, rfl, rfl, rfl⟩
     · exact ldirect_plain' d (by simp [plainTy, ht]; omega) h
     · exact .inr ⟨_, rfl, ht⟩
   | _, _, .none, _, _, h | _, _, .paren _, _, _, h | _, _, .func .., _, _, h => by
     simp [ldirect] at h
 
 theorem ldirect_plain {t t' : CType} (dd : Ast.DirectDecl) {x : String}
-    (ht : plainTy t = true) (h : ldirect t dd = some (x, t')) (hne : ∀ e, t' ≠ .array e 0) :
+    (ht : plainTy t = true) (h : ldirect sz t dd = some (x, t')) (hne : ∀ e, t' ≠ .array e 0) :
     plainTy t' = true := by
   rcases ldirect_plain' dd ht h with h | ⟨e, rfl, -⟩
   · exact h
@@ -204,12 +179,12 @@ theorem plainTy_func {t : CType} (h : plainTy t = true ∨ ∃ e, t = .array e 0
 /-- A declarator of the fragment gives its identifier the type of the
 specifiers and pointers, or an array type. -/
 theorem ldirect_cases : ∀ {t t' : CType} (dd : Ast.DirectDecl) {x : String},
-    ldirect t dd = some (x, t') → (dd = .ident x ∧ t' = t) ∨ ∃ e n, t' = .array e n
+    ldirect sz t dd = some (x, t') → (dd = .ident x ∧ t' = t) ∨ ∃ e n, t' = .array e n
   | _, _, .ident _, _, h => by
     simp only [ldirect, Option.some.injEq, Prod.mk.injEq] at h
     exact .inl ⟨by rw [h.1], h.2.symm⟩
   | _, _, .array d _ _, _, h => by
-    rcases ldirect_array h with ⟨v, _, rfl, rfl, -, h⟩ | ⟨rfl, rfl, rfl, rfl⟩
+    rcases ldirect_array h with ⟨_, v, rfl, rfl, -, -, h⟩ | ⟨rfl, rfl, rfl, rfl⟩
     · rcases ldirect_cases d h with ⟨-, rfl⟩ | h
       · exact .inr ⟨_, _, rfl⟩
       · exact .inr h
@@ -322,7 +297,8 @@ theorem elabDecl_prim {specs : List Ast.Spec} {ptrs : List (List String)} {dd : 
     {ks : List String} {c : Bool} {k : IntKind}
     (hp : primSpecs specs = some (ks, c)) (hk : primKind ks = some k)
     (hq : ptrs.all (·.all (· == "const")) = true) (hl : 2 ≤ s.ids.length)
-    (hdd : ldirect (ptrDecl (.int k, c) ptrs).1 dd = some (x, t)) (hne : ∀ e, t ≠ .array e 0)
+    (hsz : SizeOk sz s) (hdd : ldirect sz (ptrDecl (.int k, c) ptrs).1 dd = some (x, t))
+    (hne : ∀ e, t ≠ .array e 0)
     (h : elabDecl (.decl specs [⟨.mk ptrs dd, none⟩]) s = .ok (out, s')) :
     ∃ core, out = [.uninit core t] ∧ core ∉ s.used ∧
       s.isGlobalName core = false ∧
@@ -346,7 +322,7 @@ theorem elabDecl_prim {specs : List Ast.Spec} {ptrs : List (List String)} {dd : 
   obtain ⟨rfl, rfl⟩ := h
   obtain ⟨⟨st, s4⟩, h4, h⟩ := bind_ok.1 h3
   obtain ⟨⟨di, s5⟩, h5, h4⟩ := bind_ok.1 h4
-  obtain ⟨rfl, rfl⟩ := elabDeclarator_ldirect hq (by rw [ptrQ_fold _ _ _ hq]; exact hdd) h5
+  obtain ⟨rfl, rfl⟩ := elabDeclarator_ldirect hsz hq (by rw [ptrQ_fold _ _ _ hq]; exact hdd) h5
   rw [ptrQ_fold _ _ _ hq] at h4
   have hsc : plainTy t = true := ldirect_plain dd (plainTy_ptrDecl ptrs (.int k) c rfl) hdd hne
   generalize (ptrDecl (.int k, c) ptrs).2 = c' at h4 ⊢
@@ -573,7 +549,8 @@ theorem elabDecl_auto {specs : List Ast.Spec} {ptrs : List (List String)} {dd : 
     {ks : List String} {c : Bool} {k : IntKind}
     (hp : primSpecs specs = some (ks, c)) (hk : primKind ks = some k)
     (hq : ptrs.all (·.all (· == "const")) = true) (hl : 2 ≤ s.ids.length)
-    (hdd : ldirect (ptrDecl (.int k, c) ptrs).1 dd = some (x, t)) (hne : ∀ e, t ≠ .array e 0)
+    (hsz : SizeOk sz s) (hdd : ldirect sz (ptrDecl (.int k, c) ptrs).1 dd = some (x, t))
+    (hne : ∀ e, t ≠ .array e 0)
     {i : Ast.Init}
     (hA : ∀ (core : Ident) s r s', autoInit { ty := t, const := (ptrDecl (.int k, c) ptrs).2 }
       (.var core) i s = .ok (r, s') → r.2 = t)
@@ -603,7 +580,7 @@ theorem elabDecl_auto {specs : List Ast.Spec} {ptrs : List (List String)} {dd : 
   obtain ⟨rfl, rfl⟩ := h
   obtain ⟨⟨st, s4⟩, h4, h⟩ := bind_ok.1 h3
   obtain ⟨⟨di, s5⟩, h5, h4⟩ := bind_ok.1 h4
-  obtain ⟨rfl, rfl⟩ := elabDeclarator_ldirect hq (by rw [ptrQ_fold _ _ _ hq]; exact hdd) h5
+  obtain ⟨rfl, rfl⟩ := elabDeclarator_ldirect hsz hq (by rw [ptrQ_fold _ _ _ hq]; exact hdd) h5
   rw [ptrQ_fold _ _ _ hq] at h4
   have hsc : plainTy t = true := ldirect_plain dd (plainTy_ptrDecl ptrs (.int k) c rfl) hdd hne
   generalize (ptrDecl (.int k, c) ptrs).2 = c' at h4 hA ⊢
@@ -694,7 +671,7 @@ theorem elabDecl_base {specs : List Ast.Spec} {ptrs : List (List String)} {dd : 
     (hb : ∀ n info s1, elabSpecs n specs s = .ok (info, s1) →
       s1 = s ∧ info = { ty := { ty := t0, const := c0 } })
     (hq : ptrs.all (·.all (· == "const")) = true) (hl : 2 ≤ s.ids.length)
-    (hdd : ldirect (ptrDecl (t0, c0) ptrs).1 dd = some (x, t))
+    (hsz : SizeOk sz s) (hdd : ldirect sz (ptrDecl (t0, c0) ptrs).1 dd = some (x, t))
     (hot : objTy s.tenv t = true)
     (hbf : ∀ ci ∈ s.tenv, ∀ m ∈ ci.decl.members, isRunMember m.name = false)
     (h : elabDecl (.decl specs [⟨.mk ptrs dd, none⟩]) s = .ok (out, s')) :
@@ -720,7 +697,7 @@ theorem elabDecl_base {specs : List Ast.Spec} {ptrs : List (List String)} {dd : 
   obtain ⟨rfl, rfl⟩ := h
   obtain ⟨⟨st, s4⟩, h4, h⟩ := bind_ok.1 h3
   obtain ⟨⟨di, s5⟩, h5, h4⟩ := bind_ok.1 h4
-  obtain ⟨rfl, rfl⟩ := elabDeclarator_ldirect hq (by rw [ptrQ_fold _ _ _ hq]; exact hdd) h5
+  obtain ⟨rfl, rfl⟩ := elabDeclarator_ldirect hsz hq (by rw [ptrQ_fold _ _ _ hq]; exact hdd) h5
   rw [ptrQ_fold _ _ _ hq] at h4
   generalize (ptrDecl (t0, c0) ptrs).2 = c' at h4 ⊢
   obtain ⟨f, fs, hids⟩ : ∃ f fs, s5.ids = f :: fs := by
@@ -822,7 +799,7 @@ theorem elabDecl_baseAuto {specs : List Ast.Spec} {ptrs : List (List String)} {d
     (hb : ∀ n info s1, elabSpecs n specs s = .ok (info, s1) →
       s1 = s ∧ info = { ty := { ty := t0, const := c0 } })
     (hq : ptrs.all (·.all (· == "const")) = true) (hl : 2 ≤ s.ids.length)
-    (hdd : ldirect (ptrDecl (t0, c0) ptrs).1 dd = some (x, t))
+    (hsz : SizeOk sz s) (hdd : ldirect sz (ptrDecl (t0, c0) ptrs).1 dd = some (x, t))
     (hfn : isFunc t = false) {i : Ast.Init}
     (h : elabDecl (.decl specs [⟨.mk ptrs dd, some i⟩]) s = .ok (out, s')) :
     ∃ core, core ∉ s.used ∧ s.isGlobalName core = false ∧ ∃ stmts T s3,
@@ -850,7 +827,7 @@ theorem elabDecl_baseAuto {specs : List Ast.Spec} {ptrs : List (List String)} {d
   obtain ⟨rfl, rfl⟩ := h
   obtain ⟨⟨st, s4⟩, h4, h⟩ := bind_ok.1 h3
   obtain ⟨⟨di, s5⟩, h5, h4⟩ := bind_ok.1 h4
-  obtain ⟨rfl, rfl⟩ := elabDeclarator_ldirect hq (by rw [ptrQ_fold _ _ _ hq]; exact hdd) h5
+  obtain ⟨rfl, rfl⟩ := elabDeclarator_ldirect hsz hq (by rw [ptrQ_fold _ _ _ hq]; exact hdd) h5
   rw [ptrQ_fold _ _ _ hq] at h4
   generalize (ptrDecl (t0, c0) ptrs).2 = c' at h4 ⊢
   obtain ⟨f, fs, hids⟩ : ∃ f fs, s5.ids = f :: fs := by
@@ -1051,12 +1028,14 @@ theorem lbase_mem {st : String → Option (CompositeKind × String)} {specs : Li
     · exact .inr (.inl h)
     · exact .inr (.inr h)
 
-theorem ldecl_some {st : String → Option (CompositeKind × String)} {d : Ast.Decl} {x : String}
+theorem ldecl_some {dm : DataModel} {st : String → Option (CompositeKind × String)} {d : Ast.Decl}
+    {x : String}
     {t : CType} {c : Bool} {i : Option Ast.Init}
-    (h : ldecl st d = some (x, t, c, i)) : ∃ specs ptrs dd t0 c0 i0,
+    (h : ldecl dm st d = some (x, t, c, i)) : ∃ specs ptrs dd t0 c0 i0,
     d = .decl specs [⟨.mk ptrs dd, i0⟩] ∧ i = i0.map (unbraceAt t) ∧ lbaseP st specs ptrs = some (t0, c0) ∧
       ptrs.all (·.all (· == "const")) = true ∧
-      ldirect (ptrDecl (t0, c0) ptrs).1 dd = some (x, t) ∧ (ptrDecl (t0, c0) ptrs).2 = c := by
+      ldirect (lsize dm) (ptrDecl (t0, c0) ptrs).1 dd = some (x, t) ∧
+      (ptrDecl (t0, c0) ptrs).2 = c := by
   unfold ldecl at h
   split at h
   · rename_i specs ptrs dd i'
@@ -1077,9 +1056,10 @@ of the function or of the program has, binds its identifier to it in
 the innermost scope, adds it to the objects of the innermost block, and
 makes it indeterminate where the declaration is (§6.2.4p6). -/
 theorem elabDecl_obj {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env}
-    {s s' : Elab.St} (ha : PAgrees dm σ s ctx env) {d : Ast.Decl} {x : String} {t : CType}
+    {s s' : Elab.St} (hs : Sane dm) (ha : PAgrees dm σ s ctx env) {d : Ast.Decl} {x : String}
+    {t : CType}
     {c : Bool}
-    {out : List Stmt} (hd : ldecl σ.stags d = some (x, t, c, none)) (hot : objTy σ.tags t = true)
+    {out : List Stmt} (hd : ldecl dm σ.stags d = some (x, t, c, none)) (hot : objTy σ.tags t = true)
     (hl : 2 ≤ s.ids.length) (h : elabDecl d s = .ok (out, s')) :
     ∃ core, out = [.uninit core t] ∧ core ∉ s.used ∧ s.isGlobalName core = false ∧
       s' = { s with
@@ -1093,11 +1073,12 @@ theorem elabDecl_obj {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env}
     rcases lbaseP_cases hb with hb | ⟨-, hp, -, rfl⟩
     rotate_left
     · exact elabDecl_base (fun _ _ _ h1 => elabSpecs_voidC hp h1) hq hl
-        hdd (by rw [ha.tenv]; exact hot) (by rw [ha.tenv]; exact ha.noRun) h
+        (sizeOk_lsize hs ha.dm) hdd (by rw [ha.tenv]; exact hot) (by rw [ha.tenv]; exact ha.noRun) h
     rcases lbase_cases hb with ⟨ks, k, hp, hk, rfl⟩ | ⟨u, tag, k, core, hsu, htg, hk, rfl⟩
-    · exact elabDecl_prim hp hk hq hl hdd (fun e he => by subst he; simp [objTy] at hot) h
+    · exact elabDecl_prim hp hk hq hl (sizeOk_lsize hs ha.dm) hdd
+        (fun e he => by subst he; simp [objTy] at hot) h
     · exact elabDecl_base (fun _ _ _ h1 => elabSpecs_su hsu (ha.stag _ _ _ htg) rfl hk h1) hq hl
-        hdd (by rw [ha.tenv]; exact hot) (by rw [ha.tenv]; exact ha.noRun) h
+        (sizeOk_lsize hs ha.dm) hdd (by rw [ha.tenv]; exact hot) (by rw [ha.tenv]; exact ha.noRun) h
 
 theorem unbraceAt_scalar {t : CType} {i : Ast.Init} (ht : scalarTy t = true) :
     unbraceAt t i = unbrace i := by
@@ -1108,7 +1089,7 @@ block. -/
 theorem elabDecl_init {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env}
     {s s' : Elab.St} (ha : PAgrees dm σ s ctx env) {d : Ast.Decl} {x : String} {t : CType}
     {c : Bool} {e : Ast.Expr}
-    {out : List Stmt} (hd : ldecl σ.stags d = some (x, t, c, some (.expr e)))
+    {out : List Stmt} (hd : ldecl dm σ.stags d = some (x, t, c, some (.expr e)))
     (hot : objTy σ.tags t = true)
     (ht : scalarTy t = true ∨ ∃ k tag, t = .composite k tag) (hl : 2 ≤ s.ids.length)
     (h : elabDecl d s = .ok (out, s')) :
@@ -1323,7 +1304,7 @@ end
 /-- A declaration of block items of the fragment. -/
 theorem litemsOk_decl {l : Nat} {d : Ast.Decl} {rest : List Ast.BlockItem}
     (h : litemsOk dm σ (.decl l d :: rest) = true) :
-    ∃ x t c i, ldecl σ.stags d = some (x, t, c, i) ∧ ldeclOk dm σ x (ldim dm σ.tags t i) = true ∧
+    ∃ x t c i, ldecl dm σ.stags d = some (x, t, c, i) ∧ ldeclOk dm σ x (ldim dm σ.tags t i) = true ∧
       litemsOk dm (σ.bind x (.obj (ldim dm σ.tags t i) c default)) rest = true := by
   simp only [litemsOk] at h
   split at h

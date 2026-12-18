@@ -149,6 +149,7 @@ import safecc.Front.Sem.ElabTyName
 import safecc.Front.Sem.ElabCast
 import safecc.Front.Sem.ElabPEff
 import safecc.Front.Sem.ElabIce
+import safecc.Front.Sem.ElabConst
 import safecc.Front.Sem.PStmt
 import safecc.Front.Sem.ElabPStmt
 import safecc.Front.Sem.LStmt

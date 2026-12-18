@@ -85,7 +85,8 @@ theorem lmember_some {st : String → Option (CompositeKind × String)} {d : Ast
     {x : String} {t : CType} {c : Bool} (h : lmember st d = some (x, t, c)) :
     ∃ specs ptrs dd t0 c0, d = .field specs [.mk (.mk ptrs dd) none] ∧
       lbase st specs = some (t0, c0) ∧ ptrs.all (·.all (· == "const")) = true ∧
-      ldirect (ptrDecl (t0, c0) ptrs).1 dd = some (x, t) ∧ (ptrDecl (t0, c0) ptrs).2 = c := by
+      ldirect litSize (ptrDecl (t0, c0) ptrs).1 dd = some (x, t) ∧
+      (ptrDecl (t0, c0) ptrs).2 = c := by
   unfold lmember at h
   split at h
   · rename_i specs ptrs dd
@@ -263,7 +264,8 @@ theorem elabStruct_ok (n : Nat) (u : Bool) (tag : String) (members : List Ast.St
     obtain ⟨r3, s7, h7, h6⟩ := stbind_ok h6
     simp only [Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at h7
     obtain ⟨di, s8, h8, h7⟩ := stbind_ok h7
-    obtain ⟨rfl, rfl⟩ := elabDeclarator_ldirect hq (by rw [ptrQ_fold _ _ _ hq]; exact hdd) h8
+    obtain ⟨rfl, rfl⟩ := elabDeclarator_ldirect (sizeOk_lit _) hq
+      (by rw [ptrQ_fold _ _ _ hq]; exact hdd) h8
     rw [ptrQ_fold _ _ _ hq] at h7
     simp only at h7
     have hy : y ∉ pms.map (·.1) := by

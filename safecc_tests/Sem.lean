@@ -761,29 +761,32 @@ def dcl (specs : List Ast.Spec) (ptrs : List (List String)) (x : String) : Ast.D
   .decl specs [⟨.mk ptrs (.ident x), none⟩]
 
 -- §6.7.2p2: the type specifiers name a type in any order
-#guard (ldecl (fun _ => none) (dcl [.prim "long", .prim "unsigned", .prim "int"] [] "x")).map (·.2.1)
+#guard (ldecl dm (fun _ => none) (dcl [.prim "long", .prim "unsigned", .prim "int"] [] "x")).map
+  (·.2.1)
   == some (.int .ulong)
-#guard (ldecl (fun _ => none) (dcl [.prim "int", .qual "const", .prim "short"] [] "x")).map (·.2.2.1)
+#guard (ldecl dm (fun _ => none) (dcl [.prim "int", .qual "const", .prim "short"] [] "x")).map
+  (·.2.2.1)
   == some true
-#guard ldecl (fun _ => none) (dcl [.prim "long", .prim "long", .prim "long"] [] "x") |>.isNone
-#guard ldecl (fun _ => none) (dcl [.prim "signed", .prim "unsigned"] [] "x") |>.isNone
+#guard ldecl dm (fun _ => none) (dcl [.prim "long", .prim "long", .prim "long"] [] "x") |>.isNone
+#guard ldecl dm (fun _ => none) (dcl [.prim "signed", .prim "unsigned"] [] "x") |>.isNone
 -- §6.7.6.1p1: `const int *const *p` is a pointer to a `const` pointer to
 -- `const int`, and is not `const`
-#guard (ldecl (fun _ => none) (dcl [.qual "const", .prim "int"] [["const"], []] "p")).map (·.2.1)
+#guard (ldecl dm (fun _ => none) (dcl [.qual "const", .prim "int"] [["const"], []] "p")).map (·.2.1)
   == some (.pointer { const := true } (.pointer { const := true } (.int .int)))
-#guard (ldecl (fun _ => none) (dcl [.qual "const", .prim "int"] [["const"], []] "p")).map (·.2.2.1) == some false
+#guard (ldecl dm (fun _ => none) (dcl [.qual "const", .prim "int"] [["const"], []] "p")).map
+  (·.2.2.1) == some false
 -- §6.7.2.3p7: `struct S` names the structure type the tag `S` in scope
 -- declares, `const` or not; a tag of a union is not a structure tag
 -- (§6.7.2.3p2), and a tag not in scope is not of the fragment
-#guard (ldecl (fun t => if t = "S" then some (.struct, "S.1") else none)
+#guard (ldecl dm (fun t => if t = "S" then some (.struct, "S.1") else none)
   (dcl [.qual "const", .suRef false "S"] [] "x")).map (·.2.1) == some (.composite .struct "S.1")
-#guard (ldecl (fun t => if t = "S" then some (.struct, "S.1") else none)
+#guard (ldecl dm (fun t => if t = "S" then some (.struct, "S.1") else none)
   (dcl [.suRef false "S", .qual "const"] [[]] "p")).map (·.2.1)
   == some (.pointer { const := true } (.composite .struct "S.1"))
-#guard ldecl (fun t => if t = "S" then some (.struct, "S.1") else none)
+#guard ldecl dm (fun t => if t = "S" then some (.struct, "S.1") else none)
   (dcl [.suRef true "S"] [] "x") |>.isNone
-#guard ldecl (fun _ => none) (dcl [.suRef false "S"] [] "x") |>.isNone
-#guard ldecl (fun t => if t = "S" then some (.struct, "S.1") else none)
+#guard ldecl dm (fun _ => none) (dcl [.suRef false "S"] [] "x") |>.isNone
+#guard ldecl dm (fun t => if t = "S" then some (.struct, "S.1") else none)
   (dcl [.suRef false "S", .prim "int"] [] "x") |>.isNone
 
 -- §6.2.4p6: a block allocates its objects as it is entered, an object
@@ -848,12 +851,17 @@ def dcla (x : String) (ns : List Nat) : Ast.Decl :=
 #guard lstmtOk dm σp (.compound [.decl 1 (.decl [.prim "int"]
   [⟨.mk [[]] (.array (.ident "q") [] (some (c 2))), none⟩]),
   .stmt 2 (.expr (some (asn (idx (.ident "q") (c 1)) (addr (idx a (c 0))))))])
--- not of the fragment: a size of zero, a size that is not a constant, no
--- size, an expression as initializer (§6.7.9p16), an assignment to an
--- array
+-- a size that is an integer constant expression (§6.6p6, §6.7.6.2p1)
+#guard lstmtOk dm σp (.compound [.decl 1 (.decl [.prim "int"]
+  [⟨.mk [] (.array (.ident "b") [] (some (bin .add (c 1) (c 1)))), none⟩])])
+-- not of the fragment: a size of zero, a size that is not a constant
+-- expression (§6.6p3), no size, an expression as initializer (§6.7.9p16),
+-- an assignment to an array
 #guard !lstmtOk dm σp (.compound [.decl 1 (dcla "b" [0])])
 #guard !lstmtOk dm σp (.compound [.decl 1 (.decl [.prim "int"]
-  [⟨.mk [] (.array (.ident "b") [] (some (bin .add (c 1) (c 1)))), none⟩])])
+  [⟨.mk [] (.array (.ident "b") [] (some (.comma (c 1) (c 1)))), none⟩])])
+#guard !lstmtOk dm σp (.compound [.decl 1 (.decl [.prim "int"]
+  [⟨.mk [] (.array (.ident "b") [] (some (bin .sub (c 1) (c 1)))), none⟩])])
 #guard !lstmtOk dm σp (.compound [.decl 1 (.decl [.prim "int"]
   [⟨.mk [] (.array (.ident "b") [] none), none⟩])])
 #guard !lstmtOk dm σp (.compound [.decl 1 (.decl [.prim "int"]
@@ -2042,5 +2050,57 @@ example (ctx : Ctx Stmt) (env : C.Env) (hc : ctx.dm = DataModel.lp64) {lv : Expr
       (fun m => (r m).bind fun v => (bfRaw DataModel.lp64 m v.toPtr 13 (bfCount 13 7)).map
         fun x => .int (bfValue DataModel.lp64 .int 7 (x / 2 ^ (13 % 8) % 2 ^ 7))) :=
   REv.bitRead psane_lp64 hc h rfl (by decide) (by decide) (by decide) (by decide)
+/-! ## Array sizes, array designators and `case` labels: integer constant expressions (§6.6p6) -/
+
+-- the value of an integer constant expression (`caseVal`), and the size of
+-- an array (`lsize`), an integer constant as before
+#guard lsize dm (bin .mul (c 2) (c 3)) == some 6 && lsize dm (c 4) == some 4
+#guard caseVal dm (cast (tn ["char"]) (c 300)) == some 44
+#guard caseVal dm (neg (c 1)) == some (-1)
+#guard caseVal dm (bin .div (c 1) (c 0)) == none && caseVal dm (.comma (c 1) (c 2)) == none
+-- the size of an array (§6.7.6.2p1), at file scope and in a block
+#guard lobjsOf "int a[2*3]; int main(void) { int b[4-1] = {1, 2, 3}; return b[2] - 3 + a[5]; }"
+  == some [("a", false)]
+#guard coreRun "int a[2*3]; int main(void) { int b[(4-1)] = {1, 2, 3}; return b[2] + a[5]; }"
+  == some 3
+#guard lunitOf "int main(void) { int b[(char)258][1 << 1]; b[1][1] = 4; return b[1][1]; }"
+  == some ["main"]
+#guard coreRun "int main(void) { int b[(char)258][1 << 1]; b[1][1] = 4; return b[1][1]; }"
+  == some 4
+-- not greater than zero (§6.7.6.2p1), not a constant expression (§6.6p3,
+-- p6: a variable length array is not of the fragment)
+#guard lunitOf "int main(void) { int b[1-1]; return 0; }" == none
+#guard lunitOf "int a[2-3]; int main(void) { return 0; }" == none
+#guard lunitOf "int main(void) { int n = 2; int b[n]; return 0; }" == none
+#guard lunitOf "int main(void) { int b[(1, 2)]; return 0; }" == none
+-- array designators (§6.7.9p6), and the size an initializer gives an
+-- array of unknown size (§6.7.9p22)
+#guard lunitOf "int main(void) { int c[] = {[2*2-1] = 5}; return c[3] - 5; }" == some ["main"]
+#guard coreRun "int main(void) { int c[] = {[2*2-1] = 5, [0 ? 1 : 2] = 6}; return c[3] + c[2]; }"
+  == some 11
+#guard lobjsOf "int c[] = {[1+2] = 5, [(char)257] = 4}; int main(void) { return c[3] - c[1]; }"
+  == some [("c", true)]
+#guard initOf "int c[] = {[1+2] = 5, [(char)257] = 4}; int main(void) { return c[3] - c[1]; }"
+  == some [(12, 5), (4, 4)]
+-- a negative designator is not of the fragment (§6.7.9p6)
+#guard lunitOf "int main(void) { int c[4] = {[1-2] = 5}; return 0; }" == none
+-- `case` labels (§6.8.4.2p3)
+#guard lunitOf "int main(void) { int x = 6; switch (x) { case 2*3: return 1; case -1: return 2; }
+  return 0; }" == some ["main"]
+#guard coreRun "int main(void) { int x = 6; switch (x) { case 2*3: return 1; case -1: return 2; }
+  return 0; }" == some 1
+#guard coreRun "int main(void) { int x = -1; switch (x) { case 2*3: return 1; case -1: return 2; }
+  return 0; }" == some 2
+-- the size of the array declarator of a parameter (§6.7.6.2p1, §6.7.6.3p7)
+#guard paramTys "int f(int a[2*2]) { return a[0]; } int main(void) { return 0; }" ==
+  some [[.pointer {} (.int .int)], []]
+#guard paramTys "int f(int a[2-2]) { return 0; } int main(void) { return 0; }" == none
+
+/-- The theorem applies in any scope: `elabICE` gives the value of an
+integer constant expression of the fragment, with the state unchanged. -/
+example (n : Nat) (e : Ast.Expr) (s s' : Elab.St) (hd : s.dm = dm) {w : Int} {p : IntKind × Int}
+    (hw : caseVal dm e = some w) (he : Elab.elabICE n e "e" s = .ok (p, s')) :
+    p.2 = w ∧ s' = s :=
+  elabICE_caseVal psane_lp64.sane hw hd he
 
 end SemTests

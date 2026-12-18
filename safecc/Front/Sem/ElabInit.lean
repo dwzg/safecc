@@ -587,52 +587,12 @@ theorem memberPath_direct {s : Elab.St} {k : CompositeKind} {tag f : String} {fs
   rw [show fuel = 99999 + 1 from rfl, memberPath, hf]
   simp [hm]
 
-/-- The constant of a `case` label of the fragment, as the elaborator
-finds it. -/
-theorem elabICE_const {e : Ast.Expr} {w : Int} (hw : caseVal dm e = some w) {n : Nat}
-    {what : String} {s s' : Elab.St} {p : IntKind × Int} (hd : s.dm = dm)
-    (h : elabICE n e what s = .ok (p, s')) : p.2 = w ∧ s' = s := by
-  cases n with
-  | zero =>
-    rw [elabICE] at h
-    simp [err, throw, throwThe, MonadExceptOf.throw, bind, StateT.bind, get, getThe,
-      MonadStateOf.get, StateT.get, Except.bind, pure, Except.pure, StateT.lift] at h
-  | succ n =>
-    unfold caseVal at hw
-    split at hw
-    · rename_i v k
-      simp only [Option.ite_none_right_eq_some, Option.some.injEq] at hw
-      obtain ⟨hin, rfl⟩ := hw
-      rw [elabICE] at h
-      simp only [bind, StateT.bind, Except.bind] at h
-      cases n with
-      | zero =>
-        rw [elabExpr] at h
-        simp [err, throw, throwThe, MonadExceptOf.throw, get, getThe, MonadStateOf.get,
-          StateT.get, Except.bind, pure, Except.pure, StateT.lift, StateT.bind, bind] at h
-      | succ n =>
-        rw [elabExpr] at h
-        simp [pure, StateT.pure, Except.pure, rval_plain, StateT.bind, Except.bind, bind, Elab.cval,
-          get, getThe, MonadStateOf.get, StateT.get, Elab.constVal, hd, hin] at h
-        obtain ⟨rfl, rfl⟩ := h
-        exact ⟨rfl, rfl⟩
-    · rename_i v k
-      simp only [Option.ite_none_right_eq_some, Option.some.injEq] at hw
-      obtain ⟨hin, rfl⟩ := hw
-      rw [elabICE] at h
-      simp only [bind, StateT.bind, Except.bind] at h
-      cases n with
-      | zero =>
-        rw [elabExpr] at h
-        simp [err, throw, throwThe, MonadExceptOf.throw, get, getThe, MonadStateOf.get,
-          StateT.get, Except.bind, pure, Except.pure, StateT.lift, StateT.bind, bind] at h
-      | succ n =>
-        rw [elabExpr] at h
-        simp [pure, StateT.pure, Except.pure, rval_plain, StateT.bind, Except.bind, bind, Elab.cval,
-          get, getThe, MonadStateOf.get, StateT.get, Elab.constVal, hd, hin] at h
-        obtain ⟨rfl, rfl⟩ := h
-        exact ⟨rfl, rfl⟩
-    · simp at hw
+/-- The constant of a `case` label or of an array designator of the
+fragment (§6.6p6), as the elaborator finds it (`elabICE_caseVal`). -/
+theorem elabICE_const (hs : Sane dm) {e : Ast.Expr} {w : Int} (hw : caseVal dm e = some w)
+    {n : Nat} {what : String} {s s' : Elab.St} {p : IntKind × Int} (hd : s.dm = dm)
+    (h : elabICE n e what s = .ok (p, s')) : p.2 = w ∧ s' = s :=
+  elabICE_caseVal hs hw hd h
 
 /-! ## The surface semantics: an expression for a subaggregate -/
 
@@ -1154,7 +1114,7 @@ theorem initItemsC_succ (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {n : Nat
           split at hD
           · cases hD
           rename_i q hE
-          obtain ⟨e1, e2⟩ := elabICE_const hv ha.dm hE
+          obtain ⟨e1, e2⟩ := elabICE_const hs.sane hv ha.dm hE
           rw [e1] at hD
           simp only [hv0, ↓reduceIte, pure, StateT.pure, Except.pure, Except.ok.injEq,
             Prod.mk.injEq] at hD
