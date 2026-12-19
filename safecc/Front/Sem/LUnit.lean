@@ -65,7 +65,7 @@ def lfstep (dm : DataModel) (σ : PEnv) : Ast.StructDecl → Option (PEnv × LMe
         (ldefine dm σ u tag ms).map fun σ1 => (σ1, Ast.StructDecl.field [.suRef u (tagOf tag)] ds)
       | _ => some (σ, .field specs ds)) with
     | some (σ1, d) =>
-      match lfield σ1.stags (fun _ => none) d with
+      match lfield σ1.stags σ1.tds d with
       | some m => if lmemOk dm σ1.tags m then some (σ1, m) else none
       | none => none
     | none => none
@@ -77,15 +77,15 @@ theorem lfields_cons_eq (σ : PEnv) (d : Ast.StructDecl) (rest : List Ast.Struct
   cases d with
   | assert => simp [lfields, lfstep]
   | field specs ds =>
-    have hsimp : ∀ (σ1 : PEnv) (d : Ast.StructDecl), (match lfield σ1.stags (fun _ => none) d with
+    have hsimp : ∀ (σ1 : PEnv) (d : Ast.StructDecl), (match lfield σ1.stags σ1.tds d with
         | some m => if lmemOk dm σ1.tags m then
             (lfields dm σ1 rest).map fun (r : PEnv × List LMem) => (r.1, m :: r.2) else none
-        | none => none) = ((match lfield σ1.stags (fun _ => none) d with
+        | none => none) = ((match lfield σ1.stags σ1.tds d with
           | some m => if lmemOk dm σ1.tags m then some (σ1, m) else none
           | none => none).bind fun (r : PEnv × LMem) =>
             (lfields dm r.1 rest).map fun (r' : PEnv × List LMem) => (r'.1, r.2 :: r'.2)) := by
       intro σ1 d
-      cases lfield σ1.stags (fun _ => none) d with
+      cases lfield σ1.stags σ1.tds d with
       | none => rfl
       | some m => simp only; split <;> simp
     by_cases hn : ∃ u tag ms, specs = [.su u tag ms]
@@ -113,7 +113,7 @@ of the fragment, or one that defines a type (`ldefine`) and declares a
 member of it, as with its name. -/
 theorem lfstep_some {σ σ1 : PEnv} {d : Ast.StructDecl} {m : LMem}
     (h : lfstep dm σ d = some (σ1, m)) :
-    ∃ d', lfield σ1.stags (fun _ => none) d' = some m ∧ lmemOk dm σ1.tags m = true ∧
+    ∃ d', lfield σ1.stags σ1.tds d' = some m ∧ lmemOk dm σ1.tags m = true ∧
       ((σ1 = σ ∧ d' = d) ∨ ∃ u tag members ds, d = .field [.su u tag members] ds ∧
         ldefine dm σ u tag members = some σ1 ∧ d' = .field [.suRef u (tagOf tag)] ds) := by
   cases d with
@@ -144,7 +144,7 @@ theorem lfstep_some {σ σ1 : PEnv} {d : Ast.StructDecl} {m : LMem}
   rcases o with _ | ⟨σ1', d'⟩
   · cases h
   · simp only at h
-    rcases hm : lfield σ1'.stags (fun _ => none) d' with _ | m'
+    rcases hm : lfield σ1'.stags σ1'.tds d' with _ | m'
     · rw [hm] at h; cases h
     · rw [hm] at h
       simp only at h

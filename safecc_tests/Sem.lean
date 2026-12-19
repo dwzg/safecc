@@ -2498,17 +2498,18 @@ def surfLayout (ms : List LMem) :
   == some (-5)
 
 /-- The theorem applies: the elaborator gives a structure or union type
-of the fragment at file scope, whose members may define types, the
-surface layout (`lpack`), with its bit-fields. -/
+of the fragment at file scope, whose members may define types and use
+the typedef names in scope, which the elaborator binds to the same types
+(`TdOk`), the surface layout (`lpack`), with its bit-fields. -/
 example (dm : DataModel) (hs : PSane dm) (n : Nat) (u : Bool) (tag : Option String)
     (members : List Ast.StructDecl) (σ σ1 : PEnv) (s s' : Elab.St) (t : CType)
-    (h : FileTags dm σ s) (hdm : s.dm = dm) (hfile : s.ids.length ≤ 1)
+    (h : FileTags dm σ s) (hdm : s.dm = dm) (hfile : s.ids.length ≤ 1) (htd : TdOk σ.tds s.ids)
     (hd : ldefine dm σ u tag members = some σ1)
     (he : Elab.elabStruct (n + 1) u tag members s = .ok (t, s')) :
     ∃ c, t = .composite (if u then .union else .struct) c ∧
       σ1.stags (tagOf tag) = some ((if u then .union else .struct), c) ∧
       FileTags dm σ1 s' ∧ s'.bitFields = σ1.bits := by
-  obtain ⟨c, ht, hst, hF, -⟩ := ldefine_elab hs n h.toP hdm hfile hd he
+  obtain ⟨c, ht, hst, hF, -⟩ := ldefine_elab hs n h.toP hdm hfile htd hd he
   exact ⟨c, ht, hst, hF.toF, hF.bits⟩
 
 
@@ -2956,6 +2957,18 @@ def ltysOf (src : String) : Option (List CType) :=
 #guard lunitOf "typedef int T; typedef long T; int main(void) { return 0; }" == none
 #guard lunitOf "typedef int T; typedef const int T; int main(void) { return 0; }" == none
 #guard lunitOf "typedef struct { int a; } T; typedef struct { int a; } T; int main(void) { return 0; }" == none
+-- typedef names in the member declarations of a structure or union type
+-- defined at file scope (§6.7.2.1p1, §6.7.8p3)
+#guard coreRun "typedef int T; struct S { T a; T *p; };
+  int main(void) { struct S s; T x = 2; s.a = 3; s.p = &x; return s.a + *s.p; }" == some 5
+#guard coreRun "typedef int A[2]; struct S { A a; }; int main(void) { struct S s; s.a[1] = 4; return s.a[1]; }"
+  == some 4
+#guard coreRun "typedef struct { int a; } In; struct O { In i; int b; };
+  int main(void) { struct O o; o.i.a = 1; o.b = 2; return o.i.a + o.b; }" == some 3
+#guard coreRun "typedef unsigned U; struct S { U f : 3; }; int main(void) { struct S s; s.f = 9; return s.f; }"
+  == some 1
+#guard coreRun "typedef const int CI; typedef struct { CI a; int b; } T;
+  int main(void) { T t; t.b = 6; return t.b; }" == some 6
 -- not yet of the fragment: a type of unknown size
 #guard lunitOf "typedef int A[]; int main(void) { return 0; }" == none
 

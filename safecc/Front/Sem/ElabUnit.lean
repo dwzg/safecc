@@ -2656,7 +2656,7 @@ theorem UInv.tagDef (hs : PSane dm) {pre : List (String × LFun)} {σ σ1 : PEnv
     ∃ c, t = .composite (if u then .union else .struct) c ∧
       σ1.stags (tagOf tag) = some ((if u then .union else .struct), c) ∧
       UInv dm ptrs FS pre OS opre σ1 s' := by
-  obtain ⟨c, ht, hst, hF, hfr, hX, -, -⟩ := ldefine_elab hs n h.ft.toP h.edm h.one hd he
+  obtain ⟨c, ht, hst, hF, hfr, hX, -, -⟩ := ldefine_elab hs n h.ft.toP h.edm h.one h.tdef hd he
   obtain ⟨hids, -, hcall⟩ := ldefine_ids hd
   have hF' := hF.toF
   rw [hfr] at hF' ⊢

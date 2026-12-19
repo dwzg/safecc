@@ -568,7 +568,8 @@ def ldefine (dm : DataModel) (σ : PEnv) (u : Bool) :
 
 /-- The member declarations `members` of a structure or union type at
 file scope, one after the other, with the identifiers in scope `σ`: each
-a member declaration of the fragment (`lfield`), of a member of an
+a member declaration of the fragment (`lfield`, with the typedef names
+in scope, §6.7.8p3), of a member of an
 object type of the fragment with the types in scope there (`lmemOk`,
 §6.7.2.1p3); or one that defines a structure or union type (`ldefine`),
 whose name is in scope after it (§6.2.1p4, p7) and which then declares
@@ -583,7 +584,7 @@ def lfields (dm : DataModel) (σ : PEnv) :
         (ldefine dm σ u tag ms).map fun σ1 => (σ1, Ast.StructDecl.field [.suRef u (tagOf tag)] ds)
       | _ => some (σ, .field specs ds)) with
     | some (σ1, d) =>
-      match lfield σ1.stags (fun _ => none) d with
+      match lfield σ1.stags σ1.tds d with
       | some m =>
         if lmemOk dm σ1.tags m then (lfields dm σ1 rest).map fun r => (r.1, m :: r.2)
         else none
