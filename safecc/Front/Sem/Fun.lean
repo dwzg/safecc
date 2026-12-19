@@ -374,6 +374,24 @@ def ltagDecl (dm : DataModel) (σ : PEnv) :
     | none, _ => none
   | _ => none
 
+/-- A declaration at file scope that defines an enumeration type
+(§6.7.2.2) and declares an object of it with one declarator
+(§6.7.2.3p6): the enumeration constants, as `lenumDecl`, none of whose
+identifiers is declared before it (§6.7p3), then the object, as with the
+type `int`, the integer type the implementation makes the enumerated
+type compatible with (§6.7.2.2p4). The identifiers in scope after the
+constants, and the object. -/
+def lenumObj (dm : DataModel) (σ : PEnv) :
+    Ast.Decl → Option (PEnv × (String × CType × Bool × Option Ast.Init))
+  | .decl [.enum o items c] [d] =>
+    match lenumDecl dm σ (.decl [.enum o items c] []) with
+    | some σ1 =>
+      if (lenumIds items).all (fun y => (σ.ids y).isNone) then
+        (ldecl dm σ1.ecs σ1.stags (fun _ => none) (.decl [.prim "int"] [d])).map fun r => (σ1, r)
+      else none
+    | none => none
+  | _ => none
+
 /-- Whether `σ` declares `x` as a typedef name for the type `t`,
 `const`-qualified or not (`c`): a typedef name may be declared again as
 the same type (§6.7p3), which changes nothing. -/
@@ -562,6 +580,9 @@ declaration is one of:
 * a declaration of enumeration constants (`lenumDecl`, §6.7.2.2), none
   of whose identifiers is declared before it (§6.7p3), in scope for the
   declarations after it (§6.2.1p4, p7);
+* the definition of an enumeration type with the declarator of an object
+  of the type (`lenumObj`), which is then as the declaration of the
+  constants above followed by a declaration of an object above;
 * a typedef declaration (`ltdef`, §6.7.8), whose identifier is not
   declared before it or is a typedef name for the same type
   (`ltdefAgain`, §6.7p3), a typedef name for the declarations after it
@@ -611,6 +632,12 @@ def lunitA (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer)
               lunitA dm frame ptrs σ1 os rest
             else none
           | none =>
+            match lenumObj dm σ dcl with
+            | some (σ1, (x, t, c, init)) =>
+              match lobjDecl dm ptrs σ1 os x t c init false with
+              | some (σ2, os2) => lunitA dm frame ptrs σ2 os2 rest
+              | none => none
+            | none =>
             match ltdef dm σ dcl with
             | some (x, t, c) =>
               if (σ.ids x).isNone || ltdefAgain σ x t c then

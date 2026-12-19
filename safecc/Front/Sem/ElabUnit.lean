@@ -3080,6 +3080,39 @@ theorem UInv.enumDecl (hs : PSane dm) {σ σ1 : PEnv} {s s' : Elab.St} {o : Opti
     (fun _ _ _ v h hx => h.bindEnum v (h.none_of_here hx)) 99999 items 0 _ σ1 _ s'
     (h.enumTag hx) hl h2
 
+/-- The elaborator on a declaration at file scope that defines an
+enumeration type and declares an object of it (`lenumObj`, §6.7.2.2,
+§6.7.2.3p6, §6.9.2): the enumeration constants, as `UInv.enumDecl`
+says, then the object, of the type `int` (§6.7.2.2p4), as `UInv.lobj`
+says. -/
+theorem UInv.enumObj (hs : PSane dm) {σ σ1 σ2 : PEnv} {s s' : Elab.St} {dcl : Ast.Decl}
+    {x : String} {t : CType} {c : Bool} {init : Option Ast.Init} {out : List Stmt}
+    {os2 : List (LObj × Bool)} (h : UInv dm ptrs FS pre OS opre σ s)
+    (heo : lenumObj dm σ dcl = some (σ1, (x, t, c, init)))
+    (hlo : lobjDecl dm ptrs σ1 opre x t c init false = some (σ2, os2))
+    (hO : ∀ p ∈ os2, p.1.name ∈ OS.map (·.name))
+    (he : elabDecl dcl s = .ok (out, s')) :
+    UInv dm ptrs FS pre OS os2 σ2 s' := by
+  obtain ⟨o, items, c0, d, rfl, hen, -, hdl⟩ := lenumObj_some heo
+  have hl : lenumerators dm (σ.enumTag o) items 0 = some σ1 := hen
+  obtain ⟨info, S, hS⟩ := elabDecl_specs he
+  rw [show fuel = 99999 + 1 from rfl] at hS
+  obtain ⟨hx, h2, hinfo⟩ := elabSpecs_enum hS
+  have hE : UInv dm ptrs FS pre OS opre σ1 S :=
+    elabEnumerators_inv hs.sane (UInv dm ptrs FS pre OS opre)
+      (fun _ _ h => ⟨h.edm, h.enum, h.ft.tagsOk⟩)
+      (fun _ _ _ v h hx => h.bindEnum v (h.none_of_here hx)) 99999 items 0 _ σ1 _ S
+      (h.enumTag hx) hl h2
+  refine hE.lobj (ext := false) (specs' := [.prim "int"]) hs (ldecl_noTd hdl)
+    (fun info' s1 h1 => ?_) (by intro h; cases h) h.one hlo hO he
+  rw [show fuel = 99999 + 1 from rfl, hS] at h1
+  simp only [Except.ok.injEq, Prod.mk.injEq] at h1
+  obtain ⟨rfl, rfl⟩ := h1
+  refine ⟨rfl, fun ps t0 c1 hb => ?_⟩
+  simp [lbaseP, lbase, primSpecs, primKind, kindSpellings, List.isPerm] at hb
+  obtain ⟨rfl, rfl⟩ := hb
+  rw [hinfo]; rfl
+
 end
 
 /-- The elaborator on the external declarations of a translation unit of
@@ -3117,7 +3150,8 @@ theorem unit_loop (hs : PSane dm) {ptrs : String → Pointer} {FS : List (String
       ⟨x, ret, tys, hpd, ⟨hx, h1, f', hf', hr', hps⟩ | ⟨hx, hdc, h1⟩⟩ |
       ⟨σ1, x, t, c, init, ext, σ2, os2, hld, hlo, h1⟩ | ⟨σ1, -, -, htd, h1⟩ |
       ⟨σ1, -, -, -, hen, -, h1⟩ | ⟨x, t, c, -, -, -, -, htd, hx, h1⟩ |
-      ⟨σ1, x, t, c, -, -, -, -, -, htt, hx, h1⟩
+      ⟨σ1, x, t, c, -, -, -, -, -, htt, hx, h1⟩ |
+      ⟨σ1, x, t, c, init, σ2, os2, htt, hx, h1⟩
     · obtain ⟨specs, d, rfl, hd⟩ := lprotoOf_some hpd
       have hF : FS.lookup x = some f' :=
         lookup_of_mem hnd (by rw [← hp]; exact List.mem_append_right _ (lookup_mem hf'))
@@ -3168,6 +3202,9 @@ theorem unit_loop (hs : PSane dm) {ptrs : String → Pointer} {FS : List (String
     · have h4 := (h.line l).tdefDecl hs htd hx h3
       exact unit_loop hs hnd hf hg rest _ s2 _ fsr _ s' h4 h1 hp hr
     · have h4 := (h.line l).tagTdef hs htt hx h3
+      exact unit_loop hs hnd hf hg rest _ s2 _ fsr _ s' h4 h1 hp hr
+    · have hO : ∀ p ∈ os2, p.1.name ∈ OS.map (·.name) := fun p hp' => lunitA_objSub h1 p hp'
+      have h4 := (h.line l).enumObj hs htt hx hO h3
       exact unit_loop hs hnd hf hg rest _ s2 _ fsr _ s' h4 h1 hp hr
   | .fn l specs d kr body :: rest, σ, s, pre, fsr, opre, s', h, hu, hp, he => by
     obtain ⟨rfl, x, ret, params, fs', hd, hc, hok, -, h1, -, rfl⟩ := lunitA_fn hu
