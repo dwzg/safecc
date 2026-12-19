@@ -2305,9 +2305,8 @@ struct { long l; } k = {5};"
   int main(void) { g.a = 6; g.b = -9; return g.b + g.a; }" == some (-3)
 -- §6.7p2: without a declarator it declares nothing
 #guard lunitOf "struct { int x; }; int main(void) { return 0; }" == none
--- outside the fragment: a member whose type is defined in the member list
--- without a tag
-#guard lunitOf "struct P { struct { int a; } in; } p; int main(void) { return 0; }" == none
+-- a member whose type is defined in the member list without a tag
+#guard lunitOf "struct P { struct { int a; } in; } p; int main(void) { return 0; }" == some ["main"]
 
 /-! ## Types defined in member lists (§6.2.1p4, §6.7.2.1, §6.7.2.3) -/
 
@@ -2330,6 +2329,30 @@ int main(void) { struct B b = {2}; g.x.b = b; g.x.a = 3; g.y = 4; struct A a = g
 #guard lunitOf nestA == some ["main"]
 #guard coreRun nestA == some 9
 #guard coreTagsOf nestA == some ["B", "A", ".anon.b0"]
+-- types without a tag defined in member lists (§6.7.2.3p6): each a new
+-- type, of a numbered core tag, also in the member list of a type without
+-- a tag and around a type with a tag
+def nestU : String := "struct S { struct { int a; long b; } in; union { int i; char c; } un;
+  struct { struct T { int t; } t; struct { int d; } e; } m; int z; };
+struct { struct { int a; } p; int q; } g = {{1}, 2};
+int main(void) { struct S s; s.in.a = 1; s.in.b = 2; s.un.i = 3; s.m.t.t = 4; s.m.e.d = 5;
+  s.z = 6; struct T t = s.m.t; g.p.a = g.p.a + 7;
+  return s.in.a + (int)s.in.b + s.un.i + t.t + s.m.e.d + s.z + g.p.a + g.q; }"
+#guard lunitOf nestU == some ["main"]
+#guard coreRun nestU == some 31
+#guard coreTagsOf nestU ==
+  some [".anon.b0", ".anon.b1", "T", ".anon.b3", ".anon.b2", "S", ".anon.b5", ".anon.b4"]
+-- a member of a type without a tag whose definition is not complete
+-- yet, or of the type whose member list it is in, is not of the fragment
+-- (§6.7.2.1p3, p8)
+#guard lunitOf "struct S { struct { struct S s; } in; } y; int main(void) { return 0; }" == none
+#guard lunitOf "struct { struct { int a; } in; struct { struct S *p; } q; } y;
+  int main(void) { return 0; }" == none
+-- const members of a type without a tag (§6.7.3p1)
+#guard coreRun "struct S { struct { const int c; int d; } in; } g = {{4, 5}};
+  int main(void) { g.in.d = 6; return g.in.c + g.in.d; }" == some 10
+#guard lunitOf "struct S { struct { const int c; } in; } g;
+  int main(void) { g.in.c = 1; return 0; }" == none
 -- with bit-fields and const members in the inner type
 #guard coreRun "struct S { struct T { unsigned a : 3; const int c; int d; } t; int z; } g = {{5, 7, 1}, 2};
   int main(void) { g.t.a = 6; return g.t.a + g.t.c + g.t.d + g.z; }" == some 16
@@ -2480,7 +2503,7 @@ surface layout (`lpack`), with its bit-fields. -/
 example (dm : DataModel) (hs : PSane dm) (n : Nat) (u : Bool) (tag : Option String)
     (members : List Ast.StructDecl) (σ σ1 : PEnv) (s s' : Elab.St) (t : CType)
     (h : FileTags dm σ s) (hdm : s.dm = dm) (hfile : s.ids.length ≤ 1)
-    (hd : ldefine dm [] σ u tag members = some σ1)
+    (hd : ldefine dm σ u tag members = some σ1)
     (he : Elab.elabStruct (n + 1) u tag members s = .ok (t, s')) :
     ∃ c, t = .composite (if u then .union else .struct) c ∧
       σ1.stags (tagOf tag) = some ((if u then .union else .struct), c) ∧

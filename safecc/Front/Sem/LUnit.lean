@@ -55,167 +55,172 @@ theorem defCore_some {σ σ1 : PEnv} {k : CompositeKind} {y c : String}
     · cases h
   · cases h
 
-/-- What `lfields` reads from a member declaration: a member declaration
-of the fragment, or one that defines a type with a tag (`ldefine`) and
-declares a member of it, as with the tag. -/
-theorem lfields_cons {pend : List String} {σ σ2 : PEnv} {d : Ast.StructDecl}
-    {rest : List Ast.StructDecl} {ms : List LMem} (h : lfields dm pend σ (d :: rest) = some (σ2, ms)) :
-    ∃ σ1 d' m ms', lfield (lscopeP pend σ1.stags) (fun _ => none) d' = some m ∧ lmemOk dm σ1.tags m = true ∧
-      lfields dm pend σ1 rest = some (σ2, ms') ∧ ms = m :: ms' ∧
-      ((σ1 = σ ∧ d' = d) ∨ ∃ u x members ds, d = .field [.su u (some x) members] ds ∧
-        ldefine dm pend σ u (some x) members = some σ1 ∧ d' = .field [.suRef u x] ds) := by
-  cases d with
-  | assert => simp [lfields] at h
-  | field specs ds =>
-  have key : ∀ σ1 d', (match specs with
-      | [.su u (some x) ms] =>
-        (ldefine dm pend σ u (some x) ms).map fun σ1 => (σ1, Ast.StructDecl.field [.suRef u x] ds)
-      | _ => some (σ, .field specs ds)) = some (σ1, d') →
-      ((σ1 = σ ∧ d' = .field specs ds) ∨ ∃ u x members ds', Ast.StructDecl.field specs ds =
-        .field [.su u (some x) members] ds' ∧
-        ldefine dm pend σ u (some x) members = some σ1 ∧ d' = .field [.suRef u x] ds') := by
-    intro σ1 d' hst
-    split at hst
-    · rename_i u x members
-      obtain ⟨σ1', h1, he⟩ := Option.map_eq_some_iff.1 hst
-      simp only [Prod.mk.injEq] at he
-      obtain ⟨rfl, rfl⟩ := he
-      exact .inr ⟨u, x, members, ds, rfl, h1, rfl⟩
-    · simp only [Option.some.injEq, Prod.mk.injEq] at hst
-      obtain ⟨rfl, rfl⟩ := hst
-      exact .inl ⟨rfl, rfl⟩
-  unfold lfields at h
-  split at h
-  · rename_i σ1 d' hst
-    split at h
-    · rename_i m hm
-      split at h
-      · rename_i hok
-        obtain ⟨⟨σ2', ms'⟩, hr, he⟩ := Option.map_eq_some_iff.1 h
-        simp only [Prod.mk.injEq] at he
-        obtain ⟨rfl, rfl⟩ := he
-        exact ⟨σ1, d', m, ms', hm, hok, hr, rfl, key σ1 d' hst⟩
-      · cases h
-    · cases h
-  · cases h
-
 /-- What `lfields` reads from one member declaration (§6.7.2.1p1): the
 identifiers in scope after it, with the type it defines, if any
 (§6.2.1p4), and its member. -/
-def lfstep (dm : DataModel) (pend : List String) (σ : PEnv) : Ast.StructDecl → Option (PEnv × LMem)
+def lfstep (dm : DataModel) (σ : PEnv) : Ast.StructDecl → Option (PEnv × LMem)
   | .field specs ds =>
     match (match specs with
-      | [.su u (some x) ms] =>
-        (ldefine dm pend σ u (some x) ms).map fun σ1 => (σ1, Ast.StructDecl.field [.suRef u x] ds)
+      | [.su u tag ms] =>
+        (ldefine dm σ u tag ms).map fun σ1 => (σ1, Ast.StructDecl.field [.suRef u (tagOf tag)] ds)
       | _ => some (σ, .field specs ds)) with
     | some (σ1, d) =>
-      match lfield (lscopeP pend σ1.stags) (fun _ => none) d with
+      match lfield σ1.stags (fun _ => none) d with
       | some m => if lmemOk dm σ1.tags m then some (σ1, m) else none
       | none => none
     | none => none
   | .assert .. => none
 
-theorem lfields_cons_eq (pend : List String) (σ : PEnv) (d : Ast.StructDecl)
-    (rest : List Ast.StructDecl) :
-    lfields dm pend σ (d :: rest) =
-      (lfstep dm pend σ d).bind fun r => (lfields dm pend r.1 rest).map fun r' => (r'.1, r.2 :: r'.2) := by
+theorem lfields_cons_eq (σ : PEnv) (d : Ast.StructDecl) (rest : List Ast.StructDecl) :
+    lfields dm σ (d :: rest) =
+      (lfstep dm σ d).bind fun r => (lfields dm r.1 rest).map fun r' => (r'.1, r.2 :: r'.2) := by
   cases d with
   | assert => simp [lfields, lfstep]
   | field specs ds =>
-    by_cases hn : ∃ u x ms, specs = [.su u (some x) ms]
-    · obtain ⟨u, x, ms, rfl⟩ := hn
-      rw [lfields.eq_2]
-      simp only [lfstep]
-      cases ldefine dm pend σ u (some x) ms with
-      | none => rfl
-      | some σ1 =>
-        simp only [Option.map_some]
-        cases lfield (lscopeP pend σ1.stags) (fun _ => none) (.field [.suRef u x] ds) with
-        | none => rfl
-        | some m => simp only; split <;> simp
-    · rw [lfields.eq_3 _ _ _ _ _ _ (fun u x ms h => hn ⟨u, x, ms, h⟩)]
-      simp only [lfstep]
-      have e : (match specs with
-          | [.su u (some x) ms] =>
-            (ldefine dm pend σ u (some x) ms).map fun σ1 => (σ1, Ast.StructDecl.field [.suRef u x] ds)
-          | _ => some (σ, .field specs ds)) = some (σ, .field specs ds) := by
-        split
-        · rename_i u x ms
-          exact absurd ⟨u, x, ms, rfl⟩ hn
-        · rfl
-      rw [e]
-      simp only
-      cases lfield (lscopeP pend σ.stags) (fun _ => none) (.field specs ds) with
+    have hsimp : ∀ (σ1 : PEnv) (d : Ast.StructDecl), (match lfield σ1.stags (fun _ => none) d with
+        | some m => if lmemOk dm σ1.tags m then
+            (lfields dm σ1 rest).map fun (r : PEnv × List LMem) => (r.1, m :: r.2) else none
+        | none => none) = ((match lfield σ1.stags (fun _ => none) d with
+          | some m => if lmemOk dm σ1.tags m then some (σ1, m) else none
+          | none => none).bind fun (r : PEnv × LMem) =>
+            (lfields dm r.1 rest).map fun (r' : PEnv × List LMem) => (r'.1, r.2 :: r'.2)) := by
+      intro σ1 d
+      cases lfield σ1.stags (fun _ => none) d with
       | none => rfl
       | some m => simp only; split <;> simp
+    by_cases hn : ∃ u tag ms, specs = [.su u tag ms]
+    · obtain ⟨u, tag, ms, rfl⟩ := hn
+      rw [lfields.eq_2]
+      simp only [lfstep]
+      cases ldefine dm σ u tag ms with
+      | none => rfl
+      | some σ1 => exact hsimp σ1 _
+    · rw [lfields.eq_3 _ _ _ _ _ (fun u tag ms h => hn ⟨u, tag, ms, h⟩)]
+      simp only [lfstep]
+      have e : (match specs with
+          | [.su u tag ms] =>
+            (ldefine dm σ u tag ms).map fun σ1 => (σ1, Ast.StructDecl.field [.suRef u (tagOf tag)] ds)
+          | _ => some (σ, .field specs ds)) = some (σ, .field specs ds) := by
+        split
+        · rename_i u tag ms
+          exact absurd ⟨u, tag, ms, rfl⟩ hn
+        · rfl
+      rw [e]
+      exact hsimp σ _
 
-theorem lfstep_some {pend : List String} {σ σ1 : PEnv} {d : Ast.StructDecl} {m : LMem}
-    (h : lfstep dm pend σ d = some (σ1, m)) :
-    ∃ d', lfield (lscopeP pend σ1.stags) (fun _ => none) d' = some m ∧ lmemOk dm σ1.tags m = true ∧
-      ((σ1 = σ ∧ d' = d) ∨ ∃ u x members ds, d = .field [.su u (some x) members] ds ∧
-        ldefine dm pend σ u (some x) members = some σ1 ∧ d' = .field [.suRef u x] ds) := by
-  have h' : lfields dm pend σ [d] = some (σ1, [m]) := by
-    rw [lfields_cons_eq, h]; simp [lfields]
-  obtain ⟨σ1', d', m', ms', h1, h2, h3, h4, h5⟩ := lfields_cons h'
-  simp only [lfields, Option.some.injEq, Prod.mk.injEq] at h3
-  obtain ⟨rfl, rfl⟩ := h3
-  simp only [List.cons.injEq, and_true] at h4
-  subst h4
-  exact ⟨d', h1, h2, h5⟩
+/-- What `lfields` reads from a member declaration: a member declaration
+of the fragment, or one that defines a type (`ldefine`) and declares a
+member of it, as with its name. -/
+theorem lfstep_some {σ σ1 : PEnv} {d : Ast.StructDecl} {m : LMem}
+    (h : lfstep dm σ d = some (σ1, m)) :
+    ∃ d', lfield σ1.stags (fun _ => none) d' = some m ∧ lmemOk dm σ1.tags m = true ∧
+      ((σ1 = σ ∧ d' = d) ∨ ∃ u tag members ds, d = .field [.su u tag members] ds ∧
+        ldefine dm σ u tag members = some σ1 ∧ d' = .field [.suRef u (tagOf tag)] ds) := by
+  cases d with
+  | assert => simp [lfstep] at h
+  | field specs ds =>
+  have key : ∀ σ1 d', (match specs with
+      | [.su u tag ms] =>
+        (ldefine dm σ u tag ms).map fun σ1 => (σ1, Ast.StructDecl.field [.suRef u (tagOf tag)] ds)
+      | _ => some (σ, .field specs ds)) = some (σ1, d') →
+      ((σ1 = σ ∧ d' = .field specs ds) ∨ ∃ u tag members ds', Ast.StructDecl.field specs ds =
+        .field [.su u tag members] ds' ∧
+        ldefine dm σ u tag members = some σ1 ∧ d' = .field [.suRef u (tagOf tag)] ds') := by
+    intro σ1 d' hst
+    split at hst
+    · rename_i u tag members
+      obtain ⟨σ1', h1, he⟩ := Option.map_eq_some_iff.1 hst
+      simp only [Prod.mk.injEq] at he
+      obtain ⟨rfl, rfl⟩ := he
+      exact .inr ⟨u, tag, members, ds, rfl, h1, rfl⟩
+    · simp only [Option.some.injEq, Prod.mk.injEq] at hst
+      obtain ⟨rfl, rfl⟩ := hst
+      exact .inl ⟨rfl, rfl⟩
+  simp only [lfstep] at h
+  generalize hst : (match specs with
+      | [.su u tag ms] =>
+        (ldefine dm σ u tag ms).map fun σ1 => (σ1, Ast.StructDecl.field [.suRef u (tagOf tag)] ds)
+      | _ => some (σ, .field specs ds)) = o at h
+  rcases o with _ | ⟨σ1', d'⟩
+  · cases h
+  · simp only at h
+    rcases hm : lfield σ1'.stags (fun _ => none) d' with _ | m'
+    · rw [hm] at h; cases h
+    · rw [hm] at h
+      simp only at h
+      split at h
+      · rename_i hok
+        simp only [Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        exact ⟨d', hm, hok, key _ d' hst⟩
+      · cases h
 
-theorem lfields_append (pend : List String) :
+/-- What `lfields` reads from a member declaration and those after it. -/
+theorem lfields_cons {σ σ2 : PEnv} {d : Ast.StructDecl}
+    {rest : List Ast.StructDecl} {ms : List LMem} (h : lfields dm σ (d :: rest) = some (σ2, ms)) :
+    ∃ σ1 m ms', lfstep dm σ d = some (σ1, m) ∧
+      lfields dm σ1 rest = some (σ2, ms') ∧ ms = m :: ms' := by
+  rw [lfields_cons_eq] at h
+  obtain ⟨⟨σ1, m⟩, h1, h2⟩ := Option.bind_eq_some_iff.1 h
+  obtain ⟨⟨σ3, ms'⟩, h3, h4⟩ := Option.map_eq_some_iff.1 h2
+  simp only [Prod.mk.injEq] at h4
+  obtain ⟨rfl, rfl⟩ := h4
+  exact ⟨σ1, m, ms', h1, h3, rfl⟩
+
+theorem lfields_append :
     ∀ (σ : PEnv) (l1 l2 : List Ast.StructDecl),
-    lfields dm pend σ (l1 ++ l2) = (lfields dm pend σ l1).bind fun r =>
-      (lfields dm pend r.1 l2).map fun r' => (r'.1, r.2 ++ r'.2)
+    lfields dm σ (l1 ++ l2) = (lfields dm σ l1).bind fun r =>
+      (lfields dm r.1 l2).map fun r' => (r'.1, r.2 ++ r'.2)
   | σ, [], l2 => by
     simp only [List.nil_append, lfields, Option.bind_some, List.nil_append]
-    cases lfields dm pend σ l2 <;> simp
+    cases lfields dm σ l2 <;> simp
   | σ, d :: l1, l2 => by
     rw [List.cons_append, lfields_cons_eq, lfields_cons_eq]
-    cases lfstep dm pend σ d with
+    cases lfstep dm σ d with
     | none => rfl
     | some r =>
-      simp only [Option.bind_some, lfields_append pend r.1 l1 l2]
-      cases lfields dm pend r.1 l1 with
+      simp only [Option.bind_some, lfields_append r.1 l1 l2]
+      cases lfields dm r.1 l1 with
       | none => rfl
       | some r1 =>
         simp only [Option.bind_some, Option.map_some]
-        cases lfields dm pend r1.1 l2 <;> simp
+        cases lfields dm r1.1 l2 <;> simp
 
 mutual
 /-- A definition of a structure or union type declares no identifier
 (§6.7.2.3p6), even with the types its members define. -/
-theorem ldefine_ids : ∀ {pend : List String} {σ σ1 : PEnv} {u : Bool} {tag : Option String}
-    {members : List Ast.StructDecl}, ldefine dm pend σ u tag members = some σ1 →
+theorem ldefine_ids : ∀ {σ σ1 : PEnv} {u : Bool} {tag : Option String}
+    {members : List Ast.StructDecl}, ldefine dm σ u tag members = some σ1 →
     σ1.ids = σ.ids ∧ σ1.ret = σ.ret ∧ σ1.call = σ.call
-  | pend, σ, σ1, u, some x, members, h => by
+  | σ, σ1, u, some x, members, h => by
     unfold ldefine at h
     split at h
     · split at h
       · rename_i σ' ms hf
         obtain ⟨_, _, _, p, E, _, _, rfl⟩ := defCore_some h
-        exact lfields_ids (σ2 := σ') hf
+        exact lfields_ids (σ := σ.openTag x _ x) (σ2 := σ') hf
       · cases h
     · cases h
-  | pend, σ, σ1, u, none, members, h => by
+  | σ, σ1, u, none, members, h => by
     unfold ldefine at h
     split at h
     · rename_i σ' ms hf
       obtain ⟨_, _, _, p, E, _, _, rfl⟩ := defCore_some h
-      exact lfields_ids (σ := { σ with ntag := σ.ntag + 1 }) (σ2 := σ') hf
+      exact lfields_ids (σ := ({ σ with ntag := σ.ntag + 1 } : PEnv).openTag _ _ _) (σ2 := σ') hf
     · cases h
 
-theorem lfields_ids : ∀ {pend : List String} {σ σ2 : PEnv} {members : List Ast.StructDecl}
-    {ms : List LMem}, lfields dm pend σ members = some (σ2, ms) →
+theorem lfields_ids : ∀ {σ σ2 : PEnv} {members : List Ast.StructDecl}
+    {ms : List LMem}, lfields dm σ members = some (σ2, ms) →
     σ2.ids = σ.ids ∧ σ2.ret = σ.ret ∧ σ2.call = σ.call
-  | pend, σ, σ2, [], ms, h => by
+  | σ, σ2, [], ms, h => by
     simp only [lfields, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     exact ⟨rfl, rfl, rfl⟩
-  | pend, σ, σ2, d :: rest, ms, h => by
-    obtain ⟨σ1, d', m, ms', -, -, hr, -, hd⟩ := lfields_cons h
+  | σ, σ2, d :: rest, ms, h => by
+    obtain ⟨σ1, m, ms', hs, hr, -⟩ := lfields_cons h
     have h2 := lfields_ids hr
-    rcases hd with ⟨rfl, -⟩ | ⟨u, x, members, ds, rfl, h1, -⟩
+    obtain ⟨d', -, -, hd⟩ := lfstep_some hs
+    rcases hd with ⟨rfl, -⟩ | ⟨u, tag, members, ds, rfl, h1, -⟩
     · exact h2
     · have h1' := ldefine_ids h1
       exact ⟨h2.1.trans h1'.1, h2.2.1.trans h1'.2.1, h2.2.2.trans h1'.2.2⟩
@@ -224,7 +229,7 @@ end
 theorem ltagDecl_some {σ σ1 : PEnv} {dcl : Ast.Decl}
     {r : Option (String × CType × Bool × Option Ast.Init)} (h : ltagDecl dm σ dcl = some (σ1, r)) :
     ∃ u tag members ds, dcl = .decl [.su u tag members] ds ∧
-      ldefine dm [] σ u tag members = some σ1 ∧
+      ldefine dm σ u tag members = some σ1 ∧
       ((ds = [] ∧ tag.isSome = true ∧ r = none) ∨
         (ds ≠ [] ∧ ∃ r', r = some r' ∧
           ldecl dm σ1.ecs σ1.stags (fun _ => none) (.decl [.suRef u (tagOf tag)] ds) = some r')) := by

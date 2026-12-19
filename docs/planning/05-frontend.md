@@ -558,12 +558,17 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      such structures, objects of them with static storage duration or
      with an initializer that is an expression, and use their ordinary
      members. At file scope a member declaration may define a
-     structure or union type with a tag (`ldefine`/`lfields`,
-     §6.2.1p4): the inner type is defined first, its tag in scope at
-     file scope from there on, while the tags of the types whose member
-     lists are still open name no type (`lscopeP`, §6.7.2.1p8);
-     `ldefine_elab` proves the elaborator agrees, by induction on the
-     nesting (`FileTagsP`). Not yet of the fragments: structure types with
+     structure or union type, with a tag or without one
+     (`ldefine`/`lfields`, §6.2.1p4, §6.7.2.3p6): the inner type is
+     defined first, its tag in scope at file scope from there on (a type
+     without a tag gets a numbered core tag, `Elab.blockTag`, and
+     `anonTag` names it until the type around it is complete). The
+     names of the types whose member lists are still open are in scope
+     (`PEnv.openTag`, §6.2.1p7) for types that are not complete yet
+     (§6.7.2.1p8), so no member has such a type; `ldefine_elab` proves
+     the elaborator agrees, by induction on the nesting (`FileTagsP`,
+     whose list `P` has the kind and core tag of each pending type).
+     Not yet of the fragments: structure types with
      bit-fields defined in a block (`lmember` of `ltagItem` takes no
      width; block-scope types have no `PEnv.bits`); unions with bit-fields;
      initializer lists for them (`laggOk`); automatic objects of them

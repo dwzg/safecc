@@ -476,16 +476,13 @@ def lmemOk (dm : DataModel) (E : TypeEnv) : LMem → Bool
     bfType k && decide (w ≤ (if k = .bool then 1 else dm.width k)) &&
       x.all fun y => decide (0 < w) && !Elab.isRunMember y
 
-/-- The tags in scope `st` in the member list of a structure or union
-specifier at file scope (§6.2.1p7) whose own name, and those of the
-specifiers whose member lists enclose it, are `pend`: the tags of `st`,
-but none of `pend`, whose types are not complete in the member list
-(§6.7.2.1p8), so that no member of the fragment can have them
-(§6.7.2.1p3), or, for a type without a tag, which no tag names
-(`tagOf none` names it only after its member list). -/
-def lscopeP (pend : List String) (st : String → Option (CompositeKind × String)) :
-    String → Option (CompositeKind × String) :=
-  fun y => if pend.contains y then none else st y
+/-- The names of the tags `σ` with the name `y` declaring the structure
+or union type of the kind `k` and the core tag `c` (§6.2.1p7, §6.7.2.3p6):
+a tag, or `tagOf none`, is in scope from the specifier that declares it
+on, in its own member list too, whose type is not complete before the
+end of that list (§6.7.2.1p8). -/
+def PEnv.openTag (σ : PEnv) (y : String) (k : CompositeKind) (c : String) : PEnv :=
+  { σ with stags := fun z => if z = y then some (k, c) else σ.stags z }
 
 /-- The identifiers in scope `σ` after the definition at file scope of
 the structure or union type of the kind `k` and the core tag `c`, which
@@ -519,56 +516,57 @@ def PEnv.defCore (dm : DataModel) (σ : PEnv) (k : CompositeKind) (y c : String)
 mutual
 /-- **The definition at file scope of a structure or union type**
 (§6.7.2.1, §6.7.2.3p6), a union if `u`, with the tag `tag`, if any, and
-the member declarations `members`, inside the member lists of the
-specifiers named `pend` (§6.7.2.1p1): the identifiers in scope `σ` after
+the member declarations `members`: the identifiers in scope `σ` after
 it, or `none` if it is not of the fragment. With a tag, no declaration
-before it declares the tag (§6.7.2.3p1, p4), here or in `pend`, and the
-tag has no `.`, as no identifier has (§6.4.2.1p1): the tag declares a
-new type (§6.7.2.3p6), whose core tag is the tag, unique at file scope.
-Without a tag the type is a new one too (§6.7.2.3p6), whose core tag is
-unique (`Elab.blockTag` of the number of the types declared before it
-without a tag or in a block), and which the name `tagOf none` then
-names, which no tag of the source is (§6.4.2.1p1). The member
-declarations come first (`lfields`), and may define types themselves,
-whose tags are then in scope (§6.2.1p4: the scope of a member list is the
-scope that encloses the specifier); then the type is complete
-(`PEnv.defCore`, §6.7.2.1p8). -/
-def ldefine (dm : DataModel) (pend : List String) (σ : PEnv) (u : Bool) :
+before it declares the tag (§6.7.2.3p1, p4), here or in a member list
+that encloses it, and the tag has no `.`, as no identifier has
+(§6.4.2.1p1): the tag declares a new type (§6.7.2.3p6), whose core tag
+is the tag, unique at file scope. Without a tag the type is a new one
+too (§6.7.2.3p6), whose core tag is unique (`Elab.blockTag` of the
+number of the types declared before it without a tag or in a block),
+and which the name `tagOf none` names, which no tag of the source is
+(§6.4.2.1p1). The name is in scope from the specifier on
+(`PEnv.openTag`, §6.2.1p7), for a type that is not complete before the
+end of the member list (§6.7.2.1p8), so that no member of the fragment
+can have it (§6.7.2.1p3, `lmemOk`). The member declarations come first
+(`lfields`), and may define types themselves, whose names are then in
+scope (§6.2.1p4: the scope of a member list is the scope that encloses
+the specifier); then the type is complete (`PEnv.defCore`). -/
+def ldefine (dm : DataModel) (σ : PEnv) (u : Bool) :
     Option String → List Ast.StructDecl → Option PEnv
   | some x, members =>
-    if (σ.stags x).isNone && !x.toList.contains '.' && !pend.contains x then
-      match lfields dm (x :: pend) σ members with
+    if (σ.stags x).isNone && !x.toList.contains '.' then
+      match lfields dm (σ.openTag x (if u then .union else .struct) x) members with
       | some (σ', ms) => σ'.defCore dm (if u then .union else .struct) x x ms
       | none => none
     else none
   | none, members =>
-    match lfields dm (Elab.anonTag :: pend) { σ with ntag := σ.ntag + 1 } members with
+    match lfields dm ({ σ with ntag := σ.ntag + 1 }.openTag Elab.anonTag
+        (if u then .union else .struct) (Elab.blockTag Elab.anonTag σ.ntag)) members with
     | some (σ', ms) =>
       σ'.defCore dm (if u then .union else .struct) Elab.anonTag (Elab.blockTag Elab.anonTag σ.ntag) ms
     | none => none
 
 /-- The member declarations `members` of a structure or union type at
-file scope, inside the member lists of the specifiers named `pend`
-(§6.7.2.1p1), one after the other, with the identifiers in scope `σ`:
-each a member declaration of the fragment (`lfield`, with the tags in
-scope `lscopeP pend`), of a member of an object type of the fragment
-with the types in scope there (`lmemOk`, §6.7.2.1p3); or one that
-defines a structure or union type with a tag (`nestedDef`, `ldefine`),
-whose tag is in scope after it (§6.2.1p4, p7) and which then declares
-the member as with that tag (§6.7.2.3p9). The identifiers in scope after
-them, and their members. -/
-def lfields (dm : DataModel) (pend : List String) (σ : PEnv) :
+file scope, one after the other, with the identifiers in scope `σ`: each
+a member declaration of the fragment (`lfield`), of a member of an
+object type of the fragment with the types in scope there (`lmemOk`,
+§6.7.2.1p3); or one that defines a structure or union type (`ldefine`),
+whose name is in scope after it (§6.2.1p4, p7) and which then declares
+the member as with that name (§6.7.2.3p9). The identifiers in scope
+after them, and their members. -/
+def lfields (dm : DataModel) (σ : PEnv) :
     List Ast.StructDecl → Option (PEnv × List LMem)
   | [] => some (σ, [])
   | .field specs ds :: rest =>
     match (match specs with
-      | [.su u (some x) ms] =>
-        (ldefine dm pend σ u (some x) ms).map fun σ1 => (σ1, Ast.StructDecl.field [.suRef u x] ds)
+      | [.su u tag ms] =>
+        (ldefine dm σ u tag ms).map fun σ1 => (σ1, Ast.StructDecl.field [.suRef u (tagOf tag)] ds)
       | _ => some (σ, .field specs ds)) with
     | some (σ1, d) =>
-      match lfield (lscopeP pend σ1.stags) (fun _ => none) d with
+      match lfield σ1.stags (fun _ => none) d with
       | some m =>
-        if lmemOk dm σ1.tags m then (lfields dm pend σ1 rest).map fun r => (r.1, m :: r.2)
+        if lmemOk dm σ1.tags m then (lfields dm σ1 rest).map fun r => (r.1, m :: r.2)
         else none
       | none => none
     | none => none
@@ -586,7 +584,7 @@ object, if any. -/
 def ltagDecl (dm : DataModel) (σ : PEnv) :
     Ast.Decl → Option (PEnv × Option (String × CType × Bool × Option Ast.Init))
   | .decl [.su u tag members] ds =>
-    match ldefine dm [] σ u tag members, ds with
+    match ldefine dm σ u tag members, ds with
     | some σ1, [] => if tag.isSome then some (σ1, none) else none
     | some σ1, _ =>
       (ldecl dm σ1.ecs σ1.stags (fun _ => none) (.decl [.suRef u (tagOf tag)] ds)).map fun r => (σ1, some r)
