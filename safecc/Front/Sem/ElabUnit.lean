@@ -2584,12 +2584,12 @@ theorem UInv.tagDef (hs : PSane dm) {pre : List (String × LFun)} {σ σ1 : PEnv
     {n : Nat} {u : Bool}
     {tag : Option String} {members : List Ast.StructDecl} {t : CType}
     (h : UInv dm ptrs FS pre OS opre σ s)
-    (hd : ldefine dm [] σ u tag members = some σ1)
+    (hd : ldefine dm σ u tag members = some σ1)
     (he : elabStruct (n + 1) u tag members s = .ok (t, s')) :
     ∃ c, t = .composite (if u then .union else .struct) c ∧
       σ1.stags (tagOf tag) = some ((if u then .union else .struct), c) ∧
       UInv dm ptrs FS pre OS opre σ1 s' := by
-  obtain ⟨c, ht, hst, hF, hfr, hX, -, -, -⟩ := ldefine_elab hs n h.ft.toP h.edm h.one hd he
+  obtain ⟨c, ht, hst, hF, hfr, hX, -, -⟩ := ldefine_elab hs n h.ft.toP h.edm h.one hd he
   obtain ⟨hids, -, hcall⟩ := ldefine_ids hd
   have hF' := hF.toF
   rw [hfr] at hF' ⊢
@@ -2621,7 +2621,7 @@ theorem UInv.tagObj (hs : PSane dm) {pre : List (String × LFun)} {σ σ1 σ2 : 
     {members : List Ast.StructDecl}
     {ds : List Ast.InitDeclarator} {x : String} {t : CType} {c : Bool} {init : Option Ast.Init}
     {out : List Stmt} {os2 : List (LObj × Bool)} (h : UInv dm ptrs FS pre OS opre σ s)
-    (hd : ldefine dm [] σ u tag members = some σ1)
+    (hd : ldefine dm σ u tag members = some σ1)
     (hds : ds ≠ [])
     (hdl : ldecl dm σ1.ecs σ1.stags (fun _ => none) (.decl [.suRef u (tagOf tag)] ds) = some (x, t, c, init))
     (hlo : lobjDecl dm ptrs σ1 opre x t c init false = some (σ2, os2))

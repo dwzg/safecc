@@ -244,30 +244,31 @@ theorem ldecl_suRef_len {dm : DataModel} {ec : String → Option Int} {st : Stri
 mutual
 /-- The member declarations of a definition of the fragment have one
 member declarator each, those of the types they define too. -/
-theorem ldefine_single {dm : DataModel} : ∀ {pend : List String} {σ σ1 : PEnv} {u : Bool}
+theorem ldefine_single {dm : DataModel} : ∀ {σ σ1 : PEnv} {u : Bool}
     {tag : Option String} {members : List Ast.StructDecl},
-    ldefine dm pend σ u tag members = some σ1 → fieldsSingle members = true
-  | pend, σ, σ1, u, some x, members, h => by
+    ldefine dm σ u tag members = some σ1 → fieldsSingle members = true
+  | σ, σ1, u, some x, members, h => by
     unfold ldefine at h
     split at h
     · split at h
       · rename_i σ' ms hf
-        exact lfields_single (σ2 := σ') hf
+        exact lfields_single (σ := σ.openTag x _ x) (σ2 := σ') hf
       · cases h
     · cases h
-  | pend, σ, σ1, u, none, members, h => by
+  | σ, σ1, u, none, members, h => by
     unfold ldefine at h
     split at h
     · rename_i σ' ms hf
-      exact lfields_single (σ := { σ with ntag := σ.ntag + 1 }) (σ2 := σ') hf
+      exact lfields_single (σ := ({ σ with ntag := σ.ntag + 1 } : PEnv).openTag _ _ _) (σ2 := σ') hf
     · cases h
 
-theorem lfields_single {dm : DataModel} : ∀ {pend : List String} {σ σ2 : PEnv}
+theorem lfields_single {dm : DataModel} : ∀ {σ σ2 : PEnv}
     {members : List Ast.StructDecl} {ms : List LMem},
-    lfields dm pend σ members = some (σ2, ms) → fieldsSingle members = true
-  | pend, σ, σ2, [], ms, h => rfl
-  | pend, σ, σ2, d :: rest, ms, h => by
-    obtain ⟨σ1, d', m, ms', hm, -, hr, -, hd⟩ := lfields_cons h
+    lfields dm σ members = some (σ2, ms) → fieldsSingle members = true
+  | σ, σ2, [], ms, h => rfl
+  | σ, σ2, d :: rest, ms, h => by
+    obtain ⟨σ1, m, ms', hs, hr, -⟩ := lfields_cons h
+    obtain ⟨d', hm, -, hd⟩ := lfstep_some hs
     have h2 := lfields_single hr
     have h1 := lfield_single hm
     rcases hd with ⟨-, rfl⟩ | ⟨u, x, members, ds, rfl, hx, rfl⟩
