@@ -1080,20 +1080,29 @@ def requireModifiable (v : EV) : E Unit := do
 /-- An assignment to the bit-field `l` (§6.5.16, §6.5.2.4, §6.5.3.1):
 `new` gives the value to store, converted to the declared type, from the
 value the bit-field has. `l` is evaluated once: the address of its bytes
-is kept in a temporary object if `l` is not simple. The value of the
-expression is that of the bit-field after the assignment (§6.5.16p3), or
-with `post` the one before (§6.5.2.4p2). `simple` says that `new` does not
-use the value the bit-field has: a volatile bit-field is then not read,
-but for the bytes it shares (`Bit-fields`). -/
-def bitAssign (l : EV) (new : EV → E Expr) (post : Bool) (simple : Bool := false) : E EV := do
+is kept in a temporary object if `l` is not simple. With `again`, the
+caller has evaluated what `new` evaluates that may have effects before
+(`assignOpEV`), so that the lvalue of a bit-field that is not volatile
+and has no effects (`effectFree`) is evaluated again for each byte
+instead: nothing it reads changes in between, as the bytes of the
+bit-field are not those of an object it reads (§6.5p7). The value of
+the expression is that of the bit-field after the assignment
+(§6.5.16p3), or with `post` the one before (§6.5.2.4p2), which is kept
+in the elaborator's own object (`scratchVar`) for a bit-field that is
+not volatile, the new value computed from it for each byte. `simple`
+says that `new` does not use the value the bit-field has: a volatile
+bit-field is then not read, but for the bytes it shares (`Bit-fields`). -/
+def bitAssign (l : EV) (new : EV → E Expr) (post : Bool) (simple : Bool := false)
+    (again : Bool := false) : E EV := do
   let (some (bit, w), CType.int k) := (l.bits, l.t) | err "elaboration: not a bit-field"
   let dm := (← get).dm
   let uc : CType := .int .uchar
+  let ull : CType := .int .ullong
   let wk := bitWork dm bit w
   let rk := bitKind dm k w
   let mut pre : List Expr := []
   let mut byte : Nat → Expr := fun i => elemLv dm uc l.e i
-  if !simpleLv l.e then
+  if !simpleLv l.e && !(again && effectFree l.e && !l.volatile) then
     let pt : CType := .pointer {} uc
     let c ← tempVar pt
     pre := [.assign pt (.var c) (.decay l.e)]
@@ -1111,20 +1120,27 @@ def bitAssign (l : EV) (new : EV → E Expr) (post : Bool) (simple : Bool := fal
   let read := match raw with
     | some (c, _) => bitValue dm wk (bitField dm (.load (.int wk) (.var c)) bit w) w k
     | none => bitValue dm wk (bitLoad dm byte bit w) w k
+  -- the elaborator's own object: the new value, kept until it is stored
+  -- and the value of the expression is computed, or with `post` the value
+  -- before
+  let tmp ← scratchVar
+  let keep := post && !l.volatile
   let mut cur : EV := { e := read, t := .int rk }
   if post then
-    let old ← tempVar (.int rk)
-    pre := pre ++ [.assign (.int rk) (.var old) read]
-    cur := { e := .load (.int rk) (.var old), t := .int rk }
+    if keep then
+      pre := pre ++ [.assign ull (.var tmp) (if rk == .ullong then read else .cast (.int rk) ull read)]
+      let u : Expr := .load ull (.var tmp)
+      cur := { e := if rk == .ullong then u else .cast ull (.int rk) u, t := .int rk }
+    else
+      let old ← tempVar (.int rk)
+      pre := pre ++ [.assign (.int rk) (.var old) read]
+      cur := { e := .load (.int rk) (.var old), t := .int rk }
   let v ← new cur
-  -- the new value, kept in the elaborator's own object until it is stored
-  -- and the value of the expression is computed: `stored` gives its bits,
-  -- at their place in the bytes
-  let tmp ← scratchVar
-  let ull : CType := .int .ullong
+  -- `stored` gives the bits of the new value, at their place in the bytes
   let set := Expr.assign ull (.var tmp) (if k == .ullong then v else .cast (.int k) ull v)
-  let u : Expr := .load ull (.var tmp)
-  let u : Expr := if k == .ullong then u else .cast ull (.int k) u
+  let u : Expr := if keep then v else
+    let u : Expr := .load ull (.var tmp)
+    if k == .ullong then u else .cast ull (.int k) u
   let u : Expr := if k == wk then u else .cast (.int k) (.int wk) u
   let u := if w ≥ dm.width wk then u else .binop .band wk u (.intConst wk (2 ^ w - 1))
   let stored := if bit % 8 == 0 then u else .binop .shl wk u (.intConst .int (bit % 8))
@@ -1143,11 +1159,12 @@ def bitAssign (l : EV) (new : EV → E Expr) (post : Bool) (simple : Bool := fal
     if post then cur.e
     else bitValue dm wk (if bit % 8 == 0 then stored
       else .binop .shr wk stored (.intConst .int (bit % 8))) w k
-  return { e := (pre ++ [set] ++ stores).foldr (fun a acc => Expr.comma a acc) result, t := .int rk }
+  return { e := (pre ++ (if keep then [] else [set]) ++ stores).foldr (fun a acc => Expr.comma a acc)
+             result, t := .int rk }
 
 /-- Simple assignment of a converted value (§6.5.16.1). -/
 def assignEV (l : EV) (r : Expr) : E EV := do
-  if l.bits.isSome then return ← bitAssign l (fun _ => pure r) false true
+  if l.bits.isSome then return ← bitAssign l (fun _ => pure r) false true true
   if !l.volatile then return { e := .assign l.t l.e r, t := l.t }
   match l.t with
   | .int k => return { e := .vstore k l.e r, t := l.t }
@@ -1252,7 +1269,20 @@ def assignOpEV (op : DataModel.ArithOp) (post : Bool) (l r : EV) : E EV := do
     if l.bits.isSome then
       -- `l = l op r` with `l` evaluated once (§6.5.16.2p3)
       let rk ← kindOf r "the right operand"
-      return ← bitAssign l (fun cur => do
+      -- an lvalue that `bitAssign` evaluates again for each byte: the right
+      -- operand is evaluated first (the operands are unsequenced,
+      -- §6.5.16p3), and kept in the elaborator's own object until the
+      -- value of the bit-field is read
+      let again := !simpleLv l.e && effectFree l.e && !l.volatile
+      let mut stash : Option Expr := none
+      let mut r := r
+      if again && !post then
+        let tmp ← scratchVar
+        let ull : CType := .int .ullong
+        stash := some (.assign ull (.var tmp) (if rk == .ullong then r.e else .cast (.int rk) ull r.e))
+        let u : Expr := .load ull (.var tmp)
+        r := { e := if rk == .ullong then u else .cast ull (.int rk) u, t := .int rk }
+      let res ← bitAssign l (fun cur => do
         let ck ← kindOf cur "the left operand"
         let val : EV :=
           if op.isShift then
@@ -1261,7 +1291,8 @@ def assignOpEV (op : DataModel.ArithOp) (post : Bool) (l r : EV) : E EV := do
           else
             let k := dm.commonKind ck rk
             { e := .binop op k (toKind k cur) (toKind k r), t := .int k }
-        return toKind lk val) post
+        return toKind lk val) post (again := again)
+      return { res with e := afterPre stash res.e }
     if l.volatile then return ← volatileOpEV op post lk l r
     let rk ← kindOf r "the right operand"
     if op.isShift then

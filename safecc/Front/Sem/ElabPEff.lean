@@ -2114,7 +2114,7 @@ theorem QR.bfStore (hs : PSane dm) (hc : ctx.dm = dm) {lv ve : Expr} {P : SV} {b
     (by simp [qmap, h2, bind, Except.bind, lift, pure, Except.pure, Except.mapError])
   obtain ⟨hm4, hfit, N', hN'⟩ := bfStore_core hs hc hl hsc hne hk hw0 hwk hsw hj
     (x := dm.convert b.kind v.toInt) hm hm2 ⟨N, fun f hf => by simpa [toVal, SV.toInt] using hN f hf⟩
-    h3 h3r h4
+    h3 h3r h4 (fun _ _ _ _ => rfl)
   exact ⟨hfit, hm4, N', fun f hf => by simpa [toVal, SV.toInt] using hN' f hf⟩
 
 /-- The value of a bit-field lvalue of the fragment (`Elab.rval`): the read
@@ -2133,21 +2133,27 @@ gives from the value of the bit-field (`Elab.bitAssign`, §6.5.16.2p3):
 the core expression `bfStoreExpr`, which keeps the state. -/
 theorem bitAssign_upd {s : Elab.St} {vb : EV} {k : CompositeKind} {tag rn : String} {c : Bool}
     {b : BitF} {new : EV → Elab.E Expr} {ve : Expr} {core : Ident} {qt : QType} {st : Bool}
-    (hd : s.dm = dm)
-    (hsimple : simpleLv vb.e = true) (hvol : vb.volatile = false) (hk : bfType b.kind = true)
+    {ag : Bool} (hd : s.dm = dm)
+    (hsimple : (!simpleLv vb.e && !(ag && effectFree vb.e)) = false)
+    (hvol : vb.volatile = false) (hk : bfType b.kind = true)
     (hsw : b.bit % 8 + b.width ≤ dm.width .uint)
     (hsc : s.ids.findSome? (·.lookup scratchName) = some (.var core qt st))
     (hnew : new ⟨(bitRV dm (.member vb.e k tag rn) b).e, .int (bitKind dm b.kind b.width), false,
       false, false, false, false, false, none⟩ s = .ok (ve, s)) :
-    bitAssign (bitEV vb k tag rn c b) new false false s =
+    bitAssign (bitEV vb k tag rn c b) new false false ag s =
       .ok ({ e := bfStoreExpr dm (.member vb.e k tag rn) core ve b.bit b.width b.kind,
              t := .int (bitKind dm b.kind b.width) }, s) := by
   have hwk : bitWork dm b.bit b.width = .uint := by simp [bitWork, hsw]
   have hku : (b.kind == .ullong) = false := by
     cases h : b.kind <;> simp_all [bfType]
+  have hcond : ¬ (simpleLv (.member vb.e k tag rn) = false ∧
+      (ag = false ∨ effectFree (.member vb.e k tag rn) = false)) := by
+    simp only [simpleLv, effectFree]
+    revert hsimple
+    cases simpleLv vb.e <;> cases ag <;> cases effectFree vb.e <;> simp
   unfold bitAssign
   simp only [bitRV, hwk] at hnew
-  simp [bitEV, hsimple, simpleLv, hvol, hd, hwk, hku, scratchVar, lookupId, hsc, bind,
+  simp [bitEV, hcond, hvol, hd, hwk, hku, scratchVar, lookupId, hsc, bind,
     StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure,
     Except.bind, bfStoreExpr, bfStored, bfScratch, bitStores_eq hsw, hnew]
 
@@ -2200,9 +2206,13 @@ theorem assignOpEV_bit {s s' : Elab.St} {vb : EV} {k : CompositeKind} {tag rn : 
   have e4 := requireModifiable_st hrm
   subst e4
   simp only [hrm] at he
+  have e5 : simpleLv (bitEV vb k tag rn c b).e = true := by simp [bitEV, simpleLv, hsimple]
+  simp only [e5, Bool.not_true, Bool.false_and, Bool.false_eq_true, ↓reduceIte, StateT.bind,
+    bind, Except.bind] at he
   rw [bitAssign_upd (ve := (toKind b.kind (bfOpEV dm aop (bitCur dm (.member vb.e k tag rn) b) r
-          (bitKind dm b.kind b.width) kr))) hd hsimple hvol hk hsw hsc] at he
-  · simp only [Except.ok.injEq, Prod.mk.injEq] at he
+          (bitKind dm b.kind b.width) kr))) (ag := false) hd (by simp [hsimple]) hvol hk hsw hsc] at he
+  · simp only [StateT.bind, StateT.pure, bind, Except.bind, pure, Except.pure, Except.ok.injEq,
+      Prod.mk.injEq, afterPre] at he
     obtain ⟨rfl, rfl⟩ := he
     exact ⟨rfl, rfl⟩
   · simp only [StateT.bind, StateT.pure, bind, Except.bind, pure, Except.pure, hd]
@@ -3412,7 +3422,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         unfold assignEV at he
         simp only [show (bitEV vb k tag rn (σ.cq k tag f) b).bits.isSome = true from rfl,
           ↓reduceIte] at he
-        rw [bitAssign_simple ha2.dm simb volb hk hsw hfind] at he
+        rw [bitAssign_simple ha2.dm (by simp [simb]) volb hk hsw hfind] at he
         simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure,
           Except.ok.injEq, Prod.mk.injEq] at he
         obtain ⟨rfl, rfl⟩ := he
