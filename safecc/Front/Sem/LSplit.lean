@@ -470,7 +470,9 @@ theorem lunitA_single {dm : DataModel} {frame : String → Nat} {ptrs : String �
         refine ⟨lfileDecl_single hd, ?_⟩
         split at h
         · exact lunitA_single _ _ rest r h
-        · cases h
+        · split at h
+          · exact lunitA_single _ _ rest r h
+          · cases h
       · split at h
         · rename_i σ1 ht
           exact ⟨ltagDecl_single ht, lunitA_single _ _ rest r h⟩
@@ -489,7 +491,9 @@ theorem lunitA_single {dm : DataModel} {frame : String → Nat} {ptrs : String �
             · rename_i heo
               obtain ⟨o, items, c, d, rfl, -⟩ := lenumObj_some heo
               split at h
-              · exact ⟨rfl, lunitA_single _ _ rest r h⟩
+              · split at h
+                · exact ⟨rfl, lunitA_single _ _ rest r h⟩
+                · cases h
               · cases h
             · split at h
               · rename_i x t c he

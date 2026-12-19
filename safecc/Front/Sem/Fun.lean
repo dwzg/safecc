@@ -4,6 +4,7 @@ import safecc.Front.Elab.Fp
 import safecc.Front.Elab.Basic
 import safecc.Front.Sem.TEnv
 import safecc.Front.Sem.BitField
+import safecc.Front.Split
 
 /-!
 # Functions
@@ -392,6 +393,12 @@ def lenumObj (dm : DataModel) (σ : PEnv) :
     | none => none
   | _ => none
 
+/-- The enumeration constants a definition of an enumeration type with
+the declarator of an object declares (`lenumObj`, §6.7.2.2p3). -/
+def lenumObjIds : Ast.Decl → List String
+  | .decl [.enum _ items _] [_] => lenumIds items
+  | _ => []
+
 /-- Whether `σ` declares `x` as a typedef name for the type `t`,
 `const`-qualified or not (`c`): a typedef name may be declared again as
 the same type (§6.7p3), which changes nothing. -/
@@ -465,6 +472,12 @@ def lcompat : CType → CType → Bool
 known size, if one is (§6.2.7p3, first item); otherwise the type. -/
 def lcomposite (t t' : CType) : CType := if lincomplete t then t' else t
 
+/-- Whether one of the objects `os` declared so far has the identifier
+`x`. For an identifier not in scope, that is an object declared with
+`extern` that the translation unit does not define (`lextObj`): its
+identifier is not declared again (§6.7p3, §6.2.2p7). -/
+def lknown (os : List (LObj × Bool)) (x : String) : Bool := os.any (·.1.name == x)
+
 /-- The object of the first declaration of the identifier `x` at file
 scope (§6.9.2), with the identifiers in scope `σ` and the objects `os`
 declared before it, each with whether it is defined so far: an object of
@@ -484,7 +497,7 @@ def lnewObj (ptrs : String → Pointer) (σ : PEnv) (os : List (LObj × Bool)) (
   let T := ldim dm (σ.ecsIn x) σ.tags t init
   let σ' := σ.bind x (.obj t c (ptrs x))
   if ldeclOk dm σ x (if init.isSome then T else lfill T) && init.all (linitIOk dm σ' T) &&
-      init.all (lstaticOk T) && !implName x then
+      init.all (lstaticOk T) && !implName x && !lknown os x then
     some (σ.bind x (.obj T c (ptrs x)),
       os ++ [({ name := x, ty := T, init := init, σ := σ', const := c }, !ext)])
   else none
@@ -541,11 +554,36 @@ def lobjDecl (ptrs : String → Pointer) (σ : PEnv) (os : List (LObj × Bool)) 
   | some (.obj T0 c0 _) => lredecl dm ptrs σ os x T0 c0 t c init ext
   | some _ => none
 
-/-- The objects of a translation unit at its end (§6.9.2p2): each is
-defined, by a declaration with an initializer or a tentative
-definition, and an array of unknown size has one element (`lfill`). -/
-def lfinish (os : List (LObj × Bool)) : Option (List LObj) :=
-  if os.all (·.2) then some (os.map fun p => { p.1 with ty := lfill p.1.ty }) else none
+/-- The identifiers the declarators of an external declaration declare
+(§6.7p1, §6.7.6, §6.9.1p2). -/
+def lextNames : Ast.ExtDecl → List String
+  | .decl _ (.decl _ ds) => ds.filterMap (·.d.name?)
+  | .decl _ (.assert _ _) => []
+  | .fn _ _ d _ _ => d.name?.toList
+
+/-- The object of a declaration of the identifier `x` at file scope with
+`extern` and without an initializer (§6.7.1, §6.9.2p1), which is no
+definition, of the type `t`, `const`-qualified if `c`, with the
+identifiers in scope `σ`, when no declaration of the translation unit
+after it declares `x` again: the object has external linkage (§6.2.2p4,
+p5) and the unit does not define it. It is of the program only if
+another translation unit defines it; an expression that uses it is then
+outside the program of the unit, which has no definition of it (§6.9p5).
+So it is in no scope of the unit's semantics: the unit is of the
+fragment only if nothing after the declaration uses it. -/
+def lextObj (σ : PEnv) (x : String) (t : CType) (c : Bool) : LObj :=
+  { name := x, ty := t, init := none, σ := σ, const := c }
+
+/-- The objects of a translation unit at its end (§6.9.2p2), with the
+identifiers `σ` in scope at file scope: each object in scope is defined,
+by a declaration with an initializer or a tentative definition, and an
+array of unknown size has one element (`lfill`); the objects the unit
+does not define (`lextObj`), none of which is in scope, are not objects
+of the program (§6.9p5). -/
+def lfinish (σ : PEnv) (os : List (LObj × Bool)) : Option (List LObj) :=
+  if os.all (fun p => p.2 || (σ.ids p.1.name).isNone) then
+    some ((os.filter (·.2)).map fun p => { p.1 with ty := lfill p.1.ty })
+  else none
 
 /-- The function definitions and the objects with static storage
 duration of a translation unit of the fragment (§6.9p1, §6.9.1, §6.9.2),
@@ -590,22 +628,28 @@ declaration is one of:
 * a typedef declaration whose specifiers define a structure or union
   type (`ltagTdef`), which is then as the definition of the type above
   followed by a typedef declaration of the type.
+* a declaration of an object with `extern` and without an initializer
+  (§6.7.1, §6.9.2p1) of an identifier that no declaration before or after
+  it declares: an object the unit does not define (`lextObj`), which is
+  in no scope of the unit (§6.9p5).
 No function or object the unit declares has a name of the
-implementation (`implName`).
+implementation (`implName`), nor the identifier of an object the unit
+does not define (`lknown`, §6.7p3).
 Each function `x` is the function `x` of `PDen.fn`, whose frame takes
-`frame x` (§5.2.4.1). At the end of the unit each object is defined
-(§6.9.2p2, `lfinish`): an object only declared with `extern` is not of
-the fragment. The function definitions, in order, and the objects, in
-the order of their first declarations, each with its composite type, its
-initializer, if any (§6.9.2p2: one definition of the object, with the
-composite type and the initializer, or as if with `{ 0 }`). -/
+`frame x` (§5.2.4.1). At the end of the unit each object in scope is
+defined (§6.9.2p2, `lfinish`): an object only declared with `extern` and
+used is not of the fragment. The function definitions, in order, and the
+objects the unit defines, in the order of their first declarations, each
+with its composite type, its initializer, if any (§6.9.2p2: one
+definition of the object, with the composite type and the initializer,
+or as if with `{ 0 }`). -/
 def lunitA (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer) :
     PEnv → List (LObj × Bool) → Ast.TransUnit → Option (List (String × LFun) × List LObj)
-  | _, os, [] => (lfinish os).map fun os' => ([], os')
+  | σ, os, [] => (lfinish σ os).map fun os' => ([], os')
   | σ, os, .decl _ dcl :: rest =>
     match lprotoOf σ.stags σ.tds dcl with
     | some (x, ret, tys) =>
-      if (σ.ids x).isNone then
+      if (σ.ids x).isNone && !lknown os x then
         (lunitA dm frame ptrs (σ.bind x (.fn x ret tys)) os rest).bind fun r =>
           match r.1.lookup x with
           | some f => if f.ret = ret ∧ f.params.map (·.2) = tys then some r else none
@@ -615,6 +659,10 @@ def lunitA (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer)
     | none =>
       match lfileDecl dm σ.ecs σ.stags σ.tds dcl with
       | some (x, t, c, init, ext) =>
+        if ext && init.isNone && (σ.ids x).isNone && !lknown os x && !implName x &&
+            !rest.any (fun e => (lextNames e).contains x) then
+          lunitA dm frame ptrs σ (os ++ [(lextObj σ x t c, false)]) rest
+        else
         match lobjDecl dm ptrs σ os x t c init ext with
         | some (σ1, os1) => lunitA dm frame ptrs σ1 os1 rest
         | none => none
@@ -628,32 +676,37 @@ def lunitA (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer)
         | none =>
           match lenumDecl dm σ dcl with
           | some σ1 =>
-            if (lenumDeclIds dcl).all (fun y => (σ.ids y).isNone) then
+            if (lenumDeclIds dcl).all (fun y => (σ.ids y).isNone) &&
+                (lenumDeclIds dcl).all (fun y => !lknown os y) then
               lunitA dm frame ptrs σ1 os rest
             else none
           | none =>
             match lenumObj dm σ dcl with
             | some (σ1, (x, t, c, init)) =>
-              match lobjDecl dm ptrs σ1 os x t c init false with
-              | some (σ2, os2) => lunitA dm frame ptrs σ2 os2 rest
-              | none => none
+              if (lenumObjIds dcl).all (fun y => !lknown os y) then
+                match lobjDecl dm ptrs σ1 os x t c init false with
+                | some (σ2, os2) => lunitA dm frame ptrs σ2 os2 rest
+                | none => none
+              else none
             | none =>
             match ltdef dm σ dcl with
             | some (x, t, c) =>
-              if (σ.ids x).isNone || ltdefAgain σ x t c then
+              if (σ.ids x).isNone && !lknown os x || ltdefAgain σ x t c then
                 lunitA dm frame ptrs (σ.bind x (.tdef t c)) os rest
               else none
             | none =>
               match ltagTdef dm σ dcl with
               | some (σ1, x, t, c) =>
-                if (σ1.ids x).isNone then lunitA dm frame ptrs (σ1.bind x (.tdef t c)) os rest
+                if (σ1.ids x).isNone && !lknown os x then
+                  lunitA dm frame ptrs (σ1.bind x (.tdef t c)) os rest
                 else none
               | none => none
   | σ, os, .fn _ specs d [] body :: rest =>
     match lfunDecl dm σ.ecs σ.stags σ.tds specs d with
     | some (x, ret, params) =>
       let σ' := σ.bind x (.fn x ret (params.map (·.2)))
-      if ((σ.ids x).isNone || ldeclared σ x ret (params.map (·.2))) && lfunOk dm σ' ret params body
+      if ((σ.ids x).isNone && !lknown os x || ldeclared σ x ret (params.map (·.2))) &&
+          lfunOk dm σ' ret params body
         && !implName x
       then
         (lunitA dm frame ptrs (tagsS dm σ' (.compound body)) os rest).bind fun r =>
