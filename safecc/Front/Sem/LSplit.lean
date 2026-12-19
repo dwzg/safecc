@@ -195,6 +195,12 @@ theorem lfield_single {st : String → Option (CompositeKind × String)}
     · rename_i hb _
       simp [fieldsSingle, lbase_single hb]
     · cases h
+  · split at h
+    · split at h
+      · rename_i hb
+        simp [fieldsSingle, lbase_single hb]
+      · cases h
+    · cases h
   · cases h
 
 theorem mapM_fieldsSingle {α : Type} {f : Ast.StructDecl → Option α}

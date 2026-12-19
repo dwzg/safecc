@@ -2972,4 +2972,45 @@ def ltysOf (src : String) : Option (List CType) :=
 -- not yet of the fragment: a type of unknown size
 #guard lunitOf "typedef int A[]; int main(void) { return 0; }" == none
 
+-- anonymous structures and unions as members (§6.7.2.1p13, p19): their
+-- members are members of the structure or union that contains them
+#guard lunitOf "struct S { int a; union { int b; long c; }; } s;
+  int main(void) { s.b = 3; s.a = 4; return s.b + s.a; }" == some ["main"]
+#guard coreRun "struct S { int a; union { int b; long c; }; } s;
+  int main(void) { s.b = 3; s.a = 4; return s.b + s.a; }" == some 7
+#guard lunitOf "struct S { char a; struct { int b; char c; }; int d; };
+  int main(void) { struct S s; struct S *p = &s; p->b = 1; p->c = 2; s.d = 3; return s.b + p->c + s.d; }"
+  == some ["main"]
+#guard coreRun "struct S { char a; struct { int b; char c; }; int d; };
+  int main(void) { struct S s; struct S *p = &s; p->b = 1; p->c = 2; s.d = 3; return s.b + p->c + s.d; }"
+  == some 6
+#guard coreRun "struct S { char a; struct { int b; char c; }; int d; };
+  int main(void) { return sizeof(struct S); }" == some 16
+#guard coreRun "struct S { char a; union { char b; long c; }; };
+  int main(void) { return sizeof(struct S) + _Alignof(struct S); }" == some 24
+#guard lunitOf "union U { struct { int a; int b; }; long c; };
+  int main(void) { union U u; u.a = 1; u.b = 2; return u.a + u.b; }" == some ["main"]
+#guard coreRun "union U { struct { int a; int b; }; long c; };
+  int main(void) { union U u; u.a = 1; u.b = 2; return u.a + u.b; }" == some 3
+-- nested anonymous members
+#guard lunitOf "struct S { int a; struct { union { int b; char c; }; int d; }; };
+  int main(void) { struct S s; s.b = 5; s.d = 2; return s.b - s.d; }" == some ["main"]
+#guard coreRun "struct S { int a; struct { union { int b; char c; }; int d; }; };
+  int main(void) { struct S s; s.b = 5; s.d = 2; return s.b - s.d; }" == some 3
+-- a `const` member of an anonymous structure is not modifiable (§6.3.2.1p1)
+#guard lunitOf "struct S { int a; struct { const int b; int c; }; };
+  int main(void) { struct S s; s.c = 1; return s.c; }" == some ["main"]
+#guard lunitOf "struct S { int a; struct { const int b; int c; }; };
+  int main(void) { struct S s; s.b = 1; return 0; }" == none
+-- the names of the members, those of anonymous members among them, are
+-- distinct (§6.7.2.1p13, §6.2.3p1)
+#guard lunitOf "struct S { int a; union { int a; long c; }; }; int main(void) { return 0; }" == none
+#guard lunitOf "struct S { union { int b; }; struct { int b; }; }; int main(void) { return 0; }" == none
+-- a member declaration with a tag and no declarator declares no member
+-- (§6.7.2.1p2)
+#guard lunitOf "struct S { int a; struct T { int b; }; }; int main(void) { return 0; }" == none
+-- not yet of the fragment: a bit-field reached through an anonymous member
+#guard lunitOf "struct S { struct { unsigned f : 3; }; };
+  int main(void) { struct S s; s.f = 1; return s.f; }" == none
+
 end SemTests
