@@ -1778,13 +1778,16 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
           · cases h
         · cases h
     | _ => simp [qty] at h
+  | .sizeofE _, _, h | .sizeofT _, _, h | .alignofT _, _, h => by
+    simp only [qty] at h
+    repeat' split at h
+    all_goals first | (cases h; done) | (rw [(szCl_some dm h).1]; rfl)
   | .string _, _, h | .generic .., _, h
-  | .compound .., _, h | .sizeofE _, _, h
+  | .compound .., _, h
   | .cast tn e, c, h => by
     simp only [qty, castCl] at h
     repeat' split at h
     all_goals first | (cases h; done) | (cases h; first | rfl | assumption)
-  | .sizeofT _, _, h | .alignofT _, _, h
   | .const (.kw _), _, h | .const (.ident _), _, h | .const (.float _), _, h
   | .const (.str ..), _, h | .const (.punct _), _, h => by simp [qty] at h
 
@@ -2076,12 +2079,6 @@ theorem QRes.rval_nv (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl}
   rw [h1] at hr
   cases hr
   exact h3
-
-/-- A member of a structure or union (§6.5.2.3), in parentheses or not. -/
-def bfExpr : Ast.Expr → Bool
-  | .member .. => true
-  | .paren e => bfExpr e
-  | _ => false
 
 /-- No integer constant expression is a member (§6.6p6). -/
 theorem iceVal_bfExpr : ∀ {e : Ast.Expr}, bfExpr e = true → iceVal dm σ e = none
@@ -3817,14 +3814,95 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
   | .string _, _ + 1, _, _, _, _, _, ht, _
   | .generic .., _ + 1, _, _, _, _, _, ht, _
   | .compound .., _ + 1, _, _, _, _, _, ht, _
-  | .sizeofE _, _ + 1, _, _, _, _, _, ht, _
-  | .sizeofT _, _ + 1, _, _, _, _, _, ht, _
-  | .alignofT _, _ + 1, _, _, _, _, _, ht, _
   | .const (.kw _), _ + 1, _, _, _, _, _, ht, _
   | .const (.ident _), _ + 1, _, _, _, _, _, ht, _
   | .const (.float _), _ + 1, _, _, _, _, _, ht, _
   | .const (.str ..), _ + 1, _, _, _, _, _, ht, _
   | .const (.punct _), _ + 1, _, _, _, _, _, ht, _ => by simp [qty] at ht
+  | .sizeofT tn, n + 1, s, c, v, s', ha, ht, he => by
+    refine Or.inl ?_
+    simp only [qty] at ht
+    rcases hlt : ltyName σ.stags σ.tds tn with _ | t <;> rw [hlt] at ht
+    · cases ht
+    obtain ⟨rfl, z, hz, hzn⟩ := szCl_some dm ht
+    rw [elabExpr] at he
+    el_simp at he
+    rcases h0 : elabTypeName n tn s with _ | ⟨qt, s0⟩ <;> simp only [h0, reduceCtorEq] at he
+    obtain ⟨rfl, hqt⟩ := elabTypeName_ltyName ha.stag ha.tdef hlt h0
+    have hz' : szVal s0.dm s0.tenv false t = some z := by rw [ha.dm, ha.tenv]; exact hz
+    rw [hqt, elab_sizeOf hz'] at he
+    simp only [Except.ok.injEq, Prod.mk.injEq] at he
+    obtain ⟨rfl, rfl⟩ := he
+    refine ⟨PKeeps.refl _, rfl, rfl, rfl, by rw [ha.dm]; rfl, ?_⟩
+    rw [ha.dm]
+    exact (QR.const hc (szVal_inRange hz)).mono fun m _ w m' fp hw => by
+      simp only [qrun, hlt, Option.map_some, Option.getD_some, hzn, pure, Except.pure,
+        Except.ok.injEq, Prod.mk.injEq] at hw
+      obtain ⟨rfl, rfl, rfl⟩ := hw
+      exact ⟨_, rfl⟩
+  | .alignofT tn, n + 1, s, c, v, s', ha, ht, he => by
+    refine Or.inl ?_
+    simp only [qty] at ht
+    rcases hlt : ltyName σ.stags σ.tds tn with _ | t <;> rw [hlt] at ht
+    · cases ht
+    obtain ⟨rfl, z, hz, hzn⟩ := szCl_some dm ht
+    rw [elabExpr] at he
+    el_simp at he
+    rcases h0 : elabTypeName n tn s with _ | ⟨qt, s0⟩ <;> simp only [h0, reduceCtorEq] at he
+    obtain ⟨rfl, hqt⟩ := elabTypeName_ltyName ha.stag ha.tdef hlt h0
+    have hz' : szVal s0.dm s0.tenv true t = some z := by rw [ha.dm, ha.tenv]; exact hz
+    rw [hqt, elab_alignOf hz'] at he
+    simp only [Except.ok.injEq, Prod.mk.injEq] at he
+    obtain ⟨rfl, rfl⟩ := he
+    refine ⟨PKeeps.refl _, rfl, rfl, rfl, by rw [ha.dm]; rfl, ?_⟩
+    rw [ha.dm]
+    exact (QR.const hc (szVal_inRange hz)).mono fun m _ w m' fp hw => by
+      simp only [qrun, hlt, Option.map_some, Option.getD_some, hzn, pure, Except.pure,
+        Except.ok.injEq, Prod.mk.injEq] at hw
+      obtain ⟨rfl, rfl, rfl⟩ := hw
+      exact ⟨_, rfl⟩
+  | .sizeofE e, n + 1, s, c, v, s', ha, ht, he => by
+    refine Or.inl ?_
+    simp only [qty] at ht
+    rcases hq : qty dm σ e with _ | ce <;> rw [hq] at ht
+    · cases ht
+    have hsz : szCl dm σ.tags false ce.ty = some c ∧ (∀ t, ce = .rv t → bfExpr e = false) := by
+      cases ce with
+      | lv t q => exact ⟨ht, fun _ h => by cases h⟩
+      | rv t =>
+        simp only at ht
+        split at ht
+        · cases ht
+        · rename_i hb; exact ⟨ht, fun _ _ => by simpa using hb⟩
+    obtain ⟨rfl, z, hz, hzn⟩ := szCl_some dm hsz.1
+    rw [elabExpr] at he
+    el_simp at he
+    rcases h1 : elabExpr n e s with _ | ⟨a0, sa0⟩ <;> simp only [h1, reduceCtorEq] at he
+    have key : PKeeps s sa0 ∧ a0.t = ce.ty ∧ a0.fn = false := by
+      rcases elab_peff hs hc e n ha hq h1 with hr | hr
+      · cases ce with
+        | lv t q => obtain ⟨h1, h2, -, -, h5, -⟩ := hr; exact ⟨h1, h5, h2⟩
+        | rv t => obtain ⟨h1, h2, -, -, h5, -⟩ := hr; exact ⟨h1, h5, h2⟩
+      · obtain ⟨hbe, k, rfl, -⟩ := hr
+        rw [hsz.2 _ rfl] at hbe; cases hbe
+    obtain ⟨hk, hty, hfn⟩ := key
+    simp only [modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, hfn, Bool.false_eq_true,
+      ↓reduceIte, pure, Except.pure] at he
+    split at he
+    · exact absurd he errBind_ok
+    · have hz' : szVal sa0.dm sa0.tenv false a0.t = some z := by
+        rw [hty, hk.dm, hk.tenv, ha.dm, ha.tenv]; exact hz
+      simp only [StateT.bind, StateT.pure] at he
+      rw [elab_sizeOf (s := { sa0 with objs := s.objs, refs := s.refs, blocks := s.blocks }) hz']
+        at he
+      cases he
+      refine ⟨hk.restore, rfl, rfl, rfl, by rw [hk.dm, ha.dm]; rfl, ?_⟩
+      rw [hk.dm, ha.dm]
+      exact (QR.const hc (szVal_inRange hz)).mono fun m _ w m' fp hw => by
+        simp only [qrun, hq, Option.map_some, Option.getD_some, hzn, pure, Except.pure,
+          Except.ok.injEq, Prod.mk.injEq] at hw
+        obtain ⟨rfl, rfl, rfl⟩ := hw
+        exact ⟨_, rfl⟩
   | .assign op l r, n + 1, s, c, v, s', ha, ht, he => by
     refine Or.inl ?_
     by_cases hop : op = "="

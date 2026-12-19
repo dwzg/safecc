@@ -1269,9 +1269,15 @@ theorem iceVal_ofEcs_mono {ec ec' : String → Option Int}
     rw [iceVal_ofEcs_mono hm c qc hc, iceVal_ofEcs_mono hm a qa ha, iceVal_ofEcs_mono hm b qb hb]
     exact h
   | .const t, p, h => by cases t <;> simpa only [iceVal] using h
+  | .sizeofE e, p, h => by
+    rw [iceVal] at h ⊢
+    rcases he : iceVal dm (PEnv.ofEcs ec) e with _ | q
+    · rw [he] at h; cases h
+    · rw [he] at h; rw [iceVal_ofEcs_mono hm e q he]; exact h
+  | .sizeofT _, p, h | .alignofT _, p, h => by simpa only [iceVal] using h
   | .string _, p, h | .generic .., p, h | .index .., p, h | .call .., p, h | .member .., p, h
-  | .postfix .., p, h | .compound .., p, h | .prefix .., p, h | .sizeofE _, p, h
-  | .sizeofT _, p, h | .alignofT _, p, h | .assign .., p, h | .comma .., p, h => by
+  | .postfix .., p, h | .compound .., p, h | .prefix .., p, h
+  | .assign .., p, h | .comma .., p, h => by
     simp only [iceVal, reduceCtorEq] at h
 
 theorem ldirect_mono {sz sz' : Ast.Expr → Option Int} (hm : ∀ e v, sz e = some v → sz' e = some v) :
