@@ -717,6 +717,20 @@ def qbf : Ast.Expr → Option BitF
     else none
   | _ => none
 
+/-- The bit-field that the left operand `E->f` of an assignment of the
+fragment designates (§6.5.2.3p4): a member of the structure that `E`, a
+pointer object of the shape `bfBase`, points to, which is not `const`,
+nor the bit-field (§6.5.16p2). -/
+def qbfA : Ast.Expr → Option BitF
+  | .member e true f =>
+    if bfBase e then
+      match bfTy σ e with
+      | some (.pointer q (.composite k tag), _) =>
+        if !(q.const || σ.cq k tag f) then bfOf dm σ k tag f else none
+      | _ => none
+    else none
+  | _ => none
+
 /-- The identifier of the implementation's own object (`Elab.scratchVar`),
 which no program can write (§6.4.2.1): an `unsigned long long` with
 static storage duration where it is in scope. -/
@@ -729,11 +743,12 @@ def scratchPtr : Option Pointer :=
   | some (.obj (.int .ullong) false p) => some p
   | _ => none
 
-/-- The type of a simple assignment of the fragment to a bit-field
-(§6.5.16p3, §6.3.1.1p2), whose right operand is classified `c`: an
-integer (§6.5.16.1p1), where the implementation's object is in scope. -/
+/-- The type of a simple assignment of the fragment to a bit-field `E.f`
+or `E->f` (§6.5.16p3, §6.3.1.1p2), whose right operand is classified
+`c`: an integer (§6.5.16.1p1), where the implementation's object is in
+scope. -/
 def qbfAsg (l : Ast.Expr) (c : Option Cl) : Option IntKind :=
-  match qbf dm σ l, c.map Cl.vt with
+  match qbf dm σ l <|> qbfA dm σ l, c.map Cl.vt with
   | some b, some (.int _) =>
     if (scratchPtr σ).isSome then some (bfKind dm b.kind b.width) else none
   | _, _ => none
@@ -976,6 +991,12 @@ def qconv (c : Option Cl) (r : SV × Mem × BFoot) : Except Err (SV × Mem × BF
   let w ← lift (lconv dm σ m c v)
   pure (w, m, { f with rd := rdOf dm σ c v ++ f.rd })
 
+/-- The pointer `E` of a bit-field `E->f` of the fragment (`qbfA`), read
+(§6.3.2.1p2): `E` has the shape `bfBase`, so it designates the object at
+`bfAddr` whatever the memory, whose bytes the read touches. -/
+def bfPtr (e : Ast.Expr) (m : Mem) : Except Err (SV × Mem × BFoot) :=
+  qconv dm σ (qty dm σ e) (bfAddr dm σ e, m, {})
+
 /-- The integer kind of the value of an expression of the
 classification `c`, or `int`. -/
 def kindOfCl (c : Option Cl) : IntKind :=
@@ -1179,6 +1200,13 @@ def qbfE (l : Ast.Expr) : Option (Ast.Expr × BitF) :=
   | .member e _ _ => (qbf dm σ l).map (e, ·)
   | _ => none
 
+/-- The bit-field that the left operand `E->f` of an assignment of the
+fragment designates (`qbfA`, §6.5.2.3p4), with `E`. -/
+def qbfAE (l : Ast.Expr) : Option (Ast.Expr × BitF) :=
+  match l with
+  | .member e _ _ => (qbfA dm σ l).map (e, ·)
+  | _ => none
+
 /-- The bit-field that `E.f` (`arrow` false) or `E->f` (`arrow` true)
 designates (§6.5.2.3p3, p4), if `f` names one of the fragment (`bfOf`). -/
 def bfMem (e : Ast.Expr) (arrow : Bool) (f : String) : Option BitF :=
@@ -1236,7 +1264,10 @@ at `ps` (`Elab.scratchVar`), an `unsigned long long`, while it stores the
 bits, and reads it from there, as it reads each object it stores (the
 value of an assignment): the object holds it after the assignment, and
 the program cannot designate it, so an access to it through the lvalue
-is undefined. -/
+is undefined, and so is one that `r1` makes to find the structure. Nor
+may the bit-field be in the bytes `r1` reads (§6.5p7: they are those of
+an object of pointer type, which an lvalue of the type of the bit-field
+may not access). -/
 def qbfStore (b : BitF) (ps : Pointer) (r1 r2 : Mem → Except Err (SV × Mem × BFoot)) :
     Mem → Except Err (SV × Mem × BFoot) := fun m => do
   let (p, m1, fl) ← r1 m
@@ -1245,12 +1276,43 @@ def qbfStore (b : BitF) (ps : Pointer) (r1 r2 : Mem → Except Err (SV × Mem ×
   let sp : Span := (⟨q.prov, q.addr + b.bit / 8⟩, bfCount b.bit b.width)
   if fl.clash fr || hits [sp] (fl.pend ++ fr.pend) then throw .unseq
   if q.prov = ps.prov then throw (.ub .invalidDeref)
+  if hits [sp] fl.rd || fl.rd.any (fun s => s.1.prov == ps.prov) then throw (.ub .invalidDeref)
   let m3 ← lift (writeInt dm m2 .ullong ps (dm.convert .ullong (dm.convert b.kind v.toInt)))
   let x := dm.convert b.kind (← lift (readInt dm m3 .ullong ps))
   let U := bfBits b.width x * 2 ^ (b.bit % 8)
   let m4 ← lift (bfStoreBytes dm q b.bit b.width U.toNat m3 (bfCount b.bit b.width))
   pure (.int (bfValue dm b.kind b.width (bfBits b.width x)), m4,
     ⟨fl.rd ++ fr.rd, sp :: (fl.wr ++ fr.wr), sp :: (fl.pend ++ fr.pend)⟩)
+
+/-- A simple assignment to the bit-field `b` of the structure that `r1`
+gives, of the value of `r2`, with `r2` evaluated first (the operands are
+unsequenced, §6.5.16p3): as `qbfStore`. -/
+def qbfStoreR (b : BitF) (ps : Pointer) (r1 r2 : Mem → Except Err (SV × Mem × BFoot)) :
+    Mem → Except Err (SV × Mem × BFoot) := fun m => do
+  let (v, m1, fr) ← r2 m
+  qbfStore dm b ps r1 (fun m => pure (v, m, fr)) m1
+
+/-- The value of the right operand of an assignment, of kind `kr`, that
+the implementation keeps in its object at `ps` (`Elab.assignOpEV`), with
+the accesses `fr` of its evaluation: converted to `unsigned long long`
+and back (§6.3.1.3). -/
+def qstashed (ps : Pointer) (kr : IntKind) (fr : BFoot) (m : Mem) :
+    Except Err (SV × Mem × BFoot) := do
+  let z ← lift (readInt dm m .ullong ps)
+  pure (.int (dm.convert kr z), m, fr)
+
+/-- A compound assignment `E op= y` to the bit-field `b` of the structure
+that `r1` gives (§6.5.16.2p3), with `y` evaluated first by `R2`, of kind
+`kr`, and kept in the implementation's object at `ps` while `r1` gives
+the structure and `R1` reads the bit-field (the operands are
+unsequenced, §6.5.16p3); then as `qbfStore` stores what `qbfUpd`
+computes. -/
+def qbfUpdR (b : BitF) (ps : Pointer) (aop : DataModel.ArithOp) (kr : IntKind)
+    (r1 R1 R2 : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) :=
+  fun m => do
+  let (y, m1, fr) ← R2 m
+  let m2 ← lift (writeInt dm m1 .ullong ps (dm.convert .ullong y.toInt))
+  qbfStore dm b ps r1 (qbfUpd dm aop (bfKind dm b.kind b.width) kr R1 (qstashed dm ps kr fr)) m2
 
 /-- `E++` (`aop` the addition) or `E--` (the subtraction) on the
 bit-field `b` of the structure that `r1` gives, whose value `R` reads
@@ -1480,6 +1542,18 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
               (qbfUpd dm aop (bfKind dm b.kind b.width) (kindOfCl (qty dm σ r)) (fun m => qrun m l)
                 (fun m => qrun m r >>= qconv dm σ (qty dm σ r))) m
           | none => pure (.int 0, m, {})
+      | _, _ =>
+      -- through a pointer: the right operand first (§6.5.16p3)
+      match qbfAE dm σ l, scratchPtr σ with
+      | some (e, b), some ps =>
+        if op = "=" then
+          qbfStoreR dm b ps (bfPtr dm σ e) (fun m => qrun m r >>= qconv dm σ (qty dm σ r)) m
+        else
+          match compoundOf op with
+          | some aop =>
+            qbfUpdR dm b ps aop (kindOfCl (qty dm σ r)) (bfPtr dm σ e) (fun m => qrun m l)
+              (fun m => qrun m r >>= qconv dm σ (qty dm σ r)) m
+          | none => pure (.int 0, m, {})
       | _, _ => pure (.int 0, m, {})
   | .prefix dec l =>
     match qty dm σ l with
@@ -1493,6 +1567,11 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
         qbfStore dm b ps (fun m => pure (bfAddr dm σ e, m, {}))
           (qbfUpd dm (if dec then .sub else .add) (bfKind dm b.kind b.width) .int
             (fun m => qrun m l) (fun m => pure (.int 1, m, {}))) m
+      | _, _ =>
+      match qbfAE dm σ l, scratchPtr σ with
+      | some (e, b), some ps =>
+        qbfUpdR dm b ps (if dec then .sub else .add) .int (bfPtr dm σ e) (fun m => qrun m l)
+          (fun m => pure (.int 1, m, {})) m
       | _, _ => pure (.int 0, m, {})
   | .postfix dec l =>
     match qty dm σ l with
@@ -1505,6 +1584,10 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
       | some (e, b), some ps =>
         qbfPost dm b ps (if dec then .sub else .add) (fun m => pure (bfAddr dm σ e, m, {}))
           (fun m => qrun m l) m
+      | _, _ =>
+      match qbfAE dm σ l, scratchPtr σ with
+      | some (e, b), some ps =>
+        qbfPost dm b ps (if dec then .sub else .add) (bfPtr dm σ e) (fun m => qrun m l) m
       | _, _ => pure (.int 0, m, {})
   | .call (.ident f) args => callRun σ f (fun ps m => qrunArgs m args ps) false m
   | _ => pure (.int 0, m, {})

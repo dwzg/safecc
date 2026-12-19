@@ -654,12 +654,24 @@ theorem qbf_congr {σ σ' : PEnv} (hi : σ'.ids = σ.ids) (ht : σ'.tags = σ.ta
   · simp only [bfTy_congr hi ht hq hb, hq, bfOf_congr ht hb]
   · rfl
 
+theorem qbfA_congr {σ σ' : PEnv} (hi : σ'.ids = σ.ids) (ht : σ'.tags = σ.tags)
+    (hq : σ'.cq = σ.cq) (hb : σ'.bits = σ.bits) : qbfA dm σ' = qbfA dm σ := by
+  funext l; unfold qbfA; split
+  · simp only [bfTy_congr hi ht hq hb, hq, bfOf_congr ht hb]
+  · rfl
+
 /-- The bit-field stores of the fragment depend on the identifiers, the
 structure types and their bit-fields alone. -/
 theorem qbfAsg_congr {σ σ' : PEnv} (hi : σ'.ids = σ.ids) (ht : σ'.tags = σ.tags)
     (hq : σ'.cq = σ.cq) (hb : σ'.bits = σ.bits) : qbfAsg dm σ' = qbfAsg dm σ := by
   have e3 : scratchPtr σ' = scratchPtr σ := by simp only [scratchPtr, hi]
-  funext l c; simp only [qbfAsg, qbf_congr hi ht hq hb, e3]
+  funext l c; simp only [qbfAsg, qbf_congr hi ht hq hb, qbfA_congr hi ht hq hb, e3]
+
+theorem qbfAE_congr {σ σ' : PEnv} (hi : σ'.ids = σ.ids) (ht : σ'.tags = σ.tags)
+    (hq : σ'.cq = σ.cq) (hb : σ'.bits = σ.bits) : qbfAE dm σ' = qbfAE dm σ := by
+  funext l; unfold qbfAE; split
+  · simp only [qbfA_congr hi ht hq hb]
+  · rfl
 
 theorem qbfE_congr {σ σ' : PEnv} (hi : σ'.ids = σ.ids) (ht : σ'.tags = σ.tags)
     (hq : σ'.cq = σ.cq) (hb : σ'.bits = σ.bits) : qbfE dm σ' = qbfE dm σ := by
@@ -724,14 +736,17 @@ theorem qbf_some {l : Ast.Expr} {b : BitF} (h : qbf dm σ l = some b) :
 
 /-- What `qbfAsg` asks of a simple assignment to a bit-field. -/
 theorem qbfAsg_some {l : Ast.Expr} {c : Option Cl} {kq : IntKind} (h : qbfAsg dm σ l c = some kq) :
-    ∃ b kr ps, qbf dm σ l = some b ∧ c.map Cl.vt = some (.int kr) ∧
+    ∃ b kr ps, (qbf dm σ l = some b ∨ (qbf dm σ l = none ∧ qbfA dm σ l = some b)) ∧
+      c.map Cl.vt = some (.int kr) ∧
       σ.ids scratchId = some (.obj (.int .ullong) false ps) ∧ kq = bfKind dm b.kind b.width := by
   unfold qbfAsg at h
   split at h
   · rename_i b kr hb hc
     rcases hp : scratchPtr σ with _ | ps <;> simp only [hp, Option.isSome_none,
       Option.isSome_some, Bool.false_eq_true, ↓reduceIte, reduceCtorEq, Option.some.injEq] at h
-    refine ⟨b, kr, ps, hb, hc, ?_, h.symm⟩
+    have hb' : qbf dm σ l = some b ∨ (qbf dm σ l = none ∧ qbfA dm σ l = some b) := by
+      cases hq : qbf dm σ l <;> simp_all
+    refine ⟨b, kr, ps, hb', hc, ?_, h.symm⟩
     unfold scratchPtr at hp
     split at hp <;> simp_all
   · cases h
@@ -757,6 +772,8 @@ theorem qbfStore_ok {b : BitF} {ps : Pointer} {r1 r2 : Mem → Except Err (SV ×
   split at h
   · simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
   rename_i hne
+  split at h
+  · simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
   obtain ⟨m3, h3, h⟩ := qbind_ok'.1 h
   obtain ⟨y, h4, h⟩ := qbind_ok'.1 h
   obtain ⟨m4, h5, h⟩ := qbind_ok'.1 h
@@ -764,6 +781,27 @@ theorem qbfStore_ok {b : BitF} {ps : Pointer} {r1 r2 : Mem → Except Err (SV ×
   obtain ⟨rfl, rfl, -⟩ := h
   exact ⟨p, m1, f1, v, m2, f2, m3, y, h1, h2, hne, lift_eq_ok.1 h3, lift_eq_ok.1 h4,
     lift_eq_ok.1 h5, rfl⟩
+
+/-- What `qbfStore` asks of the reads of `r1` (§6.5p7): they touch
+neither the bytes of the bit-field nor the implementation's object. -/
+theorem qbfStore_rd {b : BitF} {ps : Pointer} {r1 r2 : Mem → Except Err (SV × Mem × BFoot)}
+    {m m' : Mem} {w : SV} {fp : BFoot} (h : qbfStore dm b ps r1 r2 m = .ok (w, m', fp))
+    {p : SV} {m1 : Mem} {f1 : BFoot} (h1 : r1 m = .ok (p, m1, f1)) :
+    hits [(⟨p.toPtr.prov, (p.toPtr.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) + b.bit / 8⟩,
+        bfCount b.bit b.width)] f1.rd = false ∧
+      f1.rd.any (fun s => s.1.prov == ps.prov) = false := by
+  unfold qbfStore at h
+  rw [h1] at h
+  obtain ⟨⟨v, m2, f2⟩, h2, h⟩ := qbind_ok'.1 (by simpa [bind, Except.bind] using h)
+  dsimp only at h
+  split at h
+  · simp [throw, throwThe, MonadExceptOf.throw] at h
+  split at h
+  · simp [throw, throwThe, MonadExceptOf.throw] at h
+  split at h
+  · simp [throw, throwThe, MonadExceptOf.throw] at h
+  rename_i hh
+  simpa using hh
 
 /-! ## Storing a bit-field -/
 
@@ -1532,5 +1570,129 @@ theorem bitAssign_post {s : Elab.St} {vb : EV} {k : CompositeKind} {tag rn : Str
   simp [bitEV, hcond, hvol, hd, hwk, hrk, scratchVar, lookupId, hsc, bind,
     StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure,
     Except.bind, bfPostExpr, bfBytesExpr, bfStoredOf, bitRV, bitStores_eq hsw, hnew]
+
+/-! ## Bit-fields through a pointer -/
+
+/-- What `qbfA` gives: a bit-field `E->f`, where `E` is a pointer object
+of the shape `bfBase`, of a structure or union that is not `const`, nor
+the bit-field. -/
+theorem qbfA_some {l : Ast.Expr} {b : BitF} (h : qbfA dm σ l = some b) :
+    ∃ e f q k tag c, l = .member e true f ∧ bfBase e = true ∧
+      bfTy σ e = some (.pointer q (.composite k tag), c) ∧ (q.const || σ.cq k tag f) = false ∧
+      bfOf dm σ k tag f = some b := by
+  unfold qbfA at h
+  split at h
+  · rename_i e f
+    split at h
+    · rename_i hb
+      split at h
+      · rename_i q k tag c hty
+        split at h
+        · rename_i hq
+          exact ⟨e, f, q, k, tag, c, rfl, hb, hty, by simpa using hq, h⟩
+        · cases h
+      · cases h
+    · cases h
+  · cases h
+
+/-- The pointer of `E->f` (`bfPtr`): the pointer object at `bfAddr`,
+read (§6.3.2.1p2), which touches its bytes; `pval` gives the same. -/
+theorem bfPtr_eq {e : Ast.Expr} (hb : bfBase e = true) {q : Quals} {t : CType} {c : Bool}
+    (hq : qty dm σ e = some (.lv (.pointer q t) c)) (m : Mem) :
+    bfPtr dm σ e m = (lift (readPtr dm m (bfAddr dm σ e).toPtr)).bind (fun p =>
+      .ok (.ptr p, m, { rd := [((bfAddr dm σ e).toPtr, szOf dm σ.tags (.pointer q t))] })) ∧
+    pval dm σ m e = .ptr <$> readPtr dm m (bfAddr dm σ e).toPtr := by
+  obtain ⟨hpe, h2⟩ := qty_bfBase e hb hq
+  refine ⟨?_, ?_⟩
+  · unfold bfPtr qconv
+    rw [hq]
+    cases h : readPtr dm m (bfAddr dm σ e).toPtr <;>
+      simp [lconv, rdOf, h, lift, Except.mapError, bind, Except.bind, pure, Except.pure,
+        Functor.map, Except.map]
+  · unfold pval
+    rw [(h2 m).1, hpe]
+    simp [lconv, bind, Except.bind]
+
+/-- A store apart from the bytes of a pointer object leaves the pointer
+read from it as it was. -/
+theorem readPtr_store {m m' : Mem} {p A : Pointer} {bs : List MemByte} {al : Nat}
+    (h : m.storeBytes p bs al = .ok m')
+    (hl : m'.loadBytes A dm.sizeofPointer dm.sizeofPointer =
+      m.loadBytes A dm.sizeofPointer dm.sizeofPointer) :
+    readPtr dm m' A = readPtr dm m A := by
+  unfold readPtr
+  rw [hl, storeBytes_decodePtr h]
+
+theorem readPtr_bfStore {q A : Pointer} {bit w U : Nat} {m m' : Mem} {n : Nat}
+    (hap : Apart A dm.sizeofPointer ⟨q.prov, q.addr + bit / 8⟩ (bfCount bit w)) (hn : n ≤ bfCount bit w)
+    (hw : m.WF) (h : bfStoreBytes dm q bit w U m n = .ok m') :
+    readPtr dm m' A = readPtr dm m A := by
+  obtain ⟨e1, e2, -⟩ := bfStoreBytes_load (al := dm.sizeofPointer) hap n hn hw h
+  unfold readPtr
+  rw [e1, e2]
+
+/-- Spans that do not overlap are apart. -/
+theorem apart_of_hits {A P : Pointer} {n n' : Nat} (h : hits [(P, n')] [(A, n)] = false) :
+    Apart A n P n' := by
+  simp only [hits, List.any_cons, List.any_nil, Bool.or_false, Span.overlaps, Bool.and_eq_false_iff,
+    beq_eq_false_iff_ne, decide_eq_false_iff_not, Nat.not_lt] at h
+  rcases h with (h | h) | h
+  · exact .inl (Ne.symm h)
+  · exact .inr (.inl h)
+  · exact .inr (.inr h)
+
+/-- The elaborator on `E->f` where `E` is a pointer object of the shape
+`bfBase` and `f` a bit-field of the fragment (§6.5.2.3p4): the bit-field
+of the structure that the pointer read from `E` points to, an lvalue
+that is evaluated with no side effect, not a simple one, and not
+volatile. -/
+theorem elab_bfLvA (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {f : String} {n : Nat}
+    {s s1 : Elab.St} {v : EV} {k : CompositeKind} {tag : String} {q : Quals} {c : Bool} {b : BitF}
+    (ha : PAgrees dm σ s ctx env) (hb : bfBase e = true)
+    (hq : qty dm σ e = some (.lv (.pointer q (.composite k tag)) c))
+    (hbf : bfOf dm σ k tag f = some b)
+    (he : elabExpr n (.member e true f) s = .ok (v, s1)) :
+    ∃ vb rn tr, PKeeps s s1 ∧ v = bitEV vb k tag rn (σ.cq k tag f) b ∧
+      memberOffset? σ.tags k tag rn = some (b.off, tr) ∧
+      LEv dm ctx env vb.e (fun m => pval dm σ m e) ∧ vb.volatile = false ∧
+      effectFree vb.e = true ∧ simpleLv vb.e = false ∧ vb.const = q.const := by
+  obtain ⟨hpe, -⟩ := qty_bfBase e hb hq
+  cases n with
+  | zero =>
+    rw [elabExpr] at he
+    simp [err, throw, throwThe, MonadExceptOf.throw, bind, StateT.bind, get, getThe,
+      MonadStateOf.get, StateT.get, Except.bind] at he
+    split at he <;> cases he
+  | succ n =>
+  have hw := (pty_wf e hpe).vt
+  unfold Cl.vt at hw
+  simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at hw
+  rw [elabExpr] at he
+  el_simp at he
+  obtain ⟨⟨v0, s0⟩, h1, he⟩ := bind_ok.1 he
+  simp only [↓reduceIte] at h1
+  obtain ⟨⟨va, sa⟩, h2, h1⟩ := bind_ok.1 h1
+  obtain ⟨⟨vc, sc⟩, h3, h1⟩ := bind_ok.1 h1
+  have Pe := elab_ptr hs hc e n ha hpe h2
+  obtain ⟨kc, lc, fc, tc, evc⟩ := Pe.rval hs hc ha hpe h3
+  unfold Cl.vt at tc evc
+  obtain ⟨-, f1, b1, l1, t1, -, vol1, -⟩ := Pe
+  have hfr := simpleLv_effectFree _ (elab_simple hs hc e n hb ha hpe h2)
+  rw [rval_lvPtr f1 l1 b1 t1 vol1] at h3
+  simp only [Except.ok.injEq, Prod.mk.injEq] at h3
+  obtain ⟨rfl, rfl⟩ := h3
+  have hac := ha.keep kc
+  dsimp only at h1
+  rw [derefEV_eq tc (σ := σ) hw.2 _ hac.guard] at h1
+  cases h1
+  dsimp only at he
+  simp only [StateT.pure, pure, Except.pure] at he
+  obtain ⟨rn, tr, hr, hsel⟩ := selectMember_bits (v := ⟨(Expr.load va.t va.e).deref,
+    .composite k tag, true, q.const, q.volatile, false, false, false, none⟩) hac rfl hbf
+  rw [hsel] at he
+  simp only [Except.ok.injEq, Prod.mk.injEq] at he
+  obtain ⟨rfl, rfl⟩ := he
+  exact ⟨_, rn, tr, kc, rfl, hr, (LEv.deref evc).mono fun m _ w hw => by simpa using hw, hw.1,
+    by simpa [effectFree] using hfr, by simp [simpleLv], rfl⟩
 
 end safecc.Front.Sem

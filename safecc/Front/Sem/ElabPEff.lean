@@ -2221,6 +2221,69 @@ theorem assignOpEV_bit {s s' : Elab.St} {vb : EV} {k : CompositeKind} {tag rn : 
     unfold bfOpEV bitCur
     cases aop.isShift <;> rfl
 
+/-- The right operand of a compound assignment to a bit-field through a
+pointer, of kind `kr`, as the elaborator keeps it in the scratch object
+`core` (`Elab.assignOpEV`, §6.5.16p3): the store of its value converted
+to `unsigned long long` (§6.3.1.3). -/
+def stashExpr (core : Ident) (kr : IntKind) (re : Expr) : Expr :=
+  .assign (.int .ullong) (.var core) (if kr == .ullong then re else .cast (.int kr) (.int .ullong) re)
+
+/-- The right operand of kind `kr` read back from the scratch object
+`core`, converted to `kr` (§6.3.1.3), as `Elab.assignOpEV` gives it. -/
+def stashedEV (core : Ident) (kr : IntKind) : EV :=
+  ⟨if kr == .ullong then .load (.int .ullong) (.var core)
+    else .cast (.int .ullong) (.int kr) (.load (.int .ullong) (.var core)),
+    .int kr, false, false, false, false, false, false, none⟩
+
+/-- The elaborator on a compound assignment to a bit-field whose lvalue
+it evaluates again for each byte (`Elab.assignOpEV`, §6.5.16.2p3,
+§6.5.16p3): the right operand kept in the scratch object first, then the
+store `bfStoreExpr` of the value `bfOpEV` computes from the bit-field's
+value and the value kept. -/
+theorem assignOpEV_bitA {s s' : Elab.St} {vb : EV} {k : CompositeKind} {tag rn : String}
+    {b : BitF} {aop : DataModel.ArithOp} {r v : EV} {kr : IntKind} {core : Ident} {qt : QType}
+    {st : Bool} (hd : s.dm = dm)
+    (hsimple : simpleLv vb.e = false) (hfree : effectFree vb.e = true) (hvol : vb.volatile = false)
+    (hk : bfType b.kind = true) (hsw : b.bit % 8 + b.width ≤ dm.width .uint)
+    (hsc : s.ids.findSome? (·.lookup scratchName) = some (.var core qt st))
+    (ht : r.t = .int kr) {c : Bool}
+    (he : assignOpEV aop false (bitEV vb k tag rn c b) r s = .ok (v, s')) :
+    s' = s ∧ v = ⟨.comma (stashExpr core kr r.e) (bfStoreExpr dm (.member vb.e k tag rn) core
+        (toKind b.kind (bfOpEV dm aop (bitCur dm (.member vb.e k tag rn) b) (stashedEV core kr)
+          (bitKind dm b.kind b.width) kr)) b.bit b.width b.kind),
+        .int (bitKind dm b.kind b.width), false, false, false, false, false, false, none⟩ := by
+  have e1 : (bitEV vb k tag rn c b).t = .int b.kind := rfl
+  have e2 : (bitEV vb k tag rn c b).bits = some (b.bit, b.width) := rfl
+  unfold assignOpEV at he
+  simp only [e1, e2, get, getThe, MonadStateOf.get, StateT.get, bind, StateT.bind, Except.bind,
+    isFloat, isInt, ht, Bool.false_or, Bool.and_false, Bool.false_eq_true, ↓reduceIte,
+    Option.isSome_some, kindOf, pure, StateT.pure, Except.pure] at he
+  obtain ⟨⟨u, s1⟩, h1, he⟩ := bind_ok.1 he
+  have e3 := requireModifiable_st h1
+  subst e3
+  cases hrm : requireModifiable (bitEV vb k tag rn c b) s1 with
+  | error => simp [hrm] at he
+  | ok p =>
+  obtain ⟨u3, s3⟩ := p
+  have e4 := requireModifiable_st hrm
+  subst e4
+  simp only [hrm] at he
+  have e5 : simpleLv (bitEV vb k tag rn c b).e = false := by simp [bitEV, simpleLv, hsimple]
+  have e6 : effectFree (bitEV vb k tag rn c b).e = true := by simp [bitEV, effectFree, hfree]
+  have e7 : (bitEV vb k tag rn c b).volatile = false := hvol
+  simp only [e5, e6, e7, Bool.not_false, Bool.and_self, ↓reduceIte,
+    StateT.bind, bind, Except.bind, scratchVar, lookupId, hsc, get, getThe, MonadStateOf.get,
+    StateT.get, pure, StateT.pure, Except.pure] at he
+  rw [bitAssign_upd (ve := (toKind b.kind (bfOpEV dm aop (bitCur dm (.member vb.e k tag rn) b)
+          (stashedEV core kr) (bitKind dm b.kind b.width) kr))) (ag := true) hd (by simp [hfree])
+          hvol hk hsw hsc] at he
+  · simp only [Except.ok.injEq, Prod.mk.injEq, afterPre] at he
+    obtain ⟨rfl, rfl⟩ := he
+    exact ⟨rfl, rfl⟩
+  · simp only [StateT.bind, StateT.pure, bind, Except.bind, pure, Except.pure, hd]
+    unfold bfOpEV bitCur stashedEV
+    cases aop.isShift <;> rfl
+
 theorem bfOpEV_t {aop : DataModel.ArithOp} {cur r : EV} {ck kr : IntKind} :
     (bfOpEV dm aop cur r ck kr).t =
       .int (if aop.isShift then dm.promote ck else dm.commonKind ck kr) := by
@@ -2240,6 +2303,57 @@ theorem QR.bfOp (hs : Sane dm) (hc : ctx.dm = dm) {aop : DataModel.ArithOp} {cur
   · exact QR.binop hs hc (QR.toKind hs hc htc h1) (QR.toKind hs hc htr h2) fun _ => rfl
   · exact QR.binop hs hc (QR.toKind hs hc htc h1) (QR.toKind hs hc htr h2) fun h => by
       rw [hsh] at h; cases h
+
+/-- The structure that `E->f` designates, where `E` is a pointer object of
+the shape `bfBase` (§6.5.2.3p4): what the core lvalue of the bit-field's
+bytes evaluates to, which the stores of bytes apart from the pointer
+object leave as it was. -/
+theorem pvalA_bytes {e : Ast.Expr} (hb : bfBase e = true) {q : Quals} {t : CType} {c : Bool}
+    (hq : qty dm σ e = some (.lv (.pointer q t) c)) {b : BitF} {P0 : Pointer}
+    (hap : Apart (bfAddr dm σ e).toPtr dm.sizeofPointer
+      ⟨P0.prov, (P0.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) + b.bit / 8⟩ (bfCount b.bit b.width))
+    {m3 : Mem} (hw : m3.WF) (hP : readPtr dm m3 (bfAddr dm σ e).toPtr = .ok P0) {U : Nat} :
+    ∀ i M, i < bfCount b.bit b.width →
+      bfStoreBytes dm { P0 with addr := (P0.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) }
+        b.bit b.width U m3 i = .ok M →
+      ((pval dm σ M e).bind fun v => .ok (SV.ptr
+        { v.toPtr with addr := (v.toPtr.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) })) =
+        .ok (SV.ptr { P0 with addr := (P0.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) }) := by
+  intro i M hi hM
+  rw [(bfPtr_eq hb hq M).2, readPtr_bfStore hap (Nat.le_of_lt hi) hw hM, hP]
+  rfl
+
+theorem readPtr_write {m m' : Mem} {k : IntKind} {ps A : Pointer} {z : Int}
+    (h : writeInt dm m k ps z = .ok m') (hne : A.prov ≠ ps.prov) :
+    readPtr dm m' A = readPtr dm m A :=
+  readPtr_store h (load_store_prov h hne)
+
+theorem szOf_pointer (E : TypeEnv) (q : Quals) (t : CType) :
+    szOf dm E (.pointer q t) = dm.sizeofPointer := by
+  simp [szOf, sizeAlign]
+
+/-- What `qbfStore` asks of the pointer read for `E->f` (§6.5p7): its
+bytes are apart from those of the bit-field and from the
+implementation's object. -/
+theorem bfPtr_rd {e : Ast.Expr} (hb : bfBase e = true) {q : Quals} {t : CType} {c : Bool}
+    (hq : qty dm σ e = some (.lv (.pointer q t) c)) {m m1 : Mem} {p : SV} {f1 : BFoot}
+    (h1 : bfPtr dm σ e m = .ok (p, m1, f1)) {b : BitF} {ps : Pointer}
+    (hrd : hits [(⟨p.toPtr.prov, (p.toPtr.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) + b.bit / 8⟩,
+        bfCount b.bit b.width)] f1.rd = false ∧ f1.rd.any (fun s => s.1.prov == ps.prov) = false) :
+    ∃ P0, readPtr dm m (bfAddr dm σ e).toPtr = .ok P0 ∧ p = .ptr P0 ∧ m1 = m ∧
+      Apart (bfAddr dm σ e).toPtr dm.sizeofPointer
+        ⟨P0.prov, (P0.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) + b.bit / 8⟩ (bfCount b.bit b.width) ∧
+      (bfAddr dm σ e).toPtr.prov ≠ ps.prov := by
+  rw [(bfPtr_eq hb hq m).1] at h1
+  cases hr : readPtr dm m (bfAddr dm σ e).toPtr with
+  | error u => simp [hr, lift, Except.mapError, Except.bind] at h1
+  | ok P0 =>
+    simp only [hr, lift, Except.mapError, Except.bind, Except.ok.injEq, Prod.mk.injEq] at h1
+    obtain ⟨rfl, rfl, rfl⟩ := h1
+    obtain ⟨h2, h3⟩ := hrd
+    rw [szOf_pointer] at h2
+    refine ⟨P0, rfl, rfl, rfl, apart_of_hits h2, ?_⟩
+    simpa using h3
 
 theorem qbfPost_ok {b : BitF} {ps : Pointer} {aop : DataModel.ArithOp}
     {r1 R : Mem → Except Err (SV × Mem × BFoot)} {m m' : Mem} {w : SV} {fp : BFoot}
@@ -2288,7 +2402,7 @@ value `bfOpEV` computes from the value kept in the scratch object
 theorem assignOpEV_post {s s' : Elab.St} {vb : EV} {k : CompositeKind} {tag rn : String}
     {b : BitF} {aop : DataModel.ArithOp} {v : EV} {core : Ident} {qt : QType}
     {st : Bool} (hd : s.dm = dm)
-    (hsimple : simpleLv vb.e = true) (hvol : vb.volatile = false) (hk : bfType b.kind = true)
+    (hfree : effectFree vb.e = true) (hvol : vb.volatile = false) (hk : bfType b.kind = true)
     (hsw : b.bit % 8 + b.width ≤ dm.width .uint)
     (hsc : s.ids.findSome? (·.lookup scratchName) = some (.var core qt st)) {c : Bool}
     (he : assignOpEV aop true (bitEV vb k tag rn c b) oneEV s = .ok (v, s')) :
@@ -2311,11 +2425,14 @@ theorem assignOpEV_post {s s' : Elab.St} {vb : EV} {k : CompositeKind} {tag rn :
   have e4 := requireModifiable_st hrm
   subst e4
   simp only [hrm] at he
-  have e5 : simpleLv (bitEV vb k tag rn c b).e = true := by simp [bitEV, simpleLv, hsimple]
-  simp only [e5, Bool.not_true, Bool.false_and, Bool.false_eq_true, ↓reduceIte, StateT.bind,
-    bind, Except.bind] at he
+  have e6 : effectFree (bitEV vb k tag rn c b).e = true := by simp [bitEV, effectFree, hfree]
+  have e7 : (bitEV vb k tag rn c b).volatile = false := hvol
+  have e8 : simpleLv (bitEV vb k tag rn c b).e = simpleLv vb.e := by simp [bitEV, simpleLv]
+  simp only [e6, e7, e8, Bool.not_true, Bool.and_false, Bool.and_true, Bool.not_false,
+    Bool.false_eq_true, ↓reduceIte, StateT.bind, bind, Except.bind] at he
   rw [bitAssign_post (ve := (toKind b.kind (bfOpEV dm aop (postCur dm core b) oneEV
-          (bitKind dm b.kind b.width) .int))) (ag := false) hd (by simp [hsimple]) hvol hk hsw hsc] at he
+          (bitKind dm b.kind b.width) .int))) (ag := !simpleLv vb.e) hd
+          (by cases simpleLv vb.e <;> simp [hfree]) hvol hk hsw hsc] at he
   · simp only [StateT.pure, pure, Except.pure, Except.ok.injEq,
       Prod.mk.injEq, afterPre] at he
     obtain ⟨rfl, rfl⟩ := he
@@ -2372,6 +2489,198 @@ theorem QR.bfPost (hs : PSane dm) (hc : ctx.dm = dm) {lv : Expr} {P : SV} {b : B
   exact ⟨dm.convert_inRange _ _ (hs.sane.width _), hm4, N',
     fun f hf => by simpa [toVal, SV.toInt] using hN' f hf⟩
 
+/-- `E++` or `E--` on a bit-field `E->f` (§6.5.2.4p2, `Elab.bitAssign`
+with `post`, which evaluates the lvalue again for each byte): as
+`QR.bfPost`, with the pointer read from `E`. -/
+theorem QR.bfPostA (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} (hb : bfBase e = true)
+    {q : Quals} {t : CType} {c : Bool} (hq : qty dm σ e = some (.lv (.pointer q t) c))
+    {lv : Expr} {b : BitF}
+    (hl : LEv dm ctx env lv (fun m => (pval dm σ m e).bind fun v => .ok (.ptr
+      { v.toPtr with addr := (v.toPtr.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) })))
+    {core : Ident} {ps : Pointer} (hsc : (env.lookup core <|> ctx.globals.lookup core) = some ps)
+    (hk : bfType b.kind = true) (hw0 : 0 < b.width) (hwk : b.width ≤ dm.width b.kind)
+    (hsw : b.bit % 8 + b.width ≤ dm.width .uint)
+    (hj : ((b.bit / 8 + bfCount b.bit b.width : Nat) : Int) ≤ dm.maxValue (pdKind dm))
+    {aop : DataModel.ArithOp} (haop : aop.isShift = false)
+    {R : Mem → Except Err (SV × Mem × BFoot)}
+    (hR : ∀ m v m' f, R m = .ok (v, m', f) → m' = m)
+    (hcur : QR dm ctx env (bitRV dm lv b).e (.int (bitKind dm b.kind b.width)) R) :
+    QR dm ctx env (bfPostExpr dm lv core b
+        (Elab.toKind b.kind (bfOpEV dm aop (postCur dm core b) oneEV (bitKind dm b.kind b.width) .int)))
+      (.int (bitKind dm b.kind b.width)) (qbfPost dm b ps aop (bfPtr dm σ e) R) := by
+  have hkind := bitKind_bfKind hs.sane hk hw0 hwk
+  intro m hm w m' fp h
+  obtain ⟨p, m1, f1, x, m2, f2, m3, y, nv, h1, h2, hne, hh, hp, h3, h3r, hnv, h4, rfl⟩ := qbfPost_ok h
+  obtain ⟨P0, hP0, rfl, rfl, hap, hpa⟩ := bfPtr_rd hb hq h1 ⟨hh, hp⟩
+  have e2 := hR _ _ _ _ h2
+  obtain ⟨hfit, hm2, N, hN⟩ := hcur _ hm x m2 f2 h2
+  obtain ⟨x', rfl, -⟩ := hfit.int
+  rw [← hkind] at hnv
+  rw [← hkind]
+  -- the new value, from the scratch object
+  let rk := bitKind dm b.kind b.width
+  let ck := dm.commonKind rk .int
+  have hP : REv dm ctx env (postCur dm core b).e (.int rk) _ :=
+    REv.cast hs.sane hc (REv.load_int (k := .ullong) hs.sane hc (LEv.var hsc)) (.int .ullong) (k := rk)
+  have h1i : dm.inRange .int 1 := by simpa [bit] using inRange_bit hs.sane true
+  have hop := REv.binop hs.sane hc (op := aop) (REv.toKind hs.sane hc (k := ck) rfl hP)
+    (REv.toKind hs.sane hc (k := ck) (v := oneEV) rfl (REv.const (env := env) hc h1i)) (fun _ => rfl)
+  have hve := REv.toKind hs.sane hc (k := b.kind)
+    (v := bfOpEV dm aop (postCur dm core b) oneEV rk .int) (by rw [bfOpEV_t, haop])
+    (by unfold bfOpEV; rw [haop]; exact hop)
+  obtain ⟨hm4, N', hN'⟩ := bfPost_core hs hc hl hsc hne hk hw0 hsw hj (x := x')
+    (G := fun r => ((((Except.map SV.int r).bind fun v => Except.ok (SV.int (dm.convert rk v.toInt))).bind
+        fun w => Except.ok (SV.int (dm.convert ck w.toInt))).bind fun v1 =>
+          ((Except.ok (SV.int 1)).bind fun w => Except.ok (SV.int (dm.convert ck w.toInt))).bind fun v2 =>
+            Except.map SV.int (dm.arith aop ck v1.toInt v2.toInt)).bind
+      fun w => Except.ok (SV.int (dm.convert b.kind w.toInt))) hve hm hm2 ⟨N, fun f hf => by simpa [toVal, SV.toInt] using hN f hf⟩
+    (by simpa [SV.toInt] using h3) h3r (X := dm.convert b.kind nv)
+    (by simp only [rk, ck, Except.bind, Except.map, SV.toInt, hnv]) h4
+    (pvalA_bytes hb hq hap (hm2.storeW h3).2.2 (by rw [readPtr_write h3 hpa, e2, hP0]))
+  exact ⟨dm.convert_inRange _ _ (hs.sane.width _), hm4, N',
+    fun f hf => by simpa [toVal, SV.toInt] using hN' f hf⟩
+
+/-- A simple assignment to a bit-field `E->f` (§6.5.16.1p2,
+`Elab.bitAssign`, which evaluates the lvalue again for each byte): the
+core expression stores the value as the surface semantics does
+(`qbfStoreR`), and gives the value of the bit-field after the store
+(§6.5.16p3). -/
+theorem QR.bfStoreA (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} (hb : bfBase e = true)
+    {q : Quals} {t : CType} {c : Bool} (hq : qty dm σ e = some (.lv (.pointer q t) c))
+    {lv ve : Expr} {b : BitF}
+    (hl : LEv dm ctx env lv (fun m => (pval dm σ m e).bind fun v => .ok (.ptr
+      { v.toPtr with addr := (v.toPtr.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) })))
+    {core : Ident} {ps : Pointer} (hsc : (env.lookup core <|> ctx.globals.lookup core) = some ps)
+    (hk : bfType b.kind = true) (hw0 : 0 < b.width) (hwk : b.width ≤ dm.width b.kind)
+    (hsw : b.bit % 8 + b.width ≤ dm.width .uint)
+    (hj : ((b.bit / 8 + bfCount b.bit b.width : Nat) : Int) ≤ dm.maxValue (pdKind dm))
+    {R : Mem → Except Err (SV × Mem × BFoot)}
+    (hv : QR dm ctx env ve (.int b.kind) (qmap R fun _ w => .ok (.int (dm.convert b.kind w.toInt)))) :
+    QR dm ctx env (bfStoreExpr dm lv core ve b.bit b.width b.kind) (.int (bitKind dm b.kind b.width))
+      (qbfStoreR dm b ps (bfPtr dm σ e) R) := by
+  intro m hm w m' fp h
+  unfold qbfStoreR at h
+  obtain ⟨⟨v, m1, fr⟩, h0, h⟩ := qbind_ok'.1 h
+  have hst := h
+  obtain ⟨p, m1', f1, v', m2, f2, m3, y, h1, h2, hne, h3, h3r, h4, rfl⟩ := qbfStore_ok h
+  obtain ⟨P0, hP, rfl, rfl, hap, hpa⟩ := bfPtr_rd hb hq h1 (qbfStore_rd hst h1)
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h2
+  obtain ⟨rfl, rfl, rfl⟩ := h2
+  obtain ⟨-, hm1, N, hN⟩ := hv m hm (.int (dm.convert b.kind v.toInt)) m1' fr
+    (by simp [qmap, h0, bind, Except.bind, lift, pure, Except.pure, Except.mapError])
+  have hP3 : readPtr dm m3 (bfAddr dm σ e).toPtr = .ok P0 := by rw [readPtr_write h3 hpa, hP]
+  obtain ⟨hm4, hfit, N', hN'⟩ := bfStore_core hs hc hl hsc hne hk hw0 hwk hsw hj
+    (x := dm.convert b.kind v.toInt) hm hm1 ⟨N, fun f hf => by simpa [toVal, SV.toInt] using hN f hf⟩
+    h3 h3r h4 (pvalA_bytes hb hq hap (hm1.storeW h3).2.2 hP3)
+  exact ⟨hfit, hm4, N', fun f hf => by simpa [toVal, SV.toInt] using hN' f hf⟩
+
+/-- The value kept in the scratch object (`stashedEV`) refines
+`qstashed`. -/
+theorem QR.stashed (hs : Sane dm) (hc : ctx.dm = dm) {core : Ident} {ps : Pointer}
+    (hsc : (env.lookup core <|> ctx.globals.lookup core) = some ps) (kr : IntKind) (fr : BFoot) :
+    QR dm ctx env (stashedEV core kr).e (.int kr) (qstashed dm ps kr fr) := by
+  have hl := REv.load_int (k := .ullong) hs hc (LEv.var (dm := dm) hsc)
+  have hR : ∀ m1 v1 m1' fp1, qstashed dm ps kr fr m1 = .ok (v1, m1', fp1) →
+      m1' = m1 ∧ ∃ z, readInt dm m1 .ullong ps = .ok z ∧ v1 = .int (dm.convert kr z) := by
+    intro m1 v1 m1' fp1 h1
+    unfold qstashed at h1
+    obtain ⟨z1, hz1, h1⟩ := qbind_ok'.1 h1
+    simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h1
+    obtain ⟨rfl, rfl, -⟩ := h1
+    exact ⟨rfl, z1, lift_eq_ok.1 hz1, rfl⟩
+  unfold stashedEV
+  split
+  · rename_i hk
+    have e : kr = .ullong := by simpa using hk
+    subst e
+    refine QR.ofREv hl (fun m1 _ v1 m1' fp1 h1 => ?_)
+    obtain ⟨rfl, z, hz, rfl⟩ := hR _ _ _ _ h1
+    refine ⟨rfl, ?_⟩
+    simp [hz, Except.bind, SV.toPtr_ptr, Except.map,
+      dm.convert_of_inRange _ _ (hs.width _) (readInt_inRange hs hz)]
+  · refine QR.ofREv (REv.cast hs hc hl (.int .ullong) (k := kr)) (fun m1 _ v1 m1' fp1 h1 => ?_)
+    obtain ⟨rfl, z, hz, rfl⟩ := hR _ _ _ _ h1
+    exact ⟨rfl, by simp [hz, Except.bind, SV.toPtr_ptr, Except.map, SV.toInt]⟩
+
+/-- A compound assignment to a bit-field `E->f` (§6.5.16.2p3,
+`Elab.assignOpEV`, which keeps the right operand in the scratch object
+and evaluates the lvalue again for each byte): the core expression
+stores the value as the surface semantics does (`qbfUpdR`). -/
+theorem QR.bfUpdA (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} (hb : bfBase e = true)
+    {q : Quals} {t : CType} {c : Bool} (hq : qty dm σ e = some (.lv (.pointer q t) c))
+    {lv : Expr} {b : BitF}
+    (hl : LEv dm ctx env lv (fun m => (pval dm σ m e).bind fun v => .ok (.ptr
+      { v.toPtr with addr := (v.toPtr.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) })))
+    {core : Ident} {ps : Pointer} (hsc : (env.lookup core <|> ctx.globals.lookup core) = some ps)
+    (hk : bfType b.kind = true) (hw0 : 0 < b.width) (hwk : b.width ≤ dm.width b.kind)
+    (hsw : b.bit % 8 + b.width ≤ dm.width .uint)
+    (hj : ((b.bit / 8 + bfCount b.bit b.width : Nat) : Int) ≤ dm.maxValue (pdKind dm))
+    {aop : DataModel.ArithOp} {re : Expr} {kr : IntKind}
+    {R1 R2 : Mem → Except Err (SV × Mem × BFoot)}
+    (hR1 : ∀ m v m' f, R1 m = .ok (v, m', f) → m' = m)
+    (hcur : QR dm ctx env (bitRV dm lv b).e (.int (bitKind dm b.kind b.width)) R1)
+    (hr : QR dm ctx env re (.int kr) R2) :
+    QR dm ctx env (.comma (stashExpr core kr re) (bfStoreExpr dm lv core
+        (Elab.toKind b.kind (bfOpEV dm aop (bitCur dm lv b) (stashedEV core kr)
+          (bitKind dm b.kind b.width) kr)) b.bit b.width b.kind))
+      (.int (bitKind dm b.kind b.width)) (qbfUpdR dm b ps aop kr (bfPtr dm σ e) R1 R2) := by
+  have hkind := bitKind_bfKind hs.sane hk hw0 hwk
+  intro m hm w m' fp h
+  unfold qbfUpdR at h
+  obtain ⟨⟨y, m1, fr⟩, h0, h⟩ := qbind_ok'.1 h
+  obtain ⟨m2, hw2, h⟩ := qbind_ok'.1 h
+  have hw2' := lift_eq_ok.1 hw2
+  have hst := h
+  obtain ⟨p, mq, f1, v, m3, f2, m4, z, h1, h2, hne, h4, h4r, h5, rfl⟩ := qbfStore_ok h
+  obtain ⟨P0, hP0, hpP, hmm, hap, hpa⟩ := bfPtr_rd hb hq h1 (qbfStore_rd hst h1)
+  subst p mq
+  -- the value, computed in the memory after the right operand is kept
+  rw [← hkind] at h2
+  obtain ⟨v1, m1x, f1x, v2, f2x, hq1, hq2, -, -, -⟩ := qbin_ok h2
+  obtain ⟨u1, hu1, -⟩ := qmap_ok hq1
+  obtain ⟨u2, hu2, -⟩ := qmap_ok hq2
+  have e1 := hR1 _ _ _ _ hu1
+  subst m1x
+  unfold qstashed at hu2
+  obtain ⟨z2, hz2, hu2⟩ := qbind_ok'.1 hu2
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hu2
+  obtain ⟨-, e3, -⟩ := hu2
+  subst m3
+  have hz2' := lift_eq_ok.1 hz2
+  obtain ⟨hfy, hm1, N0, hN0⟩ := hr m hm y m1 fr h0
+  obtain ⟨y', rfl, -⟩ := hfy.int
+  have hm2 : Small dm ctx m2 := hm1.storeW hw2'
+  have hv := QR.toKind hs.sane hc (k := b.kind) (v := bfOpEV dm aop (bitCur dm lv b)
+    (stashedEV core kr) (bitKind dm b.kind b.width) kr) bfOpEV_t
+    (QR.bfOp hs.sane hc rfl rfl hcur (QR.stashed hs.sane hc hsc kr fr))
+  obtain ⟨-, hm3, N, hN⟩ := hv m2 hm2 (.int (dm.convert b.kind v.toInt)) m2 f2
+    (by simp [qmap, h2, bind, Except.bind, lift, pure, Except.pure, Except.mapError])
+  have hP4 : readPtr dm m4 (bfAddr dm σ e).toPtr = .ok P0 := by rw [readPtr_write h4 hpa, hP0]
+  obtain ⟨hm5, hfit, N', hN'⟩ := bfStore_core hs hc hl hsc hne hk hw0 hwk hsw hj
+    (x := dm.convert b.kind v.toInt) hm2 hm3 ⟨N, fun f hf => by simpa [toVal, SV.toInt] using hN f hf⟩
+    h4 h4r h5 (pvalA_bytes hb hq hap (hm3.storeW h4).2.2 hP4)
+  -- the right operand, kept first
+  obtain ⟨NV, hNV⟩ := LEv.var (dm := dm) (ctx := ctx) (env := env) hsc
+  have hcc : dm.convert .ullong (dm.convert .ullong y') = dm.convert .ullong y' :=
+    convert_convert hs.sane _ _
+  refine ⟨hfit, hm5, max (max NV N0) N' + 3, fun f hf => ?_⟩
+  obtain ⟨g, rfl⟩ : ∃ g, f = g + 3 := ⟨f - 3, by omega⟩
+  obtain ⟨pv, hpv, hlv⟩ := hNV (g + 1) (by omega) m hm _ rfl
+  cases hpv
+  have hset : evalRv ctx env (g + 2) (stashExpr core kr re) m = .ok (.int .ullong z2, m2) := by
+    unfold stashExpr
+    split
+    · rename_i hkr
+      have e : kr = .ullong := by simpa using hkr
+      subst e
+      exact evalRv_assign_int (x := y') hc hlv
+        (by simpa [toVal, SV.toInt] using hN0 (g + 1) (by omega)) (by simpa [SV.toInt] using hw2') hz2'
+    · exact evalRv_assign_int hc hlv
+        (evalRv_castInt (src := .int kr) (k := .ullong) hc
+          (by simpa [toVal, SV.toInt] using hN0 g (by omega)))
+        (by rw [hcc]; simpa [SV.toInt] using hw2') hz2'
+  exact evalRv_comma hset (by simpa [toVal, SV.toInt] using hN' (g + 2) (by omega))
+
 /-- What the elaborator gives for a bit-field of the fragment, which the
 surface semantics reads (§6.3.2.1p2, `bfMem`): an lvalue with its bits,
 whose conversion (`rval`, which keeps the state) is a value of the
@@ -2400,7 +2709,7 @@ it (`bitCur`), refines `qrun` (§6.3.2.1p2), from what `elab_peff` says
 of the bit-field. -/
 theorem bfCur_qr (hs : PSane dm) (hc : ctx.dm = dm) {s s1 : Elab.St} {vb : EV}
     {k : CompositeKind} {tag rn : String} {c : Bool} {b : BitF} {l : Ast.Expr} {cl : Cl}
-    (ha : PAgrees dm σ s ctx env) (simb : simpleLv vb.e = true) (volb : vb.volatile = false)
+    (ha : PAgrees dm σ s ctx env) (freeb : effectFree vb.e = true) (volb : vb.volatile = false)
     (hkind : bitKind dm b.kind b.width = bfKind dm b.kind b.width)
     (h : QResB dm σ ctx env l s (bitEV vb k tag rn c b) s1 cl) :
     QR dm ctx env (bitCur dm (.member vb.e k tag rn) b).e
@@ -2409,7 +2718,7 @@ theorem bfCur_qr (hs : PSane dm) (hc : ctx.dm = dm) {s s1 : Elab.St} {vb : EV}
   · cases cl with
     | lv => exact absurd h.2.2.1 (by simp [bitEV])
     | rv => exact absurd h.2.2.1 (by simp [bitEV])
-  · rw [rval_bitEV ((ha.keep hk1).dm) (simpleLv_effectFree _ simb) volb hkind] at hrv
+  · rw [rval_bitEV ((ha.keep hk1).dm) freeb volb hkind] at hrv
     simp only [Except.ok.injEq, Prod.mk.injEq] at hrv
     obtain ⟨rfl, -⟩ := hrv
     simp only [bitRV, CType.int.injEq] at ht
@@ -3535,7 +3844,45 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       · -- a bit-field (§6.5.16.1p2)
         rename_i kq hq
         cases ht
-        obtain ⟨b, kr, ps, hqb, hvr, hσs, rfl⟩ := qbfAsg_some hq
+        obtain ⟨b, kr, ps, hqb | ⟨hqn, hqa⟩, hvr, hσs, rfl⟩ := qbfAsg_some hq
+        rotate_left
+        · obtain ⟨e, f, q, k, tag, c0, rfl, hb, hty, hcq, hbf⟩ := qbfA_some hqa
+          have hqe : qty dm σ e = some (.lv (.pointer q (.composite k tag)) c0) := (bfTy_qty e hb).2 hty
+          obtain ⟨bf, tb, -, -, -, -, -, -, -, hk, hw0, hwk, hsw, hj⟩ := bfOf_some hbf
+          have hkind := bitKind_bfKind hs.sane hk hw0 hwk
+          obtain ⟨vb, rn, tr, k1, rfl, hrn, evb, volb, freeb, -, -⟩ := elab_bfLvA hs hc ha hb hqe hbf h1
+          have ha1 := ha.keep k1
+          obtain ⟨cr, hpr, hcr⟩ : ∃ cr, qty dm σ r = some cr ∧ cr.vt = .int kr := by
+            cases h : qty dm σ r <;> simp only [h, Option.map_none, Option.map_some,
+              reduceCtorEq, Option.some.injEq] at hvr
+            exact ⟨_, rfl, hvr⟩
+          obtain ⟨k2, -, -, t2, ev2⟩ := (elab_peff hs hc r n ha1 hpr h3).rval hs hc ha1 hpr h4
+          rw [hcr] at t2 ev2
+          simp only [bitEV, convertTo, t2, pure, StateT.pure, Except.pure, Except.ok.injEq,
+            Prod.mk.injEq] at h5
+          obtain ⟨rfl, rfl⟩ := h5
+          have ha2 := ha1.keep k2
+          obtain ⟨core, qt, st, hfind, -, -, -, hcore⟩ := ha2.obj _ _ _ _ hσs
+          unfold assignEV at he
+          simp only [show (bitEV vb k tag rn (σ.cq k tag f) b).bits.isSome = true from rfl,
+            ↓reduceIte] at he
+          rw [bitAssign_simple ha2.dm (by simp [freeb]) volb hk hsw hfind] at he
+          simp only [Except.ok.injEq, Prod.mk.injEq] at he
+          obtain ⟨rfl, rfl⟩ := he
+          have hqty : qty dm σ (.member e true f) = some (.rv (.int (bfKind dm b.kind b.width))) := by
+            simp [qty, hqe, Cl.base, Cl.vt, bfOf_member hbf, hbf, hb]
+          have hbm : bfMem dm σ e true f = some b := by simp [bfMem, hqe, Cl.base, Cl.vt, hbf]
+          have hR1 : ∀ m v m' fp, qrun dm σ m (.member e true f) = .ok (v, m', fp) → m' = m :=
+            fun m v m' fp h => (qrun_bf hb hqe hbm h).1
+          have hqbE : qbfE dm σ (.member e true f) = none := by simp [qbfE, hqn]
+          have hqaE : qbfAE dm σ (.member e true f) = some (e, b) := by simp [qbfAE, hqa]
+          have hpsσ : scratchPtr σ = some ps := by simp [scratchPtr, hσs]
+          have hl := LEv.member hc (memberOffset_ext ha.ctenv hrn) evb
+          refine ⟨k1.trans k2, rfl, rfl, rfl, by rw [hkind], ?_⟩
+          rw [← hkind]
+          refine (QR.bfStoreA hs hc hb hqe hl hcore hk hw0 hwk hsw hj (QR.toKind hs.sane hc t2 ev2)).mono
+            fun m _ x m' fp hx => ⟨fp, ?_⟩
+          simpa [qrun, hqty, hqbE, hqaE, hpsσ, qval] using hx
         obtain ⟨e, f, k, tag, q, rfl, hb, hty, hcq, hbf⟩ := qbf_some hqb
         have hqe : qty dm σ e = some (.lv (.composite k tag) q) := (bfTy_qty e hb).2 hty
         obtain ⟨bf, tb, hmo, -, -, -, -, -, -, hk, hw0, hwk, hsw, hj⟩ := bfOf_some hbf
@@ -3670,7 +4017,49 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       · -- a bit-field (§6.5.16.2p3)
         rename_i aop kq haop hq
         cases ht
-        obtain ⟨b, kr, ps, hqb, hvr, hσs, rfl⟩ := qbfAsg_some hq
+        obtain ⟨b, kr, ps, hqb | ⟨hqn, hqa⟩, hvr, hσs, rfl⟩ := qbfAsg_some hq
+        rotate_left
+        · obtain ⟨e, f, q, k, tag, c0, rfl, hb, hty, hcq, hbf⟩ := qbfA_some hqa
+          have hqe : qty dm σ e = some (.lv (.pointer q (.composite k tag)) c0) := (bfTy_qty e hb).2 hty
+          obtain ⟨bf, tb, -, -, -, -, -, -, -, hk, hw0, hwk, hsw, hj⟩ := bfOf_some hbf
+          have hkind := bitKind_bfKind hs.sane hk hw0 hwk
+          rw [elabExpr] at he
+          split at he <;> try contradiction
+          all_goals (rename_i hx; cases hx)
+          all_goals try exact absurd rfl hop
+          el_simp at he
+          obtain ⟨⟨l1, s1⟩, h1, he⟩ := bind_ok.1 he
+          obtain ⟨⟨r0, s3⟩, h3, he⟩ := bind_ok.1 he
+          obtain ⟨⟨r1, s4⟩, h4, he⟩ := bind_ok.1 he
+          simp only [assignArith_eq, haop] at he
+          obtain ⟨vb, rn, tr, k1, rfl, hrn, evb, volb, freeb, simbF, -⟩ := elab_bfLvA hs hc ha hb hqe hbf h1
+          have ha1 := ha.keep k1
+          obtain ⟨cr, hpr, hcr⟩ : ∃ cr, qty dm σ r = some cr ∧ cr.vt = .int kr := by
+            cases h : qty dm σ r <;> simp only [h, Option.map_none, Option.map_some,
+              reduceCtorEq, Option.some.injEq] at hvr
+            exact ⟨_, rfl, hvr⟩
+          obtain ⟨k2, -, -, t2, ev2⟩ := (elab_peff hs hc r n ha1 hpr h3).rval hs hc ha1 hpr h4
+          rw [hcr] at t2 ev2
+          have ha2 := ha1.keep k2
+          obtain ⟨core, qt, st, hfind, -, -, -, hcore⟩ := ha2.obj _ _ _ _ hσs
+          obtain ⟨rfl, rfl⟩ := assignOpEV_bitA ha2.dm simbF freeb volb hk hsw hfind t2 he
+          have hqty : qty dm σ (.member e true f) = some (.rv (.int (bfKind dm b.kind b.width))) := by
+            simp [qty, hqe, Cl.base, Cl.vt, bfOf_member hbf, hbf, hb]
+          have hbm : bfMem dm σ e true f = some b := by simp [bfMem, hqe, Cl.base, Cl.vt, hbf]
+          have hR1 : ∀ m v m' fp, qrun dm σ m (.member e true f) = .ok (v, m', fp) → m' = m :=
+            fun m v m' fp h => (qrun_bf hb hqe hbm h).1
+          have hqbE : qbfE dm σ (.member e true f) = none := by simp [qbfE, hqn]
+          have hqaE : qbfAE dm σ (.member e true f) = some (e, b) := by simp [qbfAE, hqa]
+          have hpsσ : scratchPtr σ = some ps := by simp [scratchPtr, hσs]
+          have hl := LEv.member hc (memberOffset_ext ha.ctenv hrn) evb
+          have hcur := bfCur_qr hs hc ha freeb volb hkind (elab_peff hs hc _ n ha hqty h1)
+          refine ⟨k1.trans k2, rfl, rfl, rfl, by rw [hkind], ?_⟩
+          rw [← hkind]
+          refine (QR.bfUpdA hs hc hb hqe hl hcore hk hw0 hwk hsw hj hR1 hcur ev2).mono
+            fun m _ x m' fp hx => ⟨fp, ?_⟩
+          unfold qrun at hx
+          simp only [hqty, hqbE, hqaE, hpsσ, haop, hop, ↓reduceIte] at hx
+          simpa [hpr, hcr, kindOfCl, qval] using hx
         obtain ⟨e, f, k, tag, q, rfl, hb, hty, hcq, hbf⟩ := qbf_some hqb
         have hqe : qty dm σ e = some (.lv (.composite k tag) q) := (bfTy_qty e hb).2 hty
         obtain ⟨bf, tb, hmo, -, -, -, -, -, -, hk, hw0, hwk, hsw, hj⟩ := bfOf_some hbf
@@ -3698,7 +4087,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         -- the value of the bit-field
         have hqty : qty dm σ (.member e false f) = some (.rv (.int (bfKind dm b.kind b.width))) := by
           simp [qty, hqe, Cl.base, bfOf_member hbf, hbf, hb]
-        have hcur := bfCur_qr hs hc ha simb volb hkind (elab_peff hs hc _ n ha hqty h1)
+        have hcur := bfCur_qr hs hc ha (simpleLv_effectFree _ simb) volb hkind (elab_peff hs hc _ n ha hqty h1)
         have hqbE : qbfE dm σ (.member e false f) = some (e, b) := by simp [qbfE, hqb]
         have hpsσ : scratchPtr σ = some ps := by simp [scratchPtr, hσs]
         have hl : LEv dm ctx env (.member vb.e k tag rn) (fun _ => .ok (.ptr
@@ -3850,7 +4239,41 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       split at ht
       · rename_i kq hq
         cases ht
-        obtain ⟨b, kr, ps, hqb, hvr, hσs, rfl⟩ := qbfAsg_some hq
+        obtain ⟨b, kr, ps, hqb | ⟨hqn, hqa⟩, hvr, hσs, rfl⟩ := qbfAsg_some hq
+        rotate_left
+        · simp only [Option.map_some, Cl.vt, Option.some.injEq, CType.int.injEq] at hvr
+          subst hvr
+          obtain ⟨e, f, q, k, tag, c0, rfl, hb, hty, hcq, hbf⟩ := qbfA_some hqa
+          have hqe : qty dm σ e = some (.lv (.pointer q (.composite k tag)) c0) := (bfTy_qty e hb).2 hty
+          obtain ⟨bf, tb, -, -, -, -, -, -, -, hk, hw0, hwk, hsw, hj⟩ := bfOf_some hbf
+          have hkind := bitKind_bfKind hs.sane hk hw0 hwk
+          rw [elabExpr] at he
+          el_simp at he
+          obtain ⟨⟨l1, s1⟩, h1, he⟩ := bind_ok.1 he
+          obtain ⟨vb, rn, tr, k1, rfl, hrn, evb, volb, freeb, simbF, -⟩ := elab_bfLvA hs hc ha hb hqe hbf h1
+          have ha1 := ha.keep k1
+          obtain ⟨core, qt, st, hfind, -, -, -, hcore⟩ := ha1.obj _ _ _ _ hσs
+          obtain ⟨rfl, rfl⟩ := assignOpEV_bitA (r := { e := .intConst .int 1, t := tInt }) (kr := .int)
+            ha1.dm simbF freeb volb hk hsw hfind rfl he
+          have hqty : qty dm σ (.member e true f) = some (.rv (.int (bfKind dm b.kind b.width))) := by
+            simp [qty, hqe, Cl.base, Cl.vt, bfOf_member hbf, hbf, hb]
+          have hbm : bfMem dm σ e true f = some b := by simp [bfMem, hqe, Cl.base, Cl.vt, hbf]
+          have hR1 : ∀ m v m' fp, qrun dm σ m (.member e true f) = .ok (v, m', fp) → m' = m :=
+            fun m v m' fp h => (qrun_bf hb hqe hbm h).1
+          have hqbE : qbfE dm σ (.member e true f) = none := by simp [qbfE, hqn]
+          have hqaE : qbfAE dm σ (.member e true f) = some (e, b) := by simp [qbfAE, hqa]
+          have hpsσ : scratchPtr σ = some ps := by simp [scratchPtr, hσs]
+          have hl := LEv.member hc (memberOffset_ext ha.ctenv hrn) evb
+          have hcur := bfCur_qr hs hc ha freeb volb hkind (elab_peff hs hc _ n ha hqty h1)
+          have h1i : dm.inRange .int 1 := by simpa [bit] using inRange_bit hs.sane true
+          have evc := QR.const (env := env) hc h1i
+          refine ⟨k1, rfl, rfl, rfl, by rw [hkind], ?_⟩
+          rw [← hkind]
+          refine (QR.bfUpdA hs hc hb hqe hl hcore hk hw0 hwk hsw hj hR1 hcur evc).mono
+            fun m _ x m' fp hx => ⟨fp, ?_⟩
+          unfold qrun at hx
+          simp only [hqty, hqbE, hqaE, hpsσ] at hx
+          exact hx
         simp only [Option.map_some, Cl.vt, Option.some.injEq, CType.int.injEq] at hvr
         subst hvr
         obtain ⟨e, f, k, tag, q, rfl, hb, hty, hcq, hbf⟩ := qbf_some hqb
@@ -3867,7 +4290,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           ha1.dm simb volb hk hsw hfind rfl he
         have hqty : qty dm σ (.member e false f) = some (.rv (.int (bfKind dm b.kind b.width))) := by
           simp [qty, hqe, Cl.base, bfOf_member hbf, hbf, hb]
-        have hcur := bfCur_qr hs hc ha simb volb hkind (elab_peff hs hc _ n ha hqty h1)
+        have hcur := bfCur_qr hs hc ha (simpleLv_effectFree _ simb) volb hkind (elab_peff hs hc _ n ha hqty h1)
         have h1i : dm.inRange .int 1 := by simpa [bit] using inRange_bit hs.sane true
         have evc := QR.const (env := env) hc h1i
         have hqbE : qbfE dm σ (.member e false f) = some (e, b) := by simp [qbfE, hqb]
@@ -3944,7 +4367,38 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       split at ht
       · rename_i kq hq
         cases ht
-        obtain ⟨b, kr, ps, hqb, hvr, hσs, rfl⟩ := qbfAsg_some hq
+        obtain ⟨b, kr, ps, hqb | ⟨hqn, hqa⟩, hvr, hσs, rfl⟩ := qbfAsg_some hq
+        rotate_left
+        · simp only [Option.map_some, Cl.vt, Option.some.injEq, CType.int.injEq] at hvr
+          subst hvr
+          obtain ⟨e, f, q, k, tag, c0, rfl, hb, hty, hcq, hbf⟩ := qbfA_some hqa
+          have hqe : qty dm σ e = some (.lv (.pointer q (.composite k tag)) c0) := (bfTy_qty e hb).2 hty
+          obtain ⟨bf, tb, -, -, -, -, -, -, -, hk, hw0, hwk, hsw, hj⟩ := bfOf_some hbf
+          have hkind := bitKind_bfKind hs.sane hk hw0 hwk
+          rw [elabExpr] at he
+          el_simp at he
+          obtain ⟨⟨l1, s1⟩, h1, he⟩ := bind_ok.1 he
+          obtain ⟨vb, rn, tr, k1, rfl, hrn, evb, volb, freeb, simbF, -⟩ := elab_bfLvA hs hc ha hb hqe hbf h1
+          have ha1 := ha.keep k1
+          obtain ⟨core, qt, st, hfind, -, -, -, hcore⟩ := ha1.obj _ _ _ _ hσs
+          obtain ⟨rfl, rfl⟩ := assignOpEV_post ha1.dm freeb volb hk hsw hfind he
+          have hqty : qty dm σ (.member e true f) = some (.rv (.int (bfKind dm b.kind b.width))) := by
+            simp [qty, hqe, Cl.base, Cl.vt, bfOf_member hbf, hbf, hb]
+          have hbm : bfMem dm σ e true f = some b := by simp [bfMem, hqe, Cl.base, Cl.vt, hbf]
+          have hR1 : ∀ m v m' fp, qrun dm σ m (.member e true f) = .ok (v, m', fp) → m' = m :=
+            fun m v m' fp h => (qrun_bf hb hqe hbm h).1
+          have hqbE : qbfE dm σ (.member e true f) = none := by simp [qbfE, hqn]
+          have hqaE : qbfAE dm σ (.member e true f) = some (e, b) := by simp [qbfAE, hqa]
+          have hpsσ : scratchPtr σ = some ps := by simp [scratchPtr, hσs]
+          have hl := LEv.member hc (memberOffset_ext ha.ctenv hrn) evb
+          have hcur := bfCur_qr hs hc ha freeb volb hkind (elab_peff hs hc _ n ha hqty h1)
+          refine ⟨k1, rfl, rfl, rfl, by rw [hkind], ?_⟩
+          rw [← hkind]
+          refine (QR.bfPostA hs hc hb hqe hl hcore hk hw0 hwk hsw hj (aop := if dec then .sub else .add)
+            (by cases dec <;> rfl) hR1 hcur).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
+          unfold qrun at hx
+          simp only [hqty, hqbE, hqaE, hpsσ] at hx
+          exact hx
         simp only [Option.map_some, Cl.vt, Option.some.injEq, CType.int.injEq] at hvr
         subst hvr
         obtain ⟨e, f, k, tag, q, rfl, hb, hty, hcq, hbf⟩ := qbf_some hqb
@@ -3957,10 +4411,10 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         obtain ⟨vb, rn, tr, k1, rfl, hrn, evb, volb, simb, -⟩ := elab_bfLv hs hc ha hb hqe hbf h1
         have ha1 := ha.keep k1
         obtain ⟨core, qt, st, hfind, -, -, -, hcore⟩ := ha1.obj _ _ _ _ hσs
-        obtain ⟨rfl, rfl⟩ := assignOpEV_post ha1.dm simb volb hk hsw hfind he
+        obtain ⟨rfl, rfl⟩ := assignOpEV_post ha1.dm (simpleLv_effectFree _ simb) volb hk hsw hfind he
         have hqty : qty dm σ (.member e false f) = some (.rv (.int (bfKind dm b.kind b.width))) := by
           simp [qty, hqe, Cl.base, bfOf_member hbf, hbf, hb]
-        have hcur := bfCur_qr hs hc ha simb volb hkind (elab_peff hs hc _ n ha hqty h1)
+        have hcur := bfCur_qr hs hc ha (simpleLv_effectFree _ simb) volb hkind (elab_peff hs hc _ n ha hqty h1)
         have hqbE : qbfE dm σ (.member e false f) = some (e, b) := by simp [qbfE, hqb]
         have hpsσ : scratchPtr σ = some ps := by simp [scratchPtr, hσs]
         have hl : LEv dm ctx env (.member vb.e k tag rn) (fun _ => .ok (.ptr
