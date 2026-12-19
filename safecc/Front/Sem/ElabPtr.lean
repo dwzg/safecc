@@ -63,10 +63,20 @@ def FunsAt (ctx : Ctx Stmt) (m : Mem) : Prop :=
     ∃ id a, p.prov = .alloc id ∧ m.allocs[id]? = some a ∧ a.base = p.addr
 
 /-- The objects of a memory are no larger than the largest value of
-`ptrdiff_t` (§5.2.4.1), and the functions are where the core program has
-them (`FunsAt`). -/
+`ptrdiff_t` (§5.2.4.1), the functions are where the core program has
+them (`FunsAt`), and each allocation has as many bytes as its size
+(`Mem.WF`: an object is a sequence of bytes, §6.2.6.1p2). -/
 def Small (dm : DataModel) (ctx : Ctx Stmt) (m : Mem) : Prop :=
-  (∀ a ∈ m.allocs, (a.size : Int) ≤ dm.maxValue (pdKind dm)) ∧ FunsAt ctx m
+  (∀ a ∈ m.allocs, (a.size : Int) ≤ dm.maxValue (pdKind dm)) ∧ FunsAt ctx m ∧ m.WF
+
+/-- A memory whose allocations have the sizes and the numbers of bytes of
+allocations of a well-formed memory is well formed. -/
+theorem WF_of {m m' : Mem} (hw : m.WF)
+    (h : ∀ a ∈ m'.allocs, ∃ b ∈ m.allocs, a.bytes.length = b.bytes.length ∧ a.size = b.size) :
+    m'.WF := by
+  intro a ha
+  obtain ⟨b, hb, h1, h2⟩ := h a ha
+  rw [h1, h2]; exact hw b hb
 
 /-- The functions stay where they are in a memory that keeps each
 allocation at its index, at its base. -/

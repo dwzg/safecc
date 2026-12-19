@@ -192,6 +192,24 @@ theorem forIn_funs :
   obtain ⟨id, a, h1, -, h2, h3⟩ := h2 c p hp
   exact ⟨id, a, h1, h2, h3⟩
 
+/-- Allocating the functions keeps the memory well formed. -/
+theorem forIn_funs_wf : ∀ (G : List String) (s r : Mem × List (Ident × Pointer) × List AllocId),
+    s.1.WF →
+    forIn G s (fun f (s : Mem × List (Ident × Pointer) × List AllocId) =>
+      match s.1.alloc (AllocKind.function f) 1 1 true with
+      | some (m', id) =>
+        Except.ok (ForInStep.yield
+          (m', (f, ({ prov := Provenance.alloc id, addr := m'.allocs[id]!.base } : Pointer))
+            :: s.2.1, id :: s.2.2))
+      | _ => (Except.error Stop.outOfMemory : Except Stop _)) = .ok r → r.1.WF
+  | [], s, r, hw, h => by cases h; exact hw
+  | g :: G, s, r, hw, h => by
+    simp only [List.forIn_cons] at h
+    split at h
+    · rename_i m' id ha
+      exact forIn_funs_wf G _ r (Mem.alloc_wf hw ha) h
+    · cases h
+
 /-- Program start-up (§5.1.2.2.1) for a program of functions of distinct
 names, without objects of static storage duration and without structure
 types: the context has the target's data model, no composites, no
@@ -230,7 +248,8 @@ theorem startProgram_funs {t : Target} {prog : Program} {pf : Platform} {ctx : C
       forIn_funs prog.funs [] _ r ⟨by simp [Mem.empty], by simp, by simp⟩
       (by simpa using hn) hr
     simp only [List.nil_append] at h3
-    refine ⟨rfl, rfl, rfl, rfl, rfl, hmp, ⟨fun a ha => ?_, h2⟩, h3⟩
+    refine ⟨rfl, rfl, rfl, rfl, rfl, hmp,
+      ⟨fun a ha => ?_, h2, forIn_funs_wf _ _ r (by intro a ha; simp [Mem.empty] at ha) hr⟩, h3⟩
     rw [h1 a ha]
     exact_mod_cast one_le_maxValue hs
   · cases h
@@ -392,7 +411,7 @@ theorem protectAt_small {ctx : Ctx Stmt} {m : Mem} (p : Pointer) (h : Small dm c
   unfold protectAt
   split
   · rename_i id _
-    refine ⟨fun a ha => ?_, h.2.mono fun i a ha => ?_⟩
+    refine ⟨fun a ha => ?_, h.2.1.mono fun i a ha => ?_, fun a ha => ?_⟩
     · obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.1 ha
       have hj' : j < m.allocs.length := by simpa using hj
       have := h.1 _ (List.getElem_mem hj')
@@ -401,6 +420,11 @@ theorem protectAt_small {ctx : Ctx Stmt} {m : Mem} (p : Pointer) (h : Small dm c
     · rw [List.getElem?_modify]
       simp only [ha]
       split <;> exact ⟨_, rfl, rfl⟩
+    · obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.1 ha
+      have hj' : j < m.allocs.length := by simpa using hj
+      have := h.2.2 _ (List.getElem_mem hj')
+      simp only [List.getElem_modify]
+      split <;> exact this
   · exact h
 
 theorem markRO_small {ctx : Ctx Stmt} (gl : List (Ident × Pointer)) :
@@ -786,7 +810,16 @@ theorem startProgram_globalsE {t : Target} {prog : Program} {pf : Platform} {ctx
       ({ platform := pf, dm := t.dataModel, tenv := E, globals := g1.snd.fst,
          funPtrs := r.snd.fst, funcs := r.snd.snd.zip prog.funs.reverse,
          mainName := prog.main } : Ctx Stmt) r.1 := by
-    refine ⟨fun a ha => ?_, fun c p hp => ?_⟩
+    refine ⟨fun a ha => ?_, fun c p hp => ?_, forIn_funs_wf _ _ r ?_ hr⟩
+    rotate_left 2
+    · exact forIn_inv (fun s : Mem × List (Ident × Pointer) × List (Ident × AllocId) => s.1.WF)
+        _ _ _ _ (fun g _ s r0 hi h0 => by
+          split at h0
+          · split at h0
+            · cases h0
+              exact ⟨_, rfl, Mem.alloc_wf hi (by assumption)⟩
+            · cases h0
+          · cases h0) (by intro a ha; simp [Mem.empty] at ha) hg1
     · rw [he, List.mem_append] at ha
       rcases ha with ha | ha
       · exact hG1 a ha

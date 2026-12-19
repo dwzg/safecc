@@ -218,7 +218,7 @@ theorem FunsAt.store {m m' : Mem} {p : Pointer} {bs : List MemByte} {al : Nat}
 /-- A store keeps the sizes of the allocations and the functions. -/
 theorem Small.store {m m' : Mem} {p : Pointer} {bs : List MemByte} {al : Nat} (hm : Small dm ctx m)
     (h : m.storeBytes p bs al = .ok m') : Small dm ctx m' := by
-  refine ⟨?_, hm.2.store h⟩
+  refine ⟨?_, hm.2.1.store h, store_wf hm.2.2 h⟩
   obtain ⟨id, off, a, -, ha, -, rfl⟩ := storeBytes_ok h
   intro b hb
   rcases List.mem_or_eq_of_mem_set hb with hb | rfl
@@ -749,20 +749,24 @@ theorem Small.ptrToInt {m : Mem} (hm : Small dm ctx m) (p : Pointer) :
   | empty => exact hm
   | alloc id =>
     have key : ∀ (i : Nat) (a : Allocation), (m.expose [id]).allocs[i]? = some a →
-        ∃ b : Allocation, m.allocs[i]? = some b ∧ a.size = b.size ∧ a.base = b.base := by
+        ∃ b : Allocation, m.allocs[i]? = some b ∧ a.size = b.size ∧ a.base = b.base ∧
+          a.bytes = b.bytes := by
       intro i a h
       simp only [Mem.expose, List.getElem?_map, List.getElem?_zipIdx] at h
       rcases hb : m.allocs[i]? with _ | b <;> simp only [hb, Option.map_none, Option.map_some,
         reduceCtorEq, Option.some.injEq] at h
       refine ⟨b, rfl, ?_⟩
-      split at h <;> subst h <;> exact ⟨rfl, rfl⟩
-    refine ⟨fun a ha => ?_, hm.2.mono fun i a h => ?_⟩
+      split at h <;> subst h <;> exact ⟨rfl, rfl, rfl⟩
+    refine ⟨fun a ha => ?_, hm.2.1.mono fun i a h => ?_, WF_of hm.2.2 fun a ha => ?_⟩
     · obtain ⟨i, hi⟩ := List.getElem?_of_mem ha
       obtain ⟨b, hb, hs, -⟩ := key i a hi
       rw [hs]
       exact hm.1 b (List.mem_of_getElem? hb)
     · simp only [Mem.expose, List.getElem?_map, List.getElem?_zipIdx, h, Option.map_some]
       exact ⟨_, rfl, by split <;> rfl⟩
+    · obtain ⟨i, hi⟩ := List.getElem?_of_mem ha
+      obtain ⟨b, hb, hs, -, hbs⟩ := key i a hi
+      exact ⟨b, List.mem_of_getElem? hb, by rw [hbs], hs⟩
 
 theorem qmapM_ok {r : Mem → Except Err (SV × Mem × BFoot)} {g : Mem → SV → Except UB (SV × Mem)}
     {m : Mem} {w : SV} {m' : Mem} {fp : BFoot} (h : qmapM r g m = .ok (w, m', fp)) :
