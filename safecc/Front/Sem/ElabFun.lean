@@ -362,7 +362,7 @@ theorem lcall_coreR (hs : PSane dm) (hc : ctx.dm = dm) {P : LProg}
   refine ⟨(Small.frames hr _).killAll ps, w, fu + 1, fun n hn => ?_, hv⟩
   obtain ⟨n, rfl⟩ : ∃ n', n = n' + 1 := ⟨n - 1, by omega⟩
   -- entering the function
-  have hlook := lookupFun_ok hm.2 hfp hpid hf (by rw [hframe, hroom]; exact hroomL)
+  have hlook := lookupFun_ok hm.2.1 hfp hpid hf (by rw [hframe, hroom]; exact hroomL)
   rw [hframe] at hlook
   have hvl := hvs.length
   have hty' : fd.type = Elab.coreFunType f.ret f.tys false := by

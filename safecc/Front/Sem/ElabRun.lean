@@ -485,7 +485,7 @@ theorem start_call (hs : PSane dm) {ctx : Ctx Stmt} (hc : ctx.dm = dm) {frame : 
   have hty : Elab.coreFunType (.int .int) [.int .int, argvParamTy] false = mainArgsTy := by
     simp [Elab.coreFunType, Elab.regParams, Elab.hasBlock, mainArgsTy]
   rw [hty] at hmc
-  have hlook := lookupFun_ok hm.2 hsp hspid hsf (by
+  have hlook := lookupFun_ok hm.2.1 hsp hspid hsf (by
     rw [show startFun.name = ".start" from rfl, hfr, ← hstart, hroom]
     simp only at hroomL
     omega)
