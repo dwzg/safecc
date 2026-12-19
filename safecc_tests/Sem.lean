@@ -2954,6 +2954,12 @@ def ltysOf (src : String) : Option (List CType) :=
 #guard coreRun "typedef int T; int main(void) { int T = 3; return T; }" == some 3
 #guard lunitOf "int x = 1; int main(void) { typedef int x; x y = 2; return y; }" == some ["main"]
 #guard coreRun "int x = 1; int main(void) { typedef int x; x y = 2; return y; }" == some 2
+-- in a block, a typedef name may be declared again only as the same type
+-- (§6.7p3): the elaborator rejects the other redeclarations
+#guard coreRun "int main(void) { typedef int T; typedef long T; return 0; }" == none
+#guard coreRun "int main(void) { typedef int T; typedef const int T; return 0; }" == none
+#guard coreRun "int main(void) { typedef int T; typedef int T; T x = 2; return x; }" == some 2
+#guard lunitOf "int main(void) { typedef int T; typedef int T; T x = 2; return x; }" == some ["main"]
 -- at file scope, an identifier declared before is not declared again as a
 -- typedef name in the fragment
 #guard lunitOf "int T; typedef int T; int main(void) { return 0; }" == none
