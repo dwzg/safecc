@@ -238,66 +238,6 @@ theorem alignOf_eq {t : CType} {s : Elab.St} {n a : Nat} (h : sizeAlign s.dm s.t
     pure, StateT.pure, Except.pure]
 
 
-theorem eraseDups_length_le {α : Type} [BEq α] : ∀ (n : Nat) (l : List α), l.length ≤ n → l.eraseDups.length ≤ l.length
-  | _, [], _ => by simp
-  | 0, _ :: _, h => by simp at h
-  | n + 1, a :: as, h => by
-    rw [List.eraseDups_cons, List.length_cons, List.length_cons]
-    have h1 := List.length_filter_le (fun b => !b == a) as
-    have := eraseDups_length_le n (as.filter fun b => !b == a) (by simp at h; omega)
-    omega
-
-theorem nodup_of_eraseDups {α : Type} [BEq α] [LawfulBEq α] : ∀ (n : Nat) (l : List α), l.length ≤ n →
-    l.eraseDups.length = l.length → l.Nodup
-  | _, [], _, _ => List.nodup_nil
-  | 0, _ :: _, h, _ => by simp at h
-  | n + 1, a :: as, h, he => by
-    rw [List.eraseDups_cons, List.length_cons, List.length_cons] at he
-    have h1 := List.length_filter_le (fun b => !b == a) as
-    have h2 := eraseDups_length_le (n+1) (as.filter fun b => !b == a) (by simp at h; omega)
-    have h3 : (as.filter fun b => !b == a).length = as.length := by omega
-    have h4 : (as.filter fun b => !b == a) = as :=
-      List.filter_eq_self.2 (List.length_filter_eq_length_iff.1 h3)
-    rw [h4] at he
-    refine List.nodup_cons.2 ⟨?_, nodup_of_eraseDups n as (by simp at h; omega) (by omega)⟩
-    intro ha
-    have := List.length_filter_eq_length_iff.1 h3 a ha
-    simp at this
-
-/-- The members of the fragment as the core has them: the names and
-types of the members (§6.7.2.1p6, p7). -/
-def coreMembers (ms : List (String × CType × Bool)) : List Member :=
-  ms.map fun m => { name := m.1, ty := m.2.1 }
-
-/-- The qualifiers the elaborator records of the members `ms` of the type
-`(k, tag)`, the last first: the `const` members (§6.7.3). -/
-def memberQs (k : CompositeKind) (tag : String) (ms : List (String × CType × Bool)) :
-    List ((CompositeKind × String × String) × Bool × Bool) :=
-  (ms.filterMap fun m => if m.2.2 then some ((k, tag, m.1), true, false) else none).reverse
-
-theorem memberQs_snoc (k : CompositeKind) (tag : String) (pms : List (String × CType × Bool))
-    (y : String) (ty : CType) (cq : Bool) :
-    memberQs k tag (pms ++ [(y, ty, cq)]) =
-      (if cq then [((k, tag, y), true, false)] else []) ++ memberQs k tag pms := by
-  cases cq <;> simp [memberQs]
-
-theorem define_nodup {dm : DataModel} {env E : TypeEnv} {d : CompositeDef}
-    (h : TypeEnv.define dm env d = some E) : (d.members.map (·.name)).Nodup ∧ d.members ≠ [] := by
-  unfold TypeEnv.define at h
-  split at h
-  · cases h
-  rename_i h0
-  split at h
-  · cases h
-  rename_i h1
-  split at h
-  · cases h
-  split at h
-  · cases h
-  rename_i h4
-  refine ⟨nodup_of_eraseDups _ _ (Nat.le_refl _) ?_, by simpa using h1⟩
-  simpa using h4
-
 set_option maxHeartbeats 1000000 in
 /-- A structure or union specifier with a member list of the fragment
 (`lmember`, with the tags `st` in scope in it) whose core tag is `c`

@@ -96,6 +96,11 @@ structure BitField where
 elaborator names it `.bfN`, which no member of the source is called. -/
 def isRunMember (f : String) : Bool := f.startsWith ".bf"
 
+/-- Whether a member name is that of an anonymous structure or union
+(§6.7.2.1p13): the elaborator names such a member `.i`, which no member of
+the source is called. -/
+def isAnonMember (f : String) : Bool := f.startsWith "." && !isRunMember f
+
 /-- The core tag of the structure or union type that is the `n`-th
 declared in block scope, in prototype scope or without a tag (§6.2.1p4,
 §6.7.2.3p5–p7: each such declaration declares a new type), whose tag in

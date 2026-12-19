@@ -681,8 +681,8 @@ def bfTy : Ast.Expr → Option (CType × Bool)
   | .member e false f =>
     match bfTy e with
     | some (.composite k tag, q) =>
-      match memberOffset? σ.tags k tag f with
-      | some (_, t) => if objTy σ.tags t then some (t, q || σ.cq k tag f) else none
+      match σ.member? k tag f with
+      | some (_, t, c) => if objTy σ.tags t then some (t, q || c) else none
       | none => none
     | _ => none
   | _ => none
@@ -698,7 +698,7 @@ def bfAddr : Ast.Expr → SV
   | .member e false f =>
     match bfTy σ e with
     | some (.composite k tag, _) =>
-      match memberOffset? σ.tags k tag f with
+      match σ.member? k tag f with
       | some (o, _) =>
         .ptr { (bfAddr e).toPtr with addr := ((bfAddr e).toPtr.addr + o) % 2 ^ (8 * dm.sizeofPointer) }
       | none => .int 0
@@ -879,8 +879,8 @@ def qty : Ast.Expr → Option Cl
     | some c =>
       match c.base arrow with
       | some (.composite k tag, q) =>
-        match memberOffset? σ.tags k tag f with
-        | some (_, t) => if objTy σ.tags t then some (.lv t (q || σ.cq k tag f)) else none
+        match σ.member? k tag f with
+        | some (_, t, c) => if objTy σ.tags t then some (.lv t (q || c)) else none
         | none =>
           -- a bit-field, read (§6.3.2.1p2) and promoted (§6.3.1.1p2)
           match bfOf dm σ k tag f with
@@ -1409,7 +1409,7 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
       (fun _ r =>
         match (qty dm σ e).bind (Cl.base arrow) with
         | some (.composite k tag, _) =>
-          match memberOffset? σ.tags k tag f with
+          match σ.member? k tag f with
           | some (o, _) =>
             pure (.ptr { r.toPtr with addr := (r.toPtr.addr + o) % 2 ^ (8 * dm.sizeofPointer) })
           | none => pure (.int 0)

@@ -41,6 +41,7 @@ theorem voidNull_call (e : Ast.Expr) : voidNull dm { σ with call := cl } e = vo
   voidNull_congr dm σ (σ' := { σ with call := cl }) (fun _ => rfl) rfl e
 
 theorem bfOf_call : bfOf dm { σ with call := cl } = bfOf dm σ := rfl
+theorem member_call : ({ σ with call := cl } : PEnv).member? = σ.member? := member_congr rfl rfl rfl
 theorem qbfAsg_call : qbfAsg dm { σ with call := cl } = qbfAsg dm σ := qbfAsg_congr rfl rfl rfl rfl
 
 theorem qty_call (e : Ast.Expr) : qty dm { σ with call := cl } e = qty dm σ e := by
@@ -48,7 +49,7 @@ theorem qty_call (e : Ast.Expr) : qty dm { σ with call := cl } e = qty dm σ e 
     (motive_2 := fun as ts => qtyArgs dm { σ with call := cl } as ts = qtyArgs dm σ as ts) <;>
     first
     | (rw [qty, qty]; simp_all [castCl_call, constFree_call, nullConst_call, callCl_call,
-        voidNull_call, bfOf_call, qbfAsg_call]; done)
+        voidNull_call, bfOf_call, qbfAsg_call, member_call]; done)
     -- the comma operator, whose left operand is a void expression
     | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,
         vcallOk_callId, vcallOk_not, voidArg_not, qty_callId, castCl_call, callCl_call,

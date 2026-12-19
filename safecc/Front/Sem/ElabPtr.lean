@@ -1506,120 +1506,344 @@ theorem fields_find {s : Elab.St} {E : TypeEnv} {k : CompositeKind} {tag f : Str
         exact hbits b hb m' hm' (e'.trans e.symm)
       · simp [Field.name]
 
-theorem memberPath_none {s : Elab.St} {k : CompositeKind} {tag f : String} {L : List Field} {n : Nat}
-    (hfs : s.fields k tag = some L) (hflex : s.flex.lookup (k, tag) = none)
-    (hmem : ∀ fl ∈ L, fl.name ≠ f ∧ ∀ i o m, fl = .plain i o m → isAnonMember m.name = false) :
-    memberPath s (n + 1) k tag f = none := by
-  rw [memberPath, hfs]
-  have hany : L.any (·.name == f) = false := by
-    rw [List.any_eq_false]
-    intro fl hfl
-    simpa using (hmem fl hfl).1
-  simp only [hany, hflex, Option.map_none, Bool.false_or]
-  have : (none == some f) = false := rfl
-  rw [this, ite_eq_right_iff.2 (fun h => by simp at h), List.findSome?_eq_none_iff]
-  intro fl hfl
-  cases fl with
-  | plain i o' m' =>
-    have ha := (hmem _ hfl).2 i o' m' rfl
-    simp only [ha]
-  | bits => rfl
+/-! ### Members through anonymous structures and unions -/
 
-/-- A member that holds bit-fields is no member of the source: the
-elaborator selects none of that name. -/
-theorem selectMember_run {s : Elab.St} {E : TypeEnv} {v : EV} {k : CompositeKind} {tag f : String}
-    {ci : CompositeInfo} {o : Nat} {t : CType}
-    (hte : s.tenv = E) (hci : E.find? k tag = some ci)
-    (hbits : ∀ b ∈ (s.bitFields.lookup (k, tag)).getD [], ∀ m ∈ ci.decl.members, m.name ≠ b.name)
-    (hanon : ∀ m ∈ ci.decl.members, isAnonMember m.name = false)
-    (hflex : s.flex.lookup (k, tag) = none)
-    (hv : v.t = .composite k tag) (hf : isRunMember f = true)
-    (hm : memberOffset? E k tag f = some (o, t)) (x : EV × Elab.St) :
-    selectMember v f s ≠ .ok x := by
-  have hg : memberOffset?.go f ci.decl.members ci.offsets = some (o, t) := by
-    simpa [memberOffset?, hci, bind, Option.bind] using hm
-  obtain ⟨m, h1, -⟩ := go_find f _ _ hg
-  have hfm : f ∈ ci.decl.members.map (·.name) := by
-    have hz : (m, o) ∈ ci.decl.members.zip ci.offsets := List.mem_of_find?_eq_some h1
-    have hmem : m ∈ ci.decl.members := (List.of_mem_zip hz).1
-    have hname : m.name = f := by simpa using List.find?_some h1
-    exact List.mem_map.2 ⟨m, hmem, hname⟩
-  have hfs : s.fields k tag = some (((List.range ci.decl.members.length).zip
-      (ci.decl.members.zip ci.offsets)).flatMap fun (i, m, off) =>
-        if isRunMember m.name then (((s.bitFields.lookup (k, tag)).getD []).filter
-          (·.run == m.name)).map (Field.bits i off ·)
-        else [Field.plain i off m]) := by
-    unfold St.fields; rw [hte, hci]
-  have hmem : ∀ fl ∈ (((List.range ci.decl.members.length).zip
-      (ci.decl.members.zip ci.offsets)).flatMap fun (i, m, off) =>
-        if isRunMember m.name then (((s.bitFields.lookup (k, tag)).getD []).filter
-          (·.run == m.name)).map (Field.bits i off ·)
-        else [Field.plain i off m]), fl.name ≠ f ∧ ∀ i o m, fl = .plain i o m →
-          isAnonMember m.name = false := by
-    intro fl hfl
-    obtain ⟨⟨j, mj, oj⟩, hx, hfl⟩ := List.mem_flatMap.1 hfl
-    have hmj : mj ∈ ci.decl.members := (List.of_mem_zip (List.of_mem_zip hx).2).1
-    dsimp only at hfl
-    split at hfl
-    · obtain ⟨b, hb, rfl⟩ := List.mem_map.1 hfl
-      refine ⟨fun e => ?_, fun _ _ _ h => by cases h⟩
-      obtain ⟨m', hm', e'⟩ := List.mem_map.1 hfm
-      exact hbits b (List.mem_filter.1 hb).1 m' hm' (e'.trans e.symm)
+/-- A member of the elaborator's as `PEnv.srcFields` has it. -/
+def _root_.safecc.Front.Elab.Field.pair : Field → String × Option (Nat × CType)
+  | .plain _ o m => (m.name, some (o, m.ty))
+  | .bits _ _ b => (b.name, none)
+
+theorem _root_.safecc.Front.Elab.Field.pair_fst (x : Field) : x.pair.1 = x.name := by cases x <;> rfl
+
+theorem map_flatMap_zip {α β γ δ : Type} (F : α × β → List γ) (H : β → List δ) (p : γ → δ)
+    (hF : ∀ a b, (F (a, b)).map p = H b) : ∀ (is : List α) (L : List β), L.length ≤ is.length →
+    ((is.zip L).flatMap F).map p = L.flatMap H
+  | _, [], _ => by simp
+  | [], _ :: _, h => by simp at h
+  | i :: is, b :: L, h => by
+    rw [List.zip_cons_cons, List.flatMap_cons, List.map_append, hF, List.flatMap_cons,
+      map_flatMap_zip F H p hF is L (by simp at h; omega)]
+
+theorem srcFields_eq {s : Elab.St} (hte : s.tenv = σ.tags) (hb : s.bitFields = σ.bits)
+    (k : CompositeKind) (tag : String) :
+    σ.srcFields k tag = (s.fields k tag).map (·.map Field.pair) := by
+  unfold PEnv.srcFields St.fields
+  rw [hte, hb]
+  cases σ.tags.find? k tag with
+  | none => rfl
+  | some ci =>
+    simp only [Option.map_some, Option.some.injEq]
+    symm
+    refine map_flatMap_zip _ _ _ (fun i x => ?_) _ _ (by simp; omega)
+    dsimp only
+    split <;> simp [Field.pair]
+
+theorem memberOf_congr {σ σ' : PEnv} (ht : σ'.tags = σ.tags) (hq : σ'.cq = σ.cq)
+    (hb : σ'.bits = σ.bits) : ∀ n k tag f, σ'.memberOf? n k tag f = σ.memberOf? n k tag f
+  | 0, _, _, _ => rfl
+  | n + 1, k, tag, f => by
+    simp only [PEnv.memberOf?, PEnv.srcFields, ht, hb, hq, memberOf_congr ht hq hb n]
+
+theorem member_congr {σ σ' : PEnv} (ht : σ'.tags = σ.tags) (hq : σ'.cq = σ.cq)
+    (hb : σ'.bits = σ.bits) : σ'.member? = σ.member? := by
+  funext k tag f
+  simp only [PEnv.member?, memberOf_congr ht hq hb]
+
+theorem go_of_mem (f : String) : ∀ (ms : List Member) (os : List Nat) {m : Member} {o : Nat},
+    (m, o) ∈ ms.zip os → (ms.map (·.name)).Nodup → m.name = f →
+    memberOffset?.go f ms os = some (o, m.ty)
+  | [], _, _, _, h, _, _ => by simp at h
+  | _ :: _, [], _, _, h, _, _ => by simp at h
+  | m' :: ms, o' :: os, m, o, h, hnd, hf => by
+    simp only [List.zip_cons_cons, List.mem_cons, Prod.mk.injEq] at h
+    simp only [List.map_cons, List.nodup_cons, List.mem_map] at hnd
+    simp only [memberOffset?.go]
+    rcases h with ⟨rfl, rfl⟩ | h
+    · simp [hf]
+    · have hne : (m'.name == f) = false := by
+        simp only [beq_eq_false_iff_ne]
+        intro e
+        exact hnd.1 ⟨m, (List.of_mem_zip h).1, hf.trans e.symm⟩
+      simp only [hne, Bool.false_eq_true, ↓reduceIte]
+      exact go_of_mem f ms os h hnd.2 hf
+
+/-- An ordinary member among the elaborator's members of a type is a
+member of the core type, at its offset. -/
+theorem fields_plain {s : Elab.St} (hte : s.tenv = σ.tags)
+    (hnd : ∀ ci ∈ σ.tags, (ci.decl.members.map (·.name)).Nodup) {k : CompositeKind} {tag : String}
+    {L : List Field} {i o : Nat} {m : Member}
+    (hfs : s.fields k tag = some L) (hx : Field.plain i o m ∈ L) :
+    memberOffset? σ.tags k tag m.name = some (o, m.ty) ∧ isRunMember m.name = false := by
+  unfold St.fields at hfs
+  rw [hte] at hfs
+  cases hci : σ.tags.find? k tag with
+  | none => simp [hci] at hfs
+  | some ci =>
+    simp only [hci, Option.some.injEq] at hfs
+    subst hfs
+    obtain ⟨⟨j, mj, oj⟩, hz, hx⟩ := List.mem_flatMap.1 hx
+    dsimp only at hx
+    split at hx
+    · obtain ⟨_, -, h⟩ := List.mem_map.1 hx
+      cases h
     · rename_i hr
-      simp only [List.mem_singleton] at hfl
-      subst hfl
-      refine ⟨fun e => ?_, fun _ _ _ h => by cases h; exact hanon mj hmj⟩
-      simp only [Field.name] at e
-      rw [e, hf] at hr; exact hr rfl
-  have hpath : memberPath s fuel k tag f = none :=
-    memberPath_none (n := 99999) hfs hflex hmem
-  unfold selectMember
-  simp only [hv, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, Except.bind, hpath,
-    pure, Except.pure]
-  split
-  · exact err_bind_ok
-  · exact err_ok
+      simp only [List.mem_singleton, Field.plain.injEq] at hx
+      obtain ⟨rfl, rfl, rfl⟩ := hx
+      refine ⟨?_, by simpa using hr⟩
+      have hz' := (List.of_mem_zip hz).2
+      have := go_of_mem m.name _ _ hz' (hnd ci (List.mem_of_find?_eq_some hci)) rfl
+      simp [memberOffset?, hci, this]
 
-theorem selectMember_eq {s : Elab.St} {E : TypeEnv} {v : EV} {k : CompositeKind} {tag f : String}
-    {ci : CompositeInfo} {o : Nat} {t : CType} {c : Bool}
-    (hte : s.tenv = E) (hci : E.find? k tag = some ci)
-    (hbits : ∀ b ∈ (s.bitFields.lookup (k, tag)).getD [], ∀ m ∈ ci.decl.members, m.name ≠ b.name)
-    (hf : isRunMember f = false)
-    (hflex : s.flex.lookup (k, tag) = none)
-    (hq : (s.memberQuals.lookup (k, tag, f)).getD (false, false) = (c, false))
-    (hv : v.t = .composite k tag) (hm : memberOffset? E k tag f = some (o, t)) :
-    selectMember v f s = .ok (
-      { e := .member v.e k tag f, t := t, lv := true,
-        const := v.const || c, volatile := v.volatile, temp := v.temp }, s) := by
-  obtain ⟨fs, i, m, hfs, hfind, hty⟩ := fields_find hte hci hbits hf hm
-  have hany : fs.any (·.name == f) = true := by
-    have h := List.find?_some hfind
-    exact List.any_eq_true.2 ⟨_, List.mem_of_find?_eq_some hfind, h⟩
-  have hpath : memberPath s fuel k tag f = some [f] := by
-    show memberPath s (99999 + 1) k tag f = some [f]
-    simp [memberPath, hfs, hany]
-  unfold selectMember
-  simp [hv, hpath, hflex, memberQual, hq, hfs, hfind, hty, bind, StateT.bind, get, getThe,
-    MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure, Except.bind, forIn, ForIn.forIn]
+/-- A chain of members of the core program (`Expr.member`) from the
+lvalue `e0` to `e`, at the offset `o` from it: the core lvalue the
+elaborator gives for a member of an anonymous structure or union
+(§6.7.2.1p13). -/
+inductive MChain (E : TypeEnv) : Expr → Expr → Nat → Prop
+  | one {e0 : Expr} {k : CompositeKind} {tag f : String} {o : Nat} {t : CType} :
+      memberOffset? E k tag f = some (o, t) → MChain E e0 (.member e0 k tag f) o
+  | step {e0 e : Expr} {k : CompositeKind} {tag f : String} {o o' : Nat} {t : CType} :
+      memberOffset? E k tag f = some (o, t) → MChain E (.member e0 k tag f) e o' →
+      MChain E e0 e (o + o')
+
+theorem MChain.ext {E E' : TypeEnv} (hx : TExt E E') {e0 e : Expr} {o : Nat}
+    (h : MChain E e0 e o) : MChain E' e0 e o := by
+  induction h with
+  | one hm => exact .one (memberOffset_ext hx hm)
+  | step hm _ ih => exact .step (memberOffset_ext hx hm) ih
+
+theorem MChain.simpleLv {E : TypeEnv} {e0 e : Expr} {o : Nat} (h : MChain E e0 e o) :
+    simpleLv e = simpleLv e0 := by
+  induction h with
+  | one => rfl
+  | step _ _ ih => exact ih
+
+theorem shift_shift {M : Nat} (a o o' : Nat) : ((a + o) % M + o') % M = (a + (o + o')) % M := by
+  rw [Nat.mod_add_mod, Nat.add_assoc]
+
+theorem LEv.chain (hc : ctx.dm = dm) {e0 e : Expr} {o : Nat} (h : MChain ctx.tenv e0 e o) :
+    ∀ {r : Mem → Except UB SV}, LEv dm ctx env e0 r →
+    LEv dm ctx env e (fun m => (r m).bind fun v =>
+      .ok (.ptr { v.toPtr with addr := (v.toPtr.addr + o) % 2 ^ (8 * dm.sizeofPointer) })) := by
+  induction h with
+  | one hm => exact fun hr => LEv.member hc hm hr
+  | step hm _ ih =>
+    intro r hr
+    refine (ih (LEv.member hc hm hr)).mono fun m _ w hw => ?_
+    obtain ⟨v, hv, hw⟩ := bind_ok.1 hw
+    cases hw
+    simp only [hv, Except.bind, SV.toPtr_ptr]
+    rw [shift_shift]
+
+/-- What a step of the loop of `selectMember` does for a member of the
+core type that holds no bit-fields. -/
+def SelStep (σ : PEnv) (s : Elab.St)
+    (B : String → EV → StateT Elab.St (Except String) (ForInStep EV)) : Prop :=
+  ∀ v k tag g o t, v.t = .composite k tag → memberOffset? σ.tags k tag g = some (o, t) →
+    isRunMember g = false →
+    B g v s = .ok (.yield { e := .member v.e k tag g, t := t, lv := true,
+                            const := v.const || σ.cq k tag g, volatile := v.volatile,
+                            temp := v.temp }, s)
+
+theorem selForIn_yield {B : String → EV → StateT Elab.St (Except String) (ForInStep EV)} {g : String}
+    {path : List String} {v v' : EV} {s : Elab.St} (h : B g v s = .ok (.yield v', s)) :
+    forIn (g :: path) v B s = forIn path v' B s := by
+  rw [List.forIn_cons]
+  simp [bind, StateT.bind, h, Except.bind]
+
+theorem selForIn_nil {B : String → EV → StateT Elab.St (Except String) (ForInStep EV)} {v : EV}
+    {s : Elab.St} : forIn ([] : List String) v B s = .ok (v, s) := rfl
+
+theorem findSome_map_rel {α β γ δ : Type} (p : α → β) (F : β → Option γ) (G : α → Option δ) :
+    ∀ (L : List α), (∀ x ∈ L, F (p x) = none → G x = none) →
+    ∀ {y : γ}, (∀ x ∈ L, F (p x) = some y → (G x).isSome) → (L.map p).findSome? F = some y →
+      ∃ x ∈ L, F (p x) = some y ∧ L.findSome? G = G x
+  | [], _, _, _, h => by simp at h
+  | x :: L, h1, y, h2, h => by
+    rw [List.map_cons, List.findSome?_cons] at h
+    cases hx : F (p x) with
+    | some y' =>
+      rw [hx] at h
+      cases h
+      refine ⟨x, List.mem_cons_self, hx, ?_⟩
+      obtain ⟨z, hz⟩ := Option.isSome_iff_exists.1 (h2 x List.mem_cons_self hx)
+      rw [List.findSome?_cons, hz]
+    | none =>
+      rw [hx] at h
+      obtain ⟨z, hz, h3, h4⟩ := findSome_map_rel p F G L (fun x hx => h1 x (List.mem_cons_of_mem _ hx))
+        (fun x hx => h2 x (List.mem_cons_of_mem _ hx)) h
+      refine ⟨z, List.mem_cons_of_mem _ hz, h3, ?_⟩
+      rw [List.findSome?_cons, h1 x List.mem_cons_self hx, h4]
+
+/-- A step of `memberPath` on a member of the elaborator's. -/
+def pathStep (s : Elab.St) (n : Nat) (f : String) : Field → Option (List String)
+  | .plain _ _ m =>
+    match isAnonMember m.name, m.ty with
+    | true, .composite k' tag' => (memberPath s n k' tag' f).map (m.name :: ·)
+    | _, _ => none
+  | .bits .. => none
+
+/-- A step of `PEnv.memberOf?` on a member of `PEnv.srcFields`. -/
+def srcStep (σ : PEnv) (n : Nat) (k : CompositeKind) (tag f : String) :
+    String × Option (Nat × CType) → Option (Option (Nat × CType × Bool))
+  | (g, some (o, .composite k' tag')) =>
+    if isAnonMember g then
+      (σ.memberOf? n k' tag' f).map (·.map fun r => (o + r.1, r.2.1, σ.cq k tag g || r.2.2))
+    else none
+  | _ => none
+
+/-- The member `f` the surface semantics finds (`PEnv.memberOf?`) is the
+one the elaborator does (`memberPath`), through the same anonymous
+structures and unions (§6.7.2.1p13); the loop of `selectMember` gives a
+chain of core members to it, at its offset. -/
+theorem memberOf_path {s : Elab.St} (hte : s.tenv = σ.tags) (hb : s.bitFields = σ.bits)
+    (hflex : ∀ k tag, s.flex.lookup (k, tag) = none)
+    (hnd : ∀ ci ∈ σ.tags, (ci.decl.members.map (·.name)).Nodup) :
+    ∀ n k tag f, (σ.memberOf? n k tag f = none → memberPath s n k tag f = none) ∧
+      ∀ o t c, σ.memberOf? n k tag f = some (some (o, t, c)) → ∃ path,
+        memberPath s n k tag f = some path ∧ ∀ v : EV, v.t = .composite k tag → ∃ ce,
+          MChain σ.tags v.e ce o ∧ ∀ B, SelStep σ s B →
+            forIn path v B s = .ok ({ e := ce, t := t, lv := true, const := v.const || c,
+                                      volatile := v.volatile, temp := v.temp }, s)
+  | 0, k, tag, f => by simp [PEnv.memberOf?, memberPath]
+  | n + 1, k, tag, f => by
+    have hsf := srcFields_eq hte hb k tag
+    cases hfs : s.fields k tag with
+    | none =>
+      rw [hfs] at hsf
+      simp [PEnv.memberOf?, memberPath, hsf, hfs]
+    | some L =>
+      rw [hfs] at hsf
+      simp only [Option.map_some] at hsf
+      have hfind : (L.map Field.pair).find? (·.1 == f) = (L.find? (·.name == f)).map Field.pair := by
+        rw [List.find?_map]
+        have : ((fun x : String × Option (Nat × CType) => x.1 == f) ∘ Field.pair) =
+            fun x => x.name == f := by funext x; simp [Field.pair_fst]
+        rw [this]
+      have hany : L.any (·.name == f) = (L.find? (·.name == f)).isSome := by
+        cases h : L.find? (·.name == f) with
+        | none => simpa [List.find?_eq_none] using h
+        | some x =>
+          have := List.find?_some h
+          exact List.any_eq_true.2 ⟨x, List.mem_of_find?_eq_some h, this⟩
+      cases hx : L.find? (·.name == f) with
+      | some x =>
+        rw [hx] at hany hfind
+        have hp : memberPath s (n + 1) k tag f = some [f] := by
+          simp [memberPath, hfs, hany]
+        refine ⟨fun h => ?_, fun o t c h => ?_⟩
+        · cases x <;> simp [PEnv.memberOf?, hsf, hfind, Field.pair] at h
+        · cases x with
+          | bits => simp [PEnv.memberOf?, hsf, hfind, Field.pair] at h
+          | plain i o' m =>
+            simp only [PEnv.memberOf?, hsf, hfind, Option.map_some, Field.pair,
+              Option.some.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl, rfl⟩ := h
+            have hmn : m.name = f := by simpa [Field.name] using List.find?_some hx
+            obtain ⟨hm, hr⟩ := fields_plain hte hnd hfs (List.mem_of_find?_eq_some hx)
+            rw [hmn] at hm hr
+            refine ⟨[f], hp, fun v hv => ⟨_, .one hm, fun B hB => ?_⟩⟩
+            rw [selForIn_yield (hB v k tag f _ _ hv hm hr)]
+            rfl
+      | none =>
+        rw [hx] at hany hfind
+        have hp : memberPath s (n + 1) k tag f = L.findSome? (pathStep s n f) := by
+          simp [memberPath, hfs, hany, hflex]
+          rfl
+        have hsurf : σ.memberOf? (n + 1) k tag f = (L.map Field.pair).findSome? (srcStep σ n k tag f) := by
+          simp only [PEnv.memberOf?, hsf, hfind]
+          rfl
+        have ih := fun k' tag' => memberOf_path hte hb hflex hnd n k' tag' f
+        have hA : ∀ x ∈ L, srcStep σ n k tag f x.pair = none → pathStep s n f x = none := by
+          intro x _ h
+          cases x with
+          | bits => rfl
+          | plain i o m =>
+            simp only [Field.pair] at h
+            simp only [pathStep]
+            cases ha : isAnonMember m.name <;> cases hty : m.ty <;>
+              simp only [hty, ha, srcStep, Bool.false_eq_true, ↓reduceIte] at h ⊢
+            rename_i k' tag'
+            simp only [Option.map_eq_none_iff] at h
+            simp [(ih k' tag').1 h]
+        rw [hsurf, hp]
+        refine ⟨fun h => ?_, fun o t c h => ?_⟩
+        · rw [List.findSome?_eq_none_iff] at h ⊢
+          exact fun x hxL => hA x hxL (h _ (List.mem_map_of_mem hxL))
+        · have hB : ∀ x ∈ L, srcStep σ n k tag f x.pair = some (some (o, t, c)) →
+              ∃ i o' m k' tag' o'' c' path', x = .plain i o' m ∧ isAnonMember m.name = true ∧
+                m.ty = .composite k' tag' ∧ o = o' + o'' ∧ c = (σ.cq k tag m.name || c') ∧
+                σ.memberOf? n k' tag' f = some (some (o'', t, c')) ∧
+                memberPath s n k' tag' f = some path' ∧
+                pathStep s n f x = some (m.name :: path') := by
+            intro x _ h
+            cases x with
+            | bits => simp [Field.pair, srcStep] at h
+            | plain i o' m =>
+              simp only [Field.pair] at h
+              cases ha : isAnonMember m.name <;> cases hty : m.ty <;>
+                simp only [hty, ha, srcStep, Bool.false_eq_true, ↓reduceIte, reduceCtorEq] at h
+              rename_i k' tag'
+              obtain ⟨r, hr, h⟩ := Option.map_eq_some_iff.1 h
+              obtain ⟨⟨o'', t', c'⟩, rfl, h⟩ := Option.map_eq_some_iff.1 h
+              simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at h
+              obtain ⟨rfl, rfl, rfl⟩ := h
+              obtain ⟨path', hp', -⟩ := (ih k' tag').2 _ _ _ hr
+              exact ⟨i, o', m, k', tag', o'', c', path', rfl, ha, hty, rfl, rfl, hr, hp',
+                by simp [pathStep, ha, hty, hp']⟩
+          obtain ⟨x, hxL, h1, h2⟩ := findSome_map_rel Field.pair _ (pathStep s n f) L hA
+            (fun x hx h => by
+              obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h'⟩ := hB x hx h
+              simp [h']) h
+          obtain ⟨i, o', m, k', tag', o'', c', path', rfl, ha, hty, rfl, rfl, hr, hp', hst⟩ :=
+            hB _ hxL h1
+          refine ⟨m.name :: path', h2.trans hst, fun v hv => ?_⟩
+          obtain ⟨hm, hrun⟩ := fields_plain hte hnd hfs hxL
+          rw [hty] at hm
+          obtain ⟨_, hp'', hw⟩ := (ih k' tag').2 _ _ _ hr
+          rw [hp''] at hp'
+          cases hp'
+          obtain ⟨ce, hch, hfor⟩ := hw
+            { e := .member v.e k tag m.name, t := .composite k' tag', lv := true,
+              const := v.const || σ.cq k tag m.name, volatile := v.volatile, temp := v.temp } rfl
+          refine ⟨ce, .step hm hch, fun B hB => ?_⟩
+          rw [selForIn_yield (hB v k tag m.name _ _ hv hm hrun), hfor B hB]
+          simp [Bool.or_assoc]
 
 /-- The elaborator on `E.f` and `E->f` where the surface semantics has
-the member `f`: the core member, as `selectMember_eq` says, or no
-result, where `f` names a member that holds bit-fields, which no member
-of the source is called. -/
+the ordinary member `f` (`PEnv.member?`), maybe of an anonymous
+structure or union (§6.7.2.1p13): a chain of core members to it, at its
+offset, `const` where the surface semantics says. -/
 theorem selectMember_agree {s : Elab.St} {v : EV} {k : CompositeKind} {tag f : String}
-    {ci : CompositeInfo} {o : Nat} {t : CType} {x : EV × Elab.St}
-    (ha : PAgrees dm σ s ctx env) (hci : σ.tags.find? k tag = some ci)
-    (hv : v.t = .composite k tag) (hm : memberOffset? σ.tags k tag f = some (o, t))
-    (h : selectMember v f s = .ok x) :
-    x = (({ e := .member v.e k tag f, t := t, lv := true, const := v.const || σ.cq k tag f,
+    {o : Nat} {t : CType} {c : Bool} {x : EV × Elab.St}
+    (ha : PAgrees dm σ s ctx env) (hv : v.t = .composite k tag)
+    (hm : σ.member? k tag f = some (o, t, c)) (h : selectMember v f s = .ok x) :
+    ∃ ce, MChain ctx.tenv v.e ce o ∧
+      x = (({ e := ce, t := t, lv := true, const := v.const || c,
               volatile := v.volatile, temp := v.temp } : EV), s) := by
-  have hbits : ∀ b ∈ (s.bitFields.lookup (k, tag)).getD [], ∀ m ∈ ci.decl.members,
-      m.name ≠ b.name := by rw [ha.bits]; exact ha.bitsOk k tag ci hci
-  cases hf : isRunMember f
-  · rw [selectMember_eq ha.tenv hci hbits hf (ha.noFlex k tag) (ha.quals k tag f) hv hm] at h
-    exact (Except.ok.inj h).symm
-  · exact absurd h (selectMember_run ha.tenv hci hbits
-      (ha.noAnon ci (List.mem_of_find?_eq_some hci)) (ha.noFlex k tag) hv hf hm x)
+  have hnd := defineAll_nodup _ _ _ ha.comps (by simp)
+  have hm' : σ.memberOf? fuel k tag f = some (some (o, t, c)) := by
+    unfold PEnv.member? at hm
+    split at hm <;> cases hm
+    assumption
+  obtain ⟨path, hpath, hw⟩ := (memberOf_path ha.tenv ha.bits ha.noFlex hnd fuel k tag f).2 _ _ _ hm'
+  obtain ⟨ce, hch, hfor⟩ := hw v hv
+  refine ⟨ce, hch.ext ha.ctenv, ?_⟩
+  unfold selectMember at h
+  simp only [hv, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, Except.bind, hpath,
+    pure, Except.pure] at h
+  rw [hfor _ ?_] at h
+  · simpa [StateT.pure, pure, Except.pure] using h.symm
+  · intro w k' tag' g o' t' hw' hm2 hr
+    obtain ⟨ci, hci⟩ : ∃ ci, σ.tags.find? k' tag' = some ci := by
+      cases h : σ.tags.find? k' tag' with
+      | none => simp [memberOffset?, h] at hm2
+      | some ci => exact ⟨ci, rfl⟩
+    have hbits : ∀ b ∈ (s.bitFields.lookup (k', tag')).getD [], ∀ m ∈ ci.decl.members,
+        m.name ≠ b.name := by rw [ha.bits]; exact ha.bitsOk k' tag' ci hci
+    obtain ⟨fs, i, m, hfs, hfind, hty⟩ := fields_find ha.tenv hci hbits hr hm2
+    simp [hw', ha.noFlex k' tag', memberQual, ha.quals k' tag' g, hfs, hfind, hty, bind,
+      StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure,
+      Except.bind]
 
 theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
     ∀ (e : Ast.Expr) (n : Nat) {s : Elab.St} {c : Cl} {v : EV} {s' : Elab.St},
@@ -1925,13 +2149,9 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
       split at ht
       · rename_i k tag q hb
         split at ht
-        · rename_i o t hm
+        · rename_i o t c' hm
           simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
           obtain ⟨hot, rfl⟩ := ht
-          obtain ⟨ci, hci⟩ : ∃ ci, σ.tags.find? k tag = some ci := by
-            cases h : σ.tags.find? k tag with
-            | none => simp [memberOffset?, h] at hm
-            | some ci => exact ⟨ci, rfl⟩
           cases arrow with
           | false =>
             cases ce with
@@ -1947,9 +2167,10 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
               have ha1 := ha.keep k1
               dsimp only at he
               simp only [l1, t1, StateT.pure, pure, Except.pure] at he
-              cases selectMember_agree ha1 hci t1 hm he
+              obtain ⟨ce1, hch, hx⟩ := selectMember_agree ha1 t1 hm he
+              cases hx
               refine ⟨k1, rfl, rfl, rfl, rfl, by simp [q1], vol1, ?_⟩
-              refine (LEv.member hc (memberOffset_ext ha.ctenv hm) ev1).mono fun m _ w hw => ?_
+              refine (LEv.chain hc hch ev1).mono fun m _ w hw => ?_
               simp only [ev] at hw
               simp only [hpe, Option.bind_some, Cl.base, Bool.false_eq_true, ↓reduceIte, hm] at hw
               exact hw
@@ -1976,9 +2197,10 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
               cases h1
               dsimp only at he
               simp only [StateT.pure, pure, Except.pure] at he
-              cases selectMember_agree hab hci rfl hm he
+              obtain ⟨ce1, hch, hx⟩ := selectMember_agree hab rfl hm he
+              cases hx
               refine ⟨kb, rfl, rfl, rfl, rfl, rfl, hw.1, ?_⟩
-              refine (LEv.member hc (memberOffset_ext ha.ctenv hm) (LEv.deref evb)).mono
+              refine (LEv.chain hc hch (LEv.deref evb)).mono
                 fun m _ w hw => ?_
               simp only [ev] at hw
               simp only [hpe, Option.bind_some, Cl.base, ↓reduceIte, hvt, hm] at hw

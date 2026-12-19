@@ -1344,6 +1344,8 @@ theorem voidNull_erase (e : Ast.Expr) : voidNull dm σ.erase e = voidNull dm σ 
 
 theorem bfOf_erase : bfOf dm σ.erase = bfOf dm σ := rfl
 
+theorem member_erase : σ.erase.member? = σ.member? := member_congr rfl rfl rfl
+
 theorem bfTy_erase : ∀ e : Ast.Expr, bfTy σ.erase e = bfTy σ e
   | .ident x => by
     simp only [bfTy]
@@ -1351,7 +1353,7 @@ theorem bfTy_erase : ∀ e : Ast.Expr, bfTy σ.erase e = bfTy σ e
     | none => simp [PEnv.erase, h]
     | some d => cases d <;> simp [PEnv.erase, h, PDen.erase] <;> rfl
   | .paren e => by simp only [bfTy]; exact bfTy_erase e
-  | .member e false f => by simp only [bfTy, bfTy_erase e]; rfl
+  | .member e false f => by simp only [bfTy, bfTy_erase e, member_erase]; rfl
   | .member _ true _ | .const _ | .string _ | .unary .. | .binary .. | .cond .. | .assign ..
   | .comma .. | .call .. | .index .. | .postfix .. | .prefix .. | .cast .. | .sizeofE _
   | .sizeofT _ | .alignofT _ | .generic .. | .compound .. => by simp [bfTy]
@@ -1382,7 +1384,7 @@ theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
     (motive_2 := fun as ts => qtyArgs dm σ.erase as ts = qtyArgs dm σ as ts) <;>
     first
     | (rw [qty, qty]; simp_all [castCl_erase, PDen.erase, constFree_erase, nullConst_erase,
-        callCl_erase, vcallB_erase, voidNull_erase, bfOf_erase, qbfAsg_erase]; done)
+        callCl_erase, vcallB_erase, voidNull_erase, bfOf_erase, qbfAsg_erase, member_erase]; done)
     -- the comma operator, whose left operand is a void expression
     | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,
         vcallOk_not, voidArg_not, castCl_erase]; done)

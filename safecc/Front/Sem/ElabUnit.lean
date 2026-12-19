@@ -1277,6 +1277,8 @@ theorem voidNull_ret (σ : PEnv) (r : CType) (e : Ast.Expr) :
 /-- The type of an expression does not depend on the return type of the
 function it is in (§6.5). -/
 theorem bfOf_ret (σ : PEnv) (r : CType) : bfOf dm { σ with ret := r } = bfOf dm σ := rfl
+theorem member_ret (σ : PEnv) (r : CType) : ({ σ with ret := r } : PEnv).member? = σ.member? :=
+  member_congr rfl rfl rfl
 theorem qbfAsg_ret (σ : PEnv) (r : CType) : qbfAsg dm { σ with ret := r } = qbfAsg dm σ :=
   qbfAsg_congr rfl rfl rfl rfl
 
@@ -1285,7 +1287,7 @@ theorem qty_ret (σ : PEnv) (r : CType) (e : Ast.Expr) : qty dm { σ with ret :=
     (motive_2 := fun as ts => qtyArgs dm { σ with ret := r } as ts = qtyArgs dm σ as ts) <;>
     first
     | (rw [qty, qty]; simp_all [castCl_ret, constFree_ret, nullConst_ret, callCl_ret,
-        voidNull_ret, bfOf_ret, qbfAsg_ret]; done)
+        voidNull_ret, bfOf_ret, qbfAsg_ret, member_ret]; done)
     -- the comma operator, whose left operand is a void expression
     | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,
         vcallOk_callId, vcallOk_not, voidArg_not, qty_callId, castCl_ret, callCl_ret,
