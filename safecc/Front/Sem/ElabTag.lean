@@ -1017,12 +1017,12 @@ the same core tags and layouts, as `NestOk` says. -/
 theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
     ∀ {P : List (CompositeKind × String)} {σ σ1 : PEnv} {s s' : Elab.St} {u : Bool}
       {tag : Option String} {members : List Ast.StructDecl} {t : CType},
-    FileTagsP dm P σ s → s.dm = dm → s.ids.length ≤ 1 →
+    FileTagsP dm P σ s → s.dm = dm → s.ids.length ≤ 1 → TdOk σ.tds s.ids →
     ldefine dm σ u tag members = some σ1 →
     elabStruct (n + 1) u tag members s = .ok (t, s') → NestOk dm P σ σ1 s s' u tag t := by
   induction n using Nat.strongRecOn with
   | _ n ih =>
-  intro P σ σ1 s s' u tag members t h hdm hfile hd he
+  intro P σ σ1 s s' u tag members t h hdm hfile htd0 hd he
   have key : ∀ (y c : String) (σ0 : PEnv) (S0 : Elab.St) (σL : PEnv) (ms : List LMem),
       structCore (if u then .union else .struct) tag s = .ok (c, S0) →
       FileTagsP dm (((if u then CompositeKind.union else .struct), c) :: P) σ0 S0 → TagFrame s S0 →
@@ -1033,9 +1033,9 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
       ((y = c ∧ '.' ∉ y.toList ∧ tag = some y) ∨
         (y = anonTag ∧ '.' ∈ c.toList ∧ tag = none)) →
       lfields dm σ0 members = some (σL, ms) →
-      σL.defCore dm (if u then .union else .struct) y c ms = some σ1 →
+      σL.defCore dm (if u then .union else .struct) y c ms = some σ1 → σ0.ids = σ.ids →
       NestOk dm P σ σ1 s s' u tag t := by
-    intro y c σ0 S0 σL ms hc h0 hf0 hn0 hq0 ht0 hcq0 hqc hcqc hfc hyc hl hdc
+    intro y c σ0 S0 σL ms hc h0 hf0 hn0 hq0 ht0 hcq0 hqc hcqc hfc hyc hl hdc hi0
     have hpc : ∀ q ∈ P, q.2 ≠ c := fun q hq e =>
       (List.nodup_cons.1 h0.nodup).1 (e ▸ List.mem_map_of_mem (f := (·.2)) hq)
     obtain ⟨himpl, hms, hnd, p, E, hp, hE, rfl⟩ := defCore_some hdc
@@ -1073,6 +1073,13 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
       obtain ⟨σk, pms, q, hpf, hq, rfl, hF, hT, hX, hN, F1, F2, F4, OQ⟩ := hI
       obtain ⟨σk1, m, rms, hstep, hrest, hms⟩ := lfields_split (by rw [hpre]; exact hl) hpf
       obtain ⟨d', hd', hmok, hcase⟩ := lfstep_some hstep
+      have hik : σk.ids = σ.ids := (lfields_ids hpf).1.trans hi0
+      have hik1 : σk1.ids = σ.ids := by
+        rcases id hcase with ⟨rfl, -⟩ | ⟨_, _, _, _, -, hdef, -⟩
+        · exact hik
+        · exact (ldefine_ids hdef).1.trans hik
+      have htdk : TdOk σk1.tds sx.ids := by
+        rw [PEnv.tds_of_ids hik1, hT.ids]; exact htd0
       have hXL : TExt σk1.tags σL.tags := (lfields_ext hrest).1
       obtain ⟨q', hq1, hq'⟩ := lpack_snoc hq (by rw [← hms]; exact hp)
       obtain ⟨specs', ds', t0, c0, rfl, hb⟩ := lfield_lbase hd'
@@ -1098,7 +1105,7 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
         rcases hcase with ⟨rfl, e⟩ | ⟨u', x', mem', ds0, e, hdef, e'⟩
         · simp only [Ast.StructDecl.field.injEq] at e
           obtain ⟨rfl, -⟩ := e
-          obtain ⟨rfl, rfl⟩ := elabSpecs_lbase hb hF.tagsOk (TdOk.none _) h5
+          obtain ⟨rfl, rfl⟩ := elabSpecs_lbase hb hF.tagsOk htdk h5
           exact ⟨rfl, hF, TagFrame.refl _, TExt.refl _, Nat.le_refl _, fun _ _ _ => rfl,
             fun _ _ _ _ => rfl, fun _ _ _ _ => rfl⟩
         · simp only [Ast.StructDecl.field.injEq] at e e'
@@ -1110,9 +1117,10 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
           rcases n1 with _ | m1
           · exact absurd h2 elabStruct_zero
           obtain ⟨c', rfl, hsx, hF', hfr, hX', hN', hP'⟩ :=
-            ih m1 (by omega) hF (by rw [hT.dm, hdm]) (by rw [hT.ids]; exact hfile) hdef h2
+            ih m1 (by omega) hF (by rw [hT.dm, hdm]) (by rw [hT.ids]; exact hfile)
+              (by rw [PEnv.tds_of_ids hik, hT.ids]; exact htd0) hdef h2
           obtain ⟨rfl, rfl⟩ := elabSpecs_def h2 h5
-          have : lbase σk1.stags (fun _ => none) [.suRef u' (tagOf x')] =
+          have : lbase σk1.stags σk1.tds [.suRef u' (tagOf x')] =
               some (.composite (if u' then .union else .struct) c', false) := by
             simp [lbase, primSpecs, suSpecs, constSpecs, hsx]
           rw [this] at hb
@@ -1446,13 +1454,13 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
     obtain ⟨hcx, hfr, hF0, hmq, hq1, hcq1, hf1⟩ := h.openTag hfile hx hdot hc
     rw [hcx] at hc
     exact key x x _ S0 σ' ms hc hF0 hfr (Nat.le_refl _) hmq rfl rfl (by rw [hmq]; exact hq1) hcq1
-      hf1 (.inl ⟨rfl, hdot, rfl⟩) hf hdc
+      hf1 (.inl ⟨rfl, hdot, rfl⟩) hf hdc rfl
   | none =>
     obtain ⟨σ', ms, hf, hdc⟩ := ldefine_anon hd
     obtain ⟨hcc, hfr, hF0, hmq, hq1, hcq1, hf1⟩ := h.openAnon hc
     subst hcc
     exact key anonTag _ _ S0 σ' ms hc hF0 hfr (by simp [PEnv.openTag]) hmq rfl rfl
-      (by rw [hmq]; exact hq1) hcq1 hf1 (.inr ⟨rfl, blockTag_dot _ _, rfl⟩) hf hdc
+      (by rw [hmq]; exact hq1) hcq1 hf1 (.inr ⟨rfl, blockTag_dot _ _, rfl⟩) hf hdc rfl
 
 -- MAIN
 
