@@ -348,7 +348,7 @@ theorem lbaseP_ne_nil {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {ptrs : List (List String)}
     {tc : CType × Bool} (hb : lbaseP st td [] ptrs = some tc) : False := by
   have hk : primKind [] = none := rfl
-  simp [lbaseP, lbase, primSpecs, hk, suSpecs, tdSpecs] at hb
+  simp [lbaseP, lbase, primSpecs, hk] at hb
 
 theorem stripCount_const {ptrs : List (List String)} {x : String}
     (hq : ptrs.all (·.all (· == "const")) = true) :

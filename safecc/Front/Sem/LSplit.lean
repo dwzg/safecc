@@ -293,6 +293,16 @@ theorem ltagDecl_single {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
     · exact ldecl_suRef_len hr
   simp [declSingle, specsSingle, specSingle, hf, hl]
 
+theorem ltagTdef_single {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl} {x : String} {t : CType}
+    {c : Bool} (h : ltagTdef dm σ d = some (σ1, x, t, c)) : declSingle d = true := by
+  unfold ltagTdef at h
+  split at h
+  · split at h
+    · rename_i hd
+      simp [declSingle, specsSingle, specSingle, ldefine_single hd]
+    · cases h
+  · cases h
+
 theorem defBlock_single {dm : DataModel} {σ σ2 : PEnv} {k : CompositeKind} {x : Option String}
     {members : List Ast.StructDecl} (hd : σ.defBlock dm k x members = some σ2) :
     fieldsSingle members = true := by
@@ -478,7 +488,12 @@ theorem lunitA_single {dm : DataModel} {frame : String → Nat} {ptrs : String �
               split at h
               · exact ⟨ltdef_single he, lunitA_single _ _ rest r h⟩
               · cases h
-            · cases h
+            · split at h
+              · rename_i he
+                split at h
+                · exact ⟨ltagTdef_single he, lunitA_single _ _ rest r h⟩
+                · cases h
+              · cases h
   | σ, os, .fn l specs d kr body :: rest, r, h => by
     cases kr with
     | cons _ _ => simp [lunitA] at h

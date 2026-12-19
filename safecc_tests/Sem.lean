@@ -2936,9 +2936,20 @@ def ltysOf (src : String) : Option (List CType) :=
 -- not of the fragment (§6.7.6.3p1)
 #guard lunitOf "typedef const int CI; int f(CI x) { return x; } int main(void) { return f(1); }" == none
 #guard lunitOf "typedef int A[2]; A f(void); int main(void) { return 0; }" == none
--- not yet of the fragment: the definition of a structure, a type of
--- unknown size
-#guard lunitOf "typedef struct { int a; } T; int main(void) { T s; s.a = 1; return s.a; }" == none
+-- a typedef declaration at file scope that defines a structure type, with
+-- a tag or without (§6.7.8, §6.7.2.3p6); the tag and the typedef name are
+-- in different name spaces (§6.2.3p1)
+#guard lunitOf "typedef struct { int a; } T; int main(void) { T s; s.a = 1; return s.a; }" == some ["main"]
+#guard coreRun "typedef struct { int a; } T; int main(void) { T s; s.a = 1; return s.a; }" == some 1
+#guard coreRun "typedef struct S { int a; int b; } T; int main(void) { T s; struct S *p = &s; p->b = 3;
+  return s.b; }" == some 3
+#guard coreRun "typedef struct S { int a; } S; S g; int main(void) { g.a = 4; return g.a; }" == some 4
+#guard coreRun "typedef union { int a; char c; } U; int f(U *p) { return p->a; }
+  int main(void) { U u; u.a = 5; return f(&u); }" == some 5
+#guard coreRun "typedef struct { int a; } T; typedef struct { int a; } V;
+  int main(void) { T s; V v; s.a = 2; v.a = 3; return s.a + v.a; }" == some 5
+#guard lunitOf "int T; typedef struct { int a; } T; int main(void) { return 0; }" == none
+-- not yet of the fragment: a type of unknown size
 #guard lunitOf "typedef int A[]; int main(void) { return 0; }" == none
 
 end SemTests
