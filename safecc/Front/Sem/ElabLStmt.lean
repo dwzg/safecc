@@ -999,6 +999,8 @@ theorem LItems.hasTgt : ∀ {σ ps m items t r}, LItems dm σ ps m items t r →
     exact this
   | _, _, _, _, _, _, .enumD he h, _, e => by
     simp only [hasLI]; rw [ecAfter_enum dm he]; exact LItemsRun.hasTgt h _ e
+  | _, _, _, _, _, _, .tdefD hd h, _, e => by
+    simp only [hasLI]; rw [ecAfter_tdef dm hd]; exact LItemsRun.hasTgt h _ e
 
 theorem LItemsRun.hasTgt : ∀ {σ ps m items t r}, LItemsRun dm σ ps m items t r → ∀ g, t = some g →
     hasLI dm σ.ecs g items = true
@@ -1075,7 +1077,7 @@ statement of `rest`, in which the identifier denotes the object
 (§6.2.1p4). -/
 theorem agreeL_items_decl (hcd : ctx.dm = dm) (hct : TExt σ.tags ctx.tenv) {k : IntKind} {cr : Stmt}
     {l : Nat} {d : Ast.Decl} {x : String} {t : CType} {c : Bool} {core : Ident} {p : Pointer}
-    {rest : List Ast.BlockItem} {sz a : Nat} (hd : ldecl dm σ.ecs σ.stags d = some (x, t, c, none))
+    {rest : List Ast.BlockItem} {sz a : Nat} (hd : ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, none))
     (hp : (env.lookup core <|> ctx.globals.lookup core) = some p)
     (hs : sizeAlign dm σ.tags t = some (sz, a))
     (h2 : AgreeLI dm (σ.bind x (.obj t c p)) ps k ctx env cr rest) :
@@ -1093,6 +1095,7 @@ theorem agreeL_items_decl (hcd : ctx.dm = dm) (hct : TExt σ.tags ctx.tenv) {k :
     | fwd _ => simp [ldecl_nil] at hd
     | tagDef _ _ => simp [ldecl_su] at hd
     | enumD _ _ => simp [ldecl_nil] at hd
+    | tdefD ht _ => simp [ldecl_ltdef ht] at hd
     | decl hd' hu hb =>
       rw [hd] at hd'
       simp only [Option.some.injEq, Prod.mk.injEq] at hd'
@@ -1129,7 +1132,7 @@ statement is `.skip`. -/
 theorem agreeL_items_decl1 (hcd : ctx.dm = dm) (hct : TExt σ.tags ctx.tenv) {k : IntKind}
     {l : Nat} {d : Ast.Decl} {x : String} {t : CType} {c : Bool} {core : Ident} {p : Pointer}
     {rest : List Ast.BlockItem}
-    {sz a : Nat} (hd : ldecl dm σ.ecs σ.stags d = some (x, t, c, none))
+    {sz a : Nat} (hd : ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, none))
     (hp : (env.lookup core <|> ctx.globals.lookup core) = some p)
     (hs : sizeAlign dm σ.tags t = some (sz, a))
     (h2 : AgreeLI dm (σ.bind x (.obj t c p)) ps k ctx env .skip rest) :
@@ -1141,6 +1144,7 @@ theorem agreeL_items_decl1 (hcd : ctx.dm = dm) (hct : TExt σ.tags ctx.tenv) {k 
   | fwd _ => simp [ldecl_nil] at hd
   | tagDef _ _ => simp [ldecl_su] at hd
   | enumD _ _ => simp [ldecl_nil] at hd
+  | tdefD ht _ => simp [ldecl_ltdef ht] at hd
   | decl hd' hu hb =>
     rw [hd] at hd'
     simp only [Option.some.injEq, Prod.mk.injEq] at hd'
@@ -1193,6 +1197,7 @@ theorem agreeL_items_fwd {k : IntKind} {cr : Stmt} {l : Nat} {u : Bool} {x : Str
     | fwd h1 => exact h1
     | decl hd _ _ | declErr hd _ | declI hd _ _ | declIErr hd _ | declL hd _ =>
       simp [ldecl_nil] at hd
+    | tdefD ht _ => simp [ltdef] at ht
   exact ⟨fun m t r hm hr hk hf => h.fwd m t r hm (itemsRun_tag H hr) hk hf,
     fun t hk => by rw [h.lab t hk, PEnv.fwdTag_ecs]; simp only [hasLI, ecAfter_suRef], h.caseIn⟩
 
@@ -1228,6 +1233,7 @@ theorem LItems.tagDef' {ps : List Pointer} {m : Mem} {l : Nat} {rest : List Ast.
   | tagDef hd' h1 => rw [hd] at hd'; cases hd'; exact h1
   | decl hd _ _ | declErr hd _ | declI hd _ _ | declIErr hd _ | declL hd _ =>
     simp [ldecl_su] at hd
+  | tdefD ht _ => simp [ltdef] at ht
 
 /-- The definition of a structure or union type in a block (§6.7.2.1,
 §6.7.2.3p6), with the declarators `ds`, then the block items `rest`: as
@@ -1255,8 +1261,27 @@ theorem agreeL_items_enum {k : IntKind} {cr : Stmt} {l : Nat} {items : List Ast.
     | enumD he' h1 => rw [he] at he'; cases he'; exact h1
     | decl hd _ _ | declErr hd _ | declI hd _ _ | declIErr hd _ | declL hd _ =>
       simp [ldecl_nil] at hd
+    | tdefD ht _ => simp [ltdef] at ht
   exact ⟨fun m t r hm hr hk hf => h.fwd m t r hm (itemsRun_tag H hr) hk hf,
     fun t hk => by rw [h.lab t hk]; simp only [hasLI, ecAfter_enum dm he], h.caseIn⟩
+
+/-- A typedef declaration in a block (§6.7.8), then the block items
+`rest`: the core statement of `rest`, in which the identifier is a
+typedef name (§6.2.1p7). -/
+theorem agreeL_items_tdef {k : IntKind} {cr : Stmt} {l : Nat} {d : Ast.Decl} {x : String}
+    {t : CType} {c : Bool} {rest : List Ast.BlockItem} (htd : ltdef dm σ d = some (x, t, c))
+    (h : AgreeLI dm (σ.bind x (.tdef t c)) ps k ctx env cr rest) :
+    AgreeLI dm σ ps k ctx env cr (.decl l d :: rest) := by
+  have H : ∀ {m t' r}, LItems dm σ ps m (.decl l d :: rest) t' r →
+      LItemsRun dm (σ.bind x (.tdef t c)) ps m rest t' r := by
+    intro m t' r h0
+    cases h0 with
+    | tdefD ht h1 => rw [htd] at ht; cases ht; exact h1
+    | decl hd _ _ | declErr hd _ | declI hd _ _ | declIErr hd _ | declL hd _ =>
+      simp [ldecl_ltdef htd] at hd
+    | fwd _ | tagDef _ _ | enumD _ _ => simp [ltdef] at htd
+  exact ⟨fun m t r hm hr hk hf => h.fwd m t r hm (itemsRun_tag H hr) hk hf,
+    fun t hk => by rw [h.lab t hk]; simp only [hasLI, ecAfter_tdef dm htd], h.caseIn⟩
 
 /-! ## Initializers -/
 
@@ -1388,7 +1413,7 @@ core initializes the object (§6.2.4p6, §6.7.9p11), and runs the core
 statement of `rest`. -/
 theorem agreeL_items_init {k : IntKind} {cr : Stmt} {cs : Stmt}
     {l : Nat} {d : Ast.Decl} {x : String} {t : CType} {c : Bool} {i : Ast.Init} {p : Pointer}
-    {rest : List Ast.BlockItem} (hd : ldecl dm σ.ecs σ.stags d = some (x, t, c, some i))
+    {rest : List Ast.BlockItem} (hd : ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, some i))
     (hi : InitP dm (σ.bind x (.obj t c p)) ctx env cs (ldim dm σ.tags t (some i)) p i)
     (h2 : AgreeLI dm (σ.bind x (.obj (ldim dm σ.tags t (some i)) c p)) ps k ctx env cr rest) :
     AgreeLI dm σ (p :: ps) k ctx env (.seq cs cr) (.decl l d :: rest) := by
@@ -1408,6 +1433,7 @@ theorem agreeL_items_init {k : IntKind} {cr : Stmt} {cs : Stmt}
     | fwd _ => simp [ldecl_nil] at hd
     | tagDef _ _ => simp [ldecl_su] at hd
     | enumD _ _ => simp [ldecl_nil] at hd
+    | tdefD ht _ => simp [ldecl_ltdef ht] at hd
     | decl hd' _ _ => simp [hd] at hd'
     | declErr hd' _ => simp [hd] at hd'
     | declI hd' hu hb =>
@@ -1441,7 +1467,7 @@ theorem agreeL_items_init {k : IntKind} {cr : Stmt} {cs : Stmt}
 theorem agreeL_items_init1 {k : IntKind} {cs : Stmt}
     {l : Nat} {d : Ast.Decl} {x : String} {t : CType} {c : Bool} {i : Ast.Init} {p : Pointer}
     {rest : List Ast.BlockItem}
-    (hd : ldecl dm σ.ecs σ.stags d = some (x, t, c, some i))
+    (hd : ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, some i))
     (hi : InitP dm (σ.bind x (.obj t c p)) ctx env cs (ldim dm σ.tags t (some i)) p i)
     (h2 : AgreeLI dm (σ.bind x (.obj (ldim dm σ.tags t (some i)) c p)) ps k ctx env .skip rest) :
     AgreeLI dm σ (p :: ps) k ctx env cs (.decl l d :: rest) := by
@@ -1454,6 +1480,7 @@ theorem agreeL_items_init1 {k : IntKind} {cs : Stmt}
   | fwd _ => simp [ldecl_nil] at hd
   | tagDef _ _ => simp [ldecl_su] at hd
   | enumD _ _ => simp [ldecl_nil] at hd
+  | tdefD ht _ => simp [ldecl_ltdef ht] at hd
   | decl hd' _ _ => simp [hd] at hd'
   | declErr hd' _ => simp [hd] at hd'
   | declI hd' hu hb =>
@@ -2315,7 +2342,7 @@ theorem PAgrees.same {s s' : Elab.St} (h : PAgrees dm σ s ctx env) (hi : s'.ids
     by rw [hi]; exact h.scope, fun tg k c h' => by rw [htg]; exact h.stag tg k c h',
     by rw [hd]; exact h.lay, fun x g r ps hx => by rw [hi, hd]; exact h.fn x g r ps hx, h.fnps,
     hcn.trans h.cnt, by rw [hco, hd]; exact h.comps, by rw [hco]; exact h.impl,
-    by rw [hd]; exact h.complete, h.qdef⟩
+    by rw [hd]; exact h.complete, h.qdef, by rw [hi]; exact h.tdef⟩
 
 theorem TyAg.of {s s' : Elab.St} (h : TyAg σ s) (h1 : s'.tenv = s.tenv) (h2 : s'.flex = s.flex)
     (h3 : s'.memberQuals = s.memberQuals) (h4 : s'.dm = s.dm) (h5 : s'.tagCount = s.tagCount)
@@ -2466,6 +2493,47 @@ theorem findSome_bindIds {ids : List (List (String × Binding))} (hne : ids ≠ 
   · subst hy; simp [bindIds, List.lookup]
   · simp [bindIds, List.findSome?_cons, List.lookup, beq_eq_false_iff_ne.2 hy, hy]
 
+/-- The typedef names in scope after an identifier that is not a typedef
+name is declared, where the elaborator's other identifiers stay. -/
+theorem TdOk.bindNon {σ : PEnv} {ids ids' : List (List (String × Binding))} (h : TdOk σ.tds ids)
+    (x : String) (d : PDen) (hd : ∀ t c, d ≠ .tdef t c)
+    (hids : ∀ y, y ≠ x → ids'.findSome? (·.lookup y) = ids.findSome? (·.lookup y)) :
+    TdOk (σ.bind x d).tds ids' := by
+  intro y t c hy
+  rw [PEnv.bind_tds] at hy
+  by_cases hyx : y = x
+  · subst hyx
+    simp only [ite_true] at hy
+    cases d with
+    | tdef t' c' => exact absurd rfl (hd t' c')
+    | _ => cases hy
+  · simp only [hyx, ite_false] at hy
+    rw [hids y hyx]
+    exact h y t c hy
+
+/-- The typedef names in scope after an identifier is bound to `d` in
+the innermost scope, which the elaborator binds to `b` (§6.2.1p4). -/
+theorem TdOk.bind {σ : PEnv} {ids : List (List (String × Binding))} (h : TdOk σ.tds ids)
+    (hne : ids ≠ []) (x : String) (d : PDen) (b : Binding)
+    (hb : ∀ t c, d = .tdef t c → b = .typedef { ty := t, const := c } ∧ (∀ k, t ≠ .float k) ∧
+      isFunc t = false) :
+    TdOk (σ.bind x d).tds (bindIds ids x b) := by
+  intro y t c hy
+  rw [findSome_bindIds hne]
+  rw [PEnv.bind_tds] at hy
+  by_cases hyx : y = x
+  · subst hyx
+    simp only [ite_true] at hy ⊢
+    cases d with
+    | tdef t' c' =>
+      simp only [Option.some.injEq, Prod.mk.injEq] at hy
+      obtain ⟨rfl, rfl⟩ := hy
+      obtain ⟨rfl, hf⟩ := hb _ _ rfl
+      exact ⟨rfl, hf⟩
+    | _ => cases hy
+  · simp only [hyx, ite_false] at hy ⊢
+    exact h y t c hy
+
 /-- The agreement of scopes after a declaration of an object of the
 fragment: its identifier denotes the object at `p`, as the core name
 the elaborator gives it does in the core environment (§6.2.1p4). The
@@ -2483,7 +2551,8 @@ theorem PAgrees.bindObj {s : Elab.St} {env' : C.Env} (h : PAgrees dm σ s ctx en
   have hb : (σ.bind x (.obj t c p)).ids = fun y => if y = x then some (.obj t c p) else σ.ids y := rfl
   refine ⟨h.dm, h.guard, fun y t' c' p' hy => ?_, fun y v hy => ?_, h.tenv, h.ctenv, h.pos,
     h.noAnon, h.bits, h.bitsOk, h.bitsIn, h.noFlex, h.quals, h.ret, fun y t' c' p' hy => ?_, ?_, h.stag, h.lay,
-    fun y g r ps hy => ?_, fun y g r ps hy => ?_, h.cnt, h.comps, h.impl, h.complete, h.qdef⟩
+    fun y g r ps hy => ?_, fun y g r ps hy => ?_, h.cnt, h.comps, h.impl, h.complete, h.qdef,
+    h.tdef.bind h.scope x _ _ (fun _ _ e => by cases e)⟩
   · simp only [findSome_bindIds h.scope]
     rw [hb] at hy
     by_cases hyx : y = x
@@ -2538,7 +2607,8 @@ theorem PAgrees.rebind {s : Elab.St} (h : PAgrees dm σ s ctx env) {x : String} 
     · rfl
   refine ⟨h.dm, h.guard, fun y t c p hy => ?_, fun y v hy => ?_, h.tenv, h.ctenv, h.pos,
     h.noAnon, h.bits, h.bitsOk, h.bitsIn, h.noFlex, h.quals, h.ret, fun y t c p hy => ?_, ?_, h.stag, h.lay,
-    fun y g r ps hy => ?_, fun y g r ps hy => ?_, h.cnt, h.comps, h.impl, h.complete, h.qdef⟩
+    fun y g r ps hy => ?_, fun y g r ps hy => ?_, h.cnt, h.comps, h.impl, h.complete, h.qdef,
+    fun y t c hy => by rw [key]; exact h.tdef y t c hy⟩
   · show ∃ core q st, (bindIds s.ids x b).findSome? (·.lookup y) = _ ∧ _
     rw [key]; exact h.obj y t c p hy
   · show (bindIds s.ids x b).findSome? (·.lookup y) = _
@@ -2559,7 +2629,8 @@ theorem PAgrees.bindEnum {s : Elab.St} (h : PAgrees dm σ s ctx env) (x : String
   have hb : (σ.bind x (.enumC v)).ids = fun y => if y = x then some (.enumC v) else σ.ids y := rfl
   refine ⟨h.dm, h.guard, fun y t c p hy => ?_, fun y w hy => ?_, h.tenv, h.ctenv, h.pos,
     h.noAnon, h.bits, h.bitsOk, h.bitsIn, h.noFlex, h.quals, h.ret, fun y t c p hy => ?_, ?_, h.stag,
-    h.lay, fun y g r ps hy => ?_, fun y g r ps hy => ?_, h.cnt, h.comps, h.impl, h.complete, h.qdef⟩
+    h.lay, fun y g r ps hy => ?_, fun y g r ps hy => ?_, h.cnt, h.comps, h.impl, h.complete, h.qdef,
+    h.tdef.bind h.scope x _ _ (fun _ _ e => by cases e)⟩
   · simp only [findSome_bindIds h.scope]
     rw [hb] at hy
     by_cases hyx : y = x
@@ -2571,6 +2642,50 @@ theorem PAgrees.bindEnum {s : Elab.St} (h : PAgrees dm σ s ctx env) (x : String
     by_cases hyx : y = x
     · simp only [hyx, ↓reduceIte, Option.some.injEq, PDen.enumC.injEq] at hy ⊢
       rw [hy]
+    · simp only [hyx, ↓reduceIte] at hy ⊢
+      exact h.enum y w hy
+  · simp only [findSome_bindIds h.scope]
+    rw [hb] at hy
+    by_cases hyx : y = x
+    · simp [hyx] at hy
+    · simp only [hyx, ↓reduceIte] at hy ⊢
+      exact h.taken y t c p hy
+  · cases hs : s.ids with
+    | nil => exact absurd hs h.scope
+    | cons f fs => simp [bindIds]
+  · simp only [findSome_bindIds h.scope]
+    rw [hb] at hy
+    by_cases hyx : y = x
+    · simp [hyx] at hy
+    · simp only [hyx, ↓reduceIte] at hy ⊢
+      exact h.fn y g r ps hy
+  · rw [hb] at hy
+    by_cases hyx : y = x
+    · simp [hyx] at hy
+    · simp only [hyx, ↓reduceIte] at hy
+      exact h.fnps y g r ps hy
+
+/-- The agreement of scopes after a typedef name is declared in a block
+(§6.7.8p3), which the elaborator binds in the innermost scope. -/
+theorem PAgrees.bindTdef {s : Elab.St} (h : PAgrees dm σ s ctx env) (x : String) (t : CType)
+    (c : Bool) (hf : ∀ k, t ≠ .float k) (hfn : isFunc t = false) :
+    PAgrees dm (σ.bind x (.tdef t c))
+      { s with ids := bindIds s.ids x (.typedef { ty := t, const := c }) } ctx env := by
+  have hb : (σ.bind x (.tdef t c)).ids = fun y => if y = x then some (.tdef t c) else σ.ids y := rfl
+  refine ⟨h.dm, h.guard, fun y t c p hy => ?_, fun y w hy => ?_, h.tenv, h.ctenv, h.pos,
+    h.noAnon, h.bits, h.bitsOk, h.bitsIn, h.noFlex, h.quals, h.ret, fun y t c p hy => ?_, ?_, h.stag,
+    h.lay, fun y g r ps hy => ?_, fun y g r ps hy => ?_, h.cnt, h.comps, h.impl, h.complete, h.qdef,
+    h.tdef.bind h.scope x _ _ (fun t' c' e => by cases e; exact ⟨rfl, hf, hfn⟩)⟩
+  · simp only [findSome_bindIds h.scope]
+    rw [hb] at hy
+    by_cases hyx : y = x
+    · simp [hyx] at hy
+    · simp only [hyx, ↓reduceIte] at hy ⊢
+      exact h.obj y t c p hy
+  · simp only [findSome_bindIds h.scope]
+    rw [hb] at hy
+    by_cases hyx : y = x
+    · simp [hyx] at hy
     · simp only [hyx, ↓reduceIte] at hy ⊢
       exact h.enum y w hy
   · simp only [findSome_bindIds h.scope]
@@ -2609,7 +2724,13 @@ theorem PAgrees.rebindObj {s : Elab.St} {x : String} {t T : CType} {c : Bool} {c
     rfl
   refine ⟨h.dm, h.guard, fun y t' c' p' hy => ?_, fun y v hy => ?_, h.tenv, h.ctenv, h.pos,
     h.noAnon, h.bits, h.bitsOk, h.bitsIn, h.noFlex, h.quals, h.ret, fun y t' c' p' hy => ?_, ?_, h.stag, h.lay,
-    fun y g r ps hy => ?_, fun y g r ps hy => ?_, h.cnt, h.comps, h.impl, h.complete, h.qdef⟩
+    fun y g r ps hy => ?_, fun y g r ps hy => ?_, h.cnt, h.comps, h.impl, h.complete, h.qdef,
+    fun y t' c' hy => by
+      have e : (σ.bind x (.obj T c p)).tds = (σ.bind x (.obj t c p)).tds := by
+        rw [PEnv.bind_tds, PEnv.bind_tds]
+      rw [e] at hy
+      have hyx : y ≠ x := by rintro rfl; simp [PEnv.bind_tds] at hy
+      rw [findSome_bindIds h.scope]; simp only [hyx, ite_false]; exact h.tdef y t' c' hy⟩
   · simp only [findSome_bindIds h.scope]
     rw [hb] at hy
     by_cases hyx : y = x
@@ -2653,7 +2774,7 @@ theorem PAgrees.fresh {s : Elab.St} (h : PAgrees dm σ s ctx env) {D : List (Ide
     PAgrees dm σ s ctx (benv D ps env) := by
   refine ⟨h.dm, h.guard, fun y t c p hy => ?_, h.enum, h.tenv, h.ctenv, h.pos, h.noAnon, h.bits, h.bitsOk, h.bitsIn,
     h.noFlex, h.quals, h.ret, h.taken, h.scope, h.stag, h.lay, h.fn, h.fnps, h.cnt, h.comps, h.impl,
-    h.complete, h.qdef⟩
+    h.complete, h.qdef, h.tdef⟩
   obtain ⟨core, q, st, h1, h2, h3, h4, h5⟩ := h.obj y t c p hy
   obtain ⟨core', q', st', h1', h2'⟩ := h.taken y t c p hy
   rw [h1] at h1'
@@ -2668,7 +2789,7 @@ theorem PAgrees.fresh {s : Elab.St} (h : PAgrees dm σ s ctx env) {D : List (Ide
 
 theorem PAgrees.enter {s : Elab.St} (h : PAgrees dm σ s ctx env) : PAgrees dm σ.enter s ctx env :=
   ⟨h.dm, h.guard, h.obj, h.enum, h.tenv, h.ctenv, h.pos, h.noAnon, h.bits, h.bitsOk, h.bitsIn, h.noFlex, h.quals, h.ret, h.taken,
-    h.scope, h.stag, h.lay, h.fn, h.fnps, h.cnt, h.comps, h.impl, h.complete, h.qdef⟩
+    h.scope, h.stag, h.lay, h.fn, h.fnps, h.cnt, h.comps, h.impl, h.complete, h.qdef, h.tdef⟩
 
 /-- The tags declared in the innermost scope of the elaborator are those
 declared in the innermost block for the surface semantics (§6.2.1p4). -/
@@ -3005,7 +3126,7 @@ the initializer completes, `ldim`, after it (§6.7.9p22). -/
 theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : String}
     {t : CType} {c : Bool} {items : List Ast.InitItem} {b : Bool} {s s' : Elab.St}
     {out : List Stmt} (ha0 : PAgrees dm σ s ctx env)
-    (hd : ldecl dm σ.ecs σ.stags d = some (x, t, c, some (.list items b)))
+    (hd : ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, some (.list items b)))
     (hio : linitIOk dm (σ.bind x (.obj t c default)) (ldim dm σ.tags t (some (.list items b)))
       (.list items b) = true)
     (hot : objTy σ.tags (ldim dm σ.tags t (some (.list items b))) = true)
@@ -3074,15 +3195,9 @@ theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : Str
       s' = { s3 with
         ids := bindIds s3.ids x (.var core ⟨T', (ptrDecl (t0, c0) ptrs).2, false⟩ false)
         blocks := addBlock s3.blocks core T' } := by
-    rcases lbaseP_cases hb with hb | ⟨-, hp, -, rfl⟩
-    rotate_left
-    · exact elabDecl_baseAuto (fun _ _ _ h1 => elabSpecs_voidC hp h1) hq hl
-        (sizeOk_lsize hs.sane ha0.ice.ofEcs) hdd (isFunc_ldirect rfl hdd) h
-    rcases lbase_cases hb with ⟨ks, k, hp, hk, rfl⟩ | ⟨u, tag', k, core, hsu, htg, hk, rfl⟩
-    · exact elabDecl_baseAuto (fun _ _ _ h1 => elabSpecs_prim hp hk h1) hq hl
-        (sizeOk_lsize hs.sane ha0.ice.ofEcs) hdd (isFunc_ldirect rfl hdd) h
-    · exact elabDecl_baseAuto (fun _ _ _ h1 => elabSpecs_su hsu (ha0.stag _ _ _ htg) rfl hk h1)
-        hq hl (sizeOk_lsize hs.sane ha0.ice.ofEcs) hdd (isFunc_ldirect rfl hdd) h
+    exact elabDecl_baseAuto (fun _ _ _ h1 => elabSpecs_lbaseP hb ha0.stag ha0.tdef h1) hq hl
+      (sizeOk_lsize hs.sane ha0.ice.ofEcs) hdd
+      (by rcases hagt with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> rfl) h
   have hsl' : ∀ p, lobj dm (σ.bind x (.obj t (ptrDecl (t0, c0) ptrs).2 p)).tags
       (lok dm (σ.bind x (.obj t (ptrDecl (t0, c0) ptrs).2 p))) lfuel T 0 [] (.list items b) =
       some sls := by
@@ -3197,7 +3312,7 @@ the scope of the identifier (§6.2.1p7, §6.7.9). -/
 theorem elabDecl_initP (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : String}
     {t : CType} {c : Bool} {i : Ast.Init} {s s' : Elab.St} {out : List Stmt}
     (ha : PAgrees dm σ s ctx env)
-    (hd : ldecl dm σ.ecs σ.stags d = some (x, t, c, some i))
+    (hd : ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, some i))
     (hdo : ldeclOk dm σ x (ldim dm σ.tags t (some i)) = true)
     (hio : linitIOk dm (σ.bind x (.obj t c default)) (ldim dm σ.tags t (some i)) i = true)
     (hl : 2 ≤ s.ids.length) (h : elabDecl d s = .ok (out, s')) :
@@ -3415,7 +3530,7 @@ for them. -/
 theorem itemsC_decl (hs : PSane dm) (hc : ctx.dm = dm) {l : Nat} {d : Ast.Decl}
     {rest : List Ast.BlockItem} {s s2 s3 : Elab.St} {out cr : List Stmt}
     {B : List (Ident × CType)} {bs : List (List (Ident × CType))}
-    (hd0 : (ldecl dm σ.ecs σ.stags d).isSome = true)
+    (hd0 : (ldecl dm σ.ecs σ.stags σ.tds d).isSome = true)
     (hok : litemsOk dm σ (.decl l d :: rest) = true) (ha : PAgrees dm σ s ctx env)
     (hh : HereAg σ s) (htx : TExt (tagsI dm σ (.decl l d :: rest)).tags ctx.tenv)
     (hB : s.blocks = B :: bs) (hl2 : 2 ≤ s.ids.length)
@@ -3641,7 +3756,8 @@ theorem PAgrees.retype {σ' : PEnv} {s s' : Elab.St} (h : PAgrees dm σ s ctx en
       rw [hi] at hx; rw [hsi, hd, hc]; exact h.fn x g r ps hx,
     fun x g r ps hx t ht => by
       rw [hi] at hx; exact objTy_ext hxt t (h.fnps x g r ps hx t ht),
-    hty.cnt, hty.comps, hty.impl, hty.complete, hty.qdef⟩
+    hty.cnt, hty.comps, hty.impl, hty.complete, hty.qdef,
+    by rw [hsi, PEnv.tds_of_ids hi]; exact h.tdef⟩
 
 /-- The elaborator's tags after `bindTag x ti` in a block. -/
 theorem bindTag_ok {x : String} {ti : TagInfo} {s s' : Elab.St} (h : bindTag x ti s = .ok ((), s')) :
@@ -4002,22 +4118,22 @@ theorem itemsC_tagDef (hs : PSane dm) (hc : ctx.dm = dm) {l : Nat} {u : Bool} {x
     (hq : ItemsH dm ctx rest q bs) (heq2 : q s2 = .ok (cr, s3)) :
     ItemsC dm ctx σ (.decl l (.decl [.su u x members] ds) :: rest) s (out ++ cr) s3 B bs := by
   rcases hdb : σ.defBlock dm (if u then .union else .struct) x members with _ | σ1
-  · simp [litemsOk, lenumDecl, ldecl_su, ltagItem, hdb] at hok
+  · simp [litemsOk, lenumDecl, ltdefDecl, ltdef, ldecl_su, ltagItem, hdb] at hok
   have hxs : x.isSome = true ∨ ds ≠ [] := by
     cases ds with
     | cons _ _ => exact .inr (List.cons_ne_nil _ _)
     | nil =>
       cases x with
       | some _ => exact .inl rfl
-      | none => simp [litemsOk, lenumDecl, ldecl_su, ltagItem, hdb] at hok
+      | none => simp [litemsOk, lenumDecl, ltdefDecl, ltdef, ldecl_su, ltagItem, hdb] at hok
   have htI : tagsI dm σ (.decl l (.decl [.su u x members] ds) :: rest) = tagsI dm σ1 rest := by
     cases ds with
     | nil =>
       have hxs' : x.isSome = true := hxs.resolve_right (fun h => h rfl)
       simp [tagsI, tagsD, ltagItem, hdb, hxs']
     | cons d ds' =>
-      rcases hd : ldecl dm (fun _ => none) σ1.stags (.decl [.suRef u (tagOf x)] (d :: ds')) with _ | r
-      · simp [litemsOk, lenumDecl, ldecl_su, ltagItem, hdb, hd] at hok
+      rcases hd : ldecl dm (fun _ => none) σ1.stags (fun _ => none) (.decl [.suRef u (tagOf x)] (d :: ds')) with _ | r
+      · simp [litemsOk, lenumDecl, ltdefDecl, ltdef, ldecl_su, ltagItem, hdb, hd] at hok
       · simp [tagsI, tagsD, ltagItem, hdb, hd]
   rw [htI] at htx
   obtain ⟨info, S1, h1, h2⟩ := elabDecl_suDef hl2 hxs heq
@@ -4050,14 +4166,14 @@ theorem itemsC_tagDef (hs : PSane dm) (hc : ctx.dm = dm) {l : Nat} {u : Bool} {x
     exact (hag env' ps (hA env' ha') hpe).retop htop
   | cons d ds' =>
     have e : ltagItem dm σ (.decl [.su u x members] (d :: ds')) =
-        (ldecl dm (fun _ => none) σ1.stags (.decl [.suRef u (tagOf x)] (d :: ds'))).map
+        (ldecl dm (fun _ => none) σ1.stags (fun _ => none) (.decl [.suRef u (tagOf x)] (d :: ds'))).map
           (fun r => (σ1, some r)) := by
       simp [ltagItem, hdb]
-    rcases hd0 : ldecl dm (fun _ => none) σ1.stags (.decl [.suRef u (tagOf x)] (d :: ds')) with
+    rcases hd0 : ldecl dm (fun _ => none) σ1.stags (fun _ => none) (.decl [.suRef u (tagOf x)] (d :: ds')) with
       _ | ⟨x', t, c', i⟩
-    · simp [litemsOk, lenumDecl, ldecl_su, e, hd0] at hok
-    have hd : ldecl dm σ1.ecs σ1.stags (.decl [.suRef u (tagOf x)] (d :: ds')) = some (x', t, c', i) :=
-      ldecl_mono dm (fun _ _ h => by cases h) hd0
+    · simp [litemsOk, lenumDecl, ltdefDecl, ltdef, ldecl_su, e, hd0] at hok
+    have hd : ldecl dm σ1.ecs σ1.stags σ1.tds (.decl [.suRef u (tagOf x)] (d :: ds')) = some (x', t, c', i) :=
+      ldecl_noTd (ldecl_mono dm (fun _ _ h => by cases h) hd0)
     have hok' : litemsOk dm σ1 (.decl l (.decl [.suRef u (tagOf x)] (d :: ds')) :: rest) = true := by
       simp only [litemsOk, ldecl_su, e, hd0, Option.map_some] at hok
       simp only [litemsOk, hd]
@@ -4145,6 +4261,77 @@ theorem itemsC_enum (hs : PSane dm) {l : Nat} {items : List Ast.Enumerator} {c :
     rw [tagsI_bits]; rfl
   · simp only [List.nil_append]
     exact agreeL_items_enum hen (hag env' ps (hA env' ha') hpe)
+
+/-- A typedef declaration in a block (§6.7.8), then the block items
+`rest`, which the elaborator elaborates with `q`: the elaborator binds
+the typedef name in the innermost scope to the type it names, as the
+surface semantics does (`ltdefDecl`). -/
+theorem itemsC_tdef (hs : PSane dm) {l : Nat} {d : Ast.Decl} {x : String} {t : CType} {c : Bool}
+    {rest : List Ast.BlockItem} {s s2 s3 : Elab.St} {out cr : List Stmt}
+    {B : List (Ident × CType)} {bs : List (List (Ident × CType))}
+    (htd : ltdef dm σ d = some (x, t, c))
+    (hok : litemsOk dm σ (.decl l d :: rest) = true)
+    (ha : PAgrees dm σ s ctx env) (hh : HereAg σ s)
+    (htx : TExt (tagsI dm σ (.decl l d :: rest)).tags ctx.tenv)
+    (hB : s.blocks = B :: bs) (hl2 : 2 ≤ s.ids.length)
+    (heq : elabDecl d s = .ok (out, s2)) {q : E (List Stmt)}
+    (hq : ItemsH dm ctx rest q bs) (heq2 : q s2 = .ok (cr, s3)) :
+    ItemsC dm ctx σ (.decl l d :: rest) s (out ++ cr) s3 B bs := by
+  obtain ⟨specs, ds, rfl, hd, hot⟩ := ltdef_some htd
+  have hok' : litemsOk dm (σ.bind x (.tdef t c)) rest = true := by
+    simpa [litemsOk, ldecl_storage, ltagItem, lenumDecl, ltdefDecl, htd] using hok
+  have htI : tagsI dm σ (.decl l (.decl (.storage "typedef" :: specs) ds) :: rest) =
+      tagsI dm σ rest := by
+    simp [tagsI, tagsD, ltagItem]
+  have hbT : blockTys dm σ (.decl l (.decl (.storage "typedef" :: specs) ds) :: rest) =
+      blockTys dm (σ.bind x (.tdef t c)) rest := by
+    simp [blockTys, ldecl_storage, ltagItem, lenumDecl, ltdefDecl, htd]
+  have hw : σ.bind x (.tdef t c) = (σ.bind x (.tdef t c)).withTy σ := rfl
+  have htI1 : tagsI dm (σ.bind x (.tdef t c)) rest =
+      (σ.bind x (.tdef t c)).withTy (tagsI dm σ rest) := by
+    conv => lhs; rw [hw]
+    exact tagsI_withTy dm _ σ rest
+  have hf : ∀ k, t ≠ .float k := fun k e => by subst e; simp [objTy] at hot
+  -- the elaborator binds the typedef name in the innermost scope
+  obtain ⟨specs', ptrs, dd, t0, c0, i0, he0, hi, hb, hq', hdd, hc⟩ := ldecl_some hd
+  simp only [Ast.Decl.decl.injEq] at he0
+  obtain ⟨rfl, rfl⟩ := he0
+  obtain rfl : i0 = none := by
+    cases i0 with
+    | none => rfl
+    | some _ => cases hi
+  obtain ⟨rfl, rfl⟩ := elabDecl_tdef
+    (fun _ _ _ h1 => elabSpecs_stor (by decide) hb ha.stag ha.tdef h1) hq'
+    (sizeOk_lsize hs.sane ha.ice.ofEcs) hdd heq
+  rw [hc] at heq2
+  have hA : ∀ env', PAgrees dm σ s ctx env' → PAgrees dm (σ.bind x (.tdef t c))
+      { s with ids := bindIds s.ids x (.typedef { ty := t, const := c }) } ctx env' :=
+    fun env' h' => h'.bindTdef x t c hf (objTy_isFunc hot)
+  obtain ⟨g, gs, hg⟩ : ∃ g gs, s.ids = g :: gs := by
+    cases e : s.ids with
+    | nil => exact absurd e ha.scope
+    | cons g gs => exact ⟨g, gs, rfl⟩
+  have hI1 : (bindIds s.ids x (.typedef { ty := t, const := c })).drop 1 = s.ids.drop 1 := by
+    simp [bindIds, hg]
+  have hI2 : (bindIds s.ids x (.typedef { ty := t, const := c })).length = s.ids.length := by
+    simp [bindIds, hg]
+  have ha2 := hA env ha
+  have hh2 : HereAg (σ.bind x (.tdef t c))
+      { s with ids := bindIds s.ids x (.typedef { ty := t, const := c }) } := hh.congr rfl rfl rfl
+  have htx' : TExt (tagsI dm (σ.bind x (.tdef t c)) rest).tags ctx.tenv := by
+    rw [htI1]; rw [htI] at htx; exact htx
+  obtain ⟨k2, D, hb3, hD, hn, hfr, hu, hag⟩ :=
+    hq _ env _ cr s3 B hok' ha2 hh2 htx' hB (by rw [hI2]; exact hl2) heq2
+  have k1 : IKeeps σ (σ.bind x (.tdef t c)) s
+      { s with ids := bindIds s.ids x (.typedef { ty := t, const := c }) } :=
+    ⟨hI1, hI2, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h, rfl, rfl, rfl, ha2.tyAg,
+      TExt.refl _, fun _ _ => ⟨fun _ => rfl, fun _ _ => rfl, fun _ _ => rfl, Iff.rfl⟩⟩
+  refine ⟨?_, D, hb3, by rw [hbT]; exact hD, hn, hfr, hu, fun env' ps ha' hpe => ?_⟩
+  · rw [htI]
+    refine (k1.trans k2).congr rfl rfl ?_ ?_ ?_ ?_ <;> rw [htI1] <;> try rfl
+    rw [tagsI_bits]; rfl
+  · simp only [List.nil_append]
+    exact agreeL_items_tdef htd (hag env' ps (hA env' ha') hpe)
 
 /-- The claim for statements and block items at one fuel of the
 elaborator. -/
@@ -4321,7 +4508,7 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
           split at hp
           · rename_i hany
             obtain ⟨y, hy, hy'⟩ := List.any_eq_true.1 hany
-            rcases lbase_mem hps hy with ⟨k1, rfl⟩ | rfl | ⟨u, tag, rfl⟩ <;> simp at hy'
+            rcases lbase_mem hps hy with ⟨k1, rfl⟩ | rfl | ⟨u, tag, rfl⟩ | ⟨y, rfl⟩ <;> simp at hy'
           simp only [bind, StateT.bind] at hp
           obtain ⟨⟨out, s3⟩, heq, hp⟩ := bind_ok.1 hp
           obtain ⟨⟨cc, s4⟩, hcc, hp⟩ := bind_ok.1 hp
@@ -4624,13 +4811,18 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
             (ihA σ' env').2 rest s1 r s2' B' bs hr ha' hh' htx' hb' hl' hq
         have ha1 := ha.keep (kl l)
         have hh1 : HereAg σ { s with line := l } := hh.congr rfl rfl rfl
-        rcases hd : ldecl dm σ.ecs σ.stags d with _ | r
+        rcases hd : ldecl dm σ.ecs σ.stags σ.tds d with _ | r
         · have hok' := hok
           simp only [litemsOk, hd] at hok'
           rcases ht : ltagItem dm σ d with _ | ⟨σ1, o⟩
           · rw [ht] at hok'
             rcases hen : lenumDecl dm σ d with _ | σ1
-            · rw [hen] at hok'; cases hok'
+            · rw [hen] at hok'
+              rcases htd : ltdefDecl dm σ d with _ | σ2
+              · rw [htd] at hok'; cases hok'
+              obtain ⟨x, t, c, htd', -⟩ := ltdefDecl_some htd
+              exact (itemsC_tdef hs (s := { s with line := l }) htd' hok ha1 hh1 htx hB hl2 heq hq
+                heq2).unline
             obtain ⟨items, c, rfl, hen'⟩ := lenumDecl_some hen
             exact (itemsC_enum hs (s := { s with line := l }) hen' hok ha1 hh1 htx hB hl2 heq hq
               heq2).unline

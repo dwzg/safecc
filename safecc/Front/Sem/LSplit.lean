@@ -67,20 +67,43 @@ theorem suSpecs_single : ∀ (ss : List Ast.Spec) (r : Bool × String × Bool),
   | .enum .. :: _, _, h | .enumRef _ :: _, _, h | .typedefName _ :: _, _, h
   | .alignasT _ :: _, _, h | .alignasE _ :: _, _, h => by simp [suSpecs] at h
 
-theorem lbase_single {st : String → Option (CompositeKind × String)} {specs : List Ast.Spec}
-    {r : CType × Bool} (h : lbase st specs = some r) : specsSingle specs = true := by
+theorem tdSpecs_single : ∀ (ss : List Ast.Spec) (r : String × Bool),
+    tdSpecs ss = some r → specsSingle ss = true
+  | [], _, h => by simp [tdSpecs] at h
+  | .typedefName y :: ss, r, h => by
+    simp only [tdSpecs] at h
+    split at h
+    · rename_i hc; simp [specsSingle, specSingle, constSpecs_single ss hc]
+    · cases h
+  | .qual q :: ss, r, h => by
+    by_cases hq : q = "const"
+    · subst hq
+      simp only [tdSpecs, Option.map_eq_some_iff] at h
+      obtain ⟨r', h', -⟩ := h
+      simp [specsSingle, specSingle, tdSpecs_single ss r' h']
+    · simp [tdSpecs, hq] at h
+  | .storage _ :: _, _, h | .prim _ :: _, _, h | .func _ :: _, _, h | .su .. :: _, _, h
+  | .enum .. :: _, _, h | .enumRef _ :: _, _, h | .suRef .. :: _, _, h
+  | .alignasT _ :: _, _, h | .alignasE _ :: _, _, h => by simp [tdSpecs] at h
+
+theorem lbase_single {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {specs : List Ast.Spec}
+    {r : CType × Bool} (h : lbase st td specs = some r) : specsSingle specs = true := by
   unfold lbase at h
   rcases hp : primSpecs specs with _ | r1
   · rcases hs : suSpecs specs with _ | r2
-    · simp [hp, hs] at h
+    · rcases ht : tdSpecs specs with _ | r3
+      · simp [hp, hs, ht] at h
+      · exact tdSpecs_single _ _ ht
     · exact suSpecs_single _ _ hs
   · exact primSpecs_single _ _ hp
 
-theorem lbaseP_single {st : String → Option (CompositeKind × String)} {specs : List Ast.Spec}
-    {ptrs : List (List String)} {r : CType × Bool} (h : lbaseP st specs ptrs = some r) :
+theorem lbaseP_single {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {specs : List Ast.Spec}
+    {ptrs : List (List String)} {r : CType × Bool} (h : lbaseP st td specs ptrs = some r) :
     specsSingle specs = true := by
   unfold lbaseP at h
-  rcases hb : lbase st specs with _ | r1
+  rcases hb : lbase st td specs with _ | r1
   · rcases hp : primSpecs specs with _ | r2
     · simp [hb, hp] at h
     · exact primSpecs_single _ _ hp
@@ -94,7 +117,8 @@ theorem voidSpecs_single {specs : List Ast.Spec} (h : voidSpecs specs = true) :
   · cases h
 
 theorem ldecl_single {dm : DataModel} {ec : String → Option Int} {st : String → Option (CompositeKind × String)}
-    {d : Ast.Decl} {r : String × CType × Bool × Option Ast.Init} (h : ldecl dm ec st d = some r) :
+    {td : String → Option (CType × Bool)}
+    {d : Ast.Decl} {r : String × CType × Bool × Option Ast.Init} (h : ldecl dm ec st td d = some r) :
     declSingle d = true := by
   unfold ldecl at h
   split at h
@@ -105,8 +129,27 @@ theorem ldecl_single {dm : DataModel} {ec : String → Option Int} {st : String 
     · cases h
   · cases h
 
-theorem lmember_single {st : String → Option (CompositeKind × String)} {m : Ast.StructDecl}
-    {r : String × CType × Bool} (h : lmember st m = some r) : fieldsSingle [m] = true := by
+theorem ltdef_single {dm : DataModel} {σ : PEnv} {d : Ast.Decl} {r : String × CType × Bool}
+    (h : ltdef dm σ d = some r) : declSingle d = true := by
+  unfold ltdef at h
+  split at h
+  · rename_i specs ds
+    split at h
+    · rename_i hd
+      have := ldecl_single hd
+      simp only [declSingle, Bool.and_eq_true] at this ⊢
+      exact ⟨this.1, by simp [specsSingle, specSingle, this.2]⟩
+    · cases h
+  · cases h
+
+theorem ltdefDecl_single {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
+    (h : ltdefDecl dm σ d = some σ1) : declSingle d = true := by
+  obtain ⟨r, hr, -⟩ := Option.map_eq_some_iff.1 h
+  exact ltdef_single hr
+
+theorem lmember_single {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {m : Ast.StructDecl}
+    {r : String × CType × Bool} (h : lmember st td m = some r) : fieldsSingle [m] = true := by
   unfold lmember at h
   split at h
   · rename_i specs ptrs dd
@@ -116,8 +159,9 @@ theorem lmember_single {st : String → Option (CompositeKind × String)} {m : A
     · cases h
   · cases h
 
-theorem lfield_single {st : String → Option (CompositeKind × String)} {m : Ast.StructDecl}
-    {r : LMem} (h : lfield st m = some r) : fieldsSingle [m] = true := by
+theorem lfield_single {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {m : Ast.StructDecl}
+    {r : LMem} (h : lfield st td m = some r) : fieldsSingle [m] = true := by
   unfold lfield at h
   split at h
   · rename_i specs ptrs dd
@@ -147,8 +191,9 @@ theorem mapM_fieldsSingle {α : Type} {f : Ast.StructDecl → Option α}
       simp [fieldsSingle, h3.1, h3.2, h4]
     | assert => simp [fieldsSingle, h4]
 
-theorem lprotoOf_single {st : String → Option (CompositeKind × String)} {d : Ast.Decl}
-    {r : String × CType × List CType} (h : lprotoOf st d = some r) : declSingle d = true := by
+theorem lprotoOf_single {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {d : Ast.Decl}
+    {r : String × CType × List CType} (h : lprotoOf st td d = some r) : declSingle d = true := by
   unfold lprotoOf at h
   split at h
   · rename_i specs dd
@@ -167,9 +212,10 @@ theorem lprotoOf_single {st : String → Option (CompositeKind × String)} {d : 
   · cases h
 
 theorem ldecl_suRef_len {dm : DataModel} {ec : String → Option Int} {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)}
     {u : Bool} {x : String} {ds : List Ast.InitDeclarator}
     {r : String × CType × Bool × Option Ast.Init}
-    (h : ldecl dm ec st (.decl [.suRef u x] ds) = some r) : ds.length ≤ 1 := by
+    (h : ldecl dm ec st td (.decl [.suRef u x] ds) = some r) : ds.length ≤ 1 := by
   have := ldecl_single h
   simp only [declSingle, Bool.and_eq_true, decide_eq_true_eq] at this
   exact this.1
@@ -252,7 +298,10 @@ theorem litemsOk_declSingle {dm : DataModel} {σ : PEnv} {l : Nat} {d : Ast.Decl
       · rename_i he
         obtain ⟨items, c, rfl, -⟩ := lenumDecl_some he
         exact ⟨rfl, _, h⟩
-      · cases h
+      · split at h
+        · rename_i he
+          exact ⟨ltdefDecl_single he, _, h⟩
+        · cases h
 
 mutual
 /-- A statement of the fragment has declarations with at most one
@@ -299,8 +348,9 @@ theorem litemsOk_single {dm : DataModel} : ∀ (σ : PEnv) (items : List Ast.Blo
 end
 
 theorem lfunDecl_single {dm : DataModel} {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)}
     {specs : List Ast.Spec} {d : Ast.Declarator} {r : String × CType × List (String × CType)}
-    (h : lfunDecl dm st specs d = some r) : specsSingle specs = true := by
+    (h : lfunDecl dm st td specs d = some r) : specsSingle specs = true := by
   unfold lfunDecl at h
   split at h
   · split at h
@@ -314,8 +364,9 @@ theorem lfunDecl_single {dm : DataModel} {st : String → Option (CompositeKind 
   · cases h
 
 theorem lfileDecl_single {dm : DataModel} {ec : String → Option Int} {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)}
     {d : Ast.Decl} {r : String × CType × Bool × Option Ast.Init × Bool}
-    (h : lfileDecl dm ec st d = some r) : declSingle d = true := by
+    (h : lfileDecl dm ec st td d = some r) : declSingle d = true := by
   unfold lfileDecl at h
   split at h
   · rename_i hd; exact ldecl_single hd
@@ -375,7 +426,12 @@ theorem lunitA_single {dm : DataModel} {frame : String → Nat} {ptrs : String �
             split at h
             · exact ⟨rfl, lunitA_single _ _ rest r h⟩
             · cases h
-          · cases h
+          · split at h
+            · rename_i x t c he
+              split at h
+              · exact ⟨ltdef_single he, lunitA_single _ _ rest r h⟩
+              · cases h
+            · cases h
   | σ, os, .fn l specs d kr body :: rest, r, h => by
     cases kr with
     | cons _ _ => simp [lunitA] at h

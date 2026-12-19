@@ -29,14 +29,17 @@ def TagsOk (st : String → Option (CompositeKind × String)) (s : Elab.St) : Pr
 
 /-- The declaration specifiers of the fragment give the type `lbase`
 gives, and nothing else (§6.7.2p2, §6.7.2.3p7, §6.7.3). -/
-theorem elabSpecs_lbase {st : String → Option (CompositeKind × String)} {specs : List Ast.Spec}
+theorem elabSpecs_lbase {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {specs : List Ast.Spec}
     {t0 : CType} {c0 : Bool} {n : Nat} {s s' : Elab.St} {info : SpecInfo}
-    (hb : lbase st specs = some (t0, c0)) (ht : TagsOk st s)
+    (hb : lbase st td specs = some (t0, c0)) (ht : TagsOk st s) (htd : TdOk td s.ids)
     (h : elabSpecs n specs s = .ok (info, s')) :
     s' = s ∧ info = { ty := { ty := t0, const := c0 } } := by
-  rcases lbase_cases hb with ⟨ks, k, hp, hk, rfl⟩ | ⟨u, tag, k, core, hsu, htg, hk, rfl⟩
+  rcases lbase_cases hb with ⟨ks, k, hp, hk, rfl⟩ | ⟨u, tag, k, core, hsu, htg, hk, rfl⟩ |
+    ⟨y, c, c', -, -, hy, hty, rfl⟩
   · exact elabSpecs_prim hp hk h
   · exact elabSpecs_su hsu (ht _ _ _ htg) rfl hk h
+  · exact elabSpecs_td hy (htd _ _ _ hty).1 (htd _ _ _ hty).2.1 h
 
 theorem stbind_ok {α β : Type} {x : E α} {f : α → E β} {s : Elab.St} {r : β × Elab.St}
     (h : StateT.bind x f s = .ok r) : ∃ a s1, x s = .ok (a, s1) ∧ f a s1 = .ok r := by
@@ -108,16 +111,17 @@ theorem mapM_snoc {α β : Type} (f : α → Option β) {pre : List α} {x : α}
     obtain ⟨b, hb, pms', h', rfl⟩ := h1
     simp [List.mapM_cons, hb, ih h']
 
-theorem lmember_some {st : String → Option (CompositeKind × String)} {d : Ast.StructDecl}
-    {x : String} {t : CType} {c : Bool} (h : lmember st d = some (x, t, c)) :
+theorem lmember_some {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {d : Ast.StructDecl}
+    {x : String} {t : CType} {c : Bool} (h : lmember st td d = some (x, t, c)) :
     ∃ specs ptrs dd t0 c0, d = .field specs [.mk (.mk ptrs dd) none] ∧
-      lbase st specs = some (t0, c0) ∧ ptrs.all (·.all (· == "const")) = true ∧
+      lbase st td specs = some (t0, c0) ∧ ptrs.all (·.all (· == "const")) = true ∧
       ldirect litSize (ptrDecl (t0, c0) ptrs).1 dd = some (x, t) ∧
       (ptrDecl (t0, c0) ptrs).2 = c := by
   unfold lmember at h
   split at h
   · rename_i specs ptrs dd
-    rcases hp : lbase st specs with _ | ⟨t0, c0⟩ <;> simp only [hp] at h
+    rcases hp : lbase st td specs with _ | ⟨t0, c0⟩ <;> simp only [hp] at h
     · cases h
     split at h
     · rename_i hq
@@ -128,16 +132,17 @@ theorem lmember_some {st : String → Option (CompositeKind × String)} {d : Ast
     · cases h
   · cases h
 
-theorem lfield_plain {st : String → Option (CompositeKind × String)} {d : Ast.StructDecl}
-    {x : String} {t : CType} {c : Bool} (h : lfield st d = some (.plain x t c)) :
+theorem lfield_plain {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {d : Ast.StructDecl}
+    {x : String} {t : CType} {c : Bool} (h : lfield st td d = some (.plain x t c)) :
     ∃ specs ptrs dd t0 c0, d = .field specs [.mk (.mk ptrs dd) none] ∧
-      lbase st specs = some (t0, c0) ∧ ptrs.all (·.all (· == "const")) = true ∧
+      lbase st td specs = some (t0, c0) ∧ ptrs.all (·.all (· == "const")) = true ∧
       ldirect litSize (ptrDecl (t0, c0) ptrs).1 dd = some (x, t) ∧
       (ptrDecl (t0, c0) ptrs).2 = c := by
   unfold lfield at h
   split at h
   · rename_i specs ptrs dd
-    rcases hp : lbase st specs with _ | ⟨t0, c0⟩ <;> simp only [hp] at h
+    rcases hp : lbase st td specs with _ | ⟨t0, c0⟩ <;> simp only [hp] at h
     · cases h
     split at h
     · rename_i hq
@@ -153,15 +158,16 @@ theorem lfield_plain {st : String → Option (CompositeKind × String)} {d : Ast
     · cases h
   · cases h
 
-theorem lfield_bits {st : String → Option (CompositeKind × String)} {d : Ast.StructDecl}
-    {x : Option String} {k : IntKind} {w : Nat} (h : lfield st d = some (.bits x k w)) :
+theorem lfield_bits {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {d : Ast.StructDecl}
+    {x : Option String} {k : IntKind} {w : Nat} (h : lfield st td d = some (.bits x k w)) :
     ∃ specs dd we wi, d = .field specs [.mk (.mk [] dd) (some we)] ∧
-      lbase st specs = some (.int k, false) ∧ litSize we = some wi ∧ 0 ≤ wi ∧ w = wi.toNat ∧
+      lbase st td specs = some (.int k, false) ∧ litSize we = some wi ∧ 0 ≤ wi ∧ w = wi.toNat ∧
       ((∃ y, dd = .ident y ∧ x = some y) ∨ (dd = .none ∧ x = none)) := by
   unfold lfield at h
   split at h
   · rename_i specs ptrs dd
-    rcases hp : lbase st specs with _ | ⟨t0, c0⟩ <;> simp only [hp] at h
+    rcases hp : lbase st td specs with _ | ⟨t0, c0⟩ <;> simp only [hp] at h
     · cases h
     split at h
     · obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.1 h; cases h
@@ -299,7 +305,7 @@ set_option maxHeartbeats 1000000 in
 theorem elabStruct_core (n : Nat) (u : Bool) (tag : Option String) (members : List Ast.StructDecl)
   (s s' : Elab.St) (t : CType)
   (st : String → Option (CompositeKind × String)) (ms : List (String × CType × Bool))
-  (hm : members.mapM (lmember st) = some ms)
+  (hm : members.mapM (lmember st fun _ => none) = some ms)
   (hok : ∀ m ∈ ms, objTy s.tenv m.2.1 = true) {E : TypeEnv} {c : String} {S0 : Elab.St}
   (hdef : TypeEnv.define s.dm s.tenv { kind := if u then .union else .struct, tag := c, members := coreMembers ms } = some E)
   (hpos : ∀ ci ∈ s.tenv, 0 < ci.size) (hs : PSane s.dm)
@@ -325,7 +331,7 @@ theorem elabStruct_core (n : Nat) (u : Bool) (tag : Option String) (members : Li
   obtain ⟨r, sL, hL, he⟩ := stbind_ok he
   replace hS0f : S0.flex = [] := hS0f.trans hfl
   have := forIn_pre members (fun pre (b : List Member × List String × Nat × Nat × Option Nat × Nat × List BitField × List Member × Nat × Option (String × CType × Bool × Bool) × Nat) sx =>
-      ∃ pms, pre.mapM (lmember st) = some pms ∧ b.1 = coreMembers pms ∧ b.2.1 = (pms.map (·.1)).reverse ∧
+      ∃ pms, pre.mapM (lmember st fun _ => none) = some pms ∧ b.1 = coreMembers pms ∧ b.2.1 = (pms.map (·.1)).reverse ∧
         b.2.2.2.2.1 = none ∧ b.2.2.2.2.2.2.1 = [] ∧ b.2.2.2.2.2.2.2.1 = [] ∧ b.2.2.2.2.2.2.2.2.1 = 1 ∧
         b.2.2.2.2.2.2.2.2.2.1 = none ∧
         sx = { S0 with memberQuals := memberQs (if u then .union else .struct) c pms ++ S0.memberQuals })
@@ -347,7 +353,7 @@ theorem elabStruct_core (n : Nat) (u : Bool) (tag : Option String) (members : Li
       hT
     simp only [Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at hf
     obtain ⟨info, s5, h5, hf⟩ := stbind_ok hf
-    obtain ⟨rfl, rfl⟩ := elabSpecs_lbase hb hTx h5
+    obtain ⟨rfl, rfl⟩ := elabSpecs_lbase hb hTx (TdOk.none _) h5
     simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte] at hf
     obtain ⟨r2, s6, h6, hf⟩ := stbind_ok hf
     simp only [List.forIn_cons, List.forIn_nil] at h6
@@ -446,7 +452,7 @@ bit-fields and the `const` members. -/
 theorem elabStruct_coreF (n : Nat) (u : Bool) (tag : Option String) (members : List Ast.StructDecl)
   (s s' : Elab.St) (t : CType)
   (st : String → Option (CompositeKind × String)) (ms : List LMem)
-  (hm : members.mapM (lfield st) = some ms)
+  (hm : members.mapM (lfield st fun _ => none) = some ms)
   (hok : ∀ m ∈ ms, lmemOk s.dm s.tenv m = true)
   (hnd : (ms.filterMap LMem.name?).Nodup)
   {p : LPack} (hp : lpack s.dm s.tenv u {} ms = some p) {E : TypeEnv} {c2 : String} {S0 : Elab.St}
@@ -475,7 +481,7 @@ theorem elabStruct_coreF (n : Nat) (u : Bool) (tag : Option String) (members : L
   obtain ⟨r, sL, hL, he⟩ := stbind_ok he
   replace hS0f : S0.flex = [] := hS0f.trans hfl
   have := forIn_pre members (fun pre (b : List Member × List String × Nat × Nat × Option Nat × Nat × List BitField × List Member × Nat × Option (String × CType × Bool × Bool) × Nat) sx =>
-      ∃ pms q, pre.mapM (lfield st) = some pms ∧ lpack s.dm s.tenv u {} pms = some q ∧
+      ∃ pms q, pre.mapM (lfield st fun _ => none) = some pms ∧ lpack s.dm s.tenv u {} pms = some q ∧
         b = (q.ms, (pms.filterMap LMem.name?).reverse, q.cur, q.bitpos, q.start, q.runs, q.bfs, [],
           q.align, none, 1) ∧
         sx = { S0 with memberQuals := memberQs (if u then .union else .struct) c2 (plainsOf pms) ++ S0.memberQuals })
@@ -497,7 +503,7 @@ theorem elabStruct_coreF (n : Nat) (u : Bool) (tag : Option String) (members : L
     | plain y ty cq =>
       obtain ⟨specs, ptrs, dd, t0, c0, rfl, hb, hqc, hdd, hc⟩ := lfield_plain hxm
       obtain ⟨info, s5, h5, hf⟩ := stbind_ok hf
-      obtain ⟨rfl, rfl⟩ := elabSpecs_lbase hb hTx h5
+      obtain ⟨rfl, rfl⟩ := elabSpecs_lbase hb hTx (TdOk.none _) h5
       simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte] at hf
       obtain ⟨r2, s6, h6, hf⟩ := stbind_ok hf
       simp only [List.forIn_cons, List.forIn_nil] at h6
@@ -553,7 +559,7 @@ theorem elabStruct_coreF (n : Nat) (u : Bool) (tag : Option String) (members : L
       simp only [lmemOk, Bool.and_eq_true, decide_eq_true_eq, Option.all_eq_true] at hmok
       obtain ⟨⟨hk, hwle⟩, hy⟩ := hmok
       obtain ⟨info, s5, h5, hf⟩ := stbind_ok hf
-      obtain ⟨rfl, rfl⟩ := elabSpecs_lbase hb hTx h5
+      obtain ⟨rfl, rfl⟩ := elabSpecs_lbase hb hTx (TdOk.none _) h5
       simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte] at hf
       obtain ⟨r2, s6, h6, hf⟩ := stbind_ok hf
       simp only [List.forIn_cons, List.forIn_nil] at h6
@@ -655,7 +661,7 @@ theorem elabStruct_coreF (n : Nat) (u : Bool) (tag : Option String) (members : L
 
 theorem elabStruct_ok (n : Nat) (u : Bool) (tag : String) (members : List Ast.StructDecl) (s s' : Elab.St) (t : CType)
   (st : String → Option (CompositeKind × String)) (ms : List LMem)
-  (hm : members.mapM (lfield st) = some ms)
+  (hm : members.mapM (lfield st fun _ => none) = some ms)
   (hok : ∀ m ∈ ms, lmemOk s.dm s.tenv m = true)
   (hnd : (ms.filterMap LMem.name?).Nodup)
   {p : LPack} (hp : lpack s.dm s.tenv u {} ms = some p) {E : TypeEnv}
@@ -1011,7 +1017,7 @@ theorem PEnv.defineTag_ext {σ σ1 : PEnv} {k : CompositeKind} {c : String}
 
 theorem PEnv.defBlock_some {σ σ1 : PEnv} {k : CompositeKind} {x : Option String}
     {members : List Ast.StructDecl} (h : σ.defBlock dm k x members = some σ1) :
-    ∃ ms c, members.mapM (lmember (σ.declTag k x).stags) = some ms ∧
+    ∃ ms c, members.mapM (lmember (σ.declTag k x).stags fun _ => none) = some ms ∧
       (σ.declTag k x).stags (tagOf x) = some (k, c) ∧ (σ.declTag k x).defineTag dm k c ms = some σ1 := by
   unfold PEnv.defBlock at h
   split at h
@@ -1079,22 +1085,25 @@ theorem tagsI_ext : ∀ (σ : PEnv) (items : List Ast.BlockItem), TExt σ.tags (
     simp only [tagsI]; exact (tagsD_ext σ d).trans (tagsI_ext _ rest)
 end
 
-theorem ldecl_nil (ec : String → Option Int) (st : String → Option (CompositeKind × String)) (specs : List Ast.Spec) :
-    ldecl dm ec st (.decl specs []) = none := by simp [ldecl]
+theorem ldecl_nil (ec : String → Option Int) (st : String → Option (CompositeKind × String))
+    (td : String → Option (CType × Bool)) (specs : List Ast.Spec) :
+    ldecl dm ec st td (.decl specs []) = none := by simp [ldecl]
 
-theorem ldecl_su (ec : String → Option Int) (st : String → Option (CompositeKind × String)) (u : Bool) (x : Option String)
+theorem ldecl_su (ec : String → Option Int) (st : String → Option (CompositeKind × String))
+    (td : String → Option (CType × Bool)) (u : Bool) (x : Option String)
     (members : List Ast.StructDecl) (ds : List Ast.InitDeclarator) :
-    ldecl dm ec st (.decl [.su u x members] ds) = none := by
+    ldecl dm ec st td (.decl [.su u x members] ds) = none := by
   unfold ldecl
   split
   · rename_i specs ptrs dd init he
     simp only [Ast.Decl.decl.injEq] at he
     obtain ⟨rfl, -⟩ := he
-    simp [lbaseP, lbase, primSpecs, suSpecs]
+    simp [lbaseP, lbase, primSpecs, suSpecs, tdSpecs]
   · rfl
 
-theorem ltagItem_ldecl {ec : String → Option Int} {st : String → Option (CompositeKind × String)} {σ : PEnv} {d : Ast.Decl}
-    {r : String × CType × Bool × Option Ast.Init} (h : ldecl dm ec st d = some r) : ltagItem dm σ d = none := by
+theorem ltagItem_ldecl {ec : String → Option Int} {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {σ : PEnv} {d : Ast.Decl}
+    {r : String × CType × Bool × Option Ast.Init} (h : ldecl dm ec st td d = some r) : ltagItem dm σ d = none := by
   unfold ltagItem
   split
   · simp [ldecl] at h
@@ -1105,12 +1114,12 @@ theorem ltagItem_ldecl {ec : String → Option Int} {st : String → Option (Com
     · rename_i specs ptrs dd init he
       simp only [Ast.Decl.decl.injEq] at he
       obtain ⟨rfl, -⟩ := he
-      simp [lbaseP, lbase, primSpecs, suSpecs] at h
+      simp [lbaseP, lbase, primSpecs, suSpecs, tdSpecs] at h
     · cases h
   · rfl
 
 theorem tagsD_ldecl {σ : PEnv} {d : Ast.Decl} {r : String × CType × Bool × Option Ast.Init}
-    (h : ldecl dm σ.ecs σ.stags d = some r) : tagsD dm σ d = σ := by
+    (h : ldecl dm σ.ecs σ.stags σ.tds d = some r) : tagsD dm σ d = σ := by
   unfold tagsD; rw [ltagItem_ldecl h]
 
 theorem lenumerators_withTy (σ τ : PEnv) :
@@ -1141,44 +1150,101 @@ theorem lenumDecl_ecs {σ τ σ1 : PEnv} {d : Ast.Decl} (he : τ.ecs = σ.ecs)
   obtain ⟨τ1, h2, e⟩ := lenumerators_ecs he h1
   exact ⟨τ1, by simpa [lenumDecl] using h2, e⟩
 
+theorem lenumerators_mem {dm : DataModel} :
+    ∀ {σ σ1 : PEnv} {items : List Ast.Enumerator} {next : Int},
+    lenumerators dm σ items next = some σ1 → ∀ y, y ∈ lenumIds items → ∃ v, σ1.ids y = some (.enumC v)
+  | σ, σ1, [], _, _, y, hy => by simp [lenumIds] at hy
+  | σ, σ1, .mk x v :: rest, next, h, y, hy => by
+    simp only [lenumerators] at h
+    split at h
+    · rename_i w _
+      split at h
+      · by_cases hr : y ∈ lenumIds rest
+        · exact lenumerators_mem h y hr
+        · have hyx : y = x := by simpa [lenumIds, hr] using hy
+          subst hyx
+          exact ⟨w, by rw [lenumerators_other h y hr]; simp [PEnv.bind]⟩
+      · cases h
+    · cases h
+
+/-- After a declaration of enumeration constants, the typedef names in
+scope are those before it but its identifiers (§6.2.1p4). -/
+theorem lenumDecl_tds {σ σ1 : PEnv} {d : Ast.Decl} (h : lenumDecl dm σ d = some σ1) :
+    σ1.tds = fun y => if y ∈ lenumDeclIds d then none else σ.tds y := by
+  obtain ⟨items, c, rfl, h1⟩ := lenumDecl_some h
+  funext y
+  simp only [lenumDeclIds]
+  by_cases hy : y ∈ lenumIds items
+  · obtain ⟨v, hv⟩ := lenumerators_mem h1 y hy
+    simp [PEnv.tds, hv, hy]
+  · simp [PEnv.tds, lenumerators_other h1 y hy, hy]
+
+theorem ltdef_withTy {σ τ : PEnv} (he : σ.ecs = τ.ecs) (ht : σ.tds = τ.tds) (d : Ast.Decl) :
+    ltdef dm (σ.withTy τ) d = ltdef dm τ d := by
+  have he' : (σ.withTy τ).ecs = τ.ecs := he
+  have ht' : (σ.withTy τ).tds = τ.tds := ht
+  unfold ltdef; rw [he', ht']; rfl
+
+theorem PEnv.bind_tds (σ : PEnv) (x : String) (d : PDen) :
+    (σ.bind x d).tds = fun y => if y = x then (match d with | .tdef t c => some (t, c) | _ => none)
+      else σ.tds y := by
+  funext y
+  by_cases hy : y = x
+  · subst hy; simp only [PEnv.tds, PEnv.bind, ite_true]; cases d <;> rfl
+  · simp only [PEnv.tds, PEnv.bind, hy, ite_false]
+
 /-- The types of the objects of a block depend on the identifiers in
-scope only through the enumeration constants (`blockTys`). -/
+scope only through the enumeration constants and the typedef names
+(`blockTys`). -/
 theorem blockTys_withTy : ∀ (σ τ : PEnv) (items : List Ast.BlockItem), σ.ecs = τ.ecs →
-    blockTys dm (σ.withTy τ) items = blockTys dm τ items
-  | σ, τ, [], _ => rfl
-  | σ, τ, .stmt _ s :: rest, he => by
+    σ.tds = τ.tds → blockTys dm (σ.withTy τ) items = blockTys dm τ items
+  | σ, τ, [], _, _ => rfl
+  | σ, τ, .stmt _ s :: rest, he, ht => by
     simp only [blockTys]; rw [tagsS_withTy]
     exact blockTys_withTy σ _ rest (by rw [tagsS_ecs, he])
-  | σ, τ, .decl _ d :: rest, he => by
+      (by rw [PEnv.tds_of_ids (tagsS_ids dm τ s), ht])
+  | σ, τ, .decl _ d :: rest, he, ht => by
     have he' : (σ.withTy τ).ecs = τ.ecs := he
-    simp only [blockTys, PEnv.withTy_stags, PEnv.withTy_tags, he']
+    have ht' : (σ.withTy τ).tds = τ.tds := ht
+    simp only [blockTys, PEnv.withTy_stags, PEnv.withTy_tags, he', ht']
     split
     · rename_i x t c i _
       rw [show (σ.withTy τ).bind x (.obj (ldim dm τ.tags t i) c default) =
         (σ.bind x (.obj (ldim dm τ.tags t i) c default)).withTy
           (τ.bind x (.obj (ldim dm τ.tags t i) c default)) from rfl,
-        blockTys_withTy _ _ rest (by rw [PEnv.bind_ecs, PEnv.bind_ecs, he])]
+        blockTys_withTy _ _ rest (by rw [PEnv.bind_ecs, PEnv.bind_ecs, he])
+          (by rw [PEnv.bind_tds, PEnv.bind_tds, ht])]
     · rw [ltagItem_withTy]
       rcases h1 : ltagItem dm τ d with _ | ⟨σ1, _ | ⟨x, t, c, i⟩⟩
       · simp only [Option.map_none]
         rw [lenumDecl_withTy']
         rcases hσ : lenumDecl dm σ d with _ | σ1
         · rcases hτ : lenumDecl dm τ d with _ | τ1
-          · exact blockTys_withTy σ τ rest he
+          · simp only [Option.map_none]
+            unfold ltdefDecl
+            rw [ltdef_withTy he ht]
+            rcases ltdef dm τ d with _ | ⟨x, t, c⟩
+            · exact blockTys_withTy σ τ rest he ht
+            · simp only [Option.map_some]
+              rw [show (σ.withTy τ).bind x (.tdef t c) =
+                (σ.bind x (.tdef t c)).withTy (τ.bind x (.tdef t c)) from rfl]
+              exact blockTys_withTy _ _ rest (by rw [PEnv.bind_ecs, PEnv.bind_ecs, he])
+                (by rw [PEnv.bind_tds, PEnv.bind_tds, ht])
           · obtain ⟨σ2, h2, -⟩ := lenumDecl_ecs he hτ
             rw [hσ] at h2; cases h2
         · obtain ⟨τ1, hτ, e1⟩ := lenumDecl_ecs he.symm hσ
           rw [hτ]
           simp only [Option.map_some]
+          have et : σ1.tds = τ1.tds := by rw [lenumDecl_tds hσ, lenumDecl_tds hτ, ht]
           obtain ⟨items, c, rfl, h3⟩ := lenumDecl_some hτ
           obtain ⟨f, rfl, -⟩ := lenumerators_some h3
-          exact blockTys_withTy σ1 _ rest e1.symm
+          exact blockTys_withTy σ1 _ rest e1.symm et
       · have e1 : σ1 = τ.withTy σ1 := by
           have h2 := ltagItem_withTy dm τ τ d
           rw [PEnv.withTy_self, h1] at h2
           simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at h2
           exact h2.1
-        exact blockTys_withTy σ σ1 rest (by rw [he, e1]; rfl)
+        exact blockTys_withTy σ σ1 rest (by rw [he, e1]; rfl) (by rw [ht, e1]; rfl)
       · have e1 : σ1 = τ.withTy σ1 := by
           have h2 := ltagItem_withTy dm τ τ d
           rw [PEnv.withTy_self, h1] at h2
@@ -1188,7 +1254,8 @@ theorem blockTys_withTy : ∀ (σ τ : PEnv) (items : List Ast.BlockItem), σ.ec
         rw [show (σ.withTy σ1).bind x (.obj (ldim dm σ1.tags t i) c default) =
           (σ.bind x (.obj (ldim dm σ1.tags t i) c default)).withTy
             (σ1.bind x (.obj (ldim dm σ1.tags t i) c default)) from rfl,
-          blockTys_withTy _ _ rest (by rw [PEnv.bind_ecs, PEnv.bind_ecs, he, e1]; rfl)]
+          blockTys_withTy _ _ rest (by rw [PEnv.bind_ecs, PEnv.bind_ecs, he, e1]; rfl)
+            (by rw [PEnv.bind_tds, PEnv.bind_tds, ht, e1]; rfl)]
 
 /-- Binding an identifier to an object as another object does not change
 the types of the objects of a block. -/
@@ -1197,7 +1264,8 @@ theorem blockTys_bindObj (σ : PEnv) (x : String) (t t' : CType) (c c' : Bool) (
     blockTys dm (σ.bind x (.obj t c p)) items = blockTys dm (σ.bind x (.obj t' c' p')) items := by
   rw [show σ.bind x (.obj t c p) = (σ.bind x (.obj t c p)).withTy (σ.bind x (.obj t' c' p')) from rfl,
     blockTys_withTy]
-  rw [PEnv.bind_ecs, PEnv.bind_ecs]; rfl
+  · rw [PEnv.bind_ecs, PEnv.bind_ecs]; rfl
+  · rw [PEnv.bind_tds, PEnv.bind_tds]
 
 theorem blockTys_mem_bind {σ : PEnv} {x : String} {t T : CType} {c C : Bool} {p P : Pointer}
     {items : List Ast.BlockItem} {u : CType} (h : u ∈ blockTys dm (σ.bind x (.obj t c p)) items) :
@@ -1295,7 +1363,14 @@ theorem litemsOk_sizes (hs : PSane dm) :
           intro t' ht'
           refine litemsOk_sizes hs (σ := σ1) (by rw [e, tagsI_withTy]; exact hx) hpos h t' ?_
           simpa only [he] using ht'
-        · cases h
+        · rename_i hn
+          split at h
+          · rename_i σ1 he
+            have e := ltdefDecl_withTy he
+            intro t' ht'
+            refine litemsOk_sizes hs (σ := σ1) (by rw [e, tagsI_withTy]; exact hx) hpos h t' ?_
+            simpa only [hn, he] using ht'
+          · cases h
 
 /-- **A definition of a structure or union type** (§6.7.2.1, §6.7.2.3p6):
 the types of the elaborator after it, with the qualifiers of the members

@@ -131,12 +131,24 @@ def ptrDecl : CType × Bool → List (List String) → CType × Bool
   | tc, [] => tc
   | (t, c), q :: qs => ptrDecl (.pointer { const := c } t, q.contains "const") qs
 
+/-- Declaration specifiers that name a type by a typedef name (§6.7.8p3):
+one typedef name, with `const` qualifiers before or after it (§6.7.2p2,
+§6.7.3). The name, and whether `const` is among the specifiers. -/
+def tdSpecs : List Ast.Spec → Option (String × Bool)
+  | [] => none
+  | .typedefName x :: ss => if constSpecs ss then some (x, !ss.isEmpty) else none
+  | .qual "const" :: ss => (tdSpecs ss).map fun r => (r.1, true)
+  | _ => none
+
 /-- The type that declaration specifiers of the fragment give, and
 whether it is `const`-qualified: an integer type (`primSpecs`,
-§6.7.2p2), or the structure or union type that a tag in scope declares
-(`suSpecs`, `st`, §6.7.2.3p4, p7). -/
-def lbase (st : String → Option (CompositeKind × String)) (specs : List Ast.Spec) :
-    Option (CType × Bool) :=
+§6.7.2p2), the structure or union type that a tag in scope declares
+(`suSpecs`, `st`, §6.7.2.3p4, p7), or the type a typedef name in scope
+names (`tdSpecs`, `td`, §6.7.8p3), `const`-qualified if it is or if the
+specifiers have `const` (§6.7.3p5; for an array type, its elements are,
+§6.7.3p9). -/
+def lbase (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool))
+    (specs : List Ast.Spec) : Option (CType × Bool) :=
   match primSpecs specs with
   | some (ks, c) => (primKind ks).map fun k => (.int k, c)
   | none =>
@@ -145,7 +157,10 @@ def lbase (st : String → Option (CompositeKind × String)) (specs : List Ast.S
       match st tag with
       | some (k, core) => if k = (if u then .union else .struct) then some (.composite k core, c) else none
       | none => none
-    | none => none
+    | none =>
+      match tdSpecs specs with
+      | some (x, c) => (td x).map fun (t, c') => (t, c' || c)
+      | none => none
 
 /-- The type that declaration specifiers of the fragment give, followed
 by the pointer declarators `ptrs`, and whether it is `const`-qualified:
@@ -153,9 +168,9 @@ that of `lbase`; or `void`, `const` or not (§6.7.2p2, §6.7.3), where
 there is a pointer declarator, which makes of it a pointer to `void`,
 an object type (§6.2.5p19, p28, §6.7.6.1p1). `void` alone is not the
 type of an object (§6.2.5p19). -/
-def lbaseP (st : String → Option (CompositeKind × String)) (specs : List Ast.Spec)
-    (ptrs : List (List String)) : Option (CType × Bool) :=
-  match lbase st specs with
+def lbaseP (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool))
+    (specs : List Ast.Spec) (ptrs : List (List String)) : Option (CType × Bool) :=
+  match lbase st td specs with
   | some tc => some tc
   | none =>
     match primSpecs specs with
@@ -167,9 +182,10 @@ that name a type (`lbaseP`) and an abstract declarator of pointer
 declarators whose qualifiers are `const` (`ptrDecl`, §6.7.6.1p1). The
 qualifiers of the type do not matter to a cast, which converts to the
 unqualified version of the type (§6.5.4p5), so only the type is kept. -/
-def ltyName (st : String → Option (CompositeKind × String)) : Ast.TypeName → Option CType
+def ltyName (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool)) :
+    Ast.TypeName → Option CType
   | .mk specs (.mk ptrs .none) =>
-    match lbaseP st specs ptrs with
+    match lbaseP st td specs ptrs with
     | some tc0 => if ptrs.all (·.all (· == "const")) then some (ptrDecl tc0 ptrs).1 else none
     | none => none
   | _ => none
@@ -264,7 +280,7 @@ def iceVal : Ast.Expr → Option (IntKind × Int)
       else none
     | none => none
   | .cast tn e =>
-    match ltyName σ.stags tn, iceVal e with
+    match ltyName σ.stags (fun _ => none) tn, iceVal e with
     | some (.int k), some (_, x) => some (k, dm.convert k x)
     | _, _ => none
   | .binary op a b =>
@@ -300,9 +316,10 @@ theorem iceVal_congr {σ' : PEnv} (hid : ∀ x, enumOf (σ'.ids x) = enumOf (σ.
 
 /-- Specifiers that give an integer type give it whatever the tags in
 scope (§6.7.2p2): only a structure or union specifier needs them. -/
-theorem lbase_int {st st' : String → Option (CompositeKind × String)} {specs : List Ast.Spec}
-    {k : IntKind} {c : Bool} (h : lbase st specs = some (.int k, c)) :
-    lbase st' specs = some (.int k, c) := by
+theorem lbase_int {st st' : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {specs : List Ast.Spec}
+    {k : IntKind} {c : Bool} (h : lbase st td specs = some (.int k, c)) :
+    lbase st' td specs = some (.int k, c) := by
   unfold lbase at h ⊢
   split at h
   · exact h
@@ -310,7 +327,9 @@ theorem lbase_int {st st' : String → Option (CompositeKind × String)} {specs 
     · split at h
       · split at h <;> simp at h
       · cases h
-    · cases h
+    · rename_i hp _ hsu
+      simp only [hp, hsu]
+      exact h
 
 theorem ptrDecl_ne_int : ∀ (tc : CType × Bool) (q : List String) (qs : List (List String))
     (k : IntKind), (ptrDecl tc (q :: qs)).1 ≠ .int k
@@ -321,8 +340,9 @@ theorem ptrDecl_ne_int : ∀ (tc : CType × Bool) (q : List String) (qs : List (
 
 /-- A type name that names an integer type names it whatever the tags in
 scope (§6.7.7p2). -/
-theorem ltyName_int {st st' : String → Option (CompositeKind × String)} {tn : Ast.TypeName}
-    {k : IntKind} (h : ltyName st tn = some (.int k)) : ltyName st' tn = some (.int k) := by
+theorem ltyName_int {st st' : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {tn : Ast.TypeName}
+    {k : IntKind} (h : ltyName st td tn = some (.int k)) : ltyName st' td tn = some (.int k) := by
   unfold ltyName at h ⊢
   split at h
   · rename_i specs ptrs
@@ -351,8 +371,50 @@ theorem ltyName_int {st st' : String → Option (CompositeKind × String)} {tn :
     · cases h
   · cases h
 
-theorem ltyName_int_iff (st st' : String → Option (CompositeKind × String)) (tn : Ast.TypeName)
-    (k : IntKind) : ltyName st tn = some (.int k) ↔ ltyName st' tn = some (.int k) :=
+/-- Specifiers that give a type without typedef names give it whatever
+the typedef names in scope (§6.7.8p3). -/
+theorem lbase_noTd {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {r : CType × Bool}
+    (h : lbase st (fun _ => none) specs = some r) : lbase st td specs = some r := by
+  unfold lbase at h ⊢
+  split at h
+  · exact h
+  · split at h
+    · exact h
+    · split at h <;> simp at h
+
+theorem lbaseP_noTd {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {ptrs : List (List String)}
+    {r : CType × Bool} (h : lbaseP st (fun _ => none) specs ptrs = some r) :
+    lbaseP st td specs ptrs = some r := by
+  unfold lbaseP at h ⊢
+  rcases hb : lbase st (fun _ => none) specs with _ | r'
+  · rw [hb] at h
+    have hp : primSpecs specs = none ∨ lbase st td specs = none := by
+      unfold lbase at hb ⊢
+      rcases hp : primSpecs specs with _ | ⟨ks, c⟩
+      · exact .inl rfl
+      · right; simp only [hp] at hb ⊢; exact hb
+    rcases hp with hp | hp
+    · simp [hp] at h
+    · rw [hp]; exact h
+  · rw [hb] at h; rw [lbase_noTd hb]; exact h
+
+/-- A type name without typedef names names its type whatever the
+typedef names in scope (§6.7.8p3). -/
+theorem ltyName_noTd {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {tn : Ast.TypeName} {t : CType}
+    (h : ltyName st (fun _ => none) tn = some t) : ltyName st td tn = some t := by
+  unfold ltyName at h ⊢
+  split at h
+  · split at h
+    · rename_i hb; rw [lbaseP_noTd hb]; exact h
+    · cases h
+  · cases h
+
+theorem ltyName_int_iff (st st' : String → Option (CompositeKind × String))
+    (td : String → Option (CType × Bool)) (tn : Ast.TypeName)
+    (k : IntKind) : ltyName st td tn = some (.int k) ↔ ltyName st' td tn = some (.int k) :=
   ⟨ltyName_int, ltyName_int⟩
 
 /-- The integer constant expressions do not depend on the objects in
@@ -362,15 +424,15 @@ theorem iceVal_congrE {σ' : PEnv} (hid : ∀ x, enumOf (σ'.ids x) = enumOf (σ
     ∀ (e : Ast.Expr), iceVal dm σ' e = iceVal dm σ e
   | .cast tn e => by
     rw [iceVal, iceVal, iceVal_congrE hid e]
-    rcases h : ltyName σ.stags tn with _ | t
-    · rcases h' : ltyName σ'.stags tn with _ | t'
+    rcases h : ltyName σ.stags (fun _ => none) tn with _ | t
+    · rcases h' : ltyName σ'.stags (fun _ => none) tn with _ | t'
       · rfl
       · cases t' <;> try rfl
         rw [ltyName_int h'] at h; cases h
     · cases t
       case int k => rw [ltyName_int h]
       all_goals
-        rcases h' : ltyName σ'.stags tn with _ | t'
+        rcases h' : ltyName σ'.stags (fun _ => none) tn with _ | t'
         · rfl
         · cases t' <;> try rfl
           rw [ltyName_int h'] at h; cases h
@@ -467,11 +529,11 @@ a pointer of another type only where it does not matter (`condPtr`). -/
 def voidNull : Ast.Expr → Option Bool
   | .paren e => voidNull e
   | .cast tn e =>
-    if ltyName σ.stags tn = some (.pointer {} .void) then
+    if ltyName σ.stags (fun _ => none) tn = some (.pointer {} .void) then
       match iceVal dm σ e with
       | some (_, x) => some (x == 0)
       | none => none
-    else if (ltyName σ.stags tn).isSome then some false
+    else if (ltyName σ.stags (fun _ => none) tn).isSome then some false
     else none
   | _ => some false
 
@@ -509,7 +571,7 @@ the classification `c` (§6.5.4p2, p3): of an integer or a pointer to an
 object type to an integer type, or of a pointer to an object type or an
 integer to a pointer to an object type, a value of that type. -/
 def castCl (tn : Ast.TypeName) (c : Option Cl) : Option Cl :=
-  match ltyName σ.stags tn, c with
+  match ltyName σ.stags σ.tds tn, c with
   | some (.int k), some c =>
     match c.vt with
     | .int _ | .pointer .. => some (.rv (.int k))
@@ -1080,11 +1142,11 @@ it (`convert`), a pointer to an integer as `pToInt` says, and to a
 pointer as `pconv` says. -/
 def castRun (tn : Ast.TypeName) (c : Option Cl) (r : Mem → Except Err (SV × Mem × BFoot))
     (m : Mem) : Except Err (SV × Mem × BFoot) :=
-  match ltyName σ.stags tn, c.map Cl.vt with
+  match ltyName σ.stags σ.tds tn, c.map Cl.vt with
   | some (.int k), some (.pointer ..) => qmapM r (fun m1 v => pToInt dm k m1 v.toPtr) m
   | _, _ =>
     qmap r (fun m1 v =>
-      match ltyName σ.stags tn with
+      match ltyName σ.stags σ.tds tn with
       | some (.int k) => pure (.int (dm.convert k v.toInt))
       | some (.pointer _ t) => pconv dm σ.tags t m1 v
       | _ => pure v) m

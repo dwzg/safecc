@@ -51,14 +51,18 @@ inductive SV where
   | agg (bs : List MemByte)
 
 /-- What an identifier denotes in the fifth fragment: an object of type
-`t`, `const`-qualified or not, at `p`, an enumeration constant, or a
-function. -/
+`t`, `const`-qualified or not, at `p`, an enumeration constant, a
+function, or a typedef name. -/
 inductive PDen where
   | obj (t : CType) (c : Bool) (p : Pointer)
   | enumC (v : Int)
   /-- A function `f` that returns `r` and has a prototype with the
   parameter types `ps` (§6.7.6.3p1, p5). -/
   | fn (f : String) (r : CType) (ps : List CType)
+  /-- A typedef name for the type `t`, `const`-qualified if `c`
+  (§6.7.8p3): an ordinary identifier (§6.2.3p1), which no expression
+  designates. -/
+  | tdef (t : CType) (c : Bool)
 
 /-- The identifiers in scope (§6.2.1p4), and the structure and union
 types. -/
@@ -99,6 +103,14 @@ structure PEnv where
   with its width and declared type (the psABI's layout, as
   `PEnv.defTag` lays it out). -/
   bits : List ((CompositeKind × String) × List Elab.BitField) := []
+
+/-- The typedef names in scope (§6.7.8p3): for each, the type it names
+and whether that type is `const`-qualified. An identifier that an inner
+declaration declares as something else is not one there (§6.2.1p4). -/
+def PEnv.tds (σ : PEnv) (x : String) : Option (CType × Bool) :=
+  match σ.ids x with
+  | some (.tdef t c) => some (t, c)
+  | _ => none
 
 /-- The layout of a structure type as the fragment has it: an offset for
 each member; the members have distinct names (§6.2.3p1, §6.7p3); and

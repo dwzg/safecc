@@ -97,16 +97,17 @@ declarators whose qualifiers are `const` (`ptrDecl`), either
   adjusted to a pointer to the element type, not `const`-qualified
   (§6.7.6.3p7), so `char *argv[]` declares `argv` a `char **`.
 Its identifier and type. -/
-def lparam (dm : DataModel) (st : String → Option (CompositeKind × String)) :
+def lparam (dm : DataModel) (st : String → Option (CompositeKind × String))
+    (td : String → Option (CType × Bool)) :
     Ast.Param → Option (String × CType)
   | .mk specs (.mk ptrs (.ident x)) =>
-    match lbaseP st specs ptrs with
+    match lbaseP st td specs ptrs with
     | some tc0 =>
       let tc := ptrDecl tc0 ptrs
       if ptrs.all (·.all (· == "const")) && !tc.2 then some (x, tc.1) else none
     | none => none
   | .mk specs (.mk ptrs (.array (.ident x) [] sz)) =>
-    match lbaseP st specs ptrs with
+    match lbaseP st td specs ptrs with
     | some tc0 =>
       let tc := ptrDecl tc0 ptrs
       if ptrs.all (·.all (· == "const")) && scalarTy tc.1 && lparamSize dm sz then
@@ -126,11 +127,12 @@ def implName (x : String) : Bool := x.startsWith Elab.Fp.pre || x == ".start" ||
 `void`, for no parameters (§6.7.6.3p10), or declarations of named
 parameters (`lparam`). An empty list declares no prototype
 (§6.7.6.3p14) and is not of the fragment. -/
-def lparams (dm : DataModel) (st : String → Option (CompositeKind × String)) :
+def lparams (dm : DataModel) (st : String → Option (CompositeKind × String))
+    (td : String → Option (CType × Bool)) :
     List Ast.Param → Option (List (String × CType))
   | [] => none
   | [.mk [.prim "void"] (.mk [] .none)] => some []
-  | ps => ps.mapM (lparam dm st)
+  | ps => ps.mapM (lparam dm st td)
 
 /-- Declaration specifiers that are the type specifier `void` alone
 (§6.7.2p2). -/
@@ -146,17 +148,17 @@ specifier `void` (`voidSpecs`) and no pointer declarator, for a function
 that returns `void` (§6.9.1p3). The identifier, the return type and the
 parameters. -/
 def lfunDecl (dm : DataModel) (st : String → Option (CompositeKind × String))
-    (specs : List Ast.Spec) :
+    (td : String → Option (CType × Bool)) (specs : List Ast.Spec) :
     Ast.Declarator → Option (String × CType × List (String × CType))
   | .mk ptrs (.func (.ident x) params false) =>
-    match lbaseP st specs ptrs with
+    match lbaseP st td specs ptrs with
     | some (t0, false) =>
       if ptrs.all (·.isEmpty) then
-        (lparams dm st params).map fun ps => (x, (ptrDecl (t0, false) ptrs).1, ps)
+        (lparams dm st td params).map fun ps => (x, (ptrDecl (t0, false) ptrs).1, ps)
       else none
     | some (_, true) => none
     | none =>
-      if voidSpecs specs && ptrs.isEmpty then (lparams dm st params).map fun ps => (x, .void, ps)
+      if voidSpecs specs && ptrs.isEmpty then (lparams dm st td params).map fun ps => (x, .void, ps)
       else none
   | _ => none
 
@@ -180,9 +182,10 @@ whose qualifiers are `const` (`ptrDecl`), either
   `const`-qualified (§6.7.6.3p7), so `int []` declares an `int *`.
 The identifier, if any, has function prototype scope (§6.2.1p4) and does
 not matter. -/
-def lprotoParam (st : String → Option (CompositeKind × String)) : Ast.Param → Option CType
+def lprotoParam (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool)) :
+    Ast.Param → Option CType
   | .mk specs (.mk ptrs d) =>
-    match d, lbaseP st specs ptrs with
+    match d, lbaseP st td specs ptrs with
     | .ident _, some tc0 | .none, some tc0 =>
       let tc := ptrDecl tc0 ptrs
       if ptrs.all (·.all (· == "const")) && !tc.2 then some tc.1 else none
@@ -203,29 +206,30 @@ def paramIdent : Ast.Param → Option String
 `void`, for no parameters (§6.7.6.3p10), or parameter declarations
 (`lprotoParam`). An empty list declares no prototype (§6.7.6.3p14) and is
 not of the fragment. The types of the parameters. -/
-def lprotoParams (st : String → Option (CompositeKind × String)) :
+def lprotoParams (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool)) :
     List Ast.Param → Option (List CType)
   | [] => none
   | [.mk [.prim "void"] (.mk [] .none)] => some []
-  | ps => ps.mapM (lprotoParam st)
+  | ps => ps.mapM (lprotoParam st td)
 
 /-- The declarator of a declaration of a function of the fragment that
 is not a definition (§6.7.6.3, §6.9.1): as `lfunDecl`, but the
 parameters may be unnamed (`lprotoParams`); those that are named have
 distinct identifiers (§6.7p3). The identifier, the return type and the
 parameter types. -/
-def lprotoDecl (st : String → Option (CompositeKind × String)) (specs : List Ast.Spec) :
+def lprotoDecl (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool))
+    (specs : List Ast.Spec) :
     Ast.Declarator → Option (String × CType × List CType)
   | .mk ptrs (.func (.ident x) params false) =>
-    match lbaseP st specs ptrs with
+    match lbaseP st td specs ptrs with
     | some (t0, false) =>
       if ptrs.all (·.isEmpty) && decide (params.filterMap paramIdent).Nodup then
-        (lprotoParams st params).map fun ts => (x, (ptrDecl (t0, false) ptrs).1, ts)
+        (lprotoParams st td params).map fun ts => (x, (ptrDecl (t0, false) ptrs).1, ts)
       else none
     | some (_, true) => none
     | none =>
       if voidSpecs specs && ptrs.isEmpty && decide (params.filterMap paramIdent).Nodup then
-        (lprotoParams st params).map fun ts => (x, .void, ts)
+        (lprotoParams st td params).map fun ts => (x, .void, ts)
       else none
   | _ => none
 
@@ -318,9 +322,9 @@ def lfunOk (dm : DataModel) (σ : PEnv) (ret : CType) (params : List (String × 
 /-- The declaration of a function that is not a definition, of the
 fragment (`lprotoDecl`, §6.7.6.3): one declarator, without an
 initializer. -/
-def lprotoOf (st : String → Option (CompositeKind × String)) : Ast.Decl →
+def lprotoOf (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool)) : Ast.Decl →
     Option (String × CType × List CType)
-  | .decl specs [⟨d, none⟩] => lprotoDecl st specs d
+  | .decl specs [⟨d, none⟩] => lprotoDecl st td specs d
   | _ => none
 
 /-- An initializer of an object with static storage duration of the
@@ -361,9 +365,10 @@ identifier, its type, and whether it is `const`-qualified (§6.7.3).
 With a width, an integer constant (§6.7.2.1p4, `litSize`), a bit-field
 of an integer type that is not `const`-qualified, with an identifier
 or without (§6.7.2.1p12). -/
-def lfield (st : String → Option (CompositeKind × String)) : Ast.StructDecl → Option LMem
+def lfield (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool)) :
+    Ast.StructDecl → Option LMem
   | .field specs [.mk (.mk ptrs dd) none] =>
-    match lbase st specs with
+    match lbase st td specs with
     | some tc0 =>
       if ptrs.all (·.all (· == "const")) then
         let tc := ptrDecl tc0 ptrs
@@ -371,7 +376,7 @@ def lfield (st : String → Option (CompositeKind × String)) : Ast.StructDecl �
       else none
     | none => none
   | .field specs [.mk (.mk [] dd) (some we)] =>
-    match lbase st specs, litSize we with
+    match lbase st td specs, litSize we with
     | some (.int k, false), some w =>
       if 0 ≤ w then
         match dd with
@@ -488,7 +493,7 @@ declarations of the fragment (`lfield`), in which the tags in scope are
 members. -/
 def ltagSpec (st : String → Option (CompositeKind × String)) :
     List Ast.Spec → Option (Bool × Option String × List LMem)
-  | [.su u tag members] => (members.mapM (lfield (lscopeIn st tag))).map fun ms => (u, tag, ms)
+  | [.su u tag members] => (members.mapM (lfield (lscopeIn st tag) fun _ => none)).map fun ms => (u, tag, ms)
   | _ => none
 
 /-- The identifiers in scope `σ` after the definition at file scope of
@@ -576,7 +581,7 @@ def ltagDecl (dm : DataModel) (σ : PEnv) :
       match σ.defTagO dm (if u then .union else .struct) tag ms, ds with
       | some σ1, [] => if tag.isSome then some (σ1, none) else none
       | some σ1, _ =>
-        (ldecl dm σ1.ecs σ1.stags (.decl [.suRef u (tagOf tag)] ds)).map fun r => (σ1, some r)
+        (ldecl dm σ1.ecs σ1.stags (fun _ => none) (.decl [.suRef u (tagOf tag)] ds)).map fun r => (σ1, some r)
       | none, _ => none
     | none => none
   | _ => none
@@ -594,14 +599,14 @@ is then no definition. Its identifier, type, whether it is
 `const`-qualified, its initializer, and whether it is declared with
 `extern`. -/
 def lfileDecl (ec : String → Option Int) (st : String → Option (CompositeKind × String))
-    (dcl : Ast.Decl) :
+    (td : String → Option (CType × Bool)) (dcl : Ast.Decl) :
     Option (String × CType × Bool × Option Ast.Init × Bool) :=
-  match ldecl dm ec st dcl with
+  match ldecl dm ec st td dcl with
   | some (x, t, c, init) => some (x, t, c, init, false)
   | none =>
     match lextern dcl with
     | some d =>
-      match ldecl dm ec st d with
+      match ldecl dm ec st td d with
       | some (x, t, c, none) => some (x, t, c, none, true)
       | _ => none
     | none => none
@@ -745,7 +750,10 @@ declaration is one of:
   declaration of an object above;
 * a declaration of enumeration constants (`lenumDecl`, §6.7.2.2), none
   of whose identifiers is declared before it (§6.7p3), in scope for the
-  declarations after it (§6.2.1p4, p7).
+  declarations after it (§6.2.1p4, p7);
+* a typedef declaration (`ltdef`, §6.7.8), whose identifier is not
+  declared before it (§6.7p3), a typedef name for the declarations after
+  it (§6.2.1p4, p7, §6.7.8p3).
 No function or object the unit declares has a name of the
 implementation (`implName`).
 Each function `x` is the function `x` of `PDen.fn`, whose frame takes
@@ -759,7 +767,7 @@ def lunitA (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer)
     PEnv → List (LObj × Bool) → Ast.TransUnit → Option (List (String × LFun) × List LObj)
   | _, os, [] => (lfinish os).map fun os' => ([], os')
   | σ, os, .decl _ dcl :: rest =>
-    match lprotoOf σ.stags dcl with
+    match lprotoOf σ.stags (fun _ => none) dcl with
     | some (x, ret, tys) =>
       if (σ.ids x).isNone then
         (lunitA dm frame ptrs (σ.bind x (.fn x ret tys)) os rest).bind fun r =>
@@ -769,7 +777,7 @@ def lunitA (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer)
       else if ldeclared σ x ret tys then lunitA dm frame ptrs σ os rest
       else none
     | none =>
-      match lfileDecl dm σ.ecs σ.stags dcl with
+      match lfileDecl dm σ.ecs σ.stags σ.tds dcl with
       | some (x, t, c, init, ext) =>
         match lobjDecl dm ptrs σ os x t c init ext with
         | some (σ1, os1) => lunitA dm frame ptrs σ1 os1 rest
@@ -787,9 +795,14 @@ def lunitA (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer)
             if (lenumDeclIds dcl).all (fun y => (σ.ids y).isNone) then
               lunitA dm frame ptrs σ1 os rest
             else none
-          | none => none
+          | none =>
+            match ltdef dm σ dcl with
+            | some (x, t, c) =>
+              if (σ.ids x).isNone then lunitA dm frame ptrs (σ.bind x (.tdef t c)) os rest
+              else none
+            | none => none
   | σ, os, .fn _ specs d [] body :: rest =>
-    match lfunDecl dm σ.stags specs d with
+    match lfunDecl dm σ.stags (fun _ => none) specs d with
     | some (x, ret, params) =>
       let σ' := σ.bind x (.fn x ret (params.map (·.2)))
       if ((σ.ids x).isNone || ldeclared σ x ret (params.map (·.2))) && lfunOk dm σ' ret params body

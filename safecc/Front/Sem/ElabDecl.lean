@@ -732,6 +732,108 @@ theorem elabDecl_base {specs : List Ast.Spec} {ptrs : List (List String)} {dd : 
     obtain ⟨rfl, rfl⟩ := h <;>
     exact ⟨core, rfl, by simpa using hfr.1, hfr.2, by simp [bindIds, addBlock, hids]⟩
 
+/-- A storage-class specifier other than `_Thread_local` (§6.7.1), then
+declaration specifiers of the fragment (`lbaseP`): the type of those,
+with that storage-class specifier, and nothing else (§6.7.1p2, §6.7.2p2,
+§6.7.3, §6.7.8p3). -/
+theorem elabSpecs_stor {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {specs : List Ast.Spec}
+    {ptrs : List (List String)} {t0 : CType} {c0 : Bool} {n : Nat} {s s' : Elab.St}
+    {info : SpecInfo} {k : String} (hk : (k == "_Thread_local") = false)
+    (hb : lbaseP st td specs ptrs = some (t0, c0))
+    (hst : ∀ tg k c, st tg = some (k, c) →
+      s.tags.findSome? (·.lookup tg) = some { isEnum := false, kind := k, core := c })
+    (htd : TdOk td s.ids)
+    (h : elabSpecs n (.storage k :: specs) s = .ok (info, s')) :
+    s' = s ∧ info = { ty := { ty := t0, const := c0 }, storage := some k } := by
+  cases n with
+  | zero => rw [elabSpecs] at h; exact absurd h err_ok
+  | succ n =>
+  rw [elabSpecs] at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  rw [List.forIn_cons] at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  simp only [hk, Bool.false_eq_true, ↓reduceIte, Option.isSome_none, Bool.false_and, Bool.or_false,
+    pure, StateT.pure, Except.pure] at h
+  rcases lbaseP_cases hb with hb | ⟨-, hp, -, rfl⟩
+  · rcases lbase_cases hb with ⟨ks, k, hp, hk, rfl⟩ | ⟨u, tag, k, core, hsu, htg, hk, rfl⟩ |
+      ⟨y, c, c', -, -, hy, hty, rfl⟩
+    · rw [forIn_yield _ _ specStep] at h
+      · rw [specStep_fold specs _ _ _ hp] at h
+        obtain ⟨ht, hz⟩ := primKind_type hk
+        simp [ht, hz, pure, StateT.pure, Except.pure] at h
+        exact ⟨h.2.symm, h.1.symm⟩
+      · intro x hx b s
+        obtain ⟨k, rfl⟩ | rfl := primSpecs_mem hp hx <;> rfl
+    · have ht := hst _ _ _ htg
+      rw [suSpecs_loop (q := { ty := .composite k core }) (fun b => rfl) (fun b hb' => ?_) specs c0
+        hsu _ rfl] at h
+      · simp [pure, StateT.pure, Except.pure, PrimCount.total] at h
+        exact ⟨h.2.symm, h.1.symm⟩
+      · subst hk
+        simp [hb', lookupTag, ht, get, getThe, MonadStateOf.get, StateT.get, bind,
+          StateT.bind, Except.bind, pure, StateT.pure, Except.pure]
+    · obtain ⟨ht, hf, -⟩ := htd y _ _ hty
+      rw [tdSpecs_loop (q := { ty := t0, const := c' }) (fun b => rfl) (fun b hb' => ?_) specs c hy
+        _ rfl] at h
+      · have hl : (t0 == .float .longDouble) = false := by
+          cases t0 <;> simp_all
+        simp [pure, StateT.pure, Except.pure, PrimCount.total, hl] at h
+        exact ⟨h.2.symm, h.1.symm⟩
+      · simp [hb', lookupId, ht, get, getThe, MonadStateOf.get, StateT.get, bind, StateT.bind,
+          Except.bind, pure, StateT.pure, Except.pure]
+  · rw [forIn_yield _ _ specStep] at h
+    · rw [specStep_fold specs _ _ _ hp] at h
+      have ht : (({} : PrimCount).add "void").type = .ok .void := rfl
+      have hz : (({} : PrimCount).add "void").total ≠ 0 := by decide
+      simp [ht, hz, pure, StateT.pure, Except.pure] at h
+      exact ⟨h.2.symm, h.1.symm⟩
+    · intro x hx b s
+      obtain ⟨k, rfl⟩ | rfl := primSpecs_mem hp hx <;> rfl
+
+/-- A typedef declaration (§6.7.8) of one declarator without an
+initializer, whose other specifiers give the type `t0` (`hb`): the
+elaborator binds its identifier, in the innermost scope, to the type
+the declarator gives (§6.7.8p3), and does nothing else. -/
+theorem elabDecl_tdef {specs : List Ast.Spec} {ptrs : List (List String)} {dd : Ast.DirectDecl}
+    {x : String} {t : CType} {s s' : Elab.St} {out : List Stmt} {t0 : CType} {c0 : Bool}
+    (hb : ∀ n info s1, elabSpecs n (.storage "typedef" :: specs) s = .ok (info, s1) →
+      s1 = s ∧ info = { ty := { ty := t0, const := c0 }, storage := some "typedef" })
+    (hq : ptrs.all (·.all (· == "const")) = true)
+    (hsz : SizeOk sz s) (hdd : ldirect sz (ptrDecl (t0, c0) ptrs).1 dd = some (x, t))
+    (h : elabDecl (.decl (.storage "typedef" :: specs) [⟨.mk ptrs dd, none⟩]) s = .ok (out, s')) :
+    out = [] ∧
+      s' = { s with ids := bindIds s.ids x (.typedef ⟨t, (ptrDecl (t0, c0) ptrs).2, false⟩) } := by
+  unfold elabDecl elabDeclarators at h
+  simp only [bind, StateT.bind, Except.bind, atFileScope, get, getThe, MonadStateOf.get, StateT.get,
+    pure, StateT.pure, Except.pure] at h
+  simp only [List.isEmpty_cons, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
+  simp only [StateT.bind] at h
+  obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
+  obtain ⟨rfl, rfl⟩ := hb _ _ _ h1
+  simp only [Bool.or_self, Bool.false_eq_true, ↓reduceIte, bne_self_eq_false,
+    Bool.false_and, Bool.and_false, Bool.not_false, beq_iff_eq, List.forIn_cons, List.forIn_nil,
+    reduceCtorEq, Option.isSome_none] at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  obtain ⟨⟨out', s3⟩, h3, h⟩ := bind_ok.1 h
+  simp only [StateT.pure] at h
+  obtain ⟨rfl, rfl⟩ := h
+  obtain ⟨⟨st, s4⟩, h4, h⟩ := bind_ok.1 h3
+  obtain ⟨⟨di, s5⟩, h5, h4⟩ := bind_ok.1 h4
+  obtain ⟨rfl, rfl⟩ := elabDeclarator_ldirect hsz hq (by rw [ptrQ_fold _ _ _ hq]; exact hdd) h5
+  rw [ptrQ_fold _ _ _ hq] at h4
+  simp only [↓reduceIte, Option.isSome_none, Bool.false_eq_true] at h4
+  simp only [StateT.bind] at h4
+  obtain ⟨⟨u, s6⟩, h6, h4⟩ := bind_ok.1 h4
+  cases checkFree_ok h6
+  simp only [bindId, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure,
+    Except.pure, Except.ok.injEq, Prod.mk.injEq] at h4
+  obtain ⟨-, rfl⟩ := h4
+  simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+  obtain ⟨rfl, rfl⟩ := h
+  refine ⟨rfl, ?_⟩
+  cases s5.ids <;> rfl
+
 /-- The initialization of a structure or union object with an expression
 of its type: its value, converted as for assignment, is stored in the
 object (§6.7.9p13). -/
@@ -1007,38 +1109,56 @@ theorem suSpecs_mem' : ∀ (ss : List Ast.Spec) (r : Bool × String × Bool), su
     · rcases this with ⟨u, tag, -, hc⟩ | ⟨-, r', hr⟩
       · exact .inl (constSpecs_mem' ss hc y hy)
       · exact suSpecs_mem' ss r' hr y hy
+theorem tdSpecs_mem' : ∀ (ss : List Ast.Spec) (r : String × Bool), tdSpecs ss = some r →
+    ∀ y ∈ ss, y = .qual "const" ∨ ∃ x, y = .typedefName x
+  | [], _, h, _, _ => by simp [tdSpecs] at h
+  | z :: ss, r, h, y, hy => by
+    rcases tdSpecs_cons h with ⟨x, rfl, hc, -⟩ | ⟨r', rfl, hr, -⟩ <;>
+      rcases List.mem_cons.1 hy with rfl | hy
+    · exact .inr ⟨x, rfl⟩
+    · exact .inl (constSpecs_mem' ss hc y hy)
+    · exact .inl rfl
+    · exact tdSpecs_mem' ss r' hr y hy
+
 /-- The specifiers of a declaration of the fragment are type specifiers
 and `const`. -/
-theorem lbase_mem {st : String → Option (CompositeKind × String)} {specs : List Ast.Spec}
-    {ptrs : List (List String)} {r : CType × Bool} {x : Ast.Spec} (h : lbaseP st specs ptrs = some r)
+theorem lbase_mem {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {specs : List Ast.Spec}
+    {ptrs : List (List String)} {r : CType × Bool} {x : Ast.Spec} (h : lbaseP st td specs ptrs = some r)
     (hx : x ∈ specs) :
-    (∃ k, x = .prim k) ∨ x = .qual "const" ∨ ∃ u tag, x = .suRef u tag := by
+    (∃ k, x = .prim k) ∨ x = .qual "const" ∨ (∃ u tag, x = .suRef u tag) ∨
+      ∃ y, x = .typedefName y := by
   rcases r with ⟨t0, c0⟩
   rcases lbaseP_cases h with h | ⟨-, hp, -, -⟩
   rotate_left
   · rcases primSpecs_mem hp hx with h | h
     · exact .inl h
     · exact .inr (.inl h)
-  rcases lbase_cases h with ⟨ks, k, hp, -, -⟩ | ⟨u, tag, k, core, hs, -, -, -⟩
+  rcases lbase_cases h with ⟨ks, k, hp, -, -⟩ | ⟨u, tag, k, core, hs, -, -, -⟩ |
+    ⟨y, c, c', -, -, hy, -, -⟩
   · rcases primSpecs_mem hp hx with h | h
     · exact .inl h
     · exact .inr (.inl h)
   · rcases suSpecs_mem' specs _ hs x hx with h | h
     · exact .inr (.inl h)
-    · exact .inr (.inr h)
+    · exact .inr (.inr (.inl h))
+  · rcases tdSpecs_mem' specs _ hy x hx with h | h
+    · exact .inr (.inl h)
+    · exact .inr (.inr (.inr h))
 
-theorem ldecl_some {dm : DataModel} {ec : String → Option Int} {st : String → Option (CompositeKind × String)} {d : Ast.Decl}
+theorem ldecl_some {dm : DataModel} {ec : String → Option Int} {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {d : Ast.Decl}
     {x : String}
     {t : CType} {c : Bool} {i : Option Ast.Init}
-    (h : ldecl dm ec st d = some (x, t, c, i)) : ∃ specs ptrs dd t0 c0 i0,
-    d = .decl specs [⟨.mk ptrs dd, i0⟩] ∧ i = i0.map (unbraceAt t) ∧ lbaseP st specs ptrs = some (t0, c0) ∧
+    (h : ldecl dm ec st td d = some (x, t, c, i)) : ∃ specs ptrs dd t0 c0 i0,
+    d = .decl specs [⟨.mk ptrs dd, i0⟩] ∧ i = i0.map (unbraceAt t) ∧ lbaseP st td specs ptrs = some (t0, c0) ∧
       ptrs.all (·.all (· == "const")) = true ∧
       ldirect (lsize dm ec) (ptrDecl (t0, c0) ptrs).1 dd = some (x, t) ∧
       (ptrDecl (t0, c0) ptrs).2 = c := by
   unfold ldecl at h
   split at h
   · rename_i specs ptrs dd i'
-    rcases hp : lbaseP st specs ptrs with _ | ⟨t0, c0⟩ <;> simp only [hp] at h
+    rcases hp : lbaseP st td specs ptrs with _ | ⟨t0, c0⟩ <;> simp only [hp] at h
     · cases h
     split at h
     · rename_i hq
@@ -1058,7 +1178,7 @@ theorem elabDecl_obj {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env}
     {s s' : Elab.St} (hs : Sane dm) (ha : PAgrees dm σ s ctx env) {d : Ast.Decl} {x : String}
     {t : CType}
     {c : Bool}
-    {out : List Stmt} (hd : ldecl dm σ.ecs σ.stags d = some (x, t, c, none)) (hot : objTy σ.tags t = true)
+    {out : List Stmt} (hd : ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, none)) (hot : objTy σ.tags t = true)
     (hnb : lnoBits σ.tags fuel t = true) (hl : 2 ≤ s.ids.length) (h : elabDecl d s = .ok (out, s')) :
     ∃ core, out = [.uninit core t] ∧ core ∉ s.used ∧ s.isGlobalName core = false ∧
       s' = { s with
@@ -1073,10 +1193,14 @@ theorem elabDecl_obj {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env}
     rotate_left
     · exact elabDecl_base (fun _ _ _ h1 => elabSpecs_voidC hp h1) hq hl
         (sizeOk_lsize hs ha.ice.ofEcs) hdd (by rw [ha.tenv]; exact hot) (by rw [ha.tenv]; exact hnb) h
-    rcases lbase_cases hb with ⟨ks, k, hp, hk, rfl⟩ | ⟨u, tag, k, core, hsu, htg, hk, rfl⟩
+    rcases lbase_cases hb with ⟨ks, k, hp, hk, rfl⟩ | ⟨u, tag, k, core, hsu, htg, hk, rfl⟩ |
+      ⟨y, c1, c2, -, -, hy, hty, rfl⟩
     · exact elabDecl_prim hp hk hq hl (sizeOk_lsize hs ha.ice.ofEcs) hdd
         (fun e he => by subst he; simp [objTy] at hot) h
     · exact elabDecl_base (fun _ _ _ h1 => elabSpecs_su hsu (ha.stag _ _ _ htg) rfl hk h1) hq hl
+        (sizeOk_lsize hs ha.ice.ofEcs) hdd (by rw [ha.tenv]; exact hot) (by rw [ha.tenv]; exact hnb) h
+    · exact elabDecl_base (fun _ _ _ h1 => elabSpecs_td hy (ha.tdef _ _ _ hty).1
+        (ha.tdef _ _ _ hty).2.1 h1) hq hl
         (sizeOk_lsize hs ha.ice.ofEcs) hdd (by rw [ha.tenv]; exact hot) (by rw [ha.tenv]; exact hnb) h
 
 theorem unbraceAt_scalar {t : CType} {i : Ast.Init} (ht : scalarTy t = true) :
@@ -1088,7 +1212,7 @@ block. -/
 theorem elabDecl_init {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env}
     {s s' : Elab.St} (ha : PAgrees dm σ s ctx env) {d : Ast.Decl} {x : String} {t : CType}
     {c : Bool} {e : Ast.Expr}
-    {out : List Stmt} (hd : ldecl dm σ.ecs σ.stags d = some (x, t, c, some (.expr e)))
+    {out : List Stmt} (hd : ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, some (.expr e)))
     (hot : objTy σ.tags t = true)
     (ht : scalarTy t = true ∨ ∃ k tag, t = .composite k tag) (hl : 2 ≤ s.ids.length)
     (h : elabDecl d s = .ok (out, s')) :
@@ -1113,7 +1237,7 @@ theorem elabDecl_init {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env
         · exact .inl ⟨ht, by rw [← unbraceAt_scalar ht]; exact hi.symm⟩
         · refine .inr ⟨⟨k, tag, ht⟩, ?_⟩
           rw [ht] at hi; exact hi.symm
-      exact elabDecl_baseI (fun _ _ _ h1 => elabSpecs_lbaseP hb ha.stag h1) hq hl hx h
+      exact elabDecl_baseI (fun _ _ _ h1 => elabSpecs_lbaseP hb ha.stag ha.tdef h1) hq hl hx h
   · rcases ht with ht | ⟨_, _, ht⟩
     · simp [scalarTy] at ht
     · cases ht
@@ -1137,7 +1261,8 @@ variable {dm : DataModel} {σ : PEnv}
 theorem constFree_erase {n : Nat} {t : CType} : constFree σ.erase n t = constFree σ n t := by
   induction n generalizing t <;> cases t <;> simp [constFree, *]
 
-theorem castCl_erase : castCl σ.erase = castCl σ := rfl
+theorem castCl_erase : castCl σ.erase = castCl σ := by
+  unfold castCl; rw [PEnv.erase_tds]; rfl
 
 theorem nullConst_erase (e : Ast.Expr) : nullConst dm σ.erase e = nullConst dm σ e :=
   nullConst_congr dm σ (σ' := σ.erase) (fun x => by
@@ -1299,6 +1424,23 @@ theorem lenumerators_erase : ∀ (σ τ : PEnv) (items : List Ast.Enumerator) (n
       · rfl
     · rfl
 
+/-- A typedef declaration does not depend on where the objects in scope
+are. -/
+theorem ltdef_erase (σ τ : PEnv) (d : Ast.Decl) (h : τ.erase = σ.erase) :
+    ltdef dm τ d = ltdef dm σ d := by
+  have e1 : τ.ecs = σ.ecs := by rw [← PEnv.erase_ecs τ, h, PEnv.erase_ecs]
+  have e2 : τ.tds = σ.tds := by rw [← PEnv.erase_tds τ, h, PEnv.erase_tds]
+  have e3 : τ.stags = σ.stags := by rw [← PEnv.erase_stags τ, h, PEnv.erase_stags]
+  have e4 : τ.tags = σ.tags := by rw [← PEnv.erase_tags τ, h, PEnv.erase_tags]
+  unfold ltdef; rw [e1, e2, e3, e4]
+
+theorem ltdefDecl_erase (σ τ : PEnv) (d : Ast.Decl) (h : τ.erase = σ.erase) :
+    (ltdefDecl dm τ d).map PEnv.erase = (ltdefDecl dm σ d).map PEnv.erase := by
+  unfold ltdefDecl; rw [ltdef_erase σ τ d h]
+  rcases ltdef dm σ d with _ | ⟨x, t, c⟩
+  · rfl
+  · simp [PEnv.erase_bindD, h]
+
 theorem lenumDecl_erase (σ τ : PEnv) (d : Ast.Decl) (h : τ.erase = σ.erase) :
     (lenumDecl dm τ d).map PEnv.erase = (lenumDecl dm σ d).map PEnv.erase := by
   unfold lenumDecl
@@ -1370,7 +1512,7 @@ theorem lstmtOk_erase : ∀ (σ : PEnv) (st : Ast.Stmt), lstmtOk dm σ.erase st 
   | σ, .case e b => by simp [lstmtOk, lstmtOk_erase σ b]
   | σ, .switch c b => by simp [lstmtOk, swKind, qty_erase, lstmtOk_erase σ b]
   | σ, .forDecl d c st b => by
-    simp only [lstmtOk, PEnv.erase_stags, PEnv.erase_ecs]
+    simp only [lstmtOk, PEnv.erase_stags, PEnv.erase_ecs, PEnv.erase_tds]
     rw [PEnv.erase_enter]
     split
     · rename_i x t k h
@@ -1396,7 +1538,7 @@ theorem litemsOk_erase : ∀ (σ : PEnv) (items : List Ast.BlockItem),
   | σ, .stmt _ s :: rest => by
     simp [litemsOk, lstmtOk_erase σ s, tagsS_erase, litemsOk_erase (tagsS dm σ s) rest]
   | σ, .decl _ d :: rest => by
-    simp only [litemsOk, PEnv.erase_stags, PEnv.erase_ecs]
+    simp only [litemsOk, PEnv.erase_stags, PEnv.erase_ecs, PEnv.erase_tds]
     split
     · rename_i x t c h
       rw [ldeclOk_erase, PEnv.erase_tags, ← litemsOk_erase (σ.erase.bind x (.obj t c default)) rest,
@@ -1412,11 +1554,16 @@ theorem litemsOk_erase : ∀ (σ : PEnv) (items : List Ast.BlockItem),
       rw [ltagItem_erase]
       rcases ltagItem dm σ d with _ | ⟨σ1, _ | ⟨x, t, c, _ | e⟩⟩
       · have e := lenumDecl_erase (dm := dm) σ σ.erase d (PEnv.erase_erase σ)
+        have e' := ltdefDecl_erase (dm := dm) σ σ.erase d (PEnv.erase_erase σ)
         simp only [Option.map_none]
         rcases h1 : lenumDecl dm σ.erase d with _ | σ1' <;>
           rcases h2 : lenumDecl dm σ d with _ | σ1 <;> simp only [h1, h2, Option.map_none,
             Option.map_some, reduceCtorEq, Option.some.injEq] at e ⊢
-        rw [← litemsOk_erase σ1' rest, e, litemsOk_erase σ1 rest]
+        · rcases h3 : ltdefDecl dm σ.erase d with _ | σ2' <;>
+            rcases h4 : ltdefDecl dm σ d with _ | σ2 <;> simp only [h3, h4, Option.map_none,
+              Option.map_some, reduceCtorEq, Option.some.injEq] at e' ⊢
+          rw [← litemsOk_erase σ2' rest, e', litemsOk_erase σ2 rest]
+        · rw [← litemsOk_erase σ1' rest, e, litemsOk_erase σ1 rest]
       · exact litemsOk_erase σ1 rest
       · simp only [Option.map_some]
         rw [ldeclOk_erase, PEnv.erase_tags, ← litemsOk_erase (σ1.erase.bind x (.obj t c default)) rest,
@@ -1433,8 +1580,8 @@ end
 /-- A declaration of block items of the fragment that declares an
 object. -/
 theorem litemsOk_decl {l : Nat} {d : Ast.Decl} {rest : List Ast.BlockItem}
-    (h : litemsOk dm σ (.decl l d :: rest) = true) (hd0 : (ldecl dm σ.ecs σ.stags d).isSome = true) :
-    ∃ x t c i, ldecl dm σ.ecs σ.stags d = some (x, t, c, i) ∧ ldeclOk dm σ x (ldim dm σ.tags t i) = true ∧
+    (h : litemsOk dm σ (.decl l d :: rest) = true) (hd0 : (ldecl dm σ.ecs σ.stags σ.tds d).isSome = true) :
+    ∃ x t c i, ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, i) ∧ ldeclOk dm σ x (ldim dm σ.tags t i) = true ∧
       litemsOk dm (σ.bind x (.obj (ldim dm σ.tags t i) c default)) rest = true := by
   simp only [litemsOk] at h
   split at h
@@ -1454,17 +1601,17 @@ it is equivalent to is, where the declaration declares an object
 (§6.8.5p3, §6.8.5.3p1). -/
 theorem lstmtOk_forDecl {d : Ast.Decl} {c st : Option Ast.Expr} {b : Ast.Stmt}
     (h : lstmtOk dm σ (.forDecl d c st b) = true) :
-    (ldecl dm σ.ecs σ.stags d).isSome = true ∧ litemsOk dm σ.enter (forBlock d c st b) = true := by
+    (ldecl dm σ.ecs σ.stags σ.tds d).isSome = true ∧ litemsOk dm σ.enter (forBlock d c st b) = true := by
   simp only [lstmtOk] at h
   simp only [forBlock, litemsOk]
   split at h
   · rename_i hd
     refine ⟨by simp [hd], ?_⟩
-    rw [show σ.enter.stags = σ.stags from rfl, PEnv.enter_ecs, hd]
+    rw [show σ.enter.stags = σ.stags from rfl, PEnv.enter_ecs, PEnv.enter_tds, hd]
     simpa [litemsOk, lstmtOk] using h
   · rename_i hd
     refine ⟨by simp [hd], ?_⟩
-    rw [show σ.enter.stags = σ.stags from rfl, PEnv.enter_ecs, hd]
+    rw [show σ.enter.stags = σ.stags from rfl, PEnv.enter_ecs, PEnv.enter_tds, hd]
     simpa [litemsOk, lstmtOk] using h
   · cases h
 

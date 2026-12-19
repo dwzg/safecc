@@ -2715,7 +2715,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           exact ⟨PKeeps.refl _, rfl, rfl, rfl, rfl, (QR.const hc hin).mono fun m _ u m' fp hu => by
             simp [qrun, hσ, pure, Except.pure] at hu ⊢; exact ⟨hu.1, hu.2.1⟩⟩
         · cases ht
-      | fn _ _ _ => simp [hσ] at ht
+      | fn _ _ _ | tdef _ _ => simp [hσ] at ht
   | .unary op e, n + 1, s, c, v, s', ha, ht, he => by
     refine Or.inl ?_
     simp only [qty] at ht
@@ -3221,17 +3221,17 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
     simp only [qty, castCl] at ht
     cases hpe : qty dm σ e with
     | none =>
-      rcases htn : ltyName σ.stags tn with _ | t
+      rcases htn : ltyName σ.stags σ.tds tn with _ | t
       · simp [hpe, htn] at ht
       · cases t <;> simp [hpe, htn] at ht
     | some ce =>
-    rcases htn : ltyName σ.stags tn with _ | t
+    rcases htn : ltyName σ.stags σ.tds tn with _ | t
     · simp [hpe, htn] at ht
     simp only [hpe, htn] at ht
     rw [elabExpr] at he
     el_simp at he
     rcases h0 : elabTypeName n tn s with _ | ⟨qt, s0⟩ <;> simp only [h0, reduceCtorEq] at he
-    obtain ⟨e0, hqt⟩ := elabTypeName_ltyName ha.stag htn h0
+    obtain ⟨e0, hqt⟩ := elabTypeName_ltyName ha.stag ha.tdef htn h0
     rw [e0] at he
     rcases h1 : elabExpr n e s with _ | ⟨v0, s1⟩ <;> simp only [h1, reduceCtorEq] at he
     rcases h2 : rval v0 s1 with _ | ⟨v1, s2⟩ <;> simp only [h2, reduceCtorEq] at he
