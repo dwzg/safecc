@@ -157,6 +157,9 @@ theorem lfield_plain {st : String → Option (CompositeKind × String)}
       · split at h <;> cases h
       · cases h
     · cases h
+  · split at h
+    · split at h <;> cases h
+    · cases h
   · cases h
 
 theorem lfield_bits {st : String → Option (CompositeKind × String)}
@@ -189,6 +192,39 @@ theorem lfield_bits {st : String → Option (CompositeKind × String)}
         · cases h
       · cases h
     · cases h
+  · split at h
+    · split at h <;> cases h
+    · cases h
+  · cases h
+
+theorem lfield_anon {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {d : Ast.StructDecl} {t : CType}
+    (h : lfield st td d = some (.anon t)) :
+    ∃ u k c, d = .field [.suRef u anonTag] [] ∧
+      lbase st td [.suRef u anonTag] = some (.composite k c, false) ∧ t = .composite k c := by
+  unfold lfield at h
+  split at h
+  · rename_i specs ptrs dd
+    rcases hp : lbase st td specs with _ | ⟨t0, c0⟩ <;> simp only [hp] at h
+    · cases h
+    split at h
+    · obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.1 h; cases h
+    · cases h
+  · split at h
+    · split at h
+      · split at h <;> cases h
+      · cases h
+    · cases h
+  · rename_i u y
+    split at h
+    · rename_i hy
+      subst hy
+      split at h
+      · rename_i k c hb
+        cases h
+        exact ⟨u, k, c, rfl, hb, rfl⟩
+      · cases h
+    · cases h
   · cases h
 
 /-- A layout from the members `l1 ++ l2` is that from `l1`, then from
@@ -205,6 +241,9 @@ theorem lpack_append (dm : DataModel) (E : TypeEnv) (u : Bool) :
     split
     · rfl
     · split <;> simp [lpack_append dm E u l1 l2]
+  | .anon t :: l1, l2, p => by
+    simp only [List.cons_append, lpack]
+    split <;> simp [lpack_append dm E u l1 l2]
 
 theorem lpack_snoc {dm : DataModel} {E : TypeEnv} {u : Bool} {pre rest : List LMem} {m : LMem}
     {q r : LPack} (h0 : lpack dm E u {} pre = some q)
@@ -1166,18 +1205,13 @@ theorem TyAg.define (hs : PSane dm) {σ σ1 : PEnv} {s s' : Elab.St} {k : Compos
   have htag : ci.decl.tag = c := by rw [hci]
   have hcomplete : ∀ ci' ∈ σ.tags, ∀ m ∈ ci'.decl.members, (sizeAlign dm σ.tags m.ty).isSome = true := by
     have := h.complete; rwa [← hdm]
-  refine ⟨ht, fun c' hc => ?_, fun c' hc m hm' => ?_, hbf.trans h.bits,
+  refine ⟨ht, fun c' hc => ?_, hbf.trans h.bits,
     fun k' tg f hf' b hb m hm' => ?_, fun k' tg hb => ?_, hf.trans h.flex, fun k' tg f => ?_,
     fun tg c' hc => ?_, by rw [hn, h.cnt], ?_, fun d hd2 => ?_, fun c' hc m hm' => ?_,
     fun k' tg f hq' => ?_⟩
   · rcases List.mem_cons.1 hc with rfl | hc
     · exact hpos'
     · exact h.pos c' hc
-  · rcases List.mem_cons.1 hc with rfl | hc
-    · rw [hcm] at hm'
-      obtain ⟨m', hm2, rfl⟩ := List.mem_map.1 hm'
-      simp [isAnonMember, (hms m' hm2).2.2]
-    · exact h.noAnon c' hc m hm'
   · simp only [TypeEnv.find?, List.find?_cons] at hf'
     split at hf'
     · rename_i hkt

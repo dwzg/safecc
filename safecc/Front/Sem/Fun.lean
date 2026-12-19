@@ -356,24 +356,37 @@ def lstaticOk (t : CType) : Ast.Init → Bool
   | .list .. => true
 
 /-- A member declaration of the fragment (§6.7.2.1p1, p9): an ordinary
-member `x` of type `t`, `const`-qualified or not (§6.7.3); or a
+member `x` of type `t`, `const`-qualified or not (§6.7.3); a
 bit-field of the declared type `k` and the width `w`, with a name or
-without (§6.7.2.1p4, p12). -/
+without (§6.7.2.1p4, p12); or an anonymous structure or union of the
+type `t` (§6.7.2.1p13), whose members are members of the type that
+contains it. -/
 inductive LMem where
   | plain (x : String) (t : CType) (c : Bool)
   | bits (x : Option String) (k : IntKind) (w : Nat)
+  | anon (t : CType)
 
 /-- The name a member declaration declares, if any. -/
 def LMem.name? : LMem → Option String
   | .plain x .. => some x
   | .bits x .. => x
+  | .anon _ => none
+
+/-- The names of the members a member declaration gives the type
+(§6.7.2.1p13), with the identifiers in scope `σ`: its name, if any, or
+those of the members of an anonymous structure or union
+(`PEnv.srcNames`). -/
+def LMem.names (σ : PEnv) : LMem → List String
+  | .plain x .. => [x]
+  | .bits x .. => x.toList
+  | .anon t => σ.srcNames Elab.fuel t
 
 /-- The ordinary members of the member declarations `ms`: name, type and
 whether `const`-qualified. -/
 def plainsOf (ms : List LMem) : List (String × CType × Bool) :=
   ms.filterMap fun
     | .plain x t c => some (x, t, c)
-    | .bits .. => none
+    | _ => none
 
 /-- A member declaration of the fragment at file scope (§6.7.2.1p1),
 with the tags in scope `st` (`lmember`, and bit-fields): declaration specifiers that name a type (`lbase`) and one
@@ -383,7 +396,11 @@ pointer declarators whose qualifiers are `const` and array declarators
 identifier, its type, and whether it is `const`-qualified (§6.7.3).
 With a width, an integer constant (§6.7.2.1p4, `litSize`), a bit-field
 of an integer type that is not `const`-qualified, with an identifier
-or without (§6.7.2.1p12). -/
+or without (§6.7.2.1p12). Without a declarator, an anonymous structure
+or union (§6.7.2.1p13): `lfields` reads the definition of a structure or
+union type without a tag (`ldefine`) and then the member declaration as
+with the type the name `tagOf none` names, which no tag of the source
+is (§6.4.2.1p1). -/
 def lfield (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool)) :
     Ast.StructDecl → Option LMem
   | .field specs [.mk (.mk ptrs dd) none] =>
@@ -404,6 +421,12 @@ def lfield (st : String → Option (CompositeKind × String)) (td : String → O
         | _ => none
       else none
     | _, _ => none
+  | .field [.suRef u y] [] =>
+    if y = Elab.anonTag then
+      match lbase st td [.suRef u y] with
+      | some (.composite k c, false) => some (.anon (.composite k c))
+      | _ => none
+    else none
   | _ => none
 
 /-- How far the layout of a structure or union has come
@@ -456,7 +479,10 @@ aligned as that type (a unit of the size of the type, at an offset
 that is a multiple of it): a bit-field that would cross the end of a
 unit starts the next one; a bit-field of width 0 ends the unit
 (§6.7.2.1p12). The structure is aligned as the declared types of its
-named bit-fields (`align`). A union of the fragment has no bit-fields. -/
+named bit-fields (`align`). A union of the fragment has no bit-fields.
+An anonymous structure or union (§6.7.2.1p13) is laid out as an
+ordinary member, which the implementation names `.i`, after the number
+`i` of the members before it (`Elab.isAnonMember`). -/
 def lpack (dm : DataModel) (E : TypeEnv) (u : Bool) : LPack → List LMem → Option LPack
   | p, [] => some p
   | p, .plain x t _ :: ms =>
@@ -464,6 +490,14 @@ def lpack (dm : DataModel) (E : TypeEnv) (u : Bool) : LPack → List LMem → Op
     | some (sz, al) =>
       lpack dm E u { p.close with
         ms := p.close.ms ++ [{ name := x, ty := t }]
+        cur := (if u then 0 else alignUp p.close.cur al) + sz
+        start := none } ms
+    | none => none
+  | p, .anon t :: ms =>
+    match sizeAlign dm E t with
+    | some (sz, al) =>
+      lpack dm E u { p.close with
+        ms := p.close.ms ++ [{ name := s!".{p.ms.length}", ty := t }]
         cur := (if u then 0 else alignUp p.close.cur al) + sz
         start := none } ms
     | none => none
@@ -487,13 +521,18 @@ def lpack (dm : DataModel) (E : TypeEnv) (u : Bool) : LPack → List LMem → Op
 ordinary member of a complete object type of the fragment
 (§6.7.2.1p3); a bit-field of type `_Bool`, `int` or `unsigned int`
 (§6.7.2.1p5, `bfType`) whose width is at most that of its type, and
-positive if it has a name (§6.7.2.1p4). No name is one of the
+positive if it has a name (§6.7.2.1p4); an anonymous structure or
+union of a complete type (§6.7.2.1p13). No name is one of the
 implementation, which begin with `.` (`isRunMember`, `isAnonMember`). -/
 def lmemOk (dm : DataModel) (E : TypeEnv) : LMem → Bool
   | .plain x t _ => objTy E t && !Elab.isRunMember x && !x.startsWith "."
   | .bits x k w =>
     bfType k && decide (w ≤ (if k = .bool then 1 else dm.width k)) &&
-      x.all fun y => decide (0 < w) && !Elab.isRunMember y
+      x.all fun y => decide (0 < w) && !Elab.isRunMember y && !y.startsWith "."
+  | .anon t =>
+    match t with
+    | .composite .. => objTy E t
+    | _ => false
 
 /-- The names of the tags `σ` with the name `y` declaring the structure
 or union type of the kind `k` and the core tag `c` (§6.2.1p7, §6.7.2.3p6):
@@ -508,7 +547,9 @@ the structure or union type of the kind `k` and the core tag `c`, which
 the name `y` now names (its tag, or `tagOf none` for a type without a
 tag), with the members `ms` (§6.7.2.1, §6.7.2.3p6), or `none` if the
 definition is not of the fragment. The members are of the fragment
-(`lmemOk`) and have distinct names (§6.7.2.1p1, §6.2.3p1). The type is
+(`lmemOk`) and have distinct names (§6.7.2.1p1, §6.2.3p1), those of
+its anonymous structures and unions among them (§6.7.2.1p13,
+`LMem.names`). The type is
 complete (§6.7.2.1p8), with the layout the implementation defines
 (`lpack`; `TypeEnv.define`: the offsets of the members, the size and the
 alignment, §6.7.2.1p11, p15–p17, §6.2.5p25; the psABI's), which needs a
@@ -518,7 +559,7 @@ members of the core type that hold their runs (`bits`). A member declared
 implementation gives its own types (`implTag`). -/
 def PEnv.defCore (dm : DataModel) (σ : PEnv) (k : CompositeKind) (y c : String)
     (ms : List LMem) : Option PEnv :=
-  if !implTag c && ms.all (lmemOk dm σ.tags) && decide (ms.filterMap LMem.name?).Nodup then
+  if !implTag c && ms.all (lmemOk dm σ.tags) && decide (ms.flatMap (LMem.names σ)).Nodup then
     match lpack dm σ.tags (k == .union) {} ms with
     | some p =>
       (TypeEnv.define dm σ.tags { kind := k, tag := c, members := p.final, align := p.align }).map

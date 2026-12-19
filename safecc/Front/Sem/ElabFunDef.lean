@@ -1261,7 +1261,7 @@ theorem funSt_pagrees {ctx : Ctx Stmt} {σ0 : PEnv} {s0 : Elab.St} {x g : String
   have hb : ∀ y, ({ σ0.bind x (.fn g ret tys) with ret := ret, call := call' } : PEnv).ids y =
       if y = x then some (.fn g ret tys) else σ0.ids y := fun _ => rfl
   refine ⟨ha.dm, ha.guard, fun y t c' p' hy => ?_, fun y v hy => ?_, ha.tenv, ha.ctenv, ha.pos,
-    ha.noAnon, ha.bits, ha.bitsOk, ha.bitsIn, ha.noFlex, ha.quals, rfl, fun y t c' p' hy => ?_, List.cons_ne_nil _ _,
+    ha.bits, ha.bitsOk, ha.bitsIn, ha.noFlex, ha.quals, rfl, fun y t c' p' hy => ?_, List.cons_ne_nil _ _,
     fun tg k c' h' => ha.stag tg k c' h', ha.lay, fun y g' r ps hy => ?_, fun y g' r ps hy => ?_,
     ha.cnt, ha.comps, ha.impl, ha.complete, ha.qdef, fun y t c' hy => ?_⟩
   rotate_right

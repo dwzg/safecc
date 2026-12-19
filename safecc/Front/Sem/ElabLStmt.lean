@@ -2336,7 +2336,7 @@ theorem PAgrees.same {s s' : Elab.St} (h : PAgrees dm σ s ctx env) (hi : s'.ids
     PAgrees dm σ s' ctx env :=
   ⟨hd.trans h.dm, hg.trans h.guard, fun x t c p hx => by
     rw [hi]; exact h.obj x t c p hx, fun x v hx => by rw [hi]; exact h.enum x v hx,
-    ht.trans h.tenv, h.ctenv, h.pos, h.noAnon, hbf.trans h.bits, h.bitsOk, h.bitsIn,
+    ht.trans h.tenv, h.ctenv, h.pos, hbf.trans h.bits, h.bitsOk, h.bitsIn,
     fun k tag => by rw [hf]; exact h.noFlex k tag,
     fun k tag f => by rw [hq]; exact h.quals k tag f, hr.trans h.ret,
     fun x t c p hx => by
@@ -2350,13 +2350,13 @@ theorem PAgrees.same {s s' : Elab.St} (h : PAgrees dm σ s ctx env) (hi : s'.ids
 theorem TyAg.of {s s' : Elab.St} (h : TyAg σ s) (h1 : s'.tenv = s.tenv) (h2 : s'.flex = s.flex)
     (h3 : s'.memberQuals = s.memberQuals) (h4 : s'.dm = s.dm) (h5 : s'.tagCount = s.tagCount)
     (h6 : s'.composites = s.composites) (h7 : s'.bitFields = s.bitFields) : TyAg σ s' :=
-  ⟨h1.trans h.tenv, h.pos, h.noAnon, h7.trans h.bits, h.bitsOk, h.bitsIn, h2.trans h.flex, fun k tag f => by rw [h3]; exact h.quals k tag f,
+  ⟨h1.trans h.tenv, h.pos, h7.trans h.bits, h.bitsOk, h.bitsIn, h2.trans h.flex, fun k tag f => by rw [h3]; exact h.quals k tag f,
     by rw [h4]; exact h.lay, h5.trans h.cnt, by rw [h4, h6]; exact h.comps, by rw [h6]; exact h.impl,
     by rw [h4]; exact h.complete, h.qdef⟩
 
 theorem TyAg.peq {τ : PEnv} {s : Elab.St} (h : TyAg σ s) (h1 : τ.tags = σ.tags) (h2 : τ.cq = σ.cq)
     (h3 : τ.ntag = σ.ntag) (h4 : τ.bits = σ.bits) : TyAg τ s :=
-  ⟨h.tenv.trans h1.symm, h1 ▸ h.pos, h1 ▸ h.noAnon, h.bits.trans h4.symm,
+  ⟨h.tenv.trans h1.symm, h1 ▸ h.pos, h.bits.trans h4.symm,
     by rw [h1, h4]; exact h.bitsOk, by rw [h1, h4]; exact h.bitsIn, h.flex, fun k tag f => by
     rw [h2]; exact h.quals k tag f, h1 ▸ h.lay, h.cnt.trans h3.symm, h1 ▸ h.comps, h.impl,
     h1 ▸ h.complete, fun k tg f hq => by rw [h1]; rw [h2] at hq; exact h.qdef k tg f hq⟩
@@ -2553,7 +2553,7 @@ theorem PAgrees.bindObj {s : Elab.St} {env' : C.Env} (h : PAgrees dm σ s ctx en
                blocks := B' } ctx env' := by
   have hb : (σ.bind x (.obj t c p)).ids = fun y => if y = x then some (.obj t c p) else σ.ids y := rfl
   refine ⟨h.dm, h.guard, fun y t' c' p' hy => ?_, fun y v hy => ?_, h.tenv, h.ctenv, h.pos,
-    h.noAnon, h.bits, h.bitsOk, h.bitsIn, h.noFlex, h.quals, h.ret, fun y t' c' p' hy => ?_, ?_, h.stag, h.lay,
+    h.bits, h.bitsOk, h.bitsIn, h.noFlex, h.quals, h.ret, fun y t' c' p' hy => ?_, ?_, h.stag, h.lay,
     fun y g r ps hy => ?_, fun y g r ps hy => ?_, h.cnt, h.comps, h.impl, h.complete, h.qdef,
     h.tdef.bind h.scope x _ _ (fun _ _ e => by cases e)⟩
   · simp only [findSome_bindIds h.scope]
@@ -2609,7 +2609,7 @@ theorem PAgrees.rebind {s : Elab.St} (h : PAgrees dm σ s ctx env) {x : String} 
     · subst_vars; exact hx.symm
     · rfl
   refine ⟨h.dm, h.guard, fun y t c p hy => ?_, fun y v hy => ?_, h.tenv, h.ctenv, h.pos,
-    h.noAnon, h.bits, h.bitsOk, h.bitsIn, h.noFlex, h.quals, h.ret, fun y t c p hy => ?_, ?_, h.stag, h.lay,
+    h.bits, h.bitsOk, h.bitsIn, h.noFlex, h.quals, h.ret, fun y t c p hy => ?_, ?_, h.stag, h.lay,
     fun y g r ps hy => ?_, fun y g r ps hy => ?_, h.cnt, h.comps, h.impl, h.complete, h.qdef,
     fun y t c hy => by rw [key]; exact h.tdef y t c hy⟩
   · show ∃ core q st, (bindIds s.ids x b).findSome? (·.lookup y) = _ ∧ _
@@ -2631,7 +2631,7 @@ theorem PAgrees.bindEnum {s : Elab.St} (h : PAgrees dm σ s ctx env) (x : String
     PAgrees dm (σ.bind x (.enumC v)) { s with ids := bindIds s.ids x (.enumConst v) } ctx env := by
   have hb : (σ.bind x (.enumC v)).ids = fun y => if y = x then some (.enumC v) else σ.ids y := rfl
   refine ⟨h.dm, h.guard, fun y t c p hy => ?_, fun y w hy => ?_, h.tenv, h.ctenv, h.pos,
-    h.noAnon, h.bits, h.bitsOk, h.bitsIn, h.noFlex, h.quals, h.ret, fun y t c p hy => ?_, ?_, h.stag,
+    h.bits, h.bitsOk, h.bitsIn, h.noFlex, h.quals, h.ret, fun y t c p hy => ?_, ?_, h.stag,
     h.lay, fun y g r ps hy => ?_, fun y g r ps hy => ?_, h.cnt, h.comps, h.impl, h.complete, h.qdef,
     h.tdef.bind h.scope x _ _ (fun _ _ e => by cases e)⟩
   · simp only [findSome_bindIds h.scope]
@@ -2676,7 +2676,7 @@ theorem PAgrees.bindTdef {s : Elab.St} (h : PAgrees dm σ s ctx env) (x : String
       { s with ids := bindIds s.ids x (.typedef { ty := t, const := c }) } ctx env := by
   have hb : (σ.bind x (.tdef t c)).ids = fun y => if y = x then some (.tdef t c) else σ.ids y := rfl
   refine ⟨h.dm, h.guard, fun y t c p hy => ?_, fun y w hy => ?_, h.tenv, h.ctenv, h.pos,
-    h.noAnon, h.bits, h.bitsOk, h.bitsIn, h.noFlex, h.quals, h.ret, fun y t c p hy => ?_, ?_, h.stag,
+    h.bits, h.bitsOk, h.bitsIn, h.noFlex, h.quals, h.ret, fun y t c p hy => ?_, ?_, h.stag,
     h.lay, fun y g r ps hy => ?_, fun y g r ps hy => ?_, h.cnt, h.comps, h.impl, h.complete, h.qdef,
     h.tdef.bind h.scope x _ _ (fun t' c' e => by cases e; exact ⟨rfl, hf, hfn⟩)⟩
   · simp only [findSome_bindIds h.scope]
@@ -2726,7 +2726,7 @@ theorem PAgrees.rebindObj {s : Elab.St} {x : String} {t T : CType} {c : Bool} {c
   have hb0 : (σ.bind x (.obj t c p)).ids = fun y => if y = x then some (.obj t c p) else σ.ids y :=
     rfl
   refine ⟨h.dm, h.guard, fun y t' c' p' hy => ?_, fun y v hy => ?_, h.tenv, h.ctenv, h.pos,
-    h.noAnon, h.bits, h.bitsOk, h.bitsIn, h.noFlex, h.quals, h.ret, fun y t' c' p' hy => ?_, ?_, h.stag, h.lay,
+    h.bits, h.bitsOk, h.bitsIn, h.noFlex, h.quals, h.ret, fun y t' c' p' hy => ?_, ?_, h.stag, h.lay,
     fun y g r ps hy => ?_, fun y g r ps hy => ?_, h.cnt, h.comps, h.impl, h.complete, h.qdef,
     fun y t' c' hy => by
       have e : (σ.bind x (.obj T c p)).tds = (σ.bind x (.obj t c p)).tds := by
@@ -2775,7 +2775,7 @@ object in scope has. -/
 theorem PAgrees.fresh {s : Elab.St} (h : PAgrees dm σ s ctx env) {D : List (Ident × CType)}
     (hD : ∀ c ∈ D.map (·.1), c ∉ s.used ∧ s.isGlobalName c = false) (ps : List Pointer) :
     PAgrees dm σ s ctx (benv D ps env) := by
-  refine ⟨h.dm, h.guard, fun y t c p hy => ?_, h.enum, h.tenv, h.ctenv, h.pos, h.noAnon, h.bits, h.bitsOk, h.bitsIn,
+  refine ⟨h.dm, h.guard, fun y t c p hy => ?_, h.enum, h.tenv, h.ctenv, h.pos, h.bits, h.bitsOk, h.bitsIn,
     h.noFlex, h.quals, h.ret, h.taken, h.scope, h.stag, h.lay, h.fn, h.fnps, h.cnt, h.comps, h.impl,
     h.complete, h.qdef, h.tdef⟩
   obtain ⟨core, q, st, h1, h2, h3, h4, h5⟩ := h.obj y t c p hy
@@ -2791,7 +2791,7 @@ theorem PAgrees.fresh {s : Elab.St} (h : PAgrees dm σ s ctx env) {D : List (Ide
     · rw [hg] at h2'; cases h2'
 
 theorem PAgrees.enter {s : Elab.St} (h : PAgrees dm σ s ctx env) : PAgrees dm σ.enter s ctx env :=
-  ⟨h.dm, h.guard, h.obj, h.enum, h.tenv, h.ctenv, h.pos, h.noAnon, h.bits, h.bitsOk, h.bitsIn, h.noFlex, h.quals, h.ret, h.taken,
+  ⟨h.dm, h.guard, h.obj, h.enum, h.tenv, h.ctenv, h.pos, h.bits, h.bitsOk, h.bitsIn, h.noFlex, h.quals, h.ret, h.taken,
     h.scope, h.stag, h.lay, h.fn, h.fnps, h.cnt, h.comps, h.impl, h.complete, h.qdef, h.tdef⟩
 
 /-- The tags declared in the innermost scope of the elaborator are those
@@ -3751,7 +3751,7 @@ theorem PAgrees.retype {σ' : PEnv} {s s' : Elab.St} (h : PAgrees dm σ s ctx en
   ⟨hd.trans h.dm, hg.trans h.guard, fun x t c p hx => by
     rw [hsi]; rw [hi] at hx; exact h.obj x t c p hx, fun x v hx => by
     rw [hsi]; rw [hi] at hx; exact h.enum x v hx,
-    hty.tenv, hct, hty.pos, hty.noAnon, hty.bits, hty.bitsOk, hty.bitsIn,
+    hty.tenv, hct, hty.pos, hty.bits, hty.bitsOk, hty.bitsIn,
     fun k tag => by rw [hty.flex]; rfl, hty.quals, by rw [hrt, hr]; exact h.ret,
     fun x t c p hx => by
       rw [hi] at hx
@@ -3805,7 +3805,7 @@ theorem freshState {σ : PEnv} {s : Elab.St} {k : CompositeKind} {x : String} (h
   have hty : TyAg (σ.freshTag k x) s2 := by
     rw [hfw]
     have t0 := ha.tyAg
-    exact ⟨t0.tenv, t0.pos, t0.noAnon, t0.bits, t0.bitsOk, t0.bitsIn, t0.flex, t0.quals, t0.lay, by simp [s2, t0.cnt], t0.comps,
+    exact ⟨t0.tenv, t0.pos, t0.bits, t0.bitsOk, t0.bitsIn, t0.flex, t0.quals, t0.lay, by simp [s2, t0.cnt], t0.comps,
       t0.impl, t0.complete, t0.qdef⟩
   refine ⟨ha.retype (by rw [hfw]) (by rw [hfw]) (by rw [hfw]) (by rw [hfw]; exact TExt.refl _)
     (by rw [hfw]; exact ha.ctenv) rfl rfl rfl rfl rfl (fun _ => rfl) (fun tg k' c' h' => ?_) hty,
@@ -3882,7 +3882,7 @@ theorem enumTagState {σ : PEnv} {s : Elab.St} {o : Option String} (ha : PAgrees
     fun env' h => by
       rw [hS]
       have t0 := h.tyAg
-      exact ⟨t0.tenv, t0.pos, t0.noAnon, t0.bits, t0.bitsOk, t0.bitsIn, t0.flex, t0.quals, t0.lay,
+      exact ⟨t0.tenv, t0.pos, t0.bits, t0.bitsOk, t0.bitsIn, t0.flex, t0.quals, t0.lay,
         t0.cnt, t0.comps, t0.impl, t0.complete, t0.qdef⟩
   refine ⟨fun env' h => h.retype rfl rfl rfl (TExt.refl _) h.ctenv (by rw [hS]) (by rw [hS])
     (by rw [hS]) (by rw [hS]) (by rw [hS]) (fun _ => by rw [hS]; rfl) (fun tg k c h' => ?_) (hty env' h),

@@ -1070,7 +1070,7 @@ theorem UScope.pagrees {σ : PEnv} {s : Elab.St} {ctx : Ctx Stmt}
     (ht : TExt σ.tags ctx.tenv) (hcs : CallsAt dm FS ctx call') (hg : GlobalsAt ptrs OS ctx) :
     PAgrees dm { σ with ret := s.ret, call := call' } s ctx [] := by
   refine ⟨h.edm, h.guard, fun y t c p hy => ?_, fun y v hy => ?_,
-    h.ft.tenv, ht, h.ft.pos, h.ft.noAnon, h.ft.bits, h.ft.bitsOk, h.ft.bitsIn,
+    h.ft.tenv, ht, h.ft.pos, h.ft.bits, h.ft.bitsOk, h.ft.bitsIn,
     fun k tag => by rw [h.ft.flex]; rfl, h.ft.quals, rfl,
     fun y t c p hy => ?_, h.scope, h.ft.tagsOk, fun tag ci h' => ?_,
     fun y g r ps hy => ?_, h.fnps, h.ft.cnt, by rw [h.edm]; exact h.ft.comps, h.ft.impl,
@@ -3010,7 +3010,7 @@ theorem UInv.enumTag {σ : PEnv} {s : Elab.St} {o : Option String}
   rw [hσ, hS]
   have ft := h.ft
   have ft' : FileTags dm { σ with here := x :: σ.here } { s with tags := [(x, enumInfo x) :: f0] } :=
-    ⟨ft.tenv, ft.flex, ft.pos, ft.noAnon, ft.bits, ft.bitsOk, ft.bitsIn, ft.quals,
+    ⟨ft.tenv, ft.flex, ft.pos, ft.bits, ft.bitsOk, ft.bitsIn, ft.quals,
       ⟨_, rfl, fun y => by
         by_cases e : y = x
         · subst e; exact .inr ⟨hst, by simp⟩

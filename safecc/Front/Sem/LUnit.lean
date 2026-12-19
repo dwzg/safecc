@@ -30,6 +30,22 @@ theorem bind_ids_self {σ : PEnv} {x : String} {d : PDen} : (σ.bind x d).ids x 
 
 /-! ## Definitions of structure and union types -/
 
+theorem names_sublist (σ : PEnv) : ∀ ms : List LMem,
+    (ms.filterMap LMem.name?).Sublist (ms.flatMap (LMem.names σ))
+  | [] => List.Sublist.slnil
+  | .plain x t c :: ms => by
+    simpa [LMem.name?, LMem.names] using names_sublist σ ms
+  | .bits x k w :: ms => by
+    cases x with
+    | none =>
+      simp only [List.filterMap_cons, LMem.name?, LMem.names, List.flatMap_cons, Option.toList,
+        List.nil_append]
+      exact names_sublist σ ms
+    | some y => simpa [LMem.name?, LMem.names] using names_sublist σ ms
+  | .anon t :: ms => by
+    simp only [List.filterMap_cons, LMem.name?, List.flatMap_cons]
+    exact (names_sublist σ ms).trans (List.sublist_append_right _ _)
+
 theorem defCore_some {σ σ1 : PEnv} {k : CompositeKind} {y c : String}
     {ms : List LMem} (h : σ.defCore dm k y c ms = some σ1) :
     implTag c = false ∧
@@ -51,7 +67,7 @@ theorem defCore_some {σ σ1 : PEnv} {k : CompositeKind} {y c : String}
     split at h
     · rename_i p hp
       obtain ⟨E, hE, rfl⟩ := Option.map_eq_some_iff.1 h
-      exact ⟨hc.1.1, hc.1.2, hc.2, p, E, hp, hE, rfl⟩
+      exact ⟨hc.1.1, hc.1.2, (names_sublist σ ms).nodup hc.2, p, E, hp, hE, rfl⟩
     · cases h
   · cases h
 

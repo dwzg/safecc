@@ -1018,9 +1018,6 @@ structure PAgrees (dm : DataModel) (σ : PEnv) (s : Elab.St) (ctx : Ctx Stmt) (e
   tenv : s.tenv = σ.tags
   ctenv : TExt σ.tags ctx.tenv
   pos : ∀ ci ∈ σ.tags, 0 < ci.size
-  /-- No member is one the elaborator gives an anonymous structure or
-  union (§6.7.2.1p13). -/
-  noAnon : ∀ ci ∈ σ.tags, ∀ m ∈ ci.decl.members, isAnonMember m.name = false
   /-- The bit-fields of the structure types are the elaborator's. -/
   bits : s.bitFields = σ.bits
   /-- No bit-field has the name of a member of the core type. -/
@@ -1074,7 +1071,7 @@ theorem PAgrees.keep {s s' : Elab.St} (h : PAgrees dm σ s ctx env) (hk : PKeeps
     PAgrees dm σ s' ctx env :=
   ⟨hk.dm.trans h.dm, hk.guard.trans h.guard, fun x t c p hx => by
     rw [hk.ids]; exact h.obj x t c p hx, fun x v hx => by rw [hk.ids]; exact h.enum x v hx,
-    hk.tenv.trans h.tenv, h.ctenv, h.pos, h.noAnon,
+    hk.tenv.trans h.tenv, h.ctenv, h.pos, 
     (congrArg (·.2.2.2.2.2.2.2.2.2.2.2) hk.prog).trans h.bits, h.bitsOk, h.bitsIn,
     fun k tag => by rw [hk.flex]; exact h.noFlex k tag,
     fun k tag f => by rw [hk.memberQuals]; exact h.quals k tag f, hk.ret.trans h.ret,
@@ -1117,9 +1114,6 @@ surface semantics `σ`, as `PAgrees` says (§6.7.2.1, §6.7.2.3). -/
 structure TyAg (σ : PEnv) (s : Elab.St) : Prop where
   tenv : s.tenv = σ.tags
   pos : ∀ ci ∈ σ.tags, 0 < ci.size
-  /-- No member is one the elaborator gives an anonymous structure or
-  union (§6.7.2.1p13). -/
-  noAnon : ∀ ci ∈ σ.tags, ∀ m ∈ ci.decl.members, isAnonMember m.name = false
   /-- The bit-fields of the structure types are the elaborator's. -/
   bits : s.bitFields = σ.bits
   /-- No bit-field has the name of a member of the core type. -/
@@ -1163,7 +1157,7 @@ structure SKeeps (σ σ' : PEnv) (s s' : Elab.St) : Prop where
     (∀ k f, σ'.cq k y f = σ.cq k y f) ∧ (y ∈ s'.coreTags ↔ y ∈ s.coreTags)
 
 theorem PAgrees.tyAg {s : Elab.St} (h : PAgrees dm σ s ctx env) : TyAg σ s :=
-  ⟨h.tenv, h.pos, h.noAnon, h.bits, h.bitsOk, h.bitsIn, by
+  ⟨h.tenv, h.pos, h.bits, h.bitsOk, h.bitsIn, by
     have := h.noFlex
     cases hf : s.flex with
     | nil => rfl
@@ -1173,7 +1167,7 @@ theorem PAgrees.tyAg {s : Elab.St} (h : PAgrees dm σ s ctx env) : TyAg σ s :=
       simp [List.lookup] at this, h.quals, h.lay, h.cnt, h.comps, h.impl, h.complete, h.qdef⟩
 
 theorem TyAg.keep {s s' : Elab.St} (h : TyAg σ s) (hk : PKeeps s s') : TyAg σ s' :=
-  ⟨hk.tenv.trans h.tenv, h.pos, h.noAnon,
+  ⟨hk.tenv.trans h.tenv, h.pos, 
     (congrArg (·.2.2.2.2.2.2.2.2.2.2.2) hk.prog).trans h.bits, h.bitsOk, h.bitsIn,
     hk.flex.trans h.flex,
     fun k tag f => by rw [hk.memberQuals]; exact h.quals k tag f, by rw [hk.dm]; exact h.lay,
@@ -1219,7 +1213,7 @@ theorem PAgrees.adopt {σ' : PEnv} {s s' : Elab.St} (h : PAgrees dm σ s ctx env
   exact ⟨hk.dm.trans h.dm, hk.guard.trans h.guard, fun x t c p hx => by
     rw [hk.ids]; rw [hi] at hx; exact h.obj x t c p hx, fun x v hx => by
     rw [hk.ids]; rw [hi] at hx; exact h.enum x v hx,
-    hk.ty.tenv, hct, hk.ty.pos, hk.ty.noAnon, hk.ty.bits, hk.ty.bitsOk, hk.ty.bitsIn,
+    hk.ty.tenv, hct, hk.ty.pos, hk.ty.bits, hk.ty.bitsOk, hk.ty.bitsIn,
     fun k tag => by rw [hk.ty.flex]; rfl, hk.ty.quals, by rw [hk.ret, hr]; exact h.ret,
     fun x t c p hx => by
       rw [hi] at hx

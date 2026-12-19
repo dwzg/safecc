@@ -659,7 +659,7 @@ theorem PAgrees.push {s s' : Elab.St} (h : PAgrees dm σ s ctx env)
     fun _ => rfl
   ⟨hd.trans h.dm, hg.trans h.guard, fun x t c p hx => by
     rw [hi, key]; exact h.obj x t c p hx, fun x v hx => by rw [hi, key]; exact h.enum x v hx,
-    ht.trans h.tenv, h.ctenv, h.pos, h.noAnon, hbf.trans h.bits, h.bitsOk, h.bitsIn,
+    ht.trans h.tenv, h.ctenv, h.pos, hbf.trans h.bits, h.bitsOk, h.bitsIn,
     fun k tag => by rw [hf]; exact h.noFlex k tag,
     fun k tag f => by rw [hq]; exact h.quals k tag f, hr.trans h.ret,
     fun x t c p hx => by

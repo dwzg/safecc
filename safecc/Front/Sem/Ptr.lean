@@ -129,6 +129,19 @@ def PEnv.srcFields (σ : PEnv) (k : CompositeKind) (tag : String) :
       (((σ.bits.lookup (k, tag)).getD []).filter (·.run == x.1.name)).map fun b => (b.name, none)
     else [(x.1.name, some (x.2, x.1.ty))]
 
+/-- The names of the members of the structure or union type `t`, with at
+most `n` types nested, as `PEnv.srcFields` has them: those of its
+anonymous structures and unions among them (§6.7.2.1p13). -/
+def PEnv.srcNames (σ : PEnv) : Nat → CType → List String
+  | n + 1, .composite k tag =>
+    match σ.srcFields k tag with
+    | none => []
+    | some fs => fs.flatMap fun x =>
+      match x.2 with
+      | some (_, t) => if Elab.isAnonMember x.1 then σ.srcNames n t else [x.1]
+      | none => [x.1]
+  | _, _ => []
+
 /-- **The member `f` of the structure or union type of the kind `k` and
 the core tag `tag`** (§6.5.2.3p3), with at most `n` types nested: `some
 (some (o, t, c))` for an ordinary member of the type `t` at the offset
