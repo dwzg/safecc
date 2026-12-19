@@ -1373,9 +1373,15 @@ theorem scratchPtr_erase : (scratchPtr σ.erase).isSome = (scratchPtr σ).isSome
     | obj t c p => simp only [PEnv.erase, h, Option.map_some, PDen.erase]; split <;> split <;> simp_all
     | _ => simp [PEnv.erase, h, PDen.erase]
 
+theorem qbfA_erase (l : Ast.Expr) : qbfA dm σ.erase l = qbfA dm σ l := by
+  unfold qbfA
+  split
+  · simp only [bfTy_erase]; rfl
+  · rfl
+
 theorem qbfAsg_erase (l : Ast.Expr) (c : Option Cl) : qbfAsg dm σ.erase l c = qbfAsg dm σ l c := by
   unfold qbfAsg
-  rw [qbf_erase, scratchPtr_erase]
+  rw [qbf_erase, qbfA_erase, scratchPtr_erase]
 
 /-- The types of expressions do not depend on where objects are
 (§6.5.1p2). -/
