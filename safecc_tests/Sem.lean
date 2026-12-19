@@ -2914,7 +2914,6 @@ def ltysOf (src : String) : Option (List CType) :=
 -- at file scope, an identifier declared before is not declared again as a
 -- typedef name in the fragment
 #guard lunitOf "int T; typedef int T; int main(void) { return 0; }" == none
-#guard lunitOf "typedef int T; typedef int T; int main(void) { return 0; }" == none
 -- typedef names in parameters, return types and declarations of
 -- functions (§6.7.6.3); a parameter of an array type a typedef name
 -- names is adjusted to a pointer to its element type (§6.7.6.3p7)
@@ -2949,6 +2948,14 @@ def ltysOf (src : String) : Option (List CType) :=
 #guard coreRun "typedef struct { int a; } T; typedef struct { int a; } V;
   int main(void) { T s; V v; s.a = 2; v.a = 3; return s.a + v.a; }" == some 5
 #guard lunitOf "int T; typedef struct { int a; } T; int main(void) { return 0; }" == none
+-- at file scope, a typedef name may be declared again as the same type,
+-- and not as another (§6.7p3)
+#guard coreRun "typedef int T; typedef int T; int main(void) { T x = 3; return x; }" == some 3
+#guard coreRun "typedef struct S { int a; } T; typedef struct S T; int main(void) { T s; s.a = 2; return s.a; }"
+  == some 2
+#guard lunitOf "typedef int T; typedef long T; int main(void) { return 0; }" == none
+#guard lunitOf "typedef int T; typedef const int T; int main(void) { return 0; }" == none
+#guard lunitOf "typedef struct { int a; } T; typedef struct { int a; } T; int main(void) { return 0; }" == none
 -- not yet of the fragment: a type of unknown size
 #guard lunitOf "typedef int A[]; int main(void) { return 0; }" == none
 
