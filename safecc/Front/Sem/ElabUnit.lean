@@ -257,7 +257,7 @@ theorem elabFun_state (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarato
   have kty : TyAg (tagsS dm (σ0.bind x (.fn g (ptrDecl (t0, false) ptrs).1 (params.map (·.2))))
       (.compound body)) s1 :=
     (k.ty.of e13 e14 e15 e11 e20 e7 e21).peq rfl rfl rfl
-      (by simp only [PEnv.withTy, PEnv.enter, bindParams_bits]; rfl)
+      (by rw [tagsS_bits]; simp only [PEnv.withTy, PEnv.enter, bindParams_bits]; rw [tagsI_bits])
   refine ⟨fd, e0, by rw [e1, p3], by rw [e2, p4, p7], by rw [e3, e4, p2], by rw [e5, p5], by rw [e6, p1],
     by rw [e8, p6], by rw [e9, p7], by rw [e10, p8], by rw [e11, k.dm]; rfl,
     by rw [e12, k.guard]; rfl, ?_, ?_, by rw [e19, p9], kty, fun y hy => ?_⟩
@@ -2653,7 +2653,7 @@ theorem UInv.tagDef (hs : PSane dm) {pre : List (String × LFun)} {σ σ1 : PEnv
     {n : Nat} {u : Bool}
     {tag : Option String} {members : List Ast.StructDecl} {t : CType}
     (h : UInv dm ptrs FS pre OS opre σ s)
-    (hd : ldefine dm σ u tag members = some σ1)
+    (hd : ldefine dm false σ u tag members = some σ1)
     (he : elabStruct (n + 1) u tag members s = .ok (t, s')) :
     ∃ c, t = .composite (if u then .union else .struct) c ∧
       σ1.stags (tagOf tag) = some ((if u then .union else .struct), c) ∧
@@ -2691,7 +2691,7 @@ theorem UInv.tagObj (hs : PSane dm) {pre : List (String × LFun)} {σ σ1 σ2 : 
     {members : List Ast.StructDecl}
     {ds : List Ast.InitDeclarator} {x : String} {t : CType} {c : Bool} {init : Option Ast.Init}
     {out : List Stmt} {os2 : List (LObj × Bool)} (h : UInv dm ptrs FS pre OS opre σ s)
-    (hd : ldefine dm σ u tag members = some σ1)
+    (hd : ldefine dm false σ u tag members = some σ1)
     (hds : ds ≠ [])
     (hdl : ldecl dm σ1.ecs σ1.stags (fun _ => none) (.decl [.suRef u (tagOf tag)] ds) = some (x, t, c, init))
     (hlo : lobjDecl dm ptrs σ1 opre x t c init false = some (σ2, os2))

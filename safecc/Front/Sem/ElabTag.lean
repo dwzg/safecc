@@ -134,150 +134,6 @@ theorem FileTags.block {dm : DataModel} {σ σ' : PEnv} {s s' : Elab.St} (h : Fi
     obtain ⟨ci, hci⟩ := Option.isSome_iff_exists.1 (h.stagsIn y k c hy)
     rw [hx k c ci hci]; rfl
 
-theorem isRunMember_bf (n : Nat) : isRunMember s!".bf{n}" = true := by
-  simp [isRunMember]
-  show ['.', 'b', 'f'] <+: ['.', 'b', 'f'] ++ Nat.toDigits 10 n
-  exact List.prefix_append _ _
-
-/-- Two elements of a list whose images by `f` have no duplicates are
-the same where they have the same image. -/
-theorem nodup_filterMap_eq {α β : Type} (f : α → Option β) :
-    ∀ (l : List α), (l.filterMap f).Nodup → ∀ a ∈ l, ∀ b ∈ l, ∀ x, f a = some x → f b = some x → a = b
-  | [], _, a, ha, _, _, _, _, _ => by cases ha
-  | c :: l, hnd, a, ha, b, hb, x, hfa, hfb => by
-    have key : ∀ d ∈ l, f c = some x → f d = some x → False := by
-      intro d hd h1 h2
-      simp only [List.filterMap_cons, h1, List.nodup_cons, List.mem_filterMap] at hnd
-      exact hnd.1 ⟨d, hd, h2⟩
-    have hnd' : (l.filterMap f).Nodup := by
-      simp only [List.filterMap_cons] at hnd
-      split at hnd
-      · exact hnd
-      · exact (List.nodup_cons.1 hnd).2
-    rcases List.mem_cons.1 ha with rfl | ha' <;> rcases List.mem_cons.1 hb with rfl | hb'
-    · rfl
-    · exact (key b hb' hfa hfb).elim
-    · exact (key a ha' hfb hfa).elim
-    · exact nodup_filterMap_eq f l hnd' a ha' b hb' x hfa hfb
-
-theorem plainsOf_nodup : ∀ (ms : List LMem), (ms.filterMap LMem.name?).Nodup →
-    ((plainsOf ms).map (·.1)).Nodup
-  | [], _ => by simp [plainsOf]
-  | .plain x t c :: ms, h => by
-    simp only [List.filterMap_cons, LMem.name?, List.nodup_cons, List.mem_filterMap] at h
-    simp only [plainsOf, List.filterMap_cons, List.map_cons, List.nodup_cons, List.mem_map,
-      List.mem_filterMap] at h ⊢
-    refine ⟨?_, plainsOf_nodup ms h.2⟩
-    rintro ⟨⟨y, t', c'⟩, ⟨m, hm, hm'⟩, rfl⟩
-    apply h.1
-    refine ⟨m, hm, ?_⟩
-    cases m <;> simp_all
-  | .bits x k w :: ms, h => by
-    have h' : (ms.filterMap LMem.name?).Nodup := by
-      simp only [List.filterMap_cons, LMem.name?] at h
-      split at h
-      · exact h
-      · exact (List.nodup_cons.1 h).2
-    simpa [plainsOf] using plainsOf_nodup ms h'
-  | .anon t :: ms, h => by
-    simp only [List.filterMap_cons, LMem.name?] at h
-    simpa [plainsOf] using plainsOf_nodup ms h
-
-theorem startsWith_dot (n : Nat) : (s!".{n}").startsWith "." = true := by
-  simp
-  exact List.prefix_append _ _
-
-/-- What the members of the core type and the bit-fields of a layout
-are: an ordinary member of the source, or a run of bit-fields, an array
-of `unsigned char` of positive length, which no member of the source is
-called; a named bit-field of the source. -/
-def LPInv (l0 : List LMem) (p : LPack) : Prop :=
-  (∀ m ∈ p.ms, (∃ c, LMem.plain m.name m.ty c ∈ l0) ∨
-    (isRunMember m.name = true ∧ ∃ len, 0 < len ∧ m.ty = .array (.int .uchar) len) ∨
-    (LMem.anon m.ty ∈ l0 ∧ m.name.startsWith "." = true)) ∧
-  ∀ b ∈ p.bfs, ∃ k w, LMem.bits (some b.name) k w ∈ l0
-
-theorem LPInv.close {l0 : List LMem} {p : LPack} (h : LPInv l0 p) : LPInv l0 p.close := by
-  unfold LPack.close
-  split
-  · split
-    · exact h
-    · refine ⟨fun m hm => ?_, h.2⟩
-      simp only [List.mem_append, List.mem_singleton] at hm
-      rcases hm with hm | rfl
-      · exact h.1 m hm
-      · exact .inr (.inl ⟨isRunMember_bf _, _, by omega, rfl⟩)
-  · exact h
-
-theorem lpack_inv {dm : DataModel} {E : TypeEnv} {u : Bool} {l0 : List LMem} :
-    ∀ (l : List LMem) (p q : LPack), lpack dm E u p l = some q → (∀ m ∈ l, m ∈ l0) →
-      LPInv l0 p → LPInv l0 q
-  | [], p, q, h, _, hI => by simp only [lpack, Option.some.injEq] at h; subst h; exact hI
-  | .plain x t c :: l, p, q, h, hl, hI => by
-    simp only [lpack] at h
-    split at h
-    · refine lpack_inv l _ q h (fun m hm => hl m (List.mem_cons_of_mem _ hm)) ⟨fun m hm => ?_, hI.close.2⟩
-      simp only [List.mem_append, List.mem_singleton] at hm
-      rcases hm with hm | rfl
-      · exact hI.close.1 m hm
-      · exact .inl ⟨c, hl _ List.mem_cons_self⟩
-    · cases h
-  | .anon t :: l, p, q, h, hl, hI => by
-    simp only [lpack] at h
-    split at h
-    · refine lpack_inv l _ q h (fun m hm => hl m (List.mem_cons_of_mem _ hm)) ⟨fun m hm => ?_, hI.close.2⟩
-      simp only [List.mem_append, List.mem_singleton] at hm
-      rcases hm with hm | rfl
-      · exact hI.close.1 m hm
-      · exact .inr (.inr ⟨hl _ List.mem_cons_self, startsWith_dot _⟩)
-    · cases h
-  | .bits x k w :: l, p, q, h, hl, hI => by
-    simp only [lpack] at h
-    have hl' : ∀ m ∈ l, m ∈ l0 := fun m hm => hl m (List.mem_cons_of_mem _ hm)
-    split at h
-    · cases h
-    split at h
-    · exact lpack_inv l _ q h hl' ⟨hI.1, hI.2⟩
-    · refine lpack_inv l _ q h hl' ⟨?_, ?_⟩
-      · rcases x with _ | y <;> exact hI.1
-      · rcases x with _ | y
-        · exact hI.2
-        · intro b hb
-          simp only [List.mem_append, List.mem_singleton] at hb
-          rcases hb with hb | rfl
-          · exact hI.2 b hb
-          · exact ⟨k, w, hl _ List.mem_cons_self⟩
-
-theorem LPInv.final {l0 : List LMem} {p : LPack} (h : LPInv l0 p) :
-    ∀ m ∈ p.final, (∃ c, LMem.plain m.name m.ty c ∈ l0) ∨
-      (isRunMember m.name = true ∧ ∃ len, 0 < len ∧ m.ty = .array (.int .uchar) len) ∨
-    (LMem.anon m.ty ∈ l0 ∧ m.name.startsWith "." = true) := by
-  intro m hm
-  unfold LPack.final at hm
-  split at hm
-  · split at hm
-    · simp only [List.mem_append, List.mem_singleton] at hm
-      rcases hm with hm | rfl
-      · exact h.1 m hm
-      · exact .inr (.inl ⟨isRunMember_bf _, _, by omega, rfl⟩)
-    · exact h.1 m hm
-  · exact h.1 m hm
-
-/-- A structure or union specifier with a member list and the tag `x`
-is not accepted where `x` is the tag of an enumeration in the current
-scope (§6.7.2.3p2). -/
-theorem structCore_notEnum {K : CompositeKind} {x : String} {s S0 : Elab.St} {c : String}
-    {ti : TagInfo} (h : structCore K (some x) s = .ok (c, S0))
-    (hx : s.tags.head?.bind (·.lookup x) = some ti) : ti.isEnum = false := by
-  simp only [structCore, bind, StateT.bind, Except.bind, lookupTagHere, get, getThe,
-    MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure] at h
-  simp only [hx] at h
-  split at h
-  · exact absurd h err_bind_ok
-  · rename_i hc
-    simp only [Bool.or_eq_true, not_or] at hc
-    simpa using hc.1
-
 /-! ## Definitions in member lists
 
 A member declaration may define a structure or union type
@@ -286,31 +142,6 @@ member list (§6.2.1p4, §6.7.2.3). The elaborator elaborates such a
 definition inside its loop over the members of the type whose member
 list has it. `FileTagsP` is `FileTags` there: the types whose member
 lists enclose it are pending, not complete yet (§6.7.2.1p8). -/
-
-/-- The state `s'` differs from `s` at most in what the elaborator has
-of the structure, union and enumeration tags and types. -/
-def TagFrame (s s' : Elab.St) : Prop :=
-  s' = { s with coreTags := s'.coreTags, tagSrc := s'.tagSrc, tagNext := s'.tagNext,
-                tagCount := s'.tagCount, tags := s'.tags, memberQuals := s'.memberQuals,
-                tenv := s'.tenv, composites := s'.composites, bitFields := s'.bitFields }
-
-theorem TagFrame.refl (s : Elab.St) : TagFrame s s := rfl
-
-theorem TagFrame.trans {s1 s2 s3 : Elab.St} (h1 : TagFrame s1 s2) (h2 : TagFrame s2 s3) :
-    TagFrame s1 s3 := by
-  unfold TagFrame at *
-  rw [h2]
-  conv => lhs; rw [h1]
-
-theorem TagFrame.dm {s s' : Elab.St} (h : TagFrame s s') : s'.dm = s.dm := by rw [h]
-theorem TagFrame.ids {s s' : Elab.St} (h : TagFrame s s') : s'.ids = s.ids := by rw [h]
-
-theorem blockTag_inj {x : String} {i j : Nat} (h : blockTag x i = blockTag x j) : i = j := by
-  unfold blockTag at h
-  have h2 := congrArg String.toList h
-  simp only [String.toList_append] at h2
-  have h3 : (toString i).toList = (toString j).toList := by simpa using h2
-  exact Nat.repr_injective (String.ext h3)
 
 /-- `FileTags` inside the member lists of the definitions at file scope
 of the types `P`, each a kind and a core tag (§6.7.2.1p1): their names
@@ -831,92 +662,12 @@ theorem FileTagsP.close {dm : DataModel} (hs : PSane dm) {P : List (CompositeKin
 
 
 
-mutual
-/-- A definition only adds types, and counts on. -/
-theorem ldefine_ext {dm : DataModel} : ∀ {σ σ1 : PEnv} {u : Bool}
-    {tag : Option String} {members : List Ast.StructDecl},
-    ldefine dm σ u tag members = some σ1 → TExt σ.tags σ1.tags ∧ σ.ntag ≤ σ1.ntag
-  | σ, σ1, u, some x, members, h => by
-    unfold ldefine at h
-    split at h
-    · split at h
-      · rename_i σ' ms hf
-        obtain ⟨_, _, _, p, E, _, hE, rfl⟩ := defCore_some h
-        have := lfields_ext (σ := σ.openTag x _ x) (σ2 := σ') hf
-        exact ⟨this.1.trans (define_ext hE), this.2⟩
-      · cases h
-    · cases h
-  | σ, σ1, u, none, members, h => by
-    unfold ldefine at h
-    split at h
-    · rename_i σ' ms hf
-      obtain ⟨_, _, _, p, E, _, hE, rfl⟩ := defCore_some h
-      have := lfields_ext (σ := ({ σ with ntag := σ.ntag + 1 } : PEnv).openTag _ _ _) (σ2 := σ') hf
-      exact ⟨this.1.trans (define_ext hE), by
-        have := this.2; simp only [PEnv.openTag] at this ⊢; omega⟩
-    · cases h
-
-theorem lfields_ext {dm : DataModel} : ∀ {σ σ2 : PEnv}
-    {members : List Ast.StructDecl} {ms : List LMem},
-    lfields dm σ members = some (σ2, ms) → TExt σ.tags σ2.tags ∧ σ.ntag ≤ σ2.ntag
-  | σ, σ2, [], ms, h => by
-    simp only [lfields, Option.some.injEq, Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl⟩ := h
-    exact ⟨TExt.refl _, Nat.le_refl _⟩
-  | σ, σ2, d :: rest, ms, h => by
-    obtain ⟨σ1, m, ms', hs, hr, -⟩ := lfields_cons h
-    obtain ⟨d', -, -, hd⟩ := lfstep_some hs
-    have h2 := lfields_ext hr
-    rcases hd with ⟨rfl, -⟩ | ⟨u, x, members, ds, rfl, h1, -⟩
-    · exact h2
-    · have h1' := ldefine_ext h1
-      exact ⟨h1'.1.trans h2.1, Nat.le_trans h1'.2 h2.2⟩
-end
-
-theorem lfields_split {dm : DataModel} {σ0 σk σL : PEnv}
-    {pre rest : List Ast.StructDecl} {x : Ast.StructDecl} {pms ms : List LMem}
-    (h : lfields dm σ0 (pre ++ x :: rest) = some (σL, ms))
-    (hp : lfields dm σ0 pre = some (σk, pms)) :
-    ∃ σk1 m rms, lfstep dm σk x = some (σk1, m) ∧ lfields dm σk1 rest = some (σL, rms) ∧
-      ms = pms ++ m :: rms := by
-  rw [lfields_append, hp, Option.bind_some, lfields_cons_eq] at h
-  obtain ⟨⟨σ2, ms2⟩, h1, h2⟩ := Option.map_eq_some_iff.1 h
-  simp only [Prod.mk.injEq] at h2
-  obtain ⟨rfl, rfl⟩ := h2
-  obtain ⟨⟨σk1, m⟩, h3, h4⟩ := Option.bind_eq_some_iff.1 h1
-  obtain ⟨⟨σ3, rms⟩, h5, h6⟩ := Option.map_eq_some_iff.1 h4
-  simp only [Prod.mk.injEq] at h6
-  obtain ⟨rfl, rfl⟩ := h6
-  exact ⟨σk1, m, rms, h3, h5, rfl⟩
-
-theorem lfields_snoc {dm : DataModel} {σ0 σk σk1 : PEnv}
-    {pre : List Ast.StructDecl} {x : Ast.StructDecl} {pms : List LMem} {m : LMem}
-    (hp : lfields dm σ0 pre = some (σk, pms)) (hx : lfstep dm σk x = some (σk1, m)) :
-    lfields dm σ0 (pre ++ [x]) = some (σk1, pms ++ [m]) := by
-  rw [lfields_append, hp, Option.bind_some, lfields_cons_eq, hx]
-  simp [lfields]
-
-theorem lfield_lbase {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {d : Ast.StructDecl} {m : LMem}
-    (h : lfield st td d = some m) :
-    ∃ specs ds t0 c0, d = .field specs ds ∧ lbase st td specs = some (t0, c0) := by
-  cases m with
-  | plain x t c =>
-    obtain ⟨specs, ptrs, dd, t0, c0, rfl, hb, -⟩ := lfield_plain h
-    exact ⟨_, _, _, _, rfl, hb⟩
-  | bits x k w =>
-    obtain ⟨specs, dd, we, wi, rfl, hb, -⟩ := lfield_bits h
-    exact ⟨_, _, _, _, rfl, hb⟩
-  | anon t =>
-    obtain ⟨u, k, c, rfl, hb, -⟩ := lfield_anon h
-    exact ⟨_, _, _, _, rfl, hb⟩
-
 theorem ldefine_tag {dm : DataModel} {σ σ1 : PEnv} {u : Bool} {x : String}
-    {members : List Ast.StructDecl} (h : ldefine dm σ u (some x) members = some σ1) :
+    {members : List Ast.StructDecl} (h : ldefine dm false σ u (some x) members = some σ1) :
     σ.stags x = none ∧ '.' ∉ x.toList ∧
-      ∃ σ' ms, lfields dm (σ.openTag x (if u then .union else .struct) x) members = some (σ', ms) ∧
+      ∃ σ' ms, lfields dm false (σ.openTag x (if u then .union else .struct) x) members = some (σ', ms) ∧
         σ'.defCore dm (if u then .union else .struct) x x ms = some σ1 := by
-  unfold ldefine at h
+  simp only [ldefine, Bool.false_eq_true, ↓reduceIte] at h
   split at h
   · rename_i hc
     simp only [Bool.and_eq_true, Option.isNone_iff_eq_none, Bool.not_eq_true',
@@ -929,97 +680,15 @@ theorem ldefine_tag {dm : DataModel} {σ σ1 : PEnv} {u : Bool} {x : String}
   · cases h
 
 theorem ldefine_anon {dm : DataModel} {σ σ1 : PEnv} {u : Bool}
-    {members : List Ast.StructDecl} (h : ldefine dm σ u none members = some σ1) :
-    ∃ σ' ms, lfields dm (({ σ with ntag := σ.ntag + 1 } : PEnv).openTag anonTag
+    {members : List Ast.StructDecl} (h : ldefine dm false σ u none members = some σ1) :
+    ∃ σ' ms, lfields dm false (({ σ with ntag := σ.ntag + 1 } : PEnv).openTag anonTag
         (if u then .union else .struct) (blockTag anonTag σ.ntag)) members = some (σ', ms) ∧
       σ'.defCore dm (if u then .union else .struct) anonTag (blockTag anonTag σ.ntag) ms = some σ1 := by
-  unfold ldefine at h
+  simp only [ldefine, Bool.false_eq_true, ↓reduceIte] at h
   split at h
   · rename_i σ' ms hf
     exact ⟨σ', ms, hf, h⟩
   · cases h
-
-theorem plainsOf_lookup_none {pms : List LMem} {y : String}
-    (h : ((pms.filterMap LMem.name?).reverse.contains y) = false) : (plainsOf pms).lookup y = none := by
-  simp only [List.contains_eq_mem, List.mem_reverse, decide_eq_false_iff_not] at h
-  induction pms with
-  | nil => rfl
-  | cons a pms ih =>
-    cases a with
-    | plain x t c =>
-      have hxy : x ≠ y := fun e => h (by simp [LMem.name?, e])
-      have : (y == x) = false := by simpa using Ne.symm hxy
-      simp only [plainsOf, List.filterMap_cons, List.lookup_cons, this] at ih ⊢
-      exact ih (fun h' => h (by simp only [List.filterMap_cons, LMem.name?]; exact List.mem_cons_of_mem _ h'))
-    | bits x k w =>
-      simp only [plainsOf, List.filterMap_cons] at ih ⊢
-      refine ih (fun h' => h ?_)
-      simp only [List.filterMap_cons, LMem.name?]
-      cases x <;> simp [h']
-    | anon t =>
-      simp only [plainsOf, List.filterMap_cons] at ih ⊢
-      exact ih (fun h' => h (by simpa [LMem.name?] using h'))
-
-/-- The `const` members the elaborator has recorded for the type of core
-tag `c` it is defining are those of the members so far. -/
-def OwnQ (mq : List ((CompositeKind × String × String) × Bool × Bool)) (K : CompositeKind) (c : String)
-    (pms : List LMem) : Prop :=
-  ∀ k' f, (mq.lookup (k', c, f)).getD (false, false) =
-    (if k' = K then (((plainsOf pms).lookup f).map (·.2)).getD false else false, false)
-
-theorem OwnQ.plain {mq : List ((CompositeKind × String × String) × Bool × Bool)} {K : CompositeKind}
-    {c : String} {pms : List LMem} (h : OwnQ mq K c pms) {y : String} {ty : CType} (cq : Bool)
-    (hy : (plainsOf pms).lookup y = none) :
-    OwnQ (if cq then ((K, c, y), true, false) :: mq else mq) K c (pms ++ [.plain y ty cq]) := by
-  intro k' f
-  rw [plainsOf_snoc_plain, lookup_append']
-  by_cases e : k' = K ∧ f = y
-  · obtain ⟨rfl, rfl⟩ := e
-    cases cq
-    · simp only [Bool.false_eq_true, ↓reduceIte, h k' f, hy]; simp
-    · simp [hy]
-  · have h2 : (k' = K → ([(y, ty, cq)] : List (String × CType × Bool)).lookup f = none) := by
-      intro hk
-      have : (f == y) = false := by simpa using fun e' => e ⟨hk, e'⟩
-      simp [List.lookup_cons, this]
-    have h3 : ((k', c, f) == (K, c, y)) = false := by
-      simp only [beq_eq_false_iff_ne, ne_eq, Prod.mk.injEq, true_and]
-      exact e
-    cases cq
-    · simp only [Bool.false_eq_true, ↓reduceIte]
-      rw [h k' f]
-      by_cases hk : k' = K
-      · rw [h2 hk, Option.or_none]
-      · simp [hk]
-    · have hl : List.lookup (k', c, f) (((K, c, y), true, false) :: mq) = mq.lookup (k', c, f) := by
-        simp only [List.lookup_cons, h3]
-      simp only [↓reduceIte]
-      rw [hl, h k' f]
-      by_cases hk : k' = K
-      · rw [h2 hk, Option.or_none]
-      · simp [hk]
-
-theorem OwnQ.bits {mq : List ((CompositeKind × String × String) × Bool × Bool)} {K : CompositeKind}
-    {c : String} {pms : List LMem} (h : OwnQ mq K c pms) (y : Option String) (k : IntKind) (w : Nat) :
-    OwnQ mq K c (pms ++ [.bits y k w]) := by
-  intro k' f
-  rw [plainsOf_snoc_bits]
-  exact h k' f
-
-theorem OwnQ.anon {mq : List ((CompositeKind × String × String) × Bool × Bool)} {K : CompositeKind}
-    {c : String} {pms : List LMem} (h : OwnQ mq K c pms) (t : CType) :
-    OwnQ mq K c (pms ++ [.anon t]) := by
-  intro k' f
-  rw [show plainsOf (pms ++ [.anon t]) = plainsOf pms by simp [plainsOf]]
-  exact h k' f
-
-theorem elabSpecs_zero {specs : List Ast.Spec} {s : Elab.St} {r : SpecInfo × Elab.St} :
-    elabSpecs 0 specs s ≠ .ok r := by
-  rw [elabSpecs]; exact err_ok
-
-theorem elabStruct_zero {u : Bool} {tag : Option String} {members : List Ast.StructDecl}
-    {s : Elab.St} {r : CType × Elab.St} : elabStruct 0 u tag members s ≠ .ok r := by
-  rw [elabStruct]; exact err_ok
 
 /-- What the elaborator gives for a definition of the fragment at file
 scope (`ldefine`) inside the member lists of the definitions `P`: the type
@@ -1036,12 +705,6 @@ def NestOk (dm : DataModel) (P : List (CompositeKind × String)) (σ σ1 : PEnv)
       (∀ k f, s'.memberQuals.lookup (k, q.2, f) = s.memberQuals.lookup (k, q.2, f))
 
 
-theorem stget_bind {α : Type} {f : Elab.St → E α} {s : Elab.St} :
-    StateT.bind (get : E Elab.St) f s = f s s := rfl
-
-theorem tuple_names {α β γ : Type} {a a' : α} {L : β} {r r' : γ} (h1 : a = a') (h2 : r = r') :
-    (a, L, r) = (a', L, r') := by rw [h1, h2]
-
 set_option maxHeartbeats 8000000 in
 /-- **A definition of a structure or union type at file scope**
 (§6.7.2.1, §6.7.2.3p6), whose members may define types themselves
@@ -1052,7 +715,7 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
     ∀ {P : List (CompositeKind × String)} {σ σ1 : PEnv} {s s' : Elab.St} {u : Bool}
       {tag : Option String} {members : List Ast.StructDecl} {t : CType},
     FileTagsP dm P σ s → s.dm = dm → s.ids.length ≤ 1 → TdOk σ.tds s.ids →
-    ldefine dm σ u tag members = some σ1 →
+    ldefine dm false σ u tag members = some σ1 →
     elabStruct (n + 1) u tag members s = .ok (t, s') → NestOk dm P σ σ1 s s' u tag t := by
   induction n using Nat.strongRecOn with
   | _ n ih =>
@@ -1066,7 +729,7 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
       (∀ k', σ0.tags.find? k' c = none) →
       ((y = c ∧ '.' ∉ y.toList ∧ tag = some y) ∨
         (y = anonTag ∧ '.' ∈ c.toList ∧ tag = none)) →
-      lfields dm σ0 members = some (σL, ms) →
+      lfields dm false σ0 members = some (σL, ms) →
       σL.defCore dm (if u then .union else .struct) y c ms = some σ1 → σ0.ids = σ.ids →
       NestOk dm P σ σ1 s s' u tag t := by
     intro y c σ0 S0 σL ms hc h0 hf0 hn0 hq0 ht0 hcq0 hqc hcqc hfc hyc hl hdc hi0
@@ -1084,7 +747,7 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
     obtain ⟨r, sL, hL, he⟩ := stbind_ok he
     have := forIn_pre members (fun pre (b : List Member × List String × Nat × Nat × Option Nat × Nat ×
         List BitField × List Member × Nat × Option (String × CType × Bool × Bool) × Nat) sx =>
-        ∃ σk pms q L, lfields dm σ0 pre = some (σk, pms) ∧
+        ∃ σk pms q L, lfields dm false σ0 pre = some (σk, pms) ∧
           lpack dm σL.tags u {} pms = some q ∧
           b = (q.ms, L, q.cur, q.bitpos, q.start, q.runs, q.bfs, [], q.align, none, 1) ∧
           FileTagsP dm (((if u then CompositeKind.union else .struct), c) :: P) σk sx ∧ TagFrame s sx ∧
@@ -1105,7 +768,8 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
       intro pre x rest b sx r s'' hpre hI hf
       obtain ⟨σk, pms, q, L, hpf, hq, rfl, hF, hT, hX, hN, F1, F2, F4, OQ⟩ := hI
       obtain ⟨σk1, m, rms, hstep, hrest, hms⟩ := lfields_split (by rw [hpre]; exact hl) hpf
-      obtain ⟨d', hd', hmok, hcase⟩ := lfstep_some hstep
+      obtain ⟨d', hd', hmok, -, hcase⟩ := lfstep_some hstep
+      simp only [Bool.false_eq_true, ↓reduceIte] at hd'
       have hik : σk.ids = σ.ids := (lfields_ids hpf).1.trans hi0
       have hik1 : σk1.ids = σ.ids := by
         rcases id hcase with ⟨rfl, -⟩ | ⟨_, _, _, _, -, hdef, -⟩

@@ -163,6 +163,7 @@ import safecc.Front.Sem.Fun
 import safecc.Front.Sem.LUnit
 import safecc.Front.Sem.LSplit
 import safecc.Front.Sem.ElabTagBase
+import safecc.Front.Sem.ElabNest
 import safecc.Front.Sem.ElabEnum
 import safecc.Front.Sem.ElabTag
 import safecc.Front.Sem.ElabFun

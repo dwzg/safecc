@@ -250,31 +250,20 @@ theorem ldecl_suRef_len {dm : DataModel} {ec : String → Option Int} {st : Stri
 mutual
 /-- The member declarations of a definition of the fragment have one
 member declarator each, those of the types they define too. -/
-theorem ldefine_single {dm : DataModel} : ∀ {σ σ1 : PEnv} {u : Bool}
+theorem ldefine_single {dm : DataModel} : ∀ {blk : Bool} {σ σ1 : PEnv} {u : Bool}
     {tag : Option String} {members : List Ast.StructDecl},
-    ldefine dm σ u tag members = some σ1 → fieldsSingle members = true
-  | σ, σ1, u, some x, members, h => by
-    unfold ldefine at h
-    split at h
-    · split at h
-      · rename_i σ' ms hf
-        exact lfields_single (σ := σ.openTag x _ x) (σ2 := σ') hf
-      · cases h
-    · cases h
-  | σ, σ1, u, none, members, h => by
-    unfold ldefine at h
-    split at h
-    · rename_i σ' ms hf
-      exact lfields_single (σ := ({ σ with ntag := σ.ntag + 1 } : PEnv).openTag _ _ _) (σ2 := σ') hf
-    · cases h
+    ldefine dm blk σ u tag members = some σ1 → fieldsSingle members = true
+  | blk, σ, σ1, u, tag, members, h => by
+    obtain ⟨σ0, y, c, σ', ms, hf, -⟩ := ldefine_some h
+    exact lfields_single hf
 
-theorem lfields_single {dm : DataModel} : ∀ {σ σ2 : PEnv}
+theorem lfields_single {dm : DataModel} : ∀ {blk : Bool} {σ σ2 : PEnv}
     {members : List Ast.StructDecl} {ms : List LMem},
-    lfields dm σ members = some (σ2, ms) → fieldsSingle members = true
-  | σ, σ2, [], ms, h => rfl
-  | σ, σ2, d :: rest, ms, h => by
+    lfields dm blk σ members = some (σ2, ms) → fieldsSingle members = true
+  | _, σ, σ2, [], ms, h => rfl
+  | blk, σ, σ2, d :: rest, ms, h => by
     obtain ⟨σ1, m, ms', hs, hr, -⟩ := lfields_cons h
-    obtain ⟨d', hm, -, hd⟩ := lfstep_some hs
+    obtain ⟨d', hm, -, -, hd⟩ := lfstep_some hs
     have h2 := lfields_single hr
     have h1 := lfield_single hm
     rcases hd with ⟨-, rfl⟩ | ⟨u, x, members, ds, rfl, hx, rfl⟩
@@ -309,14 +298,21 @@ theorem ltagTdef_single {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl} {x : Str
     · cases h
   · cases h
 
-theorem defBlock_single {dm : DataModel} {σ σ2 : PEnv} {k : CompositeKind} {x : Option String}
-    {members : List Ast.StructDecl} (hd : σ.defBlock dm k x members = some σ2) :
+theorem defBlock_single {dm : DataModel} {σ σ2 : PEnv} {u : Bool} {x : Option String}
+    {members : List Ast.StructDecl} (hd : σ.defBlock dm u x members = some σ2) :
     fieldsSingle members = true := by
-  unfold PEnv.defBlock at hd
-  split at hd
-  · rename_i hm _
-    exact mapM_fieldsSingle (fun m r h => lmember_single h) members _ hm
-  · cases hd
+  cases x with
+  | some x =>
+    by_cases hx : x ∈ σ.here
+    · simp only [PEnv.defBlock, hx, ↓reduceIte] at hd
+      unfold PEnv.defAgain at hd
+      split at hd
+      · rename_i hm _
+        exact mapM_fieldsSingle (fun m r h => lmember_single h) members _ hm
+      · cases hd
+    · simp only [PEnv.defBlock, hx, ↓reduceIte] at hd
+      exact ldefine_single hd
+  | none => exact ldefine_single hd
 
 theorem ltagItem_single {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
     {o : Option (String × CType × Bool × Option Ast.Init)} (h : ltagItem dm σ d = some (σ1, o)) :

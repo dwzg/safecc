@@ -463,27 +463,335 @@ def tagOf : Option String → String
   | some x => x
   | none => Elab.anonTag
 
-/-- The identifiers `σ` in a block as the member list of a definition of a
-structure or union type of the kind `k` with the tag `o`, if any, begins
-(§6.2.1p7): with a tag, the tag declares a type as `PEnv.fwdTag` says
-(§6.7.2.3p4, p7); without one, the type is a new type (§6.7.2.3p6),
-which `tagOf none` names (`PEnv.freshTag`). -/
-def PEnv.declTag (σ : PEnv) (k : CompositeKind) : Option String → PEnv
-  | some x => σ.fwdTag k x
-  | none => σ.freshTag k Elab.anonTag
+/-- A member declaration of the fragment (§6.7.2.1p1, p9): an ordinary
+member `x` of type `t`, `const`-qualified or not (§6.7.3); a
+bit-field of the declared type `k` and the width `w`, with a name or
+without (§6.7.2.1p4, p12); or an anonymous structure or union of the
+type `t` (§6.7.2.1p13), whose members are members of the type that
+contains it. -/
+inductive LMem where
+  | plain (x : String) (t : CType) (c : Bool)
+  | bits (x : Option String) (k : IntKind) (w : Nat)
+  | anon (t : CType)
+
+/-- The name a member declaration declares, if any. -/
+def LMem.name? : LMem → Option String
+  | .plain x .. => some x
+  | .bits x .. => x
+  | .anon _ => none
+
+/-- The names of the members a member declaration gives the type
+(§6.7.2.1p13), with the identifiers in scope `σ`: its name, if any, or
+those of the members of an anonymous structure or union
+(`PEnv.srcNames`). -/
+def LMem.names (σ : PEnv) : LMem → List String
+  | .plain x .. => [x]
+  | .bits x .. => x.toList
+  | .anon t => σ.srcNames Elab.fuel t
+
+/-- A member declaration of the fragment in a block: not a bit-field,
+which the fragment has only in the types of file scope. -/
+def LMem.inBlock : LMem → Bool
+  | .bits .. => false
+  | _ => true
+
+/-- The ordinary members of the member declarations `ms`: name, type and
+whether `const`-qualified. -/
+def plainsOf (ms : List LMem) : List (String × CType × Bool) :=
+  ms.filterMap fun
+    | .plain x t c => some (x, t, c)
+    | _ => none
+
+/-- A member declaration of the fragment at file scope (§6.7.2.1p1),
+with the tags in scope `st` (`lmember`, and bit-fields): declaration specifiers that name a type (`lbase`) and one
+member declarator. Without a width (§6.7.2.1p9), an identifier with
+pointer declarators whose qualifiers are `const` and array declarators
+(`ldirect`), as in a declaration of the fragment (`ldecl`): its
+identifier, its type, and whether it is `const`-qualified (§6.7.3).
+With a width, an integer constant (§6.7.2.1p4, `litSize`), a bit-field
+of an integer type that is not `const`-qualified, with an identifier
+or without (§6.7.2.1p12). Without a declarator, an anonymous structure
+or union (§6.7.2.1p13): `lfields` reads the definition of a structure or
+union type without a tag (`ldefine`) and then the member declaration as
+with the type the name `tagOf none` names, which no tag of the source
+is (§6.4.2.1p1). -/
+def lfield (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool)) :
+    Ast.StructDecl → Option LMem
+  | .field specs [.mk (.mk ptrs dd) none] =>
+    match lbase st td specs with
+    | some tc0 =>
+      if ptrs.all (·.all (· == "const")) then
+        let tc := ptrDecl tc0 ptrs
+        (ldirect litSize tc.1 dd).map fun (x, t) => .plain x t tc.2
+      else none
+    | none => none
+  | .field specs [.mk (.mk [] dd) (some we)] =>
+    match lbase st td specs, litSize we with
+    | some (.int k, false), some w =>
+      if 0 ≤ w then
+        match dd with
+        | .ident x => some (.bits (some x) k w.toNat)
+        | .none => some (.bits none k w.toNat)
+        | _ => none
+      else none
+    | _, _ => none
+  | .field [.suRef u y] [] =>
+    if y = Elab.anonTag then
+      match lbase st td [.suRef u y] with
+      | some (.composite k c, false) => some (.anon (.composite k c))
+      | _ => none
+    else none
+  | _ => none
+
+/-- How far the layout of a structure or union has come
+(§6.7.2.1p11, p15–p17; the psABI's): the members of the core type so
+far (`ms`), the offset after them (`cur`), the next bit of the
+bit-fields from the start of the structure (`bitpos`), the offset of
+the run of bit-fields in progress (`start`), the number of runs and
+other members of the implementation so far (`runs`), the named
+bit-fields (`bfs`), and the least alignment of the type. -/
+structure LPack where
+  ms : List Member := []
+  cur : Nat := 0
+  bitpos : Nat := 0
+  start : Option Nat := none
+  runs : Nat := 0
+  bfs : List Elab.BitField := []
+  align : Nat := 1
+
+/-- The run of bit-fields in progress ends (before an ordinary member,
+§6.7.2.1p11): its bytes, from its offset to the byte of its last bit,
+are a member of the core type, an array of `unsigned char`, which no
+member of the source is called (`isRunMember`). -/
+def LPack.close (p : LPack) : LPack :=
+  match p.start with
+  | some st =>
+    if (p.bitpos + 7) / 8 - st = 0 then p
+    else { p with ms := p.ms ++ [{ name := s!".bf{p.runs}", ty := .array (.int .uchar) ((p.bitpos + 7) / 8 - st) }],
+                  cur := st + ((p.bitpos + 7) / 8 - st), runs := p.runs + 1 }
+  | none => p
+
+/-- The members of the core type at the end of the layout: the run of
+bit-fields in progress is the last, if it has bytes. -/
+def LPack.final (p : LPack) : List Member :=
+  match p.start with
+  | some st =>
+    if (p.bitpos + 7) / 8 - st > 0 then
+      p.ms ++ [{ name := s!".bf{p.runs}", ty := .array (.int .uchar) ((p.bitpos + 7) / 8 - st) }]
+    else p.ms
+  | none => p.ms
+
+/-- **The layout of the members `ms` of a structure (`u` false) or union
+(`u` true)** (§6.7.2.1p11, p15–p17; implementation-defined, the
+psABI's, RISC-V ELF psABI, "Bit-fields"), with the types `E`. An
+ordinary member of a structure is at the next offset its type's
+alignment allows, after the bit-fields before it; that of a union at
+offset 0. The bit-fields of a structure that follow each other are
+allocated from the least significant bit of the first byte after the
+members before them on, each inside a unit of its declared type
+aligned as that type (a unit of the size of the type, at an offset
+that is a multiple of it): a bit-field that would cross the end of a
+unit starts the next one; a bit-field of width 0 ends the unit
+(§6.7.2.1p12). The structure is aligned as the declared types of its
+named bit-fields (`align`). A union of the fragment has no bit-fields.
+An anonymous structure or union (§6.7.2.1p13) is laid out as an
+ordinary member, which the implementation names `.i`, after the number
+`i` of the members before it (`Elab.isAnonMember`). -/
+def lpack (dm : DataModel) (E : TypeEnv) (u : Bool) : LPack → List LMem → Option LPack
+  | p, [] => some p
+  | p, .plain x t _ :: ms =>
+    match sizeAlign dm E t with
+    | some (sz, al) =>
+      lpack dm E u { p.close with
+        ms := p.close.ms ++ [{ name := x, ty := t }]
+        cur := (if u then 0 else alignUp p.close.cur al) + sz
+        start := none } ms
+    | none => none
+  | p, .anon t :: ms =>
+    match sizeAlign dm E t with
+    | some (sz, al) =>
+      lpack dm E u { p.close with
+        ms := p.close.ms ++ [{ name := s!".{p.ms.length}", ty := t }]
+        cur := (if u then 0 else alignUp p.close.cur al) + sz
+        start := none } ms
+    | none => none
+  | p, .bits x k w :: ms =>
+    if u then none else
+    let st := p.start.getD p.cur
+    let bp := if p.start.isNone then 8 * p.cur else p.bitpos
+    let unit := 8 * dm.sizeOf k
+    if w = 0 then lpack dm E u { p with start := some st, bitpos := alignUp bp unit } ms
+    else
+      let bp := if bp / unit ≠ (bp + w - 1) / unit then alignUp bp unit else bp
+      let p' : LPack := match x with
+        | some y =>
+          { p with bfs := p.bfs ++ [{ name := y, run := s!".bf{p.runs}", bit := bp - 8 * st,
+                                      width := w, kind := k }],
+                   align := max p.align (dm.sizeOf k) }
+        | none => p
+      lpack dm E u { p' with start := some st, bitpos := bp + w } ms
+
+/-- A member declaration of the fragment with the types `E`: an
+ordinary member of a complete object type of the fragment
+(§6.7.2.1p3); a bit-field of type `_Bool`, `int` or `unsigned int`
+(§6.7.2.1p5, `bfType`) whose width is at most that of its type, and
+positive if it has a name (§6.7.2.1p4); an anonymous structure or
+union of a complete type (§6.7.2.1p13). No name is one of the
+implementation, which begin with `.` (`isRunMember`, `isAnonMember`). -/
+def lmemOk (dm : DataModel) (E : TypeEnv) : LMem → Bool
+  | .plain x t _ => objTy E t && !Elab.isRunMember x && !x.startsWith "."
+  | .bits x k w =>
+    bfType k && decide (w ≤ (if k = .bool then 1 else dm.width k)) &&
+      x.all fun y => decide (0 < w) && !Elab.isRunMember y && !y.startsWith "."
+  | .anon t =>
+    match t with
+    | .composite .. => objTy E t
+    | _ => false
+
+/-- The names of the tags `σ` with the name `y` declaring the structure
+or union type of the kind `k` and the core tag `c` (§6.2.1p7, §6.7.2.3p6):
+a tag, or `tagOf none`, is in scope from the specifier that declares it
+on, in its own member list too, whose type is not complete before the
+end of that list (§6.7.2.1p8). -/
+def PEnv.openTag (σ : PEnv) (y : String) (k : CompositeKind) (c : String) : PEnv :=
+  { σ with stags := fun z => if z = y then some (k, c) else σ.stags z }
+
+/-- The identifiers in scope `σ` after the definition at file scope of
+the structure or union type of the kind `k` and the core tag `c`, which
+the name `y` now names (its tag, or `tagOf none` for a type without a
+tag), with the members `ms` (§6.7.2.1, §6.7.2.3p6), or `none` if the
+definition is not of the fragment. The members are of the fragment
+(`lmemOk`) and have distinct names (§6.7.2.1p1, §6.2.3p1), those of
+its anonymous structures and unions among them (§6.7.2.1p13,
+`LMem.names`). The type is
+complete (§6.7.2.1p8), with the layout the implementation defines
+(`lpack`; `TypeEnv.define`: the offsets of the members, the size and the
+alignment, §6.7.2.1p11, p15–p17, §6.2.5p25; the psABI's), which needs a
+core tag no type has yet (§6.7.2.3p1): its bit-fields are in the
+members of the core type that hold their runs (`bits`). A member declared
+`const` is `const`-qualified (§6.7.3). The core tag is not one the
+implementation gives its own types (`implTag`). -/
+def PEnv.defCore (dm : DataModel) (σ : PEnv) (k : CompositeKind) (y c : String)
+    (ms : List LMem) : Option PEnv :=
+  if !implTag c && ms.all (lmemOk dm σ.tags) && decide (ms.flatMap (LMem.names σ)).Nodup then
+    match lpack dm σ.tags (k == .union) {} ms with
+    | some p =>
+      (TypeEnv.define dm σ.tags { kind := k, tag := c, members := p.final, align := p.align }).map
+        fun E => { σ with
+          tags := E
+          stags := fun z => if z = y then some (k, c) else σ.stags z
+          cq := fun k' tg f =>
+            if k' = k ∧ tg = c then (((plainsOf ms).lookup f).map (·.2)).getD false
+            else σ.cq k' tg f
+          bits := if p.bfs.isEmpty then σ.bits else ((k, c), p.bfs) :: σ.bits }
+    | none => none
+  else none
+
+mutual
+/-- **The definition of a structure or union type** (§6.7.2.1,
+§6.7.2.3p6), at file scope or, if `blk`, in a block, a union if `u`,
+with the tag `tag`, if any, and the member declarations `members`: the
+identifiers in scope `σ` after it, or `none` if it is not of the
+fragment. With a tag, the tag declares a new type (§6.7.2.3p6): at file
+scope no declaration before it declares the tag (§6.7.2.3p1, p4), here
+or in a member list that encloses it, and the tag has no `.`, as no
+identifier has (§6.4.2.1p1), and the core tag of the type is the tag,
+unique at file scope; in a block the tag is not declared in the block
+before (`PEnv.here`; a definition that completes a type the block
+declares before is `PEnv.defAgain`), has no `.` either, and hides a declaration of the
+tag in an enclosing scope (§6.2.1p4), and the core tag is unique
+(`Elab.blockTag` of the number of the types declared before it without
+a tag or in a block). Without a tag the type is a new one too
+(§6.7.2.3p6), whose core tag is unique (`Elab.blockTag`), and which the
+name `tagOf none` names, which no tag of the source is (§6.4.2.1p1).
+The name is in scope from the specifier on (`PEnv.openTag`, §6.2.1p7),
+for a type that is not complete before the end of the member list
+(§6.7.2.1p8), so that no member of the fragment can have it (§6.7.2.1p3,
+`lmemOk`); in a block it is declared there (`PEnv.here`). The member
+declarations come first (`lfields`), and may define types themselves,
+whose names are then in scope (§6.2.1p4: the scope of a member list is
+the scope that encloses the specifier); then the type is complete
+(`PEnv.defCore`). -/
+def ldefine (dm : DataModel) (blk : Bool) (σ : PEnv) (u : Bool) :
+    Option String → List Ast.StructDecl → Option PEnv
+  | some x, members =>
+    if blk then
+      if x ∈ σ.here ∨ '.' ∈ x.toList then none
+      else
+        match lfields dm true ({ σ with ntag := σ.ntag + 1, here := x :: σ.here }.openTag x
+            (if u then .union else .struct) (Elab.blockTag x σ.ntag)) members with
+        | some (σ', ms) => σ'.defCore dm (if u then .union else .struct) x (Elab.blockTag x σ.ntag) ms
+        | none => none
+    else
+    if (σ.stags x).isNone && !x.toList.contains '.' then
+      match lfields dm false (σ.openTag x (if u then .union else .struct) x) members with
+      | some (σ', ms) => σ'.defCore dm (if u then .union else .struct) x x ms
+      | none => none
+    else none
+  | none, members =>
+    match lfields dm blk
+        ({ σ with ntag := σ.ntag + 1, here := (if blk then Elab.anonTag :: σ.here else σ.here) }.openTag
+          Elab.anonTag (if u then .union else .struct) (Elab.blockTag Elab.anonTag σ.ntag)) members with
+    | some (σ', ms) =>
+      σ'.defCore dm (if u then .union else .struct) Elab.anonTag (Elab.blockTag Elab.anonTag σ.ntag) ms
+    | none => none
+
+/-- The member declarations `members` of a structure or union type, at
+file scope or, if `blk`, in a block, one after the other, with the
+identifiers in scope `σ`: each a member declaration of the fragment
+(`lfield`, with the typedef names in scope at file scope, §6.7.8p3), of
+a member of an object type of the fragment with the types in scope
+there (`lmemOk`, §6.7.2.1p3), not a bit-field in a block (`LMem.inBlock`);
+or one that defines a structure or union type (`ldefine`), whose name
+is in scope after it (§6.2.1p4, p7) and which then declares the member
+as with that name (§6.7.2.3p9). The identifiers in scope after them,
+and their members. -/
+def lfields (dm : DataModel) (blk : Bool) (σ : PEnv) :
+    List Ast.StructDecl → Option (PEnv × List LMem)
+  | [] => some (σ, [])
+  | .field specs ds :: rest =>
+    match (match specs with
+      | [.su u tag ms] =>
+        (ldefine dm blk σ u tag ms).map fun σ1 => (σ1, Ast.StructDecl.field [.suRef u (tagOf tag)] ds)
+      | _ => some (σ, .field specs ds)) with
+    | some (σ1, d) =>
+      match lfield σ1.stags (if blk then fun _ => none else σ1.tds) d with
+      | some m =>
+        if lmemOk dm σ1.tags m && (!blk || m.inBlock) then
+          (lfields dm blk σ1 rest).map fun r => (r.1, m :: r.2)
+        else none
+      | none => none
+    | none => none
+  | .assert .. :: _ => none
+end
 
 /-- The identifiers `σ` in a block after the definition of a structure or
-union type of the kind `k` and the tag `o`, if any, with the member
-declarations `members` (§6.7.2.1, §6.7.2.3p6), or `none` if it is not of
-the fragment: the type is declared in the block, as `PEnv.declTag`
-says, in scope in the members (§6.2.1p7), each of the fragment
-(`lmember`); that type, of the kind `k`, is completed
-(`PEnv.defineTag`). -/
-def PEnv.defBlock (dm : DataModel) (σ : PEnv) (k : CompositeKind) (o : Option String)
+union type of the kind `k` with the tag `x` that completes the type the
+tag declares in the block before (§6.7.2.3p4, p7, `PEnv.fwdTag`), with
+the member declarations `members`, or `none` if it is not of the
+fragment: the tag declares a type of the kind `k` (§6.7.2.3p2), which
+is completed (`PEnv.defineTag`, §6.7.2.1p8) with the members, each of
+the fragment (`lmember`). -/
+def PEnv.defAgain (dm : DataModel) (σ : PEnv) (k : CompositeKind) (x : String)
     (members : List Ast.StructDecl) : Option PEnv :=
-  match members.mapM (lmember (σ.declTag k o).stags fun _ => none), (σ.declTag k o).stags (tagOf o) with
-  | some ms, some (k', c) => if k' = k then (σ.declTag k o).defineTag dm k c ms else none
+  match members.mapM (lmember σ.stags fun _ => none), σ.stags x with
+  | some ms, some (k', c) => if k' = k then σ.defineTag dm k c ms else none
   | _, _ => none
+
+/-- The identifiers `σ` in a block after the definition of a structure or
+union type, a union if `u`, with the tag `o`, if any, and the member
+declarations `members` (§6.7.2.1, §6.7.2.3p6), or `none` if it is not of
+the fragment: with a tag that the block declares before, the definition
+completes the type the tag declares (`PEnv.defAgain`, §6.7.2.3p4);
+otherwise it declares a new type in the block, as `ldefine` says, whose
+members may define types themselves (§6.2.1p4). -/
+def PEnv.defBlock (dm : DataModel) (σ : PEnv) (u : Bool) (o : Option String)
+    (members : List Ast.StructDecl) : Option PEnv :=
+  match o with
+  | some x =>
+    if x ∈ σ.here then σ.defAgain dm (if u then .union else .struct) x members
+    else ldefine dm true σ u (some x) members
+  | none => ldefine dm true σ u none members
 
 /-- A declaration of the fragment in a block that declares a structure or
 union tag (§6.7.2.3): `struct x;` or `union x;` (`PEnv.fwdTag`,
@@ -499,7 +807,7 @@ def ltagItem (dm : DataModel) (σ : PEnv) :
     Ast.Decl → Option (PEnv × Option (String × CType × Bool × Option Ast.Init))
   | .decl [.suRef u x] [] => some (σ.fwdTag (if u then .union else .struct) x, none)
   | .decl [.su u o members] ds =>
-    match σ.defBlock dm (if u then .union else .struct) o members, ds with
+    match σ.defBlock dm u o members, ds with
     | some σ1, [] => if o.isSome then some (σ1, none) else none
     | some σ1, _ =>
       (ldecl dm σ1.ecs σ1.stags (fun _ => none) (.decl [.suRef u (tagOf o)] ds)).map fun r => (σ1, some r)
@@ -513,7 +821,7 @@ or of `PEnv.enumTag`. -/
 def ltagOf (dm : DataModel) (σ : PEnv) : Ast.Decl → Option PEnv
   | .decl [.suRef u x] [] => some (σ.fwdTag (if u then .union else .struct) x)
   | .decl [.su u o members] ds =>
-    match σ.defBlock dm (if u then .union else .struct) o members, ds with
+    match σ.defBlock dm u o members, ds with
     | some σ1, [] => if o.isSome then some σ1 else none
     | some σ1, _ => some σ1
     | none, _ => none
@@ -1089,6 +1397,364 @@ def tagsI (dm : DataModel) (σ : PEnv) : List Ast.BlockItem → PEnv
   | .decl _ d :: rest => tagsI dm (tagsD dm σ d) rest
 end
 
+section
+variable {dm : DataModel}
+
+/-! ## Definitions of structure and union types -/
+
+theorem names_sublist (σ : PEnv) : ∀ ms : List LMem,
+    (ms.filterMap LMem.name?).Sublist (ms.flatMap (LMem.names σ))
+  | [] => List.Sublist.slnil
+  | .plain x t c :: ms => by
+    simpa [LMem.name?, LMem.names] using names_sublist σ ms
+  | .bits x k w :: ms => by
+    cases x with
+    | none =>
+      simp only [List.filterMap_cons, LMem.name?, LMem.names, List.flatMap_cons, Option.toList,
+        List.nil_append]
+      exact names_sublist σ ms
+    | some y => simpa [LMem.name?, LMem.names] using names_sublist σ ms
+  | .anon t :: ms => by
+    simp only [List.filterMap_cons, LMem.name?, List.flatMap_cons]
+    exact (names_sublist σ ms).trans (List.sublist_append_right _ _)
+
+theorem defCore_some {σ σ1 : PEnv} {k : CompositeKind} {y c : String}
+    {ms : List LMem} (h : σ.defCore dm k y c ms = some σ1) :
+    implTag c = false ∧
+    (∀ m ∈ ms, lmemOk dm σ.tags m = true) ∧ (ms.filterMap LMem.name?).Nodup ∧
+    ∃ p E, lpack dm σ.tags (k == .union) {} ms = some p ∧
+      TypeEnv.define dm σ.tags { kind := k, tag := c, members := p.final, align := p.align } =
+        some E ∧
+      σ1 = { σ with
+        tags := E
+        stags := fun z => if z = y then some (k, c) else σ.stags z
+        cq := fun k' tg f =>
+          if k' = k ∧ tg = c then (((plainsOf ms).lookup f).map (·.2)).getD false
+          else σ.cq k' tg f
+        bits := if p.bfs.isEmpty then σ.bits else ((k, c), p.bfs) :: σ.bits } := by
+  unfold PEnv.defCore at h
+  split at h
+  · rename_i hc
+    simp only [Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hc
+    split at h
+    · rename_i p hp
+      obtain ⟨E, hE, rfl⟩ := Option.map_eq_some_iff.1 h
+      exact ⟨hc.1.1, hc.1.2, (names_sublist σ ms).nodup hc.2, p, E, hp, hE, rfl⟩
+    · cases h
+  · cases h
+
+/-- What `lfields` reads from one member declaration (§6.7.2.1p1): the
+identifiers in scope after it, with the type it defines, if any
+(§6.2.1p4), and its member. -/
+def lfstep (dm : DataModel) (blk : Bool) (σ : PEnv) : Ast.StructDecl → Option (PEnv × LMem)
+  | .field specs ds =>
+    match (match specs with
+      | [.su u tag ms] =>
+        (ldefine dm blk σ u tag ms).map fun σ1 => (σ1, Ast.StructDecl.field [.suRef u (tagOf tag)] ds)
+      | _ => some (σ, .field specs ds)) with
+    | some (σ1, d) =>
+      match lfield σ1.stags (if blk then fun _ => none else σ1.tds) d with
+      | some m => if lmemOk dm σ1.tags m && (!blk || m.inBlock) then some (σ1, m) else none
+      | none => none
+    | none => none
+  | .assert .. => none
+
+theorem lfields_cons_eq (blk : Bool) (σ : PEnv) (d : Ast.StructDecl) (rest : List Ast.StructDecl) :
+    lfields dm blk σ (d :: rest) =
+      (lfstep dm blk σ d).bind fun r => (lfields dm blk r.1 rest).map fun r' => (r'.1, r.2 :: r'.2) := by
+  cases d with
+  | assert => simp [lfields, lfstep]
+  | field specs ds =>
+    have hsimp : ∀ (σ1 : PEnv) (d : Ast.StructDecl), (match lfield σ1.stags (if blk then fun _ => none else σ1.tds) d with
+        | some m => if lmemOk dm σ1.tags m && (!blk || m.inBlock) then
+            (lfields dm blk σ1 rest).map fun (r : PEnv × List LMem) => (r.1, m :: r.2) else none
+        | none => none) = ((match lfield σ1.stags (if blk then fun _ => none else σ1.tds) d with
+          | some m => if lmemOk dm σ1.tags m && (!blk || m.inBlock) then some (σ1, m) else none
+          | none => none).bind fun (r : PEnv × LMem) =>
+            (lfields dm blk r.1 rest).map fun (r' : PEnv × List LMem) => (r'.1, r.2 :: r'.2)) := by
+      intro σ1 d
+      cases lfield σ1.stags (if blk then fun _ => none else σ1.tds) d with
+      | none => rfl
+      | some m => simp only; split <;> simp
+    by_cases hn : ∃ u tag ms, specs = [.su u tag ms]
+    · obtain ⟨u, tag, ms, rfl⟩ := hn
+      rw [lfields.eq_2]
+      simp only [lfstep]
+      cases ldefine dm blk σ u tag ms with
+      | none => rfl
+      | some σ1 => exact hsimp σ1 _
+    · rw [lfields.eq_3 _ _ _ _ _ _ (fun u tag ms h => hn ⟨u, tag, ms, h⟩)]
+      simp only [lfstep]
+      have e : (match specs with
+          | [.su u tag ms] =>
+            (ldefine dm blk σ u tag ms).map fun σ1 => (σ1, Ast.StructDecl.field [.suRef u (tagOf tag)] ds)
+          | _ => some (σ, .field specs ds)) = some (σ, .field specs ds) := by
+        split
+        · rename_i u tag ms
+          exact absurd ⟨u, tag, ms, rfl⟩ hn
+        · rfl
+      rw [e]
+      exact hsimp σ _
+
+/-- What `lfields` reads from a member declaration: a member declaration
+of the fragment, or one that defines a type (`ldefine`) and declares a
+member of it, as with its name. -/
+theorem lfstep_some {blk : Bool} {σ σ1 : PEnv} {d : Ast.StructDecl} {m : LMem}
+    (h : lfstep dm blk σ d = some (σ1, m)) :
+    ∃ d', lfield σ1.stags (if blk then fun _ => none else σ1.tds) d' = some m ∧ lmemOk dm σ1.tags m = true ∧
+      (blk = true → m.inBlock = true) ∧
+      ((σ1 = σ ∧ d' = d) ∨ ∃ u tag members ds, d = .field [.su u tag members] ds ∧
+        ldefine dm blk σ u tag members = some σ1 ∧ d' = .field [.suRef u (tagOf tag)] ds) := by
+  cases d with
+  | assert => simp [lfstep] at h
+  | field specs ds =>
+  have key : ∀ σ1 d', (match specs with
+      | [.su u tag ms] =>
+        (ldefine dm blk σ u tag ms).map fun σ1 => (σ1, Ast.StructDecl.field [.suRef u (tagOf tag)] ds)
+      | _ => some (σ, .field specs ds)) = some (σ1, d') →
+      ((σ1 = σ ∧ d' = .field specs ds) ∨ ∃ u tag members ds', Ast.StructDecl.field specs ds =
+        .field [.su u tag members] ds' ∧
+        ldefine dm blk σ u tag members = some σ1 ∧ d' = .field [.suRef u (tagOf tag)] ds') := by
+    intro σ1 d' hst
+    split at hst
+    · rename_i u tag members
+      obtain ⟨σ1', h1, he⟩ := Option.map_eq_some_iff.1 hst
+      simp only [Prod.mk.injEq] at he
+      obtain ⟨rfl, rfl⟩ := he
+      exact .inr ⟨u, tag, members, ds, rfl, h1, rfl⟩
+    · simp only [Option.some.injEq, Prod.mk.injEq] at hst
+      obtain ⟨rfl, rfl⟩ := hst
+      exact .inl ⟨rfl, rfl⟩
+  simp only [lfstep] at h
+  generalize hst : (match specs with
+      | [.su u tag ms] =>
+        (ldefine dm blk σ u tag ms).map fun σ1 => (σ1, Ast.StructDecl.field [.suRef u (tagOf tag)] ds)
+      | _ => some (σ, .field specs ds)) = o at h
+  rcases o with _ | ⟨σ1', d'⟩
+  · cases h
+  · simp only at h
+    rcases hm : lfield σ1'.stags (if blk then fun _ => none else σ1'.tds) d' with _ | m'
+    · rw [hm] at h; cases h
+    · rw [hm] at h
+      simp only at h
+      split at h
+      · rename_i hok
+        simp only [Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at hok
+        exact ⟨d', hm, hok.1, fun hb => hok.2.resolve_left (by simp [hb]), key _ d' hst⟩
+      · cases h
+
+/-- What `lfields` reads from a member declaration and those after it. -/
+theorem lfields_cons {blk : Bool} {σ σ2 : PEnv} {d : Ast.StructDecl}
+    {rest : List Ast.StructDecl} {ms : List LMem} (h : lfields dm blk σ (d :: rest) = some (σ2, ms)) :
+    ∃ σ1 m ms', lfstep dm blk σ d = some (σ1, m) ∧
+      lfields dm blk σ1 rest = some (σ2, ms') ∧ ms = m :: ms' := by
+  rw [lfields_cons_eq] at h
+  obtain ⟨⟨σ1, m⟩, h1, h2⟩ := Option.bind_eq_some_iff.1 h
+  obtain ⟨⟨σ3, ms'⟩, h3, h4⟩ := Option.map_eq_some_iff.1 h2
+  simp only [Prod.mk.injEq] at h4
+  obtain ⟨rfl, rfl⟩ := h4
+  exact ⟨σ1, m, ms', h1, h3, rfl⟩
+
+theorem lfields_append (blk : Bool) :
+    ∀ (σ : PEnv) (l1 l2 : List Ast.StructDecl),
+    lfields dm blk σ (l1 ++ l2) = (lfields dm blk σ l1).bind fun r =>
+      (lfields dm blk r.1 l2).map fun r' => (r'.1, r.2 ++ r'.2)
+  | σ, [], l2 => by
+    simp only [List.nil_append, lfields, Option.bind_some, List.nil_append]
+    cases lfields dm blk σ l2 <;> simp
+  | σ, d :: l1, l2 => by
+    rw [List.cons_append, lfields_cons_eq, lfields_cons_eq]
+    cases lfstep dm blk σ d with
+    | none => rfl
+    | some r =>
+      simp only [Option.bind_some, lfields_append blk r.1 l1 l2]
+      cases lfields dm blk r.1 l1 with
+      | none => rfl
+      | some r1 =>
+        simp only [Option.bind_some, Option.map_some]
+        cases lfields dm blk r1.1 l2 <;> simp
+
+/-- What `ldefine` reads: the identifiers `σ0` as the member list begins,
+of the same identifiers and types as `σ`, its members, and the type it
+then completes, which the name `y` names, of the core tag `c`. -/
+theorem ldefine_some {blk : Bool} {σ σ1 : PEnv} {u : Bool} {tag : Option String}
+    {members : List Ast.StructDecl} (h : ldefine dm blk σ u tag members = some σ1) :
+    ∃ σ0 y c σ' ms, lfields dm blk σ0 members = some (σ', ms) ∧
+      σ'.defCore dm (if u then .union else .struct) y c ms = some σ1 ∧
+      σ0.ids = σ.ids ∧ σ0.ret = σ.ret ∧ σ0.call = σ.call ∧ σ0.tags = σ.tags ∧ σ0.cq = σ.cq ∧
+      σ0.bits = σ.bits ∧ σ.ntag ≤ σ0.ntag ∧ y = tagOf tag := by
+  cases tag with
+  | some x =>
+    cases blk
+    · simp only [ldefine, Bool.false_eq_true, ↓reduceIte] at h
+      split at h
+      · split at h
+        · rename_i σ' ms hf
+          exact ⟨_, _, _, σ', ms, hf, h, rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, rfl⟩
+        · cases h
+      · cases h
+    · simp only [ldefine, ↓reduceIte] at h
+      split at h
+      · cases h
+      · split at h
+        · rename_i σ' ms hf
+          exact ⟨_, _, _, σ', ms, hf, h, rfl, rfl, rfl, rfl, rfl, rfl, by simp [PEnv.openTag], rfl⟩
+        · cases h
+  | none =>
+    unfold ldefine at h
+    split at h
+    · rename_i σ' ms hf
+      exact ⟨_, _, _, σ', ms, hf, h, rfl, rfl, rfl, rfl, rfl, rfl, by simp [PEnv.openTag], rfl⟩
+    · cases h
+
+mutual
+/-- A definition of a structure or union type declares no identifier
+(§6.7.2.3p6), even with the types its members define. -/
+theorem ldefine_ids : ∀ {blk : Bool} {σ σ1 : PEnv} {u : Bool} {tag : Option String}
+    {members : List Ast.StructDecl}, ldefine dm blk σ u tag members = some σ1 →
+    σ1.ids = σ.ids ∧ σ1.ret = σ.ret ∧ σ1.call = σ.call
+  | blk, σ, σ1, u, tag, members, h => by
+    obtain ⟨σ0, y, c, σ', ms, hf, hd, h1, h2, h3, -⟩ := ldefine_some h
+    obtain ⟨_, _, _, p, E, _, _, rfl⟩ := defCore_some hd
+    have := lfields_ids hf
+    exact ⟨this.1.trans h1, this.2.1.trans h2, this.2.2.trans h3⟩
+
+theorem lfields_ids : ∀ {blk : Bool} {σ σ2 : PEnv} {members : List Ast.StructDecl}
+    {ms : List LMem}, lfields dm blk σ members = some (σ2, ms) →
+    σ2.ids = σ.ids ∧ σ2.ret = σ.ret ∧ σ2.call = σ.call
+  | blk, σ, σ2, [], ms, h => by
+    simp only [lfields, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨rfl, rfl, rfl⟩
+  | blk, σ, σ2, d :: rest, ms, h => by
+    obtain ⟨σ1, m, ms', hs, hr, -⟩ := lfields_cons h
+    have h2 := lfields_ids hr
+    obtain ⟨d', -, -, -, hd⟩ := lfstep_some hs
+    rcases hd with ⟨rfl, -⟩ | ⟨u, tag, members, ds, rfl, h1, -⟩
+    · exact h2
+    · have h1' := ldefine_ids h1
+      exact ⟨h2.1.trans h1'.1, h2.2.1.trans h1'.2.1, h2.2.2.trans h1'.2.2⟩
+end
+
+/-- Without bit-fields in the member declarations, the layout has none. -/
+theorem lpack_noBits (dm : DataModel) (E : TypeEnv) (u : Bool) :
+    ∀ (p : LPack) (ms : List LMem) (q : LPack), (∀ m ∈ ms, m.inBlock = true) →
+      lpack dm E u p ms = some q → q.bfs = p.bfs
+  | p, [], q, _, h => by simp only [lpack, Option.some.injEq] at h; rw [h]
+  | p, .plain x t c :: ms, q, hb, h => by
+    simp only [lpack] at h
+    split at h
+    · rw [lpack_noBits dm E u _ ms q (fun m hm => hb m (List.mem_cons_of_mem _ hm)) h]
+      unfold LPack.close; split <;> (try split) <;> rfl
+    · cases h
+  | p, .anon t :: ms, q, hb, h => by
+    simp only [lpack] at h
+    split at h
+    · rw [lpack_noBits dm E u _ ms q (fun m hm => hb m (List.mem_cons_of_mem _ hm)) h]
+      unfold LPack.close; split <;> (try split) <;> rfl
+    · cases h
+  | p, .bits .. :: ms, q, hb, h => by
+    have := hb _ List.mem_cons_self
+    simp [LMem.inBlock] at this
+
+mutual
+/-- A definition in a block declares no bit-fields (`LMem.inBlock`). -/
+theorem ldefine_bits : ∀ {σ σ1 : PEnv} {u : Bool} {tag : Option String}
+    {members : List Ast.StructDecl}, ldefine dm true σ u tag members = some σ1 → σ1.bits = σ.bits
+  | σ, σ1, u, tag, members, h => by
+    obtain ⟨σ0, y, c, σ', ms, hf, hd, -, -, -, -, -, h6, -⟩ := ldefine_some h
+    obtain ⟨-, -, -, p, E, hp, -, rfl⟩ := defCore_some hd
+    have hb := lfields_bits hf
+    have : p.bfs = [] := lpack_noBits dm _ _ {} ms p hb.2 hp
+    simp [this, hb.1, h6]
+
+theorem lfields_bits : ∀ {σ σ2 : PEnv} {members : List Ast.StructDecl}
+    {ms : List LMem}, lfields dm true σ members = some (σ2, ms) →
+    σ2.bits = σ.bits ∧ ∀ m ∈ ms, m.inBlock = true
+  | σ, σ2, [], ms, h => by
+    simp only [lfields, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨rfl, fun _ h => (by cases h)⟩
+  | σ, σ2, d :: rest, ms, h => by
+    obtain ⟨σ1, m, ms', hs, hr, rfl⟩ := lfields_cons h
+    have h2 := lfields_bits hr
+    obtain ⟨d', -, -, hib, hd⟩ := lfstep_some hs
+    have hb1 : σ1.bits = σ.bits := by
+      rcases hd with ⟨rfl, -⟩ | ⟨u, tag, members, ds, rfl, h1, -⟩
+      · rfl
+      · exact ldefine_bits h1
+    refine ⟨h2.1.trans hb1, fun m' hm' => ?_⟩
+    rcases List.mem_cons.1 hm' with rfl | hm'
+    · exact hib rfl
+    · exact h2.2 m' hm'
+end
+
+mutual
+/-- A definition in a block keeps the tags declared in the block before
+(§6.2.1p4): they stay declared there, and name the same types, but for
+`tagOf none`, which a definition without a tag declares again. -/
+theorem ldefine_here : ∀ {σ σ1 : PEnv} {u : Bool} {tag : Option String}
+    {members : List Ast.StructDecl}, ldefine dm true σ u tag members = some σ1 →
+    (∀ z ∈ σ.here, z ∈ σ1.here ∧ (z ≠ Elab.anonTag → σ1.stags z = σ.stags z)) ∧
+      σ.ntag < σ1.ntag
+  | σ, σ1, u, tag, members, h => by
+    cases tag with
+    | some x =>
+      simp only [ldefine, ↓reduceIte] at h
+      split at h
+      · cases h
+      rename_i hx
+      split at h
+      · rename_i σ' ms hf
+        obtain ⟨-, -, -, p, E, -, -, rfl⟩ := defCore_some h
+        obtain ⟨H, hn⟩ := lfields_here hf
+        refine ⟨fun z hz => ?_, by simp only [PEnv.openTag] at hn; show σ.ntag < σ'.ntag; omega⟩
+        have hzx : z ≠ x := fun e => hx (.inl (e ▸ hz))
+        obtain ⟨h1, h2⟩ := H z (by simp [PEnv.openTag, hz])
+        refine ⟨h1, fun hza => ?_⟩
+        simp only [hzx, ↓reduceIte]
+        rw [h2 hza]
+        simp [PEnv.openTag, hzx]
+      · cases h
+    | none =>
+      unfold ldefine at h
+      split at h
+      · rename_i σ' ms hf
+        obtain ⟨-, -, -, p, E, -, -, rfl⟩ := defCore_some h
+        obtain ⟨H, hn⟩ := lfields_here hf
+        refine ⟨fun z hz => ?_, by simp only [PEnv.openTag] at hn; show σ.ntag < σ'.ntag; omega⟩
+        obtain ⟨h1, h2⟩ := H z (by simp [PEnv.openTag, hz])
+        refine ⟨h1, fun hza => ?_⟩
+        simp only [hza, ↓reduceIte]
+        rw [h2 hza]
+        simp [PEnv.openTag, hza]
+      · cases h
+
+theorem lfields_here : ∀ {σ σ2 : PEnv} {members : List Ast.StructDecl}
+    {ms : List LMem}, lfields dm true σ members = some (σ2, ms) →
+    (∀ z ∈ σ.here, z ∈ σ2.here ∧ (z ≠ Elab.anonTag → σ2.stags z = σ.stags z)) ∧
+      σ.ntag ≤ σ2.ntag
+  | σ, σ2, [], ms, h => by
+    simp only [lfields, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨fun z hz => ⟨hz, fun _ => rfl⟩, Nat.le_refl _⟩
+  | σ, σ2, d :: rest, ms, h => by
+    obtain ⟨σ1, m, ms', hs, hr, -⟩ := lfields_cons h
+    obtain ⟨H2, hn2⟩ := lfields_here hr
+    obtain ⟨d', -, -, -, hd⟩ := lfstep_some hs
+    rcases hd with ⟨rfl, -⟩ | ⟨u, tag, members, ds, rfl, h1, -⟩
+    · exact ⟨H2, hn2⟩
+    · obtain ⟨H1, hn1⟩ := ldefine_here h1
+      refine ⟨fun z hz => ?_, by omega⟩
+      obtain ⟨a1, b1⟩ := H1 z hz
+      obtain ⟨a2, b2⟩ := H2 z a1
+      exact ⟨a2, fun hza => (b2 hza).trans (b1 hza)⟩
+end
+
+end
+
 theorem PEnv.withTy_withTy (σ τ ρ : PEnv) : (σ.withTy τ).withTy ρ = σ.withTy ρ := rfl
 
 theorem PEnv.fwdTag_withTy (σ τ : PEnv) (k : CompositeKind) (x : String) :
@@ -1105,12 +1771,6 @@ theorem PEnv.fwdTag_fresh {σ : PEnv} {k : CompositeKind} {x : String} (h : x �
     σ.fwdTag k x = σ.freshTag k x := by
   simp only [PEnv.fwdTag, h, ite_false]; rfl
 
-theorem PEnv.declTag_withTy (σ τ : PEnv) (k : CompositeKind) (o : Option String) :
-    (σ.withTy τ).declTag k o = σ.withTy (τ.declTag k o) := by
-  cases o with
-  | some x => exact PEnv.fwdTag_withTy σ τ k x
-  | none => rfl
-
 theorem PEnv.defineTag_withTy (dm : DataModel) (σ τ : PEnv) (k : CompositeKind) (c : String)
     (ms : List (String × CType × Bool)) :
     (σ.withTy τ).defineTag dm k c ms = (τ.defineTag dm k c ms).map σ.withTy := by
@@ -1122,17 +1782,127 @@ theorem PEnv.defineTag_withTy (dm : DataModel) (σ τ : PEnv) (k : CompositeKind
     cases TypeEnv.define dm τ.tags _ <;> rfl
   · simp only [h, Bool.false_eq_true, ite_false]; rfl
 
-theorem PEnv.defBlock_withTy (dm : DataModel) (σ τ : PEnv) (k : CompositeKind) (x : Option String)
+theorem PEnv.defAgain_withTy (dm : DataModel) (σ τ : PEnv) (k : CompositeKind) (x : String)
     (members : List Ast.StructDecl) :
-    (σ.withTy τ).defBlock dm k x members = (τ.defBlock dm k x members).map σ.withTy := by
-  unfold PEnv.defBlock
-  rw [PEnv.declTag_withTy]
+    (σ.withTy τ).defAgain dm k x members = (τ.defAgain dm k x members).map σ.withTy := by
+  unfold PEnv.defAgain
   simp only [PEnv.withTy_stags]
   split
   · split
     · rw [PEnv.defineTag_withTy]
     · rfl
   · rfl
+
+theorem PEnv.openTag_withTy (σ τ : PEnv) (y : String) (k : CompositeKind) (c : String) :
+    (σ.withTy τ).openTag y k c = σ.withTy (τ.openTag y k c) := rfl
+
+theorem PEnv.srcNames_withTy (σ τ : PEnv) : (σ.withTy τ).srcNames = τ.srcNames := by
+  funext n t
+  induction n generalizing t with
+  | zero => simp [PEnv.srcNames]
+  | succ n ih => cases t <;> simp [PEnv.srcNames, PEnv.srcFields, ih]
+
+theorem PEnv.defCore_withTy (dm : DataModel) (σ τ : PEnv) (k : CompositeKind) (y c : String)
+    (ms : List LMem) :
+    (σ.withTy τ).defCore dm k y c ms = (τ.defCore dm k y c ms).map σ.withTy := by
+  have hn : LMem.names (σ.withTy τ) = LMem.names τ := by
+    funext m; cases m <;> simp only [LMem.names, PEnv.srcNames_withTy]
+  unfold PEnv.defCore
+  simp only [PEnv.withTy_tags, hn]
+  split
+  · split
+    · cases TypeEnv.define dm τ.tags _ <;> rfl
+    · rfl
+  · rfl
+
+theorem lfstep_field (dm : DataModel) (blk : Bool) (σ : PEnv) (specs : List Ast.Spec)
+    (ds : List Ast.StructDeclarator) :
+    lfstep dm blk σ (.field specs ds) = (match specs with
+      | [.su u tag ms] =>
+        (ldefine dm blk σ u tag ms).map fun σ1 => (σ1, Ast.StructDecl.field [.suRef u (tagOf tag)] ds)
+      | _ => some (σ, .field specs ds)).bind fun r =>
+        match lfield r.1.stags (if blk then fun _ => none else r.1.tds) r.2 with
+        | some m => if lmemOk dm r.1.tags m && (!blk || m.inBlock) then some (r.1, m) else none
+        | none => none := by
+  simp only [lfstep]
+  split <;> rename_i heq <;> simp only [heq, Option.bind_some, Option.bind_none]
+
+mutual
+/-- A definition in a block reads only the tags and the types of the
+identifiers in scope. -/
+theorem ldefine_withTy (dm : DataModel) : ∀ (σ τ : PEnv) (u : Bool) (o : Option String)
+    (members : List Ast.StructDecl),
+    ldefine dm true (σ.withTy τ) u o members = (ldefine dm true τ u o members).map σ.withTy
+  | σ, τ, u, some x, members => by
+    by_cases hx : x ∈ τ.here ∨ '.' ∈ x.toList
+    · simp only [ldefine, ↓reduceIte, PEnv.withTy_here, hx, Option.map_none]
+    · simp only [ldefine, ↓reduceIte, PEnv.withTy_here, hx]
+      rw [show ({ σ.withTy τ with ntag := (σ.withTy τ).ntag + 1, here := x :: τ.here } : PEnv).openTag x
+          (if u then .union else .struct) (Elab.blockTag x (σ.withTy τ).ntag) =
+          σ.withTy (({ τ with ntag := τ.ntag + 1, here := x :: τ.here } : PEnv).openTag x
+          (if u then .union else .struct) (Elab.blockTag x τ.ntag)) from rfl, lfields_withTy]
+      cases lfields dm true _ members with
+      | none => rfl
+      | some r => exact PEnv.defCore_withTy dm σ r.1 _ _ _ r.2
+  | σ, τ, u, none, members => by
+    simp only [ldefine, ↓reduceIte, PEnv.withTy_here]
+    rw [show ({ σ.withTy τ with ntag := (σ.withTy τ).ntag + 1, here := Elab.anonTag :: τ.here } : PEnv).openTag
+          Elab.anonTag (if u then .union else .struct) (Elab.blockTag Elab.anonTag (σ.withTy τ).ntag) =
+          σ.withTy (({ τ with ntag := τ.ntag + 1, here := Elab.anonTag :: τ.here } : PEnv).openTag
+          Elab.anonTag (if u then .union else .struct) (Elab.blockTag Elab.anonTag τ.ntag)) from rfl,
+      lfields_withTy]
+    cases lfields dm true _ members with
+    | none => rfl
+    | some r => exact PEnv.defCore_withTy dm σ r.1 _ _ _ r.2
+
+theorem lfields_withTy (dm : DataModel) : ∀ (σ τ : PEnv) (members : List Ast.StructDecl),
+    lfields dm true (σ.withTy τ) members =
+      (lfields dm true τ members).map fun (r : PEnv × List LMem) => (σ.withTy r.1, r.2)
+  | σ, τ, [] => by simp [lfields]
+  | σ, τ, .assert .. :: _ => by simp [lfields]
+  | σ, τ, .field specs ds :: rest => by
+    rw [lfields_cons_eq, lfields_cons_eq]
+    have hs : (match specs with
+        | [.su u tag ms] =>
+          (ldefine dm true (σ.withTy τ) u tag ms).map fun σ1 =>
+            (σ1, Ast.StructDecl.field [.suRef u (tagOf tag)] ds)
+        | _ => some (σ.withTy τ, .field specs ds)) = (match specs with
+        | [.su u tag ms] =>
+          (ldefine dm true τ u tag ms).map fun σ1 => (σ1, Ast.StructDecl.field [.suRef u (tagOf tag)] ds)
+        | _ => some (τ, .field specs ds)).map fun (r : PEnv × Ast.StructDecl) => (σ.withTy r.1, r.2) := by
+      split
+      · rename_i u tag ms
+        rw [ldefine_withTy dm σ τ u tag ms]
+        cases ldefine dm true τ u tag ms <;> rfl
+      · rfl
+    rw [lfstep_field, lfstep_field, hs]
+    simp only [Option.bind_map, Option.map_bind, Option.bind_assoc]
+    congr 1
+    funext r
+    obtain ⟨σ1, d⟩ := r
+    simp only [Function.comp_def, PEnv.withTy_stags, PEnv.withTy_tags, ↓reduceIte]
+    cases lfield σ1.stags (fun _ => none) d with
+    | none => rfl
+    | some m =>
+      simp only
+      by_cases hc : (lmemOk dm σ1.tags m && (!true || m.inBlock)) = true
+      · simp only [hc, ↓reduceIte, Option.bind_some, lfields_withTy dm σ σ1 rest, Option.map_map]
+        rfl
+      · simp only [hc, Bool.false_eq_true, ↓reduceIte, Option.bind_none, Option.map_none]
+end
+
+theorem PEnv.defBlock_withTy (dm : DataModel) (σ τ : PEnv) (u : Bool) (x : Option String)
+    (members : List Ast.StructDecl) :
+    (σ.withTy τ).defBlock dm u x members = (τ.defBlock dm u x members).map σ.withTy := by
+  unfold PEnv.defBlock
+  cases x with
+  | some x =>
+    by_cases hx : x ∈ τ.here
+    · simp only [PEnv.withTy_here, hx, ↓reduceIte]
+      exact PEnv.defAgain_withTy dm σ τ _ x members
+    · simp only [PEnv.withTy_here, hx, ↓reduceIte]
+      exact ldefine_withTy dm σ τ u (some x) members
+  | none => exact ldefine_withTy dm σ τ u none members
 
 theorem PEnv.fwdTag_eq (σ : PEnv) (k : CompositeKind) (x : String) :
     σ.fwdTag k x = σ.withTy (σ.fwdTag k x) := by
@@ -1146,31 +1916,31 @@ theorem PEnv.fwdTag_eq (σ : PEnv) (k : CompositeKind) (x : String) :
 @[simp] theorem PEnv.fwdTag_call (σ : PEnv) (k : CompositeKind) (x : String) :
     (σ.fwdTag k x).call = σ.call := by rw [PEnv.fwdTag_eq]; rfl
 
-theorem PEnv.defBlock_eq {dm : DataModel} {σ σ1 : PEnv} {k : CompositeKind} {x : Option String}
-    {members : List Ast.StructDecl} (h : σ.defBlock dm k x members = some σ1) :
+theorem PEnv.defBlock_eq {dm : DataModel} {σ σ1 : PEnv} {u : Bool} {x : Option String}
+    {members : List Ast.StructDecl} (h : σ.defBlock dm u x members = some σ1) :
     σ1 = σ.withTy σ1 := by
-  have h2 := PEnv.defBlock_withTy dm σ σ k x members
+  have h2 := PEnv.defBlock_withTy dm σ σ u x members
   rw [PEnv.withTy_self, h] at h2
   simp only [Option.map_some, Option.some.injEq] at h2
   exact h2
 
-theorem PEnv.defBlock_ret {dm : DataModel} {σ σ1 : PEnv} {k : CompositeKind} {x : Option String}
-    {members : List Ast.StructDecl} (h : σ.defBlock dm k x members = some σ1) : σ1.ret = σ.ret := by
+theorem PEnv.defBlock_ret {dm : DataModel} {σ σ1 : PEnv} {u : Bool} {x : Option String}
+    {members : List Ast.StructDecl} (h : σ.defBlock dm u x members = some σ1) : σ1.ret = σ.ret := by
   rw [PEnv.defBlock_eq h]; rfl
 
-theorem PEnv.defBlock_ids {dm : DataModel} {σ σ1 : PEnv} {k : CompositeKind} {x : Option String}
-    {members : List Ast.StructDecl} (h : σ.defBlock dm k x members = some σ1) : σ1.ids = σ.ids := by
+theorem PEnv.defBlock_ids {dm : DataModel} {σ σ1 : PEnv} {u : Bool} {x : Option String}
+    {members : List Ast.StructDecl} (h : σ.defBlock dm u x members = some σ1) : σ1.ids = σ.ids := by
   rw [PEnv.defBlock_eq h]; rfl
 
 @[simp] theorem PEnv.fwdTag_ecs (σ : PEnv) (k : CompositeKind) (x : String) :
     (σ.fwdTag k x).ecs = σ.ecs := by unfold PEnv.ecs; rw [PEnv.fwdTag_ids]
 
-theorem PEnv.defBlock_ecs {dm : DataModel} {σ σ1 : PEnv} {k : CompositeKind} {x : Option String}
-    {members : List Ast.StructDecl} (h : σ.defBlock dm k x members = some σ1) : σ1.ecs = σ.ecs := by
+theorem PEnv.defBlock_ecs {dm : DataModel} {σ σ1 : PEnv} {u : Bool} {x : Option String}
+    {members : List Ast.StructDecl} (h : σ.defBlock dm u x members = some σ1) : σ1.ecs = σ.ecs := by
   unfold PEnv.ecs; rw [PEnv.defBlock_ids h]
 
-theorem PEnv.defBlock_call {dm : DataModel} {σ σ1 : PEnv} {k : CompositeKind} {x : Option String}
-    {members : List Ast.StructDecl} (h : σ.defBlock dm k x members = some σ1) :
+theorem PEnv.defBlock_call {dm : DataModel} {σ σ1 : PEnv} {u : Bool} {x : Option String}
+    {members : List Ast.StructDecl} (h : σ.defBlock dm u x members = some σ1) :
     σ1.call = σ.call := by
   rw [PEnv.defBlock_eq h]; rfl
 
@@ -1255,11 +2025,67 @@ theorem tagsI_eq (dm : DataModel) (σ : PEnv) (items : List Ast.BlockItem) :
   conv => lhs; rw [← PEnv.withTy_self σ]
   exact tagsI_withTy dm σ σ items
 
+theorem PEnv.defineTag_bits {dm : DataModel} {σ σ1 : PEnv} {k : CompositeKind} {c : String}
+    {ms : List (String × CType × Bool)} (h : σ.defineTag dm k c ms = some σ1) : σ1.bits = σ.bits := by
+  unfold PEnv.defineTag at h
+  split at h
+  · obtain ⟨E, -, rfl⟩ := Option.map_eq_some_iff.1 h; rfl
+  · cases h
+
+theorem PEnv.defAgain_bits {dm : DataModel} {σ σ1 : PEnv} {k : CompositeKind} {x : String}
+    {members : List Ast.StructDecl} (h : σ.defAgain dm k x members = some σ1) : σ1.bits = σ.bits := by
+  unfold PEnv.defAgain at h
+  split at h
+  · split at h
+    · exact PEnv.defineTag_bits h
+    · cases h
+  · cases h
+
+theorem PEnv.defBlock_bits {dm : DataModel} {σ σ1 : PEnv} {u : Bool} {x : Option String}
+    {members : List Ast.StructDecl} (h : σ.defBlock dm u x members = some σ1) : σ1.bits = σ.bits := by
+  cases x with
+  | some x =>
+    by_cases hx : x ∈ σ.here
+    · simp only [PEnv.defBlock, hx, ↓reduceIte] at h
+      exact PEnv.defAgain_bits h
+    · simp only [PEnv.defBlock, hx, ↓reduceIte] at h
+      exact ldefine_bits h
+  | none => exact ldefine_bits h
+
+theorem tagsD_bits (dm : DataModel) (σ : PEnv) (d : Ast.Decl) : (tagsD dm σ d).bits = σ.bits := by
+  unfold tagsD
+  split
+  · rename_i σ1 h
+    unfold ltagOf at h
+    split at h
+    · cases h; unfold PEnv.fwdTag; split <;> rfl
+    · split at h
+      · split at h
+        · cases h; exact PEnv.defBlock_bits (by assumption)
+        · cases h
+      · cases h; exact PEnv.defBlock_bits (by assumption)
+      · cases h
+    · cases h; rename_i o _ _; cases o <;> rfl
+    · cases h
+  · rfl
+
+mutual
+theorem tagsS_bits (dm : DataModel) : ∀ (σ : PEnv) (s : Ast.Stmt), (tagsS dm σ s).bits = σ.bits
+  | _, .compound _ => rfl
+  | σ, .ifThen _ t | σ, .while _ t | σ, .doWhile t _ | σ, .for _ _ _ t | σ, .labeled _ t
+  | σ, .case _ t | σ, .default t | σ, .switch _ t => tagsS_bits dm σ t
+  | σ, .ifElse _ t e => (tagsS_bits dm _ e).trans (tagsS_bits dm σ t)
+  | _, .forDecl .. => rfl
+  | _, .expr _ | _, .goto _ | _, .continue | _, .break | _, .return _ => rfl
+
 /-- The bit-fields of the types are those of file scope: no block item
-changes them (block-scope types have none). -/
-theorem tagsI_bits (dm : DataModel) (σ : PEnv) (items : List Ast.BlockItem) :
-    (tagsI dm σ items).bits = σ.bits := by
-  rw [tagsI_eq dm σ items]; rfl
+changes them (block-scope types have none, `LMem.inBlock`). -/
+theorem tagsI_bits (dm : DataModel) : ∀ (σ : PEnv) (items : List Ast.BlockItem),
+    (tagsI dm σ items).bits = σ.bits
+  | _, [] => rfl
+  | σ, .stmt _ s :: rest => (tagsI_bits dm _ rest).trans (tagsS_bits dm σ s)
+  | σ, .decl _ d :: rest => (tagsI_bits dm _ rest).trans (tagsD_bits dm σ d)
+end
 
 @[simp] theorem tagsS_ids (dm : DataModel) (σ : PEnv) (s : Ast.Stmt) : (tagsS dm σ s).ids = σ.ids := by
   rw [tagsS_eq]; rfl
@@ -2160,7 +2986,7 @@ inductive LItems : PEnv → List Pointer → Mem → List Ast.BlockItem → Opti
       LItemsRun (σ.fwdTag (if u then .union else .struct) x) ps m rest tg r →
       LItems σ ps m (.decl l (.decl [.suRef u x] []) :: rest) tg r
   | tagDef {σ ps m l u o members ds rest tg σ1 r} :
-      σ.defBlock dm (if u then .union else .struct) o members = some σ1 →
+      σ.defBlock dm u o members = some σ1 →
       LItems σ1 ps m (.decl l (.decl [.suRef u (tagOf o)] ds) :: rest) tg r →
       LItems σ ps m (.decl l (.decl [.su u o members] ds) :: rest) tg r
   | enumD {σ ps m l o items c rest tg σ1 r} : lenumerators dm (σ.enumTag o) items 0 = some σ1 →
