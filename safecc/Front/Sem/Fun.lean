@@ -610,6 +610,14 @@ def ltagDecl (dm : DataModel) (σ : PEnv) :
     | none, _ => none
   | _ => none
 
+/-- Whether `σ` declares `x` as a typedef name for the type `t`,
+`const`-qualified or not (`c`): a typedef name may be declared again as
+the same type (§6.7p3), which changes nothing. -/
+def ltdefAgain (σ : PEnv) (x : String) (t : CType) (c : Bool) : Bool :=
+  match σ.ids x with
+  | some (.tdef t' c') => decide (t' = t ∧ c' = c)
+  | _ => false
+
 /-- A typedef declaration at file scope whose specifiers define a
 structure or union type (§6.7.8, §6.7.2.1, §6.7.2.3p6): the storage-class
 specifier `typedef` first (§6.7.1p5), then the definition of the type
@@ -791,8 +799,9 @@ declaration is one of:
   of whose identifiers is declared before it (§6.7p3), in scope for the
   declarations after it (§6.2.1p4, p7);
 * a typedef declaration (`ltdef`, §6.7.8), whose identifier is not
-  declared before it (§6.7p3), a typedef name for the declarations after
-  it (§6.2.1p4, p7, §6.7.8p3);
+  declared before it or is a typedef name for the same type
+  (`ltdefAgain`, §6.7p3), a typedef name for the declarations after it
+  (§6.2.1p4, p7, §6.7.8p3);
 * a typedef declaration whose specifiers define a structure or union
   type (`ltagTdef`), which is then as the definition of the type above
   followed by a typedef declaration of the type.
@@ -840,7 +849,8 @@ def lunitA (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer)
           | none =>
             match ltdef dm σ dcl with
             | some (x, t, c) =>
-              if (σ.ids x).isNone then lunitA dm frame ptrs (σ.bind x (.tdef t c)) os rest
+              if (σ.ids x).isNone || ltdefAgain σ x t c then
+                lunitA dm frame ptrs (σ.bind x (.tdef t c)) os rest
               else none
             | none =>
               match ltagTdef dm σ dcl with

@@ -2892,10 +2892,12 @@ theorem UInv.bindEnum {σ : PEnv} {s : Elab.St} {x : String} (v : Int)
     have hox : o.1.name ≠ x := fun e => by rw [e, hx] at hto; cases hto
     simp [PEnv.bind, hox, hto]
 
-/-- The scopes agree after a new identifier `x` is declared at file scope
-as a typedef name for the type `t` (§6.7.8p3, §6.2.1p4). -/
+/-- The scopes agree after a new identifier `x`, or a typedef name for
+the type `t` (§6.7p3), is declared at file scope as a typedef name for
+the type `t` (§6.7.8p3, §6.2.1p4). -/
 theorem UInv.bindTdef {σ : PEnv} {s : Elab.St} {x : String} {t : CType} {c : Bool}
-    (h : UInv dm ptrs FS pre OS opre σ s) (hx : σ.ids x = none) (hf : ∀ k, t ≠ .float k)
+    (h : UInv dm ptrs FS pre OS opre σ s) (hx : σ.ids x = none ∨ σ.ids x = some (.tdef t c))
+    (hf : ∀ k, t ≠ .float k)
     (hfn : isFunc t = false) (hot : objTy σ.tags t = true) :
     UInv dm ptrs FS pre OS opre (σ.bind x (.tdef t c))
       { s with ids := bindIds s.ids x (.typedef { ty := t, const := c }) } := by
@@ -2908,7 +2910,10 @@ theorem UInv.bindTdef {σ : PEnv} {s : Elab.St} {x : String} {t : CType} {c : Bo
       split at hy
       · cases hy; exact hot
       · exact h.tdobj y t' c' hy⟩, h.multi, h.unit,
-    h.ld, by have h1 := h.one; revert h1; cases s.ids <;> simp [bindIds], h.ls.tdef hx,
+    h.ld, by have h1 := h.one; revert h1; cases s.ids <;> simp [bindIds],
+    by rcases hx with hx | hx
+       · exact h.ls.tdef hx
+       · rw [PEnv.bind_self hx]; exact h.ls,
     fun y hy => ?_, h.funs, h.units, h.objs, fun o ho => ?_, h.ftags, h.otags, h.onodup⟩
   · simp only [PEnv.bind] at hy
     split at hy
@@ -2943,19 +2948,20 @@ theorem UInv.bindTdef {σ : PEnv} {s : Elab.St} {x : String} {t : CType} {c : Bo
       simp only [hyx, ↓reduceIte]
       exact h.enum y w hy
   · obtain ⟨r, ps, hb⟩ := h.bound y hy
-    have hyx : y ≠ x := fun e => by rw [e, hx] at hb; cases hb
+    have hyx : y ≠ x := fun e => by rcases hx with hx | hx <;> rw [e, hx] at hb <;> cases hb
     exact ⟨r, ps, by simp [PEnv.bind, hyx, hb]⟩
   · have hto := h.obound o ho
-    have hox : o.1.name ≠ x := fun e => by rw [e, hx] at hto; cases hto
+    have hox : o.1.name ≠ x := fun e => by rcases hx with hx | hx <;> rw [e, hx] at hto <;> cases hto
     simp [PEnv.bind, hox, hto]
 
 /-- The elaborator on a typedef declaration at file scope (§6.7.8) of an
-identifier no declaration before declares: the scopes agree after it,
-with the identifier a typedef name for the type it names (`ltdef`). -/
+identifier no declaration before declares, or that is a typedef name for
+the same type (§6.7p3): the scopes agree after it, with the identifier a
+typedef name for the type it names (`ltdef`). -/
 theorem UInv.tdefDecl (hs : PSane dm) {σ : PEnv} {s s' : Elab.St} {d : Ast.Decl} {x : String}
     {t : CType} {c : Bool} {out : List Stmt}
     (h : UInv dm ptrs FS pre OS opre σ s) (htd : ltdef dm σ d = some (x, t, c))
-    (hx : σ.ids x = none) (he : elabDecl d s = .ok (out, s')) :
+    (hx : σ.ids x = none ∨ σ.ids x = some (.tdef t c)) (he : elabDecl d s = .ok (out, s')) :
     UInv dm ptrs FS pre OS opre (σ.bind x (.tdef t c)) s' := by
   obtain ⟨specs, ds, rfl, hd, hot⟩ := ltdef_some htd
   obtain ⟨specs', ptrs', dd, t0, c0, i0, he0, hi, hb, hq', hdd, hc⟩ := ldecl_some hd
@@ -3056,7 +3062,7 @@ theorem UInv.tagTdef (hs : PSane dm) {σ σ1 : PEnv} {s s' : Elab.St} {d : Ast.D
       exact elabSpecs_tdefSu hS2 h1) hq'
     (sizeOk_lsize hs.sane (IceAgrees.ofEcs ⟨hU.edm, hU.enum, hU.ft.tagsOk⟩)) hdd he
   rw [hc]
-  exact hU.bindTdef hx (fun k e => by subst e; simp [objTy] at hot) (objTy_isFunc hot) hot
+  exact hU.bindTdef (.inl hx) (fun k e => by subst e; simp [objTy] at hot) (objTy_isFunc hot) hot
 
 /-- The elaborator on a declaration of enumeration constants at file
 scope (§6.7.2.2), with a tag or without: the scopes agree after it, with
