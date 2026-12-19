@@ -1023,12 +1023,68 @@ def CallOk (dm : DataModel) (ctx : Ctx Stmt) (fty : CType) (p : Pointer) (r : CT
       callFun ctx f fty (.ptr p) (List.zipWith toVal ps vs) m = .ok (w, m')) ∧
       ∀ v, ov = some v → Fits dm r v ∧ w = toVal r v
 
+/-- The flexible array members of the structure types of `σ`
+(§6.7.2.1p18) are those of types of `σ`, whose members of the core type
+and bit-fields have other names. -/
+def PEnv.FlexOk (σ : PEnv) : Prop :=
+  ∀ k tag x r, σ.flex.lookup (k, tag) = some (x, r) → ∃ ci, σ.tags.find? k tag = some ci ∧
+    (∀ m ∈ ci.decl.members, m.name ≠ x) ∧
+    ∀ b ∈ (σ.bits.lookup (k, tag)).getD [], b.name ≠ x
+
+/-- The elaborator has the flexible array members of the surface
+semantics (§6.7.2.1p18), as `PEnv.FlexOk` says. -/
+def FlexAg (σ : PEnv) (s : Elab.St) : Prop := s.flex = σ.flex ∧ σ.FlexOk
+
+/-- `PEnv.FlexOk` stays where the types are extended and the bit-fields
+of the types there are kept. -/
+theorem PEnv.FlexOk.ext {σ σ' : PEnv} (h : σ.FlexOk) (hf : σ'.flex = σ.flex)
+    (ht : TExt σ.tags σ'.tags)
+    (hb : ∀ k tag, (σ.tags.find? k tag).isSome = true → σ'.bits.lookup (k, tag) = σ.bits.lookup (k, tag)) :
+    σ'.FlexOk := by
+  intro k tag x r hx
+  rw [hf] at hx
+  obtain ⟨ci, hci, h1, h2⟩ := h k tag x r hx
+  exact ⟨ci, ht k tag ci hci, h1, by rw [hb k tag (by rw [hci]; rfl)]; exact h2⟩
+
+theorem FlexAg.congr {σ σ' : PEnv} {s s' : Elab.St} (h : FlexAg σ s) (hs : s'.flex = s.flex)
+    (hf : σ'.flex = σ.flex) (ht : σ'.tags = σ.tags) (hb : σ'.bits = σ.bits) : FlexAg σ' s' :=
+  ⟨by rw [hs, hf]; exact h.1, h.2.ext hf (by rw [ht]; exact TExt.refl _) (fun k tag _ => by rw [hb])⟩
+
+theorem FlexAg.nil {σ : PEnv} {s : Elab.St} (hs : s.flex = []) (hf : σ.flex = []) : FlexAg σ s :=
+  ⟨by rw [hs, hf], fun k tag x r h => by rw [hf] at h; cases h⟩
+
+theorem go_some_mem {f : String} : ∀ (ms : List Member) (os : List Nat) {o : Nat} {t : CType},
+    memberOffset?.go f ms os = some (o, t) → ∃ m ∈ ms, m.name = f
+  | [], _, _, _, h => by simp [memberOffset?.go] at h
+  | _ :: _, [], _, _, h => by simp [memberOffset?.go] at h
+  | m :: ms, o' :: os, o, t, h => by
+    simp only [memberOffset?.go] at h
+    split at h
+    · rename_i e
+      exact ⟨m, List.mem_cons_self, by simpa using e⟩
+    · obtain ⟨m', h1, h2⟩ := go_some_mem ms os h
+      exact ⟨m', List.mem_cons_of_mem _ h1, h2⟩
+
+/-- The member `g` of the core type of a structure or union type of `σ`
+is not its flexible array member (§6.7.2.1p18). -/
+theorem FlexAg.ne {σ : PEnv} {s : Elab.St} (h : FlexAg σ s) {k : CompositeKind} {tag g : String}
+    {o : Nat} {t : CType} (hm : memberOffset? σ.tags k tag g = some (o, t)) :
+    ∀ x r, s.flex.lookup (k, tag) = some (x, r) → x ≠ g := by
+  intro x r hx e
+  subst e
+  rw [h.1] at hx
+  obtain ⟨ci, hci, h1, -⟩ := h.2 k tag x r hx
+  simp only [memberOffset?, hci, Option.bind_some] at hm
+  obtain ⟨m, hm', rfl⟩ := go_some_mem _ _ hm
+  exact h1 m hm' rfl
+
 /-- The elaborator's scopes agree with the identifiers of the surface
 semantics, and the core environment with the objects; the elaborator
 and the core program have the structure and union types of the surface
 semantics, with their layout, and the core program has them among its
 types, which may also have the types the unit defines after the point
-(`TExt`, §6.2.1p4); none has a flexible array member or a `volatile`
+(`TExt`, §6.2.1p4); their flexible array members are the elaborator's
+(`FlexAg`, §6.7.2.1p18); none has a `volatile`
 member; their bit-fields are the elaborator's (§6.7.2.1p9, p11); the
 checks of the safe profile are off. -/
 structure PAgrees (dm : DataModel) (σ : PEnv) (s : Elab.St) (ctx : Ctx Stmt) (env : C.Env) :
@@ -1049,7 +1105,7 @@ structure PAgrees (dm : DataModel) (σ : PEnv) (s : Elab.St) (ctx : Ctx Stmt) (e
     ∀ m ∈ ci.decl.members, m.name ≠ b.name
   /-- The types with bit-fields are types of `σ`. -/
   bitsIn : ∀ k tag, (σ.bits.lookup (k, tag)).isSome = true → (σ.tags.find? k tag).isSome = true
-  noFlex : ∀ k tag, s.flex.lookup (k, tag) = none
+  flex : FlexAg σ s
   quals : ∀ k tag f, (s.memberQuals.lookup (k, tag, f)).getD (false, false) = (σ.cq k tag f, false)
   ret : s.ret = σ.ret
   /-- The core name of an object in scope is that of an object of the
@@ -1097,7 +1153,7 @@ theorem PAgrees.keep {s s' : Elab.St} (h : PAgrees dm σ s ctx env) (hk : PKeeps
     rw [hk.ids]; exact h.obj x t c p hx, fun x v hx => by rw [hk.ids]; exact h.enum x v hx,
     hk.tenv.trans h.tenv, h.ctenv, h.pos, 
     (congrArg (·.2.2.2.2.2.2.2.2.2.2.2) hk.prog).trans h.bits, h.bitsOk, h.bitsIn,
-    fun k tag => by rw [hk.flex]; exact h.noFlex k tag,
+    ⟨hk.flex.trans h.flex.1, h.flex.2⟩,
     fun k tag f => by rw [hk.memberQuals]; exact h.quals k tag f, hk.ret.trans h.ret,
     fun x t c p hx => by
       obtain ⟨core, q, st, h1, h2⟩ := h.taken x t c p hx
@@ -1145,7 +1201,7 @@ structure TyAg (σ : PEnv) (s : Elab.St) : Prop where
     ∀ m ∈ ci.decl.members, m.name ≠ b.name
   /-- The types with bit-fields are types of `σ`. -/
   bitsIn : ∀ k tag, (σ.bits.lookup (k, tag)).isSome = true → (σ.tags.find? k tag).isSome = true
-  flex : s.flex = []
+  flex : FlexAg σ s
   quals : ∀ k tag f, (s.memberQuals.lookup (k, tag, f)).getD (false, false) = (σ.cq k tag f, false)
   lay : ∀ tag ci, σ.tags.find? .struct tag = some ci → StructLayout s.dm σ.tags ci
   cnt : s.tagCount = σ.ntag
@@ -1181,19 +1237,13 @@ structure SKeeps (σ σ' : PEnv) (s s' : Elab.St) : Prop where
     (∀ k f, σ'.cq k y f = σ.cq k y f) ∧ (y ∈ s'.coreTags ↔ y ∈ s.coreTags)
 
 theorem PAgrees.tyAg {s : Elab.St} (h : PAgrees dm σ s ctx env) : TyAg σ s :=
-  ⟨h.tenv, h.pos, h.bits, h.bitsOk, h.bitsIn, by
-    have := h.noFlex
-    cases hf : s.flex with
-    | nil => rfl
-    | cons a l =>
-      have := this a.1.1 a.1.2
-      rw [hf] at this
-      simp [List.lookup] at this, h.quals, h.lay, h.cnt, h.comps, h.impl, h.complete, h.qdef⟩
+  ⟨h.tenv, h.pos, h.bits, h.bitsOk, h.bitsIn, h.flex, h.quals, h.lay, h.cnt, h.comps, h.impl,
+    h.complete, h.qdef⟩
 
 theorem TyAg.keep {s s' : Elab.St} (h : TyAg σ s) (hk : PKeeps s s') : TyAg σ s' :=
   ⟨hk.tenv.trans h.tenv, h.pos, 
     (congrArg (·.2.2.2.2.2.2.2.2.2.2.2) hk.prog).trans h.bits, h.bitsOk, h.bitsIn,
-    hk.flex.trans h.flex,
+    ⟨hk.flex.trans h.flex.1, h.flex.2⟩,
     fun k tag f => by rw [hk.memberQuals]; exact h.quals k tag f, by rw [hk.dm]; exact h.lay,
     by rw [← h.cnt]; exact congrArg (·.2.2.2.2.2.2.2.2.2.2.1) hk.prog,
     by rw [show s'.composites = s.composites from congrArg (·.2.2.2.2.2.1) hk.prog, hk.dm]; exact h.comps,
@@ -1238,7 +1288,7 @@ theorem PAgrees.adopt {σ' : PEnv} {s s' : Elab.St} (h : PAgrees dm σ s ctx env
     rw [hk.ids]; rw [hi] at hx; exact h.obj x t c p hx, fun x v hx => by
     rw [hk.ids]; rw [hi] at hx; exact h.enum x v hx,
     hk.ty.tenv, hct, hk.ty.pos, hk.ty.bits, hk.ty.bitsOk, hk.ty.bitsIn,
-    fun k tag => by rw [hk.ty.flex]; rfl, hk.ty.quals, by rw [hk.ret, hr]; exact h.ret,
+    hk.ty.flex, hk.ty.quals, by rw [hk.ret, hr]; exact h.ret,
     fun x t c p hx => by
       rw [hi] at hx
       obtain ⟨core, q, st, h1, h2⟩ := h.taken x t c p hx
@@ -1557,15 +1607,16 @@ theorem srcFields_eq {s : Elab.St} (hte : s.tenv = σ.tags) (hb : s.bitFields = 
     split <;> simp [Field.pair]
 
 theorem memberOf_congr {σ σ' : PEnv} (ht : σ'.tags = σ.tags) (hq : σ'.cq = σ.cq)
-    (hb : σ'.bits = σ.bits) : ∀ n k tag f, σ'.memberOf? n k tag f = σ.memberOf? n k tag f
+    (hb : σ'.bits = σ.bits) (hf : σ'.flex = σ.flex) :
+    ∀ n k tag f, σ'.memberOf? n k tag f = σ.memberOf? n k tag f
   | 0, _, _, _ => rfl
   | n + 1, k, tag, f => by
-    simp only [PEnv.memberOf?, PEnv.srcFields, ht, hb, hq, memberOf_congr ht hq hb n]
+    simp only [PEnv.memberOf?, PEnv.srcFields, ht, hb, hq, hf, memberOf_congr ht hq hb hf n]
 
 theorem member_congr {σ σ' : PEnv} (ht : σ'.tags = σ.tags) (hq : σ'.cq = σ.cq)
-    (hb : σ'.bits = σ.bits) : σ'.member? = σ.member? := by
+    (hb : σ'.bits = σ.bits) (hf : σ'.flex = σ.flex) : σ'.member? = σ.member? := by
   funext k tag f
-  simp only [PEnv.member?, memberOf_congr ht hq hb]
+  simp only [PEnv.member?, memberOf_congr ht hq hb hf]
 
 theorem go_of_mem (f : String) : ∀ (ms : List Member) (os : List Nat) {m : Member} {o : Nat},
     (m, o) ∈ ms.zip os → (ms.map (·.name)).Nodup → m.name = f →
@@ -1714,7 +1765,7 @@ one the elaborator does (`memberPath`), through the same anonymous
 structures and unions (§6.7.2.1p13); the loop of `selectMember` gives a
 chain of core members to it, at its offset. -/
 theorem memberOf_path {s : Elab.St} (hte : s.tenv = σ.tags) (hb : s.bitFields = σ.bits)
-    (hflex : ∀ k tag, s.flex.lookup (k, tag) = none)
+    (hflex : s.flex = σ.flex)
     (hnd : ∀ ci ∈ σ.tags, (ci.decl.members.map (·.name)).Nodup) :
     ∀ n k tag f, (σ.memberOf? n k tag f = none → memberPath s n k tag f = none) ∧
       ∀ o t c, σ.memberOf? n k tag f = some (some (o, t, c)) → ∃ path,
@@ -1764,11 +1815,16 @@ theorem memberOf_path {s : Elab.St} (hte : s.tenv = σ.tags) (hb : s.bitFields =
             rfl
       | none =>
         rw [hx] at hany hfind
+        by_cases hfl : ((σ.flex.lookup (k, tag)).map (·.1)) = some f
+        · have hsurf : σ.memberOf? (n + 1) k tag f = some none := by
+            simp only [PEnv.memberOf?, hsf, hfind, hfl, ↓reduceIte, Option.map_none]
+          rw [hsurf]
+          exact ⟨fun h => (by cases h), fun o t c h => (by cases h)⟩
         have hp : memberPath s (n + 1) k tag f = L.findSome? (pathStep s n f) := by
-          simp [memberPath, hfs, hany, hflex]
+          simp [memberPath, hfs, hany, hflex, hfl]
           rfl
         have hsurf : σ.memberOf? (n + 1) k tag f = (L.map Field.pair).findSome? (srcStep σ n k tag f) := by
-          simp only [PEnv.memberOf?, hsf, hfind]
+          simp only [PEnv.memberOf?, hsf, hfind, hfl, ↓reduceIte, Option.map_none]
           rfl
         have ih := fun k' tag' => memberOf_path hte hb hflex hnd n k' tag' f
         have hA : ∀ x ∈ L, srcStep σ n k tag f x.pair = none → pathStep s n f x = none := by
@@ -1843,7 +1899,7 @@ theorem selectMember_agree {s : Elab.St} {v : EV} {k : CompositeKind} {tag f : S
     unfold PEnv.member? at hm
     split at hm <;> cases hm
     assumption
-  obtain ⟨path, hpath, hw⟩ := (memberOf_path ha.tenv ha.bits ha.noFlex hnd fuel k tag f).2 _ _ _ hm'
+  obtain ⟨path, hpath, hw⟩ := (memberOf_path ha.tenv ha.bits ha.flex.1 hnd fuel k tag f).2 _ _ _ hm'
   obtain ⟨ce, hch, hfor⟩ := hw v hv
   refine ⟨ce, hch.ext ha.ctenv, ?_⟩
   unfold selectMember at h
@@ -1859,9 +1915,14 @@ theorem selectMember_agree {s : Elab.St} {v : EV} {k : CompositeKind} {tag f : S
     have hbits : ∀ b ∈ (s.bitFields.lookup (k', tag')).getD [], ∀ m ∈ ci.decl.members,
         m.name ≠ b.name := by rw [ha.bits]; exact ha.bitsOk k' tag' ci hci
     obtain ⟨fs, i, m, hfs, hfind, hty⟩ := fields_find ha.tenv hci hbits hr hm2
-    simp [hw', ha.noFlex k' tag', memberQual, ha.quals k' tag' g, hfs, hfind, hty, bind,
-      StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure,
-      Except.bind]
+    rcases hfx : s.flex.lookup (k', tag') with _ | ⟨x, r⟩
+    · simp [hw', hfx, memberQual, ha.quals k' tag' g, hfs, hfind, hty, bind,
+        StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure,
+        Except.bind]
+    · have hxg := ha.flex.ne hm2 x r hfx
+      simp [hw', hfx, hxg, memberQual, ha.quals k' tag' g, hfs, hfind, hty, bind,
+        StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure,
+        Except.bind]
 
 theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
     ∀ (e : Ast.Expr) (n : Nat) {s : Elab.St} {c : Cl} {v : EV} {s' : Elab.St},

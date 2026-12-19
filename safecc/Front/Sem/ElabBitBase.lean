@@ -329,9 +329,21 @@ theorem selectMember_bits {s : Elab.St} {v : EV} {k : CompositeKind} {tag f : St
   obtain ⟨j, oj, hfind⟩ := hfind
   have hq := ha.quals k tag f
   unfold selectMember
-  simp [hv, hpath, ha.noFlex k tag, memberQual, hq, hfs, hfind, bind, StateT.bind, get, getThe,
-    MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure, Except.bind, forIn, ForIn.forIn,
-    e1, e2, e3, bitEV]
+  rcases hfx : s.flex.lookup (k, tag) with _ | ⟨x, r⟩
+  · simp [hv, hpath, hfx, memberQual, hq, hfs, hfind, bind, StateT.bind, get, getThe,
+      MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure, Except.bind, forIn, ForIn.forIn,
+      e1, e2, e3, bitEV]
+  · have hxf : x ≠ f := by
+      have hσ : bf ∈ (σ.bits.lookup (k, tag)).getD [] := by
+        have : bf ∈ ((σ.bits.lookup (k, tag)).getD []).filter (·.name == f) := by rw [hl]; simp
+        exact (List.mem_filter.1 this).1
+      rw [ha.flex.1] at hfx
+      obtain ⟨-, -, -, h2⟩ := ha.flex.2 k tag x r hfx
+      intro e
+      exact h2 bf hσ (by rw [hbfn, e])
+    simp [hv, hpath, hfx, hxf, memberQual, hq, hfs, hfind, bind, StateT.bind, get, getThe,
+      MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure, Except.bind, forIn, ForIn.forIn,
+      e1, e2, e3, bitEV]
 
 /-- The elaborator's lvalue for the base of a bit-field of the fragment
 (`bfBase`): an object, or a member of one, which may be evaluated more
@@ -630,53 +642,53 @@ theorem elab_bfRead (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {arrow : B
       simp only [hx, Except.map, ← hw]
 
 theorem bfTy_congr {σ σ' : PEnv} (hi : σ'.ids = σ.ids) (ht : σ'.tags = σ.tags)
-    (hq : σ'.cq = σ.cq) (hb : σ'.bits = σ.bits) : ∀ e : Ast.Expr, bfTy σ' e = bfTy σ e
+    (hq : σ'.cq = σ.cq) (hb : σ'.bits = σ.bits) (hf : σ'.flex = σ.flex) : ∀ e : Ast.Expr, bfTy σ' e = bfTy σ e
   | .ident x => by simp only [bfTy, hi, ht]
-  | .paren e => by simp only [bfTy]; exact bfTy_congr hi ht hq hb e
-  | .member e false f => by simp only [bfTy, bfTy_congr hi ht hq hb e, ht, member_congr ht hq hb]
+  | .paren e => by simp only [bfTy]; exact bfTy_congr hi ht hq hb hf e
+  | .member e false f => by simp only [bfTy, bfTy_congr hi ht hq hb hf e, ht, member_congr ht hq hb hf]
   | .member _ true _ | .const _ | .string _ | .unary .. | .binary .. | .cond .. | .assign ..
   | .comma .. | .call .. | .index .. | .postfix .. | .prefix .. | .cast .. | .sizeofE _
   | .sizeofT _ | .alignofT _ | .generic .. | .compound .. => by simp [bfTy]
 
 theorem bfAddr_congr {σ σ' : PEnv} (hi : σ'.ids = σ.ids) (ht : σ'.tags = σ.tags)
-    (hq : σ'.cq = σ.cq) (hb : σ'.bits = σ.bits) : bfAddr dm σ' = bfAddr dm σ := by
+    (hq : σ'.cq = σ.cq) (hb : σ'.bits = σ.bits) (hf : σ'.flex = σ.flex) : bfAddr dm σ' = bfAddr dm σ := by
   funext e
   induction e using bfAddr.induct (σ := σ) <;>
-    simp_all [bfAddr, bfTy_congr hi ht hq hb, member_congr ht hq hb]
+    simp_all [bfAddr, bfTy_congr hi ht hq hb hf, member_congr ht hq hb hf]
 
 theorem bfOf_congr {σ σ' : PEnv} (ht : σ'.tags = σ.tags) (hb : σ'.bits = σ.bits) :
     bfOf dm σ' = bfOf dm σ := by
   funext k tag f; simp only [bfOf, ht, hb]
 
 theorem qbf_congr {σ σ' : PEnv} (hi : σ'.ids = σ.ids) (ht : σ'.tags = σ.tags)
-    (hq : σ'.cq = σ.cq) (hb : σ'.bits = σ.bits) : qbf dm σ' = qbf dm σ := by
+    (hq : σ'.cq = σ.cq) (hb : σ'.bits = σ.bits) (hf : σ'.flex = σ.flex) : qbf dm σ' = qbf dm σ := by
   funext l; unfold qbf; split
-  · simp only [bfTy_congr hi ht hq hb, hq, bfOf_congr ht hb]
+  · simp only [bfTy_congr hi ht hq hb hf, hq, bfOf_congr ht hb]
   · rfl
 
 theorem qbfA_congr {σ σ' : PEnv} (hi : σ'.ids = σ.ids) (ht : σ'.tags = σ.tags)
-    (hq : σ'.cq = σ.cq) (hb : σ'.bits = σ.bits) : qbfA dm σ' = qbfA dm σ := by
+    (hq : σ'.cq = σ.cq) (hb : σ'.bits = σ.bits) (hf : σ'.flex = σ.flex) : qbfA dm σ' = qbfA dm σ := by
   funext l; unfold qbfA; split
-  · simp only [bfTy_congr hi ht hq hb, hq, bfOf_congr ht hb]
+  · simp only [bfTy_congr hi ht hq hb hf, hq, bfOf_congr ht hb]
   · rfl
 
 /-- The bit-field stores of the fragment depend on the identifiers, the
 structure types and their bit-fields alone. -/
 theorem qbfAsg_congr {σ σ' : PEnv} (hi : σ'.ids = σ.ids) (ht : σ'.tags = σ.tags)
-    (hq : σ'.cq = σ.cq) (hb : σ'.bits = σ.bits) : qbfAsg dm σ' = qbfAsg dm σ := by
+    (hq : σ'.cq = σ.cq) (hb : σ'.bits = σ.bits) (hf : σ'.flex = σ.flex) : qbfAsg dm σ' = qbfAsg dm σ := by
   have e3 : scratchPtr σ' = scratchPtr σ := by simp only [scratchPtr, hi]
-  funext l c; simp only [qbfAsg, qbf_congr hi ht hq hb, qbfA_congr hi ht hq hb, e3]
+  funext l c; simp only [qbfAsg, qbf_congr hi ht hq hb hf, qbfA_congr hi ht hq hb hf, e3]
 
 theorem qbfAE_congr {σ σ' : PEnv} (hi : σ'.ids = σ.ids) (ht : σ'.tags = σ.tags)
-    (hq : σ'.cq = σ.cq) (hb : σ'.bits = σ.bits) : qbfAE dm σ' = qbfAE dm σ := by
+    (hq : σ'.cq = σ.cq) (hb : σ'.bits = σ.bits) (hf : σ'.flex = σ.flex) : qbfAE dm σ' = qbfAE dm σ := by
   funext l; unfold qbfAE; split
-  · simp only [qbfA_congr hi ht hq hb]
+  · simp only [qbfA_congr hi ht hq hb hf]
   · rfl
 
 theorem qbfE_congr {σ σ' : PEnv} (hi : σ'.ids = σ.ids) (ht : σ'.tags = σ.tags)
-    (hq : σ'.cq = σ.cq) (hb : σ'.bits = σ.bits) : qbfE dm σ' = qbfE dm σ := by
+    (hq : σ'.cq = σ.cq) (hb : σ'.bits = σ.bits) (hf : σ'.flex = σ.flex) : qbfE dm σ' = qbfE dm σ := by
   funext l; unfold qbfE; split
-  · simp only [qbf_congr hi ht hq hb]
+  · simp only [qbf_congr hi ht hq hb hf]
   · rfl
 
 /-- The elaborator's lvalue for a bit-field `E.f` of the fragment: the

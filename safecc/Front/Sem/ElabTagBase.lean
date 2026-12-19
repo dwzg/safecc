@@ -133,6 +133,29 @@ theorem lmember_some {st : String → Option (CompositeKind × String)}
     · cases h
   · cases h
 
+theorem flexOr_plain {x x' : String} {t t' : CType} {c c' : Bool}
+    (h : flexOr x t c = .plain x' t' c') : x = x' ∧ t = t' ∧ c = c' := by
+  unfold flexOr at h
+  split at h
+  · cases h
+  · simp only [LMem.plain.injEq] at h; exact h
+
+theorem flexOr_flex {x x' : String} {t e : CType} {c c' : Bool}
+    (h : flexOr x t c = .flex x' e c') : x = x' ∧ t = .array e 0 ∧ c = c' := by
+  unfold flexOr at h
+  split at h
+  · simp only [LMem.flex.injEq] at h
+    obtain ⟨rfl, rfl, rfl⟩ := h
+    exact ⟨rfl, rfl, rfl⟩
+  · cases h
+
+theorem flexOr_bits {x : String} {t : CType} {c : Bool} {y : Option String} {k : IntKind} {w : Nat} :
+    flexOr x t c ≠ .bits y k w := by
+  unfold flexOr; split <;> simp
+
+theorem flexOr_anon {x : String} {t t' : CType} {c : Bool} : flexOr x t c ≠ .anon t' := by
+  unfold flexOr; split <;> simp
+
 theorem lfield_plain {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {d : Ast.StructDecl}
     {x : String} {t : CType} {c : Bool} (h : lfield st td d = some (.plain x t c)) :
@@ -148,8 +171,37 @@ theorem lfield_plain {st : String → Option (CompositeKind × String)}
     split at h
     · rename_i hq
       obtain ⟨⟨x', t'⟩, hd, h⟩ := Option.map_eq_some_iff.1 h
-      simp only [LMem.plain.injEq] at h
-      obtain ⟨rfl, rfl, rfl⟩ := h
+      obtain ⟨rfl, rfl, rfl⟩ := flexOr_plain h
+      exact ⟨specs, ptrs, dd, t0, c0, rfl, hp, hq, hd, rfl⟩
+    · cases h
+  · split at h
+    · split at h
+      · split at h <;> cases h
+      · cases h
+    · cases h
+  · split at h
+    · split at h <;> cases h
+    · cases h
+  · cases h
+
+/-- A flexible array member read by `lfield` (§6.7.2.1p18): a declarator
+of an array of unknown size. -/
+theorem lfield_flex {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {d : Ast.StructDecl}
+    {x : String} {t : CType} {c : Bool} (h : lfield st td d = some (.flex x t c)) :
+    ∃ specs ptrs dd t0 c0, d = .field specs [.mk (.mk ptrs dd) none] ∧
+      lbase st td specs = some (t0, c0) ∧ ptrs.all (·.all (· == "const")) = true ∧
+      ldirect litSize (ptrDecl (t0, c0) ptrs).1 dd = some (x, .array t 0) ∧
+      (ptrDecl (t0, c0) ptrs).2 = c := by
+  unfold lfield at h
+  split at h
+  · rename_i specs ptrs dd
+    rcases hp : lbase st td specs with _ | ⟨t0, c0⟩ <;> simp only [hp] at h
+    · cases h
+    split at h
+    · rename_i hq
+      obtain ⟨⟨x', t'⟩, hd, h⟩ := Option.map_eq_some_iff.1 h
+      obtain ⟨rfl, rfl, rfl⟩ := flexOr_flex h
       exact ⟨specs, ptrs, dd, t0, c0, rfl, hp, hq, hd, rfl⟩
     · cases h
   · split at h
@@ -174,7 +226,7 @@ theorem lfield_bits {st : String → Option (CompositeKind × String)}
     rcases hp : lbase st td specs with _ | ⟨t0, c0⟩ <;> simp only [hp] at h
     · cases h
     split at h
-    · obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.1 h; cases h
+    · obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.1 h; exact absurd h flexOr_bits
     · cases h
   · rename_i specs dd we
     split at h
@@ -208,7 +260,7 @@ theorem lfield_anon {st : String → Option (CompositeKind × String)}
     rcases hp : lbase st td specs with _ | ⟨t0, c0⟩ <;> simp only [hp] at h
     · cases h
     split at h
-    · obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.1 h; cases h
+    · obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.1 h; exact absurd h flexOr_anon
     · cases h
   · split at h
     · split at h
@@ -242,6 +294,9 @@ theorem lpack_append (dm : DataModel) (E : TypeEnv) (u : Bool) :
     · rfl
     · split <;> simp [lpack_append dm E u l1 l2]
   | .anon t :: l1, l2, p => by
+    simp only [List.cons_append, lpack]
+    split <;> simp [lpack_append dm E u l1 l2]
+  | .flex x t c :: l1, l2, p => by
     simp only [List.cons_append, lpack]
     split <;> simp [lpack_append dm E u l1 l2]
 
@@ -289,7 +344,6 @@ theorem elabStruct_core (n : Nat) (u : Bool) (tag : Option String) (members : Li
   (hok : ∀ m ∈ ms, objTy s.tenv m.2.1 = true) {E : TypeEnv} {c : String} {S0 : Elab.St}
   (hdef : TypeEnv.define s.dm s.tenv { kind := if u then .union else .struct, tag := c, members := coreMembers ms } = some E)
   (hpos : ∀ ci ∈ s.tenv, 0 < ci.size) (hs : PSane s.dm)
-  (hfl : s.flex = [])
   (hc : structCore (if u then .union else .struct) tag s = .ok (c, S0))
   (hS0d : S0.dm = s.dm) (hS0t : S0.tenv = s.tenv) (hS0f : S0.flex = s.flex)
   (hT : TagsOk st S0)
@@ -311,7 +365,6 @@ theorem elabStruct_core (n : Nat) (u : Bool) (tag : Option String) (members : Li
   simp only [Except.ok.injEq, Prod.mk.injEq] at h1
   obtain ⟨rfl, rfl⟩ := h1
   obtain ⟨r, sL, hL, he⟩ := stbind_ok he
-  replace hS0f : S0.flex = [] := hS0f.trans hfl
   have := forIn_pre members (fun pre (b : List Member × List String × Nat × Nat × Option Nat × Nat × List BitField × List Member × Nat × Option (String × CType × Bool × Bool) × Nat) sx =>
       ∃ pms, pre.mapM (lmember st fun _ => none) = some pms ∧ b.1 = coreMembers pms ∧ b.2.1 = (pms.map (·.1)).reverse ∧
         b.2.2.2.2.1 = none ∧ b.2.2.2.2.2.2.1 = [] ∧ b.2.2.2.2.2.2.2.1 = [] ∧ b.2.2.2.2.2.2.2.2.1 = 1 ∧
@@ -368,14 +421,18 @@ theorem elabStruct_core (n : Nat) (u : Bool) (tag : Option String) (members : Li
     have hso : ∀ sx : Elab.St, sx.dm = s.dm → sx.tenv = s.tenv →
         Elab.sizeOf ty sx = .ok (szOf s.dm s.tenv ty, sx) :=
       fun sx h1 h2 => sizeOf_eq (by rw [h1, h2]; exact hsa)
-    have hfx : ∀ sx : Elab.St, sx.flex = [] → hasFlex sx fuel ty = false := fun sx h => hasFlex_nil h _ _
     rw [hc] at h7
     cases u <;> cases cq <;>
     simp only [StateT.bind, get, getThe, MonadStateOf.get, StateT.get, bind, Except.bind, pure,
       StateT.pure, Except.pure, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet,
-      checkAlignas_zero, hal, hso, hfx, hS0f, Bool.and_false, Bool.or_false,
+      checkAlignas_zero, hal, hso, Bool.and_false, Bool.or_false, Bool.not_true, Bool.false_and,
       Nat.max_zero, Nat.lt_irrefl, Nat.not_lt_zero, gt_iff_lt, ↓reduceIte, Bool.false_eq_true,
-      Bool.not_false] at h7 <;>
+      Bool.not_false, Bool.true_and] at h7 <;>
+    (try (split at h7; exact absurd h7 err_bind_ok)) <;>
+    (try simp only [StateT.bind, get, getThe, MonadStateOf.get, StateT.get, bind, Except.bind, pure,
+      StateT.pure, Except.pure, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet,
+      checkAlignas_zero, hal, hso, Nat.max_zero, Nat.lt_irrefl, Nat.not_lt_zero, gt_iff_lt, ↓reduceIte,
+      Bool.false_eq_true] at h7) <;>
     · simp only [Except.ok.injEq, Prod.mk.injEq] at h7
       obtain ⟨rfl, rfl⟩ := h7
       simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h6 hf
@@ -384,7 +441,7 @@ theorem elabStruct_core (n : Nat) (u : Bool) (tag : Option String) (members : Li
       refine ⟨_, rfl, _, mapM_snoc _ hpm hxm, ?_, ?_, rfl, rfl, rfl, rfl, rfl, ?_⟩
       · simp [coreMembers]
       · simp
-      · simp [memberQs_snoc, hS0d, hS0t, hS0f]
+      · simp [memberQs_snoc, hS0d, hS0t]
   obtain ⟨pms, hpm, hr1, hr2, hr5, hr7, hr8, hr9, hr10, rfl⟩ := this
   rw [hm] at hpm
   cases hpm
@@ -1237,7 +1294,8 @@ theorem TyAg.define (hs : PSane dm) {σ σ1 : PEnv} {s s' : Elab.St} {k : Compos
   have hcomplete : ∀ ci' ∈ σ.tags, ∀ m ∈ ci'.decl.members, (sizeAlign dm σ.tags m.ty).isSome = true := by
     have := h.complete; rwa [← hdm]
   refine ⟨ht, fun c' hc => ?_, hbf.trans h.bits,
-    fun k' tg f hf' b hb m hm' => ?_, fun k' tg hb => ?_, hf.trans h.flex, fun k' tg f => ?_,
+    fun k' tg f hf' b hb m hm' => ?_, fun k' tg hb => ?_,
+    ⟨hf.trans h.flex.1, h.flex.2.ext rfl hx (fun _ _ _ => rfl)⟩, fun k' tg f => ?_,
     fun tg c' hc => ?_, by rw [hn, h.cnt], ?_, fun d hd2 => ?_, fun c' hc m hm' => ?_,
     fun k' tg f hq' => ?_⟩
   · rcases List.mem_cons.1 hc with rfl | hc

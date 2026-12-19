@@ -3183,4 +3183,41 @@ example (dm : DataModel) (hs : PSane dm) (n : Nat) (u : Bool) (tag : Option Stri
 #guard lunitOf "struct S { int a; }; int main(void) { char b[sizeof(struct S)]; return 0; }" == none
 #guard lunitOf "int main(void) { int a[3]; char b[sizeof a]; return 0; }" == none
 
+-- flexible array members (§6.7.2.1p18): the size is as if the array were
+-- omitted, but for the padding its alignment asks; the other members are
+-- accessed as usual
+#guard lunitOf "struct S { int n; char a[]; }; int main(void) { return sizeof(struct S); }" == some ["main"]
+#guard coreRun "struct S { int n; char a[]; }; int main(void) { return sizeof(struct S); }" == some 4
+#guard lunitOf "struct S { char c; long a[]; }; int main(void) { return sizeof(struct S); }" == some ["main"]
+#guard coreRun "struct S { char c; long a[]; }; int main(void) { return sizeof(struct S); }" == some 8
+#guard lunitOf "struct S { char c; short s; char a[]; }; int main(void) { return sizeof(struct S); }" == some ["main"]
+#guard coreRun "struct S { char c; short s; char a[]; }; int main(void) { return sizeof(struct S); }" == some 4
+#guard lunitOf "struct S { int n; int a[]; }; struct S g; int main(void) { struct S *p = &g; g.n = 3; return p->n + sizeof g; }" == some ["main"]
+#guard coreRun "struct S { int n; int a[]; }; struct S g; int main(void) { struct S *p = &g; g.n = 3; return p->n + sizeof g; }" == some 7
+#guard lunitOf "struct S { int n; int a[]; }; int main(void) { struct S s; s.n = 2; return s.n; }" == some ["main"]
+#guard coreRun "struct S { int n; int a[]; }; int main(void) { struct S s; s.n = 2; return s.n; }" == some 2
+-- a union may have a member of such a structure (§6.7.2.1p3)
+#guard lunitOf "struct S { int n; int a[]; }; union U { struct S s; long x; }; int main(void) { return sizeof(union U); }" == some ["main"]
+#guard coreRun "struct S { int n; int a[]; }; union U { struct S s; long x; }; int main(void) { return sizeof(union U); }" == some 8
+-- not of the fragment yet: the flexible array member itself, and the
+-- definition in a block
+#guard lunitOf "struct S { int n; int a[]; }; struct S g; int main(void) { int *q = g.a; return 0; }" == none
+#guard lunitOf "int main(void) { struct S { int n; int a[]; }; return sizeof(struct S); }" == none
+#guard coreRun "int main(void) { struct S { int n; int a[]; }; return sizeof(struct S); }" == some 4
+-- §6.7.2.1p18: the last member, with another named member, of a structure
+#guard lunitOf "struct S { int a[]; int n; }; int main(void) { return 0; }" == none
+#guard coreRun "struct S { int a[]; int n; }; int main(void) { return 0; }" == none
+#guard lunitOf "struct S { int a[]; }; int main(void) { return 0; }" == none
+#guard coreRun "struct S { int a[]; }; int main(void) { return 0; }" == none
+#guard lunitOf "union U { int n; int a[]; }; int main(void) { return 0; }" == none
+#guard coreRun "union U { int n; int a[]; }; int main(void) { return 0; }" == none
+-- §6.7.2.1p3: not a member of a structure, nor an element of an array
+#guard lunitOf "struct S { int n; int a[]; }; struct T { struct S s; int x; }; int main(void) { return 0; }" == none
+#guard coreRun "struct S { int n; int a[]; }; struct T { struct S s; int x; }; int main(void) { return 0; }" == none
+#guard lunitOf "struct S { int n; int a[]; }; union U { struct S s; int x; }; struct T { union U u; int x; }; int main(void) { return 0; }" == none
+#guard coreRun "struct S { int n; int a[]; }; union U { struct S s; int x; }; struct T { union U u; int x; }; int main(void) { return 0; }" == none
+#guard lunitOf "struct S { int n; int a[]; }; struct T { int x; struct S s[2]; }; int main(void) { return 0; }" == none
+#guard coreRun "struct S { int n; int a[]; }; struct T { int x; struct S s[2]; }; int main(void) { return 0; }" == none
+#guard coreRun "struct S { int n; int a[]; }; struct S g[2]; int main(void) { return 0; }" == none
+
 end SemTests

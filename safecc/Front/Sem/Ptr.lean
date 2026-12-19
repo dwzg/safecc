@@ -105,6 +105,12 @@ structure PEnv where
   with its width and declared type (the psABI's layout, as
   `PEnv.defCore` lays it out). -/
   bits : List ((CompositeKind × String) × List Elab.BitField) := []
+  /-- The flexible array members of the structure types (§6.7.2.1p18):
+  for a type that has one, its name, its element type, whether it is
+  declared `const` (§6.7.3) or `volatile` (never, in the fragment), and
+  its offset from the start of the structure, as `PEnv.defCore` lays it
+  out. The core type has no member for it. -/
+  flex : List ((CompositeKind × String) × (String × CType × Bool × Bool × Nat)) := []
 
 /-- The typedef names in scope (§6.7.8p3): for each, the type it names
 and whether that type is `const`-qualified. An identifier that an inner
@@ -146,9 +152,11 @@ def PEnv.srcNames (σ : PEnv) : Nat → CType → List String
 the core tag `tag`** (§6.5.2.3p3), with at most `n` types nested: `some
 (some (o, t, c))` for an ordinary member of the type `t` at the offset
 `o` from the start of the structure or union, `const`-qualified if `c`
-(§6.7.3); `some none` for a bit-field (§6.7.2.1p9); `none` if the type
-has no member `f`. The members of the type (`PEnv.srcFields`) come
-first, the first of the name; then those of its anonymous structures
+(§6.7.3); `some none` for a bit-field (§6.7.2.1p9) or a flexible array
+member (§6.7.2.1p18, `PEnv.flex`), which are not ordinary members;
+`none` if the type has no member `f`. The members of the type
+(`PEnv.srcFields`) come first, the first of the name, then its
+flexible array member; then those of its anonymous structures
 and unions (§6.7.2.1p13: they are members of the type that contains
 them), in the order of their declarations, at their offsets plus that
 of the anonymous member, `const`-qualified also where the anonymous
@@ -163,7 +171,9 @@ def PEnv.memberOf? (σ : PEnv) : Nat → CompositeKind → String → String →
       match fs.find? (·.1 == f) with
       | some (_, some (o, t)) => some (some (o, t, σ.cq k tag f))
       | some (_, none) => some none
-      | none => fs.findSome? fun
+      | none =>
+        if ((σ.flex.lookup (k, tag)).map (·.1)) = some f then some none else
+        fs.findSome? fun
         | (g, some (o, .composite k' tag')) =>
           if Elab.isAnonMember g then
             (σ.memberOf? n k' tag' f).map (·.map fun r => (o + r.1, r.2.1, σ.cq k tag g || r.2.2))
@@ -496,7 +506,7 @@ theorem pval_def (m : Mem) (e : Ast.Expr) :
 structure and union tags and types of `τ`. -/
 def PEnv.withTy (σ τ : PEnv) : PEnv :=
   { σ with tags := τ.tags, cq := τ.cq, stags := τ.stags, ntag := τ.ntag, here := τ.here,
-           bits := τ.bits }
+           bits := τ.bits, flex := τ.flex }
 
 @[simp] theorem PEnv.withTy_self (σ : PEnv) : σ.withTy σ = σ := rfl
 
@@ -509,5 +519,6 @@ def PEnv.withTy (σ τ : PEnv) : PEnv :=
 @[simp] theorem PEnv.withTy_ntag (σ τ : PEnv) : (σ.withTy τ).ntag = τ.ntag := rfl
 @[simp] theorem PEnv.withTy_here (σ τ : PEnv) : (σ.withTy τ).here = τ.here := rfl
 @[simp] theorem PEnv.withTy_bits (σ τ : PEnv) : (σ.withTy τ).bits = τ.bits := rfl
+@[simp] theorem PEnv.withTy_flex (σ τ : PEnv) : (σ.withTy τ).flex = τ.flex := rfl
 
 end safecc.Front.Sem

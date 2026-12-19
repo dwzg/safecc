@@ -1099,7 +1099,7 @@ theorem UScope.pagrees {σ : PEnv} {s : Elab.St} {ctx : Ctx Stmt}
     PAgrees dm { σ with ret := s.ret, call := call' } s ctx [] := by
   refine ⟨h.edm, h.guard, fun y t c p hy => ?_, fun y v hy => ?_,
     h.ft.tenv, ht, h.ft.pos, h.ft.bits, h.ft.bitsOk, h.ft.bitsIn,
-    fun k tag => by rw [h.ft.flex]; rfl, h.ft.quals, rfl,
+    h.ft.flex, h.ft.quals, rfl,
     fun y t c p hy => ?_, h.scope, h.ft.tagsOk, fun tag ci h' => ?_,
     fun y g r ps hy => ?_, h.fnps, h.ft.cnt, by rw [h.edm]; exact h.ft.comps, h.ft.impl,
     by rw [h.edm]; exact h.ft.complete, h.ft.qdef, h.tdef⟩
@@ -1310,9 +1310,9 @@ theorem voidNull_ret (σ : PEnv) (r : CType) (e : Ast.Expr) :
 function it is in (§6.5). -/
 theorem bfOf_ret (σ : PEnv) (r : CType) : bfOf dm { σ with ret := r } = bfOf dm σ := rfl
 theorem member_ret (σ : PEnv) (r : CType) : ({ σ with ret := r } : PEnv).member? = σ.member? :=
-  member_congr rfl rfl rfl
+  member_congr rfl rfl rfl rfl
 theorem qbfAsg_ret (σ : PEnv) (r : CType) : qbfAsg dm { σ with ret := r } = qbfAsg dm σ :=
-  qbfAsg_congr rfl rfl rfl rfl
+  qbfAsg_congr rfl rfl rfl rfl rfl
 
 theorem qty_ret (σ : PEnv) (r : CType) (e : Ast.Expr) : qty dm { σ with ret := r } e = qty dm σ e := by
   induction e using qty.induct (dm := dm) (σ := σ)
