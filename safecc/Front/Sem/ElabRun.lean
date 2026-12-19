@@ -57,7 +57,7 @@ theorem condArm_ret : condArm dm { σ with ret := r } = condArm dm σ := rfl
 theorem scratchPtr_ret : scratchPtr { σ with ret := r } = scratchPtr σ := rfl
 theorem qbfE_ret : qbfE dm { σ with ret := r } = qbfE dm σ := qbfE_congr rfl rfl rfl rfl
 theorem bfAddr_ret : bfAddr dm { σ with ret := r } = bfAddr dm σ :=
-  bfAddr_congr rfl rfl rfl
+  bfAddr_congr rfl rfl rfl rfl
 theorem bfMem_ret : bfMem dm { σ with ret := r } = bfMem dm σ := by
   funext e a f; simp only [bfMem, qty_ret, bfOf_congr (σ := σ) (σ' := { σ with ret := r }) rfl rfl]
 
@@ -71,7 +71,7 @@ theorem qrun_ret (m : Mem) (e : Ast.Expr) : qrun dm { σ with ret := r } m e = q
     | rfl
     | (rw [qrun.eq_def, qrun.eq_def] <;> simp_all [qty_ret, qconv_ret, padd_ret, pdiff_ret,
         pstore_ret, lconv_ret, qstore_ret, qupd_ret, castRun_ret, callRun_ret, ptrConvRun_ret,
-        condArm_ret, scratchPtr_ret, qbfE_ret, bfMem_ret, bfAddr_ret]; done)
+        condArm_ret, scratchPtr_ret, qbfE_ret, bfMem_ret, bfAddr_ret, member_ret]; done)
     | (rw [qrunArgs.eq_def, qrunArgs.eq_def] <;> simp_all [qty_ret, qconv_ret, ptrConvRun_ret]; done)
 
 theorem qval_ret : qval dm { σ with ret := r } = qval dm σ := by

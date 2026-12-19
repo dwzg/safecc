@@ -664,11 +664,6 @@ def memberType (k : CompositeKind) (tag f : String) : E CType := do
     if ((← get).tenv.find? k tag).isNone then err s!"the type {CType.composite k tag} is incomplete"
     else err s!"{CType.composite k tag} has no member '{f}'"
 
-/-- Whether a member name is that of an anonymous structure or union
-(§6.7.2.1p13): the elaborator names such a member `.i`, which no member of
-the source is called. -/
-def isAnonMember (f : String) : Bool := f.startsWith "." && !isRunMember f
-
 /-- A member of a structure or union type as the source has it: a member
 of the core type, with its number and its offset there, or a bit-field in
 such a member. -/

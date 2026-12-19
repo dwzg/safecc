@@ -27,7 +27,9 @@ union.
   designates, and `E->f` the member of the one `E` points to
   (§6.5.2.3p3, p4): the object at the member's offset, which the
   implementation defines (§6.7.2.1p15–p17; the psABI's layout). It is
-  `const`-qualified where `E` is or the member is declared so.
+  `const`-qualified where `E` is or the member is declared so. The
+  members of an anonymous structure or union are members of the
+  structure or union that contains it (§6.7.2.1p13, `PEnv.member?`).
 - Pointers into the same object compare by the order of their
   addresses (§6.5.8p5); pointers are equal where they point to the same
   place (§6.5.9p6).
@@ -110,6 +112,57 @@ declaration declares as something else is not one there (§6.2.1p4). -/
 def PEnv.tds (σ : PEnv) (x : String) : Option (CType × Bool) :=
   match σ.ids x with
   | some (.tdef t c) => some (t, c)
+  | _ => none
+
+/-- The members of the structure or union type of the kind `k` and the
+core tag `tag` as the source names them (§6.7.2.1p1, p9), in the order of
+the members of the core type, which has the layout (`PEnv.tags`): for an
+ordinary member, its name with its offset and its type; for a member of
+the core type that holds a run of bit-fields (`Elab.isRunMember`), the
+names of those bit-fields (`PEnv.bits`), with `none`. The members of an
+anonymous structure or union (`Elab.isAnonMember`) are not among them
+(§6.7.2.1p13, `PEnv.memberOf?`). `none` if the type is not complete. -/
+def PEnv.srcFields (σ : PEnv) (k : CompositeKind) (tag : String) :
+    Option (List (String × Option (Nat × CType))) :=
+  (σ.tags.find? k tag).map fun ci => (ci.decl.members.zip ci.offsets).flatMap fun x =>
+    if Elab.isRunMember x.1.name then
+      (((σ.bits.lookup (k, tag)).getD []).filter (·.run == x.1.name)).map fun b => (b.name, none)
+    else [(x.1.name, some (x.2, x.1.ty))]
+
+/-- **The member `f` of the structure or union type of the kind `k` and
+the core tag `tag`** (§6.5.2.3p3), with at most `n` types nested: `some
+(some (o, t, c))` for an ordinary member of the type `t` at the offset
+`o` from the start of the structure or union, `const`-qualified if `c`
+(§6.7.3); `some none` for a bit-field (§6.7.2.1p9); `none` if the type
+has no member `f`. The members of the type (`PEnv.srcFields`) come
+first, the first of the name; then those of its anonymous structures
+and unions (§6.7.2.1p13: they are members of the type that contains
+them), in the order of their declarations, at their offsets plus that
+of the anonymous member, `const`-qualified also where the anonymous
+member is. -/
+def PEnv.memberOf? (σ : PEnv) : Nat → CompositeKind → String → String →
+    Option (Option (Nat × CType × Bool))
+  | 0, _, _, _ => none
+  | n + 1, k, tag, f =>
+    match σ.srcFields k tag with
+    | none => none
+    | some fs =>
+      match fs.find? (·.1 == f) with
+      | some (_, some (o, t)) => some (some (o, t, σ.cq k tag f))
+      | some (_, none) => some none
+      | none => fs.findSome? fun
+        | (g, some (o, .composite k' tag')) =>
+          if Elab.isAnonMember g then
+            (σ.memberOf? n k' tag' f).map (·.map fun r => (o + r.1, r.2.1, σ.cq k tag g || r.2.2))
+          else none
+        | _ => none
+
+/-- The ordinary member `f` of the structure or union type of the kind
+`k` and the core tag `tag` (`PEnv.memberOf?`, §6.5.2.3p3, §6.7.2.1p13):
+its offset, its type and whether it is `const`-qualified (§6.7.3). -/
+def PEnv.member? (σ : PEnv) (k : CompositeKind) (tag f : String) : Option (Nat × CType × Bool) :=
+  match σ.memberOf? Elab.fuel k tag f with
+  | some (some r) => some r
   | _ => none
 
 /-- The layout of a structure type as the fragment has it: an offset for
@@ -254,8 +307,8 @@ def pty : Ast.Expr → Option Cl
     | some c =>
       match c.base arrow with
       | some (.composite k tag, q) =>
-        match memberOffset? σ.tags k tag f with
-        | some (_, t) => if objTy σ.tags t then some (.lv t (q || σ.cq k tag f)) else none
+        match σ.member? k tag f with
+        | some (_, t, c) => if objTy σ.tags t then some (.lv t (q || c)) else none
         | none => none
       | _ => none
     | none => none
@@ -407,7 +460,7 @@ def ev (m : Mem) : Ast.Expr → Except UB SV
     let r ← (if arrow then ev m e >>= lconv dm σ m (pty dm σ e) else ev m e)
     match (pty dm σ e).bind (Cl.base arrow) with
     | some (.composite k tag, _) =>
-      match memberOffset? σ.tags k tag f with
+      match σ.member? k tag f with
       | some (o, _) =>
         pure (.ptr { r.toPtr with addr := (r.toPtr.addr + o) % 2 ^ (8 * dm.sizeofPointer) })
       | none => pure (.int 0)
