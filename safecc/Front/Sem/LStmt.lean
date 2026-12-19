@@ -468,17 +468,38 @@ member `x` of type `t`, `const`-qualified or not (§6.7.3); a
 bit-field of the declared type `k` and the width `w`, with a name or
 without (§6.7.2.1p4, p12); or an anonymous structure or union of the
 type `t` (§6.7.2.1p13), whose members are members of the type that
-contains it. -/
+contains it; or a flexible array member `x`, an array of unknown size
+of elements of type `t`, `const`-qualified or not (§6.7.2.1p18). -/
 inductive LMem where
   | plain (x : String) (t : CType) (c : Bool)
   | bits (x : Option String) (k : IntKind) (w : Nat)
   | anon (t : CType)
+  | flex (x : String) (t : CType) (c : Bool)
+
+/-- A member declarator `x` of type `t`, `const`-qualified or not: a
+flexible array member if `t` is an array of unknown size
+(§6.7.2.1p18), an ordinary member otherwise. -/
+def flexOr (x : String) (t : CType) (c : Bool) : LMem :=
+  match t with
+  | .array e 0 => .flex x e c
+  | _ => .plain x t c
+
+/-- Whether a member declaration is a flexible array member (§6.7.2.1p18). -/
+def LMem.isFlex : LMem → Bool
+  | .flex .. => true
+  | _ => false
+
+/-- Whether a member declaration is an anonymous structure or union (§6.7.2.1p13). -/
+def LMem.isAnon : LMem → Bool
+  | .anon _ => true
+  | _ => false
 
 /-- The name a member declaration declares, if any. -/
 def LMem.name? : LMem → Option String
   | .plain x .. => some x
   | .bits x .. => x
   | .anon _ => none
+  | .flex x .. => some x
 
 /-- The names of the members a member declaration gives the type
 (§6.7.2.1p13), with the identifiers in scope `σ`: its name, if any, or
@@ -488,12 +509,19 @@ def LMem.names (σ : PEnv) : LMem → List String
   | .plain x .. => [x]
   | .bits x .. => x.toList
   | .anon t => σ.srcNames Elab.fuel t
+  | .flex x .. => [x]
 
-/-- A member declaration of the fragment in a block: not a bit-field,
-which the fragment has only in the types of file scope. -/
+/-- A member declaration of the fragment in a block: not a bit-field
+nor a flexible array member, which the fragment has only in the types
+of file scope. -/
 def LMem.inBlock : LMem → Bool
   | .bits .. => false
+  | .flex .. => false
   | _ => true
+
+theorem LMem.isFlex_of_inBlock : ∀ {m : LMem}, m.inBlock = true → m.isFlex = false
+  | .plain .., _ | .anon .., _ => rfl
+  | .bits .., h | .flex .., h => by simp [LMem.inBlock] at h
 
 /-- The ordinary members of the member declarations `ms`: name, type and
 whether `const`-qualified. -/
@@ -507,8 +535,9 @@ with the tags in scope `st` (`lmember`, and bit-fields): declaration specifiers 
 member declarator. Without a width (§6.7.2.1p9), an identifier with
 pointer declarators whose qualifiers are `const` and array declarators
 (`ldirect`), as in a declaration of the fragment (`ldecl`): its
-identifier, its type, and whether it is `const`-qualified (§6.7.3).
-With a width, an integer constant (§6.7.2.1p4, `litSize`), a bit-field
+identifier, its type, and whether it is `const`-qualified (§6.7.3); an
+array of unknown size is a flexible array member (§6.7.2.1p18,
+`flexOr`). With a width, an integer constant (§6.7.2.1p4, `litSize`), a bit-field
 of an integer type that is not `const`-qualified, with an identifier
 or without (§6.7.2.1p12). Without a declarator, an anonymous structure
 or union (§6.7.2.1p13): `lfields` reads the definition of a structure or
@@ -522,7 +551,7 @@ def lfield (st : String → Option (CompositeKind × String)) (td : String → O
     | some tc0 =>
       if ptrs.all (·.all (· == "const")) then
         let tc := ptrDecl tc0 ptrs
-        (ldirect litSize tc.1 dd).map fun (x, t) => .plain x t tc.2
+        (ldirect litSize tc.1 dd).map fun (x, t) => flexOr x t tc.2
       else none
     | none => none
   | .field specs [.mk (.mk [] dd) (some we)] =>
@@ -549,7 +578,8 @@ far (`ms`), the offset after them (`cur`), the next bit of the
 bit-fields from the start of the structure (`bitpos`), the offset of
 the run of bit-fields in progress (`start`), the number of runs and
 other members of the implementation so far (`runs`), the named
-bit-fields (`bfs`), and the least alignment of the type. -/
+bit-fields (`bfs`), the least alignment of the type, and the flexible
+array member, if any, with the alignment of its elements (`falign`). -/
 structure LPack where
   ms : List Member := []
   cur : Nat := 0
@@ -558,6 +588,8 @@ structure LPack where
   runs : Nat := 0
   bfs : List Elab.BitField := []
   align : Nat := 1
+  flex : Option (String × CType × Bool) := none
+  falign : Nat := 1
 
 /-- The run of bit-fields in progress ends (before an ordinary member,
 §6.7.2.1p11): its bytes, from its offset to the byte of its last bit,
@@ -596,7 +628,10 @@ unit starts the next one; a bit-field of width 0 ends the unit
 named bit-fields (`align`). A union of the fragment has no bit-fields.
 An anonymous structure or union (§6.7.2.1p13) is laid out as an
 ordinary member, which the implementation names `.i`, after the number
-`i` of the members before it (`Elab.isAnonMember`). -/
+`i` of the members before it (`Elab.isAnonMember`). A flexible array
+member (§6.7.2.1p18) is no member of the core type: the structure is
+laid out as if it were omitted, but aligned as its elements are too
+(`PEnv.defCore` puts it after the others). -/
 def lpack (dm : DataModel) (E : TypeEnv) (u : Bool) : LPack → List LMem → Option LPack
   | p, [] => some p
   | p, .plain x t _ :: ms =>
@@ -630,13 +665,19 @@ def lpack (dm : DataModel) (E : TypeEnv) (u : Bool) : LPack → List LMem → Op
                    align := max p.align (dm.sizeOf k) }
         | none => p
       lpack dm E u { p' with start := some st, bitpos := bp + w } ms
+  | p, .flex x t c :: ms =>
+    match sizeAlign dm E t with
+    | some (_, al) => lpack dm E u { p with flex := some (x, t, c), falign := al, align := max p.align al } ms
+    | none => none
 
 /-- A member declaration of the fragment with the types `E`: an
 ordinary member of a complete object type of the fragment
 (§6.7.2.1p3); a bit-field of type `_Bool`, `int` or `unsigned int`
 (§6.7.2.1p5, `bfType`) whose width is at most that of its type, and
 positive if it has a name (§6.7.2.1p4); an anonymous structure or
-union of a complete type (§6.7.2.1p13). No name is one of the
+union of a complete type (§6.7.2.1p13); a flexible array member of
+elements of a complete object type of the fragment (§6.7.2.1p18,
+§6.7.6.2p1). No name is one of the
 implementation, which begin with `.` (`isRunMember`, `isAnonMember`). -/
 def lmemOk (dm : DataModel) (E : TypeEnv) : LMem → Bool
   | .plain x t _ => objTy E t && !Elab.isRunMember x && !x.startsWith "."
@@ -647,6 +688,7 @@ def lmemOk (dm : DataModel) (E : TypeEnv) : LMem → Bool
     match t with
     | .composite .. => objTy E t
     | _ => false
+  | .flex x t _ => objTy E t && !Elab.isRunMember x && !x.startsWith "."
 
 /-- The names of the tags `σ` with the name `y` declaring the structure
 or union type of the kind `k` and the core tag `c` (§6.2.1p7, §6.7.2.3p6):
@@ -655,6 +697,47 @@ on, in its own member list too, whose type is not complete before the
 end of that list (§6.7.2.1p8). -/
 def PEnv.openTag (σ : PEnv) (y : String) (k : CompositeKind) (c : String) : PEnv :=
   { σ with stags := fun z => if z = y then some (k, c) else σ.stags z }
+
+/-- Whether the type `t` is, with at most `n` types nested, a structure
+type with a flexible array member (§6.7.2.1p18), a union type with a
+member of such a type, or an array of such a type: the types no member
+of a structure and no element of an array may have (§6.7.2.1p3). -/
+def PEnv.flexIn (σ : PEnv) : Nat → CType → Bool
+  | n + 1, .composite k tag =>
+    (σ.flex.lookup (k, tag)).isSome ||
+      (k == .union && match σ.tags.find? k tag with
+        | some ci => ci.decl.members.any fun m => σ.flexIn n m.ty
+        | none => false)
+  | n + 1, .array t _ => σ.flexIn n t
+  | _, _ => false
+
+/-- The member declarations `ms` of a structure or union type of the
+kind `k`, with the identifiers in scope `σ`, as §6.7.2.1p3 and p18 have
+them: a flexible array member is the last member of a structure with
+another named member (§6.7.2.1p18); no member of a structure, and no
+element of an array member, has a type with a flexible array member
+(`PEnv.flexIn`, §6.7.2.1p3). -/
+def flexShape (σ : PEnv) (k : CompositeKind) (ms : List LMem) : Bool :=
+  ms.dropLast.all (!·.isFlex) &&
+  (!ms.any (·.isFlex) ||
+    (k == .struct && decide (2 ≤ (ms.flatMap (LMem.names σ)).length))) &&
+  ms.all fun
+    | .plain _ (.array t _) _ => !σ.flexIn Elab.fuel t
+    | .plain _ t _ | .anon t => k == .union || !σ.flexIn Elab.fuel t
+    | _ => true
+
+/-- The flexible array member of the structure type of the kind `k` and
+the core tag `c` whose layout is `p`, if it has one (`PEnv.flex`,
+§6.7.2.1p18): it is at the first offset after the other members
+(`structOffsets`, with the types `E`) that the alignment of its elements
+allows; it is not `volatile` in the fragment. -/
+def flexEntry (dm : DataModel) (E : TypeEnv) (k : CompositeKind) (c : String) (p : LPack) :
+    List ((CompositeKind × String) × (String × CType × Bool × Bool × Nat)) :=
+  match p.flex with
+  | some (x, t, q) =>
+    [((k, c), x, t, q, false,
+      alignUp (((structOffsets dm E p.final 0 1).map (·.2.1)).getD 0) p.falign)]
+  | none => []
 
 /-- The identifiers in scope `σ` after the definition at file scope of
 the structure or union type of the kind `k` and the core tag `c`, which
@@ -673,7 +756,8 @@ members of the core type that hold their runs (`bits`). A member declared
 implementation gives its own types (`implTag`). -/
 def PEnv.defCore (dm : DataModel) (σ : PEnv) (k : CompositeKind) (y c : String)
     (ms : List LMem) : Option PEnv :=
-  if !implTag c && ms.all (lmemOk dm σ.tags) && decide (ms.flatMap (LMem.names σ)).Nodup then
+  if !implTag c && ms.all (lmemOk dm σ.tags) && decide (ms.flatMap (LMem.names σ)).Nodup &&
+      flexShape σ k ms then
     match lpack dm σ.tags (k == .union) {} ms with
     | some p =>
       (TypeEnv.define dm σ.tags { kind := k, tag := c, members := p.final, align := p.align }).map
@@ -683,7 +767,8 @@ def PEnv.defCore (dm : DataModel) (σ : PEnv) (k : CompositeKind) (y c : String)
           cq := fun k' tg f =>
             if k' = k ∧ tg = c then (((plainsOf ms).lookup f).map (·.2)).getD false
             else σ.cq k' tg f
-          bits := if p.bfs.isEmpty then σ.bits else ((k, c), p.bfs) :: σ.bits }
+          bits := if p.bfs.isEmpty then σ.bits else ((k, c), p.bfs) :: σ.bits
+          flex := flexEntry dm σ.tags k c p ++ σ.flex }
     | none => none
   else none
 
@@ -1330,7 +1415,8 @@ theorem ldecl_mono {ec ec' : String → Option Int} (hm : ∀ x v, ec x = some v
 has more of them: the types that the text from `σ` to `σ'` declares are
 not in scope after it (§6.2.1p4), but they are types of the translation
 unit, with their own core tags (`Elab.blockTag`). -/
-def PEnv.adopt (σ σ' : PEnv) : PEnv := { σ with tags := σ'.tags, cq := σ'.cq, ntag := σ'.ntag }
+def PEnv.adopt (σ σ' : PEnv) : PEnv :=
+  { σ with tags := σ'.tags, cq := σ'.cq, ntag := σ'.ntag, flex := σ'.flex }
 
 @[simp] theorem PEnv.adopt_ecs (σ σ' : PEnv) : (σ.adopt σ').ecs = σ.ecs := rfl
 
@@ -1423,6 +1509,8 @@ theorem names_sublist (σ : PEnv) : ∀ ms : List LMem,
   | .anon t :: ms => by
     simp only [List.filterMap_cons, LMem.name?, List.flatMap_cons]
     exact (names_sublist σ ms).trans (List.sublist_append_right _ _)
+  | .flex x t c :: ms => by
+    simpa [LMem.name?, LMem.names] using names_sublist σ ms
 
 theorem defCore_some {σ σ1 : PEnv} {k : CompositeKind} {y c : String}
     {ms : List LMem} (h : σ.defCore dm k y c ms = some σ1) :
@@ -1437,7 +1525,8 @@ theorem defCore_some {σ σ1 : PEnv} {k : CompositeKind} {y c : String}
         cq := fun k' tg f =>
           if k' = k ∧ tg = c then (((plainsOf ms).lookup f).map (·.2)).getD false
           else σ.cq k' tg f
-        bits := if p.bfs.isEmpty then σ.bits else ((k, c), p.bfs) :: σ.bits } := by
+        bits := if p.bfs.isEmpty then σ.bits else ((k, c), p.bfs) :: σ.bits
+        flex := flexEntry dm σ.tags k c p ++ σ.flex } := by
   unfold PEnv.defCore at h
   split at h
   · rename_i hc
@@ -1445,8 +1534,20 @@ theorem defCore_some {σ σ1 : PEnv} {k : CompositeKind} {y c : String}
     split at h
     · rename_i p hp
       obtain ⟨E, hE, rfl⟩ := Option.map_eq_some_iff.1 h
-      exact ⟨hc.1.1, hc.1.2, (names_sublist σ ms).nodup hc.2, p, E, hp, hE, rfl⟩
+      exact ⟨hc.1.1.1, hc.1.1.2, (names_sublist σ ms).nodup hc.1.2, p, E, hp, hE, rfl⟩
     · cases h
+  · cases h
+
+/-- The shape of the member declarations of a definition with a
+flexible array member (`flexShape`, §6.7.2.1p3, p18). -/
+theorem defCore_flex {σ σ1 : PEnv} {k : CompositeKind} {y c : String}
+    {ms : List LMem} (h : σ.defCore dm k y c ms = some σ1) :
+    flexShape σ k ms = true ∧ (ms.flatMap (LMem.names σ)).Nodup := by
+  unfold PEnv.defCore at h
+  split at h
+  · rename_i hc
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+    exact ⟨hc.2, hc.1.2⟩
   · cases h
 
 /-- What `lfields` reads from one member declaration (§6.7.2.1p1): the
@@ -1664,6 +1765,40 @@ theorem lpack_noBits (dm : DataModel) (E : TypeEnv) (u : Bool) :
   | p, .bits .. :: ms, q, hb, h => by
     have := hb _ List.mem_cons_self
     simp [LMem.inBlock] at this
+  | p, .flex .. :: ms, q, hb, h => by
+    have := hb _ List.mem_cons_self
+    simp [LMem.inBlock] at this
+
+/-- Without flexible array members in the member declarations, the
+layout has none. -/
+theorem lpack_noFlex (dm : DataModel) (E : TypeEnv) (u : Bool) :
+    ∀ (p : LPack) (ms : List LMem) (q : LPack), (∀ m ∈ ms, m.isFlex = false) →
+      lpack dm E u p ms = some q → q.flex = p.flex
+  | p, [], q, _, h => by simp only [lpack, Option.some.injEq] at h; rw [h]
+  | p, .plain x t c :: ms, q, hb, h => by
+    simp only [lpack] at h
+    split at h
+    · rw [lpack_noFlex dm E u _ ms q (fun m hm => hb m (List.mem_cons_of_mem _ hm)) h]
+      unfold LPack.close; split <;> (try split) <;> rfl
+    · cases h
+  | p, .anon t :: ms, q, hb, h => by
+    simp only [lpack] at h
+    split at h
+    · rw [lpack_noFlex dm E u _ ms q (fun m hm => hb m (List.mem_cons_of_mem _ hm)) h]
+      unfold LPack.close; split <;> (try split) <;> rfl
+    · cases h
+  | p, .bits x k w :: ms, q, hb, h => by
+    simp only [lpack] at h
+    have hb' := fun m hm => hb m (List.mem_cons_of_mem _ hm)
+    split at h
+    · cases h
+    split at h
+    · rw [lpack_noFlex dm E u _ ms q hb' h]
+    · rw [lpack_noFlex dm E u _ ms q hb' h]
+      rcases x with _ | y <;> rfl
+  | p, .flex .. :: ms, q, hb, h => by
+    have := hb _ List.mem_cons_self
+    simp [LMem.isFlex] at this
 
 mutual
 /-- A definition in a block declares no bit-fields (`LMem.inBlock`). -/
@@ -1808,13 +1943,25 @@ theorem PEnv.srcNames_withTy (σ τ : PEnv) : (σ.withTy τ).srcNames = τ.srcNa
   | zero => simp [PEnv.srcNames]
   | succ n ih => cases t <;> simp [PEnv.srcNames, PEnv.srcFields, ih]
 
+theorem PEnv.flexIn_withTy (σ τ : PEnv) : (σ.withTy τ).flexIn = τ.flexIn := by
+  funext n t
+  induction n generalizing t with
+  | zero => simp [PEnv.flexIn]
+  | succ n ih => cases t <;> simp [PEnv.flexIn, ih]
+
+theorem flexShape_withTy (σ τ : PEnv) : flexShape (σ.withTy τ) = flexShape τ := by
+  have hn : LMem.names (σ.withTy τ) = LMem.names τ := by
+    funext m; cases m <;> simp only [LMem.names, PEnv.srcNames_withTy]
+  funext k ms
+  simp only [flexShape, hn, PEnv.flexIn_withTy]
+
 theorem PEnv.defCore_withTy (dm : DataModel) (σ τ : PEnv) (k : CompositeKind) (y c : String)
     (ms : List LMem) :
     (σ.withTy τ).defCore dm k y c ms = (τ.defCore dm k y c ms).map σ.withTy := by
   have hn : LMem.names (σ.withTy τ) = LMem.names τ := by
     funext m; cases m <;> simp only [LMem.names, PEnv.srcNames_withTy]
   unfold PEnv.defCore
-  simp only [PEnv.withTy_tags, hn]
+  simp only [PEnv.withTy_tags, hn, flexShape_withTy]
   split
   · split
     · cases TypeEnv.define dm τ.tags _ <;> rfl

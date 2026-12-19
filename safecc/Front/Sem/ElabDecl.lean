@@ -1344,7 +1344,7 @@ theorem voidNull_erase (e : Ast.Expr) : voidNull dm σ.erase e = voidNull dm σ 
 
 theorem bfOf_erase : bfOf dm σ.erase = bfOf dm σ := rfl
 
-theorem member_erase : σ.erase.member? = σ.member? := member_congr rfl rfl rfl
+theorem member_erase : σ.erase.member? = σ.member? := member_congr rfl rfl rfl rfl
 
 theorem bfTy_erase : ∀ e : Ast.Expr, bfTy σ.erase e = bfTy σ e
   | .ident x => by

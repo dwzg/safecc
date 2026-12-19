@@ -68,6 +68,9 @@ theorem plainsOf_nodup : ∀ (ms : List LMem), (ms.filterMap LMem.name?).Nodup �
   | .anon t :: ms, h => by
     simp only [List.filterMap_cons, LMem.name?] at h
     simpa [plainsOf] using plainsOf_nodup ms h
+  | .flex x t c :: ms, h => by
+    simp only [List.filterMap_cons, LMem.name?, List.nodup_cons] at h
+    simpa [plainsOf] using plainsOf_nodup ms h.2
 
 theorem startsWith_dot (n : Nat) : (s!".{n}").startsWith "." = true := by
   simp
@@ -117,6 +120,11 @@ theorem lpack_inv {dm : DataModel} {E : TypeEnv} {u : Bool} {l0 : List LMem} :
       · exact hI.close.1 m hm
       · exact .inr (.inr ⟨hl _ List.mem_cons_self, startsWith_dot _⟩)
     · cases h
+  | .flex x t c :: l, p, q, h, hl, hI => by
+    simp only [lpack] at h
+    split at h
+    · exact lpack_inv l _ q h (fun m hm => hl m (List.mem_cons_of_mem _ hm)) ⟨hI.1, hI.2⟩
+    · cases h
   | .bits x k w :: l, p, q, h, hl, hI => by
     simp only [lpack] at h
     have hl' : ∀ m ∈ l, m ∈ l0 := fun m hm => hl m (List.mem_cons_of_mem _ hm)
@@ -149,6 +157,135 @@ theorem LPInv.final {l0 : List LMem} {p : LPack} (h : LPInv l0 p) :
     · exact h.1 m hm
   · exact h.1 m hm
 
+/-- The flexible array member of a layout is one of the member
+declarations, or the one before. -/
+theorem lpack_flex {dm : DataModel} {E : TypeEnv} {u : Bool} :
+    ∀ (l : List LMem) (p q : LPack), lpack dm E u p l = some q →
+      q.flex = p.flex ∨ ∃ x t c, q.flex = some (x, t, c) ∧ LMem.flex x t c ∈ l
+  | [], p, q, h => by simp only [lpack, Option.some.injEq] at h; subst h; exact .inl rfl
+  | .plain x t c :: l, p, q, h => by
+    simp only [lpack] at h
+    split at h
+    · rcases lpack_flex l _ q h with e | ⟨x', t', c', e, hm⟩
+      · left; rw [e]; unfold LPack.close; split <;> (try split) <;> rfl
+      · exact .inr ⟨x', t', c', e, List.mem_cons_of_mem _ hm⟩
+    · cases h
+  | .anon t :: l, p, q, h => by
+    simp only [lpack] at h
+    split at h
+    · rcases lpack_flex l _ q h with e | ⟨x', t', c', e, hm⟩
+      · left; rw [e]; unfold LPack.close; split <;> (try split) <;> rfl
+      · exact .inr ⟨x', t', c', e, List.mem_cons_of_mem _ hm⟩
+    · cases h
+  | .bits x k w :: l, p, q, h => by
+    simp only [lpack] at h
+    split at h
+    · cases h
+    split at h
+    · rcases lpack_flex l _ q h with e | ⟨x', t', c', e, hm⟩
+      · exact .inl e
+      · exact .inr ⟨x', t', c', e, List.mem_cons_of_mem _ hm⟩
+    · rcases lpack_flex l _ q h with e | ⟨x', t', c', e, hm⟩
+      · left; rw [e]; rcases x with _ | y <;> rfl
+      · exact .inr ⟨x', t', c', e, List.mem_cons_of_mem _ hm⟩
+  | .flex x t c :: l, p, q, h => by
+    simp only [lpack] at h
+    split at h
+    · rcases lpack_flex l _ q h with e | ⟨x', t', c', e, hm⟩
+      · exact .inr ⟨x, t, c, e, List.mem_cons_self⟩
+      · exact .inr ⟨x', t', c', e, List.mem_cons_of_mem _ hm⟩
+    · cases h
+
+/-- **The flexible array member of a new type** (§6.7.2.1p18): after
+the definition of a type with the members `ms`, its flexible array
+member, if any, has a name that no member of the core type and no
+bit-field has, and those of the types before stay as `PEnv.FlexOk`
+says. -/
+theorem PEnv.FlexOk.define {dm : DataModel} {σL : PEnv} {K : CompositeKind} {c : String}
+    {ms : List LMem} {p : LPack} {E : TypeEnv} {u : Bool}
+    (h : σL.FlexOk) (hfc : ∀ k', σL.tags.find? k' c = none) (hbn : ∀ k', σL.bits.lookup (k', c) = none)
+    (hms : ∀ m ∈ ms, lmemOk dm σL.tags m = true) (hnd : (ms.filterMap LMem.name?).Nodup)
+    (hp : lpack dm σL.tags u {} ms = some p)
+    (hE : TypeEnv.define dm σL.tags { kind := K, tag := c, members := p.final, align := p.align } =
+      some E)
+    (ST : String → Option (CompositeKind × String)) (CQ : CompositeKind → String → String → Bool) :
+    PEnv.FlexOk { σL with
+      tags := E
+      stags := ST
+      cq := CQ
+      bits := if p.bfs.isEmpty then σL.bits else ((K, c), p.bfs) :: σL.bits
+      flex := flexEntry dm σL.tags K c p ++ σL.flex } := by
+  have hx : TExt σL.tags E := define_ext hE
+  obtain ⟨ci, rfl, hci, -, -⟩ := define_cons hE
+  have hcm : ci.decl.members = p.final := by rw [hci]
+  have hinv := lpack_inv ms {} p hp (fun _ h => h) ⟨fun _ h => (by cases h), fun _ h => (by cases h)⟩
+  have hfK : ∀ k', σL.flex.lookup (k', c) = none := by
+    intro k'
+    cases e : σL.flex.lookup (k', c) with
+    | none => rfl
+    | some r =>
+      obtain ⟨ci', hci', -⟩ := h k' c r.1 r.2 e
+      rw [hfc k'] at hci'; cases hci'
+  have hbk : ∀ k' tg, (σL.tags.find? k' tg).isSome = true →
+      (if p.bfs.isEmpty then σL.bits else ((K, c), p.bfs) :: σL.bits).lookup (k', tg) =
+        σL.bits.lookup (k', tg) := by
+    intro k' tg hs
+    split
+    · rfl
+    · have : ((k', tg) == (K, c)) = false := by
+        simp only [beq_eq_false_iff_ne, ne_eq, Prod.mk.injEq, not_and]
+        intro _ e; subst e; rw [hfc k'] at hs; cases hs
+      simp [List.lookup_cons, this]
+  have hold : PEnv.FlexOk { σL with
+      tags := ci :: σL.tags
+      stags := ST
+      cq := CQ
+      bits := if p.bfs.isEmpty then σL.bits else ((K, c), p.bfs) :: σL.bits } :=
+    h.ext rfl hx hbk
+  intro k tag x r hx'
+  simp only [List.lookup_append] at hx'
+  rcases hpf : p.flex with _ | ⟨x0, t0, q0⟩
+  · simp only [flexEntry, hpf, List.lookup_nil, Option.none_or] at hx'
+    exact hold k tag x r hx'
+  · simp only [flexEntry, hpf, List.lookup_cons, List.lookup_nil] at hx'
+    by_cases hkt : (k, tag) = (K, c)
+    · simp only [hkt, beq_self_eq_true, Option.some_or, Option.some.injEq, Prod.mk.injEq] at hx'
+      have hxe : x0 = x := hx'.1
+      subst hxe
+      obtain ⟨hk, htg⟩ := Prod.mk.inj hkt
+      rw [hk, htg]
+      have hmem : LMem.flex x0 t0 q0 ∈ ms := by
+        rcases lpack_flex ms {} p hp with e | ⟨x', t', c', e, hm⟩
+        · rw [hpf] at e; cases e
+        · rw [hpf] at e
+          simp only [Option.some.injEq, Prod.mk.injEq] at e
+          obtain ⟨rfl, rfl, rfl⟩ := e
+          exact hm
+      have hok := hms _ hmem
+      simp only [lmemOk, Bool.and_eq_true] at hok
+      have hbK : σL.bits.lookup (K, c) = none := hbn K
+      refine ⟨ci, ?_, fun m hm e => ?_, fun b hb e => ?_⟩
+      · simp [TypeEnv.find?, hci]
+      · rw [hcm] at hm
+        rcases hinv.final m hm with ⟨c', hc'⟩ | ⟨hr, -⟩ | ⟨-, hd⟩
+        · have := nodup_filterMap_eq LMem.name? ms hnd _ hc' _ hmem m.name rfl
+            (by simp [LMem.name?, e])
+          cases this
+        · rw [e] at hr; simp [hr] at hok
+        · rw [e] at hd; simp [hd] at hok
+      · simp only at hb
+        have hb' : b ∈ p.bfs := by
+          split at hb
+          · simp [hbK] at hb
+          · simpa using hb
+        obtain ⟨kb, wb, hbm⟩ := hinv.2 b hb'
+        have := nodup_filterMap_eq LMem.name? ms hnd _ hbm _ hmem b.name rfl
+          (by simp [LMem.name?, e])
+        cases this
+    · have : ((k, tag) == (K, c)) = false := by simpa using hkt
+      simp only [this, Option.none_or] at hx'
+      exact hold k tag x r hx'
+
 /-- A structure or union specifier with a member list and the tag `x`
 is not accepted where `x` is the tag of an enumeration in the current
 scope (§6.7.2.3p2). -/
@@ -165,11 +302,13 @@ theorem structCore_notEnum {K : CompositeKind} {x : String} {s S0 : Elab.St} {c 
     simpa using hc.1
 
 /-- The state `s'` differs from `s` at most in what the elaborator has
-of the structure, union and enumeration tags and types. -/
+of the structure, union and enumeration tags and types (with their
+flexible array members, §6.7.2.1p18). -/
 def TagFrame (s s' : Elab.St) : Prop :=
   s' = { s with coreTags := s'.coreTags, tagSrc := s'.tagSrc, tagNext := s'.tagNext,
                 tagCount := s'.tagCount, tags := s'.tags, memberQuals := s'.memberQuals,
-                tenv := s'.tenv, composites := s'.composites, bitFields := s'.bitFields }
+                tenv := s'.tenv, composites := s'.composites, bitFields := s'.bitFields,
+                flex := s'.flex }
 
 theorem TagFrame.refl (s : Elab.St) : TagFrame s s := rfl
 
@@ -226,6 +365,9 @@ theorem lfield_lbase {st : String → Option (CompositeKind × String)}
   | anon t =>
     obtain ⟨u, k, c, rfl, hb, -⟩ := lfield_anon h
     exact ⟨_, _, _, _, rfl, hb⟩
+  | flex x t c =>
+    obtain ⟨specs, ptrs, dd, t0, c0, rfl, hb, -⟩ := lfield_flex h
+    exact ⟨_, _, _, _, rfl, hb⟩
 
 theorem plainsOf_lookup_none {pms : List LMem} {y : String}
     (h : ((pms.filterMap LMem.name?).reverse.contains y) = false) : (plainsOf pms).lookup y = none := by
@@ -247,6 +389,9 @@ theorem plainsOf_lookup_none {pms : List LMem} {y : String}
     | anon t =>
       simp only [plainsOf, List.filterMap_cons] at ih ⊢
       exact ih (fun h' => h (by simpa [LMem.name?] using h'))
+    | flex x t c =>
+      simp only [plainsOf, List.filterMap_cons] at ih ⊢
+      exact ih (fun h' => h (by simp only [List.filterMap_cons, LMem.name?]; exact List.mem_cons_of_mem _ h'))
 
 /-- The `const` members the elaborator has recorded for the type of core
 tag `c` it is defining are those of the members so far. -/
@@ -301,6 +446,13 @@ theorem OwnQ.anon {mq : List ((CompositeKind × String × String) × Bool × Boo
   rw [show plainsOf (pms ++ [.anon t]) = plainsOf pms by simp [plainsOf]]
   exact h k' f
 
+theorem OwnQ.flex {mq : List ((CompositeKind × String × String) × Bool × Bool)} {K : CompositeKind}
+    {c : String} {pms : List LMem} (h : OwnQ mq K c pms) (y : String) (t : CType) (cq : Bool) :
+    OwnQ mq K c (pms ++ [.flex y t cq]) := by
+  intro k' f
+  rw [show plainsOf (pms ++ [.flex y t cq]) = plainsOf pms by simp [plainsOf]]
+  exact h k' f
+
 theorem elabSpecs_zero {specs : List Ast.Spec} {s : Elab.St} {r : SpecInfo × Elab.St} :
     elabSpecs 0 specs s ≠ .ok r := by
   rw [elabSpecs]; exact err_ok
@@ -312,6 +464,14 @@ theorem elabStruct_zero {u : Bool} {tag : Option String} {members : List Ast.Str
 theorem stget_bind {α : Type} {f : Elab.St → E α} {s : Elab.St} :
     StateT.bind (get : E Elab.St) f s = f s s := rfl
 
+/-- A check of the elaborator that succeeds does not fail. -/
+theorem ite_err_bind' {α β : Type} {c : Prop} [Decidable c] {msg : String} {a : E β}
+    {f : α → E β} {s : Elab.St} {x : β × Elab.St}
+    (h : (if c then StateT.bind (err msg : E α) f else a) s = .ok x) : a s = .ok x := by
+  split at h
+  · exact absurd h err_bind_ok
+  · exact h
+
 theorem tuple_names {α β γ : Type} {a a' : α} {L : β} {r r' : γ} (h1 : a = a') (h2 : r = r') :
     (a, L, r) = (a', L, r') := by rw [h1, h2]
 
@@ -321,7 +481,8 @@ member lists of the definitions of the types `P`, each a kind and a core
 tag, which are not complete yet (§6.7.2.1p8): they are the elaborator's
 types (`tenv`) and the core program's (`defineAll` of the composites),
 with the layout `StructLayout` says, of members of complete types
-(§6.7.2.1p3) of positive sizes, none a flexible array member; their
+(§6.7.2.1p3) of positive sizes; their flexible array members are the
+elaborator's (`FlexAg`, §6.7.2.1p18); their
 bit-fields are the elaborator's (§6.7.2.1p9, p11); the `const` members
 are those of `σ` (§6.7.3), but that the elaborator records those of the
 pending types as it reads them; and there are as many types declared in
@@ -329,7 +490,7 @@ blocks or without a tag as the elaborator counts. -/
 structure TyAgP (dm : DataModel) (P : List (CompositeKind × String)) (σ : PEnv)
     (s : Elab.St) : Prop where
   tenv : s.tenv = σ.tags
-  flex : s.flex = []
+  flex : FlexAg σ s
   pos : ∀ ci ∈ σ.tags, 0 < ci.size
   bits : s.bitFields = σ.bits
   bitsOk : ∀ k tag ci, σ.tags.find? k tag = some ci → ∀ b ∈ (σ.bits.lookup (k, tag)).getD [],
@@ -349,8 +510,9 @@ theorem TyAgP.congr {dm : DataModel} {P : List (CompositeKind × String)} {σ σ
     {s s' : Elab.St} (h : TyAgP dm P σ s) (ht : σ'.tags = σ.tags) (hcq : σ'.cq = σ.cq)
     (hb : σ'.bits = σ.bits) (hn : σ'.ntag = σ.ntag) (hst : s'.tenv = s.tenv) (hf : s'.flex = s.flex)
     (hbf : s'.bitFields = s.bitFields) (hq : s'.memberQuals = s.memberQuals)
-    (hco : s'.composites = s.composites) (hcn : s'.tagCount = s.tagCount) : TyAgP dm P σ' s' :=
-  ⟨by rw [hst, ht]; exact h.tenv, by rw [hf]; exact h.flex, by rw [ht]; exact h.pos,
+    (hco : s'.composites = s.composites) (hcn : s'.tagCount = s.tagCount)
+    (hfl : σ'.flex = σ.flex := by rfl) : TyAgP dm P σ' s' :=
+  ⟨by rw [hst, ht]; exact h.tenv, h.flex.congr hf hfl ht hb, by rw [ht]; exact h.pos,
     by rw [hbf, hb]; exact h.bits, by rw [ht, hb]; exact h.bitsOk, by rw [ht, hb]; exact h.bitsIn,
     by rw [hq, hcq]; exact h.quals, by rw [ht]; exact h.lay, by rw [ht]; exact h.complete,
     by rw [hco, ht]; exact h.comps, by rw [hco]; exact h.impl, by rw [hcn, hn]; exact h.cnt,
@@ -411,14 +573,24 @@ theorem TyAgP.close {dm : DataModel} (hs : PSane dm) {P : List (CompositeKind ×
     (hco : s'.composites =
       sL.composites.push { kind := K, tag := c, members := p.final, align := p.align })
     (hbf : s'.bitFields = if p.bfs.isEmpty then sL.bitFields else ((K, c), p.bfs) :: sL.bitFields)
-    (hmq : s'.memberQuals = sL.memberQuals) (hfl : s'.flex = sL.flex)
+    (hmq : s'.memberQuals = sL.memberQuals) (hfl : s'.flex = flexEntry dm σL.tags K c p ++ sL.flex)
     (hcnt : s'.tagCount = sL.tagCount) :
     TyAgP dm P { σL with
         tags := E
         cq := fun k' tg f =>
           if k' = K ∧ tg = c then (((plainsOf ms).lookup f).map (·.2)).getD false
           else σL.cq k' tg f
-        bits := if p.bfs.isEmpty then σL.bits else ((K, c), p.bfs) :: σL.bits } s' := by
+        bits := if p.bfs.isEmpty then σL.bits else ((K, c), p.bfs) :: σL.bits
+        flex := flexEntry dm σL.tags K c p ++ σL.flex } s' := by
+  have hFO := h.flex.2.define (u := K == .union) hfc (fun k' => by
+      cases e : σL.bits.lookup (k', c) with
+      | none => rfl
+      | some _ =>
+        have := h.bitsIn k' c (by simp [e])
+        rw [hfc k'] at this
+        cases this) hms hnd hp hE σL.stags
+    (fun k' tg f => if k' = K ∧ tg = c then (((plainsOf ms).lookup f).map (·.2)).getD false
+      else σL.cq k' tg f)
   have hx : TExt σL.tags E := define_ext hE
   obtain ⟨hnd0, hne⟩ := define_nodup hE
   obtain ⟨ci, rfl, hci, hfind, hlay⟩ := define_cons hE
@@ -486,7 +658,7 @@ theorem TyAgP.close {dm : DataModel} (hs : PSane dm) {P : List (CompositeKind ×
       rw [hfc k'] at this
       cases this
   have hndp : ((plainsOf ms).map (·.1)).Nodup := plainsOf_nodup ms hnd
-  refine ⟨ht, hfl.trans h.flex, fun c' hc => ?_, ?_,
+  refine ⟨ht, ⟨by rw [hfl, h.flex.1], hFO⟩, fun c' hc => ?_, ?_,
     fun k' tg c' hc b hb m hm' => ?_, fun k' tg hb => ?_, fun k' tg f htg => ?_,
     fun tg c' hc => ?_, fun c' hc m hm' => ?_, ?_, fun d hd' => ?_, by rw [hcnt]; exact h.cnt,
     fun k' tg f hq' => ?_⟩

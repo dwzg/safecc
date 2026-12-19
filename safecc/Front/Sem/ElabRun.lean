@@ -55,10 +55,10 @@ theorem ptrConvRun_ret : ptrConvRun dm { σ with ret := r } = ptrConvRun dm σ :
 theorem condArm_ret : condArm dm { σ with ret := r } = condArm dm σ := rfl
 
 theorem scratchPtr_ret : scratchPtr { σ with ret := r } = scratchPtr σ := rfl
-theorem qbfE_ret : qbfE dm { σ with ret := r } = qbfE dm σ := qbfE_congr rfl rfl rfl rfl
+theorem qbfE_ret : qbfE dm { σ with ret := r } = qbfE dm σ := qbfE_congr rfl rfl rfl rfl rfl
 theorem bfAddr_ret : bfAddr dm { σ with ret := r } = bfAddr dm σ :=
-  bfAddr_congr rfl rfl rfl rfl
-theorem qbfAE_ret : qbfAE dm { σ with ret := r } = qbfAE dm σ := qbfAE_congr rfl rfl rfl rfl
+  bfAddr_congr rfl rfl rfl rfl rfl
+theorem qbfAE_ret : qbfAE dm { σ with ret := r } = qbfAE dm σ := qbfAE_congr rfl rfl rfl rfl rfl
 theorem bfPtr_ret : bfPtr dm { σ with ret := r } = bfPtr dm σ := by
   funext e m; simp only [bfPtr, qty_ret, bfAddr_ret, qconv_ret]
 theorem bfMem_ret : bfMem dm { σ with ret := r } = bfMem dm σ := by
