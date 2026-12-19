@@ -45,6 +45,50 @@ only have the data model. -/
 theorem IceAgrees.noIds {s : Elab.St} (h : s.dm = dm) : IceAgrees dm PEnv.noIds s :=
   ⟨h, fun _ _ h => by simp [PEnv.noIds] at h, fun _ _ _ h => by simp [PEnv.noIds] at h⟩
 
+theorem szKind_eq (dm : DataModel) : sizeKind dm = szKind dm := rfl
+
+/-- What `szVal` gives: the size or the alignment of a complete type, in
+the range of `size_t` (§6.5.3.4p2, p3, p5). -/
+theorem szVal_some {E : TypeEnv} {al : Bool} {t : CType} {z : Nat} (h : szVal dm E al t = some z) :
+    ∃ n a, sizeAlign dm E t = some (n, a) ∧ z = (if al then a else n) ∧
+      dm.inRange (szKind dm) (z : Int) := by
+  unfold szVal at h
+  rcases ht : sizeAlign dm E t with _ | ⟨n, a⟩ <;> rw [ht] at h
+  · cases h
+  simp only [Option.bind_some] at h
+  by_cases hr : dm.inRange (szKind dm) (((if al then a else n : Nat)) : Int)
+  · rw [if_pos hr] at h; cases h; exact ⟨n, a, rfl, rfl, hr⟩
+  · rw [if_neg hr] at h; cases h
+
+/-- The size and the alignment of a type do not change where more types
+are complete (`TExt`). -/
+theorem szVal_ext {E E' : TypeEnv} (hx : TExt E E') {al : Bool} {t : CType} {z : Nat}
+    (h : szVal dm E al t = some z) : szVal dm E' al t = some z := by
+  obtain ⟨n, a, ht, rfl, hr⟩ := szVal_some h
+  simp only [szVal, sizeAlign_ext hx t ht, Option.bind_some]
+  rw [if_pos hr]
+
+theorem szVal_inRange {E : TypeEnv} {al : Bool} {t : CType} {z : Nat}
+    (h : szVal dm E al t = some z) : dm.inRange (szKind dm) (z : Int) := by
+  obtain ⟨_, _, _, _, hr⟩ := szVal_some h
+  exact hr
+
+/-- The elaborator's `sizeof` of a type (`Elab.sizeOf`): what `szVal`
+gives (§6.5.3.4p2). -/
+theorem elab_sizeOf {s : Elab.St} {t : CType} {z : Nat}
+    (h : szVal s.dm s.tenv false t = some z) : Elab.sizeOf t s = .ok (z, s) := by
+  obtain ⟨n, a, ht, rfl, -⟩ := szVal_some h
+  simp [Elab.sizeOf, ht, get, getThe, MonadStateOf.get, StateT.get, bind,
+    StateT.bind, Except.bind, pure, StateT.pure, Except.pure]
+
+/-- The elaborator's `_Alignof` of a type (`Elab.alignOf`): what `szVal`
+gives (§6.5.3.4p3). -/
+theorem elab_alignOf {s : Elab.St} {t : CType} {z : Nat}
+    (h : szVal s.dm s.tenv true t = some z) : Elab.alignOf t s = .ok (z, s) := by
+  obtain ⟨n, a, ht, rfl, -⟩ := szVal_some h
+  simp [Elab.alignOf, ht, get, getThe, MonadStateOf.get, StateT.get, bind,
+    StateT.bind, Except.bind, pure, StateT.pure, Except.pure]
+
 theorem omap_toOption {α β : Type} {e : Except UB α} {f : α → β} {p : β} :
     Option.map f e.toOption = some p ↔ ∃ z, e = .ok z ∧ f z = p := by
   cases e <;> simp [Except.toOption]
@@ -124,6 +168,18 @@ theorem iceVal_inRange (hs : Sane dm) :
     split at h
     · cases h; exact dm.convert_inRange _ _ (hs.width _)
     · cases h
+  | .sizeofE e, k, x, h => by
+    simp only [iceVal] at h
+    split at h
+    · obtain ⟨z, hz, hz'⟩ := Option.map_eq_some_iff.1 h
+      cases hz'; exact szVal_inRange hz
+    · cases h
+  | .sizeofT tn, k, x, h | .alignofT tn, k, x, h => by
+    simp only [iceVal] at h
+    split at h
+    · obtain ⟨z, hz, hz'⟩ := Option.map_eq_some_iff.1 h
+      cases hz'; exact szVal_inRange hz
+    · cases h
   | .string _, _, _, h
   | .generic .., _, _, h
   | .index .., _, _, h
@@ -132,9 +188,6 @@ theorem iceVal_inRange (hs : Sane dm) :
   | .postfix .., _, _, h
   | .compound .., _, _, h
   | .prefix .., _, _, h
-  | .sizeofE _, _, _, h
-  | .sizeofT _, _, _, h
-  | .alignofT _, _, _, h
   | .assign .., _, _, h
   | .comma .., _, _, h
   | .const (.kw _), _, _, h
@@ -402,6 +455,64 @@ theorem elab_ice (hs : Sane dm) :
         (k := dm.commonKind ka kb) hs tB rb (cB _ _)
       cases hx : (xc != 0) <;> simp [Elab.constVal, cC, CVal.truth, hx, h1, h2]
     · cases hi
+  | .sizeofE e, n + 1, s, k, x, v, s', ha, hi, he => by
+    simp only [iceVal] at hi
+    rcases hie : iceVal dm σ e with _ | ⟨k0, x0⟩ <;> rw [hie] at hi
+    · cases hi
+    obtain ⟨z, hz, hz'⟩ := Option.map_eq_some_iff.1 hi
+    simp only [Prod.mk.injEq] at hz'
+    obtain ⟨rfl, rfl⟩ := hz'
+    rw [elabExpr] at he
+    el_simp at he
+    rcases h1 : elabExpr n e s with _ | ⟨a0, sa0⟩ <;> simp only [h1, reduceCtorEq] at he
+    obtain ⟨rfl, ta, -, fa, -, -, -⟩ := elab_ice hs e n ha hie h1
+    simp only [modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, fa, Bool.false_eq_true,
+      ↓reduceIte, pure, Except.pure] at he
+    split at he
+    · exact absurd he errBind_ok
+    · have hz' : szVal sa0.dm sa0.tenv false a0.t = some z := by
+        rw [ta, ha.dm]; exact szVal_ext (TExt.nil _) hz
+      simp only [StateT.bind, elab_sizeOf hz', StateT.pure, pure, Except.pure
+        ] at he
+      obtain ⟨rfl, rfl⟩ := he
+      exact ⟨rfl, by rw [ha.dm, szKind_eq], rfl, rfl,
+        fun _ _ => by simp [Elab.constVal, ha.dm, szVal_inRange hz, szKind_eq], rfl, rfl⟩
+  | .sizeofT tn, n + 1, s, k, x, v, s', ha, hi, he => by
+    simp only [iceVal] at hi
+    rcases hlt : ltyName (fun _ => none) (fun _ => none) tn with _ | t <;> rw [hlt] at hi
+    · cases hi
+    obtain ⟨z, hz, hz'⟩ := Option.map_eq_some_iff.1 hi
+    simp only [Prod.mk.injEq] at hz'
+    obtain ⟨rfl, rfl⟩ := hz'
+    rw [elabExpr] at he
+    el_simp at he
+    rcases h0 : elabTypeName n tn s with _ | ⟨qt, s0⟩ <;> simp only [h0, reduceCtorEq] at he
+    obtain ⟨rfl, hqt⟩ := elabTypeName_ltyName (fun _ _ _ h => by cases h) (TdOk.none _) hlt h0
+    have hz' : szVal s0.dm s0.tenv false t = some z := by
+      rw [ha.dm]; exact szVal_ext (TExt.nil _) hz
+    rw [hqt, elab_sizeOf hz'] at he
+    simp only [Except.ok.injEq, Prod.mk.injEq] at he
+    obtain ⟨rfl, rfl⟩ := he
+    exact ⟨rfl, by rw [ha.dm, szKind_eq], rfl, rfl,
+      fun _ _ => by simp [Elab.constVal, ha.dm, szVal_inRange hz, szKind_eq], rfl, rfl⟩
+  | .alignofT tn, n + 1, s, k, x, v, s', ha, hi, he => by
+    simp only [iceVal] at hi
+    rcases hlt : ltyName (fun _ => none) (fun _ => none) tn with _ | t <;> rw [hlt] at hi
+    · cases hi
+    obtain ⟨z, hz, hz'⟩ := Option.map_eq_some_iff.1 hi
+    simp only [Prod.mk.injEq] at hz'
+    obtain ⟨rfl, rfl⟩ := hz'
+    rw [elabExpr] at he
+    el_simp at he
+    rcases h0 : elabTypeName n tn s with _ | ⟨qt, s0⟩ <;> simp only [h0, reduceCtorEq] at he
+    obtain ⟨rfl, hqt⟩ := elabTypeName_ltyName (fun _ _ _ h => by cases h) (TdOk.none _) hlt h0
+    have hz' : szVal s0.dm s0.tenv true t = some z := by
+      rw [ha.dm]; exact szVal_ext (TExt.nil _) hz
+    rw [hqt, elab_alignOf hz'] at he
+    simp only [Except.ok.injEq, Prod.mk.injEq] at he
+    obtain ⟨rfl, rfl⟩ := he
+    exact ⟨rfl, by rw [ha.dm, szKind_eq], rfl, rfl,
+      fun _ _ => by simp [Elab.constVal, ha.dm, szVal_inRange hz, szKind_eq], rfl, rfl⟩
   | .string _, _ + 1, _, _, _, _, _, _, hi, _
   | .generic .., _ + 1, _, _, _, _, _, _, hi, _
   | .index .., _ + 1, _, _, _, _, _, _, hi, _
@@ -410,9 +521,6 @@ theorem elab_ice (hs : Sane dm) :
   | .postfix .., _ + 1, _, _, _, _, _, _, hi, _
   | .compound .., _ + 1, _, _, _, _, _, _, hi, _
   | .prefix .., _ + 1, _, _, _, _, _, _, hi, _
-  | .sizeofE _, _ + 1, _, _, _, _, _, _, hi, _
-  | .sizeofT _, _ + 1, _, _, _, _, _, _, hi, _
-  | .alignofT _, _ + 1, _, _, _, _, _, _, hi, _
   | .assign .., _ + 1, _, _, _, _, _, _, hi, _
   | .comma .., _ + 1, _, _, _, _, _, _, hi, _
   | .const (.kw _), _ + 1, _, _, _, _, _, _, hi, _

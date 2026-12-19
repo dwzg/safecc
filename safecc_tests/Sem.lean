@@ -2862,7 +2862,9 @@ def ltysOf (src : String) : Option (List CType) :=
   == some [("a", .array (.int .int) 5)]
 #guard coreRun "enum { K = 4 }; int a[] = {[K] = 1}; int main(void) { return a[4]; }" == some 1
 #guard lunitOf "int main(void) { enum { K = 3 }; int a[] = {1, [K] = 2}; return sizeof a; }"
-  == none
+  == some ["main"]
+#guard coreRun "int main(void) { enum { K = 3 }; int a[] = {1, [K] = 2}; return sizeof a; }"
+  == some 16
 #guard lunitOf "int main(void) { enum { K = 3 }; int a[] = {1, [K] = 2}; return a[3] + a[0]; }"
   == some ["main"]
 #guard coreRun "int main(void) { enum { K = 3 }; int a[] = {1, [K] = 2}; return a[3] + a[0]; }"
@@ -3126,5 +3128,44 @@ example (dm : DataModel) (hs : PSane dm) (n : Nat) (u : Bool) (tag : Option Stri
 -- member list of a tag the block declares before
 #guard lunitOf "int main(void) { struct S { unsigned f : 3; } s; s.f = 1; return s.f; }" == none
 #guard lunitOf "int main(void) { struct T; struct S { struct T { int a; } t; } s; return 0; }" == none
+-- `sizeof` and `_Alignof` (§6.5.3.4): of type names and of expressions,
+-- values of type `size_t`; the operand of `sizeof` is not evaluated
+#guard lunitOf "int main(void) { return sizeof(int) + sizeof(long) + _Alignof(short); }" == some ["main"]
+#guard coreRun "int main(void) { return sizeof(int) + sizeof(long) + _Alignof(short); }" == some 14
+#guard lunitOf "int a[10]; int main(void) { return sizeof a / sizeof a[0]; }" == some ["main"]
+#guard coreRun "int a[10]; int main(void) { return sizeof a / sizeof a[0]; }" == some 10
+#guard lunitOf "struct S { char a; int b; }; int main(void) { struct S s; struct S *p = &s;
+  return sizeof(struct S) + _Alignof(struct S) + sizeof *p + sizeof p; }" == some ["main"]
+#guard coreRun "struct S { char a; int b; }; int main(void) { struct S s; struct S *p = &s;
+  return sizeof(struct S) + _Alignof(struct S) + sizeof *p + sizeof p; }" == some 28
+#guard lunitOf "int main(void) { int x = 1; unsigned long n = sizeof(x++); return x + n; }"
+  == some ["main"]
+#guard coreRun "int main(void) { int x = 1; unsigned long n = sizeof(x++); return x + n; }" == some 5
+#guard coreRun "int f(void); int main(void) { return sizeof f() + sizeof(char) + sizeof 'a'; }"
+  == some 9
+#guard lunitOf "typedef long L; int main(void) { char c; return sizeof(L) - sizeof c - sizeof(c + 1); }"
+  == some ["main"]
+#guard coreRun "typedef long L; int main(void) { char c; return sizeof(L) - sizeof c - sizeof(c + 1); }"
+  == some 3
+-- in integer constant expressions: array sizes, `case` labels and
+-- enumeration constants (§6.6p6)
+#guard lunitOf "int main(void) { char b[sizeof(long) + sizeof 1]; return sizeof b; }" == some ["main"]
+#guard coreRun "int main(void) { char b[sizeof(long) + sizeof 1]; return sizeof b; }" == some 12
+#guard lunitOf "int main(void) { switch (4) { case sizeof(int): return 1; default: return 0; } }"
+  == some ["main"]
+#guard coreRun "int main(void) { switch (4) { case sizeof(int): return 1; default: return 0; } }"
+  == some 1
+#guard lunitOf "enum { N = sizeof(short) * _Alignof(int *) }; int main(void) { return N; }" == some ["main"]
+#guard coreRun "enum { N = sizeof(short) * _Alignof(int *) }; int main(void) { return N; }" == some 16
+#guard lunitOf "long g[sizeof(int)]; int main(void) { return sizeof g; }" == some ["main"]
+#guard coreRun "long g[sizeof(int)]; int main(void) { return sizeof g; }" == some 32
+-- not of `sizeof`: a bit-field, a function, an incomplete type (§6.5.3.4p1)
+#guard lunitOf "struct S { unsigned f : 3; }; int main(void) { struct S s; return sizeof s.f; }" == none
+#guard lunitOf "int f(void) { return 0; } int main(void) { return sizeof f; }" == none
+#guard lunitOf "struct T; int main(void) { return sizeof(struct T); }" == none
+-- not yet of the fragment: a tag or an object in an integer constant
+-- expression
+#guard lunitOf "struct S { int a; }; int main(void) { char b[sizeof(struct S)]; return 0; }" == none
+#guard lunitOf "int main(void) { int a[3]; char b[sizeof a]; return 0; }" == none
 
 end SemTests

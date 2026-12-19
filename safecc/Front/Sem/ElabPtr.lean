@@ -981,6 +981,20 @@ structure PKeeps (s s' : Elab.St) : Prop where
 theorem PKeeps.refl (s : Elab.St) : PKeeps s s :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h, rfl, rfl⟩
 
+/-- The elaborator's state after the operand of `sizeof`, which is not
+evaluated (§6.5.3.4p2): what the operand added to the objects of the
+program, the references and the blocks is dropped. -/
+theorem PKeeps.restore {s s1 : Elab.St} (h : PKeeps s s1) :
+    PKeeps s { s1 with objs := s.objs, refs := s.refs, blocks := s.blocks } := by
+  have hp := h.prog
+  simp only [progOf, Prod.mk.injEq] at hp
+  refine ⟨h.ids, h.dm, rfl, h.guard, h.tenv, h.flex, h.memberQuals, h.swk, h.ret, h.used,
+    fun c hc => ?_, h.tags, ?_⟩
+  · have := h.glob c hc
+    simp only [Elab.St.isGlobalName] at this ⊢
+    rw [← hp.1]; exact this
+  · simp only [progOf, hp]
+
 theorem PKeeps.trans {s1 s2 s3 : Elab.St} (h1 : PKeeps s1 s2) (h2 : PKeeps s2 s3) : PKeeps s1 s3 :=
   ⟨h2.ids.trans h1.ids, h2.dm.trans h1.dm, h2.blocks.trans h1.blocks, h2.guard.trans h1.guard,
     h2.tenv.trans h1.tenv, h2.flex.trans h1.flex,

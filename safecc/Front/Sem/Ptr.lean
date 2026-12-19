@@ -238,6 +238,11 @@ def szOf (E : TypeEnv) (t : CType) : Nat := ((sizeAlign dm E t).map (·.1)).getD
 /-- `ptrdiff_t` (§7.19p2). -/
 def pdKind : IntKind := Front.ptrKind dm
 
+/-- `size_t` (§7.19p2), the type of the result of `sizeof` and `_Alignof`
+(§6.5.3.4p5): the unsigned integer type of the size of a pointer, as
+`<stddef.h>` defines it. -/
+def szKind : IntKind := (Front.ptrKind dm).toUnsigned
+
 /-- The classification of an expression of the fragment, or `none` for
 an expression outside it. The integer operators are those of the first
 fragment (`ty`), on operands whose values are integers. A pointer is

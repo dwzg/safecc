@@ -268,16 +268,30 @@ def enumOf : Option PDen → Option Int
   | some (.enumC v) => some v
   | _ => none
 
+/-- The size (`al` false) or the alignment (`al` true) of a complete
+object type `t`, with the structure and union types `E` (§6.5.3.4p2, p3,
+§6.2.8p1), which the implementation defines (the psABI's: `sizeAlign`),
+where `size_t` (`szKind`) represents it (§6.5.3.4p5); `none` for an
+incomplete type, which `sizeof` and `_Alignof` do not take (§6.5.3.4p1). -/
+def szVal (E : TypeEnv) (al : Bool) (t : CType) : Option Nat :=
+  (sizeAlign dm E t).bind fun r =>
+    let z : Nat := if al then r.2 else r.1
+    if dm.inRange (szKind dm) (z : Int) then some z else none
+
 /-- The type and the value of an integer constant expression of the
 fragment (§6.6p6): integer constants, character constants and
 enumeration constants (§6.4.4.1, §6.4.4.4, §6.4.4.3), and the operators
 of the fragment on them (§6.6p3: not the comma operator, nor an
 assignment, an increment or a call), with casts of them to integer types;
-or `none`. The value is that of the evaluation of the expression
-(§6.6p11), with the type the operators give it (§6.3.1.1, §6.3.1.8). An
-expression whose evaluation is undefined, as a division by zero or an
-overflow, has no value: it is not a constant expression (§6.6p4). The
-two operands of `&&`, `||` and the three of `?:` must have values. -/
+`sizeof` of such an expression, whose type is an integer type, and
+`sizeof` and `_Alignof` of a type name of the fragment without tags and
+typedef names, values of type `size_t` (§6.5.3.4p2, p3, p5, §6.6p6: the
+operand of `sizeof` is not evaluated); or `none`. The value is that of
+the evaluation of the expression (§6.6p11), with the type the operators
+give it (§6.3.1.1, §6.3.1.8). An expression whose evaluation is
+undefined, as a division by zero or an overflow, has no value: it is
+not a constant expression (§6.6p4). The two operands of `&&`, `||` and
+the three of `?:` must have values. -/
 def iceVal : Ast.Expr → Option (IntKind × Int)
   | .const (.int v k) | .const (.char v k) => if dm.inRange k v then some (k, v) else none
   | .ident x =>
@@ -323,6 +337,18 @@ def iceVal : Ast.Expr → Option (IntKind × Int)
       let k := dm.commonKind ka kb
       some (k, dm.convert k (if x != 0 then y else z))
     | _, _, _ => none
+  | .sizeofE e =>
+    match iceVal e with
+    | some (k, _) => (szVal dm [] false (.int k)).map fun n : Nat => (szKind dm, (n : Int))
+    | none => none
+  | .sizeofT tn =>
+    match ltyName (fun _ => none) (fun _ => none) tn with
+    | some t => (szVal dm [] false t).map fun n : Nat => (szKind dm, (n : Int))
+    | none => none
+  | .alignofT tn =>
+    match ltyName (fun _ => none) (fun _ => none) tn with
+    | some t => (szVal dm [] true t).map fun n : Nat => (szKind dm, (n : Int))
+    | none => none
   | _ => none
 
 /-- The integer constant expressions do not depend on the objects in
@@ -429,6 +455,44 @@ theorem ltyName_noTd {st : String → Option (CompositeKind × String)}
     · cases h
   · cases h
 
+/-- Specifiers that give a type without structure or union tags give it
+whatever the tags in scope (§6.7.2.3p7). -/
+theorem lbase_noSt {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {r : CType × Bool}
+    (h : lbase (fun _ => none) td specs = some r) : lbase st td specs = some r := by
+  unfold lbase at h ⊢
+  rcases hp : primSpecs specs with _ | ⟨ks, c⟩ <;> simp only [hp] at h ⊢
+  · rcases hs : suSpecs specs with _ | ⟨u, tag, c⟩ <;> simp only [hs] at h ⊢
+    · exact h
+    · simp at h
+  · exact h
+
+theorem lbaseP_noSt {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {ptrs : List (List String)}
+    {r : CType × Bool} (h : lbaseP (fun _ => none) td specs ptrs = some r) :
+    lbaseP st td specs ptrs = some r := by
+  unfold lbaseP at h ⊢
+  rcases hb : lbase (fun _ => none) td specs with _ | r'
+  · rw [hb] at h
+    rcases hp : primSpecs specs with _ | ⟨ks, c⟩
+    · simp [hp] at h
+    · have : lbase st td specs = none := by
+        unfold lbase at hb ⊢; simp only [hp] at hb ⊢; exact hb
+      rw [this]; rw [hp] at h; exact h
+  · rw [hb] at h; rw [lbase_noSt hb]; exact h
+
+/-- A type name without structure or union tags names its type whatever
+the tags in scope (§6.7.2.3p7, §6.7.7p2). -/
+theorem ltyName_noSt {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {tn : Ast.TypeName} {t : CType}
+    (h : ltyName (fun _ => none) td tn = some t) : ltyName st td tn = some t := by
+  unfold ltyName at h ⊢
+  split at h
+  · split at h
+    · rename_i hb; rw [lbaseP_noSt hb]; exact h
+    · cases h
+  · cases h
+
 theorem ltyName_int_iff (st st' : String → Option (CompositeKind × String))
     (td : String → Option (CType × Bool)) (tn : Ast.TypeName)
     (k : IntKind) : ltyName st td tn = some (.int k) ↔ ltyName st' td tn = some (.int k) :=
@@ -460,8 +524,10 @@ theorem iceVal_congrE {σ' : PEnv} (hid : ∀ x, enumOf (σ'.ids x) = enumOf (σ
   | .binary op a b => by rw [iceVal, iceVal, iceVal_congrE hid a, iceVal_congrE hid b]
   | .cond c a b => by
     rw [iceVal, iceVal, iceVal_congrE hid c, iceVal_congrE hid a, iceVal_congrE hid b]
+  | .sizeofE e => by rw [iceVal, iceVal, iceVal_congrE hid e]
+  | .sizeofT _ | .alignofT _ => by simp only [iceVal]
   | .string _ | .generic .. | .index .. | .call .. | .member .. | .postfix ..
-  | .compound .. | .prefix .. | .sizeofE _ | .sizeofT _ | .alignofT _ | .assign .. | .comma .. => by
+  | .compound .. | .prefix .. | .assign .. | .comma .. => by
     simp only [iceVal]
 
 /-- Whether an expression is a null pointer constant (§6.3.2.3p3): an
@@ -754,6 +820,34 @@ def qbfAsg (l : Ast.Expr) (c : Option Cl) : Option IntKind :=
   | _, _ => none
 
 
+/-- A member of a structure or union (§6.5.2.3), in parentheses or not. -/
+def bfExpr : Ast.Expr → Bool
+  | .member .. => true
+  | .paren e => bfExpr e
+  | _ => false
+
+/-- The type of an expression of the classification `c`, as the operand
+of `sizeof` has it: not converted (§6.5.3.4p2, §6.3.2.1p2–p4). -/
+def Cl.ty : Cl → CType
+  | .lv t _ => t
+  | .rv t => t
+
+/-- The classification of `sizeof` or `_Alignof` of the type `t`
+(§6.5.3.4p2, p3, p5): a value of type `size_t`, where `t` is complete
+and `size_t` represents the value (`szVal`). -/
+def szCl (E : TypeEnv) (al : Bool) (t : CType) : Option Cl :=
+  (szVal dm E al t).map fun _ => .rv (.int (szKind dm))
+
+/-- The value of `sizeof` or `_Alignof` of the type `t`, as `szCl` takes
+it (§6.5.3.4p2, p3). -/
+def szNum (E : TypeEnv) (al : Bool) (t : CType) : Int := ((szVal dm E al t).getD 0 : Nat)
+
+theorem szCl_some {E : TypeEnv} {al : Bool} {t : CType} {c : Cl} (h : szCl dm E al t = some c) :
+    c = .rv (.int (szKind dm)) ∧ ∃ z, szVal dm E al t = some z ∧ szNum dm E al t = z := by
+  unfold szCl at h
+  obtain ⟨z, hz, rfl⟩ := Option.map_eq_some_iff.1 h
+  exact ⟨rfl, z, hz, by simp [szNum, hz]⟩
+
 mutual
 /-- The classification of an expression of the fragment, or `none` for
 an expression outside it: as `pty`, with operands of the fragment, and
@@ -787,7 +881,10 @@ type `condPtr` gives (§6.5.15p3, p6), or a pointer and a null pointer
 constant, a value of the type of the pointer (§6.5.15p3, p6). The
 operand of `!` and the operands of `&&` and `||` are of scalar types,
 integer or pointer (`testTy`), and the result an `int` (§6.5.3.3p1, p5,
-§6.5.13p2, p3, §6.5.14p2, p3). -/
+§6.5.13p2, p3, §6.5.14p2, p3). `sizeof` of an expression of the
+fragment that is not a bit-field, of the type of the expression, and
+`sizeof` and `_Alignof` of a type name of the fragment, of a complete
+type, are values of type `size_t` (§6.5.3.4p1, p2, p5, `szCl`). -/
 def qty : Ast.Expr → Option Cl
   | .const (.int v k) => if dm.inRange k v then some (.rv (.int k)) else none
   | .const (.char v k) => if dm.inRange k v then some (.rv (.int k)) else none
@@ -962,6 +1059,21 @@ def qty : Ast.Expr → Option Cl
       | some k => some (.rv (.int k))
       | none => none
   | .call (.ident f) args => callCl σ f fun ps => qtyArgs args ps
+  | .sizeofE e =>
+    -- the type of the operand, not converted (§6.5.3.4p2), which is not
+    -- a bit-field (§6.5.3.4p1)
+    match qty e with
+    | some (.lv t _) => szCl dm σ.tags false t
+    | some (.rv t) => if bfExpr e then none else szCl dm σ.tags false t
+    | none => none
+  | .sizeofT tn =>
+    match ltyName σ.stags σ.tds tn with
+    | some t => szCl dm σ.tags false t
+    | none => none
+  | .alignofT tn =>
+    match ltyName σ.stags σ.tds tn with
+    | some t => szCl dm σ.tags true t
+    | none => none
   | _ => none
 
 /-- Whether the arguments `args` of a call of the fragment may be passed
@@ -1373,7 +1485,9 @@ operand of `!` and the operands of `&&` and `||` are compared with 0 as
 `qtest` says: a pointer with a null pointer (§6.5.3.3p5, §6.5.13p3,
 §6.5.14p3, §6.5.15p4). An operand converted as if by
 assignment from a pointer to another pointer type is converted as
-`ptrConvRun` says (§6.5.16.1p2). -/
+`ptrConvRun` says (§6.5.16.1p2). `sizeof` and `_Alignof` give the size
+and the alignment of the type (`szNum`), and the operand of `sizeof` is
+not evaluated (§6.5.3.4p2, p3). -/
 def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
   | .const (.int v _) => pure (.int v, m, {})
   | .const (.char v _) => pure (.int v, m, {})
@@ -1590,6 +1704,13 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
         qbfPost dm b ps (if dec then .sub else .add) (bfPtr dm σ e) (fun m => qrun m l) m
       | _, _ => pure (.int 0, m, {})
   | .call (.ident f) args => callRun σ f (fun ps m => qrunArgs m args ps) false m
+  -- the operand of `sizeof` is not evaluated (§6.5.3.4p2)
+  | .sizeofE e =>
+    pure (.int (((qty dm σ e).map fun c => szNum dm σ.tags false c.ty).getD 0), m, {})
+  | .sizeofT tn =>
+    pure (.int (((ltyName σ.stags σ.tds tn).map (szNum dm σ.tags false)).getD 0), m, {})
+  | .alignofT tn =>
+    pure (.int (((ltyName σ.stags σ.tds tn).map (szNum dm σ.tags true)).getD 0), m, {})
   | _ => pure (.int 0, m, {})
 
 /-- The values of the arguments `args` of a call, for parameters of the

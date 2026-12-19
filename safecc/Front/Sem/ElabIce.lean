@@ -274,9 +274,35 @@ theorem iceVal_run : ∀ (e : Ast.Expr) {k : IntKind} {x : Int}, iceVal dm σ e 
   | .const (.kw _), _, _, h | .const (.ident _), _, _, h | .const (.float _), _, _, h
   | .const (.str ..), _, _, h | .const (.punct _), _, _, h | .string _, _, _, h
   | .generic .., _, _, h | .index .., _, _, h | .call .., _, _, h | .member .., _, _, h
-  | .postfix .., _, _, h | .compound .., _, _, h | .prefix .., _, _, h | .sizeofE _, _, _, h
-  | .sizeofT _, _, _, h | .alignofT _, _, _, h | .assign .., _, _, h | .comma .., _, _, h => by
+  | .postfix .., _, _, h | .compound .., _, _, h | .prefix .., _, _, h
+  | .assign .., _, _, h | .comma .., _, _, h => by
     simp [iceVal] at h
+  | .sizeofE e, k, x, h => by
+    simp only [iceVal] at h
+    rcases he : iceVal dm σ e with _ | ⟨k0, x0⟩ <;> rw [he] at h
+    · cases h
+    obtain ⟨z, hz, hz'⟩ := Option.map_eq_some_iff.1 h
+    simp only [Prod.mk.injEq] at hz'
+    obtain ⟨rfl, rfl⟩ := hz'
+    obtain ⟨q1, -⟩ := iceVal_run e he
+    have hz2 : szVal dm σ.tags false (.int k0) = some z := szVal_ext (TExt.nil _) hz
+    have hb : bfExpr e = false := by
+      cases hb : bfExpr e
+      · rfl
+      · rw [iceVal_bfExpr hb] at he; cases he
+    refine ⟨by simp [qty, q1, hb, szCl, hz2], fun m => ⟨{}, rfl, ?_⟩⟩
+    simp [qrun, q1, Cl.ty, szNum, hz2, pure, Except.pure]
+  | .sizeofT tn, k, x, h | .alignofT tn, k, x, h => by
+    simp only [iceVal] at h
+    rcases ht0 : ltyName (fun _ => none) (fun _ => none) tn with _ | t <;> rw [ht0] at h
+    · cases h
+    obtain ⟨z, hz, hz'⟩ := Option.map_eq_some_iff.1 h
+    simp only [Prod.mk.injEq] at hz'
+    obtain ⟨rfl, rfl⟩ := hz'
+    have ht : ltyName σ.stags σ.tds tn = some t := ltyName_noSt (ltyName_noTd ht0)
+    have hz2 := szVal_ext (dm := dm) (TExt.nil σ.tags) hz
+    refine ⟨by simp [qty, ht, szCl, hz2], fun m => ⟨{}, rfl, ?_⟩⟩
+    simp [qrun, ht, szNum, hz2, pure, Except.pure]
 
 /-! ### The elaborator -/
 
