@@ -220,31 +220,56 @@ theorem ldecl_suRef_len {dm : DataModel} {ec : String → Option Int} {st : Stri
   simp only [declSingle, Bool.and_eq_true, decide_eq_true_eq] at this
   exact this.1
 
+mutual
+/-- The member declarations of a definition of the fragment have one
+member declarator each, those of the types they define too. -/
+theorem ldefine_single {dm : DataModel} : ∀ {pend : List String} {σ σ1 : PEnv} {u : Bool}
+    {tag : Option String} {members : List Ast.StructDecl},
+    ldefine dm pend σ u tag members = some σ1 → fieldsSingle members = true
+  | pend, σ, σ1, u, some x, members, h => by
+    unfold ldefine at h
+    split at h
+    · split at h
+      · rename_i σ' ms hf
+        exact lfields_single (σ2 := σ') hf
+      · cases h
+    · cases h
+  | pend, σ, σ1, u, none, members, h => by
+    unfold ldefine at h
+    split at h
+    · rename_i σ' ms hf
+      exact lfields_single (σ := { σ with ntag := σ.ntag + 1 }) (σ2 := σ') hf
+    · cases h
+
+theorem lfields_single {dm : DataModel} : ∀ {pend : List String} {σ σ2 : PEnv}
+    {members : List Ast.StructDecl} {ms : List LMem},
+    lfields dm pend σ members = some (σ2, ms) → fieldsSingle members = true
+  | pend, σ, σ2, [], ms, h => rfl
+  | pend, σ, σ2, d :: rest, ms, h => by
+    obtain ⟨σ1, d', m, ms', hm, -, hr, -, hd⟩ := lfields_cons h
+    have h2 := lfields_single hr
+    have h1 := lfield_single hm
+    rcases hd with ⟨-, rfl⟩ | ⟨u, x, members, ds, rfl, hx, rfl⟩
+    · cases d' with
+      | field ss ds =>
+        simp only [fieldsSingle, Bool.and_true, Bool.and_eq_true] at h1
+        simp [fieldsSingle, h1.1, h1.2, h2]
+      | assert => simp [fieldsSingle, h2]
+    · have h3 := ldefine_single hx
+      simp only [fieldsSingle, Bool.and_true, Bool.and_eq_true] at h1
+      simp [fieldsSingle, specsSingle, specSingle, h1.1, h2, h3]
+end
+
 theorem ltagDecl_single {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
     {o : Option (String × CType × Bool × Option Ast.Init)} (h : ltagDecl dm σ d = some (σ1, o)) :
     declSingle d = true := by
-  unfold ltagDecl at h
-  split at h
-  · rename_i specs ds
-    split at h
-    · rename_i u tag ms hs
-      unfold ltagSpec at hs
-      split at hs
-      · rename_i u' tag' members
-        simp only [Option.map_eq_some_iff] at hs
-        obtain ⟨ms', hm, -⟩ := hs
-        have hf := mapM_fieldsSingle (fun m r h => lfield_single h) members ms' hm
-        have hl : ds.length ≤ 1 := by
-          split at h
-          · simp
-          · simp only [Option.map_eq_some_iff] at h
-            obtain ⟨r, hr, -⟩ := h
-            exact ldecl_suRef_len hr
-          · cases h
-        simp [declSingle, specsSingle, specSingle, hf, hl]
-      · cases hs
-    · cases h
-  · cases h
+  obtain ⟨u, tag, members, ds, rfl, hd, hr⟩ := ltagDecl_some h
+  have hf := ldefine_single hd
+  have hl : ds.length ≤ 1 := by
+    rcases hr with ⟨rfl, -, -⟩ | ⟨-, r', -, hr⟩
+    · simp
+    · exact ldecl_suRef_len hr
+  simp [declSingle, specsSingle, specSingle, hf, hl]
 
 theorem defBlock_single {dm : DataModel} {σ σ2 : PEnv} {k : CompositeKind} {x : Option String}
     {members : List Ast.StructDecl} (hd : σ.defBlock dm k x members = some σ2) :

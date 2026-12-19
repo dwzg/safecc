@@ -4028,7 +4028,12 @@ theorem elabStruct_block (hs : PSane dm) {σ1 : PEnv} {s s1 : Elab.St} {u : Bool
   have hok : ∀ m ∈ ms, objTy s.tenv m.2.1 = true := fun m hm' => by
     rw [ha.tenv]; simpa using (hms m hm').1
   obtain ⟨rfl, hs1⟩ := elabStruct_core n u x members s s1 t (σ.declTag (if u then .union else .struct) x).stags ms hm hok hdef
-    (by rw [ha.tenv]; exact ha.pos) (by rw [hdmS]; exact hs) ha.tyAg.flex hc hd0 ht0 hf0 ha0.stag he
+    (by rw [ha.tenv]; exact ha.pos) (by rw [hdmS]; exact hs) ha.tyAg.flex hc hd0 ht0 hf0 ha0.stag
+    (fun hx => by
+      subst hx
+      obtain ⟨S1, -, h2⟩ := structCore_none hc
+      rw [bindTag_ok h2]
+      cases S1.tags <;> simp) he
   have hty : TyAg _ s1 := TyAg.define hs ha0.tyAg (hd0.trans hdmS) hdt (by rw [hs1]) (by rw [hs1])
     (by rw [hs1]) (by rw [hs1]) (by rw [hs1]) (by rw [hs1]) (by rw [hs1])
   subst hs1

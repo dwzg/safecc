@@ -58,6 +58,7 @@ structure TagInfo where
   isEnum : Bool
   kind : CompositeKind
   core : String
+  deriving DecidableEq
 
 /-- An object with static storage duration (§6.2.4p3). `init` is its
 initializer, once it has a definition with one; `tentative` says that it

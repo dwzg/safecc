@@ -622,7 +622,7 @@ at the offset `off` of the structure; or `none` where `f` is a member of
 the core type, or no one bit-field of the fragment (`bfType`) has that
 name, held by a member of the elaborator's (`Elab.isRunMember`). A bit-field of the layout lies inside a unit of its declared type,
 whose width it does not exceed (§6.7.2.1p4), and at an offset that
-`ptrdiff_t` represents (`PEnv.defTag` keeps the size of a structure so). -/
+`ptrdiff_t` represents (`PEnv.defCore` keeps the size of a structure so). -/
 def bfOf (k : CompositeKind) (tag f : String) : Option BitF :=
   match memberOffset? σ.tags k tag f with
   | some _ => none

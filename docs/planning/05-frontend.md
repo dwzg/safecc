@@ -543,13 +543,13 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      (`REv.bitsShifted`), the new value of each byte (`REv.bitByte`)
      and the value of the assignment (`REv.bitStored`).
      A structure type with bit-fields is of the fragments
-     (`PEnv.defTag`): its member declarations are `LMem`s, ordinary
+     (`PEnv.defCore`): its member declarations are `LMem`s, ordinary
      members and bit-fields of type `_Bool`, `int` or `unsigned int`,
      and its layout is `lpack`, the psABI's (§6.7.2.1p11,
      implementation-defined): bit-fields that follow each other become
      one member of the core type, an array of `unsigned char` named
      `.bfN`, and each named one a `BitField` of `PEnv.bits`.
-     `elabStruct_ok` proves that the elaborator gives that layout, those
+     `ldefine_elab` proves that the elaborator gives that layout, those
      bit-fields and that alignment, and `FileTags`/`PAgrees` carry
      `s.bitFields = σ.bits` and that no bit-field has the name of a
      member of the core type (`bitsOk`): the elaborator selects an
@@ -557,7 +557,13 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      `.bfN`, which no member of the source is. A program may declare
      such structures, objects of them with static storage duration or
      with an initializer that is an expression, and use their ordinary
-     members. Not yet of the fragments: structure types with
+     members. At file scope a member declaration may define a
+     structure or union type with a tag (`ldefine`/`lfields`,
+     §6.2.1p4): the inner type is defined first, its tag in scope at
+     file scope from there on, while the tags of the types whose member
+     lists are still open name no type (`lscopeP`, §6.7.2.1p8);
+     `ldefine_elab` proves the elaborator agrees, by induction on the
+     nesting (`FileTagsP`). Not yet of the fragments: structure types with
      bit-fields defined in a block (`lmember` of `ltagItem` takes no
      width; block-scope types have no `PEnv.bits`); unions with bit-fields;
      initializer lists for them (`laggOk`); automatic objects of them
