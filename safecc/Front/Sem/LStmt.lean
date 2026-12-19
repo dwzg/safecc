@@ -275,7 +275,12 @@ def PEnv.erase (σ : PEnv) : PEnv := { σ with ids := fun y => (σ.ids y).map PD
 @[simp] theorem PEnv.erase_ecs (σ : PEnv) : σ.erase.ecs = σ.ecs := by
   funext y
   simp only [PEnv.ecs, PEnv.erase]
-  rcases σ.ids y with _ | (_ | _ | _) <;> rfl
+  rcases σ.ids y with _ | (_ | _ | _ | _) <;> rfl
+
+@[simp] theorem PEnv.erase_tds (σ : PEnv) : σ.erase.tds = σ.tds := by
+  funext y
+  simp only [PEnv.tds, PEnv.erase]
+  rcases σ.ids y with _ | (_ | _ | _ | _) <;> rfl
 
 /-- The scalar types of the fragment: integer and pointer types
 (§6.2.5p21). -/
@@ -361,10 +366,11 @@ with the enumeration constants `ec` in scope (§6.6p6).
 Its identifier, type,
 whether it is `const`-qualified, and its initializer, without the braces
 the initializer of a scalar may be enclosed in (§6.7.9p11, `unbrace`). -/
-def ldecl (ec : String → Option Int) (st : String → Option (CompositeKind × String)) :
+def ldecl (ec : String → Option Int) (st : String → Option (CompositeKind × String))
+    (td : String → Option (CType × Bool)) :
     Ast.Decl → Option (String × CType × Bool × Option Ast.Init)
   | .decl specs [⟨.mk ptrs dd, init⟩] =>
-    match lbaseP st specs ptrs with
+    match lbaseP st td specs ptrs with
     | some tc0 =>
       if ptrs.all (·.all (· == "const")) then
         let tc := ptrDecl tc0 ptrs
@@ -379,10 +385,10 @@ member declarator without a width (§6.7.2.1p9), an identifier with
 pointer declarators whose qualifiers are `const` and array declarators
 (`ldirect`), as in a declaration of the fragment (`ldecl`). Its
 identifier, its type, and whether it is `const`-qualified (§6.7.3). -/
-def lmember (st : String → Option (CompositeKind × String)) :
+def lmember (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool)) :
     Ast.StructDecl → Option (String × CType × Bool)
   | .field specs [.mk (.mk ptrs dd) none] =>
-    match lbase st specs with
+    match lbase st td specs with
     | some tc0 =>
       if ptrs.all (·.all (· == "const")) then
         let tc := ptrDecl tc0 ptrs
@@ -462,7 +468,7 @@ says, in scope in the members (§6.2.1p7), each of the fragment
 (`PEnv.defineTag`). -/
 def PEnv.defBlock (dm : DataModel) (σ : PEnv) (k : CompositeKind) (o : Option String)
     (members : List Ast.StructDecl) : Option PEnv :=
-  match members.mapM (lmember (σ.declTag k o).stags), (σ.declTag k o).stags (tagOf o) with
+  match members.mapM (lmember (σ.declTag k o).stags fun _ => none), (σ.declTag k o).stags (tagOf o) with
   | some ms, some (k', c) => if k' = k then (σ.declTag k o).defineTag dm k c ms else none
   | _, _ => none
 
@@ -483,7 +489,8 @@ def ltagItem (dm : DataModel) (σ : PEnv) :
     match σ.defBlock dm (if u then .union else .struct) o members, ds with
     | some σ1, [] => if o.isSome then some (σ1, none) else none
     | some σ1, _ =>
-      (ldecl dm (fun _ => none) σ1.stags (.decl [.suRef u (tagOf o)] ds)).map fun r => (σ1, some r)
+      (ldecl dm (fun _ => none) σ1.stags (fun _ => none) (.decl [.suRef u (tagOf o)] ds)).map
+        fun r => (σ1, some r)
     | none, _ => none
   | _ => none
 
@@ -494,6 +501,79 @@ after it (`lenumerators`); the declaration declares no object. -/
 def lenumDecl (dm : DataModel) (σ : PEnv) : Ast.Decl → Option PEnv
   | .decl [.enum none items _] [] => lenumerators dm σ items 0
   | _ => none
+
+/-- A typedef declaration of the fragment (§6.7.8), with the identifiers
+`σ`: the storage-class specifier `typedef` first (§6.7.1p5), then
+declaration specifiers and one declarator without an initializer, as in
+a declaration of an object of the fragment (`ldecl`), of an object type
+of the fragment (`objTy`). The identifier, the type it names (§6.7.8p3)
+and whether that type is `const`-qualified. -/
+def ltdef (dm : DataModel) (σ : PEnv) : Ast.Decl → Option (String × CType × Bool)
+  | .decl (.storage "typedef" :: specs) ds =>
+    match ldecl dm σ.ecs σ.stags σ.tds (.decl specs ds) with
+    | some (x, t, c, none) => if objTy σ.tags t then some (x, t, c) else none
+    | _ => none
+  | _ => none
+
+/-- The identifiers `σ` after a typedef declaration of the fragment
+(`ltdef`): its identifier is a typedef name, in scope just after its
+declarator (§6.2.1p7), which hides a declaration of the identifier in an
+enclosing scope (§6.2.1p4). The declaration declares no object. -/
+def ltdefDecl (dm : DataModel) (σ : PEnv) (d : Ast.Decl) : Option PEnv :=
+  (ltdef dm σ d).map fun (x, t, c) => σ.bind x (.tdef t c)
+
+theorem ltdef_some {dm : DataModel} {σ : PEnv} {d : Ast.Decl} {x : String} {t : CType} {c : Bool}
+    (h : ltdef dm σ d = some (x, t, c)) : ∃ specs ds, d = .decl (.storage "typedef" :: specs) ds ∧
+      ldecl dm σ.ecs σ.stags σ.tds (.decl specs ds) = some (x, t, c, none) ∧ objTy σ.tags t = true := by
+  unfold ltdef at h
+  split at h
+  · rename_i specs ds
+    split at h
+    · rename_i x' t' c' hd
+      split at h
+      · rename_i hot
+        simp only [Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl, rfl⟩ := h
+        exact ⟨specs, ds, rfl, hd, hot⟩
+      · cases h
+    · cases h
+  · cases h
+
+/-- A declaration with a storage-class specifier first is not one of an
+object of the fragment (`ldecl`). -/
+theorem ldecl_storage {dm : DataModel} (ec : String → Option Int)
+    (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool))
+    (k : String) (specs : List Ast.Spec) (ds : List Ast.InitDeclarator) :
+    ldecl dm ec st td (.decl (.storage k :: specs) ds) = none := by
+  unfold ldecl
+  split
+  · rename_i specs' ptrs dd init he
+    simp only [Ast.Decl.decl.injEq] at he
+    obtain ⟨rfl, -⟩ := he
+    simp [lbaseP, lbase, primSpecs, suSpecs, tdSpecs]
+  · rfl
+
+/-- A typedef declaration is not a declaration of an object. -/
+theorem ldecl_ltdef {dm : DataModel} {σ : PEnv} {d : Ast.Decl} {r : String × CType × Bool}
+    (h : ltdef dm σ d = some r) (ec : String → Option Int)
+    (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool)) :
+    ldecl dm ec st td d = none := by
+  unfold ltdef at h
+  split at h
+  · exact ldecl_storage ec st td _ _ _
+  · cases h
+
+theorem ldecl_noTd {dm : DataModel} {ec : String → Option Int}
+    {st : String → Option (CompositeKind × String)} {td : String → Option (CType × Bool)}
+    {d : Ast.Decl} {r : String × CType × Bool × Option Ast.Init}
+    (h : ldecl dm ec st (fun _ => none) d = some r) : ldecl dm ec st td d = some r := by
+  unfold ldecl at h ⊢
+  split at h
+  · rename_i specs ptrs dd init
+    rcases hb : lbaseP st (fun _ => none) specs ptrs with _ | tc <;> rw [hb] at h
+    · cases h
+    · rw [lbaseP_noTd hb]; exact h
+  · cases h
 
 /-- The enumerators of an enumeration declare enumeration constants and
 nothing else (§6.7.2.2p3): the identifiers after them are those before,
@@ -594,6 +674,23 @@ theorem lenumDecl_withTy {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
   obtain ⟨e, -⟩ := lenumDecl_ids h
   rw [e]; rfl
 
+theorem ltdefDecl_some {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
+    (h : ltdefDecl dm σ d = some σ1) :
+    ∃ x t c, ltdef dm σ d = some (x, t, c) ∧ σ1 = σ.bind x (.tdef t c) := by
+  obtain ⟨⟨x, t, c⟩, h1, rfl⟩ := Option.map_eq_some_iff.1 h
+  exact ⟨x, t, c, h1, rfl⟩
+
+/-- A typedef declaration declares no tag and no type. -/
+theorem ltdefDecl_withTy {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
+    (h : ltdefDecl dm σ d = some σ1) : σ1 = σ1.withTy σ := by
+  obtain ⟨x, t, c, -, rfl⟩ := ltdefDecl_some h
+  rfl
+
+theorem ltdefDecl_ret {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
+    (h : ltdefDecl dm σ d = some σ1) : σ1.ret = σ.ret := by
+  obtain ⟨x, t, c, -, rfl⟩ := ltdefDecl_some h
+  rfl
+
 theorem PEnv.bind_ecs (σ : PEnv) (x : String) (d : PDen) :
     (σ.bind x d).ecs = fun y => if y = x then enumOf (some d) else σ.ecs y := by
   funext y
@@ -623,7 +720,7 @@ theorem ddName_ldirect {sz : Ast.Expr → Option Int} :
 object (`ldecl`), `x` is not an enumeration constant, and the others are
 as before (§6.2.1p4). -/
 theorem ecAfter_ldecl {σ : PEnv} {d : Ast.Decl} {x : String} {t : CType} {c : Bool}
-    {i : Option Ast.Init} (h : ldecl dm σ.ecs σ.stags d = some (x, t, c, i)) (T : CType) (c' : Bool)
+    {i : Option Ast.Init} (h : ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, i)) (T : CType) (c' : Bool)
     (p : Pointer) : ecAfter dm σ.ecs d = (σ.bind x (.obj T c' p)).ecs := by
   rw [PEnv.bind_ecs]
   unfold ldecl at h
@@ -642,7 +739,7 @@ theorem ecAfter_ldecl {σ : PEnv} {d : Ast.Decl} {x : String} {t : CType} {c : B
         have hs : ecSpecs dm σ.ecs specs = σ.ecs := by
           unfold ecSpecs
           split
-          · simp [lbaseP, lbase, primSpecs, suSpecs] at hb
+          · simp [lbaseP, lbase, primSpecs, suSpecs, tdSpecs] at hb
           · rfl
         rw [hs]
         split <;> rfl
@@ -707,6 +804,39 @@ theorem ecAfter_enum {σ σ1 : PEnv} {items : List Ast.Enumerator} {c : Bool}
     (by funext y; simp only [PEnv.ecs, PEnv.ofEcs]; cases enumOf (σ.ids y) <;> rfl) h
   funext y
   simp only [ecAfter, declNames, List.filterMap_nil, List.not_mem_nil, ite_false, ecSpecs, h1, h2]
+
+/-- A typedef declaration (`ltdef`) declares its identifier for what
+follows, which hides an enumeration constant (§6.2.1p4, p7). -/
+theorem ecAfter_tdef {σ : PEnv} {d : Ast.Decl} {x : String} {t : CType} {c : Bool}
+    (h : ltdef dm σ d = some (x, t, c)) : ecAfter dm σ.ecs d = (σ.bind x (.tdef t c)).ecs := by
+  unfold ltdef at h
+  split at h
+  · rename_i specs ds
+    split at h
+    · rename_i x' t' c' hd
+      split at h
+      · simp only [Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl, rfl⟩ := h
+        have e := ecAfter_ldecl dm hd t' c' default
+        have hs : ecSpecs dm σ.ecs specs = σ.ecs := by
+          unfold ecSpecs
+          split
+          · exfalso
+            unfold ldecl at hd
+            split at hd
+            · rename_i specs' ptrs dd init he
+              simp only [Ast.Decl.decl.injEq] at he
+              obtain ⟨rfl, -⟩ := he
+              simp [lbaseP, lbase, primSpecs, suSpecs, tdSpecs] at hd
+            · cases hd
+          · rfl
+        have e2 : ecAfter dm σ.ecs (.decl (.storage "typedef" :: specs) ds) =
+            ecAfter dm σ.ecs (.decl specs ds) := by
+          funext y; simp only [ecAfter, hs]; rfl
+        rw [e2, e, PEnv.bind_ecs, PEnv.bind_ecs]; rfl
+      · cases h
+    · cases h
+  · cases h
 
 theorem enumOf_mapE (o : Option Int) : enumOf (o.map PDen.enumC) = o := by
   cases o <;> rfl
@@ -786,9 +916,9 @@ theorem ldirect_mono {sz sz' : Ast.Expr → Option Int} (hm : ∀ e v, sz e = so
 /-- A declaration of the fragment declares the same where more
 enumeration constants are in scope (§6.7.6.2p1, §6.6p6). -/
 theorem ldecl_mono {ec ec' : String → Option Int} (hm : ∀ x v, ec x = some v → ec' x = some v)
-    {st : String → Option (CompositeKind × String)} {d : Ast.Decl}
-    {r : String × CType × Bool × Option Ast.Init} (h : ldecl dm ec st d = some r) :
-    ldecl dm ec' st d = some r := by
+    {st : String → Option (CompositeKind × String)} {td : String → Option (CType × Bool)}
+    {d : Ast.Decl} {r : String × CType × Bool × Option Ast.Init} (h : ldecl dm ec st td d = some r) :
+    ldecl dm ec' st td d = some r := by
   have hs : ∀ e v, lsize dm ec e = some v → lsize dm ec' e = some v := by
     intro e v he
     unfold lsize caseVal at he ⊢
@@ -824,6 +954,7 @@ def PEnv.enter (σ : PEnv) : PEnv := { σ with here := [] }
 @[simp] theorem PEnv.enter_tags (σ : PEnv) : σ.enter.tags = σ.tags := rfl
 @[simp] theorem PEnv.enter_ids (σ : PEnv) : σ.enter.ids = σ.ids := rfl
 @[simp] theorem PEnv.enter_ecs (σ : PEnv) : σ.enter.ecs = σ.ecs := rfl
+@[simp] theorem PEnv.enter_tds (σ : PEnv) : σ.enter.tds = σ.tds := rfl
 @[simp] theorem PEnv.enter_stags (σ : PEnv) : σ.enter.stags = σ.stags := rfl
 @[simp] theorem PEnv.enter_cq (σ : PEnv) : σ.enter.cq = σ.cq := rfl
 @[simp] theorem PEnv.enter_ret (σ : PEnv) : σ.enter.ret = σ.ret := rfl
@@ -957,7 +1088,7 @@ theorem ltagItem_withTy (dm : DataModel) (σ τ : PEnv) (d : Ast.Decl) :
       split <;> simp_all
       subst_vars
       rw [PEnv.withTy_stags]
-      cases ldecl dm (fun _ => none) σ1.stags _ <;> rfl
+      cases ldecl dm (fun _ => none) σ1.stags (fun _ => none) _ <;> rfl
   · rfl
 
 theorem tagsD_withTy (dm : DataModel) (σ τ : PEnv) (d : Ast.Decl) :
@@ -1592,12 +1723,13 @@ in order, completed by their initializers (`ldim`, §6.7.9p22), which
 are allocated as the block is entered (§6.2.4p6), with the identifiers
 `σ`: those of the declarations of tags (`ltagItem`) and of the types
 declared in the statements before them (`tagsS`) count, and the
-enumeration constants in scope at each declaration (`lenumDecl`,
-§6.2.1p4, p7), which the sizes of its arrays may use (§6.7.6.2p1). -/
+enumeration constants and typedef names in scope at each declaration
+(`lenumDecl`, `ltdefDecl`, §6.2.1p4, p7), which the sizes of its arrays
+(§6.7.6.2p1) and its specifiers (§6.7.8p3) may use. -/
 def blockTys (σ : PEnv) : List Ast.BlockItem → List CType
   | [] => []
   | .decl _ d :: rest =>
-    match ldecl dm σ.ecs σ.stags d with
+    match ldecl dm σ.ecs σ.stags σ.tds d with
     | some (x, t, c, i) => ldim dm σ.tags t i :: blockTys (σ.bind x (.obj (ldim dm σ.tags t i) c default)) rest
     | none =>
       match ltagItem dm σ d with
@@ -1607,7 +1739,10 @@ def blockTys (σ : PEnv) : List Ast.BlockItem → List CType
       | none =>
         match lenumDecl dm σ d with
         | some σ1 => blockTys σ1 rest
-        | none => blockTys σ rest
+        | none =>
+          match ltdefDecl dm σ d with
+          | some σ1 => blockTys σ1 rest
+          | none => blockTys σ rest
   | .stmt _ s :: rest => blockTys (tagsS dm σ s) rest
 
 /-- A `for` statement whose first clause is a declaration, as the block
@@ -1641,7 +1776,7 @@ def lstmtOk (σ : PEnv) : Ast.Stmt → Bool
   | .forDecl d c st b =>
     -- `litemsOk σ.enter (forBlock d c st b)`, where the declaration
     -- declares an object (`lstmtOk_forDecl`, §6.8.5p3)
-    match ldecl dm σ.ecs σ.stags d with
+    match ldecl dm σ.ecs σ.stags σ.tds d with
     | some (x, t, k, none) =>
       ldeclOk dm σ.enter x t && lnoBits σ.tags Elab.fuel t &&
         (c.all (pcondOk dm (σ.enter.bind x (.obj t k default))) &&
@@ -1663,13 +1798,14 @@ declarations of the fragment, without an initializer or with one; the
 identifier a declaration declares is in scope after its declarator
 (§6.2.1p4, p7), with the type of the declaration in its initializer,
 and with the type the initializer completes after it (`ldim`,
-§6.7.9p22); and declarations of enumeration constants (`lenumDecl`),
-which are in scope after them (§6.2.1p7). -/
+§6.7.9p22); and declarations of enumeration constants (`lenumDecl`) and
+typedef declarations (`ltdefDecl`), whose identifiers are in scope after
+them (§6.2.1p7). -/
 def litemsOk (σ : PEnv) : List Ast.BlockItem → Bool
   | [] => true
   | .stmt _ s :: rest => lstmtOk σ s && litemsOk (tagsS dm σ s) rest
   | .decl _ d :: rest =>
-    match ldecl dm σ.ecs σ.stags d with
+    match ldecl dm σ.ecs σ.stags σ.tds d with
     | some (x, t, c, none) =>
       ldeclOk dm σ x t && lnoBits σ.tags Elab.fuel t && litemsOk (σ.bind x (.obj t c default)) rest
     | some (x, t, c, some i) =>
@@ -1689,7 +1825,10 @@ def litemsOk (σ : PEnv) : List Ast.BlockItem → Bool
       | none =>
         match lenumDecl dm σ d with
         | some σ1 => litemsOk σ1 rest
-        | none => false
+        | none =>
+          match ltdefDecl dm σ d with
+          | some σ1 => litemsOk σ1 rest
+          | none => false
 end
 
 mutual
@@ -1868,7 +2007,8 @@ declarations among them: a declaration binds its identifier to the next
 object for the items after it (§6.2.1p4, p7), and, where it is reached,
 makes it indeterminate or initializes it (§6.2.4p6); a declaration of
 enumeration constants (`lenumDecl`) declares them for the items after it
-(§6.7.2.2p3), and does nothing where it is reached. -/
+(§6.7.2.2p3), and a typedef declaration (`ltdef`) its typedef name
+(§6.7.8p3); neither does anything where it is reached. -/
 inductive LItems : PEnv → List Pointer → Mem → List Ast.BlockItem → Option Tgt → LRes → Prop
   | nil {σ m} : LItems σ [] m [] none (.ok .normal m)
   | next {σ ps m l s rest m' r} : LRun σ m s none (.ok .normal m') →
@@ -1882,19 +2022,19 @@ inductive LItems : PEnv → List Pointer → Mem → List Ast.BlockItem → Opti
       (∀ m', r ≠ .ok .normal m') → LItems σ ps m (.stmt l s :: rest) (some t) r
   | skipL {σ ps m l s rest t r} : hasL dm σ.ecs t s = false → LItemsRun (tagsS dm σ s) ps m rest (some t) r →
       LItems σ ps m (.stmt l s :: rest) (some t) r
-  | decl {σ p ps m l d rest x t c m1 r} : ldecl dm σ.ecs σ.stags d = some (x, t, c, none) →
+  | decl {σ p ps m l d rest x t c m1 r} : ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, none) →
       lundef dm σ.tags m p t = .ok m1 → LItemsRun (σ.bind x (.obj t c p)) ps m1 rest none r →
       LItems σ (p :: ps) m (.decl l d :: rest) none r
-  | declErr {σ p ps m l d rest x t c u} : ldecl dm σ.ecs σ.stags d = some (x, t, c, none) →
+  | declErr {σ p ps m l d rest x t c u} : ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, none) →
       lundef dm σ.tags m p t = .error u → LItems σ (p :: ps) m (.decl l d :: rest) none (.ub u)
-  | declI {σ p ps m l d rest x t c i m1 r} : ldecl dm σ.ecs σ.stags d = some (x, t, c, some i) →
+  | declI {σ p ps m l d rest x t c i m1 r} : ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, some i) →
       linitI dm (σ.bind x (.obj t c p)) m (ldim dm σ.tags t (some i)) p i = .ok m1 →
       LItemsRun (σ.bind x (.obj (ldim dm σ.tags t (some i)) c p)) ps m1 rest none r →
       LItems σ (p :: ps) m (.decl l d :: rest) none r
-  | declIErr {σ p ps m l d rest x t c i u} : ldecl dm σ.ecs σ.stags d = some (x, t, c, some i) →
+  | declIErr {σ p ps m l d rest x t c i u} : ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, some i) →
       linitI dm (σ.bind x (.obj t c p)) m (ldim dm σ.tags t (some i)) p i = .error u →
       LItems σ (p :: ps) m (.decl l d :: rest) none (lofErr u)
-  | declL {σ p ps m l d rest x t c i tg r} : ldecl dm σ.ecs σ.stags d = some (x, t, c, i) →
+  | declL {σ p ps m l d rest x t c i tg r} : ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, i) →
       LItemsRun (σ.bind x (.obj (ldim dm σ.tags t i) c p)) ps m rest (some tg) r →
       LItems σ (p :: ps) m (.decl l d :: rest) (some tg) r
   | fwd {σ ps m l u x rest tg r} :
@@ -1907,6 +2047,9 @@ inductive LItems : PEnv → List Pointer → Mem → List Ast.BlockItem → Opti
   | enumD {σ ps m l items c rest tg σ1 r} : lenumerators dm σ items 0 = some σ1 →
       LItemsRun σ1 ps m rest tg r →
       LItems σ ps m (.decl l (.decl [.enum none items c] []) :: rest) tg r
+  | tdefD {σ ps m l d rest tg x t c r} : ltdef dm σ d = some (x, t, c) →
+      LItemsRun (σ.bind x (.tdef t c)) ps m rest tg r →
+      LItems σ ps m (.decl l d :: rest) tg r
 
 /-- `LRun` for block items. -/
 inductive LItemsRun : PEnv → List Pointer → Mem → List Ast.BlockItem → Option Tgt → LRes → Prop

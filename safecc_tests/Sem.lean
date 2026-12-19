@@ -762,33 +762,41 @@ def dcl (specs : List Ast.Spec) (ptrs : List (List String)) (x : String) : Ast.D
   .decl specs [⟨.mk ptrs (.ident x), none⟩]
 
 -- §6.7.2p2: the type specifiers name a type in any order
-#guard (ldecl dm (fun _ => none) (fun _ => none) (dcl [.prim "long", .prim "unsigned", .prim "int"] [] "x")).map
+#guard (ldecl dm (fun _ => none) (fun _ => none) (fun _ => none) (dcl [.prim "long", .prim "unsigned", .prim "int"] [] "x")).map
   (·.2.1)
   == some (.int .ulong)
-#guard (ldecl dm (fun _ => none) (fun _ => none) (dcl [.prim "int", .qual "const", .prim "short"] [] "x")).map
+#guard (ldecl dm (fun _ => none) (fun _ => none) (fun _ => none) (dcl [.prim "int", .qual "const", .prim "short"] [] "x")).map
   (·.2.2.1)
   == some true
-#guard ldecl dm (fun _ => none) (fun _ => none) (dcl [.prim "long", .prim "long", .prim "long"] [] "x") |>.isNone
-#guard ldecl dm (fun _ => none) (fun _ => none) (dcl [.prim "signed", .prim "unsigned"] [] "x") |>.isNone
+#guard ldecl dm (fun _ => none) (fun _ => none) (fun _ => none) (dcl [.prim "long", .prim "long", .prim "long"] [] "x") |>.isNone
+#guard ldecl dm (fun _ => none) (fun _ => none) (fun _ => none) (dcl [.prim "signed", .prim "unsigned"] [] "x") |>.isNone
 -- §6.7.6.1p1: `const int *const *p` is a pointer to a `const` pointer to
 -- `const int`, and is not `const`
-#guard (ldecl dm (fun _ => none) (fun _ => none) (dcl [.qual "const", .prim "int"] [["const"], []] "p")).map (·.2.1)
+#guard (ldecl dm (fun _ => none) (fun _ => none) (fun _ => none) (dcl [.qual "const", .prim "int"] [["const"], []] "p")).map (·.2.1)
   == some (.pointer { const := true } (.pointer { const := true } (.int .int)))
-#guard (ldecl dm (fun _ => none) (fun _ => none) (dcl [.qual "const", .prim "int"] [["const"], []] "p")).map
+#guard (ldecl dm (fun _ => none) (fun _ => none) (fun _ => none) (dcl [.qual "const", .prim "int"] [["const"], []] "p")).map
   (·.2.2.1) == some false
 -- §6.7.2.3p7: `struct S` names the structure type the tag `S` in scope
 -- declares, `const` or not; a tag of a union is not a structure tag
 -- (§6.7.2.3p2), and a tag not in scope is not of the fragment
-#guard (ldecl dm (fun _ => none) (fun t => if t = "S" then some (.struct, "S.1") else none)
+#guard (ldecl dm (fun _ => none) (fun t => if t = "S" then some (.struct, "S.1") else none) (fun _ => none)
   (dcl [.qual "const", .suRef false "S"] [] "x")).map (·.2.1) == some (.composite .struct "S.1")
-#guard (ldecl dm (fun _ => none) (fun t => if t = "S" then some (.struct, "S.1") else none)
+#guard (ldecl dm (fun _ => none) (fun t => if t = "S" then some (.struct, "S.1") else none) (fun _ => none)
   (dcl [.suRef false "S", .qual "const"] [[]] "p")).map (·.2.1)
   == some (.pointer { const := true } (.composite .struct "S.1"))
-#guard ldecl dm (fun _ => none) (fun t => if t = "S" then some (.struct, "S.1") else none)
+#guard ldecl dm (fun _ => none) (fun t => if t = "S" then some (.struct, "S.1") else none) (fun _ => none)
   (dcl [.suRef true "S"] [] "x") |>.isNone
-#guard ldecl dm (fun _ => none) (fun _ => none) (dcl [.suRef false "S"] [] "x") |>.isNone
-#guard ldecl dm (fun _ => none) (fun t => if t = "S" then some (.struct, "S.1") else none)
+#guard ldecl dm (fun _ => none) (fun _ => none) (fun _ => none) (dcl [.suRef false "S"] [] "x") |>.isNone
+#guard ldecl dm (fun _ => none) (fun t => if t = "S" then some (.struct, "S.1") else none) (fun _ => none)
   (dcl [.suRef false "S", .prim "int"] [] "x") |>.isNone
+-- §6.7.8p3: a typedef name names its type, `const` if it is or if the
+-- specifiers have `const`; an identifier that is no typedef name does not
+#guard (ldecl dm (fun _ => none) (fun _ => none)
+  (fun y => if y = "T" then some (.array (.int .int) 3, false) else none)
+  (dcl [.typedefName "T", .qual "const"] [] "x")).map (fun r => (r.2.1, r.2.2.1))
+  == some (.array (.int .int) 3, true)
+#guard ldecl dm (fun _ => none) (fun _ => none) (fun _ => none)
+  (dcl [.typedefName "T"] [] "x") |>.isNone
 
 -- §6.2.4p6: a block allocates its objects as it is entered, an object
 -- declared without an initializer is indeterminate when its declaration
@@ -2422,7 +2430,7 @@ def surfLayout (ms : List LMem) :
 bit-fields the surface layout (`lpack`), with its bit-fields. -/
 example (n : Nat) (u : Bool) (tag : String) (members : List Ast.StructDecl) (s s' : Elab.St)
     (t : CType) (stags : String → Option (CompositeKind × String)) (ms : List LMem) (p : LPack)
-    (E : TypeEnv) (hm : members.mapM (lfield stags) = some ms)
+    (E : TypeEnv) (hm : members.mapM (lfield stags fun _ => none) = some ms)
     (hok : ∀ m ∈ ms, lmemOk s.dm s.tenv m = true) (hnd : (ms.filterMap LMem.name?).Nodup)
     (hp : lpack s.dm s.tenv u {} ms = some p)
     (hdef : TypeEnv.define s.dm s.tenv
@@ -2725,5 +2733,60 @@ def ltysOf (src : String) : Option (List CType) :=
 -- tag, an object of an enumerated type
 #guard lunitOf "int main(void) { enum { N = 2 }; struct S { int x; } a[N]; return 0; }" == none
 #guard lunitOf "enum E { A }; int main(void) { return A; }" == none
+
+-- typedef names (§6.7.8): at file scope and in a block, for integer,
+-- pointer, array, structure types, in declarations of objects and casts
+#guard lunitOf "typedef int T; T g = 3; int main(void) { T x = 4; return g + x; }" == some ["main"]
+#guard coreRun "typedef int T; T g = 3; int main(void) { T x = 4; return g + x; }" == some 7
+#guard lobjsOf "typedef int T; T g = 3; int main(void) { return g; }" == some [("g", true)]
+#guard lunitOf "typedef int *P; int main(void) { int a = 5; P p = &a; return *p; }" == some ["main"]
+#guard coreRun "typedef int *P; int main(void) { int a = 5; P p = &a; return *p; }" == some 5
+#guard lunitOf "typedef const int CI; int main(void) { CI x = 2; const CI *p = &x; return *p; }"
+  == some ["main"]
+#guard coreRun "typedef const int CI; int main(void) { CI x = 2; const CI *p = &x; return *p; }"
+  == some 2
+-- a `const` typedef name names a `const`-qualified type (§6.7.3p9)
+#guard lunitOf "typedef const int CI; int main(void) { CI x = 2; x = 3; return x; }" == none
+#guard lunitOf "typedef int A[3]; A g; int main(void) { A a; a[2] = 4; g[1] = 1; return a[2] + g[1]; }"
+  == some ["main"]
+#guard coreRun "typedef int A[3]; A g; int main(void) { A a; a[2] = 4; g[1] = 1; return a[2] + g[1]; }"
+  == some 5
+#guard lunitOf "typedef int A[2]; int main(void) { A b[3]; b[2][1] = 6; return b[2][1]; }"
+  == some ["main"]
+#guard coreRun "typedef int A[2]; int main(void) { A b[3]; b[2][1] = 6; return b[2][1]; }"
+  == some 6
+#guard lunitOf "struct S { int a; int b; }; typedef struct S T; T g;
+  int main(void) { T s; s.a = 1; s.b = 2; g = s; return g.a + g.b; }" == some ["main"]
+#guard coreRun "struct S { int a; int b; }; typedef struct S T; T g;
+  int main(void) { T s; s.a = 1; s.b = 2; g = s; return g.a + g.b; }" == some 3
+#guard lunitOf "struct S { int a; }; typedef struct S *P;
+  int main(void) { struct S s; P p = &s; p->a = 8; return s.a; }" == some ["main"]
+#guard coreRun "struct S { int a; }; typedef struct S *P;
+  int main(void) { struct S s; P p = &s; p->a = 8; return s.a; }" == some 8
+-- a typedef name for a typedef name, and in a cast
+#guard lunitOf "typedef unsigned char U; typedef U V;
+  int main(void) { int x = 300; V v = (V)x; return (U)v; }" == some ["main"]
+#guard coreRun "typedef unsigned char U; typedef U V;
+  int main(void) { int x = 300; V v = (V)x; return (U)v; }" == some 44
+-- in a block: the typedef name is in scope to the end of the block (§6.2.1p4)
+#guard lunitOf "int main(void) { typedef long L; L x = 6; { typedef int *L; int y = 1; L p = &y;
+  x = x + *p; } return (int)x; }" == some ["main"]
+#guard coreRun "int main(void) { typedef long L; L x = 6; { typedef int *L; int y = 1; L p = &y;
+  x = x + *p; } return (int)x; }" == some 7
+-- an object hides a typedef name, and a typedef name an object
+#guard lunitOf "typedef int T; int main(void) { int T = 3; return T; }" == some ["main"]
+#guard coreRun "typedef int T; int main(void) { int T = 3; return T; }" == some 3
+#guard lunitOf "int x = 1; int main(void) { typedef int x; x y = 2; return y; }" == some ["main"]
+#guard coreRun "int x = 1; int main(void) { typedef int x; x y = 2; return y; }" == some 2
+-- at file scope, an identifier declared before is not declared again as a
+-- typedef name in the fragment
+#guard lunitOf "int T; typedef int T; int main(void) { return 0; }" == none
+#guard lunitOf "typedef int T; typedef int T; int main(void) { return 0; }" == none
+-- not yet of the fragment: typedef names in parameters and return types,
+-- for the definition of a structure, for a type of unknown size
+#guard lunitOf "typedef int T; int f(T x) { return x; } int main(void) { return f(1); }" == none
+#guard lunitOf "typedef int T; T f(void) { return 1; } int main(void) { return f(); }" == none
+#guard lunitOf "typedef struct { int a; } T; int main(void) { T s; s.a = 1; return s.a; }" == none
+#guard lunitOf "typedef int A[]; int main(void) { return 0; }" == none
 
 end SemTests

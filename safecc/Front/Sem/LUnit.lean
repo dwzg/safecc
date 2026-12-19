@@ -110,11 +110,11 @@ theorem defTagO_ids {σ σ1 : PEnv} {k : CompositeKind} {tag : Option String}
 theorem ltagDecl_some {σ σ1 : PEnv} {dcl : Ast.Decl}
     {r : Option (String × CType × Bool × Option Ast.Init)} (h : ltagDecl dm σ dcl = some (σ1, r)) :
     ∃ u tag members ms ds, dcl = .decl [.su u tag members] ds ∧
-      members.mapM (lfield (lscopeIn σ.stags tag)) = some ms ∧
+      members.mapM (lfield (lscopeIn σ.stags tag) fun _ => none) = some ms ∧
       σ.defTagO dm (if u then .union else .struct) tag ms = some σ1 ∧
       ((ds = [] ∧ tag.isSome = true ∧ r = none) ∨
         (ds ≠ [] ∧ ∃ r', r = some r' ∧
-          ldecl dm σ1.ecs σ1.stags (.decl [.suRef u (tagOf tag)] ds) = some r')) := by
+          ldecl dm σ1.ecs σ1.stags (fun _ => none) (.decl [.suRef u (tagOf tag)] ds) = some r')) := by
   unfold ltagDecl at h
   split at h
   · rename_i specs ds
@@ -215,9 +215,9 @@ those of `σ`, or those after the definition of the structure or union
 type the declaration defines (§6.7.2.3p6). -/
 def LObjDecl (dm : DataModel) (σ : PEnv) (dcl : Ast.Decl) (σ1 : PEnv)
     (r : String × CType × Bool × Option Ast.Init × Bool) : Prop :=
-  lprotoOf σ.stags dcl = none ∧
-    ((lfileDecl dm σ.ecs σ.stags dcl = some r ∧ σ1 = σ) ∨
-      (lfileDecl dm σ.ecs σ.stags dcl = none ∧ r.2.2.2.2 = false ∧
+  lprotoOf σ.stags (fun _ => none) dcl = none ∧
+    ((lfileDecl dm σ.ecs σ.stags σ.tds dcl = some r ∧ σ1 = σ) ∨
+      (lfileDecl dm σ.ecs σ.stags σ.tds dcl = none ∧ r.2.2.2.2 = false ∧
         ltagDecl dm σ dcl = some (σ1, some (r.1, r.2.1, r.2.2.1, r.2.2.2.1))))
 
 theorem LObjDecl.ids {σ σ1 : PEnv} {dcl : Ast.Decl} {r : String × CType × Bool × Option Ast.Init × Bool}
@@ -287,7 +287,7 @@ declarator. -/
 theorem lunitA_decl {σ : PEnv} {os : List (LObj × Bool)} {l : Nat} {dcl : Ast.Decl}
     {rest : Ast.TransUnit} {fs : List (String × LFun)} {os' : List LObj}
     (h : lunitA dm frame ptrs σ os (.decl l dcl :: rest) = some (fs, os')) :
-    (∃ x ret tys, lprotoOf σ.stags dcl = some (x, ret, tys) ∧
+    (∃ x ret tys, lprotoOf σ.stags (fun _ => none) dcl = some (x, ret, tys) ∧
       ((σ.ids x = none ∧ lunitA dm frame ptrs (σ.bind x (.fn x ret tys)) os rest = some (fs, os') ∧
           ∃ f, fs.lookup x = some f ∧ f.ret = ret ∧ f.params.map (·.2) = tys) ∨
         ((σ.ids x).isSome = true ∧ ldeclared σ x ret tys = true ∧
@@ -295,12 +295,15 @@ theorem lunitA_decl {σ : PEnv} {os : List (LObj × Bool)} {l : Nat} {dcl : Ast.
     (∃ σ1 x t c init ext σ2 os2, LObjDecl dm σ dcl σ1 (x, t, c, init, ext) ∧
       lobjDecl dm ptrs σ1 os x t c init ext = some (σ2, os2) ∧
       lunitA dm frame ptrs σ2 os2 rest = some (fs, os')) ∨
-    (∃ σ1, lprotoOf σ.stags dcl = none ∧ lfileDecl dm σ.ecs σ.stags dcl = none ∧
+    (∃ σ1, lprotoOf σ.stags (fun _ => none) dcl = none ∧ lfileDecl dm σ.ecs σ.stags σ.tds dcl = none ∧
       ltagDecl dm σ dcl = some (σ1, none) ∧ lunitA dm frame ptrs σ1 os rest = some (fs, os')) ∨
-    (∃ σ1, lprotoOf σ.stags dcl = none ∧ lfileDecl dm σ.ecs σ.stags dcl = none ∧
+    (∃ σ1, lprotoOf σ.stags (fun _ => none) dcl = none ∧ lfileDecl dm σ.ecs σ.stags σ.tds dcl = none ∧
       ltagDecl dm σ dcl = none ∧ lenumDecl dm σ dcl = some σ1 ∧
       (lenumDeclIds dcl).all (fun y => (σ.ids y).isNone) = true ∧
-      lunitA dm frame ptrs σ1 os rest = some (fs, os')) := by
+      lunitA dm frame ptrs σ1 os rest = some (fs, os')) ∨
+    (∃ x t c, lprotoOf σ.stags (fun _ => none) dcl = none ∧ lfileDecl dm σ.ecs σ.stags σ.tds dcl = none ∧
+      ltagDecl dm σ dcl = none ∧ lenumDecl dm σ dcl = none ∧ ltdef dm σ dcl = some (x, t, c) ∧
+      σ.ids x = none ∧ lunitA dm frame ptrs (σ.bind x (.tdef t c)) os rest = some (fs, os')) := by
   simp only [lunitA] at h
   split at h
   · rename_i x ret tys hp
@@ -343,9 +346,17 @@ theorem lunitA_decl {σ : PEnv} {os : List (LObj × Bool)} {l : Nat} {dcl : Ast.
         · rename_i σ1 he
           split at h
           · rename_i hf
-            exact .inr (.inr (.inr ⟨σ1, hp, hd, ht, he, hf, h⟩))
+            exact .inr (.inr (.inr (.inl ⟨σ1, hp, hd, ht, he, hf, h⟩)))
           · cases h
-        · cases h
+        · rename_i he
+          split at h
+          · rename_i x t c htd
+            split at h
+            · rename_i hx
+              simp only [Option.isNone_iff_eq_none] at hx
+              exact .inr (.inr (.inr (.inr ⟨x, t, c, hp, hd, ht, he, htd, hx, h⟩)))
+            · cases h
+          · cases h
 
 /-- What `lunitA` reads from a function definition (§6.9.1): a definition
 with a prototype, of a new identifier or of one declared as the same
@@ -354,7 +365,7 @@ theorem lunitA_fn {σ : PEnv} {os : List (LObj × Bool)} {l : Nat} {specs : List
     {d : Ast.Declarator} {kr : List Ast.Decl} {body : List Ast.BlockItem} {rest : Ast.TransUnit}
     {fs : List (String × LFun)} {os' : List LObj}
     (h : lunitA dm frame ptrs σ os (.fn l specs d kr body :: rest) = some (fs, os')) :
-    kr = [] ∧ ∃ x ret params fs', lfunDecl dm σ.stags specs d = some (x, ret, params) ∧
+    kr = [] ∧ ∃ x ret params fs', lfunDecl dm σ.stags (fun _ => none) specs d = some (x, ret, params) ∧
       ((σ.ids x).isNone || ldeclared σ x ret (params.map (·.2))) = true ∧
       lfunOk dm (σ.bind x (.fn x ret (params.map (·.2)))) ret params body = true ∧
       implName x = false ∧
@@ -404,7 +415,8 @@ theorem lunitA_names :
     obtain ⟨rfl, -⟩ := lunitA_nil h; simp
   | .decl _ _ :: rest, _, _, _, _, h => by
     rcases lunitA_decl h with ⟨_, _, _, _, ⟨_, h1, _⟩ | ⟨_, _, h1⟩⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, _, h1⟩ | ⟨_, _, _, _, h1⟩ | ⟨_, _, _, _, _, _, h1⟩ <;>
+      ⟨_, _, _, _, _, _, _, _, _, _, h1⟩ | ⟨_, _, _, _, h1⟩ | ⟨_, _, _, _, _, _, h1⟩ |
+      ⟨_, _, _, _, _, _, _, _, _, h1⟩ <;>
     exact lunitA_names rest _ _ _ _ h1
   | .fn .. :: rest, _, _, _, _, h => by
     obtain ⟨_, _, _, _, _, _, _, _, _, h1, hx, rfl⟩ := lunitA_fn h
@@ -421,7 +433,8 @@ theorem lunitA_mem :
     obtain ⟨rfl, -⟩ := lunitA_nil h; simp at hx
   | _, _, .decl _ _ :: _, _, _, h, x, f, hx => by
     rcases lunitA_decl h with ⟨_, _, _, _, ⟨_, h1, _⟩ | ⟨_, _, h1⟩⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, _, h1⟩ | ⟨_, _, _, _, h1⟩ | ⟨_, _, _, _, _, _, h1⟩ <;>
+      ⟨_, _, _, _, _, _, _, _, _, _, h1⟩ | ⟨_, _, _, _, h1⟩ | ⟨_, _, _, _, _, _, h1⟩ |
+      ⟨_, _, _, _, _, _, _, _, _, h1⟩ <;>
     exact lunitA_mem h1 x f hx
   | _, _, .fn .. :: _, _, _, h, x, f, hx => by
     obtain ⟨_, y, _, _, _, _, _, hok, _, h1, _, rfl⟩ := lunitA_fn h
@@ -445,7 +458,8 @@ theorem lunitA_noImpl :
     obtain ⟨rfl, -⟩ := lunitA_nil h; simp at hy
   | _, _, .decl _ _ :: _, _, _, h, y, hy => by
     rcases lunitA_decl h with ⟨_, _, _, _, ⟨_, h1, _⟩ | ⟨_, _, h1⟩⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, _, h1⟩ | ⟨_, _, _, _, h1⟩ | ⟨_, _, _, _, _, _, h1⟩ <;>
+      ⟨_, _, _, _, _, _, _, _, _, _, h1⟩ | ⟨_, _, _, _, h1⟩ | ⟨_, _, _, _, _, _, h1⟩ |
+      ⟨_, _, _, _, _, _, _, _, _, h1⟩ <;>
     exact lunitA_noImpl h1 y hy
   | _, _, .fn .. :: _, _, _, h, y, hy => by
     obtain ⟨_, x, _, _, _, _, _, _, hi, h1, _, rfl⟩ := lunitA_fn h
@@ -587,12 +601,13 @@ theorem lunitA_objs :
   | σ, _, .decl _ _ :: _, _, _, h, ha, o, ho => by
     rcases lunitA_decl h with ⟨x, _, _, _, ⟨hx, h1, _⟩ | ⟨_, _, h1⟩⟩ |
       ⟨σ1, x, t, c, init, ext, σ2, os2, hld, hd, h1⟩ | ⟨σ1, _, _, ht, h1⟩ |
-      ⟨σ1, _, _, _, he, hfr, h1⟩
+      ⟨σ1, _, _, _, he, hfr, h1⟩ | ⟨x, t, c, _, _, _, _, _, hx, h1⟩
     · exact lunitA_objs h1 (ha.bindNe (by simp [hx])) o ho
     · exact lunitA_objs h1 ha o ho
     · exact lunitA_objs h1 ((ha.ids hld.ids.1).objDecl hd) o ho
     · exact lunitA_objs h1 (ha.ids (ltagDecl_ids ht).1) o ho
     · exact lunitA_objs h1 (ha.enum he hfr) o ho
+    · exact lunitA_objs h1 (ha.bindNe (by simp [hx])) o ho
   | σ, _, .fn .. :: _, _, _, h, ha, o, ho => by
     obtain ⟨_, x, ret, params, _, _, hc, _, _, h1, _, rfl⟩ := lunitA_fn h
     refine lunitA_objs h1 ((ha.bindNe fun t c q he => ?_).ids (tagsS_ids _ _ _)) o ho
@@ -615,7 +630,7 @@ theorem lunitA_objFresh :
   | σ, os, .decl _ _ :: _, _, _, h, o, ho => by
     rcases lunitA_decl h with ⟨x, _, _, _, ⟨hx, h1, _⟩ | ⟨_, _, h1⟩⟩ |
       ⟨σ1, x, t, c, init, ext, σ2, os2, hld, hd, h1⟩ | ⟨σ1, _, _, ht, h1⟩ |
-      ⟨σ1, _, _, _, he, hfr, h1⟩
+      ⟨σ1, _, _, _, he, hfr, h1⟩ | ⟨x, t, c, _, _, _, _, _, hx, h1⟩
     · rcases lunitA_objFresh h1 o ho with h2 | h2
       · exact .inl h2
       · by_cases e : o.name = x
@@ -646,6 +661,11 @@ theorem lunitA_objFresh :
       · rcases (lenumDecl_ids he).2 o.name with e | ⟨v, e⟩ <;> rw [e] at h2
         · exact .inr h2
         · cases h2
+    · rcases lunitA_objFresh h1 o ho with h2 | h2
+      · exact .inl h2
+      · by_cases e : o.name = x
+        · rw [e, bind_ids_self] at h2; cases h2
+        · rw [bind_ids_ne e] at h2; exact .inr h2
   | σ, _, .fn .. :: _, _, _, h, o, ho => by
     obtain ⟨_, x, _, _, _, _, _, _, _, h1, _, rfl⟩ := lunitA_fn h
     rcases lunitA_objFresh h1 o ho with h2 | h2
@@ -667,7 +687,7 @@ theorem lunitA_objSub :
   | σ, os, .decl _ _ :: _, _, _, h, p, hp => by
     rcases lunitA_decl h with ⟨x, _, _, _, ⟨hx, h1, _⟩ | ⟨_, _, h1⟩⟩ |
       ⟨σ1, x, t, c, init, ext, σ2, os2, hld, hd, h1⟩ | ⟨σ1, _, _, ht, h1⟩ |
-      ⟨σ1, _, _, _, he, hfr, h1⟩
+      ⟨σ1, _, _, _, he, hfr, h1⟩ | ⟨x, t, c, _, _, _, _, _, hx, h1⟩
     · exact lunitA_objSub h1 p hp
     · exact lunitA_objSub h1 p hp
     · rcases lobjDecl_some hd with ⟨-, -, -, -, -, -, rfl⟩ | ⟨T0, p0, -, -, -, -, -, -, -, rfl⟩
@@ -676,6 +696,7 @@ theorem lunitA_objSub :
           (ldim dm σ1.tags t init)) init (σ1.bind x (.obj (lcomposite T0 t) c (ptrs x))) ext) hp)
         unfold lupd at this
         split at this <;> exact this
+    · exact lunitA_objSub h1 p hp
     · exact lunitA_objSub h1 p hp
     · exact lunitA_objSub h1 p hp
   | σ, _, .fn .. :: _, _, _, h, p, hp => by
@@ -694,7 +715,7 @@ theorem lunitA_funFresh :
   | σ, _, .decl _ _ :: _, _, _, h, y, hy => by
     rcases lunitA_decl h with ⟨x, _, _, _, ⟨hn, h1, _⟩ | ⟨_, _, h1⟩⟩ |
       ⟨σ1, x, t, c, init, ext, σ2, os2, hld, hd, h1⟩ | ⟨σ1, _, _, ht, h1⟩ |
-      ⟨σ1, _, _, _, he, hfr, h1⟩
+      ⟨σ1, _, _, _, he, hfr, h1⟩ | ⟨x, t, c, _, _, _, _, _, hx, h1⟩
     · have := lunitA_funFresh h1 y hy
       by_cases e : y = x
       · subst e; exact .inl hn
@@ -713,6 +734,11 @@ theorem lunitA_funFresh :
       rcases (lenumDecl_ids he).2 y with e | ⟨v, e⟩ <;> rw [e] at this
       · exact this
       · rcases this with h | ⟨_, _, h⟩ <;> cases h
+    · have := lunitA_funFresh h1 y hy
+      by_cases e : y = x
+      · subst e; rw [bind_ids_self] at this
+        rcases this with h | ⟨_, _, h⟩ <;> cases h
+      · rwa [bind_ids_ne e] at this
   | σ, _, .fn .. :: _, _, _, h, y, hy => by
     obtain ⟨_, x, ret, params, fs', _, hc, _, _, h1, _, rfl⟩ := lunitA_fn h
     have hx : σ.ids x = none ∨ ∃ r ps, σ.ids x = some (.fn x r ps) := by
@@ -751,7 +777,7 @@ theorem lunitA_distinct :
   | σ, os, .decl _ _ :: _, _, _, h, ha, hn => by
     rcases lunitA_decl h with ⟨x, _, _, _, ⟨hx, h1, _⟩ | ⟨_, _, h1⟩⟩ |
       ⟨σ1, x, t, c, init, ext, σ2, os2, hld, hd, h1⟩ | ⟨σ1, _, _, ht, h1⟩ |
-      ⟨σ1, _, _, _, he, hfr, h1⟩
+      ⟨σ1, _, _, _, he, hfr, h1⟩ | ⟨x, t, c, _, _, _, _, _, hx, h1⟩
     · exact lunitA_distinct h1 (ha.bindNe (by simp [hx])) hn
     · exact lunitA_distinct h1 ha hn
     · have ha1 := ha.ids hld.ids.1
@@ -767,6 +793,7 @@ theorem lunitA_distinct :
       · rw [lupd_names]; exact hn
     · exact lunitA_distinct h1 (ha.ids (ltagDecl_ids ht).1) hn
     · exact lunitA_distinct h1 (ha.enum he hfr) hn
+    · exact lunitA_distinct h1 (ha.bindNe (by simp [hx])) hn
   | σ, os, .fn .. :: _, _, _, h, ha, hn => by
     obtain ⟨_, x, ret, params, _, _, hc, _, _, h1, _, rfl⟩ := lunitA_fn h
     have hxo : ∀ t c q, σ.ids x ≠ some (.obj t c q) := by

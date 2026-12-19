@@ -290,30 +290,95 @@ theorem elabSpecs_su {n : Nat} {specs : List Ast.Spec} {s s' : Elab.St} {info : 
     exact ⟨h.2.symm, h.1.symm⟩
   · simp [hb, lookupTag, ht, he, hk, get, getThe, MonadStateOf.get, StateT.get, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure]
 
-theorem lbase_cases {st : String → Option (CompositeKind × String)} {specs : List Ast.Spec}
-    {t0 : CType} {c0 : Bool} (h : lbase st specs = some (t0, c0)) :
+theorem tdSpecs_cons {x : Ast.Spec} {ss : List Ast.Spec} {r : String × Bool}
+    (h : tdSpecs (x :: ss) = some r) :
+    (∃ y, x = .typedefName y ∧ constSpecs ss = true ∧ r = (y, !ss.isEmpty)) ∨
+    (∃ r', x = .qual "const" ∧ tdSpecs ss = some r' ∧ r = (r'.1, true)) := by
+  rw [tdSpecs.eq_def] at h
+  split at h
+  · cases h
+  · rename_i y ss' heq
+    cases heq
+    split at h
+    · cases h; exact .inl ⟨y, rfl, by assumption, rfl⟩
+    · cases h
+  · rename_i ss' heq
+    cases heq
+    obtain ⟨r', h', rfl⟩ := Option.map_eq_some_iff.1 h
+    exact .inr ⟨r', rfl, h', rfl⟩
+  · cases h
+
+theorem tdSpecs_loop {f : Ast.Spec → SpecB → E (ForInStep SpecB)} {s : Elab.St} {y : String}
+    {q : QType}
+    (hc : ∀ b : SpecB, f (.qual "const") b s = .ok (.yield (b.1, b.2.1, b.2.2.1, true, b.2.2.2.2), s))
+    (hs : ∀ b : SpecB, b.2.1 = none →
+      f (.typedefName y) b s = .ok (.yield (b.1, some q, b.2.2.1, b.2.2.2.1, b.2.2.2.2), s)) :
+    ∀ (specs : List Ast.Spec) (c : Bool), tdSpecs specs = some (y, c) → ∀ b : SpecB, b.2.1 = none →
+      forIn specs b f s = .ok ((b.1, some q, b.2.2.1, b.2.2.2.1 || c, b.2.2.2.2), s)
+  | [], _, h, _, _ => by simp [tdSpecs] at h
+  | x :: ss, c, h, b, hb => by
+    rcases tdSpecs_cons h with ⟨y', rfl, hcs, e⟩ | ⟨⟨y', c'⟩, rfl, h', e⟩ <;>
+      simp only [Prod.mk.injEq] at e <;> obtain ⟨rfl, rfl⟩ := e
+    · simp only [List.forIn_cons, bind, StateT.bind, Except.bind, hs b hb]
+      rw [constSpecs_loop hc ss hcs]
+    · simp only [List.forIn_cons, bind, StateT.bind, Except.bind, hc]
+      rw [tdSpecs_loop hc hs ss c' h' (b.1, b.2.1, b.2.2.1, true, b.2.2.2.2) hb]; simp
+
+/-- Declaration specifiers that name a type by a typedef name in scope
+give that type, `const`-qualified if it is or if they have `const`, and
+nothing else (§6.7.8p3, §6.7.3). -/
+theorem elabSpecs_td {n : Nat} {specs : List Ast.Spec} {s s' : Elab.St} {info : SpecInfo}
+    {y : String} {c c' : Bool} {t : CType}
+    (hp : tdSpecs specs = some (y, c))
+    (ht : s.ids.findSome? (·.lookup y) = some (.typedef { ty := t, const := c' }))
+    (hf : ∀ k, t ≠ .float k)
+    (h : elabSpecs n specs s = .ok (info, s')) :
+    s' = s ∧ info = { ty := { ty := t, const := c' || c } } := by
+  cases n with
+  | zero => rw [elabSpecs] at h; exact absurd h err_ok
+  | succ n =>
+  rw [elabSpecs] at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  rw [tdSpecs_loop (q := { ty := t, const := c' }) (fun b => rfl) (fun b hb => ?_) specs c hp _ rfl] at h
+  · have hl : (t == .float .longDouble) = false := by
+      cases t <;> simp_all
+    simp [pure, StateT.pure, Except.pure, PrimCount.total, hl] at h
+    exact ⟨h.2.symm, h.1.symm⟩
+  · simp [hb, lookupId, ht, get, getThe, MonadStateOf.get, StateT.get, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure]
+
+theorem lbase_cases {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {specs : List Ast.Spec}
+    {t0 : CType} {c0 : Bool} (h : lbase st td specs = some (t0, c0)) :
     (∃ ks k, primSpecs specs = some (ks, c0) ∧ primKind ks = some k ∧ t0 = .int k) ∨
     (∃ u tag k core, suSpecs specs = some (u, tag, c0) ∧ st tag = some (k, core) ∧
-      k = (if u then .union else .struct) ∧ t0 = .composite k core) := by
+      k = (if u then .union else .struct) ∧ t0 = .composite k core) ∨
+    (∃ y c c', primSpecs specs = none ∧ suSpecs specs = none ∧ tdSpecs specs = some (y, c) ∧
+      td y = some (t0, c') ∧ c0 = (c' || c)) := by
   unfold lbase at h
   rcases hp : primSpecs specs with _ | ⟨ks, c⟩ <;> simp only [hp] at h
   · rcases hs : suSpecs specs with _ | ⟨u, tag, c⟩ <;> simp only [hs] at h
-    · cases h
+    · rcases htd : tdSpecs specs with _ | ⟨y, c⟩ <;> simp only [htd] at h
+      · cases h
+      obtain ⟨⟨t', c'⟩, ht, e⟩ := Option.map_eq_some_iff.1 h
+      simp only [Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl⟩ := e
+      exact .inr (.inr ⟨y, c, c', rfl, rfl, rfl, ht, rfl⟩)
     rcases ht : st tag with _ | ⟨k, core⟩ <;> simp only [ht] at h
     · cases h
     cases u <;> cases k <;> simp at h <;> obtain ⟨rfl, rfl⟩ := h <;>
-      exact .inr ⟨_, tag, _, core, rfl, ht, by simp, rfl⟩
+      exact .inr (.inl ⟨_, tag, _, core, rfl, ht, by simp, rfl⟩)
   · obtain ⟨k, hk, h⟩ := Option.map_eq_some_iff.1 h
     simp only [Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     exact .inl ⟨ks, k, rfl, hk, rfl⟩
 
-theorem lbaseP_cases {st : String → Option (CompositeKind × String)} {specs : List Ast.Spec}
-    {ptrs : List (List String)} {t0 : CType} {c0 : Bool} (h : lbaseP st specs ptrs = some (t0, c0)) :
-    lbase st specs = some (t0, c0) ∨
-      (lbase st specs = none ∧ primSpecs specs = some (["void"], c0) ∧ ptrs ≠ [] ∧ t0 = .void) := by
+theorem lbaseP_cases {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {specs : List Ast.Spec}
+    {ptrs : List (List String)} {t0 : CType} {c0 : Bool} (h : lbaseP st td specs ptrs = some (t0, c0)) :
+    lbase st td specs = some (t0, c0) ∨
+      (lbase st td specs = none ∧ primSpecs specs = some (["void"], c0) ∧ ptrs ≠ [] ∧ t0 = .void) := by
   unfold lbaseP at h
-  rcases hb : lbase st specs with _ | tc <;> simp only [hb] at h
+  rcases hb : lbase st td specs with _ | tc <;> simp only [hb] at h
   · right
     rcases hp : primSpecs specs with _ | ⟨ks, c⟩ <;> simp only [hp] at h
     · cases h
@@ -327,9 +392,10 @@ theorem lbaseP_cases {st : String → Option (CompositeKind × String)} {specs :
 
 /-- The type of `lbaseP` does not depend on the pointer declarators,
 where it has one. -/
-theorem lbaseP_unique {st : String → Option (CompositeKind × String)} {specs : List Ast.Spec}
-    {p1 p2 : List (List String)} {a b : CType × Bool} (h1 : lbaseP st specs p1 = some a)
-    (h2 : lbaseP st specs p2 = some b) : a = b := by
+theorem lbaseP_unique {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {specs : List Ast.Spec}
+    {p1 p2 : List (List String)} {a b : CType × Bool} (h1 : lbaseP st td specs p1 = some a)
+    (h2 : lbaseP st td specs p2 = some b) : a = b := by
   obtain ⟨t1, c1⟩ := a
   obtain ⟨t2, c2⟩ := b
   rcases lbaseP_cases h1 with h1 | ⟨hn1, hp1, -, rfl⟩ <;>
@@ -342,17 +408,21 @@ theorem lbaseP_unique {st : String → Option (CompositeKind × String)} {specs 
 /-- The declaration specifiers of `lbaseP` give its type, and nothing
 else, where the tags in scope `st` name the same types in the elaborator
 (§6.7.2p2, §6.7.2.3p7, §6.7.3). -/
-theorem elabSpecs_lbaseP {st : String → Option (CompositeKind × String)} {specs : List Ast.Spec}
+theorem elabSpecs_lbaseP {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {specs : List Ast.Spec}
     {ptrs : List (List String)} {t0 : CType} {c0 : Bool} {n : Nat} {s s' : Elab.St}
-    {info : SpecInfo} (hb : lbaseP st specs ptrs = some (t0, c0))
+    {info : SpecInfo} (hb : lbaseP st td specs ptrs = some (t0, c0))
     (hst : ∀ tg k c, st tg = some (k, c) →
       s.tags.findSome? (·.lookup tg) = some { isEnum := false, kind := k, core := c })
+    (htd : TdOk td s.ids)
     (h : elabSpecs n specs s = .ok (info, s')) :
     s' = s ∧ info = { ty := { ty := t0, const := c0 } } := by
   rcases lbaseP_cases hb with hb | ⟨-, hp, -, rfl⟩
-  · rcases lbase_cases hb with ⟨ks, k, hp, hk, rfl⟩ | ⟨u, tag, k, core, hsu, htg, hk, rfl⟩
+  · rcases lbase_cases hb with ⟨ks, k, hp, hk, rfl⟩ | ⟨u, tag, k, core, hsu, htg, hk, rfl⟩ |
+      ⟨y, c, c', -, -, hy, ht, rfl⟩
     · exact elabSpecs_prim hp hk h
     · exact elabSpecs_su hsu (hst _ _ _ htg) rfl hk h
+    · exact elabSpecs_td hy (htd y _ _ ht).1 (htd y _ _ ht).2.1 h
   · exact elabSpecs_voidC hp h
 
 /-! ## Type names -/
@@ -387,24 +457,26 @@ theorem elabDeclarator_none {n : Nat} {base : QType} {ptrs : List (List String)}
 gives it, and the elaborator's state is unchanged (§6.7.7p2), where the
 structure and union tags in scope `st` name the same types in the
 elaborator (§6.7.2.3p4). -/
-theorem elabTypeName_ltyName {st : String → Option (CompositeKind × String)} {tn : Ast.TypeName}
+theorem elabTypeName_ltyName {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {tn : Ast.TypeName}
     {t : CType} {n : Nat} {s s' : Elab.St} {qt : QType}
     (hst : ∀ tg k c, st tg = some (k, c) →
       s.tags.findSome? (·.lookup tg) = some { isEnum := false, kind := k, core := c })
-    (ht : ltyName st tn = some t) (h : elabTypeName n tn s = .ok (qt, s')) :
+    (htd : TdOk td s.ids)
+    (ht : ltyName st td tn = some t) (h : elabTypeName n tn s = .ok (qt, s')) :
     s' = s ∧ qt.ty = t := by
   obtain ⟨specs, ⟨ptrs, d⟩⟩ := tn
   cases d
   all_goals first | (simp [ltyName] at ht; done) | skip
   simp only [ltyName] at ht
-  rcases hb : lbaseP st specs ptrs with _ | ⟨t0, c0⟩ <;> simp only [hb] at ht
+  rcases hb : lbaseP st td specs ptrs with _ | ⟨t0, c0⟩ <;> simp only [hb] at ht
   · cases ht
   by_cases hq : ptrs.all (·.all (· == "const")) = true
   · simp only [hq, ↓reduceIte, Option.some.injEq] at ht
     subst ht
     have hs : ∀ n info s1, elabSpecs n specs s = .ok (info, s1) →
         s1 = s ∧ info = { ty := { ty := t0, const := c0 } } :=
-      fun _ _ _ h1 => elabSpecs_lbaseP hb hst h1
+      fun _ _ _ h1 => elabSpecs_lbaseP hb hst htd h1
     cases n with
     | zero => rw [elabTypeName] at h; exact absurd h err_ok
     | succ n =>

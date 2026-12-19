@@ -158,11 +158,13 @@ theorem iceVal_run : ∀ (e : Ast.Expr) {k : IntKind} {x : Int}, iceVal dm σ e 
     simp [h1, h2, h3, h4] at h
   | .cast tn e, k, x, h => by
     simp only [iceVal] at h
-    rcases he : iceVal dm σ e with _ | ⟨k0, x0⟩ <;> rcases ht : ltyName σ.stags tn with _ | t <;>
-      rw [he, ht] at h <;> try simp at h
+    rcases he : iceVal dm σ e with _ | ⟨k0, x0⟩ <;>
+      rcases ht0 : ltyName σ.stags (fun _ => none) tn with _ | t <;>
+      rw [he, ht0] at h <;> try simp at h
     cases t <;> simp only [Option.some.injEq, Prod.mk.injEq, reduceCtorEq] at h
     rename_i k1
     obtain ⟨rfl, rfl⟩ := h
+    have ht : ltyName σ.stags σ.tds tn = some (.int k1) := ltyName_noTd ht0
     obtain ⟨q1, r1⟩ := iceVal_run e he
     refine ⟨by simp [qty, castCl, ht, q1, Cl.vt], ?_⟩
     simp only [qrun, castRun, ht, q1, Option.map_some, Cl.vt]

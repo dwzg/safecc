@@ -249,7 +249,7 @@ definition; it changes nothing of the state but the tags and the types. -/
 theorem FileTags.define {dm : DataModel} (hs : PSane dm) {σ σ1 : PEnv} {s s' : Elab.St} {n : Nat}
     {u : Bool} {tag : String} {members : List Ast.StructDecl} {ms : List LMem}
     {t : CType} (h : FileTags dm σ s) (hdm : s.dm = dm) (hfile : s.ids.length ≤ 1)
-    (hm : members.mapM (lfield σ.stags) = some ms)
+    (hm : members.mapM (lfield σ.stags fun _ => none) = some ms)
     (hd : σ.defTag dm (if u then .union else .struct) tag ms = some σ1)
     (he : elabStruct (n + 1) u (some tag) members s = .ok (t, s')) :
     t = .composite (if u then .union else .struct) tag ∧ FileTags dm σ1 s' ∧
@@ -498,7 +498,7 @@ types. -/
 theorem FileTags.defineAnon {dm : DataModel} (hs : PSane dm) {σ σ1 : PEnv} {s s' : Elab.St}
     {n : Nat} {u : Bool} {members : List Ast.StructDecl} {ms : List LMem}
     {t : CType} (h : FileTags dm σ s) (hdm : s.dm = dm)
-    (hm : members.mapM (lfield (lscopeIn σ.stags none)) = some ms)
+    (hm : members.mapM (lfield (lscopeIn σ.stags none) fun _ => none) = some ms)
     (hd : σ.defAnon dm (if u then .union else .struct) ms = some σ1)
     (he : elabStruct (n + 1) u none members s = .ok (t, s')) :
     t = .composite (if u then .union else .struct) (blockTag anonTag σ.ntag) ∧

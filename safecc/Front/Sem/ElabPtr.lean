@@ -929,6 +929,21 @@ def progOf (s : Elab.St) :
   (s.objs, s.funSigs, s.funs, s.funUnits, s.links, s.composites, s.ld, s.unit, s.multi,
     (s.coreTags, s.tagNext), s.tagCount, s.bitFields)
 
+theorem PEnv.tds_of_ids {σ σ' : PEnv} (h : σ'.ids = σ.ids) : σ'.tds = σ.tds := by
+  funext x; simp only [PEnv.tds, h]
+
+/-- The typedef names `td` name the same types in the elaborator's
+scopes `ids` (§6.7.8p3), none a floating type, which the fragment does not
+have, and none a function type (an object type of the fragment, §6.2.5p1). -/
+def TdOk (td : String → Option (CType × Bool)) (ids : List (List (String × Binding))) : Prop :=
+  ∀ x t c, td x = some (t, c) →
+    ids.findSome? (·.lookup x) = some (.typedef { ty := t, const := c }) ∧ (∀ k, t ≠ .float k) ∧
+      isFunc t = false
+
+/-- Without typedef names, there is nothing to agree on. -/
+theorem TdOk.none (ids : List (List (String × Binding))) : TdOk (fun _ => none) ids :=
+  fun _ _ _ h => by cases h
+
 /-- What the elaboration of an expression keeps of the elaborator's
 state. -/
 structure PKeeps (s s' : Elab.St) : Prop where
@@ -1051,6 +1066,9 @@ structure PAgrees (dm : DataModel) (σ : PEnv) (s : Elab.St) (ctx : Ctx Stmt) (e
   complete : ∀ ci ∈ σ.tags, ∀ m ∈ ci.decl.members, (sizeAlign s.dm σ.tags m.ty).isSome = true
   /-- Only the members of a type that is defined are `const` (§6.7.2.1). -/
   qdef : ∀ k tg f, σ.cq k tg f = true → (σ.tags.find? k tg).isSome = true
+  /-- A typedef name in scope names the same type in the elaborator
+  (§6.7.8p3). -/
+  tdef : TdOk σ.tds s.ids
 
 theorem PAgrees.keep {s s' : Elab.St} (h : PAgrees dm σ s ctx env) (hk : PKeeps s s') :
     PAgrees dm σ s' ctx env :=
@@ -1068,7 +1086,7 @@ theorem PAgrees.keep {s s' : Elab.St} (h : PAgrees dm σ s ctx env) (hk : PKeeps
     h.fnps, by rw [← h.cnt]; exact congrArg (·.2.2.2.2.2.2.2.2.2.2.1) hk.prog,
     by rw [show s'.composites = s.composites from congrArg (·.2.2.2.2.2.1) hk.prog, hk.dm]; exact h.comps,
     by rw [show s'.composites = s.composites from congrArg (·.2.2.2.2.2.1) hk.prog]; exact h.impl,
-    by rw [hk.dm]; exact h.complete, h.qdef⟩
+    by rw [hk.dm]; exact h.complete, h.qdef, by rw [hk.ids]; exact h.tdef⟩
 
 theorem objTy_ext {E E' : TypeEnv} (hx : TExt E E') : ∀ t, objTy E t = true → objTy E' t = true
   | .int _, h => h
@@ -1213,7 +1231,8 @@ theorem PAgrees.adopt {σ' : PEnv} {s s' : Elab.St} (h : PAgrees dm σ s ctx env
       rw [hi] at hx; rw [hk.ids, hk.dm, hc]; exact h.fn x g r ps hx,
     fun x g r ps hx t ht => by
       rw [hi] at hx; exact objTy_ext hk.ext t (h.fnps x g r ps hx t ht),
-    hk.ty.cnt, hk.ty.comps, hk.ty.impl, hk.ty.complete, hk.ty.qdef⟩
+    hk.ty.cnt, hk.ty.comps, hk.ty.impl, hk.ty.complete, hk.ty.qdef,
+    by rw [hk.ids, PEnv.tds_of_ids hi]; exact h.tdef⟩
 
 /-- What the elaborator gives for an expression of the fragment of the
 classification `c`: an lvalue that evaluates to the pointer to its
@@ -1695,7 +1714,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
           exact ⟨PKeeps.refl _, rfl, rfl, rfl, rfl, (REv.const hc hin).mono fun m _ u hu => by
             simpa [ev, hσ, pure, Except.pure] using hu⟩
         · cases ht
-      | fn _ _ _ => simp [hσ] at ht
+      | fn _ _ _ | tdef _ _ => simp [hσ] at ht
   | .unary op e, n + 1, s, c, v, s', ha, ht, he => by
     simp only [pty] at ht
     cases hpe : pty dm σ e with

@@ -88,48 +88,16 @@ theorem declareObj_gen {x : String} {c : Ident} {ty : QType} {ini : Option (List
 /-- The declaration specifiers `extern` and specifiers of the fragment
 give the type of those, with the storage-class specifier `extern`, and
 nothing else (§6.7.1, §6.7.2p2, §6.7.3). -/
-theorem elabSpecs_extern {st : String → Option (CompositeKind × String)} {specs : List Ast.Spec}
+theorem elabSpecs_extern {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {specs : List Ast.Spec}
     {ptrs : List (List String)} {t0 : CType} {c0 : Bool} {n : Nat} {s s' : Elab.St}
-    {info : SpecInfo} (hb : lbaseP st specs ptrs = some (t0, c0))
+    {info : SpecInfo} (hb : lbaseP st td specs ptrs = some (t0, c0))
     (hst : ∀ tg k c, st tg = some (k, c) →
       s.tags.findSome? (·.lookup tg) = some { isEnum := false, kind := k, core := c })
+    (htd : TdOk td s.ids)
     (h : elabSpecs n (.storage "extern" :: specs) s = .ok (info, s')) :
-    s' = s ∧ info = { ty := { ty := t0, const := c0 }, storage := some "extern" } := by
-  cases n with
-  | zero => rw [elabSpecs] at h; exact absurd h err_ok
-  | succ n =>
-  rw [elabSpecs] at h
-  simp only [bind, StateT.bind, Except.bind] at h
-  rw [List.forIn_cons] at h
-  simp only [bind, StateT.bind, Except.bind] at h
-  have e1 : ("extern" == "_Thread_local") = false := by decide
-  simp only [e1, Bool.false_eq_true, ↓reduceIte, Option.isSome_none, Bool.false_and, Bool.or_false,
-    pure, StateT.pure, Except.pure] at h
-  rcases lbaseP_cases hb with hb | ⟨-, hp, -, rfl⟩
-  · rcases lbase_cases hb with ⟨ks, k, hp, hk, rfl⟩ | ⟨u, tag, k, core, hsu, htg, hk, rfl⟩
-    · rw [forIn_yield _ _ specStep] at h
-      · rw [specStep_fold specs _ _ _ hp] at h
-        obtain ⟨ht, hz⟩ := primKind_type hk
-        simp [ht, hz, pure, StateT.pure, Except.pure] at h
-        exact ⟨h.2.symm, h.1.symm⟩
-      · intro x hx b s
-        obtain ⟨k, rfl⟩ | rfl := primSpecs_mem hp hx <;> rfl
-    · have ht := hst _ _ _ htg
-      rw [suSpecs_loop (q := { ty := .composite k core }) (fun b => rfl) (fun b hb' => ?_) specs c0
-        hsu _ rfl] at h
-      · simp [pure, StateT.pure, Except.pure, PrimCount.total] at h
-        exact ⟨h.2.symm, h.1.symm⟩
-      · subst hk
-        simp [hb', lookupTag, ht, get, getThe, MonadStateOf.get, StateT.get, bind,
-          StateT.bind, Except.bind, pure, StateT.pure, Except.pure]
-  · rw [forIn_yield _ _ specStep] at h
-    · rw [specStep_fold specs _ _ _ hp] at h
-      have ht : (({} : PrimCount).add "void").type = .ok .void := rfl
-      have hz : (({} : PrimCount).add "void").total ≠ 0 := by decide
-      simp [ht, hz, pure, StateT.pure, Except.pure] at h
-      exact ⟨h.2.symm, h.1.symm⟩
-    · intro x hx b s
-      obtain ⟨k, rfl⟩ | rfl := primSpecs_mem hp hx <;> rfl
+    s' = s ∧ info = { ty := { ty := t0, const := c0 }, storage := some "extern" } :=
+  elabSpecs_stor (by decide) hb hst htd h
 
 /-- A declaration of an object of the fragment at file scope, without a
 storage-class specifier or with `extern` (§6.7.1), whose identifier gets
@@ -139,14 +107,15 @@ of the types of its declarations (§6.2.7p4); with an initializer, the
 object is in scope in it (§6.2.1p7), and the constant initializer
 (`staticInit`, §6.7.9p4) defines it (§6.9.2p1). -/
 theorem elabDecl_fileObj {ec : String → Option Int} {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)}
     {specs specs' : List Ast.Spec} {ds : List Ast.InitDeclarator}
     {x : String} {t : CType} {c : Bool} {init : Option Ast.Init} {s0 s s' : Elab.St}
     {out : List Stmt} {stg : Option String} {lk : List (String × Ident × Bool)}
     (hs : Sane dm) (hia : IceAgrees dm (PEnv.ofEcs ec) s)
-    (hd : ldecl dm ec st (.decl specs' ds) = some (x, t, c, init))
+    (hd : ldecl dm ec st td (.decl specs' ds) = some (x, t, c, init))
     (hstg : stg = none ∨ stg = some "extern")
     (hsp : ∀ info s1, elabSpecs fuel specs s0 = .ok (info, s1) → s1 = s ∧
-      ∀ ps t0 c0, lbaseP st specs' ps = some (t0, c0) →
+      ∀ ps t0 c0, lbaseP st td specs' ps = some (t0, c0) →
         info = { ty := { ty := t0, const := c0 }, storage := stg })
     (hone0 : s0.ids.length ≤ 1) (hft : isFunc t = false)
     (hln : ∀ cn s1, linkName x stg false s = .ok (cn, s1) → cn = x ∧ s1 = { s with links := lk })

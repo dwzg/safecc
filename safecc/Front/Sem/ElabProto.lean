@@ -21,16 +21,16 @@ open safecc.C safecc.Front.Elab
 /-! ## The declarator -/
 
 theorem lprotoParam_some {st : String → Option (CompositeKind × String)} {p : Ast.Param}
-    {t : CType} (h : lprotoParam st p = some t) :
+    {t : CType} (h : lprotoParam st (fun _ => none) p = some t) :
     ∃ specs ptrs d t0 c0, p = .mk specs (.mk ptrs d) ∧
-      lbaseP st specs ptrs = some (t0, c0) ∧ ptrs.all (·.all (· == "const")) = true ∧
+      lbaseP st (fun _ => none) specs ptrs = some (t0, c0) ∧ ptrs.all (·.all (· == "const")) = true ∧
       (((d = .none ∨ ∃ x, d = .ident x) ∧ (ptrDecl (t0, c0) ptrs).2 = false ∧
           t = (ptrDecl (t0, c0) ptrs).1) ∨
         ∃ d' sz, d = .array d' [] sz ∧ (d' = .none ∨ ∃ x, d' = .ident x) ∧
           scalarTy (ptrDecl (t0, c0) ptrs).1 = true ∧ protoSize sz = true ∧
           t = .pointer { const := (ptrDecl (t0, c0) ptrs).2 } (ptrDecl (t0, c0) ptrs).1) := by
   obtain ⟨specs, ptrs, d⟩ := p
-  rcases hb : lbaseP st specs ptrs with _ | ⟨t0, c0⟩
+  rcases hb : lbaseP st (fun _ => none) specs ptrs with _ | ⟨t0, c0⟩
   · exfalso
     cases d with
     | array d' q sz => cases d' <;> cases q <;> simp [lprotoParam, hb] at h
@@ -177,7 +177,7 @@ declaration of the fragment (§6.7.6.3p7): the types of the parameters. -/
 theorem elabParams_proto {st : String → Option (CompositeKind × String)} :
     ∀ (ps : List Ast.Param) (L : List CType) (n : Nat) (s s' : Elab.St)
       (r : List (Option String × QType)),
-    ps.mapM (lprotoParam st) = some L → TagsOk st s → elabParams n ps s = .ok (r, s') →
+    ps.mapM (lprotoParam st (fun _ => none)) = some L → TagsOk st s → elabParams n ps s = .ok (r, s') →
     s' = s ∧ r.map (·.2) = L.map fun t => { ty := t }
   | [], L, n, s, s', r, hm, _, h => by
     simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at hm
@@ -200,7 +200,7 @@ theorem elabParams_proto {st : String → Option (CompositeKind × String)} :
     · rw [elabParams] at h
       simp only [bind, StateT.bind, Except.bind] at h
       obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
-      obtain ⟨rfl, rfl⟩ := elabSpecs_lbaseP hb ht h1
+      obtain ⟨rfl, rfl⟩ := elabSpecs_lbaseP hb ht (TdOk.none _) h1
       simp only [Bool.false_eq_true, ↓reduceIte, bne_self_eq_false, Bool.or_self] at h
       have hsq : stripArrayQuals (.mk ptrs (.array d' [] sz)) =
           (.mk ptrs (.array d' [] sz), []) := by
@@ -220,7 +220,7 @@ theorem elabParams_proto {st : String → Option (CompositeKind × String)} :
     rw [elabParams] at h
     simp only [bind, StateT.bind, Except.bind] at h
     obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
-    obtain ⟨rfl, rfl⟩ := elabSpecs_lbaseP hb ht h1
+    obtain ⟨rfl, rfl⟩ := elabSpecs_lbaseP hb ht (TdOk.none _) h1
     simp only [Bool.false_eq_true, ↓reduceIte, bne_self_eq_false, Bool.or_self] at h
     have hsc := stripCount_bare hd hq
     rcases hd with rfl | ⟨x, rfl⟩ <;>
@@ -242,7 +242,7 @@ theorem elabParams_proto {st : String → Option (CompositeKind × String)} :
       cases t <;> first | rfl | simp [baseTy] at hbt
 
 theorem lprotoParam_baseTy {st : String → Option (CompositeKind × String)} :
-    ∀ {ps : List Ast.Param} {L : List CType}, ps.mapM (lprotoParam st) = some L →
+    ∀ {ps : List Ast.Param} {L : List CType}, ps.mapM (lprotoParam st (fun _ => none)) = some L →
       (∀ t ∈ L, baseTy t = true) ∧ ∀ p ∈ ps, ∃ specs d, p = .mk specs d ∧ specs ≠ [] ∧
         ∃ ptrs, d.1 = ptrs ∧ ptrs.all (·.all (· == "const")) = true
   | [], L, h => by
@@ -271,7 +271,7 @@ theorem lprotoParam_baseTy {st : String → Option (CompositeKind × String)} :
 /-- The parameter type list of a function declaration of the fragment is
 not an identifier list, and its parameters have no `__counted_by`. -/
 theorem lprotoParams_props {st : String → Option (CompositeKind × String)} {pps : List Ast.Param}
-    {tys : List CType} (h : lprotoParams st pps = some tys) :
+    {tys : List CType} (h : lprotoParams st (fun _ => none) pps = some tys) :
     Ast.identList? pps = none ∧ pps.isEmpty = false ∧ NoCounts pps ∧ ∀ t ∈ tys, baseTy t = true := by
   unfold lprotoParams at h
   split at h
@@ -304,7 +304,7 @@ of the fragment, in its scope (§6.2.1p4): the state after it is the one
 before, and the types are those of the parameters. -/
 theorem inScope_proto {st : String → Option (CompositeKind × String)} {pps : List Ast.Param}
     {tys : List CType} {n : Nat} {s s' : Elab.St}
-    {r : List (Option String × QType)} (hps : lprotoParams st pps = some tys) (ht : TagsOk st s)
+    {r : List (Option String × QType)} (hps : lprotoParams st (fun _ => none) pps = some tys) (ht : TagsOk st s)
     (h : inScope (elabParams n pps) s = .ok (r, s')) :
     s' = s ∧ ((r = [(none, { ty := .void })] ∧ tys = []) ∨
       r.map (·.2) = tys.map fun t => { ty := t }) := by
@@ -332,14 +332,14 @@ theorem inScope_proto {st : String → Option (CompositeKind × String)} {pps : 
 
 theorem lprotoDecl_some {st : String → Option (CompositeKind × String)} {specs : List Ast.Spec}
     {d : Ast.Declarator} {x : String} {ret : CType} {tys : List CType}
-    (h : lprotoDecl st specs d = some (x, ret, tys)) :
+    (h : lprotoDecl st (fun _ => none) specs d = some (x, ret, tys)) :
     ∃ ptrs pps t0, d = .mk ptrs (.func (.ident x) pps false) ∧ RetSpecs st specs t0 ptrs ∧
-      ptrs.all (·.isEmpty) = true ∧ lprotoParams st pps = some tys ∧
+      ptrs.all (·.isEmpty) = true ∧ lprotoParams st (fun _ => none) pps = some tys ∧
       ret = (ptrDecl (t0, false) ptrs).1 := by
   unfold lprotoDecl at h
   split at h
   · rename_i ptrs x' pps
-    rcases hb : lbaseP st specs ptrs with _ | ⟨t0, _ | _⟩ <;> rw [hb] at h <;> dsimp only at h
+    rcases hb : lbaseP st (fun _ => none) specs ptrs with _ | ⟨t0, _ | _⟩ <;> rw [hb] at h <;> dsimp only at h
     · split at h
       · rename_i hp
         simp only [Bool.and_eq_true, List.isEmpty_iff] at hp
@@ -367,7 +367,7 @@ theorem elabDeclarator_proto {st : String → Option (CompositeKind × String)}
     {specs : List Ast.Spec} {ptrs : List (List String)} {x : String} {pps : List Ast.Param}
     {t0 : CType} {tys : List CType} {n : Nat} {s s' : Elab.St} {di : DeclInfo}
     (hb : RetSpecs st specs t0 ptrs) (hpt : ptrs.all (·.isEmpty) = true)
-    (hps : lprotoParams st pps = some tys) (ht : TagsOk st s)
+    (hps : lprotoParams st (fun _ => none) pps = some tys) (ht : TagsOk st s)
     (h : elabDeclarator n { ty := t0, const := false } (.mk ptrs (.func (.ident x) pps false)) s =
       .ok (di, s')) :
     s' = s ∧ di.name = some x ∧
@@ -463,7 +463,7 @@ identifier to the function (§6.2.1p4). -/
 theorem elabDecl_proto {st : String → Option (CompositeKind × String)} {specs : List Ast.Spec}
     {d : Ast.Declarator} {x : String} {ret : CType} {tys : List CType} {s s' : Elab.St}
     {out : List Stmt} {lk : List (String × Ident × Bool)} {sigs : Array FunSig}
-    (hd : lprotoDecl st specs d = some (x, ret, tys)) (ht : TagsOk st s) (hone : s.ids.length ≤ 1)
+    (hd : lprotoDecl st (fun _ => none) specs d = some (x, ret, tys)) (ht : TagsOk st s) (hone : s.ids.length ≤ 1)
     (hln : ∀ c s2, linkName x none true s = .ok (c, s2) → c = x ∧ s2 = { s with links := lk })
     (hdf : ∀ T s3, declareFun x x (.function ret tys false) false none true false false []
       { s with links := lk } = .ok (T, s3) →

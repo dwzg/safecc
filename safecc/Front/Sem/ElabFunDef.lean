@@ -132,6 +132,13 @@ theorem lenumerators_call (cl : String → List SV → Mem → Except Err (Optio
       · rfl
     · rfl
 
+theorem ltdefDecl_call (cl : String → List SV → Mem → Except Err (Option SV × Mem)) (σ : PEnv)
+    (d : Ast.Decl) : ltdefDecl dm { σ with call := cl } d =
+      (ltdefDecl dm σ d).map fun r => { r with call := cl } := by
+  unfold ltdefDecl
+  rw [show ltdef dm { σ with call := cl } d = ltdef dm σ d by unfold ltdef; rfl]
+  rcases ltdef dm σ d with _ | ⟨x, t, c⟩ <;> rfl
+
 theorem lenumDecl_call (cl : String → List SV → Mem → Except Err (Option SV × Mem)) (σ : PEnv)
     (d : Ast.Decl) : lenumDecl dm { σ with call := cl } d =
       (lenumDecl dm σ d).map fun r => { r with call := cl } := by
@@ -169,7 +176,8 @@ theorem lstmtOk_call (cl : String → List SV → Mem → Except Err (Option SV 
   | σ, .switch c b => by simp [lstmtOk, swKind, qty_call, lstmtOk_call cl σ b]
   | σ, .forDecl d c st b => by
     simp only [lstmtOk]
-    rw [show ({ σ with call := cl } : PEnv).ecs = σ.ecs from rfl]
+    rw [show ({ σ with call := cl } : PEnv).ecs = σ.ecs from rfl,
+      show ({ σ with call := cl } : PEnv).tds = σ.tds from rfl]
     rw [show ({ σ with call := cl } : PEnv).enter = { σ.enter with call := cl } from rfl]
     split
     · rename_i x t k h
@@ -192,7 +200,8 @@ theorem litemsOk_call (cl : String → List SV → Mem → Except Err (Option SV
     rw [tagsS_withCall, lstmtOk_call cl σ s, litemsOk_call cl (tagsS dm σ s) rest]
   | σ, .decl _ d :: rest => by
     simp only [litemsOk]
-    rw [show ({ σ with call := cl } : PEnv).ecs = σ.ecs from rfl]
+    rw [show ({ σ with call := cl } : PEnv).ecs = σ.ecs from rfl,
+      show ({ σ with call := cl } : PEnv).tds = σ.tds from rfl]
     split
     · rename_i x t c h
       rw [bind_call, litemsOk_call cl _ rest]
@@ -207,7 +216,11 @@ theorem litemsOk_call (cl : String → List SV → Mem → Except Err (Option SV
       · simp only [Option.map_none]
         rw [lenumDecl_call]
         rcases lenumDecl dm σ d with _ | σ1
-        · rfl
+        · simp only [Option.map_none]
+          rw [ltdefDecl_call]
+          rcases ltdefDecl dm σ d with _ | σ2
+          · rfl
+          · exact litemsOk_call cl σ2 rest
         · exact litemsOk_call cl σ1 rest
       · exact litemsOk_call cl σ1 rest
       · simp only [Option.map_some]
@@ -223,11 +236,13 @@ end
 
 /-- The types `lbase` gives are integer and structure or union types. -/
 theorem lbase_ty {st : String → Option (CompositeKind × String)} {specs : List Ast.Spec}
-    {t0 : CType} {c0 : Bool} (hb : lbase st specs = some (t0, c0)) :
+    {t0 : CType} {c0 : Bool} (hb : lbase st (fun _ => none) specs = some (t0, c0)) :
     (∃ k, t0 = .int k) ∨ ∃ k tag, t0 = .composite k tag := by
-  rcases lbase_cases hb with ⟨ks, k, -, -, rfl⟩ | ⟨u, tag, k, core, -, -, -, rfl⟩
+  rcases lbase_cases hb with ⟨ks, k, -, -, rfl⟩ | ⟨u, tag, k, core, -, -, -, rfl⟩ |
+    ⟨y, c, c', -, -, -, h, -⟩
   · exact .inl ⟨k, rfl⟩
   · exact .inr ⟨k, core, rfl⟩
+  · cases h
 
 /-- The types the declarators of the fragment give: integer, structure,
 union and pointer types. -/
@@ -246,7 +261,7 @@ that name the type `t0` (`lbase`), or `void` without pointer declarators
 (§6.9.1p3). -/
 def RetSpecs (st : String → Option (CompositeKind × String)) (specs : List Ast.Spec) (t0 : CType)
     (ptrs : List (List String)) : Prop :=
-  lbaseP st specs ptrs = some (t0, false) ∨ voidSpecs specs = true ∧ t0 = .void ∧ ptrs = []
+  lbaseP st (fun _ => none) specs ptrs = some (t0, false) ∨ voidSpecs specs = true ∧ t0 = .void ∧ ptrs = []
 
 theorem voidSpecs_eq {specs : List Ast.Spec} (h : voidSpecs specs = true) :
     specs = [.prim "void"] := by
@@ -256,13 +271,13 @@ theorem voidSpecs_eq {specs : List Ast.Spec} (h : voidSpecs specs = true) :
   · cases h
 
 theorem lbase_baseTy {st : String → Option (CompositeKind × String)} {specs : List Ast.Spec}
-    {t0 : CType} {c0 : Bool} (hb : lbase st specs = some (t0, c0)) (ptrs : List (List String)) :
+    {t0 : CType} {c0 : Bool} (hb : lbase st (fun _ => none) specs = some (t0, c0)) (ptrs : List (List String)) :
     baseTy (ptrDecl (t0, c0) ptrs).1 = true := by
   apply baseTy_ptrDecl
   rcases lbase_ty hb with ⟨k, rfl⟩ | ⟨k, tag, rfl⟩ <;> rfl
 
 theorem lbaseP_baseTy {st : String → Option (CompositeKind × String)} {specs : List Ast.Spec}
-    {ptrs : List (List String)} {t0 : CType} {c0 : Bool} (hb : lbaseP st specs ptrs = some (t0, c0)) :
+    {ptrs : List (List String)} {t0 : CType} {c0 : Bool} (hb : lbaseP st (fun _ => none) specs ptrs = some (t0, c0)) :
     baseTy (ptrDecl (t0, c0) ptrs).1 = true := by
   rcases lbaseP_cases hb with hb | ⟨-, -, hp, rfl⟩
   · exact lbase_baseTy hb ptrs
@@ -271,7 +286,7 @@ theorem lbaseP_baseTy {st : String → Option (CompositeKind × String)} {specs 
     | cons _ qs => exact baseTy_ptrDecl qs _ _ rfl
 
 theorem lbaseP_ne_nil {st : String → Option (CompositeKind × String)} {ptrs : List (List String)}
-    {tc : CType × Bool} (hb : lbaseP st [] ptrs = some tc) : False := by
+    {tc : CType × Bool} (hb : lbaseP st (fun _ => none) [] ptrs = some tc) : False := by
   have hk : primKind [] = none := rfl
   simp [lbaseP, lbase, primSpecs, hk] at hb
 
@@ -296,8 +311,8 @@ theorem stripCount_const {ptrs : List (List String)} {x : String}
 with pointer declarators, or an array declarator of one, adjusted to a
 pointer (§6.7.6.3p7). -/
 theorem lparam_cases {st : String → Option (CompositeKind × String)} {p : Ast.Param}
-    {xt : String × CType} (h : lparam dm st p = some xt) :
-    ∃ specs ptrs t0 c0, lbaseP st specs ptrs = some (t0, c0) ∧ ptrs.all (·.all (· == "const")) = true ∧
+    {xt : String × CType} (h : lparam dm st (fun _ => none) p = some xt) :
+    ∃ specs ptrs t0 c0, lbaseP st (fun _ => none) specs ptrs = some (t0, c0) ∧ ptrs.all (·.all (· == "const")) = true ∧
       ((p = .mk specs (.mk ptrs (.ident xt.1)) ∧ (ptrDecl (t0, c0) ptrs).2 = false ∧
           xt.2 = (ptrDecl (t0, c0) ptrs).1) ∨
         ∃ sz, p = .mk specs (.mk ptrs (.array (.ident xt.1) [] sz)) ∧
@@ -307,7 +322,7 @@ theorem lparam_cases {st : String → Option (CompositeKind × String)} {p : Ast
   cases dd with
   | ident x =>
     simp only [lparam] at h
-    rcases hb : lbaseP st specs ptrs with _ | ⟨t0, c0⟩ <;> rw [hb] at h
+    rcases hb : lbaseP st (fun _ => none) specs ptrs with _ | ⟨t0, c0⟩ <;> rw [hb] at h
     · cases h
     · dsimp only at h
       split at h
@@ -322,7 +337,7 @@ theorem lparam_cases {st : String → Option (CompositeKind × String)} {p : Ast
       cases q with
       | nil =>
         simp only [lparam] at h
-        rcases hb : lbaseP st specs ptrs with _ | ⟨t0, c0⟩ <;> rw [hb] at h
+        rcases hb : lbaseP st (fun _ => none) specs ptrs with _ | ⟨t0, c0⟩ <;> rw [hb] at h
         · cases h
         · dsimp only at h
           split at h
@@ -406,7 +421,7 @@ definition of the fragment (§6.7.6.3p7): the identifier and its type. -/
 theorem elabParams_ok {st : String → Option (CompositeKind × String)} (hs : Sane dm) :
     ∀ (ps : List Ast.Param) (L : List (String × CType)) (n : Nat) (s s' : Elab.St)
       (r : List (Option String × QType)), s.dm = dm →
-    ps.mapM (lparam dm st) = some L → TagsOk st s → elabParams n ps s = .ok (r, s') →
+    ps.mapM (lparam dm st (fun _ => none)) = some L → TagsOk st s → elabParams n ps s = .ok (r, s') →
     s' = s ∧ r = L.map fun xt => (some xt.1, { ty := xt.2 })
   | [], L, n, s, s', r, _, hm, _, h => by
     simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at hm
@@ -429,7 +444,7 @@ theorem elabParams_ok {st : String → Option (CompositeKind × String)} (hs : S
     · rw [elabParams] at h
       simp only [bind, StateT.bind, Except.bind] at h
       obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
-      obtain ⟨rfl, rfl⟩ := elabSpecs_lbaseP hb ht h1
+      obtain ⟨rfl, rfl⟩ := elabSpecs_lbaseP hb ht (TdOk.none _) h1
       simp only [Bool.false_eq_true, ↓reduceIte, bne_self_eq_false, Bool.or_self] at h
       have hsq : stripArrayQuals (.mk ptrs (.ident x)) = (.mk ptrs (.ident x), []) := by
         simp [stripArrayQuals, stripDirectQuals]
@@ -449,7 +464,7 @@ theorem elabParams_ok {st : String → Option (CompositeKind × String)} (hs : S
     · rw [elabParams] at h
       simp only [bind, StateT.bind, Except.bind] at h
       obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
-      obtain ⟨rfl, rfl⟩ := elabSpecs_lbaseP hb ht h1
+      obtain ⟨rfl, rfl⟩ := elabSpecs_lbaseP hb ht (TdOk.none _) h1
       simp only [Bool.false_eq_true, ↓reduceIte, bne_self_eq_false, Bool.or_self] at h
       have hsq : stripArrayQuals (.mk ptrs (.array (.ident x) [] sz)) =
           (.mk ptrs (.array (.ident x) [] sz), []) := by
@@ -555,20 +570,20 @@ theorem elabSpecs_ret {st : String → Option (CompositeKind × String)} {specs 
     (h : elabSpecs n specs s = .ok (info, s')) :
     s' = s ∧ info = { ty := { ty := t0, const := false } } := by
   rcases hb with hb | ⟨hv, rfl, -⟩
-  · exact elabSpecs_lbaseP hb ht h
+  · exact elabSpecs_lbaseP hb ht (TdOk.none _) h
   · rw [voidSpecs_eq hv] at h
     exact elabSpecs_void h
 
 theorem lfunDecl_some {st : String → Option (CompositeKind × String)} {specs : List Ast.Spec}
     {d : Ast.Declarator} {x : String} {ret : CType} {params : List (String × CType)}
-    (h : lfunDecl dm st specs d = some (x, ret, params)) :
+    (h : lfunDecl dm st (fun _ => none) specs d = some (x, ret, params)) :
     ∃ ptrs pps t0, d = .mk ptrs (.func (.ident x) pps false) ∧ RetSpecs st specs t0 ptrs ∧
-      ptrs.all (·.isEmpty) = true ∧ lparams dm st pps = some params ∧
+      ptrs.all (·.isEmpty) = true ∧ lparams dm st (fun _ => none) pps = some params ∧
       ret = (ptrDecl (t0, false) ptrs).1 := by
   unfold lfunDecl at h
   split at h
   · rename_i ptrs x' pps
-    rcases hb : lbaseP st specs ptrs with _ | ⟨t0, _ | _⟩ <;> rw [hb] at h <;> dsimp only at h
+    rcases hb : lbaseP st (fun _ => none) specs ptrs with _ | ⟨t0, _ | _⟩ <;> rw [hb] at h <;> dsimp only at h
     · split at h
       · rename_i hp
         simp only [Bool.and_eq_true, List.isEmpty_iff] at hp
@@ -609,7 +624,7 @@ theorem allEmpty_const {ptrs : List (List String)} (h : ptrs.all (·.isEmpty) = 
 
 /-- The parameters of the fragment have no `__counted_by`. -/
 theorem lparams_noCounts {st : String → Option (CompositeKind × String)} {pps : List Ast.Param}
-    {params : List (String × CType)} (h : lparams dm st pps = some params) : NoCounts pps := by
+    {params : List (String × CType)} (h : lparams dm st (fun _ => none) pps = some params) : NoCounts pps := by
   unfold lparams at h
   split at h
   · cases h
@@ -625,7 +640,7 @@ theorem lparams_noCounts {st : String → Option (CompositeKind × String)} {pps
     · exact ⟨_, _, _, rfl, hq⟩
 
 theorem lparam_some {st : String → Option (CompositeKind × String)} {p : Ast.Param}
-    {xt : String × CType} (h : lparam dm st p = some xt) :
+    {xt : String × CType} (h : lparam dm st (fun _ => none) p = some xt) :
     ∃ specs d, p = .mk specs d ∧ specs ≠ [] ∧ baseTy xt.2 = true := by
   obtain ⟨specs, ptrs, t0, c0, hb, -, hcase⟩ := lparam_cases h
   have hne : specs ≠ [] := by
@@ -637,7 +652,7 @@ theorem lparam_some {st : String → Option (CompositeKind × String)} {p : Ast.
 
 theorem mapM_lparam {st : String → Option (CompositeKind × String)} :
     ∀ {pps : List Ast.Param} {params : List (String × CType)},
-    pps.mapM (lparam dm st) = some params → pps.length = params.length ∧
+    pps.mapM (lparam dm st (fun _ => none)) = some params → pps.length = params.length ∧
       (∀ xt ∈ params, baseTy xt.2 = true) ∧ ∀ p ∈ pps, ∃ specs d, p = .mk specs d ∧ specs ≠ []
   | [], params, h => by
     simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at h
@@ -660,7 +675,7 @@ theorem mapM_lparam {st : String → Option (CompositeKind × String)} :
 
 /-- A parameter type list of the fragment is not an identifier list. -/
 theorem lparams_identList {st : String → Option (CompositeKind × String)} {pps : List Ast.Param}
-    {params : List (String × CType)} (h : lparams dm st pps = some params) :
+    {params : List (String × CType)} (h : lparams dm st (fun _ => none) pps = some params) :
     Ast.identList? pps = none ∧ pps.isEmpty = false := by
   unfold lparams at h
   split at h
@@ -685,7 +700,7 @@ before. -/
 theorem inScope_params {st : String → Option (CompositeKind × String)} {pps : List Ast.Param}
     {params : List (String × CType)} {n : Nat} {s s' : Elab.St}
     {r : List (Option String × QType)} (hs : Sane dm) (hdm : s.dm = dm)
-    (hps : lparams dm st pps = some params) (ht : TagsOk st s)
+    (hps : lparams dm st (fun _ => none) pps = some params) (ht : TagsOk st s)
     (h : inScope (elabParams n pps) s = .ok (r, s')) :
     s' = s ∧ ((r = [(none, { ty := .void })] ∧ params = []) ∨
       r = params.map fun xt => (some xt.1, { ty := xt.2 })) := by
@@ -719,7 +734,7 @@ theorem elabDeclarator_fun {st : String → Option (CompositeKind × String)} {s
     {ptrs : List (List String)} {x : String} {pps : List Ast.Param} {t0 : CType}
     {params : List (String × CType)} {n : Nat} {s s' : Elab.St} {di : DeclInfo}
     (hb : RetSpecs st specs t0 ptrs) (hpt : ptrs.all (·.isEmpty) = true)
-    (hs : Sane dm) (hdm : s.dm = dm) (hps : lparams dm st pps = some params) (ht : TagsOk st s)
+    (hs : Sane dm) (hdm : s.dm = dm) (hps : lparams dm st (fun _ => none) pps = some params) (ht : TagsOk st s)
     (h : elabDeclarator n { ty := t0, const := false } (.mk ptrs (.func (.ident x) pps false)) s =
       .ok (di, s')) :
     s' = s ∧ di = {
@@ -1167,7 +1182,15 @@ theorem funSt_pagrees {ctx : Ctx Stmt} {σ0 : PEnv} {s0 : Elab.St} {x g : String
   refine ⟨ha.dm, ha.guard, fun y t c' p' hy => ?_, fun y v hy => ?_, ha.tenv, ha.ctenv, ha.pos,
     ha.noAnon, ha.bits, ha.bitsOk, ha.bitsIn, ha.noFlex, ha.quals, rfl, fun y t c' p' hy => ?_, List.cons_ne_nil _ _,
     fun tg k c' h' => ha.stag tg k c' h', ha.lay, fun y g' r ps hy => ?_, fun y g' r ps hy => ?_,
-    ha.cnt, ha.comps, ha.impl, ha.complete, ha.qdef⟩
+    ha.cnt, ha.comps, ha.impl, ha.complete, ha.qdef, fun y t c' hy => ?_⟩
+  rotate_right
+  · by_cases hyx : y = x
+    · subst hyx; simp [PEnv.tds, PEnv.bind] at hy
+    · have e : ({ σ0.bind x (.fn g ret tys) with ret := ret, call := call' } : PEnv).tds y =
+          σ0.tds y := by simp [PEnv.tds, PEnv.bind, hyx]
+      rw [e] at hy
+      rw [hid]; simp only [hyx, ↓reduceIte]
+      exact ha.tdef y t c' hy
   · rw [hb] at hy
     split at hy
     · cases hy
@@ -1218,7 +1241,7 @@ the calls in it meaning `call'`. -/
 theorem elabFun_ok (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarator}
     {body : List Ast.BlockItem} {s0 s1 : Elab.St} {σ0 : PEnv} {x : String} {ret : CType}
     {params : List (String × CType)} (g : String) (frame : Nat)
-    (hd : lfunDecl dm σ0.stags specs d = some (x, ret, params))
+    (hd : lfunDecl dm σ0.stags (fun _ => none) specs d = some (x, ret, params))
     (hok : lfunOk dm (σ0.bind x (.fn g ret (params.map (·.2)))) ret params body = true)
     (ht : TagsOk σ0.stags s0) (hdm : s0.dm = dm)
     (he : elabFun specs d [] body s0 = .ok ((), s1)) :

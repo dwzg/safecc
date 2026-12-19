@@ -304,7 +304,7 @@ theorem elab_ice (hs : Sane dm) :
       rw [elabExpr] at he
       el_simp at he
       rcases h0 : elabTypeName n tn s with _ | ⟨qt, s0⟩ <;> simp only [h0, reduceCtorEq] at he
-      obtain ⟨hs0, hqt⟩ := elabTypeName_ltyName ha.stag hlt h0
+      obtain ⟨hs0, hqt⟩ := elabTypeName_ltyName ha.stag (TdOk.none _) hlt h0
       rw [hs0] at he
       rcases h1 : elabExpr n e s with _ | ⟨a0, sa0⟩ <;> simp only [h1, reduceCtorEq] at he
       obtain ⟨rfl, ta, la, fa, ca, -, ia⟩ := elab_ice hs e n ha hie h1
@@ -614,10 +614,10 @@ theorem elab_voidNull (hs : Sane dm) :
     simp only [voidNull] at hb
     rw [elabExpr] at he
     el_simp at he
-    rcases hl : ltyName σ.stags tn with _ | t
+    rcases hl : ltyName σ.stags (fun _ => none) tn with _ | t
     · simp [hl] at hb
     rcases h0 : elabTypeName n tn s with _ | ⟨qt, s0⟩ <;> simp only [h0, reduceCtorEq] at he
-    obtain ⟨hs0, hqt⟩ := elabTypeName_ltyName ha.stag hl h0
+    obtain ⟨hs0, hqt⟩ := elabTypeName_ltyName ha.stag (TdOk.none _) hl h0
     rw [hs0] at he
     rcases h1 : elabExpr n e s with _ | ⟨a0, sa0⟩ <;> simp only [h1, reduceCtorEq] at he
     rcases h2 : rval a0 sa0 with _ | ⟨a1, sa1⟩ <;> simp only [h2, reduceCtorEq] at he
