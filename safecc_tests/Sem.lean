@@ -2729,10 +2729,25 @@ def ltysOf (src : String) : Option (List CType) :=
 -- before the end of the unit its type is incomplete (§6.2.5p22), which
 -- expressions of the fragment do not use
 #guard ltysOf "int a[]; int main(void) { return a[0]; }" == none
--- an object declared with `extern` only is not defined by the unit: outside it
-#guard lobjsOf "extern int z; int main(void) { return 0; }" == none
+-- an object declared with `extern` only is not defined by the unit (§6.9p5): the
+-- semantics leaves it out, and the unit may not use it
+#guard lobjsOf "extern int z; int main(void) { return 0; }" == some []
+#guard coreRun "extern int z; int main(void) { return 0; }" == some 0
+#guard lobjsOf "extern int z; int x = 1; extern const long w[]; int main(void) { return x - 1; }"
+  == some [("x", true)]
+#guard coreRun "extern int z; int x = 1; extern const long w[]; int main(void) { return x - 1; }"
+  == some 0
+#guard coreRun "int f(void) { return 2; } extern int z; int main(void) { return f() - 2; }"
+  == some 0
 #guard lobjsOf "extern int z; int main(void) { return z; }" == none
 #guard coreRun "extern int z; int main(void) { return z; }" == none
+#guard lobjsOf "extern int z; int f(void) { return z; } int main(void) { return 0; }" == none
+-- the identifier is not declared again as something else (§6.7p3, §6.2.2p7)
+#guard lobjsOf "extern int z; int z(void); int main(void) { return 0; }" == none
+#guard lobjsOf "extern int z; typedef int z; int main(void) { return 0; }" == none
+#guard lobjsOf "extern int z; enum { z }; int main(void) { return 0; }" == none
+#guard lobjsOf "extern int z; int z(void) { return 0; } int main(void) { return 0; }" == none
+#guard lobjsOf "extern int z; int main(void) { int z = 0; return z; }" == some []
 -- incompatible types (§6.7p4, §6.2.7p1), qualifications (§6.7.3p10), two
 -- definitions (§6.9p5), an object and a function (§6.7p3)
 #guard lobjsOf "int x; long x; int main(void) { return 0; }" == none
