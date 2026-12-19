@@ -941,7 +941,11 @@ def qty : Ast.Expr → Option Cl
     match qty l with
     | some (.lv (.int k) false) => some (.rv (.int k))
     | some (.lv (.pointer q t) false) => if objTy σ.tags t then some (.rv (.pointer q t)) else none
-    | _ => none
+    | _ =>
+      -- `E++` and `E--` on a bit-field that is not `const` (§6.5.2.4p1)
+      match qbfAsg dm σ l (some (.rv (.int .int))) with
+      | some k => some (.rv (.int k))
+      | none => none
   | .call (.ident f) args => callCl σ f fun ps => qtyArgs args ps
   | _ => none
 
@@ -1248,6 +1252,38 @@ def qbfStore (b : BitF) (ps : Pointer) (r1 r2 : Mem → Except Err (SV × Mem ×
   pure (.int (bfValue dm b.kind b.width (bfBits b.width x)), m4,
     ⟨fl.rd ++ fr.rd, sp :: (fl.wr ++ fr.wr), sp :: (fl.pend ++ fr.pend)⟩)
 
+/-- `E++` (`aop` the addition) or `E--` (the subtraction) on the
+bit-field `b` of the structure that `r1` gives, whose value `R` reads
+(§6.5.2.4p2): the value of the expression is the value of the bit-field,
+promoted (§6.3.1.1p2); 1 is added to it or subtracted from it after the
+usual arithmetic conversions (§6.3.1.8, §6.5.6p4; undefined where it
+overflows, §6.5p5), and the result is converted to the declared type
+and stored as by simple assignment (§6.3.1.3, §6.5.16.1p2, `qbfStore`),
+a side effect of the expression. The implementation keeps the value read
+in its own object at `ps`, an `unsigned long long`, computes the new
+value from it for each byte it stores, and reads the value of the
+expression from it (`Elab.bitAssign`): an access to that object through
+the lvalue, or to it or the bit-field by `r1`, is undefined, as for
+`qbfStore`. -/
+def qbfPost (b : BitF) (ps : Pointer) (aop : DataModel.ArithOp)
+    (r1 R : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) :=
+  fun m => do
+  let (p, m1, fl) ← r1 m
+  let (x, m2, fx) ← R m1
+  let q : Pointer := { p.toPtr with addr := (p.toPtr.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) }
+  let sp : Span := (⟨q.prov, q.addr + b.bit / 8⟩, bfCount b.bit b.width)
+  if q.prov = ps.prov || hits [sp] fl.rd || fl.rd.any (fun s => s.1.prov == ps.prov) then
+    throw (.ub .invalidDeref)
+  let rk := bfKind dm b.kind b.width
+  let ck := dm.commonKind rk .int
+  let m3 ← lift (writeInt dm m2 .ullong ps (dm.convert .ullong x.toInt))
+  let y ← lift (readInt dm m3 .ullong ps)
+  let nv ← lift (dm.arith aop ck (dm.convert ck (dm.convert rk y)) (dm.convert ck 1))
+  let U := bfBits b.width (dm.convert b.kind nv) * 2 ^ (b.bit % 8)
+  let m4 ← lift (bfStoreBytes dm q b.bit b.width U.toNat m3 (bfCount b.bit b.width))
+  pure (.int (dm.convert rk y), m4,
+    ⟨fl.rd ++ fx.rd, sp :: (fl.wr ++ fx.wr), sp :: (fl.pend ++ fx.pend)⟩)
+
 /-- The bytes a read of the bit-field `b` of the structure at `p` touches:
 those that hold it (§3.14). -/
 def bfSpan (b : BitF) (p : Pointer) : Span :=
@@ -1463,7 +1499,13 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
     | some (.lv t _) =>
       qstore dm σ t true (fun m => qrun m l) (fun m => pure (.int 1, m, {}))
         (fun m1 m2 p y => qupd dm σ t (if dec then .sub else .add) .int true m1 m2 p y) m
-    | _ => pure (.int 0, m, {})
+    | _ =>
+      -- `E++` or `E--` on a bit-field (§6.5.2.4p2)
+      match qbfE dm σ l, scratchPtr σ with
+      | some (e, b), some ps =>
+        qbfPost dm b ps (if dec then .sub else .add) (fun m => pure (bfAddr dm σ e, m, {}))
+          (fun m => qrun m l) m
+      | _, _ => pure (.int 0, m, {})
   | .call (.ident f) args => callRun σ f (fun ps m => qrunArgs m args ps) false m
   | _ => pure (.int 0, m, {})
 

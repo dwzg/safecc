@@ -2465,10 +2465,16 @@ def surfLayout (ms : List LMem) :
 #guard coreRun "struct S { unsigned a : 4; int c; } g;
   int f(int v) { g.c = v; g.a *= v + 1; int x = (g.a |= 1); return x + (g.a ^= 3); }
   int main(void) { g.a = 3; return f(2) * 10 + g.a; }" == some 200
--- not yet: postfix `++`/`--` on a bit-field (the elaborator keeps the old
--- value in a temporary of the block)
-#guard lunitOf "struct S { int a : 3; } g; int main(void) { g.a++; return g.a; }" == none
-#guard lunitOf "struct S { int a : 3; } g; int main(void) { return g.a--; }" == none
+-- postfix `++`/`--` on a bit-field (§6.5.2.4p2): the value before, which
+-- the elaborator keeps in its own object
+#guard lunitOf "struct S { int a : 3; } g; int main(void) { g.a++; return g.a; }" == some ["main"]
+#guard lunitOf "struct S { int a : 3; } g; int main(void) { return g.a--; }" == some ["main"]
+#guard lunitOf "struct S { unsigned a : 3; int b : 5; _Bool c : 1; } g;
+  int main(void) { g.a = 7; int x = g.a++; int y = g.b--; g.c++; int z = g.c++;
+    return x * 100 + y * 10 + g.a + g.b + z + g.c; }" == some ["main"]
+#guard coreRun "struct S { unsigned a : 3; int b : 5; _Bool c : 1; } g;
+  int main(void) { g.a = 7; int x = g.a++; int y = g.b--; g.c++; int z = g.c++;
+    return x * 100 + y * 10 + g.a + g.b + z + g.c; }" == some 701
 -- not yet of the fragment: an automatic object without an initializer
 -- (the elaborator zeroes its bit-fields), initializer lists
 #guard lunitOf "struct S { unsigned a : 3; }; int main(void) { struct S s; return 0; }" == none
@@ -2643,13 +2649,21 @@ def bunseq (e : Ast.Expr) : Bool :=
 #guard bunseq (bin .add (.assign "+=" (mem g' "a") (c 1)) (mem g' "b"))
 #guard bunseq (bin .add (.prefix false (mem g' "a")) (setB (mem g' "b") (c 2)))
 #guard !bunseq (bin .add (.assign "+=" (mem g' "a") (c 1)) (mem g' "c"))
+-- postfix `++`/`--` (§6.5.2.4p2): the value before, promoted; the
+-- bit-field after it holds the value plus or minus 1, converted
+#guard qty dm (σB) (.postfix false (mem g' "a")) matches some (.rv (.int .int))
+#guard bval (.postfix false (mem g' "a")) (mem g' "a") == some ((5, 6))
+#guard bval (.postfix true (mem g' "b")) (mem g' "b") == some ((-3, -4))
+#guard bval (.postfix true (mem g' "b")) (mem g' "a") == some ((-3, 5))
+#guard bunseq (bin .add (.postfix false (mem g' "a")) (mem g' "b"))
+#guard !bunseq (bin .add (.postfix false (mem g' "a")) (mem g' "c"))
 -- not yet of the fragment: a store where the elaborator's object is not
--- in scope, a store through `->`, postfix `++`/`--`
+-- in scope, a store through `->`
 #guard (qty dm (σB false) (setB (mem g' "a") (c 1))).isNone
 #guard (qty dm (σB false) (.assign "+=" (mem g' "a") (c 1))).isNone
+#guard (qty dm (σB false) (.postfix false (mem g' "a"))).isNone
 #guard (qty dm (σB) (setB (arw pg' "a") (c 1))).isNone
 #guard (qty dm (σB) (.assign "+=" (arw pg' "a") (c 1))).isNone
-#guard (qty dm (σB) (.postfix false (mem g' "a"))).isNone
 /-! ## Objects declared more than once at file scope (§6.2.2p2, §6.9.2) -/
 
 /-- The types of the objects `lunit` reads from a source text. -/
