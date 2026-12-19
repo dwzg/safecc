@@ -47,7 +47,7 @@ theorem initList_unknown (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {e : CT
     {n M N : Nat} {items : List Ast.InitItem} {s s' : Elab.St}
     {q : List Leaf × List Ast.InitItem × Nat} {sls : List LLeaf} (ha : PAgrees dm σ s ctx env)
     (hag : laggOk dm σ.tags (M + 1) (.array e N) = true)
-    (hsl : llist dm σ.tags (lok dm σ) (n + 1) (.array e N) 0 [] items true true = some (sls, []))
+    (hsl : llist dm σ.ecs σ.tags (lok dm σ) (n + 1) (.array e N) 0 [] items true true = some (sls, []))
     (hN : lspan 0 sls = N)
     (h : initList (n + 1) (.array e 0) 0 lv0 items true true s = .ok (q, s')) :
     q.2.1 = [] ∧ Leaves dm σ ctx env lv0 s q.1 sls s' ∧ q.2.2 = N := by
@@ -71,7 +71,7 @@ theorem initObject_unknown (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {e : 
     {n M N : Nat} {items : List Ast.InitItem} {b : Bool} {s s' : Elab.St} {r : List Leaf × Nat}
     {sls : List LLeaf} (ha : PAgrees dm σ s ctx env)
     (hag : laggOk dm σ.tags (M + 1) (.array e N) = true)
-    (hsl : lobj dm σ.tags (lok dm σ) (n + 1) (.array e N) 0 [] (.list items b) = some sls)
+    (hsl : lobj dm σ.ecs σ.tags (lok dm σ) (n + 1) (.array e N) 0 [] (.list items b) = some sls)
     (hN : lspan 0 sls = N)
     (hstr : ∀ k len x k' vs, lstrOf (.array e N) (.list items b) = some (k, len, x, k', vs) →
       vs.length < N)
@@ -212,14 +212,14 @@ the declared type `t`, which the initializer completes to the type `T`
 theorem initObject_ldim (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {t T : CType}
     {items : List Ast.InitItem} {b : Bool} {i0 : Ast.Init} {s s' : Elab.St}
     {r : List Leaf × Nat} {sls : List LLeaf} (ha : PAgrees dm σ s ctx env)
-    (hT : ldim dm σ.tags t (some (.list items b)) = T)
+    (hT : ldim dm σ.ecs σ.tags t (some (.list items b)) = T)
     (hag : laggOk dm σ.tags lfuel T = true)
     (hagg : (∃ e len, T = .array e len) ∨ (∃ k tag, T = .composite k tag))
-    (hsl : lobj dm σ.tags (lok dm σ) lfuel T 0 [] (.list items b) = some sls)
+    (hsl : lobj dm σ.ecs σ.tags (lok dm σ) lfuel T 0 [] (.list items b) = some sls)
     (hi : unbraceAt t i0 = .list items b)
     (h : initObject fuel t 0 lv0 i0 s = .ok (r, s')) :
     Leaves dm σ ctx env lv0 s r.1 sls s' ∧ completeArray t r.2 = T := by
-  have hTt := ldim_ne (dm := dm) (E := σ.tags) (some (.list items b)) (t := t)
+  have hTt := ldim_ne (dm := dm) (ec := σ.ecs) (E := σ.tags) (some (.list items b)) (t := t)
   -- the declared type: as `T`, or an array of unknown size (§6.7.6.2p4)
   have hcase : (t = T ∧ ∀ e, t ≠ .array e 0) ∨ ∃ e N, t = .array e 0 ∧ T = .array e N := by
     by_cases ht : ∀ e, t ≠ .array e 0

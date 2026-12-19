@@ -485,15 +485,15 @@ theorem mem_lmark {t : CType} {off j : Nat} {path : List LStep} {l : LLeaf}
   · simp only [List.mem_singleton] at h; subst h; exact ⟨rfl, rfl⟩
   · cases h
 
-theorem lobj_inv {E : TypeEnv} {ok : CType → Ast.Expr → Bool} (I : Nat → List LStep → Prop)
+theorem lobj_inv {ec : String → Option Int} {E : TypeEnv} {ok : CType → Ast.Expr → Bool} (I : Nat → List LStep → Prop)
     (hI : ∀ t off path i r, lsub dm E t off path i = some r → I off path → I r.1 r.2.2) :
     ∀ n : Nat,
-    (∀ t off path i ls, I off path → lobj dm E ok n t off path i = some ls →
+    (∀ t off path i ls, I off path → lobj dm ec E ok n t off path i = some ls →
       ∀ l ∈ ls, I l.off l.path) ∧
-    (∀ t off path items b f r, I off path → llist dm E ok n t off path items b f = some r →
+    (∀ t off path items b f r, I off path → llist dm ec E ok n t off path items b f = some r →
       ∀ l ∈ r.1, I l.off l.path) ∧
     (∀ t off path items b f idx count r, I off path →
-      litems dm E ok n t off path items b f idx count = some r → ∀ l ∈ r.1, I l.off l.path)
+      litems dm ec E ok n t off path items b f idx count = some r → ∀ l ∈ r.1, I l.off l.path)
   | 0 => ⟨fun _ _ _ _ _ _ h => by simp [lobj] at h, fun _ _ _ _ _ _ _ _ h => by simp [llist] at h,
       fun _ _ _ _ _ _ _ _ _ _ h => by simp [litems] at h⟩
   | n + 1 => by
@@ -520,7 +520,7 @@ theorem lobj_inv {E : TypeEnv} {ok : CType → Ast.Expr → Bool} (I : Nat → L
         obtain ⟨rfl, -, -⟩ := lobj_expr hso h
         intro l hl; simp only [List.mem_singleton] at hl; subst hl; exact hi
       | list items b2 =>
-        have hA : ∀ (hl : llist dm E ok n t off path items true true = some (ls, [])), ∀ l ∈ ls,
+        have hA : ∀ (hl : llist dm ec E ok n t off path items true true = some (ls, [])), ∀ l ∈ ls,
             I l.off l.path := fun hl => ihL _ _ _ _ _ _ _ hi hl
         cases t
         case array | composite =>
@@ -621,8 +621,8 @@ theorem lsub_poff {E : TypeEnv} {t : CType} {off : Nat} {path : List LStep} {i :
   · cases h
 
 /-- Each leaf of a list is at the offset its steps lead to. -/
-theorem lobj_poff {E : TypeEnv} {ok : CType → Ast.Expr → Bool} {n : Nat} {t : CType}
-    {i : Ast.Init} {ls : List LLeaf} (h : lobj dm E ok n t 0 [] i = some ls) :
+theorem lobj_poff {ec : String → Option Int} {E : TypeEnv} {ok : CType → Ast.Expr → Bool} {n : Nat} {t : CType}
+    {i : Ast.Init} {ls : List LLeaf} (h : lobj dm ec E ok n t 0 [] i = some ls) :
     ∀ l ∈ ls, l.off = poff (dm := dm) E l.path :=
   (lobj_inv (fun o p => o = poff (dm := dm) E p) (fun _ _ _ _ _ h hp => lsub_poff h hp) n).1
     t 0 [] i ls rfl h
@@ -949,11 +949,11 @@ theorem linitIOk_list {t : CType} {items : List Ast.InitItem} {b : Bool}
     (h : linitIOk dm σ t (.list items b) = true) : ∃ sls,
     laggOk dm σ.tags lfuel t = true ∧
     ((∃ e len, t = .array e len) ∨ (∃ k tag, t = .composite k tag)) ∧
-    lobj dm σ.tags (lok dm σ) lfuel t 0 [] (.list items b) = some sls ∧ lpkOk sls = true ∧
+    lobj dm σ.ecs σ.tags (lok dm σ) lfuel t 0 [] (.list items b) = some sls ∧ lpkOk sls = true ∧
     ∀ l ∈ sls, l.off + szOf dm σ.tags l.ty ≤ szOf dm σ.tags t := by
   simp only [linitIOk, Bool.and_eq_true] at h
   obtain ⟨⟨hag, hagg⟩, hls⟩ := h
-  rcases hsl : lobj dm σ.tags (lok dm σ) lfuel t 0 [] (.list items b) with _ | sls <;>
+  rcases hsl : lobj dm σ.ecs σ.tags (lok dm σ) lfuel t 0 [] (.list items b) with _ | sls <;>
     rw [hsl] at hls
   · cases hls
   simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at hls
@@ -1030,7 +1030,7 @@ theorem staticInit_stores (hs : PSane dm) (hc : ctx.dm = dm)
     {s s' : Elab.St} {x : String} {qt : QType} {t T : CType} {i0 i : Ast.Init}
     {items : List InitItem} {ty : CType}
     (ha : PAgrees dm σ s ctx []) (hqt : qt.ty = t) (hi : unbraceAt t i0 = i)
-    (hT : ldim dm σ.tags t (some i) = T)
+    (hT : ldim dm σ.ecs σ.tags t (some i) = T)
     (hok : ldeclOk dm σ x T = true) (hio : linitIOk dm σ T i = true)
     {p : Pointer} {id : AllocId} {a : Allocation} {m m1 : Mem}
     (hm : Small dm ctx m) (hx : NoExposed m)
@@ -1141,7 +1141,7 @@ theorem staticInit_keeps {env : C.Env} (hs : PSane dm) (hc : ctx.dm = dm)
     {s s' : Elab.St} {x : String} {qt : QType} {t T : CType} {i0 i : Ast.Init}
     {items : List InitItem} {ty : CType}
     (ha : PAgrees dm σ s ctx env) (hqt : qt.ty = t) (hi : unbraceAt t i0 = i)
-    (hT : ldim dm σ.tags t (some i) = T)
+    (hT : ldim dm σ.ecs σ.tags t (some i) = T)
     (hok : ldeclOk dm σ x T = true) (hio : linitIOk dm σ T i = true)
     (he : staticInit qt i0 s = .ok ((items, ty), s')) :
     ty = T ∧ ∃ s0 rs, PKeeps s s0 ∧ s' = { s0 with refs := rs ++ s0.refs } := by

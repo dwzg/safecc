@@ -338,22 +338,22 @@ theorem lobjDecl_some {σ σ1 : PEnv} {os os1 : List (LObj × Bool)} {x : String
     {c : Bool} {init : Option Ast.Init} {ext : Bool}
     (h : lobjDecl dm ptrs σ os x t c init ext = some (σ1, os1)) :
     (σ.ids x = none ∧
-      ldeclOk dm σ x (if init.isSome then ldim dm σ.tags t init else lfill (ldim dm σ.tags t init))
+      ldeclOk dm σ x (if init.isSome then ldim dm (σ.ecsIn x) σ.tags t init else lfill (ldim dm (σ.ecsIn x) σ.tags t init))
         = true ∧
-      init.all (linitIOk dm (σ.bind x (.obj t c (ptrs x))) (ldim dm σ.tags t init)) = true ∧
-      init.all (lstaticOk (ldim dm σ.tags t init)) = true ∧ implName x = false ∧
-      σ1 = σ.bind x (.obj (ldim dm σ.tags t init) c (ptrs x)) ∧
-      os1 = os ++ [({ name := x, ty := ldim dm σ.tags t init, init := init,
+      init.all (linitIOk dm (σ.bind x (.obj t c (ptrs x))) (ldim dm (σ.ecsIn x) σ.tags t init)) = true ∧
+      init.all (lstaticOk (ldim dm (σ.ecsIn x) σ.tags t init)) = true ∧ implName x = false ∧
+      σ1 = σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags t init) c (ptrs x)) ∧
+      os1 = os ++ [({ name := x, ty := ldim dm (σ.ecsIn x) σ.tags t init, init := init,
                       σ := σ.bind x (.obj t c (ptrs x)), const := c }, !ext)]) ∨
-    (∃ T0 p0, σ.ids x = some (.obj T0 c p0) ∧ lcompat T0 (ldim dm σ.tags t init) = true ∧
-      ldeclOk dm σ x (if init.isSome then ldim dm σ.tags t init
-        else lfill (lcomposite T0 (ldim dm σ.tags t init))) = true ∧
+    (∃ T0 p0, σ.ids x = some (.obj T0 c p0) ∧ lcompat T0 (ldim dm (σ.ecsIn x) σ.tags t init) = true ∧
+      ldeclOk dm σ x (if init.isSome then ldim dm (σ.ecsIn x) σ.tags t init
+        else lfill (lcomposite T0 (ldim dm (σ.ecsIn x) σ.tags t init))) = true ∧
       init.all (linitIOk dm (σ.bind x (.obj (lcomposite T0 t) c (ptrs x)))
-        (ldim dm σ.tags t init)) = true ∧
-      init.all (lstaticOk (ldim dm σ.tags t init)) = true ∧
+        (ldim dm (σ.ecsIn x) σ.tags t init)) = true ∧
+      init.all (lstaticOk (ldim dm (σ.ecsIn x) σ.tags t init)) = true ∧
       (init.isSome = true → ∀ p ∈ os, p.1.name = x → p.1.init = none) ∧
-      σ1 = σ.bind x (.obj (lcomposite T0 (ldim dm σ.tags t init)) c (ptrs x)) ∧
-      os1 = os.map (lupd x (lcomposite T0 (ldim dm σ.tags t init)) init
+      σ1 = σ.bind x (.obj (lcomposite T0 (ldim dm (σ.ecsIn x) σ.tags t init)) c (ptrs x)) ∧
+      os1 = os.map (lupd x (lcomposite T0 (ldim dm (σ.ecsIn x) σ.tags t init)) init
         (σ.bind x (.obj (lcomposite T0 t) c (ptrs x))) ext)) := by
   unfold lobjDecl at h
   split at h
@@ -468,7 +468,7 @@ theorem lunitA_fn {σ : PEnv} {os : List (LObj × Bool)} {l : Nat} {specs : List
     {d : Ast.Declarator} {kr : List Ast.Decl} {body : List Ast.BlockItem} {rest : Ast.TransUnit}
     {fs : List (String × LFun)} {os' : List LObj}
     (h : lunitA dm frame ptrs σ os (.fn l specs d kr body :: rest) = some (fs, os')) :
-    kr = [] ∧ ∃ x ret params fs', lfunDecl dm σ.stags (fun _ => none) specs d = some (x, ret, params) ∧
+    kr = [] ∧ ∃ x ret params fs', lfunDecl dm σ.ecs σ.stags (fun _ => none) specs d = some (x, ret, params) ∧
       ((σ.ids x).isNone || ldeclared σ x ret (params.map (·.2))) = true ∧
       lfunOk dm (σ.bind x (.fn x ret (params.map (·.2)))) ret params body = true ∧
       implName x = false ∧
@@ -796,7 +796,7 @@ theorem lunitA_objSub :
     · rcases lobjDecl_some hd with ⟨-, -, -, -, -, -, rfl⟩ | ⟨T0, p0, -, -, -, -, -, -, -, rfl⟩
       · exact lunitA_objSub h1 p (List.mem_append_left _ hp)
       · have := lunitA_objSub h1 _ (List.mem_map_of_mem (f := lupd x (lcomposite T0
-          (ldim dm σ1.tags t init)) init (σ1.bind x (.obj (lcomposite T0 t) c (ptrs x))) ext) hp)
+          (ldim dm (σ1.ecsIn x) σ1.tags t init)) init (σ1.bind x (.obj (lcomposite T0 t) c (ptrs x))) ext) hp)
         unfold lupd at this
         split at this <;> exact this
     · exact lunitA_objSub h1 p hp

@@ -619,10 +619,10 @@ theorem lstrOf_list {t : CType} {items : List Ast.InitItem} {b : Bool}
     lstrOf t (.list items b) = none := by
   unfold lstrOf; split <;> simp_all
 
-theorem lobj_expr {E : TypeEnv} {ok : CType → Ast.Expr → Bool} {x : Ast.Expr} {n : Nat}
+theorem lobj_expr {ec : String → Option Int} {E : TypeEnv} {ok : CType → Ast.Expr → Bool} {x : Ast.Expr} {n : Nat}
     {t : CType} {off : Nat} {path : List LStep} {ls : List LLeaf}
     (hx : lstrOf t (.expr x) = none)
-    (h : lobj dm E ok n t off path (.expr x) = some ls) :
+    (h : lobj dm ec E ok n t off path (.expr x) = some ls) :
     ls = [⟨off, t, path, x, none, none⟩] ∧ ok t x = true ∧ lelide (.expr x) t = false := by
   cases n with
   | zero => simp [lobj] at h
@@ -635,21 +635,21 @@ theorem lobj_expr {E : TypeEnv} {ok : CType → Ast.Expr → Bool} {x : Ast.Expr
 /-- An expression that starts a list without braces for a subaggregate
 (§6.7.9p20), and that the list takes, is a leaf of it: it initializes a
 scalar. -/
-theorem first_leaf {E : TypeEnv} {ok : CType → Ast.Expr → Bool} {x : Ast.Expr}
+theorem first_leaf {ec : String → Option Int} {E : TypeEnv} {ok : CType → Ast.Expr → Bool} {x : Ast.Expr}
     (hx : lstr x = none) : ∀ n : Nat,
     (∀ (t : CType) (off : Nat) (path : List LStep) (rest : List Ast.InitItem)
       (braced first : Bool) (idx count : Nat) (sls : List LLeaf) (rest' : List Ast.InitItem),
-      litems dm E ok n t off path (.mk [] (.expr x) :: rest) braced first idx count =
+      litems dm ec E ok n t off path (.mk [] (.expr x) :: rest) braced first idx count =
         some (sls, rest') → rest'.length < rest.length + 1 →
         ∃ l ∈ sls, l.e = x ∧ ok l.ty x = true) ∧
     (∀ (t : CType) (off : Nat) (path : List LStep) (rest : List Ast.InitItem)
       (braced first : Bool) (sls : List LLeaf) (rest' : List Ast.InitItem),
-      llist dm E ok n t off path (.mk [] (.expr x) :: rest) braced first = some (sls, rest') →
+      llist dm ec E ok n t off path (.mk [] (.expr x) :: rest) braced first = some (sls, rest') →
       rest'.length < rest.length + 1 → ∃ l ∈ sls, l.e = x ∧ ok l.ty x = true)
   | 0 => ⟨fun _ _ _ _ _ _ _ _ _ _ h => by simp [litems] at h,
       fun _ _ _ _ _ _ _ _ h => by simp [llist] at h⟩
   | n + 1 => by
-    have ih := first_leaf (E := E) (ok := ok) hx n
+    have ih := first_leaf (ec := ec) (E := E) (ok := ok) hx n
     refine ⟨fun t off path rest braced first idx count sls rest' h hl => ?_,
       fun t off path rest braced first sls rest' h hl => ?_⟩
     · simp only [litems, List.isEmpty_nil, Bool.not_true, Bool.false_and, Bool.false_eq_true,
@@ -694,9 +694,9 @@ theorem lelide_str {x : Ast.Expr} {t : CType} (h : lelide (.expr x) t = true) : 
 
 /-- An expression for an aggregate or union is a string literal for an
 array of characters (§6.7.9p14). -/
-theorem lobj_expr_agg {E : TypeEnv} {ok : CType → Ast.Expr → Bool} {x : Ast.Expr} {n : Nat}
+theorem lobj_expr_agg {ec : String → Option Int} {E : TypeEnv} {ok : CType → Ast.Expr → Bool} {x : Ast.Expr} {n : Nat}
     {t : CType} {off : Nat} {path : List LStep} {ls : List LLeaf}
-    (h : lobj dm E ok n t off path (.expr x) = some ls) :
+    (h : lobj dm ec E ok n t off path (.expr x) = some ls) :
     (∀ e l, t = .array e l → ∃ k len, t = .array (.int k) len ∧ (lstr x).isSome = true) ∧
       ∀ k tag, t = .composite k tag → False := by
   cases n with
@@ -718,7 +718,7 @@ def InitObjC (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (lv0 : 
   ∀ (N : Nat) (t : CType) (off : Nat) (lv : Expr) (path : List LStep) (i : Ast.Init)
     (s s' : Elab.St) (r : List Leaf × Nat) (sls : List LLeaf),
     PAgrees dm σ s ctx env → laggOk dm σ.tags N t = true → LvAt dm σ ctx env lv0 lv path →
-    lobj dm σ.tags (lok dm σ) n t off path i = some sls →
+    lobj dm σ.ecs σ.tags (lok dm σ) n t off path i = some sls →
     initObject n t off lv i s = .ok (r, s') → Leaves dm σ ctx env lv0 s r.1 sls s'
 
 /-- The claim on `initList`. -/
@@ -727,7 +727,7 @@ def InitListC (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (lv0 :
     (items : List Ast.InitItem) (braced first : Bool) (s s' : Elab.St)
     (r : List Leaf × List Ast.InitItem × Nat) (sls : List LLeaf) (rest : List Ast.InitItem),
     PAgrees dm σ s ctx env → laggOk dm σ.tags N t = true → LvAt dm σ ctx env lv0 lv path →
-    llist dm σ.tags (lok dm σ) n t off path items braced first = some (sls, rest) →
+    llist dm σ.ecs σ.tags (lok dm σ) n t off path items braced first = some (sls, rest) →
     initList n t off lv items braced first s = .ok (r, s') →
     r.2.1 = rest ∧ Leaves dm σ ctx env lv0 s r.1 sls s'
 
@@ -831,12 +831,12 @@ theorem initObjC_succ (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {n : Nat}
   -- a list for an aggregate or union
   have hlist : ∀ (items : List Ast.InitItem) (b : Bool) (a : List Leaf × List Ast.InitItem × Nat)
       (s1 : Elab.St), lstrOf t (.list items b) = none →
-      lobj dm σ.tags (lok dm σ) (n + 1) t off path (.list items b) = some sls →
+      lobj dm σ.ecs σ.tags (lok dm σ) (n + 1) t off path (.list items b) = some sls →
       (∃ e l, t = .array e l) ∨ (∃ k tag, t = .composite k tag) →
       initList n t off lv items true true s = .ok (a, s1) →
       a.2.1 = [] ∧ Leaves dm σ ctx env lv0 s a.1 sls s1 := by
     intro items b a s1 hn hs1 hag' h1
-    have key : ∀ ls, llist dm σ.tags (lok dm σ) n t off path items true true = some (ls, []) →
+    have key : ∀ ls, llist dm σ.ecs σ.tags (lok dm σ) n t off path items true true = some (ls, []) →
         sls = ls → a.2.1 = [] ∧ Leaves dm σ ctx env lv0 s a.1 sls s1 := by
       rintro ls hl rfl
       exact ihL N t off lv path items true true s s1 a sls [] ha hag hlv hl h1
@@ -904,8 +904,8 @@ theorem initObjC_succ (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {n : Nat}
     obtain ⟨rfl, rfl⟩ := h
     exact .leaf e1 e2 e3 rfl rfl rfl rfl hlv hok (laggOk_obj hag) rfl rfl .nil
   · rename_i i' b h0 h1 h2
-    have : lobj dm σ.tags (lok dm σ) (n + 1) t off path (.list [.mk [] i'] b) =
-        lobj dm σ.tags (lok dm σ) n t off path i' := by
+    have : lobj dm σ.ecs σ.tags (lok dm σ) (n + 1) t off path (.list [.mk [] i'] b) =
+        lobj dm σ.ecs σ.tags (lok dm σ) n t off path i' := by
       cases t with
       | array => exact absurd rfl (h1 _ _)
       | composite => exact absurd rfl (h2 _ _)
@@ -979,7 +979,7 @@ def InitItemsC (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (lv0 
     lcount σ.tags t = some count' →
     ((unb = false ∧ ((∃ tag, t = .composite .union tag) ∨ count = count')) ∨
       (unb = true ∧ braced = true ∧ ∃ e L, t = .array e L)) →
-    litems dm σ.tags (lok dm σ) n t off path items braced first idx count' = some (sls, rest) →
+    litems dm σ.ecs σ.tags (lok dm σ) n t off path items braced first idx count' = some (sls, rest) →
     initItems n t off lv items braced first idx used count unb acc s = .ok (r, s') →
     r.2.1 = rest ∧ ∃ ls, r.1 = acc ++ ls ∧ Leaves dm σ ctx env lv0 s ls sls s' ∧
       ((∃ e L, t = .array e L) → r.2.2 = max used (lspan path.length sls))
@@ -1042,15 +1042,15 @@ theorem finish_u' {lv0 : Expr} {s s2 s3 : Elab.St} {acc ls1 ls2 : List Leaf} {P 
   ⟨P :: (ls1 ++ ls2), by simp, .pick hp rfl ho hty hb (h1.append h2), fun ⟨_, _, he⟩ => by cases he⟩
 
 /-- The leaves of a subobject that takes an initializer are some. -/
-theorem ne_obj {E : TypeEnv} {ok : CType → Ast.Expr → Bool} {n N : Nat} {t : CType} {off : Nat}
+theorem ne_obj {ec : String → Option Int} {E : TypeEnv} {ok : CType → Ast.Expr → Bool} {n N : Nat} {t : CType} {off : Nat}
     {path : List LStep} {i : Ast.Init} {ls : List LLeaf} (hag : laggOk dm E N t = true)
-    (h : lobj dm E ok n t off path i = some ls) : ls ≠ [] :=
+    (h : lobj dm ec E ok n t off path i = some ls) : ls ≠ [] :=
   (lnonempty n).1 N t off path i ls hag h
 
-theorem ne_desig {E : TypeEnv} {ok : CType → Ast.Expr → Bool} {n N : Nat} {t : CType} {off : Nat}
+theorem ne_desig {ec : String → Option Int} {E : TypeEnv} {ok : CType → Ast.Expr → Bool} {n N : Nat} {t : CType} {off : Nat}
     {path : List LStep} {d : List Ast.Designator} {i : Ast.Init} {r r' : List Ast.InitItem}
     {ls : List LLeaf} (hag : laggOk dm E N t = true)
-    (h : llist dm E ok n t off path (.mk d i :: r) false true = some (ls, r')) (hd : d ≠ []) :
+    (h : llist dm ec E ok n t off path (.mk d i :: r) false true = some (ls, r')) (hd : d ≠ []) :
     ls ≠ [] := by
   intro h0
   obtain ⟨N', rfl⟩ : ∃ N', N = N' + 1 := by
@@ -1060,10 +1060,10 @@ theorem ne_desig {E : TypeEnv} {ok : CType → Ast.Expr → Bool} {n N : Nat} {t
   obtain ⟨-, h2⟩ := (lnonempty n).2.1 _ _ _ _ _ _ _ _ _ hag h h0
   exact absurd (h2 _ _ _ rfl hd) (by simp)
 
-theorem ne_elide {E : TypeEnv} {ok : CType → Ast.Expr → Bool} {n N : Nat} {t : CType} {off : Nat}
+theorem ne_elide {ec : String → Option Int} {E : TypeEnv} {ok : CType → Ast.Expr → Bool} {n N : Nat} {t : CType} {off : Nat}
     {path : List LStep} {i : Ast.Init} {r r' : List Ast.InitItem}
     {ls : List LLeaf} (hag : laggOk dm E N t = true)
-    (h : llist dm E ok n t off path (.mk [] i :: r) false false = some (ls, r'))
+    (h : llist dm ec E ok n t off path (.mk [] i :: r) false false = some (ls, r'))
     (hl : r'.length < r.length + 1) : ls ≠ [] := by
   intro h0
   obtain ⟨N', rfl⟩ : ∃ N', N = N' + 1 := by
@@ -1096,7 +1096,7 @@ theorem initItemsC_succ (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {n : Nat
     obtain ⟨rfl, rfl⟩ := h
     exact ⟨rfl, [], by simp, .nil, fun _ => by simp⟩
   simp only [hb, Bool.false_eq_true, ↓reduceIte] at hsur h
-  rcases hd : ldesig dm σ.tags t idx desig with _ | ⟨j, d'⟩
+  rcases hd : ldesig dm σ.ecs σ.tags t idx desig with _ | ⟨j, d'⟩
   · rw [hd] at hsur; cases hsur
   rw [hd] at hsur
   dsimp only at hsur
@@ -1123,7 +1123,7 @@ theorem initItemsC_succ (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {n : Nat
           split at hD
           · cases hD
           rename_i q hE
-          obtain ⟨e1, e2⟩ := elabICE_const hs.sane hv ha.dm hE
+          obtain ⟨e1, e2⟩ := elabICE_caseValE hs.sane hv ha.ice.ofEcs hE
           rw [e1] at hD
           simp only [hv0, ↓reduceIte, pure, StateT.pure, Except.pure, Except.ok.injEq,
             Prod.mk.injEq] at hD

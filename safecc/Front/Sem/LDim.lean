@@ -92,16 +92,16 @@ theorem Below.step {E : TypeEnv} {t : CType} {off idx : Nat} {path : List LStep}
   obtain ⟨st, rfl⟩ := lsub_path hs
   exact (Below.mark.append h1.sub).append (h2 a b hr)
 
-theorem lpaths {E : TypeEnv} {ok : CType → Ast.Expr → Bool} : ∀ n : Nat,
-    (∀ t off path i ls, lobj dm E ok n t off path i = some ls → Below path ls) ∧
-    (∀ t off path items b f ls r, llist dm E ok n t off path items b f = some (ls, r) →
+theorem lpaths {ec : String → Option Int} {E : TypeEnv} {ok : CType → Ast.Expr → Bool} : ∀ n : Nat,
+    (∀ t off path i ls, lobj dm ec E ok n t off path i = some ls → Below path ls) ∧
+    (∀ t off path items b f ls r, llist dm ec E ok n t off path items b f = some (ls, r) →
       Below path ls) ∧
     (∀ t off path items b f idx count ls r,
-      litems dm E ok n t off path items b f idx count = some (ls, r) → Below path ls)
+      litems dm ec E ok n t off path items b f idx count = some (ls, r) → Below path ls)
   | 0 => ⟨fun _ _ _ _ _ h => by simp [lobj] at h, fun _ _ _ _ _ _ _ _ h => by simp [llist] at h,
       fun _ _ _ _ _ _ _ _ _ _ h => by simp [litems] at h⟩
   | n + 1 => by
-    obtain ⟨ihO, ihL, ihI⟩ := lpaths (E := E) (ok := ok) n
+    obtain ⟨ihO, ihL, ihI⟩ := lpaths (ec := ec) (E := E) (ok := ok) n
     refine ⟨fun t off path i ls h => ?_, fun t off path items b f ls r h => ?_,
       fun t off path items b f idx count ls r h => ?_⟩
     · simp only [lobj] at h
@@ -226,19 +226,19 @@ the first, if any, has no designation for this list (§6.7.9p17, p20). -/
 def NoTake (items rest : List Ast.InitItem) (b f : Bool) : Prop :=
   rest = items ∧ ∀ d i r, items = .mk d i :: r → d ≠ [] → (b || f) = false
 
-theorem lnonempty {E : TypeEnv} {ok : CType → Ast.Expr → Bool} : ∀ n : Nat,
+theorem lnonempty {ec : String → Option Int} {E : TypeEnv} {ok : CType → Ast.Expr → Bool} : ∀ n : Nat,
     (∀ N t off path i ls, laggOk dm E N t = true →
-      lobj dm E ok n t off path i = some ls → ls ≠ []) ∧
+      lobj dm ec E ok n t off path i = some ls → ls ≠ []) ∧
     (∀ N t off path items b f ls r, laggOk dm E (N + 1) t = true →
-      llist dm E ok n t off path items b f = some (ls, r) → ls = [] → NoTake items r b f) ∧
+      llist dm ec E ok n t off path items b f = some (ls, r) → ls = [] → NoTake items r b f) ∧
     (∀ N t off path items b f idx count ls r, laggOk dm E (N + 1) t = true →
-      litems dm E ok n t off path items b f idx count = some (ls, r) → ls = [] →
+      litems dm ec E ok n t off path items b f idx count = some (ls, r) → ls = [] →
         NoTake items r b f)
   | 0 => ⟨fun _ _ _ _ _ _ _ h => by simp [lobj] at h,
       fun _ _ _ _ _ _ _ _ _ _ h => by simp [llist] at h,
       fun _ _ _ _ _ _ _ _ _ _ _ _ h => by simp [litems] at h⟩
   | n + 1 => by
-    obtain ⟨ihO, ihL, ihI⟩ := lnonempty (E := E) (ok := ok) n
+    obtain ⟨ihO, ihL, ihI⟩ := lnonempty (ec := ec) (E := E) (ok := ok) n
     refine ⟨fun N t off path i ls hag h => ?_, fun N t off path items b f ls r hag h => ?_,
       fun N t off path items b f idx count ls r hag h => ?_⟩
     · obtain ⟨N, rfl⟩ : ∃ N', N = N' + 1 := by
@@ -373,14 +373,14 @@ theorem lnonempty {E : TypeEnv} {ok : CType → Ast.Expr → Bool} : ∀ n : Nat
 /-- Leaves of `ok` are leaves of any `ok'` that allows more: the leaves
 of a list do not depend on whether its expressions may initialize their
 scalars. -/
-theorem lok_mono {E : TypeEnv} {ok ok' : CType → Ast.Expr → Bool}
+theorem lok_mono {ec : String → Option Int} {E : TypeEnv} {ok ok' : CType → Ast.Expr → Bool}
     (hok : ∀ t e, ok t e = true → ok' t e = true) : ∀ n : Nat,
-    (∀ t off path i ls, lobj dm E ok n t off path i = some ls →
-      lobj dm E ok' n t off path i = some ls) ∧
-    (∀ t off path items b f r, llist dm E ok n t off path items b f = some r →
-      llist dm E ok' n t off path items b f = some r) ∧
-    (∀ t off path items b f idx count r, litems dm E ok n t off path items b f idx count = some r →
-      litems dm E ok' n t off path items b f idx count = some r)
+    (∀ t off path i ls, lobj dm ec E ok n t off path i = some ls →
+      lobj dm ec E ok' n t off path i = some ls) ∧
+    (∀ t off path items b f r, llist dm ec E ok n t off path items b f = some r →
+      llist dm ec E ok' n t off path items b f = some r) ∧
+    (∀ t off path items b f idx count r, litems dm ec E ok n t off path items b f idx count = some r →
+      litems dm ec E ok' n t off path items b f idx count = some r)
   | 0 => ⟨fun _ _ _ _ _ h => by simp [lobj] at h, fun _ _ _ _ _ _ _ h => by simp [llist] at h,
       fun _ _ _ _ _ _ _ _ _ h => by simp [litems] at h⟩
   | n + 1 => by
@@ -487,25 +487,25 @@ theorem lok_mono {E : TypeEnv} {ok ok' : CType → Ast.Expr → Bool}
 /-- A list with its own braces for an array takes the same items, with
 the same leaves, if the array has more elements: no item is past its
 end (§6.7.9p2). -/
-theorem litems_more {E : TypeEnv} {ok : CType → Ast.Expr → Bool} {e : CType} : ∀ (n : Nat)
+theorem litems_more {ec : String → Option Int} {E : TypeEnv} {ok : CType → Ast.Expr → Bool} {e : CType} : ∀ (n : Nat)
     (off : Nat) (path : List LStep) (items : List Ast.InitItem) (first : Bool) (idx L1 L2 : Nat)
     (r : List LLeaf × List Ast.InitItem), L1 ≤ L2 →
-    litems dm E ok n (.array e L1) off path items true first idx L1 = some r →
-    litems dm E ok n (.array e L2) off path items true first idx L2 = some r
+    litems dm ec E ok n (.array e L1) off path items true first idx L1 = some r →
+    litems dm ec E ok n (.array e L2) off path items true first idx L2 = some r
   | 0, _, _, _, _, _, _, _, _, _, h => by simp [litems] at h
   | n + 1, off, path, items, first, idx, L1, L2, r, hle, h => by
     rcases items with _ | ⟨⟨desig, i⟩, rest⟩
     · simpa [litems] using h
     simp only [litems, Bool.true_or, Bool.not_true, Bool.and_false, Bool.false_eq_true,
       ↓reduceIte] at h ⊢
-    rcases hd : ldesig dm E (.array e L1) idx desig with _ | ⟨j, d'⟩
+    rcases hd : ldesig dm ec E (.array e L1) idx desig with _ | ⟨j, d'⟩
     · rw [hd] at h; cases h
-    have hd2 : ldesig dm E (.array e L2) idx desig = some (j, d') := by
+    have hd2 : ldesig dm ec E (.array e L2) idx desig = some (j, d') := by
       rw [← hd]
       rcases desig with _ | ⟨d0, ds⟩
       · rfl
       · cases d0 with
-        | index x => simp only [ldesig]; cases caseVal dm (fun _ => none) x <;> rfl
+        | index x => simp only [ldesig]; cases caseVal dm ec x <;> rfl
         | field f => rfl
     rw [hd] at h
     rw [hd2]
@@ -519,10 +519,10 @@ theorem litems_more {E : TypeEnv} {ok : CType → Ast.Expr → Bool} {e : CType}
     simp only [lsub, lmark] at h ⊢
     have fin : ∀ (q : Option (List LLeaf × List Ast.InitItem)) (ls1 : List LLeaf)
         (rest' : List Ast.InitItem),
-        q = litems dm E ok n (.array e L1) off path rest' true false (j + 1) L1 →
+        q = litems dm ec E ok n (.array e L1) off path rest' true false (j + 1) L1 →
         Option.map (fun r => ([] ++ ls1 ++ r.fst, r.snd)) q = some r →
         Option.map (fun r => ([] ++ ls1 ++ r.fst, r.snd))
-          (litems dm E ok n (.array e L2) off path rest' true false (j + 1) L2) = some r := by
+          (litems dm ec E ok n (.array e L2) off path rest' true false (j + 1) L2) = some r := by
       rintro q ls1 rest' rfl h
       obtain ⟨⟨a, c⟩, hr, he⟩ := Option.map_eq_some_iff.1 h
       rw [litems_more n off path _ false (j + 1) L1 L2 _ hle hr]
@@ -640,11 +640,11 @@ theorem lstrOf_len {e : CType} {L1 L2 : Nat} {i : Ast.Init}
   · rfl
 
 /-- `litems_more`, for the list that initializes an array. -/
-theorem lobj_more {E : TypeEnv} {ok : CType → Ast.Expr → Bool} {e : CType} {n off : Nat}
+theorem lobj_more {ec : String → Option Int} {E : TypeEnv} {ok : CType → Ast.Expr → Bool} {e : CType} {n off : Nat}
     {path : List LStep} {items : List Ast.InitItem} {b : Bool} {L1 L2 : Nat} {ls : List LLeaf}
     (hle : L1 ≤ L2) (hso : lstrOf (.array e L1) (.list items b) = none)
-    (h : lobj dm E ok n (.array e L1) off path (.list items b) = some ls) :
-    lobj dm E ok n (.array e L2) off path (.list items b) = some ls := by
+    (h : lobj dm ec E ok n (.array e L1) off path (.list items b) = some ls) :
+    lobj dm ec E ok n (.array e L2) off path (.list items b) = some ls := by
   cases n with
   | zero => simp [lobj] at h
   | succ n =>
@@ -685,14 +685,14 @@ theorem lstrOf_some {t : CType} {i : Ast.Init} {k : IntKind} {len : Nat} {x : As
 /-- The size `ldim` gives an array of unknown size is the number of
 elements up to the last its initializer initializes (§6.7.9p22), when
 the initializer is one for the array of that size. -/
-theorem ldim_span {E : TypeEnv} {ok : CType → Ast.Expr → Bool} {e : CType} {N : Nat}
+theorem ldim_span {ec : String → Option Int} {E : TypeEnv} {ok : CType → Ast.Expr → Bool} {e : CType} {N : Nat}
     {items : List Ast.InitItem} {b : Bool} {sls : List LLeaf} (hN0 : N ≠ 0) (hNl : N < lmax dm)
-    (hsl : lobj dm E ok lfuel (.array e N) 0 [] (.list items b) = some sls)
-    (hN : ldim dm E (.array e 0) (some (.list items b)) = .array e N) :
+    (hsl : lobj dm ec E ok lfuel (.array e N) 0 [] (.list items b) = some sls)
+    (hN : ldim dm ec E (.array e 0) (some (.list items b)) = .array e N) :
     lspan 0 sls = N ∧ ∀ k len x k' vs, lstrOf (.array e N) (.list items b) = some (k, len, x, k', vs) →
       vs.length < N := by
   simp only [ldim] at hN
-  rcases hsl0 : lobj dm E (fun _ _ => true) lfuel (.array e (lmax dm)) 0 [] (.list items b)
+  rcases hsl0 : lobj dm ec E (fun _ _ => true) lfuel (.array e (lmax dm)) 0 [] (.list items b)
     with _ | sls0
   · rw [hsl0] at hN; cases hN; exact absurd rfl hN0
   rw [hsl0] at hN
@@ -735,8 +735,8 @@ theorem ldim_span {E : TypeEnv} {ok : CType → Ast.Expr → Bool} {e : CType} {
     · cases hsl
 
 /-- `ldim` keeps a type that is not an array of unknown size (§6.7.6.2p4). -/
-theorem ldim_ne {E : TypeEnv} {t : CType} (i : Option Ast.Init) (h : ∀ e, t ≠ .array e 0) :
-    ldim dm E t i = t := by
+theorem ldim_ne {ec : String → Option Int} {E : TypeEnv} {t : CType} (i : Option Ast.Init) (h : ∀ e, t ≠ .array e 0) :
+    ldim dm ec E t i = t := by
   cases i with
   | none => rfl
   | some i =>
@@ -756,8 +756,8 @@ theorem laggOk_arr {E : TypeEnv} {M N : Nat} {e : CType}
 
 /-- `ldim` keeps the declared type, or completes an array of unknown
 size (§6.7.6.2p4, §6.7.9p22). -/
-theorem ldim_cases (E : TypeEnv) (t : CType) (i : Option Ast.Init) :
-    ldim dm E t i = t ∨ ∃ e N, t = .array e 0 ∧ ldim dm E t i = .array e N := by
+theorem ldim_cases (ec : String → Option Int) (E : TypeEnv) (t : CType) (i : Option Ast.Init) :
+    ldim dm ec E t i = t ∨ ∃ e N, t = .array e 0 ∧ ldim dm ec E t i = .array e N := by
   by_cases ht : ∀ e, t ≠ .array e 0
   · exact .inl (ldim_ne i ht)
   · obtain ⟨e, rfl⟩ : ∃ e, t = .array e 0 :=
@@ -774,8 +774,8 @@ theorem ldim_cases (E : TypeEnv) (t : CType) (i : Option Ast.Init) :
 /-- An expression initializes no array (§6.7.9p16): the type `ldim` gives
 for a declaration with an expression of the fragment as its initializer
 is the declared type. -/
-theorem ldim_expr {σ : PEnv} {t T : CType} {e : Ast.Expr}
-    (hT : ldim dm σ.tags t (some (.expr e)) = T) (hio : linitOk dm σ T e = true) : T = t := by
+theorem ldim_expr {σ : PEnv} {ec : String → Option Int} {t T : CType} {e : Ast.Expr}
+    (hT : ldim dm ec σ.tags t (some (.expr e)) = T) (hio : linitOk dm σ T e = true) : T = t := by
   by_cases ht : ∀ e', t ≠ .array e' 0
   · rw [← hT]; exact ldim_ne _ ht
   · exfalso

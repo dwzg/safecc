@@ -372,10 +372,10 @@ theorem litemsOk_single {dm : DataModel} : ∀ (σ : PEnv) (items : List Ast.Blo
     simp [itemsSingle, h1, litemsOk_single σ' rest h2]
 end
 
-theorem lfunDecl_single {dm : DataModel} {st : String → Option (CompositeKind × String)}
+theorem lfunDecl_single {dm : DataModel} {ec : String → Option Int} {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)}
     {specs : List Ast.Spec} {d : Ast.Declarator} {r : String × CType × List (String × CType)}
-    (h : lfunDecl dm st td specs d = some r) : specsSingle specs = true := by
+    (h : lfunDecl dm ec st td specs d = some r) : specsSingle specs = true := by
   unfold lfunDecl at h
   split at h
   · split at h
