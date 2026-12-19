@@ -3219,5 +3219,21 @@ example (dm : DataModel) (hs : PSane dm) (n : Nat) (u : Bool) (tag : Option Stri
 #guard lunitOf "struct S { int n; int a[]; }; struct T { int x; struct S s[2]; }; int main(void) { return 0; }" == none
 #guard coreRun "struct S { int n; int a[]; }; struct T { int x; struct S s[2]; }; int main(void) { return 0; }" == none
 #guard coreRun "struct S { int n; int a[]; }; struct S g[2]; int main(void) { return 0; }" == none
+-- §6.7.2.1p3: no object is an array of structures with a flexible array
+-- member, or of unions with a member of such a type
+#guard lunitOf "struct S { int n; int a[]; }; struct S g[2]; int main(void) { return 0; }" == none
+#guard lunitOf "struct S { int n; int a[]; }; int main(void) { struct S s[2]; return 0; }" == none
+#guard coreRun "struct S { int n; int a[]; }; int main(void) { struct S s[2]; return 0; }" == none
+#guard lunitOf "struct S { int n; int a[]; }; struct S g[2][3]; int main(void) { return 0; }" == none
+#guard coreRun "struct S { int n; int a[]; }; struct S g[2][3]; int main(void) { return 0; }" == none
+#guard lunitOf "struct S { int n; int a[]; }; union U { struct S s; int x; }; union U g[2]; int main(void) { return 0; }" == none
+#guard coreRun "struct S { int n; int a[]; }; union U { struct S s; int x; }; union U g[2]; int main(void) { return 0; }" == none
+#guard lunitOf "struct S { int n; int a[]; }; union U { struct S s; int x; }; int main(void) { union U u[2]; return 0; }" == none
+#guard coreRun "struct S { int n; int a[]; }; union U { struct S s; int x; }; int main(void) { union U u[2]; return 0; }" == none
+-- but an object of such a union, and arrays of other structures
+#guard lunitOf "struct S { int n; int a[]; }; union U { struct S s; int x; }; union U g; int main(void) { return sizeof g; }" == some ["main"]
+#guard coreRun "struct S { int n; int a[]; }; union U { struct S s; int x; }; union U g; int main(void) { return sizeof g; }" == some 4
+#guard lunitOf "struct S { int n; int a[]; }; struct T { int n; }; struct T g[2]; int main(void) { return sizeof g; }" == some ["main"]
+#guard coreRun "struct S { int n; int a[]; }; struct T { int n; }; struct T g[2]; int main(void) { return sizeof g; }" == some 8
 
 end SemTests

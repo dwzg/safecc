@@ -407,7 +407,8 @@ theorem argvObj_ok (h : (dm.sizeofPointer : Int) ≤ dm.maxValue (pdKind dm)) (E
       ∀ i, argvObj.init = some i → linitIOk dm argvObj.σ argvObj.ty i = true := by
   refine ⟨TExt.nil E, ?_, fun i hi => by cases hi⟩
   have hr : reserved ".argv" = false := by decide
-  simp [ldeclOk, argvObj, argvTy, objTy, hr, sizeAlign, h]
+  have hf : flexArr [] [] ((CType.pointer {} (CType.int IntKind.char)).array 1) = false := rfl
+  simp [ldeclOk, argvObj, argvTy, objTy, hr, sizeAlign, h, hf]
 
 theorem argvTy_size : sizeAlign dm [] argvTy = some (dm.sizeofPointer, dm.sizeofPointer) := by
   simp [argvTy, sizeAlign]
