@@ -80,10 +80,10 @@ structure LProg where
 
 /-- The size of the array declarator of a parameter of the fragment
 (§6.7.6.2p1): none, or an integer constant expression (§6.6p6, `lsize`)
-greater than zero. -/
-def lparamSize (dm : DataModel) : Option Ast.Expr → Bool
+greater than zero, with the enumeration constants `ec` in scope. -/
+def lparamSize (dm : DataModel) (ec : String → Option Int) : Option Ast.Expr → Bool
   | none => true
-  | some e => (lsize dm (fun _ => none) e).any (0 < ·)
+  | some e => (lsize dm ec e).any (0 < ·)
 
 /-- A parameter declaration of a function definition of the fragment
 (§6.7.6.3, §6.9.1p5): declaration specifiers that name a type
@@ -97,7 +97,7 @@ declarators whose qualifiers are `const` (`ptrDecl`), either
   adjusted to a pointer to the element type, not `const`-qualified
   (§6.7.6.3p7), so `char *argv[]` declares `argv` a `char **`.
 Its identifier and type. -/
-def lparam (dm : DataModel) (st : String → Option (CompositeKind × String))
+def lparam (dm : DataModel) (ec : String → Option Int) (st : String → Option (CompositeKind × String))
     (td : String → Option (CType × Bool)) :
     Ast.Param → Option (String × CType)
   | .mk specs (.mk ptrs (.ident x)) =>
@@ -110,7 +110,7 @@ def lparam (dm : DataModel) (st : String → Option (CompositeKind × String))
     match lbaseP st td specs ptrs with
     | some tc0 =>
       let tc := ptrDecl tc0 ptrs
-      if ptrs.all (·.all (· == "const")) && scalarTy tc.1 && lparamSize dm sz then
+      if ptrs.all (·.all (· == "const")) && scalarTy tc.1 && lparamSize dm ec sz then
         some (x, .pointer { const := tc.2 } tc.1)
       else none
     | none => none
@@ -127,12 +127,12 @@ def implName (x : String) : Bool := x.startsWith Elab.Fp.pre || x == ".start" ||
 `void`, for no parameters (§6.7.6.3p10), or declarations of named
 parameters (`lparam`). An empty list declares no prototype
 (§6.7.6.3p14) and is not of the fragment. -/
-def lparams (dm : DataModel) (st : String → Option (CompositeKind × String))
+def lparams (dm : DataModel) (ec : String → Option Int) (st : String → Option (CompositeKind × String))
     (td : String → Option (CType × Bool)) :
     List Ast.Param → Option (List (String × CType))
   | [] => none
   | [.mk [.prim "void"] (.mk [] .none)] => some []
-  | ps => ps.mapM (lparam dm st td)
+  | ps => ps.mapM (lparam dm ec st td)
 
 /-- Declaration specifiers that are the type specifier `void` alone
 (§6.7.2p2). -/
@@ -147,18 +147,18 @@ function declarator with a parameter type list without `, ...`; or the
 specifier `void` (`voidSpecs`) and no pointer declarator, for a function
 that returns `void` (§6.9.1p3). The identifier, the return type and the
 parameters. -/
-def lfunDecl (dm : DataModel) (st : String → Option (CompositeKind × String))
+def lfunDecl (dm : DataModel) (ec : String → Option Int) (st : String → Option (CompositeKind × String))
     (td : String → Option (CType × Bool)) (specs : List Ast.Spec) :
     Ast.Declarator → Option (String × CType × List (String × CType))
   | .mk ptrs (.func (.ident x) params false) =>
     match lbaseP st td specs ptrs with
     | some (t0, false) =>
       if ptrs.all (·.isEmpty) then
-        (lparams dm st td params).map fun ps => (x, (ptrDecl (t0, false) ptrs).1, ps)
+        (lparams dm ec st td params).map fun ps => (x, (ptrDecl (t0, false) ptrs).1, ps)
       else none
     | some (_, true) => none
     | none =>
-      if voidSpecs specs && ptrs.isEmpty then (lparams dm st td params).map fun ps => (x, .void, ps)
+      if voidSpecs specs && ptrs.isEmpty then (lparams dm ec st td params).map fun ps => (x, .void, ps)
       else none
   | _ => none
 
@@ -659,7 +659,7 @@ objects. -/
 def lnewObj (ptrs : String → Pointer) (σ : PEnv) (os : List (LObj × Bool)) (x : String)
     (t : CType) (c : Bool) (init : Option Ast.Init) (ext : Bool) :
     Option (PEnv × List (LObj × Bool)) :=
-  let T := ldim dm σ.tags t init
+  let T := ldim dm (σ.ecsIn x) σ.tags t init
   let σ' := σ.bind x (.obj t c (ptrs x))
   if ldeclOk dm σ x (if init.isSome then T else lfill T) && init.all (linitIOk dm σ' T) &&
       init.all (lstaticOk T) && !implName x then
@@ -697,7 +697,7 @@ complete (`lfill`, §6.9.2p2). -/
 def lredecl (ptrs : String → Pointer) (σ : PEnv) (os : List (LObj × Bool)) (x : String)
     (T0 : CType) (c0 : Bool) (t : CType) (c : Bool) (init : Option Ast.Init) (ext : Bool) :
     Option (PEnv × List (LObj × Bool)) :=
-  let T := ldim dm σ.tags t init
+  let T := ldim dm (σ.ecsIn x) σ.tags t init
   let C := lcomposite T0 T
   let σ' := σ.bind x (.obj (lcomposite T0 t) c (ptrs x))
   if c0 == c && lcompat T0 T && ldeclOk dm σ x (if init.isSome then T else lfill C) &&
@@ -809,7 +809,7 @@ def lunitA (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer)
               else none
             | none => none
   | σ, os, .fn _ specs d [] body :: rest =>
-    match lfunDecl dm σ.stags (fun _ => none) specs d with
+    match lfunDecl dm σ.ecs σ.stags (fun _ => none) specs d with
     | some (x, ret, params) =>
       let σ' := σ.bind x (.fn x ret (params.map (·.2)))
       if ((σ.ids x).isNone || ldeclared σ x ret (params.map (·.2))) && lfunOk dm σ' ret params body

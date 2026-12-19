@@ -1276,7 +1276,7 @@ def atF (f : String) (i : Ast.Init) : Ast.InitItem := .mk [.field f] i
 /-- The leaves of a list for an object of type `t` of `σp`: the offset
 of each and the value of its expression, in order. -/
 def leavesOf (t : CType) (i : Ast.Init) : Option (List (Nat × Option Int)) :=
-  (lobj dm σp.tags (lok dm σp) lfuel t 0 [] i).map
+  (lobj dm σp.ecs σp.tags (lok dm σp) lfuel t 0 [] i).map
     (·.filterMap fun l => if l.pk.isNone then some (l.off, caseVal dm (fun _ => none) l.e) else none)
 
 /-- The value of `e` after the object of type `t` at `q` is initialized
@@ -1552,7 +1552,7 @@ def str (k : IntKind) (vs : List Nat) : Ast.Expr := .string (.str k vs)
 /-- The leaves of an initializer for an object of type `t` of `σp`: the
 offset of each and the character it stores, if any. -/
 def charsOf (E : TypeEnv) (t : CType) (i : Ast.Init) : Option (List (Nat × Option Int)) :=
-  (lobj dm E (lok dm σp) lfuel t 0 [] i).map (·.map fun l => (l.off, l.cv))
+  (lobj dm σp.ecs E (lok dm σp) lfuel t 0 [] i).map (·.map fun l => (l.off, l.cv))
 
 def char5 : CType := .array (.int .char) 5
 
@@ -2764,10 +2764,52 @@ def ltysOf (src : String) : Option (List CType) :=
   [.decl 0 (.decl [.enum none [.mk "N" (some (.const (.int 3 .int)))] false] []),
    .decl 0 (.decl [.prim "int"] [⟨.mk [] (.array (.ident "a") [] (some (.ident "N"))), none⟩])]
   == [.array (.int .int) 3]
--- not yet of the fragment: an enumeration constant in the size of an
--- array declared with the definition of a structure type in a block, a
--- tag, an object of an enumerated type
-#guard lunitOf "int main(void) { enum { N = 2 }; struct S { int x; } a[N]; return 0; }" == none
+-- in the size of an array declared with the definition of a structure
+-- type in a block (§6.7.6.2p1, §6.6p6)
+#guard lunitOf "int main(void) { enum { N = 2 }; struct S { int x; } a[N]; a[1].x = 3;
+  return a[1].x; }" == some ["main"]
+#guard coreRun "int main(void) { enum { N = 2 }; struct S { int x; } a[N]; a[1].x = 3;
+  return a[1].x; }" == some 3
+#guard lunitOf "int main(void) { enum { N = 2 }; struct { int x; } a[N + 1]; a[2].x = 4;
+  return a[2].x; }" == some ["main"]
+-- an object that hides the enumeration constant: not a constant (§6.2.1p4)
+#guard lunitOf "enum { N = 2 }; int main(void) { int N = 1; struct S { int x; } a[N];
+  return 0; }" == none
+-- in the size of the array declarator of a parameter (§6.7.6.2p1,
+-- §6.7.6.3p7), with the enumeration constants at file scope
+#guard lunitOf "enum { N = 4 }; int f(int a[N]) { return a[1]; }
+  int main(void) { int b[2] = {0, 7}; return f(b); }" == some ["f", "main"]
+#guard coreRun "enum { N = 4 }; int f(int a[N]) { return a[1]; }
+  int main(void) { int b[2] = {0, 7}; return f(b); }" == some 7
+#guard lunitOf "enum { N = 0 }; int f(int a[N]) { return a[1]; }
+  int main(void) { return 0; }" == none
+-- in an array designator (§6.7.9p6, §6.6p6), in a block and at file scope
+#guard lunitOf "int main(void) { enum { K = 2 }; int a[4] = {[K] = 5, [K + 1] = 6};
+  return a[2] + a[3]; }" == some ["main"]
+#guard coreRun "int main(void) { enum { K = 2 }; int a[4] = {[K] = 5, [K + 1] = 6};
+  return a[2] + a[3]; }" == some 11
+#guard lobjsOf "enum { K = 1 }; int g[3] = {[K] = 4}; int main(void) { return g[1]; }"
+  == some [("g", true)]
+#guard coreRun "enum { K = 1 }; int g[3] = {[K] = 4}; int main(void) { return g[1]; }" == some 4
+-- the size of an array of unknown size it completes (§6.7.9p22)
+#guard lobjTys "enum { K = 4 }; int a[] = {[K] = 1}; int main(void) { return a[4]; }"
+  == some [("a", .array (.int .int) 5)]
+#guard coreRun "enum { K = 4 }; int a[] = {[K] = 1}; int main(void) { return a[4]; }" == some 1
+#guard lunitOf "int main(void) { enum { K = 3 }; int a[] = {1, [K] = 2}; return sizeof a; }"
+  == none
+#guard lunitOf "int main(void) { enum { K = 3 }; int a[] = {1, [K] = 2}; return a[3] + a[0]; }"
+  == some ["main"]
+#guard coreRun "int main(void) { enum { K = 3 }; int a[] = {1, [K] = 2}; return a[3] + a[0]; }"
+  == some 3
+-- the identifier of the object declared hides the enumeration constant in
+-- its initializer (§6.2.1p4, p7)
+#guard lunitOf "enum { K = 1 }; int main(void) { int K[2] = {[K] = 1}; return 0; }" == none
+#guard blockTys Target.rv64.dataModel PEnv.noIds
+  [.decl 0 (.decl [.enum none [.mk "K" (some (.const (.int 3 .int)))] false] []),
+   .decl 0 (.decl [.prim "int"] [⟨.mk [] (.array (.ident "a") [] none),
+     some (.list [.mk [.index (.ident "K")] (.expr (.const (.int 1 .int)))] false)⟩])]
+  == [.array (.int .int) 4]
+-- not yet of the fragment: a tag, an object of an enumerated type
 #guard lunitOf "enum E { A }; int main(void) { return A; }" == none
 
 -- typedef names (§6.7.8): at file scope and in a block, for integer,

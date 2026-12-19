@@ -801,11 +801,32 @@ theorem ltagItem_ext {σ σ1 : PEnv} {d : Ast.Decl} {o : Option (String × CType
     · cases h
   · cases h
 
+theorem ltagOf_ext {σ σ1 : PEnv} {d : Ast.Decl} (h : ltagOf dm σ d = some σ1) :
+    TExt σ.tags σ1.tags := by
+  unfold ltagOf at h
+  split at h
+  · simp only [Option.some.injEq] at h
+    subst h
+    simpa using TExt.refl σ.tags
+  · split at h
+    · rename_i hd
+      split at h
+      · simp only [Option.some.injEq] at h
+        subst h
+        exact PEnv.defBlock_ext hd
+      · cases h
+    · rename_i hd _
+      simp only [Option.some.injEq] at h
+      subst h
+      exact PEnv.defBlock_ext hd
+    · cases h
+  · cases h
+
 theorem tagsD_ext (σ : PEnv) (d : Ast.Decl) : TExt σ.tags (tagsD dm σ d).tags := by
   unfold tagsD
-  rcases h : ltagItem dm σ d with _ | ⟨σ1, o⟩
+  rcases h : ltagOf dm σ d with _ | σ1
   · exact TExt.refl _
-  · exact ltagItem_ext h
+  · exact ltagOf_ext h
 
 mutual
 theorem tagsS_ext : ∀ (σ : PEnv) (st : Ast.Stmt), TExt σ.tags (tagsS dm σ st).tags
@@ -861,9 +882,26 @@ theorem ltagItem_ldecl {ec : String → Option Int} {st : String → Option (Com
     · cases h
   · rfl
 
+theorem ltagOf_ldecl {ec : String → Option Int} {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {σ : PEnv} {d : Ast.Decl}
+    {r : String × CType × Bool × Option Ast.Init} (h : ldecl dm ec st td d = some r) : ltagOf dm σ d = none := by
+  unfold ltagOf
+  split
+  · simp [ldecl] at h
+  · rename_i u x members ds
+    exfalso
+    unfold ldecl at h
+    split at h
+    · rename_i specs ptrs dd init he
+      simp only [Ast.Decl.decl.injEq] at he
+      obtain ⟨rfl, -⟩ := he
+      simp [lbaseP, lbase, primSpecs, suSpecs, tdSpecs] at h
+    · cases h
+  · rfl
+
 theorem tagsD_ldecl {σ : PEnv} {d : Ast.Decl} {r : String × CType × Bool × Option Ast.Init}
     (h : ldecl dm σ.ecs σ.stags σ.tds d = some r) : tagsD dm σ d = σ := by
-  unfold tagsD; rw [ltagItem_ldecl h]
+  unfold tagsD; rw [ltagOf_ldecl h]
 
 theorem lenumerators_withTy (σ τ : PEnv) :
     ∀ (items : List Ast.Enumerator) (n : Int),
@@ -952,12 +990,13 @@ theorem blockTys_withTy : ∀ (σ τ : PEnv) (items : List Ast.BlockItem), σ.ec
     simp only [blockTys, PEnv.withTy_stags, PEnv.withTy_tags, he', ht']
     split
     · rename_i x t c i _
-      rw [show (σ.withTy τ).bind x (.obj (ldim dm τ.tags t i) c default) =
-        (σ.bind x (.obj (ldim dm τ.tags t i) c default)).withTy
-          (τ.bind x (.obj (ldim dm τ.tags t i) c default)) from rfl,
+      rw [PEnv.ecsIn_congr he' x]
+      rw [show (σ.withTy τ).bind x (.obj (ldim dm (τ.ecsIn x) τ.tags t i) c default) =
+        (σ.bind x (.obj (ldim dm (τ.ecsIn x) τ.tags t i) c default)).withTy
+          (τ.bind x (.obj (ldim dm (τ.ecsIn x) τ.tags t i) c default)) from rfl,
         blockTys_withTy _ _ rest (by rw [PEnv.bind_ecs, PEnv.bind_ecs, he])
           (by rw [PEnv.bind_tds, PEnv.bind_tds, ht])]
-    · rw [ltagItem_withTy]
+    · rw [ltagItem_withTy _ _ _ _ he]
       rcases h1 : ltagItem dm τ d with _ | ⟨σ1, _ | ⟨x, t, c, i⟩⟩
       · simp only [Option.map_none]
         rw [lenumDecl_withTy']
@@ -983,20 +1022,21 @@ theorem blockTys_withTy : ∀ (σ τ : PEnv) (items : List Ast.BlockItem), σ.ec
           obtain ⟨f, rfl, -⟩ := lenumerators_some h3
           exact blockTys_withTy σ1 _ rest e1.symm et
       · have e1 : σ1 = τ.withTy σ1 := by
-          have h2 := ltagItem_withTy dm τ τ d
+          have h2 := ltagItem_withTy dm τ τ d rfl
           rw [PEnv.withTy_self, h1] at h2
           simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at h2
           exact h2.1
         exact blockTys_withTy σ σ1 rest (by rw [he, e1]; rfl) (by rw [ht, e1]; rfl)
       · have e1 : σ1 = τ.withTy σ1 := by
-          have h2 := ltagItem_withTy dm τ τ d
+          have h2 := ltagItem_withTy dm τ τ d rfl
           rw [PEnv.withTy_self, h1] at h2
           simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at h2
           exact h2.1
         simp only [Option.map_some, PEnv.withTy_tags]
-        rw [show (σ.withTy σ1).bind x (.obj (ldim dm σ1.tags t i) c default) =
-          (σ.bind x (.obj (ldim dm σ1.tags t i) c default)).withTy
-            (σ1.bind x (.obj (ldim dm σ1.tags t i) c default)) from rfl,
+        rw [PEnv.ecsIn_congr (show (σ.withTy σ1).ecs = σ1.ecs by rw [e1]; exact he) x]
+        rw [show (σ.withTy σ1).bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags t i) c default) =
+          (σ.bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags t i) c default)).withTy
+            (σ1.bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags t i) c default)) from rfl,
           blockTys_withTy _ _ rest (by rw [PEnv.bind_ecs, PEnv.bind_ecs, he, e1]; rfl)
             (by rw [PEnv.bind_tds, PEnv.bind_tds, ht, e1]; rfl)]
 
@@ -1066,7 +1106,7 @@ theorem litemsOk_sizes (hs : PSane dm) :
       rw [hd]
       simp only [Bool.and_eq_true] at h
       rw [tagsD_ldecl hd] at hx
-      have hx' : TExt (tagsI dm (σ.bind x (.obj (ldim dm σ.tags t (some e)) c default)) rest).tags E := by
+      have hx' : TExt (tagsI dm (σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags t (some e)) c default)) rest).tags E := by
         rwa [tagsI_bind]
       intro t' ht'
       rcases List.mem_cons.1 ht' with rfl | ht'
@@ -1075,13 +1115,12 @@ theorem litemsOk_sizes (hs : PSane dm) :
     · rename_i hn
       rw [hn]
       simp only
-      unfold tagsD at hx
       split at h
       · rename_i σ1 h1
-        rw [h1] at hx ⊢
+        rw [tagsD_item h1] at hx; rw [h1]
         exact litemsOk_sizes hs hx hpos h
       · rename_i σ1 x t c h1
-        rw [h1] at hx ⊢
+        rw [tagsD_item h1] at hx; rw [h1]
         simp only [Bool.and_eq_true] at h
         have hx' : TExt (tagsI dm (σ1.bind x (.obj t c default)) rest).tags E := by
           rwa [tagsI_bind]
@@ -1090,18 +1129,19 @@ theorem litemsOk_sizes (hs : PSane dm) :
         · exact ldeclOk_size hs ((tagsI_ext σ1 rest).trans hx) hpos h.1.1
         · exact litemsOk_sizes hs hx' hpos h.2 t' (blockTys_mem_bind ht')
       · rename_i σ1 x t c e h1
-        rw [h1] at hx ⊢
+        rw [tagsD_item h1] at hx; rw [h1]
         simp only [Bool.and_eq_true] at h
-        have hx' : TExt (tagsI dm (σ1.bind x (.obj (ldim dm σ1.tags t (some e)) c default)) rest).tags E := by
+        have hx' : TExt (tagsI dm (σ1.bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags t (some e)) c default)) rest).tags E := by
           rwa [tagsI_bind]
         intro t' ht'
         rcases List.mem_cons.1 ht' with rfl | ht'
         · exact ldeclOk_size hs ((tagsI_ext σ1 rest).trans hx) hpos h.1.1
         · exact litemsOk_sizes hs hx' hpos h.2 t' (blockTys_mem_bind ht')
       · rename_i h1
-        rw [h1] at hx ⊢
+        rw [h1]
         split at h
         · rename_i σ1 he
+          rw [tagsD_enum he] at hx
           have e := lenumDecl_withTy he
           intro t' ht'
           refine litemsOk_sizes hs (σ := σ1) (by rw [e, tagsI_withTy]; exact hx) hpos h t' ?_
@@ -1109,6 +1149,7 @@ theorem litemsOk_sizes (hs : PSane dm) :
         · rename_i hn
           split at h
           · rename_i σ1 he
+            rw [tagsD_tdef he] at hx
             have e := ltdefDecl_withTy he
             intro t' ht'
             refine litemsOk_sizes hs (σ := σ1) (by rw [e, tagsI_withTy]; exact hx) hpos h t' ?_

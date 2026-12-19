@@ -90,7 +90,8 @@ theorem linitI_ret (m : Mem) (t : CType) (p : Pointer) (i : Ast.Init) :
       simp_all [lleaves, lstore_ret, lat_ret, ptrConvRun_ret, qty_ret]
   have h3 : lok dm { σ with ret := r } = lok dm σ := by
     funext t e; simp only [lok, linitOk, qty_ret, nullConst_ret]
-  cases i <;> simp only [linitI, linit, lstore_ret, qval_ret, h1, h2, h3, ptrConvRun_ret, qty_ret]
+  cases i <;> simp only [linitI, linit, lstore_ret, qval_ret, h1, h2, h3, ptrConvRun_ret, qty_ret] <;>
+    rfl
 
 end
 

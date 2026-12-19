@@ -477,8 +477,8 @@ union tag (§6.7.2.3): `struct x;` or `union x;` (`PEnv.fwdTag`,
 §6.7.2.3p7); or the definition of a structure or union type
 (`PEnv.defBlock`), with a tag and without a declarator, or with the
 declarator of an object of the type, which is declared as with the type
-the tag now declares (`ldecl`, §6.7.2.3p6), here with sizes of arrays
-that use no enumeration constant, or, for a type without a tag,
+the tag now declares (`ldecl`, §6.7.2.3p6), with the enumeration
+constants in scope in the sizes of its arrays (§6.6p6), or, for a type without a tag,
 `tagOf none`. A declaration without a declarator that defines a type
 without a tag declares nothing, which a declaration must (§6.7p2).
 The identifiers after the tag is declared, and the object, if any. -/
@@ -489,10 +489,40 @@ def ltagItem (dm : DataModel) (σ : PEnv) :
     match σ.defBlock dm (if u then .union else .struct) o members, ds with
     | some σ1, [] => if o.isSome then some (σ1, none) else none
     | some σ1, _ =>
-      (ldecl dm (fun _ => none) σ1.stags (fun _ => none) (.decl [.suRef u (tagOf o)] ds)).map
-        fun r => (σ1, some r)
+      (ldecl dm σ1.ecs σ1.stags (fun _ => none) (.decl [.suRef u (tagOf o)] ds)).map fun r => (σ1, some r)
     | none, _ => none
   | _ => none
+
+/-- The identifiers after a declaration in a block that declares a
+structure or union tag (§6.7.2.3), as far as the tags are concerned:
+those of `ltagItem`, whatever its declarator (`ltagItem_tag`). -/
+def ltagOf (dm : DataModel) (σ : PEnv) : Ast.Decl → Option PEnv
+  | .decl [.suRef u x] [] => some (σ.fwdTag (if u then .union else .struct) x)
+  | .decl [.su u o members] ds =>
+    match σ.defBlock dm (if u then .union else .struct) o members, ds with
+    | some σ1, [] => if o.isSome then some σ1 else none
+    | some σ1, _ => some σ1
+    | none, _ => none
+  | _ => none
+
+theorem ltagItem_tag {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
+    {o : Option (String × CType × Bool × Option Ast.Init)} (h : ltagItem dm σ d = some (σ1, o)) :
+    ltagOf dm σ d = some σ1 := by
+  unfold ltagItem at h
+  unfold ltagOf
+  split at h
+  · simp only [Option.some.injEq, Prod.mk.injEq] at h
+    rw [h.1]
+  · split at h
+    · split at h
+      · simp only [Option.some.injEq, Prod.mk.injEq] at h
+        simp_all
+      · cases h
+    · obtain ⟨r, -, h⟩ := Option.map_eq_some_iff.1 h
+      simp only [Prod.mk.injEq] at h
+      simp_all
+    · cases h
+  · cases h
 
 /-- A declaration of the fragment that declares enumeration constants
 (§6.7p2, §6.7.2.2): an enumeration without a tag and without a
@@ -696,6 +726,22 @@ theorem PEnv.bind_ecs (σ : PEnv) (x : String) (d : PDen) :
   funext y
   simp only [PEnv.ecs, PEnv.bind]
   split <;> rfl
+
+/-- The enumeration constants in scope in the initializer of the
+declarator of `x`, with the identifiers `σ` in scope before it: `x`, in
+scope there (§6.2.1p7), hides an enumeration constant (§6.2.1p4). -/
+def PEnv.ecsIn (σ : PEnv) (x : String) : String → Option Int :=
+  fun y => if y = x then none else σ.ecs y
+
+theorem PEnv.ecsIn_congr {σ τ : PEnv} (h : σ.ecs = τ.ecs) (x : String) : σ.ecsIn x = τ.ecsIn x := by
+  unfold PEnv.ecsIn; rw [h]
+
+theorem PEnv.bind_obj_ecs (σ : PEnv) (x : String) (t : CType) (c : Bool) (p : Pointer) :
+    (σ.bind x (.obj t c p)).ecs = σ.ecsIn x := by
+  rw [PEnv.bind_ecs]; rfl
+
+@[simp] theorem PEnv.erase_ecsIn (σ : PEnv) (x : String) : σ.erase.ecsIn x = σ.ecsIn x := by
+  unfold PEnv.ecsIn; rw [PEnv.erase_ecs]
 
 theorem ddName_ldirect {sz : Ast.Expr → Option Int} :
     ∀ {t : CType} {dd : Ast.DirectDecl} {x : String} {t' : CType},
@@ -955,6 +1001,7 @@ def PEnv.enter (σ : PEnv) : PEnv := { σ with here := [] }
 @[simp] theorem PEnv.enter_ids (σ : PEnv) : σ.enter.ids = σ.ids := rfl
 @[simp] theorem PEnv.enter_ecs (σ : PEnv) : σ.enter.ecs = σ.ecs := rfl
 @[simp] theorem PEnv.enter_tds (σ : PEnv) : σ.enter.tds = σ.tds := rfl
+@[simp] theorem PEnv.enter_ecsIn (σ : PEnv) (x : String) : σ.enter.ecsIn x = σ.ecsIn x := rfl
 @[simp] theorem PEnv.enter_stags (σ : PEnv) : σ.enter.stags = σ.stags := rfl
 @[simp] theorem PEnv.enter_cq (σ : PEnv) : σ.enter.cq = σ.cq := rfl
 @[simp] theorem PEnv.enter_ret (σ : PEnv) : σ.enter.ret = σ.ret := rfl
@@ -965,9 +1012,28 @@ def PEnv.enter (σ : PEnv) : PEnv := { σ with here := [] }
 /-- The identifiers `σ` in a block after the declaration `d`, as far as
 the tags are concerned (`ltagItem`). -/
 def tagsD (dm : DataModel) (σ : PEnv) (d : Ast.Decl) : PEnv :=
-  match ltagItem dm σ d with
-  | some (σ1, _) => σ1
+  match ltagOf dm σ d with
+  | some σ1 => σ1
   | none => σ
+
+theorem tagsD_item {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
+    {o : Option (String × CType × Bool × Option Ast.Init)} (h : ltagItem dm σ d = some (σ1, o)) :
+    tagsD dm σ d = σ1 := by
+  unfold tagsD; rw [ltagItem_tag h]
+
+/-- A typedef declaration declares no tag. -/
+theorem tagsD_tdef {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl} (h : ltdefDecl dm σ d = some σ1) :
+    tagsD dm σ d = σ := by
+  obtain ⟨x, t, c, h1, -⟩ := ltdefDecl_some h
+  obtain ⟨specs, ds, rfl, -⟩ := ltdef_some h1
+  rfl
+
+theorem tagsD_enum {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl} (h : lenumDecl dm σ d = some σ1) :
+    tagsD dm σ d = σ := by
+  unfold lenumDecl at h
+  split at h
+  · rfl
+  · cases h
 
 mutual
 /-- The identifiers `σ` after the statement `s` with the structure and
@@ -1075,9 +1141,25 @@ theorem PEnv.defBlock_call {dm : DataModel} {σ σ1 : PEnv} {k : CompositeKind} 
     σ1.call = σ.call := by
   rw [PEnv.defBlock_eq h]; rfl
 
-theorem ltagItem_withTy (dm : DataModel) (σ τ : PEnv) (d : Ast.Decl) :
+theorem ltagItem_withTy (dm : DataModel) (σ τ : PEnv) (d : Ast.Decl) (he : σ.ecs = τ.ecs) :
     ltagItem dm (σ.withTy τ) d = (ltagItem dm τ d).map fun r => (σ.withTy r.1, r.2) := by
   unfold ltagItem
+  split
+  · simp [PEnv.fwdTag_withTy]
+  · rw [PEnv.defBlock_withTy]
+    rcases hd : τ.defBlock dm _ _ _ with _ | σ1
+    · rfl
+    · simp only [Option.map_some]
+      split <;> simp_all
+      subst_vars
+      rw [PEnv.withTy_stags, show (σ.withTy σ1).ecs = σ1.ecs by
+        rw [PEnv.defBlock_ecs hd, ← he]; rfl]
+      cases ldecl dm σ1.ecs σ1.stags (fun _ => none) _ <;> rfl
+  · rfl
+
+theorem ltagOf_withTy (dm : DataModel) (σ τ : PEnv) (d : Ast.Decl) :
+    ltagOf dm (σ.withTy τ) d = (ltagOf dm τ d).map fun r => σ.withTy r := by
+  unfold ltagOf
   split
   · simp [PEnv.fwdTag_withTy]
   · rw [PEnv.defBlock_withTy]
@@ -1086,16 +1168,13 @@ theorem ltagItem_withTy (dm : DataModel) (σ τ : PEnv) (d : Ast.Decl) :
     | some σ1 =>
       simp only [Option.map_some]
       split <;> simp_all
-      subst_vars
-      rw [PEnv.withTy_stags]
-      cases ldecl dm (fun _ => none) σ1.stags (fun _ => none) _ <;> rfl
   · rfl
 
 theorem tagsD_withTy (dm : DataModel) (σ τ : PEnv) (d : Ast.Decl) :
     tagsD dm (σ.withTy τ) d = σ.withTy (tagsD dm τ d) := by
   unfold tagsD
-  rw [ltagItem_withTy]
-  cases ltagItem dm τ d with
+  rw [ltagOf_withTy]
+  cases ltagOf dm τ d with
   | none => rfl
   | some r => rfl
 
@@ -1366,15 +1445,16 @@ def lsub (E : TypeEnv) (t : CType) (off : Nat) (path : List LStep) (i : Nat) :
 
 /-- The subobject of the current object, of type `t`, that a designation
 designates (§6.7.9p17): `[k]` element `k` of an array, `k` an integer
-constant that is not negative (§6.7.9p6); `.m` the member `m` of a
+constant expression that is not negative (§6.7.9p6), with the
+enumeration constants `ec` in scope (`caseVal`, §6.6p6); `.m` the member `m` of a
 structure or of a union (§6.7.9p7); no designator the next subobject,
 `idx`. With the designators after the first, which are for that
 subobject (§6.7.9p18). -/
-def ldesig (E : TypeEnv) (t : CType) (idx : Nat) :
+def ldesig (ec : String → Option Int) (E : TypeEnv) (t : CType) (idx : Nat) :
     List Ast.Designator → Option (Nat × List Ast.Designator)
   | [] => some (idx, [])
   | .index e :: ds =>
-    match t, caseVal dm (fun _ => none) e with
+    match t, caseVal dm ec e with
     | .array .., some v => if v < 0 then none else some (v.toNat, ds)
     | _, _ => none
   | .field f :: ds =>
@@ -1456,7 +1536,7 @@ structure or a union (`llist`, §6.7.9p16, p17); a string literal,
 perhaps in braces, an array of characters (`lchars`, §6.7.9p14). Another
 expression for an array, a structure or a union, and an empty list
 (§6.7.9p1), are not of the fragment. -/
-def lobj (E : TypeEnv) (ok : CType → Ast.Expr → Bool) :
+def lobj (ec : String → Option Int) (E : TypeEnv) (ok : CType → Ast.Expr → Bool) :
     Nat → CType → Nat → List LStep → Ast.Init → Option (List LLeaf)
   | 0, _, _, _, _ => none
   | n + 1, t, off, path, i =>
@@ -1466,12 +1546,12 @@ def lobj (E : TypeEnv) (ok : CType → Ast.Expr → Bool) :
     match t, i with
     | .array .., .list items _ | .composite .., .list items _ =>
       if items.isEmpty then none else
-      match llist E ok n t off path items true true with
+      match llist ec E ok n t off path items true true with
       | some (ls, []) => some ls
       | _ => none
     | .array .., .expr _ | .composite .., .expr _ => none
     | _, .expr x => if ok t x then some [⟨off, t, path, x, none, none⟩] else none
-    | _, .list [.mk [] i'] _ => lobj E ok n t off path i'
+    | _, .list [.mk [] i'] _ => lobj ec E ok n t off path i'
     | _, .list .. => none
   termination_by structural n _ _ _ _ => n
 
@@ -1482,13 +1562,13 @@ enclosing list started it, for a subaggregate without braces, and it
 takes only as many initializers as the subaggregate has subobjects
 (§6.7.9p20); `first` says that a designation of the first item is for
 this aggregate. With the initializers left over. -/
-def llist (E : TypeEnv) (ok : CType → Ast.Expr → Bool) :
+def llist (ec : String → Option Int) (E : TypeEnv) (ok : CType → Ast.Expr → Bool) :
     Nat → CType → Nat → List LStep → List Ast.InitItem → Bool → Bool →
     Option (List LLeaf × List Ast.InitItem)
   | 0, _, _, _, _, _, _ => none
   | n + 1, t, off, path, items, braced, first =>
     match lcount E t with
-    | some count => litems E ok n t off path items braced first 0 count
+    | some count => litems ec E ok n t off path items braced first 0 count
     | none => none
   termination_by structural n _ _ _ _ _ _ => n
 
@@ -1504,14 +1584,14 @@ its first member or the one designated (§6.7.9p17), which a mark
 starts a list without braces for it, which takes the initializers it
 needs (§6.7.9p20). Past the last subobject, a list with braces has too
 many initializers (§6.7.9p2), and one without ends. -/
-def litems (E : TypeEnv) (ok : CType → Ast.Expr → Bool) :
+def litems (ec : String → Option Int) (E : TypeEnv) (ok : CType → Ast.Expr → Bool) :
     Nat → CType → Nat → List LStep → List Ast.InitItem → Bool → Bool → Nat → Nat →
     Option (List LLeaf × List Ast.InitItem)
   | 0, _, _, _, _, _, _, _, _ => none
   | _ + 1, _, _, _, [], _, _, _, _ => some ([], [])
   | n + 1, t, off, path, .mk desig i :: rest, braced, first, idx, count =>
     if !desig.isEmpty && !(braced || first) then some ([], .mk desig i :: rest) else
-    match ldesig dm E t idx desig with
+    match ldesig dm ec E t idx desig with
     | none => none
     | some (idx, desig') =>
       if lfull t desig.isEmpty idx count then
@@ -1521,22 +1601,22 @@ def litems (E : TypeEnv) (ok : CType → Ast.Expr → Bool) :
       | none => none
       | some (soff, sty, spath) =>
         if !desig'.isEmpty then
-          match llist E ok n sty soff spath (.mk desig' i :: rest) false true with
+          match llist ec E ok n sty soff spath (.mk desig' i :: rest) false true with
           | some (ls, rest') =>
-            (litems E ok n t off path rest' braced false (idx + 1) count).map
+            (litems ec E ok n t off path rest' braced false (idx + 1) count).map
               fun r => (lmark t off path idx ++ ls ++ r.1, r.2)
           | none => none
         else if lelide i sty then
-          match llist E ok n sty soff spath (.mk [] i :: rest) false false with
+          match llist ec E ok n sty soff spath (.mk [] i :: rest) false false with
           | some (ls, rest') =>
             if rest.length + 1 ≤ rest'.length then none else
-            (litems E ok n t off path rest' braced false (idx + 1) count).map
+            (litems ec E ok n t off path rest' braced false (idx + 1) count).map
               fun r => (lmark t off path idx ++ ls ++ r.1, r.2)
           | none => none
         else
-          match lobj E ok n sty soff spath i with
+          match lobj ec E ok n sty soff spath i with
           | some ls =>
-            (litems E ok n t off path rest braced false (idx + 1) count).map
+            (litems ec E ok n t off path rest braced false (idx + 1) count).map
               fun r => (lmark t off path idx ++ ls ++ r.1, r.2)
           | none => none
   termination_by structural n _ _ _ _ _ _ _ _ => n
@@ -1656,7 +1736,7 @@ in order. -/
 def linitI (σ : PEnv) (m : Mem) (t : CType) (p : Pointer) : Ast.Init → Except Err Mem
   | .expr e => linit dm σ m t p e
   | .list items b =>
-    match lobj dm σ.tags (lok dm σ) lfuel t 0 [] (.list items b) with
+    match lobj dm σ.ecs σ.tags (lok dm σ) lfuel t 0 [] (.list items b) with
     | some ls => do
       let m ← lzeros dm σ p ((lscalars dm σ.tags (lpick ls) lfuel t 0 []).filter
         fun z => !lcovers dm σ.tags ls z.1 z.2.1) m
@@ -1675,7 +1755,7 @@ def linitIOk (σ : PEnv) (t : CType) : Ast.Init → Bool
     laggOk dm σ.tags lfuel t && (match t with
       | .array .. | .composite .. => true
       | _ => false) &&
-    match lobj dm σ.tags (lok dm σ) lfuel t 0 [] (.list items b) with
+    match lobj dm σ.ecs σ.tags (lok dm σ) lfuel t 0 [] (.list items b) with
     | some ls => ls.any (·.pk.isNone) && lpkOk ls &&
       ls.all fun l => decide (l.off + szOf dm σ.tags l.ty ≤ szOf dm σ.tags t)
     | none => false
@@ -1700,7 +1780,8 @@ def lspan (k : Nat) (ls : List LLeaf) : Nat :=
   ls.foldr (fun l n => max (lidx k l) n) 0
 
 /-- The type of the object that a declaration of the type `t` with the
-initializer `i` declares, of the structure and union types `E`: an
+initializer `i` declares, of the structure and union types `E`, with the
+enumeration constants `ec` in scope in the initializer (§6.6p6): an
 array of unknown size is completed by its initializer, at the end of
 it (§6.7.9p22). Its size is then that of the largest indexed element
 with an initializer, of the leaves of the list (`lobj`, §6.7.9p17,
@@ -1708,12 +1789,12 @@ p20, whatever their expressions), or for a string literal its length
 with its null character (§6.7.9p14). A list whose leaves are not of
 the fragment leaves the type incomplete, which is then not of the
 fragment (`ldeclOk`). Any other type is complete already: `t`. -/
-def ldim (E : TypeEnv) (t : CType) : Option Ast.Init → CType
+def ldim (ec : String → Option Int) (E : TypeEnv) (t : CType) : Option Ast.Init → CType
   | none => t
   | some i =>
     match t with
     | .array e 0 =>
-      match lobj dm E (fun _ _ => true) lfuel (.array e (lmax dm)) 0 [] i with
+      match lobj dm ec E (fun _ _ => true) lfuel (.array e (lmax dm)) 0 [] i with
       | some ls => .array e (lspan 0 ls)
       | none => t
     | _ => t
@@ -1730,11 +1811,11 @@ def blockTys (σ : PEnv) : List Ast.BlockItem → List CType
   | [] => []
   | .decl _ d :: rest =>
     match ldecl dm σ.ecs σ.stags σ.tds d with
-    | some (x, t, c, i) => ldim dm σ.tags t i :: blockTys (σ.bind x (.obj (ldim dm σ.tags t i) c default)) rest
+    | some (x, t, c, i) => ldim dm (σ.ecsIn x) σ.tags t i :: blockTys (σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags t i) c default)) rest
     | none =>
       match ltagItem dm σ d with
       | some (σ1, some (x, t, c, i)) =>
-        ldim dm σ1.tags t i :: blockTys (σ1.bind x (.obj (ldim dm σ1.tags t i) c default)) rest
+        ldim dm (σ1.ecsIn x) σ1.tags t i :: blockTys (σ1.bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags t i) c default)) rest
       | some (σ1, none) => blockTys σ1 rest
       | none =>
         match lenumDecl dm σ d with
@@ -1783,11 +1864,11 @@ def lstmtOk (σ : PEnv) : Ast.Stmt → Bool
         st.all (peffOk dm (σ.enter.bind x (.obj t k default))) &&
         lstmtOk (σ.enter.bind x (.obj t k default)) b)
     | some (x, t, k, some i) =>
-      ldeclOk dm σ.enter x (ldim dm σ.tags t (some i)) &&
-        linitIOk dm (σ.enter.bind x (.obj t k default)) (ldim dm σ.tags t (some i)) i &&
-        (c.all (pcondOk dm (σ.enter.bind x (.obj (ldim dm σ.tags t (some i)) k default))) &&
-          st.all (peffOk dm (σ.enter.bind x (.obj (ldim dm σ.tags t (some i)) k default))) &&
-          lstmtOk (σ.enter.bind x (.obj (ldim dm σ.tags t (some i)) k default)) b)
+      ldeclOk dm σ.enter x (ldim dm (σ.ecsIn x) σ.tags t (some i)) &&
+        linitIOk dm (σ.enter.bind x (.obj t k default)) (ldim dm (σ.ecsIn x) σ.tags t (some i)) i &&
+        (c.all (pcondOk dm (σ.enter.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags t (some i)) k default))) &&
+          st.all (peffOk dm (σ.enter.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags t (some i)) k default))) &&
+          lstmtOk (σ.enter.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags t (some i)) k default)) b)
     | _ => false
   | .labeled _ b | .default b => lstmtOk σ b
   | .case e b => (caseVal dm σ.ecs e).isSome && lstmtOk σ b
@@ -1809,9 +1890,9 @@ def litemsOk (σ : PEnv) : List Ast.BlockItem → Bool
     | some (x, t, c, none) =>
       ldeclOk dm σ x t && lnoBits σ.tags Elab.fuel t && litemsOk (σ.bind x (.obj t c default)) rest
     | some (x, t, c, some i) =>
-      ldeclOk dm σ x (ldim dm σ.tags t (some i)) &&
-        linitIOk dm (σ.bind x (.obj t c default)) (ldim dm σ.tags t (some i)) i &&
-        litemsOk (σ.bind x (.obj (ldim dm σ.tags t (some i)) c default)) rest
+      ldeclOk dm σ x (ldim dm (σ.ecsIn x) σ.tags t (some i)) &&
+        linitIOk dm (σ.bind x (.obj t c default)) (ldim dm (σ.ecsIn x) σ.tags t (some i)) i &&
+        litemsOk (σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags t (some i)) c default)) rest
     | none =>
       match ltagItem dm σ d with
       | some (σ1, none) => litemsOk σ1 rest
@@ -1819,9 +1900,9 @@ def litemsOk (σ : PEnv) : List Ast.BlockItem → Bool
         ldeclOk dm σ1 x t && lnoBits σ1.tags Elab.fuel t &&
           litemsOk (σ1.bind x (.obj t c default)) rest
       | some (σ1, some (x, t, c, some i)) =>
-        ldeclOk dm σ1 x (ldim dm σ1.tags t (some i)) &&
-          linitIOk dm (σ1.bind x (.obj t c default)) (ldim dm σ1.tags t (some i)) i &&
-          litemsOk (σ1.bind x (.obj (ldim dm σ1.tags t (some i)) c default)) rest
+        ldeclOk dm σ1 x (ldim dm (σ1.ecsIn x) σ1.tags t (some i)) &&
+          linitIOk dm (σ1.bind x (.obj t c default)) (ldim dm (σ1.ecsIn x) σ1.tags t (some i)) i &&
+          litemsOk (σ1.bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags t (some i)) c default)) rest
       | none =>
         match lenumDecl dm σ d with
         | some σ1 => litemsOk σ1 rest
@@ -2028,14 +2109,14 @@ inductive LItems : PEnv → List Pointer → Mem → List Ast.BlockItem → Opti
   | declErr {σ p ps m l d rest x t c u} : ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, none) →
       lundef dm σ.tags m p t = .error u → LItems σ (p :: ps) m (.decl l d :: rest) none (.ub u)
   | declI {σ p ps m l d rest x t c i m1 r} : ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, some i) →
-      linitI dm (σ.bind x (.obj t c p)) m (ldim dm σ.tags t (some i)) p i = .ok m1 →
-      LItemsRun (σ.bind x (.obj (ldim dm σ.tags t (some i)) c p)) ps m1 rest none r →
+      linitI dm (σ.bind x (.obj t c p)) m (ldim dm (σ.ecsIn x) σ.tags t (some i)) p i = .ok m1 →
+      LItemsRun (σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags t (some i)) c p)) ps m1 rest none r →
       LItems σ (p :: ps) m (.decl l d :: rest) none r
   | declIErr {σ p ps m l d rest x t c i u} : ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, some i) →
-      linitI dm (σ.bind x (.obj t c p)) m (ldim dm σ.tags t (some i)) p i = .error u →
+      linitI dm (σ.bind x (.obj t c p)) m (ldim dm (σ.ecsIn x) σ.tags t (some i)) p i = .error u →
       LItems σ (p :: ps) m (.decl l d :: rest) none (lofErr u)
   | declL {σ p ps m l d rest x t c i tg r} : ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, i) →
-      LItemsRun (σ.bind x (.obj (ldim dm σ.tags t i) c p)) ps m rest (some tg) r →
+      LItemsRun (σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags t i) c p)) ps m rest (some tg) r →
       LItems σ (p :: ps) m (.decl l d :: rest) (some tg) r
   | fwd {σ ps m l u x rest tg r} :
       LItemsRun (σ.fwdTag (if u then .union else .struct) x) ps m rest tg r →
