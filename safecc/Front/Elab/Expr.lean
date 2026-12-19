@@ -354,6 +354,14 @@ def elabStruct : Nat → Bool → Option String → List Ast.StructDecl → E CT
       set { s with tenv := tenv, composites := s.composites.push d,
                    bitFields := if bfs.isEmpty then s.bitFields else ((kind, core), bfs) :: s.bitFields }
     | none => err s!"the definition of {CType.composite kind core} is not valid"
+    -- a type without a tag is the one `anonTag` names after its definition
+    -- (`structCore`), also where the types without a tag its members
+    -- define have taken the name since
+    match tag with
+    | none =>
+      let ti : TagInfo := { isEnum := false, kind := kind, core := core }
+      if (← lookupTagHere anonTag) ≠ some ti then bindTag anonTag ti
+    | some _ => pure ()
     match flexM with
     | some (x, elem, c, v) =>
       -- after the members before it, aligned as its elements are

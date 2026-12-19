@@ -2306,7 +2306,55 @@ struct { long l; } k = {5};"
 -- §6.7p2: without a declarator it declares nothing
 #guard lunitOf "struct { int x; }; int main(void) { return 0; }" == none
 -- outside the fragment: a member whose type is defined in the member list
+-- without a tag
 #guard lunitOf "struct P { struct { int a; } in; } p; int main(void) { return 0; }" == none
+
+/-! ## Types defined in member lists (§6.2.1p4, §6.7.2.1, §6.7.2.3) -/
+
+-- a structure or union type with a tag defined in a member list at file
+-- scope: its tag is in scope at file scope after it, before the members
+-- after it
+def nestF : String := "struct S { struct T { int x; long y; } t; union U { int a; char c; } u;
+  struct T t2; int z; };
+struct S g;
+int main(void) { struct S s; struct T t = {1, 2}; union U v; v.a = 3;
+  s.t = t; s.t2.x = 4; s.u = v; s.z = 5; g.t.y = 6;
+  return s.t.x + (int)s.t.y + s.u.a + s.t2.x + s.z + (int)g.t.y; }"
+#guard lunitOf nestF == some ["main"]
+#guard coreRun nestF == some 21
+#guard coreTagsOf nestF == some ["T", "U", "S"]
+-- in the member list of a type without a tag, and nested twice
+def nestA : String := "struct { struct A { struct B { int b; } b; int a; } x; int y; } g;
+int main(void) { struct B b = {2}; g.x.b = b; g.x.a = 3; g.y = 4; struct A a = g.x;
+  return a.b.b + a.a + g.y; }"
+#guard lunitOf nestA == some ["main"]
+#guard coreRun nestA == some 9
+#guard coreTagsOf nestA == some ["B", "A", ".anon.b0"]
+-- with bit-fields and const members in the inner type
+#guard coreRun "struct S { struct T { unsigned a : 3; const int c; int d; } t; int z; } g = {{5, 7, 1}, 2};
+  int main(void) { g.t.a = 6; return g.t.a + g.t.c + g.t.d + g.z; }" == some 16
+#guard lunitOf "struct S { struct T { const int c; } t; } g;
+  int main(void) { g.t.c = 1; return 0; }" == none
+-- §6.7.2.3p1: a tag that names a type in scope, or the type whose member
+-- list it is in, is not defined again
+#guard lunitOf "struct S { struct S { int x; } t; }; int main(void) { return 0; }" == none
+#guard lunitOf "struct T { int x; }; struct S { struct T { int x; } t; };
+  int main(void) { return 0; }" == none
+#guard lunitOf "struct S { struct T { int x; } t; struct T { int y; } u; };
+  int main(void) { return 0; }" == none
+-- §6.7.2.1p2: a member declaration that declares no member
+#guard lunitOf "struct S { struct T { int x; }; int y; }; int main(void) { return 0; }" == none
+-- regression: the declarators after the first of a type without a tag
+-- (`Ast.splitUnit`, `anonTag`) are of that type, not of a type without a
+-- tag defined in its member list (§6.7p1, §6.7.2.3p6)
+#guard coreRun "struct { struct { int a; } in; int b; } x, y;
+  int main(void) { y.b = 3; y.in.a = 4; return y.b + y.in.a; }" == some 7
+#guard coreRun "struct { struct { char b; } in; long b; } x, y;
+  int main(void) { return (int)sizeof(y); }" == some 16
+#guard coreRun "int main(void) { struct { struct { char b; } in; long b; } x, y;
+  return (int)sizeof(y); }" == some 16
+#guard coreRun "struct S { struct { char b; } p, q; long b; } x;
+  int main(void) { x.q.b = 2; return x.q.b + (int)sizeof(x.q); }" == some 3
 
 /-! ## Structures with bit-fields (§6.7.2.1p9–p12) -/
 
@@ -2426,31 +2474,19 @@ def surfLayout (ms : List LMem) :
   int main(void) { struct S s; s.a = 9; s.b = 7; s.b++; s.c = 2; return s.a + s.b + s.c; }"
   == some (-5)
 
-/-- The theorem applies: the elaborator gives a structure type with
-bit-fields the surface layout (`lpack`), with its bit-fields. -/
-example (n : Nat) (u : Bool) (tag : String) (members : List Ast.StructDecl) (s s' : Elab.St)
-    (t : CType) (stags : String → Option (CompositeKind × String)) (ms : List LMem) (p : LPack)
-    (E : TypeEnv) (hm : members.mapM (lfield stags fun _ => none) = some ms)
-    (hok : ∀ m ∈ ms, lmemOk s.dm s.tenv m = true) (hnd : (ms.filterMap LMem.name?).Nodup)
-    (hp : lpack s.dm s.tenv u {} ms = some p)
-    (hdef : TypeEnv.define s.dm s.tenv
-      (CompositeDef.mk (if u then .union else .struct) tag p.final p.align) = some E)
-    (hpos : ∀ ci ∈ s.tenv, 0 < ci.size) (hs : PSane s.dm) (hfl : s.flex = [])
-    (f0 : List (String × Elab.TagInfo)) (fs0 : List (List (String × Elab.TagInfo)))
-    (htg : s.tags = f0 :: fs0)
-    (hT : ∀ (s1 : Elab.St), s1.tags =
-      ((tag, Elab.TagInfo.mk false (if u then .union else .struct) tag) :: f0) :: fs0 →
-      TagsOk stags s1)
-    (hhere : s.tags.head?.bind (·.lookup tag) = none) (hfile : s.ids.length ≤ 1)
-    (hct : tag ∉ s.coreTags)
-    (hnx : s.tagNext.lookup tag = none)
-    (he : Elab.elabStruct (n + 1) u (some tag) members s = .ok (t, s')) :
-    t = .composite (if u then .union else .struct) tag ∧
-      s'.bitFields = if p.bfs.isEmpty then s.bitFields
-        else (((if u then .union else .struct), tag), p.bfs) :: s.bitFields := by
-  obtain ⟨rfl, rfl⟩ := elabStruct_ok n u tag members s s' t stags ms hm hok hnd hp hdef hpos hs hfl
-    f0 fs0 htg hT hhere hfile hct hnx he
-  exact ⟨rfl, rfl⟩
+/-- The theorem applies: the elaborator gives a structure or union type
+of the fragment at file scope, whose members may define types, the
+surface layout (`lpack`), with its bit-fields. -/
+example (dm : DataModel) (hs : PSane dm) (n : Nat) (u : Bool) (tag : Option String)
+    (members : List Ast.StructDecl) (σ σ1 : PEnv) (s s' : Elab.St) (t : CType)
+    (h : FileTags dm σ s) (hdm : s.dm = dm) (hfile : s.ids.length ≤ 1)
+    (hd : ldefine dm [] σ u tag members = some σ1)
+    (he : Elab.elabStruct (n + 1) u tag members s = .ok (t, s')) :
+    ∃ c, t = .composite (if u then .union else .struct) c ∧
+      σ1.stags (tagOf tag) = some ((if u then .union else .struct), c) ∧
+      FileTags dm σ1 s' ∧ s'.bitFields = σ1.bits := by
+  obtain ⟨c, ht, hst, hF, -⟩ := ldefine_elab hs n h.toP hdm hfile hd he
+  exact ⟨c, ht, hst, hF.toF, hF.bits⟩
 
 
 /-! ## Several declarators in one declaration (`Ast.splitUnit`, §6.7p1, §6.7.2.1p1) -/

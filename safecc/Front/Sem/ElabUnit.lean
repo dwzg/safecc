@@ -2578,37 +2578,26 @@ functions and objects before it are in the scope of the types before
 it, which the types after it extend. -/
 theorem UInv.tagDef (hs : PSane dm) {pre : List (String × LFun)} {σ σ1 : PEnv} {s s' : Elab.St}
     {n : Nat} {u : Bool}
-    {tag : Option String} {members : List Ast.StructDecl} {ms : List LMem} {t : CType}
+    {tag : Option String} {members : List Ast.StructDecl} {t : CType}
     (h : UInv dm ptrs FS pre OS opre σ s)
-    (hm : members.mapM (lfield (lscopeIn σ.stags tag) fun _ => none) = some ms)
-    (hd : σ.defTagO dm (if u then .union else .struct) tag ms = some σ1)
+    (hd : ldefine dm [] σ u tag members = some σ1)
     (he : elabStruct (n + 1) u tag members s = .ok (t, s')) :
     ∃ c, t = .composite (if u then .union else .struct) c ∧
       σ1.stags (tagOf tag) = some ((if u then .union else .struct), c) ∧
       UInv dm ptrs FS pre OS opre σ1 s' := by
-  cases tag with
-  | some tag =>
-    obtain ⟨ht, hft, ct, tsrc, tn, tg, mq, te, co, bf, rfl⟩ :=
-      FileTags.define hs h.ft h.edm h.one hm hd he
-    obtain ⟨_, _, _, _, _, _, E, _, hE, rfl⟩ := defTag_some hd
-    refine ⟨tag, ht, by simp [tagOf], ⟨⟨h.edm, h.guard, hft, h.scope, h.dcall, h.den, h.ids, h.oids,
-      fun y g r ps hy t ht => objTy_ext (define_ext hE) t (h.fnps y g r ps hy t ht), h.enum, h.tdef⟩,
-      h.multi,
-      h.unit,
-      h.ld, h.one, h.ls.ids rfl, h.bound, h.funs, h.units, h.objs, h.obound,
-      fun yf hyf => ⟨(h.ftags yf hyf).1.trans (define_ext hE), (h.ftags yf hyf).2⟩,
-      fun o ho => (h.otags o ho).trans (define_ext hE), h.onodup⟩⟩
-  | none =>
-    obtain ⟨ht, hft, ct, tsrc, tc, tg, mq, te, co, bf, rfl⟩ :=
-      FileTags.defineAnon hs h.ft h.edm hm hd he
-    obtain ⟨_, _, _, _, E, _, hE, rfl⟩ := defAnon_some hd
-    refine ⟨_, ht, by simp [tagOf], ⟨⟨h.edm, h.guard, hft, h.scope, h.dcall, h.den, h.ids, h.oids,
-      fun y g r ps hy t ht => objTy_ext (define_ext hE) t (h.fnps y g r ps hy t ht), h.enum, h.tdef⟩,
-      h.multi,
-      h.unit,
-      h.ld, h.one, h.ls.ids rfl, h.bound, h.funs, h.units, h.objs, h.obound,
-      fun yf hyf => ⟨(h.ftags yf hyf).1.trans (define_ext hE), (h.ftags yf hyf).2⟩,
-      fun o ho => (h.otags o ho).trans (define_ext hE), h.onodup⟩⟩
+  obtain ⟨c, ht, hst, hF, hfr, hX, -, -, -⟩ := ldefine_elab hs n h.ft.toP h.edm h.one hd he
+  obtain ⟨hids, -, hcall⟩ := ldefine_ids hd
+  have hF' := hF.toF
+  rw [hfr] at hF' ⊢
+  refine ⟨c, ht, hst, ⟨⟨h.edm, h.guard, hF', h.scope, hcall.trans h.dcall,
+    fun y d hy => h.den y d (hids ▸ hy), fun y r ps hy => h.ids y r ps (hids ▸ hy),
+    fun y t c p hy => h.oids y t c p (hids ▸ hy),
+    fun y g r ps hy t ht => objTy_ext hX t (h.fnps y g r ps (hids ▸ hy) t ht),
+    fun y v hy => h.enum y v (hids ▸ hy), (PEnv.tds_of_ids hids) ▸ h.tdef⟩, h.multi,
+    h.unit, h.ld, h.one, h.ls.ids hids, fun y hy => hids ▸ h.bound y hy, h.funs, h.units, h.objs,
+    fun o ho => hids ▸ h.obound o ho,
+    fun yf hyf => ⟨(h.ftags yf hyf).1.trans hX, (h.ftags yf hyf).2⟩,
+    fun o ho => (h.otags o ho).trans hX, h.onodup⟩⟩
 
 end
 
@@ -2625,11 +2614,10 @@ structure or union type and declares an object of it (§6.7.2.3p6,
 say. -/
 theorem UInv.tagObj (hs : PSane dm) {pre : List (String × LFun)} {σ σ1 σ2 : PEnv} {s s' : Elab.St}
     {u : Bool} {tag : Option String}
-    {members : List Ast.StructDecl} {ms : List LMem}
+    {members : List Ast.StructDecl}
     {ds : List Ast.InitDeclarator} {x : String} {t : CType} {c : Bool} {init : Option Ast.Init}
     {out : List Stmt} {os2 : List (LObj × Bool)} (h : UInv dm ptrs FS pre OS opre σ s)
-    (hm : members.mapM (lfield (lscopeIn σ.stags tag) fun _ => none) = some ms)
-    (hd : σ.defTagO dm (if u then .union else .struct) tag ms = some σ1)
+    (hd : ldefine dm [] σ u tag members = some σ1)
     (hds : ds ≠ [])
     (hdl : ldecl dm σ1.ecs σ1.stags (fun _ => none) (.decl [.suRef u (tagOf tag)] ds) = some (x, t, c, init))
     (hlo : lobjDecl dm ptrs σ1 opre x t c init false = some (σ2, os2))
@@ -2639,7 +2627,7 @@ theorem UInv.tagObj (hs : PSane dm) {pre : List (String × LFun)} {σ σ1 σ2 : 
   obtain ⟨info, s1, h1, -⟩ := elabDecl_su (.inr hds) he
   rw [fuel_eq] at h1
   obtain ⟨t', S, hS⟩ := elabSpecs_su_ok h1
-  obtain ⟨c', rfl, hst1, hS1⟩ := h.tagDef hs hm hd hS
+  obtain ⟨c', rfl, hst1, hS1⟩ := h.tagDef hs hd hS
   refine hS1.lobj (ext := false) hs (ldecl_noTd hdl) (fun info' s2 h2 => ?_) (by intro h; cases h) h.one hlo hO he
   rw [fuel_eq] at h2
   obtain ⟨rfl, rfl⟩ := elabSpecs_def hS h2
@@ -2928,19 +2916,19 @@ theorem unit_loop (hs : PSane dm) {ptrs : String → Pointer} {FS : List (String
         exact unit_loop hs hnd hf hg rest _ s2 _ fsr _ s' h4 h1 hp hr
       · simp only at hext
         subst hext
-        obtain ⟨u, tag, members, ms, ds, rfl, hm, hdt, ⟨-, -, hr0⟩ | ⟨hds, r', hr0, hdl⟩⟩ :=
+        obtain ⟨u, tag, members, ds, rfl, hdt, ⟨-, -, hr0⟩ | ⟨hds, r', hr0, hdl⟩⟩ :=
           ltagDecl_some htd
         · cases hr0
         · simp only [Option.some.injEq] at hr0
           subst hr0
-          have h4 := (h.line l).tagObj hs hm hdt hds hdl hlo hO h3
+          have h4 := (h.line l).tagObj hs hdt hds hdl hlo hO h3
           exact unit_loop hs hnd hf hg rest _ s2 _ fsr _ s' h4 h1 hp hr
-    · obtain ⟨u, tag, members, ms, ds, rfl, hm, hdt, ⟨rfl, htg, -⟩ | ⟨hne, r', hr0, -⟩⟩ :=
+    · obtain ⟨u, tag, members, ds, rfl, hdt, ⟨rfl, htg, -⟩ | ⟨hne, r', hr0, -⟩⟩ :=
         ltagDecl_some htd
       · obtain ⟨info, S1, hS1, hS⟩ := elabDecl_su (.inl htg) h3
         rw [fuel_eq] at hS1
         obtain ⟨t', S, hS2⟩ := elabSpecs_su_ok hS1
-        obtain ⟨c', rfl, -, h4⟩ := (h.line l).tagDef hs hm hdt hS2
+        obtain ⟨c', rfl, -, h4⟩ := (h.line l).tagDef hs hdt hS2
         obtain ⟨rfl, -⟩ := elabSpecs_def hS2 hS1
         rw [hS rfl] at hr
         exact unit_loop hs hnd hf hg rest _ _ _ fsr _ s' h4 h1 hp hr

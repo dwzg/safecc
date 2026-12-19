@@ -101,7 +101,7 @@ structure PEnv where
   type, its named bit-fields, each in the member of the core type that
   holds the run of bit-fields it belongs to, from a bit of that member,
   with its width and declared type (the psABI's layout, as
-  `PEnv.defTag` lays it out). -/
+  `PEnv.defCore` lays it out). -/
   bits : List ((CompositeKind × String) × List Elab.BitField) := []
 
 /-- The typedef names in scope (§6.7.8p3): for each, the type it names
