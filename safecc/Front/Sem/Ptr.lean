@@ -490,7 +490,8 @@ theorem pval_def (m : Mem) (e : Ast.Expr) :
 /-- The identifiers, the return type and the calls of `σ`, with the
 structure and union tags and types of `τ`. -/
 def PEnv.withTy (σ τ : PEnv) : PEnv :=
-  { σ with tags := τ.tags, cq := τ.cq, stags := τ.stags, ntag := τ.ntag, here := τ.here }
+  { σ with tags := τ.tags, cq := τ.cq, stags := τ.stags, ntag := τ.ntag, here := τ.here,
+           bits := τ.bits }
 
 @[simp] theorem PEnv.withTy_self (σ : PEnv) : σ.withTy σ = σ := rfl
 
@@ -502,5 +503,6 @@ def PEnv.withTy (σ τ : PEnv) : PEnv :=
 @[simp] theorem PEnv.withTy_stags (σ τ : PEnv) : (σ.withTy τ).stags = τ.stags := rfl
 @[simp] theorem PEnv.withTy_ntag (σ τ : PEnv) : (σ.withTy τ).ntag = τ.ntag := rfl
 @[simp] theorem PEnv.withTy_here (σ τ : PEnv) : (σ.withTy τ).here = τ.here := rfl
+@[simp] theorem PEnv.withTy_bits (σ τ : PEnv) : (σ.withTy τ).bits = τ.bits := rfl
 
 end safecc.Front.Sem

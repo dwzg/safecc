@@ -2525,7 +2525,7 @@ the typedef names in scope, which the elaborator binds to the same types
 example (dm : DataModel) (hs : PSane dm) (n : Nat) (u : Bool) (tag : Option String)
     (members : List Ast.StructDecl) (σ σ1 : PEnv) (s s' : Elab.St) (t : CType)
     (h : FileTags dm σ s) (hdm : s.dm = dm) (hfile : s.ids.length ≤ 1) (htd : TdOk σ.tds s.ids)
-    (hd : ldefine dm σ u tag members = some σ1)
+    (hd : ldefine dm false σ u tag members = some σ1)
     (he : Elab.elabStruct (n + 1) u tag members s = .ok (t, s')) :
     ∃ c, t = .composite (if u then .union else .struct) c ∧
       σ1.stags (tagOf tag) = some ((if u then .union else .struct), c) ∧
@@ -3054,5 +3054,55 @@ def ltysOf (src : String) : Option (List CType) :=
 -- not yet of the fragment: a bit-field reached through an anonymous member
 #guard lunitOf "struct S { struct { unsigned f : 3; }; };
   int main(void) { struct S s; s.f = 1; return s.f; }" == none
+
+/-! ## Types defined in member lists in a block (§6.2.1p4, §6.7.2.1, §6.7.2.3) -/
+
+/-- The theorem applies: the elaborator gives a structure or union type
+defined in a block, whose members may define types themselves, the types
+the surface semantics has, and the agreement of the block after it. -/
+example (dm : DataModel) (hs : PSane dm) (n : Nat) (u : Bool) (tag : Option String)
+    (members : List Ast.StructDecl) (σ σ1 : PEnv) (s s' : Elab.St) (t : CType)
+    (ctx : Ctx Stmt) (env : C.Env) (ha : PAgrees dm σ s ctx env) (hh : HereAg σ s)
+    (hl2 : 2 ≤ s.ids.length) (hd : ldefine dm true σ u tag members = some σ1)
+    (he : Elab.elabStruct (n + 1) u tag members s = .ok (t, s')) :
+    ∃ c, t = .composite (if u then .union else .struct) c ∧
+      σ1.stags (tagOf tag) = some ((if u then .union else .struct), c) ∧
+      HereAg σ1 s' ∧ s'.bitFields = σ1.bits := by
+  obtain ⟨c, ht, hst, -, hB, -⟩ := ldefine_elabB hs n (BlockTagsP.ofAgrees ha hh) ha.dm hl2 hd he
+  exact ⟨c, ht, hst, hB.here, hB.bits⟩
+
+-- a structure type with a tag defined in a member list in a block: its
+-- tag is in scope in the block after it (§6.2.1p4)
+#guard lunitOf "int main(void) { struct S { struct T { int a; } t; int b; } s; struct T u;
+  s.t.a = 1; s.b = 2; u.a = 3; return s.t.a + s.b + u.a; }" == some ["main"]
+#guard coreRun "int main(void) { struct S { struct T { int a; } t; int b; } s; struct T u;
+  s.t.a = 1; s.b = 2; u.a = 3; return s.t.a + s.b + u.a; }" == some 6
+-- types without a tag defined in a member list in a block (§6.7.2.3p6),
+-- nested twice
+#guard coreRun "int main(void) { struct S { struct { int x; struct { char c; } in; } m; int b; } s;
+  s.m.x = 4; s.m.in.c = 2; s.b = 1; return s.m.x + s.m.in.c + s.b + sizeof(struct S); }" == some 19
+-- a tag defined in a member list hides the tag of the enclosing scope
+-- (§6.2.1p4)
+#guard coreRun "struct T { int a; }; int main(void) { struct S { struct T { long b; char c; } t; } s;
+  s.t.b = 7; return s.t.b + sizeof(struct T); }" == some 23
+-- anonymous structures and unions as members in a block (§6.7.2.1p13)
+#guard lunitOf "int main(void) { struct S { int a; union { int b; long c; }; } s;
+  s.a = 1; s.b = 2; return s.a + s.b; }" == some ["main"]
+#guard coreRun "int main(void) { struct S { int a; union { int b; long c; }; } s;
+  s.a = 1; s.b = 2; return s.a + s.b + sizeof(struct S); }" == some 19
+#guard coreRun "int main(void) { union U { struct { int a; int b; }; long c; } u;
+  u.a = 1; u.b = 2; return u.a + u.b; }" == some 3
+-- the names of the members, those of anonymous members among them, are
+-- distinct (§6.7.2.1p13, §6.2.3p1)
+#guard lunitOf "int main(void) { struct S { int a; union { int a; long c; }; } s; return 0; }" == none
+-- a tag defined in a member list is declared in the block: a second
+-- definition of it there is a redefinition (§6.7.2.3p1)
+#guard lunitOf "int main(void) { struct S { struct T { int a; } t; } s; struct T { int b; } v;
+  return 0; }" == none
+#guard lunitOf "int main(void) { struct S { struct S { int a; } t; } s; return 0; }" == none
+-- not yet of the fragment: a bit-field in a block, and a definition in a
+-- member list of a tag the block declares before
+#guard lunitOf "int main(void) { struct S { unsigned f : 3; } s; s.f = 1; return s.f; }" == none
+#guard lunitOf "int main(void) { struct T; struct S { struct T { int a; } t; } s; return 0; }" == none
 
 end SemTests

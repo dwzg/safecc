@@ -735,14 +735,11 @@ theorem PEnv.defineTag_ext {σ σ1 : PEnv} {k : CompositeKind} {c : String}
 @[simp] theorem PEnv.fwdTag_tags (σ : PEnv) (k : CompositeKind) (x : String) :
     (σ.fwdTag k x).tags = σ.tags := by unfold PEnv.fwdTag; split <;> rfl
 
-@[simp] theorem PEnv.declTag_tags (σ : PEnv) (k : CompositeKind) (o : Option String) :
-    (σ.declTag k o).tags = σ.tags := by cases o <;> simp [PEnv.declTag, PEnv.freshTag]
-
-theorem PEnv.defBlock_some {σ σ1 : PEnv} {k : CompositeKind} {x : Option String}
-    {members : List Ast.StructDecl} (h : σ.defBlock dm k x members = some σ1) :
-    ∃ ms c, members.mapM (lmember (σ.declTag k x).stags fun _ => none) = some ms ∧
-      (σ.declTag k x).stags (tagOf x) = some (k, c) ∧ (σ.declTag k x).defineTag dm k c ms = some σ1 := by
-  unfold PEnv.defBlock at h
+theorem PEnv.defAgain_some {σ σ1 : PEnv} {k : CompositeKind} {x : String}
+    {members : List Ast.StructDecl} (h : σ.defAgain dm k x members = some σ1) :
+    ∃ ms c, members.mapM (lmember σ.stags fun _ => none) = some ms ∧
+      σ.stags x = some (k, c) ∧ σ.defineTag dm k c ms = some σ1 := by
+  unfold PEnv.defAgain at h
   split at h
   · rename_i ms k' c hm hs
     split at h
@@ -752,12 +749,46 @@ theorem PEnv.defBlock_some {σ σ1 : PEnv} {k : CompositeKind} {x : Option Strin
     · cases h
   · cases h
 
-theorem PEnv.defBlock_ext {σ σ1 : PEnv} {k : CompositeKind} {x : Option String}
-    {members : List Ast.StructDecl} (h : σ.defBlock dm k x members = some σ1) :
+mutual
+/-- A definition only adds types, and counts on. -/
+theorem ldefine_ext : ∀ {blk : Bool} {σ σ1 : PEnv} {u : Bool}
+    {tag : Option String} {members : List Ast.StructDecl},
+    ldefine dm blk σ u tag members = some σ1 → TExt σ.tags σ1.tags ∧ σ.ntag ≤ σ1.ntag
+  | blk, σ, σ1, u, tag, members, h => by
+    obtain ⟨σ0, y, c, σ', ms, hf, hd, -, -, -, h4, -, -, h7, -⟩ := ldefine_some h
+    obtain ⟨_, _, _, p, E, _, hE, rfl⟩ := defCore_some hd
+    have := lfields_ext hf
+    exact ⟨(h4 ▸ this.1).trans (define_ext hE), Nat.le_trans h7 this.2⟩
+
+theorem lfields_ext : ∀ {blk : Bool} {σ σ2 : PEnv}
+    {members : List Ast.StructDecl} {ms : List LMem},
+    lfields dm blk σ members = some (σ2, ms) → TExt σ.tags σ2.tags ∧ σ.ntag ≤ σ2.ntag
+  | blk, σ, σ2, [], ms, h => by
+    simp only [lfields, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨TExt.refl _, Nat.le_refl _⟩
+  | blk, σ, σ2, d :: rest, ms, h => by
+    obtain ⟨σ1, m, ms', hs, hr, -⟩ := lfields_cons h
+    obtain ⟨d', -, -, -, hd⟩ := lfstep_some hs
+    have h2 := lfields_ext hr
+    rcases hd with ⟨rfl, -⟩ | ⟨u, x, members, ds, rfl, h1, -⟩
+    · exact h2
+    · have h1' := ldefine_ext h1
+      exact ⟨h1'.1.trans h2.1, Nat.le_trans h1'.2 h2.2⟩
+end
+
+theorem PEnv.defBlock_ext {σ σ1 : PEnv} {u : Bool} {x : Option String}
+    {members : List Ast.StructDecl} (h : σ.defBlock dm u x members = some σ1) :
     TExt σ.tags σ1.tags := by
-  obtain ⟨ms, c, -, -, hd⟩ := PEnv.defBlock_some h
-  have := PEnv.defineTag_ext hd
-  simpa using this
+  cases x with
+  | some x =>
+    by_cases hx : x ∈ σ.here
+    · simp only [PEnv.defBlock, hx, ↓reduceIte] at h
+      obtain ⟨ms, c, -, -, hd⟩ := PEnv.defAgain_some h
+      exact PEnv.defineTag_ext hd
+    · simp only [PEnv.defBlock, hx, ↓reduceIte] at h
+      exact (ldefine_ext h).1
+  | none => exact (ldefine_ext h).1
 
 theorem ltagItem_ext {σ σ1 : PEnv} {d : Ast.Decl} {o : Option (String × CType × Bool × Option Ast.Init)}
     (h : ltagItem dm σ d = some (σ1, o)) : TExt σ.tags σ1.tags := by
