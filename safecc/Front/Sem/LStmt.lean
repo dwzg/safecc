@@ -711,6 +711,29 @@ def PEnv.flexIn (σ : PEnv) : Nat → CType → Bool
   | n + 1, .array t _ => σ.flexIn n t
   | _, _ => false
 
+/-- Whether `t` is, with at most `n` types nested, a structure type with
+one of the flexible array members `fl` (§6.7.2.1p18), of the types `E`,
+a union type with a member of such a type, or an array of such a type
+(as `PEnv.flexIn`, of the parts of the identifiers it reads). -/
+def flexInE (fl : List ((CompositeKind × String) × (String × CType × Bool × Bool × Nat)))
+    (E : TypeEnv) : Nat → CType → Bool
+  | n + 1, .composite k tag =>
+    (fl.lookup (k, tag)).isSome ||
+      (k == .union && match E.find? k tag with
+        | some ci => ci.decl.members.any fun m => flexInE fl E n m.ty
+        | none => false)
+  | n + 1, .array t _ => flexInE fl E n t
+  | _, _ => false
+
+/-- Whether `t` is an array type whose elements are structures with one
+of the flexible array members `fl`, unions with a member of such a type,
+or arrays of such types: no object has such a type, as no element of an
+array is such a structure (§6.7.2.1p3). -/
+def flexArr (fl : List ((CompositeKind × String) × (String × CType × Bool × Bool × Nat)))
+    (E : TypeEnv) : CType → Bool
+  | .array t _ => flexInE fl E Elab.fuel t
+  | _ => false
+
 /-- The member declarations `ms` of a structure or union type of the
 kind `k`, with the identifiers in scope `σ`, as §6.7.2.1p3 and p18 have
 them: a flexible array member is the last member of a structure with
@@ -2344,9 +2367,10 @@ def lnoBits (E : TypeEnv) : Nat → CType → Bool
 
 /-- Whether the declaration of an object `x` of type `t` is of the
 fragment: `x` may be used in an expression, `t` is an object type of
-the fragment, and its size fits in `ptrdiff_t`. -/
+the fragment, not an array of structures with a flexible array member
+(§6.7.2.1p3, `flexArr`), and its size fits in `ptrdiff_t`. -/
 def ldeclOk (x : String) (t : CType) : Bool :=
-  !reserved x && objTy σ.tags t &&
+  !(reserved x || flexArr σ.flex σ.tags t) && objTy σ.tags t &&
     (sizeAlign dm σ.tags t).any fun p => decide ((p.1 : Int) ≤ dm.maxValue (pdKind dm))
 
 /-- The store of the value `r2` gives in the object of type `t` that `r1`
