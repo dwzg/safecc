@@ -442,6 +442,19 @@ def PEnv.freshTag (σ : PEnv) (k : CompositeKind) (x : String) : PEnv :=
     ntag := σ.ntag + 1
     here := x :: σ.here }
 
+/-- The identifiers `σ` after an enumeration specifier with the tag `o`,
+if any, and an enumerator list (§6.7.2.2, §6.7.2.3p6): the tag now
+declares the enumerated type in the current scope, and hides a tag of
+an enclosing scope (§6.2.1p4); no structure or union type is in scope by
+it any more. The enumerated type is `int` (§6.7.2.2p4, `lbase`): the
+semantics do not keep the tags of the enumerations, whose uses
+(§6.7.2.3p2, p3) are the elaborator's to check. -/
+def PEnv.enumTag (σ : PEnv) : Option String → PEnv
+  | none => σ
+  | some x => { σ with
+      stags := fun y => if y = x then none else σ.stags y
+      here := x :: σ.here }
+
 /-- The name by which the declarators of a definition of a structure or
 union type with the tag `o`, if any, name the type: the tag, or, for a
 type without a tag, `Elab.anonTag`, which is no tag of the source, as it
@@ -494,8 +507,9 @@ def ltagItem (dm : DataModel) (σ : PEnv) :
   | _ => none
 
 /-- The identifiers after a declaration in a block that declares a
-structure or union tag (§6.7.2.3), as far as the tags are concerned:
-those of `ltagItem`, whatever its declarator (`ltagItem_tag`). -/
+structure, union or enumeration tag (§6.7.2.3), as far as the tags are
+concerned: those of `ltagItem`, whatever its declarator (`ltagItem_tag`),
+or of `PEnv.enumTag`. -/
 def ltagOf (dm : DataModel) (σ : PEnv) : Ast.Decl → Option PEnv
   | .decl [.suRef u x] [] => some (σ.fwdTag (if u then .union else .struct) x)
   | .decl [.su u o members] ds =>
@@ -503,17 +517,18 @@ def ltagOf (dm : DataModel) (σ : PEnv) : Ast.Decl → Option PEnv
     | some σ1, [] => if o.isSome then some σ1 else none
     | some σ1, _ => some σ1
     | none, _ => none
+  | .decl [.enum o _ _] [] => some (σ.enumTag o)
   | _ => none
 
 theorem ltagItem_tag {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
     {o : Option (String × CType × Bool × Option Ast.Init)} (h : ltagItem dm σ d = some (σ1, o)) :
     ltagOf dm σ d = some σ1 := by
   unfold ltagItem at h
-  unfold ltagOf
   split at h
   · simp only [Option.some.injEq, Prod.mk.injEq] at h
-    rw [h.1]
-  · split at h
+    simp only [ltagOf]; rw [h.1]
+  · simp only [ltagOf]
+    split at h
     · split at h
       · simp only [Option.some.injEq, Prod.mk.injEq] at h
         simp_all
@@ -525,11 +540,12 @@ theorem ltagItem_tag {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
   · cases h
 
 /-- A declaration of the fragment that declares enumeration constants
-(§6.7p2, §6.7.2.2): an enumeration without a tag and without a
-declarator, `enum { ... };`, with the identifiers `σ`. The identifiers
-after it (`lenumerators`); the declaration declares no object. -/
+(§6.7p2, §6.7.2.2): an enumeration, with a tag (`PEnv.enumTag`) or
+without, and without a declarator, `enum { ... };` or `enum E { ... };`,
+with the identifiers `σ`. The identifiers after it (`lenumerators`);
+the declaration declares no object. -/
 def lenumDecl (dm : DataModel) (σ : PEnv) : Ast.Decl → Option PEnv
-  | .decl [.enum none items _] [] => lenumerators dm σ items 0
+  | .decl [.enum o items _] [] => lenumerators dm (σ.enumTag o) items 0
   | _ => none
 
 /-- A typedef declaration of the fragment (§6.7.8), with the identifiers
@@ -580,7 +596,7 @@ theorem ldecl_storage {dm : DataModel} (ec : String → Option Int)
   · rename_i specs' ptrs dd init he
     simp only [Ast.Decl.decl.injEq] at he
     obtain ⟨rfl, -⟩ := he
-    simp [lbaseP, lbase, primSpecs, suSpecs, tdSpecs]
+    simp [lbaseP, lbase, primSpecs, suSpecs, tdSpecs, enumSpecs]
   · rfl
 
 /-- A typedef declaration is not a declaration of an object. -/
@@ -663,16 +679,31 @@ theorem lenumerators_ret {dm : DataModel} {σ σ1 : PEnv} {items : List Ast.Enum
 
 theorem lenumDecl_some {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
     (h : lenumDecl dm σ d = some σ1) :
-    ∃ items c, d = .decl [.enum none items c] [] ∧ lenumerators dm σ items 0 = some σ1 := by
+    ∃ o items c, d = .decl [.enum o items c] [] ∧ lenumerators dm (σ.enumTag o) items 0 = some σ1 := by
   unfold lenumDecl at h
   split at h
-  · exact ⟨_, _, rfl, h⟩
+  · exact ⟨_, _, _, rfl, h⟩
   · cases h
+
+@[simp] theorem PEnv.enumTag_ids (σ : PEnv) (o : Option String) : (σ.enumTag o).ids = σ.ids := by
+  cases o <;> rfl
+
+@[simp] theorem PEnv.enumTag_ecs (σ : PEnv) (o : Option String) : (σ.enumTag o).ecs = σ.ecs := by
+  cases o <;> rfl
+
+@[simp] theorem PEnv.enumTag_tds (σ : PEnv) (o : Option String) : (σ.enumTag o).tds = σ.tds := by
+  cases o <;> rfl
+
+@[simp] theorem PEnv.enumTag_tags (σ : PEnv) (o : Option String) : (σ.enumTag o).tags = σ.tags := by
+  cases o <;> rfl
+
+@[simp] theorem PEnv.enumTag_ret (σ : PEnv) (o : Option String) : (σ.enumTag o).ret = σ.ret := by
+  cases o <;> rfl
 
 /-- The identifiers a declaration of enumeration constants declares
 (§6.7.2.2p3, `lenumDecl`). -/
 def lenumDeclIds : Ast.Decl → List String
-  | .decl [.enum none items _] [] => lenumIds items
+  | .decl [.enum _ items _] [] => lenumIds items
   | _ => []
 
 /-- A declaration of enumeration constants none of whose identifiers is
@@ -682,8 +713,9 @@ theorem lenumDecl_keep {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
     (h : lenumDecl dm σ d = some σ1)
     (hf : (lenumDeclIds d).all (fun y => (σ.ids y).isNone) = true) :
     ∀ y, (σ.ids y).isSome = true → σ1.ids y = σ.ids y := by
-  obtain ⟨items, c, rfl, h⟩ := lenumDecl_some h
+  obtain ⟨o, items, c, rfl, h⟩ := lenumDecl_some h
   intro y hy
+  rw [← PEnv.enumTag_ids σ o] at hy ⊢
   refine lenumerators_other h y fun hm => ?_
   have := List.all_eq_true.1 hf y hm
   simp only [Option.isNone_iff_eq_none] at this
@@ -693,16 +725,11 @@ theorem lenumDecl_keep {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
 denote no enumeration constant denote what they did before it. -/
 theorem lenumDecl_ids {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
     (h : lenumDecl dm σ d = some σ1) :
-    σ1 = { σ with ids := σ1.ids } ∧ ∀ y, σ1.ids y = σ.ids y ∨ ∃ v, σ1.ids y = some (.enumC v) := by
-  obtain ⟨_, _, -, h⟩ := lenumDecl_some h
+    ∃ o, σ1 = { σ.enumTag o with ids := σ1.ids } ∧
+      ∀ y, σ1.ids y = σ.ids y ∨ ∃ v, σ1.ids y = some (.enumC v) := by
+  obtain ⟨o, _, _, -, h⟩ := lenumDecl_some h
   obtain ⟨f, rfl, hf⟩ := lenumerators_some h
-  exact ⟨rfl, hf⟩
-
-/-- A declaration of enumeration constants declares no tag and no type. -/
-theorem lenumDecl_withTy {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
-    (h : lenumDecl dm σ d = some σ1) : σ1 = σ1.withTy σ := by
-  obtain ⟨e, -⟩ := lenumDecl_ids h
-  rw [e]; rfl
+  exact ⟨o, rfl, by simpa using hf⟩
 
 theorem ltdefDecl_some {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
     (h : ltdefDecl dm σ d = some σ1) :
@@ -785,7 +812,7 @@ theorem ecAfter_ldecl {σ : PEnv} {d : Ast.Decl} {x : String} {t : CType} {c : B
         have hs : ecSpecs dm σ.ecs specs = σ.ecs := by
           unfold ecSpecs
           split
-          · simp [lbaseP, lbase, primSpecs, suSpecs, tdSpecs] at hb
+          · simp [lbaseP, lbase, primSpecs, suSpecs, tdSpecs, enumSpecs] at hb
           · rfl
         rw [hs]
         split <;> rfl
@@ -843,11 +870,11 @@ theorem lenumerators_ecs {dm : DataModel} :
 
 /-- A declaration of enumeration constants (`lenumDecl`) declares them
 for what follows (§6.2.1p7). -/
-theorem ecAfter_enum {σ σ1 : PEnv} {items : List Ast.Enumerator} {c : Bool}
-    (h : lenumerators dm σ items 0 = some σ1) :
-    ecAfter dm σ.ecs (.decl [.enum none items c] []) = σ1.ecs := by
+theorem ecAfter_enum {σ σ1 : PEnv} {o : Option String} {items : List Ast.Enumerator} {c : Bool}
+    (h : lenumerators dm (σ.enumTag o) items 0 = some σ1) :
+    ecAfter dm σ.ecs (.decl [.enum o items c] []) = σ1.ecs := by
   obtain ⟨τ1, h1, h2⟩ := lenumerators_ecs (τ := PEnv.ofEcs σ.ecs)
-    (by funext y; simp only [PEnv.ecs, PEnv.ofEcs]; cases enumOf (σ.ids y) <;> rfl) h
+    (by funext y; simp only [PEnv.ecs, PEnv.ofEcs, PEnv.enumTag_ids]; cases enumOf (σ.ids y) <;> rfl) h
   funext y
   simp only [ecAfter, declNames, List.filterMap_nil, List.not_mem_nil, ite_false, ecSpecs, h1, h2]
 
@@ -873,7 +900,7 @@ theorem ecAfter_tdef {σ : PEnv} {d : Ast.Decl} {x : String} {t : CType} {c : Bo
             · rename_i specs' ptrs dd init he
               simp only [Ast.Decl.decl.injEq] at he
               obtain ⟨rfl, -⟩ := he
-              simp [lbaseP, lbase, primSpecs, suSpecs, tdSpecs] at hd
+              simp [lbaseP, lbase, primSpecs, suSpecs, tdSpecs, enumSpecs] at hd
             · cases hd
           · rfl
         have e2 : ecAfter dm σ.ecs (.decl (.storage "typedef" :: specs) ds) =
@@ -1021,6 +1048,14 @@ theorem tagsD_item {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
     tagsD dm σ d = σ1 := by
   unfold tagsD; rw [ltagItem_tag h]
 
+/-- A declaration of enumeration constants declares no type, but its tag,
+if any (`PEnv.enumTag`). -/
+theorem lenumDecl_withTy {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
+    (h : lenumDecl dm σ d = some σ1) : σ1 = σ1.withTy (tagsD dm σ d) := by
+  obtain ⟨o, items, c, rfl, h1⟩ := lenumDecl_some h
+  obtain ⟨f, rfl, -⟩ := lenumerators_some h1
+  cases o <;> rfl
+
 /-- A typedef declaration declares no tag. -/
 theorem tagsD_tdef {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl} (h : ltdefDecl dm σ d = some σ1) :
     tagsD dm σ d = σ := by
@@ -1029,11 +1064,9 @@ theorem tagsD_tdef {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl} (h : ltdefDec
   rfl
 
 theorem tagsD_enum {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl} (h : lenumDecl dm σ d = some σ1) :
-    tagsD dm σ d = σ := by
-  unfold lenumDecl at h
-  split at h
-  · rfl
-  · cases h
+    ∃ o, tagsD dm σ d = σ.enumTag o := by
+  obtain ⟨o, items, c, rfl, -⟩ := lenumDecl_some h
+  exact ⟨o, rfl⟩
 
 mutual
 /-- The identifiers `σ` after the statement `s` with the structure and
@@ -1157,6 +1190,10 @@ theorem ltagItem_withTy (dm : DataModel) (σ τ : PEnv) (d : Ast.Decl) (he : σ.
       cases ldecl dm σ1.ecs σ1.stags (fun _ => none) _ <;> rfl
   · rfl
 
+theorem PEnv.enumTag_withTy (σ τ : PEnv) (o : Option String) :
+    (σ.withTy τ).enumTag o = σ.withTy (τ.enumTag o) := by
+  cases o <;> rfl
+
 theorem ltagOf_withTy (dm : DataModel) (σ τ : PEnv) (d : Ast.Decl) :
     ltagOf dm (σ.withTy τ) d = (ltagOf dm τ d).map fun r => σ.withTy r := by
   unfold ltagOf
@@ -1168,6 +1205,7 @@ theorem ltagOf_withTy (dm : DataModel) (σ τ : PEnv) (d : Ast.Decl) :
     | some σ1 =>
       simp only [Option.map_some]
       split <;> simp_all
+  · simp [PEnv.enumTag_withTy]
   · rfl
 
 theorem tagsD_withTy (dm : DataModel) (σ τ : PEnv) (d : Ast.Decl) :
@@ -2125,9 +2163,9 @@ inductive LItems : PEnv → List Pointer → Mem → List Ast.BlockItem → Opti
       σ.defBlock dm (if u then .union else .struct) o members = some σ1 →
       LItems σ1 ps m (.decl l (.decl [.suRef u (tagOf o)] ds) :: rest) tg r →
       LItems σ ps m (.decl l (.decl [.su u o members] ds) :: rest) tg r
-  | enumD {σ ps m l items c rest tg σ1 r} : lenumerators dm σ items 0 = some σ1 →
+  | enumD {σ ps m l o items c rest tg σ1 r} : lenumerators dm (σ.enumTag o) items 0 = some σ1 →
       LItemsRun σ1 ps m rest tg r →
-      LItems σ ps m (.decl l (.decl [.enum none items c] []) :: rest) tg r
+      LItems σ ps m (.decl l (.decl [.enum o items c] []) :: rest) tg r
   | tdefD {σ ps m l d rest tg x t c r} : ltdef dm σ d = some (x, t, c) →
       LItemsRun (σ.bind x (.tdef t c)) ps m rest tg r →
       LItems σ ps m (.decl l d :: rest) tg r

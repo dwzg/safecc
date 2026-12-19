@@ -757,7 +757,29 @@ theorem elabSpecs_stor {st : String → Option (CompositeKind × String)}
     pure, StateT.pure, Except.pure] at h
   rcases lbaseP_cases hb with hb | ⟨-, hp, -, rfl⟩
   · rcases lbase_cases hb with ⟨ks, k, hp, hk, rfl⟩ | ⟨u, tag, k, core, hsu, htg, hk, rfl⟩ |
-      ⟨y, c, c', -, -, hy, hty, rfl⟩
+      ⟨y, c, c', -, -, hy, hty, rfl⟩ | ⟨tag, -, hen, rfl⟩
+    rotate_left 3
+    · split at h
+      · cases h
+      rename_i R rs hf
+      obtain ⟨r, s1⟩ := rs
+      refine (fun H => ?_) (enumSpecs_loop (q := { ty := tInt }) (fun b => rfl) ?_ specs c0 hen _ r s1
+        rfl hf)
+      · obtain ⟨rfl, rfl⟩ := H
+        simp [pure, StateT.pure, Except.pure, PrimCount.total, tInt] at h
+        exact ⟨h.2.symm, h.1.symm⟩
+      · intro b r s' hb hs
+        simp only [hb, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, lookupTag, get, getThe,
+          MonadStateOf.get, StateT.get, bind, StateT.bind, Except.bind, pure, StateT.pure,
+          Except.pure] at hs
+        rcases e : s.tags.findSome? (fun x => List.lookup tag x) with _ | ti <;> rw [e] at hs
+        · exact absurd hs errBind_ok
+        · by_cases hi : ti.isEnum
+          · simp only [hi, Bool.not_true, Bool.false_eq_true, ↓reduceIte, StateT.pure, pure,
+              Except.pure, Except.ok.injEq, Prod.mk.injEq] at hs
+            exact ⟨hs.1.symm, hs.2.symm⟩
+          · simp only [hi, Bool.not_false, ↓reduceIte] at hs
+            exact absurd hs errBind_ok
     · rw [forIn_yield _ _ specStep] at h
       · rw [specStep_fold specs _ _ _ hp] at h
         obtain ⟨ht, hz⟩ := primKind_type hk
@@ -1120,6 +1142,18 @@ theorem tdSpecs_mem' : ∀ (ss : List Ast.Spec) (r : String × Bool), tdSpecs ss
     · exact .inl rfl
     · exact tdSpecs_mem' ss r' hr y hy
 
+theorem enumSpecs_mem' : ∀ (ss : List Ast.Spec) (r : String × Bool), enumSpecs ss = some r →
+    ∀ y ∈ ss, y = .qual "const" ∨ ∃ tag, y = .enumRef tag
+  | [], _, h, _, _ => by simp [enumSpecs] at h
+  | z :: ss, r, h, y, hy => by
+    rcases enumSpecs_cons h with ⟨tag, rfl, hc, -⟩ | ⟨r', rfl, h', -⟩
+    · rcases List.mem_cons.1 hy with rfl | hy
+      · exact .inr ⟨tag, rfl⟩
+      · exact .inl (constSpecs_mem' ss hc y hy)
+    · rcases List.mem_cons.1 hy with rfl | hy
+      · exact .inl rfl
+      · exact enumSpecs_mem' ss r' h' y hy
+
 /-- The specifiers of a declaration of the fragment are type specifiers
 and `const`. -/
 theorem lbase_mem {st : String → Option (CompositeKind × String)}
@@ -1127,7 +1161,7 @@ theorem lbase_mem {st : String → Option (CompositeKind × String)}
     {ptrs : List (List String)} {r : CType × Bool} {x : Ast.Spec} (h : lbaseP st td specs ptrs = some r)
     (hx : x ∈ specs) :
     (∃ k, x = .prim k) ∨ x = .qual "const" ∨ (∃ u tag, x = .suRef u tag) ∨
-      ∃ y, x = .typedefName y := by
+      (∃ y, x = .typedefName y) ∨ ∃ tag, x = .enumRef tag := by
   rcases r with ⟨t0, c0⟩
   rcases lbaseP_cases h with h | ⟨-, hp, -, -⟩
   rotate_left
@@ -1135,7 +1169,7 @@ theorem lbase_mem {st : String → Option (CompositeKind × String)}
     · exact .inl h
     · exact .inr (.inl h)
   rcases lbase_cases h with ⟨ks, k, hp, -, -⟩ | ⟨u, tag, k, core, hs, -, -, -⟩ |
-    ⟨y, c, c', -, -, hy, -, -⟩
+    ⟨y, c, c', -, -, hy, -, -⟩ | ⟨tag, -, he, -⟩
   · rcases primSpecs_mem hp hx with h | h
     · exact .inl h
     · exact .inr (.inl h)
@@ -1144,7 +1178,10 @@ theorem lbase_mem {st : String → Option (CompositeKind × String)}
     · exact .inr (.inr (.inl h))
   · rcases tdSpecs_mem' specs _ hy x hx with h | h
     · exact .inr (.inl h)
-    · exact .inr (.inr (.inr h))
+    · exact .inr (.inr (.inr (.inl h)))
+  · rcases enumSpecs_mem' specs _ he x hx with h | h
+    · exact .inr (.inl h)
+    · exact .inr (.inr (.inr (.inr h)))
 
 theorem ldecl_some {dm : DataModel} {ec : String → Option Int} {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {d : Ast.Decl}
@@ -1194,13 +1231,15 @@ theorem elabDecl_obj {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env}
     · exact elabDecl_base (fun _ _ _ h1 => elabSpecs_voidC hp h1) hq hl
         (sizeOk_lsize hs ha.ice.ofEcs) hdd (by rw [ha.tenv]; exact hot) (by rw [ha.tenv]; exact hnb) h
     rcases lbase_cases hb with ⟨ks, k, hp, hk, rfl⟩ | ⟨u, tag, k, core, hsu, htg, hk, rfl⟩ |
-      ⟨y, c1, c2, -, -, hy, hty, rfl⟩
+      ⟨y, c1, c2, -, -, hy, hty, rfl⟩ | ⟨tag, -, hen, rfl⟩
     · exact elabDecl_prim hp hk hq hl (sizeOk_lsize hs ha.ice.ofEcs) hdd
         (fun e he => by subst he; simp [objTy] at hot) h
     · exact elabDecl_base (fun _ _ _ h1 => elabSpecs_su hsu (ha.stag _ _ _ htg) rfl hk h1) hq hl
         (sizeOk_lsize hs ha.ice.ofEcs) hdd (by rw [ha.tenv]; exact hot) (by rw [ha.tenv]; exact hnb) h
     · exact elabDecl_base (fun _ _ _ h1 => elabSpecs_td hy (ha.tdef _ _ _ hty).1
         (ha.tdef _ _ _ hty).2.1 h1) hq hl
+        (sizeOk_lsize hs ha.ice.ofEcs) hdd (by rw [ha.tenv]; exact hot) (by rw [ha.tenv]; exact hnb) h
+    · exact elabDecl_base (fun _ _ _ h1 => elabSpecs_enumRef hen h1) hq hl
         (sizeOk_lsize hs ha.ice.ofEcs) hdd (by rw [ha.tenv]; exact hot) (by rw [ha.tenv]; exact hnb) h
 
 theorem unbraceAt_scalar {t : CType} {i : Ast.Init} (ht : scalarTy t = true) :
@@ -1445,7 +1484,9 @@ theorem lenumDecl_erase (σ τ : PEnv) (d : Ast.Decl) (h : τ.erase = σ.erase) 
     (lenumDecl dm τ d).map PEnv.erase = (lenumDecl dm σ d).map PEnv.erase := by
   unfold lenumDecl
   split
-  · exact lenumerators_erase σ τ _ 0 h
+  · rename_i o _ _
+    have e : ∀ ρ : PEnv, (ρ.enumTag o).erase = ρ.erase.enumTag o := fun ρ => by cases o <;> rfl
+    exact lenumerators_erase (σ.enumTag o) (τ.enumTag o) _ 0 (by rw [e, e, h])
   · rfl
 
 theorem PEnv.withTy_erase (σ τ : PEnv) : (σ.withTy τ).erase = σ.erase.withTy τ := rfl

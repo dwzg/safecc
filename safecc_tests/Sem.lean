@@ -2809,8 +2809,40 @@ def ltysOf (src : String) : Option (List CType) :=
    .decl 0 (.decl [.prim "int"] [⟨.mk [] (.array (.ident "a") [] none),
      some (.list [.mk [.index (.ident "K")] (.expr (.const (.int 1 .int)))] false)⟩])]
   == [.array (.int .int) 4]
--- not yet of the fragment: a tag, an object of an enumerated type
-#guard lunitOf "enum E { A }; int main(void) { return A; }" == none
+-- tagged enumerations (§6.7.2.2, §6.7.2.3p6), at file scope and in a
+-- block, and objects, parameters and return values of their types, which
+-- are `int` (§6.7.2.2p4)
+#guard lunitOf "enum E { A }; int main(void) { return A; }" == some ["main"]
+#guard coreRun "enum E { A, B = 5 }; enum E g = B; int main(void) { return g; }" == some 5
+#guard lunitOf "enum E { A, B = 5 }; enum E g = B; int main(void) { return g; }" == some ["main"]
+#guard lunitOf "enum E { A, B = 5 }; enum E f(enum E e) { return e + 1; }
+  int main(void) { const enum E x = B; return f(x); }" == some ["f", "main"]
+#guard coreRun "enum E { A, B = 5 }; enum E f(enum E e) { return e + 1; }
+  int main(void) { const enum E x = B; return f(x); }" == some 6
+#guard lunitOf "int main(void) { enum E { A = 2, B }; enum E x = B; enum E *p = &x;
+  return *p; }" == some ["main"]
+#guard coreRun "int main(void) { enum E { A = 2, B }; enum E x = B; enum E *p = &x;
+  return *p; }" == some 3
+-- a tag in a block hides a structure tag of an enclosing scope
+-- (§6.2.1p4), and the type of the structure is back after the block
+#guard lunitOf "struct E { int a; }; int main(void) { struct E s; s.a = 1;
+  { enum E { X = 4 }; enum E y = X; s.a = s.a + y; } { struct E t; t.a = s.a; return t.a; } }"
+  == some ["main"]
+#guard coreRun "struct E { int a; }; int main(void) { struct E s; s.a = 1;
+  { enum E { X = 4 }; enum E y = X; s.a = s.a + y; } { struct E t; t.a = s.a; return t.a; } }"
+  == some 5
+-- the structure tag hidden: `struct E` names no type in the block
+#guard lunitOf "struct E { int a; }; int main(void) { { enum E { X }; struct E t; t.a = 1; }
+  return 0; }" == none
+-- `enum E` as a type specifier is `int` in these semantics: whether the
+-- tag is that of an enumeration in scope (§6.7.2.3p2, p3) is the
+-- elaborator's to check, which rejects these
+#guard coreRun "struct E { int a; }; enum E x; int main(void) { return 0; }" == none
+#guard coreRun "int main(void) { enum E x = 0; return x; }" == none
+#guard coreRun "enum E { A }; struct E { int a; }; int main(void) { return 0; }" == none
+#guard coreRun "enum E { A }; enum E { B }; int main(void) { return 0; }" == none
+-- a declaration that declares nothing (§6.7p2): `enum E;` is not one of the fragment
+#guard lunitOf "enum E { A }; enum E; int main(void) { return 0; }" == none
 
 -- typedef names (§6.7.8): at file scope and in a block, for integer,
 -- pointer, array, structure types, in declarations of objects and casts

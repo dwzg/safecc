@@ -308,6 +308,24 @@ theorem tdSpecs_cons {x : Ast.Spec} {ss : List Ast.Spec} {r : String × Bool}
     exact .inr ⟨r', rfl, h', rfl⟩
   · cases h
 
+theorem enumSpecs_cons {x : Ast.Spec} {ss : List Ast.Spec} {r : String × Bool}
+    (h : enumSpecs (x :: ss) = some r) :
+    (∃ tag, x = .enumRef tag ∧ constSpecs ss = true ∧ r = (tag, !ss.isEmpty)) ∨
+    (∃ r', x = .qual "const" ∧ enumSpecs ss = some r' ∧ r = (r'.1, true)) := by
+  rw [enumSpecs.eq_def] at h
+  split at h
+  · cases h
+  · rename_i tag ss' heq
+    cases heq
+    split at h
+    · cases h; exact .inl ⟨tag, rfl, by assumption, rfl⟩
+    · cases h
+  · rename_i ss' heq
+    cases heq
+    obtain ⟨r', h', rfl⟩ := Option.map_eq_some_iff.1 h
+    exact .inr ⟨r', rfl, h', rfl⟩
+  · cases h
+
 theorem tdSpecs_loop {f : Ast.Spec → SpecB → E (ForInStep SpecB)} {s : Elab.St} {y : String}
     {q : QType}
     (hc : ∀ b : SpecB, f (.qual "const") b s = .ok (.yield (b.1, b.2.1, b.2.2.1, true, b.2.2.2.2), s))
@@ -346,6 +364,72 @@ theorem elabSpecs_td {n : Nat} {specs : List Ast.Spec} {s s' : Elab.St} {info : 
     exact ⟨h.2.symm, h.1.symm⟩
   · simp [hb, lookupId, ht, get, getThe, MonadStateOf.get, StateT.get, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure]
 
+theorem errBind_ok {α β : Type} {m : String} {f : α → E β} {s : Elab.St} {x : β × Elab.St} :
+    StateT.bind (err m : E α) f s ≠ .ok x := by
+  intro h
+  simp only [StateT.bind, bind, Except.bind] at h
+  split at h
+  · cases h
+  · rename_i heq; exact err_ok heq
+
+theorem enumSpecs_loop {f : Ast.Spec → SpecB → E (ForInStep SpecB)} {s : Elab.St} {tag : String}
+    {q : QType}
+    (hc : ∀ b : SpecB, f (.qual "const") b s = .ok (.yield (b.1, b.2.1, b.2.2.1, true, b.2.2.2.2), s))
+    (hs : ∀ (b : SpecB) r s', b.2.1 = none → f (.enumRef tag) b s = .ok (r, s') →
+      r = .yield (b.1, some q, b.2.2.1, b.2.2.2.1, b.2.2.2.2) ∧ s' = s) :
+    ∀ (specs : List Ast.Spec) (c : Bool), enumSpecs specs = some (tag, c) → ∀ (b : SpecB) r s',
+      b.2.1 = none → forIn specs b f s = .ok (r, s') →
+      r = (b.1, some q, b.2.2.1, b.2.2.2.1 || c, b.2.2.2.2) ∧ s' = s
+  | [], _, h, _, _, _, _, _ => by simp [enumSpecs] at h
+  | x :: ss, c, h, b, r, s', hb, hf => by
+    rcases enumSpecs_cons h with ⟨tag', rfl, hcs, e⟩ | ⟨⟨tag', c'⟩, rfl, h', e⟩ <;>
+      simp only [Prod.mk.injEq] at e <;> obtain ⟨rfl, rfl⟩ := e
+    · simp only [List.forIn_cons, bind, StateT.bind, Except.bind] at hf
+      rcases e1 : f (.enumRef tag) b s with e | ⟨r1, s1⟩ <;> rw [e1] at hf
+      · cases hf
+      obtain ⟨rfl, rfl⟩ := hs b _ _ hb e1
+      simp only at hf
+      rw [constSpecs_loop hc ss hcs] at hf
+      simp only [Except.ok.injEq, Prod.mk.injEq] at hf
+      exact ⟨hf.1.symm, hf.2.symm⟩
+    · simp only [List.forIn_cons, bind, StateT.bind, Except.bind, hc] at hf
+      obtain ⟨e1, e2⟩ := enumSpecs_loop hc hs ss c' h' (b.1, b.2.1, b.2.2.1, true, b.2.2.2.2) r s' hb hf
+      exact ⟨by rw [e1]; simp, e2⟩
+
+/-- Declaration specifiers that name an enumerated type by its tag give,
+where the elaborator accepts them, `int`, the type the implementation
+makes compatible with each enumerated type (§6.7.2.2p4, §6.7.2.3p3),
+and nothing else (§6.7.3). -/
+theorem elabSpecs_enumRef {n : Nat} {specs : List Ast.Spec} {s s' : Elab.St} {info : SpecInfo}
+    {tag : String} {c : Bool} (hp : enumSpecs specs = some (tag, c))
+    (h : elabSpecs n specs s = .ok (info, s')) :
+    s' = s ∧ info = { ty := { ty := .int .int, const := c } } := by
+  cases n with
+  | zero => rw [elabSpecs] at h; exact absurd h err_ok
+  | succ n =>
+  rw [elabSpecs] at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  split at h
+  · cases h
+  rename_i R rs hf
+  obtain ⟨r, s1⟩ := rs
+  refine (fun H => ?_) (enumSpecs_loop (q := { ty := tInt }) (fun b => rfl) ?_ specs c hp _ r s1 rfl hf)
+  · obtain ⟨rfl, rfl⟩ := H
+    simp [pure, StateT.pure, Except.pure, PrimCount.total, tInt] at h
+    exact ⟨h.2.symm, h.1.symm⟩
+  · intro b r s' hb hs
+    simp only [hb, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, lookupTag, get, getThe,
+      MonadStateOf.get, StateT.get, bind, StateT.bind, Except.bind, pure, StateT.pure,
+      Except.pure] at hs
+    rcases e : s.tags.findSome? (fun x => List.lookup tag x) with _ | ti <;> rw [e] at hs
+    · exact absurd hs errBind_ok
+    · by_cases hi : ti.isEnum
+      · simp only [hi, Bool.not_true, Bool.false_eq_true, ↓reduceIte, StateT.pure, pure,
+          Except.pure, Except.ok.injEq, Prod.mk.injEq] at hs
+        exact ⟨hs.1.symm, hs.2.symm⟩
+      · simp only [hi, Bool.not_false, ↓reduceIte] at hs
+        exact absurd hs errBind_ok
+
 theorem lbase_cases {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {specs : List Ast.Spec}
     {t0 : CType} {c0 : Bool} (h : lbase st td specs = some (t0, c0)) :
@@ -353,16 +437,21 @@ theorem lbase_cases {st : String → Option (CompositeKind × String)}
     (∃ u tag k core, suSpecs specs = some (u, tag, c0) ∧ st tag = some (k, core) ∧
       k = (if u then .union else .struct) ∧ t0 = .composite k core) ∨
     (∃ y c c', primSpecs specs = none ∧ suSpecs specs = none ∧ tdSpecs specs = some (y, c) ∧
-      td y = some (t0, c') ∧ c0 = (c' || c)) := by
+      td y = some (t0, c') ∧ c0 = (c' || c)) ∨
+    (∃ tag, suSpecs specs = none ∧ enumSpecs specs = some (tag, c0) ∧ t0 = .int .int) := by
   unfold lbase at h
   rcases hp : primSpecs specs with _ | ⟨ks, c⟩ <;> simp only [hp] at h
   · rcases hs : suSpecs specs with _ | ⟨u, tag, c⟩ <;> simp only [hs] at h
     · rcases htd : tdSpecs specs with _ | ⟨y, c⟩ <;> simp only [htd] at h
-      · cases h
+      · rcases he : enumSpecs specs with _ | ⟨tag, c⟩ <;> simp only [he] at h
+        · cases h
+        · simp only [Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          exact .inr (.inr (.inr ⟨tag, rfl, rfl, rfl⟩))
       obtain ⟨⟨t', c'⟩, ht, e⟩ := Option.map_eq_some_iff.1 h
       simp only [Prod.mk.injEq] at e
       obtain ⟨rfl, rfl⟩ := e
-      exact .inr (.inr ⟨y, c, c', rfl, rfl, rfl, ht, rfl⟩)
+      exact .inr (.inr (.inl ⟨y, c, c', rfl, rfl, rfl, ht, rfl⟩))
     rcases ht : st tag with _ | ⟨k, core⟩ <;> simp only [ht] at h
     · cases h
     cases u <;> cases k <;> simp at h <;> obtain ⟨rfl, rfl⟩ := h <;>
@@ -419,10 +508,11 @@ theorem elabSpecs_lbaseP {st : String → Option (CompositeKind × String)}
     s' = s ∧ info = { ty := { ty := t0, const := c0 } } := by
   rcases lbaseP_cases hb with hb | ⟨-, hp, -, rfl⟩
   · rcases lbase_cases hb with ⟨ks, k, hp, hk, rfl⟩ | ⟨u, tag, k, core, hsu, htg, hk, rfl⟩ |
-      ⟨y, c, c', -, -, hy, ht, rfl⟩
+      ⟨y, c, c', -, -, hy, ht, rfl⟩ | ⟨tag, -, hen, rfl⟩
     · exact elabSpecs_prim hp hk h
     · exact elabSpecs_su hsu (hst _ _ _ htg) rfl hk h
     · exact elabSpecs_td hy (htd y _ _ ht).1 (htd y _ _ ht).2.1 h
+    · exact elabSpecs_enumRef hen h
   · exact elabSpecs_voidC hp h
 
 /-! ## Type names -/

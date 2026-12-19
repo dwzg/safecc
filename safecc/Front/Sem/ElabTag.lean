@@ -31,7 +31,8 @@ implementation but the members that hold the bit-fields, which are the
 elaborator's (§6.7.2.1p9, p11), none a flexible array member or
 `volatile`; the tags at
 file scope are those of `σ`, each the tag of its type in the core
-(§6.7.2.3p4); the `const` members are those of `σ` (§6.7.3); a tag
+(§6.7.2.3p4), or tags of enumerations, which `σ` does not keep
+(`PEnv.enumTag`, §6.7.2.2p4); the `const` members are those of `σ` (§6.7.3); a tag
 `σ` does not declare names no type of the elaborator or the core, if it
 has no `.`, as no identifier has (§6.4.2.1p1): the types declared in
 blocks have tags with one (`Elab.blockTag`), and there are as many of
@@ -51,7 +52,8 @@ structure FileTags (dm : DataModel) (σ : PEnv) (s : Elab.St) : Prop where
   /-- The types with bit-fields are types of `σ`. -/
   bitsIn : ∀ k tag, (σ.bits.lookup (k, tag)).isSome = true → (σ.tags.find? k tag).isSome = true
   quals : ∀ k tag f, (s.memberQuals.lookup (k, tag, f)).getD (false, false) = (σ.cq k tag f, false)
-  scope : ∃ f0, s.tags = [f0] ∧ ∀ y, f0.lookup y = (σ.stags y).map tagInfoOf
+  scope : ∃ f0, s.tags = [f0] ∧ ∀ y, f0.lookup y = (σ.stags y).map tagInfoOf ∨
+    (σ.stags y = none ∧ f0.lookup y = some (enumInfo y))
   undef : ∀ y, '.' ∉ y.toList → σ.stags y = none → (∀ k, σ.tags.find? k y = none) ∧
     (∀ k f, s.memberQuals.lookup (k, y, f) = none ∧ σ.cq k y f = false) ∧
     y ∉ s.coreTags ∧ s.tagNext.lookup y = none
@@ -73,7 +75,7 @@ theorem FileTags.init {dm : DataModel} {s : Elab.St} (ht : s.tenv = []) (hf : s.
     FileTags dm { ids := fun _ => none } s := by
   refine ⟨ht, hf, fun _ h => (by cases h), fun _ h => (by cases h), hb, fun _ _ _ h => (by cases h),
     fun _ _ h => (by cases h), fun k tag f => (by simp [hq]),
-    ⟨[], hs, fun y => rfl⟩, fun y _ _ => ⟨fun k => rfl, fun k f => (by simp [hq]), (by simp [hc]),
+    ⟨[], hs, fun y => .inl rfl⟩, fun y _ _ => ⟨fun k => rfl, fun k f => (by simp [hq]), (by simp [hc]),
       (by simp [hn])⟩, fun tag ci h => (by cases h), fun _ h => (by cases h),
     (by simp [hco, defineAll]), (by simp [hco]), fun _ _ _ h => (by cases h), hcnt,
     fun _ _ _ h => (by cases h)⟩
@@ -83,7 +85,9 @@ theorem FileTags.tagsOk {dm : DataModel} {σ : PEnv} {s : Elab.St} (h : FileTags
     TagsOk σ.stags s := fun tg k c h' => by
   obtain ⟨f0, hf, hl⟩ := h.scope
   rw [hf]
-  simp [hl, h', tagInfoOf]
+  rcases hl tg with e | ⟨e, -⟩
+  · simp [e, h', tagInfoOf]
+  · rw [h'] at e; cases e
 
 /-- A state that keeps the types, the tags and what the elaborator has
 of the program's types keeps `FileTags`; so do identifiers in scope of
@@ -244,6 +248,21 @@ theorem LPInv.final {l0 : List LMem} {p : LPack} (h : LPInv l0 p) :
     · exact h.1 m hm
   · exact h.1 m hm
 
+/-- A structure or union specifier with a member list and the tag `x`
+is not accepted where `x` is the tag of an enumeration in the current
+scope (§6.7.2.3p2). -/
+theorem structCore_notEnum {K : CompositeKind} {x : String} {s S0 : Elab.St} {c : String}
+    {ti : TagInfo} (h : structCore K (some x) s = .ok (c, S0))
+    (hx : s.tags.head?.bind (·.lookup x) = some ti) : ti.isEnum = false := by
+  simp only [structCore, bind, StateT.bind, Except.bind, lookupTagHere, get, getThe,
+    MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure] at h
+  simp only [hx] at h
+  split at h
+  · exact absurd h err_bind_ok
+  · rename_i hc
+    simp only [Bool.or_eq_true, not_or] at hc
+    simpa using hc.1
+
 /-! ## Definitions in member lists
 
 A member declaration may define a structure or union type
@@ -277,7 +296,9 @@ scope, each with the name that declares its type (its tag, or
 are in the elaborator's scope, not in `σ`, and the elaborator records
 the `const` members of their types as it reads them (§6.7.3). A pending
 type with a tag has that tag as its core tag; one without a tag has a
-numbered one (`Elab.blockTag`). -/
+numbered one (`Elab.blockTag`). As in `FileTags`, the elaborator's scope
+also has the tags of enumerations, which `σ` does not keep
+(`PEnv.enumTag`, §6.7.2.2p4). -/
 structure FileTagsP (dm : DataModel) (P : List (String × CompositeKind × String)) (σ : PEnv)
     (s : Elab.St) : Prop where
   tenv : s.tenv = σ.tags
@@ -290,7 +311,8 @@ structure FileTagsP (dm : DataModel) (P : List (String × CompositeKind × Strin
   bitsIn : ∀ k tag, (σ.bits.lookup (k, tag)).isSome = true → (σ.tags.find? k tag).isSome = true
   quals : ∀ k tag f, tag ∉ P.map (·.2.2) →
     (s.memberQuals.lookup (k, tag, f)).getD (false, false) = (σ.cq k tag f, false)
-  scope : ∃ f0, s.tags = [f0] ∧ (∀ y, y ∉ P.map (·.1) → f0.lookup y = (σ.stags y).map tagInfoOf) ∧
+  scope : ∃ f0, s.tags = [f0] ∧ (∀ y, y ∉ P.map (·.1) → f0.lookup y = (σ.stags y).map tagInfoOf ∨
+      (σ.stags y = none ∧ f0.lookup y = some (enumInfo y))) ∧
     ∀ p ∈ P, p.1 ≠ anonTag → f0.lookup p.1 = some (tagInfoOf p.2)
   undef : ∀ y, '.' ∉ y.toList → σ.stags y = none → y ∉ P.map (·.1) →
     (∀ k, σ.tags.find? k y = none) ∧
@@ -343,7 +365,9 @@ theorem FileTagsP.tagsOk {dm : DataModel} {P : List (String × CompositeKind × 
   rename_i hn
   obtain ⟨f0, hf, hl, -⟩ := h.scope
   rw [hf]
-  simp [hl tg (by simpa using hn), h', tagInfoOf]
+  rcases hl tg (by simpa using hn) with e | ⟨e, -⟩
+  · simp [e, h', tagInfoOf]
+  · rw [h'] at e; cases e
 
 /-- The elaborator records the `const` members of a pending type: `FileTagsP` stays. -/
 theorem FileTagsP.mq {dm : DataModel} {P : List (String × CompositeKind × String)} {σ : PEnv}
@@ -396,10 +420,14 @@ theorem FileTagsP.openTag {dm : DataModel} {P : List (String × CompositeKind ×
       (∀ k', σ.tags.find? k' x = none) := by
   obtain ⟨f0, hf0, hl0, hp0⟩ := h.scope
   obtain ⟨e1, e2, e3, e4⟩ := h.undef x hdot hx hxP
+  have hlx : f0.lookup x = none := by
+    rcases hl0 x hxP with e | ⟨-, e⟩
+    · rw [e, hx]; rfl
+    · have := structCore_notEnum (ti := enumInfo x) hc (by simp [hf0, e])
+      simp [enumInfo] at this
   have hd : lookupTagHere x s = .ok (none, s) := by
     simp only [lookupTagHere, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
-      StateT.pure, Except.pure, Except.bind, hf0, List.head?_cons, Option.bind_some, hl0 x hxP, hx,
-      Option.map_none]
+      StateT.pure, Except.pure, Except.bind, hf0, List.head?_cons, Option.bind_some, hlx]
   have hfs : atFileScope s = .ok (true, s) := by
     simp [atFileScope, hfile, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
       StateT.pure, Except.pure, Except.bind]

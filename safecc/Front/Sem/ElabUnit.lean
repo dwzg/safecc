@@ -690,10 +690,11 @@ theorem lbase_objTy {st : String → Option (CompositeKind × String)} {E : Type
     (hst : ∀ y k c, st y = some (k, c) → (E.find? k c).isSome = true) {specs : List Ast.Spec}
     {t : CType} {c : Bool} (h : lbase st (fun _ => none) specs = some (t, c)) : objTy E t = true := by
   rcases lbase_cases h with ⟨ks, k, -, -, rfl⟩ | ⟨u, tag, k, core, -, hk, -, rfl⟩ |
-    ⟨y, c, c', -, -, -, h, -⟩
+    ⟨y, c, c', -, -, -, h, -⟩ | ⟨tag, -, -, rfl⟩
   · rfl
   · exact hst _ _ _ hk
   · cases h
+  · rfl
 
 /-- Pointer declarators make pointers to the object type (§6.7.6.1p1). -/
 theorem ptrDecl_objTy {E : TypeEnv} :
@@ -1862,10 +1863,11 @@ theorem ldecl_notFunc {ec : String → Option Int} {st : String → Option (Comp
   · refine ptrDecl_notFunc ptrs _ ?_
     rcases lbaseP_cases hb with hb | ⟨-, -, -, rfl⟩
     · rcases lbase_cases hb with ⟨_, _, _, _, rfl⟩ | ⟨_, _, _, _, _, _, _, rfl⟩ |
-        ⟨_, _, _, -, -, -, hty, rfl⟩
+        ⟨_, _, _, -, -, -, hty, rfl⟩ | ⟨_, _, _, rfl⟩
       · rfl
       · rfl
       · exact (htd _ _ _ hty).2.2
+      · rfl
     · rfl
   · rfl
 
@@ -2841,18 +2843,62 @@ theorem UInv.tdefDecl (hs : PSane dm) {σ : PEnv} {s s' : Elab.St} {d : Ast.Decl
   rw [hc]
   exact h.bindTdef hx (fun k e => by subst e; simp [objTy] at hot) (objTy_isFunc hot)
 
+/-- The tag `o`, if any, of an enumeration at file scope, not declared
+before there (§6.7.2.3p1), now declares the enumeration (§6.7.2.3p6):
+the scopes agree after it. -/
+theorem UInv.enumTag {σ : PEnv} {s : Elab.St} {o : Option String}
+    (h : UInv dm ptrs FS pre OS opre σ s)
+    (hx : ∀ x, o = some x → s.tags.head?.bind (·.lookup x) = none) :
+    UInv dm ptrs FS pre OS opre (σ.enumTag o) (enumSt s o) := by
+  cases o with
+  | none => exact h
+  | some x =>
+  obtain ⟨f0, hf0, hl0⟩ := h.ft.scope
+  have hx0 : f0.lookup x = none := by simpa [hf0] using hx x rfl
+  have hst : σ.stags x = none := by
+    rcases hl0 x with e | ⟨e, -⟩
+    · rw [hx0] at e
+      rcases e' : σ.stags x with _ | kc
+      · rfl
+      · rw [e'] at e; cases e
+    · exact e
+  have hσ : σ.enumTag (some x) = { σ with here := x :: σ.here } := by
+    simp only [PEnv.enumTag]
+    congr 1
+    funext y
+    by_cases e : y = x
+    · subst e; simp [hst]
+    · simp [e]
+  have hS : enumSt s (some x) = { s with tags := [(x, enumInfo x) :: f0] } := by
+    simp [enumSt, hf0]
+  rw [hσ, hS]
+  have ft := h.ft
+  have ft' : FileTags dm { σ with here := x :: σ.here } { s with tags := [(x, enumInfo x) :: f0] } :=
+    ⟨ft.tenv, ft.flex, ft.pos, ft.noAnon, ft.bits, ft.bitsOk, ft.bitsIn, ft.quals,
+      ⟨_, rfl, fun y => by
+        by_cases e : y = x
+        · subst e; exact .inr ⟨hst, by simp⟩
+        · have e' : (y == x) = false := by simpa using e
+          simp only [List.lookup_cons, e']
+          exact hl0 y⟩,
+      ft.undef, ft.lay, ft.complete, ft.comps, ft.impl, ft.stagsIn, ft.cnt, ft.qdef⟩
+  exact ⟨⟨h.edm, h.guard, ft', h.scope, h.dcall, h.den, h.ids, h.oids, h.fnps, h.enum, h.tdef⟩,
+    h.multi, h.unit, h.ld, h.one, h.ls.ids rfl, h.bound, h.funs, h.units, h.objs, h.obound, h.ftags,
+    h.otags, h.onodup⟩
+
 /-- The elaborator on a declaration of enumeration constants at file
-scope (§6.7.2.2): the scopes agree after it, with the enumerators
-declared as their constants (`lenumerators`). -/
-theorem UInv.enumDecl (hs : PSane dm) {σ σ1 : PEnv} {s s' : Elab.St}
+scope (§6.7.2.2), with a tag or without: the scopes agree after it, with
+the enumerators declared as their constants (`lenumerators`). -/
+theorem UInv.enumDecl (hs : PSane dm) {σ σ1 : PEnv} {s s' : Elab.St} {o : Option String}
     {items : List Ast.Enumerator} {c : Bool} {out : List Stmt}
-    (h : UInv dm ptrs FS pre OS opre σ s) (hl : lenumerators dm σ items 0 = some σ1)
-    (he : elabDecl (.decl [.enum none items c] []) s = .ok (out, s')) :
+    (h : UInv dm ptrs FS pre OS opre σ s) (hl : lenumerators dm (σ.enumTag o) items 0 = some σ1)
+    (he : elabDecl (.decl [.enum o items c] []) s = .ok (out, s')) :
     UInv dm ptrs FS pre OS opre σ1 s' := by
-  obtain ⟨-, h2⟩ := elabDecl_enum he
+  obtain ⟨-, hx, h2⟩ := elabDecl_enum he
   exact elabEnumerators_inv hs.sane (UInv dm ptrs FS pre OS opre)
     (fun _ _ h => ⟨h.edm, h.enum, h.ft.tagsOk⟩)
-    (fun _ _ _ v h hx => h.bindEnum v (h.none_of_here hx)) 99999 items 0 σ σ1 s s' h hl h2
+    (fun _ _ _ v h hx => h.bindEnum v (h.none_of_here hx)) 99999 items 0 _ σ1 _ s'
+    (h.enumTag hx) hl h2
 
 end
 
@@ -2935,7 +2981,7 @@ theorem unit_loop (hs : PSane dm) {ptrs : String → Pointer} {FS : List (String
         rw [hS rfl] at hr
         exact unit_loop hs hnd hf hg rest _ _ _ fsr _ s' h4 h1 hp hr
       · cases hr0
-    · obtain ⟨items, c, rfl, hen'⟩ := lenumDecl_some hen
+    · obtain ⟨o, items, c, rfl, hen'⟩ := lenumDecl_some hen
       have h4 := (h.line l).enumDecl hs hen' h3
       exact unit_loop hs hnd hf hg rest _ s2 _ fsr _ s' h4 h1 hp hr
     · have h4 := (h.line l).tdefDecl hs htd hx h3
