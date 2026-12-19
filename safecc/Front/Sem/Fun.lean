@@ -610,6 +610,21 @@ def ltagDecl (dm : DataModel) (σ : PEnv) :
     | none, _ => none
   | _ => none
 
+/-- A typedef declaration at file scope whose specifiers define a
+structure or union type (§6.7.8, §6.7.2.1, §6.7.2.3p6): the storage-class
+specifier `typedef` first (§6.7.1p5), then the definition of the type
+(`ldefine`), with a tag or without, and one declarator, which declares a
+typedef name as with the type the tag, or `tagOf none`, now names
+(`ltdef`, §6.7.2.3p9). The identifiers in scope after the definition, and
+the typedef name, the type it names and whether that type is
+`const`-qualified. -/
+def ltagTdef (dm : DataModel) (σ : PEnv) : Ast.Decl → Option (PEnv × String × CType × Bool)
+  | .decl [.storage "typedef", .su u tag members] [d] =>
+    match ldefine dm σ u tag members with
+    | some σ1 => (ltdef dm σ1 (.decl [.storage "typedef", .suRef u (tagOf tag)] [d])).map fun r => (σ1, r)
+    | none => none
+  | _ => none
+
 /-- A declaration with the storage-class specifier `extern` first
 (§6.7.1), as the declaration without it. -/
 def lextern : Ast.Decl → Option Ast.Decl
@@ -777,7 +792,10 @@ declaration is one of:
   declarations after it (§6.2.1p4, p7);
 * a typedef declaration (`ltdef`, §6.7.8), whose identifier is not
   declared before it (§6.7p3), a typedef name for the declarations after
-  it (§6.2.1p4, p7, §6.7.8p3).
+  it (§6.2.1p4, p7, §6.7.8p3);
+* a typedef declaration whose specifiers define a structure or union
+  type (`ltagTdef`), which is then as the definition of the type above
+  followed by a typedef declaration of the type.
 No function or object the unit declares has a name of the
 implementation (`implName`).
 Each function `x` is the function `x` of `PDen.fn`, whose frame takes
@@ -824,7 +842,12 @@ def lunitA (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer)
             | some (x, t, c) =>
               if (σ.ids x).isNone then lunitA dm frame ptrs (σ.bind x (.tdef t c)) os rest
               else none
-            | none => none
+            | none =>
+              match ltagTdef dm σ dcl with
+              | some (σ1, x, t, c) =>
+                if (σ1.ids x).isNone then lunitA dm frame ptrs (σ1.bind x (.tdef t c)) os rest
+                else none
+              | none => none
   | σ, os, .fn _ specs d [] body :: rest =>
     match lfunDecl dm σ.ecs σ.stags σ.tds specs d with
     | some (x, ret, params) =>

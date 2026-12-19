@@ -814,25 +814,25 @@ theorem elabSpecs_stor {st : String → Option (CompositeKind × String)}
       obtain ⟨k, rfl⟩ | rfl := primSpecs_mem hp hx <;> rfl
 
 /-- A typedef declaration (§6.7.8) of one declarator without an
-initializer, whose other specifiers give the type `t0` (`hb`): the
+initializer, whose other specifiers give the type `t0` and leave the state `s0` (`hb`): the
 elaborator binds its identifier, in the innermost scope, to the type
 the declarator gives (§6.7.8p3), and does nothing else. -/
-theorem elabDecl_tdef {specs : List Ast.Spec} {ptrs : List (List String)} {dd : Ast.DirectDecl}
-    {x : String} {t : CType} {s s' : Elab.St} {out : List Stmt} {t0 : CType} {c0 : Bool}
-    (hb : ∀ n info s1, elabSpecs n (.storage "typedef" :: specs) s = .ok (info, s1) →
-      s1 = s ∧ info = { ty := { ty := t0, const := c0 }, storage := some "typedef" })
+theorem elabDecl_tdefAt {specs : List Ast.Spec} {ptrs : List (List String)} {dd : Ast.DirectDecl}
+    {x : String} {t : CType} {s s0 s' : Elab.St} {out : List Stmt} {t0 : CType} {c0 : Bool}
+    (hb : ∀ info s1, elabSpecs fuel (.storage "typedef" :: specs) s = .ok (info, s1) →
+      s1 = s0 ∧ info = { ty := { ty := t0, const := c0 }, storage := some "typedef" })
     (hq : ptrs.all (·.all (· == "const")) = true)
-    (hsz : SizeOk sz s) (hdd : ldirect sz (ptrDecl (t0, c0) ptrs).1 dd = some (x, t))
+    (hsz : SizeOk sz s0) (hdd : ldirect sz (ptrDecl (t0, c0) ptrs).1 dd = some (x, t))
     (h : elabDecl (.decl (.storage "typedef" :: specs) [⟨.mk ptrs dd, none⟩]) s = .ok (out, s')) :
     out = [] ∧
-      s' = { s with ids := bindIds s.ids x (.typedef ⟨t, (ptrDecl (t0, c0) ptrs).2, false⟩) } := by
+      s' = { s0 with ids := bindIds s0.ids x (.typedef ⟨t, (ptrDecl (t0, c0) ptrs).2, false⟩) } := by
   unfold elabDecl elabDeclarators at h
   simp only [bind, StateT.bind, Except.bind, atFileScope, get, getThe, MonadStateOf.get, StateT.get,
     pure, StateT.pure, Except.pure] at h
   simp only [List.isEmpty_cons, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
   simp only [StateT.bind] at h
   obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
-  obtain ⟨rfl, rfl⟩ := hb _ _ _ h1
+  obtain ⟨rfl, rfl⟩ := hb _ _ h1
   simp only [Bool.or_self, Bool.false_eq_true, ↓reduceIte, bne_self_eq_false,
     Bool.false_and, Bool.and_false, Bool.not_false, beq_iff_eq, List.forIn_cons, List.forIn_nil,
     reduceCtorEq, Option.isSome_none] at h
@@ -855,6 +855,19 @@ theorem elabDecl_tdef {specs : List Ast.Spec} {ptrs : List (List String)} {dd : 
   obtain ⟨rfl, rfl⟩ := h
   refine ⟨rfl, ?_⟩
   cases s5.ids <;> rfl
+
+/-- `elabDecl_tdefAt`, where the declaration specifiers leave the state
+as it is. -/
+theorem elabDecl_tdef {specs : List Ast.Spec} {ptrs : List (List String)} {dd : Ast.DirectDecl}
+    {x : String} {t : CType} {s s' : Elab.St} {out : List Stmt} {t0 : CType} {c0 : Bool}
+    (hb : ∀ n info s1, elabSpecs n (.storage "typedef" :: specs) s = .ok (info, s1) →
+      s1 = s ∧ info = { ty := { ty := t0, const := c0 }, storage := some "typedef" })
+    (hq : ptrs.all (·.all (· == "const")) = true)
+    (hsz : SizeOk sz s) (hdd : ldirect sz (ptrDecl (t0, c0) ptrs).1 dd = some (x, t))
+    (h : elabDecl (.decl (.storage "typedef" :: specs) [⟨.mk ptrs dd, none⟩]) s = .ok (out, s')) :
+    out = [] ∧
+      s' = { s with ids := bindIds s.ids x (.typedef ⟨t, (ptrDecl (t0, c0) ptrs).2, false⟩) } :=
+  elabDecl_tdefAt (fun info s1 h1 => hb fuel info s1 h1) hq hsz hdd h
 
 /-- The initialization of a structure or union object with an expression
 of its type: its value, converted as for assignment, is stored in the

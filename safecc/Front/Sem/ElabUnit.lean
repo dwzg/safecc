@@ -2707,6 +2707,60 @@ theorem UInv.tagObj (hs : PSane dm) {pre : List (String × LFun)} {σ σ1 σ2 : 
 
 end
 
+/-- A declaration with a declarator elaborates its declaration
+specifiers (§6.7p1). -/
+theorem elabDecl_specs {specs : List Ast.Spec} {d : Ast.InitDeclarator} {ds : List Ast.InitDeclarator}
+    {s s' : Elab.St} {out : List Stmt} (h : elabDecl (.decl specs (d :: ds)) s = .ok (out, s')) :
+    ∃ info s1, elabSpecs fuel specs s = .ok (info, s1) := by
+  unfold elabDecl elabDeclarators at h
+  simp only [bind, StateT.bind, Except.bind, atFileScope, get, getThe, MonadStateOf.get, StateT.get,
+    pure, StateT.pure, Except.pure] at h
+  simp only [List.isEmpty_cons, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
+  simp only [StateT.bind] at h
+  obtain ⟨⟨info, s1⟩, h1, -⟩ := bind_ok.1 h
+  exact ⟨info, s1, h1⟩
+
+/-- The declaration specifiers `typedef` and the definition of a
+structure or union type elaborate the definition (§6.7.1, §6.7.2.1). -/
+theorem elabSpecs_tdefSu_ok {n : Nat} {u : Bool} {tag : Option String}
+    {members : List Ast.StructDecl} {s s' : Elab.St} {info : SpecInfo}
+    (h : elabSpecs (n + 1) [.storage "typedef", .su u tag members] s = .ok (info, s')) :
+    ∃ t s2, elabStruct n u tag members s = .ok (t, s2) := by
+  rw [elabSpecs] at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  rw [List.forIn_cons] at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  simp only [show ("typedef" == "_Thread_local") = false from rfl, Bool.false_eq_true, ↓reduceIte,
+    Option.isSome_none, Bool.false_and, Bool.or_false, pure, StateT.pure, Except.pure] at h
+  simp only [List.forIn_cons, List.forIn_nil, Option.isSome_none, Bool.false_eq_true,
+    ↓reduceIte] at h
+  split at h
+  · cases h
+  · rename_i v hv
+    obtain ⟨a, s1, h1, -⟩ := stbind_ok hv
+    obtain ⟨t, s2, h2, -⟩ := stbind_ok h1
+    exact ⟨t, s2, h2⟩
+
+/-- The declaration specifiers `typedef` and the definition of a
+structure or union type give the type the definition gives, with the
+storage-class specifier `typedef` (§6.7.1, §6.7.2.3p6). -/
+theorem elabSpecs_tdefSu {n : Nat} {u : Bool} {tag : Option String} {members : List Ast.StructDecl}
+    {s s' s2 : Elab.St} {info : SpecInfo} {k : CompositeKind} {c : String}
+    (hs : elabStruct n u tag members s = .ok (.composite k c, s2))
+    (h : elabSpecs (n + 1) [.storage "typedef", .su u tag members] s = .ok (info, s')) :
+    s' = s2 ∧ info = { ty := { ty := .composite k c }, storage := some "typedef" } := by
+  rw [elabSpecs] at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  rw [List.forIn_cons] at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  simp only [show ("typedef" == "_Thread_local") = false from rfl, Bool.false_eq_true, ↓reduceIte,
+    Option.isSome_none, Bool.false_and, Bool.or_false, pure, StateT.pure, Except.pure] at h
+  simp only [List.forIn_cons, List.forIn_nil, Option.isSome_none, Bool.false_eq_true,
+    ↓reduceIte] at h
+  simp only [StateT.bind, hs, pure, StateT.pure, Except.pure, bind, Except.bind] at h
+  simp [StateT.pure, pure, Except.pure, PrimCount.total] at h
+  exact ⟨h.2.symm, h.1.symm⟩
+
 /-- An identifier `x` declared at file scope as an enumeration constant
 (§6.7.2.2p3), which has no linkage (§6.2.2p6). -/
 theorem LinkSigs.enum {σ : PEnv} {pre : List (String × LFun)}
@@ -2960,6 +3014,50 @@ theorem UInv.enumTag {σ : PEnv} {s : Elab.St} {o : Option String}
     h.multi, h.unit, h.ld, h.one, h.ls.ids rfl, h.bound, h.funs, h.units, h.objs, h.obound, h.ftags,
     h.otags, h.onodup⟩
 
+/-- The elaborator on a typedef declaration at file scope whose
+specifiers define a structure or union type (`ltagTdef`): the type, as
+`UInv.tagDef` says, then the typedef name, as `UInv.tdefDecl` says
+(§6.7.8p3, §6.7.2.3p6). -/
+theorem UInv.tagTdef (hs : PSane dm) {σ σ1 : PEnv} {s s' : Elab.St} {d : Ast.Decl} {x : String}
+    {t : CType} {c : Bool} {out : List Stmt}
+    (h : UInv dm ptrs FS pre OS opre σ s) (htd : ltagTdef dm σ d = some (σ1, x, t, c))
+    (hx : σ1.ids x = none) (he : elabDecl d s = .ok (out, s')) :
+    UInv dm ptrs FS pre OS opre (σ1.bind x (.tdef t c)) s' := by
+  unfold ltagTdef at htd
+  split at htd
+  rotate_left
+  · cases htd
+  rename_i u tag members d0
+  split at htd
+  rotate_left
+  · cases htd
+  rename_i σ1' hd
+  obtain ⟨r, hr, he'⟩ := Option.map_eq_some_iff.1 htd
+  cases he'
+  obtain ⟨info, S1, hS1⟩ := elabDecl_specs he
+  rw [fuel_eq] at hS1
+  obtain ⟨t', S, hS2⟩ := elabSpecs_tdefSu_ok hS1
+  obtain ⟨c', rfl, hst1, hU⟩ := h.tagDef hs hd hS2
+  obtain ⟨specs, ds, he0, hdl, hot⟩ := ltdef_some hr
+  simp only [Ast.Decl.decl.injEq, List.cons.injEq] at he0
+  obtain ⟨⟨-, rfl⟩, rfl⟩ := he0
+  obtain ⟨specs', ptrs', dd, t0, c0, i0, he1, hi, hb, hq', hdd, hc⟩ := ldecl_some hdl
+  simp only [Ast.Decl.decl.injEq, List.cons.injEq, and_true] at he1
+  obtain ⟨rfl, rfl⟩ := he1
+  obtain rfl : i0 = none := by
+    cases i0 with
+    | none => rfl
+    | some _ => cases hi
+  simp only [lbaseP, lbase_suRef hst1, Option.some.injEq, Prod.mk.injEq] at hb
+  obtain ⟨rfl, rfl⟩ := hb
+  obtain ⟨-, rfl⟩ := elabDecl_tdefAt (s0 := S)
+    (fun info' s1 h1 => by
+      rw [fuel_eq] at h1
+      exact elabSpecs_tdefSu hS2 h1) hq'
+    (sizeOk_lsize hs.sane (IceAgrees.ofEcs ⟨hU.edm, hU.enum, hU.ft.tagsOk⟩)) hdd he
+  rw [hc]
+  exact hU.bindTdef hx (fun k e => by subst e; simp [objTy] at hot) (objTy_isFunc hot) hot
+
 /-- The elaborator on a declaration of enumeration constants at file
 scope (§6.7.2.2), with a tag or without: the scopes agree after it, with
 the enumerators declared as their constants (`lenumerators`). -/
@@ -3010,7 +3108,8 @@ theorem unit_loop (hs : PSane dm) {ptrs : String → Pointer} {FS : List (String
     rcases lunitA_decl hu with
       ⟨x, ret, tys, hpd, ⟨hx, h1, f', hf', hr', hps⟩ | ⟨hx, hdc, h1⟩⟩ |
       ⟨σ1, x, t, c, init, ext, σ2, os2, hld, hlo, h1⟩ | ⟨σ1, -, -, htd, h1⟩ |
-      ⟨σ1, -, -, -, hen, -, h1⟩ | ⟨x, t, c, -, -, -, -, htd, hx, h1⟩
+      ⟨σ1, -, -, -, hen, -, h1⟩ | ⟨x, t, c, -, -, -, -, htd, hx, h1⟩ |
+      ⟨σ1, x, t, c, -, -, -, -, -, htt, hx, h1⟩
     · obtain ⟨specs, d, rfl, hd⟩ := lprotoOf_some hpd
       have hF : FS.lookup x = some f' :=
         lookup_of_mem hnd (by rw [← hp]; exact List.mem_append_right _ (lookup_mem hf'))
@@ -3059,6 +3158,8 @@ theorem unit_loop (hs : PSane dm) {ptrs : String → Pointer} {FS : List (String
       have h4 := (h.line l).enumDecl hs hen' h3
       exact unit_loop hs hnd hf hg rest _ s2 _ fsr _ s' h4 h1 hp hr
     · have h4 := (h.line l).tdefDecl hs htd hx h3
+      exact unit_loop hs hnd hf hg rest _ s2 _ fsr _ s' h4 h1 hp hr
+    · have h4 := (h.line l).tagTdef hs htt hx h3
       exact unit_loop hs hnd hf hg rest _ s2 _ fsr _ s' h4 h1 hp hr
   | .fn l specs d kr body :: rest, σ, s, pre, fsr, opre, s', h, hu, hp, he => by
     obtain ⟨rfl, x, ret, params, fs', hd, hc, hok, -, h1, -, rfl⟩ := lunitA_fn hu
