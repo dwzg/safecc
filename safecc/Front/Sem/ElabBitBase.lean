@@ -914,12 +914,13 @@ theorem Small.storeW {m m' : Mem} {k : IntKind} {p : Pointer} {z : Int} (hm : Sm
 /-- One byte of a bit-field stored (`Elab.bitStores`), as `bfStoreBytes`
 stores it, in a memory where the bits `us` are `R`. -/
 theorem bfByteStep (hs : PSane dm) (hc : ctx.dm = dm) {lv : Expr} {Q : Pointer}
-    (hl : LEv dm ctx env lv (fun _ => .ok (.ptr Q))) {us : Expr} {R : Mem → Except UB Int}
+    {RL : Mem → Except UB SV} (hl : LEv dm ctx env lv RL) {us : Expr} {R : Mem → Except UB Int}
     (hus : REv dm ctx env us (.int .uint) (fun m => (R m).map .int))
     (hR : ∀ m U, R m = .ok U → 0 ≤ U ∧ U < 2 ^ dm.width .uint) {bit w i : Nat}
     (hi : i < bfCount bit w) (hsw : bit % 8 + w ≤ dm.width .uint)
     (hj : ((bit / 8 + bfCount bit w : Nat) : Int) ≤ dm.maxValue (pdKind dm))
     {M0 M M' : Mem} {U : Int} (hM : Small dm ctx M) (hRM : R M = .ok U)
+    (hQM : RL M = .ok (.ptr Q))
     (h0 : bfStoreBytes dm Q bit w U.toNat M0 i = .ok M)
     (h1 : bfStoreBytes dm Q bit w U.toNat M0 (i + 1) = .ok M') :
     Small dm ctx M' ∧ ∃ N, ∀ f, N ≤ f → ∃ v, evalRv ctx env f
@@ -941,7 +942,7 @@ theorem bfByteStep (hs : PSane dm) (hc : ctx.dm = dm) {lv : Expr} {Q : Pointer}
           let _ ← readInt dm m'' .uchar p
           pure m'') = .ok M' ∧
       ((R M).bind fun U => if bfMask bit w i = 255 then .ok (SV.int (bfByte bit w i U.toNat 0))
-        else ((fun _ => Except.ok (SV.ptr Q)) M).bind fun v =>
+        else (RL M).bind fun v =>
           (M.ptrAdd v.toPtr ((bit / 8 + i : Nat) : Int) 1).bind fun p =>
             (readInt dm M .uchar p).map fun b => SV.int (bfByte bit w i U.toNat b.toNat)) =
         .ok (SV.int (bfByte bit w i U.toNat old.toNat)) := by
@@ -954,7 +955,7 @@ theorem bfByteStep (hs : PSane dm) (hc : ctx.dm = dm) {lv : Expr} {Q : Pointer}
     · rename_i hm
       obtain ⟨o, ho, h1⟩ := mbind_ok.1 h1
       refine ⟨o, by simp [hm, ho], h1, ?_⟩
-      simp only [hRM, hm, Except.bind, ↓reduceIte, SV.toPtr_ptr, hp, ho, Except.map]
+      simp only [hRM, hm, Except.bind, ↓reduceIte, hQM, SV.toPtr_ptr, hp, ho, Except.map]
   obtain ⟨old, -, h1, hv⟩ := hval
   obtain ⟨M2, hw, h1⟩ := mbind_ok.1 h1
   obtain ⟨z, hz, h1⟩ := mbind_ok.1 h1
@@ -962,7 +963,7 @@ theorem bfByteStep (hs : PSane dm) (hc : ctx.dm = dm) {lv : Expr} {Q : Pointer}
   refine ⟨hM.storeW hw, max N1 N2 + 1, fun f hf => ?_⟩
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
   obtain ⟨q, hq, hlv⟩ := hN1 f (by omega) M hM (.ptr p)
-    (by simp only [Except.bind, SV.toPtr_ptr, hp, Except.map])
+    (by simp only [hQM, Except.bind, SV.toPtr_ptr, hp, Except.map])
   cases hq
   obtain ⟨-, hrv⟩ := hN2 f (by omega) M hM _ hv
   have hlt := bfByte_lt bit w i U.toNat old.toNat
@@ -1040,7 +1041,7 @@ as `bfStoreBytes` does, and gives the value of the bit-field after the
 store (§6.5.16p3, §6.5.16.1p2), in the memory the surface semantics
 gives. -/
 theorem bfStore_core (hs : PSane dm) (hc : ctx.dm = dm) {lv : Expr} {Q : Pointer}
-    (hl : LEv dm ctx env lv (fun _ => .ok (.ptr Q)))
+    {RL : Mem → Except UB SV} (hl : LEv dm ctx env lv RL)
     {core : Ident} {ps : Pointer} (hsc : (env.lookup core <|> ctx.globals.lookup core) = some ps)
     (hne : Q.prov ≠ ps.prov)
     {bit w : Nat} {k : IntKind} (hk : bfType k = true) (hw0 : 0 < w) (hwk : w ≤ dm.width k)
@@ -1052,7 +1053,10 @@ theorem bfStore_core (hs : PSane dm) (hc : ctx.dm = dm) {lv : Expr} {Q : Pointer
     (h3 : writeInt dm m2 .ullong ps (dm.convert .ullong x) = .ok m3)
     (h3r : readInt dm m3 .ullong ps = .ok y)
     (h4 : bfStoreBytes dm Q bit w (bfBits w (dm.convert k y) * 2 ^ (bit % 8)).toNat m3
-      (bfCount bit w) = .ok m4) :
+      (bfCount bit w) = .ok m4)
+    (hQ : ∀ i M, i < bfCount bit w →
+      bfStoreBytes dm Q bit w (bfBits w (dm.convert k y) * 2 ^ (bit % 8)).toNat m3 i = .ok M →
+      RL M = .ok (.ptr Q)) :
     Small dm ctx m4 ∧ Fits dm (.int (bitKind dm k w)) (.int (bfValue dm k w (bfBits w (dm.convert k y)))) ∧
       ∃ N, ∀ f, N ≤ f → evalRv ctx env f (bfStoreExpr dm lv core ve bit w k) m =
         .ok (.int (bitKind dm k w) (bfValue dm k w (bfBits w (dm.convert k y))), m4) := by
@@ -1140,7 +1144,7 @@ theorem bfStore_core (hs : PSane dm) (hc : ctx.dm = dm) {lv : Expr} {Q : Pointer
       intro j M hjd hM hsm
       obtain ⟨M', hM'⟩ := bfStoreBytes_prefix h4 (j + 1) (by omega)
       obtain ⟨hsm', N1, hN1⟩ := bfByteStep hs hc hl hus hR1 (i := j) (by omega) hsw hj hsm
-        (hRM j M hM) hM hM'
+        (hRM j M hM) (hQ j M (by omega) hM) hM hM'
       obtain ⟨N2, hN2⟩ := ih (j + 1) M' (by omega) hM' hsm'
       refine ⟨max N1 N2 + 1, fun f hf => ?_⟩
       obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
@@ -1174,18 +1178,24 @@ lvalue names an object or a member of one, not volatile, where its own
 object is in scope (`Elab.bitAssign`): the core expression `bfStoreExpr`,
 which keeps the state. -/
 theorem bitAssign_simple {s : Elab.St} {vb : EV} {k : CompositeKind} {tag rn : String} {c : Bool}
-    {b : BitF} {ve : Expr} {core : Ident} {qt : QType} {st : Bool} (hd : s.dm = dm)
-    (hsimple : simpleLv vb.e = true) (hvol : vb.volatile = false) (hk : bfType b.kind = true)
+    {b : BitF} {ve : Expr} {core : Ident} {qt : QType} {st : Bool} {ag : Bool} (hd : s.dm = dm)
+    (hsimple : (!simpleLv vb.e && !(ag && effectFree vb.e)) = false)
+    (hvol : vb.volatile = false) (hk : bfType b.kind = true)
     (hsw : b.bit % 8 + b.width ≤ dm.width .uint)
     (hsc : s.ids.findSome? (·.lookup scratchName) = some (.var core qt st)) :
-    bitAssign (bitEV vb k tag rn c b) (fun _ => pure ve) false true s =
+    bitAssign (bitEV vb k tag rn c b) (fun _ => pure ve) false true ag s =
       .ok ({ e := bfStoreExpr dm (.member vb.e k tag rn) core ve b.bit b.width b.kind,
              t := .int (bitKind dm b.kind b.width) }, s) := by
   have hwk : bitWork dm b.bit b.width = .uint := by simp [bitWork, hsw]
   have hku : (b.kind == .ullong) = false := by
     cases h : b.kind <;> simp_all [bfType]
+  have hcond : ¬ (simpleLv (.member vb.e k tag rn) = false ∧
+      (ag = false ∨ effectFree (.member vb.e k tag rn) = false)) := by
+    simp only [simpleLv, effectFree]
+    revert hsimple
+    cases simpleLv vb.e <;> cases ag <;> cases effectFree vb.e <;> simp
   unfold bitAssign
-  simp [bitEV, hsimple, simpleLv, hvol, hd, hwk, hku, scratchVar, lookupId, hsc, bind,
+  simp [bitEV, hcond, hvol, hd, hwk, hku, scratchVar, lookupId, hsc, bind,
     StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure,
     Except.bind, bfStoreExpr, bfStored, bfScratch, bitStores_eq hsw]
 

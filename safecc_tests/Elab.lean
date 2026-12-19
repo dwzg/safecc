@@ -330,6 +330,14 @@ def body (src : String) : String :=
 -- compound assignment, ++ and --: the lvalue is evaluated once
 #guard val "struct s a[2] = {{1, 2}, {3, 4}}; int i = 0; a[i++].x += 6; a[i].y--; return a[0].x + a[1].y * 10 + i * 100 + (a[1].x++ == 3) * 50;"
   "struct s { unsigned x : 3; int y : 4; };" = "exit 187"
+-- through a pointer, evaluated again for each byte; postfix ++ and -- keep the
+-- value before in the elaborator's own object (a _Bool, whose ++ gives 1, too)
+#guard val "struct s v = {7, 2}; struct s *p = &v; int a = p->x++; p->y += 3; int b = p->y--; \
+            p->x = p->x + 5; w.b++; int c = w.b++; int d = ++p->y; \
+            return v.x + v.y * 10 + (a == 7) * 100 + (b == 5) * 50 + (c == 1) * 8 + (d == 5) * 2;"
+  "struct s { unsigned x : 3; int y : 4; }; struct t { _Bool b : 1; } w;" = "exit 215"
+#guard val "struct s v = {0, -8}; struct s *p = &v; p->y--; v.x--; return v.y + v.x;"
+  "struct s { unsigned x : 3; int y : 4; };" = "exit 14"
 -- initializers: unnamed bit-fields take none (§6.7.9p9), the rest is zero
 #guard val "struct s v = {1, 2}; struct s w = {.c = 3}; return v.a + v.c * 10 + w.a + w.c * 20 + g.c;"
   "struct s { int a : 4; int : 3; int c : 5; }; struct s g = {7, -9};" = "exit 72"
