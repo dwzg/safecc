@@ -2915,10 +2915,29 @@ def ltysOf (src : String) : Option (List CType) :=
 -- typedef name in the fragment
 #guard lunitOf "int T; typedef int T; int main(void) { return 0; }" == none
 #guard lunitOf "typedef int T; typedef int T; int main(void) { return 0; }" == none
--- not yet of the fragment: typedef names in parameters and return types,
--- for the definition of a structure, for a type of unknown size
-#guard lunitOf "typedef int T; int f(T x) { return x; } int main(void) { return f(1); }" == none
-#guard lunitOf "typedef int T; T f(void) { return 1; } int main(void) { return f(); }" == none
+-- typedef names in parameters, return types and declarations of
+-- functions (§6.7.6.3); a parameter of an array type a typedef name
+-- names is adjusted to a pointer to its element type (§6.7.6.3p7)
+#guard lunitOf "typedef int T; int f(T x) { return x; } int main(void) { return f(1); }" == some ["f", "main"]
+#guard coreRun "typedef int T; int f(T x) { return x; } int main(void) { return f(1); }" == some 1
+#guard coreRun "typedef int T; T f(void) { return 1; } int main(void) { return f(); }" == some 1
+#guard coreRun "typedef long *P; long f(P p) { return *p + 1; } int main(void) { long a = 4; return f(&a); }"
+  == some 5
+#guard coreRun "typedef int A[3]; int f(A a) { a[1] = 7; return a[0]; }
+  int main(void) { int b[3] = {2, 0, 0}; int r = f(b); return r + b[1]; }" == some 9
+#guard coreRun "typedef const int A[2]; int f(A a) { return a[1]; }
+  int main(void) { int b[2] = {3, 4}; return f(b); }" == some 4
+#guard coreRun "typedef int T; T f(T); int main(void) { return f(2); } T f(T x) { return x * 3; }" == some 6
+#guard coreRun "typedef int A[2]; int f(A); int main(void) { int b[2] = {1, 5}; return f(b); }
+  int f(int *p) { return p[1]; }" == some 5
+#guard coreRun "struct S { int a; }; typedef struct S *P; int f(P p) { return p->a; }
+  int main(void) { struct S s; s.a = 8; return f(&s); }" == some 8
+-- a parameter of a `const`-qualified type, an array type returned, are
+-- not of the fragment (§6.7.6.3p1)
+#guard lunitOf "typedef const int CI; int f(CI x) { return x; } int main(void) { return f(1); }" == none
+#guard lunitOf "typedef int A[2]; A f(void); int main(void) { return 0; }" == none
+-- not yet of the fragment: the definition of a structure, a type of
+-- unknown size
 #guard lunitOf "typedef struct { int a; } T; int main(void) { T s; s.a = 1; return s.a; }" == none
 #guard lunitOf "typedef int A[]; int main(void) { return 0; }" == none
 

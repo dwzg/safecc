@@ -85,11 +85,30 @@ def lparamSize (dm : DataModel) (ec : String → Option Int) : Option Ast.Expr �
   | none => true
   | some e => (lsize dm ec e).any (0 < ·)
 
+/-- The type of a parameter declared with the type `tc.1`, `const`-qualified
+or not (`tc.2`) (§6.7.6.3p7): an array type (named by a typedef name,
+§6.7.8p3), of elements of an integer or pointer type, is adjusted to a
+pointer to the element type, whose elements are `const`-qualified if the
+array's are (§6.7.3p9), the pointer itself not `const`-qualified;
+another type is the type of the parameter, which is not
+`const`-qualified. -/
+def ladjust : CType × Bool → Option CType
+  | (.array e _, c) => if scalarTy e then some (.pointer { const := c } e) else none
+  | (t, c) => if c then none else some t
+
+/-- Whether a function may return the type `t`: no array type
+(§6.7.6.3p1). -/
+def retTy : CType → Bool
+  | .array .. => false
+  | _ => true
+
 /-- A parameter declaration of a function definition of the fragment
 (§6.7.6.3, §6.9.1p5): declaration specifiers that name a type
 (`lbase`) and a declarator that is an identifier with pointer
 declarators whose qualifiers are `const` (`ptrDecl`), either
-* the identifier itself, the parameter not `const`-qualified; or
+* the identifier itself, the parameter of the type `ladjust` gives (not
+  `const`-qualified, an array type named by a typedef name adjusted to a
+  pointer); or
 * an array declarator of the identifier, without qualifiers, of a size
   that is none or an integer constant expression greater than zero
   (`lparamSize`),
@@ -103,8 +122,8 @@ def lparam (dm : DataModel) (ec : String → Option Int) (st : String → Option
   | .mk specs (.mk ptrs (.ident x)) =>
     match lbaseP st td specs ptrs with
     | some tc0 =>
-      let tc := ptrDecl tc0 ptrs
-      if ptrs.all (·.all (· == "const")) && !tc.2 then some (x, tc.1) else none
+      if ptrs.all (·.all (· == "const")) then (ladjust (ptrDecl tc0 ptrs)).map fun t => (x, t)
+      else none
     | none => none
   | .mk specs (.mk ptrs (.array (.ident x) [] sz)) =>
     match lbaseP st td specs ptrs with
@@ -142,8 +161,8 @@ def voidSpecs : List Ast.Spec → Bool
 
 /-- The declarator of a function definition of the fragment (§6.9.1p2,
 §6.7.6.3): declaration specifiers that name a type (`lbase`), not
-`const`-qualified, pointer declarators without qualifiers, and a
-function declarator with a parameter type list without `, ...`; or the
+`const`-qualified, pointer declarators without qualifiers, of a type that
+is not an array type (`retTy`, §6.7.6.3p1), and a function declarator with a parameter type list without `, ...`; or the
 specifier `void` (`voidSpecs`) and no pointer declarator, for a function
 that returns `void` (§6.9.1p3). The identifier, the return type and the
 parameters. -/
@@ -153,7 +172,7 @@ def lfunDecl (dm : DataModel) (ec : String → Option Int) (st : String → Opti
   | .mk ptrs (.func (.ident x) params false) =>
     match lbaseP st td specs ptrs with
     | some (t0, false) =>
-      if ptrs.all (·.isEmpty) then
+      if ptrs.all (·.isEmpty) && retTy (ptrDecl (t0, false) ptrs).1 then
         (lparams dm ec st td params).map fun ps => (x, (ptrDecl (t0, false) ptrs).1, ps)
       else none
     | some (_, true) => none
@@ -173,8 +192,8 @@ def protoSize : Option Ast.Expr → Bool
 not part of a definition (§6.7.6.3): declaration specifiers that name a
 type (`lbase`) and a declarator, abstract or not, of pointer declarators
 whose qualifiers are `const` (`ptrDecl`), either
-* the identifier, or none, itself, the parameter not `const`-qualified;
-  or
+* the identifier, or none, itself, the parameter of the type `ladjust`
+  gives; or
 * an array declarator of the identifier, or of none, without
   qualifiers, of a size that is none or an integer constant greater than
   zero (`protoSize`), whose elements are of an integer or pointer type:
@@ -187,8 +206,7 @@ def lprotoParam (st : String → Option (CompositeKind × String)) (td : String 
   | .mk specs (.mk ptrs d) =>
     match d, lbaseP st td specs ptrs with
     | .ident _, some tc0 | .none, some tc0 =>
-      let tc := ptrDecl tc0 ptrs
-      if ptrs.all (·.all (· == "const")) && !tc.2 then some tc.1 else none
+      if ptrs.all (·.all (· == "const")) then ladjust (ptrDecl tc0 ptrs) else none
     | .array (.ident _) [] sz, some tc0 | .array .none [] sz, some tc0 =>
       let tc := ptrDecl tc0 ptrs
       if ptrs.all (·.all (· == "const")) && scalarTy tc.1 && protoSize sz then
@@ -223,7 +241,8 @@ def lprotoDecl (st : String → Option (CompositeKind × String)) (td : String �
   | .mk ptrs (.func (.ident x) params false) =>
     match lbaseP st td specs ptrs with
     | some (t0, false) =>
-      if ptrs.all (·.isEmpty) && decide (params.filterMap paramIdent).Nodup then
+      if ptrs.all (·.isEmpty) && retTy (ptrDecl (t0, false) ptrs).1 &&
+          decide (params.filterMap paramIdent).Nodup then
         (lprotoParams st td params).map fun ts => (x, (ptrDecl (t0, false) ptrs).1, ts)
       else none
     | some (_, true) => none
@@ -772,7 +791,7 @@ def lunitA (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer)
     PEnv → List (LObj × Bool) → Ast.TransUnit → Option (List (String × LFun) × List LObj)
   | _, os, [] => (lfinish os).map fun os' => ([], os')
   | σ, os, .decl _ dcl :: rest =>
-    match lprotoOf σ.stags (fun _ => none) dcl with
+    match lprotoOf σ.stags σ.tds dcl with
     | some (x, ret, tys) =>
       if (σ.ids x).isNone then
         (lunitA dm frame ptrs (σ.bind x (.fn x ret tys)) os rest).bind fun r =>
@@ -807,7 +826,7 @@ def lunitA (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer)
               else none
             | none => none
   | σ, os, .fn _ specs d [] body :: rest =>
-    match lfunDecl dm σ.ecs σ.stags (fun _ => none) specs d with
+    match lfunDecl dm σ.ecs σ.stags σ.tds specs d with
     | some (x, ret, params) =>
       let σ' := σ.bind x (.fn x ret (params.map (·.2)))
       if ((σ.ids x).isNone || ldeclared σ x ret (params.map (·.2))) && lfunOk dm σ' ret params body

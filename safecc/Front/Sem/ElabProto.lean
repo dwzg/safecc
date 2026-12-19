@@ -20,17 +20,17 @@ open safecc.C safecc.Front.Elab
 
 /-! ## The declarator -/
 
-theorem lprotoParam_some {st : String → Option (CompositeKind × String)} {p : Ast.Param}
-    {t : CType} (h : lprotoParam st (fun _ => none) p = some t) :
+theorem lprotoParam_some {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {p : Ast.Param}
+    {t : CType} (h : lprotoParam st td p = some t) :
     ∃ specs ptrs d t0 c0, p = .mk specs (.mk ptrs d) ∧
-      lbaseP st (fun _ => none) specs ptrs = some (t0, c0) ∧ ptrs.all (·.all (· == "const")) = true ∧
-      (((d = .none ∨ ∃ x, d = .ident x) ∧ (ptrDecl (t0, c0) ptrs).2 = false ∧
-          t = (ptrDecl (t0, c0) ptrs).1) ∨
+      lbaseP st td specs ptrs = some (t0, c0) ∧ ptrs.all (·.all (· == "const")) = true ∧
+      (((d = .none ∨ ∃ x, d = .ident x) ∧ ladjust (ptrDecl (t0, c0) ptrs) = some t) ∨
         ∃ d' sz, d = .array d' [] sz ∧ (d' = .none ∨ ∃ x, d' = .ident x) ∧
           scalarTy (ptrDecl (t0, c0) ptrs).1 = true ∧ protoSize sz = true ∧
           t = .pointer { const := (ptrDecl (t0, c0) ptrs).2 } (ptrDecl (t0, c0) ptrs).1) := by
   obtain ⟨specs, ptrs, d⟩ := p
-  rcases hb : lbaseP st (fun _ => none) specs ptrs with _ | ⟨t0, c0⟩
+  rcases hb : lbaseP st td specs ptrs with _ | ⟨t0, c0⟩
   · exfalso
     cases d with
     | array d' q sz => cases d' <;> cases q <;> simp [lprotoParam, hb] at h
@@ -41,11 +41,9 @@ theorem lprotoParam_some {st : String → Option (CompositeKind × String)} {p :
     simp only [lprotoParam, hb] at h
     split at h
     · rename_i hc
-      simp only [Bool.and_eq_true, Bool.not_eq_true'] at hc
-      cases h
       first
-      | exact ⟨hc.1, .inl ⟨.inl rfl, hc.2, rfl⟩⟩
-      | exact ⟨hc.1, .inl ⟨.inr ⟨_, rfl⟩, hc.2, rfl⟩⟩
+      | exact ⟨hc, .inl ⟨.inl rfl, h⟩⟩
+      | exact ⟨hc, .inl ⟨.inr ⟨_, rfl⟩, h⟩⟩
     · cases h
   | array d' q sz =>
     cases d' <;> cases q <;> simp only [lprotoParam, hb, reduceCtorEq] at h
@@ -174,12 +172,13 @@ theorem elabDeclarator_parrP {n : Nat} {t0 : CType} {c0 : Bool} {ptrs : List (Li
 
 /-- The elaborator on the parameter declarations of a function
 declaration of the fragment (§6.7.6.3p7): the types of the parameters. -/
-theorem elabParams_proto {st : String → Option (CompositeKind × String)} :
+theorem elabParams_proto {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} (hsh : TdShape td) :
     ∀ (ps : List Ast.Param) (L : List CType) (n : Nat) (s s' : Elab.St)
       (r : List (Option String × QType)),
-    ps.mapM (lprotoParam st (fun _ => none)) = some L → TagsOk st s → elabParams n ps s = .ok (r, s') →
+    ps.mapM (lprotoParam st td) = some L → TagsOk st s → TdOk td s.ids → elabParams n ps s = .ok (r, s') →
     s' = s ∧ r.map (·.2) = L.map fun t => { ty := t }
-  | [], L, n, s, s', r, hm, _, h => by
+  | [], L, n, s, s', r, hm, _, _, h => by
     simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at hm
     subst hm
     cases n with
@@ -187,7 +186,7 @@ theorem elabParams_proto {st : String → Option (CompositeKind × String)} :
     | succ n =>
       simp only [elabParams, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
       exact ⟨h.2.symm, by simp [← h.1]⟩
-  | p :: ps, L, n, s, s', r, hm, ht, h => by
+  | p :: ps, L, n, s, s', r, hm, ht, htd, h => by
     simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq] at hm
     obtain ⟨t, hp, L', hL', rfl⟩ := hm
@@ -195,12 +194,12 @@ theorem elabParams_proto {st : String → Option (CompositeKind × String)} :
     | zero => rw [elabParams] at h; exact absurd h err_ok
     | succ n =>
     obtain ⟨specs, ptrs, d, t0, c0, rfl, hb, hq, hcase⟩ := lprotoParam_some hp
-    rcases hcase with ⟨hd, hc, rfl⟩ | ⟨d', sz, rfl, hd', hsc, hsz, rfl⟩
+    rcases hcase with ⟨hd, hc⟩ | ⟨d', sz, rfl, hd', hsc, hsz, rfl⟩
     rotate_left
     · rw [elabParams] at h
       simp only [bind, StateT.bind, Except.bind] at h
       obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
-      obtain ⟨rfl, rfl⟩ := elabSpecs_lbaseP hb ht (TdOk.none _) h1
+      obtain ⟨rfl, rfl⟩ := elabSpecs_lbaseP hb ht htd h1
       simp only [Bool.false_eq_true, ↓reduceIte, bne_self_eq_false, Bool.or_self] at h
       have hsq : stripArrayQuals (.mk ptrs (.array d' [] sz)) =
           (.mk ptrs (.array d' [] sz), []) := by
@@ -212,7 +211,7 @@ theorem elabParams_proto {st : String → Option (CompositeKind × String)} :
       obtain ⟨di, s2, h2, h4⟩ := stbind_ok h
       obtain ⟨rfl, len, hdi⟩ := elabDeclarator_parrP hd' hq hsz h2
       obtain ⟨r', s3, h3, h5⟩ := stbind_ok h4
-      obtain ⟨rfl, hr'⟩ := elabParams_proto ps L' n _ s3 r' hL' ht h3
+      obtain ⟨rfl, hr'⟩ := elabParams_proto hsh ps L' n _ s3 r' hL' ht htd h3
       simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h5
       obtain ⟨rfl, rfl⟩ := h5
       refine ⟨rfl, ?_⟩
@@ -220,7 +219,7 @@ theorem elabParams_proto {st : String → Option (CompositeKind × String)} :
     rw [elabParams] at h
     simp only [bind, StateT.bind, Except.bind] at h
     obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
-    obtain ⟨rfl, rfl⟩ := elabSpecs_lbaseP hb ht (TdOk.none _) h1
+    obtain ⟨rfl, rfl⟩ := elabSpecs_lbaseP hb ht htd h1
     simp only [Bool.false_eq_true, ↓reduceIte, bne_self_eq_false, Bool.or_self] at h
     have hsc := stripCount_bare hd hq
     rcases hd with rfl | ⟨x, rfl⟩ <;>
@@ -231,18 +230,17 @@ theorem elabParams_proto {st : String → Option (CompositeKind × String)} :
       obtain ⟨di, s2, h2, h4⟩ := stbind_ok h
       obtain ⟨rfl, hdi⟩ := elabDeclarator_bare (by simp) hq h2
       obtain ⟨r', s3, h3, h5⟩ := stbind_ok h4
-      obtain ⟨rfl, hr'⟩ := elabParams_proto ps L' n _ s3 r' hL' ht h3
+      obtain ⟨rfl, hr'⟩ := elabParams_proto hsh ps L' n _ s3 r' hL' ht htd h3
       simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h5
       obtain ⟨rfl, rfl⟩ := h5
       refine ⟨rfl, ?_⟩
       simp only [List.map_cons, hr', List.cons.injEq, and_true]
-      rw [hdi, ptrQ_fold _ _ _ hq, hc]
-      have hbt := lbaseP_baseTy hb
-      generalize (ptrDecl (t0, c0) ptrs).1 = t at hbt ⊢
-      cases t <;> first | rfl | simp [baseTy] at hbt
+      rw [hdi, ptrQ_fold _ _ _ hq]
+      exact ladjust_adjust hc (lbaseP_shape hsh hb)
 
-theorem lprotoParam_baseTy {st : String → Option (CompositeKind × String)} :
-    ∀ {ps : List Ast.Param} {L : List CType}, ps.mapM (lprotoParam st (fun _ => none)) = some L →
+theorem lprotoParam_baseTy {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} (hsh : TdShape td) :
+    ∀ {ps : List Ast.Param} {L : List CType}, ps.mapM (lprotoParam st td) = some L →
       (∀ t ∈ L, baseTy t = true) ∧ ∀ p ∈ ps, ∃ specs d, p = .mk specs d ∧ specs ≠ [] ∧
         ∃ ptrs, d.1 = ptrs ∧ ptrs.all (·.all (· == "const")) = true
   | [], L, h => by
@@ -252,13 +250,13 @@ theorem lprotoParam_baseTy {st : String → Option (CompositeKind × String)} :
     simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq] at h
     obtain ⟨t, hp, L', hL', rfl⟩ := h
-    obtain ⟨ht, hs⟩ := lprotoParam_baseTy hL'
+    obtain ⟨ht, hs⟩ := lprotoParam_baseTy hsh hL'
     obtain ⟨specs, ptrs, d, t0, c0, rfl, hb, hq, hcase⟩ := lprotoParam_some hp
     refine ⟨?_, ?_⟩
     · intro a ha
       rcases List.mem_cons.1 ha with rfl | ha
-      · rcases hcase with ⟨-, -, rfl⟩ | ⟨-, -, -, -, -, -, rfl⟩
-        · exact lbaseP_baseTy hb
+      · rcases hcase with ⟨-, hc⟩ | ⟨-, -, -, -, -, -, rfl⟩
+        · exact ladjust_baseTy hc (lbaseP_shape hsh hb)
         · rfl
       · exact ht a ha
     · intro a ha
@@ -270,8 +268,9 @@ theorem lprotoParam_baseTy {st : String → Option (CompositeKind × String)} :
 
 /-- The parameter type list of a function declaration of the fragment is
 not an identifier list, and its parameters have no `__counted_by`. -/
-theorem lprotoParams_props {st : String → Option (CompositeKind × String)} {pps : List Ast.Param}
-    {tys : List CType} (h : lprotoParams st (fun _ => none) pps = some tys) :
+theorem lprotoParams_props {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} (hsh : TdShape td) {pps : List Ast.Param}
+    {tys : List CType} (h : lprotoParams st td pps = some tys) :
     Ast.identList? pps = none ∧ pps.isEmpty = false ∧ NoCounts pps ∧ ∀ t ∈ tys, baseTy t = true := by
   unfold lprotoParams at h
   split at h
@@ -282,7 +281,7 @@ theorem lprotoParams_props {st : String → Option (CompositeKind × String)} {p
     subst hp
     exact ⟨_, [], _, rfl, rfl⟩
   · rename_i hne _
-    obtain ⟨hty, hs⟩ := lprotoParam_baseTy h
+    obtain ⟨hty, hs⟩ := lprotoParam_baseTy hsh h
     refine ⟨?_, ?_, fun p hp => ?_, hty⟩
     · cases pps with
       | nil => exact absurd rfl hne
@@ -302,9 +301,11 @@ theorem lprotoParams_props {st : String → Option (CompositeKind × String)} {p
 /-- The elaborator on the parameter type list of a function declaration
 of the fragment, in its scope (§6.2.1p4): the state after it is the one
 before, and the types are those of the parameters. -/
-theorem inScope_proto {st : String → Option (CompositeKind × String)} {pps : List Ast.Param}
+theorem inScope_proto {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} (hsh : TdShape td) {pps : List Ast.Param}
     {tys : List CType} {n : Nat} {s s' : Elab.St}
-    {r : List (Option String × QType)} (hps : lprotoParams st (fun _ => none) pps = some tys) (ht : TagsOk st s)
+    {r : List (Option String × QType)} (hps : lprotoParams st td pps = some tys) (ht : TagsOk st s)
+    (htd : TdOk td s.ids)
     (h : inScope (elabParams n pps) s = .ok (r, s')) :
     s' = s ∧ ((r = [(none, { ty := .void })] ∧ tys = []) ∨
       r.map (·.2) = tys.map fun t => { ty := t }) := by
@@ -323,23 +324,24 @@ theorem inScope_proto {st : String → Option (CompositeKind × String)} {pps : 
     · cases hps
       obtain ⟨e1, e2⟩ := elabParams_void h1
       exact ⟨e1, .inl ⟨e2, rfl⟩⟩
-    · obtain ⟨e1, e2⟩ := elabParams_proto _ _ _ _ _ _ hps ht' h1
+    · obtain ⟨e1, e2⟩ := elabParams_proto hsh _ _ _ _ _ _ hps ht' htd.push h1
       exact ⟨e1, .inr e2⟩
   obtain ⟨rfl, hr⟩ := key
   simp only [Except.ok.injEq, Prod.mk.injEq] at h
   obtain ⟨rfl, rfl⟩ := h
   exact ⟨rfl, hr⟩
 
-theorem lprotoDecl_some {st : String → Option (CompositeKind × String)} {specs : List Ast.Spec}
+theorem lprotoDecl_some {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {specs : List Ast.Spec}
     {d : Ast.Declarator} {x : String} {ret : CType} {tys : List CType}
-    (h : lprotoDecl st (fun _ => none) specs d = some (x, ret, tys)) :
-    ∃ ptrs pps t0, d = .mk ptrs (.func (.ident x) pps false) ∧ RetSpecs st specs t0 ptrs ∧
-      ptrs.all (·.isEmpty) = true ∧ lprotoParams st (fun _ => none) pps = some tys ∧
+    (h : lprotoDecl st td specs d = some (x, ret, tys)) :
+    ∃ ptrs pps t0, d = .mk ptrs (.func (.ident x) pps false) ∧ RetSpecs st td specs t0 ptrs ∧
+      ptrs.all (·.isEmpty) = true ∧ lprotoParams st td pps = some tys ∧
       ret = (ptrDecl (t0, false) ptrs).1 := by
   unfold lprotoDecl at h
   split at h
   · rename_i ptrs x' pps
-    rcases hb : lbaseP st (fun _ => none) specs ptrs with _ | ⟨t0, _ | _⟩ <;> rw [hb] at h <;> dsimp only at h
+    rcases hb : lbaseP st td specs ptrs with _ | ⟨t0, _ | _⟩ <;> rw [hb] at h <;> dsimp only at h
     · split at h
       · rename_i hp
         simp only [Bool.and_eq_true, List.isEmpty_iff] at hp
@@ -355,7 +357,7 @@ theorem lprotoDecl_some {st : String → Option (CompositeKind × String)} {spec
         obtain ⟨ps, hps, he⟩ := Option.map_eq_some_iff.1 h
         simp only [Prod.mk.injEq] at he
         obtain ⟨rfl, rfl, rfl⟩ := he
-        exact ⟨ptrs, pps, t0, rfl, .inl hb, hp.1, hps, rfl⟩
+        exact ⟨ptrs, pps, t0, rfl, .inl ⟨hb, hp.1.2⟩, hp.1.1, hps, rfl⟩
       · cases h
     · cases h
   · cases h
@@ -366,14 +368,15 @@ prototype, with no `__counted_by`. -/
 theorem elabDeclarator_proto {st : String → Option (CompositeKind × String)}
     {specs : List Ast.Spec} {ptrs : List (List String)} {x : String} {pps : List Ast.Param}
     {t0 : CType} {tys : List CType} {n : Nat} {s s' : Elab.St} {di : DeclInfo}
-    (hb : RetSpecs st specs t0 ptrs) (hpt : ptrs.all (·.isEmpty) = true)
-    (hps : lprotoParams st (fun _ => none) pps = some tys) (ht : TagsOk st s)
+    {td : String → Option (CType × Bool)} (hsh : TdShape td)
+    (hb : RetSpecs st td specs t0 ptrs) (hpt : ptrs.all (·.isEmpty) = true)
+    (hps : lprotoParams st td pps = some tys) (ht : TagsOk st s) (htd : TdOk td s.ids)
     (h : elabDeclarator n { ty := t0, const := false } (.mk ptrs (.func (.ident x) pps false)) s =
       .ok (di, s')) :
     s' = s ∧ di.name = some x ∧
       di.ty = { ty := .function (ptrDecl (t0, false) ptrs).1 tys false } ∧ di.counts = [] := by
   have hq := allEmpty_const hpt
-  obtain ⟨hid, hne, hnc, hbase⟩ := lprotoParams_props hps
+  obtain ⟨hid, hne, hnc, hbase⟩ := lprotoParams_props hsh hps
   cases n with
   | zero => rw [elabDeclarator] at h; exact absurd h err_ok
   | succ n =>
@@ -392,8 +395,10 @@ theorem elabDeclarator_proto {st : String → Option (CompositeKind × String)}
   rw [elabDirect.eq_def] at h
   dsimp only at h
   have hbt : (baseTy (ptrDecl (t0, false) ptrs).1 || (ptrDecl (t0, false) ptrs).1 == .void) = true := by
-    rcases hb with hb | ⟨-, rfl, rfl⟩
-    · simp [lbaseP_baseTy hb]
+    rcases hb with ⟨hb, hr⟩ | ⟨-, rfl, rfl⟩
+    · rcases lbaseP_shape hsh hb with h | ⟨e, n, h⟩
+      · simp [h]
+      · rw [h] at hr; cases hr
     · simp [ptrDecl]
   have hf : isFunc (ptrDecl (t0, false) ptrs).1 = false := by
     revert hbt; cases (ptrDecl (t0, false) ptrs).1 <;> simp [baseTy, isFunc]
@@ -403,7 +408,7 @@ theorem elabDeclarator_proto {st : String → Option (CompositeKind × String)}
     reduceCtorEq, beq_iff_eq] at hbt <;> dsimp only at h <;>
   · rcases h1 : inScope (elabParams n pps) s with _ | ⟨r, s1⟩
     · simp only [bind, StateT.bind, h1, Except.bind] at h; cases h
-    obtain ⟨rfl, hr⟩ := inScope_proto hps ht h1
+    obtain ⟨rfl, hr⟩ := inScope_proto hsh hps ht htd h1
     simp only [bind, StateT.bind, h1, Except.bind] at h
     have hv : ((r.map (·.2)).any fun t => t.ty == CType.void) = false ∨
         (r = [(none, { ty := .void })] ∧ tys = []) := by
@@ -460,10 +465,12 @@ scope that is not a definition (§6.7.6.3, §6.9): it records the linkage
 of the identifier (`linkName`, §6.2.2p5) and the declaration of the
 function (`declareFun`, as `hln` and `hdf` say), and binds the
 identifier to the function (§6.2.1p4). -/
-theorem elabDecl_proto {st : String → Option (CompositeKind × String)} {specs : List Ast.Spec}
+theorem elabDecl_proto {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} (hsh : TdShape td) {specs : List Ast.Spec}
     {d : Ast.Declarator} {x : String} {ret : CType} {tys : List CType} {s s' : Elab.St}
     {out : List Stmt} {lk : List (String × Ident × Bool)} {sigs : Array FunSig}
-    (hd : lprotoDecl st (fun _ => none) specs d = some (x, ret, tys)) (ht : TagsOk st s) (hone : s.ids.length ≤ 1)
+    (hd : lprotoDecl st td specs d = some (x, ret, tys)) (ht : TagsOk st s) (htd : TdOk td s.ids)
+    (hone : s.ids.length ≤ 1)
     (hln : ∀ c s2, linkName x none true s = .ok (c, s2) → c = x ∧ s2 = { s with links := lk })
     (hdf : ∀ T s3, declareFun x x (.function ret tys false) false none true false false []
       { s with links := lk } = .ok (T, s3) →
@@ -478,7 +485,7 @@ theorem elabDecl_proto {st : String → Option (CompositeKind × String)} {specs
   simp only [List.isEmpty_cons, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
   simp only [StateT.bind] at h
   obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
-  obtain ⟨rfl, rfl⟩ := elabSpecs_ret hb ht h1
+  obtain ⟨rfl, rfl⟩ := elabSpecs_ret hb ht htd h1
   have hf : decide (s1.ids.length ≤ 1) = true := by simpa using hone
   simp only [hf, Bool.false_eq_true, ↓reduceIte, Option.isSome_none, bne_self_eq_false,
     reduceCtorEq, Bool.false_and, Bool.and_false, Bool.not_true,
@@ -489,7 +496,7 @@ theorem elabDecl_proto {st : String → Option (CompositeKind × String)} {specs
   obtain ⟨rfl, rfl⟩ := h
   obtain ⟨⟨st', s4⟩, h4, h⟩ := bind_ok.1 h3
   obtain ⟨⟨di, s5⟩, h5, h4⟩ := bind_ok.1 h4
-  obtain ⟨rfl, hn, hty, hc⟩ := elabDeclarator_proto hb hpt hps ht h5
+  obtain ⟨rfl, hn, hty, hc⟩ := elabDeclarator_proto hsh hb hpt hps ht htd h5
   dsimp only at h4
   simp only [hn, hty, hc, isFunc, Bool.or_self, Bool.false_eq_true, ↓reduceIte
     

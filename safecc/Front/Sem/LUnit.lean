@@ -323,7 +323,7 @@ those of `σ`, or those after the definition of the structure or union
 type the declaration defines (§6.7.2.3p6). -/
 def LObjDecl (dm : DataModel) (σ : PEnv) (dcl : Ast.Decl) (σ1 : PEnv)
     (r : String × CType × Bool × Option Ast.Init × Bool) : Prop :=
-  lprotoOf σ.stags (fun _ => none) dcl = none ∧
+  lprotoOf σ.stags σ.tds dcl = none ∧
     ((lfileDecl dm σ.ecs σ.stags σ.tds dcl = some r ∧ σ1 = σ) ∨
       (lfileDecl dm σ.ecs σ.stags σ.tds dcl = none ∧ r.2.2.2.2 = false ∧
         ltagDecl dm σ dcl = some (σ1, some (r.1, r.2.1, r.2.2.1, r.2.2.2.1))))
@@ -395,7 +395,7 @@ declarator. -/
 theorem lunitA_decl {σ : PEnv} {os : List (LObj × Bool)} {l : Nat} {dcl : Ast.Decl}
     {rest : Ast.TransUnit} {fs : List (String × LFun)} {os' : List LObj}
     (h : lunitA dm frame ptrs σ os (.decl l dcl :: rest) = some (fs, os')) :
-    (∃ x ret tys, lprotoOf σ.stags (fun _ => none) dcl = some (x, ret, tys) ∧
+    (∃ x ret tys, lprotoOf σ.stags σ.tds dcl = some (x, ret, tys) ∧
       ((σ.ids x = none ∧ lunitA dm frame ptrs (σ.bind x (.fn x ret tys)) os rest = some (fs, os') ∧
           ∃ f, fs.lookup x = some f ∧ f.ret = ret ∧ f.params.map (·.2) = tys) ∨
         ((σ.ids x).isSome = true ∧ ldeclared σ x ret tys = true ∧
@@ -403,13 +403,13 @@ theorem lunitA_decl {σ : PEnv} {os : List (LObj × Bool)} {l : Nat} {dcl : Ast.
     (∃ σ1 x t c init ext σ2 os2, LObjDecl dm σ dcl σ1 (x, t, c, init, ext) ∧
       lobjDecl dm ptrs σ1 os x t c init ext = some (σ2, os2) ∧
       lunitA dm frame ptrs σ2 os2 rest = some (fs, os')) ∨
-    (∃ σ1, lprotoOf σ.stags (fun _ => none) dcl = none ∧ lfileDecl dm σ.ecs σ.stags σ.tds dcl = none ∧
+    (∃ σ1, lprotoOf σ.stags σ.tds dcl = none ∧ lfileDecl dm σ.ecs σ.stags σ.tds dcl = none ∧
       ltagDecl dm σ dcl = some (σ1, none) ∧ lunitA dm frame ptrs σ1 os rest = some (fs, os')) ∨
-    (∃ σ1, lprotoOf σ.stags (fun _ => none) dcl = none ∧ lfileDecl dm σ.ecs σ.stags σ.tds dcl = none ∧
+    (∃ σ1, lprotoOf σ.stags σ.tds dcl = none ∧ lfileDecl dm σ.ecs σ.stags σ.tds dcl = none ∧
       ltagDecl dm σ dcl = none ∧ lenumDecl dm σ dcl = some σ1 ∧
       (lenumDeclIds dcl).all (fun y => (σ.ids y).isNone) = true ∧
       lunitA dm frame ptrs σ1 os rest = some (fs, os')) ∨
-    (∃ x t c, lprotoOf σ.stags (fun _ => none) dcl = none ∧ lfileDecl dm σ.ecs σ.stags σ.tds dcl = none ∧
+    (∃ x t c, lprotoOf σ.stags σ.tds dcl = none ∧ lfileDecl dm σ.ecs σ.stags σ.tds dcl = none ∧
       ltagDecl dm σ dcl = none ∧ lenumDecl dm σ dcl = none ∧ ltdef dm σ dcl = some (x, t, c) ∧
       σ.ids x = none ∧ lunitA dm frame ptrs (σ.bind x (.tdef t c)) os rest = some (fs, os')) := by
   simp only [lunitA] at h
@@ -473,7 +473,7 @@ theorem lunitA_fn {σ : PEnv} {os : List (LObj × Bool)} {l : Nat} {specs : List
     {d : Ast.Declarator} {kr : List Ast.Decl} {body : List Ast.BlockItem} {rest : Ast.TransUnit}
     {fs : List (String × LFun)} {os' : List LObj}
     (h : lunitA dm frame ptrs σ os (.fn l specs d kr body :: rest) = some (fs, os')) :
-    kr = [] ∧ ∃ x ret params fs', lfunDecl dm σ.ecs σ.stags (fun _ => none) specs d = some (x, ret, params) ∧
+    kr = [] ∧ ∃ x ret params fs', lfunDecl dm σ.ecs σ.stags σ.tds specs d = some (x, ret, params) ∧
       ((σ.ids x).isNone || ldeclared σ x ret (params.map (·.2))) = true ∧
       lfunOk dm (σ.bind x (.fn x ret (params.map (·.2)))) ret params body = true ∧
       implName x = false ∧
