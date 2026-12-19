@@ -121,6 +121,16 @@ def suSpecs : List Ast.Spec → Option (Bool × String × Bool)
   | .qual "const" :: ss => (suSpecs ss).map fun r => (r.1, r.2.1, true)
   | _ => none
 
+/-- Declaration specifiers that name an enumerated type by its tag
+(§6.7.2.2, §6.7.2.3p7): one `enum tag`, with `const` qualifiers before
+or after it (§6.7.2p2, §6.7.3). The tag, and whether the type is
+`const`-qualified. -/
+def enumSpecs : List Ast.Spec → Option (String × Bool)
+  | [] => none
+  | .enumRef tag :: ss => if constSpecs ss then some (tag, !ss.isEmpty) else none
+  | .qual "const" :: ss => (enumSpecs ss).map fun r => (r.1, true)
+  | _ => none
+
 /-- The type of the identifier that declaration specifiers of the
 fragment and the pointer declarators `ptrs` declare, and whether it is
 `const`-qualified (§6.7.2p2, §6.7.3, §6.7.6.1p1): the specifiers give
@@ -146,7 +156,11 @@ whether it is `const`-qualified: an integer type (`primSpecs`,
 (`suSpecs`, `st`, §6.7.2.3p4, p7), or the type a typedef name in scope
 names (`tdSpecs`, `td`, §6.7.8p3), `const`-qualified if it is or if the
 specifiers have `const` (§6.7.3p5; for an array type, its elements are,
-§6.7.3p9). -/
+§6.7.3p9); or an enumerated type named by its tag (`enumSpecs`), which
+is `int`, the type the implementation makes compatible with each
+enumerated type (§6.7.2.2p4). That the tag is that of an enumeration in
+scope (§6.7.2.3p2, p3) is the elaborator's to check: these semantics are
+those of the programs it accepts. -/
 def lbase (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool))
     (specs : List Ast.Spec) : Option (CType × Bool) :=
   match primSpecs specs with
@@ -160,7 +174,10 @@ def lbase (st : String → Option (CompositeKind × String)) (td : String → Op
     | none =>
       match tdSpecs specs with
       | some (x, c) => (td x).map fun (t, c') => (t, c' || c)
-      | none => none
+      | none =>
+        match enumSpecs specs with
+        | some (_, c) => some (.int .int, c)
+        | none => none
 
 /-- The type that declaration specifiers of the fragment give, followed
 by the pointer declarators `ptrs`, and whether it is `const`-qualified:
@@ -321,15 +338,13 @@ theorem lbase_int {st st' : String → Option (CompositeKind × String)}
     {k : IntKind} {c : Bool} (h : lbase st td specs = some (.int k, c)) :
     lbase st' td specs = some (.int k, c) := by
   unfold lbase at h ⊢
-  split at h
+  rcases hp : primSpecs specs with _ | ⟨ks, c'⟩ <;> simp only [hp] at h ⊢
+  · rcases hs : suSpecs specs with _ | ⟨u, tag, c'⟩ <;> simp only [hs] at h ⊢
+    · exact h
+    rcases e : st tag with _ | ⟨k', core⟩ <;> rw [e] at h
+    · cases h
+    · simp only at h; split at h <;> simp at h
   · exact h
-  · split at h
-    · split at h
-      · split at h <;> simp at h
-      · cases h
-    · rename_i hp _ hsu
-      simp only [hp, hsu]
-      exact h
 
 theorem ptrDecl_ne_int : ∀ (tc : CType × Bool) (q : List String) (qs : List (List String))
     (k : IntKind), (ptrDecl tc (q :: qs)).1 ≠ .int k
@@ -377,11 +392,13 @@ theorem lbase_noTd {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {r : CType × Bool}
     (h : lbase st (fun _ => none) specs = some r) : lbase st td specs = some r := by
   unfold lbase at h ⊢
-  split at h
-  · exact h
-  · split at h
+  rcases hp : primSpecs specs with _ | ⟨ks, c⟩ <;> simp only [hp] at h ⊢
+  · rcases hs : suSpecs specs with _ | ⟨u, tag, c⟩ <;> simp only [hs] at h ⊢
+    · rcases ht : tdSpecs specs with _ | ⟨y, c⟩ <;> simp only [ht] at h ⊢
+      · exact h
+      · simp at h
     · exact h
-    · split at h <;> simp at h
+  · exact h
 
 theorem lbaseP_noTd {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {ptrs : List (List String)}

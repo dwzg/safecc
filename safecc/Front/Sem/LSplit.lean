@@ -86,6 +86,25 @@ theorem tdSpecs_single : ∀ (ss : List Ast.Spec) (r : String × Bool),
   | .enum .. :: _, _, h | .enumRef _ :: _, _, h | .suRef .. :: _, _, h
   | .alignasT _ :: _, _, h | .alignasE _ :: _, _, h => by simp [tdSpecs] at h
 
+theorem enumSpecs_single : ∀ (ss : List Ast.Spec) (r : String × Bool),
+    enumSpecs ss = some r → specsSingle ss = true
+  | [], _, h => by simp [enumSpecs] at h
+  | .enumRef tag :: ss, r, h => by
+    simp only [enumSpecs] at h
+    split at h
+    · rename_i hc; simp [specsSingle, specSingle, constSpecs_single ss hc]
+    · cases h
+  | .qual q :: ss, r, h => by
+    by_cases hq : q = "const"
+    · subst hq
+      simp only [enumSpecs, Option.map_eq_some_iff] at h
+      obtain ⟨r', h', -⟩ := h
+      simp [specsSingle, specSingle, enumSpecs_single ss r' h']
+    · simp [enumSpecs, hq] at h
+  | .storage _ :: _, _, h | .prim _ :: _, _, h | .func _ :: _, _, h | .su .. :: _, _, h
+  | .enum .. :: _, _, h | .suRef .. :: _, _, h | .typedefName _ :: _, _, h
+  | .alignasT _ :: _, _, h | .alignasE _ :: _, _, h => by simp [enumSpecs] at h
+
 theorem lbase_single {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {specs : List Ast.Spec}
     {r : CType × Bool} (h : lbase st td specs = some r) : specsSingle specs = true := by
@@ -93,7 +112,9 @@ theorem lbase_single {st : String → Option (CompositeKind × String)}
   rcases hp : primSpecs specs with _ | r1
   · rcases hs : suSpecs specs with _ | r2
     · rcases ht : tdSpecs specs with _ | r3
-      · simp [hp, hs, ht] at h
+      · rcases he : enumSpecs specs with _ | r4
+        · simp [hp, hs, ht, he] at h
+        · exact enumSpecs_single _ _ he
       · exact tdSpecs_single _ _ ht
     · exact suSpecs_single _ _ hs
   · exact primSpecs_single _ _ hp
@@ -321,7 +342,7 @@ theorem litemsOk_declSingle {dm : DataModel} {σ : PEnv} {l : Nat} {d : Ast.Decl
       exact ⟨ltagItem_single ht, _, h.2⟩
     · split at h
       · rename_i he
-        obtain ⟨items, c, rfl, -⟩ := lenumDecl_some he
+        obtain ⟨o, items, c, rfl, -⟩ := lenumDecl_some he
         exact ⟨rfl, _, h⟩
       · split at h
         · rename_i he
@@ -447,7 +468,7 @@ theorem lunitA_single {dm : DataModel} {frame : String → Nat} {ptrs : String �
           · cases h
         · split at h
           · rename_i he
-            obtain ⟨items, c, rfl, -⟩ := lenumDecl_some he
+            obtain ⟨o, items, c, rfl, -⟩ := lenumDecl_some he
             split at h
             · exact ⟨rfl, lunitA_single _ _ rest r h⟩
             · cases h

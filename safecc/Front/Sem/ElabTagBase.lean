@@ -36,10 +36,11 @@ theorem elabSpecs_lbase {st : String → Option (CompositeKind × String)}
     (h : elabSpecs n specs s = .ok (info, s')) :
     s' = s ∧ info = { ty := { ty := t0, const := c0 } } := by
   rcases lbase_cases hb with ⟨ks, k, hp, hk, rfl⟩ | ⟨u, tag, k, core, hsu, htg, hk, rfl⟩ |
-    ⟨y, c, c', -, -, hy, hty, rfl⟩
+    ⟨y, c, c', -, -, hy, hty, rfl⟩ | ⟨tag, -, hen, rfl⟩
   · exact elabSpecs_prim hp hk h
   · exact elabSpecs_su hsu (ht _ _ _ htg) rfl hk h
   · exact elabSpecs_td hy (htd _ _ _ hty).1 (htd _ _ _ hty).2.1 h
+  · exact elabSpecs_enumRef hen h
 
 theorem stbind_ok {α β : Type} {x : E α} {f : α → E β} {s : Elab.St} {r : β × Elab.St}
     (h : StateT.bind x f s = .ok r) : ∃ a s1, x s = .ok (a, s1) ∧ f a s1 = .ok r := by
@@ -820,6 +821,9 @@ theorem ltagOf_ext {σ σ1 : PEnv} {d : Ast.Decl} (h : ltagOf dm σ d = some σ1
       subst h
       exact PEnv.defBlock_ext hd
     · cases h
+  · simp only [Option.some.injEq] at h
+    subst h
+    simpa using TExt.refl σ.tags
   · cases h
 
 theorem tagsD_ext (σ : PEnv) (d : Ast.Decl) : TExt σ.tags (tagsD dm σ d).tags := by
@@ -862,7 +866,7 @@ theorem ldecl_su (ec : String → Option Int) (st : String → Option (Composite
   · rename_i specs ptrs dd init he
     simp only [Ast.Decl.decl.injEq] at he
     obtain ⟨rfl, -⟩ := he
-    simp [lbaseP, lbase, primSpecs, suSpecs, tdSpecs]
+    simp [lbaseP, lbase, primSpecs, suSpecs, tdSpecs, enumSpecs]
   · rfl
 
 theorem ltagItem_ldecl {ec : String → Option Int} {st : String → Option (CompositeKind × String)}
@@ -878,7 +882,7 @@ theorem ltagItem_ldecl {ec : String → Option Int} {st : String → Option (Com
     · rename_i specs ptrs dd init he
       simp only [Ast.Decl.decl.injEq] at he
       obtain ⟨rfl, -⟩ := he
-      simp [lbaseP, lbase, primSpecs, suSpecs, tdSpecs] at h
+      simp [lbaseP, lbase, primSpecs, suSpecs, tdSpecs, enumSpecs] at h
     · cases h
   · rfl
 
@@ -895,7 +899,15 @@ theorem ltagOf_ldecl {ec : String → Option Int} {st : String → Option (Compo
     · rename_i specs ptrs dd init he
       simp only [Ast.Decl.decl.injEq] at he
       obtain ⟨rfl, -⟩ := he
-      simp [lbaseP, lbase, primSpecs, suSpecs, tdSpecs] at h
+      simp [lbaseP, lbase, primSpecs, suSpecs, tdSpecs, enumSpecs] at h
+    · cases h
+  · exfalso
+    unfold ldecl at h
+    split at h
+    · rename_i specs ptrs dd init he
+      simp only [Ast.Decl.decl.injEq] at he
+      obtain ⟨-, he⟩ := he
+      cases he
     · cases h
   · rfl
 
@@ -919,16 +931,21 @@ theorem lenumerators_withTy (σ τ : PEnv) :
     · rfl
 
 theorem lenumDecl_withTy' (σ τ : PEnv) (d : Ast.Decl) :
-    lenumDecl dm (σ.withTy τ) d = (lenumDecl dm σ d).map (·.withTy τ) := by
+    lenumDecl dm (σ.withTy τ) d = (lenumDecl dm σ d).map (·.withTy (tagsD dm τ d)) := by
   unfold lenumDecl
   split
-  · exact lenumerators_withTy σ τ _ 0
+  · rename_i o items c
+    rw [PEnv.enumTag_withTy, lenumerators_withTy σ _ _ 0,
+      show σ.enumTag o = σ.withTy (σ.enumTag o) by cases o <;> rfl, lenumerators_withTy σ _ _ 0]
+    rcases lenumerators dm σ items 0 with _ | σ1
+    · rfl
+    · simp only [Option.map_some, PEnv.withTy_withTy]; rfl
   · rfl
 
 theorem lenumDecl_ecs {σ τ σ1 : PEnv} {d : Ast.Decl} (he : τ.ecs = σ.ecs)
     (h : lenumDecl dm σ d = some σ1) : ∃ τ1, lenumDecl dm τ d = some τ1 ∧ τ1.ecs = σ1.ecs := by
-  obtain ⟨items, c, rfl, h1⟩ := lenumDecl_some h
-  obtain ⟨τ1, h2, e⟩ := lenumerators_ecs he h1
+  obtain ⟨o, items, c, rfl, h1⟩ := lenumDecl_some h
+  obtain ⟨τ1, h2, e⟩ := lenumerators_ecs (σ := σ.enumTag o) (τ := τ.enumTag o) (by simpa using he) h1
   exact ⟨τ1, by simpa [lenumDecl] using h2, e⟩
 
 theorem lenumerators_mem {dm : DataModel} :
@@ -952,7 +969,7 @@ theorem lenumerators_mem {dm : DataModel} :
 scope are those before it but its identifiers (§6.2.1p4). -/
 theorem lenumDecl_tds {σ σ1 : PEnv} {d : Ast.Decl} (h : lenumDecl dm σ d = some σ1) :
     σ1.tds = fun y => if y ∈ lenumDeclIds d then none else σ.tds y := by
-  obtain ⟨items, c, rfl, h1⟩ := lenumDecl_some h
+  obtain ⟨o, items, c, rfl, h1⟩ := lenumDecl_some h
   funext y
   simp only [lenumDeclIds]
   by_cases hy : y ∈ lenumIds items
@@ -1018,7 +1035,7 @@ theorem blockTys_withTy : ∀ (σ τ : PEnv) (items : List Ast.BlockItem), σ.ec
           rw [hτ]
           simp only [Option.map_some]
           have et : σ1.tds = τ1.tds := by rw [lenumDecl_tds hσ, lenumDecl_tds hτ, ht]
-          obtain ⟨items, c, rfl, h3⟩ := lenumDecl_some hτ
+          obtain ⟨o, items, c, rfl, h3⟩ := lenumDecl_some hτ
           obtain ⟨f, rfl, -⟩ := lenumerators_some h3
           exact blockTys_withTy σ1 _ rest e1.symm et
       · have e1 : σ1 = τ.withTy σ1 := by
@@ -1141,7 +1158,6 @@ theorem litemsOk_sizes (hs : PSane dm) :
         rw [h1]
         split at h
         · rename_i σ1 he
-          rw [tagsD_enum he] at hx
           have e := lenumDecl_withTy he
           intro t' ht'
           refine litemsOk_sizes hs (σ := σ1) (by rw [e, tagsI_withTy]; exact hx) hpos h t' ?_

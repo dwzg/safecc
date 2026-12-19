@@ -108,27 +108,75 @@ theorem elabEnumerators_inv (hs : Sane dm) (P : PEnv → Elab.St → Prop)
     rw [bindId_ok h4] at hk4
     exact elabEnumerators_inv hs P hI hB n rest (val + 1) _ σ1 _ s' (hB σ s1 x val hp hfr) hl hk4
 
-/-- The declaration specifiers of an enumeration without a tag: its
-enumerators, and the type `int` (§6.7.2.2p4: the elaborator's choice of
-the compatible integer type). -/
-theorem elabSpecs_enum {n : Nat} {items : List Ast.Enumerator} {c : Bool} {s s' : Elab.St}
-    {info : SpecInfo} (h : elabSpecs (n + 1) [.enum none items c] s = .ok (info, s')) :
-    elabEnumerators n items 0 s = .ok ((), s') ∧ info = { ty := { ty := tInt } } := by
-  rw [elabSpecs] at h
-  simp only [bind, List.forIn_cons, List.forIn_nil, Option.isSome_none, Bool.false_eq_true,
-    ↓reduceIte] at h
-  rcases he : elabEnumerators n items 0 s with e | ⟨⟨⟩, s1⟩
-  · simp [he, StateT.bind, Except.bind, bind] at h
-  · simp only [StateT.bind, he, pure, StateT.pure, Except.pure] at h
-    simp [StateT.pure, pure, Except.pure, bind, Except.bind, PrimCount.total, tInt] at h
-    obtain ⟨rfl, rfl⟩ := h
-    exact ⟨rfl, rfl⟩
+/-- The tag information the elaborator gives the tag of an enumeration
+(§6.7.2.3p6): its type is `int` (§6.7.2.2p4), whatever the core tag. -/
+def enumInfo (x : String) : TagInfo := { isEnum := true, kind := .struct, core := x }
 
-/-- A declaration `enum { ... };` (§6.7.2.2), in any scope: the
-enumerators, and no statement. -/
-theorem elabDecl_enum {items : List Ast.Enumerator} {c : Bool} {s s' : Elab.St}
-    {out : List Stmt} (h : elabDecl (.decl [.enum none items c] []) s = .ok (out, s')) :
-    out = [] ∧ elabEnumerators 99999 items 0 s = .ok ((), s') := by
+/-- The elaborator's state after the tag `o`, if any, of an enumeration
+declares it in the innermost scope (§6.7.2.3p6, §6.2.1p4). -/
+def enumSt (s : Elab.St) : Option String → Elab.St
+  | none => s
+  | some x => { s with tags := match s.tags with
+      | f :: fs => ((x, enumInfo x) :: f) :: fs
+      | [] => [[(x, enumInfo x)]] }
+
+/-- The declaration specifiers of an enumeration with an enumerator list,
+with the tag `o` or without: the tag, not declared before in the
+innermost scope (§6.7.2.3p1), now declares the enumeration there
+(§6.7.2.3p6); then the enumerators, and the type `int` (§6.7.2.2p4: the
+elaborator's choice of the compatible integer type). -/
+theorem elabSpecs_enum {n : Nat} {o : Option String} {items : List Ast.Enumerator} {c : Bool}
+    {s s' : Elab.St}
+    {info : SpecInfo} (h : elabSpecs (n + 1) [.enum o items c] s = .ok (info, s')) :
+    (∀ x, o = some x → s.tags.head?.bind (·.lookup x) = none) ∧
+      elabEnumerators n items 0 (enumSt s o) = .ok ((), s') ∧ info = { ty := { ty := tInt } } := by
+  rw [elabSpecs] at h
+  cases o with
+  | none =>
+    simp only [bind, List.forIn_cons, List.forIn_nil, Option.isSome_none, Bool.false_eq_true,
+      ↓reduceIte] at h
+    rcases he : elabEnumerators n items 0 s with e | ⟨⟨⟩, s1⟩
+    · simp [he, StateT.bind, Except.bind, bind] at h
+    · simp only [StateT.bind, he, pure, StateT.pure, Except.pure] at h
+      simp [StateT.pure, pure, Except.pure, bind, Except.bind, PrimCount.total, tInt] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ⟨fun _ e => (Option.some_ne_none _ e.symm).elim, he, rfl⟩
+  | some x =>
+    simp only [bind, List.forIn_cons, List.forIn_nil, Option.isSome_none, Bool.false_eq_true,
+      ↓reduceIte] at h
+    obtain ⟨r1, s1, h1, h⟩ := stbind_ok h
+    obtain ⟨r2, s2, h2, h1⟩ := stbind_ok h1
+    obtain ⟨a, s3, h3, h2⟩ := stbind_ok h2
+    simp only [lookupTagHere, get, getThe, MonadStateOf.get, StateT.get, bind, StateT.bind,
+      Except.bind, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h3
+    obtain ⟨rfl, rfl⟩ := h3
+    rcases hx : s.tags.head?.bind (fun f => List.lookup x f) with _ | ti <;>
+      simp only [hx, Option.isSome_none, Option.isSome_some, Bool.false_eq_true, ↓reduceIte] at h2
+    · obtain ⟨⟨⟩, s4, h4, h2⟩ := stbind_ok h2
+      obtain ⟨⟨⟩, s5, h5, h2⟩ := stbind_ok h2
+      have e4 : s4 = enumSt s (some x) := by
+        simp only [bindTag, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure,
+          Except.pure, Except.ok.injEq, Prod.mk.injEq] at h4
+        obtain ⟨-, rfl⟩ := h4
+        simp only [enumSt, enumInfo]
+        cases s.tags <;> rfl
+      subst e4
+      simp only [StateT.bind, h5, pure, StateT.pure, Except.pure] at h2
+      obtain ⟨rfl, rfl⟩ := h2
+      simp only [pure, StateT.pure, Except.pure] at h1
+      simp only [Except.ok.injEq, Prod.mk.injEq] at h1
+      obtain ⟨rfl, rfl⟩ := h1
+      simp [StateT.pure, pure, Except.pure, bind, StateT.bind, Except.bind, PrimCount.total, tInt] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ⟨fun _ e => by cases e; exact hx, h5, rfl⟩
+    · exact absurd h2 errBind_ok
+
+/-- A declaration `enum { ... };` or `enum x { ... };` (§6.7.2.2), in any
+scope: the tag, if any, then the enumerators, and no statement. -/
+theorem elabDecl_enum {o : Option String} {items : List Ast.Enumerator} {c : Bool} {s s' : Elab.St}
+    {out : List Stmt} (h : elabDecl (.decl [.enum o items c] []) s = .ok (out, s')) :
+    out = [] ∧ (∀ x, o = some x → s.tags.head?.bind (·.lookup x) = none) ∧
+      elabEnumerators 99999 items 0 (enumSt s o) = .ok ((), s') := by
   unfold elabDecl at h
   simp only [bind, StateT.bind, Except.bind, atFileScope, get, getThe, MonadStateOf.get,
     StateT.get, pure, StateT.pure, Except.pure] at h
@@ -137,10 +185,10 @@ theorem elabDecl_enum {items : List Ast.Enumerator} {c : Bool} {s s' : Elab.St}
   simp only [StateT.bind] at h
   obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
   rw [show fuel = 99999 + 1 from rfl] at h1
-  obtain ⟨h2, rfl⟩ := elabSpecs_enum h1
+  obtain ⟨hx, h2, rfl⟩ := elabSpecs_enum h1
   unfold elabDeclarators at h
   simp [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure] at h
   obtain ⟨rfl, rfl⟩ := h
-  exact ⟨rfl, h2⟩
+  exact ⟨rfl, hx, h2⟩
 
 end safecc.Front.Sem

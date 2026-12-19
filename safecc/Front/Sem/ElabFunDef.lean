@@ -145,7 +145,10 @@ theorem lenumDecl_call (cl : String → List SV → Mem → Except Err (Option S
       (lenumDecl dm σ d).map fun r => { r with call := cl } := by
   unfold lenumDecl
   split
-  · exact lenumerators_call cl σ _ 0
+  · rename_i o _ _
+    rw [show ({ σ with call := cl } : PEnv).enumTag o = { σ.enumTag o with call := cl } by
+      cases o <;> rfl]
+    exact lenumerators_call cl _ _ 0
   · rfl
 
 mutual
@@ -243,10 +246,11 @@ theorem lbase_ty {st : String → Option (CompositeKind × String)} {specs : Lis
     {t0 : CType} {c0 : Bool} (hb : lbase st (fun _ => none) specs = some (t0, c0)) :
     (∃ k, t0 = .int k) ∨ ∃ k tag, t0 = .composite k tag := by
   rcases lbase_cases hb with ⟨ks, k, -, -, rfl⟩ | ⟨u, tag, k, core, -, -, -, rfl⟩ |
-    ⟨y, c, c', -, -, -, h, -⟩
+    ⟨y, c, c', -, -, -, h, -⟩ | ⟨tag, -, -, rfl⟩
   · exact .inl ⟨k, rfl⟩
   · exact .inr ⟨k, core, rfl⟩
   · cases h
+  · exact .inl ⟨.int, rfl⟩
 
 /-- The types the declarators of the fragment give: integer, structure,
 union and pointer types. -/

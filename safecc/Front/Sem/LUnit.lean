@@ -761,7 +761,7 @@ theorem lunitA_objFresh :
       exact lunitA_objFresh h1 o ho
     · rcases lunitA_objFresh h1 o ho with h2 | h2
       · exact .inl h2
-      · rcases (lenumDecl_ids he).2 o.name with e | ⟨v, e⟩ <;> rw [e] at h2
+      · rcases (lenumDecl_ids he).choose_spec.2 o.name with e | ⟨v, e⟩ <;> rw [e] at h2
         · exact .inr h2
         · cases h2
     · rcases lunitA_objFresh h1 o ho with h2 | h2
@@ -834,7 +834,7 @@ theorem lunitA_funFresh :
     · rw [← (ltagDecl_ids ht).1]
       exact lunitA_funFresh h1 y hy
     · have := lunitA_funFresh h1 y hy
-      rcases (lenumDecl_ids he).2 y with e | ⟨v, e⟩ <;> rw [e] at this
+      rcases (lenumDecl_ids he).choose_spec.2 y with e | ⟨v, e⟩ <;> rw [e] at this
       · exact this
       · rcases this with h | ⟨_, _, h⟩ <;> cases h
     · have := lunitA_funFresh h1 y hy

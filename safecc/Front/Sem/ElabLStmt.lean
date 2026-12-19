@@ -1250,11 +1250,13 @@ end
 /-- A declaration of enumeration constants in a block (§6.7.2.2), then
 the block items `rest`: the core statement of `rest`, in which the
 enumerators denote their constants (§6.2.1p7). -/
-theorem agreeL_items_enum {k : IntKind} {cr : Stmt} {l : Nat} {items : List Ast.Enumerator}
-    {c : Bool} {rest : List Ast.BlockItem} {σ1 : PEnv} (he : lenumerators dm σ items 0 = some σ1)
+theorem agreeL_items_enum {k : IntKind} {cr : Stmt} {l : Nat} {o : Option String}
+    {items : List Ast.Enumerator}
+    {c : Bool} {rest : List Ast.BlockItem} {σ1 : PEnv}
+    (he : lenumerators dm (σ.enumTag o) items 0 = some σ1)
     (h : AgreeLI dm σ1 ps k ctx env cr rest) :
-    AgreeLI dm σ ps k ctx env cr (.decl l (.decl [.enum none items c] []) :: rest) := by
-  have H : ∀ {m t r}, LItems dm σ ps m (.decl l (.decl [.enum none items c] []) :: rest) t r →
+    AgreeLI dm σ ps k ctx env cr (.decl l (.decl [.enum o items c] []) :: rest) := by
+  have H : ∀ {m t r}, LItems dm σ ps m (.decl l (.decl [.enum o items c] []) :: rest) t r →
       LItemsRun dm σ1 ps m rest t r := by
     intro m t r h0
     cases h0 with
@@ -1263,7 +1265,8 @@ theorem agreeL_items_enum {k : IntKind} {cr : Stmt} {l : Nat} {items : List Ast.
       simp [ldecl_nil] at hd
     | tdefD ht _ => simp [ltdef] at ht
   exact ⟨fun m t r hm hr hk hf => h.fwd m t r hm (itemsRun_tag H hr) hk hf,
-    fun t hk => by rw [h.lab t hk]; simp only [hasLI, ecAfter_enum dm he], h.caseIn⟩
+    fun t hk => by
+      rw [h.lab t hk]; simp only [hasLI]; rw [ecAfter_enum dm he], h.caseIn⟩
 
 /-- A typedef declaration in a block (§6.7.8), then the block items
 `rest`: the core statement of `rest`, in which the identifier is a
@@ -2795,7 +2798,7 @@ theorem PAgrees.enter {s : Elab.St} (h : PAgrees dm σ s ctx env) : PAgrees dm �
 declared in the innermost block for the surface semantics (§6.2.1p4). -/
 def HereAg (σ : PEnv) (s : Elab.St) : Prop :=
   (∀ tg, (s.tags.head?.bind (·.lookup tg)).isSome = true ↔ tg ∈ σ.here) ∧
-    (∀ tg ∈ σ.here, ∃ k c, σ.stags tg = some (k, c) ∧ '.' ∈ c.toList) ∧ s.tags ≠ []
+    (∀ tg ∈ σ.here, ∀ k c, σ.stags tg = some (k, c) → '.' ∈ c.toList) ∧ s.tags ≠ []
 
 theorem HereAg.congr {σ' : PEnv} {s s' : Elab.St} (h : HereAg σ s) (ht : s'.tags = s.tags)
     (hh : σ'.here = σ.here) (hst : σ'.stags = σ.stags) : HereAg σ' s' := by
@@ -3837,7 +3840,7 @@ theorem freshState {σ : PEnv} {s : Elab.St} {k : CompositeKind} {x : String} (h
   · rw [hfw] at htg ⊢
     simp only [List.mem_cons] at htg
     by_cases e : tg = x
-    · simp only [e, ↓reduceIte]; exact ⟨k, c, rfl, blockTag_dot x σ.ntag⟩
+    · simp only [e, ↓reduceIte]; intro k' c' h'; cases h'; exact blockTag_dot x σ.ntag
     · simp only [e, ↓reduceIte]
       exact hh.2.1 tg (htg.resolve_left e)
   · simp [s2]
@@ -3857,6 +3860,60 @@ theorem fwdState {σ : PEnv} {s : Elab.St} {k : CompositeKind} {x : String} (ha 
       IKeeps σ (σ.fwdTag k x) s s2 := by
   rw [PEnv.fwdTag_fresh hx]
   exact freshState ha hh hf
+
+/-- The surface semantics and the elaborator after the tag `o`, if any,
+of an enumeration declares it in a block (§6.7.2.3p6), where it is not
+declared before (§6.7.2.3p1): it hides the structure or union type of
+the tag in an enclosing scope, if any (§6.2.1p4). -/
+theorem enumTagState {σ : PEnv} {s : Elab.St} {o : Option String} (ha : PAgrees dm σ s ctx env)
+    (hh : HereAg σ s) (hx : ∀ x, o = some x → s.tags.head?.bind (·.lookup x) = none) :
+    (∀ env', PAgrees dm σ s ctx env' → PAgrees dm (σ.enumTag o) (enumSt s o) ctx env') ∧
+      HereAg (σ.enumTag o) (enumSt s o) ∧ IKeeps σ (σ.enumTag o) s (enumSt s o) := by
+  cases o with
+  | none => exact ⟨fun _ h => h, hh, (PKeeps.refl _).ikeeps ha.tyAg⟩
+  | some x =>
+  obtain ⟨f, fs, hf⟩ : ∃ f fs, s.tags = f :: fs := by
+    rcases e : s.tags with _ | ⟨f, fs⟩
+    · exact absurd e hh.2.2
+    · exact ⟨f, fs, rfl⟩
+  have hS : enumSt s (some x) = { s with tags := ((x, enumInfo x) :: f) :: fs } := by
+    simp only [enumSt, hf]
+  have hty : ∀ env', PAgrees dm σ s ctx env' → TyAg (σ.enumTag (some x)) (enumSt s (some x)) :=
+    fun env' h => by
+      rw [hS]
+      have t0 := h.tyAg
+      exact ⟨t0.tenv, t0.pos, t0.noAnon, t0.bits, t0.bitsOk, t0.bitsIn, t0.flex, t0.quals, t0.lay,
+        t0.cnt, t0.comps, t0.impl, t0.complete, t0.qdef⟩
+  refine ⟨fun env' h => h.retype rfl rfl rfl (TExt.refl _) h.ctenv (by rw [hS]) (by rw [hS])
+    (by rw [hS]) (by rw [hS]) (by rw [hS]) (fun _ => by rw [hS]; rfl) (fun tg k c h' => ?_) (hty env' h),
+    ⟨fun tg => ?_, fun tg htg k c h' => ?_, by rw [hS]; simp⟩, ?_⟩
+  · simp only [PEnv.enumTag] at h'
+    split at h'
+    · cases h'
+    · rename_i e
+      rw [hS]; simp only
+      rw [findSome_push]
+      simp only [e, ↓reduceIte]
+      rw [← hf]; exact h.stag tg k c h'
+  · rw [hS]
+    simp only [PEnv.enumTag, List.head?_cons, Option.bind_some, List.lookup_cons, List.mem_cons]
+    have := hh.1 tg
+    rw [hf] at this
+    simp only [List.head?_cons, Option.bind_some] at this
+    by_cases e : tg = x
+    · subst e; simp
+    · have e' : (tg == x) = false := by simpa using e
+      simp only [e', e, false_or]
+      exact this
+  · simp only [PEnv.enumTag, List.mem_cons] at htg h'
+    split at h'
+    · cases h'
+    · rename_i e
+      exact hh.2.1 tg (htg.resolve_left e) k c h'
+  · rw [hS]
+    exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h, by simp [hf], by simp [hf], rfl,
+      by rw [← hS]; exact hty env ha, TExt.refl _,
+      fun _ _ => ⟨fun _ => rfl, fun _ _ => rfl, fun _ _ => rfl, Iff.rfl⟩⟩
 
 /-- The declaration specifiers `struct x` or `union x` with the tag in
 scope (§6.7.2.3p9). -/
@@ -4017,9 +4074,7 @@ theorem elabStruct_block (hs : PSane dm) {σ1 : PEnv} {s s1 : Elab.St} {u : Bool
         rw [hf] at hti ⊢; exact findSome_head (by simpa using hti)
       rw [h1] at h2
       cases h2
-      obtain ⟨k', c', hst', hdot⟩ := hh.2.1 x hx
-      rw [hst] at hst'
-      cases hst'
+      have hdot := hh.2.1 x hx _ _ hst
       exact ⟨rfl, hdot, fun _ h => h, hh, (PKeeps.refl _).ikeeps ha.tyAg, hx, rfl, rfl, rfl,
         fun _ => rfl, rfl, rfl, rfl, rfl⟩
   obtain ⟨rfl, hdot, hA, hh0, k0, hx0, hi0, hb0, hu0, hg0, hsw0, hf0, ht0, hd0⟩ := pre
@@ -4208,37 +4263,43 @@ theorem itemsC_tagDef (hs : PSane dm) (hc : ctx.dm = dm) {l : Nat} {u : Bool} {x
 the block items `rest`, which the elaborator elaborates with `q`: the
 elaborator binds the enumerators to their values in the innermost scope,
 as the surface semantics does (`lenumerators`). -/
-theorem itemsC_enum (hs : PSane dm) {l : Nat} {items : List Ast.Enumerator} {c : Bool}
+theorem itemsC_enum (hs : PSane dm) {l : Nat} {o : Option String} {items : List Ast.Enumerator}
+    {c : Bool}
     {rest : List Ast.BlockItem} {s s2 s3 : Elab.St} {out cr : List Stmt}
     {B : List (Ident × CType)} {bs : List (List (Ident × CType))} {σ1 : PEnv}
-    (hen : lenumerators dm σ items 0 = some σ1)
-    (hok : litemsOk dm σ (.decl l (.decl [.enum none items c] []) :: rest) = true)
+    (hen : lenumerators dm (σ.enumTag o) items 0 = some σ1)
+    (hok : litemsOk dm σ (.decl l (.decl [.enum o items c] []) :: rest) = true)
     (ha : PAgrees dm σ s ctx env) (hh : HereAg σ s)
-    (htx : TExt (tagsI dm σ (.decl l (.decl [.enum none items c] []) :: rest)).tags ctx.tenv)
+    (htx : TExt (tagsI dm σ (.decl l (.decl [.enum o items c] []) :: rest)).tags ctx.tenv)
     (hB : s.blocks = B :: bs) (hl2 : 2 ≤ s.ids.length)
-    (heq : elabDecl (.decl [.enum none items c] []) s = .ok (out, s2)) {q : E (List Stmt)}
+    (heq : elabDecl (.decl [.enum o items c] []) s = .ok (out, s2)) {q : E (List Stmt)}
     (hq : ItemsH dm ctx rest q bs) (heq2 : q s2 = .ok (cr, s3)) :
-    ItemsC dm ctx σ (.decl l (.decl [.enum none items c] []) :: rest) s (out ++ cr) s3 B bs := by
-  have hd : lenumDecl dm σ (.decl [.enum none items c] []) = some σ1 := hen
+    ItemsC dm ctx σ (.decl l (.decl [.enum o items c] []) :: rest) s (out ++ cr) s3 B bs := by
+  have hd : lenumDecl dm σ (.decl [.enum o items c] []) = some σ1 := hen
   have hok' : litemsOk dm σ1 rest = true := by
     simpa [litemsOk, ldecl_nil, ltagItem, hd] using hok
-  have htI : tagsI dm σ (.decl l (.decl [.enum none items c] []) :: rest) = tagsI dm σ rest := by
-    simp [tagsI, tagsD, ltagOf]
-  have hbT : blockTys dm σ (.decl l (.decl [.enum none items c] []) :: rest) = blockTys dm σ1 rest := by
+  have htI : tagsI dm σ (.decl l (.decl [.enum o items c] []) :: rest) =
+      tagsI dm (σ.enumTag o) rest := rfl
+  have hbT : blockTys dm σ (.decl l (.decl [.enum o items c] []) :: rest) = blockTys dm σ1 rest := by
     simp [blockTys, ldecl_nil, ltagItem, hd]
   have hw := lenumDecl_withTy hd
-  have htI1 : tagsI dm σ1 rest = σ1.withTy (tagsI dm σ rest) := by
+  have htI1 : tagsI dm σ1 rest = σ1.withTy (tagsI dm (σ.enumTag o) rest) := by
     conv => lhs; rw [hw]
-    exact tagsI_withTy dm σ1 σ rest
-  obtain ⟨rfl, h2⟩ := elabDecl_enum heq
+    exact tagsI_withTy dm σ1 _ rest
+  obtain ⟨rfl, hx, h2⟩ := elabDecl_enum heq
+  obtain ⟨hA0, hh0, k0⟩ := enumTagState ha hh hx
+  have ha0 := hA0 env ha
+  have hids0 : (enumSt s o).ids = s.ids := by cases o <;> rfl
+  have hbl0 : (enumSt s o).blocks = s.blocks := by cases o <;> rfl
   -- the enumerators, as the elaborator binds them in the innermost scope
   let P : PEnv → Elab.St → Prop := fun σ' s' =>
-    (∃ I, s' = { s with ids := I } ∧ I.drop 1 = s.ids.drop 1 ∧ I.length = s.ids.length) ∧
-      (∃ f, σ' = { σ with ids := f }) ∧ (∀ env', PAgrees dm σ s ctx env' → PAgrees dm σ' s' ctx env') ∧
+    (∃ I, s' = { enumSt s o with ids := I } ∧ I.drop 1 = s.ids.drop 1 ∧ I.length = s.ids.length) ∧
+      (∃ f, σ' = { σ.enumTag o with ids := f }) ∧
+      (∀ env', PAgrees dm σ s ctx env' → PAgrees dm σ' s' ctx env') ∧
       PAgrees dm σ' s' ctx env
   have hP : P σ1 s2 := by
-    refine elabEnumerators_inv hs.sane P (fun _ _ h => h.2.2.2.ice) ?_ 99999 items 0 σ σ1 s s2
-      ⟨⟨s.ids, rfl, rfl, rfl⟩, ⟨σ.ids, rfl⟩, fun _ h => h, ha⟩ hen h2
+    refine elabEnumerators_inv hs.sane P (fun _ _ h => h.2.2.2.ice) ?_ 99999 items 0 _ σ1 _ s2
+      ⟨⟨s.ids, by rw [← hids0], rfl, rfl⟩, ⟨σ.ids, by rw [← PEnv.enumTag_ids σ o]⟩, hA0, ha0⟩ hen h2
     rintro σ' s' x v ⟨⟨I, rfl, hI1, hI2⟩, ⟨f, rfl⟩, hA, ha'⟩ -
     have hne : I ≠ [] := ha'.scope
     refine ⟨⟨bindIds I x (.enumConst v), rfl, ?_, ?_⟩, ⟨_, rfl⟩,
@@ -4254,20 +4315,25 @@ theorem itemsC_enum (hs : PSane dm) {l : Nat} {items : List Ast.Enumerator} {c :
         | cons g gs => exact ⟨g, gs, rfl⟩
       simpa [bindIds] using hI2
   obtain ⟨⟨I, rfl, hI1, hI2⟩, ⟨f, rfl⟩, hA, ha2⟩ := hP
-  have hh2 : HereAg { σ with ids := f } { s with ids := I } := hh.congr rfl rfl rfl
-  have htx' : TExt (tagsI dm { σ with ids := f } rest).tags ctx.tenv := by
+  have hh2 : HereAg { σ.enumTag o with ids := f } { enumSt s o with ids := I } :=
+    hh0.congr rfl rfl rfl
+  have htx' : TExt (tagsI dm { σ.enumTag o with ids := f } rest).tags ctx.tenv := by
     rw [htI1]; rw [htI] at htx; exact htx
   obtain ⟨k2, D, hb3, hD, hn, hfr, hu, hag⟩ :=
-    hq _ env _ cr s3 B hok' ha2 hh2 htx' hB (by rw [hI2]; exact hl2) heq2
-  have k1 : IKeeps σ { σ with ids := f } s { s with ids := I } :=
-    ⟨hI1, hI2, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h, rfl, rfl, rfl, ha2.tyAg,
+    hq _ env _ cr s3 B hok' ha2 hh2 htx' (by rw [hbl0]; exact hB) (by rw [hI2]; exact hl2) heq2
+  have k1 : IKeeps (σ.enumTag o) { σ.enumTag o with ids := f } (enumSt s o) { enumSt s o with ids := I } :=
+    ⟨by rw [hids0]; exact hI1, by rw [hids0]; exact hI2, rfl, rfl, rfl, rfl, fun _ h => h,
+      fun _ h => h, rfl, rfl, rfl, ha2.tyAg,
       TExt.refl _, fun _ _ => ⟨fun _ => rfl, fun _ _ => rfl, fun _ _ => rfl, Iff.rfl⟩⟩
-  refine ⟨?_, D, hb3, by rw [hbT]; exact hD, hn, hfr, hu, fun env' ps ha' hpe => ?_⟩
+  refine ⟨?_, D, hb3, by rw [hbT]; exact hD, hn, ?_, ?_, fun env' ps ha' hpe => ?_⟩
   · rw [htI]
-    refine (k1.trans k2).congr rfl rfl ?_ ?_ ?_ ?_ <;> rw [htI1] <;> try rfl
+    refine ((k0.trans k1).trans k2).congr rfl rfl ?_ ?_ ?_ ?_ <;> rw [htI1] <;> try rfl
     rw [tagsI_bits]; rfl
+  · intro c' hc'; have := hfr c' hc'; cases o <;> exact this
+  · intro c' hc'; have := hu c' hc'; cases o <;> exact this
   · simp only [List.nil_append]
-    exact agreeL_items_enum hen (hag env' ps (hA env' ha') hpe)
+    have := agreeL_items_enum (l := l) (c := c) hen (hag env' ps (hA env' ha') hpe)
+    cases o <;> exact this
 
 /-- A typedef declaration in a block (§6.7.8), then the block items
 `rest`, which the elaborator elaborates with `q`: the elaborator binds
@@ -4515,7 +4581,7 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
           split at hp
           · rename_i hany
             obtain ⟨y, hy, hy'⟩ := List.any_eq_true.1 hany
-            rcases lbase_mem hps hy with ⟨k1, rfl⟩ | rfl | ⟨u, tag, rfl⟩ | ⟨y, rfl⟩ <;> simp at hy'
+            rcases lbase_mem hps hy with ⟨k1, rfl⟩ | rfl | ⟨u, tag, rfl⟩ | ⟨y, rfl⟩ | ⟨tag, rfl⟩ <;> simp at hy'
           simp only [bind, StateT.bind] at hp
           obtain ⟨⟨out, s3⟩, heq, hp⟩ := bind_ok.1 hp
           obtain ⟨⟨cc, s4⟩, hcc, hp⟩ := bind_ok.1 hp
@@ -4830,7 +4896,7 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
               obtain ⟨x, t, c, htd', -⟩ := ltdefDecl_some htd
               exact (itemsC_tdef hs (s := { s with line := l }) htd' hok ha1 hh1 htx hB hl2 heq hq
                 heq2).unline
-            obtain ⟨items, c, rfl, hen'⟩ := lenumDecl_some hen
+            obtain ⟨o, items, c, rfl, hen'⟩ := lenumDecl_some hen
             exact (itemsC_enum hs (s := { s with line := l }) hen' hok ha1 hh1 htx hB hl2 heq hq
               heq2).unline
           have hshape : (∃ u x, d = .decl [.suRef u x] []) ∨
@@ -4925,12 +4991,13 @@ theorem elab_lstmtT (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} {st : Ast.Stmt}
     SmallL dm ctx r ∧ ∃ f, execStmt ctx env f cs none m = lcoreOut r :=
   ((lstmtClaim hs hc n σ env).1 st s cs s' hok ha htx he).2.fwdN hm hr hf
 
-/-- Whether a declaration may declare a tag (`ltagItem`): `struct S;`,
-or one whose specifier defines a structure or union type, with a tag or
-without (§6.7.2.3p6, p7). -/
+/-- Whether a declaration may declare a tag (`ltagItem`, `ltagOf`):
+`struct S;`, one whose specifier defines a structure or union type,
+with a tag or without, or an enumeration with a tag (§6.7.2.3p6, p7). -/
 def declTag : Ast.Decl → Bool
   | .decl [.suRef ..] [] => true
   | .decl [.su ..] _ => true
+  | .decl [.enum (some _) _ _] [] => true
   | _ => false
 
 theorem ltagItem_none_of {σ : PEnv} {d : Ast.Decl} (h : declTag d = false) :
@@ -4941,16 +5008,19 @@ theorem ltagItem_none_of {σ : PEnv} {d : Ast.Decl} (h : declTag d = false) :
   · simp [declTag] at h
   · rfl
 
-theorem ltagOf_none_of {σ : PEnv} {d : Ast.Decl} (h : declTag d = false) :
-    ltagOf dm σ d = none := by
-  unfold ltagOf
-  split
-  · simp [declTag] at h
-  · simp [declTag] at h
-  · rfl
-
 theorem tagsD_none_of {σ : PEnv} {d : Ast.Decl} (h : declTag d = false) : tagsD dm σ d = σ := by
-  unfold tagsD; rw [ltagOf_none_of h]
+  unfold tagsD
+  rcases e : ltagOf dm σ d with _ | σ1
+  · rfl
+  · unfold ltagOf at e
+    split at e
+    · simp [declTag] at h
+    · simp [declTag] at h
+    · rename_i o _ _
+      cases o
+      · simp only [Option.some.injEq] at e; exact e.symm
+      · simp [declTag] at h
+    · cases e
 
 mutual
 /-- A statement no block of which declares a tag (`declTag`):
