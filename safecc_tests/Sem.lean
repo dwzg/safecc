@@ -2889,6 +2889,22 @@ def ltysOf (src : String) : Option (List CType) :=
   return *p; }" == some ["main"]
 #guard coreRun "int main(void) { enum E { A = 2, B }; enum E x = B; enum E *p = &x;
   return *p; }" == some 3
+-- the definition of an enumeration type with declarators at file scope
+-- (§6.7.2.3p6): the constants, then the objects, of the type `int`
+-- (§6.7.2.2p4); a tagged type with several declarators is split
+-- (§6.7.2.3p9)
+#guard lunitOf "enum E { A, B } e; int main(void) { e = B; return e; }" == some ["main"]
+#guard coreRun "enum E { A, B } e; int main(void) { e = B; return e; }" == some 1
+#guard lobjsOf "enum { N = 3 } n = N; int main(void) { return n; }" == some [("n", true)]
+#guard coreRun "enum { N = 3 } n = N; int main(void) { return n; }" == some 3
+#guard coreRun "enum E { A, B = 4 } e = B, *p = &e, f; int main(void) { f = A; return *p + f; }"
+  == some 4
+#guard lobjsOf "enum E { A, B = 4 } e = B, *p = &e, f; int main(void) { return 0; }"
+  == some [("e", true), ("p", true), ("f", false)]
+#guard coreRun "enum { K = 2 } a[K]; int main(void) { a[1] = 7; return a[1] + sizeof a; }" == some 15
+-- the constants are declared once (§6.7p3), and before the object
+#guard lunitOf "int A; enum { A } e; int main(void) { return 0; }" == none
+#guard lunitOf "enum { A } A; int main(void) { return 0; }" == none
 -- a tag in a block hides a structure tag of an enclosing scope
 -- (§6.2.1p4), and the type of the structure is back after the block
 #guard lunitOf "struct E { int a; }; int main(void) { struct E s; s.a = 1;

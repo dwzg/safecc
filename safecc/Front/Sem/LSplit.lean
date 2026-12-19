@@ -486,16 +486,22 @@ theorem lunitA_single {dm : DataModel} {frame : String → Nat} {ptrs : String �
             · exact ⟨rfl, lunitA_single _ _ rest r h⟩
             · cases h
           · split at h
-            · rename_i x t c he
+            · rename_i heo
+              obtain ⟨o, items, c, d, rfl, -⟩ := lenumObj_some heo
               split at h
-              · exact ⟨ltdef_single he, lunitA_single _ _ rest r h⟩
+              · exact ⟨rfl, lunitA_single _ _ rest r h⟩
               · cases h
             · split at h
-              · rename_i he
+              · rename_i x t c he
                 split at h
-                · exact ⟨ltagTdef_single he, lunitA_single _ _ rest r h⟩
+                · exact ⟨ltdef_single he, lunitA_single _ _ rest r h⟩
                 · cases h
-              · cases h
+              · split at h
+                · rename_i he
+                  split at h
+                  · exact ⟨ltagTdef_single he, lunitA_single _ _ rest r h⟩
+                  · cases h
+                · cases h
   | σ, os, .fn l specs d kr body :: rest, r, h => by
     cases kr with
     | cons _ _ => simp [lunitA] at h
