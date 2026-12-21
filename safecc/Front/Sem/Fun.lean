@@ -1180,7 +1180,9 @@ identifiers `σ`, the objects of the unit at `ptrs` with the sizes and
 alignments `tab`; `none` if its evaluation may be undefined or accesses
 an object (§6.6p4, p9, p11). The operands are evaluated as `qrun`
 evaluates them, and converted as `lcconv` says. Of a conditional
-operator only the operand that is evaluated counts (§6.5.15p4). -/
+operator only the operand that is evaluated counts (§6.5.15p4). A
+character string literal designates the array of its characters
+(§6.4.5p6), an object of the unit (`Ast.strDecls`). -/
 def lcrun (ptrs : String → Pointer) (tab : String → Option (Nat × Nat)) (σ : PEnv) :
     Ast.Expr → Option LCV
   | .const (.int v _) => some (.int v)
@@ -1189,6 +1191,13 @@ def lcrun (ptrs : String → Pointer) (tab : String → Option (Nat × Nat)) (σ
     match σ.ids x with
     | some (.obj _ _ p) => if p = ptrs x ∧ (tab x).isSome then some (.obj x 0) else none
     | some (.enumC v) => some (.int v)
+    | _ => none
+  | .string (.str .char vs) =>
+    match σ.ids (Elab.strName vs) with
+    | some (.obj _ _ p) =>
+      if p = ptrs (Elab.strName vs) ∧ (tab (Elab.strName vs)).isSome then
+        some (.obj (Elab.strName vs) 0)
+      else none
     | _ => none
   | .paren e => lcrun ptrs tab σ e
   | .unary op e =>

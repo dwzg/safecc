@@ -3820,9 +3820,17 @@ def bothReject (src : String) : Bool := lunitOf src == none && !elabOk src
 -- fragment, and the store fails, the array being in read-only storage
 #guard lunitOf "int main(void) { char *p = \"ab\"; p[0] = 'x'; return 0; }" == some ["main"]
 #guard coreRun "int main(void) { char *p = \"ab\"; p[0] = 'x'; return 0; }" == none
--- still outside: a wide string literal, and a literal in the initializer
--- of an object with static storage duration
+-- a literal in the initializer of an object with static storage
+-- duration: the address of its array is an address constant (§6.6p9)
+#guard lunitOf "const char *g = \"ab\"; int main(void) { return g[1]; }" == some ["main"]
+#guard coreRun "const char *g = \"ab\"; int main(void) { return g[1]; }" == some 98
+#guard lunitOf "const char *names[3] = {\"ab\", \"c\", \"ab\"};
+  int main(void) { return names[1][0] + (names[0] == names[2]); }" == some ["main"]
+#guard coreRun "const char *names[3] = {\"ab\", \"c\", \"ab\"};
+  int main(void) { return names[1][0] + (names[0] == names[2]); }" == some 100
+#guard lunitOf "const char *g = \"abc\" + 1; int main(void) { return *g; }" == some ["main"]
+#guard coreRun "const char *g = \"abc\" + 1; int main(void) { return *g; }" == some 98
+-- still outside: a wide string literal
 #guard lunitOf "int main(void) { return L\"ab\"[0]; }" == none
-#guard lunitOf "const char *g = \"ab\"; int main(void) { return g[0]; }" == none
 
 end SemTests

@@ -374,6 +374,21 @@ theorem lcrun_ok {m : Mem} (hm : LMemOk dm ptrs tab m) :
     · simp only [Option.some.injEq] at h
       subst h
       exact ⟨_, by simp only [qrun, hx]; rfl, rfl⟩
+  | .string tk, w, h => by
+    obtain ⟨vs, rfl⟩ : ∃ vs, tk = .str .char vs := by
+      cases tk with
+      | str k vs => cases k <;> first | exact ⟨vs, rfl⟩ | simp [lcrun] at h
+      | _ => simp [lcrun] at h
+    simp only [lcrun] at h
+    rcases hx : σ.ids (Elab.strName vs) with _ | ⟨t, c, p⟩ | v | _ | _ <;>
+      simp only [hx, reduceCtorEq] at h
+    by_cases hc : p = ptrs (Elab.strName vs) ∧ (tab (Elab.strName vs)).isSome = true
+    · simp only [hc, and_self, ↓reduceIte, Option.some.injEq] at h
+      subst h
+      obtain ⟨rfl, hs⟩ := hc
+      obtain ⟨⟨sz, al⟩, hy⟩ := Option.isSome_iff_exists.1 hs
+      exact ⟨_, by simp only [qrun, hx]; rfl, sz, al, hy, Nat.zero_le _, rfl⟩
+    · simp [hc] at h
   | .paren e, w, h => by
     simp only [lcrun] at h
     obtain ⟨sv, h1, h2⟩ := lcrun_ok hm e h
@@ -669,7 +684,7 @@ theorem lcrun_ok {m : Mem} (hm : LMemOk dm ptrs tab m) :
     refine ⟨_, qmap_of h1 ?_, lcmem_ok hw h h2⟩
     simp only [hmem]
     rfl
-  | .string _, w, h | .generic .., w, h | .call .., w, h | .postfix .., w, h | .compound .., w, h
+  | .generic .., w, h | .call .., w, h | .postfix .., w, h | .compound .., w, h
   | .prefix .., w, h | .assign .., w, h | .comma .., w, h => by simp [lcrun] at h
 
 /-! ### The stores of an initialization -/
