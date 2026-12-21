@@ -96,19 +96,11 @@ translation unit `u`, and whether it has internal linkage. -/
 def defSig (c : Ident) (ty : CType) (u : Nat) (internal : Bool) : FunSig :=
   { name := c, ty := ty, defined := true, unit := u, internal := internal, inlineOnly := false }
 
-/-- The first declaration of a function, which defines it with a
-prototype (§6.9.1): a new declaration of the translation unit. -/
-theorem declareFun_new {x : String} {c : Ident} {ret : CType} {tys : List CType} {s s' : Elab.St}
-    {t : CType} (hi : s.funIdx c = none) (ho : s.objIdx c = none)
-    (h : declareFun x c (.function ret tys false) true none true false false [] s = .ok (t, s')) :
-    t = .function ret tys false ∧ s' = { s with funSigs := s.funSigs.push (defSig c
-      (.function ret tys false) s.unit (s.links.any fun l => l.2.1 == c && l.2.2)) } := by
-  unfold declareFun at h
-  simp only [bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
-    Except.pure, ho, hi] at h
-  esimp h
-  obtain ⟨rfl, rfl⟩ := h
-  exact ⟨rfl, rfl⟩
+/-- Arrays of functions with the same keys have the same names. -/
+theorem sigKey_any {a b : Array FunSig} (h : a.toList.map sigKey = b.toList.map sigKey) (n : Ident) :
+    a.any (·.name == n) = b.any (·.name == n) := by
+  have := congrArg (fun l => l.any (·.1 == n)) h
+  simpa [List.any_map, Function.comp_def, sigKey, Array.any_toList] using this
 
 theorem map_modify_sigKey (a : Array FunSig) (i : Nat) (f : FunSig → FunSig)
     (hf : ∀ g, sigKey (f g) = sigKey g) : (a.modify i f).toList.map sigKey = a.toList.map sigKey := by
@@ -129,9 +121,10 @@ theorem elabFun_state (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarato
     (hok : lfunOk dm (σ0.bind x (.fn g ret (params.map (·.2)))) ret params body = true)
     (ht : TagsOk σ0.stags s0) (htd : TdOk σ0.tds s0.ids) (hsh : TdShape σ0.tds) {lk : List (String × Ident × Bool)} {sigs : Array FunSig}
     (hln : ∀ c s', linkName x (lstg specs) true s0 = .ok (c, s') → c = x ∧ s' = { s0 with links := lk })
-    (hdf : ∀ T s', declareFun x x (.function ret (params.map (·.2)) false) true none true false false []
+    (hdf : ∀ cs T s', declareFun x x (.function ret (params.map (·.2)) false) true none true false false cs
       { s0 with links := lk } = .ok (T, s') →
-      T = .function ret (params.map (·.2)) false ∧ s' = { s0 with links := lk, funSigs := sigs })
+      T = .function ret (params.map (·.2)) false ∧ ∃ sg : Array FunSig,
+        s' = { s0 with links := lk, funSigs := sg } ∧ sg.toList.map sigKey = sigs.toList.map sigKey)
     (hfs : ∀ n, s0.funSigs.any (·.name == n) = true → sigs.any (·.name == n) = true)
     (he : elabFun specs d [] body s0 = .ok ((), s1))
     {ctx : Ctx Stmt} {call' : String → List SV → Mem → Except Err (Option SV × Mem)} {p : Pointer}
@@ -168,16 +161,18 @@ theorem elabFun_state (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarato
     simp only [stripIdents_fun hid] at he
     esimp he
     obtain ⟨⟨di, sb⟩, h2, he⟩ := bind_ok.1 he
-    obtain ⟨rfl, rfl⟩ := elabDeclarator_fun hsh hb hpt hs.sane ha.ice.ofEcs hps ht htd h2
+    obtain ⟨rfl, cs, rfl⟩ := elabDeclarator_fun hsh hb hpt hs.sane ha.ice.ofEcs hps ht htd h2
     have hsc : (scalarTy (ptrDecl (t0, false) ptrs).1 || (ptrDecl (t0, false) ptrs).1 == .void) = true := by
       simp only [lfunOk, Bool.and_eq_true] at hok; exact hok.1.1.1.1
-    have key : ∃ (ps : List (Ident × CType)) (u9 : List Ident) (i9 : List (List (String × Binding)))
-        (r9 : List Ident) (css : List Stmt) (sQ : Elab.St) (fd : FunDef) (sigs' : Array FunSig),
-        ParamsRun params (FunSt sb x x lk sigs (ptrDecl (t0, false) ptrs).1 (params.map (·.2)) body) ps
-          { FunSt sb x x lk sigs (ptrDecl (t0, false) ptrs).1 (params.map (·.2)) body with
+    have key : ∃ (sg : Array FunSig) (ps : List (Ident × CType)) (u9 : List Ident)
+        (i9 : List (List (String × Binding)))
+        (r9 : List Ident) (cn : List (Ident × Ident × IntKind)) (css : List Stmt) (sQ : Elab.St) (fd : FunDef)
+        (sigs' : Array FunSig), sg.toList.map sigKey = sigs.toList.map sigKey ∧
+        ParamsRun params (FunSt sb x x lk sg (ptrDecl (t0, false) ptrs).1 (params.map (·.2)) body) ps
+          { FunSt sb x x lk sg (ptrDecl (t0, false) ptrs).1 (params.map (·.2)) body with
             used := u9, ids := i9, registers := r9 } ∧
-        elabItems fuel body { FunSt sb x x lk sigs (ptrDecl (t0, false) ptrs).1 (params.map (·.2)) body with
-            used := u9, ids := i9, registers := r9 } = .ok (css, sQ) ∧ fd.name = x ∧
+        elabItems fuel body { FunSt sb x x lk sg (ptrDecl (t0, false) ptrs).1 (params.map (·.2)) body with
+            used := u9, ids := i9, registers := r9, counts := cn } = .ok (css, sQ) ∧ fd.name = x ∧
         s1.funs = sQ.funs.push fd ∧ s1.funUnits = sQ.funUnits.push sQ.unit ∧ s1.funSigs = sigs' ∧
         sigs'.toList.map sigKey = sQ.funSigs.toList.map sigKey ∧ s1.links = sQ.links ∧
         s1.objs = sQ.objs ∧ s1.composites = sQ.composites ∧ s1.ld = sQ.ld ∧ s1.unit = sQ.unit ∧
@@ -195,9 +190,14 @@ theorem elabFun_state (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarato
         obtain ⟨⟨c, sd⟩, h4, he⟩ := bind_ok.1 he
         obtain ⟨hcx, rfl⟩ := hln _ _ h4
         subst c
+        have hhb0 : hasBlock (params.map (·.2)) false = false := by
+          simp only [lfunOk, Bool.and_eq_true, decide_eq_true_eq] at hok
+          simp [hasBlock]; omega
+        simp only [hhb0, Bool.false_eq_true, and_false, ↓reduceIte] at he
+        esimp he
         obtain ⟨⟨T, se⟩, h5, he⟩ := bind_ok.1 he
         dsimp only at h5 he
-        obtain ⟨rfl, rfl⟩ := hdf _ _ h5
+        obtain ⟨rfl, sg, rfl, hsg⟩ := hdf _ _ _ h5
         simp only [bindId_eq] at he
         obtain ⟨⟨r6, sF⟩, h6, he⟩ := bind_ok.1 he
         obtain ⟨⟨u8, sG⟩, -, he⟩ := bind_ok.1 he
@@ -230,34 +230,33 @@ theorem elabFun_state (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarato
           rcases iteS_ok h with h | h <;> esimp h <;> obtain ⟨rfl, rfl⟩ := h <;>
             exact ⟨c, _, rfl, hu, hfr.2, rfl⟩) [] _ _ _ (by simp) h8
         obtain ⟨u9, i9, r9, rfl⟩ := hpr.frame
-        have hhb : hasBlock (params.map (·.2)) false = false := by simp [hasBlock]; omega
-        simp only [hhb] at h7
         esimp h7
         obtain ⟨⟨css, sQ'⟩, h9, h7⟩ := bind_ok.1 h7
         simp only [Except.ok.injEq, Prod.mk.injEq] at h7
         obtain ⟨rfl, rfl⟩ := h7
         esimp h6
         obtain ⟨rfl, rfl⟩ := h6
-        refine ⟨ps, u9, i9, r9, css, sQ', _, _, hpr, h9, rfl, rfl, rfl, rfl, ?_, rfl, rfl, rfl, rfl, rfl,
+        refine ⟨sg, ps, u9, i9, r9, _, css, sQ', _, _, hsg, hpr, h9, rfl, rfl, rfl, rfl, ?_, rfl, rfl, rfl, rfl, rfl,
           rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
         split
         · exact map_modify_sigKey _ _ _ fun _ => rfl
         · rfl
-    obtain ⟨ps, u9, i9, r9, css, sQ, fd, sigs, hpr, h9, e0, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11,
+    obtain ⟨sg, ps, u9, i9, r9, cn, css, sQ, fd, sigs', hsg, hpr, h9, e0, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11,
       e12, e13, e14, e15, e16, e17, e18, e19, e20, e21⟩ := key
     obtain ⟨hty, hnd, hfr, htl, hlen'⟩ := hpr.props (List.cons_ne_nil _ _)
     have hok0' := hok
     simp only [lfunOk, Bool.and_eq_true, decide_eq_true_eq] at hok
     obtain ⟨⟨⟨⟨-, hlen⟩, -⟩, -⟩, hokb⟩ := hok
-    have ha0 := funSt_pagrees (x := x) (lk := lk) (body := body) ha hfo hfs
+    have ha0 := funSt_pagrees (x := x) (lk := lk) (body := body) ha hfo
+      (fun n hn => by rw [sigKey_any hsg]; exact hfs n hn)
       (by simpa using hlen) (lfunOk_objTy (σ := σ0.bind _ _) hok0') hcp hcall
     have hl2 : 2 ≤ i9.length := by
       rw [hlen']
       show 2 ≤ (bindIds sb.ids x _).length + 1
       cases sb.ids <;> simp [bindIds]
     have hq0 : (params.map fun _ => (default : Pointer)).length = params.length := by simp
-    have ha1 := (hpr.pagrees (ha0.fresh hfr _) (benv_new ps _ [] hnd
-      (by rw [hq0, ← List.length_map (f := (·.2)), ← hty, List.length_map]))).enter
+    have ha1 := ((hpr.pagrees (ha0.fresh hfr _) (benv_new ps _ [] hnd
+      (by rw [hq0, ← List.length_map (f := (·.2)), ← hty, List.length_map]))).enter).counts cn
     have hok1 : litemsOk dm (bindParams { σ0.bind x (.fn g (ptrDecl (t0, false) ptrs).1 (params.map (·.2))) with
         ret := (ptrDecl (t0, false) ptrs).1, call := call' } params
         (params.map fun _ => default)).enter body = true := by
@@ -271,8 +270,8 @@ theorem elabFun_state (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarato
       rw [hTI]; exact htb
     have hh : HereAg (bindParams { σ0.bind x (.fn g (ptrDecl (t0, false) ptrs).1 (params.map (·.2))) with
         ret := (ptrDecl (t0, false) ptrs).1, call := call' } params (params.map fun _ => default)).enter
-        { FunSt sb x x lk sigs (ptrDecl (t0, false) ptrs).1 (params.map (·.2)) body with
-            used := u9, ids := i9, registers := r9 } :=
+        { FunSt sb x x lk sg (ptrDecl (t0, false) ptrs).1 (params.map (·.2)) body with
+            used := u9, ids := i9, registers := r9, counts := cn } :=
       ⟨fun tg => by simp [FunSt], fun tg h => (by cases h), by simp [FunSt]⟩
     obtain ⟨k, -⟩ := (lstmtClaim hs hc fuel _ _).2 body _ css sQ [] [] hok1 ha1 hh ht1 rfl hl2 h9
     rw [hTI] at k
@@ -283,7 +282,7 @@ theorem elabFun_state (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarato
         (.compound body)) s1 :=
       (k.ty.of e13 e14 e15 e11 e20 e7 e21).peq rfl rfl rfl
         rfl
-    refine ⟨fd, e0, by rw [e1, p3], by rw [e2, p4, p7], by rw [e3, e4, p2], by rw [e5, p5], by rw [e6, p1],
+    refine ⟨fd, e0, by rw [e1, p3], by rw [e2, p4, p7], by rw [e3, e4, p2, ← hsg], by rw [e5, p5], by rw [e6, p1],
       by rw [e8, p6], by rw [e9, p7], by rw [e10, p8], by rw [e11, k.dm]; rfl,
       by rw [e12, k.guard]; rfl, ?_, ?_, by rw [e19, p9], kty, fun y hy => ?_⟩
     · rw [e16, ← List.drop_one, k.tags, List.drop_one]; rfl
@@ -1521,9 +1520,10 @@ theorem UInv.stepGen (hs : PSane dm) {ptrs : String → Pointer} {FS pre : List 
     (hF : FS.lookup x = some (LFun.ofDef σ x ret params body fr))
     {lk : List (String × Ident × Bool)} {sigs : Array FunSig}
     (hln : ∀ c s', linkName x (lstg specs) true s = .ok (c, s') → c = x ∧ s' = { s with links := lk })
-    (hdf : ∀ T s', declareFun x x (.function ret (params.map (·.2)) false) true none true false false []
+    (hdf : ∀ cs T s', declareFun x x (.function ret (params.map (·.2)) false) true none true false false cs
       { s with links := lk } = .ok (T, s') →
-      T = .function ret (params.map (·.2)) false ∧ s' = { s with links := lk, funSigs := sigs })
+      T = .function ret (params.map (·.2)) false ∧ ∃ sg : Array FunSig,
+        s' = { s with links := lk, funSigs := sg } ∧ sg.toList.map sigKey = sigs.toList.map sigKey)
     (hfs : ∀ n, s.funSigs.any (·.name == n) = true → sigs.any (·.name == n) = true)
     (hls : LinkSigs (σ.bind x (.fn x ret (params.map (·.2))))
       (pre ++ [(x, LFun.ofDef σ x ret params body fr)]) lk (sigs.toList.map sigKey)
@@ -1785,6 +1785,48 @@ theorem sigKey_set {a : Array FunSig} {i : Nat} {v : FunSig} :
     (a.set! i v).toList.map sigKey = (a.toList.map sigKey).set i (sigKey v) := by
   rw [Array.set!_eq_setIfInBounds, Array.toList_setIfInBounds, List.map_set]
 
+/-- The first declaration of a function, which defines it with a
+prototype (§6.9.1): a new declaration of the translation unit. The
+parameters declared with `__counted_by` (`cs`), which only the safe
+profile reads, do not change the keys. -/
+theorem declareFun_newC {x : String} {c : Ident} {ret : CType} {tys : List CType} {s s' : Elab.St}
+    {t : CType} {cs : List (Nat × Nat)} (hi : s.funIdx c = none) (ho : s.objIdx c = none)
+    (h : declareFun x c (.function ret tys false) true none true false false cs s = .ok (t, s')) :
+    t = .function ret tys false ∧ ∃ sg : Array FunSig, s' = { s with funSigs := sg } ∧
+      sg.toList.map sigKey = (s.funSigs.push (defSig c
+      (.function ret tys false) s.unit (s.links.any fun l => l.2.1 == c && l.2.2))).toList.map sigKey := by
+  unfold declareFun at h
+  simp only [bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
+    Except.pure, ho, hi] at h
+  esimp h
+  obtain ⟨rfl, rfl⟩ := h
+  refine ⟨rfl, _, rfl, ?_⟩
+  simp only [Array.toList_push, List.map_append, List.map_cons, List.map_nil]
+  rfl
+
+/-- `declareFun_old` with parameters declared with `__counted_by`
+(`cs`), which only the safe profile reads: the keys are the same. -/
+theorem declareFun_oldC {x : String} {c : Ident} {ty : CType} {dfn : Bool} {s s' : Elab.St}
+    {t : CType} {i : Nat} {cs : List (Nat × Nat)} (ho : s.objIdx c = none) (hi : s.funIdx c = some i)
+    (hty : s.funSigs[i]!.ty = ty) (hp : isNoProto ty = false)
+    (h : declareFun x c ty dfn none true false false cs s = .ok (t, s')) :
+    t = ty ∧ ∃ sg : Array FunSig, s' = { s with funSigs := sg } ∧
+      sg.toList.map sigKey = (s.funSigs.set! i (updSig s.funSigs[i]! ty dfn)).toList.map sigKey := by
+  unfold declareFun at h
+  simp only [bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
+    Except.pure, ho, hi, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at h
+  rcases iteS_ok' h with ⟨-, h⟩ | ⟨-, h⟩
+  · exact absurd h err_bind_ok
+  rcases iteS_ok h with h | h
+  · exact absurd h err_bind_ok
+  rcases iteS_ok h with h | h
+  · exact absurd h err_bind_ok
+  esimp h
+  obtain ⟨rfl, rfl⟩ := h
+  refine ⟨by simp only [hty, hp, Bool.false_eq_true, ↓reduceIte], _, rfl, ?_⟩
+  rw [sigKey_set, Array.toList_setIfInBounds, List.map_set]
+  simp [sigKey, updSig, hty, hp]
+
 section
 variable {ptrs : String → Pointer} {FS pre : List (String × LFun)} {OS : List LObj} {opre : List (LObj × Bool)}
 
@@ -1803,7 +1845,7 @@ theorem UInv.step (hs : PSane dm) {σ : PEnv} {s s1 : Elab.St}
   obtain ⟨hl, hfi, hob, hint, hpre⟩ := h.fresh hx hk
   refine h.stepGen hs fr hd (by simp [hx]) (.inr hk) hok hF
     (fun c s' h4 => linkName_newS hl h.multi h4)
-    (fun T s' h5 => declareFun_new (s := { s with links := (x, x, lstg specs == some "static") :: s.links })
+    (fun cs T s' h5 => declareFun_newC (s := { s with links := (x, x, lstg specs == some "static") :: s.links })
       hfi hob h5)
     (fun n hn => by simp only [Array.any_push, hn, Bool.true_or]) ?_ he
   rw [Array.toList_push, List.map_append, List.map_cons, List.map_nil]
@@ -1832,7 +1874,7 @@ theorem UInv.stepOld (hs : PSane dm) {σ : PEnv} {s s1 : Elab.St}
     cases params <;> rfl
   refine h.stepGen hs fr hd (by simp [hx]) (.inl ⟨_, _, _, hx⟩) hok hF (lk := s.links)
     (sigs := s.funSigs.set! i (updSig s.funSigs[i]! (.function ret (params.map (·.2)) false) true))
-    (fun c s' h4 => linkName_old hlk hids h4) (fun T s' h5 => declareFun_old hob hi hty hp h5)
+    (fun c s' h4 => linkName_old hlk hids h4) (fun cs T s' h5 => declareFun_oldC hob hi hty hp h5)
     (fun n hn => by
       rw [Array.set!_eq_setIfInBounds, any_setIfInBounds _ _ _ _ (fun _ => by rw [e]; rfl)]
       exact hn) ?_ he

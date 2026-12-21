@@ -116,13 +116,27 @@ def retTy : CType → Bool
   | .array .. => false
   | _ => true
 
+/-- The pointer declarators of a parameter without the `__counted_by ( n )`
+of the pointer the parameter is, the last of them (§6.7.6.1p1). That
+qualifier is safecc's, not C's: it promises the safe profile that the
+parameter points to the first of `n` elements, which the profile checks;
+`<safecc.h>` makes it nothing for other compilers. The meaning of the
+program in C17 is the one without it, and the parameter's type is the
+type without it, as the elaborator takes it (`Elab.stripCount`). -/
+def uncount (ptrs : List (List String)) : List (List String) :=
+  match ptrs.reverse with
+  | q :: rest => ((q.filter fun k => (Ast.countedBy? k).isNone) :: rest).reverse
+  | [] => ptrs
+
 /-- A parameter declaration of a function definition of the fragment
 (§6.7.6.3, §6.9.1p5): declaration specifiers that name a type
 (`lbase`) and a declarator that is an identifier with pointer
 declarators whose qualifiers are `const` (`ptrDecl`), either
 * the identifier itself, the parameter of the type `ladjust` gives (not
   `const`-qualified, an array type named by a typedef name adjusted to a
-  pointer); or
+  pointer), where the pointer the parameter is may also have the
+  qualifier `__counted_by ( n )`, which does not change its type
+  (`uncount`); or
 * array declarators of the identifier, as in a declaration of the
   fragment (`ldirect`: sizes that are integer constant expressions
   greater than zero, none for the identifier's own, which may have the
@@ -135,7 +149,8 @@ Its identifier and type. -/
 def lparam (dm : DataModel) (ec : String → Option Int) (st : String → Option (CompositeKind × String))
     (td : String → Option (CType × Bool)) :
     Ast.Param → Option (String × CType)
-  | .mk specs (.mk ptrs (.ident x)) =>
+  | .mk specs (.mk ptrs0 (.ident x)) =>
+    let ptrs := uncount ptrs0
     match lbaseP st td specs ptrs with
     | some tc0 =>
       if ptrs.all (·.all (· == "const")) then (ladjust (ptrDecl tc0 ptrs)).map fun t => (x, t)
