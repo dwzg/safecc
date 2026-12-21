@@ -1029,7 +1029,11 @@ theorem lunit_some {σ : PEnv} {tu : Ast.TransUnit} {r : List (String × LFun) �
         = some r := by
   unfold lunit at h
   split at h
-  · exact ⟨by assumption, h⟩
+  · refine ⟨by assumption, ?_⟩
+    obtain ⟨r', h1, h2⟩ := Option.bind_eq_some_iff.1 h
+    split at h2
+    · cases h2; exact h1
+    · cases h2
   · cases h
 
 /-- The implementation's own object has what the objects declared so far
