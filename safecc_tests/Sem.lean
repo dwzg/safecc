@@ -2510,13 +2510,31 @@ def surfLayout (ms : List LMem) :
 -- not yet of the fragment: an automatic object without an initializer
 -- (the elaborator zeroes its bit-fields), initializer lists
 #guard lunitOf "struct S { unsigned a : 3; }; int main(void) { struct S s; return 0; }" == none
--- not yet of the fragment: a structure type with bit-fields defined in a
--- block (§6.2.1p4)
+-- structure and union types with bit-fields defined in a block
+-- (§6.2.1p4), laid out as at file scope
+#guard lunitOf "int main(void) { struct S { unsigned a : 3; int c; }; return 0; }" == some ["main"]
+#guard lunitOf "int main(void) { struct S { int c; }; return 0; }" == some ["main"]
+#guard lunitOf "int main(void) { struct S { unsigned a : 3; int c; }; return sizeof(struct S); }"
+  == some ["main"]
+#guard coreRun "int main(void) { struct S { unsigned a : 3; int c; }; return sizeof(struct S); }"
+  == some 8
+#guard lunitOf "int main(void) { union U { unsigned a : 3; char c; }; { struct S { char x;
+    unsigned a : 30; int : 0; int b : 4; }; return sizeof(struct S) * 10 + sizeof(union U); } }"
+  == some ["main"]
+#guard coreRun "int main(void) { union U { unsigned a : 3; char c; }; { struct S { char x;
+    unsigned a : 30; int : 0; int b : 4; }; return sizeof(struct S) * 10 + sizeof(union U); } }"
+  == some 124
+-- and its bit-fields read and stored through a pointer
+#guard lunitOf "int g[2]; int main(void) { struct S { unsigned a : 3; int b : 5; };
+  struct S *p = (struct S *)g; p->a = 13; p->b = -2; p->b += 1; return p->a * 10 + p->b; }"
+  == some ["main"]
+#guard coreRun "int g[2]; int main(void) { struct S { unsigned a : 3; int b : 5; };
+  struct S *p = (struct S *)g; p->a = 13; p->b = -2; p->b += 1; return p->a * 10 + p->b; }"
+  == some 49
+-- not yet of the fragment: an object of such a type in a block with an
+-- initializer list
 #guard lunitOf "int main(void) { struct S { unsigned a : 3; int c; } s = {1, 2}; return s.c; }"
   == none
-#guard lunitOf "int main(void) { struct S { unsigned a : 3; int c; }; return 0; }" == none
--- but block-scope structure types without them are
-#guard lunitOf "int main(void) { struct S { int c; }; return 0; }" == some ["main"]
 #guard lunitOf "struct S { unsigned a : 3; int b; }; int main(void) { struct S s = {1, 2};
   return 0; }" == none
 -- not C, or not of the fragment: a width greater than that of the type
