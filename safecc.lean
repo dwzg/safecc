@@ -124,6 +124,7 @@ import safecc.Front.Grammar
 import safecc.Front.Ast
 import safecc.Front.Parse
 import safecc.Front.Split
+import safecc.Front.Strings
 import safecc.Front.Elab.Basic
 import safecc.Front.Elab.Conv
 import safecc.Front.Elab.Init

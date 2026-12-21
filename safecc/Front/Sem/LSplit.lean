@@ -566,8 +566,10 @@ theorem lunitA_single {dm : DataModel} {frame : String → Nat} {ptrs : String �
 
 theorem lunit_single {dm : DataModel} {frame : String → Nat} {ptrs : String → Pointer}
     (σ : PEnv) (tu : Ast.TransUnit) (r : List (String × LFun) × List LObj)
-    (h : lunit dm frame ptrs σ tu = some r) : tu.all extSingle = true :=
-  lunitA_single _ _ tu r (lunit_some h).2
+    (h : lunit dm frame ptrs σ tu = some r) : tu.all extSingle = true := by
+  have h1 := lunitA_single _ _ _ r (lunit_some h).2
+  rw [List.all_append, Bool.and_eq_true] at h1
+  exact h1.2
 
 /-- A translation unit of the fragment is its own `Ast.splitUnit`. -/
 theorem lunit_splitUnit_eq {dm : DataModel} {frame : String → Nat} {ptrs : String → Pointer}

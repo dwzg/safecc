@@ -4,7 +4,7 @@ import safecc.Front.Elab.Fp
 import safecc.Front.Elab.Basic
 import safecc.Front.Sem.TEnv
 import safecc.Front.Sem.BitField
-import safecc.Front.Split
+import safecc.Front.Strings
 
 /-!
 # Functions
@@ -1428,14 +1428,18 @@ from the identifiers `σ` at file scope (`lunitA`): the implementation's
 own object (`scratchObj`, at `ptrs scratchId`) is declared before the
 declarations of the unit, and is the first of its objects. It fits in
 the data model (`ldeclOk`), as an object of each type of the fragment
-does. What `lunitA` reads meets the constraints it does not check as it
+does. The arrays of the character string literals of the unit
+(§6.4.5p6) are declared after it and before the declarations of the
+unit, as `static const char NAME[] = "…";` (`Ast.strDecls`), so a
+literal designates its array in the whole unit, identical literals the
+same array (§6.4.5p7). What `lunitA` reads meets the constraints it does not check as it
 reads (`lunitOk`: §6.8.1, §6.8.4.2, §6.8.6, §6.7p3, §6.7.9p4,
 §5.1.2.2.1p1). -/
 def lunit (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer) (σ : PEnv)
     (tu : Ast.TransUnit) : Option (List (String × LFun) × List LObj) :=
   if ldeclOk dm (scratchObj (ptrs scratchId)).σ scratchId (.int .ullong) then
     (lunitA dm frame ptrs (withScratch σ (ptrs scratchId)) [(scratchObj (ptrs scratchId), true)]
-      tu).bind fun r => if lunitOk dm ptrs r then some r else none
+      (Ast.strDecls tu ++ tu)).bind fun r => if lunitOk dm ptrs r then some r else none
   else none
 
 /-- The program of the function definitions `fs`, with the room `room`

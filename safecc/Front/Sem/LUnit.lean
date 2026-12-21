@@ -1026,8 +1026,8 @@ theorem lunitA_distinct :
 theorem lunit_some {σ : PEnv} {tu : Ast.TransUnit} {r : List (String × LFun) × List LObj}
     (h : lunit dm frame ptrs σ tu = some r) :
     ldeclOk dm (scratchObj (ptrs scratchId)).σ scratchId (.int .ullong) = true ∧
-      lunitA dm frame ptrs (withScratch σ (ptrs scratchId)) [(scratchObj (ptrs scratchId), true)] tu
-        = some r := by
+      lunitA dm frame ptrs (withScratch σ (ptrs scratchId)) [(scratchObj (ptrs scratchId), true)]
+        (Ast.strDecls tu ++ tu) = some r := by
   unfold lunit at h
   split at h
   · refine ⟨by assumption, ?_⟩
@@ -1052,7 +1052,7 @@ theorem accOk_scratch {σ : PEnv}
 
 theorem lunit_names (tu : Ast.TransUnit) (σ : PEnv) (fs : List (String × LFun)) (os : List LObj)
     (h : lunit dm frame ptrs σ tu = some (fs, os)) : (fs.map (·.1)).Nodup :=
-  lunitA_names tu _ _ fs os (lunit_some h).2
+  lunitA_names (Ast.strDecls tu ++ tu) _ _ fs os (lunit_some h).2
 
 theorem lunit_mem {σ : PEnv} {tu : Ast.TransUnit} {fs : List (String × LFun)} {os : List LObj}
     (h : lunit dm frame ptrs σ tu = some (fs, os)) :
