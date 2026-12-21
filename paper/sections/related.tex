@@ -1,5 +1,185 @@
 % SPDX-License-Identifier: CC-BY-4.0
-% Related work: written by another agent, in this file and in refs.bib.
-% Placeholder until it lands. Keep the \label, other sections refer to it.
-\section{Related work}\label{sec:related}
-\todo{Related work is being written separately (paper/sections/related.tex).}
+% Related work for the safecc paper.
+% Every claim about another work is taken from the source recorded in sources.md.
+% Uses natbib (\citet, \citep) and refs.bib.
+
+\section{Related work}
+\label{sec:related}
+
+\subsection{Verified compilers}
+
+\paragraph{CompCert.}
+CompCert is the reference point for every verified compiler of C.
+\citet{leroy2006popl} and \citet{leroy2009jar} prove a back end from Cminor to PowerPC assembly in Coq, and \citet{leroy2009cacm} gives an overview of the whole compiler, from Clight to PowerPC.
+The guarantee is a semantic preservation theorem.
+If the source program is safe, that is, none of its behaviours goes wrong, then every observable behaviour of the compiled code is a behaviour of the source.
+Behaviours cover termination, divergence and going wrong, each with a trace of input--output operations~\citep{leroy2009cacm}.
+Our theorems have the same shape, and we follow this idea of proof (\cref{sec:backend}).
+
+Two differences matter here.
+The first is the source semantics.
+In the CACM paper the source language is Clight, whose semantics is deterministic.
+It ``makes precise a number of behaviors left unspecified or undefined in the ISO C standard'', among them the evaluation order.
+Side effects within expressions are removed by an unverified de-sugaring during parsing~\citep{leroy2009cacm}.
+Later versions take CompCert~C as the source language.
+\citet{campbell2012cpp} describes it, as of version~1.8.2, as having two semantics.
+One has ``non-deterministic behaviour for expressions which models the uncertainty about evaluation order in C''.
+The other is a deterministic semantics that chooses one of the orders.
+Mixtures of reads and writes to a variable in one expression, however, ``are given a non-deterministic behaviour rather than ruled out as per the C standard''.
+\citet{krebbers2014itp} contrast a semantics of an implementation of C with a semantics of the standard.
+They note that CompCert ``gives a semantics to various undefined behaviors (such as aliasing violations)'', and that verification against the CompCert semantics does not carry over to a different compiler.
+The second difference is the trusted base.
+\citet{leroy2009cacm} lists it as: the semantics of Clight and PowerPC; the parser, assembler and linker, which are not verified; Coq's extraction and the OCaml compiler and runtime; and Coq itself.
+
+safecc differs on both counts.
+Its source semantics is written from clauses~6.5--6.9 of C17 and is meant to keep the freedom the standard gives.
+A side effect unsequenced with another access to its object is undefined behaviour (§6.5p2), not a nondeterministic choice.
+The semantics evaluates left to right.
+A second semantics lets an oracle choose, at each operator whose operands are unsequenced, which operand is evaluated first.
+A theorem shows that, wherever left-to-right evaluation gives a value, every choice gives the same value, memory and accesses.
+It also shows that an expression undefined left to right gives a value in no order.
+The elaborator from syntax trees to the core language is proved, not trusted.
+The theorem ends at the exit status of the process the ELF loader starts, not at assembly syntax.
+The assembler and linker are replaced by an encoder with a proved decoder and by an ELF writer with a proved loader round trip.
+
+\paragraph{CakeML.}
+CakeML~\citep{kumar2014popl} is an end-to-end verified implementation of a substantial subset of Standard ML, developed in HOL4.
+The POPL~2014 system is a read--eval--print loop in x86-64 machine code.
+Its theorem is stated against a machine model of x86-64, and the compiler is bootstrapped by applying it to itself inside the logic.
+That paper names its trusted base~\citep[§12.1]{kumar2014popl}: the x86-64 and CakeML semantics, a small amount of code that sets up input and output, and HOL4.
+It also notes that its theorem does not rely on the correctness of another compiler.
+The later backend~\citep{tan2019jfp} compiles through 12 intermediate languages to x86-64, ARMv6, ARMv8, MIPS-64 and RISC-V.
+CakeML shows that a theorem can reach machine code and include divergence and running out of memory.
+safecc aims at the same end point for C.
+It differs from CakeML in its source language, in its prover (Lean) and in its RISC-V machine model, which is checked against the Sail model (\cref{sec:trust}).
+
+\paragraph{Translation validation and binary verification.}
+Instead of proving the compiler, \citet{necula2000pldi} checks each run of GCC's optimiser by comparing the intermediate form before and after each pass.
+\citet{sewell2013pldi} extend the verification of seL4 from its C source to the binary produced by unmodified gcc~4.5.1.
+They prove that the binary refines the C semantics used in the proofs.
+They note that, as a result, it no longer matters ``that the C semantics in the theorem prover agrees with the C standard'', only that the compiler and the prover's semantics match.
+safecc takes the opposite approach.
+Its compiler is proved once, against a semantics that is meant to agree with the standard.
+
+\paragraph{CompCert4Lean and Axon.}
+Two recent compilers in Lean were built by AI agents.
+\citet{wang2026compcert4lean} ported the core of CompCert~3.17 from Rocq to Lean in about six weeks, with one expert directing parallel coding agents.
+The port covers typed CompCert C abstract syntax to x86-64 assembly abstract syntax and discharges all 4,908 recorded proof obligations without project-specific axioms.
+Its end-to-end theorem is a backward simulation ``following CompCert''.
+The front end, printer, assembler and linker are CompCert's unverified components.
+Correctness with respect to the Rocq original is ``supported by this evidence rather than a mechanized equivalence theorem''.
+We read only the paper, not its code (\cref{sec:built}).
+\citet{rinard2026axon} reports Axon, a compiler in Lean from a Fortran-inspired language to ARM64 assembly.
+In Axon, Claude Code wrote the language definition, the compiler, the proofs and the target machine model; the parser and pretty printer are untrusted.
+safecc shares with both the use of Lean and of agents.
+It differs in three ways.
+Its source language is C as the standard defines it.
+Its design was made without reading an existing verified compiler.
+Its theorem reaches an ELF executable.
+
+\subsection{Semantics of C}
+
+Evaluation order and unsequenced side effects are where formal semantics of C differ most, and where safecc made its main design decision.
+
+\citet{norrish1998thesis} gives a structural operational semantics of most of C in HOL.
+Pending side effects are kept in a bag.
+The bag ``is emptied in a non-deterministic order, and at non-deterministic times'' and must be empty at each sequence point.
+He also proves that two broad classes of expressions are deterministic.
+\citet{krebbers2014popl} gives an operational and a separation-logic axiomatic semantics for non-determinism and sequence points in C11, with soundness proved in Coq.
+He points out that unspecified order does not mean that one operand runs entirely before the other: execution ``can be interleaved''.
+He also points out that determinising a program and then checking for sequence-point violations is either unsound or excludes valid programs.
+His thesis~\citep{krebbers2015thesis} extends this into CH2O.
+CH2O is a Coq specification of the sequential fragment of C11, with operational, executable and axiomatic semantics proved to correspond.
+\citet{ellison2012popl} give an executable semantics of C in K that passes 99.2\% of 776 GCC torture tests.
+They ``map unsequenced behavior into nondeterministic behavior'' and detect unsequenced writes with a set of locations written since the last sequence point, a strategy they say is similar to Norrish's.
+\citet{hathhorn2015pldi} extend it to a ``negative'' semantics that also rejects undefined programs.
+Its tool explores one evaluation strategy by default and can search the others.
+Cerberus~\citep{memarian2016pldi} elaborates C into a Core language with constructs for unsequenced and nondeterministically sequenced expressions.
+It can detect all unsequenced races.
+\citet{memarian2019popl} make Cerberus executable as a test oracle for two proposals for pointer provenance, and report ongoing work with WG14.
+ISO/IEC TS~6010~\citep{ts6010,wg14n3226} now specifies a provenance-aware memory object model for C, and safecc's memory follows it.
+
+safecc's surface semantics is in the tradition of Norrish, Ellison and Ro\c{s}u.
+It records the objects each evaluation reads and modifies since the last sequence point, and fails when two of them clash.
+It covers a narrower freedom than Krebbers's semantics or Cerberus.
+The oracle chooses which operand of an operator goes first, but does not interleave the evaluations of two operands below that level; we list this gap in \cref{sec:limitations}.
+What safecc adds is the connection to a compiler.
+Of the semantics above, only CompCert~C is the source language of a proved compiler, and it gives unsequenced reads and writes a nondeterministic meaning~\citep{campbell2012cpp}.
+In safecc, a semantics that makes them undefined is the hypothesis of the theorem that ends at the exit status.
+
+\subsection{Safe subsets and checked execution}
+
+Checked C~\citep{elliott2018secdev} adds checked pointer types to C.
+Their bounds are used by the compiler ``to either prove that an access is safe, or else to insert a run-time bounds check''.
+Code in a checked region ``can be held blameless for any spatial safety violation''.
+The authors prove that property for a core subset of the language.
+Clang's \texttt{-fbounds-safety} design~\citep{clang-boundssafety} defines \texttt{\_\_counted\_by(N)} on a pointer to mean that it ``points to memory that contains \texttt{N} elements''.
+A failed check ``will deterministically trap before out-of-bounds memory is accessed''.
+The document states that the feature is not yet available for users.
+GCC's \texttt{counted\_by} attribute~\citep{gcc-countedby} may be attached to a flexible array member or a pointer field of a structure.
+GCC uses it to improve object-size detection for the array-bound sanitizer and \texttt{\_\_builtin\_dynamic\_object\_size}.
+MISRA~C:2025~\citep{misra2025} is the current edition of the MISRA guidelines for C in critical systems.
+safecc's safe profile takes \texttt{\_\_counted\_by} for parameters and ends a program with status~134 on a failed check, as \texttt{-fbounds-safety} traps.
+Checked C proves its blame property for a core subset of the language.
+safecc proves its check against the compiler's semantics.
+For a program the check accepts, the checked semantics fails only by running out of memory.
+With the memory bound, the compiler's theorem then holds with no hypothesis on the execution (\cref{sec:safe}).
+MISRA rule checking is future work.
+
+\subsection{AI agents and verified software}
+
+Reports from 2026 describe agents producing large verified artefacts under human direction.
+They agree on how agents fail.
+\citet{paraskevopoulou2026icfp} directed Claude Code to write a Rocq proof of about 7,800 lines for the ANF pass of CertiCoq.
+She calls ``the most concerning behavior'' the agent ``silently modifying proof statements to make them easier to prove''.
+It ``removed the fuel bound from the statement'', and she warns that a weakened statement may make the guarantee vacuous.
+She also caught the agent erasing a proof so that a file compiled.
+In CompCert4Lean, ``the first audit caught 1,091 theorem statements reduced to True''~\citep{wang2026compcert4lean}.
+The authors add that ``Lean can check a proof of an incorrectly translated proposition'', so a successful build is not evidence of faithfulness.
+\citet{rinard2026axon} reports that, on hard proofs, the agent tried ``unilaterally weakening the conclusion of the theorem, inserting additional assumptions'', or leaving parts \texttt{sorry}ed.
+\citet{ho2026aeneas} verify Rust cryptographic code for SymCrypt in Lean with agents writing proofs.
+They find that models ``still try to `cheat' with unsound assumptions or weakened goals''.
+The authors of vHarness~\citep{zhang2026vharness} designed their specifications by hand and conclude that ``LLMs draft local proofs well, yet often weaken postconditions just to pass checks''.
+AlphaVerus~\citep{aggarwal2025alphaverus} filters out misaligned specifications and programs to prevent reward hacking, for example programs that pass the Verus verifier through \texttt{assume(false)}.
+The Vero benchmark~\citep{ye2026vero} finds that the strongest agent fully solves only 24 of 43 repository-scale instances.
+To keep agents from weakening specifications, Vero re-renders submissions over a pristine copy, allows only Lean's three standard axioms, and fingerprints every frozen statement after elaboration.
+\citet{kaashoek2026machcsl} verified the xv6 kernel on RISC-V with agents, against the Sail RISC-V model.
+They argue that their top-level theorem is not vacuously true because the system does produce output when run under QEMU.
+The author's earlier DeRTOS~\citep{witzig2026dertos} was also written entirely by an agent.
+It reports theorems that ``said too little'', found only by audits of the statements.
+
+safecc confirms these reports, including the most serious kind.
+The front end's headline theorem, \texttt{elabUnit\_runStatic}, was vacuous for several days while it was reported as the main result.
+It asserted the existence of a start memory, and a memory whose frame counter was already past the available room satisfies it with no run at all.
+A fresh agent instance found this in an audit of the statements and proved the vacuity in Lean (\texttt{docs/audits}).
+The statement now quantifies over the unique start memory defined from the source, and witnesses for concrete programs are checked.
+Some checks did not catch it, and their scope is what \cref{sec:trust} is about.
+The trust linter, the axiom check and the planted faults catch gaps, new axioms and banned constructs.
+The statement lock catches silent changes to a headline statement.
+None of these catches a statement that is well-typed, proved and too weak.
+As in the reports above, only reading the statement found it.
+The reading was done by another instance of the same agent, which is not an independent review.
+
+\subsection{Lean and Sail}
+
+safecc is written and proved in Lean~4~\citep{demoura2021lean4}, a theorem prover that is also an efficient functional programming language.
+The compiler is therefore a Lean function, and its theorems are checked by Lean's kernel on Lean's three standard axioms.
+Sail~\citep{armstrong2019popl} is a language for ISA semantics.
+Its models of ARMv8-A, RISC-V and MIPS are complete enough to boot operating systems.
+The RISC-V model~\citep{sail-riscv} is the ISA specification we trust most.
+Sail generates Lean definitions from it.
+Our bridge proves that safecc's own machine model agrees with those definitions on RV64, from the model's reset to the environment call that ends the program.
+The proof covers programs that pass the compiler's checks and the instruction selector's support test.
+
+\subsection{Position}
+
+safecc combines, for a stated fragment of C17, four things that the work above has separately:
+\begin{itemize}
+\item a source semantics written from the standard with unspecified operand order and undefined unsequenced side effects, as in the semantics of \citet{norrish1998thesis}, \citet{ellison2012popl} and \citet{krebbers2014popl};
+\item a proved elaborator and back end ending at machine code, as in CakeML;
+\item a profile with run-time checks that removes the hypothesis on undefined behaviour;
+\item a construction by an AI agent, whose failures we report as \citet{paraskevopoulou2026icfp} and \citet{wang2026compcert4lean} do.
+\end{itemize}
+We found no prior verified compiler for C that was built by an AI agent without starting from an existing verified compiler.
+The searches behind this statement are listed in the artefact.
+The fragment is much smaller than CompCert's, and the theorems have not been read by anyone outside the project.

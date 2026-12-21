@@ -5,7 +5,7 @@
 \documentclass[11pt,a4paper]{article}
 
 \usepackage{fontspec}
-\setmonofont{DejaVuSansMono.ttf}[Scale=MatchLowercase,BoldFont=DejaVuSansMono-Bold.ttf]
+\setmonofont{DejaVuSansMono.ttf}[Scale=MatchLowercase,BoldFont=DejaVuSansMono-Bold.ttf,ItalicFont=DejaVuSansMono-Oblique.ttf]
 \usepackage[margin=2.7cm]{geometry}
 \usepackage{microtype}
 \usepackage{amsmath,amssymb}
@@ -23,7 +23,13 @@
 % Visible markers for what is still to be checked or written.
 \newcommand{\todo}[1]{{\color{red}\textbf{[TODO:} #1\textbf{]}}}
 % Lean names and C fragments in running text.
-\newcommand{\lean}[1]{\texttt{#1}}
+% Lean names and C fragments: detokenized (so _, &, # and braces are
+% safe, also in tables) and set by url, which may break lines at . and _.
+\DeclareUrlCommand\leanurl{\urlstyle{tt}}
+\DeclareRobustCommand{\lean}[1]{\expandafter\leanurl\expandafter{\detokenize{#1}}}
+
+% \input that works inside a tabular (expandable).
+\makeatletter\newcommand{\inputrows}[1]{\@@input #1 }\makeatother
 
 \input{generated/numbers.tex}
 

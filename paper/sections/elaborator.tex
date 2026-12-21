@@ -1,2 +1,116 @@
 % SPDX-License-Identifier: CC-BY-4.0
-\section{elaborator}\label{sec:elaborator}
+\section{The elaborator and its proof}\label{sec:elaborator}
+
+The elaborator, \lean{safecc.Front.Elab} (\klinesElab{} lines), takes the
+syntax trees to the core language. It checks the constraints of clause 6,
+writes every implicit conversion out, gives every object a unique name,
+lowers bit-field accesses to byte accesses, and rejects, with the line of
+the source, what it does not support. Its proof is in
+\lean{safecc.Front.Sem}, beside the surface semantics.
+
+\subsection{The direction of the proof}
+
+The theorems are refinements, in one direction: \emph{if} the surface
+semantics gives a result, the core program gives the same result. They
+are not equivalences. Where the surface semantics has undefined
+behaviour, the core program may do anything; where the surface semantics
+has no returning execution, the theorems say nothing. This is the usual
+direction for a compiler from a language with undefined behaviour: the
+standard allows any behaviour for such a program (§3.4.3).
+
+The theorems are layered by fragment:
+\begin{itemize}
+\item \lean{elab_int}, \lean{elab_assign}, \lean{elab_eff}: integer
+  expressions, assignments to integer objects, and integer expressions
+  whose operands have side effects;
+\item \lean{elab_ptr}, \lean{elab_pasg}, \lean{elab_peff}: pointers,
+  arrays, members of structures and unions, assignments through them, and
+  expressions whose operands are such assignments; later also calls,
+  casts and bit-fields;
+\item \lean{elab_stmt}, \lean{elab_pstmt}, \lean{elab_lstmt}: statements,
+  then \lean{switch}, labels, \lean{goto} and \lean{return}, then blocks
+  with declarations and initializers;
+\item \lean{elabUnit_run}, \lean{elabUnit_runStatic}: translation units
+  of function definitions, and then with objects of static storage
+  duration.
+\end{itemize}
+The early layers (\lean{elab_stmt}) also cover divergence: there the core
+code runs forever where the source does. The later layers, and the
+unit-level theorems, cover only executions that complete.
+
+\subsection{Invariants}
+
+The proofs carry a few invariants between the elaborator's state and the
+surface semantics' environment.
+\begin{itemize}
+\item \lean{PAgrees} relates the identifiers in scope in the surface
+  semantics to the elaborator's bindings and to the core environment, and
+  the structure and union types of the surface semantics, with their
+  layout and bit-fields, to the core program's.
+\item \lean{PKeeps} says what the elaboration of an expression keeps of
+  the elaborator's state.
+\item \lean{FileTagsP} relates the tags at file scope, including types
+  whose member lists are still open (§6.7.2.1p8).
+\item \lean{UInv} is the invariant of a whole unit: the scopes agree, the
+  functions in scope have external linkage (§6.2.2p5), and the core
+  functions and objects are, in order, those of the definitions read so
+  far.
+\end{itemize}
+
+\subsection{Declarations with several declarators}
+
+\lean{lunit} handles only declarations with one declarator. Both the
+surface semantics and the elaborator first apply the rewrite
+\lean{Ast.splitUnit}, which turns \lean{int a, *b;} into \lean{int a;
+int *b;}, repeating the specifiers (§6.7.6p3), and giving a type without
+a tag the elaborator's name \lean{anonTag} after its first declarator.
+The theorems take \lean{lunit} of the split unit as their hypothesis, so
+the rewrite needs no correctness proof for the theorems to hold.
+\lean{lunit_splitUnit} shows that the hypothesis is no stronger than
+\lean{lunit} on the unit itself: a unit \lean{lunit} accepts is its own
+split. For a unit with several declarators in a declaration, however, the
+meaning of that declaration \emph{is} the rewrite. The rewrite is
+justified in prose in \lean{safecc/Front/Split.lean} and not proved
+against the standard.
+
+\subsection{Faults found by proving}\label{sec:faults}
+
+Writing the proofs found faults in the compiler that the differential
+tests had not found. Each was fixed in the compiler, most with a
+regression test. The list below is collected from the commit messages.
+\todo{Check the history once more for faults found by proving that the
+commit messages describe in other words.}
+
+\begin{itemize}
+\item \emph{An untagged structure in a declaration with two declarators}
+  (e432db7). In
+\begin{Verbatim}
+struct { struct { char b; } in; long b; } x, y;
+\end{Verbatim}
+  the object \lean{y} got the inner type, because the elaborator did not
+  bind \lean{anonTag} again after the definition of an untagged type in a
+  member list. Found while proving file-scope member lists
+  (\lean{ldefine_elab}).
+\item \emph{The fold of \lean{&p->m} at an integer address} (d542af7).
+  The elaborator added the member's offset without bound, while the core
+  takes the address modulo the address space. So
+  \lean{!&((struct s *)(size_t)-1)->m} folded to 0 and the core computed
+  1. Found by the proof of \lean{constVal_eval}.
+\item \emph{Null pointer constants} (a9846b2). A null pointer constant is
+  an integer constant expression with value 0 (§6.3.2.3p3, §6.6p6). The
+  elaborator took \lean{1 ? 0 : z} and \lean{0 && z}, with \lean{z} an
+  object, for null pointer constants.
+\item \emph{Instruction selection} (aa19154). The proof of pass 4 found
+  that the complement of a \lean{_Bool} was selected as a whole-word
+  complement, not on the low bit, that a compound assignment read its
+  old value without checking the lvalue's kind, and that the value
+  relation needed addresses below $2^{\mathrm{XLEN}}$.
+\item \emph{Tentative arrays of unknown size} (a5da49e). \lean{int a[];}
+  with external linkage and no initializer in the unit was rejected,
+  though §6.9.2p2 and EXAMPLE~2 of §6.9.2p5 complete it to one element
+  set to zero. \todo{Confirm from the session history that this was found
+  by proving and not by a test.}
+\end{itemize}
+
+\todo{Count the faults found by testing
+and by proving from the history, with a script, and quote the counts.}

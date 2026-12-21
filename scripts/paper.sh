@@ -20,9 +20,10 @@ log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
 tectonic --keep-logs --print safecc.tex >"$log" 2>&1 || { cat "$log"; exit 1; }
 
-if grep -E "undefined|Citation .* undefined|There were undefined" safecc.log | grep -v "^Package rerunfilecheck" >/dev/null; then
+pat="(Reference|Citation) .* undefined|There were undefined"
+if grep -Eq "$pat" safecc.log; then
   echo "paper: undefined references or citations:" >&2
-  grep -E "undefined" safecc.log >&2
+  grep -E "$pat" safecc.log >&2
   exit 1
 fi
 n="$(grep -o '\\todo{' sections/*.tex safecc.tex | wc -l | tr -d ' ')"

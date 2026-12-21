@@ -1,2 +1,59 @@
 % SPDX-License-Identifier: CC-BY-4.0
-\section{limitations}\label{sec:limitations}
+\section{Limitations and open work}\label{sec:limitations}
+
+The open items of \lean{docs/planning/08-open-work.md}, grouped by kind,
+and the limits found while writing this paper.
+
+\paragraph{The source-level theorem.}
+\begin{itemize}
+\item The fragment (\cref{sec:fragment}) covers \runDefinedInside{} of
+  the \runDefined{} test programs with defined behaviour. Its growth is
+  item~1 of the open work, the largest.
+\item Only executions in which \lean{main} returns are covered, in one
+  direction. Divergence, undefined behaviour and running out of memory
+  in the source give no claim.
+\item The end-to-end theorem starts the surface run from the memory the
+  core start-up computes. That the surface initializers succeed on the
+  zeroed memory, which ties that memory back to the source, is not
+  proved in general; the witnesses check it for their programs.
+\item The surface semantics fixes one order of evaluation; that every
+  order gives the same result is proved only for integer expressions
+  without side effects, and the orders considered choose which operand
+  goes first, without interleaving the evaluations of two operands.
+\item The surface semantics differs from C17 in the ways listed in
+  \cref{sec:looser}; in particular it is stricter on uninitialized
+  \lean{unsigned char} and on bit-fields that share a byte.
+\item \lean{main} is called with \lean{argc} 0 only.
+\end{itemize}
+
+\paragraph{Unproved parts of the compiler.}
+\begin{itemize}
+\item Floating types in the core semantics, with the IEEE~754 model of
+  \lean{safecc.C.Ieee} as their meaning (item~2), and then in the safe
+  profile (item~3).
+\item The preprocessor, against a specification of §6.10 (item~5).
+\item The RV32 lowering of 64-bit integers, \lean{Front.Wide}, and its
+  run-time checks (item~7).
+\end{itemize}
+
+\paragraph{The machine.}
+\begin{itemize}
+\item The Sail bridge on RV32 (item~8), and for Linux user mode.
+\item Device answers that change with time are proved for the passes,
+  not for \lean{compile}.
+\end{itemize}
+
+\paragraph{The safe profile.} Pointers that are members and arrays of
+pointers (item~4); pointer arithmetic and relational comparisons, and
+counted pointers moved by a variable index (item~6); variadic functions
+(item~9); pointers of static storage duration that the program assigns
+(item~10); unions as values and volatile objects that are not device
+registers (item~11); pointers that may point to one of several objects
+(item~12); \lean{const} pointers of static storage duration (item~13).
+And the composition of the safe-profile theorems with the front end
+(\cref{sec:safe}).
+
+\paragraph{Evidence.} An independent review of the statements by a
+person; a recheck of the proofs by an independent checker; mutants for
+the back end and the semantics; the time to build from clean
+\todo{measure and quote it, through \lean{scripts/paper-numbers.sh}}.

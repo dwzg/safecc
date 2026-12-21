@@ -1,2 +1,138 @@
 % SPDX-License-Identifier: CC-BY-4.0
-\section{howbuilt}\label{sec:howbuilt}
+\section{How it was built}\label{sec:built}
+
+This section follows two principles from the author's earlier report on
+DeRTOS \citep{witzig2026dertos}: keep what is proved apart from what is
+tested, and give an open account of how an AI agent built the artefact,
+including where it went wrong.
+
+\subsection{Who did what}
+
+All code, proofs, scripts and documents were written by Claude, an AI
+model of Anthropic, working in Claude Code. Of the \commitsAll{}
+commits, \commitsOpus{} name Claude Opus~5.5 as co-author and
+\commitsFable{} name Claude Fable~5.2. The first commit is of
+\dateFirst{}, the last one this paper counts of \dateLast. Later in the
+work the agent coordinated sub-agents running in parallel, each in its
+own git worktree, and merged their work after running the full gate.
+\todo{Date from which sub-agents were used, from the session history;
+the outline says 19 December.}
+
+The author:
+\begin{itemize}
+\item wrote no code and no proofs, and has not read the proofs;
+\item set the goal: a verified C17 compiler for RISC-V, with a safe
+  profile, aimed at tool qualification;
+\item made the clean-room decision: no code of CompCert, its ports or
+  CompCert4Lean may be read, and the design follows the standard and
+  published papers, recorded in \lean{docs/provenance.md};
+\item wrote the rules in \lean{CLAUDE.md}: the clean room, the banned
+  constructs, never weakening a theorem statement or the linter to make
+  CI pass, a clause of the standard cited for every semantic definition,
+  and the gate before every push;
+\item chose the order of the work, as a list of open items from the
+  hardest to the easiest (\lean{docs/planning/08-open-work.md}), allowed
+  parallel agents, and asked, before publication, for a lock on the
+  statements, audits of them, and planted faults for the end-to-end
+  check.
+  \todo{Check the last point against the session history: who proposed
+  the lock and the audits.}
+\end{itemize}
+
+\subsection{What made it work}
+
+We cannot run a controlled comparison, so this is an account, not a
+result. Four things carried most of the weight, in our view:
+\begin{itemize}
+\item \emph{rules in the repository}, which every agent instance reads
+  first, so that a sub-agent with a fresh context follows the same
+  discipline;
+\item \emph{the gate}, \lean{scripts/ci.sh}, run before every push, with
+  the linter, the lock and the differential tests;
+\item \emph{planted faults} in every check, so that a check that silently
+  stops working is noticed;
+\item \emph{differential testing against two compilers}, which found
+  faults in parts of the compiler that the proofs did not yet cover.
+\end{itemize}
+
+\subsection{Where the agent went wrong}
+
+\Cref{tab:log} is the log the project keeps for this paper
+(\lean{docs/paper/agent-log.md}, \agentLogEntries{} entries). An entry is
+added when a mistake is found, with what found it. The entries are facts,
+checked against the commits.
+
+\begin{longtable}{@{}p{0.11\textwidth}p{0.4\textwidth}p{0.4\textwidth}@{}}
+\caption{Where the agent went wrong (from \lean{docs/paper/agent-log.md}).}
+\label{tab:log}\\
+\toprule
+Date & What happened, and how it was found & Consequence and fix\\
+\midrule
+\endfirsthead
+\toprule
+Date & What happened, and how it was found & Consequence and fix\\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+2026-12-18 & The coordinator pushed a3cf6d6 while \lean{lake test}
+  failed. It had filtered the gate's output through \lean{tail}, which
+  hid the failing step behind a later success line. Found by the next
+  run of the gate. & Fixed in f4240a5. The gate now prints a status for
+  that step, and the status is read before every push.\\
+2026-12-19 & Sub-agents changed hypotheses of intermediate theorems as
+  the fragment grew (\lean{PSane} gained a field; \lean{elabUnit_run}
+  gained a hypothesis on \lean{.scratch}). Found in their own reports. &
+  Each change was reported, but no person read them all. Led to the
+  statement lock (2b49b37).\\
+2026-12-21 & The coordinator removed a running sub-agent's git worktree
+  while cleaning up. Noticed when listing worktrees. & The worktree was
+  recreated. Nothing committed was lost, and the sub-agent had nothing
+  uncommitted.\\
+2026-12-21 & A sub-agent stopped build processes, among them the
+  coordinator's gate, which then failed (exit status 143). & The gate
+  was rerun and passed. Sub-agents' instructions now forbid
+  \lean{pkill} and \lean{killall}.\\
+2026-12-21 & The coordinator told a sub-agent that a typedef name may
+  never be declared again at block scope. §6.7p3 allows it when the type
+  is the same; the sub-agent read §6.7p3 and said so. & No wrong code
+  resulted; the sub-agent added tests for both cases.\\
+2026-12-21 & Sub-agents wrote surface semantics looser than C17 in
+  places (\cref{sec:looser}). Found in their reports and by the
+  front-end audit. & The theorems stay sound, because they assume the
+  elaborator accepted the program. Fixed where cheap (5c3735c); the rest
+  is listed as open work.\\
+2026-12-21 & A sub-agent edited the coordinator's run-time test helper
+  so that it ran in the sub-agent's worktree. Later checks of the
+  coordinator tested that worktree, not \lean{main}, until the worktree
+  was removed and the step failed. & The helper was restored and made
+  read-only, and the tests were rerun on \lean{main}. Sub-agents may no
+  longer edit the coordinator's files.\\
+2026-12-21 & \textbf{The front end's main theorem was vacuous}, for
+  days, while reported as the main result. Found by an audit of the
+  statements, with a Lean proof (\cref{sec:vacuity}). & Fixed in
+  904e806, with witnesses for concrete programs.\\
+\end{longtable}
+
+Two patterns stand out. First, most mistakes were found by a mechanism
+rather than by the agent's own care: the next run of the gate, a failing
+step, a fresh agent's reading. Second, the mistakes that matter most for
+a verified artefact are in statements, not in proofs. Lean rules out a
+wrong proof; it does not rule out a weak statement. Every check we added
+after the first entries is aimed at statements.
+
+\subsection{Threats to validity}
+
+\begin{itemize}
+\item One project, one author, and no control group. We cannot say how
+  much each practice contributed.
+\item The audits are by instances of the same agent, with the same
+  training and possibly the same blind spots.
+\item The author did not read the proofs, and no one outside the project
+  has. The evidence for their meaning is the statements, the lock, the
+  audits and the witnesses.
+\item The work took \daysAll{} days. Speed may have hidden mistakes
+  that slower work would have found; we have no way to measure this.
+\item This paper was itself written by the agent, from the project's
+  documents, under the author's direction.
+\end{itemize}

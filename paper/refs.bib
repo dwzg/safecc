@@ -17,3 +17,387 @@
   year         = {2018},
   note         = {Read through the public working draft N2310}
 }
+
+% ---- Related work (verified at the primary sources; see sources.md) ----
+% Bibliography for the Related Work section of the safecc paper.
+% Metadata checked against Crossref (api.crossref.org) or the publisher / arXiv page;
+% see sources.md for what was read for each entry.
+
+% ---------------------------------------------------------------- Verified compilers
+
+@article{leroy2009cacm,
+  author    = {Xavier Leroy},
+  title     = {Formal Verification of a Realistic Compiler},
+  journal   = {Communications of the ACM},
+  volume    = {52},
+  number    = {7},
+  pages     = {107--115},
+  year      = {2009},
+  doi       = {10.1145/1538788.1538814},
+  url       = {https://doi.org/10.1145/1538788.1538814}
+}
+
+@inproceedings{leroy2006popl,
+  author    = {Xavier Leroy},
+  title     = {Formal Certification of a Compiler Back-end, or: Programming a Compiler with a Proof Assistant},
+  booktitle = {Proceedings of the 33rd ACM SIGPLAN-SIGACT Symposium on Principles of Programming Languages (POPL)},
+  pages     = {42--54},
+  publisher = {ACM},
+  year      = {2006},
+  doi       = {10.1145/1111037.1111042},
+  url       = {https://doi.org/10.1145/1111037.1111042}
+}
+
+@article{leroy2009jar,
+  author    = {Xavier Leroy},
+  title     = {A Formally Verified Compiler Back-end},
+  journal   = {Journal of Automated Reasoning},
+  volume    = {43},
+  number    = {4},
+  pages     = {363--446},
+  year      = {2009},
+  doi       = {10.1007/s10817-009-9155-4},
+  url       = {https://doi.org/10.1007/s10817-009-9155-4}
+}
+
+@inproceedings{campbell2012cpp,
+  author    = {Brian Campbell},
+  title     = {An Executable Semantics for {CompCert} {C}},
+  booktitle = {Certified Programs and Proofs (CPP 2012)},
+  series    = {Lecture Notes in Computer Science},
+  volume    = {7679},
+  pages     = {60--75},
+  publisher = {Springer},
+  year      = {2012},
+  doi       = {10.1007/978-3-642-35308-6_8},
+  url       = {https://doi.org/10.1007/978-3-642-35308-6_8}
+}
+
+@inproceedings{krebbers2014itp,
+  author    = {Robbert Krebbers and Xavier Leroy and Freek Wiedijk},
+  title     = {Formal {C} Semantics: {CompCert} and the {C} Standard},
+  booktitle = {Interactive Theorem Proving (ITP 2014)},
+  series    = {Lecture Notes in Computer Science},
+  volume    = {8558},
+  pages     = {543--548},
+  publisher = {Springer},
+  year      = {2014},
+  doi       = {10.1007/978-3-319-08970-6_36},
+  url       = {https://doi.org/10.1007/978-3-319-08970-6_36}
+}
+
+@inproceedings{kumar2014popl,
+  author    = {Ramana Kumar and Magnus O. Myreen and Michael Norrish and Scott Owens},
+  title     = {{CakeML}: A Verified Implementation of {ML}},
+  booktitle = {Proceedings of the 41st ACM SIGPLAN-SIGACT Symposium on Principles of Programming Languages (POPL)},
+  pages     = {179--191},
+  publisher = {ACM},
+  year      = {2014},
+  doi       = {10.1145/2535838.2535841},
+  url       = {https://doi.org/10.1145/2535838.2535841}
+}
+
+@article{tan2019jfp,
+  author    = {Yong Kiam Tan and Magnus O. Myreen and Ramana Kumar and Anthony Fox and Scott Owens and Michael Norrish},
+  title     = {The Verified {CakeML} Compiler Backend},
+  journal   = {Journal of Functional Programming},
+  volume    = {29},
+  pages     = {e2},
+  year      = {2019},
+  doi       = {10.1017/S0956796818000229},
+  url       = {https://doi.org/10.1017/S0956796818000229}
+}
+
+@inproceedings{necula2000pldi,
+  author    = {George C. Necula},
+  title     = {Translation Validation for an Optimizing Compiler},
+  booktitle = {Proceedings of the ACM SIGPLAN 2000 Conference on Programming Language Design and Implementation (PLDI)},
+  pages     = {83--94},
+  publisher = {ACM},
+  year      = {2000},
+  doi       = {10.1145/349299.349314},
+  url       = {https://doi.org/10.1145/349299.349314}
+}
+
+@inproceedings{sewell2013pldi,
+  author    = {Thomas Arthur Leck Sewell and Magnus O. Myreen and Gerwin Klein},
+  title     = {Translation Validation for a Verified {OS} Kernel},
+  booktitle = {Proceedings of the 34th ACM SIGPLAN Conference on Programming Language Design and Implementation (PLDI)},
+  pages     = {471--482},
+  publisher = {ACM},
+  year      = {2013},
+  doi       = {10.1145/2491956.2462183},
+  url       = {https://doi.org/10.1145/2491956.2462183}
+}
+
+@misc{wang2026compcert4lean,
+  author        = {Cong Wang and Zhiyang Chen and Fan Long and Martin Rinard},
+  title         = {{CompCert4Lean}: Porting a Verified {C} Compiler to {Lean} in Six Weeks with Parallel Coding Agents},
+  year          = {2026},
+  eprint        = {2611.21084},
+  archivePrefix = {arXiv},
+  doi           = {10.48550/arXiv.2611.21084},
+  url           = {https://arxiv.org/abs/2611.21084}
+}
+
+@inproceedings{rinard2026axon,
+  author    = {Martin C. Rinard},
+  title     = {Testing, Credible Compilation, and Verification in the {Axon} Verified Compiler in {Lean} and {Claude Code}},
+  booktitle = {Proceedings of the 2026 ACM SIGPLAN International Workshop on Principles of Agentic Engineering (PAgE '26)},
+  pages     = {12--24},
+  publisher = {ACM},
+  year      = {2026},
+  doi       = {10.1145/3819802.3820579},
+  url       = {https://arxiv.org/abs/2605.01660},
+  note      = {arXiv:2605.01660}
+}
+
+% ---------------------------------------------------------------- Semantics of C
+
+@techreport{norrish1998thesis,
+  author      = {Michael Norrish},
+  title       = {{C} Formalised in {HOL}},
+  institution = {University of Cambridge, Computer Laboratory},
+  type        = {Technical Report},
+  number      = {UCAM-CL-TR-453},
+  year        = {1998},
+  note        = {PhD thesis},
+  url         = {https://www.cl.cam.ac.uk/techreports/UCAM-CL-TR-453.pdf}
+}
+
+@inproceedings{krebbers2014popl,
+  author    = {Robbert Krebbers},
+  title     = {An Operational and Axiomatic Semantics for Non-determinism and Sequence Points in {C}},
+  booktitle = {Proceedings of the 41st ACM SIGPLAN-SIGACT Symposium on Principles of Programming Languages (POPL)},
+  pages     = {101--112},
+  publisher = {ACM},
+  year      = {2014},
+  doi       = {10.1145/2535838.2535878},
+  url       = {https://doi.org/10.1145/2535838.2535878}
+}
+
+@phdthesis{krebbers2015thesis,
+  author = {Robbert Krebbers},
+  title  = {The {C} Standard Formalized in {Coq}},
+  school = {Radboud University Nijmegen},
+  year   = {2015},
+  url    = {https://robbertkrebbers.nl/research/thesis.pdf}
+}
+
+@inproceedings{ellison2012popl,
+  author    = {Chucky Ellison and Grigore Ro{\c{s}}u},
+  title     = {An Executable Formal Semantics of {C} with Applications},
+  booktitle = {Proceedings of the 39th Annual ACM SIGPLAN-SIGACT Symposium on Principles of Programming Languages (POPL)},
+  pages     = {533--544},
+  publisher = {ACM},
+  year      = {2012},
+  doi       = {10.1145/2103656.2103719},
+  url       = {https://doi.org/10.1145/2103656.2103719}
+}
+
+@inproceedings{hathhorn2015pldi,
+  author    = {Chris Hathhorn and Chucky Ellison and Grigore Ro{\c{s}}u},
+  title     = {Defining the Undefinedness of {C}},
+  booktitle = {Proceedings of the 36th ACM SIGPLAN Conference on Programming Language Design and Implementation (PLDI)},
+  pages     = {336--345},
+  publisher = {ACM},
+  year      = {2015},
+  doi       = {10.1145/2737924.2737979},
+  url       = {https://doi.org/10.1145/2737924.2737979}
+}
+
+@inproceedings{memarian2016pldi,
+  author    = {Kayvan Memarian and Justus Matthiesen and James Lingard and Kyndylan Nienhuis and David Chisnall and Robert N. M. Watson and Peter Sewell},
+  title     = {Into the Depths of {C}: Elaborating the De Facto Standards},
+  booktitle = {Proceedings of the 37th ACM SIGPLAN Conference on Programming Language Design and Implementation (PLDI)},
+  pages     = {1--15},
+  publisher = {ACM},
+  year      = {2016},
+  doi       = {10.1145/2908080.2908081},
+  url       = {https://doi.org/10.1145/2908080.2908081}
+}
+
+@article{memarian2019popl,
+  author    = {Kayvan Memarian and Victor B. F. Gomes and Brooks Davis and Stephen Kell and Alexander Richardson and Robert N. M. Watson and Peter Sewell},
+  title     = {Exploring {C} Semantics and Pointer Provenance},
+  journal   = {Proceedings of the ACM on Programming Languages},
+  volume    = {3},
+  number    = {POPL},
+  pages     = {67:1--67:32},
+  year      = {2019},
+  doi       = {10.1145/3290380},
+  url       = {https://doi.org/10.1145/3290380}
+}
+
+@techreport{ts6010,
+  author      = {{ISO/IEC JTC 1/SC 22}},
+  title       = {{ISO/IEC TS 6010}:2025 Programming Languages --- {C} --- A Provenance-Aware Memory Object Model for {C}},
+  institution = {International Organization for Standardization},
+  type        = {Technical Specification},
+  year        = {2025},
+  url         = {https://www.iso.org/standard/81899.html}
+}
+
+@misc{wg14n3226,
+  author       = {{ISO/IEC JTC 1/SC 22/WG 14}},
+  title        = {Draft Technical Specification {ISO/IEC TS 6010}: A Provenance-Aware Memory Object Model for {C}},
+  howpublished = {WG14 document N3226, working draft},
+  year         = {2024},
+  month        = mar,
+  url          = {https://www.open-std.org/JTC1/SC22/wg14/www/docs/n3226.pdf}
+}
+
+% ---------------------------------------------------------------- Safe subsets
+
+@inproceedings{elliott2018secdev,
+  author    = {Archibald Samuel Elliott and Andrew Ruef and Michael Hicks and David Tarditi},
+  title     = {Checked {C}: Making {C} Safe by Extension},
+  booktitle = {2018 IEEE Cybersecurity Development (SecDev)},
+  pages     = {53--60},
+  publisher = {IEEE},
+  year      = {2018},
+  doi       = {10.1109/SecDev.2018.00015},
+  url       = {https://doi.org/10.1109/SecDev.2018.00015}
+}
+
+@misc{clang-boundssafety,
+  author       = {{LLVM Project}},
+  title        = {{-fbounds-safety}: Enforcing Bounds Safety for {C}},
+  howpublished = {Clang documentation},
+  year         = {2026},
+  note         = {Accessed 21 December 2026},
+  url          = {https://clang.llvm.org/docs/BoundsSafety/BoundsSafety.html}
+}
+
+@misc{gcc-countedby,
+  author       = {{Free Software Foundation}},
+  title        = {Common Attributes: \texttt{counted\_by}},
+  howpublished = {Using the GNU Compiler Collection (GCC), online manual},
+  year         = {2026},
+  note         = {Accessed 21 December 2026},
+  url          = {https://gcc.gnu.org/onlinedocs/gcc/Common-Attributes.html}
+}
+
+@manual{misra2025,
+  author       = {{MISRA Consortium}},
+  title        = {{MISRA C:2025} Guidelines for the Use of the {C} Language in Critical Systems},
+  organization = {The MISRA Consortium Limited},
+  year         = {2025},
+  month        = mar,
+  url          = {https://misra.org.uk/product/misra-c2025/}
+}
+
+% ---------------------------------------------------------------- AI agents and verified software
+
+@article{paraskevopoulou2026icfp,
+  author    = {Zoe Paraskevopoulou},
+  title     = {Machine-Generated, Machine-Checked Proofs for a Verified Compiler (Experience Report)},
+  journal   = {Proceedings of the ACM on Programming Languages},
+  volume    = {10},
+  number    = {ICFP},
+  pages     = {807--826},
+  year      = {2026},
+  doi       = {10.1145/3828700},
+  url       = {https://doi.org/10.1145/3828700},
+  note      = {arXiv:2602.20082}
+}
+
+@misc{ye2026vero,
+  author        = {Zhe Ye and Hantao Lou and Yuechun Sun and Peiyang Song and Zhengxu Yan and Timothe Kasriel and Qingyang Zhang and Kaiyu Yang and Soonho Kong and Jingxuan He and Dawn Song},
+  title         = {Vero: Can {AI} Agents Build Formally Verified Software Repositories?},
+  year          = {2026},
+  eprint        = {2608.13522},
+  archivePrefix = {arXiv},
+  doi           = {10.48550/arXiv.2608.13522},
+  url           = {https://arxiv.org/abs/2608.13522}
+}
+
+@misc{zhang2026vharness,
+  author        = {Hengbin Zhang and Dong Du and Erhu Feng and Ming Fu and Yubin Xia and Haibo Chen},
+  title         = {{vHarness}: Formally Verifying {AI} Agent Harnesses via a Microkernel Architecture},
+  year          = {2026},
+  eprint        = {2612.20556},
+  archivePrefix = {arXiv},
+  doi           = {10.48550/arXiv.2612.20556},
+  url           = {https://arxiv.org/abs/2612.20556}
+}
+
+@inproceedings{aggarwal2025alphaverus,
+  author    = {Pranjal Aggarwal and Bryan Parno and Sean Welleck},
+  title     = {{AlphaVerus}: Bootstrapping Formally Verified Code Generation through Self-Improving Translation and Treefinement},
+  booktitle = {Proceedings of the 42nd International Conference on Machine Learning (ICML)},
+  series    = {Proceedings of Machine Learning Research},
+  volume    = {267},
+  pages     = {587--615},
+  year      = {2025},
+  url       = {https://proceedings.mlr.press/v267/aggarwal25a.html},
+  note      = {arXiv:2412.06176}
+}
+
+@misc{ho2026aeneas,
+  author        = {Son Ho and C{\'e}dric Fournet and Jonathan Protzenko and Michael Naehrig and Joshua Clune and Patrick Longa and Guillaume Boisseau and Fernando Leal S{\'a}nchez and Aymeric Fromherz and Antoine Delignat-Lavaud},
+  title         = {Scaling Verification of Cryptographic Software with {Aeneas}, {Rust}, and {Lean}},
+  year          = {2026},
+  eprint        = {2609.15648},
+  archivePrefix = {arXiv},
+  doi           = {10.48550/arXiv.2609.15648},
+  url           = {https://arxiv.org/abs/2609.15648}
+}
+
+@misc{kaashoek2026machcsl,
+  author        = {M. Frans Kaashoek and Nickolai Zeldovich},
+  title         = {Extending Concurrent Separation Logic to the Hardware Level to Verify the xv6 {OS} Kernel on {RISC-V} with {AI} Agents},
+  year          = {2026},
+  eprint        = {2609.04043},
+  archivePrefix = {arXiv},
+  doi           = {10.48550/arXiv.2609.04043},
+  url           = {https://arxiv.org/abs/2609.04043},
+  note          = {Version 4, 16 December 2026}
+}
+
+@techreport{witzig2026dertos,
+  author      = {Dennis Witzig},
+  title       = {{DeRTOS}: A Verified {Rust} Kernel for Industrial Sensors, from Proofs to a Real Chip},
+  institution = {Self-published},
+  type        = {Technical report},
+  year        = {2026},
+  month       = dec,
+  day         = {15},
+  url         = {https://github.com/dwzg/dertos},
+  note        = {\url{https://github.com/dwzg/dertos/blob/main/publication/dertos.pdf}}
+}
+
+% ---------------------------------------------------------------- Lean and Sail
+
+@inproceedings{demoura2021lean4,
+  author    = {Leonardo de Moura and Sebastian Ullrich},
+  title     = {The {Lean 4} Theorem Prover and Programming Language},
+  booktitle = {Automated Deduction -- CADE 28},
+  series    = {Lecture Notes in Computer Science},
+  volume    = {12699},
+  pages     = {625--635},
+  publisher = {Springer},
+  year      = {2021},
+  doi       = {10.1007/978-3-030-79876-5_37},
+  url       = {https://doi.org/10.1007/978-3-030-79876-5_37}
+}
+
+@article{armstrong2019popl,
+  author    = {Alasdair Armstrong and Thomas Bauereiss and Brian Campbell and Alastair Reid and Kathryn E. Gray and Robert M. Norton and Prashanth Mundkur and Mark Wassell and Jon French and Christopher Pulte and Shaked Flur and Ian Stark and Neel Krishnaswami and Peter Sewell},
+  title     = {{ISA} Semantics for {ARMv8-A}, {RISC-V}, and {CHERI-MIPS}},
+  journal   = {Proceedings of the ACM on Programming Languages},
+  volume    = {3},
+  number    = {POPL},
+  pages     = {71:1--71:31},
+  year      = {2019},
+  doi       = {10.1145/3290384},
+  url       = {https://doi.org/10.1145/3290384}
+}
+
+@misc{sail-riscv,
+  key          = {Sail RISC-V},
+  title        = {{sail-riscv}: A Formal Specification of the {RISC-V} Architecture, Written in {Sail}},
+  howpublished = {\url{https://github.com/riscv/sail-riscv}},
+  year         = {2026},
+  note         = {BSD-2-Clause; commit pinned in safecc's \texttt{bridge/sail.env}}
+}

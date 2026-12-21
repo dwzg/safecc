@@ -1,2 +1,215 @@
 % SPDX-License-Identifier: CC-BY-4.0
-\section{trust}\label{sec:trust}
+\section{What the theorem rests on, and what checks the checks}
+\label{sec:trust}
+
+A proof checked by Lean shows that the statement follows from the
+definitions. It does not show that the statement says what we claim, that
+the definitions mean what the standard means, or that the binary a user
+runs is the function the theorem is about. This section lists what is
+trusted, what is only tested, and the checks we built to catch the
+agent's mistakes in the statements themselves.
+
+\subsection{The trusted base}
+
+\Cref{tab:tcb} lists what is trusted and not proved. It extends the table
+of the safety manual (\lean{docs/safety-manual/README.md}, section 3)
+with the rows the back-end audit found missing: the front end, and the
+machine model where the Sail bridge does not reach.
+
+\begin{table}[t]
+\small
+\begin{tabularx}{\textwidth}{@{}p{0.27\textwidth}X@{}}
+\toprule
+Component & Why it is trusted, and what mitigates it\\
+\midrule
+Lean's kernel and the axioms \lean{propext}, \lean{Classical.choice},
+\lean{Quot.sound} & Check every proof. The statement lock records the
+  axioms of each locked theorem, and the trust linter bans
+  \lean{sorry}, \lean{axiom} and the other escapes. Proofs could be
+  rechecked by an independent checker; we have not done so.\\
+Lean's code generator, runtime, and the C compiler and linker shipped
+with Lean & Turn the proved Lean function \lean{compile} into the
+  \lean{safecc} executable. Unverified.\\
+The driver \lean{Main.lean} & Reads files and writes the executable.
+  Kept thin; unverified.\\
+The surface semantics & It \emph{is} the specification of C source.
+  Checked against the standard by the clause citations and the audits
+  only. Shares the memory model, layout and integer arithmetic with the
+  core, so an error there is invisible to the theorems
+  (\cref{sec:looser}).\\
+The front end outside the fragment & The preprocessor, the elaborator on
+  programs outside the fragment, \lean{Ast.splitUnit} for declarations
+  with several declarators, and on RV32 the lowering of 64-bit integers
+  (\lean{Front.Wide}). Differential tests only.\\
+\lean{safecc.Rv} on RV32 and in Linux user mode & Tied to the Sail
+  model only for RV64 on bare metal in machine mode
+  (\lean{SailBridge.compiled_elf_exit}). Elsewhere it is our model,
+  checked by QEMU runs.\\
+The Sail RISC-V model & The reference for the bridge. Assumed to match
+  the hardware.\\
+The loader and the \lean{exit} system call & Assumed of the environment:
+  the segments are where the file says, and \lean{ecall} with 93 in
+  \lean{a7} ends the process with status \lean{a0}. A Linux parent sees
+  only the low 8 bits of the status.\\
+The review tools: the trust linter, the statement lock, the mutation
+script & Meta code, unverified. Each has planted faults that it must
+  catch.\\
+\bottomrule
+\end{tabularx}
+\caption{The trusted base.}
+\label{tab:tcb}
+\end{table}
+
+\subsection{What is tested rather than proved}
+
+\begin{itemize}
+\item \emph{Differential tests at run time}
+  (\lean{scripts/difftest-run.sh}). The \testsRun{} programs of
+  \lean{tests/Run} and the \testsLink{} of \lean{tests/Link} go through
+  the whole compiler from source. The interpreter, gcc, clang, and the
+  executables under QEMU's user-mode emulation must agree, on RV64 and
+  RV32. Programs with undefined behaviour must be reported by the
+  interpreter and by gcc's sanitizers; constraint violations must be
+  rejected by safecc, gcc and clang. The passes are also run, one by
+  one, against the interpreter.
+\item \emph{Differential tests of layout} (\lean{scripts/difftest-static.sh}):
+  sizes, alignments and offsets against clang for both targets.
+\item \emph{Bare-metal runs}: the programs of \lean{tests/Device} write
+  to the UART of QEMU's \lean{virt} machine, on RV64 and RV32, through an
+  untrusted shim that is no part of the theorems.
+\item \emph{Unit tests}: \guardsTests{} \texttt{\#guard} checks and the
+  kernel-checked runs in \lean{safecc_tests} (\klinesTests{} lines).
+\end{itemize}
+All of these run in \lean{scripts/ci.sh}, the gate that the project's
+rules require before every push, and in CI on every push.
+
+\subsection{Checks of the checks}
+
+Each check below targets a way in which an agent can make the evidence
+look stronger than it is. Each check has itself been tested by planting
+a fault that it must catch.
+
+\paragraph{The trust linter.} \lean{lake lint} rejects, in the verified
+library, \lean{sorry}, \lean{native_decide}, \lean{partial},
+\lean{unsafe}, \lean{opaque}, \lean{axiom}, \lean{@[extern]} and
+\lean{@[implemented_by]}, and any declaration that depends on an axiom
+other than Lean's three. \lean{scripts/check-lint-fixtures.sh} runs it
+on a file of \lintFaults{} deliberately bad declarations and requires
+every one to be reported, and no good one.
+
+\paragraph{The statement lock.}\label{sec:lock} A proof cannot be
+weakened without Lean noticing, but a statement can. In this project,
+sub-agents changed hypotheses of intermediate theorems as the fragment
+grew (for example, \lean{PSane} gained a field, and \lean{elabUnit_run}
+gained a hypothesis on \lean{.scratch}), and the change was noticed only
+in the agent's own report (\cref{sec:built}). The lock
+(\lean{Lint/Statements.lean}, 2b49b37) records, for each of
+\lockedAll{} declarations, the statement printed in full, a SHA-256
+digest of the statement printed with every implicit argument, and the
+axioms it depends on; for the \lockedDefs{} definitions that give the
+statements their meaning (\lean{lunit}, \lean{LProg.RunsFrom},
+\lean{InitMem}, \lean{cLTS}, \lean{Rv.eflts} and others), also the body.
+The \lockedThms{} theorems include every headline theorem of this paper.
+CI fails when one changes, until the lock is rewritten in the same
+commit, where the diff shows the change to a reviewer. Since it was
+added, the lock has been rewritten \lockChanges{} times, each with the
+reason in the commit message. \lean{scripts/check-statements-fixtures.sh}
+plants \lockFaults{} faults in a lock (a changed statement, a changed
+axiom set, a changed body, a dropped entry, a missing theorem) and
+requires each to be reported.
+
+The lock makes changes visible. It does not judge them: a statement that
+was vacuous when it was locked stays vacuous. That is what the audits are
+for.
+
+\paragraph{Mutants of the elaborator.} Are the theorems strong enough to
+notice a wrong elaborator? \lean{scripts/check-mutants.sh} plants one
+bug at a time in a copy of the elaborator and requires the front-end
+proofs to fail to build. On commit \texttt{\mutantsCommit}
+(\mutantsDate), \mutantsCaught{} of \mutantsAll{} mutants were caught:
+integer subtraction with its operands swapped, the integer conversion on
+assignment dropped, a structure member placed one byte late, a bit-field
+store one bit short, and \lean{&&} and \lean{||} swapped.
+\mutantsSurvived{} survived: floating subtraction with its operands
+swapped. It survives because floating types are outside the fragment, so
+no theorem speaks of floating arithmetic. The mutant stays in the script
+so that the gap stays visible. The check is not part of CI, because each
+mutant rebuilds the proofs of the front end; it is run before
+publication. \todo{Rerun \lean{scripts/check-mutants.sh} on the commit
+this paper describes, and update \lean{paper/data/mutants.tsv}.}
+
+\paragraph{Audits of the statements.}\label{sec:audits} Nothing above
+checks that a statement says what it is meant to say. For that, fresh
+instances of the same agent read each headline theorem, and the
+definitions it rests on, against the clauses of the standard they cite
+(\lean{docs/audits/}). An auditor was given the repository and the
+questions, but not the coordinator's view of the work, and could not
+change the repository. This makes an audit a second reading, not an
+independent review. The coordinator checked each finding against the
+code before acting on it. \audits{} audits were done, one of the front
+end and one of the back end and the safe profile. Their findings are
+used throughout this paper: the differences between the surface
+semantics and the standard (\cref{sec:looser}), the trusted base
+(\cref{tab:tcb}), and the limits of the safe profile (\cref{sec:safe}).
+The most serious finding follows.
+
+\subsection{The vacuous theorem}\label{sec:vacuity}
+
+The front end's main theorem, \lean{elabUnit_runStatic}, had this
+conclusion, for a unit with objects \lean{os} at addresses \lean{ptrs}:
+\begin{Verbatim}[fontsize=\small]
+∃ m0, ZeroObjs dm os ptrs m0 ∧
+  ∀ v m', P.RunsFrom dm ptrs m0 v m' → (the core program returns v)
+\end{Verbatim}
+It was meant to say: there is a start memory, with each object zeroed,
+from which every returning run of the source is a run of the core
+program. But \lean{ZeroObjs} constrains only the objects' allocations,
+and the existential lets the prover choose \lean{m0}. Choose one whose
+counter of frames in use is already past the room: then the first call,
+of \lean{main}, fails, \lean{RunsFrom} is false for every \lean{v}, and
+the implication holds trivially. The statement then says no more than
+``a memory with the objects zeroed exists''.
+
+The theorem had been in this form, and reported as the main result, for
+days. Lean accepted it, the lock recorded it, the linter passed it, and
+the agent that proved it and the agent that coordinated never noticed.
+The front-end audit found it, and proved it in Lean: its file
+\lean{docs/audits/2026-12-21-vacuous.lean.txt} derives the conclusion
+with \lean{False} in place of the core result, for every unit whose
+objects have no initializer.
+
+The fix (904e806) defines the memory a program starts with from the
+source and the platform (\lean{InitMem}, \cref{sec:start}) and quantifies
+over it universally:
+\begin{Verbatim}[fontsize=\small]
+(∃ m0, InitMem dm xlen pf objs fns m0) ∧
+∀ m0, InitMem dm xlen pf objs fns m0 →
+  ZeroObjs dm objs ptrs m0 ∧
+  ∀ v m', P.RunsFrom dm ptrs m0 v m' → (the core program returns v)
+\end{Verbatim}
+Since \lean{InitMem} has exactly one solution, \lean{m0} can no longer
+be chosen. The auditor's proof no longer type-checks against the new
+statement, and witnesses in \lean{safecc_tests/Witness.lean} derive core
+results from the theorem for concrete programs, so the hypothesis
+\lean{RunsFrom} is satisfiable. The lock was rewritten in that commit,
+with the reason in its message.
+
+Three lessons. First, a statement of the form
+``$\exists x,\ \ldots \wedge \forall y,\ A(x, y) \to B(y)$'' deserves
+suspicion whenever $A$ can be made false by the choice of $x$. Second, a
+theorem is not evidence until it has a witness: an instance on a concrete
+program in which every hypothesis is discharged. The end-to-end theorem
+now has one (\cref{sec:headline}). Third, the checks that are cheap to
+automate (the linter, the lock, the mutants) did not catch this; only a
+reading of the statement against its intent did.
+
+\subsection{Missing checks}
+
+\begin{itemize}
+\item No person outside the project has read the statements or the
+  proofs.
+\item The audits are by the same agent, with a fresh context.
+\item The proofs have not been rechecked by an independent checker.
+\item The mutants cover the elaborator only; there are none for the back
+  end or the semantics.
+\end{itemize}

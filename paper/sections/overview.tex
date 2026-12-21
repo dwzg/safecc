@@ -1,2 +1,190 @@
 % SPDX-License-Identifier: CC-BY-4.0
 \section{Overview by example}\label{sec:overview}
+
+\Cref{fig:example} is a small program inside the proved fragment. It has
+a structure with two bit-fields, defined at file scope, an object of
+static storage duration of that type, a store to a bit-field through
+\lean{->}, a compound assignment to a member, and a \lean{switch}. We
+follow it from the source text to the exit status of the process.
+\lean{scripts/paper-numbers.sh} checks every claim about it in this
+section that is not a theorem: that it meets every computable hypothesis
+of the end-to-end theorem, what the interpreter returns, and the sizes of
+its executables.
+
+\begin{figure}[t]
+\VerbatimInput[frame=single,numbers=left,numbersep=4pt]{examples/overview.c}
+\caption{The program of the overview (\lean{paper/examples/overview.c}).
+The interpreter of the core semantics returns \exStatus.}
+\label{fig:example}
+\end{figure}
+
+\paragraph{Phases 1 to 7.} The front end reads the file through the
+translation phases of §5.1.1.2: trigraphs and line splices, preprocessing
+tokens, the preprocessor, and tokens with the values and types of their
+constants. The lexer is proved to produce the longest tokens of the
+grammar of §6.4, and the parser is proved sound against a table of the
+grammar of Annex A.2 (\lean{parse_sound}). The preprocessor is tested
+against clang and not proved.
+
+\paragraph{One declarator per declaration.} \lean{Ast.splitUnit}
+rewrites each declaration with several declarators, such as
+\lean{int a, *b;}, into declarations of one declarator each, repeating
+the specifiers (§6.7.6p3). This program has none, so the rewrite leaves
+it as it is. \Cref{sec:elaborator} explains why the rewrite needs no
+proof of its own.
+
+\paragraph{The surface semantics.} \lean{lunit} reads the unit as a list
+of functions, \lean{step} and \lean{main}, and a list of objects of
+static storage duration: \lean{d0}, and the elaborator's own object
+\lean{.scratch}, which every unit has (\cref{sec:semantics}). The
+structure is laid out as the RISC-V psABI says: \lean{mode} and
+\lean{ready} share the first byte, and \lean{count} follows them, aligned as an \lean{int}.
+In the semantics, the call \lean{step(&d0, 0)} evaluates its arguments,
+converts them to the parameter types (§6.5.2.2p7) and runs the body with
+the parameters as objects of their own (§6.9.1p9). The store
+\lean{p->ready = 1} converts \lean{1} to the bit-field's type and writes
+the bits of \lean{ready} only (§6.7.2.1p10). The operands of
+\lean{p->mode + p->ready} are promoted to \lean{int} (§6.3.1.1p2).
+\lean{main} returns the value the sum gives.
+
+\paragraph{The elaborator.} \lean{Elab.elabUnit} gives a program of the
+core language, in which every implicit conversion is written out, every
+object has a unique name, and each bit-field access is lowered to loads
+and stores of the bytes that hold it. The theorem of the front end
+(\cref{sec:elaborator}) says that what \lean{main} returns in the surface
+semantics, the core program returns too.
+
+\paragraph{The back end.} \lean{compile} runs ten passes
+(\cref{sec:backend}): from the core language to three-address code,
+control-flow graphs, temporaries in registers, RISC-V operations,
+locations, the calling convention, raw memory, a stack of objects, frames,
+and linked RISC-V code. It encodes the instructions and writes an ELF
+file: \exElfSize{} bytes on RV64 and \exElfSizeThirtyTwo{} on RV32 for
+this program. The theorem of the back end (\lean{compile_correct}) holds
+for a core program that does not fail on the abstract machine.
+
+\paragraph{The executable.} A loader puts the segments of the file in
+memory and starts the machine at the entry point. The machine model
+\lean{safecc.Rv} fetches and decodes each instruction from memory. The
+program ends with an environment call that asks for \lean{exit}, with the
+status in register \lean{a0}.
+
+\paragraph{The theorem.} For this program, the end-to-end theorem says:
+if \lean{main} returns $v$ in the surface semantics, then the process
+exits with status $v$, never fails, and does not run forever. That
+\lean{main} returns \exStatus{} here is shown by the interpreter of the
+core semantics, not by a proof. For a smaller program,
+\lean{int main(void) { return 3; }}, the test
+\lean{safecc_tests/EndToEnd.lean} discharges every hypothesis of the
+theorem in Lean, including the surface run, and obtains in the kernel
+that the process exits with status 3 and does nothing else
+(\cref{sec:headline}).
+\todo{Instantiate the theorem for the program of
+\cref{fig:example} as well, as a kernel-checked witness.}
+
+\subsection{The end-to-end theorem}\label{sec:headline}
+
+\Cref{fig:headline} shows the statement of \lean{elabUnit_compile_exit}
+(\lean{safecc/EndToEnd.lean}), with the implicit arguments left out and
+the hypotheses named as in the source. We abbreviate
+\lean{(fun x => (ctx.globals.lookup x).getD default)}, the address the
+core start-up gave each object, as \lean{ptrs}; the address of the
+object for \lean{main}'s arguments, \lean{ptrs ".argv"}, as \lean{argv};
+and the surface program
+\begin{Verbatim}
+{ funs := fun g => fs.lookup g, room := o.pf.frameRoom, objs := os,
+  startFrame := o.pf.frame ".start" }
+\end{Verbatim}
+as \lean{P}. Otherwise the text is that of the source, with comments added.
+
+\begin{figure}[t]
+\begin{Verbatim}[frame=single,fontsize=\footnotesize]
+theorem elabUnit_compile_exit
+  (ht   : t ∈ Target.all)                                    -- RV64 or RV32
+  (hu   : lunit t.dataModel o.pf.frame ptrs {ids := fun _ => none}
+            (Ast.splitUnit tu) = some (fs, os))              -- in the fragment
+  (hmain : ∀ f, fs.lookup "main" = some f →
+            f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
+  (he   : Elab.elabUnit t.dataModel tu = .ok (prog, used))   -- front end
+  (hc   : compile t prog ly = .ok o)                         -- back end
+  (hst  : startProgram t prog (Stk.stackPlatform o.pf o.top)
+            = .ok (ctx, m, p))                               -- core start-up
+  (hp   : Rv.Elf.parse o.file = some img)                    -- the ELF file
+  (hs   : EmitProof.Loads img s)                             -- a loaded state
+  (hr   : P.Returns t.dataModel argv m v m') :               -- main returns v
+  (∃ m0, ZeroObjs t.dataModel (os ++ argvObjs (fs.lookup "main")) ptrs m0 ∧
+     ∀ m1, linitObjs t.dataModel ptrs os m0 = .ok m1 →
+       m = lprotect ptrs os m1) ∧
+  let L := Rv.eflts (o.cfg t)
+  t.dataModel.inRange .int v.toInt ∧
+  L.Safe s ∧
+  (∀ x tr, L.Terminates s x tr ↔
+     x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
+  ¬ L.Diverges s
+\end{Verbatim}
+\caption{The end-to-end theorem, abbreviated as described in the text.
+Its statement is locked (\cref{sec:lock}).}
+\label{fig:headline}
+\end{figure}
+
+\paragraph{In words.} Let \lean{tu} be a translation unit, on RV64 or
+RV32. Suppose:
+\begin{enumerate}
+\item the surface semantics reads it, once split, as the functions
+  \lean{fs} and the objects \lean{os} (\lean{hu}), with the frame sizes
+  the compiler chose and the addresses the core start-up chose;
+\item \lean{main} is \lean{int main(void)} or
+  \lean{int main(int argc, char **argv)} (§5.1.2.2.1p1);
+\item the elaborator gives the core program \lean{prog}, and
+  \lean{compile} gives the executable \lean{o.file} for it;
+\item the core program's start-up succeeds, giving the memory \lean{m}
+  (it may fail only for lack of memory, §5.2.4.1);
+\item the file reads as an ELF image, and \lean{s} is any state a
+  loader makes from it: at the entry point, without events, with the
+  image's bytes in memory, and any registers and other memory;
+\item in the surface semantics, \lean{main}, started from \lean{m},
+  returns $v$ with final memory \lean{m'} (with parameters, it is called
+  with \lean{argc} 0 and \lean{argv} pointing to a null pointer).
+\end{enumerate}
+Then $v$ is a value of \lean{int}, and the machine started in \lean{s}
+never fails, terminates with exit status $v$ and with the program's
+accesses to devices as its trace, terminates with no other status or
+trace, and does not run forever. Moreover \lean{m} is what the surface
+semantics makes from a memory in which every object is zero, by running
+the initializers and protecting the \lean{const} objects, whenever the
+initializers succeed.
+
+\paragraph{What it does not say.} The hypothesis \lean{hr} is about
+executions in which \lean{main} returns. A program that diverges or has
+undefined behaviour in the surface semantics has no such execution, and
+the theorem then says nothing about the executable. The surface run
+starts from \lean{m}, which the core start-up computes; the first
+conjunct of the conclusion ties \lean{m} back to the source only when the
+surface initializers succeed on the zeroed memory, which is not proved in
+general (\cref{sec:limitations}). The front-end theorem
+\lean{elabUnit_runStatic}, on which the composition rests, quantifies
+instead over the memory \lean{InitMem} that the source defines
+(\cref{sec:vacuity}). \todo{Decide whether to restate
+\lean{elabUnit_compile_exit} over \lean{InitMem}, as
+\lean{elabUnit_runStatic} is, so that the headline does not start the
+surface run from a memory the core start-up computes.}
+
+\paragraph{How it is proved.} The front-end theorem gives: the core
+program's \lean{main} returns $v$ under the interpreter, with enough
+fuel. The interpreter and the abstract machine of the core language are
+proved equivalent (\lean{Machine.runMain_iff}), and the machine is
+deterministic, so one run of it that reaches the end of \lean{main} is
+its only behaviour, and it does not fail (\lean{cLTS_safe_of_runMain}).
+That discharges the hypothesis \lean{hsafe} of the back-end theorem
+\lean{compile_correct}, and the two compose
+(\lean{compile_exit_of_runMain}).
+
+\paragraph{It is not vacuous.} \lean{safecc_tests/EndToEnd.lean}
+instantiates the theorem for \lean{int main(void) { return 3; }} on
+RV64. The kernel runs the elaborator, the compiler, the start-up and the
+ELF reader (\lean{decide +kernel}); the surface run is built by hand; and
+the conclusion is that the process exits with status 3, with an empty
+trace, and does nothing else (\lean{exits_3}).
+\lean{safecc_tests/Witness.lean} does the same for the front-end theorems
+on further programs, among them one with a \lean{const} object of
+static storage duration and one with \lean{main(int argc, char **argv)}.
