@@ -1,0 +1,6 @@
+# Self-test of the statement lock (scripts/check-statements-fixtures.sh).
+# The script plants faults in a lock generated from this list.
+theorem safecc.Front.parse_sound
+theorem safecc.C.Machine.runMain_iff
+def safecc.Compiler.cLTS
+type safecc.Rv.eflts

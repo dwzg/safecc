@@ -17,6 +17,12 @@ lake lint
 echo "== trust lint self-test (fixtures)"
 scripts/check-lint-fixtures.sh
 
+echo "== statement lock (headline theorems, their axioms and meaning)"
+scripts/check-statements.sh
+
+echo "== statement lock self-test (planted faults)"
+scripts/check-statements-fixtures.sh
+
 echo "== compile-time differential test against clang (RISC-V)"
 scripts/difftest-static.sh
 

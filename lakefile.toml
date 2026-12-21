@@ -33,6 +33,11 @@ root = "Main"
 name = "trustlint"
 root = "Lint.Trust"
 
+# Statement lock (`scripts/check-statements.sh`).
+[[lean_exe]]
+name = "stmtlock"
+root = "Lint.Statements"
+
 # Differential test corpus and generators (not part of the verified library).
 [[lean_lib]]
 name = "Difftest"
