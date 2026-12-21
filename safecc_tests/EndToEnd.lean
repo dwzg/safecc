@@ -4,14 +4,16 @@ import safecc.EndToEnd
 /-!
 # The end-to-end theorem says something
 
-`elabUnit_compile_exit_funs` and `elabUnit_compile_exit` instantiated for
+`elabUnit_compile_exit` and `elabUnit_compile_exit_src` instantiated for
 one concrete program, `int main(void) { return 3; }`, with every
 hypothesis discharged: the fragment reads it, the elaborator and the
 compiler succeed, the core start-up succeeds, the executable reads as an
 ELF image, a state loaded from it exists, and `main` returns 3 in the
-surface semantics. The kernel runs the elaborator, the compiler, the
-start-up and the ELF reader (`decide +kernel`). The conclusion: the
-process exits with status 3 and does nothing else.
+surface semantics, from the memory the core start-up gives and from the
+memory the source defines (`InitMem`). The kernel runs the elaborator,
+the compiler, the start-up and the ELF reader (`decide +kernel`). The
+conclusion: the process exits with status 3 and does nothing else,
+whatever the devices answer.
 -/
 
 namespace EndToEndTests
@@ -129,22 +131,86 @@ theorem returnsH : progL.Returns Target.rv64.dataModel
     (eq_getOk _ ret_ok)) (.pass fun _ _ h => nomatch h)) fun _ h => nomatch h)
     (.pass fun _ _ h => nomatch h))
 
+theorem hmainH : ∀ f, luH.1.lookup "main" = some f →
+    f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy] := fun f hf => by
+  have e : fH = f := Option.some.inj ((Option.eq_some_of_isSome main_ok).symm.trans hf)
+  subst e
+  exact .inl fH_params
+
 /-- **The end-to-end theorem, instantiated.** For `int main(void) {
 return 3; }` on RV64, the process that the compiled executable makes, loaded as
 `sH`, never fails, exits with status 3 and an empty trace, exits with no
-other status or trace, and does not run forever. -/
-theorem exits_3 :
+other status or trace, and does not run forever, whatever the devices
+answer. -/
+theorem exits_3 : ∀ I : Rv.Input,
+    let L := Rv.eflts ((oH.cfg Target.rv64).withInput I)
+    L.Safe sH ∧ (∀ x tr, L.Terminates sH x tr ↔
+      x = 3 ∧ tr = deviceEvents oH.pf mEndH.events.reverse) ∧ ¬ L.Diverges sH := by
+  intro I
+  obtain ⟨-, -, h⟩ := elabUnit_compile_exit (t := Target.rv64) (by simp [Target.all])
+    (Option.eq_some_of_isSome lunit_ok) hmainH
+    (eq_getOk _ elab_ok) (eq_getOk _ comp_ok) (eq_getOk _ start_ok)
+    (Option.eq_some_of_isSome parse_ok) loads returnsH
+  obtain ⟨hS, hT, hD⟩ := h I
+  rw [vH_eq] at hT
+  exact ⟨hS, hT, hD⟩
+
+/-- The same for the machine of the executable as `compile` gives it,
+with the devices of the layout (`Rv.Config.withInput_self`). -/
+theorem exits_3_own :
     let L := Rv.eflts (oH.cfg Target.rv64)
     L.Safe sH ∧ (∀ x tr, L.Terminates sH x tr ↔
       x = 3 ∧ tr = deviceEvents oH.pf mEndH.events.reverse) ∧ ¬ L.Diverges sH := by
-  obtain ⟨-, -, hS, hT, hD⟩ := elabUnit_compile_exit (t := Target.rv64) (by simp [Target.all])
-    (Option.eq_some_of_isSome lunit_ok)
-    (fun f hf => by
-      have e : fH = f := Option.some.inj ((Option.eq_some_of_isSome main_ok).symm.trans hf)
-      subst e
-      exact .inl fH_params)
+  have h := exits_3 (oH.cfg Target.rv64).platform.input
+  rw [Rv.Config.withInput_self] at h
+  exact h
+
+/-! ## From the memory the source defines (`elabUnit_compile_exit_src`) -/
+
+/-- The objects of the unit (the implementation's own only): without an
+initializer, and not `const`. -/
+theorem objsH : luH.2.all (fun o => o.init.isNone && !o.const) = true := by decide +kernel
+
+theorem lprotect_nc (ptrs : String → Pointer) :
+    ∀ (os : List LObj) (m : Mem), (∀ o ∈ os, o.const = false) → lprotect ptrs os m = m
+  | [], _, _ => rfl
+  | o :: os, m, h => by
+    simp only [lprotect, List.foldl_cons, h o List.mem_cons_self, Bool.false_eq_true, ite_false]
+    exact lprotect_nc ptrs os m fun o' h' => h o' (List.mem_cons_of_mem _ h')
+
+/-- **The end-to-end theorem from the memory the source defines,
+instantiated.** The memory the program starts with (`InitMem`), from
+which `main` runs (`RunsFrom`): the hypotheses of
+`elabUnit_compile_exit_src` are met, and the process exits with 3. -/
+theorem exits_3_src : ∀ I : Rv.Input,
+    let L := Rv.eflts ((oH.cfg Target.rv64).withInput I)
+    L.Safe sH ∧ (∀ x tr, L.Terminates sH x tr ↔
+      x = 3 ∧ tr = deviceEvents oH.pf mEndH.events.reverse) ∧ ¬ L.Diverges sH := by
+  intro I
+  obtain ⟨⟨m0, hi, -, hm⟩, -⟩ := elabUnit_compile_exit (t := Target.rv64) (by simp [Target.all])
+    (Option.eq_some_of_isSome lunit_ok) hmainH
     (eq_getOk _ elab_ok) (eq_getOk _ comp_ok) (eq_getOk _ start_ok)
     (Option.eq_some_of_isSome parse_ok) loads returnsH
+  have hl : linitObjs Target.rv64.dataModel ptrsH luH.2 m0 = .ok m0 :=
+    linitObjs_none _ _ _ fun o ho => by
+      have := List.all_eq_true.1 objsH o ho
+      simp only [Bool.and_eq_true, Option.isNone_iff_eq_none, Bool.not_eq_true'] at this
+      exact this.1
+  have hp : lprotect ptrsH luH.2 m0 = m0 :=
+    lprotect_nc _ _ _ fun o ho => by
+      have := List.all_eq_true.1 objsH o ho
+      simp only [Bool.and_eq_true, Option.isNone_iff_eq_none, Bool.not_eq_true'] at this
+      exact this.2
+  have hm0 : stH.2.1 = m0 := (hm m0 hl).trans hp
+  have hr : progL.RunsFrom Target.rv64.dataModel ptrsH m0 vH mEndH :=
+    ⟨m0, hl, by
+      show progL.Returns _ _ (lprotect ptrsH luH.2 m0) _ _
+      rw [hp, ← hm0]; exact returnsH⟩
+  obtain ⟨-, h⟩ := elabUnit_compile_exit_src (t := Target.rv64) (by simp [Target.all])
+    (Option.eq_some_of_isSome lunit_ok) hmainH
+    (eq_getOk _ elab_ok) (eq_getOk _ comp_ok) (eq_getOk _ start_ok)
+    (Option.eq_some_of_isSome parse_ok) loads hi hr
+  obtain ⟨hS, hT, hD⟩ := h I
   rw [vH_eq] at hT
   exact ⟨hS, hT, hD⟩
 

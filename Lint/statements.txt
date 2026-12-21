@@ -37,6 +37,7 @@ theorem safecc.Compiler.Pipeline.toRv_elf_exit_timed
 
 ## Source to executable
 theorem safecc.Front.Sem.elabUnit_compile_exit
+theorem safecc.Front.Sem.elabUnit_compile_exit_src
 theorem safecc.Front.Sem.elabUnit_compile_exit_funs
 theorem safecc.Front.Sem.elabUnit_runStart
 
