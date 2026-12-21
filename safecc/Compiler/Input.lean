@@ -22,7 +22,10 @@ for every input, then the machine with a device that changes with time
 runs as the machine of some platform input does, and for that input the
 conclusions of `toRv_correct` hold. So the run with the clock is free of
 faults, and what the machine does is what the C program does when its
-device reads return what the clock returned.
+device reads return what the clock returned. `toRv_elf_exit_input` and
+`toRv_elf_exit_timed` are the same for the process a loader makes from
+the ELF file, which calls `exit`; `compile_correct_input` and
+`compile_timed` (`safecc.Compiler.Compile`), for `compile`.
 -/
 
 namespace safecc.Compiler.Pipeline
@@ -162,5 +165,106 @@ theorem toRv_start_timed {t : safecc.Target} {prog : Program} {prog' : Sel.Progr
   · exact toRv_start_correct (pf := pf.withInput I) (ctx := ctx.withInput I) (ctx' := ctx'.withInput I) ht
       hsup habi hstk hagg hfr (linkProgram_withInput I hl) hpf hfb hbuf hfit hdev htb hram his hlen hval
       hvac (startProgram_withInput (pf := Stk.stackPlatform pf top) I h) (hsafe I) hpc hev hmem hcode
+
+/-- The machine of the linked code with the start-up and exit code, for
+the context with another input: the machine with that input. -/
+theorem exitCfg_withInput {t : safecc.Target} {ctx' : Ctx Stk.Graph} {c : Emit.Linked}
+    {is : List Rv.Instr} {V : Nat → Bool} (I : Rv.Input) :
+    c.exitCfg t (ctx'.withInput I) is V = (c.exitCfg t ctx' is V).withInput I := rfl
+
+/-- **Passes 1 to 10, from the executable to its exit, for every input of
+the devices.** Under the hypotheses of `toRv_elf_exit_correct` for the
+platform `pf`, whatever its input: the ELF file `f` that `Emit.elfFile`
+gives does not depend on the input (`linkProgram_withInput`), and for
+every input `I` with which the devices may answer reads of their
+registers (§6.7.3p7: what a volatile read returns is unknown to the
+implementation), if the C program does not fail when its device reads
+are answered by `I`, then the machine with the exit code whose devices
+answer by `I` does not fail; it calls `exit` exactly when the C program
+terminates, with the C program's exit status (§5.1.2.2.3) and its
+accesses to devices as the trace (§5.1.2.3p6); it runs forever exactly
+when the C program does; and its traces are the prefixes of the C
+program's device events. -/
+theorem toRv_elf_exit_input {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
+    {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB TB : Nat}
+    {ctx : Ctx safecc.C.Stmt} {m : Mem} {p : Pointer} {ctx' : Ctx Stk.Graph} {m' : Mem}
+    {p' : Pointer} {c : Emit.Linked} {V : Nat → Bool} {H lo : Nat} {f : List UInt8}
+    {img : Rv.Elf.Image} {s : Rv.State} (ht : t ∈ safecc.Target.all)
+    (hsup : Select.supported t (toCfgReg prog) = true)
+    (habi : toAbi t prog = .ok prog') (hstk : Stack.trProg t prog' = .ok prog'')
+    (hagg : Agg.trProg t prog'' = .ok progA) (hfr : Frame.trProg t progA = .ok progF)
+    (hl : Emit.linkProgram t progF top B TB pf H = .ok (ctx', m', p', c))
+    (hpf : pf.frame = Frame.sizes t progA) (hfb : top + Frame.bufEnd progA ≤ FB)
+    (hbuf : top + B ≤ FB) (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
+    (hdev : ∀ d ∈ pf.devices, FB + 2 * pf.frameRoom ≤ d.1 ∨ d.1 + d.2 ≤ max 4096 pf.floor)
+    (htb : FB + 2 * pf.frameRoom ≤ TB)
+    (hram : ∀ a, max 4096 pf.floor ≤ a → a < FB + 2 * pf.frameRoom → V a = false)
+    (hf : Emit.elfFile t m' c top FB p'.addr lo = .ok f) (hlo : lo ≤ max 4096 pf.floor)
+    (hV : ∀ a, V a = false → lo ≤ a ∧ a < TB + 4 * c.text.length)
+    (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p))
+    (hp : Rv.Elf.parse f = some img) (hs : EmitProof.Loads img s) (I : Rv.Input)
+    (hsafe : (cLTS (ctx.withInput I)).Safe (.call mainType (.ptr p) [] [], m)) :
+    let L := Rv.eflts ((c.exitCfg t ctx' (Emit.startOf t m' top FB p'.addr) V).withInput I)
+    L.Safe s ∧
+    (∀ v tr, L.Terminates s v tr ↔
+      ∃ tr0, (cLTS (ctx.withInput I)).Terminates (.call mainType (.ptr p) [] [], m) v tr0 ∧
+        deviceEvents pf tr0 = tr) ∧
+    ((cLTS (ctx.withInput I)).Diverges (.call mainType (.ptr p) [] [], m) ↔ L.Diverges s) ∧
+    (∀ tr, L.Observes s tr ↔
+      ∃ tr0, (cLTS (ctx.withInput I)).Observes (.call mainType (.ptr p) [] [], m) tr0 ∧
+        tr <+: deviceEvents pf tr0) := by
+  intro L
+  have hl' := linkProgram_withInput I hl
+  have h' := startProgram_withInput (pf := Stk.stackPlatform pf top) I h
+  have := toRv_elf_exit_correct (pf := pf.withInput I) ht hsup habi hstk hagg hfr hl' hpf hfb
+    hbuf hfit hdev htb hram hf hlo hV h' hsafe hp hs
+  rw [exitCfg_withInput] at this
+  exact this
+
+/-- **Passes 1 to 10, from the executable to its exit, for a device that
+changes with time.** Under the hypotheses of `toRv_elf_exit_correct`, with
+the C program safe for every input of the platform: let step `k` of the
+machine with the exit code take its device reads from `J k`. Then there
+is an input `I` such that, for every `n`, the `n` steps of that run are
+those of the machine whose devices answer by `I`, and the conclusions of
+`toRv_elf_exit_input` hold for `I`. -/
+theorem toRv_elf_exit_timed {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
+    {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB TB : Nat}
+    {ctx : Ctx safecc.C.Stmt} {m : Mem} {p : Pointer} {ctx' : Ctx Stk.Graph} {m' : Mem}
+    {p' : Pointer} {c : Emit.Linked} {V : Nat → Bool} {H lo : Nat} {f : List UInt8}
+    {img : Rv.Elf.Image} {s : Rv.State} (ht : t ∈ safecc.Target.all)
+    (hsup : Select.supported t (toCfgReg prog) = true)
+    (habi : toAbi t prog = .ok prog') (hstk : Stack.trProg t prog' = .ok prog'')
+    (hagg : Agg.trProg t prog'' = .ok progA) (hfr : Frame.trProg t progA = .ok progF)
+    (hl : Emit.linkProgram t progF top B TB pf H = .ok (ctx', m', p', c))
+    (hpf : pf.frame = Frame.sizes t progA) (hfb : top + Frame.bufEnd progA ≤ FB)
+    (hbuf : top + B ≤ FB) (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
+    (hdev : ∀ d ∈ pf.devices, FB + 2 * pf.frameRoom ≤ d.1 ∨ d.1 + d.2 ≤ max 4096 pf.floor)
+    (htb : FB + 2 * pf.frameRoom ≤ TB)
+    (hram : ∀ a, max 4096 pf.floor ≤ a → a < FB + 2 * pf.frameRoom → V a = false)
+    (hf : Emit.elfFile t m' c top FB p'.addr lo = .ok f) (hlo : lo ≤ max 4096 pf.floor)
+    (hV : ∀ a, V a = false → lo ≤ a ∧ a < TB + 4 * c.text.length)
+    (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p))
+    (hp : Rv.Elf.parse f = some img) (hs : EmitProof.Loads img s)
+    (hsafe : ∀ I, (cLTS (ctx.withInput I)).Safe (.call mainType (.ptr p) [] [], m))
+    (J : Nat → Rv.Input) :
+    ∃ I : Rv.Input,
+      let L := Rv.eflts ((c.exitCfg t ctx' (Emit.startOf t m' top FB p'.addr) V).withInput I)
+      (∀ n, Rv.trun (c.exitCfg t ctx' (Emit.startOf t m' top FB p'.addr) V) J 0 n s =
+        Rv.frun ((c.exitCfg t ctx' (Emit.startOf t m' top FB p'.addr) V).withInput I) n s) ∧
+      L.Safe s ∧
+      (∀ v tr, L.Terminates s v tr ↔
+        ∃ tr0, (cLTS (ctx.withInput I)).Terminates (.call mainType (.ptr p) [] [], m) v tr0 ∧
+          deviceEvents pf tr0 = tr) ∧
+      ((cLTS (ctx.withInput I)).Diverges (.call mainType (.ptr p) [] [], m) ↔ L.Diverges s) ∧
+      (∀ tr, L.Observes s tr ↔
+        ∃ tr0, (cLTS (ctx.withInput I)).Observes (.call mainType (.ptr p) [] [], m) tr0 ∧
+          tr <+: deviceEvents pf tr0) := by
+  generalize hI : Rv.limit (c.exitCfg t ctx' (Emit.startOf t m' top FB p'.addr) V) J s = I
+  refine ⟨I, fun n => ?_, ?_⟩
+  · rw [← hI]
+    exact (Rv.frun_limit J _ n).symm
+  · exact toRv_elf_exit_input ht hsup habi hstk hagg hfr hl hpf hfb hbuf hfit hdev htb hram hf hlo
+      hV h hp hs I (hsafe I)
 
 end safecc.Compiler.Pipeline

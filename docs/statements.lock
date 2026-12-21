@@ -400,6 +400,138 @@ type:
                                   tr0)
                                 (tr.IsPrefix (safecc.C.Interp.deviceEvents o.pf tr0))))))
 
+## safecc.Compiler.compile_correct_input
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 4cb75a375c8e17fdc5a83aa7b6aa3c765daaf56db709cfabfd2018154f14375f
+type:
+    ∀ {t : safecc.Target} {prog : safecc.C.Program} {ly : safecc.Compiler.Layout} {o : safecc.Compiler.Compiled}
+      {ctx : safecc.C.Ctx safecc.C.Stmt} {m : safecc.C.Mem} {p : safecc.C.Pointer} {img : safecc.Rv.Elf.Image}
+      {s : safecc.Rv.State},
+      List.instMembership.mem safecc.Target.all t →
+        Eq (safecc.Compiler.compile t prog ly) (Except.ok o) →
+          Eq (safecc.C.startProgram t prog (safecc.Compiler.Stk.stackPlatform o.pf o.top))
+              (Except.ok { fst := ctx, snd := { fst := m, snd := p } }) →
+            Eq (safecc.Rv.Elf.parse o.file) (Option.some img) →
+              safecc.Compiler.EmitProof.Loads img s →
+                ∀ (I : safecc.Rv.Input),
+                  (safecc.Compiler.cLTS (ctx.withInput I)).Safe
+                      { fst := safecc.C.Machine.State.call safecc.C.mainType (safecc.C.Value.ptr p) List.nil List.nil,
+                        snd := m } →
+                    let L := safecc.Rv.eflts ((safecc.Compiler.Compiled.cfg t o).withInput I);
+                    And (L.Safe s)
+                      (And
+                        (∀ (v : Int) (tr : List safecc.C.Event),
+                          Iff (L.Terminates s v tr)
+                            (Exists fun (tr0 : List safecc.C.Event) =>
+                              And
+                                ((safecc.Compiler.cLTS (ctx.withInput I)).Terminates
+                                  {
+                                    fst :=
+                                      safecc.C.Machine.State.call safecc.C.mainType (safecc.C.Value.ptr p) List.nil
+                                        List.nil,
+                                    snd := m }
+                                  v tr0)
+                                (Eq (safecc.C.Interp.deviceEvents o.pf tr0) tr)))
+                        (And
+                          (Iff
+                            ((safecc.Compiler.cLTS (ctx.withInput I)).Diverges
+                              {
+                                fst :=
+                                  safecc.C.Machine.State.call safecc.C.mainType (safecc.C.Value.ptr p) List.nil List.nil,
+                                snd := m })
+                            (L.Diverges s))
+                          (∀ (tr : List safecc.C.Event),
+                            Iff (L.Observes s tr)
+                              (Exists fun (tr0 : List safecc.C.Event) =>
+                                And
+                                  ((safecc.Compiler.cLTS (ctx.withInput I)).Observes
+                                    {
+                                      fst :=
+                                        safecc.C.Machine.State.call safecc.C.mainType (safecc.C.Value.ptr p) List.nil
+                                          List.nil,
+                                      snd := m }
+                                    tr0)
+                                  (tr.IsPrefix (safecc.C.Interp.deviceEvents o.pf tr0))))))
+
+## safecc.Compiler.compile_timed
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 975eb348d2470dcb9e3c4494894863d9f9e7274f4b9c610360b623fa388f3ac2
+type:
+    ∀ {t : safecc.Target} {prog : safecc.C.Program} {ly : safecc.Compiler.Layout} {o : safecc.Compiler.Compiled}
+      {ctx : safecc.C.Ctx safecc.C.Stmt} {m : safecc.C.Mem} {p : safecc.C.Pointer} {img : safecc.Rv.Elf.Image}
+      {s : safecc.Rv.State},
+      List.instMembership.mem safecc.Target.all t →
+        Eq (safecc.Compiler.compile t prog ly) (Except.ok o) →
+          Eq (safecc.C.startProgram t prog (safecc.Compiler.Stk.stackPlatform o.pf o.top))
+              (Except.ok { fst := ctx, snd := { fst := m, snd := p } }) →
+            Eq (safecc.Rv.Elf.parse o.file) (Option.some img) →
+              safecc.Compiler.EmitProof.Loads img s →
+                (∀ (I : List safecc.C.Event → Nat → Nat → Int),
+                    (safecc.Compiler.cLTS (ctx.withInput I)).Safe
+                      { fst := safecc.C.Machine.State.call safecc.C.mainType (safecc.C.Value.ptr p) List.nil List.nil,
+                        snd := m }) →
+                  ∀ (J : Nat → safecc.Rv.Input),
+                    Exists fun (I : safecc.Rv.Input) =>
+                      let L := safecc.Rv.eflts ((safecc.Compiler.Compiled.cfg t o).withInput I);
+                      And
+                        (∀ (n : Nat),
+                          Eq (safecc.Rv.trun (safecc.Compiler.Compiled.cfg t o) J 0 n s)
+                            (safecc.Rv.frun ((safecc.Compiler.Compiled.cfg t o).withInput I) n s))
+                        (And (L.Safe s)
+                          (And
+                            (∀ (v : Int) (tr : List safecc.C.Event),
+                              Iff (L.Terminates s v tr)
+                                (Exists fun (tr0 : List safecc.C.Event) =>
+                                  And
+                                    ((safecc.Compiler.cLTS (ctx.withInput I)).Terminates
+                                      {
+                                        fst :=
+                                          safecc.C.Machine.State.call safecc.C.mainType (safecc.C.Value.ptr p) List.nil
+                                            List.nil,
+                                        snd := m }
+                                      v tr0)
+                                    (Eq (safecc.C.Interp.deviceEvents o.pf tr0) tr)))
+                            (And
+                              (Iff
+                                ((safecc.Compiler.cLTS (ctx.withInput I)).Diverges
+                                  {
+                                    fst :=
+                                      safecc.C.Machine.State.call safecc.C.mainType (safecc.C.Value.ptr p) List.nil
+                                        List.nil,
+                                    snd := m })
+                                (L.Diverges s))
+                              (∀ (tr : List safecc.C.Event),
+                                Iff (L.Observes s tr)
+                                  (Exists fun (tr0 : List safecc.C.Event) =>
+                                    And
+                                      ((safecc.Compiler.cLTS (ctx.withInput I)).Observes
+                                        {
+                                          fst :=
+                                            safecc.C.Machine.State.call safecc.C.mainType (safecc.C.Value.ptr p) List.nil
+                                              List.nil,
+                                          snd := m }
+                                        tr0)
+                                      (tr.IsPrefix (safecc.C.Interp.deviceEvents o.pf tr0)))))))
+
+## safecc.Compiler.compile_withInput
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 57fffa458f37e380f8ed5771838fd9abb717de00ad3038c68e2d60188447615a
+type:
+    ∀ {t : safecc.Target} {prog : safecc.C.Program} {ly : safecc.Compiler.Layout} {o : safecc.Compiler.Compiled}
+      (I : safecc.Rv.Input),
+      Eq (safecc.Compiler.compile t prog ly) (Except.ok o) →
+        Eq
+          (safecc.Compiler.compile t prog
+            { top := ly.top, frameRoom := ly.frameRoom, stackRoom := ly.stackRoom, devices := ly.devices,
+              accepts := ly.accepts, input := I })
+          (Except.ok (o.withInput I))
+
 ## safecc.Compiler.compileChecked_correct
 kind: theorem
 universes: []
@@ -706,6 +838,204 @@ type:
                                                                   snd := m }
                                                                 tr0)
                                                               (tr.IsPrefix (safecc.C.Interp.deviceEvents pf tr0))))))
+
+## safecc.Compiler.Pipeline.toRv_elf_exit_input
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: df35c66cbce4606122b626688e6a21d41b7809e29c55092c0ef69c50dd508810
+type:
+    ∀ {t : safecc.Target} {prog : safecc.C.Program} {prog' : safecc.Compiler.Sel.Program}
+      {prog'' progA progF : safecc.Compiler.Stk.Program} {pf : safecc.C.Platform} {top B FB TB : Nat}
+      {ctx : safecc.C.Ctx safecc.C.Stmt} {m : safecc.C.Mem} {p : safecc.C.Pointer}
+      {ctx' : safecc.C.Ctx safecc.Compiler.Stk.Graph} {m' : safecc.C.Mem} {p' : safecc.C.Pointer}
+      {c : safecc.Compiler.Emit.Linked} {V : Nat → Bool} {H lo : Nat} {f : List UInt8} {img : safecc.Rv.Elf.Image}
+      {s : safecc.Rv.State},
+      List.instMembership.mem safecc.Target.all t →
+        Eq (safecc.Compiler.Select.supported t (safecc.Compiler.Pipeline.toCfgReg prog)) Bool.true →
+          Eq (safecc.Compiler.Pipeline.toAbi t prog) (Except.ok prog') →
+            Eq (safecc.Compiler.Stack.trProg t prog') (Except.ok prog'') →
+              Eq (safecc.Compiler.Agg.trProg t prog'') (Except.ok progA) →
+                Eq (safecc.Compiler.Frame.trProg t progA) (Except.ok progF) →
+                  Eq (safecc.Compiler.Emit.linkProgram t progF top B TB pf H)
+                      (Except.ok { fst := ctx', snd := { fst := m', snd := { fst := p', snd := c } } }) →
+                    Eq pf.frame (safecc.Compiler.Frame.sizes t progA) →
+                      instLENat.le (instHAdd.hAdd top (safecc.Compiler.Frame.bufEnd progA)) FB →
+                        instLENat.le (instHAdd.hAdd top B) FB →
+                          instLTNat.lt (instHAdd.hAdd FB (instHMul.hMul 2 pf.frameRoom)) (instHPow.hPow 2 t.xlen) →
+                            (∀ (d : Prod Nat Nat),
+                                List.instMembership.mem pf.devices d →
+                                  Or (instLENat.le (instHAdd.hAdd FB (instHMul.hMul 2 pf.frameRoom)) d.fst)
+                                    (instLENat.le (instHAdd.hAdd d.fst d.snd) (Nat.instMax.max 4096 pf.floor))) →
+                              instLENat.le (instHAdd.hAdd FB (instHMul.hMul 2 pf.frameRoom)) TB →
+                                (∀ (a : Nat),
+                                    instLENat.le (Nat.instMax.max 4096 pf.floor) a →
+                                      instLTNat.lt a (instHAdd.hAdd FB (instHMul.hMul 2 pf.frameRoom)) →
+                                        Eq (V a) Bool.false) →
+                                  Eq (safecc.Compiler.Emit.elfFile t m' c top FB p'.addr lo) (Except.ok f) →
+                                    instLENat.le lo (Nat.instMax.max 4096 pf.floor) →
+                                      (∀ (a : Nat),
+                                          Eq (V a) Bool.false →
+                                            And (instLENat.le lo a)
+                                              (instLTNat.lt a (instHAdd.hAdd TB (instHMul.hMul 4 c.text.length)))) →
+                                        Eq (safecc.C.startProgram t prog (safecc.Compiler.Stk.stackPlatform pf top))
+                                            (Except.ok { fst := ctx, snd := { fst := m, snd := p } }) →
+                                          Eq (safecc.Rv.Elf.parse f) (Option.some img) →
+                                            safecc.Compiler.EmitProof.Loads img s →
+                                              ∀ (I : safecc.Rv.Input),
+                                                (safecc.Compiler.cLTS (ctx.withInput I)).Safe
+                                                    {
+                                                      fst :=
+                                                        safecc.C.Machine.State.call safecc.C.mainType (safecc.C.Value.ptr p)
+                                                          List.nil List.nil,
+                                                      snd := m } →
+                                                  let L :=
+                                                    safecc.Rv.eflts
+                                                      ((safecc.Compiler.Emit.Linked.exitCfg t ctx' c
+                                                            (safecc.Compiler.Emit.startOf t m' top FB p'.addr) V).withInput
+                                                        I);
+                                                  And (L.Safe s)
+                                                    (And
+                                                      (∀ (v : Int) (tr : List safecc.C.Event),
+                                                        Iff (L.Terminates s v tr)
+                                                          (Exists fun (tr0 : List safecc.C.Event) =>
+                                                            And
+                                                              ((safecc.Compiler.cLTS (ctx.withInput I)).Terminates
+                                                                {
+                                                                  fst :=
+                                                                    safecc.C.Machine.State.call safecc.C.mainType
+                                                                      (safecc.C.Value.ptr p) List.nil List.nil,
+                                                                  snd := m }
+                                                                v tr0)
+                                                              (Eq (safecc.C.Interp.deviceEvents pf tr0) tr)))
+                                                      (And
+                                                        (Iff
+                                                          ((safecc.Compiler.cLTS (ctx.withInput I)).Diverges
+                                                            {
+                                                              fst :=
+                                                                safecc.C.Machine.State.call safecc.C.mainType
+                                                                  (safecc.C.Value.ptr p) List.nil List.nil,
+                                                              snd := m })
+                                                          (L.Diverges s))
+                                                        (∀ (tr : List safecc.C.Event),
+                                                          Iff (L.Observes s tr)
+                                                            (Exists fun (tr0 : List safecc.C.Event) =>
+                                                              And
+                                                                ((safecc.Compiler.cLTS (ctx.withInput I)).Observes
+                                                                  {
+                                                                    fst :=
+                                                                      safecc.C.Machine.State.call safecc.C.mainType
+                                                                        (safecc.C.Value.ptr p) List.nil List.nil,
+                                                                    snd := m }
+                                                                  tr0)
+                                                                (tr.IsPrefix (safecc.C.Interp.deviceEvents pf tr0))))))
+
+## safecc.Compiler.Pipeline.toRv_elf_exit_timed
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: a49a64177216217cc66e8989e1faee974be1716fcce28fa1634698f94f41f1a0
+type:
+    ∀ {t : safecc.Target} {prog : safecc.C.Program} {prog' : safecc.Compiler.Sel.Program}
+      {prog'' progA progF : safecc.Compiler.Stk.Program} {pf : safecc.C.Platform} {top B FB TB : Nat}
+      {ctx : safecc.C.Ctx safecc.C.Stmt} {m : safecc.C.Mem} {p : safecc.C.Pointer}
+      {ctx' : safecc.C.Ctx safecc.Compiler.Stk.Graph} {m' : safecc.C.Mem} {p' : safecc.C.Pointer}
+      {c : safecc.Compiler.Emit.Linked} {V : Nat → Bool} {H lo : Nat} {f : List UInt8} {img : safecc.Rv.Elf.Image}
+      {s : safecc.Rv.State},
+      List.instMembership.mem safecc.Target.all t →
+        Eq (safecc.Compiler.Select.supported t (safecc.Compiler.Pipeline.toCfgReg prog)) Bool.true →
+          Eq (safecc.Compiler.Pipeline.toAbi t prog) (Except.ok prog') →
+            Eq (safecc.Compiler.Stack.trProg t prog') (Except.ok prog'') →
+              Eq (safecc.Compiler.Agg.trProg t prog'') (Except.ok progA) →
+                Eq (safecc.Compiler.Frame.trProg t progA) (Except.ok progF) →
+                  Eq (safecc.Compiler.Emit.linkProgram t progF top B TB pf H)
+                      (Except.ok { fst := ctx', snd := { fst := m', snd := { fst := p', snd := c } } }) →
+                    Eq pf.frame (safecc.Compiler.Frame.sizes t progA) →
+                      instLENat.le (instHAdd.hAdd top (safecc.Compiler.Frame.bufEnd progA)) FB →
+                        instLENat.le (instHAdd.hAdd top B) FB →
+                          instLTNat.lt (instHAdd.hAdd FB (instHMul.hMul 2 pf.frameRoom)) (instHPow.hPow 2 t.xlen) →
+                            (∀ (d : Prod Nat Nat),
+                                List.instMembership.mem pf.devices d →
+                                  Or (instLENat.le (instHAdd.hAdd FB (instHMul.hMul 2 pf.frameRoom)) d.fst)
+                                    (instLENat.le (instHAdd.hAdd d.fst d.snd) (Nat.instMax.max 4096 pf.floor))) →
+                              instLENat.le (instHAdd.hAdd FB (instHMul.hMul 2 pf.frameRoom)) TB →
+                                (∀ (a : Nat),
+                                    instLENat.le (Nat.instMax.max 4096 pf.floor) a →
+                                      instLTNat.lt a (instHAdd.hAdd FB (instHMul.hMul 2 pf.frameRoom)) →
+                                        Eq (V a) Bool.false) →
+                                  Eq (safecc.Compiler.Emit.elfFile t m' c top FB p'.addr lo) (Except.ok f) →
+                                    instLENat.le lo (Nat.instMax.max 4096 pf.floor) →
+                                      (∀ (a : Nat),
+                                          Eq (V a) Bool.false →
+                                            And (instLENat.le lo a)
+                                              (instLTNat.lt a (instHAdd.hAdd TB (instHMul.hMul 4 c.text.length)))) →
+                                        Eq (safecc.C.startProgram t prog (safecc.Compiler.Stk.stackPlatform pf top))
+                                            (Except.ok { fst := ctx, snd := { fst := m, snd := p } }) →
+                                          Eq (safecc.Rv.Elf.parse f) (Option.some img) →
+                                            safecc.Compiler.EmitProof.Loads img s →
+                                              (∀ (I : List safecc.C.Event → Nat → Nat → Int),
+                                                  (safecc.Compiler.cLTS (ctx.withInput I)).Safe
+                                                    {
+                                                      fst :=
+                                                        safecc.C.Machine.State.call safecc.C.mainType (safecc.C.Value.ptr p)
+                                                          List.nil List.nil,
+                                                      snd := m }) →
+                                                ∀ (J : Nat → safecc.Rv.Input),
+                                                  Exists fun (I : safecc.Rv.Input) =>
+                                                    let L :=
+                                                      safecc.Rv.eflts
+                                                        ((safecc.Compiler.Emit.Linked.exitCfg t ctx' c
+                                                              (safecc.Compiler.Emit.startOf t m' top FB p'.addr)
+                                                              V).withInput
+                                                          I);
+                                                    And
+                                                      (∀ (n : Nat),
+                                                        Eq
+                                                          (safecc.Rv.trun
+                                                            (safecc.Compiler.Emit.Linked.exitCfg t ctx' c
+                                                              (safecc.Compiler.Emit.startOf t m' top FB p'.addr) V)
+                                                            J 0 n s)
+                                                          (safecc.Rv.frun
+                                                            ((safecc.Compiler.Emit.Linked.exitCfg t ctx' c
+                                                                  (safecc.Compiler.Emit.startOf t m' top FB p'.addr)
+                                                                  V).withInput
+                                                              I)
+                                                            n s))
+                                                      (And (L.Safe s)
+                                                        (And
+                                                          (∀ (v : Int) (tr : List safecc.C.Event),
+                                                            Iff (L.Terminates s v tr)
+                                                              (Exists fun (tr0 : List safecc.C.Event) =>
+                                                                And
+                                                                  ((safecc.Compiler.cLTS (ctx.withInput I)).Terminates
+                                                                    {
+                                                                      fst :=
+                                                                        safecc.C.Machine.State.call safecc.C.mainType
+                                                                          (safecc.C.Value.ptr p) List.nil List.nil,
+                                                                      snd := m }
+                                                                    v tr0)
+                                                                  (Eq (safecc.C.Interp.deviceEvents pf tr0) tr)))
+                                                          (And
+                                                            (Iff
+                                                              ((safecc.Compiler.cLTS (ctx.withInput I)).Diverges
+                                                                {
+                                                                  fst :=
+                                                                    safecc.C.Machine.State.call safecc.C.mainType
+                                                                      (safecc.C.Value.ptr p) List.nil List.nil,
+                                                                  snd := m })
+                                                              (L.Diverges s))
+                                                            (∀ (tr : List safecc.C.Event),
+                                                              Iff (L.Observes s tr)
+                                                                (Exists fun (tr0 : List safecc.C.Event) =>
+                                                                  And
+                                                                    ((safecc.Compiler.cLTS (ctx.withInput I)).Observes
+                                                                      {
+                                                                        fst :=
+                                                                          safecc.C.Machine.State.call safecc.C.mainType
+                                                                            (safecc.C.Value.ptr p) List.nil List.nil,
+                                                                        snd := m }
+                                                                      tr0)
+                                                                    (tr.IsPrefix (safecc.C.Interp.deviceEvents pf tr0)))))))
 
 ## safecc.Front.Sem.elabUnit_compile_exit
 kind: theorem

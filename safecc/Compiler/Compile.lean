@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-import safecc.Compiler.Pipeline
+import safecc.Compiler.Input
 
 /-!
 # The compiler as one function
@@ -53,8 +53,11 @@ structure Layout where
   devices : List (Nat × Nat) := []
   /-- The accesses the devices accept (`Platform.accepts`). -/
   accepts : Nat → Nat → Bool := fun _ _ => true
-  /-- What the devices answer reads with (`Platform.input`): the theorems
-  are about every layout, and so about every answer. -/
+  /-- What the devices answer reads with (`Platform.input`). The
+  executable does not depend on it (`compile_withInput`), and the
+  theorems for every answer, and for devices whose answers change with
+  time, are `compile_correct_input` and `compile_timed`;
+  `compile_correct` is the one for this answer. -/
   input : List Event → Nat → Nat → Int := fun _ _ _ => 0
 
 /-- The platform of a layout, with the frames `frame` of the compiled
@@ -265,7 +268,9 @@ Then the machine does not fail; it calls `exit` exactly when the C program
 terminates, with the C program's exit status (§5.1.2.2.3) and its accesses
 to devices as the trace (§5.1.2.3p6); it runs forever exactly when the C
 program does; and its traces are the prefixes of the C program's device
-events. -/
+events. The devices answer reads as the layout says (`Layout.input`,
+through `o.pf` and `o.cfg`); `compile_correct_input` and `compile_timed`
+are the theorem for every answer. -/
 theorem compile_correct {t : safecc.Target} {prog : Program} {ly : Layout} {o : Compiled}
     {ctx : Ctx safecc.C.Stmt} {m : Mem} {p : Pointer} {img : Rv.Elf.Image} {s : Rv.State}
     (ht : t ∈ safecc.Target.all) (hc : compile t prog ly = .ok o)
@@ -314,5 +319,146 @@ theorem compileChecked_correct {t : safecc.Target} {prog : Program} {ly : Layout
         tr <+: deviceEvents o.pf tr0) := by
   obtain ⟨h1, hF⟩ := Pipeline.toCfgChecked_correct ht h hsafe
   exact compileCfg_correct ht hc h1 hF hp hs
+
+/-! ## Every answer of the devices -/
+
+/-- What `compile` gives, for devices that answer reads with `I`: the same
+executable and code, with the platform and the context of that input. -/
+def Compiled.withInput (o : Compiled) (I : Rv.Input) : Compiled :=
+  { o with pf := o.pf.withInput I, ctx := o.ctx.withInput I }
+
+/-- The machine of the executable for devices that answer with `I`. -/
+theorem Compiled.cfg_withInput (t : safecc.Target) (o : Compiled) (I : Rv.Input) :
+    (o.withInput I).cfg t = (o.cfg t).withInput I := by
+  unfold Compiled.cfg
+  exact Pipeline.exitCfg_withInput (c := o.code) (is := Emit.startOf t o.mem o.top o.FB o.main.addr)
+    (V := o.vacant) I
+
+/-- **The executable does not depend on what the devices answer.**
+`compileCfg` for the layout with another input (`Layout.input`) gives the
+same file, code and addresses, with the platform and the context of that
+input. -/
+theorem compileCfg_withInput {t : safecc.Target} {cp : Cfg.Program} {ly : Layout} {o : Compiled}
+    (I : Rv.Input) (hc : compileCfg t cp ly = .ok o) :
+    compileCfg t cp { ly with input := I } = .ok (o.withInput I) := by
+  unfold compileCfg at hc ⊢
+  split at hc <;> try cases hc
+  rename_i hsup
+  simp only [hsup, ↓reduceIte]
+  split at hc <;> try cases hc
+  rename_i ap habi
+  split at hc <;> try cases hc
+  rename_i kp hstk
+  split at hc <;> try cases hc
+  rename_i gp hagg
+  split at hc <;> try cases hc
+  rename_i fp hfr
+  simp only at hc ⊢
+  split at hc <;> try cases hc
+  rename_i c0 m0 p0 hst
+  have hst' := Pipeline.startProgram_withInput (pf := Stk.stackPlatform
+    { ly.platform (Frame.sizes t gp) with devices := [] } ly.top) I hst
+  have e1 : Stk.stackPlatform { ({ ly with input := I } : Layout).platform (Frame.sizes t gp) with
+      devices := [] } ly.top = (Stk.stackPlatform
+        { ly.platform (Frame.sizes t gp) with devices := [] } ly.top).withInput I := rfl
+  rw [e1, hst']
+  simp only
+  split at hc <;> try cases hc
+  rename_i hov
+  simp only [hov]
+  split at hc <;> try cases hc
+  rename_i ctx' m' p' c hl
+  have hl' := Pipeline.linkProgram_withInput I hl
+  have e2 : ({ ({ ly with input := I } : Layout).platform (Frame.sizes t gp) with
+      floor := Placement.sp ly.top m0.slots / 4096 * 4096 - ly.stackRoom,
+      halt := Placement.sp ly.top m0.slots / 4096 * 4096 - ly.stackRoom - 2048 } : Platform) =
+      ({ ly.platform (Frame.sizes t gp) with
+        floor := Placement.sp ly.top m0.slots / 4096 * 4096 - ly.stackRoom,
+        halt := Placement.sp ly.top m0.slots / 4096 * 4096 - ly.stackRoom - 2048 } :
+          Platform).withInput I := rfl
+  rw [e2, hl']
+  simp only
+  split at hc <;> try cases hc
+  rename_i hlay
+  simp only [hlay]
+  split at hc <;> try cases hc
+  rename_i hdev
+  simp only [eq_true hdev, ↓reduceIte]
+  split at hc <;> try cases hc
+  simp only [Bool.false_eq_true, ↓reduceIte, and_self]
+  rfl
+
+/-- As `compileCfg_withInput`, for `compile`: the executable of a program
+is the same whatever the devices answer. -/
+theorem compile_withInput {t : safecc.Target} {prog : Program} {ly : Layout} {o : Compiled}
+    (I : Rv.Input) (hc : compile t prog ly = .ok o) :
+    compile t prog { ly with input := I } = .ok (o.withInput I) :=
+  compileCfg_withInput I hc
+
+/-- **The compiler is correct, for every answer of the devices**, from
+the core language to the executable. Let `compile` give `o` for a program
+on a supported target, and let the C program start (`startProgram`) on
+the platform `o.pf`, with the stack allocation oracle below `o.top`. The
+one file `o.file` serves every input of the devices
+(`compile_withInput`). For every input `I` with which the devices may
+answer reads of their registers (§6.7.3p7: what a volatile read returns
+is unknown to the implementation), let the C program, its device reads
+answered by `I`, not fail. Let the file read as the image `img`, and let
+the machine `o.cfg` whose devices answer by `I` start in a state a loader
+makes from it (`EmitProof.Loads`). Then that machine does not fail; it
+calls `exit` exactly when the C program terminates, with the C program's
+exit status (§5.1.2.2.3) and its accesses to devices as the trace
+(§5.1.2.3p6); it runs forever exactly when the C program does; and its
+traces are the prefixes of the C program's device events. -/
+theorem compile_correct_input {t : safecc.Target} {prog : Program} {ly : Layout} {o : Compiled}
+    {ctx : Ctx safecc.C.Stmt} {m : Mem} {p : Pointer} {img : Rv.Elf.Image} {s : Rv.State}
+    (ht : t ∈ safecc.Target.all) (hc : compile t prog ly = .ok o)
+    (h : startProgram t prog (Stk.stackPlatform o.pf o.top) = .ok (ctx, m, p))
+    (hp : Rv.Elf.parse o.file = some img) (hs : EmitProof.Loads img s) (I : Rv.Input)
+    (hsafe : (cLTS (ctx.withInput I)).Safe (.call mainType (.ptr p) [] [], m)) :
+    let L := Rv.eflts ((o.cfg t).withInput I)
+    L.Safe s ∧
+    (∀ v tr, L.Terminates s v tr ↔
+      ∃ tr0, (cLTS (ctx.withInput I)).Terminates (.call mainType (.ptr p) [] [], m) v tr0 ∧
+        deviceEvents o.pf tr0 = tr) ∧
+    ((cLTS (ctx.withInput I)).Diverges (.call mainType (.ptr p) [] [], m) ↔ L.Diverges s) ∧
+    (∀ tr, L.Observes s tr ↔
+      ∃ tr0, (cLTS (ctx.withInput I)).Observes (.call mainType (.ptr p) [] [], m) tr0 ∧
+        tr <+: deviceEvents o.pf tr0) := by
+  intro L
+  have h' := Pipeline.startProgram_withInput (pf := Stk.stackPlatform o.pf o.top) I h
+  have := compile_correct (o := o.withInput I) ht (compile_withInput I hc) h' hsafe hp hs
+  rw [Compiled.cfg_withInput] at this
+  exact this
+
+/-- **The compiler is correct, for a device that changes with time.** As
+`compile_correct_input`, with the C program safe for every input of the
+devices: let step `k` of the machine of the executable take its device
+reads from `J k` (a clock, say). Then there is an input `I` such that,
+for every `n`, the `n` steps of that run are those of the machine whose
+devices answer by `I` (`Rv.frun_limit`), and the conclusions of
+`compile_correct_input` hold for `I`. -/
+theorem compile_timed {t : safecc.Target} {prog : Program} {ly : Layout} {o : Compiled}
+    {ctx : Ctx safecc.C.Stmt} {m : Mem} {p : Pointer} {img : Rv.Elf.Image} {s : Rv.State}
+    (ht : t ∈ safecc.Target.all) (hc : compile t prog ly = .ok o)
+    (h : startProgram t prog (Stk.stackPlatform o.pf o.top) = .ok (ctx, m, p))
+    (hp : Rv.Elf.parse o.file = some img) (hs : EmitProof.Loads img s)
+    (hsafe : ∀ I, (cLTS (ctx.withInput I)).Safe (.call mainType (.ptr p) [] [], m))
+    (J : Nat → Rv.Input) :
+    ∃ I : Rv.Input,
+      let L := Rv.eflts ((o.cfg t).withInput I)
+      (∀ n, Rv.trun (o.cfg t) J 0 n s = Rv.frun ((o.cfg t).withInput I) n s) ∧
+      L.Safe s ∧
+      (∀ v tr, L.Terminates s v tr ↔
+        ∃ tr0, (cLTS (ctx.withInput I)).Terminates (.call mainType (.ptr p) [] [], m) v tr0 ∧
+          deviceEvents o.pf tr0 = tr) ∧
+      ((cLTS (ctx.withInput I)).Diverges (.call mainType (.ptr p) [] [], m) ↔ L.Diverges s) ∧
+      (∀ tr, L.Observes s tr ↔
+        ∃ tr0, (cLTS (ctx.withInput I)).Observes (.call mainType (.ptr p) [] [], m) tr0 ∧
+          tr <+: deviceEvents o.pf tr0) := by
+  generalize hI : Rv.limit (o.cfg t) J s = I
+  refine ⟨I, fun n => ?_, compile_correct_input ht hc h hp hs I (hsafe I)⟩
+  rw [← hI]
+  exact (Rv.frun_limit J _ n).symm
 
 end safecc.Compiler
