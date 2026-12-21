@@ -64,10 +64,12 @@ def defineAll (dm : DataModel) : List CompositeDef → TypeEnv → Option TypeEn
   | [], E => some E
   | d :: ds, E => (TypeEnv.define dm E d).bind (defineAll dm ds)
 
-/-- The tags the implementation gives its own structure types, which
-stand for types of several translation units (`Elab.renameTag`). No
-identifier is one (§6.4.2.1p1). -/
-def implTag (tag : String) : Bool := tag.startsWith ".args("
+/-- The tags the implementation gives its own structure types: those
+which stand for types of several translation units (`Elab.renameTag`),
+and `.ld`, that of the structure that holds a `long double` in the core
+program (`Elab.Fp.ldTag`), which the program gets if it names the type
+(§6.2.5p10). No identifier is one (§6.4.2.1p1). -/
+def implTag (tag : String) : Bool := tag.startsWith ".args(" || tag == ".ld"
 
 theorem eraseDups_length_le {α : Type} [BEq α] : ∀ (n : Nat) (l : List α), l.length ≤ n → l.eraseDups.length ≤ l.length
   | _, [], _ => by simp
@@ -162,5 +164,92 @@ theorem defineAll_nodup {dm : DataModel} : ∀ (ds : List CompositeDef) (E0 E : 
       rcases List.mem_cons.1 hci with rfl | hci
       · exact hn
       · exact h0 ci hci
+
+theorem structOffsets_ext {dm : DataModel} {E E' : TypeEnv} (hx : TExt E E') :
+    ∀ (ms : List Member) (cur al : Nat) {r : List Nat × Nat × Nat},
+      structOffsets dm E ms cur al = some r → structOffsets dm E' ms cur al = some r
+  | [], _, _, _, h => h
+  | m :: ms, cur, al, r, h => by
+    simp only [structOffsets] at h ⊢
+    rcases hm : sizeAlign dm E m.ty with _ | ⟨s, a⟩ <;> rw [hm] at h
+    · cases h
+    rw [sizeAlign_ext hx _ hm]
+    simp only at h ⊢
+    rcases hr : structOffsets dm E ms (alignUp cur a + s) (max al a) with _ | r' <;> rw [hr] at h
+    · cases h
+    rw [structOffsets_ext hx ms _ _ hr]
+    exact h
+
+theorem unionSizeAlign_ext {dm : DataModel} {E E' : TypeEnv} (hx : TExt E E') :
+    ∀ (ms : List Member) {r : Nat × Nat},
+      unionSizeAlign dm E ms = some r → unionSizeAlign dm E' ms = some r
+  | [], _, h => h
+  | m :: ms, r, h => by
+    simp only [unionSizeAlign] at h ⊢
+    rcases hm : sizeAlign dm E m.ty with _ | ⟨s, a⟩ <;> rw [hm] at h
+    · cases h
+    rcases hr : unionSizeAlign dm E ms with _ | ⟨s', a'⟩ <;> rw [hr] at h
+    · cases h
+    rw [sizeAlign_ext hx _ hm, unionSizeAlign_ext hx ms hr]
+    exact h
+
+theorem find?_append (E X : TypeEnv) (k : CompositeKind) (tag : String) :
+    (E ++ X).find? k tag = (E.find? k tag).or (X.find? k tag) := by
+  simp only [TypeEnv.find?, List.find?_append]
+
+theorem TExt.append (E X : TypeEnv) : TExt E (E ++ X) := fun k tag ci h => by
+  rw [find?_append, h]; rfl
+
+/-- A definition of a type after the types `E` defines it after more
+types `X`, below them, of other tags, with the same layout. -/
+theorem define_append {dm : DataModel} {E X E1 : TypeEnv} {d : CompositeDef}
+    (h : TypeEnv.define dm E d = some E1) (hn : X.find? d.kind d.tag = none) :
+    TypeEnv.define dm (E ++ X) d = some (E1 ++ X) := by
+  unfold TypeEnv.define at h ⊢
+  split at h
+  · cases h
+  rename_i h0
+  have h0' : ((E ++ X).find? d.kind d.tag).isSome = false := by
+    rw [find?_append]; simp only [Bool.not_eq_true] at h0
+    rw [Option.isSome_eq_false_iff, Option.isNone_iff_eq_none] at h0
+    rw [h0, hn]; rfl
+  simp only [h0', Bool.false_eq_true, ↓reduceIte]
+  split at h
+  · cases h
+  rename_i h1
+  simp only [h1]
+  split at h
+  · cases h
+  rename_i h2
+  simp only [h2]
+  split at h
+  · cases h
+  rename_i h3
+  simp only [h3]
+  split at h
+  · split at h
+    · cases h
+    rename_i r hr
+    rw [structOffsets_ext (TExt.append E X) _ _ _ hr]
+    cases h
+    rfl
+  · split at h
+    · cases h
+    rename_i r hr
+    rw [unionSizeAlign_ext (TExt.append E X) _ hr]
+    cases h
+    rfl
+
+/-- Definitions after the types `E0` define the same types after more
+types `X`, below them, of other tags. -/
+theorem defineAll_append_base {dm : DataModel} (X : TypeEnv) :
+    ∀ (ds : List CompositeDef) (E0 E : TypeEnv), defineAll dm ds E0 = some E →
+      (∀ d ∈ ds, X.find? d.kind d.tag = none) → defineAll dm ds (E0 ++ X) = some (E ++ X)
+  | [], E0, E, h, _ => by cases h; rfl
+  | d :: ds, E0, E, h, hX => by
+    simp only [defineAll, Option.bind_eq_some_iff] at h ⊢
+    obtain ⟨E1, h1, h2⟩ := h
+    exact ⟨E1 ++ X, define_append h1 (hX d List.mem_cons_self),
+      defineAll_append_base X ds E1 E h2 (fun d' hd' => hX d' (List.mem_cons_of_mem _ hd'))⟩
 
 end safecc.Front.Sem
