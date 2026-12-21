@@ -939,7 +939,12 @@ integer or pointer (`testTy`), and the result an `int` (§6.5.3.3p1, p5,
 §6.5.13p2, p3, §6.5.14p2, p3). `sizeof` of an expression of the
 fragment that is not a bit-field, of the type of the expression, and
 `sizeof` and `_Alignof` of a type name of the fragment, of a complete
-type, are values of type `size_t` (§6.5.3.4p1, p2, p5, `szCl`). -/
+type, are values of type `size_t` (§6.5.3.4p1, p2, p5, `szCl`). A
+character string literal designates the array of its characters
+(§6.4.5p6) that the translation unit declares for it (`Ast.strDecls`,
+named `Elab.strName`), an lvalue of the type `char [N]`, not
+`const`-qualified (§6.4.5p6), though the array is: modifying it is
+undefined (§6.4.5p7), and the store fails. -/
 def qty : Ast.Expr → Option Cl
   | .const (.int v k) => if dm.inRange k v then some (.rv (.int k)) else none
   | .const (.char v k) => if dm.inRange k v then some (.rv (.int k)) else none
@@ -949,6 +954,10 @@ def qty : Ast.Expr → Option Cl
       | some (.obj t c _) => if objTy σ.tags t then some (.lv t c) else none
       | some (.enumC v) => if dm.inRange .int v then some (.rv (.int .int)) else none
       | _ => none
+  | .string (.str .char vs) =>
+    match σ.ids (Elab.strName vs) with
+    | some (.obj t _ _) => if objTy σ.tags t then some (.lv t false) else none
+    | _ => none
   | .paren e => qty e
   | .unary op e =>
     match qty e with
@@ -1158,6 +1167,14 @@ def qtyArgs : List Ast.Expr → List CType → Bool
     argOk (qty a) (nullConst dm σ a) t && qtyArgs as ts
   | _, _ => false
 end
+
+/-- A string literal of the fragment is a character string literal
+(§6.4.5p3, p6). -/
+theorem qty_string {tk : Token} {c : Cl} (h : qty dm σ (.string tk) = some c) :
+    ∃ vs, tk = .str .char vs := by
+  cases tk with
+  | str k vs => cases k <;> first | exact ⟨vs, rfl⟩ | simp [qty] at h
+  | _ => simp [qty] at h
 
 /-- The bytes the lvalue conversion of `v`, of classification `c`, reads
 (§6.3.2.1p2): those of the object, but for an array (§6.3.2.1p3). -/
@@ -1558,7 +1575,9 @@ operand of `!` and the operands of `&&` and `||` are compared with 0 as
 assignment from a pointer to another pointer type is converted as
 `ptrConvRun` says (§6.5.16.1p2). `sizeof` and `_Alignof` give the size
 and the alignment of the type (`szNum`), and the operand of `sizeof` is
-not evaluated (§6.5.3.4p2, p3). -/
+not evaluated (§6.5.3.4p2, p3). A string literal designates the array of
+its characters (§6.4.5p6, `Ast.strDecls`): its value is the pointer to
+it. -/
 def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
   | .const (.int v _) => pure (.int v, m, {})
   | .const (.char v _) => pure (.int v, m, {})
@@ -1566,6 +1585,10 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
     match σ.ids x with
     | some (.obj _ _ p) => pure (.ptr p, m, {})
     | some (.enumC v) => pure (.int v, m, {})
+    | _ => pure (.int 0, m, {})
+  | .string (.str .char vs) =>
+    match σ.ids (Elab.strName vs) with
+    | some (.obj _ _ p) => pure (.ptr p, m, {})
     | _ => pure (.int 0, m, {})
   | .paren e => qrun m e
   | .unary op e =>
@@ -1917,7 +1940,7 @@ theorem qty_comma (a b : Ast.Expr) : qty dm σ (.comma a b) =
     | _, _ => none := by
   by_cases hx : ∃ tn f args, a = .cast tn (.call (.ident f) args)
   · obtain ⟨tn, f, args, rfl⟩ := hx
-    rw [qty.eq_10]
+    rw [qty.eq_11]
     by_cases hv : voidName tn = true
     · simp only [hv, ↓reduceIte, voidArg, discOk, vcallOk, qty_callId]
     · simp only [hv, Bool.false_eq_true, ↓reduceIte, voidArg, discOk, vcallOk, qty_cast,
@@ -1925,7 +1948,7 @@ theorem qty_comma (a b : Ast.Expr) : qty dm σ (.comma a b) =
   by_cases hc : ∃ tn e, a = .cast tn e
   · obtain ⟨tn, e, rfl⟩ := hc
     have hn : ∀ f args, e ≠ .call (.ident f) args := fun f args h => hx ⟨tn, f, args, by rw [h]⟩
-    rw [qty.eq_11 _ _ _ _ _ hn]
+    rw [qty.eq_12 _ _ _ _ _ hn]
     by_cases hv : voidName tn = true
     · simp only [hv, ↓reduceIte, voidArg, discOk, vcallOk_not dm σ hn, Bool.or_false]
       exact match_isSome _ _
@@ -1934,11 +1957,11 @@ theorem qty_comma (a b : Ast.Expr) : qty dm σ (.comma a b) =
       exact match_isSome _ _
   by_cases hk : ∃ f args, a = .call (.ident f) args
   · obtain ⟨f, args, rfl⟩ := hk
-    rw [qty.eq_12]
+    rw [qty.eq_13]
     simp only [voidArg, discOk, vcallOk, qty_callId]
   have hn : ∀ f args, a ≠ .call (.ident f) args := fun f args h => hk ⟨f, args, h⟩
   have hc' : ∀ tn e, a ≠ .cast tn e := fun tn e h => hc ⟨tn, e, h⟩
-  rw [qty.eq_13 _ _ _ _ (fun tn f args h => hx ⟨tn, f, args, h⟩) (fun tn e h => hc ⟨tn, e, h⟩)
+  rw [qty.eq_14 _ _ _ _ (fun tn f args h => hx ⟨tn, f, args, h⟩) (fun tn e h => hc ⟨tn, e, h⟩)
     (fun f args h => hk ⟨f, args, h⟩)]
   simp only [voidArg_not hc', discOk, vcallOk_not dm σ hn, Bool.or_false]
   exact match_isSome _ _
@@ -1950,24 +1973,24 @@ theorem qrun_comma (m : Mem) (a b : Ast.Expr) : qrun dm σ m (.comma a b) = (do
     qseq fa (fun m => qrun dm σ m b >>= qconv dm σ (qty dm σ b)) m1) := by
   by_cases hx : ∃ tn f args, a = .cast tn (.call (.ident f) args)
   · obtain ⟨tn, f, args, rfl⟩ := hx
-    rw [qrun.eq_12]
+    rw [qrun.eq_13]
     by_cases hv : voidName tn = true
     · simp only [hv, ↓reduceIte, voidArg, qdisc]
     · simp only [hv, Bool.false_eq_true, ↓reduceIte, voidArg, qdisc, qval, qrun_cast, qrun_callId]
   by_cases hc : ∃ tn e, a = .cast tn e
   · obtain ⟨tn, e, rfl⟩ := hc
     have hn : ∀ f args, e ≠ .call (.ident f) args := fun f args h => hx ⟨tn, f, args, by rw [h]⟩
-    rw [qrun.eq_13 _ _ _ _ _ _ hn]
+    rw [qrun.eq_14 _ _ _ _ _ _ hn]
     by_cases hv : voidName tn = true
     · simp only [hv, ↓reduceIte, voidArg, qdisc_qval dm σ hn, qval]
     · simp only [hv, Bool.false_eq_true, ↓reduceIte, voidArg, qdisc, qval, qrun_cast]
   by_cases hk : ∃ f args, a = .call (.ident f) args
   · obtain ⟨f, args, rfl⟩ := hk
-    rw [qrun.eq_14]
+    rw [qrun.eq_15]
     simp only [voidArg, qdisc]
   have hn : ∀ f args, a ≠ .call (.ident f) args := fun f args h => hk ⟨f, args, h⟩
   have hc' : ∀ tn e, a ≠ .cast tn e := fun tn e h => hc ⟨tn, e, h⟩
-  rw [qrun.eq_15 _ _ _ _ _ (fun tn f args h => hx ⟨tn, f, args, h⟩) (fun tn e h => hc ⟨tn, e, h⟩)
+  rw [qrun.eq_16 _ _ _ _ _ (fun tn f args h => hx ⟨tn, f, args, h⟩) (fun tn e h => hc ⟨tn, e, h⟩)
     (fun f args h => hk ⟨f, args, h⟩)]
   simp only [voidArg_not hc', qdisc_qval dm σ hn, qval]
 

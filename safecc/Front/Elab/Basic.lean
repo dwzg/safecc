@@ -328,6 +328,15 @@ def localName (x : String) : E Ident := do
   set { s with used := c :: s.used }
   return c
 
+/-- The name of the array of the character string literal whose
+characters have the values `vs` (§6.4.5p6): the elaborator declares one
+such array for each literal of a translation unit before its
+declarations (`Ast.strDecls`), and a literal designates it. Identical
+literals designate the same array, which §6.4.5p7 permits. Its name has
+a `.`, so no identifier of the source is that name (§6.4.2.1). -/
+def strName (vs : List Nat) : String :=
+  ".lit" ++ String.join (vs.map fun v => "." ++ toString v)
+
 /-- A core name for an object with static storage duration that the source
 does not name at file scope (an object of a block, §6.2.4p3, or the array
 of a string literal, §6.4.5p6): `x.1`, `x.2`, ... No identifier of the

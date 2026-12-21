@@ -621,6 +621,13 @@ def elabExpr : Nat → Ast.Expr → E EV
       | .error e => err e
     | .const _ => err "elaboration: unknown constant"
     | .string (.str k vals) =>
+      -- §6.4.5p6: the array of the literal that the unit declares
+      -- (`Ast.strDecls`), of the type `char [N]`, not `const`-qualified
+      match k, ← lookupId (strName vals) with
+      | .char, some (.var core t _) =>
+        noteRef core
+        return { e := .var core, t := t.ty, lv := true }
+      | _, _ =>
       -- §6.4.5p6: an array of static storage duration with the characters and a zero
       let name ← globalName ".str"
       let size := dm.sizeOf k

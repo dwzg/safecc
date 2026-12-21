@@ -1794,7 +1794,12 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
   | .compound _ [] _, _, h | .compound _ [.mk [] (.list ..)] _, _, h
   | .compound _ (.mk (_ :: _) _ :: _) _, _, h | .compound _ (_ :: _ :: _) _, _, h => by
     simp [qty] at h
-  | .string _, _, h | .generic .., _, h
+  | .string tk, c, h => by
+    obtain ⟨vs, rfl⟩ := qty_string dm σ h
+    simp only [qty] at h
+    repeat' split at h
+    all_goals first | (cases h; done) | (cases h; assumption)
+  | .generic .., _, h
   | .cast tn e, c, h => by
     simp only [qty, castCl] at h
     repeat' split at h
@@ -3345,6 +3350,32 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
             simp [qrun, hσ, pure, Except.pure] at hu ⊢; exact ⟨hu.1, hu.2.1⟩⟩
         · cases ht
       | fn _ _ _ | tdef _ _ => simp [hσ] at ht
+  | .string tk, n + 1, s, c, v, s', ha, ht, he => by
+    obtain ⟨vs, rfl⟩ := qty_string dm σ ht
+    refine Or.inl ?_
+    simp only [qty] at ht
+    rw [elabExpr] at he
+    simp only [lookupId] at he
+    el_simp at he
+    cases hσ : σ.ids (Elab.strName vs) with
+    | none => simp [hσ] at ht
+    | some d =>
+      cases d with
+      | obj t q p =>
+        simp only [hσ] at ht
+        split at ht
+        · cases ht
+          obtain ⟨core, qt, st, hf, hq, -, hv, hl⟩ := ha.obj _ t q p hσ
+          rw [hf] at he
+          simp only [noteRef, StateT.bind, modify, modifyGet, MonadStateOf.modifyGet,
+            StateT.modifyGet, StateT.pure, pure, Except.pure, bind, Except.bind] at he
+          cases he
+          refine ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h, rfl, rfl⟩,
+            rfl, rfl, rfl, hq, rfl, rfl, ?_⟩
+          exact (QL.var hl).mono fun m _ w m' fp hw => by
+            simp [qrun, hσ, pure, Except.pure] at hw ⊢; exact ⟨hw.1, hw.2.1⟩
+        · cases ht
+      | enumC w | fn _ _ _ | tdef _ _ => simp [hσ] at ht
   | .unary op e, n + 1, s, c, v, s', ha, ht, he => by
     refine Or.inl ?_
     simp only [qty] at ht
@@ -3973,7 +4004,6 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
             exact hcast rfl rfl
       · simp [hot] at ht
     | _ => cases ht
-  | .string _, _ + 1, _, _, _, _, _, ht, _
   | .generic .., _ + 1, _, _, _, _, _, ht, _
   | .compound _ [] _, _ + 1, _, _, _, _, _, ht, _
   | .compound _ [.mk [] (.list ..)] _, _ + 1, _, _, _, _, _, ht, _

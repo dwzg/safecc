@@ -622,12 +622,6 @@ theorem mem_zip_get {α β : Type} {xs : List α} {ys : List β} {i : Nat} {x : 
     (h1 : xs[i]? = some x) (h2 : ys[i]? = some y) : (x, y) ∈ xs.zip ys :=
   List.mem_iff_getElem?.2 ⟨i, List.getElem?_zip_eq_some.2 ⟨h1, h2⟩⟩
 
-/-- A string literal is not an expression of the fragment. -/
-theorem asString_qty : ∀ {x : Ast.Expr} {p : IntKind × List Nat}, asString x = some p →
-    qty dm σ x = none
-  | .string (.str _ _), _, _ => rfl
-  | .paren x, _, h => by simp only [asString] at h; simp only [qty]; exact asString_qty h
-
 theorem lok_qty {t : CType} {x : Ast.Expr} (h : lok dm σ t x = true) : (qty dm σ x).isSome := by
   simp only [lok, Bool.and_eq_true] at h
   have h := h.2
@@ -1527,9 +1521,8 @@ theorem initItemsC_succ (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {n : Nat
             · simp only [hx, Option.isSome_none, pure, StateT.pure, Except.pure, Except.ok.injEq,
                 Prod.mk.injEq] at hW
               exact ⟨hW.1.symm, hW.2.symm⟩
-            · have := lok_qty hok
-              rw [asString_qty hx] at this
-              cases this
+            · rw [asString_eq, lelide_str hel] at hx
+              cases hx
           · simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hW
             exact ⟨hW.1.symm, hW.2.symm⟩
           · simp only [get, getThe, MonadStateOf.get, StateT.get, set, StateT.set, bind,

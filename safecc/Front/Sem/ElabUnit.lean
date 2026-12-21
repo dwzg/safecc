@@ -4193,7 +4193,7 @@ theorem elabUnit_progG (hs : PSane dm) {tu : Ast.TransUnit} {fs : List (String �
     intro α p; simp
   simp only [Elab.St.isGlobalName, hany, Bool.or_false, Bool.false_eq_true,
     ↓reduceIte, List.reverse_cons, List.reverse_nil, List.nil_append] at h0
-  change (forIn tu' PUnit.unit _ : Elab.E PUnit) sA = Except.ok (u0, s0) at h0
+  change (forIn (Ast.strDecls tu' ++ tu') PUnit.unit _ : Elab.E PUnit) sA = Except.ok (u0, s0) at h0
   have hsin : scratchId ∈ os.map (·.name) := lunitA_objSub huA _ (List.mem_singleton_self _)
     (by simp [withScratch, scratchObj, PEnv.bind])
   have hinit : UInv dm ptrs fs [] os [(scratchObj (ptrs scratchId), true)]
@@ -4265,7 +4265,7 @@ theorem elabUnit_progG (hs : PSane dm) {tu : Ast.TransUnit} {fs : List (String �
       obtain ⟨⟨out, s5⟩, h5, h⟩ := bind_ok.1 h
       simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
-      exact ⟨rfl, out, h5⟩) tu' _ _ [] fs _ s0 hinit huA rfl h0
+      exact ⟨rfl, out, h5⟩) (Ast.strDecls tu' ++ tu') _ _ [] fs _ s0 hinit huA rfl h0
   dsimp only at h1'
   have e1 := closeUnit_ok h1'
   subst e1

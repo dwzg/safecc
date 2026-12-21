@@ -1134,12 +1134,14 @@ def lobjsOf (src : String) : Option (List (String × Bool)) :=
 
 /-- The integer items of the constant initializer of the first object of
 a source text, each with its offset (after the elaborator's own object,
-`.scratch`, which is the first of the core program). -/
+`.scratch`, which is the first of the core program, and the arrays of the
+string literals, `Ast.strDecls`). -/
 def initOf (src : String) : Option (List (Nat × Int)) :=
   match Id.run (safecc.Front.parseFile Target.rv64 (fun _ => (none : Option String)) "main.c"
       (src ++ "\n")) with
   | .ok tu => match Elab.elabUnit Target.rv64.dataModel tu with
-    | .ok (p, _) => (p.globals.drop 1).head?.map (·.init.filterMap fun | .int o _ v => some (o, v) | _ => none)
+    | .ok (p, _) => ((p.globals.filter (!·.name.startsWith ".lit")).drop 1).head?.map
+      (·.init.filterMap fun | .int o _ v => some (o, v) | _ => none)
     | .error _ => none
   | .error _ => none
 
@@ -1693,7 +1695,8 @@ def tagsN : TypeEnv :=
 #guard lunitOf "int main(void) { int w[2] = L\"a\"; return w[0] - 97; }" == some ["main"]
 #guard lunitOf "int main(void) { char s[1] = \"ab\"; return 0; }" == none
 #guard lunitOf "int main(void) { int s[3] = \"ab\"; return 0; }" == none
-#guard lobjsOf "char s[5] = \"ab\"; int main(void) { return s[1] - 98; }" == some [("s", true)]
+#guard lobjsOf "char s[5] = \"ab\"; int main(void) { return s[1] - 98; }" ==
+  some [(".lit.97.98", true), ("s", true)]
 #guard initOf "char s[5] = \"ab\"; int main(void) { return s[1] - 98; }"
   == some [(0, 97), (1, 98), (2, 0)]
 
@@ -1793,7 +1796,8 @@ example : ∃ m', LRun dm σp sm.1 (.compound [.decl 1 (.decl [.prim "char"]
 -- with designators of union members and string literals (§6.7.9p7, p14)
 #guard lobjsOf "union U { int i; char c; } u = { .c = 7 };
   struct S { char s[4]; int n; } t = { \"ab\", 2 };
-  int main(void) { return u.c - 7 + t.n - 2; }" == some [("u", true), ("t", true)]
+  int main(void) { return u.c - 7 + t.n - 2; }" ==
+  some [(".lit.97.98", true), ("u", true), ("t", true)]
 -- the string's characters and its null character; the rest of `s` stays
 -- zero (§6.7.9p10, p21)
 #guard initOf "struct S { char s[4]; int n; } t = { \"ab\", 2 }; int main(void) { return 0; }"
@@ -1994,7 +1998,7 @@ def lobjTys (src : String) : Option (List (String × CType)) :=
 #guard lobjTys "int a[] = {1, 2, 3}; int main(void) { return a[2] - 3; }"
   == some [("a", .array (.int .int) 3)]
 #guard lobjTys "char s[] = \"ab\"; int main(void) { return s[1] - 98 + s[2]; }"
-  == some [("s", .array (.int .char) 3)]
+  == some [(".lit.97.98", .array (.int .char) 3), ("s", .array (.int .char) 3)]
 #guard lobjTys "int m[][2] = {{1, 2}, {3, 4}, {5}}; int main(void) { return m[2][0] - 5 + m[2][1]; }"
   == some [("m", .array (.array (.int .int) 2) 3)]
 #guard lobjTys "int a[] = {[4] = 1}; int *p = a + 4; int main(void) { return *p - 1 + a[0]; }"
@@ -3784,5 +3788,41 @@ def bothReject (src : String) : Bool := lunitOf src == none && !elabOk src
 #guard coreRun "struct P { int x, y; };
   static struct P mk(void) { struct P p; p.x = 1; p.y = 2; return p; }
   int main(void) { return mk().y; }" == some 2
+
+/-! ## String literals (§6.4.5p6, p7) -/
+
+-- a character string literal designates an array of its characters and a
+-- null character, with static storage duration, which the unit declares
+-- before its own declarations, one for each distinct literal (§6.4.5p7
+-- leaves it unspecified whether identical literals share one)
+#guard lobjsOf "static int len(const char *s) { int n = 0; while (s[n]) n++; return n; }
+  int main(void) { return len(\"hello\") + len(\"ab\") + len(\"hello\"); }" ==
+  some [(".lit.104.101.108.108.111", true), (".lit.97.98", true)]
+#guard coreRun "static int len(const char *s) { int n = 0; while (s[n]) n++; return n; }
+  int main(void) { return len(\"hello\") + len(\"ab\") + len(\"hello\"); }" == some 12
+-- the array is `const`, the literal is not: it converts to `char *`
+-- (§6.4.5p6), and `sizeof` gives the size of the array (§6.5.3.4p2)
+#guard lunitOf "int main(void) { char *p = \"xyz\"; return p[1] + (int)sizeof \"xyz\"; }" ==
+  some ["main"]
+#guard coreRun "int main(void) { char *p = \"xyz\"; return p[1] + (int)sizeof \"xyz\"; }" == some 125
+#guard (lunitIn (fun _ => default) "int main(void) { return \"a\"[0]; }").map
+  (·.2.map fun o => (o.name, o.const)) == some [(".scratch", false), (".lit.97", true)]
+-- the empty literal is an array of one null character
+#guard lunitOf "int main(void) { return \"\"[0]; }" == some ["main"]
+#guard coreRun "int main(void) { return \"\"[0]; }" == some 0
+-- a literal in an initializer of a pointer, in a condition, and an array
+-- initialized by a literal, which copies it (§6.7.9p14)
+#guard lunitOf "int main(void) { const char *t = \"ab\"; char s[] = \"ab\"; s[0] = 'c';
+  if (\"q\"[0] == 'q') return s[0] - t[0]; return 9; }" == some ["main"]
+#guard coreRun "int main(void) { const char *t = \"ab\"; char s[] = \"ab\"; s[0] = 'c';
+  if (\"q\"[0] == 'q') return s[0] - t[0]; return 9; }" == some 2
+-- modifying the array is undefined (§6.4.5p7): the program is of the
+-- fragment, and the store fails, the array being in read-only storage
+#guard lunitOf "int main(void) { char *p = \"ab\"; p[0] = 'x'; return 0; }" == some ["main"]
+#guard coreRun "int main(void) { char *p = \"ab\"; p[0] = 'x'; return 0; }" == none
+-- still outside: a wide string literal, and a literal in the initializer
+-- of an object with static storage duration
+#guard lunitOf "int main(void) { return L\"ab\"[0]; }" == none
+#guard lunitOf "const char *g = \"ab\"; int main(void) { return g[0]; }" == none
 
 end SemTests

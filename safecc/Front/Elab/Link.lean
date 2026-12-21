@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Elab.Stmt
-import safecc.Front.Split
+import safecc.Front.Strings
 
 /-!
 # Translation units and the program
@@ -312,8 +312,9 @@ def elabUnits (dm : DataModel) (tus : List (String × Ast.TransUnit)) (guard : B
       let unit : E Unit := do
         -- the elaborator's own object, in scope in the whole unit
         let _ ← scratchVar
+        -- the arrays of the string literals (§6.4.5p6, `Ast.strDecls`), then
         -- each declaration with one declarator (§6.7p1, `Ast.splitUnit`)
-        for d in Ast.splitUnit tu do
+        for d in Ast.strDecls (Ast.splitUnit tu) ++ Ast.splitUnit tu do
           match d with
           | .fn l specs d kr body =>
             modify fun s => { s with line := l }
