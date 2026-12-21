@@ -116,15 +116,19 @@ the code.
 **Serious**
 
 - **`elabUnit_runStatic` was vacuous.** Its conclusion `∃ m0, … ∀ v m',
-  RunsFrom … m0 v m' → …` can be met by a memory `m0` whose frame counter
-  is already past the room. With that memory no run of `main` exists, so
-  the theorem guarantees nothing. The auditor's Lean proof checks.
-  - Being fixed: the statement is to be strengthened, and witnesses are
-    to show it holds of concrete programs.
-  - The source-to-ELF theorem must not be built on the old statement.
+  RunsFrom … m0 v m' → …` could be met by a memory whose frame counter
+  was already past the room.
+  - **Fixed** in 904e806. The theorem now holds for every memory that
+    satisfies `InitMem`, which is defined from the source and has exactly
+    one solution; the theorem proves that the solution exists.
+  - Witnesses for concrete programs are in `safecc_tests/Witness.lean`.
+  - The auditor's proof no longer type-checks against the new statement.
+  - Still open: that `linitObjs` succeeds on that memory is not proved in
+    general. The witnesses check it for their programs.
 - **The back-end theorems start from the core program, not the C source,
   and the front end was missing from the trusted base.**
-  - The source-to-ELF theorem is in progress.
+  - The source-to-ELF theorem `elabUnit_compile_exit` is proved, in
+    5ed2546.
   - The safety manual's table needs a row for the front end. Its "Sail
     model" row overstates the bridge, which covers RV64 on bare metal
     only.
@@ -169,8 +173,8 @@ the code.
 
 - A trap's status 134 cannot be told apart from `return 134`.
 - Volatile accesses to ordinary memory are not in the trace.
-- No headline theorem has a concrete-program witness yet; witnesses are
-  being added.
+- Witnesses for concrete programs: `safecc_tests/EndToEnd.lean` and
+  `safecc_tests/Witness.lean`.
 - The surface semantics is looser than C17 in places that only strengthen
   the theorems:
   - bounds are checked per allocation;
