@@ -11,10 +11,13 @@ agent's mistakes in the statements themselves.
 
 \subsection{The trusted base}
 
-\Cref{tab:tcb} lists what is trusted and not proved. It extends the table
-of the safety manual (\lean{docs/safety-manual/README.md}, section 3)
-with the rows the back-end audit found missing: the front end, and the
-machine model where the Sail bridge does not reach.
+\Cref{tab:tcb} lists what is trusted and not proved. It follows the
+table of the safety manual (\lean{docs/safety-manual/README.md},
+section 3), which gained, after the back-end audit, rows for the parts of
+the front end the theorems do not cover and for the reach of the Sail
+bridge. It adds the statement lock and the mutation script to the review
+tools, and leaves out the manual's row for an external assembler and
+linker, which the driver no longer calls.
 
 \begin{table}[t]
 \small
@@ -27,26 +30,40 @@ Lean's kernel and the axioms \lean{propext}, \lean{Classical.choice},
   axioms of each locked theorem, and the trust linter bans
   \lean{sorry}, \lean{axiom} and the other escapes. Proofs could be
   rechecked by an independent checker; we have not done so.\\
-Lean's code generator, runtime, and the C compiler and linker shipped
-with Lean & Turn the proved Lean function \lean{compile} into the
-  \lean{safecc} executable. Unverified.\\
+Lean's code generator, its runtime (\lean{lean.h}), and the C
+compiler and linker shipped with Lean & Turn the proved Lean function
+  \lean{compile} into the \lean{safecc} executable. Unverified.\\
+The constructor-index functions \lean{I.ctorIdx} that Lean generates &
+  The one exemption of the trust linter: Lean implements them with
+  \lean{unsafe} code it writes itself.\\
 The driver \lean{Main.lean} & Reads files and writes the executable.
   Kept thin; unverified.\\
+Translation phases 1 to 7: the lexer, the preprocessor and the parser &
+  The end-to-end theorem starts from the syntax tree. The lexer is proved
+  against its own specification of §6.4 (\lean{lex_sound}) and the
+  parser against the grammar of Annex A.2 (\lean{parse_sound}), but
+  neither is composed with the theorem; the preprocessor is unproved.
+  Differential tests against clang.\\
+The rewrite \lean{Ast.splitUnit} & Gives each declarator of
+  \lean{struct {...} x, y;} its own declaration before the semantics
+  reads the unit. The surface semantics is defined on the split unit;
+  that the split preserves the meaning of C17 is argued in prose, not
+  proved (\cref{sec:elaborator}).\\
 The surface semantics & It \emph{is} the specification of C source.
   Checked against the standard by the clause citations and the audits
   only. Shares the memory model, layout and integer arithmetic with the
   core, so an error there is invisible to the theorems
   (\cref{sec:looser}).\\
-The front end outside the fragment & The preprocessor, the elaborator on
-  programs outside the fragment, \lean{Ast.splitUnit} for declarations
-  with several declarators, and on RV32 the lowering of 64-bit integers
-  (\lean{Front.Wide}). Differential tests only.\\
+The lowering of 64-bit integers on RV32 (\lean{Front.Wide}) & Unproved;
+  on RV32 the theorems start from the program after it. Differential
+  tests only.\\
 \lean{safecc.Rv} on RV32 and in Linux user mode & Tied to the Sail
-  model only for RV64 on bare metal in machine mode
-  (\lean{SailBridge.compiled_elf_exit}). Elsewhere it is our model,
-  checked by QEMU runs.\\
-The Sail RISC-V model & The reference for the bridge. Assumed to match
-  the hardware.\\
+  model only for RV64 on bare metal in machine mode, from reset to the
+  final environment call (\lean{SailBridge.compiled_elf_exit}). For
+  RV32, and for the Linux process the end-to-end theorem speaks of, it is
+  our model, checked by QEMU runs.\\
+The Sail RISC-V model & The reference for the bridge, and the official
+  formal model of RISC-V. Assumed to match the hardware.\\
 The loader and the \lean{exit} system call & Assumed of the environment:
   the segments are where the file says, and \lean{ecall} with 93 in
   \lean{a7} ends the process with status \lean{a0}. A Linux parent sees
@@ -107,9 +124,16 @@ in the agent's own report (\cref{sec:built}). The lock
 \lockedAll{} declarations, the statement printed in full, a SHA-256
 digest of the statement printed with every implicit argument, and the
 axioms it depends on; for the \lockedDefs{} definitions that give the
-statements their meaning (\lean{lunit}, \lean{LProg.RunsFrom},
-\lean{InitMem}, \lean{cLTS}, \lean{Rv.eflts} and others), also the body.
-The \lockedThms{} theorems include every headline theorem of this paper.
+statements their meaning, also the body. These are \lean{lunit} and the
+definitions it is made of (\lean{lunitA}, \lean{lfileDecl},
+\lean{lunitOk}, \lean{linitC}); \lean{InitMem} and the definitions it is
+made of; \lean{linitObjs}, \lean{lprotect}, \lean{ZeroObjs},
+\lean{LProg.Returns} and \lean{LProg.RunsFrom}; and \lean{cLTS} and
+\lean{Rv.eflts}, the transition systems of the core program and of the
+machine. The \lockedThms{} theorems include every headline theorem of
+this paper, among them the three forms of the end-to-end theorem, the
+source-level theorems of the safe profile and the back-end theorems for
+every device input.
 CI fails when one changes, until the lock is rewritten in the same
 commit, where the diff shows the change to a reviewer. Since it was
 added, the lock has been rewritten \lockChanges{} times, each with the
@@ -120,7 +144,14 @@ requires each to be reported.
 
 The lock makes changes visible. It does not judge them: a statement that
 was vacuous when it was locked stays vacuous. That is what the audits are
-for.
+for. Nor does it see what it does not cover. It locked the body of
+\lean{lunit}, but not, at first, the definitions \lean{lunit} calls; when
+\lean{lfileDecl} was changed to read \lean{static} at file scope
+(a81ca4a), what every end-to-end theorem means changed, and the lock
+reported nothing. The commit said so, and the next commit locked
+\lean{lunitA}, \lean{lfileDecl} and \lean{lunitOk} (6a2cd9b). The lock
+still covers a definition's body and not, recursively, everything it
+calls.
 
 \paragraph{Mutants of the elaborator.} Are the theorems strong enough to
 notice a wrong elaborator? \lean{scripts/check-mutants.sh} plants one

@@ -124,6 +124,17 @@ each function. \lean{InitMem} is a function of the unit and the
 platform, so no other memory can be chosen in its place. This definition
 is the fix for the vacuity of \cref{sec:vacuity}.
 
+From \lean{InitMem}, \lean{linitObjs} runs the initializers of the
+objects (§5.1.2p1, §6.7.9) and \lean{lprotect} places the \lean{const}
+ones in read-only storage (§6.7.3p6). That the initializers succeed is
+proved for every unit \lean{lunit} accepts (\lean{elabUnit_linitObjs}),
+because \lean{lunit} checks that each initializer is a constant
+expression (§6.7.9p4, §6.6p7--p9) whose evaluation at the object's
+address has no undefined behaviour: no pointer arithmetic leaves its
+object (§6.5.6p8), no conversion gives a misaligned pointer
+(§6.3.2.3p7), and each scalar it stores lies inside its object, aligned
+(\lean{linitC}).
+
 \subsection{Where the surface semantics differs from the standard}
 \label{sec:looser}
 
@@ -131,22 +142,36 @@ The surface semantics is not the standard. We list the differences we
 know of. They were found by the agents while they wrote the semantics,
 and by the front-end audit.
 
-\paragraph{Looser: programs the standard forbids are accepted.}
-\lean{lunit} does not check several constraints that the elaborator
-does check: \lean{case} and \lean{default} outside a \lean{switch};
-\lean{break} or \lean{continue} outside a loop; duplicate labels or
-\lean{case} values; \lean{goto} to a label that does not exist;
-\lean{return;} in a function that returns \lean{int}; non-constant
-initializers of static objects; the return type of \lean{main}; a
-parameter declared again in the body; repeated declarations in a block
-(\lean{int x; int x;}); and the kind of a tag (\lean{enum E} is read as
-\lean{int}, and clashes between kinds of tags are left to the
-elaborator). Since every theorem assumes that the elaborator accepted the
-program, the theorems are unaffected. But the set of programs ``in the
-fragment'' is in effect defined by the elaborator, not by the semantics.
-Of the \runReject{} programs of \lean{tests/Run/reject}, which violate a
-constraint, \lean{lunit} accepts \runRejectLunit{}
-(\cref{tab:fragment}).
+\paragraph{Constraints that \lean{lunit} checks itself.} An earlier
+version of \lean{lunit} left several constraints of the standard to the
+elaborator, so that the set of programs ``in the fragment'' was in effect
+defined by the elaborator. The front-end audit listed them. \lean{lunit}
+now keeps what it reads only if it meets them (\lean{lunitOk}, a5f49a1,
+5d465ac): \lean{case} and \lean{default} only in a \lean{switch}
+(§6.8.1p2), \lean{break} only in a loop or \lean{switch} (§6.8.6.3p1),
+\lean{continue} only in a loop (§6.8.6.2p1); no two \lean{case} values
+equal after promotion and at most one \lean{default} in a \lean{switch}
+(§6.8.4.2p3); unique labels in a function, and each \lean{goto} naming
+one of them (§6.8.1p3, §6.8.6.1p1); \lean{return;} only in a \lean{void}
+function and \lean{return e;} only in another (§6.8.6.4p1); no
+identifier declared twice without linkage in one block, a parameter in
+the outermost block of the body included (§6.7p3, §6.2.1p4); every
+initializer of an object of static storage duration a constant
+expression (§6.7.9p4, §6.6p7--p9) whose evaluation is defined
+(\lean{linitC}); and \lean{main} returning \lean{int} with no parameters
+or with \lean{(int, char **)} (§5.1.2.2.1p1). Each violation is tested to
+be rejected by both \lean{lunit} and the elaborator.
+
+\paragraph{Looser: programs the standard forbids are accepted.} Some
+remain. Enumeration tags are not tracked: \lean{enum E} is read as
+\lean{int} even where no \lean{E} is visible, and clashes between the
+kinds of tags (§6.7.2.3) are left to the elaborator. A typedef name
+declared again in a block is not checked to denote the same type
+(§6.7p3). An address constant formed with \lean{?:}, which §6.6p9 does
+not list, is accepted. Since every theorem assumes that the elaborator
+accepted the program, the theorems are unaffected. Of the \runReject{}
+programs of \lean{tests/Run/reject}, which violate a constraint,
+\lean{lunit} accepts \runRejectLunit{} (\cref{tab:fragment}).
 
 \paragraph{Looser: undefined behaviour given a meaning.} These make the
 theorems stronger, not weaker. Bounds are checked per allocation, not per
@@ -159,6 +184,9 @@ only for the initial call (§5.1.2.2.3).
 \paragraph{Stricter: valid programs without a meaning.} For these the
 theorem says nothing, although the program is valid C.
 \begin{itemize}
+\item The address constant \lean{int *p = s.arr;} at file scope, with
+  \lean{arr} an array member, is rejected by \lean{lunit}, although
+  §6.6p9 allows it.
 \item Reading an uninitialized byte is undefined even through
   \lean{unsigned char}, which has no trap representation (§6.2.6.1p5,
   §6.3.2.1p2). A byte-wise copy of a partly initialized array is

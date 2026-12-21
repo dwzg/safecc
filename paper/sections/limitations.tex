@@ -7,15 +7,21 @@ and the limits found while writing this paper.
 \paragraph{The source-level theorem.}
 \begin{itemize}
 \item The fragment (\cref{sec:fragment}) covers \runDefinedInside{} of
-  the \runDefined{} test programs with defined behaviour. Its growth is
-  item~1 of the open work, the largest.
+  the \runDefined{} test programs with defined behaviour, and
+  \runOrdinaryInside{} of the \runOrdinary{} ordinary programs. Its
+  growth is item~1 of the open work, the largest: function pointers,
+  parameters of multidimensional array type, structures that point to
+  their own type, static objects in blocks and string literals in
+  expressions are among the first reasons programs are outside
+  (\cref{tab:reasons}).
 \item Only executions in which \lean{main} returns are covered, in one
   direction. Divergence, undefined behaviour and running out of memory
-  in the source give no claim.
-\item The end-to-end theorem starts the surface run from the memory the
-  core start-up computes. That the surface initializers succeed on the
-  zeroed memory, which ties that memory back to the source, is not
-  proved in general; the witnesses check it for their programs.
+  in the source give no claim. The converse direction of the front end,
+  from the core program back to the surface semantics, is not proved; it
+  is what the safe profile needs to say that an exit by a trap is an
+  undefined behaviour of the source.
+\item The theorem with the parameters of \lean{main} covers only the call
+  with \lean{argc} 0.
 \item The surface semantics fixes one order of evaluation; that every
   order gives the same result is proved only for integer expressions
   without side effects, and the orders considered choose which operand
@@ -23,7 +29,6 @@ and the limits found while writing this paper.
 \item The surface semantics differs from C17 in the ways listed in
   \cref{sec:looser}; in particular it is stricter on uninitialized
   \lean{unsigned char} and on bit-fields that share a byte.
-\item \lean{main} is called with \lean{argc} 0 only.
 \end{itemize}
 
 \paragraph{Unproved parts of the compiler.}
@@ -39,8 +44,9 @@ and the limits found while writing this paper.
 \paragraph{The machine.}
 \begin{itemize}
 \item The Sail bridge on RV32 (item~8), and for Linux user mode.
-\item Device answers that change with time are proved for the passes,
-  not for \lean{compile}.
+\item The source-level theorems of the safe profile hold for the
+  layout's own device input only; \lean{compileChecked_correct} has no
+  version for every input.
 \end{itemize}
 
 \paragraph{The safe profile.} Pointers that are members and arrays of
@@ -50,8 +56,8 @@ counted pointers moved by a variable index (item~6); variadic functions
 (item~10); unions as values and volatile objects that are not device
 registers (item~11); pointers that may point to one of several objects
 (item~12); \lean{const} pointers of static storage duration (item~13).
-And the composition of the safe-profile theorems with the front end
-(\cref{sec:safe}).
+And a meaning for the source of what the executable of the safe
+profile does when the source run does not return (\cref{sec:safe}).
 
 \paragraph{Evidence.} An independent review of the statements by a
 person; a recheck of the proofs by an independent checker; mutants for

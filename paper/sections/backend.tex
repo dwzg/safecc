@@ -95,9 +95,18 @@ machine records one for each load or store to a device. The theorem
 relates the machine's trace to the device events of the source, in
 order and with their values (§5.1.2.3p6). Volatile accesses to ordinary
 objects are not part of the trace. \lean{compile_correct} is stated for
-the layout's fixed device-input function. The version for device answers
-that change with time is proved for \lean{toRv_correct}
-(\lean{toRv_timed}) and in the Sail bridge, not for \lean{compile}.
+the layout's own device-input function. \lean{compile_correct_input}
+holds for every input: what a volatile read returns is unknown to the
+implementation (§6.7.3p7), and the executable does not depend on it
+(\lean{compile_withInput}), so for every function \lean{I} with which
+the devices may answer, if the core program does not fail with its reads
+answered by \lean{I}, the machine whose devices answer by \lean{I}
+behaves as it does. For a device whose answers change with time,
+and a core program that does not fail for any input,
+\lean{compile_timed} shows that each run is that of the machine with one
+such input (\lean{Rv.frun_limit}). \lean{Pipeline.toRv_elf_exit_input}
+and \lean{Pipeline.toRv_elf_exit_timed} are the same at the level of the
+linked code and the ELF file (0fec4c4).
 
 \subsection{Run-time checks}
 
