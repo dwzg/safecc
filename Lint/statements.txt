@@ -45,6 +45,8 @@ theorem safecc.Front.Sem.elabUnit_runStart
 theorem safecc.Safe.compileSafe_correct
 theorem safecc.Safe.compileBounded_correct
 theorem safecc.Safe.checked_fault
+theorem safecc.Safe.elabUnit_compileChecked_exit_src
+theorem safecc.Safe.elabUnit_compileBounded
 
 ## Definitions that give the statements their meaning
 def safecc.Front.Sem.lunit
