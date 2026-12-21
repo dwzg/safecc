@@ -2284,9 +2284,16 @@ int main(void) { struct { int x; } v = {1}; struct P p = {2}; struct Q { int q; 
   struct { int x; } p = {i}; r = r + p.x; } return r; }" == some 3
 -- §6.7p2: without a declarator it declares nothing
 #guard lunitOf "int main(void) { struct { int x; }; return 0; }" == none
--- with several declarators it is kept whole (`Ast.splitUnit`), which the
--- fragment does not take
-#guard lunitOf "int main(void) { struct { int x; } a, b; return 0; }" == none
+-- with several declarators, the declarators after the first name it by
+-- `Elab.anonTag` (`Ast.splitUnit`): all of one type (§6.7.2.3p5)
+#guard lunitOf "int main(void) { struct { int x; } a, b; a.x = 2; b = a; return b.x; }"
+  == some ["main"]
+#guard coreRun "int main(void) { struct { int x; } a, b; a.x = 2; b = a; return b.x; }"
+  == some 2
+#guard lunitOf "int main(void) { struct { int x; } a, *p = &a, c[2]; p->x = 3; c[1] = a;
+  return c[1].x; }" == some ["main"]
+#guard coreRun "int main(void) { struct { int x; } a, *p = &a, c[2]; p->x = 3; c[1] = a;
+  return c[1].x; }" == some 3
 
 -- at file scope too, each specifier without a tag declares a new type,
 -- numbered with those of the blocks
@@ -2563,8 +2570,35 @@ example (dm : DataModel) (hs : PSane dm) (n : Nat) (u : Bool) (tag : Option Stri
 -- (§6.2.1p4), a type without a tag (§6.7.2.3p5)
 #guard (Ast.splitDecl (.decl [.typedefName "T"] [⟨.mk [] (.ident "T"), none⟩,
   ⟨.mk [] (.ident "U"), none⟩])).length == 1
-#guard (Ast.splitDecl (.decl [.su false none []] [⟨.mk [] (.ident "a"), none⟩,
+-- a type without a tag whose declarators define one too, which
+-- `Elab.anonTag` would name (§6.7.2.3p5)
+#guard (Ast.splitDecl (.decl [.su false none []] [⟨.mk [] (.array (.ident "a") []
+  (some (.sizeofT (.mk [.su false none []] (.mk [] .none))))), none⟩,
   ⟨.mk [] (.ident "b"), none⟩])).length == 1
+#guard coreRun "struct { int a; } x[sizeof(struct { long b; long c; })], y;
+  int main(void) { return sizeof(y); }" == some 4
+#guard coreRun "int main(void) { struct { int a; } x = {sizeof((struct { long b; long c; }){1, 2})}, y;
+  return sizeof(y) + x.a; }" == some 20
+-- but split otherwise: a structure or union type without a tag by
+-- `Elab.anonTag`, an enumeration without a tag by `int` (§6.7.2.2p4)
+#guard (Ast.splitDecl (.decl [.su false none []] [⟨.mk [] (.ident "a"), none⟩,
+  ⟨.mk [] (.ident "b"), none⟩])) matches
+  [.decl [.su false none []] [_], .decl [.suRef false ".anon"] [_]]
+#guard Elab.anonTag == ".anon"
+#guard (Ast.splitDecl (.decl [.enum none [.mk "A" none] false] [⟨.mk [] (.ident "a"), none⟩,
+  ⟨.mk [] (.ident "b"), none⟩])).length == 2
+-- untagged definitions with several declarators at file scope (§6.7p1,
+-- §6.7.2.3p5), of objects and typedef names, and in member lists
+def anonMulti : String := "struct { int a; } x, y = {4}, *p = &x;
+union { int i; char c; } u, v[2];
+enum { A, B, C } e, f = C;
+typedef struct { long l; } T, *PT;
+struct S { struct { int a; } m, n[2]; int z; } s;
+int main(void) { x = y; p->a = p->a + 1; v[1].i = 2; u = v[1]; e = B; T t = {3}; PT q = &t;
+  s.n[1].a = 6; s.m = s.n[1];
+  return x.a + u.i + e + f + (int)q->l + s.m.a; }"
+#guard lunitOf anonMulti == some ["main"]
+#guard coreRun anonMulti == some 19
 #guard (Ast.splitDecl (.decl [.su false (some "S") []] [⟨.mk [] (.ident "a"), none⟩,
   ⟨.mk [] (.ident "b"), none⟩])).length == 2
 #guard coreRun "typedef int T; int main(void) { T T = 3, U = T; return U; }" == some 3
