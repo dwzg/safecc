@@ -625,7 +625,10 @@ aligned as that type (a unit of the size of the type, at an offset
 that is a multiple of it): a bit-field that would cross the end of a
 unit starts the next one; a bit-field of width 0 ends the unit
 (§6.7.2.1p12). The structure is aligned as the declared types of its
-named bit-fields (`align`). A union of the fragment has no bit-fields.
+named bit-fields (`align`). A named bit-field of a union, like each of
+its members, starts at the first bit of the union (§6.7.2.1p16), in a
+member of the core type of its own; an unnamed bit-field of a union
+with a width is not of the fragment.
 An anonymous structure or union (§6.7.2.1p13) is laid out as an
 ordinary member, which the implementation names `.i`, after the number
 `i` of the members before it (`Elab.isAnonMember`). A flexible array
@@ -651,7 +654,19 @@ def lpack (dm : DataModel) (E : TypeEnv) (u : Bool) : LPack → List LMem → Op
         start := none } ms
     | none => none
   | p, .bits x k w :: ms =>
-    if u then none else
+    if u then
+      -- a bit-field of a union is at its first bit, in a member of its own
+      if w = 0 then lpack dm E u p ms
+      else
+        match x with
+        | some y =>
+          lpack dm E u { p with
+            ms := p.ms ++ [{ name := s!".bf{p.runs}", ty := .array (.int .uchar) ((w + 7) / 8) }]
+            runs := p.runs + 1
+            bfs := p.bfs ++ [{ name := y, run := s!".bf{p.runs}", bit := 0, width := w, kind := k }]
+            align := max p.align (dm.sizeOf k) } ms
+        | none => none
+    else
     let st := p.start.getD p.cur
     let bp := if p.start.isNone then 8 * p.cur else p.bitpos
     let unit := 8 * dm.sizeOf k
@@ -1813,8 +1828,16 @@ theorem lpack_noFlex (dm : DataModel) (E : TypeEnv) (u : Bool) :
   | p, .bits x k w :: ms, q, hb, h => by
     simp only [lpack] at h
     have hb' := fun m hm => hb m (List.mem_cons_of_mem _ hm)
-    split at h
-    · cases h
+    by_cases hu : u = true
+    · rw [if_pos hu] at h
+      by_cases hw : w = 0
+      · rw [if_pos hw] at h
+        exact lpack_noFlex dm E u _ ms q hb' h
+      · rw [if_neg hw] at h
+        rcases x with _ | y
+        · cases h
+        · exact (lpack_noFlex dm E u _ ms q hb' h :)
+    rw [if_neg hu] at h
     split at h
     · rw [lpack_noFlex dm E u _ ms q hb' h]
     · rw [lpack_noFlex dm E u _ ms q hb' h]

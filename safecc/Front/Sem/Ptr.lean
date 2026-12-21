@@ -99,7 +99,7 @@ structure PEnv where
   §6.8.6.4p1) or reaches the `}` that ends it, where using the value is
   undefined (§6.9.1p12). -/
   call : String → List SV → Mem → Except Err (Option SV × Mem) := fun _ _ _ => .error .unseq
-  /-- The bit-fields of the structure types (§6.7.2.1p9, p11): for a
+  /-- The bit-fields of the structure and union types (§6.7.2.1p9, p11, p16): for a
   type, its named bit-fields, each in the member of the core type that
   holds the run of bit-fields it belongs to, from a bit of that member,
   with its width and declared type (the psABI's layout, as

@@ -129,7 +129,19 @@ theorem lpack_inv {dm : DataModel} {E : TypeEnv} {u : Bool} {l0 : List LMem} :
     simp only [lpack] at h
     have hl' : ∀ m ∈ l, m ∈ l0 := fun m hm => hl m (List.mem_cons_of_mem _ hm)
     split at h
-    · cases h
+    · split at h
+      · exact lpack_inv l _ q h hl' hI
+      · rcases x with _ | y
+        · cases h
+        · refine lpack_inv l _ q h hl' ⟨fun m hm => ?_, fun b hb => ?_⟩
+          · simp only [List.mem_append, List.mem_singleton] at hm
+            rcases hm with hm | rfl
+            · exact hI.1 m hm
+            · exact .inr (.inl ⟨isRunMember_bf _, _, by omega, rfl⟩)
+          · simp only [List.mem_append, List.mem_singleton] at hb
+            rcases hb with hb | rfl
+            · exact hI.2 b hb
+            · exact ⟨k, w, hl _ List.mem_cons_self⟩
     split at h
     · exact lpack_inv l _ q h hl' ⟨hI.1, hI.2⟩
     · refine lpack_inv l _ q h hl' ⟨?_, ?_⟩
@@ -180,7 +192,15 @@ theorem lpack_flex {dm : DataModel} {E : TypeEnv} {u : Bool} :
   | .bits x k w :: l, p, q, h => by
     simp only [lpack] at h
     split at h
-    · cases h
+    · split at h
+      · rcases lpack_flex l _ q h with e | ⟨x', t', c', e, hm⟩
+        · exact .inl e
+        · exact .inr ⟨x', t', c', e, List.mem_cons_of_mem _ hm⟩
+      · rcases x with _ | y
+        · cases h
+        · rcases lpack_flex l _ q h with e | ⟨x', t', c', e, hm⟩
+          · exact .inl e
+          · exact .inr ⟨x', t', c', e, List.mem_cons_of_mem _ hm⟩
     split at h
     · rcases lpack_flex l _ q h with e | ⟨x', t', c', e, hm⟩
       · exact .inl e

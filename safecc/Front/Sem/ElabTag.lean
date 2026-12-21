@@ -1049,7 +1049,70 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
         simp only [Option.some.injEq, Prod.mk.injEq] at hb'
         obtain ⟨rfl, rfl⟩ := hb'
         cases u
-        case true => simp [lpack] at hq1
+        case true =>
+          simp only [lmemOk, Bool.and_eq_true, decide_eq_true_eq, Option.all_eq_true] at hmok
+          obtain ⟨⟨hk, hwle⟩, hy⟩ := hmok
+          simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte] at hf
+          obtain ⟨r2, s6, h6, hf⟩ := stbind_ok hf
+          simp only [List.forIn_cons, List.forIn_nil] at h6
+          obtain ⟨r3, s7, h7, h6⟩ := stbind_ok h6
+          simp only [Option.isSome_none, Bool.false_eq_true, ↓reduceIte, bne_self_eq_false] at h7
+          obtain ⟨di, s8, h8, h7⟩ := stbind_ok h7
+          have hdi : s8 = s5 ∧ di = { name := y', ty := { ty := .int k, const := false } } := by
+            rcases hdd with ⟨y'', rfl, rfl⟩ | ⟨rfl, rfl⟩
+            · have := elabDeclarator_ldirect (sz := litSize) (sizeOk_lit _) (ptrs := []) rfl rfl h8
+              simpa using this
+            · have := elabDeclarator_none (ptrs := []) rfl h8
+              simpa using this
+          obtain ⟨hs8, rfl⟩ := hdi
+          rw [hs8] at h7
+          simp only at h7
+          obtain ⟨⟨kw, wv⟩, s9, h9, h7⟩ := stbind_ok h7
+          obtain ⟨hs9, hwv⟩ := elabICE_litSize hw h9
+          rw [hs9] at h7
+          simp only at hwv
+          subst hwv
+          simp only [StateT.bind, get, getThe, MonadStateOf.get, StateT.get, bind, Except.bind, pure,
+            Except.pure, hd5] at h7
+          have hbits : ((if (k == IntKind.bool) = true then 1 else dm.width k : Nat)) =
+              (if k = .bool then 1 else dm.width k) := by
+            by_cases e : k = .bool <;> simp [e]
+          have hc1 : (decide (wv < 0) ||
+              decide (wv > (((if (k == IntKind.bool) = true then 1 else dm.width k : Nat)) : Int))) = false := by
+            rw [hbits]
+            simp only [Bool.or_eq_false_iff, decide_eq_false_iff_not, Int.not_lt, gt_iff_lt]
+            exact ⟨h0, by omega⟩
+          have hc2 : (wv.toNat == 0 && y'.isSome) = false := by
+            rcases y' with _ | x
+            · simp
+            · have := (hy x rfl).1; simp; omega
+          simp only [hc1, hc2, Bool.false_eq_true, ↓reduceIte, Bool.or_false] at h7
+          have finB : FileTagsP dm ((CompositeKind.union, c) :: P) σk1 s5 ∧ TagFrame s5 s5 ∧
+              (∀ q ∈ P, ∀ k f, s5.memberQuals.lookup (k, q.2, f) = s5.memberQuals.lookup (k, q.2, f)) ∧
+              OwnQ s5.memberQuals .union c (pms ++ [.bits y' k wv.toNat]) :=
+            ⟨hF5, rfl, fun _ _ _ _ => rfl, hO5.bits _ _ _⟩
+          -- a bit-field of a union: at its first bit, in a member of its own (§6.7.2.1p16)
+          simp only [lpack, ↓reduceIte] at hq1
+          by_cases hw0 : wv.toNat = 0 <;>
+          rcases y' with _ | x <;>
+          (first | (cases hLx : L.contains x) | have hLx : True := trivial) <;>
+          simp only [hw0, beq_self_eq_true, beq_iff_eq, ↓reduceIte, Bool.false_eq_true, bne_self_eq_false,
+            bne_iff_ne, ne_eq, not_false_eq_true, not_true_eq_false, gt_iff_lt, Nat.lt_irrefl,
+            Nat.pos_iff_ne_zero, hLx] at h7 hq1 <;>
+          first
+          | (have := (hy _ rfl).1; omega)
+          | (exact absurd h7 err_bind_ok)
+          | (simp at hq1; done)
+          | (simp only [StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq,
+                Option.some.injEq, StateT.bind, bind, Except.bind] at h7 hq1
+             obtain ⟨rfl, hs7⟩ := h7
+             subst hq1
+             simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h6 hf
+             obtain ⟨rfl, hs6⟩ := h6
+             obtain ⟨rfl, hs''⟩ := hf
+             rw [← hs'', ← hs6, ← hs7]
+             refine ⟨_, rfl, σk1, _, _, _, lfields_snoc hpf hstep, hq', tuple_names ?_ ?_, fin _ _ finB⟩
+             all_goals first | rfl | simp [hqf])
         simp only [lmemOk, Bool.and_eq_true, decide_eq_true_eq, Option.all_eq_true] at hmok
         obtain ⟨⟨hk, hwle⟩, hy⟩ := hmok
         simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte] at hf
