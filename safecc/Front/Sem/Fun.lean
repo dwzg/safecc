@@ -833,6 +833,64 @@ def ZeroObjs (objs : List LObj) (ptrs : String → Pointer) (m0 : Mem) : Prop :=
     a.readOnly = false) ∧
   ∀ o ∈ objs, ∀ o' ∈ objs, (ptrs o.name).prov = (ptrs o'.name).prov → o.name = o'.name
 
+/-- The memory of the platform `pf` before anything is allocated, on a
+target whose addresses have `xlen` bits: no allocation (§6.2.4p2), no
+call in progress, nothing observed yet (§5.1.2.3p6), and the platform's
+placement of objects, its lowest address and the end of the addresses
+below its devices (`Platform.limit`), between which objects lie
+(§6.2.4p2 leaves where to the implementation). -/
+def emptyMem (xlen : Nat) (pf : Platform) : Mem :=
+  { allocs := [], limit := pf.limit (2 ^ xlen), place := pf.place, floor := pf.floor }
+
+/-- The objects `objs` with static storage duration allocated in `m`, in
+order, each an allocation of its own of the size and alignment of its
+type (§6.2.4p2, p3, §6.2.8), whose bytes are all zero (§6.7.9p10,
+§6.2.6.1p5), where the placement of the platform puts it; `none` when
+the memory has no room for one (§5.2.4.1). -/
+def allocObjs : List LObj → Mem → Option Mem
+  | [], m => some m
+  | o :: os, m =>
+    match sizeAlign dm o.σ.tags o.ty with
+    | some (sz, al) =>
+      match m.alloc .object sz al false (List.replicate sz (.byte 0 .empty)) with
+      | some (m', _) => allocObjs os m'
+      | none => none
+    | none => none
+
+/-- The functions `fns` allocated in `m`, in order: a function exists
+throughout the execution (§6.2.4p2 for objects; §6.3.2.3p8, §6.5.3.2p3:
+its designator has an address), which the implementation gives each one
+byte of its own, read-only (§6.7.3p6), where the placement of the
+platform puts it; `none` when the memory has no room (§5.2.4.1). -/
+def allocFuns : List String → Mem → Option Mem
+  | [], m => some m
+  | f :: fs, m =>
+    match m.alloc (.function f) 1 1 true with
+    | some (m', _) => allocFuns fs m'
+    | none => none
+
+/-- The functions of a program of the function definitions `fs`
+(§6.9.1), and, when `main` has parameters, the start-up of the
+implementation that calls it with its arguments (§5.1.2.2.1p1, p2),
+named `.start`, which is no identifier (§6.4.2.1). -/
+def startFuns (fs : List (String × LFun)) : List String :=
+  fs.map (·.1) ++
+    match fs.lookup "main" with
+    | some f => if f.params.isEmpty then [] else [".start"]
+    | none => []
+
+/-- **The memory a program starts with** (§5.1.2p1, §5.1.2.2.1), on the
+platform `pf` of a target whose addresses have `xlen` bits: from the
+memory with nothing in it (`emptyMem`), the objects `objs` with static
+storage duration, in order, each an allocation of its own whose bytes
+are all zero (`allocObjs`, §6.2.4p3, §6.7.9p10), then the functions
+`fns` (`allocFuns`). No call is in progress and nothing has been
+observed. It is a function of the program and the platform: no other
+memory is one a program starts with. -/
+def InitMem (xlen : Nat) (pf : Platform) (objs : List LObj) (fns : List String) (m0 : Mem) :
+    Prop :=
+  (allocObjs dm objs (emptyMem xlen pf)).bind (allocFuns fns) = some m0
+
 /-- The initializations of the objects `objs` with static storage
 duration at the pointers `ptrs`, before the program starts (§5.1.2p1):
 each object with an initializer is initialized as `linitI` says

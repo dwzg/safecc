@@ -11,7 +11,9 @@ What a translation unit of the fragment with objects of static storage
 duration returns from `main`, the core program the elaborator gives
 returns (`elabUnit_runStatic`). The start-up of the core program
 allocates each object zero-filled (`startProgram_globals`, §6.7.9p10),
-which is a layout the surface semantics may start from (`ZeroObjs`); the
+in the memory the program starts with, which is defined from the
+translation unit and the platform (`InitMem`, `allocGs_objs`) and in
+which each object is at its pointer (`ZeroObjs`); the
 start-up's stores of the constant initializers make the memory that the
 initializations of the surface semantics make (`linitObjs`,
 `staticInit_stores`); start-up then places the `const` objects in
@@ -26,7 +28,8 @@ one `char *`, zero-filled, so a null pointer (`argvG`, §5.1.2.2.1p2,
 §6.7.9p10); the surface semantics calls it so too (`LProg.Returns`,
 `argvObj`), and the core call of the entry point computes what `main`
 returns (`start_call`). Both programs with objects and programs of
-functions only are proved (`elabUnit_runStatic`, `elabUnit_run`).
+functions only are proved (`elabUnit_runStatic`, `elabUnit_run`), for
+the executions in which `main` returns.
 -/
 
 namespace safecc.Front.Sem
@@ -567,6 +570,27 @@ theorem start_call (hs : PSane dm) {ctx : Ctx Stmt} (hc : ctx.dm = dm) {frame : 
   rw [callFun]
   ev_simp [hent, hexec, hleave]
 
+/-- The core start-up allocates the objects of the program as the
+surface semantics does (`allocObjs`): they are, in order, those of the
+translation unit (`GlobalsR`), of the same types, whose sizes and
+alignments the types `E` give as the unit's do. -/
+theorem allocGs_objs {ptrs : String → Pointer} {FS : List (String × LFun)} {OS : List LObj}
+    {E : TypeEnv} :
+    ∀ {gs : List GlobalVar} {os : List LObj}, GlobalsR dm ptrs FS OS gs os →
+      (∀ o ∈ os, sizeAlign dm o.σ.tags o.ty = sizeAlign dm E o.ty) →
+      ∀ m, allocGs dm E gs m = allocObjs dm os m
+  | [], [], _, _, _ => rfl
+  | g :: gs, o :: os, h, hsa, m => by
+    obtain ⟨⟨-, hty, -⟩, h⟩ := h
+    rw [allocGs, allocObjs, hty, ← hsa o List.mem_cons_self]
+    rcases sizeAlign dm o.σ.tags o.ty with _ | ⟨sz, al⟩
+    · rfl
+    simp only
+    rcases m.alloc .object sz al false (List.replicate sz (.byte 0 .empty)) with _ | ⟨m', i⟩
+    · rfl
+    exact allocGs_objs h (fun o ho => hsa o (List.mem_cons_of_mem _ ho)) m'
+  | [], _ :: _, h, _, _ | _ :: _, [], h, _, _ => h.elim
+
 /-- **The start-up of a program with objects of static storage duration**
 (§5.1.2p1, §6.7.9p10, §6.7.3p6). When the core program `prog` starts,
 whose objects are those of `OS` (`GlobalsR`), each at its pointer
@@ -601,10 +625,13 @@ theorem static_start {t : Target} {pf : Platform} {prog : Program} {ctx : Ctx St
     ctx.funPtrs.lookup prog.main = some mainPtr ∧
     (∀ fd ∈ prog.funs, ∃ p id, ctx.funPtrs.lookup fd.name = some p ∧ p.prov = .alloc id ∧
       ctx.funcs.lookup id = some fd) ∧ GlobalsAt ptrs OS ctx ∧
-    ∃ m0, ZeroObjs t.dataModel OS ptrs m0 ∧ ∀ m1, linitObjs t.dataModel ptrs OS m0 = .ok m1 →
+    ∃ m0, ZeroObjs t.dataModel OS ptrs m0 ∧
+      (allocObjs t.dataModel OS (emptyMem t.xlen pf)).bind
+        (allocFuns (prog.funs.map (·.name))) = some m0 ∧
+      ∀ m1, linitObjs t.dataModel ptrs OS m0 = .ok m1 →
       m = lprotect ptrs OS m1 ∧ Small t.dataModel ctx m := by
   have hgn : (prog.globals.map (·.name)).Nodup := by rw [hgr.names]; exact hond
-  obtain ⟨hdm, htenv, hpf, -, hmp, hptr, m0, hsm0, hG, hGk, hGinj, -, hsa, hsm, hx0, hfk⟩ :=
+  obtain ⟨hdm, htenv, hpf, -, hmp, hptr, m0, hsm0, hG, hGk, hGinj, -, hsa, hsm, hx0, hfk, hinit⟩ :=
     startProgram_globalsE hs hco hpos hnd hgn (fun g hg => by
       obtain ⟨o, ho, hn, hty, -⟩ := hgr.mem g hg
       obtain ⟨ht, hok, -⟩ := hob o ho
@@ -641,7 +668,15 @@ theorem static_start {t : Target} {pf : Platform} {prog : Program} {ctx : Ctx St
       rw [hn, hl] at hp
       cases hp
       exact hGinj _ _ _ _ id hl hl' hpid (he.symm.trans hpid)
-  refine ⟨hdm, htenv, hpf, hmp, hptr, hga, m0, hzero, fun m1 hl => ?_⟩
+  have hinit' : (allocObjs t.dataModel OS (emptyMem t.xlen pf)).bind
+      (allocFuns (prog.funs.map (·.name))) = some m0 := by
+    rw [← allocGs_objs hgr (fun o ho => ?_)]
+    · exact hinit
+    obtain ⟨ht, hok, -⟩ := hob o ho
+    simp only [ldeclOk, Bool.and_eq_true, Option.any_eq_true, decide_eq_true_eq] at hok
+    obtain ⟨-, ⟨sz, al⟩, h1, -⟩ := hok
+    rw [h1, sizeAlign_ext ht o.ty h1]
+  refine ⟨hdm, htenv, hpf, hmp, hptr, hga, m0, hzero, hinit', fun m1 hl => ?_⟩
   have hfn' : ∀ g f, FS.lookup g = some f → ∃ p, ctx.funPtrs.lookup g = some p := by
     intro g f hf
     obtain ⟨fd, hfd, rfl⟩ := List.mem_map.1 (hfn g f hf)
@@ -887,8 +922,10 @@ theorem startProgram_mainName {t : Target} {prog : Program} {pf : Platform} {ctx
     rfl
 
 /-- `elabUnit_runStatic`, with the memory the core start-up gives: the
-one the surface semantics has once it initializes the objects
-(`linitObjs`) and protects the `const` ones (`lprotect`). -/
+memory `m0` the program starts with (`InitMem`, which no other memory
+is), from which the surface semantics, once it initializes the objects
+(`linitObjs`) and protects the `const` ones (`lprotect`), has the memory
+of the core start-up. -/
 theorem elabUnit_runStaticM {t : Target} {pf : Platform} {frame : String → Nat}
     {tu : Ast.TransUnit} {fs : List (String × LFun)} {os : List LObj} {prog : Program}
     {used : List String} {ctx : Ctx Stmt} {m : Mem} {mainPtr : Pointer} (hs : PSane t.dataModel)
@@ -899,7 +936,8 @@ theorem elabUnit_runStaticM {t : Target} {pf : Platform} {frame : String → Nat
       f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
     (he : Elab.elabUnit t.dataModel tu = .ok (prog, used))
     (hst : startProgram t prog pf = .ok (ctx, m, mainPtr)) (hfr : pf.frame = frame) :
-    ∃ m0, ZeroObjs t.dataModel (os ++ argvObjs (fs.lookup "main"))
+    ∃ m0, InitMem t.dataModel t.xlen pf (os ++ argvObjs (fs.lookup "main")) (startFuns fs) m0 ∧
+      ZeroObjs t.dataModel (os ++ argvObjs (fs.lookup "main"))
         (fun x => (ctx.globals.lookup x).getD default) m0 ∧
       (∀ m1, linitObjs t.dataModel (fun x => (ctx.globals.lookup x).getD default) os m0 = .ok m1 →
         m = lprotect (fun x => (ctx.globals.lookup x).getD default) os m1) ∧
@@ -926,15 +964,17 @@ theorem elabUnit_runStaticM {t : Target} {pf : Platform} {frame : String → Nat
   rcases hcase with ⟨hp, hgr, hmn, hfuns⟩ | ⟨hp, gs, hgr, hgl, hmn, hfuns⟩
   · -- `int main(void)`
     have hE : argvObjs (some f) = [] := by simp [argvObjs, hp]
-    rw [hE, List.append_nil]
+    have hsf : startFuns fs = prog.funs.map (·.name) := by
+      rw [hfuns, hfnames]; simp [startFuns, hfm, hp]
+    rw [hE, List.append_nil, hsf]
     obtain ⟨hond, hdisj⟩ := lunit_distinct hu
-    obtain ⟨hdm, htenv, hpf, hmp, hptr, hga, m0, hzero, hrun⟩ := static_start hs hptrs' hgr hco
+    obtain ⟨hdm, htenv, hpf, hmp, hptr, hga, m0, hzero, hinit, hrun⟩ := static_start hs hptrs' hgr hco
       hpos (by rw [hfuns, hfnames]; exact lunit_names _ _ _ _ hu)
       (fun o ho => ⟨hot o ho, (hob o ho).2.1, (hob o ho).2.2⟩)
       (fun _ _ _ => ⟨hsz, hszp⟩) hond (by rw [hfuns, hfnames]; exact hdisj)
       (by rw [hfuns, hfnames]; exact lunit_noFp hu)
       (fun g f hf => by rw [hfuns, hfnames]; exact lookup_mem_keys hf) hst
-    refine ⟨m0, hzero, fun m1 hl => (hrun m1 hl).1, fun v m' hr => ?_⟩
+    refine ⟨m0, hinit, hzero, fun m1 hl => (hrun m1 hl).1, fun v m' hr => ?_⟩
     obtain ⟨m1, hl, hret'⟩ := hr
     obtain ⟨rfl, hsm⟩ := hrun m1 hl
     have hcf := coreFuns_ofG hfnames (fun fd hfd => hptr fd (by rw [hfuns]; exact hfd))
@@ -951,11 +991,15 @@ theorem elabUnit_runStaticM {t : Target} {pf : Platform} {frame : String → Nat
     have hE : argvObjs (some f) = [argvObj] := by
       have : f.params ≠ [] := fun h => by rw [h] at hp; cases hp
       simp [argvObjs, this]
-    rw [hE]
+    have hsf : startFuns fs = prog.funs.map (·.name) := by
+      have : f.params ≠ [] := fun h => by rw [h] at hp; cases hp
+      rw [hfuns, List.map_append, withRet0_names, hfnames]
+      simp [startFuns, hfm, this, startFun]
+    rw [hE, hsf]
     obtain ⟨hnd, hond, hdisj, hfp, hfn⟩ := args_names hu hfnames
     have hgr' : GlobalsR t.dataModel ptrs fs (os ++ [argvObj]) prog.globals (os ++ [argvObj]) := by
       rw [hgl]; exact (hgr.append globalsR_argv).mono fun o ho => List.mem_append_left _ ho
-    obtain ⟨hdm, htenv, hpf, hmp, hptr, hga, m0, hzero, hrun⟩ := static_start hs hptrs' hgr' hco
+    obtain ⟨hdm, htenv, hpf, hmp, hptr, hga, m0, hzero, hinit, hrun⟩ := static_start hs hptrs' hgr' hco
       hpos (by rw [hfuns]; exact hnd)
       (fun o ho => by
         rcases List.mem_append.1 ho with ho | ho
@@ -967,7 +1011,7 @@ theorem elabUnit_runStaticM {t : Target} {pf : Platform} {frame : String → Nat
       (fun g f hf => by rw [hfuns]; exact hfn g f hf) hst
     have hnone : ∀ o ∈ [argvObj], o.init = none := by simp [argvObj]
     have hconst : ∀ o ∈ [argvObj], o.const = false := by simp [argvObj]
-    refine ⟨m0, hzero, fun m1 hl => ?_, fun v m' hr => ?_⟩
+    refine ⟨m0, hinit, hzero, fun m1 hl => ?_, fun v m' hr => ?_⟩
     · have := (hrun m1 (by rw [linitObjs_append _ _ hnone]; exact hl)).1
       rwa [lprotect_append _ _ _ hconst] at this
     obtain ⟨m1, hl, hret'⟩ := hr
@@ -998,19 +1042,37 @@ declaration and member declaration has one declarator (`Ast.splitUnit`,
 §6.7p1, §6.7.2.1p1, §6.7.6p3), with `int main(void)` or `int main(int argc, char **argv)`
 (§5.1.2.2.1p1), means what the core program the elaborator gives for it
 computes (§5.1.1.2, §5.1.2.2), on the targets' data models (`size_t` is
-`unsigned long`, of the size of a pointer). When the core program starts
-(the start-up may fail on a lack of memory, §5.2.4.1), the objects are
-where the core start-up puts them (`ctx.globals`); there is a memory `m0`
-in which each object, and the object for the arguments of `main` if it
-has parameters (`argvObj`, §5.1.2.2.1p2), is an allocation of its own
-whose bytes are all zero (`ZeroObjs`, §6.7.9p10), and whenever the
-program, started from `m0`, initializes its objects (§5.1.2p1, §6.7.9),
-places the `const` ones in read-only storage (§6.7.3p6) and `main`
-returns `v` (`LProg.RunsFrom`, at some depth of calls; with parameters,
-`main` is called with `argc` 0 and `argv` pointing to that object, from
-a start-up whose frame takes the room `frame ".start"`), the core
-program returns `v` from `main`, a value of `int`, with the same memory,
-and exits with it (§5.1.2.2.3), with enough fuel. -/
+`unsigned long`, of the size of a pointer), when `main` returns.
+
+When the core program starts (the start-up may fail on a lack of memory,
+§5.2.4.1), the objects are where the core start-up puts them
+(`ctx.globals`). The memory the program starts with is defined from the
+translation unit and the platform alone (`InitMem`, §5.1.2p1,
+§6.2.4p2, p3, §6.7.9p10): from a memory with nothing in it, no call in
+progress and nothing observed, each object, and the object for the
+arguments of `main` if it has parameters (`argvObj`, §5.1.2.2.1p2), is
+an allocation of its own whose bytes are all zero, placed by the
+platform, then each function. There is such a memory, and only one (the
+first conjunct; `InitMem` is a function of the unit and the platform).
+For every memory `m0` that is it: each object is at its pointer in it
+(`ZeroObjs`), and whenever the program, started from `m0`, initializes
+its objects (§5.1.2p1, §6.7.9), places the `const` ones in read-only
+storage (§6.7.3p6) and `main` returns `v` (`LProg.RunsFrom`, at some
+depth of calls; with parameters, `main` is called with `argc` 0 and
+`argv` pointing to that object, from a start-up whose frame takes the
+room `frame ".start"`), the core program returns `v` from `main`, a
+value of `int`, with the same memory, and exits with it (§5.1.2.2.3),
+with enough fuel.
+
+The theorem is about the executions of the source in which `main`
+returns, in one direction: it says nothing of executions that diverge,
+that have undefined behaviour, or whose start-up runs out of memory, and
+nothing of what the core program does when the source has no execution
+that returns. That the hypothesis `RunsFrom` is satisfiable, so that the
+theorem is not vacuous, is shown on concrete programs in
+`safecc_tests/Witness.lean`, which derive `runProgram` results from it.
+The memory is quantified universally, so it cannot be chosen to make
+`RunsFrom` fail (as a memory with its frames in use would). -/
 theorem elabUnit_runStatic {t : Target} {pf : Platform} {frame : String → Nat}
     {tu : Ast.TransUnit} {fs : List (String × LFun)} {os : List LObj} {prog : Program}
     {used : List String} {ctx : Ctx Stmt} {m : Mem} {mainPtr : Pointer} (hs : PSane t.dataModel)
@@ -1021,7 +1083,9 @@ theorem elabUnit_runStatic {t : Target} {pf : Platform} {frame : String → Nat}
       f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
     (he : Elab.elabUnit t.dataModel tu = .ok (prog, used))
     (hst : startProgram t prog pf = .ok (ctx, m, mainPtr)) (hfr : pf.frame = frame) :
-    ∃ m0, ZeroObjs t.dataModel (os ++ argvObjs (fs.lookup "main"))
+    (∃ m0, InitMem t.dataModel t.xlen pf (os ++ argvObjs (fs.lookup "main")) (startFuns fs) m0) ∧
+    ∀ m0, InitMem t.dataModel t.xlen pf (os ++ argvObjs (fs.lookup "main")) (startFuns fs) m0 →
+      ZeroObjs t.dataModel (os ++ argvObjs (fs.lookup "main"))
         (fun x => (ctx.globals.lookup x).getD default) m0 ∧
       ∀ v m', ({ funs := fun g => fs.lookup g, room := pf.frameRoom, objs := os,
                  startFrame := frame ".start" } : LProg).RunsFrom
@@ -1029,10 +1093,16 @@ theorem elabUnit_runStatic {t : Target} {pf : Platform} {frame : String → Nat}
         t.dataModel.inRange .int v.toInt ∧ ∃ N, ∀ n, N ≤ n →
           runMain t prog pf n = .ok (.int .int v.toInt, m') ∧
             runProgram t prog n pf = .ok v.toInt := by
-  obtain ⟨m0, h1, -, h3⟩ := elabUnit_runStaticM hs hdmt hu hmain he hst hfr
-  exact ⟨m0, h1, h3⟩
+  obtain ⟨m0, hi, h1, -, h3⟩ := elabUnit_runStaticM hs hdmt hu hmain he hst hfr
+  refine ⟨⟨m0, hi⟩, fun m0' hi' => ?_⟩
+  obtain rfl : m0' = m0 := Option.some.inj (hi'.symm.trans hi)
+  exact ⟨h1, h3⟩
 
-/-- **The elaborator proved on programs of functions.** A translation
+/-- **The elaborator proved on programs of functions.** (Only the
+executions in which `main` returns, in one direction: nothing is said of
+divergence or undefined behaviour; the memory `m` the hypothesis `hr`
+starts from is the core start-up's, which `elabUnit_run_mem` shows is the
+memory the program starts with, `InitMem`, defined from the source.) A translation
 unit of function definitions and declarations of functions of the
 fragment, without objects of its own (`lunit`, §6.9.1, §6.7.6.3: its
 only object is the implementation's, `scratchObj`, which the start-up
@@ -1082,7 +1152,7 @@ theorem elabUnit_run {t : Target} {pf : Platform} {frame : String → Nat}
   rcases hcase with ⟨hp, hgr, hmn, hfuns⟩ | ⟨hp, gs, hgr, hgl, hmn, hfuns⟩
   · -- `int main(void)`
     obtain ⟨hond, hdisj⟩ := lunit_distinct hu
-    obtain ⟨hdm, htenv, hpf, hmp, hptr, hga, m0, -, hrun⟩ := static_start hs hptrs' hgr hco
+    obtain ⟨hdm, htenv, hpf, hmp, hptr, hga, m0, -, -, hrun⟩ := static_start hs hptrs' hgr hco
       hpos (by rw [hfuns, hfnames]; exact lunit_names _ _ _ _ hu)
       (fun o ho => ⟨hot o ho, (hob o ho).2.1, (hob o ho).2.2⟩)
       (fun o ho h => by rw [hnone o ho] at h; cases h) hond (by rw [hfuns, hfnames]; exact hdisj)
@@ -1105,7 +1175,7 @@ theorem elabUnit_run {t : Target} {pf : Platform} {frame : String → Nat}
     obtain ⟨hnd, hond, hdisj, hfp, hfn⟩ := args_names hu hfnames
     have hgr' : GlobalsR t.dataModel ptrs fs (os ++ [argvObj]) prog.globals (os ++ [argvObj]) := by
       rw [hgl]; exact (hgr.append globalsR_argv).mono fun o ho => List.mem_append_left _ ho
-    obtain ⟨hdm, htenv, hpf, hmp, hptr, hga, m0, -, hrun⟩ := static_start hs hptrs' hgr' hco
+    obtain ⟨hdm, htenv, hpf, hmp, hptr, hga, m0, -, -, hrun⟩ := static_start hs hptrs' hgr' hco
       hpos (by rw [hfuns]; exact hnd)
       (fun o ho => by
         rcases List.mem_append.1 ho with ho | ho
@@ -1142,6 +1212,37 @@ theorem elabUnit_run {t : Target} {pf : Platform} {frame : String → Nat}
     cases hmp
     exact run_finish hst hv hN
 
+/-- The memory `elabUnit_run` starts `main` from, the core start-up's,
+is the memory the program starts with (`InitMem`, §5.1.2p1, §6.2.4p3,
+§6.7.9p10), defined from the translation unit and the platform: its
+only object is the implementation's (`scratchObj`), and the object for
+the arguments of `main` if it has parameters (§5.1.2.2.1p2), neither
+with an initializer nor `const`, so their initializations and
+protections change nothing. -/
+theorem elabUnit_run_mem {t : Target} {pf : Platform} {frame : String → Nat}
+    {tu : Ast.TransUnit} {fs : List (String × LFun)} {prog : Program} {used : List String}
+    {ctx : Ctx Stmt} {m : Mem} {mainPtr : Pointer} (hs : PSane t.dataModel)
+    (hdmt : t.dataModel = .lp64 ∨ t.dataModel = .ilp32)
+    (hu : lunit t.dataModel frame (fun x => (ctx.globals.lookup x).getD default)
+      { ids := fun _ => none } (Ast.splitUnit tu) =
+        some (fs, [scratchObj ((ctx.globals.lookup scratchId).getD default)]))
+    (hmain : ∀ f, fs.lookup "main" = some f →
+      f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
+    (he : Elab.elabUnit t.dataModel tu = .ok (prog, used))
+    (hst : startProgram t prog pf = .ok (ctx, m, mainPtr)) (hfr : pf.frame = frame) :
+    (∃ m0, InitMem t.dataModel t.xlen pf
+      ([scratchObj ((ctx.globals.lookup scratchId).getD default)] ++ argvObjs (fs.lookup "main"))
+      (startFuns fs) m0) ∧
+    ∀ m0, InitMem t.dataModel t.xlen pf
+      ([scratchObj ((ctx.globals.lookup scratchId).getD default)] ++ argvObjs (fs.lookup "main"))
+      (startFuns fs) m0 → m = m0 := by
+  obtain ⟨m0, hi, -, hm, -⟩ := elabUnit_runStaticM hs hdmt hu hmain he hst hfr
+  refine ⟨⟨m0, hi⟩, fun m0' hi' => ?_⟩
+  obtain rfl : m0' = m0 := Option.some.inj (hi'.symm.trans hi)
+  have := hm m0' (linitObjs_none _ _ _ (by simp [scratchObj]))
+  rw [this]
+  simp [lprotect, scratchObj]
+
 /-- `elabUnit_runStatic` with the hypothesis on the unit itself, as
 before declarations were given one declarator each: `lunit` takes the
 `Ast.splitUnit` of each unit it takes (`lunit_splitUnit`), so the
@@ -1156,7 +1257,9 @@ theorem elabUnit_runStatic' {t : Target} {pf : Platform} {frame : String → Nat
       f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
     (he : Elab.elabUnit t.dataModel tu = .ok (prog, used))
     (hst : startProgram t prog pf = .ok (ctx, m, mainPtr)) (hfr : pf.frame = frame) :
-    ∃ m0, ZeroObjs t.dataModel (os ++ argvObjs (fs.lookup "main"))
+    (∃ m0, InitMem t.dataModel t.xlen pf (os ++ argvObjs (fs.lookup "main")) (startFuns fs) m0) ∧
+    ∀ m0, InitMem t.dataModel t.xlen pf (os ++ argvObjs (fs.lookup "main")) (startFuns fs) m0 →
+      ZeroObjs t.dataModel (os ++ argvObjs (fs.lookup "main"))
         (fun x => (ctx.globals.lookup x).getD default) m0 ∧
       ∀ v m', ({ funs := fun g => fs.lookup g, room := pf.frameRoom, objs := os,
                  startFrame := frame ".start" } : LProg).RunsFrom

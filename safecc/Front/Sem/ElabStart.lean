@@ -668,6 +668,62 @@ theorem forIn_globals (hs : PSane dm) {E : TypeEnv} (hE : ∀ ci ∈ E, 0 < ci.s
         rw [hbytes]
         simp
 
+/-- The objects `gs` with static storage duration of a core program
+allocated in `m`, in order, as `allocObjs` allocates those of a
+translation unit, with the types `E` (§6.2.4p3, §6.7.9p10). -/
+def allocGs (dm : DataModel) (E : TypeEnv) : List GlobalVar → Mem → Option Mem
+  | [], m => some m
+  | g :: gs, m =>
+    match sizeAlign dm E g.ty with
+    | some (sz, al) =>
+      match m.alloc .object sz al false (List.replicate sz (.byte 0 .empty)) with
+      | some (m', _) => allocGs dm E gs m'
+      | none => none
+    | none => none
+
+/-- The loop of start-up over the objects with static storage duration
+allocates them as `allocGs` does. -/
+theorem forIn_allocGs {E : TypeEnv}
+    (f : GlobalVar → Mem × List (Ident × Pointer) × List (Ident × AllocId) →
+      Except Stop (ForInStep (Mem × List (Ident × Pointer) × List (Ident × AllocId))))
+    (hf : ∀ g s r, f g s = .ok r → ∃ m' id sz al, sizeAlign dm E g.ty = some (sz, al) ∧
+      s.1.alloc .object sz al false (List.replicate sz (.byte 0 .empty)) = some (m', id) ∧
+      r = .yield (m', (g.name, ⟨.alloc id, m'.allocs[id]!.base⟩) :: s.2.1, (g.name, id) :: s.2.2)) :
+    ∀ (G : List GlobalVar) (s r : Mem × List (Ident × Pointer) × List (Ident × AllocId)),
+      forIn G s f = .ok r → allocGs dm E G s.1 = some r.1
+  | [], s, r, h => by
+    simp only [List.forIn_nil] at h; cases h; rfl
+  | g :: G, s, r, h => by
+    simp only [List.forIn_cons, bind, Except.bind] at h
+    split at h
+    · cases h
+    rename_i r0 hr0
+    obtain ⟨m', id, sz, al, hsa, ha, rfl⟩ := hf g s r0 hr0
+    rw [allocGs, hsa]
+    simp only [ha]
+    exact forIn_allocGs f hf G _ r h
+
+/-- The loop of start-up over the functions allocates them as
+`allocFuns` does. -/
+theorem forIn_allocFuns :
+    ∀ (G : List String) (s r : Mem × List (Ident × Pointer) × List AllocId),
+    forIn G s (fun f (s : Mem × List (Ident × Pointer) × List AllocId) =>
+      match s.1.alloc (AllocKind.function f) 1 1 true with
+      | some (m', id) =>
+        Except.ok (ForInStep.yield
+          (m', (f, ({ prov := Provenance.alloc id, addr := m'.allocs[id]!.base } : Pointer))
+            :: s.2.1, id :: s.2.2))
+      | _ => (Except.error Stop.outOfMemory : Except Stop _)) = .ok r →
+    allocFuns G s.1 = some r.1
+  | [], s, r, h => by cases h; rfl
+  | g :: G, s, r, h => by
+    simp only [List.forIn_cons] at h
+    split at h
+    · rename_i m' id ha
+      rw [allocFuns, ha]
+      exact forIn_allocFuns G _ r h
+    · cases h
+
 /-- Program start-up (§5.1.2.2.1) for a program of functions and objects
 with static storage duration, of distinct names, and of structure and
 union types that define, one after the other, the type environment `E`
@@ -710,7 +766,9 @@ theorem startProgram_globalsE {t : Target} {prog : Program} {pf : Platform} {ctx
         m = markRO ctx.globals prog.globals m2) ∧
       Small t.dataModel ctx m ∧
       (∀ (id : AllocId) (a : Allocation), m0.allocs[id]? = some a → a.exposed = false) ∧
-      (∀ c p, ctx.funPtrs.lookup c = some p → c ∈ prog.funs.map (·.name)) := by
+      (∀ c p, ctx.funPtrs.lookup c = some p → c ∈ prog.funs.map (·.name)) ∧
+      (allocGs t.dataModel E prog.globals (emptyMem t.xlen pf)).bind
+        (allocFuns (prog.funs.map (·.name))) = some m0 := by
   unfold startProgram initProgram startup at h
   have hf : List.foldlM (fun env d => match TypeEnv.define t.dataModel env d with
       | some env' => Except.ok env'
@@ -829,7 +887,7 @@ theorem startProgram_globalsE {t : Target} {prog : Program} {pf : Platform} {ctx
       exact ⟨id, a, h1, h2, h3⟩
   refine ⟨rfl, rfl, rfl, rfl, hmp, by simpa using hF3, r.1, hsm, fun g hg => ?_,
     fun x p hp => by simpa using (hG2 x p hp).1, hG3, ?_, ⟨m2, hst, rfl⟩,
-    markRO_small _ _ (storeAll_small hsm hst), ?_, ?_⟩
+    markRO_small _ _ (storeAll_small hsm hst), ?_, ?_, ?_⟩
   · refine (hG4 g (by simpa using hg)).mono rfl fun i a hi => ?_
     rw [he, List.getElem?_append_left (List.getElem?_eq_some_iff.1 hi).1]
     exact hi
@@ -868,7 +926,17 @@ theorem startProgram_globalsE {t : Target} {prog : Program} {pf : Platform} {ctx
         rw [beq_iff_eq.1 hc]; exact hf
       · exact hi c p hp
     · cases h0
-
+  · have h1 := forIn_allocGs (E := E) _ (by
+      intro g s r0 hr0
+      split at hr0
+      · split at hr0
+        · cases hr0
+          exact ⟨_, _, _, _, by assumption, by assumption, rfl⟩
+        · cases hr0
+      · cases hr0) prog.globals _ g1 hg1
+    have h2 := forIn_allocFuns _ (g1.1, [], []) r hr
+    erw [h1]
+    exact h2
 
 /-- `startProgram_globalsE` for a program without structure types: the
 context has no composites. -/
@@ -898,8 +966,9 @@ theorem startProgram_globalsRO {t : Target} {prog : Program} {pf : Platform} {ct
       Small t.dataModel ctx m ∧
       (∀ (id : AllocId) (a : Allocation), m0.allocs[id]? = some a → a.exposed = false) ∧
       (∀ c p, ctx.funPtrs.lookup c = some p → c ∈ prog.funs.map (·.name)) := by
-  have := startProgram_globalsE hs (E := []) (by rw [hc]; rfl) (fun _ h => by cases h) hn hgn hsz h
-  exact this
+  obtain ⟨h1, h2, h3, h4, h5, h6, m0, h7, h8, h9, h10, h11, h12, h13, h14, h15, -⟩ :=
+    startProgram_globalsE hs (E := []) (by rw [hc]; rfl) (fun _ h => by cases h) hn hgn hsz h
+  exact ⟨h1, h2, h3, h4, h5, h6, m0, h7, h8, h9, h10, h11, h12, h13, h14, h15⟩
 
 /-- Program start-up (§5.1.2.2.1) for a program of functions and objects
 with static storage duration, of distinct names, none `const`, without

@@ -74,8 +74,8 @@ the program, rather than from a memory before the initializations: when
 with it (§5.1.2.2.3), with enough fuel. That `m` is what the surface
 semantics makes of a zero-filled memory (§6.7.9p10) by its
 initializations (§6.7.9) and the protection of the `const` objects
-(§6.7.3p6), whenever these succeed, is the second conjunct of
-`elabUnit_runStaticM`. -/
+(§6.7.3p6), whenever these succeed, is the conjunct of
+`elabUnit_runStaticM` on `linitObjs`. -/
 theorem elabUnit_runStart {t : Target} {pf : Platform} {frame : String → Nat}
     {tu : Ast.TransUnit} {fs : List (String × LFun)} {os : List LObj} {prog : Program}
     {used : List String} {ctx : Ctx Stmt} {m : Mem} {mainPtr : Pointer} (hs : PSane t.dataModel)
@@ -360,7 +360,7 @@ theorem elabUnit_compile_exit {t : Target} {tu : Ast.TransUnit} {fs : List (Stri
         x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
       ¬ L.Diverges s := by
   obtain ⟨hps, hdm⟩ := psane_target ht
-  obtain ⟨m0, hz, hm, -⟩ :=
+  obtain ⟨m0, -, hz, hm, -⟩ :=
     elabUnit_runStaticM (pf := Stk.stackPlatform o.pf o.top) hps hdm hu hmain he hst rfl
   obtain ⟨hin, N, hN⟩ :=
     elabUnit_runStart (pf := Stk.stackPlatform o.pf o.top) hps hdm hu hmain he hst rfl hr
