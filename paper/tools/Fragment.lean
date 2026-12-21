@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.EndToEnd
+import Why
 
 /-!
 # Which test programs fall inside the proved fragment
@@ -31,6 +32,14 @@ The remaining hypothesis, that `main` returns in the surface semantics
 
 Output: one line per file, tab-separated, `path` followed by `0`/`1`
 for `parse elab compile start lunit main lunit0`.
+
+With `--why` first, the output is instead, per file, tab-separated:
+`path`, the first hypothesis that fails (`parse`, `elab`, `compile`,
+`start`, `lunit`, `main`, or `inside` if none does), a category, the
+line of the source and a detail. For `lunit` the category and line come
+from the diagnostic twin `Why.why` (paper/tools/Why.lean), run with the
+frames and addresses of the compiled program, or of `lunit0` where the
+program does not compile.
 -/
 
 open safecc safecc.C safecc.Front safecc.Front.Sem safecc.Compiler
@@ -69,7 +78,64 @@ def check (t : Target) (path : String) : IO String := do
     let (e, c, s, l, m) := rest
     return s!"{path}\t1\t{b e}\t{b c}\t{b s}\t{b l}\t{b m}\t{b l0}"
 
+def clean (s : String) : String :=
+  (String.map (fun c => if c == '\t' || c == '\n' then ' ' else c) s).take 160 |>.toString
+
+/-- For planning only (`--why-relaxed`): the unit without the
+constructs whose support is being planned, to see what blocks a program
+next: `static` at file scope and the typedef of `max_align_t`. -/
+def relax (tu : Ast.TransUnit) : Ast.TransUnit :=
+  let noStatic (ss : List Ast.Spec) := ss.filter fun s => match s with
+    | .storage "static" => false
+    | _ => true
+  tu.filterMap fun e => match e with
+    | .fn l specs d kr body => some (.fn l (noStatic specs) d kr body)
+    | .decl l (.decl specs ds) =>
+      if ds.any (·.d.name? == some "max_align_t") then none
+      else some (.decl l (.decl (noStatic specs) ds))
+    | e => some e
+
+def whyLine (t : Target) (path : String) (relaxed : Bool := false) : IO String := do
+  let src ← IO.FS.readFile path
+  let row (stage cat : String) (line : Nat) (detail : String) : String :=
+    s!"{path}\t{stage}\t{cat}\t{line}\t{clean detail}"
+  match ← Front.parseFile t readIfExists path src with
+  | .error e => return row "parse" "parse" 0 (toString e)
+  | .ok tu =>
+    let tu := if relaxed then relax tu else tu
+    let tu' := Ast.splitUnit tu
+    let lun (frame : String → Nat) (ptrs : String → Pointer) (stage : String) (ok : String) : String :=
+      match Why.why t.dataModel frame ptrs { ids := fun _ => none } tu' with
+      | some r => row stage r.cat r.line r.detail
+      | none =>
+        match lunit t.dataModel frame ptrs { ids := fun _ => none } tu' with
+        | some (fs, _) => if mainOk fs then row ok "inside" 0 "" else row "main" "main:signature" 0 ""
+        | none => row stage "twin-mismatch" 0 ""
+    match Elab.elabUnit t.dataModel tu with
+    | .error e =>
+      -- the elaborator rejects it; what would `lunit` say?
+      return row "elab" ("elab") 0 (e ++ " | lunit0: " ++
+        (match Why.why t.dataModel (fun _ => 0) (fun _ => default) { ids := fun _ => none } tu' with
+         | some r => s!"{r.cat} line {r.line}"
+         | none => "accepts"))
+    | .ok (prog, _) =>
+      match compile t prog {} with
+      | .error e => return row "compile" "compile" 0 (toString e)
+      | .ok o =>
+        match startProgram t prog (Stk.stackPlatform o.pf o.top) with
+        | .error _ => return row "start" "start" 0 ""
+        | .ok (ctx, _, _) =>
+          return lun o.pf.frame (fun x => (ctx.globals.lookup x).getD default) "lunit" "inside"
+
 def main (args : List String) : IO UInt32 := do
+  if args.head? == some "--why" then
+    for p in args.tail do
+      IO.println (← whyLine Target.rv64 p)
+    return 0
+  if args.head? == some "--why-relaxed" then
+    for p in args.tail do
+      IO.println (← whyLine Target.rv64 p true)
+    return 0
   for p in args do
     IO.println (← check Target.rv64 p)
   return 0
