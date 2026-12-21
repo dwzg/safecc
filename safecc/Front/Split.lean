@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Ast
+import safecc.Front.Elab.Basic
 
 /-!
 # Declarations with one declarator each
@@ -19,10 +20,19 @@ declaration defines it, the others refer to it by its tag (§6.7.2.3p9).
 
 `splitUnit` rewrites a translation unit so: the declarations of its
 blocks and of file scope, and the member declarations of the structure
-and union types they define. It keeps a declaration whole where the
-specifiers would not mean the same again:
-* they define a structure, union or enumeration type without a tag, which
-  every declarator shares and a tag cannot name (§6.7.2.3p5);
+and union types they define. A structure or union type without a tag,
+which no tag of the source can name (§6.7.2.3p5), the declarations after
+the first name by `Elab.anonTag`, the name the elaborator, and the surface
+semantics (`Sem.tagOf`), give such a type in the scope of its definition
+right after it, until the next such definition: `struct { int a; } x, y;`
+is `struct { int a; } x; struct .anon y;`. An enumerated type without a
+tag they name by `int`, the integer type the implementation makes each
+enumerated type compatible with (§6.7.2.2p4), as the elaborator gives
+each enumerated type. It keeps a declaration whole where the specifiers
+would not mean the same again:
+* they define a structure or union type without a tag and a declarator
+  defines one too, in a type name or a compound literal (`Expr.hasSu`),
+  which `Elab.anonTag` would then name;
 * they have an alignment specifier (§6.7.5), whose operand may name an
   identifier a declarator declares;
 * they name a typedef name a declarator of the declaration declares
@@ -38,15 +48,111 @@ namespace safecc.Front.Ast
 /-- A declaration specifier for the declarations after the first that a
 declaration with several declarators is rewritten to: the definition of
 a structure, union or enumeration type with a tag is a reference to it by
-the tag (§6.7.2.3p9); none if the specifier cannot be given again (a
-type without a tag, §6.7.2.3p5, or an alignment specifier, §6.7.5). -/
-def Spec.again : Spec → Option Spec
+the tag (§6.7.2.3p9); that of a structure or union type without a tag a
+reference to it by `Elab.anonTag`, if `plain` (no declarator defines
+such a type, `Expr.hasSu`); that of an enumerated type without a tag
+`int`, the type the implementation makes it compatible with
+(§6.7.2.2p4); none if the specifier cannot be given again (a type
+without a tag otherwise, §6.7.2.3p5, or an alignment specifier,
+§6.7.5). -/
+def Spec.again (plain : Bool) : Spec → Option Spec
   | .su u (some x) _ => some (.suRef u x)
-  | .su _ none _ => none
+  | .su u none _ => if plain then some (.suRef u Elab.anonTag) else none
   | .enum (some x) _ _ => some (.enumRef x)
-  | .enum none _ _ => none
+  | .enum none _ _ => some (.prim "int")
   | .alignasT _ | .alignasE _ => none
   | s => some s
+
+mutual
+/-- Whether an expression has a structure or union specifier with a
+member list (§6.7.2.1) in a type name (§6.7.7) or a compound literal
+(§6.5.2.5): one that defines a structure or union type. -/
+def Expr.hasSu : Expr → Bool
+  | .ident _ | .const _ | .string _ => false
+  | .paren e | .member e _ _ | .postfix _ e | .prefix _ e | .unary _ e | .sizeofE e => e.hasSu
+  | .generic c as => c.hasSu || assocsHasSu as
+  | .index a b | .binary _ a b | .assign _ a b | .comma a b => a.hasSu || b.hasSu
+  | .call f args => f.hasSu || exprsHasSu args
+  | .compound t items _ => t.hasSu || itemsHasSu items
+  | .sizeofT t | .alignofT t => t.hasSu
+  | .cast t e => t.hasSu || e.hasSu
+  | .cond c a b => c.hasSu || a.hasSu || b.hasSu
+
+/-- `Expr.hasSu` for some expression of a list. -/
+def exprsHasSu : List Expr → Bool
+  | [] => false
+  | e :: es => e.hasSu || exprsHasSu es
+
+/-- `Expr.hasSu` for some generic association of a list. -/
+def assocsHasSu : List GenericAssoc → Bool
+  | [] => false
+  | .mk t e :: as => (match t with | some t => t.hasSu | none => false) || e.hasSu ||
+    assocsHasSu as
+
+/-- `Expr.hasSu` for a type name. -/
+def TypeName.hasSu : TypeName → Bool
+  | .mk ss d => specsHasSu ss || d.hasSu
+
+/-- Whether declaration specifiers have a structure or union specifier
+with a member list, also in the operand of an alignment specifier or the
+value of an enumerator. -/
+def specsHasSu : List Spec → Bool
+  | [] => false
+  | .su .. :: _ => true
+  | .alignasT t :: ss => t.hasSu || specsHasSu ss
+  | .alignasE e :: ss => e.hasSu || specsHasSu ss
+  | .enum _ items _ :: ss => enumsHasSu items || specsHasSu ss
+  | _ :: ss => specsHasSu ss
+
+/-- `Expr.hasSu` for the values of enumerators. -/
+def enumsHasSu : List Enumerator → Bool
+  | [] => false
+  | .mk _ (some e) :: rest => e.hasSu || enumsHasSu rest
+  | .mk _ none :: rest => enumsHasSu rest
+
+/-- `Expr.hasSu` for a declarator: in the sizes of its arrays and its
+parameter declarations. -/
+def Declarator.hasSu : Declarator → Bool
+  | .mk _ d => d.hasSu
+
+/-- `Expr.hasSu` for a direct declarator. -/
+def DirectDecl.hasSu : DirectDecl → Bool
+  | .none | .ident _ => false
+  | .paren d => d.hasSu
+  | .array d _ size => d.hasSu || (match size with | some e => e.hasSu | none => false)
+  | .func d ps _ => d.hasSu || paramsHasSu ps
+
+/-- `Expr.hasSu` for parameter declarations. -/
+def paramsHasSu : List Param → Bool
+  | [] => false
+  | .mk ss d :: ps => specsHasSu ss || d.hasSu || paramsHasSu ps
+
+/-- `Expr.hasSu` for an initializer. -/
+def Init.hasSu : Init → Bool
+  | .expr e => e.hasSu
+  | .list items _ => itemsHasSu items
+
+/-- `Expr.hasSu` for initializers with their designators. -/
+def itemsHasSu : List InitItem → Bool
+  | [] => false
+  | .mk ds i :: rest => desigsHasSu ds || i.hasSu || itemsHasSu rest
+
+/-- `Expr.hasSu` for designators. -/
+def desigsHasSu : List Designator → Bool
+  | [] => false
+  | .index e :: ds => e.hasSu || desigsHasSu ds
+  | .field _ :: ds => desigsHasSu ds
+end
+
+/-- Whether a declarator of a declaration, or its initializer, defines a
+structure or union type (`Expr.hasSu`). -/
+def InitDeclarator.hasSu (d : InitDeclarator) : Bool :=
+  d.d.hasSu || match d.init with | some i => i.hasSu | none => false
+
+/-- Whether a member declarator, or its width, defines a structure or
+union type (`Expr.hasSu`). -/
+def StructDeclarator.hasSu : StructDeclarator → Bool
+  | .mk d w => d.hasSu || match w with | some e => e.hasSu | none => false
 
 mutual
 /-- The identifier a declarator declares (§6.7.6), if any. -/
@@ -65,10 +171,12 @@ end
 /-- The declaration specifiers for the declarations after the first that
 a declaration with the specifiers `specs` and the declarators that
 declare `names` is rewritten to, if it is (`Spec.again`), and if no
-typedef name of `specs` is one of `names` (§6.2.1p4). -/
-def specsAgain (specs : List Spec) (names : List String) : Option (List Spec) :=
+typedef name of `specs` is one of `names` (§6.2.1p4); `plain` if no
+declarator defines a structure or union type (`Spec.again`). -/
+def specsAgain (specs : List Spec) (names : List String) (plain : Bool) :
+    Option (List Spec) :=
   if specs.any (fun | .typedefName x => names.contains x | _ => false) then none
-  else specs.mapM Spec.again
+  else specs.mapM (Spec.again plain)
 
 /-- Member declarations with the specifiers `ss` for the first member
 declarator and `later` for the others, one declarator each. -/
@@ -102,7 +210,7 @@ def splitFields : List StructDecl → List StructDecl
   | [] => []
   | .field ss ds :: rest =>
     let ss' := splitSpecs ss
-    (match specsAgain ss' [] with
+    (match specsAgain ss' [] (!ds.any StructDeclarator.hasSu) with
      | some later => fieldsOne ss' later ds
      | none => [.field ss' ds]) ++ splitFields rest
   | .assert e msg :: rest => .assert e msg :: splitFields rest
@@ -114,7 +222,7 @@ their member declarations rewritten (`splitSpecs`). -/
 def splitDecl : Decl → List Decl
   | .decl specs ds =>
     let ss := splitSpecs specs
-    match specsAgain ss (ds.filterMap (·.d.name?)) with
+    match specsAgain ss (ds.filterMap (·.d.name?)) (!ds.any InitDeclarator.hasSu) with
     | some later => declsOne ss later ds
     | none => [.decl ss ds]
   | .assert e msg => [.assert e msg]
