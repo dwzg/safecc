@@ -3709,4 +3709,36 @@ def bothReject (src : String) : Bool := lunitOf src == none && !elabOk src
 #guard lunitOf "struct s { int v; struct s inner; }; int main(void) { return 0; }" == none
 #guard lunitOf "struct s { int v; struct s *volatile p; }; int main(void) { return 0; }" == none
 
+/-! ## `__counted_by` on pointer parameters (safecc's, not C's) -/
+
+-- the qualifier promises the safe profile that the parameter points to
+-- the first of `n` elements; in C17 it means nothing (`<safecc.h>` makes
+-- it nothing for other compilers), and the parameter is a plain pointer
+#guard lunitOf "#include <safecc.h>
+  static int sum(const int *__counted_by(n) a, int n) { int s = 0; for (int i = 0; i < n; i++) s += a[i]; return s; }
+  int main(void) { int a[3] = {1, 2, 3}; return sum(a, 3); }" == some ["sum", "main"]
+#guard coreRun "#include <safecc.h>
+  static int sum(const int *__counted_by(n) a, int n) { int s = 0; for (int i = 0; i < n; i++) s += a[i]; return s; }
+  int main(void) { int a[3] = {1, 2, 3}; return sum(a, 3); }" == some 6
+-- the count after the pointer, of a narrow type, and the pointer written through
+#guard lunitOf "#include <safecc.h>
+  static void fill(long *__counted_by(n) p, unsigned char n) { for (unsigned char i = 0; i < n; i++) p[i] = i; }
+  int main(void) { long a[4]; fill(a, 4); return (int)(a[1] + a[3]); }" == some ["fill", "main"]
+#guard coreRun "#include <safecc.h>
+  static void fill(long *__counted_by(n) p, unsigned char n) { for (unsigned char i = 0; i < n; i++) p[i] = i; }
+  int main(void) { long a[4]; fill(a, 4); return (int)(a[1] + a[3]); }" == some 4
+-- the plain C meaning: a subscript past the count but inside the array is
+-- defined, as it is without the qualifier (the unchecked compilation
+-- does not check the count)
+#guard lunitOf "#include <safecc.h>
+  static int at(const int *__counted_by(n) p, int n, int i) { return p[i] + n; }
+  int main(void) { int a[3] = {1, 2, 3}; return at(a, 1, 2); }" == some ["at", "main"]
+#guard coreRun "#include <safecc.h>
+  static int at(const int *__counted_by(n) p, int n, int i) { return p[i] + n; }
+  int main(void) { int a[3] = {1, 2, 3}; return at(a, 1, 2); }" == some 4
+-- the qualifier on another pointer than the parameter's is outside
+#guard lunitOf "#include <safecc.h>
+  static int f(int *__counted_by(n) *p, int n) { return n; }
+  int main(void) { return 0; }" == none
+
 end SemTests
