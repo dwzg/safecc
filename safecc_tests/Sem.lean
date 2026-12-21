@@ -2420,8 +2420,18 @@ def surfLayout (ms : List LMem) :
 #guard coreLayout "struct S { char x; unsigned a : 30; int : 0; _Bool f : 1; unsigned : 3;
   int b : 31; }; struct S g; int main(void) { return 0; }"
   == some ([("x", .int .char), (".bf0", .array (.int .uchar) 15)], 4)
--- no union has a bit-field in the fragment
-#guard (lpack Target.rv64.dataModel [] true {} [.bits (some "a") .uint 3]).isNone
+-- a named bit-field of a union is at its first bit, in a member of the
+-- core type of its own (§6.7.2.1p16); the union is aligned as its type
+#guard (lpack Target.rv64.dataModel [] true {} [.bits (some "a") .uint 3, .plain "c" (.int .char) false,
+    .bits none .int 0, .bits (some "b") .int 12]).map (fun p =>
+      (p.final.map fun m => (m.name, m.ty), p.align, p.bfs.map fun b => (b.name, b.run, b.bit, b.width)))
+  == some ([(".bf0", .array (.int .uchar) 1), ("c", .int .char), (".bf1", .array (.int .uchar) 2)], 4,
+    [("a", ".bf0", 0, 3), ("b", ".bf1", 0, 12)])
+#guard coreLayout "union U { unsigned a : 3; char c; int : 0; int b : 12; }; union U g;
+  int main(void) { return 0; }"
+  == some ([(".bf0", .array (.int .uchar) 1), ("c", .int .char), (".bf1", .array (.int .uchar) 2)], 4)
+-- an unnamed bit-field of a union with a width is not of the fragment
+#guard (lpack Target.rv64.dataModel [] true {} [.bits none .uint 3]).isNone
 -- structure types with bit-fields are of the fragment, and objects of
 -- them with static storage duration, whose ordinary members a program
 -- may use
@@ -2512,12 +2522,33 @@ def surfLayout (ms : List LMem) :
 -- not C, or not of the fragment: a width greater than that of the type
 -- (§6.7.2.1p4), a named bit-field of width 0 (§6.7.2.1p4), a type other
 -- than `_Bool`, `int` and `unsigned int` (§6.7.2.1p5), two members of a
--- name (§6.7.2.1p2 via §6.2.3p1), a union with a bit-field
+-- name (§6.7.2.1p2 via §6.2.3p1), an unnamed bit-field of a union
 #guard lunitOf "struct S { unsigned a : 33; }; int main(void) { return 0; }" == none
 #guard lunitOf "struct S { unsigned a : 0; }; int main(void) { return 0; }" == none
 #guard lunitOf "struct S { long a : 3; }; int main(void) { return 0; }" == none
 #guard lunitOf "struct S { unsigned a : 3; int a; }; int main(void) { return 0; }" == none
-#guard lunitOf "union U { unsigned a : 3; int b; }; int main(void) { return 0; }" == none
+#guard lunitOf "union U { unsigned : 3; int b; }; int main(void) { return 0; }" == none
+#guard lunitOf "union U { unsigned a : 3; int a; }; int main(void) { return 0; }" == none
+-- bit-fields of unions (§6.7.2.1p16): each starts at the first bit of the
+-- union, so that a store to one changes the bits of the others it shares
+#guard lunitOf "union U { unsigned a : 3; int b; }; int main(void) { return 0; }" == some ["main"]
+#guard lunitOf "union U { unsigned a : 3; int b : 5; char c; } g;
+  int main(void) { g.c = 0; g.b = -3; int x = g.b; g.a = 6; int y = g.a; g.a += 3; ++g.b;
+    return x * 100 + y * 10 + g.a + g.b; }" == some ["main"]
+#guard coreRun "union U { unsigned a : 3; int b : 5; char c; } g;
+  int main(void) { g.c = 0; g.b = -3; int x = g.b; g.a = 6; int y = g.a; g.a += 3; ++g.b;
+    return x * 100 + y * 10 + g.a + g.b; }" == some (-300 + 60 + 2 - 6)
+#guard lunitOf "union U { unsigned a : 3; int b : 5; } g;
+  int f(union U *p, int v) { p->b = v; return p->a; }
+  int main(void) { return f(&g, 13) * 10 + g.b; }" == some ["f", "main"]
+#guard coreRun "union U { unsigned a : 3; int b : 5; } g;
+  int f(union U *p, int v) { p->b = v; return p->a; }
+  int main(void) { return f(&g, 13) * 10 + g.b; }" == some (5 * 10 + 13)
+-- in a structure
+#guard lunitOf "union U { unsigned a : 3; int c; }; struct S { int x; union U u; } s;
+  int main(void) { s.u.a = 9; return s.u.a + s.x; }" == some ["main"]
+#guard coreRun "union U { unsigned a : 3; int c; }; struct S { int x; union U u; } s;
+  int main(void) { s.u.a = 9; return s.u.a + s.x; }" == some 1
 -- the core program reads and stores bit-fields (§6.7.2.1p10, §6.3.1.3p3)
 #guard coreRun "struct S { unsigned a : 3; int b : 4; }; struct S s;
   int main(void) { s.a = 5; s.b = -3; return s.a + s.b; }" == some 2

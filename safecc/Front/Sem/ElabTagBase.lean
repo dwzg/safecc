@@ -291,7 +291,11 @@ theorem lpack_append (dm : DataModel) (E : TypeEnv) (u : Bool) :
   | .bits x k w :: l1, l2, p => by
     simp only [List.cons_append, lpack]
     split
-    · rfl
+    · split
+      · simp [lpack_append dm E u l1 l2]
+      · rcases x with _ | y
+        · rfl
+        · simp [lpack_append dm E u l1 l2]
     · split <;> simp [lpack_append dm E u l1 l2]
   | .anon t :: l1, l2, p => by
     simp only [List.cons_append, lpack]
