@@ -2,58 +2,58 @@
 # hypothesis of elabUnit_compile_exit that fails (RV64) and, where it is lunit,
 # the first construct the surface semantics rejects (paper/tools/Why.lean).
 path	stage	category	line	detail
-tests/Run/algorithms.c	lunit	file:typedef-struct-definition	5	typedef struct  {..} max_align_t
-tests/Run/alignas.c	lunit	file:typedef-struct-definition	5	typedef struct  {..} max_align_t
-tests/Run/anonymous.c	lunit	file:typedef-struct-definition	5	typedef struct  {..} max_align_t
+tests/Run/algorithms.c	lunit	decl:block-static	21	static unsigned char composite
+tests/Run/alignas.c	lunit	file:struct-definition	6	struct s {..} 
+tests/Run/anonymous.c	lunit	file:struct-definition	4	struct v {..} 
 tests/Run/arith.c	inside	inside	0	
 tests/Run/array_param.c	lunit	fundef:return-or-param-type	3	int sum
 tests/Run/assigned_on_path.c	lunit	fun:return-type	8	struct pair
-tests/Run/bitfields_wide.c	lunit	file:typedef-struct-definition	5	typedef struct  {..} max_align_t
-tests/Run/bitfields.c	lunit	file:typedef-struct-definition	5	typedef struct  {..} max_align_t
+tests/Run/bitfields_wide.c	lunit	file:struct-definition	8	struct d {..} 
+tests/Run/bitfields.c	lunit	file:struct-definition	8	struct d {..} 
 tests/Run/boundaries.c	inside	inside	0	
 tests/Run/compound_literal_items.c	lunit	expr:compound-literal-in-block	7	
 tests/Run/compound_literals.c	lunit	fun:param-type	8	p : struct pt
 tests/Run/control.c	lunit	fundef:return-or-param-type	39	static int search
 tests/Run/conversions.c	inside	inside	0	
 tests/Run/core_names.c	inside	inside	0	
-tests/Run/declarators.c	lunit	file:typedef-struct-definition	5	typedef struct  {..} max_align_t
+tests/Run/declarators.c	lunit	fundef:return-or-param-type	13	static int choose
 tests/Run/flexible_array.c	compile	compile	0	emit: main has a frame or registers the pass does not support
 tests/Run/float_basic.c	compile	compile	0	emit: sq has a frame or registers the pass does not support
 tests/Run/generic.c	lunit	decl:volatile	18	volatile int vi
-tests/Run/globals.c	lunit	file:typedef-struct-definition	5	typedef struct  {..} max_align_t
-tests/Run/headers.c	lunit	file:typedef-struct-definition	5	typedef struct  {..} max_align_t
+tests/Run/globals.c	lunit	file:struct-definition	7	struct shape {..} 
+tests/Run/headers.c	lunit	file:static-assert	12	
 tests/Run/init_nested.c	lunit	file:struct-definition	17	static struct  {..} g8
 tests/Run/init.c	lunit	init:list	23	g13 : safecc.C.IntKind.char*[3]
 tests/Run/long_double.c	compile	compile	0	emit: add has a frame or registers the pass does not support
 tests/Run/main_args.c	inside	inside	0	
 tests/Run/many_args.c	lunit	fun:more-than-8-params	7	
-tests/Run/misc.c	lunit	file:typedef-struct-definition	5	typedef struct  {..} max_align_t
-tests/Run/mixed.c	lunit	file:typedef-struct-definition	5	typedef struct  {..} max_align_t
+tests/Run/misc.c	lunit	file:prototype	14	typedef int binary
+tests/Run/mixed.c	lunit	file:struct-definition	11	struct tree {..} 
 tests/Run/multichar_thread.c	lunit	file:thread-local	7	_Thread_local int t1
 tests/Run/old_style.c	compile	compile	0	emit: old has a frame or registers the pass does not support
 tests/Run/ordinary/base64.c	lunit	decl:block-static	33	static const char inputs
 tests/Run/ordinary/bits.c	inside	inside	0	
-tests/Run/ordinary/bst.c	lunit	file:typedef-struct-definition	5	typedef struct  {..} max_align_t
+tests/Run/ordinary/bst.c	lunit	file:struct-definition	5	struct tree {..} 
 tests/Run/ordinary/crc32.c	inside	inside	0	
 tests/Run/ordinary/dates.c	lunit	decl:block-static	8	static const int days
 tests/Run/ordinary/fibonacci.c	inside	inside	0	
 tests/Run/ordinary/fixed_point.c	inside	inside	0	
 tests/Run/ordinary/grid_bfs.c	lunit	decl:block-static	27	static const int dx
-tests/Run/ordinary/hash_table.c	lunit	file:typedef-struct-definition	5	typedef struct  {..} max_align_t
+tests/Run/ordinary/hash_table.c	lunit	expr:string-literal	45	initializer: "…"
 tests/Run/ordinary/heap.c	inside	inside	0	
 tests/Run/ordinary/lexer_fsm.c	lunit	expr:string-literal	45	statement: "…"
-tests/Run/ordinary/linked_list.c	lunit	file:typedef-struct-definition	5	typedef struct  {..} max_align_t
+tests/Run/ordinary/linked_list.c	lunit	file:struct-definition	5	struct node {..} 
 tests/Run/ordinary/matrix.c	lunit	fundef:return-or-param-type	5	static void mat_mul
 tests/Run/ordinary/number_theory.c	inside	inside	0	
 tests/Run/ordinary/primes.c	inside	inside	0	
 tests/Run/ordinary/records_sort.c	lunit	file:prototype	8	typedef int compare_fn
 tests/Run/ordinary/ring_buffer.c	inside	inside	0	
-tests/Run/ordinary/rle.c	lunit	file:typedef-struct-definition	5	typedef struct  {..} max_align_t
+tests/Run/ordinary/rle.c	inside	inside	0	
 tests/Run/ordinary/rpn_calc.c	lunit	expr:string-literal	50	condition: "…"
 tests/Run/ordinary/sorting.c	inside	inside	0	
 tests/Run/ordinary/strings_by_hand.c	lunit	expr:string-literal	55	statement: "…"
 tests/Run/ordinary/words.c	inside	inside	0	
-tests/Run/pointers.c	lunit	file:typedef-struct-definition	5	typedef struct  {..} max_align_t
+tests/Run/pointers.c	lunit	fundef:return-or-param-type	10	static int apply
 tests/Run/pragma_register.c	lunit	fundef:return-or-param-type	7	static int f
 tests/Run/reject/addr_rvalue.c	elab	elab	0	line 2: in function 'main': the operand of & is not an lvalue (C17 6.5.3.2p1) | lunit0: expr:unary-& line 2
 tests/Run/reject/addr_temp.c	elab	elab	0	line 4: in function 'main': the operand of & is not an lvalue (C17 6.5.3.2p1) | lunit0: fun:return-type line 3
@@ -235,7 +235,7 @@ tests/Run/safe/call_chain.c	lunit	fun:return-type	17	struct acc
 tests/Run/safe/const.c	lunit	decl:block-static	22	static const int first
 tests/Run/safe/const64.c	inside	inside	0	
 tests/Run/safe/counted_struct.c	lunit	fundef:return-or-param-type	7	static int g
-tests/Run/safe/counted.c	lunit	file:typedef-struct-definition	5	typedef struct  {..} max_align_t
+tests/Run/safe/counted.c	lunit	fundef:return-or-param-type	9	static int sum
 tests/Run/safe/gcd_fact.c	inside	inside	0	
 tests/Run/safe/global.c	lunit	decl:block-static	16	static int n
 tests/Run/safe/goto.c	inside	inside	0	
@@ -245,13 +245,13 @@ tests/Run/safe/loops.c	inside	inside	0
 tests/Run/safe/matrix_row.c	lunit	fundef:return-or-param-type	6	static int sum
 tests/Run/safe/matrix.c	inside	inside	0	
 tests/Run/safe/mixed.c	inside	inside	0	
-tests/Run/safe/null.c	lunit	file:typedef-struct-definition	5	typedef struct  {..} max_align_t
+tests/Run/safe/null.c	lunit	fundef:return-or-param-type	33	static int sum
 tests/Run/safe/operators.c	inside	inside	0	
 tests/Run/safe/out_params_on.c	inside	inside	0	
 tests/Run/safe/out_params.c	inside	inside	0	
-tests/Run/safe/pointer_compare_static.c	lunit	file:typedef-struct-definition	5	typedef struct  {..} max_align_t
-tests/Run/safe/pointer_eq.c	lunit	file:typedef-struct-definition	5	typedef struct  {..} max_align_t
-tests/Run/safe/pointer_locals.c	lunit	file:typedef-struct-definition	5	typedef struct  {..} max_align_t
+tests/Run/safe/pointer_compare_static.c	inside	inside	0	
+tests/Run/safe/pointer_eq.c	inside	inside	0	
+tests/Run/safe/pointer_locals.c	inside	inside	0	
 tests/Run/safe/pointers_own.c	lunit	fundef:return-or-param-type	11	static int count
 tests/Run/safe/pointers.c	inside	inside	0	
 tests/Run/safe/recursive/counted_move.c	lunit	fundef:return-or-param-type	6	static int sum
@@ -283,7 +283,7 @@ tests/Run/safe/reject/goto_into_block.c	inside	inside	0
 tests/Run/safe/reject/goto_skip.c	inside	inside	0	
 tests/Run/safe/reject/goto_switch_label.c	inside	inside	0	
 tests/Run/safe/reject/no_return.c	inside	inside	0	
-tests/Run/safe/reject/null_counted.c	lunit	file:typedef-struct-definition	5	typedef struct  {..} max_align_t
+tests/Run/safe/reject/null_counted.c	lunit	fundef:return-or-param-type	5	static int first
 tests/Run/safe/reject/out_param_part.c	inside	inside	0	
 tests/Run/safe/reject/out_param_path.c	inside	inside	0	
 tests/Run/safe/reject/out_param_read.c	inside	inside	0	
@@ -323,8 +323,8 @@ tests/Run/safe/reject/union_unassigned.c	inside	inside	0
 tests/Run/safe/reject/union_value.c	lunit	fun:return-type	3	union u
 tests/Run/safe/reject/unsequenced.c	inside	inside	0	
 tests/Run/safe/reject/volatile.c	lunit	decl:volatile	1	volatile int x
-tests/Run/safe/returned_pointers_passed.c	lunit	file:typedef-struct-definition	5	typedef struct  {..} max_align_t
-tests/Run/safe/returned_pointers.c	lunit	file:typedef-struct-definition	5	typedef struct  {..} max_align_t
+tests/Run/safe/returned_pointers_passed.c	inside	inside	0	
+tests/Run/safe/returned_pointers.c	lunit	fundef:return-or-param-type	16	static const int entry
 tests/Run/safe/rv64/array64.c	inside	inside	0	
 tests/Run/safe/sort.c	inside	inside	0	
 tests/Run/safe/state_machine.c	inside	inside	0	
@@ -357,15 +357,15 @@ tests/Run/safe/trap/index_store.c	inside	inside	0
 tests/Run/safe/trap/index_struct.c	inside	inside	0	
 tests/Run/safe/trap/index_unsigned.c	inside	inside	0	
 tests/Run/safe/trap/llong_overflow.c	inside	inside	0	
-tests/Run/safe/trap/null_deref.c	lunit	file:typedef-struct-definition	5	typedef struct  {..} max_align_t
+tests/Run/safe/trap/null_deref.c	inside	inside	0	
 tests/Run/safe/trap/overflow_in_call.c	inside	inside	0	
 tests/Run/safe/trap/shift.c	inside	inside	0	
 tests/Run/safe/trap/struct_index.c	inside	inside	0	
 tests/Run/safe/trap/switch_div.c	inside	inside	0	
 tests/Run/safe/unions.c	inside	inside	0	
 tests/Run/scopes.c	lunit	file:object	10	static int table
-tests/Run/strings.c	lunit	file:typedef-struct-definition	5	typedef struct  {..} max_align_t
-tests/Run/structs.c	lunit	file:typedef-struct-definition	5	typedef struct  {..} max_align_t
+tests/Run/strings.c	lunit	stmt:for-declaration-decl:several-declarators	15	size_t i, j
+tests/Run/structs.c	lunit	file:struct-definition	12	struct node {..} 
 tests/Run/tentative.c	lunit	expr:object-type	11	statement: one [one : safecc.C.IntKind.int[0]]
 tests/Run/trap/add.c	inside	inside	0	
 tests/Run/trap/div_min.c	inside	inside	0	
