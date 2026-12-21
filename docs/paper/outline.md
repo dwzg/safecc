@@ -29,7 +29,7 @@ written and proved in Lean 4, whose theorem connects the source to the
 binary. The meaning of the source is a semantics written directly from
 clauses 6.5–6.9 of the C standard, allowing every order of evaluation.
 The theorem says that the executable's process exits with the status the
-program returns from `main` **(pending)**, through:
+program returns from `main`, through:
 - a proved elaborator;
 - ten proved compiler passes;
 - a machine model of RISC-V;
@@ -64,7 +64,7 @@ agent's good behaviour.
    The theorems are `compile_correct` and `toRv_elf_exit_correct`. They
    cover termination with exit status, divergence, and the trace of
    device accesses.
-4. **One theorem from source to exit status** **(pending)**.
+4. **One theorem from source to exit status**.
 5. **A safe profile** that removes the undefined-behaviour hypothesis:
    `compileSafe_correct`, `compileBounded_correct`.
 6. **Clean-room method and trust discipline:**
@@ -82,7 +82,7 @@ made of, then what it rests on.
 - What C programmers trust today.
 - What verified compilers so far assume about the source semantics.
 - Why a semantics taken from the standard matters.
-- The headline theorem, informally **(pending)**.
+- The headline theorem, informally.
 - How it was built: by an AI agent. Agents now produce large verified
   artefacts, and they tend to weaken statements. So the evidence must not
   depend on the agent's good behaviour.
