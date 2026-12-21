@@ -3448,4 +3448,98 @@ example (dm : DataModel) (hs : PSane dm) (n : Nat) (u : Bool) (tag : Option Stri
 #guard lunitOf "struct S { int n; int a[]; }; struct T { int n; }; struct T g[2]; int main(void) { return sizeof g; }" == some ["main"]
 #guard coreRun "struct S { int n; int a[]; }; struct T { int n; }; struct T g[2]; int main(void) { return sizeof g; }" == some 8
 
+
+/-! ## Constraints the surface semantics checks itself (`lunitOk`, `lswOk`)
+
+Each program below violates a constraint of C17 (or a "shall" of
+§5.1.2.2.1p1); `lunit` rejects it, and so does the elaborator. -/
+
+/-- Whether the elaborator accepts a source text. -/
+def elabOk (src : String) : Bool :=
+  match Id.run (safecc.Front.parseFile Target.rv64 (fun _ => (none : Option String)) "main.c"
+      (src ++ "\n")) with
+  | .ok tu => match Elab.elabUnit Target.rv64.dataModel tu with
+    | .ok _ => true
+    | .error _ => false
+  | .error _ => false
+
+/-- `lunit` and the elaborator both reject a source text. -/
+def bothReject (src : String) : Bool := lunitOf src == none && !elabOk src
+
+-- §6.8.1p2: `case` and `default` only in a `switch`
+#guard bothReject "int main(void) { case 1: return 2; }"
+#guard bothReject "int main(void) { default: return 0; }"
+#guard bothReject "int main(void) { while (1) { case 1: return 2; } }"
+#guard lunitOf "int main(void) { int x = 1; switch (x) { case 1: return 2; default: return 0; } }" ==
+  some ["main"]
+-- §6.8.6.3p1, §6.8.6.2p1: `break` in a loop or switch, `continue` in a loop
+#guard bothReject "int main(void) { break; return 0; }"
+#guard bothReject "int main(void) { continue; return 0; }"
+#guard bothReject "int main(void) { int x = 0; switch (x) { case 0: continue; } return 0; }"
+#guard lunitOf "int main(void) { int x = 0; while (x < 3) { switch (x) { case 1: x = 5; continue; default: break; } x++; if (x > 1) break; } return x; }" ==
+  some ["main"]
+#guard elabOk "int main(void) { int x = 0; while (x < 3) { switch (x) { case 1: x = 5; continue; default: break; } x++; if (x > 1) break; } return x; }"
+-- §6.8.1p3: label names are unique in a function
+#guard bothReject "int main(void) { a: ; a: return 0; }"
+#guard bothReject "int main(void) { a: ; { a: return 0; } }"
+-- §6.8.4.2p3: case values unique after conversion, at most one `default`
+#guard bothReject "int main(void) { int x = 1; switch (x) { case 1: case 1: return 0; } return 1; }"
+#guard bothReject "int main(void) { int x = 1; switch (x) { case 1: return 0; default: ; default: ; } return 1; }"
+#guard bothReject "int main(void) { int x = 1; switch (x) { case 1: case 4294967297: return 0; } return 1; }"
+#guard bothReject "enum { A = 1 }; int main(void) { int x = 1; switch (x) { case A: case 1: return 0; } return 1; }"
+-- the labels of a nested `switch` are its own
+#guard lunitOf "int main(void) { int x = 1; switch (x) { case 1: switch (x) { case 1: return 0; default: return 3; } default: return 2; } }" ==
+  some ["main"]
+#guard elabOk "int main(void) { int x = 1; switch (x) { case 1: switch (x) { case 1: return 0; default: return 3; } default: return 2; } }"
+#guard lunitOf "int main(void) { long x = 1; switch (x) { case 1: case 4294967297: return 0; } return 1; }" ==
+  some ["main"]
+-- §6.8.6.1p1: a `goto` names a label of the function
+#guard bothReject "int main(void) { goto L; return 0; }"
+#guard bothReject "int f(void) { L: return 0; } int main(void) { goto L; return 0; }"
+#guard lunitOf "int main(void) { goto L; L: return 0; }" == some ["main"]
+-- §6.8.6.4p1: `return;` only in a `void` function, `return e;` only in another
+#guard bothReject "int f(void) { return; } int main(void) { return 0; }"
+#guard bothReject "void f(void) { return 1; } int main(void) { return 0; }"
+#guard lunitOf "void f(void) { return; } int main(void) { f(); return 0; }" == some ["f", "main"]
+-- §6.7.9p4, §6.6: the initializers of objects with static storage duration
+-- are constant expressions
+#guard bothReject "int x = 1; int y = x; int main(void) { return y; }"
+#guard bothReject "int x = 1; int y = x + 1; int main(void) { return y; }"
+#guard bothReject "int x = 1; int *p = &x; int *q = p; int main(void) { return 0; }"
+#guard bothReject "int f(void) { return 1; } int y = f(); int main(void) { return y; }"
+#guard bothReject "int x; int y = (x = 1); int main(void) { return y; }"
+#guard bothReject "int x; int y = (1, 2); int main(void) { return y; }"
+#guard bothReject "int x[2]; int y = x[1]; int main(void) { return y; }"
+#guard bothReject "struct S { int a; } s; int y = s.a; int main(void) { return y; }"
+#guard bothReject "int x = 1; int a[2] = { 1, x }; int main(void) { return a[0]; }"
+-- address constants and arithmetic constant expressions
+#guard lunitOf "int x = 1; int *p = &x; int a[3]; int *q = a + 1; int *r = &a[2];
+  int n = sizeof(int) * 2 + 'a'; int z = -(3 << 2) / 2; int main(void) { return *p + n; }" ==
+  some ["main"]
+#guard elabOk "int x = 1; int *p = &x; int a[3]; int *q = a + 1; int *r = &a[2];
+  int n = sizeof(int) * 2 + 'a'; int z = -(3 << 2) / 2; int main(void) { return *p + n; }"
+#guard lunitOf "struct S { int a; int b; } s; int *pb = &s.b; int *np = 0;
+  int *ip = (int *)0x1000 + 1; int main(void) { return *pb; }" == some ["main"]
+#guard elabOk "struct S { int a; int b; } s; int *pb = &s.b; int *np = 0;
+  int *ip = (int *)0x1000 + 1; int main(void) { return *pb; }"
+-- §5.1.2.2.1p1: `main` returns `int`, with no parameters or with two
+#guard bothReject "void main(void) { }"
+#guard bothReject "long main(void) { return 0; }"
+#guard bothReject "int main(int a) { return 0; }"
+#guard lunitOf "int main(int argc, char *argv[]) { return argc; }" == some ["main"]
+-- §6.2.1p4, §6.7p3: a parameter is not declared again in the outermost
+-- block of the body, but may be in a block in it
+#guard bothReject "int f(int a) { int a = 1; return a; } int main(void) { return f(0); }"
+#guard bothReject "int f(int a) { enum { a }; return 0; } int main(void) { return f(0); }"
+#guard lunitOf "int f(int a) { { int a = 1; return a; } } int main(void) { return f(0); }" ==
+  some ["f", "main"]
+-- §6.7p3: no identifier is declared twice without linkage in one block
+#guard bothReject "int main(void) { int x; int x; return 0; }"
+#guard bothReject "int main(void) { int x; long x; return 0; }"
+#guard bothReject "int main(void) { int x = 1; { int y; int y; } return x; }"
+#guard bothReject "int main(void) { typedef int T; int T; return 0; }"
+#guard bothReject "int main(void) { enum { A }; int A; return 0; }"
+#guard lunitOf "int main(void) { int x = 1; { int x = 2; } for (int x = 0; x < 1; x++) { int x = 3; } return x; }" ==
+  some ["main"]
+
 end SemTests

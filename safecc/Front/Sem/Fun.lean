@@ -741,6 +741,278 @@ def lunitA (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer)
     | none => none
   | _, _, _ => none
 
+/-- The type of the second parameter of `main` when it has parameters,
+`char **` (§5.1.2.2.1p1: `char *argv[]`, adjusted by §6.7.6.3p7). -/
+def argvParamTy : CType := .pointer {} (.pointer {} (.int .char))
+
+/-! ## Constraints on function bodies, initializers and `main`
+
+The constraints of the standard that `lunitA` does not check as it reads
+the declarations, checked on what it reads (`lunitOk`): where jump
+statements and `case` labels may be (§6.8.1, §6.8.6), the labels of a
+function (§6.8.1p3, §6.8.6.1p1), the identifiers a block declares
+(§6.7p3), the initializers of objects with static storage duration
+(§6.7.9p4, §6.6) and the type of `main` (§5.1.2.2.1p1). Each is a
+constraint, or in a hosted environment a "shall" outside one, so a
+program that violates one is not of the fragment. -/
+
+mutual
+/-- Whether the labels and jump statements of `s` are where they may be,
+in the body of a function that returns `ret`, in the body of a `switch`
+statement if `sw`, in the body of an iteration statement if `loop`:
+* a `case` or `default` label only in the body of a `switch` statement
+  (§6.8.1p2);
+* a `break` statement only in the body of a `switch` or iteration
+  statement (§6.8.6.3p1), a `continue` statement only in the body of an
+  iteration statement (§6.8.6.2p1);
+* a `return` statement with an expression only in a function that does
+  not return `void`, one without only in a function that does
+  (§6.8.6.4p1). -/
+def ljumpsOk (ret : CType) (sw loop : Bool) : Ast.Stmt → Bool
+  | .case _ b | .default b => sw && ljumpsOk ret sw loop b
+  | .labeled _ b | .ifThen _ b => ljumpsOk ret sw loop b
+  | .ifElse _ a b => ljumpsOk ret sw loop a && ljumpsOk ret sw loop b
+  | .switch _ b => ljumpsOk ret true loop b
+  | .while _ b | .doWhile b _ | .for _ _ _ b | .forDecl _ _ _ b => ljumpsOk ret sw true b
+  | .compound items => ljumpsOkI ret sw loop items
+  | .break => sw || loop
+  | .continue => loop
+  | .return none => ret == .void
+  | .return (some _) => ret != .void
+  | .expr _ | .goto _ => true
+
+/-- Whether the labels and jump statements of block items are where they
+may be (`ljumpsOk`). -/
+def ljumpsOkI (ret : CType) (sw loop : Bool) : List Ast.BlockItem → Bool
+  | [] => true
+  | .stmt _ s :: rest => ljumpsOk ret sw loop s && ljumpsOkI ret sw loop rest
+  | .decl _ _ :: rest => ljumpsOkI ret sw loop rest
+end
+
+mutual
+/-- The ordinary labels of `s` (§6.8.1), at any depth: a label name has
+function scope (§6.2.1p3). -/
+def llabels : Ast.Stmt → List String
+  | .labeled l b => l :: llabels b
+  | .case _ b | .default b | .ifThen _ b | .switch _ b | .while _ b | .doWhile b _
+  | .for _ _ _ b | .forDecl _ _ _ b => llabels b
+  | .ifElse _ a b => llabels a ++ llabels b
+  | .compound items => llabelsI items
+  | _ => []
+
+/-- The ordinary labels of block items (`llabels`). -/
+def llabelsI : List Ast.BlockItem → List String
+  | [] => []
+  | .stmt _ s :: rest => llabels s ++ llabelsI rest
+  | .decl _ _ :: rest => llabelsI rest
+end
+
+mutual
+/-- The labels the `goto` statements of `s` name (§6.8.6.1). -/
+def lgotos : Ast.Stmt → List String
+  | .goto l => [l]
+  | .labeled _ b | .case _ b | .default b | .ifThen _ b | .switch _ b | .while _ b
+  | .doWhile b _ | .for _ _ _ b | .forDecl _ _ _ b => lgotos b
+  | .ifElse _ a b => lgotos a ++ lgotos b
+  | .compound items => lgotosI items
+  | _ => []
+
+/-- The labels the `goto` statements of block items name (`lgotos`). -/
+def lgotosI : List Ast.BlockItem → List String
+  | [] => []
+  | .stmt _ s :: rest => lgotos s ++ lgotosI rest
+  | .decl _ _ :: rest => lgotosI rest
+end
+
+/-- What the declarator `dd` derives the type of its identifier from
+last (§6.7.6p3): a function if `some true`, an array or a pointer if
+`some false`, nothing (the type of the specifiers) if `none`. -/
+def ddFn : Ast.DirectDecl → Option Bool
+  | .func d _ _ => some ((ddFn d).getD true)
+  | .array d _ _ => some ((ddFn d).getD false)
+  | .paren (.mk ptrs d) =>
+    match ddFn d with
+    | some b => some b
+    | none => if ptrs.isEmpty then none else some false
+  | _ => none
+
+/-- Whether declaration specifiers have the storage-class specifier `kw`
+(§6.7.1). -/
+def hasStorage (kw : String) (specs : List Ast.Spec) : Bool :=
+  specs.any fun | .storage k => k == kw | _ => false
+
+/-- The ordinary identifiers (§6.2.3p1) a declaration in block scope
+declares without linkage (§6.2.2p6), each with whether it is a typedef
+name: the enumeration constants of an enumeration its specifiers define
+(§6.7.2.2p3) and the identifiers of its declarators, but a function and
+an identifier declared `extern`, which have linkage (§6.2.2p4, p5). -/
+def lblockIds : Ast.Decl → List (String × Bool)
+  | .decl specs ds =>
+    specs.flatMap (fun | .enum _ items _ => (lenumIds items).map (·, false) | _ => []) ++
+      ds.filterMap fun d => match d.d with
+        | .mk _ dd =>
+          if !hasStorage "typedef" specs && (hasStorage "extern" specs || ddFn dd == some true) then
+            none
+          else (ddName dd).map (·, hasStorage "typedef" specs)
+  | .assert .. => []
+
+/-- The ordinary identifiers a block item declares without linkage
+(`lblockIds`). -/
+def litemIds : Ast.BlockItem → List (String × Bool)
+  | .decl _ d => lblockIds d
+  | .stmt .. => []
+
+/-- Whether no identifier of `ids`, those declared in one scope without
+linkage, each with whether it is a typedef name, is declared twice
+there (§6.7p3), but a typedef name, which may be declared again as a
+typedef name (for the same type, which `ltdefDecl` checks). -/
+def lidsOk (ids : List (String × Bool)) : Bool :=
+  decide ((ids.filter (!·.2)).map (·.1)).Nodup &&
+    ids.all fun p => !p.2 || ids.all fun q => q.2 || q.1 != p.1
+
+mutual
+/-- Whether each block of `s` declares no identifier twice without
+linkage (`lidsOk`, §6.7p3): a compound statement (§6.8.2), and the
+declaration of a `for` statement, whose scope is the loop (§6.8.5p5). -/
+def lscopesOk : Ast.Stmt → Bool
+  | .compound items => lidsOk (items.flatMap litemIds) && lscopesOkI items
+  | .forDecl d _ _ b => lidsOk (lblockIds d) && lscopesOk b
+  | .labeled _ b | .case _ b | .default b | .ifThen _ b | .switch _ b | .while _ b
+  | .doWhile b _ | .for _ _ _ b => lscopesOk b
+  | .ifElse _ a b => lscopesOk a && lscopesOk b
+  | _ => true
+
+/-- Whether the blocks of block items declare no identifier twice
+(`lscopesOk`). -/
+def lscopesOkI : List Ast.BlockItem → Bool
+  | [] => true
+  | .stmt _ s :: rest => lscopesOk s && lscopesOkI rest
+  | .decl _ _ :: rest => lscopesOkI rest
+end
+
+/-- Whether the body of a function that returns `ret`, with the
+parameters `params`, meets the constraints on statements and scopes:
+its labels and jump statements are where they may be (`ljumpsOk`); its
+label names are distinct (§6.8.1p3); each `goto` statement names a label
+of the function (§6.8.6.1p1); and no block declares an identifier twice
+(`lscopesOk`, §6.7p3), nor the outermost block one of the parameters,
+whose scope it is (§6.2.1p4, §6.9.1p9). -/
+def lbodyOk (ret : CType) (params : List (String × CType)) (body : List Ast.BlockItem) : Bool :=
+  ljumpsOkI ret false false body && decide (llabelsI body).Nodup &&
+    (lgotosI body).all (· ∈ llabelsI body) &&
+    lidsOk (params.map (fun p => (p.1, false)) ++ body.flatMap litemIds) && lscopesOkI body
+
+/-- What a constant expression (§6.6) is: an arithmetic constant
+expression (§6.6p8) or an address constant (§6.6p9). -/
+inductive LCK where
+  | arith
+  | addr
+  deriving DecidableEq
+
+mutual
+/-- What kind of constant expression `e` is, with the identifiers `σ` at
+file scope, where each object has static storage duration (§6.2.4p3),
+or `none` if it is none (§6.6). An arithmetic constant expression has as
+operands integer, floating, enumeration and character constants and
+`sizeof` and `_Alignof` expressions, whose operands are not evaluated
+(§6.5.3.4p2), with casts to arithmetic types (§6.6p8). An address
+constant is a null pointer, a pointer to an object with static storage
+duration or a function designator, made by `&` (`laddrLv`), by the
+conversion of an array (a string literal, §6.4.5p6, or an object) or a
+function (§6.3.2.1p3, p4), or by an integer constant cast to a pointer
+type (§6.6p9); an address constant plus or minus an integer constant
+expression is one too (§6.6p7). Neither accesses the value of an object
+(§6.6p9), nor has an assignment, increment, decrement, call or comma
+operator (§6.6p3); this fragment has no other forms (§6.6p10), and no
+`_Generic` or compound literal in them. -/
+def lconstK (σ : PEnv) : Ast.Expr → Option LCK
+  | .const _ => some .arith
+  | .string _ => some .addr
+  | .paren e => lconstK σ e
+  | .ident x =>
+    match σ.ids x with
+    | some (.enumC _) => some .arith
+    | some (.fn ..) | some (.obj (.array ..) _ _) => some .addr
+    | _ => none
+  | .sizeofE _ | .sizeofT _ | .alignofT _ => some .arith
+  | .unary op e =>
+    if op == "&" then (if laddrLv σ e then some .addr else none)
+    else if op == "*" then none
+    else if lconstK σ e == some .arith then some .arith else none
+  | .cast t e =>
+    match lconstK σ e, (qty dm σ (.cast t e)).map Cl.vt with
+    | some .arith, some (.pointer ..) => some .addr
+    | some .arith, some _ => some .arith
+    | some .addr, some (.pointer ..) => some .addr
+    | _, _ => none
+  | .binary op a b =>
+    match op, lconstK σ a, lconstK σ b with
+    | _, some .arith, some .arith => some .arith
+    | .add, some .addr, some .arith | .add, some .arith, some .addr
+    | .sub, some .addr, some .arith => some .addr
+    | _, _, _ => none
+  | .cond c a b =>
+    match lconstK σ c, lconstK σ a, lconstK σ b with
+    | some .arith, some .arith, some .arith => some .arith
+    | some .arith, some _, some _ => some .addr
+    | _, _, _ => none
+  | _ => none
+
+/-- Whether `e` is an lvalue that `&` makes an address constant of
+(§6.6p9): it designates an object with static storage duration (each
+object in `σ` at file scope, or a string literal, §6.4.5p6) or a
+function, through `[]`, `.`, `->` and `*` on address constants, without
+accessing the value of an object. -/
+def laddrLv (σ : PEnv) : Ast.Expr → Bool
+  | .ident x =>
+    match σ.ids x with
+    | some (.obj ..) | some (.fn ..) => true
+    | _ => false
+  | .string _ => true
+  | .paren e => laddrLv σ e
+  | .member e false _ => laddrLv σ e
+  | .member e true _ => lconstK σ e == some .addr
+  | .index a i =>
+    lconstK σ a == some .addr && lconstK σ i == some .arith ||
+      lconstK σ a == some .arith && lconstK σ i == some .addr
+  | .unary op e => op == "*" && lconstK σ e == some .addr
+  | _ => false
+end
+
+mutual
+/-- Whether each expression of the initializer `i` of an object with
+static storage duration is a constant expression (§6.7.9p4, `lconstK`),
+with the identifiers `σ` at file scope. -/
+def lconstI (σ : PEnv) : Ast.Init → Bool
+  | .expr e => (lconstK dm σ e).isSome
+  | .list items _ => lconstIs σ items
+
+/-- Whether each expression of the initializers of a list is a constant
+expression (`lconstI`). -/
+def lconstIs (σ : PEnv) : List Ast.InitItem → Bool
+  | [] => true
+  | .mk _ i :: rest => lconstI σ i && lconstIs σ rest
+end
+
+/-- Whether `main`, if the program defines it, is defined as a hosted
+environment requires (§5.1.2.2.1p1): it returns `int`, and has no
+parameters or two, of the types `int` and `char **` (`argvParamTy`, the
+adjusted type of `char *argv[]`, §6.7.6.3p7). -/
+def lmainOk (fs : List (String × LFun)) : Bool :=
+  match fs.lookup "main" with
+  | some f => f.ret == .int .int && (f.params.isEmpty || f.params.map (·.2) == [.int .int, argvParamTy])
+  | none => true
+
+/-- Whether the function definitions `fs` and the objects `os` with
+static storage duration that `lunitA` reads from a translation unit
+meet the constraints it does not check: each body as `lbodyOk` says
+(§6.8.1, §6.8.6, §6.7p3), each initializer of an object a constant
+expression (`lconstI`, §6.7.9p4) and `main` as `lmainOk` says
+(§5.1.2.2.1p1). -/
+def lunitOk (r : List (String × LFun) × List LObj) : Bool :=
+  r.1.all (fun p => lbodyOk p.2.ret p.2.params p.2.body) &&
+    r.2.all (fun o => o.init.all (lconstI dm o.σ)) && lmainOk r.1
+
 /-- The identifiers `σ` with the implementation's own object at `p`
 (`scratchId`, `Elab.scratchVar`): an `unsigned long long` with static
 storage duration (§6.2.4p3), in scope in the whole translation unit. Its
@@ -764,21 +1036,20 @@ from the identifiers `σ` at file scope (`lunitA`): the implementation's
 own object (`scratchObj`, at `ptrs scratchId`) is declared before the
 declarations of the unit, and is the first of its objects. It fits in
 the data model (`ldeclOk`), as an object of each type of the fragment
-does. -/
+does. What `lunitA` reads meets the constraints it does not check as it
+reads (`lunitOk`: §6.8.1, §6.8.4.2, §6.8.6, §6.7p3, §6.7.9p4,
+§5.1.2.2.1p1). -/
 def lunit (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer) (σ : PEnv)
     (tu : Ast.TransUnit) : Option (List (String × LFun) × List LObj) :=
   if ldeclOk dm (scratchObj (ptrs scratchId)).σ scratchId (.int .ullong) then
-    lunitA dm frame ptrs (withScratch σ (ptrs scratchId)) [(scratchObj (ptrs scratchId), true)] tu
+    (lunitA dm frame ptrs (withScratch σ (ptrs scratchId)) [(scratchObj (ptrs scratchId), true)]
+      tu).bind fun r => if lunitOk dm r then some r else none
   else none
 
 /-- The program of the function definitions `fs`, with the room `room`
 for the frames of the calls in progress (§5.2.4.1). -/
 def LProg.ofList (fs : List (String × LFun)) (room : Nat) : LProg :=
   { funs := fun g => fs.lookup g, room }
-
-/-- The type of the second parameter of `main` when it has parameters,
-`char **` (§5.1.2.2.1p1: `char *argv[]`, adjusted by §6.7.6.3p7). -/
-def argvParamTy : CType := .pointer {} (.pointer {} (.int .char))
 
 /-- The type of the object the environment provides for the arguments of
 `main`, an array of one `char *` (§5.1.2.2.1p2). -/
@@ -895,8 +1166,8 @@ def InitMem (xlen : Nat) (pf : Platform) (objs : List LObj) (fns : List String) 
 duration at the pointers `ptrs`, before the program starts (§5.1.2p1):
 each object with an initializer is initialized as `linitI` says
 (§6.7.9p8, p11, p17, p19); an object without one keeps its zero bytes
-(§6.7.9p10). The initializers are constant expressions (§6.7.9p4), whose
-values do not depend on the order. -/
+(§6.7.9p10). The initializers are constant expressions (§6.7.9p4, which
+`lunit` checks: `lconstI`), whose values do not depend on the order. -/
 def linitObjs (ptrs : String → Pointer) : List LObj → Mem → Except Err Mem
   | [], m => .ok m
   | o :: os, m => do

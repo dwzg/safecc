@@ -1380,7 +1380,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: f8e89cd60c7381a15368159d888c988612e33e1122294de64d6db25f550f42b7
-body-digest: 80867c5622240452da4d385938d3553dd8eae304a97bd37f98d8684fb8b51aa2
+body-digest: 8f9d593cdabb6cebc511740c212c0032f0bf7a84ea1b6a1d7a8acaf018c17a9e
 type:
     safecc.C.DataModel →
       (String → Nat) →
@@ -1396,9 +1396,12 @@ body:
           (safecc.Front.Sem.ldeclOk dm (safecc.Front.Sem.scratchObj (ptrs safecc.Front.Sem.scratchId)).σ
             safecc.Front.Sem.scratchId (safecc.C.CType.int safecc.C.IntKind.ullong))
           Bool.true)
-        (safecc.Front.Sem.lunitA dm frame ptrs (safecc.Front.Sem.withScratch σ (ptrs safecc.Front.Sem.scratchId))
-          (List.cons { fst := safecc.Front.Sem.scratchObj (ptrs safecc.Front.Sem.scratchId), snd := Bool.true } List.nil)
-          tu)
+        ((safecc.Front.Sem.lunitA dm frame ptrs (safecc.Front.Sem.withScratch σ (ptrs safecc.Front.Sem.scratchId))
+              (List.cons { fst := safecc.Front.Sem.scratchObj (ptrs safecc.Front.Sem.scratchId), snd := Bool.true }
+                List.nil)
+              tu).bind
+          fun (r : Prod (List (Prod String safecc.Front.Sem.LFun)) (List safecc.Front.Sem.LObj)) =>
+          ite (Eq (safecc.Front.Sem.lunitOk dm r) Bool.true) (Option.some r) Option.none)
         Option.none
 
 ## safecc.Front.Sem.LProg.Returns
