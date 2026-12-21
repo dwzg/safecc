@@ -118,7 +118,7 @@ theorem linitI_ret (m : Mem) (t : CType) (p : Pointer) (i : Ast.Init) :
     funext l m; simp only [lval, qval_ret]
   have h2 : lleaves dm { σ with ret := r } = lleaves dm σ := by
     funext p ls; induction ls <;> funext m <;>
-      simp_all [lleaves, lstore_ret, lat_ret, ptrConvRun_ret, qty_ret]
+      simp_all [lleaves, lstore_ret, lat_ret, ptrConvRun_ret, qty_ret, scratchPtr_ret]
   have h3 : lok dm { σ with ret := r } = lok dm σ := by
     funext t e; simp only [lok, linitOk, qty_ret, nullConst_ret]
   cases i <;> simp only [linitI, linit, lstore_ret, qval_ret, h1, h2, h3, ptrConvRun_ret, qty_ret] <;>
@@ -239,7 +239,7 @@ theorem linitObjs_storeAll (hs : PSane dm) {ctx : Ctx Stmt} (hc : ctx.dm = dm)
     (hga : GlobalsAt ptrs os ctx)
     (hfn : ∀ g f, fs.lookup g = some f → ∃ p, ctx.funPtrs.lookup g = some p)
     (hob : ∀ o ∈ os, ldeclOk dm o.σ o.name o.ty = true ∧
-      ∀ i, o.init = some i → linitIOk dm o.σ o.ty i = true)
+      ∀ i, o.init = some i → linitIOk dm o.σ o.ty i = true ∧ lstaticOk o.σ.tags o.ty i = true)
     (hinj : ∀ o ∈ os, ∀ o' ∈ os, (ptrs o.name).prov = (ptrs o'.name).prov → o.name = o'.name) :
     ∀ (gs : List GlobalVar) (os' : List LObj) (m m1 : Mem),
     GlobalsR dm ptrs fs os gs os' → (∀ o ∈ os', o ∈ os) → (os'.map (·.name)).Nodup →
@@ -278,7 +278,8 @@ theorem linitObjs_storeAll (hs : PSane dm) {ctx : Ctx Stmt} (hc : ctx.dm = dm)
       obtain ⟨hsz, hszp⟩ := hszs o ho (by simp [hi])
       obtain ⟨-, hsi, -⟩ := staticInit_stores (ctx := ctx') (σ := { o.σ with ret := s.ret })
         (x := o.name) (qt := { ty := t, const := o.const }) hs hc hsz hszp hgf hfp hpa' rfl hu
-        hT (by exact hok) (by rw [linitIOk_ret]; exact hio i hi) hsm hx hpid ha hab hzero hst h2'
+        hT (by exact hok) (by rw [linitIOk_ret]; exact (hio i hi).1) (hio i hi).2 hsm hx hpid ha hab
+        hzero hst h2'
       change storeItems dm ctx.globals ctx.funPtrs (ptrs o.name) g.init m = .ok m2 at hsi
       rw [hsi]
       have hoth := storeItems_other hpid hsi
@@ -431,7 +432,8 @@ theorem lprotect_append (ptrs : String → Pointer) (os : List LObj) :
 a pointer fits in `ptrdiff_t` (§5.1.2.2.1p2). -/
 theorem argvObj_ok (h : (dm.sizeofPointer : Int) ≤ dm.maxValue (pdKind dm)) (E : TypeEnv) :
     TExt argvObj.σ.tags E ∧ ldeclOk dm argvObj.σ argvObj.name argvObj.ty = true ∧
-      ∀ i, argvObj.init = some i → linitIOk dm argvObj.σ argvObj.ty i = true := by
+      ∀ i, argvObj.init = some i → linitIOk dm argvObj.σ argvObj.ty i = true ∧
+        lstaticOk argvObj.σ.tags argvObj.ty i = true := by
   refine ⟨TExt.nil E, ?_, fun i hi => by cases hi⟩
   have hr : reserved ".argv" = false := by decide
   have hf : flexArr [] [] ((CType.pointer {} (CType.int IntKind.char)).array 1) = false := rfl
@@ -585,7 +587,8 @@ theorem static_start {t : Target} {pf : Platform} {prog : Program} {ctx : Ctx St
     {E : TypeEnv} (hco : defineAll t.dataModel prog.composites [] = some E)
     (hpos : ∀ ci ∈ E, 0 < ci.size) (hnd : (prog.funs.map (·.name)).Nodup)
     (hob : ∀ o ∈ OS, TExt o.σ.tags E ∧ ldeclOk t.dataModel o.σ o.name o.ty = true ∧
-      ∀ i, o.init = some i → linitIOk t.dataModel o.σ o.ty i = true)
+      ∀ i, o.init = some i → linitIOk t.dataModel o.σ o.ty i = true ∧
+        lstaticOk o.σ.tags o.ty i = true)
     (hszs : ∀ o ∈ OS, o.init.isSome = true →
       t.dataModel.sizeOf (sizeKind t.dataModel) = t.dataModel.sizeofLong ∧
       t.dataModel.sizeOf (sizeKind t.dataModel) = t.dataModel.sizeofPointer)
@@ -927,7 +930,7 @@ theorem elabUnit_runStaticM {t : Target} {pf : Platform} {frame : String → Nat
     obtain ⟨hond, hdisj⟩ := lunit_distinct hu
     obtain ⟨hdm, htenv, hpf, hmp, hptr, hga, m0, hzero, hrun⟩ := static_start hs hptrs' hgr hco
       hpos (by rw [hfuns, hfnames]; exact lunit_names _ _ _ _ hu)
-      (fun o ho => ⟨hot o ho, (hob o ho).2.1, fun i hi => ((hob o ho).2.2 i hi).1⟩)
+      (fun o ho => ⟨hot o ho, (hob o ho).2.1, (hob o ho).2.2⟩)
       (fun _ _ _ => ⟨hsz, hszp⟩) hond (by rw [hfuns, hfnames]; exact hdisj)
       (by rw [hfuns, hfnames]; exact lunit_noFp hu)
       (fun g f hf => by rw [hfuns, hfnames]; exact lookup_mem_keys hf) hst
@@ -956,7 +959,7 @@ theorem elabUnit_runStaticM {t : Target} {pf : Platform} {frame : String → Nat
       hpos (by rw [hfuns]; exact hnd)
       (fun o ho => by
         rcases List.mem_append.1 ho with ho | ho
-        · exact ⟨hot o ho, (hob o ho).2.1, fun i hi => ((hob o ho).2.2 i hi).1⟩
+        · exact ⟨hot o ho, (hob o ho).2.1, (hob o ho).2.2⟩
         · rw [List.mem_singleton] at ho
           subst ho
           exact argvObj_ok (main_ptrBound hu hfm hp) E)
@@ -1081,7 +1084,7 @@ theorem elabUnit_run {t : Target} {pf : Platform} {frame : String → Nat}
     obtain ⟨hond, hdisj⟩ := lunit_distinct hu
     obtain ⟨hdm, htenv, hpf, hmp, hptr, hga, m0, -, hrun⟩ := static_start hs hptrs' hgr hco
       hpos (by rw [hfuns, hfnames]; exact lunit_names _ _ _ _ hu)
-      (fun o ho => ⟨hot o ho, (hob o ho).2.1, fun i hi => ((hob o ho).2.2 i hi).1⟩)
+      (fun o ho => ⟨hot o ho, (hob o ho).2.1, (hob o ho).2.2⟩)
       (fun o ho h => by rw [hnone o ho] at h; cases h) hond (by rw [hfuns, hfnames]; exact hdisj)
       (by rw [hfuns, hfnames]; exact lunit_noFp hu)
       (fun g f hf => by rw [hfuns, hfnames]; exact lookup_mem_keys hf) hst
@@ -1106,7 +1109,7 @@ theorem elabUnit_run {t : Target} {pf : Platform} {frame : String → Nat}
       hpos (by rw [hfuns]; exact hnd)
       (fun o ho => by
         rcases List.mem_append.1 ho with ho | ho
-        · exact ⟨hot o ho, (hob o ho).2.1, fun i hi => ((hob o ho).2.2 i hi).1⟩
+        · exact ⟨hot o ho, (hob o ho).2.1, (hob o ho).2.2⟩
         · rw [List.mem_singleton] at ho
           subst ho
           exact argvObj_ok (main_ptrBound hu hfm hp) E)

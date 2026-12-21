@@ -189,23 +189,23 @@ theorem lobjDecl_some {σ σ1 : PEnv} {os os1 : List (LObj × Bool)} {x : String
     {c : Bool} {init : Option Ast.Init} {ext : Bool}
     (h : lobjDecl dm ptrs σ os x t c init ext = some (σ1, os1)) :
     (σ.ids x = none ∧
-      ldeclOk dm σ x (if init.isSome then ldim dm (σ.ecsIn x) σ.tags t init else lfill (ldim dm (σ.ecsIn x) σ.tags t init))
+      ldeclOk dm σ x (if init.isSome then ldim dm (σ.ecsIn x) σ.tags σ.bits t init else lfill (ldim dm (σ.ecsIn x) σ.tags σ.bits t init))
         = true ∧
-      init.all (linitIOk dm (σ.bind x (.obj t c (ptrs x))) (ldim dm (σ.ecsIn x) σ.tags t init)) = true ∧
-      init.all (lstaticOk (ldim dm (σ.ecsIn x) σ.tags t init)) = true ∧ implName x = false ∧
+      init.all (linitIOk dm (σ.bind x (.obj t c (ptrs x))) (ldim dm (σ.ecsIn x) σ.tags σ.bits t init)) = true ∧
+      init.all (lstaticOk σ.tags (ldim dm (σ.ecsIn x) σ.tags σ.bits t init)) = true ∧ implName x = false ∧
       lknown os x = false ∧
-      σ1 = σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags t init) c (ptrs x)) ∧
-      os1 = os ++ [({ name := x, ty := ldim dm (σ.ecsIn x) σ.tags t init, init := init,
+      σ1 = σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t init) c (ptrs x)) ∧
+      os1 = os ++ [({ name := x, ty := ldim dm (σ.ecsIn x) σ.tags σ.bits t init, init := init,
                       σ := σ.bind x (.obj t c (ptrs x)), const := c }, !ext)]) ∨
-    (∃ T0 p0, σ.ids x = some (.obj T0 c p0) ∧ lcompat T0 (ldim dm (σ.ecsIn x) σ.tags t init) = true ∧
-      ldeclOk dm σ x (if init.isSome then ldim dm (σ.ecsIn x) σ.tags t init
-        else lfill (lcomposite T0 (ldim dm (σ.ecsIn x) σ.tags t init))) = true ∧
+    (∃ T0 p0, σ.ids x = some (.obj T0 c p0) ∧ lcompat T0 (ldim dm (σ.ecsIn x) σ.tags σ.bits t init) = true ∧
+      ldeclOk dm σ x (if init.isSome then ldim dm (σ.ecsIn x) σ.tags σ.bits t init
+        else lfill (lcomposite T0 (ldim dm (σ.ecsIn x) σ.tags σ.bits t init))) = true ∧
       init.all (linitIOk dm (σ.bind x (.obj (lcomposite T0 t) c (ptrs x)))
-        (ldim dm (σ.ecsIn x) σ.tags t init)) = true ∧
-      init.all (lstaticOk (ldim dm (σ.ecsIn x) σ.tags t init)) = true ∧
+        (ldim dm (σ.ecsIn x) σ.tags σ.bits t init)) = true ∧
+      init.all (lstaticOk σ.tags (ldim dm (σ.ecsIn x) σ.tags σ.bits t init)) = true ∧
       (init.isSome = true → ∀ p ∈ os, p.1.name = x → p.1.init = none) ∧
-      σ1 = σ.bind x (.obj (lcomposite T0 (ldim dm (σ.ecsIn x) σ.tags t init)) c (ptrs x)) ∧
-      os1 = os.map (lupd x (lcomposite T0 (ldim dm (σ.ecsIn x) σ.tags t init)) init
+      σ1 = σ.bind x (.obj (lcomposite T0 (ldim dm (σ.ecsIn x) σ.tags σ.bits t init)) c (ptrs x)) ∧
+      os1 = os.map (lupd x (lcomposite T0 (ldim dm (σ.ecsIn x) σ.tags σ.bits t init)) init
         (σ.bind x (.obj (lcomposite T0 t) c (ptrs x))) ext)) := by
   unfold lobjDecl at h
   split at h
@@ -507,7 +507,7 @@ def AccOk1 (dm : DataModel) (ptrs : String → Pointer) (σ : PEnv) (p : LObj ×
     (∃ t c, p.1.σ.ids p.1.name = some (.obj t c (ptrs p.1.name))) ∧
     ldeclOk dm p.1.σ p.1.name (lfill p.1.ty) = true ∧
     (∀ i, p.1.init = some i → lincomplete p.1.ty = false ∧ linitIOk dm p.1.σ p.1.ty i = true ∧
-      lstaticOk p.1.ty i = true) ∧
+      lstaticOk p.1.σ.tags p.1.ty i = true) ∧
     implName p.1.name = false
 
 /-- What the objects declared so far have (`lunitA`): each is in scope
@@ -593,7 +593,7 @@ theorem AccOk.objDecl {σ σ1 : PEnv} {os os1 : List (LObj × Bool)} {x : String
       · simp only at hii
         subst hii
         simp only [Option.isSome_some, ↓reduceIte] at hok
-        exact ⟨ldeclOk_lincomplete hok, by simpa using hio, by simpa using hst⟩
+        exact ⟨ldeclOk_lincomplete hok, by simpa using hio, by simpa [PEnv.bind] using hst⟩
   · intro p hp
     obtain ⟨q, hq, rfl⟩ := List.mem_map.1 hp
     rcases h q hq with ⟨h1, h2, h3, h4, h5⟩ | ⟨h1, h2⟩
@@ -635,7 +635,7 @@ theorem AccOk.objDecl {σ σ1 : PEnv} {os os1 : List (LObj × Bool)} {x : String
             have hT := ldeclOk_lincomplete hok
             simp only [Option.isNone_some, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
               lcomposite_complete hcp hT]
-            exact ⟨hT, by simpa using hio, by simpa using hst⟩
+            exact ⟨hT, by simpa using hio, by simpa [PEnv.bind] using hst⟩
           | none =>
             simp only [Option.none_or] at hii
             obtain ⟨hT0, h6, h7⟩ := h4 i hii
@@ -670,7 +670,7 @@ theorem lunitA_objs :
     lunitA dm frame ptrs σ os tu = some (fs, os') → AccOk dm ptrs σ os →
     ∀ o ∈ os', ((∃ t c, o.σ.ids o.name = some (.obj t c (ptrs o.name))) ∧
       ldeclOk dm o.σ o.name o.ty = true ∧
-      ∀ i, o.init = some i → linitIOk dm o.σ o.ty i = true ∧ lstaticOk o.ty i = true) ∧
+      ∀ i, o.init = some i → linitIOk dm o.σ o.ty i = true ∧ lstaticOk o.σ.tags o.ty i = true) ∧
       implName o.name = false
   | _, _, [], fs, os', h, ha, o, ho => by
     obtain ⟨-, -, rfl⟩ := lunitA_nil h
@@ -829,7 +829,7 @@ theorem lunitA_objSub :
         ⟨T0, p0, -, -, -, -, -, -, rfl, rfl⟩
       · exact ih p (List.mem_append_left _ hp) (bind_isSome_of hs1)
       · have := ih _ (List.mem_map_of_mem (f := lupd x (lcomposite T0
-          (ldim dm (σ1.ecsIn x) σ1.tags t init)) init (σ1.bind x (.obj (lcomposite T0 t) c (ptrs x)))
+          (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t init)) init (σ1.bind x (.obj (lcomposite T0 t) c (ptrs x)))
           ext) hp) (by rw [lupd_name]; exact bind_isSome_of hs1)
         rwa [lupd_name] at this
     rcases lunitA_decl h with ⟨x, _, _, _, ⟨hx, -, h1, _⟩ | ⟨_, _, h1⟩⟩ |
@@ -1066,7 +1066,7 @@ theorem lunit_objs {σ : PEnv} {tu : Ast.TransUnit} {fs : List (String × LFun)}
     (h : lunit dm frame ptrs σ tu = some (fs, os)) :
     ∀ o ∈ os, (∃ t c, o.σ.ids o.name = some (.obj t c (ptrs o.name))) ∧
       ldeclOk dm o.σ o.name o.ty = true ∧
-      ∀ i, o.init = some i → linitIOk dm o.σ o.ty i = true ∧ lstaticOk o.ty i = true :=
+      ∀ i, o.init = some i → linitIOk dm o.σ o.ty i = true ∧ lstaticOk o.σ.tags o.ty i = true :=
   fun o ho => (lunitA_objs (lunit_some h).2 (accOk_scratch (lunit_some h).1) o ho).1
 
 /-- No object of a translation unit of the fragment has a name of the

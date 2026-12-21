@@ -2392,15 +2392,66 @@ structure LLeaf where
   /-- A mark, not a value: the union of type `ty` at `off` is
   initialized through its member `pk` (§6.7.9p17). -/
   pk : Option Nat
+  /-- For a bit-field (§6.7.2.1p9): where its bits are, the first and
+  their number, in the bytes that hold it, which `path` leads to; `ty`
+  is its declared type. -/
+  bf : Option (Nat × Nat) := none
+
+/-- The bit-fields of the structure and union types (§6.7.2.1p11, the
+psABI's layout, `PEnv.bits`): for each type, its bit-fields, each in a
+member of the core type that holds it. -/
+abbrev LBits := List ((CompositeKind × String) × List Elab.BitField)
+
+/-- A member of a structure or union type as the source declares it
+(§6.7.2.1p15): a member of the core type, with its number and offset
+there, or a bit-field (§6.7.2.1p9) in such a member. -/
+inductive LFld where
+  | plain (idx : Nat) (off : Nat) (m : Member)
+  | bits (idx : Nat) (off : Nat) (b : Elab.BitField)
+
+/-- The name of a member. -/
+def LFld.name : LFld → String
+  | .plain _ _ m => m.name
+  | .bits _ _ b => b.name
+
+/-- The members of the structure or union type `k tag`, of the structure
+and union types `E` and their bit-fields `B`, in the order of their
+declarations (§6.7.2.1p15), as an initializer list has them: a member of
+the core type, with its number and offset there, or a bit-field, with
+the number and offset of the member of the core type that holds it
+(`Elab.isRunMember`). An unnamed bit-field is no member (§6.7.2.1p12),
+nor in `B`. -/
+def lflds (E : TypeEnv) (B : LBits) (k : CompositeKind) (tag : String) :
+    Option (List LFld) :=
+  match E.find? k tag with
+  | none => none
+  | some ci =>
+    let bfs := (B.lookup (k, tag)).getD []
+    some ((List.range ci.decl.members.length).zip (ci.decl.members.zip ci.offsets) |>.flatMap
+      fun (i, m, off) =>
+        if Elab.isRunMember m.name then (bfs.filter (·.run == m.name)).map (LFld.bits i off ·)
+        else [LFld.plain i off m])
+
+/-- A bit-field of the fragment (`bfOf`): its declared type is `_Bool`,
+`int` or `unsigned int` (§6.7.2.1p5), its width is positive and at most
+that of the type (§6.7.2.1p4), it lies inside an `unsigned int` from the
+byte of its first bit, and the bytes that hold it are at offsets that
+`ptrdiff_t` represents. -/
+def lbfOk (b : Elab.BitField) : Bool :=
+  bfType b.kind && decide (0 < b.width) && decide (b.width ≤ dm.width b.kind) &&
+    decide (b.bit % 8 + b.width ≤ dm.width .uint) &&
+    decide (((b.bit / 8 + bfCount b.bit b.width : Nat) : Int) ≤ dm.maxValue (pdKind dm))
 
 /-- The number of subobjects of an aggregate or union of type `t`, of
-the structure and union types `E`, for an initializer list: the
-elements of an array, the members of a structure, the first member of a
-union (§6.7.9p17). -/
-def lcount (E : TypeEnv) : CType → Option Nat
+the structure and union types `E` and their bit-fields `B`, for an
+initializer list: the elements of an array, the members of a structure,
+named bit-fields included and unnamed ones not (§6.7.9p9), the first
+member of a union (§6.7.9p17). A structure or union without a named
+member is not of the fragment (§6.7.2.1p8). -/
+def lcount (E : TypeEnv) (B : LBits) : CType → Option Nat
   | .array _ n => some n
-  | .composite k tag => (E.find? k tag).map fun ci =>
-    if k == .union then min 1 ci.decl.members.length else ci.decl.members.length
+  | .composite k tag => (lflds E B k tag).bind fun fs =>
+    if fs.isEmpty then none else some (if k == .union then min 1 fs.length else fs.length)
   | _ => some 0
 
 /-- Subobject `i` of the aggregate or union of type `t` at the offset
@@ -2420,6 +2471,36 @@ def lsub (E : TypeEnv) (t : CType) (off : Nat) (path : List LStep) (i : Nat) :
     | none => none
   | _ => none
 
+/-- Subobject `i` of the aggregate or union of type `t` at the offset
+`off`, which `path` leads to, for an initializer list (§6.7.9p17): element
+`i` of an array (§6.5.2.1p3), or member `i` of a structure or union as
+the source declares them (`lflds`, §6.7.2.1p15, p16). Its offset, its type
+(the declared type of a bit-field), the steps to it (for a bit-field, to
+the member of the core type that holds it), for a bit-field where its
+bits are there (§6.7.2.1p11), and the number of the member of the core
+type. A bit-field must be one of the fragment (`lbfOk`). -/
+def lfsub (E : TypeEnv) (B : LBits) (t : CType) (off : Nat) (path : List LStep) (i : Nat) :
+    Option (Nat × CType × List LStep × Option (Nat × Nat) × Nat) :=
+  match t with
+  | .array elem _ => some (off + i * szOf dm E elem, elem, path ++ [.elem elem i], none, i)
+  | .composite k tag =>
+    match lflds E B k tag with
+    | some fs =>
+      match fs[i]? with
+      | some (.plain j o m) => some (off + o, m.ty, path ++ [.mem o], none, j)
+      | some (.bits j o b) =>
+        if lbfOk dm b then some (off + o, .int b.kind, path ++ [.mem o], some (b.bit, b.width), j)
+        else none
+      | none => none
+    | none => none
+  | _ => none
+
+/-- The leaves of the initializer of a bit-field (`lfsub`): they say where
+its bits are. -/
+def lbits : Option (Nat × Nat) → List LLeaf → List LLeaf
+  | none, ls => ls
+  | some b, ls => ls.map fun l => { l with bf := some b }
+
 /-- The subobject of the current object, of type `t`, that a designation
 designates (§6.7.9p17): `[k]` element `k` of an array, `k` an integer
 constant expression that is not negative (§6.7.9p6), with the
@@ -2427,7 +2508,7 @@ enumeration constants `ec` in scope (`caseVal`, §6.6p6); `.m` the member `m` of
 structure or of a union (§6.7.9p7); no designator the next subobject,
 `idx`. With the designators after the first, which are for that
 subobject (§6.7.9p18). -/
-def ldesig (ec : String → Option Int) (E : TypeEnv) (t : CType) (idx : Nat) :
+def ldesig (ec : String → Option Int) (E : TypeEnv) (B : LBits) (t : CType) (idx : Nat) :
     List Ast.Designator → Option (Nat × List Ast.Designator)
   | [] => some (idx, [])
   | .index e :: ds =>
@@ -2436,13 +2517,9 @@ def ldesig (ec : String → Option Int) (E : TypeEnv) (t : CType) (idx : Nat) :
     | _, _ => none
   | .field f :: ds =>
     match t with
-    | .composite .struct tag =>
-      match E.find? .struct tag with
-      | some ci => (ci.decl.members.findIdx? (·.name == f)).map (·, ds)
-      | none => none
-    | .composite .union tag =>
-      match E.find? .union tag with
-      | some ci => (ci.decl.members.findIdx? (·.name == f)).map (·, ds)
+    | .composite k tag =>
+      match lflds E B k tag with
+      | some fs => (fs.findIdx? (·.name == f)).map (·, ds)
       | none => none
     | _ => none
 
@@ -2493,14 +2570,14 @@ def lchars (E : TypeEnv) (k : IntKind) (len off : Nat) (path : List LStep) (x : 
   if len < vs.length then none else
   let all := if vs.length < len then vs ++ [0] else vs
   some ((List.range all.length).zip all |>.map fun (i, v) =>
-    ⟨off + i * szOf dm E (.int k), .int k, path ++ [.elem (.int k) i], x, some (v : Int), none⟩)
+    ⟨off + i * szOf dm E (.int k), .int k, path ++ [.elem (.int k) i], x, some (v : Int), none, none⟩)
 
 /-- The mark that the union of type `t` at the offset `off`, which `path`
 leads to, is initialized through its member `j` (§6.7.9p17); nothing for
 an aggregate. -/
 def lmark (t : CType) (off : Nat) (path : List LStep) (j : Nat) : List LLeaf :=
   match t with
-  | .composite .union _ => [⟨off, t, path, .ident "", none, some j⟩]
+  | .composite .union _ => [⟨off, t, path, .ident "", none, some j, none⟩]
   | _ => []
 
 mutual
@@ -2513,7 +2590,7 @@ structure or a union (`llist`, §6.7.9p16, p17); a string literal,
 perhaps in braces, an array of characters (`lchars`, §6.7.9p14). Another
 expression for an array, a structure or a union, and an empty list
 (§6.7.9p1), are not of the fragment. -/
-def lobj (ec : String → Option Int) (E : TypeEnv) (ok : CType → Ast.Expr → Bool) :
+def lobj (ec : String → Option Int) (E : TypeEnv) (B : LBits) (ok : CType → Ast.Expr → Bool) :
     Nat → CType → Nat → List LStep → Ast.Init → Option (List LLeaf)
   | 0, _, _, _, _ => none
   | n + 1, t, off, path, i =>
@@ -2523,12 +2600,12 @@ def lobj (ec : String → Option Int) (E : TypeEnv) (ok : CType → Ast.Expr →
     match t, i with
     | .array .., .list items _ | .composite .., .list items _ =>
       if items.isEmpty then none else
-      match llist ec E ok n t off path items true true with
+      match llist ec E B ok n t off path items true true with
       | some (ls, []) => some ls
       | _ => none
     | .array .., .expr _ | .composite .., .expr _ => none
-    | _, .expr x => if ok t x then some [⟨off, t, path, x, none, none⟩] else none
-    | _, .list [.mk [] i'] _ => lobj ec E ok n t off path i'
+    | _, .expr x => if ok t x then some [⟨off, t, path, x, none, none, none⟩] else none
+    | _, .list [.mk [] i'] _ => lobj ec E B ok n t off path i'
     | _, .list .. => none
   termination_by structural n _ _ _ _ => n
 
@@ -2539,13 +2616,13 @@ enclosing list started it, for a subaggregate without braces, and it
 takes only as many initializers as the subaggregate has subobjects
 (§6.7.9p20); `first` says that a designation of the first item is for
 this aggregate. With the initializers left over. -/
-def llist (ec : String → Option Int) (E : TypeEnv) (ok : CType → Ast.Expr → Bool) :
+def llist (ec : String → Option Int) (E : TypeEnv) (B : LBits) (ok : CType → Ast.Expr → Bool) :
     Nat → CType → Nat → List LStep → List Ast.InitItem → Bool → Bool →
     Option (List LLeaf × List Ast.InitItem)
   | 0, _, _, _, _, _, _ => none
   | n + 1, t, off, path, items, braced, first =>
-    match lcount E t with
-    | some count => litems ec E ok n t off path items braced first 0 count
+    match lcount E B t with
+    | some count => litems ec E B ok n t off path items braced first 0 count
     | none => none
   termination_by structural n _ _ _ _ _ _ => n
 
@@ -2561,40 +2638,40 @@ its first member or the one designated (§6.7.9p17), which a mark
 starts a list without braces for it, which takes the initializers it
 needs (§6.7.9p20). Past the last subobject, a list with braces has too
 many initializers (§6.7.9p2), and one without ends. -/
-def litems (ec : String → Option Int) (E : TypeEnv) (ok : CType → Ast.Expr → Bool) :
+def litems (ec : String → Option Int) (E : TypeEnv) (B : LBits) (ok : CType → Ast.Expr → Bool) :
     Nat → CType → Nat → List LStep → List Ast.InitItem → Bool → Bool → Nat → Nat →
     Option (List LLeaf × List Ast.InitItem)
   | 0, _, _, _, _, _, _, _, _ => none
   | _ + 1, _, _, _, [], _, _, _, _ => some ([], [])
   | n + 1, t, off, path, .mk desig i :: rest, braced, first, idx, count =>
     if !desig.isEmpty && !(braced || first) then some ([], .mk desig i :: rest) else
-    match ldesig dm ec E t idx desig with
+    match ldesig dm ec E B t idx desig with
     | none => none
     | some (idx, desig') =>
       if lfull t desig.isEmpty idx count then
         if !desig.isEmpty || braced then none else some ([], .mk desig i :: rest)
       else
-      match lsub dm E t off path idx with
+      match lfsub dm E B t off path idx with
       | none => none
-      | some (soff, sty, spath) =>
+      | some (soff, sty, spath, bf, j) =>
         if !desig'.isEmpty then
-          match llist ec E ok n sty soff spath (.mk desig' i :: rest) false true with
+          match llist ec E B ok n sty soff spath (.mk desig' i :: rest) false true with
           | some (ls, rest') =>
-            (litems ec E ok n t off path rest' braced false (idx + 1) count).map
-              fun r => (lmark t off path idx ++ ls ++ r.1, r.2)
+            (litems ec E B ok n t off path rest' braced false (idx + 1) count).map
+              fun r => (lmark t off path j ++ lbits bf ls ++ r.1, r.2)
           | none => none
         else if lelide i sty then
-          match llist ec E ok n sty soff spath (.mk [] i :: rest) false false with
+          match llist ec E B ok n sty soff spath (.mk [] i :: rest) false false with
           | some (ls, rest') =>
             if rest.length + 1 ≤ rest'.length then none else
-            (litems ec E ok n t off path rest' braced false (idx + 1) count).map
-              fun r => (lmark t off path idx ++ ls ++ r.1, r.2)
+            (litems ec E B ok n t off path rest' braced false (idx + 1) count).map
+              fun r => (lmark t off path j ++ lbits bf ls ++ r.1, r.2)
           | none => none
         else
-          match lobj ec E ok n sty soff spath i with
+          match lobj ec E B ok n sty soff spath i with
           | some ls =>
-            (litems ec E ok n t off path rest braced false (idx + 1) count).map
-              fun r => (lmark t off path idx ++ ls ++ r.1, r.2)
+            (litems ec E B ok n t off path rest braced false (idx + 1) count).map
+              fun r => (lmark t off path j ++ lbits bf ls ++ r.1, r.2)
           | none => none
   termination_by structural n _ _ _ _ _ _ _ _ => n
 end
@@ -2620,11 +2697,36 @@ def lscalars (E : TypeEnv) (pk : Nat → CType → Nat) :
       | none => []
     | _ => [(off, t, path)]
 
-/-- Whether a leaf of `ls`, not a mark, initializes a byte of the scalar
-at the offset `off` of type `t` (§6.7.9p19). -/
+/-- Whether a leaf of `ls`, not a mark nor a bit-field, initializes a
+byte of the scalar at the offset `off` of type `t` (§6.7.9p19). A
+bit-field leaves the other bits of the bytes that hold it as they are
+(§3.14p2), so that they are zeroed as the other scalars. -/
 def lcovers (E : TypeEnv) (ls : List LLeaf) (off : Nat) (t : CType) : Bool :=
-  ls.any fun l => l.pk.isNone && decide (l.off < off + szOf dm E t) &&
+  ls.any fun l => l.pk.isNone && l.bf.isNone && decide (l.off < off + szOf dm E t) &&
     decide (off < l.off + szOf dm E l.ty)
+
+/-- The bytes that hold the bit-fields of the object of type `t` at the
+offset `off`, which `path` leads to, of its elements and members, and of
+every member of its unions, each as an `unsigned char` (§6.2.6.1p4): the
+bytes of the members of the core type that hold them
+(`Elab.isRunMember`), each member at its offset (§6.7.2.1p15, p16). -/
+def lruns (E : TypeEnv) : Nat → CType → Nat → List LStep → List (Nat × CType × List LStep)
+  | 0, _, _, _ => []
+  | n + 1, .array elem len, off, path =>
+    (List.range len).flatMap fun i =>
+      lruns E n elem (off + i * szOf dm E elem) (path ++ [.elem elem i])
+  | n + 1, .composite k tag, off, path =>
+    match E.find? k tag with
+    | some ci => ci.decl.members.flatMap fun m =>
+      match memberOffset? E k tag m.name with
+      | some (o, _) =>
+        match Elab.isRunMember m.name, m.ty with
+        | true, .array _ len =>
+          (List.range len).map fun i => (off + o + i, .int .uchar, path ++ [.mem o, .elem (.int .uchar) i])
+        | _, _ => lruns E n m.ty (off + o) (path ++ [.mem o])
+      | none => []
+    | none => []
+  | _ + 1, _, _, _ => []
 
 /-- The member through which the leaves `ls` initialize the union of type
 `t` at the offset `off`: that of its mark, or the first (§6.7.9p17). -/
@@ -2643,9 +2745,9 @@ def lpkOk (ls : List LLeaf) : Bool :=
 fragment as far as the type goes: its scalars are integers and pointers
 of the fragment, its arrays have a length greater than zero that is a
 value of `ptrdiff_t`, and its structures and unions are complete and
-have members (§6.7.2.1p8) and no bit-fields (§6.7.2.1p9), those of a
-union with distinct names, each at an offset of its layout
-(§6.7.2.1p16). -/
+have members (§6.7.2.1p8), those of a union with distinct names, each at
+an offset of its layout (§6.7.2.1p16). The members of the core type that
+hold bit-fields are arrays of `unsigned char` (`lflds`). -/
 def laggOk (E : TypeEnv) : Nat → CType → Bool
   | 0, _ => false
   | _ + 1, .int _ => true
@@ -2655,7 +2757,7 @@ def laggOk (E : TypeEnv) : Nat → CType → Bool
   | n + 1, .composite k tag =>
     match E.find? k tag with
     | some ci => !ci.decl.members.isEmpty &&
-      ci.decl.members.all (fun m => !Elab.isRunMember m.name && laggOk E n m.ty) &&
+      ci.decl.members.all (fun m => laggOk E n m.ty) &&
       (k != .union || (ci.offsets.length == ci.decl.members.length &&
         decide (ci.decl.members.map (·.name)).Nodup))
     | none => false
@@ -2681,15 +2783,28 @@ def lval (l : LLeaf) (m : Mem) : Except Err (SV × Mem × BFoot) :=
 
 /-- Each leaf of `ls` stores the value of its expression in its scalar,
 as by simple assignment (§6.7.9p11, §6.5.16.1p2; `ptrConvRun` for a
-pointer of another type), in order; a mark stores nothing. -/
+pointer of another type), in order; a mark stores nothing. A leaf of a
+bit-field stores as a simple assignment to the bit-field does
+(`qbfStore`, §6.7.2.1p10, §6.3.1.3): the value converted to its declared
+type, its bits in the bytes that hold it, the other bits as they were,
+through the implementation's own object (`scratchPtr`); without that
+object in scope the list is not of the fragment (`linitIOk`). -/
 def lleaves (σ : PEnv) (p : Pointer) : List LLeaf → Mem → Except Err Mem
   | [], m => .ok m
   | l :: ls, m =>
     match l.pk with
     | some _ => lleaves σ p ls m
-    | none => do
-      let m ← lstore dm σ m l.ty (lat dm σ p l.path) (ptrConvRun dm σ l.ty (qty dm σ l.e) (lval dm σ l))
-      lleaves σ p ls m
+    | none =>
+      match l.bf with
+      | none => do
+        let m ← lstore dm σ m l.ty (lat dm σ p l.path) (ptrConvRun dm σ l.ty (qty dm σ l.e) (lval dm σ l))
+        lleaves σ p ls m
+      | some (bit, w) =>
+        match l.ty, scratchPtr σ with
+        | .int k, some ps => do
+          let (_, m, _) ← qbfStore dm ⟨0, bit, w, k⟩ ps (lat dm σ p l.path) (lval dm σ l) m
+          lleaves σ p ls m
+        | _, _ => .ok m
 
 /-- How deep an initializer may nest: a limit of the implementation
 (§5.2.4.1). -/
@@ -2701,7 +2816,12 @@ initializes the scalars its leaves designate (`lobj`, §6.7.9p17–p20),
 and the other scalars, of the object, of its elements and members, and
 of the member of a union it is initialized through (`lpick`), are initialized as objects with static
 storage duration, with zero (§6.7.9p10, p19, p21); as the implementation
-does, before the leaves, which are stored in order. A later leaf for a
+does, before the leaves, which are stored in order. Before those, the
+bytes that hold bit-fields (`lruns`), of every member of its unions too,
+are zeroed: the bits there that are no bit-field's are unnamed
+bit-fields or padding, whose values the standard leaves unspecified
+(§6.2.6.1p6, §6.7.9p9), and the implementation stores a bit-field
+by reading the bytes that hold it. A later leaf for a
 scalar overrides an earlier one (§6.7.9p19): both are evaluated and
 stored, which the standard allows (§6.7.9p23 footnote 151: an overridden
 initializer may or may not be evaluated). The bytes of a union beyond
@@ -2713,28 +2833,41 @@ in order. -/
 def linitI (σ : PEnv) (m : Mem) (t : CType) (p : Pointer) : Ast.Init → Except Err Mem
   | .expr e => linit dm σ m t p e
   | .list items b =>
-    match lobj dm σ.ecs σ.tags (lok dm σ) lfuel t 0 [] (.list items b) with
+    match lobj dm σ.ecs σ.tags σ.bits (lok dm σ) lfuel t 0 [] (.list items b) with
     | some ls => do
+      let m ← lzeros dm σ p (lruns dm σ.tags lfuel t 0 []) m
       let m ← lzeros dm σ p ((lscalars dm σ.tags (lpick ls) lfuel t 0 []).filter
         fun z => !lcovers dm σ.tags ls z.1 z.2.1) m
       lleaves dm σ p ls m
     | none => .ok m
 
+/-- Whether the steps `path` select members only, no element of an array
+(§6.5.2.3p3). -/
+def lmemPath (path : List LStep) : Bool :=
+  path.all fun st => match st with
+    | .mem _ => true
+    | .elem .. => false
+
 /-- Whether the initializer `i` may initialize an object of type `t`: an
 expression as `linitOk` says, or a list for an array, a structure or a
 union of the fragment (`laggOk`) whose leaves (`lobj`), not marks, are at least one,
 each of which may initialize its scalar (`lok`), which lies in the
-object, and which initialize each union through one member (`lpkOk`)
-(§6.7.9p2, p11, p16, p17). -/
+object (a bit-field: the bytes that hold it), and which initialize each
+union through one member (`lpkOk`) (§6.7.9p2, p11, p16, p17). A leaf of a
+bit-field needs the implementation's own object (`lleaves`); a bit-field
+in an element of an array is not of the fragment (`lmemPath`). -/
 def linitIOk (σ : PEnv) (t : CType) : Ast.Init → Bool
   | .expr e => linitOk dm σ t e
   | .list items b =>
     laggOk dm σ.tags lfuel t && (match t with
       | .array .. | .composite .. => true
       | _ => false) &&
-    match lobj dm σ.ecs σ.tags (lok dm σ) lfuel t 0 [] (.list items b) with
+    match lobj dm σ.ecs σ.tags σ.bits (lok dm σ) lfuel t 0 [] (.list items b) with
     | some ls => ls.any (·.pk.isNone) && lpkOk ls &&
-      ls.all fun l => decide (l.off + szOf dm σ.tags l.ty ≤ szOf dm σ.tags t)
+      ls.all fun l => (match l.bf with
+        | some (bit, w) => decide (l.off + bit / 8 + bfCount bit w ≤ szOf dm σ.tags t) &&
+          (scratchPtr σ).isSome && lmemPath l.path
+        | none => decide (l.off + szOf dm σ.tags l.ty ≤ szOf dm σ.tags t))
     | none => false
 
 /-- More elements than an array of the fragment may have: one more than
@@ -2757,7 +2890,8 @@ def lspan (k : Nat) (ls : List LLeaf) : Nat :=
   ls.foldr (fun l n => max (lidx k l) n) 0
 
 /-- The type of the object that a declaration of the type `t` with the
-initializer `i` declares, of the structure and union types `E`, with the
+initializer `i` declares, of the structure and union types `E` and their
+bit-fields `B`, with the
 enumeration constants `ec` in scope in the initializer (§6.6p6): an
 array of unknown size is completed by its initializer, at the end of
 it (§6.7.9p22). Its size is then that of the largest indexed element
@@ -2766,12 +2900,12 @@ p20, whatever their expressions), or for a string literal its length
 with its null character (§6.7.9p14). A list whose leaves are not of
 the fragment leaves the type incomplete, which is then not of the
 fragment (`ldeclOk`). Any other type is complete already: `t`. -/
-def ldim (ec : String → Option Int) (E : TypeEnv) (t : CType) : Option Ast.Init → CType
+def ldim (ec : String → Option Int) (E : TypeEnv) (B : LBits) (t : CType) : Option Ast.Init → CType
   | none => t
   | some i =>
     match t with
     | .array e 0 =>
-      match lobj dm ec E (fun _ _ => true) lfuel (.array e (lmax dm)) 0 [] i with
+      match lobj dm ec E B (fun _ _ => true) lfuel (.array e (lmax dm)) 0 [] i with
       | some ls => .array e (lspan 0 ls)
       | none => t
     | _ => t
@@ -2788,11 +2922,11 @@ def blockTys (σ : PEnv) : List Ast.BlockItem → List CType
   | [] => []
   | .decl _ d :: rest =>
     match ldecl dm σ.ecs σ.stags σ.tds d with
-    | some (x, t, c, i) => ldim dm (σ.ecsIn x) σ.tags t i :: blockTys (σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags t i) c default)) rest
+    | some (x, t, c, i) => ldim dm (σ.ecsIn x) σ.tags σ.bits t i :: blockTys (σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t i) c default)) rest
     | none =>
       match ltagItem dm σ d with
       | some (σ1, some (x, t, c, i)) =>
-        ldim dm (σ1.ecsIn x) σ1.tags t i :: blockTys (σ1.bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags t i) c default)) rest
+        ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i :: blockTys (σ1.bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) c default)) rest
       | some (σ1, none) => blockTys σ1 rest
       | none =>
         match lenumDecl dm σ d with
@@ -2842,11 +2976,11 @@ def lstmtOk (σ : PEnv) : Ast.Stmt → Bool
         st.all (peffOk dm (σ.enter.bind x (.obj t k default))) &&
         lstmtOk (σ.enter.bind x (.obj t k default)) b)
     | some (x, t, k, some i) =>
-      ldeclOk dm σ.enter x (ldim dm (σ.ecsIn x) σ.tags t (some i)) &&
-        linitIOk dm (σ.enter.bind x (.obj t k default)) (ldim dm (σ.ecsIn x) σ.tags t (some i)) i &&
-        (c.all (pcondOk dm (σ.enter.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags t (some i)) k default))) &&
-          st.all (peffOk dm (σ.enter.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags t (some i)) k default))) &&
-          lstmtOk (σ.enter.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags t (some i)) k default)) b)
+      ldeclOk dm σ.enter x (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) &&
+        linitIOk dm (σ.enter.bind x (.obj t k default)) (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) i &&
+        (c.all (pcondOk dm (σ.enter.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) k default))) &&
+          st.all (peffOk dm (σ.enter.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) k default))) &&
+          lstmtOk (σ.enter.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) k default)) b)
     | _ => false
   | .labeled _ b | .default b => lstmtOk σ b
   | .case e b => (caseVal dm σ.ecs e).isSome && lstmtOk σ b
@@ -2870,9 +3004,9 @@ def litemsOk (σ : PEnv) : List Ast.BlockItem → Bool
     | some (x, t, c, none) =>
       ldeclOk dm σ x t && lnoBits σ.tags Elab.fuel t && litemsOk (σ.bind x (.obj t c default)) rest
     | some (x, t, c, some i) =>
-      ldeclOk dm σ x (ldim dm (σ.ecsIn x) σ.tags t (some i)) &&
-        linitIOk dm (σ.bind x (.obj t c default)) (ldim dm (σ.ecsIn x) σ.tags t (some i)) i &&
-        litemsOk (σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags t (some i)) c default)) rest
+      ldeclOk dm σ x (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) &&
+        linitIOk dm (σ.bind x (.obj t c default)) (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) i &&
+        litemsOk (σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) c default)) rest
     | none =>
       match ltagItem dm σ d with
       | some (σ1, none) => litemsOk σ1 rest
@@ -2880,9 +3014,9 @@ def litemsOk (σ : PEnv) : List Ast.BlockItem → Bool
         ldeclOk dm σ1 x t && lnoBits σ1.tags Elab.fuel t &&
           litemsOk (σ1.bind x (.obj t c default)) rest
       | some (σ1, some (x, t, c, some i)) =>
-        ldeclOk dm σ1 x (ldim dm (σ1.ecsIn x) σ1.tags t (some i)) &&
-          linitIOk dm (σ1.bind x (.obj t c default)) (ldim dm (σ1.ecsIn x) σ1.tags t (some i)) i &&
-          litemsOk (σ1.bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags t (some i)) c default)) rest
+        ldeclOk dm σ1 x (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t (some i)) &&
+          linitIOk dm (σ1.bind x (.obj t c default)) (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t (some i)) i &&
+          litemsOk (σ1.bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t (some i)) c default)) rest
       | none =>
         match lenumDecl dm σ d with
         | some σ1 => litemsOk σ1 rest
@@ -3109,14 +3243,14 @@ inductive LItems : PEnv → List Pointer → Mem → List Ast.BlockItem → Opti
   | declErr {σ p ps m l d rest x t c u} : ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, none) →
       lundef dm σ.tags m p t = .error u → LItems σ (p :: ps) m (.decl l d :: rest) none (.ub u)
   | declI {σ p ps m l d rest x t c i m1 r} : ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, some i) →
-      linitI dm (σ.bind x (.obj t c p)) m (ldim dm (σ.ecsIn x) σ.tags t (some i)) p i = .ok m1 →
-      LItemsRun (σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags t (some i)) c p)) ps m1 rest none r →
+      linitI dm (σ.bind x (.obj t c p)) m (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) p i = .ok m1 →
+      LItemsRun (σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) c p)) ps m1 rest none r →
       LItems σ (p :: ps) m (.decl l d :: rest) none r
   | declIErr {σ p ps m l d rest x t c i u} : ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, some i) →
-      linitI dm (σ.bind x (.obj t c p)) m (ldim dm (σ.ecsIn x) σ.tags t (some i)) p i = .error u →
+      linitI dm (σ.bind x (.obj t c p)) m (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) p i = .error u →
       LItems σ (p :: ps) m (.decl l d :: rest) none (lofErr u)
   | declL {σ p ps m l d rest x t c i tg r} : ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, i) →
-      LItemsRun (σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags t i) c p)) ps m rest (some tg) r →
+      LItemsRun (σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t i) c p)) ps m rest (some tg) r →
       LItems σ (p :: ps) m (.decl l d :: rest) (some tg) r
   | fwd {σ ps m l u x rest tg r} :
       LItemsRun (σ.fwdTag (if u then .union else .struct) x) ps m rest tg r →

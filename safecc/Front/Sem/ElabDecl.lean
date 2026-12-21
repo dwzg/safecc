@@ -1300,6 +1300,17 @@ variable {dm : DataModel} {σ : PEnv}
 
 @[simp] theorem PEnv.erase_tags (σ : PEnv) : σ.erase.tags = σ.tags := rfl
 
+@[simp] theorem PEnv.erase_bits (σ : PEnv) : σ.erase.bits = σ.bits := rfl
+
+/-- Whether the implementation's own object is in scope does not depend
+on where it is. -/
+@[simp] theorem scratchPtr_erase_isSome (σ : PEnv) :
+    (scratchPtr σ.erase).isSome = (scratchPtr σ).isSome := by
+  unfold scratchPtr
+  simp only [PEnv.erase]
+  rcases σ.ids scratchId with _ | (_ | ⟨t, c, p⟩ | _ | _ | _) <;> simp [PDen.erase]
+  split <;> split <;> simp_all
+
 @[simp] theorem PEnv.bind_tags (σ : PEnv) (x : String) (d : PDen) : (σ.bind x d).tags = σ.tags :=
   rfl
 @[simp] theorem PEnv.erase_stags (σ : PEnv) : σ.erase.stags = σ.stags := rfl
@@ -1560,7 +1571,7 @@ theorem linitIOk_erase {t : CType} {i : Ast.Init} : linitIOk dm σ.erase t i = l
   | expr e => exact linitOk_erase
   | list items b =>
     have e : lok dm σ.erase = lok dm σ := by funext t e; simp only [lok, linitOk_erase]
-    simp only [linitIOk, PEnv.erase_tags, PEnv.erase_ecs]
+    simp only [linitIOk, PEnv.erase_tags, PEnv.erase_ecs, PEnv.erase_bits, scratchPtr_erase_isSome]
     rw [e]
     rfl
 
@@ -1599,13 +1610,13 @@ theorem lstmtOk_erase : ∀ (σ : PEnv) (st : Ast.Stmt), lstmtOk dm σ.erase st 
     · rename_i x t k e h
       have e1 : ∀ t' : CType, (σ.enter.erase.bind x (.obj t' k default)).erase =
           (σ.enter.bind x (.obj t' k default)).erase := fun t' => PEnv.erase_bind_erase σ.enter x t' k
-      rw [PEnv.erase_tags, PEnv.erase_ecsIn, ldeclOk_erase,
-        ← pcondOk_erase (σ := σ.enter.erase.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags t (some e)) k default)),
-        ← peffOk_erase (σ := σ.enter.erase.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags t (some e)) k default)),
+      rw [PEnv.erase_tags, PEnv.erase_bits, PEnv.erase_ecsIn, ldeclOk_erase,
+        ← pcondOk_erase (σ := σ.enter.erase.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some e)) k default)),
+        ← peffOk_erase (σ := σ.enter.erase.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some e)) k default)),
         ← linitIOk_erase (σ := σ.enter.erase.bind x (.obj t k default)),
-        ← lstmtOk_erase (σ.enter.erase.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags t (some e)) k default)) b, e1, e1,
+        ← lstmtOk_erase (σ.enter.erase.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some e)) k default)) b, e1, e1,
         pcondOk_erase, peffOk_erase, linitIOk_erase,
-        lstmtOk_erase (σ.enter.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags t (some e)) k default)) b]
+        lstmtOk_erase (σ.enter.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some e)) k default)) b]
     · rfl
 
 theorem litemsOk_erase : ∀ (σ : PEnv) (items : List Ast.BlockItem),
@@ -1621,10 +1632,10 @@ theorem litemsOk_erase : ∀ (σ : PEnv) (items : List Ast.BlockItem),
       rw [ldeclOk_erase, PEnv.erase_tags, ← litemsOk_erase (σ.erase.bind x (.obj t c default)) rest,
         PEnv.erase_bind_erase, litemsOk_erase (σ.bind x (.obj t c default)) rest]
     · rename_i x t c e h
-      rw [PEnv.erase_tags, PEnv.erase_ecsIn, ldeclOk_erase,
-        ← litemsOk_erase (σ.erase.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags t (some e)) c default)) rest,
+      rw [PEnv.erase_tags, PEnv.erase_bits, PEnv.erase_ecsIn, ldeclOk_erase,
+        ← litemsOk_erase (σ.erase.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some e)) c default)) rest,
         PEnv.erase_bind_erase,
-        litemsOk_erase (σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags t (some e)) c default)) rest,
+        litemsOk_erase (σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some e)) c default)) rest,
         ← linitIOk_erase (σ := σ.erase.bind x (.obj t c default)), PEnv.erase_bind_erase,
         linitIOk_erase]
     · rename_i hn
@@ -1646,10 +1657,10 @@ theorem litemsOk_erase : ∀ (σ : PEnv) (items : List Ast.BlockItem),
         rw [ldeclOk_erase, PEnv.erase_tags, ← litemsOk_erase (σ1.erase.bind x (.obj t c default)) rest,
           PEnv.erase_bind_erase, litemsOk_erase (σ1.bind x (.obj t c default)) rest]
       · simp only [Option.map_some]
-        rw [PEnv.erase_tags, PEnv.erase_ecsIn, ldeclOk_erase,
-          ← litemsOk_erase (σ1.erase.bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags t (some e)) c default)) rest,
+        rw [PEnv.erase_tags, PEnv.erase_bits, PEnv.erase_ecsIn, ldeclOk_erase,
+          ← litemsOk_erase (σ1.erase.bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t (some e)) c default)) rest,
           PEnv.erase_bind_erase,
-          litemsOk_erase (σ1.bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags t (some e)) c default)) rest,
+          litemsOk_erase (σ1.bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t (some e)) c default)) rest,
           ← linitIOk_erase (σ := σ1.erase.bind x (.obj t c default)), PEnv.erase_bind_erase,
           linitIOk_erase]
 end
@@ -1658,8 +1669,8 @@ end
 object. -/
 theorem litemsOk_decl {l : Nat} {d : Ast.Decl} {rest : List Ast.BlockItem}
     (h : litemsOk dm σ (.decl l d :: rest) = true) (hd0 : (ldecl dm σ.ecs σ.stags σ.tds d).isSome = true) :
-    ∃ x t c i, ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, i) ∧ ldeclOk dm σ x (ldim dm (σ.ecsIn x) σ.tags t i) = true ∧
-      litemsOk dm (σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags t i) c default)) rest = true := by
+    ∃ x t c i, ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, i) ∧ ldeclOk dm σ x (ldim dm (σ.ecsIn x) σ.tags σ.bits t i) = true ∧
+      litemsOk dm (σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t i) c default)) rest = true := by
   simp only [litemsOk] at h
   replace h := band_right h
   split at h
@@ -1687,11 +1698,11 @@ theorem lstmtOk_forDecl {d : Ast.Decl} {c st : Option Ast.Expr} {b : Ast.Stmt}
   · rename_i hd
     refine ⟨by simp [hd], ?_⟩
     rw [show σ.enter.stags = σ.stags from rfl, PEnv.enter_ecs, PEnv.enter_tds, hd]
-    simpa [litemsOk, lstmtOk, itemNoLit] using h
+    simpa [litemsOk, lstmtOk, itemNoLit, show σ.enter.bits = σ.bits from rfl] using h
   · rename_i hd
     refine ⟨by simp [hd], ?_⟩
     rw [show σ.enter.stags = σ.stags from rfl, PEnv.enter_ecs, PEnv.enter_tds, hd]
-    simpa [litemsOk, lstmtOk, itemNoLit] using h
+    simpa [litemsOk, lstmtOk, itemNoLit, show σ.enter.bits = σ.bits from rfl] using h
   · cases h
 
 /-- The block items after a declaration are of the fragment wherever

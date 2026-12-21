@@ -110,15 +110,17 @@ theorem elabUnit_runStart {t : Target} {pf : Platform} {frame : String → Nat}
   · -- `int main(void)`
     obtain ⟨hond, hdisj⟩ := lunit_distinct hu
     have hob' : ∀ o ∈ os, TExt o.σ.tags E ∧ ldeclOk t.dataModel o.σ o.name o.ty = true ∧
-        ∀ i, o.init = some i → linitIOk t.dataModel o.σ o.ty i = true :=
-      fun o ho => ⟨hot o ho, (hob o ho).2.1, fun i hi => ((hob o ho).2.2 i hi).1⟩
+        ∀ i, o.init = some i → linitIOk t.dataModel o.σ o.ty i = true ∧
+          lstaticOk o.σ.tags o.ty i = true :=
+      fun o ho => ⟨hot o ho, (hob o ho).2.1, (hob o ho).2.2⟩
     have hnd : (prog.funs.map (·.name)).Nodup := by
       rw [hfuns, hfnames]; exact lunit_names _ _ _ _ hu
     obtain ⟨hdm, htenv, hpf, hmp, hptr, hga, -, -, -⟩ := static_start hs hptrs' hgr hco
       hpos hnd hob' (fun _ _ _ => ⟨hsz, hszp⟩) hond (by rw [hfuns, hfnames]; exact hdisj)
       (by rw [hfuns, hfnames]; exact lunit_noFp hu)
       (fun g f hf => by rw [hfuns, hfnames]; exact lookup_mem_keys hf) hst
-    have hsm := static_start_small hs hgr hco hpos hnd hob' hond hst
+    have hsm := static_start_small hs hgr hco hpos hnd
+      (fun o ho => ⟨(hob' o ho).1, (hob' o ho).2.1, fun i hi => ((hob' o ho).2.2 i hi).1⟩) hond hst
     have hcf := coreFuns_ofG hfnames (fun fd hfd => hptr fd (by rw [hfuns]; exact hfd))
       (fun fd hfd => by
         obtain ⟨f, h1, h2, h3, h4, h5⟩ := hel fd hfd
@@ -135,9 +137,10 @@ theorem elabUnit_runStart {t : Target} {pf : Platform} {frame : String → Nat}
       rw [hgl]; exact (hgr.append globalsR_argv).mono fun o ho => List.mem_append_left _ ho
     have hob' : ∀ o ∈ os ++ [argvObj], TExt o.σ.tags E ∧
         ldeclOk t.dataModel o.σ o.name o.ty = true ∧
-        ∀ i, o.init = some i → linitIOk t.dataModel o.σ o.ty i = true := fun o ho => by
+        ∀ i, o.init = some i → linitIOk t.dataModel o.σ o.ty i = true ∧
+          lstaticOk o.σ.tags o.ty i = true := fun o ho => by
       rcases List.mem_append.1 ho with ho | ho
-      · exact ⟨hot o ho, (hob o ho).2.1, fun i hi => ((hob o ho).2.2 i hi).1⟩
+      · exact ⟨hot o ho, (hob o ho).2.1, (hob o ho).2.2⟩
       · rw [List.mem_singleton] at ho
         subst ho
         exact argvObj_ok (main_ptrBound hu hfm hp) E
@@ -145,7 +148,8 @@ theorem elabUnit_runStart {t : Target} {pf : Platform} {frame : String → Nat}
     obtain ⟨hdm, htenv, hpf, hmp, hptr, hga, -, -, -⟩ := static_start hs hptrs' hgr' hco
       hpos hnd' hob' (fun _ _ _ => ⟨hsz, hszp⟩) hond (by rw [hfuns]; exact hdisj)
       (by rw [hfuns]; exact hfp) (fun g f hf => by rw [hfuns]; exact hfn g f hf) hst
-    have hsm := static_start_small hs hgr' hco hpos hnd' hob' hond hst
+    have hsm := static_start_small hs hgr' hco hpos hnd'
+      (fun o ho => ⟨(hob' o ho).1, (hob' o ho).2.1, fun i hi => ((hob' o ho).2.2 i hi).1⟩) hond hst
     have hcf := coreFuns_ofG (by rw [withRet0_names]; exact hfnames)
       (fun fd hfd => hptr fd (by rw [hfuns]; exact List.mem_append_left _ hfd))
       (withRet0_facts hel)
