@@ -50,6 +50,9 @@ theorem safecc.Safe.elabUnit_compileBounded
 
 ## Definitions that give the statements their meaning
 def safecc.Front.Sem.lunit
+def safecc.Front.Sem.lunitA
+def safecc.Front.Sem.lfileDecl
+def safecc.Front.Sem.lunitOk
 def safecc.Front.Sem.LProg.Returns
 def safecc.Front.Sem.LProg.RunsFrom
 def safecc.Front.Sem.InitMem
