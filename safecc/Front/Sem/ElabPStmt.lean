@@ -1,4 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.Front.Sem.LitBase
 import safecc.Front.Sem.PStmt
 import safecc.Front.Sem.ElabPEff
 import safecc.Front.Sem.ElabStmt
@@ -974,8 +975,9 @@ theorem pstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
       | decl l d => simp [pitemsOk] at hok
       | stmt l st =>
         simp only [pitemsOk, Bool.and_eq_true] at hok
-        obtain ⟨hst, hrest⟩ := hok
+        obtain ⟨⟨hlit, hst⟩, hrest⟩ := hok
         dsimp only at he
+        rw [withLit_false (itemLit_of_noLit hlit)] at he
         simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure, modify,
           modifyGet, MonadStateOf.modifyGet, StateT.modifyGet] at he
         split at he

@@ -1,4 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.Front.Sem.LitBase
 import safecc.Front.Sem.ElabNest
 import safecc.Front.Sem.ElabEnum
 
@@ -3545,6 +3546,7 @@ theorem itemsC_decl (hs : PSane dm) (hc : ctx.dm = dm) {l : Nat} {d : Ast.Decl}
     (heq2 : q s2 = .ok (cr, s3)) :
     ItemsC dm ctx σ (.decl l d :: rest) s (out ++ cr) s3 B bs := by
   simp only [litemsOk] at hok
+  replace hok := band_right hok
   split at hok
   · rename_i x t c hd
     simp only [tagsI, tagsD_ldecl hd] at htx
@@ -5101,7 +5103,9 @@ theorem itemsC_fwd {l : Nat} {u : Bool} {x : String} {rest : List Ast.BlockItem}
     ItemsC dm ctx σ (.decl l (.decl [.suRef u x] []) :: rest) s (out ++ cr) s3 B bs := by
   generalize hK : (if u then CompositeKind.union else .struct) = K
   have hk : litemsOk dm (σ.fwdTag K x) rest = true := by
-    rw [← hK]; simpa [litemsOk, ldecl_nil, ltagItem] using hok
+    have h0 := hok
+    simp only [litemsOk] at h0
+    rw [← hK]; simpa [litemsOk, ldecl_nil, ltagItem] using band_right h0
   have htI : tagsI dm σ (.decl l (.decl [.suRef u x] []) :: rest) = tagsI dm (σ.fwdTag K x) rest := by
     rw [← hK]; simp [tagsI, tagsD, ltagOf]
   have hbT : blockTys dm σ (.decl l (.decl [.suRef u x] []) :: rest) =
@@ -5187,7 +5191,9 @@ theorem itemsC_tagDef (hs : PSane dm) (hc : ctx.dm = dm) {l : Nat} {u : Bool} {x
   | nil =>
     have hxs' : x.isSome = true := hxs.resolve_right (fun h => h rfl)
     have hok' : litemsOk dm σ1 rest = true := by
-      simpa [litemsOk, ldecl_su, ltagItem, hdb, hxs'] using hok
+      have h0 := hok
+      simp only [litemsOk] at h0
+      simpa [litemsOk, ldecl_su, ltagItem, hdb, hxs'] using band_right h0
     rw [elabDeclarators_nil rfl rfl] at h2
     simp only [Except.ok.injEq, Prod.mk.injEq] at h2
     obtain ⟨rfl, rfl⟩ := h2
@@ -5212,7 +5218,8 @@ theorem itemsC_tagDef (hs : PSane dm) (hc : ctx.dm = dm) {l : Nat} {u : Bool} {x
       ldecl_noTd hd0
     have hok' : litemsOk dm σ1 (.decl l (.decl [.suRef u (tagOf x)] (d :: ds')) :: rest) = true := by
       simp only [litemsOk, ldecl_su, e, hd0, Option.map_some] at hok
-      simp only [litemsOk, hd]
+      simp only [litemsOk, hd, itemNoLit_suRef (band_left hok), Bool.true_and]
+      replace hok := band_right hok
       cases i <;> exact hok
     have hbT : blockTys dm σ (.decl l (.decl [.su u x members] (d :: ds')) :: rest) =
         blockTys dm σ1 (.decl l (.decl [.suRef u (tagOf x)] (d :: ds')) :: rest) := by
@@ -5251,7 +5258,9 @@ theorem itemsC_enum (hs : PSane dm) {l : Nat} {o : Option String} {items : List 
     ItemsC dm ctx σ (.decl l (.decl [.enum o items c] []) :: rest) s (out ++ cr) s3 B bs := by
   have hd : lenumDecl dm σ (.decl [.enum o items c] []) = some σ1 := hen
   have hok' : litemsOk dm σ1 rest = true := by
-    simpa [litemsOk, ldecl_nil, ltagItem, hd] using hok
+    have h0 := hok
+    simp only [litemsOk] at h0
+    simpa [litemsOk, ldecl_nil, ltagItem, hd] using band_right h0
   have htI : tagsI dm σ (.decl l (.decl [.enum o items c] []) :: rest) =
       tagsI dm (σ.enumTag o) rest := rfl
   have hbT : blockTys dm σ (.decl l (.decl [.enum o items c] []) :: rest) = blockTys dm σ1 rest := by
@@ -5325,7 +5334,9 @@ theorem itemsC_tdef (hs : PSane dm) {l : Nat} {d : Ast.Decl} {x : String} {t : C
     ItemsC dm ctx σ (.decl l d :: rest) s (out ++ cr) s3 B bs := by
   obtain ⟨specs, ds, rfl, hd, hot⟩ := ltdef_some htd
   have hok' : litemsOk dm (σ.bind x (.tdef t c)) rest = true := by
-    simpa [litemsOk, ldecl_storage, ltagItem, lenumDecl, ltdefDecl, htd] using hok
+    have h0 := hok
+    simp only [litemsOk] at h0
+    simpa [litemsOk, ldecl_storage, ltagItem, lenumDecl, ltdefDecl, htd] using band_right h0
   have htI : tagsI dm σ (.decl l (.decl (.storage "typedef" :: specs) ds) :: rest) =
       tagsI dm σ rest := by
     simp [tagsI, tagsD, ltagItem, ltagOf]
@@ -5837,9 +5848,11 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
     | cons it rest =>
       have kl : ∀ l, PKeeps s { s with line := l } := fun _ =>
         ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h, rfl, rfl⟩
+      have hlit := litemsOk_lit hok
       cases it with
       | decl l d =>
         dsimp only at he
+        rw [withLit_false hlit] at he
         simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure, modify,
           modifyGet, MonadStateOf.modifyGet, StateT.modifyGet] at he
         split at he
@@ -5859,6 +5872,7 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
         rcases hd : ldecl dm σ.ecs σ.stags σ.tds d with _ | r
         · have hok' := hok
           simp only [litemsOk, hd] at hok'
+          replace hok' := band_right hok'
           rcases ht : ltagItem dm σ d with _ | ⟨σ1, o⟩
           · rw [ht] at hok'
             rcases hen : lenumDecl dm σ d with _ | σ1
@@ -5885,14 +5899,14 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
         · exact (itemsC_decl hs hc (s := { s with line := l }) (by simp [hd]) hok ha1 hh1 htx hB hl2
             heq hq heq2).unline
       | stmt l st =>
-        simp only [litemsOk, Bool.and_eq_true] at hok
-        obtain ⟨hst, hrest⟩ := hok
+        obtain ⟨-, hst, hrest⟩ := litemsOk_stmt.1 hok
         have htI : tagsI dm σ (.stmt l st :: rest) = tagsI dm (tagsS dm σ st) rest := by
           simp [tagsI]
         unfold ItemsC
         rw [htI] at htx ⊢
         have htxs : TExt (tagsS dm σ st).tags ctx.tenv := (tagsI_ext _ rest).trans htx
         dsimp only at he
+        rw [withLit_false hlit] at he
         simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure, modify,
           modifyGet, MonadStateOf.modifyGet, StateT.modifyGet] at he
         split at he

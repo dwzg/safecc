@@ -1383,12 +1383,25 @@ theorem qbfAsg_erase (l : Ast.Expr) (c : Option Cl) : qbfAsg dm σ.erase l c = q
   unfold qbfAsg
   rw [qbf_erase, qbfA_erase, scratchPtr_erase]
 
+theorem qty_lit_erase {tn : Ast.TypeName} {x : Ast.Expr} {cm : Bool}
+    (ih : qty dm σ.erase x = qty dm σ x) :
+    qty dm σ.erase (.compound tn [.mk [] (.expr x)] cm) =
+      qty dm σ (.compound tn [.mk [] (.expr x)] cm) := by
+  simp only [qty, ih, PEnv.erase_ids, PEnv.erase_stags, PEnv.erase_tds, PEnv.erase_tags,
+    nullConst_erase]
+  rcases σ.ids litName with _ | d
+  · rfl
+  · rcases ltyNameQ σ.stags σ.tds tn with _ | ⟨t, c⟩ <;> rcases qty dm σ x with _ | cx <;>
+      cases d <;> (try cases t) <;> rfl
+
 /-- The types of expressions do not depend on where objects are
 (§6.5.1p2). -/
 theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
   induction e using qty.induct (dm := dm) (σ := σ)
     (motive_2 := fun as ts => qtyArgs dm σ.erase as ts = qtyArgs dm σ as ts) <;>
     first
+    -- a compound literal
+    | (apply qty_lit_erase; assumption)
     | (rw [qty, qty]; simp_all [castCl_erase, PDen.erase, constFree_erase, nullConst_erase,
         callCl_erase, vcallB_erase, voidNull_erase, bfOf_erase, qbfAsg_erase, member_erase]; done)
     -- the comma operator, whose left operand is a void expression
@@ -1576,6 +1589,7 @@ theorem lstmtOk_erase : ∀ (σ : PEnv) (st : Ast.Stmt), lstmtOk dm σ.erase st 
   | σ, .forDecl d c st b => by
     simp only [lstmtOk, PEnv.erase_stags, PEnv.erase_ecs, PEnv.erase_tds]
     rw [PEnv.erase_enter]
+    congr 1
     split
     · rename_i x t k h
       rw [ldeclOk_erase, PEnv.erase_tags, ← pcondOk_erase (σ := σ.enter.erase.bind x (.obj t k default)),
@@ -1601,6 +1615,7 @@ theorem litemsOk_erase : ∀ (σ : PEnv) (items : List Ast.BlockItem),
     simp [litemsOk, lstmtOk_erase σ s, tagsS_erase, litemsOk_erase (tagsS dm σ s) rest]
   | σ, .decl _ d :: rest => by
     simp only [litemsOk, PEnv.erase_stags, PEnv.erase_ecs, PEnv.erase_tds]
+    congr 1
     split
     · rename_i x t c h
       rw [ldeclOk_erase, PEnv.erase_tags, ← litemsOk_erase (σ.erase.bind x (.obj t c default)) rest,
@@ -1646,6 +1661,7 @@ theorem litemsOk_decl {l : Nat} {d : Ast.Decl} {rest : List Ast.BlockItem}
     ∃ x t c i, ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, i) ∧ ldeclOk dm σ x (ldim dm (σ.ecsIn x) σ.tags t i) = true ∧
       litemsOk dm (σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags t i) c default)) rest = true := by
   simp only [litemsOk] at h
+  replace h := band_right h
   split at h
   · rename_i x t c hd
     simp only [Bool.and_eq_true] at h
@@ -1664,17 +1680,18 @@ it is equivalent to is, where the declaration declares an object
 theorem lstmtOk_forDecl {d : Ast.Decl} {c st : Option Ast.Expr} {b : Ast.Stmt}
     (h : lstmtOk dm σ (.forDecl d c st b) = true) :
     (ldecl dm σ.ecs σ.stags σ.tds d).isSome = true ∧ litemsOk dm σ.enter (forBlock d c st b) = true := by
-  simp only [lstmtOk] at h
-  simp only [forBlock, litemsOk]
+  simp only [lstmtOk, Bool.and_eq_true] at h
+  obtain ⟨hlit, h⟩ := h
+  simp only [forBlock, litemsOk, hlit, Bool.true_and]
   split at h
   · rename_i hd
     refine ⟨by simp [hd], ?_⟩
     rw [show σ.enter.stags = σ.stags from rfl, PEnv.enter_ecs, PEnv.enter_tds, hd]
-    simpa [litemsOk, lstmtOk] using h
+    simpa [litemsOk, lstmtOk, itemNoLit] using h
   · rename_i hd
     refine ⟨by simp [hd], ?_⟩
     rw [show σ.enter.stags = σ.stags from rfl, PEnv.enter_ecs, PEnv.enter_tds, hd]
-    simpa [litemsOk, lstmtOk] using h
+    simpa [litemsOk, lstmtOk, itemNoLit] using h
   · cases h
 
 /-- The block items after a declaration are of the fragment wherever

@@ -338,6 +338,7 @@ theorem litemsOk_declSingle {dm : DataModel} {σ : PEnv} {l : Nat} {d : Ast.Decl
     {rest : List Ast.BlockItem} (h : litemsOk dm σ (.decl l d :: rest) = true) :
     declSingle d = true ∧ ∃ σ', litemsOk dm σ' rest = true := by
   simp only [litemsOk] at h
+  replace h := band_right h
   split at h
   · rename_i hd
     simp only [Bool.and_eq_true] at h
@@ -384,6 +385,7 @@ theorem lstmtOk_single {dm : DataModel} : ∀ (σ : PEnv) (s : Ast.Stmt),
     simpa [stmtSingle] using litemsOk_single σ.enter items h
   | σ, .forDecl d c st b, h => by
     simp only [lstmtOk] at h
+    replace h := band_right h
     simp only [stmtSingle]
     split at h
     · simp only [Bool.and_eq_true] at h
@@ -399,8 +401,8 @@ theorem litemsOk_single {dm : DataModel} : ∀ (σ : PEnv) (items : List Ast.Blo
     litemsOk dm σ items = true → itemsSingle items = true
   | _, [], _ => rfl
   | σ, .stmt _ s :: rest, h => by
-    simp only [litemsOk, Bool.and_eq_true] at h
-    simp [itemsSingle, lstmtOk_single σ s h.1, litemsOk_single _ rest h.2]
+    obtain ⟨-, h1, h2⟩ := litemsOk_stmt.1 h
+    simp [itemsSingle, lstmtOk_single σ s h1, litemsOk_single _ rest h2]
   | σ, .decl l d :: rest, h => by
     obtain ⟨h1, σ', h2⟩ := litemsOk_declSingle h
     simp [itemsSingle, h1, litemsOk_single σ' rest h2]

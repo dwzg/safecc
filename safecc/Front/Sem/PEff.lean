@@ -2,6 +2,7 @@
 import safecc.Front.Sem.PAssign
 import safecc.Front.Sem.Effect
 import safecc.Front.Sem.BitField
+import safecc.Front.Elab.Lit
 
 /-!
 # The surface semantics of pointers and arrays with side effects
@@ -206,6 +207,25 @@ def ltyName (st : String → Option (CompositeKind × String)) (td : String → 
     | some tc0 => if ptrs.all (·.all (· == "const")) then some (ptrDecl tc0 ptrs).1 else none
     | none => none
   | _ => none
+
+/-- The type a type name of the fragment names, as `ltyName`, and
+whether it is `const`-qualified (§6.7.3): the type of a compound literal
+(§6.5.2.5p4). -/
+def ltyNameQ (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool)) :
+    Ast.TypeName → Option (CType × Bool)
+  | .mk specs (.mk ptrs .none) =>
+    match lbaseP st td specs ptrs with
+    | some tc0 => if ptrs.all (·.all (· == "const")) then some (ptrDecl tc0 ptrs) else none
+    | none => none
+  | _ => none
+
+theorem ltyNameQ_fst {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} (tn : Ast.TypeName) :
+    (ltyNameQ st td tn).map (·.1) = ltyName st td tn := by
+  unfold ltyNameQ ltyName
+  split
+  · split <;> (try split) <;> simp_all
+  · rfl
 
 /-- Whether a type name is `void` (§6.7.2p2, §6.7.7). -/
 def voidName : Ast.TypeName → Bool
@@ -1070,6 +1090,22 @@ def qty : Ast.Expr → Option Cl
     match ltyName σ.stags σ.tds tn with
     | some t => szCl dm σ.tags false t
     | none => none
+  -- a compound literal of a block item (`Elab.itemLit`), of an integer or
+  -- pointer type, with one expression in braces (§6.5.2.5p1, p3, p4,
+  -- §6.7.9p11): an lvalue that designates its object, whose type is the
+  -- type name's, which the expression may initialize as by assignment
+  -- (§6.5.16.1p1)
+  | .compound tn [.mk [] (.expr x)] _ =>
+    match σ.ids Elab.litName, ltyNameQ σ.stags σ.tds tn, qty x with
+    | some (.obj _ _ _), some (.int k, c), some cx =>
+      match cx.vt with
+      | .int _ => some (.lv (.int k) c)
+      | _ => none
+    | some (.obj _ _ _), some (.pointer q t, c), some cx =>
+      if objTy σ.tags (.pointer q t) && ptrAsg (.pointer q t) cx.vt (nullConst dm σ x) then
+        some (.lv (.pointer q t) c)
+      else none
+    | _, _, _ => none
   | .alignofT tn =>
     match ltyName σ.stags σ.tds tn with
     | some t => szCl dm σ.tags true t
@@ -1709,6 +1745,23 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
     pure (.int (((qty dm σ e).map fun c => szNum dm σ.tags false c.ty).getD 0), m, {})
   | .sizeofT tn =>
     pure (.int (((ltyName σ.stags σ.tds tn).map (szNum dm σ.tags false)).getD 0), m, {})
+  -- a compound literal of a block item: its object, which the block
+  -- allocated (`Elab.litName`, §6.5.2.5p5), is initialized as by
+  -- assignment with the value of the expression (§6.7.9p11, §6.5.16.1p2);
+  -- the literal designates it, initialized (§6.5.2.5p4)
+  | .compound tn [.mk [] (.expr x)] _ =>
+    match σ.ids Elab.litName, ltyNameQ σ.stags σ.tds tn with
+    | some (.obj _ _ p), some (t, _) => do
+      let (_, m1, f) ← qstore dm σ t false (fun m => pure (.ptr p, m, {}))
+        (ptrConvRun dm σ t (qty dm σ x) fun m => qrun m x >>= qconv dm σ (qty dm σ x))
+        (fun _ m2 p v => do
+          let m' ← pstore dm σ m2 t p (match t with
+            | .int k => .int (dm.convert k v.toInt)
+            | _ => v)
+          let w ← lconv dm σ m' (some (.lv t false)) (.ptr p)
+          pure (w, m')) m
+      pure (.ptr p, m1, { f with pend := f.pend.drop 1 })
+    | _, _ => pure (.int 0, m, {})
   | .alignofT tn =>
     pure (.int (((ltyName σ.stags σ.tds tn).map (szNum dm σ.tags true)).getD 0), m, {})
   | _ => pure (.int 0, m, {})

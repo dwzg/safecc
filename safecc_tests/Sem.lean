@@ -570,6 +570,65 @@ def qrun1 (e r : Ast.Expr) : Option (Except UB (Int × Int)) :=
 -- undefined behaviour of the operators, as before
 #guard qrun1 (idx a (.postfix false (idx a (c 0)))) (c 0) matches some (.error .outOfBounds)
 
+/-! ### Compound literals -/
+
+/-- `σp` where the block item being executed has a compound literal,
+whose object the block allocated: that of `s` (`Elab.litName`,
+§6.5.2.5p5). -/
+def σl : PEnv :=
+  { σp with ids := fun y => if y == Elab.litName then some (.obj .void false sm.2.1) else σp.ids y }
+
+/-- `(T){ x }`, with `T` the type name of the specifiers `specs` and
+`ptrs` pointer declarators. -/
+def lit (specs : List Ast.Spec) (ptrs : Nat) (x : Ast.Expr) : Ast.Expr :=
+  .compound (.mk specs (.mk (List.replicate ptrs []) .none)) [.mk [] (.expr x)] false
+
+/-- `qrun1` with `σl`. -/
+def qrunL (e r : Ast.Expr) : Option (Except UB (Int × Int)) :=
+  match qval dm σl sm.1 e with
+  | .error .unseq => none
+  | .error (.ub u) => some (.error u)
+  | .ok (w, m', _) =>
+    let x : Int := match w with
+      | .int x => x
+      | .ptr q => q.addr - pbase
+      | _ => 0
+    match pval dm σl m' r with
+    | .ok (.int y) => some (.ok (x, y))
+    | .ok (.ptr q) => some (.ok (x, q.addr - pbase))
+    | .ok _ => some (.ok (x, 0))
+    | .error u => some (.error u)
+
+def vInt : Ast.Expr := mem (.ident "s") "x"
+
+-- §6.5.2.5p4: `(int){ a[1] + 1 }` is an lvalue of type `int` whose object
+-- holds the value of the initializer (§6.7.9p11), in the object of `s`
+#guard qty dm σl (lit [.prim "int"] 0 (bin .add (idx a (c 1)) (c 1))) matches some (.lv (.int .int) false)
+#guard qrunL (lit [.prim "int"] 0 (bin .add (idx a (c 1)) (c 1))) vInt matches some (.ok (21, 21))
+-- converted as for assignment (§6.5.16.1p2): `(unsigned char){ 0x1ff }`
+#guard qrunL (lit [.prim "unsigned", .prim "char"] 0 (c 0x1ff)) (c 0) matches some (.ok (0xff, 0))
+-- `const` is kept (§6.5.2.5p4, §6.7.3), and makes the literal unmodifiable
+#guard qty dm σl (lit [.qual "const", .prim "int"] 0 (c 1)) matches some (.lv (.int .int) true)
+#guard qty dm σl (asn (lit [.qual "const", .prim "int"] 0 (c 1)) (c 2)) matches none
+-- the literal is modifiable, and its initialization is done before (§6.5.16p3)
+#guard qrunL (asn (lit [.prim "int"] 0 (c 1)) (c 2)) vInt matches some (.ok (2, 2))
+-- `&(int){ 3 }` points to the object, and `*&(int){ 3 }` is it (§6.5.3.2p3)
+#guard qrunL (deref (.unary "&" (lit [.prim "int"] 0 (c 3)))) vInt matches some (.ok (3, 3))
+-- `(int *){ a }`: an array converted to a pointer (§6.3.2.1p3)
+#guard qty dm σl (lit [.prim "int"] 1 a) matches some (.lv (.pointer _ (.int .int)) false)
+#guard qrunL (deref (lit [.prim "int"] 1 (bin .add a (c 2)))) (c 0) matches some (.ok (30, 0))
+-- `(int *){ 0 }`: a null pointer constant (§6.3.2.3p3)
+#guard qty dm σl (lit [.prim "int"] 1 (c 0)) matches some (.lv (.pointer _ (.int .int)) false)
+-- §6.5p2: the initializer and another operand, unsequenced
+#guard qrunL (bin .add (lit [.prim "int"] 0 (.postfix false (idx a (c 0)))) (idx a (c 0))) (c 0)
+  matches none
+-- outside the fragment: no object for the literal, a pointer from an integer
+-- that is not a null pointer constant, and a list of two initializers
+#guard qty dm σp (lit [.prim "int"] 0 (c 1)) matches none
+#guard qty dm σl (lit [.prim "int"] 1 (c 1)) matches none
+#guard qty dm σl (.compound (.mk [.prim "int"] (.mk [] .none)) [.mk [] (.expr (c 1)), .mk [] (.expr (c 2))]
+  false) matches none
+
 /-! ### Calls -/
 
 /-- `σp` with the functions `int add(int, int)`, which adds, and

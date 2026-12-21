@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Elab.Init
+import safecc.Front.Elab.Lit
 
 /-!
 # Elaboration: values, conversions and operators
@@ -795,32 +796,43 @@ def elabExpr : Nat → Ast.Expr → E EV
         | _ => false
       if !unknown && !(← isComplete t.ty) then
         err s!"a compound literal of the incomplete type {t.ty} (C17 6.5.2.5p1)"
-      if (← get).blocks.isEmpty then
-        -- outside the body of a function: static storage duration (§6.5.2.5p5),
-        -- and the initializers are constant expressions (§6.5.2.5p3)
-        let name ← globalName ".lit"
-        let o : GlobalObj := { name := name, ty := t, tentative := true, unit := (← get).unit }
-        modify fun s => { s with objs := s.objs.push o }
-        let (leaves, used) ← initObject n t.ty 0 (.var name) (.list items comma)
-        let (inits, ty) ← staticItems t leaves used
-        modify fun s => { s with objs := s.objs.map fun o =>
-          if o.name == name then { o with ty := { t with ty := ty }, init := some inits,
-                                          tentative := false, align := tinfo.align } else o }
-        noteRef name
-        return { e := .var name, t := ty, lv := true, const := t.const, volatile := t.volatile }
-      else
-        -- in a function: automatic storage duration of the enclosing block
-        -- (§6.5.2.5p5), initialized each time the literal is evaluated
-        let c ← localName "lit"
+      match ← lookupId litName with
+      | some (.var c _ _) =>
+        -- the only compound literal of a block item: its object, which the
+        -- elaborator named before the item and declares after it (`withLit`;
+        -- automatic storage duration of the enclosing block, §6.5.2.5p5),
+        -- initialized each time the literal is evaluated
         let (leaves, used) ← initObject n t.ty 0 (.var c) (.list items comma)
         let (stores, ty) ← autoStores t (.var c) leaves used
-        let cty ← alignedType ty tinfo.align
-        modify fun s =>
-          match s.blocks with
-          | b :: bs => { s with blocks := (b ++ [(c, cty)]) :: bs }
-          | [] => s
         let e := stores.foldr (fun st acc => Expr.comma st acc) (.addrOf (.var c))
         return { e := .deref e, t := ty, lv := true, const := t.const, volatile := t.volatile }
+      | _ =>
+        if (← get).blocks.isEmpty then
+          -- outside the body of a function: static storage duration (§6.5.2.5p5),
+          -- and the initializers are constant expressions (§6.5.2.5p3)
+          let name ← globalName ".lit"
+          let o : GlobalObj := { name := name, ty := t, tentative := true, unit := (← get).unit }
+          modify fun s => { s with objs := s.objs.push o }
+          let (leaves, used) ← initObject n t.ty 0 (.var name) (.list items comma)
+          let (inits, ty) ← staticItems t leaves used
+          modify fun s => { s with objs := s.objs.map fun o =>
+            if o.name == name then { o with ty := { t with ty := ty }, init := some inits,
+                                            tentative := false, align := tinfo.align } else o }
+          noteRef name
+          return { e := .var name, t := ty, lv := true, const := t.const, volatile := t.volatile }
+        else
+          -- in a function: automatic storage duration of the enclosing block
+          -- (§6.5.2.5p5), initialized each time the literal is evaluated
+          let c ← localName "lit"
+          let (leaves, used) ← initObject n t.ty 0 (.var c) (.list items comma)
+          let (stores, ty) ← autoStores t (.var c) leaves used
+          let cty ← alignedType ty tinfo.align
+          modify fun s =>
+            match s.blocks with
+            | b :: bs => { s with blocks := (b ++ [(c, cty)]) :: bs }
+            | [] => s
+          let e := stores.foldr (fun st acc => Expr.comma st acc) (.addrOf (.var c))
+          return { e := .deref e, t := ty, lv := true, const := t.const, volatile := t.volatile }
     | .unary "&" e =>
       let v ← elabExpr n e
       if v.fn then return { e := v.e, t := .pointer {} v.t }

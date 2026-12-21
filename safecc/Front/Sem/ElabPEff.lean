@@ -1782,8 +1782,19 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
     simp only [qty] at h
     repeat' split at h
     all_goals first | (cases h; done) | (rw [(szCl_some dm h).1]; rfl)
+  | .compound tn [.mk [] (.expr x)] _, _, h => by
+    simp only [qty] at h
+    repeat' split at h
+    all_goals first | (cases h; done) | skip
+    · cases h; rfl
+    · rename_i ho
+      simp only [Bool.and_eq_true] at ho
+      cases h
+      exact ho.1
+  | .compound _ [] _, _, h | .compound _ [.mk [] (.list ..)] _, _, h
+  | .compound _ (.mk (_ :: _) _ :: _) _, _, h | .compound _ (_ :: _ :: _) _, _, h => by
+    simp [qty] at h
   | .string _, _, h | .generic .., _, h
-  | .compound .., _, h
   | .cast tn e, c, h => by
     simp only [qty, castCl] at h
     repeat' split at h
@@ -3079,6 +3090,139 @@ theorem elab_callD (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow 
     refine ⟨k0.trans k1, ?_⟩
     simpa only [qdisc, callRun, hσ, ↓reduceIte] using QD.call hp hQ hcall
 
+/-! ## Compound literals
+
+A compound literal of the fragment (§6.5.2.5): of an integer or pointer
+type, with one expression in braces, of a block item whose object the
+elaborator named before the item (`Elab.withLit`). -/
+
+/-- A scalar type of the compound literals of the fragment. -/
+def LitScalar (t : CType) : Prop := (∃ k, t = .int k) ∨ ∃ q a, t = .pointer q a
+
+/-- The initializer of a compound literal of the fragment: one expression
+in braces, for a scalar (§6.7.9p11). -/
+theorem initObject_lit {x : Ast.Expr} {b : Bool} : ∀ (n : Nat) {t : CType} {lv : Expr}
+    {s s' : Elab.St} {r : List Leaf × Nat}, LitScalar t →
+    initObject n t 0 lv (.list [.mk [] (.expr x)] b) s = .ok (r, s') →
+    ∃ n' v0 s1 v s2 val, n' < n ∧ elabExpr n' x s = .ok (v0, s1) ∧ rval v0 s1 = .ok (v, s2) ∧
+      convertTo t v "initialization" s2 = .ok (val, s') ∧
+      r = ([{ off := 0, ty := t, lv := lv, val := val }], 0)
+  | 0, _, _, _, _, _, _, h => by rw [initObject] at h; exact absurd h err_ok
+  | 1, _, _, _, _, _, _, h => by
+    rw [initObject] at h
+    rotate_left
+    all_goals try (intros; subst_vars; rename_i ht; rcases ht with ⟨_, h⟩ | ⟨_, _, h⟩ <;> cases h; done)
+    rw [initObject] at h
+    exact absurd h err_ok
+  | n + 2, t, lv, s, s', r, ht, h => by
+    rw [initObject] at h
+    rotate_left
+    all_goals try (intros; subst_vars; rcases ht with ⟨_, h⟩ | ⟨_, _, h⟩ <;> cases h; done)
+    rw [initObject] at h
+    rotate_left
+    all_goals try (intros; subst_vars; rcases ht with ⟨_, h⟩ | ⟨_, _, h⟩ <;> cases h; done)
+    simp only [bind, StateT.bind, Except.bind] at h
+    obtain ⟨⟨v0, s1⟩, h2, h1⟩ := bind_ok.1 h
+    obtain ⟨⟨v, s2⟩, h3, h1⟩ := bind_ok.1 h1
+    obtain ⟨⟨val, s4⟩, h4, h1⟩ := bind_ok.1 h1
+    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h1
+    obtain ⟨rfl, rfl⟩ := h1
+    exact ⟨n, v0, s1, v, s2, val, by omega, h2, h3, h4, rfl⟩
+
+/-- The initialization of the object of a compound literal of the
+fragment: the value stored in it, as by assignment (§6.7.9p11). -/
+theorem autoStores_lit {t : CType} {c' : Bool} {core : Ident} {val : Expr} {s s' : Elab.St}
+    {r : List Expr × CType} (ht : LitScalar t)
+    (h : autoStores { ty := t, const := c' } (.var core)
+      [{ off := 0, ty := t, lv := .var core, val := val }] 0 s = .ok (r, s')) :
+    r = ([.assign t (.var core) val], t) ∧ s' = s := by
+  unfold autoStores at h
+  revert h
+  rcases ht with ⟨k, rfl⟩ | ⟨q, a, rfl⟩ <;> intro h <;>
+    simp [resolveUnions, completeArray, bind, StateT.bind, Except.bind, pure, StateT.pure,
+      Except.pure, assignEV_plain, List.forIn_cons, List.forIn_nil] at h <;>
+    obtain ⟨rfl, rfl⟩ := h <;> exact ⟨rfl, rfl⟩
+
+/-- A compound literal of the fragment designates its object, which the
+initialization `ce` stores to (§6.5.2.5p4): the core evaluates the store,
+then the address of the object. -/
+theorem QL.lit {ce : Expr} {t : CType} {core : Ident} {p : Pointer}
+    {R : Mem → Except Err (SV × Mem × BFoot)}
+    (hcore : (env.lookup core <|> ctx.globals.lookup core) = some p)
+    (h : QR dm ctx env ce t R) (F : BFoot → BFoot) :
+    QL dm ctx env (.deref (.comma ce (.addrOf (.var core)))) (fun m => do
+      let (_, m1, f) ← R m
+      pure (.ptr p, m1, F f)) := by
+  refine (QL.deref (q := {}) (t := t) (QR.comma h.qd (QR.addrOf (QL.var hcore)))).mono
+    fun m _ v m' fp hv => ?_
+  obtain ⟨⟨w, m1, f⟩, h1, hv⟩ := qbind_ok.1 hv
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hv
+  obtain ⟨rfl, rfl, rfl⟩ := hv
+  exact ⟨f.seq {}, by simp [h1, qseq, bind, Except.bind, pure, Except.pure]⟩
+
+theorem ltyNameQ_some {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {tn : Ast.TypeName} {t : CType} {cq : Bool}
+    (h : ltyNameQ st td tn = some (t, cq)) :
+    ∃ specs ptrs t0 c0, tn = .mk specs (.mk ptrs .none) ∧ lbaseP st td specs ptrs = some (t0, c0) ∧
+      ptrs.all (·.all (· == "const")) = true ∧ ptrDecl (t0, c0) ptrs = (t, cq) := by
+  obtain ⟨specs, ⟨ptrs, d⟩⟩ := tn
+  cases d
+  all_goals first | (simp [ltyNameQ] at h; done) | skip
+  simp only [ltyNameQ] at h
+  rcases hb : lbaseP st td specs ptrs with _ | ⟨t0, c0⟩ <;> simp only [hb] at h
+  · cases h
+  split at h
+  · rename_i hq
+    exact ⟨specs, ptrs, t0, c0, rfl, hb, hq, Option.some.inj h⟩
+  · cases h
+
+/-- The type name of a compound literal of the fragment: the elaborator
+gives the type and the qualifiers `ltyNameQ` gives, and nothing else
+(§6.7.7p2), where the tags in scope name the same types. -/
+theorem elabLit_type {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {ptrs : List (List String)}
+    {t0 : CType} {c0 : Bool} {n : Nat} {s s1 s2 : Elab.St} {info : SpecInfo} {di : DeclInfo}
+    (hst : ∀ tg k c, st tg = some (k, c) →
+      s.tags.findSome? (·.lookup tg) = some { isEnum := false, kind := k, core := c })
+    (htd : TdOk td s.ids) (hb : lbaseP st td specs ptrs = some (t0, c0))
+    (hq : ptrs.all (·.all (· == "const")) = true)
+    (h1 : elabSpecs n specs s = .ok (info, s1))
+    (h2 : elabDeclarator n info.ty (.mk ptrs .none) s1 = .ok (di, s2)) :
+    s1 = s ∧ s2 = s ∧ info.align = 0 ∧
+      di.ty = { ty := (ptrDecl (t0, c0) ptrs).1, const := (ptrDecl (t0, c0) ptrs).2 } := by
+  obtain ⟨rfl, rfl⟩ := elabSpecs_lbaseP hb hst htd h1
+  obtain ⟨rfl, rfl⟩ := elabDeclarator_none hq h2
+  exact ⟨rfl, rfl, rfl, ptrQ_fold ptrs t0 c0 hq⟩
+
+theorem checkAlignas_zero (t : CType) (w : String) (s : Elab.St) :
+    checkAlignas 0 t w s = .ok ((), s) := by
+  simp [checkAlignas, pure, StateT.pure, Except.pure]
+
+theorem isComplete_lit {t : CType} (ht : LitScalar t) (s : Elab.St) :
+    isComplete t s = .ok (true, s) := by
+  rcases ht with ⟨k, rfl⟩ | ⟨q, a, rfl⟩ <;>
+    simp [isComplete, sizeAlign, get, getThe, MonadStateOf.get, StateT.get, bind, StateT.bind,
+      Except.bind, pure, StateT.pure, Except.pure]
+
+/-- The classification of a compound literal of the fragment. -/
+theorem qty_lit {tn : Ast.TypeName} {x : Ast.Expr} {cm : Bool} {c : Cl}
+    (h : qty dm σ (.compound tn [.mk [] (.expr x)] cm) = some c) :
+    ∃ t0 c0 p t cq cx, σ.ids litName = some (.obj t0 c0 p) ∧
+      ltyNameQ σ.stags σ.tds tn = some (t, cq) ∧ qty dm σ x = some cx ∧ c = .lv t cq ∧
+      ((∃ k ka, t = .int k ∧ cx.vt = .int ka) ∨
+        (∃ q a, t = .pointer q a ∧ objTy σ.tags t = true ∧
+          ptrAsg t cx.vt (nullConst dm σ x) = true)) := by
+  simp only [qty] at h
+  repeat' split at h
+  all_goals first | (cases h; done) | skip
+  · rename_i hl hn hx _ _ hv
+    cases h
+    exact ⟨_, _, _, _, _, _, hl, hn, hx, rfl, .inl ⟨_, _, rfl, hv⟩⟩
+  · rename_i hl hn hx ho
+    simp only [Bool.and_eq_true] at ho
+    cases h
+    exact ⟨_, _, _, _, _, _, hl, hn, hx, rfl, .inr ⟨_, _, rfl, ho.1, ho.2⟩⟩
+
 set_option maxHeartbeats 400000 in
 /-- The elaborator is correct on the fragment: what it gives for an
 expression of classification `c` refines `qrun` (`QRes`). -/
@@ -3813,12 +3957,85 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
     | _ => cases ht
   | .string _, _ + 1, _, _, _, _, _, ht, _
   | .generic .., _ + 1, _, _, _, _, _, ht, _
-  | .compound .., _ + 1, _, _, _, _, _, ht, _
+  | .compound _ [] _, _ + 1, _, _, _, _, _, ht, _
+  | .compound _ [.mk [] (.list ..)] _, _ + 1, _, _, _, _, _, ht, _
+  | .compound _ (.mk (_ :: _) _ :: _) _, _ + 1, _, _, _, _, _, ht, _
+  | .compound _ (_ :: _ :: _) _, _ + 1, _, _, _, _, _, ht, _
   | .const (.kw _), _ + 1, _, _, _, _, _, ht, _
   | .const (.ident _), _ + 1, _, _, _, _, _, ht, _
   | .const (.float _), _ + 1, _, _, _, _, _, ht, _
   | .const (.str ..), _ + 1, _, _, _, _, _, ht, _
   | .const (.punct _), _ + 1, _, _, _, _, _, ht, _ => by simp [qty] at ht
+  | .compound tn [.mk [] (.expr x)] cm, n + 1, s, c, v, s', ha, ht, he => by
+    refine Or.inl ?_
+    obtain ⟨t0, c0, p, t, cq, cx, hl, hn, hx, rfl, hty⟩ := qty_lit ht
+    obtain ⟨specs, ptrs, tb, cb, rfl, hb, hq, hpd⟩ := ltyNameQ_some hn
+    obtain ⟨core, qt, st, hfind, -, -, -, hcore⟩ := ha.obj _ _ _ _ hl
+    have hls : LitScalar t := by
+      rcases hty with ⟨k, ka, rfl, -⟩ | ⟨q, a, rfl, -⟩
+      · exact .inl ⟨k, rfl⟩
+      · exact .inr ⟨q, a, rfl⟩
+    rw [elabExpr] at he
+    el_simp at he
+    rcases h1 : elabSpecs n specs s with _ | ⟨info, s1⟩ <;> simp only [h1] at he
+    · cases he
+    rcases h2 : elabDeclarator n info.ty (.mk ptrs .none) s1 with _ | ⟨di, s2⟩ <;>
+      simp only [h2] at he
+    · cases he
+    obtain ⟨rfl, rfl, hal, hdi⟩ := elabLit_type ha.stag ha.tdef hb hq h1 h2
+    rw [hpd] at hdi
+    have hfn : isFunc t = false := by
+      rcases hls with ⟨k, rfl⟩ | ⟨q, a, rfl⟩ <;> rfl
+    simp only [hal, hdi, checkAlignas_zero, hfn, Bool.false_eq_true, ↓reduceIte] at he
+    simp only [StateT.bind, isComplete_lit hls, lookupId, get, getThe, MonadStateOf.get,
+      pure] at he
+    simp only [bind, Except.bind, Bool.not_true, Bool.and_false, Bool.false_eq_true, ↓reduceIte,
+      StateT.bind, StateT.get, StateT.pure] at he
+    simp only [pure, Except.pure, hfind] at he
+    simp only [StateT.bind] at he
+    obtain ⟨⟨r3, s3⟩, h3, -⟩ := bind_ok.1 he
+    obtain ⟨n', v0, s4, v1, s5, val, hn', e1, e2, e3, rfl⟩ := initObject_lit n hls h3
+    rcases h4 : autoStores { ty := t, const := cq } (.var core)
+      [{ off := 0, ty := t, lv := .var core, val := val }] 0 s3 with _ | ⟨r4, s6⟩
+    · simp [h3, h4, bind, Except.bind] at he
+    obtain ⟨rfl, rfl⟩ := autoStores_lit hls h4
+    simp only [h3, h4, bind, Except.bind, StateT.pure, pure, Except.pure, List.foldr_cons,
+      List.foldr_nil, Except.ok.injEq, Prod.mk.injEq] at he
+    obtain ⟨rfl, rfl⟩ := he
+    have ev := elab_peff hs hc x n' ha hx e1
+    have nv := ev.rval_nv hs hc ha hx e2
+    obtain ⟨k2, l2, f2, t2, ev2⟩ := ev.rval hs hc ha hx e2
+    have hmapR : (qty dm σ x).map Cl.vt = some cx.vt := by rw [hx]; rfl
+    rcases hty with ⟨k, ka, rfl, hvt⟩ | ⟨q, a, rfl, hobj, hvt⟩
+    · rw [hvt] at t2 ev2 hmapR
+      simp only [convertTo_int t2, Except.ok.injEq, Prod.mk.injEq] at e3
+      obtain ⟨rfl, rfl⟩ := e3
+      refine ⟨k2, rfl, rfl, rfl, rfl, rfl, rfl, ?_⟩
+      have hR := QR.assign_int (σ := σ) (k := k) hs.sane hc (QL.var hcore) (QR.toKind hs.sane hc t2 ev2)
+      refine (QL.lit hcore hR (fun f => { f with pend := f.pend.drop 1 })).mono
+        fun m _ w m' fp hw => ⟨fp, ?_⟩
+      simpa [qrun, hl, hn, qval, qstore_qmap, SV.toInt_int, ptrConvRun_int _ hmapR, pure,
+        Except.pure] using hw
+    · rcases hct : cx.vt with _ | ka | _ | ⟨r', b⟩ | _ | _ | _ <;> rw [hct] at hvt hmapR
+      case pointer =>
+        rw [hct] at t2 ev2
+        obtain ⟨rfl, ev⟩ := QR.ptrConvert hc hx (ha.keep k2) nv hct t2 ev2 hvt (objTy_ptee hobj) e3
+        refine ⟨k2, rfl, rfl, rfl, rfl, rfl, rfl, ?_⟩
+        have hR := QR.assign_ptr (σ := σ) hc (QL.var hcore) ev
+        refine (QL.lit hcore hR (fun f => { f with pend := f.pend.drop 1 })).mono
+          fun m _ w m' fp hw => ⟨fp, ?_⟩
+        simpa [qrun, hl, hn, qval, pure, Except.pure] using hw
+      case int =>
+        simp only [ptrAsg, Bool.or_eq_true, beq_iff_eq, reduceCtorEq, false_or] at hvt
+        rw [hct] at t2 ev2
+        obtain ⟨rfl, ev⟩ := QR.nullConvert hs hc (ha.keep k2) t2 l2 f2 (NVOk.int nv t2) ev2 e3
+        refine ⟨k2, rfl, rfl, rfl, rfl, rfl, rfl, ?_⟩
+        have hR := QR.assign_ptr (σ := σ) hc (QL.var hcore) ev
+        refine (QL.lit hcore hR (fun f => { f with pend := f.pend.drop 1 })).mono
+          fun m _ w m' fp hw => ⟨fp, ?_⟩
+        simpa [qrun, hl, hn, qval, qstore_qmap, pstore, SV.toPtr, ptrConvRun_int _ hmapR, pure,
+          Except.pure] using hw
+      all_goals simp [ptrAsg] at hvt
   | .sizeofT tn, n + 1, s, c, v, s', ha, ht, he => by
     refine Or.inl ?_
     simp only [qty] at ht

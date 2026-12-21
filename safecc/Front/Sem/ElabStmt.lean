@@ -3,6 +3,7 @@ import safecc.Front.Sem.Stmt
 import safecc.Front.Sem.ElabEff
 import safecc.C.InterpMono
 import safecc.Front.Elab.Stmt
+import safecc.Front.Sem.LitBase
 
 /-!
 # The elaborator on statements
@@ -1565,6 +1566,7 @@ theorem stmtClaim_succ (hs : Sane dm) (hc : ctx.dm = dm) {n : Nat}
         simp only [itemsOk, Bool.and_eq_true] at hok
         obtain ⟨hst, hrest⟩ := hok
         dsimp only at he
+        rw [withLit_false (stmtOk_itemLit l hst)] at he
         simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure, modify,
           modifyGet, MonadStateOf.modifyGet, StateT.modifyGet] at he
         split at he

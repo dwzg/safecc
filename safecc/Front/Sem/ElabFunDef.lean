@@ -44,10 +44,19 @@ theorem bfOf_call : bfOf dm { σ with call := cl } = bfOf dm σ := rfl
 theorem member_call : ({ σ with call := cl } : PEnv).member? = σ.member? := member_congr rfl rfl rfl rfl
 theorem qbfAsg_call : qbfAsg dm { σ with call := cl } = qbfAsg dm σ := qbfAsg_congr rfl rfl rfl rfl rfl
 
+theorem qty_lit_call {tn : Ast.TypeName} {x : Ast.Expr} {cm : Bool}
+    (ih : qty dm { σ with call := cl } x = qty dm σ x) :
+    qty dm { σ with call := cl } (.compound tn [.mk [] (.expr x)] cm) =
+      qty dm σ (.compound tn [.mk [] (.expr x)] cm) := by
+  simp only [qty, ih, nullConst_call]
+  rfl
+
 theorem qty_call (e : Ast.Expr) : qty dm { σ with call := cl } e = qty dm σ e := by
   induction e using qty.induct (dm := dm) (σ := σ)
     (motive_2 := fun as ts => qtyArgs dm { σ with call := cl } as ts = qtyArgs dm σ as ts) <;>
     first
+    -- a compound literal
+    | (apply qty_lit_call; assumption)
     | (rw [qty, qty]; simp_all [castCl_call, constFree_call, nullConst_call, callCl_call,
         voidNull_call, bfOf_call, qbfAsg_call, member_call]; done)
     -- the comma operator, whose left operand is a void expression
@@ -208,6 +217,7 @@ theorem litemsOk_call (cl : String → List SV → Mem → Except Err (Option SV
     simp only [litemsOk]
     rw [show ({ σ with call := cl } : PEnv).ecs = σ.ecs from rfl,
       show ({ σ with call := cl } : PEnv).tds = σ.tds from rfl]
+    congr 1
     split
     · rename_i x t c h
       rw [bind_call, litemsOk_call cl _ rest]
