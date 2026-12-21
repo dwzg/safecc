@@ -2834,6 +2834,7 @@ def lstmtOk (σ : PEnv) : Ast.Stmt → Bool
   | .forDecl d c st b =>
     -- `litemsOk σ.enter (forBlock d c st b)`, where the declaration
     -- declares an object (`lstmtOk_forDecl`, §6.8.5p3)
+    Elab.itemNoLit (.decl 0 d) &&
     match ldecl dm σ.ecs σ.stags σ.tds d with
     | some (x, t, k, none) =>
       ldeclOk dm σ.enter x t && lnoBits σ.tags Elab.fuel t &&
@@ -2858,11 +2859,13 @@ identifier a declaration declares is in scope after its declarator
 and with the type the initializer completes after it (`ldim`,
 §6.7.9p22); and declarations of enumeration constants (`lenumDecl`) and
 typedef declarations (`ltdefDecl`), whose identifiers are in scope after
-them (§6.2.1p7). -/
+them (§6.2.1p7). No item has a compound literal whose object the block
+allocates (`Elab.itemLit`, §6.5.2.5p5). -/
 def litemsOk (σ : PEnv) : List Ast.BlockItem → Bool
   | [] => true
-  | .stmt _ s :: rest => lstmtOk σ s && litemsOk (tagsS dm σ s) rest
-  | .decl _ d :: rest =>
+  | .stmt l s :: rest => Elab.itemNoLit (.stmt l s) && lstmtOk σ s && litemsOk (tagsS dm σ s) rest
+  | .decl l d :: rest =>
+    Elab.itemNoLit (.decl l d) &&
     match ldecl dm σ.ecs σ.stags σ.tds d with
     | some (x, t, c, none) =>
       ldeclOk dm σ x t && lnoBits σ.tags Elab.fuel t && litemsOk (σ.bind x (.obj t c default)) rest
@@ -2888,6 +2891,26 @@ def litemsOk (σ : PEnv) : List Ast.BlockItem → Bool
           | some σ1 => litemsOk σ1 rest
           | none => false
 end
+
+/-- The left operand of a conjunction that holds. -/
+theorem band_left {a b : Bool} (h : (a && b) = true) : a = true := by
+  cases a <;> simp_all
+
+/-- The right operand of a conjunction that holds. -/
+theorem band_right {a b : Bool} (h : (a && b) = true) : b = true := by
+  cases a <;> simp_all
+
+theorem litemsOk_stmt {dm : DataModel} {σ : PEnv} {l : Nat} {s : Ast.Stmt} {rest : List Ast.BlockItem} :
+    litemsOk dm σ (.stmt l s :: rest) = true ↔ Elab.itemNoLit (.stmt l s) = true ∧
+      lstmtOk dm σ s = true ∧ litemsOk dm (tagsS dm σ s) rest = true := by
+  simp [litemsOk, Bool.and_assoc]
+
+theorem litemsOk_lit {dm : DataModel} {σ : PEnv} {it : Ast.BlockItem} {rest : List Ast.BlockItem}
+    (h : litemsOk dm σ (it :: rest) = true) : Elab.itemLit it = false := by
+  apply Elab.itemLit_of_noLit
+  cases it <;> simp only [litemsOk, Bool.and_eq_true] at h
+  · exact h.1
+  · exact h.1.1
 
 mutual
 /-- The execution of a statement from its beginning (`none`) or from the

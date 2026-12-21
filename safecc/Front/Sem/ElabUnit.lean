@@ -1314,10 +1314,19 @@ theorem member_ret (σ : PEnv) (r : CType) : ({ σ with ret := r } : PEnv).membe
 theorem qbfAsg_ret (σ : PEnv) (r : CType) : qbfAsg dm { σ with ret := r } = qbfAsg dm σ :=
   qbfAsg_congr rfl rfl rfl rfl rfl
 
+theorem qty_lit_ret (σ : PEnv) (r : CType) {tn : Ast.TypeName} {x : Ast.Expr} {cm : Bool}
+    (ih : qty dm { σ with ret := r } x = qty dm σ x) :
+    qty dm { σ with ret := r } (.compound tn [.mk [] (.expr x)] cm) =
+      qty dm σ (.compound tn [.mk [] (.expr x)] cm) := by
+  simp only [qty, ih, nullConst_ret]
+  rfl
+
 theorem qty_ret (σ : PEnv) (r : CType) (e : Ast.Expr) : qty dm { σ with ret := r } e = qty dm σ e := by
   induction e using qty.induct (dm := dm) (σ := σ)
     (motive_2 := fun as ts => qtyArgs dm { σ with ret := r } as ts = qtyArgs dm σ as ts) <;>
     first
+    -- a compound literal
+    | (apply qty_lit_ret; assumption)
     | (rw [qty, qty]; simp_all [castCl_ret, constFree_ret, nullConst_ret, callCl_ret,
         voidNull_ret, bfOf_ret, qbfAsg_ret, member_ret]; done)
     -- the comma operator, whose left operand is a void expression

@@ -326,10 +326,6 @@ theorem hasFlex_nil {s : Elab.St} (h : s.flex = []) : ∀ n t, hasFlex s n t = f
   | n + 1, .void | n + 1, .int _ | n + 1, .float _ | n + 1, .pointer .. | n + 1, .array ..
   | n + 1, .function .. => by simp [hasFlex]
 
-theorem checkAlignas_zero (t : CType) (w : String) (s : Elab.St) :
-    checkAlignas 0 t w s = .ok ((), s) := by
-  simp [checkAlignas, pure, StateT.pure, Except.pure]
-
 theorem alignOf_eq {t : CType} {s : Elab.St} {n a : Nat} (h : sizeAlign s.dm s.tenv t = some (n, a)) :
     alignOf t s = .ok (a, s) := by
   simp [alignOf, h, get, getThe, MonadStateOf.get, StateT.get, bind, StateT.bind, Except.bind,
@@ -1178,6 +1174,7 @@ theorem litemsOk_sizes (hs : PSane dm) :
   | σ, .decl _ d :: rest, E, hx, hpos, h => by
     simp only [tagsI] at hx
     simp only [litemsOk] at h
+    replace h := band_right h
     simp only [blockTys]
     split at h
     · rename_i x t c hd
