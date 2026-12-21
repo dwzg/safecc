@@ -420,6 +420,15 @@ theorem hasFlt_objTy {E : TypeEnv} : ∀ {t : CType}, hasFlt t = true → objTy 
     simp [objTy, h1]
   | .void, h | .int _, h | .function .., h | .composite .., h => by simp [hasFlt] at h
 
+/-- A type with a floating type in it is not of `incPtr`. -/
+theorem hasFlt_incPtr : ∀ {t : CType}, hasFlt t = true → incPtr t = false
+  | .float _, _ => rfl
+  | .pointer q t, h => by cases t <;> simp_all [hasFlt, incPtr]
+  | .array t n, h => by
+    have h1 := hasFlt_incPtr (t := t) h
+    simp [incPtr, h1]
+  | .void, h | .int _, h | .function .., h | .composite .., h => by simp [hasFlt] at h
+
 theorem hasFlt_ptrDecl : ∀ (ptrs : List (List String)) {t : CType} (c : Bool), hasFlt t = true →
     hasFlt (ptrDecl (t, c) ptrs).1 = true
   | [], _, _, h => h
@@ -498,7 +507,8 @@ theorem lfield_lbase {dm : DataModel} {E : TypeEnv} {st : String → Option (Com
     · exact ⟨_, _, _, _, rfl, hb⟩
     · have hft := hasFlt_ldirect hdd (hasFlt_ptrDecl ptrs c0 hf)
       have ho := hasFlt_objTy (E := E) hft
-      simp only [lmemOk, memTy, ho, Bool.false_or, Bool.and_eq_true] at hok
+      simp only [lmemOk, memTy, ho, hasFlt_incPtr hft, Bool.false_or, Bool.or_false,
+        Bool.and_eq_true] at hok
       simp [LMem.inBlock, hok.1.1] at hin
   | bits x k w =>
     obtain ⟨specs, dd, we, wi, rfl, hb, -⟩ := lfield_bits h
@@ -524,14 +534,30 @@ theorem fltTy_size {dm : DataModel} (E : TypeEnv) :
   | .void, h | .int _, h | .pointer .., h | .function .., h | .composite .., h => by
     simp [fltTy] at h
 
+theorem incPtr_size {dm : DataModel} (hs : PSane dm) (E : TypeEnv) :
+    ∀ t, incPtr t = true → ∃ a, sizeAlign dm E t = some (szOf dm E t, a) ∧ 0 < szOf dm E t
+  | .pointer _ _, _ => ⟨dm.sizeofPointer, rfl, hs.ptr⟩
+  | .array t n, h => by
+    simp only [incPtr, Bool.and_eq_true, bne_iff_ne, ne_eq] at h
+    obtain ⟨a, ha, hp⟩ := incPtr_size hs E t h.2
+    have e2 : szOf dm E (.array t n) = n * szOf dm E t := by
+      show ((sizeAlign dm E (.array t n)).map (·.1)).getD 0 = _
+      rw [sizeAlign]; simp only [ha, h.1, ite_false]; rfl
+    refine ⟨a, ?_, ?_⟩
+    · rw [e2, sizeAlign]; simp only [h.1, ite_false, ha]
+    · rw [e2]; exact Nat.mul_pos (Nat.pos_of_ne_zero h.1) hp
+  | .void, h | .int _, h | .float _, h | .function .., h | .composite .., h => by
+    simp [incPtr] at h
+
 /-- A type of a member of the fragment is complete, of a positive size. -/
 theorem memTy_size {dm : DataModel} (hs : PSane dm) (E : TypeEnv) (hpos : ∀ ci ∈ E, 0 < ci.size)
     (t : CType) (h : memTy E t = true) :
     ∃ a, sizeAlign dm E t = some (szOf dm E t, a) ∧ 0 < szOf dm E t := by
   simp only [memTy, Bool.or_eq_true] at h
-  rcases h with h | h
+  rcases h with (h | h) | h
   · exact objTy_size hs E hpos t h
   · exact fltTy_size E t h
+  · exact incPtr_size hs E t h
 
 theorem plainsOf_lookup_none {pms : List LMem} {y : String}
     (h : ((pms.filterMap LMem.name?).reverse.contains y) = false) : (plainsOf pms).lookup y = none := by
