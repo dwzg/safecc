@@ -84,25 +84,25 @@ def clean (s : String) : String :=
 /-- For planning only (`--why-relaxed`): the unit without the
 constructs whose support is being planned, to see what blocks a program
 next: `static` at file scope and the typedef of `max_align_t`. -/
-def relax (tu : Ast.TransUnit) : Ast.TransUnit :=
-  let noStatic (ss : List Ast.Spec) := ss.filter fun s => match s with
+def relax (st ma : Bool) (fnOnly : Bool := false) (tu : Ast.TransUnit) : Ast.TransUnit :=
+  let noStatic (ss : List Ast.Spec) := if !st then ss else ss.filter fun s => match s with
     | .storage "static" => false
     | _ => true
   tu.filterMap fun e => match e with
     | .fn l specs d kr body => some (.fn l (noStatic specs) d kr body)
     | .decl l (.decl specs ds) =>
-      if ds.any (·.d.name? == some "max_align_t") then none
-      else some (.decl l (.decl (noStatic specs) ds))
+      if ma && ds.any (·.d.name? == some "max_align_t") then none
+      else if fnOnly then some e else some (.decl l (.decl (noStatic specs) ds))
     | e => some e
 
-def whyLine (t : Target) (path : String) (relaxed : Bool := false) : IO String := do
+def whyLine (t : Target) (path : String) (rs : Bool := false) (rm : Bool := false) (fo : Bool := false) : IO String := do
   let src ← IO.FS.readFile path
   let row (stage cat : String) (line : Nat) (detail : String) : String :=
     s!"{path}\t{stage}\t{cat}\t{line}\t{clean detail}"
   match ← Front.parseFile t readIfExists path src with
   | .error e => return row "parse" "parse" 0 (toString e)
   | .ok tu =>
-    let tu := if relaxed then relax tu else tu
+    let tu := relax rs rm fo tu
     let tu' := Ast.splitUnit tu
     let lun (frame : String → Nat) (ptrs : String → Pointer) (stage : String) (ok : String) : String :=
       match Why.why t.dataModel frame ptrs { ids := fun _ => none } tu' with
@@ -134,7 +134,19 @@ def main (args : List String) : IO UInt32 := do
     return 0
   if args.head? == some "--why-relaxed" then
     for p in args.tail do
-      IO.println (← whyLine Target.rv64 p true)
+      IO.println (← whyLine Target.rv64 p true true)
+    return 0
+  if args.head? == some "--why-relax-static" then
+    for p in args.tail do
+      IO.println (← whyLine Target.rv64 p true false)
+    return 0
+  if args.head? == some "--why-relax-static-fn" then
+    for p in args.tail do
+      IO.println (← whyLine Target.rv64 p true false true)
+    return 0
+  if args.head? == some "--why-relax-maxalign" then
+    for p in args.tail do
+      IO.println (← whyLine Target.rv64 p false true)
     return 0
   for p in args do
     IO.println (← check Target.rv64 p)

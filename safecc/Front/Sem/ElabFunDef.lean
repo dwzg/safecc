@@ -652,6 +652,65 @@ theorem elabSpecs_ret {st : String → Option (CompositeKind × String)}
   · rw [voidSpecs_eq hv] at h
     exact elabSpecs_void h
 
+/-- The storage-class specifier of a function definition of the fragment:
+`static`, where it comes first (`lnoStatic`, §6.7.1, §6.2.2p3), or none. -/
+def lstg : List Ast.Spec → Option String
+  | .storage "static" :: _ => some "static"
+  | _ => none
+
+theorem lnoStatic_cases (specs : List Ast.Spec) :
+    (specs = .storage "static" :: lnoStatic specs ∧ lstg specs = some "static") ∨
+      (lnoStatic specs = specs ∧ lstg specs = none) := by
+  unfold lnoStatic lstg
+  split
+  · exact .inl ⟨rfl, rfl⟩
+  · rename_i h
+    refine .inr ⟨rfl, ?_⟩
+    split
+    · rename_i ss
+      exact absurd rfl (h ss)
+    · rfl
+
+theorem elabSpecs_voidS {n : Nat} {s s' : Elab.St} {info : SpecInfo}
+    (h : elabSpecs n [.storage "static", .prim "void"] s = .ok (info, s')) :
+    s' = s ∧ info = { ty := { ty := .void }, storage := some "static" } := by
+  cases n with
+  | zero => rw [elabSpecs] at h; exact absurd h err_ok
+  | succ n =>
+  rw [elabSpecs] at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  rw [List.forIn_cons] at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  simp only [Option.isSome_none, Bool.false_and, Bool.or_false, pure] at h
+  esimp h
+  simp [PrimCount.add, PrimCount.total, PrimCount.type, pure, StateT.pure,
+    Except.pure] at h
+  exact ⟨h.2.symm, h.1.symm⟩
+
+/-- The declaration specifiers of a function definition of the fragment,
+`static` first or not (`lnoStatic`), give the return type, with the
+storage-class specifier `lstg`, and nothing else (§6.7.1, §6.9.1p2). -/
+theorem elabSpecs_retS {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {specs : List Ast.Spec}
+    {t0 : CType} {ptrs : List (List String)} {n : Nat} {s s' : Elab.St} {info : SpecInfo}
+    (hb : RetSpecs st td (lnoStatic specs) t0 ptrs) (ht : TagsOk st s) (htd : TdOk td s.ids)
+    (h : elabSpecs n specs s = .ok (info, s')) :
+    s' = s ∧ info = { ty := { ty := t0, const := false }, storage := lstg specs } ∧
+      (lstg specs = none ∨ lstg specs = some "static") := by
+  rcases lnoStatic_cases specs with ⟨e1, e2⟩ | ⟨e1, e2⟩
+  · rw [e2]
+    rw [e1] at h
+    refine ⟨?_, ?_, .inr rfl⟩ <;>
+    rcases hb with ⟨hb, -⟩ | ⟨hv, rfl, -⟩
+    · exact (elabSpecs_stor (k := "static") (by decide) hb ht htd h).1
+    · rw [voidSpecs_eq hv] at h; exact (elabSpecs_voidS h).1
+    · exact (elabSpecs_stor (k := "static") (by decide) hb ht htd h).2
+    · rw [voidSpecs_eq hv] at h; exact (elabSpecs_voidS h).2
+  · rw [e1] at hb
+    rw [e2]
+    obtain ⟨h1, h2⟩ := elabSpecs_ret hb ht htd h
+    exact ⟨h1, h2, .inl rfl⟩
+
 theorem lfunDecl_some {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {specs : List Ast.Spec}
     {d : Ast.Declarator} {x : String} {ret : CType} {params : List (String × CType)}
@@ -1325,6 +1384,7 @@ theorem funSt_pagrees {ctx : Ctx Stmt} {σ0 : PEnv} {s0 : Elab.St} {x g : String
       exact htys
     · exact ha.fnps y g' r ps hy
 
+set_option maxHeartbeats 600000 in
 /-- The elaborator on a function definition of the fragment (§6.9.1):
 it adds a core function `fd` of the definition's return and parameter
 types, with distinct core parameters, and binds the identifier to it
@@ -1336,7 +1396,7 @@ the calls in it meaning `call'`. -/
 theorem elabFun_ok (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarator}
     {body : List Ast.BlockItem} {s0 s1 : Elab.St} {σ0 : PEnv} {x : String} {ret : CType}
     {params : List (String × CType)} (g : String) (frame : Nat)
-    (hd : lfunDecl dm σ0.ecs σ0.stags σ0.tds specs d = some (x, ret, params))
+    (hd : lfunDecl dm σ0.ecs σ0.stags σ0.tds (lnoStatic specs) d = some (x, ret, params))
     (hok : lfunOk dm (σ0.bind x (.fn g ret (params.map (·.2)))) ret params body = true)
     (ht : TagsOk σ0.stags s0) (htd : TdOk σ0.tds s0.ids) (hsh : TdShape σ0.tds) (hdm : s0.dm = dm)
     (hic : IceAgrees dm (PEnv.ofEcs σ0.ecs) s0)
@@ -1363,133 +1423,136 @@ theorem elabFun_ok (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarator}
   unfold elabFun at he
   simp only [bind, StateT.bind, Except.bind] at he
   obtain ⟨⟨info, sa⟩, h1, he⟩ := bind_ok.1 he
-  obtain ⟨rfl, rfl⟩ := elabSpecs_ret hb ht htd h1
-  simp only [stripIdents_fun hid] at he
-  esimp he
-  obtain ⟨⟨di, sb⟩, h2, he⟩ := bind_ok.1 he
-  obtain ⟨rfl, rfl⟩ := elabDeclarator_fun hsh hb hpt hs.sane hic hps ht htd h2
-  have hsc : (scalarTy (ptrDecl (t0, false) ptrs).1 || (ptrDecl (t0, false) ptrs).1 == .void) = true := by
-    simp only [lfunOk, Bool.and_eq_true] at hok; exact hok.1.1.1.1
-  have key : ∃ (c : Ident) (lk : List (String × Ident × Bool)) (fs : Array FunSig)
-      (ps : List (Ident × CType)) (u9 : List Ident) (i9 : List (List (String × Binding)))
-      (r9 : List Ident) (css : List Stmt) (sQ : Elab.St),
-      (∀ n, sb.funSigs.any (·.name == n) = true → fs.any (·.name == n) = true) ∧
-      ParamsRun params (FunSt sb x c lk fs (ptrDecl (t0, false) ptrs).1 (params.map (·.2)) body) ps
+  obtain ⟨rfl, rfl, hstg⟩ := elabSpecs_retS hb ht htd h1
+  generalize lstg specs = stg at hstg he
+  rcases hstg with rfl | rfl
+  all_goals
+    simp only [stripIdents_fun hid] at he
+    esimp he
+    obtain ⟨⟨di, sb⟩, h2, he⟩ := bind_ok.1 he
+    obtain ⟨rfl, rfl⟩ := elabDeclarator_fun hsh hb hpt hs.sane hic hps ht htd h2
+    have hsc : (scalarTy (ptrDecl (t0, false) ptrs).1 || (ptrDecl (t0, false) ptrs).1 == .void) = true := by
+      simp only [lfunOk, Bool.and_eq_true] at hok; exact hok.1.1.1.1
+    have key : ∃ (c : Ident) (lk : List (String × Ident × Bool)) (fs : Array FunSig)
+        (ps : List (Ident × CType)) (u9 : List Ident) (i9 : List (List (String × Binding)))
+        (r9 : List Ident) (css : List Stmt) (sQ : Elab.St),
+        (∀ n, sb.funSigs.any (·.name == n) = true → fs.any (·.name == n) = true) ∧
+        ParamsRun params (FunSt sb x c lk fs (ptrDecl (t0, false) ptrs).1 (params.map (·.2)) body) ps
+          { FunSt sb x c lk fs (ptrDecl (t0, false) ptrs).1 (params.map (·.2)) body with
+            used := u9, ids := i9, registers := r9 } ∧
+        elabItems fuel body { FunSt sb x c lk fs (ptrDecl (t0, false) ptrs).1 (params.map (·.2)) body with
+            used := u9, ids := i9, registers := r9 } = .ok (css, sQ) ∧
+        s1.ids = sQ.ids.tail ∧ ∃ fd : FunDef, s1.funs.back? = some fd ∧ fd.name = c ∧
+          fd.ret = (ptrDecl (t0, false) ptrs).1 ∧ fd.params = ps ∧
+          fd.body = .block (sQ.blocks.head?.getD []) (seqs css) := by
+      generalize (ptrDecl (t0, false) ptrs).1 = ret at he hsc hok ⊢
+      cases ret <;> simp only [scalarTy, Bool.false_or, beq_self_eq_true,
+        reduceCtorEq, beq_iff_eq] at hsc <;> esimp he <;>
+      · try rw [isComplete_scalar rfl] at he
+        try esimp he
+        obtain ⟨⟨u, sc⟩, h3, he⟩ := bind_ok.1 he
+        cases checkFree_ok h3
+        obtain ⟨⟨c, sd⟩, h4, he⟩ := bind_ok.1 he
+        have hl := linkName_ok h4
+        obtain ⟨⟨T, se⟩, h5, he⟩ := bind_ok.1 he
+        obtain ⟨rfl, fs, rfl, hfs⟩ := declareFun_ok h5
+        simp only [bindId_eq] at he
+        obtain ⟨⟨r6, sF⟩, h6, he⟩ := bind_ok.1 he
+        obtain ⟨⟨u8, sG⟩, -, he⟩ := bind_ok.1 he
+        simp only [Except.ok.injEq, Prod.mk.injEq] at he
+        obtain ⟨-, rfl⟩ := he
+        unfold inScope at h6
+        simp only [bind, StateT.bind, Except.bind, modify, modifyGet, MonadStateOf.modifyGet,
+          StateT.modifyGet] at h6
+        obtain ⟨⟨r7, sQ⟩, h7, h6⟩ := bind_ok.1 h6
+        obtain ⟨⟨r8, sP⟩, h8, h7⟩ := bind_ok.1 h7
+        have hsc' : ∀ a ∈ params, scalarTy a.2 = true := by
+          simp only [lfunOk, Bool.and_eq_true, List.all_eq_true] at hok
+          exact fun a ha => (hok.1.2 a ha).1
+        have hlen : params.length ≤ 8 := by
+          simp only [lfunOk, Bool.and_eq_true, decide_eq_true_eq] at hok
+          exact hok.1.1.1.2
+        obtain ⟨ps, rfl, hpr⟩ := forIn_params (k := params.length) params (fun a ha acc s r s' hk h => by
+          simp only [StateT.bind, isComplete_scalar (hsc' a ha)] at h
+          esimp h
+          obtain ⟨⟨u, s2⟩, h2, h⟩ := bind_ok.1 h
+          cases checkFree_ok h2
+          obtain ⟨⟨c, s3⟩, h3, h⟩ := bind_ok.1 h
+          obtain ⟨rfl, hfr⟩ := localName_ok h3
+          simp only [bindId_eq] at h
+          have hrp : regParams (params.map (·.2)) false = params.length := by
+            simp [regParams, hlen]
+          simp only [hrp, hk, ↓reduceIte] at h
+          simp only [Bool.or_eq_false_iff] at hfr
+          have hu : c ∉ s.used := by simpa using hfr.1
+          rcases iteS_ok h with h | h <;> esimp h <;> obtain ⟨rfl, rfl⟩ := h <;>
+            exact ⟨c, _, rfl, hu, hfr.2, rfl⟩) [] _ _ _ (by simp) h8
+        obtain ⟨u9, i9, r9, rfl⟩ := hpr.frame
+        have hhb : hasBlock (params.map (·.2)) false = false := by simp [hasBlock]; omega
+        simp only [hhb] at h7
+        esimp h7
+        obtain ⟨⟨css, sQ'⟩, h9, h7⟩ := bind_ok.1 h7
+        simp only [Except.ok.injEq, Prod.mk.injEq] at h7
+        obtain ⟨rfl, rfl⟩ := h7
+        esimp h6
+        obtain ⟨rfl, rfl⟩ := h6
+        dsimp only at hl hfs
+        rcases hl with rfl | ⟨l, rfl⟩
+        · exact ⟨c, _, fs, ps, u9, i9, r9, css, sQ', hfs, hpr, h9, rfl, _, Array.back?_push .., rfl, rfl, rfl, by simp⟩
+        · exact ⟨c, _, fs, ps, u9, i9, r9, css, sQ', hfs, hpr, h9, rfl, _, Array.back?_push .., rfl, rfl, rfl, by simp⟩
+    obtain ⟨c, lk, fs, ps, u9, i9, r9, css, sQ, hfs, hpr, h9, hids, fd, hfd, hn, hr, hp, hbody⟩ := key
+    obtain ⟨hty, hnd, hfr, htl, hlen'⟩ := hpr.props (List.cons_ne_nil _ _)
+    refine ⟨c, fd, hfd, hn, hr, by rw [hp, hty], by rw [hp]; exact hnd,
+      fun ctx call' p hc ha hfo htb hcp hcall => ?_⟩
+    have hok0' := hok
+    simp only [lfunOk, Bool.and_eq_true, decide_eq_true_eq] at hok
+    obtain ⟨⟨⟨⟨-, hlen⟩, -⟩, -⟩, hokb⟩ := hok
+    have ha0 := funSt_pagrees (x := x) (lk := lk) (fs := fs) (body := body) ha hfo hfs (by simpa using hlen)
+      (lfunOk_objTy (σ := σ0.bind _ _) hok0') hcp hcall
+    have hl2 : 2 ≤ i9.length := by
+      rw [hlen']
+      show 2 ≤ (bindIds sb.ids x _).length + 1
+      cases sb.ids <;> simp [bindIds]
+    have main : ∀ qs : List Pointer, qs.length = params.length →
+        litemsOk dm (bindParams { σ0.bind x (.fn g (ptrDecl (t0, false) ptrs).1 (params.map (·.2))) with
+          ret := (ptrDecl (t0, false) ptrs).1
+          call := call' } params qs).enter body = true ∧
+        PAgrees dm (bindParams { σ0.bind x (.fn g (ptrDecl (t0, false) ptrs).1 (params.map (·.2))) with
+          ret := (ptrDecl (t0, false) ptrs).1
+          call := call' } params qs).enter
+          { FunSt sb x c lk fs (ptrDecl (t0, false) ptrs).1 (params.map (·.2)) body with
+            used := u9, ids := i9, registers := r9 } ctx (benv ps qs []) ∧
+        TExt (tagsI dm (bindParams { σ0.bind x (.fn g (ptrDecl (t0, false) ptrs).1 (params.map (·.2))) with
+          ret := (ptrDecl (t0, false) ptrs).1
+          call := call' } params qs).enter body).tags ctx.tenv := by
+      intro qs hl
+      refine ⟨?_, (hpr.pagrees (ha0.fresh hfr qs) ?_).enter, ?_⟩
+      · rw [bindParams_enter, ← bindParams_withTy]
+        exact litemsOk_params call' hl hokb
+      · apply benv_new ps qs [] hnd
+        rw [hl, ← List.length_map (f := (·.2)), ← hty, List.length_map]
+      · rw [bindParams_enter, tagsI_withTy, PEnv.withTy_tags, tagsI_enter_ret_call]
+        rw [tagsS_compound] at htb
+        exact htb
+    have hh : ∀ (σ' : PEnv), σ'.here = [] → HereAg σ'
         { FunSt sb x c lk fs (ptrDecl (t0, false) ptrs).1 (params.map (·.2)) body with
-          used := u9, ids := i9, registers := r9 } ∧
-      elabItems fuel body { FunSt sb x c lk fs (ptrDecl (t0, false) ptrs).1 (params.map (·.2)) body with
-          used := u9, ids := i9, registers := r9 } = .ok (css, sQ) ∧
-      s1.ids = sQ.ids.tail ∧ ∃ fd : FunDef, s1.funs.back? = some fd ∧ fd.name = c ∧
-        fd.ret = (ptrDecl (t0, false) ptrs).1 ∧ fd.params = ps ∧
-        fd.body = .block (sQ.blocks.head?.getD []) (seqs css) := by
-    generalize (ptrDecl (t0, false) ptrs).1 = ret at he hsc hok ⊢
-    cases ret <;> simp only [scalarTy, Bool.false_or, beq_self_eq_true,
-      reduceCtorEq, beq_iff_eq] at hsc <;> esimp he <;>
-    · try rw [isComplete_scalar rfl] at he
-      try esimp he
-      obtain ⟨⟨u, sc⟩, h3, he⟩ := bind_ok.1 he
-      cases checkFree_ok h3
-      obtain ⟨⟨c, sd⟩, h4, he⟩ := bind_ok.1 he
-      have hl := linkName_ok h4
-      obtain ⟨⟨T, se⟩, h5, he⟩ := bind_ok.1 he
-      obtain ⟨rfl, fs, rfl, hfs⟩ := declareFun_ok h5
-      simp only [bindId_eq] at he
-      obtain ⟨⟨r6, sF⟩, h6, he⟩ := bind_ok.1 he
-      obtain ⟨⟨u8, sG⟩, -, he⟩ := bind_ok.1 he
-      simp only [Except.ok.injEq, Prod.mk.injEq] at he
-      obtain ⟨-, rfl⟩ := he
-      unfold inScope at h6
-      simp only [bind, StateT.bind, Except.bind, modify, modifyGet, MonadStateOf.modifyGet,
-        StateT.modifyGet] at h6
-      obtain ⟨⟨r7, sQ⟩, h7, h6⟩ := bind_ok.1 h6
-      obtain ⟨⟨r8, sP⟩, h8, h7⟩ := bind_ok.1 h7
-      have hsc' : ∀ a ∈ params, scalarTy a.2 = true := by
-        simp only [lfunOk, Bool.and_eq_true, List.all_eq_true] at hok
-        exact fun a ha => (hok.1.2 a ha).1
-      have hlen : params.length ≤ 8 := by
-        simp only [lfunOk, Bool.and_eq_true, decide_eq_true_eq] at hok
-        exact hok.1.1.1.2
-      obtain ⟨ps, rfl, hpr⟩ := forIn_params (k := params.length) params (fun a ha acc s r s' hk h => by
-        simp only [StateT.bind, isComplete_scalar (hsc' a ha)] at h
-        esimp h
-        obtain ⟨⟨u, s2⟩, h2, h⟩ := bind_ok.1 h
-        cases checkFree_ok h2
-        obtain ⟨⟨c, s3⟩, h3, h⟩ := bind_ok.1 h
-        obtain ⟨rfl, hfr⟩ := localName_ok h3
-        simp only [bindId_eq] at h
-        have hrp : regParams (params.map (·.2)) false = params.length := by
-          simp [regParams, hlen]
-        simp only [hrp, hk, ↓reduceIte] at h
-        simp only [Bool.or_eq_false_iff] at hfr
-        have hu : c ∉ s.used := by simpa using hfr.1
-        rcases iteS_ok h with h | h <;> esimp h <;> obtain ⟨rfl, rfl⟩ := h <;>
-          exact ⟨c, _, rfl, hu, hfr.2, rfl⟩) [] _ _ _ (by simp) h8
-      obtain ⟨u9, i9, r9, rfl⟩ := hpr.frame
-      have hhb : hasBlock (params.map (·.2)) false = false := by simp [hasBlock]; omega
-      simp only [hhb] at h7
-      esimp h7
-      obtain ⟨⟨css, sQ'⟩, h9, h7⟩ := bind_ok.1 h7
-      simp only [Except.ok.injEq, Prod.mk.injEq] at h7
-      obtain ⟨rfl, rfl⟩ := h7
-      esimp h6
-      obtain ⟨rfl, rfl⟩ := h6
-      dsimp only at hl hfs
-      rcases hl with rfl | ⟨l, rfl⟩
-      · exact ⟨c, _, fs, ps, u9, i9, r9, css, sQ', hfs, hpr, h9, rfl, _, Array.back?_push .., rfl, rfl, rfl, by simp⟩
-      · exact ⟨c, _, fs, ps, u9, i9, r9, css, sQ', hfs, hpr, h9, rfl, _, Array.back?_push .., rfl, rfl, rfl, by simp⟩
-  obtain ⟨c, lk, fs, ps, u9, i9, r9, css, sQ, hfs, hpr, h9, hids, fd, hfd, hn, hr, hp, hbody⟩ := key
-  obtain ⟨hty, hnd, hfr, htl, hlen'⟩ := hpr.props (List.cons_ne_nil _ _)
-  refine ⟨c, fd, hfd, hn, hr, by rw [hp, hty], by rw [hp]; exact hnd,
-    fun ctx call' p hc ha hfo htb hcp hcall => ?_⟩
-  have hok0' := hok
-  simp only [lfunOk, Bool.and_eq_true, decide_eq_true_eq] at hok
-  obtain ⟨⟨⟨⟨-, hlen⟩, -⟩, -⟩, hokb⟩ := hok
-  have ha0 := funSt_pagrees (x := x) (lk := lk) (fs := fs) (body := body) ha hfo hfs (by simpa using hlen)
-    (lfunOk_objTy (σ := σ0.bind _ _) hok0') hcp hcall
-  have hl2 : 2 ≤ i9.length := by
-    rw [hlen']
-    show 2 ≤ (bindIds sb.ids x _).length + 1
-    cases sb.ids <;> simp [bindIds]
-  have main : ∀ qs : List Pointer, qs.length = params.length →
-      litemsOk dm (bindParams { σ0.bind x (.fn g (ptrDecl (t0, false) ptrs).1 (params.map (·.2))) with
-        ret := (ptrDecl (t0, false) ptrs).1
-        call := call' } params qs).enter body = true ∧
-      PAgrees dm (bindParams { σ0.bind x (.fn g (ptrDecl (t0, false) ptrs).1 (params.map (·.2))) with
-        ret := (ptrDecl (t0, false) ptrs).1
-        call := call' } params qs).enter
-        { FunSt sb x c lk fs (ptrDecl (t0, false) ptrs).1 (params.map (·.2)) body with
-          used := u9, ids := i9, registers := r9 } ctx (benv ps qs []) ∧
-      TExt (tagsI dm (bindParams { σ0.bind x (.fn g (ptrDecl (t0, false) ptrs).1 (params.map (·.2))) with
-        ret := (ptrDecl (t0, false) ptrs).1
-        call := call' } params qs).enter body).tags ctx.tenv := by
-    intro qs hl
-    refine ⟨?_, (hpr.pagrees (ha0.fresh hfr qs) ?_).enter, ?_⟩
-    · rw [bindParams_enter, ← bindParams_withTy]
-      exact litemsOk_params call' hl hokb
-    · apply benv_new ps qs [] hnd
-      rw [hl, ← List.length_map (f := (·.2)), ← hty, List.length_map]
-    · rw [bindParams_enter, tagsI_withTy, PEnv.withTy_tags, tagsI_enter_ret_call]
-      rw [tagsS_compound] at htb
-      exact htb
-  have hh : ∀ (σ' : PEnv), σ'.here = [] → HereAg σ'
-      { FunSt sb x c lk fs (ptrDecl (t0, false) ptrs).1 (params.map (·.2)) body with
-          used := u9, ids := i9, registers := r9 } := fun σ' he =>
-    ⟨fun tg => by simp [FunSt, he], fun tg h => (by rw [he] at h; cases h), by simp [FunSt]⟩
-  obtain ⟨hok0, ha1, ht1⟩ := main (params.map fun _ => default) (by simp)
-  obtain ⟨k, -⟩ := (lstmtClaim hs hc fuel _ _).2 body _ css sQ [] [] hok0 ha1 (hh _ rfl) ht1 rfl hl2 h9
-  refine ⟨?_, fun qs hl => ?_⟩
-  · rw [hids, ← List.drop_one, k.ids]
-    dsimp only
-    rw [List.drop_one, htl]
-    show (bindIds sb.ids x _).findSome? _ = _
-    rw [findSome_bindIds ha.scope]
-    simp
-  · obtain ⟨hokq, haq, htq⟩ := main qs hl
-    obtain ⟨kq, D, hbD, hD, hnD, hfD, -, hag⟩ :=
-      (lstmtClaim hs hc fuel _ _).2 body _ css sQ [] [] hokq haq (hh _ rfl) htq rfl hl2 h9
-    rw [hbody, hbD, hp]
-    simp only [List.nil_append, List.head?_cons, Option.getD_some]
-    exact agreeL_blockD hc htq hD (litemsOk_sizes hs (TExt.refl _) kq.ty.pos hokq)
-      (fun qs' hl' => hag _ qs' (haq.fresh hfD qs') (benv_new D qs' _ hnD hl'))
+            used := u9, ids := i9, registers := r9 } := fun σ' he =>
+      ⟨fun tg => by simp [FunSt, he], fun tg h => (by rw [he] at h; cases h), by simp [FunSt]⟩
+    obtain ⟨hok0, ha1, ht1⟩ := main (params.map fun _ => default) (by simp)
+    obtain ⟨k, -⟩ := (lstmtClaim hs hc fuel _ _).2 body _ css sQ [] [] hok0 ha1 (hh _ rfl) ht1 rfl hl2 h9
+    refine ⟨?_, fun qs hl => ?_⟩
+    · rw [hids, ← List.drop_one, k.ids]
+      dsimp only
+      rw [List.drop_one, htl]
+      show (bindIds sb.ids x _).findSome? _ = _
+      rw [findSome_bindIds ha.scope]
+      simp
+    · obtain ⟨hokq, haq, htq⟩ := main qs hl
+      obtain ⟨kq, D, hbD, hD, hnD, hfD, -, hag⟩ :=
+        (lstmtClaim hs hc fuel _ _).2 body _ css sQ [] [] hokq haq (hh _ rfl) htq rfl hl2 h9
+      rw [hbody, hbD, hp]
+      simp only [List.nil_append, List.head?_cons, Option.getD_some]
+      exact agreeL_blockD hc htq hD (litemsOk_sizes hs (TExt.refl _) kq.ty.pos hokq)
+        (fun qs' hl' => hag _ qs' (haq.fresh hfD qs') (benv_new D qs' _ hnD hl'))
 
 end safecc.Front.Sem

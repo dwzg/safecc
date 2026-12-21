@@ -378,13 +378,14 @@ theorem lunitA_decl {σ : PEnv} {os : List (LObj × Bool)} {l : Nat} {dcl : Ast.
               · cases h
 
 /-- What `lunitA` reads from a function definition (§6.9.1): a definition
-with a prototype, of a new identifier or of one declared as the same
-function. -/
+with a prototype, `static` or not (`lnoStatic`, §6.2.2p3), of a new
+identifier or of one declared as the same function. -/
 theorem lunitA_fn {σ : PEnv} {os : List (LObj × Bool)} {l : Nat} {specs : List Ast.Spec}
     {d : Ast.Declarator} {kr : List Ast.Decl} {body : List Ast.BlockItem} {rest : Ast.TransUnit}
     {fs : List (String × LFun)} {os' : List LObj}
     (h : lunitA dm frame ptrs σ os (.fn l specs d kr body :: rest) = some (fs, os')) :
-    kr = [] ∧ ∃ x ret params fs', lfunDecl dm σ.ecs σ.stags σ.tds specs d = some (x, ret, params) ∧
+    kr = [] ∧ ∃ x ret params fs', lfunDecl dm σ.ecs σ.stags σ.tds (lnoStatic specs) d =
+        some (x, ret, params) ∧
       ((σ.ids x).isNone && !lknown os x || ldeclared σ x ret (params.map (·.2))) = true ∧
       lfunOk dm (σ.bind x (.fn x ret (params.map (·.2)))) ret params body = true ∧
       implName x = false ∧
