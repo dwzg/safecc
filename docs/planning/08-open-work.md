@@ -123,32 +123,43 @@ the code.
     one solution; the theorem proves that the solution exists.
   - Witnesses for concrete programs are in `safecc_tests/Witness.lean`.
   - The auditor's proof no longer type-checks against the new statement.
-  - Still open: that `linitObjs` succeeds on that memory is not proved in
-    general. The witnesses check it for their programs.
+  - Not provable as stated: `linitObjs` can fail on that memory for units
+    the elaborator, the start-up and `lunit` accept. Examples:
+    `int a[3]; int *p = a + 5;`, `(int*)0 + 1`, and the misaligned
+    `(int*)((char*)a + 1)`. The cause is that `Elab.constVal` folds
+    address constants without bounds or alignment checks. So the success
+    of the initialisation stays inside the `RunsFrom` hypothesis.
+  - Closing it needs two things: the elaborator must reject these
+    address constants (§6.5.6p8, §6.3.2.3p7), and a progress proof for
+    surface evaluation of constant expressions.
 - **The back-end theorems start from the core program, not the C source,
   and the front end was missing from the trusted base.**
   - The source-to-ELF theorem `elabUnit_compile_exit` is proved, in
-    5ed2546.
+    5ed2546. `elabUnit_compile_exit_src` (cde99be) states it from the
+    memory `InitMem` defines from the source, for every device input.
   - The safety manual's table needs a row for the front end. Its "Sail
     model" row overstates the bridge, which covers RV64 on bare metal
     only.
 
 **Moderate**
 
-- `lunit` accepts some constraint violations that only the elaborator
-  rejects:
-  - `case` outside a `switch`;
-  - `break` or `continue` outside a loop;
-  - duplicate labels or `case` values;
+- `lunit` accepted constraint violations that only the elaborator
+  rejected. **Fixed** in a5f49a1 and 5d465ac (`lunitOk`, `lswOk`): it now
+  rejects all of these itself:
+  - jumps outside their statement (`case`, `break`, `continue`);
+  - duplicate labels and duplicate `case` values;
   - `goto` to a missing label;
-  - `return;` in a function that returns `int`;
+  - a `return` that does not match the function's type;
+  - repeated declarations in one block, parameters included;
   - non-constant static initializers;
-  - `void main`;
-  - a parameter declared again in the body.
+  - a wrong type for `main`.
 
-  Together with `enum E` and repeated declarations in a block, this means
-  the accepted language is defined by the elaborator, not by the
-  semantics.
+  Still open:
+  - enum tags are not tracked (`enum E` with no visible `E`, and clashes
+    between tag kinds, §6.7.2.3);
+  - repeated block typedefs are not checked to have the same type;
+  - `int *p = s.arr;` at file scope is rejected, and an address-valued
+    `?:` is accepted.
 - The surface semantics is stricter than C17 in two places:
   - reading an uninitialized byte is undefined even through `unsigned
     char`;
@@ -160,9 +171,11 @@ the code.
 - The surface evaluation order of `n + p` and `n[p]` evaluates the
   pointer first, as the elaborator does. `run_order` covers only the
   integer fragment without side effects.
-- `compile_correct` fixes a single device-input function (0 by default),
-  although its comment says "every answer". The version for every input
-  is proved only for `toRv_correct` and `toRv_start_correct`.
+- `compile_correct` fixed a single device-input function. **Fixed** in
+  0fec4c4: `compile_correct_input`, `compile_timed`,
+  `toRv_elf_exit_input` and `toRv_elf_exit_timed` cover every input, and
+  inputs that change with time. The end-to-end theorems quantify over
+  every input.
 - `compile_correct`'s hypothesis that the program does not fail depends on
   the compiler's frame sizes and stack placement. The safe and bounded
   theorems do not have this dependence.
