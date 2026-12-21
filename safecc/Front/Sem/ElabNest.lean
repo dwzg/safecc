@@ -341,6 +341,29 @@ theorem TagFrame.trans {s1 s2 s3 : Elab.St} (h1 : TagFrame s1 s2) (h2 : TagFrame
 theorem TagFrame.dm {s s' : Elab.St} (h : TagFrame s s') : s'.dm = s.dm := by rw [h]
 theorem TagFrame.ids {s s' : Elab.St} (h : TagFrame s s') : s'.ids = s.ids := by rw [h]
 
+/-- As `TagFrame`, where whether the program names `long double` may
+change too (`Fp.ldDef`): at file scope, where a member may have that
+type. -/
+def TagFrameF (s s' : Elab.St) : Prop :=
+  s' = { s with coreTags := s'.coreTags, tagSrc := s'.tagSrc, tagNext := s'.tagNext,
+                tagCount := s'.tagCount, tags := s'.tags, memberQuals := s'.memberQuals,
+                tenv := s'.tenv, composites := s'.composites, bitFields := s'.bitFields,
+                flex := s'.flex, ld := s'.ld }
+
+theorem TagFrameF.refl (s : Elab.St) : TagFrameF s s := rfl
+
+theorem TagFrameF.trans {s1 s2 s3 : Elab.St} (h1 : TagFrameF s1 s2) (h2 : TagFrameF s2 s3) :
+    TagFrameF s1 s3 := by
+  unfold TagFrameF at *
+  rw [h2]
+  conv => lhs; rw [h1]
+
+theorem TagFrame.toF {s s' : Elab.St} (h : TagFrame s s') : TagFrameF s s' := by
+  unfold TagFrame at h; unfold TagFrameF; rw [h]
+
+theorem TagFrameF.dm {s s' : Elab.St} (h : TagFrameF s s') : s'.dm = s.dm := by rw [h]
+theorem TagFrameF.ids {s s' : Elab.St} (h : TagFrameF s s') : s'.ids = s.ids := by rw [h]
+
 theorem blockTag_inj {x : String} {i j : Nat} (h : blockTag x i = blockTag x j) : i = j := by
   unfold blockTag at h
   have h2 := congrArg String.toList h
@@ -371,14 +394,112 @@ theorem lfields_snoc {dm : DataModel} {blk : Bool} {σ0 σk σk1 : PEnv}
   rw [lfields_append, hp, Option.bind_some, lfields_cons_eq, hx]
   simp [lfields]
 
-theorem lfield_lbase {st : String → Option (CompositeKind × String)}
+theorem lmbase_of_lbase {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {r : CType × Bool}
+    (h : lbase st td specs = some r) : lmbase st td specs = some r := by
+  simp [lmbase, h]
+
+/-- Whether a type is a real floating type (§6.2.5p10) or derived from
+one by pointer and array declarators (§6.2.5p20). -/
+def hasFlt : CType → Bool
+  | .float _ => true
+  | .pointer _ t => hasFlt t
+  | .array t _ => hasFlt t
+  | _ => false
+
+/-- A type derived from a floating type is not an object type of the
+fragment, which has no floating values. -/
+theorem hasFlt_objTy {E : TypeEnv} : ∀ {t : CType}, hasFlt t = true → objTy E t = false
+  | .float _, _ => rfl
+  | .pointer q t, h => by
+    have h1 := hasFlt_objTy (E := E) (t := t) h
+    have h2 : (t == .void) = false := by cases t <;> simp_all [hasFlt]
+    simp [objTy, h1, h2]
+  | .array t n, h => by
+    have h1 := hasFlt_objTy (E := E) (t := t) h
+    simp [objTy, h1]
+  | .void, h | .int _, h | .function .., h | .composite .., h => by simp [hasFlt] at h
+
+theorem hasFlt_ptrDecl : ∀ (ptrs : List (List String)) {t : CType} (c : Bool), hasFlt t = true →
+    hasFlt (ptrDecl (t, c) ptrs).1 = true
+  | [], _, _, h => h
+  | _ :: qs, _, _, h => hasFlt_ptrDecl qs _ (by simpa [hasFlt] using h)
+
+theorem hasFlt_ldirect {sz : Ast.Expr → Option Int} :
+    ∀ {T : CType} {dd : Ast.DirectDecl} {x : String} {t : CType},
+      ldirect sz T dd = some (x, t) → hasFlt T = true → hasFlt t = true
+  | T, .ident y, x, t, h, hT => by
+    simp only [ldirect, Option.some.injEq, Prod.mk.injEq] at h
+    rw [← h.2]; exact hT
+  | T, .array d q e, x, t, h, hT => by
+    cases q with
+    | cons _ _ => simp [ldirect] at h
+    | nil =>
+      cases e with
+      | none =>
+        cases d <;> simp only [ldirect, Option.some.injEq, Prod.mk.injEq, reduceCtorEq] at h
+        rw [← h.2]; simpa [hasFlt] using hT
+      | some e =>
+        simp only [ldirect] at h
+        split at h
+        · split at h
+          · exact hasFlt_ldirect h (by simpa [hasFlt] using hT)
+          · cases h
+        · cases h
+  | T, .none, x, t, h, _ | T, .paren _, x, t, h, _ | T, .func .., x, t, h, _ => by
+    simp [ldirect] at h
+
+/-- The specifiers of a member declaration give a type of `lbase`, or a
+real floating type. -/
+theorem lmbase_cases {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {t0 : CType} {c0 : Bool}
+    (h : lmbase st td specs = some (t0, c0)) :
+    lbase st td specs = some (t0, c0) ∨ (lbase st td specs = none ∧ hasFlt t0 = true) := by
+  unfold lmbase at h
+  rcases hb : lbase st td specs with _ | r
+  · rw [hb] at h
+    simp only at h
+    split at h
+    · obtain ⟨k, -, e⟩ := Option.map_eq_some_iff.1 h
+      cases e
+      exact .inr ⟨rfl, rfl⟩
+    · cases h
+  · rw [hb] at h
+    exact .inl h
+
+theorem lfield_lmbase {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {d : Ast.StructDecl} {m : LMem}
     (h : lfield st td d = some m) :
-    ∃ specs ds t0 c0, d = .field specs ds ∧ lbase st td specs = some (t0, c0) := by
+    ∃ specs ds t0 c0, d = .field specs ds ∧ lmbase st td specs = some (t0, c0) := by
   cases m with
   | plain x t c =>
     obtain ⟨specs, ptrs, dd, t0, c0, rfl, hb, -⟩ := lfield_plain h
     exact ⟨_, _, _, _, rfl, hb⟩
+  | bits x k w =>
+    obtain ⟨specs, dd, we, wi, rfl, hb, -⟩ := lfield_bits h
+    exact ⟨_, _, _, _, rfl, lmbase_of_lbase hb⟩
+  | anon t =>
+    obtain ⟨u, k, c, rfl, hb, -⟩ := lfield_anon h
+    exact ⟨_, _, _, _, rfl, lmbase_of_lbase hb⟩
+  | flex x t c =>
+    obtain ⟨specs, ptrs, dd, t0, c0, rfl, hb, -⟩ := lfield_flex h
+    exact ⟨_, _, _, _, rfl, hb⟩
+
+/-- A member declaration of the fragment in a block (`LMem.inBlock`) has
+specifiers of `lbase`: a member of a floating type is not one. -/
+theorem lfield_lbase {dm : DataModel} {E : TypeEnv} {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {d : Ast.StructDecl} {m : LMem}
+    (h : lfield st td d = some m) (hok : lmemOk dm E m = true) (hin : m.inBlock = true) :
+    ∃ specs ds t0 c0, d = .field specs ds ∧ lbase st td specs = some (t0, c0) := by
+  cases m with
+  | plain x t c =>
+    obtain ⟨specs, ptrs, dd, t0, c0, rfl, hb, -, hdd, -⟩ := lfield_plain h
+    rcases lmbase_cases hb with hb | ⟨-, hf⟩
+    · exact ⟨_, _, _, _, rfl, hb⟩
+    · have hft := hasFlt_ldirect hdd (hasFlt_ptrDecl ptrs c0 hf)
+      have ho := hasFlt_objTy (E := E) hft
+      simp only [lmemOk, memTy, ho, Bool.false_or, Bool.and_eq_true] at hok
+      simp [LMem.inBlock, hok.1.1] at hin
   | bits x k w =>
     obtain ⟨specs, dd, we, wi, rfl, hb, -⟩ := lfield_bits h
     exact ⟨_, _, _, _, rfl, hb⟩
@@ -386,8 +507,31 @@ theorem lfield_lbase {st : String → Option (CompositeKind × String)}
     obtain ⟨u, k, c, rfl, hb, -⟩ := lfield_anon h
     exact ⟨_, _, _, _, rfl, hb⟩
   | flex x t c =>
-    obtain ⟨specs, ptrs, dd, t0, c0, rfl, hb, -⟩ := lfield_flex h
-    exact ⟨_, _, _, _, rfl, hb⟩
+    simp [LMem.inBlock] at hin
+
+theorem fltTy_size {dm : DataModel} (E : TypeEnv) :
+    ∀ t, fltTy t = true → ∃ a, sizeAlign dm E t = some (szOf dm E t, a) ∧ 0 < szOf dm E t
+  | .float k, _ => by cases k <;> exact ⟨_, rfl, by simp [szOf, sizeAlign]⟩
+  | .array t n, h => by
+    simp only [fltTy, Bool.and_eq_true, bne_iff_ne, ne_eq] at h
+    obtain ⟨a, ha, hp⟩ := fltTy_size (dm := dm) E t h.2
+    have e2 : szOf dm E (.array t n) = n * szOf dm E t := by
+      show ((sizeAlign dm E (.array t n)).map (·.1)).getD 0 = _
+      rw [sizeAlign]; simp only [ha, h.1, ite_false]; rfl
+    refine ⟨a, ?_, ?_⟩
+    · rw [e2, sizeAlign]; simp only [h.1, ite_false, ha]
+    · rw [e2]; exact Nat.mul_pos (Nat.pos_of_ne_zero h.1) hp
+  | .void, h | .int _, h | .pointer .., h | .function .., h | .composite .., h => by
+    simp [fltTy] at h
+
+/-- A type of a member of the fragment is complete, of a positive size. -/
+theorem memTy_size {dm : DataModel} (hs : PSane dm) (E : TypeEnv) (hpos : ∀ ci ∈ E, 0 < ci.size)
+    (t : CType) (h : memTy E t = true) :
+    ∃ a, sizeAlign dm E t = some (szOf dm E t, a) ∧ 0 < szOf dm E t := by
+  simp only [memTy, Bool.or_eq_true] at h
+  rcases h with h | h
+  · exact objTy_size hs E hpos t h
+  · exact fltTy_size E t h
 
 theorem plainsOf_lookup_none {pms : List LMem} {y : String}
     (h : ((pms.filterMap LMem.name?).reverse.contains y) = false) : (plainsOf pms).lookup y = none := by
@@ -626,7 +770,7 @@ theorem TyAgP.close {dm : DataModel} (hs : PSane dm) {P : List (CompositeKind ×
     rcases hinv m hm' with ⟨c, hc⟩ | ⟨-, len, hlen, e⟩ | ⟨hc, -⟩
     · have := hms _ hc
       simp only [lmemOk, Bool.and_eq_true] at this
-      exact objTy_size hs σL.tags h.pos _ this.1.1
+      exact memTy_size hs σL.tags h.pos _ this.1.1
     · rw [e]
       exact objTy_size hs σL.tags h.pos _ (by simp [objTy]; omega)
     · have := hms _ hc

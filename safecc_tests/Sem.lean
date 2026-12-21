@@ -3614,4 +3614,40 @@ def bothReject (src : String) : Bool := lunitOf src == none && !elabOk src
 #guard lunitOf "static int f(void) { goto out; return 1; } int main(void) { return f(); }" == none
 #guard lunitOf "static int f(void) { int x; int x; return 0; } int main(void) { return f(); }" == none
 
+-- members of a real floating type in the types of file scope
+-- (§6.7.2.1p3, §6.2.5p10, `memTy`): the type has its layout (the
+-- psABI's sizes and alignments), and objects of it may exist, but no
+-- expression of the fragment designates such a member (`pty`)
+#guard lunitOf "typedef struct { long long a; long double b; } T; int main(void) { return (int)sizeof(T); }" ==
+  some ["main"]
+#guard coreRun "typedef struct { long long a; long double b; } T; int main(void) { return (int)sizeof(T); }" ==
+  some 32
+#guard lunitOf "typedef struct { long long a; long double b; } T; int main(void) { return (int)_Alignof(T); }" ==
+  some ["main"]
+#guard coreRun "typedef struct { long long a; long double b; } T; int main(void) { return (int)_Alignof(T); }" ==
+  some 16
+#guard lunitOf "#include <stddef.h>\nint main(void) { return (int)_Alignof(max_align_t); }" == some ["main"]
+#guard coreRun "#include <stddef.h>\nint main(void) { return (int)_Alignof(max_align_t); }" == some 16
+#guard lunitOf "#include <stddef.h>\nint main(void) { int a[3] = { 1, 2, 3 }; return (int)(&a[2] - &a[0]); }" ==
+  some ["main"]
+#guard lunitOf "struct S { float f[3]; int x; }; int main(void) { return (int)sizeof(struct S); }" == some ["main"]
+#guard coreRun "struct S { float f[3]; int x; }; int main(void) { return (int)sizeof(struct S); }" == some 16
+#guard lunitOf "union U { double d; char c; }; int main(void) { return (int)sizeof(union U); }" == some ["main"]
+#guard coreRun "union U { double d; char c; }; int main(void) { return (int)sizeof(union U); }" == some 8
+#guard lunitOf "struct S { int x; double d; }; int main(void) { struct S s; s.x = 3; return s.x; }" == some ["main"]
+#guard coreRun "struct S { int x; double d; }; int main(void) { struct S s; s.x = 3; return s.x; }" == some 3
+#guard lobjsOf "struct S { int x; double d; } g; int main(void) { g.x = 2; return g.x; }" == some [("g", false)]
+#guard coreRun "struct S { int x; double d; } g; int main(void) { g.x = 2; return g.x; }" == some 2
+-- the floating member itself is outside the fragment
+#guard lunitOf "struct S { int x; double d; }; int main(void) { struct S s; s.d = 1; return 0; }" == none
+#guard lunitOf "struct S { int x; double d; }; int main(void) { struct S s; s.x = (int)sizeof(s.d); return s.x; }" ==
+  none
+#guard lunitOf "struct S { int x; double d; }; int main(void) { struct S s; double *p = &s.d; return 0; }" == none
+-- so are a pointer to a floating type, a floating object and a floating
+-- member of a type in a block
+#guard lunitOf "struct S { double *p; }; int main(void) { return 0; }" == none
+#guard lunitOf "double d; int main(void) { return 0; }" == none
+#guard lunitOf "int main(void) { struct S { int x; double d; } s; s.x = 1; return s.x; }" == none
+#guard coreRun "int main(void) { struct S { int x; double d; } s; s.x = 1; return s.x; }" == some 1
+
 end SemTests

@@ -180,6 +180,30 @@ def lbase (st : String → Option (CompositeKind × String)) (td : String → Op
         | some (_, c) => some (.int .int, c)
         | none => none
 
+/-- The spellings of the real floating types (§6.7.2p2, §6.2.5p10). -/
+def floatSpellings : List (List String × FloatKind) :=
+  [(["float"], .float), (["double"], .double), (["long", "double"], .longDouble)]
+
+/-- The real floating type the type specifiers `ks` name, in any order
+(§6.7.2p2). -/
+def primFloat (ks : List String) : Option FloatKind :=
+  (floatSpellings.find? fun w => ks.isPerm w.1).map (·.2)
+
+/-- The type that the declaration specifiers of a member declaration of
+the fragment give, and whether it is `const`-qualified: that of `lbase`,
+or a real floating type (§6.7.2p2, §6.2.5p10), `const` or not (§6.7.3).
+The fragment has no value of a floating type: such a member only gives
+its structure or union its layout (§6.7.2.1p15–p17), and no expression
+of the fragment designates it (`pty`, `objTy`). -/
+def lmbase (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool))
+    (specs : List Ast.Spec) : Option (CType × Bool) :=
+  match lbase st td specs with
+  | some tc => some tc
+  | none =>
+    match primSpecs specs with
+    | some (ks, c) => (primFloat ks).map fun k => (.float k, c)
+    | none => none
+
 /-- The type that declaration specifiers of the fragment give, followed
 by the pointer declarators `ptrs`, and whether it is `const`-qualified:
 that of `lbase`; or `void`, `const` or not (§6.7.2p2, §6.7.3), where

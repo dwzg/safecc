@@ -511,10 +511,19 @@ def LMem.names (σ : PEnv) : LMem → List String
   | .anon t => σ.srcNames Elab.fuel t
   | .flex x .. => [x]
 
+/-- Whether `t` is a real floating type (§6.2.5p10) or an array of a
+known positive length of such a type (§6.7.6.2p1). -/
+def fltTy : CType → Bool
+  | .float _ => true
+  | .array t n => n != 0 && fltTy t
+  | _ => false
+
 /-- A member declaration of the fragment in a block: not a flexible
-array member, which the fragment has only in the types of file scope. -/
+array member, nor a member of a floating type or an array of one
+(`fltTy`), which the fragment has only in the types of file scope. -/
 def LMem.inBlock : LMem → Bool
   | .flex .. => false
+  | .plain _ t _ => !fltTy t
   | _ => true
 
 theorem LMem.isFlex_of_inBlock : ∀ {m : LMem}, m.inBlock = true → m.isFlex = false
@@ -529,7 +538,8 @@ def plainsOf (ms : List LMem) : List (String × CType × Bool) :=
     | _ => none
 
 /-- A member declaration of the fragment at file scope (§6.7.2.1p1),
-with the tags in scope `st` (`lmember`, and bit-fields): declaration specifiers that name a type (`lbase`) and one
+with the tags in scope `st` (`lmember`, and bit-fields): declaration specifiers that name a type (`lmbase`: as
+`lbase`, or a real floating type) and one
 member declarator. Without a width (§6.7.2.1p9), an identifier with
 pointer declarators whose qualifiers are `const` and array declarators
 (`ldirect`), as in a declaration of the fragment (`ldecl`): its
@@ -545,7 +555,7 @@ is (§6.4.2.1p1). -/
 def lfield (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool)) :
     Ast.StructDecl → Option LMem
   | .field specs [.mk (.mk ptrs dd) none] =>
-    match lbase st td specs with
+    match lmbase st td specs with
     | some tc0 =>
       if ptrs.all (·.all (· == "const")) then
         let tc := ptrDecl tc0 ptrs
@@ -683,9 +693,18 @@ def lpack (dm : DataModel) (E : TypeEnv) (u : Bool) : LPack → List LMem → Op
     | some (_, al) => lpack dm E u { p with flex := some (x, t, c), falign := al, align := max p.align al } ms
     | none => none
 
+/-- The types of the ordinary members of the fragment, with the
+structure and union types `E`: the object types of the fragment
+(`objTy`), and the real floating types and the arrays of them (`fltTy`),
+complete object types (§6.2.5p10, §6.7.2.1p3) whose sizes and
+alignments the implementation defines (the psABI's: `sizeAlign`). The
+fragment lays such a member out (§6.7.2.1p15–p17) but has no value of
+its type: no expression of the fragment designates it (`pty`). -/
+def memTy (E : TypeEnv) (t : CType) : Bool := objTy E t || fltTy t
+
 /-- A member declaration of the fragment with the types `E`: an
-ordinary member of a complete object type of the fragment
-(§6.7.2.1p3); a bit-field of type `_Bool`, `int` or `unsigned int`
+ordinary member of a complete object type of the fragment or a real
+floating type, or an array of one (`memTy`, §6.7.2.1p3); a bit-field of type `_Bool`, `int` or `unsigned int`
 (§6.7.2.1p5, `bfType`) whose width is at most that of its type, and
 positive if it has a name (§6.7.2.1p4); an anonymous structure or
 union of a complete type (§6.7.2.1p13); a flexible array member of
@@ -693,7 +712,7 @@ elements of a complete object type of the fragment (§6.7.2.1p18,
 §6.7.6.2p1). No name is one of the
 implementation, which begin with `.` (`isRunMember`, `isAnonMember`). -/
 def lmemOk (dm : DataModel) (E : TypeEnv) : LMem → Bool
-  | .plain x t _ => objTy E t && !Elab.isRunMember x && !x.startsWith "."
+  | .plain x t _ => memTy E t && !Elab.isRunMember x && !x.startsWith "."
   | .bits x k w =>
     bfType k && decide (w ≤ (if k = .bool then 1 else dm.width k)) &&
       x.all fun y => decide (0 < w) && !Elab.isRunMember y && !y.startsWith "."

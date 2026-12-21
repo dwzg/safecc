@@ -42,6 +42,28 @@ theorem elabSpecs_lbase {st : String → Option (CompositeKind × String)}
   · exact elabSpecs_td hy (htd _ _ _ hty).1 (htd _ _ _ hty).2.1 h
   · exact elabSpecs_enumRef hen h
 
+/-- The declaration specifiers of a member declaration of the fragment
+give the type `lmbase` gives, and nothing else (§6.7.2p2, §6.7.2.3p7,
+§6.7.3); of the state, only whether the program names `long double`
+may change (`elabSpecs_float`). -/
+theorem elabSpecs_lmbase {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {specs : List Ast.Spec}
+    {t0 : CType} {c0 : Bool} {n : Nat} {s s' : Elab.St} {info : SpecInfo}
+    (hb : lmbase st td specs = some (t0, c0)) (ht : TagsOk st s) (htd : TdOk td s.ids)
+    (h : elabSpecs n specs s = .ok (info, s')) :
+    s' = { s with ld := s'.ld } ∧ info = { ty := { ty := t0, const := c0 } } := by
+  unfold lmbase at hb
+  rcases hl : lbase st td specs with _ | ⟨t1, c1⟩ <;> rw [hl] at hb
+  · simp only at hb
+    rcases hp : primSpecs specs with _ | ⟨ks, c⟩ <;> rw [hp] at hb
+    · cases hb
+    obtain ⟨k, hk, e⟩ := Option.map_eq_some_iff.1 hb
+    cases e
+    exact elabSpecs_float hp hk h
+  · cases hb
+    obtain ⟨rfl, rfl⟩ := elabSpecs_lbase hl ht htd h
+    exact ⟨rfl, rfl⟩
+
 theorem stbind_ok {α β : Type} {x : E α} {f : α → E β} {s : Elab.St} {r : β × Elab.St}
     (h : StateT.bind x f s = .ok r) : ∃ a s1, x s = .ok (a, s1) ∧ f a s1 = .ok r := by
   simp only [StateT.bind, bind, Except.bind] at h
@@ -160,13 +182,13 @@ theorem lfield_plain {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {d : Ast.StructDecl}
     {x : String} {t : CType} {c : Bool} (h : lfield st td d = some (.plain x t c)) :
     ∃ specs ptrs dd t0 c0, d = .field specs [.mk (.mk ptrs dd) none] ∧
-      lbase st td specs = some (t0, c0) ∧ ptrs.all (·.all (· == "const")) = true ∧
+      lmbase st td specs = some (t0, c0) ∧ ptrs.all (·.all (· == "const")) = true ∧
       ldirect litSize (ptrDecl (t0, c0) ptrs).1 dd = some (x, t) ∧
       (ptrDecl (t0, c0) ptrs).2 = c := by
   unfold lfield at h
   split at h
   · rename_i specs ptrs dd
-    rcases hp : lbase st td specs with _ | ⟨t0, c0⟩ <;> simp only [hp] at h
+    rcases hp : lmbase st td specs with _ | ⟨t0, c0⟩ <;> simp only [hp] at h
     · cases h
     split at h
     · rename_i hq
@@ -190,13 +212,13 @@ theorem lfield_flex {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {d : Ast.StructDecl}
     {x : String} {t : CType} {c : Bool} (h : lfield st td d = some (.flex x t c)) :
     ∃ specs ptrs dd t0 c0, d = .field specs [.mk (.mk ptrs dd) none] ∧
-      lbase st td specs = some (t0, c0) ∧ ptrs.all (·.all (· == "const")) = true ∧
+      lmbase st td specs = some (t0, c0) ∧ ptrs.all (·.all (· == "const")) = true ∧
       ldirect litSize (ptrDecl (t0, c0) ptrs).1 dd = some (x, .array t 0) ∧
       (ptrDecl (t0, c0) ptrs).2 = c := by
   unfold lfield at h
   split at h
   · rename_i specs ptrs dd
-    rcases hp : lbase st td specs with _ | ⟨t0, c0⟩ <;> simp only [hp] at h
+    rcases hp : lmbase st td specs with _ | ⟨t0, c0⟩ <;> simp only [hp] at h
     · cases h
     split at h
     · rename_i hq
@@ -223,7 +245,7 @@ theorem lfield_bits {st : String → Option (CompositeKind × String)}
   unfold lfield at h
   split at h
   · rename_i specs ptrs dd
-    rcases hp : lbase st td specs with _ | ⟨t0, c0⟩ <;> simp only [hp] at h
+    rcases hp : lmbase st td specs with _ | ⟨t0, c0⟩ <;> simp only [hp] at h
     · cases h
     split at h
     · obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.1 h; exact absurd h flexOr_bits
@@ -257,7 +279,7 @@ theorem lfield_anon {st : String → Option (CompositeKind × String)}
   unfold lfield at h
   split at h
   · rename_i specs ptrs dd
-    rcases hp : lbase st td specs with _ | ⟨t0, c0⟩ <;> simp only [hp] at h
+    rcases hp : lmbase st td specs with _ | ⟨t0, c0⟩ <;> simp only [hp] at h
     · cases h
     split at h
     · obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.1 h; exact absurd h flexOr_anon

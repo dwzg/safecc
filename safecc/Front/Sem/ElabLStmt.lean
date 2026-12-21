@@ -4638,7 +4638,7 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
       have htdk : TdOk (fun _ => none) sx.ids := TdOk.none _
       have hXL : TExt σk1.tags σL.tags := (lfields_ext hrest).1
       obtain ⟨q', hq1, hq'⟩ := lpack_snoc hq (by rw [← hms]; exact hp)
-      obtain ⟨specs', ds', t0, c0, rfl, hb⟩ := lfield_lbase hd'
+      obtain ⟨specs', ds', t0, c0, rfl, hb⟩ := lfield_lbase hd' hmok (hib rfl)
       dsimp only at hf
       simp only [Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at hf
       have hxd : ∃ ss, x = .field ss ds' := by
@@ -4709,7 +4709,7 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
         obtain ⟨specs, ptrs, dd, t0', c0', e, hb', hqc, hdd, hc⟩ := lfield_plain hd'
         simp only [Ast.StructDecl.field.injEq] at e
         obtain ⟨rfl, rfl⟩ := e
-        rw [hb] at hb'
+        rw [lmbase_of_lbase hb] at hb'
         cases hb'
         simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte] at hf
         obtain ⟨r2, s6, h6, hf⟩ := stbind_ok hf
@@ -4729,7 +4729,9 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
           exact absurd h7 err_bind_ok
         simp only [hLy, Bool.false_eq_true, ↓reduceIte] at h7
         have hot : objTy σk1.tags ty = true := by
-          simp only [lmemOk, Bool.and_eq_true] at hmok; exact hmok.1.1
+          have hin := hib rfl
+          simp only [LMem.inBlock, Bool.not_eq_true'] at hin
+          simp only [lmemOk, memTy, hin, Bool.or_false, Bool.and_eq_true] at hmok; exact hmok.1.1
         obtain ⟨al, hsa, hsz⟩ := objTy_size hs _ hF5.pos ty hot
         have hsaL := sizeAlign_ext hXL _ hsa
         split at h7
