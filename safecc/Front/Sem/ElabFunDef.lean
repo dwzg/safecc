@@ -161,6 +161,10 @@ theorem lenumDecl_call (cl : String → List SV → Mem → Except Err (Option S
     exact lenumerators_call cl _ _ 0
   · rfl
 
+theorem lswOk_call (cl : String → List SV → Mem → Except Err (Option SV × Mem)) (σ : PEnv)
+    (c : Ast.Expr) (b : Ast.Stmt) : lswOk dm { σ with call := cl } c b = lswOk dm σ c b := by
+  simp only [lswOk, swKind, qty_call]; rfl
+
 mutual
 /-- Whether a statement is of the fragment does not depend on what
 calls mean. -/
@@ -187,7 +191,7 @@ theorem lstmtOk_call (cl : String → List SV → Mem → Except Err (Option SV 
   | σ, .labeled _ b => by simp [lstmtOk, lstmtOk_call cl σ b]
   | σ, .default b => by simp [lstmtOk, lstmtOk_call cl σ b]
   | σ, .case e b => by simp [lstmtOk, lstmtOk_call cl σ b]; rfl
-  | σ, .switch c b => by simp [lstmtOk, swKind, qty_call, lstmtOk_call cl σ b]
+  | σ, .switch c b => by simp [lstmtOk, swKind, qty_call, lstmtOk_call cl σ b, lswOk_call]
   | σ, .forDecl d c st b => by
     simp only [lstmtOk]
     rw [show ({ σ with call := cl } : PEnv).ecs = σ.ecs from rfl,

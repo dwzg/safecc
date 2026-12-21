@@ -1577,6 +1577,9 @@ theorem linitIOk_erase {t : CType} {i : Ast.Init} : linitIOk dm σ.erase t i = l
 
 theorem ldeclOk_erase {x : String} {t : CType} : ldeclOk dm σ.erase x t = ldeclOk dm σ x t := rfl
 
+theorem lswOk_erase (c : Ast.Expr) (b : Ast.Stmt) : lswOk dm σ.erase c b = lswOk dm σ c b := by
+  simp only [lswOk, swKind, qty_erase, PEnv.erase_ecs]
+
 mutual
 /-- Whether a statement is of the fragment does not depend on where
 objects are. -/
@@ -1596,7 +1599,7 @@ theorem lstmtOk_erase : ∀ (σ : PEnv) (st : Ast.Stmt), lstmtOk dm σ.erase st 
   | σ, .labeled _ b => by simp [lstmtOk, lstmtOk_erase σ b]
   | σ, .default b => by simp [lstmtOk, lstmtOk_erase σ b]
   | σ, .case e b => by simp [lstmtOk, lstmtOk_erase σ b]
-  | σ, .switch c b => by simp [lstmtOk, swKind, qty_erase, lstmtOk_erase σ b]
+  | σ, .switch c b => by simp [lstmtOk, swKind, qty_erase, lstmtOk_erase σ b, lswOk_erase]
   | σ, .forDecl d c st b => by
     simp only [lstmtOk, PEnv.erase_stags, PEnv.erase_ecs, PEnv.erase_tds]
     rw [PEnv.erase_enter]

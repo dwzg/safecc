@@ -2945,6 +2945,43 @@ expression (§6.8.5.3p1). -/
 def forBlock (d : Ast.Decl) (c st : Option Ast.Expr) (b : Ast.Stmt) : List Ast.BlockItem :=
   [.decl 0 d, .stmt 0 (.for none c st b)]
 
+mutual
+/-- The labels of the `switch` statement whose body is `s` that belong to
+it, where the controlling expression has the promoted type `k`, with
+the enumeration constants `ec` in scope (`hasL`): the constant of each
+`case` label, converted to `k` (§6.8.4.2p5), and each `default` label;
+not those in the body of a `switch` statement in `s`, which belong to
+that one (§6.8.4.2p3). -/
+def swLabels (k : IntKind) (ec : String → Option Int) : Ast.Stmt → List Tgt
+  | .labeled _ b => swLabels k ec b
+  | .case e b =>
+    ((caseVal dm ec e).map fun w => Tgt.case k (dm.convert k w)).toList ++ swLabels k ec b
+  | .default b => .dflt :: swLabels k ec b
+  | .compound items => swLabelsI k ec items
+  | .ifThen _ b | .while _ b | .doWhile b _ | .for _ _ _ b => swLabels k ec b
+  | .forDecl d _ _ b => swLabels k (ecAfter dm ec d) b
+  | .ifElse _ a b => swLabels k ec a ++ swLabels k ec b
+  | _ => []
+
+/-- The labels of block items that belong to the `switch` statement they
+are in (`swLabels`); a declaration declares the identifiers of the items
+after it (`ecAfter`, §6.2.1p4). -/
+def swLabelsI (k : IntKind) (ec : String → Option Int) : List Ast.BlockItem → List Tgt
+  | [] => []
+  | .stmt _ s :: rest => swLabels k ec s ++ swLabelsI k ec rest
+  | .decl _ d :: rest => swLabelsI k (ecAfter dm ec d) rest
+end
+
+/-- Whether the labels of the `switch` statement with the controlling
+expression `c` and the body `b`, with the identifiers `σ`, are distinct
+(§6.8.4.2p3): no two of its `case` constants have the same value once
+converted to the promoted type of `c`, and it has at most one `default`
+label. -/
+def lswOk (σ : PEnv) (c : Ast.Expr) (b : Ast.Stmt) : Bool :=
+  match swKind dm σ c with
+  | some k => decide (swLabels dm k σ.ecs b).Nodup
+  | none => false
+
 /-- `break` ends the `switch` (§6.8.6.3p2). -/
 def brkN : LRes → LRes
   | .ok .brk m => .ok .normal m
@@ -2984,7 +3021,7 @@ def lstmtOk (σ : PEnv) : Ast.Stmt → Bool
     | _ => false
   | .labeled _ b | .default b => lstmtOk σ b
   | .case e b => (caseVal dm σ.ecs e).isSome && lstmtOk σ b
-  | .switch c b => (swKind dm σ c).isSome && lstmtOk σ b
+  | .switch c b => (swKind dm σ c).isSome && lstmtOk σ b && lswOk dm σ c b
 
 /-- Whether block items are of the fragment: statements, and
 declarations of the fragment, without an initializer or with one; the
