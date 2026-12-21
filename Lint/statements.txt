@@ -1,0 +1,42 @@
+# Declarations whose statements are locked in docs/statements.lock.
+# Checked by scripts/check-statements.sh; after a deliberate change, run
+# scripts/check-statements.sh --accept and say why in the commit message.
+#
+#   theorem NAME   lock the statement (type) and the axioms
+#   type NAME      lock the type and the axioms of a definition
+#   def NAME       lock the type, the axioms and the body of a definition
+#   import MODULE  module to load (default: safecc)
+
+## Source to core: the elaborator against the surface semantics
+theorem safecc.Front.Sem.elabUnit_runStatic
+theorem safecc.Front.Sem.elabUnit_run
+theorem safecc.Front.Sem.elabUnit_runStatic'
+theorem safecc.Front.Sem.elabUnit_run'
+theorem safecc.Front.Sem.elab_peff
+theorem safecc.Front.Sem.elab_lstmt
+theorem safecc.Front.parse_sound
+
+## Core C: interpreter and abstract machine
+theorem safecc.C.Machine.runMain_iff
+theorem safecc.C.Machine.runProgram_iff
+theorem safecc.C.Machine.runTrace_iff
+theorem safecc.C.Machine.diverges_iff
+
+## Core to RISC-V
+theorem safecc.Compiler.compile_correct
+theorem safecc.Compiler.compileChecked_correct
+theorem safecc.Compiler.Pipeline.toRv_correct
+theorem safecc.Compiler.Pipeline.toRv_elf_correct
+theorem safecc.Compiler.Pipeline.toRv_elf_exit_correct
+
+## Safe profile
+theorem safecc.Safe.compileSafe_correct
+theorem safecc.Safe.compileBounded_correct
+theorem safecc.Safe.checked_fault
+
+## Definitions that give the statements their meaning
+def safecc.Front.Sem.lunit
+def safecc.Front.Sem.LProg.Returns
+def safecc.Front.Sem.LProg.RunsFrom
+def safecc.Compiler.cLTS
+def safecc.Rv.eflts

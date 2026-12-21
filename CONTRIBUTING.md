@@ -81,6 +81,19 @@ helpers (`I.ctorIdx`). Their implementation belongs to Lean's code generator,
 which is part of the documented trusted base; see the
 [safety manual](docs/safety-manual/README.md).
 
+### Locked theorem statements
+
+The statements of the headline theorems, the axioms they depend on, and
+the definitions that give them their meaning are listed in
+`Lint/statements.txt` and recorded in `docs/statements.lock` (name,
+digest, axioms, statement text). `scripts/check-statements.sh` fails if
+any of them differs from the lock, and prints the statement diff. A
+deliberate change is accepted with `scripts/check-statements.sh --accept`
+**in the same commit**, whose message says why the statement changed, so
+that review sees the diff of the lock. Add new headline theorems to
+`Lint/statements.txt` (then `--accept`). `scripts/check-statements-fixtures.sh`
+checks that the check catches planted changes; CI runs both.
+
 ### The Sail bridge
 
 `bridge/` proves that the RISC-V model of `safecc.Rv` agrees with the Sail
@@ -106,7 +119,8 @@ the pins in `bridge/sail.env` and run `scripts/sail-generate.sh --update`.
 scripts/ci.sh
 ```
 
-This runs `lake build`, `lake test`, `lake lint`, the linter self-test, the
+This runs `lake build`, `lake test`, `lake lint`, the linter self-test,
+the statement lock and its self-test, the
 SPDX header check, a driver smoke test and the Sail bridge (the first
 run builds the Sail model, about 7 minutes). CI runs the same script, and
 builds the bridge in a job of its own.

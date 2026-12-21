@@ -29,6 +29,9 @@ get wrong.
 - **Never weaken the linter, its fixtures, or a theorem statement to make
   CI pass.** If a proof is hard, say so and leave the work open in a
   separate branch.
+- Changing a locked theorem statement requires
+  `scripts/check-statements.sh --accept` in the same commit, and the
+  commit message must say why.
 - **Cite the C standard clause** in doc comments for every semantic
   definition.
 
