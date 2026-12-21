@@ -5902,7 +5902,7 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
     | switch c b =>
       rw [show tagsS dm σ (.switch c b) = tagsS dm σ b by simp [tagsS]] at htx ⊢
       simp only [lstmtOk, Bool.and_eq_true] at hok
-      obtain ⟨hks, hok⟩ := hok
+      obtain ⟨⟨hks, hok⟩, -⟩ := hok
       obtain ⟨k', hk⟩ := Option.isSome_iff_exists.1 hks
       have hk0 := hk
       unfold swKind at hk0

@@ -370,7 +370,10 @@ theorem lstmtOk_single {dm : DataModel} : ∀ (σ : PEnv) (s : Ast.Stmt),
     lstmtOk dm σ s = true → stmtSingle s = true
   | σ, .labeled _ b, h | σ, .default b, h => by
     simp only [lstmtOk] at h; simpa [stmtSingle] using lstmtOk_single σ b h
-  | σ, .case _ b, h | σ, .switch _ b, h | σ, .ifThen _ b, h | σ, .while _ b, h
+  | σ, .switch _ b, h => by
+    simp only [lstmtOk, Bool.and_eq_true] at h
+    simpa [stmtSingle] using lstmtOk_single σ b h.1.2
+  | σ, .case _ b, h | σ, .ifThen _ b, h | σ, .while _ b, h
   | σ, .doWhile b _, h => by
     simp only [lstmtOk, Bool.and_eq_true] at h
     simpa [stmtSingle] using lstmtOk_single σ b h.2
