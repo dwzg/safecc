@@ -1,0 +1,66 @@
+% SPDX-License-Identifier: CC-BY-4.0
+% safecc: the paper. Build with scripts/paper.sh (tectonic).
+% Every number in the text is a macro of generated/numbers.tex, written by
+% scripts/paper-numbers.sh. See README.md.
+\documentclass[11pt,a4paper]{article}
+
+\usepackage{fontspec}
+\setmonofont{DejaVuSansMono.ttf}[Scale=MatchLowercase,BoldFont=DejaVuSansMono-Bold.ttf]
+\usepackage[margin=2.7cm]{geometry}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,tabularx,longtable}
+\usepackage{fancyvrb}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[hidelinks]{hyperref}
+\usepackage{cleveref}
+
+\setlist{itemsep=0.2em,topsep=0.4em}
+\fvset{fontsize=\small}
+
+% Visible markers for what is still to be checked or written.
+\newcommand{\todo}[1]{{\color{red}\textbf{[TODO:} #1\textbf{]}}}
+% Lean names and C fragments in running text.
+\newcommand{\lean}[1]{\texttt{#1}}
+
+\input{generated/numbers.tex}
+
+\title{safecc: a C17 compiler for RISC-V, proved in Lean\\
+from the C standard to the exit status,\\ written by an AI agent}
+\author{Dennis Witzig\\ \url{https://wtzg.de}}
+\date{Draft of \dateLast, from commit \texttt{\commitNumbers}}
+
+\begin{document}
+\maketitle
+
+\input{sections/abstract}
+
+\vspace{1em}
+\noindent\textit{Licence.} This text is licensed under CC BY 4.0
+(\url{https://creativecommons.org/licenses/by/4.0/}). The code it describes
+is licensed under Apache-2.0 with the LLVM exception.
+
+\tableofcontents
+
+\input{sections/intro}
+\input{sections/overview}
+\input{sections/semantics}
+\input{sections/elaborator}
+\input{sections/fragment}
+\input{sections/backend}
+\input{sections/safe}
+\input{sections/trust}
+\input{sections/howbuilt}
+\input{sections/related}
+\input{sections/limitations}
+
+\bibliographystyle{plainnat}
+\bibliography{refs}
+
+\appendix
+\input{sections/app-agent}
+\input{sections/app-reproduce}
+
+\end{document}

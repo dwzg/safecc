@@ -53,3 +53,10 @@ srcDir = "tests"
 name = "difftest-run"
 root = "Difftest.Run"
 srcDir = "tests"
+
+# For the paper: which test programs fall inside the proved fragment
+# (`scripts/paper-numbers.sh`). Outside the verified library.
+[[lean_exe]]
+name = "paper-fragment"
+root = "Fragment"
+srcDir = "paper/tools"

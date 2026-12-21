@@ -93,6 +93,45 @@ jobs:
       - name: Build the bridge
         run: scripts/bridge.sh
 
+  # The paper (paper/), built with tectonic from the committed sources and
+  # the committed numbers (paper/generated, written by
+  # scripts/paper-numbers.sh), so it needs no Lean build. The PDF is kept
+  # as an artifact of the run.
+  paper:
+    runs-on: ubuntu-latest
+    env:
+      TECTONIC_VERSION: "0.17.0"
+      TECTONIC_SHA256: "8533d07f9ccbd7a65824b9e0459041bca34af1eb33daba48f59215593753a3b7"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Cache tectonic's packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/Tectonic
+          key: tectonic-${{ env.TECTONIC_VERSION }}-${{ hashFiles('paper/safecc.tex') }}
+          restore-keys: |
+            tectonic-${{ env.TECTONIC_VERSION }}-
+
+      - name: Install tectonic
+        run: |
+          url="https://github.com/tectonic-typesetting/tectonic/releases/download/tectonic%40${TECTONIC_VERSION}/tectonic-${TECTONIC_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+          curl -sSfL -o "$RUNNER_TEMP/tectonic.tar.gz" "$url"
+          echo "${TECTONIC_SHA256}  $RUNNER_TEMP/tectonic.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/tectonic.tar.gz" -C "$RUNNER_TEMP/bin" tectonic
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Build the paper
+        run: scripts/paper.sh
+
+      - name: Upload the PDF
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: safecc-paper
+          path: paper/safecc.pdf
+          if-no-files-found: error
+
   dco:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest

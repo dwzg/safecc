@@ -47,6 +47,15 @@ if [ -n "$missing" ]; then
   echo "missing SPDX header in:"; echo "$missing"; exit 1
 fi
 
+echo "== paper"
+# Optional: built only where tectonic is installed. CI builds it in a job of
+# its own. The numbers it quotes come from scripts/paper-numbers.sh.
+if command -v tectonic >/dev/null 2>&1; then
+  scripts/paper.sh
+else
+  echo "paper   skip tectonic is not installed"
+fi
+
 echo "== driver smoke test"
 lake exe safecc --version
 lake exe safecc --target-info rv64 >/dev/null
