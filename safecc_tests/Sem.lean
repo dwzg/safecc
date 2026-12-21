@@ -1516,13 +1516,36 @@ def paramTys (src : String) : Option (List (List CType)) :=
   int main(void) { int x[2] = {4, 5}; return f(x); }" == some ["f", "main"]
 #guard coreRun "int f(int a[]) { a = a + 1; return *a; }
   int main(void) { int x[2] = {4, 5}; return f(x); }" == some 5
+-- arrays of arrays: the parameter is a pointer to the element type, an
+-- array (§6.7.6.3p7), whatever the size of the outermost array, or none
+#guard paramTys "int f(int a[2][3], const int b[][4][5]) { return 0; } int main(void) { return 0; }" ==
+  some [[.pointer {} (.array (.int .int) 3),
+    .pointer { const := true } (.array (.array (.int .int) 5) 4)], []]
+#guard lunitOf "int f(int a[2][3]) { return a[1][2] + a[0][1]; }
+  int main(void) { int x[2][3] = {{1, 2, 3}, {4, 5, 6}}; return f(x); }" == some ["f", "main"]
+#guard coreRun "int f(int a[2][3]) { return a[1][2] + a[0][1]; }
+  int main(void) { int x[2][3] = {{1, 2, 3}, {4, 5, 6}}; return f(x); }" == some 8
+#guard lunitOf "enum { N = 2 }; void g(int a[N][N]) { a[1][0] = 7; }
+  int main(void) { int x[N][N] = {0}; g(x); return x[1][0]; }" == some ["g", "main"]
+#guard coreRun "enum { N = 2 }; void g(int a[N][N]) { a[1][0] = 7; }
+  int main(void) { int x[N][N] = {0}; g(x); return x[1][0]; }" == some 7
+-- `static` in the outermost array declarator (§6.7.6.2p1, §6.7.6.3p7):
+-- the same type
+#guard paramTys "int f(int a[static 2], int b[static 1][2]) { return 0; } int main(void) { return 0; }" ==
+  some [[.pointer {} (.int .int), .pointer {} (.array (.int .int) 2)], []]
+#guard coreRun "int f(int a[static 2]) { return a[1]; }
+  int main(void) { int x[2] = {3, 4}; return f(x); }" == some 4
 -- outside the fragment: a size that is not greater than zero (§6.7.6.2p1),
--- qualifiers or `static` in the declarator, arrays of arrays, and of
--- structures
+-- type qualifiers in the declarator, which qualify the parameter
+-- (§6.7.6.3p7), `static` without a size or in an inner declarator
+-- (§6.7.6.2p1), an inner array without a size (§6.7.6.2p1), and arrays
+-- of structures
 #guard paramTys "int f(int a[0]) { return 0; } int main(void) { return 0; }" == none
-#guard paramTys "int f(int a[static 2]) { return 0; } int main(void) { return 0; }" == none
 #guard paramTys "int f(int a[const]) { return 0; } int main(void) { return 0; }" == none
-#guard paramTys "int f(int a[2][3]) { return 0; } int main(void) { return 0; }" == none
+#guard paramTys "int f(int a[static const 2]) { return 0; } int main(void) { return 0; }" == none
+#guard paramTys "int f(int a[2][static 3]) { return 0; } int main(void) { return 0; }" == none
+#guard paramTys "int f(int a[2][]) { return 0; } int main(void) { return 0; }" == none
+#guard paramTys "int f(int a[2][0]) { return 0; } int main(void) { return 0; }" == none
 #guard paramTys "struct S { int x; }; int f(struct S a[]) { return 0; } int main(void) { return 0; }"
   == none
 /-! ## Null pointer constants converted implicitly (§6.3.2.3p3) -/

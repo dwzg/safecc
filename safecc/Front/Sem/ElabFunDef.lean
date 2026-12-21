@@ -383,16 +383,18 @@ theorem stripCount_const {ptrs : List (List String)} {x : String}
   · rfl
 
 /-- The parameter declarations of the fragment (`lparam`): an identifier
-with pointer declarators, or an array declarator of one, adjusted to a
+with pointer declarators, or array declarators of one, adjusted to a
 pointer (§6.7.6.3p7). -/
 theorem lparam_cases {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {p : Ast.Param}
     {xt : String × CType} (h : lparam dm ec st td p = some xt) :
     ∃ specs ptrs t0 c0, lbaseP st td specs ptrs = some (t0, c0) ∧ ptrs.all (·.all (· == "const")) = true ∧
       ((p = .mk specs (.mk ptrs (.ident xt.1)) ∧ ladjust (ptrDecl (t0, c0) ptrs) = some xt.2) ∨
-        ∃ sz, p = .mk specs (.mk ptrs (.array (.ident xt.1) [] sz)) ∧
-          scalarTy (ptrDecl (t0, c0) ptrs).1 = true ∧ lparamSize dm ec sz = true ∧
-          xt.2 = .pointer { const := (ptrDecl (t0, c0) ptrs).2 } (ptrDecl (t0, c0) ptrs).1) := by
+        ∃ d q sz e len, p = .mk specs (.mk ptrs (.array d q sz)) ∧
+          scalarTy (ptrDecl (t0, c0) ptrs).1 = true ∧
+          ldirect (lsize dm ec) (ptrDecl (t0, c0) ptrs).1 (pstatic (.array d q sz)) =
+            some (xt.1, .array e len) ∧
+          xt.2 = .pointer { const := (ptrDecl (t0, c0) ptrs).2 } e) := by
   rcases p with ⟨specs, ⟨ptrs, dd⟩⟩
   cases dd with
   | ident x =>
@@ -406,89 +408,83 @@ theorem lparam_cases {st : String → Option (CompositeKind × String)}
         exact ⟨specs, ptrs, t0, c0, hb, hc, .inl ⟨rfl, ht⟩⟩
       · cases h
   | array d q sz =>
-    cases d with
-    | ident x =>
-      cases q with
-      | nil =>
-        simp only [lparam] at h
-        rcases hb : lbaseP st td specs ptrs with _ | ⟨t0, c0⟩ <;> rw [hb] at h
+    simp only [lparam] at h
+    rcases hb : lbaseP st td specs ptrs with _ | ⟨t0, c0⟩ <;> rw [hb] at h
+    · cases h
+    · dsimp only at h
+      split at h
+      · rename_i hc
+        simp only [Bool.and_eq_true] at hc
+        split at h
+        · rename_i x e len hd
+          cases h
+          exact ⟨specs, ptrs, t0, c0, hb, hc.1, .inr ⟨d, q, sz, e, len, rfl, hc.2, hd, rfl⟩⟩
         · cases h
-        · dsimp only at h
-          split at h
-          · rename_i hc
-            simp only [Bool.and_eq_true] at hc
-            cases h
-            exact ⟨specs, ptrs, t0, c0, hb, hc.1.1, .inr ⟨sz, rfl, hc.1.2, hc.2, rfl⟩⟩
-          · cases h
-      | cons _ _ => simp [lparam] at h
-    | _ => simp [lparam] at h
+      · cases h
   | _ => simp [lparam] at h
 
-/-- The elaborator on the array declarator of a parameter of the
-fragment, of elements of an integer or pointer type (§6.7.6.2): an array
-of them. -/
-theorem elabDeclarator_parr {n : Nat} {t0 : CType} {c0 : Bool} {ptrs : List (List String)}
-    {x : String} {sz : Option Ast.Expr} {s s' : Elab.St} {di : DeclInfo} (hs : Sane dm)
-    (hic : IceAgrees dm (PEnv.ofEcs ec) s)
-    (hq : ptrs.all (·.all (· == "const")) = true) (hsz : lparamSize dm ec sz = true)
-    (h : elabDeclarator n { ty := t0, const := c0 } (.mk ptrs (.array (.ident x) [] sz)) s =
-      .ok (di, s')) :
-    s' = s ∧ ∃ len : Nat, di = {
-      name := some x
-      ty := { ty := .array (ptrDecl (t0, c0) ptrs).1 len, const := (ptrDecl (t0, c0) ptrs).2 } } := by
-  cases n with
-  | zero => rw [elabDeclarator] at h; exact absurd h err_ok
-  | succ n =>
-  rw [elabDeclarator] at h
-  simp only [bind, StateT.bind, Except.bind] at h
-  rw [forIn_yield _ _ ptrQ (fun q hq' b s => by
-    have hc : q.all (· == "const") = true := List.all_eq_true.1 hq q hq'
-    have ha : q.contains "_Atomic" = false := allConst_contains hc (by decide)
-    simp only [ha, Bool.false_eq_true, ↓reduceIte, allConst_countOf hc, Option.isSome_none]
-    rfl)] at h
-  rw [ptrQ_fold _ _ _ hq] at h
-  generalize ptrDecl (t0, c0) ptrs = tc at h ⊢
-  dsimp only at h
-  cases n with
-  | zero => rw [elabDirect.eq_def] at h; exact absurd h err_ok
-  | succ n =>
-  rw [elabDirect.eq_def] at h
-  dsimp only at h
-  simp only [List.isEmpty_nil, Bool.not_true, Bool.false_eq_true, ↓reduceIte, bind,
-    StateT.bind, Except.bind] at h
-  rw [show isComplete tc.1 s = .ok ((sizeAlign s.dm s.tenv tc.1).isSome, s) from rfl] at h
-  dsimp only at h
-  split at h
-  · exact absurd h err_bind_ok
-  simp only [StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure, Except.pure,
-    bind, Except.bind] at h
-  split at h
-  · exact absurd h err_bind_ok
-  obtain ⟨⟨len, s2⟩, h1, h4⟩ := bind_ok.1 h
-  have hs2 : s2 = s := by
-    rcases sz with _ | e
-    · simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h1
-      exact h1.2.symm
-    · obtain ⟨v, hv, hv0⟩ : ∃ v, lsize dm ec e = some v ∧ 0 < v := by
-        simpa [lparamSize, Option.any_eq_true] using hsz
-      simp only [StateT.bind] at h1
-      obtain ⟨⟨⟨k1, r2⟩, s3⟩, h3, h5⟩ := bind_ok.1 h1
-      obtain ⟨rfl, hr⟩ := sizeOk_lsize hs hic e v _ _ _ _ hv h3
-      simp only at hr
-      subst hr
-      have hv' : ¬ (r2 ≤ 0) := by omega
-      simp only [hv', ↓reduceIte, StateT.pure, pure, Except.pure, Except.ok.injEq,
-        Prod.mk.injEq] at h5
-      exact h5.2.symm
-  subst hs2
-  dsimp only at h4
-  cases n with
-  | zero => rw [elabDirect.eq_def] at h4; exact absurd h4 err_ok
-  | succ n =>
-  rw [elabDirect.eq_def] at h4
-  dsimp only at h4
-  simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h4
-  exact ⟨h4.2.symm, len, h4.1.symm⟩
+/-- The elaborator takes from a parameter's declarator of the fragment
+the keyword `static` that `pstatic` takes (§6.7.6.3p7), and nothing
+else. -/
+theorem stripDirectQuals_pstatic {sz : Ast.Expr → Option Int} :
+    ∀ (dd : Ast.DirectDecl) {t : CType} {x : String} {T : CType},
+      ldirect sz t (pstatic dd) = some (x, T) →
+      (stripDirectQuals dd).1 = pstatic dd ∧
+        ((stripDirectQuals dd).2 = [] ∨ (stripDirectQuals dd).2 = ["static"])
+  | .ident _, _, _, _, _ => by simp [pstatic, stripDirectQuals]
+  | .array d q so, t, x, T, h => by
+    cases d with
+    | ident y =>
+      by_cases hc : q = ["static"] ∧ so.isSome = true
+      · obtain ⟨rfl, hs⟩ := hc
+        simp [pstatic.eq_1, isIdent, stripDirectQuals, bareDecl, hs]
+      · have hp : pstatic (.array (.ident y) q so) = .array (.ident y) q so := by
+          rw [pstatic.eq_1, ite_eq_right (by simpa [isIdent] using hc)]
+          rfl
+        rw [hp] at h ⊢
+        rcases ldirect_array h with ⟨_, _, rfl, -⟩ | ⟨rfl, -⟩ <;>
+          simp [stripDirectQuals, bareDecl]
+    | array d' q' so' =>
+      have hp : pstatic (.array (.array d' q' so') q so) = .array (pstatic (.array d' q' so')) q so := by
+        rw [pstatic.eq_1, ite_eq_right (by simp [isIdent])]
+      rw [hp] at h ⊢
+      rcases ldirect_array h with ⟨_, _, rfl, -, -, -, h'⟩ | ⟨-, -, hd, -⟩
+      · obtain ⟨h1, h2⟩ := stripDirectQuals_pstatic _ h'
+        have hs : stripDirectQuals (.array (.array d' q' so') [] so) =
+            (.array (stripDirectQuals (.array d' q' so')).1 [] so,
+              (stripDirectQuals (.array d' q' so')).2) := by
+          rw [stripDirectQuals]; simp [bareDecl]
+        rw [hs, h1]
+        exact ⟨rfl, h2⟩
+      · rw [pstatic.eq_1] at hd
+        split at hd <;> cases hd
+    | none =>
+      rw [pstatic.eq_1, ite_eq_right (by simp [isIdent])] at h
+      rcases ldirect_array h with ⟨_, _, -, -, -, -, h'⟩ | ⟨-, -, hd, -⟩
+      · rw [pstatic.eq_2 _ (fun _ _ _ h => by cases h)] at h'
+        simp [ldirect] at h'
+      · cases hd
+    | paren _ =>
+      rw [pstatic.eq_1, ite_eq_right (by simp [isIdent])] at h
+      rcases ldirect_array h with ⟨_, _, -, -, -, -, h'⟩ | ⟨-, -, hd, -⟩
+      · rw [pstatic.eq_2 _ (fun _ _ _ h => by cases h)] at h'
+        simp [ldirect] at h'
+      · cases hd
+    | func _ _ _ =>
+      rw [pstatic.eq_1, ite_eq_right (by simp [isIdent])] at h
+      rcases ldirect_array h with ⟨_, _, -, -, -, -, h'⟩ | ⟨-, -, hd, -⟩
+      · rw [pstatic.eq_2 _ (fun _ _ _ h => by cases h)] at h'
+        simp [ldirect] at h'
+      · cases hd
+  | .none, _, _, _, h | .paren _, _, _, _, h | .func .., _, _, _, h => by
+    simp [pstatic, ldirect] at h
+
+theorem pstatic_array (d : Ast.DirectDecl) (q : List String) (so : Option Ast.Expr) :
+    ∃ d' q' so', pstatic (.array d q so) = .array d' q' so' := by
+  rw [pstatic.eq_1]
+  split
+  · exact ⟨_, _, _, rfl⟩
+  · exact ⟨_, _, _, rfl⟩
 
 /-- The elaborator on the parameter declaration of a function
 definition of the fragment (§6.7.6.3p7): the identifier and its type. -/
@@ -515,7 +511,7 @@ theorem elabParams_ok {st : String → Option (CompositeKind × String)}
     | succ n =>
     obtain ⟨specs, ptrs, t0, c0, hb, hq, hcase⟩ := lparam_cases hp
     dsimp only at hcase
-    rcases hcase with ⟨rfl, hc⟩ | ⟨sz, rfl, hsc, hsz, rfl⟩
+    rcases hcase with ⟨rfl, hc⟩ | ⟨d, q, sz, e, len, rfl, hsc, hd, rfl⟩
     · rw [elabParams] at h
       simp only [bind, StateT.bind, Except.bind] at h
       obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
@@ -543,21 +539,30 @@ theorem elabParams_ok {st : String → Option (CompositeKind × String)}
       obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
       obtain ⟨rfl, rfl⟩ := elabSpecs_lbaseP hb ht htd h1
       simp only [Bool.false_eq_true, ↓reduceIte, bne_self_eq_false, Bool.or_self] at h
-      have hsq : stripArrayQuals (.mk ptrs (.array (.ident x) [] sz)) =
-          (.mk ptrs (.array (.ident x) [] sz), []) := by
-        simp [stripArrayQuals, stripDirectQuals, bareDecl]
-      have hsc' : stripCount (.mk ptrs (.array (.ident x) [] sz)) =
-          .mk ptrs (.array (.ident x) [] sz) := by
-        simp [stripCount, bareDecl]
-      simp only [hsq, List.contains_nil, Bool.false_eq_true, ↓reduceIte, Ast.countOf,
-        List.findSome?_nil, Option.isSome_none, hsc', List.isEmpty_nil] at h
+      obtain ⟨hs1, hs2⟩ := stripDirectQuals_pstatic _ hd
+      obtain ⟨d', q', so', hda⟩ := pstatic_array d q sz
+      have hsq : stripArrayQuals (.mk ptrs (.array d q sz)) =
+          (.mk ptrs (pstatic (.array d q sz)), (stripDirectQuals (.array d q sz)).2) := by
+        simp only [stripArrayQuals, ← hs1]
+      have hsc' : stripCount (.mk ptrs (pstatic (.array d q sz))) =
+          .mk ptrs (pstatic (.array d q sz)) := by
+        rw [hda]; simp [stripCount, bareDecl]
+      generalize (stripDirectQuals (.array d q sz)).2 = qq at hsq hs2
+      have hqq : qq.contains "_Atomic" = false ∧ Ast.countOf qq = none := by
+        rcases hs2 with rfl | rfl <;> decide
+      simp only [hsq, hqq, Bool.false_eq_true, ↓reduceIte, Option.isSome_none, hsc'] at h
       obtain ⟨⟨di, s2⟩, h2, h⟩ := bind_ok.1 h
-      obtain ⟨rfl, len, rfl⟩ := elabDeclarator_parr hs hdm hq hsz h2
+      have hd' : ldirect (lsize dm ec) ((ptrs.foldl ptrQ { ty := t0, const := c0 }).ty)
+          (pstatic (.array d q sz)) = some (x, .array e len) := by
+        rw [ptrQ_fold _ _ _ hq]; exact hd
+      obtain ⟨rfl, rfl⟩ := elabDeclarator_ldirect (sizeOk_lsize hs hdm) hq hd' h2
       obtain ⟨⟨r', s3⟩, h3, h⟩ := bind_ok.1 h
       obtain ⟨rfl, rfl⟩ := elabParams_ok hs hsh ps L' n _ s3 r' hdm hL' ht htd h3
       simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
-      exact ⟨rfl, by simp [adjustParam]⟩
+      refine ⟨rfl, ?_⟩
+      rw [ptrQ_fold _ _ _ hq]
+      rcases hs2 with rfl | rfl <;> simp [adjustParam]
 
 /-- Parameters whose pointer declarators have no `__counted_by`. -/
 def NoCounts (ps : List Ast.Param) : Prop :=
@@ -775,7 +780,7 @@ theorem lparams_noCounts {st : String → Option (CompositeKind × String)}
   · intro p hp
     obtain ⟨xt, hx⟩ := mapM_mem h p hp
     obtain ⟨specs, ptrs, t0, c0, -, hq, hcase⟩ := lparam_cases hx
-    rcases hcase with ⟨rfl, -⟩ | ⟨sz, rfl, -⟩
+    rcases hcase with ⟨rfl, -⟩ | ⟨_, _, _, _, _, rfl, -⟩
     · exact ⟨_, _, _, rfl, hq⟩
     · exact ⟨_, _, _, rfl, hq⟩
 
@@ -787,7 +792,7 @@ theorem lparam_some {st : String → Option (CompositeKind × String)}
   have hne : specs ≠ [] := by
     rintro rfl
     exact lbaseP_ne_nil hb
-  rcases hcase with ⟨rfl, he⟩ | ⟨sz, rfl, -, -, he⟩
+  rcases hcase with ⟨rfl, he⟩ | ⟨_, _, _, _, _, rfl, -, -, he⟩
   · exact ⟨_, _, rfl, hne, ladjust_baseTy he (lbaseP_shape hsh hb)⟩
   · exact ⟨_, _, rfl, hne, by rw [he]; rfl⟩
 
