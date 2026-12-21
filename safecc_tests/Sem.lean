@@ -3673,4 +3673,40 @@ def bothReject (src : String) : Bool := lunitOf src == none && !elabOk src
 #guard lunitOf "int main(void) { struct S { int x; double d; } s; s.x = 1; return s.x; }" == none
 #guard coreRun "int main(void) { struct S { int x; double d; } s; s.x = 1; return s.x; }" == some 1
 
+/-! ## Members that point to structures not complete yet (§6.7.2.1p3, §6.2.5p20) -/
+
+-- a structure with a member that points to the structure itself
+-- (§6.7.2.3p9): its type is complete at the end of the member list
+-- (§6.7.2.1p8), where the member is used
+#guard lunitOf "struct node { int v; struct node *next; };
+  int main(void) { struct node b = {2, 0}; struct node a = {1, &b}; return a.next->v + a.v; }" ==
+  some ["main"]
+#guard coreRun "struct node { int v; struct node *next; };
+  int main(void) { struct node b = {2, 0}; struct node a = {1, &b}; return a.next->v + a.v; }" ==
+  some 3
+#guard lunitOf "struct tree { int v; struct tree *l, *r; };
+  static int sum(struct tree *t) { if (!t) return 0; return t->v + sum(t->l) + sum(t->r); }
+  int main(void) { struct tree x = {1, 0, 0}, y = {2, 0, 0}, z = {3, &x, &y};
+    return sum(&z); }" == some ["sum", "main"]
+#guard coreRun "struct tree { int v; struct tree *l, *r; };
+  static int sum(struct tree *t) { if (!t) return 0; return t->v + sum(t->l) + sum(t->r); }
+  int main(void) { struct tree x = {1, 0, 0}, y = {2, 0, 0}, z = {3, &x, &y};
+    return sum(&z); }" == some 6
+-- in a block, and an array of such pointers
+#guard lunitOf "int main(void) { struct n { struct n *kid[2]; int v; } a, b;
+  b.v = 4; a.kid[1] = &b; a.kid[0] = 0; return a.kid[1]->v; }" == some ["main"]
+#guard coreRun "int main(void) { struct n { struct n *kid[2]; int v; } a, b;
+  b.v = 4; a.kid[1] = &b; a.kid[0] = 0; return a.kid[1]->v; }" == some 4
+-- the pointer is moved by an integer where its type is complete
+#guard coreRun "struct node { int v; struct node *next; };
+  int main(void) { struct node a[2] = {{1, 0}, {5, 0}}; a[0].next = a; return (a[0].next + 1)->v; }" ==
+  some 5
+#guard lunitOf "struct node { int v; struct node *next; };
+  int main(void) { struct node a[2] = {{1, 0}, {5, 0}}; a[0].next = a; return (a[0].next + 1)->v; }" ==
+  some ["main"]
+-- still outside: a member of the incomplete type itself (§6.7.2.1p3), and
+-- a `volatile` pointer
+#guard lunitOf "struct s { int v; struct s inner; }; int main(void) { return 0; }" == none
+#guard lunitOf "struct s { int v; struct s *volatile p; }; int main(void) { return 0; }" == none
+
 end SemTests

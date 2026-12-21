@@ -4728,14 +4728,12 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
           simp only [hLy, ↓reduceIte] at h7
           exact absurd h7 err_bind_ok
         simp only [hLy, Bool.false_eq_true, ↓reduceIte] at h7
-        have hot : objTy σk1.tags ty = true := by
-          have hin := hib rfl
-          simp only [LMem.inBlock, Bool.not_eq_true'] at hin
-          simp only [lmemOk, memTy, hin, Bool.or_false, Bool.and_eq_true] at hmok; exact hmok.1.1
-        obtain ⟨al, hsa, hsz⟩ := objTy_size hs _ hF5.pos ty hot
+        have hot : memTy σk1.tags ty = true := by
+          simp only [lmemOk, Bool.and_eq_true] at hmok; exact hmok.1.1
+        obtain ⟨al, hsa, hsz⟩ := memTy_size hs _ hF5.pos ty hot
         have hsaL := sizeAlign_ext hXL _ hsa
         split at h7
-        · simp [objTy] at hot
+        · simp [memTy, objTy, fltTy, incPtr] at hot
         obtain ⟨b4, s9, h9, h7⟩ := stbind_ok h7
         rw [isComplete_eq] at h9
         simp only [Except.ok.injEq, Prod.mk.injEq] at h9

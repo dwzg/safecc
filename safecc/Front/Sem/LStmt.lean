@@ -693,18 +693,35 @@ def lpack (dm : DataModel) (E : TypeEnv) (u : Bool) : LPack → List LMem → Op
     | some (_, al) => lpack dm E u { p with flex := some (x, t, c), falign := al, align := max p.align al } ms
     | none => none
 
+/-- Pointers that are not `volatile` to a structure or union type,
+complete or not, and arrays of a known positive length of them. A
+pointer to an incomplete type is complete itself (§6.2.5p20), so a
+structure may have a member that points to the structure, whose type is
+complete only at the end of its member list (§6.7.2.1p8, §6.7.2.3p9):
+`struct node { struct node *next; }`. Where such a member is used, the
+type it points to is complete, or the use is not of the fragment
+(`qty`, `laggOk`: `objTy`). -/
+def incPtr : CType → Bool
+  | .pointer q (.composite ..) => !q.volatile
+  | .array t n => n != 0 && incPtr t
+  | _ => false
+
 /-- The types of the ordinary members of the fragment, with the
 structure and union types `E`: the object types of the fragment
-(`objTy`), and the real floating types and the arrays of them (`fltTy`),
+(`objTy`); the real floating types and the arrays of them (`fltTy`),
 complete object types (§6.2.5p10, §6.7.2.1p3) whose sizes and
-alignments the implementation defines (the psABI's: `sizeAlign`). The
-fragment lays such a member out (§6.7.2.1p15–p17) but has no value of
-its type: no expression of the fragment designates it (`pty`). -/
-def memTy (E : TypeEnv) (t : CType) : Bool := objTy E t || fltTy t
+alignments the implementation defines (the psABI's: `sizeAlign`), which
+the fragment lays out (§6.7.2.1p15–p17) but of which it has no value: no
+expression of the fragment designates such a member (`pty`); and
+pointers to structure or union types that need not be complete yet
+(`incPtr`, §6.2.5p20, §6.7.2.1p3). -/
+def memTy (E : TypeEnv) (t : CType) : Bool := objTy E t || fltTy t || incPtr t
 
 /-- A member declaration of the fragment with the types `E`: an
-ordinary member of a complete object type of the fragment or a real
-floating type, or an array of one (`memTy`, §6.7.2.1p3); a bit-field of type `_Bool`, `int` or `unsigned int`
+ordinary member of a complete type of the fragment (`memTy`: an object
+type of the fragment, a real floating type or an array of one, or a
+pointer to a structure or union type not yet complete, §6.7.2.1p3,
+§6.2.5p20); a bit-field of type `_Bool`, `int` or `unsigned int`
 (§6.7.2.1p5, `bfType`) whose width is at most that of its type, and
 positive if it has a name (§6.7.2.1p4); an anonymous structure or
 union of a complete type (§6.7.2.1p13); a flexible array member of

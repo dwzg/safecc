@@ -909,7 +909,7 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
         obtain ⟨al, hsa, hsz⟩ := memTy_size hs _ hF5.pos ty hot
         have hsaL := sizeAlign_ext hXL _ hsa
         split at h7
-        · simp [memTy, objTy, fltTy] at hot
+        · simp [memTy, objTy, fltTy, incPtr] at hot
         obtain ⟨b4, s9, h9, h7⟩ := stbind_ok h7
         rw [isComplete_eq] at h9
         simp only [Except.ok.injEq, Prod.mk.injEq] at h9
