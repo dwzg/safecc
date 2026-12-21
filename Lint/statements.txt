@@ -38,6 +38,8 @@ theorem safecc.Compiler.Pipeline.toRv_elf_exit_timed
 ## Source to executable
 theorem safecc.Front.Sem.elabUnit_compile_exit
 theorem safecc.Front.Sem.elabUnit_compile_exit_src
+theorem safecc.Front.Sem.elabUnit_compile_exit_init
+theorem safecc.Front.Sem.elabUnit_linitObjs
 theorem safecc.Front.Sem.elabUnit_compile_exit_funs
 theorem safecc.Front.Sem.elabUnit_runStart
 
@@ -47,12 +49,16 @@ theorem safecc.Safe.compileBounded_correct
 theorem safecc.Safe.checked_fault
 theorem safecc.Safe.elabUnit_compileChecked_exit_src
 theorem safecc.Safe.elabUnit_compileBounded
+theorem safecc.Safe.elabUnit_compileBounded_init
 
 ## Definitions that give the statements their meaning
 def safecc.Front.Sem.lunit
 def safecc.Front.Sem.lunitA
 def safecc.Front.Sem.lfileDecl
 def safecc.Front.Sem.lunitOk
+def safecc.Front.Sem.linitC
+def safecc.Front.Sem.linitObjs
+def safecc.Front.Sem.lprotect
 def safecc.Front.Sem.LProg.Returns
 def safecc.Front.Sem.LProg.RunsFrom
 def safecc.Front.Sem.InitMem

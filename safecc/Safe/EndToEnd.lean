@@ -205,4 +205,55 @@ theorem elabUnit_compileBounded {t : Target} {tu : Ast.TransUnit}
   obtain ⟨hin, -, hT', hD'⟩ := elabUnit_compileChecked_exit_src ht hu hmain he hc hst hp hs hi hr
   exact ⟨hin, hT', hD'⟩
 
+/-- **The safe profile, from the C source to the process, with the
+initializations proved** (§5.1.2.2.3). As `elabUnit_compileBounded`,
+with its last part without the hypothesis that the objects are
+initialized: from the memory the source defines (`InitMem`), the
+initializations of the objects (§5.1.2p1, §6.7.9) succeed, with the
+memory `m1` (`elabUnit_linitObjs`), and when, with the `const` objects
+then in read-only storage (§6.7.3p6), `main` returns `v` with the memory
+`m'` in the surface semantics (`LProg.Returns`), then `v` is a value of
+`int`, and the process terminates with exit status `v` and the accesses
+of `main` to devices as its trace (§5.1.2.3p6), with no other status or
+trace, and does not run forever. -/
+theorem elabUnit_compileBounded_init {t : Target} {tu : Ast.TransUnit}
+    {fs : List (String × LFun)} {os : List LObj} {prog : Program} {used : List String}
+    {ly : Layout} {o : Compiled} {ctx : Ctx Stmt} {m : Mem} {p : Pointer} {img : Rv.Elf.Image}
+    {s : Rv.State} {dev : Nat → Nat → Bool} (ht : t ∈ Target.all)
+    (hu : lunit t.dataModel o.pf.frame (fun x => (ctx.globals.lookup x).getD default)
+      { ids := fun _ => none } (Ast.splitUnit tu) = some (fs, os))
+    (hmain : ∀ f, fs.lookup "main" = some f →
+      f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
+    (he : Elab.elabUnit t.dataModel tu = .ok (prog, used))
+    (hchk : check t prog dev = .ok ())
+    (hdev : ∀ a s, dev a s = true → inDevice o.pf a s = true)
+    (hc : compileChecked t prog ly = .ok o)
+    (hb : bounded t prog o.pf o.top = true)
+    (hst : startProgram t prog (Stk.stackPlatform o.pf o.top) = .ok (ctx, m, p))
+    (hp : Rv.Elf.parse o.file = some img) (hs : EmitProof.Loads img s)
+    {m0 : Mem} (hi : InitMem t.dataModel t.xlen (Stk.stackPlatform o.pf o.top)
+      (os ++ argvObjs (fs.lookup "main")) (startFuns fs) m0) :
+    let L := Rv.eflts (o.cfg t)
+    L.Safe s ∧
+    (∀ x tr, L.Terminates s x tr ↔
+      ∃ tr0, (cChecked ctx).Terminates (.call mainType (.ptr p) [] [], m) x tr0 ∧
+        deviceEvents o.pf tr0 = tr) ∧
+    ((cChecked ctx).Diverges (.call mainType (.ptr p) [] [], m) ↔ L.Diverges s) ∧
+    (∀ tr, L.Observes s tr ↔
+      ∃ tr0, (cChecked ctx).Observes (.call mainType (.ptr p) [] [], m) tr0 ∧
+        tr <+: deviceEvents o.pf tr0) ∧
+    ∃ m1, linitObjs t.dataModel (fun x => (ctx.globals.lookup x).getD default) os m0 = .ok m1 ∧
+    ∀ v m', ({ funs := fun g => fs.lookup g, room := o.pf.frameRoom, objs := os,
+               startFrame := o.pf.frame ".start" } : LProg).Returns t.dataModel
+            ((fun x => (ctx.globals.lookup x).getD default) ".argv")
+            (lprotect (fun x => (ctx.globals.lookup x).getD default) os m1) v m' →
+      t.dataModel.inRange .int v.toInt ∧
+      (∀ x tr, L.Terminates s x tr ↔
+        x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
+      ¬ L.Diverges s := by
+  obtain ⟨hS, hT, hD, hO, hR⟩ :=
+    elabUnit_compileBounded ht hu hmain he hchk hdev hc hb hst hp hs hi
+  obtain ⟨m1, h1⟩ := elabUnit_linitObjs ht hu hmain he hst rfl hi
+  exact ⟨hS, hT, hD, hO, m1, h1, fun v m' hr => hR v m' ⟨m1, h1, hr⟩⟩
+
 end safecc.Safe

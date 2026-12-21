@@ -176,6 +176,7 @@ import safecc.Front.Sem.ElabStatic
 import safecc.Front.Sem.ElabProg
 import safecc.Front.Sem.ConstVal
 import safecc.Front.Sem.ElabRun
+import safecc.Front.Sem.LInit
 import safecc.EndToEnd
 import safecc.Front.Wide
 import safecc.Compiler.Registerise

@@ -1026,6 +1026,321 @@ def lconstIs (σ : PEnv) : List Ast.InitItem → Bool
   | .mk _ i :: rest => lconstI σ i && lconstIs σ rest
 end
 
+/-! ### The values of the constant initializers (§6.6p7–p11, §6.7.9p4)
+
+A constant expression is evaluated before the program starts (§5.1.2p1,
+§6.6p2): its value is one the evaluation of the expression gives
+(§6.6p11), which must be defined. `lcrun` evaluates the constant
+expressions of the fragment as `qrun` does, without a memory: the
+objects of the translation unit are at their pointers `ptrs`, with the
+sizes and alignments `tab` gives (`ltab`). An expression whose
+evaluation the semantics could find undefined has no value: an overflow
+or a division by zero (§6.6p4), pointer arithmetic out of the bounds of
+the object, but one past its end, or on a pointer to no object
+(§6.5.6p8), the conversion of a pointer to a type for which it may not be
+correctly aligned (§6.3.2.3p7), the access of the value of an object
+(§6.6p9), or a form the evaluation does not have. -/
+
+/-- The value of a constant expression of the fragment (§6.6): an
+integer (§6.6p6, p8); a pointer to the object of static storage duration
+of the identifier `y`, `off` bytes from its start (§6.6p9); or a pointer
+converted from an integer, at the address `a` (§6.3.2.3p5). -/
+inductive LCV where
+  | int (x : Int)
+  | obj (y : String) (off : Nat)
+  | addr (a : Nat)
+
+/-- The size and the alignment of the object with static storage
+duration `y` of the objects `os` (§6.2.8, §6.5.3.4p2). -/
+def ltab (os : List LObj) (y : String) : Option (Nat × Nat) :=
+  (os.find? (·.name == y)).bind fun o => sizeAlign dm o.σ.tags o.ty
+
+/-- The value of a constant expression of the classification `c`, as an
+lvalue conversion gives it (`lconv`, §6.3.2.1p2, p3): the pointer an
+array converts to; the value of no object is accessed (§6.6p9). -/
+def lcconv (c : Option Cl) (v : LCV) : Option LCV :=
+  match c with
+  | some (.lv (.array ..) _) => some v
+  | some (.lv ..) => none
+  | _ => some v
+
+/-- The integer of a value, if it is one. -/
+def lcint : LCV → Option Int
+  | .int x => some x
+  | _ => none
+
+/-- `p + n` for a pointer `p` to objects of type `t` (`padd`, §6.5.6p8):
+in the object `p` points into, or one past its end. -/
+def lcadd (E : TypeEnv) (tab : String → Option (Nat × Nat)) (t : CType) (v : LCV) (n : Int) :
+    Option LCV :=
+  match v with
+  | .obj y off =>
+    match tab y with
+    | some (sz, _) =>
+      if 0 ≤ (off : Int) + n * szOf dm E t ∧ (off : Int) + n * szOf dm E t ≤ sz then
+        some (.obj y ((off : Int) + n * szOf dm E t).toNat)
+      else none
+    | none => none
+  | _ => none
+
+/-- The conversion of a value to a pointer to `t` (`pconv`, §6.3.2.3p5,
+p7): an integer to the pointer at its address; a pointer to an object
+aligned for `t` at an offset aligned for `t`, or at an address aligned
+for `t`, to itself. -/
+def lcpconv (E : TypeEnv) (tab : String → Option (Nat × Nat)) (t : CType) (v : LCV) :
+    Option LCV :=
+  match v with
+  | .int x => some (.addr (dm.convert .ulong x).toNat)
+  | .obj y off =>
+    match sizeAlign dm E t with
+    | some (_, al) =>
+      match tab y with
+      | some (_, oal) => if al = 0 ∨ (0 < oal ∧ oal % al = 0 ∧ off % al = 0) then some v else none
+      | none => none
+    | none => some v
+  | .addr a =>
+    match sizeAlign dm E t with
+    | some (_, al) => if al = 0 ∨ a % al = 0 then some v else none
+    | none => some v
+
+/-- A value of the classification `c` converted as if by assignment to
+the type `t` (`ptrConvRun`, §6.5.16.1p2). -/
+def lcptr (E : TypeEnv) (tab : String → Option (Nat × Nat)) (t : CType) (c : Option Cl)
+    (v : Option LCV) : Option LCV :=
+  match t, c.map Cl.vt with
+  | .pointer q a, some (.pointer r' b) =>
+    if CType.pointer r' b = .pointer q a then v else v.bind (lcpconv dm E tab a)
+  | _, _ => v
+
+/-- An operand of the classification `c` of a conditional operator whose
+result has the pointer type `t` (`condArm`, §6.5.15p5, p6): a null pointer
+constant the null pointer, a pointer converted as if by assignment. -/
+def lcarm (E : TypeEnv) (tab : String → Option (Nat × Nat)) (t : CType) (c : Option Cl)
+    (v : Option LCV) : Option LCV :=
+  match c.map Cl.vt with
+  | some (.int _) => (v.bind lcint).map fun _ => .addr 0
+  | _ => lcptr dm E tab t c v
+
+/-- The member at offset `o` of what the value `v` points to (§6.5.2.3p3,
+p4): in the object, or at an address taken in the address space. -/
+def lcmem (tab : String → Option (Nat × Nat)) (v : LCV) (o : Nat) : Option LCV :=
+  match v with
+  | .obj y off =>
+    match tab y with
+    | some (sz, _) => if off + o ≤ sz then some (.obj y (off + o)) else none
+    | none => none
+  | .addr a => some (.addr ((a + o) % 2 ^ (8 * dm.sizeofPointer)))
+  | .int _ => none
+
+/-- What a constant expression of the fragment evaluates to (`qrun`), the
+pointer to the object an lvalue designates or a value, with the
+identifiers `σ`, the objects of the unit at `ptrs` with the sizes and
+alignments `tab`; `none` if its evaluation may be undefined or accesses
+an object (§6.6p4, p9, p11). The operands are evaluated as `qrun`
+evaluates them, and converted as `lcconv` says. Of a conditional
+operator only the operand that is evaluated counts (§6.5.15p4). -/
+def lcrun (ptrs : String → Pointer) (tab : String → Option (Nat × Nat)) (σ : PEnv) :
+    Ast.Expr → Option LCV
+  | .const (.int v _) => some (.int v)
+  | .const (.char v _) => some (.int v)
+  | .ident x =>
+    match σ.ids x with
+    | some (.obj _ _ p) => if p = ptrs x ∧ (tab x).isSome then some (.obj x 0) else none
+    | some (.enumC v) => some (.int v)
+    | _ => none
+  | .paren e => lcrun ptrs tab σ e
+  | .unary op e =>
+    if op = "&" then lcrun ptrs tab σ e
+    else
+      match (lcrun ptrs tab σ e).bind (lcconv (qty dm σ e)) with
+      | some v =>
+        if op = "!" then
+          match (qty dm σ e).map Cl.vt with
+          | some (.pointer ..) => none
+          | _ => (lcint v).map fun x => .int (bit (x == 0))
+        else if op = "*" then some v
+        else
+          match lcint v with
+          | some x =>
+            let k := dm.promote (kindOfCl (qty dm σ e))
+            if op = "-" then (dm.neg k (dm.convert k x)).toOption.map .int
+            else if op = "~" then some (.int (dm.bnot k (dm.convert k x)))
+            else some (.int (dm.convert k x))
+          | none => none
+      | none => none
+  | .cast tn e =>
+    match ltyName σ.stags σ.tds tn, (qty dm σ e).map Cl.vt with
+    | some (.int _), some (.pointer ..) => none
+    | _, _ =>
+      match (lcrun ptrs tab σ e).bind (lcconv (qty dm σ e)) with
+      | some v =>
+        match ltyName σ.stags σ.tds tn with
+        | some (.int k) => (lcint v).map fun x => .int (dm.convert k x)
+        | some (.pointer _ t) => lcpconv dm σ.tags tab t v
+        | _ => some v
+      | none => none
+  | .index a i =>
+    match (qty dm σ a).map Cl.vt, (qty dm σ i).map Cl.vt with
+    | some (.pointer _ t), _ =>
+      match (lcrun ptrs tab σ a).bind (lcconv (qty dm σ a)),
+        ((lcrun ptrs tab σ i).bind (lcconv (qty dm σ i))).bind lcint with
+      | some v, some n => lcadd dm σ.tags tab t v n
+      | _, _ => none
+    | _, some (.pointer _ t) =>
+      match (lcrun ptrs tab σ i).bind (lcconv (qty dm σ i)),
+        ((lcrun ptrs tab σ a).bind (lcconv (qty dm σ a))).bind lcint with
+      | some v, some n => lcadd dm σ.tags tab t v n
+      | _, _ => none
+    | _, _ => none
+  | .binary op a b =>
+    let va := (lcrun ptrs tab σ a).bind (lcconv (qty dm σ a))
+    let vb := (lcrun ptrs tab σ b).bind (lcconv (qty dm σ b))
+    match op with
+    | .land =>
+      match (qty dm σ a).map Cl.vt, va.bind lcint with
+      | some (.pointer ..), _ => none
+      | _, none => none
+      | _, some x =>
+        if x == 0 then some (.int 0)
+        else
+          match (qty dm σ b).map Cl.vt, vb.bind lcint with
+          | some (.pointer ..), _ => none
+          | _, none => none
+          | _, some y => some (.int (bit (y != 0)))
+    | .lor =>
+      match (qty dm σ a).map Cl.vt, va.bind lcint with
+      | some (.pointer ..), _ => none
+      | _, none => none
+      | _, some x =>
+        if x == 0 then
+          match (qty dm σ b).map Cl.vt, vb.bind lcint with
+          | some (.pointer ..), _ => none
+          | _, none => none
+          | _, some y => some (.int (bit (y != 0)))
+        else some (.int 1)
+    | op =>
+      let ta := ((qty dm σ a).map Cl.vt).getD (.int .int)
+      let tb := ((qty dm σ b).map Cl.vt).getD (.int .int)
+      match ta, tb, cmpOf op with
+      | .int _, .pointer _ t, none =>
+        match vb, va.bind lcint with
+        | some p, some n => lcadd dm σ.tags tab t p n
+        | _, _ => none
+      | _, _, _ =>
+        match va, vb with
+        | some x1, some x2 =>
+          match ta, tb with
+          | .pointer _ t, .int _ =>
+            match cmpOf op, lcint x2 with
+            | none, some y => if op = .add then lcadd dm σ.tags tab t x1 y else lcadd dm σ.tags tab t x1 (-y)
+            | _, _ => none
+          | .int _, .pointer .. => none
+          | .pointer .., .pointer .. => none
+          | _, _ =>
+            match lcint x1, lcint x2 with
+            | some x, some y =>
+              let ka := kindOfCl (qty dm σ a)
+              let kb := kindOfCl (qty dm σ b)
+              let k := dm.commonKind ka kb
+              match arithOf op, cmpOf op with
+              | some aop, _ =>
+                if aop.isShift then
+                  (dm.arith aop (dm.promote ka) (dm.convert (dm.promote ka) x)
+                    (dm.convert (dm.promote kb) y)).toOption.map .int
+                else (dm.arith aop k (dm.convert k x) (dm.convert k y)).toOption.map .int
+              | none, some cop => some (.int (DataModel.cmp cop (dm.convert k x) (dm.convert k y)))
+              | none, none => some (.int 0)
+            | _, _ => none
+        | _, _ => none
+  | .cond c a b =>
+    let k := dm.commonKind (kindOfCl (qty dm σ a)) (kindOfCl (qty dm σ b))
+    match (qty dm σ c).map Cl.vt, ((lcrun ptrs tab σ c).bind (lcconv (qty dm σ c))).bind lcint with
+    | some (.pointer ..), _ => none
+    | _, none => none
+    | _, some x =>
+      match (qty dm σ (.cond c a b)).map Cl.vt with
+      | some (.pointer q t) =>
+        if x != 0 then
+          lcarm dm σ.tags tab (.pointer q t) (qty dm σ a) ((lcrun ptrs tab σ a).bind (lcconv (qty dm σ a)))
+        else
+          lcarm dm σ.tags tab (.pointer q t) (qty dm σ b) ((lcrun ptrs tab σ b).bind (lcconv (qty dm σ b)))
+      | _ =>
+        if x != 0 then
+          (((lcrun ptrs tab σ a).bind (lcconv (qty dm σ a))).bind lcint).map fun y => .int (dm.convert k y)
+        else
+          (((lcrun ptrs tab σ b).bind (lcconv (qty dm σ b))).bind lcint).map fun y => .int (dm.convert k y)
+  | .member e arrow f =>
+    match bfMem dm σ e arrow f with
+    | some _ => none
+    | none =>
+      match (if arrow then (lcrun ptrs tab σ e).bind (lcconv (qty dm σ e)) else lcrun ptrs tab σ e),
+        (qty dm σ e).bind (Cl.base arrow) with
+      | some r, some (.composite k tag, _) =>
+        match σ.member? k tag f with
+        | some (o, _) => lcmem dm tab r o
+        | none => none
+      | _, _ => none
+  | .sizeofE e => some (.int (((qty dm σ e).map fun c => szNum dm σ.tags false c.ty).getD 0))
+  | .sizeofT tn => some (.int (((ltyName σ.stags σ.tds tn).map (szNum dm σ.tags false)).getD 0))
+  | .alignofT tn => some (.int (((ltyName σ.stags σ.tds tn).map (szNum dm σ.tags true)).getD 0))
+  | _ => none
+
+/-- The value of a constant expression (`qval`, `lcrun`). -/
+def lcval (ptrs : String → Pointer) (tab : String → Option (Nat × Nat)) (σ : PEnv) (e : Ast.Expr) :
+    Option LCV :=
+  (lcrun dm ptrs tab σ e).bind (lcconv (qty dm σ e))
+
+/-- The value a constant expression gives a scalar of type `t` it
+initializes, converted as if by assignment (§6.7.9p11, §6.5.16.1p2,
+`linit`). -/
+def lcinit (ptrs : String → Pointer) (tab : String → Option (Nat × Nat)) (σ : PEnv) (t : CType)
+    (e : Ast.Expr) : Option LCV :=
+  lcptr dm σ.tags tab t (qty dm σ e) (lcval dm ptrs tab σ e)
+
+/-- The bytes, and the alignment, of a store of a scalar of type `t`
+(`pstore`, §6.2.6.1p2): those of an integer of its kind, or of a pointer. -/
+def lsalign : CType → Nat
+  | .int k => dm.sizeOf k
+  | _ => dm.sizeofPointer
+
+/-- The offset that the steps `path` lead to (§6.5.2.1p2, §6.5.2.3p3). -/
+def lpoff (E : TypeEnv) : List LStep → Nat
+  | [] => 0
+  | .elem t i :: ps => i * szOf dm E t + lpoff E ps
+  | .mem o :: ps => o + lpoff E ps
+
+/-- Whether the scalar of type `t` that the steps `path` lead to from an
+object of the size `sz` and the alignment `al` lies in the object, at an
+offset its store is aligned at (§6.2.8p1, §6.7.2.1p15): as it does in an
+object of a type of the fragment laid out by `sizeAlign`. -/
+def lplaced (E : TypeEnv) (sz al : Nat) (t : CType) (path : List LStep) : Bool :=
+  scalarTy t && decide (lpoff dm E path + lsalign dm t ≤ sz) && decide (0 < al) &&
+    al % lsalign dm t == 0 && lpoff dm E path % lsalign dm t == 0
+
+/-- Whether the initializer `i` of the object `o` with static storage
+duration, at `ptrs o.name`, of the objects with the sizes and alignments
+`tab`, is evaluated as `linitI` evaluates it without an undefined
+behaviour (§5.1.2p1, §6.7.9p4): each scalar it stores, of the leaves of a
+list, of those the list zeroes and of the bytes that hold bit-fields, lies
+in the object, aligned (`lplaced`), and each expression has a value
+(`lcinit`); no leaf is of a bit-field. -/
+def linitC (ptrs : String → Pointer) (tab : String → Option (Nat × Nat)) (o : LObj) :
+    Ast.Init → Bool
+  | .expr e =>
+    match tab o.name with
+    | some (sz, al) => lplaced dm o.σ.tags sz al o.ty [] && (lcinit dm ptrs tab o.σ o.ty e).isSome
+    | none => false
+  | .list items b =>
+    match tab o.name, lobj dm o.σ.ecs o.σ.tags o.σ.bits (lok dm o.σ) lfuel o.ty 0 [] (.list items b) with
+    | some (sz, al), some ls =>
+      (lruns dm o.σ.tags lfuel o.ty 0 []).all (fun z => lplaced dm o.σ.tags sz al z.2.1 z.2.2) &&
+      (lscalars dm o.σ.tags (lpick ls) lfuel o.ty 0 []).all
+        (fun z => lplaced dm o.σ.tags sz al z.2.1 z.2.2) &&
+      ls.all fun l => l.pk.isSome || (l.bf.isNone && lplaced dm o.σ.tags sz al l.ty l.path &&
+        (l.cv.isSome || (lcinit dm ptrs tab o.σ l.ty l.e).isSome))
+    | some _, none => true
+    | none, _ => false
+
 /-- Whether `main`, if the program defines it, is defined as a hosted
 environment requires (§5.1.2.2.1p1): it returns `int`, and has no
 parameters or two, of the types `int` and `char **` (`argvParamTy`, the
@@ -1039,11 +1354,14 @@ def lmainOk (fs : List (String × LFun)) : Bool :=
 static storage duration that `lunitA` reads from a translation unit
 meet the constraints it does not check: each body as `lbodyOk` says
 (§6.8.1, §6.8.6, §6.7p3), each initializer of an object a constant
-expression (`lconstI`, §6.7.9p4) and `main` as `lmainOk` says
+expression (`lconstI`, §6.7.9p4) whose value is defined, as the
+initialization of the object at its pointer `ptrs` evaluates it
+(`linitC`, §6.6p11, §6.5.6p8, §6.3.2.3p7), and `main` as `lmainOk` says
 (§5.1.2.2.1p1). -/
-def lunitOk (r : List (String × LFun) × List LObj) : Bool :=
+def lunitOk (ptrs : String → Pointer) (r : List (String × LFun) × List LObj) : Bool :=
   r.1.all (fun p => lbodyOk p.2.ret p.2.params p.2.body) &&
-    r.2.all (fun o => o.init.all (lconstI dm o.σ)) && lmainOk r.1
+    r.2.all (fun o => o.init.all (lconstI dm o.σ)) && lmainOk r.1 &&
+    r.2.all (fun o => o.init.all (linitC dm ptrs (ltab dm r.2) o))
 
 /-- The identifiers `σ` with the implementation's own object at `p`
 (`scratchId`, `Elab.scratchVar`): an `unsigned long long` with static
@@ -1075,7 +1393,7 @@ def lunit (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer) 
     (tu : Ast.TransUnit) : Option (List (String × LFun) × List LObj) :=
   if ldeclOk dm (scratchObj (ptrs scratchId)).σ scratchId (.int .ullong) then
     (lunitA dm frame ptrs (withScratch σ (ptrs scratchId)) [(scratchObj (ptrs scratchId), true)]
-      tu).bind fun r => if lunitOk dm r then some r else none
+      tu).bind fun r => if lunitOk dm ptrs r then some r else none
   else none
 
 /-- The program of the function definitions `fs`, with the room `room`
@@ -1128,12 +1446,14 @@ own, which lives (§6.2.4p2, p3), may be modified, and whose bytes are all
 zero, as an object with static storage duration without an initializer
 of the fragment, of an integer or pointer type or an array or structure
 of them, is initialized (§6.7.9p10: zero, a null pointer; §6.2.6.1p5 and
-the target's representations, in which both are all zero bytes). -/
+the target's representations, in which both are all zero bytes). Each is
+aligned for its type (§6.2.8p1) and ends below the limit of the memory,
+the end of the addresses the platform gives objects (`Mem.fits`). -/
 def ZeroObjs (objs : List LObj) (ptrs : String → Pointer) (m0 : Mem) : Prop :=
   (∀ o ∈ objs, ∃ id a sz al, (ptrs o.name).prov = .alloc id ∧ m0.allocs[id]? = some a ∧
     a.base = (ptrs o.name).addr ∧ sizeAlign dm o.σ.tags o.ty = some (sz, al) ∧ a.size = sz ∧
     a.bytes = List.replicate sz (.byte 0 .empty) ∧ a.kind = .object ∧ a.live = true ∧
-    a.readOnly = false) ∧
+    a.readOnly = false ∧ (ptrs o.name).addr % max al 1 = 0 ∧ a.base + a.size < m0.limit) ∧
   ∀ o ∈ objs, ∀ o' ∈ objs, (ptrs o.name).prov = (ptrs o'.name).prov → o.name = o'.name
 
 /-- The memory of the platform `pf` before anything is allocated, on a

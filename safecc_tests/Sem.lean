@@ -3519,9 +3519,28 @@ def bothReject (src : String) : Bool := lunitOf src == none && !elabOk src
 #guard elabOk "int x = 1; int *p = &x; int a[3]; int *q = a + 1; int *r = &a[2];
   int n = sizeof(int) * 2 + 'a'; int z = -(3 << 2) / 2; int main(void) { return *p + n; }"
 #guard lunitOf "struct S { int a; int b; } s; int *pb = &s.b; int *np = 0;
-  int *ip = (int *)0x1000 + 1; int main(void) { return *pb; }" == some ["main"]
+  int *ip = (int *)0x1000; int main(void) { return *pb; }" == some ["main"]
 #guard elabOk "struct S { int a; int b; } s; int *pb = &s.b; int *np = 0;
-  int *ip = (int *)0x1000 + 1; int main(void) { return *pb; }"
+  int *ip = (int *)0x1000; int main(void) { return *pb; }"
+-- §6.5.6p8: an address constant whose pointer arithmetic leaves its object, or
+-- is on a pointer to no object, is undefined
+#guard bothReject "int *ip = (int *)0x1000 + 1; int main(void) { return 0; }"
+#guard bothReject "int *ip = (int *)0 + 1; int main(void) { return 0; }"
+#guard bothReject "int *p = (int *)((char *)0 + 2); int main(void) { return 0; }"
+#guard bothReject "int a[3]; int *p = a + 5; int main(void) { return 0; }"
+#guard bothReject "int a[3]; int *p = &a[5]; int main(void) { return 0; }"
+#guard bothReject "int a[3]; int *p = a - 1; int main(void) { return 0; }"
+#guard bothReject "int a[3]; int *ps[2] = { a, a + 7 }; int main(void) { return 0; }"
+#guard bothReject "int a[3]; int *p = 1 ? a + 9 : a; int main(void) { return 0; }"
+-- §6.3.2.3p7: a conversion to a pointer to a type it is not aligned for
+#guard bothReject "int a[3]; int *p = (int *)((char *)a + 1); int main(void) { return 0; }"
+-- the address constants whose values are defined, one past the end included
+#guard lunitOf "int a[3]; int *p = a + 3; int *q = &a[1] - 1; int *r = (int *)((char *)a + 4);
+  int *s = 0 ? a + 9 : a; struct T { char c; int x; } t; int *u = &t.x;
+  int main(void) { return 0; }" == some ["main"]
+#guard elabOk "int a[3]; int *p = a + 3; int *q = &a[1] - 1; int *r = (int *)((char *)a + 4);
+  int *s = 0 ? a + 9 : a; struct T { char c; int x; } t; int *u = &t.x;
+  int main(void) { return 0; }"
 -- §5.1.2.2.1p1: `main` returns `int`, with no parameters or with two
 #guard bothReject "void main(void) { }"
 #guard bothReject "long main(void) { return 0; }"

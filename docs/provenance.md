@@ -1214,3 +1214,16 @@ their own (`safecc/Rv/Timed.lean`) was designed for this project.
   subobject). The surface reading of a list (`lobj`, `llist`,
   `litems`) and the proof that it agrees with the elaborator's
   (`initObject`, `flat_claims`) were written for this project.
+
+## The initializations of the objects succeed (`safecc/Front/Sem/LInit.lean`, `linitC` in `safecc/Front/Sem/Fun.lean`, `addrUB` in `safecc/Front/Elab/Init.lean`)
+- **Sources:** ISO/IEC 9899:2017 (N2176): constant expressions and
+  address constants (§6.6p7, p9, p11), the initializers of objects with
+  static storage duration (§6.7.9p4, p10), program startup (§5.1.2p1),
+  pointer arithmetic (§6.5.6p8), conversions between pointer types
+  (§6.3.2.3p7), alignment (§6.2.8p1), structure and union members
+  (§6.5.2.3p3, §6.7.2.1p15).
+- **Notes:** The check that an address constant is evaluated without an
+  undefined behaviour, its evaluation without a memory (`lcrun`), and
+  the progress proof against the surface semantics (`lcrun_ok`,
+  `linitObjs_prog`, `linitObjs_init`) were written for this project.
+- **Added:** 2026-12-21.
