@@ -10,6 +10,8 @@ tests/Run/ordinary/crc32.c
 tests/Run/ordinary/fibonacci.c
 tests/Run/ordinary/fixed_point.c
 tests/Run/ordinary/heap.c
+tests/Run/ordinary/linked_list.c
+tests/Run/ordinary/matrix.c
 tests/Run/ordinary/number_theory.c
 tests/Run/ordinary/primes.c
 tests/Run/ordinary/ring_buffer.c
