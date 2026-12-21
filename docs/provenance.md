@@ -32,6 +32,19 @@ Entry format:
     `Lean.isExtern`, `Lean.Compiler.getImplementedBy?`).
 - **Added:** 2026-12-10 (initial scaffolding).
 
+## Statement lock and mutation check (`Lint/Statements.lean`, `scripts/check-statements.sh`, `scripts/check-mutants.sh`)
+- **Sources:**
+  - NIST FIPS 180-4, Secure Hash Standard: SHA-256 (§4.1.2, §4.2.2,
+    §5.1.1, §5.3.3, §6.2).
+  - R. E. Tarjan, "Depth-first search and linear graph algorithms",
+    SIAM J. Comput. 1(2), 1972: strongly connected components, for the
+    axioms of declarations that refer to each other.
+  - R. A. DeMillo, R. J. Lipton, F. G. Sayward, "Hints on test data
+    selection: help for the practicing programmer", IEEE Computer 11(4),
+    1978: mutation analysis, applied here to proofs instead of tests.
+  - Lean 4 core API (`Lean.Meta.ppExpr`, `Lean.Expr.getUsedConstants`).
+- **Added:** 2026-12-21.
+
 ## C types, layout, UB catalogue and integer semantics (`safecc/C/Types.lean`, `safecc/C/UB.lean`, `safecc/C/Integers.lean`)
 - **Sources:**
   - C17 §6.2.5 (types), §6.2.6.2 (integer representation),

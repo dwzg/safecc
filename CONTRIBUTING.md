@@ -94,6 +94,15 @@ that review sees the diff of the lock. Add new headline theorems to
 `Lint/statements.txt` (then `--accept`). `scripts/check-statements-fixtures.sh`
 checks that the check catches planted changes; CI runs both.
 
+### Mutation check (before a release)
+
+`scripts/check-mutants.sh` copies the repository to a scratch directory,
+plants deliberate bugs in the elaborator one at a time, and requires the
+proofs to fail to build for each. A mutant whose proofs still build is a
+gap in the theorems: report it, never hide it. It takes long, so it is
+not part of `scripts/ci.sh`; run it before publishing results and before
+a release.
+
 ### The Sail bridge
 
 `bridge/` proves that the RISC-V model of `safecc.Rv` agrees with the Sail
