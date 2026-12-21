@@ -141,6 +141,21 @@ the code.
     model" row overstates the bridge, which covers RV64 on bare metal
     only.
 
+- **The front end is proved in one direction only** (surface run ⇒ core
+  run). The source-level safe-profile theorem `Safe.elabUnit_compileBounded`
+  (ff84d92) proves that the executable never faults and behaves as the
+  checked core program, and that it exits with `v` when the surface run of
+  `main` returns `v`. When the surface semantics has no returning run
+  (undefined behaviour, or a run that does not end), nothing ties the
+  executable to the source. In particular, it is not proved that an exit
+  with 134 comes from behaviour the source semantics finds undefined.
+  - Closing it needs a simulation from core back to surface for every
+    construct the elaborator handles. It also needs a proof that every
+    core fault and trap is undefined behaviour in the surface program.
+    That is about the size of the forward front-end proofs.
+  - The source-level safe theorems cover only the layout's own device
+    input; `compileChecked_correct` has no every-input version yet.
+
 **Moderate**
 
 - `lunit` accepted constraint violations that only the elaborator
