@@ -1,2 +1,63 @@
 % SPDX-License-Identifier: CC-BY-4.0
-\section{safe}\label{sec:safe}
+\section{The safe profile}\label{sec:safe}
+
+\lean{compile_correct} assumes that the core program does not fail: for C,
+that it has no undefined behaviour. Establishing that is the hard part
+for whoever uses the theorem. The safe profile removes the assumption
+for the programs it accepts. It is a subset of C, decided by a check on
+the core program, \lean{safecc.Safe.check} (\klinesSafe{} lines with its
+proofs).
+
+\paragraph{What the check accepts.} Functions and objects of integer
+type; arrays and structures of integers, nested, of automatic and static
+storage duration, \lean{const} tables and strings among them, with every
+index checked at run time; parameters that point to such objects;
+structures assigned, passed and returned as values; counted pointers
+(\lean{T *__counted_by(n) p}, from \lean{<safecc.h>}), whose subscripts
+are checked against \lean{n}; the registers of the platform's devices;
+arrays that a \lean{for} loop fills before they are read; \lean{goto};
+unions whose overlapping members are integers of one size; null pointers
+checked where they are dereferenced; pointers compared by \lean{==};
+pointers of a function to its own objects; out-parameters assigned on
+every path before they are read; pointers to functions as parameters; and
+no side effects unsequenced with each other or with a read of their
+object. The list is from the README; \lean{docs/planning/07-safe-profile.md}
+has the stages in which it grew.
+
+\paragraph{The theorems.}
+\begin{itemize}
+\item \lean{checked_fault}: if \lean{check} accepts the program, every
+  fault of the checked semantics from \lean{main} is \lean{outOfMemory}.
+  The back-end audit confirmed that \lean{outOfMemory} arises only from a
+  failed allocation of an automatic object or from the frames exceeding
+  their room, so it hides no other undefined behaviour.
+\item \lean{compileSafe_correct}: \lean{compileChecked_correct} with the
+  hypothesis that the program does not fail replaced by the hypothesis
+  that it does not run out of memory.
+\item \lean{compileBounded_correct}: that hypothesis replaced by a
+  computable one, \lean{bounded}: the program's functions do not call
+  each other in a cycle, it calls no function through a pointer, and the
+  layout has room for the bound \lean{memBound} computes. The bound is
+  proved sound (\lean{checked_room}). Every remaining hypothesis is
+  computable, or is the environment's: that the loader loaded the file.
+\end{itemize}
+
+\paragraph{What the guarantee is about.} These theorems start from the
+\emph{core} program. The index checks are inserted by the elaborator in
+a shape that \lean{check} recognizes, so the check does not trust the
+elaborator for safety. But whether the core program means what the C
+source means is the elaborator's word, which is proved only on the
+fragment of \cref{sec:fragment}, and on RV32 only after the unproved
+lowering of 64-bit integers. The safe-profile theorems are not yet
+composed with the front-end theorem. ``No reasoning about undefined
+behaviour is left to the user'' thus holds for the core program, not yet
+for the source. The back-end audit rated the absence of the front end
+from the safety manual's trusted base as serious (\cref{sec:audits}).
+\todo{Compose \lean{compileBounded_correct} with the front end, or state
+plainly in the safety manual that it does not cover the source.}
+
+\paragraph{Tested.} The programs of \lean{tests/Run/safe} run as in the
+checked semantics and have the bound they should; those of
+\lean{tests/Run/safe/reject} are rejected by \lean{--profile},
+\lean{--safe} and \lean{--bounded}; those of \lean{tests/Run/safe/trap}
+end with status 134 (\lean{scripts/difftest-run.sh}).

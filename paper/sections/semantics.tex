@@ -1,2 +1,182 @@
 % SPDX-License-Identifier: CC-BY-4.0
-\section{semantics}\label{sec:semantics}
+\section{The semantics of C source}\label{sec:semantics}
+
+The meaning of a source program is given by the \emph{surface
+semantics}, \lean{safecc.Front.Sem} (\klinesSem{} lines of Lean without
+comments, in \filesSem{} files, together with the proofs about the
+elaborator). It is defined on the syntax trees the parser gives, not on
+the elaborator's output. Each definition cites in its documentation the
+clauses of the standard it follows. The project's rules require this
+(\lean{CLAUDE.md}), and the audits check it (\cref{sec:audits}).
+
+\subsection{Units, functions and statements}
+
+\paragraph{Units.} \lean{lunit} reads a translation unit, declaration by
+declaration, into a list of functions and a list of objects of static
+storage duration. It returns \lean{none} for a unit outside the fragment.
+Its arguments are the data model, the size of each function's frame, and
+the address of each object, which the implementation chooses
+(\cref{sec:start}). \lean{LProg.RunsFrom} says what it means for the
+program to run: from the memory the program starts with, the objects are
+initialized (§5.1.2p1, §6.7.9), the \lean{const} ones are placed in
+read-only storage (§6.7.3p6), and \lean{main} is called and returns a
+value. \lean{LProg.Returns} is the same from a memory in which the
+initializations are already done.
+
+\paragraph{Functions.} A call evaluates its arguments, converts each as
+by assignment to the type of its parameter (§6.5.2.2p7), and runs the
+body with the parameters as objects that hold the arguments
+(§6.9.1p9--p11). What a call means is defined by the depth of calls
+(\lean{LCall}, \lean{Justified}): at depth $d+1$, a call returns what the
+body returns when the calls in it mean what depth $d$ says. A recursive
+function (§6.5.2.2p11) thus has a meaning at each depth. A run that
+returns uses some finite depth.
+
+\paragraph{Statements.} The statements are a relation (\lean{LExec}),
+with outcomes for normal completion, \lean{break}, \lean{continue},
+\lean{return} and \lean{goto}. A block allocates its objects when it is
+entered and ends their lifetime when it is left (§6.2.4p6). A
+declaration makes its object indeterminate when it is reached, and then
+runs its initializer. A jump into a block allocates the objects without
+initializing them.
+
+\paragraph{Expressions.} An expression has a type given by \lean{qty} and
+a value given by \lean{qrun}, a function of the memory. The evaluation
+records the bytes it reads and the bytes it modifies (\lean{BFoot}), and
+which of its modifications are still pending, not yet ordered by a
+sequence point.
+
+\subsection{Order of evaluation and unsequenced effects}
+
+The standard leaves the order in which operands are evaluated unspecified
+(§6.5p3), and makes it undefined when a side effect on a scalar object is
+unsequenced relative to another side effect on it or to a value
+computation that uses it (§6.5p2). The surface semantics models both, but
+in two different ways, and the difference matters for what the theorems
+say.
+
+\begin{itemize}
+\item \emph{Unsequenced effects} are checked by the footprints: where two
+  unsequenced operands touch a byte in common and one of them modifies
+  it, the expression is undefined. This catches \lean{i = i++},
+  \lean{a[i] = i++}, \lean{(i = 1) + (i = 2)} and \lean{f(x++) + x}.
+  The body of a called function is not part of the caller's footprint,
+  since its execution is indeterminately sequenced with the caller's
+  other evaluations (§6.5.2.2p10).
+\item \emph{The order} is fixed in the surface semantics to the one the
+  elaborator uses: left to right, except that \lean{n + p} and
+  \lean{n[p]}, with \lean{p} the pointer, start from the pointer. Picking
+  one allowed order is a valid refinement of the standard. It means that
+  the theorem says ``if \emph{this} order returns $v$'', not ``if every
+  order returns $v$''.
+\item \emph{Every order agrees} is proved only for integer expressions
+  without side effects: in \lean{run_order}, an oracle chooses, at each
+  operator whose operands are unsequenced, which operand is evaluated
+  first, and every oracle gives the result \lean{run} gives. The oracle
+  does not interleave the evaluations of two operands below that level,
+  which the standard also allows; this is a limitation
+  (\cref{sec:limitations}). With calls, whose bodies have effects, orders
+  can differ, and the surface semantics then speaks of one of them.
+\end{itemize}
+
+The footprint check runs on the one fixed order. The second sentence of
+§6.5p2 (``if there are multiple allowable orderings \ldots{} in any of
+the orderings'') is therefore not modelled in full: an unsequenced
+conflict that appears only in another order, through a footprint that
+depends on values computed in a called function, is missed. The front-end
+audit gives an example (\cref{sec:audits}).
+
+\subsection{Memory}
+
+Memory follows the provenance model of TS~6010 (PNVI-ae-udi) \citep{ts6010,wg14n3226,memarian2019popl}, in
+\lean{safecc/C/Memory.lean}. Addresses are concrete, a pointer carries
+the identity of the allocation it was derived from, and the contents are
+lists of abstract bytes. Allocation identities are never reused. A gap of
+one byte between allocations makes provenance recovery for integers cast
+to pointers unambiguous. Where objects are placed is the choice of an
+oracle of the platform.
+
+The surface semantics and the core semantics use this same memory model,
+and the source and the core program allocate the same objects in the same
+order. That decision shaped the elaborator. The elaborator was changed to
+avoid block-scope temporaries, so that the core memory stays the surface
+memory: for example, bit-field stores through a pointer now re-evaluate
+the lvalue for each byte and keep operands in the elaborator's one object
+\lean{.scratch} (9cf0ccb). Compound literals are allocated where the core
+allocates them (c652097).
+
+Sharing the model has a cost. An error in the memory model, in the
+integer conversions, or in structure layout is the same on both sides,
+and the theorem cannot see it. Layout is checked against clang by
+differential testing (\cref{sec:trust}). The audit checked the integer
+conversions against §6.3.1 by hand.
+
+\subsection{The start of a program}\label{sec:start}
+
+Where the objects of static storage duration are placed is the
+implementation's choice. The surface semantics therefore takes the
+addresses as a parameter, and the theorems pass it the addresses the core
+start-up chose. The memory the program starts with, \lean{InitMem}, is
+defined from the source and the platform alone: from a memory with
+nothing in it, no call in progress and nothing observed, each object is
+an allocation of its own whose bytes are zero (§6.2.4p3, §6.7.9p10), then
+each function. \lean{InitMem} is a function of the unit and the
+platform, so no other memory can be chosen in its place. This definition
+is the fix for the vacuity of \cref{sec:vacuity}.
+
+\subsection{Where the surface semantics differs from the standard}
+\label{sec:looser}
+
+The surface semantics is not the standard. We list the differences we
+know of. They were found by the agents while they wrote the semantics,
+and by the front-end audit.
+
+\paragraph{Looser: programs the standard forbids are accepted.}
+\lean{lunit} does not check several constraints that the elaborator
+does check: \lean{case} and \lean{default} outside a \lean{switch};
+\lean{break} or \lean{continue} outside a loop; duplicate labels or
+\lean{case} values; \lean{goto} to a label that does not exist;
+\lean{return;} in a function that returns \lean{int}; non-constant
+initializers of static objects; the return type of \lean{main}; a
+parameter declared again in the body; repeated declarations in a block
+(\lean{int x; int x;}); and the kind of a tag (\lean{enum E} is read as
+\lean{int}, and clashes between kinds of tags are left to the
+elaborator). Since every theorem assumes that the elaborator accepted the
+program, the theorems are unaffected. But the set of programs ``in the
+fragment'' is in effect defined by the elaborator, not by the semantics.
+Of the \runReject{} programs of \lean{tests/Run/reject}, which violate a
+constraint, \lean{lunit} accepts \runRejectLunit{}
+(\cref{tab:fragment}).
+
+\paragraph{Looser: undefined behaviour given a meaning.} These make the
+theorems stronger, not weaker. Bounds are checked per allocation, not per
+subobject (§6.5.6p8). An automatic \lean{const} object can be written
+through a cast (§6.7.3p6). A dangling pointer value can still be read
+and copied (§6.2.4p2). There is no effective-type rule (§6.5p7).
+\lean{main} reaching its \texttt{\}} returns 0 for recursive calls too, not
+only for the initial call (§5.1.2.2.3).
+
+\paragraph{Stricter: valid programs without a meaning.} For these the
+theorem says nothing, although the program is valid C.
+\begin{itemize}
+\item Reading an uninitialized byte is undefined even through
+  \lean{unsigned char}, which has no trap representation (§6.2.6.1p5,
+  §6.3.2.1p2). A byte-wise copy of a partly initialized array is
+  therefore undefined here.
+\item Unsequenced accesses to \emph{different} bit-fields that share a
+  byte are undefined, because footprints are bytes. §6.5p2 speaks of the
+  same scalar object.
+\item Pointer subtraction is undefined when the distance does not fit
+  \lean{ptrdiff_t}, an implementation limit written into the source
+  semantics, as GCC and Clang have it.
+\end{itemize}
+
+\paragraph{Restating the implementation.} In three places the surface
+semantics follows the elaborator's lowering rather than the standard.
+Bit-field stores write through the elaborator's \lean{.scratch} object
+and read back each byte, with conditions of undefinedness that exist
+only because of that object. A compound literal is ``the object the
+elaborator hoists'' (currently unreachable from \lean{lunit}). And the
+meaning of a declaration with several declarators is the rewrite
+\lean{Ast.splitUnit}, shared by both sides (\cref{sec:elaborator}). An
+error in these is invisible to the theorems.

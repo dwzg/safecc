@@ -1,2 +1,140 @@
 % SPDX-License-Identifier: CC-BY-4.0
-\section{backend}\label{sec:backend}
+\section{The back end and the machine}\label{sec:backend}
+
+The back end, \lean{safecc.Compiler} (\klinesCompiler{} lines in
+\filesCompiler{} files), takes a core program to an ELF executable. Its
+theorem, \lean{compile_correct}, is stated against the abstract machine of
+the core language and ends in the RISC-V model \lean{safecc.Rv}
+(\klinesRv{} lines).
+
+\subsection{The core language and its two semantics}
+
+The core language (\lean{safecc.C}, \klinesC{} lines) is C with every
+conversion explicit and every name resolved. It has two semantics, which
+share their primitive actions:
+\begin{itemize}
+\item a definitional interpreter with fuel, executable, which reports
+  undefined behaviour; \lean{safecc --run} runs it;
+\item an abstract machine in small steps, a machine of terms,
+  environments and continuations \todo{cite: Felleisen and Friedman 1986;
+  Ager, Biernacka, Danvy and Midtgaard, PPDP 2003; read at the source}.
+\end{itemize}
+They are proved to agree on return values, final memory and events
+(\lean{Machine.runMain_iff}, \lean{Machine.runTrace_iff}) and on
+divergence (\lean{Machine.diverges_iff}). The compiler is proved against
+the machine. The interpreter is what the differential tests run.
+
+\subsection{Behaviours and forward simulation}
+
+Every language of the pipeline has a deterministic transition system with
+faults (\lean{LTS}, \lean{safecc/Compiler/Behaviour.lean}): a step
+function to a state or a fault, final states with an exit status, and the
+trace so far. A program is \lean{Safe} when no run of it faults. It
+\lean{Terminates} with a status and a trace, \lean{Diverges}, or
+\lean{Observes} a prefix of its trace. Each pass is proved by a forward
+simulation: every source step is matched by one or more target steps, or
+by none while a measure decreases. Because the target is deterministic, a
+forward simulation from a safe source fixes the target's behaviour
+completely. We take this argument from \citet{leroy2009cacm}, for the idea
+only; the definitions and all proofs here were written for this
+project, without reading any verified compiler's code
+(\lean{docs/provenance.md}).
+
+\subsection{The passes}
+
+\begin{enumerate}
+\item \emph{Flatten}: expressions to three-address code.
+\item \emph{CfgGen}: structured statements to control-flow graphs.
+\item \emph{Registerise}: variables whose address is never taken to
+  temporaries.
+\item \emph{Select}: RISC-V operations, with the word representation of
+  integers. Its theorem holds for programs it supports
+  (\lean{Select.supported}); on RV32 it refuses 64-bit integers in
+  registers.
+\item \emph{Allocate}: temporaries to locations, by graph colouring. The
+  allocator is not proved; a proved validator checks its result
+  \todo{cite: Rideau and Leroy, CC 2010, for the idea of validation; read
+  at the source}, and a rejection fails the compile.
+\item \emph{CallConv}: the psABI's calling convention, for calls with at
+  most eight arguments in registers.
+\item \emph{Raw}: memory without provenance, flat bytes.
+\item \emph{Stack}: automatic objects at offsets from \lean{sp}; and
+  \emph{Agg}, structure values out of registers into buffers.
+\item \emph{Frame}: slots and return addresses on a second stack from
+  \lean{tp}, apart from the objects, as in the safe stack of Kuznetsov et
+  al.\ \todo{cite: Code-Pointer Integrity, OSDI 2014; read at the
+  source}.
+\item \emph{Emit}: RISC-V instructions, linked.
+\end{enumerate}
+
+Several passes end in a check that fails the compile rather than the
+proof: the allocation validator, the calling-convention limits, the
+nesting of scopes, the kinds of structure values, unique names, encodable
+immediates, and the layout. The back-end audit listed them and found none
+that rejects everything; the CI corpus requires them to accept every
+program, so their rejection rate on it is zero by construction.
+
+The memory limits of the source semantics are those of the compiled code.
+A call takes the bytes the compiled frame needs, and fails with
+\lean{outOfMemory} when the frames in progress exceed the room
+(§5.2.4.1), so the theorem covers stack overflow. The idea of charging the
+source with the compiler's costs is from Carbonneaux et al.\
+\todo{cite: Carbonneaux, Hoffmann, Ramananandro and Shao, PLDI 2014; read
+at the source}. As a consequence, the hypothesis \lean{hsafe} of
+\lean{compile_correct} is a property of the program together with the
+compiler's frame sizes and stack placement, not of the program alone. The
+end-to-end theorem discharges it from the source run, and the safe
+profile's bounded theorem from a computable bound (\cref{sec:safe}).
+
+\subsection{Devices and traces}
+
+A platform may have devices: regions of memory-mapped registers, reached
+by volatile accesses through pointers made from integers (§6.3.2.3p5,
+§6.7.3p7). The source records an event for each volatile access; the
+machine records one for each load or store to a device. The theorem
+relates the machine's trace to the device events of the source, in
+order and with their values (§5.1.2.3p6). Volatile accesses to ordinary
+objects are not part of the trace. \lean{compile_correct} is stated for
+the layout's fixed device-input function. The version for device answers
+that change with time is proved for \lean{toRv_correct}
+(\lean{toRv_timed}) and in the Sail bridge, not for \lean{compile}.
+
+\subsection{Run-time checks}
+
+\lean{compileChecked} inserts checks before integer arithmetic whose
+behaviour the standard leaves undefined: signed overflow, division by
+zero, an unrepresentable quotient, a shift out of range. Such an
+operation then ends the program with status 134. Its theorem,
+\lean{compileChecked_correct}, is \lean{compile_correct} for the
+\emph{checked} semantics, in which these operations end the program. The
+status 134 cannot be told apart from \lean{return 134;}.
+
+\subsection{The machine, the encoder and the ELF file}
+
+\lean{safecc.Rv} models RV64I and RV32I without the word forms, fences
+and CSRs, plus the M extension and \lean{ecall}. It has byte-addressed
+little-endian memory, read-only code, vacant addresses that fault, and
+devices. It fetches each instruction from memory and decodes it with
+safecc's own decoder; the encoder is proved against that decoder.
+Misaligned loads and stores are performed byte by byte, which matches
+Linux's emulation but not every hardware.
+
+The ELF writer is proved to round-trip with safecc's own ELF reader
+(\lean{Rv.Elf.parse}). \lean{toRv_elf_exit_correct} starts from any state
+a loader makes of the image (\lean{EmitProof.Loads}: the pc at the entry
+point, no events, the image's bytes in memory, anything else arbitrary)
+and ends at the \lean{ecall} with 93 in \lean{a7}, Linux's \lean{exit}.
+The loader and the \lean{exit} system call are assumed of the
+environment.
+
+\subsection{The Sail bridge}
+
+The separate Lake package \lean{bridge/} (\klinesBridge{} lines) proves
+that \lean{safecc.Rv} agrees with the Lean output of the Sail model of
+RISC-V \citep{sail-riscv,armstrong2019popl}, for RV64 on bare metal in machine mode:
+\lean{SailBridge.compiled_elf_exit} runs the Sail model from its reset to
+the trap of the exit \lean{ecall}. It assumes a state before reset, that
+an uninterpreted reservation is idle, that main memory lies where the
+image is, and no devices other than the CLINT; and Sail's platform stubs
+are arbitrary values. The decoder and all executed instructions are
+bridged. RV32 and Linux user mode are not.

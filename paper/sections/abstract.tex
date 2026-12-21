@@ -1,4 +1,27 @@
 % SPDX-License-Identifier: CC-BY-4.0
 \begin{abstract}
-\todo{abstract}
+safecc is a compiler for a stated fragment of C17 to RV64 and RV32 ELF
+executables, written and proved in Lean~4. Its end-to-end theorem
+connects the source to the binary: for a translation unit in the
+fragment, if \texttt{main} returns $v$ in a semantics of C source written
+from clauses 6.5 to 6.9 of the standard, then the process the executable
+makes on a model of RISC-V never fails, exits with status $v$, and
+accesses devices as the program does. The proof composes a proved
+elaborator, ten proved compiler passes, and an ELF writer whose loaded
+image is proved to be the machine's start state, and rests on Lean's
+three standard axioms. A safe profile, decided by a check on the core
+program, removes the hypothesis that the program has no undefined
+behaviour. The fragment is still small: of the \runDefined{} test
+programs with defined behaviour, \runDefinedInside{} meet every
+computable hypothesis of the theorem.
+
+All code, proofs and documents, this paper included, were written by an
+AI agent directed by the author, in \daysAll{} days, clean-room from the
+standard and published papers. We describe where the agent went wrong.
+The most serious case was a main theorem that had been vacuous for days,
+found by an audit of the statements. We describe the checks that do not
+depend on the agent's good behaviour: a lock on theorem statements,
+planted faults in every check, mutants of the elaborator (\mutantsCaught{}
+of \mutantsAll{} caught), audits, and differential testing against gcc
+and clang.
 \end{abstract}

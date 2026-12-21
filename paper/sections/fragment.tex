@@ -1,2 +1,136 @@
 % SPDX-License-Identifier: CC-BY-4.0
-\section{fragment}\label{sec:fragment}
+\section{The fragment}\label{sec:fragment}
+
+The compiler accepts more of C17 than its theorems cover. A program is in
+the \emph{proved fragment} when the surface semantics reads it
+(\lean{lunit} on the split unit) and the elaborator accepts it; only then
+does the end-to-end theorem apply. \Cref{tab:fragment-lang} gives the
+fragment by feature, frozen from item~1 of
+\lean{docs/planning/08-open-work.md} at commit \texttt{\commitNumbers}.
+\Cref{tab:fragment} measures it on the test corpus.
+
+\begin{table}[p]
+\small
+\begin{tabularx}{\textwidth}{@{}p{0.21\textwidth}X@{}}
+\toprule
+\multicolumn{2}{@{}l}{\textbf{Proved} (inside the fragment)}\\
+\midrule
+Expressions & Integer and pointer arithmetic, comparisons, \lean{&},
+  \lean{*}, subscripts, \lean{.} and \lean{->}; assignment, compound
+  assignment, \lean{++} and \lean{--} through any lvalue of the
+  fragment, as operands of other expressions, with unsequenced accesses
+  undefined (§6.5p2); \lean{&&}, \lean{||}, \lean{?:} and \lean{,},
+  pointers included; casts between integer types, between object pointer
+  types, between integers and pointers (TS~6010 exposure), and to
+  \lean{void}; null pointer constants; \lean{void *} and its implicit
+  conversions; \lean{sizeof} and \lean{_Alignof}; integer constant
+  expressions as the elaborator folds them.\\
+Calls & Functions with prototypes returning an integer, a pointer or
+  \lean{void}, with arguments in registers; recursion and mutual
+  recursion through declarations; parameters declared as arrays.\\
+Statements & Expression statements, \lean{if}, \lean{while}, \lean{do},
+  \lean{for}, \lean{break}, \lean{continue}, \lean{switch} with
+  constant labels, labels, \lean{goto} (also into loop bodies),
+  \lean{return} with conversion to the return type; functions reaching
+  their \texttt{\}} (undefined only where the value is used, §6.9.1p12).\\
+Declarations & Block-scope objects of integer, pointer, structure or
+  union type and arrays of them, with or without initializers;
+  initializer lists with nested aggregates, elided braces, designators
+  and string literals; arrays completed by their initializer; objects of
+  static storage duration with constant initializers, \lean{const} or
+  not; repeated, \lean{extern} and tentative file-scope declarations;
+  structures and unions with and without tags at file and block scope,
+  anonymous members, bit-fields laid out as the psABI says, flexible
+  array members at file scope; enumerations; typedef names; several
+  declarators per declaration, through \lean{Ast.splitUnit}.\\
+Program & \lean{int main(void)} and \lean{int main(int argc, char
+  **argv)}, called with \lean{argc} 0 and \lean{argv} pointing to a null
+  pointer.\\
+\midrule
+\multicolumn{2}{@{}l}{\textbf{Compiled, tested, not proved}}\\
+\midrule
+Floating types & \lean{float}, \lean{double}, \lean{long double}
+  (binary128), as functions on IEEE~754 encodings.\\
+Preprocessor & Phase 4, with the freestanding headers built in.\\
+RV32 wide integers & 64-bit integers on RV32, lowered to pairs of words
+  (\lean{Front.Wide}).\\
+Front-end corners & Bit-fields through side-effecting or volatile
+  lvalues; bit-fields in unions, in block-scope types and in initializer
+  lists of static objects; compound literals; calls with more than eight
+  arguments; block-scope \lean{extern}; access to flexible array members;
+  \lean{_Generic}; old-style definitions; variadic functions; functions
+  declared and not defined in the unit; \lean{main} called by the
+  program.\\
+Several units & Programs of several translation units
+  (\lean{tests/Link}).\\
+\midrule
+\multicolumn{2}{@{}l}{\textbf{Rejected} by the compiler}\\
+\midrule
+ & Variable-length arrays, atomics, threads and complex types, which the
+  implementation declares absent (\lean{__STDC_NO_VLA__} and the like);
+  constraint violations, with the line of the source. \todo{Check this
+  row against the safety manual and the elaborator's messages before
+  publication.}\\
+\bottomrule
+\end{tabularx}
+\caption{The fragment by feature, from item~1 of
+\lean{docs/planning/08-open-work.md}. The ``proved'' rows describe what
+the surface semantics and the theorems cover; the ``not proved'' rows are
+covered by differential tests only.}
+\label{tab:fragment-lang}
+\end{table}
+
+\subsection{How much of the test corpus is inside}
+
+\lean{lake exe paper-fragment} checks, for each program of
+\lean{tests/Run} on RV64, the hypotheses of \lean{elabUnit_compile_exit}
+that can be computed: that it parses, that the elaborator and the back
+end accept it, that the core start-up succeeds, that \lean{lunit} reads
+the split unit with the compiled frames and addresses, and that
+\lean{main} has one of the two signatures. It cannot check the last
+hypothesis, that \lean{main} returns in the surface semantics, because
+that is a relation, not a function. A program for which all the
+computable hypotheses hold is \emph{inside} the fragment.
+\Cref{tab:fragment} gives the counts per directory.
+
+\begin{table}[t]
+\small
+\begin{tabularx}{\textwidth}{@{}lXrrrrrrr@{}}
+\toprule
+Directory & Contents & all & parse & elab & start & \lean{lunit} &
+inside & \lean{lunit}$_0$\\
+\midrule
+\inputrows{generated/fragment.tex}
+\bottomrule
+\end{tabularx}
+\caption{The programs of \lean{tests/Run} against the computable
+hypotheses of the end-to-end theorem, on RV64. \emph{start}: elaborated,
+compiled and started. \emph{inside}: every computable hypothesis holds.
+\lean{lunit}$_0$: \lean{lunit} alone, with every frame of size 0 and
+every object at the default address, independent of the elaborator.
+Generated by \lean{scripts/paper-numbers.sh} at commit
+\texttt{\commitNumbers}.}
+\label{tab:fragment}
+\end{table}
+
+The result is sobering. Of the \runDefined{} programs with defined
+behaviour, those of \lean{tests/Run} itself and those the safe profile
+accepts, \runDefinedInside{} are inside the fragment. Of the
+\runTop{} programs of \lean{tests/Run} itself, \runTopInside{} is. All
+\runTrapInside{} programs of \lean{tests/Run/trap} are inside, but each
+has undefined behaviour on purpose, so the theorem says nothing about
+them: \lean{main} has no returning execution. The corpus was written to
+exercise the compiler's corners, one feature test per file, and a single
+feature outside the fragment puts a whole file outside. The number is
+therefore a lower bound on how much of ordinary code the theorem covers,
+not an estimate of it. \todo{Classify why each program of
+\lean{tests/Run} with defined behaviour is outside the fragment, and
+measure the fragment on a corpus of ordinary programs.}
+
+Two columns of \cref{tab:fragment} check claims made elsewhere. The
+\lean{lunit} and \lean{lunit}$_0$ columns agree wherever the elaborator
+accepts the program: the surface semantics does not depend on the frame
+sizes and addresses for acceptance, as the front-end audit observed. And
+\lean{lunit}$_0$ accepts \runRejectLunit{} of the \runReject{} programs
+that violate a constraint, which the elaborator rejects
+(\cref{sec:looser}).

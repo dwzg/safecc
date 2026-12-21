@@ -29,6 +29,17 @@ echo "paper-numbers: checking $(wc -l <"$tmp/run.txt" | tr -d ' ') programs of t
 
 scripts/check-mutants.sh --list >"$tmp/mutants-list.txt"
 
+# The program of the overview: the fragment check, what the interpreter
+# returns, and the size of its executable.
+lake build safecc >/dev/null
+ex=paper/examples/overview.c
+.lake/build/bin/paper-fragment "$ex" >"$tmp/ex-fragment.tsv"
+set +e; .lake/build/bin/safecc --run "$ex"; echo $? >"$tmp/ex-run.txt"; set -e
+.lake/build/bin/safecc "$ex" -o "$tmp/ex.elf"
+wc -c <"$tmp/ex.elf" | tr -d ' ' >"$tmp/ex-size.txt"
+.lake/build/bin/safecc "$ex" -o "$tmp/ex32.elf" --target rv32
+wc -c <"$tmp/ex32.elf" | tr -d ' ' >"$tmp/ex32-size.txt"
+
 python3 - "$tmp" "$out" <<'PY'
 import os, re, subprocess, sys
 tmp, out = sys.argv[1], sys.argv[2]
@@ -127,6 +138,8 @@ with open("docs/statements.lock", encoding="utf-8") as fh:
             k = l.split()[1]; kinds[k] = kinds.get(k, 0) + 1
 m("lockedAll", str(sum(kinds.values())))
 m("lockedThms", str(kinds["theorem"]))
+lock_commits = [l for l in git("log", "--format=%h", "--", "docs/statements.lock").split() if l]
+m("lockChanges", str(len(lock_commits) - 1))  # rewrites after the first
 m("lockedDefs", str(kinds.get("def", 0) + kinds.get("type", 0)))
 
 # Planted faults of the linter and of the statement lock.
@@ -171,6 +184,14 @@ d0 = datetime.date.fromisoformat(min(dates)); d1 = datetime.date.fromisoformat(m
 m("daysAll", str((d1 - d0).days + 1))
 m("commitNumbers", git("rev-parse", "--short=7", "HEAD").strip())
 m("toolchain", open("lean-toolchain").read().strip().split(":")[-1])
+
+# The program of the overview.
+bits = open(f"{tmp}/ex-fragment.tsv").read().split("\t")[1:]
+if not all(int(x) for x in bits[:6]):
+    sys.exit("paper-numbers: the overview's program is not inside the fragment")
+m("exStatus", open(f"{tmp}/ex-run.txt").read().strip())
+m("exElfSize", fmt(int(open(f"{tmp}/ex-size.txt").read())))
+m("exElfSizeThirtyTwo", fmt(int(open(f"{tmp}/ex32-size.txt").read())))
 
 # The fragment: tests/Run against the hypotheses of elabUnit_compile_exit.
 def sub(p):

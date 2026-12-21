@@ -1,2 +1,29 @@
 % SPDX-License-Identifier: CC-BY-4.0
 \section{Reproducing the results}\label{app:reproduce}
+
+The numbers of this draft are from commit \texttt{\commitNumbers} of
+\citet{own:safecc}, with Lean \toolchain{} as pinned in
+\lean{lean-toolchain}.
+
+\begin{itemize}
+\item \lean{lake build}: builds the library and the driver, and checks
+  every proof.
+\item \lean{scripts/ci.sh}: the gate. It runs the build, the unit tests
+  (\lean{lake test}), the trust linter and its planted faults, the
+  statement lock and its planted faults, the differential tests of
+  layout and at run time against gcc and clang (QEMU needed), the Sail
+  bridge (or skips it with \lean{SAFECC_SKIP_BRIDGE=1}), and builds this
+  paper if tectonic is installed.
+\item \lean{scripts/check-mutants.sh}: the mutants of the elaborator; not
+  part of the gate. The results quoted are recorded in
+  \lean{paper/data/mutants.tsv}.
+\item \lean{scripts/paper-numbers.sh}: every number of this paper,
+  written to \lean{paper/generated/}, including the fragment check of
+  \cref{tab:fragment} (\lean{lake exe paper-fragment}).
+\item \lean{scripts/paper.sh}: this PDF, with tectonic.
+\item \lean{lake env lean safecc_tests/EndToEnd.lean}: the end-to-end
+  theorem instantiated on a concrete program.
+\end{itemize}
+
+\todo{Attach the logs of the runs whose results are quoted (the gate,
+the differential tests, the mutants) to the published version.}
