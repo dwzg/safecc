@@ -123,15 +123,15 @@ the code.
     one solution; the theorem proves that the solution exists.
   - Witnesses for concrete programs are in `safecc_tests/Witness.lean`.
   - The auditor's proof no longer type-checks against the new statement.
-  - Not provable as stated: `linitObjs` can fail on that memory for units
-    the elaborator, the start-up and `lunit` accept. Examples:
-    `int a[3]; int *p = a + 5;`, `(int*)0 + 1`, and the misaligned
-    `(int*)((char*)a + 1)`. The cause is that `Elab.constVal` folds
-    address constants without bounds or alignment checks. So the success
-    of the initialisation stays inside the `RunsFrom` hypothesis.
-  - Closing it needs two things: the elaborator must reject these
-    address constants (§6.5.6p8, §6.3.2.3p7), and a progress proof for
-    surface evaluation of constant expressions.
+  - **Initialisation proved** in 91dce8b. `linitObjs` could fail on that
+    memory for units the elaborator, the start-up and `lunit` accepted,
+    such as `int a[3]; int *p = a + 5;`, `(int*)0 + 1` and the misaligned
+    `(int*)((char*)a + 1)`. The elaborator folded these address constants
+    without bounds or alignment checks. It now rejects them (§6.5.6p8,
+    §6.3.2.3p7), and `lunit` checks the same (`linitC`).
+    `elabUnit_linitObjs` proves that the initialisation succeeds, and
+    `elabUnit_compile_exit_init` and `Safe.elabUnit_compileBounded_init`
+    have no initialisation hypothesis.
 - **The back-end theorems start from the core program, not the C source,
   and the front end was missing from the trusted base.**
   - The source-to-ELF theorem `elabUnit_compile_exit` is proved, in
