@@ -1,0 +1,9 @@
+safecc.pdf
+*.aux
+*.log
+*.bbl
+*.blg
+*.out
+*.toc
+*.fls
+*.synctex.gz

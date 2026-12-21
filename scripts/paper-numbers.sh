@@ -1,0 +1,260 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+#
+# Generates paper/generated/numbers.tex (one \newcommand per number the
+# paper quotes) and paper/generated/fragment.tex (the table of test
+# programs inside the proved fragment). The paper quotes no number that
+# is not here. The generated files are committed, so that the paper
+# builds without Lean; run this script again before publishing.
+#
+# Needs the Lean build: it builds and runs `lake exe paper-fragment`
+# (paper/tools/Fragment.lean), which checks the computable hypotheses of
+# elabUnit_compile_exit on each program of tests/Run.
+#
+# Usage: scripts/paper-numbers.sh
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+out=paper/generated
+mkdir -p "$out"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+
+echo "paper-numbers: building the fragment tool" >&2
+lake build paper-fragment >/dev/null
+git ls-files 'tests/Run/*.c' 'tests/Run/**/*.c' | sort -u >"$tmp/run.txt"
+echo "paper-numbers: checking $(wc -l <"$tmp/run.txt" | tr -d ' ') programs of tests/Run" >&2
+# shellcheck disable=SC2046
+.lake/build/bin/paper-fragment $(cat "$tmp/run.txt") >"$tmp/fragment.tsv"
+
+scripts/check-mutants.sh --list >"$tmp/mutants-list.txt"
+
+python3 - "$tmp" "$out" <<'PY'
+import os, re, subprocess, sys
+tmp, out = sys.argv[1], sys.argv[2]
+
+def git(*a):
+    return subprocess.run(["git", *a], check=True, capture_output=True, text=True).stdout
+
+files = git("ls-files").split("\n")
+files = [f for f in files if f]
+
+def code_lines(path):
+    """Lines of Lean that are neither blank nor only comment (line
+    comments `--`, nested block comments `/- -/`, doc comments
+    included). String literals are skipped so that `--` in a string is
+    not a comment."""
+    n = 0
+    depth = 0
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            i, code = 0, False
+            L = len(line)
+            while i < L:
+                c = line[i]
+                two = line[i:i+2]
+                if depth > 0:
+                    if two == "/-": depth += 1; i += 2; continue
+                    if two == "-/": depth -= 1; i += 2; continue
+                    i += 1; continue
+                if two == "/-": depth += 1; i += 2; continue
+                if two == "--": break
+                if c == '"':
+                    code = True; i += 1
+                    while i < L and line[i] != '"':
+                        i += 2 if line[i] == "\\" else 1
+                    i += 1; continue
+                if not c.isspace(): code = True
+                i += 1
+            if code: n += 1
+    return n
+
+thm_re = re.compile(r"^\s*(@\[[^\]]*\]\s*)?((private|protected|nonrec|noncomputable)\s+)*(theorem|lemma)\s")
+def theorems(path):
+    with open(path, encoding="utf-8") as fh:
+        return sum(1 for l in fh if thm_re.match(l))
+
+lean = [f for f in files if f.endswith(".lean")]
+def group(prefix):
+    fs = [f for f in lean if f.startswith(prefix)]
+    return len(fs), sum(code_lines(f) for f in fs), sum(theorems(f) for f in fs)
+
+macros = []
+def m(name, val):
+    assert re.fullmatch(r"[A-Za-z]+", name), name
+    macros.append((name, val))
+
+def fmt(n):
+    s = f"{n:,}"
+    return s.replace(",", "{,}")
+
+comps = [
+    ("C", "safecc/C/"), ("Compiler", "safecc/Compiler/"), ("Rv", "safecc/Rv/"),
+    ("Front", "safecc/Front/"), ("Sem", "safecc/Front/Sem/"), ("Elab", "safecc/Front/Elab/"),
+    ("Safe", "safecc/Safe/"), ("Lib", "safecc/"), ("Tests", "safecc_tests/"),
+    ("Bridge", "bridge/SailBridge"), ("Lint", "Lint/"),
+]
+for name, prefix in comps:
+    nf, nl, nt = group(prefix)
+    m(f"files{name}", fmt(nf)); m(f"lines{name}", fmt(nl)); m(f"thms{name}", fmt(nt))
+# Rounded to thousands, for prose.
+for name, prefix in comps:
+    nl = group(prefix)[1]
+    m(f"klines{name}", f"{nl/1000:.1f}k")
+m("klinesLibRound", str(round(group("safecc/")[1] / 1000)))
+
+# Test programs per directory of tests/ (C files).
+cfiles = [f for f in files if f.startswith("tests/") and f.endswith(".c")]
+dirs = {}
+for f in cfiles:
+    d = f.split("/")[1]
+    dirs[d] = dirs.get(d, 0) + 1
+for d, n in sorted(dirs.items()):
+    m(f"tests{d}", fmt(n))
+m("testsAll", fmt(len(cfiles)))
+guards = 0
+for f in lean:
+    if f.startswith("safecc_tests/"):
+        with open(f, encoding="utf-8") as fh:
+            guards += sum(1 for l in fh if l.lstrip().startswith("#guard"))
+m("guardsTests", fmt(guards))
+
+# The statement lock.
+kinds = {"theorem": 0, "def": 0, "type": 0}
+with open("docs/statements.lock", encoding="utf-8") as fh:
+    for l in fh:
+        if l.startswith("kind: "):
+            k = l.split()[1]; kinds[k] = kinds.get(k, 0) + 1
+m("lockedAll", str(sum(kinds.values())))
+m("lockedThms", str(kinds["theorem"]))
+m("lockedDefs", str(kinds.get("def", 0) + kinds.get("type", 0)))
+
+# Planted faults of the linter and of the statement lock.
+src = open("scripts/check-lint-fixtures.sh", encoding="utf-8").read()
+arr = re.search(r"expected=\(\s*(.*?)\)", src, re.S).group(1).split()
+m("lintFaults", str(len(arr)))
+src = open("scripts/check-statements-fixtures.sh", encoding="utf-8").read()
+arr = re.search(r"expected=\(\s*(.*?)\n\)", src, re.S).group(1)
+m("lockFaults", str(len(re.findall(r'^\s*"', arr, re.M))))
+
+# Mutants: the list is the script's; the results are recorded.
+names = [l.split(":")[0] for l in open(f"{tmp}/mutants-list.txt") if l.strip()]
+res, mcommit, mdate = {}, "", ""
+for l in open("paper/data/mutants.tsv", encoding="utf-8"):
+    if l.startswith("#@"):
+        mcommit, mdate = l[2:].split()
+    elif l.strip() and not l.startswith("#"):
+        k, v = l.split()
+        res[k] = v
+if sorted(res) != sorted(names):
+    sys.exit(f"paper-numbers: paper/data/mutants.tsv does not match scripts/check-mutants.sh --list: {sorted(res)} vs {sorted(names)}")
+m("mutantsAll", str(len(names)))
+m("mutantsCaught", str(sum(1 for v in res.values() if v == "caught")))
+m("mutantsSurvived", str(sum(1 for v in res.values() if v == "SURVIVED")))
+m("mutantsCommit", mcommit)
+m("mutantsDate", mdate)
+
+# The agent log and the audits.
+log = open("docs/paper/agent-log.md", encoding="utf-8").read()
+m("agentLogEntries", str(len(re.findall(r"^\| 20\d\d-", log, re.M))))
+m("audits", str(len([f for f in files if re.match(r"docs/audits/\d{4}-.*\.md$", f)])))
+
+# History.
+m("commitsAll", str(int(git("rev-list", "--count", "HEAD"))))
+trail = git("log", "--format=%(trailers:key=Co-Authored-By,valueonly)").split("\n")
+m("commitsOpus", str(sum(1 for t in trail if "Opus" in t)))
+m("commitsFable", str(sum(1 for t in trail if "Fable" in t)))
+dates = git("log", "--format=%ad", "--date=short").split()
+m("dateFirst", min(dates)); m("dateLast", max(dates))
+import datetime
+d0 = datetime.date.fromisoformat(min(dates)); d1 = datetime.date.fromisoformat(max(dates))
+m("daysAll", str((d1 - d0).days + 1))
+m("commitNumbers", git("rev-parse", "--short=7", "HEAD").strip())
+m("toolchain", open("lean-toolchain").read().strip().split(":")[-1])
+
+# The fragment: tests/Run against the hypotheses of elabUnit_compile_exit.
+def sub(p):
+    d = os.path.dirname(p)[len("tests/Run"):].lstrip("/")
+    return d if d else "."
+rows = []
+for l in open(f"{tmp}/fragment.tsv", encoding="utf-8"):
+    p, *bits = l.rstrip("\n").split("\t")
+    rows.append((p, [int(b) for b in bits]))
+COLS = ["parse", "elab", "compile", "start", "lunit", "main", "lunit0"]
+def inside(b):  # every computable hypothesis holds
+    return all(b[:6])
+groups = {}
+for p, b in rows:
+    groups.setdefault(sub(p), []).append(b)
+tot = [p for p, b in rows]
+m("runAll", fmt(len(rows)))
+m("runInside", fmt(sum(1 for _, b in rows if inside(b))))
+m("runElab", fmt(sum(1 for _, b in rows if b[1])))
+m("runCompile", fmt(sum(1 for _, b in rows if all(b[:4]))))
+# Programs with defined behaviour that are expected to run and return:
+# tests/Run itself and the accepted programs of the safe profile. The
+# others have undefined behaviour (ub, trap, safe/trap), are constraint
+# violations (reject), or are outside the safe profile (safe/reject, some
+# of them with undefined behaviour); the theorem says nothing of a
+# program without a returning execution.
+DEFINED = {".", "safe", "safe/recursive", "safe/rv64"}
+dfn = [(p, b) for p, b in rows if sub(p) in DEFINED]
+m("runDefined", fmt(len(dfn)))
+m("runDefinedInside", fmt(sum(1 for _, b in dfn if inside(b))))
+m("runDefinedCompile", fmt(sum(1 for _, b in dfn if all(b[:4]))))
+m("runDefinedLunit", fmt(sum(1 for _, b in dfn if b[6])))
+m("runTrap", fmt(len(groups.get("trap", []))))
+m("runTrapInside", fmt(sum(1 for b in groups.get("trap", []) if inside(b))))
+rej = [(p, b) for p, b in rows if "/reject" in p and "safe/" not in p]
+m("runReject", fmt(len(rej)))
+m("runRejectLunit", fmt(sum(1 for _, b in rej if b[6])))
+m("runRejectElab", fmt(sum(1 for _, b in rej if b[1])))
+top = groups.get(".", [])
+m("runTop", fmt(len(top)))
+m("runTopInside", fmt(sum(1 for b in top if inside(b))))
+
+desc = {
+    ".": "feature tests, defined behaviour",
+    "reject": "programs the compiler must reject",
+    "trap": "arithmetic undefined behaviour, trapped by \\texttt{--checked}",
+    "ub": "other undefined behaviour",
+    "safe": "safe profile, accepted",
+    "safe/recursive": "safe profile, recursive",
+    "safe/reject": "outside the safe profile",
+    "safe/rv64": "safe profile, RV64 only",
+    "safe/trap": "safe profile, index or arithmetic trap",
+}
+with open(f"{out}/fragment.tex", "w", encoding="utf-8") as fh:
+    fh.write("% Generated by scripts/paper-numbers.sh. Do not edit.\n")
+    fh.write("% Columns: directory, what it holds, programs, parsed, elaborated,\n")
+    fh.write("% compiled and started, lunit (with the compiled frames and addresses),\n")
+    fh.write("% inside (every computable hypothesis), lunit alone (lunit0).\n")
+    for d in sorted(groups, key=lambda d: (d != ".", d)):
+        bs = groups[d]
+        name = "\\texttt{tests/Run" + ("" if d == "." else "/" + d) + "}"
+        cells = [name, desc.get(d, ""), str(len(bs)),
+                 str(sum(b[0] for b in bs)), str(sum(b[1] for b in bs)),
+                 str(sum(1 for b in bs if all(b[:4]))),
+                 str(sum(1 for b in bs if all(b[:5]))),
+                 str(sum(1 for b in bs if inside(b))),
+                 str(sum(b[6] for b in bs))]
+        fh.write(" & ".join(cells) + " \\\\\n")
+    fh.write("\\midrule\n")
+    bs = [b for _, b in rows]
+    cells = ["all", "", str(len(bs)), str(sum(b[0] for b in bs)), str(sum(b[1] for b in bs)),
+             str(sum(1 for b in bs if all(b[:4]))), str(sum(1 for b in bs if all(b[:5]))),
+             str(sum(1 for b in bs if inside(b))), str(sum(b[6] for b in bs))]
+    fh.write(" & ".join(cells) + " \\\\\n")
+with open(f"{out}/fragment-programs.txt", "w", encoding="utf-8") as fh:
+    fh.write("# Generated by scripts/paper-numbers.sh: the programs of tests/Run for which\n")
+    fh.write("# every computable hypothesis of elabUnit_compile_exit holds (RV64).\n")
+    for p, b in rows:
+        if inside(b): fh.write(p + "\n")
+
+with open(f"{out}/numbers.tex", "w", encoding="utf-8") as fh:
+    fh.write("% Generated by scripts/paper-numbers.sh. Do not edit.\n")
+    fh.write("% Every number the paper quotes is one of these macros.\n")
+    for k, v in macros:
+        fh.write(f"\\newcommand{{\\{k}}}{{{v}}}\n")
+print(f"paper-numbers: wrote {out}/numbers.tex ({len(macros)} macros), fragment.tex, fragment-programs.txt", file=sys.stderr)
+PY
