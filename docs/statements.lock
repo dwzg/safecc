@@ -1538,6 +1538,98 @@ body:
           ite (Eq (safecc.Front.Sem.lunitOk dm r) Bool.true) (Option.some r) Option.none)
         Option.none
 
+## safecc.Front.Sem.lunitA
+kind: def
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: dd517f024a2321829d03315afbb7d2da11ffe16db1687c2bfd0667132f4cbee1
+body-digest: 5926275c3182794e683c5b7570e17ec32813d368088d87a230826cea275e2e0a
+type:
+    safecc.C.DataModel →
+      (String → Nat) →
+        (String → safecc.C.Pointer) →
+          safecc.Front.Sem.PEnv →
+            List (Prod safecc.Front.Sem.LObj Bool) →
+              safecc.Front.Ast.TransUnit →
+                Option (Prod (List (Prod String safecc.Front.Sem.LFun)) (List safecc.Front.Sem.LObj))
+body:
+    fun (dm : safecc.C.DataModel) (frame : String → Nat) (ptrs : String → safecc.C.Pointer) (x : safecc.Front.Sem.PEnv)
+        (x_1 : List (Prod safecc.Front.Sem.LObj Bool)) (x_2 : safecc.Front.Ast.TransUnit) =>
+      List.brecOn (motive := fun (x : safecc.Front.Ast.TransUnit) =>
+        safecc.Front.Sem.PEnv →
+          List (Prod safecc.Front.Sem.LObj Bool) →
+            Option (Prod (List (Prod String safecc.Front.Sem.LFun)) (List safecc.Front.Sem.LObj)))
+        x_2 (safecc.Front.Sem.lunitA._f dm frame ptrs) x x_1
+
+## safecc.Front.Sem.lfileDecl
+kind: def
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 613f9f847785e30973354e710e2359bd6397c99d8b3b407ffcdfc61082f320c1
+body-digest: 3d07d62b4620aacf11f3c96ed41f3d62f884882cac273b475c52aa79423f394a
+type:
+    safecc.C.DataModel →
+      (String → Option Int) →
+        (String → Option (Prod safecc.C.CompositeKind String)) →
+          (String → Option (Prod safecc.C.CType Bool)) →
+            safecc.Front.Ast.Decl →
+              Option (Prod String (Prod safecc.C.CType (Prod Bool (Prod (Option safecc.Front.Ast.Init) Bool))))
+body:
+    fun (dm : safecc.C.DataModel) (ec : String → Option Int) (st : String → Option (Prod safecc.C.CompositeKind String))
+        (td : String → Option (Prod safecc.C.CType Bool)) (dcl : safecc.Front.Ast.Decl) =>
+      safecc.Front.Sem.lfileDecl.match_3
+        (fun (x : Option (Prod String (Prod safecc.C.CType (Prod Bool (Option safecc.Front.Ast.Init))))) =>
+          Option (Prod String (Prod safecc.C.CType (Prod Bool (Prod (Option safecc.Front.Ast.Init) Bool)))))
+        (safecc.Front.Sem.ldecl dm ec st td dcl)
+        (fun (x : String) (t : safecc.C.CType) (c : Bool) (init : Option safecc.Front.Ast.Init) =>
+          Option.some { fst := x, snd := { fst := t, snd := { fst := c, snd := { fst := init, snd := Bool.false } } } })
+        fun (_ : Unit) =>
+        safecc.Front.Sem.lfileDecl.match_5
+          (fun (x : Option safecc.Front.Ast.Decl) =>
+            Option (Prod String (Prod safecc.C.CType (Prod Bool (Prod (Option safecc.Front.Ast.Init) Bool)))))
+          (safecc.Front.Sem.lextern dcl)
+          (fun (d : safecc.Front.Ast.Decl) =>
+            safecc.Front.Sem.lfileDecl.match_1
+              (fun (x : Option (Prod String (Prod safecc.C.CType (Prod Bool (Option safecc.Front.Ast.Init))))) =>
+                Option (Prod String (Prod safecc.C.CType (Prod Bool (Prod (Option safecc.Front.Ast.Init) Bool)))))
+              (safecc.Front.Sem.ldecl dm ec st td d)
+              (fun (x : String) (t : safecc.C.CType) (c : Bool) =>
+                Option.some
+                  { fst := x, snd := { fst := t, snd := { fst := c, snd := { fst := Option.none, snd := Bool.true } } } })
+              fun (x : Option (Prod String (Prod safecc.C.CType (Prod Bool (Option safecc.Front.Ast.Init))))) =>
+              Option.none)
+          fun (_ : Unit) =>
+          safecc.Front.Sem.lfileDecl.match_5
+            (fun (x : Option safecc.Front.Ast.Decl) =>
+              Option (Prod String (Prod safecc.C.CType (Prod Bool (Prod (Option safecc.Front.Ast.Init) Bool)))))
+            (safecc.Front.Sem.lstatic dcl)
+            (fun (d : safecc.Front.Ast.Decl) =>
+              safecc.Front.Sem.lfileDecl.match_3
+                (fun (x : Option (Prod String (Prod safecc.C.CType (Prod Bool (Option safecc.Front.Ast.Init))))) =>
+                  Option (Prod String (Prod safecc.C.CType (Prod Bool (Prod (Option safecc.Front.Ast.Init) Bool)))))
+                (safecc.Front.Sem.ldecl dm ec st td d)
+                (fun (x : String) (t : safecc.C.CType) (c : Bool) (init : Option safecc.Front.Ast.Init) =>
+                  ite (Eq (init.isNone.and (safecc.Front.Sem.lincomplete t)) Bool.true) Option.none
+                    (Option.some
+                      { fst := x, snd := { fst := t, snd := { fst := c, snd := { fst := init, snd := Bool.false } } } }))
+                fun (_ : Unit) => Option.none)
+            fun (_ : Unit) => Option.none
+
+## safecc.Front.Sem.lunitOk
+kind: def
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 021fda0770fe979915e16f19334d007c46df61d68cb9269c90a785bacfadbb4a
+body-digest: 312398b5ddf837c3b9b6e7aa8b45f76b922876307d6f97e5e1d1a384656ce0d7
+type:
+    safecc.C.DataModel → Prod (List (Prod String safecc.Front.Sem.LFun)) (List safecc.Front.Sem.LObj) → Bool
+body:
+    fun (dm : safecc.C.DataModel) (r : Prod (List (Prod String safecc.Front.Sem.LFun)) (List safecc.Front.Sem.LObj)) =>
+      ((r.fst.all fun (p : Prod String safecc.Front.Sem.LFun) =>
+                safecc.Front.Sem.lbodyOk p.snd.ret p.snd.params p.snd.body).and
+            (r.snd.all fun (o : safecc.Front.Sem.LObj) => Option.all (safecc.Front.Sem.lconstI dm o.σ) o.init)).and
+        (safecc.Front.Sem.lmainOk r.fst)
+
 ## safecc.Front.Sem.LProg.Returns
 kind: def
 universes: []
