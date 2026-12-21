@@ -193,6 +193,10 @@ echo "qemu    ok   $n executables exited as expected"
 # The executables safecc compiles with run-time checks (`--checked`,
 # Compiler.compileChecked) must give that status too: a check never ends a
 # program without undefined behaviour.
+# tests/Run/ordinary has ordinary programs of the kind textbooks have
+# (sorting, lists in static pools, string functions, CRC, ...), tested the
+# same way; they measure the proved fragment on programs that were not
+# written to test the compiler (scripts/paper-numbers.sh).
 # tests/Run/ub has programs with undefined behaviour, which the interpreter
 # must report; tests/Run/reject has constraint violations, which safecc,
 # gcc and clang must all reject. tests/Run/trap has programs whose
@@ -201,7 +205,7 @@ echo "qemu    ok   $n executables exited as expected"
 hosts=()
 for c in gcc clang; do command -v "$c" >/dev/null 2>&1 && hosts+=("$c"); done
 n=0
-for f in tests/Run/*.c; do
+for f in tests/Run/*.c tests/Run/ordinary/*.c; do
   name="$(basename "$f" .c)"
   set +e; .lake/build/bin/safecc --run "$f" 2>"$dir/run.err"; want=$?; set -e
   if [ -s "$dir/run.err" ]; then
