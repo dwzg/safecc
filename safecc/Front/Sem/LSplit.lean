@@ -472,7 +472,9 @@ theorem lunitA_single {dm : DataModel} {frame : String → Nat} {ptrs : String �
         · exact lunitA_single _ _ rest r h
         · split at h
           · exact lunitA_single _ _ rest r h
-          · cases h
+          · split at h
+            · exact lunitA_single _ _ rest r h
+            · cases h
       · split at h
         · rename_i σ1 ht
           exact ⟨ltagDecl_single ht, lunitA_single _ _ rest r h⟩

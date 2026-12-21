@@ -561,11 +561,30 @@ def lextNames : Ast.ExtDecl → List String
   | .decl _ (.assert _ _) => []
   | .fn _ _ d _ _ => d.name?.toList
 
+/-- Whether the external declaration `e` declares `x` at most as an
+object with `extern` and without an initializer (§6.7.1, §6.9.2p1): a
+declaration of the identifier that is no definition, which declares the
+same object again if `x` is one (§6.2.2p4). -/
+def lextOnly (x : String) (e : Ast.ExtDecl) : Bool :=
+  !(lextNames e).contains x ||
+    match e with
+    | .decl _ (.decl (.storage "extern" :: _) [⟨_, none⟩]) => true
+    | _ => false
+
+/-- Whether the objects `os` declared so far have one of the identifier
+`x`, of the type `t`, `const`-qualified if `c`: for an identifier not in
+scope, an object declared with `extern` that the translation unit does
+not define (`lextObj`), which a declaration with `extern` of the same
+type declares again (§6.2.2p4, §6.7p4). -/
+def lextKnown (os : List (LObj × Bool)) (x : String) (t : CType) (c : Bool) : Bool :=
+  os.any fun p => p.1.name == x && decide (p.1.ty = t) && p.1.const == c
+
 /-- The object of a declaration of the identifier `x` at file scope with
 `extern` and without an initializer (§6.7.1, §6.9.2p1), which is no
 definition, of the type `t`, `const`-qualified if `c`, with the
 identifiers in scope `σ`, when no declaration of the translation unit
-after it declares `x` again: the object has external linkage (§6.2.2p4,
+after it declares `x` again, but with `extern` and without an initializer
+(`lextOnly`), as the same object: the object has external linkage (§6.2.2p4,
 p5) and the unit does not define it. It is of the program only if
 another translation unit defines it; an expression that uses it is then
 outside the program of the unit, which has no definition of it (§6.9p5).
@@ -629,9 +648,11 @@ declaration is one of:
   type (`ltagTdef`), which is then as the definition of the type above
   followed by a typedef declaration of the type.
 * a declaration of an object with `extern` and without an initializer
-  (§6.7.1, §6.9.2p1) of an identifier that no declaration before or after
-  it declares: an object the unit does not define (`lextObj`), which is
-  in no scope of the unit (§6.9p5).
+  (§6.7.1, §6.9.2p1) of an identifier that no declaration before it
+  declares and none after it but such declarations (`lextOnly`): an
+  object the unit does not define (`lextObj`), which is in no scope of
+  the unit (§6.9p5); and those declarations after it, which declare the
+  same object again, of the same type (`lextKnown`, §6.2.2p4, §6.7p4).
 No function or object the unit declares has a name of the
 implementation (`implName`), nor the identifier of an object the unit
 does not define (`lknown`, §6.7p3).
@@ -660,8 +681,10 @@ def lunitA (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer)
       match lfileDecl dm σ.ecs σ.stags σ.tds dcl with
       | some (x, t, c, init, ext) =>
         if ext && init.isNone && (σ.ids x).isNone && !lknown os x && !implName x &&
-            !rest.any (fun e => (lextNames e).contains x) then
+            rest.all (lextOnly x) then
           lunitA dm frame ptrs σ (os ++ [(lextObj σ x t c, false)]) rest
+        else if ext && init.isNone && (σ.ids x).isNone && lextKnown os x t c then
+          lunitA dm frame ptrs σ os rest
         else
         match lobjDecl dm ptrs σ os x t c init ext with
         | some (σ1, os1) => lunitA dm frame ptrs σ1 os1 rest
