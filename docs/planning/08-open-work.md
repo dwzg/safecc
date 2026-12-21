@@ -107,3 +107,72 @@ what the body of the function gives. The steps:
    and the floating-point functions `elabProgram` adds after
    `elabUnit`. The start-up may fail for lack of memory (§5.2.4.1), so
    the theorem assumes it succeeds.
+
+## Audit findings (2026-12-21)
+
+The reports are in `docs/audits/`. Each finding below was checked against
+the code.
+
+**Serious**
+
+- **`elabUnit_runStatic` was vacuous.** Its conclusion `∃ m0, … ∀ v m',
+  RunsFrom … m0 v m' → …` can be met by a memory `m0` whose frame counter
+  is already past the room. With that memory no run of `main` exists, so
+  the theorem guarantees nothing. The auditor's Lean proof checks.
+  - Being fixed: the statement is to be strengthened, and witnesses are
+    to show it holds of concrete programs.
+  - The source-to-ELF theorem must not be built on the old statement.
+- **The back-end theorems start from the core program, not the C source,
+  and the front end was missing from the trusted base.**
+  - The source-to-ELF theorem is in progress.
+  - The safety manual's table needs a row for the front end. Its "Sail
+    model" row overstates the bridge, which covers RV64 on bare metal
+    only.
+
+**Moderate**
+
+- `lunit` accepts some constraint violations that only the elaborator
+  rejects:
+  - `case` outside a `switch`;
+  - `break` or `continue` outside a loop;
+  - duplicate labels or `case` values;
+  - `goto` to a missing label;
+  - `return;` in a function that returns `int`;
+  - non-constant static initializers;
+  - `void main`;
+  - a parameter declared again in the body.
+
+  Together with `enum E` and repeated declarations in a block, this means
+  the accepted language is defined by the elaborator, not by the
+  semantics.
+- The surface semantics is stricter than C17 in two places:
+  - reading an uninitialized byte is undefined even through `unsigned
+    char`;
+  - unsequenced accesses to *different* bit-fields that share a byte are
+    undefined.
+- The surface semantics restates the elaborator's lowering in places: the
+  `.scratch` bit-field stores, `litName`, and `splitUnit`, which is argued
+  in prose and not proved.
+- The surface evaluation order of `n + p` and `n[p]` evaluates the
+  pointer first, as the elaborator does. `run_order` covers only the
+  integer fragment without side effects.
+- `compile_correct` fixes a single device-input function (0 by default),
+  although its comment says "every answer". The version for every input
+  is proved only for `toRv_correct` and `toRv_start_correct`.
+- `compile_correct`'s hypothesis that the program does not fail depends on
+  the compiler's frame sizes and stack placement. The safe and bounded
+  theorems do not have this dependence.
+- On RV32 the theorems cover the program after `Front.Wide` lowering,
+  which is not proved.
+
+**Minor**
+
+- A trap's status 134 cannot be told apart from `return 134`.
+- Volatile accesses to ordinary memory are not in the trace.
+- No headline theorem has a concrete-program witness yet; witnesses are
+  being added.
+- The surface semantics is looser than C17 in places that only strengthen
+  the theorems:
+  - bounds are checked per allocation;
+  - there is no effective-type rule;
+  - an automatic `const` object can be written through a cast.

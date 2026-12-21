@@ -1,0 +1,60 @@
+import safecc.Front.Sem.ElabRun
+open safecc safecc.C safecc.C.Interp safecc.Front safecc.Front.Sem
+
+namespace AuditDemo
+
+theorem lprotect_frames (ptrs : String → Pointer) :
+    ∀ (os : List LObj) (m : Mem), (lprotect ptrs os m).frames = m.frames
+  | [], _ => rfl
+  | o :: os, m => by
+    unfold lprotect
+    simp only [List.foldl_cons]
+    have := lprotect_frames ptrs os (if o.const then protectAt (ptrs o.name) m else m)
+    unfold lprotect at this
+    rw [this]
+    split
+    · unfold protectAt; split <;> rfl
+    · rfl
+
+/-- A surface memory whose frame counter is already past the room: no
+program returns from it. -/
+theorem noRun {dm : DataModel} (P : LProg) (ptrs : String → Pointer) (m0 : Mem)
+    (hni : ∀ o ∈ P.objs, o.init = none) (hf : P.room < m0.frames) (v : SV) (m' : Mem) :
+    ¬ P.RunsFrom dm ptrs m0 v m' := by
+  rintro ⟨m1, hl, d, call, f, -, -, h⟩
+  rw [linitObjs_none ptrs P.objs m0 hni] at hl
+  cases hl
+  have hp := lprotect_frames ptrs P.objs m0
+  split at h
+  · have := h.1; omega
+  · obtain ⟨m2, h1, -⟩ := h
+    have := h1.1
+    simp only at this
+    omega
+
+/-- The conclusion of `elabUnit_runStatic`, for every unit whose objects
+have no initializer, obtained with a junk `m0` that makes the
+implication vacuous: the third conjunct of `elabUnit_runStaticM` (the
+whole simulation) is never used. -/
+theorem runStatic_vacuous {t : Target} {pf : Platform} {frame : String → Nat}
+    {tu : Ast.TransUnit} {fs : List (String × LFun)} {os : List LObj} {prog : Program}
+    {used : List String} {ctx : Ctx Stmt} {m : Mem} {mainPtr : Pointer} (hs : PSane t.dataModel)
+    (hdmt : t.dataModel = .lp64 ∨ t.dataModel = .ilp32)
+    (hu : lunit t.dataModel frame (fun x => (ctx.globals.lookup x).getD default)
+      { ids := fun _ => none } (Ast.splitUnit tu) = some (fs, os))
+    (hmain : ∀ f, fs.lookup "main" = some f →
+      f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
+    (he : Elab.elabUnit t.dataModel tu = .ok (prog, used))
+    (hst : startProgram t prog pf = .ok (ctx, m, mainPtr)) (hfr : pf.frame = frame)
+    (hni : ∀ o ∈ os, o.init = none) :
+    ∃ m0, ZeroObjs t.dataModel (os ++ argvObjs (fs.lookup "main"))
+        (fun x => (ctx.globals.lookup x).getD default) m0 ∧
+      ∀ v m', ({ funs := fun g => fs.lookup g, room := pf.frameRoom, objs := os,
+                 startFrame := frame ".start" } : LProg).RunsFrom
+          t.dataModel (fun x => (ctx.globals.lookup x).getD default) m0 v m' →
+        False := by
+  obtain ⟨m0, hz, -, -⟩ := elabUnit_runStaticM hs hdmt hu hmain he hst hfr
+  exact ⟨{ m0 with frames := pf.frameRoom + 1 }, hz,
+    fun v m' hr => noRun _ _ _ hni (by simp) v m' hr⟩
+
+end AuditDemo
