@@ -21,9 +21,13 @@ does not fail (`LTS.safe_of_run`, `cLTS_safe_of_runMain`), and the two
 theorems compose (`elabUnit_compile_exit`, `elabUnit_compile_exit_funs`):
 the process the executable makes exits with the value `main` returns
 (§5.1.2.2.3), never fails, never runs forever, and its accesses to
-devices are those of the program. `safecc_tests/EndToEnd.lean`
-instantiates the theorem for a concrete program, every hypothesis
-discharged.
+devices are those of the program, whatever the devices answer to reads
+of their registers (`compile_correct_input`: one executable serves every
+input). `elabUnit_compile_exit_src` states it with the surface run
+started from the memory the source defines (`InitMem`, `RunsFrom`), so
+that the memory of the core start-up plays no part in it.
+`safecc_tests/EndToEnd.lean` instantiates the theorems for a concrete
+program, every hypothesis discharged.
 -/
 
 namespace safecc.Front.Sem
@@ -287,6 +291,34 @@ theorem compile_exit_of_runMain {t : Target} {prog : Program} {ly : Layout} {o :
   · rintro ⟨rfl, rfl⟩
     exact ⟨_, (hterm _ _).mpr ⟨rfl, rfl⟩, rfl⟩
 
+/-- `compile_exit_of_runMain`, for every answer of the devices: a core
+program that returns from `main` under the interpreter on the platform
+whose devices answer by `I` makes the machine of the executable whose
+devices answer by `I` (`compile_correct_input`) never fail, terminate
+with `main`'s value as its exit status and the accesses to devices of the
+run as its trace, with no other, and not run forever. -/
+theorem compile_exit_of_runMain_input {t : Target} {prog : Program} {ly : Layout} {o : Compiled}
+    {ctx : Ctx Stmt} {m : Mem} {p : Pointer} {img : Rv.Elf.Image} {s : Rv.State}
+    {fuel : Nat} {x : Int} {m' : Mem} (ht : t ∈ Target.all) (hc : compile t prog ly = .ok o)
+    (hst : startProgram t prog (Stk.stackPlatform o.pf o.top) = .ok (ctx, m, p))
+    (hp : Rv.Elf.parse o.file = some img) (hs : EmitProof.Loads img s) (I : Rv.Input)
+    (hrun : runMain t prog ((Stk.stackPlatform o.pf o.top).withInput I) fuel =
+      .ok (.int .int x, m')) :
+    let L := Rv.eflts ((o.cfg t).withInput I)
+    L.Safe s ∧ (∀ y tr, L.Terminates s y tr ↔ y = x ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
+      ¬ L.Diverges s := by
+  obtain ⟨hsafe, hterm, hdiv⟩ :=
+    cLTS_safe_of_runMain hrun (Pipeline.startProgram_withInput (pf := Stk.stackPlatform o.pf o.top) I hst)
+  obtain ⟨hS, hT, hD, -⟩ := compile_correct_input ht hc hst hp hs I hsafe
+  refine ⟨hS, fun y tr => ?_, fun h => hdiv (hD.mpr h)⟩
+  rw [hT y tr]
+  constructor
+  · rintro ⟨tr0, h1, rfl⟩
+    obtain ⟨rfl, rfl⟩ := (hterm y tr0).mp h1
+    exact ⟨rfl, rfl⟩
+  · rintro ⟨rfl, rfl⟩
+    exact ⟨_, (hterm _ _).mpr ⟨rfl, rfl⟩, rfl⟩
+
 /-- **The C source to the process, end to end** (§5.1.2.2.3).
 
 Let `tu` be a translation unit on a supported target `t` (RV64 or RV32),
@@ -319,14 +351,20 @@ and let the following hold.
    with the memory `m'` (`LProg.Returns`, at some depth of calls).
 
 Then, first, `m` is the memory the surface semantics starts `main`
-from: there is a memory `m0` in which each object of `tu`, and the
-object for the arguments of `main`, is an allocation of its own with all
-bytes zero (`ZeroObjs`, §6.7.9p10), from which the initializations of
-the objects (`linitObjs`, §5.1.2p1, §6.7.9), whenever they succeed, and
-the placing of the `const` objects in read-only storage (`lprotect`,
-§6.7.3p6) make `m`. And, second, `v` is a value of `int`, and the
-process on the machine with the exit code, in an execution environment
-that provides `exit` (`Rv.eflts`):
+from: the memory `m0` the program starts with (`InitMem`, defined from
+the source and the platform alone, and only one memory is it), in which
+each object of `tu`, and the object for the arguments of `main`, is an
+allocation of its own with all bytes zero (`ZeroObjs`, §6.7.9p10), is
+such that the initializations of the objects (`linitObjs`, §5.1.2p1,
+§6.7.9), whenever they succeed, and the placing of the `const` objects
+in read-only storage (`lprotect`, §6.7.3p6) make `m` from it
+(`elabUnit_compile_exit_src` takes the surface run from `m0` instead).
+And, second, `v` is a value of `int`, and, whatever the devices answer
+to reads of their registers (every input `I`, §6.7.3p7; one file serves
+them all, `compile_withInput`; a device that changes with time is one
+such input for each run, `Rv.frun_limit`), the process on the machine
+with the exit code, in an execution environment that provides `exit`
+(`Rv.eflts`):
 
 * never fails (`Safe`);
 * terminates, with exit status `v` (the argument of the `exit` system
@@ -350,21 +388,86 @@ theorem elabUnit_compile_exit {t : Target} {tu : Ast.TransUnit} {fs : List (Stri
     (hr : ({ funs := fun g => fs.lookup g, room := o.pf.frameRoom, objs := os,
              startFrame := o.pf.frame ".start" } : LProg).Returns t.dataModel
           ((ctx.globals.lookup ".argv").getD default) m v m') :
-    (∃ m0, ZeroObjs t.dataModel (os ++ argvObjs (fs.lookup "main"))
+    (∃ m0, InitMem t.dataModel t.xlen (Stk.stackPlatform o.pf o.top)
+        (os ++ argvObjs (fs.lookup "main")) (startFuns fs) m0 ∧
+      ZeroObjs t.dataModel (os ++ argvObjs (fs.lookup "main"))
         (fun x => (ctx.globals.lookup x).getD default) m0 ∧
       ∀ m1, linitObjs t.dataModel (fun x => (ctx.globals.lookup x).getD default) os m0 = .ok m1 →
         m = lprotect (fun x => (ctx.globals.lookup x).getD default) os m1) ∧
-    let L := Rv.eflts (o.cfg t)
-    t.dataModel.inRange .int v.toInt ∧ L.Safe s ∧
+    t.dataModel.inRange .int v.toInt ∧ ∀ I : Rv.Input,
+    let L := Rv.eflts ((o.cfg t).withInput I)
+    L.Safe s ∧
       (∀ x tr, L.Terminates s x tr ↔
         x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
       ¬ L.Diverges s := by
   obtain ⟨hps, hdm⟩ := psane_target ht
-  obtain ⟨m0, -, hz, hm, -⟩ :=
+  obtain ⟨m0, hi, hz, hm, -⟩ :=
     elabUnit_runStaticM (pf := Stk.stackPlatform o.pf o.top) hps hdm hu hmain he hst rfl
-  obtain ⟨hin, N, hN⟩ :=
+  obtain ⟨hin, -⟩ :=
     elabUnit_runStart (pf := Stk.stackPlatform o.pf o.top) hps hdm hu hmain he hst rfl hr
-  exact ⟨⟨m0, hz, hm⟩, hin, compile_exit_of_runMain ht hc hst hp hs (hN N (Nat.le_refl N)).1⟩
+  refine ⟨⟨m0, hi, hz, hm⟩, hin, fun I => ?_⟩
+  obtain ⟨-, N, hN⟩ :=
+    elabUnit_runStart (pf := (Stk.stackPlatform o.pf o.top).withInput I) (ctx := ctx.withInput I)
+      hps hdm hu hmain he (Pipeline.startProgram_withInput I hst) rfl hr
+  exact compile_exit_of_runMain_input ht hc hst hp hs I (hN N (Nat.le_refl N)).1
+
+/-- **The C source to the process, from the memory the source defines**
+(§5.1.2.2.3). As `elabUnit_compile_exit`, with the surface run started
+from the memory the program starts with, which the source and the
+platform define (`InitMem`; only one memory is it) rather than from the
+memory the core start-up gives: when, from it, the program initializes
+its objects (§5.1.2p1, §6.7.9), places the `const` ones in read-only
+storage (§6.7.3p6) and `main` returns `v` with the memory `m'`
+(`LProg.RunsFrom`, at some depth of calls; with parameters, `main` is
+called with `argc` 0 and `argv` pointing to the object for the
+arguments, §5.1.2.2.1p2), then `v` is a value of `int`, and, whatever the
+devices answer (every input `I`, §6.7.3p7), the process the executable
+makes never fails, terminates with exit status `v` and the accesses of
+`main` to devices as its trace (§5.1.2.3p6), with no other, and does not
+run forever. The core start-up (`hst`) is assumed to succeed, which it
+may fail to do only for a lack of memory (§5.2.4.1); its memory plays no
+part in the statement. That the initializations succeed is part of the
+hypothesis `RunsFrom`: it does not hold of every unit the fragment and
+the elaborator accept, as the elaborator folds address constants that
+the surface semantics finds undefined, such as `int a[3]; int *p = a + 5;`
+(§6.5.6p8) or arithmetic on a pointer made from an integer. -/
+theorem elabUnit_compile_exit_src {t : Target} {tu : Ast.TransUnit}
+    {fs : List (String × LFun)} {os : List LObj} {prog : Program} {used : List String}
+    {ly : Layout} {o : Compiled} {ctx : Ctx Stmt} {m : Mem} {p : Pointer} {img : Rv.Elf.Image}
+    {s : Rv.State} (ht : t ∈ Target.all)
+    (hu : lunit t.dataModel o.pf.frame (fun x => (ctx.globals.lookup x).getD default)
+      { ids := fun _ => none } (Ast.splitUnit tu) = some (fs, os))
+    (hmain : ∀ f, fs.lookup "main" = some f →
+      f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
+    (he : Elab.elabUnit t.dataModel tu = .ok (prog, used))
+    (hc : compile t prog ly = .ok o)
+    (hst : startProgram t prog (Stk.stackPlatform o.pf o.top) = .ok (ctx, m, p))
+    (hp : Rv.Elf.parse o.file = some img) (hs : EmitProof.Loads img s)
+    {m0 : Mem} (hi : InitMem t.dataModel t.xlen (Stk.stackPlatform o.pf o.top)
+      (os ++ argvObjs (fs.lookup "main")) (startFuns fs) m0)
+    {v : SV} {m' : Mem}
+    (hr : ({ funs := fun g => fs.lookup g, room := o.pf.frameRoom, objs := os,
+             startFrame := o.pf.frame ".start" } : LProg).RunsFrom t.dataModel
+          (fun x => (ctx.globals.lookup x).getD default) m0 v m') :
+    t.dataModel.inRange .int v.toInt ∧ ∀ I : Rv.Input,
+    let L := Rv.eflts ((o.cfg t).withInput I)
+    L.Safe s ∧
+      (∀ x tr, L.Terminates s x tr ↔
+        x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
+      ¬ L.Diverges s := by
+  obtain ⟨hps, hdm⟩ := psane_target ht
+  have key : ∀ I : Rv.Input, t.dataModel.inRange .int v.toInt ∧ ∃ N, ∀ n, N ≤ n →
+      runMain t prog ((Stk.stackPlatform o.pf o.top).withInput I) n = .ok (.int .int v.toInt, m') ∧
+        runProgram t prog n ((Stk.stackPlatform o.pf o.top).withInput I) = .ok v.toInt := by
+    intro I
+    obtain ⟨m0', hi', -, -, hrun⟩ :=
+      elabUnit_runStaticM (pf := (Stk.stackPlatform o.pf o.top).withInput I)
+        (ctx := ctx.withInput I) hps hdm hu hmain he (Pipeline.startProgram_withInput I hst) rfl
+    obtain rfl : m0' = m0 := Option.some.inj (hi'.symm.trans hi)
+    exact hrun v m' hr
+  refine ⟨(key (o.cfg t).platform.input).1, fun I => ?_⟩
+  obtain ⟨-, N, hN⟩ := key I
+  exact compile_exit_of_runMain_input ht hc hst hp hs I (hN N (Nat.le_refl N)).1
 
 /-- **The C source to the process, for programs of functions**
 (§5.1.2.2.3). As `elabUnit_compile_exit`, for a translation unit without
@@ -373,10 +476,10 @@ objects of its own (its only object is the implementation's,
 the start-up of the core program leaves (`LProg.Returns`; with
 parameters, `main` is called with `argc` 0 and `argv` pointing to the
 object for the arguments, §5.1.2.2.1p2): if `main` returns `v` with the
-memory `m'` there, then `v` is a value of `int`, and the process the
-executable makes never fails, terminates with exit status `v` and the
-accesses of `main` to devices as its trace, with no other, and does not
-run forever. -/
+memory `m'` there, then `v` is a value of `int`, and, whatever the devices answer (every
+input `I`, §6.7.3p7), the process the executable makes never fails,
+terminates with exit status `v` and the accesses of `main` to devices as
+its trace, with no other, and does not run forever. -/
 theorem elabUnit_compile_exit_funs {t : Target} {tu : Ast.TransUnit}
     {fs : List (String × LFun)} {prog : Program} {used : List String} {ly : Layout}
     {o : Compiled} {ctx : Ctx Stmt} {m : Mem} {p : Pointer} {img : Rv.Elf.Image}
@@ -393,14 +496,19 @@ theorem elabUnit_compile_exit_funs {t : Target} {tu : Ast.TransUnit}
     {v : SV} {m' : Mem}
     (hr : ({ LProg.ofList fs o.pf.frameRoom with startFrame := o.pf.frame ".start" } :
       LProg).Returns t.dataModel ((ctx.globals.lookup ".argv").getD default) m v m') :
-    let L := Rv.eflts (o.cfg t)
-    t.dataModel.inRange .int v.toInt ∧ L.Safe s ∧
+    t.dataModel.inRange .int v.toInt ∧ ∀ I : Rv.Input,
+    let L := Rv.eflts ((o.cfg t).withInput I)
+    L.Safe s ∧
       (∀ x tr, L.Terminates s x tr ↔
         x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
       ¬ L.Diverges s := by
   obtain ⟨hps, -⟩ := psane_target ht
-  obtain ⟨hin, N, hN⟩ :=
+  obtain ⟨hin, -⟩ :=
     elabUnit_run (pf := Stk.stackPlatform o.pf o.top) hps hu hmain he hst rfl hr
-  exact ⟨hin, compile_exit_of_runMain ht hc hst hp hs (hN N (Nat.le_refl N)).1⟩
+  refine ⟨hin, fun I => ?_⟩
+  obtain ⟨-, N, hN⟩ :=
+    elabUnit_run (pf := (Stk.stackPlatform o.pf o.top).withInput I) (ctx := ctx.withInput I)
+      hps hu hmain he (Pipeline.startProgram_withInput I hst) rfl hr
+  exact compile_exit_of_runMain_input ht hc hst hp hs I (hN N (Nat.le_refl N)).1
 
 end safecc.Front.Sem
