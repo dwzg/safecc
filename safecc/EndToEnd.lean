@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Compiler.Compile
 import safecc.Front.Sem.ElabRun
+import safecc.Front.Sem.LInit
 import safecc.C.MachineEquiv
 
 /-!
@@ -427,10 +428,9 @@ makes never fails, terminates with exit status `v` and the accesses of
 run forever. The core start-up (`hst`) is assumed to succeed, which it
 may fail to do only for a lack of memory (§5.2.4.1); its memory plays no
 part in the statement. That the initializations succeed is part of the
-hypothesis `RunsFrom`: it does not hold of every unit the fragment and
-the elaborator accept, as the elaborator folds address constants that
-the surface semantics finds undefined, such as `int a[3]; int *p = a + 5;`
-(§6.5.6p8) or arithmetic on a pointer made from an integer. -/
+hypothesis `RunsFrom` here; `elabUnit_linitObjs` proves it of every unit
+`lunit` accepts, and `elabUnit_compile_exit_init` states this theorem
+without it. -/
 theorem elabUnit_compile_exit_src {t : Target} {tu : Ast.TransUnit}
     {fs : List (String × LFun)} {os : List LObj} {prog : Program} {used : List String}
     {ly : Layout} {o : Compiled} {ctx : Ctx Stmt} {m : Mem} {p : Pointer} {img : Rv.Elf.Image}
@@ -468,6 +468,82 @@ theorem elabUnit_compile_exit_src {t : Target} {tu : Ast.TransUnit}
   refine ⟨(key (o.cfg t).platform.input).1, fun I => ?_⟩
   obtain ⟨-, N, hN⟩ := key I
   exact compile_exit_of_runMain_input ht hc hst hp hs I (hN N (Nat.le_refl N)).1
+
+/-- The addresses of a supported target have as many bits as its
+pointers. -/
+theorem xlen_target {t : Target} (ht : t ∈ Target.all) :
+    t.xlen = 8 * t.dataModel.sizeofPointer := by
+  simp only [Target.all, List.mem_cons, List.not_mem_nil, or_false] at ht
+  rcases ht with rfl | rfl <;> rfl
+
+/-- **The initializations of a translation unit of the fragment succeed**
+(§5.1.2p1, §6.7.9p4). For a unit that `lunit` accepts, with its objects
+where the core start-up puts them, the initializations of its objects with
+static storage duration in the surface semantics (`linitObjs`) succeed
+from the memory the source defines (`InitMem`): `lunit` checks that each
+constant initializer is evaluated without an undefined behaviour
+(`linitC`: no pointer arithmetic leaves its object, §6.5.6p8, and no
+conversion gives a pointer misaligned for its type, §6.3.2.3p7). -/
+theorem elabUnit_linitObjs {t : Target} {pf : Platform} {frame : String → Nat}
+    {tu : Ast.TransUnit} {fs : List (String × LFun)} {os : List LObj} {prog : Program}
+    {used : List String} {ctx : Ctx Stmt} {m : Mem} {p : Pointer} (ht : t ∈ Target.all)
+    (hu : lunit t.dataModel frame (fun x => (ctx.globals.lookup x).getD default)
+      { ids := fun _ => none } (Ast.splitUnit tu) = some (fs, os))
+    (hmain : ∀ f, fs.lookup "main" = some f →
+      f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
+    (he : Elab.elabUnit t.dataModel tu = .ok (prog, used))
+    (hst : startProgram t prog pf = .ok (ctx, m, p)) (hfr : pf.frame = frame)
+    {m0 : Mem} (hi : InitMem t.dataModel t.xlen pf (os ++ argvObjs (fs.lookup "main"))
+      (startFuns fs) m0) :
+    ∃ m1, linitObjs t.dataModel (fun x => (ctx.globals.lookup x).getD default) os m0 = .ok m1 := by
+  obtain ⟨hps, hdm⟩ := psane_target ht
+  obtain ⟨m0', hi', hz, -⟩ := elabUnit_runStaticM hps hdm hu hmain he hst hfr
+  obtain rfl : m0' = m0 := Option.some.inj (hi'.symm.trans hi)
+  exact linitObjs_init hu hi hz (fun o ho => List.mem_append_left _ ho)
+    (Nat.le_of_eq (xlen_target ht))
+
+/-- **The C source to the process, from the memory the source defines,
+with the initializations proved** (§5.1.2.2.3). As
+`elabUnit_compile_exit_src`, without the hypothesis that the objects are
+initialized: from the memory the source defines (`InitMem`), the
+initializations of the objects (§5.1.2p1, §6.7.9) succeed, with the
+memory `m1` (`elabUnit_linitObjs`); and when, with the `const` objects
+then in read-only storage (§6.7.3p6), `main` returns `v` with the memory
+`m'` (`LProg.Returns`, at some depth of calls; with parameters, `main` is
+called with `argc` 0 and `argv` pointing to the object for the arguments,
+§5.1.2.2.1p2), then `v` is a value of `int`, and, whatever the devices
+answer (every input `I`, §6.7.3p7), the process the executable makes
+never fails, terminates with exit status `v` and the accesses of `main`
+to devices as its trace (§5.1.2.3p6), with no other, and does not run
+forever. -/
+theorem elabUnit_compile_exit_init {t : Target} {tu : Ast.TransUnit}
+    {fs : List (String × LFun)} {os : List LObj} {prog : Program} {used : List String}
+    {ly : Layout} {o : Compiled} {ctx : Ctx Stmt} {m : Mem} {p : Pointer} {img : Rv.Elf.Image}
+    {s : Rv.State} (ht : t ∈ Target.all)
+    (hu : lunit t.dataModel o.pf.frame (fun x => (ctx.globals.lookup x).getD default)
+      { ids := fun _ => none } (Ast.splitUnit tu) = some (fs, os))
+    (hmain : ∀ f, fs.lookup "main" = some f →
+      f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
+    (he : Elab.elabUnit t.dataModel tu = .ok (prog, used))
+    (hc : compile t prog ly = .ok o)
+    (hst : startProgram t prog (Stk.stackPlatform o.pf o.top) = .ok (ctx, m, p))
+    (hp : Rv.Elf.parse o.file = some img) (hs : EmitProof.Loads img s)
+    {m0 : Mem} (hi : InitMem t.dataModel t.xlen (Stk.stackPlatform o.pf o.top)
+      (os ++ argvObjs (fs.lookup "main")) (startFuns fs) m0) :
+    ∃ m1, linitObjs t.dataModel (fun x => (ctx.globals.lookup x).getD default) os m0 = .ok m1 ∧
+    ∀ v m', ({ funs := fun g => fs.lookup g, room := o.pf.frameRoom, objs := os,
+               startFrame := o.pf.frame ".start" } : LProg).Returns t.dataModel
+            ((fun x => (ctx.globals.lookup x).getD default) ".argv")
+            (lprotect (fun x => (ctx.globals.lookup x).getD default) os m1) v m' →
+    t.dataModel.inRange .int v.toInt ∧ ∀ I : Rv.Input,
+    let L := Rv.eflts ((o.cfg t).withInput I)
+    L.Safe s ∧
+      (∀ x tr, L.Terminates s x tr ↔
+        x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
+      ¬ L.Diverges s := by
+  obtain ⟨m1, h1⟩ := elabUnit_linitObjs ht hu hmain he hst rfl hi
+  exact ⟨m1, h1, fun v m' hr =>
+    elabUnit_compile_exit_src ht hu hmain he hc hst hp hs hi ⟨m1, h1, hr⟩⟩
 
 /-- **The C source to the process, for programs of functions**
 (§5.1.2.2.3). As `elabUnit_compile_exit`, for a translation unit without

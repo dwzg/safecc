@@ -85,6 +85,24 @@ theorem alloc_eq {m m' : Mem} {k : AllocKind} {sz al : Nat} {ro : Bool} {init : 
     exact ⟨_, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   · cases h
 
+/-- An allocation is aligned as asked, ends below the limit of the
+memory, which it keeps (§6.2.8p1, `Mem.fits`). -/
+theorem alloc_fits {m m' : Mem} {k : AllocKind} {sz al : Nat} {ro : Bool} {init : List MemByte}
+    {id : AllocId} (h : m.alloc k sz al ro init = some (m', id)) :
+    ∃ a : Allocation, m'.allocs[id]? = some a ∧ a.base % max al 1 = 0 ∧
+      a.base + a.size < m.limit ∧ m'.limit = m.limit := by
+  unfold Mem.alloc at h
+  dsimp only at h
+  split at h
+  · rename_i hf
+    simp only [Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    simp only [Mem.fits, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hf
+    exact ⟨Allocation.mk k (m.place m.slots (max sz 1) (max al 1)) (max sz 1) true ro false
+      (List.take (max sz 1) (init ++ List.replicate (max sz 1) MemByte.uninit)),
+      by simp, hf.1.1.1, by dsimp only; omega, rfl⟩
+  · cases h
+
 /-- What the loop of start-up over the functions keeps, having allocated
 the functions `F` after the allocations `A0` (of the objects with static
 storage duration): the allocations `A0` stay, each later one is of one
@@ -549,14 +567,16 @@ def GlobalAt (dm : DataModel) (E : TypeEnv) (gl : List (Ident × Pointer)) (m : 
   ∃ p id a sz al, gl.lookup g.name = some p ∧ p.prov = .alloc id ∧ m.allocs[id]? = some a ∧
     a.base = p.addr ∧ sizeAlign dm E g.ty = some (sz, al) ∧ a.size = sz ∧
     a.bytes = List.replicate sz (.byte 0 .empty) ∧ a.kind = .object ∧ a.live = true ∧
-    a.readOnly = false
+    a.readOnly = false ∧ a.base % max al 1 = 0 ∧ a.base + a.size < m.limit
 
 theorem GlobalAt.mono {E : TypeEnv} {gl gl' : List (Ident × Pointer)} {m m' : Mem}
     {g : GlobalVar} (h : GlobalAt dm E gl m g) (hl : gl'.lookup g.name = gl.lookup g.name)
-    (hm : ∀ (i : AllocId) (a : Allocation), m.allocs[i]? = some a → m'.allocs[i]? = some a) :
+    (hm : ∀ (i : AllocId) (a : Allocation), m.allocs[i]? = some a → m'.allocs[i]? = some a)
+    (hlim : m'.limit = m.limit) :
     GlobalAt dm E gl' m' g := by
-  obtain ⟨p, id, a, sz, al, h1, h2, h3, h4⟩ := h
-  exact ⟨p, id, a, sz, al, hl.trans h1, h2, hm id a h3, h4⟩
+  obtain ⟨p, id, a, sz, al, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12⟩ := h
+  exact ⟨p, id, a, sz, al, hl.trans h1, h2, hm id a h3, h4, h5, h6, h7, h8, h9, h10, h11,
+    by rw [hlim]; exact h12⟩
 
 /-- What the loop of start-up over the objects with static storage
 duration keeps, having allocated the objects `G`: each allocation is no
@@ -600,6 +620,7 @@ theorem forIn_globals (hs : PSane dm) {E : TypeEnv} (hE : ∀ ci ∈ E, 0 < ci.s
     have hpos := sizeAlign_posE hs hE g.ty hsa
     have hmax : max sz 1 = sz := by omega
     obtain ⟨a, hal, hid, hk, hasz, hlive, hro, hbytes⟩ := alloc_eq ha
+    obtain ⟨a', hfa, hfl⟩ := alloc_fits ha
     rw [hmax] at hasz hbytes
     have hget : m'.allocs[id]? = some a := by
       rw [hal, hid, List.getElem?_append_right (Nat.le_refl _)]; simp
@@ -659,14 +680,17 @@ theorem forIn_globals (hs : PSane dm) {E : TypeEnv} (hE : ∀ ci ∈ E, 0 < ci.s
     · intro g' hg'
       simp only [List.mem_append, List.mem_singleton] at hg'
       rcases hg' with hg' | rfl
-      · refine (hi.2.2.2 g' hg').mono ?_ hold
+      · refine (hi.2.2.2 g' hg').mono ?_ hold hfl.2.2
         dsimp only
         rw [List.lookup_cons, beq_eq_false_iff_ne.2 (hnd g' hg')]
       · refine ⟨⟨.alloc id, m'.allocs[id]!.base⟩, id, a, sz, al, by simp, rfl, hget,
           by rw [hget!], hsa, hasz, ?_,
-          hk, hlive, hro⟩
-        rw [hbytes]
-        simp
+          hk, hlive, hro, ?_, ?_⟩
+        · rw [hbytes]
+          simp
+        · obtain rfl := Option.some.inj (hfa.symm.trans hget); exact hfl.1
+        · obtain rfl := Option.some.inj (hfa.symm.trans hget)
+          dsimp only; rw [hfl.2.2]; exact hfl.2.1
 
 /-- The objects `gs` with static storage duration of a core program
 allocated in `m`, in order, as `allocObjs` allocates those of a
@@ -756,7 +780,7 @@ theorem startProgram_globalsE {t : Target} {prog : Program} {pf : Platform} {ctx
         p.prov = .alloc id ∧ m0.allocs[id]? = some a ∧ a.base = p.addr ∧
         sizeAlign t.dataModel E g.ty = some (sz, al) ∧ a.size = sz ∧
         a.bytes = List.replicate sz (.byte 0 .empty) ∧ a.kind = .object ∧ a.live = true ∧
-        a.readOnly = false) ∧
+        a.readOnly = false ∧ a.base % max al 1 = 0 ∧ a.base + a.size < m0.limit) ∧
       (∀ x p, ctx.globals.lookup x = some p → x ∈ prog.globals.map (·.name)) ∧
       (∀ x y p q id, ctx.globals.lookup x = some p → ctx.globals.lookup y = some q →
         p.prov = .alloc id → q.prov = .alloc id → x = y) ∧
@@ -888,9 +912,16 @@ theorem startProgram_globalsE {t : Target} {prog : Program} {pf : Platform} {ctx
   refine ⟨rfl, rfl, rfl, rfl, hmp, by simpa using hF3, r.1, hsm, fun g hg => ?_,
     fun x p hp => by simpa using (hG2 x p hp).1, hG3, ?_, ⟨m2, hst, rfl⟩,
     markRO_small _ _ (storeAll_small hsm hst), ?_, ?_, ?_⟩
-  · refine (hG4 g (by simpa using hg)).mono rfl fun i a hi => ?_
-    rw [he, List.getElem?_append_left (List.getElem?_eq_some_iff.1 hi).1]
-    exact hi
+  · refine (hG4 g (by simpa using hg)).mono rfl (fun i a hi => ?_) ?_
+    · rw [he, List.getElem?_append_left (List.getElem?_eq_some_iff.1 hi).1]
+      exact hi
+    · refine forIn_inv (fun s : Mem × List (Ident × Pointer) × List AllocId =>
+        s.1.limit = g1.1.limit) _ _ _ _ (fun f _ s r0 hi h0 => ?_) rfl hr
+      split at h0
+      · cases h0
+        obtain ⟨-, -, -, -, e⟩ := alloc_fits (by assumption)
+        exact ⟨_, rfl, e.trans hi⟩
+      · cases h0
   · intro x c p q hp hq heq
     obtain ⟨-, i, hpi, hlt⟩ := hG2 x p hp
     obtain ⟨j, a, hqj, hle, -, -⟩ := hF2 c q hq
@@ -955,7 +986,7 @@ theorem startProgram_globalsRO {t : Target} {prog : Program} {pf : Platform} {ct
         p.prov = .alloc id ∧ m0.allocs[id]? = some a ∧ a.base = p.addr ∧
         sizeAlign t.dataModel [] g.ty = some (sz, al) ∧ a.size = sz ∧
         a.bytes = List.replicate sz (.byte 0 .empty) ∧ a.kind = .object ∧ a.live = true ∧
-        a.readOnly = false) ∧
+        a.readOnly = false ∧ a.base % max al 1 = 0 ∧ a.base + a.size < m0.limit) ∧
       (∀ x p, ctx.globals.lookup x = some p → x ∈ prog.globals.map (·.name)) ∧
       (∀ x y p q id, ctx.globals.lookup x = some p → ctx.globals.lookup y = some q →
         p.prov = .alloc id → q.prov = .alloc id → x = y) ∧
@@ -991,7 +1022,7 @@ theorem startProgram_globals {t : Target} {prog : Program} {pf : Platform} {ctx 
         p.prov = .alloc id ∧ m0.allocs[id]? = some a ∧ a.base = p.addr ∧
         sizeAlign t.dataModel [] g.ty = some (sz, al) ∧ a.size = sz ∧
         a.bytes = List.replicate sz (.byte 0 .empty) ∧ a.kind = .object ∧ a.live = true ∧
-        a.readOnly = false) ∧
+        a.readOnly = false ∧ a.base % max al 1 = 0 ∧ a.base + a.size < m0.limit) ∧
       (∀ x p, ctx.globals.lookup x = some p → x ∈ prog.globals.map (·.name)) ∧
       (∀ x y p q id, ctx.globals.lookup x = some p → ctx.globals.lookup y = some q →
         p.prov = .alloc id → q.prov = .alloc id → x = y) ∧

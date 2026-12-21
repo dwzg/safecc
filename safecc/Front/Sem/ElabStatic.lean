@@ -107,7 +107,8 @@ theorem staticItems_scalar {t : QType} {leaves : List Leaf} {used : Nat} {s s' :
     (h : staticItems t leaves used s = .ok ((items, ty), s')) :
     ty = completeArray t.ty used ∧ (∃ rs, s' = { s with refs := rs ++ s.refs }) ∧
       AllItems s (leaves.filter (·.pick.isNone)) items := by
-  unfold staticItems at h
+  replace h := staticItems_C h
+  unfold staticItemsC at h
   obtain ⟨⟨⟨lv1, pk⟩, s0⟩, h0, -⟩ := bind_ok.1 h
   obtain ⟨e0, hs0, -⟩ := resolveUnions_ok hcons h0
   simp only at e0

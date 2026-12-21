@@ -324,7 +324,8 @@ theorem staticItems_state {t : QType} {leaves : List Leaf} {used : Nat} {s s' : 
       l.off = l'.off → l.ty = l'.ty → j = j')
     (h : staticItems t leaves used s = .ok (r, s')) :
     ∃ refs, s' = { s with refs := refs } ∧ r.2 = completeArray t.ty used := by
-  unfold staticItems at h
+  replace h := staticItems_C h
+  unfold staticItemsC at h
   simp only [bind, StateT.bind, Except.bind] at h
   obtain ⟨⟨rl, s1⟩, h1, h⟩ := bind_ok.1 h
   obtain ⟨e1, e2, -⟩ := resolveUnions_ok hcons h1

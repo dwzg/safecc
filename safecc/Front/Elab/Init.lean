@@ -273,9 +273,77 @@ def autoStores (t : QType) (lv : Expr) (leaves : List Leaf) (used : Nat) :
   for l in leaves do out := out ++ [← store l.ty l.lv l.val l.bits]
   return (out, ty)
 
+/-- The size of the object with static storage duration `x` of the
+program, and the alignment the implementation gives it: that of its type
+(§6.2.8p1), or the stricter one its declarations ask for (`_Alignas`,
+§6.7.5p6); `none` for a function, or for an object of an incomplete type. -/
+def objLayout (s : St) (x : Ident) : Option (Nat × Nat) :=
+  match s.objs.toList.find? (·.name == x) with
+  | some g => (sizeAlign s.dm s.tenv g.ty.ty).map fun (sz, al) => (sz, max al g.align)
+  | none => none
+
+/-- Why the address constant in the core expression `e` of a constant
+initializer has no defined value, if it has none (§6.6p9, p11): pointer
+arithmetic on a null pointer or a pointer converted from an integer,
+which points to no array object, or whose result is outside the array
+object of its operand, but one past its last element (§6.5.6p8; an object
+that is not an array is one of one element, §6.5.6p7); or the conversion of
+a pointer to a pointer to a type for which it is not correctly aligned
+(§6.3.2.3p7), where the object it points into is aligned for that type,
+so that the offset decides. Only the operand of a conditional operator
+that is evaluated counts (§6.5.15p4). -/
+def addrUB (s : St) : Expr → Option String
+  | .ptrAdd elem p n =>
+    match addrUB s p, addrUB s n with
+    | some m, _ | none, some m => some m
+    | none, none =>
+      let cv := constVal s.dm s.tenv (fun x => s.isGlobalName x)
+      match cv p, cv n, sizeAlign s.dm s.tenv elem with
+      | some (.addr none _), _, _ =>
+        some "pointer arithmetic on a null pointer or on a pointer converted from an integer, \
+          which points to no object, is undefined (C17 6.5.6p8)"
+      | some (.addr (some x) off), some (.int _ i), some (sz, _) =>
+        match objLayout s x with
+        | some (n, _) =>
+          if 0 ≤ off + i * sz ∧ off + i * sz ≤ n then none
+          else some s!"pointer arithmetic outside the object {x}, which is undefined (C17 6.5.6p8)"
+        | none => none
+      | _, _, _ => none
+  | .cast src dst e =>
+    match addrUB s e with
+    | some m => some m
+    | none =>
+      match src, dst, constVal s.dm s.tenv (fun x => s.isGlobalName x) e with
+      | .pointer .., .pointer _ t, some (.addr b off) =>
+        match sizeAlign s.dm s.tenv t with
+        | some (_, al) =>
+          let mis := some "the conversion of a pointer to a pointer to a type for which it is \
+            not correctly aligned is undefined (C17 6.3.2.3p7)"
+          match b with
+          | none => if al ≠ 0 ∧ off % al ≠ 0 then mis else none
+          | some x =>
+            match objLayout s x with
+            | some (_, oal) => if al ≠ 0 ∧ oal % al = 0 ∧ off % al ≠ 0 then mis else none
+            | none => none
+        | none => none
+      | _, _, _ => none
+  | .cond c a b =>
+    match addrUB s c with
+    | some m => some m
+    | none =>
+      match (constVal s.dm s.tenv (fun x => s.isGlobalName x) c).bind CVal.truth with
+      | some true => addrUB s a
+      | some false => addrUB s b
+      | none => (addrUB s a).or (addrUB s b)
+  | .addrOf e | .decay e | .deref e | .member e .. | .unop _ _ e | .lnot e => addrUB s e
+  | .binop _ _ a b | .cmp _ _ a b | .ptrCmp _ a b | .ptrDiff _ a b | .logAnd a b | .logOr a b =>
+    (addrUB s a).or (addrUB s b)
+  | _ => none
+
 /-- The constant initializer of an object with static storage duration
-(§6.7.9p4) from the leaves of its initializer, and the completed type. -/
-def staticItems (t : QType) (leaves : List Leaf) (used : Nat) : E (List InitItem × CType) := do
+(§6.7.9p4) from the leaves of its initializer, whose address constants
+have values (`staticItems`), and the completed type. -/
+def staticItemsC (t : QType) (leaves : List Leaf) (used : Nat) : E (List InitItem × CType) := do
   let (leaves, _) ← resolveUnions leaves
   let dm := (← get).dm
   let mut items : List InitItem := []
@@ -314,5 +382,15 @@ def staticItems (t : QType) (leaves : List Leaf) (used : Nat) : E (List InitItem
         expression (C17 6.7.9p4)"
   for (o, v) in bytes.reverse do items := items ++ [.int o .uchar v]
   return (items, completeArray t.ty used)
+
+/-- The constant initializer of an object with static storage duration
+(§6.7.9p4) from the leaves of its initializer, and the completed type:
+the address constants of its leaves must have values (`addrUB`, §6.6p9,
+p11). -/
+def staticItems (t : QType) (leaves : List Leaf) (used : Nat) : E (List InitItem × CType) := do
+  let s ← get
+  match leaves.findSome? fun l => addrUB s l.val with
+  | some m => err m
+  | none => staticItemsC t leaves used
 
 end safecc.Front.Elab

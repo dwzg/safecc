@@ -1390,6 +1390,18 @@ theorem err_bind_ok {α β : Type} {msg : String} {f : α → E β} {s : Elab.St
   | error _ => simp [bind, Except.bind]
   | ok y => exact absurd h err_ok
 
+/-- The constant initializer the elaborator makes, when its address
+constants have values (`Elab.addrUB`), is that of `Elab.staticItemsC`. -/
+theorem staticItems_C {t : QType} {leaves : List Leaf} {used : Nat} {s : Elab.St}
+    {r : (List InitItem × CType) × Elab.St} (h : staticItems t leaves used s = .ok r) :
+    staticItemsC t leaves used s = .ok r := by
+  unfold staticItems at h
+  simp only [bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
+    Except.pure, Except.bind] at h
+  rcases hf : leaves.findSome? (fun l => addrUB s l.val) with _ | m <;> rw [hf] at h
+  · exact h
+  · exact absurd h err_ok
+
 /-- An operand: the elaborator's value of it, converted (`rval`). -/
 theorem PRes.rval (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl} {s s1 s2 : Elab.St}
     {v0 v : EV} (ha : PAgrees dm σ s ctx env) (hp : pty dm σ e = some c)

@@ -215,6 +215,20 @@ theorem exits_3_src : ∀ I : Rv.Input,
   rw [vH_eq] at hT
   exact ⟨hS, hT, hD⟩
 
+/-- **The end-to-end theorem with the initializations proved,
+instantiated.** The hypotheses of `elabUnit_compile_exit_init` are met,
+with no hypothesis on the initializations. -/
+theorem init_H : ∃ m0 m1, linitObjs Target.rv64.dataModel ptrsH luH.2 m0 = .ok m1 := by
+  obtain ⟨⟨m0, hi, -, -⟩, -⟩ := elabUnit_compile_exit (t := Target.rv64) (by simp [Target.all])
+    (Option.eq_some_of_isSome lunit_ok) hmainH
+    (eq_getOk _ elab_ok) (eq_getOk _ comp_ok) (eq_getOk _ start_ok)
+    (Option.eq_some_of_isSome parse_ok) loads returnsH
+  obtain ⟨m1, h1, -⟩ := elabUnit_compile_exit_init (t := Target.rv64) (by simp [Target.all])
+    (Option.eq_some_of_isSome lunit_ok) hmainH
+    (eq_getOk _ elab_ok) (eq_getOk _ comp_ok) (eq_getOk _ start_ok)
+    (Option.eq_some_of_isSome parse_ok) loads hi
+  exact ⟨m0, m1, h1⟩
+
 /-- The trace is empty: the program accesses no device. -/
 theorem exits_3_trace : deviceEvents oH.pf mEndH.events.reverse = [] := by decide +kernel
 

@@ -652,10 +652,10 @@ theorem static_start {t : Target} {pf : Platform} {prog : Program} {ctx : Ctx St
   have hzero : ZeroObjs t.dataModel OS ptrs m0 := by
     refine ⟨fun o ho => ?_, fun o ho o' ho' he => ?_⟩
     · obtain ⟨g, hg, hn, hty, hl⟩ := hat o ho
-      obtain ⟨p, id, a, sz, al, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩ := hG g hg
+      obtain ⟨p, id, a, sz, al, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12⟩ := hG g hg
       rw [hn, hl] at h1
       cases h1
-      refine ⟨id, a, sz, al, h2, h3, h4, ?_, h6, h7, h8, h9, h10⟩
+      refine ⟨id, a, sz, al, h2, h3, h4, ?_, h6, h7, h8, h9, h10, by rw [← h4]; exact h11, h12⟩
       obtain ⟨ht, hok, -⟩ := hob o ho
       simp only [ldeclOk, Bool.and_eq_true, Option.any_eq_true, decide_eq_true_eq] at hok
       obtain ⟨-, ⟨sz', al'⟩, h1, -⟩ := hok
