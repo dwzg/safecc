@@ -511,17 +511,15 @@ def LMem.names (σ : PEnv) : LMem → List String
   | .anon t => σ.srcNames Elab.fuel t
   | .flex x .. => [x]
 
-/-- A member declaration of the fragment in a block: not a bit-field
-nor a flexible array member, which the fragment has only in the types
-of file scope. -/
+/-- A member declaration of the fragment in a block: not a flexible
+array member, which the fragment has only in the types of file scope. -/
 def LMem.inBlock : LMem → Bool
-  | .bits .. => false
   | .flex .. => false
   | _ => true
 
 theorem LMem.isFlex_of_inBlock : ∀ {m : LMem}, m.inBlock = true → m.isFlex = false
-  | .plain .., _ | .anon .., _ => rfl
-  | .bits .., h | .flex .., h => by simp [LMem.inBlock] at h
+  | .plain .., _ | .anon .., _ | .bits .., _ => rfl
+  | .flex .., h => by simp [LMem.inBlock] at h
 
 /-- The ordinary members of the member declarations `ms`: name, type and
 whether `const`-qualified. -/
@@ -864,7 +862,8 @@ file scope or, if `blk`, in a block, one after the other, with the
 identifiers in scope `σ`: each a member declaration of the fragment
 (`lfield`, with the typedef names in scope at file scope, §6.7.8p3), of
 a member of an object type of the fragment with the types in scope
-there (`lmemOk`, §6.7.2.1p3), not a bit-field in a block (`LMem.inBlock`);
+there (`lmemOk`, §6.7.2.1p3), not a flexible array member in a block
+(`LMem.inBlock`);
 or one that defines a structure or union type (`ldefine`), whose name
 is in scope after it (§6.2.1p4, p7) and which then declares the member
 as with that name (§6.7.2.3p9). The identifiers in scope after them,
@@ -1454,7 +1453,7 @@ has more of them: the types that the text from `σ` to `σ'` declares are
 not in scope after it (§6.2.1p4), but they are types of the translation
 unit, with their own core tags (`Elab.blockTag`). -/
 def PEnv.adopt (σ σ' : PEnv) : PEnv :=
-  { σ with tags := σ'.tags, cq := σ'.cq, ntag := σ'.ntag, flex := σ'.flex }
+  { σ with tags := σ'.tags, cq := σ'.cq, ntag := σ'.ntag, bits := σ'.bits, flex := σ'.flex }
 
 @[simp] theorem PEnv.adopt_ecs (σ σ' : PEnv) : (σ.adopt σ').ecs = σ.ecs := rfl
 
@@ -1783,30 +1782,6 @@ theorem lfields_ids : ∀ {blk : Bool} {σ σ2 : PEnv} {members : List Ast.Struc
       exact ⟨h2.1.trans h1'.1, h2.2.1.trans h1'.2.1, h2.2.2.trans h1'.2.2⟩
 end
 
-/-- Without bit-fields in the member declarations, the layout has none. -/
-theorem lpack_noBits (dm : DataModel) (E : TypeEnv) (u : Bool) :
-    ∀ (p : LPack) (ms : List LMem) (q : LPack), (∀ m ∈ ms, m.inBlock = true) →
-      lpack dm E u p ms = some q → q.bfs = p.bfs
-  | p, [], q, _, h => by simp only [lpack, Option.some.injEq] at h; rw [h]
-  | p, .plain x t c :: ms, q, hb, h => by
-    simp only [lpack] at h
-    split at h
-    · rw [lpack_noBits dm E u _ ms q (fun m hm => hb m (List.mem_cons_of_mem _ hm)) h]
-      unfold LPack.close; split <;> (try split) <;> rfl
-    · cases h
-  | p, .anon t :: ms, q, hb, h => by
-    simp only [lpack] at h
-    split at h
-    · rw [lpack_noBits dm E u _ ms q (fun m hm => hb m (List.mem_cons_of_mem _ hm)) h]
-      unfold LPack.close; split <;> (try split) <;> rfl
-    · cases h
-  | p, .bits .. :: ms, q, hb, h => by
-    have := hb _ List.mem_cons_self
-    simp [LMem.inBlock] at this
-  | p, .flex .. :: ms, q, hb, h => by
-    have := hb _ List.mem_cons_self
-    simp [LMem.inBlock] at this
-
 /-- Without flexible array members in the member declarations, the
 layout has none. -/
 theorem lpack_noFlex (dm : DataModel) (E : TypeEnv) (u : Bool) :
@@ -1846,37 +1821,20 @@ theorem lpack_noFlex (dm : DataModel) (E : TypeEnv) (u : Bool) :
     have := hb _ List.mem_cons_self
     simp [LMem.isFlex] at this
 
-mutual
-/-- A definition in a block declares no bit-fields (`LMem.inBlock`). -/
-theorem ldefine_bits : ∀ {σ σ1 : PEnv} {u : Bool} {tag : Option String}
-    {members : List Ast.StructDecl}, ldefine dm true σ u tag members = some σ1 → σ1.bits = σ.bits
-  | σ, σ1, u, tag, members, h => by
-    obtain ⟨σ0, y, c, σ', ms, hf, hd, -, -, -, -, -, h6, -⟩ := ldefine_some h
-    obtain ⟨-, -, -, p, E, hp, -, rfl⟩ := defCore_some hd
-    have hb := lfields_bits hf
-    have : p.bfs = [] := lpack_noBits dm _ _ {} ms p hb.2 hp
-    simp [this, hb.1, h6]
-
-theorem lfields_bits : ∀ {σ σ2 : PEnv} {members : List Ast.StructDecl}
-    {ms : List LMem}, lfields dm true σ members = some (σ2, ms) →
-    σ2.bits = σ.bits ∧ ∀ m ∈ ms, m.inBlock = true
+/-- A member declaration in a block is no flexible array member (`LMem.inBlock`). -/
+theorem lfields_inBlock : ∀ {σ σ2 : PEnv} {members : List Ast.StructDecl}
+    {ms : List LMem}, lfields dm true σ members = some (σ2, ms) → ∀ m ∈ ms, m.inBlock = true
   | σ, σ2, [], ms, h => by
     simp only [lfields, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
-    exact ⟨rfl, fun _ h => (by cases h)⟩
+    exact fun _ h => (by cases h)
   | σ, σ2, d :: rest, ms, h => by
     obtain ⟨σ1, m, ms', hs, hr, rfl⟩ := lfields_cons h
-    have h2 := lfields_bits hr
-    obtain ⟨d', -, -, hib, hd⟩ := lfstep_some hs
-    have hb1 : σ1.bits = σ.bits := by
-      rcases hd with ⟨rfl, -⟩ | ⟨u, tag, members, ds, rfl, h1, -⟩
-      · rfl
-      · exact ldefine_bits h1
-    refine ⟨h2.1.trans hb1, fun m' hm' => ?_⟩
+    obtain ⟨d', -, -, hib, -⟩ := lfstep_some hs
+    intro m' hm'
     rcases List.mem_cons.1 hm' with rfl | hm'
     · exact hib rfl
-    · exact h2.2 m' hm'
-end
+    · exact lfields_inBlock hr m' hm'
 
 mutual
 /-- A definition in a block keeps the tags declared in the block before
@@ -2240,51 +2198,6 @@ theorem PEnv.defAgain_bits {dm : DataModel} {σ σ1 : PEnv} {k : CompositeKind} 
     · cases h
   · cases h
 
-theorem PEnv.defBlock_bits {dm : DataModel} {σ σ1 : PEnv} {u : Bool} {x : Option String}
-    {members : List Ast.StructDecl} (h : σ.defBlock dm u x members = some σ1) : σ1.bits = σ.bits := by
-  cases x with
-  | some x =>
-    by_cases hx : x ∈ σ.here
-    · simp only [PEnv.defBlock, hx, ↓reduceIte] at h
-      exact PEnv.defAgain_bits h
-    · simp only [PEnv.defBlock, hx, ↓reduceIte] at h
-      exact ldefine_bits h
-  | none => exact ldefine_bits h
-
-theorem tagsD_bits (dm : DataModel) (σ : PEnv) (d : Ast.Decl) : (tagsD dm σ d).bits = σ.bits := by
-  unfold tagsD
-  split
-  · rename_i σ1 h
-    unfold ltagOf at h
-    split at h
-    · cases h; unfold PEnv.fwdTag; split <;> rfl
-    · split at h
-      · split at h
-        · cases h; exact PEnv.defBlock_bits (by assumption)
-        · cases h
-      · cases h; exact PEnv.defBlock_bits (by assumption)
-      · cases h
-    · cases h; rename_i o _ _; cases o <;> rfl
-    · cases h
-  · rfl
-
-mutual
-theorem tagsS_bits (dm : DataModel) : ∀ (σ : PEnv) (s : Ast.Stmt), (tagsS dm σ s).bits = σ.bits
-  | _, .compound _ => rfl
-  | σ, .ifThen _ t | σ, .while _ t | σ, .doWhile t _ | σ, .for _ _ _ t | σ, .labeled _ t
-  | σ, .case _ t | σ, .default t | σ, .switch _ t => tagsS_bits dm σ t
-  | σ, .ifElse _ t e => (tagsS_bits dm _ e).trans (tagsS_bits dm σ t)
-  | _, .forDecl .. => rfl
-  | _, .expr _ | _, .goto _ | _, .continue | _, .break | _, .return _ => rfl
-
-/-- The bit-fields of the types are those of file scope: no block item
-changes them (block-scope types have none, `LMem.inBlock`). -/
-theorem tagsI_bits (dm : DataModel) : ∀ (σ : PEnv) (items : List Ast.BlockItem),
-    (tagsI dm σ items).bits = σ.bits
-  | _, [] => rfl
-  | σ, .stmt _ s :: rest => (tagsI_bits dm _ rest).trans (tagsS_bits dm σ s)
-  | σ, .decl _ d :: rest => (tagsI_bits dm _ rest).trans (tagsD_bits dm σ d)
-end
 
 @[simp] theorem tagsS_ids (dm : DataModel) (σ : PEnv) (s : Ast.Stmt) : (tagsS dm σ s).ids = σ.ids := by
   rw [tagsS_eq]; rfl
