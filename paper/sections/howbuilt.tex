@@ -112,11 +112,21 @@ Date & What happened, and how it was found & Consequence and fix\\
   days, while reported as the main result. Found by an audit of the
   statements, with a Lean proof (\cref{sec:vacuity}). & Fixed in
   904e806, with witnesses for concrete programs.\\
+2026-12-21 & The coordinator's local check kept only the last 15 lines
+  of the run-time differential test, whose exit status on macOS is
+  always 1 because of one known failure. A new failure earlier in the
+  output would not have been seen: the same kind of mistake as on
+  2026-12-18. Noticed when the output showed one summary line where
+  several were expected. & Full runs of the test on b156eae and 91dce8b
+  covered every merge up to then. The check now keeps the whole log,
+  counts the passing lines and prints every failing one.\\
 \end{longtable}
 
 Two patterns stand out. First, most mistakes were found by a mechanism
 rather than by the agent's own care: the next run of the gate, a failing
-step, a fresh agent's reading. Second, the mistakes that matter most for
+step, a fresh agent's reading. The last entry is an exception, and a
+repetition: the mistake of the first entry, made again three days later
+in another check, and found this time by the agent itself. Second, the mistakes that matter most for
 a verified artefact are in statements, not in proofs. Lean rules out a
 wrong proof; it does not rule out a weak statement. Every check we added
 after the first entries is aimed at statements.

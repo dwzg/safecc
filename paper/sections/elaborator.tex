@@ -16,7 +16,13 @@ are not equivalences. Where the surface semantics has undefined
 behaviour, the core program may do anything; where the surface semantics
 has no returning execution, the theorems say nothing. This is the usual
 direction for a compiler from a language with undefined behaviour: the
-standard allows any behaviour for such a program (§3.4.3).
+standard allows any behaviour for such a program (§3.4.3). The converse, that every run of the core program, and every fault
+or trap of it, is matched by a run of the surface semantics or by an
+undefined behaviour of it, is not proved. It would need a simulation from
+the core program back to the surface semantics for every construct the
+elaborator handles, and is about as large as the forward proofs; the
+safe profile would need it to say what an exit by a trap means for the
+source (\cref{sec:safe}).
 
 The theorems are layered by fragment:
 \begin{itemize}
@@ -110,6 +116,19 @@ struct { struct { char b; } in; long b; } x, y;
   though §6.9.2p2 and EXAMPLE~2 of §6.9.2p5 complete it to one element
   set to zero. \todo{Confirm from the session history that this was found
   by proving and not by a test.}
+\item \emph{Undefined address constants} (91dce8b). The elaborator
+  folded address constants without checking bounds or alignment, so
+  \lean{int a[3]; int *p = a + 5;}, \lean{&a[5]}, \lean{(int *)0 + 1}
+  and \lean{(int *)((char *)a + 1)} were compiled, though the pointer
+  arithmetic leaves its object (§6.5.6p8) or the conversion gives a
+  misaligned pointer (§6.3.2.3p7). Such a program's behaviour is
+  undefined, so this was not a miscompilation; but \lean{lunit} accepted
+  the unit too, and the surface initialization then fails, so the
+  theorem that the initialization succeeds could not be proved. Found
+  while stating the end-to-end theorem from \lean{InitMem}, when that
+  success could not be shown, and recorded in cde99be. The elaborator now rejects
+  such address constants, and \lean{lunit} checks that each constant
+  initializer is evaluated without undefined behaviour (\lean{linitC}).
 \end{itemize}
 
 \todo{Count the faults found by testing

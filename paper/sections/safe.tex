@@ -42,19 +42,52 @@ has the stages in which it grew.
   computable, or is the environment's: that the loader loaded the file.
 \end{itemize}
 
-\paragraph{What the guarantee is about.} These theorems start from the
-\emph{core} program. The index checks are inserted by the elaborator in
-a shape that \lean{check} recognizes, so the check does not trust the
-elaborator for safety. But whether the core program means what the C
-source means is the elaborator's word, which is proved only on the
-fragment of \cref{sec:fragment}, and on RV32 only after the unproved
-lowering of 64-bit integers. The safe-profile theorems are not yet
-composed with the front-end theorem. ``No reasoning about undefined
-behaviour is left to the user'' thus holds for the core program, not yet
-for the source. The back-end audit rated the absence of the front end
-from the safety manual's trusted base as serious (\cref{sec:audits}).
-\todo{Compose \lean{compileBounded_correct} with the front end, or state
-plainly in the safety manual that it does not cover the source.}
+\paragraph{From the source.} These theorems start from the \emph{core}
+program. The file \lean{safecc/Safe/EndToEnd.lean} joins them with the
+front end. Its main theorem is
+\lean{Safe.elabUnit_compileBounded_init}. It has the hypotheses of the
+end-to-end theorem (\cref{fig:headline}), with \lean{compileChecked} in place
+of \lean{compile}, and in addition that \lean{check} accepts the
+core program and that the layout has room for its bound
+(\lean{bounded}). It concludes, for the executable on the machine with
+the layout's own device input:
+\begin{itemize}
+\item the process never fails, with no hypothesis on the execution at
+  all;
+\item it terminates with a status and trace, runs forever, or produces a
+  trace exactly when the core program does so in the checked semantics,
+  where an arithmetic operator applied where it is undefined ends the
+  program with status 134;
+\item the initialization of the objects in the surface semantics
+  succeeds from \lean{InitMem}, and if \lean{main} then returns $v$, the
+  process terminates with status $v$ and the program's accesses to
+  devices as its trace, with no other, and does not run forever.
+\end{itemize}
+\lean{Safe.elabUnit_compileBounded} is the same with the success of the
+initialization inside the hypothesis on the source run, and
+\lean{Safe.elabUnit_compileChecked_exit_src} is the last point for
+\lean{compileChecked} without the profile check.
+\lean{safecc_tests/EndToEnd.lean} has a witness (\lean{exits_3_safe}).
+
+\paragraph{What the guarantee does not say.} The first two points are
+about the core program; only the last speaks of the source run, and only
+of one that returns. The front end is proved in one direction
+(\cref{sec:elaborator}). So when the surface semantics has no returning
+run of \lean{main}, because it is undefined or runs forever, nothing ties
+the executable's behaviour to the source. In particular, it is not
+proved that an exit with status 134 comes from a run on which the
+surface semantics finds an operator undefined, nor that every exit of
+the process is one the source allows. The index checks are inserted by
+the elaborator in a shape that \lean{check} recognizes, so the check does
+not trust the elaborator for the absence of faults; but what the checked
+core program means for the C source is the elaborator's word wherever
+the source run does not return. On RV32 the core program is the one
+after the unproved lowering of 64-bit integers. And the source-level
+safe theorems are stated for the layout's own device input only:
+\lean{compileChecked_correct} has no version for every input yet.
+``No reasoning about undefined behaviour is left to the user'' thus
+holds for the core program; for the source it holds only in the
+direction stated above.
 
 \paragraph{Tested.} The programs of \lean{tests/Run/safe} run as in the
 checked semantics and have the bound they should; those of

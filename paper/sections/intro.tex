@@ -24,16 +24,19 @@ faithful to C is a separate question.
 safecc is a compiler for a stated fragment of C17 \citep{std:c17} to
 RV64 and RV32 executables \citep{own:safecc}. It is written in Lean~4,
 and its proofs are checked by Lean. Its theorem from source to binary,
-\lean{elabUnit_compile_exit}, says this, informally:
+\lean{elabUnit_compile_exit_init}, says this, informally:
 
 \begin{quote}
 Let a translation unit be in the proved fragment, and let the front end
-and the back end accept it. If, in a semantics of C source written from
-clauses 6.5 to 6.9 of the standard, \lean{main} returns the value $v$,
-then the process that the compiled ELF executable makes on the RISC-V
-machine model never fails, ends by calling \lean{exit} with status $v$
-and with the program's accesses to devices as its trace, has no other
-behaviour, and does not run forever.
+and the back end accept it. Then, in a semantics of C source written
+from clauses 6.5 to 6.9 of the standard, the initialization of its
+objects of static storage duration succeeds, starting from the one memory
+the source and the platform define. If \lean{main}, started after that
+initialization, returns the value $v$, then, whatever the devices answer
+to reads of their registers, the process that the compiled ELF executable
+makes on the RISC-V machine model never fails, ends by calling
+\lean{exit} with status $v$ and with the program's accesses to devices as
+its trace, has no other behaviour, and does not run forever.
 \end{quote}
 
 \Cref{sec:overview} carries one program through every stage.
@@ -80,11 +83,15 @@ paper that such checks matter.
   \cref{sec:backend}). The theorems cover termination with an exit
   status, divergence, and the trace of accesses to devices.
 \item One theorem from source to exit status,
-  \lean{elabUnit_compile_exit}, instantiated on a concrete program with
-  every hypothesis discharged.
+  \lean{elabUnit_compile_exit_init}, whose only hypothesis about the
+  execution is that \lean{main} returns, for every answer of the
+  devices; its variant \lean{elabUnit_compile_exit_src} is instantiated
+  on a concrete program with every hypothesis discharged.
 \item A safe profile, decided by a check on the core program, that
-  removes the hypothesis that the program has no undefined behaviour
-  (\lean{compileSafe_correct}, \lean{compileBounded_correct};
+  removes the hypothesis that the core program has no undefined
+  behaviour (\lean{compileSafe_correct}, \lean{compileBounded_correct}),
+  joined with the front end so that the executable of an accepted source
+  program never fails (\lean{Safe.elabUnit_compileBounded_init};
   \cref{sec:safe}).
 \item A clean-room method and a trust discipline (\cref{sec:trust}).
 \item An account of how an AI agent built it, including where the agent
@@ -97,11 +104,14 @@ paper that such checks matter.
   compiler accepts. Floating point is compiled but not proved. The
   preprocessor is tested, not proved. Of the \runDefined{} test programs
   of \lean{tests/Run} with defined behaviour, \runDefinedInside{} meet
-  every computable hypothesis of the end-to-end theorem
-  (\cref{sec:fragment}).
+  every computable hypothesis of the end-to-end theorem, and of the
+  \runOrdinary{} ordinary programs of \lean{tests/Run/ordinary},
+  \runOrdinaryInside{} do (\cref{sec:fragment}).
 \item \emph{Not all executions.} The source-level theorems speak of
   executions in which \lean{main} returns. They say nothing of a source
-  program that diverges or has undefined behaviour.
+  program that diverges or has undefined behaviour. The front end is
+  proved in one direction only, from the source to the core program
+  (\cref{sec:elaborator}).
 \item \emph{No independent review.} No person outside the project has
   read the proofs. The author has not read them either. The audits were
   done by instances of the same agent.

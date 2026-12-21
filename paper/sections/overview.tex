@@ -70,11 +70,11 @@ program ends with an environment call that asks for \lean{exit}, with the
 status in register \lean{a0}.
 
 \paragraph{The theorem.} For this program, the end-to-end theorem says:
-if \lean{main} returns $v$ in the surface semantics, then the process
-exits with status $v$, never fails, and does not run forever. That
-\lean{main} returns \exStatus{} here is shown by the interpreter of the
-core semantics, not by a proof. For a smaller program,
-\lean{int main(void) { return 3; }}, the test
+the initialization of \lean{d0} succeeds, and if \lean{main} then returns
+$v$ in the surface semantics, the process exits with status $v$, never
+fails, and does not run forever. That \lean{main} returns \exStatus{}
+here is shown by the interpreter of the core semantics, not by a proof.
+For a smaller program, \lean{int main(void) { return 3; }}, the test
 \lean{safecc_tests/EndToEnd.lean} discharges every hypothesis of the
 theorem in Lean, including the surface run, and obtains in the kernel
 that the process exits with status 3 and does nothing else
@@ -84,13 +84,17 @@ that the process exits with status 3 and does nothing else
 
 \subsection{The end-to-end theorem}\label{sec:headline}
 
-\Cref{fig:headline} shows the statement of \lean{elabUnit_compile_exit}
-(\lean{safecc/EndToEnd.lean}), with the implicit arguments left out and
-the hypotheses named as in the source. We abbreviate
-\lean{(fun x => (ctx.globals.lookup x).getD default)}, the address the
-core start-up gave each object, as \lean{ptrs}; the address of the
-object for \lean{main}'s arguments, \lean{ptrs ".argv"}, as \lean{argv};
-and the surface program
+\Cref{fig:headline} shows the statement of
+\lean{elabUnit_compile_exit_init} (\lean{safecc/EndToEnd.lean}), with the
+implicit arguments left out and the hypotheses named as in the source.
+We abbreviate \lean{(fun x => (ctx.globals.lookup x).getD default)}, the
+address the core start-up gave each object, as \lean{ptrs}; the address
+of the object for \lean{main}'s arguments, \lean{ptrs ".argv"}, as
+\lean{argv}; the platform \lean{Stk.stackPlatform o.pf o.top} the
+compiler compiles for, with its stack below \lean{o.top}, as \lean{pf};
+the list of objects \lean{os ++ argvObjs (fs.lookup "main")}, those of
+the unit and the one for \lean{main}'s arguments, as \lean{objs}; and the
+surface program
 \begin{Verbatim}
 { funs := fun g => fs.lookup g, room := o.pf.frameRoom, objs := os,
   startFrame := o.pf.frame ".start" }
@@ -99,28 +103,29 @@ as \lean{P}. Otherwise the text is that of the source, with comments added.
 
 \begin{figure}[t]
 \begin{Verbatim}[frame=single,fontsize=\footnotesize]
-theorem elabUnit_compile_exit
-  (ht   : t ∈ Target.all)                                    -- RV64 or RV32
+theorem elabUnit_compile_exit_init
+  (ht   : t ∈ Target.all)                                  -- RV64 or RV32
   (hu   : lunit t.dataModel o.pf.frame ptrs {ids := fun _ => none}
-            (Ast.splitUnit tu) = some (fs, os))              -- in the fragment
+            (Ast.splitUnit tu) = some (fs, os))            -- in the fragment
   (hmain : ∀ f, fs.lookup "main" = some f →
             f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
-  (he   : Elab.elabUnit t.dataModel tu = .ok (prog, used))   -- front end
-  (hc   : compile t prog ly = .ok o)                         -- back end
-  (hst  : startProgram t prog (Stk.stackPlatform o.pf o.top)
-            = .ok (ctx, m, p))                               -- core start-up
-  (hp   : Rv.Elf.parse o.file = some img)                    -- the ELF file
-  (hs   : EmitProof.Loads img s)                             -- a loaded state
-  (hr   : P.Returns t.dataModel argv m v m') :               -- main returns v
-  (∃ m0, ZeroObjs t.dataModel (os ++ argvObjs (fs.lookup "main")) ptrs m0 ∧
-     ∀ m1, linitObjs t.dataModel ptrs os m0 = .ok m1 →
-       m = lprotect ptrs os m1) ∧
-  let L := Rv.eflts (o.cfg t)
-  t.dataModel.inRange .int v.toInt ∧
-  L.Safe s ∧
-  (∀ x tr, L.Terminates s x tr ↔
-     x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
-  ¬ L.Diverges s
+  (he   : Elab.elabUnit t.dataModel tu = .ok (prog, used)) -- front end
+  (hc   : compile t prog ly = .ok o)                       -- back end
+  (hst  : startProgram t prog pf = .ok (ctx, m, p))        -- core start-up
+  (hp   : Rv.Elf.parse o.file = some img)                  -- the ELF file
+  (hs   : EmitProof.Loads img s)                           -- a loaded state
+  (hi   : InitMem t.dataModel t.xlen pf objs (startFuns fs) m0) :
+                                                 -- the start memory
+  ∃ m1, linitObjs t.dataModel ptrs os m0 = .ok m1 ∧   -- initialization
+  ∀ v m', P.Returns t.dataModel argv (lprotect ptrs os m1) v m' →
+                                                 -- main returns v
+    t.dataModel.inRange .int v.toInt ∧
+    ∀ I : Rv.Input,                              -- every device input
+      let L := Rv.eflts ((o.cfg t).withInput I)
+      L.Safe s ∧
+      (∀ x tr, L.Terminates s x tr ↔
+         x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
+      ¬ L.Diverges s
 \end{Verbatim}
 \caption{The end-to-end theorem, abbreviated as described in the text.
 Its statement is locked (\cref{sec:lock}).}
@@ -137,54 +142,101 @@ RV32. Suppose:
   \lean{int main(int argc, char **argv)} (§5.1.2.2.1p1);
 \item the elaborator gives the core program \lean{prog}, and
   \lean{compile} gives the executable \lean{o.file} for it;
-\item the core program's start-up succeeds, giving the memory \lean{m}
-  (it may fail only for lack of memory, §5.2.4.1);
+\item the core program's start-up succeeds (it may fail only for lack of
+  memory, §5.2.4.1);
 \item the file reads as an ELF image, and \lean{s} is any state a
   loader makes from it: at the entry point, without events, with the
   image's bytes in memory, and any registers and other memory;
-\item in the surface semantics, \lean{main}, started from \lean{m},
-  returns $v$ with final memory \lean{m'} (with parameters, it is called
-  with \lean{argc} 0 and \lean{argv} pointing to a null pointer).
+\item \lean{m0} is the memory the program starts with (\lean{InitMem}).
 \end{enumerate}
-Then $v$ is a value of \lean{int}, and the machine started in \lean{s}
-never fails, terminates with exit status $v$ and with the program's
-accesses to devices as its trace, terminates with no other status or
-trace, and does not run forever. Moreover \lean{m} is what the surface
-semantics makes from a memory in which every object is zero, by running
-the initializers and protecting the \lean{const} objects, whenever the
-initializers succeed.
+Then, first, the initialization of the objects of static storage
+duration from \lean{m0} succeeds in the surface semantics (§5.1.2p1,
+§6.7.9), giving a memory \lean{m1}. And, second, for every $v$: if
+\lean{main}, started from \lean{m1} with the \lean{const} objects placed
+in read-only storage (§6.7.3p6), returns $v$ with final memory \lean{m'}
+(with parameters, it is called with \lean{argc} 0 and \lean{argv}
+pointing to a null pointer), then $v$ is a value of \lean{int}, and for
+every input \lean{I} with which the devices may answer reads of their
+registers, the machine whose devices answer by \lean{I}, started in
+\lean{s}, never fails, terminates with exit status $v$ and with the
+program's accesses to devices as its trace, terminates with no other
+status or trace, and does not run forever.
 
-\paragraph{What it does not say.} The hypothesis \lean{hr} is about
-executions in which \lean{main} returns. A program that diverges or has
-undefined behaviour in the surface semantics has no such execution, and
-the theorem then says nothing about the executable. The surface run
-starts from \lean{m}, which the core start-up computes; the first
-conjunct of the conclusion ties \lean{m} back to the source only when the
-surface initializers succeed on the zeroed memory, which is not proved in
-general (\cref{sec:limitations}). The front-end theorem
-\lean{elabUnit_runStatic}, on which the composition rests, quantifies
-instead over the memory \lean{InitMem} that the source defines
-(\cref{sec:vacuity}). \todo{Decide whether to restate
-\lean{elabUnit_compile_exit} over \lean{InitMem}, as
-\lean{elabUnit_runStatic} is, so that the headline does not start the
-surface run from a memory the core start-up computes.}
+\paragraph{The start memory.} \lean{InitMem} (\cref{sec:start}) is
+defined from the source and the platform alone: starting from a memory
+with nothing in it, each object is allocated in order, with every byte
+zero (§6.7.9p10), and then each function. It is a function of the
+unit's objects and functions and of the platform, so exactly one memory
+satisfies it; the theorem cannot be met by choosing a convenient one,
+which is how an earlier front-end theorem went wrong
+(\cref{sec:vacuity}). The memory \lean{m} that the core start-up
+computes occurs only in the hypothesis \lean{hst}, which says that the
+start-up succeeds; the source run does not start from it.
+
+\paragraph{Other forms of the theorem.} \lean{elabUnit_compile_exit_src}
+takes the success of the initialization as part of its hypothesis on the
+source run (\lean{LProg.RunsFrom} from \lean{m0}); the theorem of
+\cref{fig:headline} is that one with the success proved
+(\lean{elabUnit_linitObjs}). \lean{elabUnit_compile_exit} starts the
+source run from the memory \lean{m} the core start-up computes, and adds
+that \lean{m} is what the initialization and the protection of the
+\lean{const} objects make from \lean{m0}. All three conclude for every
+device input. The theorems of the back end, \lean{compile_correct_input}
+and \lean{Pipeline.toRv_elf_exit_input}, carry that quantifier: one
+executable serves every input (\lean{compile_withInput}), and for a
+device whose answers change with time, \lean{compile_timed} and
+\lean{Pipeline.toRv_elf_exit_timed} reduce the run to one with a single
+input.
+
+\paragraph{What it does not say.} The hypothesis on \lean{main} is about
+executions in which it returns. A program that diverges or has undefined
+behaviour in the surface semantics has no such execution, and the
+theorem then says nothing about the executable. The front end is proved
+in one direction (\cref{sec:elaborator}), so nothing excludes an
+executable that does something for a source program whose surface run is
+undefined; the standard allows that (§3.4.3), but it means the theorem
+gives no guarantee for such a program, not even that it fails.
+
+\paragraph{A fault found by proving the initialization.} Before
+\lean{elabUnit_linitObjs} was proved, the success of the initialization
+was a hypothesis, and it could not be dropped: for
+\begin{Verbatim}
+int a[3]; int *p = a + 5;
+\end{Verbatim}
+and for \lean{&a[5]}, \lean{(int *)0 + 1} and the misaligned
+\lean{(int *)((char *)a + 1)}, the elaborator folded the address constant
+and \lean{lunit} accepted the unit, but the surface initialization fails,
+since the pointer arithmetic leaves its object (§6.5.6p8) or the
+conversion gives a misaligned pointer (§6.3.2.3p7). The behaviour of
+such a program is undefined, so the elaborator's output was not wrong in
+the standard's sense, but no source run of it existed, and a theorem
+without the hypothesis would have been false. The elaborator now rejects
+these address constants, and \lean{lunit} checks that each constant
+initializer is evaluated without undefined behaviour (\lean{linitC}),
+from which the proof of \lean{elabUnit_linitObjs} follows (91dce8b;
+\cref{sec:faults}).
 
 \paragraph{How it is proved.} The front-end theorem gives: the core
 program's \lean{main} returns $v$ under the interpreter, with enough
-fuel. The interpreter and the abstract machine of the core language are
-proved equivalent (\lean{Machine.runMain_iff}), and the machine is
+fuel, on the platform whose devices answer by \lean{I}, for each
+\lean{I}. The interpreter and the abstract machine of the core language
+are proved equivalent (\lean{Machine.runMain_iff}), and the machine is
 deterministic, so one run of it that reaches the end of \lean{main} is
 its only behaviour, and it does not fail (\lean{cLTS_safe_of_runMain}).
 That discharges the hypothesis \lean{hsafe} of the back-end theorem
-\lean{compile_correct}, and the two compose
-(\lean{compile_exit_of_runMain}).
+\lean{compile_correct_input}, and the two compose
+(\lean{compile_exit_of_runMain_input}).
 
 \paragraph{It is not vacuous.} \lean{safecc_tests/EndToEnd.lean}
-instantiates the theorem for \lean{int main(void) { return 3; }} on
+instantiates the theorems for \lean{int main(void) { return 3; }} on
 RV64. The kernel runs the elaborator, the compiler, the start-up and the
 ELF reader (\lean{decide +kernel}); the surface run is built by hand; and
 the conclusion is that the process exits with status 3, with an empty
-trace, and does nothing else (\lean{exits_3}).
-\lean{safecc_tests/Witness.lean} does the same for the front-end theorems
-on further programs, among them one with a \lean{const} object of
-static storage duration and one with \lean{main(int argc, char **argv)}.
+trace, and does nothing else, for every device input
+(\lean{exits_3} from \lean{elabUnit_compile_exit}, \lean{exits_3_src}
+from \lean{elabUnit_compile_exit_src}). \lean{init_H} obtains the
+initialization from \lean{elabUnit_compile_exit_init}.
+\lean{safecc_tests/Witness.lean} does the same for the front-end
+theorems on further programs, among them one with a \lean{const} object
+of static storage duration and one with \lean{main(int argc, char
+**argv)}.
