@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.EndToEnd
+import safecc.Safe.EndToEnd
 
 /-!
 # The end-to-end theorem says something
@@ -216,5 +217,134 @@ theorem exits_3_src : ∀ I : Rv.Input,
 
 /-- The trace is empty: the program accesses no device. -/
 theorem exits_3_trace : deviceEvents oH.pf mEndH.events.reverse = [] := by decide +kernel
+
+/-! ## The safe profile from the source (`elabUnit_compileBounded`)
+
+The same program, compiled with run-time checks (`compileChecked`),
+accepted by the check of the safe profile for no devices, and within its
+bound on memory. The frames of the checked executable are its own, so
+the fragment is read, and `main` run, with them. -/
+
+theorem compC_ok : okB (compileChecked Target.rv64 elabH.1 {}) = true := by decide +kernel
+
+def oC : Compiled := getOk _ compC_ok
+
+theorem chk_ok : okB (safecc.Safe.check Target.rv64 elabH.1 (fun _ _ => false)) = true := by
+  decide +kernel
+
+theorem bnd_ok : safecc.Safe.bounded Target.rv64 elabH.1 oC.pf oC.top = true := by decide +kernel
+
+theorem startC_ok :
+    okB (startProgram Target.rv64 elabH.1 (Stk.stackPlatform oC.pf oC.top)) = true := by
+  decide +kernel
+
+def stC : Ctx Stmt × Mem × Pointer := getOk _ startC_ok
+
+def ptrsC : String → Pointer := fun x => (stC.1.globals.lookup x).getD default
+
+theorem lunitC_ok : (lunit Target.rv64.dataModel oC.pf.frame ptrsC { ids := fun _ => none }
+    (Ast.splitUnit tuH)).isSome = true := by decide +kernel
+
+def luC : List (String × LFun) × List LObj := Option.get _ lunitC_ok
+
+theorem parseC_ok : (Rv.Elf.parse oC.file).isSome = true := by decide +kernel
+
+def imgC : Rv.Elf.Image := Option.get _ parseC_ok
+
+/-- A state a loader makes from the checked image. -/
+def sC : Rv.State :=
+  { pc := imgC.entry, regs := fun _ => 0, mem := fun a => (imgC.mem a).getD 0, events := [] }
+
+theorem loadsC : EmitProof.Loads imgC sC :=
+  ⟨rfl, rfl, fun a b h => by simp [sC, h]⟩
+
+theorem mainC_ok : (luC.1.lookup "main").isSome = true := by decide +kernel
+
+def fC : LFun := Option.get _ mainC_ok
+
+theorem fC_params : fC.params = [] := by
+  have : fC.params.isEmpty = true := by decide +kernel
+  simpa using this
+
+theorem fC_body : fC.body = [.stmt 1 (.return (some (.const (.int 3 .int))))] := rfl
+
+def m2C : Mem := { stC.2.1 with frames := stC.2.1.frames + fC.frame }
+
+theorem retC_ok : okB (ptrConvRun Target.rv64.dataModel (fC.env noCall []).enter
+    (fC.env noCall []).enter.ret
+    (qty Target.rv64.dataModel (fC.env noCall []).enter (.const (.int 3 .int)))
+    (fun m => qval Target.rv64.dataModel (fC.env noCall []).enter m (.const (.int 3 .int)))
+    m2C) = true := by
+  decide +kernel
+
+def retC : SV × Mem × BFoot := getOk _ retC_ok
+
+def vC : SV := retConv Target.rv64.dataModel fC.ret retC.1
+
+def mEndC : Mem := lkillM [] { lkillM [] retC.2.1 with frames := (lkillM [] retC.2.1).frames - fC.frame }
+
+theorem vC_eq : vC.toInt = 3 := by decide +kernel
+
+def progC : LProg :=
+  { funs := fun g => luC.1.lookup g, room := oC.pf.frameRoom, objs := luC.2,
+    startFrame := oC.pf.frame ".start" }
+
+theorem returnsC : progC.Returns Target.rv64.dataModel
+    ((stC.1.globals.lookup ".argv").getD default) stC.2.1 vC mEndC := by
+  refine ⟨0, noCall, fC, (by simp [Justified, noCall]), (Option.some_get mainC_ok).symm, ?_⟩
+  rw [fC_params]
+  refine ⟨(by decide +kernel), m2C, [], m2C, lkillM [] retC.2.1, by rw [fC_params]; rfl, rfl,
+    .inl ⟨vC, rfl, (by decide +kernel), ?_⟩, rfl⟩
+  rw [fC_body]
+  refine .run (r0 := .jump (.ret (some (fC.ret, vC))) (lkillM [] retC.2.1)) ?_
+    (.pass fun _ _ h => nomatch h)
+  refine LExec.block (m1 := m2C) (ps := []) rfl (.run (.stop (.run (.retv
+    (eq_getOk _ retC_ok)) (.pass fun _ _ h => nomatch h)) fun _ h => nomatch h)
+    (.pass fun _ _ h => nomatch h))
+
+theorem hmainC : ∀ f, luC.1.lookup "main" = some f →
+    f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy] := fun f hf => by
+  have e : fC = f := Option.some.inj ((Option.eq_some_of_isSome mainC_ok).symm.trans hf)
+  subst e
+  exact .inl fC_params
+
+theorem objsC : luC.2.all (fun o => o.init.isNone && !o.const) = true := by decide +kernel
+
+/-- **The safe profile from the source, instantiated.** For `int
+main(void) { return 3; }` on RV64, compiled with run-time checks, the
+hypotheses of `elabUnit_compileBounded` are met; the process never fails,
+and, since `main` returns 3 in the surface semantics from the memory the
+source defines, it exits with status 3 only, and does not run forever. -/
+theorem exits_3_safe :
+    let L := Rv.eflts (oC.cfg Target.rv64)
+    L.Safe sC ∧ (∀ x tr, L.Terminates sC x tr ↔
+      x = 3 ∧ tr = deviceEvents oC.pf mEndC.events.reverse) ∧ ¬ L.Diverges sC := by
+  obtain ⟨hps, hdm⟩ := psane_target (t := Target.rv64) (by simp [Target.all])
+  obtain ⟨m0, hi, -, hm, -⟩ := elabUnit_runStaticM (pf := Stk.stackPlatform oC.pf oC.top)
+    hps hdm (Option.eq_some_of_isSome lunitC_ok) hmainC (eq_getOk _ elab_ok)
+    (eq_getOk _ startC_ok) rfl
+  have hall := fun o (ho : o ∈ luC.2) => by
+    have := List.all_eq_true.1 objsC o ho
+    simp only [Bool.and_eq_true, Option.isNone_iff_eq_none, Bool.not_eq_true'] at this
+    exact this
+  have hl : linitObjs Target.rv64.dataModel ptrsC luC.2 m0 = .ok m0 :=
+    linitObjs_none _ _ _ fun o ho => (hall o ho).1
+  have hp : lprotect ptrsC luC.2 m0 = m0 := lprotect_nc _ _ _ fun o ho => (hall o ho).2
+  have hm0 : stC.2.1 = m0 := (hm m0 hl).trans hp
+  have hr : progC.RunsFrom Target.rv64.dataModel ptrsC m0 vC mEndC :=
+    ⟨m0, hl, by
+      show progC.Returns _ _ (lprotect ptrsC luC.2 m0) _ _
+      rw [hp, ← hm0]; exact returnsC⟩
+  obtain ⟨hS, -, -, -, h⟩ := safecc.Safe.elabUnit_compileBounded (t := Target.rv64)
+    (by simp [Target.all]) (Option.eq_some_of_isSome lunitC_ok) hmainC (eq_getOk _ elab_ok)
+    (dev := fun _ _ => false) (eq_getOk _ chk_ok) (fun _ _ h => nomatch h)
+    (eq_getOk _ compC_ok) bnd_ok (eq_getOk _ startC_ok) (Option.eq_some_of_isSome parseC_ok)
+    loadsC hi
+  obtain ⟨-, hT, hD⟩ := h vC mEndC hr
+  rw [vC_eq] at hT
+  exact ⟨hS, hT, hD⟩
+
+/-- The trace is empty: the program accesses no device. -/
+theorem exits_3_safe_trace : deviceEvents oC.pf mEndC.events.reverse = [] := by decide +kernel
 
 end EndToEndTests
