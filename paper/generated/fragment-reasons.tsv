@@ -13,7 +13,7 @@ tests/Run/bitfields.c	lunit	file:struct-definition	8	struct d {..}
 tests/Run/boundaries.c	inside	inside	0	
 tests/Run/compound_literal_items.c	lunit	expr:compound-literal-in-block	7	
 tests/Run/compound_literals.c	lunit	fun:param-type	8	p : struct pt
-tests/Run/control.c	lunit	fundef:return-or-param-type	39	static int search
+tests/Run/control.c	lunit	expr:string-literal	86	statement: "…"
 tests/Run/conversions.c	inside	inside	0	
 tests/Run/core_names.c	inside	inside	0	
 tests/Run/declarators.c	lunit	fundef:return-or-param-type	13	static int choose
@@ -28,12 +28,12 @@ tests/Run/long_double.c	compile	compile	0	emit: add has a frame or registers the
 tests/Run/main_args.c	inside	inside	0	
 tests/Run/many_args.c	lunit	fun:more-than-8-params	7	
 tests/Run/misc.c	lunit	file:prototype	14	typedef int binary
-tests/Run/mixed.c	lunit	file:struct-definition	11	struct tree {..} 
+tests/Run/mixed.c	lunit	fun:return-type	12	struct vec
 tests/Run/multichar_thread.c	lunit	file:thread-local	7	_Thread_local int t1
 tests/Run/old_style.c	compile	compile	0	emit: old has a frame or registers the pass does not support
 tests/Run/ordinary/base64.c	lunit	decl:block-static	33	static const char inputs
 tests/Run/ordinary/bits.c	inside	inside	0	
-tests/Run/ordinary/bst.c	lunit	file:struct-definition	5	struct tree {..} 
+tests/Run/ordinary/bst.c	lunit	decl:block-static	47	static const int keys
 tests/Run/ordinary/crc32.c	inside	inside	0	
 tests/Run/ordinary/dates.c	lunit	decl:block-static	8	static const int days
 tests/Run/ordinary/fibonacci.c	inside	inside	0	
@@ -42,8 +42,8 @@ tests/Run/ordinary/grid_bfs.c	lunit	decl:block-static	27	static const int dx
 tests/Run/ordinary/hash_table.c	lunit	expr:string-literal	45	initializer: "…"
 tests/Run/ordinary/heap.c	inside	inside	0	
 tests/Run/ordinary/lexer_fsm.c	lunit	expr:string-literal	45	statement: "…"
-tests/Run/ordinary/linked_list.c	lunit	file:struct-definition	5	struct node {..} 
-tests/Run/ordinary/matrix.c	lunit	fundef:return-or-param-type	5	static void mat_mul
+tests/Run/ordinary/linked_list.c	inside	inside	0	
+tests/Run/ordinary/matrix.c	inside	inside	0	
 tests/Run/ordinary/number_theory.c	inside	inside	0	
 tests/Run/ordinary/primes.c	inside	inside	0	
 tests/Run/ordinary/records_sort.c	lunit	file:prototype	8	typedef int compare_fn
@@ -365,7 +365,7 @@ tests/Run/safe/trap/switch_div.c	inside	inside	0
 tests/Run/safe/unions.c	inside	inside	0	
 tests/Run/scopes.c	lunit	file:object	10	static int table
 tests/Run/strings.c	lunit	stmt:for-declaration-decl:several-declarators	15	size_t i, j
-tests/Run/structs.c	lunit	file:struct-definition	12	struct node {..} 
+tests/Run/structs.c	lunit	fun:return-type	15	struct point
 tests/Run/tentative.c	lunit	expr:object-type	11	statement: one [one : safecc.C.IntKind.int[0]]
 tests/Run/trap/add.c	inside	inside	0	
 tests/Run/trap/div_min.c	inside	inside	0	
