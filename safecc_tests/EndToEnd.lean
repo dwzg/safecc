@@ -1,0 +1,154 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.EndToEnd
+
+/-!
+# The end-to-end theorem says something
+
+`elabUnit_compile_exit_funs` and `elabUnit_compile_exit` instantiated for
+one concrete program, `int main(void) { return 3; }`, with every
+hypothesis discharged: the fragment reads it, the elaborator and the
+compiler succeed, the core start-up succeeds, the executable reads as an
+ELF image, a state loaded from it exists, and `main` returns 3 in the
+surface semantics. The kernel runs the elaborator, the compiler, the
+start-up and the ELF reader (`decide +kernel`). The conclusion: the
+process exits with status 3 and does nothing else.
+-/
+
+namespace EndToEndTests
+
+open safecc safecc.C safecc.C.Interp safecc.Front safecc.Front.Sem safecc.Compiler
+
+/-- Whether a computation succeeded. -/
+def okB {ε α : Type} : Except ε α → Bool
+  | .ok _ => true
+  | .error _ => false
+
+/-- The result of a computation that succeeded. -/
+def getOk {ε α : Type} : (e : Except ε α) → okB e = true → α
+  | .ok a, _ => a
+
+theorem eq_getOk {ε α : Type} (e : Except ε α) (h : okB e = true) : e = .ok (getOk e h) := by
+  cases e with
+  | ok a => rfl
+  | error _ => cases h
+
+/-- `int main(void) { return 3; }` -/
+def tuH : Ast.TransUnit :=
+  [.fn 1 [.prim "int"] (.mk [] (.func (.ident "main") [.mk [.prim "void"] (.mk [] .none)] false)) []
+    [.stmt 1 (.return (some (.const (.int 3 .int))))]]
+
+-- The syntax tree spells the tokens of the source text, as the parser reads it.
+#guard match Id.run (safecc.Front.parseFile Target.rv64 (fun _ => (none : Option String)) "main.c"
+    "int main(void) { return 3; }\n") with
+  | .ok tu => tu.tree.yield == tuH.tree.yield
+  | .error _ => false
+
+theorem elab_ok : okB (Elab.elabUnit Target.rv64.dataModel tuH) = true := by decide +kernel
+
+def elabH : Program × List String := getOk _ elab_ok
+
+theorem comp_ok : okB (compile Target.rv64 elabH.1 {}) = true := by decide +kernel
+
+def oH : Compiled := getOk _ comp_ok
+
+theorem start_ok :
+    okB (startProgram Target.rv64 elabH.1 (Stk.stackPlatform oH.pf oH.top)) = true := by
+  decide +kernel
+
+def stH : Ctx Stmt × Mem × Pointer := getOk _ start_ok
+
+def ptrsH : String → Pointer := fun x => (stH.1.globals.lookup x).getD default
+
+theorem lunit_ok : (lunit Target.rv64.dataModel oH.pf.frame ptrsH { ids := fun _ => none }
+    (Ast.splitUnit tuH)).isSome = true := by decide +kernel
+
+def luH : List (String × LFun) × List LObj := Option.get _ lunit_ok
+
+theorem parse_ok : (Rv.Elf.parse oH.file).isSome = true := by decide +kernel
+
+def imgH : Rv.Elf.Image := Option.get _ parse_ok
+
+/-- A state a loader makes from the image: at the entry point, with the
+image's bytes in memory, zero elsewhere and in every register. -/
+def sH : Rv.State :=
+  { pc := imgH.entry, regs := fun _ => 0, mem := fun a => (imgH.mem a).getD 0, events := [] }
+
+theorem loads : EmitProof.Loads imgH sH :=
+  ⟨rfl, rfl, fun a b h => by simp [sH, h]⟩
+
+theorem main_ok : (luH.1.lookup "main").isSome = true := by decide +kernel
+
+def fH : LFun := Option.get _ main_ok
+
+theorem fH_params : fH.params = [] := by
+  have : fH.params.isEmpty = true := by decide +kernel
+  simpa using this
+
+/-- The meaning of the calls at depth 0: no call returns. -/
+def noCall : String → List SV → Mem → Except Err (Option SV × Mem) := fun _ _ _ => .error .unseq
+
+theorem fH_body : fH.body = [.stmt 1 (.return (some (.const (.int 3 .int))))] := rfl
+
+/-- The memory in which the body of `main` starts: the start-up's, with
+the frame of `main` taken. -/
+def m2H : Mem := { stH.2.1 with frames := stH.2.1.frames + fH.frame }
+
+theorem ret_ok : okB (ptrConvRun Target.rv64.dataModel (fH.env noCall []).enter
+    (fH.env noCall []).enter.ret
+    (qty Target.rv64.dataModel (fH.env noCall []).enter (.const (.int 3 .int)))
+    (fun m => qval Target.rv64.dataModel (fH.env noCall []).enter m (.const (.int 3 .int)))
+    m2H) = true := by
+  decide +kernel
+
+def retH : SV × Mem × BFoot := getOk _ ret_ok
+
+/-- The value `main` returns in the surface semantics. -/
+def vH : SV := retConv Target.rv64.dataModel fH.ret retH.1
+
+/-- The memory after `main` returns. -/
+def mEndH : Mem := lkillM [] { lkillM [] retH.2.1 with frames := (lkillM [] retH.2.1).frames - fH.frame }
+
+theorem vH_eq : vH.toInt = 3 := by decide +kernel
+
+/-- `main` returns 3 in the surface semantics, from the memory the core
+start-up gives. -/
+def progL : LProg :=
+  { funs := fun g => luH.1.lookup g, room := oH.pf.frameRoom, objs := luH.2,
+    startFrame := oH.pf.frame ".start" }
+
+theorem returnsH : progL.Returns Target.rv64.dataModel
+    ((stH.1.globals.lookup ".argv").getD default) stH.2.1 vH mEndH := by
+  refine ⟨0, noCall, fH, (by simp [Justified, noCall]), (Option.some_get main_ok).symm, ?_⟩
+  rw [fH_params]
+  refine ⟨(by decide +kernel), m2H, [], m2H, lkillM [] retH.2.1, by rw [fH_params]; rfl, rfl,
+    .inl ⟨vH, rfl, (by decide +kernel), ?_⟩, rfl⟩
+  rw [fH_body]
+  refine .run (r0 := .jump (.ret (some (fH.ret, vH))) (lkillM [] retH.2.1)) ?_
+    (.pass fun _ _ h => nomatch h)
+  refine LExec.block (m1 := m2H) (ps := []) rfl (.run (.stop (.run (.retv
+    (eq_getOk _ ret_ok)) (.pass fun _ _ h => nomatch h)) fun _ h => nomatch h)
+    (.pass fun _ _ h => nomatch h))
+
+/-- **The end-to-end theorem, instantiated.** For `int main(void) {
+return 3; }` on RV64, the process that the compiled executable makes, loaded as
+`sH`, never fails, exits with status 3 and an empty trace, exits with no
+other status or trace, and does not run forever. -/
+theorem exits_3 :
+    let L := Rv.eflts (oH.cfg Target.rv64)
+    L.Safe sH ∧ (∀ x tr, L.Terminates sH x tr ↔
+      x = 3 ∧ tr = deviceEvents oH.pf mEndH.events.reverse) ∧ ¬ L.Diverges sH := by
+  obtain ⟨-, -, hS, hT, hD⟩ := elabUnit_compile_exit (t := Target.rv64) (by simp [Target.all])
+    (Option.eq_some_of_isSome lunit_ok)
+    (fun f hf => by
+      have e : fH = f := Option.some.inj ((Option.eq_some_of_isSome main_ok).symm.trans hf)
+      subst e
+      exact .inl fH_params)
+    (eq_getOk _ elab_ok) (eq_getOk _ comp_ok) (eq_getOk _ start_ok)
+    (Option.eq_some_of_isSome parse_ok) loads returnsH
+  rw [vH_eq] at hT
+  exact ⟨hS, hT, hD⟩
+
+/-- The trace is empty: the program accesses no device. -/
+theorem exits_3_trace : deviceEvents oH.pf mEndH.events.reverse = [] := by decide +kernel
+
+end EndToEndTests
