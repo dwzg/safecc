@@ -3172,6 +3172,147 @@ theorem UInv.extFile (hs : PSane dm) {σ : PEnv} {s s' : Elab.St} {dcl : Ast.Dec
       obtain ⟨rfl, rfl⟩ := elabSpecs_extern hb h.ft.tagsOk h.tdef h1
       exact ⟨rfl, fun _ t1 c1 h' => by cases lbaseP_unique hb h'; rfl⟩) h.one hx hk he
 
+/-- The linkage of the identifier of a declaration with `extern` at file
+scope of an object of the translation unit that is not in scope: the
+identifier has external linkage, the same as a declaration before gave it,
+and its core name is the identifier (§6.2.2p4, p5). -/
+theorem linkName_extO {x : String} {s s' : Elab.St} {c : Ident}
+    (hl : ∀ v, s.links.lookup x = some v → v = (x, false)) (hm : s.multi = false)
+    (h : linkName x (some "extern") false s = .ok (c, s')) :
+    c = x ∧ s' = { s with links :=
+      if (s.links.lookup x).isSome then s.links else (x, x, false) :: s.links } := by
+  rcases e : s.links.lookup x with _ | v
+  · obtain ⟨h1, h2⟩ := linkName_newO (.inr rfl) e hm h
+    exact ⟨h1, by simpa using h2⟩
+  · obtain rfl := hl v e
+    unfold linkName at h
+    simp only [bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
+      Except.pure, e] at h
+    generalize s.ids.findSome? (·.lookup x) = b at h
+    rcases b with _ | (_ | _ | ⟨c', q, _ | _⟩ | ⟨c', t⟩) <;>
+    · esimp h
+      try split at h
+      all_goals first
+        | exact absurd h err_ok
+        | (obtain ⟨rfl, rfl⟩ := h; exact ⟨rfl, by simp⟩)
+
+/-- The elaborator on a declaration at file scope of an object with
+`extern` and without an initializer (`lfileDecl`) of an identifier out of
+scope that names an object the translation unit does not define, of the
+same type (`lextKnown`, `lextObj`): the elaborator declares the object
+again (§6.2.2p4), which keeps it as it was, and binds the identifier
+again; the surface semantics leaves it out of scope (§6.9p5). -/
+theorem UInv.extAgain (hs : PSane dm) {σ : PEnv} {s s' : Elab.St} {dcl : Ast.Decl}
+    {x : String} {t : CType} {c : Bool} {out : List Stmt} (h : UInv dm ptrs FS pre OS opre σ s)
+    (hd : lfileDecl dm σ.ecs σ.stags σ.tds dcl = some (x, t, c, none, true))
+    (hx : σ.ids x = none) (hk : lextKnown opre x t c = true)
+    (he : elabDecl dcl s = .ok (out, s')) :
+    UInv dm ptrs FS pre OS opre σ s' := by
+  obtain ⟨specs, specs', ds, rfl, hdl, hx'⟩ := lfileDecl_some hd
+  obtain ⟨_, ptrs', _, t0, c0, _, he', -, hb, -⟩ := ldecl_some hdl
+  cases he'
+  rcases hx' with ⟨h1, -⟩ | ⟨-, rfl, -⟩
+  · cases h1
+  -- the object the unit does not define, of the same type
+  obtain ⟨p, hp, hpk⟩ := List.any_eq_true.1 hk
+  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hpk
+  obtain ⟨⟨hpx, hpt⟩, hpc⟩ := hpk
+  have hxh : x ∈ opre.map (·.1.name) := hpx ▸ List.mem_map_of_mem hp
+  -- its linkage
+  have hl : ∀ v, s.links.lookup x = some v → v = (x, false) := fun v hv => by
+    obtain ⟨h1, h2, -⟩ := h.ls.links _ (lookup_mem hv)
+    obtain ⟨v1, v2⟩ := v
+    simp only at h1 h2
+    rw [h1, h2]
+  have hfi : s.funIdx x = none := by
+    unfold Elab.St.funIdx
+    rw [Array.findIdx?_eq_none_iff]
+    intro g hg
+    have hk : sigKey g ∈ s.funSigs.toList.map sigKey :=
+      List.mem_map_of_mem (Array.mem_toList_iff.2 hg)
+    have hs := (h.ls.keys _ hk).isSome
+    have hne : g.name ≠ x := by
+      intro hgx
+      change (σ.ids g.name).isSome = true at hs
+      rw [hgx, hx] at hs
+      cases hs
+    simp [hne]
+  -- the elaborator's object
+  obtain ⟨i, hi⟩ : ∃ i, s.objIdx x = some i := by
+    have hn : x ∈ s.objs.toList.map (·.name) := by rw [h.objs.names]; exact hxh
+    obtain ⟨g, hg, hgx⟩ := List.mem_map.1 hn
+    obtain ⟨q, -, hq⟩ := h.objs.mem g hg
+    rcases e : s.objIdx x with _ | i
+    · unfold Elab.St.objIdx at e
+      rw [Array.findIdx?_eq_none_iff] at e
+      have := e g (Array.mem_toList_iff.1 hg)
+      simp [hgx, hq.2.2.1, h.unit] at this
+    · exact ⟨i, rfl⟩
+  obtain ⟨his, hio, -⟩ : ∃ his : i < s.objs.size,
+      (s.objs[i].name == x && s.objs[i].unit == s.unit) = true ∧ True := by
+    unfold Elab.St.objIdx at hi
+    obtain ⟨his, hio, -⟩ := Array.findIdx?_eq_some_iff_getElem.1 hi
+    exact ⟨his, hio, trivial⟩
+  have hoi : s.objs[i]! = s.objs[i] := getElem!_pos s.objs i his
+  have hgm : s.objs[i] ∈ s.objs.toList := Array.mem_toList_iff.2 (Array.getElem_mem his)
+  obtain ⟨q, hq, hok⟩ := h.objs.mem _ hgm
+  have hqp : q = p := by
+    refine nodup_map_inj h.onodup hq hp ?_
+    show q.1.name = p.1.name
+    rw [← hok.1, hpx]
+    simp only [Bool.and_eq_true, beq_iff_eq] at hio
+    exact hio.1
+  subst hqp
+  obtain ⟨hn1, hty, -⟩ := hok
+  -- the elaborator on the declaration
+  obtain ⟨th, hth⟩ := elabDecl_fileObj (stg := some "extern") hs.sane
+    (IceAgrees.ofEcs ⟨h.edm, h.enum, h.ft.tagsOk⟩) hdl (.inr rfl) (fun info s1 h1 => by
+      obtain ⟨rfl, rfl⟩ := elabSpecs_extern hb h.ft.tagsOk h.tdef h1
+      exact ⟨rfl, fun _ t1 c1 h' => by cases lbaseP_unique hb h'; rfl⟩) h.one
+    (ldecl_notFunc h.tdef hdl) (fun cn s1 h1 => linkName_extO hl h.multi h1) he
+  obtain ⟨T, s6, h6, rfl⟩ := hth
+  have hfi5 : ∀ lk : List (String × Ident × Bool),
+      ({ s with links := lk, threads := th } : Elab.St).funIdx x = none := fun _ => hfi
+  have ho5 : ∀ lk : List (String × Ident × Bool),
+      ({ s with links := lk, threads := th } : Elab.St).objIdx x = some i := fun _ => hi
+  have hoi5 : ∀ lk : List (String × Ident × Bool),
+      ({ s with links := lk, threads := th } : Elab.St).objs[i]! = s.objs[i] := fun _ => hoi
+  obtain ⟨-, hT, rfl⟩ := declareObj_gen (hfi5 _) (ho5 _) (hoi5 _) h6
+  have hT' : T = { ty := t, const := c } := by
+    rw [hT, hty, hpt, hpc]
+    split <;> rfl
+  subst hT'
+  have hset : ∀ (o : GlobalObj) (b : Bool), b = false → o.ty = { ty := t, const := c } →
+      o = s.objs[i] →
+      s.objs.set! i { o with ty := { ty := t, const := c }, init := none.or o.init, tentative := o.tentative || b }
+        = s.objs := by
+    intro o b hb hoty ho
+    subst hb
+    have he : ({ o with ty := { ty := t, const := c }, init := none.or o.init, tentative := o.tentative || false }
+        : GlobalObj) = o := by
+      rw [← hoty]; cases o; simp
+    rw [he, ho, Array.set!_eq_setIfInBounds, Array.setIfInBounds, dite_eq_left his]
+    exact Array.set_getElem_self his
+  have hoty : s.objs[i].ty = { ty := t, const := c } := by rw [hty, hpt, hpc]
+  have hls : LinkSigs σ pre
+      (if (s.links.lookup x).isSome then s.links else (x, x, false) :: s.links)
+      (s.funSigs.toList.map sigKey) (opre.map (·.1.name)) := by
+    split
+    · exact h.ls
+    · exact h.ls.hide.mono (fun y hy => by
+        rcases List.mem_append.1 hy with hy | hy
+        · exact hy
+        · rw [List.mem_singleton.1 hy]; exact hxh)
+  refine ⟨h.toUScope.hide hx rfl rfl
+      (h.ft.keep rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl)
+      bindIds_ne (fun y => findSome_bindIds h.scope x y _) (fun y hy => ?_),
+    h.multi, h.unit, h.ld, bindIds_length h.one, hls, h.bound, h.funs, h.units, ?_,
+    h.obound, h.ftags, h.otags, h.onodup⟩
+  · show (s.objs.set! i _).any _ = true
+    rw [hset _ _ (by decide) hoty rfl]; exact hy
+  · show ObjsR dm ptrs FS OS (s.objs.set! i _).toList opre
+    rw [hset _ _ (by decide) hoty rfl]; exact h.objs
+
 /-- The tag `o`, if any, of an enumeration at file scope, not declared
 before there (§6.7.2.3p1), now declares the enumeration (§6.7.2.3p6):
 the scopes agree after it. -/
@@ -3345,7 +3486,7 @@ theorem unit_loop (hs : PSane dm) {ptrs : String → Pointer} {FS : List (String
       ⟨σ1, -, -, -, hen, -, -, h1⟩ | ⟨x, t, c, -, -, -, -, htd, hx, h1⟩ |
       ⟨σ1, x, t, c, -, -, -, -, -, htt, hx, h1⟩ |
       ⟨σ1, x, t, c, init, σ2, os2, htt, -, hx, h1⟩ |
-      ⟨x, t, c, -, hfd, hx, hk, -, h1⟩
+      ⟨x, t, c, -, hfd, hx, hk, -, h1⟩ | ⟨x, t, c, -, hfd, hx, hk, h1⟩
     · obtain ⟨specs, d, rfl, hd⟩ := lprotoOf_some hpd
       have hF : FS.lookup x = some f' :=
         lookup_of_mem hnd (by rw [← hp]; exact List.mem_append_right _ (lookup_mem hf'))
@@ -3403,6 +3544,8 @@ theorem unit_loop (hs : PSane dm) {ptrs : String → Pointer} {FS : List (String
       have h4 := (h.line l).enumObj hs htt hx hO h3
       exact unit_loop hs hnd hf hg rest _ s2 _ fsr _ s' h4 h1 hp hr
     · have h4 := (h.line l).extFile hs hfd hx hk h3
+      exact unit_loop hs hnd hf hg rest _ s2 _ fsr _ s' h4 h1 hp hr
+    · have h4 := (h.line l).extAgain hs hfd hx hk h3
       exact unit_loop hs hnd hf hg rest _ s2 _ fsr _ s' h4 h1 hp hr
   | .fn l specs d kr body :: rest, σ, s, pre, fsr, opre, s', h, hu, hp, he => by
     obtain ⟨rfl, x, ret, params, fs', hd, hc, hok, -, h1, -, rfl⟩ := lunitA_fn hu

@@ -2782,6 +2782,26 @@ def ltysOf (src : String) : Option (List CType) :=
 #guard lobjsOf "extern int z; enum { z }; int main(void) { return 0; }" == none
 #guard lobjsOf "extern int z; int z(void) { return 0; } int main(void) { return 0; }" == none
 #guard lobjsOf "extern int z; int main(void) { int z = 0; return z; }" == some []
+-- declared with `extern` again, of the same type, and never defined: the
+-- same object (§6.2.2p4), which the unit still does not define (§6.9p5)
+#guard lobjsOf "extern int z; extern int z; int main(void) { return 0; }" == some []
+#guard coreRun "extern int z; extern int z; int main(void) { return 0; }" == some 0
+#guard lobjsOf "extern int z; extern const long w[]; int x = 1; extern int z;
+  extern const long w[]; int f(void) { return x; } extern int z; int main(void) { return f() - 1; }"
+  == some [("x", true)]
+#guard coreRun "extern int z; extern const long w[]; int x = 1; extern int z;
+  extern const long w[]; int f(void) { return x; } extern int z; int main(void) { return f() - 1; }"
+  == some 0
+-- and with several declarators
+#guard lobjsOf "extern int z, z; int main(void) { return 0; }" == some []
+-- but not used, of another type (§6.7p4), or defined after
+#guard lobjsOf "extern int z; extern int z; int main(void) { return z; }" == none
+#guard lobjsOf "extern int z; extern long z; int main(void) { return 0; }" == none
+#guard coreRun "extern int z; extern long z; int main(void) { return 0; }" == none
+#guard lobjsOf "extern int z; extern const int z; int main(void) { return 0; }" == none
+#guard lobjsOf "extern int z; extern int z; int z = 3; int main(void) { return z - 3; }"
+  == some [("z", true)]
+#guard coreRun "extern int z; extern int z; int z = 3; int main(void) { return z - 3; }" == some 0
 -- incompatible types (§6.7p4, §6.2.7p1), qualifications (§6.7.3p10), two
 -- definitions (§6.9p5), an object and a function (§6.7p3)
 #guard lobjsOf "int x; long x; int main(void) { return 0; }" == none
