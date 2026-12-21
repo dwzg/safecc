@@ -79,12 +79,25 @@ structure LProg where
   called when it has parameters (§5.1.2.2.1p1, §5.2.4.1). -/
   startFrame : Nat := 0
 
-/-- The size of the array declarator of a parameter of the fragment
-(§6.7.6.2p1): none, or an integer constant expression (§6.6p6, `lsize`)
-greater than zero, with the enumeration constants `ec` in scope. -/
-def lparamSize (dm : DataModel) (ec : String → Option Int) : Option Ast.Expr → Bool
-  | none => true
-  | some e => (lsize dm ec e).any (0 < ·)
+/-- Whether a direct declarator is an identifier (§6.7.6p1). -/
+def isIdent : Ast.DirectDecl → Bool
+  | .ident _ => true
+  | _ => false
+
+/-- The array declarator of a parameter without the keyword `static`
+where it may stand: in the array declarator of the identifier itself,
+the outermost array type derivation, with a size and no type qualifier
+(§6.7.6.2p1, §6.7.6.3p7). There it says that each argument points to
+the first of at least as many elements as the size says, and a call
+where one does not has undefined behaviour (§6.7.6.3p7); the fragment
+gives every call the meaning it has without `static`, one that
+behaviour permits (§3.4.3p2). Other declarators are as they are, and
+`ldirect` rejects the qualifiers that are left. -/
+def pstatic : Ast.DirectDecl → Ast.DirectDecl
+  | .array d q sz =>
+    if isIdent d && q == ["static"] && sz.isSome then .array d [] sz
+    else .array (pstatic d) q sz
+  | d => d
 
 /-- The type of a parameter declared with the type `tc.1`, `const`-qualified
 or not (`tc.2`) (§6.7.6.3p7): an array type (named by a typedef name,
@@ -110,12 +123,14 @@ declarators whose qualifiers are `const` (`ptrDecl`), either
 * the identifier itself, the parameter of the type `ladjust` gives (not
   `const`-qualified, an array type named by a typedef name adjusted to a
   pointer); or
-* an array declarator of the identifier, without qualifiers, of a size
-  that is none or an integer constant expression greater than zero
-  (`lparamSize`),
-  whose elements are of an integer or pointer type: the parameter is
-  adjusted to a pointer to the element type, not `const`-qualified
-  (§6.7.6.3p7), so `char *argv[]` declares `argv` a `char **`.
+* array declarators of the identifier, as in a declaration of the
+  fragment (`ldirect`: sizes that are integer constant expressions
+  greater than zero, none for the identifier's own, which may have the
+  keyword `static`, `pstatic`), of elements of an integer or pointer
+  type or arrays of them: the parameter, of an array type, is adjusted
+  to a pointer to the element type, not `const`-qualified
+  (§6.7.6.3p7), so `char *argv[]` declares `argv` a `char **` and
+  `int a[3][4]` declares `a` an `int (*)[4]`.
 Its identifier and type. -/
 def lparam (dm : DataModel) (ec : String → Option Int) (st : String → Option (CompositeKind × String))
     (td : String → Option (CType × Bool)) :
@@ -126,12 +141,14 @@ def lparam (dm : DataModel) (ec : String → Option Int) (st : String → Option
       if ptrs.all (·.all (· == "const")) then (ladjust (ptrDecl tc0 ptrs)).map fun t => (x, t)
       else none
     | none => none
-  | .mk specs (.mk ptrs (.array (.ident x) [] sz)) =>
+  | .mk specs (.mk ptrs (.array d q sz)) =>
     match lbaseP st td specs ptrs with
     | some tc0 =>
       let tc := ptrDecl tc0 ptrs
-      if ptrs.all (·.all (· == "const")) && scalarTy tc.1 && lparamSize dm ec sz then
-        some (x, .pointer { const := tc.2 } tc.1)
+      if ptrs.all (·.all (· == "const")) && scalarTy tc.1 then
+        match ldirect (lsize dm ec) tc.1 (pstatic (.array d q sz)) with
+        | some (x, .array e _) => some (x, .pointer { const := tc.2 } e)
+        | _ => none
       else none
     | none => none
   | _ => none
