@@ -520,19 +520,21 @@ theorem elabDecl_proto {st : String → Option (CompositeKind × String)}
 
 /-! ## Linkage and declarations of functions -/
 
-/-- The linkage of the identifier of a declaration of a function without
-a storage-class specifier, when a declaration of it with external
-linkage is visible: that linkage, and the same core name (§6.2.2p5,
-p4). -/
-theorem linkName_old {x : String} {s s' : Elab.St} {c : Ident} {T : CType}
-    (hl : s.links.lookup x = some (x, false))
+/-- The linkage of the identifier of a declaration of a function, when a
+declaration of it is visible: that linkage, if the elaborator accepts
+the declaration (§6.2.2p7), and the same core name (§6.2.2p3–p5). -/
+theorem linkName_old {x : String} {s s' : Elab.St} {c : Ident} {T : CType} {stg : Option String}
+    {b : Bool} (hl : s.links.lookup x = some (x, b))
     (hb : s.ids.findSome? (·.lookup x) = some (.func x T))
-    (h : linkName x none true s = .ok (c, s')) : c = x ∧ s' = s := by
+    (h : linkName x stg true s = .ok (c, s')) : c = x ∧ s' = s := by
   unfold linkName at h
   simp only [bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
     Except.pure, hl, hb] at h
   esimp h
-  exact ⟨h.1.symm, h.2.symm⟩
+  split at h
+  · simp [StateT.bind, StateT.get, StateT.lift, bind, Except.bind, pure, Except.pure] at h
+  · simp only [StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+    exact ⟨h.1.symm, h.2.symm⟩
 
 /-- The declaration of a function with a prototype that is not a
 definition (§6.7.6.3), without a function specifier, at file scope. -/

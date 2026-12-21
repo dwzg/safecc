@@ -27,14 +27,14 @@ scope, without a storage-class specifier or with `extern`, that no
 declaration before it declares: external, and its core name is the
 identifier (§6.2.2p4, p5). -/
 theorem linkName_newO {x : String} {s s' : Elab.St} {c : Ident} {stg : Option String}
-    (hstg : stg = none ∨ stg = some "extern")
+    (hstg : stg = none ∨ stg = some "extern" ∨ stg = some "static")
     (hl : s.links.lookup x = none) (hm : s.multi = false)
     (h : linkName x stg false s = .ok (c, s')) :
-    c = x ∧ s' = { s with links := (x, x, false) :: s.links } := by
+    c = x ∧ s' = { s with links := (x, x, stg == some "static") :: s.links } := by
   unfold linkName at h
   simp only [bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
     Except.pure, hl] at h
-  rcases hstg with rfl | rfl <;> esimp h <;> simp only [hm] at h <;>
+  rcases hstg with rfl | rfl | rfl <;> esimp h <;> simp only [hm] at h <;>
   · obtain ⟨rfl, rfl⟩ := h
     refine ⟨rfl, ?_⟩
     cases s
@@ -42,18 +42,21 @@ theorem linkName_newO {x : String} {s s' : Elab.St} {c : Ident} {stg : Option St
     rfl
 
 /-- The linkage of the identifier of a declaration of an object at file
-scope, without a storage-class specifier or with `extern`, declared
-before as an object with external linkage: the same, and the core name
-of the object (§6.2.2p4, p5). -/
+scope, declared before as an object: the same, if the elaborator accepts
+the declaration (§6.2.2p7), and the core name of the object (§6.2.2p3,
+p4, p5). -/
 theorem linkName_oldO {x : String} {s s' : Elab.St} {c : Ident} {q : QType} {stg : Option String}
-    (hstg : stg = none ∨ stg = some "extern")
-    (hl : s.links.lookup x = some (x, false))
+    {b : Bool} (hl : s.links.lookup x = some (x, b))
     (hb : s.ids.findSome? (·.lookup x) = some (.var x q true))
     (h : linkName x stg false s = .ok (c, s')) : c = x ∧ s' = s := by
   unfold linkName at h
   simp only [bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
     Except.pure, hl, hb] at h
-  rcases hstg with rfl | rfl <;> esimp h <;> exact ⟨h.1.symm, h.2.symm⟩
+  esimp h
+  split at h
+  · simp only [StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+    exact ⟨h.1.symm, h.2.symm⟩
+  · simp [StateT.bind, StateT.get, StateT.lift, bind, Except.bind, pure, Except.pure] at h
 
 /-- A declaration of an object declared before in the translation unit
 (§6.2.2p2): its declarations have compatible types (§6.7p4), at most
@@ -113,7 +116,7 @@ theorem elabDecl_fileObj {ec : String → Option Int} {st : String → Option (C
     {out : List Stmt} {stg : Option String} {lk : List (String × Ident × Bool)}
     (hs : Sane dm) (hia : IceAgrees dm (PEnv.ofEcs ec) s)
     (hd : ldecl dm ec st td (.decl specs' ds) = some (x, t, c, init))
-    (hstg : stg = none ∨ stg = some "extern")
+    (hstg : stg = none ∨ stg = some "extern" ∨ stg = some "static")
     (hsp : ∀ info s1, elabSpecs fuel specs s0 = .ok (info, s1) → s1 = s ∧
       ∀ ps t0 c0, lbaseP st td specs' ps = some (t0, c0) →
         info = { ty := { ty := t0, const := c0 }, storage := stg })
@@ -144,9 +147,9 @@ theorem elabDecl_fileObj {ec : String → Option Int} {st : String → Option (C
   obtain ⟨rfl, hinfo⟩ := hsp info s1 h1
   obtain rfl := hinfo ptrs t0 c0 hb
   have hf : decide (s0.ids.length ≤ 1) = true := by simpa using hone0
-  have hT : ¬ stg = some "typedef" := by rcases hstg with rfl | rfl <;> decide
+  have hT : ¬ stg = some "typedef" := by rcases hstg with rfl | rfl | rfl <;> decide
   have hAR : (stg == some "auto" || stg == some "register") = false := by
-    rcases hstg with rfl | rfl <;> decide
+    rcases hstg with rfl | rfl | rfl <;> decide
   simp only [hf, Bool.false_eq_true, ↓reduceIte, bne_self_eq_false, Bool.false_and,
     Bool.not_true, beq_iff_eq, List.forIn_cons, List.forIn_nil] at h
   simp only [bind, StateT.bind, Except.bind] at h

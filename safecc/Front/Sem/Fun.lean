@@ -253,6 +253,19 @@ def lprotoDecl (st : String → Option (CompositeKind × String)) (td : String �
       else none
   | _ => none
 
+/-- The declaration specifiers of an external declaration without the
+storage-class specifier `static`, where it comes first (§6.7.1): the
+identifier then has internal linkage (§6.2.2p3). In a program of one
+translation unit, an identifier with internal linkage denotes in each
+of its declarations the same object or function (§6.2.2p2), as one with
+external linkage does; the identifier is declared with internal and
+with external linkage only in a program whose behaviour is undefined
+(§6.2.2p7), which the implementation rejects. So for the fragment the
+declaration means what it means without `static`. -/
+def lnoStatic : List Ast.Spec → List Ast.Spec
+  | .storage "static" :: ss => ss
+  | ss => ss
+
 /-- Whether `σ` declares `x` as the function `x` of the return type `ret`
 and the parameter types `tys`: a declaration of `x` of that type is a
 declaration of the same function, of the same type (§6.2.2p5, §6.2.7p2,
@@ -430,12 +443,29 @@ def lextern : Ast.Decl → Option Ast.Decl
   | .decl (.storage "extern" :: specs) ds => some (.decl specs ds)
   | _ => none
 
+/-- Whether a type is an array of unknown size (§6.7.6.2p4), an
+incomplete type (§6.2.5p22), which the fragment writes `.array t 0`. -/
+def lincomplete : CType → Bool
+  | .array _ 0 => true
+  | _ => false
+
+/-- A declaration with the storage-class specifier `static` first
+(§6.7.1), as the declaration without it. -/
+def lstatic : Ast.Decl → Option Ast.Decl
+  | .decl (.storage "static" :: specs) ds => some (.decl specs ds)
+  | _ => none
+
 /-- A declaration of an object of the fragment at file scope, with the
 identifiers in scope `st`: a declaration of the fragment (`ldecl`); or
 one with `extern` first and no initializer (§6.7.1, §6.9.2p1, p2), which
-is then no definition. Its identifier, type, whether it is
-`const`-qualified, its initializer, and whether it is declared with
-`extern`. -/
+is then no definition; or one with `static` first (§6.7.1), whose
+identifier has internal linkage (§6.2.2p3), which in a program of one
+translation unit denotes in each of its declarations the same object as
+one with external linkage would (§6.2.2p2; a unit that declares it with
+both linkages is undefined, §6.2.2p7, and rejected), and which, as a
+tentative definition, is not of an incomplete type (§6.9.2p3). Its
+identifier, type, whether it is `const`-qualified, its initializer, and
+whether it is declared with `extern`. -/
 def lfileDecl (ec : String → Option Int) (st : String → Option (CompositeKind × String))
     (td : String → Option (CType × Bool)) (dcl : Ast.Decl) :
     Option (String × CType × Bool × Option Ast.Init × Bool) :=
@@ -447,13 +477,14 @@ def lfileDecl (ec : String → Option Int) (st : String → Option (CompositeKin
       match ldecl dm ec st td d with
       | some (x, t, c, none) => some (x, t, c, none, true)
       | _ => none
-    | none => none
-
-/-- Whether a type is an array of unknown size (§6.7.6.2p4), an
-incomplete type (§6.2.5p22), which the fragment writes `.array t 0`. -/
-def lincomplete : CType → Bool
-  | .array _ 0 => true
-  | _ => false
+    | none =>
+      match lstatic dcl with
+      | some d =>
+        match ldecl dm ec st td d with
+        | some (x, t, c, init) =>
+          if init.isNone && lincomplete t then none else some (x, t, c, init, false)
+        | none => none
+      | none => none
 
 /-- The type of an object of the type `t` that has no initializer at the
 end of the translation unit (§6.9.2p2): an array of unknown size has one
@@ -612,6 +643,7 @@ from the identifiers `σ` at file scope and the objects `os` declared
 before, each with whether it is defined so far. Each external
 declaration is one of:
 * the definition of a function with a prototype (`lfunDecl`, `lfunOk`),
+  with `static` first or not (`lnoStatic`, §6.2.2p3),
   in the scope of the declarations before it and of itself (§6.2.1p4,
   §6.9.1p11), whose identifier has no declaration before it or is
   declared as the same function of the same type (`ldeclared`: external
@@ -727,7 +759,7 @@ def lunitA (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer)
                 else none
               | none => none
   | σ, os, .fn _ specs d [] body :: rest =>
-    match lfunDecl dm σ.ecs σ.stags σ.tds specs d with
+    match lfunDecl dm σ.ecs σ.stags σ.tds (lnoStatic specs) d with
     | some (x, ret, params) =>
       let σ' := σ.bind x (.fn x ret (params.map (·.2)))
       if ((σ.ids x).isNone && !lknown os x || ldeclared σ x ret (params.map (·.2))) &&

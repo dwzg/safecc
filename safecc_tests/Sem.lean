@@ -3541,5 +3541,58 @@ def bothReject (src : String) : Bool := lunitOf src == none && !elabOk src
 #guard bothReject "int main(void) { enum { A }; int A; return 0; }"
 #guard lunitOf "int main(void) { int x = 1; { int x = 2; } for (int x = 0; x < 1; x++) { int x = 3; } return x; }" ==
   some ["main"]
+-- `static` first in a function definition: internal linkage (§6.2.2p3),
+-- which in a program of one translation unit denotes the same function
+-- as external linkage would (`lnoStatic`)
+#guard lunitOf "static int f(int x) { return x + 1; } int main(void) { return f(1); }" == some ["f", "main"]
+#guard coreRun "static int f(int x) { return x + 1; } int main(void) { return f(1); }" == some 2
+#guard lunitOf "static void g(int *p) { *p = 3; } int main(void) { int x; g(&x); return x; }" == some ["g", "main"]
+#guard coreRun "static void g(int *p) { *p = 3; } int main(void) { int x; g(&x); return x; }" == some 3
+#guard lunitOf "static long *id(long *p) { return p; } int main(void) { long x = 4; return (int)*id(&x); }" == some ["id", "main"]
+#guard coreRun "static long *id(long *p) { return p; } int main(void) { long x = 4; return (int)*id(&x); }" == some 4
+#guard lunitOf "static int odd(int n); static int even(int n) { return n == 0 ? 1 : odd(n - 1); } static int odd(int n) { return n == 0 ? 0 : even(n - 1); } int main(void) { return even(4); }" == none
+#guard coreRun "static int odd(int n); static int even(int n) { return n == 0 ? 1 : odd(n - 1); } static int odd(int n) { return n == 0 ? 0 : even(n - 1); } int main(void) { return even(4); }" == some 1
+-- `static` elsewhere among the specifiers is not of the fragment
+#guard lunitOf "int static f(void) { return 1; } int main(void) { return f(); }" == none
+-- a declaration with external linkage and then a definition with
+-- `static` is undefined (§6.2.2p7): the surface semantics reads it, and
+-- the implementation rejects it, so no program has it
+#guard lunitOf "int f(int); static int f(int x) { return x; } int main(void) { return f(1); }" == some ["f", "main"]
+#guard coreRun "int f(int); static int f(int x) { return x; } int main(void) { return f(1); }" == none
+-- `main` with internal linkage is no entry point (§5.1.2.2.1)
+#guard coreRun "static int main(void) { return 0; }" == none
+
+-- `static` first in a declaration of an object at file scope: internal
+-- linkage (§6.2.2p3), the same object as with external linkage in a
+-- program of one translation unit (`lfileDecl`)
+#guard lobjsOf "static int n = 3; int main(void) { return n; }" == some [("n", true)]
+#guard coreRun "static int n = 3; int main(void) { return n; }" == some 3
+#guard lobjsOf "static int n; int main(void) { n = 5; return n; }" == some [("n", false)]
+#guard coreRun "static int n; int main(void) { n = 5; return n; }" == some 5
+#guard lobjsOf "static int a[] = { 1, 2, 3 }; int main(void) { return a[2]; }" == some [("a", true)]
+#guard coreRun "static int a[] = { 1, 2, 3 }; int main(void) { return a[2]; }" == some 3
+#guard lobjsOf "static const long k = 7; static int f(void) { return (int)k; } int main(void) { return f(); }" == some [("k", true)]
+#guard coreRun "static const long k = 7; static int f(void) { return (int)k; } int main(void) { return f(); }" == some 7
+#guard lobjsOf "static int n; static int n = 4; extern int n; int main(void) { return n; }" == some [("n", true)]
+#guard coreRun "static int n; static int n = 4; extern int n; int main(void) { return n; }" == some 4
+-- a tentative definition with internal linkage is not of an incomplete
+-- type (§6.9.2p3)
+#guard lobjsOf "static int a[]; int main(void) { return 0; }" == none
+-- a declaration with external and then one with internal linkage is
+-- undefined (§6.2.2p7): the implementation rejects it
+#guard coreRun "int n; static int n; int main(void) { return n; }" == none
+#guard coreRun "extern int n; static int n; int main(void) { return n; }" == none
+
+-- the constraints `lunitOk` checks hold of `static` objects and
+-- functions as of the others: the initializer of an object with static
+-- storage duration is a constant expression (§6.7.9p4), an address
+-- constant may be one of an object with internal linkage (§6.6p9), and
+-- a body's labels and scopes are checked (§6.8.6.1p1, §6.7p3)
+#guard lobjsOf "static int n = 1; static int m = n; int main(void) { return m; }" == none
+#guard lobjsOf "static int a[2]; static int *p = &a[1]; int main(void) { return *p; }" ==
+  some [("a", false), ("p", true)]
+#guard coreRun "static int a[2]; static int *p = &a[1]; int main(void) { *p = 4; return a[1]; }" == some 4
+#guard lunitOf "static int f(void) { goto out; return 1; } int main(void) { return f(); }" == none
+#guard lunitOf "static int f(void) { int x; int x; return 0; } int main(void) { return f(); }" == none
 
 end SemTests

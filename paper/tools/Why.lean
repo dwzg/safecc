@@ -340,7 +340,7 @@ def funWhy (dm : DataModel) (σ : PEnv) (line : Nat) (ret : CType) (params : Lis
 /-- Why the declarator of a function definition is rejected. -/
 def funDeclCat (specs : List Ast.Spec) (d : Ast.Declarator) : String × String :=
   let s := specsStr specs ++ " " ++ (d.name?.getD "")
-  if kwIn specs "static" then ("fundef:static", s)
+  if kwIn (lnoStatic specs) "static" then ("fundef:static", s)
   else if kwIn specs "inline" then ("fundef:inline", s)
   else if kwIn specs "_Noreturn" then ("fundef:noreturn", s)
   else match d with
@@ -356,7 +356,10 @@ def fileDeclCat (d : Ast.Decl) : String × String :=
   | .decl specs ds =>
     let s := specsStr specs ++ " " ++ ", ".intercalate (ds.filterMap (·.d.name?))
     let isFn := ds.any fun d => match d.d with | .mk _ (.func ..) => true | _ => false
-    if kwIn specs "static" then
+    let rest := match specs with
+      | .storage "static" :: ss => if isFn then specs else ss
+      | _ => specs
+    if kwIn rest "static" then
       (if isFn then "file:static-prototype" else "file:static-object", s)
     else if isFn then
       if ds.any (fun d => match d.d with | .mk _ (.func _ _ true) => true | _ => false) then
@@ -459,7 +462,7 @@ def unitWhy (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer
                 { line := l, cat := c, detail := s }
   | σ, os, .fn l specs d kr body :: rest =>
     if !kr.isEmpty then { line := l, cat := "fundef:old-style", detail := "" } else
-    match lfunDecl dm σ.ecs σ.stags σ.tds specs d with
+    match lfunDecl dm σ.ecs σ.stags σ.tds (lnoStatic specs) d with
     | some (x, ret, params) =>
       let σ' := σ.bind x (.fn x ret (params.map (·.2)))
       if !((σ.ids x).isNone && !lknown os x || ldeclared σ x ret (params.map (·.2))) then

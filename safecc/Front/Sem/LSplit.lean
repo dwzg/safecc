@@ -411,6 +411,13 @@ theorem litemsOk_single {dm : DataModel} : ∀ (σ : PEnv) (items : List Ast.Blo
     simp [itemsSingle, h1, litemsOk_single σ' rest h2]
 end
 
+theorem specsSingle_lnoStatic {specs : List Ast.Spec}
+    (h : specsSingle (lnoStatic specs) = true) : specsSingle specs = true := by
+  unfold lnoStatic at h
+  split at h
+  · simpa [specsSingle, specSingle] using h
+  · exact h
+
 theorem lfunDecl_single {dm : DataModel} {ec : String → Option Int} {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)}
     {specs : List Ast.Spec} {d : Ast.Declarator} {r : String × CType × List (String × CType)}
@@ -448,7 +455,21 @@ theorem lfileDecl_single {dm : DataModel} {ec : String → Option Int} {st : Str
           simp [declSingle, specsSingle, specSingle, h1.1, h1.2]
         · cases he
       · cases h
-    · cases h
+    · split at h
+      · rename_i d' he
+        split at h
+        · rename_i hd
+          have h1 := ldecl_single hd
+          unfold lstatic at he
+          split at he
+          · rename_i specs ds
+            simp only [Option.some.injEq] at he
+            subst he
+            simp only [declSingle, Bool.and_eq_true] at h1
+            simp [declSingle, specsSingle, specSingle, h1.1, h1.2]
+          · cases he
+        · cases h
+      · cases h
 
 /-- **A translation unit of the fragment has declarations with at most
 one declarator each** (§6.7p1, §6.7.2.1p1). -/
@@ -528,7 +549,7 @@ theorem lunitA_single {dm : DataModel} {frame : String → Nat} {ptrs : String �
         have hb := hok.1.2
         unfold lfunOk at hb
         simp only [Bool.and_eq_true] at hb
-        simp [extSingle, lfunDecl_single hf, litemsOk_single _ body hb.2,
+        simp [extSingle, specsSingle_lnoStatic (lfunDecl_single hf), litemsOk_single _ body hb.2,
           lunitA_single _ _ rest r' h1]
       · cases h
     · cases h
