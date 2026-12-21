@@ -46,6 +46,9 @@ def Config.withInput (cfg : Config) (I : Input) : Config :=
 next device read passes to the input. -/
 def devCount (cfg : Config) (s : State) : Nat := (deviceEvents cfg.platform s.events.reverse).length
 
+/-- The configuration with its own input is itself. -/
+theorem Config.withInput_self (cfg : Config) : cfg.withInput cfg.platform.input = cfg := rfl
+
 @[simp] theorem Config.withInput_xlen (cfg : Config) (I : Input) : (cfg.withInput I).xlen = cfg.xlen := rfl
 
 variable (cfg : Config)

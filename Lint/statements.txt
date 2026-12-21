@@ -25,10 +25,15 @@ theorem safecc.C.Machine.diverges_iff
 
 ## Core to RISC-V
 theorem safecc.Compiler.compile_correct
+theorem safecc.Compiler.compile_correct_input
+theorem safecc.Compiler.compile_timed
+theorem safecc.Compiler.compile_withInput
 theorem safecc.Compiler.compileChecked_correct
 theorem safecc.Compiler.Pipeline.toRv_correct
 theorem safecc.Compiler.Pipeline.toRv_elf_correct
 theorem safecc.Compiler.Pipeline.toRv_elf_exit_correct
+theorem safecc.Compiler.Pipeline.toRv_elf_exit_input
+theorem safecc.Compiler.Pipeline.toRv_elf_exit_timed
 
 ## Source to executable
 theorem safecc.Front.Sem.elabUnit_compile_exit
