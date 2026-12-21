@@ -24,6 +24,7 @@ import safecc_tests.Link
 import safecc_tests.Ieee
 import safecc_tests.Sem
 import safecc_tests.EndToEnd
+import safecc_tests.Witness
 /-!
 # safecc tests
 
