@@ -348,13 +348,15 @@ def lprotoOf (st : String → Option (CompositeKind × String)) (td : String →
   | _ => none
 
 /-- An initializer of an object with static storage duration of the
-fragment of the type `t`: not an expression of structure or union type,
-which is no constant expression (§6.6p7, §6.7.9p4). -/
-def lstaticOk (t : CType) : Ast.Init → Bool
+fragment of the type `t`, of the structure and union types `E`: not an
+expression of structure or union type, which is no constant expression
+(§6.6p7, §6.7.9p4); a list for an object without bit-fields
+(`lnoBits`). -/
+def lstaticOk (E : TypeEnv) (t : CType) : Ast.Init → Bool
   | .expr _ => match t with
     | .composite .. => false
     | _ => true
-  | .list .. => true
+  | .list .. => lnoBits E Elab.fuel t
 
 
 /-- A declaration of the fragment at file scope that defines a structure
@@ -494,10 +496,10 @@ objects. -/
 def lnewObj (ptrs : String → Pointer) (σ : PEnv) (os : List (LObj × Bool)) (x : String)
     (t : CType) (c : Bool) (init : Option Ast.Init) (ext : Bool) :
     Option (PEnv × List (LObj × Bool)) :=
-  let T := ldim dm (σ.ecsIn x) σ.tags t init
+  let T := ldim dm (σ.ecsIn x) σ.tags σ.bits t init
   let σ' := σ.bind x (.obj t c (ptrs x))
   if ldeclOk dm σ x (if init.isSome then T else lfill T) && init.all (linitIOk dm σ' T) &&
-      init.all (lstaticOk T) && !implName x && !lknown os x then
+      init.all (lstaticOk σ.tags T) && !implName x && !lknown os x then
     some (σ.bind x (.obj T c (ptrs x)),
       os ++ [({ name := x, ty := T, init := init, σ := σ', const := c }, !ext)])
   else none
@@ -532,11 +534,11 @@ complete (`lfill`, §6.9.2p2). -/
 def lredecl (ptrs : String → Pointer) (σ : PEnv) (os : List (LObj × Bool)) (x : String)
     (T0 : CType) (c0 : Bool) (t : CType) (c : Bool) (init : Option Ast.Init) (ext : Bool) :
     Option (PEnv × List (LObj × Bool)) :=
-  let T := ldim dm (σ.ecsIn x) σ.tags t init
+  let T := ldim dm (σ.ecsIn x) σ.tags σ.bits t init
   let C := lcomposite T0 T
   let σ' := σ.bind x (.obj (lcomposite T0 t) c (ptrs x))
   if c0 == c && lcompat T0 T && ldeclOk dm σ x (if init.isSome then T else lfill C) &&
-      init.all (linitIOk dm σ' T) && init.all (lstaticOk T) &&
+      init.all (linitIOk dm σ' T) && init.all (lstaticOk σ.tags T) &&
       !(init.isSome && os.any fun p => p.1.name == x && p.1.init.isSome) then
     some (σ.bind x (.obj C c (ptrs x)), os.map (lupd x C init σ' ext))
   else none

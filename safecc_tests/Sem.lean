@@ -1335,7 +1335,7 @@ def atF (f : String) (i : Ast.Init) : Ast.InitItem := .mk [.field f] i
 /-- The leaves of a list for an object of type `t` of `σp`: the offset
 of each and the value of its expression, in order. -/
 def leavesOf (t : CType) (i : Ast.Init) : Option (List (Nat × Option Int)) :=
-  (lobj dm σp.ecs σp.tags (lok dm σp) lfuel t 0 [] i).map
+  (lobj dm σp.ecs σp.tags σp.bits (lok dm σp) lfuel t 0 [] i).map
     (·.filterMap fun l => if l.pk.isNone then some (l.off, caseVal dm (fun _ => none) l.e) else none)
 
 /-- The value of `e` after the object of type `t` at `q` is initialized
@@ -1611,7 +1611,7 @@ def str (k : IntKind) (vs : List Nat) : Ast.Expr := .string (.str k vs)
 /-- The leaves of an initializer for an object of type `t` of `σp`: the
 offset of each and the character it stores, if any. -/
 def charsOf (E : TypeEnv) (t : CType) (i : Ast.Init) : Option (List (Nat × Option Int)) :=
-  (lobj dm σp.ecs E (lok dm σp) lfuel t 0 [] i).map (·.map fun l => (l.off, l.cv))
+  (lobj dm σp.ecs E [] (lok dm σp) lfuel t 0 [] i).map (·.map fun l => (l.off, l.cv))
 
 def char5 : CType := .array (.int .char) 5
 
@@ -2590,12 +2590,11 @@ def surfLayout (ms : List LMem) :
 #guard coreRun "int g[2]; int main(void) { struct S { unsigned a : 3; int b : 5; };
   struct S *p = (struct S *)g; p->a = 13; p->b = -2; p->b += 1; return p->a * 10 + p->b; }"
   == some 49
--- not yet of the fragment: an object of such a type in a block with an
--- initializer list
+-- and an object of such a type in a block with an initializer list
 #guard lunitOf "int main(void) { struct S { unsigned a : 3; int c; } s = {1, 2}; return s.c; }"
-  == none
-#guard lunitOf "struct S { unsigned a : 3; int b; }; int main(void) { struct S s = {1, 2};
-  return 0; }" == none
+  == some ["main"]
+#guard coreRun "int main(void) { struct S { unsigned a : 3; int c; } s = {1, 2}; return s.a + s.c; }"
+  == some 3
 -- not C, or not of the fragment: a width greater than that of the type
 -- (§6.7.2.1p4), a named bit-field of width 0 (§6.7.2.1p4), a type other
 -- than `_Bool`, `int` and `unsigned int` (§6.7.2.1p5), two members of a
@@ -2626,6 +2625,57 @@ def surfLayout (ms : List LMem) :
   int main(void) { s.u.a = 9; return s.u.a + s.x; }" == some ["main"]
 #guard coreRun "union U { unsigned a : 3; int c; }; struct S { int x; union U u; } s;
   int main(void) { s.u.a = 9; return s.u.a + s.x; }" == some 1
+-- initializer lists of automatic objects with bit-fields (§6.7.9p9, p17,
+-- p19): a named bit-field is a member that takes an initializer, stored
+-- as by assignment (§6.5.16.1p2) in its bits (§6.7.2.1p10, §6.3.1.3);
+-- the members without one are zero, bit-fields too (§6.7.9p10, p21)
+#guard lunitOf "struct S { int a : 3; unsigned b : 5; int c; };
+  int main(void) { struct S s = { 1, 2, 3 }; return s.a + s.b * 10 + s.c * 100; }" == some ["main"]
+#guard coreRun "struct S { int a : 3; unsigned b : 5; int c; };
+  int main(void) { struct S s = { 1, 2, 3 }; return s.a + s.b * 10 + s.c * 100; }" == some 321
+#guard lunitOf "struct S { int a : 3; unsigned b : 5; int c; };
+  int main(void) { struct S s = { .b = 4 }; return s.a + s.b * 10 + s.c * 100; }" == some ["main"]
+#guard coreRun "struct S { int a : 3; unsigned b : 5; int c; };
+  int main(void) { struct S s = { .b = 4 }; return s.a + s.b * 10 + s.c * 100; }" == some 40
+#guard coreRun "struct S { int a : 3; unsigned b : 5; int c; };
+  int main(void) { struct S s = { .c = 7, .a = -1 }; return s.a + s.b * 10 + s.c * 100; }"
+  == some 699
+-- the value converted to the width of the bit-field (§6.3.1.3)
+#guard coreRun "struct S { int a : 3; unsigned b : 5; int c; };
+  int main(void) { struct S s = { 9, 40, 3 }; return s.a + s.b * 10 + s.c * 100; }" == some 381
+-- an unnamed bit-field takes no initializer (§6.7.9p9)
+#guard lunitOf "struct S { unsigned a : 3; unsigned : 2; unsigned b : 4; int c; };
+  int main(void) { struct S s = { 5, 6, 7 }; return s.a + s.b * 10 + s.c * 100; }" == some ["main"]
+#guard coreRun "struct S { unsigned a : 3; unsigned : 2; unsigned b : 4; int c; };
+  int main(void) { struct S s = { 5, 6, 7 }; return s.a + s.b * 10 + s.c * 100; }" == some 765
+-- in a member, with and without its braces (§6.7.9p20), and with values
+-- the program computes
+#guard lunitOf "struct S { int a : 3; unsigned b : 5; }; struct T { int x; struct S s; };
+  int f(int v) { struct T t = { v, { v + 1, v + 2 } }; return t.x + t.s.a * 10 + t.s.b * 100; }
+  int main(void) { struct T u = { 1, 2, 3 }; return f(1) + u.s.b; }" == some ["f", "main"]
+#guard coreRun "struct S { int a : 3; unsigned b : 5; }; struct T { int x; struct S s; };
+  int f(int v) { struct T t = { v, { v + 1, v + 2 } }; return t.x + t.s.a * 10 + t.s.b * 100; }
+  int main(void) { struct T u = { 1, 2, 3 }; return f(1) + u.s.b; }" == some 324
+-- unions: the first named member, or the one designated (§6.7.9p17)
+#guard lunitOf "union U { unsigned a : 3; int b : 5; };
+  int main(void) { union U u = { 13 }; union U v = { .b = -3 }; return u.a * 10 + v.b; }"
+  == some ["main"]
+#guard coreRun "union U { unsigned a : 3; int b : 5; };
+  int main(void) { union U u = { 13 }; union U v = { .b = -3 }; return u.a * 10 + v.b; }"
+  == some 47
+-- a type defined in the block
+#guard lunitOf "int main(void) { struct S { unsigned a : 3; int b : 4; } s = { .b = -2, .a = 5 };
+  return s.a * 10 + s.b; }" == some ["main"]
+#guard coreRun "int main(void) { struct S { unsigned a : 3; int b : 4; } s = { .b = -2, .a = 5 };
+  return s.a * 10 + s.b; }" == some 48
+-- not yet of the fragment: a bit-field in an element of an array, and
+-- an object with static storage duration
+#guard lunitOf "struct S { int a : 3; int c; };
+  int main(void) { struct S s[2] = { { 1, 2 } }; return s[0].c; }" == none
+#guard lunitOf "struct S { int a : 3; int c; } g = { 1, 2 }; int main(void) { return g.c; }"
+  == none
+#guard lunitOf "struct S { int a : 3; int c; };
+  int main(void) { static struct S s = { 1, 2 }; return s.c; }" == none
 -- the core program reads and stores bit-fields (§6.7.2.1p10, §6.3.1.3p3)
 #guard coreRun "struct S { unsigned a : 3; int b : 4; }; struct S s;
   int main(void) { s.a = 5; s.b = -3; return s.a + s.b; }" == some 2

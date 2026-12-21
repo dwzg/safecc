@@ -199,7 +199,7 @@ theorem lstmtOk_call (cl : String → List SV → Mem → Except Err (Option SV 
       rfl
     · rename_i x t k e h
       rw [show ({ σ with call := cl } : PEnv).ecsIn x = σ.ecsIn x from rfl,
-        bind_call σ.enter cl x (.obj (ldim dm (σ.ecsIn x) σ.tags t (some e)) k default),
+        bind_call σ.enter cl x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some e)) k default),
         bind_call σ.enter cl x (.obj t k default),
         pcondOk_call, peffOk_call, linitIOk_call, lstmtOk_call cl _ b]
       rfl
@@ -224,7 +224,7 @@ theorem litemsOk_call (cl : String → List SV → Mem → Except Err (Option SV
       rfl
     · rename_i x t c e h
       rw [show ({ σ with call := cl } : PEnv).ecsIn x = σ.ecsIn x from rfl,
-        bind_call σ cl x (.obj (ldim dm (σ.ecsIn x) σ.tags t (some e)) c default), bind_call σ cl x (.obj t c default),
+        bind_call σ cl x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some e)) c default), bind_call σ cl x (.obj t c default),
         litemsOk_call cl _ rest, linitIOk_call]
       rfl
     · rename_i hn
@@ -245,7 +245,7 @@ theorem litemsOk_call (cl : String → List SV → Mem → Except Err (Option SV
         rfl
       · simp only [Option.map_some]
         rw [show ({ σ1 with call := cl } : PEnv).ecsIn x = σ1.ecsIn x from rfl,
-          bind_call σ1 cl x (.obj (ldim dm (σ1.ecsIn x) σ1.tags t (some e)) c default),
+          bind_call σ1 cl x (.obj (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t (some e)) c default),
           bind_call σ1 cl x (.obj t c default), litemsOk_call cl _ rest, linitIOk_call]
         rfl
 end

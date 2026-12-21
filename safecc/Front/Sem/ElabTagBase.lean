@@ -1071,13 +1071,13 @@ theorem blockTys_withTy : ∀ (σ τ : PEnv) (items : List Ast.BlockItem), σ.ec
   | σ, τ, .decl _ d :: rest, he, ht => by
     have he' : (σ.withTy τ).ecs = τ.ecs := he
     have ht' : (σ.withTy τ).tds = τ.tds := ht
-    simp only [blockTys, PEnv.withTy_stags, PEnv.withTy_tags, he', ht']
+    simp only [blockTys, PEnv.withTy_stags, PEnv.withTy_tags, PEnv.withTy_bits, he', ht']
     split
     · rename_i x t c i _
       rw [PEnv.ecsIn_congr he' x]
-      rw [show (σ.withTy τ).bind x (.obj (ldim dm (τ.ecsIn x) τ.tags t i) c default) =
-        (σ.bind x (.obj (ldim dm (τ.ecsIn x) τ.tags t i) c default)).withTy
-          (τ.bind x (.obj (ldim dm (τ.ecsIn x) τ.tags t i) c default)) from rfl,
+      rw [show (σ.withTy τ).bind x (.obj (ldim dm (τ.ecsIn x) τ.tags τ.bits t i) c default) =
+        (σ.bind x (.obj (ldim dm (τ.ecsIn x) τ.tags τ.bits t i) c default)).withTy
+          (τ.bind x (.obj (ldim dm (τ.ecsIn x) τ.tags τ.bits t i) c default)) from rfl,
         blockTys_withTy _ _ rest (by rw [PEnv.bind_ecs, PEnv.bind_ecs, he])
           (by rw [PEnv.bind_tds, PEnv.bind_tds, ht])]
     · rw [ltagItem_withTy _ _ _ _ he]
@@ -1116,11 +1116,11 @@ theorem blockTys_withTy : ∀ (σ τ : PEnv) (items : List Ast.BlockItem), σ.ec
           rw [PEnv.withTy_self, h1] at h2
           simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at h2
           exact h2.1
-        simp only [Option.map_some, PEnv.withTy_tags]
+        simp only [Option.map_some, PEnv.withTy_tags, PEnv.withTy_bits]
         rw [PEnv.ecsIn_congr (show (σ.withTy σ1).ecs = σ1.ecs by rw [e1]; exact he) x]
-        rw [show (σ.withTy σ1).bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags t i) c default) =
-          (σ.bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags t i) c default)).withTy
-            (σ1.bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags t i) c default)) from rfl,
+        rw [show (σ.withTy σ1).bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) c default) =
+          (σ.bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) c default)).withTy
+            (σ1.bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) c default)) from rfl,
           blockTys_withTy _ _ rest (by rw [PEnv.bind_ecs, PEnv.bind_ecs, he, e1]; rfl)
             (by rw [PEnv.bind_tds, PEnv.bind_tds, ht, e1]; rfl)]
 
@@ -1191,7 +1191,7 @@ theorem litemsOk_sizes (hs : PSane dm) :
       rw [hd]
       simp only [Bool.and_eq_true] at h
       rw [tagsD_ldecl hd] at hx
-      have hx' : TExt (tagsI dm (σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags t (some e)) c default)) rest).tags E := by
+      have hx' : TExt (tagsI dm (σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some e)) c default)) rest).tags E := by
         rwa [tagsI_bind]
       intro t' ht'
       rcases List.mem_cons.1 ht' with rfl | ht'
@@ -1216,7 +1216,7 @@ theorem litemsOk_sizes (hs : PSane dm) :
       · rename_i σ1 x t c e h1
         rw [tagsD_item h1] at hx; rw [h1]
         simp only [Bool.and_eq_true] at h
-        have hx' : TExt (tagsI dm (σ1.bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags t (some e)) c default)) rest).tags E := by
+        have hx' : TExt (tagsI dm (σ1.bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t (some e)) c default)) rest).tags E := by
           rwa [tagsI_bind]
         intro t' ht'
         rcases List.mem_cons.1 ht' with rfl | ht'
