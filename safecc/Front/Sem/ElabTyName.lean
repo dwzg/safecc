@@ -131,6 +131,48 @@ theorem elabSpecs_prim {n : Nat} {specs : List Ast.Spec} {s s' : Elab.St} {info 
   · intro x hx b s
     obtain ⟨k, rfl⟩ | rfl := primSpecs_mem hp hx <;> rfl
 
+theorem floatSpellings_type : ∀ w ∈ floatSpellings,
+    (w.1.foldl PrimCount.add {}).type = .ok (.float w.2) ∧ (w.1.foldl PrimCount.add {}).total ≠ 0 := by
+  intro w hw
+  simp only [floatSpellings, List.mem_cons, List.not_mem_nil, or_false] at hw
+  rcases hw with rfl | rfl | rfl <;> exact ⟨rfl, by decide⟩
+
+/-- The type specifiers of a real floating type name the type `primFloat`
+gives, in any order (§6.7.2p2). -/
+theorem primFloat_type {ks : List String} {k : FloatKind} (h : primFloat ks = some k) :
+    (ks.foldl PrimCount.add {}).type = .ok (.float k) ∧ (ks.foldl PrimCount.add {}).total ≠ 0 := by
+  unfold primFloat at h
+  rcases hf : floatSpellings.find? (fun w => ks.isPerm w.1) with _ | w <;> rw [hf] at h
+  · cases h
+  simp only [Option.map_some, Option.some.injEq] at h
+  subst h
+  have hp : ks.Perm w.1 := List.isPerm_iff.1 (by simpa using List.find?_some hf)
+  rw [hp.foldl_eq' (fun x _ y _ z => PrimCount.add_comm z x y)]
+  exact floatSpellings_type w (List.mem_of_find?_eq_some hf)
+
+/-- The declaration specifiers of a real floating type, `const` or not,
+give the type, and nothing else (§6.7.2p2, §6.7.3); for `long double`
+the elaborator notes that the program names the type (`Fp.ldDef`). -/
+theorem elabSpecs_float {n : Nat} {specs : List Ast.Spec} {s s' : Elab.St} {info : SpecInfo}
+    {ks : List String} {c : Bool} {k : FloatKind}
+    (hp : primSpecs specs = some (ks, c)) (hk : primFloat ks = some k)
+    (h : elabSpecs n specs s = .ok (info, s')) :
+    s' = { s with ld := s'.ld } ∧ info = { ty := { ty := .float k, const := c } } := by
+  cases n with
+  | zero => rw [elabSpecs] at h; exact absurd h err_ok
+  | succ n =>
+  rw [elabSpecs] at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  rw [forIn_yield _ _ specStep] at h
+  · rw [specStep_fold specs _ _ _ hp] at h
+    obtain ⟨ht, hz⟩ := primFloat_type hk
+    cases k <;>
+      simp [ht, hz, pure, StateT.pure, Except.pure, modify, modifyGet, MonadStateOf.modifyGet,
+        StateT.modifyGet, StateT.bind, bind, Except.bind] at h <;>
+      exact ⟨by rw [← h.2], h.1.symm⟩
+  · intro x hx b s
+    obtain ⟨k, rfl⟩ | rfl := primSpecs_mem hp hx <;> rfl
+
 /-- The declaration specifiers `void`, `const` or not, give `void`, and
 nothing else (§6.7.2p2, §6.7.3). -/
 theorem elabSpecs_voidC {n : Nat} {specs : List Ast.Spec} {s s' : Elab.St} {info : SpecInfo}
