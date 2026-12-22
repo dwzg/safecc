@@ -48,7 +48,7 @@ theorem len_ok {F : Fns} (hF : F.Sep) :
   simp only at hpre
   split at hpre
   · rename_i m
-    refine ⟨by simp [V.num], by simp [argsOk, Core.len, V.hasTy], by simp [lenS, V.hasTy, Core.len], trivial, ?_⟩
+    refine ⟨by simp [V.flat], by simp [argsOk, Core.len, V.hasTy], by simp [lenS, V.hasTy, Core.len], trivial, ?_⟩
     unfold Core.len
     refine wp_block (by decide) ?_
     vc
@@ -189,7 +189,7 @@ theorem round_ok {F : Fns} (hF : F.Sep) (hl : F.p "__safecc_fp_len" = some lenS)
     obtain ⟨m2, m52, eb2, eb11, hw, b1, b2, he, hp, hemin, htop, hsign⟩ := hf.fits
     have hpI := hf.fits.powI
     obtain ⟨hK, hK4⟩ := hf.fits.mbL
-    refine ⟨by simp [V.num], by simp [argsOk, Core.round, V.hasTy], by simp [V.hasTy, Core.round], trivial, ?_⟩
+    refine ⟨by simp [V.flat], by simp [argsOk, Core.round, V.hasTy], by simp [V.hasTy, Core.round], trivial, ?_⟩
     unfold Core.round
     refine wp_block (by decide) ?_
     vc

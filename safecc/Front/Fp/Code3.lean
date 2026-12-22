@@ -40,7 +40,7 @@ theorem add_ok {F : Fns} (hF : F.Sep) (hu : F.e "__safecc_fp_unpack" = some unpa
     have hsa := signF_lt f a
     have hsb := signF_lt f b
     obtain ⟨m2, m52, e2, e11, -, b1, b2, he, -, -, -, hs⟩ := hf.fits
-    refine ⟨by simp [V.num], by simp [argsOk, Core.add, V.hasTy], by simp [V.hasTy, Core.add], trivial, ?_⟩
+    refine ⟨by simp [V.flat], by simp [argsOk, Core.add, V.hasTy], by simp [V.hasTy, Core.add], trivial, ?_⟩
     unfold Core.add
     refine wp_block (by decide) ?_
     vc

@@ -73,7 +73,7 @@ theorem mul_ok {F : Fns} (hF : F.Sep) (hu : F.e "__safecc_fp_unpack" = some unpa
     have xa := exF_bounds hf.fits a
     have xb := exF_bounds hf.fits b
     obtain ⟨m2, m52, e2, e11, -, b1, b2, he, -, -, -, hs⟩ := hf.fits
-    refine ⟨by simp [V.num], by simp [argsOk, Core.mul, V.hasTy], by simp [V.hasTy, Core.mul], trivial, ?_⟩
+    refine ⟨by simp [V.flat], by simp [argsOk, Core.mul, V.hasTy], by simp [V.hasTy, Core.mul], trivial, ?_⟩
     unfold Core.mul
     refine wp_block (by decide) ?_
     vc
@@ -281,7 +281,7 @@ theorem div_ok {F : Fns} (hF : F.Sep) (hu : F.e "__safecc_fp_unpack" = some unpa
     have xa := exF_bounds hf.fits a
     have xb := exF_bounds hf.fits b
     obtain ⟨m2, m52, e2, e11, -, b1, b2, he, -, -, -, hs⟩ := hf.fits
-    refine ⟨by simp [V.num], by simp [argsOk, Core.div, V.hasTy], by simp [V.hasTy, Core.div], trivial, ?_⟩
+    refine ⟨by simp [V.flat], by simp [argsOk, Core.div, V.hasTy], by simp [V.hasTy, Core.div], trivial, ?_⟩
     unfold Core.div
     refine wp_block (by decide) ?_
     vc

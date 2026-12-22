@@ -81,7 +81,7 @@ theorem Run.andThen {α β : Type} {c : Nat → M α} {x : α → Act β} {m : M
 def V.val : V → Int
   | .i32 z | .i64 z => z
   | .u32 n | .u64 n => n
-  | .ptr _ => 0
+  | _ => 0
 
 /-- The left operand of an operator has the kind of the operation
 (§6.3.1.8). -/
@@ -114,7 +114,9 @@ theorem bits_unsigned {k : IntKind} {w : Nat} (hk : dm.isSigned k = false) (hw :
   simp [DataModel.ofBits, DataModel.toBits, hk, Nat.mod_eq_of_lt ha, Nat.mod_eq_of_lt hb]
 
 theorem bits_int {a b : Int} (ha : 0 ≤ a) (hb : 0 ≤ b) (ha' : inI32 a) (hb' : inI32 b) :
-    dm.ofBits .int (dm.toBits .int a &&& dm.toBits .int b) = ((a.toNat &&& b.toNat : Nat) : Int) := by
+    dm.ofBits .int (dm.toBits .int a &&& dm.toBits .int b) = ((a.toNat &&& b.toNat : Nat) : Int) ∧
+    dm.ofBits .int (dm.toBits .int a ||| dm.toBits .int b) = ((a.toNat ||| b.toNat : Nat) : Int) ∧
+    inI32 ((a.toNat ||| b.toNat : Nat) : Int) := by
   obtain ⟨n, rfl⟩ := Int.eq_ofNat_of_zero_le ha
   obtain ⟨k, rfl⟩ := Int.eq_ofNat_of_zero_le hb
   have w := (widths hd).1
@@ -122,11 +124,13 @@ theorem bits_int {a b : Int} (ha : 0 ≤ a) (hb : 0 ≤ b) (ha' : inI32 a) (hb' 
   have h1 : n < 2 ^ 31 := by omega
   have h2 : k < 2 ^ 31 := by omega
   have h3 : n &&& k < 2 ^ 31 := Nat.and_lt_two_pow _ h2
+  have h4 : n ||| k < 2 ^ 31 := Nat.or_lt_two_pow h1 h2
   unfold DataModel.ofBits DataModel.toBits
   simp only [DataModel.isSigned, ↓reduceIte, BitVec.toInt_eq_toNat_cond, BitVec.toNat_and,
-    BitVec.ofInt_natCast, BitVec.toNat_ofNat, w, Int.toNat_natCast]
+    BitVec.toNat_or, BitVec.ofInt_natCast, BitVec.toNat_ofNat, w, Int.toNat_natCast]
   rw [Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega)]
-  rw [ite_eq_left (by omega)]
+  rw [ite_eq_left (by omega), ite_eq_left (by omega)]
+  exact ⟨rfl, rfl, by unfold inI32; omega⟩
 
 omit hd in
 /-- An unsigned operator gives the value of `opU` (§6.2.5p9). -/
@@ -208,10 +212,12 @@ theorem opI_sound {op : DataModel.ArithOp} {a b : Int} (ha : inI32 a) (hb : inI3
       have : (2147483648 : Int) * 1 ≤ 2147483648 * 2 ^ b.toNat :=
         Int.mul_le_mul_of_nonneg_left (by omega) (by decide)
       omega
-  · refine ⟨by rw [bits_int hd h.1 h.2 ha hb], ?_⟩
+  · refine ⟨by rw [(bits_int hd h.1 h.2 ha hb).1], ?_⟩
     have : a.toNat &&& b.toNat ≤ a.toNat := Nat.and_le_left
     unfold inI32 at ha ⊢
     omega
+  · obtain ⟨-, h1, h2⟩ := bits_int hd h.1 h.2 ha hb
+    exact ⟨by rw [h1], h2⟩
 
 /-- An operator gives the value of `V.bin` (§6.5.5 to §6.5.12). -/
 theorem bin_sound (hc : ctx.dm = dm) {ρ : List Pointer} {n : Nat} {op : DataModel.ArithOp} {k : IntKind}

@@ -281,7 +281,7 @@ variable {F : Fns} (hF : F.Sep)
 theorem wrap2 {fd : FunDef} {name : String} {k k' : IntKind} (r : Nat → Nat → Int)
     (hty : fd.type = .function (.int k) [.int k', .int k'] false) (hp : parsOk fd = true)
     (hk : k' = .uint ∨ k' = .ullong)
-    (hr : ∀ v, (toV k v).hasTy (.int k) ∧ (toV k v).num)
+    (hr : ∀ v, (toV k v).hasTy (.int k) ∧ (toV k v).flat)
     (hev : ∀ a b : Nat, Elab.Fp.evalInt name [(a : Int), (b : Int)] = some (k, r a b))
     (h : ∀ a b : Nat, (toV k' a).good 0 → (toV k' b).good 0 →
       wp F fd.body (binds 0 fd.params []) ⟨[], cells fd.params [toV k' a, toV k' b]⟩
@@ -291,7 +291,7 @@ theorem wrap2 {fd : FunDef} {name : String} {k k' : IntKind} (r : Nat → Nat �
     unfold Fun.type at hty; injection hty with h1 h2; exact ⟨h1, h2⟩
   refine ⟨hty.symm, hp, fun args ⟨h1, h2, _⟩ => ?_⟩
   obtain ⟨a, b, rfl, ha, hb'⟩ := args2 h1
-  have : ∃ m n : Nat, a = toV k' m ∧ b = toV k' n ∧ a.val = m ∧ b.val = n ∧ a.num ∧ b.num := by
+  have : ∃ m n : Nat, a = toV k' m ∧ b = toV k' n ∧ a.val = m ∧ b.val = n ∧ a.flat ∧ b.flat := by
     rcases hk with rfl | rfl
     · obtain ⟨m, rfl⟩ := hasU32 ha
       obtain ⟨n, rfl⟩ := hasU32 hb'
@@ -309,9 +309,9 @@ theorem wrap2 {fd : FunDef} {name : String} {k k' : IntKind} (r : Nat → Nat �
 /-- A function of one argument, by what its body returns. -/
 theorem wrap1 {fd : FunDef} {name : String} {k k' : IntKind}
     (hty : fd.type = .function (.int k) [.int k'] false) (hp : parsOk fd = true)
-    (hr : ∀ v, (toV k v).hasTy (.int k) ∧ (toV k v).num)
+    (hr : ∀ v, (toV k v).hasTy (.int k) ∧ (toV k v).flat)
     (h : ∀ a : V, a.hasTy (.int k') → a.good 0 → ∀ r, Elab.Fp.evalInt name [a.val] = some (k, r) →
-      a.num ∧ wp F fd.body (binds 0 fd.params []) ⟨[], cells fd.params [a]⟩
+      a.flat ∧ wp F fd.body (binds 0 fd.params []) ⟨[], cells fd.params [a]⟩
         fun o S => o = .ret (toV k r) ∧ S.O = []) :
     POk F fd (wrapS name k [k']) := by
   have hret : fd.ret = .int k ∧ fd.params.map (·.2) = [.int k'] := by
@@ -327,16 +327,16 @@ theorem wrap1 {fd : FunDef} {name : String} {k k' : IntKind}
 
 include hF in
 /-- The body `{ return e; }`. -/
-theorem wp_body {E : Names} {S : St} {e : Expr} {v : V} (h : ok F E S e ∧ ev F E S e = v) (hn : v.num)
+theorem wp_body {E : Names} {S : St} {e : Expr} {v : V} (h : ok F E S e ∧ ev F E S e = v) (hn : v.flat)
     (hS : S.O = []) : wp F (.block [] (.return (some e))) E S fun o S => o = .ret v ∧ S.O = [] := by
   refine wp_block (by decide) ?_
   simp only [List.map_nil, List.append_nil, binds]
   exact wp_ret hF _ ⟨h.1, h.2, hn⟩ ⟨rfl, hS⟩
 
-theorem toV_uint (v : Int) : (toV .uint v).hasTy (.int .uint) ∧ (toV .uint v).num := ⟨trivial, trivial⟩
-theorem toV_ullong (v : Int) : (toV .ullong v).hasTy (.int .ullong) ∧ (toV .ullong v).num := ⟨trivial, trivial⟩
-theorem toV_int (v : Int) : (toV .int v).hasTy (.int .int) ∧ (toV .int v).num := ⟨trivial, trivial⟩
-theorem toV_llong (v : Int) : (toV .llong v).hasTy (.int .llong) ∧ (toV .llong v).num := ⟨trivial, trivial⟩
+theorem toV_uint (v : Int) : (toV .uint v).hasTy (.int .uint) ∧ (toV .uint v).flat := ⟨trivial, trivial⟩
+theorem toV_ullong (v : Int) : (toV .ullong v).hasTy (.int .ullong) ∧ (toV .ullong v).flat := ⟨trivial, trivial⟩
+theorem toV_int (v : Int) : (toV .int v).hasTy (.int .int) ∧ (toV .int v).flat := ⟨trivial, trivial⟩
+theorem toV_llong (v : Int) : (toV .llong v).hasTy (.int .llong) ∧ (toV .llong v).flat := ⟨trivial, trivial⟩
 
 theorem lt32 {a : Nat} (h : (toV .uint a).good 0) : a < 4294967296 := by simpa [toV, V.good] using h
 theorem lt64 {a : Nat} (h : (toV .ullong a).good 0) : a < 18446744073709551616 := by

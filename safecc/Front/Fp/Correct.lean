@@ -201,46 +201,47 @@ theorem sigs_calls (hd : DmOk ctx.dm) {used : List String}
     fun f h hf hh hc => C.closed f hf h hh hc
   have H : ∀ (fd : FunDef), fd ∈ Core.funs → ∀ {n : String} {w : PFn}, n ∈ used →
       (fd ∈ needed used → ∃ F, FnsOk ctx F ∧ POk F fd w) → fd.name = "__safecc_fp_" ++ n →
+      (fd.params.all fun d => okTy d.2) = true → fd.ret ≠ .void →
       CallsP ctx ("__safecc_fp_" ++ n) w := by
-    intro fd hfd n w hn h he
+    intro fd hfd n w hn h he hp hv
     have hm : fd ∈ needed used := needs_mem _ _ _ hfd (by rw [he]; exact List.mem_map_of_mem hn)
     obtain ⟨F, h1, h2⟩ := h hm
     rw [← he]
-    exact h2.calls h1 hd (hl _ hm)
+    exact h2.calls h1 hd (hl _ hm) (.inl hp) hv
   simp only [sigs, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hs
   rcases hs with ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩
-  · exact H Core.add32 (by mem) hu (fun hn => one (g := "__safecc_fp_add") (C.add_calls (cal Core.add32 Core.add hn (by mem) (by decide)) ) fun hF h => add32_ok hF h) rfl
-  · exact H Core.sub32 (by mem) hu (fun hn => one (g := "__safecc_fp_add") (C.add_calls (cal Core.sub32 Core.add hn (by mem) (by decide)) ) fun hF h => sub32_ok hF h) rfl
-  · exact H Core.mul32 (by mem) hu (fun hn => one (g := "__safecc_fp_mul") (C.mul_calls (cal Core.mul32 Core.mul hn (by mem) (by decide)) ) fun hF h => mul32_ok hF h) rfl
-  · exact H Core.div32 (by mem) hu (fun hn => one (g := "__safecc_fp_div") (C.div_calls (cal Core.div32 Core.div hn (by mem) (by decide)) ) fun hF h => div32_ok hF h) rfl
-  · exact H Core.add64 (by mem) hu (fun hn => one (g := "__safecc_fp_add") (C.add_calls (cal Core.add64 Core.add hn (by mem) (by decide)) ) fun hF h => add64_ok hF h) rfl
-  · exact H Core.sub64 (by mem) hu (fun hn => one (g := "__safecc_fp_add") (C.add_calls (cal Core.sub64 Core.add hn (by mem) (by decide)) ) fun hF h => sub64_ok hF h) rfl
-  · exact H Core.mul64 (by mem) hu (fun hn => one (g := "__safecc_fp_mul") (C.mul_calls (cal Core.mul64 Core.mul hn (by mem) (by decide)) ) fun hF h => mul64_ok hF h) rfl
-  · exact H Core.div64 (by mem) hu (fun hn => one (g := "__safecc_fp_div") (C.div_calls (cal Core.div64 Core.div hn (by mem) (by decide)) ) fun hF h => div64_ok hF h) rfl
-  · exact H Core.eq32 (by mem) hu (fun hn => one (g := "__safecc_fp_cmp") (C.cmp_calls (cal Core.eq32 Core.cmp hn (by mem) (by decide)) ) fun hF h => eq32_ok hF h) rfl
-  · exact H Core.ne32 (by mem) hu (fun hn => one (g := "__safecc_fp_cmp") (C.cmp_calls (cal Core.ne32 Core.cmp hn (by mem) (by decide)) ) fun hF h => ne32_ok hF h) rfl
-  · exact H Core.lt32 (by mem) hu (fun hn => one (g := "__safecc_fp_cmp") (C.cmp_calls (cal Core.lt32 Core.cmp hn (by mem) (by decide)) ) fun hF h => lt32_ok hF h) rfl
-  · exact H Core.le32 (by mem) hu (fun hn => one (g := "__safecc_fp_cmp") (C.cmp_calls (cal Core.le32 Core.cmp hn (by mem) (by decide)) ) fun hF h => le32_ok hF h) rfl
-  · exact H Core.gt32 (by mem) hu (fun hn => one (g := "__safecc_fp_cmp") (C.cmp_calls (cal Core.gt32 Core.cmp hn (by mem) (by decide)) ) fun hF h => gt32_ok hF h) rfl
-  · exact H Core.ge32 (by mem) hu (fun hn => one (g := "__safecc_fp_cmp") (C.cmp_calls (cal Core.ge32 Core.cmp hn (by mem) (by decide)) ) fun hF h => ge32_ok hF h) rfl
-  · exact H Core.eq64 (by mem) hu (fun hn => one (g := "__safecc_fp_cmp") (C.cmp_calls (cal Core.eq64 Core.cmp hn (by mem) (by decide)) ) fun hF h => eq64_ok hF h) rfl
-  · exact H Core.ne64 (by mem) hu (fun hn => one (g := "__safecc_fp_cmp") (C.cmp_calls (cal Core.ne64 Core.cmp hn (by mem) (by decide)) ) fun hF h => ne64_ok hF h) rfl
-  · exact H Core.lt64 (by mem) hu (fun hn => one (g := "__safecc_fp_cmp") (C.cmp_calls (cal Core.lt64 Core.cmp hn (by mem) (by decide)) ) fun hF h => lt64_ok hF h) rfl
-  · exact H Core.le64 (by mem) hu (fun hn => one (g := "__safecc_fp_cmp") (C.cmp_calls (cal Core.le64 Core.cmp hn (by mem) (by decide)) ) fun hF h => le64_ok hF h) rfl
-  · exact H Core.gt64 (by mem) hu (fun hn => one (g := "__safecc_fp_cmp") (C.cmp_calls (cal Core.gt64 Core.cmp hn (by mem) (by decide)) ) fun hF h => gt64_ok hF h) rfl
-  · exact H Core.ge64 (by mem) hu (fun hn => one (g := "__safecc_fp_cmp") (C.cmp_calls (cal Core.ge64 Core.cmp hn (by mem) (by decide)) ) fun hF h => ge64_ok hF h) rfl
-  · exact H Core.nz32 (by mem) hu (fun hn => none_ok fun hF => nz32_ok hF) rfl
-  · exact H Core.nz64 (by mem) hu (fun hn => none_ok fun hF => nz64_ok hF) rfl
-  · exact H Core.f2d (by mem) hu (fun hn => one (g := "__safecc_fp_conv") (C.conv_calls (cal Core.f2d Core.conv hn (by mem) (by decide)) ) fun hF h => f2d_ok hF h) rfl
-  · exact H Core.d2f (by mem) hu (fun hn => one (g := "__safecc_fp_conv") (C.conv_calls (cal Core.d2f Core.conv hn (by mem) (by decide)) ) fun hF h => d2f_ok hF h) rfl
-  · exact H Core.f2i (by mem) hu (fun hn => one (g := "__safecc_fp_toint") (C.toint_calls (cal Core.f2i Core.toint hn (by mem) (by decide)) ) fun hF h => f2i_ok hF h) rfl
-  · exact H Core.d2i (by mem) hu (fun hn => one (g := "__safecc_fp_toint") (C.toint_calls (cal Core.d2i Core.toint hn (by mem) (by decide)) ) fun hF h => d2i_ok hF h) rfl
-  · exact H Core.f2u (by mem) hu (fun hn => one (g := "__safecc_fp_toint") (C.toint_calls (cal Core.f2u Core.toint hn (by mem) (by decide)) ) fun hF h => f2u_ok hF h) rfl
-  · exact H Core.d2u (by mem) hu (fun hn => one (g := "__safecc_fp_toint") (C.toint_calls (cal Core.d2u Core.toint hn (by mem) (by decide)) ) fun hF h => d2u_ok hF h) rfl
-  · exact H Core.i2f (by mem) hu (fun hn => one (g := "__safecc_fp_ofint") (C.ofint_calls (cal Core.i2f Core.ofint hn (by mem) (by decide)) ) fun hF h => i2f_ok hF h) rfl
-  · exact H Core.u2f (by mem) hu (fun hn => one (g := "__safecc_fp_round") (C.round_calls (cal Core.u2f Core.round hn (by mem) (by decide)) ) fun hF h => u2f_ok hF h) rfl
-  · exact H Core.i2d (by mem) hu (fun hn => one (g := "__safecc_fp_ofint") (C.ofint_calls (cal Core.i2d Core.ofint hn (by mem) (by decide)) ) fun hF h => i2d_ok hF h) rfl
-  · exact H Core.u2d (by mem) hu (fun hn => one (g := "__safecc_fp_round") (C.round_calls (cal Core.u2d Core.round hn (by mem) (by decide)) ) fun hF h => u2d_ok hF h) rfl
+  · exact H Core.add32 (by mem) hu (fun hn => one (g := "__safecc_fp_add") (C.add_calls (cal Core.add32 Core.add hn (by mem) (by decide)) ) fun hF h => add32_ok hF h) rfl (by decide) (by decide)
+  · exact H Core.sub32 (by mem) hu (fun hn => one (g := "__safecc_fp_add") (C.add_calls (cal Core.sub32 Core.add hn (by mem) (by decide)) ) fun hF h => sub32_ok hF h) rfl (by decide) (by decide)
+  · exact H Core.mul32 (by mem) hu (fun hn => one (g := "__safecc_fp_mul") (C.mul_calls (cal Core.mul32 Core.mul hn (by mem) (by decide)) ) fun hF h => mul32_ok hF h) rfl (by decide) (by decide)
+  · exact H Core.div32 (by mem) hu (fun hn => one (g := "__safecc_fp_div") (C.div_calls (cal Core.div32 Core.div hn (by mem) (by decide)) ) fun hF h => div32_ok hF h) rfl (by decide) (by decide)
+  · exact H Core.add64 (by mem) hu (fun hn => one (g := "__safecc_fp_add") (C.add_calls (cal Core.add64 Core.add hn (by mem) (by decide)) ) fun hF h => add64_ok hF h) rfl (by decide) (by decide)
+  · exact H Core.sub64 (by mem) hu (fun hn => one (g := "__safecc_fp_add") (C.add_calls (cal Core.sub64 Core.add hn (by mem) (by decide)) ) fun hF h => sub64_ok hF h) rfl (by decide) (by decide)
+  · exact H Core.mul64 (by mem) hu (fun hn => one (g := "__safecc_fp_mul") (C.mul_calls (cal Core.mul64 Core.mul hn (by mem) (by decide)) ) fun hF h => mul64_ok hF h) rfl (by decide) (by decide)
+  · exact H Core.div64 (by mem) hu (fun hn => one (g := "__safecc_fp_div") (C.div_calls (cal Core.div64 Core.div hn (by mem) (by decide)) ) fun hF h => div64_ok hF h) rfl (by decide) (by decide)
+  · exact H Core.eq32 (by mem) hu (fun hn => one (g := "__safecc_fp_cmp") (C.cmp_calls (cal Core.eq32 Core.cmp hn (by mem) (by decide)) ) fun hF h => eq32_ok hF h) rfl (by decide) (by decide)
+  · exact H Core.ne32 (by mem) hu (fun hn => one (g := "__safecc_fp_cmp") (C.cmp_calls (cal Core.ne32 Core.cmp hn (by mem) (by decide)) ) fun hF h => ne32_ok hF h) rfl (by decide) (by decide)
+  · exact H Core.lt32 (by mem) hu (fun hn => one (g := "__safecc_fp_cmp") (C.cmp_calls (cal Core.lt32 Core.cmp hn (by mem) (by decide)) ) fun hF h => lt32_ok hF h) rfl (by decide) (by decide)
+  · exact H Core.le32 (by mem) hu (fun hn => one (g := "__safecc_fp_cmp") (C.cmp_calls (cal Core.le32 Core.cmp hn (by mem) (by decide)) ) fun hF h => le32_ok hF h) rfl (by decide) (by decide)
+  · exact H Core.gt32 (by mem) hu (fun hn => one (g := "__safecc_fp_cmp") (C.cmp_calls (cal Core.gt32 Core.cmp hn (by mem) (by decide)) ) fun hF h => gt32_ok hF h) rfl (by decide) (by decide)
+  · exact H Core.ge32 (by mem) hu (fun hn => one (g := "__safecc_fp_cmp") (C.cmp_calls (cal Core.ge32 Core.cmp hn (by mem) (by decide)) ) fun hF h => ge32_ok hF h) rfl (by decide) (by decide)
+  · exact H Core.eq64 (by mem) hu (fun hn => one (g := "__safecc_fp_cmp") (C.cmp_calls (cal Core.eq64 Core.cmp hn (by mem) (by decide)) ) fun hF h => eq64_ok hF h) rfl (by decide) (by decide)
+  · exact H Core.ne64 (by mem) hu (fun hn => one (g := "__safecc_fp_cmp") (C.cmp_calls (cal Core.ne64 Core.cmp hn (by mem) (by decide)) ) fun hF h => ne64_ok hF h) rfl (by decide) (by decide)
+  · exact H Core.lt64 (by mem) hu (fun hn => one (g := "__safecc_fp_cmp") (C.cmp_calls (cal Core.lt64 Core.cmp hn (by mem) (by decide)) ) fun hF h => lt64_ok hF h) rfl (by decide) (by decide)
+  · exact H Core.le64 (by mem) hu (fun hn => one (g := "__safecc_fp_cmp") (C.cmp_calls (cal Core.le64 Core.cmp hn (by mem) (by decide)) ) fun hF h => le64_ok hF h) rfl (by decide) (by decide)
+  · exact H Core.gt64 (by mem) hu (fun hn => one (g := "__safecc_fp_cmp") (C.cmp_calls (cal Core.gt64 Core.cmp hn (by mem) (by decide)) ) fun hF h => gt64_ok hF h) rfl (by decide) (by decide)
+  · exact H Core.ge64 (by mem) hu (fun hn => one (g := "__safecc_fp_cmp") (C.cmp_calls (cal Core.ge64 Core.cmp hn (by mem) (by decide)) ) fun hF h => ge64_ok hF h) rfl (by decide) (by decide)
+  · exact H Core.nz32 (by mem) hu (fun hn => none_ok fun hF => nz32_ok hF) rfl (by decide) (by decide)
+  · exact H Core.nz64 (by mem) hu (fun hn => none_ok fun hF => nz64_ok hF) rfl (by decide) (by decide)
+  · exact H Core.f2d (by mem) hu (fun hn => one (g := "__safecc_fp_conv") (C.conv_calls (cal Core.f2d Core.conv hn (by mem) (by decide)) ) fun hF h => f2d_ok hF h) rfl (by decide) (by decide)
+  · exact H Core.d2f (by mem) hu (fun hn => one (g := "__safecc_fp_conv") (C.conv_calls (cal Core.d2f Core.conv hn (by mem) (by decide)) ) fun hF h => d2f_ok hF h) rfl (by decide) (by decide)
+  · exact H Core.f2i (by mem) hu (fun hn => one (g := "__safecc_fp_toint") (C.toint_calls (cal Core.f2i Core.toint hn (by mem) (by decide)) ) fun hF h => f2i_ok hF h) rfl (by decide) (by decide)
+  · exact H Core.d2i (by mem) hu (fun hn => one (g := "__safecc_fp_toint") (C.toint_calls (cal Core.d2i Core.toint hn (by mem) (by decide)) ) fun hF h => d2i_ok hF h) rfl (by decide) (by decide)
+  · exact H Core.f2u (by mem) hu (fun hn => one (g := "__safecc_fp_toint") (C.toint_calls (cal Core.f2u Core.toint hn (by mem) (by decide)) ) fun hF h => f2u_ok hF h) rfl (by decide) (by decide)
+  · exact H Core.d2u (by mem) hu (fun hn => one (g := "__safecc_fp_toint") (C.toint_calls (cal Core.d2u Core.toint hn (by mem) (by decide)) ) fun hF h => d2u_ok hF h) rfl (by decide) (by decide)
+  · exact H Core.i2f (by mem) hu (fun hn => one (g := "__safecc_fp_ofint") (C.ofint_calls (cal Core.i2f Core.ofint hn (by mem) (by decide)) ) fun hF h => i2f_ok hF h) rfl (by decide) (by decide)
+  · exact H Core.u2f (by mem) hu (fun hn => one (g := "__safecc_fp_round") (C.round_calls (cal Core.u2f Core.round hn (by mem) (by decide)) ) fun hF h => u2f_ok hF h) rfl (by decide) (by decide)
+  · exact H Core.i2d (by mem) hu (fun hn => one (g := "__safecc_fp_ofint") (C.ofint_calls (cal Core.i2d Core.ofint hn (by mem) (by decide)) ) fun hF h => i2d_ok hF h) rfl (by decide) (by decide)
+  · exact H Core.u2d (by mem) hu (fun hn => one (g := "__safecc_fp_round") (C.round_calls (cal Core.u2d Core.round hn (by mem) (by decide)) ) fun hF h => u2d_ok hF h) rfl (by decide) (by decide)
 
 /-! ## The theorem -/
 

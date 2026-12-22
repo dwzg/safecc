@@ -35,12 +35,14 @@ def V.good (n : Nat) : V → Prop
   | .i64 z => inI64 z
   | .u64 k => k < 18446744073709551616
   | .ptr i => i < n
+  | .agg lo hi => lo < 18446744073709551616 ∧ hi < 18446744073709551616
+  | .void => True
 
 theorem V.good.mono {n k : Nat} (h : n ≤ k) {v : V} (hv : v.good n) : v.good k := by
   cases v <;> simp only [V.good] at * <;> first | exact hv | omega
 
-theorem V.good.num {n k : Nat} {v : V} (h : v.num) (hv : v.good n) : v.good k := by
-  cases v <;> simp_all [V.good, V.num]
+theorem V.good.flat {n k : Nat} {v : V} (h : v.flat) (hv : v.good n) : v.good k := by
+  cases v <;> simp_all [V.good, V.flat]
 
 /-- The value in the core language, given where the objects are. -/
 def conc (ρ : List Pointer) : V → Value
@@ -49,9 +51,11 @@ def conc (ρ : List Pointer) : V → Value
   | .i64 z => .int .llong z
   | .u64 n => .int .ullong n
   | .ptr i => .ptr (ρ.getD i .null)
+  | .agg lo hi => .agg (Mem.encodeInt 8 lo ++ Mem.encodeInt 8 hi)
+  | .void => .void
 
-theorem conc_num {v : V} (h : v.num) (ρ ρ' : List Pointer) : conc ρ v = conc ρ' v := by
-  cases v <;> simp_all [conc, V.num]
+theorem conc_flat {v : V} (h : v.flat) (ρ ρ' : List Pointer) : conc ρ v = conc ρ' v := by
+  cases v <;> simp_all [conc, V.flat]
 
 theorem conc_append {ρ : List Pointer} {n : Nat} (hn : n ≤ ρ.length) {v : V} (hv : v.good n)
     (ρ' : List Pointer) : conc (ρ ++ ρ') v = conc ρ v := by
@@ -65,6 +69,8 @@ def enc (dm : DataModel) (ρ : List Pointer) : V → List MemByte
   | .i64 z => Mem.encodeInt dm.sizeofLongLong z
   | .u64 n => Mem.encodeInt dm.sizeofLongLong n
   | .ptr i => Mem.encodePtr dm.sizeofPointer (ρ.getD i .null)
+  | .agg lo hi => Mem.encodeInt 8 lo ++ Mem.encodeInt 8 hi
+  | .void => []
 
 theorem enc_append {dm : DataModel} {ρ : List Pointer} {n : Nat} (hn : n ≤ ρ.length) {v : V}
     (hv : v.good n) (ρ' : List Pointer) : enc dm (ρ ++ ρ') v = enc dm ρ v := by
@@ -85,7 +91,7 @@ structure CellAt (ctx : Ctx Stmt) (ρ : List Pointer) (i : Nat) (c : Cell) (a : 
   kind : a.kind = .object
   rw : a.readOnly = false
   size : ∃ s, sizeAlign ctx.dm ctx.tenv c.ty = some (s, s) ∧ 0 < s ∧ s ≤ 16 ∧ a.size = s ∧
-    a.base % s = 0 ∧ a.bytes.length = s
+    a.base % s = 0 ∧ a.bytes.length = s ∧ (c.ty = ldTy → s = 16)
   val : ∀ v, c.val = some v → v.hasTy c.ty ∧ v.good i ∧ a.bytes = enc ctx.dm ρ v
 
 /-- The memory `m` holds the cells `H` at the pointers `ρ`; the rest of it
@@ -174,12 +180,18 @@ theorem encodeInt_length (n : Nat) (v : Int) : (Mem.encodeInt n v).length = n :=
 theorem encodePtr_len (n : Nat) (p : Pointer) : (Mem.encodePtr n p).length = n := by
   simp [Mem.encodePtr, Mem.leBytes_length]
 
-theorem enc_length (dm : DataModel) (E : TypeEnv) (ρ : List Pointer) {v : V} {t : CType}
-    (h : v.hasTy t) : sizeAlign dm E t = some ((enc dm ρ v).length, (enc dm ρ v).length) := by
+/-- A value has as many bytes as its type (§6.2.6.1p4). -/
+theorem enc_length {dm : DataModel} {E : TypeEnv} (ρ : List Pointer) {v : V} {t : CType} {s : Nat}
+    (hs : sizeAlign dm E t = some (s, s)) (h16 : t = ldTy → s = 16) (h : v.hasTy t) :
+    (enc dm ρ v).length = s := by
   unfold V.hasTy at h
   split at h <;> first
-    | cases h; done
-    | simp [enc, encodeInt_length, sizeAlign, DataModel.sizeOf, Mem.encodePtr, Mem.leBytes_length]
+    | exact h.elim
+    | (simp [sizeAlign] at hs; done)
+    | (rw [h16 rfl]; simp [enc, encodeInt_length]; done)
+    | (simp only [sizeAlign, DataModel.sizeOf, Option.some.injEq, Prod.mk.injEq, and_self, reduceCtorEq] at hs
+       subst hs
+       simp [enc, encodeInt_length, encodePtr_len])
 
 /-- The object of a cell may be written at its pointer (§6.5.16.1). -/
 theorem Rep.storeBytes {m0 m : Mem} {fr : Nat} {ρ : List Pointer} {H : List Cell}
@@ -189,7 +201,7 @@ theorem Rep.storeBytes {m0 m : Mem} {fr : Nat} {ρ : List Pointer} {H : List Cel
     (hv : ∀ v, c'.val = some v → v.hasTy c.ty ∧ v.good i ∧ bs = enc ctx.dm ρ v) :
     ∃ m', m.storeBytes (ρ.getD i .null) bs s = .ok m' ∧ Rep ctx m0 fr ρ (H.set i c') m' := by
   obtain ⟨p, id, a, h1, h2, h3, h4, h5, h6, h7⟩ := h.cells i c hc
-  obtain ⟨s', e1, e2, e2', e3, e4, e5⟩ := h7.size
+  obtain ⟨s', e1, e2, e2', e3, e4, e5, e6⟩ := h7.size
   rw [hs] at e1; cases e1
   have hp : ρ.getD i .null = p := by rw [List.getD_eq_getElem?_getD, h1]; rfl
   have hid := (List.getElem?_eq_some_iff.1 h4).1
@@ -223,7 +235,7 @@ theorem Rep.storeBytes {m0 m : Mem} {fr : Nat} {ρ : List Pointer} {H : List Cel
         rw [List.getElem?_set_self hjl] at hd; cases hd
         refine ⟨p, id, _, h1, h2, h3, hself, h5, h6, ?_⟩
         exact { live := h7.live, kind := h7.kind, rw := h7.rw
-                size := ⟨s, by rw [hty]; exact hs, e2, e2', e3, e4, hl⟩
+                size := ⟨s, by rw [hty]; exact hs, e2, e2', e3, e4, hl, by rw [hty]; exact e6⟩
                 val := fun v hv' => by rw [hty]; exact hv v hv' }
       · rw [List.getElem?_set_ne (Ne.symm hj)] at hd
         obtain ⟨q, jd, b, g1, g2, g3, g4, g5, g6, g7⟩ := h.cells j d hd
@@ -286,12 +298,15 @@ theorem Rep.storeVal (hd : DmOk ctx.dm) {m0 m : Mem} {fr : Nat} {ρ : List Point
     (ht : v.hasTy c.ty) (hg : v.good i) :
     ∃ m', Interp.storeVal ctx c.ty (ρ.getD i .null) (conc ρ v) m = .ok ((), m') ∧
       Rep ctx m0 fr ρ (H.set i ⟨c.ty, some v⟩) m' := by
-  have hs := enc_length ctx.dm ctx.tenv ρ ht
-  obtain ⟨m', h1, h2⟩ := h.storeBytes (c' := ⟨c.ty, some v⟩) hc rfl hs rfl
+  obtain ⟨_, _, a, _, _, _, _, _, _, hca⟩ := h.cells i c hc
+  obtain ⟨s, hs, h0, -, -, -, -, h16⟩ := hca.size
+  have hl := enc_length ρ hs h16 ht
+  obtain ⟨m', h1, h2⟩ := h.storeBytes (c' := ⟨c.ty, some v⟩) hc rfl hs hl
     (fun w hw => by cases hw; exact ⟨ht, hg, rfl⟩)
   refine ⟨m', ?_, h2⟩
   obtain ⟨t, cv⟩ := c
-  simp only at ht hs h1 ⊢
+  simp only at ht hs h1 h16 ⊢
+  subst hl
   generalize ρ.getD i .null = p at h1 ⊢
   unfold Interp.storeVal
   simp only [bind, StateT.bind, Except.bind, Interp.sizeAlignOf, hs, pure, StateT.pure, Except.pure]
@@ -312,6 +327,12 @@ theorem Rep.storeVal (hd : DmOk ctx.dm) {m0 m : Mem} {fr : Nat} {ρ : List Point
   · simp only [enc, encodePtr_len] at h1
     simp only [conc, enc, encodePtr_len, StateT.pure, pure, Except.pure, StateT.bind, bind, Except.bind,
       get, getThe, MonadStateOf.get, StateT.get, liftUB, h1, set, StateT.set, MonadStateOf.set]
+  · rename_i lo hi
+    rw [show conc ρ (.agg lo hi) = .agg (enc ctx.dm ρ (.agg lo hi)) from rfl]
+    generalize enc ctx.dm ρ (.agg lo hi) = bs at *
+    simp only [StateT.pure, pure, Except.pure, StateT.bind, bind, Except.bind, ite_true,
+      get, getThe, MonadStateOf.get, StateT.get, liftUB, h1, set, StateT.set, MonadStateOf.set]
+  · simp [sizeAlign] at hs
   · cases ht
 
 /-! ## Loading -/
@@ -356,7 +377,7 @@ theorem Rep.loadVal (hd : DmOk ctx.dm) {m0 m : Mem} {fr : Nat} {ρ : List Pointe
     (h : Rep ctx m0 fr ρ H m) {i : Nat} {t : CType} {v : V} (hc : H[i]? = some ⟨t, some v⟩) :
     Interp.loadVal ctx t (ρ.getD i .null) m = .ok (conc ρ v, m) ∧ v.hasTy t ∧ v.good i := by
   obtain ⟨p, id, a, h1, h2, h3, h4, h5, h6, h7⟩ := h.cells i _ hc
-  obtain ⟨s, e1, e2, e2', e3, e4, e5⟩ := h7.size
+  obtain ⟨s, e1, e2, e2', e3, e4, e5, e6⟩ := h7.size
   obtain ⟨ht, hg, hb⟩ := h7.val v rfl
   refine ⟨?_, ht, hg⟩
   have hp : ρ.getD i .null = p := by rw [List.getD_eq_getElem?_getD, h1]; rfl
@@ -396,23 +417,43 @@ theorem Rep.loadVal (hd : DmOk ctx.dm) {m0 m : Mem} {fr : Nat} {ρ : List Pointe
     simp only [enc, this, conc, StateT.bind, StateT.pure, bind, Except.bind, pure, Except.pure]
   · simp only [enc, decodePtr_enc m hd.ptr (h.addr _), conc, StateT.bind, StateT.pure, bind,
       Except.bind, pure, Except.pure]
+  · rfl
+  · simp [sizeAlign] at e1
   · cases ht
 
 /-! ## Allocating and ending lifetimes -/
 
-/-- The bytes of memory an object of a type of the functions takes. -/
-theorem okTy_size (hd : DmOk ctx.dm) {t : CType} (h : okTy t = true) :
-    ∃ s, sizeAlign ctx.dm ctx.tenv t = some (s, s) ∧ 0 < s ∧ s ≤ 16 := by
+/-- An object of the type `t` takes at most 16 bytes, aligned to its
+size; one that holds a `long double` takes 16 (RISC-V ELF psABI). -/
+def Sized (ctx : Ctx Stmt) (t : CType) : Prop :=
+  ∃ s, sizeAlign ctx.dm ctx.tenv t = some (s, s) ∧ 0 < s ∧ s ≤ 16 ∧ (t = ldTy → s = 16)
+
+/-- The program has the structure that holds a `long double`, laid out as
+the psABI says (`Elab.Fp.ldDef`). -/
+def LdOk (ctx : Ctx Stmt) : Prop := sizeAlign ctx.dm ctx.tenv ldTy = some (16, 16)
+
+theorem okTy_size (hd : DmOk ctx.dm) {t : CType} (h : okTy t = true) : Sized ctx t := by
   unfold okTy at h
   split at h <;> first
     | cases h; done
-    | exact ⟨_, rfl, by simp [DataModel.sizeOf, hd.int, hd.llong]⟩
-    | exact ⟨_, rfl, hd.ptr, hd.ptr16⟩
+    | exact ⟨_, rfl, by simp [DataModel.sizeOf, hd.int, hd.llong], by
+        simp [DataModel.sizeOf, hd.int, hd.llong], by simp [ldTy]⟩
+    | exact ⟨_, rfl, hd.ptr, hd.ptr16, by simp [ldTy]⟩
+
+theorem okPar_size (hd : DmOk ctx.dm) {t : CType} (h : okPar t = true)
+    (hl : okTy t = true ∨ LdOk ctx) : Sized ctx t := by
+  by_cases h' : okTy t = true
+  · exact okTy_size hd h'
+  · simp only [okPar, h', Bool.or_eq_true, false_or] at h
+    have : t = ldTy := by simpa using h
+    subst this
+    exact ⟨16, hl.resolve_left h', by decide, by decide, fun _ => rfl⟩
 
 /-- An object is allocated, if there is room (§6.2.4p6). -/
 theorem Rep.alloc {m0 m : Mem} {fr : Nat} {ρ : List Pointer} {H : List Cell}
     (h : Rep ctx m0 fr ρ H m) {t : CType} {s : Nat}
-    (hs : sizeAlign ctx.dm ctx.tenv t = some (s, s)) (h0 : 0 < s) (h16 : s ≤ 16) :
+    (hs : sizeAlign ctx.dm ctx.tenv t = some (s, s)) (h0 : 0 < s) (h16 : s ≤ 16)
+    (hld : t = ldTy → s = 16) :
     allocObject s s m = .error .outOfMemory ∨ ∃ id b m', allocObject s s m = .ok ((id, b), m') ∧
       Rep ctx m0 fr (ρ ++ [⟨.alloc id, b⟩]) (H ++ [⟨t, none⟩]) m' := by
   unfold allocObject
@@ -477,7 +518,7 @@ theorem Rep.alloc {m0 m : Mem} {fr : Nat} {ρ : List Pointer} {H : List Cell}
           · have := h.base.limit; have := h.limit
             simp only; omega
           · exact { live := rfl, kind := rfl, rw := rfl
-                    size := ⟨s, hs, h0, h16, rfl, hfit.1, by simp [a]⟩
+                    size := ⟨s, hs, h0, h16, rfl, hfit.1, by simp [a], hld⟩
                     val := fun v hv => by cases hv }
       · have key : ∀ (k : Nat) r, (ρ ++ [(⟨.alloc m.allocs.length, b⟩ : Pointer)])[k]? = some r →
             ρ[k]? = some r ∨ (k = ρ.length ∧ r = ⟨.alloc m.allocs.length, b⟩) := by

@@ -457,12 +457,34 @@ theorem wpX_sound : ∀ (e : Expr) {Q : V → St → Prop} {m : Mem}, Rep ctx m0
         · simp only [St.H, List.take_append_drop]; exact g2
       · exact wpX_pure hF hd hE hm h
     | _ => simp only [wpX, ok, false_and] at h
+  | .logAnd a b, Q, m, hm, h => by
+    simp only [wpX] at h
+    rcases h with h | ⟨hok, hn, h1, h2⟩
+    · exact wpX_pure hF hd hE hm h
+    refine Run.succ (d := fun f => evalRv ctx env f a >>= fun v1 => act (truth v1) >>= fun c =>
+      if c then evalRv ctx env f b >>= fun v2 => act (truthVal v2) else pure (intVal false))
+      (fun f => by rw [evalRv]) ?_
+    refine Run.bind (ev_sound hF hd hE a hm hok) ?_
+    rintro _ m1 ⟨rfl, ha, hm1⟩
+    refine Run.bind (Run.act (P := fun x m' => x = decide (ev F E S a).truth ∧ m' = m1)
+      (truth_sound hn m1) ⟨rfl, rfl⟩) ?_
+    rintro _ m1 ⟨rfl, rfl⟩
+    by_cases ht : (ev F E S a).truth
+    · simp only [ht, decide_true, ite_true]
+      refine Run.andThen (wpX_sound b hm1 (h1 ht)) ?_
+      rintro _ m2 ⟨v, S', rfl, hg, hO, hL, hm2, hnv, hQ⟩
+      refine ⟨conc ρ (ofProp v.truth), m2, ?_, _, S', rfl, ofProp_good _ _, hO, hL, hm2, hQ⟩
+      simp only [truthVal, bind, StateT.bind, Except.bind, truth_sound hnv m2, pure, StateT.pure,
+        Except.pure]
+      rw [intVal_ofProp ρ]
+    · simp only [ht, decide_false, Bool.false_eq_true, ite_false]
+      exact Run.pure ⟨.i32 0, S, rfl, by simp [V.good, inI32], rfl, rfl, hm1, h2 ht⟩
   | .intConst .., _, _, hm, h | .nullPtr _, _, _, hm, h | .var _, _, _, hm, h
   | .deref _, _, _, hm, h | .member .., _, _, hm, h | .load .., _, _, hm, h
   | .addrOf _, _, _, hm, h | .decay _, _, _, hm, h | .funcAddr _, _, _, hm, h
   | .unop .., _, _, hm, h | .lnot _, _, _, hm, h | .binop .., _, _, hm, h
   | .cmp .., _, _, hm, h | .ptrCmp .., _, _, hm, h | .ptrAdd .., _, _, hm, h
-  | .ptrDiff .., _, _, hm, h | .cast .., _, _, hm, h | .logAnd .., _, _, hm, h
+  | .ptrDiff .., _, _, hm, h | .cast .., _, _, hm, h
   | .logOr .., _, _, hm, h | .cond .., _, _, hm, h | .ptrAssignAdd .., _, _, hm, h
   | .vload .., _, _, hm, h | .vstore .., _, _, hm, h | .comma .., _, _, hm, h => by
     simp only [wpX] at h
@@ -480,7 +502,7 @@ def concE (ρ : List Pointer) : End → Outcome
 /-- What an execution that `Q` describes leaves. -/
 def PostS (ctx : Ctx Stmt) (m0 : Mem) (fr : Nat) (ρ : List Pointer) (S : St) (Q : End → St → Prop)
     (r : Outcome) (m' : Mem) : Prop :=
-  ∃ o S', r = concE ρ o ∧ (∀ v, o = .ret v → v.num ∧ v.good S.H.length) ∧
+  ∃ o S', r = concE ρ o ∧ (∀ v, o = .ret v → v.flat ∧ v.good S.H.length) ∧
     S'.O.length = S.O.length ∧ S'.L.length = S.L.length ∧ Rep ctx m0 fr ρ S'.H m' ∧ Q o S'
 
 /-- The handler of `goto` has nothing to do: no function has one. -/
@@ -508,10 +530,10 @@ def allocStep' (ctx : Ctx Stmt) : Env × List AllocId → Ident × CType → Act
 
 /-- The objects of a block are allocated, or there is no room
 (§6.2.4p6). -/
-theorem allocs_sound (hd : DmOk ctx.dm) {m0 : Mem} {fr nO : Nat} :
+theorem allocs_sound {m0 : Mem} {fr nO : Nat} :
     ∀ (ds : List (Ident × CType)) (env : Env) (ids : List AllocId) (E : Names) (n : Nat)
       (ρ : List Pointer) (H : List Cell) (m : Mem),
-    Rep ctx m0 fr ρ H m → (ds.all fun d => okTy d.2) = true → EnvOk env ρ E nO → H.length = nO + n →
+    Rep ctx m0 fr ρ H m → (∀ d ∈ ds, Sized ctx d.2) → EnvOk env ρ E nO → H.length = nO + n →
     ds.foldlM (allocStep' ctx) (env, ids) m = .error .outOfMemory ∨
     ∃ env' ids' ps m', ds.foldlM (allocStep' ctx) (env, ids) m = .ok ((env', ids' ++ ids), m') ∧
       Rep ctx m0 fr (ρ ++ ps) (H ++ ds.map fun d => ⟨d.2, none⟩) m' ∧
@@ -520,11 +542,10 @@ theorem allocs_sound (hd : DmOk ctx.dm) {m0 : Mem} {fr nO : Nat} :
   | [], env, ids, E, n, ρ, H, m, hm, _, hE, _ =>
     .inr ⟨env, [], [], m, rfl, by simpa using hm, by simpa [binds] using hE, rfl, rfl⟩
   | (x, t) :: ds, env, ids, E, n, ρ, H, m, hm, ht, hE, hn => by
-    simp only [List.all_cons, Bool.and_eq_true] at ht
-    obtain ⟨s, hs, h0, h16⟩ := okTy_size hd ht.1
+    obtain ⟨s, hs, h0, h16, hld⟩ := ht (x, t) List.mem_cons_self
     simp only [List.foldlM_cons, allocStep', bind, StateT.bind, Except.bind, sizeAlignOf, hs, pure,
       StateT.pure, Except.pure]
-    rcases hm.alloc hs h0 h16 with h | ⟨id, b, m1, h, hm1⟩
+    rcases hm.alloc hs h0 h16 hld with h | ⟨id, b, m1, h, hm1⟩
     · left; rw [h]
     · rw [h]
       simp only
@@ -541,7 +562,8 @@ theorem allocs_sound (hd : DmOk ctx.dm) {m0 : Mem} {fr nO : Nat} :
           simp only [List.lookup_cons, this] at hy ⊢
           obtain ⟨p, h1, h2⟩ := hE y i hy
           exact ⟨p, h1, by rw [List.getElem?_append_left (List.getElem?_eq_some_iff.1 h2).1]; exact h2⟩
-      rcases allocs_sound hd ds _ (id :: ids) _ (n + 1) _ _ m1 hm1 ht.2 hE1
+      rcases allocs_sound ds _ (id :: ids) _ (n + 1) _ _ m1 hm1
+          (fun d hd => ht d (List.mem_cons_of_mem _ hd)) hE1
           (by simp only [List.length_append, List.length_singleton]; omega) with h' | ⟨env', ids', ps, m', g1, g2, g3, g4, g5⟩
       · left; exact h'
       · right
@@ -641,7 +663,8 @@ theorem wp_sound : ∀ (s : Stmt) {ρ : List Pointer} {env : Env} {E : Names} {S
     simp only [wp] at h
     obtain ⟨hds, h⟩ := h
     have e0 : allocObjects ctx env ds = ds.foldlM (allocStep' ctx) (env, []) := rfl
-    rcases allocs_sound hd (nO := S.O.length) ds env [] E S.L.length ρ S.H m hm hds hE
+    rcases allocs_sound (nO := S.O.length) ds env [] E S.L.length ρ S.H m hm
+        (fun d hd' => okTy_size hd (List.all_eq_true.1 hds d hd')) hE
         (by rw [St.H_length]) with h' | ⟨env', ids, ps, m1, g1, g2, g3, g4, g5⟩
     · refine Run.bind (P := fun _ _ => False) (Run.actOom (by rw [e0]; exact h')) ?_
       intro _ _ hf; exact hf.elim
@@ -663,10 +686,10 @@ theorem wp_sound : ∀ (s : Stmt) {ρ : List Pointer} {env : Env} {E : Names} {S
       (x := killAll ids) (a := ()) rfl rfl) ?_
     rintro _ _ rfl
     refine Run.pure ⟨o, { S' with L := S'.L.take S.L.length }, ?_,
-      fun v hv => ⟨(hg v hv).1, (hg v hv).2.num (hg v hv).1⟩, hO, ?_, hk, hQ⟩
+      fun v hv => ⟨(hg v hv).1, (hg v hv).2.flat (hg v hv).1⟩, hO, ?_, hk, hQ⟩
     · cases o with
       | norm => rfl
-      | ret v => simp only [concE]; rw [conc_num (hg v rfl).1]
+      | ret v => simp only [concE]; rw [conc_flat (hg v rfl).1]
     · simp only [List.length_take]; omega
   | .uninit x t, ρ, env, E, S, Q, m, hE, hm, h => by
     refine run_stmt (d := fun _ => act (uninitVar ctx env x t) >>= fun _ => pure .normal)
@@ -844,17 +867,28 @@ theorem cells_length : ∀ {ds : List (Ident × CType)} {vs : List V}, vs.length
   | _ :: ds, _ :: vs, h => by simp [cells, cells_length (ds := ds) (vs := vs) (by simpa using h)]
   | [], _ :: _, h | _ :: _, [], h => by simp at h
 
-/-- A call of a function whose body is `bodyOk` returns the value and
-leaves the objects of its callers as it says. -/
-theorem call_sound {fd : FunDef} {g : Ident} {p : Pointer} {id : AllocId}
+/-- What a body of the function `fd` does that ends as `e`: the value of
+the call is `r`, that of the `return` statement (§6.8.6.4p3), or none for a
+function that returns `void` and reaches its `}` (§6.9.1p12). -/
+def Ends (fd : FunDef) (e : End) (r : V) : Prop :=
+  r.flat ∧ r.hasTy fd.ret ∧ (e = .ret r ∧ fd.ret ≠ .void ∨ e = .norm ∧ r = .void)
+
+/-- A call of a function whose body ends as `e` with the value `r` and
+leaves the objects `O'` of its callers. -/
+theorem call_run {fd : FunDef} {g : Ident} {p : Pointer} {id : AllocId}
     (hp : ctx.funPtrs.lookup g = some p) (hid : p.prov = .alloc id)
-    (hf : ctx.funcs.lookup id = some fd) (hpars : parsOk fd = true)
+    (hf : ctx.funcs.lookup id = some fd) (hpars : (fd.params.map (·.1)).Nodup)
+    (hsz : ∀ d ∈ fd.params, Sized ctx d.2)
     {ρ : List Pointer} {O O' : List Cell} {m : Mem} (hm : Rep ctx m0 fr ρ O m)
-    {args : List V} {r : V} (hb : bodyOk F fd args O r O') (hg : ∀ v ∈ args, v.good O.length) :
+    {args : List V} {e : End} {r : V} (ha : argsOk args (fd.params.map (·.2))) (he : Ends fd e r)
+    (hw : ∀ env ρ' fr' m', EnvOk env ρ' (binds 0 fd.params []) O.length →
+      Rep ctx m0 fr' ρ' (O ++ cells fd.params args) m' →
+      Run (fun f => execStmt ctx env f fd.body none) m'
+        (PostS ctx m0 fr' ρ' ⟨O, cells fd.params args⟩ fun o S => o = e ∧ S.O = O'))
+    (hg : ∀ v ∈ args, v.good O.length) :
     Run (fun f => callFun ctx f fd.type (.ptr p) (args.map (conc ρ))) m fun v m' =>
       v = conc ρ r ∧ r.good O.length ∧ Rep ctx m0 fr ρ O' m' := by
-  obtain ⟨ha, hrt, hrn, hw⟩ := hb
-  simp only [parsOk, Bool.and_eq_true, decide_eq_true_eq] at hpars
+  obtain ⟨hrf, hrt, he⟩ := he
   have hal : args.length = fd.params.length := by simpa using argsOk_length ha
   refine Run.succ (d := fun f => act (enterFun ctx fd.type (.ptr p) (args.map (conc ρ))) >>= fun r =>
     execStmt ctx r.2.1 f r.1.body none >>= fun out => act (leaveFun ctx r.1 r.2.2 out))
@@ -880,7 +914,7 @@ theorem call_sound {fd : FunDef} {g : Ident} {p : Pointer} {id : AllocId}
     simp [hal]
   have htys' : (fd.type != fd.type ∨ fd.params.length != (args.map (conc ρ)).length) ↔ False := by
     simp [hal]
-  rcases allocs_sound hd (nO := O.length) fd.params [] [] [] 0 ρ O m1 hm1 hpars.2 (by intro _ _ h; simp at h) rfl
+  rcases allocs_sound (nO := O.length) fd.params [] [] [] 0 ρ O m1 hm1 hsz (by intro _ _ h; simp at h) rfl
     with h' | ⟨env, ids, ps, m2, g1, g2, g3, g4, g5⟩
   · refine Run.bind (P := fun _ _ => False) (Run.actOom ?_) (fun _ _ h => h.elim)
     have h'' : allocObjects ctx [] fd.params m1 = .error .outOfMemory := h'
@@ -892,7 +926,7 @@ theorem call_sound {fd : FunDef} {g : Ident} {p : Pointer} {id : AllocId}
     List.map_congr_left fun v hv => conc_append (n := O.length) (by rw [hm.len]; omega) (hg v hv) ps
   obtain ⟨m3, k1, k2⟩ := args_sound hd (env := env) (O := O) fd.params args [] m2 (by simpa using g2) ha hg
     (fun j d hj => by
-      obtain ⟨q, q1, q2⟩ := g3 d.1 j (by rw [binds_lookup fd.params 0 [] hpars.1 j d hj]; simp)
+      obtain ⟨q, q1, q2⟩ := g3 d.1 j (by rw [binds_lookup fd.params 0 [] hpars j d hj]; simp)
       exact ⟨q, q1, by simpa using q2⟩)
   rw [hargs] at k1
   simp only [List.append_nil] at k2
@@ -903,25 +937,64 @@ theorem call_sound {fd : FunDef} {g : Ident} {p : Pointer} {id : AllocId}
     erw [k1]
   rintro _ _ ⟨rfl, rfl⟩
   -- the body
-  refine Run.andThen (wp_sound hF hd fd.body (S := ⟨O, cells fd.params args⟩) g3 k2 hw) ?_
+  refine Run.andThen (hw env (ρ ++ ps) _ _ g3 k2) ?_
   rintro _ m4 ⟨o, S', rfl, hr, hO, hL, hm4, rfl, rfl⟩
   have hk := kills_sound ids ps _ _ (hm4.setFrames fr) (by
     rw [g4, hL]; simp only; rw [cells_length (by simpa using hal)]) g5
-  obtain ⟨hr1, hr2⟩ := hr r rfl
   have hfr : m4.frames - ctx.platform.frame fd.name = fr := by
     rw [hm4.frames, hm.frames]; omega
-  have hchk : retCheck fd.ret (conc ρ r) = pure () := by
-    revert hrt
-    generalize fd.ret = t
-    intro hrt
-    cases r <;> unfold V.hasTy at hrt <;> split at hrt <;> first
-      | exact hrt.elim
-      | exact hr1.elim
-      | simp_all [conc, retCheck]
-  refine ⟨conc ρ r, _, ?_, rfl, hr2.num hr1, hk⟩
-  simp only [leaveFun, popFrame, killAll, concE, modify, modifyGet, MonadStateOf.modifyGet, bind,
-    StateT.bind, Except.bind, StateT.modifyGet, pure, Except.pure, StateT.pure, hfr,
-    conc_num hr1 (ρ ++ ps) ρ, hchk]
+  have hr2 : r.good O.length := by
+    rcases he with ⟨rfl, -⟩ | ⟨-, rfl⟩
+    · exact (hr r rfl).2.flat hrf
+    · trivial
+  refine ⟨conc ρ r, _, ?_, rfl, hr2, hk⟩
+  rcases he with ⟨rfl, hv⟩ | ⟨rfl, rfl⟩
+  · have hchk : retCheck fd.ret (conc ρ r) = pure () := by
+      revert hrt hv
+      generalize fd.ret = t
+      intro hrt hv
+      cases r <;> unfold V.hasTy at hrt <;> split at hrt <;> first
+        | exact hrt.elim
+        | exact hrf.elim
+        | exact absurd rfl hv
+        | simp_all [conc, retCheck]
+    simp only [leaveFun, popFrame, killAll, concE, modify, modifyGet, MonadStateOf.modifyGet, bind,
+      StateT.bind, Except.bind, StateT.modifyGet, pure, Except.pure, StateT.pure, hfr,
+      conc_flat hrf (ρ ++ ps) ρ, hchk]
+  · have hv : (fd.ret == CType.void) = true := by
+      revert hrt
+      generalize fd.ret = t
+      intro hrt
+      unfold V.hasTy at hrt
+      split at hrt <;> simp_all
+    simp only [leaveFun, popFrame, killAll, concE, modify, modifyGet, MonadStateOf.modifyGet, bind,
+      StateT.bind, Except.bind, StateT.modifyGet, pure, Except.pure, StateT.pure, hfr, hv, ite_true,
+      conc]
+
+/-- The parameters of a function have sizes. -/
+theorem parsOk_sized {fd : FunDef} (h : parsOk fd = true)
+    (hl : (fd.params.all fun d => okTy d.2) = true ∨ LdOk ctx) :
+    (fd.params.map (·.1)).Nodup ∧ ∀ d ∈ fd.params, Sized ctx d.2 := by
+  simp only [parsOk, Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1, fun d hd' => okPar_size hd (List.all_eq_true.1 h.2 d hd')
+    (hl.imp (fun h => List.all_eq_true.1 h d hd') id)⟩
+
+/-- A call of a function whose body is `bodyOk` returns the value and
+leaves the objects of its callers as it says. -/
+theorem call_sound {fd : FunDef} {g : Ident} {p : Pointer} {id : AllocId}
+    (hp : ctx.funPtrs.lookup g = some p) (hid : p.prov = .alloc id)
+    (hf : ctx.funcs.lookup id = some fd) (hpars : parsOk fd = true)
+    (hl : (fd.params.all fun d => okTy d.2) = true ∨ LdOk ctx)
+    {ρ : List Pointer} {O O' : List Cell} {m : Mem} (hm : Rep ctx m0 fr ρ O m)
+    {args : List V} {r : V} (hv : fd.ret ≠ .void) (hb : bodyOk F fd args O r O')
+    (hg : ∀ v ∈ args, v.good O.length) :
+    Run (fun f => callFun ctx f fd.type (.ptr p) (args.map (conc ρ))) m fun v m' =>
+      v = conc ρ r ∧ r.good O.length ∧ Rep ctx m0 fr ρ O' m' := by
+  obtain ⟨ha, hrt, hrn, hw⟩ := hb
+  obtain ⟨h1, h2⟩ := parsOk_sized hF hd hpars hl
+  exact call_run hF hd hp hid hf h1 h2 hm ha ⟨hrn, hrt, .inl ⟨rfl, hv⟩⟩
+    (fun env ρ' fr' m' hE hm' => wp_sound hF hd fd.body (S := ⟨O, cells fd.params args⟩) hE hm' hw)
+    hg
 
 end stmt
 
@@ -929,29 +1002,61 @@ end stmt
 structure Linked (ctx : Ctx Stmt) (g : Ident) (fd : FunDef) : Prop where
   ptr : ∃ p id, ctx.funPtrs.lookup g = some p ∧ p.prov = .alloc id ∧ ctx.funcs.lookup id = some fd
 
+/-- Without void values: a function with a flat value returns one. -/
+theorem ret_ne_void {r : V} {t : CType} (h : r.hasTy t) (hr : r ≠ .void) : t ≠ .void := by
+  rintro rfl
+  cases r <;> first | exact h | exact hr rfl
+
+/-- A function without side effects on the objects of its caller, by what
+a call of it does while it has none. -/
+theorem calls_frame {g : Ident} {s : PFn} {p : Pointer} (h1 : ctx.funPtrs.lookup g = some p)
+    (hfl : ∀ args, s.pre args → (∀ v ∈ args, v.flat) ∧ (s.val args).flat)
+    (h : ∀ m, Base ctx m → ∀ args, s.pre args → (∀ v ∈ args, v.good 0) →
+      Run (fun f => callFun ctx f s.ty (.ptr p) (args.map (conc []))) m fun v m' =>
+        v = conc [] (s.val args) ∧ (s.val args).good 0 ∧ Rep ctx m m.frames [] [] m') :
+    CallsP ctx g s := by
+  refine ⟨p, h1, fun m0 fr ρ H m hm args hpre hg => ?_⟩
+  obtain ⟨hn, hrn⟩ := hfl args hpre
+  have := h m hm.toBase args hpre (fun v hv => (hg v hv).flat (hn v hv))
+  have e : args.map (conc []) = args.map (conc ρ) :=
+    List.map_congr_left fun v hv => conc_flat (hn v hv) _ _
+  rw [e] at this
+  exact this.mono fun v m' ⟨k1, k2, k3⟩ => ⟨by rw [k1, conc_flat hrn], k2.flat hrn, hm.frame k3⟩
+
 /-- A function of the program that is `POk` does what its specification
 says when it is called. -/
 theorem POk.calls {F : Fns} (hF : FnsOk ctx F) (hd : DmOk ctx.dm) {fd : FunDef} {g : Ident} {s : PFn}
-    (hl : Linked ctx g fd) (h : POk F fd s) : CallsP ctx g s := by
+    (hl : Linked ctx g fd) (h : POk F fd s)
+    (hld : (fd.params.all fun d => okTy d.2) = true ∨ LdOk ctx := by first | exact .inl rfl | assumption)
+    (hv : fd.ret ≠ .void := by decide) : CallsP ctx g s := by
   obtain ⟨p, id, h1, h2, h3⟩ := hl.ptr
   obtain ⟨hty, hpars, hb⟩ := h
-  refine ⟨p, h1, fun m0 fr ρ H m hm args hpre hg => ?_⟩
-  obtain ⟨hn, hb⟩ := hb args hpre
+  refine calls_frame h1 (fun args hpre => ⟨(hb args hpre).1, (hb args hpre).2.2.2.1⟩)
+    fun m hm args hpre hg => ?_
   rw [hty]
-  have := call_sound hF hd h1 h2 h3 hpars (Rep.start hm.toBase) hb
-    (fun v hv => (hg v hv).num (hn v hv))
-  have e : args.map (conc []) = args.map (conc ρ) :=
-    List.map_congr_left fun v hv => conc_num (hn v hv) _ _
-  rw [e] at this
-  have hrn : (s.val args).num := hb.2.2.1
-  exact this.mono fun v m' ⟨k1, k2, k3⟩ => ⟨by rw [k1, conc_num hrn], k2.num hrn, hm.frame k3⟩
+  exact call_sound hF hd h1 h2 h3 hpars hld (Rep.start hm) hv (hb args hpre).2 hg
 
 theorem EOk.calls {F : Fns} (hF : FnsOk ctx F) (hd : DmOk ctx.dm) {fd : FunDef} {g : Ident} {s : EFn}
-    (hl : Linked ctx g fd) (h : EOk F fd s) : CallsE ctx g s := by
+    (hl : Linked ctx g fd) (h : EOk F fd s)
+    (hld : (fd.params.all fun d => okTy d.2) = true ∨ LdOk ctx := by first | exact .inl rfl | assumption)
+    (hv : fd.ret ≠ .void := by decide) : CallsE ctx g s := by
   obtain ⟨p, id, h1, h2, h3⟩ := hl.ptr
   obtain ⟨hty, hpars, hb⟩ := h
   refine ⟨p, h1, fun m0 fr ρ H m hm args hpre hg => ?_⟩
   rw [hty]
-  exact call_sound hF hd h1 h2 h3 hpars hm (hb args H hpre) hg
+  exact call_sound hF hd h1 h2 h3 hpars hld hm hv (hb args H hpre) hg
+
+theorem VOk.calls {F : Fns} (hF : FnsOk ctx F) (hd : DmOk ctx.dm) {fd : FunDef} {g : Ident} {s : EFn}
+    (hl : Linked ctx g fd) (h : VOk F fd s)
+    (hld : (fd.params.all fun d => okTy d.2) = true ∨ LdOk ctx := by first | exact .inl rfl | assumption) :
+    CallsE ctx g s := by
+  obtain ⟨p, id, h1, h2, h3⟩ := hl.ptr
+  obtain ⟨hty, hpars, hv, hb⟩ := h
+  refine ⟨p, h1, fun m0 fr ρ H m hm args hpre hg => ?_⟩
+  obtain ⟨ha, hr, hw⟩ := hb args H hpre
+  obtain ⟨k1, k2⟩ := parsOk_sized hF hd hpars hld
+  rw [hty, hr]
+  exact call_run hF hd h1 h2 h3 k1 k2 hm ha ⟨trivial, by rw [hv]; trivial, .inr ⟨rfl, rfl⟩⟩
+    (fun env ρ' fr' m' hE hm' => wp_sound hF hd fd.body (S := ⟨H, cells fd.params args⟩) hE hm' hw) hg
 
 end safecc.Front.Fp
