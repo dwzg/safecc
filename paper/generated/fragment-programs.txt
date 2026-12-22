@@ -3,6 +3,9 @@
 tests/Run/arith.c
 tests/Run/assigned_on_path.c
 tests/Run/boundaries.c
+tests/Run/compound_literal_items.c
+tests/Run/compound_literal_jumps.c
+tests/Run/compound_literal_lists.c
 tests/Run/control.c
 tests/Run/conversions.c
 tests/Run/core_names.c
