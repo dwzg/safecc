@@ -16,6 +16,9 @@ open safecc.C safecc.C.Ieee
 /-- The value of type `long double` with the encoding `x`. -/
 def ldV (x : Nat) : V := .agg (x % 2 ^ 64) (x / 2 ^ 64)
 
+/-- The encoding of the value with the halves `lo` and `hi`. -/
+def ldN (lo hi : Nat) : Nat := hi * 2 ^ 64 + lo
+
 /-- An object of type `unsigned long long`. -/
 def uCell (n : Nat) : Cell := ⟨.int .ullong, some (.u64 n)⟩
 
@@ -97,11 +100,11 @@ def unpackqS : EFn where
         i ≠ j ∧ i ≠ k ∧ i ≠ l ∧ j ≠ k ∧ j ≠ l ∧ k ≠ l
     | _, _ => False
   out
-    | [.agg lo hi, .ptr i, .ptr j, .ptr k, .ptr l], O => (.i32 (clsF binary128 (hi * 2 ^ 64 + lo)),
-        (((O.set i ⟨.int .uint, some (.u32 (signF binary128 (hi * 2 ^ 64 + lo)))⟩).set j
-          (uCell (manF binary128 (hi * 2 ^ 64 + lo) / 2 ^ 64))).set k
-          (uCell (manF binary128 (hi * 2 ^ 64 + lo) % 2 ^ 64))).set l
-          ⟨.int .int, some (.i32 (exF binary128 (hi * 2 ^ 64 + lo)))⟩)
+    | [.agg lo hi, .ptr i, .ptr j, .ptr k, .ptr l], O => (.i32 (clsF binary128 (ldN lo hi)),
+        (((O.set i ⟨.int .uint, some (.u32 (signF binary128 (ldN lo hi)))⟩).set j
+          (uCell (manF binary128 (ldN lo hi) / 2 ^ 64))).set k
+          (uCell (manF binary128 (ldN lo hi) % 2 ^ 64))).set l
+          ⟨.int .int, some (.i32 (exF binary128 (ldN lo hi)))⟩)
     | _, O => (.i32 0, O)
 
 /-- `__safecc_fp_roundq`. -/
@@ -113,6 +116,49 @@ def roundqS : PFn where
     | _ => False
   val
     | [.u32 n, .u64 h, .u64 l, .i32 e] => ldV (round binary128 (n == 1) (h * 2 ^ 64 + l) e)
+    | _ => .i32 0
+
+/-! ## The functions on values of `long double` -/
+
+/-- The value of a function of one `long double`. -/
+def unQ (r : Nat → V) (t : CType) : PFn where
+  ty := .function t [ldTy] false
+  pre | [.agg lo hi] => lo < 2 ^ 64 ∧ hi < 2 ^ 64 | _ => False
+  val | [.agg lo hi] => r (ldN lo hi) | _ => .i32 0
+
+/-- The value of a function of two `long double`s. -/
+def binQ (r : Nat → Nat → V) (t : CType) : PFn where
+  ty := .function t [ldTy, ldTy] false
+  pre
+    | [.agg lo hi, .agg lo' hi'] => (lo < 2 ^ 64 ∧ hi < 2 ^ 64) ∧ lo' < 2 ^ 64 ∧ hi' < 2 ^ 64
+    | _ => False
+  val | [.agg lo hi, .agg lo' hi'] => r (ldN lo hi) (ldN lo' hi') | _ => .i32 0
+
+def negqS : PFn := unQ (fun x => ldV (Ieee.neg binary128 x)) ldTy
+def q2uS : PFn := unQ (fun x => .u64 (tointQ x)) (.int .ullong)
+def addqS : PFn := binQ (fun x y => ldV (Ieee.add binary128 x y)) ldTy
+def mulqS : PFn := binQ (fun x y => ldV (Ieee.mul binary128 x y)) ldTy
+def divqS : PFn := binQ (fun x y => ldV (Ieee.div binary128 x y)) ldTy
+def cmpqS : PFn := binQ (fun x y => .i32 (ordI (Ieee.cmp binary128 x y))) (.int .int)
+
+/-- `__safecc_fp_widen`. -/
+def widenS : PFn where
+  ty := .function ldTy [.int .ullong, .int .int, .int .int] false
+  pre
+    | [.u64 a, .i32 mb, .i32 eb] => OkF mb eb ∧ a < 2 ^ (fmt mb eb).width
+    | _ => False
+  val
+    | [.u64 a, .i32 mb, .i32 eb] => ldV (Ieee.convert (fmt mb eb) binary128 a)
+    | _ => .i32 0
+
+/-- `__safecc_fp_narrow`. -/
+def narrowS : PFn where
+  ty := .function (.int .ullong) [ldTy, .int .int, .int .int] false
+  pre
+    | [.agg lo hi, .i32 mb, .i32 eb] => OkF mb eb ∧ lo < 2 ^ 64 ∧ hi < 2 ^ 64
+    | _ => False
+  val
+    | [.agg lo hi, .i32 mb, .i32 eb] => .u64 (Ieee.convert binary128 (fmt mb eb) (ldN lo hi))
     | _ => .i32 0
 
 end safecc.Front.Fp

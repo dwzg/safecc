@@ -190,4 +190,105 @@ theorem fields128 {hi lo : Nat} (hlo : lo < 2 ^ 64) (hhi : hi < 2 ^ 64) :
   simp only [f128.1, f128.2.1]
   refine ⟨?_, ?_, ?_, ?_⟩ <;> omega
 
+theorem man113 (b : Nat) : manF binary128 b < 2 ^ 113 := manF_lt (f := binary128) b
+
+theorem ex128 (b : Nat) : -16494 ≤ exF binary128 b ∧ exF binary128 b ≤ 16384 := by
+  have := exF_bounds shape128 b
+  rw [f128.2.2.1, f128.1] at this
+  omega
+
+/-- The digits of a number of two words that are left when those of the
+high word are cut off are one word. -/
+theorem jam_word {hi lo : Nat} (hlo : lo < 2 ^ 64) :
+    (hi * 2 ^ 64 + lo) / 2 ^ blen hi < 2 ^ 64 ∧ jam (hi * 2 ^ 64 + lo) (blen hi) < 2 ^ 64 := by
+  have hb : hi < 2 ^ blen hi := by
+    by_cases h : hi = 0
+    · rw [h]; exact two_pow_pos _
+    · rw [blen_ne h]; exact (log2_bounds h).2
+  have h1 : (hi * 2 ^ 64 + lo) / 2 ^ blen hi < 2 ^ 64 := by
+    apply Nat.div_lt_of_lt_mul
+    have := Nat.mul_le_mul_right (2 ^ 64) (show hi + 1 ≤ 2 ^ blen hi from hb)
+    rw [Nat.add_mul] at this
+    omega
+  refine ⟨h1, ?_⟩
+  unfold jam; split <;> omega
+
+/-- The model's conversion by the class of its operand. -/
+theorem convert_cases {f : Format} (hf : Shape f) (g : Format) (a : Nat) :
+    Ieee.convert f g a = if clsF f a = 2 then g.nan else if clsF f a = 1 then g.inf (signF f a == 1)
+      else round g (signF f a == 1) (manF f a) (exF f a) := by
+  unfold Ieee.convert
+  rw [decode_eq hf]
+  split <;> rename_i h
+  · split at h
+    · rename_i h'; rw [ite_eq_left h']
+    · split at h <;> cases h
+  · split at h
+    · cases h
+    · rename_i h'
+      split at h
+      · rename_i h''; cases h; rw [ite_eq_right h', ite_eq_left h'']
+      · cases h
+  · split at h
+    · cases h
+    · rename_i h'
+      split at h
+      · cases h
+      · rename_i h''; cases h; rw [ite_eq_right h', ite_eq_right h'']
+
+/-! ## Conversion to an integer (§6.3.1.4p1) -/
+
+/-- What `q2u` computes: the number modulo `2^64`. -/
+def tointQ (x : Nat) : Nat :=
+  let m := manF binary128 x
+  let e := exF binary128 x
+  let t := if 0 ≤ e then (if e < 64 then m % 2 ^ 64 * 2 ^ e.toNat % 2 ^ 64 else 0)
+    else m / 2 ^ (-e).toNat % 2 ^ 64
+  if clsF binary128 x ≠ 0 then 0 else if signF binary128 x ≠ 0 then (2 ^ 64 - t) % 2 ^ 64 else t
+
+theorem tointQ_eq {x : Nat} {v : Int} (h : Ieee.toInt binary128 x = some v) :
+    (tointQ x : Int) = v % 2 ^ 64 := by
+  have hc := (cls_mag shape128 x).2.2
+  have sa := signF_lt binary128 x
+  unfold Ieee.toInt at h
+  rw [decode_eq shape128] at h
+  have hc' : clsF binary128 x = 0 := by
+    have : clsF binary128 x = 0 ∨ clsF binary128 x = 1 ∨ clsF binary128 x = 2 := by omega
+    rcases this with h' | h' | h'
+    · exact h'
+    · simp [h'] at h
+    · simp [h'] at h
+  simp only [hc', show ¬ (0 = 2) by decide, show ¬ (0 = 1) by decide, ite_false, Option.some.injEq] at h
+  unfold tointQ
+  simp only [hc', ne_eq, not_true_eq_false, ite_false]
+  generalize manF binary128 x = m at *
+  generalize exF binary128 x = e at *
+  generalize hy : (if e ≥ 0 then m * 2 ^ e.toNat else m / 2 ^ (-e).toNat) = y at h
+  have ht : (if 0 ≤ e then (if e < 64 then m % 2 ^ 64 * 2 ^ e.toNat % 2 ^ 64 else 0)
+      else m / 2 ^ (-e).toNat % 2 ^ 64) = y % 2 ^ 64 := by
+    by_cases he : 0 ≤ e
+    · rw [ite_eq_left he] at hy ⊢
+      subst hy
+      split
+      · rw [Nat.mod_mul_mod]
+      · obtain ⟨k, hk⟩ : ∃ k, e.toNat = 64 + k := ⟨e.toNat - 64, by omega⟩
+        rw [hk, Nat.pow_add, Nat.mul_left_comm, Nat.mul_mod_right]
+    · rw [ite_eq_right he] at hy ⊢
+      rw [hy]
+  rw [ht]
+  have : signF binary128 x = 0 ∨ signF binary128 x = 1 := by omega
+  rcases this with hs | hs
+  · simp only [hs, signed, Nat.zero_ne_one, beq_iff_eq, ite_false, not_true_eq_false] at h ⊢
+    subst h; omega
+  · simp only [hs, signed, beq_self_eq_true, ite_true, Nat.one_ne_zero, not_false_eq_true] at h ⊢
+    subst h; omega
+
+/-! ## Comparison -/
+
+/-- The order of two numbers of two words. -/
+theorem words_cmp {h l h' l' : Nat} (hl : l < 2 ^ 64) (hl' : l' < 2 ^ 64) :
+    (h * 2 ^ 64 + l < h' * 2 ^ 64 + l' ↔ h < h' ∨ (h = h' ∧ l < l')) ∧
+    (h * 2 ^ 64 + l = h' * 2 ^ 64 + l' ↔ h = h' ∧ l = l') ∧ (h * 2 ^ 64 + l = 0 ↔ h = 0 ∧ l = 0) := by
+  refine ⟨mag_lt hl hl', ?_, ?_⟩ <;> omega
+
 end safecc.Front.Fp
