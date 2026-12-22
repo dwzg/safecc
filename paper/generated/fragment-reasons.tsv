@@ -21,7 +21,7 @@ tests/Run/flexible_array.c	compile	compile	0	emit: main has a frame or registers
 tests/Run/float_basic.c	compile	compile	0	emit: sq has a frame or registers the pass does not support
 tests/Run/generic.c	lunit	decl:volatile	18	volatile int vi
 tests/Run/globals.c	lunit	file:struct-definition	7	struct shape {..} 
-tests/Run/headers.c	lunit	file:static-assert	12	
+tests/Run/headers.c	lunit	file:static-assert	13	sizeof(int32_t)
 tests/Run/init_nested.c	lunit	init:list	19	g10 : union u
 tests/Run/init.c	lunit	init:list	65	a18 : struct line
 tests/Run/long_double.c	compile	compile	0	emit: add has a frame or registers the pass does not support
@@ -53,7 +53,7 @@ tests/Run/ordinary/rpn_calc.c	inside	inside	0
 tests/Run/ordinary/sorting.c	inside	inside	0	
 tests/Run/ordinary/strings_by_hand.c	inside	inside	0	
 tests/Run/ordinary/words.c	inside	inside	0	
-tests/Run/pointers.c	lunit	fundef:return-or-param-type	10	static int apply
+tests/Run/pointers.c	lunit	expr:call-through-pointer	10	return: f(a, b) [f]
 tests/Run/pragma_register.c	lunit	fundef:return-or-param-type	7	static int f
 tests/Run/reject/addr_rvalue.c	elab	elab	0	line 2: in function 'main': the operand of & is not an lvalue (C17 6.5.3.2p1) | lunit0: expr:unary-& line 2
 tests/Run/reject/addr_temp.c	elab	elab	0	line 4: in function 'main': the operand of & is not an lvalue (C17 6.5.3.2p1) | lunit0: expr:member-base-type line 4
@@ -98,12 +98,12 @@ tests/Run/reject/break_outside.c	elab	elab	0	line 2: in function 'main': a break
 tests/Run/reject/call_nonfn.c	elab	elab	0	line 2: in function 'main': a call of an expression of type int, not a function (C17 6.5.2.2p1) | lunit0: expr:call-through-pointer line 2
 tests/Run/reject/case_nonconst.c	elab	elab	0	line 2: in function 'main': the expression of a case label is not an integer constant expression (C17 6.6p6) | lunit0: stmt:case-label line 2
 tests/Run/reject/case_outside.c	elab	elab	0	line 2: in function 'main': a case label outside a switch statement (C17 6.8.1p2) | lunit0: unit:twin-accepts line 0
-tests/Run/reject/case_twice.c	elab	elab	0	line 2: in function 'main': the case value 1 appears twice (C17 6.8.4.2p3) | lunit0: fun:twin-mismatch line 2
+tests/Run/reject/case_twice.c	elab	elab	0	line 2: in function 'main': the case value 1 appears twice (C17 6.8.4.2p3) | lunit0: stmt:switch-case-twice line 2
 tests/Run/reject/cast_struct.c	elab	elab	0	line 3: in function 'main': a cast from int to struct s (C17 6.5.4p2) | lunit0: expr:cast-types line 3
 tests/Run/reject/cond_types.c	elab	elab	0	line 3: in function 'main': the operands of ?: have the types struct s and int (C17 6.5.15p3) | lunit0: expr:conditional-types line 3
 tests/Run/reject/conflicting.c	elab	elab	0	line 3: 'x' is declared with the types int and long (C17 6.7p4) | lunit0: file:redeclaration line 3
 tests/Run/reject/continue_outside.c	elab	elab	0	line 2: in function 'main': a continue statement outside a loop (C17 6.8.6.2p1) | lunit0: unit:twin-accepts line 0
-tests/Run/reject/default_twice.c	elab	elab	0	line 2: in function 'main': a switch statement with two default labels (C17 6.8.4.2p3) | lunit0: fun:twin-mismatch line 2
+tests/Run/reject/default_twice.c	elab	elab	0	line 2: in function 'main': a switch statement with two default labels (C17 6.8.4.2p3) | lunit0: stmt:switch-default-twice line 2
 tests/Run/reject/deref_int.c	elab	elab	0	line 2: in function 'main': the operand of * has type int, not a pointer type | lunit0: expr:unary-* line 2
 tests/Run/reject/discard_const.c	elab	elab	0	line 2: in function 'main': initialization: the conversion from int const * to int * discards qualifiers (C17 6.5.16.1p1) | lunit0: ctx:initializer line 2
 tests/Run/reject/empty_decl.c	elab	elab	0	line 2: a declaration that declares nothing (C17 6.7p2) | lunit0: file:object line 2
@@ -208,7 +208,7 @@ tests/Run/reject/return_none.c	elab	elab	0	line 2: in function 'f': a return sta
 tests/Run/reject/return_value.c	elab	elab	0	line 2: in function 'f': a return statement with an expression in a function that returns void (C17 6.8.6.4p1) | lunit0: ctx:return line 2
 tests/Run/reject/sizeof_incomplete.c	elab	elab	0	line 3: in function 'main': the type struct s is incomplete or not an object type | lunit0: file:object line 2
 tests/Run/reject/specifiers.c	elab	elab	0	line 2: in function 'main': an invalid combination of type specifiers (C17 6.7.2p2) | lunit0: decl:other line 2
-tests/Run/reject/static_assert.c	elab	elab	0	line 2: static assertion failed: int has three bytes (C17 6.7.10p2) | lunit0: file:static-assert line 2
+tests/Run/reject/static_assert.c	elab	elab	0	line 2: static assertion failed: int has three bytes (C17 6.7.10p2) | lunit0: file:static-assert-fails line 2
 tests/Run/reject/struct_redef.c	elab	elab	0	line 2: the type struct s is defined again (C17 6.7.2.3p1) | lunit0: file:struct-definition line 2
 tests/Run/reject/struct_types.c	elab	elab	0	line 3: in function 'main': assignment: the types struct a and struct b are not compatible | lunit0: expr:assign-types line 3
 tests/Run/reject/switch_ptr.c	elab	elab	0	line 2: in function 'main': the expression of a switch statement has type int *, not an integer type | lunit0: ctx:switch line 2
@@ -255,7 +255,7 @@ tests/Run/safe/pointer_locals.c	inside	inside	0
 tests/Run/safe/pointers_own.c	inside	inside	0	
 tests/Run/safe/pointers.c	inside	inside	0	
 tests/Run/safe/recursive/counted_move.c	inside	inside	0	
-tests/Run/safe/recursive/function_pointer_params.c	lunit	fundef:return-or-param-type	9	static int apply
+tests/Run/safe/recursive/function_pointer_params.c	lunit	expr:call-through-pointer	9	return: f(x) [f]
 tests/Run/safe/recursive/local_arrays.c	inside	inside	0	
 tests/Run/safe/recursive/mutual.c	inside	inside	0	
 tests/Run/safe/recursive/out_param_recursive.c	inside	inside	0	
@@ -275,7 +275,7 @@ tests/Run/safe/reject/count_unknown.c	inside	inside	0
 tests/Run/safe/reject/counted_assign.c	inside	inside	0	
 tests/Run/safe/reject/device_unknown.c	lunit	expr:cast-type-name	5	statement: (volatile unsigned char*)268435456 [volatile unsigned char*]
 tests/Run/safe/reject/float.c	compile	compile	0	emit: main has a frame or registers the pass does not support
-tests/Run/safe/reject/function_pointer_assigned.c	lunit	fundef:return-or-param-type	6	static int apply
+tests/Run/safe/reject/function_pointer_assigned.c	lunit	expr:call-through-pointer	8	return: f(x) [f]
 tests/Run/safe/reject/funptr.c	lunit	decl:declarator-form	2	int f
 tests/Run/safe/reject/global_pointer.c	inside	inside	0	
 tests/Run/safe/reject/goto_followed_loop.c	inside	inside	0	
@@ -364,7 +364,7 @@ tests/Run/safe/trap/struct_index.c	inside	inside	0
 tests/Run/safe/trap/switch_div.c	inside	inside	0	
 tests/Run/safe/unions.c	inside	inside	0	
 tests/Run/scopes.c	lunit	file:object	10	static int table
-tests/Run/strings.c	lunit	stmt:for-declaration-decl:several-declarators	15	size_t i, j
+tests/Run/strings.c	inside	inside	0	
 tests/Run/structs.c	inside	inside	0	
 tests/Run/tentative.c	lunit	expr:object-type	11	statement: one [one : safecc.C.IntKind.int[0]]
 tests/Run/trap/add.c	inside	inside	0	

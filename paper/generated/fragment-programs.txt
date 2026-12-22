@@ -152,6 +152,7 @@ tests/Run/safe/trap/shift.c
 tests/Run/safe/trap/struct_index.c
 tests/Run/safe/trap/switch_div.c
 tests/Run/safe/unions.c
+tests/Run/strings.c
 tests/Run/structs.c
 tests/Run/trap/add.c
 tests/Run/trap/div_min.c

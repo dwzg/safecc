@@ -152,9 +152,17 @@ for. Nor does it see what it does not cover. It locked the body of
 \lean{lfileDecl} was changed to read \lean{static} at file scope
 (a81ca4a), what every end-to-end theorem means changed, and the lock
 reported nothing. The commit said so, and the next commit locked
-\lean{lunitA}, \lean{lfileDecl} and \lean{lunitOk} (6a2cd9b). The lock
-still covers a definition's body and not, recursively, everything it
-calls.
+\lean{lunitA}, \lean{lfileDecl} and \lean{lunitOk} (6a2cd9b). A second
+gap was subtler. Lean compiles a definition by structural recursion to
+\lean{brecOn} applied to an auxiliary definition \lean{NAME._f}, which
+holds the cases, and the lock digested only the outer term. When a
+sub-agent widened \lean{lunitA} to accept static assertions (3bd73a3),
+the digest did not change; the sub-agent noticed that
+\lean{--accept} rewrote nothing and reported it. The digest now covers
+the auxiliary definitions Lean generates under the name (\lean{._f}, the
+matchers), and the fixture script checks that one of them is covered
+(64b8dc0). The lock still covers a definition's body and its generated
+auxiliaries, not, recursively, everything it calls.
 
 \paragraph{Mutants of the elaborator.} Are the theorems strong enough to
 notice a wrong elaborator? \lean{scripts/check-mutants.sh} plants one
