@@ -339,7 +339,10 @@ def elabUnits (dm : DataModel) (tus : List (String × Ast.TransUnit)) (guard : B
         let cty ← alignedType o.ty.ty a
         modify fun s => { s with objs := s.objs.map fun o' =>
           if o'.name == o.name && o'.unit == o.unit then { o' with cty := some cty } else o' }
-  let ((), s) ← run.run { dm := dm, multi := multi, files := (tus.map (·.1)).toArray, guard }
+  -- the names are for the messages about several units: the program of
+  -- one unit does not depend on the name of its file
+  let files := if multi then (tus.map (·.1)).toArray else #[""]
+  let ((), s) ← run.run { dm := dm, multi := multi, files := files, guard }
   link s
 
 /-- The core program of one translation unit. -/

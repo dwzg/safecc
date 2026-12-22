@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.EndToEnd
 import safecc.Front.Fp.Map
+import safecc.Front.Wide
 
 /-!
 # The end-to-end theorem for the program that is compiled
@@ -19,15 +20,20 @@ namespace safecc.Front.Sem
 
 open safecc.C safecc.C.Interp safecc.Front.Elab safecc.Compiler
 
+/-- The core program of one translation unit does not depend on the name
+of its file, which only the messages have. -/
+theorem elabUnits_path (dm : DataModel) (path : String) (tu : Ast.TransUnit) :
+    Elab.elabUnits dm [(path, tu)] = Elab.elabUnit dm tu := rfl
+
 /-- The program of `elabProgram` for a translation unit without
 floating-point operations is that of `elabUnit` with the floating types
 replaced. -/
-theorem elabProgram_unit {t : Target} {tu : Ast.TransUnit} {prog p0 : Program}
-    (he : Elab.elabProgram t [("", tu)] = .ok prog) (h0 : Elab.elabUnit t.dataModel tu = .ok (p0, [])) :
+theorem elabProgram_unit {t : Target} {path : String} {tu : Ast.TransUnit}
+    {prog p0 : Program} (he : Elab.elabProgram t [(path, tu)] = .ok prog)
+    (h0 : Elab.elabUnit t.dataModel tu = .ok (p0, [])) :
     prog = Fp.coreProgram p0 ∧ ∃ ld, Front.Fp.ProgOk ld p0 := by
   unfold Elab.elabProgram at he
-  have h0 : Elab.elabUnits t.dataModel [("", tu)] false = .ok (p0, []) := h0
-  simp only [h0, bind, Except.bind] at he
+  simp only [elabUnits_path, h0, bind, Except.bind] at he
   split at he
   · cases he
   rename_i hok
@@ -38,7 +44,7 @@ theorem elabProgram_unit {t : Target} {tu : Ast.TransUnit} {prog p0 : Program}
 /-- **The C source to the process, for the program that the compiler
 compiles** (§5.1.2.2.3). As `elabUnit_compile_exit_init`, for the program
 `prog` that `elabProgram` gives for the translation unit `tu`, if the
-unit uses no operation on floating types (`h0`): from the memory the
+unit, a file of any name `path`, uses no operation on floating types (`h0`): from the memory the
 source defines (`InitMem`), the initializations of the objects (§5.1.2p1,
 §6.7.9) succeed, with the memory `m1`; and when, with the `const` objects
 then in read-only storage (§6.7.3p6), `main` returns `v` with the memory
@@ -47,7 +53,7 @@ then in read-only storage (§6.7.3p6), `main` returns `v` with the memory
 process the executable makes never fails, terminates with exit status `v`
 and the accesses of `main` to devices as its trace (§5.1.2.3p6), with no
 other, and does not run forever. -/
-theorem elabProgram_compile_exit_init {t : Target} {tu : Ast.TransUnit}
+theorem elabProgram_compile_exit_init {t : Target} {path : String} {tu : Ast.TransUnit}
     {fs : List (String × LFun)} {os : List LObj} {prog p0 : Program}
     {ly : Layout} {o : Compiled} {ctx : Ctx Stmt} {m : Mem} {p : Pointer} {img : Rv.Elf.Image}
     {s : Rv.State} (ht : t ∈ Target.all)
@@ -55,7 +61,7 @@ theorem elabProgram_compile_exit_init {t : Target} {tu : Ast.TransUnit}
       { ids := fun _ => none } (Ast.splitUnit tu) = some (fs, os))
     (hmain : ∀ f, fs.lookup "main" = some f →
       f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
-    (he : Elab.elabProgram t [("", tu)] = .ok prog)
+    (he : Elab.elabProgram t [(path, tu)] = .ok prog)
     (h0 : Elab.elabUnit t.dataModel tu = .ok (p0, []))
     (hc : compile t prog ly = .ok o)
     (hst : startProgram t prog (Stk.stackPlatform o.pf o.top) = .ok (ctx, m, p))
@@ -105,5 +111,45 @@ theorem elabProgram_compile_exit_init {t : Target} {tu : Ast.TransUnit}
   obtain ⟨-, N, hN⟩ := key I
   exact compile_exit_of_runMain_input ht hc hst hp hs I
     (hprog ▸ Front.Fp.runMain_core hsz hok (hN N (Nat.le_refl N)).1)
+
+/-- **The C source to the process, for the program that the driver hands
+to the compiler** (§5.1.2.2.3). As `elabProgram_compile_exit_init`, for
+the program `prog` that `compileFiles` of `Main.lean` compiles for the
+file `path`: the one of `elabProgram` as `forTarget` takes it for the
+target. On RV64 that is the same program, and `hw` holds of every program
+(`t.xlen` is 64). On RV32 the theorem is for the programs whose functions
+and initializers have no integer type and no operator of 64 bits
+(`Wide.narrowProg`), which `Wide.lower` leaves as they are; the lowering of the others is tested,
+not proved. -/
+theorem driver_compile_exit_init {t : Target} {path : String} {tu : Ast.TransUnit}
+    {fs : List (String × LFun)} {os : List LObj} {prog p1 p0 : Program}
+    {ly : Layout} {o : Compiled} {ctx : Ctx Stmt} {m : Mem} {p : Pointer} {img : Rv.Elf.Image}
+    {s : Rv.State} (ht : t ∈ Target.all)
+    (hu : lunit t.dataModel o.pf.frame (fun x => (ctx.globals.lookup x).getD default)
+      { ids := fun _ => none } (Ast.splitUnit tu) = some (fs, os))
+    (hmain : ∀ f, fs.lookup "main" = some f →
+      f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
+    (he : Elab.elabProgram t [(path, tu)] = .ok p1)
+    (hf : Front.forTarget t p1 = .ok prog)
+    (hw : t.xlen < 64 → Wide.narrowProg t.dataModel p1 = true)
+    (h0 : Elab.elabUnit t.dataModel tu = .ok (p0, []))
+    (hc : compile t prog ly = .ok o)
+    (hst : startProgram t prog (Stk.stackPlatform o.pf o.top) = .ok (ctx, m, p))
+    (hp : Rv.Elf.parse o.file = some img) (hs : EmitProof.Loads img s)
+    {m0 : Mem} (hi : InitMem t.dataModel t.xlen (Stk.stackPlatform o.pf o.top)
+      (os ++ argvObjs (fs.lookup "main")) (startFuns fs) m0) :
+    ∃ m1, linitObjs t.dataModel (fun x => (ctx.globals.lookup x).getD default) os m0 = .ok m1 ∧
+    ∀ v m', ({ funs := fun g => fs.lookup g, room := o.pf.frameRoom, objs := os,
+               startFrame := o.pf.frame ".start" } : LProg).Returns t.dataModel
+            ((fun x => (ctx.globals.lookup x).getD default) ".argv")
+            (lprotect (fun x => (ctx.globals.lookup x).getD default) os m1) v m' →
+    t.dataModel.inRange .int v.toInt ∧ ∀ I : Rv.Input,
+    let L := Rv.eflts ((o.cfg t).withInput I)
+    L.Safe s ∧
+      (∀ x tr, L.Terminates s x tr ↔
+        x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
+      ¬ L.Diverges s := by
+  obtain rfl := Front.forTarget_eq hw hf
+  exact elabProgram_compile_exit_init ht hu hmain he h0 hc hst hp hs hi
 
 end safecc.Front.Sem

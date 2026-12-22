@@ -144,6 +144,19 @@ def rejects (src frag : String) : Bool :=
   | .ok p => p.funs.length
   | .error _ => 0) = 1
 
+/-- Whether `lower` leaves the program as it is (`Wide.narrowProg`). -/
+def narrow (src : String) : Bool :=
+  match core src with
+  | .ok p => Wide.narrowProg Target.rv32.dataModel p
+  | .error _ => false
+
+-- an object or a member of 64 bits is no reason to lower, an access or a constant is
+#guard narrow "struct s { long long x; int y; } a, b; long long g; int main(void) { a = b; return a.y; }"
+#guard !narrow "long long g; int main(void) { g = 5; return 0; }"
+#guard !narrow "long long g = 5; int main(void) { return 0; }"
+#guard !narrow "int main(void) { return 1LL != 2; }"
+#guard !narrow "int f(long long x) { return 0; } int main(void) { return 0; }"
+
 /-! ## Refused -/
 
 #guard rejects "int __safecc_ll_add(int x) { return x; } int main(void) { return __safecc_ll_add(1); }"
