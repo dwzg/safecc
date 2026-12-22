@@ -73,8 +73,9 @@ theorem justified_callOk {P : LProg} {ptr : String → Pointer}
     exact ⟨hm', w, N, hN, hw⟩
 
 /-- The parameters do not change the return type (§6.8.6.4p3). -/
-theorem LFun.env_ret (f : LFun) (call : String → List SV → Mem → Except Err (Option SV × Mem))
-    (ps : List Pointer) : (f.env call ps).ret = f.ret := by
+theorem LFun.env_ret (f : LFun) (sigs : String → Option (CType × List CType))
+    (call : String → List SV → Mem → Except Err (Option SV × Mem))
+    (ps : List Pointer) : (f.env sigs call ps).ret = f.ret := by
   unfold LFun.env
   generalize f.params.zip ps = l
   suffices h : ∀ σ : PEnv, (l.foldl (fun σ (xt, p) => σ.bind xt.1 (.obj xt.2 false p)) σ).ret = σ.ret from
@@ -309,11 +310,11 @@ theorem lcall_coreR (hs : PSane dm) (hc : ctx.dm = dm) {P : LProg}
     (hsz : ∀ t ∈ f.tys, (szOf dm f.σ.tags t : Int) ≤ dm.maxValue (pdKind dm))
     (h8 : f.params.length ≤ 8)
     (hbody : ∀ ps : List Pointer, ps.length = f.params.length →
-      AgreeRet dm (f.env call' ps) ctx (benv fd.params ps []) fd.body (.compound f.body))
+      AgreeRet dm (f.env P.sigs call' ps) ctx (benv fd.params ps []) fd.body (.compound f.body))
     (hend : g = "main" → ∀ ps : List Pointer, ps.length = f.params.length →
-      AgreeEnd dm (f.env call' ps) ctx (benv fd.params ps []) fd.name fd.body (.compound f.body))
+      AgreeEnd dm (f.env P.sigs call' ps) ctx (benv fd.params ps []) fd.name fd.body (.compound f.body))
     (hnorm : g ≠ "main" → ∀ ps : List Pointer, ps.length = f.params.length →
-      AgreeNorm dm (f.env call' ps) ctx (benv fd.params ps []) fd.body (.compound f.body)) :
+      AgreeNorm dm (f.env P.sigs call' ps) ctx (benv fd.params ps []) fd.body (.compound f.body)) :
     ∀ m, Small dm ctx m → ∀ vs, FitsAll dm f.tys vs → ∀ ov m', LCall dm P call' g f vs m ov m' →
       Small dm ctx m' ∧ ∃ w N, (∀ n, N ≤ n → callFun ctx n (Elab.coreFunType f.ret f.tys false)
           (.ptr p) (List.zipWith toVal f.tys vs) m = .ok (w, m')) ∧
@@ -437,7 +438,7 @@ theorem lcall_core (hs : PSane dm) (hc : ctx.dm = dm) {P : LProg}
     (hsz : ∀ t ∈ f.tys, (szOf dm f.σ.tags t : Int) ≤ dm.maxValue (pdKind dm))
     (h8 : f.params.length ≤ 8) (hmn : g = "main" → fd.name = ctx.mainName)
     (hbody : ∀ ps : List Pointer, ps.length = f.params.length →
-      AgreeL dm (f.env call' ps) k ctx (benv fd.params ps []) fd.body (.compound f.body)) :
+      AgreeL dm (f.env P.sigs call' ps) k ctx (benv fd.params ps []) fd.body (.compound f.body)) :
     ∀ m, Small dm ctx m → ∀ vs, FitsAll dm f.tys vs → ∀ ov m', LCall dm P call' g f vs m ov m' →
       Small dm ctx m' ∧ ∃ w N, (∀ n, N ≤ n → callFun ctx n (Elab.coreFunType f.ret f.tys false)
           (.ptr p) (List.zipWith toVal f.tys vs) m = .ok (w, m')) ∧

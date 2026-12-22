@@ -77,7 +77,7 @@ theorem ltagDecl_ids {σ σ1 : PEnv} {dcl : Ast.Decl}
     {r : Option (String × CType × Bool × Option Ast.Init)} (h : ltagDecl dm σ dcl = some (σ1, r)) :
     σ1.ids = σ.ids ∧ σ1.ret = σ.ret ∧ σ1.call = σ.call := by
   obtain ⟨u, tag, members, ds, h2, _⟩ := ltagDecl_some h
-  exact ldefine_ids h2
+  exact (ldefine_ids h2).imp id (.imp id (·.1))
 
 theorem lenumObj_some {σ σ1 : PEnv} {dcl : Ast.Decl}
     {r : String × CType × Bool × Option Ast.Init} (h : lenumObj dm σ dcl = some (σ1, r)) :
@@ -119,7 +119,7 @@ theorem ltagTdef_ids {σ σ1 : PEnv} {dcl : Ast.Decl} {x : String} {t : CType} {
     · rename_i σ1' hd
       obtain ⟨r, -, he⟩ := Option.map_eq_some_iff.1 h
       cases he
-      exact ldefine_ids hd
+      exact (ldefine_ids hd).imp id (.imp id (·.1))
     · cases h
   · cases h
 

@@ -54,11 +54,11 @@ def CoreFuns (dm : DataModel) (ctx : Ctx Stmt) (fs : List (String × LFun)) : Pr
       (∀ g f', fs.lookup g = some f' → ∃ p, ctx.funPtrs.lookup g = some p ∧
         CallOk dm ctx (Elab.coreFunType f'.ret f'.tys false) p f'.ret f'.tys (call' g)) →
       ∀ qs : List Pointer, qs.length = f.params.length →
-        AgreeRet dm (f.env call' qs) ctx (benv fd.params qs []) fd.body (.compound f.body) ∧
+        AgreeRet dm (f.env (sigsOf fs) call' qs) ctx (benv fd.params qs []) fd.body (.compound f.body) ∧
         (x = "main" →
-          AgreeEnd dm (f.env call' qs) ctx (benv fd.params qs []) fd.name fd.body (.compound f.body)) ∧
+          AgreeEnd dm (f.env (sigsOf fs) call' qs) ctx (benv fd.params qs []) fd.name fd.body (.compound f.body)) ∧
         (x ≠ "main" →
-          AgreeNorm dm (f.env call' qs) ctx (benv fd.params qs []) fd.body (.compound f.body))
+          AgreeNorm dm (f.env (sigsOf fs) call' qs) ctx (benv fd.params qs []) fd.body (.compound f.body))
 
 /-- The core pointer to the function `g`. -/
 def corePtr (ctx : Ctx Stmt) (g : String) : Pointer := (ctx.funPtrs.lookup g).getD default
@@ -77,7 +77,7 @@ theorem coreFuns_of {E : TypeEnv} {fs : List (String × LFun)} {funs : List (Fun
         (∀ g f', fs.lookup g = some f' → ∃ p, ctx.funPtrs.lookup g = some p ∧
           CallOk dm ctx (Elab.coreFunType f'.ret f'.tys false) p f'.ret f'.tys (call' g)) →
         ∀ qs : List Pointer, qs.length = f.params.length →
-          AgreeL dm (f.env call' qs) .int ctx (benv fd.params qs []) fd.body (.compound f.body))
+          AgreeL dm (f.env (sigsOf fs) call' qs) .int ctx (benv fd.params qs []) fd.body (.compound f.body))
     (hdm : ctx.dm = dm) (htenv : ctx.tenv = E) (hmn : ctx.mainName = "main") :
     CoreFuns dm ctx fs := by
   intro x f hx
@@ -106,6 +106,8 @@ theorem prog_bodiesOk (hs : PSane dm) (hc : ctx.dm = dm) {frame : String → Nat
     (htenv : ctx.tenv = E) (call' : String → List SV → Mem → Except Err (Option SV × Mem))
     (hok : CallsOk dm ctx P (corePtr ctx) call') :
     BodiesOk dm ctx P (corePtr ctx) call' := by
+  have hsg : P.sigs = sigsOf fs := by
+    funext g; simp [LProg.sigs, sigsOf, hP, LFun.tys]
   intro g f hf
   rw [hP] at hf
   obtain ⟨hfm, hlok⟩ := lunit_mem hu g f hf
@@ -123,8 +125,9 @@ theorem prog_bodiesOk (hs : PSane dm) (hc : ctx.dm = dm) {frame : String → Nat
     rwa [show corePtr ctx g' = p' by simp [corePtr, hp']] at this
   exact lcall_coreR hs hc (by rw [htenv]; exact ht.1) ht.2 hp hpid hfd
     (by rw [hfr, hname, hfm]) hroom hret hrt hpt hnd (fun t h => ⟨(hty t h).1, (hty t h).2.1⟩)
-    (fun t h => (hty t h).2.2) h8 (fun qs hq => (hbody call' hok' qs hq).1)
-    (fun hg qs hq => (hbody call' hok' qs hq).2.1 hg) fun hg qs hq => (hbody call' hok' qs hq).2.2 hg
+    (fun t h => (hty t h).2.2) h8 (fun qs hq => by rw [hsg]; exact (hbody call' hok' qs hq).1)
+    (fun hg qs hq => by rw [hsg]; exact (hbody call' hok' qs hq).2.1 hg)
+    fun hg qs hq => by rw [hsg]; exact (hbody call' hok' qs hq).2.2 hg
 
 /-- What a program of the fragment returns from `main` (`LProg.Returns`),
 the core call of `main` returns, with enough fuel (§5.1.2.2.3,

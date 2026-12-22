@@ -203,6 +203,148 @@ theorem QD.call {core : Ident} {p : Pointer} {fty r : CType} {ps : List CType} {
   simp only [evalRv, funcVal, hp, act, bind, StateT.bind, Except.bind, pure, StateT.pure,
     Except.pure, hN1 (g + 1) (by omega), hN2 (g + 1) (by omega)]
 
+/-- The function a pointer points to, in a memory where the functions are
+where the core program has them (`FunsAt`): the core program's pointer
+to it is that pointer (§6.3.2.1p4, §6.5.2.2p1). -/
+theorem FunsAt.fnOfPtr {m : Mem} (hm : FunsAt ctx m) {p : Pointer} {g : String}
+    (h : fnOfPtr m p = some g) : ctx.funPtrs.lookup g = some p := by
+  obtain ⟨prov, addr⟩ := p
+  unfold Sem.fnOfPtr at h
+  cases prov with
+  | empty => cases h
+  | alloc id =>
+    dsimp only at h
+    rcases ha : m.allocs[id]? with _ | a
+    · simp [ha] at h
+    rw [ha] at h
+    dsimp only at h
+    rcases hk : a.kind with _ | g'
+    · simp [hk] at h
+    rw [hk] at h
+    dsimp only at h
+    split at h
+    · rename_i hb
+      cases h
+      rw [hm.2 id a g ha hk, hb]
+    · cases h
+
+/-- The parameter types of a function type of the fragment are object
+types of the fragment whose values are passed (§6.5.2.2p4). -/
+theorem parTys_mem {E : TypeEnv} : ∀ {ps : List CType}, parTys E ps = true →
+    ∀ t ∈ ps, valTy t = true ∧ objTy E t = true
+  | [], _, _, ht => by cases ht
+  | a :: as, hp, t, ht => by
+    simp only [parTys, Bool.and_eq_true] at hp
+    rcases List.mem_cons.1 ht with rfl | ht
+    · exact ⟨hp.1.1, hp.1.2⟩
+    · exact parTys_mem hp.2 t ht
+
+/-- A pointer-to-function type of the fragment points to a function of
+at most eight parameters, of object types of the fragment whose values
+are passed (`fnTy`, §6.5.2.2p4, §6.7.6.3p4). -/
+theorem objTy_fnPtr {E : TypeEnv} {pq : Quals} {r : CType} {ps : List CType}
+    (h : objTy E (.pointer pq (.function r ps false)) = true) :
+    ps.length ≤ 8 ∧ ∀ t ∈ ps, valTy t = true ∧ objTy E t = true := by
+  rcases objTy_ptr.1 h with ⟨-, h | h⟩ | ⟨-, h⟩
+  · cases h
+  · simp [objTy] at h
+  obtain ⟨r', ps', e, h8, -, hp⟩ := fnTy_fun h
+  simp only [CType.function.injEq] at e
+  obtain ⟨rfl, rfl, -⟩ := e
+  exact ⟨h8, parTys_mem hp⟩
+
+/-- The arguments of a call through a pointer, after the pointer
+(`qargsCons`), then the call (`callVia`): the parts of a run. -/
+theorem callVia_run {F : Mem → Except Err (SV × Mem × BFoot)}
+    {R : Mem → Except Err (List SV × Mem × BFoot)} {r : CType} {ps : List CType} {m : Mem}
+    {vs : List SV} {m1 : Mem} {fp : BFoot} {ov : Option SV} {m2 : Mem}
+    (e1 : qargsCons F R m = .ok (vs, m1, fp)) (e2 : callVia σ r ps vs m1 = .ok (ov, m2)) :
+    ∃ fv m0 f0 vs' f1 g, F m = .ok (fv, m0, f0) ∧ R m0 = .ok (vs', m1, f1) ∧
+      fnOfPtr m1 fv.toPtr = some g ∧ σ.sigs g = some (r, ps) ∧ σ.call g vs' m1 = .ok (ov, m2) := by
+  unfold qargsCons at e1
+  obtain ⟨⟨fv, m0, f0⟩, eF, e1⟩ := qbind_ok.1 e1
+  obtain ⟨⟨vs', m1', f1⟩, eR, e1⟩ := qbind_ok.1 e1
+  rcases hcl : f0.clash f1 <;> simp only [hcl] at e1
+  case true => simp [bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at e1
+  have e' : (fv :: vs', m1', f0.union f1) = (vs, m1, fp) := by
+    simpa [pure, Except.pure] using e1
+  simp only [Prod.mk.injEq] at e'
+  obtain ⟨rfl, rfl, rfl⟩ := e'
+  simp only [callVia] at e2
+  rcases hg : fnOfPtr m1' fv.toPtr with _ | g
+  · simp [hg, throw, throwThe, MonadExceptOf.throw] at e2
+  rw [hg] at e2
+  dsimp only at e2
+  split at e2
+  · rename_i hs
+    exact ⟨fv, m0, f0, vs', f1, g, eF, eR, hg, hs, e2⟩
+  · simp [throw, throwThe, MonadExceptOf.throw] at e2
+
+/-- A call through the value of the core expression `fe` of a pointer
+type, to a function of the return type `r` and the parameter types `ps`:
+the pointer, then the arguments, then the call (§6.5.2.2p1, p10) of the
+function the pointer points to, whose type is that of the call
+(`callVia`, §6.5.2.2p9), which is the core function of its name. -/
+theorem QR.callP {fe : Expr} {q : Quals} {t r : CType} {ps : List CType} {ces : List Expr}
+    {F : Mem → Except Err (SV × Mem × BFoot)} {R : Mem → Except Err (List SV × Mem × BFoot)}
+    (hF : QR dm ctx env fe (.pointer q t) F) (hR : QArgs dm ctx env ces ps R)
+    (hsig : ∀ g, σ.sigs g = some (r, ps) → ∀ vs m ov m', σ.call g vs m = .ok (ov, m') →
+      ∃ p, ctx.funPtrs.lookup g = some p ∧
+        CallOk dm ctx (Elab.coreFunType r ps false) p r ps (σ.call g)) :
+    QR dm ctx env (.call (Elab.coreFunType r ps false) fe ces) r
+      (qcall (qargsCons F R) (callVia σ r ps)) := by
+  intro m hm v m' fp h
+  unfold qcall at h
+  obtain ⟨⟨vs, m1, fp1⟩, e1, h⟩ := qbind_ok.1 h
+  obtain ⟨⟨v2, m2⟩, e2, h⟩ := qbind_ok.1 h
+  rcases v2 with _ | v2
+  · simp [throw, throwThe, MonadExceptOf.throw] at h
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+  obtain ⟨rfl, rfl, rfl⟩ := h
+  obtain ⟨fv, m0, f0, vs', f1, g, eF, eR, hg, hs, ec⟩ := callVia_run e1 e2
+  obtain ⟨-, hm0, N0, hN0⟩ := hF m hm fv m0 f0 eF
+  obtain ⟨fvs, hm1, N1, hN1⟩ := hR m0 hm0 vs' m1 f1 eR
+  obtain ⟨p, hp, hc⟩ := hsig g hs _ _ _ _ ec
+  rw [hm1.2.1.fnOfPtr hg] at hp
+  cases hp
+  obtain ⟨hm2, w, N2, hN2, hw⟩ := hc m1 hm1 vs' fvs _ m2 ec
+  obtain ⟨fv', rfl⟩ := hw _ rfl
+  refine ⟨fv', hm2, max (max N0 N1) N2 + 2, fun f hf => ?_⟩
+  obtain ⟨g, rfl⟩ : ∃ g, f = g + 2 := ⟨f - 2, by omega⟩
+  rw [evalRv]
+  simp only [bind, StateT.bind, Except.bind, hN0 (g + 1) (by omega), hN1 (g + 1) (by omega), toVal,
+    hN2 (g + 1) (by omega)]
+
+/-- A call through a pointer, as `QR.callP`, evaluated as a void
+expression (§6.3.2.2p1): its value, if any, is discarded (§6.5.2.2p5,
+§6.9.1p12). -/
+theorem QD.callP {fe : Expr} {q : Quals} {t r : CType} {ps : List CType} {ces : List Expr}
+    {F : Mem → Except Err (SV × Mem × BFoot)} {R : Mem → Except Err (List SV × Mem × BFoot)}
+    (hF : QR dm ctx env fe (.pointer q t) F) (hR : QArgs dm ctx env ces ps R)
+    (hsig : ∀ g, σ.sigs g = some (r, ps) → ∀ vs m ov m', σ.call g vs m = .ok (ov, m') →
+      ∃ p, ctx.funPtrs.lookup g = some p ∧
+        CallOk dm ctx (Elab.coreFunType r ps false) p r ps (σ.call g)) :
+    QD dm ctx env (.call (Elab.coreFunType r ps false) fe ces)
+      (qcallD (qargsCons F R) (callVia σ r ps)) := by
+  intro m hm v m' fp h
+  unfold qcallD at h
+  obtain ⟨⟨vs, m1, fp1⟩, e1, h⟩ := qbind_ok.1 h
+  obtain ⟨⟨v2, m2⟩, e2, h⟩ := qbind_ok.1 h
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+  obtain ⟨-, rfl, -⟩ := h
+  obtain ⟨fv, m0, f0, vs', f1, g, eF, eR, hg, hs, ec⟩ := callVia_run e1 e2
+  obtain ⟨-, hm0, N0, hN0⟩ := hF m hm fv m0 f0 eF
+  obtain ⟨fvs, hm1, N1, hN1⟩ := hR m0 hm0 vs' m1 f1 eR
+  obtain ⟨p, hp, hc⟩ := hsig g hs _ _ _ _ ec
+  rw [hm1.2.1.fnOfPtr hg] at hp
+  cases hp
+  obtain ⟨hm2, w, N2, hN2, -⟩ := hc m1 hm1 vs' fvs _ m2 ec
+  refine ⟨hm2, max (max N0 N1) N2 + 2, fun f hf => ⟨w, ?_⟩⟩
+  obtain ⟨g, rfl⟩ : ∃ g, f = g + 2 := ⟨f - 2, by omega⟩
+  rw [evalRv]
+  simp only [bind, StateT.bind, Except.bind, hN0 (g + 1) (by omega), hN1 (g + 1) (by omega), toVal,
+    hN2 (g + 1) (by omega)]
+
 /-- A store keeps the functions where they are: it changes only bytes. -/
 theorem FunsAt.store {m m' : Mem} {p : Pointer} {bs : List MemByte} {al : Nat}
     (hm : FunsAt ctx m) (h : m.storeBytes p bs al = .ok m') : FunsAt ctx m' := by
@@ -1876,6 +2018,12 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
             simp only [Bool.and_eq_true] at hr
             exact hr.1.2
           · cases h
+        · split at h
+          · rename_i hr
+            cases h
+            simp only [Bool.and_eq_true] at hr
+            exact hr.1.2
+          · cases h
         · cases h
     | _ => simp [qty] at h
   | .sizeofE _, _, h | .sizeofT _, _, h | .alignofT _, _, h => by
@@ -3227,11 +3375,14 @@ theorem argsOf_qargsB (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat}
 
 /-- A call that may be evaluated as a void expression is a call of a
 function with a prototype, which an identifier that is not reserved
-denotes, with arguments that may be passed to its parameters
+denotes, or which an object of a pointer-to-function type of the
+fragment points to, with arguments that may be passed to its parameters
 (§6.5.2.2p1, p2). -/
 theorem discOk_call {f : String} {args : List Ast.Expr}
     (h : discOk dm σ (.call (.ident f) args) = true) :
-    reserved f = false ∧ ∃ g r ps, σ.ids f = some (.fn g r ps) ∧ qtyArgs dm σ args ps = true := by
+    reserved f = false ∧ ((∃ g r ps, σ.ids f = some (.fn g r ps) ∧ qtyArgs dm σ args ps = true) ∨
+      ∃ pq r ps c p, σ.ids f = some (.obj (.pointer pq (.function r ps false)) c p) ∧
+        objTy σ.tags (.pointer pq (.function r ps false)) = true ∧ qtyArgs dm σ args ps = true) := by
   simp only [discOk, vcallOk, qty_callId, callCl, vcallB, vret, Bool.or_eq_true] at h
   cases hr : reserved f
   · simp only [hr, Bool.false_eq_true, ↓reduceIte] at h
@@ -3241,14 +3392,67 @@ theorem discOk_call {f : String} {args : List Ast.Expr}
     cases d with
     | fn g r ps =>
       simp only [hσ] at h
-      refine ⟨g, r, ps, rfl, ?_⟩
+      refine .inl ⟨g, r, ps, rfl, ?_⟩
       rcases h with h | h
       · split at h
         · rename_i hb; simp only [Bool.and_eq_true] at hb; exact hb.2
         · simp at h
       · cases r <;> simp_all
+    | obj t c p =>
+      simp only [hσ] at h
+      right
+      rcases t with _ | _ | _ | ⟨pq, t⟩ | _ <;> try (simp at h; done)
+      rcases t with _ | _ | _ | _ | _ | ⟨r, ps, v⟩ | _ <;> try (simp at h; done)
+      cases v
+      · refine ⟨pq, r, ps, c, p, rfl, ?_⟩
+        cases r <;> simp_all [valTy]
+        split at h
+        · rename_i e; split at e
+          · cases e; simp_all
+          · cases e
+        · cases h
+      · simp at h
     | _ => simp [hσ] at h
   · simp [hr] at h
+
+/-- What the elaborator gives for a call through an object `f` of a
+pointer-to-function type of the fragment (§6.5.2.2p1): the core call,
+of the type of the call, of the value of the object (§6.3.2.1p2), which
+refines reading the object, with the arguments, which refine
+`qrunArgs`. The elaborator is correct below the fuel `n + 2`. -/
+theorem elab_callP (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
+    (ih : ElabBelow dm σ ctx env (n + 2)) {f : String} {args : List Ast.Expr} {pq : Quals}
+    {r : CType} {ps : List CType} {c : Bool} {p : Pointer} {s s' : Elab.St} {v : EV}
+    (ha : PAgrees dm σ s ctx env) (hr : reserved f = false)
+    (hσ : σ.ids f = some (.obj (.pointer pq (.function r ps false)) c p))
+    (hobj : objTy σ.tags (.pointer pq (.function r ps false)) = true)
+    (hqa : qtyArgs dm σ args ps = true)
+    (he : elabExpr (n + 2) (.call (.ident f) args) s = .ok (v, s')) :
+    ∃ fe ces, PKeeps s s' ∧ v = { e := .call (coreFunType r ps false) fe ces, t := r } ∧
+      QR dm ctx env fe (.pointer pq (.function r ps false))
+        (fun m => qconv dm σ (some (.lv (.pointer pq (.function r ps false)) c)) (.ptr p, m, {})) ∧
+      QArgs dm ctx env ces ps (fun m => qrunArgs dm σ m args ps) := by
+  have hq : qty dm σ (.ident f) = some (.lv (.pointer pq (.function r ps false)) c) := by
+    simp [qty, hr, hσ, hobj]
+  have he' := he
+  rw [elabExpr] at he'
+  el_simp at he'
+  rcases h0 : elabExpr (n + 1) (.ident f) s with _ | ⟨v0, s1⟩ <;> rw [h0] at he'
+  · cases he'
+  dsimp only at he'
+  rcases h1 : rval v0 s1 with _ | ⟨fv, s2⟩ <;> rw [h1] at he'
+  · cases he'
+  obtain ⟨k1, -, -, ht, hF⟩ :=
+    (ih (.ident f) (n + 1) (by omega) ha hq h0).rval hs hc ha hq h1
+  obtain ⟨h8, hts⟩ := objTy_fnPtr hobj
+  obtain ⟨named, hargs, rfl⟩ := elabExpr_callP h0 h1 (by simpa [Cl.vt] using ht)
+    (ha.keep k1).guard (qtyArgs_length args ps hqa) h8 he
+  obtain ⟨k2, hQ⟩ := argsOf_qargsB hs hc ih args ps 1 s2 s' named (ha.keep k1) hqa
+    (fun t ht => (hts t ht).2) hargs
+  refine ⟨fv.e, named, k1.trans k2, rfl, ?_, hQ⟩
+  refine (show QR dm ctx env fv.e (.pointer pq (.function r ps false)) _ by
+    simpa [Cl.vt] using hF).mono fun m _ w m' fp hw => ⟨fp, ?_⟩
+  simpa [qval, qrun, hσ, hq] using hw
 
 /-- What the elaborator gives for a call of a function an identifier
 denotes, evaluated as a void expression (§6.3.2.2p1, §6.8.3p2,
@@ -3261,7 +3465,24 @@ theorem elab_callD (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow 
     (h1 : elabExpr N (.call (.ident f) args) s = .ok (v0, s1))
     (h2 : rval v0 s1 = .ok (v, s2)) :
     PKeeps s s2 ∧ QD dm ctx env v.e (fun m => qdisc dm σ m (.call (.ident f) args)) := by
-  obtain ⟨hr, g, r, ps, hσ, hqa⟩ := discOk_call hok
+  obtain ⟨hr, ⟨g, r, ps, hσ, hqa⟩ | ⟨pq, r, ps, c, p, hσ, hobj, hqa⟩⟩ := discOk_call hok
+  rotate_left
+  · match N, h1, ih with
+    | 0, h1, _ => rw [elabExpr] at h1; exact absurd h1 err_ok
+    | 1, h1, _ =>
+      rw [elabExpr] at h1
+      el_simp at h1
+      cases h0 : elabExpr 0 (Ast.Expr.ident f) s with
+      | error => simp [h0] at h1
+      | ok x => rw [elabExpr] at h0; exact absurd h0 err_ok
+    | n + 2, h1, ih =>
+      obtain ⟨fe, ces, k, rfl, hF, hQ⟩ := elab_callP hs hc ih ha hr hσ hobj hqa h1
+      rw [rval_plain rfl rfl, Except.ok.injEq, Prod.mk.injEq] at h2
+      obtain ⟨rfl, rfl⟩ := h2
+      refine ⟨k, ?_⟩
+      have := QD.callP (σ := σ) hF hQ fun g hg => by
+        have := ha.sigs g r ps hg; rwa [ha.dm] at this
+      simpa only [qdisc, callRun, hσ, ↓reduceIte] using this
   obtain ⟨p, hx, h8, hp, hcall⟩ := ha.fn f g r ps hσ
   generalize hcore : g = core at hx hp
   rw [ha.dm] at hcall
@@ -4101,6 +4322,19 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         refine ⟨k0.trans k1, rfl, rfl, rfl, rfl, (QR.call hp hQ hcall).mono
           fun m _ x m' fp hx => ⟨fp, ?_⟩⟩
         simpa only [qrun_callId, callRun, hσ, Bool.false_eq_true, ↓reduceIte] using hx
+      · cases ht
+    · rename_i pq r ps c0 p hσ
+      split at ht
+      · rename_i hb
+        cases ht
+        simp only [Bool.and_eq_true] at hb
+        obtain ⟨⟨⟨hobj, -⟩, -⟩, hqa⟩ := hb
+        obtain ⟨fe, ces, k, rfl, hF, hQ⟩ := elab_callP hs hc (fun e n' _ => elab_peff hs hc e n')
+          ha (by simpa using hr) hσ hobj hqa he
+        refine ⟨k, rfl, rfl, rfl, rfl, (QR.callP (σ := σ) hF hQ fun g hg => ?_).mono
+          fun m _ x m' fp hx => ⟨fp, ?_⟩⟩
+        · have := ha.sigs g r ps hg; rwa [ha.dm] at this
+        · simpa only [qrun_callId, callRun, hσ, Bool.false_eq_true, ↓reduceIte] using hx
       · cases ht
     · cases ht
   | .cast tn e, n + 1, s, c, v, s', ha, ht, he => by

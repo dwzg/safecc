@@ -1338,14 +1338,23 @@ theorem callCl_erase (f : String) (q : List CType → Bool) :
   simp only [callCl, PEnv.erase_ids, PEnv.erase_tags]
   cases h : σ.ids f with
   | none => rfl
-  | some d => cases d <;> rfl
+  | some d =>
+    cases d with
+    | obj t c p =>
+      rcases t with _ | _ | _ | ⟨q, _ | _ | _ | _ | _ | ⟨r, ps, _ | _⟩ | _⟩ | _ | _ | _ <;> rfl
+    | _ => rfl
 
 theorem vcallB_erase (f : String) (q : List CType → Bool) :
     vcallB σ.erase f q = vcallB σ f q := by
   simp only [vcallB, vret, PEnv.erase_ids]
   cases h : σ.ids f with
   | none => rfl
-  | some d => cases d <;> rfl
+  | some d =>
+    cases d with
+    | obj t c p =>
+      rcases t with _ | _ | _ | ⟨q, _ | _ | _ | _ | _ | ⟨r, ps, _ | _⟩ | _⟩ | _ | _ | _ <;>
+        (try cases r) <;> rfl
+    | _ => rfl
 
 theorem voidNull_erase (e : Ast.Expr) : voidNull dm σ.erase e = voidNull dm σ e :=
   voidNull_congr dm σ (σ' := σ.erase) (fun x => by
