@@ -49,6 +49,7 @@ theorem laggOk_obj {E : TypeEnv} : ∀ {n : Nat} {t : CType}, laggOk dm E n t = 
   | 0, _, h => by simp [laggOk] at h
   | n + 1, .int _, _ => rfl
   | n + 1, .pointer q t, h => h
+  | n + 1, .float _, h => h
   | n + 1, .array t len, h => by
     simp only [laggOk, Bool.and_eq_true, bne_iff_ne, ne_eq, decide_eq_true_eq] at h
     simp only [objTy, Bool.and_eq_true, bne_iff_ne, ne_eq]
@@ -59,7 +60,7 @@ theorem laggOk_obj {E : TypeEnv} : ∀ {n : Nat} {t : CType}, laggOk dm E n t = 
     · rename_i ci hci
       simp [objTy, hci]
     · cases h
-  | n + 1, .void, h | n + 1, .float _, h | n + 1, .function .., h => by simp [laggOk] at h
+  | n + 1, .void, h | n + 1, .function .., h => by simp [laggOk] at h
 
 /-- The member types of a structure or union of `laggOk`. -/
 theorem laggOk_mem {E : TypeEnv} {n : Nat} {k : CompositeKind} {tag : String} {ci : CompositeInfo}
@@ -85,6 +86,7 @@ theorem laggOk_mono {E : TypeEnv} : ∀ {n : Nat} {t : CType}, laggOk dm E n t =
   | 0, _, h => by simp [laggOk] at h
   | n + 1, .int _, _ => rfl
   | n + 1, .pointer q t, h => h
+  | n + 1, .float _, h => h
   | n + 1, .array t len, h => by
     simp only [laggOk, Bool.and_eq_true] at h ⊢
     exact ⟨h.1, laggOk_mono h.2⟩
@@ -95,7 +97,7 @@ theorem laggOk_mono {E : TypeEnv} : ∀ {n : Nat} {t : CType}, laggOk dm E n t =
       simp only [Bool.and_eq_true, List.all_eq_true] at h ⊢
       exact ⟨⟨h.1.1, fun m hm => laggOk_mono (h.1.2 m hm)⟩, h.2⟩
     · cases h
-  | n + 1, .void, h | n + 1, .float _, h | n + 1, .function .., h => by simp [laggOk] at h
+  | n + 1, .void, h | n + 1, .function .., h => by simp [laggOk] at h
 
 /-- The members of a structure or union without bit-fields, as the
 source has them (§6.7.2.1p12): each member, with its number and offset. -/
@@ -255,11 +257,15 @@ theorem convertTo_state {t : CType} {v : EV} {w : String} {s s' : Elab.St} {x : 
     (ht : (∃ k k', t = .int k ∧ v.t = .int k') ∨
       (∃ q a q' b, t = .pointer q a ∧ v.t = .pointer q' b) ∨
       (∃ q a k', t = .pointer q a ∧ v.t = .int k' ∧ v.lv = false ∧ v.fn = false ∧
-        v.nullVoid = false) ∨ ∃ k tag, t = .composite k tag ∧ v.t = t) :
+        v.nullVoid = false) ∨ (∃ k tag, t = .composite k tag ∧ v.t = t) ∨
+      ∃ k, t = .float k ∧ v.t = t) :
     s' = s := by
   rcases ht with ⟨k, k', rfl, hv⟩ | ⟨q, a, q', b, rfl, hv⟩ | ⟨q, a, k', rfl, hv, hl, hf, nv⟩ |
-    ⟨k, tag, rfl, hv⟩
-  rotate_left 3
+    ⟨k, tag, rfl, hv⟩ | ⟨k, rfl, hv⟩
+  rotate_left 4
+  · cases k <;>
+      (simp only [convertTo, arithConv, hv] at h; cases h; rfl)
+  rotate_right 1
   · simp only [convertTo, hv, beq_self_eq_true, Bool.and_self, ↓reduceIte, pure, StateT.pure,
       Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
     exact h.2.symm
@@ -289,7 +295,8 @@ theorem leaf_vt (hs : PSane dm) (hc : ctx.dm = dm) (ih : ElabBelow dm σ ctx env
     PKeeps s1 s3 ∧ ((∃ k k', t = .int k ∧ v.t = .int k') ∨
       (∃ q a q' b, t = .pointer q a ∧ v.t = .pointer q' b) ∨
       (∃ q a k', t = .pointer q a ∧ v.t = .int k' ∧ v.lv = false ∧ v.fn = false ∧
-        v.nullVoid = false) ∨ ∃ k tag, t = .composite k tag ∧ v.t = t) := by
+        v.nullVoid = false) ∨ (∃ k tag, t = .composite k tag ∧ v.t = t) ∨
+      ∃ k, t = .float k ∧ v.t = t) := by
   simp only [lok, Bool.and_eq_true] at hok
   obtain ⟨hsc, hok⟩ := hok
   unfold linitOk at hok
@@ -303,10 +310,11 @@ theorem leaf_vt (hs : PSane dm) (hc : ctx.dm = dm) (ih : ElabBelow dm σ ctx env
   clear hsc
   cases t <;> rcases hvt : cl.vt <;> simp only [hvt] at hok <;> (try cases hok)
   · exact .inl ⟨_, _, rfl, rfl⟩
+  · exact .inr (.inr (.inr (.inr ⟨_, rfl, by simpa using hok⟩)))
   · rw [hvt] at t2
     exact .inr (.inr (.inl ⟨_, _, _, rfl, rfl, l2, f2, NVOk.int nv t2⟩))
   · exact .inr (.inl ⟨_, _, _, _, rfl, rfl⟩)
-  · exact .inr (.inr (.inr ⟨_, _, rfl, by simpa using hok⟩))
+  · exact .inr (.inr (.inr (.inl ⟨_, _, rfl, by simpa using hok⟩)))
 
 /-- The value the elaborator gives for an expression of the fragment has the
 type of the expression. -/
@@ -2080,6 +2088,7 @@ theorem scalarLeaves_ok (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {picks :
         cases t with
         | int => rfl
         | pointer => rfl
+        | float => exact hag
         | array => exact absurd rfl (h2 _ _)
         | composite => exact absurd rfl (h3 _ _)
         | _ => simp [laggOk] at hag
@@ -2441,7 +2450,8 @@ theorem autoStores_gen (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {N : Nat}
         clear h hZ hSL hx hcov
         obtain ⟨o, u, e⟩ := x
         dsimp only at hxsc ⊢
-        cases u <;> simp only [scalarTy, Bool.false_eq_true] at hxsc <;> rfl
+        cases u <;> simp only [scalarTy, Bool.false_eq_true] at hxsc <;>
+          first | rfl | (rename_i k; cases k <;> first | rfl | cases hxsc)
       have hsz : (sizeAlign sB.dm sB.tenv x.2.1).elim 0 (·.1) = szOf dm σ.tags x.2.1 := by
         rw [ha.dm, ha.tenv]; simp only [szOf]; cases sizeAlign dm σ.tags x.2.1 <;> rfl
       rw [hsz]

@@ -178,7 +178,7 @@ keeps the value in `.scratch`.
 | End-to-end theorem for the program of `elabProgram` | done |
 | The theorem for the program of the driver (`driver_compile_exit_init`) | done |
 | The functions in front at start-up (`linkedUnit_runStaticM`) | done |
-| `SV.flt`, objects, loads and stores | open |
+| `SV.flt`: objects, constants, loads, stores, assignment, parameters, results, initializers, where no conversion is needed | done |
 | The operations with their storage, and the calls that compute them (`fpRun`, `call_fpRun`) | done |
 | The operations in the expressions of the fragment (`qty`, `qrun`) | open |
 | Constants and folding | open |

@@ -53,6 +53,7 @@ def LCRel (ptrs : String → Pointer) (tab : String → Option (Nat × Nat)) : L
       v = .ptr ⟨(ptrs y).prov, (ptrs y).addr + off⟩
   | .addr a z, v => ∃ q, v = .ptr q ∧ q.addr = a ∧ (z = true → q.prov = .empty)
   | .fn _, v => ∃ q, v = .ptr q
+  | .flt k b, v => v = .flt k b
 
 section
 variable {σ : PEnv}
@@ -79,7 +80,7 @@ theorem lcadd_ok {m : Mem} (hm : LMemOk dm ptrs tab fns m) {t : CType} {v w : LC
     {sv : SV} (h : lcadd dm σ.tags tab t v n = some w) (hv : LCRel ptrs tab v sv) :
     ∃ sv', padd dm σ m t sv.toPtr n = .ok sv' ∧ LCRel ptrs tab w sv' := by
   unfold lcadd at h
-  rcases v with x | ⟨y, off⟩ | a | g
+  rcases v with x | ⟨y, off⟩ | a | g | _
   · cases h
   · obtain ⟨sz, al, hy, hoff, rfl⟩ := hv
     simp only [hy] at h
@@ -100,11 +101,12 @@ theorem lcadd_ok {m : Mem} (hm : LMemOk dm ptrs tab fns m) {t : CType} {v w : LC
     · cases h
   · cases h
   · cases h
+  · cases h
 
 theorem lcpconv_ok {m : Mem} (hm : LMemOk dm ptrs tab fns m) {E : TypeEnv} {t : CType} {v w : LCV}
     {sv : SV} (h : lcpconv dm E tab t v = some w) (hv : LCRel ptrs tab v sv) :
     ∃ sv', pconv dm E t m sv = .ok sv' ∧ LCRel ptrs tab w sv' := by
-  rcases v with x | ⟨y, off⟩ | a | g
+  rcases v with x | ⟨y, off⟩ | a | g | _
   · simp only [lcpconv, Option.some.injEq] at h
     subst h
     cases hv
@@ -151,13 +153,14 @@ theorem lcpconv_ok {m : Mem} (hm : LMemOk dm ptrs tab fns m) {E : TypeEnv} {t : 
         · rfl
       · simp [lcpconv, hs, hc] at h
   · cases h
+  · cases h
 
 theorem lcmem_ok (hm : ∀ y sz al, tab y = some (sz, al) →
       (ptrs y).addr + sz < 2 ^ (8 * dm.sizeofPointer)) {v w : LCV} {o : Nat} {sv : SV}
     (h : lcmem dm tab v o = some w) (hv : LCRel ptrs tab v sv) :
     LCRel ptrs tab w
       (.ptr { sv.toPtr with addr := (sv.toPtr.addr + o) % 2 ^ (8 * dm.sizeofPointer) }) := by
-  rcases v with x | ⟨y, off⟩ | a | g
+  rcases v with x | ⟨y, off⟩ | a | g | _
   · cases h
   · obtain ⟨sz, al, hy, hoff, rfl⟩ := hv
     by_cases hc : off + o ≤ sz
@@ -173,6 +176,7 @@ theorem lcmem_ok (hm : ∀ y sz al, tab y = some (sz, al) →
     simp only [lcmem, Option.some.injEq] at h
     subst h
     exact ⟨_, rfl, rfl, hz⟩
+  · cases h
   · cases h
 
 theorem qmapM_of {r : Mem → Except Err (SV × Mem × BFoot)} {g : Mem → SV → Except UB (SV × Mem)}
@@ -237,7 +241,7 @@ theorem lcarm_ok {m : Mem} (hm : LMemOk dm ptrs tab fns m) {t : CType} {c : Opti
   unfold condArm
   rcases hc : c.map Cl.vt with _ | ⟨_ | k | _ | _ | _ | _ | _⟩ <;> rw [hc] at h <;>
     simp only at h ⊢ <;> try exact lcptr_ok hm h hr hv
-  rcases v with x | _ | _ | _ <;> simp [lcint] at h
+  rcases v with x | _ | _ | _ | _ <;> simp [lcint] at h
   subst h
   cases hv
   exact ⟨_, qmap_of hr rfl, _, rfl, rfl, fun _ => rfl⟩
@@ -254,7 +258,7 @@ theorem lcval_of {m : Mem} {e : Ast.Expr}
 
 theorem lcint_rel {v : LCV} {x : Int} {sv : SV} (h : lcint v = some x) (hv : LCRel ptrs tab v sv) :
     sv = .int x := by
-  rcases v with y | _ | _ | _ <;> simp [lcint] at h
+  rcases v with y | _ | _ | _ | _ <;> simp [lcint] at h
   subst h; exact hv
 
 theorem lcarm_none {E : TypeEnv} {t : CType} {c : Option Cl} :
@@ -386,7 +390,10 @@ theorem lcrun_ok {m : Mem} (hm : LMemOk dm ptrs tab fns m) (hf : FnsIn fns σ) :
     ∀ (e : Ast.Expr) {w : LCV}, lcrun dm ptrs tab σ e = some w →
       ∃ sv, qrun dm σ m e = .ok (sv, m, {}) ∧ LCRel ptrs tab w sv
   | .const tk, w, h => by
-    cases tk <;> simp only [lcrun, Option.some.injEq, reduceCtorEq] at h
+    cases tk <;> simp only [lcrun, Option.some.injEq, reduceCtorEq, Option.map_eq_some_iff] at h
+    case float =>
+      obtain ⟨r, hr, rfl⟩ := h
+      exact ⟨.flt r.1 r.2, by simp only [qrun, hr]; rfl, rfl⟩
     all_goals (subst h; exact ⟨_, by simp only [qrun]; rfl, rfl⟩)
   | .ident x, w, h => by
     simp only [lcrun] at h
@@ -497,7 +504,7 @@ theorem lcrun_ok {m : Mem} (hm : LMemOk dm ptrs tab fns m) (hf : FnsIn fns σ) :
         rcases hv : (lcrun dm ptrs tab σ e).bind (lcconv (qty dm σ e)) with _ | v <;> rw [hv] at h
         · cases h
         obtain ⟨sv, h1, h2⟩ := lcval_of (lcrun_ok hm hf e) hv
-        rcases v with x | ⟨y, off⟩ | ⟨a, _ | _⟩ | g
+        rcases v with x | ⟨y, off⟩ | ⟨a, _ | _⟩ | g | _
         · cases h
         · cases h
         · cases h
@@ -511,6 +518,7 @@ theorem lcrun_ok {m : Mem} (hm : LMemOk dm ptrs tab fns m) (hf : FnsIn fns σ) :
             refine ⟨_, ?_, rfl⟩
             exact qmapM_of h1 hp
           · cases h
+        · cases h
         · cases h
       all_goals
         simp only at h ⊢
@@ -876,6 +884,26 @@ theorem lstore_prog {m : Mem} (hm : LMemOk dm ptrs tab fns m) {t : CType} (hsc :
         simp only [SV.toPtr_ptr, pstore] at ⊢
         simp only [hst, lconv, readPtr, SV.toPtr_ptr, bind, Except.bind]
         simp only [hld, hn, Functor.map, Except.map]
+        rfl)
+      (by simp [qchk, BFoot.clash, hits])
+    exact congrArg (Except.map (·.2.1)) hq'
+  | float k =>
+    have hst := storeBytes_of (hck (Mem.encodeInt (fltSize k) v.toBits) (encodeInt_length _ _)) ha hro
+    refine ⟨_, ?_, hm.store hst⟩
+    have hld := Mem.load_store_same hm.1 hst
+    rw [encodeInt_length] at hld
+    simp only [lsalign] at hst hld
+    obtain ⟨vs, hvs⟩ : ∃ vs, Mem.byteValues (Mem.encodeInt (fltSize k) v.toBits) = .ok vs :=
+      ⟨_, by unfold Mem.encodeInt; exact Mem.byteValues_map _ _⟩
+    obtain ⟨fp, hq'⟩ := qstore_of (dm := dm) (σ := σ) (t := .float k) (cmp := false)
+      (g := fun _ m2 p v => do
+        let m' ← pstore dm σ m2 (.float k) p v
+        let w ← lconv dm σ m' (some (.lv (.float k) false)) (.ptr p)
+        pure (w, m')) (w := .flt k (Mem.leValue vs)) h1 h2
+      (by
+        simp only [SV.toPtr_ptr, pstore] at ⊢
+        simp only [hst, lconv, readFlt, SV.toPtr_ptr, bind, Except.bind]
+        simp only [hld, hvs, Functor.map, Except.map]
         rfl)
       (by simp [qchk, BFoot.clash, hits])
     exact congrArg (Except.map (·.2.1)) hq'

@@ -42,18 +42,22 @@ structure PSane (dm : DataModel) : Prop where
   /-- `size_t` has the size of `unsigned long`, the type through which the
   core converts an integer to a pointer (`Interp.castVal`). -/
   size : dm.sizeOf (Elab.sizeKind dm) = dm.sizeofLong
+  /-- `unsigned int` and `unsigned long long` have the sizes of `float` and
+  `double`, whose encodings the core has in them (`Elab.Fp.repr`). -/
+  i32 : dm.sizeofInt = 4
+  i64 : dm.sizeofLongLong = 8
 
 theorem psane_lp64 : PSane DataModel.lp64 :=
   ⟨sane_lp64, by decide, fun x h => by
     have e : pdKind DataModel.lp64 = .long := by decide
-    rwa [e] at h, by decide, by decide⟩
+    rwa [e] at h, by decide, by decide, rfl, rfl⟩
 
 theorem psane_ilp32 : PSane DataModel.ilp32 :=
   ⟨sane_ilp32, by decide, fun x h => by
     have e : pdKind DataModel.ilp32 = .int := by decide
     rw [e] at h
     simpa [DataModel.inRange, DataModel.minValue, DataModel.maxValue, DataModel.isSigned,
-      DataModel.width, DataModel.ilp32, DataModel.sizeOf] using h, by decide, by decide⟩
+      DataModel.width, DataModel.ilp32, DataModel.sizeOf] using h, by decide, by decide, rfl, rfl⟩
 
 /-- The functions of the core program are where its pointers to them say:
 each is an allocation of the memory, at the address of the pointer
@@ -179,7 +183,11 @@ theorem objTy_size (hs : PSane dm) (E : TypeEnv) (hpos : ∀ ci ∈ E, 0 < ci.si
     · rw [e]; simp [szOf, e]
     · simp only [szOf, e, Option.map_some, Option.getD_some]
       exact hpos ci (List.mem_of_find?_eq_some hci)
-  | .void, h | .float _, h | .function .., h => by simp [objTy] at h
+  | .float k, h => by
+    cases k with
+    | longDouble => simp [objTy, fragFlt] at h
+    | _ => exact ⟨_, rfl, by simp [szOf, sizeAlign]⟩
+  | .void, h | .function .., h => by simp [objTy] at h
 
 /-- An object type of the fragment is complete (§6.2.5p1). -/
 theorem objTy_isSome {E : TypeEnv} : ∀ t, objTy E t = true → (sizeAlign dm E t).isSome = true
@@ -192,7 +200,8 @@ theorem objTy_isSome {E : TypeEnv} : ∀ t, objTy E t = true → (sizeAlign dm E
     simp only [objTy, Option.isSome_iff_exists] at h
     obtain ⟨ci, hci⟩ := h
     simp [sizeAlign, hci]
-  | .void, h | .float _, h | .function .., h => by simp [objTy] at h
+  | .float k, _ => by cases k <;> rfl
+  | .void, h | .function .., h => by simp [objTy] at h
 
 /-- What a pointer type of the fragment points to: `void` or an object
 type of the fragment (§6.2.5p20). -/
@@ -271,17 +280,28 @@ theorem ptrAdd_bound {ctx : Ctx Stmt} {m : Mem} {p q : Pointer} {n : Int} {sz : 
 
 /-! ## The core expressions -/
 
+/-- The core value of a value of a floating type with the encoding `b`: an
+integer of the type that holds the encoding (`Elab.Fp.coreTy`), or its
+bytes. -/
+def fltVal : FloatKind → Nat → Value
+  | .float, b => .int .uint b
+  | .double, b => .int .ullong b
+  | .longDouble, b => .agg (Mem.encodeInt 16 b)
+
 /-- The core value of a value of the fragment of type `t`. -/
 def toVal : CType → SV → Value
   | .int k, v => .int k v.toInt
   | .composite .., .agg bs => .agg bs
+  | .float k, v => fltVal k v.toBits
   | _, v => .ptr v.toPtr
 
-/-- A value of type `t`: an integer of its kind, or a pointer. -/
+/-- A value of type `t`: an integer of its kind, a pointer, or an encoding
+of its floating type. -/
 def Fits (dm : DataModel) : CType → SV → Prop
   | .int k, .int x => dm.inRange k x
   | .pointer .., .ptr _ => True
   | .composite .., .agg _ => True
+  | .float k, .flt k' b => k' = k ∧ b < 2 ^ (8 * fltSize k)
   | _, _ => False
 
 /-- The core expression `ce` evaluates, with enough fuel, in every small
@@ -321,6 +341,7 @@ theorem Fits.int {k : IntKind} {v : SV} (h : Fits dm (.int k) v) :
   | int x => exact ⟨x, rfl, h⟩
   | ptr _ => cases h
   | agg _ => cases h
+  | flt _ _ => cases h
 
 theorem Fits.ptr {q : Quals} {t : CType} {v : SV} (h : Fits dm (.pointer q t) v) :
     ∃ p, v = .ptr p := by
@@ -328,6 +349,13 @@ theorem Fits.ptr {q : Quals} {t : CType} {v : SV} (h : Fits dm (.pointer q t) v)
   | int _ => cases h
   | ptr p => exact ⟨p, rfl⟩
   | agg _ => cases h
+  | flt _ _ => cases h
+
+theorem Fits.flt {k : FloatKind} {v : SV} (h : Fits dm (.float k) v) :
+    ∃ b, v = .flt k b ∧ b < 2 ^ (8 * fltSize k) := by
+  cases v with
+  | flt k' b => obtain ⟨rfl, h⟩ := h; exact ⟨b, rfl, h⟩
+  | _ => cases h
 
 theorem REv.const (hc : ctx.dm = dm) {k : IntKind} {x : Int} (h : dm.inRange k x) :
     REv dm ctx env (.intConst k x) (.int k) (fun _ => .ok (.int x)) := by
@@ -396,6 +424,105 @@ theorem REv.load_ptr (hc : ctx.dm = dm) {q : Quals} {t : CType} {ce : Expr}
     | ok bs =>
       simp only [h1, bind, Except.bind] at hx
       ev_simp [Interp.loadVal, Interp.sizeAlignOf, sizeAlign, hc, h1, hx, toVal, SV.toPtr]
+
+/-- An encoding fits the integer type that holds it. -/
+theorem convert_enc (hs : PSane dm) {k : FloatKind} {b : Nat} (h : b < 2 ^ (8 * fltSize k)) :
+    (k = .float → dm.convert .uint b = b) ∧ (k = .double → dm.convert .ullong b = b) := by
+  constructor <;> rintro rfl <;>
+    simp only [DataModel.convert, DataModel.isSigned, DataModel.width, DataModel.sizeOf, hs.i32, hs.i64,
+      DataModel.charBit, fltSize, reduceCtorEq, ite_false, Bool.false_eq_true] at h ⊢ <;> omega
+
+theorem leValue_bound : ∀ vs : List UInt8, Mem.leValue vs < 256 ^ vs.length
+  | [] => by simp [Mem.leValue]
+  | v :: vs => by
+    have := leValue_bound vs
+    have hv := v.toNat_lt
+    simp only [Mem.leValue, List.length_cons, Nat.pow_succ]
+    omega
+
+theorem byteValues_len : ∀ {bs : List MemByte} {vs : List UInt8},
+    Mem.byteValues bs = .ok vs → vs.length = bs.length
+  | [], vs, h => by cases h; rfl
+  | .uninit :: _, _, h => by cases h
+  | .byte v _ :: bs, vs, h => by
+    simp only [Mem.byteValues] at h
+    obtain ⟨ws, h1, h2⟩ := bind_ok.1 h
+    cases h2
+    simp [byteValues_len h1]
+
+theorem loadBytes_len {m : Mem} {p : Pointer} {n al : Nat} {bs : List MemByte}
+    (h : m.loadBytes p n al = .ok bs) : bs.length ≤ n := by
+  unfold Mem.loadBytes at h
+  obtain ⟨⟨id, off⟩, -, h⟩ := bind_ok.1 h
+  dsimp only at h
+  split at h
+  · cases h
+  · cases h
+    simp only [List.length_take]
+    omega
+
+/-- The core loads the value of a floating object (`readFlt`). -/
+theorem loadVal_flt (hs : PSane dm) (hc : ctx.dm = dm) {k : FloatKind} (hk : fragFlt k = true) {m : Mem}
+    {p : Pointer} {b : Nat} (h : readFlt m k p = .ok b) :
+    loadVal ctx (.float k) p m = .ok (fltVal k b, m) ∧ b < 2 ^ (8 * fltSize k) := by
+  unfold readFlt at h
+  obtain ⟨bs, h1, h⟩ := bind_ok.1 h
+  obtain ⟨vs, h2, h⟩ := bind_ok.1 h
+  cases h
+  have hl := loadBytes_len h1
+  have hb : Mem.leValue vs < 2 ^ (8 * fltSize k) := by
+    have := leValue_bound vs
+    rw [byteValues_len h2, show (256 : Nat) = 2 ^ 8 from rfl, ← Nat.pow_mul] at this
+    exact Nat.lt_of_lt_of_le this (Nat.pow_le_pow_right (by decide) (by omega))
+  obtain ⟨c1, c2⟩ := convert_enc hs hb
+  refine ⟨?_, hb⟩
+  cases k with
+  | longDouble => cases hk
+  | float =>
+    have h1 : m.loadBytes p 4 4 = .ok bs := h1
+    ev_simp [Interp.loadVal, Interp.sizeAlignOf, sizeAlign, h1, Mem.decodeInt, h2, hc, c1 rfl, fltVal]
+  | double =>
+    have h1 : m.loadBytes p 8 8 = .ok bs := h1
+    ev_simp [Interp.loadVal, Interp.sizeAlignOf, sizeAlign, h1, Mem.decodeInt, h2, hc, c2 rfl, fltVal]
+
+/-- The core stores the value of a floating object, its encoding
+(`pstore`). -/
+theorem storeVal_flt (hs : PSane dm) (hc : ctx.dm = dm) {k : FloatKind} (hk : fragFlt k = true) {m m' : Mem}
+    {p : Pointer} {b : Nat} (hb : b < 2 ^ (8 * fltSize k))
+    (h : m.storeBytes p (Mem.encodeInt (fltSize k) b) (fltSize k) = .ok m') :
+    storeVal ctx (.float k) p (fltVal k b) m = .ok ((), m') := by
+  obtain ⟨c1, c2⟩ := convert_enc hs hb
+  cases k with
+  | longDouble => cases hk
+  | float =>
+    have h : m.storeBytes p (Mem.encodeInt 4 b) 4 = .ok m' := h
+    ev_simp [Interp.storeVal, Interp.sizeAlignOf, sizeAlign, h, hc, c1 rfl, fltVal, set, StateT.set,
+      MonadStateOf.set]
+  | double =>
+    have h : m.storeBytes p (Mem.encodeInt 8 b) 8 = .ok m' := h
+    ev_simp [Interp.storeVal, Interp.sizeAlignOf, sizeAlign, h, hc, c2 rfl, fltVal, set, StateT.set,
+      MonadStateOf.set]
+
+theorem REv.load_flt (hs : PSane dm) (hc : ctx.dm = dm) {k : FloatKind} (hk : fragFlt k = true) {ce : Expr}
+    {r : Mem → Except UB SV} (h : LEv dm ctx env ce r) :
+    REv dm ctx env (.load (.float k) ce) (.float k)
+      (fun m => (r m).bind fun v => .flt k <$> readFlt m k v.toPtr) := by
+  obtain ⟨N, hN⟩ := h
+  refine ⟨N + 1, fun f hf m hm v hv => ?_⟩
+  obtain ⟨w, hw, hv⟩ := bind_ok.1 hv
+  obtain ⟨p, rfl, hp⟩ := hN (f - 1) (by omega) m hm w hw
+  cases hx : readFlt m k p with
+  | error u => simp [SV.toPtr, hx, Functor.map, Except.map] at hv
+  | ok b =>
+    simp only [SV.toPtr, hx, Functor.map, Except.map, Except.ok.injEq] at hv
+    subst hv
+    obtain ⟨h1, h2⟩ := loadVal_flt (ctx := ctx) hs hc hk hx
+    refine ⟨⟨rfl, h2⟩, ?_⟩
+    obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+    rw [evalRv]
+    simp only [Nat.add_sub_cancel] at hp
+    simp only [bind, StateT.bind, hp]
+    ev_simp [h1, toVal, SV.toBits]
 
 theorem REv.load_agg {k : CompositeKind} {tag : String} {n a : Nat} {ce : Expr}
     {r : Mem → Except UB SV} (hsz : sizeAlign ctx.dm ctx.tenv (.composite k tag) = some (n, a))
@@ -1028,9 +1155,10 @@ theorem PEnv.tds_of_ids {σ σ' : PEnv} (h : σ'.ids = σ.ids) : σ'.tds = σ.td
   funext x; simp only [PEnv.tds, h]
 
 /-- The types the declarators of the fragment give: integer, structure,
-union and pointer types. -/
+union and pointer types, and the floating types `fragFlt`. -/
 def baseTy : CType → Bool
   | .int _ | .composite .. | .pointer .. => true
+  | .float k => fragFlt k
   | _ => false
 
 /-- The shapes of the types of the specifiers and declarators of the
@@ -1040,13 +1168,13 @@ def DeclShape (t : CType) (c : Bool) : Prop :=
   baseTy t = true ∨ (∃ e n, t = .array e n) ∨ (∃ r ps, t = .function r ps false) ∧ c = false
 
 /-- The typedef names `td` name the same types in the elaborator's
-scopes `ids` (§6.7.8p3), none a floating type, which the fragment does not
-have, each an integer, a structure or union, a pointer or an array type (an
+scopes `ids` (§6.7.8p3), none `long double`, which the fragment does not
+have, each an arithmetic type, a structure or union, a pointer or an array type (an
 object type of the fragment, §6.2.5p1), or a function type without
 qualifiers (`DeclShape`). -/
 def TdOk (td : String → Option (CType × Bool)) (ids : List (List (String × Binding))) : Prop :=
   ∀ x t c, td x = some (t, c) →
-    ids.findSome? (·.lookup x) = some (.typedef { ty := t, const := c }) ∧ (∀ k, t ≠ .float k) ∧
+    ids.findSome? (·.lookup x) = some (.typedef { ty := t, const := c }) ∧ (t ≠ .float .longDouble) ∧
       DeclShape t c
 
 /-- Without typedef names, there is nothing to agree on. -/
@@ -1521,6 +1649,17 @@ theorem rval_pval (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl} {s 
         simp only [lconv, hsa] at e'
         simp only [hw', Except.bind]
         exact e'
+    | float k =>
+      have hrep : ∃ rk, Elab.Fp.repr k = some rk := by cases k <;> first | exact ⟨_, rfl⟩ | cases hw
+      obtain ⟨rk, hrep⟩ := hrep
+      refine ⟨{ e := .load (.float k) v.e, t := .float k }, ?_, rfl, rfl, rfl, rfl, ?_⟩
+      · unfold rval; simp [hf, hl, hb, ht, hvol, hrep, pure, StateT.pure, Except.pure]
+      · refine (REv.load_flt hs hc hw hr).mono fun m _ w hw => ?_
+        simp only [pval, hp] at hw
+        obtain ⟨w', hw', e'⟩ := mbind_ok.1 hw
+        simp only [lconv] at e'
+        simp only [hw', Except.bind]
+        exact e'
     | _ => simp [objTy] at hw
 
 theorem err_ok {α : Type} {msg : String} {s : Elab.St} {x : α × Elab.St} :
@@ -1624,8 +1763,8 @@ theorem compatible_refl : ∀ t : CType, objTy σ.tags t = true → compatible t
   | .array t n, h => by
     simp only [objTy, Bool.and_eq_true] at h
     simp [compatible, compatible_refl t h.2]
-  | .composite .., _ => by simp [compatible]
-  | .void, h | .float _, h | .function .., h => by simp [objTy] at h
+  | .composite .., _ | .float _, _ => by simp [compatible]
+  | .void, h | .function .., h => by simp [objTy] at h
 
 /-- The type a pointer of the fragment points to, an object type or
 `void` (§6.2.5p19, p20), is compatible with itself (§6.2.7p1). -/

@@ -178,7 +178,7 @@ theorem QR.valMemberAt {k : CompositeKind} {tag : String} {n al : Nat} {ce a ce1
   obtain ⟨v, hr, hv⟩ := qmap_ok hv
   obtain ⟨hf, hm', N, hN⟩ := h m hm _ _ _ hr
   cases v with
-  | int _ | ptr _ => cases hf
+  | int _ | ptr _ | flt _ _ => cases hf
   | agg bs =>
   obtain ⟨g0, p, bs', hg0, hb, hv'⟩ := valAddr_eval hsz ha (hN N (Nat.le_refl _))
   simp only [toVal, Value.agg.injEq] at hv'
@@ -281,6 +281,19 @@ theorem QR.valMember (hs : PSane dm) (hc : ctx.dm = dm) (hte : TExt σ.tags ctx.
     unfold aggVal at hg
     have := loadBytes_part hok hb ho hs0 hal hd hoa
     simpa [szOf, hst, this, SV.toPtr, Functor.map, Except.map] using hg
+  | float k0 =>
+    have hk : fragFlt k0 = true := by simpa [scalarTy, compTy] using ht
+    refine QR.valMemberAt hc h ha hsz' hch (fun h => QR.load_flt hs hc hk h) fun {m p bs w} hok hb hg => ?_
+    unfold aggVal at hg
+    rw [sizeAlign_flt] at hst
+    cases hst
+    have := loadBytes_part hok hb ho hs0 hal hd hoa
+    simp only at hg
+    cases hx : Mem.byteValues ((bs.drop o).take (fltSize k0)) with
+    | error u => simp [hx, Except.map] at hg
+    | ok vs =>
+      simp only [hx, Except.map, Except.ok.injEq] at hg
+      simp [readFlt, this, hx, SV.toPtr, bind, Except.bind, pure, Except.pure, Functor.map, Except.map, hg]
   | _ => simp [scalarTy, compTy] at ht
 
 end safecc.Front.Sem

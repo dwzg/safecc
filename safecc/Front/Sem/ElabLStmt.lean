@@ -2591,7 +2591,7 @@ theorem TdOk.bindNon {σ : PEnv} {ids ids' : List (List (String × Binding))} (h
 the innermost scope, which the elaborator binds to `b` (§6.2.1p4). -/
 theorem TdOk.bind {σ : PEnv} {ids : List (List (String × Binding))} (h : TdOk σ.tds ids)
     (hne : ids ≠ []) (x : String) (d : PDen) (b : Binding)
-    (hb : ∀ t c, d = .tdef t c → b = .typedef { ty := t, const := c } ∧ (∀ k, t ≠ .float k) ∧
+    (hb : ∀ t c, d = .tdef t c → b = .typedef { ty := t, const := c } ∧ (t ≠ .float .longDouble) ∧
       DeclShape t c) :
     TdOk (σ.bind x d).tds (bindIds ids x b) := by
   intro y t c hy
@@ -2734,7 +2734,7 @@ theorem PAgrees.bindEnum {s : Elab.St} (h : PAgrees dm σ s ctx env) (x : String
 /-- The agreement of scopes after a typedef name is declared in a block
 (§6.7.8p3), which the elaborator binds in the innermost scope. -/
 theorem PAgrees.bindTdef {s : Elab.St} (h : PAgrees dm σ s ctx env) (x : String) (t : CType)
-    (c : Bool) (hf : ∀ k, t ≠ .float k)
+    (c : Bool) (hf : t ≠ .float .longDouble)
     (hfn : DeclShape t c) :
     PAgrees dm (σ.bind x (.tdef t c))
       { s with ids := bindIds s.ids x (.typedef { ty := t, const := c }) } ctx env := by
@@ -5325,7 +5325,7 @@ theorem itemsC_tdef (hs : PSane dm) {l : Nat} {d : Ast.Decl} {x : String} {t : C
   have hbT : blockTys dm σ (.decl l (.decl (.storage "typedef" :: specs) [⟨dr, none⟩]) :: rest) =
       blockTys dm (σ.bind x (.tdef t c)) rest := by
     simp [blockTys, ldecl_storage, ltagItem, lenumDecl, ltdefDecl, htd]
-  have hf : ∀ k, t ≠ .float k := fun k e => by subst e; simp [tdTy, objTy, fnTy, incTd] at hot
+  have hf : t ≠ .float .longDouble := fun e => by subst e; simp [tdTy, objTy, fragFlt, fnTy, incTd] at hot
   -- the elaborator binds the typedef name in the innermost scope
   obtain ⟨ps0, t0, c0, hb, hD⟩ := ltdeclr_elab hdr
   obtain ⟨rfl, rfl⟩ := elabDecl_tdef

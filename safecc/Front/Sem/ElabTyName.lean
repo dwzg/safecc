@@ -173,6 +173,61 @@ theorem elabSpecs_float {n : Nat} {specs : List Ast.Spec} {s s' : Elab.St} {info
   · intro x hx b s
     obtain ⟨k, rfl⟩ | rfl := primSpecs_mem hp hx <;> rfl
 
+/-- The type specifiers of the fragment name the type `primTy` gives, in
+any order (§6.7.2p2). -/
+theorem primTy_type {ks : List String} {t : CType} (h : primTy ks = some t) :
+    (ks.foldl PrimCount.add {}).type = .ok t ∧ (ks.foldl PrimCount.add {}).total ≠ 0 ∧
+      baseTy t = true ∧ t ≠ .float .longDouble := by
+  unfold primTy at h
+  split at h
+  · rename_i k hk
+    cases h
+    exact ⟨(primKind_type hk).1, (primKind_type hk).2, rfl, by simp⟩
+  · split at h
+    · rename_i k hk
+      split at h
+      · rename_i hf
+        cases h
+        exact ⟨(primFloat_type hk).1, (primFloat_type hk).2, hf, by rintro ⟨⟩; cases hf⟩
+      · cases h
+    · cases h
+
+/-- The declaration specifiers of the fragment give the type `primTy`
+gives, and nothing else (§6.7.2p2, §6.7.3). -/
+theorem elabSpecs_primTy {n : Nat} {specs : List Ast.Spec} {s s' : Elab.St} {info : SpecInfo}
+    {ks : List String} {c : Bool} {t : CType}
+    (hp : primSpecs specs = some (ks, c)) (hk : primTy ks = some t)
+    (h : elabSpecs n specs s = .ok (info, s')) :
+    s' = s ∧ info = { ty := { ty := t, const := c } } := by
+  unfold primTy at hk
+  split at hk
+  · rename_i k hk'
+    cases hk
+    exact elabSpecs_prim hp hk' h
+  · split at hk
+    · rename_i k hk'
+      split at hk
+      · rename_i hf
+        cases hk
+        refine ⟨?_, (elabSpecs_float hp hk' h).2⟩
+        cases n with
+        | zero => rw [elabSpecs] at h; exact absurd h err_ok
+        | succ n =>
+        rw [elabSpecs] at h
+        simp only [bind, StateT.bind, Except.bind] at h
+        rw [forIn_yield _ _ specStep] at h
+        · rw [specStep_fold specs _ _ _ hp] at h
+          obtain ⟨ht, hz⟩ := primFloat_type hk'
+          cases k with
+          | longDouble => cases hf
+          | _ =>
+            simp [ht, hz, pure, StateT.pure, Except.pure] at h
+            exact h.2.symm
+        · intro x hx b s
+          obtain ⟨k, rfl⟩ | rfl := primSpecs_mem hp hx <;> rfl
+      · cases hk
+    · cases hk
+
 /-- The declaration specifiers `void`, `const` or not, give `void`, and
 nothing else (§6.7.2p2, §6.7.3). -/
 theorem elabSpecs_voidC {n : Nat} {specs : List Ast.Spec} {s s' : Elab.St} {info : SpecInfo}
@@ -391,7 +446,7 @@ theorem elabSpecs_td {n : Nat} {specs : List Ast.Spec} {s s' : Elab.St} {info : 
     {y : String} {c c' : Bool} {t : CType}
     (hp : tdSpecs specs = some (y, c))
     (ht : s.ids.findSome? (·.lookup y) = some (.typedef { ty := t, const := c' }))
-    (hf : ∀ k, t ≠ .float k)
+    (hf : t ≠ .float .longDouble)
     (h : elabSpecs n specs s = .ok (info, s')) :
     s' = s ∧ info = { ty := { ty := t, const := c' || c } } := by
   cases n with
@@ -401,7 +456,7 @@ theorem elabSpecs_td {n : Nat} {specs : List Ast.Spec} {s s' : Elab.St} {info : 
   simp only [bind, StateT.bind, Except.bind] at h
   rw [tdSpecs_loop (q := { ty := t, const := c' }) (fun b => rfl) (fun b hb => ?_) specs c hp _ rfl] at h
   · have hl : (t == .float .longDouble) = false := by
-      cases t <;> simp_all
+      simpa using hf
     simp [pure, StateT.pure, Except.pure, PrimCount.total, hl] at h
     exact ⟨h.2.symm, h.1.symm⟩
   · simp [hb, lookupId, ht, get, getThe, MonadStateOf.get, StateT.get, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure]
@@ -475,7 +530,7 @@ theorem elabSpecs_enumRef {n : Nat} {specs : List Ast.Spec} {s s' : Elab.St} {in
 theorem lbase_cases {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {specs : List Ast.Spec}
     {t0 : CType} {c0 : Bool} (h : lbase st td specs = some (t0, c0)) :
-    (∃ ks k, primSpecs specs = some (ks, c0) ∧ primKind ks = some k ∧ t0 = .int k) ∨
+    (∃ ks t, primSpecs specs = some (ks, c0) ∧ primTy ks = some t ∧ t0 = t) ∨
     (∃ u tag k core, suSpecs specs = some (u, tag, c0) ∧ st tag = some (k, core) ∧
       k = (if u then .union else .struct) ∧ t0 = .composite k core) ∨
     (∃ y c c', primSpecs specs = none ∧ suSpecs specs = none ∧ tdSpecs specs = some (y, c) ∧
@@ -554,7 +609,7 @@ theorem elabSpecs_lbaseP {st : String → Option (CompositeKind × String)}
   rcases lbaseP_cases hb with hb | ⟨-, hp, -, rfl⟩
   · rcases lbase_cases hb with ⟨ks, k, hp, hk, rfl⟩ | ⟨u, tag, k, core, hsu, htg, hk, rfl⟩ |
       ⟨y, c, c', -, -, hy, ht, rfl⟩ | ⟨tag, -, hen, rfl⟩
-    · exact elabSpecs_prim hp hk h
+    · exact elabSpecs_primTy hp hk h
     · exact elabSpecs_su hsu (hst _ _ _ htg) rfl hk h
     · exact elabSpecs_td hy (htd y _ _ ht).1 (htd y _ _ ht).2.1 h
     · exact elabSpecs_enumRef hen h

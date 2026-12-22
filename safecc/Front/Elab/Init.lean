@@ -371,7 +371,7 @@ def staticItemsC (t : QType) (leaves : List Leaf) (used : Nat) : E (List InitIte
     | .int k, some (.int _ v) => items := items ++ [.int l.off k v]
     -- a floating value is the integer of its encoding (`Fp`)
     | .float _, some (.int k v) => items := items ++ [.int l.off k v]
-    | .float _, some (.quad b) =>
+    | .float .longDouble, some (.quad b) =>
       items := items ++ [.int l.off .ullong (b % 2 ^ 64 : Nat), .int (l.off + 8) .ullong (b / 2 ^ 64 : Nat)]
     | .pointer .., some (.addr (some x) d) =>
       if d < 0 then err "an address constant before the start of its object is not supported"

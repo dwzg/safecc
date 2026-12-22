@@ -567,7 +567,7 @@ theorem lok_scal {ec : String → Option Int} {E : TypeEnv} {B : LBits} {ok : CT
         · simp only [Option.some.injEq] at h
           subst h
           have hs : scalarTy t = true := by simpa [LScal] using hP _ (List.mem_singleton_self _)
-          cases t <;> first | (cases hs; done) | rfl
+          cases t <;> first | (cases hs; done) | rfl | exact ite_eq_left hs
         · cases h
       · exact ihO _ _ _ _ _ h hP
       · cases h

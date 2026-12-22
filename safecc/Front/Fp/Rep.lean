@@ -112,7 +112,7 @@ structure Rep (ctx : Ctx Stmt) (m0 : Mem) (fr : Nat) (ρ : List Pointer) (H : Li
     p.addr < 2 ^ (8 * ctx.dm.sizeofPointer) ∧ CellAt ctx ρ i c a
   inj : ∀ (i j : Nat) (p q : Pointer), ρ[i]? = some p → ρ[j]? = some q → p.prov = q.prov → i = j
   new : ∀ (id : Nat) a, m0.allocs.length ≤ id → m.allocs[id]? = some a →
-    a.kind = .object ∧ a.size ≤ 16 ∧ a.bytes.length = a.size ∧
+    a.kind = .object ∧ (a.size ≤ 16 ∧ a.base + a.size ≤ m0.limit) ∧ a.bytes.length = a.size ∧
     (a.live = false ∨ ∃ (i : Nat) (p : Pointer), ρ[i]? = some p ∧ p.prov = .alloc id)
 
 /-- The memory before any call. -/
@@ -162,7 +162,7 @@ theorem Rep.frame {m0 m m' : Mem} {fr : Nat} {ρ : List Pointer} {H : List Cell}
     by_cases hi : id < m.allocs.length
     · exact h.new id a h1 ((h'.old id hi).symm.trans h2)
     · obtain ⟨g1, g2, g3, g4⟩ := h'.new id a (by omega) h2
-      refine ⟨g1, g2, g3, .inl ?_⟩
+      refine ⟨g1, h.limit ▸ g2, g3, .inl ?_⟩
       rcases g4 with g4 | ⟨i, p, hp, _⟩
       · exact g4
       · simp at hp
@@ -554,7 +554,7 @@ theorem Rep.alloc {m0 m : Mem} {fr : Nat} {ρ : List Pointer} {H : List Cell}
           simp only [List.length_append, List.length_singleton] at this
           obtain rfl : jd = m.allocs.length := by omega
           rw [hself] at hb'; cases hb'
-          exact ⟨rfl, h16, by simp [a], .inr ⟨ρ.length, ⟨.alloc m.allocs.length, b⟩, by simp, rfl⟩⟩
+          exact ⟨rfl, ⟨h16, by have := h.limit; show b + s ≤ _; omega⟩, by simp [a], .inr ⟨ρ.length, ⟨.alloc m.allocs.length, b⟩, by simp, rfl⟩⟩
     · cases hm
 
 /-- The lifetime of the last object ends (§6.2.4p2). -/
@@ -620,7 +620,8 @@ theorem Rep.kill {m0 m : Mem} {fr : Nat} {ρ : List Pointer} {H : List Cell} {p 
 objects of the call are dead. -/
 theorem Rep.done {m m' : Mem} {fr : Nat} (h : Rep ctx m fr [] [] m') (hfr : m.frames = fr) :
     ∃ dead, m' = { m with allocs := m.allocs ++ dead } ∧ ∀ a ∈ dead,
-      a.live = false ∧ a.kind = .object ∧ a.size ≤ 16 ∧ a.bytes.length = a.size := by
+      a.live = false ∧ a.kind = .object ∧ (a.size ≤ 16 ∧ a.base + a.size ≤ m.limit) ∧
+        a.bytes.length = a.size := by
   refine ⟨m'.allocs.drop m.allocs.length, ?_, fun a ha => ?_⟩
   · have ha : m'.allocs = m.allocs ++ m'.allocs.drop m.allocs.length := by
       apply List.ext_getElem?

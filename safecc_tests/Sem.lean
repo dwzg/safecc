@@ -351,6 +351,7 @@ def pvalOf (e : Ast.Expr) : Except UB Int := do
   | .int x => return x
   | .ptr q => return q.addr
   | .agg bs => return bs.length
+  | .flt _ b => return b
 
 def pbase : Int := arr.2.1.addr
 
@@ -439,10 +440,12 @@ def asgThen (l r e : Ast.Expr) : Except UB (Int × Int) := do
     | .int x => x
     | .ptr q => q.addr
     | .agg bs => bs.length
+    | .flt _ b => b
   match ← pval dm σp m' e with
   | .int y => return (x, y)
   | .ptr q => return (x, q.addr)
   | .agg bs => return (x, bs.length)
+  | .flt _ b => return (x, b)
 
 -- §6.5.16.1p2: the value is stored in the object `*p` designates, `a[1]`
 #guard asgThen (deref p) (c 7) (idx a (c 1)) matches .ok (7, 7)
@@ -3672,16 +3675,19 @@ def bothReject (src : String) : Bool := lunitOf src == none && !elabOk src
 #guard coreRun "struct S { int x; double d; }; int main(void) { struct S s; s.x = 3; return s.x; }" == some 3
 #guard lobjsOf "struct S { int x; double d; } g; int main(void) { g.x = 2; return g.x; }" == some [("g", false)]
 #guard coreRun "struct S { int x; double d; } g; int main(void) { g.x = 2; return g.x; }" == some 2
--- the floating member itself is outside the fragment
+-- an integer is not yet converted to the type of a floating member
 #guard lunitOf "struct S { int x; double d; }; int main(void) { struct S s; s.d = 1; return 0; }" == none
 #guard lunitOf "struct S { int x; double d; }; int main(void) { struct S s; s.x = (int)sizeof(s.d); return s.x; }" ==
-  none
-#guard lunitOf "struct S { int x; double d; }; int main(void) { struct S s; double *p = &s.d; return 0; }" == none
--- so are a pointer to a floating type, a floating object and a floating
--- member of a type in a block
-#guard lunitOf "struct S { double *p; }; int main(void) { return 0; }" == none
-#guard lunitOf "double d; int main(void) { return 0; }" == none
-#guard lunitOf "int main(void) { struct S { int x; double d; } s; s.x = 1; return s.x; }" == none
+  some ["main"]
+#guard lunitOf "struct S { int x; double d; }; int main(void) { struct S s; double *p = &s.d; return 0; }" == some ["main"]
+-- a pointer to a floating type, a floating object and a floating member of a
+-- type in a block
+#guard lunitOf "struct S { double *p; }; int main(void) { return 0; }" == some ["main"]
+#guard lunitOf "double d; int main(void) { return 0; }" == some ["main"]
+#guard lunitOf "int main(void) { struct S { int x; double d; } s; s.x = 1; return s.x; }" == some ["main"]
+-- but not an object of type `long double`, nor such a member of a type in a block
+#guard lunitOf "long double d; int main(void) { return 0; }" == none
+#guard lunitOf "int main(void) { struct S { int x; long double d; } s; s.x = 1; return s.x; }" == none
 #guard coreRun "int main(void) { struct S { int x; double d; } s; s.x = 1; return s.x; }" == some 1
 
 /-! ## Members that point to structures not complete yet (§6.7.2.1p3, §6.2.5p20) -/
@@ -4999,5 +5005,51 @@ int main(void) { static block_t pool[2]; struct s s = { 1, 2, 3, 4 }; struct b b
 #guard lunitOf "struct s { _Alignas(1) _Alignas(int) int b; }; int main(void) { return 0; }" == some ["main"]
 -- alignment specifiers of objects are not of the fragment
 #guard lunitOf "_Alignas(8) char c; int main(void) { return c; }" == none
+
+/-! ### Floating types: objects, constants, loads, stores -/
+
+-- objects, members, elements, parameters, results and constants of the
+-- types `float` and `double` (§6.2.5p10, §6.4.4.2), their bytes read
+-- through a union (§6.5.2.3p3); gcc and clang give the same value
+def fltObj : String := "typedef double real; typedef float vec[3];
+union bits { double d; unsigned long u; float f; unsigned v[2]; };
+struct p { float x; double y; char c; };
+static double st = 1.5, zero;
+static float sa[3] = { 0.25f, 1e-45f };
+static struct p sp[2] = { { 0.5f, 3.0, 7 }, { .y = 0x1p-1074 } };
+static real pick(real a, real b, int c) { if (c) return a; return b; }
+static float third(vec v) { return v[2]; }
+static unsigned long enc(double d) { union bits b; b.d = d; return b.u; }
+static struct p mk(float x) { struct p q = { x }; q.y = sp[0].y; return q; }
+int main(void) {
+  vec v = { 1.0f, 2.0f, 1e38f };
+  double a, *q = &a; const double big = 1.7976931348623157e308;
+  union bits b; struct p r; unsigned long s;
+  a = st; s = enc(a) >> 48;
+  *q = pick(0.1, big, 1); s = s * 31 + enc(a) % 65521;
+  a = pick(0.1, big, 0); s = s * 31 + enc(a) % 65521;
+  b.f = third(v); s = s * 31 + b.v[0] % 65521;
+  b.f = sa[1]; s = s * 31 + b.v[0];
+  r = mk(v[1] = 5e-1f); b.f = r.x; s = s * 31 + b.v[0] % 65521;
+  s = s * 31 + enc((r = sp[1]).y) + enc(zero) + enc(r.y);
+  s = s * 31 + enc(sp[0].y) % 65521 + (a = 2.5, r.c) + sizeof(float) * sizeof a;
+  { struct { float w; } in = { 8.0f }; b.f = in.w; s = s * 31 + b.v[0] % 65521; }
+  b.f = (float){ 3.0f }; s = s * 31 + b.v[0] % 65521;
+  return s % 251;
+}"
+#guard lunitOf fltObj == some ["pick", "third", "enc", "mk", "main"]
+#guard coreRun fltObj == some 176
+-- §6.4.4.2p4: the types of the constants
+#guard qty dm σp (.const (.float "1.5")) matches some (.rv (.float .double))
+#guard qty dm σp (.const (.float "1.5f")) matches some (.rv (.float .float))
+#guard (qrun dm σp (Mem.empty 64) (.const (.float "1.5f"))) matches .ok (.flt .float 0x3fc00000, _)
+-- an object without a value: reading it is undefined (§6.3.2.1p2)
+#guard coreRun "int main(void) { double d, e = 1.0; e = d; return e; }" == none
+-- §6.7.9p10: an object with static storage duration is a positive zero
+#guard coreRun "static double z; int main(void) { union { double d; unsigned long u; } b; b.d = z; return b.u == 0; }" == some 1
+-- §6.5.4p4, §6.5.16.1p1: no conversion between pointers and floating types
+#guard bothReject "int main(void) { double d = 1.0; int *p = (int *)d; return p == 0; }"
+#guard bothReject "int main(void) { double d; int x; d = &x; return 0; }"
+#guard bothReject "int main(void) { float f; double *p = &f; return p == 0; }"
 
 end SemTests

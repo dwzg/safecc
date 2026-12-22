@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-import safecc.EndToEnd
+import safecc.EndToEndProgram
 import Why
 
 /-!
@@ -9,11 +9,12 @@ For the paper (`scripts/paper-numbers.sh`). Not part of the verified
 library: it reads files, so it uses `IO`.
 
 For each C file on the command line, on RV64, this checks the hypotheses
-of the end-to-end theorem `safecc.Front.Sem.elabUnit_compile_exit` that
+of the end-to-end theorem `safecc.Front.Sem.driver_compile_exit_init` that
 are computable, in the order the theorem states them:
 
 - `parse`: the front end reads the file (`Front.parseFile`);
-- `elab`:  the elaborator gives a core program (`Elab.elabUnit`, `he`);
+- `elab`:  the elaborator gives a core program (`Elab.elabProgram`,
+  `he`), as the driver takes it for the target (`Front.forTarget`, `hf`);
 - `compile`: the back end gives an executable (`compile` with the
   default layout, `hc`);
 - `start`: the core start-up succeeds on the compiled platform (`hst`);
@@ -54,6 +55,10 @@ def mainOk (fs : List (String × LFun)) : Bool :=
   | none => false
   | some f => f.params.isEmpty || decide (f.params.map (·.2) = [.int .int, argvParamTy])
 
+/-- The program that the driver compiles for the file `path`. -/
+def driverProg (t : Target) (path : String) (tu : Ast.TransUnit) : Except String Program := do
+  Front.forTarget t (← Elab.elabProgram t [(path, tu)])
+
 def check (t : Target) (path : String) : IO String := do
   let src ← IO.FS.readFile path
   match ← Front.parseFile t readIfExists path src with
@@ -62,9 +67,9 @@ def check (t : Target) (path : String) : IO String := do
     let tu' := Ast.splitUnit tu
     let l0 := (lunit t.dataModel (fun _ => 0) (fun _ => default) { ids := fun _ => none } tu').isSome
     let rest : Bool × Bool × Bool × Bool × Bool :=
-      match Elab.elabUnit t.dataModel tu with
+      match driverProg t path tu with
       | .error _ => (false, false, false, false, false)
-      | .ok (prog, _) =>
+      | .ok prog =>
         match compile t prog {} with
         | .error _ => (true, false, false, false, false)
         | .ok o =>
@@ -111,14 +116,14 @@ def whyLine (t : Target) (path : String) (rs : Bool := false) (rm : Bool := fals
         match lunit t.dataModel frame ptrs { ids := fun _ => none } tu' with
         | some (fs, _) => if mainOk fs then row ok "inside" 0 "" else row "main" "main:signature" 0 ""
         | none => row stage "twin-mismatch" 0 ""
-    match Elab.elabUnit t.dataModel tu with
+    match driverProg t path tu with
     | .error e =>
       -- the elaborator rejects it; what would `lunit` say?
       return row "elab" ("elab") 0 (e ++ " | lunit0: " ++
         (match Why.why t.dataModel (fun _ => 0) (fun _ => default) { ids := fun _ => none } tu' with
          | some r => s!"{r.cat} line {r.line}"
          | none => "accepts"))
-    | .ok (prog, _) =>
+    | .ok prog =>
       match compile t prog {} with
       | .error e => return row "compile" "compile" 0 (toString e)
       | .ok o =>

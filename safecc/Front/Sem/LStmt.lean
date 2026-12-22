@@ -183,7 +183,8 @@ def swKind (c : Ast.Expr) : Option IntKind :=
 assignment to the return type `rt` (§6.8.6.4p3, §6.5.16.1p2): to an
 integer of the integer type of `rt` (§6.3.1.3), or to a pointer if `rt`
 is a pointer type; a structure or union of the return type is the bytes
-of its object (§6.2.6.1p4), unchanged. So the result is always a value
+of its object (§6.2.6.1p4), unchanged, and so is a value of a floating return
+type, whose encoding has the bits of the type. So the result is always a value
 of a scalar, structure or union return type. -/
 def retConv (rt : CType) (v : SV) : SV :=
   match rt, v with
@@ -191,11 +192,12 @@ def retConv (rt : CType) (v : SV) : SV :=
   | .pointer .., v => .ptr v.toPtr
   | .composite .., .agg bs => .agg bs
   | .composite .., _ => .agg []
+  | .float k, v => .flt k (v.toBits % 2 ^ (8 * fltSize k))
   | _, v => v
 
 /-- Whether the expression of a `return` statement is of the fragment:
 of integer type, in a function that returns an integer type; of the
-return type, a structure or union type; a pointer that may be assigned
+return type, a structure or union or a floating type; a pointer that may be assigned
 to an object of the pointer return type, of that type or, where one of
 the two points to `void`, of another (`ptrAsg`); or a null pointer
 constant in a function that returns a pointer (§6.8.6.4p1, p3,
@@ -210,7 +212,7 @@ def retOk (e : Ast.Expr) : Bool :=
     | .int _, .int _ => true
     | .pointer q u, .pointer .. =>
       ptrAsg σ.ret cl.vt false (voidNull dm σ e == some true) && (u == .void || objTy σ.tags u || q == {} && fnTy σ.tags u)
-    | .composite .., .composite .. => σ.ret == cl.vt
+    | .composite .., .composite .. | .float _, .float _ => σ.ret == cl.vt
     | .pointer .., .int _ => nullConst dm σ e
     | _, _ => false
   | none => false
@@ -722,12 +724,19 @@ def fltTy : CType → Bool
   | .array t n => n != 0 && fltTy t
   | _ => false
 
+/-- Whether `t` is `long double` or an array of a known positive length of
+it, of which the fragment has no values. -/
+def ldTy : CType → Bool
+  | .float .longDouble => true
+  | .array t n => n != 0 && ldTy t
+  | _ => false
+
 /-- A member declaration of the fragment in a block: not a flexible
-array member, nor a member of a floating type or an array of one
-(`fltTy`), which the fragment has only in the types of file scope. -/
+array member, nor a member of type `long double` or an array of it
+(`ldTy`), which the fragment has only in the types of file scope. -/
 def LMem.inBlock : LMem → Bool
   | .flex .. => false
-  | .plain _ t .. => !fltTy t
+  | .plain _ t .. => !ldTy t
   | _ => true
 
 theorem LMem.isFlex_of_inBlock : ∀ {m : LMem}, m.inBlock = true → m.isFlex = false
@@ -1420,7 +1429,7 @@ theorem voidSpecs_lbaseP {st : String → Option (CompositeKind × String)}
     lbaseP st td specs [[]] = some (.void, false) := by
   unfold voidSpecs at h
   split at h
-  · have : primKind ["void"] = none := by decide
+  · have : primTy ["void"] = none := by decide
     simp [lbaseP, lbase, primSpecs, this]
   · cases h
 
@@ -1567,7 +1576,7 @@ theorem lprotoDecl_noTd {st : String → Option (CompositeKind × String)}
         have hn : lbaseP st td specs [] = none := by
           unfold voidSpecs at hv
           split at hv
-          · have : primKind ["void"] = none := by decide
+          · have : primTy ["void"] = none := by decide
             simp [lbaseP, lbase, primSpecs, this]
           · cases hv
         simp only [hn, hp, ↓reduceIte, lprotoParams_noTd hL, Option.map_some]
@@ -2992,7 +3001,7 @@ def linit (σ : PEnv) (m : Mem) (t : CType) (p : Pointer) (e : Ast.Expr) : Excep
 that may be assigned to it (`ptrAsg`: of its type or, where one of the
 two points to `void`, of another) or a null pointer constant
 (§6.3.2.3p3) a pointer object, a structure or union of the type of a
-structure or union object. -/
+structure or union object, a floating value an object of its type. -/
 def linitOk (σ : PEnv) (t : CType) (e : Ast.Expr) : Bool :=
   match qty dm σ e with
   | some cl =>
@@ -3000,7 +3009,7 @@ def linitOk (σ : PEnv) (t : CType) (e : Ast.Expr) : Bool :=
     | .int _, .int _ => true
     | .pointer .., .pointer .. => ptrAsg t cl.vt false (voidNull dm σ e == some true)
     | .pointer .., .int _ => nullConst dm σ e
-    | .composite .., .composite .. => cl.vt == t
+    | .composite .., .composite .. | .float _, .float _ => cl.vt == t
     | _, _ => false
   | none => false
 
