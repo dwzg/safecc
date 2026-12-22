@@ -172,12 +172,13 @@ def body (src : String) : String :=
   "{ (c = ((char)(((&f))(((short)(c)))))); return ((int)(c)); }"
 -- an object of an inner scope gets its own name; a static object and the array of a
 -- string literal one that is no identifier, after the elaborator's own object; the
--- arrays of the string literals are declared before the unit's own (`Ast.strDecls`)
+-- arrays of the string literals are declared before the unit's own (`Ast.strDecls`), and
+-- the static object at file scope, before its function (`Ast.hoistUnit`)
 #guard (core "int main(void) { int x = 1; { int x = 2; static int y; return x + y + *\"a\"; } }").toOption.map
     (fun p => (p.globals.map (·.name), p.funs.map fun f => match f.body with
       | .block ds _ => ds.map (·.1)
       | _ => [])) ==
-  some ([".scratch", ".lit.97", "main.y.1"], [["x"]])
+  some ([".scratch", ".lit.97", "main.y"], [["x"]])
 -- globals: read-only for const, and tentative definitions are zero-initialised; the
 -- elaborator's own object `.scratch` (`Elab.scratchVar`) is the first of each program
 #guard (core "const int k = 3; int t; extern int unused; static char s[] = \"hi\"; int main(void) { return k + t; }").toOption.map

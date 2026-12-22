@@ -487,6 +487,6 @@ def why (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer) (�
       some { line := 0, cat := "unit:scratch", detail := "" }
     else
       some (unitWhy dm frame ptrs (withScratch σ (ptrs scratchId))
-        [(scratchObj (ptrs scratchId), true)] (Ast.strDecls tu ++ tu))
+        [(scratchObj (ptrs scratchId), true)] (Ast.unitDecls tu))
 
 end Why
