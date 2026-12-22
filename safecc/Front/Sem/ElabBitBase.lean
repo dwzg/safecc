@@ -27,16 +27,12 @@ theorem qbind_ok' {α β : Type} {x : Except Err α} {f : α → Except Err β} 
 /-- The type of the value of a bit-field of the fragment, as the
 elaborator gives it and as the surface semantics does (§6.3.1.1p2). -/
 theorem bitKind_bfKind (hs : Sane dm) {k : IntKind} (hk : bfType k = true) {w : Nat}
-    (hw0 : 0 < w) (hwk : w ≤ dm.width k) :
+    (_hw0 : 0 < w) (hwk : w ≤ dm.width k) :
     bitKind dm k w = bfKind dm k w := by
-  cases k <;> simp [bfType] at hk
-  · have hw1 : w = 1 := by simp [DataModel.width] at hwk; omega
-    subst hw1
-    have := hs.pos .int
-    rw [bitKind_bool (by simp [DataModel.width, DataModel.charBit]; omega)]
-    simp [bfKind]
-  · rw [bitKind_int]; simp [bfKind]
-  · rw [bitKind_uint]; unfold bfKind; split <;> simp_all
+  unfold bfKind
+  rcases bfType_kind hs hk hwk with ⟨h1, -, h2⟩ | ⟨h1, h2⟩
+  · simp [h1, h2]
+  · rw [h2]; split <;> simp_all
 
 /-- What `bfOf` gives: the one bit-field of the elaborator's of the name,
 held by a member of the core type, and the bounds of the fragment. -/

@@ -102,11 +102,11 @@ theorem flexOr_flex {x x' : String} {t e : CType} {c c' : Bool}
     exact ⟨rfl, rfl, rfl⟩
   · cases h
 
-theorem flexOr_bits {x : String} {t : CType} {c : Bool} {y : Option String} {k : IntKind} {w : Nat} :
-    flexOr x t c ≠ .bits y k w := by
+theorem flexOr_bits {x : String} {t : CType} {c : Bool} {y : Option String} {k : IntKind} {w : Nat} {q : Bool} :
+    flexOr x t c ≠ .bits y k w q := by
   unfold flexOr; split <;> simp
 
-theorem flexOr_anon {x : String} {t t' : CType} {c : Bool} : flexOr x t c ≠ .anon t' := by
+theorem flexOr_anon {x : String} {t t' : CType} {c q : Bool} : flexOr x t c ≠ .anon t' q := by
   unfold flexOr; split <;> simp
 
 theorem lfield_plain {st : String → Option (CompositeKind × String)}
@@ -125,7 +125,9 @@ theorem lfield_plain {st : String → Option (CompositeKind × String)}
       · cases h
     · cases h
   · split at h
-    · split at h <;> cases h
+    · split at h
+      · split at h <;> cases h
+      · cases h
     · cases h
   · cases h
 
@@ -147,45 +149,49 @@ theorem lfield_flex {st : String → Option (CompositeKind × String)}
       · cases h
     · cases h
   · split at h
-    · split at h <;> cases h
+    · split at h
+      · split at h <;> cases h
+      · cases h
     · cases h
   · cases h
 
 theorem lfield_bits {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {d : Ast.StructDecl}
-    {x : Option String} {k : IntKind} {w : Nat} (h : lfield st td d = some (.bits x k w)) :
+    {x : Option String} {k : IntKind} {w : Nat} {q : Bool} (h : lfield st td d = some (.bits x k w q)) :
     ∃ specs dd we wi, d = .field specs [.mk (.mk [] dd) (some we)] ∧
-      lbase st td specs = some (.int k, false) ∧ litSize we = some wi ∧ 0 ≤ wi ∧ w = wi.toNat ∧
+      lbase st td specs = some (.int k, q) ∧ litSize we = some wi ∧ 0 ≤ wi ∧ w = wi.toNat ∧
       ((∃ y, dd = .ident y ∧ x = some y) ∨ (dd = .none ∧ x = none)) := by
   unfold lfield at h
   split at h
   · obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.1 h; exact absurd h flexOr_bits
   · rename_i specs dd we
     split at h
-    · rename_i k' wi hb hw
+    · rename_i k' q' wi hb hw
       split at h
       · rename_i h0
         split at h
         · rename_i y
           simp only [Option.some.injEq, LMem.bits.injEq] at h
-          obtain ⟨rfl, rfl, rfl⟩ := h
+          obtain ⟨rfl, rfl, rfl, rfl⟩ := h
           exact ⟨specs, _, we, wi, rfl, hb, hw, h0, rfl, .inl ⟨y, rfl, rfl⟩⟩
         · simp only [Option.some.injEq, LMem.bits.injEq] at h
-          obtain ⟨rfl, rfl, rfl⟩ := h
+          obtain ⟨rfl, rfl, rfl, rfl⟩ := h
           exact ⟨specs, _, we, wi, rfl, hb, hw, h0, rfl, .inr ⟨rfl, rfl⟩⟩
         · cases h
       · cases h
     · cases h
   · split at h
-    · split at h <;> cases h
+    · split at h
+      · split at h <;> cases h
+      · cases h
     · cases h
   · cases h
 
 theorem lfield_anon {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {d : Ast.StructDecl} {t : CType}
-    (h : lfield st td d = some (.anon t)) :
-    ∃ u k c, d = .field [.suRef u anonTag] [] ∧
-      lbase st td [.suRef u anonTag] = some (.composite k c, false) ∧ t = .composite k c := by
+    {td : String → Option (CType × Bool)} {d : Ast.StructDecl} {t : CType} {q : Bool}
+    (h : lfield st td d = some (.anon t q)) :
+    ∃ specs r k c, d = .field specs [] ∧ suSpecs specs = some r ∧ r.2.1 = anonTag ∧
+      lbase st td specs = some (.composite k c, q) ∧ t = .composite k c := by
   unfold lfield at h
   split at h
   · obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.1 h; exact absurd h flexOr_anon
@@ -194,17 +200,55 @@ theorem lfield_anon {st : String → Option (CompositeKind × String)}
       · split at h <;> cases h
       · cases h
     · cases h
-  · rename_i u y
+  · rename_i specs
     split at h
-    · rename_i hy
-      subst hy
+    · rename_i hsu
       split at h
-      · rename_i k c hb
-        cases h
-        exact ⟨u, k, c, rfl, hb, rfl⟩
+      · rename_i hy
+        split at h
+        · rename_i k c q' hb
+          cases h
+          exact ⟨specs, _, k, c, rfl, hsu, hy, hb, rfl⟩
+        · cases h
       · cases h
     · cases h
   · cases h
+
+/-- Specifiers that name a structure or union type by its tag define none. -/
+theorem suSpecs_noSu (f : Ast.Spec → Bool) (h1 : ∀ u y, f (.suRef u y) = false)
+    (h2 : f (.qual "const") = false) : ∀ {specs : List Ast.Spec} {r : Bool × String × Bool},
+    suSpecs specs = some r → specs.any f = false
+  | [], _, h => by simp [suSpecs] at h
+  | s :: ss, r, h => by
+    have hc : ∀ {l : List Ast.Spec}, constSpecs l = true → l.any f = false := by
+      intro l
+      induction l with
+      | nil => intro _; rfl
+      | cons a l ih =>
+        intro ha
+        unfold constSpecs at ha
+        split at ha
+        · rename_i heq; cases heq
+        · rename_i heq
+          simp only [List.cons.injEq] at heq
+          obtain ⟨rfl, rfl⟩ := heq
+          simp [h2, ih ha]
+        · cases ha
+    unfold suSpecs at h
+    split at h
+    · rename_i heq; cases heq
+    · rename_i heq
+      simp only [List.cons.injEq] at heq
+      obtain ⟨rfl, rfl⟩ := heq
+      split at h
+      · rename_i hk; simp [h1, hc hk]
+      · cases h
+    · rename_i heq
+      simp only [List.cons.injEq] at heq
+      obtain ⟨rfl, rfl⟩ := heq
+      obtain ⟨r', h', -⟩ := Option.map_eq_some_iff.1 h
+      simp [h2, suSpecs_noSu f h1 h2 h']
+    · cases h
 
 /-- A layout from the members `l1 ++ l2` is that from `l1`, then from
 `l2`. -/
@@ -215,7 +259,7 @@ theorem lpack_append (dm : DataModel) (E : TypeEnv) (u : Bool) :
   | .plain x t c :: l1, l2, p => by
     simp only [List.cons_append, lpack]
     split <;> simp [lpack_append dm E u l1 l2]
-  | .bits x k w :: l1, l2, p => by
+  | .bits x k w c :: l1, l2, p => by
     simp only [List.cons_append, lpack]
     split
     · split
@@ -224,7 +268,7 @@ theorem lpack_append (dm : DataModel) (E : TypeEnv) (u : Bool) :
         · rfl
         · simp [lpack_append dm E u l1 l2]
     · split <;> simp [lpack_append dm E u l1 l2]
-  | .anon t :: l1, l2, p => by
+  | .anon t c :: l1, l2, p => by
     simp only [List.cons_append, lpack]
     split <;> simp [lpack_append dm E u l1 l2]
   | .flex x t c :: l1, l2, p => by
@@ -402,8 +446,8 @@ theorem plainsOf_snoc_plain (pms : List LMem) (y : String) (ty : CType) (cq : Bo
     plainsOf (pms ++ [.plain y ty cq]) = plainsOf pms ++ [(y, ty, cq)] := by
   simp [plainsOf]
 
-theorem plainsOf_snoc_bits (pms : List LMem) (y : Option String) (k : IntKind) (w : Nat) :
-    plainsOf (pms ++ [.bits y k w]) = plainsOf pms := by
+theorem plainsOf_snoc_bits (pms : List LMem) (y : Option String) (k : IntKind) (w : Nat)
+    (q : Bool) : plainsOf (pms ++ [.bits y k w q]) = plainsOf pms := by
   simp [plainsOf]
 
 theorem names_rev_contains {pms : List LMem} {m : LMem} {rest : List LMem} {y : String}
@@ -428,6 +472,22 @@ theorem elabSpecs_def {n : Nat} {u : Bool} {tag : Option String} {members : List
     ↓reduceIte] at h
   simp only [StateT.bind, hs, pure, StateT.pure, Except.pure] at h
   simp [StateT.pure, pure, Except.pure, bind, Except.bind, PrimCount.total] at h
+  exact ⟨h.2.symm, h.1.symm⟩
+
+/-- `elabSpecs_def`, with `const` before the definition (`SuPre`, §6.7.3). -/
+theorem elabSpecs_defP {n : Nat} {u : Bool} {tag : Option String} {members : List Ast.StructDecl}
+    {s s' s2 : Elab.St} {info : SpecInfo} {k : CompositeKind} {c : String} {pre : List Ast.Spec}
+    (hp : SuPre pre) (hs : elabStruct n u tag members s = .ok (.composite k c, s2))
+    (h : elabSpecs (n + 1) (pre ++ [.su u tag members]) s = .ok (info, s')) :
+    s' = s2 ∧ info = { ty := { ty := .composite k c, const := !pre.isEmpty } } := by
+  rcases hp with rfl | rfl
+  · exact elabSpecs_def hs h
+  rw [List.singleton_append, elabSpecs] at h
+  simp only [bind, List.forIn_cons, List.forIn_nil, Option.isSome_none, Bool.false_eq_true,
+    ↓reduceIte] at h
+  simp only [StateT.bind, hs, pure, StateT.pure, Except.pure, bind, Except.bind, beq_self_eq_true,
+    ↓reduceIte] at h
+  simp [StateT.bind, hs, StateT.pure, pure, Except.pure, bind, Except.bind, PrimCount.total] at h
   exact ⟨h.2.symm, h.1.symm⟩
 
 /-! ## Layouts -/
@@ -685,6 +745,21 @@ theorem elabSpecs_su_ok {n : Nat} {u : Bool} {tag : Option String} {members : Li
   obtain ⟨t, s2, h2, -⟩ := stbind_ok h0
   exact ⟨t, s2, h2⟩
 
+theorem elabSpecs_su_okP {n : Nat} {u : Bool} {tag : Option String} {members : List Ast.StructDecl}
+    {s s' : Elab.St} {info : SpecInfo} {pre : List Ast.Spec} (hp : SuPre pre)
+    (h : elabSpecs (n + 1) (pre ++ [.su u tag members]) s = .ok (info, s')) :
+    ∃ t s2, elabStruct n u tag members s = .ok (t, s2) := by
+  rcases hp with rfl | rfl
+  · exact elabSpecs_su_ok h
+  rw [List.singleton_append, elabSpecs] at h
+  simp only [bind, List.forIn_cons, List.forIn_nil, Option.isSome_none, Bool.false_eq_true,
+    ↓reduceIte] at h
+  simp only [StateT.bind, pure, StateT.pure, Except.pure, bind, Except.bind, beq_self_eq_true,
+    ↓reduceIte] at h
+  rcases h2 : elabStruct n u tag members s with _ | ⟨t, s2⟩
+  · simp [StateT.bind, bind, Except.bind, h2] at h
+  · exact ⟨t, s2, rfl⟩
+
 
 /-! ## The types the blocks of a statement declare -/
 
@@ -753,8 +828,9 @@ theorem lfields_ext : ∀ {blk : Bool} {σ σ2 : PEnv}
     obtain ⟨σ1, m, ms', hs, hr, -⟩ := lfields_cons h
     obtain ⟨d', -, -, -, hd⟩ := lfstep_some hs
     have h2 := lfields_ext hr
-    rcases hd with ⟨rfl, -⟩ | ⟨u, x, members, ds, rfl, h1, -⟩
+    rcases hd with ⟨rfl, -⟩ | ⟨u, x, members, ds, pre, hpre, rfl, h1, -⟩
     · exact h2
+    rcases hpre with rfl | rfl <;>
     · have h1' := ldefine_ext h1
       exact ⟨h1'.1.trans h2.1, Nat.le_trans h1'.2 h2.2⟩
 end

@@ -2493,14 +2493,14 @@ def surfLayout (ms : List LMem) :
 
 -- the psABI's layout: bit-fields share a storage unit while they fit
 -- in one of their declared type, and the structure is aligned as it
-#guard surfLayout [.bits (some "a") .uint 3, .bits (some "b") .uint 5, .plain "c" (.int .int) false]
+#guard surfLayout [.bits (some "a") .uint 3 false, .bits (some "b") .uint 5 false, .plain "c" (.int .int) false]
   == some ([(".bf0", .array (.int .uchar) 1), ("c", .int .int)], 4,
     [("a", ".bf0", 0, 3), ("b", ".bf0", 3, 5)])
 #guard coreLayout "struct S { unsigned a : 3; unsigned b : 5; int c; }; struct S g;
   int main(void) { return 0; }" == some ([(".bf0", .array (.int .uchar) 1), ("c", .int .int)], 4)
 -- a bit-field that would cross a unit starts the next; `: 0` ends the unit
-#guard surfLayout [.plain "x" (.int .char) false, .bits (some "a") .uint 30, .bits none .int 0,
-    .bits (some "f") .bool 1, .bits none .uint 3, .bits (some "b") .int 31]
+#guard surfLayout [.plain "x" (.int .char) false, .bits (some "a") .uint 30 false, .bits none .int 0 false,
+    .bits (some "f") .bool 1 false, .bits none .uint 3 false, .bits (some "b") .int 31 false]
   == some ([("x", .int .char), (".bf0", .array (.int .uchar) 15)], 4,
     [("a", ".bf0", 24, 30), ("f", ".bf0", 56, 1), ("b", ".bf0", 88, 31)])
 #guard coreLayout "struct S { char x; unsigned a : 30; int : 0; _Bool f : 1; unsigned : 3;
@@ -2508,8 +2508,8 @@ def surfLayout (ms : List LMem) :
   == some ([("x", .int .char), (".bf0", .array (.int .uchar) 15)], 4)
 -- a named bit-field of a union is at its first bit, in a member of the
 -- core type of its own (§6.7.2.1p16); the union is aligned as its type
-#guard (lpack Target.rv64.dataModel [] true {} [.bits (some "a") .uint 3, .plain "c" (.int .char) false,
-    .bits none .int 0, .bits (some "b") .int 12]).map (fun p =>
+#guard (lpack Target.rv64.dataModel [] true {} [.bits (some "a") .uint 3 false, .plain "c" (.int .char) false,
+    .bits none .int 0 false, .bits (some "b") .int 12 false]).map (fun p =>
       (p.final.map fun m => (m.name, m.ty), p.align, p.bfs.map fun b => (b.name, b.run, b.bit, b.width)))
   == some ([(".bf0", .array (.int .uchar) 1), ("c", .int .char), (".bf1", .array (.int .uchar) 2)], 4,
     [("a", ".bf0", 0, 3), ("b", ".bf1", 0, 12)])
@@ -2517,7 +2517,7 @@ def surfLayout (ms : List LMem) :
   int main(void) { return 0; }"
   == some ([(".bf0", .array (.int .uchar) 1), ("c", .int .char), (".bf1", .array (.int .uchar) 2)], 4)
 -- an unnamed bit-field of a union with a width is not of the fragment
-#guard (lpack Target.rv64.dataModel [] true {} [.bits none .uint 3]).isNone
+#guard (lpack Target.rv64.dataModel [] true {} [.bits none .uint 3 false]).isNone
 -- structure types with bit-fields are of the fragment, and objects of
 -- them with static storage duration, whose ordinary members a program
 -- may use
@@ -2623,12 +2623,10 @@ def surfLayout (ms : List LMem) :
 #guard coreRun "int main(void) { struct S { unsigned a : 3; int c; } s = {1, 2}; return s.a + s.c; }"
   == some 3
 -- not C, or not of the fragment: a width greater than that of the type
--- (§6.7.2.1p4), a named bit-field of width 0 (§6.7.2.1p4), a type other
--- than `_Bool`, `int` and `unsigned int` (§6.7.2.1p5), two members of a
+-- (§6.7.2.1p4), a named bit-field of width 0 (§6.7.2.1p4), two members of a
 -- name (§6.7.2.1p2 via §6.2.3p1), an unnamed bit-field of a union
 #guard lunitOf "struct S { unsigned a : 33; }; int main(void) { return 0; }" == none
 #guard lunitOf "struct S { unsigned a : 0; }; int main(void) { return 0; }" == none
-#guard lunitOf "struct S { long a : 3; }; int main(void) { return 0; }" == none
 #guard lunitOf "struct S { unsigned a : 3; int a; }; int main(void) { return 0; }" == none
 #guard lunitOf "union U { unsigned : 3; int b; }; int main(void) { return 0; }" == none
 #guard lunitOf "union U { unsigned a : 3; int a; }; int main(void) { return 0; }" == none
@@ -4319,5 +4317,64 @@ int main(void) { struct p a = {1, 2}, b, t[2]; union u v = {7}, w = {.c = {1}}; 
 #guard lunitOf "struct p { int x; }; int main(void) { struct p a = {1}, *q = 0; a = a.x ? a : *q; return a.x; }" == some ["main"]
 #guard coreRun "struct p { int x; }; int main(void) { struct p a = {1}, *q = 0; a = a.x ? a : *q; return a.x; }" == some 1
 #guard coreRun "struct p { int x; }; int main(void) { struct p a = {1}, *q = 0; a = a.x ? *q : a; return a.x; }" == none
+
+/-! ## Bit-fields of the other integer types, and `const` members (§6.7.2.1p5, §6.7.3) -/
+
+-- bit-fields of the character and `short` types, promoted to `int`
+-- (§6.3.1.1p2), in units of the size of their type; `const` ones, which an
+-- initializer sets
+def bfKinds : String := "struct s { short a : 9; unsigned short b : 7; signed char c : 3; unsigned char d : 5; char e : 8; const int f : 4;
+  const unsigned g : 6; unsigned short h : 16; }; struct s g0;
+int main(void) { struct s v = {-200, 100, -4, 31, 'x', -8, 63, 65535}, *p = &v; int r = 0;
+  if (v.a == -200 && v.b == 100 && v.c == -4 && v.d == 31 && v.e == 'x' && v.f == -8 && v.g == 63 && v.h - 65536 < 0) r += 1;
+  v.a = 255; v.a++; v.b += 30; v.c = 5; p->d++; v.e = 'a'; p->h = 65537;
+  if (v.a == -256 && v.b == 2 && v.c == -3 && v.d == 0 && v.e == 'a' && v.h == 1 && v.f == -8) r += 2;
+  if (sizeof(struct s) == 8 && (v.b -= 3) == 127 && --p->c == -4 && p->c-- == -4 && v.c == 3) r += 4;
+  struct s w = v; if (w.b == 127 && w.g == 63 && g0.f == 0) r += 8; return r; }"
+#guard lunitOf bfKinds == some ["main"]
+#guard coreRun bfKinds == some 15
+-- in a union, in a block, and by a typedef name of the type (not in the
+-- member lists of a block)
+#guard lunitOf "typedef unsigned char byte; union u { byte lo : 4; short s : 12; byte b; };
+  int main(void) { union u v = {.b = 0xa5}; struct t { const unsigned char x : 2; unsigned char y : 7; } w = {3, 100}; v.lo++; return v.b - 0xa6 + w.x + w.y; }" ==
+  some ["main"]
+#guard coreRun "typedef unsigned char byte; union u { byte lo : 4; short s : 12; byte b; };
+  int main(void) { union u v = {.b = 0xa5}; struct t { const unsigned char x : 2; unsigned char y : 7; } w = {3, 100}; v.lo++; return v.b - 0xa6 + w.x + w.y; }" ==
+  some 103
+-- bit-fields of the types of a greater rank are laid out (§6.7.2.1p11), but
+-- not accessed: the members beside them are
+#guard lunitOf "struct d { short s : 9; int : 0; long long big : 40; unsigned long top : 24; int n; };
+  int main(void) { struct d v = {.s = -5, .n = 6}; v.n++; return sizeof(struct d) + v.s + v.n; }" == some ["main"]
+#guard coreRun "struct d { short s : 9; int : 0; long long big : 40; unsigned long top : 24; int n; };
+  int main(void) { struct d v = {.s = -5, .n = 6}; v.n++; return sizeof(struct d) + v.s + v.n; }" == some 26
+#guard lunitOf "struct d { long long big : 40; int n; }; int main(void) { struct d v = {.n = 1}; v.big = 1; return 0; }" == none
+-- `const` anonymous structures and unions (§6.7.2.1p13): their members are
+-- `const` (§6.5.2.3p3); and `const` before the definition of a member's type
+def constAnon : String := "struct v { int tag; union { struct { int x, y; }; int a[2]; }; const struct { int k; union { int m; char c; }; };
+  int last; const struct in { int z; } i; }; static struct v g = {1, {{2, 3}}, {4, {5}}, 6, {7}};
+int sum(struct v v) { return v.x + v.y * 2 + v.k * 3 + v.m + v.last * 4 + v.tag * 5 + v.i.z; }
+int main(void) { struct v l = {1, 2, 3, 4, 5, 6, 7}; const int *p = &l.k; struct in j = l.i; l.y += 1;
+  struct w { const union { int q; char r; }; int s; } w = {{8}, 9}; w.s++;
+  return sum(g) + sum(l) + *p + j.z + w.q + w.s; }"
+#guard lunitOf constAnon == some ["sum", "main"]
+#guard coreRun constAnon == some 153
+-- a `const` bit-field is not modified (§6.5.16p2), nor a member of a `const`
+-- anonymous structure, nor a structure with such members (§6.3.2.1p1)
+#guard bothReject "struct s { const int q : 4; }; int main(void) { struct s v = {1}; v.q = 2; return 0; }"
+#guard bothReject "struct s { const short q : 4; }; int main(void) { struct s v = {1}, *p = &v; p->q++; return 0; }"
+#guard bothReject "struct s { const int q : 4; }; int main(void) { struct s v = {1}, w = {2}; v = w; return 0; }"
+#guard bothReject "struct s { const struct { int k; }; }; int main(void) { struct s v = {{1}}; v.k = 2; return 0; }"
+#guard bothReject "struct s { const struct { int k; }; int l; }; int main(void) { struct s v = {{1}}, w = {{2}}; v = w; return 0; }"
+#guard bothReject "struct s { const struct { int k; }; }; int main(void) { struct s v = {{1}}; int *p = &v.k; return 0; }"
+#guard bothReject "int main(void) { struct s { const unsigned char q : 4; int r; } v = {1}, w = {2}; v = w; return 0; }"
+-- a width greater than that of the type (§6.7.2.1p4), and the address of a
+-- bit-field (§6.5.3.2p1)
+#guard bothReject "struct s { char c : 9; }; int main(void) { return 0; }"
+#guard bothReject "struct s { short c : 17; }; int main(void) { return 0; }"
+#guard bothReject "struct s { long c : 65; }; int main(void) { return 0; }"
+#guard bothReject "struct s { const char c : 3; }; int main(void) { struct s v = {1}; return &v.c == 0; }"
+-- a `volatile` member stays outside: the semantics has no trace of its
+-- accesses (§5.1.2.3p6)
+#guard lunitOf "struct s { volatile unsigned b : 7; int a; }; int main(void) { struct s v = {.a = 1}; return 0; }" == none
 
 end SemTests

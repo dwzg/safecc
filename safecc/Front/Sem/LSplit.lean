@@ -201,8 +201,10 @@ theorem lfield_single {st : String → Option (CompositeKind × String)}
     · cases h
   · split at h
     · split at h
-      · rename_i hb
-        simp [fieldsSingle, lbase_single hb]
+      · split at h
+        · rename_i hb
+          simp [fieldsSingle, lbase_single hb]
+        · cases h
       · cases h
     · cases h
   · cases h
@@ -264,12 +266,13 @@ theorem lfields_single {dm : DataModel} : ∀ {blk : Bool} {σ σ2 : PEnv}
     obtain ⟨d', hm, -, -, hd⟩ := lfstep_some hs
     have h2 := lfields_single hr
     have h1 := lfield_single hm
-    rcases hd with ⟨-, rfl⟩ | ⟨u, x, members, ds, rfl, hx, rfl⟩
+    rcases hd with ⟨-, rfl⟩ | ⟨u, x, members, ds, pre, hpre, rfl, hx, rfl⟩
     · cases d' with
       | field ss ds =>
         simp only [fieldsSingle, Bool.and_true, Bool.and_eq_true] at h1
         simp [fieldsSingle, h1.1, h1.2, h2]
       | assert => simp [fieldsSingle, h2]
+    rcases hpre with rfl | rfl <;>
     · have h3 := ldefine_single hx
       simp only [fieldsSingle, Bool.and_true, Bool.and_eq_true] at h1
       simp [fieldsSingle, specsSingle, specSingle, h1.1, h2, h3]
