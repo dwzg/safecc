@@ -4002,4 +4002,24 @@ def bothReject (src : String) : Bool := lunitOf src == none && !elabOk src
 #guard coreRun "int main(void) { for (static int i = 0, j = 1; i < j; i++) ; return 0; }" == none
 #guard coreRun "int main(void) { for (register int i = 0, j = 1; i < j; i++) ; return 3; }" == some 3
 
+-- static assertions at file scope (§6.7.10): an integer constant
+-- expression that does not compare equal to 0; they declare nothing
+#guard lunitOf "_Static_assert(sizeof(int) == 4 && sizeof(long) == 8, \"lp64\");
+  enum { A = 3 }; _Static_assert(A * 2 == 6 && (unsigned char)-1 == 255, \"A\");
+  int main(void) { return A; }" == some ["main"]
+#guard coreRun "_Static_assert(sizeof(int) == 4 && sizeof(long) == 8, \"lp64\");
+  enum { A = 3 }; _Static_assert(A * 2 == 6 && (unsigned char)-1 == 255, \"A\");
+  int main(void) { return A; }" == some 3
+#guard lobjsOf "int x = 1; _Static_assert(1, \"one\"); int y; int main(void) { return x + y; }" ==
+  some [("x", true), ("y", false)]
+-- a static assertion whose value is 0 violates the constraint
+-- (§6.7.10p2), and one whose expression is no integer constant
+-- expression the syntax (§6.6p6): neither is of the fragment, and the
+-- elaborator rejects both
+#guard lunitOf "_Static_assert(1 + 1 == 3, \"no\"); int main(void) { return 0; }" == none
+#guard coreRun "_Static_assert(1 + 1 == 3, \"no\"); int main(void) { return 0; }" == none
+#guard lunitOf "enum { A = 3 }; _Static_assert(A - 3, \"no\"); int main(void) { return 0; }" == none
+#guard lunitOf "int x = 1; _Static_assert(x, \"x\"); int main(void) { return 0; }" == none
+#guard coreRun "int x = 1; _Static_assert(x, \"x\"); int main(void) { return 0; }" == none
+
 end SemTests

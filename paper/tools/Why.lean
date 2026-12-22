@@ -92,6 +92,20 @@ def exprStr : Nat → Ast.Expr → String
 
 def es (e : Ast.Expr) : String := exprStr 4 e
 
+/-- The innermost subexpression of `e` that `iceVal` does not take,
+though it takes its operands. -/
+def iceWhy (dm : DataModel) (σ : PEnv) : Ast.Expr → Ast.Expr
+  | e@(.paren a) | e@(.unary _ a) | e@(.cast _ a) | e@(.sizeofE a) =>
+    if (iceVal dm σ a).isNone then iceWhy dm σ a else e
+  | e@(.binary _ a b) =>
+    if (iceVal dm σ a).isNone then iceWhy dm σ a
+    else if (iceVal dm σ b).isNone then iceWhy dm σ b else e
+  | e@(.cond c a b) =>
+    if (iceVal dm σ c).isNone then iceWhy dm σ c
+    else if (iceVal dm σ a).isNone then iceWhy dm σ a
+    else if (iceVal dm σ b).isNone then iceWhy dm σ b else e
+  | e => e
+
 def ctyStr : CType → String
   | .void => "void"
   | .int k => reprStr k
@@ -458,8 +472,16 @@ def unitWhy (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer
               | some (σ1, x, t, c) =>
                 unitWhy dm frame ptrs (σ1.bind x (.tdef t c)) os rest
               | none =>
-                let (c, s) := fileDeclCat dcl
-                { line := l, cat := c, detail := s }
+                -- a static assertion that holds (`lassertOk`, §6.7.10)
+                if lassertOk dm σ dcl then unitWhy dm frame ptrs σ os rest
+                else match dcl with
+                  | .assert e _ =>
+                    if (iceVal dm σ e).isSome then
+                      { line := l, cat := "file:static-assert-fails", detail := es e }
+                    else { line := l, cat := "file:static-assert", detail := es (iceWhy dm σ e) }
+                  | _ =>
+                    let (c, s) := fileDeclCat dcl
+                    { line := l, cat := c, detail := s }
   | σ, os, .fn l specs d kr body :: rest =>
     if !kr.isEmpty then { line := l, cat := "fundef:old-style", detail := "" } else
     match lfunDecl dm σ.ecs σ.stags σ.tds (lnoStatic specs) d with

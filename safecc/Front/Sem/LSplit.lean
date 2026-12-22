@@ -548,7 +548,11 @@ theorem lunitA_single {dm : DataModel} {frame : String → Nat} {ptrs : String �
                   split at h
                   · exact ⟨ltagTdef_single he, lunitA_single _ _ rest r h⟩
                   · cases h
-                · cases h
+                · split at h
+                  · rename_i hla
+                    obtain ⟨e, msg, -, -, rfl, -⟩ := lassertOk_some hla
+                    exact ⟨rfl, lunitA_single _ _ rest r h⟩
+                  · cases h
   | σ, os, .fn l specs d kr body :: rest, r, h => by
     cases kr with
     | cons _ _ => simp [lunitA] at h
