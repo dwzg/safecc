@@ -199,8 +199,8 @@ theorem lmbase_single {st : String → Option (CompositeKind × String)}
   · exact lbase_single hb
 
 theorem lfield_single {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {m : Ast.StructDecl}
-    {r : LMem} (h : lfield sz st td m = some r) : fieldsSingle [m] = true := by
+    {td : String → Option (CType × Bool)} {al : Option Nat} {m : Ast.StructDecl}
+    {r : LMem} (h : lfield al sz st td m = some r) : fieldsSingle [m] = true := by
   unfold lfield at h
   split at h
   · obtain ⟨r', h1, -⟩ := Option.map_eq_some_iff.1 h
@@ -267,6 +267,33 @@ theorem ldecl_suRef_len {sz : Ast.Expr → Option Int} {st : String → Option (
   simp only [declSingle, Bool.and_eq_true, decide_eq_true_eq] at this
   exact this.1
 
+/-- Alignment specifiers define no type. -/
+theorem lalign_single {f : Ast.Spec → Option Nat} : ∀ {ss : List Ast.Spec} {o : Option Nat}
+    {ss' : List Ast.Spec}, lalign f ss = some (o, ss') → specsSingle ss' = true → specsSingle ss = true
+  | [], _, _, _, _ => rfl
+  | s :: ss, o, ss', h, h' => by
+    unfold lalign at h
+    split at h
+    · rename_i hs
+      split at h
+      · rename_i h1
+        simp only [Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨-, rfl⟩ := h
+        have := lalign_single h1 h'
+        cases s <;> simp_all [isAl, specsSingle, specSingle]
+      · cases h
+    · split at h
+      · split at h
+        · cases h
+        · simp only [Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨-, rfl⟩ := h
+          exact h'
+      · obtain ⟨⟨o1, ss1⟩, h1, h2⟩ := Option.map_eq_some_iff.1 h
+        simp only [Prod.mk.injEq] at h2
+        obtain ⟨-, rfl⟩ := h2
+        simp only [specsSingle, Bool.and_eq_true] at h' ⊢
+        exact ⟨h'.1, lalign_single h1 h'.2⟩
+
 mutual
 /-- The member declarations of a definition of the fragment have one
 member declarator each, those of the types they define too. -/
@@ -283,19 +310,17 @@ theorem lfields_single {dm : DataModel} : ∀ {blk : Bool} {σ σ2 : PEnv}
   | _, σ, σ2, [], ms, h => rfl
   | blk, σ, σ2, d :: rest, ms, h => by
     obtain ⟨σ1, m, ms', hs, hr, -⟩ := lfields_cons h
-    obtain ⟨d', hm, -, -, hd⟩ := lfstep_some hs
+    obtain ⟨d', al, specs, ss, ds, hm, -, -, rfl, hal, hd⟩ := lfstep_some hs
     have h2 := lfields_single hr
     have h1 := lfield_single hm
-    rcases hd with ⟨-, rfl⟩ | ⟨u, x, members, ds, pre, hpre, rfl, hx, rfl⟩
-    · cases d' with
-      | field ss ds =>
-        simp only [fieldsSingle, Bool.and_true, Bool.and_eq_true] at h1
-        simp [fieldsSingle, h1.1, h1.2, h2]
-      | assert => simp [fieldsSingle, h2]
+    rcases hd with ⟨-, rfl⟩ | ⟨u, x, members, pre, hpre, rfl, hx, rfl, hlt⟩
+    · simp only [fieldsSingle, Bool.and_true, Bool.and_eq_true] at h1
+      simp [fieldsSingle, lalign_single hal h1.2, h1.1, h2]
     rcases hpre with rfl | rfl <;>
     · have h3 := ldefine_single hx
       simp only [fieldsSingle, Bool.and_true, Bool.and_eq_true] at h1
-      simp [fieldsSingle, specsSingle, specSingle, h1.1, h2, h3]
+      have h4 : specsSingle specs = true := lalign_single hal (by simp [specsSingle, specSingle, h3])
+      simp [fieldsSingle, h4, h1.1, h2]
 end
 
 theorem ltagDecl_single {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}

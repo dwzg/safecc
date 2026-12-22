@@ -86,39 +86,39 @@ theorem lmember_some {sz : Ast.Expr → Option Int} {st : String → Option (Com
   · exact ⟨_, _, rfl, h⟩
   · cases h
 
-theorem flexOr_plain {x x' : String} {t t' : CType} {c c' : Bool}
-    (h : flexOr x t c = .plain x' t' c') : x = x' ∧ t = t' ∧ c = c' := by
+theorem flexOr_plain {x x' : String} {t t' : CType} {c c' : Bool} {a a' : Nat}
+    (h : flexOr x t c a = .plain x' t' c' a') : x = x' ∧ t = t' ∧ c = c' ∧ a = a' := by
   unfold flexOr at h
   split at h
   · cases h
   · simp only [LMem.plain.injEq] at h; exact h
 
-theorem flexOr_flex {x x' : String} {t e : CType} {c c' : Bool}
-    (h : flexOr x t c = .flex x' e c') : x = x' ∧ t = .array e 0 ∧ c = c' := by
+theorem flexOr_flex {x x' : String} {t e : CType} {c c' : Bool} {a a' : Nat}
+    (h : flexOr x t c a = .flex x' e c' a') : x = x' ∧ t = .array e 0 ∧ c = c' ∧ a = a' := by
   unfold flexOr at h
   split at h
   · simp only [LMem.flex.injEq] at h
-    obtain ⟨rfl, rfl, rfl⟩ := h
-    exact ⟨rfl, rfl, rfl⟩
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := h
+    exact ⟨rfl, rfl, rfl, rfl⟩
   · cases h
 
-theorem flexOr_bits {x : String} {t : CType} {c : Bool} {y : Option String} {k : IntKind} {w : Nat} {q : Bool} :
-    flexOr x t c ≠ .bits y k w q := by
+theorem flexOr_bits {x : String} {t : CType} {c : Bool} {y : Option String} {k : IntKind} {w : Nat} {q : Bool} {a : Nat} :
+    flexOr x t c a ≠ .bits y k w q := by
   unfold flexOr; split <;> simp
 
-theorem flexOr_anon {x : String} {t t' : CType} {c q : Bool} : flexOr x t c ≠ .anon t' q := by
+theorem flexOr_anon {x : String} {t t' : CType} {c q : Bool} {a a' : Nat} : flexOr x t c a ≠ .anon t' q a' := by
   unfold flexOr; split <;> simp
 
 theorem lfield_plain {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {d : Ast.StructDecl}
-    {x : String} {t : CType} {c : Bool} (h : lfield sz st td d = some (.plain x t c)) :
-    ∃ specs dr, d = .field specs [.mk dr none] ∧ lmdeclr sz st td specs dr = some (x, t, c) := by
+    {td : String → Option (CType × Bool)} {al : Option Nat} {d : Ast.StructDecl}
+    {x : String} {t : CType} {c : Bool} {a : Nat} (h : lfield al sz st td d = some (.plain x t c a)) :
+    ∃ specs dr, d = .field specs [.mk dr none] ∧ lmdeclr sz st td specs dr = some (x, t, c) ∧ a = al.getD 0 := by
   unfold lfield at h
   split at h
   · rename_i specs dr
     obtain ⟨⟨x', t', c'⟩, hd, h⟩ := Option.map_eq_some_iff.1 h
-    obtain ⟨rfl, rfl, rfl⟩ := flexOr_plain h
-    exact ⟨specs, dr, rfl, hd⟩
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := flexOr_plain h
+    exact ⟨specs, dr, rfl, hd, rfl⟩
   · split at h
     · split at h
       · split at h <;> cases h
@@ -134,15 +134,15 @@ theorem lfield_plain {sz : Ast.Expr → Option Int} {st : String → Option (Com
 /-- A flexible array member read by `lfield` (§6.7.2.1p18): a declarator
 of an array of unknown size. -/
 theorem lfield_flex {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {d : Ast.StructDecl}
-    {x : String} {t : CType} {c : Bool} (h : lfield sz st td d = some (.flex x t c)) :
-    ∃ specs dr, d = .field specs [.mk dr none] ∧ lmdeclr sz st td specs dr = some (x, .array t 0, c) := by
+    {td : String → Option (CType × Bool)} {al : Option Nat} {d : Ast.StructDecl}
+    {x : String} {t : CType} {c : Bool} {a : Nat} (h : lfield al sz st td d = some (.flex x t c a)) :
+    ∃ specs dr, d = .field specs [.mk dr none] ∧ lmdeclr sz st td specs dr = some (x, .array t 0, c) ∧ a = al.getD 0 := by
   unfold lfield at h
   split at h
   · rename_i specs dr
     obtain ⟨⟨x', t', c'⟩, hd, h⟩ := Option.map_eq_some_iff.1 h
-    obtain ⟨rfl, rfl, rfl⟩ := flexOr_flex h
-    exact ⟨specs, dr, rfl, hd⟩
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := flexOr_flex h
+    exact ⟨specs, dr, rfl, hd, rfl⟩
   · split at h
     · split at h
       · split at h <;> cases h
@@ -156,10 +156,10 @@ theorem lfield_flex {sz : Ast.Expr → Option Int} {st : String → Option (Comp
   · cases h
 
 theorem lfield_bits {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {d : Ast.StructDecl}
-    {x : Option String} {k : IntKind} {w : Nat} {q : Bool} (h : lfield sz st td d = some (.bits x k w q)) :
+    {td : String → Option (CType × Bool)} {al : Option Nat} {d : Ast.StructDecl}
+    {x : Option String} {k : IntKind} {w : Nat} {q : Bool} (h : lfield al sz st td d = some (.bits x k w q)) :
     ∃ specs dd we wi, d = .field specs [.mk (.mk [] dd) (some we)] ∧
-      lbase st td specs = some (.int k, q) ∧ sz we = some wi ∧ 0 ≤ wi ∧ w = wi.toNat ∧
+      lbase st td specs = some (.int k, q) ∧ sz we = some wi ∧ 0 ≤ wi ∧ w = wi.toNat ∧ al = none ∧
       ((∃ y, dd = .ident y ∧ x = some y) ∨ (dd = .none ∧ x = none)) := by
   unfold lfield at h
   split at h
@@ -173,10 +173,10 @@ theorem lfield_bits {sz : Ast.Expr → Option Int} {st : String → Option (Comp
         · rename_i y
           simp only [Option.some.injEq, LMem.bits.injEq] at h
           obtain ⟨rfl, rfl, rfl, rfl⟩ := h
-          exact ⟨specs, _, we, wi, rfl, hb, hw, h0, rfl, .inl ⟨y, rfl, rfl⟩⟩
+          exact ⟨specs, _, we, wi, rfl, hb, hw, h0.1, rfl, h0.2, .inl ⟨y, rfl, rfl⟩⟩
         · simp only [Option.some.injEq, LMem.bits.injEq] at h
           obtain ⟨rfl, rfl, rfl, rfl⟩ := h
-          exact ⟨specs, _, we, wi, rfl, hb, hw, h0, rfl, .inr ⟨rfl, rfl⟩⟩
+          exact ⟨specs, _, we, wi, rfl, hb, hw, h0.1, rfl, h0.2, .inr ⟨rfl, rfl⟩⟩
         · cases h
       · cases h
     · cases h
@@ -188,10 +188,10 @@ theorem lfield_bits {sz : Ast.Expr → Option Int} {st : String → Option (Comp
   · cases h
 
 theorem lfield_anon {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {d : Ast.StructDecl} {t : CType} {q : Bool}
-    (h : lfield sz st td d = some (.anon t q)) :
+    {td : String → Option (CType × Bool)} {al : Option Nat} {d : Ast.StructDecl} {t : CType} {q : Bool} {a : Nat}
+    (h : lfield al sz st td d = some (.anon t q a)) :
     ∃ specs r k c, d = .field specs [] ∧ suSpecs specs = some r ∧ r.2.1 = anonTag ∧
-      lbase st td specs = some (.composite k c, q) ∧ t = .composite k c := by
+      lbase st td specs = some (.composite k c, q) ∧ t = .composite k c ∧ a = al.getD 0 := by
   unfold lfield at h
   split at h
   · obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.1 h; exact absurd h flexOr_anon
@@ -208,7 +208,7 @@ theorem lfield_anon {sz : Ast.Expr → Option Int} {st : String → Option (Comp
         split at h
         · rename_i k c q' hb
           cases h
-          exact ⟨specs, _, k, c, rfl, hsu, hy, hb, rfl⟩
+          exact ⟨specs, _, k, c, rfl, hsu, hy, hb, rfl, rfl⟩
         · cases h
       · cases h
     · cases h
@@ -256,7 +256,7 @@ theorem lpack_append (dm : DataModel) (E : TypeEnv) (u : Bool) :
     ∀ (l1 l2 : List LMem) (p : LPack),
       lpack dm E u p (l1 ++ l2) = (lpack dm E u p l1).bind fun q => lpack dm E u q l2
   | [], l2, p => by simp [lpack]
-  | .plain x t c :: l1, l2, p => by
+  | .plain x t c a :: l1, l2, p => by
     simp only [List.cons_append, lpack]
     split <;> simp [lpack_append dm E u l1 l2]
   | .bits x k w c :: l1, l2, p => by
@@ -268,10 +268,10 @@ theorem lpack_append (dm : DataModel) (E : TypeEnv) (u : Bool) :
         · rfl
         · simp [lpack_append dm E u l1 l2]
     · split <;> simp [lpack_append dm E u l1 l2]
-  | .anon t c :: l1, l2, p => by
+  | .anon t c a :: l1, l2, p => by
     simp only [List.cons_append, lpack]
     split <;> simp [lpack_append dm E u l1 l2]
-  | .flex x t c :: l1, l2, p => by
+  | .flex x t c a :: l1, l2, p => by
     simp only [List.cons_append, lpack]
     split <;> simp [lpack_append dm E u l1 l2]
 
@@ -444,8 +444,8 @@ theorem elabStruct_core (n : Nat) (u : Bool) (tag : Option String) (members : Li
     exact ⟨rfl, rfl⟩
 
 
-theorem plainsOf_snoc_plain (pms : List LMem) (y : String) (ty : CType) (cq : Bool) :
-    plainsOf (pms ++ [.plain y ty cq]) = plainsOf pms ++ [(y, ty, cq)] := by
+theorem plainsOf_snoc_plain (pms : List LMem) (y : String) (ty : CType) (cq : Bool) (a : Nat) :
+    plainsOf (pms ++ [.plain y ty cq a]) = plainsOf pms ++ [(y, ty, cq)] := by
   simp [plainsOf]
 
 theorem plainsOf_snoc_bits (pms : List LMem) (y : Option String) (k : IntKind) (w : Nat)
@@ -828,11 +828,10 @@ theorem lfields_ext : ∀ {blk : Bool} {σ σ2 : PEnv}
     exact ⟨TExt.refl _, Nat.le_refl _⟩
   | blk, σ, σ2, d :: rest, ms, h => by
     obtain ⟨σ1, m, ms', hs, hr, -⟩ := lfields_cons h
-    obtain ⟨d', -, -, -, hd⟩ := lfstep_some hs
+    obtain ⟨d', _, _, _, _, -, -, -, -, -, hd⟩ := lfstep_some hs
     have h2 := lfields_ext hr
-    rcases hd with ⟨rfl, -⟩ | ⟨u, x, members, ds, pre, hpre, rfl, h1, -⟩
+    rcases hd with ⟨rfl, -⟩ | ⟨u, x, members, pre, -, rfl, h1, -, hlt⟩
     · exact h2
-    rcases hpre with rfl | rfl <;>
     · have h1' := ldefine_ext h1
       exact ⟨h1'.1.trans h2.1, Nat.le_trans h1'.2 h2.2⟩
 end

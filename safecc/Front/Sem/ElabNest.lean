@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-import safecc.Front.Sem.ElabTagBase
+import safecc.Front.Sem.ElabAlign
 import Std.Data.String.ToNat
 
 /-!
@@ -49,7 +49,7 @@ theorem nodup_filterMap_eq {α β : Type} (f : α → Option β) :
 theorem plainsOf_nodup : ∀ (ms : List LMem), (ms.filterMap LMem.name?).Nodup →
     ((plainsOf ms).map (·.1)).Nodup
   | [], _ => by simp [plainsOf]
-  | .plain x t c :: ms, h => by
+  | .plain x t c a :: ms, h => by
     simp only [List.filterMap_cons, LMem.name?, List.nodup_cons, List.mem_filterMap] at h
     simp only [plainsOf, List.filterMap_cons, List.map_cons, List.nodup_cons, List.mem_map,
       List.mem_filterMap] at h ⊢
@@ -65,10 +65,10 @@ theorem plainsOf_nodup : ∀ (ms : List LMem), (ms.filterMap LMem.name?).Nodup �
       · exact h
       · exact (List.nodup_cons.1 h).2
     simpa [plainsOf] using plainsOf_nodup ms h'
-  | .anon t c :: ms, h => by
+  | .anon t c a :: ms, h => by
     simp only [List.filterMap_cons, LMem.name?] at h
     simpa [plainsOf] using plainsOf_nodup ms h
-  | .flex x t c :: ms, h => by
+  | .flex x t c a :: ms, h => by
     simp only [List.filterMap_cons, LMem.name?, List.nodup_cons] at h
     simpa [plainsOf] using plainsOf_nodup ms h.2
 
@@ -81,9 +81,9 @@ are: an ordinary member of the source, or a run of bit-fields, an array
 of `unsigned char` of positive length, which no member of the source is
 called; a named bit-field of the source. -/
 def LPInv (l0 : List LMem) (p : LPack) : Prop :=
-  (∀ m ∈ p.ms, (∃ c, LMem.plain m.name m.ty c ∈ l0) ∨
+  (∀ m ∈ p.ms, (∃ c a, LMem.plain m.name m.ty c a ∈ l0) ∨
     (isRunMember m.name = true ∧ ∃ len, 0 < len ∧ m.ty = .array (.int .uchar) len) ∨
-    ((∃ q, LMem.anon m.ty q ∈ l0) ∧ m.name.startsWith "." = true)) ∧
+    ((∃ q a, LMem.anon m.ty q a ∈ l0) ∧ m.name.startsWith "." = true)) ∧
   ∀ b ∈ p.bfs, ∃ k w q, LMem.bits (some b.name) k w q ∈ l0
 
 theorem LPInv.close {l0 : List LMem} {p : LPack} (h : LPInv l0 p) : LPInv l0 p.close := by
@@ -98,29 +98,56 @@ theorem LPInv.close {l0 : List LMem} {p : LPack} (h : LPInv l0 p) : LPInv l0 p.c
       · exact .inr (.inl ⟨isRunMember_bf _, _, by omega, rfl⟩)
   · exact h
 
+theorem LPInv.pad {l0 : List LMem} {p : LPack} (h : LPInv l0 p) (al a : Nat) :
+    LPInv l0 (p.pad al a) := by
+  unfold LPack.pad
+  split
+  · rename_i hlt
+    refine ⟨fun m hm => ?_, h.2⟩
+    simp only [List.mem_append, List.mem_singleton] at hm
+    rcases hm with hm | rfl
+    · exact h.1 m hm
+    · exact .inr (.inl ⟨isRunMember_bf _, _, Nat.sub_pos_of_lt (Nat.lt_of_le_of_lt (le_alignUp _ _) hlt), rfl⟩)
+  · exact h
+
+/-- What `LPInv` says holds with a member of the source next. -/
+theorem LPInv.add {l0 : List LMem} {p : LPack} (h : LPInv l0 p) (u : Bool) (sz al a : Nat)
+    (m : Member) (cqs : List String) (hm : (∃ c a, LMem.plain m.name m.ty c a ∈ l0) ∨
+      (isRunMember m.name = true ∧ ∃ len, 0 < len ∧ m.ty = .array (.int .uchar) len) ∨
+      ((∃ q a, LMem.anon m.ty q a ∈ l0) ∧ m.name.startsWith "." = true)) :
+    LPInv l0 (p.add u sz al a m cqs) := by
+  have key : ∀ p' : LPack, LPInv l0 p' → LPInv l0 { p' with
+      ms := p'.ms ++ [m]
+      cur := (if u then 0 else alignUp p.close.cur (max al a)) + sz
+      start := none
+      align := max p.align a
+      cqs := cqs } := fun p' h' => ⟨fun m' hm' => by
+    simp only [List.mem_append, List.mem_singleton] at hm'
+    rcases hm' with hm' | rfl
+    · exact h'.1 m' hm'
+    · exact hm, h'.2⟩
+  unfold LPack.add
+  cases u
+  · exact key _ (h.close.pad al a)
+  · exact key _ h.close
+
 theorem lpack_inv {dm : DataModel} {E : TypeEnv} {u : Bool} {l0 : List LMem} :
     ∀ (l : List LMem) (p q : LPack), lpack dm E u p l = some q → (∀ m ∈ l, m ∈ l0) →
       LPInv l0 p → LPInv l0 q
   | [], p, q, h, _, hI => by simp only [lpack, Option.some.injEq] at h; subst h; exact hI
-  | .plain x t c :: l, p, q, h, hl, hI => by
+  | .plain x t c a :: l, p, q, h, hl, hI => by
     simp only [lpack] at h
     split at h
-    · refine lpack_inv l _ q h (fun m hm => hl m (List.mem_cons_of_mem _ hm)) ⟨fun m hm => ?_, hI.close.2⟩
-      simp only [List.mem_append, List.mem_singleton] at hm
-      rcases hm with hm | rfl
-      · exact hI.close.1 m hm
-      · exact .inl ⟨c, hl _ List.mem_cons_self⟩
+    · exact lpack_inv l _ q h (fun m hm => hl m (List.mem_cons_of_mem _ hm))
+        (hI.add _ _ _ _ _ _ (.inl ⟨c, a, hl _ List.mem_cons_self⟩))
     · cases h
-  | .anon t c :: l, p, q, h, hl, hI => by
+  | .anon t c a :: l, p, q, h, hl, hI => by
     simp only [lpack] at h
     split at h
-    · refine lpack_inv l _ q h (fun m hm => hl m (List.mem_cons_of_mem _ hm)) ⟨fun m hm => ?_, hI.close.2⟩
-      simp only [List.mem_append, List.mem_singleton] at hm
-      rcases hm with hm | rfl
-      · exact hI.close.1 m hm
-      · exact .inr (.inr ⟨⟨c, hl _ List.mem_cons_self⟩, startsWith_dot _⟩)
+    · exact lpack_inv l _ q h (fun m hm => hl m (List.mem_cons_of_mem _ hm))
+        (hI.add _ _ _ _ _ _ (.inr (.inr ⟨⟨c, a, hl _ List.mem_cons_self⟩, startsWith_dot _⟩)))
     · cases h
-  | .flex x t c :: l, p, q, h, hl, hI => by
+  | .flex x t c a :: l, p, q, h, hl, hI => by
     simp only [lpack] at h
     split at h
     · exact lpack_inv l _ q h (fun m hm => hl m (List.mem_cons_of_mem _ hm)) ⟨hI.1, hI.2⟩
@@ -155,9 +182,9 @@ theorem lpack_inv {dm : DataModel} {E : TypeEnv} {u : Bool} {l0 : List LMem} :
           · exact ⟨k, w, c, hl _ List.mem_cons_self⟩
 
 theorem LPInv.final {l0 : List LMem} {p : LPack} (h : LPInv l0 p) :
-    ∀ m ∈ p.final, (∃ c, LMem.plain m.name m.ty c ∈ l0) ∨
+    ∀ m ∈ p.final, (∃ c a, LMem.plain m.name m.ty c a ∈ l0) ∨
       (isRunMember m.name = true ∧ ∃ len, 0 < len ∧ m.ty = .array (.int .uchar) len) ∨
-    ((∃ q, LMem.anon m.ty q ∈ l0) ∧ m.name.startsWith "." = true) := by
+    ((∃ q a, LMem.anon m.ty q a ∈ l0) ∧ m.name.startsWith "." = true) := by
   intro m hm
   unfold LPack.final at hm
   split at hm
@@ -173,47 +200,47 @@ theorem LPInv.final {l0 : List LMem} {p : LPack} (h : LPInv l0 p) :
 declarations, or the one before. -/
 theorem lpack_flex {dm : DataModel} {E : TypeEnv} {u : Bool} :
     ∀ (l : List LMem) (p q : LPack), lpack dm E u p l = some q →
-      q.flex = p.flex ∨ ∃ x t c, q.flex = some (x, t, c) ∧ LMem.flex x t c ∈ l
+      q.flex = p.flex ∨ ∃ x t c a, q.flex = some (x, t, c) ∧ LMem.flex x t c a ∈ l
   | [], p, q, h => by simp only [lpack, Option.some.injEq] at h; subst h; exact .inl rfl
-  | .plain x t c :: l, p, q, h => by
+  | .plain x t c a :: l, p, q, h => by
     simp only [lpack] at h
     split at h
-    · rcases lpack_flex l _ q h with e | ⟨x', t', c', e, hm⟩
-      · left; rw [e]; unfold LPack.close; split <;> (try split) <;> rfl
-      · exact .inr ⟨x', t', c', e, List.mem_cons_of_mem _ hm⟩
+    · rcases lpack_flex l _ q h with e | ⟨x', t', c', a', e, hm⟩
+      · left; rw [e, LPack.add_flex]
+      · exact .inr ⟨x', t', c', a', e, List.mem_cons_of_mem _ hm⟩
     · cases h
-  | .anon t c :: l, p, q, h => by
+  | .anon t c a :: l, p, q, h => by
     simp only [lpack] at h
     split at h
-    · rcases lpack_flex l _ q h with e | ⟨x', t', c', e, hm⟩
-      · left; rw [e]; unfold LPack.close; split <;> (try split) <;> rfl
-      · exact .inr ⟨x', t', c', e, List.mem_cons_of_mem _ hm⟩
+    · rcases lpack_flex l _ q h with e | ⟨x', t', c', a', e, hm⟩
+      · left; rw [e, LPack.add_flex]
+      · exact .inr ⟨x', t', c', a', e, List.mem_cons_of_mem _ hm⟩
     · cases h
   | .bits x k w c :: l, p, q, h => by
     simp only [lpack] at h
     split at h
     · split at h
-      · rcases lpack_flex l _ q h with e | ⟨x', t', c', e, hm⟩
+      · rcases lpack_flex l _ q h with e | ⟨x', t', c', a', e, hm⟩
         · exact .inl e
-        · exact .inr ⟨x', t', c', e, List.mem_cons_of_mem _ hm⟩
+        · exact .inr ⟨x', t', c', a', e, List.mem_cons_of_mem _ hm⟩
       · rcases x with _ | y
         · cases h
-        · rcases lpack_flex l _ q h with e | ⟨x', t', c', e, hm⟩
+        · rcases lpack_flex l _ q h with e | ⟨x', t', c', a', e, hm⟩
           · exact .inl e
-          · exact .inr ⟨x', t', c', e, List.mem_cons_of_mem _ hm⟩
+          · exact .inr ⟨x', t', c', a', e, List.mem_cons_of_mem _ hm⟩
     split at h
-    · rcases lpack_flex l _ q h with e | ⟨x', t', c', e, hm⟩
+    · rcases lpack_flex l _ q h with e | ⟨x', t', c', a', e, hm⟩
       · exact .inl e
-      · exact .inr ⟨x', t', c', e, List.mem_cons_of_mem _ hm⟩
-    · rcases lpack_flex l _ q h with e | ⟨x', t', c', e, hm⟩
+      · exact .inr ⟨x', t', c', a', e, List.mem_cons_of_mem _ hm⟩
+    · rcases lpack_flex l _ q h with e | ⟨x', t', c', a', e, hm⟩
       · left; rw [e]; rcases x with _ | y <;> rfl
-      · exact .inr ⟨x', t', c', e, List.mem_cons_of_mem _ hm⟩
-  | .flex x t c :: l, p, q, h => by
+      · exact .inr ⟨x', t', c', a', e, List.mem_cons_of_mem _ hm⟩
+  | .flex x t c a :: l, p, q, h => by
     simp only [lpack] at h
     split at h
-    · rcases lpack_flex l _ q h with e | ⟨x', t', c', e, hm⟩
-      · exact .inr ⟨x, t, c, e, List.mem_cons_self⟩
-      · exact .inr ⟨x', t', c', e, List.mem_cons_of_mem _ hm⟩
+    · rcases lpack_flex l _ q h with e | ⟨x', t', c', a', e, hm⟩
+      · exact .inr ⟨x, t, c, a, e, List.mem_cons_self⟩
+      · exact .inr ⟨x', t', c', a', e, List.mem_cons_of_mem _ hm⟩
     · cases h
 
 /-- **The flexible array member of a new type** (§6.7.2.1p18): after
@@ -274,20 +301,20 @@ theorem PEnv.FlexOk.define {dm : DataModel} {σL : PEnv} {K : CompositeKind} {c 
       subst hxe
       obtain ⟨hk, htg⟩ := Prod.mk.inj hkt
       rw [hk, htg]
-      have hmem : LMem.flex x0 t0 q0 ∈ ms := by
-        rcases lpack_flex ms {} p hp with e | ⟨x', t', c', e, hm⟩
+      obtain ⟨a0, hmem⟩ : ∃ a0, LMem.flex x0 t0 q0 a0 ∈ ms := by
+        rcases lpack_flex ms {} p hp with e | ⟨x', t', c', a', e, hm⟩
         · rw [hpf] at e; cases e
         · rw [hpf] at e
           simp only [Option.some.injEq, Prod.mk.injEq] at e
           obtain ⟨rfl, rfl, rfl⟩ := e
-          exact hm
+          exact ⟨_, hm⟩
       have hok := hms _ hmem
       simp only [lmemOk, Bool.and_eq_true] at hok
       have hbK : σL.bits.lookup (K, c) = none := hbn K
       refine ⟨ci, ?_, fun m hm e => ?_, fun b hb e => ?_⟩
       · simp [TypeEnv.find?, hci]
       · rw [hcm] at hm
-        rcases hinv.final m hm with ⟨c', hc'⟩ | ⟨hr, -⟩ | ⟨-, hd⟩
+        rcases hinv.final m hm with ⟨c', _, hc'⟩ | ⟨hr, -⟩ | ⟨-, hd⟩
         · have := nodup_filterMap_eq LMem.name? ms hnd _ hc' _ hmem m.name rfl
             (by simp [LMem.name?, e])
           cases this
@@ -478,37 +505,37 @@ theorem lmbase_cases {st : String → Option (CompositeKind × String)}
     exact .inl h
 
 theorem lfield_memSpecs {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {d : Ast.StructDecl} {m : LMem}
-    (h : lfield sz st td d = some m) :
+    {td : String → Option (CType × Bool)} {al : Option Nat} {d : Ast.StructDecl} {m : LMem}
+    (h : lfield al sz st td d = some m) :
     ∃ specs ds t0 c0, d = .field specs ds ∧ MemSpecs st td specs t0 c0 := by
   cases m with
-  | plain x t c =>
-    obtain ⟨specs, dr, rfl, hdr⟩ := lfield_plain h
+  | plain x t c a =>
+    obtain ⟨specs, dr, rfl, hdr, -⟩ := lfield_plain h
     obtain ⟨t0, c0, hb, -⟩ := lmdeclr_elab hdr
     exact ⟨_, _, _, _, rfl, hb⟩
   | bits x k w q =>
     obtain ⟨specs, dd, we, wi, rfl, hb, -⟩ := lfield_bits h
     exact ⟨_, _, _, _, rfl, .inr (lmbase_of_lbase hb)⟩
-  | anon t q =>
+  | anon t q a =>
     obtain ⟨specs, r, k, c, rfl, -, -, hb, -⟩ := lfield_anon h
     exact ⟨_, _, _, _, rfl, .inr (lmbase_of_lbase hb)⟩
-  | flex x t c =>
-    obtain ⟨specs, dr, rfl, hdr⟩ := lfield_flex h
+  | flex x t c a =>
+    obtain ⟨specs, dr, rfl, hdr, -⟩ := lfield_flex h
     obtain ⟨t0, c0, hb, -⟩ := lmdeclr_elab hdr
     exact ⟨_, _, _, _, rfl, hb⟩
 
 /-- A member declaration of the fragment in a block (`LMem.inBlock`) has
 specifiers of `lbaseP`: a member of a floating type is not one. -/
 theorem lfield_lbaseP {sz : Ast.Expr → Option Int} {dm : DataModel} {E : TypeEnv} {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {d : Ast.StructDecl} {m : LMem}
-    (h : lfield sz st td d = some m) (hok : lmemOk dm E m = true) (hin : m.inBlock = true) :
+    {td : String → Option (CType × Bool)} {al : Option Nat} {d : Ast.StructDecl} {m : LMem}
+    (h : lfield al sz st td d = some m) (hok : lmemOk dm E m = true) (hin : m.inBlock = true) :
     ∃ specs ds ps t0 c0, d = .field specs ds ∧ lbaseP st td specs ps = some (t0, c0) := by
   have hl : ∀ {specs t c}, lbase st td specs = some (t, c) → lbaseP st td specs [] = some (t, c) := by
     intro specs t c h
     simp [lbaseP, h]
   cases m with
-  | plain x t c =>
-    obtain ⟨specs, dr, rfl, hdr⟩ := lfield_plain h
+  | plain x t c a =>
+    obtain ⟨specs, dr, rfl, hdr, -⟩ := lfield_plain h
     unfold lmdeclr at hdr
     split at hdr
     · rename_i hr
@@ -533,10 +560,10 @@ theorem lfield_lbaseP {sz : Ast.Expr → Option Int} {dm : DataModel} {E : TypeE
   | bits x k w q =>
     obtain ⟨specs, dd, we, wi, rfl, hb, -⟩ := lfield_bits h
     exact ⟨_, _, _, _, _, rfl, hl hb⟩
-  | anon t q =>
+  | anon t q a =>
     obtain ⟨specs, r, k, c, rfl, -, -, hb, -⟩ := lfield_anon h
     exact ⟨_, _, _, _, _, rfl, hl hb⟩
-  | flex x t c =>
+  | flex x t c a =>
     simp [LMem.inBlock] at hin
 
 theorem fltTy_size {dm : DataModel} (E : TypeEnv) :
@@ -586,7 +613,7 @@ theorem plainsOf_lookup_none {pms : List LMem} {y : String}
   | nil => rfl
   | cons a pms ih =>
     cases a with
-    | plain x t c =>
+    | plain x t c a =>
       have hxy : x ≠ y := fun e => h (by simp [LMem.name?, e])
       have : (y == x) = false := by simpa using Ne.symm hxy
       simp only [plainsOf, List.filterMap_cons, List.lookup_cons, this] at ih ⊢
@@ -596,10 +623,10 @@ theorem plainsOf_lookup_none {pms : List LMem} {y : String}
       refine ih (fun h' => h ?_)
       simp only [List.filterMap_cons, LMem.name?]
       cases x <;> simp [h']
-    | anon t q =>
+    | anon t q a =>
       simp only [plainsOf, List.filterMap_cons] at ih ⊢
       exact ih (fun h' => h (by simpa [LMem.name?] using h'))
-    | flex x t c =>
+    | flex x t c a =>
       simp only [plainsOf, List.filterMap_cons] at ih ⊢
       exact ih (fun h' => h (by simp only [List.filterMap_cons, LMem.name?]; exact List.mem_cons_of_mem _ h'))
 
@@ -613,8 +640,8 @@ def OwnQ (mq : List ((CompositeKind × String × String) × Bool × Bool)) (K : 
 
 theorem OwnQ.plain {mq : List ((CompositeKind × String × String) × Bool × Bool)} {K : CompositeKind}
     {c : String} {pms : List LMem} {cqs : List String} (h : OwnQ mq K c pms cqs) {y : String}
-    {ty : CType} (cq : Bool) (hy : (plainsOf pms).lookup y = none) :
-    OwnQ (if cq then ((K, c, y), true, false) :: mq else mq) K c (pms ++ [.plain y ty cq]) cqs := by
+    {ty : CType} (cq : Bool) (al : Nat) (hy : (plainsOf pms).lookup y = none) :
+    OwnQ (if cq then ((K, c, y), true, false) :: mq else mq) K c (pms ++ [.plain y ty cq al]) cqs := by
   intro k' f
   rw [plainsOf_snoc_plain, lookup_append']
   by_cases e : k' = K ∧ f = y
@@ -835,16 +862,16 @@ theorem TyAgP.close {dm : DataModel} (hs : PSane dm) {P : List (CompositeKind ×
       0 < szOf dm σL.tags m.ty := by
     intro m hm'
     rw [hcm] at hm'
-    rcases hinv m hm' with ⟨c, hc⟩ | ⟨-, len, hlen, e⟩ | ⟨⟨_, hc⟩, -⟩
+    rcases hinv m hm' with ⟨c, _, hc⟩ | ⟨-, len, hlen, e⟩ | ⟨⟨_, _, hc⟩, -⟩
     · have := hms _ hc
       simp only [lmemOk, Bool.and_eq_true] at this
-      exact memTy_size hs σL.tags h.pos _ this.1.1
+      exact memTy_size hs σL.tags h.pos _ this.1.1.1
     · rw [e]
       exact objTy_size hs σL.tags h.pos _ (by simp [objTy]; omega)
     · have := hms _ hc
       simp only [lmemOk] at this
       split at this
-      · exact objTy_size hs σL.tags h.pos _ this
+      · exact objTy_size hs σL.tags h.pos _ (Bool.and_eq_true_iff.1 this).1
       · cases this
   have hszE : ∀ m ∈ ci.decl.members, szE dm (ci :: σL.tags) m.ty = szE dm σL.tags m.ty := by
     intro m hm'
@@ -920,7 +947,7 @@ theorem TyAgP.close {dm : DataModel} (hs : PSane dm) {P : List (CompositeKind ×
           decide_eq_true_eq] at this
         exact ⟨this.2.1.2, this.2.2⟩
       rw [hcm] at hm'
-      rcases hinv m hm' with ⟨c, hc⟩ | ⟨hr, -⟩ | ⟨-, hd⟩
+      rcases hinv m hm' with ⟨c, _, hc⟩ | ⟨hr, -⟩ | ⟨-, hd⟩
       · intro e
         have := nodup_filterMap_eq LMem.name? ms hnd _ hc _ hbm m.name rfl (by simp [LMem.name?, e])
         cases this
