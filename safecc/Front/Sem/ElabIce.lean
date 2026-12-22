@@ -119,7 +119,7 @@ theorem iceVal_run : ∀ (e : Ast.Expr) {k : IntKind} {x : Int}, iceVal dm σ e 
     exact ⟨by simp [qty, h1], fun m => by simpa [qrun] using h2 m⟩
   | .unary op e, k, x, h => by
     simp only [iceVal, iceValS] at h
-    rcases he : iceValS dm σ (fun _ => none) e with _ | ⟨k0, x0⟩ <;> rw [he] at h
+    rcases he : iceValS dm σ (fun _ => none) (fun _ => none) e with _ | ⟨k0, x0⟩ <;> rw [he] at h
     · cases h
     obtain ⟨q1, r1⟩ := iceVal_run e he
     have r1' := IceRun.conv k0 r1
@@ -158,7 +158,7 @@ theorem iceVal_run : ∀ (e : Ast.Expr) {k : IntKind} {x : Int}, iceVal dm σ e 
     simp [h1, h2, h3, h4] at h
   | .cast tn e, k, x, h => by
     simp only [iceVal, iceValS] at h
-    rcases he : iceValS dm σ (fun _ => none) e with _ | ⟨k0, x0⟩ <;>
+    rcases he : iceValS dm σ (fun _ => none) (fun _ => none) e with _ | ⟨k0, x0⟩ <;>
       rcases ht0 : ltyName σ.stags (fun _ => none) tn with _ | t <;>
       rw [he, ht0] at h <;> try simp at h
     cases t <;> simp only [Option.some.injEq, Prod.mk.injEq, reduceCtorEq] at h
@@ -171,7 +171,7 @@ theorem iceVal_run : ∀ (e : Ast.Expr) {k : IntKind} {x : Int}, iceVal dm σ e 
     exact (IceRun.conv k0 r1).map (fun m => by simp [SV.toInt, pure, Except.pure])
   | .binary op a b, k, x, h => by
     simp only [iceVal, iceValS] at h
-    rcases hea : iceValS dm σ (fun _ => none) a with _ | ⟨ka, xa⟩ <;> rcases heb : iceValS dm σ (fun _ => none) b with _ | ⟨kb, xb⟩ <;>
+    rcases hea : iceValS dm σ (fun _ => none) (fun _ => none) a with _ | ⟨ka, xa⟩ <;> rcases heb : iceValS dm σ (fun _ => none) (fun _ => none) b with _ | ⟨kb, xb⟩ <;>
       rw [hea, heb] at h <;> simp only [reduceCtorEq] at h
     obtain ⟨qa, ra⟩ := iceVal_run a hea
     obtain ⟨qb, rb⟩ := iceVal_run b heb
@@ -237,8 +237,8 @@ theorem iceVal_run : ∀ (e : Ast.Expr) {k : IntKind} {x : Int}, iceVal dm σ e 
           Functor.map, Except.map])
   | .cond c a b, k, x, h => by
     simp only [iceVal, iceValS] at h
-    rcases hec : iceValS dm σ (fun _ => none) c with _ | ⟨kc, xc⟩ <;> rcases hea : iceValS dm σ (fun _ => none) a with _ | ⟨ka, xa⟩ <;>
-      rcases heb : iceValS dm σ (fun _ => none) b with _ | ⟨kb, xb⟩ <;>
+    rcases hec : iceValS dm σ (fun _ => none) (fun _ => none) c with _ | ⟨kc, xc⟩ <;> rcases hea : iceValS dm σ (fun _ => none) (fun _ => none) a with _ | ⟨ka, xa⟩ <;>
+      rcases heb : iceValS dm σ (fun _ => none) (fun _ => none) b with _ | ⟨kb, xb⟩ <;>
       rw [hec, hea, heb] at h <;> simp only [reduceCtorEq, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     obtain ⟨qc, rc⟩ := iceVal_run c hec
@@ -279,7 +279,7 @@ theorem iceVal_run : ∀ (e : Ast.Expr) {k : IntKind} {x : Int}, iceVal dm σ e 
     simp [iceVal, iceValS] at h
   | .sizeofE e, k, x, h => by
     simp only [iceVal, iceValS] at h
-    rcases he : iceValS dm σ (fun _ => none) e with _ | ⟨k0, x0⟩ <;> rw [he] at h
+    rcases he : iceValS dm σ (fun _ => none) (fun _ => none) e with _ | ⟨k0, x0⟩ <;> rw [he] at h
     · cases h
     obtain ⟨z, hz, hz'⟩ := Option.map_eq_some_iff.1 h
     simp only [Prod.mk.injEq] at hz'

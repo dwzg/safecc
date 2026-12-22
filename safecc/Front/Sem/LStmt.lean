@@ -132,11 +132,12 @@ def szScope : Ast.Expr → Option Nat
 
 /-- The type and the value of an integer constant expression of the
 fragment with the identifiers `σ` in scope (§6.6p6): as `iceVal`, with
+casts to the types typedef names in scope name (§6.7.8p3), and with
 `sizeof` of the objects and `sizeof` and `_Alignof` of the types in scope
 (`szScope`): the values of enumerators (§6.7.2.2p2), the sizes of the
 arrays declarators declare (§6.7.6.2p1) and the expressions of static
 assertions (§6.7.10p1). -/
-def iceT (e : Ast.Expr) : Option (IntKind × Int) := iceValS dm σ (szScope dm σ) e
+def iceT (e : Ast.Expr) : Option (IntKind × Int) := iceValS dm σ σ.tds (szScope dm σ) e
 
 /-- The identifiers `σ` after the enumerators `items` of an enumeration
 (§6.7.2.2), where an enumerator without a value has the value `next`, or
@@ -2296,8 +2297,8 @@ theorem iceT_congr {dm : DataModel} {σ τ : PEnv} (h : σ.SE τ) (ht : σ.tags 
     funext e
     cases e <;> simp only [szScope, szShape_se h, pty_congr h ht hm, ht, hs, h.tds]
   funext e
-  simp only [iceT, hz]
-  exact iceValS_congrE dm τ _ (fun y => congrFun h.ecs y) e
+  simp only [iceT, hz, h.tds]
+  exact iceValS_congrE dm τ _ _ (fun y => congrFun h.ecs y) e
 
 theorem iceT_sim {dm : DataModel} {σ τ : PEnv} (h : σ.Sim τ) : iceT dm σ = iceT dm τ :=
   iceT_congr h.ids h.tags h.stags (member_congr h.tags h.cq h.bits h.flex)

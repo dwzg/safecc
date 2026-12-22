@@ -4914,4 +4914,22 @@ int main(void) { for (int i = 0; i < 3; i++) for (int j = 0; j < W; j++) grid[i]
 #guard bothReject "int main(void) { int (*p)[0]; return 0; }"
 #guard bothReject "int main(void) { int n = 3; int (*p)[n]; return 0; }"
 
+-- casts to types that typedef names name in integer constant expressions
+-- (§6.6p6, §6.7.8p3), and `offsetof` (§7.19p3) in the initializers of
+-- objects with static storage duration (§6.7.9p4)
+def offInit : String := "typedef unsigned long size_t; typedef short s16; typedef unsigned char u8; struct in { int a; char t[6]; }; struct cfg { char name[10]; s16 port; struct in in, two; int *p; };
+_Static_assert((size_t)-1 > 0 && (s16)65535 == -1 && (u8)300 == 44, \"casts\"); enum { K = (u8)(256 + sizeof(struct cfg)) }; static int tab[(size_t)3];
+struct field { const char *key; size_t off, size; }; static const struct field fields[] = { { \"name\", (size_t)&((struct cfg *)0)->name, sizeof(((struct cfg *)0)->name) }, { \"port\", ((size_t)&((struct cfg *)0)->port), 2 }, { \"in\", (size_t)&((struct cfg *)0)->two.t, 1 }, { \"p\", (size_t)&(*(struct cfg *)0).p, sizeof(int *) } };
+static unsigned end = (unsigned)&((struct cfg *)0)->p + 8;
+int main(void) { struct cfg c = { \"ab\", 5, { 1, \"xy\" }, { 2, \"pqrs\" }, 0 }; int r = 0; for (unsigned i = 0; i < sizeof fields / sizeof fields[0]; i++) r += (int)(fields[i].off + fields[i].size);
+  char *b = (char *)&c; r += *(s16 *)(b + fields[1].off) + (b[fields[2].off] == 'p'); return r + K + (int)(sizeof tab / sizeof tab[0]) + end; }"
+#guard lunitOf offInit == some ["main"]
+#guard coreRun offInit == some 204
+-- the address of an object is no integer constant (§6.6p8), nor has an
+-- offset a value that its type does not represent (§6.3.2.3p6), nor one
+-- made by moving a pointer that points into no object (§6.5.6p8)
+#guard bothReject "int x; long y = (long)&x; int main(void) { return y == 0; }"
+#guard lunitOf "struct s { char a[300]; char b; }; unsigned char o = (unsigned char)&((struct s *)0)->b; int main(void) { return o; }" == none
+#guard lunitOf "struct s { int a[3]; }; unsigned long o = (unsigned long)&((struct s *)0)->a[1]; int main(void) { return o; }" == none
+
 end SemTests

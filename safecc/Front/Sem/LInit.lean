@@ -51,7 +51,7 @@ def LCRel (ptrs : String → Pointer) (tab : String → Option (Nat × Nat)) : L
   | .int x, v => v = .int x
   | .obj y off, v => ∃ sz al, tab y = some (sz, al) ∧ off ≤ sz ∧
       v = .ptr ⟨(ptrs y).prov, (ptrs y).addr + off⟩
-  | .addr a, v => ∃ q, v = .ptr q ∧ q.addr = a
+  | .addr a z, v => ∃ q, v = .ptr q ∧ q.addr = a ∧ (z = true → q.prov = .empty)
   | .fn _, v => ∃ q, v = .ptr q
 
 section
@@ -108,7 +108,9 @@ theorem lcpconv_ok {m : Mem} (hm : LMemOk dm ptrs tab fns m) {E : TypeEnv} {t : 
   · simp only [lcpconv, Option.some.injEq] at h
     subst h
     cases hv
-    exact ⟨_, rfl, _, rfl, intToPtr_addr _ _⟩
+    refine ⟨_, rfl, _, rfl, intToPtr_addr _ _, fun h0 => ?_⟩
+    simp only [beq_iff_eq] at h0
+    simp only [Mem.intToPtr, SV.toInt, h0, ↓reduceIte]; rfl
   · obtain ⟨sz, al0, hy, hoff, rfl⟩ := hv
     rcases hs : sizeAlign dm E t with _ | ⟨n, al⟩
     · simp only [lcpconv, hs, Option.some.injEq] at h
@@ -133,15 +135,15 @@ theorem lcpconv_ok {m : Mem} (hm : LMemOk dm ptrs tab fns m) {E : TypeEnv} {t : 
           exact absurd ⟨h'.2.1, h'.2.2⟩ this
         · rfl
       · simp [lcpconv, hs, hy, hc] at h
-  · obtain ⟨q, rfl, rfl⟩ := hv
+  · obtain ⟨q, rfl, rfl, hz⟩ := hv
     rcases hs : sizeAlign dm E t with _ | ⟨n, al⟩
     · simp only [lcpconv, hs, Option.some.injEq] at h
       subst h
-      exact ⟨_, by simp [pconv, hs, pure, Except.pure], q, rfl, rfl⟩
+      exact ⟨_, by simp [pconv, hs, pure, Except.pure], q, rfl, rfl, hz⟩
     · by_cases hc : al = 0 ∨ q.addr % al = 0
       · simp only [lcpconv, hs, hc, ↓reduceIte, Option.some.injEq] at h
         subst h
-        refine ⟨_, ?_, q, rfl, rfl⟩
+        refine ⟨_, ?_, q, rfl, rfl, hz⟩
         simp only [pconv, hs]
         split
         · rename_i h'
@@ -167,11 +169,16 @@ theorem lcmem_ok (hm : ∀ y sz al, tab y = some (sz, al) →
       rw [Nat.mod_eq_of_lt (by omega)]
       omega
     · simp [lcmem, hy, hc] at h
-  · obtain ⟨q, rfl, rfl⟩ := hv
+  · obtain ⟨q, rfl, rfl, hz⟩ := hv
     simp only [lcmem, Option.some.injEq] at h
     subst h
-    exact ⟨_, rfl, rfl⟩
+    exact ⟨_, rfl, rfl, hz⟩
   · cases h
+
+theorem qmapM_of {r : Mem → Except Err (SV × Mem × BFoot)} {g : Mem → SV → Except UB (SV × Mem)}
+    {m m1 m2 : Mem} {v w : SV} {f : BFoot} (h1 : r m = .ok (v, m1, f)) (h2 : g m1 v = .ok (w, m2)) :
+    qmapM r g m = .ok (w, m2, f) := by
+  simp [qmapM, h1, h2, lift, Except.mapError, bind, Except.bind, pure, Except.pure]
 
 theorem union_empty : BFoot.union {} {} = {} := rfl
 theorem seq_empty : BFoot.seq {} {} = {} := rfl
@@ -233,7 +240,7 @@ theorem lcarm_ok {m : Mem} (hm : LMemOk dm ptrs tab fns m) {t : CType} {c : Opti
   rcases v with x | _ | _ | _ <;> simp [lcint] at h
   subst h
   cases hv
-  exact ⟨_, qmap_of hr rfl, _, rfl, rfl⟩
+  exact ⟨_, qmap_of hr rfl, _, rfl, rfl, fun _ => rfl⟩
 
 theorem lcval_of {m : Mem} {e : Ast.Expr}
     (ih : ∀ {w : LCV}, lcrun dm ptrs tab σ e = some w →
@@ -485,7 +492,26 @@ theorem lcrun_ok {m : Mem} (hm : LMemOk dm ptrs tab fns m) (hf : FnsIn fns σ) :
     rcases lt with _ | ⟨_ | k | _ | ⟨q0, t0⟩ | _ | _ | _⟩
     case some.int =>
       rcases oc with _ | ⟨_ | _ | _ | ⟨q, t⟩ | _ | _ | _⟩
-      case some.pointer => simp at h
+      case some.pointer =>
+        simp only at h ⊢
+        rcases hv : (lcrun dm ptrs tab σ e).bind (lcconv (qty dm σ e)) with _ | v <;> rw [hv] at h
+        · cases h
+        obtain ⟨sv, h1, h2⟩ := lcval_of (lcrun_ok hm hf e) hv
+        rcases v with x | ⟨y, off⟩ | ⟨a, _ | _⟩ | g
+        · cases h
+        · cases h
+        · cases h
+        · simp only at h
+          split at h
+          · rename_i hc
+            cases h
+            obtain ⟨q, rfl, rfl, hz⟩ := h2
+            have hp : pToInt dm k m q = .ok (.int (q.addr : Int), m) := by
+              simp [pToInt, hc.1, Mem.ptrToInt, hz rfl, hc.2, pure, Except.pure]
+            refine ⟨_, ?_, rfl⟩
+            exact qmapM_of h1 hp
+          · cases h
+        · cases h
       all_goals
         simp only at h ⊢
         rcases hv : (lcrun dm ptrs tab σ e).bind (lcconv (qty dm σ e)) with _ | v <;> rw [hv] at h

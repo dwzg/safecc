@@ -1290,6 +1290,15 @@ inductive LCK where
   | addr
   deriving DecidableEq
 
+/-- Whether the address constant `e` is made from an integer constant, by
+casts, members, subscripts, `&` and `*`, and so is the address of no object:
+the expansion of `offsetof` (§7.19p3), `&((T *)0)->m`. -/
+def lintAddr : Ast.Expr → Bool
+  | .const (.int ..) => true
+  | .paren e | .cast _ e | .member e _ _ | .index e _ => lintAddr e
+  | .unary op e => (op == "&" || op == "*") && lintAddr e
+  | _ => false
+
 mutual
 /-- What kind of constant expression `e` is, with the identifiers `σ` at
 file scope, where each object has static storage duration (§6.2.4p3),
@@ -1306,8 +1315,11 @@ duration) or a function (§6.3.2.1p3, p4), or by an integer constant cast
 to a pointer type (§6.6p9); an address constant plus or minus an integer
 constant expression is one too (§6.6p7). Neither accesses the value of an object
 (§6.6p9), nor has an assignment, increment, decrement, call or comma
-operator (§6.6p3); this fragment has no other forms (§6.6p10), and no
-`_Generic` or compound literal in them. -/
+operator (§6.6p3). Of the other forms an implementation may accept (§6.6p10) the
+fragment has the address of a member at an integer address (`lintAddr`)
+cast to an integer type, which `offsetof` expands to and which is an
+integer constant expression (§7.19p3); it has no `_Generic` or compound
+literal in them. -/
 def lconstK (σ : PEnv) : Ast.Expr → Option LCK
   | .const _ => some .arith
   | .string _ => some .addr
@@ -1342,6 +1354,7 @@ def lconstK (σ : PEnv) : Ast.Expr → Option LCK
     | some .arith, some (.pointer ..) => some .addr
     | some .arith, some _ => some .arith
     | some .addr, some (.pointer ..) => some .addr
+    | some .addr, some (.int _) => if lintAddr e then some .arith else none
     | _, _ => none
   | .binary op a b =>
     match op, lconstK σ a, lconstK σ b with
@@ -1410,12 +1423,13 @@ correctly aligned (§6.3.2.3p7), the access of the value of an object
 /-- The value of a constant expression of the fragment (§6.6): an
 integer (§6.6p6, p8); a pointer to the object of static storage duration
 of the identifier `y`, `off` bytes from its start (§6.6p9); a pointer
-converted from an integer, at the address `a` (§6.3.2.3p5); or the pointer
+converted from an integer, at the address `a` (§6.3.2.3p5), which points
+into no object if `z`: it is made from the integer 0; or the pointer
 to the function `g` (§6.6p9, §6.3.2.1p4). -/
 inductive LCV where
   | int (x : Int)
   | obj (y : String) (off : Nat)
-  | addr (a : Nat)
+  | addr (a : Nat) (z : Bool)
   | fn (g : String)
 
 /-- The size and the alignment of the object with static storage
@@ -1458,7 +1472,7 @@ for `t`, to itself. The pointer to a function is not converted here. -/
 def lcpconv (E : TypeEnv) (tab : String → Option (Nat × Nat)) (t : CType) (v : LCV) :
     Option LCV :=
   match v with
-  | .int x => some (.addr (dm.convert .ulong x).toNat)
+  | .int x => some (.addr (dm.convert .ulong x).toNat ((dm.convert .ulong x).toNat == 0))
   | .obj y off =>
     match sizeAlign dm E t with
     | some (_, al) =>
@@ -1466,7 +1480,7 @@ def lcpconv (E : TypeEnv) (tab : String → Option (Nat × Nat)) (t : CType) (v 
       | some (_, oal) => if al = 0 ∨ (0 < oal ∧ oal % al = 0 ∧ off % al = 0) then some v else none
       | none => none
     | none => some v
-  | .addr a =>
+  | .addr a _ =>
     match sizeAlign dm E t with
     | some (_, al) => if al = 0 ∨ a % al = 0 then some v else none
     | none => some v
@@ -1487,7 +1501,7 @@ constant the null pointer, a pointer converted as if by assignment. -/
 def lcarm (E : TypeEnv) (tab : String → Option (Nat × Nat)) (t : CType) (c : Option Cl)
     (v : Option LCV) : Option LCV :=
   match c.map Cl.vt with
-  | some (.int _) => (v.bind lcint).map fun _ => .addr 0
+  | some (.int _) => (v.bind lcint).map fun _ => .addr 0 true
   | _ => lcptr dm E tab t c v
 
 /-- The member at offset `o` of what the value `v` points to (§6.5.2.3p3,
@@ -1498,7 +1512,7 @@ def lcmem (tab : String → Option (Nat × Nat)) (v : LCV) (o : Nat) : Option LC
     match tab y with
     | some (sz, _) => if off + o ≤ sz then some (.obj y (off + o)) else none
     | none => none
-  | .addr a => some (.addr ((a + o) % 2 ^ (8 * dm.sizeofPointer)))
+  | .addr a z => some (.addr ((a + o) % 2 ^ (8 * dm.sizeofPointer)) z)
   | .int _ | .fn _ => none
 
 /-- What a constant expression of the fragment evaluates to (`qrun`), the
@@ -1552,7 +1566,12 @@ def lcrun (ptrs : String → Pointer) (tab : String → Option (Nat × Nat)) (σ
       | none => none
   | .cast tn e =>
     match ltyName σ.stags σ.tds tn, (qty dm σ e).map Cl.vt with
-    | some (.int _), some (.pointer ..) => none
+    -- a pointer into no object converted to an integer is its address
+    -- (§6.3.2.3p6), as in `offsetof` (§7.19p3)
+    | some (.int k), some (.pointer ..) =>
+      match (lcrun ptrs tab σ e).bind (lcconv (qty dm σ e)) with
+      | some (.addr a true) => if k ≠ .bool ∧ dm.inRange k (a : Int) then some (.int a) else none
+      | _ => none
     | _, _ =>
       match (lcrun ptrs tab σ e).bind (lcconv (qty dm σ e)) with
       | some v =>
