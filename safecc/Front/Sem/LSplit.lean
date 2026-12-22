@@ -143,11 +143,9 @@ theorem ldecl_single {dm : DataModel} {ec : String → Option Int} {st : String 
     declSingle d = true := by
   unfold ldecl at h
   split at h
-  · rename_i specs ptrs dd init
-    split at h
-    · rename_i tc0 hb
-      simp [declSingle, lbaseP_single hb]
-    · cases h
+  · obtain ⟨r', h, -⟩ := Option.map_eq_some_iff.1 h
+    obtain ⟨ps, tc, hb⟩ := ldeclr_lbaseP h
+    simp [declSingle, lbaseP_single hb]
   · cases h
 
 theorem ltdef_single {dm : DataModel} {σ : PEnv} {d : Ast.Decl} {r : String × CType × Bool}

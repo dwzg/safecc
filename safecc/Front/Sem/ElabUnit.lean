@@ -519,7 +519,8 @@ theorem elabDecl_fileG {ec : String → Option Int} {sts : String → Option (Co
     (hsp : ∀ info s1, elabSpecs fuel specs s0 = .ok (info, s1) → s1 = s ∧
       ∀ ps t0 c0, lbaseP sts td specs' ps = some (t0, c0) →
         info = { ty := { ty := t0, const := c0 }, storage := ostg ext st })
-    (hst : st = true → ext = false) (hone0 : s0.ids.length ≤ 1) (hft : isFunc t = false)
+    (hst : st = true → ext = false) (ht : TagsOk sts s) (htd : TdOk td s.ids)
+    (hone0 : s0.ids.length ≤ 1) (hft : isFunc t = false)
     (hl : s.links.lookup x = none) (hm : s.multi = false) (hfi : s.funIdx x = none)
     (ho : s.objIdx x = none) (hint : s.links.any (fun l => l.2.1 == x && l.2.2) = false)
     (hsi : ∀ th i0 r s9, init = some (unbraceAt t i0) →
@@ -535,7 +536,7 @@ theorem elabDecl_fileG {ec : String → Option Int} {sts : String → Option (Co
     unfold ostg; cases ext <;> cases st <;> simp
   have hss : (ostg ext st == some "static") = st := by
     unfold ostg; cases ext <;> cases st <;> simp_all
-  obtain ⟨th, hth⟩ := elabDecl_fileObj hs hia hd hstg hsp hone0 hft
+  obtain ⟨th, hth⟩ := elabDecl_fileObj hs hia hd hstg hsp ht htd hone0 hft
     (fun cn s1 h1 => by have := linkName_newO hstg hl hm h1; rw [hss] at this; exact this) h
   refine ⟨th, ?_⟩
   have hint' : ((x, x, st) :: s.links).any (fun l => l.2.1 == x && l.2.2) = st := by
@@ -2179,29 +2180,14 @@ theorem lcomposite_init (T0 t T : CType)
     · simp only [lcomposite, h0, ↓reduceIte, ha]
     · simp only [lcomposite, h0, ↓reduceIte, Bool.false_eq_true]
 
-theorem ptrDecl_notFunc : ∀ (ptrs : List (List String)) (tc : CType × Bool), isFunc tc.1 = false →
-    isFunc (ptrDecl tc ptrs).1 = false
-  | [], _, h => h
-  | _ :: qs, (_, _), _ => ptrDecl_notFunc qs _ rfl
-
 /-- A declaration of the fragment declares no function (§6.7.6.3). -/
 theorem ldecl_notFunc {ec : String → Option Int} {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {d : Ast.Decl}
     {x : String} {t : CType} {c : Bool} {i : Option Ast.Init} {ids : List (List (String × Binding))}
     (htd : TdOk td ids) (h : ldecl dm ec st td d = some (x, t, c, i)) :
     isFunc t = false := by
-  obtain ⟨specs, ptrs, dd, t0, c0, i0, -, -, hb, -, hdd, -⟩ := ldecl_some h
-  rcases ldirect_cases dd hdd with ⟨-, rfl⟩ | ⟨e, n, rfl⟩
-  · refine ptrDecl_notFunc ptrs _ ?_
-    rcases lbaseP_cases hb with hb | ⟨-, -, -, rfl⟩
-    · rcases lbase_cases hb with ⟨_, _, _, _, rfl⟩ | ⟨_, _, _, _, _, _, _, rfl⟩ |
-        ⟨_, _, _, -, -, -, hty, rfl⟩ | ⟨_, _, _, rfl⟩
-      · rfl
-      · rfl
-      · exact (htd _ _ _ hty).2.2
-      · rfl
-    · rfl
-  · rfl
+  obtain ⟨specs, dr, i0, -, -, hdr⟩ := ldecl_some h
+  exact ldeclr_notFunc htd.shape hdr
 
 theorem isFunc_lfill {E : TypeEnv} {t : CType} (h : objTy E (lfill t) = true) :
     isFunc t = false := by
@@ -2281,7 +2267,8 @@ theorem UInv.objG (hs : PSane dm) {σ : PEnv} {s0 s s' : Elab.St} {specs specs' 
     have kp := k.prog
     simp only [progOf, Prod.mk.injEq] at kp
     exact ⟨kp.1, kp.2.1, kp.2.2.2.2.2.2.2.1⟩
-  obtain ⟨th, hth⟩ := elabDecl_fileG hs.sane (IceAgrees.ofEcs ⟨h.edm, h.enum, h.ft.tagsOk⟩) hd hsp (fun e => (hst e).1) hone0 hft hl h.multi hfi hob hint0
+  obtain ⟨th, hth⟩ := elabDecl_fileG hs.sane (IceAgrees.ofEcs ⟨h.edm, h.enum, h.ft.tagsOk⟩) hd hsp (fun e => (hst e).1)
+    h.ft.tagsOk h.tdef hone0 hft hl h.multi hfi hob hint0
     hsi he
   have hbound : ∀ y ∈ pre.map (·.1), ∃ r ps, (σ.bind x (.obj T c (ptrs x))).ids y =
       some (.fn y r ps) := fun y hy => by
@@ -2667,7 +2654,8 @@ theorem UInv.redeclG (hs : PSane dm) {σ : PEnv} {s0 s s' : Elab.St}
   obtain ⟨hT0, hc0, rfl⟩ := hob
   have hstg : ostg ext st = none ∨ ostg ext st = some "extern" ∨ ostg ext st = some "static" := by
     unfold ostg; cases ext <;> cases st <;> simp
-  obtain ⟨th, hth⟩ := elabDecl_fileObj hs.sane (IceAgrees.ofEcs ⟨h.edm, h.enum, h.ft.tagsOk⟩) hd hstg hsp hone0 (ldecl_notFunc h.tdef hd)
+  obtain ⟨th, hth⟩ := elabDecl_fileObj hs.sane (IceAgrees.ofEcs ⟨h.edm, h.enum, h.ft.tagsOk⟩) hd hstg hsp
+    h.ft.tagsOk h.tdef hone0 (ldecl_notFunc h.tdef hd)
     (lk := s.links) (fun cn s1 h1 => by
       obtain ⟨rfl, rfl⟩ := linkName_oldO hl hids h1
       exact ⟨rfl, rfl⟩) he
@@ -2847,7 +2835,7 @@ theorem lfileDecl_some {ec : String → Option Int} {st : String → Option (Com
   · rename_i x' t' c' i' hd
     simp only [Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := h
-    obtain ⟨sp, ps, dd, _, _, i0, rfl, -⟩ := ldecl_some hd
+    obtain ⟨sp, dr, i0, rfl, -⟩ := ldecl_some hd
     exact ⟨_, _, _, rfl, hd, .inl ⟨rfl, rfl⟩⟩
   · split at h
     · rename_i d' he
@@ -2892,8 +2880,7 @@ theorem UInv.fileObj (hs : PSane dm) {σ σ2 : PEnv} {s s' : Elab.St} {dcl : Ast
     (he : elabDecl dcl s = .ok (out, s')) :
     UInv dm ptrs FS pre OS os2 σ2 s' := by
   obtain ⟨specs, specs', ds, rfl, hdl, hx⟩ := lfileDecl_some hd
-  obtain ⟨_, ptrs', _, t0, c0, _, he', -, hb, -⟩ := ldecl_some hdl
-  cases he'
+  obtain ⟨ps0, ⟨t0, c0⟩, hb⟩ := ldecl_lbaseP hdl
   rcases hx with ⟨rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, hn⟩
   · exact h.lobj (ext := false) (st := false) hs hdl (fun info s1 h1 => by
       obtain ⟨rfl, rfl⟩ := elabSpecs_lbaseP hb h.ft.tagsOk h.tdef h1
@@ -3305,13 +3292,13 @@ the type `t` (§6.7.8p3, §6.2.1p4). -/
 theorem UInv.bindTdef {σ : PEnv} {s : Elab.St} {x : String} {t : CType} {c : Bool}
     (h : UInv dm ptrs FS pre OS opre σ s) (hx : σ.ids x = none ∨ σ.ids x = some (.tdef t c))
     (hf : ∀ k, t ≠ .float k)
-    (hfn : isFunc t = false) (hot : objTy σ.tags t = true) :
+    (hot : objTy σ.tags t = true) :
     UInv dm ptrs FS pre OS opre (σ.bind x (.tdef t c))
       { s with ids := bindIds s.ids x (.typedef { ty := t, const := c }) } := by
   refine ⟨⟨h.edm, h.guard, h.ft.keep rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,
     by cases s.ids <;> simp [bindIds], h.dcall, fun y dd hy => ?_, fun y r ps hy => ?_,
     fun y t' c' p hy => ?_, fun y g r ps hy => ?_, fun y w hy => ?_,
-    h.tdef.bind h.scope x _ _ (fun _ _ e => by cases e; exact ⟨rfl, hf, hfn⟩),
+    h.tdef.bind h.scope x _ _ (fun _ _ e => by cases e; exact ⟨rfl, hf, objTy_shape hot⟩),
     fun y t' c' hy => by
       simp only [PEnv.bind] at hy ⊢
       split at hy
@@ -3370,7 +3357,8 @@ theorem UInv.tdefDecl (hs : PSane dm) {σ : PEnv} {s s' : Elab.St} {d : Ast.Decl
     (hx : σ.ids x = none ∨ σ.ids x = some (.tdef t c)) (he : elabDecl d s = .ok (out, s')) :
     UInv dm ptrs FS pre OS opre (σ.bind x (.tdef t c)) s' := by
   obtain ⟨specs, ds, rfl, hd, hot⟩ := ltdef_some htd
-  obtain ⟨specs', ptrs', dd, t0, c0, i0, he0, hi, hb, hq', hdd, hc⟩ := ldecl_some hd
+  obtain ⟨specs', dr, i0, he0, hi, hdr⟩ := ldecl_some hd
+  obtain ⟨ps0, t0, c0, hb, hD⟩ := ldeclr_elab hdr
   simp only [Ast.Decl.decl.injEq] at he0
   obtain ⟨rfl, rfl⟩ := he0
   obtain rfl : i0 = none := by
@@ -3378,10 +3366,9 @@ theorem UInv.tdefDecl (hs : PSane dm) {σ : PEnv} {s s' : Elab.St} {d : Ast.Decl
     | none => rfl
     | some _ => cases hi
   obtain ⟨-, rfl⟩ := elabDecl_tdef
-    (fun _ _ _ h1 => elabSpecs_stor (by decide) hb h.ft.tagsOk h.tdef h1) hq'
-    (sizeOk_lsize hs.sane (IceAgrees.ofEcs ⟨h.edm, h.enum, h.ft.tagsOk⟩)) hdd he
-  rw [hc]
-  exact h.bindTdef hx (fun k e => by subst e; simp [objTy] at hot) (objTy_isFunc hot) hot
+    (fun _ _ _ h1 => elabSpecs_stor (by decide) hb h.ft.tagsOk h.tdef h1)
+    (hD s (sizeOk_lsize hs.sane (IceAgrees.ofEcs ⟨h.edm, h.enum, h.ft.tagsOk⟩)) h.ft.tagsOk h.tdef) he
+  exact h.bindTdef hx (fun k e => by subst e; simp [objTy] at hot) hot
 
 /-- The elaborator on a declaration at file scope of an object with
 `extern` and without an initializer (§6.7.1, §6.9.2p1) of an identifier
@@ -3404,7 +3391,8 @@ theorem UInv.extObj (hs : PSane dm) {σ : PEnv} {s0 s s' : Elab.St} {specs specs
   have hint0 : s.links.any (fun l => l.2.1 == x && l.2.2) = false :=
     any_links (fun l hl => (h.ls.links l hl).1) hl
   obtain ⟨th, hth⟩ := elabDecl_fileG (ext := true) (st := false) hs.sane
-    (IceAgrees.ofEcs ⟨h.edm, h.enum, h.ft.tagsOk⟩) hd hsp (by intro h; cases h) hone0 (ldecl_notFunc h.tdef hd) hl
+    (IceAgrees.ofEcs ⟨h.edm, h.enum, h.ft.tagsOk⟩) hd hsp (by intro h; cases h)
+    h.ft.tagsOk h.tdef hone0 (ldecl_notFunc h.tdef hd) hl
     h.multi hfi hob hint0 (fun _ _ _ _ hi => by cases hi) he
   simp only at hth
   subst hth
@@ -3449,8 +3437,7 @@ theorem UInv.extFile (hs : PSane dm) {σ : PEnv} {s s' : Elab.St} {dcl : Ast.Dec
     (he : elabDecl dcl s = .ok (out, s')) :
     UInv dm ptrs FS pre OS (opre ++ [(lextObj σ x t c, false)]) σ s' := by
   obtain ⟨specs, specs', ds, rfl, hdl, hx'⟩ := lfileDecl_some hd
-  obtain ⟨_, ptrs', _, t0, c0, _, he', -, hb, -⟩ := ldecl_some hdl
-  cases he'
+  obtain ⟨ps0, ⟨t0, c0⟩, hb⟩ := ldecl_lbaseP hdl
   rcases hx' with ⟨h1, -⟩ | ⟨-, rfl, -⟩ | ⟨h1, -⟩
   · cases h1
   · exact h.extObj hs hdl (fun info s1 h1 => by
@@ -3497,8 +3484,7 @@ theorem UInv.extAgain (hs : PSane dm) {σ : PEnv} {s s' : Elab.St} {dcl : Ast.De
     (he : elabDecl dcl s = .ok (out, s')) :
     UInv dm ptrs FS pre OS opre σ s' := by
   obtain ⟨specs, specs', ds, rfl, hdl, hx'⟩ := lfileDecl_some hd
-  obtain ⟨_, ptrs', _, t0, c0, _, he', -, hb, -⟩ := ldecl_some hdl
-  cases he'
+  obtain ⟨ps0, ⟨t0, c0⟩, hb⟩ := ldecl_lbaseP hdl
   obtain ⟨-, rfl, -⟩ : true = true ∧ specs = .storage "extern" :: specs' ∧ _ := by
     rcases hx' with ⟨h1, -⟩ | h2 | ⟨h1, -⟩
     · cases h1
@@ -3559,7 +3545,7 @@ theorem UInv.extAgain (hs : PSane dm) {σ : PEnv} {s s' : Elab.St} {dcl : Ast.De
   obtain ⟨th, hth⟩ := elabDecl_fileObj (stg := some "extern") hs.sane
     (IceAgrees.ofEcs ⟨h.edm, h.enum, h.ft.tagsOk⟩) hdl (.inr (.inl rfl)) (fun info s1 h1 => by
       obtain ⟨rfl, rfl⟩ := elabSpecs_extern hb h.ft.tagsOk h.tdef h1
-      exact ⟨rfl, fun _ t1 c1 h' => by cases lbaseP_unique hb h'; rfl⟩) h.one
+      exact ⟨rfl, fun _ t1 c1 h' => by cases lbaseP_unique hb h'; rfl⟩) h.ft.tagsOk h.tdef h.one
     (ldecl_notFunc h.tdef hdl) (fun cn s1 h1 => linkName_extO hl h.multi h1) he
   obtain ⟨T, s6, h6, rfl⟩ := hth
   have hfi5 : ∀ lk : List (String × Ident × Bool),
@@ -3674,7 +3660,8 @@ theorem UInv.tagTdef (hs : PSane dm) {σ σ1 : PEnv} {s s' : Elab.St} {d : Ast.D
   obtain ⟨specs, ds, he0, hdl, hot⟩ := ltdef_some hr
   simp only [Ast.Decl.decl.injEq, List.cons.injEq] at he0
   obtain ⟨⟨-, rfl⟩, rfl⟩ := he0
-  obtain ⟨specs', ptrs', dd, t0, c0, i0, he1, hi, hb, hq', hdd, hc⟩ := ldecl_some hdl
+  obtain ⟨specs', dr, i0, he1, hi, hdr⟩ := ldecl_some hdl
+  obtain ⟨ps0, t0, c0, hb, hD⟩ := ldeclr_elab hdr
   simp only [Ast.Decl.decl.injEq, List.cons.injEq, and_true] at he1
   obtain ⟨rfl, rfl⟩ := he1
   obtain rfl : i0 = none := by
@@ -3686,10 +3673,10 @@ theorem UInv.tagTdef (hs : PSane dm) {σ σ1 : PEnv} {s s' : Elab.St} {d : Ast.D
   obtain ⟨-, rfl⟩ := elabDecl_tdefAt (s0 := S)
     (fun info' s1 h1 => by
       rw [fuel_eq] at h1
-      exact elabSpecs_tdefSu hS2 h1) hq'
-    (sizeOk_lsize hs.sane (IceAgrees.ofEcs ⟨hU.edm, hU.enum, hU.ft.tagsOk⟩)) hdd he
-  rw [hc]
-  exact hU.bindTdef (.inl hx) (fun k e => by subst e; simp [objTy] at hot) (objTy_isFunc hot) hot
+      exact elabSpecs_tdefSu hS2 h1)
+    (hD S (sizeOk_lsize hs.sane (IceAgrees.ofEcs ⟨hU.edm, hU.enum, hU.ft.tagsOk⟩)) hU.ft.tagsOk
+      hU.tdef) he
+  exact hU.bindTdef (.inl hx) (fun k e => by subst e; simp [objTy] at hot) hot
 
 /-- The elaborator on a declaration of enumeration constants at file
 scope (§6.7.2.2), with a tag or without: the scopes agree after it, with

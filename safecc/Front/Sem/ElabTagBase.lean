@@ -950,13 +950,10 @@ theorem ldecl_su (ec : String → Option Int) (st : String → Option (Composite
     (td : String → Option (CType × Bool)) (u : Bool) (x : Option String)
     (members : List Ast.StructDecl) (ds : List Ast.InitDeclarator) :
     ldecl dm ec st td (.decl [.su u x members] ds) = none := by
-  unfold ldecl
-  split
-  · rename_i specs ptrs dd init he
-    simp only [Ast.Decl.decl.injEq] at he
-    obtain ⟨rfl, -⟩ := he
-    simp [lbaseP, lbase, primSpecs, suSpecs, tdSpecs, enumSpecs]
+  rcases h : ldecl dm ec st td (.decl [.su u x members] ds) with _ | r
   · rfl
+  · obtain ⟨ps, tc, hb⟩ := ldecl_lbaseP h
+    simp [lbaseP, lbase, primSpecs, suSpecs, tdSpecs, enumSpecs] at hb
 
 theorem ltagItem_ldecl {ec : String → Option Int} {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {σ : PEnv} {d : Ast.Decl}
@@ -966,13 +963,8 @@ theorem ltagItem_ldecl {ec : String → Option Int} {st : String → Option (Com
   · simp [ldecl] at h
   · rename_i u x members ds
     exfalso
-    unfold ldecl at h
-    split at h
-    · rename_i specs ptrs dd init he
-      simp only [Ast.Decl.decl.injEq] at he
-      obtain ⟨rfl, -⟩ := he
-      simp [lbaseP, lbase, primSpecs, suSpecs, tdSpecs, enumSpecs] at h
-    · cases h
+    obtain ⟨ps, tc, hb⟩ := ldecl_lbaseP h
+    simp [lbaseP, lbase, primSpecs, suSpecs, tdSpecs, enumSpecs] at hb
   · rfl
 
 theorem ltagOf_ldecl {ec : String → Option Int} {st : String → Option (CompositeKind × String)}
@@ -983,13 +975,8 @@ theorem ltagOf_ldecl {ec : String → Option Int} {st : String → Option (Compo
   · simp [ldecl] at h
   · rename_i u x members ds
     exfalso
-    unfold ldecl at h
-    split at h
-    · rename_i specs ptrs dd init he
-      simp only [Ast.Decl.decl.injEq] at he
-      obtain ⟨rfl, -⟩ := he
-      simp [lbaseP, lbase, primSpecs, suSpecs, tdSpecs, enumSpecs] at h
-    · cases h
+    obtain ⟨ps, tc, hb⟩ := ldecl_lbaseP h
+    simp [lbaseP, lbase, primSpecs, suSpecs, tdSpecs, enumSpecs] at hb
   · exfalso
     unfold ldecl at h
     split at h

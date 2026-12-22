@@ -1953,7 +1953,23 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
         rw [hvb] at wb
         split at h
         · rename_i hff
-          simp only [Bool.and_eq_true, Bool.not_eq_true'] at hff
+          simp only [Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at hff
+          rcases hff with hff | rfl
+          rotate_left
+          · simp only [condPtr, ↓reduceIte, Option.map_some, Option.some.injEq] at h
+            subst h
+            have nf : ∀ {t : CType}, (t = .void ∨ objTy σ.tags t = true) → fnTy σ.tags t = true →
+                False := by
+              intro t h1 h2
+              rcases h1 with rfl | h1
+              · simp [fnTy] at h2
+              · rw [fnTy_objTy h2] at h1; cases h1
+            rcases objTy_ptr.1 wa with ⟨v1, h1⟩ | ⟨rfl, h1⟩ <;>
+              rcases objTy_ptr.1 wb with ⟨v2, h2⟩ | ⟨rfl, h2⟩
+            · exact objTy_ptr.2 (.inl ⟨by simp [v1, v2], h1⟩)
+            · exact (nf h1 h2).elim
+            · exact (nf h2 h1).elim
+            · exact objTy_ptr.2 (.inr ⟨rfl, h1⟩)
           replace wa := objTy_ptr_old wa hff.1
           replace wb := objTy_ptr_old wb hff.2
           simp only [condPtr] at h
@@ -4185,9 +4201,45 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         rotate_left
         · cases ht
         rename_i hff
-        simp only [Bool.and_eq_true, Bool.not_eq_true'] at hff
         rw [hva] at tA evA wa
         rw [hvb] at tB evB wb
+        by_cases hfn : funTy ta = true ∧ ta = tb
+        · -- two pointers to functions of the same type
+          obtain ⟨hfa, rfl⟩ := hfn
+          have hpq : ∀ {q : Quals}, objTy σ.tags (.pointer q ta) = true → q = {} := by
+            intro q h
+            rcases objTy_ptr.1 h with ⟨-, rfl | h⟩ | ⟨h, -⟩
+            · cases hfa
+            · rw [objTy_funTy h] at hfa; cases hfa
+            · exact h
+          obtain rfl := hpq wa
+          obtain rfl := hpq wb
+          simp only [condPtr, ↓reduceIte, Option.map_some, Option.some.injEq] at ht
+          subst ht
+          have hq : (qty dm σ (.cond c0 a b)).map Cl.vt = some (.pointer {} ta) := by
+            rw [ht0]; rfl
+          have hnv : ∀ {x : Ast.Expr} {v : EV}, NVOk x v = true → v.t = .pointer {} ta →
+              v.nullVoid = false := by
+            intro x v nv tv
+            cases hn : v.nullVoid
+            · rfl
+            · have := (NVOk.null nv hn).1
+              rw [tv] at this
+              cases this
+              cases hfa
+          simp only [tA, tB, isFloat, isArith, Bool.or_false, Bool.false_and, Bool.false_eq_true,
+            ↓reduceIte, compatible_ptr wa, hnv nvA tA, hnv nvB tB, StateT.bind, StateT.pure, bind, Except.bind,
+            pure, Except.pure, Except.ok.injEq, Prod.mk.injEq, beq_self_eq_true] at he
+          obtain ⟨rfl, rfl⟩ := he
+          refine ⟨hk, rfl, rfl, rfl, rfl, (QR.cond evc evA evB).mono fun m _ w m' fp hw => ?_⟩
+          exact ⟨fp, by simpa [qrun, qval, hq, condArm, ptrConvRun, hpa, hpb, hva, hvb] using hw⟩
+        replace hff : funTy ta = false ∧ funTy tb = false := by
+          simp only [Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at hff
+          rcases hff with h | rfl
+          · exact h
+          · cases h : funTy ta
+            · exact ⟨rfl, rfl⟩
+            · exact absurd ⟨h, rfl⟩ hfn
         replace wa := objTy_ptr_old wa hff.1
         replace wb := objTy_ptr_old wb hff.2
         simp only [tA, tB, isFloat, isArith, Bool.or_false, Bool.false_and, Bool.false_eq_true,

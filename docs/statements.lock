@@ -1743,7 +1743,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: dd517f024a2321829d03315afbb7d2da11ffe16db1687c2bfd0667132f4cbee1
-body-digest: db3285d3b2f8c4c7c4bf425d4fa2385839b96233e19bd0ff8f24dbf22a9651db
+body-digest: 2abce86123e9a8c60909f7ead3ce2790b891e4370e3c76ac01993d8827655fbd
 body-aux: safecc.Front.Sem.lunitA._f, safecc.Front.Sem.lunitA.match_1, safecc.Front.Sem.lunitA.match_11, safecc.Front.Sem.lunitA.match_13, safecc.Front.Sem.lunitA.match_15, safecc.Front.Sem.lunitA.match_17, safecc.Front.Sem.lunitA.match_19, safecc.Front.Sem.lunitA.match_3, safecc.Front.Sem.lunitA.match_5, safecc.Front.Sem.lunitA.match_7, safecc.Front.Sem.lunitA.match_9
 type:
     safecc.C.DataModel →
@@ -1767,7 +1767,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 613f9f847785e30973354e710e2359bd6397c99d8b3b407ffcdfc61082f320c1
-body-digest: e67c4035c6f1f4d37b99cda107378b940ff2662ee86419e84aa44c8bd46c3e0a
+body-digest: e9c5ce2186ffc2d38bf3d54989c98dc0ab8f4ce130fc34d7ad2e13e46f94c7d0
 body-aux: safecc.Front.Sem.lfileDecl.match_1, safecc.Front.Sem.lfileDecl.match_3, safecc.Front.Sem.lfileDecl.match_5
 type:
     safecc.C.DataModel →

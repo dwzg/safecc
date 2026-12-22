@@ -141,6 +141,14 @@ theorem elabDeclarator_ldirect {n : Nat} {base : QType} {ptrs : List (List Strin
     simp only [ha, Bool.false_eq_true, ↓reduceIte, allConst_countOf hc, Option.isSome_none]
     rfl
 
+/-- The elaborator, in the state `s`, gives the declarator `d` after
+specifiers of the type `base` the identifier `x` and the type `t`,
+`const`-qualified if `c`, and leaves the state as it is (§6.7.6). -/
+def DeclrAs (s : Elab.St) (base : QType) (d : Ast.Declarator) (x : String) (t : CType)
+    (c : Bool) : Prop :=
+  ∀ n di s', elabDeclarator n base d s = .ok (di, s') →
+    s' = s ∧ di = { name := some x, ty := { ty := t, const := c } }
+
 /-- Integer and pointer types and arrays of them, those of the objects
 the declarations of the fragment declare. -/
 def plainTy : CType → Bool
@@ -292,72 +300,6 @@ def addBlock (blocks : List (List (Ident × CType))) (c : Ident) (t : CType) :
   | b :: bs => (b ++ [(c, t)]) :: bs
   | [] => []
 
-theorem elabDecl_prim {specs : List Ast.Spec} {ptrs : List (List String)} {dd : Ast.DirectDecl}
-    {x : String} {t : CType} {s s' : Elab.St} {out : List Stmt}
-    {ks : List String} {c : Bool} {k : IntKind}
-    (hp : primSpecs specs = some (ks, c)) (hk : primKind ks = some k)
-    (hq : ptrs.all (·.all (· == "const")) = true) (hl : 2 ≤ s.ids.length)
-    (hsz : SizeOk sz s) (hdd : ldirect sz (ptrDecl (.int k, c) ptrs).1 dd = some (x, t))
-    (hne : ∀ e, t ≠ .array e 0)
-    (h : elabDecl (.decl specs [⟨.mk ptrs dd, none⟩]) s = .ok (out, s')) :
-    ∃ core, out = [.uninit core t] ∧ core ∉ s.used ∧
-      s.isGlobalName core = false ∧
-      s' = { s with
-        used := core :: s.used
-        ids := bindIds s.ids x (.var core ⟨t, (ptrDecl (.int k, c) ptrs).2, false⟩ false)
-        blocks := addBlock s.blocks core t } := by
-  unfold elabDecl elabDeclarators at h
-  simp only [bind, StateT.bind, Except.bind, atFileScope, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure] at h
-  simp only [List.isEmpty_cons, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
-  simp only [StateT.bind] at h
-  obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
-  obtain ⟨rfl, rfl⟩ := elabSpecs_prim hp hk h1
-  have hf : decide (s1.ids.length ≤ 1) = false := by simp; omega
-  simp only [hf, Bool.or_self, Bool.false_eq_true, ↓reduceIte, Option.isSome_none, bne_self_eq_false,
-    reduceCtorEq, Bool.false_and, Bool.not_false, Bool.and_false, 
-    beq_iff_eq, List.forIn_cons, List.forIn_nil] at h
-  simp only [bind, StateT.bind, Except.bind] at h
-  obtain ⟨⟨out', s3⟩, h3, h⟩ := bind_ok.1 h
-  simp only [StateT.pure] at h
-  obtain ⟨rfl, rfl⟩ := h
-  obtain ⟨⟨st, s4⟩, h4, h⟩ := bind_ok.1 h3
-  obtain ⟨⟨di, s5⟩, h5, h4⟩ := bind_ok.1 h4
-  obtain ⟨rfl, rfl⟩ := elabDeclarator_ldirect hsz hq (by rw [ptrQ_fold _ _ _ hq]; exact hdd) h5
-  rw [ptrQ_fold _ _ _ hq] at h4
-  have hsc : plainTy t = true := ldirect_plain dd (plainTy_ptrDecl ptrs (.int k) c rfl) hdd hne
-  generalize (ptrDecl (.int k, c) ptrs).2 = c' at h4 ⊢
-  obtain ⟨f, fs, hids⟩ : ∃ f fs, s5.ids = f :: fs := by
-    cases hi : s5.ids with
-    | nil => rw [hi] at hl; simp at hl
-    | cons f fs => exact ⟨f, fs, rfl⟩
-  have hfn : isFunc t = false := by revert hsc; cases t <;> simp [plainTy, isFunc]
-  simp only [hfn, Bool.false_eq_true, ↓reduceIte] at h4
-  simp only [StateT.bind] at h4
-  obtain ⟨⟨u, s6⟩, h6, h4⟩ := bind_ok.1 h4
-  cases checkFree_ok h6
-  obtain ⟨⟨core, s7⟩, h7, h4⟩ := bind_ok.1 h4
-  obtain ⟨rfl, hfr⟩ := localName_ok h7
-  obtain ⟨⟨u2, s8⟩, h8, h4⟩ := bind_ok.1 h4
-  simp only [bindId, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure, Except.pure,
-    Except.ok.injEq, Prod.mk.injEq, hids] at h8
-  obtain ⟨-, rfl⟩ := h8
-  rw [bitZero_plain hsc] at h4
-  simp only [bind, Except.bind] at h4
-  rw [isComplete_plain hsc] at h4
-  simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, StateT.bind] at h4
-  rw [alignedType_plain hsc] at h4
-  simp only [modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, StateT.pure,
-    pure, Except.pure] at h4
-  obtain ⟨rfl, rfl⟩ := h4
-  clear h1 h3 h5 h6 h7
-  simp only [Bool.or_eq_false_iff] at hfr
-  simp only [List.nil_append, List.map_nil, List.append_nil] at h
-  rcases hb : s5.blocks with _ | ⟨b, bs⟩ <;> simp only [hb] at h <;>
-    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h <;>
-    obtain ⟨rfl, rfl⟩ := h <;>
-    exact ⟨core, rfl, by simpa using hfr.1, hfr.2, by simp [bindIds, addBlock, hids]⟩
-/-- The initialization of a scalar object with an expression: its value,
-converted as for assignment, stored in the object (§6.7.9p11). -/
 theorem unbrace_expr {i : Ast.Init} {e : Ast.Expr} (h : unbrace i = .expr e) :
     i = .expr e ∨ ∃ b, i = .list [.mk [] (.expr e)] b := by
   unfold unbrace at h
@@ -541,85 +483,6 @@ theorem flatMap_single {α β : Type} {f : α → List β} {g : α → β} :
       flatMap_single l fun x hx => h x (List.mem_cons_of_mem _ hx)]
     rfl
 
-/-- A declaration of the fragment with an initializer that keeps the
-type of the object: the elaborator binds the identifier and gives the
-statements of `autoInit`, as one statement. -/
-theorem elabDecl_auto {specs : List Ast.Spec} {ptrs : List (List String)} {dd : Ast.DirectDecl}
-    {x : String} {t : CType} {s s' : Elab.St} {out : List Stmt}
-    {ks : List String} {c : Bool} {k : IntKind}
-    (hp : primSpecs specs = some (ks, c)) (hk : primKind ks = some k)
-    (hq : ptrs.all (·.all (· == "const")) = true) (hl : 2 ≤ s.ids.length)
-    (hsz : SizeOk sz s) (hdd : ldirect sz (ptrDecl (.int k, c) ptrs).1 dd = some (x, t))
-    (hne : ∀ e, t ≠ .array e 0)
-    {i : Ast.Init}
-    (hA : ∀ (core : Ident) s r s', autoInit { ty := t, const := (ptrDecl (.int k, c) ptrs).2 }
-      (.var core) i s = .ok (r, s') → r.2 = t)
-    (h : elabDecl (.decl specs [⟨.mk ptrs dd, some i⟩]) s = .ok (out, s')) :
-    ∃ core, core ∉ s.used ∧ s.isGlobalName core = false ∧ ∃ stmts s3,
-      autoInit { ty := t, const := (ptrDecl (.int k, c) ptrs).2 } (.var core) i { s with
-        used := core :: s.used
-        ids := bindIds s.ids x (.var core ⟨t, (ptrDecl (.int k, c) ptrs).2, false⟩ false) } =
-        .ok ((stmts, t), s3) ∧
-      out = [seqs stmts] ∧
-      s' = { s3 with
-        ids := bindIds s3.ids x (.var core ⟨t, (ptrDecl (.int k, c) ptrs).2, false⟩ false)
-        blocks := addBlock s3.blocks core t } := by
-  unfold elabDecl elabDeclarators at h
-  simp only [bind, StateT.bind, Except.bind, atFileScope, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure] at h
-  simp only [List.isEmpty_cons, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
-  simp only [StateT.bind] at h
-  obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
-  obtain ⟨rfl, rfl⟩ := elabSpecs_prim hp hk h1
-  have hf : decide (s1.ids.length ≤ 1) = false := by simp; omega
-  simp only [hf, Bool.or_self, Bool.false_eq_true, ↓reduceIte, Option.isSome_none, bne_self_eq_false,
-    reduceCtorEq, Bool.false_and, Bool.not_false, Bool.and_false,
-    beq_iff_eq, List.forIn_cons, List.forIn_nil] at h
-  simp only [bind, StateT.bind, Except.bind] at h
-  obtain ⟨⟨out', s3⟩, h3, h⟩ := bind_ok.1 h
-  simp only [StateT.pure] at h
-  obtain ⟨rfl, rfl⟩ := h
-  obtain ⟨⟨st, s4⟩, h4, h⟩ := bind_ok.1 h3
-  obtain ⟨⟨di, s5⟩, h5, h4⟩ := bind_ok.1 h4
-  obtain ⟨rfl, rfl⟩ := elabDeclarator_ldirect hsz hq (by rw [ptrQ_fold _ _ _ hq]; exact hdd) h5
-  rw [ptrQ_fold _ _ _ hq] at h4
-  have hsc : plainTy t = true := ldirect_plain dd (plainTy_ptrDecl ptrs (.int k) c rfl) hdd hne
-  generalize (ptrDecl (.int k, c) ptrs).2 = c' at h4 hA ⊢
-  obtain ⟨f, fs, hids⟩ : ∃ f fs, s5.ids = f :: fs := by
-    cases hi : s5.ids with
-    | nil => rw [hi] at hl; simp at hl
-    | cons f fs => exact ⟨f, fs, rfl⟩
-  have hfn : isFunc t = false := by revert hsc; cases t <;> simp [plainTy, isFunc]
-  simp only [hfn, Bool.false_eq_true, ↓reduceIte] at h4
-  simp only [StateT.bind] at h4
-  obtain ⟨⟨u, s6⟩, h6, h4⟩ := bind_ok.1 h4
-  cases checkFree_ok h6
-  obtain ⟨⟨core, s7⟩, h7, h4⟩ := bind_ok.1 h4
-  obtain ⟨rfl, hfr⟩ := localName_ok h7
-  obtain ⟨⟨u2, s8⟩, h8, h4⟩ := bind_ok.1 h4
-  simp only [bindId, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure, Except.pure,
-    Except.ok.injEq, Prod.mk.injEq, hids] at h8
-  obtain ⟨-, rfl⟩ := h8
-  simp only [bind, Except.bind] at h4
-  obtain ⟨⟨⟨stmts, ty'⟩, s9⟩, h9, h4⟩ := bind_ok.1 h4
-  have hty : ty' = t := hA core _ _ _ h9
-  subst ty'
-  simp only [bindId, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure, Except.pure] at h4
-  rw [isComplete_plain hsc] at h4
-  simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, StateT.bind] at h4
-  rw [alignedType_plain hsc] at h4
-  simp only [StateT.modifyGet, StateT.pure,
-    pure, Except.pure] at h4
-  obtain ⟨rfl, rfl⟩ := h4
-  simp only [Bool.or_eq_false_iff] at hfr
-  simp only [List.nil_append] at h
-  refine ⟨core, by simpa using hfr.1, hfr.2, stmts, s9, ?_, ?_⟩
-  · simpa [bindIds, hids] using h9
-  rcases hi9 : s9.ids with _ | ⟨f9, fs9⟩ <;> simp only [hi9] at h <;>
-    rcases hb9 : s9.blocks with _ | ⟨b9, bs9⟩ <;> simp only [hb9] at h <;>
-    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h <;>
-    obtain ⟨rfl, rfl⟩ := h <;>
-    exact ⟨rfl, by simp [bindIds, addBlock]⟩
-
 /-! ## Structure and union types -/
 
 /-- An object of a type of `lnoBits` has no bit-fields. -/
@@ -666,19 +529,19 @@ theorem objTy_isFunc {E : TypeEnv} {t : CType} (h : objTy E t = true) : isFunc t
 /-- A declaration without an initializer, in a block, whose specifiers
 give the type `t0` (`hb`), of an object type of the fragment: as
 `elabDecl_prim`, for structure and union types too (§6.2.4p6, §6.7p7). -/
-theorem elabDecl_base {specs : List Ast.Spec} {ptrs : List (List String)} {dd : Ast.DirectDecl}
-    {x : String} {t : CType} {s s' : Elab.St} {out : List Stmt} {t0 : CType} {c0 : Bool}
+theorem elabDecl_base {specs : List Ast.Spec} {d : Ast.Declarator}
+    {x : String} {t : CType} {c : Bool} {s s' : Elab.St} {out : List Stmt} {t0 : CType} {c0 : Bool}
     (hb : ∀ n info s1, elabSpecs n specs s = .ok (info, s1) →
       s1 = s ∧ info = { ty := { ty := t0, const := c0 } })
-    (hq : ptrs.all (·.all (· == "const")) = true) (hl : 2 ≤ s.ids.length)
-    (hsz : SizeOk sz s) (hdd : ldirect sz (ptrDecl (t0, c0) ptrs).1 dd = some (x, t))
+    (hl : 2 ≤ s.ids.length)
+    (hd : DeclrAs s { ty := t0, const := c0 } d x t c)
     (hot : objTy s.tenv t = true) (hbf : lnoBits s.tenv fuel t = true)
-    (h : elabDecl (.decl specs [⟨.mk ptrs dd, none⟩]) s = .ok (out, s')) :
+    (h : elabDecl (.decl specs [⟨d, none⟩]) s = .ok (out, s')) :
     ∃ core, out = [.uninit core t] ∧ core ∉ s.used ∧
       s.isGlobalName core = false ∧
       s' = { s with
         used := core :: s.used
-        ids := bindIds s.ids x (.var core ⟨t, (ptrDecl (t0, c0) ptrs).2, false⟩ false)
+        ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false)
         blocks := addBlock s.blocks core t } := by
   unfold elabDecl elabDeclarators at h
   simp only [bind, StateT.bind, Except.bind, atFileScope, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure] at h
@@ -696,9 +559,7 @@ theorem elabDecl_base {specs : List Ast.Spec} {ptrs : List (List String)} {dd : 
   obtain ⟨rfl, rfl⟩ := h
   obtain ⟨⟨st, s4⟩, h4, h⟩ := bind_ok.1 h3
   obtain ⟨⟨di, s5⟩, h5, h4⟩ := bind_ok.1 h4
-  obtain ⟨rfl, rfl⟩ := elabDeclarator_ldirect hsz hq (by rw [ptrQ_fold _ _ _ hq]; exact hdd) h5
-  rw [ptrQ_fold _ _ _ hq] at h4
-  generalize (ptrDecl (t0, c0) ptrs).2 = c' at h4 ⊢
+  obtain ⟨rfl, rfl⟩ := hd _ _ _ h5
   obtain ⟨f, fs, hids⟩ : ∃ f fs, s5.ids = f :: fs := by
     cases hi : s5.ids with
     | nil => rw [hi] at hl; simp at hl
@@ -817,15 +678,14 @@ theorem elabSpecs_stor {st : String → Option (CompositeKind × String)}
 initializer, whose other specifiers give the type `t0` and leave the state `s0` (`hb`): the
 elaborator binds its identifier, in the innermost scope, to the type
 the declarator gives (§6.7.8p3), and does nothing else. -/
-theorem elabDecl_tdefAt {specs : List Ast.Spec} {ptrs : List (List String)} {dd : Ast.DirectDecl}
-    {x : String} {t : CType} {s s0 s' : Elab.St} {out : List Stmt} {t0 : CType} {c0 : Bool}
+theorem elabDecl_tdefAt {specs : List Ast.Spec} {d : Ast.Declarator}
+    {x : String} {t : CType} {c : Bool} {s s0 s' : Elab.St} {out : List Stmt} {t0 : CType} {c0 : Bool}
     (hb : ∀ info s1, elabSpecs fuel (.storage "typedef" :: specs) s = .ok (info, s1) →
       s1 = s0 ∧ info = { ty := { ty := t0, const := c0 }, storage := some "typedef" })
-    (hq : ptrs.all (·.all (· == "const")) = true)
-    (hsz : SizeOk sz s0) (hdd : ldirect sz (ptrDecl (t0, c0) ptrs).1 dd = some (x, t))
-    (h : elabDecl (.decl (.storage "typedef" :: specs) [⟨.mk ptrs dd, none⟩]) s = .ok (out, s')) :
+    (hd : DeclrAs s0 { ty := t0, const := c0 } d x t c)
+    (h : elabDecl (.decl (.storage "typedef" :: specs) [⟨d, none⟩]) s = .ok (out, s')) :
     out = [] ∧
-      s' = { s0 with ids := bindIds s0.ids x (.typedef ⟨t, (ptrDecl (t0, c0) ptrs).2, false⟩) } := by
+      s' = { s0 with ids := bindIds s0.ids x (.typedef ⟨t, c, false⟩) } := by
   unfold elabDecl elabDeclarators at h
   simp only [bind, StateT.bind, Except.bind, atFileScope, get, getThe, MonadStateOf.get, StateT.get,
     pure, StateT.pure, Except.pure] at h
@@ -842,8 +702,7 @@ theorem elabDecl_tdefAt {specs : List Ast.Spec} {ptrs : List (List String)} {dd 
   obtain ⟨rfl, rfl⟩ := h
   obtain ⟨⟨st, s4⟩, h4, h⟩ := bind_ok.1 h3
   obtain ⟨⟨di, s5⟩, h5, h4⟩ := bind_ok.1 h4
-  obtain ⟨rfl, rfl⟩ := elabDeclarator_ldirect hsz hq (by rw [ptrQ_fold _ _ _ hq]; exact hdd) h5
-  rw [ptrQ_fold _ _ _ hq] at h4
+  obtain ⟨rfl, rfl⟩ := hd _ _ _ h5
   simp only [↓reduceIte, Option.isSome_none, Bool.false_eq_true] at h4
   simp only [StateT.bind] at h4
   obtain ⟨⟨u, s6⟩, h6, h4⟩ := bind_ok.1 h4
@@ -858,16 +717,15 @@ theorem elabDecl_tdefAt {specs : List Ast.Spec} {ptrs : List (List String)} {dd 
 
 /-- `elabDecl_tdefAt`, where the declaration specifiers leave the state
 as it is. -/
-theorem elabDecl_tdef {specs : List Ast.Spec} {ptrs : List (List String)} {dd : Ast.DirectDecl}
-    {x : String} {t : CType} {s s' : Elab.St} {out : List Stmt} {t0 : CType} {c0 : Bool}
+theorem elabDecl_tdef {specs : List Ast.Spec} {d : Ast.Declarator}
+    {x : String} {t : CType} {c : Bool} {s s' : Elab.St} {out : List Stmt} {t0 : CType} {c0 : Bool}
     (hb : ∀ n info s1, elabSpecs n (.storage "typedef" :: specs) s = .ok (info, s1) →
       s1 = s ∧ info = { ty := { ty := t0, const := c0 }, storage := some "typedef" })
-    (hq : ptrs.all (·.all (· == "const")) = true)
-    (hsz : SizeOk sz s) (hdd : ldirect sz (ptrDecl (t0, c0) ptrs).1 dd = some (x, t))
-    (h : elabDecl (.decl (.storage "typedef" :: specs) [⟨.mk ptrs dd, none⟩]) s = .ok (out, s')) :
+    (hd : DeclrAs s { ty := t0, const := c0 } d x t c)
+    (h : elabDecl (.decl (.storage "typedef" :: specs) [⟨d, none⟩]) s = .ok (out, s')) :
     out = [] ∧
-      s' = { s with ids := bindIds s.ids x (.typedef ⟨t, (ptrDecl (t0, c0) ptrs).2, false⟩) } :=
-  elabDecl_tdefAt (fun info s1 h1 => hb fuel info s1 h1) hq hsz hdd h
+      s' = { s with ids := bindIds s.ids x (.typedef ⟨t, c, false⟩) } :=
+  elabDecl_tdefAt (fun info s1 h1 => hb fuel info s1 h1) hd h
 
 /-- The initialization of a structure or union object with an expression
 of its type: its value, converted as for assignment, is stored in the
@@ -930,22 +788,22 @@ theorem autoInit_expr {t : CType} {c' : Bool} {core : Ident} {e : Ast.Expr} {i :
 the type `t0`: as `elabDecl_auto`, for structure and union types too, and
 for an array of unknown size, whose type the initializer completes
 (`T`, §6.7.9p22, p23). -/
-theorem elabDecl_baseAuto {specs : List Ast.Spec} {ptrs : List (List String)} {dd : Ast.DirectDecl}
-    {x : String} {t : CType} {s s' : Elab.St} {out : List Stmt} {t0 : CType} {c0 : Bool}
+theorem elabDecl_baseAuto {specs : List Ast.Spec} {d : Ast.Declarator}
+    {x : String} {t : CType} {c : Bool} {s s' : Elab.St} {out : List Stmt} {t0 : CType} {c0 : Bool}
     (hb : ∀ n info s1, elabSpecs n specs s = .ok (info, s1) →
       s1 = s ∧ info = { ty := { ty := t0, const := c0 } })
-    (hq : ptrs.all (·.all (· == "const")) = true) (hl : 2 ≤ s.ids.length)
-    (hsz : SizeOk sz s) (hdd : ldirect sz (ptrDecl (t0, c0) ptrs).1 dd = some (x, t))
+    (hl : 2 ≤ s.ids.length)
+    (hd : DeclrAs s { ty := t0, const := c0 } d x t c)
     (hfn : isFunc t = false) {i : Ast.Init}
-    (h : elabDecl (.decl specs [⟨.mk ptrs dd, some i⟩]) s = .ok (out, s')) :
+    (h : elabDecl (.decl specs [⟨d, some i⟩]) s = .ok (out, s')) :
     ∃ core, core ∉ s.used ∧ s.isGlobalName core = false ∧ ∃ stmts T s3,
-      autoInit { ty := t, const := (ptrDecl (t0, c0) ptrs).2 } (.var core) i { s with
+      autoInit { ty := t, const := c } (.var core) i { s with
         used := core :: s.used
-        ids := bindIds s.ids x (.var core ⟨t, (ptrDecl (t0, c0) ptrs).2, false⟩ false) } =
+        ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false) } =
         .ok ((stmts, T), s3) ∧
       out = [seqs stmts] ∧
       s' = { s3 with
-        ids := bindIds s3.ids x (.var core ⟨T, (ptrDecl (t0, c0) ptrs).2, false⟩ false)
+        ids := bindIds s3.ids x (.var core ⟨T, c, false⟩ false)
         blocks := addBlock s3.blocks core T } := by
   unfold elabDecl elabDeclarators at h
   simp only [bind, StateT.bind, Except.bind, atFileScope, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure] at h
@@ -963,9 +821,7 @@ theorem elabDecl_baseAuto {specs : List Ast.Spec} {ptrs : List (List String)} {d
   obtain ⟨rfl, rfl⟩ := h
   obtain ⟨⟨st, s4⟩, h4, h⟩ := bind_ok.1 h3
   obtain ⟨⟨di, s5⟩, h5, h4⟩ := bind_ok.1 h4
-  obtain ⟨rfl, rfl⟩ := elabDeclarator_ldirect hsz hq (by rw [ptrQ_fold _ _ _ hq]; exact hdd) h5
-  rw [ptrQ_fold _ _ _ hq] at h4
-  generalize (ptrDecl (t0, c0) ptrs).2 = c' at h4 ⊢
+  obtain ⟨rfl, rfl⟩ := hd _ _ _ h5
   obtain ⟨f, fs, hids⟩ : ∃ f fs, s5.ids = f :: fs := by
     cases hi : s5.ids with
     | nil => rw [hi] at hl; simp at hl
@@ -1005,24 +861,24 @@ theorem elabDecl_baseAuto {specs : List Ast.Spec} {ptrs : List (List String)} {d
 /-- A declaration with an expression as initializer, in a block, whose
 specifiers give the type `t0`: as `elabDecl_primI`, for structure and
 union types too (§6.2.1p7, §6.7.9p11, p13). -/
-theorem elabDecl_baseI {specs : List Ast.Spec} {ptrs : List (List String)} {x : String}
+theorem elabDecl_baseI {specs : List Ast.Spec} {d : Ast.Declarator} {x : String} {t : CType} {c : Bool}
     {s s' : Elab.St} {out : List Stmt} {t0 : CType} {c0 : Bool}
     (hb : ∀ n info s1, elabSpecs n specs s = .ok (info, s1) →
       s1 = s ∧ info = { ty := { ty := t0, const := c0 } })
-    (hq : ptrs.all (·.all (· == "const")) = true) (hl : 2 ≤ s.ids.length)
-    {e : Ast.Expr} {i : Ast.Init} (hi : ExprInit (ptrDecl (t0, c0) ptrs).1 i e)
-    (h : elabDecl (.decl specs [⟨.mk ptrs (.ident x), some i⟩]) s = .ok (out, s')) :
+    (hd : DeclrAs s { ty := t0, const := c0 } d x t c) (hl : 2 ≤ s.ids.length)
+    {e : Ast.Expr} {i : Ast.Init} (hi : ExprInit t i e)
+    (h : elabDecl (.decl specs [⟨d, some i⟩]) s = .ok (out, s')) :
     ∃ core, core ∉ s.used ∧ s.isGlobalName core = false ∧
       ∃ n v0 s1 v s2 val s3,
       elabExpr n e { s with
         used := core :: s.used
-        ids := bindIds s.ids x (.var core ⟨(ptrDecl (t0, c0) ptrs).1, (ptrDecl (t0, c0) ptrs).2, false⟩ false) } = .ok (v0, s1) ∧
+        ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false) } = .ok (v0, s1) ∧
       rval v0 s1 = .ok (v, s2) ∧
-      convertTo (ptrDecl (t0, c0) ptrs).1 v "initialization" s2 = .ok (val, s3) ∧
-      out = [.expr (.assign (ptrDecl (t0, c0) ptrs).1 (.var core) val)] ∧
+      convertTo t v "initialization" s2 = .ok (val, s3) ∧
+      out = [.expr (.assign t (.var core) val)] ∧
       s' = { s3 with
-        ids := bindIds s3.ids x (.var core ⟨(ptrDecl (t0, c0) ptrs).1, (ptrDecl (t0, c0) ptrs).2, false⟩ false)
-        blocks := addBlock s3.blocks core (ptrDecl (t0, c0) ptrs).1 } := by
+        ids := bindIds s3.ids x (.var core ⟨t, c, false⟩ false)
+        blocks := addBlock s3.blocks core t } := by
   unfold elabDecl elabDeclarators at h
   simp only [bind, StateT.bind, Except.bind, atFileScope, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure] at h
   simp only [List.isEmpty_cons, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
@@ -1039,11 +895,7 @@ theorem elabDecl_baseI {specs : List Ast.Spec} {ptrs : List (List String)} {x : 
   obtain ⟨rfl, rfl⟩ := h
   obtain ⟨⟨st, s4⟩, h4, h⟩ := bind_ok.1 h3
   obtain ⟨⟨di, s5⟩, h5, h4⟩ := bind_ok.1 h4
-  obtain ⟨rfl, rfl⟩ := elabDeclarator_ptrs hq h5
-  rw [ptrQ_fold _ _ _ hq] at h4
-  generalize ptrDecl (t0, c0) ptrs = tc at h4 hi ⊢
-  obtain ⟨t, c'⟩ := tc
-  simp only at hi
+  obtain ⟨rfl, rfl⟩ := hd _ _ _ h5
   obtain ⟨f, fs, hids⟩ : ∃ f fs, s5.ids = f :: fs := by
     cases hi : s5.ids with
     | nil => rw [hi] at hl; simp at hl
@@ -1083,29 +935,6 @@ theorem elabDecl_baseI {specs : List Ast.Spec} {ptrs : List (List String)} {x : 
       simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h <;>
       obtain ⟨rfl, rfl⟩ := h <;>
       exact ⟨rfl, by simp [bindIds, addBlock, hi9]⟩
-
-/-- A declaration of the fragment with an initializer: the elaborator
-binds the identifier, elaborates the initializer in its scope
-(§6.2.1p7) and assigns its converted value to the object. -/
-theorem elabDecl_primI {specs : List Ast.Spec} {ptrs : List (List String)} {x : String} {s s' : Elab.St} {out : List Stmt}
-    {ks : List String} {c : Bool} {k : IntKind}
-    (hp : primSpecs specs = some (ks, c)) (hk : primKind ks = some k)
-    (hq : ptrs.all (·.all (· == "const")) = true) (hl : 2 ≤ s.ids.length)
-    {e : Ast.Expr} {i : Ast.Init} (hi : unbrace i = .expr e)
-    (h : elabDecl (.decl specs [⟨.mk ptrs (.ident x), some i⟩]) s = .ok (out, s')) :
-    ∃ core, core ∉ s.used ∧ s.isGlobalName core = false ∧
-      ∃ n v0 s1 v s2 val s3,
-      elabExpr n e { s with
-        used := core :: s.used
-        ids := bindIds s.ids x (.var core ⟨(ptrDecl (.int k, c) ptrs).1, (ptrDecl (.int k, c) ptrs).2, false⟩ false) } = .ok (v0, s1) ∧
-      rval v0 s1 = .ok (v, s2) ∧
-      convertTo (ptrDecl (.int k, c) ptrs).1 v "initialization" s2 = .ok (val, s3) ∧
-      out = [.expr (.assign (ptrDecl (.int k, c) ptrs).1 (.var core) val)] ∧
-      s' = { s3 with
-        ids := bindIds s3.ids x (.var core ⟨(ptrDecl (.int k, c) ptrs).1, (ptrDecl (.int k, c) ptrs).2, false⟩ false)
-        blocks := addBlock s3.blocks core (ptrDecl (.int k, c) ptrs).1 } :=
-  elabDecl_baseI (fun _ _ _ h1 => elabSpecs_prim hp hk h1) hq hl
-    (.inl ⟨ptrDecl_scalar ptrs _ c rfl, hi⟩) h
 
 theorem constSpecs_mem' : ∀ (ss : List Ast.Spec), constSpecs ss = true → ∀ y ∈ ss, y = .qual "const"
   | [], _, y, hy => by cases hy
@@ -1195,104 +1024,6 @@ theorem lbase_mem {st : String → Option (CompositeKind × String)}
   · rcases enumSpecs_mem' specs _ he x hx with h | h
     · exact .inr (.inl h)
     · exact .inr (.inr (.inr (.inr h)))
-
-theorem ldecl_some {dm : DataModel} {ec : String → Option Int} {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {d : Ast.Decl}
-    {x : String}
-    {t : CType} {c : Bool} {i : Option Ast.Init}
-    (h : ldecl dm ec st td d = some (x, t, c, i)) : ∃ specs ptrs dd t0 c0 i0,
-    d = .decl specs [⟨.mk ptrs dd, i0⟩] ∧ i = i0.map (unbraceAt t) ∧ lbaseP st td specs ptrs = some (t0, c0) ∧
-      ptrs.all (·.all (· == "const")) = true ∧
-      ldirect (lsize dm ec) (ptrDecl (t0, c0) ptrs).1 dd = some (x, t) ∧
-      (ptrDecl (t0, c0) ptrs).2 = c := by
-  unfold ldecl at h
-  split at h
-  · rename_i specs ptrs dd i'
-    rcases hp : lbaseP st td specs ptrs with _ | ⟨t0, c0⟩ <;> simp only [hp] at h
-    · cases h
-    split at h
-    · rename_i hq
-      obtain ⟨⟨x', t'⟩, hd, h⟩ := Option.map_eq_some_iff.1 h
-      simp only [Prod.mk.injEq] at h
-      obtain ⟨rfl, rfl, rfl, rfl⟩ := h
-      exact ⟨specs, ptrs, dd, t0, c0, i', rfl, rfl, hp, hq, hd, rfl⟩
-    · cases h
-  · cases h
-
-/-- A declaration of the fragment without an initializer, in a block:
-the elaborator gives it a core object of its type, whose name no object
-of the function or of the program has, binds its identifier to it in
-the innermost scope, adds it to the objects of the innermost block, and
-makes it indeterminate where the declaration is (§6.2.4p6). -/
-theorem elabDecl_obj {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env}
-    {s s' : Elab.St} (hs : Sane dm) (ha : PAgrees dm σ s ctx env) {d : Ast.Decl} {x : String}
-    {t : CType}
-    {c : Bool}
-    {out : List Stmt} (hd : ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, none)) (hot : objTy σ.tags t = true)
-    (hnb : lnoBits σ.tags fuel t = true) (hl : 2 ≤ s.ids.length) (h : elabDecl d s = .ok (out, s')) :
-    ∃ core, out = [.uninit core t] ∧ core ∉ s.used ∧ s.isGlobalName core = false ∧
-      s' = { s with
-        used := core :: s.used
-        ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false)
-        blocks := addBlock s.blocks core t } := by
-  obtain ⟨specs, ptrs, dd, t0, c0, i0, rfl, hi, hb, hq, hdd, rfl⟩ := ldecl_some hd
-  cases i0 with
-  | some _ => cases hi
-  | none =>
-    rcases lbaseP_cases hb with hb | ⟨-, hp, -, rfl⟩
-    rotate_left
-    · exact elabDecl_base (fun _ _ _ h1 => elabSpecs_voidC hp h1) hq hl
-        (sizeOk_lsize hs ha.ice.ofEcs) hdd (by rw [ha.tenv]; exact hot) (by rw [ha.tenv]; exact hnb) h
-    rcases lbase_cases hb with ⟨ks, k, hp, hk, rfl⟩ | ⟨u, tag, k, core, hsu, htg, hk, rfl⟩ |
-      ⟨y, c1, c2, -, -, hy, hty, rfl⟩ | ⟨tag, -, hen, rfl⟩
-    · exact elabDecl_prim hp hk hq hl (sizeOk_lsize hs ha.ice.ofEcs) hdd
-        (fun e he => by subst he; simp [objTy] at hot) h
-    · exact elabDecl_base (fun _ _ _ h1 => elabSpecs_su hsu (ha.stag _ _ _ htg) rfl hk h1) hq hl
-        (sizeOk_lsize hs ha.ice.ofEcs) hdd (by rw [ha.tenv]; exact hot) (by rw [ha.tenv]; exact hnb) h
-    · exact elabDecl_base (fun _ _ _ h1 => elabSpecs_td hy (ha.tdef _ _ _ hty).1
-        (ha.tdef _ _ _ hty).2.1 h1) hq hl
-        (sizeOk_lsize hs ha.ice.ofEcs) hdd (by rw [ha.tenv]; exact hot) (by rw [ha.tenv]; exact hnb) h
-    · exact elabDecl_base (fun _ _ _ h1 => elabSpecs_enumRef hen h1) hq hl
-        (sizeOk_lsize hs ha.ice.ofEcs) hdd (by rw [ha.tenv]; exact hot) (by rw [ha.tenv]; exact hnb) h
-
-theorem unbraceAt_scalar {t : CType} {i : Ast.Init} (ht : scalarTy t = true) :
-    unbraceAt t i = unbrace i := by
-  cases t <;> simp_all [scalarTy, unbraceAt]
-
-/-- A declaration of the fragment with an expression as initializer, in a
-block. -/
-theorem elabDecl_init {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env}
-    {s s' : Elab.St} (ha : PAgrees dm σ s ctx env) {d : Ast.Decl} {x : String} {t : CType}
-    {c : Bool} {e : Ast.Expr}
-    {out : List Stmt} (hd : ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, some (.expr e)))
-    (hot : objTy σ.tags t = true)
-    (ht : scalarTy t = true ∨ ∃ k tag, t = .composite k tag) (hl : 2 ≤ s.ids.length)
-    (h : elabDecl d s = .ok (out, s')) :
-    ∃ core, core ∉ s.used ∧ s.isGlobalName core = false ∧
-      ∃ n v0 s1 v s2 val s3,
-      elabExpr n e { s with
-        used := core :: s.used
-        ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false) } = .ok (v0, s1) ∧
-      rval v0 s1 = .ok (v, s2) ∧ convertTo t v "initialization" s2 = .ok (val, s3) ∧
-      out = [.expr (.assign t (.var core) val)] ∧
-      s' = { s3 with
-        ids := bindIds s3.ids x (.var core ⟨t, c, false⟩ false)
-        blocks := addBlock s3.blocks core t } := by
-  obtain ⟨specs, ptrs, dd, t0, c0, i0, rfl, hi, hb, hq, hdd, rfl⟩ := ldecl_some hd
-  rcases ldirect_cases dd hdd with ⟨rfl, rfl⟩ | ⟨_, _, rfl⟩
-  · cases i0 with
-    | none => cases hi
-    | some i1 =>
-      simp only [Option.map_some, Option.some.injEq] at hi
-      have hx : ExprInit (ptrDecl (t0, c0) ptrs).1 i1 e := by
-        rcases ht with ht | ⟨k, tag, ht⟩
-        · exact .inl ⟨ht, by rw [← unbraceAt_scalar ht]; exact hi.symm⟩
-        · refine .inr ⟨⟨k, tag, ht⟩, ?_⟩
-          rw [ht] at hi; exact hi.symm
-      exact elabDecl_baseI (fun _ _ _ h1 => elabSpecs_lbaseP hb ha.stag ha.tdef h1) hq hl hx h
-  · rcases ht with ht | ⟨_, _, ht⟩
-    · simp [scalarTy] at ht
-    · cases ht
 
 /-! ## The fragment does not depend on where objects are -/
 
