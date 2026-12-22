@@ -1,0 +1,85 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.Front.Fp.Correct
+import safecc.Front.Elab.Link
+
+/-!
+# The functions for floating-point arithmetic that are linked
+
+`safecc/Front/Fp/Helpers.lean` has the functions that `elabProgram` adds
+to a program as terms of the core language. These tests check that they
+are what the elaborator gives for the C text of `Elab.Fp.helpers`, on both
+targets, and that a program gets the functions that the text calls. After
+a change of the text, run `scripts/fp-helpers.lean`.
+-/
+
+namespace FpHelpersTests
+
+open safecc safecc.C safecc.Front safecc.Front.Elab
+
+deriving instance BEq for Expr
+deriving instance BEq for Stmt
+deriving instance BEq for Fun
+
+/-- The functions of the C text, elaborated for the target `t`. -/
+def ofText (t : Target) (used : List String) : Except String (List FunDef) := do
+  let tu ← Id.run (parseFile t (fun _ => (none : Option String)) "<floating-point arithmetic>"
+    (Fp.source used))
+  let (p, _) ← elabUnit t.dataModel tu
+  return (Fp.coreProgram p).funs.filter (·.name != "main")
+
+def same (t : Target) (used : List String) (fs : List FunDef) : Bool :=
+  match ofText t used with
+  | .ok gs => gs == fs
+  | .error _ => false
+
+-- the comparison is not trivial
+#guard !same .rv64 ["len"] [Front.Fp.Core.round]
+#guard same .rv64 (Fp.helpers.map (·.1)) Front.Fp.Core.funs
+#guard same .rv32 (Fp.helpers.map (·.1)) Front.Fp.Core.funs
+#guard Fp.helpers.map (Fp.pre ++ ·.1) == Front.Fp.Core.funs.map (·.name)
+
+-- the functions that each one needs, by its text and by its term
+#guard Fp.helpers.all fun h =>
+  (Fp.closure Fp.pre Fp.helpers [h.1]).map (Fp.pre ++ ·.1) == (Front.Fp.needed [h.1]).map (·.name)
+#guard (Front.Fp.needed []).isEmpty
+#guard (Front.Fp.needed ["lt64", "u2f"]).map (·.name) ==
+  ["len", "round", "cmp", "lt64", "u2f"].map (Fp.pre ++ ·)
+
+/-! ## A call in the interpreter
+
+`fp_correct` allows a call to find no room. Here is one that finds it: a
+program of the functions alone, and the value of the model. -/
+
+/-- The value of a call of the function `name`, started in the memory of
+start-up. -/
+def call (name : String) (k : IntKind) (ks : List IntKind) (args : List Int) :
+    Except Stop Int := do
+  let main : FunDef :=
+    { name := "main", ret := .int .int, params := [], body := .return (some (.intConst .int 0)) }
+  let (ctx, m, _) ← startProgram .rv64 { funs := Front.Fp.needed [name] ++ [main] } {}
+  match ctx.funPtrs.lookup (Fp.pre ++ name) with
+  | some p =>
+    let (v, _) ← Interp.callFun ctx 1000 (.function (.int k) (ks.map .int) false) (.ptr p)
+      (List.zipWith Value.int ks args) m
+    match v with
+    | .int k' v => if k' = k then .ok v else .error (.stuck "kind")
+    | _ => .error (.stuck "value")
+  | none => .error (.stuck "function")
+
+def agrees (name : String) (args : List Int) : Bool :=
+  match Front.Fp.sigs.lookup name, Fp.evalInt name args with
+  | some (k, ks), some (k', v) =>
+    k = k' && (match call name k ks args with | .ok w => w == v | .error _ => false)
+  | _, _ => false
+
+-- 0.1 + 0.2, a tie in a subnormal number, 1 / 3, -2.5 to an integer
+#guard agrees "add64" [0x3fb999999999999a, 0x3fc999999999999a]
+#guard agrees "mul64" [3, 0x3fe0000000000000]
+#guard agrees "div32" [0x3f800000, 0x40400000]
+#guard agrees "sub32" [0x3f800000, 0x3f800000]
+#guard agrees "d2i" [0xc004000000000000]
+#guard agrees "d2f" [0x3690000000000001]
+#guard agrees "ge64" [0x7ff8000000000000, 0]
+#guard agrees "i2f" [-16777217]
+
+end FpHelpersTests
