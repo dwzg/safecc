@@ -3,7 +3,9 @@
 # the first construct the surface semantics rejects (paper/tools/Why.lean).
 path	stage	category	line	detail
 tests/Run/algorithms.c	inside	inside	0	
-tests/Run/alignas.c	lunit	file:struct-definition	6	struct s {..} 
+tests/Run/alignas_flex.c	lunit	file:object	5	static _Alignas(..) unsigned char room
+tests/Run/alignas_members.c	inside	inside	0	
+tests/Run/alignas.c	lunit	file:static-assert	10	((struct s*)0)->d
 tests/Run/anonymous.c	lunit	decl:block-extern	21	extern int counter
 tests/Run/arith.c	inside	inside	0	
 tests/Run/array_param.c	lunit	file:prototype	4	int f
@@ -71,6 +73,9 @@ tests/Run/reject/alignas_typedef.c	elab	elab	0	line 2: 'T' is declared with an a
 tests/Run/reject/alignas_typename.c	elab	elab	0	line 2: an alignment specifier in a type name that is not that of a compound literal (C17 6.7.5p2) | lunit0: expr:sizeof-type line 2
 tests/Run/reject/alignas_value.c	elab	elab	0	line 2: the alignment 3: the alignments are the powers of two up to 16, that of max_align_t (C17 6.7.5p3) | lunit0: file:object line 2
 tests/Run/reject/alignas_weaker.c	elab	elab	0	line 2: 'x' is declared with the alignment 2, less than the 4 of its type (C17 6.7.5p4) | lunit0: file:object line 2
+tests/Run/reject/alignas_zero_bitfield.c	elab	elab	0	line 3: an alignment specifier for a bit-field (C17 6.7.5p2) | lunit0: file:struct-definition line 3
+tests/Run/reject/alignas_zero_param.c	elab	elab	0	line 2: an alignment specifier for a parameter (C17 6.7.5p2) | lunit0: fundef:return-or-param-type line 2
+tests/Run/reject/alignas_zero_typedef.c	elab	elab	0	line 2: 't' is declared with an alignment specifier and is a typedef name, a function or an object declared with register (C17 6.7.5p2) | lunit0: file:typedef l
 tests/Run/reject/anon_dup.c	elab	elab	0	line 2: the member 'a' is declared twice (C17 6.7.2.1p13) | lunit0: file:struct-definition line 2
 tests/Run/reject/anon_nomember.c	elab	elab	0	line 2: in function 'main': struct s has no member 'c' | lunit0: expr:member-unknown line 2
 tests/Run/reject/anon_none.c	elab	elab	0	line 2: a member declaration that declares no member (C17 6.7.2.1p2) | lunit0: file:struct-definition line 2

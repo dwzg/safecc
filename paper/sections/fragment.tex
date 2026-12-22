@@ -64,7 +64,8 @@ Declarations & Block-scope objects of integer, pointer, structure or
   file-scope declarations;
   structures and unions with and without tags at file and block scope,
   anonymous members, bit-fields laid out as the psABI says (those of
-  \lean{long} and \lean{long long} are not accessed), flexible
+  \lean{long} and \lean{long long} are not accessed), alignment
+  specifiers of members, flexible
   array members at file scope; members of floating type in structure
   and union types at file scope, which give the type its layout but are
   never read or written in the fragment (this covers the
@@ -210,7 +211,7 @@ counted, so removing one reason may expose another in the same program.
 The categories that block ordinary code are mostly ordinary constructs:
 \begin{itemize}
 \item \lean{file:struct-definition}: a structure or union type at file
-  scope that it does not read, such as one with a \lean{volatile} or \lean{_Alignas} member, or a
+  scope that it does not read, such as one with a \lean{volatile} member, or a
   bit-field it does not lay out;
 \item \lean{fundef:variadic}: a variadic function definition;
 \item \lean{compile}: the back end rejects the program, which then is
