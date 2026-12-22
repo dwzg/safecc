@@ -183,7 +183,7 @@ theorem ladjust_baseTy {tc : CType × Bool} {t : CType} (h : ladjust tc = some t
     (hs : DeclShape tc.1 tc.2) : baseTy t = true := by
   obtain ⟨t0, c⟩ := tc
   rcases hs with hs | ⟨e, n, rfl⟩ | ⟨⟨r, ps, rfl⟩, rfl⟩
-  · cases t0 <;> simp [baseTy] at hs <;> simp only [ladjust] at h <;> split at h <;> cases h <;> rfl
+  · cases t0 <;> simp [baseTy] at hs <;> simp only [ladjust] at h <;> cases h <;> rfl
   · simp only [ladjust] at h
     split at h
     · cases h; rfl
@@ -191,14 +191,14 @@ theorem ladjust_baseTy {tc : CType × Bool} {t : CType} (h : ladjust tc = some t
   · cases h; rfl
 
 /-- The type of a parameter (`ladjust`) is the type the elaborator
-adjusts to (`adjustParam`, §6.7.6.3p7). -/
+adjusts to (`adjustParam`, §6.7.6.3p7), and `lqual` its qualifier. -/
 theorem ladjust_adjust {tc : CType × Bool} {t : CType} (h : ladjust tc = some t)
     (hs : DeclShape tc.1 tc.2) :
-    adjustParam { ty := tc.1, const := tc.2 } = { ty := t } := by
+    adjustParam { ty := tc.1, const := tc.2 } = { ty := t, const := lqual tc } := by
   obtain ⟨t0, c⟩ := tc
   rcases hs with hs | ⟨e, n, rfl⟩ | ⟨⟨r, ps, rfl⟩, rfl⟩
-  · cases t0 <;> simp [baseTy] at hs <;> simp only [ladjust] at h <;> split at h <;> cases h <;>
-      simp_all [adjustParam]
+  · cases t0 <;> simp [baseTy] at hs <;> simp only [ladjust] at h <;> cases h <;>
+      simp_all [adjustParam, lqual]
   · simp only [ladjust] at h
     split at h
     · cases h; rfl
@@ -559,7 +559,7 @@ theorem elabParams_proto {st : String → Option (CompositeKind × String)}
     ∀ (ps : List Ast.Param) (L : List CType) (n : Nat) (s s' : Elab.St)
       (r : List (Option String × QType)),
     ps.mapM (lprotoParam st td) = some L → TagsOk st s → TdOk td s.ids → elabParams n ps s = .ok (r, s') →
-    s' = s ∧ r.map (·.2) = L.map fun t => { ty := t }
+    s' = s ∧ r.map (·.2.ty) = L
   | [], L, n, s, s', r, hm, _, _, h => by
     simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at hm
     subst hm
@@ -618,7 +618,7 @@ theorem elabParams_proto {st : String → Option (CompositeKind × String)}
       refine ⟨rfl, ?_⟩
       simp only [List.map_cons, hr', List.cons.injEq, and_true]
       rw [hdi, ptrQ_fold _ _ _ hq]
-      exact ladjust_adjust hc (lbaseP_shape hsh hb)
+      rw [ladjust_adjust hc (lbaseP_shape hsh hb)]
 
 theorem lprotoParam_baseTy {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} (hsh : TdShape td) :
@@ -690,7 +690,7 @@ theorem inScope_proto {st : String → Option (CompositeKind × String)}
     (htd : TdOk td s.ids)
     (h : inScope (elabParams n pps) s = .ok (r, s')) :
     s' = s ∧ ((r = [(none, { ty := .void })] ∧ tys = []) ∨
-      r.map (·.2) = tys.map fun t => { ty := t }) := by
+      r.map (·.2.ty) = tys) := by
   unfold inScope at h
   simp only [bind, StateT.bind, Except.bind, modify, modifyGet, MonadStateOf.modifyGet,
     StateT.modifyGet, pure, StateT.pure, Except.pure] at h
@@ -699,7 +699,7 @@ theorem inScope_proto {st : String → Option (CompositeKind × String)}
     fun tg k c h' => ht tg k c h'
   have key : s1 = { s with ids := [] :: s.ids, tags := [] :: s.tags } ∧
       ((r1 = [(none, { ty := .void })] ∧ tys = []) ∨
-        r1.map (·.2) = tys.map fun t => { ty := t }) := by
+        r1.map (·.2.ty) = tys) := by
     unfold lprotoParams at hps
     split at hps
     · cases hps
@@ -799,16 +799,15 @@ theorem elabDeclarator_proto {st : String → Option (CompositeKind × String)}
     · simp only [bind, StateT.bind, h1, Except.bind] at h; cases h
     obtain ⟨rfl, hr⟩ := inScope_proto hsh hps ht htd h1
     simp only [bind, StateT.bind, h1, Except.bind] at h
-    have hv : ((r.map (·.2)).any fun t => t.ty == CType.void) = false ∨
+    have hv : (r.any fun x => x.snd.ty == CType.void) = false ∨
         (r = [(none, { ty := .void })] ∧ tys = []) := by
       rcases hr with h' | h'
       · exact .inr h'
       · refine .inl ?_
-        rw [h', List.any_eq_false]
+        rw [List.any_eq_false]
         intro a ha
-        obtain ⟨t, ht, rfl⟩ := List.mem_map.1 ha
-        have := hbase t ht
-        revert this; cases t <;> simp [baseTy]
+        have := hbase a.2.ty (h' ▸ List.mem_map_of_mem (f := fun x => x.2.ty) ha)
+        revert this; cases a.2.ty <;> simp [baseTy]
     cases n with
     | zero =>
       unfold inScope at h1
@@ -830,17 +829,14 @@ theorem elabDeclarator_proto {st : String → Option (CompositeKind × String)}
       obtain ⟨rfl, rfl⟩ := h
       exact ⟨rfl, rfl, rfl, rfl⟩
     · rename_i hn'
-      have hr' : r.map (·.2) = tys.map fun t => { ty := t } := by
+      have hty : r.map (·.2.ty) = tys := by
         rcases hr with ⟨rfl, -⟩ | h'
         · exact (hn' rfl).elim
         · exact h'
       have hv' : (r.any fun x => x.snd.ty == CType.void) = false := by
         rcases hv with hv | ⟨rfl, -⟩
-        · rw [List.any_map] at hv; exact hv
+        · exact hv
         · exact (hn' rfl).elim
-      have hty : r.map (·.2.ty) = tys := by
-        have := congrArg (List.map (·.ty)) hr'
-        simpa [Function.comp_def] using this
       simp only [hv', Bool.false_eq_true, ↓reduceIte, elabDirect,
         Parse.isJustName, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure,
         paramCounts_none hnc, Except.ok.injEq, Prod.mk.injEq] at h
@@ -892,16 +888,15 @@ theorem elabDeclarator_fnOuter {st : String → Option (CompositeKind × String)
     · simp only [bind, StateT.bind, h1, Except.bind] at h; cases h
     obtain ⟨rfl, hr⟩ := inScope_proto hsh hps ht htd h1
     simp only [bind, StateT.bind, h1, Except.bind] at h
-    have hv : ((r.map (·.2)).any fun t => t.ty == CType.void) = false ∨
+    have hv : (r.any fun x => x.snd.ty == CType.void) = false ∨
         (r = [(none, { ty := .void })] ∧ tys = []) := by
       rcases hr with h' | h'
       · exact .inr h'
       · refine .inl ?_
-        rw [h', List.any_eq_false]
+        rw [List.any_eq_false]
         intro a ha
-        obtain ⟨t, ht, rfl⟩ := List.mem_map.1 ha
-        have := hbase t ht
-        revert this; cases t <;> simp [baseTy]
+        have := hbase a.2.ty (h' ▸ List.mem_map_of_mem (f := fun x => x.2.ty) ha)
+        revert this; cases a.2.ty <;> simp [baseTy]
     cases n with
     | zero =>
       unfold inScope at h1
@@ -927,17 +922,14 @@ theorem elabDeclarator_fnOuter {st : String → Option (CompositeKind × String)
       obtain ⟨rfl, rfl⟩ := h
       exact ⟨_, h2⟩
     · rename_i hn'
-      have hr' : r.map (·.2) = tys.map fun t => { ty := t } := by
+      have hty : r.map (·.2.ty) = tys := by
         rcases hr with ⟨rfl, -⟩ | h'
         · exact (hn' rfl).elim
         · exact h'
       have hv' : (r.any fun x => x.snd.ty == CType.void) = false := by
         rcases hv with hv | ⟨rfl, -⟩
-        · rw [List.any_map] at hv; exact hv
+        · exact hv
         · exact (hn' rfl).elim
-      have hty : r.map (·.2.ty) = tys := by
-        have := congrArg (List.map (·.ty)) hr'
-        simpa [Function.comp_def] using this
       subst hty
       simp only [hv', Bool.false_eq_true, ↓reduceIte, bind, StateT.bind, Except.bind,
         Parse.isJustName] at h

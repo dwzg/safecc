@@ -365,14 +365,14 @@ end
 /-! ## Function definitions and file-scope declarations -/
 
 def funWhy (dm : DataModel) (σ : PEnv) (line : Nat) (ret : CType) (params : List (String × CType))
-    (body : List Ast.BlockItem) : Option Reason :=
+    (consts : List String) (body : List Ast.BlockItem) : Option Reason :=
   if !lretTy σ.tags ret then some { line, cat := "fun:return-type", detail := ctyStr ret }
   else if params.length > 8 then some { line, cat := "fun:more-than-8-params", detail := "" }
   else if !decide (params.map (·.1)).Nodup then some { line, cat := "fun:param-names", detail := "" }
   else match params.find? (fun xt => !(valTy xt.2 && ldeclOk dm σ xt.1 xt.2)) with
     | some (x, t) => some { line, cat := "fun:param-type", detail := x ++ " : " ++ ctyStr t }
     | none =>
-      itemsWhy dm (params.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 false default))
+      itemsWhy dm (params.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 (consts.contains xt.1) default))
         { σ with ret := ret, here := [] }) body
 
 /-- Why the declarator of a function definition is rejected. -/
@@ -509,15 +509,15 @@ def unitWhy (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer
   | σ, os, .fn l specs d kr body :: rest =>
     if !kr.isEmpty then { line := l, cat := "fundef:old-style", detail := "" } else
     match lfunDecl dm σ.ecs σ.stags σ.tds (lnoStatic specs) d with
-    | some (x, ret, params) =>
+    | some (x, ret, params, consts) =>
       let σ' := σ.bind x (.fn x ret (params.map (·.2)))
       if !((σ.ids x).isNone && !lknown os x || ldeclared σ x ret (params.map (·.2))) then
         { line := l, cat := "fundef:redeclared", detail := x }
       else if implName x then { line := l, cat := "fundef:impl-name", detail := x }
-      else match funWhy dm σ' l ret params body with
+      else match funWhy dm σ' l ret params consts body with
         | some r => r
         | none =>
-          if lfunOk dm σ' ret params body then unitWhy dm frame ptrs (tagsS dm σ' (.compound body)) os rest
+          if lfunOk dm σ' ret params consts body then unitWhy dm frame ptrs (tagsS dm σ' (.compound body)) os rest
           else { line := l, cat := "fun:twin-mismatch", detail := x }
     | none =>
       let (c, s) := funDeclCat specs d

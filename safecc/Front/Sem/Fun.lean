@@ -54,6 +54,12 @@ structure LFun where
   body : List Ast.BlockItem
   /-- The room the frame of a call takes (§5.2.4.1). -/
   frame : Nat
+  /-- The identifiers of the parameters that are `const`-qualified
+  (§6.7.3p6). -/
+  consts : List String := []
+  /-- The identifiers of the parameters declared with `register`
+  (§6.7.6.3p2), of which `&` is not taken (§6.5.3.2p1, `lunitOk`). -/
+  regs : List String := []
 
 /-- An object with static storage duration of a translation unit of the
 fragment (§6.2.4p3, §6.9.2): its identifier, its type, and its
@@ -84,10 +90,12 @@ def isIdent : Ast.DirectDecl → Bool
   | .ident _ => true
   | _ => false
 
-/-- The array declarator of a parameter without the keyword `static`
-where it may stand: in the array declarator of the identifier itself,
-the outermost array type derivation, with a size and no type qualifier
-(§6.7.6.2p1, §6.7.6.3p7). There it says that each argument points to
+/-- The array declarator of a parameter without the keyword `static` and
+the qualifiers `const`
+where they may stand: in the array declarator of the identifier itself,
+the outermost array type derivation, `static` with a size
+(§6.7.6.2p1, §6.7.6.3p7). The qualifiers are those of the pointer the
+parameter is (`pquals`). `static` says that each argument points to
 the first of at least as many elements as the size says, and a call
 where one does not has undefined behaviour (§6.7.6.3p7); the fragment
 gives every call the meaning it has without `static`, one that
@@ -95,9 +103,31 @@ behaviour permits (§3.4.3p2). Other declarators are as they are, and
 `ldirect` rejects the qualifiers that are left. -/
 def pstatic : Ast.DirectDecl → Ast.DirectDecl
   | .array d q sz =>
-    if isIdent d && q == ["static"] && sz.isSome then .array d [] sz
+    if isIdent d && q.all (fun k => k == "static" || k == "const") &&
+        (sz.isSome || !q.contains "static") then .array d [] sz
     else .array (pstatic d) q sz
   | d => d
+
+/-- The keywords in the array declarator of the identifier of a parameter
+(`pstatic`): a parameter whose array declarator has the qualifier `const`
+there is a `const`-qualified pointer (§6.7.6.3p7). -/
+def pquals : Ast.DirectDecl → List String
+  | .array d q _ => if isIdent d then q else pquals d
+  | _ => []
+
+/-- The declaration specifiers of a parameter without the storage-class
+specifier `register`, the only one it may have (§6.7.6.3p2), where it comes
+first (§6.7.1p6: a suggestion, which restricts the use of the parameter,
+`lampOk`, not its type). -/
+def lnoReg : List Ast.Spec → List Ast.Spec
+  | .storage "register" :: ss => ss
+  | ss => ss
+
+/-- Whether the declaration specifiers of a parameter begin with `register`
+(§6.7.6.3p2). -/
+def lisReg : List Ast.Spec → Bool
+  | .storage "register" :: _ => true
+  | _ => false
 
 /-- The pointer declarators of a parameter without the `__counted_by ( n )`
 of the pointer the parameter is, the last of them (§6.7.6.1p1). That
@@ -113,49 +143,54 @@ def uncount (ptrs : List (List String)) : List (List String) :=
 
 /-- A parameter declaration of a function definition of the fragment
 (§6.7.6.3, §6.9.1p5): declaration specifiers that name a type
-(`lbase`) and a declarator that is an identifier with pointer
+(`lbase`), after `register` or not (`lnoReg`, then the parameter is of a
+scalar type), and a declarator that is an identifier with pointer
 declarators whose qualifiers are `const` (`ptrDecl`), either
-* the identifier itself, the parameter of the type `ladjust` gives (not
-  `const`-qualified, an array type named by a typedef name adjusted to a
+* the identifier itself, the parameter of the type `ladjust` gives,
+  `const`-qualified as `lqual` says (an array type named by a typedef name adjusted to a
   pointer), where the pointer the parameter is may also have the
   qualifier `__counted_by ( n )`, which does not change its type
   (`uncount`); or
 * array declarators of the identifier, as in a declaration of the
   fragment (`ldirect`: sizes that are integer constant expressions
   greater than zero, none for the identifier's own, which may have the
-  keyword `static`, `pstatic`), of elements of an integer or pointer
+  keyword `static` and the qualifier `const`, `pstatic`), of elements of an integer or pointer
   type or arrays of them: the parameter, of an array type, is adjusted
-  to a pointer to the element type, not `const`-qualified
-  (§6.7.6.3p7), so `char *argv[]` declares `argv` a `char **` and
+  to a pointer to the element type, `const`-qualified if its own array
+  declarator says so (`pquals`, §6.7.6.3p7), so `char *argv[]` declares `argv` a `char **` and
   `int a[3][4]` declares `a` an `int (*)[4]`; or
 * a pointer to a function, `T (*x)(params)`, not `const`-qualified,
   whose return and parameter types are those of a function declaration
   of the fragment (`lprotoDecl`, §6.7.6.1, §6.7.6.3): the parameter, of
   the type pointer to that function type (§6.7.6.3p8).
-Its identifier and type. -/
+Its identifier, its type, and whether it is `const`-qualified. -/
 def lparam (dm : DataModel) (ec : String → Option Int) (st : String → Option (CompositeKind × String))
     (td : String → Option (CType × Bool)) :
-    Ast.Param → Option (String × CType)
+    Ast.Param → Option (String × CType × Bool)
   | .mk specs (.mk ptrs0 (.ident x)) =>
     let ptrs := uncount ptrs0
-    match lbaseP st td specs ptrs with
+    match lbaseP st td (lnoReg specs) ptrs with
     | some tc0 =>
-      if ptrs.all (·.all (· == "const")) then (ladjust (ptrDecl tc0 ptrs)).map fun t => (x, t)
+      if ptrs.all (·.all (· == "const")) then
+        match ladjust (ptrDecl tc0 ptrs) with
+        | some t => if lisReg specs && !scalarTy t then none else some (x, t, lqual (ptrDecl tc0 ptrs))
+        | none => none
       else none
     | none => none
   | .mk specs (.mk ptrs (.array d q sz)) =>
-    match lbaseP st td specs ptrs with
+    match lbaseP st td (lnoReg specs) ptrs with
     | some tc0 =>
       let tc := ptrDecl tc0 ptrs
       if ptrs.all (·.all (· == "const")) && scalarTy tc.1 then
         match ldirect (lsize dm ec) tc.1 (pstatic (.array d q sz)) with
-        | some (x, .array e _) => some (x, .pointer { const := tc.2 } e)
+        | some (x, .array e _) =>
+          some (x, .pointer { const := tc.2 } e, (pquals (.array d q sz)).contains "const")
         | _ => none
       else none
     | none => none
   | .mk specs (.mk ptrs (.func (.paren (.mk [[]] (.ident x))) pps false)) =>
-    (lprotoDecl st td specs (.mk ptrs (.func (.ident x) pps false))).map fun r =>
-      (r.1, .pointer {} (.function r.2.1 r.2.2 false))
+    (lprotoDecl st td (lnoReg specs) (.mk ptrs (.func (.ident x) pps false))).map fun r =>
+      (r.1, .pointer {} (.function r.2.1 r.2.2 false), false)
   | _ => none
 
 /-- The names the implementation gives its own functions and objects:
@@ -171,10 +206,24 @@ parameters (`lparam`). An empty list declares no prototype
 (§6.7.6.3p14) and is not of the fragment. -/
 def lparams (dm : DataModel) (ec : String → Option Int) (st : String → Option (CompositeKind × String))
     (td : String → Option (CType × Bool)) :
-    List Ast.Param → Option (List (String × CType))
+    List Ast.Param → Option (List (String × CType × Bool))
   | [] => none
   | [.mk [.prim "void"] (.mk [] .none)] => some []
   | ps => ps.mapM (lparam dm ec st td)
+
+/-- What a function definition has of its parameters `ps` (`lparams`): their
+identifiers and types, which are those of the function's type
+(§6.7.6.3p15), and the identifiers of those that are `const`-qualified. -/
+def lpsplit (ps : List (String × CType × Bool)) : List (String × CType) × List String :=
+  (ps.map fun p => (p.1, p.2.1), (ps.filter (·.2.2)).map (·.1))
+
+/-- The identifiers of the parameters that the declarator of a function
+definition declares with `register` (§6.7.6.3p2), as `lfunDecl` reads it. -/
+def lregs : Ast.Declarator → List String
+  | .mk _ (.func (.ident _) params _) | .mk _ (.func (.paren (.mk _ (.func (.ident _) params _))) _ _) =>
+    params.filterMap fun
+      | .mk ss d => if lisReg ss then d.name? else none
+  | _ => []
 
 /-- The declarator of a function definition of the fragment (§6.9.1p2,
 §6.7.6.3): declaration specifiers that name a type (`lbaseP`) and
@@ -186,25 +235,25 @@ that returns `void` (§6.9.1p3); or a function that returns a pointer to a
 function, `T (*x(params))(params')`: such a function declarator with a
 pointer declarator, in parentheses and followed by the parameter type list
 of the function pointed to, whose type is `lfnTy` (§6.7.6.3p5). The
-identifier, the return type and the
-parameters. -/
+identifier, the return type, the
+parameters, and which of them are `const`-qualified (`lpsplit`). -/
 def lfunDecl (dm : DataModel) (ec : String → Option Int) (st : String → Option (CompositeKind × String))
     (td : String → Option (CType × Bool)) (specs : List Ast.Spec) :
-    Ast.Declarator → Option (String × CType × List (String × CType))
+    Ast.Declarator → Option (String × CType × List (String × CType) × List String)
   | .mk ptrs (.func (.ident x) params false) =>
     match lbaseP st td specs ptrs with
     | some tc0 =>
       if ptrs.all (·.all (· == "const")) && retTy (ptrDecl tc0 ptrs).1 then
-        (lparams dm ec st td params).map fun ps => (x, (ptrDecl tc0 ptrs).1, ps)
+        (lparams dm ec st td params).map fun ps => (x, (ptrDecl tc0 ptrs).1, lpsplit ps)
       else none
     | none =>
-      if voidSpecs specs && ptrs.isEmpty then (lparams dm ec st td params).map fun ps => (x, .void, ps)
+      if voidSpecs specs && ptrs.isEmpty then (lparams dm ec st td params).map fun ps => (x, .void, lpsplit ps)
       else none
   | .mk ptrs (.func (.paren (.mk (q :: qs) (.func (.ident x) params false))) pps false) =>
     match lfnTy st td specs ptrs pps with
     | some ft =>
       if (q :: qs).all (·.all (· == "const")) then
-        (lparams dm ec st td params).map fun ps => (x, (ptrDecl (ft, false) (q :: qs)).1, ps)
+        (lparams dm ec st td params).map fun ps => (x, (ptrDecl (ft, false) (q :: qs)).1, lpsplit ps)
       else none
     | none => none
   | _ => none
@@ -255,7 +304,7 @@ calls mean what `call` says, and the functions of the program have the
 types `sigs` (§6.9.1p2, §6.5.2.2p9). -/
 def LFun.env (f : LFun) (sigs : String → Option (CType × List CType))
     (call : String → List SV → Mem → Except Err (Option SV × Mem)) (ps : List Pointer) : PEnv :=
-  (f.params.zip ps).foldl (fun σ (xt, p) => σ.bind xt.1 (.obj xt.2 false p))
+  (f.params.zip ps).foldl (fun σ (xt, p) => σ.bind xt.1 (.obj xt.2 (f.consts.contains xt.1) p))
     { f.σ with ret := f.ret, call := call, sigs := sigs }
 
 /-- A call of the function `f`, of the name `g`, with the arguments `vs`
@@ -315,14 +364,15 @@ object types of the fragment (`valTy`) whose sizes fit in `ptrdiff_t`
 (`ldeclOk`, §6.9.1p9); a structure or union is passed and returned by
 value, as a copy of its bytes (§6.5.2.2p4, §6.8.6.4p3); and the block items of the body are of the
 fragment with the parameters in scope, as objects (§6.2.1p4, §6.9.1p9),
+those of `consts` `const`-qualified (§6.7.3p6),
 and with the return type to which `return` converts (§6.8.6.4p3); the
 body is a block, in which no tag is declared yet (`PEnv.enter`,
 §6.2.1p4). -/
 def lfunOk (dm : DataModel) (σ : PEnv) (ret : CType) (params : List (String × CType))
-    (body : List Ast.BlockItem) : Bool :=
+    (consts : List String) (body : List Ast.BlockItem) : Bool :=
   lretTy σ.tags ret && decide (params.length ≤ 8) && decide (params.map (·.1)).Nodup &&
     params.all (fun xt => valTy xt.2 && ldeclOk dm σ xt.1 xt.2) &&
-    litemsOk dm (params.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 false default))
+    litemsOk dm (params.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 (consts.contains xt.1) default))
       { σ with ret := ret, here := [] }) body
 
 /-- The declarator of a declaration of a function of the fragment that
@@ -870,15 +920,15 @@ def lunitA (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer)
                 if lassertOk dm σ dcl then lunitA dm frame ptrs σ os rest else none
   | σ, os, .fn _ specs d [] body :: rest =>
     match lfunDecl dm σ.ecs σ.stags σ.tds (lnoStatic specs) d with
-    | some (x, ret, params) =>
+    | some (x, ret, params, consts) =>
       let σ' := σ.bind x (.fn x ret (params.map (·.2)))
       if ((σ.ids x).isNone && !lknown os x || ldeclared σ x ret (params.map (·.2))) &&
-          lfunOk dm σ' ret params body
+          lfunOk dm σ' ret params consts body
         && !implName x
       then
         (lunitA dm frame ptrs (tagsS dm σ' (.compound body)) os rest).bind fun r =>
           if x ∈ r.1.map (·.1) then none
-          else some ((x, { σ := σ', ret, params, body, frame := frame x }) :: r.1, r.2)
+          else some ((x, { σ := σ', ret, params, body, frame := frame x, consts, regs := lregs d }) :: r.1, r.2)
       else none
     | none => none
   | _, _, _ => none
@@ -1486,6 +1536,74 @@ def linitC (ptrs : String → Pointer) (tab : String → Option (Nat × Nat)) (o
     | some _, none => true
     | none, _ => false
 
+/-- The identifier of the object that an expression designates of which
+only identifiers are taken (§6.5.1p2, p5). -/
+def lampId : Ast.Expr → Option String
+  | .ident x => some x
+  | .paren e => lampId e
+  | _ => none
+
+mutual
+/-- Whether the expression has `&` with the identifier `x` as its operand
+(§6.5.3.2p1), which may not be that of an object declared with `register`.
+An identifier declared in the body that hides the parameter counts too:
+such a program is then not of the fragment. Of the expressions in type names,
+which are the sizes of arrays (§6.7.7), none takes an address (§6.6p6). -/
+def lampE (x : String) : Ast.Expr → Bool
+  | .ident _ | .const _ | .string _ | .sizeofT _ | .alignofT _ => false
+  | .unary op e => op == "&" && lampId e == some x || lampE x e
+  | .paren e | .member e _ _ | .postfix _ e | .prefix _ e | .sizeofE e | .cast _ e => lampE x e
+  | .generic c as => lampE x c || lampG x as
+  | .index a b | .binary _ a b | .assign _ a b | .comma a b => lampE x a || lampE x b
+  | .call f as => lampE x f || lampL x as
+  | .compound _ items _ => lampIs x items
+  | .cond c a b => lampE x c || lampE x a || lampE x b
+
+/-- `lampE` for one of several expressions. -/
+def lampL (x : String) : List Ast.Expr → Bool
+  | [] => false
+  | e :: es => lampE x e || lampL x es
+
+/-- `lampE` for the expressions of generic associations (§6.5.1.1). -/
+def lampG (x : String) : List Ast.GenericAssoc → Bool
+  | [] => false
+  | .mk _ e :: as => lampE x e || lampG x as
+
+/-- `lampE` for the expressions of an initializer (§6.7.9). -/
+def lampIn (x : String) : Ast.Init → Bool
+  | .expr e => lampE x e
+  | .list items _ => lampIs x items
+
+/-- `lampE` for the expressions of the initializers of a list (§6.7.9). -/
+def lampIs (x : String) : List Ast.InitItem → Bool
+  | [] => false
+  | .mk _ i :: items => lampIn x i || lampIs x items
+end
+
+/-- `lampE` for the initializers of a declaration (§6.7.9). -/
+def lampD (x : String) : Ast.Decl → Bool
+  | .decl _ ds => ds.any fun d => d.init.any (lampIn x)
+  | .assert .. => false
+
+mutual
+/-- `lampE` for the expressions of a statement (§6.8). -/
+def lampS (x : String) : Ast.Stmt → Bool
+  | .expr e | .return e => e.any (lampE x)
+  | .labeled _ s | .default s => lampS x s
+  | .case e s | .ifThen e s | .switch e s | .while e s | .doWhile s e => lampE x e || lampS x s
+  | .ifElse e a b => lampE x e || lampS x a || lampS x b
+  | .for a b c s => a.any (lampE x) || b.any (lampE x) || c.any (lampE x) || lampS x s
+  | .forDecl d b c s => lampD x d || b.any (lampE x) || c.any (lampE x) || lampS x s
+  | .compound items => lampI x items
+  | .goto _ | .continue | .break => false
+
+/-- `lampE` for the expressions of block items (§6.8.2). -/
+def lampI (x : String) : List Ast.BlockItem → Bool
+  | [] => false
+  | .stmt _ s :: rest => lampS x s || lampI x rest
+  | .decl _ d :: rest => lampD x d || lampI x rest
+end
+
 /-- Whether `main`, if the program defines it, is defined as a hosted
 environment requires (§5.1.2.2.1p1): it returns `int`, and has no
 parameters or two, of the types `int` and `char **` (`argvParamTy`, the
@@ -1498,13 +1616,14 @@ def lmainOk (fs : List (String × LFun)) : Bool :=
 /-- Whether the function definitions `fs` and the objects `os` with
 static storage duration that `lunitA` reads from a translation unit
 meet the constraints it does not check: each body as `lbodyOk` says
-(§6.8.1, §6.8.6, §6.7p3), each initializer of an object a constant
+(§6.8.1, §6.8.6, §6.7p3) and without the address of a parameter declared
+with `register` (`lampI`, §6.5.3.2p1), each initializer of an object a constant
 expression (`lconstI`, §6.7.9p4) whose value is defined, as the
 initialization of the object at its pointer `ptrs` evaluates it
 (`linitC`, §6.6p11, §6.5.6p8, §6.3.2.3p7), and `main` as `lmainOk` says
 (§5.1.2.2.1p1). -/
 def lunitOk (ptrs : String → Pointer) (r : List (String × LFun) × List LObj) : Bool :=
-  r.1.all (fun p => lbodyOk p.2.ret p.2.params p.2.body) &&
+  r.1.all (fun p => lbodyOk p.2.ret p.2.params p.2.body && p.2.regs.all fun x => !lampI x p.2.body) &&
     r.2.all (fun o => o.init.all (lconstI dm o.σ)) && lmainOk r.1 &&
     r.2.all (fun o => o.init.all (linitC dm ptrs (ltab dm r.2) o))
 

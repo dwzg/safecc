@@ -1538,13 +1538,10 @@ def paramTys (src : String) : Option (List (List CType)) :=
 #guard coreRun "int f(int a[static 2]) { return a[1]; }
   int main(void) { int x[2] = {3, 4}; return f(x); }" == some 4
 -- outside the fragment: a size that is not greater than zero (§6.7.6.2p1),
--- type qualifiers in the declarator, which qualify the parameter
--- (§6.7.6.3p7), `static` without a size or in an inner declarator
+-- `static` in an inner declarator
 -- (§6.7.6.2p1), an inner array without a size (§6.7.6.2p1), and arrays
 -- of structures
 #guard paramTys "int f(int a[0]) { return 0; } int main(void) { return 0; }" == none
-#guard paramTys "int f(int a[const]) { return 0; } int main(void) { return 0; }" == none
-#guard paramTys "int f(int a[static const 2]) { return 0; } int main(void) { return 0; }" == none
 #guard paramTys "int f(int a[2][static 3]) { return 0; } int main(void) { return 0; }" == none
 #guard paramTys "int f(int a[2][]) { return 0; } int main(void) { return 0; }" == none
 #guard paramTys "int f(int a[2][0]) { return 0; } int main(void) { return 0; }" == none
@@ -3250,9 +3247,9 @@ def ltysOf (src : String) : Option (List CType) :=
   int f(int *p) { return p[1]; }" == some 5
 #guard coreRun "struct S { int a; }; typedef struct S *P; int f(P p) { return p->a; }
   int main(void) { struct S s; s.a = 8; return f(&s); }" == some 8
--- a parameter of a `const`-qualified type, an array type returned, are
--- not of the fragment (§6.7.6.3p1)
-#guard lunitOf "typedef const int CI; int f(CI x) { return x; } int main(void) { return f(1); }" == none
+-- a parameter of a `const`-qualified type; an array type returned is not
+-- C (§6.7.6.3p1)
+#guard lunitOf "typedef const int CI; int f(CI x) { return x; } int main(void) { return f(1); }" == some ["f", "main"]
 #guard lunitOf "typedef int A[2]; A f(void); int main(void) { return 0; }" == none
 -- a typedef declaration at file scope that defines a structure type, with
 -- a tag or without (§6.7.8, §6.7.2.3p6); the tag and the typedef name are
@@ -4376,5 +4373,58 @@ int main(void) { struct v l = {1, 2, 3, 4, 5, 6, 7}; const int *p = &l.k; struct
 -- a `volatile` member stays outside: the semantics has no trace of its
 -- accesses (§5.1.2.3p6)
 #guard lunitOf "struct s { volatile unsigned b : 7; int a; }; int main(void) { struct s v = {.a = 1}; return 0; }" == none
+
+/-! ## `const` and `register` parameters (§6.7.6.3p2, p7, p15) -/
+
+-- a `const`-qualified parameter is an object that is not modified, and its
+-- qualifier is no part of the type of the function (§6.7.6.3p15); an array
+-- declarator with `const`, with `static` or not, declares a `const` pointer
+-- (§6.7.6.3p7)
+def constParams : String := "typedef const int cint; typedef int bin(int, int); struct p { int x, y; };
+static int add(int a, int b); static int add(const int a, cint b) { return a + b; }
+int sum(const int n, const int a[const], int *const q) { int s = 0; for (int i = 0; i < n; i++) s += a[i]; *q = s; return s; }
+int at(const struct p v, int b[const static 2], const char *const s) { struct p w = v; w.x += b[1]; return w.x * v.y + (s[0] == 'a'); }
+int main(void) { bin *f = add; int r, a[3] = {1, 2, 3}; struct p v = {4, 5}; const int *const p = a;
+  int t = sum(3, p, &r); return t * 10 + r + f(1, 2) + at(v, a, \"a\"); }"
+#guard lunitOf constParams == some ["add", "sum", "at", "main"]
+#guard coreRun constParams == some 100
+-- the parameter is not modified (§6.5.16p2), nor through a pointer to it
+-- without the qualifier (§6.5.16.1p1)
+#guard bothReject "int f(const int a) { a = 1; return a; } int main(void) { return f(0); }"
+#guard bothReject "int f(const int a) { a++; return a; } int main(void) { return f(0); }"
+#guard bothReject "int f(int a[const]) { a++; return *a; } int main(void) { int b = 0; return f(&b); }"
+#guard bothReject "int f(const int a) { int *p = &a; return *p; } int main(void) { return f(0); }"
+#guard bothReject "struct p { int x; }; int f(const struct p a) { a.x = 1; return 0; } int main(void) { struct p v = {1}; return f(v); }"
+-- through a pointer converted by a cast it is undefined (§6.7.3p6)
+#guard lunitOf "int f(const int a) { const int *p = &a; return *p; } int main(void) { return f(7); }" == some ["f", "main"]
+#guard coreRun "int f(const int a) { const int *p = &a; return *p; } int main(void) { return f(7); }" == some 7
+-- a `const` where only the outermost array declarator may have it
+-- (§6.7.6.2p1), and `restrict`, whose rules the semantics does not have
+-- (§6.7.3.1)
+#guard bothReject "int f(int a[2][const 3]) { return 0; } int main(void) { return 0; }"
+#guard lunitOf "int f(int a[restrict]) { return *a; } int main(void) { int b = 0; return f(&b); }" == none
+-- `register` parameters of scalar types: everything but their address
+def registerParams : String := "static int f(register int a, register const char *s, register const unsigned k) { register_: ;
+  int n = 0; for (int i = 0; s[i]; i++) n += s[i] - '0' + a; a++; return n + a + (int)sizeof a + k; }
+int g(register int a[], int b) { int *p = &b; return a[1] + *&a[0] + *p; } int h(register int (*q)(int *, int), int *r) { return q(r, 1); }
+int main(void) { int v[2] = {5, 6}; return f(3, \"12\", 2u) + g(v, 2) + h(g, v); }"
+#guard lunitOf registerParams == some ["f", "g", "h", "main"]
+#guard coreRun registerParams == some 44
+-- `&` of one violates a constraint (§6.5.3.2p1), in parentheses, in an
+-- initializer, in `sizeof` or under a cast too
+#guard bothReject "static int f(register int a) { int *p = &a; return *p; } int main(void) { return f(0); }"
+#guard bothReject "static int f(register int a) { return *&(a); } int main(void) { return f(0); }"
+#guard bothReject "static int f(register int a) { int *p[1] = {&a}; return 0; } int main(void) { return f(0); }"
+#guard bothReject "static int f(register int a) { return sizeof &a; } int main(void) { return f(0); }"
+#guard bothReject "static int f(register int *a) { for (int **p = &a; ; ) return 0; } int main(void) { return f(0); }"
+-- an object of a block that hides the parameter has an address, but the
+-- program is outside
+#guard lunitOf "static int f(register int a) { { int a = 2; int *p = &a; return *p; } } int main(void) { return f(0); }" == none
+#guard coreRun "static int f(register int a) { { int a = 2; int *p = &a; return *p; } } int main(void) { return f(0); }" == some 2
+-- no other storage-class specifier (§6.7.6.3p2); a structure is outside, as
+-- its members that are arrays have no use (§6.3.2.1p3)
+#guard bothReject "int f(static int a) { return a; } int main(void) { return f(0); }"
+#guard bothReject "int f(auto int a) { return a; } int main(void) { return f(0); }"
+#guard lunitOf "struct p { int x; }; int f(register struct p a) { return a.x; } int main(void) { struct p v = {1}; return f(v); }" == none
 
 end SemTests

@@ -406,15 +406,15 @@ theorem lunitA_fn {σ : PEnv} {os : List (LObj × Bool)} {l : Nat} {specs : List
     {d : Ast.Declarator} {kr : List Ast.Decl} {body : List Ast.BlockItem} {rest : Ast.TransUnit}
     {fs : List (String × LFun)} {os' : List LObj}
     (h : lunitA dm frame ptrs σ os (.fn l specs d kr body :: rest) = some (fs, os')) :
-    kr = [] ∧ ∃ x ret params fs', lfunDecl dm σ.ecs σ.stags σ.tds (lnoStatic specs) d =
-        some (x, ret, params) ∧
+    kr = [] ∧ ∃ x ret params consts fs', lfunDecl dm σ.ecs σ.stags σ.tds (lnoStatic specs) d =
+        some (x, ret, params, consts) ∧
       ((σ.ids x).isNone && !lknown os x || ldeclared σ x ret (params.map (·.2))) = true ∧
-      lfunOk dm (σ.bind x (.fn x ret (params.map (·.2)))) ret params body = true ∧
+      lfunOk dm (σ.bind x (.fn x ret (params.map (·.2)))) ret params consts body = true ∧
       implName x = false ∧
       lunitA dm frame ptrs (tagsS dm (σ.bind x (.fn x ret (params.map (·.2)))) (.compound body))
         os rest = some (fs', os') ∧
       x ∉ fs'.map (·.1) ∧
-      fs = (x, LFun.mk (σ.bind x (.fn x ret (params.map (·.2)))) ret params body (frame x)) ::
+      fs = (x, LFun.mk (σ.bind x (.fn x ret (params.map (·.2)))) ret params body (frame x) consts (lregs d)) ::
         fs' := by
   cases kr with
   | cons _ _ => simp [lunitA] at h
@@ -422,7 +422,7 @@ theorem lunitA_fn {σ : PEnv} {os : List (LObj × Bool)} {l : Nat} {specs : List
     refine ⟨rfl, ?_⟩
     simp only [lunitA] at h
     split at h
-    · rename_i x ret params hd
+    · rename_i x ret params consts hd
       split at h
       · rename_i hc
         simp only [Bool.and_eq_true, Bool.not_eq_true'] at hc
@@ -432,7 +432,7 @@ theorem lunitA_fn {σ : PEnv} {os : List (LObj × Bool)} {l : Nat} {specs : List
         · rename_i hx
           simp only [Option.some.injEq, Prod.mk.injEq] at h2
           obtain ⟨rfl, rfl⟩ := h2
-          exact ⟨x, ret, params, r.1, hd, hc.1.1, hc.1.2, hc.2, h1, hx, rfl⟩
+          exact ⟨x, ret, params, consts, r.1, hd, hc.1.1, hc.1.2, hc.2, h1, hx, rfl⟩
       · cases h
     · cases h
 
@@ -473,7 +473,7 @@ theorem lunitA_names :
     obtain ⟨_, _, h1⟩ := lunitA_rest h
     exact lunitA_names rest _ _ _ _ h1
   | .fn .. :: rest, _, _, _, _, h => by
-    obtain ⟨_, _, _, _, _, _, _, _, _, h1, hx, rfl⟩ := lunitA_fn h
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, h1, hx, rfl⟩ := lunitA_fn h
     exact List.nodup_cons.2 ⟨hx, lunitA_names rest _ _ _ _ h1⟩
 
 /-- The functions `lunitA` reads from a translation unit: each takes the
@@ -482,14 +482,14 @@ theorem lunitA_mem :
     ∀ {σ : PEnv} {os : List (LObj × Bool)} {tu : Ast.TransUnit} {fs : List (String × LFun)}
       {os' : List LObj},
     lunitA dm frame ptrs σ os tu = some (fs, os') →
-    ∀ x f, fs.lookup x = some f → f.frame = frame x ∧ lfunOk dm f.σ f.ret f.params f.body = true
+    ∀ x f, fs.lookup x = some f → f.frame = frame x ∧ lfunOk dm f.σ f.ret f.params f.consts f.body = true
   | _, _, [], fs, os', h, x, f, hx => by
     obtain ⟨rfl, -⟩ := lunitA_nil h; simp at hx
   | _, _, .decl _ _ :: _, _, _, h, x, f, hx => by
     obtain ⟨_, _, h1⟩ := lunitA_rest h
     exact lunitA_mem h1 x f hx
   | _, _, .fn .. :: _, _, _, h, x, f, hx => by
-    obtain ⟨_, y, _, _, _, _, _, hok, _, h1, _, rfl⟩ := lunitA_fn h
+    obtain ⟨_, y, _, _, _, _, _, _, hok, _, h1, _, rfl⟩ := lunitA_fn h
     simp only [List.lookup_cons] at hx
     split at hx
     · cases hx
@@ -512,7 +512,7 @@ theorem lunitA_noImpl :
     obtain ⟨_, _, h1⟩ := lunitA_rest h
     exact lunitA_noImpl h1 y hy
   | _, _, .fn .. :: _, _, _, h, y, hy => by
-    obtain ⟨_, x, _, _, _, _, _, _, hi, h1, _, rfl⟩ := lunitA_fn h
+    obtain ⟨_, x, _, _, _, _, _, _, _, hi, h1, _, rfl⟩ := lunitA_fn h
     simp only [List.map_cons, List.mem_cons] at hy
     rcases hy with rfl | hy
     · exact hi
@@ -726,7 +726,7 @@ theorem lunitA_objs :
     · exact lunitA_objs h1 ha o ho
     · exact lunitA_objs h1 ha o ho
   | σ, _, .fn .. :: _, _, _, h, ha, o, ho => by
-    obtain ⟨_, x, ret, params, _, _, hc, _, _, h1, _, rfl⟩ := lunitA_fn h
+    obtain ⟨_, x, ret, params, _, _, _, hc, _, _, h1, _, rfl⟩ := lunitA_fn h
     simp only [Bool.or_eq_true, Bool.and_eq_true, Option.isNone_iff_eq_none,
       Bool.not_eq_true'] at hc
     refine lunitA_objs h1 ((ha.bindNe (fun t c q he => ?_) ?_).ids (tagsS_ids _ _ _)) o ho
@@ -815,7 +815,7 @@ theorem lunitA_objFresh :
     · exact lunitA_objFresh h1 o ho
     · exact lunitA_objFresh h1 o ho
   | σ, _, .fn .. :: _, _, _, h, o, ho => by
-    obtain ⟨_, x, _, _, _, _, _, _, _, h1, _, rfl⟩ := lunitA_fn h
+    obtain ⟨_, x, _, _, _, _, _, _, _, _, h1, _, rfl⟩ := lunitA_fn h
     rcases lunitA_objFresh h1 o ho with h2 | h2
     · exact .inl h2
     · by_cases e : o.name = x
@@ -877,7 +877,7 @@ theorem lunitA_objSub :
     · exact lunitA_objSub h1 p hp hs
     · exact lunitA_objSub h1 p hp hs
   | σ, _, .fn .. :: _, _, _, h, p, hp, hs => by
-    obtain ⟨_, x, _, _, _, _, _, _, _, h1, _, rfl⟩ := lunitA_fn h
+    obtain ⟨_, x, _, _, _, _, _, _, _, _, h1, _, rfl⟩ := lunitA_fn h
     exact lunitA_objSub h1 p hp (by rw [tagsS_ids]; exact bind_isSome_of hs)
 
 /-- The functions a translation unit defines are declared by no
@@ -942,7 +942,7 @@ theorem lunitA_funFresh :
     · exact lunitA_funFresh h1 y hy
     · exact lunitA_funFresh h1 y hy
   | σ, _, .fn .. :: _, _, _, h, y, hy => by
-    obtain ⟨_, x, ret, params, fs', _, hc, _, _, h1, _, rfl⟩ := lunitA_fn h
+    obtain ⟨_, x, ret, params, _, fs', _, hc, _, _, h1, _, rfl⟩ := lunitA_fn h
     have hx : σ.ids x = none ∨ ∃ r ps, σ.ids x = some (.fn x r ps) := by
       simp only [Bool.or_eq_true, Bool.and_eq_true] at hc
       rcases hc with hn | hd
@@ -1024,7 +1024,7 @@ theorem lunitA_distinct :
     · exact lunitA_distinct h1 ha hn
     · exact lunitA_distinct h1 ha hn
   | σ, os, .fn .. :: _, _, _, h, ha, hn => by
-    obtain ⟨_, x, ret, params, _, _, hc, _, _, h1, _, rfl⟩ := lunitA_fn h
+    obtain ⟨_, x, ret, params, _, _, _, hc, _, _, h1, _, rfl⟩ := lunitA_fn h
     simp only [Bool.or_eq_true, Bool.and_eq_true, Option.isNone_iff_eq_none,
       Bool.not_eq_true'] at hc
     have hxo : ∀ t c q, σ.ids x ≠ some (.obj t c q) := by
@@ -1083,7 +1083,7 @@ theorem lunit_names (tu : Ast.TransUnit) (σ : PEnv) (fs : List (String × LFun)
 
 theorem lunit_mem {σ : PEnv} {tu : Ast.TransUnit} {fs : List (String × LFun)} {os : List LObj}
     (h : lunit dm frame ptrs σ tu = some (fs, os)) :
-    ∀ x f, fs.lookup x = some f → f.frame = frame x ∧ lfunOk dm f.σ f.ret f.params f.body = true :=
+    ∀ x f, fs.lookup x = some f → f.frame = frame x ∧ lfunOk dm f.σ f.ret f.params f.consts f.body = true :=
   lunitA_mem (lunit_some h).2
 
 theorem lunit_noImpl {σ : PEnv} {tu : Ast.TransUnit} {fs : List (String × LFun)} {os : List LObj}
@@ -1208,7 +1208,7 @@ theorem lunitA_fnsIn {F : List String} :
     · exact lunitA_fnsIn h1 hF hσ hos o ho
     · exact lunitA_fnsIn h1 hF hσ hos o ho
   | σ, _, .fn .. :: _, _, _, h, hF, hσ, hos, o, ho => by
-    obtain ⟨_, x, ret, params, _, _, _, _, _, h1, _, rfl⟩ := lunitA_fn h
+    obtain ⟨_, x, ret, params, _, _, _, _, _, _, h1, _, rfl⟩ := lunitA_fn h
     have hb : FnsIn F (σ.bind x (.fn x ret (params.map (·.2)))) := hσ.bind fun g r ps e => by
       cases e
       exact hF _ (List.mem_cons_self ..)

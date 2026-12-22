@@ -21,7 +21,7 @@ parameters are of scalar, structure or union types, of object types of the
 fragment whose sizes fit in `ptrdiff_t`, and there are at most eight
 parameters. -/
 theorem lfunOk_facts {σ : PEnv} {ret : CType} {params : List (String × CType)}
-    {body : List Ast.BlockItem} (h : lfunOk dm σ ret params body = true) :
+    {cs : List String} {body : List Ast.BlockItem} (h : lfunOk dm σ ret params cs body = true) :
     (valTy ret = true ∨ ret = .void) ∧ params.length ≤ 8 ∧
       ∀ t ∈ params.map (·.2), valTy t = true ∧ objTy σ.tags t = true ∧
         (szOf dm σ.tags t : Int) ≤ dm.maxValue (pdKind dm) := by

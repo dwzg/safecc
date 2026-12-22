@@ -419,7 +419,7 @@ end
 
 theorem lfunDecl_single {dm : DataModel} {ec : String → Option Int} {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)}
-    {specs : List Ast.Spec} {d : Ast.Declarator} {r : String × CType × List (String × CType)}
+    {specs : List Ast.Spec} {d : Ast.Declarator} {r : String × CType × List (String × CType) × List String}
     (h : lfunDecl dm ec st td specs d = some r) : specsSingle specs = true := by
   unfold lfunDecl at h
   split at h

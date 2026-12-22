@@ -32,8 +32,9 @@ theorem fnPtrElab_ok : FnPtrElab := by
   rw [elabParams] at h
   simp only [bind, StateT.bind, Except.bind] at h
   obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
-  obtain ⟨rfl, rfl⟩ := elabSpecs_ret hb ht htd h1
+  obtain ⟨rfl, sg, rfl, hsg⟩ := elabSpecs_reg hb.lbaseP ht htd h1
   simp only [Bool.false_eq_true, ↓reduceIte, bne_self_eq_false, Bool.or_self] at h
+  replace h := regMatch hsg h
   have hsq : stripArrayQuals (.mk ptrs (.func (.paren (.mk [[]] (.ident x))) pps false)) =
       (.mk ptrs (.func (.paren (.mk [[]] (.ident x))) pps false), []) := by
     simp [stripArrayQuals, stripDirectQuals]
