@@ -1227,3 +1227,25 @@ their own (`safecc/Rv/Timed.lean`) was designed for this project.
   the progress proof against the surface semantics (`lcrun_ok`,
   `linitObjs_prog`, `linitObjs_init`) were written for this project.
 - **Added:** 2026-12-21.
+
+## The functions for floating-point arithmetic proved (`safecc/Front/Fp/`)
+- **Sources:**
+  - ISO/IEC 9899:2017 (N2176): §6.3.1.3 to §6.3.1.5 (conversions),
+    §6.5.5 to §6.5.9 (the operators), §6.5.7 (shifts), §6.8.5.3 (`for`),
+    §6.9.1p10 (parameters), §6.2.4 (lifetimes) and Annex F (IEC 60559
+    arithmetic).
+  - D. Goldberg, "What Every Computer Scientist Should Know About
+    Floating-Point Arithmetic", ACM Computing Surveys 23(1), 1991: that
+    guard digits and a sticky digit are enough to round to nearest.
+  - J.-M. Muller et al., "Handbook of Floating-Point Arithmetic": the
+    same argument for the sum, the product and the quotient.
+- **Notes:** The proofs were written for this project, on natural numbers
+  and integers, against the model `safecc.C.Ieee`: no library of
+  floating-point proofs was read or used. The statement that rounding
+  needs only two digits more than the precision and a sticky one
+  (`round_jam`), the quotient with a sticky digit (`jamQ`), and the
+  verification conditions for core functions (`wp`), with their proof
+  against the interpreter, are its own. The two references were cited
+  from general knowledge of their argument; they were not fetched for
+  this work.
+- **Added:** 2026-12-22.

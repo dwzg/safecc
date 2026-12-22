@@ -1023,8 +1023,8 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      operation produces is the canonical quiet NaN of RISC-V. No
      `Float` of Lean is used.
    - *The functions* (`Fp.helpers`) are C on unsigned integers,
-     elaborated like any source and added to the programs that use
-     them, only those a program needs. They implement the model:
+     elaborated like any source; their core terms are added to the
+     programs that use them, only those a program needs. They implement the model:
      unpack, operate on 64-bit significands (the product of two
      binary64 significands from 32-bit halves; division one bit of the
      quotient at a time), round. Those for `long double` do the same on
@@ -1087,10 +1087,17 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      (`<fenv.h>` is not a freestanding header, and `__STDC_IEC_559__`
      is not defined).
    - *Not supported.* Complex types (`__STDC_NO_COMPLEX__`).
-   - *To prove.* That the functions compute the model's operations, on
-     the core semantics; then floating types in the core language, with
-     the model as their meaning, and the elaboration of this stage as a
-     pass of the compiler.
+   - *Proved.* The functions for `float` and `double` compute the
+     model's operations in the interpreter of the core language, for all
+     arguments (`safecc.Front.Fp.Correct`, `fp_correct`;
+     `safecc.Front.Fp.Program`, `fp_program`, for the programs of
+     `elabProgram`). A program gets the functions as terms of the core
+     language (`safecc.Front.Fp.Helpers`), which
+     `scripts/fp-helpers.lean` writes from the C text and
+     `safecc_tests/FpHelpers.lean` compares with its elaboration.
+   - *To prove.* The same for the functions for `long double`; then
+     floating types in the surface semantics, with the model as their
+     meaning.
    - *Open: speed.* Every operation is a call. In the interpreter a
      floating operation makes some 65 allocations, and its memory is
      quadratic in their number (stage 6): 400 operations take a minute
