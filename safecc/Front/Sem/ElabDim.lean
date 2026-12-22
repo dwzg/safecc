@@ -216,7 +216,7 @@ theorem initObject_ldim (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {t T : C
     (hag : laggOk dm σ.tags lfuel T = true)
     (hagg : (∃ e len, T = .array e len) ∨ (∃ k tag, T = .composite k tag))
     (hsl : lobj dm σ.ecs σ.tags σ.bits (lok dm σ) lfuel T 0 [] (.list items b) = some sls)
-    (hi : unbraceAt t i0 = .list items b)
+    (hw : lwholeOk T sls = true) (hi : unbraceAt t i0 = .list items b)
     (h : initObject fuel t 0 lv0 i0 s = .ok (r, s')) :
     Leaves dm σ ctx env lv0 s r.1 sls s' ∧ completeArray t r.2 = T := by
   have hTt := ldim_ne (dm := dm) (ec := σ.ecs) (E := σ.tags) (B := σ.bits) (some (.list items b)) (t := t)
@@ -248,7 +248,7 @@ theorem initObject_ldim (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {t T : C
       | succ n => rfl
     | _ => rfl
   · obtain ⟨hN0, hNl⟩ := laggOk_arr (M := 99999) hag
-    obtain ⟨hsp, hstr⟩ := ldim_span hN0 hNl hsl hT
+    obtain ⟨hsp, hstr⟩ := ldim_span hN0 hNl hsl hw hT
     obtain ⟨hu, hL⟩ := initObject_unknown (n := 99999) (M := 99999) hs hc ha hag hsl hsp hstr h
     exact ⟨hL, by rw [hu]; rfl⟩
 

@@ -434,11 +434,11 @@ theorem staticInit_state {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env} (hs : PSane 
     rcases hsl : lobj dm σ.ecs σ.tags σ.bits (lok dm σ) lfuel _ 0 [] (.list items b) with _ | sls <;>
       rw [hsl] at hls
     · cases hls
-    obtain ⟨hL, hcT⟩ := initObject_ldim (lv0 := .var "") hs hc ha hT hag hagg' hsl hi h1
+    obtain ⟨hL, hcT⟩ := initObject_ldim (lv0 := .var "") hs hc ha hT hag hagg' hsl (Bool.and_eq_true_iff.1 hls).2 hi h1
     simp only [Bool.and_eq_true] at hls
     rw [hi] at hst
     exact ⟨hL.keeps hs hc ha, hL.noBits ((lobj_noBits lfuel).1 Elab.fuel _ _ _ _ _ (by decide) hst hsl),
-      (hL.pickOk hls.1.2).1, hcT⟩
+      (hL.pickOk hls.1.1.2).1, hcT⟩
 
 /-- An object with static storage duration of the translation unit `u`
 with external linkage (§6.2.2p5), or internal if `b` (§6.2.2p3),
