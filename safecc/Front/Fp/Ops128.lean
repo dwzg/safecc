@@ -283,6 +283,33 @@ theorem tointQ_eq {x : Nat} {v : Int} (h : Ieee.toInt binary128 x = some v) :
   · simp only [hs, signed, beq_self_eq_true, ite_true, Nat.one_ne_zero, not_false_eq_true] at h ⊢
     subst h; omega
 
+/-! ## Sums and differences -/
+
+theorem ite_bit (p : Prop) [Decidable p] : (if p then 1 else 0 : Nat) ≤ 1 := by split <;> omega
+
+/-- The sum of two numbers of two words, with the carry. -/
+theorem add_two {h l h' l' : Nat} (hl : l < 2 ^ 64) (hl' : l' < 2 ^ 64) :
+    (h + (h' + if (l + l') % 2 ^ 64 < l' then 1 else 0)) * 2 ^ 64 + (l + l') % 2 ^ 64 =
+      (h * 2 ^ 64 + l) + (h' * 2 ^ 64 + l') := by
+  split <;> omega
+
+/-- The difference of two numbers of two words, with the borrow. -/
+theorem sub_two {h l h' l' : Nat} (hl : l < 2 ^ 64) (hl' : l' < 2 ^ 64)
+    (hle : h' < h ∨ (h = h' ∧ l' < l)) :
+    h' + (if l < l' then 1 else 0) ≤ h ∧ (h - (h' + if l < l' then 1 else 0)) * 2 ^ 64 +
+      (l + 2 ^ 64 - l') % 2 ^ 64 = (h * 2 ^ 64 + l) - (h' * 2 ^ 64 + l') := by
+  split <;> refine ⟨by omega, ?_⟩ <;> omega
+
+/-- A lost digit is marked in the low word. -/
+theorem jam_low {W k : Nat} (h : W % 2 ^ k ≠ 0) :
+    W / 2 ^ k / 2 ^ 64 * 2 ^ 64 + (W / 2 ^ k % 2 ^ 64 ||| 1) = jam W k ∧
+      (W / 2 ^ k % 2 ^ 64 ||| 1) < 2 ^ 64 := by
+  unfold jam
+  rw [or_one]
+  generalize W / 2 ^ k = X
+  simp only [h, ne_eq, not_false_eq_true, true_and]
+  split <;> constructor <;> omega
+
 /-! ## Comparison -/
 
 /-- The order of two numbers of two words. -/
