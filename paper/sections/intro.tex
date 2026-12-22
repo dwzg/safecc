@@ -101,7 +101,9 @@ paper that such checks matter.
 \paragraph{What we do not claim.}
 \begin{itemize}
 \item \emph{Not all of C17.} The proved fragment is a part of what the
-  compiler accepts. Floating point is compiled but not proved. The
+  compiler accepts. Floating point is outside it: the functions that
+  compute \lean{float} and \lean{double} are proved (\cref{sec:fp}), but
+  not that the compiler uses them as C says. The
   preprocessor is tested, not proved. Of the \runDefined{} test programs
   of \lean{tests/Run} with defined behaviour, \runDefinedInside{} meet
   every computable hypothesis of the end-to-end theorem, and of the

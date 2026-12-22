@@ -242,6 +242,11 @@ top = groups.get(".", [])
 m("runTop", fmt(len(top)))
 m("runTopInside", fmt(sum(1 for b in top if inside(b))))
 
+# The functions for floating-point arithmetic that fp_correct speaks of.
+sig = subprocess.run(["grep", "-rhA60", "^def sigs", "safecc/Front/Fp"], capture_output=True, text=True).stdout
+sig = sig[:sig.index("\n\n")]
+m("fpProved", str(len(re.findall(r'\("[a-z0-9]+",', sig))))
+
 # The held-out programs (tests/Heldout): the first measurement, recorded
 # before anything was changed because of them.
 held = [l.rstrip("\n").split("\t") for l in open("paper/data/heldout-first.tsv", encoding="utf-8")
