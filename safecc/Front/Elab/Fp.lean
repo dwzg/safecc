@@ -17,8 +17,13 @@ operation into a call of a function on such values:
 * the conversions between the floating types (§6.3.1.5) and from and to
   the integer types (§6.3.1.4), and the test against zero (§6.3.1.2).
 
-The functions are written in C on integers (`helpers`) and added to the
-program that uses them. Their definition is `safecc.C.Ieee`: `eval` gives
+The functions are written in C on integers (`helpers`). What is added to
+the program that uses them is their elaboration, which is kept as terms of
+the core language (`safecc.Front.Fp.Helpers`, written by
+`scripts/fp-helpers.lean`; `safecc_tests/FpHelpers.lean` checks that the
+terms are those of this text), so that the proofs about them
+(`safecc.Front.Fp.Correct`) are about what a program contains. Their
+definition is `safecc.C.Ieee`: `eval` gives
 the value of a call on constant arguments by that model, for constant
 expressions (§6.6) and so that constant operands cost nothing at run
 time. The model and the functions were each compared with the
