@@ -3937,4 +3937,24 @@ def bothReject (src : String) : Bool := lunitOf src == none && !elabOk src
 #guard lunitOf "static int f(void); int main(void) { return 0; }" == none
 #guard lunitOf "static int f(int); int f(void) { return 4; } int main(void) { return f(); }" == none
 
+/-! ## Address constants of arrays in objects with static storage duration (§6.6p9) -/
+
+-- an element of an array member, and the array member itself, converted
+-- to a pointer to its first element (§6.3.2.1p3)
+#guard lunitOf "struct pair { int a; int b[3]; }; static struct pair v = {1, {2, 3, 4}};
+  static int *gr = &v.b[1]; static int *gs = v.b; static int *gq = (&v)->b + 2;
+  int main(void) { return *gr * 100 + *gs * 10 + *gq; }" == some ["main"]
+#guard coreRun "struct pair { int a; int b[3]; }; static struct pair v = {1, {2, 3, 4}};
+  static int *gr = &v.b[1]; static int *gs = v.b; static int *gq = (&v)->b + 2;
+  int main(void) { return *gr * 100 + *gs * 10 + *gq; }" == some 324
+-- a row of a two-dimensional array
+#guard lunitOf "static int m[2][3] = {{1, 2, 3}, {4, 5, 6}}; static int *r = m[1];
+  int main(void) { return r[2]; }" == some ["main"]
+#guard coreRun "static int m[2][3] = {{1, 2, 3}, {4, 5, 6}}; static int *r = m[1];
+  int main(void) { return r[2]; }" == some 6
+-- still outside: through the value of an object, which a constant
+-- expression does not access (§6.6p9)
+#guard lunitOf "struct pair { int a; int b[3]; }; static struct pair v;
+  static struct pair *pv = &v; static int *gq = pv->b; int main(void) { return 0; }" == none
+
 end SemTests
