@@ -2954,7 +2954,9 @@ def lleaves (σ : PEnv) (p : Pointer) : List LLeaf → Mem → Except Err Mem
 
 /-- The initialization of the object of type `t` at `p` with the
 initializer `i`. An expression initializes it as `linit` says. A list
-initializes the scalars its leaves designate (`lobj`, §6.7.9p17–p20),
+initializes the scalars its leaves designate (`lobj`, §6.7.9p17–p20), but
+for those that a later initializer for another member of a union overrides
+(`lover`, §6.7.9p19),
 and the other scalars, of the object, of its elements and members, and
 of the member of a union it is initialized through (`lpick`), are initialized as objects with static
 storage duration, with zero (§6.7.9p10, p19, p21); as the implementation
@@ -2976,7 +2978,8 @@ def linitI (σ : PEnv) (m : Mem) (t : CType) (p : Pointer) : Ast.Init → Except
   | .expr e => linit dm σ m t p e
   | .list items b =>
     match lobj dm σ.ecs σ.tags σ.bits (lok dm σ) lfuel t 0 [] (.list items b) with
-    | some ls => do
+    | some ls0 => do
+      let ls := lover dm σ.tags ls0
       let m ← lzeros dm σ p (lruns dm σ.tags lfuel t 0 []) m
       let m ← lzeros dm σ p ((lscalars dm σ.tags (lpick ls) lfuel t 0 []).filter
         fun z => !lcovers dm σ.tags ls z.1 z.2.1) m
@@ -2998,8 +3001,9 @@ def linitD (σ : PEnv) (m : Mem) (x : String) (t : CType) (p : Pointer) (i : Ast
 expression as `linitOk` says, or a list for an array, a structure or a
 union of the fragment (`laggOk`) whose leaves (`lobj`), not marks, are at least one,
 each of which may initialize its scalar (`lok`), which lies in the
-object (a bit-field: the bytes that hold it), and which initialize each
-union through one member (`lpkOk`) (§6.7.9p2, p11, p16, p17), and those of
+object (a bit-field: the bytes that hold it), but for those overridden
+(`lover`), and which initialize each
+union through one member (`lpkOk`) (§6.7.9p2, p11, p16, p17, p19), and those of
 structures and unions as `lwholeOk` says. A leaf of a
 bit-field needs the implementation's own object (`lleaves`); a bit-field
 in an element of an array is not of the fragment (`lmemPath`). -/
@@ -3010,11 +3014,13 @@ def linitIOk (σ : PEnv) (t : CType) : Ast.Init → Bool
       | .array .. | .composite .. => true
       | _ => false) &&
     match lobj dm σ.ecs σ.tags σ.bits (lok dm σ) lfuel t 0 [] (.list items b) with
-    | some ls => ls.any (·.pk.isNone) && lpkOk ls &&
+    | some ls0 =>
+      let ls := lover dm σ.tags ls0
+      ls.any (·.pk.isNone) && lpkOk ls &&
       (ls.all fun l => (match l.bf with
         | some (bit, w) => decide (l.off + bit / 8 + bfCount bit w ≤ szOf dm σ.tags t) &&
           (scratchPtr σ).isSome && lmemPath l.path
-        | none => decide (l.off + szOf dm σ.tags l.ty ≤ szOf dm σ.tags t))) && lwholeOk t ls
+        | none => decide (l.off + szOf dm σ.tags l.ty ≤ szOf dm σ.tags t))) && lwholeOk t ls0
     | none => false
 
 /-- More elements than an array of the fragment may have: one more than

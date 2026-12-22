@@ -5517,5 +5517,6 @@ theorem Leaves.noBits {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env
     rcases List.mem_cons.1 hl with rfl | hl
     · exact e7
     · exact ih (fun sl h => hnb sl (List.mem_cons_of_mem _ h)) l hl
+  | skip _ _ ih => exact ih hnb
 
 end safecc.Front.Sem

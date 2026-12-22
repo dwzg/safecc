@@ -244,12 +244,33 @@ def lbits : Option (Nat × Nat) → List LLeaf → List LLeaf
   | none, ls => ls
   | some b, ls => ls.map fun l => { l with bf := some b }
 
+/-- The path to the member `f` of the structure or union type `k tag`, of
+the structure and union types `E` and their bit-fields `B`, with at most
+`n` types nested (§6.7.2.1p13): the member itself, where the type declares
+it (`lflds`), or else an anonymous structure or union member
+(`Elab.isAnonMember`) and the path in it, whose members are members of the
+type that contains it. -/
+def lfpath (E : TypeEnv) (B : LBits) : Nat → CompositeKind → String → String → Option (List String)
+  | 0, _, _, _ => none
+  | n + 1, k, tag, f =>
+    match lflds E B k tag with
+    | none => none
+    | some fs =>
+      if fs.any (·.name == f) then some [f]
+      else fs.findSome? fun
+        | .plain _ _ m =>
+          match Elab.isAnonMember m.name, m.ty with
+          | true, .composite k' tag' => (lfpath E B n k' tag' f).map (m.name :: ·)
+          | _, _ => none
+        | .bits .. => none
+
 /-- The subobject of the current object, of type `t`, that a designation
 designates (§6.7.9p17): `[k]` element `k` of an array, `k` an integer
 constant expression that is not negative (§6.7.9p6), with the
 enumeration constants `ec` in scope (`caseVal`, §6.6p6); `.m` the member `m` of a
-structure or of a union (§6.7.9p7); no designator the next subobject,
-`idx`. With the designators after the first, which are for that
+structure or of a union (§6.7.9p7), or, if `m` is a member of an anonymous
+structure or union member, that member, and `.m` in it (`lfpath`,
+§6.7.2.1p13); no designator the next subobject, `idx`. With the designators after the first, which are for that
 subobject (§6.7.9p18). -/
 def ldesig (ec : String → Option Int) (E : TypeEnv) (B : LBits) (t : CType) (idx : Nat) :
     List Ast.Designator → Option (Nat × List Ast.Designator)
@@ -261,9 +282,10 @@ def ldesig (ec : String → Option Int) (E : TypeEnv) (B : LBits) (t : CType) (i
   | .field f :: ds =>
     match t with
     | .composite k tag =>
-      match lflds E B k tag with
-      | some fs => (fs.findIdx? (·.name == f)).map (·, ds)
-      | none => none
+      match lflds E B k tag, lfpath E B Elab.fuel k tag f with
+      | some fs, some (g :: path) =>
+        (fs.findIdx? (·.name == g)).map (·, path.map Ast.Designator.field ++ ds)
+      | _, _ => none
     | _ => none
 
 /-- Whether the subobject `idx` of the current object, of type `t` with
@@ -475,14 +497,70 @@ def lruns (E : TypeEnv) : Nat → CType → Nat → List LStep → List (Nat × 
     | none => []
   | _ + 1, _, _, _ => []
 
+/-- Whether the leaf `x` lies in the object of type `t` at the offset `off`
+(§6.7.9p19): a value, in the bytes of it, those that hold the bits of a
+bit-field (§6.7.2.1p11); a mark, of a union in it, or of the object. -/
+def linside (E : TypeEnv) (off : Nat) (t : CType) (x : LLeaf) : Bool :=
+  match x.pk, x.bf with
+  | some _, _ => decide (off ≤ x.off) && decide (x.off < off + szOf dm E t) ||
+      decide (x.off = off) && decide (x.ty = t)
+  | none, some (bit, w) =>
+    decide (off ≤ x.off + bit / 8) &&
+      decide (x.off + bit / 8 + (bit % 8 + w + 7) / 8 ≤ off + szOf dm E t)
+  | none, none => decide (off ≤ x.off) && decide (x.off + szOf dm E x.ty ≤ off + szOf dm E t)
+
+/-- The leaves `acc` before the leaf `l`, and it: a mark that a union is
+initialized through another member than before overrides what was listed
+for the union (§6.7.9p19), so that the leaves in it are none any more. -/
+def lover1 (E : TypeEnv) (acc : List LLeaf) (l : LLeaf) : List LLeaf :=
+  match l.pk with
+  | some j =>
+    if acc.any fun x => x.pk.any (· != j) && decide (x.off = l.off) && decide (x.ty = l.ty) then
+      acc.filter (fun x => !linside dm E l.off l.ty x) ++ [l]
+    else acc ++ [l]
+  | none => acc ++ [l]
+
+/-- The leaves of an initializer list that initialize the object
+(§6.7.9p19): of those listed, `ls`, in order, an initializer for another
+member of a union than an earlier one overrides all that was listed for
+the union before (`lover1`), and the rest of the new member is initialized
+implicitly (§6.7.9p21). The expressions of the initializers overridden are
+not evaluated, as the standard allows (§6.7.9p19, footnote 151). -/
+def lover (E : TypeEnv) (ls : List LLeaf) : List LLeaf := ls.foldl (lover1 dm E) []
+
+theorem lover1_sub {dm : DataModel} {E : TypeEnv} {acc : List LLeaf} {l x : LLeaf} (h : x ∈ lover1 dm E acc l) :
+    x ∈ acc ∨ x = l := by
+  unfold lover1 at h
+  split at h
+  · split at h
+    · rcases List.mem_append.1 h with h | h
+      · exact .inl (List.mem_filter.1 h).1
+      · exact .inr (List.mem_singleton.1 h)
+    · simpa using h
+  · simpa using h
+
+/-- The leaves that are not overridden are leaves of the list. -/
+theorem lover_sub {dm : DataModel} {E : TypeEnv} {ls : List LLeaf} {x : LLeaf} (h : x ∈ lover dm E ls) : x ∈ ls := by
+  have key : ∀ (ls acc : List LLeaf), x ∈ ls.foldl (lover1 dm E) acc → x ∈ acc ∨ x ∈ ls := by
+    intro ls
+    induction ls with
+    | nil => intro acc h; exact .inl h
+    | cons l ls ih =>
+      intro acc h
+      rcases ih _ h with h | h
+      · rcases lover1_sub h with h | rfl
+        · exact .inl h
+        · exact .inr (List.mem_cons_self ..)
+      · exact .inr (List.mem_cons_of_mem _ h)
+  exact (key ls [] h).resolve_left (by simp)
+
 /-- The member through which the leaves `ls` initialize the union of type
 `t` at the offset `off`: that of its mark, or the first (§6.7.9p17). -/
 def lpick (ls : List LLeaf) (off : Nat) (t : CType) : Nat :=
   ((ls.filter fun l => decide (l.off = off) && decide (l.ty = t)).findSome? (·.pk)).getD 0
 
-/-- Whether the marks of `ls` initialize each union through one member:
-an initializer for another member of a union than an earlier one
-overrides it (§6.7.9p19), which is not of the fragment. -/
+/-- Whether the marks of `ls` initialize each union through one member, as
+those of the leaves that `lover` leaves do (§6.7.9p19). -/
 def lpkOk (ls : List LLeaf) : Bool :=
   ls.all fun l => ls.all fun l' =>
     !(l.pk.isSome && l'.pk.isSome && decide (l.off = l'.off) && decide (l.ty = l'.ty)) ||
@@ -603,11 +681,13 @@ def linitIOkQ (Q : Ast.Expr → Option Cl) (t : CType) : Ast.Init → Bool
       | .array .. | .composite .. => true
       | _ => false) &&
     match lobj dm σ.ecs σ.tags σ.bits (lokQ dm σ Q) lfuel t 0 [] (.list items b) with
-    | some ls => ls.any (·.pk.isNone) && lpkOk ls &&
+    | some ls0 =>
+      let ls := lover dm σ.tags ls0
+      ls.any (·.pk.isNone) && lpkOk ls &&
       (ls.all fun l => (match l.bf with
         | some (bit, w) => decide (l.off + bit / 8 + bfCount bit w ≤ szOf dm σ.tags t) &&
           (scratchPtr σ).isSome && lmemPath l.path
-        | none => decide (l.off + szOf dm σ.tags l.ty ≤ szOf dm σ.tags t))) && lwholeOk t ls
+        | none => decide (l.off + szOf dm σ.tags l.ty ≤ szOf dm σ.tags t))) && lwholeOk t ls0
     | none => false
 
 /-- The store `lstore` makes, with its accesses but the store itself
@@ -670,7 +750,8 @@ def linitF (Q : Ast.Expr → Option Cl) (V : Ast.Expr → Mem → Except Err (SV
   | .expr e => lstoreF dm σ m t (fun m => .ok (.ptr p, m, {})) (ptrConvRun dm σ t (Q e) (V e))
   | .list items b =>
     match lobj dm σ.ecs σ.tags σ.bits (lokQ dm σ Q) lfuel t 0 [] (.list items b) with
-    | some ls => do
+    | some ls0 => do
+      let ls := lover dm σ.tags ls0
       let m ← lzeros dm σ p (lruns dm σ.tags lfuel t 0 []) m
       let m ← lzeros dm σ p ((lscalars dm σ.tags (lpick ls) lfuel t 0 []).filter
         fun z => !lcovers dm σ.tags ls z.1 z.2.1) m

@@ -1842,7 +1842,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 9b7096976fb17b338ce7733f2a2083eab03d85b8ca5070222ea03df86d0f16b6
-body-digest: 15f8f0aa7a8fe3bab781b855d0bed6550cc266a5446ea65055e0694942a6f76d
+body-digest: f935b24c9bd059f569fcfbe53fc825c378673512de1e0f29b227584893f7f11e
 body-aux: safecc.Front.Sem.linitC.match_1
 type:
     safecc.C.DataModel →
@@ -1863,7 +1863,8 @@ body:
           (fun (own : Option (Prod Nat Nat)) (x : Option (List safecc.Front.Sem.LLeaf)) => Bool) own
           (safecc.Front.Sem.lobj dm o.σ.ecs o.σ.tags o.σ.bits (safecc.Front.Sem.lok dm o.σ) safecc.Front.Sem.lfuel o.ty 0
             List.nil (safecc.Front.Ast.Init.list items b))
-          (fun (sz al : Nat) (ls : List safecc.Front.Sem.LLeaf) =>
+          (fun (sz al : Nat) (ls0 : List safecc.Front.Sem.LLeaf) =>
+            have ls := safecc.Front.Sem.lover dm o.σ.tags ls0;
             (((safecc.Front.Sem.lruns dm o.σ.tags safecc.Front.Sem.lfuel o.ty 0 List.nil).all
                       fun (z : Prod Nat (Prod safecc.C.CType (List safecc.Front.Sem.LStep))) =>
                       safecc.Front.Sem.lplaced dm o.σ.tags sz al z.snd.fst z.snd.snd).and

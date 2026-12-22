@@ -69,6 +69,9 @@ theorem LeavesIn.nil {L : List Ast.Expr} : LeavesIn L [] := fun _ h => by cases 
 theorem LeavesIn.mono {L L' : List Ast.Expr} {ls : List LLeaf} (h : LeavesIn L ls)
     (hs : ∀ x ∈ L, x ∈ L') : LeavesIn L' ls := fun l hl hp => hs _ (h l hl hp)
 
+theorem LeavesIn.lover {dm : DataModel} {E : TypeEnv} {L : List Ast.Expr} {ls : List LLeaf}
+    (h : LeavesIn L ls) : LeavesIn L (lover dm E ls) := fun l hl hp => h l (lover_sub hl) hp
+
 theorem LeavesIn.append {L : List Ast.Expr} {a b : List LLeaf} (ha : LeavesIn L a)
     (hb : LeavesIn L b) : LeavesIn L (a ++ b) := fun l hl =>
   (List.mem_append.1 hl).elim (ha l) (hb l)
@@ -500,7 +503,7 @@ theorem linitF_ok {t : CType} {p : Pointer} {i : Ast.Init} {m m' : Mem} {f : BFo
       · cases h
       rename_i v hv
       cases h
-      exact lleavesF_ok hQ hV ((lobj_mem lfuel).1 _ _ _ _ _ hls) hv
+      exact lleavesF_ok hQ hV ((lobj_mem lfuel).1 _ _ _ _ _ hls).lover hv
     · rename_i hls
       cases h; simp only [hls]
 end

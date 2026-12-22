@@ -1083,8 +1083,9 @@ def initItems : Nat → CType → Nat → Expr → List Ast.InitItem → Bool �
           match (← get).fields k tag with
           | some fs =>
             -- a member of an anonymous structure or union is designated
-            -- through it (§6.7.2.1p13)
-            match memberPath (← get) fuel k tag f with
+            -- through it (§6.7.2.1p13); a flexible array member is not
+            -- initialized (§6.7.2.1p18)
+            match memberPath { (← get) with flex := [] } fuel k tag f with
             | some (g :: path) =>
               match fs.findIdx? (·.name == g) with
               | some j => pure (j, path.map Ast.Designator.field ++ ds)
