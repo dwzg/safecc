@@ -75,7 +75,12 @@ the rewrite needs no correctness proof for the theorems to hold.
 \lean{lunit_splitUnit} shows that the hypothesis is no stronger than
 \lean{lunit} on the unit itself: a unit \lean{lunit} accepts is its own
 split. For a unit with several declarators in a declaration, however, the
-meaning of that declaration \emph{is} the rewrite. The rewrite is
+meaning of that declaration \emph{is} the rewrite. It also moves an
+enumeration defined beside a declarator or in a member list to a
+declaration of its own just before, where no identifier it declares is
+mentioned earlier (§6.2.1p7), and leaves out \lean{inline} where a
+function is declared with \lean{static}, since it is then only a
+suggestion (§6.7.4p6). The rewrite is
 justified in prose in \lean{safecc/Front/Split.lean} and not proved
 against the standard.
 

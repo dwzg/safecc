@@ -45,7 +45,9 @@ Translation phases 1 to 7: the lexer, the preprocessor and the parser &
   neither is composed with the theorem; the preprocessor is unproved.
   Differential tests against clang.\\
 The rewrites \lean{Ast.splitUnit} and \lean{Ast.unitDecls} & Give
-  each declarator of \lean{struct {...} x, y;} its own declaration, and
+  each declarator of \lean{struct {...} x, y;} its own declaration, move
+  an enumeration that a declaration defines before it, leave out
+  \lean{inline} beside \lean{static}, and
   declare an array for each distinct string literal
   (\lean{Ast.strDecls}) and an object for each compound literal of a
   function (\lean{Ast.nameUnit}), before both the elaborator and the
