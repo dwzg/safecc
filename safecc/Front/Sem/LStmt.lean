@@ -630,14 +630,15 @@ def tagOf : Option String → String
 /-- A member declaration of the fragment (§6.7.2.1p1, p9): an ordinary
 member `x` of type `t`, `const`-qualified or not (§6.7.3); a
 bit-field of the declared type `k` and the width `w`, with a name or
-without (§6.7.2.1p4, p12); or an anonymous structure or union of the
+without (§6.7.2.1p4, p12), `const`-qualified or not; or an anonymous
+structure or union of the
 type `t` (§6.7.2.1p13), whose members are members of the type that
-contains it; or a flexible array member `x`, an array of unknown size
+contains it, `const`-qualified or not (then they are, §6.5.2.3p3); or a flexible array member `x`, an array of unknown size
 of elements of type `t`, `const`-qualified or not (§6.7.2.1p18). -/
 inductive LMem where
   | plain (x : String) (t : CType) (c : Bool)
-  | bits (x : Option String) (k : IntKind) (w : Nat)
-  | anon (t : CType)
+  | bits (x : Option String) (k : IntKind) (w : Nat) (c : Bool)
+  | anon (t : CType) (c : Bool)
   | flex (x : String) (t : CType) (c : Bool)
 
 /-- A member declarator `x` of type `t`, `const`-qualified or not: a
@@ -655,14 +656,14 @@ def LMem.isFlex : LMem → Bool
 
 /-- Whether a member declaration is an anonymous structure or union (§6.7.2.1p13). -/
 def LMem.isAnon : LMem → Bool
-  | .anon _ => true
+  | .anon .. => true
   | _ => false
 
 /-- The name a member declaration declares, if any. -/
 def LMem.name? : LMem → Option String
   | .plain x .. => some x
   | .bits x .. => x
-  | .anon _ => none
+  | .anon .. => none
   | .flex x .. => some x
 
 /-- The names of the members a member declaration gives the type
@@ -672,7 +673,7 @@ those of the members of an anonymous structure or union
 def LMem.names (σ : PEnv) : LMem → List String
   | .plain x .. => [x]
   | .bits x .. => x.toList
-  | .anon t => σ.srcNames Elab.fuel t
+  | .anon t _ => σ.srcNames Elab.fuel t
   | .flex x .. => [x]
 
 /-- Whether `t` is a real floating type (§6.2.5p10) or an array of a
@@ -709,9 +710,9 @@ declaration of the fragment (`lmdeclr`): its
 identifier, its type, and whether it is `const`-qualified (§6.7.3); an
 array of unknown size is a flexible array member (§6.7.2.1p18,
 `flexOr`). With a width, an integer constant (§6.7.2.1p4, `litSize`), a bit-field
-of an integer type that is not `const`-qualified, with an identifier
+of an integer type, `const`-qualified or not, with an identifier
 or without (§6.7.2.1p12). Without a declarator, an anonymous structure
-or union (§6.7.2.1p13): `lfields` reads the definition of a structure or
+or union (§6.7.2.1p13), `const`-qualified or not: `lfields` reads the definition of a structure or
 union type without a tag (`ldefine`) and then the member declaration as
 with the type the name `tagOf none` names, which no tag of the source
 is (§6.4.2.1p1). -/
@@ -720,20 +721,23 @@ def lfield (st : String → Option (CompositeKind × String)) (td : String → O
   | .field specs [.mk d none] => (lmdeclr st td specs d).map fun (x, t, c) => flexOr x t c
   | .field specs [.mk (.mk [] dd) (some we)] =>
     match lbase st td specs, litSize we with
-    | some (.int k, false), some w =>
+    | some (.int k, q), some w =>
       if 0 ≤ w then
         match dd with
-        | .ident x => some (.bits (some x) k w.toNat)
-        | .none => some (.bits none k w.toNat)
+        | .ident x => some (.bits (some x) k w.toNat q)
+        | .none => some (.bits none k w.toNat q)
         | _ => none
       else none
     | _, _ => none
-  | .field [.suRef u y] [] =>
-    if y = Elab.anonTag then
-      match lbase st td [.suRef u y] with
-      | some (.composite k c, false) => some (.anon (.composite k c))
-      | _ => none
-    else none
+  | .field specs [] =>
+    match suSpecs specs with
+    | some (_, y, _) =>
+      if y = Elab.anonTag then
+        match lbase st td specs with
+        | some (.composite k c, q) => some (.anon (.composite k c) q)
+        | _ => none
+      else none
+    | none => none
   | _ => none
 
 /-- How far the layout of a structure or union has come
@@ -742,8 +746,12 @@ far (`ms`), the offset after them (`cur`), the next bit of the
 bit-fields from the start of the structure (`bitpos`), the offset of
 the run of bit-fields in progress (`start`), the number of runs and
 other members of the implementation so far (`runs`), the named
-bit-fields (`bfs`), the least alignment of the type, and the flexible
-array member, if any, with the alignment of its elements (`falign`). -/
+bit-fields (`bfs`), the least alignment of the type, the flexible
+array member, if any, with the alignment of its elements (`falign`), and
+the names that are `const`-qualified but those of ordinary members
+(`cqs`, §6.7.3): of the bit-fields, of the members of the core type that
+hold bits of them, no value of which may be stored as a whole (§6.3.2.1p1),
+and of the anonymous structures and unions. -/
 structure LPack where
   ms : List Member := []
   cur : Nat := 0
@@ -754,6 +762,7 @@ structure LPack where
   align : Nat := 1
   flex : Option (String × CType × Bool) := none
   falign : Nat := 1
+  cqs : List String := []
 
 /-- The run of bit-fields in progress ends (before an ordinary member,
 §6.7.2.1p11): its bytes, from its offset to the byte of its last bit,
@@ -807,17 +816,19 @@ def lpack (dm : DataModel) (E : TypeEnv) (u : Bool) : LPack → List LMem → Op
       lpack dm E u { p.close with
         ms := p.close.ms ++ [{ name := x, ty := t }]
         cur := (if u then 0 else alignUp p.close.cur al) + sz
-        start := none } ms
+        start := none
+        cqs := p.cqs } ms
     | none => none
-  | p, .anon t :: ms =>
+  | p, .anon t c :: ms =>
     match sizeAlign dm E t with
     | some (sz, al) =>
       lpack dm E u { p.close with
         ms := p.close.ms ++ [{ name := s!".{p.ms.length}", ty := t }]
         cur := (if u then 0 else alignUp p.close.cur al) + sz
-        start := none } ms
+        start := none
+        cqs := if c then s!".{p.ms.length}" :: p.cqs else p.cqs } ms
     | none => none
-  | p, .bits x k w :: ms =>
+  | p, .bits x k w c :: ms =>
     if u then
       -- a bit-field of a union is at its first bit, in a member of its own
       if w = 0 then lpack dm E u p ms
@@ -828,7 +839,8 @@ def lpack (dm : DataModel) (E : TypeEnv) (u : Bool) : LPack → List LMem → Op
             ms := p.ms ++ [{ name := s!".bf{p.runs}", ty := .array (.int .uchar) ((w + 7) / 8) }]
             runs := p.runs + 1
             bfs := p.bfs ++ [{ name := y, run := s!".bf{p.runs}", bit := 0, width := w, kind := k }]
-            align := max p.align (dm.sizeOf k) } ms
+            align := max p.align (dm.sizeOf k)
+            cqs := if c then y :: s!".bf{p.runs}" :: p.cqs else p.cqs } ms
         | none => none
     else
     let st := p.start.getD p.cur
@@ -841,7 +853,8 @@ def lpack (dm : DataModel) (E : TypeEnv) (u : Bool) : LPack → List LMem → Op
         | some y =>
           { p with bfs := p.bfs ++ [{ name := y, run := s!".bf{p.runs}", bit := bp - 8 * st,
                                       width := w, kind := k }],
-                   align := max p.align (dm.sizeOf k) }
+                   align := max p.align (dm.sizeOf k),
+                   cqs := if c then y :: s!".bf{p.runs}" :: p.cqs else p.cqs }
         | none => p
       lpack dm E u { p' with start := some st, bitpos := bp + w } ms
   | p, .flex x t c :: ms =>
@@ -880,19 +893,21 @@ def memTy (E : TypeEnv) (t : CType) : Bool := objTy E t || fltTy t || incPtr t
 ordinary member of a complete type of the fragment (`memTy`: an object
 type of the fragment, a real floating type or an array of one, or a
 pointer to a structure or union type not yet complete, §6.7.2.1p3,
-§6.2.5p20); a bit-field of type `_Bool`, `int` or `unsigned int`
-(§6.7.2.1p5, `bfType`) whose width is at most that of its type, and
-positive if it has a name (§6.7.2.1p4); an anonymous structure or
+§6.2.5p20); a bit-field of an integer type
+(§6.7.2.1p5: `_Bool`, `int`, `unsigned int`, and the others, which the
+implementation has) whose width is at most that of its type, and
+positive if it has a name (§6.7.2.1p4), of which an expression of the
+fragment designates those of the types `bfType` (`bfOf`); an anonymous structure or
 union of a complete type (§6.7.2.1p13); a flexible array member of
 elements of a complete object type of the fragment (§6.7.2.1p18,
 §6.7.6.2p1). No name is one of the
 implementation, which begin with `.` (`isRunMember`, `isAnonMember`). -/
 def lmemOk (dm : DataModel) (E : TypeEnv) : LMem → Bool
   | .plain x t _ => memTy E t && !Elab.isRunMember x && !x.startsWith "."
-  | .bits x k w =>
-    bfType k && decide (w ≤ (if k = .bool then 1 else dm.width k)) &&
+  | .bits x k w _ =>
+    decide (w ≤ (if k = .bool then 1 else dm.width k)) &&
       x.all fun y => decide (0 < w) && !Elab.isRunMember y && !y.startsWith "."
-  | .anon t =>
+  | .anon t _ =>
     match t with
     | .composite .. => objTy E t
     | _ => false
@@ -954,7 +969,7 @@ def flexShape (σ : PEnv) (k : CompositeKind) (ms : List LMem) : Bool :=
     (k == .struct && decide (2 ≤ (ms.flatMap (LMem.names σ)).length))) &&
   ms.all fun
     | .plain _ (.array t _) _ => !σ.flexIn Elab.fuel t
-    | .plain _ t _ | .anon t => k == .union || !σ.flexIn Elab.fuel t
+    | .plain _ t _ | .anon t _ => k == .union || !σ.flexIn Elab.fuel t
     | _ => true
 
 /-- The flexible array member of the structure type of the kind `k` and
@@ -983,7 +998,7 @@ complete (§6.7.2.1p8), with the layout the implementation defines
 alignment, §6.7.2.1p11, p15–p17, §6.2.5p25; the psABI's), which needs a
 core tag no type has yet (§6.7.2.3p1): its bit-fields are in the
 members of the core type that hold their runs (`bits`). A member declared
-`const` is `const`-qualified (§6.7.3). The core tag is not one the
+`const` is `const`-qualified (§6.7.3; `LPack.cqs`). The core tag is not one the
 implementation gives its own types (`implTag`). -/
 def PEnv.defCore (dm : DataModel) (σ : PEnv) (k : CompositeKind) (y c : String)
     (ms : List LMem) : Option PEnv :=
@@ -996,7 +1011,7 @@ def PEnv.defCore (dm : DataModel) (σ : PEnv) (k : CompositeKind) (y c : String)
           tags := E
           stags := fun z => if z = y then some (k, c) else σ.stags z
           cq := fun k' tg f =>
-            if k' = k ∧ tg = c then (((plainsOf ms).lookup f).map (·.2)).getD false
+            if k' = k ∧ tg = c then (((plainsOf ms).lookup f).map (·.2)).getD false || p.cqs.contains f
             else σ.cq k' tg f
           bits := if p.bfs.isEmpty then σ.bits else ((k, c), p.bfs) :: σ.bits
           flex := flexEntry dm σ.tags k c p ++ σ.flex }
@@ -1059,7 +1074,8 @@ identifiers in scope `σ`: each a member declaration of the fragment
 a member of an object type of the fragment with the types in scope
 there (`lmemOk`, §6.7.2.1p3), not a flexible array member in a block
 (`LMem.inBlock`);
-or one that defines a structure or union type (`ldefine`), whose name
+or one that defines a structure or union type (`ldefine`), with the
+qualifier `const` before it or not (§6.7.3p5), whose name
 is in scope after it (§6.2.1p4, p7) and which then declares the member
 as with that name (§6.7.2.3p9). The identifiers in scope after them,
 and their members. -/
@@ -1070,6 +1086,9 @@ def lfields (dm : DataModel) (blk : Bool) (σ : PEnv) :
     match (match specs with
       | [.su u tag ms] =>
         (ldefine dm blk σ u tag ms).map fun σ1 => (σ1, Ast.StructDecl.field [.suRef u (tagOf tag)] ds)
+      | [.qual "const", .su u tag ms] =>
+        (ldefine dm blk σ u tag ms).map fun σ1 =>
+          (σ1, Ast.StructDecl.field [.qual "const", .suRef u (tagOf tag)] ds)
       | _ => some (σ, .field specs ds)) with
     | some (σ1, d) =>
       match lfield σ1.stags (if blk then fun _ => none else σ1.tds) d with
@@ -1937,14 +1956,14 @@ theorem names_sublist (σ : PEnv) : ∀ ms : List LMem,
   | [] => List.Sublist.slnil
   | .plain x t c :: ms => by
     simpa [LMem.name?, LMem.names] using names_sublist σ ms
-  | .bits x k w :: ms => by
+  | .bits x k w c :: ms => by
     cases x with
     | none =>
       simp only [List.filterMap_cons, LMem.name?, LMem.names, List.flatMap_cons, Option.toList,
         List.nil_append]
       exact names_sublist σ ms
     | some y => simpa [LMem.name?, LMem.names] using names_sublist σ ms
-  | .anon t :: ms => by
+  | .anon t c :: ms => by
     simp only [List.filterMap_cons, LMem.name?, List.flatMap_cons]
     exact (names_sublist σ ms).trans (List.sublist_append_right _ _)
   | .flex x t c :: ms => by
@@ -1961,7 +1980,7 @@ theorem defCore_some {σ σ1 : PEnv} {k : CompositeKind} {y c : String}
         tags := E
         stags := fun z => if z = y then some (k, c) else σ.stags z
         cq := fun k' tg f =>
-          if k' = k ∧ tg = c then (((plainsOf ms).lookup f).map (·.2)).getD false
+          if k' = k ∧ tg = c then (((plainsOf ms).lookup f).map (·.2)).getD false || p.cqs.contains f
           else σ.cq k' tg f
         bits := if p.bfs.isEmpty then σ.bits else ((k, c), p.bfs) :: σ.bits
         flex := flexEntry dm σ.tags k c p ++ σ.flex } := by
@@ -1996,6 +2015,9 @@ def lfstep (dm : DataModel) (blk : Bool) (σ : PEnv) : Ast.StructDecl → Option
     match (match specs with
       | [.su u tag ms] =>
         (ldefine dm blk σ u tag ms).map fun σ1 => (σ1, Ast.StructDecl.field [.suRef u (tagOf tag)] ds)
+      | [.qual "const", .su u tag ms] =>
+        (ldefine dm blk σ u tag ms).map fun σ1 =>
+          (σ1, Ast.StructDecl.field [.qual "const", .suRef u (tagOf tag)] ds)
       | _ => some (σ, .field specs ds)) with
     | some (σ1, d) =>
       match lfield σ1.stags (if blk then fun _ => none else σ1.tds) d with
@@ -2028,18 +2050,36 @@ theorem lfields_cons_eq (blk : Bool) (σ : PEnv) (d : Ast.StructDecl) (rest : Li
       cases ldefine dm blk σ u tag ms with
       | none => rfl
       | some σ1 => exact hsimp σ1 _
-    · rw [lfields.eq_3 _ _ _ _ _ _ (fun u tag ms h => hn ⟨u, tag, ms, h⟩)]
+    by_cases hq : ∃ u tag ms, specs = [.qual "const", .su u tag ms]
+    · obtain ⟨u, tag, ms, rfl⟩ := hq
+      rw [lfields.eq_3]
+      simp only [lfstep]
+      cases ldefine dm blk σ u tag ms with
+      | none => rfl
+      | some σ1 => exact hsimp σ1 _
+    · rw [lfields.eq_4 _ _ _ _ _ _ (fun u tag ms h => hn ⟨u, tag, ms, h⟩)
+        (fun u tag ms h => hq ⟨u, tag, ms, h⟩)]
       simp only [lfstep]
       have e : (match specs with
           | [.su u tag ms] =>
             (ldefine dm blk σ u tag ms).map fun σ1 => (σ1, Ast.StructDecl.field [.suRef u (tagOf tag)] ds)
+          | [.qual "const", .su u tag ms] =>
+            (ldefine dm blk σ u tag ms).map fun σ1 =>
+              (σ1, Ast.StructDecl.field [.qual "const", .suRef u (tagOf tag)] ds)
           | _ => some (σ, .field specs ds)) = some (σ, .field specs ds) := by
         split
         · rename_i u tag ms
           exact absurd ⟨u, tag, ms, rfl⟩ hn
+        · rename_i u tag ms
+          exact absurd ⟨u, tag, ms, rfl⟩ hq
         · rfl
       rw [e]
       exact hsimp σ _
+
+/-- The specifiers before the definition of a structure or union type in a
+member declaration of the fragment (`lfields`): none, or `const`
+(§6.7.3). -/
+def SuPre (pre : List Ast.Spec) : Prop := pre = [] ∨ pre = [.qual "const"]
 
 /-- What `lfields` reads from a member declaration: a member declaration
 of the fragment, or one that defines a type (`ldefine`) and declares a
@@ -2048,25 +2088,33 @@ theorem lfstep_some {blk : Bool} {σ σ1 : PEnv} {d : Ast.StructDecl} {m : LMem}
     (h : lfstep dm blk σ d = some (σ1, m)) :
     ∃ d', lfield σ1.stags (if blk then fun _ => none else σ1.tds) d' = some m ∧ lmemOk dm σ1.tags m = true ∧
       (blk = true → m.inBlock = true) ∧
-      ((σ1 = σ ∧ d' = d) ∨ ∃ u tag members ds, d = .field [.su u tag members] ds ∧
-        ldefine dm blk σ u tag members = some σ1 ∧ d' = .field [.suRef u (tagOf tag)] ds) := by
+      ((σ1 = σ ∧ d' = d) ∨ ∃ u tag members ds pre, SuPre pre ∧ d = .field (pre ++ [.su u tag members]) ds ∧
+        ldefine dm blk σ u tag members = some σ1 ∧ d' = .field (pre ++ [.suRef u (tagOf tag)]) ds) := by
   cases d with
   | assert => simp [lfstep] at h
   | field specs ds =>
   have key : ∀ σ1 d', (match specs with
       | [.su u tag ms] =>
         (ldefine dm blk σ u tag ms).map fun σ1 => (σ1, Ast.StructDecl.field [.suRef u (tagOf tag)] ds)
+      | [.qual "const", .su u tag ms] =>
+        (ldefine dm blk σ u tag ms).map fun σ1 =>
+          (σ1, Ast.StructDecl.field [.qual "const", .suRef u (tagOf tag)] ds)
       | _ => some (σ, .field specs ds)) = some (σ1, d') →
-      ((σ1 = σ ∧ d' = .field specs ds) ∨ ∃ u tag members ds', Ast.StructDecl.field specs ds =
-        .field [.su u tag members] ds' ∧
-        ldefine dm blk σ u tag members = some σ1 ∧ d' = .field [.suRef u (tagOf tag)] ds') := by
+      ((σ1 = σ ∧ d' = .field specs ds) ∨ ∃ u tag members ds' pre, SuPre pre ∧ Ast.StructDecl.field specs ds =
+        .field (pre ++ [.su u tag members]) ds' ∧
+        ldefine dm blk σ u tag members = some σ1 ∧ d' = .field (pre ++ [.suRef u (tagOf tag)]) ds') := by
     intro σ1 d' hst
     split at hst
     · rename_i u tag members
       obtain ⟨σ1', h1, he⟩ := Option.map_eq_some_iff.1 hst
       simp only [Prod.mk.injEq] at he
       obtain ⟨rfl, rfl⟩ := he
-      exact .inr ⟨u, tag, members, ds, rfl, h1, rfl⟩
+      exact .inr ⟨u, tag, members, ds, [], .inl rfl, rfl, h1, rfl⟩
+    · rename_i u tag members
+      obtain ⟨σ1', h1, he⟩ := Option.map_eq_some_iff.1 hst
+      simp only [Prod.mk.injEq] at he
+      obtain ⟨rfl, rfl⟩ := he
+      exact .inr ⟨u, tag, members, ds, [.qual "const"], .inr rfl, rfl, h1, rfl⟩
     · simp only [Option.some.injEq, Prod.mk.injEq] at hst
       obtain ⟨rfl, rfl⟩ := hst
       exact .inl ⟨rfl, rfl⟩
@@ -2074,6 +2122,9 @@ theorem lfstep_some {blk : Bool} {σ σ1 : PEnv} {d : Ast.StructDecl} {m : LMem}
   generalize hst : (match specs with
       | [.su u tag ms] =>
         (ldefine dm blk σ u tag ms).map fun σ1 => (σ1, Ast.StructDecl.field [.suRef u (tagOf tag)] ds)
+      | [.qual "const", .su u tag ms] =>
+        (ldefine dm blk σ u tag ms).map fun σ1 =>
+          (σ1, Ast.StructDecl.field [.qual "const", .suRef u (tagOf tag)] ds)
       | _ => some (σ, .field specs ds)) = o at h
   rcases o with _ | ⟨σ1', d'⟩
   · cases h
@@ -2177,8 +2228,9 @@ theorem lfields_ids : ∀ {blk : Bool} {σ σ2 : PEnv} {members : List Ast.Struc
     obtain ⟨σ1, m, ms', hs, hr, -⟩ := lfields_cons h
     have h2 := lfields_ids hr
     obtain ⟨d', -, -, -, hd⟩ := lfstep_some hs
-    rcases hd with ⟨rfl, -⟩ | ⟨u, tag, members, ds, rfl, h1, -⟩
+    rcases hd with ⟨rfl, -⟩ | ⟨u, tag, members, ds, pre, hpre, rfl, h1, -⟩
     · exact h2
+    rcases hpre with rfl | rfl <;>
     · have h1' := ldefine_ids h1
       exact ⟨h2.1.trans h1'.1, h2.2.1.trans h1'.2.1, h2.2.2.1.trans h1'.2.2.1,
         h2.2.2.2.trans h1'.2.2.2⟩
@@ -2196,13 +2248,13 @@ theorem lpack_noFlex (dm : DataModel) (E : TypeEnv) (u : Bool) :
     · rw [lpack_noFlex dm E u _ ms q (fun m hm => hb m (List.mem_cons_of_mem _ hm)) h]
       unfold LPack.close; split <;> (try split) <;> rfl
     · cases h
-  | p, .anon t :: ms, q, hb, h => by
+  | p, .anon t c :: ms, q, hb, h => by
     simp only [lpack] at h
     split at h
     · rw [lpack_noFlex dm E u _ ms q (fun m hm => hb m (List.mem_cons_of_mem _ hm)) h]
       unfold LPack.close; split <;> (try split) <;> rfl
     · cases h
-  | p, .bits x k w :: ms, q, hb, h => by
+  | p, .bits x k w c :: ms, q, hb, h => by
     simp only [lpack] at h
     have hb' := fun m hm => hb m (List.mem_cons_of_mem _ hm)
     by_cases hu : u = true
@@ -2291,8 +2343,9 @@ theorem lfields_here : ∀ {σ σ2 : PEnv} {members : List Ast.StructDecl}
     obtain ⟨σ1, m, ms', hs, hr, -⟩ := lfields_cons h
     obtain ⟨H2, hn2⟩ := lfields_here hr
     obtain ⟨d', -, -, -, hd⟩ := lfstep_some hs
-    rcases hd with ⟨rfl, -⟩ | ⟨u, tag, members, ds, rfl, h1, -⟩
+    rcases hd with ⟨rfl, -⟩ | ⟨u, tag, members, ds, pre, hpre, rfl, h1, -⟩
     · exact ⟨H2, hn2⟩
+    rcases hpre with rfl | rfl <;>
     · obtain ⟨H1, hn1⟩ := ldefine_here h1
       refine ⟨fun z hz => ?_, by omega⟩
       obtain ⟨a1, b1⟩ := H1 z hz
@@ -2379,6 +2432,9 @@ theorem lfstep_field (dm : DataModel) (blk : Bool) (σ : PEnv) (specs : List Ast
     lfstep dm blk σ (.field specs ds) = (match specs with
       | [.su u tag ms] =>
         (ldefine dm blk σ u tag ms).map fun σ1 => (σ1, Ast.StructDecl.field [.suRef u (tagOf tag)] ds)
+      | [.qual "const", .su u tag ms] =>
+        (ldefine dm blk σ u tag ms).map fun σ1 =>
+          (σ1, Ast.StructDecl.field [.qual "const", .suRef u (tagOf tag)] ds)
       | _ => some (σ, .field specs ds)).bind fun r =>
         match lfield r.1.stags (if blk then fun _ => none else r.1.tds) r.2 with
         | some m => if lmemOk dm r.1.tags m && (!blk || m.inBlock) then some (r.1, m) else none
@@ -2425,11 +2481,20 @@ theorem lfields_withTy (dm : DataModel) : ∀ (σ τ : PEnv) (members : List Ast
         | [.su u tag ms] =>
           (ldefine dm true (σ.withTy τ) u tag ms).map fun σ1 =>
             (σ1, Ast.StructDecl.field [.suRef u (tagOf tag)] ds)
+        | [.qual "const", .su u tag ms] =>
+          (ldefine dm true (σ.withTy τ) u tag ms).map fun σ1 =>
+            (σ1, Ast.StructDecl.field [.qual "const", .suRef u (tagOf tag)] ds)
         | _ => some (σ.withTy τ, .field specs ds)) = (match specs with
         | [.su u tag ms] =>
           (ldefine dm true τ u tag ms).map fun σ1 => (σ1, Ast.StructDecl.field [.suRef u (tagOf tag)] ds)
+        | [.qual "const", .su u tag ms] =>
+          (ldefine dm true τ u tag ms).map fun σ1 =>
+            (σ1, Ast.StructDecl.field [.qual "const", .suRef u (tagOf tag)] ds)
         | _ => some (τ, .field specs ds)).map fun (r : PEnv × Ast.StructDecl) => (σ.withTy r.1, r.2) := by
       split
+      · rename_i u tag ms
+        rw [ldefine_withTy dm σ τ u tag ms]
+        cases ldefine dm true τ u tag ms <;> rfl
       · rename_i u tag ms
         rw [ldefine_withTy dm σ τ u tag ms]
         cases ldefine dm true τ u tag ms <;> rfl
@@ -2834,8 +2899,8 @@ def lflds (E : TypeEnv) (B : LBits) (k : CompositeKind) (tag : String) :
         if Elab.isRunMember m.name then (bfs.filter (·.run == m.name)).map (LFld.bits i off ·)
         else [LFld.plain i off m])
 
-/-- A bit-field of the fragment (`bfOf`): its declared type is `_Bool`,
-`int` or `unsigned int` (§6.7.2.1p5), its width is positive and at most
+/-- A bit-field of the fragment (`bfOf`): its declared type is one of
+`bfType` (§6.7.2.1p5), its width is positive and at most
 that of the type (§6.7.2.1p4), it lies inside an `unsigned int` from the
 byte of its first bit, and the bytes that hold it are at offsets that
 `ptrdiff_t` represents. -/

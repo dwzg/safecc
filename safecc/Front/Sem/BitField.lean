@@ -6,10 +6,12 @@ import safecc.Front.Sem.Ptr
 
 A member of a structure or union may be declared with a width: a
 bit-field (§6.7.2.1p4, p9), which consists of that many bits. Here the
-declared type of a bit-field is `_Bool`, `int` or `unsigned int`
+declared type of a bit-field is `_Bool`, `int` or `unsigned int`, or a
+type of a rank below theirs, which the implementation allows
 (§6.7.2.1p5), its width is positive and at most the width of that type
 (§6.7.2.1p4), and a bit-field of type `int` is signed (§6.7.2.1p10,
-§6.7.2p5: implementation-defined; the psABI's, as for any `int`).
+§6.7.2p5: implementation-defined; the psABI's, as for any `int`), and one
+of type `char` as `char` is.
 
 - Where the bits are is implementation-defined (§6.7.2.1p11): the layout
   of the psABI, which allocates the bit-fields that follow each other
@@ -43,15 +45,20 @@ structure BitF where
   kind : IntKind
   deriving DecidableEq, Repr
 
-/-- The declared types of the bit-fields of the fragment: `_Bool`, `int`
-and `unsigned int` (§6.7.2.1p5). -/
-def bfType (k : IntKind) : Bool := k == .bool || k == .int || k == .uint
+/-- The declared types of the bit-fields the fragment accesses: `_Bool`,
+`int` and `unsigned int`, and the character and `short` types, which the
+implementation allows too (§6.7.2.1p5: "or some other
+implementation-defined type"). -/
+def bfType : IntKind → Bool
+  | .bool | .char | .schar | .uchar | .short | .ushort | .int | .uint => true
+  | .long | .ulong | .llong | .ullong => false
 
 /-- The type of the value of a bit-field of declared type `k` and width
 `w` after the integer promotions (§6.3.1.1p2): `int` if `int` has all
-its values, else `unsigned int`. -/
+its values, as restricted by the width, else `unsigned int`. A signed type
+of `bfType` has no value that `int` has not (§6.3.1.1p1, §6.2.5p8). -/
 def bfKind (dm : DataModel) (k : IntKind) (w : Nat) : IntKind :=
-  if k == .uint && !decide (w < dm.width .int) then .uint else .int
+  if !dm.isSigned k && !decide (w < dm.width .int) then .uint else .int
 
 /-- The number of bytes that hold the `w` bits from bit `bit` of the
 bytes from a byte: those from byte `bit / 8` to the byte of the last

@@ -4453,12 +4453,14 @@ theorem BlockTagsP.close (hs : PSane dm) {σb : PEnv} {sb : Elab.St}
     {P : List (CompositeKind × String)}
     {y : String} {K : CompositeKind} {c : String} {σL : PEnv} {sL s' : Elab.St} {ms : List LMem}
     (h : BlockTagsP dm σb sb ((K, c) :: P) σL sL) (hyh : y ∈ σL.here) (hdc : '.' ∈ c.toList)
+    {p : LPack}
     (hq : ∀ k' f, (sL.memberQuals.lookup (k', c, f)).getD (false, false) =
-      (if k' = K then (((plainsOf ms).lookup f).map (·.2)).getD false else false, false))
+      (if k' = K then (((plainsOf ms).lookup f).map (·.2)).getD false || p.cqs.contains f
+        else false, false))
     (hcq : ∀ k' f, σL.cq k' c f = false) (hfc : ∀ k', σL.tags.find? k' c = none)
     (himpl : implTag c = false) (hms : ∀ m ∈ ms, lmemOk dm σL.tags m = true)
     (hnd : (ms.filterMap LMem.name?).Nodup)
-    {p : LPack} (hp : lpack dm σL.tags (K == .union) {} ms = some p) (hpf : p.flex = none)
+    (hp : lpack dm σL.tags (K == .union) {} ms = some p) (hpf : p.flex = none)
     {E : TypeEnv}
     (hE : TypeEnv.define dm σL.tags { kind := K, tag := c, members := p.final, align := p.align } =
       some E)
@@ -4475,7 +4477,7 @@ theorem BlockTagsP.close (hs : PSane dm) {σb : PEnv} {sb : Elab.St}
         tags := E
         stags := fun z => if z = y then some (K, c) else σL.stags z
         cq := fun k' tg f =>
-          if k' = K ∧ tg = c then (((plainsOf ms).lookup f).map (·.2)).getD false
+          if k' = K ∧ tg = c then (((plainsOf ms).lookup f).map (·.2)).getD false || p.cqs.contains f
           else σL.cq k' tg f
         bits := if p.bfs.isEmpty then σL.bits else ((K, c), p.bfs) :: σL.bits
         flex := flexEntry dm σL.tags K c p ++ σL.flex } s' := by
@@ -4621,7 +4623,7 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
           (∀ q ∈ ((if u then CompositeKind.union else .struct), c) :: P, ∀ k f,
             σk.cq k q.2 f = σ0.cq k q.2 f) ∧
           (∀ q ∈ P, ∀ k f, sx.memberQuals.lookup (k, q.2, f) = S0.memberQuals.lookup (k, q.2, f)) ∧
-          OwnQ sx.memberQuals (if u then .union else .struct) c pms)
+          OwnQ sx.memberQuals (if u then .union else .struct) c pms q.cqs)
         _ ?step members [] _ _ _ _ rfl ?init hL
     case init =>
       refine ⟨σ0, [], {}, [], by simp [lfields], rfl, rfl, h0, hf0, TExt.refl _, Nat.le_refl _, fun _ _ _ => rfl,
@@ -4636,7 +4638,7 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
       simp only [↓reduceIte] at hd'
       have hik : σk.ids = σ.ids := (lfields_ids hpf).1.trans hi0
       have hik1 : σk1.ids = σ.ids := by
-        rcases id hcase with ⟨rfl, -⟩ | ⟨_, _, _, _, -, hdef, -⟩
+        rcases id hcase with ⟨rfl, -⟩ | ⟨_, _, _, _, _, -, -, hdef, -⟩
         · exact hik
         · exact (ldefine_ids hdef).1.trans hik
       have htdk : TdOk (fun _ => none) sx.ids := TdOk.none _
@@ -4647,7 +4649,7 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
       dsimp only at hf
       simp only [Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at hf
       have hxd : ∃ ss, x = .field ss ds' := by
-        rcases hcase with ⟨-, e⟩ | ⟨u', x', mem', ds0, rfl, -, e⟩
+        rcases hcase with ⟨-, e⟩ | ⟨u', x', mem', ds0, pr, hpr, rfl, -, e⟩
         · exact ⟨specs', e.symm⟩
         · simp only [Ast.StructDecl.field.injEq] at e
           obtain ⟨-, rfl⟩ := e
@@ -4663,7 +4665,7 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
             σk1.cq k q.2 f = σk.cq k q.2 f) ∧
           (∀ q ∈ ((if u then CompositeKind.union else .struct), c) :: P, ∀ k f,
             s5.memberQuals.lookup (k, q.2, f) = sx.memberQuals.lookup (k, q.2, f)) := by
-        rcases hcase with ⟨rfl, e⟩ | ⟨u', x', mem', ds0, e, hdef, e'⟩
+        rcases hcase with ⟨rfl, e⟩ | ⟨u', x', mem', ds0, pr, hpr, e, hdef, e'⟩
         · simp only [Ast.StructDecl.field.injEq] at e
           obtain ⟨rfl, -⟩ := e
           obtain ⟨rfl, rfl⟩ := elabSpecs_lbaseP hb hF.tagsOk htdk h5
@@ -4674,25 +4676,25 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
           obtain ⟨rfl, -⟩ := e'
           rcases n with _ | n1
           · exact absurd h5 elabSpecs_zero
-          obtain ⟨t5, s2, h2⟩ := elabSpecs_su_ok h5
+          obtain ⟨t5, s2, h2⟩ := elabSpecs_su_okP hpr h5
           rcases n1 with _ | m1
           · exact absurd h2 elabStruct_zero
           obtain ⟨c', rfl, hsx, -, hF', hfr, hX', hN', hP'⟩ :=
             ih m1 (by omega) hF (by rw [hT.dm, hdm]) (by rw [hT.ids]; exact hl2) hdef h2
-          obtain ⟨rfl, rfl⟩ := elabSpecs_def h2 h5
-          have : lbase σk1.stags (fun _ => none) [.suRef u' (tagOf x')] =
-              some (.composite (if u' then .union else .struct) c', false) := by
-            simp [lbase, primSpecs, suSpecs, constSpecs, hsx]
+          obtain ⟨rfl, rfl⟩ := elabSpecs_defP hpr h2 h5
+          have : lbase σk1.stags (fun _ => none) (pr ++ [.suRef u' (tagOf x')]) =
+              some (.composite (if u' then .union else .struct) c', !pr.isEmpty) := by
+            rcases hpr with rfl | rfl <;> simp [lbase, primSpecs, suSpecs, constSpecs, hsx]
           obtain ⟨rfl, rfl⟩ := hbM.unique (.inr (lmbase_of_lbase this))
           exact ⟨rfl, hF', hfr, hX', hN', fun q hq k => (hP' q hq).1 k,
             fun q hq k f => (hP' q hq).2.1 k f, fun q hq k f => (hP' q hq).2.2 k f⟩
       obtain ⟨rfl, hF5, hT5, hX5, hN5, G1, G2, G4⟩ := U
-      have hO5 : OwnQ s5.memberQuals (if u then .union else .struct) c pms := fun k f => by
+      have hO5 : OwnQ s5.memberQuals (if u then .union else .struct) c pms q.cqs := fun k f => by
         rw [G4 _ List.mem_cons_self k f]; exact OQ k f
-      have fin : ∀ (s6 : Elab.St) (m' : LMem), BlockTagsP dm σb sb (((if u then CompositeKind.union else .struct), c) :: P) σk1 s6 ∧
+      have fin : ∀ (s6 : Elab.St) (m' : LMem) (cs : List String), BlockTagsP dm σb sb (((if u then CompositeKind.union else .struct), c) :: P) σk1 s6 ∧
           TagFrame s5 s6 ∧
           (∀ q ∈ P, ∀ k f, s6.memberQuals.lookup (k, q.2, f) = s5.memberQuals.lookup (k, q.2, f)) ∧
-          OwnQ s6.memberQuals (if u then .union else .struct) c (pms ++ [m']) →
+          OwnQ s6.memberQuals (if u then .union else .struct) c (pms ++ [m']) cs →
           BlockTagsP dm σb sb (((if u then CompositeKind.union else .struct), c) :: P) σk1 s6 ∧
           TagFrame s s6 ∧ TExt σ0.tags σk1.tags ∧ σ0.ntag ≤ σk1.ntag ∧
           (∀ q ∈ ((if u then CompositeKind.union else .struct), c) :: P, ∀ k,
@@ -4700,12 +4702,27 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
           (∀ q ∈ ((if u then CompositeKind.union else .struct), c) :: P, ∀ k f,
             σk1.cq k q.2 f = σ0.cq k q.2 f) ∧
           (∀ q ∈ P, ∀ k f, s6.memberQuals.lookup (k, q.2, f) = S0.memberQuals.lookup (k, q.2, f)) ∧
-          OwnQ s6.memberQuals (if u then .union else .struct) c (pms ++ [m']) :=
-        fun s6 m' ⟨hF6, hT6, hP6, hO6⟩ =>
+          OwnQ s6.memberQuals (if u then .union else .struct) c (pms ++ [m']) cs :=
+        fun s6 m' cs ⟨hF6, hT6, hP6, hO6⟩ =>
           ⟨hF6, (hT.trans hT5).trans hT6, hX.trans hX5, Nat.le_trans hN hN5,
             fun q hq k => (G1 q hq k).trans (F1 q hq k), fun q hq k f => (G2 q hq k f).trans (F2 q hq k f),
             fun q hq k f => (hP6 q hq k f).trans ((G4 q (List.mem_cons_of_mem _ hq) k f).trans (F4 q hq k f)),
             hO6⟩
+      -- a member that is no ordinary one, and the names it declares `const`
+      have finN : ∀ (ns : List String) (m' : LMem), plainsOf (pms ++ [m']) = plainsOf pms →
+          BlockTagsP dm σb sb (((if u then CompositeKind.union else .struct), c) :: P) σk1
+            { s5 with memberQuals := ns.map (fun x =>
+              (((if u then CompositeKind.union else .struct), c, x), true, false)) ++ s5.memberQuals } ∧
+          TagFrame s5 { s5 with memberQuals := ns.map (fun x =>
+              (((if u then CompositeKind.union else .struct), c, x), true, false)) ++ s5.memberQuals } ∧
+          (∀ q ∈ P, ∀ k f, (ns.map (fun x =>
+              (((if u then CompositeKind.union else .struct), c, x), true, false)) ++
+              s5.memberQuals).lookup (k, q.2, f) = s5.memberQuals.lookup (k, q.2, f)) ∧
+          OwnQ (ns.map (fun x =>
+              (((if u then CompositeKind.union else .struct), c, x), true, false)) ++ s5.memberQuals)
+            (if u then .union else .struct) c (pms ++ [m']) (ns ++ q.cqs) :=
+        fun ns m' hm' => ⟨hF5.mq (by simp), rfl, fun q hq k f => lookup_names (hpc q hq) f ns,
+          hO5.names hm' ns⟩
       have hd5 : s5.dm = dm := by rw [hT5.dm, hT.dm, hdm]
       have ht5 : s5.tenv = σk1.tags := hF5.tenv
       cases m with
@@ -4754,7 +4771,7 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
             BlockTagsP dm σb sb (((if u then CompositeKind.union else .struct), c) :: P) σk1 s6 ∧
             TagFrame s5 s6 ∧
             (∀ q ∈ P, ∀ k f, s6.memberQuals.lookup (k, q.2, f) = s5.memberQuals.lookup (k, q.2, f)) ∧
-            OwnQ s6.memberQuals (if u then .union else .struct) c (pms ++ [.plain y' ty true]) := by
+            OwnQ s6.memberQuals (if u then .union else .struct) c (pms ++ [.plain y' ty true]) q.cqs := by
           rintro s6 rfl
           refine ⟨hF5.mq (l := [(((if u then CompositeKind.union else .struct), c, y'), true, false)])
             (by simp), rfl, fun q hq k f => ?_, hO5.plain true hlk⟩
@@ -4766,7 +4783,7 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
             BlockTagsP dm σb sb (((if u then CompositeKind.union else .struct), c) :: P) σk1 s6 ∧
             TagFrame s5 s6 ∧
             (∀ q ∈ P, ∀ k f, s6.memberQuals.lookup (k, q.2, f) = s5.memberQuals.lookup (k, q.2, f)) ∧
-            OwnQ s6.memberQuals (if u then .union else .struct) c (pms ++ [.plain y' ty false]) := by
+            OwnQ s6.memberQuals (if u then .union else .struct) c (pms ++ [.plain y' ty false]) q.cqs := by
           rintro s6 rfl
           exact ⟨hF5, rfl, fun _ _ _ _ => rfl, hO5.plain false hlk⟩
         cases cq
@@ -4787,7 +4804,7 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
             obtain ⟨rfl, rfl⟩ := h6
             obtain ⟨rfl, rfl⟩ := hf
             refine ⟨_, rfl, σk1, _, _, _, lfields_snoc hpf hstep, hq', tuple_names ?_ ?_,
-              fin _ _ (finF _ ?_)⟩
+              fin _ _ _ (finF _ ?_)⟩
             all_goals first
               | rfl
               | (rcases hst : q.start with _ | st <;> simp only [LPack.close, hst] <;>
@@ -4810,13 +4827,13 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
             obtain ⟨rfl, rfl⟩ := h6
             obtain ⟨rfl, rfl⟩ := hf
             refine ⟨_, rfl, σk1, _, _, _, lfields_snoc hpf hstep, hq', tuple_names ?_ ?_,
-              fin _ _ (finT _ ?_)⟩
+              fin _ _ _ (finT _ ?_)⟩
             all_goals first
               | rfl
               | (rcases hst : q.start with _ | st <;> simp only [LPack.close, hst] <;>
                   (try (by_cases hl : (q.bitpos + 7) / 8 - st = 0 <;> simp [hl])) <;> simp; done)
               | simp [hd5, ht5]
-      | bits y' k w =>
+      | bits y' k w cq =>
         obtain ⟨specs, dd, we, wi, e, hb', hw, h0, rfl, hdd⟩ := lfield_bits hd'
         simp only [Ast.StructDecl.field.injEq] at e
         obtain ⟨rfl, rfl⟩ := e
@@ -4824,14 +4841,14 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
         cases u
         case true =>
           simp only [lmemOk, Bool.and_eq_true, decide_eq_true_eq, Option.all_eq_true] at hmok
-          obtain ⟨⟨hk, hwle⟩, hy⟩ := hmok
+          obtain ⟨hwle, hy⟩ := hmok
           simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte] at hf
           obtain ⟨r2, s6, h6, hf⟩ := stbind_ok hf
           simp only [List.forIn_cons, List.forIn_nil] at h6
           obtain ⟨r3, s7, h7, h6⟩ := stbind_ok h6
           simp only [Option.isSome_none, Bool.false_eq_true, ↓reduceIte, bne_self_eq_false] at h7
           obtain ⟨di, s8, h8, h7⟩ := stbind_ok h7
-          have hdi : s8 = s5 ∧ di = { name := y', ty := { ty := .int k, const := false } } := by
+          have hdi : s8 = s5 ∧ di = { name := y', ty := { ty := .int k, const := c0 } } := by
             rcases hdd with ⟨y'', rfl, rfl⟩ | ⟨rfl, rfl⟩
             · have := elabDeclarator_ldirect (sz := litSize) (sizeOk_lit _) (ptrs := []) rfl rfl h8
               simpa using this
@@ -4860,41 +4877,43 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
             · simp
             · have := (hy x rfl).1; simp; omega
           simp only [hc1, hc2, Bool.false_eq_true, ↓reduceIte, Bool.or_false] at h7
-          have finB : BlockTagsP dm σb sb ((CompositeKind.union, c) :: P) σk1 s5 ∧ TagFrame s5 s5 ∧
-              (∀ q ∈ P, ∀ k f, s5.memberQuals.lookup (k, q.2, f) = s5.memberQuals.lookup (k, q.2, f)) ∧
-              OwnQ s5.memberQuals .union c (pms ++ [.bits y' k wv.toNat]) :=
-            ⟨hF5, rfl, fun _ _ _ _ => rfl, hO5.bits _ _ _⟩
           -- a bit-field of a union: at its first bit, in a member of its own (§6.7.2.1p16)
           simp only [lpack, ↓reduceIte] at hq1
+          cases c0 <;>
           by_cases hw0 : wv.toNat = 0 <;>
           rcases y' with _ | x <;>
           (first | (cases hLx : L.contains x) | have hLx : True := trivial) <;>
           simp only [hw0, beq_self_eq_true, beq_iff_eq, ↓reduceIte, Bool.false_eq_true, bne_self_eq_false,
             bne_iff_ne, ne_eq, not_false_eq_true, not_true_eq_false, gt_iff_lt, Nat.lt_irrefl,
-            Nat.pos_iff_ne_zero, hLx] at h7 hq1 <;>
+            Nat.pos_iff_ne_zero, hLx, Bool.or_false] at h7 hq1 <;>
           first
           | (have := (hy _ rfl).1; omega)
           | (exact absurd h7 err_bind_ok)
           | (simp at hq1; done)
           | (simp only [StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq,
-                Option.some.injEq, StateT.bind, bind, Except.bind] at h7 hq1
+                Option.some.injEq, StateT.bind, bind, Except.bind, modify, modifyGet,
+                MonadStateOf.modifyGet, StateT.modifyGet, List.cons_append, List.nil_append] at h7 hq1
              obtain ⟨rfl, hs7⟩ := h7
              subst hq1
+             subst hs7
              simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h6 hf
-             obtain ⟨rfl, hs6⟩ := h6
-             obtain ⟨rfl, hs''⟩ := hf
-             rw [← hs'', ← hs6, ← hs7]
-             refine ⟨_, rfl, σk1, _, _, _, lfields_snoc hpf hstep, hq', tuple_names ?_ ?_, fin _ _ finB⟩
-             all_goals first | rfl | simp)
+             obtain ⟨rfl, rfl⟩ := h6
+             obtain ⟨rfl, rfl⟩ := hf
+             refine ⟨_, rfl, σk1, _, _, _, lfields_snoc hpf hstep, hq', tuple_names ?_ ?_, ?_⟩
+             · first | rfl | (simp; done)
+             · first | rfl | (simp; done)
+             · first
+               | exact fin _ _ _ (finN [] _ (plainsOf_snoc_bits _ _ _ _ _))
+               | exact fin _ _ _ (finN [_, _] _ (plainsOf_snoc_bits _ _ _ _ _)))
         simp only [lmemOk, Bool.and_eq_true, decide_eq_true_eq, Option.all_eq_true] at hmok
-        obtain ⟨⟨hk, hwle⟩, hy⟩ := hmok
+        obtain ⟨hwle, hy⟩ := hmok
         simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte] at hf
         obtain ⟨r2, s6, h6, hf⟩ := stbind_ok hf
         simp only [List.forIn_cons, List.forIn_nil] at h6
         obtain ⟨r3, s7, h7, h6⟩ := stbind_ok h6
         simp only [Option.isSome_none, Bool.false_eq_true, ↓reduceIte, bne_self_eq_false] at h7
         obtain ⟨di, s8, h8, h7⟩ := stbind_ok h7
-        have hdi : s8 = s5 ∧ di = { name := y', ty := { ty := .int k, const := false } } := by
+        have hdi : s8 = s5 ∧ di = { name := y', ty := { ty := .int k, const := c0 } } := by
           rcases hdd with ⟨y'', rfl, rfl⟩ | ⟨rfl, rfl⟩
           · have := elabDeclarator_ldirect (sz := litSize) (sizeOk_lit _) (ptrs := []) rfl rfl h8
             simpa using this
@@ -4924,10 +4943,7 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
           · have := (hy x rfl).1; simp; omega
         simp only [hc1, hc2, Bool.false_eq_true, ↓reduceIte, Bool.or_false] at h7
         simp only [lpack, Bool.false_eq_true, ↓reduceIte] at hq1
-        have finB : BlockTagsP dm σb sb ((CompositeKind.struct, c) :: P) σk1 s5 ∧ TagFrame s5 s5 ∧
-            (∀ q ∈ P, ∀ k f, s5.memberQuals.lookup (k, q.2, f) = s5.memberQuals.lookup (k, q.2, f)) ∧
-            OwnQ s5.memberQuals .struct c (pms ++ [.bits y' k wv.toNat]) :=
-          ⟨hF5, rfl, fun _ _ _ _ => rfl, hO5.bits _ _ _⟩
+        cases c0 <;>
         by_cases hcr : (if q.start.isNone then 8 * q.cur else q.bitpos) / (8 * dm.sizeOf k) =
             ((if q.start.isNone then 8 * q.cur else q.bitpos) + wv.toNat - 1) / (8 * dm.sizeOf k) <;>
         by_cases hw0 : wv.toNat = 0 <;>
@@ -4937,41 +4953,56 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
         simp only [hst, Option.isNone_none, Option.isNone_some, ↓reduceIte, Bool.false_eq_true] at hcr <;>
         simp only [hst, hw0, hcr, Option.isNone_none, Option.isNone_some, Option.getD_none, Option.getD_some,
           beq_self_eq_true, beq_iff_eq, ↓reduceIte, Bool.false_eq_true, bne_self_eq_false, bne_iff_ne, ne_eq,
-          not_false_eq_true, not_true_eq_false, hLx] at h7 hq1 <;>
+          not_false_eq_true, not_true_eq_false, hLx, Bool.or_false] at h7 hq1 <;>
         first
         | (have := (hy _ rfl).1; omega)
         | (exact absurd h7 err_bind_ok)
         | (simp only [StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq,
-              Option.some.injEq] at h7 hq1
+              Option.some.injEq, StateT.bind, bind, Except.bind, modify, modifyGet,
+              MonadStateOf.modifyGet, StateT.modifyGet, List.cons_append, List.nil_append] at h7 hq1
            obtain ⟨rfl, hs7⟩ := h7
            subst hq1
+           subst hs7
            simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h6 hf
-           obtain ⟨rfl, hs6⟩ := h6
-           obtain ⟨rfl, hs''⟩ := hf
-           rw [← hs'', ← hs6, ← hs7]
-           refine ⟨_, rfl, σk1, _, _, _, lfields_snoc hpf hstep, hq', tuple_names ?_ ?_, fin _ _ finB⟩
-           all_goals first | rfl | simp)
+           obtain ⟨rfl, rfl⟩ := h6
+           obtain ⟨rfl, rfl⟩ := hf
+           refine ⟨_, rfl, σk1, _, _, _, lfields_snoc hpf hstep, hq', tuple_names ?_ ?_, ?_⟩
+           · first | rfl | (simp; done)
+           · first | rfl | (simp; done)
+           · first
+             | exact fin _ _ _ (finN [] _ (plainsOf_snoc_bits _ _ _ _ _))
+             | exact fin _ _ _ (finN [_, _] _ (plainsOf_snoc_bits _ _ _ _ _)))
       | flex y' k w =>
         exact absurd (hib rfl) (by simp [LMem.inBlock])
-      | anon ta =>
-        obtain ⟨ua, ka, ca, e, hba, rfl⟩ := lfield_anon hd'
+      | anon ta cq =>
+        obtain ⟨sa, ra, ka, ca, e, hsu, hra, hba, rfl⟩ := lfield_anon hd'
         simp only [Ast.StructDecl.field.injEq] at e
         obtain ⟨rfl, rfl⟩ := e
         obtain ⟨rfl, rfl⟩ := hbM.unique (.inr (lmbase_of_lbase hba))
         simp only [List.isEmpty_nil, ↓reduceIte] at hf
-        have hss : ∃ u' mem', ss = [.su u' none mem'] := by
-          rcases hcase with ⟨-, e⟩ | ⟨u', x', mem', ds0, e, -, -⟩
+        have hss : ∃ pr u' mem', SuPre pr ∧ ss = pr ++ [.su u' none mem'] := by
+          rcases hcase with ⟨-, e⟩ | ⟨u', x', mem', ds0, pr, hpr, e, -, -⟩
           · simp only [Ast.StructDecl.field.injEq] at e
             obtain ⟨rfl, -⟩ := e
-            simp only [List.any_cons, List.any_nil, Bool.or_false, Bool.not_false, ↓reduceIte] at hf
+            rw [suSpecs_noSu _ ?_ ?_ hsu] at hf
+            rotate_left
+            · intros; rfl
+            · rfl
+            simp only [Bool.not_false, ↓reduceIte] at hf
             exact absurd hf err_bind_ok
           · simp only [Ast.StructDecl.field.injEq] at e
             obtain ⟨rfl, -⟩ := e
             rcases x' with _ | x'
-            · exact ⟨u', mem', rfl⟩
-            · simp only [List.any_cons, List.any_nil, Bool.or_false, Bool.not_false, ↓reduceIte] at hf
+            · exact ⟨pr, u', mem', hpr, rfl⟩
+            · rcases hpr with rfl | rfl <;>
+              simp only [List.nil_append, List.cons_append, List.any_cons, List.any_nil, Bool.or_false, Bool.not_false, ↓reduceIte] at hf <;>
               exact absurd hf err_bind_ok
-        obtain ⟨u', mem', rfl⟩ := hss
+        obtain ⟨pr, u', mem', hpr, rfl⟩ := hss
+        have hany : ∀ g : Ast.Spec → Bool, g (Ast.Spec.su u' none mem') = true →
+            (pr ++ [Ast.Spec.su u' none mem']).any g = true := fun g hg => by simp [hg]
+        rw [hany] at hf
+        rotate_left
+        · rfl
         simp only [List.any_cons, List.any_nil, Bool.or_false, Bool.not_true, Bool.false_eq_true,
           ↓reduceIte] at hf
         rw [stget_bind] at hf
@@ -4998,26 +5029,28 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
         have hso : ∀ sx : Elab.St, sx.dm = dm → sx.tenv = σk1.tags →
             Elab.sizeOf (.composite ka ca) sx = .ok (szOf dm σk1.tags (.composite ka ca), sx) :=
           fun sx h1 h2 => sizeOf_eq (by rw [h1, h2]; exact hsa)
+        have halm := fun mq => hal { s7 with memberQuals := mq } hd5 ht5
+        have hsom := fun mq => hso { s7 with memberQuals := mq } hd5 ht5
         simp only [lpack, hsaL] at hq1
         cases hq1
-        have finA : BlockTagsP dm σb sb (((if u then CompositeKind.union else .struct), c) :: P) σk1 s7 ∧
-            TagFrame s7 s7 ∧
-            (∀ q ∈ P, ∀ k f, s7.memberQuals.lookup (k, q.2, f) = s7.memberQuals.lookup (k, q.2, f)) ∧
-            OwnQ s7.memberQuals (if u then .union else .struct) c (pms ++ [.anon (.composite ka ca)]) :=
-          ⟨hF5, rfl, fun _ _ _ _ => rfl, hO5.anon _⟩
-        cases u <;>
+        cases u <;> cases c0 <;>
         simp only [StateT.bind, bind, Except.bind, pure, StateT.pure, Except.pure,
-          checkAlignas_zero, Bool.false_eq_true,
+          checkAlignas_zero, Bool.false_eq_true, Bool.or_false, modify, modifyGet,
+          MonadStateOf.modifyGet, StateT.modifyGet,
           Nat.max_zero, Nat.lt_irrefl, gt_iff_lt, ↓reduceIte, List.forIn_nil] at h7 hf <;>
-        simp only [h7, hal _ hd5 ht5, hso _ hd5 ht5
-          ] at hf <;>
+        simp only [h7, hal _ hd5 ht5, hso _ hd5 ht5, halm, hsom] at hf <;>
         · simp only [Except.ok.injEq, Prod.mk.injEq] at hf
           obtain ⟨rfl, rfl⟩ := hf
-          refine ⟨_, rfl, σk1, _, _, _, lfields_snoc hpf hstep, hq', tuple_names ?_ ?_, fin _ _ finA⟩
+          refine ⟨_, rfl, σk1, _, _, _, lfields_snoc hpf hstep, hq', tuple_names ?_ ?_, ?_⟩
+          rotate_left 2
+          · first
+            | exact fin _ _ _ (finN [] _ (by simp [plainsOf]))
+            | exact fin _ _ _ (finN [_] _ (by simp [plainsOf]))
           all_goals first
             | rfl
             | (rcases hst : q.start with _ | st <;> simp only [LPack.close, hst] <;>
                 (try (by_cases hl : (q.bitpos + 7) / 8 - st = 0 <;> simp [hl])) <;> simp; done)
+            | (simp; done)
     obtain ⟨σk, pms, q, L, hpf, hq, hb, hFL, hTL, hXL, hNL, F1, F2, F4, OQ⟩ := this
     rw [hl] at hpf
     simp only [Option.some.injEq, Prod.mk.injEq] at hpf
@@ -5070,7 +5103,7 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
           stags := fun z => if z = y then some ((if u then .union else .struct), c) else σL.stags z
           cq := fun k' tg f =>
             if k' = (if u then .union else .struct) ∧ tg = c then
-              (((plainsOf ms).lookup f).map (·.2)).getD false
+              (((plainsOf ms).lookup f).map (·.2)).getD false || p.cqs.contains f
             else σL.cq k' tg f
           bits := if p.bfs.isEmpty then σL.bits
             else (((if u then .union else .struct), c), p.bfs) :: σL.bits

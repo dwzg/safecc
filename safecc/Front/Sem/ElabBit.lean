@@ -434,13 +434,54 @@ theorem REv.bitField (hs : PSane dm) (hc : ctx.dm = dm) {lv : Expr} {r : Mem →
       rw [e2] at hband
       simp only [hw', Except.bind, hx, Except.map, SV.toInt, hband]
 /-! ## The value of a bit-field -/
-theorem bitKind_int (w : Nat) : bitKind dm .int w = .int := by
-  simp [bitKind, DataModel.promote, IntKind.rank]
-theorem bitKind_uint (w : Nat) : bitKind dm .uint w = if w < dm.width .int then .int else .uint := by
-  simp [bitKind, DataModel.promote, IntKind.rank]
-theorem bitKind_bool (h : 1 < dm.width .int) : bitKind dm .bool 1 = .int := by
-  unfold bitKind DataModel.promote
-  split <;> simp_all [IntKind.rank]
+
+/-- The type of the value of a bit-field of a type of `bfType` (`bitKind`,
+§6.3.1.1p2): `int` for a signed type, which is no wider than `int`, as the
+integer promotions keep its values (`Sane`); for an unsigned type `int` if
+the width is less than that of `int`, else `unsigned int`. -/
+theorem bfType_kind (hs : Sane dm) {k : IntKind} (hk : bfType k = true) {w : Nat}
+    (hwk : w ≤ dm.width k) :
+    (dm.isSigned k = true ∧ w ≤ dm.width .int ∧ bitKind dm k w = .int) ∨
+      (dm.isSigned k = false ∧ bitKind dm k w = if w < dm.width .int then .int else .uint) := by
+  have hpr : dm.promote k = .int ∨ dm.promote k = .uint := by
+    cases k <;> simp only [bfType, Bool.false_eq_true] at hk <;>
+      simp only [DataModel.promote, IntKind.rank, Nat.lt_irrefl, Nat.reduceLT, ↓reduceIte] <;>
+      (try split) <;> simp
+  have hr := hs.promote k
+  have hWk := hs.width k
+  have hW := hs.width .int
+  have hI : dm.isSigned .int = true := rfl
+  have hU : dm.isSigned .uint = false := rfl
+  cases hsg : dm.isSigned k with
+  | true =>
+    refine .inl ⟨rfl, ?_⟩
+    rcases hpr with hp | hp <;> rw [hp] at hr
+    · refine ⟨Nat.le_trans hwk ?_, by simp [bitKind, hp]⟩
+      rcases Nat.lt_or_ge (dm.width .int) (dm.width k) with hlt | hge
+      · exfalso
+        have h1 := hr.1
+        have h2 := ipow_lt (a := dm.width .int - 1) (b := dm.width k - 1) (by omega)
+        simp only [DataModel.minValue, hsg, hI, hU, ↓reduceIte] at h1
+        omega
+      · exact hge
+    · exfalso
+      have h1 := hr.1
+      have h2 : (0 : Int) < 2 ^ (dm.width k - 1) := Int.pow_pos (by decide)
+      simp only [DataModel.minValue, hsg, hI, hU, ↓reduceIte, Bool.false_eq_true] at h1
+      omega
+  | false =>
+    refine .inr ⟨rfl, ?_⟩
+    rcases hpr with hp | hp <;> rw [hp] at hr
+    · have hlt : dm.width k < dm.width .int := by
+        rcases Nat.lt_or_ge (dm.width k) (dm.width .int) with hlt | hge
+        · exact hlt
+        · exfalso
+          have h1 := hr.2
+          have h2 := ipow_lt (a := dm.width .int - 1) (b := dm.width k) (by omega)
+          simp only [DataModel.maxValue, hsg, hI, hU, ↓reduceIte, Bool.false_eq_true] at h1
+          omega
+      simp [bitKind, hp, show w < dm.width .int by omega]
+    · simp [bitKind, hp]
 
 
 theorem width_int_uint : dm.width .int = dm.width .uint := rfl
@@ -467,29 +508,13 @@ theorem REv.bitValue (hs : PSane dm) (hc : ctx.dm = dm) {e : Expr} {R : Mem → 
       ↓reduceIte]
     have h3 : (0 : Int) ≤ 2 ^ (dm.width .int - 1) := Int.pow_nonneg (by decide)
     omega
-  simp only [bfType, Bool.or_eq_true, beq_iff_eq] at hk
-  rcases hk with (rfl | rfl) | rfl
-  · -- `_Bool`: one bit, promoted to `int`
-    have hw1 : w = 1 := by simp [DataModel.width] at hwk; omega
-    subst hw1
-    rw [bitKind_bool (by omega)]
+  rcases bfType_kind hs.sane hk hwk with ⟨hsg, hwk', hbk⟩ | ⟨hsg, hbk⟩
+  · -- a signed type: sign-extended from its width
+    rw [hbk]
     unfold Elab.bitValue
-    simp only [bitKind_bool (dm := dm) (by omega), DataModel.isSigned, Bool.not_false, ↓reduceIte]
-    refine (REv.cast hs.sane hc h _).mono fun m _ v hv => ?_
-    cases hu : R m with
-    | error _ => simp [hu, Except.map] at hv
-    | ok u =>
-      simp only [hu, Except.map, Except.ok.injEq] at hv
-      subst hv
-      obtain ⟨h0, h1⟩ := hr m u hu
-      simp only [Except.map, Except.bind, SV.toInt, bfValue, DataModel.isSigned,
-        Bool.false_eq_true, ↓reduceIte, small u h0 h1 (by omega)]
-  · -- `int`: signed, sign-extended from its width
-    rw [bitKind_int]
-    unfold Elab.bitValue
-    simp only [bitKind_int, DataModel.isSigned, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
+    simp only [hbk, hsg, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
       beq_self_eq_true]
-    have hwk' : w ≤ dm.width .uint := by rw [← hWu]; exact hwk
+    rw [hWu] at hwk'
     by_cases hge : w ≥ dm.width .uint
     · -- all the bits of an `int`: its two's complement value
       simp only [hge, ↓reduceIte]
@@ -500,8 +525,8 @@ theorem REv.bitValue (hs : PSane dm) (hc : ctx.dm = dm) {e : Expr} {R : Mem → 
       | ok u =>
         simp only [hu, Except.map, Except.ok.injEq] at hv
         subst hv
-        simp only [Except.map, Except.bind, SV.toInt, bfValue, DataModel.isSigned, ↓reduceIte,
-          DataModel.convert, reduceCtorEq, hweq]
+        simp only [Except.map, Except.bind, SV.toInt, bfValue, hsg, ↓reduceIte,
+          DataModel.convert, show dm.isSigned .int = true from rfl, reduceCtorEq, hweq]
     · -- fewer: the bits with the top one flipped, less the top bit
       simp only [hge, ↓reduceIte]
       obtain ⟨v, rfl⟩ : ∃ v, w = v + 1 := ⟨w - 1, by omega⟩
@@ -556,11 +581,11 @@ theorem REv.bitValue (hs : PSane dm) (hc : ctx.dm = dm) {e : Expr} {R : Mem → 
         have hpv' : ((2 ^ v : Nat) : Int) = 2 ^ v := by push_cast; rfl
         rw [eu, hpv'] at hxor
         simp only [Except.map, Except.bind, SV.toInt, hxor, hconv, hsub, ey, bfValue,
-          DataModel.isSigned, ↓reduceIte]
-  · -- `unsigned int`: `int` if its width is less than that of `int`
-    rw [bitKind_uint]
+          hsg, ↓reduceIte]
+  · -- an unsigned type: `int` if its width is less than that of `int`
+    rw [hbk]
     unfold Elab.bitValue
-    simp only [bitKind_uint, DataModel.isSigned, Bool.not_false, ↓reduceIte]
+    simp only [hbk, hsg, Bool.not_false, ↓reduceIte]
     by_cases hlt : w < dm.width .int
     · simp only [hlt, ↓reduceIte]
       refine (REv.cast hs.sane hc h _).mono fun m _ v hv => ?_
@@ -570,7 +595,7 @@ theorem REv.bitValue (hs : PSane dm) (hc : ctx.dm = dm) {e : Expr} {R : Mem → 
         simp only [hu, Except.map, Except.ok.injEq] at hv
         subst hv
         obtain ⟨h0, h1⟩ := hr m u hu
-        simp only [Except.map, Except.bind, SV.toInt, bfValue, DataModel.isSigned,
+        simp only [Except.map, Except.bind, SV.toInt, bfValue, hsg,
           Bool.false_eq_true, ↓reduceIte, small u h0 h1 hlt]
     · simp only [hlt, ↓reduceIte]
       refine h.mono fun m _ v hv => ?_
@@ -579,7 +604,7 @@ theorem REv.bitValue (hs : PSane dm) (hc : ctx.dm = dm) {e : Expr} {R : Mem → 
       | ok u =>
         simp only [hu, Except.map, Except.ok.injEq] at hv
         subst hv
-        simp [Except.map, bfValue, DataModel.isSigned]
+        simp [Except.map, bfValue, hsg]
 
 theorem bfCount_eq (bit w : Nat) : bfCount bit w = bitCount bit w := rfl
 
