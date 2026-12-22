@@ -29,6 +29,9 @@ scripts/difftest-static.sh
 echo "== run-time differential test against gcc/clang"
 scripts/difftest-run.sh | grep -v "^native  ok"
 
+echo "== held-out programs"
+scripts/difftest-heldout.sh
+
 echo "== Sail bridge"
 # The first run unpacks and builds the committed Sail model (about 7
 # minutes); later runs reuse it. CI runs this step in a job of its own and
