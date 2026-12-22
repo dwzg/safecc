@@ -396,10 +396,13 @@ def lfunOk (dm : DataModel) (σ : PEnv) (ret : CType) (params : List (String × 
 
 /-- The declaration of a function that is not a definition, of the
 fragment (`lprotoDecl`, §6.7.6.3): one declarator, without an
-initializer. -/
+initializer, with the storage-class specifier `static` first or not
+(`lnoStatic`, §6.7.1): with it the identifier has internal linkage
+(§6.2.2p3), which in a program of one translation unit denotes the same
+function as external linkage would (§6.2.2p2). -/
 def lprotoOf (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool)) : Ast.Decl →
     Option (String × CType × List CType)
-  | .decl specs [⟨d, none⟩] => lprotoDecl st td specs d
+  | .decl specs [⟨d, none⟩] => lprotoDecl st td (lnoStatic specs) d
   | _ => none
 
 /-- An initializer of an object with static storage duration of the

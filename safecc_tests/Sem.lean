@@ -3596,7 +3596,9 @@ def bothReject (src : String) : Bool := lunitOf src == none && !elabOk src
 #guard coreRun "static void g(int *p) { *p = 3; } int main(void) { int x; g(&x); return x; }" == some 3
 #guard lunitOf "static long *id(long *p) { return p; } int main(void) { long x = 4; return (int)*id(&x); }" == some ["id", "main"]
 #guard coreRun "static long *id(long *p) { return p; } int main(void) { long x = 4; return (int)*id(&x); }" == some 4
-#guard lunitOf "static int odd(int n); static int even(int n) { return n == 0 ? 1 : odd(n - 1); } static int odd(int n) { return n == 0 ? 0 : even(n - 1); } int main(void) { return even(4); }" == none
+-- and in a declaration that is no definition (`lprotoOf`)
+#guard lunitOf "static int odd(int n); static int even(int n) { return n == 0 ? 1 : odd(n - 1); } static int odd(int n) { return n == 0 ? 0 : even(n - 1); } int main(void) { return even(4); }" ==
+  some ["even", "odd", "main"]
 #guard coreRun "static int odd(int n); static int even(int n) { return n == 0 ? 1 : odd(n - 1); } static int odd(int n) { return n == 0 ? 0 : even(n - 1); } int main(void) { return even(4); }" == some 1
 -- `static` elsewhere among the specifiers is not of the fragment
 #guard lunitOf "int static f(void) { return 1; } int main(void) { return f(); }" == none
@@ -3911,5 +3913,28 @@ def bothReject (src : String) : Bool := lunitOf src == none && !elabOk src
 -- linkage of an incomplete type (§6.9.2p3)
 #guard lunitOf "static struct P { int a; }; int main(void) { return 0; }" == none
 #guard lunitOf "static struct P { int a; } ps[]; int main(void) { return 0; }" == none
+
+/-! ## Declarations of functions with `static` (§6.7.1, §6.2.2p3) -/
+
+-- mutual recursion through a prototype with internal linkage
+#guard lunitOf "static int odd(unsigned n);
+  static int even(unsigned n) { if (n == 0) return 1; return odd(n - 1); }
+  static int odd(unsigned n) { if (n == 0) return 0; return even(n - 1); }
+  int main(void) { return even(10) + odd(7) * 2; }" == some ["even", "odd", "main"]
+#guard coreRun "static int odd(unsigned n);
+  static int even(unsigned n) { if (n == 0) return 1; return odd(n - 1); }
+  static int odd(unsigned n) { if (n == 0) return 0; return even(n - 1); }
+  int main(void) { return even(10) + odd(7) * 2; }" == some 3
+-- a definition without `static` after it has the internal linkage of the
+-- declaration before it (§6.2.2p5, p4); so has a prototype after it
+#guard lunitOf "static int f(void); int f(void) { return 4; } int f(void);
+  int main(void) { return f(); }" == some ["f", "main"]
+#guard coreRun "static int f(void); int f(void) { return 4; } int f(void);
+  int main(void) { return f(); }" == some 4
+-- still outside: a prototype of a function the unit does not define,
+-- which the fragment asks of each (`lunitA`), and one of another type
+-- than the definition (§6.7p4)
+#guard lunitOf "static int f(void); int main(void) { return 0; }" == none
+#guard lunitOf "static int f(int); int f(void) { return 4; } int main(void) { return f(); }" == none
 
 end SemTests
