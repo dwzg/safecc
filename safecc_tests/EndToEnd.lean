@@ -96,10 +96,15 @@ theorem fH_body : fH.body = [.stmt 1 (.return (some (.const (.int 3 .int))))] :=
 the frame of `main` taken. -/
 def m2H : Mem := { stH.2.1 with frames := stH.2.1.frames + fH.frame }
 
-theorem ret_ok : okB (ptrConvRun Target.rv64.dataModel (fH.env noCall []).enter
-    (fH.env noCall []).enter.ret
-    (qty Target.rv64.dataModel (fH.env noCall []).enter (.const (.int 3 .int)))
-    (fun m => qval Target.rv64.dataModel (fH.env noCall []).enter m (.const (.int 3 .int)))
+/-- The program of the surface semantics. -/
+def progL : LProg :=
+  { funs := fun g => luH.1.lookup g, room := oH.pf.frameRoom, objs := luH.2,
+    startFrame := oH.pf.frame ".start" }
+
+theorem ret_ok : okB (ptrConvRun Target.rv64.dataModel (fH.env progL.sigs noCall []).enter
+    (fH.env progL.sigs noCall []).enter.ret
+    (qty Target.rv64.dataModel (fH.env progL.sigs noCall []).enter (.const (.int 3 .int)))
+    (fun m => qval Target.rv64.dataModel (fH.env progL.sigs noCall []).enter m (.const (.int 3 .int)))
     m2H) = true := by
   decide +kernel
 
@@ -115,10 +120,6 @@ theorem vH_eq : vH.toInt = 3 := by decide +kernel
 
 /-- `main` returns 3 in the surface semantics, from the memory the core
 start-up gives. -/
-def progL : LProg :=
-  { funs := fun g => luH.1.lookup g, room := oH.pf.frameRoom, objs := luH.2,
-    startFrame := oH.pf.frame ".start" }
-
 theorem returnsH : progL.Returns Target.rv64.dataModel
     ((stH.1.globals.lookup ".argv").getD default) stH.2.1 vH mEndH := by
   refine ⟨0, noCall, fH, (by simp [Justified, noCall]), (Option.some_get main_ok).symm, ?_⟩
@@ -284,10 +285,14 @@ theorem fC_body : fC.body = [.stmt 1 (.return (some (.const (.int 3 .int))))] :=
 
 def m2C : Mem := { stC.2.1 with frames := stC.2.1.frames + fC.frame }
 
-theorem retC_ok : okB (ptrConvRun Target.rv64.dataModel (fC.env noCall []).enter
-    (fC.env noCall []).enter.ret
-    (qty Target.rv64.dataModel (fC.env noCall []).enter (.const (.int 3 .int)))
-    (fun m => qval Target.rv64.dataModel (fC.env noCall []).enter m (.const (.int 3 .int)))
+def progC : LProg :=
+  { funs := fun g => luC.1.lookup g, room := oC.pf.frameRoom, objs := luC.2,
+    startFrame := oC.pf.frame ".start" }
+
+theorem retC_ok : okB (ptrConvRun Target.rv64.dataModel (fC.env progC.sigs noCall []).enter
+    (fC.env progC.sigs noCall []).enter.ret
+    (qty Target.rv64.dataModel (fC.env progC.sigs noCall []).enter (.const (.int 3 .int)))
+    (fun m => qval Target.rv64.dataModel (fC.env progC.sigs noCall []).enter m (.const (.int 3 .int)))
     m2C) = true := by
   decide +kernel
 
@@ -298,10 +303,6 @@ def vC : SV := retConv Target.rv64.dataModel fC.ret retC.1
 def mEndC : Mem := lkillM [] { lkillM [] retC.2.1 with frames := (lkillM [] retC.2.1).frames - fC.frame }
 
 theorem vC_eq : vC.toInt = 3 := by decide +kernel
-
-def progC : LProg :=
-  { funs := fun g => luC.1.lookup g, room := oC.pf.frameRoom, objs := luC.2,
-    startFrame := oC.pf.frame ".start" }
 
 theorem returnsC : progC.Returns Target.rv64.dataModel
     ((stC.1.globals.lookup ".argv").getD default) stC.2.1 vC mEndC := by
