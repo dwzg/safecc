@@ -735,11 +735,12 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
     ∀ {P : List (CompositeKind × String)} {σ σ1 : PEnv} {s s' : Elab.St} {u : Bool}
       {tag : Option String} {members : List Ast.StructDecl} {t : CType},
     FileTagsP dm P σ s → s.dm = dm → s.ids.length ≤ 1 → TdOk σ.tds s.ids →
+    IceAgrees dm (PEnv.ofEcs σ.ecs) s →
     ldefine dm false σ u tag members = some σ1 →
     elabStruct (n + 1) u tag members s = .ok (t, s') → NestOk dm P σ σ1 s s' u tag t := by
   induction n using Nat.strongRecOn with
   | _ n ih =>
-  intro P σ σ1 s s' u tag members t h hdm hfile htd0 hd he
+  intro P σ σ1 s s' u tag members t h hdm hfile htd0 hic0 hd he
   have key : ∀ (y c : String) (σ0 : PEnv) (S0 : Elab.St) (σL : PEnv) (ms : List LMem),
       structCore (if u then .union else .struct) tag s = .ok (c, S0) →
       FileTagsP dm (((if u then CompositeKind.union else .struct), c) :: P) σ0 S0 → TagFrameF s S0 →
@@ -852,7 +853,8 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
           · exact absurd h2 elabStruct_zero
           obtain ⟨c', rfl, hsx, hF', hfr, hX', hN', hP'⟩ :=
             ih m1 (by omega) hF (by rw [hT.dm, hdm]) (by rw [hT.ids]; exact hfile)
-              (by rw [PEnv.tds_of_ids hik, hT.ids]; exact htd0) hdef h2
+              (by rw [PEnv.tds_of_ids hik, hT.ids]; exact htd0)
+              (by rw [PEnv.ecs_of_ids hik]; exact hic0.of_ids hT.ids (by rw [hT.dm, hdm])) hdef h2
           obtain ⟨rfl, rfl⟩ := elabSpecs_defP hpr h2 h5
           have : lbase σk1.stags σk1.tds (pr ++ [.suRef u' (tagOf x')]) =
               some (.composite (if u' then .union else .struct) c', !pr.isEmpty) := by
@@ -897,6 +899,9 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
           hO5.names hm' ns⟩
       have hd5 : s5.dm = dm := by rw [hT5.dm, hT.dm, hdm]
       have ht5 : s5.tenv = σk1.tags := hF5.tenv
+      have hsz5 : SizeOk (lsize dm σk1.ecs) s5 := by
+        rw [PEnv.ecs_of_ids hik1]
+        exact sizeOk_lsize hs.sane (hic0.of_ids (by rw [hT5.ids, hT.ids]) hd5)
       cases m with
       | plain y' ty cq =>
         obtain ⟨specs, dr, e, hdr⟩ := lfield_plain hd'
@@ -910,7 +915,7 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
         obtain ⟨r3, s7, h7, h6⟩ := stbind_ok h6
         simp only [Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at h7
         obtain ⟨di, s8, h8, h7⟩ := stbind_ok h7
-        obtain ⟨hs8, rfl⟩ := hD _ hF5.tagsOk (by rw [hT5.ids]; exact htdk) _ _ _ h8
+        obtain ⟨hs8, rfl⟩ := hD _ hsz5 hF5.tagsOk (by rw [hT5.ids]; exact htdk) _ _ _ h8
         rw [hs8] at h7
         simp only at h7
         have hny := names_rev_contains (by rw [← hms]; exact hnd) (y := y') rfl
@@ -1028,7 +1033,7 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
         obtain ⟨r3, s7, h7, h6⟩ := stbind_ok h6
         simp only [Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at h7
         obtain ⟨di, s8, h8, h7⟩ := stbind_ok h7
-        obtain ⟨hs8, rfl⟩ := hD _ hF5.tagsOk (by rw [hT5.ids]; exact htdk) _ _ _ h8
+        obtain ⟨hs8, rfl⟩ := hD _ hsz5 hF5.tagsOk (by rw [hT5.ids]; exact htdk) _ _ _ h8
         rw [hs8] at h7
         simp only at h7
         have hny := names_rev_contains (by rw [← hms]; exact hnd) (y := y') rfl
@@ -1085,7 +1090,7 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
           rw [hs8] at h7
           simp only at h7
           obtain ⟨⟨kw, wv⟩, s9, h9, h7⟩ := stbind_ok h7
-          obtain ⟨hs9, hwv⟩ := elabICE_litSize hw h9
+          obtain ⟨hs9, hwv⟩ := hsz5 _ _ _ _ _ _ hw h9
           rw [hs9] at h7
           simp only at hwv
           subst hwv
@@ -1150,7 +1155,7 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
         rw [hs8] at h7
         simp only at h7
         obtain ⟨⟨kw, wv⟩, s9, h9, h7⟩ := stbind_ok h7
-        obtain ⟨hs9, hwv⟩ := elabICE_litSize hw h9
+        obtain ⟨hs9, hwv⟩ := hsz5 _ _ _ _ _ _ hw h9
         rw [hs9] at h7
         simp only at hwv
         subst hwv

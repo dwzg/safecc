@@ -1091,17 +1091,17 @@ theorem MemSpecs.unique {st : String → Option (CompositeKind × String)}
 
 /-- The elaborator on the specifiers and the declarator of a member
 declaration of the fragment (`lmdeclr`, §6.7.2.1): as `ldeclr_elab`. -/
-theorem lmdeclr_elab {st : String → Option (CompositeKind × String)}
+theorem lmdeclr_elab {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {d : Ast.Declarator}
-    {x : String} {t : CType} {c : Bool} (h : lmdeclr st td specs d = some (x, t, c)) :
+    {x : String} {t : CType} {c : Bool} (h : lmdeclr sz st td specs d = some (x, t, c)) :
     ∃ t0 c0, MemSpecs st td specs t0 c0 ∧
-      ∀ s, TagsOk st s → TdOk td s.ids → DeclrAs s { ty := t0, const := c0 } d x t c := by
+      ∀ s, SizeOk sz s → TagsOk st s → TdOk td s.ids → DeclrAs s { ty := t0, const := c0 } d x t c := by
   unfold lmdeclr at h
   split at h
   · rename_i r hr
     cases h
     obtain ⟨ps, t0, c0, hb, hD⟩ := ldeclr_elab hr
-    exact ⟨t0, c0, .inl ⟨ps, hb⟩, fun s ht htd => hD s (sizeOk_lit s) ht htd⟩
+    exact ⟨t0, c0, .inl ⟨ps, hb⟩, fun s hsz ht htd => hD s hsz ht htd⟩
   · split at h
     · rename_i tc0 ptrs dd hb _
       obtain ⟨t0, c0⟩ := tc0
@@ -1110,8 +1110,8 @@ theorem lmdeclr_elab {st : String → Option (CompositeKind × String)}
         obtain ⟨⟨y, t'⟩, hd, he⟩ := Option.map_eq_some_iff.1 h
         simp only [Prod.mk.injEq] at he
         obtain ⟨rfl, rfl, rfl⟩ := he
-        refine ⟨t0, c0, .inr hb, fun s _ _ n di s' h1 => ?_⟩
-        have := elabDeclarator_ldirect (sizeOk_lit s) hq (by rw [ptrQ_fold _ _ _ hq]; exact hd) h1
+        refine ⟨t0, c0, .inr hb, fun s hsz _ _ n di s' h1 => ?_⟩
+        have := elabDeclarator_ldirect hsz hq (by rw [ptrQ_fold _ _ _ hq]; exact hd) h1
         rwa [ptrQ_fold _ _ _ hq] at this
       · cases h
     · cases h

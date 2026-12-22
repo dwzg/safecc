@@ -2712,12 +2712,12 @@ the typedef names in scope, which the elaborator binds to the same types
 example (dm : DataModel) (hs : PSane dm) (n : Nat) (u : Bool) (tag : Option String)
     (members : List Ast.StructDecl) (σ σ1 : PEnv) (s s' : Elab.St) (t : CType)
     (h : FileTags dm σ s) (hdm : s.dm = dm) (hfile : s.ids.length ≤ 1) (htd : TdOk σ.tds s.ids)
-    (hd : ldefine dm false σ u tag members = some σ1)
+    (hic : IceAgrees dm (PEnv.ofEcs σ.ecs) s) (hd : ldefine dm false σ u tag members = some σ1)
     (he : Elab.elabStruct (n + 1) u tag members s = .ok (t, s')) :
     ∃ c, t = .composite (if u then .union else .struct) c ∧
       σ1.stags (tagOf tag) = some ((if u then .union else .struct), c) ∧
       FileTags dm σ1 s' ∧ s'.bitFields = σ1.bits := by
-  obtain ⟨c, ht, hst, hF, -⟩ := ldefine_elab hs n h.toP hdm hfile htd hd he
+  obtain ⟨c, ht, hst, hF, -⟩ := ldefine_elab hs n h.toP hdm hfile htd hic hd he
   exact ⟨c, ht, hst, hF.toF, hF.bits⟩
 
 
@@ -4458,5 +4458,38 @@ int main(void) { struct p a = {1, 2}; int n = 3, r = 0; struct line l1 = {a, org
 #guard bothReject "struct p { int x; }; struct p a = {1}; struct { struct p a; } v = {a}; int main(void) { return 0; }"
 -- an array of which the values do not reach the last element is outside
 #guard lunitOf "struct p { int x; }; int main(void) { struct p a = {1}, t[3] = {a, a}; return t[2].x; }" == none
+
+/-! ## Constant expressions in member declarations, and `const` before a definition (§6.7.6.2p1, §6.7.2.1p4, §6.7.3p5) -/
+
+-- the size of an array member and the width of a bit-field are integer
+-- constant expressions (§6.6p6): with enumeration constants at file scope,
+-- operators, casts and `sizeof`; in a block without enumeration constants
+def constMembers : String := "enum { N = 3, W = 5 }; struct in { short s; };
+struct vm { int st[N * 2], mem[N + 1]; char name[sizeof(int) + 1]; unsigned a : W, b : W - 2; struct { long q[(unsigned char)258]; } z[N]; struct in t[N][1 << 1]; };
+struct vm g; int main(void) { enum { M = 9 }; struct loc { int c[2 + 2]; unsigned d : 16 / 4; } l = {{1, 2, 3, 4}, 15};
+  g.st[5] = 7; g.mem[N] = 8; g.a = 31; g.b = 9; g.z[2].q[1] = 5; l.d++;
+  return sizeof g.st / sizeof(int) * 10 + g.st[5] + g.mem[3] + sizeof g.name + g.a + g.b + g.z[2].q[1] + sizeof g.t / sizeof(short) + l.c[3] + l.d; }"
+#guard lunitOf constMembers == some ["main"]
+#guard coreRun constMembers == some 127
+-- a size that is not greater than zero (§6.7.6.2p1) or no constant
+-- (§6.6p6), and a width beyond the type's (§6.7.2.1p4)
+#guard bothReject "enum { N = 3 }; struct s { int a[N - 4]; }; int main(void) { return 0; }"
+#guard bothReject "int n = 3; struct s { int a[n + 1]; }; int main(void) { return 0; }"
+#guard bothReject "enum { N = 30 }; struct s { unsigned a : N + 3; }; int main(void) { return 0; }"
+#guard bothReject "enum { N = 3 }; struct s { unsigned a : N - 3; }; int main(void) { return 0; }"
+-- an object declared with the definition of its type after `const`, `static`
+-- or not, of unknown size too
+def constDefs : String := "enum { A, B, OPS }; static const struct { const char *name; int n; } tab[OPS] = {[B] = {\"b\", 2}, [A] = {\"a\", 1}};
+const struct pt { int x, y; } org = {3, 4}; static const union { int i; char c; } u = {5}, *up = &u;
+static const struct { struct pt p; int k; } list[] = {{{1, 2}, 3}, {{4, 5}, 6}, {.k = 9}};
+int main(void) { struct pt p = org; p.x++; const struct pt *q = &org; int r = 0;
+  for (unsigned i = 0; i < sizeof list / sizeof list[0]; i++) r += list[i].k + list[i].p.y;
+  return r + tab[B].n * 10 + tab[A].name[0] - 'a' + p.x + q->y + up->i; }"
+#guard lunitOf constDefs == some ["main"]
+#guard coreRun constDefs == some 58
+#guard bothReject "static const struct { int a; } v = {1}; int main(void) { v.a = 2; return 0; }"
+#guard bothReject "const struct s { int a; } v = {1}; int main(void) { int *p = &v.a; return 0; }"
+#guard bothReject "const struct s { int a; } v = {1}; int main(void) { struct s w = v; v = w; return 0; }"
+#guard bothReject "static const struct { int a; }; int main(void) { return 0; }"
 
 end SemTests

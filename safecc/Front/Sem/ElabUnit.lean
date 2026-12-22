@@ -3003,7 +3003,8 @@ theorem UInv.tagDef (hs : PSane dm) {pre : List (String × LFun)} {σ σ1 : PEnv
     ∃ c, t = .composite (if u then .union else .struct) c ∧
       σ1.stags (tagOf tag) = some ((if u then .union else .struct), c) ∧
       UInv dm ptrs FS pre OS opre σ1 s' := by
-  obtain ⟨c, ht, hst, hF, hfr, hX, -, -⟩ := ldefine_elab hs n h.ft.toP h.edm h.one h.tdef hd he
+  obtain ⟨c, ht, hst, hF, hfr, hX, -, -⟩ := ldefine_elab hs n h.ft.toP h.edm h.one h.tdef
+    (⟨h.edm, h.enum, h.ft.tagsOk⟩ : IceAgrees dm σ s).ofEcs hd he
   obtain ⟨hids, -, hcall, -⟩ := ldefine_ids hd
   have hF' := hF.toF
   rw [hfr] at hF' ⊢
@@ -3048,37 +3049,6 @@ theorem elabDecl_assert {σ : PEnv} (hs : Sane dm) {e : Ast.Expr} {msg : Token} 
   · simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h0
     exact h0.2.symm
 
-section
-variable {ptrs : String → Pointer} {FS : List (String × LFun)} {OS : List LObj} {opre : List (LObj × Bool)}
-
-/-- The elaborator on a declaration at file scope that defines a
-structure or union type and declares an object of it (§6.7.2.3p6,
-§6.9.2): the type, then the object, as `UInv.tagDef` and `UInv.objG`
-say. -/
-theorem UInv.tagObj (hs : PSane dm) {pre : List (String × LFun)} {σ σ1 σ2 : PEnv} {s s' : Elab.St}
-    {u : Bool} {tag : Option String}
-    {members : List Ast.StructDecl}
-    {ds : List Ast.InitDeclarator} {x : String} {t : CType} {c : Bool} {init : Option Ast.Init}
-    {out : List Stmt} {os2 : List (LObj × Bool)} (h : UInv dm ptrs FS pre OS opre σ s)
-    (hd : ldefine dm false σ u tag members = some σ1)
-    (hds : ds ≠ [])
-    (hdl : ldecl dm σ1.ecs σ1.stags (fun _ => none) (.decl [.suRef u (tagOf tag)] ds) = some (x, t, c, init))
-    (hlo : lobjDecl dm ptrs σ1 opre x t c init false = some (σ2, os2))
-    (hO : ∀ p ∈ os2, (σ2.ids p.1.name).isSome = true → p.1.name ∈ OS.map (·.name))
-    (he : elabDecl (.decl [.su u tag members] ds) s = .ok (out, s')) :
-    UInv dm ptrs FS pre OS os2 σ2 s' := by
-  obtain ⟨info, s1, h1, -⟩ := elabDecl_su (.inr hds) he
-  rw [fuel_eq] at h1
-  obtain ⟨t', S, hS⟩ := elabSpecs_su_ok h1
-  obtain ⟨c', rfl, hst1, hS1⟩ := h.tagDef hs hd hS
-  refine hS1.lobj (ext := false) (st := false) hs (ldecl_noTd hdl) (fun info' s2 h2 => ?_)
-    (by intro h; cases h) (by intro h; cases h) h.one hlo hO he
-  rw [fuel_eq] at h2
-  obtain ⟨rfl, rfl⟩ := elabSpecs_def hS h2
-  exact ⟨rfl, fun _ t0 c0 hb => by simp only [lbaseP, lbase_suRef hst1] at hb; cases hb; rfl⟩
-
-end
-
 /-- A declaration with a declarator elaborates its declaration
 specifiers (§6.7p1). -/
 theorem elabDecl_specs {specs : List Ast.Spec} {d : Ast.InitDeclarator} {ds : List Ast.InitDeclarator}
@@ -3091,6 +3061,47 @@ theorem elabDecl_specs {specs : List Ast.Spec} {d : Ast.InitDeclarator} {ds : Li
   simp only [StateT.bind] at h
   obtain ⟨⟨info, s1⟩, h1, -⟩ := bind_ok.1 h
   exact ⟨info, s1, h1⟩
+
+/-- The type that the name of a structure or union type names, after `const`
+or not (`SuPre`, §6.7.3). -/
+theorem lbase_suRefP {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {u : Bool} {x : String} {c : String} {pre : List Ast.Spec}
+    (hp : SuPre pre) (h : st x = some ((if u then .union else .struct), c)) :
+    lbase st td (pre ++ [.suRef u x]) = some (.composite (if u then .union else .struct) c, !pre.isEmpty) := by
+  rcases hp with rfl | rfl <;> simp [lbase, primSpecs, suSpecs, constSpecs, h]
+
+section
+variable {ptrs : String → Pointer} {FS : List (String × LFun)} {OS : List LObj} {opre : List (LObj × Bool)}
+
+/-- The elaborator on a declaration at file scope that defines a
+structure or union type and declares an object of it (§6.7.2.3p6,
+§6.9.2): the type, then the object, as `UInv.tagDef` and `UInv.objG`
+say. -/
+theorem UInv.tagObj (hs : PSane dm) {pre : List (String × LFun)} {σ σ1 σ2 : PEnv} {s s' : Elab.St}
+    {u : Bool} {tag : Option String}
+    {members : List Ast.StructDecl}
+    {pre' : List Ast.Spec} (hpre : SuPre pre')
+    {ds : List Ast.InitDeclarator} {x : String} {t : CType} {c : Bool} {init : Option Ast.Init}
+    {out : List Stmt} {os2 : List (LObj × Bool)} (h : UInv dm ptrs FS pre OS opre σ s)
+    (hd : ldefine dm false σ u tag members = some σ1)
+    (hds : ds ≠ [])
+    (hdl : ldecl dm σ1.ecs σ1.stags (fun _ => none) (.decl (pre' ++ [.suRef u (tagOf tag)]) ds) = some (x, t, c, init))
+    (hlo : lobjDecl dm ptrs σ1 opre x t c init false = some (σ2, os2))
+    (hO : ∀ p ∈ os2, (σ2.ids p.1.name).isSome = true → p.1.name ∈ OS.map (·.name))
+    (he : elabDecl (.decl (pre' ++ [.su u tag members]) ds) s = .ok (out, s')) :
+    UInv dm ptrs FS pre OS os2 σ2 s' := by
+  obtain ⟨d0, ds0, rfl⟩ := List.exists_cons_of_ne_nil hds
+  obtain ⟨info, s1, h1⟩ := elabDecl_specs he
+  rw [fuel_eq] at h1
+  obtain ⟨t', S, hS⟩ := elabSpecs_su_okP hpre h1
+  obtain ⟨c', rfl, hst1, hS1⟩ := h.tagDef hs hd hS
+  refine hS1.lobj (ext := false) (st := false) hs (ldecl_noTd hdl) (fun info' s2 h2 => ?_)
+    (by intro h; cases h) (by intro h; cases h) h.one hlo hO he
+  rw [fuel_eq] at h2
+  obtain ⟨rfl, rfl⟩ := elabSpecs_defP hpre hS h2
+  exact ⟨rfl, fun _ t0 c0 hb => by simp only [lbaseP, lbase_suRefP hpre hst1] at hb; cases hb; rfl⟩
+
+end
 
 /-- The declaration specifiers `typedef` and the definition of a
 structure or union type elaborate the definition (§6.7.1, §6.7.2.1). -/
@@ -3138,8 +3149,17 @@ definition of a structure or union type elaborate the definition
 (§6.7.1, §6.7.2.1). -/
 theorem elabSpecs_storSu_ok {n : Nat} {k : String} (hk : (k == "_Thread_local") = false) {u : Bool}
     {tag : Option String} {members : List Ast.StructDecl} {s s' : Elab.St} {info : SpecInfo}
-    (h : elabSpecs (n + 1) [.storage k, .su u tag members] s = .ok (info, s')) :
+    {pre : List Ast.Spec} (hp : SuPre pre)
+    (h : elabSpecs (n + 1) (.storage k :: (pre ++ [.su u tag members])) s = .ok (info, s')) :
     ∃ t s2, elabStruct n u tag members s = .ok (t, s2) := by
+  rcases hp with rfl | rfl
+  rotate_left
+  · rw [List.singleton_append, elabSpecs] at h
+    rcases h2 : elabStruct n u tag members s with _ | ⟨t, s2⟩
+    · have hk' : k ≠ "_Thread_local" := by simpa using hk
+      simp [hk', StateT.bind, bind, Except.bind, pure, StateT.pure, Except.pure, h2] at h
+    · exact ⟨t, s2, rfl⟩
+  rw [List.nil_append] at h
   rw [elabSpecs] at h
   simp only [bind, StateT.bind, Except.bind] at h
   rw [List.forIn_cons] at h
@@ -3162,8 +3182,16 @@ theorem elabSpecs_storSu {n : Nat} {k : String} (hk : (k == "_Thread_local") = f
     {tag : Option String} {members : List Ast.StructDecl}
     {s s' s2 : Elab.St} {info : SpecInfo} {kd : CompositeKind} {c : String}
     (hs : elabStruct n u tag members s = .ok (.composite kd c, s2))
-    (h : elabSpecs (n + 1) [.storage k, .su u tag members] s = .ok (info, s')) :
-    s' = s2 ∧ info = { ty := { ty := .composite kd c }, storage := some k } := by
+    {pre : List Ast.Spec} (hp : SuPre pre)
+    (h : elabSpecs (n + 1) (.storage k :: (pre ++ [.su u tag members])) s = .ok (info, s')) :
+    s' = s2 ∧ info = { ty := { ty := .composite kd c, const := !pre.isEmpty }, storage := some k } := by
+  rcases hp with rfl | rfl
+  rotate_left
+  · rw [List.singleton_append, elabSpecs] at h
+    have hk' : k ≠ "_Thread_local" := by simpa using hk
+    simp [hk', StateT.bind, bind, Except.bind, pure, StateT.pure, Except.pure, hs, PrimCount.total] at h
+    exact ⟨h.2.symm, h.1.symm⟩
+  rw [List.nil_append] at h
   rw [elabSpecs] at h
   simp only [bind, StateT.bind, Except.bind] at h
   rw [List.forIn_cons] at h
@@ -3186,26 +3214,27 @@ the object, with internal linkage (§6.2.2p3), as `UInv.lobj` says. -/
 theorem UInv.tagObjStatic (hs : PSane dm) {pre : List (String × LFun)} {σ σ1 σ2 : PEnv}
     {s s' : Elab.St} {u : Bool} {tag : Option String}
     {members : List Ast.StructDecl}
+    {pre' : List Ast.Spec} (hpre : SuPre pre')
     {ds : List Ast.InitDeclarator} {x : String} {t : CType} {c : Bool} {init : Option Ast.Init}
     {out : List Stmt} {os2 : List (LObj × Bool)} (h : UInv dm ptrs FS pre OS opre σ s)
     (hd : ldefine dm false σ u tag members = some σ1)
     (hds : ds ≠ [])
-    (hdl : ldecl dm σ1.ecs σ1.stags (fun _ => none) (.decl [.suRef u (tagOf tag)] ds) = some (x, t, c, init))
+    (hdl : ldecl dm σ1.ecs σ1.stags (fun _ => none) (.decl (pre' ++ [.suRef u (tagOf tag)]) ds) = some (x, t, c, init))
     (hn : (init.isNone && lincomplete t) = false)
     (hlo : lobjDecl dm ptrs σ1 opre x t c init false = some (σ2, os2))
     (hO : ∀ p ∈ os2, (σ2.ids p.1.name).isSome = true → p.1.name ∈ OS.map (·.name))
-    (he : elabDecl (.decl [.storage "static", .su u tag members] ds) s = .ok (out, s')) :
+    (he : elabDecl (.decl (.storage "static" :: (pre' ++ [.su u tag members])) ds) s = .ok (out, s')) :
     UInv dm ptrs FS pre OS os2 σ2 s' := by
   obtain ⟨d, ds', rfl⟩ := List.exists_cons_of_ne_nil hds
   obtain ⟨info, s1, h1⟩ := elabDecl_specs he
   rw [fuel_eq] at h1
-  obtain ⟨t', S, hS⟩ := elabSpecs_storSu_ok (by decide) h1
+  obtain ⟨t', S, hS⟩ := elabSpecs_storSu_ok (by decide) hpre h1
   obtain ⟨c', rfl, hst1, hS1⟩ := h.tagDef hs hd hS
   refine hS1.lobj (ext := false) (st := true) hs (ldecl_noTd hdl) (fun info' s2 h2 => ?_)
     (by intro h; cases h) (fun _ => ⟨rfl, hn⟩) h.one hlo hO he
   rw [fuel_eq] at h2
-  obtain ⟨rfl, rfl⟩ := elabSpecs_storSu (by decide) hS h2
-  exact ⟨rfl, fun _ t0 c0 hb => by simp only [lbaseP, lbase_suRef hst1] at hb; cases hb; rfl⟩
+  obtain ⟨rfl, rfl⟩ := elabSpecs_storSu (by decide) hS hpre h2
+  exact ⟨rfl, fun _ t0 c0 hb => by simp only [lbaseP, lbase_suRefP hpre hst1] at hb; cases hb; rfl⟩
 
 end
 
@@ -3833,18 +3862,18 @@ theorem unit_loop (hs : PSane dm) {ptrs : String → Pointer} {FS : List (String
         exact unit_loop hs hnd hf hg rest _ s2 _ fsr _ s' h4 h1 hp hr
       · simp only at hext
         subst hext
-        obtain ⟨u, tag, members, ds, hdt, ⟨rfl, ⟨-, -, hr0⟩ | ⟨hds, r', hr0, hdl⟩⟩ |
+        obtain ⟨u, tag, members, ds, pr, hpr, hdt, ⟨rfl, ⟨-, -, -, hr0⟩ | ⟨hds, r', hr0, hdl⟩⟩ |
             ⟨rfl, hds, r', hr0, hdl, hn⟩⟩ := ltagDecl_some htd
         · cases hr0
         · simp only [Option.some.injEq] at hr0
           subst hr0
-          have h4 := (h.line l).tagObj hs hdt hds hdl hlo hO h3
+          have h4 := (h.line l).tagObj hs hpr hdt hds hdl hlo hO h3
           exact unit_loop hs hnd hf hg rest _ s2 _ fsr _ s' h4 h1 hp hr
         · simp only [Option.some.injEq] at hr0
           subst hr0
-          have h4 := (h.line l).tagObjStatic hs hdt hds hdl hn hlo hO h3
+          have h4 := (h.line l).tagObjStatic hs hpr hdt hds hdl hn hlo hO h3
           exact unit_loop hs hnd hf hg rest _ s2 _ fsr _ s' h4 h1 hp hr
-    · obtain ⟨u, tag, members, ds, hdt, ⟨rfl, ⟨rfl, htg, -⟩ | ⟨hne, r', hr0, -⟩⟩ |
+    · obtain ⟨u, tag, members, ds, pr, hpr, hdt, ⟨rfl, ⟨rfl, rfl, htg, -⟩ | ⟨hne, r', hr0, -⟩⟩ |
           ⟨rfl, -, r', hr0, -⟩⟩ := ltagDecl_some htd
       · obtain ⟨info, S1, hS1, hS⟩ := elabDecl_su (.inl htg) h3
         rw [fuel_eq] at hS1

@@ -40,6 +40,17 @@ theorem PAgrees.ice {s : Elab.St} {ctx : Ctx Stmt} {env : C.Env} (h : PAgrees dm
     IceAgrees dm σ s :=
   ⟨h.dm, h.enum, h.stag⟩
 
+/-- The enumeration constants in scope depend on the identifiers only. -/
+theorem PEnv.ecs_of_ids {σ τ : PEnv} (h : σ.ids = τ.ids) : σ.ecs = τ.ecs := by
+  unfold PEnv.ecs; rw [h]
+
+/-- The agreement of enumeration constants (`PEnv.ofEcs`) depends on the
+data model and the identifiers in scope only. -/
+theorem IceAgrees.of_ids {ec : String → Option Int} {s s' : Elab.St}
+    (h : IceAgrees dm (PEnv.ofEcs ec) s) (hi : s'.ids = s.ids) (hd : s'.dm = dm) :
+    IceAgrees dm (PEnv.ofEcs ec) s' :=
+  ⟨hd, by rw [hi]; exact h.enum, fun _ _ _ h => by simp [PEnv.ofEcs] at h⟩
+
 /-- Without enumeration constants or tags (`PEnv.noIds`), the state need
 only have the data model. -/
 theorem IceAgrees.noIds {s : Elab.St} (h : s.dm = dm) : IceAgrees dm PEnv.noIds s :=

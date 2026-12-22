@@ -4741,6 +4741,7 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
           hO5.names hm' ns⟩
       have hd5 : s5.dm = dm := by rw [hT5.dm, hT.dm, hdm]
       have ht5 : s5.tenv = σk1.tags := hF5.tenv
+      have hsz5 : SizeOk (lsize dm fun _ => none) s5 := sizeOk_lsize0 hs.sane hd5
       cases m with
       | plain y' ty cq =>
         obtain ⟨specs, dr, e, hdr⟩ := lfield_plain hd'
@@ -4754,7 +4755,7 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
         obtain ⟨r3, s7, h7, h6⟩ := stbind_ok h6
         simp only [Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at h7
         obtain ⟨di, s8, h8, h7⟩ := stbind_ok h7
-        obtain ⟨hs8, rfl⟩ := hD _ hF5.tagsOk (TdOk.none _) _ _ _ h8
+        obtain ⟨hs8, rfl⟩ := hD _ hsz5 hF5.tagsOk (TdOk.none _) _ _ _ h8
         rw [hs8] at h7
         simp only at h7
         have hny := names_rev_contains (by rw [← hms]; exact hnd) (y := y') rfl
@@ -4874,7 +4875,7 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
           rw [hs8] at h7
           simp only at h7
           obtain ⟨⟨kw, wv⟩, s9, h9, h7⟩ := stbind_ok h7
-          obtain ⟨hs9, hwv⟩ := elabICE_litSize hw h9
+          obtain ⟨hs9, hwv⟩ := hsz5 _ _ _ _ _ _ hw h9
           rw [hs9] at h7
           simp only at hwv
           subst hwv
@@ -4939,7 +4940,7 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
         rw [hs8] at h7
         simp only at h7
         obtain ⟨⟨kw, wv⟩, s9, h9, h7⟩ := stbind_ok h7
-        obtain ⟨hs9, hwv⟩ := elabICE_litSize hw h9
+        obtain ⟨hs9, hwv⟩ := hsz5 _ _ _ _ _ _ hw h9
         rw [hs9] at h7
         simp only at hwv
         subst hwv
