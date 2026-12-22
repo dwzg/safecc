@@ -67,6 +67,18 @@ theorem bfPtr_ret : bfPtr dm { σ with ret := r } = bfPtr dm σ := by
 theorem bfMem_ret : bfMem dm { σ with ret := r } = bfMem dm σ := by
   funext e a f; simp only [bfMem, qty_ret, bfOf_congr (σ := σ) (σ' := { σ with ret := r }) rfl rfl]
 
+/-- The array of no string literal has the name of the object of a compound
+literal: else a compound literal of a program with that string literal
+would designate the array (§6.5.2.5p5, §6.4.5p6). -/
+theorem strName_ne_litName (vs : List Nat) : Elab.strName vs ≠ Elab.litName := by
+  intro h
+  have h := congrArg String.toList h
+  rw [Elab.strName, String.toList_append] at h
+  have e1 : ".lit".toList = ['.', 'l', 'i', 't'] := by decide
+  have e2 : Elab.litName.toList = ['.', 'c', 'o', 'm', 'p', 'o', 'u', 'n', 'd'] := by decide
+  rw [e1, e2] at h
+  simp at h
+
 theorem qrun_lit_ret (m : Mem) {tn : Ast.TypeName} {x : Ast.Expr} {cm : Bool}
     (ih : ∀ m, qrun dm { σ with ret := r } m x = qrun dm σ m x) :
     qrun dm { σ with ret := r } m (.compound tn [.mk [] (.expr x)] cm) =
