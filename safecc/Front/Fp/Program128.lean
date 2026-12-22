@@ -1,13 +1,14 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Fp.Correct128
 import safecc.Front.Fp.Program
+import safecc.Front.Fp.LdOk
 
 /-!
 # The functions for `long double` in the programs that the elaborator gives
 
-`fp_correct128` for the core program that `elabProgram` gives, if the
-program has the structure that holds a `long double` (`Elab.Fp.ldDef`),
-which `Elab.link` adds where the type occurs.
+`fp_correct128` for the core program that `elabProgram` gives. A program
+that uses one of the functions has the structure that holds a `long
+double` (`Elab.Fp.ldDef`, `elabProgram_ld`): `elabProgram` checks it.
 -/
 
 namespace safecc.Front.Fp
@@ -133,18 +134,45 @@ theorem startProgram_ld {t : Target} {prog : Program} {pf : Platform} {ctx : Ctx
   show (TypeEnv.find? E .struct ".ld").map _ = _
   rw [h1, Option.map_some, h2, h3]
 
+/-- The functions of the signatures are those `ldOk` asks about. -/
+theorem sigsQ_ldFuns : sigsQ.map (·.1) = ldFuns := by decide
+
+/-- A program that `elabProgram` gives, and that uses a function on `long
+double`, defines the structure that holds one. -/
+theorem elabProgram_ld {t : Target} {tus : List (String × Ast.TransUnit)} {guard : Bool}
+    {p p0 : Program} {used : List String} (h : Elab.elabProgram t tus guard = .ok p)
+    (h0 : Elab.elabUnits t.dataModel tus guard = .ok (p0, used)) {name : String} (hu : name ∈ used)
+    (hn : name ∈ ldFuns) : Elab.Fp.ldDef ∈ p.composites := by
+  unfold Elab.elabProgram at h
+  simp only [h0, bind, Except.bind] at h
+  split at h
+  · cases h
+  rename_i hok
+  have hc : Elab.Fp.ldDef ∈ (Elab.Fp.coreProgram p0).composites := by
+    simp only [ldOk, Bool.not_eq_true, Bool.not_eq_false', Bool.or_eq_true, Bool.and_eq_true,
+      List.all_eq_true] at hok
+    rcases hok with h1 | ⟨-, h2⟩
+    · simp only [hasLd, beq_iff_eq] at h1
+      have : Elab.Fp.ldDef ∈ p0.composites := List.mem_of_mem_head? (by rw [h1]; rfl)
+      exact List.mem_map.2 ⟨_, this, by decide⟩
+    · have := h2 name hu
+      simp [hn] at this
+  split at h
+  · cases h; exact hc
+  · split at h
+    · cases h
+    · cases h; exact hc
+
 /-- **A program that the elaborator gives computes `long double`
 arithmetic as the model says.** As `fp_program`, for a function `name` of
-`sigsQ` that the program uses, if the program has the structure of a
-`long double`: in every memory that the functions can be called in, a
+`sigsQ` that the program uses: in every memory that the functions can be called in, a
 call for arguments for which the model gives the value `r`
 (`Elab.Fp.eval`) returns `r` and leaves the memory as it was (`After`),
 or finds no room for an object or a frame. -/
 theorem fp_program128 {t : Target} (ht : t = .rv64 ∨ t = .rv32) {tus : List (String × Ast.TransUnit)}
     {guard : Bool} {p p0 : Program} {used : List String} (h : Elab.elabProgram t tus guard = .ok p)
     (h0 : Elab.elabUnits t.dataModel tus guard = .ok (p0, used))
-    (hn : (p.funs.map (·.name)).Nodup) (hld : Elab.Fp.ldDef ∈ p.composites)
-    {pf : Platform} {ctx : Ctx Stmt} {m0 : Mem} {mainPtr : Pointer}
+    (hn : (p.funs.map (·.name)).Nodup) {pf : Platform} {ctx : Ctx Stmt} {m0 : Mem} {mainPtr : Pointer}
     (hs : startProgram t p pf = .ok (ctx, m0, mainPtr)) :
     Base ctx m0 ∧ ∀ {name : String}, name ∈ used → ∀ {ty : CType} {ts : List CType}, (name, ty, ts) ∈ sigsQ →
       ∀ {args : List Int} {r : Elab.Fp.Val}, args.length = ts.length →
@@ -161,6 +189,7 @@ theorem fp_program128 {t : Target} (ht : t = .rv64 ∨ t = .rv32) {tus : List (S
     · exact dmOk_ilp32
   obtain ⟨e, hb, hl⟩ := startProgram_linked hx hn hs
   refine ⟨hb, fun hu ty ts h1 args r h2 hr hv => ?_⟩
+  have hld := elabProgram_ld h h0 hu (by rw [← sigsQ_ldFuns]; exact List.mem_map_of_mem h1)
   exact fp_correct128 (e ▸ hd) (startProgram_ld hd hld hs)
     (fun fd hfd => hl fd (elabProgram_needed h h0 fd hfd)) hu h1 h2 hr hv
 
