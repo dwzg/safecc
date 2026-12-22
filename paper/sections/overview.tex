@@ -138,10 +138,12 @@ program that \lean{elabUnit} gives. The driver hands the back end that of
 that hold their encodings and the functions of \cref{sec:fp} are added
 where they are used. For a long time no theorem connected the two, and we
 did not notice, though for a program without floating types they are the
-same (\cref{tab:log}). \lean{elabProgram_compile_exit_init} now states the
-theorem for the program of \lean{elabProgram}, for units that use no
-floating-point operation. On RV32 one more pass lies between, the unproved
-lowering of 64-bit integers (\cref{sec:limitations}).
+same (\cref{tab:log}). \lean{driver_compile_exit_init} now states the
+theorem for the program that \lean{Main.lean} hands to the back end for
+one file, without \lean{--checked} or \lean{--safe}: on RV64 without a
+further condition, on RV32 for programs whose functions and initializers
+have no 64-bit integer (\lean{Wide.narrowProg}), as the lowering of the
+others is unproved (\cref{sec:limitations}).
 
 \paragraph{In words.} Let \lean{tu} be a translation unit, on RV64 or
 RV32. Suppose:
