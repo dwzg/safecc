@@ -520,10 +520,10 @@ theorem lnoStatic_cases (specs : List Ast.Spec) :
 storage-class specifier `lstg`, and nothing else (§6.7.1, §6.9.1p2). -/
 theorem elabSpecs_retS {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {specs : List Ast.Spec}
-    {t0 : CType} {ptrs : List (List String)} {n : Nat} {s s' : Elab.St} {info : SpecInfo}
-    (hb : lbaseP st td (lnoStatic specs) ptrs = some (t0, false)) (ht : TagsOk st s)
+    {t0 : CType} {c0 : Bool} {ptrs : List (List String)} {n : Nat} {s s' : Elab.St} {info : SpecInfo}
+    (hb : lbaseP st td (lnoStatic specs) ptrs = some (t0, c0)) (ht : TagsOk st s)
     (htd : TdOk td s.ids) (h : elabSpecs n specs s = .ok (info, s')) :
-    s' = s ∧ info = { ty := { ty := t0, const := false }, storage := lstg specs } ∧
+    s' = s ∧ info = { ty := { ty := t0, const := c0 }, storage := lstg specs } ∧
       (lstg specs = none ∨ lstg specs = some "static") := by
   rcases lnoStatic_cases specs with ⟨e1, e2⟩ | ⟨e1, e2⟩
   · rw [e2]
@@ -539,18 +539,18 @@ theorem lfunDecl_some {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {specs : List Ast.Spec}
     {d : Ast.Declarator} {x : String} {ret : CType} {params : List (String × CType)}
     (h : lfunDecl dm ec st td specs d = some (x, ret, params)) :
-    (∃ ptrs pps t0, d = .mk ptrs (.func (.ident x) pps false) ∧ RetSpecs st td specs t0 ptrs ∧
-      ptrs.all (·.isEmpty) = true ∧ lparams dm ec st td pps = some params ∧
-      ret = (ptrDecl (t0, false) ptrs).1) ∨
+    (∃ ptrs pps t0 c0, d = .mk ptrs (.func (.ident x) pps false) ∧ RetSpecs st td specs t0 c0 ptrs ∧
+      ptrs.all (·.all (· == "const")) = true ∧ lparams dm ec st td pps = some params ∧
+      ret = (ptrDecl (t0, c0) ptrs).1) ∨
     ∃ ptrs q qs pps pps' ft,
       d = .mk ptrs (.func (.paren (.mk (q :: qs) (.func (.ident x) pps false))) pps' false) ∧
-      lfnTy st td specs ptrs pps' = some ft ∧ (q :: qs).all (·.isEmpty) = true ∧
+      lfnTy st td specs ptrs pps' = some ft ∧ (q :: qs).all (·.all (· == "const")) = true ∧
       lparams dm ec st td pps = some params ∧ ret = (ptrDecl (ft, false) (q :: qs)).1 := by
   unfold lfunDecl at h
   split at h
   · left
     rename_i ptrs x' pps
-    rcases hb : lbaseP st td specs ptrs with _ | ⟨t0, _ | _⟩ <;> rw [hb] at h <;> dsimp only at h
+    rcases hb : lbaseP st td specs ptrs with _ | ⟨t0, c0⟩ <;> rw [hb] at h <;> dsimp only at h
     · split at h
       · rename_i hp
         simp only [Bool.and_eq_true, List.isEmpty_iff] at hp
@@ -558,7 +558,7 @@ theorem lfunDecl_some {st : String → Option (CompositeKind × String)}
         obtain ⟨ps, hps, he⟩ := Option.map_eq_some_iff.1 h
         simp only [Prod.mk.injEq] at he
         obtain ⟨rfl, rfl, rfl⟩ := he
-        exact ⟨[], pps, .void, rfl, .inr ⟨hv, rfl, rfl⟩, rfl, hps, rfl⟩
+        exact ⟨[], pps, .void, false, rfl, .inr ⟨hv, rfl, rfl, rfl⟩, rfl, hps, rfl⟩
       · cases h
     · split at h
       · rename_i hp
@@ -566,9 +566,8 @@ theorem lfunDecl_some {st : String → Option (CompositeKind × String)}
         simp only [Prod.mk.injEq] at he
         obtain ⟨rfl, rfl, rfl⟩ := he
         simp only [Bool.and_eq_true] at hp
-        exact ⟨ptrs, pps, t0, rfl, .inl ⟨hb, hp.2⟩, hp.1, hps, rfl⟩
+        exact ⟨ptrs, pps, t0, c0, rfl, .inl ⟨hb, hp.2⟩, hp.1, hps, rfl⟩
       · cases h
-    · cases h
   · right
     split at h
     · rename_i hf
@@ -704,22 +703,22 @@ theorem inScope_params {st : String → Option (CompositeKind × String)}
 fragment (§6.7.6.3, §6.9.1p2): the identifier, the function type with
 a prototype, and the parameters, with no `__counted_by`. -/
 theorem elabDeclarator_fun {st : String → Option (CompositeKind × String)}
-    {ptrs : List (List String)} {x : String} {pps : List Ast.Param} {t0 : CType}
+    {ptrs : List (List String)} {x : String} {pps : List Ast.Param} {t0 : CType} {c0 : Bool}
     {params : List (String × CType)} {n : Nat} {s s' : Elab.St} {di : DeclInfo}
     {td : String → Option (CType × Bool)} (hsh : TdShape td)
-    (hbt : (baseTy (ptrDecl (t0, false) ptrs).1 || (ptrDecl (t0, false) ptrs).1 == .void) = true)
-    (hpt : ptrs.all (·.isEmpty) = true)
+    (hbt : (baseTy (ptrDecl (t0, c0) ptrs).1 || (ptrDecl (t0, c0) ptrs).1 == .void) = true)
+    (hpt : ptrs.all (·.all (· == "const")) = true)
     (hs : Sane dm) (hfp : FnPtrElab) (hdm : IceAgrees dm (PEnv.ofEcs ec) s)
     (hps : lparams dm ec st td pps = some params) (ht : TagsOk st s)
     (htd : TdOk td s.ids)
-    (h : elabDeclarator n { ty := t0, const := false } (.mk ptrs (.func (.ident x) pps false)) s =
+    (h : elabDeclarator n { ty := t0, const := c0 } (.mk ptrs (.func (.ident x) pps false)) s =
       .ok (di, s')) :
     s' = s ∧ ∃ cs, di = {
       name := some x
-      ty := { ty := .function (ptrDecl (t0, false) ptrs).1 (params.map (·.2)) false }
+      ty := { ty := .function (ptrDecl (t0, c0) ptrs).1 (params.map (·.2)) false }
       params := some (params.map fun xt => (some xt.1, { ty := xt.2 }))
       counts := cs } := by
-  have hq := allEmpty_const hpt
+  have hq := hpt
   cases n with
   | zero => rw [elabDeclarator] at h; exact absurd h err_ok
   | succ n =>
@@ -737,11 +736,11 @@ theorem elabDeclarator_fun {st : String → Option (CompositeKind × String)}
   dsimp only at h
   rw [elabDirect.eq_def] at h
   dsimp only at h
-  have hf : isFunc (ptrDecl (t0, false) ptrs).1 = false := by
-    revert hbt; cases (ptrDecl (t0, false) ptrs).1 <;> simp [baseTy, isFunc]
+  have hf : isFunc (ptrDecl (t0, c0) ptrs).1 = false := by
+    revert hbt; cases (ptrDecl (t0, c0) ptrs).1 <;> simp [baseTy, isFunc]
   obtain ⟨hid, hne⟩ := lparams_identList hsh hps
   simp only [hf, hid, hne, Bool.false_eq_true, ↓reduceIte, Option.isSome_none] at h
-  generalize (ptrDecl (t0, false) ptrs).1 = r at h hbt ⊢
+  generalize (ptrDecl (t0, c0) ptrs).1 = r at h hbt ⊢
   cases r <;> simp only [baseTy, Bool.false_or, beq_self_eq_true,
     reduceCtorEq, beq_iff_eq] at hbt <;> dsimp only at h <;>
   · rcases h1 : inScope (elabParams n pps) s with _ | ⟨r, s1⟩
@@ -818,24 +817,24 @@ theorem lfunDecl_elab {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} (hsh : TdShape td) (hs : Sane dm) (hfp : FnPtrElab)
     {specs : List Ast.Spec} {d : Ast.Declarator} {x : String} {ret : CType}
     {params : List (String × CType)} (h : lfunDecl dm ec st td specs d = some (x, ret, params)) :
-    stripIdents d = (d, none) ∧ ∃ ps t0, lbaseP st td specs ps = some (t0, false) ∧
+    stripIdents d = (d, none) ∧ ∃ ps t0 c0, lbaseP st td specs ps = some (t0, c0) ∧
       ∀ n s di s', IceAgrees dm (PEnv.ofEcs ec) s → TagsOk st s → TdOk td s.ids →
-        elabDeclarator n { ty := t0, const := false } d s = .ok (di, s') →
+        elabDeclarator n { ty := t0, const := c0 } d s = .ok (di, s') →
         s' = s ∧ ∃ cs, di = {
           name := some x
           ty := { ty := .function ret (params.map (·.2)) false }
           params := some (params.map fun xt => (some xt.1, { ty := xt.2 }))
           counts := cs } := by
-  rcases lfunDecl_some h with ⟨ptrs, pps, t0, rfl, hb, hpt, hps, rfl⟩ |
+  rcases lfunDecl_some h with ⟨ptrs, pps, t0, c0, rfl, hb, hpt, hps, rfl⟩ |
     ⟨ptrs, q, qs, pps, pps', ft, rfl, hf, hqs, hps, rfl⟩
   · obtain ⟨hid, -⟩ := lparams_identList hsh hps
     obtain ⟨ps, hb'⟩ := hb.lbaseP
-    exact ⟨stripIdents_fun hid, ps, t0, hb', fun n s di s' hic ht htd h1 =>
+    exact ⟨stripIdents_fun hid, ps, t0, c0, hb', fun n s di s' hic ht htd h1 =>
       elabDeclarator_fun hsh (hb.baseTy hsh) hpt hs hfp hic hps ht htd h1⟩
   · obtain ⟨hid, -⟩ := lparams_identList hsh hps
-    obtain ⟨ps, t0, hb, hD, hbt⟩ := elabDeclarator_retFn (q := q) (qs := qs)
+    obtain ⟨ps, t0, c0, hb, hD, hbt⟩ := elabDeclarator_retFn (q := q) (qs := qs)
       (dd := .func (.ident x) pps false) hf
-    refine ⟨?_, ps, t0, hb, fun n s di s' hic ht htd h1 => ?_⟩
+    refine ⟨?_, ps, t0, c0, hb, fun n s di s' hic ht htd h1 => ?_⟩
     · simp [stripIdents, stripDirectIdents, Parse.isJustName, hid]
     · obtain ⟨n', h2⟩ := hD n s di s' ht htd h1
       exact elabDeclarator_fun hsh hbt hqs hs hfp hic hps ht htd h2
@@ -1295,7 +1294,7 @@ theorem elabFun_ok (hs : PSane dm) (hfp : FnPtrElab) {specs : List Ast.Spec} {d 
               body := body
               frame := frame } sg call' qs)
             .int ctx (benv fd.params qs []) fd.body (.compound body) := by
-  obtain ⟨hid, ps0, t0, hb0, hD⟩ := lfunDecl_elab hsh hs.sane hfp hd
+  obtain ⟨hid, ps0, t0, c0, hb0, hD⟩ := lfunDecl_elab hsh hs.sane hfp hd
   unfold elabFun at he
   simp only [bind, StateT.bind, Except.bind] at he
   obtain ⟨⟨info, sa⟩, h1, he⟩ := bind_ok.1 he

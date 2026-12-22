@@ -2036,7 +2036,7 @@ def lobjTys (src : String) : Option (List (String × CType)) :=
 #guard lunitOf "int g(void *a[], int n) { return n; } int main(void) { return g(0, 0); }"
   == some ["g", "main"]
 #guard lunitOf "void *f(const int *p) { return p; } int main(void) { return 0; }" == none
-#guard lunitOf "const void *f(void) { return 0; } int main(void) { return 0; }" == none
+#guard lunitOf "const void *f(void) { return 0; } int main(void) { return 0; }" == some ["f", "main"]
 -- converted implicitly by an initializer (§6.7.9p11), in a block and at
 -- file scope, in a list too
 #guard lunitOf "int main(void) { int x = 3; void *p = &x; int *q = p; return *q - 3; }"
@@ -4265,5 +4265,30 @@ int sub(int a, int b) { return a - b; } int mul(int a, int b) { return a * b; }"
 #guard bothReject "int f(void) { return 1; } int (*g)(int) = f; int main(void) { return 0; }"
 -- `*f` of a function designator is outside there
 #guard lunitOf "int f(void) { return 1; } int (*g)(void) = *f; int main(void) { return g(); }" == none
+
+/-! ## The qualifiers of a return type (§6.7.6.3p5) -/
+
+-- a function that returns a pointer to a `const`-qualified type; pointer
+-- declarators with `const`; and a `const`-qualified return type, whose
+-- unqualified version the function returns
+def retConst : String := "static const int table[3] = {10, 20, 30}; static struct dev { int id; } devs[2] = {{4}, {5}};
+static const int *entry(int i); const struct dev *dev_get(int i) { return i < 2 ? &devs[i] : 0; }
+const int *const *hold(const int *const *p) { return p; } const int three(void); int three(void) { return 3; }
+int *const at(int *p) { return p + 1; }
+static const int *entry(int i) { if (i == 0) return table; if (i == 1) return &table[1]; return 0; }
+const char *name(void) { return \"xyz\"; }
+int main(void) { const int *e = entry(1); const int *(*f)(int) = entry; int a[2] = {1, 2};
+  return *e + *entry(0) + !entry(5) + dev_get(1)->id + !dev_get(2) + **hold(&e) + *f(0) + three() + *at(a) + name()[2] - 'z'; }"
+#guard lunitOf retConst == some ["dev_get", "hold", "three", "at", "entry", "name", "main"]
+#guard coreRun retConst == some 72
+-- the type is that of the function without the qualifier (§6.7p4), but not
+-- without that of the type pointed to
+#guard bothReject "int f(void); const int *g(void); int *g(void) { return 0; } int main(void) { return 0; }"
+-- what it points to is not modified (§6.5.16p2), nor is the qualifier
+-- dropped (§6.5.16.1p1)
+#guard bothReject "static int x; const int *g(void) { return &x; } int main(void) { *g() = 1; return 0; }"
+#guard bothReject "static int x; const int *g(void) { return &x; } int main(void) { int *p = g(); return 0; }"
+-- no array is returned (§6.7.6.3p1)
+#guard bothReject "typedef const int row[2]; row g(void); int main(void) { return 0; }"
 
 end SemTests

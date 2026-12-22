@@ -26,7 +26,7 @@ function, `T (*x)(params)`, of the fragment (`lparam`, §6.7.6.1,
 (`adjustParam` keeps a pointer), and the state kept. -/
 theorem fnPtrElab_ok : FnPtrElab := by
   intro st td specs ptrs x pps r tys rest n s s' res hsh ht htd hl h
-  obtain ⟨ptrs', pps', t0, he, hb, hpt, hps, rfl⟩ := lprotoDecl_some hl
+  obtain ⟨ptrs', pps', t0, c0, he, hb, hpt, hps, rfl⟩ := lprotoDecl_some hl
   simp only [Ast.Declarator.mk.injEq, Ast.DirectDecl.func.injEq, and_true] at he
   obtain ⟨rfl, -, rfl⟩ := he
   rw [elabParams] at h
@@ -65,21 +65,21 @@ the specifiers name. -/
 theorem ProtoAs.elab {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {d : Ast.Declarator}
     {x : String} {r : CType} {tys : List CType} (h : ProtoAs st td specs d x r tys) :
-    ∃ ps t0, Sem.lbaseP st td (lnoStatic specs) ps = some (t0, false) ∧
+    ∃ ps t0 c0, Sem.lbaseP st td (lnoStatic specs) ps = some (t0, c0) ∧
       ∀ n s di s', TagsOk st s → TdOk td s.ids →
-        elabDeclarator n { ty := t0, const := false } d s = .ok (di, s') →
+        elabDeclarator n { ty := t0, const := c0 } d s = .ok (di, s') →
         s' = s ∧ di.name = some x ∧ di.ty = { ty := .function r tys false } ∧ di.counts = [] := by
   rcases h with h | ⟨rfl, hb⟩ | h
-  · obtain ⟨ptrs, pps, t0, rfl, hb, hpt, hps, rfl⟩ := lprotoDecl_some h
+  · obtain ⟨ptrs, pps, t0, c0, rfl, hb, hpt, hps, rfl⟩ := lprotoDecl_some h
     obtain ⟨ps, hb'⟩ := hb.lbaseP
-    exact ⟨ps, t0, hb', fun n s di s' ht htd h1 => elabDeclarator_proto htd.shape (hb.baseTy htd.shape) hpt hps ht htd h1⟩
-  · refine ⟨[], _, hb, fun n s di s' _ _ h1 => ?_⟩
+    exact ⟨ps, t0, c0, hb', fun n s di s' ht htd h1 => elabDeclarator_proto htd.shape (hb.baseTy htd.shape) hpt hps ht htd h1⟩
+  · refine ⟨[], _, _, hb, fun n s di s' _ _ h1 => ?_⟩
     obtain ⟨rfl, rfl⟩ := elabDeclarator_ldirect (ptrs := []) (sizeOk_lit s) rfl rfl h1
     exact ⟨rfl, rfl, rfl, rfl⟩
   · obtain ⟨ptrs, q, qs, pps, pps', ft, rfl, hf, hqs, hps, rfl⟩ := lprotoFn_some h
-    obtain ⟨ps, t0, hb, hD, hbt⟩ := elabDeclarator_retFn (q := q) (qs := qs)
+    obtain ⟨ps, t0, c0, hb, hD, hbt⟩ := elabDeclarator_retFn (q := q) (qs := qs)
       (dd := .func (.ident x) pps false) hf
-    refine ⟨ps, t0, hb, fun n s di s' ht htd h1 => ?_⟩
+    refine ⟨ps, t0, c0, hb, fun n s di s' ht htd h1 => ?_⟩
     obtain ⟨n', h2⟩ := hD n s di s' ht htd h1
     exact elabDeclarator_proto htd.shape hbt hqs hps ht htd h2
 
@@ -101,7 +101,7 @@ theorem elabDecl_proto {st : String → Option (CompositeKind × String)}
     (h : elabDecl (.decl specs [⟨d, none⟩]) s = .ok (out, s')) :
     s' = { s with links := lk, funSigs := sigs,
                   ids := bindIds s.ids x (.func x (.function ret tys false)) } := by
-  obtain ⟨ps0, t0, hb0, hD⟩ := hd.elab
+  obtain ⟨ps0, t0, c0, hb0, hD⟩ := hd.elab
   unfold elabDecl elabDeclarators at h
   simp only [bind, StateT.bind, Except.bind, atFileScope, get, getThe, MonadStateOf.get, StateT.get,
     pure, StateT.pure, Except.pure] at h

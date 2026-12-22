@@ -149,7 +149,7 @@ theorem elabFun_state (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarato
         (∀ k f, (tagsS dm (σ0.bind x (.fn g ret (params.map (·.2)))) (.compound body)).cq k y f =
           σ0.cq k y f) ∧
         (y ∈ s1.coreTags ↔ y ∈ s0.coreTags) := by
-  obtain ⟨hid, ps0, t0, hb0, hD⟩ := lfunDecl_elab hsh hs.sane fnPtrElab_ok hd
+  obtain ⟨hid, ps0, t0, c0, hb0, hD⟩ := lfunDecl_elab hsh hs.sane fnPtrElab_ok hd
   unfold elabFun at he
   simp only [bind, StateT.bind, Except.bind] at he
   obtain ⟨⟨info, sa⟩, h1, he⟩ := bind_ok.1 he
@@ -869,7 +869,7 @@ theorem protoAs_objTy {st : String → Option (CompositeKind × String)}
     exact fun t ht => (parTys_mem hp t ht).2
   · obtain ⟨_, _, _, _, _, _, -, -, -, hps, -⟩ := lprotoFn_some h
     exact hp hps
-  · obtain ⟨-, pps, -, -, -, -, hps, -⟩ := lprotoDecl_some h
+  · obtain ⟨-, pps, -, -, -, -, -, hps, -⟩ := lprotoDecl_some h
     exact hp hps
 
 /-- What the program takes of the declarations of a function (`sigKey`,
