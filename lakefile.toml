@@ -42,6 +42,9 @@ root = "Lint.Trust"
 [[lean_exe]]
 name = "stmtlock"
 root = "Lint.Statements"
+# The pretty printer runs some of its rules in Lean's interpreter, which
+# looks for native functions in the executable: they must be exported.
+supportInterpreter = true
 
 # Differential test corpus and generators (not part of the verified library).
 [[lean_lib]]
