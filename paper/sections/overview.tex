@@ -132,6 +132,17 @@ Its statement is locked (\cref{sec:lock}).}
 \label{fig:headline}
 \end{figure}
 
+\paragraph{The program that is compiled.} The theorem speaks of the core
+program that \lean{elabUnit} gives. The driver hands the back end that of
+\lean{elabProgram}, in which floating types are replaced by the integers
+that hold their encodings and the functions of \cref{sec:fp} are added
+where they are used. For a long time no theorem connected the two, and we
+did not notice, though for a program without floating types they are the
+same (\cref{tab:log}). \lean{elabProgram_compile_exit_init} now states the
+theorem for the program of \lean{elabProgram}, for units that use no
+floating-point operation. On RV32 one more pass lies between, the unproved
+lowering of 64-bit integers (\cref{sec:limitations}).
+
 \paragraph{In words.} Let \lean{tu} be a translation unit, on RV64 or
 RV32. Suppose:
 \begin{enumerate}

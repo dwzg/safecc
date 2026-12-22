@@ -157,6 +157,12 @@ was rerun and passed. This log then said that sub-agents'
   in the CI runs. & Fixed in fa6e400 (\cref{sec:lock}). The steps after the
   lock, among them the executables under QEMU, had not run there in that
   time.\\
+2026-12-22 & The end-to-end theorems were about the program of
+  \lean{elabUnit}; the driver compiles that of \lean{elabProgram}. The
+  audits had not noticed. Found by a sub-agent that asked why programs with
+  floating point are outside. & The theorem for the program that is
+  compiled was added, for units without floating-point operations
+  (\cref{sec:overview}).\\
 \end{longtable}
 
 Two patterns stand out. First, many mistakes were found by a mechanism
