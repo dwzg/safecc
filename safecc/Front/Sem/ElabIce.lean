@@ -294,7 +294,11 @@ theorem iceVal_run : ∀ (e : Ast.Expr) {k : IntKind} {x : Int}, iceVal dm σ e 
       cases hf : fnDes σ e
       · rfl
       · rw [iceVal_fnDes (by simp [hf])] at he; cases he
-    refine ⟨by simp [qty, q1, hb, hf, szCl, hz2], fun m => ⟨{}, rfl, ?_⟩⟩
+    have hd : derefE e = false := by
+      cases hd : derefE e
+      · rfl
+      · rw [iceVal_derefE hd] at he; cases he
+    refine ⟨by simp [qty, q1, hb, hf, hd, szCl, hz2], fun m => ⟨{}, rfl, ?_⟩⟩
     simp [qrun, q1, Cl.ty, szNum, hz2, pure, Except.pure]
   | .sizeofT tn, k, x, h | .alignofT tn, k, x, h => by
     simp only [iceVal] at h
@@ -348,7 +352,9 @@ theorem elab_iceVal (hs : PSane dm) (hc : ctx.dm = dm) {m0 : Mem} (hm : Small dm
     fun h => by
       rcases h with h | h
       · rw [iceVal_bfExpr h.1] at hi; cases hi
-      · rw [iceVal_fnDes h.1] at hi; cases hi
+      · rcases Bool.or_eq_true_iff.1 h.1 with h | h
+        · rw [iceVal_fnDes h] at hi; cases hi
+        · rw [iceVal_derefE h] at hi; cases hi
   obtain ⟨fp, -, hrun⟩ := hr m0
   obtain ⟨-, -, N, hN⟩ := hQ m0 hm _ _ _ hrun
   exact ⟨hk, ht, hl, hf, NVOk.int hnv ht, N, fun f hf => by simpa [toVal, SV.toInt] using hN f hf⟩

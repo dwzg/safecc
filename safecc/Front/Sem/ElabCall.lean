@@ -105,12 +105,12 @@ with a prototype, not variadic, whose arguments the psABI passes in
 registers: the elaborator elaborates the callee `f`, converts it to its
 value (§6.3.2.1p2), elaborates the arguments in order (`ArgsOf`) and
 gives the core call of that value (§6.5.2.2p1, p7). -/
-theorem elabExpr_callP {n : Nat} {f : String} {args : List Ast.Expr} {pq : Quals} {r : CType}
+theorem elabExpr_callP {n : Nat} {f : Ast.Expr} {args : List Ast.Expr} {pq : Quals} {r : CType}
     {ps : List CType} {s s1 s2 s' : Elab.St} {v0 fv v : EV}
-    (h0 : elabExpr (n + 1) (.ident f) s = .ok (v0, s1)) (hr : rval v0 s1 = .ok (fv, s2))
+    (h0 : elabExpr (n + 1) f s = .ok (v0, s1)) (hr : rval v0 s1 = .ok (fv, s2))
     (ht : fv.t = .pointer pq (.function r ps false))
     (hg : s2.guard = false) (hlen : args.length = ps.length) (h8 : ps.length ≤ 8)
-    (he : elabExpr (n + 2) (.call (.ident f) args) s = .ok (v, s')) :
+    (he : elabExpr (n + 2) (.call f args) s = .ok (v, s')) :
     ∃ named, ArgsOf (n + 2) args ps 1 s2 named s' ∧
       v = { e := .call (coreFunType r ps false) fv.e named, t := r } := by
   have hd : List.drop ps.length args = [] := List.drop_eq_nil_of_le (by omega)

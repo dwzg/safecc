@@ -87,10 +87,7 @@ theorem qtyArgs_call : ∀ (as : List Ast.Expr) (ts : List CType),
 
 theorem vcallOk_call' (e : Ast.Expr) : vcallOk dm { σ with call := cl, sigs := sg } e = vcallOk dm σ e := by
   cases e with
-  | call f args =>
-    cases f with
-    | ident f => simp only [vcallOk, qtyArgs_call, vcallB_call]
-    | _ => rfl
+  | call f args => simp only [vcallOk, qty_call, qtyArgs_call, vcallB_call]
   | _ => rfl
 
 theorem peffOk_call : peffOk dm { σ with call := cl, sigs := sg } = peffOk dm σ := by

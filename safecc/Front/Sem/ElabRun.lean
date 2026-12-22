@@ -53,7 +53,7 @@ theorem qupd_ret : qupd dm { σ with ret := r } = qupd dm σ := rfl
 theorem lstore_ret : lstore dm { σ with ret := r } = lstore dm σ := rfl
 theorem lat_ret : lat dm { σ with ret := r } = lat dm σ := rfl
 theorem castRun_ret : castRun dm { σ with ret := r } = castRun dm σ := rfl
-theorem callRun_ret : callRun dm { σ with ret := r } = callRun dm σ := rfl
+theorem callRun_ret : callRun { σ with ret := r } = callRun σ := rfl
 theorem ptrConvRun_ret : ptrConvRun dm { σ with ret := r } = ptrConvRun dm σ := rfl
 theorem condArm_ret : condArm dm { σ with ret := r } = condArm dm σ := rfl
 

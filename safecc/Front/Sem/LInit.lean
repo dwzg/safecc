@@ -427,7 +427,9 @@ theorem lcrun_ok {m : Mem} (hm : LMemOk dm ptrs tab m) :
     simp only [hn, ↓reduceIte] at h ⊢
     by_cases hs : op = "*"
     · subst hs
-      simp only [↓reduceIte, Option.some.injEq] at h
+      by_cases hf : fnPtrCl (qty dm σ e) = true
+      · simp [hf] at h
+      simp only [↓reduceIte, hf, Bool.false_eq_true, Option.some.injEq] at h ⊢
       subst h
       exact ⟨sv, qmap_of h1 rfl, h2⟩
     simp only [hs, ↓reduceIte] at h ⊢

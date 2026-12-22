@@ -1333,28 +1333,24 @@ theorem nullConst_erase (e : Ast.Expr) : nullConst dm σ.erase e = nullConst dm 
     | none => simp [h]
     | some d => cases d <;> simp [h, PDen.erase, enumOf]) rfl e
 
-theorem callCl_erase (f : String) (q : List CType → Bool) :
-    callCl σ.erase f q = callCl σ f q := by
-  simp only [callCl, PEnv.erase_ids, PEnv.erase_tags]
-  cases h : σ.ids f with
-  | none => rfl
-  | some d =>
-    cases d with
-    | obj t c p =>
-      rcases t with _ | _ | _ | ⟨q, _ | _ | _ | _ | _ | ⟨r, ps, _ | _⟩ | _⟩ | _ | _ | _ <;> rfl
-    | _ => rfl
+theorem fnId_erase (f : Ast.Expr) : fnId σ.erase f = fnId σ f := by
+  cases f with
+  | ident x =>
+    simp only [fnId, PEnv.erase_ids]
+    rcases σ.ids x with _ | d
+    · rfl
+    · cases d <;> rfl
+  | _ => rfl
 
-theorem vcallB_erase (f : String) (q : List CType → Bool) :
-    vcallB σ.erase f q = vcallB σ f q := by
-  simp only [vcallB, vret, PEnv.erase_ids]
-  cases h : σ.ids f with
-  | none => rfl
-  | some d =>
-    cases d with
-    | obj t c p =>
-      rcases t with _ | _ | _ | ⟨q, _ | _ | _ | _ | _ | ⟨r, ps, _ | _⟩ | _⟩ | _ | _ | _ <;>
-        (try cases r) <;> rfl
-    | _ => rfl
+theorem callCl_erase (f : Ast.Expr) (c : Option Cl) (q : List CType → Bool) :
+    callCl σ.erase f c q = callCl σ f c q := by
+  simp only [callCl, fnId_erase, PEnv.erase_tags]
+  rfl
+
+theorem vcallB_erase (f : Ast.Expr) (c : Option Cl) (q : List CType → Bool) :
+    vcallB σ.erase f c q = vcallB σ f c q := by
+  simp only [vcallB, vret, fnId_erase, PEnv.erase_tags]
+  rfl
 
 theorem voidNull_erase (e : Ast.Expr) : voidNull dm σ.erase e = voidNull dm σ e :=
   voidNull_congr dm σ (σ' := σ.erase) (fun x => by
@@ -1459,10 +1455,7 @@ theorem qtyArgs_erase : ∀ (as : List Ast.Expr) (ts : List CType),
 
 theorem vcallOk_erase (e : Ast.Expr) : vcallOk dm σ.erase e = vcallOk dm σ e := by
   cases e with
-  | call f args =>
-    cases f with
-    | ident f => simp only [vcallOk, vcallB_erase, qtyArgs_erase]
-    | _ => rfl
+  | call f args => simp only [vcallOk, vcallB_erase, qty_erase, qtyArgs_erase]
   | _ => rfl
 
 theorem peffOk_erase : peffOk dm σ.erase = peffOk dm σ := by

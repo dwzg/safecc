@@ -4059,7 +4059,43 @@ int main(void) {
 -- a pointer converted to another function type, through which a call
 -- would be undefined (§6.5.2.2p9), is outside
 #guard lunitOf "int g(long a) { return a; } int h(int (*f)(int)) { return f(1); } int main(void) { return h((int (*)(int))g); }" == none
--- a function designator `*f` is not an expression of the fragment yet
-#guard lunitOf "int g(int a) { return a; } int h(int (*f)(int)) { return (*f)(1); } int main(void) { return h(g); }" == none
+
+/-! ## Calls through `*f` (§6.5.3.2p4, §6.3.2.1p4) -/
+
+-- `*f` is a function designator, converted to the pointer `f` again, so
+-- `(*f)(x)` and `(**f)(x)` are the call `f(x)`; so is `(*g)(x)` for a
+-- function `g`, and a call through any other expression whose value is a
+-- pointer to a function (§6.5.2.2p1)
+#guard lunitOf "int g(int a) { return a + 1; } int h(int (*f)(int), int y) { return (*f)(y) * 100 + (**f)((*f)(y)); }
+  int main(void) { return h(g, 2); }" == some ["g", "h", "main"]
+#guard coreRun "int g(int a) { return a + 1; } int h(int (*f)(int), int y) { return (*f)(y) * 100 + (**f)((*f)(y)); }
+  int main(void) { return h(g, 2); }" == some 304
+#guard lunitOf "int g(int a) { return a + 1; } int main(void) { return (*g)(1) + (g)(2) + (&g)(3) + (***g)(4); }" ==
+  some ["g", "main"]
+#guard coreRun "int g(int a) { return a + 1; } int main(void) { return (*g)(1) + (g)(2) + (&g)(3) + (***g)(4); }" ==
+  some 14
+-- a callee that is an assignment or a comma expression
+#guard lunitOf "int g(int a) { return a + 1; } int h(int (*f)(int), int (*e)(int)) { return (f = e)(7) + (1, *f)(8); }
+  int main(void) { return h(g, g); }" == some ["g", "h", "main"]
+#guard coreRun "int g(int a) { return a + 1; } int h(int (*f)(int), int (*e)(int)) { return (f = e)(7) + (1, *f)(8); }
+  int main(void) { return h(g, g); }" == some 17
+-- a function that returns `void`, called through `*f` as a void expression
+#guard lunitOf "void set(int *p, int v) { *p = v; } int h(void (*f)(int *, int)) { int x; (*f)(&x, 5);
+  (void)(**f)(&x, x + 1); return (*f)(&x, x + 1), x; } int main(void) { return h(set); }" ==
+  some ["set", "h", "main"]
+#guard coreRun "void set(int *p, int v) { *p = v; } int h(void (*f)(int *, int)) { int x; (*f)(&x, 5);
+  (void)(**f)(&x, x + 1); return (*f)(&x, x + 1), x; } int main(void) { return h(set); }" == some 7
+-- `*f` of a null pointer is undefined (§6.5.3.2p4), and so is the call
+#guard coreRun "int h(int (*f)(int)) { return (*f)(1); } int main(void) { return h(0); }" == none
+example (m : Mem) : derefFn m (.ptr .null) = .error .notAFunction := rfl
+-- `sizeof` takes no function designator (§6.5.3.4p1); a value that is no
+-- pointer to a function is not called (§6.5.2.2p1); nor may a value of
+-- type `void` be used (§6.3.2.2p1)
+#guard bothReject "int h(int (*f)(int)) { return sizeof *f; } int main(void) { return 0; }"
+#guard bothReject "int h(int *f) { return (*f)(1); } int main(void) { return 0; }"
+#guard bothReject "int h(void (*f)(int)) { return (*f)(1); } int main(void) { return 0; }"
+#guard bothReject "int h(int (*f)(int)) { return (*f)(1, 2); } int main(void) { return 0; }"
+-- `*f` is no lvalue (§6.5.16p2)
+#guard bothReject "int h(int (*f)(int)) { *f = f; return 0; } int main(void) { return 0; }"
 
 end SemTests
