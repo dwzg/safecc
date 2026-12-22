@@ -170,7 +170,7 @@ theorem QR.valMemberAt {k : CompositeKind} {tag : String} {n al : Nat} {ce a ce1
     (hch : MChain ctx.tenv (.deref a) ce1 o)
     (hl : ∀ {r'}, QL dm ctx env ce1 r' → QR dm ctx env (.load t ce1) t (qmap r' g))
     {g' : Mem → SV → Except UB SV}
-    (hg : ∀ {m : Mem} {p : Pointer} {bs w}, m.loadBytes p n al = .ok bs → g' m (.agg bs) = .ok w →
+    (hg : ∀ {m : Mem} {p : Pointer} {bs w}, AddrsOk dm m → m.loadBytes p n al = .ok bs → g' m (.agg bs) = .ok w →
       g m (.ptr { p with addr := (p.addr + o) % 2 ^ (8 * dm.sizeofPointer) }) = .ok w) :
     QR dm ctx env (.load t ce1) t (qmap r g') := by
   classical
@@ -197,31 +197,12 @@ theorem QR.valMemberAt {k : CompositeKind} {tag : String} {n al : Nat} {ce a ce1
     · cases h1
   refine hl (QL.chain hc hch (QL.deref hq)) m hm w m' fp ?_
   refine qmap_of (qmap_of (v := .ptr p) (by simp [r0]) rfl) ?_
-  simpa [SV.toPtr] using hg hb hv
-
-/-- A new object lies below `Mem.limit` (`Mem.fits`), so its addresses are
-ones a pointer represents where the limit is (`addrsOk`). -/
-theorem addrsOk_alloc {m m' : Mem} {kind : AllocKind} {sz al : Nat} {ro : Bool}
-    {init : List MemByte} {id : AllocId} (hl : m.limit ≤ 2 ^ (8 * dm.sizeofPointer))
-    (hm : addrsOk dm m = true) (h : m.alloc kind sz al ro init = some (m', id)) :
-    addrsOk dm m' = true ∧ m'.limit ≤ 2 ^ (8 * dm.sizeofPointer) := by
-  unfold Mem.alloc at h
-  dsimp only at h
-  split at h
-  · rename_i hf
-    simp only [Option.some.injEq, Prod.mk.injEq] at h
-    obtain ⟨rfl, -⟩ := h
-    simp only [Mem.fits, Bool.and_eq_true, decide_eq_true_eq] at hf
-    refine ⟨?_, hl⟩
-    simp only [addrsOk, List.all_append, Bool.and_eq_true, List.all_cons, List.all_nil,
-      Bool.and_true, decide_eq_true_eq]
-    exact ⟨hm, by omega⟩
-  · cases h
+  simpa [SV.toPtr] using hg hm'.2.2.2 hb hv
 
 /-- The bytes of a part of an object (§6.2.6.1p4): those at its offset,
 where the part lies in the object and is aligned. Its address is one a
-pointer represents (`addrsOk`). -/
-theorem loadBytes_part {m : Mem} (hm : addrsOk dm m = true) {p : Pointer} {n al o s a : Nat}
+pointer represents (`AddrsOk`). -/
+theorem loadBytes_part {m : Mem} (hm : AddrsOk dm m) {p : Pointer} {n al o s a : Nat}
     {bs : List MemByte} (h : m.loadBytes p n al = .ok bs) (ho : o + s ≤ n) (hs : 0 < s)
     (hal : al ≠ 0) (hd : al % a = 0) (hoa : o % a = 0) :
     m.loadBytes { p with addr := (p.addr + o) % 2 ^ (8 * dm.sizeofPointer) } s a =
@@ -232,9 +213,7 @@ theorem loadBytes_part {m : Mem} (hm : addrsOk dm m = true) {p : Pointer} {n al 
   · cases h
   rcases ha : m.allocs[id]? with _ | c <;> simp only [ha] at h ⊢
   · cases h
-  have hb : c.base + c.size ≤ 2 ^ (8 * dm.sizeofPointer) := by
-    have := List.all_eq_true.1 hm c (List.mem_of_getElem? ha)
-    simpa using this
+  have hb : c.base + c.size ≤ 2 ^ (8 * dm.sizeofPointer) := hm.2 c (List.mem_of_getElem? ha)
   split at h
   · cases h
   rename_i v0 hv0
@@ -285,32 +264,23 @@ theorem QR.valMember (hs : PSane dm) (hc : ctx.dm = dm) (hte : TExt σ.tags ctx.
     rw [hc]; exact sizeAlign_ext hte _ hsz
   cases t with
   | int k0 =>
-    refine QR.valMemberAt hc h ha hsz' hch (fun h => QR.load_int hs.sane hc h) fun {m p bs w} hb hg => ?_
+    refine QR.valMemberAt hc h ha hsz' hch (fun h => QR.load_int hs.sane hc h) fun {m p bs w} hok hb hg => ?_
     unfold aggVal at hg
-    split at hg
-    · rename_i hok
-      cases hst
-      have := loadBytes_part hok hb ho hs0 hal hd hoa
-      simpa [readInt, this, SV.toPtr, bind, Except.bind] using hg
-    · cases hg
+    cases hst
+    have := loadBytes_part hok hb ho hs0 hal hd hoa
+    simpa [readInt, this, SV.toPtr, bind, Except.bind] using hg
   | pointer q u =>
-    refine QR.valMemberAt hc h ha hsz' hch (fun h => QR.load_ptr hc h) fun {m p bs w} hb hg => ?_
+    refine QR.valMemberAt hc h ha hsz' hch (fun h => QR.load_ptr hc h) fun {m p bs w} hok hb hg => ?_
     unfold aggVal at hg
-    split at hg
-    · rename_i hok
-      cases hst
-      have := loadBytes_part hok hb ho hs0 hal hd hoa
-      simpa [readPtr, this, SV.toPtr, bind, Except.bind] using hg
-    · cases hg
+    cases hst
+    have := loadBytes_part hok hb ho hs0 hal hd hoa
+    simpa [readPtr, this, SV.toPtr, bind, Except.bind] using hg
   | composite k0 tag0 =>
     refine QR.valMemberAt hc h ha hsz' hch
-      (fun h => QR.load_agg (by rw [hc]; exact sizeAlign_ext hte _ hst) h) fun {m p bs w} hb hg => ?_
+      (fun h => QR.load_agg (by rw [hc]; exact sizeAlign_ext hte _ hst) h) fun {m p bs w} hok hb hg => ?_
     unfold aggVal at hg
-    split at hg
-    · rename_i hok
-      have := loadBytes_part hok hb ho hs0 hal hd hoa
-      simpa [szOf, hst, this, SV.toPtr, Functor.map, Except.map] using hg
-    · cases hg
+    have := loadBytes_part hok hb ho hs0 hal hd hoa
+    simpa [szOf, hst, this, SV.toPtr, Functor.map, Except.map] using hg
   | _ => simp [scalarTy, compTy] at ht
 
 end safecc.Front.Sem

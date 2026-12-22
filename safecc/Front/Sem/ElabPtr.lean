@@ -66,12 +66,52 @@ def FunsAt (ctx : Ctx Stmt) (m : Mem) : Prop :=
   ∀ id a g, m.allocs[id]? = some a → a.kind = .function g →
     ctx.funPtrs.lookup g = some ⟨.alloc id, a.base⟩
 
-/-- The objects of a memory are no larger than the largest value of
-`ptrdiff_t` (§5.2.4.1), the functions are where the core program has
-them (`FunsAt`), and each allocation has as many bytes as its size
-(`Mem.WF`: an object is a sequence of bytes, §6.2.6.1p2). -/
+/-- A pointer represents the addresses of every object of the memory, and
+of any it may still have (§6.2.4p2: an object has an address; §6.5.3.2p3):
+the end of the addresses for allocations, `Mem.limit`, is one. Start-up
+sets it so, as a pointer is as wide as a register (`Target.ptr_width`),
+and nothing changes it. -/
+def AddrsOk (dm : DataModel) (m : Mem) : Prop :=
+  m.limit ≤ 2 ^ (8 * dm.sizeofPointer) ∧ ∀ a ∈ m.allocs, a.base + a.size ≤ 2 ^ (8 * dm.sizeofPointer)
+
+/-- What the proofs know of the memories a program reaches. The objects
+are no larger than the largest value of `ptrdiff_t` (§5.2.4.1), the
+functions are where the core program has them (`FunsAt`), each allocation
+has as many bytes as its size (`Mem.WF`: an object is a sequence of bytes,
+§6.2.6.1p2), and a pointer represents the addresses (`AddrsOk`). -/
 def Small (dm : DataModel) (ctx : Ctx Stmt) (m : Mem) : Prop :=
-  (∀ a ∈ m.allocs, (a.size : Int) ≤ dm.maxValue (pdKind dm)) ∧ FunsAt ctx m ∧ m.WF
+  (∀ a ∈ m.allocs, (a.size : Int) ≤ dm.maxValue (pdKind dm)) ∧ FunsAt ctx m ∧ m.WF ∧ AddrsOk dm m
+
+/-- A memory with the same end of its addresses, whose allocations lie
+where those of `m` do, has the addresses of `m`. -/
+theorem AddrsOk.of {m m' : Mem} (hm : AddrsOk dm m) (hl : m'.limit = m.limit)
+    (h : ∀ a ∈ m'.allocs, ∃ b ∈ m.allocs, a.base = b.base ∧ a.size = b.size) : AddrsOk dm m' := by
+  refine ⟨by rw [hl]; exact hm.1, fun a ha => ?_⟩
+  obtain ⟨b, hb, h1, h2⟩ := h a ha
+  rw [h1, h2]; exact hm.2 b hb
+
+/-- A new allocation lies below `Mem.limit` (`Mem.fits`). -/
+theorem AddrsOk.alloc {m m' : Mem} {kind : AllocKind} {sz al : Nat} {ro : Bool} {init : List MemByte}
+    {id : AllocId} (hm : AddrsOk dm m) (h : m.alloc kind sz al ro init = some (m', id)) :
+    AddrsOk dm m' := by
+  unfold Mem.alloc at h
+  dsimp only at h
+  split at h
+  · rename_i hf
+    simp only [Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, -⟩ := h
+    simp only [Mem.fits, Bool.and_eq_true, decide_eq_true_eq] at hf
+    have hl := hm.1
+    refine ⟨hl, fun a ha => ?_⟩
+    rcases List.mem_append.1 ha with ha | ha
+    · exact hm.2 a ha
+    · rw [List.mem_singleton] at ha; subst ha
+      exact Nat.le_trans (by simp only; omega) hl
+  · cases h
+
+/-- The memory before anything is allocated. -/
+theorem AddrsOk.nil {m : Mem} (hl : m.limit ≤ 2 ^ (8 * dm.sizeofPointer)) (h : m.allocs = []) :
+    AddrsOk dm m := ⟨hl, by rw [h]; simp⟩
 
 /-- A memory whose allocations have the sizes and the numbers of bytes of
 allocations of a well-formed memory is well formed. -/

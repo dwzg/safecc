@@ -958,9 +958,14 @@ they are: it changes only bytes. -/
 theorem Small.storeW {m m' : Mem} {k : IntKind} {p : Pointer} {z : Int} (hm : Small dm ctx m)
     (h : writeInt dm m k p z = .ok m') : Small dm ctx m' := by
   unfold writeInt at h
-  have hwf := store_wf hm.2.2 h
+  have hwf := store_wf hm.2.2.1 h
   obtain ⟨id, off, a, -, ha, -, rfl⟩ := storeBytes_ok h
-  refine ⟨?_, hm.2.1.keep (fun i b hb => ?_) (fun i a' ha' hl => ?_), hwf⟩
+  refine ⟨?_, hm.2.1.keep (fun i b hb => ?_) (fun i a' ha' hl => ?_), hwf,
+    hm.2.2.2.of rfl fun b hb => ?_⟩
+  rotate_right
+  · rcases List.mem_or_eq_of_mem_set hb with hb | rfl
+    · exact ⟨b, hb, rfl, rfl⟩
+    · exact ⟨a, List.mem_of_getElem? ha, rfl, rfl⟩
   · intro b hb
     rcases List.mem_or_eq_of_mem_set hb with hb | rfl
     · exact hm.1 b hb
