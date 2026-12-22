@@ -817,7 +817,7 @@ def elabExpr : Nat → Ast.Expr → E EV
         if (← get).blocks.isEmpty then
           -- outside the body of a function: static storage duration (§6.5.2.5p5),
           -- and the initializers are constant expressions (§6.5.2.5p3)
-          let name ← globalName ".lit"
+          let name ← globalName ".compound"
           let o : GlobalObj := { name := name, ty := t, tentative := true, unit := (← get).unit }
           modify fun s => { s with objs := s.objs.push o }
           let (leaves, used) ← initObject n t.ty 0 (.var name) (.list items comma)

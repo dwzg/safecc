@@ -24,8 +24,10 @@ in type names and declarators too.
 namespace safecc.Front.Elab
 
 /-- The identifier that names the object of the compound literal of a
-block item (`itemLit`); not an identifier of the source (§6.4.2.1p1). -/
-def litName : String := ".lit"
+block item (`itemLit`); not an identifier of the source (§6.4.2.1p1), nor
+the name of the array of a string literal, which starts with `.lit`
+(`strName`; that of `""` is `.lit`). -/
+def litName : String := ".compound"
 
 mutual
 /-- The number of compound literals in an expression (§6.5.2.5). -/
