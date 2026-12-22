@@ -1283,7 +1283,9 @@ def lcrun (ptrs : String → Pointer) (tab : String → Option (Nat × Nat)) (σ
           match (qty dm σ e).map Cl.vt with
           | some (.pointer ..) => none
           | _ => (lcint v).map fun x => .int (bit (x == 0))
-        else if op = "*" then some v
+        else if op = "*" then
+          -- not a function designator `*p` (§6.5.3.2p4)
+          if fnPtrCl (qty dm σ e) then none else some v
         else
           match lcint v with
           | some x =>

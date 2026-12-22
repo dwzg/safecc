@@ -120,17 +120,14 @@ theorem condP_some {ce : Expr} {t : CType} {c : Ast.Expr} (ht : isIntPtr t = tru
 
 /-- Only a call is a call of a function that returns `void`. -/
 theorem vcallOk_call {e : Ast.Expr} (h : vcallOk dm σ e = true) :
-    ∃ f args, e = .call (.ident f) args := by
+    ∃ f args, e = .call f args := by
   cases e with
-  | call f args =>
-    cases f with
-    | ident f => exact ⟨f, args, rfl⟩
-    | _ => simp [vcallOk] at h
+  | call f args => exact ⟨f, args, rfl⟩
   | _ => simp [vcallOk] at h
 
 theorem stepP_some {ce : Expr} {t : CType} {e : Ast.Expr}
     (h : QR dm ctx env ce t (fun m => qval dm σ m e)) (hu : unvoid e = e)
-    (hn : ∀ f args, e ≠ .call (.ident f) args) :
+    (hn : ∀ f args, e ≠ .call f args) :
     StepP dm σ ctx env (some ce) (some e) := by
   refine fun m hm m' hx => ?_
   simp only [stepv, peff, hu, qdisc_qval dm σ hn] at hx
@@ -565,15 +562,14 @@ theorem stepP_qd {ce : Expr} {e : Ast.Expr}
     obtain ⟨x, hx⟩ := hN f (by omega)
     simp [cstep, hx, effOf]
 
-/-- What the elaborator gives for a call of a function an identifier
-denotes, evaluated for its side effects (§6.8.3p2): its value, if any,
+/-- What the elaborator gives for a call evaluated for its side effects (§6.8.3p2): its value, if any,
 is discarded (§6.5.2.2p5, §6.9.1p12). -/
-theorem elabEffCall (hs : PSane dm) (hc : ctx.dm = dm) {f : String} {args : List Ast.Expr}
+theorem elabEffCall (hs : PSane dm) (hc : ctx.dm = dm) {f : Ast.Expr} {args : List Ast.Expr}
     {n : Nat} {s s1 s2 : Elab.St} {v0 v : EV} (ha : PAgrees dm σ s ctx env)
-    (hok : peffOk dm σ (.call (.ident f) args) = true)
-    (h1 : elabExpr n (.call (.ident f) args) s = .ok (v0, s1))
+    (hok : peffOk dm σ (.call f args) = true)
+    (h1 : elabExpr n (.call f args) s = .ok (v0, s1))
     (h2 : rval v0 s1 = .ok (v, s2)) :
-    PKeeps s s2 ∧ StepP dm σ ctx env (some v.e) (some (.call (.ident f) args)) := by
+    PKeeps s s2 ∧ StepP dm σ ctx env (some v.e) (some (.call f args)) := by
   obtain ⟨k, ev⟩ := elab_callD hs hc (fun e n' _ => elab_peff hs hc e n') ha hok h1 h2
   exact ⟨k, stepP_qd ev rfl⟩
 
@@ -584,10 +580,10 @@ theorem elabEffQ (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {n : Nat}
     (hok : peffOk dm σ e = true) (h1 : elabExpr n e s = .ok (v0, s1))
     (h2 : rval v0 s1 = .ok (v, s2)) :
     PKeeps s s2 ∧ StepP dm σ ctx env (some v.e) (some e) := by
-  by_cases hcl : ∃ f args, e = .call (.ident f) args
+  by_cases hcl : ∃ f args, e = .call f args
   · obtain ⟨f, args, rfl⟩ := hcl
     exact elabEffCall hs hc ha hok h1 h2
-  have hn : ∀ f args, e ≠ .call (.ident f) args := fun f args h => hcl ⟨f, args, h⟩
+  have hn : ∀ f args, e ≠ .call f args := fun f args h => hcl ⟨f, args, h⟩
   rw [peffOk, hu] at hok
   have hok' : (qty dm σ e).isSome = true := by
     rcases Bool.or_eq_true_iff.1 hok with h | h
