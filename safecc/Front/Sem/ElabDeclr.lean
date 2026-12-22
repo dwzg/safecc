@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-import safecc.Front.Sem.ElabTagBase
+import safecc.Front.Sem.ElabDim
+import safecc.Front.Sem.Fun
 
 /-!
 # The elaborator on declarators with functions
@@ -17,6 +18,62 @@ the surface semantics does (`elabDecl_obj`, `elabDecl_init`).
 namespace safecc.Front.Sem
 
 open safecc.C safecc.Front.Elab
+
+/-- Unfold the monad of the elaborator in `h`. -/
+macro "esimp " h:ident : tactic => `(tactic| simp [err, throw, throwThe, MonadExceptOf.throw,
+  StateT.lift, get, getThe, MonadStateOf.get, StateT.get, set, MonadStateOf.set, StateT.set,
+  modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, bind, StateT.bind, Except.bind,
+  pure, StateT.pure, Except.pure] at $h:ident)
+
+/-- The tags in scope name the same types in the elaborator. -/
+def TagsOk (st : String → Option (CompositeKind × String)) (s : Elab.St) : Prop :=
+  ∀ tg k c, st tg = some (k, c) →
+    s.tags.findSome? (·.lookup tg) = some { isEnum := false, kind := k, core := c }
+
+/-- The declaration specifiers of the fragment give the type `lbase`
+gives, and nothing else (§6.7.2p2, §6.7.2.3p7, §6.7.3). -/
+theorem elabSpecs_lbase {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {specs : List Ast.Spec}
+    {t0 : CType} {c0 : Bool} {n : Nat} {s s' : Elab.St} {info : SpecInfo}
+    (hb : lbase st td specs = some (t0, c0)) (ht : TagsOk st s) (htd : TdOk td s.ids)
+    (h : elabSpecs n specs s = .ok (info, s')) :
+    s' = s ∧ info = { ty := { ty := t0, const := c0 } } := by
+  rcases lbase_cases hb with ⟨ks, k, hp, hk, rfl⟩ | ⟨u, tag, k, core, hsu, htg, hk, rfl⟩ |
+    ⟨y, c, c', -, -, hy, hty, rfl⟩ | ⟨tag, -, hen, rfl⟩
+  · exact elabSpecs_prim hp hk h
+  · exact elabSpecs_su hsu (ht _ _ _ htg) rfl hk h
+  · exact elabSpecs_td hy (htd _ _ _ hty).1 (htd _ _ _ hty).2.1 h
+  · exact elabSpecs_enumRef hen h
+
+/-- The declaration specifiers of a member declaration of the fragment
+give the type `lmbase` gives, and nothing else (§6.7.2p2, §6.7.2.3p7,
+§6.7.3); of the state, only whether the program names `long double`
+may change (`elabSpecs_float`). -/
+theorem elabSpecs_lmbase {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {specs : List Ast.Spec}
+    {t0 : CType} {c0 : Bool} {n : Nat} {s s' : Elab.St} {info : SpecInfo}
+    (hb : lmbase st td specs = some (t0, c0)) (ht : TagsOk st s) (htd : TdOk td s.ids)
+    (h : elabSpecs n specs s = .ok (info, s')) :
+    s' = { s with ld := s'.ld } ∧ info = { ty := { ty := t0, const := c0 } } := by
+  unfold lmbase at hb
+  rcases hl : lbase st td specs with _ | ⟨t1, c1⟩ <;> rw [hl] at hb
+  · simp only at hb
+    rcases hp : primSpecs specs with _ | ⟨ks, c⟩ <;> rw [hp] at hb
+    · cases hb
+    obtain ⟨k, hk, e⟩ := Option.map_eq_some_iff.1 hb
+    cases e
+    exact elabSpecs_float hp hk h
+  · cases hb
+    obtain ⟨rfl, rfl⟩ := elabSpecs_lbase hl ht htd h
+    exact ⟨rfl, rfl⟩
+
+theorem stbind_ok {α β : Type} {x : E α} {f : α → E β} {s : Elab.St} {r : β × Elab.St}
+    (h : StateT.bind x f s = .ok r) : ∃ a s1, x s = .ok (a, s1) ∧ f a s1 = .ok r := by
+  simp only [StateT.bind, bind, Except.bind] at h
+  split at h
+  · cases h
+  · rename_i v hv
+    exact ⟨v.1, v.2, hv, h⟩
 
 /-! ## The types of the declarators -/
 
@@ -963,6 +1020,75 @@ theorem ldeclr_elab {sz : Ast.Expr → Option Int} {st : String → Option (Comp
         obtain ⟨rfl, rfl, rfl⟩ := he
         refine ⟨_, t0, c0, hb, fun s hsz _ _ n di s' h1 => ?_⟩
         have := elabDeclarator_ldirect hsz hq (by rw [ptrQ_fold _ _ _ hq]; exact hd) h1
+        rwa [ptrQ_fold _ _ _ hq] at this
+      · cases h
+    · cases h
+
+/-- The declaration specifiers of a member declaration name the type `t0`,
+`const`-qualified if `c0`: a type of `lbaseP`, or a real floating type
+(`lmbase`, §6.7.2p2). -/
+def MemSpecs (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool))
+    (specs : List Ast.Spec) (t0 : CType) (c0 : Bool) : Prop :=
+  (∃ ps, lbaseP st td specs ps = some (t0, c0)) ∨ lmbase st td specs = some (t0, c0)
+
+/-- The elaborator on the specifiers of a member declaration: the type they
+name; of the state, only whether the program names `long double` may
+change (`elabSpecs_lmbase`). -/
+theorem MemSpecs.elab {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {t0 : CType} {c0 : Bool}
+    {n : Nat} {s s' : Elab.St} {info : SpecInfo} (hb : MemSpecs st td specs t0 c0)
+    (ht : TagsOk st s) (htd : TdOk td s.ids) (h : elabSpecs n specs s = .ok (info, s')) :
+    s' = { s with ld := s'.ld } ∧ info = { ty := { ty := t0, const := c0 } } := by
+  rcases hb with ⟨ps, hb⟩ | hb
+  · obtain ⟨rfl, rfl⟩ := elabSpecs_lbaseP hb ht htd h
+    exact ⟨rfl, rfl⟩
+  · exact elabSpecs_lmbase hb ht htd h
+
+/-- Specifiers name one type. -/
+theorem MemSpecs.unique {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {t0 t1 : CType} {c0 c1 : Bool}
+    (h0 : MemSpecs st td specs t0 c0) (h1 : MemSpecs st td specs t1 c1) : t0 = t1 ∧ c0 = c1 := by
+  have key : ∀ {t c t' c'}, (∃ ps, lbaseP st td specs ps = some (t, c)) →
+      lmbase st td specs = some (t', c') → t = t' ∧ c = c' := by
+    rintro t c t' c' ⟨ps, h⟩ h'
+    unfold lmbase at h'
+    rcases lbaseP_cases h with h | ⟨h, hp, -, -⟩ <;> rw [h] at h'
+    · cases h'; exact ⟨rfl, rfl⟩
+    · have : primFloat ["void"] = none := by decide
+      simp [hp, this] at h'
+  rcases h0 with h0 | h0 <;> rcases h1 with h1 | h1
+  · obtain ⟨p0, h0⟩ := h0
+    obtain ⟨p1, h1⟩ := h1
+    cases lbaseP_unique h0 h1
+    exact ⟨rfl, rfl⟩
+  · exact key h0 h1
+  · obtain ⟨h2, h3⟩ := key h1 h0
+    exact ⟨h2.symm, h3.symm⟩
+  · rw [h0] at h1; cases h1; exact ⟨rfl, rfl⟩
+
+/-- The elaborator on the specifiers and the declarator of a member
+declaration of the fragment (`lmdeclr`, §6.7.2.1): as `ldeclr_elab`. -/
+theorem lmdeclr_elab {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {d : Ast.Declarator}
+    {x : String} {t : CType} {c : Bool} (h : lmdeclr st td specs d = some (x, t, c)) :
+    ∃ t0 c0, MemSpecs st td specs t0 c0 ∧
+      ∀ s, TagsOk st s → TdOk td s.ids → DeclrAs s { ty := t0, const := c0 } d x t c := by
+  unfold lmdeclr at h
+  split at h
+  · rename_i r hr
+    cases h
+    obtain ⟨ps, t0, c0, hb, hD⟩ := ldeclr_elab hr
+    exact ⟨t0, c0, .inl ⟨ps, hb⟩, fun s ht htd => hD s (sizeOk_lit s) ht htd⟩
+  · split at h
+    · rename_i tc0 ptrs dd hb _
+      obtain ⟨t0, c0⟩ := tc0
+      split at h
+      · rename_i hq
+        obtain ⟨⟨y, t'⟩, hd, he⟩ := Option.map_eq_some_iff.1 h
+        simp only [Prod.mk.injEq] at he
+        obtain ⟨rfl, rfl, rfl⟩ := he
+        refine ⟨t0, c0, .inr hb, fun s _ _ n di s' h1 => ?_⟩
+        have := elabDeclarator_ldirect (sizeOk_lit s) hq (by rw [ptrQ_fold _ _ _ hq]; exact hd) h1
         rwa [ptrQ_fold _ _ _ hq] at this
       · cases h
     · cases h

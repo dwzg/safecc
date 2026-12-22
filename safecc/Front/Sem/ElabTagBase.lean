@@ -1,6 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-import safecc.Front.Sem.ElabDim
-import safecc.Front.Sem.Fun
+import safecc.Front.Sem.ElabDeclr
 
 /-!
 # The elaborator on definitions of structure and union types: the members
@@ -15,62 +14,6 @@ gives are those `StructLayout` says (`define_cons`, `structOffsets_lay`).
 namespace safecc.Front.Sem
 
 open safecc.C safecc.Front.Elab
-
-/-- Unfold the monad of the elaborator in `h`. -/
-macro "esimp " h:ident : tactic => `(tactic| simp [err, throw, throwThe, MonadExceptOf.throw,
-  StateT.lift, get, getThe, MonadStateOf.get, StateT.get, set, MonadStateOf.set, StateT.set,
-  modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, bind, StateT.bind, Except.bind,
-  pure, StateT.pure, Except.pure] at $h:ident)
-
-/-- The tags in scope name the same types in the elaborator. -/
-def TagsOk (st : String → Option (CompositeKind × String)) (s : Elab.St) : Prop :=
-  ∀ tg k c, st tg = some (k, c) →
-    s.tags.findSome? (·.lookup tg) = some { isEnum := false, kind := k, core := c }
-
-/-- The declaration specifiers of the fragment give the type `lbase`
-gives, and nothing else (§6.7.2p2, §6.7.2.3p7, §6.7.3). -/
-theorem elabSpecs_lbase {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {specs : List Ast.Spec}
-    {t0 : CType} {c0 : Bool} {n : Nat} {s s' : Elab.St} {info : SpecInfo}
-    (hb : lbase st td specs = some (t0, c0)) (ht : TagsOk st s) (htd : TdOk td s.ids)
-    (h : elabSpecs n specs s = .ok (info, s')) :
-    s' = s ∧ info = { ty := { ty := t0, const := c0 } } := by
-  rcases lbase_cases hb with ⟨ks, k, hp, hk, rfl⟩ | ⟨u, tag, k, core, hsu, htg, hk, rfl⟩ |
-    ⟨y, c, c', -, -, hy, hty, rfl⟩ | ⟨tag, -, hen, rfl⟩
-  · exact elabSpecs_prim hp hk h
-  · exact elabSpecs_su hsu (ht _ _ _ htg) rfl hk h
-  · exact elabSpecs_td hy (htd _ _ _ hty).1 (htd _ _ _ hty).2.1 h
-  · exact elabSpecs_enumRef hen h
-
-/-- The declaration specifiers of a member declaration of the fragment
-give the type `lmbase` gives, and nothing else (§6.7.2p2, §6.7.2.3p7,
-§6.7.3); of the state, only whether the program names `long double`
-may change (`elabSpecs_float`). -/
-theorem elabSpecs_lmbase {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {specs : List Ast.Spec}
-    {t0 : CType} {c0 : Bool} {n : Nat} {s s' : Elab.St} {info : SpecInfo}
-    (hb : lmbase st td specs = some (t0, c0)) (ht : TagsOk st s) (htd : TdOk td s.ids)
-    (h : elabSpecs n specs s = .ok (info, s')) :
-    s' = { s with ld := s'.ld } ∧ info = { ty := { ty := t0, const := c0 } } := by
-  unfold lmbase at hb
-  rcases hl : lbase st td specs with _ | ⟨t1, c1⟩ <;> rw [hl] at hb
-  · simp only at hb
-    rcases hp : primSpecs specs with _ | ⟨ks, c⟩ <;> rw [hp] at hb
-    · cases hb
-    obtain ⟨k, hk, e⟩ := Option.map_eq_some_iff.1 hb
-    cases e
-    exact elabSpecs_float hp hk h
-  · cases hb
-    obtain ⟨rfl, rfl⟩ := elabSpecs_lbase hl ht htd h
-    exact ⟨rfl, rfl⟩
-
-theorem stbind_ok {α β : Type} {x : E α} {f : α → E β} {s : Elab.St} {r : β × Elab.St}
-    (h : StateT.bind x f s = .ok r) : ∃ a s1, x s = .ok (a, s1) ∧ f a s1 = .ok r := by
-  simp only [StateT.bind, bind, Except.bind] at h
-  split at h
-  · cases h
-  · rename_i v hv
-    exact ⟨v.1, v.2, hv, h⟩
 
 /-! ## The elaborator on the members -/
 
@@ -137,22 +80,10 @@ theorem mapM_snoc {α β : Type} (f : α → Option β) {pre : List α} {x : α}
 theorem lmember_some {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {d : Ast.StructDecl}
     {x : String} {t : CType} {c : Bool} (h : lmember st td d = some (x, t, c)) :
-    ∃ specs ptrs dd t0 c0, d = .field specs [.mk (.mk ptrs dd) none] ∧
-      lbase st td specs = some (t0, c0) ∧ ptrs.all (·.all (· == "const")) = true ∧
-      ldirect litSize (ptrDecl (t0, c0) ptrs).1 dd = some (x, t) ∧
-      (ptrDecl (t0, c0) ptrs).2 = c := by
+    ∃ specs dr, d = .field specs [.mk dr none] ∧ ldeclr litSize st td specs dr = some (x, t, c) := by
   unfold lmember at h
   split at h
-  · rename_i specs ptrs dd
-    rcases hp : lbase st td specs with _ | ⟨t0, c0⟩ <;> simp only [hp] at h
-    · cases h
-    split at h
-    · rename_i hq
-      obtain ⟨⟨x', t'⟩, hd, h⟩ := Option.map_eq_some_iff.1 h
-      simp only [Prod.mk.injEq] at h
-      obtain ⟨rfl, rfl, rfl⟩ := h
-      exact ⟨specs, ptrs, dd, t0, c0, rfl, hp, hq, hd, rfl⟩
-    · cases h
+  · exact ⟨_, _, rfl, h⟩
   · cases h
 
 theorem flexOr_plain {x x' : String} {t t' : CType} {c c' : Bool}
@@ -181,21 +112,13 @@ theorem flexOr_anon {x : String} {t t' : CType} {c : Bool} : flexOr x t c ≠ .a
 theorem lfield_plain {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {d : Ast.StructDecl}
     {x : String} {t : CType} {c : Bool} (h : lfield st td d = some (.plain x t c)) :
-    ∃ specs ptrs dd t0 c0, d = .field specs [.mk (.mk ptrs dd) none] ∧
-      lmbase st td specs = some (t0, c0) ∧ ptrs.all (·.all (· == "const")) = true ∧
-      ldirect litSize (ptrDecl (t0, c0) ptrs).1 dd = some (x, t) ∧
-      (ptrDecl (t0, c0) ptrs).2 = c := by
+    ∃ specs dr, d = .field specs [.mk dr none] ∧ lmdeclr st td specs dr = some (x, t, c) := by
   unfold lfield at h
   split at h
-  · rename_i specs ptrs dd
-    rcases hp : lmbase st td specs with _ | ⟨t0, c0⟩ <;> simp only [hp] at h
-    · cases h
-    split at h
-    · rename_i hq
-      obtain ⟨⟨x', t'⟩, hd, h⟩ := Option.map_eq_some_iff.1 h
-      obtain ⟨rfl, rfl, rfl⟩ := flexOr_plain h
-      exact ⟨specs, ptrs, dd, t0, c0, rfl, hp, hq, hd, rfl⟩
-    · cases h
+  · rename_i specs dr
+    obtain ⟨⟨x', t', c'⟩, hd, h⟩ := Option.map_eq_some_iff.1 h
+    obtain ⟨rfl, rfl, rfl⟩ := flexOr_plain h
+    exact ⟨specs, dr, rfl, hd⟩
   · split at h
     · split at h
       · split at h <;> cases h
@@ -211,21 +134,13 @@ of an array of unknown size. -/
 theorem lfield_flex {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {d : Ast.StructDecl}
     {x : String} {t : CType} {c : Bool} (h : lfield st td d = some (.flex x t c)) :
-    ∃ specs ptrs dd t0 c0, d = .field specs [.mk (.mk ptrs dd) none] ∧
-      lmbase st td specs = some (t0, c0) ∧ ptrs.all (·.all (· == "const")) = true ∧
-      ldirect litSize (ptrDecl (t0, c0) ptrs).1 dd = some (x, .array t 0) ∧
-      (ptrDecl (t0, c0) ptrs).2 = c := by
+    ∃ specs dr, d = .field specs [.mk dr none] ∧ lmdeclr st td specs dr = some (x, .array t 0, c) := by
   unfold lfield at h
   split at h
-  · rename_i specs ptrs dd
-    rcases hp : lmbase st td specs with _ | ⟨t0, c0⟩ <;> simp only [hp] at h
-    · cases h
-    split at h
-    · rename_i hq
-      obtain ⟨⟨x', t'⟩, hd, h⟩ := Option.map_eq_some_iff.1 h
-      obtain ⟨rfl, rfl, rfl⟩ := flexOr_flex h
-      exact ⟨specs, ptrs, dd, t0, c0, rfl, hp, hq, hd, rfl⟩
-    · cases h
+  · rename_i specs dr
+    obtain ⟨⟨x', t', c'⟩, hd, h⟩ := Option.map_eq_some_iff.1 h
+    obtain ⟨rfl, rfl, rfl⟩ := flexOr_flex h
+    exact ⟨specs, dr, rfl, hd⟩
   · split at h
     · split at h
       · split at h <;> cases h
@@ -244,12 +159,7 @@ theorem lfield_bits {st : String → Option (CompositeKind × String)}
       ((∃ y, dd = .ident y ∧ x = some y) ∨ (dd = .none ∧ x = none)) := by
   unfold lfield at h
   split at h
-  · rename_i specs ptrs dd
-    rcases hp : lmbase st td specs with _ | ⟨t0, c0⟩ <;> simp only [hp] at h
-    · cases h
-    split at h
-    · obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.1 h; exact absurd h flexOr_bits
-    · cases h
+  · obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.1 h; exact absurd h flexOr_bits
   · rename_i specs dd we
     split at h
     · rename_i k' wi hb hw
@@ -278,12 +188,7 @@ theorem lfield_anon {st : String → Option (CompositeKind × String)}
       lbase st td [.suRef u anonTag] = some (.composite k c, false) ∧ t = .composite k c := by
   unfold lfield at h
   split at h
-  · rename_i specs ptrs dd
-    rcases hp : lmbase st td specs with _ | ⟨t0, c0⟩ <;> simp only [hp] at h
-    · cases h
-    split at h
-    · obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.1 h; exact absurd h flexOr_anon
-    · cases h
+  · obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.1 h; exact absurd h flexOr_anon
   · split at h
     · split at h
       · split at h <;> cases h
@@ -401,7 +306,8 @@ theorem elabStruct_core (n : Nat) (u : Bool) (tag : Option String) (members : Li
     rw [hpm] at hpm'
     cases hpm'
     obtain ⟨y, ty, cq⟩ := m
-    obtain ⟨specs, ptrs, dd, t0, c0, rfl, hb, hq, hdd, hc⟩ := lmember_some hxm
+    obtain ⟨specs, dr, rfl, hdr⟩ := lmember_some hxm
+    obtain ⟨ps0, t0, c0, hb, hD⟩ := ldeclr_elab hdr
     obtain ⟨bm, bn, bc, bbp, bst, brun, bbf, bpad, bmin, bfl, bfa⟩ := b
     simp only at hb1 hb2 hb5 hb7 hb8 hb9 hb10
     subst hb1 hb2 hb5 hb7 hb8 hb9 hb10
@@ -410,16 +316,14 @@ theorem elabStruct_core (n : Nat) (u : Bool) (tag : Option String) (members : Li
       hT
     simp only [Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at hf
     obtain ⟨info, s5, h5, hf⟩ := stbind_ok hf
-    obtain ⟨rfl, rfl⟩ := elabSpecs_lbase hb hTx (TdOk.none _) h5
+    obtain ⟨rfl, rfl⟩ := elabSpecs_lbaseP hb hTx (TdOk.none _) h5
     simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte] at hf
     obtain ⟨r2, s6, h6, hf⟩ := stbind_ok hf
     simp only [List.forIn_cons, List.forIn_nil] at h6
     obtain ⟨r3, s7, h7, h6⟩ := stbind_ok h6
     simp only [Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at h7
     obtain ⟨di, s8, h8, h7⟩ := stbind_ok h7
-    obtain ⟨rfl, rfl⟩ := elabDeclarator_ldirect (sizeOk_lit _) hq
-      (by rw [ptrQ_fold _ _ _ hq]; exact hdd) h8
-    rw [ptrQ_fold _ _ _ hq] at h7
+    obtain ⟨rfl, rfl⟩ := hD _ (sizeOk_lit _) hTx (TdOk.none _) _ _ _ h8
     simp only at h7
     have hy : y ∉ pms.map (·.1) := by
       have h := hnd
@@ -443,7 +347,6 @@ theorem elabStruct_core (n : Nat) (u : Bool) (tag : Option String) (members : Li
     have hso : ∀ sx : Elab.St, sx.dm = s.dm → sx.tenv = s.tenv →
         Elab.sizeOf ty sx = .ok (szOf s.dm s.tenv ty, sx) :=
       fun sx h1 h2 => sizeOf_eq (by rw [h1, h2]; exact hsa)
-    rw [hc] at h7
     cases u <;> cases cq <;>
     simp only [StateT.bind, get, getThe, MonadStateOf.get, StateT.get, bind, Except.bind, pure,
       StateT.pure, Except.pure, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet,

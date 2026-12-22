@@ -165,11 +165,8 @@ theorem lmember_single {st : String → Option (CompositeKind × String)}
     {r : String × CType × Bool} (h : lmember st td m = some r) : fieldsSingle [m] = true := by
   unfold lmember at h
   split at h
-  · rename_i specs ptrs dd
-    split at h
-    · rename_i tc0 hb
-      simp [fieldsSingle, lbase_single hb]
-    · cases h
+  · obtain ⟨ps, tc, hb⟩ := ldeclr_lbaseP h
+    simp [fieldsSingle, lbaseP_single hb]
   · cases h
 
 theorem lmbase_single {st : String → Option (CompositeKind × String)}
@@ -187,11 +184,16 @@ theorem lfield_single {st : String → Option (CompositeKind × String)}
     {r : LMem} (h : lfield st td m = some r) : fieldsSingle [m] = true := by
   unfold lfield at h
   split at h
-  · rename_i specs ptrs dd
-    split at h
-    · rename_i tc0 hb
-      simp [fieldsSingle, lmbase_single hb]
-    · cases h
+  · obtain ⟨r', h1, -⟩ := Option.map_eq_some_iff.1 h
+    unfold lmdeclr at h1
+    split at h1
+    · rename_i hr
+      obtain ⟨ps, tc, hb⟩ := ldeclr_lbaseP hr
+      simp [fieldsSingle, lbaseP_single hb]
+    · split at h1
+      · rename_i hb _
+        simp [fieldsSingle, lmbase_single hb]
+      · cases h1
   · rename_i specs dd we
     split at h
     · rename_i hb _

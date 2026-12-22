@@ -530,22 +530,35 @@ def ldecl (ec : String → Option Int) (st : String → Option (CompositeKind ×
   | _ => none
 
 /-- A member declaration of the fragment (§6.7.2.1p1), with the tags in
-scope `st`: declaration specifiers that name a type (`lbase`) and one
-member declarator without a width (§6.7.2.1p9), an identifier with
-pointer declarators whose qualifiers are `const` and array declarators
-(`ldirect`), as in a declaration of the fragment (`ldecl`). Its
+scope `st`: declaration specifiers that name a type and one
+member declarator without a width (§6.7.2.1p9), as in a declaration of the
+fragment (`ldeclr`), with array sizes that are integer constants
+(`litSize`). Its
 identifier, its type, and whether it is `const`-qualified (§6.7.3). -/
 def lmember (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool)) :
     Ast.StructDecl → Option (String × CType × Bool)
-  | .field specs [.mk (.mk ptrs dd) none] =>
-    match lbase st td specs with
-    | some tc0 =>
+  | .field specs [.mk d none] => ldeclr litSize st td specs d
+  | _ => none
+
+/-- The declaration specifiers `specs` and a member declarator of a member
+declaration of the fragment (§6.7.2.1p1): as in a declaration of the
+fragment (`ldeclr`), so that a member may be a pointer to a function; or
+of the real floating type the specifiers name (`lmbase`), an identifier
+with pointer declarators whose qualifiers are `const` and array
+declarators (`ldirect`). Its identifier, its type, and whether it is
+`const`-qualified (§6.7.3). -/
+def lmdeclr (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool))
+    (specs : List Ast.Spec) (d : Ast.Declarator) : Option (String × CType × Bool) :=
+  match ldeclr litSize st td specs d with
+  | some r => some r
+  | none =>
+    match lmbase st td specs, d with
+    | some tc0, .mk ptrs dd =>
       if ptrs.all (·.all (· == "const")) then
         let tc := ptrDecl tc0 ptrs
         (ldirect litSize tc.1 dd).map fun (x, t) => (x, t, tc.2)
       else none
-    | none => none
-  | _ => none
+    | none, _ => none
 
 /-- The identifiers `σ` after the structure or union type of the kind `k`
 and the core tag `c` is completed with the members `ms` (§6.7.2.1p8),
@@ -690,9 +703,8 @@ def plainsOf (ms : List LMem) : List (String × CType × Bool) :=
 /-- A member declaration of the fragment at file scope (§6.7.2.1p1),
 with the tags in scope `st` (`lmember`, and bit-fields): declaration specifiers that name a type (`lmbase`: as
 `lbase`, or a real floating type) and one
-member declarator. Without a width (§6.7.2.1p9), an identifier with
-pointer declarators whose qualifiers are `const` and array declarators
-(`ldirect`), as in a declaration of the fragment (`ldecl`): its
+member declarator. Without a width (§6.7.2.1p9), a declarator as in a
+declaration of the fragment (`lmdeclr`): its
 identifier, its type, and whether it is `const`-qualified (§6.7.3); an
 array of unknown size is a flexible array member (§6.7.2.1p18,
 `flexOr`). With a width, an integer constant (§6.7.2.1p4, `litSize`), a bit-field
@@ -704,14 +716,7 @@ with the type the name `tagOf none` names, which no tag of the source
 is (§6.4.2.1p1). -/
 def lfield (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool)) :
     Ast.StructDecl → Option LMem
-  | .field specs [.mk (.mk ptrs dd) none] =>
-    match lmbase st td specs with
-    | some tc0 =>
-      if ptrs.all (·.all (· == "const")) then
-        let tc := ptrDecl tc0 ptrs
-        (ldirect litSize tc.1 dd).map fun (x, t) => flexOr x t tc.2
-      else none
-    | none => none
+  | .field specs [.mk d none] => (lmdeclr st td specs d).map fun (x, t, c) => flexOr x t c
   | .field specs [.mk (.mk [] dd) (some we)] =>
     match lbase st td specs, litSize we with
     | some (.int k, false), some w =>
@@ -844,15 +849,18 @@ def lpack (dm : DataModel) (E : TypeEnv) (u : Bool) : LPack → List LMem → Op
     | none => none
 
 /-- Pointers that are not `volatile` to a structure or union type,
-complete or not, and arrays of a known positive length of them. A
+complete or not, or to a function type, and arrays of a known positive
+length of them. A
 pointer to an incomplete type is complete itself (§6.2.5p20), so a
 structure may have a member that points to the structure, whose type is
 complete only at the end of its member list (§6.7.2.1p8, §6.7.2.3p9):
-`struct node { struct node *next; }`. Where such a member is used, the
+`struct node { struct node *next; }`; and a member that points to a
+function may have a parameter or the result of such a pointer type
+(§6.7.6.3p4): `int (*f)(struct node *);`. Where such a member is used, the
 type it points to is complete, or the use is not of the fragment
 (`qty`, `laggOk`: `objTy`). -/
 def incPtr : CType → Bool
-  | .pointer q (.composite ..) => !q.volatile
+  | .pointer q (.composite ..) | .pointer q (.function ..) => !q.volatile
   | .array t n => n != 0 && incPtr t
   | _ => false
 
@@ -863,8 +871,8 @@ complete object types (§6.2.5p10, §6.7.2.1p3) whose sizes and
 alignments the implementation defines (the psABI's: `sizeAlign`), which
 the fragment lays out (§6.7.2.1p15–p17) but of which it has no value: no
 expression of the fragment designates such a member (`pty`); and
-pointers to structure or union types that need not be complete yet
-(`incPtr`, §6.2.5p20, §6.7.2.1p3). -/
+pointers to structure or union types that need not be complete yet, or
+to functions (`incPtr`, §6.2.5p20, §6.7.2.1p3). -/
 def memTy (E : TypeEnv) (t : CType) : Bool := objTy E t || fltTy t || incPtr t
 
 /-- A member declaration of the fragment with the types `E`: an
