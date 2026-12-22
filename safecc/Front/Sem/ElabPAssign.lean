@@ -418,14 +418,14 @@ theorem elab_pasg (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {n : Nat} {s
         simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
         obtain ⟨hvt, rfl⟩ := ht
         have hw : Cl.WF σ.tags (.lv (.pointer q t') false) := pty_wf l hpl
-        simp only [Cl.WF, objTy, Bool.and_eq_true, Bool.not_eq_true'] at hw
+        simp only [Cl.WF] at hw
         obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := elab_ptr hs hc l n ha hpl h1
         have ha1 := ha.keep k1
         have nv := (elab_ptr hs hc r n ha1 hpr h3).rval_nv hs hc ha1 hpr h4
         obtain ⟨k2, -, -, t2, ev2⟩ := (elab_ptr hs hc r n ha1 hpr h3).rval hs hc ha1 hpr h4
         rw [hvt] at t2 ev2
         rw [t1] at h5
-        simp only [convertTo, t2, nv, compatible_ptee hw.2, Bool.true_or, Bool.not_true,
+        simp only [convertTo, t2, nv, compatible_ptr hw, Bool.true_or, Bool.not_true,
           Bool.and_not_self, Bool.or_self, Bool.false_eq_true, ↓reduceIte, beq_self_eq_true,
           pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h5
         obtain ⟨rfl, rfl⟩ := h5

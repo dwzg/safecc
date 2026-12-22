@@ -312,7 +312,7 @@ theorem elab_leaf {env : C.Env} (hs : PSane dm) (hc : ctx.dm = dm)
     exact ⟨k2, fun _ => ev3⟩
   · -- a pointer, converted as if by assignment (§6.5.16.1p1)
     rw [hvt] at t2 ev2
-    obtain ⟨rfl, ev3⟩ := QR.ptrConvert hc hq (ha.keep k2) nv hvt t2 ev2 hok (objTy_ptee hot) h3
+    obtain ⟨rfl, ev3⟩ := QR.ptrConvert hc hq (ha.keep k2) nv hvt t2 ev2 hok (objTy_ptee' hot) h3
     rw [hq] at ev3
     refine ⟨k2, fun _ m hm w m' fp hw => ?_⟩
     obtain ⟨w0, hw0, hw⟩ := qmap_ok hw

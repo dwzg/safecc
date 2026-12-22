@@ -585,11 +585,6 @@ theorem nullConst_congr {σ' : PEnv} (hid : ∀ x, enumOf (σ'.ids x) = enumOf (
     (hst : σ'.stags = σ.stags) (e : Ast.Expr) : nullConst dm σ' e = nullConst dm σ e := by
   simp only [nullConst, iceVal_congr dm σ hid hst]
 
-/-- Whether a type is a function type (§6.2.5p20). -/
-def funTy : CType → Bool
-  | .function .. => true
-  | _ => false
-
 /-- Whether a value of type `vt` may be assigned to an object of the
 pointer type `t` (§6.5.16.1p1), `nz` saying whether the expression is a
 null pointer constant: a pointer of type `t`; a pointer to a type and
@@ -623,14 +618,6 @@ def argOk : Option Cl → Bool → CType → Bool
   | some c, nz, t@(.pointer ..) => ptrAsg t c.vt nz
   | some c, _, t@(.composite ..) => c.vt == t
   | _, _, _ => false
-
-/-- The types of the values the functions of the fragment take and
-return (§6.5.2.2p4, §6.8.6.4p3): the scalar types of the fragment, and
-structure and union types, whose values are the bytes of their objects
-(§6.2.6.1p4). -/
-def valTy : CType → Bool
-  | .int _ | .pointer .. | .composite .. => true
-  | _ => false
 
 /-- Whether an expression is a cast (§6.5.4). Of the expressions of the
 fragment only a cast, in parentheses or not, may be a null pointer
@@ -1009,11 +996,12 @@ def qty : Ast.Expr → Option Cl
         else none
       | .pointer _ ta, .pointer _ tb =>
         if ta ≠ tb then
-          if (op = .eq ∨ op = .ne) ∧ (ta = .void ∨ tb = .void) then some (.rv (.int .int))
+          if (op = .eq ∨ op = .ne) ∧ (ta = .void ∨ tb = .void) ∧ funTy ta = false ∧
+              funTy tb = false then some (.rv (.int .int))
           else none
         else if op = .sub then
           if objTy σ.tags ta then some (.rv (.int (pdKind dm))) else none
-        else if (cmpOf op).isSome then some (.rv (.int .int))
+        else if (cmpOf op).isSome && !funTy ta then some (.rv (.int .int))
         else none
       | _, _ => none
     | _, _ => none
@@ -1023,7 +1011,9 @@ def qty : Ast.Expr → Option Cl
       match condTy cc.vt, ca.vt, cb.vt with
       | .int _, .int ka, .int kb => some (.rv (.int (dm.commonKind ka kb)))
       | .int _, .pointer qa ta, .pointer qb tb =>
-        (condPtr qa ta qb tb (voidNull dm σ a) (voidNull dm σ b)).map Cl.rv
+        if !funTy ta && !funTy tb then
+          (condPtr qa ta qb tb (voidNull dm σ a) (voidNull dm σ b)).map Cl.rv
+        else none
       | .int _, .pointer qa ta, .int _ =>
         if nullConst dm σ b then some (.rv (.pointer qa ta)) else none
       | .int _, .int _, .pointer qb tb =>

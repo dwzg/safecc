@@ -581,7 +581,7 @@ theorem elab_bfRead (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {arrow : B
         have hw := (pty_wf e hpe).vt
         unfold Cl.vt at hw
         rw [hvt] at hw
-        simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at hw
+        replace hw := objTy_ptr_old hw rfl
         rw [elabExpr] at he
         el_simp at he
         obtain ⟨⟨v0, s0⟩, h1, he⟩ := bind_ok.1 he
@@ -609,7 +609,7 @@ theorem elab_bfRead (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {arrow : B
           | _ => simp at hvt
         have hac := ha.keep kc
         dsimp only at h1
-        rw [derefEV_eq tc (σ := σ) hw.2 sc hac.guard] at h1
+        rw [derefEV_eq tc (σ := σ) (by simpa using hw.2) sc hac.guard] at h1
         cases h1
         dsimp only at he
         simp only [StateT.pure, pure, Except.pure] at he
@@ -1678,7 +1678,7 @@ theorem elab_bfLvA (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {f : String
   | succ n =>
   have hw := (pty_wf e hpe).vt
   unfold Cl.vt at hw
-  simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at hw
+  replace hw := objTy_ptr_old hw rfl
   rw [elabExpr] at he
   el_simp at he
   obtain ⟨⟨v0, s0⟩, h1, he⟩ := bind_ok.1 he
@@ -1695,7 +1695,7 @@ theorem elab_bfLvA (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {f : String
   obtain ⟨rfl, rfl⟩ := h3
   have hac := ha.keep kc
   dsimp only at h1
-  rw [derefEV_eq tc (σ := σ) hw.2 _ hac.guard] at h1
+  rw [derefEV_eq tc (σ := σ) (by simpa using hw.2) _ hac.guard] at h1
   cases h1
   dsimp only at he
   simp only [StateT.pure, pure, Except.pure] at he

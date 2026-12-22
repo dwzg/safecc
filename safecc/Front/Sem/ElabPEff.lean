@@ -1701,13 +1701,18 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
       · rename_i hva hvb
         rw [hva] at wa
         rw [hvb] at wb
-        simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at wa wb
-        simp only [condPtr] at h
         split at h
+        · rename_i hff
+          simp only [Bool.and_eq_true, Bool.not_eq_true'] at hff
+          replace wa := objTy_ptr_old wa hff.1
+          replace wb := objTy_ptr_old wb hff.2
+          simp only [condPtr] at h
+          split at h
+          · cases h
+            simp [Cl.WF, objTy, wa.1, wb.1, wa.2]
+          · split at h <;> (try split at h) <;> cases h <;>
+              simp [Cl.WF, objTy, wa.1, wb.1, wa.2, wb.2]
         · cases h
-          simp [Cl.WF, objTy, wa.1, wb.1, wa.2]
-        · split at h <;> (try split at h) <;> cases h <;>
-            simp [Cl.WF, objTy, wa.1, wb.1, wa.2, wb.2]
       · split at h
         · cases h
           rename_i hva _ _
@@ -1950,14 +1955,14 @@ theorem NVOk.cast {e : Ast.Expr} {v : EV} (h : NVOk e v = true) (hc : castE e = 
 /-- A value converted as if by assignment to its own pointer type
 (§6.5.16.1p1, p2): the elaborator leaves it as it is. -/
 theorem convertTo_self {e : Ast.Expr} {v : EV} {q : Quals} {u : CType} (nv : NVOk e v = true)
-    (ht : v.t = .pointer q u) (hu : (u == .void || objTy σ.tags u) = true) {w : String}
+    (ht : v.t = .pointer q u) (hu : objTy σ.tags (.pointer q u) = true) {w : String}
     {s : Elab.St} : convertTo (.pointer q u) v w s = .ok (v.e, s) := by
   by_cases hn : v.nullVoid = true
   · obtain ⟨h1, h2⟩ := NVOk.null nv hn
     rw [ht] at h1
     simp only [convertTo, ht, hn, ↓reduceIte, pure, StateT.pure, Except.pure, h2, h1]
   · simp only [Bool.not_eq_true] at hn
-    simp only [convertTo, ht, hn, compatible_ptee hu, Bool.true_or, Bool.not_true,
+    simp only [convertTo, ht, hn, compatible_ptr hu, Bool.true_or, Bool.not_true,
       Bool.and_not_self, Bool.or_self, Bool.false_eq_true, ↓reduceIte, beq_self_eq_true,
       pure, StateT.pure, Except.pure]
 
@@ -2804,27 +2809,54 @@ theorem QR.ptrConvert (hc : ctx.dm = dm) {a : Ast.Expr} {c : Cl} {s : Elab.St} {
     (hvt : c.vt = .pointer r' b) (t2 : v.t = .pointer r' b)
     (ev2 : QR dm ctx env v.e (.pointer r' b) fun m => qval dm σ m a)
     (hok : ptrAsg (.pointer q u) (.pointer r' b) nz = true) {w : String} {e : Expr} {s3 : Elab.St}
-    (hu : u = .void ∨ objTy σ.tags u = true)
+    (hu : (u = .void ∨ objTy σ.tags u = true) ∨ (q = {} ∧ fnTy σ.tags u = true))
     (h3 : convertTo (.pointer q u) v w s = .ok (e, s3)) :
     s3 = s ∧ QR dm ctx env e (.pointer q u) (ptrConvRun dm σ (.pointer q u) (qty dm σ a)
       fun m => qval dm σ m a) := by
   have hmap : (qty dm σ a).map Cl.vt = some (.pointer r' b) := by rw [hp, ← hvt]; rfl
   have hw := (qty_wf a hp).vt
   rw [hvt] at hw
-  simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at hw
   by_cases hne : CType.pointer r' b = .pointer q u
   · rw [ptrConvRun_self _ (hmap.trans (by rw [hne]))]
     cases hne
-    rw [convertTo_self nv t2 hw.2] at h3
+    rw [convertTo_self nv t2 hw] at h3
     simp only [Except.ok.injEq, Prod.mk.injEq] at h3
     obtain ⟨rfl, rfl⟩ := h3
     exact ⟨rfl, ev2⟩
   · have hok' : ((u == b || (u == .void && !funTy b) || (b == .void && !funTy u)) &&
         (q.const || !r'.const)) = true := by simpa [ptrAsg, hne] using hok
     rw [Bool.and_eq_true] at hok'
+    -- a pointer to a function is converted only to its own type
+    have hfu : funTy u = false := by
+      cases hfu : funTy u
+      · rfl
+      exfalso
+      have hfq : fnTy σ.tags u = true ∧ q = {} := by
+        rcases hu with (rfl | h) | ⟨h1, h2⟩
+        · simp [funTy] at hfu
+        · rw [objTy_funTy h] at hfu; cases hfu
+        · exact ⟨h2, h1⟩
+      obtain ⟨hfn, rfl⟩ := hfq
+      have hb : b = u := by
+        have := hok'.1
+        simp only [Bool.or_eq_true, beq_iff_eq, Bool.and_eq_true, Bool.not_eq_true'] at this
+        rcases this with (h | ⟨rfl, -⟩) | ⟨rfl, h⟩
+        · exact h.symm
+        · simp [funTy] at hfu
+        · rw [hfu] at h; cases h
+      subst hb
+      rcases objTy_ptr.1 hw with ⟨-, h | h⟩ | ⟨rfl, -⟩
+      · subst h; simp [funTy] at hfu
+      · rw [fnTy_objTy hfn] at h; cases h
+      · exact hne rfl
+    replace hu : u = .void ∨ objTy σ.tags u = true := by
+      rcases hu with h | ⟨-, h⟩
+      · exact h
+      · obtain ⟨r, ps, rfl, -⟩ := fnTy_fun h
+        cases hfu
     have hu' : (u == .void || objTy σ.tags u) = true := by
       rcases hu with rfl | h <;> simp [*]
-    rw [convertTo_vptr t2 hne hok'.1 hu' hok'.2 hw.1] at h3
+    rw [convertTo_vptr t2 hne hok'.1 hu' hok'.2 (objTy_ptr_vol hw)] at h3
     simp only [Except.ok.injEq, Prod.mk.injEq] at h3
     obtain ⟨rfl, rfl⟩ := h3
     rw [ptrConvRun_ne _ hmap hne]
@@ -3015,7 +3047,7 @@ theorem QRes.arg (hs : PSane dm) (hc : ctx.dm = dm) {a : Ast.Expr} {c : Cl} {t :
       exact ⟨k2, by simpa only [argConv] using ev⟩
     · simp [ptrAsg] at hok
     · rw [hvt] at t2 ev2
-      obtain ⟨rfl, ev⟩ := QR.ptrConvert hc hp (ha.keep k2) nv hvt t2 ev2 hok (objTy_ptee hto) h3
+      obtain ⟨rfl, ev⟩ := QR.ptrConvert hc hp (ha.keep k2) nv hvt t2 ev2 hok (objTy_ptee' hto) h3
       exact ⟨k2, QR.argPtr ev⟩
     all_goals simp [ptrAsg] at hok
 
@@ -3418,9 +3450,9 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
         obtain ⟨hot, rfl⟩ := ht
         rw [hvt] at t1 ev1 hw
-        simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at hw
-        have hnf : isFunc t = false := by cases t <;> simp_all [objTy, isFunc]
-        have hnv : (t == .void) = false := by cases t <;> simp_all [objTy]
+        replace hw := objTy_ptr_old hw (objTy_funTy hot)
+        have hnf : isFunc t = false := by cases t <;> first | rfl | simp [objTy] at hot
+        have hnv : (t == .void) = false := by cases t <;> first | rfl | simp [objTy] at hot
         unfold derefEV at he
         simp only [t1, hnf, hnv, Bool.false_eq_true, ite_false, bind, StateT.bind, get, getThe,
           MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure, Except.bind, hg] at he
@@ -3651,9 +3683,15 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           using hw⟩
       · -- two pointers (§6.5.15p3, p6)
         rename_i qa ta qb tb _ hva hvb
+        split at ht
+        rotate_left
+        · cases ht
+        rename_i hff
+        simp only [Bool.and_eq_true, Bool.not_eq_true'] at hff
         rw [hva] at tA evA wa
         rw [hvb] at tB evB wb
-        simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at wa wb
+        replace wa := objTy_ptr_old wa hff.1
+        replace wb := objTy_ptr_old wb hff.2
         simp only [tA, tB, isFloat, isArith, Bool.or_false, Bool.false_and, Bool.false_eq_true,
           ↓reduceIte] at he
         obtain ⟨T, hT, rfl⟩ := Option.map_eq_some_iff.1 ht
@@ -3667,9 +3705,19 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         refine ⟨hk, rfl, rfl, rfl, rfl, ?_⟩
         have hq : (qty dm σ (.cond c0 a b)).map Cl.vt = some (.pointer q u) := by
           rw [ht0]; rfl
+        have hfu : funTy u = false := by
+          have : u = ta ∨ u = tb ∨ u = .void := by
+            simp only [condPtr] at hT
+            split at hT
+            · cases hT; exact .inl rfl
+            · split at hT <;> (try split at hT) <;> cases hT <;> simp
+          rcases this with rfl | rfl | rfl
+          · exact hff.1
+          · exact hff.2
+          · rfl
         have hu := objTy_ptee (E := σ.tags) (q := q) (u := u) (by
           have := qty_wf _ ht0
-          exact this)
+          exact this) hfu
         refine (QR.cond evc (QR.condPtrArm hc hpa ha nvA hva tA evA hu)
           (QR.condPtrArm hc hpb ha nvB hvb tB evB hu)).mono fun m _ w m' fp hw => ?_
         exact ⟨fp, by simpa [qrun, qval, hq] using hw⟩
@@ -3770,7 +3818,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
               obtain ⟨rfl, rfl⟩ := hb
               have hw := (qty_wf e hpe).vt
               rw [hvt] at hw
-              simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at hw
+              replace hw := objTy_ptr_old hw rfl
               rw [elabExpr] at he
               el_simp at he
               obtain ⟨⟨v0, s0⟩, h1, he⟩ := bind_ok.1 he
@@ -3971,7 +4019,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
             rw [pconv_ptr hpc]
             exact ⟨hf, hm', hN⟩
           · simp only [heq, beq_iff_eq, ↓reduceIte]
-            exact (QR.ptrCast hc (sizeAlign_objTy_ext ha.ctenv (objTy_ptee hot)) ev1 _).mono
+            exact (QR.ptrCast hc (sizeAlign_ptee_ext ha.ctenv hot) ev1 _).mono
               fun m _ w m' fp hw => ⟨fp, hr m w m' fp hw⟩
         · simp only [Option.some.injEq] at ht
           subst ht
@@ -4067,7 +4115,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
     · rcases hct : cx.vt with _ | ka | _ | ⟨r', b⟩ | _ | _ | _ <;> rw [hct] at hvt hmapR
       case pointer =>
         rw [hct] at t2 ev2
-        obtain ⟨rfl, ev⟩ := QR.ptrConvert hc hx (ha.keep k2) nv hct t2 ev2 hvt (objTy_ptee hobj) e3
+        obtain ⟨rfl, ev⟩ := QR.ptrConvert hc hx (ha.keep k2) nv hct t2 ev2 hvt (objTy_ptee' hobj) e3
         refine ⟨k2, rfl, rfl, rfl, rfl, rfl, rfl, ?_⟩
         have hR := QR.assign_ptr (σ := σ) hc (QL.var hcore) ev
         refine (QL.lit hcore hR (fun f => { f with pend := f.pend.drop 1 })).mono
@@ -4290,7 +4338,6 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
         obtain ⟨hvt, rfl⟩ := ht
         have hw : Cl.WF σ.tags (.lv (.pointer q t') false) := qty_wf l hpl
-        simp only [Cl.WF, objTy, Bool.and_eq_true, Bool.not_eq_true'] at hw
         obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := (elab_peff hs hc l n ha hpl h1).lv
         have ha1 := ha.keep k1
         have nv := (elab_peff hs hc r n ha1 hpr h3).rval_nv hs hc ha1 hpr h4
@@ -4302,7 +4349,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           rw [hct] at t2 ev2
           rw [t1] at h5
           obtain ⟨rfl, ev⟩ := QR.ptrConvert hc hpr (ha1.keep k2) nv hct t2 ev2 hvt
-            (objTy_ptee (qty_wf l hpl)) h5
+            (objTy_ptee' (qty_wf l hpl)) h5
           have hae : assignEV l1 x5 s5 = .ok (v, s') := by assumption
           unfold assignEV at hae
           simp only [b1, vol1, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, Bool.not_false,
@@ -4833,7 +4880,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         rw [derefEV_eq (p := { e := .ptrAdd t a1.e i1.e, t := a1.t }) tA hot si1 hg] at he
         cases he
         rw [hva] at hwa
-        simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at hwa
+        replace hwa := objTy_ptr_old hwa (objTy_funTy hot)
         obtain ⟨sz, hsz, -⟩ := objTy_size hs σ.tags ha.pos t hot
         refine ⟨hk, rfl, rfl, rfl, rfl, rfl, hwa.1, ?_⟩
         refine (QL.deref (QR.ptrAdd (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evA evI)).mono fun m _ w m' fp hw => ?_
@@ -4851,7 +4898,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         rw [derefEV_eq (p := { e := .ptrAdd t i1.e a1.e, t := i1.t }) tI hot si1 hg] at he
         cases he
         rw [hvi] at hwi
-        simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at hwi
+        replace hwi := objTy_ptr_old hwi (objTy_funTy hot)
         obtain ⟨sz, hsz, -⟩ := objTy_size hs σ.tags ha.pos t hot
         refine ⟨hk, rfl, rfl, rfl, rfl, rfl, hwi.1, ?_⟩
         refine (QL.deref (QR.ptrAdd (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evI evA)).mono fun m _ w m' fp hw => ?_
@@ -5040,8 +5087,9 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         split at ht
         · -- pointers to an object type and to `void`, compared by `==` or `!=` (§6.5.9p2)
           simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
-          obtain ⟨⟨hop, hvd⟩, rfl⟩ := ht
-          simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at hwa hwb
+          obtain ⟨⟨hop, hvd, hfa, hfb⟩, rfl⟩ := ht
+          replace hwa := objTy_ptr_old hwa hfa
+          replace hwb := objTy_ptr_old hwb hfb
           rcases hop with rfl | rfl
           all_goals dsimp only at he
           all_goals simp only [arithOp, cmpOp] at he
@@ -5058,7 +5106,6 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         rename_i hne
         have hte : ta = tb := Decidable.not_not.1 hne
         subst hte
-        simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at hwa
         split at ht
         · rename_i hop
           subst hop
@@ -5078,9 +5125,12 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         · split at ht
           · rename_i hop' hop
             cases ht
+            have hf : funTy ta = false := by
+              simp only [Bool.and_eq_true, Bool.not_eq_true'] at hop; exact hop.2
+            have hwa2 := (objTy_ptr_old hwa hf).2
             cases op <;> simp [cmpOf] at hop
             all_goals dsimp only at he
-            all_goals simp only [arithOp, cmpOp, cmpEV_ptr tA tB hwa.2, Except.ok.injEq,
+            all_goals simp only [arithOp, cmpOp, cmpEV_ptr tA tB hwa2, Except.ok.injEq,
               Prod.mk.injEq] at he
             all_goals obtain ⟨rfl, rfl⟩ := he
             all_goals refine ⟨hk, rfl, rfl, rfl, rfl,
