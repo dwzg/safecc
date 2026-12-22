@@ -35,7 +35,7 @@ theorem unpackq_ok {F : Fns} (hF : F.Sep) (hlo : F.p "__safecc_fp_lo128" = some 
     have tk' : O[k].ty = .int .ullong := by rw [List.getElem?_eq_getElem lk] at tk; exact Option.some.inj tk
     have tl' : O[l].ty = .int .int := by rw [List.getElem?_eq_getElem ll] at tl; exact Option.some.inj tl
     refine ⟨by simp [argsOk, Core.unpackq, V.hasTy], trivial, trivial, ?_⟩
-    simp only [unpackqS]
+    simp only [unpackqS, ldN]
     obtain ⟨f1, f2, f3, -⟩ := fields128 h1 h2
     -- what each field is, by the class of the exponent
     have hman : manF binary128 (hi * 2 ^ 64 + lo) =
