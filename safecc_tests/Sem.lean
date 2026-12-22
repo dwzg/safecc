@@ -3893,4 +3893,23 @@ def bothReject (src : String) : Bool := lunitOf src == none && !elabOk src
 #guard lunitOf "int main(void) { static int a = 1; { static int a = 2; return a; } }" == none
 #guard coreRun "int main(void) { static int a = 1; { static int a = 2; return a; } }" == some 2
 
+/-! ## Definitions of structure types with `static` and an object (§6.7.1, §6.2.2p3) -/
+
+-- the object has internal linkage, which in a program of one unit denotes
+-- the same object as external linkage would (§6.2.2p2)
+#guard lunitOf "static struct { unsigned lo : 4; unsigned hi : 4; int rest; } bits;
+  int main(void) { bits.lo = 3; bits.hi = 2; return bits.lo + bits.hi + bits.rest; }" ==
+  some ["main"]
+#guard coreRun "static struct { unsigned lo : 4; unsigned hi : 4; int rest; } bits;
+  int main(void) { bits.lo = 3; bits.hi = 2; return bits.lo + bits.hi + bits.rest; }" == some 5
+#guard lobjsOf "static struct P { int a; int b[2]; } p = {4, {5, 6}}; struct P q;
+  int main(void) { q.a = 1; return p.b[1] + p.a + q.a; }" == some [("p", true), ("q", false)]
+#guard coreRun "static struct P { int a; int b[2]; } p = {4, {5, 6}}; struct P q;
+  int main(void) { q.a = 1; return p.b[1] + p.a + q.a; }" == some 11
+-- still outside: `static` without a declarator, which declares no object
+-- (the elaborator accepts it), and a tentative definition with internal
+-- linkage of an incomplete type (§6.9.2p3)
+#guard lunitOf "static struct P { int a; }; int main(void) { return 0; }" == none
+#guard lunitOf "static struct P { int a; } ps[]; int main(void) { return 0; }" == none
+
 end SemTests
