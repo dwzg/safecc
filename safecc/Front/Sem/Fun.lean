@@ -4,7 +4,7 @@ import safecc.Front.Elab.Fp
 import safecc.Front.Elab.Basic
 import safecc.Front.Sem.TEnv
 import safecc.Front.Sem.BitField
-import safecc.Front.Strings
+import safecc.Front.NameLits
 
 /-!
 # Functions
@@ -1790,7 +1790,12 @@ does. The arrays of the character string literals of the unit
 (§6.4.5p6) are declared after it and before the declarations of the
 unit, as `static const char NAME[] = "…";` (`Ast.strDecls`), so a
 literal designates its array in the whole unit, identical literals the
-same array (§6.4.5p7): `Ast.unitDecls`. What `lunitA` reads meets the constraints it does not check as it
+same array (§6.4.5p7). The object of a compound literal in a function
+(§6.5.2.5p4, p5), one for each literal, is declared in the innermost
+block around the literal, under a name that no identifier is, by which
+the literal designates it (`Ast.nameUnit`); reaching that declaration does
+nothing (`linitD`), and the literal initializes the object each time it is
+evaluated (§6.2.4p6). Both make `Ast.unitDecls`. What `lunitA` reads meets the constraints it does not check as it
 reads (`lunitOk`: §6.8.1, §6.8.4.2, §6.8.6, §6.7p3, §6.7.9p4,
 §5.1.2.2.1p1). -/
 def lunit (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer) (σ : PEnv)

@@ -24,7 +24,7 @@ namespace safecc.Front.Sem
 
 open safecc.C safecc.C.Interp safecc.Front.Elab
 
-variable {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env}
+variable {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env} {K : Nat}
 
 /-! ## Types -/
 
@@ -282,9 +282,9 @@ theorem convertTo_state {t : CType} {v : EV} {w : String} {s s' : Elab.St} {x : 
 
 /-- The value of an expression that initializes a scalar of the fragment
 has the type the surface semantics gives it. -/
-theorem leaf_vt (hs : PSane dm) (hc : ctx.dm = dm) {t : CType} {e : Ast.Expr}
+theorem leaf_vt (hs : PSane dm) (hc : ctx.dm = dm) (ih : ElabBelow dm σ ctx env K) {t : CType} {e : Ast.Expr}
     {s1 s2 s3 : Elab.St} {v0 v : EV} (ha : PAgrees dm σ s1 ctx env)
-    (hok : lok dm σ t e = true) {n : Nat} (h1 : elabExpr n e s1 = .ok (v0, s2))
+    (hok : lok dm σ t e = true) {n : Nat} (hn : n < K) (h1 : elabExpr n e s1 = .ok (v0, s2))
     (h2 : rval v0 s2 = .ok (v, s3)) :
     PKeeps s1 s3 ∧ ((∃ k k', t = .int k ∧ v.t = .int k') ∨
       (∃ q a q' b, t = .pointer q a ∧ v.t = .pointer q' b) ∨
@@ -295,7 +295,7 @@ theorem leaf_vt (hs : PSane dm) (hc : ctx.dm = dm) {t : CType} {e : Ast.Expr}
   unfold linitOk at hok
   rcases hq : qty dm σ e with _ | cl <;> simp only [hq] at hok
   · cases hok
-  have ev := elab_peff hs hc e n ha hq h1
+  have ev := ih e n hn ha hq h1
   have nv := ev.rval_nv hs hc ha hq h2
   obtain ⟨k2, l2, f2, t2, -⟩ := ev.rval hs hc ha hq h2
   refine ⟨k2, ?_⟩
@@ -310,10 +310,10 @@ theorem leaf_vt (hs : PSane dm) (hc : ctx.dm = dm) {t : CType} {e : Ast.Expr}
 
 /-- The value the elaborator gives for an expression of the fragment has the
 type of the expression. -/
-theorem elab_vt (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {cl : Cl} {s1 s2 s3 : Elab.St}
-    {v0 v : EV} (ha : PAgrees dm σ s1 ctx env) (hq : qty dm σ e = some cl) {n : Nat}
+theorem elab_vt (hs : PSane dm) (hc : ctx.dm = dm) (ih : ElabBelow dm σ ctx env K) {e : Ast.Expr} {cl : Cl} {s1 s2 s3 : Elab.St}
+    {v0 v : EV} (ha : PAgrees dm σ s1 ctx env) (hq : qty dm σ e = some cl) {n : Nat} (hn : n < K)
     (h1 : elabExpr n e s1 = .ok (v0, s2)) (h2 : rval v0 s2 = .ok (v, s3)) : v.t = cl.vt := by
-  obtain ⟨-, -, -, h, -⟩ := (elab_peff hs hc e n ha hq h1).rval hs hc ha hq h2
+  obtain ⟨-, -, -, h, -⟩ := (ih e n hn ha hq h1).rval hs hc ha hq h2
   exact h
 
 /-- An expression initializes a structure or union as a whole where it is of
@@ -326,12 +326,12 @@ theorem lok_comp {k : CompositeKind} {tag : String} {e : Ast.Expr} {cl : Cl}
 
 /-- What the elaboration of an expression that initializes a scalar of
 the fragment keeps. -/
-theorem leaf_keeps (hs : PSane dm) (hc : ctx.dm = dm) {t : CType} {e : Ast.Expr}
+theorem leaf_keeps (hs : PSane dm) (hc : ctx.dm = dm) (ih : ElabBelow dm σ ctx env K) {t : CType} {e : Ast.Expr}
     {s1 s2 s3 s4 : Elab.St} {v0 v : EV} {val : Expr} (ha : PAgrees dm σ s1 ctx env)
-    (hok : lok dm σ t e = true) {n : Nat} (h1 : elabExpr n e s1 = .ok (v0, s2))
+    (hok : lok dm σ t e = true) {n : Nat} (hn : n < K) (h1 : elabExpr n e s1 = .ok (v0, s2))
     (h2 : rval v0 s2 = .ok (v, s3)) (h3 : convertTo t v "initialization" s3 = .ok (val, s4)) :
     PKeeps s1 s4 := by
-  obtain ⟨k, ht⟩ := leaf_vt hs hc ha hok h1 h2
+  obtain ⟨k, ht⟩ := leaf_vt hs hc ih ha hok hn h1 h2
   rw [convertTo_state h3 ht]
   exact k
 
@@ -343,91 +343,91 @@ type of its surface leaf, with a core lvalue that designates its scalar
 as for simple assignment (§6.7.9p11), or the character of a string
 literal (§6.7.9p14); a mark that a union is initialized through a
 member is a mark of the surface semantics (§6.7.9p17). -/
-inductive Leaves (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (lv0 : Expr) :
+inductive Leaves (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (K : Nat) (lv0 : Expr) :
     Elab.St → List Leaf → List LLeaf → Elab.St → Prop
-  | nil {s : Elab.St} : Leaves dm σ ctx env lv0 s [] [] s
+  | nil {s : Elab.St} : Leaves dm σ ctx env K lv0 s [] [] s
   | pick {s s' : Elab.St} {l : Leaf} {ls : List Leaf} {sl : LLeaf} {sls : List LLeaf} {j : Nat} :
       l.pick = some j → sl.pk = some j → l.off = sl.off → l.ty = sl.ty → l.bits = none →
       sl.bf = none →
-      Leaves dm σ ctx env lv0 s ls sls s' → Leaves dm σ ctx env lv0 s (l :: ls) (sl :: sls) s'
+      Leaves dm σ ctx env K lv0 s ls sls s' → Leaves dm σ ctx env K lv0 s (l :: ls) (sl :: sls) s'
   | leaf {s s1 s2 s3 s' : Elab.St} {l : Leaf} {ls : List Leaf} {sl : LLeaf} {sls : List LLeaf}
-      {n : Nat} {v0 v : EV} :
+      {n : Nat} {v0 v : EV} (hnK : n < K) :
       elabExpr n sl.e s = .ok (v0, s1) → rval v0 s1 = .ok (v, s2) →
       convertTo sl.ty v "initialization" s2 = .ok (l.val, s3) →
       l.off = sl.off → l.ty = sl.ty → l.pick = none → l.bits = sl.bf →
       LvAt dm σ ctx env lv0 l.lv sl.path → lok dm σ sl.ty sl.e = true →
       objTy σ.tags sl.ty = true → sl.cv = none → sl.pk = none →
       BitOk dm sl →
-      Leaves dm σ ctx env lv0 s3 ls sls s' → Leaves dm σ ctx env lv0 s (l :: ls) (sl :: sls) s'
+      Leaves dm σ ctx env K lv0 s3 ls sls s' → Leaves dm σ ctx env K lv0 s (l :: ls) (sl :: sls) s'
   | chr {s s' : Elab.St} {l : Leaf} {ls : List Leaf} {sl : LLeaf} {sls : List LLeaf}
       {k : IntKind} {v : Int} :
       sl.cv = some v → sl.ty = .int k → l.val = .intConst k (dm.convert k v) →
       l.off = sl.off → l.ty = sl.ty → l.pick = none → l.bits = none →
       LvAt dm σ ctx env lv0 l.lv sl.path → sl.pk = none → sl.bf = none →
-      Leaves dm σ ctx env lv0 s ls sls s' → Leaves dm σ ctx env lv0 s (l :: ls) (sl :: sls) s'
+      Leaves dm σ ctx env K lv0 s ls sls s' → Leaves dm σ ctx env K lv0 s (l :: ls) (sl :: sls) s'
 
 theorem Leaves.append {lv0 : Expr} {s1 s2 s3 : Elab.St} {ls1 ls2 : List Leaf}
-    {sls1 sls2 : List LLeaf} (h1 : Leaves dm σ ctx env lv0 s1 ls1 sls1 s2)
-    (h2 : Leaves dm σ ctx env lv0 s2 ls2 sls2 s3) :
-    Leaves dm σ ctx env lv0 s1 (ls1 ++ ls2) (sls1 ++ sls2) s3 := by
+    {sls1 sls2 : List LLeaf} (h1 : Leaves dm σ ctx env K lv0 s1 ls1 sls1 s2)
+    (h2 : Leaves dm σ ctx env K lv0 s2 ls2 sls2 s3) :
+    Leaves dm σ ctx env K lv0 s1 (ls1 ++ ls2) (sls1 ++ sls2) s3 := by
   induction h1 with
   | nil => exact h2
   | pick e1 e2 e3 e4 e5 e6 _ ih => exact .pick e1 e2 e3 e4 e5 e6 (ih h2)
-  | leaf e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13 _ ih =>
-    exact .leaf e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13 (ih h2)
+  | leaf hnK e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13 _ ih =>
+    exact .leaf hnK e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13 (ih h2)
   | chr e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 _ ih => exact .chr e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 (ih h2)
 
 /-- What the elaboration of the expressions of leaves keeps. -/
-theorem Leaves.keeps (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {s s' : Elab.St}
-    {ls : List Leaf} {sls : List LLeaf} (h : Leaves dm σ ctx env lv0 s ls sls s')
+theorem Leaves.keeps (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ ctx env K) {lv0 : Expr} {s s' : Elab.St}
+    {ls : List Leaf} {sls : List LLeaf} (h : Leaves dm σ ctx env K lv0 s ls sls s')
     (ha : PAgrees dm σ s ctx env) : PKeeps s s' := by
   induction h with
   | nil => exact PKeeps.refl _
   | pick _ _ _ _ _ _ _ ih => exact ih ha
-  | leaf e1 e2 e3 _ _ _ _ _ e9 _ _ _ _ _ ih =>
-    have k := leaf_keeps hs hc ha e9 e1 e2 e3
+  | leaf hnK e1 e2 e3 _ _ _ _ _ e9 _ _ _ _ _ ih =>
+    have k := leaf_keeps hs hc ihE ha e9 hnK e1 e2 e3
     exact k.trans (ih (ha.keep k))
   | chr _ _ _ _ _ _ _ _ _ _ _ ih => exact ih ha
 
 /-- The leaves that give values (§6.7.9p17). -/
 theorem Leaves.vals {lv0 : Expr} {s s' : Elab.St} {ls : List Leaf} {sls : List LLeaf}
-    (h : Leaves dm σ ctx env lv0 s ls sls s') :
+    (h : Leaves dm σ ctx env K lv0 s ls sls s') :
     (ls.filter fun l => l.pick.isNone).map (fun l => (l.off, l.ty)) =
       (sls.filter fun l => l.pk.isNone).map fun l => (l.off, l.ty) := by
   induction h with
   | nil => rfl
   | pick e1 e2 _ _ _ _ _ ih => simpa [e1, e2] using ih
-  | leaf _ _ _ e4 e5 e6 _ _ _ _ _ e12 _ _ ih => simp [e6, e4, e5, e12, ih]
+  | leaf _ _ _ _ e4 e5 e6 _ _ _ _ _ e12 _ _ ih => simp [e6, e4, e5, e12, ih]
   | chr _ _ _ e4 e5 e6 _ _ e9 _ _ ih => simp [e6, e4, e5, e9, ih]
 
 /-- The marks: the unions and the members they are initialized through
 (§6.7.9p17). -/
 theorem Leaves.picks {lv0 : Expr} {s s' : Elab.St} {ls : List Leaf} {sls : List LLeaf}
-    (h : Leaves dm σ ctx env lv0 s ls sls s') :
+    (h : Leaves dm σ ctx env K lv0 s ls sls s') :
     ls.filterMap (fun l => l.pick.map fun j => (l.off, l.ty, j)) =
       sls.filterMap fun l => l.pk.map fun j => (l.off, l.ty, j) := by
   induction h with
   | nil => rfl
   | pick e1 e2 e3 e4 _ _ _ ih => simp [e1, e2, e3, e4, ih]
-  | leaf _ _ _ _ _ e6 _ _ _ _ _ e12 _ _ ih => simp [e6, e12, ih]
+  | leaf _ _ _ _ _ _ e6 _ _ _ _ _ e12 _ _ ih => simp [e6, e12, ih]
   | chr _ _ _ _ _ e6 _ _ e9 _ _ ih => simp [e6, e9, ih]
 
 /-- The leaves of bit-fields (§6.7.2.1p9): those of the surface
 semantics, with where their bits are. -/
 theorem Leaves.bits {lv0 : Expr} {s s' : Elab.St} {ls : List Leaf} {sls : List LLeaf}
-    (h : Leaves dm σ ctx env lv0 s ls sls s') :
+    (h : Leaves dm σ ctx env K lv0 s ls sls s') :
     (ls.filter fun l => l.pick.isNone).map (fun l => (l.off, l.ty, l.bits)) =
       (sls.filter fun l => l.pk.isNone).map fun l => (l.off, l.ty, l.bf) := by
   induction h with
   | nil => rfl
   | pick e1 e2 _ _ _ _ _ ih => simpa [e1, e2] using ih
-  | leaf _ _ _ e4 e5 e6 e7 _ _ _ _ e12 _ _ ih => simp [e6, e4, e5, e7, e12, ih]
+  | leaf _ _ _ _ e4 e5 e6 e7 _ _ _ _ e12 _ _ ih => simp [e6, e4, e5, e7, e12, ih]
   | chr _ _ _ e4 e5 e6 e7 _ e9 e10 _ ih => simp [e6, e4, e5, e7, e9, e10, ih]
 
 /-- Each leaf that is no mark initializes a subobject of an object type of
 the fragment (§6.7.9p11, p13, p14). -/
 theorem Leaves.objs {lv0 : Expr} {s s' : Elab.St} {ls : List Leaf} {sls : List LLeaf}
-    (h : Leaves dm σ ctx env lv0 s ls sls s') :
+    (h : Leaves dm σ ctx env K lv0 s ls sls s') :
     ∀ l ∈ ls, l.pick = none → objTy σ.tags l.ty = true := by
   induction h with
   | nil => simp
@@ -436,7 +436,7 @@ theorem Leaves.objs {lv0 : Expr} {s s' : Elab.St} {ls : List Leaf} {sls : List L
     rcases List.mem_cons.1 hl with rfl | hl
     · rw [e1] at hn; cases hn
     · exact ih l hl hn
-  | leaf _ _ _ _ e5 _ _ _ _ e10 _ _ _ _ ih =>
+  | leaf _ _ _ _ _ e5 _ _ _ _ e10 _ _ _ _ ih =>
     intro l hl hn
     rcases List.mem_cons.1 hl with rfl | hl
     · rw [e5]; exact e10
@@ -806,22 +806,22 @@ theorem lobj_expr_agg {ec : String → Option Int} {E : TypeEnv} {B : LBits} {ok
 /-! ## The leaves of an initializer list -/
 
 /-- The claim on `initObject`. -/
-def InitObjC (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (lv0 : Expr) (n : Nat) : Prop :=
-  ∀ (N : Nat) (t : CType) (off : Nat) (lv : Expr) (path : List LStep) (i : Ast.Init)
+def InitObjC (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (K : Nat) (lv0 : Expr) (n : Nat) : Prop :=
+  ∀ (m : Nat), n ≤ m → ∀ (N : Nat) (t : CType) (off : Nat) (lv : Expr) (path : List LStep) (i : Ast.Init)
     (s s' : Elab.St) (r : List Leaf × Nat) (sls : List LLeaf),
     PAgrees dm σ s ctx env → laggOk dm σ.tags N t = true → LvAt dm σ ctx env lv0 lv path →
-    lobj dm σ.ecs σ.tags σ.bits (lok dm σ) n t off path i = some sls →
-    initObject n t off lv i s = .ok (r, s') → Leaves dm σ ctx env lv0 s r.1 sls s'
+    lobj dm σ.ecs σ.tags σ.bits (lok dm σ) m t off path i = some sls →
+    initObject n t off lv i s = .ok (r, s') → Leaves dm σ ctx env K lv0 s r.1 sls s'
 
 /-- The claim on `initList`. -/
-def InitListC (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (lv0 : Expr) (n : Nat) : Prop :=
-  ∀ (N : Nat) (t : CType) (off : Nat) (lv : Expr) (path : List LStep)
+def InitListC (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (K : Nat) (lv0 : Expr) (n : Nat) : Prop :=
+  ∀ (m : Nat), n ≤ m → ∀ (N : Nat) (t : CType) (off : Nat) (lv : Expr) (path : List LStep)
     (items : List Ast.InitItem) (braced first : Bool) (s s' : Elab.St)
     (r : List Leaf × List Ast.InitItem × Nat) (sls : List LLeaf) (rest : List Ast.InitItem),
     PAgrees dm σ s ctx env → laggOk dm σ.tags N t = true → LvAt dm σ ctx env lv0 lv path →
-    llist dm σ.ecs σ.tags σ.bits (lok dm σ) n t off path items braced first = some (sls, rest) →
+    llist dm σ.ecs σ.tags σ.bits (lok dm σ) m t off path items braced first = some (sls, rest) →
     initList n t off lv items braced first s = .ok (r, s') →
-    r.2.1 = rest ∧ Leaves dm σ ctx env lv0 s r.1 sls s'
+    r.2.1 = rest ∧ Leaves dm σ ctx env K lv0 s r.1 sls s'
 
 theorem bind_ok' {α β : Type} {x : E α} {f : α → E β} {s : Elab.St} {r : β × Elab.St}
     (h : (x >>= f) s = .ok r) : ∃ a s1, x s = .ok (a, s1) ∧ f a s1 = .ok r :=
@@ -841,7 +841,7 @@ theorem chars_leaves (hs : PSane dm) (hc : ctx.dm = dm) (hct : TExt σ.tags ctx.
     (hlv : LvAt dm σ ctx env lv0 lv path) {e : IntKind} {off len : Nat} {x : Ast.Expr}
     {s : Elab.St} (hlen : (len : Int) ≤ dm.maxValue (pdKind dm)) :
     ∀ L : List (Nat × Nat), (∀ q ∈ L, q.1 < len) →
-    Leaves dm σ ctx env lv0 s
+    Leaves dm σ ctx env K lv0 s
       (L.map fun q => (⟨off + q.1 * dm.sizeOf e, .int e,
         elemLv dm (.int e) lv q.1, .intConst e (dm.convert e q.2), none, none⟩ : Leaf))
       (L.map fun q => (⟨off + q.1 * szOf dm σ.tags (.int e), .int e,
@@ -863,7 +863,7 @@ theorem stringLeaves_ok (hs : PSane dm) (hc : ctx.dm = dm) {lv0 lv : Expr}
     (hlv : LvAt dm σ ctx env lv0 lv path)
     (hsur : (if lstrFits dm k e then lchars dm σ.tags e len off path x vs else none) = some sls)
     (h : stringLeaves e len off lv vs s = .ok (r, s')) :
-    Leaves dm σ ctx env lv0 s r.1 sls s' := by
+    Leaves dm σ ctx env K lv0 s r.1 sls s' := by
   obtain ⟨N, rfl⟩ : ∃ N', N = N' + 1 := by
     cases N with
     | zero => simp [laggOk] at hag
@@ -902,10 +902,13 @@ theorem get_bind_ok {β : Type} {f : Elab.St → E β} {s : Elab.St} {r : β × 
   simpa [bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, Except.bind, pure,
     Except.pure] using h
 
-theorem initObjC_succ (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {n : Nat}
-    (ihO : InitObjC dm σ ctx env lv0 n) (ihL : InitListC dm σ ctx env lv0 n) :
-    InitObjC dm σ ctx env lv0 (n + 1) := by
-  intro N t off lv path i s s' r sls ha hag hlv hsur h
+theorem initObjC_succ (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ ctx env K) {lv0 : Expr}
+    {n : Nat} (hnK : n < K)
+    (ihO : InitObjC dm σ ctx env K lv0 n) (ihL : InitListC dm σ ctx env K lv0 n) :
+    InitObjC dm σ ctx env K lv0 (n + 1) := by
+  intro m' hm' N t off lv path i s s' r sls ha hag hlv hsur h
+  obtain ⟨m, rfl⟩ : ∃ m, m' = m + 1 := ⟨m' - 1, by omega⟩
+  have hm : n ≤ m := by omega
   rcases hso : lstrOf t i with _ | ⟨k, len, x, k', vs⟩
   case some =>
     -- a string literal, perhaps in braces (§6.7.9p14)
@@ -923,15 +926,15 @@ theorem initObjC_succ (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {n : Nat}
   -- a list for an aggregate or union
   have hlist : ∀ (items : List Ast.InitItem) (b : Bool) (a : List Leaf × List Ast.InitItem × Nat)
       (s1 : Elab.St), lstrOf t (.list items b) = none →
-      lobj dm σ.ecs σ.tags σ.bits (lok dm σ) (n + 1) t off path (.list items b) = some sls →
+      lobj dm σ.ecs σ.tags σ.bits (lok dm σ) (m + 1) t off path (.list items b) = some sls →
       (∃ e l, t = .array e l) ∨ (∃ k tag, t = .composite k tag) →
       initList n t off lv items true true s = .ok (a, s1) →
-      a.2.1 = [] ∧ Leaves dm σ ctx env lv0 s a.1 sls s1 := by
+      a.2.1 = [] ∧ Leaves dm σ ctx env K lv0 s a.1 sls s1 := by
     intro items b a s1 hn hs1 hag' h1
-    have key : ∀ ls, llist dm σ.ecs σ.tags σ.bits (lok dm σ) n t off path items true true = some (ls, []) →
-        sls = ls → a.2.1 = [] ∧ Leaves dm σ ctx env lv0 s a.1 sls s1 := by
+    have key : ∀ ls, llist dm σ.ecs σ.tags σ.bits (lok dm σ) m t off path items true true = some (ls, []) →
+        sls = ls → a.2.1 = [] ∧ Leaves dm σ ctx env K lv0 s a.1 sls s1 := by
       rintro ls hl rfl
-      exact ihL N t off lv path items true true s s1 a sls [] ha hag hlv hl h1
+      exact ihL m hm N t off lv path items true true s s1 a sls [] ha hag hlv hl h1
     rcases hag' with ⟨e, l, rfl⟩ | ⟨k, tag, rfl⟩ <;> simp only [lobj, hn] at hs1 <;>
       split at hs1 <;> (try cases hs1) <;> split at hs1 <;> (try cases hs1) <;>
       exact key _ (by assumption) rfl
@@ -964,7 +967,7 @@ theorem initObjC_succ (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {n : Nat}
     obtain ⟨val, s3, e3, h⟩ := sbind_ok' h
     simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
-    exact .leaf e1 e2 e3 rfl rfl rfl rfl hlv hok (laggOk_obj hag) rfl rfl (fun _ _ h => by cases h) .nil
+    exact .leaf hnK e1 e2 e3 rfl rfl rfl rfl hlv hok (laggOk_obj hag) rfl rfl (fun _ _ h => by cases h) .nil
   · rename_i elem len items b _
     simp only [bind, StateT.bind, Except.bind] at h
     split at h
@@ -1002,16 +1005,16 @@ theorem initObjC_succ (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {n : Nat}
     obtain ⟨val, s3, e3, h⟩ := sbind_ok' h
     simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
-    exact .leaf e1 e2 e3 rfl rfl rfl rfl hlv hok (laggOk_obj hag) rfl rfl (fun _ _ h => by cases h) .nil
+    exact .leaf hnK e1 e2 e3 rfl rfl rfl rfl hlv hok (laggOk_obj hag) rfl rfl (fun _ _ h => by cases h) .nil
   · rename_i i' b h0 h1 h2
-    have : lobj dm σ.ecs σ.tags σ.bits (lok dm σ) (n + 1) t off path (.list [.mk [] i'] b) =
-        lobj dm σ.ecs σ.tags σ.bits (lok dm σ) n t off path i' := by
+    have : lobj dm σ.ecs σ.tags σ.bits (lok dm σ) (m + 1) t off path (.list [.mk [] i'] b) =
+        lobj dm σ.ecs σ.tags σ.bits (lok dm σ) m t off path i' := by
       cases t with
       | array => exact absurd rfl (h1 _ _)
       | composite => exact absurd rfl (h2 _ _)
       | _ => simp only [lobj, lstrOf]
     rw [this] at hsur
-    exact ihO N t off lv path i' s s' r sls ha hag hlv hsur h
+    exact ihO m hm N t off lv path i' s s' r sls ha hag hlv hsur h
   · exact absurd h err_ok
 
 /-- The offset of a member of a structure or union of `laggOk`
@@ -1090,9 +1093,9 @@ theorem initItems_len {e : CType} (L1 L2 : Nat) : ∀ (n off : Nat) (lv : Expr)
     simp only [initItems_len L1 L2 n, fieldObject_arr L1 L2, Bool.false_eq_true, ↓reduceIte]
 
 /-- The claim on `initItems`. -/
-def InitItemsC (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (lv0 : Expr) (n : Nat) :
+def InitItemsC (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (K : Nat) (lv0 : Expr) (n : Nat) :
     Prop :=
-  ∀ (N : Nat) (t : CType) (off : Nat) (lv : Expr) (path : List LStep)
+  ∀ (m : Nat), n ≤ m → ∀ (N : Nat) (t : CType) (off : Nat) (lv : Expr) (path : List LStep)
     (items : List Ast.InitItem) (braced first : Bool) (idx used count count' : Nat) (unb : Bool)
     (acc : List Leaf) (s s' : Elab.St) (r : List Leaf × List Ast.InitItem × Nat)
     (sls : List LLeaf) (rest : List Ast.InitItem),
@@ -1100,9 +1103,9 @@ def InitItemsC (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (lv0 
     lcount σ.tags σ.bits t = some count' →
     ((unb = false ∧ ((∃ tag, t = .composite .union tag) ∨ count = count')) ∨
       (unb = true ∧ braced = true ∧ ∃ e L, t = .array e L)) →
-    litems dm σ.ecs σ.tags σ.bits (lok dm σ) n t off path items braced first idx count' = some (sls, rest) →
+    litems dm σ.ecs σ.tags σ.bits (lok dm σ) m t off path items braced first idx count' = some (sls, rest) →
     initItems n t off lv items braced first idx used count unb acc s = .ok (r, s') →
-    r.2.1 = rest ∧ ∃ ls, r.1 = acc ++ ls ∧ Leaves dm σ ctx env lv0 s ls sls s' ∧
+    r.2.1 = rest ∧ ∃ ls, r.1 = acc ++ ls ∧ Leaves dm σ ctx env K lv0 s ls sls s' ∧
       ((∃ e L, t = .array e L) → r.2.2 = max used (lspan path.length sls))
 
 
@@ -1115,10 +1118,10 @@ theorem lfull_other {t : CType} (ht : ∀ tag, t = .composite .union tag → Fal
 
 theorem finish_o {lv0 : Expr} {s s2 s3 : Elab.St} {acc ls1 ls2 : List Leaf}
     {sls1 sls2 : List LLeaf} {t : CType} {off j : Nat} {path : List LStep}
-    (ht : ∀ tag, t = .composite .union tag → False) (h1 : Leaves dm σ ctx env lv0 s ls1 sls1 s2)
-    (h2 : Leaves dm σ ctx env lv0 s2 ls2 sls2 s3) :
+    (ht : ∀ tag, t = .composite .union tag → False) (h1 : Leaves dm σ ctx env K lv0 s ls1 sls1 s2)
+    (h2 : Leaves dm σ ctx env K lv0 s2 ls2 sls2 s3) :
     ∃ ls, acc ++ ls1 ++ ls2 = acc ++ ls ∧
-      Leaves dm σ ctx env lv0 s ls (lmark t off path j ++ sls1 ++ sls2) s3 := by
+      Leaves dm σ ctx env K lv0 s ls (lmark t off path j ++ sls1 ++ sls2) s3 := by
   have : lmark t off path j = [] := by
     unfold lmark; split
     · exact absurd rfl (ht _)
@@ -1131,21 +1134,21 @@ theorem finish_u {lv0 : Expr} {s s2 s3 : Elab.St} {acc ls1 ls2 : List Leaf} {P :
     {sls1 sls2 : List LLeaf} {tag : String} {off j : Nat} {path : List LStep}
     (hp : P.pick = some j) (hb : P.bits = none) (ho : P.off = off)
     (hty : P.ty = .composite .union tag)
-    (h1 : Leaves dm σ ctx env lv0 s ls1 sls1 s2) (h2 : Leaves dm σ ctx env lv0 s2 ls2 sls2 s3) :
+    (h1 : Leaves dm σ ctx env K lv0 s ls1 sls1 s2) (h2 : Leaves dm σ ctx env K lv0 s2 ls2 sls2 s3) :
     ∃ ls, acc ++ [P] ++ ls1 ++ ls2 = acc ++ ls ∧
-      Leaves dm σ ctx env lv0 s ls (lmark (.composite .union tag) off path j ++ sls1 ++ sls2) s3 :=
+      Leaves dm σ ctx env K lv0 s ls (lmark (.composite .union tag) off path j ++ sls1 ++ sls2) s3 :=
   ⟨P :: (ls1 ++ ls2), by simp, .pick hp rfl ho hty hb rfl (h1.append h2)⟩
 
 /-- `finish_o`, and the elements the leaves span (§6.7.9p22). -/
 theorem finish_o' {lv0 : Expr} {s s2 s3 : Elab.St} {acc ls1 ls2 : List Leaf}
     {sls1 sls2 : List LLeaf} {t : CType} {off j jj used u : Nat} {path : List LStep}
-    (ht : ∀ tag, t = .composite .union tag → False) (h1 : Leaves dm σ ctx env lv0 s ls1 sls1 s2)
-    (h2 : Leaves dm σ ctx env lv0 s2 ls2 sls2 s3)
+    (ht : ∀ tag, t = .composite .union tag → False) (h1 : Leaves dm σ ctx env K lv0 s ls1 sls1 s2)
+    (h2 : Leaves dm σ ctx env K lv0 s2 ls2 sls2 s3)
     (hu : (∃ e L, t = .array e L) → u = max (max used (j + 1)) (lspan path.length sls2))
     (hsp : (∃ e L, t = .array e L) →
       lspan path.length (lmark t off path jj ++ sls1 ++ sls2) = max (j + 1) (lspan path.length sls2)) :
     ∃ ls, acc ++ ls1 ++ ls2 = acc ++ ls ∧
-      Leaves dm σ ctx env lv0 s ls (lmark t off path jj ++ sls1 ++ sls2) s3 ∧
+      Leaves dm σ ctx env K lv0 s ls (lmark t off path jj ++ sls1 ++ sls2) s3 ∧
       ((∃ e L, t = .array e L) → u = max used (lspan path.length (lmark t off path jj ++ sls1 ++ sls2))) := by
   obtain ⟨ls, e, L⟩ := finish_o (acc := acc) (j := jj) (off := off) (path := path) ht h1 h2
   exact ⟨ls, e, L, fun ha => by rw [hu ha, hsp ha]; omega⟩
@@ -1155,9 +1158,9 @@ theorem finish_u' {lv0 : Expr} {s s2 s3 : Elab.St} {acc ls1 ls2 : List Leaf} {P 
     {sls1 sls2 : List LLeaf} {tag : String} {off j u used : Nat} {path : List LStep}
     (hp : P.pick = some j) (hb : P.bits = none) (ho : P.off = off)
     (hty : P.ty = .composite .union tag)
-    (h1 : Leaves dm σ ctx env lv0 s ls1 sls1 s2) (h2 : Leaves dm σ ctx env lv0 s2 ls2 sls2 s3) :
+    (h1 : Leaves dm σ ctx env K lv0 s ls1 sls1 s2) (h2 : Leaves dm σ ctx env K lv0 s2 ls2 sls2 s3) :
     ∃ ls, acc ++ [P] ++ ls1 ++ ls2 = acc ++ ls ∧
-      Leaves dm σ ctx env lv0 s ls (lmark (.composite .union tag) off path j ++ sls1 ++ sls2) s3 ∧
+      Leaves dm σ ctx env K lv0 s ls (lmark (.composite .union tag) off path j ++ sls1 ++ sls2) s3 ∧
       ((∃ e L, CType.composite .union tag = .array e L) →
         u = max used (lspan path.length (lmark (.composite .union tag) off path j ++ sls1 ++ sls2))) :=
   ⟨P :: (ls1 ++ ls2), by simp, .pick hp rfl ho hty hb rfl (h1.append h2), fun ⟨_, _, he⟩ => by cases he⟩
@@ -1204,10 +1207,10 @@ with where its bits are. -/
 /-- The leaves of the initializer of a bit-field (§6.7.2.1p9): the
 elaborator's say where its bits are, as the surface semantics' do. -/
 theorem Leaves.mark {lv0 : Expr} {s s' : Elab.St} {ls : List Leaf} {sls : List LLeaf}
-    (h : Leaves dm σ ctx env lv0 s ls sls s') (bf : Option (Nat × Nat))
+    (h : Leaves dm σ ctx env K lv0 s ls sls s') (bf : Option (Nat × Nat))
     (hb : ∀ bit w, bf = some (bit, w) → ∀ sl ∈ sls, sl.pk = none ∧ sl.cv = none ∧
       BitOk dm { sl with bf := bf }) :
-    Leaves dm σ ctx env lv0 s (markL bf ls) (lbits bf sls) s' := by
+    Leaves dm σ ctx env K lv0 s (markL bf ls) (lbits bf sls) s' := by
   rcases bf with _ | ⟨bit, w⟩
   · exact h
   replace hb := hb bit w rfl
@@ -1217,9 +1220,9 @@ theorem Leaves.mark {lv0 : Expr} {s s' : Elab.St} {ls : List Leaf} {sls : List L
   | nil => intro _; exact .nil
   | pick _ e2 _ _ _ _ _ _ =>
     intro hb; exact absurd e2 (by rw [(hb _ (List.mem_cons_self ..)).1]; simp)
-  | leaf e1 e2 e3 e4 e5 e6 _ e8 e9 e10 e11 e12 _ _ ih =>
+  | leaf hnK e1 e2 e3 e4 e5 e6 _ e8 e9 e10 e11 e12 _ _ ih =>
     intro hb
-    exact .leaf e1 e2 e3 e4 e5 e6 rfl e8 e9 e10 e11 e12 (hb _ (List.mem_cons_self ..)).2.2
+    exact .leaf hnK e1 e2 e3 e4 e5 e6 rfl e8 e9 e10 e11 e12 (hb _ (List.mem_cons_self ..)).2.2
       (ih fun sl hsl => hb sl (List.mem_cons_of_mem _ hsl))
   | chr e1 _ _ _ _ _ _ _ _ _ _ _ =>
     intro hb; exact absurd e1 (by rw [(hb _ (List.mem_cons_self ..)).2.1]; simp)
@@ -1322,11 +1325,14 @@ theorem bitsOk_of {E : TypeEnv} {B : LBits} {t : CType} {off : Nat} {path : List
   obtain ⟨rfl, rfl⟩ := he
   exact ⟨k, p3, h1, h2, h3, h4, h5, path, o, p4⟩
 
-theorem initItemsC_succ (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {n : Nat}
-    (ihO : InitObjC dm σ ctx env lv0 n) (ihL : InitListC dm σ ctx env lv0 n)
-    (ihI : InitItemsC dm σ ctx env lv0 n) : InitItemsC dm σ ctx env lv0 (n + 1) := by
-  intro N t off lv path items braced first idx used count count' unb acc s s' r sls rest ha hag hlv
+theorem initItemsC_succ (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ ctx env K) {lv0 : Expr}
+    {n : Nat} (hnK : n < K)
+    (ihO : InitObjC dm σ ctx env K lv0 n) (ihL : InitListC dm σ ctx env K lv0 n)
+    (ihI : InitItemsC dm σ ctx env K lv0 n) : InitItemsC dm σ ctx env K lv0 (n + 1) := by
+  intro m' hm' N t off lv path items braced first idx used count count' unb acc s s' r sls rest ha hag hlv
     hcnt hcc hsur h
+  obtain ⟨m, rfl⟩ : ∃ m, m' = m + 1 := ⟨m' - 1, by omega⟩
+  have hm : n ≤ m := by omega
   rcases items with _ | ⟨⟨desig, i⟩, rest0⟩
   · simp only [litems, Option.some.injEq, Prod.mk.injEq] at hsur
     obtain ⟨rfl, rfl⟩ := hsur
@@ -1489,12 +1495,12 @@ theorem initItemsC_succ (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {n : Nat
         obtain ⟨⟨ls2, rest2⟩, hI', he⟩ := Option.map_eq_some_iff.1 hsur
         simp only [Prod.mk.injEq] at he
         obtain ⟨rfl, rfl⟩ := he
-        obtain ⟨e1, L1⟩ := ihL N sty soff slv spath _ false true _ s3 x1 ls rest' ha hagS hlvS hl hL
+        obtain ⟨e1, L1⟩ := ihL m hm N sty soff slv spath _ false true _ s3 x1 ls rest' ha hagS hlvS hl hL
         have L1' := L1.mark bf (bitsOk_of hls fun k hk sl hsl => by
           subst hk; rw [llist_int hl] at hsl; cases hsl)
         rw [e1] at hK
-        have ha3 := ha.keep (L1.keeps hs hc ha)
-        obtain ⟨e2, ls3, e3, L2, U2⟩ := ihI N _ off lv path _ _ false (j + 1) _ _ _ _ _ s3 s' r ls2
+        have ha3 := ha.keep (L1.keeps hs hc ihE ha)
+        obtain ⟨e2, ls3, e3, L2, U2⟩ := ihI m hm N _ off lv path _ _ false (j + 1) _ _ _ _ _ s3 s' r ls2
           rest2 ha3 hag hlv hcnt
           (by first | exact .inl ⟨rfl, .inl ⟨_, rfl⟩⟩ | exact .inl ⟨rfl, .inr rfl⟩ |
             exact .inr ⟨rfl, rfl, _, _, rfl⟩) hI' hK
@@ -1502,7 +1508,7 @@ theorem initItemsC_succ (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {n : Nat
         rw [e3]
         first
           | exact finish_o' ht L1' L2 U2 (fun ⟨_, _, he⟩ => by
-              cases he; exact lspan_step hls ((lpaths n).2.1 _ _ _ _ _ _ _ _ hl) (ne_desig hagS hl (by simpa using hd')))
+              cases he; exact lspan_step hls ((lpaths m).2.1 _ _ _ _ _ _ _ _ hl) (ne_desig hagS hl (by simpa using hd')))
           | exact finish_u' rfl rfl rfl rfl L1' L2
       · cases hsur
     rename_i hd'
@@ -1517,10 +1523,10 @@ theorem initItemsC_succ (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {n : Nat
         obtain ⟨⟨ls2, rest2⟩, hI', he⟩ := Option.map_eq_some_iff.1 hsur
         simp only [Prod.mk.injEq] at he
         obtain ⟨rfl, rfl⟩ := he
-        have L1 := ihO N sty soff slv spath _ _ s3 x1 ls ha hagS hlvS hl hO
+        have L1 := ihO m hm N sty soff slv spath _ _ s3 x1 ls ha hagS hlvS hl hO
         have L1' := L1.mark bf (bitsOk_of hls fun k hk => by subst hk; exact lobj_int hl)
-        have ha3 := ha.keep (L1.keeps hs hc ha)
-        obtain ⟨e2, ls3, e3, L2, U2⟩ := ihI N _ off lv path _ _ false (j + 1) _ _ _ _ _ s3 s' r ls2
+        have ha3 := ha.keep (L1.keeps hs hc ihE ha)
+        obtain ⟨e2, ls3, e3, L2, U2⟩ := ihI m hm N _ off lv path _ _ false (j + 1) _ _ _ _ _ s3 s' r ls2
           rest2 ha3 hag hlv hcnt
           (by first | exact .inl ⟨rfl, .inl ⟨_, rfl⟩⟩ | exact .inl ⟨rfl, .inr rfl⟩ |
             exact .inr ⟨rfl, rfl, _, _, rfl⟩) hI' hK
@@ -1528,7 +1534,7 @@ theorem initItemsC_succ (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {n : Nat
         rw [e3]
         first
           | exact finish_o' ht L1' L2 U2 (fun ⟨_, _, he⟩ => by
-              cases he; exact lspan_step hls ((lpaths n).1 _ _ _ _ _ hl) (ne_obj hagS hl))
+              cases he; exact lspan_step hls ((lpaths m).1 _ _ _ _ _ hl) (ne_obj hagS hl))
           | exact finish_u' rfl rfl rfl rfl L1' L2
       · cases hsur
     | expr x =>
@@ -1546,7 +1552,7 @@ theorem initItemsC_succ (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {n : Nat
         obtain ⟨⟨ls2, rest2⟩, hI', he⟩ := Option.map_eq_some_iff.1 hsur
         simp only [Prod.mk.injEq] at he
         obtain ⟨rfl, rfl⟩ := he
-        obtain ⟨l, -, -, hok⟩ := (first_leaf (lelide_str hel) n).2 _ _ _ _ _ _ _ _ hl (by omega)
+        obtain ⟨l, -, -, hok⟩ := (first_leaf (lelide_str hel) m).2 _ _ _ _ _ _ _ _ hl (by omega)
         have hb : b = false ∧ s4 = s := by
           clear hKW
           split at hW
@@ -1569,7 +1575,7 @@ theorem initItemsC_succ (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {n : Nat
             simp only [Except.ok.injEq, Prod.mk.injEq] at hW
             obtain ⟨cl, hcl⟩ := Option.isSome_iff_exists.1 (lok_qty hok)
             refine ⟨?_, hW.2.symm⟩
-            rw [← hW.1, elab_vt hs hc ha hcl hE hR]
+            rw [← hW.1, elab_vt hs hc ihE ha hcl hnK hE hR]
             simp only [lelide, Bool.and_eq_true, Bool.not_eq_true'] at hel
             simp only [beq_eq_false_iff_ne, ne_eq]
             intro hv
@@ -1584,12 +1590,12 @@ theorem initItemsC_succ (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {n : Nat
         obtain ⟨rfl, rfl⟩ := hb
         simp only [Bool.false_eq_true, ↓reduceIte] at hKW
         obtain ⟨x1, s3, hL, hK⟩ := sbind_ok' hKW
-        obtain ⟨e1, L1⟩ := ihL N sty soff slv spath _ false false _ s3 x1 ls rest' ha hagS hlvS hl hL
+        obtain ⟨e1, L1⟩ := ihL m hm N sty soff slv spath _ false false _ s3 x1 ls rest' ha hagS hlvS hl hL
         have L1' := L1.mark bf (bitsOk_of hls fun k hk => by subst hk; simp [lelide] at hel)
         rw [e1] at hK
         simp only [hlen, ↓reduceIte] at hK
-        have ha3 := ha.keep (L1.keeps hs hc ha)
-        obtain ⟨e2, ls3, e3, L2, U2⟩ := ihI N _ off lv path _ _ false (j + 1) _ _ _ _ _ s3 s' r ls2
+        have ha3 := ha.keep (L1.keeps hs hc ihE ha)
+        obtain ⟨e2, ls3, e3, L2, U2⟩ := ihI m hm N _ off lv path _ _ false (j + 1) _ _ _ _ _ s3 s' r ls2
           rest2 ha3 hag hlv hcnt
           (by first | exact .inl ⟨rfl, .inl ⟨_, rfl⟩⟩ | exact .inl ⟨rfl, .inr rfl⟩ |
             exact .inr ⟨rfl, rfl, _, _, rfl⟩) hI' hK
@@ -1597,7 +1603,7 @@ theorem initItemsC_succ (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {n : Nat
         rw [e3]
         first
           | exact finish_o' ht L1' L2 U2 (fun ⟨_, _, he⟩ => by
-              cases he; exact lspan_step hls ((lpaths n).2.1 _ _ _ _ _ _ _ _ hl) (ne_elide hagS hl (by omega)))
+              cases he; exact lspan_step hls ((lpaths m).2.1 _ _ _ _ _ _ _ _ hl) (ne_elide hagS hl (by omega)))
           | exact finish_u' rfl rfl rfl rfl L1' L2
       · cases hsur
     · -- an expression for a scalar (§6.7.9p11)
@@ -1630,7 +1636,7 @@ theorem initItemsC_succ (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {n : Nat
             rename_i vs hR
             simp only [Except.ok.injEq, Prod.mk.injEq] at hW
             refine ⟨?_, hW.2.symm⟩
-            rw [← hW.1, elab_vt hs hc ha hcl hE hR]
+            rw [← hW.1, elab_vt hs hc ihE ha hcl hnK hE hR]
             simpa using (lok_comp hcl).1 hokw
           · simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hW
             exact ⟨hW.1.symm, hW.2.symm⟩
@@ -1640,10 +1646,10 @@ theorem initItemsC_succ (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {n : Nat
         obtain ⟨⟨ls2, rest2⟩, hI', he⟩ := Option.map_eq_some_iff.1 hsur
         simp only [Prod.mk.injEq] at he
         obtain ⟨rfl, rfl⟩ := he
-        have L1 := ihO N sty soff slv spath _ _ s3 x1 ls ha hagS hlvS hl hO
+        have L1 := ihO m hm N sty soff slv spath _ _ s3 x1 ls ha hagS hlvS hl hO
         have L1' := L1.mark bf (bitsOk_of hls fun k hk => by subst hk; exact lobj_int hl)
-        have ha3 := ha.keep (L1.keeps hs hc ha)
-        obtain ⟨e2, ls3, e3, L2, U2⟩ := ihI N _ off lv path _ _ false (j + 1) _ _ _ _ _ s3 s' r ls2
+        have ha3 := ha.keep (L1.keeps hs hc ihE ha)
+        obtain ⟨e2, ls3, e3, L2, U2⟩ := ihI m hm N _ off lv path _ _ false (j + 1) _ _ _ _ _ s3 s' r ls2
           rest2 ha3 hag hlv hcnt
           (by first | exact .inl ⟨rfl, .inl ⟨_, rfl⟩⟩ | exact .inl ⟨rfl, .inr rfl⟩ |
             exact .inr ⟨rfl, rfl, _, _, rfl⟩) hI' hK
@@ -1651,13 +1657,15 @@ theorem initItemsC_succ (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {n : Nat
         rw [e3]
         first
           | exact finish_o' ht L1' L2 U2 (fun ⟨_, _, he⟩ => by
-              cases he; exact lspan_step hls ((lpaths n).1 _ _ _ _ _ hl) (ne_obj hagS hl))
+              cases he; exact lspan_step hls ((lpaths m).1 _ _ _ _ _ hl) (ne_obj hagS hl))
           | exact finish_u' rfl rfl rfl rfl L1' L2
       · cases hsur
 
-theorem initListC_succ {lv0 : Expr} {n : Nat} (ihI : InitItemsC dm σ ctx env lv0 n) :
-    InitListC dm σ ctx env lv0 (n + 1) := by
-  intro N t off lv path items braced first s s' r sls rest ha hag hlv hsur h
+theorem initListC_succ {lv0 : Expr} {n : Nat} (ihI : InitItemsC dm σ ctx env K lv0 n) :
+    InitListC dm σ ctx env K lv0 (n + 1) := by
+  intro m' hm' N t off lv path items braced first s s' r sls rest ha hag hlv hsur h
+  obtain ⟨m, rfl⟩ : ∃ m, m' = m + 1 := ⟨m' - 1, by omega⟩
+  have hm : n ≤ m := by omega
   obtain ⟨N, rfl⟩ : ∃ N', N = N' + 1 := by
     cases N with
     | zero => simp [laggOk] at hag
@@ -1686,7 +1694,7 @@ theorem initListC_succ {lv0 : Expr} {n : Nat} (ihI : InitItemsC dm σ ctx env lv
     rcases hcc c (by rw [ha.tenv, ha.bits]; exact hcnt) with h' | h'
     · exact .inl h'
     · exact .inr h'
-  obtain ⟨e1, ls, e2, L, -⟩ := ihI N t off lv path items braced first 0 0 c' c false [] s s' r sls
+  obtain ⟨e1, ls, e2, L, -⟩ := ihI m hm N t off lv path items braced first 0 0 c' c false [] s s' r sls
     rest ha hag hlv hcnt (.inl ⟨rfl, hcc'⟩) hsur h
   rw [List.nil_append] at e2
   exact ⟨e1, e2 ▸ L⟩
@@ -1742,14 +1750,16 @@ theorem initObject_ub {t : CType} {n off : Nat} {lv : Expr} {i0 : Ast.Init}
 
 /-- The elaborator reads an initializer list as the surface semantics
 does (§6.7.9p17–p20): by induction on the depth. -/
-theorem flat_claims (hs : PSane dm) (hc : ctx.dm = dm) (lv0 : Expr) :
-    ∀ n, InitObjC dm σ ctx env lv0 n ∧ InitListC dm σ ctx env lv0 n ∧ InitItemsC dm σ ctx env lv0 n
-  | 0 => ⟨by unfold InitObjC; intros; rename_i h; rw [initObject.eq_def] at h; exact absurd h err_ok,
+theorem flat_claims (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ ctx env K) (lv0 : Expr) :
+    ∀ n, n ≤ K → InitObjC dm σ ctx env K lv0 n ∧ InitListC dm σ ctx env K lv0 n ∧
+      InitItemsC dm σ ctx env K lv0 n
+  | 0, _ => ⟨by unfold InitObjC; intros; rename_i h; rw [initObject.eq_def] at h; exact absurd h err_ok,
     by unfold InitListC; intros; rename_i h; rw [initList.eq_def] at h; exact absurd h err_ok,
     by unfold InitItemsC; intros; rename_i h; rw [initItems.eq_def] at h; exact absurd h err_ok⟩
-  | n + 1 =>
-    have ih := flat_claims hs hc lv0 n
-    ⟨initObjC_succ hs hc ih.1 ih.2.1, initListC_succ ih.2.2, initItemsC_succ hs hc ih.1 ih.2.1 ih.2.2⟩
+  | n + 1, hn =>
+    have ih := flat_claims hs hc ihE lv0 n (by omega)
+    ⟨initObjC_succ hs hc ihE hn ih.1 ih.2.1, initListC_succ ih.2.2,
+      initItemsC_succ hs hc ihE hn ih.1 ih.2.1 ih.2.2⟩
 
 /-! ## Implicit initialization -/
 
@@ -2483,7 +2493,7 @@ theorem mem_pks {ls : List LLeaf} {o : Nat} {u : CType} {j : Nat} :
 /-- The marks of a list of the fragment (`lpkOk`): each union is
 initialized through one member (§6.7.9p17), which `lpick` finds. -/
 theorem Leaves.pickOk {lv0 : Expr} {s s' : Elab.St} {ls : List Leaf} {sls : List LLeaf}
-    (h : Leaves dm σ ctx env lv0 s ls sls s') (hok : lpkOk sls = true) :
+    (h : Leaves dm σ ctx env K lv0 s ls sls s') (hok : lpkOk sls = true) :
     (∀ l ∈ ls, ∀ l' ∈ ls, ∀ j j', l.pick = some j → l'.pick = some j' →
       l.off = l'.off → l.ty = l'.ty → j = j') ∧
     (∀ o u j, (∃ l ∈ ls, l.pick = some j ∧ l.off = o ∧ l.ty = u) → lpick sls o u = j) ∧

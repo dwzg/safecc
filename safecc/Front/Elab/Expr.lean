@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Elab.Init
-import safecc.Front.Elab.Lit
+import safecc.Front.Split
 
 /-!
 # Elaboration: values, conversions and operators
@@ -794,26 +794,30 @@ def elabExpr : Nat → Ast.Expr → E EV
       -- §6.5.2.5: an unnamed object that the initializer list initializes
       -- its type name may have an alignment specifier (§6.7.5p2)
       let .mk tss td := tn
-      let tinfo ← elabSpecs n tss
-      let t := (← elabDeclarator n tinfo.ty td).ty
-      checkAlignas tinfo.align t.ty "a compound literal"
-      if isFunc t.ty then err "a compound literal of a function type (C17 6.5.2.5p1)"
-      let unknown := match t.ty with
-        | .array _ 0 => true
-        | _ => false
-      if !unknown && !(← isComplete t.ty) then
-        err s!"a compound literal of the incomplete type {t.ty} (C17 6.5.2.5p1)"
-      match ← lookupId litName with
-      | some (.var c _ _) =>
-        -- the only compound literal of a block item: its object, which the
-        -- elaborator named before the item and declares after it (`withLit`;
-        -- automatic storage duration of the enclosing block, §6.5.2.5p5),
-        -- initialized each time the literal is evaluated
-        let (leaves, used) ← initObject n t.ty 0 (.var c) (.list items comma)
-        let (stores, ty) ← autoStores t (.var c) leaves used
-        let e := stores.foldr (fun st acc => Expr.comma st acc) (.addrOf (.var c))
-        return { e := .deref e, t := ty, lv := true, const := t.const, volatile := t.volatile }
-      | _ =>
+      match td.name? with
+      | some x =>
+        -- a named literal (`Ast.nameUnit`): the object of that name, which
+        -- a declaration of the innermost enclosing block declares
+        -- (automatic storage duration, §6.5.2.5p5) with the type of the
+        -- type name, completed by the list (§6.7.9p22); it is initialized
+        -- each time the literal is evaluated (§6.2.4p6)
+        match ← lookupId x with
+        | some (.var c t false) =>
+          let (leaves, used) ← initObject n t.ty 0 (.var c) (.list items comma)
+          let (stores, ty) ← autoStores t (.var c) leaves used
+          let e := stores.foldr (fun st acc => Expr.comma st acc) (.addrOf (.var c))
+          return { e := .deref e, t := ty, lv := true, const := t.const, volatile := t.volatile }
+        | _ => err "elaboration: the object of a compound literal is not declared"
+      | none =>
+        let tinfo ← elabSpecs n tss
+        let t := (← elabDeclarator n tinfo.ty td).ty
+        checkAlignas tinfo.align t.ty "a compound literal"
+        if isFunc t.ty then err "a compound literal of a function type (C17 6.5.2.5p1)"
+        let unknown := match t.ty with
+          | .array _ 0 => true
+          | _ => false
+        if !unknown && !(← isComplete t.ty) then
+          err s!"a compound literal of the incomplete type {t.ty} (C17 6.5.2.5p1)"
         if (← get).blocks.isEmpty then
           -- outside the body of a function: static storage duration (§6.5.2.5p5),
           -- and the initializers are constant expressions (§6.5.2.5p3)

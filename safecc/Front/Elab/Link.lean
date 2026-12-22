@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Elab.Stmt
-import safecc.Front.Strings
+import safecc.Front.NameLits
 
 /-!
 # Translation units and the program

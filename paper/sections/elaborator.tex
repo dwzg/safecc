@@ -184,9 +184,10 @@ share definitions such as this name; where a shared definition is wrong,
 the proof that they agree cannot show it. The front-end audit of the day
 before had listed this very name as ``circular in intent'' and dismissed
 it as unreachable from \lean{lunit}, which it then was; the change that
-made it reachable was made without going back to the audit. Compound literals now have a
-name of their own, and a lemma says that no string literal has it
-(\lean{strName_ne_litName}).
+made it reachable was made without going back to the audit. Compound
+literals now have names of their own, one each, and lemmas say that no
+string literal has one (\lean{strName_ne_litName}) and that no two
+literals of a function share one (\lean{nameB_nodup}).
 
 \todo{Count the faults found by testing
 and by proving from the history, with a script, and quote the counts.}

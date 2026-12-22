@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-import safecc.Front.Sem.ElabInit
+import safecc.Front.Sem.ElabPEff
+import safecc.Front.Sem.ElabPStmt
 
 /-!
 # The elaborator on arrays of unknown size
@@ -18,7 +19,7 @@ namespace safecc.Front.Sem
 
 open safecc.C safecc.C.Interp safecc.Front.Elab
 
-variable {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env}
+variable {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env} {K : Nat}
 
 /-- The leaves of a string literal for an array of unknown size are
 those for an array of its length and its null character (§6.7.9p14). -/
@@ -44,19 +45,19 @@ theorem stringLeaves_used {e : IntKind} {n off : Nat} {lv : Expr} {vs : List Nat
 surface semantics reads it for the array that `ldim` completes, of `N`
 elements, with as many elements as the list has (§6.7.9p22). -/
 theorem initList_unknown (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {e : CType}
-    {n M N : Nat} {items : List Ast.InitItem} {s s' : Elab.St}
+    {n M N : Nat} (hK : n ≤ K) {items : List Ast.InitItem} {s s' : Elab.St}
     {q : List Leaf × List Ast.InitItem × Nat} {sls : List LLeaf} (ha : PAgrees dm σ s ctx env)
     (hag : laggOk dm σ.tags (M + 1) (.array e N) = true)
     (hsl : llist dm σ.ecs σ.tags σ.bits (lok dm σ) (n + 1) (.array e N) 0 [] items true true = some (sls, []))
     (hN : lspan 0 sls = N)
     (h : initList (n + 1) (.array e 0) 0 lv0 items true true s = .ok (q, s')) :
-    q.2.1 = [] ∧ Leaves dm σ ctx env lv0 s q.1 sls s' ∧ q.2.2 = N := by
+    q.2.1 = [] ∧ Leaves dm σ ctx env K lv0 s q.1 sls s' ∧ q.2.2 = N := by
   simp only [llist, lcount] at hsl
   rw [initList.eq_def] at h
   simp only [fieldCount, bind, StateT.bind, pure, StateT.pure, Except.pure, Except.bind,
     isIncompleteArray] at h
   rw [initItems_len 0 N] at h
-  obtain ⟨e1, ls, e2, L, U⟩ := (flat_claims (σ := σ) hs hc lv0 n).2.2 M (.array e N) 0 lv0
+  obtain ⟨e1, ls, e2, L, U⟩ := (flat_claims (σ := σ) hs hc (elabBelow hs hc K) lv0 n hK).2.2 n (Nat.le_refl n) M (.array e N) 0 lv0
     [] items true true 0 0 0 N true [] s s' q sls [] ha hag LvAt.nil (by simp [lcount])
     (.inr ⟨rfl, rfl, e, N, rfl⟩) hsl h
   refine ⟨e1, by rw [e2, List.nil_append]; exact L, ?_⟩
@@ -68,7 +69,7 @@ size, a list or a string literal in braces (§6.7.9p14, p16, `unbraceAt`):
 the leaves of the surface semantics for the array of `N` elements, and
 that number of elements, when the leaves span `N` (§6.7.9p22). -/
 theorem initObject_unknown (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {e : CType}
-    {n M N : Nat} {items : List Ast.InitItem} {b : Bool} {s s' : Elab.St} {r : List Leaf × Nat}
+    {n M N : Nat} (hK : n ≤ K) {items : List Ast.InitItem} {b : Bool} {s s' : Elab.St} {r : List Leaf × Nat}
     {sls : List LLeaf} (ha : PAgrees dm σ s ctx env)
     (hag : laggOk dm σ.tags (M + 1) (.array e N) = true)
     (hsl : lobj dm σ.ecs σ.tags σ.bits (lok dm σ) (n + 1) (.array e N) 0 [] (.list items b) = some sls)
@@ -76,7 +77,7 @@ theorem initObject_unknown (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {e : 
     (hstr : ∀ k len x k' vs, lstrOf (.array e N) (.list items b) = some (k, len, x, k', vs) →
       vs.length < N)
     (h : initObject (n + 1) (.array e 0) 0 lv0 (.list items b) s = .ok (r, s')) :
-    r.2 = N ∧ Leaves dm σ ctx env lv0 s r.1 sls s' := by
+    r.2 = N ∧ Leaves dm σ ctx env K lv0 s r.1 sls s' := by
   rcases hso : lstrOf (.array e N) (.list items b) with _ | ⟨k, len, x, k', vs⟩
   case some =>
     -- a string literal in braces (§6.7.9p14)
@@ -123,11 +124,11 @@ theorem initObject_unknown (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {e : 
   simp only [Option.some.injEq] at hsl
   subst hsl
   have key : ∀ q s1, initList n (.array e 0) 0 lv0 items true true s = .ok (q, s1) →
-      q.2.1 = [] ∧ Leaves dm σ ctx env lv0 s q.1 ls' s1 ∧ q.2.2 = N := by
+      q.2.1 = [] ∧ Leaves dm σ ctx env K lv0 s q.1 ls' s1 ∧ q.2.2 = N := by
     intro q s1 hq
     cases n with
     | zero => rw [initList.eq_def] at hq; exact absurd hq err_ok
-    | succ n => exact initList_unknown hs hc ha hag hl hN hq
+    | succ n => exact initList_unknown hs hc (by omega) ha hag hl hN hq
   have hso0 : lstrOf (.array e 0) (.list items b) = none := lstrOf_len hso
   rw [initObject.eq_def] at h
   generalize ht0 : CType.array e 0 = t0 at h hso0
@@ -218,7 +219,7 @@ theorem initObject_ldim (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {t T : C
     (hsl : lobj dm σ.ecs σ.tags σ.bits (lok dm σ) lfuel T 0 [] (.list items b) = some sls)
     (hw : lwholeOk T sls = true) (hi : unbraceAt t i0 = .list items b)
     (h : initObject fuel t 0 lv0 i0 s = .ok (r, s')) :
-    Leaves dm σ ctx env lv0 s r.1 sls s' ∧ completeArray t r.2 = T := by
+    Leaves dm σ ctx env fuel lv0 s r.1 sls s' ∧ completeArray t r.2 = T := by
   have hTt := ldim_ne (dm := dm) (ec := σ.ecs) (E := σ.tags) (B := σ.bits) (some (.list items b)) (t := t)
   -- the declared type: as `T`, or an array of unknown size (§6.7.6.2p4)
   have hcase : (t = T ∧ ∀ e, t ≠ .array e 0) ∨ ∃ e N, t = .array e 0 ∧ T = .array e N := by
@@ -239,7 +240,7 @@ theorem initObject_ldim (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {t T : C
     · exact .inl ⟨_, _, rfl⟩
   replace h := initObject_ub hagt hi h
   rcases hcase with ⟨rfl, hne'⟩ | ⟨e, N, rfl, rfl⟩
-  · refine ⟨(flat_claims hs hc lv0 fuel).1 lfuel t 0 lv0 [] _ _ _ _ sls ha hag LvAt.nil hsl h,
+  · refine ⟨(flat_claims hs hc (elabBelow hs hc fuel) lv0 fuel (Nat.le_refl _)).1 lfuel (Nat.le_refl _) lfuel t 0 lv0 [] _ _ _ _ sls ha hag LvAt.nil hsl h,
       ?_⟩
     cases t with
     | array e n =>
@@ -249,7 +250,7 @@ theorem initObject_ldim (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {t T : C
     | _ => rfl
   · obtain ⟨hN0, hNl⟩ := laggOk_arr (M := 99999) hag
     obtain ⟨hsp, hstr⟩ := ldim_span hN0 hNl hsl hw hT
-    obtain ⟨hu, hL⟩ := initObject_unknown (n := 99999) (M := 99999) hs hc ha hag hsl hsp hstr h
+    obtain ⟨hu, hL⟩ := initObject_unknown (K := fuel) (n := 99999) (M := 99999) hs hc (by decide) ha hag hsl hsp hstr h
     exact ⟨hL, by rw [hu]; rfl⟩
 
 end safecc.Front.Sem

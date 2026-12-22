@@ -1290,22 +1290,26 @@ theorem member_ret (σ : PEnv) (r : CType) : ({ σ with ret := r } : PEnv).membe
 theorem qbfAsg_ret (σ : PEnv) (r : CType) : qbfAsg dm { σ with ret := r } = qbfAsg dm σ :=
   qbfAsg_congr rfl rfl rfl rfl rfl
 
-theorem qty_lit_ret (σ : PEnv) (r : CType) {tn : Ast.TypeName} {x : Ast.Expr} {cm : Bool}
-    (ih : qty dm { σ with ret := r } x = qty dm σ x) :
-    qty dm { σ with ret := r } (.compound tn [.mk [] (.expr x)] cm) =
-      qty dm σ (.compound tn [.mk [] (.expr x)] cm) := by
-  simp only [qty, ih, nullConst_ret]
-  rfl
+theorem qty_lit_ret (σ : PEnv) (r : CType) {specs : List Ast.Spec} {d : Ast.Declarator}
+    {items : List Ast.InitItem} {b : Bool} (ih : (∃ t c p, d.name?.bind σ.ids = some (.obj t c p)) →
+      qtyTab dm { σ with ret := r } items = qtyTab dm σ items) :
+    qty dm { σ with ret := r } (.compound (.mk specs d) items b) =
+      qty dm σ (.compound (.mk specs d) items b) :=
+  qty_lit_congr (σ := σ) (σ' := { σ with ret := r }) (fun _ => rfl) rfl rfl
+    (fun e => nullConst_ret σ r e) ih
 
 theorem fnDes_ret (σ : PEnv) (r : CType) : fnDes { σ with ret := r } = fnDes σ :=
   fnDes_congr σ fun _ => rfl
 
+set_option maxHeartbeats 1000000 in
 theorem qty_ret (σ : PEnv) (r : CType) (e : Ast.Expr) : qty dm { σ with ret := r } e = qty dm σ e := by
   induction e using qty.induct (dm := dm) (σ := σ)
-    (motive_2 := fun as ts => qtyArgs dm { σ with ret := r } as ts = qtyArgs dm σ as ts) <;>
+    (motive_2 := fun items => qtyTab dm { σ with ret := r } items = qtyTab dm σ items)
+    (motive_3 := fun as ts => qtyArgs dm { σ with ret := r } as ts = qtyArgs dm σ as ts) <;>
     first
     -- a compound literal
-    | (apply qty_lit_ret; assumption)
+    | (apply qty_lit_ret; first | exact fun _ => by assumption | exact fun ⟨t, c, p, h⟩ => by simp_all)
+    | (rw [qtyTab, qtyTab]; simp_all; done)
     | (rw [qty, qty]; simp_all [castCl_ret, constFree_ret, nullConst_ret, callCl_ret,
         voidNull_ret, bfOf_ret, qbfAsg_ret, member_ret, fnDes_ret]; done)
     -- the comma operator, whose left operand is a void expression
@@ -1318,7 +1322,10 @@ theorem qty_ret (σ : PEnv) (r : CType) (e : Ast.Expr) : qty dm { σ with ret :=
     | (rename_i as ts _ _; cases as <;> cases ts <;> simp_all [qtyArgs]; done)
     | (rw [qty.eq_def, qty.eq_def]; try (split <;> simp_all)
        -- the catch-all case, against a comma whose left operand is a cast of a call
-       all_goals try (rename_i h; exact (h _ _ _ _ rfl rfl rfl rfl).elim))
+       all_goals try (rename_i h; exact (h _ _ _ _ rfl rfl rfl rfl).elim)
+       -- and against a compound literal
+       all_goals try (rename_i h; exact absurd (((h _ _ _).1 rfl rfl rfl).symm.trans
+         ((h _ _ _).2 rfl rfl rfl)) (by decide)))
 
 theorem linitIOk_ret (σ : PEnv) (r : CType) {t : CType} {i : Ast.Init} :
     linitIOk dm { σ with ret := r } t i = linitIOk dm σ t i := by

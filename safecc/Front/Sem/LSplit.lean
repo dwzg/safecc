@@ -357,7 +357,6 @@ theorem litemsOk_declSingle {dm : DataModel} {σ : PEnv} {l : Nat} {d : Ast.Decl
     {rest : List Ast.BlockItem} (h : litemsOk dm σ (.decl l d :: rest) = true) :
     declSingle d = true ∧ ∃ σ', litemsOk dm σ' rest = true := by
   simp only [litemsOk] at h
-  replace h := band_right h
   split at h
   · rename_i hd
     simp only [Bool.and_eq_true] at h
@@ -410,7 +409,6 @@ theorem lstmtOk_single {dm : DataModel} : ∀ (σ : PEnv) (s : Ast.Stmt),
     simpa [stmtSingle] using litemsOk_single σ.enter items h
   | σ, .forDecl d c st b, h => by
     simp only [lstmtOk] at h
-    replace h := band_right h
     simp only [stmtSingle]
     split at h
     · rename_i hd
@@ -428,7 +426,7 @@ theorem litemsOk_single {dm : DataModel} : ∀ (σ : PEnv) (items : List Ast.Blo
     litemsOk dm σ items = true → itemsSingle items = true
   | _, [], _ => rfl
   | σ, .stmt _ s :: rest, h => by
-    obtain ⟨-, h1, h2⟩ := litemsOk_stmt.1 h
+    obtain ⟨h1, h2⟩ := litemsOk_stmt.1 h
     simp [itemsSingle, lstmtOk_single σ s h1, litemsOk_single _ rest h2]
   | σ, .decl l d :: rest, h => by
     obtain ⟨h1, σ', h2⟩ := litemsOk_declSingle h
@@ -585,7 +583,10 @@ theorem lunit_single {dm : DataModel} {frame : String → Nat} {ptrs : String �
     (h : lunit dm frame ptrs σ tu = some r) : tu.all extSingle = true := by
   have h1 := lunitA_single _ _ _ r (lunit_some h).2
   simp only [Ast.unitDecls, List.all_append, Bool.and_eq_true] at h1
-  exact h1.2
+  by_cases hs : tu.all extSingle = true
+  · exact hs
+  · simp only [Ast.nameUnit, hs, Bool.false_eq_true, ↓reduceIte] at h1
+    exact h1.2.elim
 
 /-- A translation unit of the fragment is its own `Ast.splitUnit`. -/
 theorem lunit_splitUnit_eq {dm : DataModel} {frame : String → Nat} {ptrs : String → Pointer}

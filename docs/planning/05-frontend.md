@@ -292,9 +292,14 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      assignment, `?:` or a comma is no lvalue; it is kept in a temporary
      object of the block (§6.2.4p8), and the member is read from there.
    - *Compound literals* (§6.5.2.5). Outside a function the literal is
-     an object of the program with a constant initializer (`.lit.1`). In
-     a function it is an object of the enclosing block that the
+     an object of the program with a constant initializer. In a function
+     it is an object of the innermost enclosing block that the
      initializer's assignments fill each time the literal is evaluated.
+     `Ast.nameUnit` (`safecc.Front.NameLits`) declares that object in the
+     block, under a name (`Elab.litName`) that the literal's type name
+     gets; the declaration only gives the object its type. The few
+     literals it leaves out (see there) the elaborator allocates where it
+     meets them.
    - *Generic selections* (§6.5.1.1). The association is chosen by the
      type of the controlling expression after lvalue conversion; the
      controlling expression and the other associations are checked and

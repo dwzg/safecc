@@ -289,9 +289,6 @@ def stmtWhy (dm : DataModel) (σ : PEnv) (line : Nat) : Ast.Stmt → Option Reas
       | some e, _ => some (exprWhy dm σ1 line "condition" e)
       | _, some e => some (exprWhy dm σ1 line "for-step" e)
       | none, none => stmtWhy dm σ1 line b
-    if !Elab.itemNoLit (.decl 0 d) then
-      some { line, cat := "expr:compound-literal-in-block", detail := "" }
-    else
     match ldecl dm σ.ecs σ.stags σ.tds d with
     | some (x, t, k, none) =>
       if !ldeclOk dm σ.enter x t then some { line, cat := "decl:object-type", detail := x ++ " : " ++ ctyStr t }
@@ -326,11 +323,8 @@ def stmtWhy (dm : DataModel) (σ : PEnv) (line : Nat) : Ast.Stmt → Option Reas
 def itemsWhy (dm : DataModel) (σ : PEnv) : List Ast.BlockItem → Option Reason
   | [] => none
   | .stmt l s :: rest =>
-    if !Elab.itemNoLit (.stmt l s) then some { line := l, cat := "expr:compound-literal-in-block", detail := "" }
-    else (stmtWhy dm σ l s).or (itemsWhy dm (tagsS dm σ s) rest)
+    (stmtWhy dm σ l s).or (itemsWhy dm (tagsS dm σ s) rest)
   | .decl l d :: rest =>
-    if !Elab.itemNoLit (.decl l d) then some { line := l, cat := "expr:compound-literal-in-block", detail := "" }
-    else
     let obj (σ0 : PEnv) (x : String) (t : CType) (c : Bool) (i : Option Ast.Init) : Option Reason :=
       match i with
       | none =>

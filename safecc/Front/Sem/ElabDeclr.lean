@@ -1249,10 +1249,12 @@ theorem elabDecl_init {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env
         used := core :: s.used
         ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false) } = .ok (v0, s1) ∧
       rval v0 s1 = .ok (v, s2) ∧ convertTo t v "initialization" s2 = .ok (val, s3) ∧
-      out = [.expr (.assign t (.var core) val)] ∧
-      s' = { s3 with
-        ids := bindIds s3.ids x (.var core ⟨t, c, false⟩ false)
-        blocks := addBlock s3.blocks core t } := by
+      out = [litSel x (.expr (.assign t (.var core) val)) .skip] ∧ ∃ s4, s4 = litSel x s3 { s with
+          used := core :: s.used
+          ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false) } ∧
+      s' = { s4 with
+        ids := bindIds s4.ids x (.var core ⟨t, c, false⟩ false)
+        blocks := addBlock s4.blocks core t } := by
   obtain ⟨specs, dr, i0, rfl, hi, hdr⟩ := ldecl_some hd
   obtain ⟨ps, t0, c0, hb, hD⟩ := ldeclr_elab hdr
   cases i0 with

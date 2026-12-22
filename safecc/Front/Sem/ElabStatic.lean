@@ -825,8 +825,8 @@ theorem addr_at (hszp : dm.sizeOf (sizeKind dm) = dm.sizeofPointer) {p q : Point
 /-- A leaf of a list of the fragment is a value of a scalar that is not
 floating, or a mark that a union is initialized through one of its
 members (§6.7.9p17). -/
-theorem Leaves.scalarLeaf {env : C.Env} {lv0 : Expr} {S S' : Elab.St} {ls : List Leaf}
-    {sls : List LLeaf} (h : Leaves dm σ ctx env lv0 S ls sls S')
+theorem Leaves.scalarLeaf {env : C.Env} {K : Nat} {lv0 : Expr} {S S' : Elab.St} {ls : List Leaf}
+    {sls : List LLeaf} (h : Leaves dm σ ctx env K lv0 S ls sls S')
     (hnb : ∀ sl ∈ sls, sl.bf = none) :
     ∀ l ∈ ls, l.pick.isSome ∨ ScalarLeaf l := by
   induction h with
@@ -836,7 +836,7 @@ theorem Leaves.scalarLeaf {env : C.Env} {lv0 : Expr} {S S' : Elab.St} {ls : List
     rcases List.mem_cons.1 hl with rfl | hl
     · exact .inl (by simp [hp])
     · exact ih (fun sl h => hnb sl (List.mem_cons_of_mem _ h)) l hl
-  | @leaf S1 S2 S3 S4 S5 l ls sl sls n v0 v e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 _ _ _ _ ih =>
+  | @leaf S1 S2 S3 S4 S5 l ls sl sls n v0 v hnK e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 _ _ _ _ ih =>
     intro l' hl
     rcases List.mem_cons.1 hl with rfl | hl
     · refine .inr ⟨e6, e7.trans (hnb sl (List.mem_cons_self ..)), ?_⟩
@@ -900,7 +900,7 @@ theorem lzeros_same {p : Pointer} {m : Mem} {id : AllocId} {a : Allocation}
 
 /-- The leaves of a list, stored one after the other as `lleaves` says
 (§6.7.9p17), get the bytes the start-up stores for their items. -/
-theorem leaves_items (hs : PSane dm) (hc : ctx.dm = dm)
+theorem leaves_items {K : Nat} (hs : PSane dm) (hc : ctx.dm = dm)
     (hsz : dm.sizeOf (sizeKind dm) = dm.sizeofLong)
     (hszp : dm.sizeOf (sizeKind dm) = dm.sizeofPointer)
     (hgf : ∀ y q, ctx.funPtrs.lookup y = some q → ctx.globals.lookup y = none)
@@ -908,7 +908,7 @@ theorem leaves_items (hs : PSane dm) (hc : ctx.dm = dm)
     {s0 : Elab.St} (hs0d : s0.dm = dm) (hs0t : s0.tenv = σ.tags) {lv0 : Expr} {p : Pointer}
     {S S' : Elab.St} {ls : List Leaf} {sls : List LLeaf}
     {env : C.Env} (hse : ∀ y, s0.isGlobalName y = true → env.lookup y = none)
-    (hL : Leaves dm σ ctx env lv0 S ls sls S') :
+    (hL : Leaves dm σ ctx env K lv0 S ls sls S') :
     ∀ (its : List InitItem) (m m1 : Mem), PAgrees dm σ S ctx env →
     (∀ sl ∈ sls, sl.off = poff (dm := dm) σ.tags sl.path ∧ sl.off < 2 ^ (8 * dm.sizeofPointer) ∧
       sl.bf = none) →
@@ -926,7 +926,7 @@ theorem leaves_items (hs : PSane dm) (hc : ctx.dm = dm)
     simp only [List.filter_cons, hp, Option.isNone_some, Bool.false_eq_true, ↓reduceIte] at hA
     simp only [lleaves, e2] at h
     exact ih its m m1 ha (fun sl' h' => hof sl' (List.mem_cons_of_mem _ h')) hA hm hx hb h
-  | @leaf S1 S2 S3 S4 S5 l ls sl sls n v0 v e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 _ _ ih =>
+  | @leaf S1 S2 S3 S4 S5 l ls sl sls n v0 v hnK e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 _ _ ih =>
     intro its m m1 ha hof hA hm hx hb h
     obtain ⟨ho1, ho2, hbn⟩ := hof sl (List.mem_cons_self ..)
     simp only [List.filter_cons, e6, Option.isNone_none, ↓reduceIte] at hA
@@ -1173,7 +1173,7 @@ theorem staticInit_stores (hs : PSane dm) (hc : ctx.dm = dm)
     have hnb : ∀ sl ∈ sls, sl.bf = none :=
       (lobj_noBits lfuel).1 Elab.fuel _ _ _ _ _ (by decide) hst hsl
     obtain ⟨hL, hcT⟩ := initObject_ldim (env := env) hs hc ha hT hag hagg hsl hwh hi hio0
-    have k1 := hL.keeps hs hc ha
+    have k1 := hL.keeps hs hc (elabBelow hs hc _) ha
     obtain ⟨hty, ⟨rs, rfl⟩, hA⟩ :=
       staticItems_scalar (Leaves.scalarLeaf hL hnb) (hL.pickOk hne).1 hsi
     have ha0 := ha.keep k1
@@ -1266,7 +1266,7 @@ theorem staticInit_keeps {env : C.Env} (hs : PSane dm) (hc : ctx.dm = dm)
   | list its0 b =>
     obtain ⟨sls, hag, hagg, hsl, hne, hwh, hin⟩ := linitIOk_list hio
     obtain ⟨hL, hcT⟩ := initObject_ldim hs hc ha hT hag hagg hsl hwh hi hio0
-    have k1 := hL.keeps hs hc ha
+    have k1 := hL.keeps hs hc (elabBelow hs hc _) ha
     obtain ⟨hty, ⟨rs, rfl⟩, hA⟩ :=
       staticItems_scalar (Leaves.scalarLeaf hL ((lobj_noBits lfuel).1 Elab.fuel _ _ _ _ _ (by decide)
         hst hsl)) (hL.pickOk hne).1 hsi

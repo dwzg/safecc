@@ -502,11 +502,9 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
     | cons it rest =>
       have kl : ∀ l, PKeeps s { s with line := l } := fun _ =>
         ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h, rfl, rfl⟩
-      have hlit := litemsOk_lit hok
       cases it with
       | decl l d =>
         dsimp only at he
-        rw [withLit_false hlit] at he
         simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure, modify,
           modifyGet, MonadStateOf.modifyGet, StateT.modifyGet] at he
         split at he
@@ -526,7 +524,6 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
         rcases hd : ldecl dm σ.ecs σ.stags σ.tds d with _ | r
         · have hok' := hok
           simp only [litemsOk, hd] at hok'
-          replace hok' := band_right hok'
           rcases ht : ltagItem dm σ d with _ | ⟨σ1, o⟩
           · rw [ht] at hok'
             rcases hen : lenumDecl dm σ d with _ | σ1
@@ -557,14 +554,13 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
         · exact (itemsC_decl hs hc (s := { s with line := l }) (by simp [hd]) hok ha1 hh1 htx hB hl2
             heq hq heq2).unline
       | stmt l st =>
-        obtain ⟨-, hst, hrest⟩ := litemsOk_stmt.1 hok
+        obtain ⟨hst, hrest⟩ := litemsOk_stmt.1 hok
         have htI : tagsI dm σ (.stmt l st :: rest) = tagsI dm (tagsS dm σ st) rest := by
           simp [tagsI]
         unfold ItemsC
         rw [htI] at htx ⊢
         have htxs : TExt (tagsS dm σ st).tags ctx.tenv := (tagsI_ext _ rest).trans htx
         dsimp only at he
-        rw [withLit_false hlit] at he
         simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure, modify,
           modifyGet, MonadStateOf.modifyGet, StateT.modifyGet] at he
         split at he

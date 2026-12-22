@@ -131,8 +131,9 @@ theorem staticInit_state {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env} (hs : PSane 
     obtain ⟨n', v0, s2, v, s3, val, h2, h3, h4, hr⟩ := initObject_scalar _ hsc he h1
     simp only [Prod.mk.injEq] at hr
     obtain ⟨rfl, rfl⟩ := hr
-    obtain ⟨k1, -⟩ := elabStore_ok (r1 := fun _ => .error .unseq) (lv := .var "") hs hc ha
-      hio hot (fun _ _ _ _ _ h => by cases h) h2 h3 h4
+    obtain ⟨k1, -⟩ := elabStore_ok (r1 := fun _ => .error .unseq) (lv := .var "") hs hc
+      (elabBelow hs hc (n' + 1)) ha
+      hio hot (fun _ _ _ _ _ h => by cases h) (Nat.lt_succ_self n') h2 h3 h4
     exact ⟨k1, by simp, by simp, by cases T <;> simp_all [scalarTy, completeArray]⟩
   · obtain ⟨items, b, hi⟩ : ∃ items b, unbraceAt t i0 = .list items b := by
       rcases hu : unbraceAt t i0 with e | ⟨items, b⟩
@@ -157,7 +158,7 @@ theorem staticInit_state {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env} (hs : PSane 
     obtain ⟨hL, hcT⟩ := initObject_ldim (lv0 := .var "") hs hc ha hT hag hagg' hsl (Bool.and_eq_true_iff.1 hls).2 hi h1
     simp only [Bool.and_eq_true] at hls
     rw [hi] at hst
-    exact ⟨hL.keeps hs hc ha, hL.noBits ((lobj_noBits lfuel).1 Elab.fuel _ _ _ _ _ (by decide) hst hsl),
+    exact ⟨hL.keeps hs hc (elabBelow hs hc _) ha, hL.noBits ((lobj_noBits lfuel).1 Elab.fuel _ _ _ _ _ (by decide) hst hsl),
       (hL.pickOk hls.1.1.2).1, hcT⟩
 
 /-- The first declaration of an object with static storage duration in
@@ -797,7 +798,7 @@ theorem itemsC_stat (hs : PSane dm) (hc : ctx.dm = dm) {l : Nat} {d : Ast.Decl} 
   have hok' : litemsOk dm (σ2.nextStat.bind x (.obj T c p)) rest = true := by
     have h0 := hok
     simp only [litemsOk] at h0
-    simpa [hnl, hti, hle, hltd, hst] using band_right h0
+    simpa [hnl, hti, hle, hltd, hst] using h0
   have hot : objTy σ2.tags T = true := by
     simp only [ldeclOk, Bool.and_eq_true] at hdo; exact hdo.1.2
   have hbT : blockTys dm σ (.decl l (.decl (.storage "static" :: specs) ds) :: rest) =

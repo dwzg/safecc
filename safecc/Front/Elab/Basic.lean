@@ -366,6 +366,30 @@ def newStat (x : String) : E Ident := do
   set { s with tagCount := s.tagCount + 1 }
   return c
 
+/-- What the names of the objects of compound literals start with
+(`litName`). -/
+def litPre : String := ".unnamed."
+
+/-- The name of the object of the compound literal number `n` of a
+function (§6.5.2.5p4, an unnamed object), which `Ast.nameUnit` declares:
+the literal designates the object of that name. It starts with a `.`, so
+no identifier of the source is that name (§6.4.2.1p1), nor is that of the
+array of a string literal (`strName`, which starts with `.lit`), of an
+object of a block with static storage duration (`statName`, which starts
+with its identifier) or of another object of the implementation
+(`scratchName`, `.start`). -/
+def litName (n : Nat) : String := litPre ++ toString n
+
+/-- Whether an identifier is the name of the object of a compound literal
+(`litName`): its declaration does not initialize it (§6.2.4p6: the
+initialization is performed each time the literal is reached). -/
+def isLitName (x : String) : Bool := x.startsWith litPre
+
+/-- What the core name of the automatic object `x` of a function is made
+from (`localName`): its identifier, or `lit` for the object of a compound
+literal, as no object of a function has a name with a `.` (`dotted`). -/
+def autoName (x : String) : String := if isLitName x then "lit" else x
+
 /-- A core name for an object with static storage duration that the source
 does not name (the array of a string literal, §6.4.5p6, or a compound
 literal, §6.5.2.5p5): `x.1`, `x.2`, ... No identifier of the
