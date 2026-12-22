@@ -32,6 +32,16 @@ if ! awk '/^## /{name=$2} name=="safecc.Front.Sem.allocFuns" && /^body-aux:/' "$
   echo "FAIL: the body digest of allocFuns does not cover allocFuns._f"; exit 1
 fi
 
+# The body digests must be of the definitions: different definitions have
+# different ones. (A digest of printed text was once that of the printer's
+# error message, for each declaration it could not print.)
+for l in "$tmp/lock" docs/statements.lock; do
+  dup="$(grep '^body-digest: [0-9a-f]' "$l" | sort | uniq -d)"
+  if [ -n "$dup" ]; then
+    echo "FAIL: definitions in $l share a body digest:"; echo "$dup"; exit 1
+  fi
+done
+
 # Plant the faults.
 cp "$list" "$tmp/list"
 echo "theorem FixtureMissing.thm" >>"$tmp/list"

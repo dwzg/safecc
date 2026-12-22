@@ -12,12 +12,16 @@ a headline theorem's statement, or to the definitions that give it its
 meaning, cannot go unnoticed: it fails CI unless the lock is rewritten
 (`scripts/check-statements.sh --accept`) in the same commit.
 
-The digest is SHA-256 of the statement printed with `pp.all` (explicit
-arguments, universe levels, no notation, full names, on one line), which
-pins down the term (a renamed bound variable changes it too). The lock
-also shows the statement printed readably (full names, nothing elided or
-truncated), for review; the digest guards what the readable text may not
-show, such as an implicit argument or a coercion.
+The digest is SHA-256 of the term itself, written out node by node
+(`termText`): constants with their universe levels, applications, binders
+with their names and kinds, literals. It pins down the term (but for the
+names of bound variables where a subterm occurs again) and does not go through the pretty
+printer, which gives a fixed error message for a term too deep for the
+stack: a digest of its output would then be that of the message, whatever
+the term, and depend on the machine. The lock also shows the statement
+printed readably (full names, nothing elided or truncated), for review;
+the digest guards what the readable text may not show, such as an implicit
+argument or a coercion. Where the printer fails, so does this tool.
 
 The axioms are collected by walking the proofs here (`visit`), not read
 from the lists Lean stores in `.olean` files.
@@ -122,12 +126,74 @@ def readable (o : Options) : Options :=
     |>.set `pp.maxSteps (100000000 : Nat)
     |>.set `format.width (100 : Nat)
 
-/-- Options for the digest: `pp.all`, one line. -/
-def exact (o : Options) : Options :=
-  readable o |>.setBool `pp.all true |>.set `format.width (1000000000 : Nat)
+/-- The expression printed readably. The printer does not throw where it
+fails: it returns a message in place of the term, which must not get into
+the lock. -/
+def pp (e : Expr) : MetaM String :=
+  withOptions readable do
+    let s := toString (← ppExpr e)
+    if (s.splitOn "failed to pretty print").length > 1 then
+      throwError "stmtlock: the pretty printer failed on a locked declaration"
+    return s
 
-def pp (opts : Options → Options) (e : Expr) : MetaM String :=
-  withOptions opts do return toString (← ppExpr e)
+/-! ## The term as text, for the digest -/
+
+/-- State of `termNode`: the nodes written so far, and the number of each
+subterm that has one. -/
+structure Nodes where
+  ids : Std.HashMap Expr Nat := {}
+  lines : Array String := #[]
+
+/-- A name, unambiguously: its components, strings quoted. -/
+def nameText : Name → String
+  | .anonymous => "_"
+  | .str p s => s!"{nameText p}.{s.quote}"
+  | .num p n => s!"{nameText p}.{n}"
+
+def levelText : Level → String
+  | .zero => "0"
+  | .succ l => s!"(S {levelText l})"
+  | .max a b => s!"(max {levelText a} {levelText b})"
+  | .imax a b => s!"(imax {levelText a} {levelText b})"
+  | .param n => s!"(param {nameText n})"
+  | .mvar m => s!"(mvar {nameText m.name})"
+
+def binderText : BinderInfo → String
+  | .default => "d" | .implicit => "i" | .strictImplicit => "s" | .instImplicit => "c"
+
+/-- Write the nodes of `e` that have no number yet, subterms first, one a
+line, and return the number of `e`. A node refers to its subterms by their
+numbers, so equal subterms are written once, with the names of bound
+variables of the first, and the text determines the term up to those
+names. Metadata (`mdata`) is left out: it has no meaning. -/
+partial def termNode (e : Expr) : StateM Nodes Nat := do
+  if let .mdata _ b := e then return ← termNode b
+  if let some i := (← get).ids.get? e then return i
+  let line ← match e with
+    | .bvar i => pure s!"bvar {i}"
+    | .fvar x => pure s!"fvar {nameText x.name}"
+    | .mvar x => pure s!"mvar {nameText x.name}"
+    | .sort l => pure s!"sort {levelText l}"
+    | .const n ls => pure s!"const {nameText n} {" ".intercalate (ls.map levelText)}"
+    | .app f a => do pure s!"app {← termNode f} {← termNode a}"
+    | .lam x t b i => do pure s!"lam {binderText i} {nameText x} {← termNode t} {← termNode b}"
+    | .forallE x t b i => do
+      pure s!"pi {binderText i} {nameText x} {← termNode t} {← termNode b}"
+    | .letE x t v b nd => do
+      pure s!"let {nd} {nameText x} {← termNode t} {← termNode v} {← termNode b}"
+    | .lit (.natVal k) => pure s!"nat {k}"
+    | .lit (.strVal t) => pure s!"str {t.quote}"
+    | .proj n i b => do pure s!"proj {nameText n} {i} {← termNode b}"
+    | .mdata _ _ => pure "mdata"
+  let i := (← get).lines.size
+  modify fun s => { ids := s.ids.insert e i, lines := s.lines.push line }
+  return i
+
+/-- The term as text: its nodes, the term itself last, unless a node
+before it is the same term. -/
+def termText (e : Expr) : String :=
+  let (i, s) := (termNode e).run {}
+  "\n".intercalate s.lines.toList ++ s!"\n= {i}\n"
 
 def indent (s : String) : String :=
   "\n".intercalate ((s.splitOn "\n").map fun l => if l.isEmpty then l else "    " ++ l)
@@ -227,14 +293,13 @@ def auxOf (env : Environment) (n : Name) (v : Expr) : Array Name := Id.run do
 
 /-- The text the body digest is taken of: the body, then each auxiliary
 definition (`auxOf`) with its name, type and value. -/
-def bodyText (opts : Options → Options) (n : Name) (v : Expr) : MetaM String := do
-  let env ← getEnv
-  let mut out ← pp opts v
+def bodyText (env : Environment) (n : Name) (v : Expr) : String := Id.run do
+  let mut out := termText v
   for c in auxOf env n v do
     let some i := env.find? c | continue
-    out := out ++ s!"\n{c} : {← pp opts i.type}"
+    out := out ++ s!"{nameText c} :\n{termText i.type}"
     if let some w := i.value? (allowOpaque := true) then
-      out := out ++ s!" := {← pp opts w}"
+      out := out ++ s!":=\n{termText w}"
   return out
 
 def entry (kind : Kind) (n : Name) (axs : Array String) : MetaM String := do
@@ -248,18 +313,18 @@ def entry (kind : Kind) (n : Name) (axs : Array String) : MetaM String := do
   let mut out := s!"## {n}\nkind: {kindStr}\n"
   out := out ++ s!"universes: {info.levelParams}\n"
   out := out ++ s!"axioms: {", ".intercalate axs.toList}\n"
-  out := out ++ s!"type-digest: {sha256 (← pp exact ty).toUTF8}\n"
+  out := out ++ s!"type-digest: {sha256 (termText ty).toUTF8}\n"
   match kind, info.value? (allowOpaque := true) with
   | .defn, some v =>
-    out := out ++ s!"body-digest: {sha256 (← bodyText exact n v).toUTF8}\n"
+    out := out ++ s!"body-digest: {sha256 (bodyText (← getEnv) n v).toUTF8}\n"
     let aux := auxOf (← getEnv) n v
     unless aux.isEmpty do
       out := out ++ s!"body-aux: {", ".intercalate (aux.toList.map toString)}\n"
   | .defn, none => out := out ++ "body-digest: none\n"
   | _, _ => pure ()
-  out := out ++ s!"type:\n{indent (← pp readable ty)}\n"
+  out := out ++ s!"type:\n{indent (← pp ty)}\n"
   match kind, info.value? (allowOpaque := true) with
-  | .defn, some v => out := out ++ s!"body:\n{indent (← pp readable v)}\n"
+  | .defn, some v => out := out ++ s!"body:\n{indent (← pp v)}\n"
   | _, _ => pure ()
   return out
 
