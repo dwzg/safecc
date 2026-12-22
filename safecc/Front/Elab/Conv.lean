@@ -753,6 +753,51 @@ def selectMember (v : EV) (f : String) : E EV := do
     return v
   | t => err s!"a member of an expression of type {t}, not a structure or union (C17 6.5.2.3p1)"
 
+/-- For a core expression `e` of the structure or union type `k tag` whose
+value is that of an object: an expression that evaluates as `e` does and
+gives the address of the object, whose bytes are then the value of `e`.
+`none` for other expressions, as a call. -/
+def valAddr (k : CompositeKind) (tag : String) : Expr → Option Expr
+  | .load (.composite k' tag') lv =>
+    if k' = k ∧ tag' = tag then some (.addrOf lv) else none
+  | .comma a b => (valAddr k tag b).map (.comma a ·)
+  | .cond c a b =>
+    match valAddr k tag a, valAddr k tag b with
+    | some x, some y => some (.cond c x y)
+    | _, _ => none
+  | .assign (.composite k' tag') l r =>
+    if k' = k ∧ tag' = tag ∧ simpleLv l then
+      some (.comma (.assign (.composite k tag) l r) (.addrOf l))
+    else none
+  | _ => none
+
+/-- The member `f` of the structure or union value `v` that is no lvalue
+(§6.5.2.3p3), kept in a temporary object (§6.2.4p8). -/
+def tempMember (v : EV) (f : String) : E EV := do
+  let c ← tempVar v.t
+  selectMember { e := .deref (.comma (.assign v.t (.var c) v.e) (.addrOf (.var c))), t := v.t,
+                 lv := true, temp := true } f
+
+/-- The member `f` of the structure or union value `v` that is no lvalue
+(§6.5.2.3p3), as of the result of an assignment, `?:` or a comma: a value,
+read from the object `v` is the value of (`valAddr`) at once, so before
+anything can modify that object. An array member, which is converted to a
+pointer into the value (§6.3.2.1p3), a bit-field, a `volatile` member and the
+member of the result of a call are those of a temporary object (`tempMember`), as in the safe
+profile. -/
+def valMember (v : EV) (f : String) : E EV := do
+  let a := match v.t with
+    | .composite k tag => valAddr k tag v.e
+    | _ => none
+  if (← get).guard then return ← tempMember v f
+  match a with
+  | some a =>
+    let m ← selectMember { e := .deref a, t := v.t, lv := true } f
+    match m.t, m.bits, m.volatile with
+    | .int _, none, false | .pointer .., none, false | .composite .., none, false => rval m
+    | _, _, _ => tempMember v f
+  | none => tempMember v f
+
 /-! ## Passing arguments
 
 The core language and the compiler pass at most eight arguments, in

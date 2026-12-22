@@ -722,15 +722,10 @@ def elabExpr : Nat → Ast.Expr → E EV
     | .member e arrow f =>
       let v ← (if arrow then do derefEV (← rval (← elabExpr n e)) else elabExpr n e : E EV)
       -- §6.5.2.3p3: a structure value that is not an lvalue (the result of a
-      -- call, an assignment, `?:` or a comma) is kept in a temporary object
-      -- (§6.2.4p8), whose member the expression designates
-      let v ← (match v.lv, v.t with
-        | false, .composite .. => do
-          let c ← tempVar v.t
-          pure { e := .deref (.comma (.assign v.t (.var c) v.e) (.addrOf (.var c))), t := v.t,
-                 lv := true, temp := true }
-        | _, _ => pure v : E EV)
-      selectMember v f
+      -- call, an assignment, `?:` or a comma)
+      match v.lv, v.t with
+      | false, .composite .. => valMember v f
+      | _, _ => selectMember v f
     | .postfix dec e =>
       let l ← elabExpr n e
       assignOpEV (if dec then .sub else .add) true l { e := .intConst .int 1, t := tInt }

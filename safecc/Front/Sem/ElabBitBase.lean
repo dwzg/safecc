@@ -162,7 +162,7 @@ theorem bfTy_qty : ∀ (e : Ast.Expr), bfBase e = true → ∀ {t : CType} {q : 
       rcases hq : qty dm σ e with _ | ce <;> simp only [hq] at h
       · cases h
       rcases hbase : ce.base false with _ | ⟨_ | _ | _ | _ | _ | _ | ⟨k, tag⟩, q'⟩ <;>
-        simp only [hbase] at h <;> try cases h
+        simp only [hbase, Bool.false_eq_true, ↓reduceIte, rvMem_notlv] at h <;> try cases h
       cases ce with
       | rv _ => simp [Cl.base] at hbase
       | lv t0 q0 =>
@@ -224,7 +224,7 @@ theorem qty_bfBase : ∀ (e : Ast.Expr), bfBase e = true → ∀ {t : CType} {q 
     rcases hq : qty dm σ e with _ | ce <;> simp only [hq] at h
     · cases h
     rcases hbase : ce.base false with _ | ⟨_ | _ | _ | _ | _ | _ | ⟨k, tag⟩, q'⟩ <;>
-      simp only [hbase] at h <;> try cases h
+      simp only [hbase, Bool.false_eq_true, ↓reduceIte, rvMem_notlv] at h <;> try cases h
     cases ce with
     | rv _ => simp [Cl.base] at hbase
     | lv t0 q0 =>
@@ -452,8 +452,18 @@ theorem qty_bfBase_rv : ∀ (e : Ast.Expr), bfBase e = true → ∀ {t : CType},
     exact qty_bfBase_rv e hb h
   | .member e false f, hb, t, h => by
     simp only [qty] at h
-    repeat' split at h
-    all_goals first | (cases h; done) | (cases h; exact .inl ⟨_, rfl⟩)
+    split at h
+    · rename_i ce hce
+      split at h
+      · repeat' split at h
+        all_goals first | (cases h; done) | (cases h; exact .inl ⟨_, rfl⟩)
+      · -- the member of a value: `e` is none
+        simp only [Bool.false_eq_true, ↓reduceIte, Option.map_eq_some_iff] at h
+        obtain ⟨⟨o, t'⟩, h, -⟩ := h
+        obtain ⟨k, tag, _, _, _, _, _, hc, -⟩ := rvMem_some _ _ h
+        cases hc
+        rcases qty_bfBase_rv e (by simpa [bfBase] using hb) hce with ⟨_, h⟩ | ⟨_, _, h⟩ <;> cases h
+    · cases h
   | .member _ true _, hb, _, _ | .const _, hb, _, _ | .string _, hb, _, _
   | .unary .., hb, _, _ | .binary .., hb, _, _ | .cond .., hb, _, _
   | .assign .., hb, _, _ | .comma .., hb, _, _ | .call .., hb, _, _
@@ -614,7 +624,6 @@ theorem elab_bfRead (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {arrow : B
         rw [derefEV_eq tc (σ := σ) (by simpa using hw.2) sc hac.guard] at h1
         cases h1
         dsimp only at he
-        simp only [StateT.pure, pure, Except.pure] at he
         exact ⟨_, _, kc, rfl, he, (LEv.deref evc).mono fun m _ w hw => by simpa using hw, hw.1,
           by simpa [effectFree] using hfa⟩
       · cases hbase
@@ -1703,7 +1712,6 @@ theorem elab_bfLvA (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {f : String
   rw [derefEV_eq tc (σ := σ) (by simpa using hw.2) _ hac.guard] at h1
   cases h1
   dsimp only at he
-  simp only [StateT.pure, pure, Except.pure] at he
   obtain ⟨rn, tr, hr, hsel⟩ := selectMember_bits (v := ⟨(Expr.load va.t va.e).deref,
     .composite k tag, true, q.const, q.volatile, false, false, false, none⟩) hac rfl hbf
   rw [hsel] at he

@@ -4932,4 +4932,39 @@ int main(void) { struct cfg c = { \"ab\", 5, { 1, \"xy\" }, { 2, \"pqrs\" }, 0 }
 #guard lunitOf "struct s { char a[300]; char b; }; unsigned char o = (unsigned char)&((struct s *)0)->b; int main(void) { return o; }" == none
 #guard lunitOf "struct s { int a[3]; }; unsigned long o = (unsigned long)&((struct s *)0)->a[1]; int main(void) { return o; }" == none
 
+-- a member of a structure or union value that is no lvalue (§6.5.2.3p3):
+-- of the result of an assignment, of `?:` and of a comma
+def rvMember : String := "struct in { short h; char *s; }; struct P { int x; long y; struct in i; char c[3]; }; union U { int a; unsigned char b[4]; };
+static struct P a = { 1, 2, { 3, \"k\" }, \"ab\" }, b = { 10, 20, { 30, \"z\" }, \"cd\" }; static struct P mk(int n) { struct P r = { n, n + 1, { 7, \"q\" }, \"xy\" }; return r; }
+int main(void) { struct P t, u, *p = &t; union U v = { 5 }, w = { 9 }; int n = 0, r = 0;
+  r += (n ? a : b).x; r += (int)(t = a).y; r += (n++, *p).i.h; r += (n ? *p : b).i.s[0] == 'k'; r += (t = u = b).i.h; r += (v = w).a;
+  if ((t = mk(40)).y == 41) r += t.x; r += (r > 0 ? (t.x = 3, t) : u).x; r += (t.i = b.i).h + ((u = t).i.s == t.i.s); return r; }"
+#guard lunitOf rvMember == some ["mk", "main"]
+#guard coreRun rvMember == some 129
+-- a member of the value is no lvalue: it cannot be assigned (§6.5.16p2)
+#guard bothReject "struct P { int x; } a, b; int main(void) { (a = b).x = 3; return 0; }"
+#guard bothReject "struct P { int x; } a, b; int main(void) { return *&(1 ? a : b).x; }"
+-- the surface value, a value of the member's type; the assignment and
+-- another modification of the object are unsequenced (§6.5p2); a bit-field
+-- of a value is outside
+def asgB : Ast.Expr := setB g' (.unary "*" pg')
+#guard qty dm σB (mem asgB "c") matches some (.rv (.int .int))
+#guard bval (mem asgB "c") (mem g' "c") == some (7, 7)
+#guard bval (mem (.comma (setB (mem g' "c") (c 9)) g') "c") (mem g' "c") == some (9, 9)
+#guard bval (mem (.cond (c 0) g' (.unary "*" pg')) "c") (c 1) == some (7, 1)
+#guard bunseq (bin .add (mem asgB "c") (setB (mem g' "c") (c 1)))
+#guard (qty dm σB (mem asgB "a")).isNone
+-- an object must be initialized to have a member's value (§6.3.2.1p2)
+#guard lunitOf "struct P { int x, y; }; int main(void) { struct P a, b; b.x = 1; return (a = b).y; }" == some ["main"]
+#guard coreRun "struct P { int x, y; }; int main(void) { struct P a, b; b.x = 1; return (a = b).y; }" == none
+#guard coreRun "struct P { int x, y; }; int main(void) { struct P a, b; b.x = 1; return (a = b).x; }" == some 1
+-- the member of the result of a call needs an object of its own (§6.2.4p8),
+-- and so does an array member (§6.3.2.1p3): not in the fragment
+#guard lunitOf "struct P { int x; }; static struct P f(void) { struct P a = { 1 }; return a; } int main(void) { return f().x; }" == none
+#guard lunitOf "struct P { char c[3]; }; int main(void) { struct P a = { \"ab\" }, b = a; return (a = b).c[0]; }" == none
+-- nor is the value of an assignment through a pointer: the elaborator
+-- would evaluate the pointer twice
+#guard lunitOf "struct P { int x; }; int main(void) { struct P a = { 1 }, b = { 2 }, *p = &a; return (*p = b).x; }" == none
+#guard coreRun "struct P { int x; }; int main(void) { struct P a = { 1 }, b = { 2 }, *p = &a; return (*p = b).x; }" == some 2
+
 end SemTests

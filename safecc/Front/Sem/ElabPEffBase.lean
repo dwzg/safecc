@@ -2033,7 +2033,12 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
   | .member e arrow f, c, h => by
     simp only [qty] at h
     repeat' split at h
-    all_goals first | (cases h; done) | (cases h; first | rfl | assumption)
+    all_goals first
+      | (cases h; done)
+      | (cases h; first | rfl | assumption)
+      | (obtain ⟨⟨o, t⟩, hr, rfl⟩ := Option.map_eq_some_iff.1 h
+         obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, ho, _⟩ := rvMem_some _ _ hr
+         exact ho)
   | .assign op l r, c, h => by
     have wl : ∀ {t q}, qty dm σ l = some (.lv t q) → objTy σ.tags t = true :=
       fun hl => qty_wf l hl
@@ -2214,19 +2219,31 @@ def isNullVoidE : Expr → Bool
   | .nullPtr t => t == .pointer {} .void
   | _ => false
 
+/-- The elaborator knows the address of the object that a value of a
+structure or union type, which it gives for `e`, is the value of
+(`Elab.valAddr`), where `e` is no call (`aggE`). -/
+def aggOk (e : Ast.Expr) (v : EV) : Bool :=
+  match v.t with
+  | .composite k tag => !aggE e || (valAddr k tag v.e).isSome
+  | _ => true
+
 /-- A value the elaborator gives for the expression `e` and marks as a
 null pointer constant of type `void *` (`nullVoid`, §6.3.2.3p3) has that
-type, is the null pointer of it, and `e` is a cast (`castE`). -/
+type, is the null pointer of it, and `e` is a cast (`castE`). And a value of
+a structure or union type is that of an object of which the elaborator knows
+the address (`Elab.valAddr`), where `e` is no call (`aggE`). -/
 def NVOk (e : Ast.Expr) (v : EV) : Bool :=
-  !v.nullVoid || (v.t == .pointer {} .void && isNullVoidE v.e && castE e)
+  (!v.nullVoid || (v.t == .pointer {} .void && isNullVoidE v.e && castE e)) && aggOk e v
 
 theorem NVOk.int {e : Ast.Expr} {v : EV} {k : IntKind} (h : NVOk e v = true)
     (ht : v.t = .int k) : v.nullVoid = false := by
-  simpa [NVOk, ht] using h
+  simp only [NVOk, ht, Bool.and_eq_true] at h
+  simpa using h.1
 
 theorem NVOk.null {e : Ast.Expr} {v : EV} (h : NVOk e v = true) (hn : v.nullVoid = true) :
     v.t = .pointer {} .void ∧ v.e = .nullPtr (.pointer {} .void) := by
   simp only [NVOk, hn, Bool.not_true, Bool.false_or, Bool.and_eq_true, beq_iff_eq] at h
+  replace h := h.1
   refine ⟨h.1.1, ?_⟩
   have h2 := h.1.2
   generalize v.e = x at h2 ⊢
@@ -2234,7 +2251,60 @@ theorem NVOk.null {e : Ast.Expr} {v : EV} (h : NVOk e v = true) (hn : v.nullVoid
 
 theorem NVOk.cast {e : Ast.Expr} {v : EV} (h : NVOk e v = true) (hc : castE e = false) :
     v.nullVoid = false := by
-  simpa [NVOk, hc] using h
+  simp only [NVOk, hc, Bool.and_eq_true] at h
+  simpa using h.1
+
+/-- The address of the object a value of a structure or union type is the
+value of (`aggOk`). -/
+theorem NVOk.agg {e : Ast.Expr} {v : EV} {k : CompositeKind} {tag : String}
+    (h : NVOk e v = true) (ht : v.t = .composite k tag) (ha : aggE e = true) :
+    ∃ a, valAddr k tag v.e = some a := by
+  simp only [NVOk, aggOk, ht, ha, Bool.and_eq_true, Bool.not_true, Bool.false_or] at h
+  exact Option.isSome_iff_exists.1 h.2
+
+/-- A value of a type that is no structure or union type, and that is not
+marked as a null pointer constant. -/
+theorem NVOk.ofT {e : Ast.Expr} {v : EV} {t : CType} (hn : v.nullVoid = false) (ht : v.t = t)
+    (hc : compTy t = false) : NVOk e v = true := by
+  subst ht
+  unfold NVOk aggOk
+  cases h : v.t <;> simp_all [compTy]
+
+/-- `e, b` has the value of `b` (§6.5.17p2). -/
+theorem aggOk_comma {a b : Ast.Expr} {v : EV} {ea : Expr} (h : NVOk b v = true) :
+    aggOk (.comma a b) { e := .comma ea v.e, t := v.t } = true := by
+  simp only [NVOk, Bool.and_eq_true] at h
+  replace h := h.2
+  unfold aggOk at h ⊢
+  cases hv : v.t <;> simp_all [aggE, valAddr]
+
+/-- `c ? a : b` has the value of `a` or `b` (§6.5.15p4). -/
+theorem aggOk_cond {c a b : Ast.Expr} {va vb : EV} {k : CompositeKind} {tag : String} {ec : Expr}
+    (ha : NVOk a va = true) (ta : va.t = .composite k tag) (hb : NVOk b vb = true)
+    (tb : vb.t = .composite k tag) :
+    aggOk (.cond c a b) { e := .cond ec va.e vb.e, t := .composite k tag } = true := by
+  simp only [aggOk, aggE]
+  cases h1 : aggE a
+  · simp
+  cases h2 : aggE b
+  · simp
+  obtain ⟨x, hx⟩ := NVOk.agg ha ta h1
+  obtain ⟨y, hy⟩ := NVOk.agg hb tb h2
+  simp [valAddr, hx, hy]
+
+/-- `l = r` has the value of the object `l` designates, after the assignment
+(§6.5.16p3). -/
+theorem aggOk_assign {op : String} {l r : Ast.Expr} {v : EV} {k : CompositeKind} {tag : String}
+    {er : Expr} (ht : v.t = .composite k tag) (h : bfBase l = true → simpleLv v.e = true) :
+    aggOk (.assign op l r) { e := .assign v.t v.e er, t := v.t } = true := by
+  simp only [aggOk, ht, aggE]
+  cases hb : bfBase l
+  · simp
+  · simp [valAddr, h hb]
+
+/-- A value that is not marked as a null pointer constant. -/
+theorem NVOk.of {e : Ast.Expr} {v : EV} (hn : v.nullVoid = false) (h : aggOk e v = true) :
+    NVOk e v = true := by simp [NVOk, hn, h]
 
 /-- A value converted as if by assignment to its own pointer type
 (§6.5.16.1p1, p2): the elaborator leaves it as it is. -/
@@ -2352,7 +2422,8 @@ theorem rval_qval (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl} {s 
       obtain ⟨ci, hci⟩ := hw
       have hsa : sizeAlign dm σ.tags (.composite k tag) = some (ci.size, ci.align) := by
         simp [sizeAlign, hci]
-      refine ⟨{ e := .load (.composite k tag) v.e, t := .composite k tag }, ?_, rfl, rfl, rfl, rfl, ?_⟩
+      refine ⟨{ e := .load (.composite k tag) v.e, t := .composite k tag }, ?_, rfl, rfl,
+        NVOk.of rfl (by simp [aggOk, valAddr]), rfl, ?_⟩
       · unfold rval
         simp [hf, hl, hb, ht, pure, StateT.pure, Except.pure, isComplete, bind, StateT.bind,
           get, getThe, MonadStateOf.get, StateT.get, Except.bind, ha.dm, ha.tenv, hsa]
@@ -3118,14 +3189,14 @@ theorem QResB.rval_nv (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl}
     {s s1 s2 : Elab.St} {v0 v : EV} (ha : PAgrees dm σ s ctx env) (hp : qty dm σ e = some c)
     (h : QResB dm σ ctx env e s v0 s1 c) (hr : Elab.rval v0 s1 = .ok (v, s2)) :
     NVOk e v = true := by
-  rcases h with h | ⟨-, k, rfl, hk, v', h1, -, -, h3, -⟩ | ⟨-, t, rfl, hk, hf, -⟩
+  rcases h with h | ⟨-, k, rfl, hk, v', h1, -, -, h3, h4, -⟩ | ⟨-, t, rfl, hk, hf, -⟩
   · exact h.rval_nv hs hc ha hp hr
   · rw [h1] at hr
     cases hr
-    simp [NVOk, h3]
+    simp [NVOk, h3, aggOk, h4]
   · rw [rval_fn hf] at hr
     cases hr
-    simp [NVOk]
+    simp [NVOk, aggOk]
 
 theorem qtyArgs_length : ∀ (as : List Ast.Expr) (ts : List CType),
     qtyArgs dm σ as ts = true → as.length = ts.length

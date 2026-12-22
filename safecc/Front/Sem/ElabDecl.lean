@@ -1210,6 +1210,8 @@ theorem bfOf_erase : bfOf dm σ.erase = bfOf dm σ := rfl
 
 theorem member_erase : σ.erase.member? = σ.member? := member_congr rfl rfl rfl rfl
 
+theorem rvMem_erase : rvMem dm σ.erase = rvMem dm σ := rvMem_congr dm member_erase rfl
+
 theorem bfTy_erase : ∀ e : Ast.Expr, bfTy σ.erase e = bfTy σ e
   | .ident x => by
     simp only [bfTy]
@@ -1281,7 +1283,7 @@ theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
     | (rw [qtyTab, qtyTab]; simp_all; done)
     | (rw [qty, qty]; simp_all [castCl_erase, PDen.erase, constFree_erase, nullConst_erase,
         callCl_erase, vcallB_erase, voidNull_erase, bfOf_erase, qbfAsg_erase, member_erase,
-        fnDes_erase]; done)
+        rvMem_erase, fnDes_erase]; done)
     -- the comma operator, whose left operand is a void expression
     | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,
         vcallOk_not, voidArg_not, castCl_erase]; done)
