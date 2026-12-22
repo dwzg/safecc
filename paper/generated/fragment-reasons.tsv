@@ -2,7 +2,7 @@
 # hypothesis of elabUnit_compile_exit that fails (RV64) and, where it is lunit,
 # the first construct the surface semantics rejects (paper/tools/Why.lean).
 path	stage	category	line	detail
-tests/Run/algorithms.c	lunit	expr:assign-types	44	statement: r = mul(r, a) [struct .anon.b1 = struct .anon.b1]
+tests/Run/algorithms.c	lunit	expr:assign-types	44	statement: r = mul(r, a) [struct .anon.b2 = struct .anon.b2]
 tests/Run/alignas.c	lunit	file:struct-definition	6	struct s {..} 
 tests/Run/anonymous.c	lunit	init:list	16	h : struct v
 tests/Run/arith.c	inside	inside	0	
