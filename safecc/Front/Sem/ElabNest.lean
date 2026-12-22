@@ -477,9 +477,9 @@ theorem lmbase_cases {st : String → Option (CompositeKind × String)}
   · rw [hb] at h
     exact .inl h
 
-theorem lfield_memSpecs {st : String → Option (CompositeKind × String)}
+theorem lfield_memSpecs {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {d : Ast.StructDecl} {m : LMem}
-    (h : lfield st td d = some m) :
+    (h : lfield sz st td d = some m) :
     ∃ specs ds t0 c0, d = .field specs ds ∧ MemSpecs st td specs t0 c0 := by
   cases m with
   | plain x t c =>
@@ -499,9 +499,9 @@ theorem lfield_memSpecs {st : String → Option (CompositeKind × String)}
 
 /-- A member declaration of the fragment in a block (`LMem.inBlock`) has
 specifiers of `lbaseP`: a member of a floating type is not one. -/
-theorem lfield_lbaseP {dm : DataModel} {E : TypeEnv} {st : String → Option (CompositeKind × String)}
+theorem lfield_lbaseP {sz : Ast.Expr → Option Int} {dm : DataModel} {E : TypeEnv} {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {d : Ast.StructDecl} {m : LMem}
-    (h : lfield st td d = some m) (hok : lmemOk dm E m = true) (hin : m.inBlock = true) :
+    (h : lfield sz st td d = some m) (hok : lmemOk dm E m = true) (hin : m.inBlock = true) :
     ∃ specs ds ps t0 c0, d = .field specs ds ∧ lbaseP st td specs ps = some (t0, c0) := by
   have hl : ∀ {specs t c}, lbase st td specs = some (t, c) → lbaseP st td specs [] = some (t, c) := by
     intro specs t c h

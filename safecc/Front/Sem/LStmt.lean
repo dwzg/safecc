@@ -554,18 +554,18 @@ declaration of the fragment (§6.7.2.1p1): as in a declaration of the
 fragment (`ldeclr`), so that a member may be a pointer to a function; or
 of the real floating type the specifiers name (`lmbase`), an identifier
 with pointer declarators whose qualifiers are `const` and array
-declarators (`ldirect`). Its identifier, its type, and whether it is
+declarators (`ldirect`, whose sizes `sz` gives). Its identifier, its type, and whether it is
 `const`-qualified (§6.7.3). -/
-def lmdeclr (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool))
+def lmdeclr (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool))
     (specs : List Ast.Spec) (d : Ast.Declarator) : Option (String × CType × Bool) :=
-  match ldeclr litSize st td specs d with
+  match ldeclr sz st td specs d with
   | some r => some r
   | none =>
     match lmbase st td specs, d with
     | some tc0, .mk ptrs dd =>
       if ptrs.all (·.all (· == "const")) then
         let tc := ptrDecl tc0 ptrs
-        (ldirect litSize tc.1 dd).map fun (x, t) => (x, t, tc.2)
+        (ldirect sz tc.1 dd).map fun (x, t) => (x, t, tc.2)
       else none
     | none, _ => none
 
@@ -717,18 +717,18 @@ member declarator. Without a width (§6.7.2.1p9), a declarator as in a
 declaration of the fragment (`lmdeclr`): its
 identifier, its type, and whether it is `const`-qualified (§6.7.3); an
 array of unknown size is a flexible array member (§6.7.2.1p18,
-`flexOr`). With a width, an integer constant (§6.7.2.1p4, `litSize`), a bit-field
+`flexOr`). With a width, an integer constant expression (§6.7.2.1p4, `sz`), a bit-field
 of an integer type, `const`-qualified or not, with an identifier
 or without (§6.7.2.1p12). Without a declarator, an anonymous structure
 or union (§6.7.2.1p13), `const`-qualified or not: `lfields` reads the definition of a structure or
 union type without a tag (`ldefine`) and then the member declaration as
 with the type the name `tagOf none` names, which no tag of the source
 is (§6.4.2.1p1). -/
-def lfield (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool)) :
+def lfield (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool)) :
     Ast.StructDecl → Option LMem
-  | .field specs [.mk d none] => (lmdeclr st td specs d).map fun (x, t, c) => flexOr x t c
+  | .field specs [.mk d none] => (lmdeclr sz st td specs d).map fun (x, t, c) => flexOr x t c
   | .field specs [.mk (.mk [] dd) (some we)] =>
-    match lbase st td specs, litSize we with
+    match lbase st td specs, sz we with
     | some (.int k, q), some w =>
       if 0 ≤ w then
         match dd with
@@ -1078,7 +1078,9 @@ def ldefine (dm : DataModel) (blk : Bool) (σ : PEnv) (u : Bool) :
 /-- The member declarations `members` of a structure or union type, at
 file scope or, if `blk`, in a block, one after the other, with the
 identifiers in scope `σ`: each a member declaration of the fragment
-(`lfield`, with the typedef names in scope at file scope, §6.7.8p3), of
+(`lfield`, with the typedef names in scope at file scope, §6.7.8p3, and
+the enumeration constants there in the sizes of arrays and the widths of
+bit-fields, §6.6p6, `lsize`), of
 a member of an object type of the fragment with the types in scope
 there (`lmemOk`, §6.7.2.1p3), not a flexible array member in a block
 (`LMem.inBlock`);
@@ -1099,7 +1101,7 @@ def lfields (dm : DataModel) (blk : Bool) (σ : PEnv) :
           (σ1, Ast.StructDecl.field [.qual "const", .suRef u (tagOf tag)] ds)
       | _ => some (σ, .field specs ds)) with
     | some (σ1, d) =>
-      match lfield σ1.stags (if blk then fun _ => none else σ1.tds) d with
+      match lfield (lsize dm (if blk then fun _ => none else σ1.ecs)) σ1.stags (if blk then fun _ => none else σ1.tds) d with
       | some m =>
         if lmemOk dm σ1.tags m && (!blk || m.inBlock) then
           (lfields dm blk σ1 rest).map fun r => (r.1, m :: r.2)
@@ -2028,7 +2030,7 @@ def lfstep (dm : DataModel) (blk : Bool) (σ : PEnv) : Ast.StructDecl → Option
           (σ1, Ast.StructDecl.field [.qual "const", .suRef u (tagOf tag)] ds)
       | _ => some (σ, .field specs ds)) with
     | some (σ1, d) =>
-      match lfield σ1.stags (if blk then fun _ => none else σ1.tds) d with
+      match lfield (lsize dm (if blk then fun _ => none else σ1.ecs)) σ1.stags (if blk then fun _ => none else σ1.tds) d with
       | some m => if lmemOk dm σ1.tags m && (!blk || m.inBlock) then some (σ1, m) else none
       | none => none
     | none => none
@@ -2040,15 +2042,15 @@ theorem lfields_cons_eq (blk : Bool) (σ : PEnv) (d : Ast.StructDecl) (rest : Li
   cases d with
   | assert => simp [lfields, lfstep]
   | field specs ds =>
-    have hsimp : ∀ (σ1 : PEnv) (d : Ast.StructDecl), (match lfield σ1.stags (if blk then fun _ => none else σ1.tds) d with
+    have hsimp : ∀ (σ1 : PEnv) (d : Ast.StructDecl), (match lfield (lsize dm (if blk then fun _ => none else σ1.ecs)) σ1.stags (if blk then fun _ => none else σ1.tds) d with
         | some m => if lmemOk dm σ1.tags m && (!blk || m.inBlock) then
             (lfields dm blk σ1 rest).map fun (r : PEnv × List LMem) => (r.1, m :: r.2) else none
-        | none => none) = ((match lfield σ1.stags (if blk then fun _ => none else σ1.tds) d with
+        | none => none) = ((match lfield (lsize dm (if blk then fun _ => none else σ1.ecs)) σ1.stags (if blk then fun _ => none else σ1.tds) d with
           | some m => if lmemOk dm σ1.tags m && (!blk || m.inBlock) then some (σ1, m) else none
           | none => none).bind fun (r : PEnv × LMem) =>
             (lfields dm blk r.1 rest).map fun (r' : PEnv × List LMem) => (r'.1, r.2 :: r'.2)) := by
       intro σ1 d
-      cases lfield σ1.stags (if blk then fun _ => none else σ1.tds) d with
+      cases lfield (lsize dm (if blk then fun _ => none else σ1.ecs)) σ1.stags (if blk then fun _ => none else σ1.tds) d with
       | none => rfl
       | some m => simp only; split <;> simp
     by_cases hn : ∃ u tag ms, specs = [.su u tag ms]
@@ -2094,7 +2096,7 @@ of the fragment, or one that defines a type (`ldefine`) and declares a
 member of it, as with its name. -/
 theorem lfstep_some {blk : Bool} {σ σ1 : PEnv} {d : Ast.StructDecl} {m : LMem}
     (h : lfstep dm blk σ d = some (σ1, m)) :
-    ∃ d', lfield σ1.stags (if blk then fun _ => none else σ1.tds) d' = some m ∧ lmemOk dm σ1.tags m = true ∧
+    ∃ d', lfield (lsize dm (if blk then fun _ => none else σ1.ecs)) σ1.stags (if blk then fun _ => none else σ1.tds) d' = some m ∧ lmemOk dm σ1.tags m = true ∧
       (blk = true → m.inBlock = true) ∧
       ((σ1 = σ ∧ d' = d) ∨ ∃ u tag members ds pre, SuPre pre ∧ d = .field (pre ++ [.su u tag members]) ds ∧
         ldefine dm blk σ u tag members = some σ1 ∧ d' = .field (pre ++ [.suRef u (tagOf tag)]) ds) := by
@@ -2137,7 +2139,7 @@ theorem lfstep_some {blk : Bool} {σ σ1 : PEnv} {d : Ast.StructDecl} {m : LMem}
   rcases o with _ | ⟨σ1', d'⟩
   · cases h
   · simp only at h
-    rcases hm : lfield σ1'.stags (if blk then fun _ => none else σ1'.tds) d' with _ | m'
+    rcases hm : lfield (lsize dm (if blk then fun _ => none else σ1'.ecs)) σ1'.stags (if blk then fun _ => none else σ1'.tds) d' with _ | m'
     · rw [hm] at h; cases h
     · rw [hm] at h
       simp only at h
@@ -2444,7 +2446,7 @@ theorem lfstep_field (dm : DataModel) (blk : Bool) (σ : PEnv) (specs : List Ast
         (ldefine dm blk σ u tag ms).map fun σ1 =>
           (σ1, Ast.StructDecl.field [.qual "const", .suRef u (tagOf tag)] ds)
       | _ => some (σ, .field specs ds)).bind fun r =>
-        match lfield r.1.stags (if blk then fun _ => none else r.1.tds) r.2 with
+        match lfield (lsize dm (if blk then fun _ => none else r.1.ecs)) r.1.stags (if blk then fun _ => none else r.1.tds) r.2 with
         | some m => if lmemOk dm r.1.tags m && (!blk || m.inBlock) then some (r.1, m) else none
         | none => none := by
   simp only [lfstep]
@@ -2513,7 +2515,7 @@ theorem lfields_withTy (dm : DataModel) : ∀ (σ τ : PEnv) (members : List Ast
     funext r
     obtain ⟨σ1, d⟩ := r
     simp only [Function.comp_def, PEnv.withTy_stags, PEnv.withTy_tags, ↓reduceIte]
-    cases lfield σ1.stags (fun _ => none) d with
+    cases lfield (lsize dm fun _ => none) σ1.stags (fun _ => none) d with
     | none => rfl
     | some m =>
       simp only

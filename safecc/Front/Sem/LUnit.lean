@@ -28,27 +28,49 @@ theorem bind_ids_ne {σ : PEnv} {x y : String} {d : PDen} (h : y ≠ x) :
 theorem bind_ids_self {σ : PEnv} {x : String} {d : PDen} : (σ.bind x d).ids x = some d := by
   simp [PEnv.bind]
 
+theorem ltagStatic_some {σ σ1 : PEnv} {pre : List Ast.Spec} {u : Bool} {tag : Option String}
+    {members : List Ast.StructDecl} {ds : List Ast.InitDeclarator}
+    {r : Option (String × CType × Bool × Option Ast.Init)}
+    (h : ltagStatic dm σ pre u tag members ds = some (σ1, r)) :
+    ldefine dm false σ u tag members = some σ1 ∧ ds ≠ [] ∧ ∃ r', r = some r' ∧
+      ldecl dm σ1.ecs σ1.stags (fun _ => none) (.decl (pre ++ [.suRef u (tagOf tag)]) ds) = some r' ∧
+      (r'.2.2.2.isNone && lincomplete r'.2.1) = false := by
+  unfold ltagStatic at h
+  split at h
+  · cases h
+  · rename_i dsx σ2 h2 hne
+    split at h
+    · rename_i r' h3
+      split at h
+      · cases h
+      · rename_i hn
+        simp only [Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        exact ⟨h2, hne, r', rfl, h3, by simpa using hn⟩
+    · cases h
+  · cases h
+
 theorem ltagDecl_some {σ σ1 : PEnv} {dcl : Ast.Decl}
     {r : Option (String × CType × Bool × Option Ast.Init)} (h : ltagDecl dm σ dcl = some (σ1, r)) :
-    ∃ u tag members ds, ldefine dm false σ u tag members = some σ1 ∧
-      ((dcl = .decl [.su u tag members] ds ∧
-        ((ds = [] ∧ tag.isSome = true ∧ r = none) ∨
+    ∃ u tag members ds pre, SuPre pre ∧ ldefine dm false σ u tag members = some σ1 ∧
+      ((dcl = .decl (pre ++ [.su u tag members]) ds ∧
+        ((pre = [] ∧ ds = [] ∧ tag.isSome = true ∧ r = none) ∨
           (ds ≠ [] ∧ ∃ r', r = some r' ∧
-            ldecl dm σ1.ecs σ1.stags (fun _ => none) (.decl [.suRef u (tagOf tag)] ds) = some r'))) ∨
-       (dcl = .decl [.storage "static", .su u tag members] ds ∧ ds ≠ [] ∧ ∃ r', r = some r' ∧
-          ldecl dm σ1.ecs σ1.stags (fun _ => none) (.decl [.suRef u (tagOf tag)] ds) = some r' ∧
+            ldecl dm σ1.ecs σ1.stags (fun _ => none) (.decl (pre ++ [.suRef u (tagOf tag)]) ds) = some r'))) ∨
+       (dcl = .decl (.storage "static" :: (pre ++ [.su u tag members])) ds ∧ ds ≠ [] ∧ ∃ r', r = some r' ∧
+          ldecl dm σ1.ecs σ1.stags (fun _ => none) (.decl (pre ++ [.suRef u (tagOf tag)]) ds) = some r' ∧
           (r'.2.2.2.isNone && lincomplete r'.2.1) = false)) := by
   unfold ltagDecl at h
   split at h
   · rename_i u tag members ds
-    refine ⟨u, tag, members, ds, ?_⟩
+    refine ⟨u, tag, members, ds, [], .inl rfl, ?_⟩
     split at h
     · rename_i σ2 h2
       split at h
       · rename_i ht
         simp only [Option.some.injEq, Prod.mk.injEq] at h
         obtain ⟨rfl, rfl⟩ := h
-        exact ⟨h2, .inl ⟨rfl, .inl ⟨rfl, ht, rfl⟩⟩⟩
+        exact ⟨h2, .inl ⟨rfl, .inl ⟨rfl, rfl, ht, rfl⟩⟩⟩
       · cases h
     · rename_i dsx σ2 h2 hne
       obtain ⟨r', h3, h4⟩ := Option.map_eq_some_iff.1 h
@@ -57,26 +79,27 @@ theorem ltagDecl_some {σ σ1 : PEnv} {dcl : Ast.Decl}
       exact ⟨h2, .inl ⟨rfl, .inr ⟨hne, r', rfl, h3⟩⟩⟩
     · cases h
   · rename_i u tag members ds
-    refine ⟨u, tag, members, ds, ?_⟩
+    obtain ⟨h1, h2⟩ := ltagStatic_some h
+    exact ⟨u, tag, members, ds, [], .inl rfl, h1, .inr ⟨rfl, h2⟩⟩
+  · rename_i u tag members ds
+    obtain ⟨h1, h2⟩ := ltagStatic_some h
+    exact ⟨u, tag, members, ds, [.qual "const"], .inr rfl, h1, .inr ⟨rfl, h2⟩⟩
+  · rename_i u tag members ds
+    refine ⟨u, tag, members, ds, [.qual "const"], .inr rfl, ?_⟩
     split at h
     · cases h
     · rename_i dsx σ2 h2 hne
-      split at h
-      · rename_i r' h3
-        split at h
-        · cases h
-        · rename_i hn
-          simp only [Option.some.injEq, Prod.mk.injEq] at h
-          obtain ⟨rfl, rfl⟩ := h
-          exact ⟨h2, .inr ⟨rfl, hne, r', rfl, h3, by simpa using hn⟩⟩
-      · cases h
+      obtain ⟨r', h3, h4⟩ := Option.map_eq_some_iff.1 h
+      simp only [Prod.mk.injEq] at h4
+      obtain ⟨rfl, rfl⟩ := h4
+      exact ⟨h2, .inl ⟨rfl, .inr ⟨hne, r', rfl, h3⟩⟩⟩
     · cases h
   · cases h
 
 theorem ltagDecl_ids {σ σ1 : PEnv} {dcl : Ast.Decl}
     {r : Option (String × CType × Bool × Option Ast.Init)} (h : ltagDecl dm σ dcl = some (σ1, r)) :
     σ1.ids = σ.ids ∧ σ1.ret = σ.ret ∧ σ1.call = σ.call := by
-  obtain ⟨u, tag, members, ds, h2, _⟩ := ltagDecl_some h
+  obtain ⟨u, tag, members, ds, _, _, h2, _⟩ := ltagDecl_some h
   exact (ldefine_ids h2).imp id (.imp id (·.1))
 
 theorem lenumObj_some {σ σ1 : PEnv} {dcl : Ast.Decl}

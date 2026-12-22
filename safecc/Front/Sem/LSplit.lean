@@ -179,9 +179,9 @@ theorem lmbase_single {st : String → Option (CompositeKind × String)}
     · exact primSpecs_single _ _ hp
   · exact lbase_single hb
 
-theorem lfield_single {st : String → Option (CompositeKind × String)}
+theorem lfield_single {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {m : Ast.StructDecl}
-    {r : LMem} (h : lfield st td m = some r) : fieldsSingle [m] = true := by
+    {r : LMem} (h : lfield sz st td m = some r) : fieldsSingle [m] = true := by
   unfold lfield at h
   split at h
   · obtain ⟨r', h1, -⟩ := Option.map_eq_some_iff.1 h
@@ -242,7 +242,8 @@ theorem ldecl_suRef_len {dm : DataModel} {ec : String → Option Int} {st : Stri
     {td : String → Option (CType × Bool)}
     {u : Bool} {x : String} {ds : List Ast.InitDeclarator}
     {r : String × CType × Bool × Option Ast.Init}
-    (h : ldecl dm ec st td (.decl [.suRef u x] ds) = some r) : ds.length ≤ 1 := by
+    {pre : List Ast.Spec} (_ : SuPre pre)
+    (h : ldecl dm ec st td (.decl (pre ++ [.suRef u x]) ds) = some r) : ds.length ≤ 1 := by
   have := ldecl_single h
   simp only [declSingle, Bool.and_eq_true, decide_eq_true_eq] at this
   exact this.1
@@ -281,16 +282,16 @@ end
 theorem ltagDecl_single {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
     {o : Option (String × CType × Bool × Option Ast.Init)} (h : ltagDecl dm σ d = some (σ1, o)) :
     declSingle d = true := by
-  obtain ⟨u, tag, members, ds, hd, ⟨rfl, hr⟩ | ⟨rfl, -, r', -, hr, -⟩⟩ := ltagDecl_some h
+  obtain ⟨u, tag, members, ds, pr, hpr, hd, ⟨rfl, hr⟩ | ⟨rfl, -, r', -, hr, -⟩⟩ := ltagDecl_some h
   · have hf := ldefine_single hd
     have hl : ds.length ≤ 1 := by
-      rcases hr with ⟨rfl, -, -⟩ | ⟨-, r', -, hr⟩
+      rcases hr with ⟨-, rfl, -, -⟩ | ⟨-, r', -, hr⟩
       · simp
-      · exact ldecl_suRef_len hr
-    simp [declSingle, specsSingle, specSingle, hf, hl]
+      · exact ldecl_suRef_len hpr hr
+    rcases hpr with rfl | rfl <;> simp [declSingle, specsSingle, specSingle, hf, hl]
   · have hf := ldefine_single hd
-    have hl : ds.length ≤ 1 := ldecl_suRef_len hr
-    simp [declSingle, specsSingle, specSingle, hf, hl]
+    have hl : ds.length ≤ 1 := ldecl_suRef_len hpr hr
+    rcases hpr with rfl | rfl <;> simp [declSingle, specsSingle, specSingle, hf, hl]
 
 theorem ltagTdef_single {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl} {x : String} {t : CType}
     {c : Bool} (h : ltagTdef dm σ d = some (σ1, x, t, c)) : declSingle d = true := by
@@ -331,7 +332,7 @@ theorem ltagItem_single {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
     · rename_i hd _
       simp only [Option.map_eq_some_iff] at h
       obtain ⟨r, hr, -⟩ := h
-      simp [declSingle, specsSingle, specSingle, defBlock_single hd, ldecl_suRef_len hr]
+      simp [declSingle, specsSingle, specSingle, defBlock_single hd, ldecl_suRef_len (pre := []) (.inl rfl) hr]
     · cases h
   · cases h
 

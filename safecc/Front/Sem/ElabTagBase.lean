@@ -109,10 +109,10 @@ theorem flexOr_bits {x : String} {t : CType} {c : Bool} {y : Option String} {k :
 theorem flexOr_anon {x : String} {t t' : CType} {c q : Bool} : flexOr x t c ≠ .anon t' q := by
   unfold flexOr; split <;> simp
 
-theorem lfield_plain {st : String → Option (CompositeKind × String)}
+theorem lfield_plain {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {d : Ast.StructDecl}
-    {x : String} {t : CType} {c : Bool} (h : lfield st td d = some (.plain x t c)) :
-    ∃ specs dr, d = .field specs [.mk dr none] ∧ lmdeclr st td specs dr = some (x, t, c) := by
+    {x : String} {t : CType} {c : Bool} (h : lfield sz st td d = some (.plain x t c)) :
+    ∃ specs dr, d = .field specs [.mk dr none] ∧ lmdeclr sz st td specs dr = some (x, t, c) := by
   unfold lfield at h
   split at h
   · rename_i specs dr
@@ -133,10 +133,10 @@ theorem lfield_plain {st : String → Option (CompositeKind × String)}
 
 /-- A flexible array member read by `lfield` (§6.7.2.1p18): a declarator
 of an array of unknown size. -/
-theorem lfield_flex {st : String → Option (CompositeKind × String)}
+theorem lfield_flex {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {d : Ast.StructDecl}
-    {x : String} {t : CType} {c : Bool} (h : lfield st td d = some (.flex x t c)) :
-    ∃ specs dr, d = .field specs [.mk dr none] ∧ lmdeclr st td specs dr = some (x, .array t 0, c) := by
+    {x : String} {t : CType} {c : Bool} (h : lfield sz st td d = some (.flex x t c)) :
+    ∃ specs dr, d = .field specs [.mk dr none] ∧ lmdeclr sz st td specs dr = some (x, .array t 0, c) := by
   unfold lfield at h
   split at h
   · rename_i specs dr
@@ -155,11 +155,11 @@ theorem lfield_flex {st : String → Option (CompositeKind × String)}
     · cases h
   · cases h
 
-theorem lfield_bits {st : String → Option (CompositeKind × String)}
+theorem lfield_bits {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {d : Ast.StructDecl}
-    {x : Option String} {k : IntKind} {w : Nat} {q : Bool} (h : lfield st td d = some (.bits x k w q)) :
+    {x : Option String} {k : IntKind} {w : Nat} {q : Bool} (h : lfield sz st td d = some (.bits x k w q)) :
     ∃ specs dd we wi, d = .field specs [.mk (.mk [] dd) (some we)] ∧
-      lbase st td specs = some (.int k, q) ∧ litSize we = some wi ∧ 0 ≤ wi ∧ w = wi.toNat ∧
+      lbase st td specs = some (.int k, q) ∧ sz we = some wi ∧ 0 ≤ wi ∧ w = wi.toNat ∧
       ((∃ y, dd = .ident y ∧ x = some y) ∨ (dd = .none ∧ x = none)) := by
   unfold lfield at h
   split at h
@@ -187,9 +187,9 @@ theorem lfield_bits {st : String → Option (CompositeKind × String)}
     · cases h
   · cases h
 
-theorem lfield_anon {st : String → Option (CompositeKind × String)}
+theorem lfield_anon {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {d : Ast.StructDecl} {t : CType} {q : Bool}
-    (h : lfield st td d = some (.anon t q)) :
+    (h : lfield sz st td d = some (.anon t q)) :
     ∃ specs r k c, d = .field specs [] ∧ suSpecs specs = some r ∧ r.2.1 = anonTag ∧
       lbase st td specs = some (.composite k c, q) ∧ t = .composite k c := by
   unfold lfield at h
