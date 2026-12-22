@@ -115,7 +115,9 @@ def StartInvG (A0 : List Allocation) (F : List (Fun Stmt))
   (∀ c p, s.2.1.lookup c = some p →
     ∃ id a, p.prov = .alloc id ∧ A0.length ≤ id ∧ s.1.allocs[id]? = some a ∧ a.base = p.addr) ∧
   (∀ fd ∈ F, ∃ p id, s.2.1.lookup fd.name = some p ∧ p.prov = .alloc id ∧
-    (s.2.2.zip F.reverse).lookup id = some fd)
+    (s.2.2.zip F.reverse).lookup id = some fd) ∧
+  (∀ id a g, A0.length ≤ id → s.1.allocs[id]? = some a → a.kind = .function g →
+    s.2.1.lookup g = some ⟨.alloc id, a.base⟩ ∧ g ∈ F.map (·.name))
 
 /-- The loop of start-up that allocates the functions `G` (one byte each)
 after the functions `F` keeps `StartInvG`, for functions of distinct
@@ -136,7 +138,7 @@ theorem forIn_funsG (A0 : List Allocation) :
     simp only [List.map_cons, List.forIn_cons] at h
     split at h
     · rename_i m' id ha
-      obtain ⟨a, hal, hid, -, hsz, -⟩ := alloc_eq ha
+      obtain ⟨a, hal, hid, hkd, hsz, -⟩ := alloc_eq ha
       obtain ⟨ext, he, hext⟩ := hi.1
       have hget : m'.allocs[id]? = some a := by
         rw [hal, hid, List.getElem?_append_right (Nat.le_refl _)]; simp
@@ -150,7 +152,34 @@ theorem forIn_funsG (A0 : List Allocation) :
           by rw [hid]; exact Nat.ne_of_lt hi⟩
       have e : F ++ g :: G = (F ++ [g]) ++ G := by simp
       rw [e] at hn ⊢
-      refine forIn_funsG A0 G (F ++ [g]) _ r ⟨⟨ext ++ [a], by rw [hal, he]; simp, ?_⟩, ?_, ?_⟩ hn h
+      have hnd : ∀ fd ∈ F, fd.name ≠ g.name := by
+        intro fd hfd heq
+        rw [List.map_append, List.map_append] at hn
+        have := (List.nodup_append.1 (List.nodup_append.1 hn).1).2.2
+        exact this _ (List.mem_map_of_mem hfd) _ (by simp) heq
+      refine forIn_funsG A0 G (F ++ [g]) _ r ⟨⟨ext ++ [a], by rw [hal, he]; simp, ?_⟩, ?_, ?_, ?_⟩ hn h
+      rotate_left 3
+      · intro i b g' hle hb hk
+        rw [hal] at hb
+        by_cases hi' : i < s.1.allocs.length
+        · rw [List.getElem?_append_left hi'] at hb
+          obtain ⟨h1, h2⟩ := hi.2.2.2 i b g' hle hb hk
+          obtain ⟨fd, hfd, rfl⟩ := List.mem_map.1 h2
+          refine ⟨?_, List.mem_map_of_mem (List.mem_append_left _ hfd)⟩
+          rw [List.lookup_cons, beq_eq_false_iff_ne.2 (hnd fd hfd)]
+          exact h1
+        · rw [List.getElem?_append_right (Nat.le_of_not_lt hi')] at hb
+          have hlt := (List.getElem?_eq_some_iff.1 hb).1
+          simp only [List.length_singleton] at hlt
+          obtain e : i = s.1.allocs.length := by omega
+          rw [e, Nat.sub_self] at hb
+          simp only [List.getElem?_cons_zero, Option.some.injEq] at hb
+          subst hb
+          rw [hkd] at hk
+          cases hk
+          refine ⟨?_, by simp⟩
+          rw [e, ← hid]
+          simp [hget!]
       · intro b hb
         simp only [List.mem_append, List.mem_singleton] at hb
         rcases hb with hb | rfl
@@ -165,16 +194,11 @@ theorem forIn_funsG (A0 : List Allocation) :
           exact Nat.le_add_right _ _
         · obtain ⟨i, b, hpi, hle, hb, hbase⟩ := hi.2.1 c p hp
           exact ⟨i, b, hpi, hle, (hold i b hb).1, hbase⟩
-      · have hnd : ∀ fd ∈ F, fd.name ≠ g.name := by
-          intro fd hfd heq
-          rw [List.map_append, List.map_append] at hn
-          have := (List.nodup_append.1 (List.nodup_append.1 hn).1).2.2
-          exact this _ (List.mem_map_of_mem hfd) _ (by simp) heq
-        intro fd hfd
+      · intro fd hfd
         simp only [List.reverse_append, List.reverse_cons, List.reverse_nil, List.nil_append,
           List.cons_append, List.zip_cons_cons, List.mem_append, List.mem_singleton] at hfd ⊢
         rcases hfd with hfd | rfl
-        · obtain ⟨p, i, hp, hpi, hl⟩ := hi.2.2 fd hfd
+        · obtain ⟨p, i, hp, hpi, hl⟩ := hi.2.2.1 fd hfd
           obtain ⟨j, b, hpj, -, hb, -⟩ := hi.2.1 _ p hp
           rw [hpi] at hpj
           cases hpj
@@ -193,6 +217,8 @@ names (§6.9p3, §6.2.4p2). -/
 theorem forIn_funs :
     ∀ (G F : List (Fun Stmt)) (s r : Mem × List (Ident × Pointer) × List AllocId),
     StartInv F s → ((F ++ G).map (·.name)).Nodup →
+    (∀ id a g, s.1.allocs[id]? = some a → a.kind = .function g →
+      s.2.1.lookup g = some ⟨.alloc id, a.base⟩ ∧ g ∈ F.map (·.name)) →
     forIn (G.map (·.name)) s (fun f (s : Mem × List (Ident × Pointer) × List AllocId) =>
       match s.1.alloc (AllocKind.function f) 1 1 true with
       | some (m', id) =>
@@ -200,13 +226,16 @@ theorem forIn_funs :
           (m', (f, ({ prov := Provenance.alloc id, addr := m'.allocs[id]!.base } : Pointer))
             :: s.2.1, id :: s.2.2))
       | _ => (Except.error Stop.outOfMemory : Except Stop _)) = .ok r →
-    StartInv (F ++ G) r := by
-  intro G F s r hi hn h
-  obtain ⟨⟨ext, he, hext⟩, h2, h3⟩ := forIn_funsG [] G F s r
+    StartInv (F ++ G) r ∧ (∀ id a g, r.1.allocs[id]? = some a → a.kind = .function g →
+      r.2.1.lookup g = some ⟨.alloc id, a.base⟩) := by
+  intro G F s r hi hn hk h
+  obtain ⟨⟨ext, he, hext⟩, h2, h3, h4⟩ := forIn_funsG [] G F s r
     ⟨⟨s.1.allocs, rfl, hi.1⟩, fun c p hp => by
       obtain ⟨id, a, h1, h2, h3⟩ := hi.2.1 c p hp
-      exact ⟨id, a, h1, Nat.zero_le _, h2, h3⟩, hi.2.2⟩ hn h
-  refine ⟨fun a ha => hext a (by simpa [he] using ha), fun c p hp => ?_, h3⟩
+      exact ⟨id, a, h1, Nat.zero_le _, h2, h3⟩, hi.2.2,
+      fun id a g _ ha hg => hk id a g ha hg⟩ hn h
+  refine ⟨⟨fun a ha => hext a (by simpa [he] using ha), fun c p hp => ?_, h3⟩,
+    fun id a g ha hg => (h4 id a g (Nat.zero_le _) ha hg).1⟩
   obtain ⟨id, a, h1, -, h2, h3⟩ := h2 c p hp
   exact ⟨id, a, h1, h2, h3⟩
 
@@ -262,12 +291,12 @@ theorem startProgram_funs {t : Target} {prog : Program} {pf : Platform} {ctx : C
   split at h
   · rename_i mp hmp
     cases h
-    obtain ⟨h1, h2, h3⟩ :=
+    obtain ⟨⟨h1, h2, h3⟩, h4⟩ :=
       forIn_funs prog.funs [] _ r ⟨by simp [Mem.empty], by simp, by simp⟩
-      (by simpa using hn) hr
+      (by simpa using hn) (by simp [Mem.empty]) hr
     simp only [List.nil_append] at h3
     refine ⟨rfl, rfl, rfl, rfl, rfl, hmp,
-      ⟨fun a ha => ?_, h2, forIn_funs_wf _ _ r (by intro a ha; simp [Mem.empty] at ha) hr⟩, h3⟩
+      ⟨fun a ha => ?_, ⟨h2, h4⟩, forIn_funs_wf _ _ r (by intro a ha; simp [Mem.empty] at ha) hr⟩, h3⟩
     rw [h1 a ha]
     exact_mod_cast one_le_maxValue hs
   · cases h
@@ -429,7 +458,7 @@ theorem protectAt_small {ctx : Ctx Stmt} {m : Mem} (p : Pointer) (h : Small dm c
   unfold protectAt
   split
   · rename_i id _
-    refine ⟨fun a ha => ?_, h.2.1.mono fun i a ha => ?_, fun a ha => ?_⟩
+    refine ⟨fun a ha => ?_, h.2.1.keep (fun i a ha => ?_) (fun i a' ha' hl => ?_), fun a ha => ?_⟩
     · obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.1 ha
       have hj' : j < m.allocs.length := by simpa using hj
       have := h.1 _ (List.getElem_mem hj')
@@ -437,7 +466,10 @@ theorem protectAt_small {ctx : Ctx Stmt} {m : Mem} (p : Pointer) (h : Small dm c
       split <;> exact this
     · rw [List.getElem?_modify]
       simp only [ha]
-      split <;> exact ⟨_, rfl, rfl⟩
+      split <;> exact ⟨_, rfl, rfl, rfl⟩
+    · have := (List.getElem?_eq_some_iff.1 ha').1
+      simp only [List.length_modify] at this
+      omega
     · obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.1 ha
       have hj' : j < m.allocs.length := by simpa using hj
       have := h.2.2 _ (List.getElem_mem hj')
@@ -843,8 +875,9 @@ theorem startProgram_globalsE {t : Target} {prog : Program} {pf : Platform} {ctx
           exact ⟨_, _, _, _, by assumption, by assumption, rfl⟩
         · cases hr0
       · cases hr0) hsz' (by simpa using hgn) ⟨by simp [Mem.empty], by simp, by simp, by simp⟩ hg1
-  obtain ⟨⟨ext, he, hext⟩, hF2, hF3⟩ := forIn_funsG g1.1.allocs prog.funs [] (g1.1, [], []) r
-    ⟨⟨[], by simp, by simp⟩, by simp, by simp⟩ (by simpa using hn) hr
+  obtain ⟨⟨ext, he, hext⟩, hF2, hF3, hF4⟩ := forIn_funsG g1.1.allocs prog.funs [] (g1.1, [], []) r
+    ⟨⟨[], by simp, by simp⟩, by simp, by simp, fun i a g hle ha _ =>
+      absurd (List.getElem?_eq_some_iff.1 ha).1 (Nat.not_lt.2 hle)⟩ (by simpa using hn) hr
   have hst := forIn_storeAll (dm := t.dataModel) (gl := g1.2.1) (fp := r.2.1) prog.globals _ r.1 m2
     (by
       intro g m0 r0 hr0
@@ -888,11 +921,34 @@ theorem startProgram_globalsE {t : Target} {prog : Program} {pf : Platform} {ctx
       · simp [protectAt, ← hx]) hm3
   subst e3
   dsimp only at hmp ⊢
+  have hobj : ∀ a ∈ g1.1.allocs, a.kind = .object :=
+    forIn_inv (fun s : Mem × List (Ident × Pointer) × List (Ident × AllocId) =>
+      ∀ a ∈ s.1.allocs, a.kind = .object)
+      _ _ _ _ (fun g _ s r0 hi h0 => by
+        split at h0
+        · split at h0
+          · cases h0
+            obtain ⟨a', hal, -, hk, -⟩ := alloc_eq (by assumption)
+            refine ⟨_, rfl, fun b hb => ?_⟩
+            rw [hal, List.mem_append, List.mem_singleton] at hb
+            rcases hb with hb | rfl
+            · exact hi b hb
+            · exact hk
+          · cases h0
+        · cases h0) (by simp [Mem.empty]) hg1
+  have hkind : ∀ id a g, r.1.allocs[id]? = some a → a.kind = .function g →
+      r.2.1.lookup g = some ⟨.alloc id, a.base⟩ := by
+    intro id a g ha hg
+    by_cases hle : g1.1.allocs.length ≤ id
+    · exact (hF4 id a g hle ha hg).1
+    · rw [he, List.getElem?_append_left (Nat.lt_of_not_le hle)] at ha
+      rw [hobj a (List.mem_of_getElem? ha)] at hg
+      cases hg
   have hsm : Small t.dataModel
       ({ platform := pf, dm := t.dataModel, tenv := E, globals := g1.snd.fst,
          funPtrs := r.snd.fst, funcs := r.snd.snd.zip prog.funs.reverse,
          mainName := prog.main } : Ctx Stmt) r.1 := by
-    refine ⟨fun a ha => ?_, fun c p hp => ?_, forIn_funs_wf _ _ r ?_ hr⟩
+    refine ⟨fun a ha => ?_, ⟨fun c p hp => ?_, hkind⟩, forIn_funs_wf _ _ r ?_ hr⟩
     rotate_left 2
     · exact forIn_inv (fun s : Mem × List (Ident × Pointer) × List (Ident × AllocId) => s.1.WF)
         _ _ _ _ (fun g _ s r0 hi h0 => by

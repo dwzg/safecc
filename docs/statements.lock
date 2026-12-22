@@ -5,7 +5,7 @@
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: 37a102d8222bf24e6571b455a274e6baef2ea416ef44a0a015a4cc0b2d6ac293
+type-digest: 92e558d6045cccb1bd537a51e08ff6c65b5aeb24c033111c5b49ed72cfbfbd99
 type:
     ∀ {t : safecc.Target} {pf : safecc.C.Platform} {frame : String → Nat} {tu : safecc.Front.Ast.TransUnit}
       {fs : List (Prod String safecc.Front.Sem.LFun)} {os : List safecc.Front.Sem.LObj} {prog : safecc.C.Program}
@@ -61,7 +61,7 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: 879b9c5c2aca372863efa5291fa87de661d5b29748cf34eda41e6060c177374a
+type-digest: 3daf14f90703950bc4e14a624fe1ef4ff014c9e5c52e08104ecc04899f7d072b
 type:
     ∀ {t : safecc.Target} {pf : safecc.C.Platform} {frame : String → Nat} {tu : safecc.Front.Ast.TransUnit}
       {fs : List (Prod String safecc.Front.Sem.LFun)} {prog : safecc.C.Program} {used : List String}
@@ -105,7 +105,7 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: 158b8bd56c0ad71ad5f24c53e586b249eb2d3fb73048ac473111c56ef0b23cd2
+type-digest: e1cb42e8dc0021028de06d8b479a1bae332f9e24fc07bfb233ceeae7bc5ae428
 type:
     ∀ {t : safecc.Target} {pf : safecc.C.Platform} {frame : String → Nat} {tu : safecc.Front.Ast.TransUnit}
       {fs : List (Prod String safecc.Front.Sem.LFun)} {os : List safecc.Front.Sem.LObj} {prog : safecc.C.Program}
@@ -161,7 +161,7 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: 8e8a19da0a6255c1d75d40cbbce4df8969a306c382ea4039698dbdf0ee79004d
+type-digest: 39f9e95b0b1d4f75aecee2cd52ce0f0d9925b9915b33722b4a1266812a03e892
 type:
     ∀ {t : safecc.Target} {pf : safecc.C.Platform} {frame : String → Nat} {tu : safecc.Front.Ast.TransUnit}
       {fs : List (Prod String safecc.Front.Sem.LFun)} {prog : safecc.C.Program} {used : List String}
@@ -205,7 +205,7 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: f126b87703270fc3fa0f2168c5d2929374a96598ce65157b3932445661ac3295
+type-digest: ff46dfdf07b7990c58bdd3240dc1f8e5579db9e2f2e6e87c1b5b17ffa94ee3b5
 type:
     ∀ {t : safecc.Target} {pf : safecc.C.Platform} {frame : String → Nat} {tu : safecc.Front.Ast.TransUnit}
       {fs : List (Prod String safecc.Front.Sem.LFun)} {prog : safecc.C.Program} {used : List String}
@@ -1041,7 +1041,7 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: 701991cc17f170184aeb13e1e3447365324d99bc8587face91ac06f20c052236
+type-digest: 86dc6a679839568252c886c570b518ee21a041333a446a4516b76ba2acdf0e32
 type:
     ∀ {t : safecc.Target} {tu : safecc.Front.Ast.TransUnit} {fs : List (Prod String safecc.Front.Sem.LFun)}
       {os : List safecc.Front.Sem.LObj} {prog : safecc.C.Program} {used : List String} {ly : safecc.Compiler.Layout}
@@ -1108,7 +1108,7 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: a13e6db95a6067a2865bae002a123e1ae4300a5a34c0227f7a060d326eadf7fd
+type-digest: cec281cd2eb769f36916ff0941f3d36697ded99cb18e02d7aeeb61538d1745a2
 type:
     ∀ {t : safecc.Target} {tu : safecc.Front.Ast.TransUnit} {fs : List (Prod String safecc.Front.Sem.LFun)}
       {os : List safecc.Front.Sem.LObj} {prog : safecc.C.Program} {used : List String} {ly : safecc.Compiler.Layout}
@@ -1157,7 +1157,7 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: f16944e2eccd114a3baabd71b23af5c960b8649e50673169f5e000ff548e6855
+type-digest: d60c87de0de03ea1a4acfcebbd8e6ba762b7c69150a7d081bec204b8b7858521
 type:
     ∀ {t : safecc.Target} {tu : safecc.Front.Ast.TransUnit} {fs : List (Prod String safecc.Front.Sem.LFun)}
       {os : List safecc.Front.Sem.LObj} {prog : safecc.C.Program} {used : List String} {ly : safecc.Compiler.Layout}
@@ -1220,7 +1220,7 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: 22b0e06e7793ade3a58d8560616167798fd497d3547fc8874b6885526b1125eb
+type-digest: aacd652e417c997f33d74cf2f85c131ddb92bc0a089b60080a7cf3c64d97d9d0
 type:
     ∀ {t : safecc.Target} {pf : safecc.C.Platform} {frame : String → Nat} {tu : safecc.Front.Ast.TransUnit}
       {fs : List (Prod String safecc.Front.Sem.LFun)} {os : List safecc.Front.Sem.LObj} {prog : safecc.C.Program}
@@ -1255,7 +1255,7 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: 566f3b1442f8daa6342808d4eb74c8e47f141d5bac07da01035692bdbdf4f7e9
+type-digest: 0ad1a488794d8de58afbaa148a50a82c36487809d76037bc2c405df8fa785a81
 type:
     ∀ {t : safecc.Target} {tu : safecc.Front.Ast.TransUnit} {fs : List (Prod String safecc.Front.Sem.LFun)}
       {prog : safecc.C.Program} {used : List String} {ly : safecc.Compiler.Layout} {o : safecc.Compiler.Compiled}
@@ -1305,7 +1305,7 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: 435695046603e8ff43fc49e90eee4112147611ec43c67325a3e14563ec38b6b7
+type-digest: e719d4d7850cb5e843e2c0b66022eeb89ed052d169299ce908293ecb55358a6c
 type:
     ∀ {t : safecc.Target} {pf : safecc.C.Platform} {frame : String → Nat} {tu : safecc.Front.Ast.TransUnit}
       {fs : List (Prod String safecc.Front.Sem.LFun)} {os : List safecc.Front.Sem.LObj} {prog : safecc.C.Program}
@@ -1477,7 +1477,7 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: 65a35f186e8a167d33defaf0085c8b25ab66cefdf8c06ccd9be76ea849754407
+type-digest: 1d82db80e8b320c3f048b1826c8d0fc79f413a142203a4ae58b818c79a8be9e2
 type:
     ∀ {t : safecc.Target} {tu : safecc.Front.Ast.TransUnit} {fs : List (Prod String safecc.Front.Sem.LFun)}
       {os : List safecc.Front.Sem.LObj} {prog : safecc.C.Program} {used : List String} {ly : safecc.Compiler.Layout}
@@ -1524,7 +1524,7 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: 2f27706753eb19cc3b450cbe1d66a7b77e40b618d16cf643675f8bfa68d80074
+type-digest: f2ca01449bf6b7d01e4888639aad6429fadec29b5fc4a37e04508b56341da6d8
 type:
     ∀ {t : safecc.Target} {tu : safecc.Front.Ast.TransUnit} {fs : List (Prod String safecc.Front.Sem.LFun)}
       {os : List safecc.Front.Sem.LObj} {prog : safecc.C.Program} {used : List String} {ly : safecc.Compiler.Layout}
@@ -1611,7 +1611,7 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: 8bddf64a7c7ed0e2fac4abae4bde9526d4cf6f7dbecbe788d347da16018d3237
+type-digest: bdd927df84cb3ae3191131ba50fa9ca458a9990d654a4d301f1491b8340e2c7b
 type:
     ∀ {t : safecc.Target} {tu : safecc.Front.Ast.TransUnit} {fs : List (Prod String safecc.Front.Sem.LFun)}
       {os : List safecc.Front.Sem.LObj} {prog : safecc.C.Program} {used : List String} {ly : safecc.Compiler.Layout}

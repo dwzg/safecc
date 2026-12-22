@@ -949,7 +949,7 @@ theorem Small.storeW {m m' : Mem} {k : IntKind} {p : Pointer} {z : Int} (hm : Sm
   unfold writeInt at h
   have hwf := store_wf hm.2.2 h
   obtain ⟨id, off, a, -, ha, -, rfl⟩ := storeBytes_ok h
-  refine ⟨?_, hm.2.1.mono fun i b hb => ?_, hwf⟩
+  refine ⟨?_, hm.2.1.keep (fun i b hb => ?_) (fun i a' ha' hl => ?_), hwf⟩
   · intro b hb
     rcases List.mem_or_eq_of_mem_set hb with hb | rfl
     · exact hm.1 b hb
@@ -958,8 +958,11 @@ theorem Small.storeW {m m' : Mem} {k : IntKind} {p : Pointer} {z : Int} (hm : Sm
     · subst e
       rw [ha] at hb
       cases hb
-      exact ⟨_, List.getElem?_set_self (List.getElem?_eq_some_iff.1 ha).1, rfl⟩
-    · exact ⟨b, by rw [List.getElem?_set_ne e]; exact hb, rfl⟩
+      exact ⟨_, List.getElem?_set_self (List.getElem?_eq_some_iff.1 ha).1, rfl, rfl⟩
+    · exact ⟨b, by rw [List.getElem?_set_ne e]; exact hb, rfl, rfl⟩
+  · have := (List.getElem?_eq_some_iff.1 ha').1
+    simp only [List.length_set] at this
+    omega
 
 /-- One byte of a bit-field stored (`Elab.bitStores`), as `bfStoreBytes`
 stores it, in a memory where the bits `us` are `R`. -/

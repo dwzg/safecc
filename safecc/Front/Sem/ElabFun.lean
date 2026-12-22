@@ -189,7 +189,7 @@ theorem lookupFun_ok {core : Ident} {p : Pointer} {id : AllocId} {fd : FunDef} {
     (hf : ctx.funcs.lookup id = some fd)
     (hroom : m.frames + ctx.platform.frame fd.name ≤ ctx.platform.frameRoom) :
     lookupFun ctx p m = .ok (fd, { m with frames := m.frames + ctx.platform.frame fd.name }) := by
-  obtain ⟨id', a, hp', ha, hb⟩ := hm _ _ hfp
+  obtain ⟨id', a, hp', ha, hb⟩ := hm.1 _ _ hfp
   rw [hpid] at hp'
   cases hp'
   have hr : ¬ ctx.platform.frameRoom < m.frames + ctx.platform.frame fd.name := by omega

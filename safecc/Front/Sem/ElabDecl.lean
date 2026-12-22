@@ -1836,9 +1836,12 @@ theorem benv_new : ∀ (D : List (Ident × CType)) (ps : List Pointer) (env : C.
 /-- Ending a lifetime keeps the functions where they are: it changes only
 whether an allocation is live. -/
 theorem FunsAt.kill {m : Mem} (hm : FunsAt ctx m) (id : AllocId) : FunsAt ctx (m.kill id) := by
-  refine hm.mono fun i a ha => ?_
-  simp only [Mem.kill, List.getElem?_modify, ha]
-  exact ⟨_, rfl, by split <;> rfl⟩
+  refine hm.keep (fun i a ha => ?_) (fun i a' ha' hl => ?_)
+  · simp only [Mem.kill, List.getElem?_modify, ha]
+    exact ⟨_, rfl, by split <;> rfl, by split <;> rfl⟩
+  · have := (List.getElem?_eq_some_iff.1 ha').1
+    simp only [Mem.kill, List.length_modify] at this
+    omega
 
 theorem Small.kill {m : Mem} (hm : Small dm ctx m) (id : AllocId) : Small dm ctx (m.kill id) := by
   refine ⟨?_, hm.2.1.kill id, ?_⟩
@@ -1869,16 +1872,20 @@ theorem Small.killAll {m : Mem} (hm : Small dm ctx m) : ∀ ps : List Pointer, S
     | empty => exact Small.killAll hm ps
 
 /-- An allocation keeps the functions where they are: it appends. -/
-theorem FunsAt.alloc {m m' : Mem} {k : AllocKind} {sz a : Nat} {ro : Bool} {init : List MemByte}
-    {id : AllocId} (hm : FunsAt ctx m) (h : m.alloc k sz a ro init = some (m', id)) :
+theorem FunsAt.alloc {m m' : Mem} {sz a : Nat} {ro : Bool} {init : List MemByte}
+    {id : AllocId} (hm : FunsAt ctx m) (h : m.alloc .object sz a ro init = some (m', id)) :
     FunsAt ctx m' := by
   unfold Mem.alloc at h
   dsimp only at h
   split at h
   · simp only [Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, -⟩ := h
-    refine hm.mono fun i b hb => ⟨b, ?_, rfl⟩
-    exact (List.getElem?_append_left (List.getElem?_eq_some_iff.1 hb).1).trans hb
+    refine hm.keep (fun i b hb => ⟨b, ?_, rfl, rfl⟩) (fun i a' ha' hl => ?_)
+    · exact (List.getElem?_append_left (List.getElem?_eq_some_iff.1 hb).1).trans hb
+    · rw [List.getElem?_append_right hl, List.getElem?_singleton] at ha'
+      split at ha'
+      · cases ha'; rfl
+      · cases ha'
   · cases h
 
 theorem Small.alloc {m m' : Mem} {sz a : Nat} {id : AllocId} (hm : Small dm ctx m)
