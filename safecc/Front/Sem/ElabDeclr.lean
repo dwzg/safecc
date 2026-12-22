@@ -25,11 +25,11 @@ theorem baseTy_ptrDecl : ∀ (ptrs : List (List String)) (t : CType) (c : Bool),
   | [], _, _, h => h
   | _ :: qs, _, _, _ => baseTy_ptrDecl qs _ _ rfl
 
-/-- The types typedef names name in declarations of functions: integer,
+/-- The types typedef names name in declarations: integer,
 structure, union, pointer and array types (§6.7.8p3: object types of the
-fragment). -/
+fragment), and function types. -/
 def TdShape (td : String → Option (CType × Bool)) : Prop :=
-  ∀ x t c, td x = some (t, c) → baseTy t = true ∨ ∃ e n, t = .array e n
+  ∀ x t c, td x = some (t, c) → DeclShape t c
 
 theorem TdShape.none : TdShape (fun _ => none) := fun _ _ _ h => by cases h
 
@@ -47,17 +47,32 @@ theorem objTy_shape {E : TypeEnv} {t : CType} (h : objTy E t = true) :
   | array e n => exact .inr ⟨e, n, rfl⟩
   | _ => first | exact .inl rfl | simp [objTy] at h
 
+/-- The types a typedef name of the fragment names have that shape. -/
+theorem tdTy_shape {E : TypeEnv} {t : CType} {c : Bool} (h : tdTy E t c = true) : DeclShape t c := by
+  simp only [tdTy, Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true'] at h
+  rcases h with h | ⟨h, rfl⟩
+  · exact (objTy_shape h).imp_right .inl
+  · obtain ⟨r, ps, rfl, -⟩ := fnTy_fun h
+    exact .inr (.inr ⟨⟨r, ps, rfl⟩, rfl⟩)
+
 /-- The types `lbase` gives are integer, structure, union types, or those
 typedef names name. -/
 theorem lbase_ty {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} (htd : TdShape td) {specs : List Ast.Spec}
     {t0 : CType} {c0 : Bool} (hb : lbase st td specs = some (t0, c0)) :
-    baseTy t0 = true ∨ ∃ e n, t0 = .array e n := by
+    DeclShape t0 c0 := by
+  have hb0 := hb
   rcases lbase_cases hb with ⟨ks, k, -, -, rfl⟩ | ⟨u, tag, k, core, -, -, -, rfl⟩ |
-    ⟨y, c, c', -, -, -, h, -⟩ | ⟨tag, -, -, rfl⟩
+    ⟨y, c, c', hp, hs, ht, h, rfl⟩ | ⟨tag, -, -, rfl⟩
   · exact .inl rfl
   · exact .inl rfl
-  · exact htd _ _ _ h
+  · rcases htd _ _ _ h with h' | h' | ⟨⟨r, ps, rfl⟩, rfl⟩
+    · exact .inl h'
+    · exact .inr (.inl h')
+    · refine .inr (.inr ⟨⟨r, ps, rfl⟩, ?_⟩)
+      cases c with
+      | false => rfl
+      | true => simp [lbase, hp, hs, ht, h, funTy] at hb0
   · exact .inl rfl
 
 /-- The declaration specifiers of the return type of a function of the
@@ -70,6 +85,15 @@ def RetSpecs (st : String → Option (CompositeKind × String)) (td : String →
   lbaseP st td specs ptrs = some (t0, false) ∧ retTy (ptrDecl (t0, false) ptrs).1 = true ∨
     voidSpecs specs = true ∧ t0 = .void ∧ ptrs = []
 
+/-- The specifiers of a return type name a type. -/
+theorem RetSpecs.lbaseP {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {t0 : CType}
+    {ptrs : List (List String)} (h : RetSpecs st td specs t0 ptrs) :
+    ∃ ps, Sem.lbaseP st td specs ps = some (t0, false) := by
+  rcases h with ⟨hb, -⟩ | ⟨hv, rfl, -⟩
+  · exact ⟨_, hb⟩
+  · exact ⟨_, voidSpecs_lbaseP hv⟩
+
 theorem voidSpecs_eq {specs : List Ast.Spec} (h : voidSpecs specs = true) :
     specs = [.prim "void"] := by
   unfold voidSpecs at h
@@ -78,12 +102,12 @@ theorem voidSpecs_eq {specs : List Ast.Spec} (h : voidSpecs specs = true) :
   · cases h
 
 /-- The types the declarators of the fragment give, without an array
-declarator: those of `baseTy`, or an array type a typedef name names,
-without pointer declarators. -/
+declarator: those of `baseTy`, or an array or a function type a typedef
+name names, without pointer declarators. -/
 theorem lbaseP_shape {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} (htd : TdShape td) {specs : List Ast.Spec}
     {ptrs : List (List String)} {t0 : CType} {c0 : Bool} (hb : lbaseP st td specs ptrs = some (t0, c0)) :
-    baseTy (ptrDecl (t0, c0) ptrs).1 = true ∨ ∃ e n, (ptrDecl (t0, c0) ptrs).1 = .array e n := by
+    DeclShape (ptrDecl (t0, c0) ptrs).1 (ptrDecl (t0, c0) ptrs).2 := by
   rcases lbaseP_cases hb with hb' | ⟨-, -, hp, rfl⟩
   · cases ptrs with
     | nil => exact lbase_ty htd hb'
@@ -94,28 +118,30 @@ theorem lbaseP_shape {st : String → Option (CompositeKind × String)}
 
 /-- The type of a parameter (`ladjust`) is of `baseTy`. -/
 theorem ladjust_baseTy {tc : CType × Bool} {t : CType} (h : ladjust tc = some t)
-    (hs : baseTy tc.1 = true ∨ ∃ e n, tc.1 = .array e n) : baseTy t = true := by
+    (hs : DeclShape tc.1 tc.2) : baseTy t = true := by
   obtain ⟨t0, c⟩ := tc
-  rcases hs with hs | ⟨e, n, rfl⟩
+  rcases hs with hs | ⟨e, n, rfl⟩ | ⟨⟨r, ps, rfl⟩, rfl⟩
   · cases t0 <;> simp [baseTy] at hs <;> simp only [ladjust] at h <;> split at h <;> cases h <;> rfl
   · simp only [ladjust] at h
     split at h
     · cases h; rfl
     · cases h
+  · cases h; rfl
 
 /-- The type of a parameter (`ladjust`) is the type the elaborator
 adjusts to (`adjustParam`, §6.7.6.3p7). -/
 theorem ladjust_adjust {tc : CType × Bool} {t : CType} (h : ladjust tc = some t)
-    (hs : baseTy tc.1 = true ∨ ∃ e n, tc.1 = .array e n) :
+    (hs : DeclShape tc.1 tc.2) :
     adjustParam { ty := tc.1, const := tc.2 } = { ty := t } := by
   obtain ⟨t0, c⟩ := tc
-  rcases hs with hs | ⟨e, n, rfl⟩
+  rcases hs with hs | ⟨e, n, rfl⟩ | ⟨⟨r, ps, rfl⟩, rfl⟩
   · cases t0 <;> simp [baseTy] at hs <;> simp only [ladjust] at h <;> split at h <;> cases h <;>
       simp_all [adjustParam]
   · simp only [ladjust] at h
     split at h
     · cases h; rfl
     · cases h
+  · cases h; rfl
 
 theorem lbaseP_ne_nil {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {ptrs : List (List String)}
@@ -699,8 +725,9 @@ theorem elabDeclarator_proto {st : String → Option (CompositeKind × String)}
   dsimp only at h
   have hbt : (baseTy (ptrDecl (t0, false) ptrs).1 || (ptrDecl (t0, false) ptrs).1 == .void) = true := by
     rcases hb with ⟨hb, hr⟩ | ⟨-, rfl, rfl⟩
-    · rcases lbaseP_shape hsh hb with h | ⟨e, n, h⟩
+    · rcases lbaseP_shape hsh hb with h | ⟨e, n, h⟩ | ⟨⟨r, ps, h⟩, -⟩
       · simp [h]
+      · rw [h] at hr; cases hr
       · rw [h] at hr; cases hr
     · simp [ptrDecl]
   have hf : isFunc (ptrDecl (t0, false) ptrs).1 = false := by
@@ -801,8 +828,9 @@ theorem elabDeclarator_fnDeclr {sz : Ast.Expr → Option Int}
   dsimp only at h
   have hbt : (baseTy (ptrDecl (t0, false) ptrs).1 || (ptrDecl (t0, false) ptrs).1 == .void) = true := by
     rcases hb with ⟨hb, hr⟩ | ⟨-, rfl, rfl⟩
-    · rcases lbaseP_shape hsh hb with h | ⟨e, n, h⟩
+    · rcases lbaseP_shape hsh hb with h | ⟨e, n, h⟩ | ⟨⟨r, ps, h⟩, -⟩
       · simp [h]
+      · rw [h] at hr; cases hr
       · rw [h] at hr; cases hr
     · simp [ptrDecl]
   have hf : isFunc (ptrDecl (t0, false) ptrs).1 = false := by
@@ -919,11 +947,7 @@ theorem ldeclr_elab {sz : Ast.Expr → Option Int} {st : String → Option (Comp
         obtain ⟨ptrs', pps', t0, he, hb, hpt, hps, rfl⟩ := lprotoDecl_some hl
         simp only [Ast.Declarator.mk.injEq, Ast.DirectDecl.func.injEq, and_true] at he
         obtain ⟨rfl, -, rfl⟩ := he
-        have hb' : ∃ ps, lbaseP st td specs ps = some (t0, false) := by
-          rcases hb with ⟨hb, -⟩ | ⟨hv, rfl, -⟩
-          · exact ⟨_, hb⟩
-          · exact ⟨_, voidSpecs_lbaseP hv⟩
-        obtain ⟨ps, hb'⟩ := hb'
+        obtain ⟨ps, hb'⟩ := hb.lbaseP
         exact ⟨ps, t0, false, hb', fun s hsz ht htd n di s' h1 =>
           elabDeclarator_fnDeclr htd.shape hb hpt hps ht htd hsz hqs hd h1⟩
       · cases h
@@ -933,6 +957,7 @@ theorem ldeclr_elab {sz : Ast.Expr → Option Int} {st : String → Option (Comp
       obtain ⟨t0, c0⟩ := tc0
       split at h
       · rename_i hq
+        have hq := (Bool.and_eq_true_iff.1 hq).1
         obtain ⟨⟨y, t'⟩, hd, he⟩ := Option.map_eq_some_iff.1 h
         simp only [Prod.mk.injEq] at he
         obtain ⟨rfl, rfl, rfl⟩ := he
@@ -946,7 +971,7 @@ theorem ldeclr_elab {sz : Ast.Expr → Option Int} {st : String → Option (Comp
 type is not a function type (§6.2.5p1): the fragment's declarations
 declare no function. -/
 theorem ldeclr_notFunc {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} (hsh : TdShape td) {specs : List Ast.Spec}
+    {td : String → Option (CType × Bool)} {specs : List Ast.Spec}
     {d : Ast.Declarator} {x : String} {t : CType} {c : Bool}
     (h : ldeclr sz st td specs d = some (x, t, c)) : isFunc t = false := by
   have hp : ∀ (qs : List (List String)) (tc : CType × Bool), baseTy tc.1 = true →
@@ -970,18 +995,51 @@ theorem ldeclr_notFunc {sz : Ast.Expr → Option Int} {st : String → Option (C
   · split at h
     · rename_i hb
       split at h
-      · obtain ⟨⟨y, t'⟩, hd, he⟩ := Option.map_eq_some_iff.1 h
+      · rename_i hq
+        obtain ⟨⟨y, t'⟩, hd, he⟩ := Option.map_eq_some_iff.1 h
         simp only [Prod.mk.injEq] at he
         obtain ⟨rfl, rfl, rfl⟩ := he
         rcases ldirect_cases _ hd with ⟨-, rfl⟩ | ⟨e, n, rfl⟩
-        · rcases lbaseP_shape hsh hb with h' | ⟨e, n, h'⟩
-          · revert h'
-            generalize (ptrDecl _ _).1 = u
-            cases u <;> simp [baseTy, isFunc]
-          · rw [h']; rfl
+        · simp only [Bool.and_eq_true, Bool.not_eq_true'] at hq
+          rename_i ptrs _ _ _ tc0
+          cases ptrs with
+          | nil =>
+            have h' : funTy tc0.1 = false := by simpa using hq.2
+            show isFunc tc0.1 = false
+            revert h'
+            cases tc0.1 <;> simp [funTy, isFunc]
+          | cons q qs => exact hp qs (.pointer _ _, _) rfl
         · rfl
       · cases h
     · cases h
+
+/-- The elaborator on the specifiers and the declarator of a typedef
+declaration of the fragment (`ltdeclr`, §6.7.8): the specifiers name a
+type, from which the declarator gives the identifier and the type. -/
+theorem ltdeclr_elab {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {d : Ast.Declarator}
+    {x : String} {t : CType} {c : Bool} (h : ltdeclr sz st td specs d = some (x, t, c)) :
+    ∃ ps t0 c0, lbaseP st td specs ps = some (t0, c0) ∧
+      ∀ s, SizeOk sz s → TagsOk st s → TdOk td s.ids →
+        ∀ n di s', elabDeclarator n { ty := t0, const := c0 } d s = .ok (di, s') →
+          s' = s ∧ di.name = some x ∧ di.ty = { ty := t, const := c } := by
+  unfold ltdeclr at h
+  split at h
+  · obtain ⟨t', hf, he⟩ := Option.map_eq_some_iff.1 h
+    simp only [Prod.mk.injEq] at he
+    obtain ⟨rfl, rfl, rfl⟩ := he
+    obtain ⟨⟨_, r, tys⟩, hl, rfl⟩ := Option.map_eq_some_iff.1 hf
+    obtain ⟨ptrs', pps', t0, he, hb, hpt, hps, rfl⟩ := lprotoDecl_some hl
+    simp only [Ast.Declarator.mk.injEq, Ast.DirectDecl.func.injEq, and_true] at he
+    obtain ⟨rfl, -, rfl⟩ := he
+    obtain ⟨ps, hb'⟩ := hb.lbaseP
+    exact ⟨ps, t0, false, hb', fun s _ ht htd n di s' h1 =>
+      have h2 := elabDeclarator_proto htd.shape hb hpt hps ht htd h1
+      ⟨h2.1, h2.2.1, h2.2.2.1⟩⟩
+  · obtain ⟨ps, t0, c0, hb, hD⟩ := ldeclr_elab h
+    exact ⟨ps, t0, c0, hb, fun s h1 h2 h3 n di s' h4 => by
+      obtain ⟨rfl, rfl⟩ := hD s h1 h2 h3 n di s' h4
+      exact ⟨rfl, rfl, rfl⟩⟩
 
 theorem ldecl_some {dm : DataModel} {ec : String → Option Int} {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {d : Ast.Decl}

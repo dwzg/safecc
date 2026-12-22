@@ -682,7 +682,8 @@ theorem elabDecl_tdefAt {specs : List Ast.Spec} {d : Ast.Declarator}
     {x : String} {t : CType} {c : Bool} {s s0 s' : Elab.St} {out : List Stmt} {t0 : CType} {c0 : Bool}
     (hb : ∀ info s1, elabSpecs fuel (.storage "typedef" :: specs) s = .ok (info, s1) →
       s1 = s0 ∧ info = { ty := { ty := t0, const := c0 }, storage := some "typedef" })
-    (hd : DeclrAs s0 { ty := t0, const := c0 } d x t c)
+    (hd : ∀ n di s2, elabDeclarator n { ty := t0, const := c0 } d s0 = .ok (di, s2) →
+      s2 = s0 ∧ di.name = some x ∧ di.ty = { ty := t, const := c })
     (h : elabDecl (.decl (.storage "typedef" :: specs) [⟨d, none⟩]) s = .ok (out, s')) :
     out = [] ∧
       s' = { s0 with ids := bindIds s0.ids x (.typedef ⟨t, c, false⟩) } := by
@@ -702,8 +703,9 @@ theorem elabDecl_tdefAt {specs : List Ast.Spec} {d : Ast.Declarator}
   obtain ⟨rfl, rfl⟩ := h
   obtain ⟨⟨st, s4⟩, h4, h⟩ := bind_ok.1 h3
   obtain ⟨⟨di, s5⟩, h5, h4⟩ := bind_ok.1 h4
-  obtain ⟨rfl, rfl⟩ := hd _ _ _ h5
-  simp only [↓reduceIte, Option.isSome_none, Bool.false_eq_true] at h4
+  obtain ⟨rfl, hn, hty⟩ := hd _ _ _ h5
+  rw [h5] at h4
+  simp only [hn, hty] at h4
   simp only [StateT.bind] at h4
   obtain ⟨⟨u, s6⟩, h6, h4⟩ := bind_ok.1 h4
   cases checkFree_ok h6
@@ -721,7 +723,8 @@ theorem elabDecl_tdef {specs : List Ast.Spec} {d : Ast.Declarator}
     {x : String} {t : CType} {c : Bool} {s s' : Elab.St} {out : List Stmt} {t0 : CType} {c0 : Bool}
     (hb : ∀ n info s1, elabSpecs n (.storage "typedef" :: specs) s = .ok (info, s1) →
       s1 = s ∧ info = { ty := { ty := t0, const := c0 }, storage := some "typedef" })
-    (hd : DeclrAs s { ty := t0, const := c0 } d x t c)
+    (hd : ∀ n di s2, elabDeclarator n { ty := t0, const := c0 } d s = .ok (di, s2) →
+      s2 = s ∧ di.name = some x ∧ di.ty = { ty := t, const := c })
     (h : elabDecl (.decl (.storage "typedef" :: specs) [⟨d, none⟩]) s = .ok (out, s')) :
     out = [] ∧
       s' = { s with ids := bindIds s.ids x (.typedef ⟨t, c, false⟩) } :=

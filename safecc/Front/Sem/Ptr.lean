@@ -267,6 +267,12 @@ theorem fnTy_fun {E : TypeEnv} {t : CType} (h : fnTy E t = true) :
     exact ⟨r, ps, rfl, h8, hr, hp⟩
   | _ => simp [fnTy] at h
 
+/-- The types a typedef name of the fragment may name (§6.7.8p3), for the
+structure and union types `E`: object types of the fragment, and function
+types of the fragment (`fnTy`), which are not `const`-qualified
+(§6.7.3p9). -/
+def tdTy (E : TypeEnv) (t : CType) (c : Bool) : Bool := objTy E t || fnTy E t && !c
+
 /-- A function type is no object type (§6.2.5p1). -/
 theorem fnTy_objTy {E : TypeEnv} {t : CType} (h : fnTy E t = true) : objTy E t = false := by
   obtain ⟨r, ps, rfl, -⟩ := fnTy_fun h

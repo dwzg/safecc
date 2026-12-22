@@ -1767,7 +1767,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 613f9f847785e30973354e710e2359bd6397c99d8b3b407ffcdfc61082f320c1
-body-digest: e9c5ce2186ffc2d38bf3d54989c98dc0ab8f4ce130fc34d7ad2e13e46f94c7d0
+body-digest: c0d64123b3ef506976e8380d92db37e8cb5778209c0eaf6705ef51e8b057b1e0
 body-aux: safecc.Front.Sem.lfileDecl.match_1, safecc.Front.Sem.lfileDecl.match_3, safecc.Front.Sem.lfileDecl.match_5
 type:
     safecc.C.DataModel →

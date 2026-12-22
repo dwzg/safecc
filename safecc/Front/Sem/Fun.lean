@@ -317,13 +317,62 @@ def lfunOk (dm : DataModel) (σ : PEnv) (ret : CType) (params : List (String × 
 /-- The declaration of a function that is not a definition, of the
 fragment (`lprotoDecl`, §6.7.6.3): one declarator, without an
 initializer, with the storage-class specifier `static` first or not
-(`lnoStatic`, §6.7.1): with it the identifier has internal linkage
-(§6.2.2p3), which in a program of one translation unit denotes the same
+(`lnoStatic`, §6.7.1), or an identifier alone, of a function type that a
+typedef name of the specifiers names (§6.7.8p3): with `static` the
+identifier has internal linkage (§6.2.2p3), which in a program of one translation unit denotes the same
 function as external linkage would (§6.2.2p2). -/
 def lprotoOf (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool)) : Ast.Decl →
     Option (String × CType × List CType)
-  | .decl specs [⟨d, none⟩] => lprotoDecl st td (lnoStatic specs) d
+  | .decl specs [⟨d, none⟩] =>
+    match lprotoDecl st td (lnoStatic specs) d with
+    | some r => some r
+    | none =>
+      -- an identifier of a function type that a typedef name names (§6.7.8p3)
+      match d with
+      | .mk [] (.ident x) =>
+        match lbaseP st td (lnoStatic specs) [] with
+        | some (.function r tys false, false) => some (x, r, tys)
+        | _ => none
+      | _ => none
   | _ => none
+
+/-- The declarator `d`, after the specifiers `specs`, `static` first or not
+(`lnoStatic`), declares the function `x` of the return type `r` and the
+parameter types `tys`, as `lprotoOf` reads it: by a function declarator
+(`lprotoDecl`, §6.7.6.3), or by the type a typedef name names (§6.7.8p3). -/
+def ProtoAs (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool))
+    (specs : List Ast.Spec) (d : Ast.Declarator) (x : String) (r : CType) (tys : List CType) : Prop :=
+  lprotoDecl st td (lnoStatic specs) d = some (x, r, tys) ∨
+    d = .mk [] (.ident x) ∧ lbaseP st td (lnoStatic specs) [] = some (.function r tys false, false)
+
+theorem ProtoAs.lbaseP {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {d : Ast.Declarator}
+    {x : String} {r : CType} {tys : List CType} (h : ProtoAs st td specs d x r tys) :
+    ∃ ps tc, Sem.lbaseP st td (lnoStatic specs) ps = some tc := by
+  rcases h with h | ⟨-, h⟩
+  · exact lprotoDecl_lbaseP h
+  · exact ⟨_, _, h⟩
+
+theorem lprotoOf_some {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {dcl : Ast.Decl}
+    {res : String × CType × List CType} (h : lprotoOf st td dcl = some res) :
+    ∃ specs d x r tys, res = (x, r, tys) ∧ dcl = .decl specs [⟨d, none⟩] ∧
+      ProtoAs st td specs d x r tys := by
+  unfold lprotoOf at h
+  split at h
+  · rename_i specs d
+    split at h
+    · rename_i r hp
+      cases h
+      exact ⟨specs, d, _, _, _, rfl, rfl, .inl hp⟩
+    · split at h
+      · split at h
+        · rename_i hb
+          cases h
+          exact ⟨specs, _, _, _, _, rfl, rfl, .inr ⟨rfl, hb⟩⟩
+        · cases h
+      · cases h
+  · cases h
 
 /-- An initializer of an object with static storage duration of the
 fragment of the type `t`, of the structure and union types `E`: not an

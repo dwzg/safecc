@@ -157,7 +157,7 @@ whether it is `const`-qualified: an integer type (`primSpecs`,
 (`suSpecs`, `st`, §6.7.2.3p4, p7), or the type a typedef name in scope
 names (`tdSpecs`, `td`, §6.7.8p3), `const`-qualified if it is or if the
 specifiers have `const` (§6.7.3p5; for an array type, its elements are,
-§6.7.3p9); or an enumerated type named by its tag (`enumSpecs`), which
+§6.7.3p9; a function type has no qualifiers, §6.7.3p9); or an enumerated type named by its tag (`enumSpecs`), which
 is `int`, the type the implementation makes compatible with each
 enumerated type (§6.7.2.2p4). That the tag is that of an enumeration in
 scope (§6.7.2.3p2, p3) is the elaborator's to check: these semantics are
@@ -174,7 +174,10 @@ def lbase (st : String → Option (CompositeKind × String)) (td : String → Op
       | none => none
     | none =>
       match tdSpecs specs with
-      | some (x, c) => (td x).map fun (t, c') => (t, c' || c)
+      | some (x, c) =>
+        match td x with
+        | some (t, c') => if c && funTy t then none else some (t, c' || c)
+        | none => none
       | none =>
         match enumSpecs specs with
         | some (_, c) => some (.int .int, c)

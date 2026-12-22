@@ -993,14 +993,21 @@ def baseTy : CType → Bool
   | .int _ | .composite .. | .pointer .. => true
   | _ => false
 
+/-- The shapes of the types of the specifiers and declarators of the
+fragment: those of `baseTy`, an array type, or a function type with a
+prototype, which is not `const`-qualified (§6.7.3p9). -/
+def DeclShape (t : CType) (c : Bool) : Prop :=
+  baseTy t = true ∨ (∃ e n, t = .array e n) ∨ (∃ r ps, t = .function r ps false) ∧ c = false
+
 /-- The typedef names `td` name the same types in the elaborator's
 scopes `ids` (§6.7.8p3), none a floating type, which the fragment does not
 have, each an integer, a structure or union, a pointer or an array type (an
-object type of the fragment, §6.2.5p1), not a function type. -/
+object type of the fragment, §6.2.5p1), or a function type without
+qualifiers (`DeclShape`). -/
 def TdOk (td : String → Option (CType × Bool)) (ids : List (List (String × Binding))) : Prop :=
   ∀ x t c, td x = some (t, c) →
     ids.findSome? (·.lookup x) = some (.typedef { ty := t, const := c }) ∧ (∀ k, t ≠ .float k) ∧
-      (baseTy t = true ∨ ∃ e n, t = .array e n)
+      DeclShape t c
 
 /-- Without typedef names, there is nothing to agree on. -/
 theorem TdOk.none (ids : List (List (String × Binding))) : TdOk (fun _ => none) ids :=
@@ -1254,6 +1261,11 @@ theorem parTys_ext {E E' : TypeEnv} (hx : TExt E E') : ∀ ts, parTys E ts = tru
     simp only [parTys, Bool.and_eq_true] at h ⊢
     exact ⟨⟨h.1.1, objTy_ext hx t h.1.2⟩, parTys_ext hx ts h.2⟩
 end
+
+theorem tdTy_ext {E E' : TypeEnv} (hx : TExt E E') {t : CType} {c : Bool} (h : tdTy E t c = true) :
+    tdTy E' t c = true := by
+  simp only [tdTy, Bool.or_eq_true, Bool.and_eq_true] at h ⊢
+  exact h.imp (objTy_ext hx t) fun h => ⟨fnTy_ext hx t h.1, h.2⟩
 
 /-- What the elaborator has of the program but for its structure and
 union types. -/

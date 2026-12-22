@@ -2522,7 +2522,7 @@ the innermost scope, which the elaborator binds to `b` (§6.2.1p4). -/
 theorem TdOk.bind {σ : PEnv} {ids : List (List (String × Binding))} (h : TdOk σ.tds ids)
     (hne : ids ≠ []) (x : String) (d : PDen) (b : Binding)
     (hb : ∀ t c, d = .tdef t c → b = .typedef { ty := t, const := c } ∧ (∀ k, t ≠ .float k) ∧
-      (baseTy t = true ∨ ∃ e n, t = .array e n)) :
+      DeclShape t c) :
     TdOk (σ.bind x d).tds (bindIds ids x b) := by
   intro y t c hy
   rw [findSome_bindIds hne]
@@ -2675,7 +2675,7 @@ theorem PAgrees.bindEnum {s : Elab.St} (h : PAgrees dm σ s ctx env) (x : String
 (§6.7.8p3), which the elaborator binds in the innermost scope. -/
 theorem PAgrees.bindTdef {s : Elab.St} (h : PAgrees dm σ s ctx env) (x : String) (t : CType)
     (c : Bool) (hf : ∀ k, t ≠ .float k)
-    (hfn : baseTy t = true ∨ ∃ e n, t = .array e n) :
+    (hfn : DeclShape t c) :
     PAgrees dm (σ.bind x (.tdef t c))
       { s with ids := bindIds s.ids x (.typedef { ty := t, const := c }) } ctx env := by
   have hb : (σ.bind x (.tdef t c)).ids = fun y => if y = x then some (.tdef t c) else σ.ids y := rfl
@@ -5537,15 +5537,15 @@ theorem itemsC_tdef (hs : PSane dm) {l : Nat} {d : Ast.Decl} {x : String} {t : C
     (heq : elabDecl d s = .ok (out, s2)) {q : E (List Stmt)}
     (hq : ItemsH dm ctx rest q bs) (heq2 : q s2 = .ok (cr, s3)) :
     ItemsC dm ctx σ (.decl l d :: rest) s (out ++ cr) s3 B bs := by
-  obtain ⟨specs, ds, rfl, hd, hot⟩ := ltdef_some htd
+  obtain ⟨specs, dr, rfl, hdr, hot⟩ := ltdef_some htd
   have hok' : litemsOk dm (σ.bind x (.tdef t c)) rest = true := by
     have h0 := hok
     simp only [litemsOk] at h0
     simpa [litemsOk, ldecl_storage, ltagItem, lenumDecl, ltdefDecl, htd] using band_right h0
-  have htI : tagsI dm σ (.decl l (.decl (.storage "typedef" :: specs) ds) :: rest) =
+  have htI : tagsI dm σ (.decl l (.decl (.storage "typedef" :: specs) [⟨dr, none⟩]) :: rest) =
       tagsI dm σ rest := by
     simp [tagsI, tagsD, ltagItem, ltagOf]
-  have hbT : blockTys dm σ (.decl l (.decl (.storage "typedef" :: specs) ds) :: rest) =
+  have hbT : blockTys dm σ (.decl l (.decl (.storage "typedef" :: specs) [⟨dr, none⟩]) :: rest) =
       blockTys dm (σ.bind x (.tdef t c)) rest := by
     simp [blockTys, ldecl_storage, ltagItem, lenumDecl, ltdefDecl, htd]
   have hw : σ.bind x (.tdef t c) = (σ.bind x (.tdef t c)).withTy σ := rfl
@@ -5553,22 +5553,15 @@ theorem itemsC_tdef (hs : PSane dm) {l : Nat} {d : Ast.Decl} {x : String} {t : C
       (σ.bind x (.tdef t c)).withTy (tagsI dm σ rest) := by
     conv => lhs; rw [hw]
     exact tagsI_withTy dm _ σ rest
-  have hf : ∀ k, t ≠ .float k := fun k e => by subst e; simp [objTy] at hot
+  have hf : ∀ k, t ≠ .float k := fun k e => by subst e; simp [tdTy, objTy, fnTy] at hot
   -- the elaborator binds the typedef name in the innermost scope
-  obtain ⟨specs', dr, i0, he0, hi, hdr⟩ := ldecl_some hd
-  obtain ⟨ps0, t0, c0, hb, hD⟩ := ldeclr_elab hdr
-  simp only [Ast.Decl.decl.injEq] at he0
-  obtain ⟨rfl, rfl⟩ := he0
-  obtain rfl : i0 = none := by
-    cases i0 with
-    | none => rfl
-    | some _ => cases hi
+  obtain ⟨ps0, t0, c0, hb, hD⟩ := ltdeclr_elab hdr
   obtain ⟨rfl, rfl⟩ := elabDecl_tdef
     (fun _ _ _ h1 => elabSpecs_stor (by decide) hb ha.stag ha.tdef h1)
     (hD s (sizeOk_lsize hs.sane ha.ice.ofEcs) ha.stag ha.tdef) heq
   have hA : ∀ env', PAgrees dm σ s ctx env' → PAgrees dm (σ.bind x (.tdef t c))
       { s with ids := bindIds s.ids x (.typedef { ty := t, const := c }) } ctx env' :=
-    fun env' h' => h'.bindTdef x t c hf (objTy_shape hot)
+    fun env' h' => h'.bindTdef x t c hf (tdTy_shape hot)
   obtain ⟨g, gs, hg⟩ : ∃ g gs, s.ids = g :: gs := by
     cases e : s.ids with
     | nil => exact absurd e ha.scope

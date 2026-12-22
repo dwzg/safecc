@@ -150,16 +150,10 @@ theorem ldecl_single {dm : DataModel} {ec : String → Option Int} {st : String 
 
 theorem ltdef_single {dm : DataModel} {σ : PEnv} {d : Ast.Decl} {r : String × CType × Bool}
     (h : ltdef dm σ d = some r) : declSingle d = true := by
-  unfold ltdef at h
-  split at h
-  · rename_i specs ds
-    split at h
-    · rename_i hd
-      have := ldecl_single hd
-      simp only [declSingle, Bool.and_eq_true] at this ⊢
-      exact ⟨this.1, by simp [specsSingle, specSingle, this.2]⟩
-    · cases h
-  · cases h
+  obtain ⟨x, t, c⟩ := r
+  obtain ⟨specs, dr, rfl, hd, -⟩ := ltdef_some h
+  obtain ⟨ps, tc, hb⟩ := ltdeclr_lbaseP hd
+  simp [declSingle, specsSingle, specSingle, lbaseP_single hb]
 
 theorem ltdefDecl_single {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
     (h : ltdefDecl dm σ d = some σ1) : declSingle d = true := by
@@ -236,22 +230,9 @@ theorem specsSingle_lnoStatic {specs : List Ast.Spec}
 theorem lprotoOf_single {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {d : Ast.Decl}
     {r : String × CType × List CType} (h : lprotoOf st td d = some r) : declSingle d = true := by
-  unfold lprotoOf at h
-  split at h
-  · rename_i specs dd
-    unfold lprotoDecl at h
-    split at h
-    · split at h
-      · rename_i hb
-        simp [declSingle, specsSingle_lnoStatic (lbaseP_single hb)]
-      · cases h
-      · split at h
-        · rename_i hv
-          simp only [Bool.and_eq_true] at hv
-          simp [declSingle, specsSingle_lnoStatic (voidSpecs_single hv.1.1)]
-        · cases h
-    · cases h
-  · cases h
+  obtain ⟨specs, dr, x, r, tys, rfl, rfl, hp⟩ := lprotoOf_some h
+  obtain ⟨ps, tc, hb⟩ := hp.lbaseP
+  simp [declSingle, specsSingle_lnoStatic (lbaseP_single hb)]
 
 theorem ldecl_suRef_len {dm : DataModel} {ec : String → Option Int} {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)}
