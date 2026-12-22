@@ -242,10 +242,13 @@ top = groups.get(".", [])
 m("runTop", fmt(len(top)))
 m("runTopInside", fmt(sum(1 for b in top if inside(b))))
 
-# The functions for floating-point arithmetic that fp_correct speaks of.
-sig = subprocess.run(["grep", "-rhA60", "^def sigs", "safecc/Front/Fp"], capture_output=True, text=True).stdout
-sig = sig[:sig.index("\n\n")]
-m("fpProved", str(len(re.findall(r'\("[a-z0-9]+",', sig))))
+# The functions for floating-point arithmetic that fp_correct and fp_correct128 speak of.
+nfp = 0
+for f, d in (("Correct.lean", "def sigs "), ("Correct128.lean", "def sigsQ ")):
+    sig = open("safecc/Front/Fp/" + f, encoding="utf-8").read()
+    sig = sig[sig.index(d):]
+    nfp += len(re.findall(r'\("[a-z0-9]+",', sig[:sig.index("\n\n")]))
+m("fpProved", str(nfp))
 
 # The held-out programs (tests/Heldout): the first measurement, recorded
 # before anything was changed because of them.
