@@ -3741,4 +3741,48 @@ def bothReject (src : String) : Bool := lunitOf src == none && !elabOk src
   static int f(int *__counted_by(n) *p, int n) { return n; }
   int main(void) { return 0; }" == none
 
+/-! ## Structures and unions passed and returned by value (§6.5.2.2p4, §6.8.6.4p3) -/
+
+-- a structure returned and passed by value: its bytes are copied
+#guard lunitOf "struct P { int x, y; };
+  static struct P mk(int x, int y) { struct P p; p.x = x; p.y = y; return p; }
+  static int sum(struct P p) { return p.x + p.y; }
+  int main(void) { struct P a; a = mk(3, 4); return sum(a); }" == some ["mk", "sum", "main"]
+#guard coreRun "struct P { int x, y; };
+  static struct P mk(int x, int y) { struct P p; p.x = x; p.y = y; return p; }
+  static int sum(struct P p) { return p.x + p.y; }
+  int main(void) { struct P a; a = mk(3, 4); return sum(a); }" == some 7
+-- the parameter is a copy: what the function stores in it is not the
+-- caller's (§6.5.2.2p4, §6.9.1p10)
+#guard lunitOf "struct P { int x, y; };
+  static int bump(struct P p) { p.x = 10; return p.x; }
+  int main(void) { struct P a; a.x = 1; a.y = 2; int r = bump(a); return r + a.x; }" == some ["bump", "main"]
+#guard coreRun "struct P { int x, y; };
+  static int bump(struct P p) { p.x = 10; return p.x; }
+  int main(void) { struct P a; a.x = 1; a.y = 2; int r = bump(a); return r + a.x; }" == some 11
+-- a union, and a structure returned from a call passed on to another
+#guard lunitOf "union U { int i; char c; };
+  static union U id(union U u) { return u; }
+  int main(void) { union U u; u.i = 5; union U v; v = id(id(u)); return v.i; }" == some ["id", "main"]
+#guard coreRun "union U { int i; char c; };
+  static union U id(union U u) { return u; }
+  int main(void) { union U u; u.i = 5; union U v; v = id(id(u)); return v.i; }" == some 5
+-- a call whose structure is discarded
+#guard lunitOf "struct P { int x, y; };
+  static int n;
+  static struct P f(void) { struct P p; n++; p.x = n; p.y = 0; return p; }
+  int main(void) { f(); f(); return n; }" == some ["f", "main"]
+#guard coreRun "struct P { int x, y; };
+  static int n;
+  static struct P f(void) { struct P p; n++; p.x = n; p.y = 0; return p; }
+  int main(void) { f(); f(); return n; }" == some 2
+-- still outside: a member of the value of a call, which designates a
+-- temporary object (§6.5.2.3p3, §6.2.4p8)
+#guard lunitOf "struct P { int x, y; };
+  static struct P mk(void) { struct P p; p.x = 1; p.y = 2; return p; }
+  int main(void) { return mk().y; }" == none
+#guard coreRun "struct P { int x, y; };
+  static struct P mk(void) { struct P p; p.x = 1; p.y = 2; return p; }
+  int main(void) { return mk().y; }" == some 2
+
 end SemTests

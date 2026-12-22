@@ -1125,6 +1125,14 @@ theorem declareFun_ok {x : String} {c : Ident} {ret : CType} {tys : List CType} 
       · exact hn
       · simp [hi]
 
+/-- An object type of the fragment is complete for the elaborator, whose
+types are those of the fragment (§6.2.5p1). -/
+theorem isComplete_objTy (hs : PSane dm) {E : TypeEnv} (hpos : ∀ ci ∈ E, 0 < ci.size) {t : CType}
+    (ht : objTy E t = true) {s : Elab.St} (hd : s.dm = dm) (hte : s.tenv = E) :
+    isComplete t s = .ok (true, s) := by
+  obtain ⟨a, h, -⟩ := objTy_size hs E hpos t ht
+  rw [isComplete_eq, hd, hte, h]; rfl
+
 /-- The elaborator's state after the parameters `l` are declared from
 the state `s`: each gets a core name `c` that no object of the function
 or of the program has (`localName`), and denotes its object
@@ -1149,30 +1157,31 @@ theorem ParamsRun.frame : ∀ {l : List (String × CType)} {s : Elab.St} {ps : L
   | [], _, _ :: _, _, h | _ :: _, _, [], _, h => h.elim
 
 /-- The loop of `elabFun` on the parameters. -/
-theorem forIn_params {γ : Type} {k : Nat}
+theorem forIn_params {γ : Type} {k : Nat} {D : DataModel} {T : TypeEnv}
     {f : String × CType → List (Ident × CType) × List (Ident × CType) × List γ →
       E (ForInStep (List (Ident × CType) × List (Ident × CType) × List γ))} :
     ∀ (l : List (String × CType)), (∀ a ∈ l, ∀ (acc : List (Ident × CType)) s r s', acc.length < k →
+      s.dm = D → s.tenv = T →
       f a (acc, [], []) s = .ok (r, s') → ∃ c rg, r = .yield (acc ++ [(c, a.2)], [], []) ∧
         c ∉ s.used ∧ s.isGlobalName c = false ∧
         s' = { s with
           used := c :: s.used
           ids := bindIds s.ids a.1 (.var c { ty := a.2 } false)
           registers := rg }) →
-    ∀ (acc : List (Ident × CType)) s res s', acc.length + l.length ≤ k →
+    ∀ (acc : List (Ident × CType)) s res s', acc.length + l.length ≤ k → s.dm = D → s.tenv = T →
       forIn l (acc, [], []) f s = .ok (res, s') →
       ∃ ps, res = (acc ++ ps, [], []) ∧ ParamsRun l s ps s'
-  | [], _, acc, s, res, s', _, h => by
+  | [], _, acc, s, res, s', _, _, _, h => by
     simp only [List.forIn_nil, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     exact ⟨[], by simp, rfl⟩
-  | a :: l, hf, acc, s, res, s', hk, h => by
+  | a :: l, hf, acc, s, res, s', hk, hD, hT, h => by
     simp only [List.forIn_cons, bind, StateT.bind, Except.bind] at h
     obtain ⟨⟨r, s2⟩, h1, h⟩ := bind_ok.1 h
     obtain ⟨c, rg, rfl, hu, hg, rfl⟩ := hf a (List.mem_cons_self ..) acc s r s2
-      (by simp at hk; omega) h1
+      (by simp at hk; omega) (by exact hD) (by exact hT) h1
     obtain ⟨ps, rfl, hp⟩ := forIn_params l (fun a ha => hf a (List.mem_cons_of_mem _ ha))
-      (acc ++ [(c, a.2)]) _ res s' (by simp at hk ⊢; omega) h
+      (acc ++ [(c, a.2)]) _ res s' (by simp at hk ⊢; omega) (by exact hD) (by exact hT) h
     obtain ⟨x, t⟩ := a
     exact ⟨(c, t) :: ps, by simp, rfl, hu, hg, rg, hp⟩
 
@@ -1455,7 +1464,8 @@ theorem elabFun_ok (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarator}
     (hd : lfunDecl dm σ0.ecs σ0.stags σ0.tds (lnoStatic specs) d = some (x, ret, params))
     (hok : lfunOk dm (σ0.bind x (.fn g ret (params.map (·.2)))) ret params body = true)
     (ht : TagsOk σ0.stags s0) (htd : TdOk σ0.tds s0.ids) (hsh : TdShape σ0.tds) (hdm : s0.dm = dm)
-    (hic : IceAgrees dm (PEnv.ofEcs σ0.ecs) s0)
+    (hic : IceAgrees dm (PEnv.ofEcs σ0.ecs) s0) (hte : s0.tenv = σ0.tags)
+    (hpos : ∀ ci ∈ σ0.tags, 0 < ci.size)
     (he : elabFun specs d [] body s0 = .ok ((), s1)) :
     ∃ c fd, s1.funs.back? = some fd ∧ fd.name = c ∧ fd.ret = ret ∧
       fd.params.map (·.2) = params.map (·.2) ∧ (fd.params.map (·.1)).Nodup ∧
@@ -1487,7 +1497,7 @@ theorem elabFun_ok (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarator}
     esimp he
     obtain ⟨⟨di, sb⟩, h2, he⟩ := bind_ok.1 he
     obtain ⟨rfl, cs, rfl⟩ := elabDeclarator_fun hsh hb hpt hs.sane hic hps ht htd h2
-    have hsc : (scalarTy (ptrDecl (t0, false) ptrs).1 || (ptrDecl (t0, false) ptrs).1 == .void) = true := by
+    have hsc : lretTy σ0.tags (ptrDecl (t0, false) ptrs).1 = true := by
       simp only [lfunOk, Bool.and_eq_true] at hok; exact hok.1.1.1.1
     have key : ∃ (c : Ident) (lk : List (String × Ident × Bool)) (fs : Array FunSig)
         (ps : List (Ident × CType)) (u9 : List Ident) (i9 : List (List (String × Binding)))
@@ -1502,9 +1512,9 @@ theorem elabFun_ok (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarator}
           fd.ret = (ptrDecl (t0, false) ptrs).1 ∧ fd.params = ps ∧
           fd.body = .block (sQ.blocks.head?.getD []) (seqs css) := by
       generalize (ptrDecl (t0, false) ptrs).1 = ret at he hsc hok ⊢
-      cases ret <;> simp only [scalarTy, Bool.false_or, beq_self_eq_true,
-        reduceCtorEq, beq_iff_eq] at hsc <;> esimp he <;>
+      cases ret <;> simp only [lretTy, reduceCtorEq] at hsc <;> esimp he <;>
       · try rw [isComplete_scalar rfl] at he
+        try rw [isComplete_objTy hs hpos hsc hdm hte] at he
         try esimp he
         obtain ⟨⟨u, sc⟩, h3, he⟩ := bind_ok.1 he
         cases checkFree_ok h3
@@ -1527,14 +1537,14 @@ theorem elabFun_ok (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarator}
           StateT.modifyGet] at h6
         obtain ⟨⟨r7, sQ⟩, h7, h6⟩ := bind_ok.1 h6
         obtain ⟨⟨r8, sP⟩, h8, h7⟩ := bind_ok.1 h7
-        have hsc' : ∀ a ∈ params, scalarTy a.2 = true := by
-          simp only [lfunOk, Bool.and_eq_true, List.all_eq_true] at hok
-          exact fun a ha => (hok.1.2 a ha).1
+        have hsc' : ∀ a ∈ params, objTy σ0.tags a.2 = true := fun a ha =>
+          lfunOk_objTy hok a.2 (List.mem_map_of_mem ha)
         have hlen : params.length ≤ 8 := by
           simp only [lfunOk, Bool.and_eq_true, decide_eq_true_eq] at hok
           exact hok.1.1.1.2
-        obtain ⟨ps, rfl, hpr⟩ := forIn_params (k := params.length) params (fun a ha acc s r s' hk h => by
-          simp only [StateT.bind, isComplete_scalar (hsc' a ha)] at h
+        obtain ⟨ps, rfl, hpr⟩ := forIn_params (k := params.length) (D := dm) (T := σ0.tags) params
+            (fun a ha acc s r s' hk hsd hst h => by
+          simp only [StateT.bind, isComplete_objTy hs hpos (hsc' a ha) hsd hst] at h
           esimp h
           obtain ⟨⟨u, s2⟩, h2, h⟩ := bind_ok.1 h
           cases checkFree_ok h2
@@ -1547,7 +1557,9 @@ theorem elabFun_ok (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarator}
           simp only [Bool.or_eq_false_iff] at hfr
           have hu : c ∉ s.used := by simpa using hfr.1
           rcases iteS_ok h with h | h <;> esimp h <;> obtain ⟨rfl, rfl⟩ := h <;>
-            exact ⟨c, _, rfl, hu, hfr.2, rfl⟩) [] _ _ _ (by simp) h8
+            exact ⟨c, _, rfl, hu, hfr.2, rfl⟩) [] _ _ _ (by simp)
+            (by rcases hl with rfl | ⟨l, rfl⟩ <;> exact hdm)
+            (by rcases hl with rfl | ⟨l, rfl⟩ <;> exact hte) h8
         obtain ⟨u9, i9, r9, rfl⟩ := hpr.frame
         esimp h7
         obtain ⟨⟨css, sQ'⟩, h9, h7⟩ := bind_ok.1 h7

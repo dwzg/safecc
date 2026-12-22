@@ -17,7 +17,8 @@ with the calls in them meaning what a meaning at depth `d` says.
 
 A core function whose body agrees with the body of a function of the
 program computes each call of it that returns (`lcall_core`), for
-scalar parameters and return type: the core takes the frame of the call
+parameters and return types of scalar, structure or union types, whose
+values are copied (§6.5.2.2p4, §6.8.6.4p3): the core takes the frame of the call
 as `LCall` does, allocates the parameters as `lalloc` does and stores
 the arguments in them as `lstores` does (§6.9.1p9, p10, §6.5.2.2p4),
 runs the body, and gives back the frame and ends the lifetimes of the
@@ -111,9 +112,11 @@ theorem Small.lstores {σ : PEnv} : ∀ {ts : List CType} {ps : List Pointer} {v
     cases h; exact hm
 
 /-- The core stores a value of a scalar type as `pstore` does
-(§6.2.6.1p2, §6.3.1.3). -/
+(§6.2.6.1p2, §6.3.1.3), and a value of a structure or union type, the
+bytes of its object, of a type complete in `σ` (§6.2.6.1p4). -/
 theorem storeVal_pstore (hc : ctx.dm = dm) {σ : PEnv} {m m' : Mem} {t : CType} {p : Pointer} {v : SV}
-    (ht : scalarTy t = true) (h : pstore dm σ m t p v = .ok m') :
+    (hte : TExt σ.tags ctx.tenv) (ht : valTy t = true) (hf : Fits dm t v)
+    (hsz : (sizeAlign dm σ.tags t).isSome = true) (h : pstore dm σ m t p v = .ok m') :
     storeVal ctx t p (toVal t v) m = .ok ((), m') := by
   cases t with
   | int k =>
@@ -122,19 +125,38 @@ theorem storeVal_pstore (hc : ctx.dm = dm) {σ : PEnv} {m m' : Mem} {t : CType} 
   | pointer q t =>
     simp only [pstore] at h
     ev_simp [storeVal, toVal, Interp.sizeAlignOf, sizeAlign, hc, h, set, StateT.set, MonadStateOf.set]
-  | _ => simp [scalarTy] at ht
+  | composite k tag =>
+    cases v with
+    | int _ | ptr _ => cases hf
+    | agg bs =>
+    rcases hsa : sizeAlign dm σ.tags (.composite k tag) with _ | ⟨n, a⟩
+    · rw [hsa] at hsz; cases hsz
+    have hsa' : sizeAlign ctx.dm ctx.tenv (.composite k tag) = some (n, a) := by
+      rw [hc]; exact sizeAlign_ext hte _ hsa
+    simp only [pstore, hsa] at h
+    split at h
+    · rename_i hlen
+      ev_simp [storeVal, toVal, Interp.sizeAlignOf, hsa', hlen, h, set, StateT.set, MonadStateOf.set]
+    · cases h
+  | _ => simp [valTy] at ht
 
-/-- The core accepts a value of a scalar return type (§6.8.6.4p3). -/
-theorem retCheck_scalar {t : CType} (ht : scalarTy t = true) (v : SV) (m : Mem) :
-    retCheck t (toVal t v) m = .ok ((), m) := by
-  cases t <;> simp [scalarTy] at ht <;> simp [retCheck, toVal, pure, StateT.pure, Except.pure]
+/-- The core accepts a value of a return type of the fragment, converted
+to it (§6.8.6.4p3): a scalar, or the bytes of a structure or union. -/
+theorem retCheck_retConv {t : CType} (ht : valTy t = true) (v : SV) (m : Mem) :
+    retCheck t (toVal t (retConv dm t v)) m = .ok ((), m) := by
+  cases t <;> simp [valTy] at ht
+  · simp [retCheck, retConv, toVal, pure, StateT.pure, Except.pure]
+  · simp [retCheck, retConv, toVal, pure, StateT.pure, Except.pure]
+  · cases v <;> simp [retCheck, retConv, toVal, pure, StateT.pure, Except.pure]
 
 
 /-- The stores of the arguments in the parameters of a call, as the core
 interpreter makes them, are the stores `lstores` makes. -/
 theorem forIn_stores (hc : ctx.dm = dm) {σ : PEnv} (env : C.Env) :
     ∀ (D : List (Ident × CType)) (ps : List Pointer) (vs : List SV) (m1 m2 : Mem),
-    Pend env D ps → (∀ t ∈ D.map (·.2), scalarTy t = true) → vs.length = D.length →
+    TExt σ.tags ctx.tenv → Pend env D ps →
+    (∀ t ∈ D.map (·.2), valTy t = true ∧ (sizeAlign dm σ.tags t).isSome = true) →
+    FitsAll dm (D.map (·.2)) vs →
     lstores dm σ (D.map (·.2)) ps vs m1 = .ok m2 →
     forIn (D.zip (List.zipWith toVal (D.map (·.2)) vs)) PUnit.unit (fun x _ =>
       match x with
@@ -146,18 +168,19 @@ theorem forIn_stores (hc : ctx.dm = dm) {σ : PEnv} (env : C.Env) :
         | none => do
           stuck "parameter"
           pure (ForInStep.yield PUnit.unit) : _ → _ → Act _) m1 = .ok (PUnit.unit, m2)
-  | [], _, _, m1, m2, _, _, _, h => by cases h; rfl
-  | (x, t) :: D, p :: ps, v :: vs, m1, m2, hp, ht, hl, h => by
+  | [], _, _, m1, m2, _, _, _, _, h => by cases h; rfl
+  | (x, t) :: D, p :: ps, v :: vs, m1, m2, hte, hp, ht, hl, h => by
     obtain ⟨m3, h1, h2⟩ := mbind_ok.1 h
-    have e : storeVal ctx t p (toVal t v) m1 = .ok ((), m3) := storeVal_pstore hc (ht _ (List.mem_cons_self ..)) h1
-    have ih := forIn_stores hc env D ps vs m3 m2 hp.2 (fun t h => ht t (List.mem_cons_of_mem _ h))
-      (by simpa using hl) h2
+    have e : storeVal ctx t p (toVal t v) m1 = .ok ((), m3) :=
+      storeVal_pstore hc hte (ht _ (List.mem_cons_self ..)).1 hl.1 (ht _ (List.mem_cons_self ..)).2 h1
+    have ih := forIn_stores hc env D ps vs m3 m2 hte hp.2 (fun t h => ht t (List.mem_cons_of_mem _ h))
+      hl.2 h2
     simp only [List.map_cons, List.zipWith_cons_cons, List.zip_cons_cons, List.forIn_cons]
     simp only [bind, StateT.bind, Except.bind, pure] at ih ⊢
     simp only [hp.1, StateT.bind, e, StateT.pure]
     exact ih
-  | _ :: _, [], _, _, _, hp, _, _, _ => hp.elim
-  | _ :: _, _ :: _, [], _, _, _, _, hl, _ => by simp at hl
+  | _ :: _, [], _, _, _, _, hp, _, _, _ => hp.elim
+  | _ :: _, _ :: _, [], _, _, _, _, _, hl, _ => hl.elim
 
 /-- The core finds the function at its pointer (§6.5.2.2p1) and takes
 the frame of the call, when it fits (§5.2.4.1). -/
@@ -179,13 +202,14 @@ theorem FitsAll.length : ∀ {ts : List CType} {vs : List SV}, FitsAll dm ts vs 
   | _ :: _, _ :: _, h => by simp [h.2.length]
   | [], _ :: _, h | _ :: _, [], h => h.elim
 
-/-- A value converted to a scalar return type is a value of it
+/-- A value converted to a return type of the fragment is a value of it
 (§6.8.6.4p3). -/
-theorem fits_retConv_scalar (hs : Sane dm) {rt : CType} (h : scalarTy rt = true) (w : SV) :
+theorem fits_retConv_val (hs : Sane dm) {rt : CType} (h : valTy rt = true) (w : SV) :
     Fits dm rt (retConv dm rt w) := by
-  cases rt <;> simp [scalarTy] at h
+  cases rt <;> simp [valTy] at h
   · exact dm.convert_inRange _ _ (hs.width _)
   · trivial
+  · cases w <;> trivial
 
 /-- The core statement `cs` gives each `return` that ends an execution of
 `st` from its beginning, from a small memory (§6.8.6.4): what a call
@@ -270,7 +294,8 @@ theorem AgreeL.agreeEnd_ret0 {k : IntKind} {σ : PEnv} {env : C.Env} {cs : Stmt}
 of the name `g`, on the `return`s that end it (`AgreeRet`) and on its
 completions, as the body of `main` (`AgreeEnd`) or of another function
 (`AgreeNorm`), computes each call of `f` that returns (`LCall`), for
-scalar parameters and a scalar or `void` return type; as `lcall_core`. -/
+parameters of scalar, structure or union types and such a return type or
+`void`; as `lcall_core`. -/
 theorem lcall_coreR (hs : PSane dm) (hc : ctx.dm = dm) {P : LProg}
     {call' : String → List SV → Mem → Except Err (Option SV × Mem)} {g : String} {f : LFun} {fd : FunDef}
     {core : Ident} {p : Pointer} {id : AllocId}
@@ -278,9 +303,9 @@ theorem lcall_coreR (hs : PSane dm) (hc : ctx.dm = dm) {P : LProg}
     (hfp : ctx.funPtrs.lookup core = some p) (hpid : p.prov = .alloc id)
     (hf : ctx.funcs.lookup id = some fd)
     (hframe : ctx.platform.frame fd.name = f.frame) (hroom : ctx.platform.frameRoom = P.room)
-    (hret : fd.ret = f.ret) (hrt : scalarTy f.ret = true ∨ f.ret = .void)
+    (hret : fd.ret = f.ret) (hrt : valTy f.ret = true ∨ f.ret = .void)
     (hpt : fd.params.map (·.2) = f.tys) (hnd : (fd.params.map (·.1)).Nodup)
-    (hty : ∀ t ∈ f.tys, scalarTy t = true ∧ objTy f.σ.tags t = true)
+    (hty : ∀ t ∈ f.tys, valTy t = true ∧ objTy f.σ.tags t = true)
     (hsz : ∀ t ∈ f.tys, (szOf dm f.σ.tags t : Int) ≤ dm.maxValue (pdKind dm))
     (h8 : f.params.length ≤ 8)
     (hbody : ∀ ps : List Pointer, ps.length = f.params.length →
@@ -317,18 +342,18 @@ theorem lcall_coreR (hs : PSane dm) (hc : ctx.dm = dm) {P : LProg}
       leaveFun ctx fd ids o m3 = .ok (w, lkillM ps { m3 with frames := m3.frames - f.frame }) ∧
       ∀ v, ov = some v → Fits dm f.ret v ∧ w = toVal f.ret v := by
     rcases hrun with ⟨v, rfl, hnv, hrun⟩ | ⟨rfl, hvd, hrun⟩ | ⟨hov, hrun⟩
-    · have hrt' : scalarTy f.ret = true := hrt.resolve_right hnv
+    · have hrt' : valTy f.ret = true := hrt.resolve_right hnv
       obtain ⟨hr, fu, hg⟩ := hbody ps (hl.trans hlf) m2 _ m3 hm2 hrun
       have hrc := hrun.retConvd
       rw [LFun.env_ret] at hrc
       obtain ⟨-, w, rfl⟩ := hrc
       simp only [lcoreOut] at hg
       refine ⟨hr, fu, _, toVal f.ret (retConv dm f.ret w), hg, ?_, fun v' hv' => ?_⟩
-      · have := retCheck_scalar hrt' (retConv dm f.ret w)
+      · have := retCheck_retConv (dm := dm) hrt' w
         ev_simp [leaveFun, popFrame, killAll, hframe, hret, hkm, this, modify, modifyGet,
           MonadStateOf.modifyGet, StateT.modifyGet]
       · cases hv'
-        exact ⟨fits_retConv_scalar hs.sane hrt' w, rfl⟩
+        exact ⟨fits_retConv_val hs.sane hrt' w, rfl⟩
     · obtain ⟨hr, fu, hg⟩ := hbody ps (hl.trans hlf) m2 _ m3 hm2 hrun
       simp only [lcoreOut] at hg
       refine ⟨hr, fu, _, .void, hg, ?_, fun v' hv' => by cases hv'⟩
@@ -368,9 +393,13 @@ theorem lcall_coreR (hs : PSane dm) (hc : ctx.dm = dm) {P : LProg}
   have hty' : fd.type = Elab.coreFunType f.ret f.tys false := by
     have h8' : f.tys.length ≤ 8 := by simpa [LFun.tys] using h8
     simp [Fun.type, Elab.coreFunType, Elab.regParams, Elab.hasBlock, hret, hpt, h8']
-  have hstores := forIn_stores hc (benv fd.params ps []) fd.params ps vs m1 m2
-    (benv_new _ _ _ hnd hl) (by rw [hpt]; exact fun t ht => (hty t ht).1)
-    (by rw [hvl, ← hpt, List.length_map]) (by rw [hpt]; exact hst)
+  have hstores := forIn_stores hc (benv fd.params ps []) fd.params ps vs m1 m2 hct
+    (benv_new _ _ _ hnd hl) (by
+      rw [hpt]
+      refine fun t ht => ⟨(hty t ht).1, ?_⟩
+      obtain ⟨a', h', -⟩ := objTy_size hs _ hpos t (hty t ht).2
+      rw [h']; rfl)
+    (by rw [hpt]; exact hvs) (by rw [hpt]; exact hst)
   rw [hpt] at hstores
   have hent : enterFun ctx (Elab.coreFunType f.ret f.tys false) (.ptr p) (List.zipWith toVal f.tys vs) m =
       .ok ((fd, benv fd.params ps [], ids), m2) := by
@@ -385,8 +414,9 @@ theorem lcall_coreR (hs : PSane dm) (hc : ctx.dm = dm) {P : LProg}
   ev_simp [hent, hexec, hleave]
 
 /-- A core function whose body agrees with the body of the function `f`
-computes each call of `f` that returns (`LCall`), for scalar parameters
-and a scalar or `void` return type (§6.9.1p9, p10, §6.5.2.2p4, p5,
+computes each call of `f` that returns (`LCall`), for parameters of
+scalar, structure or union types and such a return type or `void`
+(§6.9.1p9, p10, §6.5.2.2p4, p5,
 §6.8.6.4p3): the memory after it is small, the core call gives the
 memory with enough fuel, and the value, if the call has one, which is
 one of the return type. The size of each
@@ -401,9 +431,9 @@ theorem lcall_core (hs : PSane dm) (hc : ctx.dm = dm) {P : LProg}
     (hfp : ctx.funPtrs.lookup core = some p) (hpid : p.prov = .alloc id)
     (hf : ctx.funcs.lookup id = some fd)
     (hframe : ctx.platform.frame fd.name = f.frame) (hroom : ctx.platform.frameRoom = P.room)
-    (hret : fd.ret = f.ret) (hrt : scalarTy f.ret = true ∨ f.ret = .void)
+    (hret : fd.ret = f.ret) (hrt : valTy f.ret = true ∨ f.ret = .void)
     (hpt : fd.params.map (·.2) = f.tys) (hnd : (fd.params.map (·.1)).Nodup)
-    (hty : ∀ t ∈ f.tys, scalarTy t = true ∧ objTy f.σ.tags t = true)
+    (hty : ∀ t ∈ f.tys, valTy t = true ∧ objTy f.σ.tags t = true)
     (hsz : ∀ t ∈ f.tys, (szOf dm f.σ.tags t : Int) ≤ dm.maxValue (pdKind dm))
     (h8 : f.params.length ≤ 8) (hmn : g = "main" → fd.name = ctx.mainName)
     (hbody : ∀ ps : List Pointer, ps.length = f.params.length →

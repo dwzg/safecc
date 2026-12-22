@@ -162,7 +162,7 @@ theorem elabFun_state (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarato
     esimp he
     obtain ⟨⟨di, sb⟩, h2, he⟩ := bind_ok.1 he
     obtain ⟨rfl, cs, rfl⟩ := elabDeclarator_fun hsh hb hpt hs.sane ha.ice.ofEcs hps ht htd h2
-    have hsc : (scalarTy (ptrDecl (t0, false) ptrs).1 || (ptrDecl (t0, false) ptrs).1 == .void) = true := by
+    have hsc : lretTy σ0.tags (ptrDecl (t0, false) ptrs).1 = true := by
       simp only [lfunOk, Bool.and_eq_true] at hok; exact hok.1.1.1.1
     have key : ∃ (sg : Array FunSig) (ps : List (Ident × CType)) (u9 : List Ident)
         (i9 : List (List (String × Binding)))
@@ -181,9 +181,9 @@ theorem elabFun_state (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarato
         s1.ids = sQ.ids.tail ∧ s1.coreTags = sQ.coreTags ∧ s1.tagNext = sQ.tagNext ∧
         s1.tagCount = sQ.tagCount ∧ s1.bitFields = sQ.bitFields := by
       generalize (ptrDecl (t0, false) ptrs).1 = ret at he hsc hok hdf ⊢
-      cases ret <;> simp only [scalarTy, Bool.false_or, beq_self_eq_true,
-        reduceCtorEq, beq_iff_eq] at hsc <;> esimp he <;>
+      cases ret <;> simp only [lretTy, reduceCtorEq] at hsc <;> esimp he <;>
       · try rw [isComplete_scalar rfl] at he
+        try rw [isComplete_objTy hs ha.pos hsc ha.dm ha.tenv] at he
         try esimp he
         obtain ⟨⟨u, sc⟩, h3, he⟩ := bind_ok.1 he
         cases checkFree_ok h3
@@ -208,14 +208,14 @@ theorem elabFun_state (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarato
           StateT.modifyGet] at h6
         obtain ⟨⟨r7, sQ⟩, h7, h6⟩ := bind_ok.1 h6
         obtain ⟨⟨r8, sP⟩, h8, h7⟩ := bind_ok.1 h7
-        have hsc' : ∀ a ∈ params, scalarTy a.2 = true := by
-          simp only [lfunOk, Bool.and_eq_true, List.all_eq_true] at hok
-          exact fun a ha => (hok.1.2 a ha).1
+        have hsc' : ∀ a ∈ params, objTy σ0.tags a.2 = true := fun a ha =>
+          lfunOk_objTy hok a.2 (List.mem_map_of_mem ha)
         have hlen : params.length ≤ 8 := by
           simp only [lfunOk, Bool.and_eq_true, decide_eq_true_eq] at hok
           exact hok.1.1.1.2
-        obtain ⟨ps, rfl, hpr⟩ := forIn_params (k := params.length) params (fun a ha acc s r s' hk h => by
-          simp only [StateT.bind, isComplete_scalar (hsc' a ha)] at h
+        obtain ⟨ps, rfl, hpr⟩ := forIn_params (k := params.length) (D := dm) (T := σ0.tags) params
+            (fun a hma acc s r s' hk hsd hst h => by
+          simp only [StateT.bind, isComplete_objTy hs ha.pos (hsc' a hma) hsd hst] at h
           esimp h
           obtain ⟨⟨u, s2⟩, h2, h⟩ := bind_ok.1 h
           cases checkFree_ok h2
@@ -228,7 +228,7 @@ theorem elabFun_state (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarato
           simp only [Bool.or_eq_false_iff] at hfr
           have hu : c ∉ s.used := by simpa using hfr.1
           rcases iteS_ok h with h | h <;> esimp h <;> obtain ⟨rfl, rfl⟩ := h <;>
-            exact ⟨c, _, rfl, hu, hfr.2, rfl⟩) [] _ _ _ (by simp) h8
+            exact ⟨c, _, rfl, hu, hfr.2, rfl⟩) [] _ _ _ (by simp) (by exact ha.dm) (by exact ha.tenv) h8
         obtain ⟨u9, i9, r9, rfl⟩ := hpr.frame
         esimp h7
         obtain ⟨⟨css, sQ'⟩, h9, h7⟩ := bind_ok.1 h7
@@ -1554,7 +1554,11 @@ theorem UInv.stepGen (hs : PSane dm) {ptrs : String → Pointer} {FS pre : List 
   obtain ⟨c, fd', hb, hn, hr, hps, hnd, hall⟩ :=
     elabFun_ok (σ0 := { σ with ret := s.ret }) hs x fr hd hok ht h.tdef h.tdShape h.edm
       (h.pagrees (ctx := dummyCtx dm ptrs FS OS σ.tags) (call' := noCall) (TExt.refl _)
-        (noCall_callsAt dummy_ptrs) dummy_globals).ice.ofEcs he
+        (noCall_callsAt dummy_ptrs) dummy_globals).ice.ofEcs
+      (h.pagrees (ctx := dummyCtx dm ptrs FS OS σ.tags) (call' := noCall) (TExt.refl _)
+        (noCall_callsAt dummy_ptrs) dummy_globals).tenv
+      (h.pagrees (ctx := dummyCtx dm ptrs FS OS σ.tags) (call' := noCall) (TExt.refl _)
+        (noCall_callsAt dummy_ptrs) dummy_globals).pos he
   rw [e1, Array.back?_push] at hb
   cases hb
   have hcx : c = x := hn.symm.trans e0
