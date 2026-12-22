@@ -58,36 +58,6 @@ theorem linkName_oldO {x : String} {s s' : Elab.St} {c : Ident} {q : QType} {stg
     exact ⟨h.1.symm, h.2.symm⟩
   · simp [StateT.bind, StateT.get, StateT.lift, bind, Except.bind, pure, Except.pure] at h
 
-/-- A declaration of an object declared before in the translation unit
-(§6.2.2p2): its declarations have compatible types (§6.7p4), at most
-one has an initializer (§6.9p5), and the object has the composite type
-(§6.2.7p3), the initializer, and is tentatively defined if a
-declaration is a tentative definition (§6.9.2p2). -/
-theorem declareObj_gen {x : String} {c : Ident} {ty : QType} {ini : Option (List InitItem)}
-    {tent : Bool} {s s' : Elab.St} {T : QType} {i : Nat} {o : GlobalObj} (hi : s.funIdx c = none)
-    (ho : s.objIdx c = some i) (hoi : s.objs[i]! = o)
-    (h : declareObj x c ty ini tent s = .ok (T, s')) :
-    (o.init.isSome && ini.isSome) = false ∧
-    T = (if isIncompleteArray o.ty.ty then ty else o.ty) ∧
-      s' = { s with
-        objs := s.objs.set! i { o with ty := T, init := ini.or o.init,
-                                       tentative := o.tentative || tent } } := by
-  unfold declareObj at h
-  simp only [bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
-    Except.pure, ho, hi, hoi] at h
-  esimp h
-  split at h
-  · simp [StateT.bind, StateT.get, StateT.lift, bind, Except.bind, pure, Except.pure] at h
-  · rename_i hc
-    split at h
-    · rename_i hd
-      simp [StateT.bind, StateT.get, StateT.lift, bind, Except.bind, pure, Except.pure] at h
-    · rename_i hd
-      simp only [StateT.bind, StateT.set, StateT.pure, bind, Except.bind, pure, Except.pure,
-        Except.ok.injEq, Prod.mk.injEq] at h
-      obtain ⟨rfl, rfl⟩ := h
-      refine ⟨by simpa using hd, rfl, by simp [Array.set!_eq_setIfInBounds]⟩
-
 /-- The declaration specifiers `extern` and specifiers of the fragment
 give the type of those, with the storage-class specifier `extern`, and
 nothing else (§6.7.1, §6.7.2p2, §6.7.3). -/

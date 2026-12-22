@@ -243,7 +243,9 @@ def blockDeclCat (d : Ast.Decl) : String × String :=
   | .assert .. => ("decl:static-assert", "")
   | .decl specs ds =>
     let s := specsStr specs ++ " " ++ ", ".intercalate (ds.filterMap (·.d.name?))
-    if kwIn specs "static" then ("decl:block-static", s)
+    if kwIn specs "static" &&
+        !specs.any (fun x => match x with | .su .. | .alignasT _ | .alignasE _ => true | _ => false) then
+      ("decl:block-static", s)
     else if kwIn specs "extern" then ("decl:block-extern", s)
     else if kwIn specs "register" then ("decl:register", s)
     else if kwIn specs "typedef" then ("decl:block-typedef", s)
@@ -358,8 +360,24 @@ def itemsWhy (dm : DataModel) (σ : PEnv) : List Ast.BlockItem → Option Reason
           match ltdefDecl dm σ d with
           | some σ1 => itemsWhy dm σ1 rest
           | none =>
-            let (c, s) := blockDeclCat d
-            some { line := l, cat := c, detail := s }
+            match lstatItem dm σ d with
+            | some σ1 => itemsWhy dm σ1 rest
+            | none =>
+              -- an object with static storage duration (`lstatItem`)
+              match lstatDecl dm σ d with
+              | some (σ1, x, t, c, i) =>
+                let T := ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i
+                let σi := σ1.nextStat.bind x (.obj t c default)
+                if !ldeclOk dm σ1 x T then
+                  some { line := l, cat := "decl:object-type", detail := x ++ " : " ++ ctyStr T }
+                else if !i.all (linitIOk dm σi T) then
+                  match i with
+                  | some (.expr e) => some (exprWhy dm σi l "initializer" e)
+                  | _ => some { line := l, cat := "init:list", detail := x ++ " : " ++ ctyStr T }
+                else some { line := l, cat := "init:static", detail := x }
+              | none =>
+                let (c, s) := blockDeclCat d
+                some { line := l, cat := c, detail := s }
 end
 
 /-! ## Function definitions and file-scope declarations -/
@@ -514,10 +532,14 @@ def unitWhy (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer
       if !((σ.ids x).isNone && !lknown os x || ldeclared σ x ret (params.map (·.2))) then
         { line := l, cat := "fundef:redeclared", detail := x }
       else if implName x then { line := l, cat := "fundef:impl-name", detail := x }
-      else match funWhy dm σ' l ret params consts body with
+      else
+        let B := lfunStats dm ptrs σ' ret params consts body
+        match funWhy dm (σ'.withStats ptrs B) l ret params consts body with
         | some r => r
         | none =>
-          if lfunOk dm σ' ret params consts body then unitWhy dm frame ptrs (tagsS dm σ' (.compound body)) os rest
+          if !lstatsOk dm σ' os B then { line := l, cat := "fun:block-statics", detail := x }
+          else if lfunOk dm (σ'.withStats ptrs B) ret params consts body then
+            unitWhy dm frame ptrs (tagsS dm σ' (.compound body)) (os ++ B.map (·, true)) rest
           else { line := l, cat := "fun:twin-mismatch", detail := x }
     | none =>
       let (c, s) := funDeclCat specs d

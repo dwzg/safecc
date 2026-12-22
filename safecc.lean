@@ -125,7 +125,6 @@ import safecc.Front.Ast
 import safecc.Front.Parse
 import safecc.Front.Split
 import safecc.Front.Strings
-import safecc.Front.Hoist
 import safecc.Front.Elab.Basic
 import safecc.Front.Elab.Conv
 import safecc.Front.Elab.Init
@@ -161,6 +160,8 @@ import safecc.Front.Sem.LStmtRet
 import safecc.Front.Sem.ElabDecl
 import safecc.Front.Sem.ElabInit
 import safecc.Front.Sem.ElabLStmt
+import safecc.Front.Sem.ElabBStat
+import safecc.Front.Sem.ElabClaim
 import safecc.Front.Sem.Fun
 import safecc.Front.Sem.LUnit
 import safecc.Front.Sem.LSplit

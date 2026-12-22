@@ -336,6 +336,20 @@ theorem ltagItem_single {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
     · cases h
   · cases h
 
+/-- A declaration of an object with static storage duration in a block of
+the fragment has one declarator. -/
+theorem lstatItem_single {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
+    (h : lstatItem dm σ d = some σ1) : declSingle d = true := by
+  obtain ⟨σ2, x, t, c, i, p, h1, -⟩ := lstatItem_some h
+  obtain ⟨d', h2, h3⟩ := lstatDecl_some h1
+  obtain ⟨specs, ds, rfl, ⟨-, rfl⟩ | ⟨pre, u, o, members, hpre, rfl, hb, rfl⟩⟩ := lstatTy_some h2
+  · have := ldecl_single h3
+    simp only [declSingle, Bool.and_eq_true] at this
+    simp [declSingle, specsSingle, specSingle, this.1, this.2]
+  · have hl := ldecl_suRef_len hpre h3
+    rcases hpre with rfl | rfl <;>
+      simp [declSingle, specsSingle, specSingle, defBlock_single hb, hl]
+
 /-- The block items after a declaration of block items of the fragment
 are of the fragment, with some identifiers; and the declaration has at
 most one declarator. -/
@@ -366,7 +380,10 @@ theorem litemsOk_declSingle {dm : DataModel} {σ : PEnv} {l : Nat} {d : Ast.Decl
       · split at h
         · rename_i he
           exact ⟨ltdefDecl_single he, _, h⟩
-        · cases h
+        · split at h
+          · rename_i he
+            exact ⟨lstatItem_single he, _, h⟩
+          · cases h
 
 mutual
 /-- A statement of the fragment has declarations with at most one
@@ -555,7 +572,7 @@ theorem lunitA_single {dm : DataModel} {frame : String → Nat} {ptrs : String �
         simp only [Bool.and_eq_true] at hok
         simp only [Option.bind_eq_some_iff] at h
         obtain ⟨r', h1, -⟩ := h
-        have hb := hok.1.2
+        have hb := hok.1.1.2
         unfold lfunOk at hb
         simp only [Bool.and_eq_true] at hb
         simp [extSingle, specsSingle_lnoStatic (lfunDecl_single hf), litemsOk_single _ body hb.2,
@@ -568,10 +585,7 @@ theorem lunit_single {dm : DataModel} {frame : String → Nat} {ptrs : String �
     (h : lunit dm frame ptrs σ tu = some r) : tu.all extSingle = true := by
   have h1 := lunitA_single _ _ _ r (lunit_some h).2
   simp only [Ast.unitDecls, List.all_append, Bool.and_eq_true] at h1
-  by_cases hs : tu.all extSingle = true
-  · exact hs
-  · simp only [Ast.hoistUnit, hs, Bool.false_eq_true, ↓reduceIte] at h1
-    exact h1.2.elim
+  exact h1.2
 
 /-- A translation unit of the fragment is its own `Ast.splitUnit`. -/
 theorem lunit_splitUnit_eq {dm : DataModel} {frame : String → Nat} {ptrs : String → Pointer}

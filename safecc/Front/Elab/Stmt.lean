@@ -268,7 +268,7 @@ def elabDeclarators (file : Bool) (info : SpecInfo) (ds : List Ast.InitDeclarato
         setAlign c
       else if info.storage == some "static" then
         checkFree x
-        let g ← globalName s!"{(← get).fname}.{x}"
+        let g ← newStat x
         let _ ← declareObj x g di.ty none true
         bindId x (.var g di.ty true)
         -- §6.7.4p3: not in an inline definition with external linkage
@@ -280,7 +280,10 @@ def elabDeclarators (file : Bool) (info : SpecInfo) (ds : List Ast.InitDeclarato
           let (items, ty) ← staticInit di.ty i
           let ty ← declareObj x g { di.ty with ty := ty } (some items) false
           bindId x (.var g ty true)
-        | none => pure ()
+        | none =>
+          -- §6.7p7: the type is complete by the end of the declarator
+          if isIncompleteArray di.ty.ty then
+            err s!"the object '{x}' has the incomplete type {di.ty.ty} (C17 6.7p7)"
         setAlign g
       else
         checkFree x

@@ -4,7 +4,7 @@ import safecc.Front.Elab.Fp
 import safecc.Front.Elab.Basic
 import safecc.Front.Sem.TEnv
 import safecc.Front.Sem.BitField
-import safecc.Front.Hoist
+import safecc.Front.Strings
 
 /-!
 # Functions
@@ -71,6 +71,12 @@ structure LObj where
   init : Option Ast.Init
   σ : PEnv
   const : Bool := false
+  /-- The name of the object with static storage duration that an
+  identifier in scope in the initializer denotes, if it denotes one: at
+  file scope the identifier itself; in a block, `none` for an object with
+  automatic storage duration (§6.2.4p3, p5), whose address is no constant
+  (§6.6p9). -/
+  nm : String → Option String := some
 
 /-- A program: the definition of each function, by the name `PDen.fn`
 gives it, and the room for the frames of the calls in progress
@@ -480,18 +486,6 @@ theorem lprotoOf_some {st : String → Option (CompositeKind × String)}
         exact ⟨specs, _, _, _, _, rfl, rfl, .inr (.inr h)⟩
   · cases h
 
-/-- An initializer of an object with static storage duration of the
-fragment of the type `t`, of the structure and union types `E`: not an
-expression of structure or union type, which is no constant expression
-(§6.6p7, §6.7.9p4); a list for an object without bit-fields
-(`lnoBits`). -/
-def lstaticOk (E : TypeEnv) (t : CType) : Ast.Init → Bool
-  | .expr _ => match t with
-    | .composite .. => false
-    | _ => true
-  | .list .. => lnoBits E Elab.fuel t
-
-
 /-- Whether a type is an array of unknown size (§6.7.6.2p4), an
 incomplete type (§6.2.5p22), which the fragment writes `.array t 0`. -/
 def lincomplete : CType → Bool
@@ -812,6 +806,109 @@ def lfinish (σ : PEnv) (os : List (LObj × Bool)) : Option (List LObj) :=
     some ((os.filter (·.2)).map fun p => { p.1 with ty := lfill p.1.ty })
   else none
 
+/-- The names `nm` of the objects with static storage duration that the
+identifiers in scope denote (`LObj.nm`), after `x` is declared as the one
+of the name `o`, or as something else (§6.2.1p4). -/
+def nmBind (nm : String → Option String) (x : String) (o : Option String) : String → Option String :=
+  fun y => if y = x then o else nm y
+
+/-- The object with static storage duration that a declaration in a
+block declares (`lstatDecl`, §6.2.4p3), with the identifiers `σ` after
+the type it defines, if any: its identifier `x` is in scope in its
+initializer (§6.2.1p7), with the declared type `t`, and denotes the
+object, whose name is `Elab.statName`; its type is completed by the
+initializer (§6.7.9p22). -/
+def lstatObj (dm : DataModel) (nm : String → Option String) (σ : PEnv) (x : String) (t : CType)
+    (c : Bool) (i : Option Ast.Init) : LObj :=
+  { name := Elab.statName x σ.ntag, ty := ldim dm (σ.ecsIn x) σ.tags σ.bits t i, init := i,
+    σ := σ.nextStat.bind x (.obj t c ((σ.stats (Elab.statName x σ.ntag)).getD default)), const := c,
+    nm := nmBind nm x (some (Elab.statName x σ.ntag)) }
+
+mutual
+/-- The objects with static storage duration that the blocks of `s`
+declare (§6.2.4p3), in the order of their declarations, each with the
+identifiers in scope there (§6.2.1p4, p7), as `lstmtOk` reads them, with
+`σ` and the names `nm` (`LObj.nm`) in scope at `s`. They are objects of
+the program whether or not an execution reaches their declarations
+(§5.1.2p1). -/
+def statsS (dm : DataModel) (σ : PEnv) (nm : String → Option String) : Ast.Stmt → List LObj
+  | .compound items => statsI dm σ.enter nm items
+  | .ifThen _ t | .while _ t | .doWhile t _ | .for _ _ _ t | .labeled _ t | .case _ t
+  | .default t | .switch _ t => statsS dm σ nm t
+  | .ifElse _ t e => statsS dm σ nm t ++ statsS dm (tagsS dm σ t) nm e
+  | .forDecl d _ _ b =>
+    match ldecl dm σ.ecs σ.stags σ.tds d with
+    | some (x, t, c, i) =>
+      statsS dm (σ.enter.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t i) c default))
+        (nmBind nm x none) b
+    | none => []
+  | .expr _ | .goto _ | .continue | .break | .return _ => []
+
+/-- `statsS` for block items (`litemsOk`). -/
+def statsI (dm : DataModel) (σ : PEnv) (nm : String → Option String) :
+    List Ast.BlockItem → List LObj
+  | [] => []
+  | .stmt _ s :: rest => statsS dm σ nm s ++ statsI dm (tagsS dm σ s) nm rest
+  | .decl _ d :: rest =>
+    match ldecl dm σ.ecs σ.stags σ.tds d with
+    | some (x, t, c, i) =>
+      statsI dm (σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t i) c default))
+        (nmBind nm x none) rest
+    | none =>
+      match ltagItem dm σ d with
+      | some (σ1, some (x, t, c, i)) =>
+        statsI dm (σ1.bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) c default))
+          (nmBind nm x none) rest
+      | some (σ1, none) => statsI dm σ1 nm rest
+      | none =>
+        match lenumDecl dm σ d with
+        | some σ1 => statsI dm σ1 nm rest
+        | none =>
+          match ltdefDecl dm σ d with
+          | some σ1 => statsI dm σ1 nm rest
+          | none =>
+            match lstatDecl dm σ d with
+            | some (σ1, x, t, c, i) =>
+              lstatObj dm nm σ1 x t c i ::
+                statsI dm (σ1.nextStat.bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) c
+                  ((σ1.stats (Elab.statName x σ1.ntag)).getD default)))
+                  (nmBind nm x (some (Elab.statName x σ1.ntag))) rest
+            | none => []
+end
+
+/-- The identifiers in the body of a function as `lfunOk` reads it: those
+of `σ`, and the parameters. -/
+def lfunIn (σ : PEnv) (ret : CType) (params : List (String × CType)) (consts : List String) : PEnv :=
+  params.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 (consts.contains xt.1) default))
+    { σ with ret := ret, here := [] }
+
+/-- The objects with static storage duration that the blocks of a
+function definition declare (`statsI`), with the identifiers `σ` in scope
+at it, at the pointers `ptrs` of their names. The parameters have
+automatic storage duration (§6.2.4p5, §6.9.1p9). -/
+def lfunStats (dm : DataModel) (ptrs : String → Pointer) (σ : PEnv) (ret : CType)
+    (params : List (String × CType)) (consts : List String) (body : List Ast.BlockItem) : List LObj :=
+  (statsI dm (lfunIn { σ with stats := fun y => some (ptrs y) } ret params consts)
+    (fun y => if y ∈ params.map (·.1) then none else some y) body).map
+    fun o => { o with σ := { o.σ with stats := fun _ => none } }
+
+/-- The identifiers `σ` with the objects `B` at the pointers `ptrs`
+(`PEnv.stats`): in scope at a function whose blocks declare them. -/
+def PEnv.withStats (σ : PEnv) (ptrs : String → Pointer) (B : List LObj) : PEnv :=
+  { σ with stats := fun y => if y ∈ B.map (·.name) then some (ptrs y) else none }
+
+/-- Whether the objects `B` that the blocks of a function declare are of
+the fragment, as `lnewObj` asks of an object at file scope: each of a
+complete object type of the fragment, with an initializer of the
+fragment, if any (§6.7.9p4); and their names are those of no other
+object or function declared before, with the identifiers `σ` and the
+objects `os` (§6.2.2p6; so `Elab.statName` makes them). -/
+def lstatsOk (dm : DataModel) (σ : PEnv) (os : List (LObj × Bool)) (B : List LObj) : Bool :=
+  B.all (fun o => ldeclOk dm o.σ o.name o.ty && o.init.all (linitIOk dm o.σ o.ty) &&
+      o.init.all (lstaticOk o.σ.tags o.ty) && !implName o.name && !lknown os o.name &&
+      (σ.ids o.name).isNone) &&
+    decide (B.map (·.name)).Nodup
+
 /-- The function definitions and the objects with static storage
 duration of a translation unit of the fragment (§6.9p1, §6.9.1, §6.9.2),
 from the identifiers `σ` at file scope and the objects `os` declared
@@ -826,7 +923,10 @@ declaration is one of:
   is that type, §6.2.7p3), and which is the only definition of the
   function (§6.9p3, p5); the structure and union types its body
   declares (`tagsS`) are types of the unit, but their tags are not in
-  scope after it (§6.2.1p4);
+  scope after it (§6.2.1p4); and the objects with static storage duration
+  its blocks declare (`lfunStats`, `lstatsOk`, §6.2.4p3) are objects of
+  the unit, after those declared before the function, which no identifier
+  at file scope denotes (§6.2.2p6);
 * a declaration of a function with a prototype that is not a definition
   (`lprotoOf`, §6.7.6.3), which declares the identifier for the
   declarations after it (§6.2.1p4): either a new identifier, of a
@@ -939,13 +1039,14 @@ def lunitA (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer)
     match lfunDecl dm σ.ecs σ.stags σ.tds (lnoStatic specs) d with
     | some (x, ret, params, consts) =>
       let σ' := σ.bind x (.fn x ret (params.map (·.2)))
+      let B := lfunStats dm ptrs σ' ret params consts body
       if ((σ.ids x).isNone && !lknown os x || ldeclared σ x ret (params.map (·.2))) &&
-          lfunOk dm σ' ret params consts body
-        && !implName x
+          lfunOk dm (σ'.withStats ptrs B) ret params consts body
+        && !implName x && lstatsOk dm σ' os B
       then
-        (lunitA dm frame ptrs (tagsS dm σ' (.compound body)) os rest).bind fun r =>
+        (lunitA dm frame ptrs (tagsS dm σ' (.compound body)) (os ++ B.map (·, true)) rest).bind fun r =>
           if x ∈ r.1.map (·.1) then none
-          else some ((x, { σ := σ', ret, params, body, frame := frame x, consts, regs := lregs d }) :: r.1, r.2)
+          else some ((x, { σ := σ'.withStats ptrs B, ret, params, body, frame := frame x, consts, regs := lregs d }) :: r.1, r.2)
       else none
     | none => none
   | _, _, _ => none
@@ -1530,20 +1631,20 @@ def lplaced (E : TypeEnv) (sz al : Nat) (t : CType) (path : List LStep) : Bool :
     al % lsalign dm t == 0 && lpoff dm E path % lsalign dm t == 0
 
 /-- Whether the initializer `i` of the object `o` with static storage
-duration, at `ptrs o.name`, of the objects with the sizes and alignments
-`tab`, is evaluated as `linitI` evaluates it without an undefined
+duration, of the size and alignment `own`, where the identifiers denote
+objects at the pointers `ptrs` with the sizes and alignments `tab`, is evaluated as `linitI` evaluates it without an undefined
 behaviour (§5.1.2p1, §6.7.9p4): each scalar it stores, of the leaves of a
 list, of those the list zeroes and of the bytes that hold bit-fields, lies
 in the object, aligned (`lplaced`), and each expression has a value
 (`lcinit`); no leaf is of a bit-field. -/
-def linitC (ptrs : String → Pointer) (tab : String → Option (Nat × Nat)) (o : LObj) :
-    Ast.Init → Bool
+def linitC (ptrs : String → Pointer) (tab : String → Option (Nat × Nat))
+    (own : Option (Nat × Nat)) (o : LObj) : Ast.Init → Bool
   | .expr e =>
-    match tab o.name with
+    match own with
     | some (sz, al) => lplaced dm o.σ.tags sz al o.ty [] && (lcinit dm ptrs tab o.σ o.ty e).isSome
     | none => false
   | .list items b =>
-    match tab o.name, lobj dm o.σ.ecs o.σ.tags o.σ.bits (lok dm o.σ) lfuel o.ty 0 [] (.list items b) with
+    match own, lobj dm o.σ.ecs o.σ.tags o.σ.bits (lok dm o.σ) lfuel o.ty 0 [] (.list items b) with
     | some (sz, al), some ls =>
       (lruns dm o.σ.tags lfuel o.ty 0 []).all (fun z => lplaced dm o.σ.tags sz al z.2.1 z.2.2) &&
       (lscalars dm o.σ.tags (lpick ls) lfuel o.ty 0 []).all
@@ -1630,6 +1731,24 @@ def lmainOk (fs : List (String × LFun)) : Bool :=
   | some f => f.ret == .int .int && (f.params.isEmpty || f.params.map (·.2) == [.int .int, argvParamTy])
   | none => true
 
+/-- The identifiers in scope in the initializer of `o`, without the
+objects with automatic storage duration (`LObj.nm`): no constant
+expression designates one (§6.6p9), but as an operand that is not
+evaluated. -/
+def LObj.consts (o : LObj) : PEnv :=
+  { o.σ with ids := fun x =>
+      match o.σ.ids x with
+      | some (.obj t c p) => if (o.nm x).isSome then some (.obj t c p) else none
+      | d => d }
+
+/-- Whether the initializer `i` of the object `o` is evaluated without an
+undefined behaviour (`linitC`), where an identifier in it designates the
+object with static storage duration it denotes there (`LObj.nm`). -/
+def linitN (ptrs : String → Pointer) (tab : String → Option (Nat × Nat)) (o : LObj) (i : Ast.Init) :
+    Bool :=
+  linitC dm (fun x => ((o.nm x).map ptrs).getD default)
+    (fun x => (o.nm x).bind tab) (tab o.name) o i
+
 /-- Whether the function definitions `fs` and the objects `os` with
 static storage duration that `lunitA` reads from a translation unit
 meet the constraints it does not check: each body as `lbodyOk` says
@@ -1637,12 +1756,12 @@ meet the constraints it does not check: each body as `lbodyOk` says
 with `register` (`lampI`, §6.5.3.2p1), each initializer of an object a constant
 expression (`lconstI`, §6.7.9p4) whose value is defined, as the
 initialization of the object at its pointer `ptrs` evaluates it
-(`linitC`, §6.6p11, §6.5.6p8, §6.3.2.3p7), and `main` as `lmainOk` says
+(`linitN`, §6.6p11, §6.5.6p8, §6.3.2.3p7), and `main` as `lmainOk` says
 (§5.1.2.2.1p1). -/
 def lunitOk (ptrs : String → Pointer) (r : List (String × LFun) × List LObj) : Bool :=
   r.1.all (fun p => lbodyOk p.2.ret p.2.params p.2.body && p.2.regs.all fun x => !lampI x p.2.body) &&
-    r.2.all (fun o => o.init.all (lconstI dm o.σ)) && lmainOk r.1 &&
-    r.2.all (fun o => o.init.all (linitC dm ptrs (ltab dm r.2) o))
+    r.2.all (fun o => o.init.all (lconstI dm o.consts)) && lmainOk r.1 &&
+    r.2.all (fun o => o.init.all (linitN dm ptrs (ltab dm r.2) o))
 
 /-- The identifiers `σ` with the implementation's own object at `p`
 (`scratchId`, `Elab.scratchVar`): an `unsigned long long` with static
@@ -1671,13 +1790,7 @@ does. The arrays of the character string literals of the unit
 (§6.4.5p6) are declared after it and before the declarations of the
 unit, as `static const char NAME[] = "…";` (`Ast.strDecls`), so a
 literal designates its array in the whole unit, identical literals the
-same array (§6.4.5p7). An object of a block with static storage duration
-(§6.2.4p3, §6.7.1) whose declaration means at file scope what it means
-in its block is declared there, just before its function, under a name
-that no identifier is, which designates it in its scope (`Ast.hoistUnit`,
-§6.2.1p4, p7): it is initialized once, before the program starts
-(§5.1.2p1, §6.7.9p10), as every object with static storage duration is.
-Both make `Ast.unitDecls`. What `lunitA` reads meets the constraints it does not check as it
+same array (§6.4.5p7): `Ast.unitDecls`. What `lunitA` reads meets the constraints it does not check as it
 reads (`lunitOk`: §6.8.1, §6.8.4.2, §6.8.6, §6.7p3, §6.7.9p4,
 §5.1.2.2.1p1). -/
 def lunit (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer) (σ : PEnv)

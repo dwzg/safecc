@@ -119,4 +119,10 @@ def strDecl (vs : List Nat) : ExtDecl :=
 translation unit (`unitStrs`), which come before its own. -/
 def strDecls (tu : TransUnit) : TransUnit := (unitStrs tu).map strDecl
 
+/-- The external declarations the elaborator compiles and the surface
+semantics takes the meaning of, for a translation unit whose declarations
+have one declarator each (`Ast.splitUnit`): those of the unit, after the
+declarations of the arrays of its string literals (`strDecls`). -/
+def unitDecls (tu : TransUnit) : TransUnit := strDecls tu ++ tu
+
 end safecc.Front.Ast

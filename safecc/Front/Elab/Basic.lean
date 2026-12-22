@@ -17,7 +17,7 @@ helpers that do not depend on the syntax.
   gives a tag or an object of an inner scope a core name of its own when
   the source name is taken (`freshName`); an object of a block with static
   storage duration and the array of a string literal get a name that is
-  no identifier (`globalName`).
+  no identifier (`statName`, `strName`, `globalName`).
 * **Types.** A `QType` is a core type with the qualifiers of the object
   (§6.7.3); core types keep qualifiers only on what pointers point to. An
   array of unknown size (§6.7.6.2p4) is an array of 0 elements here; C has
@@ -166,8 +166,10 @@ structure St where
   tagNext : List (String × Nat) := []
   nameNext : List (String × Nat) := []
   /-- How many structure and union types have been declared in block
-  scope, in prototype scope or without a tag (`newBlockTag`): the number
-  that makes the core tag of the next one unique (`blockTag`). -/
+  scope, in prototype scope or without a tag (`newBlockTag`), and how
+  many objects with static storage duration in block scope (`newStat`):
+  the number that makes the core tag of the next type (`blockTag`) or the
+  name of the next object (`statName`) unique. -/
   tagCount : Nat := 0
   /-- The number of the translation unit being elaborated, and whether
   the program has more than one. -/
@@ -311,10 +313,17 @@ def freshFrom (x : String) (taken : String → Bool) : Nat → Nat → String ×
     let c := if i = 0 then x else s!"{x}__{i}"
     if taken c then freshFrom x taken fuel (i + 1) else (c, i)
 
+/-- Whether a name has a `.`, as no identifier of the source has
+(§6.4.2.1). Such a name is one that the elaborator gives, of an object
+with static storage duration or a function (`statName`, `strName`,
+`globalName`): an object of a function never has one (`localName`). -/
+def dotted (x : Ident) : Bool := x.toList.contains '.'
+
 /-- Whether a name is that of an object with static storage duration or
-of a function in the core program. -/
+of a function in the core program, or one that only such an object or
+function may have (`dotted`). -/
 def St.isGlobalName (s : St) (x : Ident) : Bool :=
-  s.objs.any (·.name == x) || s.funSigs.any (·.name == x)
+  s.objs.any (·.name == x) || s.funSigs.any (·.name == x) || dotted x
 
 /-- A core name for an object `x` of the current function: `x` itself
 unless an object of the function, or one of the program, has it. The
@@ -337,15 +346,35 @@ a `.`, so no identifier of the source is that name (§6.4.2.1). -/
 def strName (vs : List Nat) : String :=
   ".lit" ++ String.join (vs.map fun v => "." ++ toString v)
 
+/-- The name in the core program of the object with static storage
+duration that a block declares with the identifier `x` (§6.2.4p3,
+§6.7.1p3), where `n` is the number of the structure and union types and
+such objects declared before (`St.tagCount`): `x.n`, which no identifier
+of the source is (§6.4.2.1). The number makes it unique, as each such
+declaration declares an object of its own (§6.2.2p6: its identifier has
+no linkage). -/
+def statName (x : String) (n : Nat) : String := x ++ "." ++ toString n
+
+/-- The name of a new object with static storage duration that a block
+declares with the identifier `x` (`statName`). No other object or
+function has it; the check is a safeguard. -/
+def newStat (x : String) : E Ident := do
+  let s ← get
+  let c := statName x s.tagCount
+  if s.objs.any (·.name == c) || s.funSigs.any (·.name == c) then
+    err s!"no core name for the object '{x}'"
+  set { s with tagCount := s.tagCount + 1 }
+  return c
+
 /-- A core name for an object with static storage duration that the source
-does not name at file scope (an object of a block, §6.2.4p3, or the array
-of a string literal, §6.4.5p6): `x.1`, `x.2`, ... No identifier of the
+does not name (the array of a string literal, §6.4.5p6, or a compound
+literal, §6.5.2.5p5): `x.1`, `x.2`, ... No identifier of the
 source has such a name (§6.4.2.1). -/
 def globalName (x : String) : E Ident := do
   let s ← get
   let rec go : Nat → Nat → String × Nat
     | 0, i => (s!"{x}.{i}", i)
-    | fuel + 1, i => if s.isGlobalName s!"{x}.{i}" then go fuel (i + 1) else (s!"{x}.{i}", i)
+    | fuel + 1, i => if s.objs.any (·.name == s!"{x}.{i}") then go fuel (i + 1) else (s!"{x}.{i}", i)
   -- the search starts after the last name that was given for `x`
   let (c, i) := go (s.objs.size + 1) ((s.nameNext.lookup x).getD 1)
   set { s with nameNext := (x, i + 1) :: s.nameNext.filter (·.1 != x) }

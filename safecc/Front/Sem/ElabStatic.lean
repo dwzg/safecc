@@ -398,8 +398,9 @@ theorem store_leaf (hs : PSane dm) (hc : ctx.dm = dm)
     (hgf : ∀ y q, ctx.funPtrs.lookup y = some q → ctx.globals.lookup y = none)
     (hfp : ∀ f, f.startsWith Fp.pre = true → ctx.funPtrs.lookup f = none)
     {val : Expr} {r2 : Mem → Except Err (SV × Mem × BFoot)} {t : CType} (hsc : scalarTy t = true)
-    (hQ : QR dm ctx [] val t (qmap r2 fun _ w => .ok (storeV dm t w)))
-    {static : Ident → Bool} {c : CVal} (hcv : Elab.constVal dm σ.tags static val = some c)
+    {env : C.Env}
+    (hQ : QR dm ctx env val t (qmap r2 fun _ w => .ok (storeV dm t w)))
+    {static : Ident → Bool} (hse : ∀ y, static y = true → env.lookup y = none) {c : CVal} (hcv : Elab.constVal dm σ.tags static val = some c)
     (hte : TExt σ.tags ctx.tenv)
     {l : Leaf} {it : InitItem} (hlt : l.ty = t) (hit : leafItem dm l c = some it)
     {m m' : Mem} {p q : Pointer} (hm : Small dm ctx m) (hx : NoExposed m)
@@ -416,7 +417,7 @@ theorem store_leaf (hs : PSane dm) (hc : ctx.dm = dm)
   simp only at hpv hm1
   rw [hm1] at e2
   obtain ⟨-, -, N, hN⟩ := hQ m hm _ _ _ (qmap_of e2 rfl)
-  obtain ⟨hm2, hci, hce⟩ := (const_ok hc hte hsz (fun _ _ => rfl) hgf hfp N).1 _ _ _ _ _
+  obtain ⟨hm2, hci, hce⟩ := (const_ok hc hte hsz hse hgf hfp N).1 _ _ _ _ _
     hcv (hN N (Nat.le_refl _))
   subst hm2
   have hqe : ({ p with addr := p.addr + l.off } : Pointer) = q := by
@@ -906,8 +907,9 @@ theorem leaves_items (hs : PSane dm) (hc : ctx.dm = dm)
     (hfp : ∀ f, f.startsWith Fp.pre = true → ctx.funPtrs.lookup f = none)
     {s0 : Elab.St} (hs0d : s0.dm = dm) (hs0t : s0.tenv = σ.tags) {lv0 : Expr} {p : Pointer}
     {S S' : Elab.St} {ls : List Leaf} {sls : List LLeaf}
-    (hL : Leaves dm σ ctx [] lv0 S ls sls S') :
-    ∀ (its : List InitItem) (m m1 : Mem), PAgrees dm σ S ctx [] →
+    {env : C.Env} (hse : ∀ y, s0.isGlobalName y = true → env.lookup y = none)
+    (hL : Leaves dm σ ctx env lv0 S ls sls S') :
+    ∀ (its : List InitItem) (m m1 : Mem), PAgrees dm σ S ctx env →
     (∀ sl ∈ sls, sl.off = poff (dm := dm) σ.tags sl.path ∧ sl.off < 2 ^ (8 * dm.sizeofPointer) ∧
       sl.bf = none) →
     AllItems s0 (ls.filter (·.pick.isNone)) its →
@@ -957,7 +959,7 @@ theorem leaves_items (hs : PSane dm) (hc : ctx.dm = dm)
       (fun m x h => by cases h; exact ⟨rfl, rfl, rfl⟩) m _ el
     simp only at g1 g2 g3
     subst m1'
-    have hst := store_leaf (σ := σ) hs hc hsz hszp hgf hfp hscl (hQ hscl) hcv ha.ctenv e5 hit hm hx
+    have hst := store_leaf (σ := σ) hs hc hsz hszp hgf hfp hscl (hQ hscl) hse hcv ha.ctenv e5 hit hm hx
       (p := p) (q := pv.toPtr) g2
       (fun hq => by rw [e4]; exact addr_at hszp hm hb g2 (by rw [g3, Nat.add_zero, ← ho1]) ho2 hq)
       (fun x hx => by rw [el] at hx; cases hx; exact ⟨rfl, rfl⟩) s2'
@@ -985,7 +987,7 @@ theorem leaves_items (hs : PSane dm) (hc : ctx.dm = dm)
     simp only at g1 g2 g3
     subst m1'
     obtain ⟨ho1, ho2, -⟩ := hof sl (List.mem_cons_self ..)
-    have hQ : QR dm ctx [] l.val sl.ty (qmap (fun m => .ok (.int v, m, {}))
+    have hQ : QR dm ctx env l.val sl.ty (qmap (fun m => .ok (.int v, m, {}))
         fun _ w => .ok (storeV dm sl.ty w)) := by
       rw [e3, e2]
       have e : qmap (fun m => (.ok (.int v, m, {}) : Except Err (SV × Mem × BFoot)))
@@ -994,7 +996,7 @@ theorem leaves_items (hs : PSane dm) (hc : ctx.dm = dm)
         funext m; simp [qmap, storeV, SV.toInt_int]; rfl
       rw [e]
       exact QR.const hc (dm.convert_inRange _ _ (hs.sane.width k))
-    have hst := store_leaf (σ := σ) hs hc hsz hszp hgf hfp (by rw [e2]; rfl) hQ hcv ha.ctenv e5
+    have hst := store_leaf (σ := σ) hs hc hsz hszp hgf hfp (by rw [e2]; rfl) hQ hse hcv ha.ctenv e5
       hit hm hx (p := p) (q := pv.toPtr) g2
       (fun hq => by rw [e4]; exact addr_at hszp hm hb g2 (by rw [g3, Nat.add_zero, ← ho1]) ho2 hq)
       (fun x hx => by rw [el] at hx; cases hx; exact ⟨rfl, rfl⟩) s2'
@@ -1074,7 +1076,8 @@ overrides an earlier one in both (§6.7.9p19). The initializer of the source is 
 `i`, without the braces of a scalar.
 
 The hypotheses: the elaborator agrees with the identifiers of the surface
-semantics at file scope; `size_t` has the size of `unsigned long` and of
+semantics where the initializer is, at file scope or in a block, where
+the core environment `env` has the objects of the function; `size_t` has the size of `unsigned long` and of
 a pointer (both targets); no function is also an object, and the
 floating operations the elaborator folds are not functions of the
 program (`constVal_eval`); the memory is small, and nothing in it has had its
@@ -1093,7 +1096,7 @@ theorem staticInit_stores (hs : PSane dm) (hc : ctx.dm = dm)
     (hfp : ∀ f, f.startsWith Fp.pre = true → ctx.funPtrs.lookup f = none)
     {s s' : Elab.St} {x : String} {qt : QType} {t T : CType} {i0 i : Ast.Init}
     {items : List InitItem} {ty : CType}
-    (ha : PAgrees dm σ s ctx []) (hqt : qt.ty = t) (hi : unbraceAt t i0 = i)
+    {env : C.Env} (ha : PAgrees dm σ s ctx env) (hqt : qt.ty = t) (hi : unbraceAt t i0 = i)
     (hT : ldim dm σ.ecs σ.tags σ.bits t (some i) = T)
     (hok : ldeclOk dm σ x T = true) (hio : linitIOk dm σ T i = true)
     (hst : lstaticOk σ.tags T i = true)
@@ -1138,7 +1141,7 @@ theorem staticInit_stores (hs : PSane dm) (hc : ctx.dm = dm)
       obtain ⟨it, rfl, c, hcv, hit⟩ := AllItems.one (by simpa using hA)
       rw [ha0.dm, ha0.tenv] at hcv
       rw [ha0.dm] at hit
-      have hst := store_leaf hs hc hsz hszp hgf hfp hsc (hQ hsc) hcv ha.ctenv rfl hit hm hx
+      have hst := store_leaf hs hc hsz hszp hgf hfp hsc (hQ hsc) ha0.envg hcv ha.ctenv rfl hit hm hx
         (p := p) (q := p) rfl (fun _ => by simp)
         (r1 := fun m => .ok (.ptr p, m, {})) (fun x hx => by cases hx; exact ⟨rfl, rfl⟩) hr
       refine ⟨?_, ?_, s0, rs, k1, rfl⟩
@@ -1169,7 +1172,7 @@ theorem staticInit_stores (hs : PSane dm) (hc : ctx.dm = dm)
     obtain ⟨sls, hag, hagg, hsl, hne, hwh, hin⟩ := linitIOk_list hio
     have hnb : ∀ sl ∈ sls, sl.bf = none :=
       (lobj_noBits lfuel).1 Elab.fuel _ _ _ _ _ (by decide) hst hsl
-    obtain ⟨hL, hcT⟩ := initObject_ldim (env := []) hs hc ha hT hag hagg hsl hwh hi hio0
+    obtain ⟨hL, hcT⟩ := initObject_ldim (env := env) hs hc ha hT hag hagg hsl hwh hi hio0
     have k1 := hL.keeps hs hc ha
     obtain ⟨hty, ⟨rs, rfl⟩, hA⟩ :=
       staticItems_scalar (Leaves.scalarLeaf hL hnb) (hL.pickOk hne).1 hsi
@@ -1195,7 +1198,7 @@ theorem staticInit_stores (hs : PSane dm) (hc : ctx.dm = dm)
         simp only [Option.elim]
         have : (pa.1 : Int) < ((2 ^ (8 * dm.sizeofPointer) : Nat) : Int) := by push_cast; omega
         exact_mod_cast this
-    exact leaves_items hs hc hsz hszp hgf hfp ha0.dm ha0.tenv hL items m m1 ha
+    exact leaves_items hs hc hsz hszp hgf hfp ha0.dm ha0.tenv ha0.envg hL items m m1 ha
       (fun sl h' => ⟨lobj_poff hsl sl h', by have := hin sl h' (hnb sl h'); omega, hnb sl h'⟩)
       hA hm hx hbase hr
 

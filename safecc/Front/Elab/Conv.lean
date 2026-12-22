@@ -225,7 +225,7 @@ def scratchVar : E Ident := do
   | some (.var c _ _) => return c
   | _ =>
     let s ← get
-    let objs := if s.isGlobalName scratchName then s.objs else
+    let objs := if s.objs.any (·.name == scratchName) then s.objs else
       s.objs.push { name := scratchName, ty := { ty := .int .ullong }, tentative := true,
                     unit := s.unit }
     let b : Binding := .var scratchName { ty := .int .ullong } true

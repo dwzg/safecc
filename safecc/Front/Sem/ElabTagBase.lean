@@ -894,10 +894,18 @@ theorem ltagOf_ext {σ σ1 : PEnv} {d : Ast.Decl} (h : ltagOf dm σ d = some σ1
     simpa using TExt.refl σ.tags
   · cases h
 
+theorem lstatTy_ext {σ σ1 : PEnv} {d d' : Ast.Decl} (h : lstatTy dm σ d = some (σ1, d')) :
+    TExt σ.tags σ1.tags := by
+  obtain ⟨specs, ds, -, ⟨rfl, -⟩ | ⟨pre, u, o, members, -, -, hb, -⟩⟩ := lstatTy_some h
+  · exact TExt.refl _
+  · exact PEnv.defBlock_ext hb
+
 theorem tagsD_ext (σ : PEnv) (d : Ast.Decl) : TExt σ.tags (tagsD dm σ d).tags := by
   unfold tagsD
   rcases h : ltagOf dm σ d with _ | σ1
-  · exact TExt.refl _
+  · rcases h2 : lstatTy dm σ d with _ | ⟨σ1, d'⟩
+    · exact TExt.refl _
+    · exact (lstatTy_ext h2 : TExt σ.tags σ1.tags)
   · exact ltagOf_ext h
 
 mutual
@@ -969,6 +977,10 @@ theorem ltagOf_ldecl {ec : String → Option Int} {st : String → Option (Compo
 theorem tagsD_ldecl {σ : PEnv} {d : Ast.Decl} {r : String × CType × Bool × Option Ast.Init}
     (h : ldecl dm σ.ecs σ.stags σ.tds d = some r) : tagsD dm σ d = σ := by
   unfold tagsD; rw [ltagOf_ldecl h]
+  rcases h2 : lstatTy dm σ d with _ | ⟨σ1, d'⟩
+  · rfl
+  · obtain ⟨specs, ds, rfl, -⟩ := lstatTy_some h2
+    rw [ldecl_storage] at h; cases h
 
 theorem lenumerators_withTy (σ τ : PEnv) :
     ∀ (items : List Ast.Enumerator) (n : Int),
@@ -1078,7 +1090,19 @@ theorem blockTys_withTy : ∀ (σ τ : PEnv) (items : List Ast.BlockItem), σ.ec
             unfold ltdefDecl
             rw [ltdef_withTy he ht]
             rcases ltdef dm τ d with _ | ⟨x, t, c⟩
-            · exact blockTys_withTy σ τ rest he ht
+            · simp only [Option.map_none]
+              rw [lstatDecl_withTy _ _ _ _ he ht]
+              rcases h1 : lstatDecl dm τ d with _ | ⟨σ1, x, t, c, i⟩
+              · exact blockTys_withTy σ τ rest he ht
+              · obtain ⟨d', h2, -⟩ := lstatDecl_some h1
+                have e1 := lstatTy_eq h2
+                simp only [Option.map_some, PEnv.withTy_tags, PEnv.withTy_bits]
+                rw [PEnv.ecsIn_congr (show (σ.withTy σ1).ecs = σ1.ecs by rw [e1]; exact he) x]
+                rw [show (σ.withTy σ1).nextStat.bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) c default) =
+                  (σ.bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) c default)).withTy
+                    (σ1.nextStat.bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) c default)) from rfl,
+                  blockTys_withTy _ _ rest (by rw [PEnv.bind_ecs, PEnv.bind_ecs, he, e1]; rfl)
+                    (by rw [PEnv.bind_tds, PEnv.bind_tds, ht, e1]; rfl)]
             · simp only [Option.map_some]
               rw [show (σ.withTy τ).bind x (.tdef t c) =
                 (σ.bind x (.tdef t c)).withTy (τ.bind x (.tdef t c)) from rfl]
@@ -1226,7 +1250,16 @@ theorem litemsOk_sizes (hs : PSane dm) :
             intro t' ht'
             refine litemsOk_sizes hs (σ := σ1) (by rw [e, tagsI_withTy]; exact hx) hpos h t' ?_
             simpa only [hn, he] using ht'
-          · cases h
+          · rename_i hn2
+            split at h
+            · rename_i σ1 he
+              obtain ⟨σ2, x, t, c, i, p, h2, -, -, -, rfl⟩ := lstatItem_some he
+              obtain ⟨d', h3, -⟩ := lstatDecl_some h2
+              rw [tagsD_stat h3] at hx
+              intro t' ht'
+              simp only [hn, hn2, h2] at ht'
+              exact litemsOk_sizes hs (by rw [tagsI_bind]; exact hx) hpos h t' (blockTys_mem_bind ht')
+            · cases h
 
 /-- **A definition of a structure or union type** (§6.7.2.1, §6.7.2.3p6):
 the types of the elaborator after it, with the qualifiers of the members
