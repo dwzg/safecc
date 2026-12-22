@@ -1016,13 +1016,13 @@ theorem elabDeclarator_retFn {st : String → Option (CompositeKind × String)}
 /-- The elaborator on the specifiers and the declarator of a declaration of
 the fragment (`ldeclr`, §6.7.6): the specifiers name a type, from which
 the declarator gives the identifier and the type `ldeclr` gives. -/
-theorem ldeclr_elab {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
+theorem ldeclr1_elab {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {d : Ast.Declarator}
-    {x : String} {t : CType} {c : Bool} (h : ldeclr sz st td specs d = some (x, t, c)) :
+    {x : String} {t : CType} {c : Bool} (h : ldeclr1 sz st td specs d = some (x, t, c)) :
     ∃ ps t0 c0, lbaseP st td specs ps = some (t0, c0) ∧
       ∀ s, SizeOk sz s → TagsOk st s → TdOk td s.ids →
         DeclrAs s { ty := t0, const := c0 } d x t c := by
-  unfold ldeclr at h
+  unfold ldeclr1 at h
   split at h
   · split at h
     · rename_i ptrs q qs dd pps ft hf
@@ -1054,6 +1054,36 @@ theorem ldeclr_elab {sz : Ast.Expr → Option Int} {st : String → Option (Comp
         rwa [ptrQ_fold _ _ _ hq] at this
       · cases h
     · cases h
+
+/-- `ldeclr1_elab` for the pointers to arrays too (`ldeclr`). -/
+theorem ldeclr_elab {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {d : Ast.Declarator}
+    {x : String} {t : CType} {c : Bool} (h : ldeclr sz st td specs d = some (x, t, c)) :
+    ∃ ps t0 c0, lbaseP st td specs ps = some (t0, c0) ∧
+      ∀ s, SizeOk sz s → TagsOk st s → TdOk td s.ids →
+        DeclrAs s { ty := t0, const := c0 } d x t c := by
+  rcases ldeclr_some h with h | ⟨ptrs, dd, ⟨t0, c0⟩, u, q, qs, d', rfl, hb, hp, ha, hq, h⟩
+  · exact ldeclr1_elab h
+  · obtain ⟨⟨y, t'⟩, hd, he⟩ := Option.map_eq_some_iff.1 h
+    simp only [Prod.mk.injEq] at he
+    obtain ⟨rfl, rfl, rfl⟩ := he
+    refine ⟨_, t0, c0, hb, fun s hsz _ _ n di s' h1 => ?_⟩
+    cases n with
+    | zero => rw [elabDeclarator] at h1; exact absurd h1 err_ok
+    | succ n =>
+    rw [elabDeclarator] at h1
+    simp only [bind, StateT.bind, Except.bind] at h1
+    rw [forIn_yield _ _ ptrQ] at h1
+    · dsimp only at h1
+      rw [ptrQ_fold _ _ _ hp] at h1
+      obtain ⟨m, h2⟩ := elabDirect_ptrArr hsz dd n _ ha h1
+      have := elabDeclarator_ldirect hsz hq (by rw [ptrQ_fold _ _ _ hq]; exact hd) h2
+      rwa [ptrQ_fold _ _ _ hq] at this
+    · intro q' hq' b s
+      have hc : q'.all (· == "const") = true := List.all_eq_true.1 hp q' hq'
+      have ha' : q'.contains "_Atomic" = false := allConst_contains hc (by decide)
+      simp only [ha', Bool.false_eq_true, ↓reduceIte, allConst_countOf hc, Option.isSome_none]
+      rfl
 
 /-- The declaration specifiers of a member declaration name the type `t0`,
 `const`-qualified if `c0`: a type of `lbaseP`, or a real floating type
@@ -1137,7 +1167,16 @@ theorem ldeclr_notFunc {sz : Ast.Expr → Option Int} {st : String → Option (C
     have := baseTy_ptrDecl qs tc.1 tc.2 htc
     revert this
     cases (ptrDecl tc qs).1 <;> simp [baseTy, isFunc]
-  unfold ldeclr at h
+  replace h := ldeclr_some h
+  rcases h with h | ⟨ptrs, dd, tc0, u, q, qs, d', rfl, hb, -, ha, hq, h⟩
+  rotate_left
+  · obtain ⟨⟨y, t'⟩, hd, he⟩ := Option.map_eq_some_iff.1 h
+    simp only [Prod.mk.injEq] at he
+    obtain ⟨rfl, rfl, rfl⟩ := he
+    rcases ldirect_cases _ hd with ⟨-, rfl⟩ | ⟨e, n, rfl⟩
+    · exact hp _ (.pointer _ _, _) rfl
+    · rfl
+  unfold ldeclr1 at h
   split at h
   · split at h
     · split at h

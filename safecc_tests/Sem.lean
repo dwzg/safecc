@@ -4895,4 +4895,23 @@ int main(void) { op g = (void *)0, h = inc; struct act a = { (void *)0, 3 }; int
 #guard bothReject "int f(void) { return 0; } int main(void) { void *p = f; return p == 0; }"
 #guard bothReject "int main(void) { int (*g)(void); g = (void *)1; return 0; }"
 
+/-! ## Pointers to arrays -/
+
+-- `T (*p)[n]`, also in arrays, structures, typedefs and block statics, a
+-- pointer to a pointer to an array, and declarators in parentheses (§6.7.6p6,
+-- §6.7.6.1p1, §6.7.6.2p3), moved and subtracted by whole arrays (§6.5.6p8, p9)
+def ptrArr : String := "enum { W = 4 }; static int grid[3][W]; static const char words[2][6] = { \"alpha\", \"beta\" }; static int (*grow)[W] = grid; typedef int (*rowp)[W];
+struct view { int (*rows)[W]; int n; }; static int total(struct view v) { int s = 0; for (int i = 0; i < v.n; i++) for (int j = 0; j < W; j++) s += v.rows[i][j]; return s; }
+int main(void) { for (int i = 0; i < 3; i++) for (int j = 0; j < W; j++) grid[i][j] = i * W + j; int (*row)[W] = grid + 1, r; r = (*row)[2] + row[1][3] + *(*(grid + 2) + 1);
+  const char (*w)[6] = &words[1]; int (*two[2])[4] = { grid, grid + 2 }; int (**pp)[W] = &row; rowp q = &grid[2]; int (*one) = &grid[0][1]; int cube[2][3][W] = { { { 0 }, { 1, 2 } }, { { 3 } } }; int (*c)[3][W] = cube; c++;
+  static int (*keep)[W] = &grid[1]; struct view v = { row, 2 }; r += (int)(row - grid) + (int)((row + 1) - grid) + sizeof *row / sizeof(int) + sizeof *c / sizeof **c; r += (*w)[1] - 'a' + two[1][0][1] + (**pp)[0] + (*q)[3] + *one + c[0][0][0] + c[-1][1][1];
+  row++; return r + total(v) + (row == two[1]) + (*keep)[1] + grow[0][3]; }"
+#guard lunitOf ptrArr == some ["total", "main"]
+#guard coreRun ptrArr == some 139
+-- a pointer to an array of another size, or of elements without the
+-- qualifier (§6.7.6.1p2, §6.5.16.1p1), and an array size that is not positive
+#guard bothReject "int main(void) { int a[2][3]; int (*p)[4] = a; return p == 0; }"
+#guard bothReject "int main(void) { int (*p)[0]; return 0; }"
+#guard bothReject "int main(void) { int n = 3; int (*p)[n]; return 0; }"
+
 end SemTests
