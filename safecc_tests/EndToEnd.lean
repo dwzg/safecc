@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-import safecc.EndToEnd
+import Lean.Elab.Tactic
+import safecc.EndToEndProgram
 import safecc.Safe.EndToEnd
 
 /-!
@@ -229,6 +230,51 @@ theorem init_H : ∃ m0 m1, linitObjs Target.rv64.dataModel ptrsH luH.2 m0 = .ok
     (eq_getOk _ elab_ok) (eq_getOk _ comp_ok) (eq_getOk _ start_ok)
     (Option.eq_some_of_isSome parse_ok) loads hi
   exact ⟨m0, m1, h1⟩
+
+/-! ## The program that is compiled (`elabProgram_compile_exit_init`) -/
+
+theorem used_H : elabH.2 = [] := by
+  have : elabH.2.isEmpty = true := by decide +kernel
+  simpa using this
+
+theorem elabProgram_ok : okB (Elab.elabProgram Target.rv64 [("", tuH)]) = true := by decide +kernel
+
+/-- The program has no floating type to replace: the kernel evaluates both
+sides. -/
+theorem coreProgram_H : Elab.Fp.coreProgram elabH.1 = elabH.1 := by
+  run_tac do
+    let g ← Lean.Elab.Tactic.getMainGoal
+    let some (_, a, _) := (← g.getType).eq? | throwError "not an equation"
+    g.assign (← Lean.Meta.mkEqRefl a)
+
+/-- What the compiler compiles is here what `elabUnit` gives: the program
+has no floating type. -/
+theorem elabProgram_eq : Elab.elabProgram Target.rv64 [("", tuH)] = .ok elabH.1 := by
+  have h0 : Elab.elabUnit Target.rv64.dataModel tuH = .ok (elabH.1, []) := by
+    rw [← used_H]; exact eq_getOk _ elab_ok
+  rw [eq_getOk _ elabProgram_ok, (elabProgram_unit (eq_getOk _ elabProgram_ok) h0).1, coreProgram_H]
+
+/-- **The end-to-end theorem for the program that is compiled,
+instantiated**: its hypotheses are met, and the process exits with 3. -/
+theorem exits_3_program : ∀ I : Rv.Input,
+    let L := Rv.eflts ((oH.cfg Target.rv64).withInput I)
+    L.Safe sH ∧ (∀ x tr, L.Terminates sH x tr ↔
+      x = 3 ∧ tr = deviceEvents oH.pf mEndH.events.reverse) ∧ ¬ L.Diverges sH := by
+  intro I
+  obtain ⟨⟨m0, hi, -, hm⟩, -⟩ := elabUnit_compile_exit (t := Target.rv64) (by simp [Target.all])
+    (Option.eq_some_of_isSome lunit_ok) hmainH
+    (eq_getOk _ elab_ok) (eq_getOk _ comp_ok) (eq_getOk _ start_ok)
+    (Option.eq_some_of_isSome parse_ok) loads returnsH
+  obtain ⟨m1, h1, h⟩ := elabProgram_compile_exit_init (t := Target.rv64) (by simp [Target.all])
+    (Option.eq_some_of_isSome lunit_ok) hmainH elabProgram_eq
+    (by rw [← used_H]; exact eq_getOk _ elab_ok) (eq_getOk _ comp_ok) (eq_getOk _ start_ok)
+    (Option.eq_some_of_isSome parse_ok) loads hi
+  have hr := returnsH
+  have e : stH.2.1 = _ := hm m1 h1
+  rw [e] at hr
+  obtain ⟨hS, hT, hD⟩ := (h vH mEndH hr).2 I
+  rw [vH_eq] at hT
+  exact ⟨hS, hT, hD⟩
 
 /-- The trace is empty: the program accesses no device. -/
 theorem exits_3_trace : deviceEvents oH.pf mEndH.events.reverse = [] := by decide +kernel

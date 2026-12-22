@@ -1,0 +1,109 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.EndToEnd
+import safecc.Front.Fp.Map
+
+/-!
+# The end-to-end theorem for the program that is compiled
+
+The theorems of `safecc.EndToEnd` are about the core program that
+`elabUnit` gives. The compiler compiles the one of `elabProgram`: it has
+the floating types replaced by those that hold their encodings
+(`Elab.Fp.coreProgram`), and the functions for floating-point arithmetic
+in front (`Fp.needed`). Here is the theorem for that program, for a
+translation unit that uses none of these functions: replacing the types
+keeps what the program does (`Fp.startProgram_core`, `Fp.runMain_core`).
+The plan for the others is `docs/planning/09-floats.md`.
+-/
+
+namespace safecc.Front.Sem
+
+open safecc.C safecc.C.Interp safecc.Front.Elab safecc.Compiler
+
+/-- The program of `elabProgram` for a translation unit without
+floating-point operations is that of `elabUnit` with the floating types
+replaced. -/
+theorem elabProgram_unit {t : Target} {tu : Ast.TransUnit} {prog p0 : Program}
+    (he : Elab.elabProgram t [("", tu)] = .ok prog) (h0 : Elab.elabUnit t.dataModel tu = .ok (p0, [])) :
+    prog = Fp.coreProgram p0 ∧ ∃ ld, Front.Fp.ProgOk ld p0 := by
+  unfold Elab.elabProgram at he
+  have h0 : Elab.elabUnits t.dataModel [("", tu)] false = .ok (p0, []) := h0
+  simp only [h0, bind, Except.bind] at he
+  split at he
+  · cases he
+  rename_i hok
+  simp only [List.isEmpty_nil, ite_true] at he
+  cases he
+  exact ⟨rfl, Front.Fp.ldOk_progOk (by simpa using hok)⟩
+
+/-- **The C source to the process, for the program that the compiler
+compiles** (§5.1.2.2.3). As `elabUnit_compile_exit_init`, for the program
+`prog` that `elabProgram` gives for the translation unit `tu`, if the
+unit uses no operation on floating types (`h0`): from the memory the
+source defines (`InitMem`), the initializations of the objects (§5.1.2p1,
+§6.7.9) succeed, with the memory `m1`; and when, with the `const` objects
+then in read-only storage (§6.7.3p6), `main` returns `v` with the memory
+`m'` (`LProg.Returns`, at some depth of calls), then `v` is a value of
+`int`, and, whatever the devices answer (every input `I`, §6.7.3p7), the
+process the executable makes never fails, terminates with exit status `v`
+and the accesses of `main` to devices as its trace (§5.1.2.3p6), with no
+other, and does not run forever. -/
+theorem elabProgram_compile_exit_init {t : Target} {tu : Ast.TransUnit}
+    {fs : List (String × LFun)} {os : List LObj} {prog p0 : Program}
+    {ly : Layout} {o : Compiled} {ctx : Ctx Stmt} {m : Mem} {p : Pointer} {img : Rv.Elf.Image}
+    {s : Rv.State} (ht : t ∈ Target.all)
+    (hu : lunit t.dataModel o.pf.frame (fun x => (ctx.globals.lookup x).getD default)
+      { ids := fun _ => none } (Ast.splitUnit tu) = some (fs, os))
+    (hmain : ∀ f, fs.lookup "main" = some f →
+      f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
+    (he : Elab.elabProgram t [("", tu)] = .ok prog)
+    (h0 : Elab.elabUnit t.dataModel tu = .ok (p0, []))
+    (hc : compile t prog ly = .ok o)
+    (hst : startProgram t prog (Stk.stackPlatform o.pf o.top) = .ok (ctx, m, p))
+    (hp : Rv.Elf.parse o.file = some img) (hs : EmitProof.Loads img s)
+    {m0 : Mem} (hi : InitMem t.dataModel t.xlen (Stk.stackPlatform o.pf o.top)
+      (os ++ argvObjs (fs.lookup "main")) (startFuns fs) m0) :
+    ∃ m1, linitObjs t.dataModel (fun x => (ctx.globals.lookup x).getD default) os m0 = .ok m1 ∧
+    ∀ v m', ({ funs := fun g => fs.lookup g, room := o.pf.frameRoom, objs := os,
+               startFrame := o.pf.frame ".start" } : LProg).Returns t.dataModel
+            ((fun x => (ctx.globals.lookup x).getD default) ".argv")
+            (lprotect (fun x => (ctx.globals.lookup x).getD default) os m1) v m' →
+    t.dataModel.inRange .int v.toInt ∧ ∀ I : Rv.Input,
+    let L := Rv.eflts ((o.cfg t).withInput I)
+    L.Safe s ∧
+      (∀ x tr, L.Terminates s x tr ↔
+        x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
+      ¬ L.Diverges s := by
+  obtain ⟨hps, hdm⟩ := psane_target ht
+  have hsz : t.dataModel.sizeofInt = 4 ∧ t.dataModel.sizeofLongLong = 8 := by
+    rcases hdm with e | e <;> rw [e] <;> decide
+  obtain ⟨hprog, ld, hok⟩ := elabProgram_unit he h0
+  -- the start of the program of `elabUnit`
+  obtain ⟨ctx0, hst0, hctx⟩ : ∃ ctx0, startProgram t p0 (Stk.stackPlatform o.pf o.top) = .ok (ctx0, m, p) ∧
+      ctx.globals = ctx0.globals := by
+    have h1 := (Front.Fp.startProgram_core (pf := Stk.stackPlatform o.pf o.top) hsz hok).1
+    rw [← hprog, hst] at h1
+    cases h2 : startProgram t p0 (Stk.stackPlatform o.pf o.top) with
+    | error e => rw [h2] at h1; cases h1
+    | ok r =>
+      obtain ⟨c, m2, q⟩ := r
+      rw [h2] at h1
+      cases h1
+      exact ⟨c, rfl, rfl⟩
+  rw [hctx] at hu ⊢
+  obtain ⟨m1, h1⟩ := elabUnit_linitObjs ht hu hmain h0 hst0 rfl hi
+  refine ⟨m1, h1, fun v m' hr => ?_⟩
+  have key : ∀ I : Rv.Input, t.dataModel.inRange .int v.toInt ∧ ∃ N, ∀ n, N ≤ n →
+      runMain t p0 ((Stk.stackPlatform o.pf o.top).withInput I) n = .ok (.int .int v.toInt, m') ∧
+        runProgram t p0 n ((Stk.stackPlatform o.pf o.top).withInput I) = .ok v.toInt := by
+    intro I
+    obtain ⟨m0', hi', -, -, hrun⟩ :=
+      elabUnit_runStaticM (pf := (Stk.stackPlatform o.pf o.top).withInput I)
+        (ctx := ctx0.withInput I) hps hdm hu hmain h0 (Pipeline.startProgram_withInput I hst0) rfl
+    obtain rfl : m0' = m0 := Option.some.inj (hi'.symm.trans hi)
+    exact hrun v m' ⟨m1, h1, hr⟩
+  refine ⟨(key (o.cfg t).platform.input).1, fun I => ?_⟩
+  obtain ⟨-, N, hN⟩ := key I
+  exact compile_exit_of_runMain_input ht hc hst hp hs I
+    (hprog ▸ Front.Fp.runMain_core hsz hok (hN N (Nat.le_refl N)).1)
+
+end safecc.Front.Sem

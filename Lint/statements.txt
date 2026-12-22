@@ -23,6 +23,8 @@ theorem safecc.Front.Fp.fp_program
 theorem safecc.Front.Fp.fp_correct128
 theorem safecc.Front.Fp.fp_program128
 theorem safecc.Front.Fp.eval_sig
+theorem safecc.Front.Fp.startProgram_core
+theorem safecc.Front.Fp.runMain_core
 
 ## Core C: interpreter and abstract machine
 theorem safecc.C.Machine.runMain_iff
@@ -46,6 +48,7 @@ theorem safecc.Compiler.Pipeline.toRv_elf_exit_timed
 theorem safecc.Front.Sem.elabUnit_compile_exit
 theorem safecc.Front.Sem.elabUnit_compile_exit_src
 theorem safecc.Front.Sem.elabUnit_compile_exit_init
+theorem safecc.Front.Sem.elabProgram_compile_exit_init
 theorem safecc.Front.Sem.elabUnit_linitObjs
 theorem safecc.Front.Sem.elabUnit_compile_exit_funs
 theorem safecc.Front.Sem.elabUnit_runStart
@@ -70,6 +73,8 @@ def safecc.Front.Fp.resVal
 def safecc.Front.Fp.LdOk
 def safecc.Front.Fp.After
 def safecc.Front.Fp.needed
+def safecc.Front.Fp.ProgOk
+def safecc.Front.Elab.Fp.coreTy
 def safecc.C.Ieee.decode
 def safecc.C.Ieee.round
 def safecc.C.Ieee.add
