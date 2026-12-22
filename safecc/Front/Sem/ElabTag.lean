@@ -812,7 +812,7 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
         rw [PEnv.tds_of_ids hik1, hT.ids]; exact htd0
       have hXL : TExt σk1.tags σL.tags := (lfields_ext hrest).1
       obtain ⟨q', hq1, hq'⟩ := lpack_snoc hq (by rw [← hms]; exact hp)
-      obtain ⟨specs', ds', t0, c0, rfl, hb⟩ := lfield_lmbase hd'
+      obtain ⟨specs', ds', t0, c0, rfl, hb⟩ := lfield_memSpecs hd'
       dsimp only at hf
       simp only [Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at hf
       have hxd : ∃ ss, x = .field ss ds' := by
@@ -835,7 +835,7 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
         rcases hcase with ⟨rfl, e⟩ | ⟨u', x', mem', ds0, e, hdef, e'⟩
         · simp only [Ast.StructDecl.field.injEq] at e
           obtain ⟨rfl, -⟩ := e
-          obtain ⟨hs5, rfl⟩ := elabSpecs_lmbase hb hF.tagsOk htdk h5
+          obtain ⟨hs5, rfl⟩ := hb.elab hF.tagsOk htdk h5
           rw [hs5]
           exact ⟨rfl, hF.withLd _, rfl, TExt.refl _, Nat.le_refl _, fun _ _ _ => rfl,
             fun _ _ _ _ => rfl, fun _ _ _ _ => rfl⟩
@@ -854,8 +854,7 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
           have : lbase σk1.stags σk1.tds [.suRef u' (tagOf x')] =
               some (.composite (if u' then .union else .struct) c', false) := by
             simp [lbase, primSpecs, suSpecs, constSpecs, hsx]
-          rw [lmbase_of_lbase this] at hb
-          cases hb
+          obtain ⟨rfl, rfl⟩ := hb.unique (.inr (lmbase_of_lbase this))
           exact ⟨rfl, hF', hfr, hX', hN', fun q hq k => (hP' q hq).1 k,
             fun q hq k f => (hP' q hq).2.1 k f, fun q hq k f => (hP' q hq).2.2 k f⟩
       obtain ⟨rfl, hF5, hT5, hX5, hN5, G1, G2, G4⟩ := U
@@ -882,21 +881,19 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
       have ht5 : s5.tenv = σk1.tags := hF5.tenv
       cases m with
       | plain y' ty cq =>
-        obtain ⟨specs, ptrs, dd, t0', c0', e, hb', hqc, hdd, hc⟩ := lfield_plain hd'
+        obtain ⟨specs, dr, e, hdr⟩ := lfield_plain hd'
+        obtain ⟨t0', c0', hb', hD⟩ := lmdeclr_elab hdr
         simp only [Ast.StructDecl.field.injEq] at e
         obtain ⟨rfl, rfl⟩ := e
-        rw [hb] at hb'
-        cases hb'
+        obtain ⟨rfl, rfl⟩ := hb.unique hb'
         simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte] at hf
         obtain ⟨r2, s6, h6, hf⟩ := stbind_ok hf
         simp only [List.forIn_cons, List.forIn_nil] at h6
         obtain ⟨r3, s7, h7, h6⟩ := stbind_ok h6
         simp only [Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at h7
         obtain ⟨di, s8, h8, h7⟩ := stbind_ok h7
-        obtain ⟨hs8, rfl⟩ := elabDeclarator_ldirect (sizeOk_lit _) hqc
-          (by rw [ptrQ_fold _ _ _ hqc]; exact hdd) h8
+        obtain ⟨hs8, rfl⟩ := hD _ hF5.tagsOk (by rw [hT5.ids]; exact htdk) _ _ _ h8
         rw [hs8] at h7
-        rw [ptrQ_fold _ _ _ hqc] at h7
         simp only at h7
         have hny := names_rev_contains (by rw [← hms]; exact hnd) (y := y') rfl
         cases hLy : L.contains y'
@@ -922,7 +919,6 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
           fun sx h1 h2 => sizeOf_eq (by rw [h1, h2]; exact hsa)
         simp only [lpack, hsaL] at hq1
         cases hq1
-        rw [hc] at h7
         have hlk := plainsOf_lookup_none hny
         have finT : ∀ s6 : Elab.St, s6 = { s5 with memberQuals :=
             (((if u then CompositeKind.union else .struct), c, y'), true, false) :: s5.memberQuals } →
@@ -994,11 +990,11 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
               | (simp [hqf]; done)
               | simp [hd5, ht5]
       | flex y' ty cq =>
-        obtain ⟨specs, ptrs, dd, t0', c0', e, hb', hqc, hdd, hcf⟩ := lfield_flex hd'
+        obtain ⟨specs, dr, e, hdr⟩ := lfield_flex hd'
+        obtain ⟨t0', c0', hb', hD⟩ := lmdeclr_elab hdr
         simp only [Ast.StructDecl.field.injEq] at e
         obtain ⟨rfl, rfl⟩ := e
-        rw [hb] at hb'
-        cases hb'
+        obtain ⟨rfl, rfl⟩ := hb.unique hb'
         cases u
         case true =>
           exfalso
@@ -1014,10 +1010,8 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
         obtain ⟨r3, s7, h7, h6⟩ := stbind_ok h6
         simp only [Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at h7
         obtain ⟨di, s8, h8, h7⟩ := stbind_ok h7
-        obtain ⟨hs8, rfl⟩ := elabDeclarator_ldirect (sizeOk_lit _) hqc
-          (by rw [ptrQ_fold _ _ _ hqc]; exact hdd) h8
+        obtain ⟨hs8, rfl⟩ := hD _ hF5.tagsOk (by rw [hT5.ids]; exact htdk) _ _ _ h8
         rw [hs8] at h7
-        rw [ptrQ_fold _ _ _ hqc] at h7
         simp only at h7
         have hny := names_rev_contains (by rw [← hms]; exact hnd) (y := y') rfl
         cases hLy : L.contains y'
@@ -1033,7 +1027,6 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
           fun sx h1 h2 => alignOf_eq (by rw [h1, h2]; exact hsa)
         simp only [lpack, hsaL] at hq1
         cases hq1
-        rw [hcf] at h7
         simp only [StateT.bind, get, getThe, MonadStateOf.get, StateT.get, bind, Except.bind, pure,
           StateT.pure, Except.pure, checkAlignas_zero, hal _ hd5 ht5, Nat.max_zero, Nat.zero_max,
           ↓reduceIte] at h7
@@ -1053,9 +1046,7 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
         obtain ⟨specs, dd, we, wi, e, hb', hw, h0, rfl, hdd⟩ := lfield_bits hd'
         simp only [Ast.StructDecl.field.injEq] at e
         obtain ⟨rfl, rfl⟩ := e
-        have hb' := hb.symm.trans (lmbase_of_lbase hb')
-        simp only [Option.some.injEq, Prod.mk.injEq] at hb'
-        obtain ⟨rfl, rfl⟩ := hb'
+        obtain ⟨rfl, rfl⟩ := hb.unique (.inr (lmbase_of_lbase hb'))
         cases u
         case true =>
           simp only [lmemOk, Bool.and_eq_true, decide_eq_true_eq, Option.all_eq_true] at hmok
@@ -1190,9 +1181,7 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
         obtain ⟨ua, ka, ca, e, hba, rfl⟩ := lfield_anon hd'
         simp only [Ast.StructDecl.field.injEq] at e
         obtain ⟨rfl, rfl⟩ := e
-        have hba := hb.symm.trans (lmbase_of_lbase hba)
-        simp only [Option.some.injEq, Prod.mk.injEq] at hba
-        obtain ⟨rfl, rfl⟩ := hba
+        obtain ⟨rfl, rfl⟩ := hb.unique (.inr (lmbase_of_lbase hba))
         simp only [List.isEmpty_nil, ↓reduceIte] at hf
         have hss : ∃ u' mem', ss = [.su u' none mem'] := by
           rcases hcase with ⟨-, e⟩ | ⟨u', x', mem', ds0, e, -, -⟩

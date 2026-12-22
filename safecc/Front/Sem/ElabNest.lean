@@ -477,46 +477,65 @@ theorem lmbase_cases {st : String → Option (CompositeKind × String)}
   · rw [hb] at h
     exact .inl h
 
-theorem lfield_lmbase {st : String → Option (CompositeKind × String)}
+theorem lfield_memSpecs {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {d : Ast.StructDecl} {m : LMem}
     (h : lfield st td d = some m) :
-    ∃ specs ds t0 c0, d = .field specs ds ∧ lmbase st td specs = some (t0, c0) := by
+    ∃ specs ds t0 c0, d = .field specs ds ∧ MemSpecs st td specs t0 c0 := by
   cases m with
   | plain x t c =>
-    obtain ⟨specs, ptrs, dd, t0, c0, rfl, hb, -⟩ := lfield_plain h
+    obtain ⟨specs, dr, rfl, hdr⟩ := lfield_plain h
+    obtain ⟨t0, c0, hb, -⟩ := lmdeclr_elab hdr
     exact ⟨_, _, _, _, rfl, hb⟩
   | bits x k w =>
     obtain ⟨specs, dd, we, wi, rfl, hb, -⟩ := lfield_bits h
-    exact ⟨_, _, _, _, rfl, lmbase_of_lbase hb⟩
+    exact ⟨_, _, _, _, rfl, .inr (lmbase_of_lbase hb)⟩
   | anon t =>
     obtain ⟨u, k, c, rfl, hb, -⟩ := lfield_anon h
-    exact ⟨_, _, _, _, rfl, lmbase_of_lbase hb⟩
+    exact ⟨_, _, _, _, rfl, .inr (lmbase_of_lbase hb)⟩
   | flex x t c =>
-    obtain ⟨specs, ptrs, dd, t0, c0, rfl, hb, -⟩ := lfield_flex h
+    obtain ⟨specs, dr, rfl, hdr⟩ := lfield_flex h
+    obtain ⟨t0, c0, hb, -⟩ := lmdeclr_elab hdr
     exact ⟨_, _, _, _, rfl, hb⟩
 
 /-- A member declaration of the fragment in a block (`LMem.inBlock`) has
-specifiers of `lbase`: a member of a floating type is not one. -/
-theorem lfield_lbase {dm : DataModel} {E : TypeEnv} {st : String → Option (CompositeKind × String)}
+specifiers of `lbaseP`: a member of a floating type is not one. -/
+theorem lfield_lbaseP {dm : DataModel} {E : TypeEnv} {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {d : Ast.StructDecl} {m : LMem}
     (h : lfield st td d = some m) (hok : lmemOk dm E m = true) (hin : m.inBlock = true) :
-    ∃ specs ds t0 c0, d = .field specs ds ∧ lbase st td specs = some (t0, c0) := by
+    ∃ specs ds ps t0 c0, d = .field specs ds ∧ lbaseP st td specs ps = some (t0, c0) := by
+  have hl : ∀ {specs t c}, lbase st td specs = some (t, c) → lbaseP st td specs [] = some (t, c) := by
+    intro specs t c h
+    simp [lbaseP, h]
   cases m with
   | plain x t c =>
-    obtain ⟨specs, ptrs, dd, t0, c0, rfl, hb, -, hdd, -⟩ := lfield_plain h
-    rcases lmbase_cases hb with hb | ⟨-, hf⟩
-    · exact ⟨_, _, _, _, rfl, hb⟩
-    · have hft := hasFlt_ldirect hdd (hasFlt_ptrDecl ptrs c0 hf)
-      have ho := hasFlt_objTy (E := E) hft
-      simp only [lmemOk, memTy, ho, hasFlt_incPtr hft, Bool.false_or, Bool.or_false,
-        Bool.and_eq_true] at hok
-      simp [LMem.inBlock, hok.1.1] at hin
+    obtain ⟨specs, dr, rfl, hdr⟩ := lfield_plain h
+    unfold lmdeclr at hdr
+    split at hdr
+    · rename_i hr
+      obtain ⟨ps, ⟨t0, c0⟩, hb⟩ := ldeclr_lbaseP hr
+      exact ⟨_, _, _, _, _, rfl, hb⟩
+    split at hdr
+    · rename_i tc0 ptrs dd hb _
+      obtain ⟨t0, c0⟩ := tc0
+      split at hdr
+      · obtain ⟨⟨y, t'⟩, hdd, he⟩ := Option.map_eq_some_iff.1 hdr
+        simp only [Prod.mk.injEq] at he
+        obtain ⟨rfl, rfl, rfl⟩ := he
+        rcases lmbase_cases hb with hb | ⟨-, hf⟩
+        · exact ⟨_, _, _, _, _, rfl, hl hb⟩
+        · have hft := hasFlt_ldirect hdd (hasFlt_ptrDecl ptrs c0 hf)
+          have ho := hasFlt_objTy (E := E) hft
+          simp only [lmemOk, memTy, ho, hasFlt_incPtr hft, Bool.false_or, Bool.or_false,
+            Bool.and_eq_true] at hok
+          simp [LMem.inBlock, hok.1.1] at hin
+      · cases hdr
+    · cases hdr
   | bits x k w =>
     obtain ⟨specs, dd, we, wi, rfl, hb, -⟩ := lfield_bits h
-    exact ⟨_, _, _, _, rfl, hb⟩
+    exact ⟨_, _, _, _, _, rfl, hl hb⟩
   | anon t =>
     obtain ⟨u, k, c, rfl, hb, -⟩ := lfield_anon h
-    exact ⟨_, _, _, _, rfl, hb⟩
+    exact ⟨_, _, _, _, _, rfl, hl hb⟩
   | flex x t c =>
     simp [LMem.inBlock] at hin
 

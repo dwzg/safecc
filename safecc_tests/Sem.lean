@@ -4176,4 +4176,39 @@ int apply(binop f, int a, int b) { return f(a, b); } int twice(binop *f, int a) 
 -- a qualified function type is undefined (§6.7.3p9)
 #guard lunitOf "typedef int f0(void); int g(void) { return 1; } int main(void) { const f0 *p = 0; return 0; }" == none
 
+/-! ## Members of pointer-to-function type (§6.7.2.1p1) -/
+
+-- members that are pointers to functions, declared so or by a typedef name,
+-- arrays of them and `void *`, of structures and unions, also anonymous
+-- ones, at file scope and in blocks; calls through them (§6.5.2.2p1), by
+-- `.`, `->` and `[]`; a member may point to a function whose parameters
+-- point to the structure itself, not complete there (§6.7.6.3p4)
+def fnPtrMembers : String := "typedef int bin(int, int);
+struct ops { int (*f)(int, int); bin *g[2]; void (*const h)(int *); struct { int (*in)(void); };
+  union { bin *u; void *p; }; int n; };
+typedef struct node { struct node *next; int (*step)(const struct node *, int); int k; } node;
+int add(int a, int b) { return a + b; } int sub(int a, int b) { return a - b; }
+void inc(int *p) { ++*p; } int seven(void) { return 7; }
+int up(const node *n, int x) { return x + n->k; } int dbl(const node *n, int x) { return x * n->k; }
+int run(const node *n, int x) { return n ? run(n->next, n->step(n, x)) : x; }
+struct ops mk(void) { struct ops o = {add, {sub, add}, inc}; o.in = seven; o.u = sub; o.n = 1; return o; }
+int main(void) { struct ops o = mk(), *p = &o, *t[2] = {p, 0}; int r = o.f(1, 2);
+  o.h(&r); p->h(&r); (*p->h)(&r); r += p->g[1](o.g[0](9, 4), 1) + t[0]->in() + (*o.u)(5, 2);
+  node a = {0, up, 3}, b = {&a, dbl, 2};
+  struct loc { int (*q)(void); int z; } l = {seven, 2}; union { int (*q)(void); } m; m.q = l.q;
+  return r + run(&b, 5) + l.q() * m.q(); }"
+#guard lunitOf fnPtrMembers == some ["add", "sub", "inc", "seven", "up", "dbl", "run", "mk", "main"]
+#guard coreRun fnPtrMembers == some 84
+-- a structure with a `const` member is not assigned to (§6.3.2.1p1), nor is
+-- the member (§6.5.16p2); a member has no function type (§6.7.2.1p3); the
+-- call has the parameters of the member's type (§6.5.2.2p2)
+#guard bothReject "struct s { void (*const h)(int); }; int main(void) { struct s a = {0}, b = {0}; a = b; return 0; }"
+#guard bothReject "struct s { void (*const h)(int); }; int main(void) { struct s a = {0}; a.h = 0; return 0; }"
+#guard bothReject "struct s { int f(void); }; int main(void) { return 0; }"
+#guard bothReject "struct s { int (*f)(void); }; int main(void) { struct s a = {0}; return a.f(1); }"
+#guard bothReject "struct s { int f; }; int main(void) { struct s a = {0}; return a.f(); }"
+-- a call through a member that is a null pointer is undefined
+#guard lunitOf "struct s { int (*f)(void); }; struct s a; int main(void) { return a.f(); }" == some ["main"]
+#guard coreRun "struct s { int (*f)(void); }; struct s a; int main(void) { return a.f(); }" == none
+
 end SemTests
