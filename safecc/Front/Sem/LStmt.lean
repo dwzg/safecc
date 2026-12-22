@@ -208,7 +208,7 @@ def retOk (e : Ast.Expr) : Bool :=
     match σ.ret, cl.vt with
     | .int _, .int _ => true
     | .pointer q u, .pointer .. =>
-      ptrAsg σ.ret cl.vt false && (u == .void || objTy σ.tags u || q == {} && fnTy σ.tags u)
+      ptrAsg σ.ret cl.vt false (voidNull dm σ e == some true) && (u == .void || objTy σ.tags u || q == {} && fnTy σ.tags u)
     | .composite .., .composite .. => σ.ret == cl.vt
     | .pointer .., .int _ => nullConst dm σ e
     | _, _ => false
@@ -239,6 +239,7 @@ same, where those of the expressions of its list are. -/
 theorem qty_lit_congr {dm : DataModel} {σ σ' : PEnv}
     (hid : ∀ y, (σ'.ids y).map PDen.erase = (σ.ids y).map PDen.erase) (ht : σ'.tags = σ.tags)
     (hb : σ'.bits = σ.bits) (hn : ∀ e, nullConst dm σ' e = nullConst dm σ e)
+    (hv : ∀ e, voidNull dm σ' e = voidNull dm σ e)
     {specs : List Ast.Spec} {d : Ast.Declarator} {items : List Ast.InitItem} {b : Bool}
     (ih : (∃ t c p, d.name?.bind σ.ids = some (.obj t c p)) → qtyTab dm σ' items = qtyTab dm σ items) :
     qty dm σ' (.compound (.mk specs d) items b) = qty dm σ (.compound (.mk specs d) items b) := by
@@ -257,7 +258,7 @@ theorem qty_lit_congr {dm : DataModel} {σ σ' : PEnv}
     repeat' split
     all_goals simp_all
   rw [qty, qty]
-  simp only [linitIOkQ_congr he ht hb hs hn, ht]
+  simp only [linitIOkQ_congr he ht hb hs hn hv, ht]
   rcases hd : d.name? with _ | y
   · rfl
   · have := hid y
@@ -2851,7 +2852,7 @@ def linitOk (σ : PEnv) (t : CType) (e : Ast.Expr) : Bool :=
   | some cl =>
     match t, cl.vt with
     | .int _, .int _ => true
-    | .pointer .., .pointer .. => ptrAsg t cl.vt false
+    | .pointer .., .pointer .. => ptrAsg t cl.vt false (voidNull dm σ e == some true)
     | .pointer .., .int _ => nullConst dm σ e
     | .composite .., .composite .. => cl.vt == t
     | _, _ => false

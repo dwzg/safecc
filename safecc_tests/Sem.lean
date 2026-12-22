@@ -4882,4 +4882,17 @@ int main(void) { static const struct { state_t from, to; act f; u8 bytes[CAP]; }
 #guard bothReject "typedef int t; int f(int t) { struct { t x; } s = { 1 }; return s.x; } int main(void) { return f(1); }"
 #guard bothReject "int main(void) { struct { unknown x; } s; return 0; }"
 
+-- `(void *)0` assigned to, passed as, returned as and initializing a pointer
+-- to a function (§6.5.16.1p1, §6.5.2.2p7, §6.8.6.4p3, §6.7.9p11)
+def fnNull : String := "typedef int (*op)(int); struct act { op f; int n; }; static int inc(int x) { return x + 1; }
+static struct act tab[2] = { { ((void *)0), 1 }, { inc, 2 } }; static op cur = (void *)0;
+static op none(void) { return (void *)0; } static int use(op f) { return f ? f(1) : 7; }
+int main(void) { op g = (void *)0, h = inc; struct act a = { (void *)0, 3 }; int r = !cur + !g + (a.f == (void *)0); cur = inc; h = (void *)0; g = cur;
+  a.f = tab[1].f; tab[1].f = (void *)0; r += !h + (g != 0) + !tab[1].f; return r + use((void *)0) + use(g) + (none() == 0) + a.f(10); }"
+#guard lunitOf fnNull == some ["inc", "none", "use", "main"]
+#guard coreRun fnNull == some 27
+#guard bothReject "int f(void) { return 0; } int main(void) { void *p = 0; int (*g)(void) = p; return g == 0; }"
+#guard bothReject "int f(void) { return 0; } int main(void) { void *p = f; return p == 0; }"
+#guard bothReject "int main(void) { int (*g)(void); g = (void *)1; return 0; }"
+
 end SemTests

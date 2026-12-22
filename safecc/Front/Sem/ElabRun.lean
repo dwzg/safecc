@@ -83,7 +83,7 @@ theorem linitF_ret : linitF dm { σ with ret := r } = linitF dm σ := by
     induction ls <;> funext m <;>
       simp_all [lleavesF, lat_ret, ptrConvRun_ret, scratchPtr_ret]
   have h3 : lokQ dm { σ with ret := r } = lokQ dm σ := by
-    funext Q t e; simp only [lokQ, linitOkQ, nullConst_ret]
+    funext Q t e; simp only [lokQ, linitOkQ, nullConst_ret, voidNull_ret]
   cases i <;> simp only [linitF, h1, h2, h3, ptrConvRun_ret] <;> rfl
 
 theorem qrun_lit_ret (m : Mem) {specs : List Ast.Spec} {d : Ast.Declarator}
@@ -131,7 +131,7 @@ theorem linitI_ret (m : Mem) (t : CType) (p : Pointer) (i : Ast.Init) :
     funext p ls; induction ls <;> funext m <;>
       simp_all [lleaves, lstore_ret, lat_ret, ptrConvRun_ret, qty_ret, scratchPtr_ret]
   have h3 : lok dm { σ with ret := r } = lok dm σ := by
-    funext t e; simp only [lok, linitOk, qty_ret, nullConst_ret]
+    funext t e; simp only [lok, linitOk, qty_ret, nullConst_ret, voidNull_ret]
   cases i <;> simp only [linitI, linit, lstore_ret, qval_ret, h1, h2, h3, ptrConvRun_ret, qty_ret] <;>
     rfl
 

@@ -1203,7 +1203,7 @@ theorem qty_lit_erase {specs : List Ast.Spec} {d : Ast.Declarator} {items : List
     (ih : (∃ t c p, d.name?.bind σ.ids = some (.obj t c p)) →
       qtyTab dm σ.erase items = qtyTab dm σ items) :
     qty dm σ.erase (.compound (.mk specs d) items b) = qty dm σ (.compound (.mk specs d) items b) := by
-  refine qty_lit_congr (σ := σ) (σ' := σ.erase) (fun y => ?_) rfl rfl nullConst_erase ih
+  refine qty_lit_congr (σ := σ) (σ' := σ.erase) (fun y => ?_) rfl rfl nullConst_erase voidNull_erase ih
   simp only [PEnv.erase_ids]
   rcases σ.ids y with _ | d
   · rfl
@@ -1227,7 +1227,7 @@ theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
     | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,
         vcallOk_not, voidArg_not, castCl_erase]; done)
     | rfl
-    | (simp only [qtyArgs]; simp_all [nullConst_erase]; done)
+    | (simp only [qtyArgs]; simp_all [nullConst_erase, voidNull_erase]; done)
     | (rw [qtyArgs.eq_def, qtyArgs.eq_def]; split <;> simp_all; done)
     -- the arguments of a call, but for the shapes above
     | (rename_i as ts _ _; cases as <;> cases ts <;> simp_all [qtyArgs]; done)
@@ -1244,7 +1244,7 @@ theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
 theorem qtyArgs_erase : ∀ (as : List Ast.Expr) (ts : List CType),
     qtyArgs dm σ.erase as ts = qtyArgs dm σ as ts
   | [], [] => rfl
-  | a :: as, t :: ts => by simp only [qtyArgs, qty_erase, nullConst_erase, qtyArgs_erase as ts]
+  | a :: as, t :: ts => by simp only [qtyArgs, qty_erase, nullConst_erase, voidNull_erase, qtyArgs_erase as ts]
   | [], _ :: _ | _ :: _, [] => rfl
 
 theorem vcallOk_erase (e : Ast.Expr) : vcallOk dm σ.erase e = vcallOk dm σ e := by
@@ -1368,7 +1368,7 @@ theorem ltagItem_erase (σ : PEnv) (d : Ast.Decl) :
     rfl
 
 theorem linitOk_erase {t : CType} {e : Ast.Expr} : linitOk dm σ.erase t e = linitOk dm σ t e := by
-  simp [linitOk, qty_erase, nullConst_erase]
+  simp [linitOk, qty_erase, nullConst_erase, voidNull_erase]
 
 theorem linitIOk_erase {t : CType} {i : Ast.Init} : linitIOk dm σ.erase t i = linitIOk dm σ t i := by
   cases i with
@@ -1424,7 +1424,7 @@ objects are. -/
 theorem lstmtOk_erase : ∀ (σ : PEnv) (st : Ast.Stmt), lstmtOk dm σ.erase st = lstmtOk dm σ st
   | σ, .expr none | σ, .break | σ, .continue | σ, .goto _ | σ, .return none => by simp [lstmtOk]
   | σ, .expr (some e) => by simp [lstmtOk, peffOk, discOk, qty_erase, vcallOk_erase]
-  | σ, .return (some e) => by simp [lstmtOk, retOk, qty_erase, nullConst_erase]
+  | σ, .return (some e) => by simp [lstmtOk, retOk, qty_erase, nullConst_erase, voidNull_erase]
   | σ, .ifThen c t => by simp [lstmtOk, pcondOk, qty_erase, lstmtOk_erase σ t]
   | σ, .ifElse c t e => by
     simp [lstmtOk, pcondOk, qty_erase, lstmtOk_erase σ t, tagsS_erase, lstmtOk_erase (tagsS dm σ t) e]

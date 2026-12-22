@@ -1145,7 +1145,7 @@ theorem qty_lit_ret (σ : PEnv) (r : CType) {specs : List Ast.Spec} {d : Ast.Dec
     qty dm { σ with ret := r } (.compound (.mk specs d) items b) =
       qty dm σ (.compound (.mk specs d) items b) :=
   qty_lit_congr (σ := σ) (σ' := { σ with ret := r }) (fun _ => rfl) rfl rfl
-    (fun e => nullConst_ret σ r e) ih
+    (fun e => nullConst_ret σ r e) (fun e => voidNull_ret σ r e) ih
 
 theorem fnDes_ret (σ : PEnv) (r : CType) : fnDes { σ with ret := r } = fnDes σ :=
   fnDes_congr σ fun _ => rfl
@@ -1166,8 +1166,8 @@ theorem qty_ret (σ : PEnv) (r : CType) (e : Ast.Expr) : qty dm { σ with ret :=
         vcallOk_callId, vcallOk_not, voidArg_not, qty_callId, castCl_ret, callCl_ret,
         vcallB_ret]; done)
     | rfl
-    | (simp only [qtyArgs]; simp_all [nullConst_ret]; done)
-    | (rw [qtyArgs.eq_def, qtyArgs.eq_def]; split <;> simp_all [nullConst_ret]; done)
+    | (simp only [qtyArgs]; simp_all [nullConst_ret, voidNull_ret]; done)
+    | (rw [qtyArgs.eq_def, qtyArgs.eq_def]; split <;> simp_all [nullConst_ret, voidNull_ret]; done)
     | (rename_i as ts _ _; cases as <;> cases ts <;> simp_all [qtyArgs]; done)
     | (rw [qty.eq_def, qty.eq_def]; try (split <;> simp_all)
        -- the catch-all case, against a comma whose left operand is a cast of a call
@@ -1179,7 +1179,7 @@ theorem qty_ret (σ : PEnv) (r : CType) (e : Ast.Expr) : qty dm { σ with ret :=
 theorem linitIOk_ret (σ : PEnv) (r : CType) {t : CType} {i : Ast.Init} :
     linitIOk dm { σ with ret := r } t i = linitIOk dm σ t i := by
   have e : linitOk dm { σ with ret := r } = linitOk dm σ := by
-    funext t e; simp [linitOk, qty_ret, nullConst_ret]
+    funext t e; simp [linitOk, qty_ret, nullConst_ret, voidNull_ret]
   have e2 : lok dm { σ with ret := r } = lok dm σ := by
     funext t e'; simp only [lok, e]
   cases i with

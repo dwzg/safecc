@@ -3152,12 +3152,12 @@ type (§6.5.16.1p1, p2): the elaborator's conversion refines
 `ptrConvRun`. Either the types are the same, or one points to `void`;
 a null pointer constant of type `void *` is the null pointer
 (§6.3.2.3p3). -/
-theorem QR.ptrConvert (hc : ctx.dm = dm) {a : Ast.Expr} {c : Cl} {s : Elab.St} {nz : Bool}
+theorem QR.ptrConvert (hc : ctx.dm = dm) {a : Ast.Expr} {c : Cl} {s : Elab.St} {nz nv0 : Bool}
     (hp : qty dm σ a = some c)
     (ha : PAgrees dm σ s ctx env) {v : EV} (nv : NVOk a v = true) {q r' : Quals} {u b : CType}
     (hvt : c.vt = .pointer r' b) (t2 : v.t = .pointer r' b)
     (ev2 : QR dm ctx env v.e (.pointer r' b) fun m => qval dm σ m a)
-    (hok : ptrAsg (.pointer q u) (.pointer r' b) nz = true) {w : String} {e : Expr} {s3 : Elab.St}
+    (hok : ptrAsg (.pointer q u) (.pointer r' b) nz nv0 = true) (hnv : nv0 = true → v.nullVoid = true) {w : String} {e : Expr} {s3 : Elab.St}
     (hu : (u = .void ∨ objTy σ.tags u = true) ∨ (q = {} ∧ fnTy σ.tags u = true))
     (h3 : convertTo (.pointer q u) v w s = .ok (e, s3)) :
     s3 = s ∧ QR dm ctx env e (.pointer q u) (ptrConvRun dm σ (.pointer q u) (qty dm σ a)
@@ -3172,8 +3172,25 @@ theorem QR.ptrConvert (hc : ctx.dm = dm) {a : Ast.Expr} {c : Cl} {s : Elab.St} {
     simp only [Except.ok.injEq, Prod.mk.injEq] at h3
     obtain ⟨rfl, rfl⟩ := h3
     exact ⟨rfl, ev2⟩
-  · have hok' : ((u == b || (u == .void && !funTy b) || (b == .void && !funTy u)) &&
-        (q.const || !r'.const)) = true := by simpa [ptrAsg, hne] using hok
+  · by_cases hn : v.nullVoid = true
+    · -- a null pointer constant `(void *)0`: the null pointer
+      obtain ⟨h1, h2⟩ := NVOk.null nv hn
+      rw [t2] at h1
+      cases h1
+      rw [h2] at ev2
+      unfold convertTo at h3
+      simp only [t2, hn, ↓reduceIte, pure, StateT.pure, Except.pure, Except.ok.injEq,
+        Prod.mk.injEq] at h3
+      obtain ⟨rfl, rfl⟩ := h3
+      rw [ptrConvRun_ne _ hmap hne]
+      exact ⟨rfl, QR.nullVoidConv ev2⟩
+    have hok' : ((u == b || (u == .void && !funTy b) || (b == .void && !funTy u)) &&
+        (q.const || !r'.const)) = true := by
+      have : nv0 = false := by
+        cases e : nv0
+        · rfl
+        · exact absurd (hnv e) hn
+      simpa [ptrAsg, hne, this] using hok
     rw [Bool.and_eq_true] at hok'
     -- a pointer to a function is converted only to its own type
     have hfu : funTy u = false := by
@@ -3347,7 +3364,8 @@ theorem condPtr_sel {a1 b1 : EV} {x y : Ast.Expr} {qa qb : Quals} {ta tb T : CTy
 the type `t` of its parameter (§6.5.2.2p7). -/
 theorem QRes.arg (hs : PSane dm) (hc : ctx.dm = dm) {a : Ast.Expr} {c : Cl} {t : CType}
     {s s1 s2 s3 : Elab.St} {v0 v : EV} {e : Expr} {w : String} (ha : PAgrees dm σ s ctx env)
-    (hp : qty dm σ a = some c) {nz : Bool} (hok : argOk (some c) nz t = true)
+    (hp : qty dm σ a = some c) {nz nv0 : Bool} (hok : argOk (some c) nz nv0 t = true)
+    (hnv : nv0 = true → v.nullVoid = true)
     (hto : objTy σ.tags t = true) (h : QResB dm σ ctx env a s v0 s1 c) (hr : Elab.rval v0 s1 = .ok (v, s2))
     (h3 : convertTo t v w s2 = .ok (e, s3)) :
     PKeeps s s3 ∧
@@ -3398,7 +3416,7 @@ theorem QRes.arg (hs : PSane dm) (hc : ctx.dm = dm) {a : Ast.Expr} {c : Cl} {t :
       exact ⟨k2, by simpa only [argConv] using ev⟩
     · simp [ptrAsg] at hok
     · rw [hvt] at t2 ev2
-      obtain ⟨rfl, ev⟩ := QR.ptrConvert hc hp (ha.keep k2) nv hvt t2 ev2 hok (objTy_ptee' hto) h3
+      obtain ⟨rfl, ev⟩ := QR.ptrConvert hc hp (ha.keep k2) nv hvt t2 ev2 hok hnv (objTy_ptee' hto) h3
       exact ⟨k2, QR.argPtr ev⟩
     all_goals simp [ptrAsg] at hok
 
@@ -3429,8 +3447,10 @@ theorem argsOf_qargsB (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat}
     rcases hqa : qty dm σ a with _ | ca
     · simp [hqa, argOk] at hq1
     rw [hqa] at hq1
-    obtain ⟨k1, ev⟩ := QRes.arg hs hc ha0 hqa hq1 (hts t List.mem_cons_self)
-      (ih a n' hn' ha0 hqa h1) h2 h3
+    have hR := ih a n' hn' ha0 hqa h1
+    have hnv := fun h : (voidNull dm σ a == some true) = true =>
+      nv_voidNull hs.sane ha0.ice h1 h2 (hR.rval_nv hs hc ha0 hqa h2) (by simpa using h)
+    obtain ⟨k1, ev⟩ := QRes.arg hs hc ha0 hqa hq1 hnv (hts t List.mem_cons_self) hR h2 h3
     obtain ⟨k2, evs⟩ := argsOf_qargsB hs hc ih as ts (i + 1) s4 s1 es' (ha0.keep k1) hq2
       (fun t' h' => hts t' (List.mem_cons_of_mem _ h')) hA
     exact ⟨k1.trans k2, QArgs.cons ev evs⟩
