@@ -498,12 +498,68 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           using hw⟩
       · -- two pointers (§6.5.15p3, p6)
         rename_i qa ta qb tb _ hva hvb
-        split at ht
-        rotate_left
-        · cases ht
-        rename_i hff
         rw [hva] at tA evA wa
         rw [hvb] at tB evB wb
+        split at ht
+        rotate_left
+        · -- a pointer to a function and a null pointer constant `(void *)0`
+          have hpf : ∀ {q : Quals} {t : CType}, objTy σ.tags (.pointer q t) = true →
+              funTy t = true → q = {} := by
+            intro q t h hf
+            rcases objTy_ptr.1 h with ⟨-, rfl | h⟩ | ⟨h, -⟩
+            · cases hf
+            · rw [objTy_funTy h] at hf; cases hf
+            · exact h
+          simp only [tA, tB, isFloat, isArith, Bool.or_false, Bool.false_and, Bool.false_eq_true,
+            ↓reduceIte] at he
+          split at ht
+          · rename_i hff hna
+            cases ht
+            have na := nv_voidNull hs.sane ha1.ice h3 h4 nvA hna
+            obtain ⟨na1, na2⟩ := NVOk.null nvA na
+            rw [tA] at na1
+            cases na1
+            obtain rfl := hpf wb (by simp [funTy] at hff ⊢; exact hff.1)
+            have hq : (qty dm σ (.cond c0 a b)).map Cl.vt = some (.pointer {} tb) := by
+              rw [ht0]; rfl
+            simp only [na, ↓reduceIte, Bool.false_or, StateT.bind, StateT.pure, bind, Except.bind, pure,
+              Except.pure, Except.ok.injEq, Prod.mk.injEq] at he
+            obtain ⟨rfl, rfl⟩ := he
+            refine ⟨hk, rfl, rfl, rfl, rfl, ?_⟩
+            have h1 := QR.condPtrArm hc hpa ha nvA hva tA evA (q := {}) (u := tb) (.inl na)
+            have h2 := QR.condPtrArm hc hpb ha nvB hvb tB evB (.inr (.inl rfl))
+            simp only [na, ↓reduceIte] at h1
+            exact (QR.cond evc h1 h2).mono fun m _ w m' fp hw =>
+              ⟨fp, by simpa [qrun, qval, hq] using hw⟩
+          · split at ht
+            · rename_i hff hna hnb
+              cases ht
+              have nb := nv_voidNull hs.sane (ha1.keep ka').ice h5 h6 nvB hnb
+              obtain ⟨nb1, nb2⟩ := NVOk.null nvB nb
+              rw [tB] at nb1
+              cases nb1
+              obtain rfl := hpf wa (by simp [funTy] at hff ⊢; exact hff.1)
+              have na : a1.nullVoid = false := by
+                cases hn : a1.nullVoid
+                · rfl
+                · obtain ⟨na1, -⟩ := NVOk.null nvA hn
+                  rw [tA] at na1
+                  cases na1
+                  exact absurd rfl hff
+              have hq : (qty dm σ (.cond c0 a b)).map Cl.vt = some (.pointer {} ta) := by
+                rw [ht0]; rfl
+              simp only [na, nb, ↓reduceIte, Bool.or_false, Bool.false_eq_true, StateT.bind,
+                StateT.pure, bind, Except.bind, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at he
+              obtain ⟨rfl, rfl⟩ := he
+              refine ⟨hk, rfl, rfl, rfl, rfl, ?_⟩
+              have h1 := QR.condPtrArm hc hpa ha nvA hva tA evA (.inr (.inl rfl))
+              have h2 := QR.condPtrArm hc hpb ha nvB hvb tB evB (q := {}) (u := ta) (.inl nb)
+              simp only [na, Bool.false_eq_true, ↓reduceIte] at h1
+              simp only [nb, ↓reduceIte] at h2
+              exact (QR.cond evc h1 h2).mono fun m _ w m' fp hw =>
+                ⟨fp, by simpa [qrun, qval, hq] using hw⟩
+            · cases ht
+        rename_i hff
         by_cases hfn : funTy ta = true ∧ ta = tb
         · -- two pointers to functions of the same type
           obtain ⟨hfa, rfl⟩ := hfn
@@ -569,8 +625,8 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         have hu := objTy_ptee (E := σ.tags) (q := q) (u := u) (by
           have := qty_wf _ ht0
           exact this) hfu
-        refine (QR.cond evc (QR.condPtrArm hc hpa ha nvA hva tA evA hu)
-          (QR.condPtrArm hc hpb ha nvB hvb tB evB hu)).mono fun m _ w m' fp hw => ?_
+        refine (QR.cond evc (QR.condPtrArm hc hpa ha nvA hva tA evA (.inr (.inr hu)))
+          (QR.condPtrArm hc hpb ha nvB hvb tB evB (.inr (.inr hu)))).mono fun m _ w m' fp hw => ?_
         exact ⟨fp, by simpa [qrun, qval, hq] using hw⟩
       · -- a pointer and a null pointer constant (§6.5.15p3, p6)
         rename_i qa ta kb _ hva hvb
@@ -1872,17 +1928,11 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         split at ht
         · -- pointers to an object type and to `void`, compared by `==` or `!=` (§6.5.9p2)
           simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
-          obtain ⟨⟨hop, hvd, hfa, hfb⟩, rfl⟩ := ht
-          replace hwa := objTy_ptr_old hwa hfa
-          replace hwb := objTy_ptr_old hwb hfb
+          obtain ⟨⟨hop, -⟩, rfl⟩ := ht
           rcases hop with rfl | rfl
           all_goals dsimp only at he
           all_goals simp only [arithOp, cmpOp] at he
-          all_goals first
-            | rw [cmpEV_void tA tB (.inl rfl) hvd hwa.2 hwb.2] at he
-            | rw [cmpEV_void tA tB (.inr rfl) hvd hwa.2 hwb.2] at he
-          all_goals simp only [Except.ok.injEq, Prod.mk.injEq] at he
-          all_goals obtain ⟨rfl, rfl⟩ := he
+          all_goals obtain ⟨rfl, rfl⟩ := cmpEV_ptrs tA tB he
           all_goals refine ⟨hk, rfl, rfl, rfl, rfl,
             (QR.ptrCmp hs.sane evA evB).mono fun m _ w m' fp hw => ?_⟩
           all_goals refine ⟨fp, ?_⟩
@@ -1910,14 +1960,10 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         · split at ht
           · rename_i hop' hop
             cases ht
-            have hf : funTy ta = false := by
-              simp only [Bool.and_eq_true, Bool.not_eq_true'] at hop; exact hop.2
-            have hwa2 := (objTy_ptr_old hwa hf).2
             cases op <;> simp [cmpOf] at hop
             all_goals dsimp only at he
-            all_goals simp only [arithOp, cmpOp, cmpEV_ptr tA tB hwa2, Except.ok.injEq,
-              Prod.mk.injEq] at he
-            all_goals obtain ⟨rfl, rfl⟩ := he
+            all_goals simp only [arithOp, cmpOp] at he
+            all_goals obtain ⟨rfl, rfl⟩ := cmpEV_ptrs tA tB he
             all_goals refine ⟨hk, rfl, rfl, rfl, rfl,
               (QR.ptrCmp hs.sane evA evB).mono fun m _ w m' fp hw => ?_⟩
             all_goals refine ⟨fp, ?_⟩

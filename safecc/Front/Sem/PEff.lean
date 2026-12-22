@@ -66,12 +66,16 @@ fragment, but it is not dereferenced (§6.5.3.2p4) nor moved, by `+`,
 §6.5.16.2p1, §6.5.2.4p1, §6.5.3.1p1): those take a pointer to a complete
 object type. A pointer to `void` and a pointer to an object type are
 converted to each other by assignment and by passing an argument
-(§6.5.16.1p1, `ptrAsg`), and compared by `==` and `!=` (§6.5.9p2). The
-second and third operands of a conditional operator with a first
+(§6.5.16.1p1, `ptrAsg`), and compared by `==` and `!=` (§6.5.9p2). Two
+pointers to functions of the same type are compared by `==` and `!=` only
+(§6.5.9p2: compatible types; §6.5.8p2: the relational operators take
+pointers to object types), and a pointer to a function with a null pointer
+constant, 0 or `(void *)0` (`voidNull`, §6.3.2.3p3), which is no other
+pointer to `void`. The second and third operands of a conditional operator with a first
 operand of scalar type (§6.5.15p2, `condTy`) are two integers, a value
 of their common type (§6.5.15p5), two pointers, a value of the pointer
 type `condPtr` gives (§6.5.15p3, p6; two pointers to functions point to
-the same type), a pointer and a null pointer
+the same type, or one operand is a null pointer constant), a pointer and a null pointer
 constant, a value of the type of the pointer (§6.5.15p3, p6), or two
 structures or two unions of the same type, a value of that type (§6.5.15p3,
 p5). The
@@ -175,12 +179,13 @@ def qty : Ast.Expr → Option Cl
         else none
       | .pointer _ ta, .pointer _ tb =>
         if ta ≠ tb then
-          if (op = .eq ∨ op = .ne) ∧ (ta = .void ∨ tb = .void) ∧ funTy ta = false ∧
-              funTy tb = false then some (.rv (.int .int))
+          if (op = .eq ∨ op = .ne) ∧ ((ta = .void ∨ tb = .void) ∧ funTy ta = false ∧
+              funTy tb = false ∨ voidNull dm σ a = some true ∨ voidNull dm σ b = some true) then
+            some (.rv (.int .int))
           else none
         else if op = .sub then
           if objTy σ.tags ta then some (.rv (.int (pdKind dm))) else none
-        else if (cmpOf op).isSome && !funTy ta then some (.rv (.int .int))
+        else if (cmpOf op).isSome && (!funTy ta || op == .eq || op == .ne) then some (.rv (.int .int))
         else none
       | _, _ => none
     | _, _ => none
@@ -192,6 +197,10 @@ def qty : Ast.Expr → Option Cl
       | .int _, .pointer qa ta, .pointer qb tb =>
         if !funTy ta && !funTy tb || ta == tb then
           (condPtr qa ta qb tb (voidNull dm σ a) (voidNull dm σ b)).map Cl.rv
+        -- a pointer to a function and a null pointer constant `(void *)0`,
+        -- of an unqualified type: the type of the pointer (§6.5.15p6)
+        else if voidNull dm σ a = some true then some (.rv (.pointer qb tb))
+        else if voidNull dm σ b = some true then some (.rv (.pointer qa ta))
         else none
       | .int _, .pointer qa ta, .int _ =>
         if nullConst dm σ b then some (.rv (.pointer qa ta)) else none

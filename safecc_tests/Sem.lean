@@ -4058,9 +4058,9 @@ def statConst : String := "int days(int m) { static const int d[12] = {31, 28, 3
   some ["g", "main"]
 #guard coreRun "int g(void) { return 1; } int main(void) { return !g + !&g + (g, 3); }" == some 3
 -- `sizeof` takes no function designator (§6.5.3.4p1), and a pointer to a
--- function is neither moved nor compared here (§6.5.6p2, §6.5.8p2)
+-- function is not moved (§6.5.6p2), but compared by `==` (§6.5.9p2)
 #guard lunitOf "int g(void) { return 1; } int main(void) { return sizeof g; }" == none
-#guard lunitOf "int g(void) { return 1; } int main(void) { return g == g; }" == none
+#guard lunitOf "int g(void) { return 1; } int main(void) { return g == g; }" == some ["g", "main"]
 #guard lunitOf "int g(void) { return 1; } int main(void) { return !(g + 1); }" == none
 
 /-! ## Parameters of pointer-to-function type (§6.7.6.3p8) -/
@@ -4808,5 +4808,29 @@ int main(void) { mat r = {{{1, 2, 3}, {4, 5, 6}}}, z; z = add(r, r); r = add(z, 
 #guard lunitOf asgDeep == some ["add", "put", "main"]
 #guard coreRun asgDeep == some 24
 #guard bothReject "struct s { int a; const int b; }; struct t { struct s x[2][2]; }; int main(void) { struct t a = {0}, b = {0}; a = b; return 0; }"
+
+/-! ## Comparisons of pointers to functions -/
+
+-- `==` and `!=` of a pointer to a function with a null pointer constant, 0
+-- or `(void *)0`, and with another of the same type (§6.5.9p2, p5, p6); as
+-- operands of `!`, `&&`, `||` and `?:` (§6.5.3.3p5, §6.5.13p3, §6.5.15p3, p6)
+def fnCmp : String := "typedef int (*op)(int); struct act { op f; int n; };
+static int inc(int x) { return x + 1; } static int dbl(int x) { return 2 * x; } static void nop(void) { }
+static struct act tab[3] = { { inc, 1 }, { 0, 2 }, { dbl, 3 } };
+static op pick(int c) { return c ? (c > 1 ? inc : dbl) : (void *)0; }
+static int run(const struct act *a, int x) { if (a->f == ((void *)0) || !a->f(x)) return 100; return a->f(x); }
+int main(void) { op g = inc; void (*n)(void) = 0; int r = 0; for (int i = 0; i < 3; i++) r += run(&tab[i], 4);
+  r += (g == inc) + 2 * (g != dbl) + 4 * ((void *)0 != g) + 8 * (0 == n) + 16 * !n + 32 * (g && !n) + 64 * (pick(0) == 0);
+  g = r > 0 ? (void *)0 : g; r += (g == 0) + (pick(1) == tab[2].f) + (pick(2) == &inc) + (*pick(2) == inc); n = nop; return r - (n == nop ? 100 : 0); }"
+#guard lunitOf fnCmp == some ["inc", "dbl", "nop", "pick", "run", "main"]
+#guard coreRun fnCmp == some 144
+-- pointers to functions of other types, and to an object (§6.5.9p2), and the
+-- relational operators, which take pointers to objects (§6.5.8p2)
+#guard bothReject "int f(void) { return 0; } int g(int a) { return a; } int main(void) { return f == g; }"
+#guard bothReject "int f(void) { return 0; } int main(void) { int x = 0, *p = &x; return f == p; }"
+#guard bothReject "int f(void) { return 0; } int main(void) { void *p = 0; return f == p; }"
+#guard bothReject "int f(void) { return 0; } int g(void) { return 1; } int main(void) { return f < g; }"
+#guard bothReject "int f(void) { return 0; } int main(void) { return f > (void *)0; }"
+#guard bothReject "int f(void) { return 0; } int main(void) { int *p = 0; return (1 ? f : p) == 0; }"
 
 end SemTests
