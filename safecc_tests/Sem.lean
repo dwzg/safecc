@@ -4427,4 +4427,36 @@ int main(void) { int v[2] = {5, 6}; return f(3, \"12\", 2u) + g(v, 2) + h(g, v);
 #guard bothReject "int f(auto int a) { return a; } int main(void) { return f(0); }"
 #guard lunitOf "struct p { int x; }; int f(register struct p a) { return a.x; } int main(void) { struct p v = {1}; return f(v); }" == none
 
+/-! ## Structure and union values in initializer lists (§6.7.9p13, p20) -/
+
+-- an expression of the type of a structure or union member or element
+-- initializes it as a whole; one of another type starts the list of its
+-- members, without braces (§6.7.9p20); with designators, in nested lists,
+-- of unions, `const` objects, the values of calls and of `?:`, and in
+-- arrays, also of unknown size (§6.7.9p22)
+def wholeInits : String := "struct p { int x, y; }; struct line { struct p from, to; int w; }; union u { struct p s; long l; };
+struct wrap { struct line l; union u u; }; static const struct p org = {8, 9};
+struct p mk(int a) { struct p r = {a, a * 2}; return r; } int sl(struct line l) { return l.from.x + 2 * l.from.y + 3 * l.to.x + 4 * l.to.y + 5 * l.w; }
+int main(void) { struct p a = {1, 2}; int n = 3, r = 0; struct line l1 = {a, org, n}, l2 = {a, 7, 8}, l3 = {.to = a}, l4 = {5, 6, a, 4};
+  r += sl(l1) + sl(l2) + sl(l3) + sl(l4); struct wrap w = {l1, {a}}, v = {.l.to = mk(2), 1, .u = w.u}, z = {a, a, 1, a};
+  r += sl(w.l) + w.u.s.y + sl(v.l) + v.u.s.x + sl(z.l) + z.u.s.y;
+  struct p t[2] = {a, mk(4)}, k[] = {[2] = org, [0] = a, {n}}, m[2][2] = {{a, org}, a, {1}}; r += t[1].y + sizeof k / sizeof k[0] + k[1].x + k[2].y;
+  struct line q[3] = {l1, a, a, 1, {org, a}}; r += sizeof q / sizeof q[0] + sl(q[1]) + sl(q[2]) + m[1][0].y;
+  struct line o = {.from = org, .from.y = 1}; r += sl(o); struct line c = {n ? a : org, (a = org, a)}; return (r + sl(c)) % 251; }"
+#guard lunitOf wholeInits == some ["mk", "sl", "main"]
+-- an expression of another structure type, or for a member that is no
+-- structure (§6.5.16.1p1), and too many (§6.7.9p2)
+#guard bothReject "struct p { int x; }; struct q { int x; }; int main(void) { struct q b = {1}; struct { struct p a; } v = {b}; return 0; }"
+#guard bothReject "struct p { int x; }; int main(void) { struct p a = {1}; struct p b = {a}; return 0; }"
+#guard bothReject "struct p { int x; }; int main(void) { struct p a = {1}; struct { struct p a; } v = {a, 1}; return 0; }"
+-- reading a structure that is not initialized at all is undefined where
+-- its bytes are used
+#guard lunitOf "struct p { int x; }; int main(void) { struct p a; struct { struct p a; int b; } v = {a, 1}; return v.a.x; }" == some ["main"]
+#guard coreRun "struct p { int x; }; int main(void) { struct p a; struct { struct p a; int b; } v = {a, 1}; return v.a.x; }" == none
+-- a value that is no constant for an object with static storage duration
+-- (§6.7.9p4)
+#guard bothReject "struct p { int x; }; struct p a = {1}; struct { struct p a; } v = {a}; int main(void) { return 0; }"
+-- an array of which the values do not reach the last element is outside
+#guard lunitOf "struct p { int x; }; int main(void) { struct p a = {1}, t[3] = {a, a}; return t[2].x; }" == none
+
 end SemTests

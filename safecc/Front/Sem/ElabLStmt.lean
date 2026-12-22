@@ -3326,7 +3326,7 @@ theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : Str
   · rw [hsl] at hls; cases hls
   rw [hsl] at hls
   simp only [Bool.and_eq_true] at hls
-  obtain ⟨⟨hne, hpkok⟩, hall⟩ := hls
+  obtain ⟨⟨⟨hne, hpkok⟩, hall⟩, hwh⟩ := hls
   -- the declared type: as `T`, or an array of unknown size (§6.7.6.2p4)
   have hcase : (t = T ∧ ∀ e, t ≠ .array e 0) ∨ ∃ e N, t = .array e 0 ∧ T = .array e N := by
     by_cases ht : ∀ e, t ≠ .array e 0
@@ -3399,7 +3399,7 @@ theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : Str
         | succ n => rfl
       | _ => rfl
     · obtain ⟨hN0, hNl⟩ := laggOk_arr (M := 99999) hag
-      obtain ⟨hsp, hstr⟩ := ldim_span hN0 hNl hsl hT
+      obtain ⟨hsp, hstr⟩ := ldim_span hN0 hNl hsl hwh hT
       obtain ⟨hu, hL⟩ := initObject_unknown (n := 99999) (M := 99999) hs hc ha hag (hsl' p)
         hsp hstr hO
       simp only at hu
@@ -3471,7 +3471,23 @@ theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : Str
     obtain ⟨-, ps, hps⟩ := hsome sl hsl hspk (by simp [hbf])
     exact ⟨hpk', ⟨k, hty.trans hk, hbt, hsw⟩, hlv.2.2 rfl, (hscp ps hps).1⟩
   obtain ⟨rfl, -, zb, zs, hZB, hZS, hes⟩ :=
-    autoStores_gen hs hc ha1 hag (Nat.le_refl _) hagg' hbit hcons hpk hpk0 hL.bits hL.scalars hAS'
+    autoStores_gen hs hc ha1 hag (Nat.le_refl _) hagg' hbit hcons hpk hpk0 hL.bits
+      (fun l hl hn => by
+        obtain ⟨a, h, -⟩ := objTy_size hs _ ha1.pos _ (hL.objs l hl hn)
+        rw [h]; rfl)
+      (fun l hl hn he => by
+        have hm : (l.off, l.ty) ∈ (sls.filter fun l => l.pk.isNone).map fun l => (l.off, l.ty) := by
+          rw [← hL.vals]
+          exact List.mem_map_of_mem (f := fun l : Leaf => (l.off, l.ty))
+            (List.mem_filter.2 ⟨hl, by simp [hn]⟩)
+        obtain ⟨sl, hsl, e⟩ := List.mem_map.1 hm
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨hsl, hpn⟩ := List.mem_filter.1 hsl
+        simp only [lwholeOk, Bool.and_eq_true, List.all_eq_true] at hwh
+        have := hwh.1 sl hsl
+        rw [e.2, he] at this
+        simp at this hpn
+        simp [hpn] at this) hAS'
   subst hes
   refine ⟨k1, seqs_noLabel _ (fun a ha lb => by
     obtain ⟨_, -, rfl⟩ := List.mem_map.1 ha; rfl), ?_⟩

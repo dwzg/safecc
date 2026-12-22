@@ -2852,8 +2852,9 @@ def lstep (r : Mem → Except Err (SV × Mem × BFoot)) : LStep → Mem → Exce
 def lat (p : Pointer) (path : List LStep) : Mem → Except Err (SV × Mem × BFoot) :=
   path.foldl (lstep dm σ) fun m => .ok (.ptr p, m, {})
 
-/-- An expression of an initializer list and the scalar subobject it
-initializes (§6.7.9p17): at the offset `off` of the object, of type
+/-- An expression of an initializer list and the scalar subobject, or the
+subobject of structure or union type, it
+initializes (§6.7.9p13, p17): at the offset `off` of the object, of type
 `ty`, which the steps `path` lead to; or a mark that a union is
 initialized through one of its members. -/
 structure LLeaf where
@@ -3007,13 +3008,15 @@ def lfull (t : CType) (nodesig : Bool) (idx count : Nat) : Bool :=
   | _ => decide (count ≤ idx)
 
 /-- Whether the initializer `i` for a subobject of type `t` starts a list
-without braces for it (§6.7.9p20): an expression for an aggregate or a
-union (one of its type is not of the fragment), but a string literal,
+without braces for it (§6.7.9p20): an expression for an array, or for a
+structure or union but one of its type, which `ok t e` says and which
+initializes it as a whole (§6.7.9p13); not a string literal,
 which initializes an array of characters as a whole (§6.7.9p14), and
 which starts no list without braces in the fragment. -/
-def lelide (i : Ast.Init) (t : CType) : Bool :=
+def lelide (ok : CType → Ast.Expr → Bool) (i : Ast.Init) (t : CType) : Bool :=
   match i, t with
-  | .expr x, .array .. | .expr x, .composite .. => (lstr x).isNone
+  | .expr x, .array .. => (lstr x).isNone
+  | .expr x, .composite .. => (lstr x).isNone && !ok t x
   | _, _ => false
 
 /-- Whether a string literal whose elements have kind `k` may initialize
@@ -3059,11 +3062,13 @@ mutual
 /-- The leaves of the initializer `i` of the subobject of type `t` at the
 offset `off`, which `path` leads to, of the structure and union types
 `E`, where `ok t e` says whether the expression `e` may initialize a
-scalar of type `t`: an expression initializes a scalar (§6.7.9p11), and
-may be in braces (§6.7.9p11); a list in braces initializes an array, a
+scalar of type `t`, or is of the structure or union type `t`: an expression
+initializes a scalar (§6.7.9p11), and
+may be in braces (§6.7.9p11), or a structure or union of its type
+(§6.7.9p13); a list in braces initializes an array, a
 structure or a union (`llist`, §6.7.9p16, p17); a string literal,
 perhaps in braces, an array of characters (`lchars`, §6.7.9p14). Another
-expression for an array, a structure or a union, and an empty list
+expression for an array, and an empty list
 (§6.7.9p1), are not of the fragment. -/
 def lobj (ec : String → Option Int) (E : TypeEnv) (B : LBits) (ok : CType → Ast.Expr → Bool) :
     Nat → CType → Nat → List LStep → Ast.Init → Option (List LLeaf)
@@ -3078,7 +3083,7 @@ def lobj (ec : String → Option Int) (E : TypeEnv) (B : LBits) (ok : CType → 
       match llist ec E B ok n t off path items true true with
       | some (ls, []) => some ls
       | _ => none
-    | .array .., .expr _ | .composite .., .expr _ => none
+    | .array .., .expr _ => none
     | _, .expr x => if ok t x then some [⟨off, t, path, x, none, none, none⟩] else none
     | _, .list [.mk [] i'] _ => lobj ec E B ok n t off path i'
     | _, .list .. => none
@@ -3135,7 +3140,7 @@ def litems (ec : String → Option Int) (E : TypeEnv) (B : LBits) (ok : CType �
             (litems ec E B ok n t off path rest' braced false (idx + 1) count).map
               fun r => (lmark t off path j ++ lbits bf ls ++ r.1, r.2)
           | none => none
-        else if lelide i sty then
+        else if lelide ok i sty then
           match llist ec E B ok n sty soff spath (.mk [] i :: rest) false false with
           | some (ls, rest') =>
             if rest.length + 1 ≤ rest'.length then none else
@@ -3238,9 +3243,15 @@ def laggOk (E : TypeEnv) : Nat → CType → Bool
     | none => false
   | _ + 1, _ => false
 
+/-- Whether `t` is a structure or union type. -/
+def compTy : CType → Bool
+  | .composite .. => true
+  | _ => false
+
 /-- Whether the expression `e` initializes a scalar of type `t` of the
-fragment (§6.7.9p11). -/
-def lok (σ : PEnv) (t : CType) (e : Ast.Expr) : Bool := scalarTy t && linitOk dm σ t e
+fragment (§6.7.9p11), or a structure or union of the type `t` as a whole,
+with its value (§6.7.9p13). -/
+def lok (σ : PEnv) (t : CType) (e : Ast.Expr) : Bool := (scalarTy t || compTy t) && linitOk dm σ t e
 
 /-- Each scalar of `zs` gets the value zero, in order (§6.7.9p10, p21). -/
 def lzeros (σ : PEnv) (p : Pointer) : List (Nat × CType × List LStep) → Mem → Except Err Mem
@@ -3256,7 +3267,8 @@ def lval (l : LLeaf) (m : Mem) : Except Err (SV × Mem × BFoot) :=
   | some v => .ok (.int v, m, {})
   | none => qval dm σ m l.e
 
-/-- Each leaf of `ls` stores the value of its expression in its scalar,
+/-- Each leaf of `ls` stores the value of its expression in its scalar, or
+its structure or union,
 as by simple assignment (§6.7.9p11, §6.5.16.1p2; `ptrConvRun` for a
 pointer of another type), in order; a mark stores nothing. A leaf of a
 bit-field stores as a simple assignment to the bit-field does
@@ -3323,34 +3335,6 @@ def lmemPath (path : List LStep) : Bool :=
     | .mem _ => true
     | .elem .. => false
 
-/-- Whether the initializer `i` may initialize an object of type `t`: an
-expression as `linitOk` says, or a list for an array, a structure or a
-union of the fragment (`laggOk`) whose leaves (`lobj`), not marks, are at least one,
-each of which may initialize its scalar (`lok`), which lies in the
-object (a bit-field: the bytes that hold it), and which initialize each
-union through one member (`lpkOk`) (§6.7.9p2, p11, p16, p17). A leaf of a
-bit-field needs the implementation's own object (`lleaves`); a bit-field
-in an element of an array is not of the fragment (`lmemPath`). -/
-def linitIOk (σ : PEnv) (t : CType) : Ast.Init → Bool
-  | .expr e => linitOk dm σ t e
-  | .list items b =>
-    laggOk dm σ.tags lfuel t && (match t with
-      | .array .. | .composite .. => true
-      | _ => false) &&
-    match lobj dm σ.ecs σ.tags σ.bits (lok dm σ) lfuel t 0 [] (.list items b) with
-    | some ls => ls.any (·.pk.isNone) && lpkOk ls &&
-      ls.all fun l => (match l.bf with
-        | some (bit, w) => decide (l.off + bit / 8 + bfCount bit w ≤ szOf dm σ.tags t) &&
-          (scratchPtr σ).isSome && lmemPath l.path
-        | none => decide (l.off + szOf dm σ.tags l.ty ≤ szOf dm σ.tags t))
-    | none => false
-
-/-- More elements than an array of the fragment may have: one more than
-the largest value of `ptrdiff_t` (§6.5.6p9, §7.19p2; `laggOk`,
-`ldeclOk`). An array of unknown size is read with this many (`ldim`,
-§6.7.9p22). -/
-def lmax : Nat := (dm.maxValue (pdKind dm)).toNat + 1
-
 /-- One more than the index of the element of an array (§6.5.2.1p2), `k`
 steps from the object, that the leaf `l` is in; zero if it is in none. -/
 def lidx (k : Nat) (l : LLeaf) : Nat :=
@@ -3364,6 +3348,48 @@ elements up to the last one with an initializer (§6.7.9p22). -/
 def lspan (k : Nat) (ls : List LLeaf) : Nat :=
   ls.foldr (fun l n => max (lidx k l) n) 0
 
+/-- Whether the leaves `ls` for an object of type `t` with structures or
+unions initialized as a whole (§6.7.9p13) are of the fragment: none is the
+object itself, which its list does not initialize so (§6.7.9p16); and for an
+array, they reach its last element, so that they are those of an array of
+unknown size too, which then gets this size (`ldim`, §6.7.9p22: which
+initializers a structure takes depends there on the types of the
+expressions, which `ldim` does not have). -/
+def lwholeOk (t : CType) (ls : List LLeaf) : Bool :=
+  ls.all (fun l => l.pk.isSome || l.ty != t) &&
+    (ls.all (fun l => l.pk.isSome || scalarTy l.ty) || match t with
+      | .array _ n => lspan 0 ls == n
+      | _ => true)
+
+/-- Whether the initializer `i` may initialize an object of type `t`: an
+expression as `linitOk` says, or a list for an array, a structure or a
+union of the fragment (`laggOk`) whose leaves (`lobj`), not marks, are at least one,
+each of which may initialize its scalar (`lok`), which lies in the
+object (a bit-field: the bytes that hold it), and which initialize each
+union through one member (`lpkOk`) (§6.7.9p2, p11, p16, p17), and those of
+structures and unions as `lwholeOk` says. A leaf of a
+bit-field needs the implementation's own object (`lleaves`); a bit-field
+in an element of an array is not of the fragment (`lmemPath`). -/
+def linitIOk (σ : PEnv) (t : CType) : Ast.Init → Bool
+  | .expr e => linitOk dm σ t e
+  | .list items b =>
+    laggOk dm σ.tags lfuel t && (match t with
+      | .array .. | .composite .. => true
+      | _ => false) &&
+    match lobj dm σ.ecs σ.tags σ.bits (lok dm σ) lfuel t 0 [] (.list items b) with
+    | some ls => ls.any (·.pk.isNone) && lpkOk ls &&
+      (ls.all fun l => (match l.bf with
+        | some (bit, w) => decide (l.off + bit / 8 + bfCount bit w ≤ szOf dm σ.tags t) &&
+          (scratchPtr σ).isSome && lmemPath l.path
+        | none => decide (l.off + szOf dm σ.tags l.ty ≤ szOf dm σ.tags t))) && lwholeOk t ls
+    | none => false
+
+/-- More elements than an array of the fragment may have: one more than
+the largest value of `ptrdiff_t` (§6.5.6p9, §7.19p2; `laggOk`,
+`ldeclOk`). An array of unknown size is read with this many (`ldim`,
+§6.7.9p22). -/
+def lmax : Nat := (dm.maxValue (pdKind dm)).toNat + 1
+
 /-- The type of the object that a declaration of the type `t` with the
 initializer `i` declares, of the structure and union types `E` and their
 bit-fields `B`, with the
@@ -3371,7 +3397,7 @@ enumeration constants `ec` in scope in the initializer (§6.6p6): an
 array of unknown size is completed by its initializer, at the end of
 it (§6.7.9p22). Its size is then that of the largest indexed element
 with an initializer, of the leaves of the list (`lobj`, §6.7.9p17,
-p20, whatever their expressions), or for a string literal its length
+p20, whatever their expressions, each taken for a scalar, `lwholeOk`), or for a string literal its length
 with its null character (§6.7.9p14). A list whose leaves are not of
 the fragment leaves the type incomplete, which is then not of the
 fragment (`ldeclOk`). Any other type is complete already: `t`. -/
@@ -3380,7 +3406,7 @@ def ldim (ec : String → Option Int) (E : TypeEnv) (B : LBits) (t : CType) : Op
   | some i =>
     match t with
     | .array e 0 =>
-      match lobj dm ec E B (fun _ _ => true) lfuel (.array e (lmax dm)) 0 [] i with
+      match lobj dm ec E B (fun t _ => scalarTy t) lfuel (.array e (lmax dm)) 0 [] i with
       | some ls => .array e (lspan 0 ls)
       | none => t
     | _ => t

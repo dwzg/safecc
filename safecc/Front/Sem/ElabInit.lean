@@ -255,9 +255,14 @@ theorem convertTo_state {t : CType} {v : EV} {w : String} {s s' : Elab.St} {x : 
     (ht : (∃ k k', t = .int k ∧ v.t = .int k') ∨
       (∃ q a q' b, t = .pointer q a ∧ v.t = .pointer q' b) ∨
       (∃ q a k', t = .pointer q a ∧ v.t = .int k' ∧ v.lv = false ∧ v.fn = false ∧
-        v.nullVoid = false)) :
+        v.nullVoid = false) ∨ ∃ k tag, t = .composite k tag ∧ v.t = t) :
     s' = s := by
-  rcases ht with ⟨k, k', rfl, hv⟩ | ⟨q, a, q', b, rfl, hv⟩ | ⟨q, a, k', rfl, hv, hl, hf, nv⟩
+  rcases ht with ⟨k, k', rfl, hv⟩ | ⟨q, a, q', b, rfl, hv⟩ | ⟨q, a, k', rfl, hv, hl, hf, nv⟩ |
+    ⟨k, tag, rfl, hv⟩
+  rotate_left 3
+  · simp only [convertTo, hv, beq_self_eq_true, Bool.and_self, ↓reduceIte, pure, StateT.pure,
+      Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+    exact h.2.symm
   rotate_left 2
   · exact (convertTo_null hv hl hf nv h).2.1
   · simp only [convertTo, hv, pure, StateT.pure, Except.pure, Except.ok.injEq,
@@ -284,7 +289,7 @@ theorem leaf_vt (hs : PSane dm) (hc : ctx.dm = dm) {t : CType} {e : Ast.Expr}
     PKeeps s1 s3 ∧ ((∃ k k', t = .int k ∧ v.t = .int k') ∨
       (∃ q a q' b, t = .pointer q a ∧ v.t = .pointer q' b) ∨
       (∃ q a k', t = .pointer q a ∧ v.t = .int k' ∧ v.lv = false ∧ v.fn = false ∧
-        v.nullVoid = false)) := by
+        v.nullVoid = false) ∨ ∃ k tag, t = .composite k tag ∧ v.t = t) := by
   simp only [lok, Bool.and_eq_true] at hok
   obtain ⟨hsc, hok⟩ := hok
   unfold linitOk at hok
@@ -295,12 +300,29 @@ theorem leaf_vt (hs : PSane dm) (hc : ctx.dm = dm) {t : CType} {e : Ast.Expr}
   obtain ⟨k2, l2, f2, t2, -⟩ := ev.rval hs hc ha hq h2
   refine ⟨k2, ?_⟩
   rw [t2]
-  cases t <;> rcases hvt : cl.vt <;> simp only [hvt] at hok <;> (try cases hok) <;>
-    simp only [scalarTy, Bool.false_eq_true] at hsc
+  clear hsc
+  cases t <;> rcases hvt : cl.vt <;> simp only [hvt] at hok <;> (try cases hok)
   · exact .inl ⟨_, _, rfl, rfl⟩
   · rw [hvt] at t2
-    exact .inr (.inr ⟨_, _, _, rfl, rfl, l2, f2, NVOk.int nv t2⟩)
+    exact .inr (.inr (.inl ⟨_, _, _, rfl, rfl, l2, f2, NVOk.int nv t2⟩))
   · exact .inr (.inl ⟨_, _, _, _, rfl, rfl⟩)
+  · exact .inr (.inr (.inr ⟨_, _, rfl, by simpa using hok⟩))
+
+/-- The value the elaborator gives for an expression of the fragment has the
+type of the expression. -/
+theorem elab_vt (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {cl : Cl} {s1 s2 s3 : Elab.St}
+    {v0 v : EV} (ha : PAgrees dm σ s1 ctx env) (hq : qty dm σ e = some cl) {n : Nat}
+    (h1 : elabExpr n e s1 = .ok (v0, s2)) (h2 : rval v0 s2 = .ok (v, s3)) : v.t = cl.vt := by
+  obtain ⟨-, -, -, h, -⟩ := (elab_peff hs hc e n ha hq h1).rval hs hc ha hq h2
+  exact h
+
+/-- An expression initializes a structure or union as a whole where it is of
+its type (§6.7.9p13). -/
+theorem lok_comp {k : CompositeKind} {tag : String} {e : Ast.Expr} {cl : Cl}
+    (hq : qty dm σ e = some cl) :
+    lok dm σ (.composite k tag) e = true ↔ cl.vt = .composite k tag := by
+  simp only [lok, scalarTy, compTy, Bool.or_true, Bool.true_and, linitOk, hq]
+  cases h : cl.vt <;> simp
 
 /-- What the elaboration of an expression that initializes a scalar of
 the fragment keeps. -/
@@ -402,27 +424,27 @@ theorem Leaves.bits {lv0 : Expr} {s s' : Elab.St} {ls : List Leaf} {sls : List L
   | leaf _ _ _ e4 e5 e6 e7 _ _ _ _ e12 _ _ ih => simp [e6, e4, e5, e7, e12, ih]
   | chr _ _ _ e4 e5 e6 e7 _ e9 e10 _ ih => simp [e6, e4, e5, e7, e9, e10, ih]
 
-/-- Each surface leaf that is no mark initializes a scalar (§6.7.9p11,
-p14). -/
-theorem Leaves.scalars {lv0 : Expr} {s s' : Elab.St} {ls : List Leaf} {sls : List LLeaf}
+/-- Each leaf that is no mark initializes a subobject of an object type of
+the fragment (§6.7.9p11, p13, p14). -/
+theorem Leaves.objs {lv0 : Expr} {s s' : Elab.St} {ls : List Leaf} {sls : List LLeaf}
     (h : Leaves dm σ ctx env lv0 s ls sls s') :
-    ∀ l ∈ sls, l.pk = none → scalarTy l.ty = true := by
+    ∀ l ∈ ls, l.pick = none → objTy σ.tags l.ty = true := by
   induction h with
   | nil => simp
-  | pick _ e2 _ _ _ _ _ ih =>
+  | pick e1 _ _ _ _ _ _ ih =>
     intro l hl hn
     rcases List.mem_cons.1 hl with rfl | hl
-    · rw [e2] at hn; cases hn
+    · rw [e1] at hn; cases hn
     · exact ih l hl hn
-  | leaf _ _ _ _ _ _ _ _ e9 _ _ _ _ _ ih =>
+  | leaf _ _ _ _ e5 _ _ _ _ e10 _ _ _ _ ih =>
     intro l hl hn
     rcases List.mem_cons.1 hl with rfl | hl
-    · simp only [lok, Bool.and_eq_true] at e9; exact e9.1
+    · rw [e5]; exact e10
     · exact ih l hl hn
-  | chr _ e2 _ _ _ _ _ _ _ _ _ ih =>
+  | chr _ e2 _ _ e5 _ _ _ _ _ _ ih =>
     intro l hl hn
     rcases List.mem_cons.1 hl with rfl | hl
-    · rw [e2]; rfl
+    · rw [e5, e2]; rfl
     · exact ih l hl hn
 
 /-! ## The subobjects of the elaborator -/
@@ -683,14 +705,14 @@ theorem lobj_expr {ec : String → Option Int} {E : TypeEnv} {B : LBits} {ok : C
     {t : CType} {off : Nat} {path : List LStep} {ls : List LLeaf}
     (hx : lstrOf t (.expr x) = none)
     (h : lobj dm ec E B ok n t off path (.expr x) = some ls) :
-    ls = [⟨off, t, path, x, none, none, none⟩] ∧ ok t x = true ∧ lelide (.expr x) t = false := by
+    ls = [⟨off, t, path, x, none, none, none⟩] ∧ ok t x = true ∧ lelide ok (.expr x) t = false := by
   cases n with
   | zero => simp [lobj] at h
   | succ n =>
     simp only [lobj, hx] at h
     cases t <;> simp only [reduceCtorEq] at h <;> (try split at h) <;>
       (try simp only [Option.some.injEq, reduceCtorEq] at h) <;> (try cases h) <;>
-      exact ⟨rfl, by assumption, rfl⟩
+      rename_i ho <;> exact ⟨rfl, ho, by simp [lelide, ho]⟩
 
 /-- An expression that starts a list without braces for a subaggregate
 (§6.7.9p20), and that the list takes, is a leaf of it: it initializes a
@@ -756,16 +778,18 @@ theorem first_leaf {ec : String → Option Int} {E : TypeEnv} {B : LBits} {ok : 
       · exact ih.1 _ _ _ _ _ _ _ _ _ _ h hl
       · cases h
 
-theorem lelide_str {x : Ast.Expr} {t : CType} (h : lelide (.expr x) t = true) : lstr x = none := by
+theorem lelide_str {ok : CType → Ast.Expr → Bool} {x : Ast.Expr} {t : CType}
+    (h : lelide ok (.expr x) t = true) : lstr x = none := by
   revert h; unfold lelide; split <;> simp_all
 
 /-- An expression for an aggregate or union is a string literal for an
-array of characters (§6.7.9p14). -/
+array of characters (§6.7.9p14), or of the type of a structure or union
+(§6.7.9p13). -/
 theorem lobj_expr_agg {ec : String → Option Int} {E : TypeEnv} {B : LBits} {ok : CType → Ast.Expr → Bool} {x : Ast.Expr} {n : Nat}
     {t : CType} {off : Nat} {path : List LStep} {ls : List LLeaf}
     (h : lobj dm ec E B ok n t off path (.expr x) = some ls) :
     (∀ e l, t = .array e l → ∃ k len, t = .array (.int k) len ∧ (lstr x).isSome = true) ∧
-      ∀ k tag, t = .composite k tag → False := by
+      ∀ k tag, t = .composite k tag → ok t x = true := by
   cases n with
   | zero => simp [lobj] at h
   | succ n =>
@@ -774,6 +798,7 @@ theorem lobj_expr_agg {ec : String → Option Int} {E : TypeEnv} {B : LBits} {ok
     · rw [hso] at h
       dsimp only at h
       refine ⟨fun e l he => ?_, fun k tag he => ?_⟩ <;> subst he <;> simp at h
+      exact h.1
     · obtain ⟨rfl, hi, hx⟩ := lstrOf_some hso
       rcases hi with hi | ⟨b, hi⟩ <;> cases hi
       exact ⟨fun _ _ _ => ⟨_, _, rfl, by simp [hx]⟩, fun _ _ h => by cases h⟩
@@ -931,7 +956,15 @@ theorem initObjC_succ (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {n : Nat}
     obtain ⟨rfl, rfl⟩ := h
     exact (hlist _ b a.1 a.2 hso hsur (.inl ⟨_, _, rfl⟩) ha').2
   · exact absurd h err_ok
-  · simp [lobj, hso] at hsur
+  · -- a structure or union, initialized with a value of its type (§6.7.9p13)
+    rename_i k tag x
+    obtain ⟨rfl, hok, -⟩ := lobj_expr hso hsur
+    obtain ⟨v0, s1, e1, h⟩ := sbind_ok' h
+    obtain ⟨v, s2, e2, h⟩ := sbind_ok' h
+    obtain ⟨val, s3, e3, h⟩ := sbind_ok' h
+    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact .leaf e1 e2 e3 rfl rfl rfl rfl hlv hok (laggOk_obj hag) rfl rfl (fun _ _ h => by cases h) .nil
   · rename_i elem len items b _
     simp only [bind, StateT.bind, Except.bind] at h
     split at h
@@ -1502,7 +1535,7 @@ theorem initItemsC_succ (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {n : Nat
     dsimp only at hK
     obtain ⟨b, s4, hW, hKW⟩ := bind_ok' hK
     clear hK
-    by_cases hel : lelide (.expr x) sty = true
+    by_cases hel : lelide (lok dm σ) (.expr x) sty = true
     · -- braces elided: the subaggregate takes the initializers it needs (§6.7.9p20)
       simp only [hd', hel, Bool.false_eq_true, ↓reduceIte] at hsur
       split at hsur
@@ -1534,11 +1567,14 @@ theorem initItemsC_succ (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {n : Nat
             · cases hW
             rename_i vs hR
             simp only [Except.ok.injEq, Prod.mk.injEq] at hW
-            obtain ⟨-, ht⟩ := leaf_vt hs hc ha hok hE hR
+            obtain ⟨cl, hcl⟩ := Option.isSome_iff_exists.1 (lok_qty hok)
             refine ⟨?_, hW.2.symm⟩
-            rw [← hW.1]
-            rcases ht with ⟨k, k', -, hv⟩ | ⟨q, a, q', b', -, hv⟩ | ⟨q, a, k', -, hv, -⟩ <;>
-              simp [hv]
+            rw [← hW.1, elab_vt hs hc ha hcl hE hR]
+            simp only [lelide, Bool.and_eq_true, Bool.not_eq_true'] at hel
+            simp only [beq_eq_false_iff_ne, ne_eq]
+            intro hv
+            rw [(lok_comp hcl).2 hv] at hel
+            cases hel.2
           · rename_i h1 h2 h3
             exfalso
             cases sty with
@@ -1582,7 +1618,20 @@ theorem initItemsC_succ (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {n : Nat
             obtain ⟨k0, len0, he0, -⟩ := hag.1 _ _ rfl
             cases he0
             first | exact (hne _ _ rfl).elim | exact (hne _ _ rfl rfl).elim | simp_all
-          · exact absurd rfl (hag.2 _ _)
+          · have hokw := hag.2 _ _ rfl
+            obtain ⟨cl, hcl⟩ := Option.isSome_iff_exists.1 (lok_qty hokw)
+            simp only [get, getThe, MonadStateOf.get, StateT.get, set, StateT.set, bind,
+              StateT.bind, Except.bind, pure, Except.pure, StateT.pure] at hW
+            split at hW
+            · cases hW
+            rename_i v0s hE
+            split at hW
+            · cases hW
+            rename_i vs hR
+            simp only [Except.ok.injEq, Prod.mk.injEq] at hW
+            refine ⟨?_, hW.2.symm⟩
+            rw [← hW.1, elab_vt hs hc ha hcl hE hR]
+            simpa using (lok_comp hcl).1 hokw
           · simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hW
             exact ⟨hW.1.symm, hW.2.symm⟩
         obtain ⟨rfl, rfl⟩ := hb
@@ -2270,7 +2319,8 @@ theorem autoStores_gen (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {N : Nat}
       pk o u = 0)
     (hvals3 : (leaves.filter fun l => l.pick.isNone).map (fun l => (l.off, l.ty, l.bits)) =
       (sls.filter fun l => l.pk.isNone).map fun l => (l.off, l.ty, l.bf))
-    (hsc : ∀ l ∈ sls, l.pk = none → scalarTy l.ty = true)
+    (hsa : ∀ l ∈ leaves, l.pick = none → (sizeAlign dm σ.tags l.ty).isSome = true)
+    (hwh : ∀ l ∈ leaves, l.pick = none → l.ty ≠ t)
     (h : autoStores { ty := t, const := c' } lv0 leaves used s = .ok (r, s')) :
     s' = s ∧ r.2 = t ∧ ∃ zb zs, SLeaves dm σ ctx env lv0 zb (lruns dm σ.tags lfuel t 0 []) ∧
       SLeaves dm σ ctx env lv0 zs ((lscalars dm σ.tags pk lfuel t 0 []).filter
@@ -2295,14 +2345,6 @@ theorem autoStores_gen (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {N : Nat}
     · exact (hpk o u j ((hlk o u j).1 (by simpa using hl))).symm
   simp only at e1
   subst e1
-  have hLsc : ∀ l ∈ leaves.filter fun l => l.pick.isNone, scalarTy l.ty = true := by
-    intro l hl
-    have : (l.off, l.ty) ∈ (sls.filter fun l => l.pk.isNone).map fun l => (l.off, l.ty) :=
-      hvals ▸ List.mem_map_of_mem hl
-    obtain ⟨l', hl', he⟩ := List.mem_map.1 this
-    simp only [Prod.mk.injEq] at he
-    obtain ⟨hl', hn⟩ := List.mem_filter.1 hl'
-    rw [← he.2]; exact hsc l' hl' (by simpa using hn)
   have hct : completeArray t used = t := by
     cases t with
     | array e len =>
@@ -2319,9 +2361,9 @@ theorem autoStores_gen (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {N : Nat}
       false := by
     rw [List.any_eq_false]
     intro l hl'
-    have := hLsc l hl'
-    rcases hagg with ⟨e, len, rfl⟩ | ⟨k, tag, rfl⟩ <;> revert this <;> cases l.ty <;>
-      simp [scalarTy]
+    obtain ⟨hl1, hl2⟩ := List.mem_filter.1 hl'
+    have := hwh l hl1 (by simpa using hl2)
+    simp [this]
   rcases hagg with ⟨e, len, rfl⟩ | ⟨k, tag, rfl⟩ <;>
     simp only [hct, hw, Bool.not_false, Bool.and_true, ↓reduceIte] at h
   all_goals
@@ -2335,9 +2377,10 @@ theorem autoStores_gen (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {N : Nat}
       cases hlb : l.bits with
       | none =>
         simp only [Option.isNone_none, ↓reduceIte, bind, StateT.bind, Except.bind]
-        rw [sizeOf_scalar (hLsc l hl), ha.dm, ha.tenv]
-        simp [szOf, pure, StateT.pure, Except.pure]
-        cases sizeAlign dm σ.tags l.ty <;> rfl
+        obtain ⟨hl1, hl2⟩ := List.mem_filter.1 hl
+        obtain ⟨⟨sz, al⟩, hsal⟩ := Option.isSome_iff_exists.1 (hsa l hl1 (by simpa using hl2))
+        rw [sizeOf_eq (n := sz) (a := al) (by rw [ha.dm, ha.tenv]; exact hsal)]
+        simp [szOf, hsal, pure, StateT.pure, Except.pure]
       | some b =>
         simp [pure, StateT.pure, Except.pure]
     obtain ⟨zs, s2, hZ, h⟩ := bind_ok' h

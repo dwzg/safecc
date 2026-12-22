@@ -843,7 +843,7 @@ theorem Leaves.scalarLeaf {env : C.Env} {lv0 : Expr} {S S' : Elab.St} {ls : List
       rw [e5]
       have := e9.1
       revert this
-      cases sl.ty <;> simp [scalarTy, isFloat]
+      cases sl.ty <;> simp [scalarTy, compTy, isFloat]
     · exact ih (fun sl h => hnb sl (List.mem_cons_of_mem _ h)) l' hl
   | chr _ e2 _ _ e5 e6 e7 _ _ _ _ ih =>
     intro l' hl
@@ -936,6 +936,17 @@ theorem leaves_items (hs : PSane dm) (hc : ctx.dm = dm)
     rw [hs0d, hs0t] at hcv
     rw [hs0d] at hit
     simp only [lok, Bool.and_eq_true] at e9
+    -- a structure or union has no item: its value is no constant (§6.6p7)
+    have hscl : scalarTy sl.ty = true := by
+      have h1 := e9.1
+      cases ht : sl.ty with
+      | composite k tag =>
+        exfalso
+        rw [← e5] at ht
+        cases c with
+        | addr b d => cases b <;> simp [leafItem, ht] at hit
+        | _ => simp [leafItem, ht] at hit
+      | _ => simpa [ht, scalarTy, compTy] using h1
     obtain ⟨k1, hQ⟩ := elab_leaf hs hc ha e9.2 e10 e1 e2 e3
     have hv : lval dm σ sl = fun m => qval dm σ m sl.e := by
       funext m; simp [lval, e11]
@@ -946,7 +957,7 @@ theorem leaves_items (hs : PSane dm) (hc : ctx.dm = dm)
       (fun m x h => by cases h; exact ⟨rfl, rfl, rfl⟩) m _ el
     simp only at g1 g2 g3
     subst m1'
-    have hst := store_leaf (σ := σ) hs hc hsz hszp hgf hfp e9.1 (hQ e9.1) hcv ha.ctenv e5 hit hm hx
+    have hst := store_leaf (σ := σ) hs hc hsz hszp hgf hfp hscl (hQ hscl) hcv ha.ctenv e5 hit hm hx
       (p := p) (q := pv.toPtr) g2
       (fun hq => by rw [e4]; exact addr_at hszp hm hb g2 (by rw [g3, Nat.add_zero, ← ho1]) ho2 hq)
       (fun x hx => by rw [el] at hx; cases hx; exact ⟨rfl, rfl⟩) s2'
@@ -1000,16 +1011,16 @@ theorem linitIOk_list {t : CType} {items : List Ast.InitItem} {b : Bool}
     laggOk dm σ.tags lfuel t = true ∧
     ((∃ e len, t = .array e len) ∨ (∃ k tag, t = .composite k tag)) ∧
     lobj dm σ.ecs σ.tags σ.bits (lok dm σ) lfuel t 0 [] (.list items b) = some sls ∧ lpkOk sls = true ∧
-    ∀ l ∈ sls, l.bf = none → l.off + szOf dm σ.tags l.ty ≤ szOf dm σ.tags t := by
+    lwholeOk t sls = true ∧ ∀ l ∈ sls, l.bf = none → l.off + szOf dm σ.tags l.ty ≤ szOf dm σ.tags t := by
   simp only [linitIOk, Bool.and_eq_true] at h
   obtain ⟨⟨hag, hagg⟩, hls⟩ := h
   rcases hsl : lobj dm σ.ecs σ.tags σ.bits (lok dm σ) lfuel t 0 [] (.list items b) with _ | sls <;>
     rw [hsl] at hls
   · cases hls
   simp only [Bool.and_eq_true, List.all_eq_true] at hls
-  refine ⟨sls, hag, ?_, rfl, hls.1.2, fun l hl hb => ?_⟩
+  refine ⟨sls, hag, ?_, rfl, hls.1.1.2, hls.2, fun l hl hb => ?_⟩
   · revert hagg; cases t <;> simp
-  · have := hls.2 l hl
+  · have := hls.1.2 l hl
     rw [hb] at this
     exact of_decide_eq_true this
 
@@ -1155,10 +1166,10 @@ theorem staticInit_stores (hs : PSane dm) (hc : ctx.dm = dm)
       | addr b d => cases b <;> simp [leafItem] at hit
       | _ => simp [leafItem] at hit
   | list its0 b =>
-    obtain ⟨sls, hag, hagg, hsl, hne, hin⟩ := linitIOk_list hio
+    obtain ⟨sls, hag, hagg, hsl, hne, hwh, hin⟩ := linitIOk_list hio
     have hnb : ∀ sl ∈ sls, sl.bf = none :=
       (lobj_noBits lfuel).1 Elab.fuel _ _ _ _ _ (by decide) hst hsl
-    obtain ⟨hL, hcT⟩ := initObject_ldim (env := []) hs hc ha hT hag hagg hsl hi hio0
+    obtain ⟨hL, hcT⟩ := initObject_ldim (env := []) hs hc ha hT hag hagg hsl hwh hi hio0
     have k1 := hL.keeps hs hc ha
     obtain ⟨hty, ⟨rs, rfl⟩, hA⟩ :=
       staticItems_scalar (Leaves.scalarLeaf hL hnb) (hL.pickOk hne).1 hsi
@@ -1250,8 +1261,8 @@ theorem staticInit_keeps {env : C.Env} (hs : PSane dm) (hc : ctx.dm = dm)
       | addr b d => cases b <;> simp [leafItem] at hit
       | _ => simp [leafItem] at hit
   | list its0 b =>
-    obtain ⟨sls, hag, hagg, hsl, hne, hin⟩ := linitIOk_list hio
-    obtain ⟨hL, hcT⟩ := initObject_ldim hs hc ha hT hag hagg hsl hi hio0
+    obtain ⟨sls, hag, hagg, hsl, hne, hwh, hin⟩ := linitIOk_list hio
+    obtain ⟨hL, hcT⟩ := initObject_ldim hs hc ha hT hag hagg hsl hwh hi hio0
     have k1 := hL.keeps hs hc ha
     obtain ⟨hty, ⟨rs, rfl⟩, hA⟩ :=
       staticItems_scalar (Leaves.scalarLeaf hL ((lobj_noBits lfuel).1 Elab.fuel _ _ _ _ _ (by decide)
