@@ -253,7 +253,8 @@ has no floating type. -/
 theorem elabProgram_eq : Elab.elabProgram Target.rv64 [("", tuH)] = .ok elabH.1 := by
   have h0 : Elab.elabUnit Target.rv64.dataModel tuH = .ok (elabH.1, []) := by
     rw [← used_H]; exact eq_getOk _ elab_ok
-  rw [eq_getOk _ elabProgram_ok, (elabProgram_unit (eq_getOk _ elabProgram_ok) h0).1, coreProgram_H]
+  rw [eq_getOk _ elabProgram_ok, (Front.Fp.elabProgram_eq (eq_getOk _ elabProgram_ok) h0).1, Front.Fp.needed_nil]
+  exact congrArg _ coreProgram_H
 
 /-- **The end-to-end theorem for the program that is compiled,
 instantiated**: its hypotheses are met, and the process exits with 3. -/
@@ -270,8 +271,9 @@ theorem exits_3_program : ∀ I : Rv.Input,
   obtain ⟨m1, h1, h⟩ := driver_compile_exit_init (t := Target.rv64) (path := "dir/main.c")
     (by simp [Target.all]) (Option.eq_some_of_isSome lunit_ok) hmainH elabProgram_eq
     (rfl : Front.forTarget Target.rv64 elabH.1 = .ok elabH.1) (by decide)
-    (by rw [← used_H]; exact eq_getOk _ elab_ok) (eq_getOk _ comp_ok) (eq_getOk _ start_ok)
-    (Option.eq_some_of_isSome parse_ok) loads hi
+    (by rw [← used_H]; exact eq_getOk _ elab_ok :
+      Elab.elabUnit Target.rv64.dataModel tuH = .ok (elabH.1, [])) (eq_getOk _ comp_ok) (eq_getOk _ start_ok)
+    (Option.eq_some_of_isSome parse_ok) loads (by rw [Front.Fp.needed_nil]; exact hi)
   have hr := returnsH
   have e : stH.2.1 = _ := hm m1 h1
   rw [e] at hr

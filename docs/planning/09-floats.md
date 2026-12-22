@@ -18,7 +18,8 @@ that use them.
      `struct .ld`), and
    - the functions for the operations in front (`Front.Fp.needed`).
 
-   The end-to-end theorems were about the program of `elabUnit`. For a
+   The end-to-end theorems of `safecc.EndToEnd` are about the program of
+   `elabUnit`. For a
    program that uses floating arithmetic, `compile` rejects that program:
    it calls functions that are not there, and has objects of floating
    type. This is the message `paper-fragment` prints.
@@ -92,13 +93,18 @@ not by a hypothesis:
   its behaviour is undefined depends on the operands alone.
 
 So no choice of the parameter changes a value, a live object, or a check
-of undefined behaviour. This is a lemma beside the definition: two
-choices that both find room give the same value and the same live
-objects.
+of undefined behaviour. The definition is `fpRun`
+(`safecc.Front.Sem.Float`), and these are lemmas beside it: `fpRun_indep`,
+`fpRun_undef`, `fpRun_live`, `fpRun_mem`, `fpRun_check`. The parameter can
+change where later objects lie, as any allocation can; addresses are the
+implementation's choice (§6.2.4p2).
 
 In the end-to-end theorem the parameter is a definition, not an
 existential: the objects that the call of the function in the linked
-program leaves. If a helper finds no room, the surface run does not
+program leaves (`callStore`). `call_fpRun` (`safecc.Front.Sem.ElabFloat`)
+is the theorem about it: the call of the function for an operation returns
+the value that the semantics gives, and leaves the memory that the
+semantics has after the operation. If a helper finds no room, the surface run does not
 return either, as for the frame of a function today.
 
 The alternative, no trace in the surface memory and a renaming of
@@ -121,19 +127,19 @@ does not fold outside of initializers. The first is the plan.
 
 `elabProgram_compile_exit_init` states the end-to-end theorem for the
 program of `elabProgram`. The locked theorems about `elabUnit` stay as
-they are. It covers translation units that use none of the functions
-(`used = []`). `driver_compile_exit_init` states it for the program that
+they are. It covers every translation unit of the fragment, whatever
+functions it uses: they come first in the program, so start-up gives them
+the first addresses after the objects, and the memory the program starts
+with (`InitMem`) has their names before those of the unit
+(`linkedUnit_runStaticM`). `driver_compile_exit_init` states it for the program that
 `Main.lean` hands to `compile`: a file of any name, after `forTarget`. On
 RV64 that is every program; on RV32 those whose functions and
 initializers have no integers of 64 bits (`Wide.narrowProg`), as the
-lowering of the others is not proved. For the others two things are missing besides the
-fragment itself:
+lowering of the others is not proved.
 
-- the functions of `needed used` come first in the program, so start-up
-  gives them the first addresses after the objects. `startFuns` needs
-  them, and `elabUnit_progG` the program with them in front;
-- a function of the source that starts with `__safecc_fp_` is rejected
-  already (`elabProgram`).
+A program cannot define a function with a name of these: `elabProgram`
+rejects a name that starts with `__safecc_fp_`, and the fragment has no
+such identifier (`implName`).
 
 ### `ldDef` in the program
 
@@ -169,11 +175,12 @@ keeps the value in `.scratch`.
 | Core interpreter: floating objects | done |
 | `coreProgram` preserves the run (`Fp.Map`) | done |
 | `ldDef` checked by `elabProgram` | done |
-| End-to-end theorem for the program of `elabProgram`, without floating operations | done |
+| End-to-end theorem for the program of `elabProgram` | done |
 | The theorem for the program of the driver (`driver_compile_exit_init`) | done |
-| The functions in front at start-up (`startFuns`, `elabUnit_progG`) | open |
+| The functions in front at start-up (`linkedUnit_runStaticM`) | done |
 | `SV.flt`, objects, loads and stores | open |
-| Operations, with the storage parameter | open |
+| The operations with their storage, and the calls that compute them (`fpRun`, `call_fpRun`) | done |
+| The operations in the expressions of the fragment (`qty`, `qrun`) | open |
 | Constants and folding | open |
 | Static initializers | open |
 | `long double` | open |

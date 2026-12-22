@@ -112,6 +112,6 @@ theorem closed_const {dm : DataModel} {tenv : TypeEnv} {static : Ident → Bool}
     m' = m ∧ CValIs (bareCtx ctx) c w ∧ CExp m c w := by
   rw [(closed_eval ctx env fuel e hcl).1] at he
   exact (const_ok (ctx := bareCtx ctx) (env := []) hdm hte hsz (fun _ _ => rfl)
-    (fun _ _ h => by simp [bareCtx] at h) (fun _ _ => rfl) fuel).1 e c w m m' h he
+    (fun _ _ h => by simp [bareCtx] at h) (.of_none fun _ _ => rfl) fuel).1 e c w m m' h he
 
 end safecc.Front.Sem

@@ -397,7 +397,7 @@ theorem store_leaf (hs : PSane dm) (hc : ctx.dm = dm)
     (hsz : dm.sizeOf (sizeKind dm) = dm.sizeofLong)
     (hszp : dm.sizeOf (sizeKind dm) = dm.sizeofPointer)
     (hgf : ∀ y q, ctx.funPtrs.lookup y = some q → ctx.globals.lookup y = none)
-    (hfp : ∀ f, f.startsWith Fp.pre = true → ctx.funPtrs.lookup f = none)
+    (hfp : NoHelper ctx)
     {val : Expr} {r2 : Mem → Except Err (SV × Mem × BFoot)} {t : CType} (hsc : scalarTy t = true)
     {env : C.Env}
     (hQ : QR dm ctx env val t (qmap r2 fun _ w => .ok (storeV dm t w)))
@@ -906,7 +906,7 @@ theorem leaves_items {K : Nat} (hs : PSane dm) (hc : ctx.dm = dm)
     (hsz : dm.sizeOf (sizeKind dm) = dm.sizeofLong)
     (hszp : dm.sizeOf (sizeKind dm) = dm.sizeofPointer)
     (hgf : ∀ y q, ctx.funPtrs.lookup y = some q → ctx.globals.lookup y = none)
-    (hfp : ∀ f, f.startsWith Fp.pre = true → ctx.funPtrs.lookup f = none)
+    (hfp : NoHelper ctx)
     {s0 : Elab.St} (hs0d : s0.dm = dm) (hs0t : s0.tenv = σ.tags) {lv0 : Expr} {p : Pointer}
     {S S' : Elab.St} {ls : List Leaf} {sls : List LLeaf}
     {env : C.Env} (hse : ∀ y, s0.isGlobalName y = true → env.lookup y = none)
@@ -1099,7 +1099,7 @@ theorem staticInit_stores (hs : PSane dm) (hc : ctx.dm = dm)
     (hsz : dm.sizeOf (sizeKind dm) = dm.sizeofLong)
     (hszp : dm.sizeOf (sizeKind dm) = dm.sizeofPointer)
     (hgf : ∀ y q, ctx.funPtrs.lookup y = some q → ctx.globals.lookup y = none)
-    (hfp : ∀ f, f.startsWith Fp.pre = true → ctx.funPtrs.lookup f = none)
+    (hfp : NoHelper ctx)
     {s s' : Elab.St} {x : String} {qt : QType} {t T : CType} {i0 i : Ast.Init}
     {items : List InitItem} {ty : CType}
     {env : C.Env} (ha : PAgrees dm σ s ctx env) (hqt : qt.ty = t) (hi : unbraceAt t i0 = i)

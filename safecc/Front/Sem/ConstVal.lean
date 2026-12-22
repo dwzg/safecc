@@ -485,10 +485,47 @@ theorem lv_ok (hdm : ctx.dm = dm) (hte : TExt tenv ctx.tenv) (hst : ∀ x, stati
     · cases hc
   | _ => simp [constAddr] at hc
 
+/-- The context has no function for a floating operation that could be
+called: at the name of one there is no function, or its pointer
+designates none (`Ctx.funcs`). So a constant expression with such an
+operation, which the elaborator folds, has no value in the context. -/
+def NoHelper (ctx : Ctx Stmt) : Prop :=
+  ∀ f p, f.startsWith Fp.pre = true → ctx.funPtrs.lookup f = some p →
+    ∀ id, p.prov = .alloc id → ctx.funcs.lookup id = none
+
+theorem NoHelper.of_none {ctx : Ctx Stmt}
+    (h : ∀ f, f.startsWith Fp.pre = true → ctx.funPtrs.lookup f = none) : NoHelper ctx :=
+  fun f p hf hp => by rw [h f hf] at hp; cases hp
+
+/-- A call through the pointer of such a function gives nothing. -/
+theorem NoHelper.call {ctx : Ctx Stmt} (h : NoHelper ctx) {f : Ident} {p : Pointer}
+    (hf : f.startsWith Fp.pre = true) (hp : ctx.funPtrs.lookup f = some p) {n : Nat} {fty : CType}
+    {vs : List Value} {m : Mem} {r : Value × Mem} :
+    ¬ callFun ctx n fty (.ptr p) vs m = .ok r := by
+  intro hc
+  obtain ⟨r, m'⟩ := r
+  cases n with
+  | zero => rw [callFun] at hc; cases hc
+  | succ n =>
+    simp only [callFun, st_bind_ok, act_ok] at hc
+    obtain ⟨x, m1, hx, -⟩ := hc
+    unfold enterFun at hx
+    simp only [st_bind_ok] at hx
+    obtain ⟨q, m2, hq, fd, m3, hl, -⟩ := hx
+    obtain ⟨hv, rfl⟩ := asPtr_ok hq
+    cases hv
+    unfold lookupFun at hl
+    cases hpv : p.prov with
+    | empty => simp only [hpv] at hl; cases hl
+    | alloc id =>
+      simp only [hpv, h f p hf hp id hpv, bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get,
+        StateT.get, pure, Except.pure] at hl
+      cases hl
+
 theorem rv_ok (hdm : ctx.dm = dm) (hte : TExt tenv ctx.tenv)
     (hsz : dm.sizeOf (sizeKind dm) = dm.sizeofLong)
     (hgf : ∀ x p, ctx.funPtrs.lookup x = some p → ctx.globals.lookup x = none)
-    (hfp : ∀ f, f.startsWith Fp.pre = true → ctx.funPtrs.lookup f = none)
+    (hfp : NoHelper ctx)
     {n : Nat} (hR : RvOk dm tenv static ctx env n) (hL : LvOk dm tenv static ctx env n) :
     RvOk dm tenv static ctx env (n + 1) := by
   intro e c w m m' hc he
@@ -769,14 +806,13 @@ theorem rv_ok (hdm : ctx.dm = dm) (hte : TExt tenv ctx.tenv)
       split at hc
       · rename_i hg
         simp only [evalRv, st_bind_ok] at he
-        obtain ⟨v1, m1, h1, -⟩ := he
+        obtain ⟨v1, m1, h1, vs, m2, -, h2⟩ := he
         cases n with
         | zero => simp [evalRv, throw_ok] at h1
         | succ n =>
           simp only [evalRv, act_ok] at h1
-          obtain ⟨p, hp, -⟩ := funcVal_ok h1
-          rw [hfp g hg] at hp
-          cases hp
+          obtain ⟨p, hp, rfl, -⟩ := funcVal_ok h1
+          exact absurd h2 (hfp.call hg hp)
       · cases hc
     all_goals simp [Elab.constVal] at hc
   | _ => simp [Elab.constVal] at hc
@@ -786,7 +822,7 @@ theorem const_ok (hdm : ctx.dm = dm) (hte : TExt tenv ctx.tenv)
     (hsz : dm.sizeOf (sizeKind dm) = dm.sizeofLong)
     (hst : ∀ x, static x = true → env.lookup x = none)
     (hgf : ∀ x p, ctx.funPtrs.lookup x = some p → ctx.globals.lookup x = none)
-    (hfp : ∀ f, f.startsWith Fp.pre = true → ctx.funPtrs.lookup f = none) :
+    (hfp : NoHelper ctx) :
     ∀ fuel, RvOk dm tenv static ctx env fuel ∧ LvOk dm tenv static ctx env fuel
   | 0 => ⟨fun _ _ _ _ _ _ he => by simp [evalRv, throw_ok] at he,
       fun _ _ _ _ _ _ _ he => by simp [evalLv, throw_ok] at he⟩
@@ -814,7 +850,7 @@ theorem constVal_eval (hdm : ctx.dm = dm) (hte : TExt tenv ctx.tenv)
     (h : Elab.constVal dm tenv static e = some c)
     (he : evalRv ctx env fuel e m = .ok (w, m')) :
     m' = m ∧ CValIs ctx c w :=
-  let r := (const_ok hdm hte hsz hst hgf hfp fuel).1 e c w m m' h he
+  let r := (const_ok hdm hte hsz hst hgf (.of_none hfp) fuel).1 e c w m m' h he
   ⟨r.1, r.2.1⟩
 
 /-- The address an lvalue of a constant expression designates
@@ -828,7 +864,7 @@ theorem constAddr_eval (hdm : ctx.dm = dm) (hte : TExt tenv ctx.tenv)
     (h : constAddr dm tenv static e = some (b, off))
     (he : evalLv ctx env fuel e m = .ok (p, m')) :
     m' = m ∧ CValIs ctx (.addr b off) (.ptr p) :=
-  let r := (const_ok hdm hte hsz hst hgf hfp fuel).2 e b off p m m' h he
+  let r := (const_ok hdm hte hsz hst hgf (.of_none hfp) fuel).2 e b off p m m' h he
   ⟨r.1, r.2.1⟩
 
 end
