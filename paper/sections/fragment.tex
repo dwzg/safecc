@@ -25,9 +25,12 @@ Expressions & Integer and pointer arithmetic, comparisons, \lean{&},
   \lean{void}; null pointer constants; \lean{void *} and its implicit
   conversions; \lean{sizeof} and \lean{_Alignof}; integer constant
   expressions as the elaborator folds them.\\
-Calls & Functions with prototypes returning an integer, a pointer or
-  \lean{void}, with arguments in registers; recursion and mutual
-  recursion through declarations; parameters declared as arrays.\\
+Calls & Functions with prototypes returning an integer, a pointer, a
+  structure or union, or \lean{void}, with arguments in registers and
+  structures and unions passed by value; recursion and mutual recursion
+  through declarations; parameters declared as arrays;
+  \lean{__counted_by} on pointer parameters, read as plain C (it has no
+  meaning in C17).\\
 Statements & Expression statements, \lean{if}, \lean{while}, \lean{do},
   \lean{for}, \lean{break}, \lean{continue}, \lean{switch} with
   constant labels, labels, \lean{goto} (also into loop bodies),
@@ -38,7 +41,11 @@ Declarations & Block-scope objects of integer, pointer, structure or
   initializer lists with nested aggregates, elided braces, designators
   and string literals; arrays completed by their initializer; objects of
   static storage duration with constant initializers, \lean{const} or
-  not; \lean{static} functions and objects at file scope, read as with
+  not; \lean{static} objects in blocks, moved to file scope by
+  \lean{Ast.hoistUnit} where that keeps their meaning; character string
+  literals in expressions and constant initializers, each the array
+  \lean{Ast.strDecls} declares for it; \lean{static} functions and
+  objects at file scope, read as with
   external linkage, which in a program of one unit denotes the same
   entity (§6.2.2p2, p3); repeated, \lean{extern} and tentative
   file-scope declarations;
@@ -155,26 +162,30 @@ semantics does not read, with its line and a category. It comes from
 \lean{paper/tools/Why.lean}, a diagnostic copy of \lean{lunit} that
 follows its structure and calls its component checks. It is not
 verified. Where it finds no reason, \lean{paper-fragment} runs
-\lean{lunit} itself, and a program that \lean{lunit} then rejects would
-appear in a category of its own (\lean{twin-mismatch}); none does. That
-each reason it names is one \lean{lunit} rejects is not checked. \Cref{tab:reasons} counts the programs with defined
+\lean{lunit} itself, and a program that \lean{lunit} then rejects
+appears in a category of its own (\lean{twin-accepts}). One program with
+defined behaviour does: \lean{static int *gr = \&v.b[1];}, the address
+of an element of an array member, passes every check the copy makes,
+and \lean{lunit} rejects it, which is an open item. Among the programs the
+elaborator rejects, the copy does not mirror the checks on duplicate
+\lean{case} and \lean{default} labels, so two of them show as
+\lean{twin-mismatch}. That each reason it names is one \lean{lunit}
+rejects is not checked. \Cref{tab:reasons} counts the programs with defined
 behaviour by their first reason; the full list is in
 \lean{paper/generated/fragment-reasons.tsv}. Only the first reason is
 counted, so removing one reason may expose another in the same program.
 The categories that block ordinary code are mostly ordinary constructs:
 \begin{itemize}
-\item \lean{fundef:return-or-param-type}: a function definition whose
-  parameter or return type the surface semantics does not read, such as
-  a pointer to a function, a parameter of multidimensional array type,
-  \lean{const} or \lean{static} inside the brackets of an array
-  parameter, or a counted pointer;
 \item \lean{file:struct-definition}: a structure or union type at file
   scope that it does not read, such as one with a member that points to
-  its own type (a list node, a tree node) or to a function;
-\item \lean{decl:block-static}: an object of static storage duration
-  declared in a block, typically a \lean{static const} table;
-\item \lean{expr:string-literal}: a string literal in an expression;
-\item \lean{fun:return-type}: a function returning a structure;
+  a function, a \lean{volatile} or \lean{_Alignas} member, or a
+  bit-field it does not lay out;
+\item \lean{fundef:return-or-param-type}: a function definition whose
+  parameter or return type the surface semantics does not read, mostly
+  a pointer to a function;
+\item \lean{fundef:variadic}: a variadic function definition;
+\item \lean{file:prototype}: a function declaration it does not read,
+  such as one through a typedef of a function type;
 \item \lean{compile}: the back end rejects the program, which then is
   outside every theorem, such as a function with floating-point
   arithmetic, whose frame the last pass does not support.

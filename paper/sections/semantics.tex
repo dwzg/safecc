@@ -206,5 +206,8 @@ and read back each byte, with conditions of undefinedness that exist
 only because of that object. A compound literal is ``the object the
 elaborator hoists'' (currently unreachable from \lean{lunit}). And the
 meaning of a declaration with several declarators is the rewrite
-\lean{Ast.splitUnit}, shared by both sides (\cref{sec:elaborator}). An
+\lean{Ast.splitUnit}, that of a string literal the array
+\lean{Ast.strDecls} declares for it, and that of a \lean{static} object
+in a block the file-scope object \lean{Ast.hoistUnit} moves it to, all
+shared by both sides (\cref{sec:elaborator}). An
 error in these is invisible to the theorems.

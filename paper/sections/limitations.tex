@@ -10,9 +10,9 @@ and the limits found while writing this paper.
   the \runDefined{} test programs with defined behaviour, and
   \runOrdinaryInside{} of the \runOrdinary{} ordinary programs. Its
   growth is item~1 of the open work, the largest: function pointers,
-  parameters of multidimensional array type, structures that point to
-  their own type, static objects in blocks and string literals in
-  expressions are among the first reasons programs are outside
+  some structure definitions (members that point to functions,
+  \lean{volatile} and \lean{_Alignas} members) and variadic functions
+  are among the first reasons programs are outside
   (\cref{tab:reasons}).
 \item Only executions in which \lean{main} returns are covered, in one
   direction. Divergence, undefined behaviour and running out of memory
