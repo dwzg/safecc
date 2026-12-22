@@ -295,7 +295,14 @@ def stmtWhy (dm : DataModel) (σ : PEnv) (line : Nat) : Ast.Stmt → Option Reas
     if (caseVal dm σ.ecs e).isNone then some { line, cat := "stmt:case-label", detail := es e }
     else stmtWhy dm σ line b
   | .switch c b =>
-    if (swKind dm σ c).isNone then some (exprWhy dm σ line "switch" c) else stmtWhy dm σ line b
+    if (swKind dm σ c).isNone then some (exprWhy dm σ line "switch" c)
+    else (stmtWhy dm σ line b).or
+      -- the labels of the statement are distinct (`lswOk`, §6.8.4.2p3)
+      (if lswOk dm σ c b then none
+       else if ((swKind dm σ c).map fun k =>
+           decide (((swLabels dm k σ.ecs b).filter (· == .dflt)).length ≤ 1)).getD true then
+         some { line, cat := "stmt:switch-case-twice", detail := "" }
+       else some { line, cat := "stmt:switch-default-twice", detail := "" })
 
 def itemsWhy (dm : DataModel) (σ : PEnv) : List Ast.BlockItem → Option Reason
   | [] => none
