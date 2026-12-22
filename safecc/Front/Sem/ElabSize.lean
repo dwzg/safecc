@@ -498,7 +498,7 @@ value** (§6.6p6, p11), `sizeof` of the objects and types in scope among them
 theorem elabICE_iceT (hs : Sane dm) {e : Ast.Expr} {n : Nat} {what : String} {s s' : Elab.St}
     {k k' : IntKind} {x x' : Int} (h : SzScope dm σ s) (hi : iceT dm σ e = some (k, x))
     (he : elabICE n e what s = .ok ((k', x'), s')) : s' = s ∧ k' = k ∧ x' = x :=
-  elabICE_iceS hs h.ice (h.agrees hs) hi he
+  elabICE_iceS hs h.ice h.tdef (h.agrees hs) hi he
 
 /-- The sizes of the array declarators of a declaration of the fragment
 (`lsizeT`) are those the elaborator gives them. -/

@@ -542,6 +542,26 @@ def unitWhy (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer
       let (c, s) := funDeclCat specs d
       { line := l, cat := c, detail := s }
 
+/-- Why the function definitions and the objects of a unit do not meet the
+constraints `lunitOk` checks: in its order, with the name of the function or
+the object. -/
+def okWhy (dm : DataModel) (ptrs : String → Pointer) (r : List (String × LFun) × List LObj) :
+    Reason :=
+  let r0 (cat detail : String) : Reason := { line := 0, cat, detail }
+  match r.1.find? fun p => !(lbodyOk p.2.ret p.2.params p.2.body) with
+  | some p => r0 "unit:body-constraint" p.1
+  | none =>
+  match r.1.find? fun p => !(p.2.regs.all fun x => !lampI x p.2.body) with
+  | some p => r0 "unit:address-of-register-parameter" p.1
+  | none =>
+  match r.2.find? fun o => !(o.init.all (lconstI dm o.consts)) with
+  | some o => r0 "init:not-constant" o.name
+  | none =>
+  if !lmainOk r.1 then r0 "unit:main" "" else
+  match r.2.find? fun o => !(o.init.all (linitN dm ptrs (ltab dm r.2) o)) with
+  | some o => r0 "init:undefined-constant" o.name
+  | none => r0 "unit:twin-accepts" ""
+
 /-- Why `lunit` rejects the unit `tu`; `none` if it accepts it. -/
 def why (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer) (σ : PEnv)
     (tu : Ast.TransUnit) : Option Reason :=
@@ -551,7 +571,13 @@ def why (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer) (�
     if !ldeclOk dm (scratchObj (ptrs scratchId)).σ scratchId (.int .ullong) then
       some { line := 0, cat := "unit:scratch", detail := "" }
     else
-      some (unitWhy dm frame ptrs (withScratch σ (ptrs scratchId))
+      -- each declaration is of the fragment (`lunitA`), but not the unit
+      -- (`lunitOk`)
+      let σ0 := withScratch σ (ptrs scratchId)
+      let os0 := [(scratchObj (ptrs scratchId), true)]
+      match lunitA dm frame ptrs σ0 os0 (Ast.unitDecls tu) with
+      | some r => some (okWhy dm ptrs r)
+      | none => some (unitWhy dm frame ptrs (withScratch σ (ptrs scratchId))
         [(scratchObj (ptrs scratchId), true)] (Ast.unitDecls tu))
 
 end Why
