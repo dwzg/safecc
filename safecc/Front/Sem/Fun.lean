@@ -493,6 +493,31 @@ def ltdefAgain (σ : PEnv) (x : String) (t : CType) (c : Bool) : Bool :=
   | some (.tdef t' c') => decide (t' = t ∧ c' = c)
   | _ => false
 
+/-- A static assertion of the fragment (§6.7.10), with the identifiers
+`σ`: its constant expression is an integer constant expression
+(§6.7.10p1, §6.6p6) of the fragment (`iceVal`), whose value does not
+compare equal to 0 (§6.7.10p2). A static assertion whose value is 0
+violates the constraint (§6.7.10p2), and one whose expression is not an
+integer constant expression the syntax (§6.7.10p1): neither is of the
+fragment. It declares nothing (§6.7p2). -/
+def lassertOk (dm : DataModel) (σ : PEnv) : Ast.Decl → Bool
+  | .assert e _ =>
+    match iceVal dm σ e with
+    | some (_, v) => v != 0
+    | none => false
+  | .decl .. => false
+
+theorem lassertOk_some {dm : DataModel} {σ : PEnv} {d : Ast.Decl} (h : lassertOk dm σ d = true) :
+    ∃ e msg k v, d = .assert e msg ∧ iceVal dm σ e = some (k, v) ∧ v ≠ 0 := by
+  unfold lassertOk at h
+  split at h
+  · rename_i e msg
+    split at h
+    · rename_i k v hv
+      exact ⟨e, msg, k, v, rfl, hv, by simpa using h⟩
+    · cases h
+  · cases h
+
 /-- A typedef declaration at file scope whose specifiers define a
 structure or union type (§6.7.8, §6.7.2.1, §6.7.2.3p6): the storage-class
 specifier `typedef` first (§6.7.1p5), then the definition of the type
@@ -822,7 +847,9 @@ def lunitA (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer)
                 if (σ1.ids x).isNone && !lknown os x then
                   lunitA dm frame ptrs (σ1.bind x (.tdef t c)) os rest
                 else none
-              | none => none
+              | none =>
+                -- a static assertion that holds (`lassertOk`, §6.7.10)
+                if lassertOk dm σ dcl then lunitA dm frame ptrs σ os rest else none
   | σ, os, .fn _ specs d [] body :: rest =>
     match lfunDecl dm σ.ecs σ.stags σ.tds (lnoStatic specs) d with
     | some (x, ret, params) =>

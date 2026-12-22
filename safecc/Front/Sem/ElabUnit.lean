@@ -2955,6 +2955,30 @@ end
 or union type. -/
 theorem fuel_eq : fuel = 99998 + 1 + 1 := rfl
 
+/-- A static assertion of the fragment (`lassertOk`, §6.7.10): the
+elaborator folds its expression to the value `iceVal` gives
+(`elabICE_ice`), and leaves its state as it is. -/
+theorem elabDecl_assert {σ : PEnv} (hs : Sane dm) {e : Ast.Expr} {msg : Token} {k : IntKind} {v : Int}
+    {s s' : Elab.St} {out : List Stmt} (ha : IceAgrees dm σ s) (hi : iceVal dm σ e = some (k, v))
+    (h : elabDecl (.assert e msg) s = .ok (out, s')) : s' = s := by
+  unfold elabDecl at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  rcases h0 : elabAssert fuel e msg s with _ | ⟨u, s1⟩ <;> rw [h0] at h
+  · cases h
+  simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+  obtain ⟨-, rfl⟩ := h
+  rw [show fuel = 99999 + 1 from rfl, elabAssert] at h0
+  simp only [bind, StateT.bind, Except.bind] at h0
+  rcases h1 : elabICE 99999 e "the expression of _Static_assert" s with _ | ⟨⟨⟨k', x'⟩, s2⟩⟩ <;>
+    rw [h1] at h0
+  · cases h0
+  obtain ⟨rfl, -, -⟩ := elabICE_ice hs ha hi h1
+  dsimp only at h0
+  split at h0
+  · exact absurd h0 err_ok
+  · simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h0
+    exact h0.2.symm
+
 section
 variable {ptrs : String → Pointer} {FS : List (String × LFun)} {OS : List LObj} {opre : List (LObj × Bool)}
 
@@ -3723,7 +3747,7 @@ theorem unit_loop (hs : PSane dm) {ptrs : String → Pointer} {FS : List (String
       ⟨σ1, -, -, -, hen, -, -, h1⟩ | ⟨x, t, c, -, -, -, -, htd, hx, h1⟩ |
       ⟨σ1, x, t, c, -, -, -, -, -, htt, hx, h1⟩ |
       ⟨σ1, x, t, c, init, σ2, os2, htt, -, hx, h1⟩ |
-      ⟨x, t, c, -, hfd, hx, hk, -, h1⟩ | ⟨x, t, c, -, hfd, hx, hk, h1⟩
+      ⟨x, t, c, -, hfd, hx, hk, -, h1⟩ | ⟨x, t, c, -, hfd, hx, hk, h1⟩ | ⟨hla, h1⟩
     · obtain ⟨specs, d, rfl, hd⟩ := lprotoOf_some hpd
       have hF : FS.lookup x = some f' :=
         lookup_of_mem hnd (by rw [← hp]; exact List.mem_append_right _ (lookup_mem hf'))
@@ -3789,6 +3813,11 @@ theorem unit_loop (hs : PSane dm) {ptrs : String → Pointer} {FS : List (String
       exact unit_loop hs hnd hf hg rest _ s2 _ fsr _ s' h4 h1 hp hr
     · have h4 := (h.line l).extAgain hs hfd hx hk h3
       exact unit_loop hs hnd hf hg rest _ s2 _ fsr _ s' h4 h1 hp hr
+    · -- a static assertion that holds (§6.7.10) leaves the state as it is
+      obtain ⟨e, msg, k, v, rfl, hi, -⟩ := lassertOk_some hla
+      have h4 := h.line l
+      obtain rfl := elabDecl_assert hs.sane ⟨h4.edm, h4.enum, h4.ft.tagsOk⟩ hi h3
+      exact unit_loop hs hnd hf hg rest _ _ _ fsr _ s' h4 h1 hp hr
   | .fn l specs d kr body :: rest, σ, s, pre, fsr, opre, s', h, hu, hp, he => by
     obtain ⟨rfl, x, ret, params, fs', hd, hc, hok, -, h1, -, rfl⟩ := lunitA_fn hu
     simp only [List.forIn_cons, bind, StateT.bind, Except.bind] at he
