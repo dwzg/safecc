@@ -23,7 +23,7 @@ structure Lits (f : Format) : Prop where
 theorem IsF.lits {f : Format} (h : IsF f) : Lits f := by
   have hf := h.fits
   have hs := hf.sign
-  have hi := inf_lt hf
+  have hi := inf_lt hf.shape
   have h1 := hf.mb2; have h2 := hf.mb52; have h3 := hf.emask; have h4 := hf.bias2
   refine ⟨⟨f, h, rfl, rfl⟩, hf.powI, by omega, Nat.mod_eq_of_lt (by omega), ?_, ?_⟩
   · exact pow_mod64 (by omega)
@@ -60,7 +60,7 @@ theorem conv_ok {F : Fns} (hF : F.Sep) (hu : F.e "__safecc_fp_unpack" = some unp
     vc
     refine wp_let hF 8 (.u64 (g.emask * 2 ^ g.mbits)) (by vc [g2, g3, g4]; omega) ?_
     vc
-    have hex := exF_bounds hf.fits a
+    have hex := exF_bounds hf.shape a
     have hma := manF_lt (f := f) a
     have hma' : manF f a < 2 ^ 53 :=
       Nat.lt_of_lt_of_le hma (Nat.pow_le_pow_right (by decide) (by omega))
@@ -70,15 +70,15 @@ theorem conv_ok {F : Fns} (hF : F.Sep) (hu : F.e "__safecc_fp_unpack" = some unp
       (by vc) ?_
     simp only [fmt_eq]
     vc
-    have hcl := (cls_mag hf.fits a).2.2
+    have hcl := (cls_mag hf.shape a).2.2
     unfold Ieee.convert
-    rw [decode_eq hf.fits]
+    rw [decode_eq hf.shape]
     refine wp_ifret hF (clsF f a = 2) (.u64 g.nan) (by vc; omega) (fun h => ⟨by vc [g5, g6]; omega, ?_, rfl⟩)
       (fun h2 => ?_)
     · simp only [h, ite_true]
     refine wp_ifret hF (clsF f a = 1) (.u64 (g.inf (signF f a == 1))) (by vc; omega)
       (fun h => ⟨?_, ?_, rfl⟩) (fun h1 => ?_)
-    · vc [sign_eq hg.fits hsg, Nat.mod_eq_of_lt (sign_lt hg.fits hsg), sign_or hg.fits hsg (inf_lt hg.fits)]
+    · vc [sign_eq hg.shape hsg, Nat.mod_eq_of_lt (sign_lt hg.fits hsg), sign_or hg.shape hsg (inf_lt hg.shape)]
       exact ⟨by omega, rfl⟩
     · simp only [h, ite_true, show ¬ (1 = 2) by decide, ite_false]
     simp only [h1, h2, ite_false]
@@ -140,7 +140,7 @@ theorem toint_ok {F : Fns} (hF : F.Sep) (hu : F.e "__safecc_fp_unpack" = some un
     refine wp_uninit 4 (by vc) ?_
     refine wp_uninit 5 (by vc) ?_
     vc
-    have hex := exF_bounds hf.fits a
+    have hex := exF_bounds hf.shape a
     have hsg := signF_lt f a
     refine wp_ifcall unpackS [.u64 a, .i32 f.mbits, .i32 f.ebits, .ptr 3, .ptr 4, .ptr 5]
       (.i32 (clsF f a)) [] _ (clsF f a ≠ 0) hu (by vc [unpackS])
@@ -185,7 +185,7 @@ theorem cmp_ok {F : Fns} (hF : F.Sep) :
     obtain ⟨⟨f, hf, rfl, rfl⟩, ha, hb⟩ := hpre
     simp only [cmpS, binS, fmt_eq] at ha hb ⊢
     obtain ⟨g1, g2, g3, g4, g5, g6⟩ := hf.lits
-    rw [← cmpR_eq hf.fits]
+    rw [← cmpR_eq hf.shape]
     have hsa := signF_lt f a
     have hsb := signF_lt f b
     have ff := hf.fits

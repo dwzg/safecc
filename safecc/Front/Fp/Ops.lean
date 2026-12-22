@@ -34,7 +34,7 @@ theorem mag_lt {K E1 F1 E2 F2 : Nat} (h1 : F1 < K) (h2 : F2 < K) :
   · have := Nat.mul_le_mul_right K (show E2 + 1 ≤ E1 from h)
     rw [Nat.add_mul] at this; omega
 
-theorem cls_mag {f : Format} (hf : Fits f) (b : Nat) :
+theorem cls_mag {f : Format} (hf : Shape f) (b : Nat) :
     (clsF f b = 2 ↔ f.emask * 2 ^ f.mbits < magF f b) ∧
     (clsF f b = 1 ↔ magF f b = f.emask * 2 ^ f.mbits) ∧ clsF f b ≤ 2 := by
   have h1 := fracF_lt f b
@@ -50,7 +50,7 @@ theorem cls_mag {f : Format} (hf : Fits f) (b : Nat) :
   · refine ⟨?_, ?_, ?_⟩ <;> omega
 
 /-- An encoding is its sign and its magnitude. -/
-theorem enc_eq {f : Format} (hf : Fits f) {b : Nat} (hb : b < 2 ^ f.width) :
+theorem enc_eq {f : Format} (hf : Shape f) {b : Nat} (hb : b < 2 ^ f.width) :
     b = f.sign (signF f b == 1) + magF f b := by
   rw [← sign_eq hf (signF_lt f b)]
   have h := Nat.div_add_mod b (2 ^ (f.mbits + f.ebits))
@@ -61,7 +61,7 @@ theorem enc_eq {f : Format} (hf : Fits f) {b : Nat} (hb : b < 2 ^ f.width) :
   rw [Nat.mod_eq_of_lt this, Nat.mul_comm]
   exact h.symm
 
-theorem inf_enc {f : Format} (hf : Fits f) {b : Nat} (hb : b < 2 ^ f.width) (h : clsF f b = 1) :
+theorem inf_enc {f : Format} (hf : Shape f) {b : Nat} (hb : b < 2 ^ f.width) (h : clsF f b = 1) :
     f.inf (signF f b == 1) = b := by
   have h1 := enc_eq hf hb
   rw [(cls_mag hf b).2.1.1 h] at h1
@@ -276,7 +276,7 @@ theorem addR_eq (f : Format) (s t : Bool) {m n : Nat} {e k : Int} {d : Nat} (hd 
         congr 1; omega
 
 /-- The model's sum by the classes of the operands. -/
-theorem add_cases {f : Format} (hf : Fits f) {a b : Nat} (ha : a < 2 ^ f.width) (hb : b < 2 ^ f.width) :
+theorem add_cases {f : Format} (hf : Shape f) {a b : Nat} (ha : a < 2 ^ f.width) (hb : b < 2 ^ f.width) :
     Ieee.add f a b = if clsF f a = 2 ∨ clsF f b = 2 then f.nan
       else if clsF f a = 1 then (if clsF f b = 1 ∧ signF f a ≠ signF f b then f.nan else a)
       else if clsF f b = 1 then b
@@ -373,7 +373,7 @@ theorem jam_words {hi lo l : Nat} (hlo : lo < 2 ^ 64) (hl : blen hi = l) (hl0 : 
     exact h1
 
 /-- The model's product by the classes of the operands. -/
-theorem mul_cases {f : Format} (hf : Fits f) (a b : Nat) :
+theorem mul_cases {f : Format} (hf : Shape f) (a b : Nat) :
     Ieee.mul f a b = if clsF f a = 2 ∨ clsF f b = 2 then f.nan
       else if clsF f a = 1 ∨ clsF f b = 1 then
         (if (clsF f a = 0 ∧ manF f a = 0) ∨ (clsF f b = 0 ∧ manF f b = 0) then f.nan
@@ -392,7 +392,7 @@ theorem mul_cases {f : Format} (hf : Fits f) (a b : Nat) :
 /-! ## Division (§6.5.5) -/
 
 /-- The model's quotient by the classes of the operands. -/
-theorem div_cases {f : Format} (hf : Fits f) (a b : Nat) :
+theorem div_cases {f : Format} (hf : Shape f) (a b : Nat) :
     let s := (signF f a == 1) != (signF f b == 1)
     Ieee.div f a b = if clsF f a = 2 ∨ clsF f b = 2 ∨ (clsF f a = 1 ∧ clsF f b = 1) then f.nan
       else if clsF f a = 1 then f.inf s
@@ -411,8 +411,8 @@ theorem div_cases {f : Format} (hf : Fits f) (a b : Nat) :
 
 /-- The quotient that the function computes, from operands moved to the
 left by `i` and `j` digits, rounds as that of the model. -/
-theorem div_round (f : Format) (s : Bool) {m n i j : Nat} (hn : 0 < n) (hm : m ≠ 0)
-    (hnl : n < 2 ^ (f.mbits + 1)) (hm' : 2 ^ 62 ≤ m * 2 ^ i) (hn' : n * 2 ^ j < 2 ^ 63) (e k : Int) :
+theorem div_round (f : Format) (s : Bool) {m n i j K : Nat} (hn : 0 < n) (hm : m ≠ 0)
+    (hnl : n < 2 ^ (f.mbits + 1)) (hm' : 2 ^ K ≤ m * 2 ^ i) (hn' : n * 2 ^ j < 2 ^ (K + 1)) (e k : Int) :
     round f s (jamQ (m * 2 ^ i * 2 ^ (f.mbits + 3)) (n * 2 ^ j)) (e - i - (k - j) - (f.mbits + 4)) =
       round f s (jamQ (m * 2 ^ (2 * f.mbits + 4)) n) (e - k - (2 * f.mbits + 4 : Nat) - 1) := by
   have hj := two_pow_pos j
@@ -420,10 +420,10 @@ theorem div_round (f : Format) (s : Bool) {m n i j : Nat} (hn : 0 < n) (hm : m �
   have q1 : 2 ^ (f.mbits + 2) ≤ jamQ (m * 2 ^ i * 2 ^ (f.mbits + 3)) (n * 2 ^ j) := by
     have : 2 ^ (f.mbits + 2) ≤ m * 2 ^ i * 2 ^ (f.mbits + 3) / (n * 2 ^ j) := by
       apply (Nat.le_div_iff_mul_le (Nat.mul_pos hn hj)).2
-      have h1 : 2 ^ (f.mbits + 2) * (n * 2 ^ j) ≤ 2 ^ (f.mbits + 2) * 2 ^ 63 :=
+      have h1 : 2 ^ (f.mbits + 2) * (n * 2 ^ j) ≤ 2 ^ (f.mbits + 2) * 2 ^ (K + 1) :=
         Nat.mul_le_mul_left _ (Nat.le_of_lt hn')
-      have h2 : 2 ^ 62 * 2 ^ (f.mbits + 3) ≤ m * 2 ^ i * 2 ^ (f.mbits + 3) := Nat.mul_le_mul_right _ hm'
-      have h3 : 2 ^ (f.mbits + 2) * 2 ^ 63 = 2 ^ 62 * 2 ^ (f.mbits + 3) := by
+      have h2 : 2 ^ K * 2 ^ (f.mbits + 3) ≤ m * 2 ^ i * 2 ^ (f.mbits + 3) := Nat.mul_le_mul_right _ hm'
+      have h3 : 2 ^ (f.mbits + 2) * 2 ^ (K + 1) = 2 ^ K * 2 ^ (f.mbits + 3) := by
         rw [← Nat.pow_add, ← Nat.pow_add]; congr 1; omega
       omega
     unfold jamQ; omega
@@ -526,7 +526,7 @@ theorem magF_zero {f : Format} {b : Nat} (h : clsF f b = 0) : magF f b = 0 ↔ m
     have := Nat.mul_pos (Nat.pos_of_ne_zero h0) hp
     omega
 
-theorem cmpR_eq {f : Format} (hf : Fits f) (a b : Nat) : cmpR f a b = ordI (Ieee.cmp f a b) := by
+theorem cmpR_eq {f : Format} (hf : Shape f) (a b : Nat) : cmpR f a b = ordI (Ieee.cmp f a b) := by
   obtain ⟨a2, a1, a0⟩ := cls_mag hf a
   obtain ⟨b2, b1, b0⟩ := cls_mag hf b
   have sa := signF_lt f a
@@ -620,12 +620,12 @@ def tointR (f : Format) (a : Nat) : Nat :=
 
 theorem tointR_eq {f : Format} (hf : Fits f) {a : Nat} {v : Int} (h : Ieee.toInt f a = some v)
     (h1 : -2 ^ 63 ≤ v) (h2 : v < 2 ^ 64) : (tointR f a : Int) = v % 2 ^ 64 := by
-  have hc := (cls_mag hf a).2.2
+  have hc := (cls_mag hf.shape a).2.2
   have sa := signF_lt f a
   have hm := manF_lt (f := f) a
   have hm' : manF f a < 2 ^ 53 := Nat.lt_of_lt_of_le hm (Nat.pow_le_pow_right (by decide) (by have := hf.mb52; omega))
   unfold Ieee.toInt at h
-  rw [decode_eq hf] at h
+  rw [decode_eq hf.shape] at h
   have hc' : clsF f a = 0 := by
     have : clsF f a = 0 ∨ clsF f a = 1 ∨ clsF f a = 2 := by omega
     rcases this with h' | h' | h'

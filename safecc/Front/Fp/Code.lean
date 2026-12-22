@@ -140,7 +140,7 @@ theorem unpack_ok {F : Fns} (hF : F.Sep) :
     have hexp : b / 2 ^ f.mbits &&& f.emask = expF f b := and_mask (by omega)
     have hfr : fracF f b < 2 ^ f.mbits := Nat.mod_lt _ (two_pow_pos _)
     have hma : b &&& 2 ^ f.mbits - 1 = fracF f b := and_mask rfl
-    have hel := expF_le hf.fits b
+    have hel := expF_le hf.shape b
     refine wp_let hF (O.length + 8) (.i32 (expF f b)) (by vc [hexp]; omega) ?_
     vc
     refine wp_let hF (O.length + 9) (.u64 (fracF f b))
@@ -207,10 +207,10 @@ theorem round_ok {F : Fns} (hF : F.Sep) (hl : F.p "__safecc_fp_len" = some lenS)
     refine wp_uninit 13 (by vc) ?_
     refine wp_uninit 14 (by vc) ?_
     vc
-    have hs := sign_eq hf.fits hn
+    have hs := sign_eq hf.shape hn
     have hsl := sign_lt hf.fits hn
-    have hil := inf_lt hf.fits
-    have hor := sign_or hf.fits hn (x := f.emask * 2 ^ f.mbits) hil
+    have hil := inf_lt hf.shape
+    have hor := sign_or hf.shape hn (x := f.emask * 2 ^ f.mbits) hil
     refine wp_let hF 15 (.u64 (f.sign (n == 1))) (by
       vc [← hs, Nat.mod_eq_of_lt hsl]; omega) ?_
     vc
@@ -311,7 +311,7 @@ theorem round_ok {F : Fns} (hF : F.Sep) (hl : F.p "__safecc_fp_len" = some lenS)
           vc [hinf]
           split
           · rfl
-          · rw [sign_or hf.fits hn (by omega)]) ⟨rfl, rfl⟩
+          · rw [sign_or hf.shape hn (by omega)]) ⟨rfl, rfl⟩
   · exact hpre.elim
 
 end safecc.Front.Fp

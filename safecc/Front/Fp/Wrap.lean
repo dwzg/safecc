@@ -18,7 +18,7 @@ open safecc.C safecc.C.Ieee
 
 section range
 
-variable {f : Format} (hf : Fits f)
+variable {f : Format} (hf : Shape f)
 include hf
 
 theorem enc_lt {n : Bool} {x : Nat} (h : x < 2 ^ (f.mbits + f.ebits)) : f.sign n + x < 2 ^ f.width := by
@@ -92,7 +92,7 @@ theorem neg_width {a : Nat} (ha : a < 2 ^ f.width) : Ieee.neg f a < 2 ^ f.width 
 
 end range
 
-theorem convert_width {f g : Format} (hg : Fits g) (a : Nat) : Ieee.convert f g a < 2 ^ g.width := by
+theorem convert_width {f g : Format} (hg : Shape g) (a : Nat) : Ieee.convert f g a < 2 ^ g.width := by
   unfold Ieee.convert
   split
   · exact nan_width hg
@@ -100,7 +100,7 @@ theorem convert_width {f g : Format} (hg : Fits g) (a : Nat) : Ieee.convert f g 
   · exact round_width hg _ _ _ _
 
 /-- `x - y` is `x + -y`, also if `y` is a NaN (§6.5.6p6). -/
-theorem sub_eq {f : Format} (hf : Fits f) (a b : Nat) :
+theorem sub_eq {f : Format} (hf : Shape f) (a b : Nat) :
     Ieee.sub f a b = Ieee.add f a (Ieee.neg f b) := by
   have hw : f.width - 1 = f.mbits + f.ebits := by rw [hf.width]; omega
   have hm : magF f (Ieee.neg f b) = magF f b := by
@@ -124,7 +124,7 @@ theorem sub_eq {f : Format} (hf : Fits f) (a b : Nat) :
     by_cases h1 : clsF f b = 1 <;> simp [h, h1]
 
 /-- The sign bit is changed by an exclusive or. -/
-theorem neg_xor {f : Format} (hf : Fits f) {b : Nat} (hb : b < 2 ^ f.width) :
+theorem neg_xor {f : Format} (hf : Shape f) {b : Nat} (hb : b < 2 ^ f.width) :
     b ^^^ 2 ^ (f.width - 1) = Ieee.neg f b := by
   have hw : 2 ^ f.width = 2 * 2 ^ (f.width - 1) := by
     rw [← Nat.pow_succ']; congr 1; have := hf.width; omega
@@ -230,26 +230,26 @@ theorem ord_lt (f : Format) (a b : Nat) : Ieee.lt f a b = decide (ordI (Ieee.cmp
 theorem ord_le (f : Format) (a b : Nat) : Ieee.le f a b = decide (ordI (Ieee.cmp f a b) ≤ 0) := by
   unfold Ieee.le; rcases Ieee.cmp f a b with _ | (_ | _ | _) <;> rfl
 
-theorem ord_swap {f : Format} (hf : Fits f) (a b : Nat) :
+theorem ord_swap {f : Format} (hf : Shape f) (a b : Nat) :
     ordI (Ieee.cmp f b a) = if ordI (Ieee.cmp f a b) = 2 then 2 else - ordI (Ieee.cmp f a b) := by
   rw [← cmpR_eq hf, ← cmpR_eq hf]; exact cmpR_swap f a b
 
 theorem ord_range (o : Option Ordering) : -1 ≤ ordI o ∧ ordI o ≤ 2 := by
   rcases o with _ | (_ | _ | _) <;> simp [ordI]
 
-theorem ord_gt {f : Format} (hf : Fits f) (a b : Nat) :
+theorem ord_gt {f : Format} (hf : Shape f) (a b : Nat) :
     Ieee.lt f b a = decide (ordI (Ieee.cmp f a b) = 1) := by
   rw [ord_lt, ord_swap hf]
   have := ord_range (Ieee.cmp f a b)
   congr 1; simp only [eq_iff_iff]; split <;> omega
 
-theorem ord_ge {f : Format} (hf : Fits f) (a b : Nat) :
+theorem ord_ge {f : Format} (hf : Shape f) (a b : Nat) :
     Ieee.le f b a = decide (ordI (Ieee.cmp f a b) = 0 ∨ ordI (Ieee.cmp f a b) = 1) := by
   rw [ord_le, ord_swap hf]
   have := ord_range (Ieee.cmp f a b)
   congr 1; simp only [eq_iff_iff]; split <;> omega
 
-theorem nonzero_eq {f : Format} (hf : Fits f) (a : Nat) : Ieee.nonzero f a = decide (magF f a ≠ 0) := by
+theorem nonzero_eq {f : Format} (hf : Shape f) (a : Nat) : Ieee.nonzero f a = decide (magF f a ≠ 0) := by
   have h := cls_mag hf a
   have hp : 0 < f.emask * 2 ^ f.mbits := Nat.mul_pos (by have := hf.emask; omega) (two_pow_pos _)
   unfold Ieee.nonzero
@@ -342,9 +342,9 @@ theorem lt32 {a : Nat} (h : (toV .uint a).good 0) : a < 4294967296 := by simpa [
 theorem lt64 {a : Nat} (h : (toV .ullong a).good 0) : a < 18446744073709551616 := by
   simpa [toV, V.good] using h
 theorem xor32 {b : Nat} (h : b < 4294967296) : b ^^^ 2147483648 = Ieee.neg binary32 b :=
-  neg_xor fits32 (w32 ▸ h)
+  neg_xor fits32.shape (w32 ▸ h)
 theorem xor64 {b : Nat} (h : b < 18446744073709551616) : b ^^^ 9223372036854775808 = Ieee.neg binary64 b :=
-  neg_xor fits64 (w64 ▸ h)
+  neg_xor fits64.shape (w64 ▸ h)
 
 include hF
 
@@ -355,7 +355,7 @@ theorem add32_ok (h : F.p "__safecc_fp_add" = some addS) :
   wrap2 (fun a b => Ieee.add binary32 a b) rfl (by decide) (.inl rfl) toV_uint (fun _ _ => rfl)
     fun a b ha hb => wp_body hF (by
       have ha := lt32 ha; have hb := lt32 hb
-      have hw := add_width fits32 (w32 ▸ ha) (w32 ▸ hb)
+      have hw := add_width fits32.shape (w32 ▸ ha) (w32 ▸ hb)
       rw [w32] at hw
       vc [Core.add32, h, addS, binS, okF32, fmt32, w32, toV, Nat.mod_eq_of_lt hw]
       exact ⟨ha, hb⟩) trivial rfl
@@ -365,11 +365,11 @@ theorem sub32_ok (h : F.p "__safecc_fp_add" = some addS) :
   wrap2 (fun a b => Ieee.sub binary32 a b) rfl (by decide) (.inl rfl) toV_uint (fun _ _ => rfl)
     fun a b ha hb => wp_body hF (by
       have ha := lt32 ha; have hb := lt32 hb
-      have hn := neg_width fits32 (w32 ▸ hb)
-      have hw := add_width fits32 (w32 ▸ ha) hn
+      have hn := neg_width fits32.shape (w32 ▸ hb)
+      have hw := add_width fits32.shape (w32 ▸ ha) hn
       rw [w32] at hw hn
       vc [Core.sub32, h, addS, binS, okF32, fmt32, w32, toV, xor32 hb, Nat.mod_eq_of_lt hw,
-        sub_eq fits32]
+        sub_eq fits32.shape]
       exact ⟨ha, hn⟩) trivial rfl
 
 theorem mul32_ok (h : F.p "__safecc_fp_mul" = some mulS) :
@@ -377,7 +377,7 @@ theorem mul32_ok (h : F.p "__safecc_fp_mul" = some mulS) :
   wrap2 (fun a b => Ieee.mul binary32 a b) rfl (by decide) (.inl rfl) toV_uint (fun _ _ => rfl)
     fun a b ha hb => wp_body hF (by
       have ha := lt32 ha; have hb := lt32 hb
-      have hw := mul_width fits32 a b
+      have hw := mul_width fits32.shape a b
       rw [w32] at hw
       vc [Core.mul32, h, mulS, binS, okF32, fmt32, w32, toV, Nat.mod_eq_of_lt hw]
       exact ⟨ha, hb⟩) trivial rfl
@@ -387,7 +387,7 @@ theorem div32_ok (h : F.p "__safecc_fp_div" = some divS) :
   wrap2 (fun a b => Ieee.div binary32 a b) rfl (by decide) (.inl rfl) toV_uint (fun _ _ => rfl)
     fun a b ha hb => wp_body hF (by
       have ha := lt32 ha; have hb := lt32 hb
-      have hw := div_width fits32 a b
+      have hw := div_width fits32.shape a b
       rw [w32] at hw
       vc [Core.div32, h, divS, binS, okF32, fmt32, w32, toV, Nat.mod_eq_of_lt hw]
       exact ⟨ha, hb⟩) trivial rfl
@@ -405,9 +405,9 @@ theorem sub64_ok (h : F.p "__safecc_fp_add" = some addS) :
   wrap2 (fun a b => Ieee.sub binary64 a b) rfl (by decide) (.inr rfl) toV_ullong (fun _ _ => rfl)
     fun a b ha hb => wp_body hF (by
       have ha := lt64 ha; have hb := lt64 hb
-      have hn := neg_width fits64 (w64 ▸ hb)
+      have hn := neg_width fits64.shape (w64 ▸ hb)
       rw [w64] at hn
-      vc [Core.sub64, h, addS, binS, okF64, fmt64, w64, toV, xor64 hb, sub_eq fits64]
+      vc [Core.sub64, h, addS, binS, okF64, fmt64, w64, toV, xor64 hb, sub_eq fits64.shape]
       exact ⟨ha, hn⟩) trivial rfl
 
 theorem mul64_ok (h : F.p "__safecc_fp_mul" = some mulS) :
@@ -465,7 +465,7 @@ theorem gt32_ok (h : F.p "__safecc_fp_cmp" = some cmpS) :
   wrap2 (fun a b => if Ieee.lt binary32 b a then 1 else 0) rfl (by decide) (.inl rfl) toV_int
     (fun _ _ => rfl) fun a b ha hb => wp_body hF (by
       have ha := lt32 ha; have hb := lt32 hb
-      vc [Core.gt32, h, cmpS, binS, okF32, fmt32, w32, toV, ord_gt fits32]
+      vc [Core.gt32, h, cmpS, binS, okF32, fmt32, w32, toV, ord_gt fits32.shape]
       exact ⟨ha, hb⟩) trivial rfl
 
 theorem eq64_ok (h : F.p "__safecc_fp_cmp" = some cmpS) :
@@ -505,7 +505,7 @@ theorem gt64_ok (h : F.p "__safecc_fp_cmp" = some cmpS) :
   wrap2 (fun a b => if Ieee.lt binary64 b a then 1 else 0) rfl (by decide) (.inr rfl) toV_int
     (fun _ _ => rfl) fun a b ha hb => wp_body hF (by
       have ha := lt64 ha; have hb := lt64 hb
-      vc [Core.gt64, h, cmpS, binS, okF64, fmt64, w64, toV, ord_gt fits64]
+      vc [Core.gt64, h, cmpS, binS, okF64, fmt64, w64, toV, ord_gt fits64.shape]
       exact ⟨ha, hb⟩) trivial rfl
 
 theorem ge32_ok (h : F.p "__safecc_fp_cmp" = some cmpS) :
@@ -521,7 +521,7 @@ theorem ge32_ok (h : F.p "__safecc_fp_cmp" = some cmpS) :
       vc
       refine wp_ret hF _ ⟨by vc, rfl, by vc⟩ ⟨?_, rfl⟩
       vc
-      simp only [ord_ge fits32, decide_eq_true_eq]
+      simp only [ord_ge fits32.shape, decide_eq_true_eq]
 
 theorem ge64_ok (h : F.p "__safecc_fp_cmp" = some cmpS) :
     POk F Core.ge64 (wrapS "ge64" .int [.ullong, .ullong]) :=
@@ -536,7 +536,7 @@ theorem ge64_ok (h : F.p "__safecc_fp_cmp" = some cmpS) :
       vc
       refine wp_ret hF _ ⟨by vc, rfl, by vc⟩ ⟨?_, rfl⟩
       vc
-      simp only [ord_ge fits64, decide_eq_true_eq]
+      simp only [ord_ge fits64.shape, decide_eq_true_eq]
 
 theorem nz32_ok : POk F Core.nz32 (wrapS "nz32" .int [.uint]) :=
   wrap1 rfl (by decide) toV_int fun a ta ha r hr => by
@@ -546,7 +546,7 @@ theorem nz32_ok : POk F Core.nz32 (wrapS "nz32" .int [.uint]) :=
     subst hr
     have hm : n &&& 2147483647 = magF binary32 n := and_mask (n := 31) (by decide)
     refine ⟨trivial, wp_body hF ?_ trivial rfl⟩
-    vc [Core.nz32, toV, nonzero_eq fits32, hm]
+    vc [Core.nz32, toV, nonzero_eq fits32.shape, hm]
 
 theorem nz64_ok : POk F Core.nz64 (wrapS "nz64" .int [.ullong]) :=
   wrap1 rfl (by decide) toV_int fun a ta ha r hr => by
@@ -556,7 +556,7 @@ theorem nz64_ok : POk F Core.nz64 (wrapS "nz64" .int [.ullong]) :=
     subst hr
     have hm : n &&& 9223372036854775807 = magF binary64 n := and_mask (n := 63) (by decide)
     refine ⟨trivial, wp_body hF ?_ trivial rfl⟩
-    vc [Core.nz64, toV, nonzero_eq fits64, hm]
+    vc [Core.nz64, toV, nonzero_eq fits64.shape, hm]
 
 /-! Conversions between the formats (§6.3.1.5). -/
 
@@ -578,7 +578,7 @@ theorem d2f_ok (h : F.p "__safecc_fp_conv" = some convS) :
     simp only [V.val, Elab.Fp.evalInt, Int.toNat_natCast, Option.some.injEq,
       Prod.mk.injEq, true_and] at hr
     subst hr
-    have hw := convert_width (f := binary64) fits32 n
+    have hw := convert_width (f := binary64) fits32.shape n
     rw [w32] at hw
     refine ⟨trivial, wp_body hF ?_ trivial rfl⟩
     vc [Core.d2f, toV, h, convS, okF32, okF64, fmt32, fmt64, w64, Nat.mod_eq_of_lt hw]
@@ -659,7 +659,7 @@ theorem i2f_ok (h : F.p "__safecc_fp_ofint" = some ofintS) :
     obtain ⟨n, rfl⟩ := hasI64 ta
     simp only [V.val, Elab.Fp.evalInt, Option.some.injEq, Prod.mk.injEq, true_and] at hr
     subst hr
-    have hw := round_width fits32 (n < 0) n.natAbs 0 false
+    have hw := round_width fits32.shape (n < 0) n.natAbs 0 false
     rw [w32] at hw
     refine ⟨trivial, wp_body hF ?_ trivial rfl⟩
     vc [Core.i2f, toV, h, ofintS, okF32, fmt32]
@@ -682,7 +682,7 @@ theorem u2f_ok (h : F.p "__safecc_fp_round" = some roundS) :
     obtain ⟨n, rfl⟩ := hasU64 ta
     simp only [V.val, Elab.Fp.evalInt, Option.some.injEq, Prod.mk.injEq, true_and] at hr
     subst hr
-    have hw := round_width fits32 false n 0 false
+    have hw := round_width fits32.shape false n 0 false
     rw [w32] at hw
     have e : Ieee.ofInt binary32 n = Ieee.round binary32 false n 0 := by
       unfold Ieee.ofInt; rw [show decide ((n : Int) < 0) = false by simp]; rfl
