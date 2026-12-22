@@ -189,6 +189,7 @@ import safecc.Front.Sem.ElabRun
 import safecc.Front.Sem.LInit
 import safecc.Front.Sem.LitNames
 import safecc.EndToEnd
+import safecc.EndToEndProgram
 import safecc.Front.Fp.Program
 import safecc.Front.Fp.Program128
 import safecc.Front.Wide

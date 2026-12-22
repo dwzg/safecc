@@ -460,7 +460,7 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: d0d7ac7f076214a4a05bdd32a26c4e764f1d94babbd9e15680dbfd95273a0447
+type-digest: a986a0f2953c398e4534f6b4af6abcc2c2f3c7dce9c82c6cc035d2d1cd865c34
 type:
     ∀ {t : safecc.Target},
       Or (Eq t safecc.Target.rv64) (Eq t safecc.Target.rv32) →
@@ -469,47 +469,44 @@ type:
           Eq (safecc.Front.Elab.elabProgram t tus guard) (Except.ok p) →
             Eq (safecc.Front.Elab.elabUnits t.dataModel tus guard) (Except.ok { fst := p0, snd := used }) →
               (List.map (fun (x : safecc.C.Fun safecc.C.Stmt) => x.name) p.funs).Nodup →
-                List.instMembership.mem p.composites safecc.Front.Elab.Fp.ldDef →
-                  ∀ {pf : safecc.C.Platform} {ctx : safecc.C.Ctx safecc.C.Stmt} {m0 : safecc.C.Mem}
-                    {mainPtr : safecc.C.Pointer},
-                    Eq (safecc.C.startProgram t p pf) (Except.ok { fst := ctx, snd := { fst := m0, snd := mainPtr } }) →
-                      And (safecc.Front.Fp.Base ctx m0)
-                        (∀ {name : String},
-                          List.instMembership.mem used name →
-                            ∀ {ty : safecc.C.CType} {ts : List safecc.C.CType},
-                              List.instMembership.mem safecc.Front.Fp.sigsQ
-                                  { fst := name, snd := { fst := ty, snd := ts } } →
-                                ∀ {args : List Int} {r : safecc.Front.Elab.Fp.Val},
-                                  Eq args.length ts.length →
-                                    (∀ (x : Prod safecc.C.CType Int),
-                                        List.instMembership.mem (ts.zip args) x →
-                                          safecc.Front.Fp.argOk ctx.dm x.fst x.snd) →
-                                      Eq (safecc.Front.Elab.Fp.eval name args) (Option.some r) →
-                                        Exists fun (q : safecc.C.Pointer) =>
-                                          And
-                                            (Eq (List.lookup (instHAppendOfAppend.hAppend "__safecc_fp_" name) ctx.funPtrs)
-                                              (Option.some q))
-                                            (∀ (m : safecc.C.Mem),
-                                              safecc.Front.Fp.Base ctx m →
-                                                Exists fun (N : Nat) =>
-                                                  Or
-                                                    (∀ (f : Nat),
-                                                      instLENat.le N f →
-                                                        Eq
-                                                          (safecc.C.Interp.callFun ctx f (ty.function ts Bool.false)
-                                                            (safecc.C.Value.ptr q)
-                                                            (List.zipWith safecc.Front.Fp.argVal ts args) m)
-                                                          (Except.error safecc.C.Stop.outOfMemory))
-                                                    (Exists fun (m' : safecc.C.Mem) =>
-                                                      And
-                                                        (∀ (f : Nat),
-                                                          instLENat.le N f →
-                                                            Eq
-                                                              (safecc.C.Interp.callFun ctx f (ty.function ts Bool.false)
-                                                                (safecc.C.Value.ptr q)
-                                                                (List.zipWith safecc.Front.Fp.argVal ts args) m)
-                                                              (Except.ok { fst := safecc.Front.Fp.resVal r, snd := m' }))
-                                                        (safecc.Front.Fp.After m m'))))
+                ∀ {pf : safecc.C.Platform} {ctx : safecc.C.Ctx safecc.C.Stmt} {m0 : safecc.C.Mem}
+                  {mainPtr : safecc.C.Pointer},
+                  Eq (safecc.C.startProgram t p pf) (Except.ok { fst := ctx, snd := { fst := m0, snd := mainPtr } }) →
+                    And (safecc.Front.Fp.Base ctx m0)
+                      (∀ {name : String},
+                        List.instMembership.mem used name →
+                          ∀ {ty : safecc.C.CType} {ts : List safecc.C.CType},
+                            List.instMembership.mem safecc.Front.Fp.sigsQ { fst := name, snd := { fst := ty, snd := ts } } →
+                              ∀ {args : List Int} {r : safecc.Front.Elab.Fp.Val},
+                                Eq args.length ts.length →
+                                  (∀ (x : Prod safecc.C.CType Int),
+                                      List.instMembership.mem (ts.zip args) x → safecc.Front.Fp.argOk ctx.dm x.fst x.snd) →
+                                    Eq (safecc.Front.Elab.Fp.eval name args) (Option.some r) →
+                                      Exists fun (q : safecc.C.Pointer) =>
+                                        And
+                                          (Eq (List.lookup (instHAppendOfAppend.hAppend "__safecc_fp_" name) ctx.funPtrs)
+                                            (Option.some q))
+                                          (∀ (m : safecc.C.Mem),
+                                            safecc.Front.Fp.Base ctx m →
+                                              Exists fun (N : Nat) =>
+                                                Or
+                                                  (∀ (f : Nat),
+                                                    instLENat.le N f →
+                                                      Eq
+                                                        (safecc.C.Interp.callFun ctx f (ty.function ts Bool.false)
+                                                          (safecc.C.Value.ptr q)
+                                                          (List.zipWith safecc.Front.Fp.argVal ts args) m)
+                                                        (Except.error safecc.C.Stop.outOfMemory))
+                                                  (Exists fun (m' : safecc.C.Mem) =>
+                                                    And
+                                                      (∀ (f : Nat),
+                                                        instLENat.le N f →
+                                                          Eq
+                                                            (safecc.C.Interp.callFun ctx f (ty.function ts Bool.false)
+                                                              (safecc.C.Value.ptr q)
+                                                              (List.zipWith safecc.Front.Fp.argVal ts args) m)
+                                                            (Except.ok { fst := safecc.Front.Fp.resVal r, snd := m' }))
+                                                      (safecc.Front.Fp.After m m'))))
 
 ## safecc.Front.Fp.eval_sig
 kind: theorem
@@ -528,6 +525,38 @@ type:
             Exists fun (v : Int) =>
               And (Eq r (safecc.Front.Elab.Fp.Val.int k v))
                 (Eq (safecc.Front.Elab.Fp.evalInt name args) (Option.some { fst := k, snd := v })))
+
+## safecc.Front.Fp.startProgram_core
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: d326f5de9832e8895733e32261cde032cbbe1ada5d3a61a11db442bb8637b0bb
+type:
+    ∀ {t : safecc.Target} {ld : Bool} {p : safecc.C.Program} {pf : safecc.C.Platform},
+      And (Eq t.dataModel.sizeofInt 4) (Eq t.dataModel.sizeofLongLong 8) →
+        safecc.Front.Fp.ProgOk ld p →
+          And
+            (Eq (safecc.C.startProgram t (safecc.Front.Elab.Fp.coreProgram p) pf)
+              (Except.map
+                (fun (r : Prod (safecc.C.Ctx safecc.C.Stmt) (Prod safecc.C.Mem safecc.C.Pointer)) =>
+                  { fst := safecc.Front.Fp.coreCtx r.fst, snd := r.snd })
+                (safecc.C.startProgram t p pf)))
+            (∀ (ctx : safecc.C.Ctx safecc.C.Stmt) (m : safecc.C.Mem) (q : safecc.C.Pointer),
+              Eq (safecc.C.startProgram t p pf) (Except.ok { fst := ctx, snd := { fst := m, snd := q } }) →
+                safecc.Front.Fp.CoreOk ld ctx)
+
+## safecc.Front.Fp.runMain_core
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 5f067e39f124f9195628b5355ae809ba32954531980de80bcfa724e9cac201ac
+type:
+    ∀ {t : safecc.Target} {ld : Bool} {p : safecc.C.Program} {pf : safecc.C.Platform},
+      And (Eq t.dataModel.sizeofInt 4) (Eq t.dataModel.sizeofLongLong 8) →
+        safecc.Front.Fp.ProgOk ld p →
+          ∀ {n : Nat} {r : Prod safecc.C.Value safecc.C.Mem},
+            Eq (safecc.C.runMain t p pf n) (Except.ok r) →
+              Eq (safecc.C.runMain t (safecc.Front.Elab.Fp.coreProgram p) pf n) (Except.ok r)
 
 ## safecc.C.Machine.runMain_iff
 kind: theorem
@@ -1440,6 +1469,70 @@ type:
                                               (And (Eq x v.toInt)
                                                 (Eq tr (safecc.C.Interp.deviceEvents o.pf m'.events.reverse))))
                                           (Not (L.Diverges s)))))
+
+## safecc.Front.Sem.elabProgram_compile_exit_init
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 5df6933a6a774232556a49c624278578fbdd95c324c1fb80409007836a237d4b
+type:
+    ∀ {t : safecc.Target} {tu : safecc.Front.Ast.TransUnit} {fs : List (Prod String safecc.Front.Sem.LFun)}
+      {os : List safecc.Front.Sem.LObj} {prog p0 : safecc.C.Program} {ly : safecc.Compiler.Layout}
+      {o : safecc.Compiler.Compiled} {ctx : safecc.C.Ctx safecc.C.Stmt} {m : safecc.C.Mem} {p : safecc.C.Pointer}
+      {img : safecc.Rv.Elf.Image} {s : safecc.Rv.State},
+      List.instMembership.mem safecc.Target.all t →
+        Eq
+            (safecc.Front.Sem.lunit t.dataModel o.pf.frame
+              (fun (x : String) => (List.lookup x ctx.globals).getD safecc.C.instInhabitedPointer.default)
+              { ids := fun (x : String) => Option.none } (safecc.Front.Ast.splitUnit tu))
+            (Option.some { fst := fs, snd := os }) →
+          (∀ (f : safecc.Front.Sem.LFun),
+              Eq (List.lookup "main" fs) (Option.some f) →
+                Or (Eq f.params List.nil)
+                  (Eq (List.map (fun (x : Prod String safecc.C.CType) => x.snd) f.params)
+                    (List.cons (safecc.C.CType.int safecc.C.IntKind.int)
+                      (List.cons safecc.Front.Sem.argvParamTy List.nil)))) →
+            Eq (safecc.Front.Elab.elabProgram t (List.cons { fst := "", snd := tu } List.nil)) (Except.ok prog) →
+              Eq (safecc.Front.Elab.elabUnit t.dataModel tu) (Except.ok { fst := p0, snd := List.nil }) →
+                Eq (safecc.Compiler.compile t prog ly) (Except.ok o) →
+                  Eq (safecc.C.startProgram t prog (safecc.Compiler.Stk.stackPlatform o.pf o.top))
+                      (Except.ok { fst := ctx, snd := { fst := m, snd := p } }) →
+                    Eq (safecc.Rv.Elf.parse o.file) (Option.some img) →
+                      safecc.Compiler.EmitProof.Loads img s →
+                        ∀ {m0 : safecc.C.Mem},
+                          safecc.Front.Sem.InitMem t.dataModel t.xlen (safecc.Compiler.Stk.stackPlatform o.pf o.top)
+                              (instHAppendOfAppend.hAppend os (safecc.Front.Sem.argvObjs (List.lookup "main" fs)))
+                              (safecc.Front.Sem.startFuns fs) m0 →
+                            Exists fun (m1 : safecc.C.Mem) =>
+                              And
+                                (Eq
+                                  (safecc.Front.Sem.linitObjs t.dataModel
+                                    (fun (x : String) =>
+                                      (List.lookup x ctx.globals).getD safecc.C.instInhabitedPointer.default)
+                                    os m0)
+                                  (Except.ok m1))
+                                (∀ (v : safecc.Front.Sem.SV) (m' : safecc.C.Mem),
+                                  safecc.Front.Sem.LProg.Returns t.dataModel
+                                      { funs := fun (g : String) => List.lookup g fs, room := o.pf.frameRoom, objs := os,
+                                        startFrame := o.pf.frame ".start" }
+                                      ((fun (x : safecc.C.Ident) =>
+                                          (List.lookup x ctx.globals).getD safecc.C.instInhabitedPointer.default)
+                                        ".argv")
+                                      (safecc.Front.Sem.lprotect
+                                        (fun (x : String) =>
+                                          (List.lookup x ctx.globals).getD safecc.C.instInhabitedPointer.default)
+                                        os m1)
+                                      v m' →
+                                    And (t.dataModel.inRange safecc.C.IntKind.int v.toInt)
+                                      (∀ (I : safecc.Rv.Input),
+                                        let L := safecc.Rv.eflts ((safecc.Compiler.Compiled.cfg t o).withInput I);
+                                        And (L.Safe s)
+                                          (And
+                                            (∀ (x : Int) (tr : List safecc.C.Event),
+                                              Iff (L.Terminates s x tr)
+                                                (And (Eq x v.toInt)
+                                                  (Eq tr (safecc.C.Interp.deviceEvents o.pf m'.events.reverse))))
+                                            (Not (L.Diverges s)))))
 
 ## safecc.Front.Sem.elabUnit_linitObjs
 kind: theorem
@@ -2464,6 +2557,32 @@ body:
     fun (used : List String) =>
       (safecc.Front.Fp.needs (List.map (fun (x : safecc.C.Ident) => instHAppendOfAppend.hAppend "__safecc_fp_" x) used)
           safecc.Front.Fp.Core.funs).snd
+
+## safecc.Front.Fp.ProgOk
+kind: def
+universes: []
+axioms: propext
+type-digest: 47ae540eefc45ca8af3e0ed22b31b15ab667fc4dd0614d58f5c205b63781c13f
+body-digest: fb0257655ee48d45c83459993c517427ff998d00974b433537f27da8024180ab
+type:
+    Bool → safecc.C.Program → Prop
+body:
+    fun (ld : Bool) (p : safecc.C.Program) =>
+      And (Eq (safecc.Front.Fp.typesOk ld p) Bool.true)
+        (Eq ld Bool.true →
+          Exists fun (ds : List safecc.C.CompositeDef) => Eq p.composites (List.cons safecc.Front.Elab.Fp.ldDef ds))
+
+## safecc.Front.Elab.Fp.coreTy
+kind: def
+universes: []
+axioms: propext
+type-digest: 183934d401c46ba64d47541ef207022ba97407412fca189632460f61a06e982d
+body-digest: 9e022590f934a5989598857c15719e721ca61ef2c87e7afac97b94ece5075384
+body-aux: safecc.Front.Elab.Fp.coreTy._f, safecc.Front.Elab.Fp.coreTy._sparseCasesOn_1, safecc.Front.Elab.Fp.coreTy.coreTys._f, safecc.Front.Elab.Fp.coreTy.coreTys.match_1, safecc.Front.Elab.Fp.coreTy.match_1
+type:
+    safecc.C.CType → safecc.C.CType
+body:
+    fun (x : safecc.C.CType) => x.brecOn safecc.Front.Elab.Fp.coreTy._f safecc.Front.Elab.Fp.coreTy.coreTys._f
 
 ## safecc.C.Ieee.decode
 kind: def

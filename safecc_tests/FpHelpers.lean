@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Fp.Correct128
+import safecc.Front.Fp.Map
 import safecc.Front.Elab.Link
 
 /-!
@@ -155,5 +156,31 @@ def hasLd (name : String) (srcs : List String) : Bool :=
 #guard hasLd "mul128" ["int g(void) { return 0; }\n",
   "int g(void);\nint main(void) { long double x = g(); return x * x != 0; }\n"]
 #guard hasLd "sub128" ["struct s { long double x; } u;\nint main(void) { return (int)(u.x - 1); }\n"]
+
+/-! ## Objects of floating type in the core language
+
+The program before `Elab.Fp.coreProgram` runs too: an object of floating
+type is one of its encoding (`runMain_core`). -/
+
+/-- What the program of the source returns from `main` before and after
+the floating types are replaced. -/
+def both (src : String) : Option (Except Stop Int × Except Stop Int) := do
+  let tu ← (Id.run (parseFile .rv64 (fun _ => (none : Option String)) "t.c" src)).toOption
+  let (p, _) ← (elabUnit Target.rv64.dataModel tu).toOption
+  return (runProgram .rv64 p 1000 {}, runProgram .rv64 (Fp.coreProgram p) 1000 {})
+
+def returns (src : String) (v : Int) : Bool :=
+  match both src with
+  | some (.ok a, .ok b) => a == v && b == v
+  | _ => false
+
+-- 1.5 is 0x3ff8000000000000 and 0x3fc00000 (IEC 60559)
+#guard returns "union { double d; unsigned long long u; } x;\nint main(void) { double y = 1.5; x.d = y; return (int)(x.u >> 48); }\n" 0x3ff8
+#guard returns "union { float f; unsigned u; } x;\nfloat id(float f) { return f; }\nint main(void) { x.f = id(1.5f); return (int)(x.u >> 16); }\n" 0x3fc0
+#guard returns "struct s { char c; double d; } a[2];\nint main(void) { a[1].d = 2.0; struct s b = a[1]; union { double d; unsigned long long u; } x; x.d = b.d; return (int)(x.u >> 60) + (int)sizeof a; }\n" 36
+-- the check of `elabProgram` is not trivial
+#guard Front.Fp.ldOk {} [] && !Front.Fp.ldOk {} ["add128"]
+#guard !Front.Fp.ldOk { globals := [{ name := "x", ty := .float .longDouble }] } []
+#guard Front.Fp.ldOk { composites := [Fp.ldDef], globals := [{ name := "x", ty := .float .longDouble }] } ["add128"]
 
 end FpHelpersTests

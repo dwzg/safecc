@@ -1093,15 +1093,16 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      `float` and `double` (`safecc.Front.Fp.Correct`, `fp_correct`) and
      those for `long double` (`safecc.Front.Fp.Correct128`,
      `fp_correct128`), and so in the programs of `elabProgram`
-     (`fp_program`, `fp_program128`; the second assumes that the program
-     has the structure `Fp.ldDef`, which `link` adds where the type
-     occurs). A program gets the functions as terms of the core
+     (`fp_program`, `fp_program128`). Replacing the floating types by
+     those of their encodings keeps what a program does
+     (`safecc.Front.Fp.Map`, `runMain_core`), so the end-to-end theorem
+     holds for the program that is compiled, if it uses none of the
+     functions (`safecc.EndToEndProgram`). A program gets the functions as terms of the core
      language (`safecc.Front.Fp.Helpers`), which
      `scripts/fp-helpers.lean` writes from the C text and
      `safecc_tests/FpHelpers.lean` compares with its elaboration.
    - *To prove.* Floating types in the surface semantics, with the
-     model as their meaning; and that a program that uses a function for
-     `long double` has `Fp.ldDef`.
+     model as their meaning ([09-floats.md](09-floats.md)).
    - *Open: speed.* Every operation is a call. In the interpreter a
      floating operation makes some 65 allocations, and its memory is
      quadratic in their number (stage 6): 400 operations take a minute
