@@ -196,6 +196,12 @@ theorem says nothing, although the program is valid C.
 \item Pointer subtraction is undefined when the distance does not fit
   \lean{ptrdiff_t}, an implementation limit written into the source
   semantics, as GCC and Clang have it.
+\item Reading a member of a structure value that is no lvalue, as in
+  \lean{(a = b).x}, is undefined in a memory with an object whose
+  addresses do not fit a pointer (\lean{addrsOk}). No run reaches such a
+  memory, since the start-up bounds the addresses and every allocation
+  keeps the bound; but this is not yet proved for whole runs, and C has no
+  such condition. It is to become an invariant of the proofs.
 \end{itemize}
 
 \paragraph{Restating the implementation.} In three places the surface

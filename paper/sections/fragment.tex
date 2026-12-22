@@ -23,9 +23,11 @@ Expressions & Integer and pointer arithmetic, comparisons, \lean{&},
   pointers included; casts between integer types, between object pointer
   types, between integers and pointers (TS~6010 exposure), and to
   \lean{void}; null pointer constants; \lean{void *} and its implicit
-  conversions; \lean{sizeof} and \lean{_Alignof}; compound
+  conversions; \lean{sizeof} and \lean{_Alignof}; members of the
+  result of an assignment, \lean{?:} or a comma; compound
   literals in functions; integer constant
-  expressions as the elaborator folds them.\\
+  expressions as the elaborator folds them, with \lean{sizeof} of what is
+  in scope.\\
 Calls & Functions with prototypes returning an integer, a pointer, a
   structure or union, or \lean{void}, with arguments in registers and
   structures and unions passed by value; recursion and mutual recursion
