@@ -1115,4 +1115,117 @@ theorem lunit_distinct {σ : PEnv} {tu : Ast.TransUnit} {fs : List (String × LF
     (os.map (·.name)).Nodup ∧ ∀ y ∈ fs.map (·.1), ∀ o ∈ os, y ≠ o.name :=
   lunitA_distinct (lunit_some h).2 (accOk_scratch (lunit_some h).1) (by simp)
 
+/-! ## The functions in scope of the initializers -/
+
+/-- The identifiers `σ` that denote functions denote functions of `fns`. -/
+def FnsIn (fns : List String) (σ : PEnv) : Prop :=
+  ∀ x g r ps, σ.ids x = some (.fn g r ps) → g ∈ fns
+
+theorem FnsIn.bind {F : List String} {σ : PEnv} (h : FnsIn F σ) {x : String} {d : PDen}
+    (hd : ∀ g r ps, d = .fn g r ps → g ∈ F) : FnsIn F (σ.bind x d) := by
+  intro y g r ps hy
+  simp only [PEnv.bind] at hy
+  split at hy
+  · cases hy; exact hd _ _ _ rfl
+  · exact h y g r ps hy
+
+theorem FnsIn.enum {F : List String} {σ σ1 : PEnv} {d : Ast.Decl} (h : FnsIn F σ)
+    (hd : lenumDecl dm σ d = some σ1) : FnsIn F σ1 := by
+  intro y g r ps hy
+  obtain ⟨o, -, h2⟩ := lenumDecl_ids hd
+  rcases h2 y with h2 | ⟨v, h2⟩
+  · rw [h2] at hy; exact h y g r ps hy
+  · rw [h2] at hy; cases hy
+
+theorem FnsIn.of_ids {F : List String} {σ σ1 : PEnv} (h : FnsIn F σ) (hi : σ1.ids = σ.ids) :
+    FnsIn F σ1 := by
+  intro y g r ps hy; rw [hi] at hy; exact h y g r ps hy
+
+/-- The objects of a translation unit see only functions that it defines
+(§6.9p5; `lunitA` takes no other declaration of a function): where those
+in scope `σ` and those that the objects so far see are of `F`, which has
+the functions the rest of the unit defines. -/
+theorem lunitA_fnsIn {F : List String} :
+    ∀ {σ : PEnv} {os : List (LObj × Bool)} {tu : Ast.TransUnit} {fs : List (String × LFun)}
+      {os' : List LObj},
+    lunitA dm frame ptrs σ os tu = some (fs, os') → (∀ g ∈ fs.map (·.1), g ∈ F) → FnsIn F σ →
+      (∀ p ∈ os, FnsIn F p.1.σ) → ∀ o ∈ os', FnsIn F o.σ
+  | σ, _, [], fs, os', h, _, _, hos, o, ho => by
+    obtain ⟨-, -, rfl⟩ := lunitA_nil h
+    rw [List.mem_map] at ho
+    obtain ⟨p, hp, rfl⟩ := ho
+    exact hos p (List.mem_filter.1 hp).1
+  | σ, os, .decl _ _ :: _, fs, os', h, hF, hσ, hos, o, ho => by
+    have hobj : ∀ {σ1 σ2 : PEnv} {os2 : List (LObj × Bool)} {x : String} {t : CType} {c : Bool}
+        {init : Option Ast.Init} {ext : Bool},
+        lobjDecl dm ptrs σ1 os x t c init ext = some (σ2, os2) → FnsIn F σ1 →
+        FnsIn F σ2 ∧ ∀ p ∈ os2, FnsIn F p.1.σ := by
+      intro σ1 σ2 os2 x t c init ext hd hs1
+      have hb : ∀ {T : CType} {c : Bool} {p : Pointer}, FnsIn F (σ1.bind x (.obj T c p)) :=
+        hs1.bind (fun _ _ _ e => by cases e)
+      rcases lobjDecl_some hd with ⟨-, -, -, -, -, -, rfl, rfl⟩ |
+        ⟨T0, p0, -, -, -, -, -, -, rfl, rfl⟩
+      · refine ⟨hb, fun p hp => ?_⟩
+        rcases List.mem_append.1 hp with hp | hp
+        · exact hos p hp
+        · simp only [List.mem_singleton] at hp
+          subst hp; exact hb
+      · refine ⟨hb, fun p hp => ?_⟩
+        obtain ⟨q, hq, rfl⟩ := List.mem_map.1 hp
+        unfold lupd
+        split
+        · dsimp only
+          split
+          · exact hos q hq
+          · exact hb
+        · exact hos q hq
+    rcases lunitA_decl h with ⟨x, _, _, _, ⟨hx, -, h1, f, hl, -⟩ | ⟨_, _, h1⟩⟩ |
+      ⟨σ1, x, t, c, init, ext, σ2, os2, hld, hd, h1⟩ | ⟨σ1, _, _, ht, h1⟩ |
+      ⟨σ1, _, _, _, he, -, -, h1⟩ | ⟨x, t, c, _, _, _, _, _, hx, h1⟩ |
+      ⟨σ1, x, t, c, _, _, _, _, _, htt, hx, h1⟩ |
+      ⟨σ1, x, t, c, init, σ2, os2, heo, -, hd, h1⟩ | ⟨x, t, c, _, _, hx, -, -, h1⟩ |
+      ⟨x, t, c, _, _, hx, -, h1⟩ | ⟨-, h1⟩
+    · refine lunitA_fnsIn h1 hF (hσ.bind fun g r ps e => ?_) hos o ho
+      cases e
+      obtain ⟨l1, l2, e, -⟩ := List.lookup_eq_some_iff.1 hl
+      exact hF _ (List.mem_map.2 ⟨(x, f), by simp [e], rfl⟩)
+    · exact lunitA_fnsIn h1 hF hσ hos o ho
+    · obtain ⟨h2, h3⟩ := hobj hd (hσ.of_ids hld.ids.1)
+      exact lunitA_fnsIn h1 hF h2 h3 o ho
+    · exact lunitA_fnsIn h1 hF (hσ.of_ids (ltagDecl_ids ht).1) hos o ho
+    · exact lunitA_fnsIn h1 hF (hσ.enum he) hos o ho
+    · exact lunitA_fnsIn h1 hF (hσ.bind (fun _ _ _ e => by cases e)) hos o ho
+    · exact lunitA_fnsIn h1 hF ((hσ.of_ids (ltagTdef_ids htt).1).bind (fun _ _ _ e => by cases e))
+        hos o ho
+    · obtain ⟨o0, it0, c0, d0, -, he, -, -⟩ := lenumObj_some heo
+      obtain ⟨h2, h3⟩ := hobj hd (hσ.enum he)
+      exact lunitA_fnsIn h1 hF h2 h3 o ho
+    · refine lunitA_fnsIn h1 hF hσ (fun p hp => ?_) o ho
+      rcases List.mem_append.1 hp with hp | hp
+      · exact hos p hp
+      · simp only [List.mem_singleton] at hp
+        subst hp; exact hσ
+    · exact lunitA_fnsIn h1 hF hσ hos o ho
+    · exact lunitA_fnsIn h1 hF hσ hos o ho
+  | σ, _, .fn .. :: _, _, _, h, hF, hσ, hos, o, ho => by
+    obtain ⟨_, x, ret, params, _, _, _, _, _, h1, _, rfl⟩ := lunitA_fn h
+    have hb : FnsIn F (σ.bind x (.fn x ret (params.map (·.2)))) := hσ.bind fun g r ps e => by
+      cases e
+      exact hF _ (List.mem_cons_self ..)
+    exact lunitA_fnsIn h1 (fun g hg => hF g (List.mem_cons_of_mem _ hg))
+      (hb.of_ids (by rw [tagsS_ids])) hos o ho
+
+/-- The objects of a translation unit see only functions it defines. -/
+theorem lunit_fnsIn {tu : Ast.TransUnit} {fs : List (String × LFun)} {os : List LObj}
+    (h : lunit dm frame ptrs { ids := fun _ => none } tu = some (fs, os)) :
+    ∀ o ∈ os, FnsIn (fs.map (·.1)) o.σ := by
+  have h0 : FnsIn (fs.map (·.1)) (withScratch { ids := fun _ => none } (ptrs scratchId)) :=
+    FnsIn.bind (σ := { ids := fun _ => none }) (fun _ _ _ _ h => by cases h)
+      (fun _ _ _ e => by cases e)
+  refine lunitA_fnsIn (lunit_some h).2 (fun _ h => h) h0 fun p hp => ?_
+  simp only [List.mem_singleton] at hp
+  subst hp
+  exact FnsIn.bind (σ := { ids := fun _ => none }) (fun _ _ _ _ h => by cases h)
+      (fun _ _ _ e => by cases e)
+
 end safecc.Front.Sem

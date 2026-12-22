@@ -499,7 +499,8 @@ theorem elabUnit_linitObjs {t : Target} {pf : Platform} {frame : String → Nat}
   obtain ⟨hps, hdm⟩ := psane_target ht
   obtain ⟨m0', hi', hz, -⟩ := elabUnit_runStaticM hps hdm hu hmain he hst hfr
   obtain rfl : m0' = m0 := Option.some.inj (hi'.symm.trans hi)
-  exact linitObjs_init hu hi hz (fun o ho => List.mem_append_left _ ho)
+  exact linitObjs_init hu (fun g hg => List.mem_append_left _ hg) hi hz
+    (fun o ho => List.mem_append_left _ ho)
     (Nat.le_of_eq (xlen_target ht))
 
 /-- **The C source to the process, from the memory the source defines,
