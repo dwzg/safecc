@@ -987,7 +987,8 @@ converted to each other by assignment and by passing an argument
 second and third operands of a conditional operator with a first
 operand of scalar type (§6.5.15p2, `condTy`) are two integers, a value
 of their common type (§6.5.15p5), two pointers, a value of the pointer
-type `condPtr` gives (§6.5.15p3, p6), or a pointer and a null pointer
+type `condPtr` gives (§6.5.15p3, p6; two pointers to functions point to
+the same type), or a pointer and a null pointer
 constant, a value of the type of the pointer (§6.5.15p3, p6). The
 operand of `!` and the operands of `&&` and `||` are of scalar types,
 integer or pointer (`testTy`), and the result an `int` (§6.5.3.3p1, p5,
@@ -1100,7 +1101,7 @@ def qty : Ast.Expr → Option Cl
       match condTy cc.vt, ca.vt, cb.vt with
       | .int _, .int ka, .int kb => some (.rv (.int (dm.commonKind ka kb)))
       | .int _, .pointer qa ta, .pointer qb tb =>
-        if !funTy ta && !funTy tb then
+        if !funTy ta && !funTy tb || ta == tb then
           (condPtr qa ta qb tb (voidNull dm σ a) (voidNull dm σ b)).map Cl.rv
         else none
       | .int _, .pointer qa ta, .int _ =>

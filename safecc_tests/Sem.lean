@@ -4098,4 +4098,53 @@ example (m : Mem) : derefFn m (.ptr .null) = .error .notAFunction := rfl
 -- `*f` is no lvalue (§6.5.16p2)
 #guard bothReject "int h(int (*f)(int)) { *f = f; return 0; } int main(void) { return 0; }"
 
+/-! ## Objects and typedef names of pointer-to-function type (§6.7.6.1, §6.7.8) -/
+
+-- a typedef name of a pointer-to-function type, as the type of a
+-- parameter, of a definition and of a declaration, of an object, of the
+-- elements of an array and of the result of a function (§6.7.8p3)
+def fnPtrTypedefs : String := "typedef int (*op)(int, int); typedef void (*const act)(int *);
+static int add(int a, int b) { return a + b; } static int sub(int a, int b) { return a - b; }
+static void inc(int *p) { ++*p; }
+static int apply(op f, int a, int b); static op pick(int w) { return w ? add : sub; }
+static int apply(op f, int a, int b) { return f(a, b); }
+int main(void) { op f = add; act g = inc; op t[2] = {sub, add}; int r = apply(f, 3, 4); f = pick(0);
+  g(&r); { typedef int (*op)(int, int); op h = f; r = r * 10 + h(9, 4); }
+  return r * 2 + t[1](1, 1) + (*t)(5, 4) + pick(1)(2, 2) + (r = f(1, 1), r); }"
+#guard lunitOf fnPtrTypedefs == some ["add", "sub", "inc", "pick", "apply", "main"]
+#guard coreRun fnPtrTypedefs == some 177
+-- `?:` with two pointers to functions of the same type (§6.5.15p3), and of
+-- different types
+#guard lunitOf "int f(void) { return 1; } int g(void) { return 2; } int main(void) { return (f ? g : f)() * 10 + (0 ? &g : *f)(); }" ==
+  some ["f", "g", "main"]
+#guard coreRun "int f(void) { return 1; } int g(void) { return 2; } int main(void) { return (f ? g : f)() * 10 + (0 ? &g : *f)(); }" ==
+  some 21
+#guard bothReject "int f(void) { return 1; } int g(int a) { return a; } int main(void) { return !(1 ? f : g); }"
+-- objects declared as pointers to functions, arrays of them and pointers
+-- to such pointers (§6.7.6.1, §6.7.6.2, §6.7.6.3), in blocks and at file
+-- scope, where they are null pointers at first (§6.7.9p10)
+def fnPtrObjects : String := "int add(int a, int b) { return a + b; } int one(void) { return 1; }
+void set(int *p) { *p = 5; }
+int (*gf)(int, int); static int (*gt[2])(void); int (**gp)(int, int) = &gf;
+int main(void) { int (*f)(int, int) = add; int (*const k)(void) = one; void (*s)(int *); int x;
+  int (*t[3])(int, int) = {add, f}; int (**pp)(int, int) = t + 1;
+  s = set; s(&x); gf = f; gt[1] = one; if (gt[0] || t[2]) return 0;
+  for (int (*q)(void) = k; x < 7; x += q()) ;
+  return f(x, 1) + (*pp)(2, 2) + (**gp)(3, 3) + gt[1]() + (*k)(); }"
+#guard lunitOf fnPtrObjects == some ["add", "one", "set", "main"]
+#guard coreRun fnPtrObjects == some 20
+-- a call through an object that holds a null pointer is undefined
+-- (§6.5.2.2p1), and so is one through an object that is not initialized
+#guard lunitOf "int (*g)(void); int main(void) { return g(); }" == some ["main"]
+#guard coreRun "int (*g)(void); int main(void) { return g(); }" == none
+#guard coreRun "int main(void) { int (*g)(void); return g(); }" == none
+-- a `const` pointer to a function is not modified (§6.5.16p2), and the
+-- function is of the type the pointer points to (§6.5.16.1p1)
+#guard bothReject "int f(void) { return 1; } int main(void) { int (*const g)(void) = f; g = f; return 0; }"
+#guard bothReject "int f(void) { return 1; } int main(void) { int (*g)(int) = f; return 0; }"
+#guard bothReject "typedef int (*op)(int); int f(void) { return 1; } int main(void) { op g; g = f; return 0; }"
+-- without a prototype, or with `, ...`, the pointer is outside
+#guard lunitOf "int f() { return 1; } int main(void) { int (*g)() = f; return g(); }" == none
+#guard lunitOf "int main(void) { int (*g)(int, ...) = 0; return !g; }" == none
+
 end SemTests

@@ -120,6 +120,7 @@ theorem elabDecl_fileObj {ec : String → Option Int} {st : String → Option (C
     (hsp : ∀ info s1, elabSpecs fuel specs s0 = .ok (info, s1) → s1 = s ∧
       ∀ ps t0 c0, lbaseP st td specs' ps = some (t0, c0) →
         info = { ty := { ty := t0, const := c0 }, storage := stg })
+    (ht : TagsOk st s) (htd : TdOk td s.ids)
     (hone0 : s0.ids.length ≤ 1) (hft : isFunc t = false)
     (hln : ∀ cn s1, linkName x stg false s = .ok (cn, s1) → cn = x ∧ s1 = { s with links := lk })
     (h : elabDecl (.decl specs ds) s0 = .ok (out, s')) :
@@ -135,7 +136,8 @@ theorem elabDecl_fileObj {ec : String → Option Int} {st : String → Option (C
           .ok ((items, ty'), s9) ∧
         declareObj x x { ty := ty', const := c } (some items) false s9 = .ok (T2, s10) ∧
         s' = { s10 with ids := bindIds s10.ids x (.var x T2 true) } := by
-  obtain ⟨specs0, ptrs, dd, t0, c0, i0, he0, hi, hb, hq, hdd, hc⟩ := ldecl_some hd
+  obtain ⟨specs0, dr, i0, he0, hi, hdr⟩ := ldecl_some hd
+  obtain ⟨ps0, t0, c0, hb, hD⟩ := ldeclr_elab hdr
   simp only [Ast.Decl.decl.injEq] at he0
   obtain ⟨rfl, rfl⟩ := he0
   unfold elabDecl elabDeclarators at h
@@ -145,7 +147,7 @@ theorem elabDecl_fileObj {ec : String → Option Int} {st : String → Option (C
   simp only [StateT.bind] at h
   obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
   obtain ⟨rfl, hinfo⟩ := hsp info s1 h1
-  obtain rfl := hinfo ptrs t0 c0 hb
+  obtain rfl := hinfo ps0 t0 c0 hb
   have hf : decide (s0.ids.length ≤ 1) = true := by simpa using hone0
   have hT : ¬ stg = some "typedef" := by rcases hstg with rfl | rfl | rfl <;> decide
   have hAR : (stg == some "auto" || stg == some "register") = false := by
@@ -158,10 +160,8 @@ theorem elabDecl_fileObj {ec : String → Option Int} {st : String → Option (C
   obtain ⟨rfl, rfl⟩ := h
   obtain ⟨⟨st', s4⟩, h4, h⟩ := bind_ok.1 h3
   obtain ⟨⟨di, s5⟩, h5, h4⟩ := bind_ok.1 h4
-  obtain ⟨rfl, rfl⟩ := elabDeclarator_ldirect (sizeOk_lsize hs hia) hq
-    (by rw [ptrQ_fold _ _ _ hq]; exact hdd) h5
-  rw [ptrQ_fold _ _ _ hq] at h4
-  simp only [hc, hft, hT, hAR, Bool.false_eq_true, ↓reduceIte, Bool.or_self] at h4
+  obtain ⟨rfl, rfl⟩ := hD s1 (sizeOk_lsize hs hia) ht htd _ _ _ h5
+  simp only [hft, hT, hAR, Bool.false_eq_true, ↓reduceIte, Bool.or_self] at h4
   obtain ⟨u, s6, h6, h4⟩ := stbind_ok h4
   cases checkFree_ok h6
   obtain ⟨cn, s7, h7, h4⟩ := stbind_ok h4

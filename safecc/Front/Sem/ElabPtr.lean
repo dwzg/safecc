@@ -987,13 +987,20 @@ def progOf (s : Elab.St) :
 theorem PEnv.tds_of_ids {σ σ' : PEnv} (h : σ'.ids = σ.ids) : σ'.tds = σ.tds := by
   funext x; simp only [PEnv.tds, h]
 
+/-- The types the declarators of the fragment give: integer, structure,
+union and pointer types. -/
+def baseTy : CType → Bool
+  | .int _ | .composite .. | .pointer .. => true
+  | _ => false
+
 /-- The typedef names `td` name the same types in the elaborator's
 scopes `ids` (§6.7.8p3), none a floating type, which the fragment does not
-have, and none a function type (an object type of the fragment, §6.2.5p1). -/
+have, each an integer, a structure or union, a pointer or an array type (an
+object type of the fragment, §6.2.5p1), not a function type. -/
 def TdOk (td : String → Option (CType × Bool)) (ids : List (List (String × Binding))) : Prop :=
   ∀ x t c, td x = some (t, c) →
     ids.findSome? (·.lookup x) = some (.typedef { ty := t, const := c }) ∧ (∀ k, t ≠ .float k) ∧
-      isFunc t = false
+      (baseTy t = true ∨ ∃ e n, t = .array e n)
 
 /-- Without typedef names, there is nothing to agree on. -/
 theorem TdOk.none (ids : List (List (String × Binding))) : TdOk (fun _ => none) ids :=

@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Sem.LitBase
 import safecc.Front.Sem.ElabNest
+import safecc.Front.Sem.ElabDeclr
 import safecc.Front.Sem.ElabEnum
 
 /-!
@@ -2521,7 +2522,7 @@ the innermost scope, which the elaborator binds to `b` (§6.2.1p4). -/
 theorem TdOk.bind {σ : PEnv} {ids : List (List (String × Binding))} (h : TdOk σ.tds ids)
     (hne : ids ≠ []) (x : String) (d : PDen) (b : Binding)
     (hb : ∀ t c, d = .tdef t c → b = .typedef { ty := t, const := c } ∧ (∀ k, t ≠ .float k) ∧
-      isFunc t = false) :
+      (baseTy t = true ∨ ∃ e n, t = .array e n)) :
     TdOk (σ.bind x d).tds (bindIds ids x b) := by
   intro y t c hy
   rw [findSome_bindIds hne]
@@ -2673,7 +2674,8 @@ theorem PAgrees.bindEnum {s : Elab.St} (h : PAgrees dm σ s ctx env) (x : String
 /-- The agreement of scopes after a typedef name is declared in a block
 (§6.7.8p3), which the elaborator binds in the innermost scope. -/
 theorem PAgrees.bindTdef {s : Elab.St} (h : PAgrees dm σ s ctx env) (x : String) (t : CType)
-    (c : Bool) (hf : ∀ k, t ≠ .float k) (hfn : isFunc t = false) :
+    (c : Bool) (hf : ∀ k, t ≠ .float k)
+    (hfn : baseTy t = true ∨ ∃ e n, t = .array e n) :
     PAgrees dm (σ.bind x (.tdef t c))
       { s with ids := bindIds s.ids x (.typedef { ty := t, const := c }) } ctx env := by
   have hb : (σ.bind x (.tdef t c)).ids = fun y => if y = x then some (.tdef t c) else σ.ids y := rfl
@@ -3343,7 +3345,8 @@ theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : Str
     · exact hagg'
     · exact .inl ⟨_, _, rfl⟩
   -- the declaration
-  obtain ⟨specs, ptrs, dd, t0, c0, i0, rfl, hi, hb, hq, hdd, rfl⟩ := ldecl_some hd
+  obtain ⟨specs, dr, i0, rfl, hi, hdr⟩ := ldecl_some hd
+  obtain ⟨ps0, t0, c0, hb, hD⟩ := ldeclr_elab hdr
   obtain ⟨i1, rfl, hi1⟩ : ∃ i1, i0 = some i1 ∧ unbraceAt t i1 = .list items b := by
     cases i0 with
     | none => cases hi
@@ -3352,22 +3355,22 @@ theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : Str
       exact ⟨_, rfl, hi.symm⟩
   obtain ⟨core, hcu, hcg, stmts, T', s3, hauto, rfl, rfl⟩ : ∃ core, core ∉ s.used ∧
       s.isGlobalName core = false ∧ ∃ stmts T' s3,
-      autoInit { ty := t, const := (ptrDecl (t0, c0) ptrs).2 } (.var core)
+      autoInit { ty := t, const := c } (.var core)
         i1 { s with
         used := core :: s.used
-        ids := bindIds s.ids x (.var core ⟨t, (ptrDecl (t0, c0) ptrs).2, false⟩ false) } =
+        ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false) } =
         .ok ((stmts, T'), s3) ∧
       out = [seqs stmts] ∧
       s' = { s3 with
-        ids := bindIds s3.ids x (.var core ⟨T', (ptrDecl (t0, c0) ptrs).2, false⟩ false)
+        ids := bindIds s3.ids x (.var core ⟨T', c, false⟩ false)
         blocks := addBlock s3.blocks core T' } := by
-    exact elabDecl_baseAuto (fun _ _ _ h1 => elabSpecs_lbaseP hb ha0.stag ha0.tdef h1) hq hl
-      (sizeOk_lsize hs.sane ha0.ice.ofEcs) hdd
+    exact elabDecl_baseAuto (fun _ _ _ h1 => elabSpecs_lbaseP hb ha0.stag ha0.tdef h1) hl
+      (hD s (sizeOk_lsize hs.sane ha0.ice.ofEcs) ha0.stag ha0.tdef)
       (by rcases hagt with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> rfl) h
-  have hsl' : ∀ p, lobj dm (σ.bind x (.obj t (ptrDecl (t0, c0) ptrs).2 p)).ecs
-      (σ.bind x (.obj t (ptrDecl (t0, c0) ptrs).2 p)).tags
-      (σ.bind x (.obj t (ptrDecl (t0, c0) ptrs).2 p)).bits
-      (lok dm (σ.bind x (.obj t (ptrDecl (t0, c0) ptrs).2 p))) lfuel T 0 [] (.list items b) =
+  have hsl' : ∀ p, lobj dm (σ.bind x (.obj t c p)).ecs
+      (σ.bind x (.obj t c p)).tags
+      (σ.bind x (.obj t c p)).bits
+      (lok dm (σ.bind x (.obj t c p))) lfuel T 0 [] (.list items b) =
       some sls := by
     intro p; rw [lok_bind, PEnv.bind_obj_ecs]; exact hsl
   -- the leaves of the elaborator, and the elements they use
@@ -3375,20 +3378,20 @@ theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : Str
   unfold autoInit at hauto'
   obtain ⟨⟨⟨leaves, used⟩, s0⟩, hO, hauto'⟩ := bind_ok.1 hauto'
   replace hO := initObject_ub hagt hi1 hO
-  have hLv : ∀ p env', PAgrees dm (σ.bind x (.obj t (ptrDecl (t0, c0) ptrs).2 p)) { s with
+  have hLv : ∀ p env', PAgrees dm (σ.bind x (.obj t c p)) { s with
         used := core :: s.used
-        ids := bindIds s.ids x (.var core ⟨t, (ptrDecl (t0, c0) ptrs).2, false⟩ false) } ctx env' →
-      Leaves dm (σ.bind x (.obj t (ptrDecl (t0, c0) ptrs).2 p)) ctx env' (.var core)
+        ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false) } ctx env' →
+      Leaves dm (σ.bind x (.obj t c p)) ctx env' (.var core)
         { s with
           used := core :: s.used
-          ids := bindIds s.ids x (.var core ⟨t, (ptrDecl (t0, c0) ptrs).2, false⟩ false) }
+          ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false) }
         leaves sls s0 ∧ completeArray t used = T := by
     intro p env' ha
     clear hauto hauto'
     rcases hcase with ⟨rfl, hne'⟩ | ⟨e, N, rfl, rfl⟩
     · refine ⟨(flat_claims hs hc (.var core) fuel).1 lfuel t 0 (.var core) [] _ _ _ _ sls
         ha hag LvAt.nil (hsl' p) hO, ?_⟩
-      clear hO hag hagg' hsl hsl' hT hTt hagt hi1 hdd
+      clear hO hag hagg' hsl hsl' hT hTt hagt hi1
       cases t with
       | array e n =>
         cases n with
@@ -3407,11 +3410,11 @@ theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : Str
   subst ty
   have hty' := autoStores_ty hAS
   -- the type the initializer completes, in a core environment with the object
-  have ha1 : PAgrees dm (σ.bind x (.obj t (ptrDecl (t0, c0) ptrs).2 default)) { s with
+  have ha1 : PAgrees dm (σ.bind x (.obj t c default)) { s with
       used := core :: s.used
-      ids := bindIds s.ids x (.var core ⟨t, (ptrDecl (t0, c0) ptrs).2, false⟩ false) } ctx
+      ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false) } ctx
       ((core, default) :: env) := by
-    have := ha0.bindObj (x := x) (t := t) (c := (ptrDecl (t0, c0) ptrs).2) (core := core)
+    have := ha0.bindObj (x := x) (t := t) (c := c) (core := core)
       (p := default) (env' := (core, default) :: env) s.blocks (fun c' hc' => by
         have hne' : c' ≠ core := by
           rintro rfl
@@ -3423,7 +3426,7 @@ theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : Str
     exact this
   have hTT : T' = T := hty'.trans (hLv default _ ha1).2
   subst hTT
-  have hAS' : autoStores { ty := T', const := (ptrDecl (t0, c0) ptrs).2 } (.var core) leaves used
+  have hAS' : autoStores { ty := T', const := c } (.var core) leaves used
       s0 = .ok ((es, T'), s2) := by
     rcases hcase with ⟨rfl, -⟩ | ⟨e, N, rfl, rfl⟩
     · exact hAS
@@ -3439,18 +3442,18 @@ theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : Str
   have ha1 := ha.keep k1
   obtain ⟨hcons, hpk, hpk0⟩ := hL.pickOk hpkok
   -- the implementation's own object, for the bit-fields (§6.7.2.1p10)
-  obtain ⟨sc, hscp⟩ : ∃ sc, ∀ ps, scratchPtr (σ.bind x (.obj t (ptrDecl (t0, c0) ptrs).2 p)) = some ps →
+  obtain ⟨sc, hscp⟩ : ∃ sc, ∀ ps, scratchPtr (σ.bind x (.obj t c p)) = some ps →
       (∃ qt st, s0.ids.findSome? (·.lookup scratchName) = some (.var sc qt st)) ∧
       (env'.lookup sc <|> ctx.globals.lookup sc) = some ps := by
-    rcases hps : scratchPtr (σ.bind x (.obj t (ptrDecl (t0, c0) ptrs).2 p)) with _ | ps
+    rcases hps : scratchPtr (σ.bind x (.obj t c p)) with _ | ps
     · exact ⟨default, fun _ h => by cases h⟩
-    · have hσs : (σ.bind x (.obj t (ptrDecl (t0, c0) ptrs).2 p)).ids scratchId =
+    · have hσs : (σ.bind x (.obj t c p)).ids scratchId =
           some (.obj (.int .ullong) false ps) := by
         exact scratchPtr_ids hps
       obtain ⟨c', qt, st, hfind, -, -, -, hcore⟩ := ha1.obj _ _ _ _ hσs
       exact ⟨c', fun ps' h' => by cases h'; exact ⟨⟨qt, st, hfind⟩, hcore⟩⟩
   have hsome : ∀ sl ∈ sls, sl.pk = none → sl.bf.isSome = true → lmemPath sl.path = true ∧
-      ∃ ps, scratchPtr (σ.bind x (.obj t (ptrDecl (t0, c0) ptrs).2 p)) = some ps := by
+      ∃ ps, scratchPtr (σ.bind x (.obj t c p)) = some ps := by
     intro sl hsl _ hb
     have := List.all_eq_true.1 hall sl hsl
     rcases hbf : sl.bf with _ | ⟨bit, w⟩
@@ -3504,12 +3507,12 @@ theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : Str
   rw [List.foldlM_append, List.foldlM_append]
   simp only [linitI, hsl' p]
   rw [b3]
-  cases lzeros dm (σ.bind x (.obj t (ptrDecl (t0, c0) ptrs).2 p)) p _ m with
+  cases lzeros dm (σ.bind x (.obj t c p)) p _ m with
   | error _ => rfl
   | ok m1 =>
     simp only [bind, Except.bind]
     rw [z3]
-    cases lzeros dm (σ.bind x (.obj t (ptrDecl (t0, c0) ptrs).2 p)) p _ m1 with
+    cases lzeros dm (σ.bind x (.obj t c p)) p _ m1 with
     | error _ => rfl
     | ok m2 => exact (l3 m2).symm
 
@@ -3560,7 +3563,7 @@ theorem elabDecl_initP (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : St
     rw [hT] at hot hio ⊢
     have hio' : linitOk dm (σ.bind x (.obj t c default)) t e = true := hio
     obtain ⟨core, hcu, hcg, nf, v0, s5, v, s6, val, s7, h5, h6, h7, rfl, rfl⟩ :=
-      elabDecl_init ha hd hot (linitOk_cases hio') hl h
+      elabDecl_init hs.sane ha hd (linitOk_cases hio') hl h
     refine ⟨core, hcu, hcg, s7, _, rfl, rfl, fun p env' ha hp => ?_⟩
     have hio'' : linitOk dm (σ.bind x (.obj t c p)) t e = true := by
       rw [linitOk_bind]; exact hio'
@@ -5552,7 +5555,8 @@ theorem itemsC_tdef (hs : PSane dm) {l : Nat} {d : Ast.Decl} {x : String} {t : C
     exact tagsI_withTy dm _ σ rest
   have hf : ∀ k, t ≠ .float k := fun k e => by subst e; simp [objTy] at hot
   -- the elaborator binds the typedef name in the innermost scope
-  obtain ⟨specs', ptrs, dd, t0, c0, i0, he0, hi, hb, hq', hdd, hc⟩ := ldecl_some hd
+  obtain ⟨specs', dr, i0, he0, hi, hdr⟩ := ldecl_some hd
+  obtain ⟨ps0, t0, c0, hb, hD⟩ := ldeclr_elab hdr
   simp only [Ast.Decl.decl.injEq] at he0
   obtain ⟨rfl, rfl⟩ := he0
   obtain rfl : i0 = none := by
@@ -5560,12 +5564,11 @@ theorem itemsC_tdef (hs : PSane dm) {l : Nat} {d : Ast.Decl} {x : String} {t : C
     | none => rfl
     | some _ => cases hi
   obtain ⟨rfl, rfl⟩ := elabDecl_tdef
-    (fun _ _ _ h1 => elabSpecs_stor (by decide) hb ha.stag ha.tdef h1) hq'
-    (sizeOk_lsize hs.sane ha.ice.ofEcs) hdd heq
-  rw [hc] at heq2
+    (fun _ _ _ h1 => elabSpecs_stor (by decide) hb ha.stag ha.tdef h1)
+    (hD s (sizeOk_lsize hs.sane ha.ice.ofEcs) ha.stag ha.tdef) heq
   have hA : ∀ env', PAgrees dm σ s ctx env' → PAgrees dm (σ.bind x (.tdef t c))
       { s with ids := bindIds s.ids x (.typedef { ty := t, const := c }) } ctx env' :=
-    fun env' h' => h'.bindTdef x t c hf (objTy_isFunc hot)
+    fun env' h' => h'.bindTdef x t c hf (objTy_shape hot)
   obtain ⟨g, gs, hg⟩ : ∃ g gs, s.ids = g :: gs := by
     cases e : s.ids with
     | nil => exact absurd e ha.scope
@@ -5761,7 +5764,8 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
             AgreeLI dm σ.enter ps (topK s) ctx env' (seqs css) (forBlock d c st b)) ha
         (fun s1 css s2 hA hH ht hb hl hu hg hp => by
           obtain ⟨x, t, q, i, hd, -, hrest⟩ := litemsOk_decl hok hd0
-          obtain ⟨specs, ptrs, dd, t0, c0, i0, rfl, -, hps, -⟩ := ldecl_some hd
+          obtain ⟨specs, dr, i0, rfl, -, hdr⟩ := ldecl_some hd
+          obtain ⟨ps0, ⟨t0, c0⟩, hps⟩ := ldeclr_lbaseP hdr
           simp only at hp
           split at hp
           · rename_i hany
@@ -6003,7 +6007,7 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
             rw [hvt] at tv hr
             rw [hrt] at h3
             simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hok
-            obtain ⟨rfl, ev⟩ := QR.ptrConvert hc hq (ha.keep k1) nv hvt tv hr hok.1 (.inl hok.2) h3
+            obtain ⟨rfl, ev⟩ := QR.ptrConvert hc hq (ha.keep k1) nv hvt tv hr hok.1 hok.2 h3
             refine ⟨hσ _ rfl (k1.skeeps ha.tyAg), agreeL_retv ?_⟩
             refine fun m hm w m' fp hw' => ?_
             rw [hrt] at hw'

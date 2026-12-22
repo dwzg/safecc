@@ -99,23 +99,6 @@ def pstatic : Ast.DirectDecl → Ast.DirectDecl
     else .array (pstatic d) q sz
   | d => d
 
-/-- The type of a parameter declared with the type `tc.1`, `const`-qualified
-or not (`tc.2`) (§6.7.6.3p7): an array type (named by a typedef name,
-§6.7.8p3), of elements of an integer or pointer type, is adjusted to a
-pointer to the element type, whose elements are `const`-qualified if the
-array's are (§6.7.3p9), the pointer itself not `const`-qualified;
-another type is the type of the parameter, which is not
-`const`-qualified. -/
-def ladjust : CType × Bool → Option CType
-  | (.array e _, c) => if scalarTy e then some (.pointer { const := c } e) else none
-  | (t, c) => if c then none else some t
-
-/-- Whether a function may return the type `t`: no array type
-(§6.7.6.3p1). -/
-def retTy : CType → Bool
-  | .array .. => false
-  | _ => true
-
 /-- The pointer declarators of a parameter without the `__counted_by ( n )`
 of the pointer the parameter is, the last of them (§6.7.6.1p1). That
 qualifier is safecc's, not C's: it promises the safe profile that the
@@ -127,83 +110,6 @@ def uncount (ptrs : List (List String)) : List (List String) :=
   match ptrs.reverse with
   | q :: rest => ((q.filter fun k => (Ast.countedBy? k).isNone) :: rest).reverse
   | [] => ptrs
-
-/-- Declaration specifiers that are the type specifier `void` alone
-(§6.7.2p2). -/
-def voidSpecs : List Ast.Spec → Bool
-  | [.prim "void"] => true
-  | _ => false
-
-/-- The size of the array declarator of a parameter of a function
-declarator that is not part of a definition (§6.7.6.2p1): none, or an
-integer constant (`litSize`, §6.4.4.1) greater than zero. -/
-def protoSize : Option Ast.Expr → Bool
-  | none => true
-  | some e => (litSize e).any (0 < ·)
-
-/-- The type of a parameter declaration of a function declarator that is
-not part of a definition (§6.7.6.3): declaration specifiers that name a
-type (`lbase`) and a declarator, abstract or not, of pointer declarators
-whose qualifiers are `const` (`ptrDecl`), either
-* the identifier, or none, itself, the parameter of the type `ladjust`
-  gives; or
-* an array declarator of the identifier, or of none, without
-  qualifiers, of a size that is none or an integer constant greater than
-  zero (`protoSize`), whose elements are of an integer or pointer type:
-  the parameter is adjusted to a pointer to the element type, not
-  `const`-qualified (§6.7.6.3p7), so `int []` declares an `int *`.
-The identifier, if any, has function prototype scope (§6.2.1p4) and does
-not matter. -/
-def lprotoParam (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool)) :
-    Ast.Param → Option CType
-  | .mk specs (.mk ptrs d) =>
-    match d, lbaseP st td specs ptrs with
-    | .ident _, some tc0 | .none, some tc0 =>
-      if ptrs.all (·.all (· == "const")) then ladjust (ptrDecl tc0 ptrs) else none
-    | .array (.ident _) [] sz, some tc0 | .array .none [] sz, some tc0 =>
-      let tc := ptrDecl tc0 ptrs
-      if ptrs.all (·.all (· == "const")) && scalarTy tc.1 && protoSize sz then
-        some (.pointer { const := tc.2 } tc.1)
-      else none
-    | _, _ => none
-
-/-- The identifier of a parameter declaration, if it has one (§6.7.6.3p6,
-§6.7.7). -/
-def paramIdent : Ast.Param → Option String
-  | .mk _ (.mk _ (.ident x)) => some x
-  | _ => none
-
-/-- The parameter type list of a function declaration of the fragment:
-`void`, for no parameters (§6.7.6.3p10), or parameter declarations
-(`lprotoParam`). An empty list declares no prototype (§6.7.6.3p14) and is
-not of the fragment. The types of the parameters. -/
-def lprotoParams (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool)) :
-    List Ast.Param → Option (List CType)
-  | [] => none
-  | [.mk [.prim "void"] (.mk [] .none)] => some []
-  | ps => ps.mapM (lprotoParam st td)
-
-/-- The declarator of a declaration of a function of the fragment that
-is not a definition (§6.7.6.3, §6.9.1): as `lfunDecl`, but the
-parameters may be unnamed (`lprotoParams`); those that are named have
-distinct identifiers (§6.7p3). The identifier, the return type and the
-parameter types. -/
-def lprotoDecl (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool))
-    (specs : List Ast.Spec) :
-    Ast.Declarator → Option (String × CType × List CType)
-  | .mk ptrs (.func (.ident x) params false) =>
-    match lbaseP st td specs ptrs with
-    | some (t0, false) =>
-      if ptrs.all (·.isEmpty) && retTy (ptrDecl (t0, false) ptrs).1 &&
-          decide (params.filterMap paramIdent).Nodup then
-        (lprotoParams st td params).map fun ts => (x, (ptrDecl (t0, false) ptrs).1, ts)
-      else none
-    | some (_, true) => none
-    | none =>
-      if voidSpecs specs && ptrs.isEmpty && decide (params.filterMap paramIdent).Nodup then
-        (lprotoParams st td params).map fun ts => (x, .void, ts)
-      else none
-  | _ => none
 
 /-- A parameter declaration of a function definition of the fragment
 (§6.7.6.3, §6.9.1p5): declaration specifiers that name a type
