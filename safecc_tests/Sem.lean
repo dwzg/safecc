@@ -3833,4 +3833,54 @@ def bothReject (src : String) : Bool := lunitOf src == none && !elabOk src
 -- still outside: a wide string literal
 #guard lunitOf "int main(void) { return L\"ab\"[0]; }" == none
 
+
+/-! ## Objects of blocks with static storage duration (§6.2.4p3, §6.7.1) -/
+
+-- declared at file scope just before their function (`Ast.hoistUnit`),
+-- under a name no identifier has; initialized once, before the program
+-- starts (§5.1.2p1, §6.7.9p10), not where the block declares them
+#guard lunitOf "int f(void) { static int calls; calls++; return calls; }
+  int main(void) { f(); f(); return f(); }" == some ["f", "main"]
+#guard coreRun "int f(void) { static int calls; calls++; return calls; }
+  int main(void) { f(); f(); return f(); }" == some 3
+#guard lunitOf "int f(void) { static int n = 5; return n++; } int main(void) { f(); return f(); }" ==
+  some ["f", "main"]
+#guard coreRun "int f(void) { static int n = 5; return n++; } int main(void) { f(); return f(); }" ==
+  some 6
+-- in the order of the declarations of the unit (`InitMem`)
+#guard lobjsOf "int a; int f(void) { static int s = 2; return s; } int b; int main(void) { return f(); }" ==
+  some [("a", false), ("f.s", true), ("b", false)]
+-- a `const` table is in read-only storage (§6.7.3p6, `lprotect`)
+#guard (lunitIn (fun _ => default) "int days(int m) {
+    static const int d[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}; return d[m]; }
+  int main(void) { return days(1); }").map (·.2.map fun o => (o.name, o.const)) ==
+  some [(".scratch", false), ("days.d", true)]
+#guard coreRun "int days(int m) {
+    static const int d[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}; return d[m]; }
+  int main(void) { return days(1); }" == some 28
+-- the same identifier in two functions, and in a nested block, where it
+-- hides an identifier of file scope only in its scope (§6.2.1p4)
+#guard lunitOf "int x = 7; int f(void) { static int c; return ++c; }
+  int g(void) { int y = x; { static int x = 1; y += x++; } return y + x; }
+  int main(void) { static int c = 10; return f() + g() + g() + c; }" == some ["f", "g", "main"]
+#guard coreRun "int x = 7; int f(void) { static int c; return ++c; }
+  int g(void) { int y = x; { static int x = 1; y += x++; } return y + x; }
+  int main(void) { static int c = 10; return f() + g() + g() + c; }" == some 42
+-- a table of strings, and a pointer to an object of file scope
+#guard lunitOf "int k = 3; int f(int i) { static const char *names[2] = {\"ab\", \"c\"};
+  static int *p = &k; return names[i][0] + *p; } int main(void) { return f(1); }" == some ["f", "main"]
+#guard coreRun "int k = 3; int f(int i) { static const char *names[2] = {\"ab\", \"c\"};
+  static int *p = &k; return names[i][0] + *p; } int main(void) { return f(1); }" == some 102
+-- still outside: where the declaration would mean something else at file
+-- scope, or the identifier is declared again in the function
+#guard lunitOf "int f(int n) { static int s = sizeof(n); return s; } int main(void) { return f(1); }" ==
+  none
+#guard lunitOf "int main(void) { struct P { int a; }; static struct P p; return p.a; }" == none
+-- a compound literal, of automatic storage duration in a block (§6.5.2.5p5):
+-- the elaborator still rejects the initializer (§6.7.9p4)
+#guard lunitOf "int main(void) { static int *p = (int[]){1}; return *p; }" == none
+#guard coreRun "int main(void) { static int *p = (int[]){1}; return *p; }" == none
+#guard lunitOf "int main(void) { static int a = 1; { static int a = 2; return a; } }" == none
+#guard coreRun "int main(void) { static int a = 1; { static int a = 2; return a; } }" == some 2
+
 end SemTests

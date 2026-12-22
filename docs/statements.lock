@@ -1714,7 +1714,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: f8e89cd60c7381a15368159d888c988612e33e1122294de64d6db25f550f42b7
-body-digest: b63ce51aba49f1f59991bfb98c2de64bc89ee3eeca84f84f3eb366c037480742
+body-digest: bc5157d4249176d527ea76f37e31f9be13aeb19681ad52dba8ace62e4aed2a2f
 type:
     safecc.C.DataModel →
       (String → Nat) →
@@ -1733,7 +1733,7 @@ body:
         ((safecc.Front.Sem.lunitA dm frame ptrs (safecc.Front.Sem.withScratch σ (ptrs safecc.Front.Sem.scratchId))
               (List.cons { fst := safecc.Front.Sem.scratchObj (ptrs safecc.Front.Sem.scratchId), snd := Bool.true }
                 List.nil)
-              (instHAppendOfAppend.hAppend (safecc.Front.Ast.strDecls tu) tu)).bind
+              (safecc.Front.Ast.unitDecls tu)).bind
           fun (r : Prod (List (Prod String safecc.Front.Sem.LFun)) (List safecc.Front.Sem.LObj)) =>
           ite (Eq (safecc.Front.Sem.lunitOk dm ptrs r) Bool.true) (Option.some r) Option.none)
         Option.none

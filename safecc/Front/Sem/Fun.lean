@@ -4,7 +4,7 @@ import safecc.Front.Elab.Fp
 import safecc.Front.Elab.Basic
 import safecc.Front.Sem.TEnv
 import safecc.Front.Sem.BitField
-import safecc.Front.Strings
+import safecc.Front.Hoist
 
 /-!
 # Functions
@@ -1441,14 +1441,20 @@ does. The arrays of the character string literals of the unit
 (§6.4.5p6) are declared after it and before the declarations of the
 unit, as `static const char NAME[] = "…";` (`Ast.strDecls`), so a
 literal designates its array in the whole unit, identical literals the
-same array (§6.4.5p7). What `lunitA` reads meets the constraints it does not check as it
+same array (§6.4.5p7). An object of a block with static storage duration
+(§6.2.4p3, §6.7.1) whose declaration means at file scope what it means
+in its block is declared there, just before its function, under a name
+that no identifier is, which designates it in its scope (`Ast.hoistUnit`,
+§6.2.1p4, p7): it is initialized once, before the program starts
+(§5.1.2p1, §6.7.9p10), as every object with static storage duration is.
+Both make `Ast.unitDecls`. What `lunitA` reads meets the constraints it does not check as it
 reads (`lunitOk`: §6.8.1, §6.8.4.2, §6.8.6, §6.7p3, §6.7.9p4,
 §5.1.2.2.1p1). -/
 def lunit (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer) (σ : PEnv)
     (tu : Ast.TransUnit) : Option (List (String × LFun) × List LObj) :=
   if ldeclOk dm (scratchObj (ptrs scratchId)).σ scratchId (.int .ullong) then
     (lunitA dm frame ptrs (withScratch σ (ptrs scratchId)) [(scratchObj (ptrs scratchId), true)]
-      (Ast.strDecls tu ++ tu)).bind fun r => if lunitOk dm ptrs r then some r else none
+      (Ast.unitDecls tu)).bind fun r => if lunitOk dm ptrs r then some r else none
   else none
 
 /-- The program of the function definitions `fs`, with the room `room`
