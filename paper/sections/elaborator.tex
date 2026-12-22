@@ -141,8 +141,9 @@ struct { struct { char b; } in; long b; } x, y;
 \item \emph{Tentative arrays of unknown size} (a5da49e). \lean{int a[];}
   with external linkage and no initializer in the unit was rejected,
   though §6.9.2p2 and EXAMPLE~2 of §6.9.2p5 complete it to one element
-  set to zero. \todo{Confirm from the session history that this was found
-  by proving and not by a test.}
+  set to zero. No proof failed here, and no existing test covered it: an
+  agent extending the proved fragment to such declarations ran small
+  examples through the elaborator first, and one was rejected.
 \item \emph{Undefined address constants} (91dce8b). The elaborator
   folded address constants without checking bounds or alignment, so
   \lean{int a[3]; int *p = a + 5;}, \lean{&a[5]}, \lean{(int *)0 + 1}
