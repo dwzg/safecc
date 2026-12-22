@@ -40,19 +40,33 @@ inductive V where
   | u64 (n : Nat)
   /-- A pointer to the object with this index. -/
   | ptr (i : Nat)
+  /-- A `long double`: the low and the high half of its encoding. -/
+  | agg (lo hi : Nat)
+  /-- What a call of a function that returns `void` gives (§6.3.2.2). -/
+  | void
   deriving DecidableEq, Repr, Inhabited
+
+/-- The structure that holds a `long double` in the core program
+(`Elab.Fp.ldDef`). -/
+def ldTy : CType := .composite .struct ".ld"
 
 /-- Whether a value compares unequal to 0 (§6.3.1.2, §6.8.4.1p2). -/
 def V.truth : V → Prop
   | .i32 z | .i64 z => z ≠ 0
   | .u32 n | .u64 n => n ≠ 0
-  | .ptr _ => False
+  | _ => False
 
 instance : DecidablePred V.truth := fun v => by
   cases v <;> unfold V.truth <;> infer_instance
 
 /-- Whether the value is a number. -/
 def V.num : V → Prop
+  | .i32 _ | .u32 _ | .i64 _ | .u64 _ => True
+  | _ => False
+
+/-- Whether the value is not a pointer: it means the same wherever the
+objects are. -/
+def V.flat : V → Prop
   | .ptr _ => False
   | _ => True
 
@@ -60,6 +74,8 @@ def V.num : V → Prop
 def V.hasTy : V → CType → Prop
   | .i32 _, .int .int | .u32 _, .int .uint | .i64 _, .int .llong | .u64 _, .int .ullong => True
   | .ptr _, .pointer .. => True
+  | .agg _ _, .composite .struct ".ld" => True
+  | .void, .void => True
   | _, _ => False
 
 /-- The value of the type of an integer that a number has: 1 or 0
@@ -111,6 +127,7 @@ def opI (op : DataModel.ArithOp) (a b : Int) : Prop × Int :=
   | .shl => (0 ≤ b ∧ b < 32 ∧ 0 ≤ a ∧ inI32 (a * 2 ^ b.toNat), a * 2 ^ b.toNat)
   | .shr => (0 ≤ b ∧ b < 32, a / 2 ^ b.toNat)
   | .band => (0 ≤ a ∧ 0 ≤ b, (a.toNat &&& b.toNat : Nat))
+  | .bor => (0 ≤ a ∧ 0 ≤ b, (a.toNat ||| b.toNat : Nat))
   | _ => (False, 0)
 
 def V.bin (op : DataModel.ArithOp) (k : IntKind) : V → V → Prop × V
@@ -152,7 +169,7 @@ def V.cast (t : CType) (v : V) : Prop × V :=
     match v with
     | .i32 z | .i64 z => (True, .u64 (z % 18446744073709551616).toNat)
     | .u32 n | .u64 n => (True, .u64 n)
-    | .ptr _ => (False, .i32 0)
+    | _ => (False, .i32 0)
   | .int .uint =>
     match v with
     | .i32 z => (True, .u32 (z % 4294967296).toNat)
@@ -169,7 +186,7 @@ def V.cast (t : CType) (v : V) : Prop × V :=
     | .i32 z | .i64 z => (True, .i64 z)
     | .u32 n => (True, .i64 n)
     | .u64 n => (True, .i64 (Int.bmod n 18446744073709551616))
-    | .ptr _ => (False, .i32 0)
+    | _ => (False, .i32 0)
   | _ => (False, .i32 0)
 
 /-- A constant (§6.4.4.1). -/
@@ -332,6 +349,10 @@ def wpX (F : Fns) (E : Names) (S : St) (Q : V → St → Prop) : Expr → Prop
           ⟨(s.out (evs F E S args) S.H).2.take S.O.length,
            (s.out (evs F E S args) S.H).2.drop S.O.length⟩
     | none => ok F E S (.call t (.funcAddr g) args) ∧ Q (ev F E S (.call t (.funcAddr g) args)) S
+  | .logAnd a b => (ok F E S (.logAnd a b) ∧ Q (ev F E S (.logAnd a b)) S) ∨
+      (ok F E S a ∧ (ev F E S a).num ∧
+        ((ev F E S a).truth → wpX F E S (fun v S' => v.num ∧ Q (ofProp v.truth) S') b) ∧
+        (¬ (ev F E S a).truth → Q (.i32 0) S))
   | e => ok F E S e ∧ Q (ev F E S e) S
 
 /-- How a statement of a function ends (§6.8). -/
@@ -363,7 +384,7 @@ def wp (F : Fns) : Stmt → Names → St → (End → St → Prop) → Prop
       | .ret v => Q (.ret v) S'
   | .ite c a b, E, S, Q => wpX F E S (fun v S' =>
       v.num ∧ (v.truth → wp F a E S' Q) ∧ (¬ v.truth → wp F b E S' Q)) c
-  | .return (some e), E, S, Q => wpX F E S (fun v S' => v.num ∧ Q (.ret v) S') e
+  | .return (some e), E, S, Q => wpX F E S (fun v S' => v.flat ∧ Q (.ret v) S') e
   | .block ds b, E, S, Q => (ds.all fun d => okTy d.2) = true ∧
       wp F b (binds S.L.length ds E) { S with L := S.L ++ ds.map fun d => ⟨d.2, none⟩ }
         fun o S' => Q o { S' with L := S'.L.take S.L.length }
@@ -394,24 +415,36 @@ def cells : List (Ident × CType) → List V → List Cell
 /-- The body of `fd`, called with the arguments `args` while the objects
 of the callers are `O`, returns `r` and leaves the objects `O'`. -/
 def bodyOk (F : Fns) (fd : FunDef) (args : List V) (O : List Cell) (r : V) (O' : List Cell) : Prop :=
-  argsOk args (fd.params.map (·.2)) ∧ r.hasTy fd.ret ∧ r.num ∧
+  argsOk args (fd.params.map (·.2)) ∧ r.hasTy fd.ret ∧ r.flat ∧
     wp F fd.body (binds 0 fd.params []) ⟨O, cells fd.params args⟩ fun o S => o = .ret r ∧ S.O = O'
+
+/-- The types of the parameters: those of the functions' objects, and the
+structure that holds a `long double`. -/
+def okPar (t : CType) : Bool := okTy t || t == ldTy
 
 /-- The parameters of a function: distinct identifiers (§6.9.1p6) of the
 types of the functions. -/
 def parsOk (fd : FunDef) : Bool :=
-  decide (fd.params.map (·.1)).Nodup && fd.params.all fun d => okTy d.2
+  decide (fd.params.map (·.1)).Nodup && fd.params.all fun d => okPar d.2
 
 /-- A function without side effects on its caller's objects does what `s`
 says: its body returns the value, on all arguments that meet the
 condition. -/
 def POk (F : Fns) (fd : FunDef) (s : PFn) : Prop :=
   s.ty = fd.type ∧ parsOk fd = true ∧ ∀ args, s.pre args →
-    (∀ v ∈ args, v.num) ∧ bodyOk F fd args [] (s.val args) []
+    (∀ v ∈ args, v.flat) ∧ bodyOk F fd args [] (s.val args) []
 
 /-- The same for a function that changes objects of its caller. -/
 def EOk (F : Fns) (fd : FunDef) (s : EFn) : Prop :=
   s.ty = fd.type ∧ parsOk fd = true ∧ ∀ args O, s.pre args O →
     bodyOk F fd args O (s.out args O).1 (s.out args O).2
+
+/-- The same for such a function that returns `void`: its body reaches the
+`}` (§6.9.1p12). -/
+def VOk (F : Fns) (fd : FunDef) (s : EFn) : Prop :=
+  s.ty = fd.type ∧ parsOk fd = true ∧ fd.ret = .void ∧ ∀ args O, s.pre args O →
+    argsOk args (fd.params.map (·.2)) ∧ (s.out args O).1 = .void ∧
+    wp F fd.body (binds 0 fd.params []) ⟨O, cells fd.params args⟩ fun o S =>
+      o = .norm ∧ S.O = (s.out args O).2
 
 end safecc.Front.Fp

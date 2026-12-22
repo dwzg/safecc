@@ -21,14 +21,14 @@ theorem natCast_add_toNat (a b : Nat) : ((a : Int) + b).toNat = a + b := by omeg
 /-- Computes the values and conditions of expressions in a state that is
 given as a list of cells. -/
 macro "vc" : tactic => `(tactic| simp [ok, oks, ev, evs, lvI, readV, St.get?, St.set, okSet, binds,
-  cells, V.bin, V.cmp, V.cast, V.neg, V.sel, V.hasTy, V.num, V.truth, constV, opU, shU, opI, cmpN,
+  cells, V.bin, V.cmp, V.cast, V.neg, V.sel, V.hasTy, V.num, V.flat, V.truth, constV, opU, shU, opI, cmpN,
   cmpI, ofProp, okTy, List.lookup, inI32, inI64, add_lt_self, natCast_add_toNat,
   -Int.natCast_ediv, -Int.natCast_emod, -Int.natCast_pow])
 
 /-- `vc` with more facts. -/
 macro "vc" "[" ts:Lean.Parser.Tactic.simpLemma,* "]" : tactic => `(tactic| simp [ok, oks, ev, evs,
   lvI, readV, St.get?, St.set, okSet, binds,
-  cells, V.bin, V.cmp, V.cast, V.neg, V.sel, V.hasTy, V.num, V.truth, constV, opU, shU, opI, cmpN,
+  cells, V.bin, V.cmp, V.cast, V.neg, V.sel, V.hasTy, V.num, V.flat, V.truth, constV, opU, shU, opI, cmpN,
   cmpI, ofProp, okTy, List.lookup, inI32, inI64, add_lt_self, natCast_add_toNat,
   -Int.natCast_ediv, -Int.natCast_emod, -Int.natCast_pow, $ts,*])
 
@@ -52,11 +52,15 @@ theorem wpX_mono {Q Q' : V → St → Prop} (h : ∀ v S, Q v S → Q' v S) :
     split at hw
     · exact ⟨hw.1, hw.2.1, hw.2.2.1, h _ _ hw.2.2.2⟩
     · exact ⟨hw.1, h _ _ hw.2⟩
+  | .logAnd a b, S, hw => by
+    simp only [wpX] at hw ⊢
+    exact hw.imp (fun h' => ⟨h'.1, h _ _ h'.2⟩) fun h' => ⟨h'.1, h'.2.1,
+      fun t => wpX_mono (fun _ _ ⟨h1, h2⟩ => ⟨h1, h _ _ h2⟩) b S (h'.2.2.1 t), fun t => h _ _ (h'.2.2.2 t)⟩
   | .intConst .., _, hw | .nullPtr _, _, hw | .var _, _, hw | .deref _, _, hw
   | .member .., _, hw | .load .., _, hw | .addrOf _, _, hw | .decay _, _, hw
   | .funcAddr _, _, hw | .unop .., _, hw | .lnot _, _, hw | .binop .., _, hw
   | .cmp .., _, hw | .ptrCmp .., _, hw | .ptrAdd .., _, hw | .ptrDiff .., _, hw
-  | .cast .., _, hw | .logAnd .., _, hw | .logOr .., _, hw | .cond .., _, hw
+  | .cast .., _, hw | .logOr .., _, hw | .cond .., _, hw
   | .ptrAssignAdd .., _, hw | .vload .., _, hw | .vstore .., _, hw | .comma .., _, hw => by
     simp only [wpX] at hw ⊢
     exact ⟨hw.1, h _ _ hw.2⟩
@@ -105,6 +109,7 @@ theorem wpX_ok (hF : F.Sep) {Q : V → St → Prop} {e : Expr} (h : ok F E S e) 
     wpX F E S Q e := by
   cases e <;> first
     | exact ⟨h, hq⟩
+    | exact .inl ⟨h, hq⟩
     | (simp only [ok] at h; done)
     | skip
   rename_i t f args
@@ -192,13 +197,13 @@ theorem wp_uninit {x : Ident} {t : CType} {b : Stmt} (i : Nat)
   exact ⟨h.2, k⟩
 
 /-- `return e;` -/
-theorem wp_ret (hF : F.Sep) {e : Expr} (v : V) (h : ok F E S e ∧ ev F E S e = v ∧ v.num)
+theorem wp_ret (hF : F.Sep) {e : Expr} (v : V) (h : ok F E S e ∧ ev F E S e = v ∧ v.flat)
     (k : Q (.ret v) S) : wp F (.return (some e)) E S Q := by
   obtain ⟨h1, rfl, h3⟩ := h
   simp only [wp]
   exact wpX_ok hF h1 ⟨h3, k⟩
 
-theorem wp_retseq (hF : F.Sep) {e : Expr} {b : Stmt} (v : V) (h : ok F E S e ∧ ev F E S e = v ∧ v.num)
+theorem wp_retseq (hF : F.Sep) {e : Expr} {b : Stmt} (v : V) (h : ok F E S e ∧ ev F E S e = v ∧ v.flat)
     (k : Q (.ret v) S) : wp F (.seq (.return (some e)) b) E S Q :=
   wp_ret (Q := fun o S' => match o with | .norm => wp F b E S' Q | .ret v => Q (.ret v) S') hF v h k
 
@@ -219,7 +224,7 @@ theorem wp_iteseq (hF : F.Sep) {c : Expr} {a b s : Stmt} (p : Prop)
 /-- `if (c) return e;` and what follows it. -/
 theorem wp_ifret (hF : F.Sep) {c e : Expr} {s : Stmt} (p : Prop) (v : V)
     (h : ok F E S c ∧ (ev F E S c).num ∧ ((ev F E S c).truth ↔ p))
-    (h1 : p → (ok F E S e ∧ ev F E S e = v ∧ v.num) ∧ Q (.ret v) S) (h2 : ¬ p → wp F s E S Q) :
+    (h1 : p → (ok F E S e ∧ ev F E S e = v ∧ v.flat) ∧ Q (.ret v) S) (h2 : ¬ p → wp F s E S Q) :
     wp F (.seq (.ite c (.return (some e)) .skip) s) E S Q :=
   wp_ite hF p h (fun hp => wp_ret hF v (h1 hp).1 (h1 hp).2) h2
 
@@ -254,9 +259,50 @@ theorem wp_assoc {a b s : Stmt} (h : wp F (.seq a (.seq b s)) E S Q) :
   refine wp_mono a (fun o S' hq => ?_) h
   cases o <;> exact hq
 
-/-- The parameters of a call of a function that is `POk` or `EOk`. -/
-theorem parsOk_of {fd : FunDef} (h : (fd.params.map (·.1)).Nodup)
-    (h' : (fd.params.all fun d => okTy d.2) = true) : parsOk fd = true := by
-  simp [parsOk, h, h']
+/-- A call that changes objects, used as a statement. -/
+theorem wp_docall {t' : CType} {g : Ident} {args : List Expr} (s : EFn)
+    (vs : List V) (v : V) (O' L' : List Cell) (hs : F.e g = some s)
+    (h : s.ty = t' ∧ oks F E S args ∧ evs F E S args = vs) (hp : s.pre vs S.H)
+    (ho : s.out vs S.H = (v, O' ++ L')) (hO : O'.length = S.O.length) (k : Q .norm ⟨O', L'⟩) :
+    wp F (.expr (.call t' (.funcAddr g) args)) E S Q := by
+  obtain ⟨h3, h4, rfl⟩ := h
+  simp only [wp, wpX, hs, ho]
+  refine ⟨h3, h4, hp, ?_⟩
+  rw [← hO, List.take_left, List.drop_left]
+  exact k
+
+theorem wp_docallseq {t' : CType} {g : Ident} {args : List Expr} {b : Stmt} (s : EFn)
+    (vs : List V) (v : V) (O' L' : List Cell) (hs : F.e g = some s)
+    (h : s.ty = t' ∧ oks F E S args ∧ evs F E S args = vs) (hp : s.pre vs S.H)
+    (ho : s.out vs S.H = (v, O' ++ L')) (hO : O'.length = S.O.length)
+    (k : wp F b E ⟨O', L'⟩ Q) :
+    wp F (.seq (.expr (.call t' (.funcAddr g) args)) b) E S Q :=
+  wp_docall (Q := fun o S' => match o with | .norm => wp F b E S' Q | .ret v => Q (.ret v) S')
+    s vs v O' L' hs h hp ho hO k
+
+theorem truth_ofProp {p : Prop} [Decidable p] : (ofProp p).truth ↔ p := by
+  show (if p then (1 : Int) else 0) ≠ 0 ↔ p
+  split <;> simp_all
+
+/-- `if (c && g(...))`, where the call changes objects, and what follows. -/
+theorem wp_ifand {t' : CType} {g : Ident} {args : List Expr} {c : Expr} {a a' b : Stmt} (s : EFn)
+    (pc : Prop) (vs : List V) (v : V) (O' L' : List Cell) (p : Prop) (hs : F.e g = some s)
+    (hc : ok F E S c ∧ (ev F E S c).num ∧ ((ev F E S c).truth ↔ pc))
+    (h : pc → (s.ty = t' ∧ oks F E S args ∧ evs F E S args = vs) ∧ s.pre vs S.H ∧
+      s.out vs S.H = (v, O' ++ L') ∧ O'.length = S.O.length ∧ v.num ∧ (v.truth ↔ p))
+    (h1 : pc → p → wp F (.seq a b) E ⟨O', L'⟩ Q) (h2 : pc → ¬ p → wp F (.seq a' b) E ⟨O', L'⟩ Q)
+    (h3 : ¬ pc → wp F (.seq a' b) E S Q) :
+    wp F (.seq (.ite (.logAnd c (.call t' (.funcAddr g) args)) a a') b) E S Q := by
+  obtain ⟨c1, c2, c3⟩ := hc
+  show wp F (.ite (.logAnd c (.call t' (.funcAddr g) args)) a a') E S _
+  simp only [wp, wpX, hs]
+  refine .inr ⟨c1, c2, fun t => ?_, fun t => ?_⟩
+  · have hpc := c3.1 t
+    obtain ⟨⟨h4, h5, rfl⟩, hp, ho, hO, hv, hvp⟩ := h hpc
+    refine ⟨h4, h5, hp, ?_⟩
+    rw [ho, ← hO, List.take_left, List.drop_left]
+    exact ⟨hv, trivial, fun t => h1 hpc (hvp.1 (truth_ofProp.1 t)),
+      fun t => h2 hpc fun hp => t (truth_ofProp.2 (hvp.2 hp))⟩
+  · exact ⟨trivial, fun t => by simp [V.truth] at t, fun _ => h3 fun hh => t (c3.2 hh)⟩
 
 end safecc.Front.Fp

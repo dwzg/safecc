@@ -50,7 +50,7 @@ theorem conv_ok {F : Fns} (hF : F.Sep) (hu : F.e "__safecc_fp_unpack" = some unp
     have gg := hg.fits
     obtain ⟨m2, m52, e2, e11, -, b1, b2, he, -, -, -, -⟩ := ff
     obtain ⟨m2', m52', e2', e11', -, b1', b2', he', -, -, -, -⟩ := gg
-    refine ⟨by simp [V.num], by simp [argsOk, Core.conv, V.hasTy], by simp [V.hasTy, Core.conv], trivial, ?_⟩
+    refine ⟨by simp [V.flat], by simp [argsOk, Core.conv, V.hasTy], by simp [V.hasTy, Core.conv], trivial, ?_⟩
     unfold Core.conv
     refine wp_block (by decide) ?_
     vc
@@ -100,7 +100,7 @@ theorem ofint_ok {F : Fns} (hF : F.Sep) (hr : F.p "__safecc_fp_round" = some rou
     obtain ⟨⟨f, hf, rfl, rfl⟩, hv⟩ := hpre
     simp only [ofintS, fmt_eq]
     have hfl := hf.lits.ok
-    refine ⟨by simp [V.num], by simp [argsOk, Core.ofint, V.hasTy], by simp [V.hasTy, Core.ofint], trivial, ?_⟩
+    refine ⟨by simp [V.flat], by simp [argsOk, Core.ofint, V.hasTy], by simp [V.hasTy, Core.ofint], trivial, ?_⟩
     unfold Core.ofint
     refine wp_block (by decide) ?_
     vc
@@ -132,7 +132,7 @@ theorem toint_ok {F : Fns} (hF : F.Sep) (hu : F.e "__safecc_fp_unpack" = some un
     simp only [tointS, fmt_eq] at ha ⊢
     have hfl := hf.lits.ok
     obtain ⟨m2, m52, e2, e11, -, b1, b2, he, -, -, -, -⟩ := hf.fits
-    refine ⟨by simp [V.num], by simp [argsOk, Core.toint, V.hasTy], by simp [V.hasTy, Core.toint], trivial, ?_⟩
+    refine ⟨by simp [V.flat], by simp [argsOk, Core.toint, V.hasTy], by simp [V.hasTy, Core.toint], trivial, ?_⟩
     unfold Core.toint
     refine wp_block (by decide) ?_
     vc
@@ -190,7 +190,7 @@ theorem cmp_ok {F : Fns} (hF : F.Sep) :
     have hsb := signF_lt f b
     have ff := hf.fits
     obtain ⟨m2, m52, e2, e11, -, b1, b2, he, -, -, -, hs⟩ := hf.fits
-    refine ⟨by simp [V.num], by simp [argsOk, Core.cmp, V.hasTy], by simp [V.hasTy, Core.cmp], trivial, ?_⟩
+    refine ⟨by simp [V.flat], by simp [argsOk, Core.cmp, V.hasTy], by simp [V.hasTy, Core.cmp], trivial, ?_⟩
     unfold Core.cmp
     refine wp_block (by decide) ?_
     vc
