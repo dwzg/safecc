@@ -290,13 +290,16 @@ end
 theorem ltagDecl_single {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
     {o : Option (String × CType × Bool × Option Ast.Init)} (h : ltagDecl dm σ d = some (σ1, o)) :
     declSingle d = true := by
-  obtain ⟨u, tag, members, ds, rfl, hd, hr⟩ := ltagDecl_some h
-  have hf := ldefine_single hd
-  have hl : ds.length ≤ 1 := by
-    rcases hr with ⟨rfl, -, -⟩ | ⟨-, r', -, hr⟩
-    · simp
-    · exact ldecl_suRef_len hr
-  simp [declSingle, specsSingle, specSingle, hf, hl]
+  obtain ⟨u, tag, members, ds, hd, ⟨rfl, hr⟩ | ⟨rfl, -, r', -, hr, -⟩⟩ := ltagDecl_some h
+  · have hf := ldefine_single hd
+    have hl : ds.length ≤ 1 := by
+      rcases hr with ⟨rfl, -, -⟩ | ⟨-, r', -, hr⟩
+      · simp
+      · exact ldecl_suRef_len hr
+    simp [declSingle, specsSingle, specSingle, hf, hl]
+  · have hf := ldefine_single hd
+    have hl : ds.length ≤ 1 := ldecl_suRef_len hr
+    simp [declSingle, specsSingle, specSingle, hf, hl]
 
 theorem ltagTdef_single {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl} {x : String} {t : CType}
     {c : Bool} (h : ltagTdef dm σ d = some (σ1, x, t, c)) : declSingle d = true := by

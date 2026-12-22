@@ -3034,6 +3034,82 @@ theorem elabSpecs_tdefSu {n : Nat} {u : Bool} {tag : Option String} {members : L
   simp [StateT.pure, pure, Except.pure, PrimCount.total] at h
   exact ⟨h.2.symm, h.1.symm⟩
 
+/-- A storage-class specifier other than `_Thread_local` and the
+definition of a structure or union type elaborate the definition
+(§6.7.1, §6.7.2.1). -/
+theorem elabSpecs_storSu_ok {n : Nat} {k : String} (hk : (k == "_Thread_local") = false) {u : Bool}
+    {tag : Option String} {members : List Ast.StructDecl} {s s' : Elab.St} {info : SpecInfo}
+    (h : elabSpecs (n + 1) [.storage k, .su u tag members] s = .ok (info, s')) :
+    ∃ t s2, elabStruct n u tag members s = .ok (t, s2) := by
+  rw [elabSpecs] at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  rw [List.forIn_cons] at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  simp only [hk, Bool.false_eq_true, ↓reduceIte,
+    Option.isSome_none, Bool.false_and, Bool.or_false, pure, StateT.pure, Except.pure] at h
+  simp only [List.forIn_cons, List.forIn_nil, Option.isSome_none, Bool.false_eq_true,
+    ↓reduceIte] at h
+  split at h
+  · cases h
+  · rename_i v hv
+    obtain ⟨a, s1, h1, -⟩ := stbind_ok hv
+    obtain ⟨t, s2, h2, -⟩ := stbind_ok h1
+    exact ⟨t, s2, h2⟩
+
+/-- A storage-class specifier other than `_Thread_local` and the
+definition of a structure or union type give the type the definition
+gives, with the storage-class specifier (§6.7.1, §6.7.2.3p6). -/
+theorem elabSpecs_storSu {n : Nat} {k : String} (hk : (k == "_Thread_local") = false) {u : Bool}
+    {tag : Option String} {members : List Ast.StructDecl}
+    {s s' s2 : Elab.St} {info : SpecInfo} {kd : CompositeKind} {c : String}
+    (hs : elabStruct n u tag members s = .ok (.composite kd c, s2))
+    (h : elabSpecs (n + 1) [.storage k, .su u tag members] s = .ok (info, s')) :
+    s' = s2 ∧ info = { ty := { ty := .composite kd c }, storage := some k } := by
+  rw [elabSpecs] at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  rw [List.forIn_cons] at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  simp only [hk, Bool.false_eq_true, ↓reduceIte,
+    Option.isSome_none, Bool.false_and, Bool.or_false, pure, StateT.pure, Except.pure] at h
+  simp only [List.forIn_cons, List.forIn_nil, Option.isSome_none, Bool.false_eq_true,
+    ↓reduceIte] at h
+  simp only [StateT.bind, hs, pure, StateT.pure, Except.pure, bind, Except.bind] at h
+  simp [StateT.pure, pure, Except.pure, PrimCount.total] at h
+  exact ⟨h.2.symm, h.1.symm⟩
+
+section
+variable {ptrs : String → Pointer} {FS : List (String × LFun)} {OS : List LObj} {opre : List (LObj × Bool)}
+
+/-- The elaborator on a declaration at file scope with `static` first
+that defines a structure or union type and declares an object of it
+(§6.7.1, §6.7.2.3p6, §6.9.2): the type, as `UInv.tagDef` says, then
+the object, with internal linkage (§6.2.2p3), as `UInv.lobj` says. -/
+theorem UInv.tagObjStatic (hs : PSane dm) {pre : List (String × LFun)} {σ σ1 σ2 : PEnv}
+    {s s' : Elab.St} {u : Bool} {tag : Option String}
+    {members : List Ast.StructDecl}
+    {ds : List Ast.InitDeclarator} {x : String} {t : CType} {c : Bool} {init : Option Ast.Init}
+    {out : List Stmt} {os2 : List (LObj × Bool)} (h : UInv dm ptrs FS pre OS opre σ s)
+    (hd : ldefine dm false σ u tag members = some σ1)
+    (hds : ds ≠ [])
+    (hdl : ldecl dm σ1.ecs σ1.stags (fun _ => none) (.decl [.suRef u (tagOf tag)] ds) = some (x, t, c, init))
+    (hn : (init.isNone && lincomplete t) = false)
+    (hlo : lobjDecl dm ptrs σ1 opre x t c init false = some (σ2, os2))
+    (hO : ∀ p ∈ os2, (σ2.ids p.1.name).isSome = true → p.1.name ∈ OS.map (·.name))
+    (he : elabDecl (.decl [.storage "static", .su u tag members] ds) s = .ok (out, s')) :
+    UInv dm ptrs FS pre OS os2 σ2 s' := by
+  obtain ⟨d, ds', rfl⟩ := List.exists_cons_of_ne_nil hds
+  obtain ⟨info, s1, h1⟩ := elabDecl_specs he
+  rw [fuel_eq] at h1
+  obtain ⟨t', S, hS⟩ := elabSpecs_storSu_ok (by decide) h1
+  obtain ⟨c', rfl, hst1, hS1⟩ := h.tagDef hs hd hS
+  refine hS1.lobj (ext := false) (st := true) hs (ldecl_noTd hdl) (fun info' s2 h2 => ?_)
+    (by intro h; cases h) (fun _ => ⟨rfl, hn⟩) h.one hlo hO he
+  rw [fuel_eq] at h2
+  obtain ⟨rfl, rfl⟩ := elabSpecs_storSu (by decide) hS h2
+  exact ⟨rfl, fun _ t0 c0 hb => by simp only [lbaseP, lbase_suRef hst1] at hb; cases hb; rfl⟩
+
+end
+
 /-- An identifier `x` declared at file scope as an enumeration constant
 (§6.7.2.2p3), which has no linkage (§6.2.2p6). -/
 theorem LinkSigs.enum {σ : PEnv} {pre : List (String × LFun)}
@@ -3670,15 +3746,19 @@ theorem unit_loop (hs : PSane dm) {ptrs : String → Pointer} {FS : List (String
         exact unit_loop hs hnd hf hg rest _ s2 _ fsr _ s' h4 h1 hp hr
       · simp only at hext
         subst hext
-        obtain ⟨u, tag, members, ds, rfl, hdt, ⟨-, -, hr0⟩ | ⟨hds, r', hr0, hdl⟩⟩ :=
-          ltagDecl_some htd
+        obtain ⟨u, tag, members, ds, hdt, ⟨rfl, ⟨-, -, hr0⟩ | ⟨hds, r', hr0, hdl⟩⟩ |
+            ⟨rfl, hds, r', hr0, hdl, hn⟩⟩ := ltagDecl_some htd
         · cases hr0
         · simp only [Option.some.injEq] at hr0
           subst hr0
           have h4 := (h.line l).tagObj hs hdt hds hdl hlo hO h3
           exact unit_loop hs hnd hf hg rest _ s2 _ fsr _ s' h4 h1 hp hr
-    · obtain ⟨u, tag, members, ds, rfl, hdt, ⟨rfl, htg, -⟩ | ⟨hne, r', hr0, -⟩⟩ :=
-        ltagDecl_some htd
+        · simp only [Option.some.injEq] at hr0
+          subst hr0
+          have h4 := (h.line l).tagObjStatic hs hdt hds hdl hn hlo hO h3
+          exact unit_loop hs hnd hf hg rest _ s2 _ fsr _ s' h4 h1 hp hr
+    · obtain ⟨u, tag, members, ds, hdt, ⟨rfl, ⟨rfl, htg, -⟩ | ⟨hne, r', hr0, -⟩⟩ |
+          ⟨rfl, -, r', hr0, -⟩⟩ := ltagDecl_some htd
       · obtain ⟨info, S1, hS1, hS⟩ := elabDecl_su (.inl htg) h3
         rw [fuel_eq] at hS1
         obtain ⟨t', S, hS2⟩ := elabSpecs_su_ok hS1
@@ -3686,6 +3766,7 @@ theorem unit_loop (hs : PSane dm) {ptrs : String → Pointer} {FS : List (String
         obtain ⟨rfl, -⟩ := elabSpecs_def hS2 hS1
         rw [hS rfl] at hr
         exact unit_loop hs hnd hf hg rest _ _ _ fsr _ s' h4 h1 hp hr
+      · cases hr0
       · cases hr0
     · obtain ⟨o, items, c, rfl, hen'⟩ := lenumDecl_some hen
       have h4 := (h.line l).enumDecl hs hen' h3

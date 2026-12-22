@@ -414,14 +414,25 @@ def lstaticOk (E : TypeEnv) (t : CType) : Ast.Init → Bool
   | .list .. => lnoBits E Elab.fuel t
 
 
+/-- Whether a type is an array of unknown size (§6.7.6.2p4), an
+incomplete type (§6.2.5p22), which the fragment writes `.array t 0`. -/
+def lincomplete : CType → Bool
+  | .array _ 0 => true
+  | _ => false
+
 /-- A declaration of the fragment at file scope that defines a structure
 or union type (`ldefine`), with the identifiers in scope `σ`: with a tag
 and without a declarator, or with the declarator of an object of the
 type (§6.7.2.3p6), which is then declared as with the type the tag, or
 `tagOf none`, now names (`ldecl`). A declaration without a declarator
 that defines a type without a tag declares nothing, which a declaration
-must (§6.7p2). The identifiers in scope after the definition, and the
-object, if any. -/
+must (§6.7p2). With the storage-class specifier `static` first (§6.7.1)
+and a declarator, the object's identifier has internal linkage
+(§6.2.2p3), which in a program of one translation unit denotes the same
+object as one with external linkage would (§6.2.2p2, as `lfileDecl`
+says), and, as a tentative definition, the object is not of an
+incomplete type (§6.9.2p3). The identifiers in scope after the
+definition, and the object, if any. -/
 def ltagDecl (dm : DataModel) (σ : PEnv) :
     Ast.Decl → Option (PEnv × Option (String × CType × Bool × Option Ast.Init))
   | .decl [.su u tag members] ds =>
@@ -429,6 +440,14 @@ def ltagDecl (dm : DataModel) (σ : PEnv) :
     | some σ1, [] => if tag.isSome then some (σ1, none) else none
     | some σ1, _ =>
       (ldecl dm σ1.ecs σ1.stags (fun _ => none) (.decl [.suRef u (tagOf tag)] ds)).map fun r => (σ1, some r)
+    | none, _ => none
+  | .decl [.storage "static", .su u tag members] ds =>
+    match ldefine dm false σ u tag members, ds with
+    | some _, [] => none
+    | some σ1, _ =>
+      match ldecl dm σ1.ecs σ1.stags (fun _ => none) (.decl [.suRef u (tagOf tag)] ds) with
+      | some r => if r.2.2.2.isNone && lincomplete r.2.1 then none else some (σ1, some r)
+      | none => none
     | none, _ => none
   | _ => none
 
@@ -484,12 +503,6 @@ def ltagTdef (dm : DataModel) (σ : PEnv) : Ast.Decl → Option (PEnv × String 
 def lextern : Ast.Decl → Option Ast.Decl
   | .decl (.storage "extern" :: specs) ds => some (.decl specs ds)
   | _ => none
-
-/-- Whether a type is an array of unknown size (§6.7.6.2p4), an
-incomplete type (§6.2.5p22), which the fragment writes `.array t 0`. -/
-def lincomplete : CType → Bool
-  | .array _ 0 => true
-  | _ => false
 
 /-- A declaration with the storage-class specifier `static` first
 (§6.7.1), as the declaration without it. -/
