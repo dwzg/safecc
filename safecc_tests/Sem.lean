@@ -3970,4 +3970,15 @@ def bothReject (src : String) : Bool := lunitOf src == none && !elabOk src
 #guard lunitOf "int g(void) { return 1; } int main(void) { return g == g; }" == none
 #guard lunitOf "int g(void) { return 1; } int main(void) { return !(g + 1); }" == none
 
+/-! ## Parameters of pointer-to-function type (§6.7.6.3p8) -/
+
+-- `int (*f)(int)` declares a parameter of the type pointer to function;
+-- the argument `g` is converted to it (§6.5.2.2p7)
+#guard lunitOf "int g(int a) { return a; } int h(int (*f)(int), int y) { return y + !f; } int main(void) { return h(g, 2); }" ==
+  some ["g", "h", "main"]
+#guard coreRun "int g(int a) { return a; } int h(int (*f)(int), int y) { return y + !f; } int main(void) { return h(g, 2); }" ==
+  some 2
+-- an argument of another function type is not converted (§6.5.16.1p1)
+#guard lunitOf "int g(void) { return 1; } int h(int (*f)(int)) { return !f; } int main(void) { return h(g); }" == none
+
 end SemTests

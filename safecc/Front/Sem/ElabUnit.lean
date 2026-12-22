@@ -161,7 +161,7 @@ theorem elabFun_state (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarato
     simp only [stripIdents_fun hid] at he
     esimp he
     obtain ⟨⟨di, sb⟩, h2, he⟩ := bind_ok.1 he
-    obtain ⟨rfl, cs, rfl⟩ := elabDeclarator_fun hsh hb hpt hs.sane ha.ice.ofEcs hps ht htd h2
+    obtain ⟨rfl, cs, rfl⟩ := elabDeclarator_fun hsh hb hpt hs.sane fnPtrElab_ok ha.ice.ofEcs hps ht htd h2
     have hsc : lretTy σ0.tags (ptrDecl (t0, false) ptrs).1 = true := by
       simp only [lfunOk, Bool.and_eq_true] at hok; exact hok.1.1.1.1
     have key : ∃ (sg : Array FunSig) (ps : List (Ident × CType)) (u9 : List Ident)
@@ -1555,7 +1555,7 @@ theorem UInv.stepGen (hs : PSane dm) {ptrs : String → Pointer} {FS pre : List 
       (by rw [h.edm]; exact hcall0)
   rw [hB] at kty kun
   obtain ⟨c, fd', hb, hn, hr, hps, hnd, hall⟩ :=
-    elabFun_ok (σ0 := { σ with ret := s.ret }) hs x fr hd hok ht h.tdef h.tdShape h.edm
+    elabFun_ok (σ0 := { σ with ret := s.ret }) hs fnPtrElab_ok x fr hd hok ht h.tdef h.tdShape h.edm
       (h.pagrees (ctx := dummyCtx dm ptrs FS OS σ.tags) (call' := noCall) (TExt.refl _)
         (noCall_callsAt dummy_ptrs) dummy_globals).ice.ofEcs
       (h.pagrees (ctx := dummyCtx dm ptrs FS OS σ.tags) (call' := noCall) (TExt.refl _)

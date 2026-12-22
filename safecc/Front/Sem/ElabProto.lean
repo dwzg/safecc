@@ -458,7 +458,152 @@ theorem elabDeclarator_proto {st : String → Option (CompositeKind × String)}
       obtain ⟨rfl, rfl⟩ := h
       exact ⟨rfl, rfl, by simp [hty], rfl⟩
 
+/-- The elaborator on the declarator of a pointer to a function, `T (*x)(
+params )` (§6.7.6.1, §6.7.6.3): the identifier and the pointer to the
+function type with a prototype. -/
+theorem elabDeclarator_fnPtr {st : String → Option (CompositeKind × String)}
+    {specs : List Ast.Spec} {ptrs : List (List String)} {x : String} {pps : List Ast.Param}
+    {t0 : CType} {tys : List CType} {n : Nat} {s s' : Elab.St} {di : DeclInfo}
+    {td : String → Option (CType × Bool)} (hsh : TdShape td)
+    (hb : RetSpecs st td specs t0 ptrs) (hpt : ptrs.all (·.isEmpty) = true)
+    (hps : lprotoParams st td pps = some tys) (ht : TagsOk st s) (htd : TdOk td s.ids)
+    (h : elabDeclarator n { ty := t0, const := false } (.mk ptrs (.func (.paren (.mk [[]] (.ident x))) pps false)) s =
+      .ok (di, s')) :
+    s' = s ∧ di.name = some x ∧
+      di.ty = { ty := .pointer {} (.function (ptrDecl (t0, false) ptrs).1 tys false) } := by
+  have hq := allEmpty_const hpt
+  obtain ⟨hid, hne, hnc, hbase⟩ := lprotoParams_props hsh hps
+  cases n with
+  | zero => rw [elabDeclarator] at h; exact absurd h err_ok
+  | succ n =>
+  rw [elabDeclarator] at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  rw [forIn_yield _ _ ptrQ (fun q hq' b s => by
+    have hc : q.all (· == "const") = true := List.all_eq_true.1 hq q hq'
+    have ha : q.contains "_Atomic" = false := allConst_contains hc (by decide)
+    simp only [ha, Bool.false_eq_true, ↓reduceIte, allConst_countOf hc, Option.isSome_none]
+    rfl)] at h
+  rw [ptrQ_fold _ _ _ hq] at h
+  cases n with
+  | zero => dsimp only at h; rw [elabDirect.eq_def] at h; exact absurd h err_ok
+  | succ n =>
+  dsimp only at h
+  rw [elabDirect.eq_def] at h
+  dsimp only at h
+  have hbt : (baseTy (ptrDecl (t0, false) ptrs).1 || (ptrDecl (t0, false) ptrs).1 == .void) = true := by
+    rcases hb with ⟨hb, hr⟩ | ⟨-, rfl, rfl⟩
+    · rcases lbaseP_shape hsh hb with h | ⟨e, n, h⟩
+      · simp [h]
+      · rw [h] at hr; cases hr
+    · simp [ptrDecl]
+  have hf : isFunc (ptrDecl (t0, false) ptrs).1 = false := by
+    revert hbt; cases (ptrDecl (t0, false) ptrs).1 <;> simp [baseTy, isFunc]
+  simp only [hf, hid, hne, Bool.false_eq_true, ↓reduceIte, Option.isSome_none] at h
+  generalize (ptrDecl (t0, false) ptrs).1 = r at h hbt ⊢
+  cases r <;> simp only [baseTy, Bool.false_or, beq_self_eq_true,
+    reduceCtorEq, beq_iff_eq] at hbt <;> dsimp only at h <;>
+  · rcases h1 : inScope (elabParams n pps) s with _ | ⟨r, s1⟩
+    · simp only [bind, StateT.bind, h1, Except.bind] at h; cases h
+    obtain ⟨rfl, hr⟩ := inScope_proto hsh hps ht htd h1
+    simp only [bind, StateT.bind, h1, Except.bind] at h
+    have hv : ((r.map (·.2)).any fun t => t.ty == CType.void) = false ∨
+        (r = [(none, { ty := .void })] ∧ tys = []) := by
+      rcases hr with h' | h'
+      · exact .inr h'
+      · refine .inl ?_
+        rw [h', List.any_eq_false]
+        intro a ha
+        obtain ⟨t, ht, rfl⟩ := List.mem_map.1 ha
+        have := hbase t ht
+        revert this; cases t <;> simp [baseTy]
+    cases n with
+    | zero =>
+      unfold inScope at h1
+      simp [bind, StateT.bind, Except.bind, modify, modifyGet, MonadStateOf.modifyGet,
+        StateT.modifyGet, elabParams, err, throw, throwThe, MonadExceptOf.throw, StateT.lift,
+        get, getThe, MonadStateOf.get, StateT.get, pure, Except.pure] at h1
+    | succ n =>
+    split at h
+    · have hp0 : tys = [] := by
+        rcases hr with ⟨-, h'⟩ | h'
+        · exact h'
+        · rcases tys with _ | ⟨a, _ | ⟨b, L⟩⟩ <;> simp at h'
+          have := hbase a (by simp)
+          simp_all [baseTy]
+      subst hp0
+      simp only [List.any_nil, Bool.false_eq_true, ↓reduceIte, bind, StateT.bind,
+        Except.bind, Parse.isJustName] at h
+      rw [elabDirect] at h
+      split at h
+      · cases h
+      rename_i v h2
+      obtain ⟨e1, e2⟩ := elabDeclarator_ptrs (by decide) h2
+      simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ⟨e1, by rw [e2], by rw [e2]; simp [ptrQ]⟩
+    · rename_i hn'
+      have hr' : r.map (·.2) = tys.map fun t => { ty := t } := by
+        rcases hr with ⟨rfl, -⟩ | h'
+        · exact (hn' rfl).elim
+        · exact h'
+      have hv' : (r.any fun x => x.snd.ty == CType.void) = false := by
+        rcases hv with hv | ⟨rfl, -⟩
+        · rw [List.any_map] at hv; exact hv
+        · exact (hn' rfl).elim
+      have hty : r.map (·.2.ty) = tys := by
+        have := congrArg (List.map (·.ty)) hr'
+        simpa [Function.comp_def] using this
+      simp only [hv', Bool.false_eq_true, ↓reduceIte, bind, StateT.bind, Except.bind,
+        Parse.isJustName] at h
+      rw [elabDirect] at h
+      split at h
+      · cases h
+      rename_i v h2
+      obtain ⟨e1, e2⟩ := elabDeclarator_ptrs (by decide) h2
+      simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ⟨e1, by rw [e2], by rw [e2]; simp [ptrQ, hty]⟩
+
 /-! ## The declaration -/
+
+/-- The elaborator on a parameter declaration of a pointer to a
+function, `T (*x)(params)`, of the fragment (`lparam`, §6.7.6.1,
+§6.7.6.3p8): the identifier and the pointer to the function type
+(`adjustParam` keeps a pointer), and the state kept. -/
+theorem fnPtrElab_ok : FnPtrElab := by
+  intro st td specs ptrs x pps r tys rest n s s' res hsh ht htd hl h
+  obtain ⟨ptrs', pps', t0, he, hb, hpt, hps, rfl⟩ := lprotoDecl_some hl
+  simp only [Ast.Declarator.mk.injEq, Ast.DirectDecl.func.injEq, and_true] at he
+  obtain ⟨rfl, -, rfl⟩ := he
+  rw [elabParams] at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
+  obtain ⟨rfl, rfl⟩ := elabSpecs_ret hb ht htd h1
+  simp only [Bool.false_eq_true, ↓reduceIte, bne_self_eq_false, Bool.or_self] at h
+  have hsq : stripArrayQuals (.mk ptrs (.func (.paren (.mk [[]] (.ident x))) pps false)) =
+      (.mk ptrs (.func (.paren (.mk [[]] (.ident x))) pps false), []) := by
+    simp [stripArrayQuals, stripDirectQuals]
+  have hsc : stripCount (.mk ptrs (.func (.paren (.mk [[]] (.ident x))) pps false)) =
+      .mk ptrs (.func (.paren (.mk [[]] (.ident x))) pps false) := by
+    simp [stripCount, bareDecl]
+  simp only [hsq, hsc, List.contains_nil, Bool.false_eq_true, ↓reduceIte, Ast.countOf,
+    List.findSome?_nil, Option.isSome_none, List.isEmpty_nil] at h
+  obtain ⟨⟨di, s2⟩, h2, h⟩ := bind_ok.1 h
+  obtain ⟨rfl, hn, hty⟩ := elabDeclarator_fnPtr hsh hb hpt hps ht htd h2
+  obtain ⟨⟨r', s3⟩, h3, h⟩ := bind_ok.1 h
+  obtain ⟨rfl, hn', hty'⟩ := elabDeclarator_fnPtr hsh hb hpt hps ht htd h3
+  simp only [bind, StateT.bind, Except.bind] at h
+  obtain ⟨⟨r4, s4⟩, h4, h⟩ := bind_ok.1 h
+  rw [h3] at h4
+  simp only [Except.ok.injEq, Prod.mk.injEq] at h4
+  obtain ⟨rfl, rfl⟩ := h4
+  dsimp only at h
+  split at h
+  · cases h
+  rename_i v hv
+  simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+  obtain ⟨rfl, rfl⟩ := h
+  exact ⟨v.1, hv, by simp [hn', hty', adjustParam]⟩
 
 /-- The elaborator on a declaration of a function of the fragment at file
 scope that is not a definition (§6.7.6.3, §6.9): it records the linkage
