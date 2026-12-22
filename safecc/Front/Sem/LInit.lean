@@ -669,6 +669,7 @@ theorem lcrun_ok {m : Mem} (hm : LMemOk dm ptrs tab fns m) (hf : FnsIn fns σ) :
           obtain ⟨sv, h3, h4⟩ := lcval_of (lcrun_ok hm hf b) hv
           obtain ⟨sv', h5, h6⟩ := lcarm_ok (r := fun m => qrun dm σ m _ >>= qconv dm σ (qty dm σ _)) hm h h3 h4
           exact ⟨sv', qseq_of h5, h6⟩
+      case some.composite => cases h
       all_goals
         by_cases hz : x != 0 <;> simp only [hz, ↓reduceIte, SV.toInt] at h ⊢
         · obtain ⟨y, hy, rfl⟩ := Option.map_eq_some_iff.1 h

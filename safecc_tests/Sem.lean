@@ -4291,4 +4291,33 @@ int main(void) { const int *e = entry(1); const int *(*f)(int) = entry; int a[2]
 -- no array is returned (§6.7.6.3p1)
 #guard bothReject "typedef const int row[2]; row g(void); int main(void) { return 0; }"
 
+/-! ## `?:` with structures and unions (§6.5.15p3, p5) -/
+
+-- the second and third operands have the same structure or union type: the
+-- value is that of the operand the first one selects, the only one
+-- evaluated (§6.5.15p4); objects, `const` or not, calls, assignments and
+-- other `?:`; assigned, passed, returned and in an initializer
+def condStruct : String := "struct p { int x, y; }; union u { int i; char c[4]; }; static const struct p origin = {3, 4};
+static int n; struct p mk(int a) { struct p r = {a, a + 1}; n++; return r; }
+int sum(struct p a) { return a.x * 10 + a.y; } struct p pick(int k, struct p a, const struct p *b) { return k ? a : *b; }
+int main(void) { struct p a = {1, 2}, b, t[2]; union u v = {7}, w = {.c = {1}}; int r = 0;
+  b = a.x ? a : origin; r += sum(b); b = 0 ? a : origin; r += sum(b); struct p c = n ? a : mk(5); r += sum(c);
+  t[1] = r ? mk(1) : mk(2); r += sum(r < 0 ? a : r > 50 ? (b = t[1]) : c) + n; v = &r ? v : w; r += v.i;
+  r += sum(pick(0, a, &origin)) + sizeof(r ? a : b); r ? a : b; return r; }"
+#guard lunitOf condStruct == some ["mk", "sum", "pick", "main"]
+#guard coreRun condStruct == some 165
+-- of different types, or one that is no structure (§6.5.15p3)
+#guard bothReject "struct p { int x; }; struct q { int x; }; int main(void) { struct p a = {1}; struct q b = {1}; 1 ? a : b; return 0; }"
+#guard bothReject "struct p { int x; }; int main(void) { struct p a = {1}; 1 ? a : 1; return 0; }"
+#guard bothReject "struct p { int x; }; int main(void) { struct p a = {1}; 1 ? a : &a; return 0; }"
+-- the value is no lvalue (§6.5.15p4 note 110), and a structure is no
+-- first operand (§6.5.15p2)
+#guard bothReject "struct p { int x; }; int main(void) { struct p a = {1}, b = {2}; (1 ? a : b) = a; return 0; }"
+#guard bothReject "struct p { int x; }; int main(void) { struct p a = {1}; return a ? 1 : 2; }"
+-- the operand that is selected is read: undefined where its lifetime has
+-- ended or through a null pointer (§6.5.3.2p4), but not the other one
+#guard lunitOf "struct p { int x; }; int main(void) { struct p a = {1}, *q = 0; a = a.x ? a : *q; return a.x; }" == some ["main"]
+#guard coreRun "struct p { int x; }; int main(void) { struct p a = {1}, *q = 0; a = a.x ? a : *q; return a.x; }" == some 1
+#guard coreRun "struct p { int x; }; int main(void) { struct p a = {1}, *q = 0; a = a.x ? *q : a; return a.x; }" == none
+
 end SemTests

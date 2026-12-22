@@ -1993,6 +1993,13 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
           rw [← hvb]
           exact wb
         · cases h
+      · rename_i hva _
+        split at h
+        · cases h
+          show objTy σ.tags _ = true
+          rw [← hva]
+          exact wa
+        · cases h
       · cases h
     · cases h
   | .comma a b, c, h => by
@@ -4322,6 +4329,23 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           refine (QR.cond evc (QR.nullConv hs hc ha.ctenv evA (iceExpr_closed _ hice) hcv)
             evB).mono fun m _ w m' fp hw => ?_
           exact ⟨fp, by simpa [qrun, qval, hq, condArm, ptrConvRun, hpa, hpb, hva, hvb] using hw⟩
+        · cases ht
+      · -- two structures or two unions of the same type (§6.5.15p3, p5)
+        rename_i ka ta kb tb _ hva hvb
+        split at ht
+        · rename_i hkt
+          obtain ⟨rfl, rfl⟩ := hkt
+          cases ht
+          rw [hva] at tA evA
+          rw [hvb] at tB evB
+          simp only [tA, tB, isFloat, isArith, Bool.or_false, Bool.false_and, Bool.false_eq_true,
+            ↓reduceIte, beq_self_eq_true, StateT.pure, pure, Except.pure, Except.ok.injEq,
+            Prod.mk.injEq] at he
+          obtain ⟨rfl, rfl⟩ := he
+          have hq : (qty dm σ (.cond c0 a b)).map Cl.vt = some (.composite ka ta) := by
+            rw [ht0]; rfl
+          refine ⟨hk, rfl, rfl, rfl, rfl, (QR.cond evc evA evB).mono fun m _ w m' fp hw => ?_⟩
+          exact ⟨fp, by simpa [qrun, qval, hq] using hw⟩
         · cases ht
       · cases ht
     · cases ht

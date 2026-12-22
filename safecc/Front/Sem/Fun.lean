@@ -1407,6 +1407,8 @@ def lcrun (ptrs : String → Pointer) (tab : String → Option (Nat × Nat)) (σ
           lcarm dm σ.tags tab (.pointer q t) (qty dm σ a) ((lcrun ptrs tab σ a).bind (lcconv (qty dm σ a)))
         else
           lcarm dm σ.tags tab (.pointer q t) (qty dm σ b) ((lcrun ptrs tab σ b).bind (lcconv (qty dm σ b)))
+      -- the value of a structure or union is no constant (§6.6p7)
+      | some (.composite ..) => none
       | _ =>
         if x != 0 then
           (((lcrun ptrs tab σ a).bind (lcconv (qty dm σ a))).bind lcint).map fun y => .int (dm.convert k y)

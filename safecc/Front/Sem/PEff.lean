@@ -991,8 +991,10 @@ second and third operands of a conditional operator with a first
 operand of scalar type (§6.5.15p2, `condTy`) are two integers, a value
 of their common type (§6.5.15p5), two pointers, a value of the pointer
 type `condPtr` gives (§6.5.15p3, p6; two pointers to functions point to
-the same type), or a pointer and a null pointer
-constant, a value of the type of the pointer (§6.5.15p3, p6). The
+the same type), a pointer and a null pointer
+constant, a value of the type of the pointer (§6.5.15p3, p6), or two
+structures or two unions of the same type, a value of that type (§6.5.15p3,
+p5). The
 operand of `!` and the operands of `&&` and `||` are of scalar types,
 integer or pointer (`testTy`), and the result an `int` (§6.5.3.3p1, p5,
 §6.5.13p2, p3, §6.5.14p2, p3). `sizeof` of an expression of the
@@ -1111,6 +1113,9 @@ def qty : Ast.Expr → Option Cl
         if nullConst dm σ b then some (.rv (.pointer qa ta)) else none
       | .int _, .int _, .pointer qb tb =>
         if nullConst dm σ a then some (.rv (.pointer qb tb)) else none
+      -- two structures or two unions of the same type (§6.5.15p3, p5)
+      | .int _, .composite ka ta, .composite kb tb =>
+        if ka = kb ∧ ta = tb then some (.rv (.composite ka ta)) else none
       | _, _, _ => none
     | _, _, _ => none
   | .comma (.cast tn (.call f args)) b =>
@@ -1710,7 +1715,8 @@ pointer to an integer as `pToInt` says, and to a pointer as `pconv`
 says. A conditional operator evaluates its first operand, then, after a
 sequence point, only the second operand if the first is not 0 and only
 the third if it is (§6.5.15p4), converted to the type of the result
-(§6.5.15p5, p6; `condArm` for a pointer). The first operand of `?:`, the
+(§6.5.15p5, p6; `condArm` for a pointer; a structure or union as it is).
+The first operand of `?:`, the
 operand of `!` and the operands of `&&` and `||` are compared with 0 as
 `qtest` says: a pointer with a null pointer (§6.5.3.3p5, §6.5.13p3,
 §6.5.14p3, §6.5.15p4). An operand converted as if by
@@ -1825,6 +1831,10 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
       else
         qseq fc (condArm dm σ (.pointer q t) (qty dm σ b)
           fun m => qrun m b >>= qconv dm σ (qty dm σ b)) m1
+    | some (.composite ..) =>
+      -- the value of the structure or union, as it is (§6.5.15p5)
+      if vc.toInt != 0 then qseq fc (fun m => qrun m a >>= qconv dm σ (qty dm σ a)) m1
+      else qseq fc (fun m => qrun m b >>= qconv dm σ (qty dm σ b)) m1
     | _ =>
     if vc.toInt != 0 then
       qseq fc (qmap (fun m => qrun m a >>= qconv dm σ (qty dm σ a))
