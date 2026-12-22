@@ -4241,4 +4241,29 @@ void (*act(void))(struct s *) { return bump; }"
 #guard lunitOf "int (*g(void))(int) { return 0; } int main(void) { return g()(1); }" == some ["g", "main"]
 #guard coreRun "int (*g(void))(int) { return 0; } int main(void) { return g()(1); }" == none
 
+/-! ## Function designators in the initializers of static objects (§6.6p9, §6.7.9p4) -/
+
+-- an address constant may be a pointer to a function: in objects, arrays and
+-- structures with static storage duration, of a function defined before or
+-- after them (§6.9p5)
+def fnTables : String := "typedef int op(int, int); int add(int a, int b) { return a + b; } static op sub, mul;
+struct cmd { char c; int (*run)(int, int); const char *name; };
+static int (*first)(int, int) = add; static op *const tab[3] = {add, &sub, (mul)};
+static const struct cmd cmds[] = {{'+', add, \"add\"}, {'-', sub, \"sub\"}, {.run = mul, .c = '*'}};
+op *pick = 1 ? sub : add; op **last = &pick; op *none = 0;
+int calc(char c, int a, int b) {
+  for (int i = 0; i < 3; i++) if (cmds[i].c == c) return cmds[i].run(a, b); return -1; }
+int main(void) { return calc('+', 1, 2) + calc('-', 9, 4) + calc('*', 3, 5) + first(1, 1) +
+  tab[1](8, 2) + (*last)(4, 3) + cmds[0].name[1] - 'd' + !none; }
+int sub(int a, int b) { return a - b; } int mul(int a, int b) { return a * b; }"
+#guard lunitOf fnTables == some ["add", "calc", "main", "sub", "mul"]
+#guard coreRun fnTables == some 33
+-- the value of an object is no constant (§6.6p9), nor is a call (§6.6p3),
+-- and the function has the type the pointer points to (§6.5.16.1p1)
+#guard bothReject "int f(void) { return 1; } int (*g)(void) = f; int (*h)(void) = g; int main(void) { return 0; }"
+#guard bothReject "int f(void) { return 1; } int g = f(); int main(void) { return 0; }"
+#guard bothReject "int f(void) { return 1; } int (*g)(int) = f; int main(void) { return 0; }"
+-- `*f` of a function designator is outside there
+#guard lunitOf "int f(void) { return 1; } int (*g)(void) = *f; int main(void) { return g(); }" == none
+
 end SemTests

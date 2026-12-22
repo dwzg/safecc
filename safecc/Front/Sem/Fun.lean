@@ -1170,12 +1170,14 @@ correctly aligned (§6.3.2.3p7), the access of the value of an object
 
 /-- The value of a constant expression of the fragment (§6.6): an
 integer (§6.6p6, p8); a pointer to the object of static storage duration
-of the identifier `y`, `off` bytes from its start (§6.6p9); or a pointer
-converted from an integer, at the address `a` (§6.3.2.3p5). -/
+of the identifier `y`, `off` bytes from its start (§6.6p9); a pointer
+converted from an integer, at the address `a` (§6.3.2.3p5); or the pointer
+to the function `g` (§6.6p9, §6.3.2.1p4). -/
 inductive LCV where
   | int (x : Int)
   | obj (y : String) (off : Nat)
   | addr (a : Nat)
+  | fn (g : String)
 
 /-- The size and the alignment of the object with static storage
 duration `y` of the objects `os` (§6.2.8, §6.5.3.4p2). -/
@@ -1213,7 +1215,7 @@ def lcadd (E : TypeEnv) (tab : String → Option (Nat × Nat)) (t : CType) (v : 
 /-- The conversion of a value to a pointer to `t` (`pconv`, §6.3.2.3p5,
 p7): an integer to the pointer at its address; a pointer to an object
 aligned for `t` at an offset aligned for `t`, or at an address aligned
-for `t`, to itself. -/
+for `t`, to itself. The pointer to a function is not converted here. -/
 def lcpconv (E : TypeEnv) (tab : String → Option (Nat × Nat)) (t : CType) (v : LCV) :
     Option LCV :=
   match v with
@@ -1229,6 +1231,7 @@ def lcpconv (E : TypeEnv) (tab : String → Option (Nat × Nat)) (t : CType) (v 
     match sizeAlign dm E t with
     | some (_, al) => if al = 0 ∨ a % al = 0 then some v else none
     | none => some v
+  | .fn _ => none
 
 /-- A value of the classification `c` converted as if by assignment to
 the type `t` (`ptrConvRun`, §6.5.16.1p2). -/
@@ -1257,7 +1260,7 @@ def lcmem (tab : String → Option (Nat × Nat)) (v : LCV) (o : Nat) : Option LC
     | some (sz, _) => if off + o ≤ sz then some (.obj y (off + o)) else none
     | none => none
   | .addr a => some (.addr ((a + o) % 2 ^ (8 * dm.sizeofPointer)))
-  | .int _ => none
+  | .int _ | .fn _ => none
 
 /-- What a constant expression of the fragment evaluates to (`qrun`), the
 pointer to the object an lvalue designates or a value, with the
@@ -1276,6 +1279,8 @@ def lcrun (ptrs : String → Pointer) (tab : String → Option (Nat × Nat)) (σ
     match σ.ids x with
     | some (.obj _ _ p) => if p = ptrs x ∧ (tab x).isSome then some (.obj x 0) else none
     | some (.enumC v) => some (.int v)
+    -- a function designator: the pointer to the function (§6.3.2.1p4)
+    | some (.fn g _ _) => some (.fn g)
     | _ => none
   | .string (.str .char vs) =>
     match σ.ids (Elab.strName vs) with
