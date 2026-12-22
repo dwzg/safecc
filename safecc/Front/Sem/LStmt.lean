@@ -30,8 +30,8 @@ the label (`LRun`, `LCatch`). `return` ends the execution of every
 statement around it (§6.8.6.4p2): how a statement's execution ends
 (`LRes`) is a jump out of it.
 
-The constant expression of a `case` label is here an integer constant
-or a character constant (§6.6p6, §6.4.4.1, §6.4.4.4).
+The constant expression of a `case` label is an integer constant
+expression of the fragment (`caseVal`, §6.8.4.2p3, §6.6p6).
 
 A block declares objects (§6.8.2, §6.7): their lifetimes start as the
 block is entered, from its beginning or by a jump to a label in it, and
@@ -101,19 +101,56 @@ declaration of `x` in an enclosing scope (§6.2.1p4). -/
 def PEnv.bind (σ : PEnv) (x : String) (d : PDen) : PEnv :=
   { σ with ids := fun y => if y = x then some d else σ.ids y }
 
+/-- The operands of `sizeof` in the integer constant expressions of the
+fragment (§6.6p6) that are lvalues: an identifier, an element `E[c]` of an
+array or of what a pointer points to, with `c` an integer constant
+expression, `*E` and a member, in parentheses or not. The operand is not
+evaluated (§6.5.3.4p2, §6.6p6). -/
+def szShape : Ast.Expr → Bool
+  | .ident _ => true
+  | .paren e | .unary "*" e | .member e _ _ => szShape e
+  | .index a i => szShape a && (iceVal dm σ i).isSome
+  | _ => false
+
+/-- The values of the `sizeof` and `_Alignof` expressions in an integer
+constant expression (§6.6p6, §6.5.3.4p2, p3), with the identifiers, the
+tags and the types in scope `σ`: the size of the type of the object that
+the operand, an lvalue (`szShape`), designates (`pty`), not converted
+(§6.3.2.1p2, p3), and the size or the alignment of the type a type name
+names (`ltyName`, §6.7.7p2), where the type is complete (`szVal`,
+§6.5.3.4p1). -/
+def szScope : Ast.Expr → Option Nat
+  | .sizeofE e =>
+    if szShape dm σ e then
+      match pty dm σ e with
+      | some (.lv t _) => szVal dm σ.tags false t
+      | _ => none
+    else none
+  | .sizeofT tn => (ltyName σ.stags σ.tds tn).bind (szVal dm σ.tags false)
+  | .alignofT tn => (ltyName σ.stags σ.tds tn).bind (szVal dm σ.tags true)
+  | _ => none
+
+/-- The type and the value of an integer constant expression of the
+fragment with the identifiers `σ` in scope (§6.6p6): as `iceVal`, with
+`sizeof` of the objects and `sizeof` and `_Alignof` of the types in scope
+(`szScope`): the values of enumerators (§6.7.2.2p2), the sizes of the
+arrays declarators declare (§6.7.6.2p1) and the expressions of static
+assertions (§6.7.10p1). -/
+def iceT (e : Ast.Expr) : Option (IntKind × Int) := iceValS dm σ (szScope dm σ) e
+
 /-- The identifiers `σ` after the enumerators `items` of an enumeration
 (§6.7.2.2), where an enumerator without a value has the value `next`, or
 `none` if they are not of the fragment. Each enumerator declares its
 identifier an enumeration constant (§6.4.4.3p2, §6.7.2.2p3), in scope
 just after the enumerator (§6.2.1p7), with the value of its integer
-constant expression (`iceVal`, §6.6p6) or, without one, that of the
+constant expression (`iceT`, §6.6p6) or, without one, that of the
 enumerator before it plus 1, or 0 for the first (§6.7.2.2p3); the value
 is representable as an `int` (§6.7.2.2p2). -/
 def lenumerators (dm : DataModel) (σ : PEnv) : List Ast.Enumerator → Int → Option PEnv
   | [], _ => some σ
   | .mk x v :: rest, next =>
     match (match v with
-      | some e => (iceVal dm σ e).map (·.2)
+      | some e => (iceT dm σ e).map (·.2)
       | none => some next) with
     | some w => if dm.inRange .int w then lenumerators dm (σ.bind x (.enumC w)) rest (w + 1) else none
     | none => none
@@ -131,73 +168,6 @@ def ddName : Ast.DirectDecl → Option String
   | .paren (.mk _ d) => ddName d
   | .array d _ _ | .func d _ _ => ddName d
   | .none => none
-
-/-- The identifiers the declarators `ds` declare (§6.7.6p2). -/
-def declNames (ds : List Ast.InitDeclarator) : List String :=
-  ds.filterMap fun d => match d.d with | .mk _ dd => ddName dd
-
-/-- The enumeration constants in scope after declaration specifiers, with
-`ec` in scope before them (§6.2.1p7): those of an enumeration
-(`lenumerators`, §6.7.2.2p3) are added. -/
-def ecSpecs (ec : String → Option Int) : List Ast.Spec → String → Option Int
-  | [.enum _ items _] =>
-    match lenumerators dm (PEnv.ofEcs ec) items 0 with
-    | some σ1 => σ1.ecs
-    | none => ec
-  | _ => ec
-
-/-- The enumeration constants in scope after the declaration `d`, with
-`ec` in scope before it (§6.2.1p4, p7): those its specifiers declare
-(`ecSpecs`, §6.7.2.2p3) are added; an identifier a declarator declares
-hides an enumeration constant (§6.2.1p4). -/
-def ecAfter (ec : String → Option Int) : Ast.Decl → String → Option Int
-  | .decl specs ds => fun y => if y ∈ declNames ds then none else ecSpecs dm ec specs y
-  | .assert .. => ec
-
-mutual
-/-- Whether the label `t` is in `s`, with the enumeration constants `ec`
-in scope; a `case` or `default` label, outside the body of a `switch` in
-`s` (§6.8.4.2p3). -/
-def hasL (ec : String → Option Int) (t : Tgt) : Ast.Stmt → Bool
-  | .labeled l b => t == .named l || hasL ec t b
-  | .case e b => hitCase dm ec e t || hasL ec t b
-  | .default b => t == .dflt || hasL ec t b
-  | .compound items => hasLI ec t items
-  | .ifThen _ b | .while _ b | .doWhile b _ | .for _ _ _ b => hasL ec t b
-  | .forDecl d _ _ b => hasL (ecAfter dm ec d) t b
-  | .ifElse _ a b => hasL ec t a || hasL ec t b
-  | .switch _ b => match t with
-    | .named _ => hasL ec t b
-    | _ => false
-  | _ => false
-
-/-- Whether the label `t` is in the block items; a declaration declares
-the identifiers of the items after it (`ecAfter`, §6.2.1p4). -/
-def hasLI (ec : String → Option Int) (t : Tgt) : List Ast.BlockItem → Bool
-  | [] => false
-  | .stmt _ s :: rest => hasL ec t s || hasLI ec t rest
-  | .decl _ d :: rest => hasLI (ecAfter dm ec d) t rest
-end
-
-mutual
-/-- Whether an ordinary label is in `s` does not depend on the
-enumeration constants in scope (§6.8.1). -/
-theorem hasL_named (ec ec' : String → Option Int) (l : String) :
-    ∀ s : Ast.Stmt, hasL dm ec (.named l) s = hasL dm ec' (.named l) s
-  | .labeled _ b | .default b | .ifThen _ b | .while _ b | .doWhile b _ | .for _ _ _ b
-  | .switch _ b => by simp only [hasL, hasL_named ec ec' l b]
-  | .case e b => by simp only [hasL, hitCase, hasL_named ec ec' l b]
-  | .forDecl d _ _ b => by simp only [hasL, hasL_named (ecAfter dm ec d) (ecAfter dm ec' d) l b]
-  | .ifElse _ a b => by simp only [hasL, hasL_named ec ec' l a, hasL_named ec ec' l b]
-  | .compound items => by simp only [hasL, hasLI_named ec ec' l items]
-  | .expr _ | .goto _ | .continue | .break | .return _ => by simp only [hasL]
-
-theorem hasLI_named (ec ec' : String → Option Int) (l : String) :
-    ∀ items : List Ast.BlockItem, hasLI dm ec (.named l) items = hasLI dm ec' (.named l) items
-  | [] => rfl
-  | .stmt _ s :: rest => by simp only [hasLI, hasL_named ec ec' l s, hasLI_named ec ec' l rest]
-  | .decl _ d :: rest => by simp only [hasLI, hasLI_named (ecAfter dm ec d) (ecAfter dm ec' d) l rest]
-end
 
 /-- The promoted type of the controlling expression of a `switch`, which
 has integer type (§6.8.4.2p1, p5, §6.3.1.1p2). -/
@@ -334,10 +304,16 @@ def litSize : Ast.Expr → Option Int
   | .const (.int v _) => some v
   | _ => none
 
-/-- The size of an array declarator of a declaration of the fragment
-(§6.7.6.2p1): an integer constant (`litSize`), or the value of an
+/-- The size of an array declarator of a member or of a parameter of the
+fragment (§6.7.6.2p1): an integer constant (`litSize`), or the value of an
 integer constant expression (§6.6p6, `caseVal`). -/
 def lsize (ec : String → Option Int) (e : Ast.Expr) : Option Int := (litSize e).or (caseVal dm ec e)
+
+/-- The size of an array declarator of a declaration of the fragment of an
+object or a typedef name (§6.7.6.2p1): an integer constant (`litSize`), or
+the value of an integer constant expression with the identifiers `σ` in
+scope (`iceT`, §6.6p6). -/
+def lsizeT (σ : PEnv) (e : Ast.Expr) : Option Int := (litSize e).or ((iceT dm σ e).map (·.2))
 
 /-- The type of a parameter declared with the type `tc.1`, `const`-qualified
 or not (`tc.2`) (§6.7.6.3p7), without its own qualifier, which is not part
@@ -502,27 +478,25 @@ def ltdeclr (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKin
 name a type and one declarator (`ldeclr`, with the tags in scope `st` and
 the typedef names `td`), an identifier with pointer and array
 declarators, or a pointer to a function, whose array sizes are integer
-constant expressions (`lsize`), with the enumeration constants `ec` in
-scope (§6.6p6).
+constant expressions, whose values `sz` gives (`lsizeT`, §6.6p6).
 Its identifier, type,
 whether it is `const`-qualified, and its initializer, without the braces
 the initializer of a scalar may be enclosed in (§6.7.9p11, `unbrace`). -/
-def ldecl (ec : String → Option Int) (st : String → Option (CompositeKind × String))
+def ldecl (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind × String))
     (td : String → Option (CType × Bool)) :
     Ast.Decl → Option (String × CType × Bool × Option Ast.Init)
   | .decl specs [⟨d, init⟩] =>
-    (ldeclr (lsize dm ec) st td specs d).map fun (x, t, c) => (x, t, c, init.map (unbraceAt t))
+    (ldeclr sz st td specs d).map fun (x, t, c) => (x, t, c, init.map (unbraceAt t))
   | _ => none
 
 /-- A member declaration of the fragment (§6.7.2.1p1), with the tags in
 scope `st`: declaration specifiers that name a type and one
 member declarator without a width (§6.7.2.1p9), as in a declaration of the
-fragment (`ldeclr`), with array sizes that are integer constants
-(`litSize`). Its
+fragment (`ldeclr`), with array sizes that `sz` gives. Its
 identifier, its type, and whether it is `const`-qualified (§6.7.3). -/
-def lmember (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool)) :
+def lmember (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool)) :
     Ast.StructDecl → Option (String × CType × Bool)
-  | .field specs [.mk d none] => ldeclr litSize st td specs d
+  | .field specs [.mk d none] => ldeclr sz st td specs d
   | _ => none
 
 /-- The declaration specifiers `specs` and a member declarator of a member
@@ -1054,8 +1028,8 @@ def ldefine (dm : DataModel) (blk : Bool) (σ : PEnv) (u : Bool) :
 /-- The member declarations `members` of a structure or union type, at
 file scope or, if `blk`, in a block, one after the other, with the
 identifiers in scope `σ`: each a member declaration of the fragment
-(`lfield`, with the typedef names in scope at file scope, §6.7.8p3, and
-the enumeration constants there in the sizes of arrays and the widths of
+(`lfield`, with the typedef names in scope there, §6.7.8p3, and
+the enumeration constants in the sizes of arrays and the widths of
 bit-fields, §6.6p6, `lsize`), of
 a member of an object type of the fragment with the types in scope
 there (`lmemOk`, §6.7.2.1p3), not a flexible array member in a block
@@ -1077,7 +1051,7 @@ def lfields (dm : DataModel) (blk : Bool) (σ : PEnv) :
           (σ1, Ast.StructDecl.field [.qual "const", .suRef u (tagOf tag)] ds)
       | _ => some (σ, .field specs ds)) with
     | some (σ1, d) =>
-      match lfield (lsize dm (if blk then fun _ => none else σ1.ecs)) σ1.stags (if blk then fun _ => none else σ1.tds) d with
+      match lfield (lsize dm σ1.ecs) σ1.stags σ1.tds d with
       | some m =>
         if lmemOk dm σ1.tags m && (!blk || m.inBlock) then
           (lfields dm blk σ1 rest).map fun r => (r.1, m :: r.2)
@@ -1096,7 +1070,7 @@ is completed (`PEnv.defineTag`, §6.7.2.1p8) with the members, each of
 the fragment (`lmember`). -/
 def PEnv.defAgain (dm : DataModel) (σ : PEnv) (k : CompositeKind) (x : String)
     (members : List Ast.StructDecl) : Option PEnv :=
-  match members.mapM (lmember σ.stags fun _ => none), σ.stags x with
+  match members.mapM (lmember (lsize dm σ.ecs) σ.stags σ.tds), σ.stags x with
   | some ms, some (k', c) => if k' = k then σ.defineTag dm k c ms else none
   | _, _ => none
 
@@ -1132,42 +1106,9 @@ def ltagItem (dm : DataModel) (σ : PEnv) :
     match σ.defBlock dm u o members, ds with
     | some σ1, [] => if o.isSome then some (σ1, none) else none
     | some σ1, _ =>
-      (ldecl dm σ1.ecs σ1.stags (fun _ => none) (.decl [.suRef u (tagOf o)] ds)).map fun r => (σ1, some r)
+      (ldecl (lsizeT dm σ1) σ1.stags σ1.tds (.decl [.suRef u (tagOf o)] ds)).map fun r => (σ1, some r)
     | none, _ => none
   | _ => none
-
-/-- The identifiers after a declaration in a block that declares a
-structure, union or enumeration tag (§6.7.2.3), as far as the tags are
-concerned: those of `ltagItem`, whatever its declarator (`ltagItem_tag`),
-or of `PEnv.enumTag`. -/
-def ltagOf (dm : DataModel) (σ : PEnv) : Ast.Decl → Option PEnv
-  | .decl [.suRef u x] [] => some (σ.fwdTag (if u then .union else .struct) x)
-  | .decl [.su u o members] ds =>
-    match σ.defBlock dm u o members, ds with
-    | some σ1, [] => if o.isSome then some σ1 else none
-    | some σ1, _ => some σ1
-    | none, _ => none
-  | .decl [.enum o _ _] [] => some (σ.enumTag o)
-  | _ => none
-
-theorem ltagItem_tag {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
-    {o : Option (String × CType × Bool × Option Ast.Init)} (h : ltagItem dm σ d = some (σ1, o)) :
-    ltagOf dm σ d = some σ1 := by
-  unfold ltagItem at h
-  split at h
-  · simp only [Option.some.injEq, Prod.mk.injEq] at h
-    simp only [ltagOf]; rw [h.1]
-  · simp only [ltagOf]
-    split at h
-    · split at h
-      · simp only [Option.some.injEq, Prod.mk.injEq] at h
-        simp_all
-      · cases h
-    · obtain ⟨r, -, h⟩ := Option.map_eq_some_iff.1 h
-      simp only [Prod.mk.injEq] at h
-      simp_all
-    · cases h
-  · cases h
 
 /-- A declaration of the fragment that declares enumeration constants
 (§6.7p2, §6.7.2.2): an enumeration, with a tag (`PEnv.enumTag`) or
@@ -1187,7 +1128,7 @@ of the fragment (`tdTy`). The identifier, the type it names (§6.7.8p3)
 and whether that type is `const`-qualified. -/
 def ltdef (dm : DataModel) (σ : PEnv) : Ast.Decl → Option (String × CType × Bool)
   | .decl (.storage "typedef" :: specs) [⟨d, none⟩] =>
-    match ltdeclr (lsize dm σ.ecs) σ.stags σ.tds specs d with
+    match ltdeclr (lsizeT dm σ) σ.stags σ.tds specs d with
     | some (x, t, c) => if tdTy σ.tags t c then some (x, t, c) else none
     | none => none
   | _ => none
@@ -1226,13 +1167,13 @@ no declarator of a function. -/
 def lstatDecl (dm : DataModel) (σ : PEnv) (d : Ast.Decl) :
     Option (PEnv × String × CType × Bool × Option Ast.Init) :=
   match lstatTy dm σ d with
-  | some (σ1, d') => (ldecl dm σ1.ecs σ1.stags σ1.tds d').map fun r => (σ1, r)
+  | some (σ1, d') => (ldecl (lsizeT dm σ1) σ1.stags σ1.tds d').map fun r => (σ1, r)
   | none => none
 
 theorem ltdef_some {dm : DataModel} {σ : PEnv} {d : Ast.Decl} {x : String} {t : CType} {c : Bool}
     (h : ltdef dm σ d = some (x, t, c)) :
     ∃ specs dr, d = .decl (.storage "typedef" :: specs) [⟨dr, none⟩] ∧
-      ltdeclr (lsize dm σ.ecs) σ.stags σ.tds specs dr = some (x, t, c) ∧ tdTy σ.tags t c = true := by
+      ltdeclr (lsizeT dm σ) σ.stags σ.tds specs dr = some (x, t, c) ∧ tdTy σ.tags t c = true := by
   unfold ltdef at h
   split at h
   · rename_i specs dr
@@ -1304,10 +1245,10 @@ theorem ltdeclr_lbaseP {sz : Ast.Expr → Option Int} {st : String → Option (C
     exact lprotoDecl_lbaseP h2
   · exact ldeclr_lbaseP h
 
-theorem ldecl_lbaseP {dm : DataModel} {ec : String → Option Int}
+theorem ldecl_lbaseP {sz : Ast.Expr → Option Int}
     {st : String → Option (CompositeKind × String)} {td : String → Option (CType × Bool)}
     {specs : List Ast.Spec} {ds : List Ast.InitDeclarator}
-    {r : String × CType × Bool × Option Ast.Init} (h : ldecl dm ec st td (.decl specs ds) = some r) :
+    {r : String × CType × Bool × Option Ast.Init} (h : ldecl sz st td (.decl specs ds) = some r) :
     ∃ ps tc, lbaseP st td specs ps = some tc := by
   unfold ldecl at h
   split at h
@@ -1320,23 +1261,23 @@ theorem ldecl_lbaseP {dm : DataModel} {ec : String → Option Int}
 
 /-- A declaration with a storage-class specifier first is not one of an
 object of the fragment (`ldecl`). -/
-theorem ldecl_storage {dm : DataModel} (ec : String → Option Int)
+theorem ldecl_storage (sz : Ast.Expr → Option Int)
     (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool))
     (k : String) (specs : List Ast.Spec) (ds : List Ast.InitDeclarator) :
-    ldecl dm ec st td (.decl (.storage k :: specs) ds) = none := by
-  rcases h : ldecl dm ec st td (.decl (.storage k :: specs) ds) with _ | r
+    ldecl sz st td (.decl (.storage k :: specs) ds) = none := by
+  rcases h : ldecl sz st td (.decl (.storage k :: specs) ds) with _ | r
   · rfl
   · obtain ⟨ps, tc, hb⟩ := ldecl_lbaseP h
     simp [lbaseP, lbase, primSpecs, suSpecs, tdSpecs, enumSpecs] at hb
 
 /-- A typedef declaration is not a declaration of an object. -/
 theorem ldecl_ltdef {dm : DataModel} {σ : PEnv} {d : Ast.Decl} {r : String × CType × Bool}
-    (h : ltdef dm σ d = some r) (ec : String → Option Int)
+    (h : ltdef dm σ d = some r) (sz : Ast.Expr → Option Int)
     (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool)) :
-    ldecl dm ec st td d = none := by
+    ldecl sz st td d = none := by
   unfold ltdef at h
   split at h
-  · exact ldecl_storage ec st td _ _ _
+  · exact ldecl_storage sz st td _ _ _
   · cases h
 
 /-- A type that specifiers and declarators give without typedef names they
@@ -1429,10 +1370,10 @@ theorem ldeclr_noTd {sz : Ast.Expr → Option Int} {st : String → Option (Comp
     · rename_i hb; simp only [lbaseP_noTd hb]; exact h
     · cases h
 
-theorem ldecl_noTd {dm : DataModel} {ec : String → Option Int}
+theorem ldecl_noTd {sz : Ast.Expr → Option Int}
     {st : String → Option (CompositeKind × String)} {td : String → Option (CType × Bool)}
     {d : Ast.Decl} {r : String × CType × Bool × Option Ast.Init}
-    (h : ldecl dm ec st (fun _ => none) d = some r) : ldecl dm ec st td d = some r := by
+    (h : ldecl sz st (fun _ => none) d = some r) : ldecl sz st td d = some r := by
   unfold ldecl at h ⊢
   split at h
   · obtain ⟨r', h1, rfl⟩ := Option.map_eq_some_iff.1 h
@@ -1588,302 +1529,6 @@ theorem PEnv.bind_obj_ecs (σ : PEnv) (x : String) (t : CType) (c : Bool) (p : P
 @[simp] theorem PEnv.erase_ecsIn (σ : PEnv) (x : String) : σ.erase.ecsIn x = σ.ecsIn x := by
   unfold PEnv.ecsIn; rw [PEnv.erase_ecs]
 
-theorem ddName_ldirect {sz : Ast.Expr → Option Int} :
-    ∀ {t : CType} {dd : Ast.DirectDecl} {x : String} {t' : CType},
-    ldirect sz t dd = some (x, t') → ddName dd = some x
-  | t, .ident y, x, t', h => by simp only [ldirect, Option.some.injEq, Prod.mk.injEq] at h; rw [← h.1]; rfl
-  | t, .array d q e, x, t', h => by
-    cases q with
-    | cons _ _ => simp [ldirect] at h
-    | nil =>
-      cases e with
-      | none => cases d <;> simp_all [ldirect, ddName]
-      | some e =>
-        simp only [ldirect] at h
-        split at h
-        · split at h
-          · simp only [ddName]; exact ddName_ldirect h
-          · cases h
-        · cases h
-  | t, .none, x, t', h | t, .paren _, x, t', h | t, .func .., x, t', h => by simp [ldirect] at h
-
-/-- A declarator of the fragment declares the identifier `ldeclr` gives
-(§6.7.6p2). -/
-theorem ddName_ldeclr {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {ptrs : List (List String)}
-    {dd : Ast.DirectDecl} {x : String} {t : CType} {c : Bool}
-    (h : ldeclr sz st td specs (.mk ptrs dd) = some (x, t, c)) : ddName dd = some x := by
-  unfold ldeclr at h
-  split at h
-  · rename_i he
-    simp only [Ast.Declarator.mk.injEq] at he
-    obtain ⟨-, rfl⟩ := he
-    split at h
-    · split at h
-      · obtain ⟨⟨y, t'⟩, hd, he⟩ := Option.map_eq_some_iff.1 h
-        simp only [Prod.mk.injEq] at he
-        obtain ⟨rfl, -⟩ := he
-        simpa only [ddName] using ddName_ldirect hd
-      · cases h
-    · cases h
-  · rename_i he
-    simp only [Ast.Declarator.mk.injEq] at he
-    obtain ⟨rfl, rfl⟩ := he
-    split at h
-    · split at h
-      · obtain ⟨⟨y, t'⟩, hd, he⟩ := Option.map_eq_some_iff.1 h
-        simp only [Prod.mk.injEq] at he
-        obtain ⟨rfl, -⟩ := he
-        exact ddName_ldirect hd
-      · cases h
-    · cases h
-
-theorem ddName_ltdeclr {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {ptrs : List (List String)}
-    {dd : Ast.DirectDecl} {x : String} {t : CType} {c : Bool}
-    (h : ltdeclr sz st td specs (.mk ptrs dd) = some (x, t, c)) : ddName dd = some x := by
-  unfold ltdeclr at h
-  split at h
-  · rename_i he
-    simp only [Ast.Declarator.mk.injEq] at he
-    obtain ⟨-, rfl⟩ := he
-    obtain ⟨t', -, he⟩ := Option.map_eq_some_iff.1 h
-    simp only [Prod.mk.injEq] at he
-    obtain ⟨rfl, -⟩ := he
-    rfl
-  · exact ddName_ldeclr h
-
-/-- After a declaration of the fragment of the identifier `x` of an
-object (`ldecl`), `x` is not an enumeration constant, and the others are
-as before (§6.2.1p4). -/
-theorem ecAfter_ldecl {σ : PEnv} {d : Ast.Decl} {x : String} {t : CType} {c : Bool}
-    {i : Option Ast.Init} (h : ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, i)) (T : CType) (c' : Bool)
-    (p : Pointer) : ecAfter dm σ.ecs d = (σ.bind x (.obj T c' p)).ecs := by
-  rw [PEnv.bind_ecs]
-  unfold ldecl at h
-  split at h
-  · rename_i specs d init
-    obtain ⟨⟨y, t', c1⟩, hd, he⟩ := Option.map_eq_some_iff.1 h
-    simp only [Prod.mk.injEq] at he
-    obtain ⟨rfl, -⟩ := he
-    obtain ⟨ps, tc, hb⟩ := ldeclr_lbaseP hd
-    obtain ⟨ptrs, dd⟩ := d
-    have hn := ddName_ldeclr hd
-    funext z
-    simp only [ecAfter, declNames, List.filterMap_cons, List.filterMap_nil, hn,
-      List.mem_singleton]
-    have hs : ecSpecs dm σ.ecs specs = σ.ecs := by
-      unfold ecSpecs
-      split
-      · simp [lbaseP, lbase, primSpecs, suSpecs, tdSpecs, enumSpecs] at hb
-      · rfl
-    rw [hs]
-    split <;> rfl
-  · cases h
-
-/-- A declaration of a structure or union tag without a declarator
-declares no identifier (§6.7.2.3p7). -/
-theorem ecAfter_suRef (ec : String → Option Int) (u : Bool) (x : String) :
-    ecAfter dm ec (.decl [.suRef u x] []) = ec := by
-  funext y; rfl
-
-/-- The members of a structure or union are not in the identifiers
-in scope (§6.2.3p1): the declaration declares the identifiers of its
-declarators. -/
-theorem ecAfter_su (ec : String → Option Int) (u : Bool) (x : Option String)
-    (members : List Ast.StructDecl) (y : String) (ds : List Ast.InitDeclarator) :
-    ecAfter dm ec (.decl [.su u x members] ds) = ecAfter dm ec (.decl [.suRef u y] ds) := rfl
-
-/-- The enumeration constants after enumerators depend only on those
-before (§6.6p6, §6.7.2.2p3). -/
-theorem lenumerators_ecs {dm : DataModel} :
-    ∀ {σ τ σ1 : PEnv} {items : List Ast.Enumerator} {next : Int}, τ.ecs = σ.ecs →
-    lenumerators dm σ items next = some σ1 →
-    ∃ τ1, lenumerators dm τ items next = some τ1 ∧ τ1.ecs = σ1.ecs
-  | σ, τ, σ1, [], _, he, h => by
-    simp only [lenumerators, Option.some.injEq] at h
-    subst h
-    exact ⟨τ, rfl, he⟩
-  | σ, τ, σ1, .mk x v :: rest, next, he, h => by
-    have hi : ∀ e, iceVal dm τ e = iceVal dm σ e :=
-      iceVal_congrE dm σ (fun y => congrFun he y)
-    have key : ∀ w, (if dm.inRange .int w then lenumerators dm (σ.bind x (.enumC w)) rest (w + 1)
-        else none) = some σ1 → ∃ τ1, (if dm.inRange .int w then
-          lenumerators dm (τ.bind x (.enumC w)) rest (w + 1) else none) = some τ1 ∧
-          τ1.ecs = σ1.ecs := by
-      intro w hw
-      split at hw
-      · rename_i hr
-        simp only [hr, ↓reduceIte]
-        refine lenumerators_ecs ?_ hw
-        rw [PEnv.bind_ecs, PEnv.bind_ecs, he]
-      · cases hw
-    cases v with
-    | none =>
-      simp only [lenumerators] at h ⊢
-      exact key _ h
-    | some e =>
-      simp only [lenumerators, hi] at h ⊢
-      rcases hie : iceVal dm σ e with _ | ⟨k, w⟩
-      · simp [hie] at h
-      · simp only [hie, Option.map_some] at h ⊢
-        exact key _ h
-
-/-- A declaration of enumeration constants (`lenumDecl`) declares them
-for what follows (§6.2.1p7). -/
-theorem ecAfter_enum {σ σ1 : PEnv} {o : Option String} {items : List Ast.Enumerator} {c : Bool}
-    (h : lenumerators dm (σ.enumTag o) items 0 = some σ1) :
-    ecAfter dm σ.ecs (.decl [.enum o items c] []) = σ1.ecs := by
-  obtain ⟨τ1, h1, h2⟩ := lenumerators_ecs (τ := PEnv.ofEcs σ.ecs)
-    (by funext y; simp only [PEnv.ecs, PEnv.ofEcs, PEnv.enumTag_ids]; cases enumOf (σ.ids y) <;> rfl) h
-  funext y
-  simp only [ecAfter, declNames, List.filterMap_nil, List.not_mem_nil, ite_false, ecSpecs, h1, h2]
-
-/-- A typedef declaration (`ltdef`) declares its identifier for what
-follows, which hides an enumeration constant (§6.2.1p4, p7). -/
-theorem ecAfter_tdef {σ : PEnv} {d : Ast.Decl} {x : String} {t : CType} {c : Bool}
-    (h : ltdef dm σ d = some (x, t, c)) : ecAfter dm σ.ecs d = (σ.bind x (.tdef t c)).ecs := by
-  obtain ⟨specs, dr, rfl, hd, -⟩ := ltdef_some h
-  obtain ⟨ps, tc, hb⟩ := ltdeclr_lbaseP hd
-  obtain ⟨ptrs, dd⟩ := dr
-  have hn := ddName_ltdeclr hd
-  have hs : ecSpecs dm σ.ecs (.storage "typedef" :: specs) = σ.ecs := by
-    cases specs with
-    | nil => rfl
-    | cons sp rest =>
-      cases sp <;> cases rest <;>
-        first
-        | rfl
-        | simp [lbaseP, lbase, primSpecs, suSpecs, tdSpecs, enumSpecs] at hb
-  rw [PEnv.bind_ecs]
-  funext z
-  simp only [ecAfter, declNames, List.filterMap_cons, List.filterMap_nil, hn, hs,
-    List.mem_singleton]
-  split <;> rfl
-
-theorem enumOf_mapE (o : Option Int) : enumOf (o.map PDen.enumC) = o := by
-  cases o <;> rfl
-
-/-- An integer constant expression keeps its value where more
-enumeration constants are in scope (§6.6p6). -/
-theorem iceVal_ofEcs_mono {ec ec' : String → Option Int}
-    (hm : ∀ x v, ec x = some v → ec' x = some v) :
-    ∀ (e : Ast.Expr) (p : IntKind × Int), iceVal dm (PEnv.ofEcs ec) e = some p →
-      iceVal dm (PEnv.ofEcs ec') e = some p
-  | .ident x, p, h => by
-    simp only [iceVal, PEnv.ofEcs, enumOf_mapE] at h ⊢
-    split at h
-    · cases h
-    · rename_i hr
-      simp only [hr, ↓reduceIte]
-      rcases hx : ec x with _ | v
-      · rw [hx] at h; cases h
-      · rw [hx] at h; rw [hm x v hx]; exact h
-  | .paren e, p, h => by
-    rw [iceVal] at h ⊢; exact iceVal_ofEcs_mono hm e p h
-  | .unary op e, p, h => by
-    rw [iceVal] at h ⊢
-    rcases he : iceVal dm (PEnv.ofEcs ec) e with _ | q
-    · rw [he] at h; cases h
-    · rw [he] at h; rw [iceVal_ofEcs_mono hm e q he]; exact h
-  | .cast tn e, p, h => by
-    rw [iceVal] at h ⊢
-    rcases he : iceVal dm (PEnv.ofEcs ec) e with _ | q
-    · rw [he] at h; split at h <;> simp_all
-    · rw [he] at h; rw [iceVal_ofEcs_mono hm e q he]; exact h
-  | .binary op a b, p, h => by
-    rw [iceVal] at h ⊢
-    rcases ha : iceVal dm (PEnv.ofEcs ec) a with _ | qa
-    · rw [ha] at h; cases h
-    rcases hb : iceVal dm (PEnv.ofEcs ec) b with _ | qb
-    · rw [ha, hb] at h; cases h
-    rw [ha, hb] at h
-    rw [iceVal_ofEcs_mono hm a qa ha, iceVal_ofEcs_mono hm b qb hb]; exact h
-  | .cond c a b, p, h => by
-    rw [iceVal] at h ⊢
-    rcases hc : iceVal dm (PEnv.ofEcs ec) c with _ | qc
-    · rw [hc] at h; cases h
-    rcases ha : iceVal dm (PEnv.ofEcs ec) a with _ | qa
-    · rw [hc, ha] at h; cases h
-    rcases hb : iceVal dm (PEnv.ofEcs ec) b with _ | qb
-    · rw [hc, ha, hb] at h; cases h
-    rw [hc, ha, hb] at h
-    rw [iceVal_ofEcs_mono hm c qc hc, iceVal_ofEcs_mono hm a qa ha, iceVal_ofEcs_mono hm b qb hb]
-    exact h
-  | .const t, p, h => by cases t <;> simpa only [iceVal] using h
-  | .sizeofE e, p, h => by
-    rw [iceVal] at h ⊢
-    rcases he : iceVal dm (PEnv.ofEcs ec) e with _ | q
-    · rw [he] at h; cases h
-    · rw [he] at h; rw [iceVal_ofEcs_mono hm e q he]; exact h
-  | .sizeofT _, p, h | .alignofT _, p, h => by simpa only [iceVal] using h
-  | .string _, p, h | .generic .., p, h | .index .., p, h | .call .., p, h | .member .., p, h
-  | .postfix .., p, h | .compound .., p, h | .prefix .., p, h
-  | .assign .., p, h | .comma .., p, h => by
-    simp only [iceVal, reduceCtorEq] at h
-
-theorem ldirect_mono {sz sz' : Ast.Expr → Option Int} (hm : ∀ e v, sz e = some v → sz' e = some v) :
-    ∀ {t : CType} {dd : Ast.DirectDecl} {r : String × CType},
-    ldirect sz t dd = some r → ldirect sz' t dd = some r
-  | t, .array d q e, r, h => by
-    cases q with
-    | cons _ _ => simp [ldirect] at h
-    | nil =>
-      cases e with
-      | none => cases d <;> simp_all [ldirect]
-      | some e =>
-        simp only [ldirect] at h ⊢
-        rcases he : sz e with _ | v
-        · rw [he] at h; cases h
-        · rw [he] at h; rw [hm e v he]; dsimp only at h ⊢
-          split at h
-          · rename_i hv; simp only [hv, ↓reduceIte]; exact ldirect_mono hm h
-          · cases h
-  | t, .ident _, r, h => h
-  | t, .none, r, h | t, .paren _, r, h | t, .func .., r, h => by simp [ldirect] at h
-
-theorem ldeclr_mono {sz sz' : Ast.Expr → Option Int} (hm : ∀ e v, sz e = some v → sz' e = some v)
-    {st : String → Option (CompositeKind × String)} {td : String → Option (CType × Bool)}
-    {specs : List Ast.Spec} {d : Ast.Declarator} {r : String × CType × Bool}
-    (h : ldeclr sz st td specs d = some r) : ldeclr sz' st td specs d = some r := by
-  unfold ldeclr at h ⊢
-  split at h
-  · split at h
-    · split at h
-      · obtain ⟨q, hq, rfl⟩ := Option.map_eq_some_iff.1 h
-        simp only [*, ↓reduceIte]
-        rw [ldirect_mono hm hq]; rfl
-      · cases h
-    · cases h
-  · split at h
-    · split at h
-      · obtain ⟨q, hq, rfl⟩ := Option.map_eq_some_iff.1 h
-        simp only [*, ↓reduceIte]
-        rw [ldirect_mono hm hq]; rfl
-      · cases h
-    · cases h
-
-/-- A declaration of the fragment declares the same where more
-enumeration constants are in scope (§6.7.6.2p1, §6.6p6). -/
-theorem ldecl_mono {ec ec' : String → Option Int} (hm : ∀ x v, ec x = some v → ec' x = some v)
-    {st : String → Option (CompositeKind × String)} {td : String → Option (CType × Bool)}
-    {d : Ast.Decl} {r : String × CType × Bool × Option Ast.Init} (h : ldecl dm ec st td d = some r) :
-    ldecl dm ec' st td d = some r := by
-  have hs : ∀ e v, lsize dm ec e = some v → lsize dm ec' e = some v := by
-    intro e v he
-    unfold lsize caseVal at he ⊢
-    rcases hl : litSize e with _ | w
-    · rw [hl] at he
-      simp only [Option.none_or] at he ⊢
-      obtain ⟨p, hp, rfl⟩ := Option.map_eq_some_iff.1 he
-      rw [iceVal_ofEcs_mono dm hm e p hp]; rfl
-    · rw [hl] at he; exact he
-  unfold ldecl at h ⊢
-  split at h
-  · obtain ⟨q, hq, rfl⟩ := Option.map_eq_some_iff.1 h
-    simp only [ldeclr_mono hs hq, Option.map_some]
-  · cases h
-
 /-- The identifiers `σ` with the structure and union types of `σ'`, which
 has more of them: the types that the text from `σ` to `σ'` declares are
 not in scope after it (§6.2.1p4), but they are types of the translation
@@ -1909,38 +1554,6 @@ def PEnv.enter (σ : PEnv) : PEnv := { σ with here := [] }
 @[simp] theorem PEnv.enter_ntag (σ : PEnv) : σ.enter.ntag = σ.ntag := rfl
 @[simp] theorem PEnv.enter_here (σ : PEnv) : σ.enter.here = [] := rfl
 
-/-- The identifiers `σ` in a block after the declaration `d`, as far as
-the types are concerned: the tags it declares (`ltagItem`), and, for the
-declaration of an object with static storage duration (`lstatTy`), those
-of the type it defines and one more such object (`PEnv.nextStat`). -/
-def tagsD (dm : DataModel) (σ : PEnv) (d : Ast.Decl) : PEnv :=
-  match ltagOf dm σ d with
-  | some σ1 => σ1
-  | none =>
-    match lstatTy dm σ d with
-    | some r => r.1.nextStat
-    | none => σ
-
-theorem tagsD_item {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
-    {o : Option (String × CType × Bool × Option Ast.Init)} (h : ltagItem dm σ d = some (σ1, o)) :
-    tagsD dm σ d = σ1 := by
-  unfold tagsD; rw [ltagItem_tag h]
-
-/-- A declaration of enumeration constants declares no type, but its tag,
-if any (`PEnv.enumTag`). -/
-theorem lenumDecl_withTy {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
-    (h : lenumDecl dm σ d = some σ1) : σ1 = σ1.withTy (tagsD dm σ d) := by
-  obtain ⟨o, items, c, rfl, h1⟩ := lenumDecl_some h
-  obtain ⟨f, rfl, -⟩ := lenumerators_some h1
-  cases o <;> rfl
-
-/-- A typedef declaration declares no tag. -/
-theorem tagsD_tdef {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl} (h : ltdefDecl dm σ d = some σ1) :
-    tagsD dm σ d = σ := by
-  obtain ⟨x, t, c, h1, -⟩ := ltdefDecl_some h
-  obtain ⟨specs, ds, rfl, -⟩ := ltdef_some h1
-  rfl
-
 /-- What `lstatTy` reads: a declaration with `static` first, and the
 definition of a type in it, if any. -/
 theorem lstatTy_some {dm : DataModel} {σ σ1 : PEnv} {d d' : Ast.Decl}
@@ -1963,7 +1576,7 @@ theorem lstatTy_some {dm : DataModel} {σ σ1 : PEnv} {d d' : Ast.Decl}
 
 theorem lstatDecl_some {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
     {r : String × CType × Bool × Option Ast.Init} (h : lstatDecl dm σ d = some (σ1, r)) :
-    ∃ d', lstatTy dm σ d = some (σ1, d') ∧ ldecl dm σ1.ecs σ1.stags σ1.tds d' = some r := by
+    ∃ d', lstatTy dm σ d = some (σ1, d') ∧ ldecl (lsizeT dm σ1) σ1.stags σ1.tds d' = some r := by
   unfold lstatDecl at h
   split at h
   · rename_i σ2 d' h1
@@ -1972,20 +1585,64 @@ theorem lstatDecl_some {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
     exact ⟨d', h1, h2⟩
   · cases h
 
-/-- A declaration with a storage-class specifier first declares no tag as
-`ltagOf` has it. -/
-theorem ltagOf_storage {dm : DataModel} {σ : PEnv} {k : String} {specs : List Ast.Spec}
-    {ds : List Ast.InitDeclarator} : ltagOf dm σ (.decl (.storage k :: specs) ds) = none := rfl
+/-- More elements than an array of the fragment may have: one more than
+the largest value of `ptrdiff_t` (§6.5.6p9, §7.19p2; `laggOk`,
+`ldeclOk`). An array of unknown size is read with this many (`ldim`,
+§6.7.9p22). -/
+def lmax : Nat := (dm.maxValue (pdKind dm)).toNat + 1
 
-theorem tagsD_stat {dm : DataModel} {σ σ1 : PEnv} {d d' : Ast.Decl}
-    (h : lstatTy dm σ d = some (σ1, d')) : tagsD dm σ d = σ1.nextStat := by
-  obtain ⟨specs, ds, rfl, -⟩ := lstatTy_some h
-  simp only [tagsD, ltagOf_storage, h]
+/-- The type of the object that a declaration of the type `t` with the
+initializer `i` declares, of the structure and union types `E` and their
+bit-fields `B`, with the
+enumeration constants `ec` in scope in the initializer (§6.6p6): an
+array of unknown size is completed by its initializer, at the end of
+it (§6.7.9p22). Its size is then that of the largest indexed element
+with an initializer, of the leaves of the list (`lobj`, §6.7.9p17,
+p20, whatever their expressions, each taken for a scalar, `lwholeOk`), or for a string literal its length
+with its null character (§6.7.9p14). A list whose leaves are not of
+the fragment leaves the type incomplete, which is then not of the
+fragment (`ldeclOk`). Any other type is complete already: `t`. -/
+def ldim (ec : String → Option Int) (E : TypeEnv) (B : LBits) (t : CType) : Option Ast.Init → CType
+  | none => t
+  | some i =>
+    match t with
+    | .array e 0 =>
+      match lobj dm ec E B (fun t _ => scalarTy t) lfuel (.array e (lmax dm)) 0 [] i with
+      | some ls => .array e (lspan 0 ls)
+      | none => t
+    | _ => t
 
-theorem tagsD_enum {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl} (h : lenumDecl dm σ d = some σ1) :
-    ∃ o, tagsD dm σ d = σ.enumTag o := by
-  obtain ⟨o, items, c, rfl, -⟩ := lenumDecl_some h
-  exact ⟨o, rfl⟩
+/-- **The identifiers in scope after the declaration `d` in a block**,
+with `σ` in scope before it (§6.2.1p4, p7), but where the objects are (a
+default pointer), which no type depends on: the identifier of an object
+(`ldecl`), of the type its initializer completes (`ldim`, §6.7.9p22), after
+the tag its specifiers declare, if any (`ltagItem`, §6.7.2.3); enumeration
+constants (`lenumDecl`, §6.7.2.2p3); a typedef name (`ltdefDecl`,
+§6.7.8p3); or the identifier of an object with static storage duration
+(`lstatDecl`, §6.2.4p3). A declaration that is not of the fragment declares
+nothing here, but for the type its specifiers define. -/
+def scopeD (dm : DataModel) (σ : PEnv) (d : Ast.Decl) : PEnv :=
+  match ldecl (lsizeT dm σ) σ.stags σ.tds d with
+  | some (x, t, c, i) => σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t i) c default)
+  | none =>
+    match ltagItem dm σ d with
+    | some (σ1, some (x, t, c, i)) =>
+      σ1.bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) c default)
+    | some (σ1, none) => σ1
+    | none =>
+      match lenumDecl dm σ d with
+      | some σ1 => σ1
+      | none =>
+        match ltdefDecl dm σ d with
+        | some σ1 => σ1
+        | none =>
+          match lstatDecl dm σ d with
+          | some (σ1, x, t, c, i) =>
+            σ1.nextStat.bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) c default)
+          | none =>
+            match d with
+            | .decl [.su u o members] _ => (σ.defBlock dm u o members).getD σ
+            | _ => σ
 
 mutual
 /-- The identifiers `σ` after the statement `s` with the structure and
@@ -1997,15 +1654,64 @@ def tagsS (dm : DataModel) (σ : PEnv) : Ast.Stmt → PEnv
   | .ifThen _ t | .while _ t | .doWhile t _ | .for _ _ _ t | .labeled _ t | .case _ t
   | .default t | .switch _ t => tagsS dm σ t
   | .ifElse _ t e => tagsS dm (tagsS dm σ t) e
-  | .forDecl d _ _ b => σ.adopt (tagsS dm (tagsD dm σ.enter d) b)
+  | .forDecl d _ _ b => σ.adopt (tagsS dm (scopeD dm σ.enter d) b)
   | .expr _ | .goto _ | .continue | .break | .return _ => σ
 
-/-- `tagsS` for block items: the identifiers after them, as far as the
-tags are concerned. -/
+/-- The identifiers in scope after block items (`scopeD`, §6.2.1p4), with
+the structure and union types the blocks in them declare (`tagsS`). -/
 def tagsI (dm : DataModel) (σ : PEnv) : List Ast.BlockItem → PEnv
   | [] => σ
   | .stmt _ s :: rest => tagsI dm (tagsS dm σ s) rest
-  | .decl _ d :: rest => tagsI dm (tagsD dm σ d) rest
+  | .decl _ d :: rest => tagsI dm (scopeD dm σ d) rest
+end
+
+mutual
+/-- Whether the label `t` is in `s`, with the identifiers `σ`
+in scope; a `case` or `default` label, outside the body of a `switch` in
+`s` (§6.8.4.2p3). -/
+def hasL (σ : PEnv) (t : Tgt) : Ast.Stmt → Bool
+  | .labeled l b => t == .named l || hasL σ t b
+  | .case e b => hitCase dm σ.ecs e t || hasL σ t b
+  | .default b => t == .dflt || hasL σ t b
+  | .compound items => hasLI σ.enter t items
+  | .ifThen _ b | .while _ b | .doWhile b _ | .for _ _ _ b => hasL σ t b
+  | .forDecl d _ _ b => hasL (scopeD dm σ.enter d) t b
+  | .ifElse _ a b => hasL σ t a || hasL (tagsS dm σ a) t b
+  | .switch _ b => match t with
+    | .named _ => hasL σ t b
+    | _ => false
+  | _ => false
+
+/-- Whether the label `t` is in the block items; a declaration declares
+the identifiers of the items after it (`scopeD`, §6.2.1p4). -/
+def hasLI (σ : PEnv) (t : Tgt) : List Ast.BlockItem → Bool
+  | [] => false
+  | .stmt _ s :: rest => hasL σ t s || hasLI (tagsS dm σ s) t rest
+  | .decl _ d :: rest => hasLI (scopeD dm σ d) t rest
+end
+
+mutual
+/-- Whether an ordinary label is in `s` does not depend on the
+identifiers in scope (§6.8.1). -/
+theorem hasL_named (σ τ : PEnv) (l : String) :
+    ∀ s : Ast.Stmt, hasL dm σ (.named l) s = hasL dm τ (.named l) s
+  | .labeled _ b | .default b | .ifThen _ b | .while _ b | .doWhile b _ | .for _ _ _ b
+  | .switch _ b => by simp only [hasL, hasL_named σ τ l b]
+  | .case e b => by simp only [hasL, hitCase, hasL_named σ τ l b]
+  | .forDecl d _ _ b => by
+    simp only [hasL, hasL_named (scopeD dm σ.enter d) (scopeD dm τ.enter d) l b]
+  | .ifElse _ a b => by
+    simp only [hasL, hasL_named σ τ l a, hasL_named (tagsS dm σ a) (tagsS dm τ a) l b]
+  | .compound items => by simp only [hasL, hasLI_named σ.enter τ.enter l items]
+  | .expr _ | .goto _ | .continue | .break | .return _ => by simp only [hasL]
+
+theorem hasLI_named (σ τ : PEnv) (l : String) :
+    ∀ items : List Ast.BlockItem, hasLI dm σ (.named l) items = hasLI dm τ (.named l) items
+  | [] => rfl
+  | .stmt _ s :: rest => by
+    simp only [hasLI, hasL_named σ τ l s, hasLI_named (tagsS dm σ s) (tagsS dm τ s) l rest]
+  | .decl _ d :: rest => by
+    simp only [hasLI, hasLI_named (scopeD dm σ d) (scopeD dm τ d) l rest]
 end
 
 section
@@ -2082,7 +1788,7 @@ def lfstep (dm : DataModel) (blk : Bool) (σ : PEnv) : Ast.StructDecl → Option
           (σ1, Ast.StructDecl.field [.qual "const", .suRef u (tagOf tag)] ds)
       | _ => some (σ, .field specs ds)) with
     | some (σ1, d) =>
-      match lfield (lsize dm (if blk then fun _ => none else σ1.ecs)) σ1.stags (if blk then fun _ => none else σ1.tds) d with
+      match lfield (lsize dm σ1.ecs) σ1.stags σ1.tds d with
       | some m => if lmemOk dm σ1.tags m && (!blk || m.inBlock) then some (σ1, m) else none
       | none => none
     | none => none
@@ -2094,15 +1800,15 @@ theorem lfields_cons_eq (blk : Bool) (σ : PEnv) (d : Ast.StructDecl) (rest : Li
   cases d with
   | assert => simp [lfields, lfstep]
   | field specs ds =>
-    have hsimp : ∀ (σ1 : PEnv) (d : Ast.StructDecl), (match lfield (lsize dm (if blk then fun _ => none else σ1.ecs)) σ1.stags (if blk then fun _ => none else σ1.tds) d with
+    have hsimp : ∀ (σ1 : PEnv) (d : Ast.StructDecl), (match lfield (lsize dm σ1.ecs) σ1.stags σ1.tds d with
         | some m => if lmemOk dm σ1.tags m && (!blk || m.inBlock) then
             (lfields dm blk σ1 rest).map fun (r : PEnv × List LMem) => (r.1, m :: r.2) else none
-        | none => none) = ((match lfield (lsize dm (if blk then fun _ => none else σ1.ecs)) σ1.stags (if blk then fun _ => none else σ1.tds) d with
+        | none => none) = ((match lfield (lsize dm σ1.ecs) σ1.stags σ1.tds d with
           | some m => if lmemOk dm σ1.tags m && (!blk || m.inBlock) then some (σ1, m) else none
           | none => none).bind fun (r : PEnv × LMem) =>
             (lfields dm blk r.1 rest).map fun (r' : PEnv × List LMem) => (r'.1, r.2 :: r'.2)) := by
       intro σ1 d
-      cases lfield (lsize dm (if blk then fun _ => none else σ1.ecs)) σ1.stags (if blk then fun _ => none else σ1.tds) d with
+      cases lfield (lsize dm σ1.ecs) σ1.stags σ1.tds d with
       | none => rfl
       | some m => simp only; split <;> simp
     by_cases hn : ∃ u tag ms, specs = [.su u tag ms]
@@ -2148,7 +1854,7 @@ of the fragment, or one that defines a type (`ldefine`) and declares a
 member of it, as with its name. -/
 theorem lfstep_some {blk : Bool} {σ σ1 : PEnv} {d : Ast.StructDecl} {m : LMem}
     (h : lfstep dm blk σ d = some (σ1, m)) :
-    ∃ d', lfield (lsize dm (if blk then fun _ => none else σ1.ecs)) σ1.stags (if blk then fun _ => none else σ1.tds) d' = some m ∧ lmemOk dm σ1.tags m = true ∧
+    ∃ d', lfield (lsize dm σ1.ecs) σ1.stags σ1.tds d' = some m ∧ lmemOk dm σ1.tags m = true ∧
       (blk = true → m.inBlock = true) ∧
       ((σ1 = σ ∧ d' = d) ∨ ∃ u tag members ds pre, SuPre pre ∧ d = .field (pre ++ [.su u tag members]) ds ∧
         ldefine dm blk σ u tag members = some σ1 ∧ d' = .field (pre ++ [.suRef u (tagOf tag)]) ds) := by
@@ -2191,7 +1897,7 @@ theorem lfstep_some {blk : Bool} {σ σ1 : PEnv} {d : Ast.StructDecl} {m : LMem}
   rcases o with _ | ⟨σ1', d'⟩
   · cases h
   · simp only at h
-    rcases hm : lfield (lsize dm (if blk then fun _ => none else σ1'.ecs)) σ1'.stags (if blk then fun _ => none else σ1'.tds) d' with _ | m'
+    rcases hm : lfield (lsize dm σ1'.ecs) σ1'.stags σ1'.tds d' with _ | m'
     · rw [hm] at h; cases h
     · rw [hm] at h
       simp only at h
@@ -2417,6 +2123,134 @@ end
 
 end
 
+/-! ### Scopes that differ in where the objects are
+
+What the text of a block declares does not depend on where its objects
+are, on the function it is in, nor on what the functions of the program
+do (`PEnv.Sim`). -/
+
+/-- Each identifier denotes the same in `σ` and `τ`, but for where the
+objects are. -/
+def PEnv.SE (σ τ : PEnv) : Prop := ∀ y, (σ.ids y).map PDen.erase = (τ.ids y).map PDen.erase
+
+/-- `σ` and `τ` are the same scope of the text of a program: each
+identifier denotes the same, but for where the objects are, and the tags
+and the types are the same. -/
+structure PEnv.Sim (σ τ : PEnv) : Prop where
+  ids : σ.SE τ
+  ty : σ.withTy τ = σ
+
+theorem PEnv.SE.refl (σ : PEnv) : σ.SE σ := fun _ => rfl
+theorem PEnv.SE.symm {σ τ : PEnv} (h : σ.SE τ) : τ.SE σ := fun y => (h y).symm
+theorem PEnv.SE.of_ids {σ τ : PEnv} (h : σ.ids = τ.ids) : σ.SE τ := fun y => by rw [h]
+theorem PEnv.Sim.refl (σ : PEnv) : σ.Sim σ := ⟨.refl σ, rfl⟩
+
+theorem PEnv.SE.withTy {σ τ : PEnv} (h : σ.SE τ) : (σ.withTy τ).Sim τ := ⟨h, rfl⟩
+
+theorem PEnv.SE.ecs {σ τ : PEnv} (h : σ.SE τ) : σ.ecs = τ.ecs := by
+  funext y
+  have := h y
+  simp only [PEnv.ecs]
+  rcases h1 : σ.ids y with _ | (_ | _ | _ | _) <;> rcases h2 : τ.ids y with _ | (_ | _ | _ | _) <;>
+    simp_all [PDen.erase, enumOf]
+
+theorem PEnv.SE.tds {σ τ : PEnv} (h : σ.SE τ) : σ.tds = τ.tds := by
+  funext y
+  have := h y
+  simp only [PEnv.tds]
+  rcases h1 : σ.ids y with _ | (_ | _ | _ | _) <;> rcases h2 : τ.ids y with _ | (_ | _ | _ | _) <;>
+    simp_all [PDen.erase]
+
+/-- Two declarations of an identifier as the same, but for where an
+object is, keep scopes the same. -/
+theorem PEnv.SE.bind {σ τ : PEnv} (h : σ.SE τ) (x : String) {d d' : PDen} (hd : d.erase = d'.erase) :
+    (σ.bind x d).SE (τ.bind x d') := fun y => by
+  simp only [PEnv.bind]
+  split
+  · simp [hd]
+  · exact h y
+
+theorem PEnv.Sim.withTy {σ τ : PEnv} (h : σ.Sim τ) : σ = σ.withTy τ := h.ty.symm
+theorem PEnv.Sim.ecs {σ τ : PEnv} (h : σ.Sim τ) : σ.ecs = τ.ecs := h.ids.ecs
+theorem PEnv.Sim.tds {σ τ : PEnv} (h : σ.Sim τ) : σ.tds = τ.tds := h.ids.tds
+theorem PEnv.Sim.tags {σ τ : PEnv} (h : σ.Sim τ) : σ.tags = τ.tags := by rw [h.withTy]; rfl
+theorem PEnv.Sim.cq {σ τ : PEnv} (h : σ.Sim τ) : σ.cq = τ.cq := by rw [h.withTy]; rfl
+theorem PEnv.Sim.stags {σ τ : PEnv} (h : σ.Sim τ) : σ.stags = τ.stags := by rw [h.withTy]; rfl
+theorem PEnv.Sim.bits {σ τ : PEnv} (h : σ.Sim τ) : σ.bits = τ.bits := by rw [h.withTy]; rfl
+theorem PEnv.Sim.flex {σ τ : PEnv} (h : σ.Sim τ) : σ.flex = τ.flex := by rw [h.withTy]; rfl
+theorem PEnv.Sim.ntag {σ τ : PEnv} (h : σ.Sim τ) : σ.ntag = τ.ntag := by rw [h.withTy]; rfl
+theorem PEnv.Sim.here {σ τ : PEnv} (h : σ.Sim τ) : σ.here = τ.here := by rw [h.withTy]; rfl
+
+theorem PEnv.Sim.symm {σ τ : PEnv} (h : σ.Sim τ) : τ.Sim σ := by
+  refine ⟨h.ids.symm, ?_⟩
+  rw [h.withTy]; rfl
+
+/-- The types of a scope are those of the same scope. -/
+theorem PEnv.Sim.withTy_eq {σ τ : PEnv} (h : σ.Sim τ) (ρ : PEnv) : ρ.withTy σ = ρ.withTy τ := by
+  rw [h.withTy]; rfl
+
+theorem PEnv.Sim.trans {σ τ ρ : PEnv} (h : σ.Sim τ) (h' : τ.Sim ρ) : σ.Sim ρ := by
+  refine ⟨fun y => (h.ids y).trans (h'.ids y), ?_⟩
+  conv => rhs; rw [h.withTy, h'.withTy]
+  rfl
+
+theorem PEnv.Sim.bind {σ τ : PEnv} (h : σ.Sim τ) (x : String) {d d' : PDen}
+    (hd : d.erase = d'.erase) : (σ.bind x d).Sim (τ.bind x d') :=
+  ⟨h.ids.bind x hd, by conv => rhs; rw [h.withTy]
+                       rfl⟩
+
+theorem PEnv.Sim.enter {σ τ : PEnv} (h : σ.Sim τ) : σ.enter.Sim τ.enter :=
+  ⟨h.ids, by conv => rhs; rw [h.withTy]
+             rfl⟩
+
+/-- The classification of an expression without side effects does not
+depend on where the objects are. -/
+theorem pty_congr {dm : DataModel} {σ τ : PEnv} (h : σ.SE τ) (ht : σ.tags = τ.tags)
+    (hm : σ.member? = τ.member?) (e : Ast.Expr) :
+    pty dm σ e = pty dm τ e := by
+  have hx : ∀ x, pty dm σ (.ident x) = pty dm τ (.ident x) := by
+    intro x
+    simp only [pty, ht]
+    have := h x
+    rcases h1 : σ.ids x with _ | (_ | _ | _ | _) <;> rcases h2 : τ.ids x with _ | (_ | _ | _ | _) <;>
+      simp_all [PDen.erase]
+  induction e using pty.induct (dm := dm) (σ := τ)
+  all_goals first
+    | exact hx _
+    | (rw [pty, pty]; done)
+    | (rw [pty, pty]; simp_all [ht]; done)
+    | (simp_all [pty, ht]; done)
+
+theorem iceVal_se {dm : DataModel} {σ τ : PEnv} (h : σ.SE τ) (e : Ast.Expr) :
+    iceVal dm σ e = iceVal dm τ e := iceVal_congrE dm τ (fun y => congrFun h.ecs y) e
+
+theorem szShape_se {dm : DataModel} {σ τ : PEnv} (h : σ.SE τ) (e : Ast.Expr) :
+    szShape dm σ e = szShape dm τ e := by
+  induction e using szShape.induct <;> simp_all [szShape, iceVal_se h]
+
+/-- The integer constant expressions do not depend on where the objects
+are (§6.6p6). -/
+theorem iceT_congr {dm : DataModel} {σ τ : PEnv} (h : σ.SE τ) (ht : σ.tags = τ.tags)
+    (hs : σ.stags = τ.stags) (hm : σ.member? = τ.member?) : iceT dm σ = iceT dm τ := by
+  have hz : szScope dm σ = szScope dm τ := by
+    funext e
+    cases e <;> simp only [szScope, szShape_se h, pty_congr h ht hm, ht, hs, h.tds]
+  funext e
+  simp only [iceT, hz]
+  exact iceValS_congrE dm τ _ (fun y => congrFun h.ecs y) e
+
+theorem iceT_sim {dm : DataModel} {σ τ : PEnv} (h : σ.Sim τ) : iceT dm σ = iceT dm τ :=
+  iceT_congr h.ids h.tags h.stags (member_congr h.tags h.cq h.bits h.flex)
+
+@[simp] theorem iceT_enter (dm : DataModel) (σ : PEnv) : iceT dm σ.enter = iceT dm σ :=
+  iceT_congr (.refl σ) rfl rfl (member_congr rfl rfl rfl rfl)
+
+@[simp] theorem lsizeT_enter (dm : DataModel) (σ : PEnv) : lsizeT dm σ.enter = lsizeT dm σ := by
+  funext e; simp only [lsizeT, iceT_enter]
+
+theorem lsizeT_sim {dm : DataModel} {σ τ : PEnv} (h : σ.Sim τ) : lsizeT dm σ = lsizeT dm τ := by
+  funext e; simp only [lsizeT, iceT_sim h]
+
 theorem PEnv.withTy_withTy (σ τ ρ : PEnv) : (σ.withTy τ).withTy ρ = σ.withTy ρ := rfl
 
 theorem PEnv.fwdTag_withTy (σ τ : PEnv) (k : CompositeKind) (x : String) :
@@ -2445,10 +2279,11 @@ theorem PEnv.defineTag_withTy (dm : DataModel) (σ τ : PEnv) (k : CompositeKind
   · simp only [h, Bool.false_eq_true, ite_false]; rfl
 
 theorem PEnv.defAgain_withTy (dm : DataModel) (σ τ : PEnv) (k : CompositeKind) (x : String)
-    (members : List Ast.StructDecl) :
+    (members : List Ast.StructDecl) (he : σ.ecs = τ.ecs) (ht : σ.tds = τ.tds) :
     (σ.withTy τ).defAgain dm k x members = (τ.defAgain dm k x members).map σ.withTy := by
   unfold PEnv.defAgain
-  simp only [PEnv.withTy_stags]
+  simp only [PEnv.withTy_stags, show (σ.withTy τ).ecs = τ.ecs from he,
+    show (σ.withTy τ).tds = τ.tds from ht]
   split
   · split
     · rw [PEnv.defineTag_withTy]
@@ -2498,46 +2333,47 @@ theorem lfstep_field (dm : DataModel) (blk : Bool) (σ : PEnv) (specs : List Ast
         (ldefine dm blk σ u tag ms).map fun σ1 =>
           (σ1, Ast.StructDecl.field [.qual "const", .suRef u (tagOf tag)] ds)
       | _ => some (σ, .field specs ds)).bind fun r =>
-        match lfield (lsize dm (if blk then fun _ => none else r.1.ecs)) r.1.stags (if blk then fun _ => none else r.1.tds) r.2 with
+        match lfield (lsize dm r.1.ecs) r.1.stags r.1.tds r.2 with
         | some m => if lmemOk dm r.1.tags m && (!blk || m.inBlock) then some (r.1, m) else none
         | none => none := by
   simp only [lfstep]
   split <;> rename_i heq <;> simp only [heq, Option.bind_some, Option.bind_none]
 
 mutual
-/-- A definition in a block reads only the tags and the types of the
-identifiers in scope. -/
+/-- A definition in a block reads only the tags, the types, the
+enumeration constants and the typedef names in scope. -/
 theorem ldefine_withTy (dm : DataModel) : ∀ (σ τ : PEnv) (u : Bool) (o : Option String)
-    (members : List Ast.StructDecl),
+    (members : List Ast.StructDecl), σ.ecs = τ.ecs → σ.tds = τ.tds →
     ldefine dm true (σ.withTy τ) u o members = (ldefine dm true τ u o members).map σ.withTy
-  | σ, τ, u, some x, members => by
+  | σ, τ, u, some x, members, he, ht => by
     by_cases hx : x ∈ τ.here ∨ '.' ∈ x.toList
     · simp only [ldefine, ↓reduceIte, PEnv.withTy_here, hx, Option.map_none]
     · simp only [ldefine, ↓reduceIte, PEnv.withTy_here, hx]
       rw [show ({ σ.withTy τ with ntag := (σ.withTy τ).ntag + 1, here := x :: τ.here } : PEnv).openTag x
           (if u then .union else .struct) (Elab.blockTag x (σ.withTy τ).ntag) =
           σ.withTy (({ τ with ntag := τ.ntag + 1, here := x :: τ.here } : PEnv).openTag x
-          (if u then .union else .struct) (Elab.blockTag x τ.ntag)) from rfl, lfields_withTy]
+          (if u then .union else .struct) (Elab.blockTag x τ.ntag)) from rfl, lfields_withTy dm σ _ _ (by exact he) (by exact ht)]
       cases lfields dm true _ members with
       | none => rfl
       | some r => exact PEnv.defCore_withTy dm σ r.1 _ _ _ r.2
-  | σ, τ, u, none, members => by
+  | σ, τ, u, none, members, he, ht => by
     simp only [ldefine, ↓reduceIte, PEnv.withTy_here]
     rw [show ({ σ.withTy τ with ntag := (σ.withTy τ).ntag + 1, here := Elab.anonTag :: τ.here } : PEnv).openTag
           Elab.anonTag (if u then .union else .struct) (Elab.blockTag Elab.anonTag (σ.withTy τ).ntag) =
           σ.withTy (({ τ with ntag := τ.ntag + 1, here := Elab.anonTag :: τ.here } : PEnv).openTag
           Elab.anonTag (if u then .union else .struct) (Elab.blockTag Elab.anonTag τ.ntag)) from rfl,
-      lfields_withTy]
+      lfields_withTy dm σ _ _ (by exact he) (by exact ht)]
     cases lfields dm true _ members with
     | none => rfl
     | some r => exact PEnv.defCore_withTy dm σ r.1 _ _ _ r.2
 
 theorem lfields_withTy (dm : DataModel) : ∀ (σ τ : PEnv) (members : List Ast.StructDecl),
+    σ.ecs = τ.ecs → σ.tds = τ.tds →
     lfields dm true (σ.withTy τ) members =
       (lfields dm true τ members).map fun (r : PEnv × List LMem) => (σ.withTy r.1, r.2)
-  | σ, τ, [] => by simp [lfields]
-  | σ, τ, .assert .. :: _ => by simp [lfields]
-  | σ, τ, .field specs ds :: rest => by
+  | σ, τ, [], _, _ => by simp [lfields]
+  | σ, τ, .assert .. :: _, _, _ => by simp [lfields]
+  | σ, τ, .field specs ds :: rest, he, ht => by
     rw [lfields_cons_eq, lfields_cons_eq]
     have hs : (match specs with
         | [.su u tag ms] =>
@@ -2555,40 +2391,62 @@ theorem lfields_withTy (dm : DataModel) : ∀ (σ τ : PEnv) (members : List Ast
         | _ => some (τ, .field specs ds)).map fun (r : PEnv × Ast.StructDecl) => (σ.withTy r.1, r.2) := by
       split
       · rename_i u tag ms
-        rw [ldefine_withTy dm σ τ u tag ms]
+        rw [ldefine_withTy dm σ τ u tag ms he ht]
         cases ldefine dm true τ u tag ms <;> rfl
       · rename_i u tag ms
-        rw [ldefine_withTy dm σ τ u tag ms]
+        rw [ldefine_withTy dm σ τ u tag ms he ht]
         cases ldefine dm true τ u tag ms <;> rfl
       · rfl
+    have hids : ∀ r, (match specs with
+        | [.su u tag ms] =>
+          (ldefine dm true τ u tag ms).map fun σ1 => (σ1, Ast.StructDecl.field [.suRef u (tagOf tag)] ds)
+        | [.qual "const", .su u tag ms] =>
+          (ldefine dm true τ u tag ms).map fun σ1 =>
+            (σ1, Ast.StructDecl.field [.qual "const", .suRef u (tagOf tag)] ds)
+        | _ => some (τ, .field specs ds)) = some r → r.1.ids = τ.ids := by
+      intro r hr
+      split at hr
+      · obtain ⟨σ1, h1, rfl⟩ := Option.map_eq_some_iff.1 hr
+        exact (ldefine_ids h1).1
+      · obtain ⟨σ1, h1, rfl⟩ := Option.map_eq_some_iff.1 hr
+        exact (ldefine_ids h1).1
+      · cases hr; rfl
     rw [lfstep_field, lfstep_field, hs]
-    simp only [Option.bind_map, Option.map_bind, Option.bind_assoc]
-    congr 1
-    funext r
-    obtain ⟨σ1, d⟩ := r
-    simp only [Function.comp_def, PEnv.withTy_stags, PEnv.withTy_tags, ↓reduceIte]
-    cases lfield (lsize dm fun _ => none) σ1.stags (fun _ => none) d with
+    generalize (match specs with
+        | [.su u tag ms] =>
+          (ldefine dm true τ u tag ms).map fun σ1 => (σ1, Ast.StructDecl.field [.suRef u (tagOf tag)] ds)
+        | [.qual "const", .su u tag ms] =>
+          (ldefine dm true τ u tag ms).map fun σ1 =>
+            (σ1, Ast.StructDecl.field [.qual "const", .suRef u (tagOf tag)] ds)
+        | _ => some (τ, .field specs ds)) = o at hids ⊢
+    rcases o with _ | ⟨σ1, d⟩
+    · rfl
+    have hid : σ1.ids = τ.ids := hids _ rfl
+    have he1 : σ.ecs = σ1.ecs := by rw [he]; unfold PEnv.ecs; rw [hid]
+    have ht1 : σ.tds = σ1.tds := by rw [ht]; unfold PEnv.tds; rw [hid]
+    simp only [Option.map_some, Option.bind_some, PEnv.withTy_stags, PEnv.withTy_tags,
+      show (σ.withTy σ1).ecs = σ1.ecs from he1, show (σ.withTy σ1).tds = σ1.tds from ht1]
+    cases lfield (lsize dm σ1.ecs) σ1.stags σ1.tds d with
     | none => rfl
     | some m =>
-      simp only
       by_cases hc : (lmemOk dm σ1.tags m && (!true || m.inBlock)) = true
-      · simp only [hc, ↓reduceIte, Option.bind_some, lfields_withTy dm σ σ1 rest, Option.map_map]
+      · simp only [hc, ↓reduceIte, Option.bind_some, lfields_withTy dm σ σ1 rest he1 ht1, Option.map_map]
         rfl
       · simp only [hc, Bool.false_eq_true, ↓reduceIte, Option.bind_none, Option.map_none]
 end
 
 theorem PEnv.defBlock_withTy (dm : DataModel) (σ τ : PEnv) (u : Bool) (x : Option String)
-    (members : List Ast.StructDecl) :
+    (members : List Ast.StructDecl) (he : σ.ecs = τ.ecs) (ht : σ.tds = τ.tds) :
     (σ.withTy τ).defBlock dm u x members = (τ.defBlock dm u x members).map σ.withTy := by
   unfold PEnv.defBlock
   cases x with
   | some x =>
     by_cases hx : x ∈ τ.here
     · simp only [PEnv.withTy_here, hx, ↓reduceIte]
-      exact PEnv.defAgain_withTy dm σ τ _ x members
+      exact PEnv.defAgain_withTy dm σ τ _ x members he ht
     · simp only [PEnv.withTy_here, hx, ↓reduceIte]
-      exact ldefine_withTy dm σ τ u (some x) members
-  | none => exact ldefine_withTy dm σ τ u none members
+      exact ldefine_withTy dm σ τ u (some x) members he ht
+  | none => exact ldefine_withTy dm σ τ u none members he ht
 
 theorem PEnv.fwdTag_eq (σ : PEnv) (k : CompositeKind) (x : String) :
     σ.fwdTag k x = σ.withTy (σ.fwdTag k x) := by
@@ -2605,7 +2463,7 @@ theorem PEnv.fwdTag_eq (σ : PEnv) (k : CompositeKind) (x : String) :
 theorem PEnv.defBlock_eq {dm : DataModel} {σ σ1 : PEnv} {u : Bool} {x : Option String}
     {members : List Ast.StructDecl} (h : σ.defBlock dm u x members = some σ1) :
     σ1 = σ.withTy σ1 := by
-  have h2 := PEnv.defBlock_withTy dm σ σ u x members
+  have h2 := PEnv.defBlock_withTy dm σ σ u x members rfl rfl
   rw [PEnv.withTy_self, h] at h2
   simp only [Option.map_some, Option.some.injEq] at h2
   exact h2
@@ -2630,27 +2488,32 @@ theorem PEnv.defBlock_call {dm : DataModel} {σ σ1 : PEnv} {u : Bool} {x : Opti
     σ1.call = σ.call := by
   rw [PEnv.defBlock_eq h]; rfl
 
-theorem ltagItem_withTy (dm : DataModel) (σ τ : PEnv) (d : Ast.Decl) (he : σ.ecs = τ.ecs) :
+/-- The scopes `σ.withTy ρ` and `ρ`, for a scope `ρ` with the identifiers
+of `τ`, are the same where those of `σ` are the same as those of `τ`. -/
+theorem PEnv.SE.withTy_ids {σ τ ρ : PEnv} (h : σ.SE τ) (hi : ρ.ids = τ.ids) : (σ.withTy ρ).Sim ρ :=
+  PEnv.SE.withTy fun y => by rw [hi]; exact h y
+
+theorem ltagItem_withTy (dm : DataModel) (σ τ : PEnv) (d : Ast.Decl) (h : σ.SE τ) :
     ltagItem dm (σ.withTy τ) d = (ltagItem dm τ d).map fun r => (σ.withTy r.1, r.2) := by
   unfold ltagItem
   split
   · simp [PEnv.fwdTag_withTy]
-  · rw [PEnv.defBlock_withTy]
+  · rw [PEnv.defBlock_withTy _ _ _ _ _ _ h.ecs h.tds]
     rcases hd : τ.defBlock dm _ _ _ with _ | σ1
     · rfl
-    · simp only [Option.map_some]
+    · have hS := h.withTy_ids (PEnv.defBlock_ids hd)
+      simp only [Option.map_some]
       split <;> simp_all
       subst_vars
-      rw [PEnv.withTy_stags, show (σ.withTy σ1).ecs = σ1.ecs by
-        rw [PEnv.defBlock_ecs hd, ← he]; rfl]
-      cases ldecl dm σ1.ecs σ1.stags (fun _ => none) _ <;> rfl
+      rw [lsizeT_sim hS, hS.tds, PEnv.withTy_stags]
+      cases ldecl (lsizeT dm σ1) σ1.stags σ1.tds _ <;> rfl
   · rfl
 
 /-- A declaration of a tag declares no ordinary identifier (§6.2.3p1). -/
 theorem ltagItem_ids {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
     {o : Option (String × CType × Bool × Option Ast.Init)} (h : ltagItem dm σ d = some (σ1, o)) :
     σ1.ids = σ.ids := by
-  have h2 := ltagItem_withTy dm σ σ d rfl
+  have h2 := ltagItem_withTy dm σ σ d (.refl σ)
   rw [PEnv.withTy_self, h] at h2
   simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at h2
   rw [h2.1]; rfl
@@ -2673,90 +2536,177 @@ theorem PEnv.enumTag_withTy (σ τ : PEnv) (o : Option String) :
     (σ.withTy τ).enumTag o = σ.withTy (τ.enumTag o) := by
   cases o <;> rfl
 
-theorem ltagOf_withTy (dm : DataModel) (σ τ : PEnv) (d : Ast.Decl) :
-    ltagOf dm (σ.withTy τ) d = (ltagOf dm τ d).map fun r => σ.withTy r := by
-  unfold ltagOf
-  split
-  · simp [PEnv.fwdTag_withTy]
-  · rw [PEnv.defBlock_withTy]
-    cases τ.defBlock dm _ _ _ with
-    | none => rfl
-    | some σ1 =>
-      simp only [Option.map_some]
-      split <;> simp_all
-  · simp [PEnv.enumTag_withTy]
-  · rfl
-
-theorem lstatTy_withTy (dm : DataModel) (σ τ : PEnv) (d : Ast.Decl) :
+theorem lstatTy_withTy (dm : DataModel) (σ τ : PEnv) (d : Ast.Decl) (h : σ.SE τ) :
     lstatTy dm (σ.withTy τ) d = (lstatTy dm τ d).map fun r => (σ.withTy r.1, r.2) := by
   unfold lstatTy
   split
-  · rw [PEnv.defBlock_withTy]
+  · rw [PEnv.defBlock_withTy _ _ _ _ _ _ h.ecs h.tds]
     cases τ.defBlock dm _ _ _ <;> rfl
-  · rw [PEnv.defBlock_withTy]
+  · rw [PEnv.defBlock_withTy _ _ _ _ _ _ h.ecs h.tds]
     cases τ.defBlock dm _ _ _ <;> rfl
   · rfl
   · rfl
 
-theorem lstatDecl_withTy (dm : DataModel) (σ τ : PEnv) (d : Ast.Decl) (he : σ.ecs = τ.ecs)
-    (ht : σ.tds = τ.tds) :
+theorem lstatDecl_withTy (dm : DataModel) (σ τ : PEnv) (d : Ast.Decl) (h : σ.SE τ) :
     lstatDecl dm (σ.withTy τ) d = (lstatDecl dm τ d).map fun r => (σ.withTy r.1, r.2) := by
   unfold lstatDecl
-  rw [lstatTy_withTy]
-  rcases h : lstatTy dm τ d with _ | ⟨σ1, d'⟩
+  rw [lstatTy_withTy _ _ _ _ h]
+  rcases h1 : lstatTy dm τ d with _ | ⟨σ1, d'⟩
   · rfl
-  · simp only [Option.map_some, PEnv.withTy_stags]
-    have e := lstatTy_eq h
-    rw [show (σ.withTy σ1).ecs = σ1.ecs by rw [e]; exact he,
-      show (σ.withTy σ1).tds = σ1.tds by rw [e]; exact ht]
-    cases ldecl dm σ1.ecs σ1.stags σ1.tds d' <;> rfl
+  · have hS := h.withTy_ids (show σ1.ids = τ.ids by rw [lstatTy_eq h1]; rfl)
+    simp only [Option.map_some, PEnv.withTy_stags]
+    rw [lsizeT_sim hS, hS.tds]
+    cases ldecl (lsizeT dm σ1) σ1.stags σ1.tds d' <;> rfl
 
-theorem tagsD_withTy (dm : DataModel) (σ τ : PEnv) (d : Ast.Decl) :
-    tagsD dm (σ.withTy τ) d = σ.withTy (tagsD dm τ d) := by
-  unfold tagsD
-  rw [ltagOf_withTy, lstatTy_withTy]
-  cases ltagOf dm τ d with
-  | none => cases lstatTy dm τ d <;> rfl
-  | some r => rfl
+/-- Enumerators declare the same in the same scopes (§6.7.2.2p3). -/
+theorem lenumerators_sim {dm : DataModel} :
+    ∀ {σ τ : PEnv} (items : List Ast.Enumerator) (next : Int), σ.Sim τ →
+    (lenumerators dm σ items next = none ∧ lenumerators dm τ items next = none) ∨
+    ∃ σ1 τ1, lenumerators dm σ items next = some σ1 ∧ lenumerators dm τ items next = some τ1 ∧ σ1.Sim τ1
+  | σ, τ, [], _, h => .inr ⟨σ, τ, rfl, rfl, h⟩
+  | σ, τ, .mk x v :: rest, next, h => by
+    simp only [lenumerators, iceT_sim h]
+    split
+    · split
+      · exact lenumerators_sim rest _ (h.bind x rfl)
+      · exact .inl ⟨rfl, rfl⟩
+    · exact .inl ⟨rfl, rfl⟩
+
+theorem PEnv.Sim.enumTag {σ τ : PEnv} (h : σ.Sim τ) (o : Option String) :
+    (σ.enumTag o).Sim (τ.enumTag o) := by
+  refine ⟨?_, ?_⟩
+  · intro y; rw [PEnv.enumTag_ids, PEnv.enumTag_ids]; exact h.ids y
+  · conv => rhs; rw [h.withTy]
+    cases o <;> rfl
+
+theorem lenumDecl_sim {dm : DataModel} {σ τ : PEnv} (h : σ.Sim τ) (d : Ast.Decl) :
+    (lenumDecl dm σ d = none ∧ lenumDecl dm τ d = none) ∨
+    ∃ σ1 τ1, lenumDecl dm σ d = some σ1 ∧ lenumDecl dm τ d = some τ1 ∧ σ1.Sim τ1 := by
+  unfold lenumDecl
+  split
+  · exact lenumerators_sim _ _ (h.enumTag _)
+  · exact .inl ⟨rfl, rfl⟩
+
+theorem ltdef_sim {dm : DataModel} {σ τ : PEnv} (h : σ.Sim τ) (d : Ast.Decl) :
+    ltdef dm σ d = ltdef dm τ d := by
+  unfold ltdef; simp only [lsizeT_sim h, h.tds, h.stags, h.tags]
+
+/-- A declaration declares the same in the same scopes. -/
+theorem scopeD_sim {dm : DataModel} {σ τ : PEnv} (h : σ.Sim τ) (d : Ast.Decl) :
+    (scopeD dm σ d).Sim (scopeD dm τ d) := by
+  have hw : ∀ {α : Type} (o : Option (PEnv × α)), (∀ r, o = some r → r.1.ids = τ.ids) →
+      o = none ∨ ∃ r, o = some r ∧ (σ.withTy r.1).Sim r.1 := by
+    intro α o ho
+    rcases o with _ | r
+    · exact .inl rfl
+    · exact .inr ⟨r, rfl, h.ids.withTy_ids (ho r rfl)⟩
+  unfold scopeD
+  simp only [lsizeT_sim h, h.stags, h.tds, h.tags, h.bits, PEnv.ecsIn_congr h.ecs]
+  split
+  · exact h.bind _ rfl
+  · have e1 : ltagItem dm σ d = (ltagItem dm τ d).map fun r => (σ.withTy r.1, r.2) := by
+      rw [← ltagItem_withTy dm σ τ d h.ids, h.ty]
+    have e2 : lstatDecl dm σ d = (lstatDecl dm τ d).map fun r => (σ.withTy r.1, r.2) := by
+      rw [← lstatDecl_withTy dm σ τ d h.ids, h.ty]
+    rw [e1]
+    rcases hw (ltagItem dm τ d) (fun r hr => ltagItem_ids (o := r.2) hr) with h1 | ⟨⟨σ1, o⟩, h1, hS⟩
+    · rw [h1]
+      simp only [Option.map_none]
+      rcases lenumDecl_sim (dm := dm) h d with ⟨h2, h3⟩ | ⟨σ2, τ2, h2, h3, hS⟩
+      · rw [h2, h3]
+        simp only [ltdefDecl, ltdef_sim h]
+        rcases ltdef dm τ d with _ | ⟨x, t, c⟩
+        · simp only [Option.map_none]
+          rw [e2]
+          rcases hw (lstatDecl dm τ d) (fun r hr => lstatDecl_ids (r := r.2) hr) with
+            h4 | ⟨⟨σ1, x, t, c, i⟩, h4, hS⟩
+          · rw [h4]
+            simp only [Option.map_none]
+            split
+            · rename_i u o members ds _
+              rw [show σ.defBlock dm u o members = (τ.defBlock dm u o members).map σ.withTy by
+                rw [← PEnv.defBlock_withTy dm σ τ u o members h.ecs h.tds, h.ty]]
+              rcases h5 : τ.defBlock dm u o members with _ | σ1
+              · exact h
+              · exact h.ids.withTy_ids (PEnv.defBlock_ids h5)
+            · exact h
+          · rw [h4]
+            simp only [Option.map_some, PEnv.withTy_tags, PEnv.withTy_bits,
+              PEnv.ecsIn_congr hS.ecs x]
+            have hS' : (σ.withTy σ1).nextStat.Sim σ1.nextStat := ⟨hS.ids, rfl⟩
+            exact hS'.bind x rfl
+        · exact h.bind x rfl
+      · rw [h2, h3]; exact hS
+    · rw [h1]
+      rcases o with _ | ⟨x, t, c, i⟩
+      · exact hS
+      · simp only [Option.map_some, PEnv.withTy_tags, PEnv.withTy_bits, PEnv.ecsIn_congr hS.ecs x]
+        exact hS.bind x rfl
+
+theorem PEnv.Sim.adopt {σ τ σ' τ' : PEnv} (h : σ.Sim τ) (h' : σ'.Sim τ') :
+    (σ.adopt σ').Sim (τ.adopt τ') := by
+  refine ⟨h.ids, ?_⟩
+  simp only [PEnv.adopt, PEnv.withTy, h.stags, h.here, h'.tags, h'.cq, h'.ntag, h'.bits, h'.flex]
 
 mutual
-theorem tagsS_withTy (dm : DataModel) : ∀ (σ τ : PEnv) (s : Ast.Stmt),
-    tagsS dm (σ.withTy τ) s = σ.withTy (tagsS dm τ s)
-  | σ, τ, .compound items => by
-    simp only [tagsS]
-    rw [show (σ.withTy τ).enter = σ.withTy τ.enter from rfl, tagsI_withTy dm σ τ.enter items]
-    rfl
-  | σ, τ, .ifThen _ t | σ, τ, .while _ t | σ, τ, .doWhile t _ | σ, τ, .for _ _ _ t
-  | σ, τ, .labeled _ t | σ, τ, .case _ t | σ, τ, .default t | σ, τ, .switch _ t => by
-    simp only [tagsS]; exact tagsS_withTy dm σ τ t
-  | σ, τ, .ifElse _ t e => by
-    simp only [tagsS]; rw [tagsS_withTy dm σ τ t, tagsS_withTy dm σ _ e]
-  | σ, τ, .forDecl d _ _ b => by
-    simp only [tagsS]
-    rw [show (σ.withTy τ).enter = σ.withTy τ.enter from rfl, tagsD_withTy, tagsS_withTy dm σ _ b]
-    rfl
-  | σ, τ, .expr _ | σ, τ, .goto _ | σ, τ, .continue | σ, τ, .break | σ, τ, .return _ => rfl
+/-- A statement declares the same types in the same scopes. -/
+theorem tagsS_sim {dm : DataModel} : ∀ {σ τ : PEnv} (_ : σ.Sim τ) (s : Ast.Stmt),
+    (tagsS dm σ s).Sim (tagsS dm τ s)
+  | σ, τ, h, .compound items => h.adopt (tagsI_sim h.enter items)
+  | σ, τ, h, .ifThen _ t | σ, τ, h, .while _ t | σ, τ, h, .doWhile t _ | σ, τ, h, .for _ _ _ t
+  | σ, τ, h, .labeled _ t | σ, τ, h, .case _ t | σ, τ, h, .default t | σ, τ, h, .switch _ t => by
+    simp only [tagsS]; exact tagsS_sim h t
+  | σ, τ, h, .ifElse _ t e => by
+    simp only [tagsS]; exact tagsS_sim (tagsS_sim h t) e
+  | σ, τ, h, .forDecl d _ _ b => h.adopt (tagsS_sim (scopeD_sim h.enter d) b)
+  | σ, τ, h, .expr _ | σ, τ, h, .goto _ | σ, τ, h, .continue | σ, τ, h, .break
+  | σ, τ, h, .return _ => h
 
-theorem tagsI_withTy (dm : DataModel) : ∀ (σ τ : PEnv) (items : List Ast.BlockItem),
-    tagsI dm (σ.withTy τ) items = σ.withTy (tagsI dm τ items)
-  | σ, τ, [] => rfl
-  | σ, τ, .stmt _ s :: rest => by
-    simp only [tagsI]; rw [tagsS_withTy dm σ τ s, tagsI_withTy dm σ _ rest]
-  | σ, τ, .decl _ d :: rest => by
-    simp only [tagsI]; rw [tagsD_withTy, tagsI_withTy dm σ _ rest]
+theorem tagsI_sim {dm : DataModel} : ∀ {σ τ : PEnv} (_ : σ.Sim τ) (items : List Ast.BlockItem),
+    (tagsI dm σ items).Sim (tagsI dm τ items)
+  | σ, τ, h, [] => h
+  | σ, τ, h, .stmt _ s :: rest => by simp only [tagsI]; exact tagsI_sim (tagsS_sim h s) rest
+  | σ, τ, h, .decl _ d :: rest => by simp only [tagsI]; exact tagsI_sim (scopeD_sim h d) rest
 end
 
-/-- The identifiers after a statement, but for the tags, are those
-before it. -/
-theorem tagsS_eq (dm : DataModel) (σ : PEnv) (s : Ast.Stmt) :
-    tagsS dm σ s = σ.withTy (tagsS dm σ s) := by
-  conv => lhs; rw [← PEnv.withTy_self σ]
-  exact tagsS_withTy dm σ σ s
+mutual
+/-- A label is in a statement or not in the same scopes. -/
+theorem hasL_sim {dm : DataModel} (t : Tgt) : ∀ {σ τ : PEnv} (_ : σ.Sim τ) (s : Ast.Stmt),
+    hasL dm σ t s = hasL dm τ t s
+  | σ, τ, h, .labeled _ b | σ, τ, h, .default b | σ, τ, h, .ifThen _ b | σ, τ, h, .while _ b
+  | σ, τ, h, .doWhile b _ | σ, τ, h, .for _ _ _ b | σ, τ, h, .switch _ b => by
+    simp only [hasL, hasL_sim t h b]
+  | σ, τ, h, .case e b => by simp only [hasL, h.ecs, hasL_sim t h b]
+  | σ, τ, h, .forDecl d _ _ b => by simp only [hasL, hasL_sim t (scopeD_sim h.enter d) b]
+  | σ, τ, h, .ifElse _ a b => by simp only [hasL, hasL_sim t h a, hasL_sim t (tagsS_sim h a) b]
+  | σ, τ, h, .compound items => by simp only [hasL, hasLI_sim t h.enter items]
+  | σ, τ, h, .expr _ | σ, τ, h, .goto _ | σ, τ, h, .continue | σ, τ, h, .break
+  | σ, τ, h, .return _ => by simp only [hasL]
 
-theorem tagsI_eq (dm : DataModel) (σ : PEnv) (items : List Ast.BlockItem) :
-    tagsI dm σ items = σ.withTy (tagsI dm σ items) := by
-  conv => lhs; rw [← PEnv.withTy_self σ]
-  exact tagsI_withTy dm σ σ items
+theorem hasLI_sim {dm : DataModel} (t : Tgt) : ∀ {σ τ : PEnv} (_ : σ.Sim τ)
+    (items : List Ast.BlockItem), hasLI dm σ t items = hasLI dm τ t items
+  | _, _, _, [] => rfl
+  | σ, τ, h, .stmt _ s :: rest => by
+    simp only [hasLI, hasL_sim t h s, hasLI_sim t (tagsS_sim h s) rest]
+  | σ, τ, h, .decl _ d :: rest => by simp only [hasLI, hasLI_sim t (scopeD_sim h d) rest]
+end
+
+/-- The identifiers after a statement, but for the types, are those
+before it. -/
+theorem tagsS_eq (dm : DataModel) : ∀ (σ : PEnv) (s : Ast.Stmt),
+    tagsS dm σ s = σ.withTy (tagsS dm σ s)
+  | σ, .compound items | σ, .forDecl d _ _ b => rfl
+  | σ, .ifThen _ t | σ, .while _ t | σ, .doWhile t _ | σ, .for _ _ _ t
+  | σ, .labeled _ t | σ, .case _ t | σ, .default t | σ, .switch _ t => by
+    simp only [tagsS]; exact tagsS_eq dm σ t
+  | σ, .ifElse _ t e => by
+    simp only [tagsS]
+    have h1 := tagsS_eq dm σ t
+    have h2 := tagsS_eq dm (tagsS dm σ t) e
+    generalize tagsS dm σ t = X at h1 h2 ⊢
+    generalize tagsS dm X e = Y at h2 ⊢
+    rw [h2, h1]; rfl
+  | σ, .expr _ | σ, .goto _ | σ, .continue | σ, .break | σ, .return _ => rfl
 
 theorem PEnv.defineTag_bits {dm : DataModel} {σ σ1 : PEnv} {k : CompositeKind} {c : String}
     {ms : List (String × CType × Bool)} (h : σ.defineTag dm k c ms = some σ1) : σ1.bits = σ.bits := by
@@ -2784,19 +2734,6 @@ theorem PEnv.defAgain_bits {dm : DataModel} {σ σ1 : PEnv} {k : CompositeKind} 
 @[simp] theorem tagsS_call (dm : DataModel) (σ : PEnv) (s : Ast.Stmt) :
     (tagsS dm σ s).call = σ.call := by
   rw [tagsS_eq]; rfl
-@[simp] theorem tagsI_ids (dm : DataModel) (σ : PEnv) (items : List Ast.BlockItem) :
-    (tagsI dm σ items).ids = σ.ids := by
-  rw [tagsI_eq]; rfl
-@[simp] theorem tagsI_ecs (dm : DataModel) (σ : PEnv) (items : List Ast.BlockItem) :
-    (tagsI dm σ items).ecs = σ.ecs := by
-  unfold PEnv.ecs; rw [tagsI_ids]
-@[simp] theorem tagsI_ret (dm : DataModel) (σ : PEnv) (items : List Ast.BlockItem) :
-    (tagsI dm σ items).ret = σ.ret := by
-  rw [tagsI_eq]; rfl
-@[simp] theorem tagsI_call (dm : DataModel) (σ : PEnv) (items : List Ast.BlockItem) :
-    (tagsI dm σ items).call = σ.call := by
-  rw [tagsI_eq]; rfl
-
 /-- The tags in scope after a statement are those before it (§6.2.1p4). -/
 theorem tagsS_scope (dm : DataModel) : ∀ (σ : PEnv) (s : Ast.Stmt),
     (tagsS dm σ s).stags = σ.stags ∧ (tagsS dm σ s).here = σ.here
@@ -2817,16 +2754,22 @@ theorem tagsS_scope (dm : DataModel) : ∀ (σ : PEnv) (s : Ast.Stmt),
 @[simp] theorem tagsS_here (dm : DataModel) (σ : PEnv) (s : Ast.Stmt) :
     (tagsS dm σ s).here = σ.here := (tagsS_scope dm σ s).2
 
-/-- `σ` binds `x` to `d` after a statement if it does before it. -/
-theorem tagsS_bind (dm : DataModel) (σ : PEnv) (x : String) (d : PDen) (s : Ast.Stmt) :
-    tagsS dm (σ.bind x d) s = (tagsS dm σ s).bind x d := by
-  rw [show σ.bind x d = (σ.bind x d).withTy σ from rfl, tagsS_withTy, tagsS_eq dm σ s]
-  rfl
+/-! ### What a declaration of each kind declares (`scopeD`) -/
 
-theorem tagsI_bind (dm : DataModel) (σ : PEnv) (x : String) (d : PDen) (items : List Ast.BlockItem) :
-    tagsI dm (σ.bind x d) items = (tagsI dm σ items).bind x d := by
-  rw [show σ.bind x d = (σ.bind x d).withTy σ from rfl, tagsI_withTy, tagsI_eq dm σ items]
-  rfl
+theorem scopeD_ldecl {σ : PEnv} {d : Ast.Decl} {x : String} {t : CType} {c : Bool}
+    {i : Option Ast.Init} (h : ldecl (lsizeT dm σ) σ.stags σ.tds d = some (x, t, c, i)) :
+    scopeD dm σ d = σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t i) c default) := by
+  simp only [scopeD, h]
+
+theorem scopeD_tdef {σ : PEnv} {d : Ast.Decl} {x : String} {t : CType} {c : Bool}
+    (h : ltdef dm σ d = some (x, t, c)) : scopeD dm σ d = σ.bind x (.tdef t c) := by
+  obtain ⟨specs, dr, rfl, -⟩ := ltdef_some h
+  simp only [scopeD, ldecl_storage, ltagItem, lenumDecl, ltdefDecl, h, Option.map_some]
+
+theorem scopeD_enum {σ σ1 : PEnv} {o : Option String} {items : List Ast.Enumerator} {c : Bool}
+    (h : lenumerators dm (σ.enumTag o) items 0 = some σ1) :
+    scopeD dm σ (.decl [.enum o items c] []) = σ1 := by
+  simp only [scopeD, ldecl, ltagItem, lenumDecl, h]
 
 /-- Allocate the objects of the types `ts`, as a block is entered
 (§6.2.4p6): the memory then and pointers to them, or `none` if they do
@@ -3023,33 +2966,6 @@ def linitIOk (σ : PEnv) (t : CType) : Ast.Init → Bool
         | none => decide (l.off + szOf dm σ.tags l.ty ≤ szOf dm σ.tags t))) && lwholeOk t ls0
     | none => false
 
-/-- More elements than an array of the fragment may have: one more than
-the largest value of `ptrdiff_t` (§6.5.6p9, §7.19p2; `laggOk`,
-`ldeclOk`). An array of unknown size is read with this many (`ldim`,
-§6.7.9p22). -/
-def lmax : Nat := (dm.maxValue (pdKind dm)).toNat + 1
-
-/-- The type of the object that a declaration of the type `t` with the
-initializer `i` declares, of the structure and union types `E` and their
-bit-fields `B`, with the
-enumeration constants `ec` in scope in the initializer (§6.6p6): an
-array of unknown size is completed by its initializer, at the end of
-it (§6.7.9p22). Its size is then that of the largest indexed element
-with an initializer, of the leaves of the list (`lobj`, §6.7.9p17,
-p20, whatever their expressions, each taken for a scalar, `lwholeOk`), or for a string literal its length
-with its null character (§6.7.9p14). A list whose leaves are not of
-the fragment leaves the type incomplete, which is then not of the
-fragment (`ldeclOk`). Any other type is complete already: `t`. -/
-def ldim (ec : String → Option Int) (E : TypeEnv) (B : LBits) (t : CType) : Option Ast.Init → CType
-  | none => t
-  | some i =>
-    match t with
-    | .array e 0 =>
-      match lobj dm ec E B (fun t _ => scalarTy t) lfuel (.array e (lmax dm)) 0 [] i with
-      | some ls => .array e (lspan 0 ls)
-      | none => t
-    | _ => t
-
 /-- An initializer of an object with static storage duration of the
 fragment of the type `t`, of the structure and union types `E`: not an
 expression of structure or union type, which is no constant expression
@@ -3125,37 +3041,11 @@ theorem lstatItem_ret {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
 /-- A declaration with `static` first is no declaration of an object that
 the block allocates (`ldecl`). -/
 theorem ldecl_lstatItem {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
-    (h : lstatItem dm σ d = some σ1) (ec : String → Option Int)
+    (h : lstatItem dm σ d = some σ1) (sz : Ast.Expr → Option Int)
     (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool)) :
-    ldecl dm ec st td d = none := by
+    ldecl sz st td d = none := by
   obtain ⟨specs, ds, rfl⟩ := lstatItem_storage h
-  exact ldecl_storage ec st td _ _ _
-
-/-- After a declaration of an object with static storage duration, its
-identifier is no enumeration constant, and the others are as before
-(§6.2.1p4). -/
-theorem ecAfter_stat {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
-    (h : lstatItem dm σ d = some σ1) : ecAfter dm σ.ecs d = σ1.ecs := by
-  obtain ⟨σ2, x, t, c, i, p, h1, -, -, -, rfl⟩ := lstatItem_some h
-  obtain ⟨d', h2, h3⟩ := lstatDecl_some h1
-  have e := ecAfter_ldecl dm h3 t c p
-  have hec : σ2.ecs = σ.ecs := by rw [lstatTy_eq h2]; rfl
-  have hid : ∀ specs ds, d' = .decl specs ds → ecSpecs dm σ2.ecs specs = σ2.ecs := by
-    rintro specs ds rfl
-    obtain ⟨ps, tc, hb⟩ := ldecl_lbaseP h3
-    unfold ecSpecs
-    split
-    · simp [lbaseP, lbase, primSpecs, suSpecs, tdSpecs, enumSpecs] at hb
-    · rfl
-  have key : ∀ specs specs' ds, d' = .decl specs' ds →
-      ecAfter dm σ.ecs (.decl (.storage "static" :: specs) ds) = ecAfter dm σ2.ecs d' := by
-    rintro specs specs' ds rfl
-    funext y
-    simp only [ecAfter, hid specs' ds rfl]
-    rw [← hec]; rfl
-  obtain ⟨specs, ds, rfl, ⟨-, hd⟩ | ⟨pre, u, o, members, -, -, -, hd⟩⟩ := lstatTy_some h2
-  · rw [key specs _ ds hd, e, PEnv.bind_ecs, PEnv.bind_ecs]; rfl
-  · rw [key specs _ ds hd, e, PEnv.bind_ecs, PEnv.bind_ecs]; rfl
+  exact ldecl_storage sz st td _ _ _
 
 /-- The types of the objects the declarations of block items declare,
 in order, completed by their initializers (`ldim`, §6.7.9p22), which
@@ -3169,7 +3059,7 @@ enumeration constants and typedef names in scope at each declaration
 def blockTys (σ : PEnv) : List Ast.BlockItem → List CType
   | [] => []
   | .decl _ d :: rest =>
-    match ldecl dm σ.ecs σ.stags σ.tds d with
+    match ldecl (lsizeT dm σ) σ.stags σ.tds d with
     | some (x, t, c, i) => ldim dm (σ.ecsIn x) σ.tags σ.bits t i :: blockTys (σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t i) c default)) rest
     | none =>
       match ltagItem dm σ d with
@@ -3200,28 +3090,51 @@ def forBlock (d : Ast.Decl) (c st : Option Ast.Expr) (b : Ast.Stmt) : List Ast.B
 mutual
 /-- The labels of the `switch` statement whose body is `s` that belong to
 it, where the controlling expression has the promoted type `k`, with
-the enumeration constants `ec` in scope (`hasL`): the constant of each
+the identifiers `σ` in scope (`hasL`): the constant of each
 `case` label, converted to `k` (§6.8.4.2p5), and each `default` label;
 not those in the body of a `switch` statement in `s`, which belong to
 that one (§6.8.4.2p3). -/
-def swLabels (k : IntKind) (ec : String → Option Int) : Ast.Stmt → List Tgt
-  | .labeled _ b => swLabels k ec b
+def swLabels (k : IntKind) (σ : PEnv) : Ast.Stmt → List Tgt
+  | .labeled _ b => swLabels k σ b
   | .case e b =>
-    ((caseVal dm ec e).map fun w => Tgt.case k (dm.convert k w)).toList ++ swLabels k ec b
-  | .default b => .dflt :: swLabels k ec b
-  | .compound items => swLabelsI k ec items
-  | .ifThen _ b | .while _ b | .doWhile b _ | .for _ _ _ b => swLabels k ec b
-  | .forDecl d _ _ b => swLabels k (ecAfter dm ec d) b
-  | .ifElse _ a b => swLabels k ec a ++ swLabels k ec b
+    ((caseVal dm σ.ecs e).map fun w => Tgt.case k (dm.convert k w)).toList ++ swLabels k σ b
+  | .default b => .dflt :: swLabels k σ b
+  | .compound items => swLabelsI k σ.enter items
+  | .ifThen _ b | .while _ b | .doWhile b _ | .for _ _ _ b => swLabels k σ b
+  | .forDecl d _ _ b => swLabels k (scopeD dm σ.enter d) b
+  | .ifElse _ a b => swLabels k σ a ++ swLabels k (tagsS dm σ a) b
   | _ => []
 
 /-- The labels of block items that belong to the `switch` statement they
 are in (`swLabels`); a declaration declares the identifiers of the items
-after it (`ecAfter`, §6.2.1p4). -/
-def swLabelsI (k : IntKind) (ec : String → Option Int) : List Ast.BlockItem → List Tgt
+after it (`scopeD`, §6.2.1p4). -/
+def swLabelsI (k : IntKind) (σ : PEnv) : List Ast.BlockItem → List Tgt
   | [] => []
-  | .stmt _ s :: rest => swLabels k ec s ++ swLabelsI k ec rest
-  | .decl _ d :: rest => swLabelsI k (ecAfter dm ec d) rest
+  | .stmt _ s :: rest => swLabels k σ s ++ swLabelsI k (tagsS dm σ s) rest
+  | .decl _ d :: rest => swLabelsI k (scopeD dm σ d) rest
+end
+
+mutual
+/-- The labels of a statement are the same in the same scopes. -/
+theorem swLabels_sim (k : IntKind) : ∀ {σ τ : PEnv} (_ : σ.Sim τ) (s : Ast.Stmt),
+    swLabels dm k σ s = swLabels dm k τ s
+  | σ, τ, h, .labeled _ b | σ, τ, h, .default b | σ, τ, h, .ifThen _ b | σ, τ, h, .while _ b
+  | σ, τ, h, .doWhile b _ | σ, τ, h, .for _ _ _ b => by
+    simp only [swLabels, swLabels_sim k h b]
+  | σ, τ, h, .case e b => by simp only [swLabels, h.ecs, swLabels_sim k h b]
+  | σ, τ, h, .forDecl d _ _ b => by simp only [swLabels, swLabels_sim k (scopeD_sim h.enter d) b]
+  | σ, τ, h, .ifElse _ a b => by
+    simp only [swLabels, swLabels_sim k h a, swLabels_sim k (tagsS_sim h a) b]
+  | σ, τ, h, .compound items => by simp only [swLabels, swLabelsI_sim k h.enter items]
+  | σ, τ, h, .expr _ | σ, τ, h, .goto _ | σ, τ, h, .continue | σ, τ, h, .break
+  | σ, τ, h, .return _ | σ, τ, h, .switch _ _ => by simp only [swLabels]
+
+theorem swLabelsI_sim (k : IntKind) : ∀ {σ τ : PEnv} (_ : σ.Sim τ)
+    (items : List Ast.BlockItem), swLabelsI dm k σ items = swLabelsI dm k τ items
+  | _, _, _, [] => rfl
+  | σ, τ, h, .stmt _ s :: rest => by
+    simp only [swLabelsI, swLabels_sim k h s, swLabelsI_sim k (tagsS_sim h s) rest]
+  | σ, τ, h, .decl _ d :: rest => by simp only [swLabelsI, swLabelsI_sim k (scopeD_sim h d) rest]
 end
 
 /-- Whether the labels of the `switch` statement with the controlling
@@ -3231,7 +3144,7 @@ converted to the promoted type of `c`, and it has at most one `default`
 label. -/
 def lswOk (σ : PEnv) (c : Ast.Expr) (b : Ast.Stmt) : Bool :=
   match swKind dm σ c with
-  | some k => decide (swLabels dm k σ.ecs b).Nodup
+  | some k => decide (swLabels dm k σ b).Nodup
   | none => false
 
 /-- `break` ends the `switch` (§6.8.6.3p2). -/
@@ -3257,7 +3170,7 @@ def lstmtOk (σ : PEnv) : Ast.Stmt → Bool
   | .forDecl d c st b =>
     -- `litemsOk σ.enter (forBlock d c st b)`, where the declaration
     -- declares an object (`lstmtOk_forDecl`, §6.8.5p3)
-    match ldecl dm σ.ecs σ.stags σ.tds d with
+    match ldecl (lsizeT dm σ) σ.stags σ.tds d with
     | some (x, t, k, none) =>
       ldeclOk dm σ.enter x t && lnoBits σ.tags Elab.fuel t &&
         (c.all (pcondOk dm (σ.enter.bind x (.obj t k default))) &&
@@ -3288,7 +3201,7 @@ def litemsOk (σ : PEnv) : List Ast.BlockItem → Bool
   | [] => true
   | .stmt _ s :: rest => lstmtOk σ s && litemsOk (tagsS dm σ s) rest
   | .decl _ d :: rest =>
-    match ldecl dm σ.ecs σ.stags σ.tds d with
+    match ldecl (lsizeT dm σ) σ.stags σ.tds d with
     | some (x, t, c, none) =>
       ldeclOk dm σ x t && lnoBits σ.tags Elab.fuel t && litemsOk (σ.bind x (.obj t c default)) rest
     | some (x, t, c, some i) =>
@@ -3427,13 +3340,13 @@ inductive LExec : PEnv → Mem → Ast.Stmt → Option Tgt → LRes → Prop
   | default {σ m b r} : LRun σ m b none r → LExec σ m (.default b) none r
   | switchErr {σ m c b x} : pcval dm σ m c = .error x → LExec σ m (.switch c b) none (lofErr x)
   | switchNone {σ m c b k x m1} : swKind dm σ c = some k → pcval dm σ m c = .ok (x, m1) →
-      hasL dm σ.ecs (.case k (dm.convert k x)) b = false → hasL dm σ.ecs .dflt b = false →
+      hasL dm σ (.case k (dm.convert k x)) b = false → hasL dm σ .dflt b = false →
       LExec σ m (.switch c b) none (.ok .normal m1)
   | switchCase {σ m c b k x m1 r} : swKind dm σ c = some k → pcval dm σ m c = .ok (x, m1) →
-      hasL dm σ.ecs (.case k (dm.convert k x)) b = true →
+      hasL dm σ (.case k (dm.convert k x)) b = true →
       LRun σ m1 b (some (.case k (dm.convert k x))) r → LExec σ m (.switch c b) none (brkN r)
   | switchDflt {σ m c b k x m1 r} : swKind dm σ c = some k → pcval dm σ m c = .ok (x, m1) →
-      hasL dm σ.ecs (.case k (dm.convert k x)) b = false → hasL dm σ.ecs .dflt b = true →
+      hasL dm σ (.case k (dm.convert k x)) b = false → hasL dm σ .dflt b = true →
       LRun σ m1 b (some .dflt) r → LExec σ m (.switch c b) none (brkN r)
   -- from a label
   | labeledHit {σ m l b r} : LRun σ m b none r → LExec σ m (.labeled l b) (some (.named l)) r
@@ -3450,11 +3363,11 @@ inductive LExec : PEnv → Mem → Ast.Stmt → Option Tgt → LRes → Prop
   | blockL {σ m items t m1 ps r} :
       lalloc dm (tagsI dm σ.enter items).tags m (blockTys dm σ.enter items) = some (m1, ps) →
       LItemsRun σ.enter ps m1 items (some t) r → LExec σ m (.compound items) (some t) (lkill ps r)
-  | ifThenL {σ m c b t r} : hasL dm σ.ecs t b = true → LRun σ m b (some t) r →
+  | ifThenL {σ m c b t r} : hasL dm σ t b = true → LRun σ m b (some t) r →
       LExec σ m (.ifThen c b) (some t) r
-  | ifElseL1 {σ m c a b t r} : hasL dm σ.ecs t a = true → LRun σ m a (some t) r →
+  | ifElseL1 {σ m c a b t r} : hasL dm σ t a = true → LRun σ m a (some t) r →
       LExec σ m (.ifElse c a b) (some t) r
-  | ifElseL2 {σ m c a b t r} : hasL dm σ.ecs t a = false → LRun (tagsS dm σ a) m b (some t) r →
+  | ifElseL2 {σ m c a b t r} : hasL dm σ t a = false → LRun (tagsS dm σ a) m b (some t) r →
       LExec σ m (.ifElse c a b) (some t) r
   | whileLBrk {σ m c b t m'} : LRun σ m b (some t) (.ok .brk m') →
       LExec σ m (.while c b) (some t) (.ok .normal m')
@@ -3494,9 +3407,9 @@ inductive LRun : PEnv → Mem → Ast.Stmt → Option Tgt → LRes → Prop
 /-- How the execution of `st` ends when an execution of it ends with
 `r0`: a `goto` to a label in `st` runs `st` again from the label. -/
 inductive LCatch : PEnv → Ast.Stmt → LRes → LRes → Prop
-  | pass {σ st r} : (∀ l m, r = .jump (.goto l) m → hasL dm σ.ecs (.named l) st = false) →
+  | pass {σ st r} : (∀ l m, r = .jump (.goto l) m → hasL dm σ (.named l) st = false) →
       LCatch σ st r r
-  | again {σ st l m r} : hasL dm σ.ecs (.named l) st = true → LRun σ m st (some (.named l)) r →
+  | again {σ st l m r} : hasL dm σ (.named l) st = true → LRun σ m st (some (.named l)) r →
       LCatch σ st (.jump (.goto l) m) r
 
 /-- The execution of block items from their beginning or from a label
@@ -3519,25 +3432,25 @@ inductive LItems : PEnv → List Pointer → Mem → List Ast.BlockItem → Opti
       LItems σ ps m (.stmt l s :: rest) none r
   | stop {σ ps m l s rest r} : LRun σ m s none r → (∀ m', r ≠ .ok .normal m') →
       LItems σ ps m (.stmt l s :: rest) none r
-  | nextL {σ ps m l s rest t m' r} : hasL dm σ.ecs t s = true → LRun σ m s (some t) (.ok .normal m') →
+  | nextL {σ ps m l s rest t m' r} : hasL dm σ t s = true → LRun σ m s (some t) (.ok .normal m') →
       LItemsRun (tagsS dm σ s) ps m' rest none r → LItems σ ps m (.stmt l s :: rest) (some t) r
-  | stopL {σ ps m l s rest t r} : hasL dm σ.ecs t s = true → LRun σ m s (some t) r →
+  | stopL {σ ps m l s rest t r} : hasL dm σ t s = true → LRun σ m s (some t) r →
       (∀ m', r ≠ .ok .normal m') → LItems σ ps m (.stmt l s :: rest) (some t) r
-  | skipL {σ ps m l s rest t r} : hasL dm σ.ecs t s = false → LItemsRun (tagsS dm σ s) ps m rest (some t) r →
+  | skipL {σ ps m l s rest t r} : hasL dm σ t s = false → LItemsRun (tagsS dm σ s) ps m rest (some t) r →
       LItems σ ps m (.stmt l s :: rest) (some t) r
-  | decl {σ p ps m l d rest x t c m1 r} : ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, none) →
+  | decl {σ p ps m l d rest x t c m1 r} : ldecl (lsizeT dm σ) σ.stags σ.tds d = some (x, t, c, none) →
       lundef dm σ.tags m p t = .ok m1 → LItemsRun (σ.bind x (.obj t c p)) ps m1 rest none r →
       LItems σ (p :: ps) m (.decl l d :: rest) none r
-  | declErr {σ p ps m l d rest x t c u} : ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, none) →
+  | declErr {σ p ps m l d rest x t c u} : ldecl (lsizeT dm σ) σ.stags σ.tds d = some (x, t, c, none) →
       lundef dm σ.tags m p t = .error u → LItems σ (p :: ps) m (.decl l d :: rest) none (.ub u)
-  | declI {σ p ps m l d rest x t c i m1 r} : ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, some i) →
+  | declI {σ p ps m l d rest x t c i m1 r} : ldecl (lsizeT dm σ) σ.stags σ.tds d = some (x, t, c, some i) →
       linitD dm (σ.bind x (.obj t c p)) m x (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) p i = .ok m1 →
       LItemsRun (σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) c p)) ps m1 rest none r →
       LItems σ (p :: ps) m (.decl l d :: rest) none r
-  | declIErr {σ p ps m l d rest x t c i u} : ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, some i) →
+  | declIErr {σ p ps m l d rest x t c i u} : ldecl (lsizeT dm σ) σ.stags σ.tds d = some (x, t, c, some i) →
       linitD dm (σ.bind x (.obj t c p)) m x (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) p i = .error u →
       LItems σ (p :: ps) m (.decl l d :: rest) none (lofErr u)
-  | declL {σ p ps m l d rest x t c i tg r} : ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, i) →
+  | declL {σ p ps m l d rest x t c i tg r} : ldecl (lsizeT dm σ) σ.stags σ.tds d = some (x, t, c, i) →
       LItemsRun (σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t i) c p)) ps m rest (some tg) r →
       LItems σ (p :: ps) m (.decl l d :: rest) (some tg) r
   | fwd {σ ps m l u x rest tg r} :
@@ -3563,9 +3476,9 @@ inductive LItemsRun : PEnv → List Pointer → Mem → List Ast.BlockItem → O
 
 /-- `LCatch` for block items. -/
 inductive LCatchI : PEnv → List Pointer → List Ast.BlockItem → LRes → LRes → Prop
-  | pass {σ ps items r} : (∀ l m, r = .jump (.goto l) m → hasLI dm σ.ecs (.named l) items = false) →
+  | pass {σ ps items r} : (∀ l m, r = .jump (.goto l) m → hasLI dm σ (.named l) items = false) →
       LCatchI σ ps items r r
-  | again {σ ps items l m r} : hasLI dm σ.ecs (.named l) items = true →
+  | again {σ ps items l m r} : hasLI dm σ (.named l) items = true →
       LItemsRun σ ps m items (some (.named l)) r → LCatchI σ ps items (.jump (.goto l) m) r
 end
 

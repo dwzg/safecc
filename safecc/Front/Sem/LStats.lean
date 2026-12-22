@@ -21,16 +21,18 @@ variable {dm : DataModel}
 section
 variable (S : String → Option Pointer)
 
+theorem stats_sim (σ : PEnv) : ({ σ with stats := S } : PEnv).Sim σ := ⟨fun _ => rfl, rfl⟩
+
 theorem tagsS_stats (σ : PEnv) (st : Ast.Stmt) :
     tagsS dm { σ with stats := S } st = { tagsS dm σ st with stats := S } := by
-  rw [show ({ σ with stats := S } : PEnv) = ({ σ with stats := S } : PEnv).withTy σ from rfl,
-    tagsS_withTy, tagsS_eq dm σ st]
+  rw [tagsS_eq dm { σ with stats := S } st, (tagsS_sim (stats_sim S σ) st).withTy_eq,
+    tagsS_eq dm σ st]
   rfl
 
 theorem ltagItem_stats (σ : PEnv) (d : Ast.Decl) : ltagItem dm { σ with stats := S } d =
     (ltagItem dm σ d).map fun r => ({ r.1 with stats := S }, r.2) := by
   rw [show ({ σ with stats := S } : PEnv) = ({ σ with stats := S } : PEnv).withTy σ from rfl,
-    ltagItem_withTy dm { σ with stats := S } σ d rfl]
+    ltagItem_withTy dm { σ with stats := S } σ d (stats_sim S σ).ids]
   rcases h : ltagItem dm σ d with _ | ⟨σ1, o⟩
   · rfl
   · simp only [Option.map_some]
@@ -42,9 +44,7 @@ theorem lenumerators_stats : ∀ (σ : PEnv) (items : List Ast.Enumerator) (n : 
       (lenumerators dm σ items n).map fun r => { r with stats := S }
   | σ, [], n => rfl
   | σ, .mk x v :: rest, n => by
-    have hi : ∀ e, iceVal dm { σ with stats := S } e = iceVal dm σ e := fun e =>
-      iceVal_congr dm σ (σ' := { σ with stats := S }) (fun _ => rfl) rfl e
-    simp only [lenumerators, hi]
+    simp only [lenumerators, iceT_sim (stats_sim S σ)]
     split
     · split
       · exact lenumerators_stats (σ.bind x (.enumC _)) rest _
@@ -64,13 +64,13 @@ theorem lenumDecl_stats (σ : PEnv) (d : Ast.Decl) : lenumDecl dm { σ with stat
 theorem ltdefDecl_stats (σ : PEnv) (d : Ast.Decl) : ltdefDecl dm { σ with stats := S } d =
     (ltdefDecl dm σ d).map fun r => { r with stats := S } := by
   unfold ltdefDecl
-  rw [show ltdef dm { σ with stats := S } d = ltdef dm σ d by unfold ltdef; rfl]
+  rw [show ltdef dm { σ with stats := S } d = ltdef dm σ d from ltdef_sim (stats_sim S σ) d]
   rcases ltdef dm σ d with _ | ⟨x, t, c⟩ <;> rfl
 
 theorem lstatDecl_stats (σ : PEnv) (d : Ast.Decl) : lstatDecl dm { σ with stats := S } d =
     (lstatDecl dm σ d).map fun r => ({ r.1 with stats := S }, r.2) := by
   rw [show ({ σ with stats := S } : PEnv) = ({ σ with stats := S } : PEnv).withTy σ from rfl,
-    lstatDecl_withTy dm { σ with stats := S } σ d rfl rfl]
+    lstatDecl_withTy dm { σ with stats := S } σ d (stats_sim S σ).ids]
   rcases h : lstatDecl dm σ d with _ | ⟨σ1, r⟩
   · rfl
   · obtain ⟨d', h1, -⟩ := lstatDecl_some h
@@ -108,7 +108,7 @@ theorem statsS_stats : ∀ (σ : PEnv) (nm : String → Option String) (st : Ast
       statsS_stats (tagsS dm σ t) nm e fun o ho => by rw [h o (.inr ho), tagsS_eq]; rfl, List.map_append]
   | σ, nm, .forDecl d _ _ b, h => by
     simp only [statsS] at h ⊢
-    rw [show ({ σ with stats := S } : PEnv).ecs = σ.ecs from rfl,
+    rw [show lsizeT dm ({ σ with stats := S } : PEnv) = lsizeT dm σ from lsizeT_sim (stats_sim S σ),
       show ({ σ with stats := S } : PEnv).tds = σ.tds from rfl]
     split
     · rename_i x t c i hd
@@ -128,7 +128,7 @@ theorem statsI_stats : ∀ (σ : PEnv) (nm : String → Option String) (items : 
       statsI_stats (tagsS dm σ s) nm rest fun o ho => by rw [h o (.inr ho), tagsS_eq]; rfl, List.map_append]
   | σ, nm, .decl _ d :: rest, h => by
     simp only [statsI] at h ⊢
-    rw [show ({ σ with stats := S } : PEnv).ecs = σ.ecs from rfl,
+    rw [show lsizeT dm ({ σ with stats := S } : PEnv) = lsizeT dm σ from lsizeT_sim (stats_sim S σ),
       show ({ σ with stats := S } : PEnv).tds = σ.tds from rfl]
     split
     · rename_i x t c i hd
@@ -197,9 +197,9 @@ theorem statsS_facts : ∀ (σ : PEnv) (nm : String → Option String) (st : Ast
     split at h
     · rename_i x t c i hd
       obtain ⟨h1, h2⟩ := statsS_facts _ _ b o h
-      rw [tagsS_bind] at h2
-      have hd' : ldecl dm σ.enter.ecs σ.enter.stags σ.enter.tds d = some (x, t, c, i) := hd
-      simp only [tagsS, tagsD_ldecl hd']
+      have hd' : ldecl (lsizeT dm σ.enter) σ.enter.stags σ.enter.tds d = some (x, t, c, i) := by
+        rw [lsizeT_enter]; exact hd
+      simp only [tagsS, scopeD_ldecl dm hd']
       exact ⟨h1, h2⟩
     · cases h
   | _, _, .expr _, _, h | _, _, .goto _, _, h | _, _, .continue, _, h | _, _, .break, _, h
@@ -222,45 +222,41 @@ theorem statsI_facts : ∀ (σ : PEnv) (nm : String → Option String) (items : 
     split at h
     · rename_i x t c i hd
       obtain ⟨h1, h2⟩ := statsI_facts _ _ rest o h
-      rw [tagsI_bind] at h2
-      rw [tagsD_ldecl hd]
+      rw [scopeD_ldecl dm hd]
       exact ⟨h1, h2⟩
     split at h
     · rename_i σ1 x t c i ht
       obtain ⟨h1, h2⟩ := statsI_facts _ _ rest o h
-      rw [tagsI_bind] at h2
-      rw [tagsD_item ht]
+      rw [scopeD_itemO ht]
       exact ⟨h1.trans (by rw [ltagItem_eq ht]; rfl), h2⟩
     · rename_i σ1 ht
       obtain ⟨h1, h2⟩ := statsI_facts _ _ rest o h
-      rw [tagsD_item ht]
+      rw [scopeD_item ht]
       exact ⟨h1.trans (by rw [ltagItem_eq ht]; rfl), h2⟩
     split at h
     · rename_i σ1 he
       obtain ⟨h1, h2⟩ := statsI_facts _ _ rest o h
-      have e := lenumDecl_withTy he
-      rw [e, tagsI_withTy] at h2
-      refine ⟨h1.trans ?_, h2⟩
       obtain ⟨o', items, c, rfl, he'⟩ := lenumDecl_some he
+      rw [scopeD_enum dm he']
+      refine ⟨h1.trans ?_, h2⟩
       obtain ⟨f, rfl, -⟩ := lenumerators_some he'
       cases o' <;> rfl
     split at h
     · rename_i σ1 htd
       obtain ⟨h1, h2⟩ := statsI_facts _ _ rest o h
-      rw [ltdefDecl_withTy htd, tagsI_withTy] at h2
-      rw [tagsD_tdef htd]
-      obtain ⟨x, t, c, -, rfl⟩ := ltdefDecl_some htd
+      obtain ⟨x, t, c, htd', rfl⟩ := ltdefDecl_some htd
+      rw [scopeD_tdef dm htd']
       exact ⟨h1, h2⟩
     split at h
     · rename_i σ1 x t c i hs
-      obtain ⟨d', hs', -⟩ := lstatDecl_some hs
-      rw [tagsD_stat hs']
+      rw [scopeD_stat hs]
       have ec := (lstatDecl_stats_eq hs).2
       rcases List.mem_cons.1 h with rfl | h
-      · exact ⟨ec, tagsI_ext σ1.nextStat rest⟩
+      · exact ⟨ec, (tagsI_ext (σ1.nextStat.bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) c default)) rest :)⟩
       · obtain ⟨h1, h2⟩ := statsI_facts _ _ rest o h
-        rw [tagsI_bind] at h2
-        exact ⟨h1.trans ec, h2⟩
+        refine ⟨h1.trans ec, ?_⟩
+        rw [← (tagsI_sim (σ1.nextStat.bind_sim x _ c _ default) rest).tags]
+        exact h2
     · cases h
 end
 
@@ -305,30 +301,18 @@ the unit after the function, where calls mean what they mean at it. -/
 theorem lfunStats_facts {ptrs : String → Pointer} {σ : PEnv} {ret : CType}
     {params : List (String × CType)} {cs : List String} {body : List Ast.BlockItem} :
     ∀ o ∈ lfunStats dm ptrs σ ret params cs body, o.σ.call = σ.call ∧
-      TExt o.σ.tags (tagsS dm σ (.compound body)).tags := by
+      TExt o.σ.tags (tagsF dm σ params cs body).tags := by
   intro o ho
   obtain ⟨o', ho', rfl⟩ := List.mem_map.1 ho
   obtain ⟨h1, h2⟩ := statsI_facts _ _ body o' ho'
   have key : ∀ (l : List (String × CType)) (τ : PEnv),
-      (l.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 (cs.contains xt.1) default)) τ).call = τ.call ∧
-      ∀ items, (tagsI dm (l.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 (cs.contains xt.1) default)) τ)
-        items).tags = (tagsI dm τ items).tags := by
+      (l.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 (cs.contains xt.1) default)) τ).call = τ.call := by
     intro l
     induction l with
-    | nil => intro τ; exact ⟨rfl, fun _ => rfl⟩
-    | cons a l ih =>
-      intro τ
-      obtain ⟨a1, a2⟩ := ih (τ.bind a.1 (.obj a.2 (cs.contains a.1) default))
-      exact ⟨a1, fun items => (a2 items).trans (by rw [tagsI_bind]; rfl)⟩
-  obtain ⟨k1, k2⟩ := key params { σ with stats := fun y => some (ptrs y), ret := ret, here := [] }
-  refine ⟨h1.trans k1, h2.trans ?_⟩
-  rw [show lfunIn { σ with stats := fun y => some (ptrs y) } ret params cs = params.foldl
-      (fun σ xt => σ.bind xt.1 (.obj xt.2 (cs.contains xt.1) default))
-      { σ with stats := fun y => some (ptrs y), ret := ret, here := [] } from rfl, k2 body]
-  simp only [tagsS]
-  rw [show ({ σ with stats := fun y => some (ptrs y), ret := ret, here := [] } : PEnv) =
-    ({ σ with stats := fun y => some (ptrs y), ret := ret, here := [] } : PEnv).withTy σ.enter from rfl,
-    tagsI_withTy]
-  exact TExt.refl _
+    | nil => intro τ; rfl
+    | cons a l ih => intro τ; exact ih (τ.bind a.1 (.obj a.2 (cs.contains a.1) default))
+  refine ⟨h1.trans (key params _), ?_⟩
+  rw [(tagsI_sim (lfunIn_sim (stats_sim _ σ) ret .void params cs) body).tags] at h2
+  exact h2
 
 end safecc.Front.Sem

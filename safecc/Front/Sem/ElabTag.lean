@@ -855,7 +855,6 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
       simp only [hqf, Option.map_none, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at hbq
       subst hbq
       obtain ⟨d', hd', hmok, -, hcase⟩ := lfstep_some hstep
-      simp only [Bool.false_eq_true, ↓reduceIte] at hd'
       have hik : σk.ids = σ.ids := (lfields_ids hpf).1.trans hi0
       have hik1 : σk1.ids = σ.ids := by
         rcases id hcase with ⟨rfl, -⟩ | ⟨_, _, _, _, _, -, -, hdef, -⟩

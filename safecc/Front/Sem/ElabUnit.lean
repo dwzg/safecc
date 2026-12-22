@@ -144,7 +144,7 @@ theorem elabFun_state (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarato
     {ctx : Ctx Stmt} {call' : String → List SV → Mem → Except Err (Option SV × Mem)} {p : Pointer}
     (hc : ctx.dm = dm) (ha : PAgrees dm { σ0 with call := call' } s0 ctx [])
     (hfo : FileObjs σ0 s0)
-    (htb : TExt (tagsS dm (σ0.bind x (.fn g ret (params.map (·.2)))) (.compound body)).tags ctx.tenv)
+    (htb : TExt (tagsF dm (σ0.bind x (.fn g ret (params.map (·.2)))) params cs body).tags ctx.tenv)
     (hcp : ctx.funPtrs.lookup x = some p) (hxg : x = g)
     (hcall : CallOk s0.dm ctx (coreFunType ret (params.map (·.2)) false) p ret (params.map (·.2))
       (call' g)) :
@@ -156,12 +156,12 @@ theorem elabFun_state (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarato
       s1.guard = s0.guard ∧ s1.tags = s0.tags ∧
       s1.ids = bindIds s0.ids x (.func x (.function ret (params.map (·.2)) false)) ∧
       s1.tagNext = s0.tagNext ∧
-      TyAg (tagsS dm (σ0.bind x (.fn g ret (params.map (·.2)))) (.compound body)) s1 ∧
+      TyAg (tagsF dm (σ0.bind x (.fn g ret (params.map (·.2)))) params cs body) s1 ∧
       ∀ y, '.' ∉ y.toList →
-        (∀ k, (tagsS dm (σ0.bind x (.fn g ret (params.map (·.2)))) (.compound body)).tags.find? k y =
+        (∀ k, (tagsF dm (σ0.bind x (.fn g ret (params.map (·.2)))) params cs body).tags.find? k y =
           σ0.tags.find? k y) ∧
         (∀ k f, s1.memberQuals.lookup (k, y, f) = s0.memberQuals.lookup (k, y, f)) ∧
-        (∀ k f, (tagsS dm (σ0.bind x (.fn g ret (params.map (·.2)))) (.compound body)).cq k y f =
+        (∀ k f, (tagsF dm (σ0.bind x (.fn g ret (params.map (·.2)))) params cs body).cq k y f =
           σ0.cq k y f) ∧
         (y ∈ s1.coreTags ↔ y ∈ s0.coreTags) := by
   have hndp : (params.map (·.1)).Nodup := by
@@ -280,25 +280,23 @@ theorem elabFun_state (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarato
       exact litemsOk_params call' hq0 hokb
     have hTI := tagsI_params (dm := dm) (cs := cs)
       (sg := (σ0.bind x (.fn g ret (params.map (·.2)))).sigs) (σ0.bind x (.fn g ret (params.map (·.2))))
-      ret call' params (params.map fun _ => default) body
+      ret call' params (params.map fun _ => default) body hq0
     have ht1 : TExt (tagsI dm (bindParams cs { σ0.bind x (.fn g ret
         (params.map (·.2))) with ret := ret, call := call' } params
         (params.map fun _ => default)).enter body).tags ctx.tenv := by
-      rw [hTI]; exact htb
+      exact (hTI.tags ▸ htb :)
     have hh : HereAg (bindParams cs { σ0.bind x (.fn g ret (params.map (·.2))) with
         ret := ret, call := call' } params (params.map fun _ => default)).enter
         { FunSt sb x x lk sg ret (params.map (·.2)) body with
             used := u9, ids := i9, registers := r9, counts := cn } :=
       ⟨fun tg => by simp [FunSt], fun tg h => (by cases h), by simp [FunSt]⟩
     obtain ⟨k, hw, -⟩ := (lstmtClaim hs hc fuel _ _).2 body _ css sQ [] [] hok1 ha1 hh ht1 rfl hl2 h9
-    rw [hTI] at k
     have kp := k.prog
     simp only [progOf', FunSt, Prod.mk.injEq] at kp
     obtain ⟨p1, p2, p3, p4, p5, p6, p7, p8, p9⟩ := kp
-    have kty : TyAg (tagsS dm (σ0.bind x (.fn g ret (params.map (·.2))))
-        (.compound body)) s1 :=
-      (k.ty.of e13 e14 e15 e11 e20 e7 e21).peq rfl rfl rfl
-        rfl
+    have kty : TyAg (tagsF dm (σ0.bind x (.fn g ret (params.map (·.2)))) params cs body) s1 :=
+      (k.ty.of e13 e14 e15 e11 e20 e7 e21).peq hTI.tags.symm hTI.cq.symm hTI.ntag.symm
+        hTI.bits.symm hTI.flex.symm
     refine ⟨fd, e0, by rw [e1, p3], by rw [e2, p4, p7], by rw [e3, e4, p2, ← hsg], by rw [e5, p5], (hw.after rfl rfl).before e6 |>.congr fun nm => by
         rw [← bindParams_lfunIn],
       by rw [e8, p6], by rw [e9, p7], by rw [e10, p8], by rw [e11, k.dm]; rfl,
@@ -307,7 +305,7 @@ theorem elabFun_state (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarato
     · rw [e17, ← List.drop_one, k.ids, List.drop_one, htl]
       rfl
     · obtain ⟨u1, u2, u3, u4⟩ := k.undot y hy
-      simp only [PEnv.withTy_tags, PEnv.withTy_cq, PEnv.enter_tags, PEnv.enter_cq, bindParams_tags,
+      simp only [hTI.tags, hTI.cq, PEnv.enter_tags, PEnv.enter_cq, bindParams_tags,
         bindParams_cq] at u1 u3
       exact ⟨u1, fun k' f => by rw [e15]; exact u2 k' f, u3, by rw [e18]; exact u4⟩
 
@@ -366,12 +364,12 @@ initializer, the declaration is a tentative definition (§6.9.2p2), or
 none with `extern`; with one, the object is in scope in it (§6.2.1p7),
 and the constant initializer (`staticInit`, §6.7.9p4) defines it
 (§6.9.2p1). `hsi` says what the initializer keeps of the state. -/
-theorem elabDecl_fileG {ec : String → Option Int} {sts : String → Option (CompositeKind × String)}
+theorem elabDecl_fileG {sz : Ast.Expr → Option Int} {sts : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)}
     {specs specs' : List Ast.Spec} {ds : List Ast.InitDeclarator}
     {x : String} {t : CType} {c : Bool} {init : Option Ast.Init} {s0 s s' : Elab.St}
-    {out : List Stmt} {ext st : Bool} (hs : Sane dm) (hia : IceAgrees dm (PEnv.ofEcs ec) s)
-    (hd : ldecl dm ec sts td (.decl specs' ds) = some (x, t, c, init))
+    {out : List Stmt} {ext st : Bool} (hia : SizeOk sz s)
+    (hd : ldecl sz sts td (.decl specs' ds) = some (x, t, c, init))
     (hsp : ∀ info s1, elabSpecs fuel specs s0 = .ok (info, s1) → s1 = s ∧
       ∀ ps t0 c0, lbaseP sts td specs' ps = some (t0, c0) →
         info = { ty := { ty := t0, const := c0 }, storage := ostg ext st })
@@ -392,7 +390,7 @@ theorem elabDecl_fileG {ec : String → Option Int} {sts : String → Option (Co
     unfold ostg; cases ext <;> cases st <;> simp
   have hss : (ostg ext st == some "static") = st := by
     unfold ostg; cases ext <;> cases st <;> simp_all
-  obtain ⟨th, hth⟩ := elabDecl_fileObj hs hia hd hstg hsp ht htd hone0 hft
+  obtain ⟨th, hth⟩ := elabDecl_fileObj hia hd hstg hsp ht htd hone0 hft
     (fun cn s1 h1 => by have := linkName_newO hstg hl hm h1; rw [hss] at this; exact this) h
   refine ⟨th, ?_⟩
   have hint' : ((x, x, st) :: s.links).any (fun l => l.2.1 == x && l.2.2) = st := by
@@ -491,7 +489,7 @@ def FunOk (dm : DataModel) (ptrs : String → Pointer) (FS : List (String × LFu
     (OS : List LObj) (fd : FunDef) (f : LFun) : Prop :=
   fd.ret = f.ret ∧ fd.params.map (·.2) = f.tys ∧ (fd.params.map (·.1)).Nodup ∧
     ∀ (ctx : Ctx Stmt) (call' : String → List SV → Mem → Except Err (Option SV × Mem)),
-      ctx.dm = dm → TExt (tagsS dm f.σ (.compound f.body)).tags ctx.tenv → GlobalsAt ptrs OS ctx →
+      ctx.dm = dm → TExt (tagsF dm f.σ f.params f.consts f.body).tags ctx.tenv → GlobalsAt ptrs OS ctx →
       CallsAt dm FS ctx call' →
       ∀ qs : List Pointer, qs.length = f.params.length →
         AgreeL dm (f.env (sigsOf FS) call' qs) .int ctx (benv fd.params qs []) fd.body
@@ -875,6 +873,13 @@ structure UScope (dm : DataModel) (ptrs : String → Pointer) (FS : List (String
 section
 variable {ptrs : String → Pointer} {FS : List (String × LFun)} {OS : List LObj}
 
+/-- The elaborator's state agrees with a scope at file scope on the types
+of expressions (`SzScope`). -/
+theorem UScope.sz {σ : PEnv} {s : Elab.St} (h : UScope dm ptrs FS OS σ s) : SzScope dm σ s :=
+  ⟨⟨h.edm, h.enum, h.ft.tagsOk⟩, h.tdef,
+    ⟨by rw [h.edm]; exact h.ft.comps, h.ft.tenv, h.ft.bits, h.ft.bitsOk, h.ft.flex, h.ft.quals⟩,
+    h.guard, fun x t c p hx => ⟨x, _, true, (h.oids x t c p hx).1, rfl, rfl, rfl⟩⟩
+
 /-- The typedef names in scope name integer, structure, union, pointer
 or array types (`UScope.tdobj`). -/
 theorem UScope.tdShape {σ : PEnv} {s : Elab.St} (h : UScope dm ptrs FS OS σ s) : TdShape σ.tds := by
@@ -1064,7 +1069,7 @@ structure UInv (dm : DataModel) (ptrs : String → Pointer) (FS pre : List (Stri
   obound : ∀ o ∈ opre, σ.ids o.1.name = some (.obj o.1.ty o.1.const (ptrs o.1.name)) ∨
     ((∀ t c p, σ.ids o.1.name ≠ some (.obj t c p)) ∧
       (∀ g r ps, σ.ids o.1.name ≠ some (.fn g r ps)) )
-  ftags : ∀ yf ∈ pre, TExt (tagsS dm yf.2.σ (.compound yf.2.body)).tags σ.tags ∧
+  ftags : ∀ yf ∈ pre, TExt (tagsF dm yf.2.σ yf.2.params yf.2.consts yf.2.body).tags σ.tags ∧
     ∀ ci ∈ yf.2.σ.tags, 0 < ci.size
   otags : ∀ o ∈ opre, TExt o.1.σ.tags σ.tags
   /-- The objects have distinct identifiers (§6.2.2p2). -/
@@ -1388,7 +1393,7 @@ theorem UInv.stepGen (hs : PSane dm) {ptrs : String → Pointer} {FS pre : List 
     (he : elabFun specs d [] body s = .ok ((), s1)) :
     UInv dm ptrs FS (pre ++ [(x, LFun.ofDef dm ptrs σ x ret params body fr cs rs)]) OS
       (opre ++ (lfunStats dm ptrs (σ.bind x (.fn x ret (params.map (·.2)))) ret params cs body).map (·, true))
-      (tagsS dm (σ.bind x (.fn x ret (params.map (·.2)))) (.compound body)) s1 := by
+      (tagsF dm (σ.bind x (.fn x ret (params.map (·.2)))) params cs body) s1 := by
   generalize hBd : lfunStats dm ptrs (σ.bind x (.fn x ret (params.map (·.2)))) ret params cs body = B at *
   let σw : PEnv := σ.withStats ptrs B
   -- the scopes agree with the objects of the blocks at their pointers
@@ -1409,28 +1414,25 @@ theorem UInv.stepGen (hs : PSane dm) {ptrs : String → Pointer} {FS pre : List 
       rw [← e]; exact h3 o' ho'
     · cases hy
   have hBf : ∀ o ∈ B, o.σ.call = σ.call ∧
-      TExt o.σ.tags (tagsS dm (σ.bind x (.fn x ret (params.map (·.2)))) (.compound body)).tags := by
+      TExt o.σ.tags (tagsF dm (σ.bind x (.fn x ret (params.map (·.2)))) params cs body).tags := by
     rw [← hBd]; exact lfunStats_facts
   obtain ⟨hBk, hBn⟩ := lstatsOk_some hBs
   have ht : TagsOk ({ σw with ret := s.ret } : PEnv).stags s := h.ft.tagsOk
   have hfo : FileObjs { σw with ret := s.ret } s := h.toUScope.fileObjs s.ret
-  have hB : tagsS dm (({ σw with ret := s.ret } : PEnv).bind x (.fn x ret (params.map (·.2))))
-      (.compound body) = (({ σw with ret := s.ret } : PEnv).bind x (.fn x ret (params.map (·.2)))).withTy
-        (tagsS dm (σ.bind x (.fn x ret (params.map (·.2)))) (.compound body)) := by
-    rw [show (({ σw with ret := s.ret } : PEnv).bind x (.fn x ret (params.map (·.2)))) =
-      (({ σw with ret := s.ret } : PEnv).bind x (.fn x ret (params.map (·.2)))).withTy
-        (σ.bind x (.fn x ret (params.map (·.2)))) from rfl, tagsS_withTy]
-    rfl
-  have hxB : TExt σ.tags (tagsS dm (σ.bind x (.fn x ret (params.map (·.2)))) (.compound body)).tags :=
-    tagsS_ext (dm := dm) (σ.bind x (.fn x ret (params.map fun p : String × CType => p.2))) (.compound body)
+  have hB : tagsF dm (({ σw with ret := s.ret } : PEnv).bind x (.fn x ret (params.map (·.2))))
+      params cs body = (({ σw with ret := s.ret } : PEnv).bind x (.fn x ret (params.map (·.2)))).withTy
+        (tagsF dm (σ.bind x (.fn x ret (params.map (·.2)))) params cs body) :=
+    tagsF_sim ((show ({ σw with ret := s.ret } : PEnv).Sim σ from ⟨fun _ => rfl, rfl⟩).bind x rfl)
+      params cs body
+  have hxB : TExt σ.tags (tagsF dm (σ.bind x (.fn x ret (params.map (·.2)))) params cs body).tags :=
+    tagsF_ext (dm := dm) (σ.bind x (.fn x ret (params.map fun p : String × CType => p.2))) params cs body
   obtain ⟨p0, hp0, hcall0⟩ := dummy_callsAt (dm := dm) (ptrs := ptrs) (FS := FS) (OS := OS)
-    (E := (tagsS dm (σ.bind x (.fn x ret (params.map fun p : String × CType => p.2))) (.compound body)).tags) x _ hF
+    (E := (tagsF dm (σ.bind x (.fn x ret (params.map fun p : String × CType => p.2))) params cs body).tags) x _ hF
   have hST := fun (ctx : Ctx Stmt) (hc : ctx.dm = dm) call' ha0 p =>
     elabFun_state (σ0 := { σw with ret := s.ret }) hs x hd hok ht h.tdef h.tdShape hln hdf hfs he
       (ctx := ctx) (call' := call') (p := p) hc ha0 hfo
   obtain ⟨fd, e0, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, kty, kun⟩ :=
-    hST (dummyCtx dm ptrs FS OS (tagsS dm (σ.bind x (.fn x ret (params.map fun p : String × CType => p.2)))
-        (.compound body)).tags) rfl _ (hPA _ _ σ.sigs hxB dummy_callsAt dummy_globals
+    hST (dummyCtx dm ptrs FS OS (tagsF dm (σ.bind x (.fn x ret (params.map fun p : String × CType => p.2))) params cs body).tags) rfl _ (hPA _ _ σ.sigs hxB dummy_callsAt dummy_globals
         (fun _ _ _ _ _ _ _ _ h => by cases h)) p0
       (by rw [hB]; exact TExt.refl _) hp0 rfl
       (by rw [h.edm]; exact hcall0)
@@ -1451,10 +1453,12 @@ theorem UInv.stepGen (hs : PSane dm) {ptrs : String → Pointer} {FS pre : List 
   have hcx : c = x := hn.symm.trans e0
   have hfun : FunOk dm ptrs FS OS fd (LFun.ofDef dm ptrs σ x ret params body fr cs rs) :=
     ⟨hr, hps, hnd, fun ctx call' hc ht' hg hcs qs hq => by
-      have hte : (tagsS dm (LFun.ofDef dm ptrs σ x ret params body fr cs rs).σ (.compound body)).tags =
-          (tagsS dm (σ.bind x (.fn x ret (params.map (·.2)))) (.compound body)).tags := by
-        simp only [LFun.ofDef, PEnv.withStats]; rw [tagsS_stats]
-      rw [show (LFun.ofDef dm ptrs σ x ret params body fr cs rs).body = body from rfl, hte] at ht'
+      have hte : (tagsF dm (LFun.ofDef dm ptrs σ x ret params body fr cs rs).σ params cs body).tags =
+          (tagsF dm (σ.bind x (.fn x ret (params.map (·.2)))) params cs body).tags := by
+        simp only [LFun.ofDef, PEnv.withStats]
+        rw [tagsF_sim (stats_sim _ _) params cs body]; rfl
+      replace ht' := hte ▸ (show TExt (tagsF dm (LFun.ofDef dm ptrs σ x ret params body fr cs rs).σ params
+        cs body).tags ctx.tenv from ht')
       obtain ⟨p, hp1, hp2⟩ := hcs x _ hF
       rw [show (LFun.ofDef dm ptrs σ x ret params body fr cs rs) = LFun.mk (σw.bind x (.fn x ret
         (params.map (·.2)))) ret params body fr cs rs by simp only [LFun.ofDef, hBd]; rfl]
@@ -1471,7 +1475,7 @@ theorem UInv.stepGen (hs : PSane dm) {ptrs : String → Pointer} {FS pre : List 
     rw [e, List.any_append, hy, Bool.true_or]
   -- the objects of the blocks, wherever the objects of the program are
   have hnews : ∃ gs, s1.objs.toList = s.objs.toList ++ gs ∧ ∀ ctx : Ctx Stmt, ctx.dm = dm →
-      TExt (tagsS dm (σ.bind x (.fn x ret (params.map (·.2)))) (.compound body)).tags ctx.tenv →
+      TExt (tagsF dm (σ.bind x (.fn x ret (params.map (·.2)))) params cs body).tags ctx.tenv →
       GlobalsAt ptrs OS ctx → (∀ g f, FS.lookup g = some f → ∃ p, ctx.funPtrs.lookup g = some p) →
       StatsR dm ctx 0 (statsI dm (lfunIn (σw.bind x (.fn x ret (params.map (·.2)))) ret params cs)
         (fun y => if y ∈ params.map (·.1) then none else some y) body) gs := by
@@ -1499,23 +1503,23 @@ theorem UInv.stepGen (hs : PSane dm) {ptrs : String → Pointer} {FS pre : List 
     exact this
   have hobjs : ObjsR dm ptrs FS OS gs (B.map (·, true)) := by
     rw [hBe]
-    refine statsR_objsR (E := (tagsS dm (σ.bind x (.fn x ret (params.map (·.2)))) (.compound body)).tags)
+    refine statsR_objsR (E := (tagsF dm (σ.bind x (.fn x ret (params.map (·.2)))) params cs body).tags)
       (fun ctx h1 h2 h3 h4 => hSR ctx h1 h2 h3 h4) (fun o ho => ?_)
     have hm : o.setStats (fun _ => none) ∈ B := by rw [hBe]; exact List.mem_map_of_mem ho
     exact ⟨ldeclOk_lincomplete (hBk _ hm).1.1, (hBf _ hm).1.trans h.dcall, (hBf _ hm).2⟩
-  have hft : FileTags dm (tagsS dm (σ.bind x (.fn x ret (params.map (·.2)))) (.compound body)) s1 :=
-    h.ft.block (kty.peq rfl rfl rfl rfl) (by rw [e9, h.edm]) hxB (by rw [tagsS_stags]; rfl) e11 e13
+  have hft : FileTags dm (tagsF dm (σ.bind x (.fn x ret (params.map (·.2)))) params cs body) s1 :=
+    h.ft.block (kty.peq rfl rfl rfl rfl) (by rw [e9, h.edm]) hxB rfl e11 e13
       (fun y hy => kun y hy)
   refine ⟨⟨by rw [e9, h.edm], by rw [e10, h.guard], hft,
     by rw [e12]; cases s.ids <;> simp [bindIds],
-    by rw [tagsS_call]; exact h.dcall, fun y => by rw [tagsS_eq]; exact h.nostat y, fun y dd hy => ?_, fun y r ps hy => ?_, fun y t c p hy => ?_,
+    h.dcall, fun y => h.nostat y, fun y dd hy => ?_, fun y r ps hy => ?_, fun y t c p hy => ?_,
     fun y v hy => ?_,
     by
-      rw [PEnv.tds_of_ids (tagsS_ids _ _ _)]
+      rw [PEnv.tds_of_ids (tagsF_ids _ _ _ _ _)]
       exact h.tdef.bindNon x _ (fun _ _ e => by cases e)
         (fun y hyx => by rw [e12, findSome_bindIds h.scope]; simp [hyx]),
     fun y t c hy => by
-      simp only [tagsS_ids, PEnv.bind] at hy
+      simp only [tagsF_ids, PEnv.bind] at hy
       split at hy
       · cases hy
       · exact tdTy_ext hxB (h.tdobj y t c hy)⟩,
@@ -1524,9 +1528,9 @@ theorem UInv.stepGen (hs : PSane dm) {ptrs : String → Pointer} {FS pre : List 
     by
       rw [e3, e4]
       exact (hls.mono fun y hy => by rw [List.map_append]; exact List.mem_append_left _ hy).ids
-        (by rw [tagsS_ids]), ?_, ?_, ?_, by rw [hgs]; exact h.objs.append hobjs, fun o ho => ?_,
+        (by rw [tagsF_ids]), ?_, ?_, ?_, by rw [hgs]; exact h.objs.append hobjs, fun o ho => ?_,
     fun yf hyf => ?_, fun o ho => ?_, lstatsOk_nodup hBs h.onodup⟩
-  · simp only [tagsS_ids, PEnv.bind] at hy
+  · simp only [tagsF_ids, PEnv.bind] at hy
     split at hy
     · rename_i hyx
       subst hyx
@@ -1534,7 +1538,7 @@ theorem UInv.stepGen (hs : PSane dm) {ptrs : String → Pointer} {FS pre : List 
       exact .inl ⟨ret, _, rfl, hlen, _, hF, rfl, rfl⟩
     · exact h.den y dd hy
   · rw [e12, findSome_bindIds h.scope]
-    simp only [tagsS_ids, PEnv.bind] at hy
+    simp only [tagsF_ids, PEnv.bind] at hy
     split
     · rename_i hyx
       subst hyx
@@ -1544,7 +1548,7 @@ theorem UInv.stepGen (hs : PSane dm) {ptrs : String → Pointer} {FS pre : List 
     · rename_i hyx
       simp only [hyx, ↓reduceIte] at hy
       exact h.ids y r ps hy
-  · simp only [tagsS_ids, PEnv.bind] at hy
+  · simp only [tagsF_ids, PEnv.bind] at hy
     split at hy
     · cases hy
     · rename_i hyx
@@ -1552,7 +1556,7 @@ theorem UInv.stepGen (hs : PSane dm) {ptrs : String → Pointer} {FS pre : List 
       simp only [hyx, ↓reduceIte]
       exact ⟨(h.oids y t c p hy).1, hgl y (h.oids y t c p hy).2⟩
   · rw [e12, findSome_bindIds h.scope]
-    simp only [tagsS_ids, PEnv.bind] at hy
+    simp only [tagsF_ids, PEnv.bind] at hy
     split at hy
     · cases hy
     · rename_i hyx
@@ -1561,7 +1565,7 @@ theorem UInv.stepGen (hs : PSane dm) {ptrs : String → Pointer} {FS pre : List 
   · intro y hy
     simp only [List.map_append, List.map_cons, List.map_nil, List.mem_append,
       List.mem_singleton] at hy
-    simp only [tagsS_ids]
+    simp only [tagsF_ids]
     rcases hy with hy | rfl
     · obtain ⟨r, ps, hb⟩ := h.bound y hy
       by_cases hyx : y = x
@@ -1573,10 +1577,10 @@ theorem UInv.stepGen (hs : PSane dm) {ptrs : String → Pointer} {FS pre : List 
   · rw [e2, Array.toList_push, h.units, h.unit, List.map_append]
     rfl
   · rcases List.mem_append.1 ho with ho | ho
-    · rw [tagsS_ids]; exact h.obound_bind (h.ne_of hxo hxk) o ho
+    · rw [tagsF_ids]; exact h.obound_bind (h.ne_of hxo hxk) o ho
     · obtain ⟨b, hb, rfl⟩ := List.mem_map.1 ho
       right
-      rw [tagsS_ids]
+      rw [tagsF_ids]
       have := (hBk b hb).2.2
       exact ⟨fun _ _ _ h => (Option.some_ne_none _ (h.symm.trans this)),
         fun _ _ _ h => (Option.some_ne_none _ (h.symm.trans this))⟩
@@ -1585,7 +1589,8 @@ theorem UInv.stepGen (hs : PSane dm) {ptrs : String → Pointer} {FS pre : List 
     · rw [List.mem_singleton] at hyf
       subst hyf
       refine ⟨?_, h.ft.pos⟩
-      simp only [LFun.ofDef, PEnv.withStats]; rw [tagsS_stats]
+      simp only [LFun.ofDef, PEnv.withStats]
+      rw [tagsF_sim (stats_sim _ _) params cs body]
       exact TExt.refl _
   · rcases List.mem_append.1 ho with ho | ho
     · exact (h.otags o ho).trans hxB
@@ -1790,7 +1795,7 @@ theorem UInv.step (hs : PSane dm) {σ : PEnv} {s s1 : Elab.St}
     (he : elabFun specs d [] body s = .ok ((), s1)) :
     UInv dm ptrs FS (pre ++ [(x, LFun.ofDef dm ptrs σ x ret params body fr cs rs)]) OS
       (opre ++ (lfunStats dm ptrs (σ.bind x (.fn x ret (params.map (·.2)))) ret params cs body).map (·, true))
-      (tagsS dm (σ.bind x (.fn x ret (params.map (·.2)))) (.compound body)) s1 := by
+      (tagsF dm (σ.bind x (.fn x ret (params.map (·.2)))) params cs body) s1 := by
   obtain ⟨hl, hfi, hob, hint, hpre⟩ := h.fresh hx hk
   refine h.stepGen hs fr hd (by simp [hx]) (.inr hk) hok hBs hBO hF
     (fun c s' h4 => linkName_newS hl h.multi h4)
@@ -1821,7 +1826,7 @@ theorem UInv.stepOld (hs : PSane dm) {σ : PEnv} {s s1 : Elab.St}
     (he : elabFun specs d [] body s = .ok ((), s1)) :
     UInv dm ptrs FS (pre ++ [(x, LFun.ofDef dm ptrs σ x ret params body fr cs rs)]) OS
       (opre ++ (lfunStats dm ptrs (σ.bind x (.fn x ret (params.map (·.2)))) ret params cs body).map (·, true))
-      (tagsS dm (σ.bind x (.fn x ret (params.map (·.2)))) (.compound body)) s1 := by
+      (tagsF dm (σ.bind x (.fn x ret (params.map (·.2)))) params cs body) s1 := by
   obtain ⟨⟨_, hlk⟩, hob, hids, i, hi, hlt, hty, hnm, e, hk⟩ := h.declared hx
   have hp : isNoProto (.function ret (params.map (·.2)) false) = false := by
     cases params <;> rfl
@@ -2088,10 +2093,10 @@ theorem lcomposite_init (T0 t T : CType)
     · simp only [lcomposite, h0, ↓reduceIte, Bool.false_eq_true]
 
 /-- A declaration of the fragment declares no function (§6.7.6.3). -/
-theorem ldecl_notFunc {ec : String → Option Int} {st : String → Option (CompositeKind × String)}
+theorem ldecl_notFunc {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {d : Ast.Decl}
     {x : String} {t : CType} {c : Bool} {i : Option Ast.Init} {ids : List (List (String × Binding))}
-    (htd : TdOk td ids) (h : ldecl dm ec st td d = some (x, t, c, i)) :
+    (htd : TdOk td ids) (h : ldecl sz st td d = some (x, t, c, i)) :
     isFunc t = false := by
   obtain ⟨specs, dr, i0, -, -, hdr⟩ := ldecl_some h
   exact ldeclr_notFunc hdr
@@ -2113,7 +2118,7 @@ theorem UInv.objG (hs : PSane dm) {σ : PEnv} {s0 s s' : Elab.St} {specs specs' 
     {ds : List Ast.InitDeclarator} {x : String}
     {t : CType} {c : Bool} {init : Option Ast.Init} {ext st : Bool} {out : List Stmt}
     (h : UInv dm ptrs FS pre OS opre σ s)
-    (hd : ldecl dm σ.ecs σ.stags σ.tds (.decl specs' ds) = some (x, t, c, init))
+    (hd : ldecl (lsizeT dm σ) σ.stags σ.tds (.decl specs' ds) = some (x, t, c, init))
     (hsp : ∀ info s1, elabSpecs fuel specs s0 = .ok (info, s1) → s1 = s ∧
       ∀ ps t0 c0, lbaseP σ.stags σ.tds specs' ps = some (t0, c0) →
         info = { ty := { ty := t0, const := c0 }, storage := ostg ext st })
@@ -2174,7 +2179,7 @@ theorem UInv.objG (hs : PSane dm) {σ : PEnv} {s0 s s' : Elab.St} {specs specs' 
     have kp := k.prog
     simp only [progOf, Prod.mk.injEq] at kp
     exact ⟨kp.1, kp.2.1, kp.2.2.2.2.2.2.2.1⟩
-  obtain ⟨th, hth⟩ := elabDecl_fileG hs.sane (IceAgrees.ofEcs ⟨h.edm, h.enum, h.ft.tagsOk⟩) hd hsp (fun e => (hst e).1)
+  obtain ⟨th, hth⟩ := elabDecl_fileG (sizeOk_lsizeT hs.sane h.toUScope.sz) hd hsp (fun e => (hst e).1)
     h.ft.tagsOk h.tdef hone0 hft hl h.multi hfi hob hint0
     hsi he
   have hbound : ∀ y ∈ pre.map (·.1), ∃ r ps, (σ.bind x (.obj T c (ptrs x))).ids y =
@@ -2532,7 +2537,7 @@ theorem UInv.redeclG (hs : PSane dm) {σ : PEnv} {s0 s s' : Elab.St}
     {specs specs' : List Ast.Spec} {ds : List Ast.InitDeclarator} {x : String}
     {t T0 : CType} {c : Bool} {p0 : Pointer} {init : Option Ast.Init} {ext st : Bool}
     {out : List Stmt} (h : UInv dm ptrs FS pre OS opre σ s)
-    (hd : ldecl dm σ.ecs σ.stags σ.tds (.decl specs' ds) = some (x, t, c, init))
+    (hd : ldecl (lsizeT dm σ) σ.stags σ.tds (.decl specs' ds) = some (x, t, c, init))
     (hsp : ∀ info s1, elabSpecs fuel specs s0 = .ok (info, s1) → s1 = s ∧
       ∀ ps t0 c0, lbaseP σ.stags σ.tds specs' ps = some (t0, c0) →
         info = { ty := { ty := t0, const := c0 }, storage := ostg ext st })
@@ -2560,7 +2565,7 @@ theorem UInv.redeclG (hs : PSane dm) {σ : PEnv} {s0 s s' : Elab.St}
   obtain ⟨hT0, hc0, rfl⟩ := hob
   have hstg : ostg ext st = none ∨ ostg ext st = some "extern" ∨ ostg ext st = some "static" := by
     unfold ostg; cases ext <;> cases st <;> simp
-  obtain ⟨th, hth⟩ := elabDecl_fileObj hs.sane (IceAgrees.ofEcs ⟨h.edm, h.enum, h.ft.tagsOk⟩) hd hstg hsp
+  obtain ⟨th, hth⟩ := elabDecl_fileObj (sizeOk_lsizeT hs.sane h.toUScope.sz) hd hstg hsp
     h.ft.tagsOk h.tdef hone0 (ldecl_notFunc h.tdef hd)
     (lk := s.links) (fun cn s1 h1 => by
       obtain ⟨rfl, rfl⟩ := linkName_oldO hl hids h1
@@ -2702,7 +2707,7 @@ theorem UInv.lobj (hs : PSane dm) {σ σ2 : PEnv} {s0 s s' : Elab.St}
     {specs specs' : List Ast.Spec} {ds : List Ast.InitDeclarator} {x : String}
     {t : CType} {c : Bool} {init : Option Ast.Init} {ext st : Bool} {out : List Stmt}
     {os2 : List (LObj × Bool)} (h : UInv dm ptrs FS pre OS opre σ s)
-    (hd : ldecl dm σ.ecs σ.stags σ.tds (.decl specs' ds) = some (x, t, c, init))
+    (hd : ldecl (lsizeT dm σ) σ.stags σ.tds (.decl specs' ds) = some (x, t, c, init))
     (hsp : ∀ info s1, elabSpecs fuel specs s0 = .ok (info, s1) → s1 = s ∧
       ∀ ps t0 c0, lbaseP σ.stags σ.tds specs' ps = some (t0, c0) →
         info = { ty := { ty := t0, const := c0 }, storage := ostg ext st })
@@ -2727,11 +2732,11 @@ theorem UInv.lobj (hs : PSane dm) {σ σ2 : PEnv} {s0 s s' : Elab.St}
 /-- What `lfileDecl` reads from a declaration: a declaration of the
 fragment (`ldecl`), with `extern` first if it is declared with `extern`,
 and then without an initializer (§6.7.1, §6.9.2). -/
-theorem lfileDecl_some {ec : String → Option Int} {st : String → Option (CompositeKind × String)}
+theorem lfileDecl_some {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {dcl : Ast.Decl}
     {x : String} {t : CType} {c : Bool} {init : Option Ast.Init} {ext : Bool}
-    (h : lfileDecl dm ec st td dcl = some (x, t, c, init, ext)) :
-    ∃ specs specs' ds, dcl = .decl specs ds ∧ ldecl dm ec st td (.decl specs' ds) = some (x, t, c, init) ∧
+    (h : lfileDecl sz st td dcl = some (x, t, c, init, ext)) :
+    ∃ specs specs' ds, dcl = .decl specs ds ∧ ldecl sz st td (.decl specs' ds) = some (x, t, c, init) ∧
       ((ext = false ∧ specs = specs') ∨
         (ext = true ∧ specs = .storage "extern" :: specs' ∧ init = none) ∨
         (ext = false ∧ specs = .storage "static" :: specs' ∧
@@ -2780,7 +2785,7 @@ fragment, with or without `extern` (`lfileDecl`, `lobjDecl`, §6.9.2). -/
 theorem UInv.fileObj (hs : PSane dm) {σ σ2 : PEnv} {s s' : Elab.St} {dcl : Ast.Decl}
     {x : String} {t : CType} {c : Bool} {init : Option Ast.Init} {ext : Bool} {out : List Stmt}
     {os2 : List (LObj × Bool)} (h : UInv dm ptrs FS pre OS opre σ s)
-    (hd : lfileDecl dm σ.ecs σ.stags σ.tds dcl = some (x, t, c, init, ext))
+    (hd : lfileDecl (lsizeT dm σ) σ.stags σ.tds dcl = some (x, t, c, init, ext))
     (hlo : lobjDecl dm ptrs σ opre x t c init ext = some (σ2, os2))
     (hO : ∀ p ∈ os2, (σ2.ids p.1.name).isSome = true → p.1.name ∈ OS.map (·.name))
     (he : elabDecl dcl s = .ok (out, s')) :
@@ -2879,10 +2884,10 @@ or union type. -/
 theorem fuel_eq : fuel = 99998 + 1 + 1 := rfl
 
 /-- A static assertion of the fragment (`lassertOk`, §6.7.10): the
-elaborator folds its expression to the value `iceVal` gives
-(`elabICE_ice`), and leaves its state as it is. -/
+elaborator folds its expression to the value `iceT` gives
+(`elabICE_iceT`), and leaves its state as it is. -/
 theorem elabDecl_assert {σ : PEnv} (hs : Sane dm) {e : Ast.Expr} {msg : Token} {k : IntKind} {v : Int}
-    {s s' : Elab.St} {out : List Stmt} (ha : IceAgrees dm σ s) (hi : iceVal dm σ e = some (k, v))
+    {s s' : Elab.St} {out : List Stmt} (ha : SzScope dm σ s) (hi : iceT dm σ e = some (k, v))
     (h : elabDecl (.assert e msg) s = .ok (out, s')) : s' = s := by
   unfold elabDecl at h
   simp only [bind, StateT.bind, Except.bind] at h
@@ -2895,7 +2900,7 @@ theorem elabDecl_assert {σ : PEnv} (hs : Sane dm) {e : Ast.Expr} {msg : Token} 
   rcases h1 : elabICE 99999 e "the expression of _Static_assert" s with _ | ⟨⟨⟨k', x'⟩, s2⟩⟩ <;>
     rw [h1] at h0
   · cases h0
-  obtain ⟨rfl, -, -⟩ := elabICE_ice hs ha hi h1
+  obtain ⟨rfl, -, -⟩ := elabICE_iceT hs ha hi h1
   dsimp only at h0
   split at h0
   · exact absurd h0 err_ok
@@ -2917,7 +2922,7 @@ theorem UInv.tagObj (hs : PSane dm) {pre : List (String × LFun)} {σ σ1 σ2 : 
     {out : List Stmt} {os2 : List (LObj × Bool)} (h : UInv dm ptrs FS pre OS opre σ s)
     (hd : ldefineT dm σ u tag members = some σ1)
     (hds : ds ≠ [])
-    (hdl : ldecl dm σ1.ecs σ1.stags (fun _ => none) (.decl (pre' ++ [.suRef u (tagOf tag)]) ds) = some (x, t, c, init))
+    (hdl : ldecl (lsizeT dm σ1) σ1.stags σ1.tds (.decl (pre' ++ [.suRef u (tagOf tag)]) ds) = some (x, t, c, init))
     (hlo : lobjDecl dm ptrs σ1 opre x t c init false = some (σ2, os2))
     (hO : ∀ p ∈ os2, (σ2.ids p.1.name).isSome = true → p.1.name ∈ OS.map (·.name))
     (he : elabDecl (.decl (pre' ++ [.su u tag members]) ds) s = .ok (out, s')) :
@@ -2927,7 +2932,7 @@ theorem UInv.tagObj (hs : PSane dm) {pre : List (String × LFun)} {σ σ1 σ2 : 
   rw [fuel_eq] at h1
   obtain ⟨t', S, hS⟩ := elabSpecs_su_okP hpre h1
   obtain ⟨c', rfl, hst1, hS1⟩ := h.tagDef hs hd hS
-  refine hS1.lobj (ext := false) (st := false) hs (ldecl_noTd hdl) (fun info' s2 h2 => ?_)
+  refine hS1.lobj (ext := false) (st := false) hs hdl (fun info' s2 h2 => ?_)
     (by intro h; cases h) (by intro h; cases h) h.one hlo hO he
   rw [fuel_eq] at h2
   obtain ⟨rfl, rfl⟩ := elabSpecs_defP hpre hS h2
@@ -2991,7 +2996,7 @@ theorem UInv.tagObjStatic (hs : PSane dm) {pre : List (String × LFun)} {σ σ1 
     {out : List Stmt} {os2 : List (LObj × Bool)} (h : UInv dm ptrs FS pre OS opre σ s)
     (hd : ldefineT dm σ u tag members = some σ1)
     (hds : ds ≠ [])
-    (hdl : ldecl dm σ1.ecs σ1.stags (fun _ => none) (.decl (pre' ++ [.suRef u (tagOf tag)]) ds) = some (x, t, c, init))
+    (hdl : ldecl (lsizeT dm σ1) σ1.stags σ1.tds (.decl (pre' ++ [.suRef u (tagOf tag)]) ds) = some (x, t, c, init))
     (hn : (init.isNone && lincomplete t) = false)
     (hlo : lobjDecl dm ptrs σ1 opre x t c init false = some (σ2, os2))
     (hO : ∀ p ∈ os2, (σ2.ids p.1.name).isSome = true → p.1.name ∈ OS.map (·.name))
@@ -3002,7 +3007,7 @@ theorem UInv.tagObjStatic (hs : PSane dm) {pre : List (String × LFun)} {σ σ1 
   rw [fuel_eq] at h1
   obtain ⟨t', S, hS⟩ := elabSpecs_storSu_ok (by decide) hpre h1
   obtain ⟨c', rfl, hst1, hS1⟩ := h.tagDef hs hd hS
-  refine hS1.lobj (ext := false) (st := true) hs (ldecl_noTd hdl) (fun info' s2 h2 => ?_)
+  refine hS1.lobj (ext := false) (st := true) hs hdl (fun info' s2 h2 => ?_)
     (by intro h; cases h) (fun _ => ⟨rfl, hn⟩) h.one hlo hO he
   rw [fuel_eq] at h2
   obtain ⟨rfl, rfl⟩ := elabSpecs_storSu (by decide) hS hpre h2
@@ -3205,7 +3210,7 @@ theorem UInv.tdefDecl (hs : PSane dm) {σ : PEnv} {s s' : Elab.St} {d : Ast.Decl
   obtain ⟨ps0, t0, c0, hb, hD⟩ := ltdeclr_elab hdr
   obtain ⟨-, rfl⟩ := elabDecl_tdef
     (fun _ _ _ h1 => elabSpecs_stor (by decide) hb h.ft.tagsOk h.tdef h1)
-    (hD s (sizeOk_lsize hs.sane (IceAgrees.ofEcs ⟨h.edm, h.enum, h.ft.tagsOk⟩)) h.ft.tagsOk h.tdef) he
+    (hD s (sizeOk_lsizeT hs.sane h.toUScope.sz) h.ft.tagsOk h.tdef) he
   exact h.bindTdef hx (fun k e => by subst e; simp [tdTy, objTy, fnTy, incTd] at hot) hot
 
 /-- The elaborator on a declaration at file scope of an object with
@@ -3218,7 +3223,7 @@ binds the identifier; the surface semantics leaves it out of scope
 theorem UInv.extObj (hs : PSane dm) {σ : PEnv} {s0 s s' : Elab.St} {specs specs' : List Ast.Spec}
     {ds : List Ast.InitDeclarator} {x : String} {t : CType} {c : Bool} {out : List Stmt}
     (h : UInv dm ptrs FS pre OS opre σ s)
-    (hd : ldecl dm σ.ecs σ.stags σ.tds (.decl specs' ds) = some (x, t, c, none))
+    (hd : ldecl (lsizeT dm σ) σ.stags σ.tds (.decl specs' ds) = some (x, t, c, none))
     (hsp : ∀ info s1, elabSpecs fuel specs s0 = .ok (info, s1) → s1 = s ∧
       ∀ ps t0 c0, lbaseP σ.stags σ.tds specs' ps = some (t0, c0) →
         info = { ty := { ty := t0, const := c0 }, storage := if true then some "extern" else none })
@@ -3228,8 +3233,8 @@ theorem UInv.extObj (hs : PSane dm) {σ : PEnv} {s0 s s' : Elab.St} {specs specs
   obtain ⟨hl, hfi, hob, -, -⟩ := h.fresh hx hk
   have hint0 : s.links.any (fun l => l.2.1 == x && l.2.2) = false :=
     any_links (fun l hl => (h.ls.links l hl).1) hl
-  obtain ⟨th, hth⟩ := elabDecl_fileG (ext := true) (st := false) hs.sane
-    (IceAgrees.ofEcs ⟨h.edm, h.enum, h.ft.tagsOk⟩) hd hsp (by intro h; cases h)
+  obtain ⟨th, hth⟩ := elabDecl_fileG (ext := true) (st := false)
+    (sizeOk_lsizeT hs.sane h.toUScope.sz) hd hsp (by intro h; cases h)
     h.ft.tagsOk h.tdef hone0 (ldecl_notFunc h.tdef hd) hl
     h.multi hfi hob hint0 (fun _ _ _ _ hi => by cases hi) he
   simp only at hth
@@ -3270,7 +3275,7 @@ theorem UInv.extObj (hs : PSane dm) {σ : PEnv} {s0 s s' : Elab.St} {specs specs
 unit does not define (`UInv.extObj`). -/
 theorem UInv.extFile (hs : PSane dm) {σ : PEnv} {s s' : Elab.St} {dcl : Ast.Decl}
     {x : String} {t : CType} {c : Bool} {out : List Stmt} (h : UInv dm ptrs FS pre OS opre σ s)
-    (hd : lfileDecl dm σ.ecs σ.stags σ.tds dcl = some (x, t, c, none, true))
+    (hd : lfileDecl (lsizeT dm σ) σ.stags σ.tds dcl = some (x, t, c, none, true))
     (hx : σ.ids x = none) (hk : lknown opre x = false)
     (he : elabDecl dcl s = .ok (out, s')) :
     UInv dm ptrs FS pre OS (opre ++ [(lextObj σ x t c, false)]) σ s' := by
@@ -3317,7 +3322,7 @@ again (§6.2.2p4), which keeps it as it was, and binds the identifier
 again; the surface semantics leaves it out of scope (§6.9p5). -/
 theorem UInv.extAgain (hs : PSane dm) {σ : PEnv} {s s' : Elab.St} {dcl : Ast.Decl}
     {x : String} {t : CType} {c : Bool} {out : List Stmt} (h : UInv dm ptrs FS pre OS opre σ s)
-    (hd : lfileDecl dm σ.ecs σ.stags σ.tds dcl = some (x, t, c, none, true))
+    (hd : lfileDecl (lsizeT dm σ) σ.stags σ.tds dcl = some (x, t, c, none, true))
     (hx : σ.ids x = none) (hk : lextKnown opre x t c = true)
     (he : elabDecl dcl s = .ok (out, s')) :
     UInv dm ptrs FS pre OS opre σ s' := by
@@ -3380,8 +3385,8 @@ theorem UInv.extAgain (hs : PSane dm) {σ : PEnv} {s s' : Elab.St} {dcl : Ast.De
   subst hqp
   obtain ⟨hn1, hty, -⟩ := hok
   -- the elaborator on the declaration
-  obtain ⟨th, hth⟩ := elabDecl_fileObj (stg := some "extern") hs.sane
-    (IceAgrees.ofEcs ⟨h.edm, h.enum, h.ft.tagsOk⟩) hdl (.inr (.inl rfl)) (fun info s1 h1 => by
+  obtain ⟨th, hth⟩ := elabDecl_fileObj (stg := some "extern")
+    (sizeOk_lsizeT hs.sane h.toUScope.sz) hdl (.inr (.inl rfl)) (fun info s1 h1 => by
       obtain ⟨rfl, rfl⟩ := elabSpecs_extern hb h.ft.tagsOk h.tdef h1
       exact ⟨rfl, fun _ t1 c1 h' => by cases lbaseP_unique hb h'; rfl⟩) h.ft.tagsOk h.tdef h.one
     (ldecl_notFunc h.tdef hdl) (fun cn s1 h1 => linkName_extO hl h.multi h1) he
@@ -3649,7 +3654,7 @@ theorem UInv.tagTdef (hs : PSane dm) {σ σ1 : PEnv} {s s' : Elab.St} {d : Ast.D
         rw [fuel_eq, hS] at h1
         cases h1
         exact ⟨rfl, rfl⟩)
-      (hD S (sizeOk_lsize hs.sane (IceAgrees.ofEcs ⟨hU.edm, hU.enum, hU.ft.tagsOk⟩)) hU.ft.tagsOk
+      (hD S (sizeOk_lsizeT hs.sane hU.toUScope.sz) hU.ft.tagsOk
         hU.tdef) he
     exact hU.bindTdef (.inl hx) (fun k e => by subst e; simp [tdTy, objTy, fnTy, incTd] at hot) hot
   · cases htd
@@ -3674,7 +3679,7 @@ theorem UInv.tagTdef (hs : PSane dm) {σ σ1 : PEnv} {s s' : Elab.St} {d : Ast.D
     (fun info' s1 h1 => by
       rw [fuel_eq] at h1
       exact elabSpecs_tdefSu hS2 h1)
-    (hD S (sizeOk_lsize hs.sane (IceAgrees.ofEcs ⟨hU.edm, hU.enum, hU.ft.tagsOk⟩)) hU.ft.tagsOk
+    (hD S (sizeOk_lsizeT hs.sane hU.toUScope.sz) hU.ft.tagsOk
       hU.tdef) he
   exact hU.bindTdef (.inl hx) (fun k e => by subst e; simp [tdTy, objTy, fnTy, incTd] at hot) hot
 
@@ -3688,7 +3693,7 @@ theorem UInv.enumDecl (hs : PSane dm) {σ σ1 : PEnv} {s s' : Elab.St} {o : Opti
     UInv dm ptrs FS pre OS opre σ1 s' := by
   obtain ⟨-, hx, h2⟩ := elabDecl_enum he
   exact elabEnumerators_inv hs.sane (UInv dm ptrs FS pre OS opre)
-    (fun _ _ h => ⟨h.edm, h.enum, h.ft.tagsOk⟩)
+    (fun _ _ h => h.toUScope.sz)
     (fun _ _ _ v h hx => h.bindEnum v (h.none_of_here hx)) 99999 items 0 _ σ1 _ s'
     (h.enumTag hx) hl h2
 
@@ -3712,10 +3717,10 @@ theorem UInv.enumObj (hs : PSane dm) {σ σ1 σ2 : PEnv} {s s' : Elab.St} {dcl :
   obtain ⟨hx, h2, hinfo⟩ := elabSpecs_enum hS
   have hE : UInv dm ptrs FS pre OS opre σ1 S :=
     elabEnumerators_inv hs.sane (UInv dm ptrs FS pre OS opre)
-      (fun _ _ h => ⟨h.edm, h.enum, h.ft.tagsOk⟩)
+      (fun _ _ h => h.toUScope.sz)
       (fun _ _ _ v h hx => h.bindEnum v (h.none_of_here hx)) 99999 items 0 _ σ1 _ S
       (h.enumTag hx) hl h2
-  refine hE.lobj (ext := false) (st := false) (specs' := [.prim "int"]) hs (ldecl_noTd hdl)
+  refine hE.lobj (ext := false) (st := false) (specs' := [.prim "int"]) hs hdl
     (fun info' s1 h1 => ?_) (by intro h; cases h) (by intro h; cases h) h.one hlo hO he
   rw [show fuel = 99999 + 1 from rfl, hS] at h1
   simp only [Except.ok.injEq, Prod.mk.injEq] at h1
@@ -3839,7 +3844,7 @@ theorem unit_loop (hs : PSane dm) {ptrs : String → Pointer} {FS : List (String
     · -- a static assertion that holds (§6.7.10) leaves the state as it is
       obtain ⟨e, msg, k, v, rfl, hi, -⟩ := lassertOk_some hla
       have h4 := h.line l
-      obtain rfl := elabDecl_assert hs.sane ⟨h4.edm, h4.enum, h4.ft.tagsOk⟩ hi h3
+      obtain rfl := elabDecl_assert hs.sane h4.toUScope.sz hi h3
       exact unit_loop hs hnd hf hg rest _ _ _ fsr _ s' h4 h1 hp hr
   | .fn l specs d kr body :: rest, σ, s, pre, fsr, opre, s', h, hu, hp, he => by
     obtain ⟨rfl, x, ret, params, cs, fs', hd, hc, hok, -, h1, -, rfl, hBs⟩ := lunitA_fn hu
@@ -3852,7 +3857,7 @@ theorem unit_loop (hs : PSane dm) {ptrs : String → Pointer} {FS : List (String
       lookup_of_mem hnd (by rw [← hp]; exact List.mem_append_right _ (List.mem_cons_self ..))
     have h4 : UInv dm ptrs FS (pre ++ [(x, LFun.ofDef dm ptrs σ x ret params body (frame x) cs (lregs d))]) OS
         (opre ++ (lfunStats dm ptrs (σ.bind x (.fn x ret (params.map (·.2)))) ret params cs body).map (·, true))
-        (tagsS dm (σ.bind x (.fn x ret (params.map (·.2)))) (.compound body)) s2 := by
+        (tagsF dm (σ.bind x (.fn x ret (params.map (·.2)))) params cs body) s2 := by
       simp only [Bool.or_eq_true, Bool.and_eq_true, Option.isNone_iff_eq_none, Bool.not_eq_true']
         at hc
       rcases hc with ⟨hx, hk⟩ | hdc
@@ -4490,7 +4495,7 @@ theorem elabUnit_progG (hs : PSane dm) {tu : Ast.TransUnit} {fs : List (String �
       refine ⟨f, lookup_of_mem hnd hf, h1, h2, h3, fun ctx call' hd ht => h4 ctx call' hd ?_⟩
       exact (hI.ftags _ hf).1.trans ht
   have hft : ∀ yf ∈ fs, TExt yf.2.σ.tags σ'.tags ∧ ∀ ci ∈ yf.2.σ.tags, 0 < ci.size :=
-    fun yf hyf => ⟨(tagsS_ext (dm := dm) _ (.compound yf.2.body)).trans (hI.ftags yf hyf).1,
+    fun yf hyf => ⟨(tagsF_ext (dm := dm) _ yf.2.params yf.2.consts yf.2.body).trans (hI.ftags yf hyf).1,
       (hI.ftags yf hyf).2⟩
   -- the structure that holds a `long double`, if the unit names the type,
   -- is below the unit's types (`Fp.ldDef`)

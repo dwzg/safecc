@@ -137,9 +137,9 @@ theorem voidSpecs_single {specs : List Ast.Spec} (h : voidSpecs specs = true) :
   · rfl
   · cases h
 
-theorem ldecl_single {dm : DataModel} {ec : String → Option Int} {st : String → Option (CompositeKind × String)}
+theorem ldecl_single {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)}
-    {d : Ast.Decl} {r : String × CType × Bool × Option Ast.Init} (h : ldecl dm ec st td d = some r) :
+    {d : Ast.Decl} {r : String × CType × Bool × Option Ast.Init} (h : ldecl sz st td d = some r) :
     declSingle d = true := by
   unfold ldecl at h
   split at h
@@ -149,9 +149,9 @@ theorem ldecl_single {dm : DataModel} {ec : String → Option Int} {st : String 
   · cases h
 
 /-- The declaration of an object has specifiers that define no type. -/
-theorem ldecl_specs {dm : DataModel} {ec : String → Option Int} {st : String → Option (CompositeKind × String)}
+theorem ldecl_specs {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {ds : List Ast.InitDeclarator}
-    {r : String × CType × Bool × Option Ast.Init} (h : ldecl dm ec st td (.decl specs ds) = some r) :
+    {r : String × CType × Bool × Option Ast.Init} (h : ldecl sz st td (.decl specs ds) = some r) :
     ds.length ≤ 1 ∧ specsSingle specs = true := by
   unfold ldecl at h
   split at h
@@ -179,9 +179,9 @@ theorem ltdefDecl_single {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
   obtain ⟨r, hr, -⟩ := Option.map_eq_some_iff.1 h
   exact ltdef_single hr
 
-theorem lmember_single {st : String → Option (CompositeKind × String)}
+theorem lmember_single {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {m : Ast.StructDecl}
-    {r : String × CType × Bool} (h : lmember st td m = some r) : fieldsSingle [m] = true := by
+    {r : String × CType × Bool} (h : lmember sz st td m = some r) : fieldsSingle [m] = true := by
   unfold lmember at h
   split at h
   · obtain ⟨ps, tc, hb⟩ := ldeclr_lbaseP h
@@ -257,12 +257,12 @@ theorem lprotoOf_single {st : String → Option (CompositeKind × String)}
   obtain ⟨ps, tc, hb⟩ := hp.lbaseP
   simp [declSingle, specsSingle_lnoStatic (lbaseP_single hb)]
 
-theorem ldecl_suRef_len {dm : DataModel} {ec : String → Option Int} {st : String → Option (CompositeKind × String)}
+theorem ldecl_suRef_len {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)}
     {u : Bool} {x : String} {ds : List Ast.InitDeclarator}
     {r : String × CType × Bool × Option Ast.Init}
     {pre : List Ast.Spec} (_ : SuPre pre)
-    (h : ldecl dm ec st td (.decl (pre ++ [.suRef u x]) ds) = some r) : ds.length ≤ 1 := by
+    (h : ldecl sz st td (.decl (pre ++ [.suRef u x]) ds) = some r) : ds.length ≤ 1 := by
   have := ldecl_single h
   simp only [declSingle, Bool.and_eq_true, decide_eq_true_eq] at this
   exact this.1
@@ -475,10 +475,10 @@ theorem lfunDecl_single {dm : DataModel} {ec : String → Option Int} {st : Stri
     · cases h
   · cases h
 
-theorem lfileDecl_single {dm : DataModel} {ec : String → Option Int} {st : String → Option (CompositeKind × String)}
+theorem lfileDecl_single {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)}
     {d : Ast.Decl} {r : String × CType × Bool × Option Ast.Init × Bool}
-    (h : lfileDecl dm ec st td d = some r) : declSingle d = true := by
+    (h : lfileDecl sz st td d = some r) : declSingle d = true := by
   unfold lfileDecl at h
   split at h
   · rename_i hd; exact ldecl_single hd

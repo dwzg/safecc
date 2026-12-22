@@ -2819,7 +2819,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: e1f0e46b4dd60317e48c9964fd19a0d028cddb9ac003709a5b643b31d993a6bc
-body-digest: 0d266d4c2aa57f748b0cccd82ac9eacbdad2072dcb434f2dfc460798e60913ec
+body-digest: da4bbe5abe3de8785a716e1da648ca19f987300c50afdbac40a2cc4cf15a719b
 body-aux: safecc.Front.Sem.lunitA._f, safecc.Front.Sem.lunitA.match_1, safecc.Front.Sem.lunitA.match_11, safecc.Front.Sem.lunitA.match_13, safecc.Front.Sem.lunitA.match_15, safecc.Front.Sem.lunitA.match_17, safecc.Front.Sem.lunitA.match_3, safecc.Front.Sem.lunitA.match_5, safecc.Front.Sem.lunitA.match_7, safecc.Front.Sem.lunitA.match_9
 type:
     safecc.C.DataModel →
@@ -2842,23 +2842,22 @@ body:
 kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: b4bc054bfd0e0bde9b0e099dfdb07960a8ee0fec167f53dafb88212b219b6bcc
-body-digest: 32f1ebe1af5ad513ef8f170b338a186b93f5d7fdff58a3d36c14dfff74f91024
+type-digest: 2fecac264654b28ad221c4866601b6156a26f09429e8cbcb09558e2bb6b9f523
+body-digest: e26b6347a21e43783403272f8e872dffef9d2b0b0d7ebc39bfc3f305964344c1
 body-aux: safecc.Front.Sem.lfileDecl.match_1, safecc.Front.Sem.lfileDecl.match_3, safecc.Front.Sem.lfileDecl.match_5
 type:
-    safecc.C.DataModel →
-      (String → Option Int) →
-        (String → Option (Prod safecc.C.CompositeKind String)) →
-          (String → Option (Prod safecc.C.CType Bool)) →
-            safecc.Front.Ast.Decl →
-              Option (Prod String (Prod safecc.C.CType (Prod Bool (Prod (Option safecc.Front.Ast.Init) Bool))))
+    (safecc.Front.Ast.Expr → Option Int) →
+      (String → Option (Prod safecc.C.CompositeKind String)) →
+        (String → Option (Prod safecc.C.CType Bool)) →
+          safecc.Front.Ast.Decl →
+            Option (Prod String (Prod safecc.C.CType (Prod Bool (Prod (Option safecc.Front.Ast.Init) Bool))))
 body:
-    fun (dm : safecc.C.DataModel) (ec : String → Option Int) (st : String → Option (Prod safecc.C.CompositeKind String))
+    fun (sz : safecc.Front.Ast.Expr → Option Int) (st : String → Option (Prod safecc.C.CompositeKind String))
         (td : String → Option (Prod safecc.C.CType Bool)) (dcl : safecc.Front.Ast.Decl) =>
       safecc.Front.Sem.lfileDecl.match_3
         (fun (x : Option (Prod String (Prod safecc.C.CType (Prod Bool (Option safecc.Front.Ast.Init))))) =>
           Option (Prod String (Prod safecc.C.CType (Prod Bool (Prod (Option safecc.Front.Ast.Init) Bool)))))
-        (safecc.Front.Sem.ldecl dm ec st td dcl)
+        (safecc.Front.Sem.ldecl sz st td dcl)
         (fun (x : String) (t : safecc.C.CType) (c : Bool) (init : Option safecc.Front.Ast.Init) =>
           Option.some { fst := x, snd := { fst := t, snd := { fst := c, snd := { fst := init, snd := Bool.false } } } })
         fun (_ : Unit) =>
@@ -2870,7 +2869,7 @@ body:
             safecc.Front.Sem.lfileDecl.match_1
               (fun (x : Option (Prod String (Prod safecc.C.CType (Prod Bool (Option safecc.Front.Ast.Init))))) =>
                 Option (Prod String (Prod safecc.C.CType (Prod Bool (Prod (Option safecc.Front.Ast.Init) Bool)))))
-              (safecc.Front.Sem.ldecl dm ec st td d)
+              (safecc.Front.Sem.ldecl sz st td d)
               (fun (x : String) (t : safecc.C.CType) (c : Bool) =>
                 Option.some
                   { fst := x, snd := { fst := t, snd := { fst := c, snd := { fst := Option.none, snd := Bool.true } } } })
@@ -2885,7 +2884,7 @@ body:
               safecc.Front.Sem.lfileDecl.match_3
                 (fun (x : Option (Prod String (Prod safecc.C.CType (Prod Bool (Option safecc.Front.Ast.Init))))) =>
                   Option (Prod String (Prod safecc.C.CType (Prod Bool (Prod (Option safecc.Front.Ast.Init) Bool)))))
-                (safecc.Front.Sem.ldecl dm ec st td d)
+                (safecc.Front.Sem.ldecl sz st td d)
                 (fun (x : String) (t : safecc.C.CType) (c : Bool) (init : Option safecc.Front.Ast.Init) =>
                   ite (Eq (init.isNone.and (safecc.Front.Sem.lincomplete t)) Bool.true) Option.none
                     (Option.some
@@ -2974,13 +2973,13 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 568e6d056ad89d61cefaa6bf42d56bb1886cbcc9f2ab9836f101164e7150691b
-body-digest: 77aef8d0ac149402cb6eea6d47f6ec9136dc509114b1f01121294867796b0f86
-body-aux: safecc.Front.Sem.lstatItem.match_1, safecc.Front.Sem.lstatItem.match_3
+body-digest: 2dfc4ba6123e5c0a15949a6cfcfe97919bfd625944502a603243dcea16c5acd8
+body-aux: safecc.Front.Sem.lstatItem.match_1
 type:
     safecc.C.DataModel → safecc.Front.Sem.PEnv → safecc.Front.Ast.Decl → Option safecc.Front.Sem.PEnv
 body:
     fun (dm : safecc.C.DataModel) (σ : safecc.Front.Sem.PEnv) (d : safecc.Front.Ast.Decl) =>
-      safecc.Front.Sem.lstatItem.match_3
+      safecc.Front.Sem.scopeD.match_3
         (fun
             (x :
               Option

@@ -1735,18 +1735,6 @@ theorem srcFields_eq {s : Elab.St} (hte : s.tenv = σ.tags) (hb : s.bitFields = 
     dsimp only
     split <;> simp [Field.pair]
 
-theorem memberOf_congr {σ σ' : PEnv} (ht : σ'.tags = σ.tags) (hq : σ'.cq = σ.cq)
-    (hb : σ'.bits = σ.bits) (hf : σ'.flex = σ.flex) :
-    ∀ n k tag f, σ'.memberOf? n k tag f = σ.memberOf? n k tag f
-  | 0, _, _, _ => rfl
-  | n + 1, k, tag, f => by
-    simp only [PEnv.memberOf?, PEnv.srcFields, ht, hb, hq, hf, memberOf_congr ht hq hb hf n]
-
-theorem member_congr {σ σ' : PEnv} (ht : σ'.tags = σ.tags) (hq : σ'.cq = σ.cq)
-    (hb : σ'.bits = σ.bits) (hf : σ'.flex = σ.flex) : σ'.member? = σ.member? := by
-  funext k tag f
-  simp only [PEnv.member?, memberOf_congr ht hq hb hf]
-
 theorem go_of_mem (f : String) : ∀ (ms : List Member) (os : List Nat) {m : Member} {o : Nat},
     (m, o) ∈ ms.zip os → (ms.map (·.name)).Nodup → m.name = f →
     memberOffset?.go f ms os = some (o, m.ty)
@@ -2012,15 +2000,29 @@ theorem memberOf_path {s : Elab.St} (hte : s.tenv = σ.tags) (hb : s.bitFields =
           rw [selForIn_yield (hB v k tag m.name _ _ hv hm hrun), hfor B hB]
           simp [Bool.or_assoc]
 
+/-- The elaborator's structure and union types are those of `σ`: what
+it reads to find a member (`selectMember`, §6.5.2.3p3). -/
+structure MemAgrees (σ : PEnv) (s : Elab.St) : Prop where
+  comps : defineAll s.dm s.composites.toList [] = some σ.tags
+  tenv : s.tenv = σ.tags
+  bits : s.bitFields = σ.bits
+  bitsOk : ∀ k tag ci, σ.tags.find? k tag = some ci → ∀ b ∈ (σ.bits.lookup (k, tag)).getD [],
+    ∀ m ∈ ci.decl.members, m.name ≠ b.name
+  flex : FlexAg σ s
+  quals : ∀ k tag f, (s.memberQuals.lookup (k, tag, f)).getD (false, false) = (σ.cq k tag f, false)
+
+theorem PAgrees.mem {s : Elab.St} (h : PAgrees dm σ s ctx env) : MemAgrees σ s :=
+  ⟨h.comps, h.tenv, h.bits, h.bitsOk, h.flex, h.quals⟩
+
 /-- The elaborator on `E.f` and `E->f` where the surface semantics has
 the ordinary member `f` (`PEnv.member?`), maybe of an anonymous
 structure or union (§6.7.2.1p13): a chain of core members to it, at its
 offset, `const` where the surface semantics says. -/
-theorem selectMember_agree {s : Elab.St} {v : EV} {k : CompositeKind} {tag f : String}
+theorem selectMember_mem {s : Elab.St} {v : EV} {k : CompositeKind} {tag f : String}
     {o : Nat} {t : CType} {c : Bool} {x : EV × Elab.St}
-    (ha : PAgrees dm σ s ctx env) (hv : v.t = .composite k tag)
+    (ha : MemAgrees σ s) (hv : v.t = .composite k tag)
     (hm : σ.member? k tag f = some (o, t, c)) (h : selectMember v f s = .ok x) :
-    ∃ ce, MChain ctx.tenv v.e ce o ∧
+    ∃ ce, MChain σ.tags v.e ce o ∧
       x = (({ e := ce, t := t, lv := true, const := v.const || c,
               volatile := v.volatile, temp := v.temp } : EV), s) := by
   have hnd := defineAll_nodup _ _ _ ha.comps (by simp)
@@ -2030,7 +2032,7 @@ theorem selectMember_agree {s : Elab.St} {v : EV} {k : CompositeKind} {tag f : S
     assumption
   obtain ⟨path, hpath, hw⟩ := (memberOf_path ha.tenv ha.bits ha.flex.1 hnd fuel k tag f).2 _ _ _ hm'
   obtain ⟨ce, hch, hfor⟩ := hw v hv
-  refine ⟨ce, hch.ext ha.ctenv, ?_⟩
+  refine ⟨ce, hch, ?_⟩
   unfold selectMember at h
   simp only [hv, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, Except.bind, hpath,
     pure, Except.pure] at h
@@ -2052,6 +2054,16 @@ theorem selectMember_agree {s : Elab.St} {v : EV} {k : CompositeKind} {tag f : S
       simp [hw', hfx, hxg, memberQual, ha.quals k' tag' g, hfs, hfind, hty, bind,
         StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure,
         Except.bind]
+
+theorem selectMember_agree {s : Elab.St} {v : EV} {k : CompositeKind} {tag f : String}
+    {o : Nat} {t : CType} {c : Bool} {x : EV × Elab.St}
+    (ha : PAgrees dm σ s ctx env) (hv : v.t = .composite k tag)
+    (hm : σ.member? k tag f = some (o, t, c)) (h : selectMember v f s = .ok x) :
+    ∃ ce, MChain ctx.tenv v.e ce o ∧
+      x = (({ e := ce, t := t, lv := true, const := v.const || c,
+              volatile := v.volatile, temp := v.temp } : EV), s) := by
+  obtain ⟨ce, hch, hx⟩ := selectMember_mem ha.mem hv hm h
+  exact ⟨ce, hch.ext ha.ctenv, hx⟩
 
 theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
     ∀ (e : Ast.Expr) (n : Nat) {s : Elab.St} {c : Cl} {v : EV} {s' : Elab.St},

@@ -2387,8 +2387,8 @@ theorem QRes.rval_nv (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl}
 
 /-- No integer constant expression is a member (§6.6p6). -/
 theorem iceVal_bfExpr : ∀ {e : Ast.Expr}, bfExpr e = true → iceVal dm σ e = none
-  | .member .., _ => by simp [iceVal]
-  | .paren e, h => by simp only [bfExpr] at h; simp only [iceVal]; exact iceVal_bfExpr h
+  | .member .., _ => by simp [iceVal, iceValS]
+  | .paren e, h => by simp only [bfExpr] at h; simp only [iceVal, iceValS]; exact iceVal_bfExpr h
   | .ident _, h | .const _, h | .string _, h | .unary .., h | .binary .., h | .cond .., h
   | .assign .., h | .comma .., h | .call .., h | .index .., h | .postfix .., h | .prefix .., h
   | .cast .., h | .sizeofE _, h | .sizeofT _, h | .alignofT _, h | .generic .., h
@@ -2401,9 +2401,9 @@ theorem iceVal_fnDes : ∀ {e : Ast.Expr}, (fnDes σ e).isSome = true → iceVal
     split at h
     · cases h
     split at h
-    · rename_i hσ; simp [iceVal, enumOf, hσ]
+    · rename_i hσ; simp [iceVal, iceValS, enumOf, hσ]
     · cases h
-  | .paren e, h => by simp only [fnDes] at h; simp only [iceVal]; exact iceVal_fnDes h
+  | .paren e, h => by simp only [fnDes] at h; simp only [iceVal, iceValS]; exact iceVal_fnDes h
   | .member .., h | .const _, h | .string _, h | .unary .., h | .binary .., h | .cond .., h
   | .assign .., h | .comma .., h | .call .., h | .index .., h | .postfix .., h | .prefix .., h
   | .cast .., h | .sizeofE _, h | .sizeofT _, h | .alignofT _, h | .generic .., h
@@ -2411,7 +2411,7 @@ theorem iceVal_fnDes : ∀ {e : Ast.Expr}, (fnDes σ e).isSome = true → iceVal
 
 /-- No integer constant expression is an expression `*E` (§6.6p6). -/
 theorem iceVal_derefE : ∀ {e : Ast.Expr}, derefE e = true → iceVal dm σ e = none
-  | .paren e, h => by simp only [derefE] at h; simp only [iceVal]; exact iceVal_derefE h
+  | .paren e, h => by simp only [derefE] at h; simp only [iceVal, iceValS]; exact iceVal_derefE h
   | .unary op e, h => by
     have : op = "*" := by
       unfold derefE at h
@@ -2420,7 +2420,7 @@ theorem iceVal_derefE : ∀ {e : Ast.Expr}, derefE e = true → iceVal dm σ e =
       · rename_i heq; cases heq
       · cases h
     subst this
-    simp only [iceVal]
+    simp only [iceVal, iceValS]
     split
     · simp only [show ("*" : String) ≠ "+" by decide, show ("*" : String) ≠ "-" by decide,
         show ("*" : String) ≠ "~" by decide, show ("*" : String) ≠ "!" by decide, ite_false]

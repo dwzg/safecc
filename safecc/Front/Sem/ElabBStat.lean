@@ -354,12 +354,12 @@ theorem noAlign_ok {n : Ident} {s s' : Elab.St} {u : Unit} (h : noAlign n s = .o
 (`hsp`): no core statement; the object of the program that `newStat`
 names, with the items of its constant initializer (`staticInit`,
 §6.7.9p4), if any, in which its identifier is in scope (§6.2.1p7). -/
-theorem elabDecl_blockStat {ec : String → Option Int} {st : String → Option (CompositeKind × String)}
+theorem elabDecl_blockStat {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {specs specs' : List Ast.Spec}
     {ds : List Ast.InitDeclarator} {x : String} {t : CType} {c : Bool} {init : Option Ast.Init}
     {s0 s s' : Elab.St} {out : List Stmt}
-    (hs : Sane dm) (hia : IceAgrees dm (PEnv.ofEcs ec) s)
-    (hd : ldecl dm ec st td (.decl specs' ds) = some (x, t, c, init))
+    (hia : SizeOk sz s)
+    (hd : ldecl sz st td (.decl specs' ds) = some (x, t, c, init))
     (hsp : ∀ info s1, elabSpecs fuel specs s0 = .ok (info, s1) → s1 = s ∧
       ∀ ps t0 c0, lbaseP st td specs' ps = some (t0, c0) →
         info = { ty := { ty := t0, const := c0 }, storage := some "static" })
@@ -396,7 +396,7 @@ theorem elabDecl_blockStat {ec : String → Option Int} {st : String → Option 
   obtain ⟨rfl, rfl⟩ := h
   obtain ⟨⟨st', s4⟩, h4, h⟩ := bind_ok.1 h3
   obtain ⟨⟨di, s5⟩, h5, h4⟩ := bind_ok.1 h4
-  obtain ⟨rfl, rfl⟩ := hD s1 (sizeOk_lsize hs hia) ht htd _ _ _ h5
+  obtain ⟨rfl, rfl⟩ := hD s1 hia ht htd _ _ _ h5
   simp only [hft, Bool.false_eq_true, ↓reduceIte, reduceCtorEq, Option.some.injEq, Bool.or_self,
     show ¬("static" = "typedef") by decide, show ¬("static" = "extern") by decide] at h4
   obtain ⟨u, s6, h6, h4⟩ := stbind_ok h4
@@ -595,7 +595,7 @@ specifiers: the types agree after them, and the elaborator has the type
 they give, with `static`. -/
 theorem statSpecs_ok (hs : PSane dm) {d d' : Ast.Decl} {σ2 : PEnv} {s s' : Elab.St}
     {out : List Stmt} {r : String × CType × Bool × Option Ast.Init}
-    (h2 : lstatTy dm σ d = some (σ2, d')) (h3 : ldecl dm σ2.ecs σ2.stags σ2.tds d' = some r)
+    (h2 : lstatTy dm σ d = some (σ2, d')) (h3 : ldecl (lsizeT dm σ2) σ2.stags σ2.tds d' = some r)
     (ha : PAgrees dm σ s ctx env) (hh : HereAg σ s) (hl2 : 2 ≤ s.ids.length)
     (hct : TExt σ2.tags ctx.tenv) (heq : elabDecl d s = .ok (out, s')) :
     ∃ specs specs' ds S, d = .decl (.storage "static" :: specs) ds ∧ d' = .decl specs' ds ∧
@@ -782,13 +782,14 @@ theorem itemsC_stat (hs : PSane dm) (hc : ctx.dm = dm) {l : Nat} {d : Ast.Decl} 
     ItemsC dm ctx σ (.decl l d :: rest) s (out ++ cr) s3 B bs := by
   obtain ⟨σ2, x, t, c, i, p, h1, hsp, hdo, hio, rfl⟩ := lstatItem_some hst
   obtain ⟨d', h2, h3⟩ := lstatDecl_some h1
-  have htI : tagsI dm σ (.decl l d :: rest) = tagsI dm σ2.nextStat rest := by
-    simp only [tagsI, tagsD_stat h2]
-  rw [htI] at htx
+  have hST : (tagsI dm σ (.decl l d :: rest)).Sim (tagsI dm (σ2.nextStat.bind x
+      (.obj (ldim dm (σ2.ecsIn x) σ2.tags σ2.bits t i) c p)) rest) :=
+    tagsI_sim (scopeD_stat_sim hst) rest
+  rw [hST.tags] at htx
   obtain ⟨specs, specs', ds, S, rfl, rfl, hspec, hh2, k1, hi1, hb1, hu1, hg1, hsw1, hob1, hA⟩ :=
-    statSpecs_ok hs h2 h3 ha hh hl2 ((tagsI_ext σ2.nextStat rest).trans htx) heq
+    statSpecs_ok hs h2 h3 ha hh hl2 ((tagsI_ext (σ2.nextStat.bind x _) rest).trans htx) heq
   generalize hT : ldim dm (σ2.ecsIn x) σ2.tags σ2.bits t i = T at *
-  have hnl : ldecl dm σ.ecs σ.stags σ.tds (.decl (.storage "static" :: specs) ds) = none :=
+  have hnl : ldecl (lsizeT dm σ) σ.stags σ.tds (.decl (.storage "static" :: specs) ds) = none :=
     ldecl_storage _ _ _ _ _ _
   have hltd : ltdefDecl dm σ (.decl (.storage "static" :: specs) ds) = none := by
     simp [ltdefDecl, ltdef]
@@ -803,28 +804,26 @@ theorem itemsC_stat (hs : PSane dm) (hc : ctx.dm = dm) {l : Nat} {d : Ast.Decl} 
   have hbT : blockTys dm σ (.decl l (.decl (.storage "static" :: specs) ds) :: rest) =
       blockTys dm (σ2.nextStat.bind x (.obj T c p)) rest := by
     simp only [blockTys, hnl, hti, hle, hltd, h1, hT]
-    exact blockTys_bindObj _ _ _ _ _ _ _ _ _
+    exact blockTys_sim (σ2.nextStat.bind_sim x T c default p) rest
   have ha2 := hA env ha
   have hft : isFunc t = false := by
     by_cases hin : isIncompleteArray t = true
     · cases t <;> simp_all [isIncompleteArray, isFunc]
     · rw [ldim_complete (by simpa using hin)] at hT
       rw [hT]; exact objTy_isFunc hot
-  obtain ⟨rfl, hno, hnf, ib, hs2⟩ := elabDecl_blockStat hs.sane ha2.ice.ofEcs h3 hspec ha2.stag ha2.tdef
+  obtain ⟨rfl, hno, hnf, ib, hs2⟩ := elabDecl_blockStat (sizeOk_lsizeT hs.sane ha2.sz) h3 hspec ha2.stag ha2.tdef
     hl2 hft heq
   obtain ⟨k2, hA2, ht2, hbl2, hle2, hg2⟩ := statDecl_state (ib := ib) (s2 := s2) hs hc ha2 hT hsp hot
     hio hno hnf (by cases i <;> exact hs2)
-  have htx' : TExt (tagsI dm (σ2.nextStat.bind x (.obj T c p)) rest).tags ctx.tenv := by
-    rw [tagsI_bind]; exact htx
+  have htx' : TExt (tagsI dm (σ2.nextStat.bind x (.obj T c p)) rest).tags ctx.tenv := htx
   obtain ⟨k3, hw3, D, hb3, hD, hn, hfr, hu, hag⟩ :=
     hq _ env _ cr s3 B hok' (hA2 env ha2) (hh2.congr ht2 rfl rfl) htx'
       (by rw [hbl2, hb1]; exact hB) (by rw [hle2, hi1]; exact hl2) heq2
-  have k3' := k3.congr (τ1 := σ2.nextStat) (τ2 := tagsI dm σ2.nextStat rest) rfl rfl
-    (by rw [tagsI_bind]; rfl) (by rw [tagsI_bind]; rfl) (by rw [tagsI_bind]; rfl)
-    (by rw [tagsI_bind]; rfl) (by rw [tagsI_bind]; rfl)
+  have k3' := k3.congr (τ1 := σ2.nextStat) (τ2 := tagsI dm σ (.decl l (.decl (.storage "static" :: specs) ds) :: rest))
+    rfl rfl hST.tags hST.cq hST.ntag hST.bits hST.flex
   have k2' : IKeeps σ2 σ2.nextStat S s2 := k2.congr rfl rfl rfl rfl rfl rfl rfl
   have k12 := k1.trans k2'
-  refine ⟨by rw [htI]; exact k12.trans k3', fun nm => ?_, D, hb3, by rw [hbT]; exact hD, hn,
+  refine ⟨k12.trans k3', fun nm => ?_, D, hb3, by rw [hbT]; exact hD, hn,
     fun c' hc' => ?_, hu, fun env' ps ha' hpe => ?_⟩
   · obtain ⟨g, hgo, hga⟩ := hg2 nm
     obtain ⟨gs, e3, r3⟩ := hw3 (nmBind nm x (some (statName x σ2.ntag)))
