@@ -716,7 +716,7 @@ theorem lfunOk_ret (σ : PEnv) (a ret : CType) (params : List (String × CType))
 theorem lprotoOf_some {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {dcl : Ast.Decl}
     {r : String × CType × List CType} (h : lprotoOf st td dcl = some r) :
-    ∃ specs d, dcl = .decl specs [⟨d, none⟩] ∧ lprotoDecl st td specs d = some r := by
+    ∃ specs d, dcl = .decl specs [⟨d, none⟩] ∧ lprotoDecl st td (lnoStatic specs) d = some r := by
   unfold lprotoOf at h
   split at h
   · exact ⟨_, _, rfl, h⟩
@@ -1899,12 +1899,12 @@ definition (§6.7.6.3), whose linkage and declaration are as `hln` and
 theorem UInv.declGen {σ : PEnv} {s s' : Elab.St}
     {specs : List Ast.Spec} {d : Ast.Declarator} {x : String} {ret : CType} {tys : List CType}
     {out : List Stmt} (h : UInv dm ptrs FS pre OS opre σ s)
-    (hd : lprotoDecl σ.stags σ.tds specs d = some (x, ret, tys))
+    (hd : lprotoDecl σ.stags σ.tds (lnoStatic specs) d = some (x, ret, tys))
     (hxo : ∀ t c p, σ.ids x ≠ some (.obj t c p))
     (hxk : (∃ g r ps, σ.ids x = some (.fn g r ps)) ∨ lknown opre x = false)
     (hden : tys.length ≤ 8 ∧ ∃ f, FS.lookup x = some f ∧ f.ret = ret ∧ f.tys = tys)
     {lk : List (String × Ident × Bool)} {sigs : Array FunSig}
-    (hln : ∀ c s2, linkName x none true s = .ok (c, s2) → c = x ∧ s2 = { s with links := lk })
+    (hln : ∀ c s2, linkName x (lstg specs) true s = .ok (c, s2) → c = x ∧ s2 = { s with links := lk })
     (hdf : ∀ T s3, declareFun x x (.function ret tys false) false none true false false []
       { s with links := lk } = .ok (T, s3) →
       T = .function ret tys false ∧ s3 = { s with links := lk, funSigs := sigs })
@@ -1980,24 +1980,26 @@ theorem PEnv.bind_self {σ : PEnv} {x : String} {dd : PDen} (h : σ.ids x = some
   rw [this]
 
 /-- The elaborator on the first declaration of a function that is not a
-definition (§6.7.6.3), of a function the unit defines later. -/
+definition (§6.7.6.3), `static` or not (`lstg`, §6.2.2p3), of a function
+the unit defines later. -/
 theorem UInv.decl {σ : PEnv} {s s' : Elab.St}
     {specs : List Ast.Spec} {d : Ast.Declarator} {x : String} {ret : CType} {tys : List CType}
     {out : List Stmt} (h : UInv dm ptrs FS pre OS opre σ s)
-    (hd : lprotoDecl σ.stags σ.tds specs d = some (x, ret, tys)) (hx : σ.ids x = none)
+    (hd : lprotoDecl σ.stags σ.tds (lnoStatic specs) d = some (x, ret, tys)) (hx : σ.ids x = none)
     (hk : lknown opre x = false)
     (hden : tys.length ≤ 8 ∧ ∃ f, FS.lookup x = some f ∧ f.ret = ret ∧ f.tys = tys)
     (he : elabDecl (.decl specs [⟨d, none⟩]) s = .ok (out, s')) :
     UInv dm ptrs FS pre OS opre (σ.bind x (.fn x ret tys)) s' := by
   obtain ⟨hl, hfi, hob, hint, hpre⟩ := h.fresh hx hk
-  refine h.declGen hd (by simp [hx]) (.inr hk) hden (fun c s2 h4 => linkName_new hl h.multi h4)
-    (fun T s3 h5 => declareFun_proto (s := { s with links := (x, x, false) :: s.links }) hfi hob h5)
+  refine h.declGen hd (by simp [hx]) (.inr hk) hden (fun c s2 h4 => linkName_newS hl h.multi h4)
+    (fun T s3 h5 => declareFun_proto
+      (s := { s with links := (x, x, lstg specs == some "static") :: s.links }) hfi hob h5)
     ?_ he
   rw [Array.toList_push, List.map_append, List.map_cons, List.map_nil]
   have e : sigKey (protoSig x (.function ret tys false) s.unit
-      (((x, x, false) :: s.links).any fun l => l.2.1 == x && l.2.2)) =
-      (x, .function ret tys false, false, none, 0, false, false) := by
-    rw [hint false, h.unit]; rfl
+      (((x, x, lstg specs == some "static") :: s.links).any fun l => l.2.1 == x && l.2.2)) =
+      (x, .function ret tys false, false, none, 0, lstg specs == some "static", false) := by
+    rw [hint, h.unit]; rfl
   rw [e]
   exact h.ls.fresh hx (by simpa using hpre) (fun _ _ => Iff.rfl)
 
@@ -2007,7 +2009,8 @@ definition, declared before as the same function of the same type
 theorem UInv.redecl {σ : PEnv} {s s' : Elab.St}
     {specs : List Ast.Spec} {d : Ast.Declarator} {x : String} {ret : CType} {tys : List CType}
     {out : List Stmt} (h : UInv dm ptrs FS pre OS opre σ s)
-    (hd : lprotoDecl σ.stags σ.tds specs d = some (x, ret, tys)) (hx : σ.ids x = some (.fn x ret tys))
+    (hd : lprotoDecl σ.stags σ.tds (lnoStatic specs) d = some (x, ret, tys))
+    (hx : σ.ids x = some (.fn x ret tys))
     (he : elabDecl (.decl specs [⟨d, none⟩]) s = .ok (out, s')) :
     UInv dm ptrs FS pre OS opre σ s' := by
   obtain ⟨⟨_, hlk⟩, hob, hids, i, hi, hlt, hty, hnm, e, hk⟩ := h.declared hx

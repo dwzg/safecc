@@ -469,9 +469,9 @@ theorem elabDecl_proto {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} (hsh : TdShape td) {specs : List Ast.Spec}
     {d : Ast.Declarator} {x : String} {ret : CType} {tys : List CType} {s s' : Elab.St}
     {out : List Stmt} {lk : List (String × Ident × Bool)} {sigs : Array FunSig}
-    (hd : lprotoDecl st td specs d = some (x, ret, tys)) (ht : TagsOk st s) (htd : TdOk td s.ids)
-    (hone : s.ids.length ≤ 1)
-    (hln : ∀ c s2, linkName x none true s = .ok (c, s2) → c = x ∧ s2 = { s with links := lk })
+    (hd : lprotoDecl st td (lnoStatic specs) d = some (x, ret, tys)) (ht : TagsOk st s)
+    (htd : TdOk td s.ids) (hone : s.ids.length ≤ 1)
+    (hln : ∀ c s2, linkName x (lstg specs) true s = .ok (c, s2) → c = x ∧ s2 = { s with links := lk })
     (hdf : ∀ T s3, declareFun x x (.function ret tys false) false none true false false []
       { s with links := lk } = .ok (T, s3) →
       T = .function ret tys false ∧ s3 = { s with links := lk, funSigs := sigs })
@@ -485,38 +485,42 @@ theorem elabDecl_proto {st : String → Option (CompositeKind × String)}
   simp only [List.isEmpty_cons, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
   simp only [StateT.bind] at h
   obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
-  obtain ⟨rfl, rfl⟩ := elabSpecs_ret hb ht htd h1
+  obtain ⟨rfl, rfl, hstg⟩ := elabSpecs_retS hb ht htd h1
+  generalize lstg specs = stg at hstg hln h
   have hf : decide (s1.ids.length ≤ 1) = true := by simpa using hone
-  simp only [hf, Bool.false_eq_true, ↓reduceIte, Option.isSome_none, bne_self_eq_false,
-    reduceCtorEq, Bool.false_and, Bool.and_false, Bool.not_true,
-    beq_iff_eq, List.forIn_cons, List.forIn_nil] at h
-  simp only [bind, StateT.bind, Except.bind] at h
-  obtain ⟨⟨out', s3⟩, h3, h⟩ := bind_ok.1 h
-  simp only [StateT.pure] at h
-  obtain ⟨rfl, rfl⟩ := h
-  obtain ⟨⟨st', s4⟩, h4, h⟩ := bind_ok.1 h3
-  obtain ⟨⟨di, s5⟩, h5, h4⟩ := bind_ok.1 h4
-  obtain ⟨rfl, hn, hty, hc⟩ := elabDeclarator_proto hsh hb hpt hps ht htd h5
-  dsimp only at h4
-  simp only [hn, hty, hc, isFunc, Bool.or_self, Bool.false_eq_true, ↓reduceIte
-    
-    ] at h4
-  rw [show ((none : Option String) == some "extern") = false from rfl] at h4
-  obtain ⟨u, s6, h6, h4⟩ := stbind_ok h4
-  cases checkFree_ok h6
-  obtain ⟨c, s7, h7, h4⟩ := stbind_ok h4
-  obtain ⟨rfl, rfl⟩ := hln _ _ h7
-  obtain ⟨T, s8, h8, h4⟩ := stbind_ok h4
-  obtain ⟨rfl, rfl⟩ := hdf _ _ h8
-  obtain ⟨u2, s9, h9, h4⟩ := stbind_ok h4
-  simp only [bindId, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure,
-    Except.pure, Except.ok.injEq, Prod.mk.injEq] at h9
-  obtain ⟨-, rfl⟩ := h9
-  simp only [StateT.pure] at h4
-  obtain ⟨rfl, rfl⟩ := h4
-  simp only [pure] at h
-  obtain ⟨-, rfl⟩ := h
-  rcases s5.ids with _ | ⟨f, fs⟩ <;> rfl
+  rcases hstg with rfl | rfl
+  all_goals
+    simp only [hf, Bool.false_eq_true, ↓reduceIte, Option.isSome_none, bne_self_eq_false,
+      reduceCtorEq, Bool.false_and, Bool.and_false, Bool.not_true,
+      beq_iff_eq, List.forIn_cons, List.forIn_nil] at h
+    simp only [bind, StateT.bind, Except.bind] at h
+    obtain ⟨⟨out', s3⟩, h3, h⟩ := bind_ok.1 h
+    simp only [StateT.pure] at h
+    obtain ⟨rfl, rfl⟩ := h
+    obtain ⟨⟨st', s4⟩, h4, h⟩ := bind_ok.1 h3
+    obtain ⟨⟨di, s5⟩, h5, h4⟩ := bind_ok.1 h4
+    obtain ⟨rfl, hn, hty, hc⟩ := elabDeclarator_proto hsh hb hpt hps ht htd h5
+    dsimp only at h4
+    simp only [hn, hty, hc, isFunc, Bool.or_self, Bool.false_eq_true, ↓reduceIte,
+      Option.some.injEq, String.reduceEq] at h4
+    first
+      | rw [show ((none : Option String) == some "extern") = false from rfl] at h4
+      | rw [show ((some "static" : Option String) == some "extern") = false from rfl] at h4
+    obtain ⟨u, s6, h6, h4⟩ := stbind_ok h4
+    cases checkFree_ok h6
+    obtain ⟨c, s7, h7, h4⟩ := stbind_ok h4
+    obtain ⟨rfl, rfl⟩ := hln _ _ h7
+    obtain ⟨T, s8, h8, h4⟩ := stbind_ok h4
+    obtain ⟨rfl, rfl⟩ := hdf _ _ h8
+    obtain ⟨u2, s9, h9, h4⟩ := stbind_ok h4
+    simp only [bindId, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure,
+      Except.pure, Except.ok.injEq, Prod.mk.injEq] at h9
+    obtain ⟨-, rfl⟩ := h9
+    simp only [StateT.pure] at h4
+    obtain ⟨rfl, rfl⟩ := h4
+    simp only [pure] at h
+    obtain ⟨-, rfl⟩ := h
+    rcases s5.ids with _ | ⟨f, fs⟩ <;> rfl
 
 /-! ## Linkage and declarations of functions -/
 

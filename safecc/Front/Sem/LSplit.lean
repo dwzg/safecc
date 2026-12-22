@@ -228,6 +228,13 @@ theorem mapM_fieldsSingle {α : Type} {f : Ast.StructDecl → Option α}
       simp [fieldsSingle, h3.1, h3.2, h4]
     | assert => simp [fieldsSingle, h4]
 
+theorem specsSingle_lnoStatic {specs : List Ast.Spec}
+    (h : specsSingle (lnoStatic specs) = true) : specsSingle specs = true := by
+  unfold lnoStatic at h
+  split at h
+  · simpa [specsSingle, specSingle] using h
+  · exact h
+
 theorem lprotoOf_single {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {d : Ast.Decl}
     {r : String × CType × List CType} (h : lprotoOf st td d = some r) : declSingle d = true := by
@@ -238,12 +245,12 @@ theorem lprotoOf_single {st : String → Option (CompositeKind × String)}
     split at h
     · split at h
       · rename_i hb
-        simp [declSingle, lbaseP_single hb]
+        simp [declSingle, specsSingle_lnoStatic (lbaseP_single hb)]
       · cases h
       · split at h
         · rename_i hv
           simp only [Bool.and_eq_true] at hv
-          simp [declSingle, voidSpecs_single hv.1.1]
+          simp [declSingle, specsSingle_lnoStatic (voidSpecs_single hv.1.1)]
         · cases h
     · cases h
   · cases h
@@ -423,13 +430,6 @@ theorem litemsOk_single {dm : DataModel} : ∀ (σ : PEnv) (items : List Ast.Blo
     obtain ⟨h1, σ', h2⟩ := litemsOk_declSingle h
     simp [itemsSingle, h1, litemsOk_single σ' rest h2]
 end
-
-theorem specsSingle_lnoStatic {specs : List Ast.Spec}
-    (h : specsSingle (lnoStatic specs) = true) : specsSingle specs = true := by
-  unfold lnoStatic at h
-  split at h
-  · simpa [specsSingle, specSingle] using h
-  · exact h
 
 theorem lfunDecl_single {dm : DataModel} {ec : String → Option Int} {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)}
