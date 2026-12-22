@@ -437,6 +437,7 @@ tests/Run/ub/uninit.c	inside	inside	0
 tests/Run/ub/va_arg_end.c	lunit	fundef:variadic	3	static int f
 tests/Run/ub/va_arg_none.c	lunit	fundef:variadic	3	static int f
 tests/Run/ub/va_arg_type.c	lunit	fundef:variadic	3	static int f
+tests/Run/value_member_order.c	lunit	expr:member-base-type	12	statement: (*… = …(…)).i [struct s]
 tests/Run/value_member.c	lunit	expr:sizeof-expr	22	statement: sizeof (… ? … : …).i
 tests/Run/varargs.c	lunit	fundef:variadic	7	struct big mk
 tests/Run/varargs32.c	lunit	fundef:variadic	5	static int sum

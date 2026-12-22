@@ -5,11 +5,11 @@ inside	226	90	22
 compile	9	6	0
 file:struct-definition	3	3	0
 fundef:variadic	6	2	0
+expr:member-base-type	5	2	0
 expr:compound-literal	2	2	0
 expr:object-type	2	2	0
 file:volatile	2	2	0
 init:static	2	2	0
-expr:member-base-type	4	1	0
 file:prototype	3	1	0
 decl:volatile	2	1	0
 fun:more-than-8-params	2	1	0
