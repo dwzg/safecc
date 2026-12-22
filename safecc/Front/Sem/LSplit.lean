@@ -411,10 +411,12 @@ theorem lstmtOk_single {dm : DataModel} : ∀ (σ : PEnv) (s : Ast.Stmt),
     replace h := band_right h
     simp only [stmtSingle]
     split at h
-    · simp only [Bool.and_eq_true] at h
-      exact lstmtOk_single _ b h.2.2
-    · simp only [Bool.and_eq_true] at h
-      exact lstmtOk_single _ b h.2.2
+    · rename_i hd
+      simp only [Bool.and_eq_true] at h
+      simp [lstmtOk_single _ b h.2.2, forSplit_single (ldecl_single hd)]
+    · rename_i hd
+      simp only [Bool.and_eq_true] at h
+      simp [lstmtOk_single _ b h.2.2, forSplit_single (ldecl_single hd)]
     · cases h
   | _, .expr _, _ | _, .goto _, _ | _, .continue, _ | _, .break, _ | _, .return _, _ => rfl
 
