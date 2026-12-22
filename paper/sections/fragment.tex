@@ -163,10 +163,10 @@ semantics does not read, with its line and a category. It comes from
 follows its structure and calls its component checks. It is not
 verified. Where it finds no reason, \lean{paper-fragment} runs
 \lean{lunit} itself, and a program that \lean{lunit} then rejects
-appears in a category of its own (\lean{twin-accepts}). One program with
-defined behaviour does: \lean{static int *gr = \&v.b[1];}, the address
-of an element of an array member, passes every check the copy makes,
-and \lean{lunit} rejects it, which is an open item. Among the programs the
+appears in a category of its own (\lean{twin-accepts}). No program with
+defined behaviour does now; one did, \lean{static int *gr = \&v.b[1];},
+until \lean{lunit} learned that the address of an element of an array
+member is an address constant (§6.6p9). Among the programs the
 elaborator rejects, the copy does not mirror the checks on duplicate
 \lean{case} and \lean{default} labels, so two of them show as
 \lean{twin-mismatch}. That each reason it names is one \lean{lunit}
