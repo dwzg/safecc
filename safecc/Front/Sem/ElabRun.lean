@@ -245,7 +245,6 @@ theorem linitObjs_storeAll (hs : PSane dm) {ctx : Ctx Stmt} (hc : ctx.dm = dm)
     (hszs : ∀ o ∈ os, o.init.isSome = true → dm.sizeOf (sizeKind dm) = dm.sizeofLong ∧
       dm.sizeOf (sizeKind dm) = dm.sizeofPointer)
     (hgf : ∀ y q, ctx.funPtrs.lookup y = some q → ctx.globals.lookup y = none)
-    (hfp : ∀ f, f.startsWith Fp.pre = true → ctx.funPtrs.lookup f = none)
     {ptrs : String → Pointer} {fs : List (String × LFun)}
     (hga : GlobalsAt ptrs os ctx)
     (hfn : ∀ g f, fs.lookup g = some f → ∃ p, ctx.funPtrs.lookup g = some p)
@@ -274,10 +273,11 @@ theorem linitObjs_storeAll (hs : PSane dm) {ctx : Ctx Stmt} (hc : ctx.dm = dm)
     rcases hinit with ⟨hi, hgi⟩ | hinit
     · simp only [hgi, storeItems]
       simp only [linitObjs, hi, bind, Except.bind] at h
-      exact linitObjs_storeAll hs hc hszs hgf hfp hga hfn hob hinj gs os' m m1 hr hsub'
+      exact linitObjs_storeAll hs hc hszs hgf hga hfn hob hinj gs os' m m1 hr hsub'
         hnd' hsm hx (fun o' h' => hz o' (List.mem_cons_of_mem _ h')) h
-    · -- the initializer in the scope of the types of the declaration
-      let ctx' : Ctx Stmt := { ctx with tenv := o.σ.tags }
+    · -- the initializer in the scope of the types of the declaration; it
+      -- calls no function, so the context may have no bodies
+      let ctx' : Ctx Stmt := { ctx with tenv := o.σ.tags, funcs := [] }
       obtain ⟨t, i, i0, s, ty', s', env, hi, hu, hT, hst, hpa'⟩ := hinit.2 ctx' hc rfl hga hfn
       simp only [linitObjs, hi, bind, Except.bind] at h
       split at h
@@ -288,13 +288,14 @@ theorem linitObjs_storeAll (hs : PSane dm) {ctx : Ctx Stmt} (hc : ctx.dm = dm)
         rw [linitI_ret]; exact h2
       obtain ⟨hsz, hszp⟩ := hszs o ho (by simp [hi])
       obtain ⟨-, hsi, -⟩ := staticInit_stores (ctx := ctx') (σ := { o.σ with ret := s.ret })
-        (x := o.name) (qt := { ty := t, const := o.const }) hs hc hsz hszp hgf hfp hpa' rfl hu
+        (x := o.name) (qt := { ty := t, const := o.const }) hs hc hsz hszp hgf
+        (fun _ _ _ _ _ _ => rfl) hpa' rfl hu
         hT (by exact hok) (by rw [linitIOk_ret]; exact (hio i hi).1) (hio i hi).2 hsm hx hpid ha hab
         hzero hst h2'
       change storeItems dm ctx.globals ctx.funPtrs (ptrs o.name) g.init m = .ok m2 at hsi
       rw [hsi]
       have hoth := storeItems_other hpid hsi
-      refine linitObjs_storeAll hs hc hszs hgf hfp hga hfn hob hinj gs os' m2 m1 hr hsub'
+      refine linitObjs_storeAll hs hc hszs hgf hga hfn hob hinj gs os' m2 m1 hr hsub'
         hnd' (storeItems_small hsm hsi) (hx.storeItems hsi) (fun o' h' => ?_) h
       obtain ⟨id', a', hpid', ha', hab', hzero'⟩ := hz o' (List.mem_cons_of_mem _ h')
       have hij : id' ≠ id := by
@@ -608,8 +609,7 @@ placement of the `const` objects in read-only storage (`lprotect`) give
 the memory of start-up, which is small. The structure and union types
 of the program define the type environment `E`, of types of nonzero
 size, in which each object's types are (§6.2.1p4); the context has
-them. The functions are at their pointers; their names are no object's
-and do not start with `Fp.pre`. -/
+them. The functions are at their pointers; their names are no object's. -/
 theorem static_start {t : Target} {pf : Platform} {prog : Program} {ctx : Ctx Stmt} {m : Mem}
     {mainPtr : Pointer} (hs : PSane t.dataModel) {ptrs : String → Pointer}
     {FS : List (String × LFun)} {OS : List LObj}
@@ -625,7 +625,6 @@ theorem static_start {t : Target} {pf : Platform} {prog : Program} {ctx : Ctx St
       t.dataModel.sizeOf (sizeKind t.dataModel) = t.dataModel.sizeofPointer)
     (hond : (OS.map (·.name)).Nodup)
     (hdisj : ∀ y ∈ prog.funs.map (·.name), ∀ o ∈ OS, y ≠ o.name)
-    (hfp : ∀ y ∈ prog.funs.map (·.name), y.startsWith Fp.pre = false)
     (hfn : ∀ g f, FS.lookup g = some f → g ∈ prog.funs.map (·.name))
     (hst : startProgram t prog pf = .ok (ctx, m, mainPtr)) :
     ctx.dm = t.dataModel ∧ ctx.tenv = E ∧ ctx.platform = pf ∧
@@ -700,15 +699,8 @@ theorem static_start {t : Target} {pf : Platform} {prog : Program} {ctx : Ctx St
       rw [hgr.names] at h2
       obtain ⟨o, ho, rfl⟩ := List.mem_map.1 h2
       exact hdisj _ h1 o ho rfl
-  have hfp' : ∀ f, f.startsWith Fp.pre = true → ctx.funPtrs.lookup f = none := by
-    intro f hf
-    cases hq : ctx.funPtrs.lookup f with
-    | none => rfl
-    | some q =>
-      rw [hfp f (hfk f q hq)] at hf
-      cases hf
   have hs1 : storeAll t.dataModel ctx.globals ctx.funPtrs prog.globals m0 = .ok m1 :=
-    linitObjs_storeAll hs hdm hszs hgf hfp' hga hfn'
+    linitObjs_storeAll hs hdm hszs hgf hga hfn'
       (fun o ho => (hob o ho).2) hzero.2 _ _ m0 m1 hgr
       (fun _ h => h) hond hsm0 hx0 (fun o ho => by
         obtain ⟨id, a, sz, al, h1, h2, h3, -, h5, h6, -⟩ := hzero.1 o ho
@@ -979,7 +971,6 @@ theorem elabUnit_runStaticM {t : Target} {pf : Platform} {frame : String → Nat
       hpos (by rw [hfuns, hfnames]; exact lunit_names _ _ _ _ hu)
       (fun o ho => ⟨hot o ho, (hob o ho).1, (hob o ho).2⟩)
       (fun _ _ _ => ⟨hsz, hszp⟩) hond (by rw [hfuns, hfnames]; exact hdisj)
-      (by rw [hfuns, hfnames]; exact lunit_noFp hu)
       (fun g f hf => by rw [hfuns, hfnames]; exact lookup_mem_keys hf) hst
     refine ⟨m0, hinit, hzero, fun m1 hl => (hrun m1 hl).1, fun v m' hr => ?_⟩
     obtain ⟨m1, hl, hret'⟩ := hr
@@ -1003,7 +994,7 @@ theorem elabUnit_runStaticM {t : Target} {pf : Platform} {frame : String → Nat
       rw [hfuns, List.map_append, withRet0_names, hfnames]
       simp [startFuns, hfm, this, startFun]
     rw [hE, hsf]
-    obtain ⟨hnd, hond, hdisj, hfp, hfn⟩ := args_names hu hfnames
+    obtain ⟨hnd, hond, hdisj, -, hfn⟩ := args_names hu hfnames
     have hgr' : GlobalsR t.dataModel ptrs fs (os ++ [argvObj]) prog.globals (os ++ [argvObj]) := by
       rw [hgl]; exact (hgr.append globalsR_argv).mono fun o ho => List.mem_append_left _ ho
     obtain ⟨hdm, htenv, hpf, hmp, hptr, hga, m0, hzero, hinit, hrun⟩ := static_start hs hptrs' hgr' hco
@@ -1014,7 +1005,7 @@ theorem elabUnit_runStaticM {t : Target} {pf : Platform} {frame : String → Nat
         · rw [List.mem_singleton] at ho
           subst ho
           exact argvObj_ok (main_ptrBound hu hfm hp) E)
-      (fun _ _ _ => ⟨hsz, hszp⟩) hond (by rw [hfuns]; exact hdisj) (by rw [hfuns]; exact hfp)
+      (fun _ _ _ => ⟨hsz, hszp⟩) hond (by rw [hfuns]; exact hdisj)
       (fun g f hf => by rw [hfuns]; exact hfn g f hf) hst
     have hnone : ∀ o ∈ [argvObj], o.init = none := by simp [argvObj]
     have hconst : ∀ o ∈ [argvObj], o.const = false := by simp [argvObj]
@@ -1163,7 +1154,6 @@ theorem elabUnit_run {t : Target} {pf : Platform} {frame : String → Nat}
       hpos (by rw [hfuns, hfnames]; exact lunit_names _ _ _ _ hu)
       (fun o ho => ⟨hot o ho, (hob o ho).1, (hob o ho).2⟩)
       (fun o ho h => by rw [hnone o ho] at h; cases h) hond (by rw [hfuns, hfnames]; exact hdisj)
-      (by rw [hfuns, hfnames]; exact lunit_noFp hu)
       (fun g f hf => by rw [hfuns, hfnames]; exact lookup_mem_keys hf) hst
     obtain ⟨hm, hsm⟩ := hrun m0 (linitObjs_none _ _ _ hnone)
     rw [hprot] at hm
@@ -1179,7 +1169,7 @@ theorem elabUnit_run {t : Target} {pf : Platform} {frame : String → Nat}
     rw [show corePtr ctx "main" = mainPtr by simp [corePtr, ← hmn, hmp]] at hN
     exact run_finish hst hv hN
   · -- `int main(int argc, char **argv)`
-    obtain ⟨hnd, hond, hdisj, hfp, hfn⟩ := args_names hu hfnames
+    obtain ⟨hnd, hond, hdisj, -, hfn⟩ := args_names hu hfnames
     have hgr' : GlobalsR t.dataModel ptrs fs (os ++ [argvObj]) prog.globals (os ++ [argvObj]) := by
       rw [hgl]; exact (hgr.append globalsR_argv).mono fun o ho => List.mem_append_left _ ho
     obtain ⟨hdm, htenv, hpf, hmp, hptr, hga, m0, -, -, hrun⟩ := static_start hs hptrs' hgr' hco
@@ -1194,7 +1184,7 @@ theorem elabUnit_run {t : Target} {pf : Platform} {frame : String → Nat}
         rcases List.mem_append.1 ho with ho | ho
         · rw [hnone o ho] at h; cases h
         · rw [List.mem_singleton] at ho; subst ho; cases h)
-      hond (by rw [hfuns]; exact hdisj) (by rw [hfuns]; exact hfp)
+      hond (by rw [hfuns]; exact hdisj)
       (fun g f hf => by rw [hfuns]; exact hfn g f hf) hst
     have hnone' : ∀ o ∈ os ++ [argvObj], o.init = none := by
       intro o ho

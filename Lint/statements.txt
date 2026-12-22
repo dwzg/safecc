@@ -9,6 +9,7 @@
 
 ## Source to core: the elaborator against the surface semantics
 theorem safecc.Front.Sem.elabUnit_runStatic
+theorem safecc.Front.Sem.linkedUnit_runStaticM
 theorem safecc.Front.Sem.elabUnit_run
 theorem safecc.Front.Sem.elabUnit_runStatic'
 theorem safecc.Front.Sem.elabUnit_run'
@@ -23,6 +24,12 @@ theorem safecc.Front.Fp.fp_program
 theorem safecc.Front.Fp.fp_correct128
 theorem safecc.Front.Fp.fp_program128
 theorem safecc.Front.Fp.eval_sig
+theorem safecc.Front.Sem.fpRun_indep
+theorem safecc.Front.Sem.fpRun_undef
+theorem safecc.Front.Sem.fpRun_mem
+theorem safecc.Front.Sem.fpRun_live
+theorem safecc.Front.Sem.fpRun_check
+theorem safecc.Front.Sem.call_fpRun
 theorem safecc.Front.Fp.startProgram_core
 theorem safecc.Front.Fp.runMain_core
 
@@ -75,6 +82,13 @@ def safecc.Front.Fp.resVal
 def safecc.Front.Fp.LdOk
 def safecc.Front.Fp.After
 def safecc.Front.Fp.needed
+def safecc.Front.Sem.fmtOf
+def safecc.Front.Sem.fcmp
+def safecc.Front.Sem.FArith.eval
+def safecc.Front.Sem.FOp.val
+def safecc.Front.Sem.leave
+def safecc.Front.Sem.fpRun
+def safecc.Front.Sem.callStore
 def safecc.Front.forTarget
 def safecc.Front.Wide.narrowProg
 def safecc.Front.Wide.narrowStmt

@@ -122,7 +122,6 @@ theorem elabUnit_runStart {t : Target} {pf : Platform} {frame : String → Nat}
       rw [hfuns, hfnames]; exact lunit_names _ _ _ _ hu
     obtain ⟨hdm, htenv, hpf, hmp, hptr, hga, -, -, -⟩ := static_start hs hptrs' hgr hco
       hpos hnd hob' (fun _ _ _ => ⟨hsz, hszp⟩) hond (by rw [hfuns, hfnames]; exact hdisj)
-      (by rw [hfuns, hfnames]; exact lunit_noFp hu)
       (fun g f hf => by rw [hfuns, hfnames]; exact lookup_mem_keys hf) hst
     have hsm := static_start_small hs hgr hco hpos hnd
       (fun o ho => ⟨(hob' o ho).1, (hob' o ho).2.1, fun i hi => ((hob' o ho).2.2 i hi).1⟩) hond hst
@@ -137,7 +136,7 @@ theorem elabUnit_runStart {t : Target} {pf : Platform} {frame : String → Nat}
     rw [show corePtr ctx "main" = mainPtr by simp [corePtr, ← hmn, hmp]] at hN
     exact run_finish hst hv hN
   · -- `int main(int argc, char **argv)`
-    obtain ⟨hnd, hond, hdisj, hfp, hfn⟩ := args_names hu hfnames
+    obtain ⟨hnd, hond, hdisj, -, hfn⟩ := args_names hu hfnames
     have hgr' : GlobalsR t.dataModel ptrs fs (os ++ [argvObj]) prog.globals (os ++ [argvObj]) := by
       rw [hgl]; exact (hgr.append globalsR_argv).mono fun o ho => List.mem_append_left _ ho
     have hob' : ∀ o ∈ os ++ [argvObj], TExt o.σ.tags E ∧
@@ -152,7 +151,7 @@ theorem elabUnit_runStart {t : Target} {pf : Platform} {frame : String → Nat}
     have hnd' : (prog.funs.map (·.name)).Nodup := by rw [hfuns]; exact hnd
     obtain ⟨hdm, htenv, hpf, hmp, hptr, hga, -, -, -⟩ := static_start hs hptrs' hgr' hco
       hpos hnd' hob' (fun _ _ _ => ⟨hsz, hszp⟩) hond (by rw [hfuns]; exact hdisj)
-      (by rw [hfuns]; exact hfp) (fun g f hf => by rw [hfuns]; exact hfn g f hf) hst
+      (fun g f hf => by rw [hfuns]; exact hfn g f hf) hst
     have hsm := static_start_small hs hgr' hco hpos hnd'
       (fun o ho => ⟨(hob' o ho).1, (hob' o ho).2.1, fun i hi => ((hob' o ho).2.2 i hi).1⟩) hond hst
     have hcf := coreFuns_ofG (by rw [withRet0_names]; exact hfnames)
