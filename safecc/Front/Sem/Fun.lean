@@ -128,91 +128,11 @@ def uncount (ptrs : List (List String)) : List (List String) :=
   | q :: rest => ((q.filter fun k => (Ast.countedBy? k).isNone) :: rest).reverse
   | [] => ptrs
 
-/-- A parameter declaration of a function definition of the fragment
-(§6.7.6.3, §6.9.1p5): declaration specifiers that name a type
-(`lbase`) and a declarator that is an identifier with pointer
-declarators whose qualifiers are `const` (`ptrDecl`), either
-* the identifier itself, the parameter of the type `ladjust` gives (not
-  `const`-qualified, an array type named by a typedef name adjusted to a
-  pointer), where the pointer the parameter is may also have the
-  qualifier `__counted_by ( n )`, which does not change its type
-  (`uncount`); or
-* array declarators of the identifier, as in a declaration of the
-  fragment (`ldirect`: sizes that are integer constant expressions
-  greater than zero, none for the identifier's own, which may have the
-  keyword `static`, `pstatic`), of elements of an integer or pointer
-  type or arrays of them: the parameter, of an array type, is adjusted
-  to a pointer to the element type, not `const`-qualified
-  (§6.7.6.3p7), so `char *argv[]` declares `argv` a `char **` and
-  `int a[3][4]` declares `a` an `int (*)[4]`.
-Its identifier and type. -/
-def lparam (dm : DataModel) (ec : String → Option Int) (st : String → Option (CompositeKind × String))
-    (td : String → Option (CType × Bool)) :
-    Ast.Param → Option (String × CType)
-  | .mk specs (.mk ptrs0 (.ident x)) =>
-    let ptrs := uncount ptrs0
-    match lbaseP st td specs ptrs with
-    | some tc0 =>
-      if ptrs.all (·.all (· == "const")) then (ladjust (ptrDecl tc0 ptrs)).map fun t => (x, t)
-      else none
-    | none => none
-  | .mk specs (.mk ptrs (.array d q sz)) =>
-    match lbaseP st td specs ptrs with
-    | some tc0 =>
-      let tc := ptrDecl tc0 ptrs
-      if ptrs.all (·.all (· == "const")) && scalarTy tc.1 then
-        match ldirect (lsize dm ec) tc.1 (pstatic (.array d q sz)) with
-        | some (x, .array e _) => some (x, .pointer { const := tc.2 } e)
-        | _ => none
-      else none
-    | none => none
-  | _ => none
-
-/-- The names the implementation gives its own functions and objects:
-those of its floating helper functions (§7.1.3p1), the function `.start`
-that calls `main` with arguments and the object `.argv` for them
-(§5.1.2.2.1p2). No identifier is one (§6.4.2.1p1), and no declaration of
-the fragment declares one. -/
-def implName (x : String) : Bool := x.startsWith Elab.Fp.pre || x == ".start" || x == ".argv"
-
-/-- The parameter type list of a function definition of the fragment:
-`void`, for no parameters (§6.7.6.3p10), or declarations of named
-parameters (`lparam`). An empty list declares no prototype
-(§6.7.6.3p14) and is not of the fragment. -/
-def lparams (dm : DataModel) (ec : String → Option Int) (st : String → Option (CompositeKind × String))
-    (td : String → Option (CType × Bool)) :
-    List Ast.Param → Option (List (String × CType))
-  | [] => none
-  | [.mk [.prim "void"] (.mk [] .none)] => some []
-  | ps => ps.mapM (lparam dm ec st td)
-
 /-- Declaration specifiers that are the type specifier `void` alone
 (§6.7.2p2). -/
 def voidSpecs : List Ast.Spec → Bool
   | [.prim "void"] => true
   | _ => false
-
-/-- The declarator of a function definition of the fragment (§6.9.1p2,
-§6.7.6.3): declaration specifiers that name a type (`lbase`), not
-`const`-qualified, pointer declarators without qualifiers, of a type that
-is not an array type (`retTy`, §6.7.6.3p1), and a function declarator with a parameter type list without `, ...`; or the
-specifier `void` (`voidSpecs`) and no pointer declarator, for a function
-that returns `void` (§6.9.1p3). The identifier, the return type and the
-parameters. -/
-def lfunDecl (dm : DataModel) (ec : String → Option Int) (st : String → Option (CompositeKind × String))
-    (td : String → Option (CType × Bool)) (specs : List Ast.Spec) :
-    Ast.Declarator → Option (String × CType × List (String × CType))
-  | .mk ptrs (.func (.ident x) params false) =>
-    match lbaseP st td specs ptrs with
-    | some (t0, false) =>
-      if ptrs.all (·.isEmpty) && retTy (ptrDecl (t0, false) ptrs).1 then
-        (lparams dm ec st td params).map fun ps => (x, (ptrDecl (t0, false) ptrs).1, ps)
-      else none
-    | some (_, true) => none
-    | none =>
-      if voidSpecs specs && ptrs.isEmpty then (lparams dm ec st td params).map fun ps => (x, .void, ps)
-      else none
-  | _ => none
 
 /-- The size of the array declarator of a parameter of a function
 declarator that is not part of a definition (§6.7.6.2p1): none, or an
@@ -282,6 +202,93 @@ def lprotoDecl (st : String → Option (CompositeKind × String)) (td : String �
     | none =>
       if voidSpecs specs && ptrs.isEmpty && decide (params.filterMap paramIdent).Nodup then
         (lprotoParams st td params).map fun ts => (x, .void, ts)
+      else none
+  | _ => none
+
+/-- A parameter declaration of a function definition of the fragment
+(§6.7.6.3, §6.9.1p5): declaration specifiers that name a type
+(`lbase`) and a declarator that is an identifier with pointer
+declarators whose qualifiers are `const` (`ptrDecl`), either
+* the identifier itself, the parameter of the type `ladjust` gives (not
+  `const`-qualified, an array type named by a typedef name adjusted to a
+  pointer), where the pointer the parameter is may also have the
+  qualifier `__counted_by ( n )`, which does not change its type
+  (`uncount`); or
+* array declarators of the identifier, as in a declaration of the
+  fragment (`ldirect`: sizes that are integer constant expressions
+  greater than zero, none for the identifier's own, which may have the
+  keyword `static`, `pstatic`), of elements of an integer or pointer
+  type or arrays of them: the parameter, of an array type, is adjusted
+  to a pointer to the element type, not `const`-qualified
+  (§6.7.6.3p7), so `char *argv[]` declares `argv` a `char **` and
+  `int a[3][4]` declares `a` an `int (*)[4]`; or
+* a pointer to a function, `T (*x)(params)`, not `const`-qualified,
+  whose return and parameter types are those of a function declaration
+  of the fragment (`lprotoDecl`, §6.7.6.1, §6.7.6.3): the parameter, of
+  the type pointer to that function type (§6.7.6.3p8).
+Its identifier and type. -/
+def lparam (dm : DataModel) (ec : String → Option Int) (st : String → Option (CompositeKind × String))
+    (td : String → Option (CType × Bool)) :
+    Ast.Param → Option (String × CType)
+  | .mk specs (.mk ptrs0 (.ident x)) =>
+    let ptrs := uncount ptrs0
+    match lbaseP st td specs ptrs with
+    | some tc0 =>
+      if ptrs.all (·.all (· == "const")) then (ladjust (ptrDecl tc0 ptrs)).map fun t => (x, t)
+      else none
+    | none => none
+  | .mk specs (.mk ptrs (.array d q sz)) =>
+    match lbaseP st td specs ptrs with
+    | some tc0 =>
+      let tc := ptrDecl tc0 ptrs
+      if ptrs.all (·.all (· == "const")) && scalarTy tc.1 then
+        match ldirect (lsize dm ec) tc.1 (pstatic (.array d q sz)) with
+        | some (x, .array e _) => some (x, .pointer { const := tc.2 } e)
+        | _ => none
+      else none
+    | none => none
+  | .mk specs (.mk ptrs (.func (.paren (.mk [[]] (.ident x))) pps false)) =>
+    (lprotoDecl st td specs (.mk ptrs (.func (.ident x) pps false))).map fun r =>
+      (r.1, .pointer {} (.function r.2.1 r.2.2 false))
+  | _ => none
+
+/-- The names the implementation gives its own functions and objects:
+those of its floating helper functions (§7.1.3p1), the function `.start`
+that calls `main` with arguments and the object `.argv` for them
+(§5.1.2.2.1p2). No identifier is one (§6.4.2.1p1), and no declaration of
+the fragment declares one. -/
+def implName (x : String) : Bool := x.startsWith Elab.Fp.pre || x == ".start" || x == ".argv"
+
+/-- The parameter type list of a function definition of the fragment:
+`void`, for no parameters (§6.7.6.3p10), or declarations of named
+parameters (`lparam`). An empty list declares no prototype
+(§6.7.6.3p14) and is not of the fragment. -/
+def lparams (dm : DataModel) (ec : String → Option Int) (st : String → Option (CompositeKind × String))
+    (td : String → Option (CType × Bool)) :
+    List Ast.Param → Option (List (String × CType))
+  | [] => none
+  | [.mk [.prim "void"] (.mk [] .none)] => some []
+  | ps => ps.mapM (lparam dm ec st td)
+
+/-- The declarator of a function definition of the fragment (§6.9.1p2,
+§6.7.6.3): declaration specifiers that name a type (`lbase`), not
+`const`-qualified, pointer declarators without qualifiers, of a type that
+is not an array type (`retTy`, §6.7.6.3p1), and a function declarator with a parameter type list without `, ...`; or the
+specifier `void` (`voidSpecs`) and no pointer declarator, for a function
+that returns `void` (§6.9.1p3). The identifier, the return type and the
+parameters. -/
+def lfunDecl (dm : DataModel) (ec : String → Option Int) (st : String → Option (CompositeKind × String))
+    (td : String → Option (CType × Bool)) (specs : List Ast.Spec) :
+    Ast.Declarator → Option (String × CType × List (String × CType))
+  | .mk ptrs (.func (.ident x) params false) =>
+    match lbaseP st td specs ptrs with
+    | some (t0, false) =>
+      if ptrs.all (·.isEmpty) && retTy (ptrDecl (t0, false) ptrs).1 then
+        (lparams dm ec st td params).map fun ps => (x, (ptrDecl (t0, false) ptrs).1, ps)
+      else none
+    | some (_, true) => none
+    | none =>
+      if voidSpecs specs && ptrs.isEmpty then (lparams dm ec st td params).map fun ps => (x, .void, ps)
       else none
   | _ => none
 
