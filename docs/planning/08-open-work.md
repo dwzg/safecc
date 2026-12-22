@@ -174,7 +174,13 @@ the code.
     between tag kinds, §6.7.2.3);
   - repeated block typedefs are not checked to have the same type;
   - `int *p = s.arr;` at file scope is rejected, and an address-valued
-    `?:` is accepted.
+    `?:` is accepted;
+  - `static int *gr = &v.b[1];`, where `b` is an array member of a
+    structure, passes the per-declaration check but `lunit` rejects it
+    (`tests/Run/safe/static_pointer_objects.c` shows as
+    `unit:twin-accepts` in `paper-fragment --why`); `&v.b` and `&b[1]`
+    alone are accepted, so `lunitOk`'s address-constant check
+    (`laddrLv`) is the likely cause.
 - The surface semantics is stricter than C17 in two places:
   - reading an uninitialized byte is undefined even through `unsigned
     char`;
