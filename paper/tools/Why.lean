@@ -328,10 +328,10 @@ end
 
 def funWhy (dm : DataModel) (σ : PEnv) (line : Nat) (ret : CType) (params : List (String × CType))
     (body : List Ast.BlockItem) : Option Reason :=
-  if !(scalarTy ret || ret == .void) then some { line, cat := "fun:return-type", detail := ctyStr ret }
+  if !lretTy σ.tags ret then some { line, cat := "fun:return-type", detail := ctyStr ret }
   else if params.length > 8 then some { line, cat := "fun:more-than-8-params", detail := "" }
   else if !decide (params.map (·.1)).Nodup then some { line, cat := "fun:param-names", detail := "" }
-  else match params.find? (fun xt => !(scalarTy xt.2 && ldeclOk dm σ xt.1 xt.2)) with
+  else match params.find? (fun xt => !(valTy xt.2 && ldeclOk dm σ xt.1 xt.2)) with
     | some (x, t) => some { line, cat := "fun:param-type", detail := x ++ " : " ++ ctyStr t }
     | none =>
       itemsWhy dm (params.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 false default))

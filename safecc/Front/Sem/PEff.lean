@@ -614,13 +614,23 @@ def ptrAsg (t vt : CType) (nz : Bool) : Bool :=
 parameter of the type `t`, as by assignment (§6.5.2.2p7, §6.5.16.1p1),
 `nz` saying whether it is a null pointer constant: an integer to an
 integer, a pointer to a pointer of its type or a null pointer constant
-(`ptrAsg`). -/
+(`ptrAsg`), a structure or union to one of its type, whose value is a
+copy (§6.5.2.2p4). -/
 def argOk : Option Cl → Bool → CType → Bool
   | some c, _, .int _ => match c.vt with
     | .int _ => true
     | _ => false
   | some c, nz, t@(.pointer ..) => ptrAsg t c.vt nz
+  | some c, _, t@(.composite ..) => c.vt == t
   | _, _, _ => false
+
+/-- The types of the values the functions of the fragment take and
+return (§6.5.2.2p4, §6.8.6.4p3): the scalar types of the fragment, and
+structure and union types, whose values are the bytes of their objects
+(§6.2.6.1p4). -/
+def valTy : CType → Bool
+  | .int _ | .pointer .. | .composite .. => true
+  | _ => false
 
 /-- Whether an expression is a cast (§6.5.4). Of the expressions of the
 fragment only a cast, in parentheses or not, may be a null pointer
@@ -714,11 +724,12 @@ def castCl (tn : Ast.TypeName) (c : Option Cl) : Option Cl :=
 /-- The classification of a call of the function an identifier `f`
 denotes, whose arguments may be passed to the parameters of the types
 `ps` when `q ps`: a value of its return type, for a function with a
-prototype that returns a scalar (§6.5.2.2p1, p2, p5). -/
+prototype that returns a scalar or a structure or union (`valTy`)
+(§6.5.2.2p1, p2, p5). -/
 def callCl (f : String) (q : List CType → Bool) : Option Cl :=
   if reserved f then none
   else match σ.ids f with
-    | some (.fn _ r ps) => if r.isScalar && objTy σ.tags r && q ps then some (.rv r) else none
+    | some (.fn _ r ps) => if valTy r && objTy σ.tags r && q ps then some (.rv r) else none
     | _ => none
 
 /-- The parameter types of the function that returns `void` an

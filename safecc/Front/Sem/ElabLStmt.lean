@@ -6023,10 +6023,13 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
             refine ⟨hσ _ rfl (k1.skeeps ha.tyAg), agreeL_retv ?_⟩
             refine fun m hm w m' fp hw' => ?_
             rw [hrt] at hw'
-            obtain ⟨-, hsm, N, hN⟩ := hr m hm w m' fp hw'
+            obtain ⟨hfw, hsm, N, hN⟩ := hr m hm w m' fp hw'
             refine ⟨hsm, N, fun f hf => ?_⟩
-            rw [hrt, show retConv dm (.composite ck tag) w = w from rfl]
-            exact hN f hf
+            cases w with
+            | agg bs =>
+              rw [hrt, show retConv dm (.composite ck tag) (.agg bs) = .agg bs from rfl]
+              exact hN f hf
+            | _ => cases hfw
       | none =>
         dsimp only at he
         simp only [bind, StateT.bind, Except.bind, pure, Except.pure, get, getThe,

@@ -367,20 +367,30 @@ def Justified (P : LProg) : Nat → (String → List SV → Mem → Except Err (
       ∀ g vs m v m', call g vs m = .ok (v, m') →
         ∃ f, P.funs g = some f ∧ LCall dm P call' g f vs m v m'
 
+/-- The return types of the functions of the fragment, of the types in
+scope `E` (§6.9.1p3, §6.7.6.3p1): `void`, a scalar type, or a structure
+or union type that is complete (§6.2.5p1). -/
+def lretTy (E : TypeEnv) : CType → Bool
+  | .void | .int _ | .pointer .. => true
+  | t@(.composite ..) => objTy E t
+  | _ => false
+
 /-- The function definitions of the fragment (§6.9.1), in the scope of
 the identifiers `σ`, the function among them (§6.2.1p4): the function
-returns a scalar type or `void` (§6.9.1p3); it has at most eight parameters, of
-distinct identifiers (§6.7p3), which may be used in expressions, of
-scalar object types of the fragment whose sizes fit in `ptrdiff_t`
-(`ldeclOk`, §6.9.1p9); and the block items of the body are of the
+returns `void`, a scalar type, or a structure or union type (`lretTy`,
+§6.9.1p3); it has at most eight parameters, of distinct identifiers
+(§6.7p3), which may be used in expressions, of scalar, structure or union
+object types of the fragment (`valTy`) whose sizes fit in `ptrdiff_t`
+(`ldeclOk`, §6.9.1p9); a structure or union is passed and returned by
+value, as a copy of its bytes (§6.5.2.2p4, §6.8.6.4p3); and the block items of the body are of the
 fragment with the parameters in scope, as objects (§6.2.1p4, §6.9.1p9),
 and with the return type to which `return` converts (§6.8.6.4p3); the
 body is a block, in which no tag is declared yet (`PEnv.enter`,
 §6.2.1p4). -/
 def lfunOk (dm : DataModel) (σ : PEnv) (ret : CType) (params : List (String × CType))
     (body : List Ast.BlockItem) : Bool :=
-  (scalarTy ret || ret == .void) && decide (params.length ≤ 8) && decide (params.map (·.1)).Nodup &&
-    params.all (fun xt => scalarTy xt.2 && ldeclOk dm σ xt.1 xt.2) &&
+  lretTy σ.tags ret && decide (params.length ≤ 8) && decide (params.map (·.1)).Nodup &&
+    params.all (fun xt => valTy xt.2 && ldeclOk dm σ xt.1 xt.2) &&
     litemsOk dm (params.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 false default))
       { σ with ret := ret, here := [] }) body
 

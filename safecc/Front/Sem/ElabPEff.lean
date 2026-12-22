@@ -2979,7 +2979,25 @@ theorem QRes.arg (hs : PSane dm) (hc : ctx.dm = dm) {a : Ast.Expr} {c : Cl} {t :
       Prod.mk.injEq] at h3
     obtain ⟨rfl, rfl⟩ := h3
     exact ⟨k2, QR.toKind hs.sane hc t2 ev2⟩
-  | void | float _ | array _ _ | function _ _ _ | composite _ _ => simp [argOk] at hok
+  | void | float _ | array _ _ | function _ _ _ => simp [argOk] at hok
+  | composite ck tag =>
+    -- a structure or union of the parameter's type, whose value is a
+    -- copy of its bytes (§6.5.2.2p4)
+    rw [show ptrConvRun dm σ (.composite ck tag) (qty dm σ a) (fun m => qval dm σ m a) =
+      fun m => qval dm σ m a from rfl]
+    simp only [argOk, beq_iff_eq] at hok
+    rw [hok] at t2 ev2
+    simp only [convertTo, t2, beq_self_eq_true, Bool.and_self, ↓reduceIte,
+      pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h3
+    obtain ⟨rfl, rfl⟩ := h3
+    refine ⟨k2, ev2.mono fun m _ x m' fp hx => ?_⟩
+    simp only [qmap, bind, Except.bind] at hx
+    rcases hq : qval dm σ m a with _ | ⟨y, m1, f1⟩ <;> rw [hq] at hx
+    · cases hx
+    · simp only [argConv, lift, Except.mapError, pure, Except.pure, Except.ok.injEq,
+        Prod.mk.injEq] at hx
+      obtain ⟨rfl, rfl, rfl⟩ := hx
+      exact ⟨_, rfl⟩
   | pointer q u =>
     simp only [argOk] at hok
     rcases hvt : c.vt with _ | ka | _ | ⟨r', b⟩ | _ | _ | _ <;> rw [hvt] at hok

@@ -16,17 +16,18 @@ open safecc.C safecc.C.Interp
 variable {dm : DataModel}
 
 /-- The facts of a definition of the fragment that `lcall_core` takes:
-the return type is scalar or `void`, the parameters are scalar, of object types of the
+the return type is scalar, a structure or union, or `void`, the
+parameters are of scalar, structure or union types, of object types of the
 fragment whose sizes fit in `ptrdiff_t`, and there are at most eight
 parameters. -/
 theorem lfunOk_facts {σ : PEnv} {ret : CType} {params : List (String × CType)}
     {body : List Ast.BlockItem} (h : lfunOk dm σ ret params body = true) :
-    (scalarTy ret = true ∨ ret = .void) ∧ params.length ≤ 8 ∧
-      ∀ t ∈ params.map (·.2), scalarTy t = true ∧ objTy σ.tags t = true ∧
+    (valTy ret = true ∨ ret = .void) ∧ params.length ≤ 8 ∧
+      ∀ t ∈ params.map (·.2), valTy t = true ∧ objTy σ.tags t = true ∧
         (szOf dm σ.tags t : Int) ≤ dm.maxValue (pdKind dm) := by
   simp only [lfunOk, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
   obtain ⟨⟨⟨⟨hr, h8⟩, -⟩, hp⟩, -⟩ := h
-  refine ⟨by simpa using hr, h8, fun t ht => ?_⟩
+  refine ⟨by cases ret <;> simp_all [lretTy, valTy], h8, fun t ht => ?_⟩
   obtain ⟨⟨x, t'⟩, hm, rfl⟩ := List.mem_map.1 ht
   have h1 := hp _ hm
   simp only [Bool.and_eq_true, ldeclOk, Bool.not_eq_true'] at h1
