@@ -3957,4 +3957,17 @@ def bothReject (src : String) : Bool := lunitOf src == none && !elabOk src
 #guard lunitOf "struct pair { int a; int b[3]; }; static struct pair v;
   static struct pair *pv = &v; static int *gq = pv->b; int main(void) { return 0; }" == none
 
+/-! ## Function designators (§6.3.2.1p4, §6.5.3.2p3) -/
+
+-- a function designator is converted to a pointer to the function, which
+-- is not a null pointer (§6.3.2.3p3); `&f` is that pointer
+#guard lunitOf "int g(void) { return 1; } int main(void) { return !g + !&g + (g, 3); }" ==
+  some ["g", "main"]
+#guard coreRun "int g(void) { return 1; } int main(void) { return !g + !&g + (g, 3); }" == some 3
+-- `sizeof` takes no function designator (§6.5.3.4p1), and a pointer to a
+-- function is neither moved nor compared here (§6.5.6p2, §6.5.8p2)
+#guard lunitOf "int g(void) { return 1; } int main(void) { return sizeof g; }" == none
+#guard lunitOf "int g(void) { return 1; } int main(void) { return g == g; }" == none
+#guard lunitOf "int g(void) { return 1; } int main(void) { return !(g + 1); }" == none
+
 end SemTests

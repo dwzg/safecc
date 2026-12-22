@@ -153,6 +153,7 @@ theorem bfTy_qty : ∀ (e : Ast.Expr), bfBase e = true → ∀ {t : CType} {q : 
     rcases hσ : σ.ids x with _ | ⟨t', c, p⟩ | v | _ <;> simp only [reduceCtorEq]
     · simp only [Option.ite_none_right_eq_some, Option.some.injEq, Cl.lv.injEq, Prod.mk.injEq]
     · split <;> simp
+    · split <;> simp
   | .paren e, hb, t, q => by
     simp only [qty, bfTy]
     exact bfTy_qty e hb
@@ -214,6 +215,7 @@ theorem qty_bfBase : ∀ (e : Ast.Expr), bfBase e = true → ∀ {t : CType} {q 
     · refine ⟨by simp only [pty, hr, Bool.false_eq_true, ↓reduceIte, hσ]; exact h, fun m => ?_⟩
       exact ⟨by simp [ev, hσ, bfAddr, pure, Except.pure],
         by simp [qrun, hσ, bfAddr, pure, Except.pure]⟩
+    · split at h <;> cases h
     · split at h <;> cases h
   | .paren e, hb, t, q, h => by
     simp only [qty] at h
@@ -433,9 +435,10 @@ theorem simpleLv_effectFree (e : Expr) (h : simpleLv e = true) : effectFree e = 
   fun_induction simpleLv e <;> simp_all [effectFree]
 
 /-- A base of a bit-field of the fragment that is no lvalue is an
-integer: an enumeration constant or a bit-field. -/
+integer, an enumeration constant or a bit-field, or a function
+designator, a pointer to a function (§6.3.2.1p4). -/
 theorem qty_bfBase_rv : ∀ (e : Ast.Expr), bfBase e = true → ∀ {t : CType},
-    qty dm σ e = some (.rv t) → ∃ k, t = .int k
+    qty dm σ e = some (.rv t) → (∃ k, t = .int k) ∨ ∃ r ps, t = .pointer {} (.function r ps false)
   | .ident x, _, t, h => by
     simp only [qty] at h
     split at h
@@ -443,7 +446,10 @@ theorem qty_bfBase_rv : ∀ (e : Ast.Expr), bfBase e = true → ∀ {t : CType},
     rcases hσ : σ.ids x with _ | ⟨t', c, p⟩ | v | _ <;> simp only [hσ, reduceCtorEq] at h
     · split at h <;> cases h
     · split at h
-      · cases h; exact ⟨_, rfl⟩
+      · cases h; exact .inl ⟨_, rfl⟩
+      · cases h
+    · split at h
+      · cases h; exact .inr ⟨_, _, rfl⟩
       · cases h
   | .paren e, hb, t, h => by
     simp only [qty] at h
@@ -451,7 +457,7 @@ theorem qty_bfBase_rv : ∀ (e : Ast.Expr), bfBase e = true → ∀ {t : CType},
   | .member e false f, hb, t, h => by
     simp only [qty] at h
     repeat' split at h
-    all_goals first | (cases h; done) | (cases h; exact ⟨_, rfl⟩)
+    all_goals first | (cases h; done) | (cases h; exact .inl ⟨_, rfl⟩)
   | .member _ true _, hb, _, _ | .const _, hb, _, _ | .string _, hb, _, _
   | .unary .., hb, _, _ | .binary .., hb, _, _ | .cond .., hb, _, _
   | .assign .., hb, _, _ | .comma .., hb, _, _ | .call .., hb, _, _
@@ -467,8 +473,8 @@ theorem bfBase_lv {e : Ast.Expr} {ce : Cl} {arrow : Bool} {k : CompositeKind} {t
   cases ce with
   | lv t0 q0 => exact ⟨t0, q0, rfl⟩
   | rv t =>
-    obtain ⟨k', rfl⟩ := qty_bfBase_rv e hb hq
-    cases arrow <;> simp [Cl.base, Cl.vt] at hbase
+    rcases qty_bfBase_rv e hb hq with ⟨k', rfl⟩ | ⟨r, ps, rfl⟩ <;>
+      cases arrow <;> simp [Cl.base, Cl.vt] at hbase
 
 /-- The surface value of the bit-field `b` of the structure that `e`
 (`E.f`) or the pointer `e` (`E->f`) designates (§6.5.2.3p3, p4). -/

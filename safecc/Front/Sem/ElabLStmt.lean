@@ -2622,7 +2622,7 @@ theorem PAgrees.rebind {s : Elab.St} (h : PAgrees dm σ s ctx env) {x : String} 
     rw [key]; exact h.taken y t c p hy
   · show bindIds s.ids x b ≠ []
     cases hs : s.ids <;> simp [bindIds]
-  · show ∃ core p, (bindIds s.ids x b).findSome? (·.lookup y) = _ ∧ _
+  · show ∃ p, (bindIds s.ids x b).findSome? (·.lookup y) = _ ∧ _
     rw [key]; exact h.fn y g r ps hy
   · exact h.fnps y g r ps hy
 

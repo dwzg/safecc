@@ -1166,12 +1166,12 @@ structure PAgrees (dm : DataModel) (σ : PEnv) (s : Elab.St) (ctx : Ctx Stmt) (e
     s.tags.findSome? (·.lookup tg) = some { isEnum := false, kind := k, core := c }
   /-- The structure types have the layout `StructLayout` says. -/
   lay : ∀ tag ci, σ.tags.find? .struct tag = some ci → StructLayout s.dm σ.tags ci
-  /-- A function in scope is a core function with a prototype that
-  takes its arguments in registers, and does what `σ.call` says
-  (§6.5.2.2p5, p10, §6.7.6.3p1). -/
-  fn : ∀ x g r ps, σ.ids x = some (.fn g r ps) → ∃ core p,
-    s.ids.findSome? (·.lookup x) = some (.func core (.function r ps false)) ∧ ps.length ≤ 8 ∧
-      ctx.funPtrs.lookup core = some p ∧
+  /-- A function in scope is the core function of its name, with a
+  prototype, that takes its arguments in registers, and does what
+  `σ.call` says (§6.5.2.2p5, p10, §6.7.6.3p1). -/
+  fn : ∀ x g r ps, σ.ids x = some (.fn g r ps) → ∃ p,
+    s.ids.findSome? (·.lookup x) = some (.func g (.function r ps false)) ∧ ps.length ≤ 8 ∧
+      ctx.funPtrs.lookup g = some p ∧
       CallOk s.dm ctx (Elab.coreFunType r ps false) p r ps (σ.call g)
   /-- The parameters of a function in scope are of object types of the
   fragment (§6.7.6.3p4, §6.9.1p7). -/
