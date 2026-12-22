@@ -24,43 +24,44 @@ variable {dm : DataModel} {ec : String → Option Int}
 
 section
 variable (σ : PEnv) (cl : String → List SV → Mem → Except Err (Option SV × Mem))
+  (sg : String → Option (CType × List CType))
 
-theorem constFree_call {n : Nat} {t : CType} : constFree { σ with call := cl } n t = constFree σ n t := by
+theorem constFree_call {n : Nat} {t : CType} : constFree { σ with call := cl, sigs := sg } n t = constFree σ n t := by
   induction n generalizing t <;> cases t <;> simp [constFree, *]
 
-theorem castCl_call : castCl { σ with call := cl } = castCl σ := rfl
+theorem castCl_call : castCl { σ with call := cl, sigs := sg } = castCl σ := rfl
 
-theorem callCl_call : callCl { σ with call := cl } = callCl σ := rfl
+theorem callCl_call : callCl { σ with call := cl, sigs := sg } = callCl σ := rfl
 
-theorem vcallB_call : vcallB { σ with call := cl } = vcallB σ := rfl
+theorem vcallB_call : vcallB { σ with call := cl, sigs := sg } = vcallB σ := rfl
 
-theorem nullConst_call (e : Ast.Expr) : nullConst dm { σ with call := cl } e = nullConst dm σ e :=
-  nullConst_congr dm σ (σ' := { σ with call := cl }) (fun _ => rfl) rfl e
+theorem nullConst_call (e : Ast.Expr) : nullConst dm { σ with call := cl, sigs := sg } e = nullConst dm σ e :=
+  nullConst_congr dm σ (σ' := { σ with call := cl, sigs := sg }) (fun _ => rfl) rfl e
 
-theorem voidNull_call (e : Ast.Expr) : voidNull dm { σ with call := cl } e = voidNull dm σ e :=
-  voidNull_congr dm σ (σ' := { σ with call := cl }) (fun _ => rfl) rfl e
+theorem voidNull_call (e : Ast.Expr) : voidNull dm { σ with call := cl, sigs := sg } e = voidNull dm σ e :=
+  voidNull_congr dm σ (σ' := { σ with call := cl, sigs := sg }) (fun _ => rfl) rfl e
 
-theorem bfOf_call : bfOf dm { σ with call := cl } = bfOf dm σ := rfl
-theorem fnDes_call' : ∀ e, fnDes { σ with call := cl } e = fnDes σ e
+theorem bfOf_call : bfOf dm { σ with call := cl, sigs := sg } = bfOf dm σ := rfl
+theorem fnDes_call' : ∀ e, fnDes { σ with call := cl, sigs := sg } e = fnDes σ e
   | .ident _ => rfl
   | .paren e => by simp only [fnDes, fnDes_call' e]
   | .member .. | .const _ | .string _ | .unary .. | .binary .. | .cond .. | .assign ..
   | .comma .. | .call .. | .index .. | .postfix .. | .prefix .. | .cast .. | .sizeofE _
   | .sizeofT _ | .alignofT _ | .generic .. | .compound .. => rfl
-theorem fnDes_call : fnDes { σ with call := cl } = fnDes σ := funext (fnDes_call' σ cl)
-theorem member_call : ({ σ with call := cl } : PEnv).member? = σ.member? := member_congr rfl rfl rfl rfl
-theorem qbfAsg_call : qbfAsg dm { σ with call := cl } = qbfAsg dm σ := qbfAsg_congr rfl rfl rfl rfl rfl
+theorem fnDes_call : fnDes { σ with call := cl, sigs := sg } = fnDes σ := funext (fnDes_call' σ cl sg)
+theorem member_call : ({ σ with call := cl, sigs := sg } : PEnv).member? = σ.member? := member_congr rfl rfl rfl rfl
+theorem qbfAsg_call : qbfAsg dm { σ with call := cl, sigs := sg } = qbfAsg dm σ := qbfAsg_congr rfl rfl rfl rfl rfl
 
 theorem qty_lit_call {tn : Ast.TypeName} {x : Ast.Expr} {cm : Bool}
-    (ih : qty dm { σ with call := cl } x = qty dm σ x) :
-    qty dm { σ with call := cl } (.compound tn [.mk [] (.expr x)] cm) =
+    (ih : qty dm { σ with call := cl, sigs := sg } x = qty dm σ x) :
+    qty dm { σ with call := cl, sigs := sg } (.compound tn [.mk [] (.expr x)] cm) =
       qty dm σ (.compound tn [.mk [] (.expr x)] cm) := by
   simp only [qty, ih, nullConst_call]
   rfl
 
-theorem qty_call (e : Ast.Expr) : qty dm { σ with call := cl } e = qty dm σ e := by
+theorem qty_call (e : Ast.Expr) : qty dm { σ with call := cl, sigs := sg } e = qty dm σ e := by
   induction e using qty.induct (dm := dm) (σ := σ)
-    (motive_2 := fun as ts => qtyArgs dm { σ with call := cl } as ts = qtyArgs dm σ as ts) <;>
+    (motive_2 := fun as ts => qtyArgs dm { σ with call := cl, sigs := sg } as ts = qtyArgs dm σ as ts) <;>
     first
     -- a compound literal
     | (apply qty_lit_call; assumption)
@@ -79,12 +80,12 @@ theorem qty_call (e : Ast.Expr) : qty dm { σ with call := cl } e = qty dm σ e 
        all_goals try (rename_i h; exact (h _ _ _ _ rfl rfl rfl rfl).elim))
 
 theorem qtyArgs_call : ∀ (as : List Ast.Expr) (ts : List CType),
-    qtyArgs dm { σ with call := cl } as ts = qtyArgs dm σ as ts
+    qtyArgs dm { σ with call := cl, sigs := sg } as ts = qtyArgs dm σ as ts
   | [], [] => rfl
   | a :: as, t :: ts => by simp only [qtyArgs, qty_call, nullConst_call, qtyArgs_call as ts]
   | [], _ :: _ | _ :: _, [] => rfl
 
-theorem vcallOk_call' (e : Ast.Expr) : vcallOk dm { σ with call := cl } e = vcallOk dm σ e := by
+theorem vcallOk_call' (e : Ast.Expr) : vcallOk dm { σ with call := cl, sigs := sg } e = vcallOk dm σ e := by
   cases e with
   | call f args =>
     cases f with
@@ -92,41 +93,44 @@ theorem vcallOk_call' (e : Ast.Expr) : vcallOk dm { σ with call := cl } e = vca
     | _ => rfl
   | _ => rfl
 
-theorem peffOk_call : peffOk dm { σ with call := cl } = peffOk dm σ := by
+theorem peffOk_call : peffOk dm { σ with call := cl, sigs := sg } = peffOk dm σ := by
   funext e; simp [peffOk, discOk, qty_call, vcallOk_call']
 
-theorem pcondOk_call : pcondOk dm { σ with call := cl } = pcondOk dm σ := by
+theorem pcondOk_call : pcondOk dm { σ with call := cl, sigs := sg } = pcondOk dm σ := by
   funext e; simp [pcondOk, qty_call]
 
 theorem linitOk_call {t : CType} {e : Ast.Expr} :
-    linitOk dm { σ with call := cl } t e = linitOk dm σ t e := by
+    linitOk dm { σ with call := cl, sigs := sg } t e = linitOk dm σ t e := by
   simp [linitOk, qty_call, nullConst_call]
 
 theorem linitIOk_call {t : CType} {i : Ast.Init} :
-    linitIOk dm { σ with call := cl } t i = linitIOk dm σ t i := by
+    linitIOk dm { σ with call := cl, sigs := sg } t i = linitIOk dm σ t i := by
   cases i with
-  | expr e => exact linitOk_call σ cl
+  | expr e => exact linitOk_call σ cl sg
   | list items b =>
-    have e : lok dm { σ with call := cl } = lok dm σ := by
-      funext t e; simp only [lok, linitOk_call σ cl]
+    have e : lok dm { σ with call := cl, sigs := sg } = lok dm σ := by
+      funext t e; simp only [lok, linitOk_call σ cl sg]
     simp only [linitIOk, e]
     rfl
 end
 
-theorem bind_call (σ : PEnv) (cl : String → List SV → Mem → Except Err (Option SV × Mem)) (x : String)
-    (d : PDen) : ({ σ with call := cl } : PEnv).bind x d = { σ.bind x d with call := cl } := rfl
+theorem bind_call (σ : PEnv) (cl : String → List SV → Mem → Except Err (Option SV × Mem))
+    {sg : String → Option (CType × List CType)} (x : String)
+    (d : PDen) : ({ σ with call := cl, sigs := sg } : PEnv).bind x d = { σ.bind x d with call := cl, sigs := sg } := rfl
 
-theorem tagsS_withCall (cl : String → List SV → Mem → Except Err (Option SV × Mem)) (σ : PEnv)
-    (st : Ast.Stmt) : tagsS dm { σ with call := cl } st = { tagsS dm σ st with call := cl } := by
-  rw [show ({ σ with call := cl } : PEnv) = ({ σ with call := cl } : PEnv).withTy σ from rfl,
+theorem tagsS_withCall (cl : String → List SV → Mem → Except Err (Option SV × Mem))
+    {sg : String → Option (CType × List CType)} (σ : PEnv)
+    (st : Ast.Stmt) : tagsS dm { σ with call := cl, sigs := sg } st = { tagsS dm σ st with call := cl, sigs := sg } := by
+  rw [show ({ σ with call := cl, sigs := sg } : PEnv) = ({ σ with call := cl, sigs := sg } : PEnv).withTy σ from rfl,
     tagsS_withTy, tagsS_eq dm σ st]
   rfl
 
-theorem ltagItem_call (cl : String → List SV → Mem → Except Err (Option SV × Mem)) (σ : PEnv)
-    (d : Ast.Decl) : ltagItem dm { σ with call := cl } d =
-      (ltagItem dm σ d).map fun r => ({ r.1 with call := cl }, r.2) := by
-  rw [show ({ σ with call := cl } : PEnv) = ({ σ with call := cl } : PEnv).withTy σ from rfl,
-    ltagItem_withTy dm { σ with call := cl } σ d rfl]
+theorem ltagItem_call (cl : String → List SV → Mem → Except Err (Option SV × Mem))
+    {sg : String → Option (CType × List CType)} (σ : PEnv)
+    (d : Ast.Decl) : ltagItem dm { σ with call := cl, sigs := sg } d =
+      (ltagItem dm σ d).map fun r => ({ r.1 with call := cl, sigs := sg }, r.2) := by
+  rw [show ({ σ with call := cl, sigs := sg } : PEnv) = ({ σ with call := cl, sigs := sg } : PEnv).withTy σ from rfl,
+    ltagItem_withTy dm { σ with call := cl, sigs := sg } σ d rfl]
   rcases h : ltagItem dm σ d with _ | ⟨σ1, o⟩
   · rfl
   · simp only [Option.map_some]
@@ -135,14 +139,15 @@ theorem ltagItem_call (cl : String → List SV → Mem → Except Err (Option SV
 
 /-- The enumeration constants an enumeration declares do not depend on
 what calls mean. -/
-theorem lenumerators_call (cl : String → List SV → Mem → Except Err (Option SV × Mem)) :
+theorem lenumerators_call (cl : String → List SV → Mem → Except Err (Option SV × Mem))
+    {sg : String → Option (CType × List CType)} :
     ∀ (σ : PEnv) (items : List Ast.Enumerator) (n : Int),
-      lenumerators dm { σ with call := cl } items n =
-        (lenumerators dm σ items n).map fun r => { r with call := cl }
+      lenumerators dm { σ with call := cl, sigs := sg } items n =
+        (lenumerators dm σ items n).map fun r => { r with call := cl, sigs := sg }
   | σ, [], n => rfl
   | σ, .mk x v :: rest, n => by
-    have hi : ∀ e, iceVal dm { σ with call := cl } e = iceVal dm σ e := fun e =>
-      iceVal_congr dm σ (σ' := { σ with call := cl }) (fun _ => rfl) rfl e
+    have hi : ∀ e, iceVal dm { σ with call := cl, sigs := sg } e = iceVal dm σ e := fun e =>
+      iceVal_congr dm σ (σ' := { σ with call := cl, sigs := sg }) (fun _ => rfl) rfl e
     simp only [lenumerators, hi]
     split
     · split
@@ -150,33 +155,37 @@ theorem lenumerators_call (cl : String → List SV → Mem → Except Err (Optio
       · rfl
     · rfl
 
-theorem ltdefDecl_call (cl : String → List SV → Mem → Except Err (Option SV × Mem)) (σ : PEnv)
-    (d : Ast.Decl) : ltdefDecl dm { σ with call := cl } d =
-      (ltdefDecl dm σ d).map fun r => { r with call := cl } := by
+theorem ltdefDecl_call (cl : String → List SV → Mem → Except Err (Option SV × Mem))
+    {sg : String → Option (CType × List CType)} (σ : PEnv)
+    (d : Ast.Decl) : ltdefDecl dm { σ with call := cl, sigs := sg } d =
+      (ltdefDecl dm σ d).map fun r => { r with call := cl, sigs := sg } := by
   unfold ltdefDecl
-  rw [show ltdef dm { σ with call := cl } d = ltdef dm σ d by unfold ltdef; rfl]
+  rw [show ltdef dm { σ with call := cl, sigs := sg } d = ltdef dm σ d by unfold ltdef; rfl]
   rcases ltdef dm σ d with _ | ⟨x, t, c⟩ <;> rfl
 
-theorem lenumDecl_call (cl : String → List SV → Mem → Except Err (Option SV × Mem)) (σ : PEnv)
-    (d : Ast.Decl) : lenumDecl dm { σ with call := cl } d =
-      (lenumDecl dm σ d).map fun r => { r with call := cl } := by
+theorem lenumDecl_call (cl : String → List SV → Mem → Except Err (Option SV × Mem))
+    {sg : String → Option (CType × List CType)} (σ : PEnv)
+    (d : Ast.Decl) : lenumDecl dm { σ with call := cl, sigs := sg } d =
+      (lenumDecl dm σ d).map fun r => { r with call := cl, sigs := sg } := by
   unfold lenumDecl
   split
   · rename_i o _ _
-    rw [show ({ σ with call := cl } : PEnv).enumTag o = { σ.enumTag o with call := cl } by
+    rw [show ({ σ with call := cl, sigs := sg } : PEnv).enumTag o = { σ.enumTag o with call := cl, sigs := sg } by
       cases o <;> rfl]
     exact lenumerators_call cl _ _ 0
   · rfl
 
-theorem lswOk_call (cl : String → List SV → Mem → Except Err (Option SV × Mem)) (σ : PEnv)
-    (c : Ast.Expr) (b : Ast.Stmt) : lswOk dm { σ with call := cl } c b = lswOk dm σ c b := by
+theorem lswOk_call (cl : String → List SV → Mem → Except Err (Option SV × Mem))
+    {sg : String → Option (CType × List CType)} (σ : PEnv)
+    (c : Ast.Expr) (b : Ast.Stmt) : lswOk dm { σ with call := cl, sigs := sg } c b = lswOk dm σ c b := by
   simp only [lswOk, swKind, qty_call]; rfl
 
 mutual
 /-- Whether a statement is of the fragment does not depend on what
 calls mean. -/
-theorem lstmtOk_call (cl : String → List SV → Mem → Except Err (Option SV × Mem)) :
-    ∀ (σ : PEnv) (st : Ast.Stmt), lstmtOk dm { σ with call := cl } st = lstmtOk dm σ st
+theorem lstmtOk_call (cl : String → List SV → Mem → Except Err (Option SV × Mem))
+    {sg : String → Option (CType × List CType)} :
+    ∀ (σ : PEnv) (st : Ast.Stmt), lstmtOk dm { σ with call := cl, sigs := sg } st = lstmtOk dm σ st
   | σ, .expr none | σ, .break | σ, .continue | σ, .goto _ | σ, .return none => by simp [lstmtOk]
   | σ, .expr (some e) => by simp [lstmtOk, peffOk, discOk, qty_call, vcallOk_call']
   | σ, .return (some e) => by simp [lstmtOk, retOk, qty_call, nullConst_call]
@@ -193,7 +202,7 @@ theorem lstmtOk_call (cl : String → List SV → Mem → Except Err (Option SV 
     simp [lstmtOk, pcondOk_call, peffOk_call, lstmtOk_call cl σ b]
   | σ, .compound items => by
     simp only [lstmtOk]
-    rw [show ({ σ with call := cl } : PEnv).enter = { σ.enter with call := cl } from rfl,
+    rw [show ({ σ with call := cl, sigs := sg } : PEnv).enter = { σ.enter with call := cl, sigs := sg } from rfl,
       litemsOk_call cl σ.enter items]
   | σ, .labeled _ b => by simp [lstmtOk, lstmtOk_call cl σ b]
   | σ, .default b => by simp [lstmtOk, lstmtOk_call cl σ b]
@@ -201,15 +210,15 @@ theorem lstmtOk_call (cl : String → List SV → Mem → Except Err (Option SV 
   | σ, .switch c b => by simp [lstmtOk, swKind, qty_call, lstmtOk_call cl σ b, lswOk_call]
   | σ, .forDecl d c st b => by
     simp only [lstmtOk]
-    rw [show ({ σ with call := cl } : PEnv).ecs = σ.ecs from rfl,
-      show ({ σ with call := cl } : PEnv).tds = σ.tds from rfl]
-    rw [show ({ σ with call := cl } : PEnv).enter = { σ.enter with call := cl } from rfl]
+    rw [show ({ σ with call := cl, sigs := sg } : PEnv).ecs = σ.ecs from rfl,
+      show ({ σ with call := cl, sigs := sg } : PEnv).tds = σ.tds from rfl]
+    rw [show ({ σ with call := cl, sigs := sg } : PEnv).enter = { σ.enter with call := cl, sigs := sg } from rfl]
     split
     · rename_i x t k h
       rw [bind_call, pcondOk_call, peffOk_call, lstmtOk_call cl _ b]
       rfl
     · rename_i x t k e h
-      rw [show ({ σ with call := cl } : PEnv).ecsIn x = σ.ecsIn x from rfl,
+      rw [show ({ σ with call := cl, sigs := sg } : PEnv).ecsIn x = σ.ecsIn x from rfl,
         bind_call σ.enter cl x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some e)) k default),
         bind_call σ.enter cl x (.obj t k default),
         pcondOk_call, peffOk_call, linitIOk_call, lstmtOk_call cl _ b]
@@ -218,23 +227,24 @@ theorem lstmtOk_call (cl : String → List SV → Mem → Except Err (Option SV 
 
 /-- Whether block items are of the fragment does not depend on what
 calls mean. -/
-theorem litemsOk_call (cl : String → List SV → Mem → Except Err (Option SV × Mem)) :
-    ∀ (σ : PEnv) (items : List Ast.BlockItem), litemsOk dm { σ with call := cl } items = litemsOk dm σ items
+theorem litemsOk_call (cl : String → List SV → Mem → Except Err (Option SV × Mem))
+    {sg : String → Option (CType × List CType)} :
+    ∀ (σ : PEnv) (items : List Ast.BlockItem), litemsOk dm { σ with call := cl, sigs := sg } items = litemsOk dm σ items
   | σ, [] => rfl
   | σ, .stmt _ s :: rest => by
     simp only [litemsOk]
     rw [tagsS_withCall, lstmtOk_call cl σ s, litemsOk_call cl (tagsS dm σ s) rest]
   | σ, .decl _ d :: rest => by
     simp only [litemsOk]
-    rw [show ({ σ with call := cl } : PEnv).ecs = σ.ecs from rfl,
-      show ({ σ with call := cl } : PEnv).tds = σ.tds from rfl]
+    rw [show ({ σ with call := cl, sigs := sg } : PEnv).ecs = σ.ecs from rfl,
+      show ({ σ with call := cl, sigs := sg } : PEnv).tds = σ.tds from rfl]
     congr 1
     split
     · rename_i x t c h
       rw [bind_call, litemsOk_call cl _ rest]
       rfl
     · rename_i x t c e h
-      rw [show ({ σ with call := cl } : PEnv).ecsIn x = σ.ecsIn x from rfl,
+      rw [show ({ σ with call := cl, sigs := sg } : PEnv).ecsIn x = σ.ecsIn x from rfl,
         bind_call σ cl x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some e)) c default), bind_call σ cl x (.obj t c default),
         litemsOk_call cl _ rest, linitIOk_call]
       rfl
@@ -255,7 +265,7 @@ theorem litemsOk_call (cl : String → List SV → Mem → Except Err (Option SV
         rw [bind_call, litemsOk_call cl _ rest]
         rfl
       · simp only [Option.map_some]
-        rw [show ({ σ1 with call := cl } : PEnv).ecsIn x = σ1.ecsIn x from rfl,
+        rw [show ({ σ1 with call := cl, sigs := sg } : PEnv).ecsIn x = σ1.ecsIn x from rfl,
           bind_call σ1 cl x (.obj (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t (some e)) c default),
           bind_call σ1 cl x (.obj t c default), litemsOk_call cl _ rest, linitIOk_call]
         rfl
@@ -1339,9 +1349,10 @@ theorem ParamsRun.pagrees {ctx : Ctx Stmt} {env : C.Env} : ∀ {l : List (String
   | (_, _) :: _, _, (_, _) :: _, _, _, [], h, _, hp => hp.elim
   | [], _, _ :: _, _, _, _, h, _, _ | _ :: _, _, [], _, _, _, h, _, _ => h.elim
 
-theorem bindParams_call (cl : String → List SV → Mem → Except Err (Option SV × Mem)) :
+theorem bindParams_call (cl : String → List SV → Mem → Except Err (Option SV × Mem))
+    {sg : String → Option (CType × List CType)} :
     ∀ (σ : PEnv) (l : List (String × CType)) (qs : List Pointer),
-    bindParams { σ with call := cl } l qs = { bindParams σ l qs with call := cl }
+    bindParams { σ with call := cl, sigs := sg } l qs = { bindParams σ l qs with call := cl, sigs := sg }
   | _, [], _ => rfl
   | _, _ :: _, [] => rfl
   | σ, (x, t) :: l, q :: qs => bindParams_call cl (σ.bind x (.obj t false q)) l qs
@@ -1353,11 +1364,12 @@ theorem bindParams_withTy : ∀ (σ τ : PEnv) (l : List (String × CType)) (qs 
   | σ, τ, (x, t) :: l, q :: qs => bindParams_withTy (σ.bind x (.obj t false q)) τ l qs
 
 theorem tagsI_enter_ret_call (σ : PEnv) (r : CType)
-    (cl : String → List SV → Mem → Except Err (Option SV × Mem)) (items : List Ast.BlockItem) :
-    (tagsI dm ({ σ with ret := r, call := cl } : PEnv).enter items).tags =
+    (cl : String → List SV → Mem → Except Err (Option SV × Mem))
+    {sg : String → Option (CType × List CType)} (items : List Ast.BlockItem) :
+    (tagsI dm ({ σ with ret := r, call := cl, sigs := sg } : PEnv).enter items).tags =
       (tagsI dm σ.enter items).tags := by
-  rw [show ({ σ with ret := r, call := cl } : PEnv).enter =
-    ({ σ with ret := r, call := cl } : PEnv).enter.withTy σ.enter from rfl, tagsI_withTy]
+  rw [show ({ σ with ret := r, call := cl, sigs := sg } : PEnv).enter =
+    ({ σ with ret := r, call := cl, sigs := sg } : PEnv).enter.withTy σ.enter from rfl, tagsI_withTy]
   rfl
 
 /-- The parameters as a block is entered: no tag is declared in it yet. -/
@@ -1383,12 +1395,13 @@ theorem bindParams_cq (σ : PEnv) (l : List (String × CType)) (qs : List Pointe
 /-- The structure and union types the body of a function declares, with
 its parameters in scope, are those it declares without them. -/
 theorem tagsI_params (σ : PEnv) (r : CType) (cl : String → List SV → Mem → Except Err (Option SV × Mem))
+    {sg : String → Option (CType × List CType)}
     (l : List (String × CType)) (qs : List Pointer) (items : List Ast.BlockItem) :
-    tagsI dm (bindParams { σ with ret := r, call := cl } l qs).enter items =
-      (bindParams { σ with ret := r, call := cl } l qs).enter.withTy (tagsI dm σ.enter items) := by
+    tagsI dm (bindParams { σ with ret := r, call := cl, sigs := sg } l qs).enter items =
+      (bindParams { σ with ret := r, call := cl, sigs := sg } l qs).enter.withTy (tagsI dm σ.enter items) := by
   rw [bindParams_enter, tagsI_withTy,
-    show ({ σ with ret := r, call := cl } : PEnv).enter =
-      ({ σ with ret := r, call := cl } : PEnv).enter.withTy σ.enter from rfl, tagsI_withTy]
+    show ({ σ with ret := r, call := cl, sigs := sg } : PEnv).enter =
+      ({ σ with ret := r, call := cl, sigs := sg } : PEnv).enter.withTy σ.enter from rfl, tagsI_withTy]
   rfl
 
 theorem PEnv.erase_bind' (σ : PEnv) (x : String) (d : PDen) :
@@ -1413,9 +1426,10 @@ theorem bindParams_erase : ∀ (σ1 σ2 : PEnv) (l : List (String × CType)) (qs
 fragment wherever its parameters are and whatever the calls in it mean. -/
 theorem litemsOk_params {σ : PEnv} {l : List (String × CType)} {qs : List Pointer}
     {body : List Ast.BlockItem} (cl : String → List SV → Mem → Except Err (Option SV × Mem))
+    {sg : String → Option (CType × List CType)}
     (hl : qs.length = l.length)
     (h : litemsOk dm (l.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 false default)) σ) body = true) :
-    litemsOk dm (bindParams { σ with call := cl } l qs) body = true := by
+    litemsOk dm (bindParams { σ with call := cl, sigs := sg } l qs) body = true := by
   rw [bindParams_call, litemsOk_call, ← litemsOk_erase, bindParams_erase σ σ l qs rfl hl,
     litemsOk_erase]
   exact h
@@ -1469,24 +1483,25 @@ its body too (§6.2.1p4: its scope begins after its declarator). -/
 theorem funSt_pagrees {ctx : Ctx Stmt} {σ0 : PEnv} {s0 : Elab.St} {x g : String} {c : Ident}
     {ret : CType} {tys : List CType} {lk : List (String × Ident × Bool)} {fs : Array FunSig}
     {body : List Ast.BlockItem} {call' : String → List SV → Mem → Except Err (Option SV × Mem)}
-    {p : Pointer} (ha : PAgrees dm { σ0 with call := call' } s0 ctx []) (hfo : FileObjs σ0 s0)
+    {sg : String → Option (CType × List CType)}
+    {p : Pointer} (ha : PAgrees dm { σ0 with call := call', sigs := sg } s0 ctx []) (hfo : FileObjs σ0 s0)
     (hfs : ∀ n, s0.funSigs.any (·.name == n) = true → fs.any (·.name == n) = true)
     (hlen : tys.length ≤ 8) (htys : ∀ t ∈ tys, objTy σ0.tags t = true)
     (hp : ctx.funPtrs.lookup c = some p) (hcg : c = g)
     (hcall : CallOk s0.dm ctx (coreFunType ret tys false) p ret tys (call' g)) :
-    PAgrees dm { σ0.bind x (.fn g ret tys) with ret := ret, call := call' }
+    PAgrees dm { σ0.bind x (.fn g ret tys) with ret := ret, call := call', sigs := sg }
       (FunSt s0 x c lk fs ret tys body) ctx [] := by
   have hid := funSt_ids ha.scope x c lk fs ret tys body
-  have hb : ∀ y, ({ σ0.bind x (.fn g ret tys) with ret := ret, call := call' } : PEnv).ids y =
+  have hb : ∀ y, ({ σ0.bind x (.fn g ret tys) with ret := ret, call := call', sigs := sg } : PEnv).ids y =
       if y = x then some (.fn g ret tys) else σ0.ids y := fun _ => rfl
   refine ⟨ha.dm, ha.guard, fun y t c' p' hy => ?_, fun y v hy => ?_, ha.tenv, ha.ctenv, ha.pos,
     ha.bits, ha.bitsOk, ha.bitsIn, ha.flex, ha.quals, rfl, fun y t c' p' hy => ?_, List.cons_ne_nil _ _,
     fun tg k c' h' => ha.stag tg k c' h', ha.lay, fun y g' r ps hy => ?_, fun y g' r ps hy => ?_,
-    ha.cnt, ha.comps, ha.impl, ha.complete, ha.qdef, fun y t c' hy => ?_⟩
+    ha.cnt, ha.comps, ha.impl, ha.complete, ha.qdef, fun y t c' hy => ?_, ha.sigs⟩
   rotate_right
   · by_cases hyx : y = x
     · subst hyx; simp [PEnv.tds, PEnv.bind] at hy
-    · have e : ({ σ0.bind x (.fn g ret tys) with ret := ret, call := call' } : PEnv).tds y =
+    · have e : ({ σ0.bind x (.fn g ret tys) with ret := ret, call := call', sigs := sg } : PEnv).tds y =
           σ0.tds y := by simp [PEnv.tds, PEnv.bind, hyx]
       rw [e] at hy
       rw [hid]; simp only [hyx, ↓reduceIte]
@@ -1551,8 +1566,9 @@ theorem elabFun_ok (hs : PSane dm) (hfp : FnPtrElab) {specs : List Ast.Spec} {d 
     (he : elabFun specs d [] body s0 = .ok ((), s1)) :
     ∃ c fd, s1.funs.back? = some fd ∧ fd.name = c ∧ fd.ret = ret ∧
       fd.params.map (·.2) = params.map (·.2) ∧ (fd.params.map (·.1)).Nodup ∧
-      ∀ (ctx : Ctx Stmt) (call' : String → List SV → Mem → Except Err (Option SV × Mem)) (p : Pointer),
-        ctx.dm = dm → PAgrees dm { σ0 with call := call' } s0 ctx [] → FileObjs σ0 s0 →
+      ∀ (ctx : Ctx Stmt) (call' : String → List SV → Mem → Except Err (Option SV × Mem))
+        (sg : String → Option (CType × List CType)) (p : Pointer),
+        ctx.dm = dm → PAgrees dm { σ0 with call := call', sigs := sg } s0 ctx [] → FileObjs σ0 s0 →
         TExt (tagsS dm (σ0.bind x (.fn g ret (params.map (·.2)))) (.compound body)).tags ctx.tenv →
         ctx.funPtrs.lookup c = some p → c = g →
         CallOk s0.dm ctx (coreFunType ret (params.map (·.2)) false) p ret (params.map (·.2))
@@ -1564,7 +1580,7 @@ theorem elabFun_ok (hs : PSane dm) (hfp : FnPtrElab) {specs : List Ast.Spec} {d 
               ret := ret
               params := params
               body := body
-              frame := frame } call' qs)
+              frame := frame } sg call' qs)
             .int ctx (benv fd.params qs []) fd.body (.compound body) := by
   obtain ⟨ptrs, pps, t0, rfl, hb, hpt, hps, rfl⟩ := lfunDecl_some hd
   obtain ⟨hid, -⟩ := lparams_identList hsh hps
@@ -1656,7 +1672,7 @@ theorem elabFun_ok (hs : PSane dm) (hfp : FnPtrElab) {specs : List Ast.Spec} {d 
     obtain ⟨c, lk, fs, ps, u9, i9, r9, cn, css, sQ, hfs, hpr, h9, hids, fd, hfd, hn, hr, hp, hbody⟩ := key
     obtain ⟨hty, hnd, hfr, htl, hlen'⟩ := hpr.props (List.cons_ne_nil _ _)
     refine ⟨c, fd, hfd, hn, hr, by rw [hp, hty], by rw [hp]; exact hnd,
-      fun ctx call' p hc ha hfo htb hcp hcg hcall => ?_⟩
+      fun ctx call' sg p hc ha hfo htb hcp hcg hcall => ?_⟩
     have hok0' := hok
     simp only [lfunOk, Bool.and_eq_true, decide_eq_true_eq] at hok
     obtain ⟨⟨⟨⟨-, hlen⟩, -⟩, -⟩, hokb⟩ := hok
@@ -1669,15 +1685,15 @@ theorem elabFun_ok (hs : PSane dm) (hfp : FnPtrElab) {specs : List Ast.Spec} {d 
     have main : ∀ qs : List Pointer, qs.length = params.length →
         litemsOk dm (bindParams { σ0.bind x (.fn g (ptrDecl (t0, false) ptrs).1 (params.map (·.2))) with
           ret := (ptrDecl (t0, false) ptrs).1
-          call := call' } params qs).enter body = true ∧
+          call := call', sigs := sg } params qs).enter body = true ∧
         PAgrees dm (bindParams { σ0.bind x (.fn g (ptrDecl (t0, false) ptrs).1 (params.map (·.2))) with
           ret := (ptrDecl (t0, false) ptrs).1
-          call := call' } params qs).enter
+          call := call', sigs := sg } params qs).enter
           { FunSt sb x c lk fs (ptrDecl (t0, false) ptrs).1 (params.map (·.2)) body with
             used := u9, ids := i9, registers := r9, counts := cn } ctx (benv ps qs []) ∧
         TExt (tagsI dm (bindParams { σ0.bind x (.fn g (ptrDecl (t0, false) ptrs).1 (params.map (·.2))) with
           ret := (ptrDecl (t0, false) ptrs).1
-          call := call' } params qs).enter body).tags ctx.tenv := by
+          call := call', sigs := sg } params qs).enter body).tags ctx.tenv := by
       intro qs hl
       refine ⟨?_, ((hpr.pagrees (ha0.fresh hfr qs) ?_).enter).counts cn, ?_⟩
       · rw [bindParams_enter, ← bindParams_withTy]

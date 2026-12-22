@@ -1284,7 +1284,7 @@ def mainRet (src : String) : Option Int :=
       | some (m1, ps) =>
         match lstores dm f.σ (f.params.map (·.2)) ps args m1, f.body with
         | .ok m2, [.stmt _ (.return (some e))] =>
-          match qval dm (f.env (fun _ _ _ => .error .unseq) ps) m2 e with
+          match qval dm (f.env (fun _ => none) (fun _ _ _ => .error .unseq) ps) m2 e with
           | .ok (v, _, _) => some (retConv dm f.ret v).toInt
           | .error _ => none
         | _, _ => none
@@ -1485,7 +1485,7 @@ example : (LProg.ofList [("main", mainEmpty)] 0).Returns dm default (Mem.empty 6
 -- with `return`
 example (call : String → List SV → Mem → Except Err (Option SV × Mem)) (f : LFun) (vs : List SV)
     (m m' : Mem) (v : SV) (h : LCall dm (LProg.ofList [] 0) call "f" f vs m (some v) m') :
-    ∃ ps m2 m3, LRun dm (f.env call ps) m2 (.compound f.body) none
+    ∃ ps m2 m3, LRun dm (f.env (LProg.ofList [] 0).sigs call ps) m2 (.compound f.body) none
       (.jump (.ret (some (f.ret, v))) m3) := by
   obtain ⟨-, -, ps, m2, m3, -, -, ⟨w, hw, -, hr⟩ | ⟨he, -⟩ | ⟨he, -⟩, -⟩ := h
   · cases hw; exact ⟨ps, m2, m3, hr⟩
@@ -4021,5 +4021,45 @@ def bothReject (src : String) : Bool := lunitOf src == none && !elabOk src
 #guard lunitOf "enum { A = 3 }; _Static_assert(A - 3, \"no\"); int main(void) { return 0; }" == none
 #guard lunitOf "int x = 1; _Static_assert(x, \"x\"); int main(void) { return 0; }" == none
 #guard coreRun "int x = 1; _Static_assert(x, \"x\"); int main(void) { return 0; }" == none
+
+/-! ## Calls through pointers to functions (§6.5.2.2p1, p9) -/
+
+-- a parameter of a pointer-to-function type is called (§6.5.2.2p1), passed
+-- on and assigned; a call of a function returning `void` through it is a
+-- void expression (§6.5.2.2p5, §6.3.2.2p1)
+def fnPtrCalls : String := "static int twice(int x) { return 2 * x; }
+static int inc(int x) { return x + 1; }
+static int apply(int (*f)(int), int x) { return f(x); }
+static int fold(int (*f)(int), int n, int acc) {
+  return n > 0 ? fold(f, n - 1, apply(f, acc)) : acc;
+}
+static void set(int *p, int v) { *p = v; }
+static int store(void (*put)(int *, int), int v) {
+  int x = 0;
+  put(&x, v);
+  (void)put(&x, x + 1), x++;
+  return x;
+}
+static int pick(int (*f)(int), int y) { if (y > 3) f = inc; return f(y); }
+int main(void) {
+  int r = apply(twice, 5) + apply(&inc, 1);
+  r += fold(twice, 4, 1);
+  r += store(set, 7);
+  return r + pick(twice, 5) + pick(twice, 1);
+}"
+#guard lunitOf fnPtrCalls == some ["twice", "inc", "apply", "fold", "set", "store", "pick", "main"]
+#guard coreRun fnPtrCalls == some 45
+-- the pointer is read unsequenced with the arguments (§6.5.2.2p10)
+#guard lunitOf "int g(int a) { return a + 1; } int h(int (*f)(int), int y) { return f(f(y)) + (f(y), 1); } int main(void) { return h(g, 2); }" ==
+  some ["g", "h", "main"]
+#guard coreRun "int g(int a) { return a + 1; } int h(int (*f)(int), int y) { return f(f(y)) + (f(y), 1); } int main(void) { return h(g, 2); }" ==
+  some 5
+-- arguments that cannot be passed to the parameters (§6.5.2.2p2)
+#guard lunitOf "int g(int a) { return a; } int h(int (*f)(int)) { return f(1, 2); } int main(void) { return h(g); }" == none
+-- a pointer converted to another function type, through which a call
+-- would be undefined (§6.5.2.2p9), is outside
+#guard lunitOf "int g(long a) { return a; } int h(int (*f)(int)) { return f(1); } int main(void) { return h((int (*)(int))g); }" == none
+-- a function designator `*f` is not an expression of the fragment yet
+#guard lunitOf "int g(int a) { return a; } int h(int (*f)(int)) { return (*f)(1); } int main(void) { return h(g); }" == none
 
 end SemTests

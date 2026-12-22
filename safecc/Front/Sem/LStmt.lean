@@ -1767,7 +1767,7 @@ theorem ldefine_some {blk : Bool} {σ σ1 : PEnv} {u : Bool} {tag : Option Strin
     ∃ σ0 y c σ' ms, lfields dm blk σ0 members = some (σ', ms) ∧
       σ'.defCore dm (if u then .union else .struct) y c ms = some σ1 ∧
       σ0.ids = σ.ids ∧ σ0.ret = σ.ret ∧ σ0.call = σ.call ∧ σ0.tags = σ.tags ∧ σ0.cq = σ.cq ∧
-      σ0.bits = σ.bits ∧ σ.ntag ≤ σ0.ntag ∧ y = tagOf tag := by
+      σ0.bits = σ.bits ∧ σ.ntag ≤ σ0.ntag ∧ y = tagOf tag ∧ σ0.sigs = σ.sigs := by
   cases tag with
   | some x =>
     cases blk
@@ -1775,7 +1775,7 @@ theorem ldefine_some {blk : Bool} {σ σ1 : PEnv} {u : Bool} {tag : Option Strin
       split at h
       · split at h
         · rename_i σ' ms hf
-          exact ⟨_, _, _, σ', ms, hf, h, rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, rfl⟩
+          exact ⟨_, _, _, σ', ms, hf, h, rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, rfl, rfl⟩
         · cases h
       · cases h
     · simp only [ldefine, ↓reduceIte] at h
@@ -1783,13 +1783,13 @@ theorem ldefine_some {blk : Bool} {σ σ1 : PEnv} {u : Bool} {tag : Option Strin
       · cases h
       · split at h
         · rename_i σ' ms hf
-          exact ⟨_, _, _, σ', ms, hf, h, rfl, rfl, rfl, rfl, rfl, rfl, by simp [PEnv.openTag], rfl⟩
+          exact ⟨_, _, _, σ', ms, hf, h, rfl, rfl, rfl, rfl, rfl, rfl, by simp [PEnv.openTag], rfl, rfl⟩
         · cases h
   | none =>
     unfold ldefine at h
     split at h
     · rename_i σ' ms hf
-      exact ⟨_, _, _, σ', ms, hf, h, rfl, rfl, rfl, rfl, rfl, rfl, by simp [PEnv.openTag], rfl⟩
+      exact ⟨_, _, _, σ', ms, hf, h, rfl, rfl, rfl, rfl, rfl, rfl, by simp [PEnv.openTag], rfl, rfl⟩
     · cases h
 
 mutual
@@ -1797,20 +1797,20 @@ mutual
 (§6.7.2.3p6), even with the types its members define. -/
 theorem ldefine_ids : ∀ {blk : Bool} {σ σ1 : PEnv} {u : Bool} {tag : Option String}
     {members : List Ast.StructDecl}, ldefine dm blk σ u tag members = some σ1 →
-    σ1.ids = σ.ids ∧ σ1.ret = σ.ret ∧ σ1.call = σ.call
+    σ1.ids = σ.ids ∧ σ1.ret = σ.ret ∧ σ1.call = σ.call ∧ σ1.sigs = σ.sigs
   | blk, σ, σ1, u, tag, members, h => by
-    obtain ⟨σ0, y, c, σ', ms, hf, hd, h1, h2, h3, -⟩ := ldefine_some h
+    obtain ⟨σ0, y, c, σ', ms, hf, hd, h1, h2, h3, -, -, -, -, -, h4⟩ := ldefine_some h
     obtain ⟨_, _, _, p, E, _, _, rfl⟩ := defCore_some hd
     have := lfields_ids hf
-    exact ⟨this.1.trans h1, this.2.1.trans h2, this.2.2.trans h3⟩
+    exact ⟨this.1.trans h1, this.2.1.trans h2, this.2.2.1.trans h3, this.2.2.2.trans h4⟩
 
 theorem lfields_ids : ∀ {blk : Bool} {σ σ2 : PEnv} {members : List Ast.StructDecl}
     {ms : List LMem}, lfields dm blk σ members = some (σ2, ms) →
-    σ2.ids = σ.ids ∧ σ2.ret = σ.ret ∧ σ2.call = σ.call
+    σ2.ids = σ.ids ∧ σ2.ret = σ.ret ∧ σ2.call = σ.call ∧ σ2.sigs = σ.sigs
   | blk, σ, σ2, [], ms, h => by
     simp only [lfields, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
-    exact ⟨rfl, rfl, rfl⟩
+    exact ⟨rfl, rfl, rfl, rfl⟩
   | blk, σ, σ2, d :: rest, ms, h => by
     obtain ⟨σ1, m, ms', hs, hr, -⟩ := lfields_cons h
     have h2 := lfields_ids hr
@@ -1818,7 +1818,8 @@ theorem lfields_ids : ∀ {blk : Bool} {σ σ2 : PEnv} {members : List Ast.Struc
     rcases hd with ⟨rfl, -⟩ | ⟨u, tag, members, ds, rfl, h1, -⟩
     · exact h2
     · have h1' := ldefine_ids h1
-      exact ⟨h2.1.trans h1'.1, h2.2.1.trans h1'.2.1, h2.2.2.trans h1'.2.2⟩
+      exact ⟨h2.1.trans h1'.1, h2.2.1.trans h1'.2.1, h2.2.2.1.trans h1'.2.2.1,
+        h2.2.2.2.trans h1'.2.2.2⟩
 end
 
 /-- Without flexible array members in the member declarations, the

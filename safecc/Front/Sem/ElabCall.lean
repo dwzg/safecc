@@ -100,4 +100,39 @@ theorem elabExpr_call {n : Nat} {f : String} {args : List Ast.Expr} {core : Iden
   obtain ⟨rfl, rfl⟩ := he
   exact ⟨named, elabArgs_ok args ps (n + 1) 1 s1 s2 named (by omega) h1, rfl⟩
 
+/-- A call through a value of a pointer-to-function type, of a function
+with a prototype, not variadic, whose arguments the psABI passes in
+registers: the elaborator elaborates the callee `f`, converts it to its
+value (§6.3.2.1p2), elaborates the arguments in order (`ArgsOf`) and
+gives the core call of that value (§6.5.2.2p1, p7). -/
+theorem elabExpr_callP {n : Nat} {f : String} {args : List Ast.Expr} {pq : Quals} {r : CType}
+    {ps : List CType} {s s1 s2 s' : Elab.St} {v0 fv v : EV}
+    (h0 : elabExpr (n + 1) (.ident f) s = .ok (v0, s1)) (hr : rval v0 s1 = .ok (fv, s2))
+    (ht : fv.t = .pointer pq (.function r ps false))
+    (hg : s2.guard = false) (hlen : args.length = ps.length) (h8 : ps.length ≤ 8)
+    (he : elabExpr (n + 2) (.call (.ident f) args) s = .ok (v, s')) :
+    ∃ named, ArgsOf (n + 2) args ps 1 s2 named s' ∧
+      v = { e := .call (coreFunType r ps false) fv.e named, t := r } := by
+  have hd : List.drop ps.length args = [] := List.drop_eq_nil_of_le (by omega)
+  have htk : List.take ps.length args = args := List.take_of_length_le (by omega)
+  have hl : ¬ args.length < ps.length := by omega
+  have hb : hasBlock ps false = false := by simp [hasBlock]; omega
+  rw [elabExpr] at he
+  el_simp at he
+  rw [h0] at he
+  dsimp only at he
+  rw [hr] at he
+  dsimp only at he
+  rw [ht] at he
+  dsimp only at he
+  simp only [hl, ↓reduceIte, hd, htk] at he
+  cases hfe : fv.e <;> simp only [hfe] at he <;>
+  · simp only [StateT.bind, StateT.get, StateT.pure, pure, Except.pure, List.forIn_nil, hg,
+      Bool.false_and, Bool.and_false, Bool.not_false, Bool.false_eq_true, ↓reduceIte, hb, bind,
+      Except.bind] at he
+    obtain ⟨⟨named, s3⟩, h1, he⟩ := bind_ok.1 he
+    simp only [Except.ok.injEq, Prod.mk.injEq] at he
+    obtain ⟨rfl, rfl⟩ := he
+    exact ⟨named, elabArgs_ok args ps (n + 1) 1 s2 s3 named (by omega) h1, rfl⟩
+
 end safecc.Front.Sem

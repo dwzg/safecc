@@ -325,14 +325,21 @@ def lstores (σ : PEnv) : List CType → List Pointer → List SV → Mem → Ex
     lstores σ ts ps vs m1
   | _, _, _, m => .ok m
 
+/-- The types of the functions of the program `P`, by their names: the
+return type and the parameter types of each definition (§6.9.1p2,
+§6.7.6.3p1), which a call through a pointer must have (§6.5.2.2p9). -/
+def LProg.sigs (P : LProg) (g : String) : Option (CType × List CType) :=
+  (P.funs g).map fun f => (f.ret, f.params.map (·.2))
+
 /-- The identifiers in the body of `f`: those in scope where it is
 defined, and each parameter, which denotes the object at its pointer of
-`ps` (§6.2.1p4, §6.9.1p9); `return` converts to the return type, and the
-calls mean what `call` says. -/
-def LFun.env (f : LFun) (call : String → List SV → Mem → Except Err (Option SV × Mem))
-    (ps : List Pointer) : PEnv :=
+`ps` (§6.2.1p4, §6.9.1p9); `return` converts to the return type, the
+calls mean what `call` says, and the functions of the program have the
+types `sigs` (§6.9.1p2, §6.5.2.2p9). -/
+def LFun.env (f : LFun) (sigs : String → Option (CType × List CType))
+    (call : String → List SV → Mem → Except Err (Option SV × Mem)) (ps : List Pointer) : PEnv :=
   (f.params.zip ps).foldl (fun σ (xt, p) => σ.bind xt.1 (.obj xt.2 false p))
-    { f.σ with ret := f.ret, call := call }
+    { f.σ with ret := f.ret, call := call, sigs := sigs }
 
 /-- A call of the function `f`, of the name `g`, with the arguments `vs`
 in the memory `m` returns the value `v`, if any, and the memory `m'`,
@@ -357,11 +364,11 @@ def LCall (P : LProg) (call : String → List SV → Mem → Except Err (Option 
       some (m1, ps) ∧
     lstores dm f.σ (f.params.map (·.2)) ps vs m1 = .ok m2 ∧
     ((∃ w, v = some w ∧ f.ret ≠ .void ∧
-        LRun dm (f.env call ps) m2 (.compound f.body) none (.jump (.ret (some (f.ret, w))) m3)) ∨
+        LRun dm (f.env P.sigs call ps) m2 (.compound f.body) none (.jump (.ret (some (f.ret, w))) m3)) ∨
       v = none ∧ f.ret = .void ∧
-        LRun dm (f.env call ps) m2 (.compound f.body) none (.jump (.ret none) m3) ∨
+        LRun dm (f.env P.sigs call ps) m2 (.compound f.body) none (.jump (.ret none) m3) ∨
       (if g = "main" then f.ret = .int .int ∧ v = some (.int 0) else v = none) ∧
-        LRun dm (f.env call ps) m2 (.compound f.body) none (.ok .normal m3)) ∧
+        LRun dm (f.env P.sigs call ps) m2 (.compound f.body) none (.ok .normal m3)) ∧
     m' = lkillM ps { m3 with frames := m3.frames - f.frame }
 
 /-- The meanings of the calls of the program `P` at the depth of calls

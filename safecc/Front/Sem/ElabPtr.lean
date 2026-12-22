@@ -1191,6 +1191,12 @@ structure PAgrees (dm : DataModel) (σ : PEnv) (s : Elab.St) (ctx : Ctx Stmt) (e
   /-- A typedef name in scope names the same type in the elaborator
   (§6.7.8p3). -/
   tdef : TdOk σ.tds s.ids
+  /-- A function of the program of the type `PEnv.sigs` gives it, of
+  which a call returns, is the core function of its name, which does what
+  `σ.call` says for a call of that type (§6.5.2.2p9, §6.9.1p2). -/
+  sigs : ∀ g r ps, σ.sigs g = some (r, ps) → ∀ vs m ov m', σ.call g vs m = .ok (ov, m') →
+    ∃ p, ctx.funPtrs.lookup g = some p ∧
+      CallOk s.dm ctx (Elab.coreFunType r ps false) p r ps (σ.call g)
 
 theorem PAgrees.keep {s s' : Elab.St} (h : PAgrees dm σ s ctx env) (hk : PKeeps s s') :
     PAgrees dm σ s' ctx env :=
@@ -1208,7 +1214,8 @@ theorem PAgrees.keep {s s' : Elab.St} (h : PAgrees dm σ s ctx env) (hk : PKeeps
     h.fnps, by rw [← h.cnt]; exact congrArg (·.2.2.2.2.2.2.2.2.2.2.1) hk.prog,
     by rw [show s'.composites = s.composites from congrArg (·.2.2.2.2.2.1) hk.prog, hk.dm]; exact h.comps,
     by rw [show s'.composites = s.composites from congrArg (·.2.2.2.2.2.1) hk.prog]; exact h.impl,
-    by rw [hk.dm]; exact h.complete, h.qdef, by rw [hk.ids]; exact h.tdef⟩
+    by rw [hk.dm]; exact h.complete, h.qdef, by rw [hk.ids]; exact h.tdef,
+    by rw [hk.dm]; exact h.sigs⟩
 
 mutual
 theorem objTy_ext {E E' : TypeEnv} (hx : TExt E E') : ∀ t, objTy E t = true → objTy E' t = true
@@ -1346,6 +1353,7 @@ theorem PAgrees.adopt {σ' : PEnv} {s s' : Elab.St} (h : PAgrees dm σ s ctx env
   have hi : σ'.ids = σ.ids := by rw [hk.same]; rfl
   have hr : σ'.ret = σ.ret := by rw [hk.same]; rfl
   have hc : σ'.call = σ.call := by rw [hk.same]; rfl
+  have hsg : σ'.sigs = σ.sigs := by rw [hk.same]; rfl
   exact ⟨hk.dm.trans h.dm, hk.guard.trans h.guard, fun x t c p hx => by
     rw [hk.ids]; rw [hi] at hx; exact h.obj x t c p hx, fun x v hx => by
     rw [hk.ids]; rw [hi] at hx; exact h.enum x v hx,
@@ -1362,7 +1370,8 @@ theorem PAgrees.adopt {σ' : PEnv} {s s' : Elab.St} (h : PAgrees dm σ s ctx env
     fun x g r ps hx t ht => by
       rw [hi] at hx; exact objTy_ext hk.ext t (h.fnps x g r ps hx t ht),
     hk.ty.cnt, hk.ty.comps, hk.ty.impl, hk.ty.complete, hk.ty.qdef,
-    by rw [hk.ids, PEnv.tds_of_ids hi]; exact h.tdef⟩
+    by rw [hk.ids, PEnv.tds_of_ids hi]; exact h.tdef,
+    by rw [hk.dm, hsg, hc]; exact h.sigs⟩
 
 /-- What the elaborator gives for an expression of the fragment of the
 classification `c`: an lvalue that evaluates to the pointer to its

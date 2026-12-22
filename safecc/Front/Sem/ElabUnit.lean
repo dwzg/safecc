@@ -262,7 +262,8 @@ theorem elabFun_state (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarato
         (params.map fun _ => default)).enter body = true := by
       rw [bindParams_enter, ← bindParams_withTy]
       exact litemsOk_params call' hq0 hokb
-    have hTI := tagsI_params (dm := dm) (σ0.bind x (.fn g (ptrDecl (t0, false) ptrs).1 (params.map (·.2))))
+    have hTI := tagsI_params (dm := dm)
+      (sg := (σ0.bind x (.fn g (ptrDecl (t0, false) ptrs).1 (params.map (·.2)))).sigs) (σ0.bind x (.fn g (ptrDecl (t0, false) ptrs).1 (params.map (·.2))))
       (ptrDecl (t0, false) ptrs).1 call' params (params.map fun _ => default) body
     have ht1 : TExt (tagsI dm (bindParams { σ0.bind x (.fn g (ptrDecl (t0, false) ptrs).1
         (params.map (·.2))) with ret := (ptrDecl (t0, false) ptrs).1, call := call' } params
@@ -601,6 +602,21 @@ def CallsAt (dm : DataModel) (FS : List (String × LFun)) (ctx : Ctx Stmt)
   ∀ g f, FS.lookup g = some f → ∃ p, ctx.funPtrs.lookup g = some p ∧
     CallOk dm ctx (Elab.coreFunType f.ret f.tys false) p f.ret f.tys (call' g)
 
+/-- The types of the functions `FS` (§6.9.1p2, §6.7.6.3p1), as
+`LProg.sigs` has them for a program of those functions. -/
+def sigsOf (FS : List (String × LFun)) (g : String) : Option (CType × List CType) :=
+  (FS.lookup g).map fun f => (f.ret, f.tys)
+
+/-- The types `sigsOf FS` are those of functions of `FS` (§6.5.2.2p9). -/
+theorem sigsOf_sigs (FS : List (String × LFun))
+    (call' : String → List SV → Mem → Except Err (Option SV × Mem)) :
+    ∀ g r ps, sigsOf FS g = some (r, ps) → ∀ vs m ov m', call' g vs m = .ok (ov, m') →
+      ∃ f, FS.lookup g = some f ∧ f.ret = r ∧ f.tys = ps := by
+  intro g r ps hg _ _ _ _ _
+  obtain ⟨f, hf, e⟩ := Option.map_eq_some_iff.1 hg
+  simp only [Prod.mk.injEq] at e
+  exact ⟨f, hf, e.1, e.2⟩
+
 /-- The objects `OS` with static storage duration are at the pointers
 `ptrs` that the core program's objects of their names are at (§6.2.4p3,
 §6.9.2). -/
@@ -621,7 +637,8 @@ def FunOk (dm : DataModel) (ptrs : String → Pointer) (FS : List (String × LFu
       ctx.dm = dm → TExt (tagsS dm f.σ (.compound f.body)).tags ctx.tenv → GlobalsAt ptrs OS ctx →
       CallsAt dm FS ctx call' →
       ∀ qs : List Pointer, qs.length = f.params.length →
-        AgreeL dm (f.env call' qs) .int ctx (benv fd.params qs []) fd.body (.compound f.body)
+        AgreeL dm (f.env (sigsOf FS) call' qs) .int ctx (benv fd.params qs []) fd.body
+          (.compound f.body)
 
 /-- The core functions `fds` are, in order, those of the function
 definitions `fs` of the program `FS` (§6.9.1), with their names. -/
@@ -1130,17 +1147,24 @@ theorem UScope.tdsObj {σ : PEnv} {s : Elab.St} (h : UScope dm ptrs FS OS σ s) 
   · cases hy
 
 /-- The identifiers in scope agree with the elaborator's scopes, with
-the calls computing what `call'` says. -/
+the calls computing what `call'` says, and the functions of the types
+`sg` of which a call returns among those of `FS`. -/
 theorem UScope.pagrees {σ : PEnv} {s : Elab.St} {ctx : Ctx Stmt}
     {call' : String → List SV → Mem → Except Err (Option SV × Mem)} (h : UScope dm ptrs FS OS σ s)
-    (ht : TExt σ.tags ctx.tenv) (hcs : CallsAt dm FS ctx call') (hg : GlobalsAt ptrs OS ctx) :
-    PAgrees dm { σ with ret := s.ret, call := call' } s ctx [] := by
+    (ht : TExt σ.tags ctx.tenv) (hcs : CallsAt dm FS ctx call') (hg : GlobalsAt ptrs OS ctx)
+    (sg : String → Option (CType × List CType))
+    (hsg : ∀ g r ps, sg g = some (r, ps) → ∀ vs m ov m', call' g vs m = .ok (ov, m') →
+      ∃ f, FS.lookup g = some f ∧ f.ret = r ∧ f.tys = ps) :
+    PAgrees dm { σ with ret := s.ret, call := call', sigs := sg } s ctx [] := by
   refine ⟨h.edm, h.guard, fun y t c p hy => ?_, fun y v hy => ?_,
     h.ft.tenv, ht, h.ft.pos, h.ft.bits, h.ft.bitsOk, h.ft.bitsIn,
     h.ft.flex, h.ft.quals, rfl,
     fun y t c p hy => ?_, h.scope, h.ft.tagsOk, fun tag ci h' => ?_,
     fun y g r ps hy => ?_, h.fnps, h.ft.cnt, by rw [h.edm]; exact h.ft.comps, h.ft.impl,
-    by rw [h.edm]; exact h.ft.complete, h.ft.qdef, h.tdef⟩
+    by rw [h.edm]; exact h.ft.complete, h.ft.qdef, h.tdef, fun g r ps hgs vs m ov m' hc => by
+      obtain ⟨f, hf, rfl, rfl⟩ := hsg g r ps hgs vs m ov m' hc
+      obtain ⟨p, hp1, hp2⟩ := hcs g f hf
+      exact ⟨p, hp1, by rw [h.edm]; exact hp2⟩⟩
   · change σ.ids y = some (.obj t c p) at hy
     have ho := (h.oids y t c p hy).1
     rcases h.den y _ hy with ⟨r, ps, he, -⟩ | ⟨t', c', he, hm⟩ | ⟨v, he⟩ | ⟨_, _, he⟩
@@ -1404,9 +1428,10 @@ theorem UScope.static (hs : PSane dm) {σ : PEnv} {s : Elab.St} (h : UScope dm p
     {s' : Elab.St} (he : staticInit { ty := t, const := c } i0 s = .ok ((items, ty'), s')) :
     ty' = T ∧ ∃ s1 refs, PKeeps s s1 ∧ s' = { s1 with refs := refs } := by
   have ha := h.pagrees (ctx := dummyCtx dm ptrs FS OS σ.tags) (call' := noCall) (TExt.refl _)
-    (noCall_callsAt dummy_ptrs) dummy_globals
+    (noCall_callsAt dummy_ptrs) dummy_globals σ.sigs
+      (fun _ _ _ _ _ _ _ _ h => by cases h)
   exact staticInit_state (σ := { σ with ret := s.ret, call := noCall }) hs rfl ha hT hot
-    ((linitIOk_call (dm := dm) { σ with ret := s.ret } noCall).trans
+    ((linitIOk_call (dm := dm) { σ with ret := s.ret } noCall σ.sigs).trans
       ((linitIOk_ret σ s.ret).trans hio)) hst he
 
 /-- The scopes of a state agree as `UScope` says: the constant
@@ -1418,7 +1443,8 @@ theorem UScope.staticAt {σ : PEnv} {s : Elab.St} (h : UScope dm ptrs FS OS σ s
     (he : staticInit { ty := t, const := o.const } i0 s = .ok ((items, ty'), s')) :
     StaticAt dm ptrs FS OS o items := by
   refine ⟨t, i, i0, s, ty', s', hi, hu, hT, he, fun ctx _ ht hg hp => ?_⟩
-  have := h.pagrees (by rw [← hσ, ← ht]; exact TExt.refl _) (noCall_callsAt hp) hg
+  have := h.pagrees (by rw [← hσ, ← ht]; exact TExt.refl _) (noCall_callsAt hp) hg σ.sigs
+    (fun _ _ _ _ _ _ _ _ h => by cases h)
   rw [hσ]
   rwa [← h.dcall] at this
 
@@ -1550,25 +1576,29 @@ theorem UInv.stepGen (hs : PSane dm) {ptrs : String → Pointer} {FS pre : List 
   obtain ⟨fd, e0, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, kty, kun⟩ :=
     elabFun_state (σ0 := { σ with ret := s.ret }) hs x hd hok ht h.tdef h.tdShape hln hdf hfs he
       (ctx := dummyCtx dm ptrs FS OS (tagsS dm (σ.bind x (.fn x ret (params.map fun p : String × CType => p.2)))
-        (.compound body)).tags) rfl (h.pagrees hxB dummy_callsAt dummy_globals)
+        (.compound body)).tags) rfl (h.pagrees hxB dummy_callsAt dummy_globals σ.sigs
+        (fun _ _ _ _ _ _ _ _ h => by cases h))
       hfo (by rw [hB]; exact TExt.refl _) hp0 rfl
       (by rw [h.edm]; exact hcall0)
   rw [hB] at kty kun
   obtain ⟨c, fd', hb, hn, hr, hps, hnd, hall⟩ :=
     elabFun_ok (σ0 := { σ with ret := s.ret }) hs fnPtrElab_ok x fr hd hok ht h.tdef h.tdShape h.edm
       (h.pagrees (ctx := dummyCtx dm ptrs FS OS σ.tags) (call' := noCall) (TExt.refl _)
-        (noCall_callsAt dummy_ptrs) dummy_globals).ice.ofEcs
+        (noCall_callsAt dummy_ptrs) dummy_globals σ.sigs
+      (fun _ _ _ _ _ _ _ _ h => by cases h)).ice.ofEcs
       (h.pagrees (ctx := dummyCtx dm ptrs FS OS σ.tags) (call' := noCall) (TExt.refl _)
-        (noCall_callsAt dummy_ptrs) dummy_globals).tenv
+        (noCall_callsAt dummy_ptrs) dummy_globals σ.sigs
+      (fun _ _ _ _ _ _ _ _ h => by cases h)).tenv
       (h.pagrees (ctx := dummyCtx dm ptrs FS OS σ.tags) (call' := noCall) (TExt.refl _)
-        (noCall_callsAt dummy_ptrs) dummy_globals).pos he
+        (noCall_callsAt dummy_ptrs) dummy_globals σ.sigs
+      (fun _ _ _ _ _ _ _ _ h => by cases h)).pos he
   rw [e1, Array.back?_push] at hb
   cases hb
   have hcx : c = x := hn.symm.trans e0
   have hfun : FunOk dm ptrs FS OS fd (LFun.ofDef σ x ret params body fr) :=
     ⟨hr, hps, hnd, fun ctx call' hc ht' hg hcs qs hq => by
       obtain ⟨p, hp1, hp2⟩ := hcs x _ hF
-      exact ((hall ctx call' p hc (h.pagrees (hxB.trans ht') hcs hg) hfo
+      exact ((hall ctx call' (sigsOf FS) p hc (h.pagrees (hxB.trans ht') hcs hg (sigsOf FS) (sigsOf_sigs FS call')) hfo
         (by rw [hB]; exact ht') (by rw [hcx]; exact hp1) hcx
         (by rw [h.edm]; exact hp2)).2 qs hq)⟩
   have hlen : (params.map (·.2)).length ≤ 8 := by
@@ -2935,7 +2965,7 @@ theorem UInv.tagDef (hs : PSane dm) {pre : List (String × LFun)} {σ σ1 : PEnv
       σ1.stags (tagOf tag) = some ((if u then .union else .struct), c) ∧
       UInv dm ptrs FS pre OS opre σ1 s' := by
   obtain ⟨c, ht, hst, hF, hfr, hX, -, -⟩ := ldefine_elab hs n h.ft.toP h.edm h.one h.tdef hd he
-  obtain ⟨hids, -, hcall⟩ := ldefine_ids hd
+  obtain ⟨hids, -, hcall, -⟩ := ldefine_ids hd
   have hF' := hF.toF
   rw [hfr] at hF' ⊢
   refine ⟨c, ht, hst, ⟨⟨h.edm, h.guard, hF', h.scope, hcall.trans h.dcall,
@@ -4279,7 +4309,7 @@ theorem elabUnit_progG (hs : PSane dm) {tu : Ast.TransUnit} {fs : List (String �
         (∀ g f', fs.lookup g = some f' → ∃ p, ctx.funPtrs.lookup g = some p ∧
           CallOk dm ctx (Elab.coreFunType f'.ret f'.tys false) p f'.ret f'.tys (call' g)) →
         ∀ qs : List Pointer, qs.length = f.params.length →
-          AgreeL dm (f.env call' qs) .int ctx (benv fd.params qs []) fd.body (.compound f.body)) ∧
+          AgreeL dm (f.env (sigsOf fs) call' qs) .int ctx (benv fd.params qs []) fd.body (.compound f.body)) ∧
     ((f.params = [] ∧ GlobalsR dm ptrs fs os prog.globals os ∧ prog.main = "main" ∧
         prog.funs = funs) ∨
      (f.params.map (·.2) = [.int .int, argvParamTy] ∧ ∃ gs, GlobalsR dm ptrs fs os gs os ∧
@@ -4460,7 +4490,7 @@ theorem elabUnit_progG (hs : PSane dm) {tu : Ast.TransUnit} {fs : List (String �
         (∀ g f', fs.lookup g = some f' → ∃ p, ctx.funPtrs.lookup g = some p ∧
           CallOk dm ctx (Elab.coreFunType f'.ret f'.tys false) p f'.ret f'.tys (call' g)) →
         ∀ qs : List Pointer, qs.length = f.params.length →
-          AgreeL dm (f.env call' qs) .int ctx (benv fd.params qs []) fd.body (.compound f.body) :=
+          AgreeL dm (f.env (sigsOf fs) call' qs) .int ctx (benv fd.params qs []) fd.body (.compound f.body) :=
     fun fd hfd => by
       obtain ⟨f, hf, hok⟩ := hI.funs.mem fd hfd
       obtain ⟨h1, h2, h3, h4⟩ := hok
@@ -4510,7 +4540,7 @@ theorem elabUnit_progG (hs : PSane dm) {tu : Ast.TransUnit} {fs : List (String �
         (∀ g f', fs.lookup g = some f' → ∃ p, ctx.funPtrs.lookup g = some p ∧
           CallOk dm ctx (Elab.coreFunType f'.ret f'.tys false) p f'.ret f'.tys (call' g)) →
         ∀ qs : List Pointer, qs.length = f.params.length →
-          AgreeL dm (f.env call' qs) .int ctx (benv fd.params qs []) fd.body (.compound f.body) :=
+          AgreeL dm (f.env (sigsOf fs) call' qs) .int ctx (benv fd.params qs []) fd.body (.compound f.body) :=
     fun fd hfd => by
       obtain ⟨f, a, b, c, d, h⟩ := hfs fd hfd
       exact ⟨f, a, b, c, d, fun ctx call' hd ht => h ctx call' hd (by rw [ht]; exact hXE)⟩
@@ -4569,7 +4599,7 @@ theorem elabUnit_prog (hs : PSane dm) {tu : Ast.TransUnit} {fs : List (String ×
         (∀ g f', fs.lookup g = some f' → ∃ p, ctx.funPtrs.lookup g = some p ∧
           CallOk dm ctx (Elab.coreFunType f'.ret f'.tys false) p f'.ret f'.tys (call' g)) →
         ∀ qs : List Pointer, qs.length = f.params.length →
-          AgreeL dm (f.env call' qs) .int ctx (benv fd.params qs []) fd.body (.compound f.body) := by
+          AgreeL dm (f.env (sigsOf fs) call' qs) .int ctx (benv fd.params qs []) fd.body (.compound f.body) := by
   obtain ⟨E, hE, -, hE0, -, -, f, hlm, hret, funs, hnames, hfs, hcase⟩ :=
     elabUnit_progG hs frame ptrs hu (fun f h => .inl (hmain f h)) he
   rcases hcase with ⟨hp, hg, hmn, hfuns⟩ | ⟨hp, -⟩
@@ -4606,7 +4636,7 @@ theorem elabUnit_funs (hs : PSane dm) {tu : Ast.TransUnit} {fs : List (String ×
         (∀ g f', fs.lookup g = some f' → ∃ p, ctx.funPtrs.lookup g = some p ∧
           CallOk dm ctx (Elab.coreFunType f'.ret f'.tys false) p f'.ret f'.tys (call' g)) →
         ∀ qs : List Pointer, qs.length = f.params.length →
-          AgreeL dm (f.env call' qs) .int ctx (benv fd.params qs []) fd.body (.compound f.body) := by
+          AgreeL dm (f.env (sigsOf fs) call' qs) .int ctx (benv fd.params qs []) fd.body (.compound f.body) := by
   obtain ⟨E, hE, hE0, hg, hm, hn, hmn, hf⟩ := elabUnit_prog hs frame ptrs hu hmain he
   refine ⟨E, hE, hE0, ?_, hm, hn, hmn, fun fd hfd => ?_⟩
   · cases h : prog.globals with

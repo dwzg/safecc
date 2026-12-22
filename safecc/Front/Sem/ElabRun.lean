@@ -53,7 +53,7 @@ theorem qupd_ret : qupd dm { σ with ret := r } = qupd dm σ := rfl
 theorem lstore_ret : lstore dm { σ with ret := r } = lstore dm σ := rfl
 theorem lat_ret : lat dm { σ with ret := r } = lat dm σ := rfl
 theorem castRun_ret : castRun dm { σ with ret := r } = castRun dm σ := rfl
-theorem callRun_ret : callRun { σ with ret := r } = callRun σ := rfl
+theorem callRun_ret : callRun dm { σ with ret := r } = callRun dm σ := rfl
 theorem ptrConvRun_ret : ptrConvRun dm { σ with ret := r } = ptrConvRun dm σ := rfl
 theorem condArm_ret : condArm dm { σ with ret := r } = condArm dm σ := rfl
 
@@ -326,19 +326,19 @@ theorem coreFuns_ofG {ctx : Ctx Stmt} {E : TypeEnv} {fs : List (String × LFun)}
         (∀ g f', fs.lookup g = some f' → ∃ p, ctx.funPtrs.lookup g = some p ∧
           CallOk dm ctx (Elab.coreFunType f'.ret f'.tys false) p f'.ret f'.tys (call' g)) →
         ∀ qs : List Pointer, qs.length = f.params.length →
-          AgreeRet dm (f.env call' qs) ctx (benv fd.params qs []) fd.body (.compound f.body))
+          AgreeRet dm (f.env (sigsOf fs) call' qs) ctx (benv fd.params qs []) fd.body (.compound f.body))
     (hend : ∀ fd ∈ funs, fd.name = "main" → ∀ f, fs.lookup fd.name = some f →
       ∀ call' : String → List SV → Mem → Except Err (Option SV × Mem),
         (∀ g f', fs.lookup g = some f' → ∃ p, ctx.funPtrs.lookup g = some p ∧
           CallOk dm ctx (Elab.coreFunType f'.ret f'.tys false) p f'.ret f'.tys (call' g)) →
         ∀ qs : List Pointer, qs.length = f.params.length →
-          AgreeEnd dm (f.env call' qs) ctx (benv fd.params qs []) fd.name fd.body (.compound f.body))
+          AgreeEnd dm (f.env (sigsOf fs) call' qs) ctx (benv fd.params qs []) fd.name fd.body (.compound f.body))
     (hnorm : ∀ fd ∈ funs, fd.name ≠ "main" → ∀ f, fs.lookup fd.name = some f →
       ∀ call' : String → List SV → Mem → Except Err (Option SV × Mem),
         (∀ g f', fs.lookup g = some f' → ∃ p, ctx.funPtrs.lookup g = some p ∧
           CallOk dm ctx (Elab.coreFunType f'.ret f'.tys false) p f'.ret f'.tys (call' g)) →
         ∀ qs : List Pointer, qs.length = f.params.length →
-          AgreeNorm dm (f.env call' qs) ctx (benv fd.params qs []) fd.body (.compound f.body))
+          AgreeNorm dm (f.env (sigsOf fs) call' qs) ctx (benv fd.params qs []) fd.body (.compound f.body))
     (hdm : ctx.dm = dm) (htenv : ctx.tenv = E) (hga : GlobalsAt ptrs os ctx) :
     CoreFuns dm ctx fs := by
   intro x f hx
@@ -799,7 +799,7 @@ theorem withRet0_facts {E : TypeEnv} {ptrs : String → Pointer} {fs : List (Str
         (∀ g f', fs.lookup g = some f' → ∃ p, ctx.funPtrs.lookup g = some p ∧
           CallOk dm ctx (Elab.coreFunType f'.ret f'.tys false) p f'.ret f'.tys (call' g)) →
         ∀ qs : List Pointer, qs.length = f.params.length →
-          AgreeL dm (f.env call' qs) .int ctx (benv fd.params qs []) fd.body (.compound f.body)) :
+          AgreeL dm (f.env (sigsOf fs) call' qs) .int ctx (benv fd.params qs []) fd.body (.compound f.body)) :
     ∀ fd ∈ funs.map withRet0, ∃ f, fs.lookup fd.name = some f ∧ fd.ret = f.ret ∧
       fd.params.map (·.2) = f.tys ∧ (fd.params.map (·.1)).Nodup ∧
       ∀ (ctx : Ctx Stmt) (call' : String → List SV → Mem → Except Err (Option SV × Mem)),
@@ -807,7 +807,7 @@ theorem withRet0_facts {E : TypeEnv} {ptrs : String → Pointer} {fs : List (Str
         (∀ g f', fs.lookup g = some f' → ∃ p, ctx.funPtrs.lookup g = some p ∧
           CallOk dm ctx (Elab.coreFunType f'.ret f'.tys false) p f'.ret f'.tys (call' g)) →
         ∀ qs : List Pointer, qs.length = f.params.length →
-          AgreeRet dm (f.env call' qs) ctx (benv fd.params qs []) fd.body (.compound f.body) := by
+          AgreeRet dm (f.env (sigsOf fs) call' qs) ctx (benv fd.params qs []) fd.body (.compound f.body) := by
   intro fd hfd
   obtain ⟨fd0, hfd0, rfl⟩ := List.mem_map.1 hfd
   obtain ⟨f, h1, h2, h3, h4, h5⟩ := hel fd0 hfd0
@@ -827,7 +827,7 @@ def ElFacts (dm : DataModel) (E : TypeEnv) (ptrs : String → Pointer)
       (∀ g f', fs.lookup g = some f' → ∃ p, ctx.funPtrs.lookup g = some p ∧
         CallOk dm ctx (Elab.coreFunType f'.ret f'.tys false) p f'.ret f'.tys (call' g)) →
       ∀ qs : List Pointer, qs.length = f.params.length →
-        AgreeL dm (f.env call' qs) .int ctx (benv fd.params qs []) fd.body (.compound f.body)
+        AgreeL dm (f.env (sigsOf fs) call' qs) .int ctx (benv fd.params qs []) fd.body (.compound f.body)
 
 /-- The core function `main`, when it is the core's `main`, completes
 as the body of `main` does, and so returns 0 (§5.1.2.2.3p1). -/
@@ -839,7 +839,7 @@ theorem elFacts_end {ptrs : String → Pointer} {fs : List (String × LFun)} {os
         (∀ g f', fs.lookup g = some f' → ∃ p, ctx.funPtrs.lookup g = some p ∧
           CallOk dm ctx (Elab.coreFunType f'.ret f'.tys false) p f'.ret f'.tys (call' g)) →
         ∀ qs : List Pointer, qs.length = f.params.length →
-          AgreeEnd dm (f.env call' qs) ctx (benv fd.params qs []) fd.name fd.body
+          AgreeEnd dm (f.env (sigsOf fs) call' qs) ctx (benv fd.params qs []) fd.name fd.body
             (.compound f.body) := by
   intro fd hfd hn f hf call' hok qs hq
   obtain ⟨f', h1, -, -, -, h5⟩ := hel fd hfd
@@ -857,7 +857,7 @@ theorem elFacts_norm {ptrs : String → Pointer} {fs : List (String × LFun)} {o
         (∀ g f', fs.lookup g = some f' → ∃ p, ctx.funPtrs.lookup g = some p ∧
           CallOk dm ctx (Elab.coreFunType f'.ret f'.tys false) p f'.ret f'.tys (call' g)) →
         ∀ qs : List Pointer, qs.length = f.params.length →
-          AgreeNorm dm (f.env call' qs) ctx (benv fd.params qs []) fd.body (.compound f.body) := by
+          AgreeNorm dm (f.env (sigsOf fs) call' qs) ctx (benv fd.params qs []) fd.body (.compound f.body) := by
   intro fd hfd _ f hf call' hok qs hq
   obtain ⟨f', h1, -, -, -, h5⟩ := hel fd hfd
   rw [hf] at h1
@@ -873,7 +873,7 @@ theorem withRet0_norm {ptrs : String → Pointer} {fs : List (String × LFun)} {
         (∀ g f', fs.lookup g = some f' → ∃ p, ctx.funPtrs.lookup g = some p ∧
           CallOk dm ctx (Elab.coreFunType f'.ret f'.tys false) p f'.ret f'.tys (call' g)) →
         ∀ qs : List Pointer, qs.length = f.params.length →
-          AgreeNorm dm (f.env call' qs) ctx (benv fd.params qs []) fd.body (.compound f.body) := by
+          AgreeNorm dm (f.env (sigsOf fs) call' qs) ctx (benv fd.params qs []) fd.body (.compound f.body) := by
   intro fd hfd hn
   obtain ⟨fd0, hfd0, rfl⟩ := List.mem_map.1 hfd
   have e : withRet0 fd0 = fd0 := by
@@ -892,7 +892,7 @@ theorem withRet0_end {ptrs : String → Pointer} {fs : List (String × LFun)} {o
         (∀ g f', fs.lookup g = some f' → ∃ p, ctx.funPtrs.lookup g = some p ∧
           CallOk dm ctx (Elab.coreFunType f'.ret f'.tys false) p f'.ret f'.tys (call' g)) →
         ∀ qs : List Pointer, qs.length = f.params.length →
-          AgreeEnd dm (f.env call' qs) ctx (benv fd.params qs []) fd.name fd.body
+          AgreeEnd dm (f.env (sigsOf fs) call' qs) ctx (benv fd.params qs []) fd.name fd.body
             (.compound f.body) := by
   intro fd hfd hn f hf call' hok qs hq
   obtain ⟨fd0, hfd0, rfl⟩ := List.mem_map.1 hfd

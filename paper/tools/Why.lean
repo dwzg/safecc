@@ -149,7 +149,14 @@ def exprCat (dm : DataModel) (σ : PEnv) : Ast.Expr → String × String
       else if !scalarTy r then ("expr:call-returns-aggregate", f ++ " : " ++ ctyStr r)
       else if args.length != ts.length then ("expr:call-arity", f)
       else ("expr:call-argument-type", f ++ "(" ++ ", ".intercalate (ts.map ctyStr) ++ ")")
-    | some (.obj ..) => ("expr:call-through-pointer", f)
+    -- a call through an object of a pointer-to-function type (callCl)
+    | some (.obj t@(.pointer _ (.function r ts false)) _ _) =>
+      if !objTy σ.tags t then ("expr:call-pointer-type", f ++ " : " ++ ctyStr t)
+      else if r == .void then ("expr:call-void-in-value-context", f)
+      else if !scalarTy r then ("expr:call-returns-aggregate", f ++ " : " ++ ctyStr r)
+      else if args.length != ts.length then ("expr:call-arity", f)
+      else ("expr:call-argument-type", f ++ "(" ++ ", ".intercalate (ts.map ctyStr) ++ ")")
+    | some (.obj ..) => ("expr:call-of-object", f)
     | some _ => ("expr:call-other", f)
   | .call .. => ("expr:call-through-pointer", "")
   | .member e ar f =>

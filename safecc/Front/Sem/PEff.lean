@@ -709,26 +709,37 @@ def castCl (tn : Ast.TypeName) (c : Option Cl) : Option Cl :=
   | _, _ => none
 
 /-- The classification of a call of the function an identifier `f`
-denotes, whose arguments may be passed to the parameters of the types
-`ps` when `q ps`: a value of its return type, for a function with a
-prototype that returns a scalar or a structure or union (`valTy`)
-(§6.5.2.2p1, p2, p5). -/
+denotes, or of the function an object `f` of a pointer-to-function type
+of the fragment points to (`objTy`; §6.5.2.2p1: the expression that
+denotes the called function has the type pointer to function, a
+function designator converted so by §6.3.2.1p4, an object of that type
+converted to its value by §6.3.2.1p2), whose arguments may be passed to
+the parameters of the types `ps` when `q ps`: a value of its return
+type, for a function with a prototype that returns a scalar or a
+structure or union (`valTy`) (§6.5.2.2p1, p2, p5). -/
 def callCl (f : String) (q : List CType → Bool) : Option Cl :=
   if reserved f then none
   else match σ.ids f with
     | some (.fn _ r ps) => if valTy r && objTy σ.tags r && q ps then some (.rv r) else none
+    | some (.obj (.pointer pq (.function r ps false)) _ _) =>
+      if objTy σ.tags (.pointer pq (.function r ps false)) && valTy r && objTy σ.tags r && q ps
+      then some (.rv r) else none
     | _ => none
 
 /-- The parameter types of the function that returns `void` an
 identifier `f` denotes, with a prototype (§6.7.6.3p1, §6.5.2.2p5), or
-`none`. -/
+that an object `f` of a pointer-to-function type of the fragment points
+to (`objTy`, §6.5.2.2p1), or `none`. -/
 def vret (f : String) : Option (List CType) :=
   if reserved f then none
   else match σ.ids f with
     | some (.fn _ .void ps) => some ps
+    | some (.obj (.pointer pq (.function .void ps false)) _ _) =>
+      if objTy σ.tags (.pointer pq (.function .void ps false)) then some ps else none
     | _ => none
 
-/-- Whether a call of the function an identifier `f` denotes is a call
+/-- Whether a call of the function an identifier `f` denotes, or an
+object `f` of a pointer-to-function type points to, is a call
 of a function that returns `void` (`vret`), whose arguments may be
 passed to its parameters when `q` says so (§6.5.2.2p1, p2): an
 expression of type `void` (§6.5.2.2p5), which may only be evaluated as
@@ -927,9 +938,10 @@ an expression outside it: as `pty`, with operands of the fragment, and
 an assignment, compound assignment, increment or decrement a value of
 the type of its left operand, under the constraints of `asgTy`
 (§6.5.16p2, p3, §6.5.16.1p1, §6.5.16.2p1, §6.5.2.4p1, §6.5.3.1p1); a
-call of a function an identifier denotes, which has a prototype and
-returns a scalar, with arguments that may be passed to its parameters
-(`qtyArgs`), a value of its return type (§6.5.2.2p1, p2, p5); a cast
+call of a function an identifier denotes, or an object of a
+pointer-to-function type points to, which has a prototype and returns a
+scalar, with arguments that may be passed to its parameters
+(`qtyArgs`, `callCl`), a value of its return type (§6.5.2.2p1, p2, p5); a cast
 to a type name of the fragment (`ltyName`) of an integer or a pointer to
 an object type to an integer type, or of a pointer to an object type or
 an integer to a pointer to an object type, a value of that type
@@ -1362,13 +1374,49 @@ def qcallD (R : Mem → Except Err (List SV × Mem × BFoot))
   let (v, m2) ← call vs m1
   pure (v.getD (.int 0), m2, fp.settle)
 
+/-- The function a pointer `p` points to in the memory `m` (§6.5.2.2p1,
+§6.3.2.1p4): the function `g` whose allocation `p` designates, at its
+base (`AllocKind.function`; §6.2.4p2: a function exists throughout the
+execution), or `none` where `p` points to no function. -/
+def fnOfPtr (m : Mem) (p : Pointer) : Option String :=
+  match p.prov with
+  | .alloc id =>
+    match m.allocs[id]? with
+    | some a =>
+      match a.kind with
+      | .function g => if a.base = p.addr then some g else none
+      | .object => none
+    | none => none
+  | .empty => none
+
+/-- A call through a pointer to a function of the return type `r` and
+the parameter types `ps`: the first value is the pointer, the others the
+arguments. The function it points to (`fnOfPtr`) is called as `call`
+says (§6.5.2.2p1, p5) where its type, that of its definition (`sigs`,
+§6.9.1p2), is the type the pointer points to; where it is another type,
+the behaviour is undefined (§6.5.2.2p9), and so where the pointer points
+to no function (§6.5.2.2p1, §6.3.2.3p8). -/
+def callVia (r : CType) (ps : List CType) : List SV → Mem → Except Err (Option SV × Mem)
+  | fv :: vs, m =>
+    match fnOfPtr m fv.toPtr with
+    | some g => if σ.sigs g = some (r, ps) then σ.call g vs m else throw (.ub .callMismatch)
+    | none => throw (.ub .notAFunction)
+  | [], _ => throw (.ub .notAFunction)
+
 /-- A call of the function an identifier `f` denotes, whose arguments
 for the parameters of the types `ps` are evaluated by `R ps`, as
-`qcall` says, or, as a void expression (`d`), as `qcallD` says. -/
+`qcall` says, or, as a void expression (`d`), as `qcallD` says. A call
+through an object `f` of a pointer-to-function type: the value of the
+object (§6.3.2.1p2) and the arguments, unsequenced (§6.5.2.2p10,
+`qargsCons`), then the function the pointer points to (`callVia`). -/
 def callRun (f : String) (R : List CType → Mem → Except Err (List SV × Mem × BFoot)) (d : Bool)
     (m : Mem) : Except Err (SV × Mem × BFoot) :=
   match σ.ids f with
   | some (.fn g _ ps) => if d then qcallD (R ps) (σ.call g) m else qcall (R ps) (σ.call g) m
+  | some (.obj (.pointer pq (.function r ps false)) c p) =>
+    let F := fun m => qconv dm σ (some (.lv (.pointer pq (.function r ps false)) c)) (.ptr p, m, {})
+    if d then qcallD (qargsCons F (R ps)) (callVia σ r ps) m
+    else qcall (qargsCons F (R ps)) (callVia σ r ps) m
   | _ => pure (.int 0, m, {})
 
 /-- An operand by `r`, of the classification `c`, converted as if by
@@ -1594,7 +1642,11 @@ evaluates its arguments (`qrunArgs`), then, after a sequence point,
 calls the function as `σ.call` says (§6.5.2.2p10): the execution of its
 body is indeterminately sequenced with the other evaluations of the
 caller (§6.5.2.2p10), so its accesses are not among those the checks
-of §6.5p2 compare. A cast converts the value of its operand to the type
+of §6.5p2 compare. A call through an object of a pointer-to-function
+type evaluates the value of the object (§6.3.2.1p2) unsequenced with the
+arguments (§6.5.2.2p10), then calls the function it points to where that
+function has the type of the call, and is undefined where it has not
+(§6.5.2.2p9, `callVia`). A cast converts the value of its operand to the type
 it names (§6.5.4p5): an integer as §6.3.1.3 says, with the result the
 implementation defines where §6.3.1.3p3 leaves it to it (`convert`), a
 pointer to an integer as `pToInt` says, and to a pointer as `pconv`
@@ -1725,9 +1777,9 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
         fun _ vb => pure (.int (dm.convert k vb.toInt))) m1
   | .comma (.cast tn (.call (.ident f) args)) b => do
     -- the left operand is `qdisc m (voidArg a)` (`qrun_comma`)
-    let (_, m1, fa) ← if voidName tn then callRun σ f (fun ps m => qrunArgs m args ps) true m
+    let (_, m1, fa) ← if voidName tn then callRun dm σ f (fun ps m => qrunArgs m args ps) true m
       else castRun dm σ tn (qty dm σ (.call (.ident f) args)) (fun m =>
-          callRun σ f (fun ps m => qrunArgs m args ps) false m >>=
+          callRun dm σ f (fun ps m => qrunArgs m args ps) false m >>=
             qconv dm σ (qty dm σ (.call (.ident f) args))) m >>=
         qconv dm σ (qty dm σ (.cast tn (.call (.ident f) args)))
     qseq fa (fun m => qrun m b >>= qconv dm σ (qty dm σ b)) m1
@@ -1737,7 +1789,7 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
         qconv dm σ (qty dm σ (.cast tn e))
     qseq fa (fun m => qrun m b >>= qconv dm σ (qty dm σ b)) m1
   | .comma (.call (.ident f) args) b => do
-    let (_, m1, fa) ← callRun σ f (fun ps m => qrunArgs m args ps) true m
+    let (_, m1, fa) ← callRun dm σ f (fun ps m => qrunArgs m args ps) true m
     qseq fa (fun m => qrun m b >>= qconv dm σ (qty dm σ b)) m1
   | .comma a b => do
     let (_, m1, fa) ← qrun m a >>= qconv dm σ (qty dm σ a)
@@ -1837,7 +1889,7 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
       | some (e, b), some ps =>
         qbfPost dm b ps (if dec then .sub else .add) (bfPtr dm σ e) (fun m => qrun m l) m
       | _, _ => pure (.int 0, m, {})
-  | .call (.ident f) args => callRun σ f (fun ps m => qrunArgs m args ps) false m
+  | .call (.ident f) args => callRun dm σ f (fun ps m => qrunArgs m args ps) false m
   -- the operand of `sizeof` is not evaluated (§6.5.3.4p2)
   | .sizeofE e =>
     pure (.int (((qty dm σ e).map fun c => szNum dm σ.tags false c.ty).getD 0), m, {})
@@ -1902,7 +1954,7 @@ def discOk (e : Ast.Expr) : Bool := (qty dm σ e).isSome || vcallOk dm σ e
 discards its value, if any (`qcallD`, §6.5.2.2p5, §6.9.1p12); another
 expression is evaluated as `qval` says. -/
 def qdisc (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
-  | .call (.ident f) args => callRun σ f (fun ps m => qrunArgs dm σ m args ps) true m
+  | .call (.ident f) args => callRun dm σ f (fun ps m => qrunArgs dm σ m args ps) true m
   | e => qval dm σ m e
 
 /-- Only a call is a call of a function that returns `void`. -/
@@ -1946,7 +1998,7 @@ theorem qrun_cast (m : Mem) (tn : Ast.TypeName) (x : Ast.Expr) :
 
 theorem qrun_callId (m : Mem) (f : String) (args : List Ast.Expr) :
     qrun dm σ m (.call (.ident f) args) =
-      callRun σ f (fun ps m => qrunArgs dm σ m args ps) false m := by
+      callRun dm σ f (fun ps m => qrunArgs dm σ m args ps) false m := by
   rw [qrun]
 
 theorem vcallOk_callId (f : String) (args : List Ast.Expr) :
