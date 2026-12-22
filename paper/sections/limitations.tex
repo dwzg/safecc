@@ -9,8 +9,9 @@ and the limits found while writing this paper.
 \item The fragment (\cref{sec:fragment}) covers \runDefinedInside{} of
   the \runDefined{} test programs with defined behaviour, and
   \runOrdinaryInside{} of the \runOrdinary{} ordinary programs. Its
-  growth is item~1 of the open work, the largest: function pointers,
-  some structure definitions (members that point to functions,
+  growth is item~1 of the open work, the largest: some forms of
+  function pointers (\lean{(*f)(x)}, typedefs of function types, functions
+  that return one), some structure definitions (members that point to functions,
   \lean{volatile} and \lean{_Alignas} members) and variadic functions
   are among the first reasons programs are outside
   (\cref{tab:reasons}).

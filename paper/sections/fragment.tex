@@ -30,7 +30,10 @@ Calls & Functions with prototypes returning an integer, a pointer, a
   structures and unions passed by value; recursion and mutual recursion
   through declarations; parameters declared as arrays;
   \lean{__counted_by} on pointer parameters, read as plain C (it has no
-  meaning in C17).\\
+  meaning in C17); a function's name, or \lean{&} of it, as a pointer
+  value; parameters of the form \lean{T (*f)(...)}; calls \lean{f(...)}
+  through a variable that points to a function, undefined where the
+  function does not have the type of the call (§6.5.2.2p9).\\
 Statements & Expression statements, \lean{if}, \lean{while}, \lean{do},
   \lean{for}, \lean{break}, \lean{continue}, \lean{switch} with
   constant labels, labels, \lean{goto} (also into loop bodies),
@@ -166,10 +169,7 @@ verified. Where it finds no reason, \lean{paper-fragment} runs
 appears in a category of its own (\lean{twin-accepts}). No program with
 defined behaviour does now; one did, \lean{static int *gr = \&v.b[1];},
 until \lean{lunit} learned that the address of an element of an array
-member is an address constant (§6.6p9). Among the programs the
-elaborator rejects, the copy does not mirror the checks on duplicate
-\lean{case} and \lean{default} labels, so two of them show as
-\lean{twin-mismatch}. That each reason it names is one \lean{lunit}
+member is an address constant (§6.6p9). That each reason it names is one \lean{lunit}
 rejects is not checked. \Cref{tab:reasons} counts the programs with defined
 behaviour by their first reason; the full list is in
 \lean{paper/generated/fragment-reasons.tsv}. Only the first reason is
@@ -181,8 +181,9 @@ The categories that block ordinary code are mostly ordinary constructs:
   a function, a \lean{volatile} or \lean{_Alignas} member, or a
   bit-field it does not lay out;
 \item \lean{fundef:return-or-param-type}: a function definition whose
-  parameter or return type the surface semantics does not read, mostly
-  a pointer to a function;
+  parameter or return type the surface semantics does not read, such as
+  a function that returns a pointer to a function, or a parameter with
+  \lean{register};
 \item \lean{fundef:variadic}: a variadic function definition;
 \item \lean{file:prototype}: a function declaration it does not read,
   such as one through a typedef of a function type;

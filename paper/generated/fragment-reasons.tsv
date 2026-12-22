@@ -53,7 +53,7 @@ tests/Run/ordinary/rpn_calc.c	inside	inside	0
 tests/Run/ordinary/sorting.c	inside	inside	0	
 tests/Run/ordinary/strings_by_hand.c	inside	inside	0	
 tests/Run/ordinary/words.c	inside	inside	0	
-tests/Run/pointers.c	lunit	expr:call-through-pointer	10	return: f(a, b) [f]
+tests/Run/pointers.c	lunit	fundef:return-or-param-type	11	static int pick
 tests/Run/pragma_register.c	lunit	fundef:return-or-param-type	7	static int f
 tests/Run/reject/addr_rvalue.c	elab	elab	0	line 2: in function 'main': the operand of & is not an lvalue (C17 6.5.3.2p1) | lunit0: expr:unary-& line 2
 tests/Run/reject/addr_temp.c	elab	elab	0	line 4: in function 'main': the operand of & is not an lvalue (C17 6.5.3.2p1) | lunit0: expr:member-base-type line 4
@@ -95,7 +95,7 @@ tests/Run/reject/bitfield_wide.c	elab	elab	0	line 2: the width 33 of a bit-field
 tests/Run/reject/bitfield_width_nonconst.c	elab	elab	0	line 2: the width of a bit-field is not an integer constant expression (C17 6.6p6) | lunit0: file:struct-definition line 2
 tests/Run/reject/bitfield_zero.c	elab	elab	0	line 2: a bit-field of width 0 with a declarator (C17 6.7.2.1p4) | lunit0: file:struct-definition line 2
 tests/Run/reject/break_outside.c	elab	elab	0	line 2: in function 'main': a break statement outside a loop or switch (C17 6.8.6.3p1) | lunit0: unit:twin-accepts line 0
-tests/Run/reject/call_nonfn.c	elab	elab	0	line 2: in function 'main': a call of an expression of type int, not a function (C17 6.5.2.2p1) | lunit0: expr:call-through-pointer line 2
+tests/Run/reject/call_nonfn.c	elab	elab	0	line 2: in function 'main': a call of an expression of type int, not a function (C17 6.5.2.2p1) | lunit0: expr:call-of-object line 2
 tests/Run/reject/case_nonconst.c	elab	elab	0	line 2: in function 'main': the expression of a case label is not an integer constant expression (C17 6.6p6) | lunit0: stmt:case-label line 2
 tests/Run/reject/case_outside.c	elab	elab	0	line 2: in function 'main': a case label outside a switch statement (C17 6.8.1p2) | lunit0: unit:twin-accepts line 0
 tests/Run/reject/case_twice.c	elab	elab	0	line 2: in function 'main': the case value 1 appears twice (C17 6.8.4.2p3) | lunit0: stmt:switch-case-twice line 2
@@ -255,7 +255,7 @@ tests/Run/safe/pointer_locals.c	inside	inside	0
 tests/Run/safe/pointers_own.c	inside	inside	0	
 tests/Run/safe/pointers.c	inside	inside	0	
 tests/Run/safe/recursive/counted_move.c	inside	inside	0	
-tests/Run/safe/recursive/function_pointer_params.c	lunit	expr:call-through-pointer	9	return: f(x) [f]
+tests/Run/safe/recursive/function_pointer_params.c	lunit	expr:unary-*	10	return: *g [<type>*]
 tests/Run/safe/recursive/local_arrays.c	inside	inside	0	
 tests/Run/safe/recursive/mutual.c	inside	inside	0	
 tests/Run/safe/recursive/out_param_recursive.c	inside	inside	0	
@@ -275,7 +275,7 @@ tests/Run/safe/reject/count_unknown.c	inside	inside	0
 tests/Run/safe/reject/counted_assign.c	inside	inside	0	
 tests/Run/safe/reject/device_unknown.c	lunit	expr:cast-type-name	5	statement: (volatile unsigned char*)268435456 [volatile unsigned char*]
 tests/Run/safe/reject/float.c	compile	compile	0	emit: main has a frame or registers the pass does not support
-tests/Run/safe/reject/function_pointer_assigned.c	lunit	expr:call-through-pointer	8	return: f(x) [f]
+tests/Run/safe/reject/function_pointer_assigned.c	inside	inside	0	
 tests/Run/safe/reject/funptr.c	lunit	decl:declarator-form	2	int f
 tests/Run/safe/reject/global_pointer.c	inside	inside	0	
 tests/Run/safe/reject/goto_followed_loop.c	inside	inside	0	
