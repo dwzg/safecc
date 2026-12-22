@@ -32,9 +32,11 @@ and the limits found while writing this paper.
 
 \paragraph{Unproved parts of the compiler.}
 \begin{itemize}
-\item Floating types in the core semantics, with the IEEE~754 model of
-  \lean{safecc.C.Ieee} as their meaning (item~2), and then in the safe
-  profile (item~3).
+\item Floating types in the surface semantics, with the IEEE~754 model of
+  \lean{safecc.C.Ieee} as their meaning, and the functions for
+  \lean{long double} (item~2; those for \lean{float} and \lean{double}
+  are proved, \cref{sec:fp}); and then floating types in the safe profile
+  (item~3).
 \item The preprocessor, against a specification of §6.10 (item~5).
 \item The RV32 lowering of 64-bit integers, \lean{Front.Wide}, and its
   run-time checks (item~7).
