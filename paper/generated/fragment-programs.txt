@@ -74,6 +74,7 @@ tests/Run/safe/reject/count_one_object.c
 tests/Run/safe/reject/count_unchecked.c
 tests/Run/safe/reject/count_unknown.c
 tests/Run/safe/reject/counted_assign.c
+tests/Run/safe/reject/function_pointer_assigned.c
 tests/Run/safe/reject/global_pointer.c
 tests/Run/safe/reject/goto_followed_loop.c
 tests/Run/safe/reject/goto_into_block.c
