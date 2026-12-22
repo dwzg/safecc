@@ -6,6 +6,7 @@ tests/Run/boundaries.c
 tests/Run/control.c
 tests/Run/conversions.c
 tests/Run/core_names.c
+tests/Run/init.c
 tests/Run/main_args.c
 tests/Run/ordinary/base64.c
 tests/Run/ordinary/bits.c
@@ -119,6 +120,7 @@ tests/Run/safe/reject/union_partial_overlap.c
 tests/Run/safe/reject/union_unassigned.c
 tests/Run/safe/reject/unsequenced.c
 tests/Run/safe/returned_pointers_passed.c
+tests/Run/safe/returned_pointers.c
 tests/Run/safe/rv64/array64.c
 tests/Run/safe/sort.c
 tests/Run/safe/state_machine.c

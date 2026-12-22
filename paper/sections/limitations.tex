@@ -9,9 +9,9 @@ and the limits found while writing this paper.
 \item The fragment (\cref{sec:fragment}) covers \runDefinedInside{} of
   the \runDefined{} test programs with defined behaviour, and
   \runOrdinaryInside{} of the \runOrdinary{} ordinary programs. Its
-  growth is item~1 of the open work, the largest: some structure
-  definitions (\lean{volatile} and \lean{_Alignas} members), parameters
-  with \lean{register} and variadic functions
+  growth is item~1 of the open work, the largest: \lean{static} objects
+  in blocks, compound literals, \lean{volatile} and \lean{_Alignas},
+  \lean{inline} and variadic functions
   are among the first reasons programs are outside
   (\cref{tab:reasons}).
 \item Only executions in which \lean{main} returns are covered, in one
