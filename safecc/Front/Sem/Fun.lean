@@ -1008,10 +1008,12 @@ operands integer, floating, enumeration and character constants and
 (§6.5.3.4p2), with casts to arithmetic types (§6.6p8). An address
 constant is a null pointer, a pointer to an object with static storage
 duration or a function designator, made by `&` (`laddrLv`), by the
-conversion of an array (a string literal, §6.4.5p6, or an object) or a
-function (§6.3.2.1p3, p4), or by an integer constant cast to a pointer
-type (§6.6p9); an address constant plus or minus an integer constant
-expression is one too (§6.6p7). Neither accesses the value of an object
+conversion of an array (a string literal, §6.4.5p6, or an object, also
+one that `[]`, `.`, `->` or `*` designate on an address constant, as
+for `&`: an array member or element of an object with static storage
+duration) or a function (§6.3.2.1p3, p4), or by an integer constant cast
+to a pointer type (§6.6p9); an address constant plus or minus an integer
+constant expression is one too (§6.6p7). Neither accesses the value of an object
 (§6.6p9), nor has an assignment, increment, decrement, call or comma
 operator (§6.6p3); this fragment has no other forms (§6.6p10), and no
 `_Generic` or compound literal in them. -/
@@ -1027,8 +1029,23 @@ def lconstK (σ : PEnv) : Ast.Expr → Option LCK
   | .sizeofE _ | .sizeofT _ | .alignofT _ => some .arith
   | .unary op e =>
     if op == "&" then (if laddrLv σ e then some .addr else none)
-    else if op == "*" then none
+    else if op == "*" then
+      match qty dm σ (.unary op e) with
+      | some (.lv (.array ..) _) => if lconstK σ e == some .addr then some .addr else none
+      | _ => none
     else if lconstK σ e == some .arith then some .arith else none
+  | .member e arrow f =>
+    match qty dm σ (.member e arrow f) with
+    | some (.lv (.array ..) _) =>
+      if (if arrow then lconstK σ e == some .addr else laddrLv σ e) then some .addr else none
+    | _ => none
+  | .index a i =>
+    match qty dm σ (.index a i) with
+    | some (.lv (.array ..) _) =>
+      if lconstK σ a == some .addr && lconstK σ i == some .arith ||
+          lconstK σ a == some .arith && lconstK σ i == some .addr then some .addr
+      else none
+    | _ => none
   | .cast t e =>
     match lconstK σ e, (qty dm σ (.cast t e)).map Cl.vt with
     | some .arith, some (.pointer ..) => some .addr
