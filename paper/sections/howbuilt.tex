@@ -92,8 +92,9 @@ Date & What happened, and how it was found & Consequence and fix\\
   uncommitted.\\
 2026-12-21 & A sub-agent stopped build processes, among them the
   coordinator's gate, which then failed (exit status 143). & The gate
-  was rerun and passed. Sub-agents' instructions now forbid
-  \lean{pkill} and \lean{killall}.\\
+was rerun and passed. This log then said that sub-agents'
+  instructions forbid it; they did not, and it happened again on
+  22 December. The rule is in the shared instructions now.\\
 2026-12-21 & The coordinator told a sub-agent that a typedef name may
   never be declared again at block scope. §6.7p3 allows it when the type
   is the same; the sub-agent read §6.7p3 and said so. & No wrong code

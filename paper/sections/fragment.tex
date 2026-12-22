@@ -28,7 +28,7 @@ Expressions & Integer and pointer arithmetic, comparisons, \lean{&},
 Calls & Functions with prototypes returning an integer, a pointer, a
   structure or union, or \lean{void}, with arguments in registers and
   structures and unions passed by value; recursion and mutual recursion
-  through declarations; parameters declared as arrays;
+  through declarations; \lean{const} and \lean{register} parameters; parameters declared as arrays;
   \lean{__counted_by} on pointer parameters, read as plain C (it has no
   meaning in C17).\\
 Pointers to functions & A function's name and \lean{&} of it as values,
@@ -60,7 +60,8 @@ Declarations & Block-scope objects of integer, pointer, structure or
   entity (§6.2.2p2, p3); repeated, \lean{extern} and tentative
   file-scope declarations;
   structures and unions with and without tags at file and block scope,
-  anonymous members, bit-fields laid out as the psABI says, flexible
+  anonymous members, bit-fields laid out as the psABI says (those of
+  \lean{long} and \lean{long long} are not accessed), flexible
   array members at file scope; members of floating type in structure
   and union types at file scope, which give the type its layout but are
   never read or written in the fragment (this covers the
@@ -207,9 +208,6 @@ The categories that block ordinary code are mostly ordinary constructs:
 \item \lean{file:struct-definition}: a structure or union type at file
   scope that it does not read, such as one with a \lean{volatile} or \lean{_Alignas} member, or a
   bit-field it does not lay out;
-\item \lean{fundef:return-or-param-type}: a function definition whose
-  parameter or return type the surface semantics does not read, such as
-  a parameter with \lean{register};
 \item \lean{fundef:variadic}: a variadic function definition;
 \item \lean{compile}: the back end rejects the program, which then is
   outside every theorem, such as a function with floating-point
