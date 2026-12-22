@@ -198,19 +198,116 @@ def StructLayout (dm : DataModel) (E : TypeEnv) (ci : CompositeInfo) : Prop :=
     (ci.decl.members.zip ci.offsets)[j]? = some b → i < j →
     a.2 + (sizeAlign dm E a.1.ty).elim 0 (·.1) ≤ b.2
 
+/-- The types of the values the functions of the fragment take and
+return (§6.5.2.2p4, §6.8.6.4p3): the scalar types of the fragment, and
+structure and union types, whose values are the bytes of their objects
+(§6.2.6.1p4). -/
+def valTy : CType → Bool
+  | .int _ | .pointer .. | .composite .. => true
+  | _ => false
+
+/-- Whether a type is a function type (§6.2.5p20). -/
+def funTy : CType → Bool
+  | .function .. => true
+  | _ => false
+
+mutual
 /-- The object types of the fragment, for the structure and union types
 `E`: integer types, pointers to them or to `void` that are not
-`volatile` (§6.2.5p19, p28), arrays of a known positive length of them,
-and complete structure and union types (§6.2.5p20). `void` itself is
-not one: it is an incomplete type that cannot be completed (§6.2.5p19),
-so that no object has it, and a pointer to it can be neither
-dereferenced to an lvalue (§6.5.3.2p4) nor added to (§6.5.6p2). -/
+`volatile`, and unqualified pointers to a function type of the fragment
+(`fnTy`; a function type has no qualifiers, §6.7.3p9) (§6.2.5p19, p20,
+p28),
+arrays of a known positive length of them, and complete structure and
+union types (§6.2.5p20). `void` itself is not one: it is an incomplete
+type that cannot be completed (§6.2.5p19), so that no object has it, and
+a pointer to it can be neither dereferenced to an lvalue (§6.5.3.2p4)
+nor added to (§6.5.6p2). A function type is no object type (§6.2.5p1):
+a pointer to a function is not dereferenced to an lvalue (§6.5.3.2p4)
+nor moved (§6.5.6p2). -/
 def objTy (E : TypeEnv) : CType → Bool
   | .int _ => true
-  | .pointer q t => !q.volatile && (t == .void || objTy E t)
+  | .pointer q t => !q.volatile && (t == .void || objTy E t) || q == {} && fnTy E t
   | .array t n => n != 0 && objTy E t
   | .composite k tag => (E.find? k tag).isSome
   | _ => false
+
+/-- The function types of the fragment, for the structure and union
+types `E`, to which a pointer to a function may point (§6.2.5p20): with
+a prototype (§6.7.6.3p1, p14), without `, ...`, of at most eight
+parameters, of object types of the fragment of which the values are
+passed (`valTy`, §6.5.2.2p4), returning `void` or such a type
+(§6.9.1p3). -/
+def fnTy (E : TypeEnv) : CType → Bool
+  | .function r ps v => !v && decide (ps.length ≤ 8) &&
+      (r == .void || valTy r && objTy E r) && parTys E ps
+  | _ => false
+
+/-- The parameter types of a function type of the fragment (`fnTy`):
+object types of the fragment whose values are passed (§6.5.2.2p4,
+§6.7.6.3p4). -/
+def parTys (E : TypeEnv) : List CType → Bool
+  | [] => true
+  | t :: ts => valTy t && objTy E t && parTys E ts
+end
+
+/-- Only a function type is a function type of the fragment. -/
+theorem fnTy_fun {E : TypeEnv} {t : CType} (h : fnTy E t = true) :
+    ∃ r ps, t = .function r ps false ∧ ps.length ≤ 8 ∧ (r = .void ∨ valTy r = true ∧ objTy E r = true) ∧
+      parTys E ps = true := by
+  cases t with
+  | function r ps v =>
+    simp only [fnTy, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq, Bool.or_eq_true,
+      beq_iff_eq] at h
+    obtain ⟨⟨⟨rfl, h8⟩, hr⟩, hp⟩ := h
+    exact ⟨r, ps, rfl, h8, hr, hp⟩
+  | _ => simp [fnTy] at h
+
+/-- A function type is no object type (§6.2.5p1). -/
+theorem fnTy_objTy {E : TypeEnv} {t : CType} (h : fnTy E t = true) : objTy E t = false := by
+  obtain ⟨r, ps, rfl, -⟩ := fnTy_fun h
+  rfl
+
+/-- The pointer types of the fragment (`objTy`): a pointer, not
+`volatile`, to `void` or an object type of the fragment, or an
+unqualified pointer to a function type of the fragment (§6.2.5p20). -/
+theorem objTy_ptr {E : TypeEnv} {q : Quals} {t : CType} :
+    objTy E (.pointer q t) = true ↔
+      (q.volatile = false ∧ (t = .void ∨ objTy E t = true)) ∨ (q = {} ∧ fnTy E t = true) := by
+  simp only [objTy, Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq]
+
+/-- A pointer type of the fragment that does not point to a function
+points to `void` or to an object type of the fragment. -/
+theorem objTy_ptr_nf {E : TypeEnv} {q : Quals} {t : CType} (h : objTy E (.pointer q t) = true)
+    (hf : fnTy E t = false) : q.volatile = false ∧ (t = .void ∨ objTy E t = true) := by
+  rcases objTy_ptr.1 h with h | ⟨-, h⟩
+  · exact h
+  · rw [hf] at h; cases h
+
+/-- A pointer type of the fragment is not `volatile` (§6.7.3). -/
+theorem objTy_ptr_vol {E : TypeEnv} {q : Quals} {t : CType} (h : objTy E (.pointer q t) = true) :
+    q.volatile = false := by
+  rcases objTy_ptr.1 h with h | ⟨rfl, -⟩
+  · exact h.1
+  · rfl
+
+/-- An object type is not a function type (§6.2.5p1). -/
+theorem objTy_funTy {E : TypeEnv} {t : CType} (h : objTy E t = true) : funTy t = false := by
+  cases t <;> simp_all [objTy, funTy]
+
+/-- A pointer type of the fragment to a type that is not a function
+type, as `objTy` has it for such a type. -/
+theorem objTy_ptr_old {E : TypeEnv} {q : Quals} {t : CType} (h : objTy E (.pointer q t) = true)
+    (hf : funTy t = false) : q.volatile = false ∧ (t == .void || objTy E t) = true := by
+  have h' := objTy_ptr_nf h (by cases t <;> simp_all [fnTy, funTy])
+  refine ⟨h'.1, ?_⟩
+  rcases h'.2 with rfl | h2 <;> simp [*]
+
+/-- A pointer type of the fragment to a type that is not a function type
+points to `void` or to an object type of the fragment. -/
+theorem objTy_ptr_nfun {E : TypeEnv} {q : Quals} {t : CType} (h : objTy E (.pointer q t) = true)
+    (hf : funTy t = false) : q.volatile = false ∧ (t = .void ∨ objTy E t = true) := by
+  refine objTy_ptr_nf h ?_
+  cases t <;> simp_all [fnTy, funTy]
 
 /-- How an expression of the fragment is classified: an lvalue that
 designates an object of type `t`, `const`-qualified or not (§6.3.2.1p1),
@@ -257,7 +354,9 @@ def szKind : IntKind := (Front.ptrKind dm).toUnsigned
 an expression outside it. The integer operators are those of the first
 fragment (`ty`), on operands whose values are integers. A pointer is
 moved by an integer, and two pointers are subtracted, only where they
-point to an object type of the fragment, not to `void` (§6.5.6p2, p3). -/
+point to an object type of the fragment, not to `void` (§6.5.6p2, p3).
+Two pointers to functions are not compared here (§6.5.8p2: only
+pointers to object types are ordered). -/
 def pty : Ast.Expr → Option Cl
   | .const (.int v k) => if dm.inRange k v then some (.rv (.int k)) else none
   | .const (.char v k) => if dm.inRange k v then some (.rv (.int k)) else none
@@ -315,7 +414,7 @@ def pty : Ast.Expr → Option Cl
         if ta ≠ tb then none
         else if op = .sub then
           if objTy σ.tags ta then some (.rv (.int (pdKind dm))) else none
-        else if (cmpOf op).isSome then some (.rv (.int .int))
+        else if (cmpOf op).isSome && !funTy ta then some (.rv (.int .int))
         else none
       | _, _ => none
     | _, _ => none

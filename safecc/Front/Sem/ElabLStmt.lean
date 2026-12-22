@@ -1384,7 +1384,7 @@ theorem elabStore_ok (hs : PSane dm) (hc : ctx.dm = dm) {t : CType} {e : Ast.Exp
     simpa [qstore_qmap, pstore, SV.toPtr_ptr] using hx
   · -- a pointer, converted as if by assignment (§6.5.16.1p1)
     rw [hvt] at t2 ev2
-    obtain ⟨rfl, ev3⟩ := QR.ptrConvert hc hq (ha.keep k2) nv hvt t2 ev2 hok (objTy_ptee hot) h3
+    obtain ⟨rfl, ev3⟩ := QR.ptrConvert hc hq (ha.keep k2) nv hvt t2 ev2 hok (objTy_ptee' hot) h3
     rw [hq] at ev3
     exact ⟨k2, storeP_of (QR.assign_ptr (σ := σ) hc hl ev3)⟩
   · rename_i k tag k' tag'
@@ -6002,7 +6002,7 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
             rw [hvt] at tv hr
             rw [hrt] at h3
             simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hok
-            obtain ⟨rfl, ev⟩ := QR.ptrConvert hc hq (ha.keep k1) nv hvt tv hr hok.1 hok.2 h3
+            obtain ⟨rfl, ev⟩ := QR.ptrConvert hc hq (ha.keep k1) nv hvt tv hr hok.1 (.inl hok.2) h3
             refine ⟨hσ _ rfl (k1.skeeps ha.tyAg), agreeL_retv ?_⟩
             refine fun m hm w m' fp hw' => ?_
             rw [hrt] at hw'

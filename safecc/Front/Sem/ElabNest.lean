@@ -414,7 +414,8 @@ theorem hasFlt_objTy {E : TypeEnv} : ∀ {t : CType}, hasFlt t = true → objTy 
   | .pointer q t, h => by
     have h1 := hasFlt_objTy (E := E) (t := t) h
     have h2 : (t == .void) = false := by cases t <;> simp_all [hasFlt]
-    simp [objTy, h1, h2]
+    have h3 : fnTy E t = false := by cases t <;> simp_all [hasFlt, fnTy]
+    simp [objTy, h1, h2, h3]
   | .array t n, h => by
     have h1 := hasFlt_objTy (E := E) (t := t) h
     simp [objTy, h1]
