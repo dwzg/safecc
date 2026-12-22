@@ -94,12 +94,21 @@ argument or a returned value uses it. -/
 def toValue (dm : DataModel) (t : CType) : Val → Value
   | .int n => match t with
     | .int k => .int k (dm.convert k n)
+    | .float _ => .missing
     | _ => .int .long n
   | .ptr p => .ptr p
-  | .agg bs => .agg bs
+  | .agg bs => match t with
+    | .float _ => .missing
+    | _ => .agg bs
   | .undef => .missing
 
 /-! ## Operations -/
+
+/-- The value of an object, not of floating type: a program with floating
+objects is not translated (`Select.fitsTy`), as they are objects of their
+encodings in a program that is compiled. -/
+def loadObj {B : Type} (ctx : Ctx B) (t : CType) (p : Pointer) : Act Value :=
+  if t.isFloat then stuck "sel: an object of floating type" else loadVal ctx t p
 
 /-- Register-register operations (RV64IM). -/
 inductive AluOp where
@@ -264,7 +273,7 @@ def Op.eval (env : Env) (r : Regs) : Op → Act (Option Val)
     | _ => stuck "sel: operand is not a word"
   | .load _ t a off => do
     let p ← asPtr (r a)
-    return some (ofValue (xlen ctx) (← loadVal ctx t (offset ctx p off)))
+    return some (ofValue (xlen ctx) (← loadObj ctx t (offset ctx p off)))
   | .store t a off b => do
     let p ← asPtr (r a)
     storeVal ctx t (offset ctx p off) (toValue ctx.dm t (r b))
@@ -382,6 +391,11 @@ open Flat (Temp)
 theorem grows_asPtr (v : Val) : Grows (asPtr v) := by unfold asPtr; grows
 
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_asPtr _)
+
+theorem grows_loadObj {B : Type} (ctx : Ctx B) (t : CType) (p : Pointer) : Grows (loadObj ctx t p) := by
+  unfold loadObj; split <;> grows
+
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_loadObj _ _ _)
 
 theorem grows_eval (ctx : Ctx Graph) (env : Env) (r : Regs) (o : Op) :
     Grows (o.eval ctx env r) := by

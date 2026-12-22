@@ -213,6 +213,11 @@ def find? (env : TypeEnv) (k : CompositeKind) (tag : String) : Option CompositeI
 
 end TypeEnv
 
+/-- Whether a type is a floating type (§6.2.5p10). -/
+def CType.isFloat : CType → Bool
+  | .float _ => true
+  | _ => false
+
 /-- Size and alignment of a complete object type, or `none` if the type is
 not a complete object type (`void`, functions, zero-length arrays, undefined
 composites). -/

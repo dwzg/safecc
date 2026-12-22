@@ -1,0 +1,165 @@
+# Floating types in the proved fragment
+
+Status: started (2026-12-22). The functions that compute floating
+operations are proved (`safecc.Front.Fp`: `fp_correct`,
+`fp_correct128`). This note is the plan for the other half: a meaning of
+the floating types in the surface semantics (`safecc.Front.Sem`), the
+elaborator proved on it, and the end-to-end theorems for the programs
+that use them.
+
+## What stands in the way today
+
+1. **The fragment has no floating values.** `objTy` rejects every
+   floating type; `lmbase` lets a member have one, for the layout only.
+2. **`elabUnit` is not what is compiled.** The compiler compiles what
+   `elabProgram` gives. That is the program of `elabUnit` with
+   - every floating type replaced by the type that holds its encoding
+     (`Fp.coreProgram`: `unsigned int`, `unsigned long long`,
+     `struct .ld`), and
+   - the functions for the operations in front (`Front.Fp.needed`).
+
+   The end-to-end theorems were about the program of `elabUnit`. For a
+   program that uses floating arithmetic, `compile` rejects that program:
+   it calls functions that are not there, and has objects of floating
+   type. This is the message `paper-fragment` prints.
+3. **A call of such a function changes the memory.** It leaves the
+   objects of the function behind, dead (`Front.Fp.After`). The theorems
+   about the elaborator say that the surface run and the core run end in
+   *the same* memory, so the surface semantics has to have those objects,
+   or the theorems a weaker relation.
+4. **The elaborator computes operations on constants itself**
+   (`fpCall`), so whether an operation leaves such objects depends on its
+   operands.
+
+## Decisions
+
+### Values
+
+A value of floating type is its kind and its encoding: a constructor
+`SV.flt (k : FloatKind) (bits : Nat)`. Its meaning is
+`safecc.C.Ieee`, for the format of the kind (§5.2.4.2.2, Annex F). The
+memory has the bytes of the encoding, the lowest first (§6.2.6.1p4, the
+psABI), for all three kinds; the surface semantics does not mention
+`unsigned int` or `struct .ld`.
+
+The clauses that give the operations: §6.3.1.2 (`_Bool`), §6.3.1.4 (to
+and from integers, undefined where the integral part has no value in the
+type), §6.3.1.5 (between floating types), §6.3.1.8 (usual arithmetic
+conversions), §6.5.3.3 (unary `+`, `-`, `!`), §6.5.5, §6.5.6, §6.5.8,
+§6.5.9, §6.5.15, §6.5.16.
+
+Left to the implementation, and fixed by the model: every operation and
+constant is evaluated to the range and precision of its type
+(`FLT_EVAL_METHOD` 0, §5.2.4.2.2p9), rounding is to nearest, ties to even
+(`FLT_ROUNDS` 1), and an operation that gives a NaN gives the canonical
+quiet NaN; negation changes only the sign.
+
+### The core language: floating objects are those of their encodings
+
+The interpreter now loads and stores an object of type `float`, `double`
+or `long double` as the encoding that is its value: an `unsigned int`, an
+`unsigned long long` or the 16 bytes (`loadVal`, `storeVal`, `encodeVal`,
+`decodeVal`, `retCheck`). Before, it was stuck there. No core program
+that is compiled has such an object, and the compiler rejects one
+(`Select.fitsTy`), so the meaning of a compiled program is unchanged.
+
+The reason is where the proofs are. The theorems about the elaborator
+are about the terms that `elabExpr` and `elabStmt` give, before
+`coreProgram`. If those terms have a meaning, the new cases of the
+theorems are new cases of loads and stores. The alternatives were to
+state every claim about `mapExpr coreTy` of the term, or to have the
+elaborator write core types itself; both touch every lemma about a term.
+
+`coreProgram` is then one theorem about the interpreter
+(`safecc.Front.Fp.Map`): the program with the types replaced starts with
+the same memory and gives the same result.
+
+### The memory a helper leaves
+
+The surface semantics gets the storage that the implementation uses for
+an operation as a parameter, as it already has the frame of each function
+(`Platform.frame`, `room`) and the address of each object: an operation
+gives the value of the model and the memory after it, `σ.fst op args m`,
+or there is no room (`outOfMemory`, §5.2.4.1).
+
+- The *value* never comes from the parameter.
+- What is asked of the parameter is stated: it adds dead objects and
+  changes nothing else (`After`).
+- In the end-to-end theorem the parameter is a definition, not an
+  existential: what the call of the function in the linked program does
+  to the memory. So a run from which nothing follows cannot be hidden
+  behind a bad choice. If a helper finds no room, the surface run does
+  not return either, as for the frame of a function today.
+
+The alternative, no trace in the surface memory and a renaming of
+allocations between the two runs, would give the cleaner specification.
+It needs a second semantics of the core language with floating operations
+as primitives, a simulation for all of the interpreter, and an extra
+hypothesis that the program does not run out of memory. It is not
+excluded for later: the parameter is one field.
+
+### Constants
+
+A floating constant is the value `Ieee.ofDecimal` or `Ieee.ofBinary`
+gives (§6.4.4.2). An operation the elaborator computes uses no storage.
+The surface semantics must say which operations those are; the choice is
+the implementation's (§6.6p5). Either the elaborator folds only
+arithmetic constant expressions (§6.6p8), given by a function on the
+source as `iceVal` is, with the agreement proved as in `ElabIce`; or it
+does not fold outside of initializers. The first is the plan.
+
+### The linked program
+
+`elabProgram_compile_exit_init` states the end-to-end theorem for the
+program of `elabProgram`. The locked theorems about `elabUnit` stay as
+they are. It covers translation units that use none of the functions
+(`used = []`). For the others two things are missing besides the
+fragment itself:
+
+- the functions of `needed used` come first in the program, so start-up
+  gives them the first addresses after the objects. `startFuns` needs
+  them, and `elabUnit_progG` the program with them in front;
+- a function of the source that starts with `__safecc_fp_` is rejected
+  already (`elabProgram`).
+
+### `ldDef` in the program
+
+`elabProgram` now checks that a program that mentions `long double`, or
+uses one of its functions, defines the structure for it first
+(`Fp.ldOk`), and fails with an internal error otherwise. `link` is
+written to give only such programs, which is not proved; the theorems get
+the fact from the success of `elabProgram` instead of an invariant of the
+elaborator.
+
+## What the fragment will cover
+
+In this order, one commit per proved step:
+
+1. `float` and `double`: objects, members, arrays, parameters and
+   results; constants; load, store, assignment and argument conversion;
+   the operators above, conditions, compound assignment, `++` and `--`,
+   casts.
+2. Initializers of objects with static storage duration (§6.6p8).
+3. `long double`.
+
+Left out: complex types (`__STDC_NO_COMPLEX__`), `<fenv.h>` and
+floating-point exceptions (not in a freestanding implementation, §4p6),
+`volatile` floating objects, and a compound assignment that needs a
+temporary object (a floating object with an integer on the right that is
+computed in the floating type and converted back), until the elaborator
+keeps the value in `.scratch`.
+
+## State
+
+| Step | State |
+|------|-------|
+| Core interpreter: floating objects | done |
+| `coreProgram` preserves the run (`Fp.Map`) | done |
+| `ldDef` checked by `elabProgram` | done |
+| End-to-end theorem for the program of `elabProgram`, without floating operations | done |
+| The functions in front at start-up (`startFuns`, `elabUnit_progG`) | open |
+| `SV.flt`, objects, loads and stores | open |
+| Operations, with the storage parameter | open |
+| Constants and folding | open |
+| Static initializers | open |
+| `long double` | open |

@@ -231,9 +231,13 @@ theorem storeBytes_access {m m' : Mem} {M : Raw.Mem} (hr : MR m M) {p : Pointer}
 theorem raw_xlen (ctx : Ctx Sel.Graph) : Raw.xlen ctx = Sel.xlen ctx := rfl
 
 theorem loadVal_sim (ctx : Ctx Sel.Graph) (hX : Sel.xlen ctx = X) (t : CType) (p : Pointer) :
-    Sim X pf fs (fun v V => VR X (Sel.ofValue X v) V) (loadVal ctx t p)
+    Sim X pf fs (fun v V => VR X (Sel.ofValue X v) V) (Sel.loadObj ctx t p)
       (Raw.loadVal ctx t p.addr) := by
   intro m M v m' hr hi h
+  unfold Sel.loadObj at h
+  split at h
+  · exact (stuck_ok h).elim
+  rename_i hf
   unfold loadVal at h
   obtain ⟨⟨s, al⟩, m1, h1, hc⟩ := bind_ok h
   clear h
@@ -280,6 +284,7 @@ theorem loadVal_sim (ctx : Ctx Sel.Graph) (hX : Sel.xlen ctx = X) (t : CType) (p
     refine ⟨.agg (M.read p.addr s), M, ?_, .agg hbc, hr, hi⟩
     simp only [Raw.loadVal, Raw.sizeAlignOf, hs]; rw [rbind_of (rpure_eq _ _)]; dsimp only
     rw [rbind_of (raccess_eq hacc)]; rfl
+  | float _ => exact absurd rfl hf
   | _ => exact (stuck_ok h).elim
 
 theorem check_lt {m : Mem} {p : Pointer} {n al : Nat} {r : AllocId × Nat} (hb : m.Bounded)
@@ -360,6 +365,7 @@ theorem storeVal_sim (ctx : Ctx Sel.Graph) (t : CType) (p : Pointer) {v : Sel.Va
       refine ⟨(), _, ?_, trivial, hr', hi'⟩
       simp only [Raw.storeVal, Raw.sizeAlignOf, hs]; rw [rbind_of (rpure_eq _ _)]; dsimp only
       rw [rbind_of (rpure_eq _ _), rbind_of (raccess_eq hacc)]; rfl
+    | float kf => cases kf <;> exact (throw_bind_ok h2).elim
     | _ => exact (stuck_bind_ok h2).elim
   | ptr q hq =>
     cases t with
@@ -369,6 +375,7 @@ theorem storeVal_sim (ctx : Ctx Sel.Graph) (t : CType) (p : Pointer) {v : Sel.Va
       refine ⟨(), _, ?_, trivial, hr', hi'⟩
       simp only [Raw.storeVal, Raw.sizeAlignOf, hs]; rw [rbind_of (rpure_eq _ _)]; dsimp only
       rw [rbind_of (rpure_eq _ _), rbind_of (raccess_eq hacc)]; rfl
+    | float kf => cases kf <;> exact (stuck_bind_ok h2).elim
     | _ => exact (stuck_bind_ok h2).elim
   | @agg bs cs hb =>
     cases t with
@@ -386,8 +393,12 @@ theorem storeVal_sim (ctx : Ctx Sel.Graph) (t : CType) (p : Pointer) {v : Sel.Va
         rfl
       · simp only [Sel.toValue, hl, ↓reduceIte] at h2
         exact (stuck_bind_ok h2).elim
+    | float kf => cases kf <;> exact (throw_bind_ok h2).elim
     | _ => exact (stuck_bind_ok h2).elim
-  | undef => cases t <;> exact (throw_bind_ok h2).elim
+  | undef =>
+    cases t with
+    | float kf => cases kf <;> exact (throw_bind_ok h2).elim
+    | _ => exact (throw_bind_ok h2).elim
 
 /-! ## Volatile accesses -/
 
@@ -1244,6 +1255,11 @@ theorem leaveFun_sim (ctx : Ctx Sel.Graph) (hX : Sel.xlen ctx = X) (fd : Sel.Fun
       | composite kd tag =>
         simp only [Sel.toValue, retCheck]
         exact Sim.stuck_bind
+      | float kf =>
+        simp only [Sel.toValue, retCheck]
+        intro m M v m' _ _ hx
+        obtain ⟨_, _, h1, _⟩ := bind_ok hx
+        exact (throw_ok h1).elim
       | _ =>
         simp only [Sel.toValue, retCheck, cpure_bind_eq]
         simp only [Sel.ofValue, hX']
@@ -1256,6 +1272,8 @@ theorem leaveFun_sim (ctx : Ctx Sel.Graph) (hX : Sel.xlen ctx = X) (fd : Sel.Fun
       | composite kd tag =>
         simp only [Sel.toValue, retCheck]
         exact Sim.stuck_bind
+      | float kf =>
+        cases kf <;> simp only [Sel.toValue, retCheck] <;> exact Sim.stuck_bind
       | _ =>
         simp only [Sel.toValue, retCheck, cpure_bind_eq]
         simp only [Sel.ofValue, hX', SelSim.ofInt_natCast_lt hlt]
@@ -1268,6 +1286,11 @@ theorem leaveFun_sim (ctx : Ctx Sel.Graph) (hX : Sel.xlen ctx = X) (fd : Sel.Fun
       | pointer q t' =>
         simp only [Sel.toValue, retCheck]
         exact Sim.stuck_bind
+      | float kf =>
+        simp only [Sel.toValue, retCheck]
+        intro m M v m' _ _ hx
+        obtain ⟨_, _, h1, _⟩ := bind_ok hx
+        exact (throw_ok h1).elim
       | _ =>
         simp only [Sel.toValue, retCheck, cpure_bind_eq, Raw.scalarRet, Bool.false_eq_true,
           ↓reduceIte]

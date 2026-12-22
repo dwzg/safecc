@@ -255,6 +255,13 @@ theorem decodeVal_state {B : Type} {ctx : Ctx B} {t : CType} {bs : List MemByte}
     obtain ⟨-, rfl⟩ := liftUB_ok h1
     cases h2; rfl
   | composite kd tag => cases h0; rfl
+  | float k =>
+    cases k with
+    | longDouble => cases h0; rfl
+    | _ =>
+      obtain ⟨x, m3, h1, h2⟩ := Kit.bind_ok h0
+      obtain ⟨-, rfl⟩ := liftUB_ok h1
+      cases h2; rfl
   | _ => cases h0
 
 /-- The bytes of a registerised object `a` of type `t` hold `T`: every
@@ -367,7 +374,9 @@ theorem storeVal_eq {B : Type} (ctx : Ctx B) (t : CType) (p : Pointer) (v : Valu
       set (← liftUB (m.storeBytes p bs a))) := by
   unfold storeVal encodeVal
   congr 1; funext sa; obtain ⟨s, a⟩ := sa
-  cases t <;> cases v <;> first | rfl | (dsimp only; split <;> rfl)
+  cases t with
+  | float k => cases k <;> cases v <;> first | rfl | (dsimp only; split <;> rfl)
+  | _ => cases v <;> first | rfl | (dsimp only; split <;> rfl)
 
 theorem erase_set_reg {m : Mem} {i : AllocId} {a : Allocation} (hi : R i = true)
     (ha : m.allocs[i]? = some a) (bs : List MemByte) :

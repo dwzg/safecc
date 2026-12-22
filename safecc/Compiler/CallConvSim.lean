@@ -138,7 +138,9 @@ theorem storeVal_missing {B : Type} {ctx : Ctx B} {t : CType} {p : Pointer} {m :
     {r : Unit × Mem} (h : storeVal ctx t p .missing m = .ok r) : False := by
   unfold storeVal at h
   obtain ⟨⟨_, _⟩, m1, _, h⟩ := bind_ok h
-  cases t <;> exact nomatch h
+  cases t with
+  | float kf => cases kf <;> exact nomatch h
+  | _ => exact nomatch h
 
 theorem volatileStore_missing {B : Type} {ctx : Ctx B} {k : safecc.C.IntKind} {p : Pointer}
     {m : Mem} {r : Value × Mem} (h : volatileStore ctx k p .missing m = .ok r) : False := by
@@ -154,7 +156,9 @@ theorem leaveFun_missing {B : Type} {ctx : Ctx B} {fd : Fun B} {ids : List Alloc
   obtain ⟨_, m1, _, h⟩ := bind_ok h
   obtain ⟨_, m2, h2, _⟩ := bind_ok h
   unfold retCheck at h2
-  cases h : fd.ret <;> rw [h] at h2 <;> cases h2
+  cases h : fd.ret with
+  | float kf => rw [h] at h2; cases kf <;> cases h2
+  | _ => rw [h] at h2; cases h2
 
 theorem asPtr_undef {m : Mem} {r : Pointer × Mem} (h : Sel.asPtr .undef m = .ok r) : False :=
   stuck_ok h

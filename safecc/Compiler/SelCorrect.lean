@@ -54,10 +54,17 @@ theorem encode_toValue {B : Type} {ctx : Ctx B} {X : Nat} {t : CType} {s : Nat} 
       simp only [toValue, encodeVal] at h ⊢
       rw [convert_convert _ (hd.widths k), convert_ofInt_of hd hr hw ht]
       exact h
+    | float _ => simp [Select.fitsTy] at ht
     | _ => exact (stuck_ok h).elim
   | ptr _ => exact h
-  | agg bs => exact h
-  | void w => cases t <;> exact (stuck_ok h).elim
+  | agg bs =>
+    cases t with
+    | float _ => simp [Select.fitsTy] at ht
+    | _ => exact h
+  | void w =>
+    cases t with
+    | float _ => simp [Select.fitsTy] at ht
+    | _ => exact (stuck_ok h).elim
   | missing => exact h
 
 theorem storeVal_toValue {B : Type} {ctx : Ctx B} {X : Nat} {t : CType} {p : Pointer}
@@ -161,7 +168,8 @@ theorem bindParams_sel {B : Type} {ctx : Ctx B} {X : Nat} {fty fdty : CType}
 /-! ## Returns -/
 
 theorem retCheck_sel {dm : DataModel} {X : Nat} {t : CType} {v : Value} {w : Val} {m : Mem}
-    {r : Unit × Mem} (hd : DMOK dm X) (hv : VM dm X v w) (h : retCheck t v m = .ok r) :
+    {r : Unit × Mem} (hd : DMOK dm X) (ht : t.isFloat = false) (hv : VM dm X v w)
+    (h : retCheck t v m = .ok r) :
     retCheck t (toValue dm t w) m = .ok r ∧ VM dm X v (ofValue X (toValue dm t w)) := by
   cases hv with
   | @int k' x hr hw =>
@@ -175,20 +183,27 @@ theorem retCheck_sel {dm : DataModel} {X : Nat} {t : CType} {v : Value} {w : Val
       · exact (stuck_ok h).elim
     | pointer => exact (stuck_ok h).elim
     | composite => exact (stuck_ok h).elim
+    | float kf => cases ht
     | _ =>
       refine ⟨h, ?_⟩
       simp only [toValue, ofValue]
       rw [ofInt_ofInt]; exact .int hr hw
   | ptr hp => exact ⟨h, .ptr hp⟩
-  | agg bs => exact ⟨h, .agg bs⟩
-  | void w => cases t <;> exact (stuck_ok h).elim
+  | agg bs =>
+    cases t with
+    | float kf => cases ht
+    | _ => exact ⟨h, .agg bs⟩
+  | void w =>
+    cases t with
+    | float kf => cases ht
+    | _ => exact (stuck_ok h).elim
   | missing => cases h
 
 /-- Leaving a function: the selection machine returns the word of the
 value the graph machine returns. -/
 theorem leaveFun_sel {B : Type} {ctx : Ctx B} {X : Nat} {fd : Fun B} {ids : List AllocId}
     {t : Option Temp} {tmp : Temps} {regs : Regs} {m m' : Mem} {v : Value}
-    (hd : DMOK ctx.dm X) (hrm : RM ctx.dm X tmp regs)
+    (hd : DMOK ctx.dm X) (hf : fd.ret.isFloat = false) (hrm : RM ctx.dm X tmp regs)
     (h : leaveFun ctx fd ids (.ret (t.map tmp)) m = .ok (v, m')) :
     ∃ v', leaveFun ctx fd ids (.ret (t.map fun u => toValue ctx.dm fd.ret (regs u))) m =
       .ok (v', m') ∧ VM ctx.dm X v (ofValue X v') := by
@@ -199,7 +214,7 @@ theorem leaveFun_sel {B : Type} {ctx : Ctx B} {X : Nat} {fd : Fun B} {ids : List
   | some u =>
     obtain ⟨_, m2, hc, h⟩ := bind_ok h
     obtain ⟨rfl, rfl⟩ := pure_ok h
-    obtain ⟨hc', hv⟩ := retCheck_sel hd (hrm u) hc
+    obtain ⟨hc', hv⟩ := retCheck_sel hd hf (hrm u) hc
     exact ⟨_, bind_ok_of hpf (bind_ok_of hk (bind_ok_of hc' rfl)), hv⟩
   | none =>
     simp only [Option.map_none] at h ⊢
@@ -686,7 +701,10 @@ theorem step_run (hc : CtxOK ctx X) {a : Cfg.Activation} {r : Regs} {stk : Cfg.S
     obtain ⟨cr, m1, h1, h⟩ := bind_ok hs
     obtain ⟨v, m2, h2, h⟩ := bind_ok h
     obtain ⟨rfl, rfl⟩ := pure_ok h
-    obtain ⟨v', h2', hv⟩ := leaveFun_sel hc.dm ha.regs h2
+    obtain ⟨v', h2', hv⟩ := leaveFun_sel hc.dm (by
+      have := ha.ok
+      simp only [Select.funOk, Bool.and_eq_true, Bool.not_eq_true'] at this
+      exact this.1.1) ha.regs h2
     refine ⟨0, _, sel_run1 rfl ?_, .ret hv hst (hbot.mono fun e => leaveFun_int e h2)⟩
     simp only [Select.selNode] at hh'
     simp only [Sel.step, hh', hX]
@@ -782,7 +800,7 @@ theorem step_call (hc : CtxOK ctx X) {fty : CType} {fv : Value} {w : Val} {vs : 
   have hok := hc.funs fd (lookupFun_mem h3)
   have hps : ∀ q ∈ fd.params, Select.fitsTy X ctx.dm q.2 = true := by
     simp only [Select.funOk, Bool.and_eq_true, List.all_eq_true] at hok
-    exact hok.1
+    exact hok.1.2
   have hx3 := (grows_lookupFun (ctx := ctx) _).ext _ _ _ h3
   let a0 : Cfg.Activation :=
     { fd := fd, params := br.2, pc := fd.body.entry, env := br.1, scopes := [], tmp := Temps.init }

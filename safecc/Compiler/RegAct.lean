@@ -539,6 +539,11 @@ theorem commQ_loadVal (t : CType) {p : Pointer} (hp : Outside R p) :
     obtain ⟨rfl, hbs⟩ := hm
     exact decodePtr_good ho hbs h
   · exact commQ_pure fun _ _ h => h.2
+  · refine commQ_bind (commQ_liftUB _ fun _ _ _ _ _ => trivial) fun _ => ?_
+    exact commQ_pure fun _ _ _ => trivial
+  · refine commQ_bind (commQ_liftUB _ fun _ _ _ _ _ => trivial) fun _ => ?_
+    exact commQ_pure fun _ _ _ => trivial
+  · exact commQ_pure fun _ _ h => h.2
   · exact commQ_stuck _
 
 theorem encodeVal_good {t : CType} {s : Nat} {v : Value} :
@@ -553,6 +558,17 @@ theorem encodeVal_good {t : CType} {s : Nat} {v : Value} :
     simp only [Mem.encodePtr, List.mem_map] at hb
     obtain ⟨_, _, rfl⟩ := hb
     exact hv
+  · split
+    · exact commQ_pure fun m _ hv => hv
+    · exact commQ_stuck _
+  · refine commQ_pure fun m _ _ b hb => ?_
+    simp only [Mem.encodeInt, List.mem_map] at hb
+    obtain ⟨_, _, rfl⟩ := hb
+    trivial
+  · refine commQ_pure fun m _ _ b hb => ?_
+    simp only [Mem.encodeInt, List.mem_map] at hb
+    obtain ⟨_, _, rfl⟩ := hb
+    trivial
   · split
     · exact commQ_pure fun m _ hv => hv
     · exact commQ_stuck _
@@ -577,6 +593,20 @@ theorem commQ_storeVal (t : CType) {p : Pointer} (hp : Outside R p) (v : Value) 
     simp only [Mem.encodePtr, List.mem_map] at hb
     obtain ⟨_, _, rfl⟩ := hb
     exact h.2
+  · split
+    · exact commQ_bind (Q := fun (bs : List MemByte) m => ∀ b ∈ bs, BG R m b)
+        (commQ_pure fun m _ h => h.2) hjp
+    · exact commQ_bind (commQ_stuck _) hjp
+  · refine commQ_bind (Q := fun (bs : List MemByte) m => ∀ b ∈ bs, BG R m b)
+      (commQ_pure fun m _ _ b hb => ?_) hjp
+    simp only [Mem.encodeInt, List.mem_map] at hb
+    obtain ⟨_, _, rfl⟩ := hb
+    trivial
+  · refine commQ_bind (Q := fun (bs : List MemByte) m => ∀ b ∈ bs, BG R m b)
+      (commQ_pure fun m _ _ b hb => ?_) hjp
+    simp only [Mem.encodeInt, List.mem_map] at hb
+    obtain ⟨_, _, rfl⟩ := hb
+    trivial
   · split
     · exact commQ_bind (Q := fun (bs : List MemByte) m => ∀ b ∈ bs, BG R m b)
         (commQ_pure fun m _ h => h.2) hjp
@@ -897,6 +927,9 @@ theorem commQ_decodeVal (t : CType) (bs : List MemByte) :
       (commQ_liftUB _ fun q m ho h hm => ?_) fun q => commQ_pure fun m _ (h : PG R m q.prov) => h
     obtain ⟨hbs, rfl⟩ := hm
     exact decodePtr_good ho hbs h
+  · exact commQ_pure fun _ _ h => h.1
+  · comm
+  · comm
   · exact commQ_pure fun _ _ h => h.1
   · exact commQ_stuck _
 
