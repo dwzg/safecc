@@ -1345,7 +1345,7 @@ theorem funSt_pagrees {ctx : Ctx Stmt} {σ0 : PEnv} {s0 : Elab.St} {x g : String
     {sg : String → Option (CType × List CType)}
     {p : Pointer} (ha : PAgrees dm { σ0 with call := call', sigs := sg } s0 ctx []) (hfo : FileObjs σ0 s0)
     (hfs : ∀ n, s0.funSigs.any (·.name == n) = true → fs.any (·.name == n) = true)
-    (hlen : tys.length ≤ 8) (htys : ∀ t ∈ tys, objTy σ0.tags t = true)
+    (hlen : tys.length ≤ 8)
     (hp : ctx.funPtrs.lookup c = some p) (hcg : c = g)
     (hcall : CallOk s0.dm ctx (coreFunType ret tys false) p ret tys (call' g)) :
     PAgrees dm { σ0.bind x (.fn g ret tys) with ret := ret, call := call', sigs := sg }
@@ -1355,7 +1355,7 @@ theorem funSt_pagrees {ctx : Ctx Stmt} {σ0 : PEnv} {s0 : Elab.St} {x g : String
       if y = x then some (.fn g ret tys) else σ0.ids y := fun _ => rfl
   refine ⟨ha.dm, ha.guard, fun y t c' p' hy => ?_, fun y v hy => ?_, ha.tenv, ha.ctenv, ha.pos,
     ha.bits, ha.bitsOk, ha.bitsIn, ha.flex, ha.quals, rfl, fun y t c' p' hy => ?_, List.cons_ne_nil _ _,
-    fun tg k c' h' => ha.stag tg k c' h', ha.lay, fun y g' r ps hy => ?_, fun y g' r ps hy => ?_,
+    fun tg k c' h' => ha.stag tg k c' h', ha.lay, fun y g' r ps hy => ?_,
     ha.cnt, ha.comps, ha.impl, ha.complete, ha.qdef, fun y t c' hy => ?_, ha.sigs,
     fun _ _ => rfl, ha.stat⟩
   rotate_right
@@ -1401,11 +1401,6 @@ theorem funSt_pagrees {ctx : Ctx Stmt} {σ0 : PEnv} {s0 : Elab.St} {x g : String
     · rename_i hyx
       rw [hid]; simp only [hyx, ↓reduceIte]
       exact ha.fn y g' r ps hy
-  · rw [hb] at hy
-    split at hy
-    · cases hy
-      exact htys
-    · exact ha.fnps y g' r ps hy
 
 set_option maxHeartbeats 600000 in
 /-- The elaborator on a function definition of the fragment (§6.9.1):
@@ -1540,7 +1535,7 @@ theorem elabFun_ok (hs : PSane dm) (hfp : FnPtrElab) {specs : List Ast.Spec} {d 
     simp only [lfunOk, Bool.and_eq_true, decide_eq_true_eq] at hok
     obtain ⟨⟨⟨⟨-, hlen⟩, -⟩, -⟩, hokb⟩ := hok
     have ha0 := funSt_pagrees (x := x) (lk := lk) (fs := fs) (body := body) ha hfo hfs (by simpa using hlen)
-      (lfunOk_objTy (σ := σ0.bind _ _) hok0') hcp hcg hcall
+      hcp hcg hcall
     have hl2 : 2 ≤ i9.length := by
       rw [hlen']
       show 2 ≤ (bindIds sb.ids x _).length + 1

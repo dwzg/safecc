@@ -22,6 +22,14 @@ namespace safecc.Front.Sem
 
 open safecc.C safecc.Front.Elab
 
+/-- The tag `y`, which declares a type of the core tag `c` in the
+identifiers `σ`, declares a structure or union type that is not complete
+(`PEnv.fwdFile`, §6.7.2.3p7, p8): no type of its core tag, the tag, has
+members, in `σ` or in the elaborator's state `s`. -/
+def FwdTag (σ : PEnv) (s : Elab.St) (y c : String) : Prop :=
+  c = y ∧ '.' ∉ y.toList ∧ (∀ k, σ.tags.find? k y = none) ∧
+    ∀ k f, s.memberQuals.lookup (k, y, f) = none ∧ σ.cq k y f = false
+
 /-- The structure and union types of the identifiers `σ` at file scope
 agree with the elaborator's state `s`, for the data model `dm`: they are
 the elaborator's types (`tenv`) and the core program's (`defineAll` of
@@ -58,8 +66,9 @@ structure FileTags (dm : DataModel) (σ : PEnv) (s : Elab.St) : Prop where
   complete : ∀ ci ∈ σ.tags, ∀ m ∈ ci.decl.members, (sizeAlign dm σ.tags m.ty).isSome = true
   comps : defineAll dm s.composites.toList [] = some σ.tags
   impl : ∀ d ∈ s.composites.toList, implTag d.tag = false
-  /-- A tag in scope declares a complete type (§6.7.2.1p8). -/
-  stagsIn : ∀ y k c, σ.stags y = some (k, c) → (σ.tags.find? k c).isSome = true
+  /-- A tag in scope declares a complete type (§6.7.2.1p8), or one that a
+  definition may still complete (§6.7.2.3p4). -/
+  stagsIn : ∀ y k c, σ.stags y = some (k, c) → (σ.tags.find? k c).isSome = true ∨ FwdTag σ s y c
   cnt : s.tagCount = σ.ntag
   qdef : ∀ k tg f, σ.cq k tg f = true → (σ.tags.find? k tg).isSome = true
 
@@ -101,7 +110,11 @@ theorem FileTags.keep {dm : DataModel} {σ σ' : PEnv} {s s' : Elab.St} (h : Fil
     by rw [hb, hσb]; exact h4a, by rw [htg, hσb]; exact h4b, by rw [htg, hσb]; exact h4c,
     by rw [hq, hcq]; exact h5, ⟨f0, by rw [hs, h6], by rw [hst]; exact h6'⟩, fun y hd hy => ?_,
     by rw [htg]; exact h8, by rw [htg]; exact h9, by rw [hco, htg]; exact h10,
-    by rw [hco]; exact h11, by rw [hst, htg]; exact h12, by rw [hcn, hnt]; exact h13,
+    by rw [hco]; exact h11, fun y k c hy => by
+      rw [hst] at hy
+      rw [htg]
+      refine (h12 y k c hy).imp_right fun ⟨e1, e2, e3, e4⟩ => ⟨e1, e2, by rw [htg]; exact e3, ?_⟩
+      rw [hq, hcq]; exact e4, by rw [hcn, hnt]; exact h13,
     by rw [hcq, htg]; exact h14⟩
   rw [hst] at hy
   obtain ⟨e1, e2, e3, e4⟩ := h7 y hd hy
@@ -131,8 +144,12 @@ theorem FileTags.block {dm : DataModel} {σ σ' : PEnv} {s s' : Elab.St} (h : Fi
     exact ⟨fun k => (u1 k).trans (e1 k), fun k f => ⟨(u2 k f).trans (e2 k f).1,
       (u3 k f).trans (e2 k f).2⟩, fun hm => e3 (u4.1 hm), by rw [hn]; exact e4⟩
   · rw [hst] at hy
-    obtain ⟨ci, hci⟩ := Option.isSome_iff_exists.1 (h.stagsIn y k c hy)
-    rw [hx k c ci hci]; rfl
+    rcases h.stagsIn y k c hy with h1 | ⟨e1, e2, e3, e4⟩
+    · obtain ⟨ci, hci⟩ := Option.isSome_iff_exists.1 h1
+      rw [hx k c ci hci]; exact .inl rfl
+    · obtain ⟨u1, u2, u3, -⟩ := hu y e2
+      exact .inr ⟨e1, e2, fun k => (u1 k).trans (e3 k), fun k f => ⟨(u2 k f).trans (e4 k f).1,
+        (u3 k f).trans (e4 k f).2⟩⟩
 
 /-! ## Definitions in member lists
 
@@ -173,7 +190,8 @@ structure FileTagsP (dm : DataModel) (P : List (CompositeKind × String)) (σ : 
   complete : ∀ ci ∈ σ.tags, ∀ m ∈ ci.decl.members, (sizeAlign dm σ.tags m.ty).isSome = true
   comps : defineAll dm s.composites.toList [] = some σ.tags
   impl : ∀ d ∈ s.composites.toList, implTag d.tag = false
-  stagsIn : ∀ y k c, σ.stags y = some (k, c) → (σ.tags.find? k c).isSome = true ∨ (k, c) ∈ P
+  stagsIn : ∀ y k c, σ.stags y = some (k, c) →
+    (σ.tags.find? k c).isSome = true ∨ (k, c) ∈ P ∨ FwdTag σ s y c
   cnt : s.tagCount = σ.ntag
   qdef : ∀ k tg f, σ.cq k tg f = true → (σ.tags.find? k tg).isSome = true
   pshape : ∀ p ∈ P, ('.' ∉ p.2.toList ∧ σ.stags p.2 = some p) ∨
@@ -191,13 +209,13 @@ theorem FileTags.toP {dm : DataModel} {σ : PEnv} {s : Elab.St} (h : FileTags dm
     FileTagsP dm [] σ s :=
   ⟨h.tenv, h.flex, h.pos, h.bits, h.bitsOk, h.bitsIn,
     fun k tag f _ => h.quals k tag f, h.scope, h.undef, h.lay, h.complete, h.comps, h.impl,
-    fun y k c hy => .inl (h.stagsIn y k c hy), h.cnt, h.qdef, fun p hp => (by cases hp), List.nodup_nil⟩
+    fun y k c hy => (h.stagsIn y k c hy).imp_right .inr, h.cnt, h.qdef, fun p hp => (by cases hp), List.nodup_nil⟩
 
 theorem FileTagsP.toF {dm : DataModel} {σ : PEnv} {s : Elab.St} (h : FileTagsP dm [] σ s) :
     FileTags dm σ s :=
   ⟨h.tenv, h.flex, h.pos, h.bits, h.bitsOk, h.bitsIn,
     fun k tag f => h.quals k tag f (by simp), h.scope, h.undef, h.lay, h.complete, h.comps, h.impl,
-    fun y k c hy => (h.stagsIn y k c hy).resolve_right (by simp), h.cnt, h.qdef⟩
+    fun y k c hy => (h.stagsIn y k c hy).imp_right fun h => h.resolve_left (by simp), h.cnt, h.qdef⟩
 
 /-- The tags in scope in a member list at file scope name their types in
 the elaborator. -/
@@ -258,8 +276,21 @@ theorem FileTagsP.mq {dm : DataModel} {P : List (CompositeKind × String)} {σ :
     rw [this]; rfl
   refine ⟨h.tenv, h.flex, h.pos, h.bits, h.bitsOk, h.bitsIn,
     fun k tg f htg => by simp only; rw [key k tg f htg]; exact h.quals k tg f htg, h.scope,
-    fun y hd hy => ?_, h.lay, h.complete, h.comps, h.impl, h.stagsIn, h.cnt, h.qdef, h.pshape,
+    fun y hd hy => ?_, h.lay, h.complete, h.comps, h.impl, fun y k c hy => ?_, h.cnt, h.qdef, h.pshape,
     h.nodup⟩
+  rotate_left
+  · rcases h.stagsIn y k c hy with h1 | h1 | ⟨e1, e2, e3, e4⟩
+    · exact .inl h1
+    · exact .inr (.inl h1)
+    · by_cases hm : y ∈ P.map (·.2)
+      · obtain ⟨q, hq, e⟩ := List.mem_map.1 hm
+        rcases h.pshape q hq with ⟨-, h2⟩ | ⟨j, -, h2⟩
+        · rw [e, hy] at h2
+          cases h2
+          exact .inr (.inl hq)
+        · exact absurd (e ▸ h2 ▸ blockTag_dot anonTag j) e2
+      · exact .inr (.inr ⟨e1, e2, e3, fun k f => ⟨by simp only; rw [key k y f hm]; exact (e4 k f).1,
+          (e4 k f).2⟩⟩)
   obtain ⟨e1, e2, e3, e4⟩ := h.undef y hd hy
   refine ⟨e1, fun k f => ⟨?_, (e2 k f).2⟩, e3, e4⟩
   simp only
@@ -323,11 +354,12 @@ theorem FileTagsP.openTag {dm : DataModel} {P : List (CompositeKind × String)} 
   · by_cases e : y = x
     · simp only [PEnv.openTag, e, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hy
       obtain ⟨rfl, rfl⟩ := hy
-      exact .inr List.mem_cons_self
+      exact .inr (.inl List.mem_cons_self)
     · simp only [PEnv.openTag, e, ↓reduceIte] at hy
-      rcases h.stagsIn y k c hy with h1 | h1
+      rcases h.stagsIn y k c hy with h1 | h1 | h1
       · exact .inl h1
-      · exact .inr (List.mem_cons_of_mem _ h1)
+      · exact .inr (.inl (List.mem_cons_of_mem _ h1))
+      · exact .inr (.inr h1)
   · rcases List.mem_cons.1 hp with rfl | hp
     · exact .inl ⟨hdot, by simp [PEnv.openTag]⟩
     · rcases h.pshape p hp with ⟨h1, h2⟩ | h1
@@ -386,11 +418,12 @@ theorem FileTagsP.openAnon {dm : DataModel} {P : List (CompositeKind × String)}
   · by_cases e : y = anonTag
     · simp only [PEnv.openTag, e, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hy
       obtain ⟨rfl, rfl⟩ := hy
-      exact .inr List.mem_cons_self
+      exact .inr (.inl List.mem_cons_self)
     · simp only [PEnv.openTag, e, ↓reduceIte] at hy
-      rcases h.stagsIn y k c' hy with h1 | h1
+      rcases h.stagsIn y k c' hy with h1 | h1 | h1
       · exact .inl h1
-      · exact .inr (List.mem_cons_of_mem _ h1)
+      · exact .inr (.inl (List.mem_cons_of_mem _ h1))
+      · exact .inr (.inr h1)
   · rcases List.mem_cons.1 hp with rfl | hp
     · exact .inr ⟨σ.ntag, Nat.lt_succ_self _, hcc⟩
     · rcases h.pshape p hp with ⟨h1, h2⟩ | ⟨j, hj, h2⟩
@@ -653,14 +686,27 @@ theorem FileTagsP.close {dm : DataModel} (hs : PSane dm) {P : List (CompositeKin
       obtain ⟨rfl, rfl⟩ := hz
       exact .inl (by simp [TypeEnv.find?, hkind, htag])
     · simp only [e, ↓reduceIte] at hz
-      rcases h.stagsIn z k' c' hz with h1 | h1
+      rcases h.stagsIn z k' c' hz with h1 | h1 | ⟨e1, e2, e3, e4⟩
+      rotate_right
+      · by_cases hzc : z = c
+        · rcases h.pshape _ List.mem_cons_self with ⟨-, h2⟩ | ⟨j, -, h2⟩
+          · simp only at h2
+            rw [← hzc, hz] at h2
+            cases h2
+            exact .inl (by simp [TypeEnv.find?, hkind, htag, hzc])
+          · exact absurd (by rw [hzc, show c = _ from h2]; exact blockTag_dot anonTag j) e2
+        · refine .inr (.inr ⟨e1, e2, fun k' => ?_, fun k' f => ⟨by rw [hmq]; exact (e4 k' f).1, ?_⟩⟩)
+          · simp only [TypeEnv.find?, List.find?_cons, htag,
+              show (c == z) = false by simpa using Ne.symm hzc, Bool.and_false]
+            exact e3 k'
+          · simp [hzc, (e4 k' f).2]
       · obtain ⟨ci', hci'⟩ := Option.isSome_iff_exists.1 h1
         exact .inl (by rw [hx k' c' ci' hci']; rfl)
       · rcases List.mem_cons.1 h1 with e1 | h1
         · simp only [Prod.mk.injEq] at e1
           obtain ⟨rfl, rfl⟩ := e1
           exact .inl (by simp [TypeEnv.find?, hkind, htag])
-        · exact .inr h1
+        · exact .inr (.inl h1)
   · simp only at hq'
     by_cases hkt : k' = K ∧ tg = c
     · obtain ⟨rfl, rfl⟩ := hkt
@@ -730,13 +776,16 @@ set_option maxHeartbeats 8000000 in
 (§6.7.2.1, §6.7.2.3p6), whose members may define types themselves
 (§6.2.1p4), inside the member lists of the definitions `P`: the
 elaborator gives the types the surface semantics has (`ldefine`), of
-the same core tags and layouts, as `NestOk` says. -/
+the same core tags and layouts, as `NestOk` says; and so for a definition
+outside member lists that completes a type that its tag declares before
+(`ldefineT`, §6.7.2.3p4). -/
 theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
     ∀ {P : List (CompositeKind × String)} {σ σ1 : PEnv} {s s' : Elab.St} {u : Bool}
       {tag : Option String} {members : List Ast.StructDecl} {t : CType},
     FileTagsP dm P σ s → s.dm = dm → s.ids.length ≤ 1 → TdOk σ.tds s.ids →
     IceAgrees dm (PEnv.ofEcs σ.ecs) s →
-    ldefine dm false σ u tag members = some σ1 →
+    (ldefine dm false σ u tag members = some σ1 ∨
+      P = [] ∧ ldefineT dm σ u tag members = some σ1) →
     elabStruct (n + 1) u tag members s = .ok (t, s') → NestOk dm P σ σ1 s s' u tag t := by
   induction n using Nat.strongRecOn with
   | _ n ih =>
@@ -854,7 +903,7 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
           obtain ⟨c', rfl, hsx, hF', hfr, hX', hN', hP'⟩ :=
             ih m1 (by omega) hF (by rw [hT.dm, hdm]) (by rw [hT.ids]; exact hfile)
               (by rw [PEnv.tds_of_ids hik, hT.ids]; exact htd0)
-              (by rw [PEnv.ecs_of_ids hik]; exact hic0.of_ids hT.ids (by rw [hT.dm, hdm])) hdef h2
+              (by rw [PEnv.ecs_of_ids hik]; exact hic0.of_ids hT.ids (by rw [hT.dm, hdm])) (.inl hdef) h2
           obtain ⟨rfl, rfl⟩ := elabSpecs_defP hpr h2 h5
           have : lbase σk1.stags σk1.tds (pr ++ [.suRef u' (tagOf x')]) =
               some (.composite (if u' then .union else .struct) c', !pr.isEmpty) := by
@@ -1430,6 +1479,59 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
     rw [elabStruct] at he'
     obtain ⟨c, s1, h1, -⟩ := stbind_ok he'
     exact ⟨c, s1, h1⟩
+  have hd : ldefine dm false σ u tag members = some σ1 ∨ (P = [] ∧ ∃ x, tag = some x ∧
+      σ.stags x = some ((if u then .union else .struct), x) ∧
+      σ.tags.find? (if u then .union else .struct) x = none ∧
+      ldefine dm false { σ with stags := fun z => if z = x then none else σ.stags z } u tag members =
+        some σ1) := by
+    rcases hd with hd | ⟨hP, hd⟩
+    · exact .inl hd
+    · unfold ldefineT at hd
+      cases tag with
+      | none => exact .inl hd
+      | some x =>
+        by_cases hx : σ.stags x = some ((if u then .union else .struct), x) ∧
+            σ.tags.find? (if u then .union else .struct) x = none
+        · simp only [PEnv.reopen, hx, and_self, ↓reduceIte] at hd
+          exact .inr ⟨hP, x, rfl, hx.1, hx.2, hd⟩
+        · simp only [PEnv.reopen, hx, ↓reduceIte] at hd
+          exact .inl hd
+  rcases hd with hd | ⟨rfl, x, rfl, hstx, hfx, hd⟩
+  rotate_left
+  · -- the definition completes the type the tag declares (§6.7.2.3p4)
+    obtain ⟨-, hdot, σ', ms, hf, hdc⟩ := ldefine_tag hd
+    have hop : ({ σ with stags := fun z => if z = x then none else σ.stags z } : PEnv).openTag x
+        (if u then .union else .struct) x = σ := by
+      simp only [PEnv.openTag]
+      congr 1
+      funext z
+      by_cases hz : z = x
+      · simp [hz, hstx]
+      · simp [hz]
+    rw [hop] at hf
+    obtain ⟨-, -, hn, hq0⟩ : FwdTag σ s x x := by
+      rcases h.stagsIn x _ x hstx with h1 | h1 | h1
+      · rw [hfx] at h1; cases h1
+      · cases h1
+      · exact h1
+    obtain ⟨rfl, rfl⟩ : c = x ∧ S0 = s := by
+      obtain ⟨f0, hf0, hl0⟩ := h.scope
+      have hlx : f0.lookup x = some (tagInfoOf ((if u then .union else .struct), x)) := by
+        rcases hl0 x with e | ⟨e, -⟩
+        · rw [e, hstx]; rfl
+        · rw [hstx] at e; cases e
+      simp only [structCore, lookupTagHere, bind, StateT.bind, get, getThe, MonadStateOf.get,
+        StateT.get, pure, StateT.pure, Except.pure, Except.bind, hf0, List.head?_cons,
+        Option.bind_some, hlx, tagInfoOf, Bool.false_or, bne_self_eq_false, Bool.false_eq_true,
+        ↓reduceIte, h.tenv, hfx, Option.isSome_none, Except.ok.injEq, Prod.mk.injEq] at hc
+      exact ⟨hc.1.symm, hc.2.symm⟩
+    exact key c c σ S0 σ' ms hc
+      ⟨h.tenv, h.flex, h.pos, h.bits, h.bitsOk, h.bitsIn, fun k tg f _ => h.quals k tg f (by simp),
+        h.scope, h.undef, h.lay, h.complete, h.comps, h.impl, fun y k c' hy => (h.stagsIn y k c' hy).imp_right
+          fun h => .inr (h.resolve_left (by simp)), h.cnt, h.qdef,
+        fun p hp => by rw [List.mem_singleton.1 hp]; exact .inl ⟨hdot, hstx⟩, by simp⟩
+      (TagFrameF.refl _) (Nat.le_refl _) rfl rfl rfl (fun k' f => (hq0 k' f).1)
+      (fun k' f => (hq0 k' f).2) hn (.inl ⟨rfl, hdot, rfl⟩) hf hdc rfl
   cases tag with
   | some x =>
     obtain ⟨hx, hdot, σ', ms, hf, hdc⟩ := ldefine_tag hd

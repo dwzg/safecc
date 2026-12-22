@@ -492,13 +492,43 @@ def lincomplete : CType → Bool
   | .array _ 0 => true
   | _ => false
 
+/-- The identifiers in scope `σ` before the definition at file scope of a
+structure or union type of the kind `k` with the tag `o`, if any: if the
+tag declares such a type that is not complete (`PEnv.fwdFile`), the
+definition completes it (§6.7.2.3p4, p6, §6.2.5p22), which is as the
+definition of a new type of that tag (`ldefine`), the core tag being the
+tag; no type of the fragment that has it then changes, but that it is
+complete after the definition. -/
+def PEnv.reopen (σ : PEnv) (k : CompositeKind) : Option String → PEnv
+  | some x =>
+    if σ.stags x = some (k, x) ∧ σ.tags.find? k x = none then
+      { σ with stags := fun z => if z = x then none else σ.stags z }
+    else σ
+  | none => σ
+
+/-- The definition of a structure or union type at file scope (`ldefine`),
+a new type, or one that the tag declares and that is not complete
+(`PEnv.reopen`). -/
+def ldefineT (dm : DataModel) (σ : PEnv) (u : Bool) (tag : Option String)
+    (members : List Ast.StructDecl) : Option PEnv :=
+  ldefine dm false (σ.reopen (if u then .union else .struct) tag) u tag members
+
+/-- The identifiers in scope `σ` after `struct x` or `union x` (`k`)
+declares the tag at file scope (§6.7.2.3p7, p8): a tag that declares a type
+of the kind `k` (§6.7.2.3p2) declares it again (§6.7.2.3p4); a new one, a
+type that is not complete, whose core tag is the tag (`ldefine`). -/
+def PEnv.fwdFile (σ : PEnv) (k : CompositeKind) (x : String) : Option PEnv :=
+  match σ.stags x with
+  | some (k', _) => if k' = k then some σ else none
+  | none => if x.toList.contains '.' then none else some (σ.openTag x k x)
+
 /-- The declaration of an object with internal linkage (§6.2.2p3) at file
 scope that defines its structure or union type (`ltagDecl`), with the
 qualifiers `pre` before the definition (§6.7.3). -/
 def ltagStatic (dm : DataModel) (σ : PEnv) (pre : List Ast.Spec) (u : Bool) (tag : Option String)
     (members : List Ast.StructDecl) (ds : List Ast.InitDeclarator) :
     Option (PEnv × Option (String × CType × Bool × Option Ast.Init)) :=
-  match ldefine dm false σ u tag members, ds with
+  match ldefineT dm σ u tag members, ds with
   | some _, [] => none
   | some σ1, _ =>
     match ldecl dm σ1.ecs σ1.stags (fun _ => none) (.decl (pre ++ [.suRef u (tagOf tag)]) ds) with
@@ -506,8 +536,9 @@ def ltagStatic (dm : DataModel) (σ : PEnv) (pre : List Ast.Spec) (u : Bool) (ta
     | none => none
   | none, _ => none
 
-/-- A declaration of the fragment at file scope that defines a structure
-or union type (`ldefine`), with the identifiers in scope `σ`: with a tag
+/-- A declaration of the fragment at file scope that declares a tag of a
+structure or union type and nothing more, `struct x;` (`PEnv.fwdFile`), or
+that defines such a type (`ldefineT`), with the identifiers in scope `σ`: with a tag
 and without a declarator, or with the declarator of an object of the
 type (§6.7.2.3p6), which is then declared as with the type the tag, or
 `tagOf none`, now names (`ldecl`). A declaration without a declarator
@@ -522,8 +553,10 @@ incomplete type (§6.9.2p3). The identifiers in scope after the
 definition, and the object, if any. -/
 def ltagDecl (dm : DataModel) (σ : PEnv) :
     Ast.Decl → Option (PEnv × Option (String × CType × Bool × Option Ast.Init))
+  | .decl [.suRef u x] [] =>
+    (σ.fwdFile (if u then .union else .struct) x).map fun σ1 => (σ1, none)
   | .decl [.su u tag members] ds =>
-    match ldefine dm false σ u tag members, ds with
+    match ldefineT dm σ u tag members, ds with
     | some σ1, [] => if tag.isSome then some (σ1, none) else none
     | some σ1, _ =>
       (ldecl dm σ1.ecs σ1.stags (fun _ => none) (.decl [.suRef u (tagOf tag)] ds)).map fun r => (σ1, some r)
@@ -532,7 +565,7 @@ def ltagDecl (dm : DataModel) (σ : PEnv) :
   | .decl [.storage "static", .qual "const", .su u tag members] ds =>
     ltagStatic dm σ [.qual "const"] u tag members ds
   | .decl [.qual "const", .su u tag members] ds =>
-    match ldefine dm false σ u tag members, ds with
+    match ldefineT dm σ u tag members, ds with
     | some _, [] => none
     | some σ1, _ =>
       (ldecl dm σ1.ecs σ1.stags (fun _ => none)
@@ -600,16 +633,22 @@ theorem lassertOk_some {dm : DataModel} {σ : PEnv} {d : Ast.Decl} (h : lassertO
 /-- A typedef declaration at file scope whose specifiers define a
 structure or union type (§6.7.8, §6.7.2.1, §6.7.2.3p6): the storage-class
 specifier `typedef` first (§6.7.1p5), then the definition of the type
-(`ldefine`), with a tag or without, and one declarator, which declares a
+(`ldefineT`), with a tag or without, and one declarator, which declares a
 typedef name as with the type the tag, or `tagOf none`, now names
-(`ltdef`, §6.7.2.3p9). The identifiers in scope after the definition, and
+(`ltdef`, §6.7.2.3p9); or a tag that is not declared before, which declares
+a structure or union type that is not complete (`PEnv.fwdFile`,
+§6.7.2.3p8), as in `typedef struct x x;`. The identifiers in scope after the definition, and
 the typedef name, the type it names and whether that type is
 `const`-qualified. -/
 def ltagTdef (dm : DataModel) (σ : PEnv) : Ast.Decl → Option (PEnv × String × CType × Bool)
   | .decl [.storage "typedef", .su u tag members] [d] =>
-    match ldefine dm false σ u tag members with
+    match ldefineT dm σ u tag members with
     | some σ1 => (ltdef dm σ1 (.decl [.storage "typedef", .suRef u (tagOf tag)] [d])).map fun r => (σ1, r)
     | none => none
+  | .decl [.storage "typedef", .suRef u x] [d] =>
+    match σ.stags x, σ.fwdFile (if u then .union else .struct) x with
+    | none, some σ1 => (ltdef dm σ1 (.decl [.storage "typedef", .suRef u x] [d])).map fun r => (σ1, r)
+    | _, _ => none
   | _ => none
 
 /-- A declaration with the storage-class specifier `extern` first
@@ -937,6 +976,8 @@ declaration is one of:
   declaration of its identifier, or another declaration of the same
   object (§6.2.2p2, §6.9.2p2), of a compatible type, after which the
   identifier has the composite type (§6.2.7p4);
+* a declaration of the tag of a structure or union type, `struct x;`
+  (`ltagDecl`, §6.7.2.3p7), which a definition later may complete;
 * the definition of a structure or union type (`ltagDecl`, §6.7.2.1,
   §6.7.2.3p6), with a tag or without, in scope for the declarations
   after it (§6.2.1p4), and not before it (§6.2.1p7: a function defined

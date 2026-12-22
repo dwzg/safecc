@@ -51,6 +51,19 @@ specifier other than `auto` and `register` whole, so that the elaborator
 still rejects it (§6.8.5p3), as it keeps one whose declaration has one
 declarator.
 
+An enumeration that the specifiers of a declaration define, together with
+a declarator or in the member list of a structure or union they define
+(§6.7.2.2, §6.7.2.1p1), it defines in a declaration of its own before the
+declaration (`outDecl`), which then refers to the type by the tag, or by
+`int` (`Spec.again`): `typedef enum { A, B } t;` is `enum { A, B };
+typedef int t;` and `struct s { int n; enum e { A, B } k; };` is
+`enum e { A, B }; struct s { int n; enum e k; };`. The tag and the
+constants have the scope that encloses the declaration in both, a member
+list being no scope of its own (§6.2.1p4), and begin only earlier
+(§6.2.1p7), which nothing tells: the enumeration is moved only over
+specifiers and members that mention none of the identifiers it declares,
+and its values are formed from constants and enumeration constants alone.
+
 Both the elaborator and the surface semantics take a translation unit
 so rewritten.
 -/
@@ -228,13 +241,137 @@ def splitFields : List StructDecl → List StructDecl
   | .assert e msg :: rest => .assert e msg :: splitFields rest
 end
 
+/-- The identifiers at the leaves of the derivation tree `t`; `none` when
+the fuel runs out. -/
+def treeIds : Nat → Tree → Option (List String)
+  | 0, _ => none
+  | _ + 1, .leaf (.ident y) => some [y]
+  | _ + 1, .leaf _ => some []
+  | n + 1, .node _ kids =>
+    kids.foldl (fun acc t => acc.bind fun a => (treeIds n t).map (a ++ ·)) (some [])
+
+/-- Whether an expression is formed from constants and identifiers with
+operators alone: it has no type name, which could name or define a type
+(§6.7.7). -/
+def Expr.noType : Expr → Bool
+  | .ident _ | .const _ => true
+  | .paren e | .unary _ e => e.noType
+  | .binary _ a b => a.noType && b.noType
+  | .cond c a b => c.noType && a.noType && b.noType
+  | _ => false
+
+/-- Whether a specifier defines an enumeration (§6.7.2.2). -/
+def Spec.isEnum : Spec → Bool
+  | .enum .. => true
+  | _ => false
+
+mutual
+/-- Whether a specifier defines an enumeration, itself or in the member
+list of a structure or union it defines. -/
+def specHasEnum : Spec → Bool
+  | .enum .. => true
+  | .su _ _ ms => fieldsHasEnum ms
+  | _ => false
+
+/-- `specHasEnum` for one of a list of specifiers. -/
+def specsHasEnum : List Spec → Bool
+  | [] => false
+  | s :: ss => specHasEnum s || specsHasEnum ss
+
+/-- `specHasEnum` for the specifiers of a member declaration. -/
+def fieldsHasEnum : List StructDecl → Bool
+  | [] => false
+  | .field ss _ :: rest => specsHasEnum ss || fieldsHasEnum rest
+  | .assert .. :: rest => fieldsHasEnum rest
+end
+
+/-- Whether an enumeration that one of `ss` defines is the only type
+specifier among them (§6.7.2p2), and no alignment specifier is: the
+others are storage-class and function specifiers and qualifiers. -/
+def enumAlone (ss : List Spec) : Bool :=
+  (ss.filter Spec.isEnum).length == 1 && ss.all fun
+    | .enum .. | .storage _ | .qual _ | .func _ => true
+    | _ => false
+
+/-- The identifiers an enumeration specifier with the tag `o` and the
+enumerators `items` declares (§6.7.2.2p3, §6.7.2.3p6). -/
+def enumNames (o : Option String) (items : List Enumerator) : List String :=
+  o.toList ++ items.map fun | .mk x _ => x
+
+mutual
+/-- The enumerations that a declaration specifier defines in the member
+list of a structure or union, in order, each as a declaration of its own,
+and the specifier that refers to them instead (`outSpecs`); `seen` has the
+identifiers mentioned before it in the declaration, and the last result
+those after it. -/
+def outSpec (seen : List String) : Spec → Option (List Decl × Spec × List String)
+  | .su u x ms =>
+    (outFields (x.toList ++ seen) ms).map fun (es, ms', seen') => (es, .su u x ms', seen')
+  | s => (treeIds 1000 s.tree).map fun ids => ([], s, ids ++ seen)
+
+/-- `outSpec` for each specifier of a list; and the enumerations the
+specifiers of the list define, if `alone` (`enumAlone`), which the tag or
+`int` (`Spec.again`) then names. `none` if an enumeration cannot be moved
+out: an identifier it declares is mentioned before it, a value has a type
+name (`Expr.noType`), or another type specifier is with it. -/
+def outSpecs (alone : Bool) (seen : List String) :
+    List Spec → Option (List Decl × List Spec × List String)
+  | [] => some ([], [], seen)
+  | .enum o items c :: ss =>
+    if alone && (enumNames o items).all (fun x => !seen.contains x) &&
+        items.all (fun | .mk _ v => v.all Expr.noType) then
+      (outSpecs alone (enumNames o items ++ seen) ss).map fun (es, ss', seen') =>
+        (.decl [.enum o items c] [] :: es,
+          (match o with | some x => .enumRef x | none => .prim "int") :: ss', seen')
+    else none
+  | s :: ss =>
+    match outSpec seen s with
+    | some (es, s', seen1) =>
+      (outSpecs alone seen1 ss).map fun (es', ss', seen') => (es ++ es', s' :: ss', seen')
+    | none => none
+
+/-- `outSpecs` for the specifiers of each member declaration; `none` for
+an enumeration in one that declares no member (§6.7.2.1p2). -/
+def outFields (seen : List String) :
+    List StructDecl → Option (List Decl × List StructDecl × List String)
+  | [] => some ([], [], seen)
+  | .field ss ds :: rest =>
+    if ds.isEmpty && ss.any Spec.isEnum then none
+    else
+      match outSpecs (enumAlone ss) seen ss, treeIds 1000 (.node .structDeclaratorList (StructDeclarator.trees ds)) with
+      | some (es, ss', seen1), some ids =>
+        (outFields (ids ++ seen1) rest).map fun (es', rest', seen') =>
+          (es ++ es', .field ss' ds :: rest', seen')
+      | _, _ => none
+  | .assert e msg :: rest =>
+    match treeIds 1000 (e.at 1) with
+    | some ids => (outFields (ids ++ seen) rest).map fun (es, rest', seen') =>
+        (es, .assert e msg :: rest', seen')
+    | none => none
+end
+
+/-- The enumerations that the specifiers `specs` of a declaration define
+which has declarators unless `bare`, in order, each as a declaration of
+its own to stand before the declaration, and the specifiers that refer
+to them instead; none, and the specifiers as they are, if one cannot be
+moved out (`outSpecs`), or if the declaration is only the definition of
+an enumeration. -/
+def outDecl (specs : List Spec) (bare : Bool) : List Decl × List Spec :=
+  if !specsHasEnum specs || bare && specs.any Spec.isEnum then ([], specs)
+  else
+    match outSpecs (enumAlone specs) [] specs with
+    | some (e :: es, specs', _) => (e :: es, specs')
+    | _ => ([], specs)
+
 /-- A declaration (§6.7p1) as declarations with one declarator each, where
 the specifiers can be given again (`specsAgain`); the specifiers with
-their member declarations rewritten (`splitSpecs`). -/
+their member declarations rewritten (`splitSpecs`), and the enumerations
+they define before it (`outDecl`). -/
 def splitDecl : Decl → List Decl
   | .decl specs ds =>
-    let ss := splitSpecs specs
-    match specsAgain ss (ds.filterMap (·.d.name?)) (!ds.any InitDeclarator.hasSu) with
+    let r := outDecl specs ds.isEmpty
+    let ss := splitSpecs r.2
+    r.1 ++ match specsAgain ss (ds.filterMap (·.d.name?)) (!ds.any InitDeclarator.hasSu) with
     | some later => declsOne ss later ds
     | none => [.decl ss ds]
   | .assert e msg => [.assert e msg]
@@ -278,12 +415,20 @@ def splitItems : List BlockItem → List BlockItem
   | .stmt l s :: rest => .stmt l (splitStmt s) :: splitItems rest
 end
 
+/-- Whether a declaration is the definition of an enumeration with one
+declarator and nothing more, which the surface semantics takes whole at
+file scope (`Sem.lenumObj`). -/
+def Decl.enumObj : Decl → Bool
+  | .decl [.enum ..] [_] => true
+  | _ => false
+
 /-- An external declaration (§6.9) as external declarations whose
 declarations have one declarator each (`splitDecl`), in the body of a
-function definition too. -/
+function definition too; the definition of an enumeration with one
+declarator (`Decl.enumObj`) as it is. -/
 def splitExt : ExtDecl → List ExtDecl
   | .fn l specs d kr body => [.fn l (splitSpecs specs) d kr (splitItems body)]
-  | .decl l d => (splitDecl d).map (.decl l)
+  | .decl l d => if d.enumObj then [.decl l d] else (splitDecl d).map (.decl l)
 
 /-- A translation unit (§6.9) whose declarations have one declarator
 each, where the specifiers can be given again (`splitExt`). -/
@@ -296,9 +441,11 @@ declarations have at most one declarator each as it is (`splitUnit_single`). -/
 
 mutual
 /-- A declaration specifier whose member declarations, if any, have at
-most one member declarator each. -/
+most one member declarator each, and that defines no enumeration
+(`outDecl`). -/
 def specSingle : Spec → Bool
   | .su _ _ ms => fieldsSingle ms
+  | .enum .. => false
   | _ => true
 
 /-- `specSingle` for each specifier. -/
@@ -313,10 +460,16 @@ def fieldsSingle : List StructDecl → Bool
   | .assert .. :: rest => fieldsSingle rest
 end
 
+/-- Whether the specifiers are the definition of an enumeration alone. -/
+def enumDef : List Spec → Bool
+  | [.enum ..] => true
+  | _ => false
+
 /-- A declaration with at most one declarator, whose specifiers are
-`specsSingle`. -/
+`specsSingle`, or the definition of an enumeration without a declarator. -/
 def declSingle : Decl → Bool
-  | .decl specs ds => decide (ds.length ≤ 1) && specsSingle specs
+  | .decl specs ds =>
+    decide (ds.length ≤ 1) && (specsSingle specs || ds.isEmpty && enumDef specs)
   | .assert .. => true
 
 mutual
@@ -341,7 +494,7 @@ end
 declarator each. -/
 def extSingle : ExtDecl → Bool
   | .fn _ specs _ _ body => specsSingle specs && itemsSingle body
-  | .decl _ d => declSingle d
+  | .decl _ d => d.enumObj || declSingle d
 
 theorem fieldsOne_single (ss later : List Spec) (ds : List StructDeclarator)
     (h : ds.length ≤ 1) : fieldsOne ss later ds = [.field ss ds] := by
@@ -360,7 +513,7 @@ theorem splitSpec_single : ∀ s : Spec, specSingle s = true → splitSpec s = s
   | .su u x ms, h => by
     simp only [specSingle] at h
     simp only [splitSpec, splitFields_single ms h]
-  | .storage _, _ | .prim _, _ | .qual _, _ | .func _, _ | .suRef .., _ | .enum .., _
+  | .storage _, _ | .prim _, _ | .qual _, _ | .func _, _ | .suRef .., _
   | .enumRef _, _ | .typedefName _, _ | .alignasT _, _ | .alignasE _, _ => rfl
 
 theorem splitSpecs_single : ∀ ss : List Spec, specsSingle ss = true → splitSpecs ss = ss
@@ -381,6 +534,35 @@ theorem splitFields_single : ∀ ms : List StructDecl, fieldsSingle ms = true �
     simp only [splitFields, splitFields_single rest h]
 end
 
+mutual
+theorem specHasEnum_single : ∀ s : Spec, specSingle s = true → specHasEnum s = false
+  | .su _ _ ms, h => by
+    simp only [specSingle] at h
+    simp only [specHasEnum, fieldsHasEnum_single ms h]
+  | .storage _, _ | .prim _, _ | .qual _, _ | .func _, _ | .suRef .., _ | .enumRef _, _
+  | .typedefName _, _ | .alignasT _, _ | .alignasE _, _ => rfl
+
+theorem specsHasEnum_single : ∀ ss : List Spec, specsSingle ss = true → specsHasEnum ss = false
+  | [], _ => rfl
+  | s :: ss, h => by
+    simp only [specsSingle, Bool.and_eq_true] at h
+    simp only [specsHasEnum, specHasEnum_single s h.1, specsHasEnum_single ss h.2, Bool.or_self]
+
+theorem fieldsHasEnum_single : ∀ ms : List StructDecl, fieldsSingle ms = true → fieldsHasEnum ms = false
+  | [], _ => rfl
+  | .field ss ds :: rest, h => by
+    simp only [fieldsSingle, Bool.and_eq_true] at h
+    simp only [fieldsHasEnum, specsHasEnum_single ss h.1.2, fieldsHasEnum_single rest h.2, Bool.or_self]
+  | .assert .. :: rest, h => by
+    simp only [fieldsSingle] at h
+    simp only [fieldsHasEnum, fieldsHasEnum_single rest h]
+end
+
+/-- Specifiers that are `specsSingle` have no enumeration to move out. -/
+theorem outDecl_single {specs : List Spec} {b : Bool} (hs : specsSingle specs = true) :
+    outDecl specs b = ([], specs) := by
+  simp [outDecl, specsHasEnum_single specs hs]
+
 /-- A declaration with at most one declarator is not rewritten with its
 `for` statement. -/
 theorem forSplit_single {d : Decl} (h : declSingle d = true) : forSplit d = false := by
@@ -391,9 +573,16 @@ theorem forSplit_single {d : Decl} (h : declSingle d = true) : forSplit d = fals
 theorem splitDecl_single (d : Decl) (h : declSingle d = true) : splitDecl d = [d] := by
   cases d with
   | decl specs ds =>
-    simp only [declSingle, Bool.and_eq_true, decide_eq_true_eq] at h
-    simp only [splitDecl, splitSpecs_single specs h.2]
-    split <;> simp [declsOne_single _ _ _ h.1]
+    simp only [declSingle, Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true] at h
+    obtain ⟨hl, h | ⟨he, h⟩⟩ := h
+    · simp only [splitDecl, outDecl_single h, splitSpecs_single specs h, List.nil_append]
+      split <;> simp [declsOne_single _ _ _ hl]
+    · unfold enumDef at h
+      split at h
+      · simp only [splitDecl, outDecl, he, List.any_cons, Spec.isEnum, Bool.true_or, Bool.and_self,
+          Bool.or_true, ↓reduceIte, splitSpecs, splitSpec, List.nil_append]
+        split <;> simp [declsOne_single _ _ _ hl]
+      · cases h
   | assert => rfl
 
 mutual
@@ -438,7 +627,9 @@ theorem splitUnit_single : ∀ tu : TransUnit, tu.all extSingle = true → split
       simp only [extSingle, Bool.and_eq_true] at h
       simp [splitExt, splitSpecs_single specs h.1.1, splitItems_single body h.1.2]
     | decl l d =>
-      simp only [extSingle] at h
-      simp [splitExt, splitDecl_single d h.1]
+      simp only [extSingle, Bool.or_eq_true] at h
+      by_cases ho : d.enumObj = true
+      · simp [splitExt, ho]
+      · simp [splitExt, ho, splitDecl_single d (h.1.resolve_left ho)]
 
 end safecc.Front.Ast

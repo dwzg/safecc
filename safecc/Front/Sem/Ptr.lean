@@ -275,11 +275,25 @@ theorem fnTy_fun {E : TypeEnv} {t : CType} (h : fnTy E t = true) :
     exact ⟨r, ps, rfl, h8, hr, hp⟩
   | _ => simp [fnTy] at h
 
+/-- The types a typedef name may name that need not be of the fragment
+where it is declared, as a structure or union type in them is not complete
+there (§6.2.5p22, §6.7.2.3p3): a structure or union type, a pointer that is
+not `volatile` to such a type or to a function (§6.2.5p20), and a function
+type without `, ...`, not `const`-qualified (§6.7.3p9), whose parameters
+and result may be of such pointer types (§6.7.6.3p4, p12). Where the
+typedef name is used, the type is of the fragment, or the use is not. -/
+def incTd : CType → Bool → Bool
+  | .composite .., _ => true
+  | .pointer q (.composite ..), _ | .pointer q (.function ..), _ => !q.volatile
+  | .function _ _ false, c => !c
+  | _, _ => false
+
 /-- The types a typedef name of the fragment may name (§6.7.8p3), for the
 structure and union types `E`: object types of the fragment, and function
 types of the fragment (`fnTy`), which are not `const`-qualified
-(§6.7.3p9). -/
-def tdTy (E : TypeEnv) (t : CType) (c : Bool) : Bool := objTy E t || fnTy E t && !c
+(§6.7.3p9); and those which may become such types when a structure or union
+type is completed (`incTd`). -/
+def tdTy (E : TypeEnv) (t : CType) (c : Bool) : Bool := objTy E t || fnTy E t && !c || incTd t c
 
 /-- A function type is no object type (§6.2.5p1). -/
 theorem fnTy_objTy {E : TypeEnv} {t : CType} (h : fnTy E t = true) : objTy E t = false := by

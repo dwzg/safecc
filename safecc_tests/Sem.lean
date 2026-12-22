@@ -2723,7 +2723,7 @@ example (dm : DataModel) (hs : PSane dm) (n : Nat) (u : Bool) (tag : Option Stri
     ∃ c, t = .composite (if u then .union else .struct) c ∧
       σ1.stags (tagOf tag) = some ((if u then .union else .struct), c) ∧
       FileTags dm σ1 s' ∧ s'.bitFields = σ1.bits := by
-  obtain ⟨c, ht, hst, hF, -⟩ := ldefine_elab hs n h.toP hdm hfile htd hic hd he
+  obtain ⟨c, ht, hst, hF, -⟩ := ldefine_elab hs n h.toP hdm hfile htd hic (.inl hd) he
   exact ⟨c, ht, hst, hF.toF, hF.bits⟩
 
 
@@ -2771,8 +2771,10 @@ example (dm : DataModel) (hs : PSane dm) (n : Nat) (u : Bool) (tag : Option Stri
   ⟨.mk [] (.ident "b"), none⟩])) matches
   [.decl [.su false none []] [_], .decl [.suRef false ".anon"] [_]]
 #guard Elab.anonTag == ".anon"
+-- the enumeration in a declaration of its own before them (`Ast.outDecl`)
 #guard (Ast.splitDecl (.decl [.enum none [.mk "A" none] false] [⟨.mk [] (.ident "a"), none⟩,
-  ⟨.mk [] (.ident "b"), none⟩])).length == 2
+  ⟨.mk [] (.ident "b"), none⟩])) matches
+  [.decl [.enum none [_] false] [], .decl [.prim "int"] [_], .decl [.prim "int"] [_]]
 -- untagged definitions with several declarators at file scope (§6.7p1,
 -- §6.7.2.3p5), of objects and typedef names, and in member lists
 def anonMulti : String := "struct { int a; } x, y = {4}, *p = &x;
@@ -4655,5 +4657,66 @@ def litS : String := "typedef struct { int op; char sign; long arg; } insn; stru
 #guard bothReject "int main(void) { static int k = (int){1}; return k; }"
 -- the names of the objects do not clash with a string literal's array
 #guard litRun "int main(void) { const char *e = \"\"; int *p = (int[]){7, 8}; return p[1] * 10 + *e; }" 80
+
+/-! ## Tags declared before their definition, and enumerations defined with a declarator or a member (§6.7.2.2, §6.7.2.3, §6.7.8) -/
+
+-- a typedef name for a structure or union type that is not complete, and
+-- for pointers to functions that take pointers to it, completed later
+-- (§6.7.2.3p3, p4, p7, p8); the definition of an enumeration in a typedef
+-- declaration, at file scope and in a block
+def fwdTags : String := "typedef enum { IDLE, RUN = 4, DONE } state_t; typedef enum ev { E0 = DONE, E1 } ev_t, *evp;
+typedef struct cell cell; typedef cell *(*prim)(cell *a, int n); struct mach; typedef struct mach mach; struct mach;
+struct cell { state_t tag; union { long num; prim fn; struct { cell *car, *cdr; }; }; };
+cell nil = { .tag = IDLE }; typedef union val val; union val { int i; char c; }; val *vp;
+struct mach { cell c[2]; enum ev e; struct cell *top; val v; };
+static cell *second(cell *a, int n) { return n ? a->cdr : &nil; }
+static int push(mach *m, cell *c) { m->top = c; return c->tag; }
+int main(void) { val w = { .i = 3 }; cell a = { RUN, { .num = 7 } }, b; b.tag = DONE; b.car = &a; b.cdr = &a; vp = &w;
+  cell f; f.fn = second; mach m = { .e = E1 }; evp q = &m.e; enum ev z = *q; m.v = *vp;
+  prim g = f.fn; int r = push(&m, g(&b, 1)); enum here { H = 9 } h = H; typedef enum { K = 5 } kt; kt k = K;
+  return r * 10 + m.top->num + z + m.v.i + (g(&b, 0) == &nil) + sizeof(state_t) + h + k; }"
+#guard lunitOf fwdTags == some ["second", "push", "main"]
+#guard coreRun fwdTags == some 75
+-- an enumeration defined in a member list, whose constants have the scope
+-- around it (§6.2.1p4) and may be used after it in the member list
+def enumMembers : String := "struct cfg { char name[4]; enum lvl { LOW, MID = 3, HIGH } level; struct { enum { ON = HIGH + 1, OFF } sw; int n[MID]; } in; enum lvl other; } c0 = { \"ab\", HIGH, { OFF, { 1, 2, 3 } }, MID };
+static const struct { enum { P, Q } k; int v; } tab[] = { { Q, 5 }, { P, 6 } }; extern enum { X9 = 9 } ext; enum { M1 = 2 } m1 = M1; 
+static int f(enum lvl l) { switch (l) { case LOW: return 1; case HIGH: return 20; default: return 3; } }
+int main(void) { struct { enum { LOW = 7 } a; } b = { LOW }; struct cfg c = c0; c.in.sw = ON; c.level = MID; enum { R = 2, S } r = S, s;
+  s = R; return f(c0.level) + f(c.level) + c.in.sw + c0.in.sw + c.in.n[2] + tab[0].k * 10 + tab[1].v + b.a + r + s + m1 + sizeof(c.in.n) / sizeof(int); }"
+#guard lunitOf enumMembers == some ["f", "main"]
+#guard coreRun enumMembers == some 70
+-- a tag of another kind (§6.7.2.3p2); that a tag declares an enumeration is
+-- the elaborator's to check (`PEnv.enumTag`)
+#guard !elabOk "enum x { A }; struct x; int main(void) { return 0; }"
+#guard bothReject "struct x; union x; int main(void) { return 0; }"
+#guard !elabOk "int main(void) { enum x { A }; struct x; return 0; }"
+#guard !elabOk "struct x; enum x { A }; int main(void) { return 0; }"
+#guard bothReject "struct x; union x { int a; }; int main(void) { return 0; }"
+-- a second definition (§6.7.2.3p1), and uses that need a complete type
+-- (§6.7p7, §6.5.2.3p1, §6.5.3.4p1, §6.7.2.1p3, §6.5.2.2p4)
+#guard bothReject "struct x; struct x { int a; }; struct x { int a; }; int main(void) { return 0; }"
+#guard bothReject "typedef struct x x; x v; int main(void) { return 0; }"
+#guard bothReject "typedef struct x x; int f(x *p) { return p->a; } struct x { int a; }; int main(void) { return 0; }"
+#guard bothReject "typedef struct x x; int main(void) { return sizeof(x); }"
+#guard bothReject "typedef struct x x; struct x { x a; int b; }; int main(void) { return 0; }"
+#guard bothReject "typedef struct x x; int f(x a); int main(void) { x *p = 0; return f(*p); }"
+-- identifiers declared twice (§6.7p3), more than one type specifier
+-- (§6.7.2p2), a member declaration that declares no member (§6.7.2.1p2),
+-- and an enumeration used before it is defined (§6.2.1p7, §6.7.2.3p3)
+#guard bothReject "typedef enum { A, B } A; int main(void) { return 0; }"
+#guard bothReject "typedef enum { A, B } t; int A; int main(void) { return 0; }"
+#guard bothReject "typedef unsigned enum { A, B } t; int main(void) { return 0; }"
+#guard bothReject "struct s { enum { A } a; enum { A } b; }; int main(void) { return 0; }"
+#guard bothReject "struct s { enum e { A }; int b; }; int main(void) { return 0; }"
+#guard bothReject "struct s { int a[A]; enum { A = 2 } b; }; int main(void) { return 0; }"
+#guard bothReject "struct s { enum e x; enum e { A } b; }; int main(void) { return 0; }"
+-- an enumeration stays where the identifiers it declares are mentioned
+-- before it, here one of an enclosing scope: outside
+#guard lunitOf "enum { A = 3 }; int main(void) { struct { int a[A]; enum { A = 5 } b; } s; return sizeof s.a / sizeof(int) + A; }" == none
+#guard coreRun "enum { A = 3 }; int main(void) { struct { int a[A]; enum { A = 5 } b; } s; return sizeof s.a / sizeof(int) + A; }" == some 8
+-- an incomplete type that no declaration completes is outside where a
+-- pointer to it is passed
+#guard lunitOf "typedef struct x x; x *p; int main(void) { return 0; }" == none
 
 end SemTests

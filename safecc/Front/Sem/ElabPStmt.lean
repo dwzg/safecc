@@ -664,7 +664,7 @@ theorem PAgrees.push {s s' : Elab.St} (h : PAgrees dm σ s ctx env)
     by rw [hi]; exact List.cons_ne_nil _ _, fun tg k c h' => by
       rw [htg]; exact h.stag tg k c h', by rw [hd]; exact h.lay,
     fun x g r ps hx => by rw [hi, key, hd]; exact h.fn x g r ps hx,
-    h.fnps, hcn.trans h.cnt, by rw [hco, hd]; exact h.comps, by rw [hco]; exact h.impl,
+    hcn.trans h.cnt, by rw [hco, hd]; exact h.comps, by rw [hco]; exact h.impl,
     by rw [hd]; exact h.complete, h.qdef, fun x t c hx => by rw [hi, key]; exact h.tdef x t c hx,
     by rw [hd]; exact h.sigs, fun c hc => h.envg c (by rwa [hgl] at hc), h.stat⟩
 
