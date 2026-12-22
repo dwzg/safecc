@@ -113,9 +113,11 @@ theorem staticInit_state {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env} (hs : PSane 
   simp only [bind, StateT.bind, Except.bind] at h
   obtain ⟨⟨⟨leaves, used⟩, s1⟩, h1, h⟩ := bind_ok.1 h
   suffices hk : PKeeps s s1 ∧ (∀ l ∈ leaves, l.bits = none) ∧
-      (∀ l ∈ leaves, ∀ l' ∈ leaves, ∀ j j', l.pick = some j → l'.pick = some j' →
-        l.off = l'.off → l.ty = l'.ty → j = j') ∧ completeArray t used = T by
-    obtain ⟨refs, rfl, hty⟩ := staticItems_state hk.2.1 hk.2.2.1 h
+      (∀ l ∈ eover dm σ.tags leaves, ∀ l' ∈ eover dm σ.tags leaves, ∀ j j', l.pick = some j →
+        l'.pick = some j' → l.off = l'.off → l.ty = l'.ty → j = j') ∧ completeArray t used = T by
+    have h' := staticItems_eover h
+    rw [(ha.keep hk.1).dm, (ha.keep hk.1).tenv] at h'
+    obtain ⟨refs, rfl, hty⟩ := staticItems_state (fun l hl => hk.2.1 l (eover_sub hl)) hk.2.2.1 h'
     exact ⟨hty.trans hk.2.2.2, s1, refs, hk.1, rfl⟩
   by_cases hsc : scalarTy t = true
   · have hTt : T = t := by
@@ -134,7 +136,9 @@ theorem staticInit_state {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env} (hs : PSane 
     obtain ⟨k1, -⟩ := elabStore_ok (r1 := fun _ => .error .unseq) (lv := .var "") hs hc
       (elabBelow hs hc (n' + 1)) ha
       hio hot (fun _ _ _ _ _ h => by cases h) (Nat.lt_succ_self n') h2 h3 h4
-    exact ⟨k1, by simp, by simp, by cases T <;> simp_all [scalarTy, completeArray]⟩
+    exact ⟨k1, by simp, (by
+      intro l hl l' hl' j j' hj
+      rw [List.mem_singleton.1 (eover_sub hl)] at hj; cases hj), by cases T <;> simp_all [scalarTy, completeArray]⟩
   · obtain ⟨items, b, hi⟩ : ∃ items b, unbraceAt t i0 = .list items b := by
       rcases hu : unbraceAt t i0 with e | ⟨items, b⟩
       · rw [hu] at hio hst hT
@@ -159,7 +163,7 @@ theorem staticInit_state {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env} (hs : PSane 
     simp only [Bool.and_eq_true] at hls
     rw [hi] at hst
     exact ⟨hL.keeps hs hc (elabBelow hs hc _) ha, hL.noBits ((lobj_noBits lfuel).1 Elab.fuel _ _ _ _ _ (by decide) hst hsl),
-      (hL.pickOk hls.1.1.2).1, hcT⟩
+      ((hL.over hs hc (elabBelow hs hc _) ha σ.tags).pickOk hls.1.1.2).1, hcT⟩
 
 /-- The first declaration of an object with static storage duration in
 a translation unit (§6.9.2), as `declareObj` records it. -/

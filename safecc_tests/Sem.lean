@@ -1414,15 +1414,17 @@ def tU : CType := .composite .union "U"
 #guard linitIOk dm σp (.array tU 2) (lst [it (lst [atF "b" (.expr (c 1))]), ite' (c 2)])
 #guard leavesOf (.array tU 2) (lst [it (lst [atF "b" (.expr (c 1))]), ite' (c 2)])
   == some [(0, some 1), (4, some 2)]
--- not of the fragment: two initializers for a union (§6.7.9p2), a
--- union initialized through two members (§6.7.9p19 leaves the bytes of
--- the other member to the implementation), a designator of a member
+-- an initializer for another member overrides the one before (§6.7.9p19)
+#guard linitIOk dm σp tU (lst [atF "b" (.expr (c 1)), atF "i" (.expr (c 2))])
+#guard initThen tU sm.2.2.2.1 (lst [atF "b" (.expr (c 1)), atF "i" (.expr (c 2))]) (mem u "i")
+  == some 2
+#guard linitIOk dm σp tU (lst [ite' (c 1), atF "b" (.expr (c 2))])
+#guard initThen tU sm.2.2.2.1 (lst [ite' (c 1), atF "b" (.expr (c 2))]) (mem u "b") == some 2
+-- not of the fragment: two initializers for a union (§6.7.9p2), a designator of a member
 -- that is not there, `[k]` for a structure, `.m` for an array, an empty
 -- list for a subobject (§6.7.9p1)
 #guard leavesOf tU (lst [ite' (c 1), ite' (c 2)]) == none
 #guard leavesOf tU (lst [atF "b" (.expr (c 1)), ite' (c 2)]) == none
-#guard !linitIOk dm σp tU (lst [atF "b" (.expr (c 1)), atF "i" (.expr (c 2))])
-#guard !linitIOk dm σp tU (lst [ite' (c 1), atF "b" (.expr (c 2))])
 #guard leavesOf tU (lst [atF "z" (.expr (c 1))]) == none
 #guard leavesOf tS (lst [atF "z" (.expr (c 1))]) == none
 #guard leavesOf tS (lst [atI 0 (.expr (c 1))]) == none
@@ -4753,5 +4755,45 @@ int main(void) { int a; set(&a, 3); return sq(a) + (int)rotl(1ul << 63, 3) + fiv
 def inlineStatics : String := "static int g = 4; static inline int f(void) { static int n; return ++n + g; } int main(void) { return f() + f(); }"
 #guard lunitOf inlineStatics == some ["f", "main"]
 #guard coreRun inlineStatics == some 11
+
+/-! ## Designators through anonymous members, and overridden initializers of unions (§6.7.2.1p13, §6.7.9p17–p19) -/
+
+-- a member of an anonymous structure or union is designated as a member of
+-- the type that contains it (§6.7.2.1p13); the initializers after it go on
+-- there (§6.7.9p17, p20)
+def anonDesig : String := "struct v { int tag; union { struct { int x, y; }; int a[2]; struct { unsigned char lo, hi; } b; }; const struct { int k; union { short s; unsigned short f; }; }; int last; };
+struct v g = { 1, .y = 7, .k = 8, 5 }, h = { .y = 7, .k = 8, .tag = 9 }, t[2] = { [1].b.hi = 2, [0].a[1] = 4, 9, [0].x = 3 };
+union w { struct { int p; int q; }; long whole; }; static union w gw = { .q = 3 }; struct o { union { struct { int m; } in; int z; }; int n; } go = { .in.m = 6, 7 };
+int main(void) { struct v l = { .a = { 5, 6 }, .last = 2 }, n = { .last = 1, .k = 4, 3 }; union w w = { .p = 1, 4 }; struct o a[] = { { .z = 1 }, { .n = 2 }, [3] = { .in = { 8 } } };
+  int r = g.tag + g.y * 2 + g.k * 3 + g.s + g.x; r += h.x + h.a[1] + h.k + h.tag + h.last; r += t[1].x + t[0].x + t[0].y + t[0].k; r += gw.p + gw.q + go.in.m + go.n;
+  r += l.x + l.y + l.last + l.k + n.k + n.s + n.last; r += w.p + w.q; return (r + a[0].z + a[1].n + a[3].z + sizeof a / sizeof a[0]) % 251; }"
+#guard lunitOf anonDesig == some ["main"]
+#guard coreRun anonDesig == some 147
+-- an initializer for another member of a union overrides all that was
+-- listed for the union (§6.7.9p19), nested unions and bit-fields too, and
+-- the rest of the new member is zero (§6.7.9p21)
+def unionOver : String := "struct in { int a[2]; int b; }; union u { struct in s; long l; unsigned char c[8]; }; union f { struct in s; long l; unsigned char c[8]; struct { unsigned lo : 4, hi : 4; } f; }; struct z { union u u; int z; union u v; };
+static union u g1 = { .l = -1, .c = { 1 } }; static struct z g2 = { .u.l = -1, .u.c[0] = 3, .z = 1 }; static union u g3 = { .c = { 1, 2, 3 }, .s.b = 5 }, *gp = &g3;
+static struct z g4[2] = { [1] = { .v.l = 9, .z = 4, .v.s = { { 1, 2 }, 3 }, .v.s.a[0] = 7 }, [0].u.s.b = 1, [0].u.l = 6, 2 };
+static int n; static int bump(void) { return ++n; }
+int main(void) { union u a = { .l = -1, .c = { 1 } }; struct z b = { .u.l = -1, .u.c[0] = 3, .z = 1 }; union u c = { .c = { 1, 2, 3 }, .s.b = 5 }; union f d = { .l = 9, .f.hi = 5, .f.lo = 1 };
+  union f e = { .f.lo = 3, .l = 5, .l = 6 }; struct z k = { .v = c, .v.l = 4, .u.c = { [7] = 1 }, .u.s = { .b = 2 } }; union u q = { .l = bump(), .c[1] = 1 }; struct { union { int i; char ch; }; int j; } m = { .i = -1, .ch = 2, 3 };
+  int r = g1.c[0] + g1.c[1] + g1.c[7] + g2.u.c[0] + g2.u.c[1] + g2.z + gp->s.a[0] + gp->s.b + g4[1].v.s.a[0] * 2 + g4[1].v.s.a[1] + g4[1].v.s.b + g4[1].z + (int)g4[0].u.l + g4[0].z;
+  r += a.c[0] + a.c[7] + b.u.c[0] + b.u.c[1] + b.z + b.v.s.b + c.s.a[0] + c.s.b + d.f.hi * 2 + d.f.lo + (int)e.l + (int)k.v.l + k.u.s.a[0] + k.u.s.b + k.z + q.c[0] + q.c[1] + n * 0; return r + m.ch + m.j; }"
+#guard lunitOf unionOver == some ["bump", "main"]
+#guard coreRun unionOver == some 80
+-- a designator of no member of the object (§6.7.9p7), a member declaration
+-- that declares nothing (§6.7.2.1p2, p13), too many initializers
+-- (§6.7.9p2), and a value that may not initialize its member (§6.7.9p11)
+#guard bothReject "struct v { int t; union { int x; }; }; int main(void) { struct v a = { .z = 1 }; return a.x; }"
+#guard bothReject "struct v { int t; struct { int x; } n; }; int main(void) { struct v a = { .x = 1 }; return a.t; }"
+#guard bothReject "struct v { int t; struct s { int x; } ; }; int main(void) { struct v a = { .x = 1 }; return a.t; }"
+#guard bothReject "struct v { union { int x; int y; }; int z; }; int main(void) { struct v a = { .y = 1, 2, 3 }; return a.z; }"
+#guard bothReject "struct v { union { int x; int *y; }; int z; }; int main(void) { struct v a = { .x = 1, .y = 2 }; return a.z; }"
+-- an overridden initializer of an object with static storage duration is a
+-- constant expression too (§6.7.9p4), which the elaborator does not ask
+#guard lunitOf "union u { int a; char c; }; int n; union u g = { .a = n, .c = 1 }; int main(void) { return 0; }" == none
+-- a flexible array member is not initialized (§6.7.2.1p18)
+#guard bothReject "struct f { int n; int d[]; }; struct f g = { .d = { 1 } }; int main(void) { return 0; }"
 
 end SemTests

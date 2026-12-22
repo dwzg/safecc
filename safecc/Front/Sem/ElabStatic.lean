@@ -851,6 +851,7 @@ theorem Leaves.scalarLeaf {env : C.Env} {K : Nat} {lv0 : Expr} {S S' : Elab.St} 
     rcases List.mem_cons.1 hl with rfl | hl
     · exact .inr ⟨e6, e7, by rw [e5, e2]; rfl⟩
     · exact ih (fun sl h => hnb sl (List.mem_cons_of_mem _ h)) l' hl
+  | skip _ _ ih => exact ih hnb
 
 /-- The bytes of the bit-fields (`lruns`) are scalars. -/
 theorem lruns_scalar {E : TypeEnv} : ∀ (n : Nat) (t : CType) (off : Nat) (path : List LStep),
@@ -921,6 +922,9 @@ theorem leaves_items {K : Nat} (hs : PSane dm) (hc : ctx.dm = dm)
     cases its with
     | nil => simp only [lleaves, Except.ok.injEq] at h; subst h; rfl
     | cons => exact hA.elim
+  | skip k _ ih =>
+    intro its m m1 ha hof hA hm hx hb h
+    exact ih its m m1 (ha.keep k) hof hA hm hx hb h
   | pick hp e2 _ _ _ _ _ ih =>
     intro its m m1 ha hof hA hm hx hb h
     simp only [List.filter_cons, hp, Option.isNone_some, Bool.false_eq_true, ↓reduceIte] at hA
@@ -1012,8 +1016,9 @@ theorem linitIOk_list {t : CType} {items : List Ast.InitItem} {b : Bool}
     (h : linitIOk dm σ t (.list items b) = true) : ∃ sls,
     laggOk dm σ.tags lfuel t = true ∧
     ((∃ e len, t = .array e len) ∨ (∃ k tag, t = .composite k tag)) ∧
-    lobj dm σ.ecs σ.tags σ.bits (lok dm σ) lfuel t 0 [] (.list items b) = some sls ∧ lpkOk sls = true ∧
-    lwholeOk t sls = true ∧ ∀ l ∈ sls, l.bf = none → l.off + szOf dm σ.tags l.ty ≤ szOf dm σ.tags t := by
+    lobj dm σ.ecs σ.tags σ.bits (lok dm σ) lfuel t 0 [] (.list items b) = some sls ∧
+    lpkOk (lover dm σ.tags sls) = true ∧
+    lwholeOk t sls = true ∧ ∀ l ∈ lover dm σ.tags sls, l.bf = none → l.off + szOf dm σ.tags l.ty ≤ szOf dm σ.tags t := by
   simp only [linitIOk, Bool.and_eq_true] at h
   obtain ⟨⟨hag, hagg⟩, hls⟩ := h
   rcases hsl : lobj dm σ.ecs σ.tags σ.bits (lok dm σ) lfuel t 0 [] (.list items b) with _ | sls <;>
@@ -1170,10 +1175,13 @@ theorem staticInit_stores (hs : PSane dm) (hc : ctx.dm = dm)
       | _ => simp [leafItem] at hit
   | list its0 b =>
     obtain ⟨sls, hag, hagg, hsl, hne, hwh, hin⟩ := linitIOk_list hio
-    have hnb : ∀ sl ∈ sls, sl.bf = none :=
-      (lobj_noBits lfuel).1 Elab.fuel _ _ _ _ _ (by decide) hst hsl
-    obtain ⟨hL, hcT⟩ := initObject_ldim (env := env) hs hc ha hT hag hagg hsl hwh hi hio0
-    have k1 := hL.keeps hs hc (elabBelow hs hc _) ha
+    have hnb : ∀ sl ∈ lover dm σ.tags sls, sl.bf = none := fun sl h =>
+      (lobj_noBits lfuel).1 Elab.fuel _ _ _ _ _ (by decide) hst hsl sl (lover_sub h)
+    obtain ⟨hL0, hcT⟩ := initObject_ldim (env := env) hs hc ha hT hag hagg hsl hwh hi hio0
+    have k1 := hL0.keeps hs hc (elabBelow hs hc _) ha
+    have hL := hL0.over hs hc (elabBelow hs hc _) ha σ.tags
+    replace hsi := staticItems_eover hsi
+    rw [(ha.keep k1).dm, (ha.keep k1).tenv] at hsi
     obtain ⟨hty, ⟨rs, rfl⟩, hA⟩ :=
       staticItems_scalar (Leaves.scalarLeaf hL hnb) (hL.pickOk hne).1 hsi
     have ha0 := ha.keep k1
@@ -1199,7 +1207,7 @@ theorem staticInit_stores (hs : PSane dm) (hc : ctx.dm = dm)
         have : (pa.1 : Int) < ((2 ^ (8 * dm.sizeofPointer) : Nat) : Int) := by push_cast; omega
         exact_mod_cast this
     exact leaves_items hs hc hsz hszp hgf hfp ha0.dm ha0.tenv ha0.envg hL items m m1 ha
-      (fun sl h' => ⟨lobj_poff hsl sl h', by have := hin sl h' (hnb sl h'); omega, hnb sl h'⟩)
+      (fun sl h' => ⟨lobj_poff hsl sl (lover_sub h'), by have := hin sl h' (hnb sl h'); omega, hnb sl h'⟩)
       hA hm hx hbase hr
 
 /-- What the elaboration of the constant initializer of an object with
@@ -1265,11 +1273,14 @@ theorem staticInit_keeps {env : C.Env} (hs : PSane dm) (hc : ctx.dm = dm)
       | _ => simp [leafItem] at hit
   | list its0 b =>
     obtain ⟨sls, hag, hagg, hsl, hne, hwh, hin⟩ := linitIOk_list hio
-    obtain ⟨hL, hcT⟩ := initObject_ldim hs hc ha hT hag hagg hsl hwh hi hio0
-    have k1 := hL.keeps hs hc (elabBelow hs hc _) ha
+    obtain ⟨hL0, hcT⟩ := initObject_ldim hs hc ha hT hag hagg hsl hwh hi hio0
+    have k1 := hL0.keeps hs hc (elabBelow hs hc _) ha
+    have hL := hL0.over hs hc (elabBelow hs hc _) ha σ.tags
+    replace hsi := staticItems_eover hsi
+    rw [(ha.keep k1).dm, (ha.keep k1).tenv] at hsi
     obtain ⟨hty, ⟨rs, rfl⟩, hA⟩ :=
-      staticItems_scalar (Leaves.scalarLeaf hL ((lobj_noBits lfuel).1 Elab.fuel _ _ _ _ _ (by decide)
-        hst hsl)) (hL.pickOk hne).1 hsi
+      staticItems_scalar (Leaves.scalarLeaf hL fun sl h =>
+        (lobj_noBits lfuel).1 Elab.fuel _ _ _ _ _ (by decide) hst hsl sl (lover_sub h)) (hL.pickOk hne).1 hsi
     exact ⟨by rw [hty, hqt]; exact hcT, s0, rs, k1, rfl⟩
 
 /-- The start-up's stores expose no address. -/

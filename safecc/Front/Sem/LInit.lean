@@ -1010,6 +1010,8 @@ theorem linitI_prog {m : Mem} (hm : LMemOk dm ptrs tab fns m) (o : LObj) (hf : F
       with _ | ls
     · exact ⟨m, rfl, hm⟩
     simp only [hy, hl, Bool.and_eq_true] at h
+    dsimp only
+    generalize lover dm o.σ.tags ls = ls at h ⊢
     obtain ⟨⟨h1, h2⟩, h3⟩ := h
     obtain ⟨m1, e1, hm1⟩ := lzeros_prog hy _ hm h1
     obtain ⟨m2, e2, hm2⟩ := lzeros_prog (σ := o.σ) hy

@@ -342,7 +342,9 @@ type of its surface leaf, with a core lvalue that designates its scalar
 (`LvAt`) and the value the elaborator gives for its expression, converted
 as for simple assignment (§6.7.9p11), or the character of a string
 literal (§6.7.9p14); a mark that a union is initialized through a
-member is a mark of the surface semantics (§6.7.9p17). -/
+member is a mark of the surface semantics (§6.7.9p17). Between them, the
+elaborator may have elaborated expressions of leaves that are overridden
+(§6.7.9p19, `Leaves.over`), which keeps what `PKeeps` says. -/
 inductive Leaves (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (K : Nat) (lv0 : Expr) :
     Elab.St → List Leaf → List LLeaf → Elab.St → Prop
   | nil {s : Elab.St} : Leaves dm σ ctx env K lv0 s [] [] s
@@ -365,6 +367,8 @@ inductive Leaves (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (K 
       l.off = sl.off → l.ty = sl.ty → l.pick = none → l.bits = none →
       LvAt dm σ ctx env lv0 l.lv sl.path → sl.pk = none → sl.bf = none →
       Leaves dm σ ctx env K lv0 s ls sls s' → Leaves dm σ ctx env K lv0 s (l :: ls) (sl :: sls) s'
+  | skip {s s1 s' : Elab.St} {ls : List Leaf} {sls : List LLeaf} :
+      PKeeps s s1 → Leaves dm σ ctx env K lv0 s1 ls sls s' → Leaves dm σ ctx env K lv0 s ls sls s'
 
 theorem Leaves.append {lv0 : Expr} {s1 s2 s3 : Elab.St} {ls1 ls2 : List Leaf}
     {sls1 sls2 : List LLeaf} (h1 : Leaves dm σ ctx env K lv0 s1 ls1 sls1 s2)
@@ -376,6 +380,7 @@ theorem Leaves.append {lv0 : Expr} {s1 s2 s3 : Elab.St} {ls1 ls2 : List Leaf}
   | leaf hnK e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13 _ ih =>
     exact .leaf hnK e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13 (ih h2)
   | chr e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 _ ih => exact .chr e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 (ih h2)
+  | skip k _ ih => exact .skip k (ih h2)
 
 /-- What the elaboration of the expressions of leaves keeps. -/
 theorem Leaves.keeps (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ ctx env K) {lv0 : Expr} {s s' : Elab.St}
@@ -388,6 +393,7 @@ theorem Leaves.keeps (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ c
     have k := leaf_keeps hs hc ihE ha e9 hnK e1 e2 e3
     exact k.trans (ih (ha.keep k))
   | chr _ _ _ _ _ _ _ _ _ _ _ ih => exact ih ha
+  | skip k _ ih => exact k.trans (ih (ha.keep k))
 
 /-- The leaves that give values (§6.7.9p17). -/
 theorem Leaves.vals {lv0 : Expr} {s s' : Elab.St} {ls : List Leaf} {sls : List LLeaf}
@@ -399,6 +405,7 @@ theorem Leaves.vals {lv0 : Expr} {s s' : Elab.St} {ls : List Leaf} {sls : List L
   | pick e1 e2 _ _ _ _ _ ih => simpa [e1, e2] using ih
   | leaf _ _ _ _ e4 e5 e6 _ _ _ _ _ e12 _ _ ih => simp [e6, e4, e5, e12, ih]
   | chr _ _ _ e4 e5 e6 _ _ e9 _ _ ih => simp [e6, e4, e5, e9, ih]
+  | skip _ _ ih => exact ih
 
 /-- The marks: the unions and the members they are initialized through
 (§6.7.9p17). -/
@@ -411,6 +418,7 @@ theorem Leaves.picks {lv0 : Expr} {s s' : Elab.St} {ls : List Leaf} {sls : List 
   | pick e1 e2 e3 e4 _ _ _ ih => simp [e1, e2, e3, e4, ih]
   | leaf _ _ _ _ _ _ e6 _ _ _ _ _ e12 _ _ ih => simp [e6, e12, ih]
   | chr _ _ _ _ _ e6 _ _ e9 _ _ ih => simp [e6, e9, ih]
+  | skip _ _ ih => exact ih
 
 /-- The leaves of bit-fields (§6.7.2.1p9): those of the surface
 semantics, with where their bits are. -/
@@ -423,6 +431,7 @@ theorem Leaves.bits {lv0 : Expr} {s s' : Elab.St} {ls : List Leaf} {sls : List L
   | pick e1 e2 _ _ _ _ _ ih => simpa [e1, e2] using ih
   | leaf _ _ _ _ e4 e5 e6 e7 _ _ _ _ e12 _ _ ih => simp [e6, e4, e5, e7, e12, ih]
   | chr _ _ _ e4 e5 e6 e7 _ e9 e10 _ ih => simp [e6, e4, e5, e7, e9, e10, ih]
+  | skip _ _ ih => exact ih
 
 /-- Each leaf that is no mark initializes a subobject of an object type of
 the fragment (§6.7.9p11, p13, p14). -/
@@ -446,6 +455,7 @@ theorem Leaves.objs {lv0 : Expr} {s s' : Elab.St} {ls : List Leaf} {sls : List L
     rcases List.mem_cons.1 hl with rfl | hl
     · rw [e5, e2]; rfl
     · exact ih l hl hn
+  | skip _ _ ih => exact ih
 
 /-! ## The subobjects of the elaborator -/
 
@@ -669,13 +679,35 @@ theorem fields_names {k : CompositeKind} {tag : String} {ci : CompositeInfo} {s 
     rw [List.getElem?_eq_getElem this]
     rfl
 
-/-- A designator of a member that is no anonymous structure or union
-names it (§6.7.2.1p13, §6.7.9p7). -/
-theorem memberPath_direct {s : Elab.St} {k : CompositeKind} {tag f : String} {fs : List Field}
-    (hf : s.fields k tag = some fs) (hm : fs.any (·.name == f) = true) :
-    memberPath s fuel k tag f = some [f] := by
-  rw [show fuel = 99999 + 1 from rfl, memberPath, hf]
-  simp [hm]
+/-- The elaborator's path to a member that is no flexible array member is
+that of the surface semantics (`lfpath`, §6.7.2.1p13). -/
+theorem memberPath_lfpath {s : Elab.St} : ∀ (n : Nat) (k : CompositeKind) (tag f : String),
+    memberPath { s with flex := [] } n k tag f = lfpath s.tenv s.bitFields n k tag f
+  | 0, _, _, _ => rfl
+  | n + 1, k, tag, f => by
+    rw [memberPath, lfpath,
+      show ({ s with flex := [] } : Elab.St).fields k tag = s.fields k tag from rfl, fields_eq]
+    rcases lflds s.tenv s.bitFields k tag with _ | fs
+    · rfl
+    simp only [Option.map_some, List.any_map, List.lookup_nil, Option.map_none, Function.comp_def,
+      LFld.toField_name, List.findSome?_map]
+    rw [show ((none : Option String) == some f) = false from rfl, Bool.or_false]
+    split
+    · rfl
+    · congr 1
+      funext x
+      cases x with
+      | plain i o m =>
+        simp only [LFld.toField]
+        split
+        · rename_i k' tag' _ _
+          rw [memberPath_lfpath n k' tag' f]
+          simp_all
+        · rename_i h
+          split
+          · rename_i k' tag' h1 h2; exact absurd h2 (h k' tag' h1)
+          · rfl
+      | bits i o b => rfl
 
 /-- The constant of a `case` label or of an array designator of the
 fragment (§6.6p6), as the elaborator finds it (`elabICE_caseVal`). -/
@@ -1226,6 +1258,7 @@ theorem Leaves.mark {lv0 : Expr} {s s' : Elab.St} {ls : List Leaf} {sls : List L
       (ih fun sl hsl => hb sl (List.mem_cons_of_mem _ hsl))
   | chr e1 _ _ _ _ _ _ _ _ _ _ _ =>
     intro hb; exact absurd e1 (by rw [(hb _ (List.mem_cons_self ..)).2.1]; simp)
+  | skip k _ ih => intro hb; exact .skip k (ih hb)
 
 /-- A bit-field of the fragment (`lfsub`, `lbfOk`). -/
 theorem lfsub_bits {E : TypeEnv} {B : LBits} {t : CType} {off : Nat} {path : List LStep}
@@ -1390,27 +1423,26 @@ theorem initItemsC_succ (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm �
         · rename_i k tag
           rcases hfl : lflds σ.tags σ.bits k tag with _ | fs
           · rw [hfl] at hd; cases hd
-          rw [hfl] at hd
+          rcases hpt : lfpath σ.tags σ.bits fuel k tag f with _ | (_ | ⟨g, path⟩) <;>
+            simp only [hfl, hpt, reduceCtorEq] at hd
           obtain ⟨j0, hj0, he⟩ := Option.map_eq_some_iff.1 hd
           simp only [Prod.mk.injEq] at he
           obtain ⟨rfl, rfl⟩ := he
           have hfs : s.fields k tag = some (fs.map LFld.toField) := by
             rw [fields_eq, ha.tenv, ha.bits, hfl]; rfl
-          have hidx : (fs.map LFld.toField).findIdx? (·.name == f) = some j0 := by
+          have hidx : (fs.map LFld.toField).findIdx? (·.name == g) = some j0 := by
             rw [List.findIdx?_map]
             simpa [Function.comp_def] using hj0
-          have hany : (fs.map LFld.toField).any (·.name == f) = true := by
-            obtain ⟨hlt, hp, -⟩ := List.findIdx?_eq_some_iff_getElem.1 hidx
-            exact List.any_eq_true.2 ⟨_, List.getElem_mem hlt, hp⟩
+          have hpath : memberPath { s with flex := [] } fuel k tag f = some (g :: path) := by
+            rw [memberPath_lfpath, ha.tenv, ha.bits, hpt]
           simp only [get, getThe, MonadStateOf.get, StateT.get, StateT.bind, bind, Except.bind,
             pure, Except.pure] at hD
           rw [hfs] at hD
           simp only [StateT.get, StateT.bind, bind, Except.bind, pure, Except.pure] at hD
-          rw [memberPath_direct hfs hany] at hD
+          rw [hpath] at hD
           dsimp only at hD
           rw [hidx] at hD
-          simp only [StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq, List.map_nil,
-            List.nil_append] at hD
+          simp only [StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hD
           exact ⟨hD.1.symm, hD.2.symm⟩
         · cases hd
   obtain ⟨rfl, hs1⟩ := hdes
@@ -2535,5 +2567,525 @@ theorem Leaves.pickOk {lv0 : Expr} {s s' : Elab.St} {ls : List Leaf} {sls : List
       · rfl
       · obtain ⟨l, hl, e1, e2, e3⟩ := (tr o u j').2 ⟨y, hy, hpy, hf.1, hf.2⟩
         exact (hn l hl j' e1 e2 e3).elim
+
+/-! ## Initializers that a later one overrides (§6.7.9p19) -/
+
+/-- What `linside` reads of a leaf of the elaborator. -/
+def leafKey (l : Leaf) : LLeaf := ⟨l.off, l.ty, [], .ident "", none, l.pick, l.bits⟩
+
+/-- `lover1` on the leaves of the elaborator. -/
+def eover1 (dm : DataModel) (E : TypeEnv) (acc : List Leaf) (l : Leaf) : List Leaf :=
+  match l.pick with
+  | some j =>
+    if acc.any fun x => (leafKey x).pk.any (· != j) && decide ((leafKey x).off = l.off) && decide ((leafKey x).ty = l.ty) then
+      acc.filter (fun x => !linside dm E l.off l.ty (leafKey x)) ++ [l]
+    else acc ++ [l]
+  | none => acc ++ [l]
+
+/-- `lover` on the leaves of the elaborator (§6.7.9p19). -/
+def eover (dm : DataModel) (E : TypeEnv) (ls : List Leaf) : List Leaf := ls.foldl (eover1 dm E) []
+
+/-- The marks as `resolveUnions` keeps them: the member of each union, the
+last first. -/
+def picksOf (ls : List Leaf) (ps : Picks) : Picks :=
+  ls.foldl (fun ps l => match l.pick with
+    | some j => ((l.off, l.ty), j) :: ps.filter (·.1 != (l.off, l.ty))
+    | none => ps) ps
+
+theorem picksOf_append (a b : List Leaf) (ps : Picks) :
+    picksOf (a ++ b) ps = picksOf b (picksOf a ps) := by simp [picksOf]
+
+theorem picksOf_filter {Q : Leaf → Bool} {q : Nat × CType → Bool}
+    (h : ∀ l : Leaf, l.pick.isSome = true → Q l = q (l.off, l.ty)) :
+    ∀ (ls : List Leaf) (ps : Picks),
+      picksOf (ls.filter Q) (ps.filter fun p => q p.1) = (picksOf ls ps).filter fun p => q p.1
+  | [], _ => rfl
+  | l :: ls, ps => by
+    rcases hp : l.pick with _ | j
+    · have e : picksOf (l :: ls) ps = picksOf ls ps := by simp [picksOf, hp]
+      rw [e, ← picksOf_filter h ls ps]
+      by_cases hQ : Q l = true
+      · simp [hQ, picksOf, hp]
+      · simp [hQ]
+    · have hq := h l (by simp [hp])
+      have e : picksOf (l :: ls) ps =
+          picksOf ls (((l.off, l.ty), j) :: ps.filter (·.1 != (l.off, l.ty))) := by simp [picksOf, hp]
+      rw [e, ← picksOf_filter h ls]
+      by_cases hQ : Q l = true
+      · rw [hq] at hQ
+        have : (ls.filter Q) = ls.filter Q := rfl
+        simp only [List.filter_cons, hq, hQ, ↓reduceIte]
+        simp only [picksOf, List.foldl_cons, hp, List.filter_filter]
+        congr 2
+        apply List.filter_congr
+        intro x _; exact Bool.and_comm _ _
+      · rw [hq] at hQ
+        simp only [List.filter_cons, hq, hQ, Bool.false_eq_true, ↓reduceIte, List.filter_filter]
+        congr 1
+        apply List.filter_congr
+        intro x _
+        by_cases hx : x.1 = (l.off, l.ty)
+        · rw [hx]; simp [hQ]
+        · simp [hx]
+
+/-- The marks of the leaves initialize each union through one member. -/
+def OnePick (ls : List Leaf) : Prop :=
+  ∀ l ∈ ls, ∀ l' ∈ ls, ∀ j j', l.pick = some j → l'.pick = some j' → l.off = l'.off → l.ty = l'.ty →
+    j = j'
+
+theorem OnePick.sub {ls ls' : List Leaf} (h : OnePick ls) (hs : ∀ l ∈ ls', l ∈ ls) : OnePick ls' :=
+  fun l hl l' hl' => h l (hs l hl) l' (hs l' hl')
+
+theorem picksOf_lookup {o : Nat} {u : CType} {j : Nat} : ∀ (ls : List Leaf) (ps : Picks),
+    (picksOf ls ps).lookup (o, u) = some j →
+      (∃ l ∈ ls, l.pick = some j ∧ l.off = o ∧ l.ty = u) ∨
+        ((∀ l ∈ ls, l.pick.isSome = true → ¬ (l.off = o ∧ l.ty = u)) ∧ ps.lookup (o, u) = some j)
+  | [], ps, h => .inr ⟨by simp, h⟩
+  | l :: ls, ps, h => by
+    have h' : (picksOf ls (picksOf [l] ps)).lookup (o, u) = some j := h
+    rcases picksOf_lookup ls _ h' with ⟨x, hx, e⟩ | ⟨hn, e⟩
+    · exact .inl ⟨x, List.mem_cons_of_mem _ hx, e⟩
+    · rcases hp : l.pick with _ | j'
+      · simp only [picksOf, List.foldl_cons, List.foldl_nil, hp] at e
+        refine .inr ⟨fun x hx hs => ?_, e⟩
+        rcases List.mem_cons.1 hx with rfl | hx
+        · rw [hp] at hs; cases hs
+        · exact hn x hx hs
+      · simp only [picksOf, List.foldl_cons, List.foldl_nil, hp] at e
+        rw [lookup_upd] at e
+        split at e
+        · rename_i hb
+          simp only [beq_iff_eq, Prod.mk.injEq] at hb
+          cases e
+          exact .inl ⟨l, List.mem_cons_self .., hp, hb.1.symm, hb.2.symm⟩
+        · rename_i hb
+          simp only [beq_iff_eq, Prod.mk.injEq] at hb
+          refine .inr ⟨fun x hx hs => ?_, e⟩
+          rcases List.mem_cons.1 hx with rfl | hx
+          · exact fun ⟨e1, e2⟩ => hb ⟨e1.symm, e2.symm⟩
+          · exact hn x hx hs
+
+theorem picksOf_none {o : Nat} {u : CType} : ∀ (ls : List Leaf) (ps : Picks),
+    (picksOf ls ps).lookup (o, u) = none →
+      ∀ l ∈ ls, l.pick.isSome = true → ¬ (l.off = o ∧ l.ty = u)
+  | [], _, _, _, hl, _ => by cases hl
+  | l :: ls, ps, h, x, hx, hs => by
+    have h' : (picksOf ls (picksOf [l] ps)).lookup (o, u) = none := h
+    have ih := picksOf_none ls _ h'
+    rcases List.mem_cons.1 hx with rfl | hx
+    · rintro ⟨rfl, rfl⟩
+      obtain ⟨j, hj⟩ := Option.isSome_iff_exists.1 hs
+      have hn : ∀ (ls : List Leaf) (ps : Picks) a, (ps.lookup a).isSome = true →
+          ((picksOf ls ps).lookup a).isSome = true := by
+        intro ls
+        induction ls with
+        | nil => intro ps a h; exact h
+        | cons y ls ih2 =>
+          intro ps a h
+          show ((picksOf ls (picksOf [y] ps)).lookup a).isSome = true
+          refine ih2 _ a ?_
+          rcases hy : y.pick with _ | jy
+          · simpa [picksOf, hy] using h
+          · simp only [picksOf, List.foldl_cons, List.foldl_nil, hy]
+            rw [lookup_upd]
+            split
+            · rfl
+            · exact h
+      have := hn ls (picksOf [x] ps) (x.off, x.ty) (by
+        simp [picksOf, hj])
+      rw [h'] at this; cases this
+    · exact ih x hx hs
+
+theorem forIn_arr_filter {out : Array Leaf} {sA s2 : Elab.St} {r : Array Leaf} (p : Leaf → Bool)
+    {f : Leaf → Array Leaf → E (ForInStep (Array Leaf))}
+    (hf : ∀ a b s y s', f a b s = .ok (y, s') → s' = s ∧ (s = sA →
+      y = .yield (if p a then b.push a else b)))
+    (h : forIn out #[] f sA = .ok (r, s2)) : s2 = sA ∧ r.toList = out.toList.filter p := by
+  rw [← Array.forIn_toList] at h
+  have := forIn_rel (fun pre (b : Array Leaf) s1 => s1 = sA ∧ b.toList = pre.filter p)
+    out.toList [] #[] sA s2 r (fun a _ pre b1 s1 y s2 hR hf1 => by
+      obtain ⟨rfl, h1⟩ := hR
+      obtain ⟨rfl, h2⟩ := hf a b1 _ y s2 hf1
+      refine ⟨_, h2 rfl, rfl, ?_⟩
+      by_cases hp : p a = true <;> simp [hp, h1]) ⟨rfl, rfl⟩ h
+  simpa using this
+
+set_option maxHeartbeats 800000 in
+/-- `resolveUnions` leaves the leaves that are not overridden
+(§6.7.9p19), and the marks of those. -/
+theorem resolveUnions_over {leaves : List Leaf} {s s' : Elab.St} {r : List Leaf × Picks}
+    (h : resolveUnions leaves s = .ok (r, s')) :
+    s' = s ∧ r = ((eover s.dm s.tenv leaves).filter (·.pick.isNone), picksOf (eover s.dm s.tenv leaves) []) ∧
+      OnePick (eover s.dm s.tenv leaves) := by
+  unfold resolveUnions at h
+  obtain ⟨⟨⟨out, picks⟩, s1⟩, h1, h3⟩ := bind_ok.1 h
+  simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h3
+  obtain ⟨rfl, rfl⟩ := h3
+  have := forIn_rel (fun pre (b : Array Leaf × Picks) s1 => s1 = s ∧
+      b.1.toList = (eover s.dm s.tenv pre).filter (·.pick.isNone) ∧
+      b.2 = picksOf (eover s.dm s.tenv pre) [] ∧ OnePick (eover s.dm s.tenv pre))
+      leaves [] _ s _ _
+    (fun l hl pre b1 s1 y s2 hR hf => by
+      obtain ⟨rfl, ho, h2, hC⟩ := hR
+      have hsn : eover s1.dm s1.tenv (pre ++ [l]) = eover1 s1.dm s1.tenv (eover s1.dm s1.tenv pre) l := by
+        simp [eover]
+      rw [hsn]
+      generalize eover s1.dm s1.tenv pre = acc at ho h2 hC ⊢
+      rcases hpl : l.pick with _ | j
+      · rw [hpl] at hf
+        dsimp only at hf
+        simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hf
+        obtain ⟨rfl, rfl⟩ := hf
+        have he : eover1 s1.dm s1.tenv acc l = acc ++ [l] := by simp [eover1, hpl]
+        rw [he]
+        refine ⟨_, rfl, rfl, by simp [ho, hpl], by simp [h2, picksOf, hpl], ?_⟩
+        intro x hx x' hx' i i' hi hi' e1 e2
+        rcases List.mem_append.1 hx with hx | hx
+        · rcases List.mem_append.1 hx' with hx' | hx'
+          · exact hC x hx x' hx' i i' hi hi' e1 e2
+          · rw [List.mem_singleton.1 hx', hpl] at hi'; cases hi'
+        · rw [List.mem_singleton.1 hx, hpl] at hi; cases hi
+      · rw [hpl] at hf
+        dsimp only at hf
+        -- without another member before
+        have same : (∀ x ∈ acc, ∀ i, x.pick = some i → x.off = l.off → x.ty = l.ty → i = j) →
+            eover1 s1.dm s1.tenv acc l = acc ++ [l] ∧ OnePick (acc ++ [l]) := by
+          intro hs
+          refine ⟨?_, ?_⟩
+          · have : (acc.any fun x => (leafKey x).pk.any (· != j) && decide ((leafKey x).off = l.off) &&
+                decide ((leafKey x).ty = l.ty)) = false := by
+              rw [List.any_eq_false]
+              intro x hx hb
+              simp only [leafKey, Bool.and_eq_true, Option.any_eq_true, bne_iff_ne,
+                ne_eq] at hb
+              obtain ⟨⟨⟨i, hi, hne⟩, e1⟩, e2⟩ := hb
+              exact hne (hs x hx i hi (of_decide_eq_true e1) (of_decide_eq_true e2))
+            simp only [eover1, hpl, this, Bool.false_eq_true, ↓reduceIte]
+          · intro x hx x' hx' i i' hi hi' e1 e2
+            rcases List.mem_append.1 hx with ha | ha <;> rcases List.mem_append.1 hx' with hb | hb
+            · exact hC x ha x' hb i i' hi hi' e1 e2
+            · obtain rfl := List.mem_singleton.1 hb
+              rw [hpl] at hi'; cases hi'
+              exact hs x ha i hi e1 e2
+            · obtain rfl := List.mem_singleton.1 ha
+              rw [hpl] at hi; cases hi
+              exact (hs x' hb i' hi' e1.symm e2.symm).symm
+            · obtain rfl := List.mem_singleton.1 ha
+              obtain rfl := List.mem_singleton.1 hb
+              rw [hi] at hi'; cases hi'; rfl
+        have pk1 : ∀ a : List Leaf, picksOf (a ++ [l]) [] =
+            ((l.off, l.ty), j) :: (picksOf a []).filter (·.1 != (l.off, l.ty)) := by
+          intro a; simp [picksOf, hpl]
+        rcases hj' : List.lookup (l.off, l.ty) b1.2 with _ | j'
+        · rw [hj'] at hf
+          dsimp only at hf
+          simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hf
+          obtain ⟨rfl, rfl⟩ := hf
+          rw [h2] at hj'
+          obtain ⟨e1, e2⟩ := same fun x hx i hi o u =>
+            absurd ⟨o, u⟩ (picksOf_none acc [] hj' x hx (by simp [hi]))
+          rw [e1]
+          exact ⟨_, rfl, rfl, by simp [ho, hpl], by rw [pk1, h2], e2⟩
+        · rw [hj'] at hf
+          dsimp only at hf
+          rw [h2] at hj'
+          obtain ⟨l0, hl0, f1, f2, f3⟩ : ∃ l0 ∈ acc, l0.pick = some j' ∧ l0.off = l.off ∧ l0.ty = l.ty := by
+            rcases picksOf_lookup acc [] hj' with h | ⟨-, h⟩
+            · exact h
+            · cases h
+          by_cases hjj : j' = j
+          · subst hjj
+            simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, pure, StateT.pure, Except.pure,
+              Except.ok.injEq, Prod.mk.injEq] at hf
+            obtain ⟨rfl, rfl⟩ := hf
+            obtain ⟨e1, e2⟩ := same fun x hx i hi o u =>
+              hC x hx l0 hl0 i j' hi f1 (o.trans f2.symm) (u.trans f3.symm)
+            rw [e1]
+            exact ⟨_, rfl, rfl, by simp [ho, hpl], by rw [pk1, h2], e2⟩
+          · have hb : (j' != j) = true := by simpa using hjj
+            simp only [hb, ↓reduceIte] at hf
+            obtain ⟨size, s3, hz, hf⟩ := bind_ok' hf
+            obtain ⟨rfl, rfl⟩ := sizeOf_ok hz
+            obtain ⟨kept, s4, hk, hf⟩ := bind_ok' hf
+            obtain ⟨rfl, hk'⟩ := forIn_arr_filter
+              (fun x => !(decide (l.off ≤ (match x.bits with | some (bit, _) => x.off + bit / 8 | none => x.off)) &&
+                decide ((match x.bits with
+                  | some (bit, w) => x.off + bit / 8 + (bit % 8 + w + 7) / 8
+                  | none => x.off + szOf s3.dm s3.tenv x.ty) ≤ l.off + szOf s3.dm s3.tenv l.ty)))
+              (fun a b s5 y s6 h => by
+                obtain ⟨⟨xo, xs⟩, s7, h5, hy⟩ := bind_ok' h
+                have hx : s7 = s5 ∧ (s5 = s3 → xo = (match a.bits with
+                      | some (bit, _) => a.off + bit / 8 | none => a.off) ∧
+                    xo + xs = (match a.bits with
+                      | some (bit, w) => a.off + bit / 8 + (bit % 8 + w + 7) / 8
+                      | none => a.off + szOf s3.dm s3.tenv a.ty)) := by
+                  unfold Leaf.extent at h5
+                  rcases hab : a.bits with _ | ⟨bit, w⟩ <;> rw [hab] at h5 <;> dsimp only at h5
+                  · obtain ⟨n, s8, h6, h5⟩ := bind_ok' h5
+                    obtain ⟨rfl, rfl⟩ := sizeOf_ok h6
+                    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h5
+                    obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h5
+                    exact ⟨rfl, fun e => by subst e; exact ⟨rfl, rfl⟩⟩
+                  · simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h5
+                    obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h5
+                    exact ⟨rfl, fun _ => ⟨rfl, rfl⟩⟩
+                obtain ⟨rfl, hx⟩ := hx
+                clear h
+                split at hy <;> rename_i hc <;>
+                  simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hy <;>
+                  obtain ⟨rfl, rfl⟩ := hy <;>
+                  refine ⟨rfl, fun e => ?_⟩ <;>
+                  obtain ⟨g1, g2⟩ := hx e <;>
+                  rw [← g1, ← g2]
+                · simp only [hc, ↓reduceIte]
+                · simp only [hc, Bool.false_eq_true, ↓reduceIte]) hk
+            simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hf
+            obtain ⟨rfl, rfl⟩ := hf
+            have he : eover1 s4.dm s4.tenv acc l =
+                acc.filter (fun x => !linside s4.dm s4.tenv l.off l.ty (leafKey x)) ++ [l] := by
+              have : (acc.any fun x => (leafKey x).pk.any (· != j) && decide ((leafKey x).off = l.off) &&
+                  decide ((leafKey x).ty = l.ty)) = true :=
+                List.any_eq_true.2 ⟨l0, hl0, by simp [leafKey, f1, f2, f3, hb]⟩
+              simp only [eover1, hpl, this, ↓reduceIte]
+            rw [he]
+            refine ⟨_, rfl, rfl, ?_, ?_, ?_⟩
+            · simp only [hk', ho, List.filter_append, List.filter_filter, List.filter_cons, hpl,
+                Option.isNone_some, Bool.false_eq_true, ↓reduceIte, List.filter_nil, List.append_nil]
+              apply List.filter_congr
+              intro x _
+              rcases hxp : x.pick with _ | _
+              · rcases hxb : x.bits with _ | ⟨bit, w⟩ <;>
+                  simp [linside, leafKey, hxp, hxb]
+              · simp
+            · rw [pk1, h2, List.filter_filter]
+              have := picksOf_filter (Q := fun x : Leaf => !linside s4.dm s4.tenv l.off l.ty (leafKey x))
+                (q := fun k => !(decide (l.off ≤ k.1) && decide (k.1 < l.off + szOf s4.dm s4.tenv l.ty) ||
+                  decide (k.1 = l.off) && decide (k.2 = l.ty)))
+                (fun x hx => by
+                  obtain ⟨i, hi⟩ := Option.isSome_iff_exists.1 hx
+                  simp [linside, leafKey, hi]) acc []
+              simp only [List.filter_nil] at this
+              rw [this, List.filter_filter]
+              dsimp only
+              congr 1
+              apply List.filter_congr
+              rintro ⟨⟨o, u⟩, i⟩ _
+              by_cases hk : o = l.off ∧ u = l.ty
+              · simp [hk.1, hk.2]
+              · have e1 : ((o, u) == (l.off, l.ty)) = false := by
+                  rw [beq_eq_false_iff_ne]; intro e; cases e; exact hk ⟨rfl, rfl⟩
+                have e2 : (decide (o = l.off) && decide (u = l.ty)) = false := by
+                  rw [Bool.eq_false_iff]; intro e
+                  simp only [Bool.and_eq_true] at e
+                  exact hk ⟨of_decide_eq_true e.1, of_decide_eq_true e.2⟩
+                simp only [e1, e2, Bool.or_false]
+            · have hs : OnePick (acc.filter fun x => !linside s4.dm s4.tenv l.off l.ty (leafKey x)) :=
+                hC.sub fun x hx => (List.mem_filter.1 hx).1
+              have hn : ∀ x ∈ acc.filter (fun x => !linside s4.dm s4.tenv l.off l.ty (leafKey x)),
+                  ∀ i, x.pick = some i → x.off = l.off → x.ty = l.ty → False := by
+                intro x hx i hi e1 e2
+                have := (List.mem_filter.1 hx).2
+                simp [linside, leafKey, hi, e1, e2] at this
+              intro x hx x' hx' i i' hi hi' e1 e2
+              rcases List.mem_append.1 hx with ha | ha <;> rcases List.mem_append.1 hx' with hb | hb
+              · exact hs x ha x' hb i i' hi hi' e1 e2
+              · obtain rfl := List.mem_singleton.1 hb
+                exact (hn x ha i hi e1 e2).elim
+              · obtain rfl := List.mem_singleton.1 ha
+                exact (hn x' hb i' hi' e1.symm e2.symm).elim
+              · obtain rfl := List.mem_singleton.1 ha
+                obtain rfl := List.mem_singleton.1 hb
+                rw [hi] at hi'; cases hi'; rfl)
+      ⟨rfl, rfl, rfl, fun l hl => by simp [eover] at hl⟩ h1
+  obtain ⟨rfl, g1, g2, g3⟩ := this
+  simp only [List.nil_append] at g1 g2 g3
+  exact ⟨rfl, by rw [g1, g2], g3⟩
+
+/-- A loop of the elaborator whose steps are known. -/
+theorem forIn_steps {α β : Type} {f : α → β → E (ForInStep β)} (G : List α → β) (s : Elab.St) :
+    ∀ (rest pre : List α), (∀ p a q, pre ++ rest = p ++ a :: q →
+        f a (G p) s = .ok (.yield (G (p ++ [a])), s)) →
+      forIn rest (G pre) f s = .ok (G (pre ++ rest), s)
+  | [], pre, _ => by simp [pure, StateT.pure, Except.pure]
+  | a :: rest, pre, h => by
+    rw [List.forIn_cons, bind_of (h pre a rest rfl)]
+    have := forIn_steps G s rest (pre ++ [a]) fun p b q e => h p b q (by simpa using e)
+    simpa using this
+
+/-- `resolveUnions` on leaves of which none is overridden. -/
+theorem resolveUnions_one (s : Elab.St) {ls : List Leaf} (hC : OnePick ls) :
+    resolveUnions ls s = .ok ((ls.filter (·.pick.isNone), picksOf ls []), s) := by
+  unfold resolveUnions
+  refine bind_ok.2 ⟨_, forIn_steps
+    (fun pre => ((pre.filter (·.pick.isNone)).toArray, picksOf pre [])) s ls [] ?_, rfl⟩
+  intro pre l q hl
+  rw [List.nil_append] at hl
+  rcases hp : l.pick with _ | j
+  · simp [hp, picksOf, pure, StateT.pure, Except.pure]
+  · have hG : picksOf (pre ++ [l]) [] =
+        ((l.off, l.ty), j) :: (picksOf pre []).filter (·.1 != (l.off, l.ty)) := by
+      simp [picksOf, hp]
+    dsimp only
+    rcases hlk : List.lookup (l.off, l.ty) (picksOf pre []) with _ | j'
+    · simp [hG, hp, pure, StateT.pure, Except.pure]
+    · have : j' = j := by
+        rcases picksOf_lookup pre [] hlk with ⟨l0, hl0, f1, f2, f3⟩ | ⟨-, h⟩
+        · exact hC l0 (by rw [hl]; exact List.mem_append_left _ hl0) l (by rw [hl]; simp) j' j f1 hp f2 f3
+        · cases h
+      subst this
+      simp [hG, hp, pure, StateT.pure, Except.pure]
+
+/-- The leaves and those not overridden initialize the same
+(`resolveUnions`). -/
+theorem resolveUnions_eover {leaves : List Leaf} {s s' : Elab.St} {r : List Leaf × Picks}
+    (h : resolveUnions leaves s = .ok (r, s')) :
+    resolveUnions (eover s.dm s.tenv leaves) s = .ok (r, s') := by
+  obtain ⟨rfl, rfl, hC⟩ := resolveUnions_over h
+  exact resolveUnions_one s' hC
+
+theorem autoStores_eover {t : QType} {lv : Expr} {leaves : List Leaf} {used : Nat} {s : Elab.St}
+    {r : (List Expr × CType) × Elab.St} (h : autoStores t lv leaves used s = .ok r) :
+    autoStores t lv (eover s.dm s.tenv leaves) used s = .ok r := by
+  unfold autoStores at h ⊢
+  obtain ⟨⟨rl, s1⟩, h1, h2⟩ := bind_ok.1 h
+  exact bind_ok.2 ⟨(rl, s1), resolveUnions_eover h1, h2⟩
+
+theorem eover_sub {E : TypeEnv} {ls : List Leaf} {x : Leaf} (h : x ∈ eover dm E ls) : x ∈ ls := by
+  have key : ∀ (ls acc : List Leaf), x ∈ ls.foldl (eover1 dm E) acc → x ∈ acc ∨ x ∈ ls := by
+    intro ls
+    induction ls with
+    | nil => intro acc h; exact .inl h
+    | cons l ls ih =>
+      intro acc h
+      rcases ih _ h with h | h
+      · have h1 : x ∈ acc ∨ x = l := by
+          unfold eover1 at h
+          split at h
+          · split at h
+            · rcases List.mem_append.1 h with h | h
+              · exact .inl (List.mem_filter.1 h).1
+              · exact .inr (List.mem_singleton.1 h)
+            · simpa using h
+          · simpa using h
+        rcases h1 with h | rfl
+        · exact .inl h
+        · exact .inr (List.mem_cons_self ..)
+      · exact .inr (List.mem_cons_of_mem _ h)
+  exact (key ls [] h).resolve_left (by simp)
+
+theorem staticItems_eover {t : QType} {leaves : List Leaf} {used : Nat} {s : Elab.St}
+    {r : (List InitItem × CType) × Elab.St} (h : staticItems t leaves used s = .ok r) :
+    staticItems t (eover s.dm s.tenv leaves) used s = .ok r := by
+  unfold staticItems at h ⊢
+  rw [bind_of (show (get : E Elab.St) s = .ok (s, s) from rfl)] at h ⊢
+  rcases hf : leaves.findSome? (fun l => addrUB s l.val) with _ | m
+  · rw [hf] at h
+    have : (eover s.dm s.tenv leaves).findSome? (fun l => addrUB s l.val) = none := by
+      rw [List.findSome?_eq_none_iff] at hf ⊢
+      exact fun x hx => hf x (eover_sub hx)
+    rw [this]
+    dsimp only at h ⊢
+    unfold staticItemsC at h ⊢
+    obtain ⟨⟨rl, s1⟩, h1, h2⟩ := bind_ok.1 h
+    exact bind_ok.2 ⟨(rl, s1), resolveUnions_eover h1, h2⟩
+  · rw [hf] at h
+    exact absurd h err_ok
+
+/-- Leaves with some left out, by what `linside` reads of them. -/
+theorem Leaves.filter (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ ctx env K) {lv0 : Expr} {s s' : Elab.St}
+    {ls : List Leaf} {sls : List LLeaf} (h : Leaves dm σ ctx env K lv0 s ls sls s')
+    {P : LLeaf → Bool} (hP : ∀ x y : LLeaf, x.off = y.off → x.ty = y.ty → x.pk = y.pk → x.bf = y.bf →
+      P x = P y) (ha : PAgrees dm σ s ctx env) :
+    Leaves dm σ ctx env K lv0 s (ls.filter fun l => P (leafKey l)) (sls.filter P) s' := by
+  induction h with
+  | nil => exact .nil
+  | @pick s s' l ls sl sls j e1 e2 e3 e4 e5 e6 _ ih =>
+    have e := hP (leafKey l) sl e3 e4 (e1.trans e2.symm) (e5.trans e6.symm)
+    simp only [List.filter_cons, e]
+    split
+    · exact .pick e1 e2 e3 e4 e5 e6 (ih ha)
+    · exact ih ha
+  | @leaf s s1 s2 s3 s' l ls sl sls n v0 v hnK e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13 _ ih =>
+    have k := leaf_keeps hs hc ihE ha e9 hnK e1 e2 e3
+    have e := hP (leafKey l) sl e4 e5 (e6.trans e12.symm) e7
+    simp only [List.filter_cons, e]
+    split
+    · exact .leaf hnK e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13 (ih (ha.keep k))
+    · exact .skip k (ih (ha.keep k))
+  | @chr s s' l ls sl sls k v e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 _ ih =>
+    have e := hP (leafKey l) sl e4 e5 (e6.trans e9.symm) (e7.trans e10.symm)
+    simp only [List.filter_cons, e]
+    split
+    · exact .chr e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 (ih ha)
+    · exact ih ha
+  | skip k _ ih => exact .skip k (ih (ha.keep k))
+
+theorem Leaves.any {lv0 : Expr} {s s' : Elab.St} {ls : List Leaf} {sls : List LLeaf}
+    (h : Leaves dm σ ctx env K lv0 s ls sls s') {P : LLeaf → Bool}
+    (hP : ∀ x y : LLeaf, x.off = y.off → x.ty = y.ty → x.pk = y.pk → x.bf = y.bf → P x = P y) :
+    (ls.any fun l => P (leafKey l)) = sls.any P := by
+  induction h with
+  | nil => rfl
+  | @pick s s' l ls sl sls j e1 e2 e3 e4 e5 e6 _ ih =>
+    simp only [List.any_cons, ih, hP (leafKey l) sl e3 e4 (e1.trans e2.symm) (e5.trans e6.symm)]
+  | @leaf s s1 s2 s3 s' l ls sl sls n v0 v hnK e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13 _ ih =>
+    simp only [List.any_cons, ih, hP (leafKey l) sl e4 e5 (e6.trans e12.symm) e7]
+  | @chr s s' l ls sl sls k v e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 _ ih =>
+    simp only [List.any_cons, ih, hP (leafKey l) sl e4 e5 (e6.trans e9.symm) (e7.trans e10.symm)]
+  | skip _ _ ih => exact ih
+
+theorem linside_congr {E : TypeEnv} {off : Nat} {t : CType} (x y : LLeaf) (h1 : x.off = y.off)
+    (h2 : x.ty = y.ty) (h3 : x.pk = y.pk) (h4 : x.bf = y.bf) :
+    linside dm E off t x = linside dm E off t y := by
+  simp only [linside, h1, h2, h3, h4]
+
+/-- One more leaf, which may override those before it (§6.7.9p19). -/
+theorem Leaves.over1 (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ ctx env K) {lv0 : Expr} {s s1 s2 : Elab.St}
+    {acc : List Leaf} {sacc : List LLeaf} {l : Leaf} {sl : LLeaf}
+    (h : Leaves dm σ ctx env K lv0 s acc sacc s1) (h1 : Leaves dm σ ctx env K lv0 s1 [l] [sl] s2)
+    (e1 : l.off = sl.off) (e2 : l.ty = sl.ty) (e3 : l.pick = sl.pk) (ha : PAgrees dm σ s ctx env)
+    (E : TypeEnv) :
+    Leaves dm σ ctx env K lv0 s (eover1 dm E acc l) (lover1 dm E sacc sl) s2 := by
+  unfold eover1 lover1
+  rw [e3]
+  cases sl.pk with
+  | none => exact h.append h1
+  | some j =>
+    dsimp only
+    rw [e1, e2, h.any (P := fun x => x.pk.any (· != j) && decide (x.off = sl.off) && decide (x.ty = sl.ty))
+      (fun x y h1 h2 h3 _ => by simp only [h1, h2, h3])]
+    split
+    · exact (h.filter hs hc ihE (P := fun x => !linside dm E sl.off sl.ty x)
+        (fun x y h1 h2 h3 h4 => by rw [linside_congr x y h1 h2 h3 h4]) ha).append h1
+    · exact h.append h1
+
+/-- The leaves of the elaborator that are not overridden are those of the
+surface semantics (`lover`, §6.7.9p19). -/
+theorem Leaves.over (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ ctx env K) {lv0 : Expr} {s s' : Elab.St}
+    {ls : List Leaf} {sls : List LLeaf} (h : Leaves dm σ ctx env K lv0 s ls sls s')
+    (ha : PAgrees dm σ s ctx env) (E : TypeEnv) :
+    Leaves dm σ ctx env K lv0 s (eover dm E ls) (lover dm E sls) s' := by
+  have key : ∀ {s1 s' : Elab.St} {ls : List Leaf} {sls : List LLeaf},
+      Leaves dm σ ctx env K lv0 s1 ls sls s' → ∀ (acc : List Leaf) (sacc : List LLeaf),
+      Leaves dm σ ctx env K lv0 s acc sacc s1 →
+      Leaves dm σ ctx env K lv0 s (ls.foldl (eover1 dm E) acc) (sls.foldl (lover1 dm E) sacc) s' := by
+    intro s1 s' ls sls h
+    induction h with
+    | nil => intro acc sacc h0; exact h0
+    | pick e1 e2 e3 e4 e5 e6 _ ih =>
+      intro acc sacc h0
+      exact ih _ _ (h0.over1 hs hc ihE (.pick e1 e2 e3 e4 e5 e6 .nil) e3 e4 (e1.trans e2.symm) ha E)
+    | leaf hnK e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13 _ ih =>
+      intro acc sacc h0
+      exact ih _ _ (h0.over1 hs hc ihE (.leaf hnK e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13 .nil) e4 e5
+        (e6.trans e12.symm) ha E)
+    | chr e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 _ ih =>
+      intro acc sacc h0
+      exact ih _ _ (h0.over1 hs hc ihE (.chr e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 .nil) e4 e5
+        (e6.trans e9.symm) ha E)
+    | skip k _ ih =>
+      intro acc sacc h0
+      exact ih _ _ (by simpa using h0.append (.skip k .nil))
+  exact key h [] [] .nil
 
 end safecc.Front.Sem

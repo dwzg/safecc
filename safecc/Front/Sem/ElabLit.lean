@@ -302,6 +302,7 @@ theorem Leaves.effP (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ ct
       ∀ m, L.foldlM (fun m x => x.2 m) m = lleaves dm σ p sls m := by
   induction h with
   | nil => exact ⟨[], rfl, by simp, fun m => rfl⟩
+  | skip k _ ih => exact ih (ha.keep k) hbf
   | pick hp' e2 _ _ _ _ _ ih =>
     obtain ⟨L, f1, f2, f3⟩ := ih ha fun sl hsl => hbf sl (List.mem_cons_of_mem _ hsl)
     exact ⟨L, by simp [hp', f1], f2, fun m => by simp only [lleaves, e2]; exact f3 m⟩
@@ -395,6 +396,7 @@ theorem Leaves.bitInfo {lv0 : Expr} {s s' : Elab.St} {ls : List Leaf} {sls : Lis
     · rw [e7] at hb; cases hb
     · obtain ⟨sl, hsl, r⟩ := ih l hl bit w hb
       exact ⟨sl, List.mem_cons_of_mem _ hsl, r⟩
+  | skip _ _ ih => exact ih
 
 /-- A scalar type of the compound literals of the fragment. -/
 def LitScalar (t : CType) : Prop := (∃ k, t = .int k) ∨ ∃ q a, t = .pointer q a
@@ -481,6 +483,10 @@ theorem listStores (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ ctx
   obtain ⟨⟨⟨hne, hpkok⟩, hall⟩, hwh⟩ := hls
   have k1 := hL.keeps hs hc ihE ha
   have ha1 := ha.keep k1
+  -- the leaves that are not overridden (§6.7.9p19)
+  replace hL := hL.over hs hc ihE ha σ.tags
+  replace hAS := autoStores_eover hAS
+  rw [ha1.dm, ha1.tenv] at hAS
   obtain ⟨hcons, hpk, hpk0⟩ := hL.pickOk hpkok
   -- the implementation's own object, for the bit-fields (§6.7.2.1p10)
   obtain ⟨sc, hscp⟩ : ∃ sc, ∀ ps, scratchPtr σ = some ps →
@@ -490,7 +496,7 @@ theorem listStores (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ ctx
     · exact ⟨default, fun _ h => by cases h⟩
     · obtain ⟨c', qt, st, hfind, -, -, -, hcore⟩ := ha1.obj _ _ _ _ (scratchPtr_ids hps)
       exact ⟨c', fun ps' h' => by cases h'; exact ⟨⟨qt, st, hfind⟩, hcore⟩⟩
-  have hsome : ∀ sl ∈ sls, sl.pk = none → sl.bf.isSome = true → lmemPath sl.path = true ∧
+  have hsome : ∀ sl ∈ lover dm σ.tags sls, sl.pk = none → sl.bf.isSome = true → lmemPath sl.path = true ∧
       ∃ ps, scratchPtr σ = some ps := by
     intro sl hsl _ hb
     have := List.all_eq_true.1 hall sl hsl
@@ -499,7 +505,7 @@ theorem listStores (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ ctx
     · simp only [hbf, Bool.and_eq_true] at this
       obtain ⟨⟨-, hsp⟩, hmp⟩ := this
       exact ⟨hmp, Option.isSome_iff_exists.1 hsp⟩
-  have hbit : ∀ l ∈ leaves, ∀ bit w, l.bits = some (bit, w) → l.pick = none ∧
+  have hbit : ∀ l ∈ eover dm σ.tags leaves, ∀ bit w, l.bits = some (bit, w) → l.pick = none ∧
       (∃ k, l.ty = .int k ∧ bfType k = true ∧ bit % 8 + w ≤ dm.width .uint) ∧
       effectFree l.lv = true ∧
       ∃ qt st, s1.ids.findSome? (·.lookup scratchName) = some (.var sc qt st) := by
@@ -514,7 +520,7 @@ theorem listStores (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ ctx
         obtain ⟨a, h, -⟩ := objTy_size hs _ ha1.pos _ (hL.objs l hl hn)
         rw [h]; rfl)
       (fun l hl hn he => by
-        have hm : (l.off, l.ty) ∈ (sls.filter fun l => l.pk.isNone).map fun l => (l.off, l.ty) := by
+        have hm : (l.off, l.ty) ∈ ((lover dm σ.tags sls).filter fun l => l.pk.isNone).map fun l => (l.off, l.ty) := by
           rw [← hL.vals]
           exact List.mem_map_of_mem (f := fun l : Leaf => (l.off, l.ty))
             (List.mem_filter.2 ⟨hl, by simp [hn]⟩)
@@ -522,7 +528,7 @@ theorem listStores (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ ctx
         simp only [Prod.mk.injEq] at e
         obtain ⟨hsl, hpn⟩ := List.mem_filter.1 hsl
         simp only [lwholeOk, Bool.and_eq_true, List.all_eq_true] at hwh
-        have := hwh.1 sl hsl
+        have := hwh.1 sl (lover_sub hsl)
         rw [e.2, he] at this
         simp at this hpn
         simp [hpn] at this) hAS
@@ -539,7 +545,7 @@ theorem listStores (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ ctx
     simp only [hL0, List.map_nil, List.length_nil, List.length_map] at this h2
     rw [← this] at h2
     obtain ⟨l, hl, hn⟩ := List.any_eq_true.1 hne
-    have : l ∈ sls.filter fun l => l.pk.isNone := List.mem_filter.2 ⟨hl, hn⟩
+    have : l ∈ (lover dm σ.tags sls).filter fun l => l.pk.isNone := List.mem_filter.2 ⟨hl, hn⟩
     rw [List.length_eq_zero_iff.1 h2.symm] at this
     cases this
   have hmap : (ZB ++ Z ++ L).map (·.1) = es := by

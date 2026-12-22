@@ -1686,7 +1686,8 @@ def linitC (ptrs : String → Pointer) (tab : String → Option (Nat × Nat))
     | none => false
   | .list items b =>
     match own, lobj dm o.σ.ecs o.σ.tags o.σ.bits (lok dm o.σ) lfuel o.ty 0 [] (.list items b) with
-    | some (sz, al), some ls =>
+    | some (sz, al), some ls0 =>
+      let ls := lover dm o.σ.tags ls0
       (lruns dm o.σ.tags lfuel o.ty 0 []).all (fun z => lplaced dm o.σ.tags sz al z.2.1 z.2.2) &&
       (lscalars dm o.σ.tags (lpick ls) lfuel o.ty 0 []).all
         (fun z => lplaced dm o.σ.tags sz al z.2.1 z.2.2) &&
