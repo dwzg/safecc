@@ -208,9 +208,9 @@ read-only storage. -/
 def ms1 : Mem := lprotect ptrs1 os1 mi1
 
 /-- `g + k` in the body of `main`. -/
-def ev1 := ptrConvRun dm (f1.env call0 []).enter (f1.env call0 []).enter.ret
-  (qty dm (f1.env call0 []).enter (.binary .add (.ident "g") (.ident "k")))
-  (fun m => qval dm (f1.env call0 []).enter m (.binary .add (.ident "g") (.ident "k")))
+def ev1 := ptrConvRun dm (f1.env P1.sigs call0 []).enter (f1.env P1.sigs call0 []).enter.ret
+  (qty dm (f1.env P1.sigs call0 []).enter (.binary .add (.ident "g") (.ident "k")))
+  (fun m => qval dm (f1.env P1.sigs call0 []).enter m (.binary .add (.ident "g") (.ident "k")))
   { ms1 with frames := ms1.frames + f1.frame }
 theorem ev1_some : ev1.toOption.isSome = true := by decide +kernel
 def r1 := ev1.toOption.get ev1_some
@@ -347,20 +347,21 @@ def mb2 : Mem := lst2.toOption.get lst2_some
 theorem hlst2 : lst2 = .ok mb2 := ok_of_toOption (Option.some_get lst2_some).symm
 
 /-- `argc + 42` in the body of `main`, `argc` being 0. -/
-def ev2 := ptrConvRun dm (f2.env call0 ps2).enter (f2.env call0 ps2).enter.ret
-  (qty dm (f2.env call0 ps2).enter (.binary .add (.ident "argc") (c 42)))
-  (fun m => qval dm (f2.env call0 ps2).enter m (.binary .add (.ident "argc") (c 42))) mb2
+def ev2 := ptrConvRun dm (f2.env P2.sigs call0 ps2).enter (f2.env P2.sigs call0 ps2).enter.ret
+  (qty dm (f2.env P2.sigs call0 ps2).enter (.binary .add (.ident "argc") (c 42)))
+  (fun m => qval dm (f2.env P2.sigs call0 ps2).enter m (.binary .add (.ident "argc") (c 42))) mb2
 theorem ev2_some : ev2.toOption.isSome = true := by decide +kernel
 def r2 := ev2.toOption.get ev2_some
 theorem r2_v : r2.1 = .int 42 := eq_int (by decide +kernel)
 theorem hev2 : ev2 = .ok (.int 42, r2.2.1, r2.2.2) := by
   rw [← r2_v]; exact ok_of_toOption (Option.some_get ev2_some).symm
 
-theorem lcall2 (P : LProg) (hroom : P.room = 0) :
+theorem lcall2 (P : LProg) (hfun : P.funs = fun g => fs2.lookup g) (hroom : P.room = 0) :
     ∃ m', LCall dm P call0 "main" f2 [.int 0, .ptr (ptrs2 ".argv")] msA (some (.int 42)) m' :=
+  have hs : P.sigs = P2.sigs := by funext g; simp only [LProg.sigs, hfun]; rfl
   ⟨_, by rw [hroom]; decide +kernel, ma2, ps2, mb2, _, hla2, hlst2,
     .inl ⟨_, rfl, by decide +kernel,
-      runBlockRet rfl (.run (.stop (.run (.retv hev2) passR) notNormalR) passRI)⟩,
+      hs ▸ runBlockRet rfl (.run (.stop (.run (.retv hev2) passR) notNormalR) passRI)⟩,
     rfl⟩
 
 /-- `main` returns 42 from the memory `ms2`, called with `argc` 0 and
@@ -368,7 +369,7 @@ theorem lcall2 (P : LProg) (hroom : P.room = 0) :
 functions `fs2` with no room for frames and none for the start-up. -/
 theorem returns2 (P : LProg) (hfun : P.funs = fun g => fs2.lookup g) (hroom : P.room = 0)
     (hsf : P.startFrame = 0) : ∃ m', P.Returns dm (ptrs2 ".argv") ms2 (.int 42) m' := by
-  obtain ⟨m1, h⟩ := lcall2 P hroom
+  obtain ⟨m1, h⟩ := lcall2 P hfun hroom
   refine ⟨{ m1 with frames := m1.frames - P.startFrame }, 0, call0, f2,
     ⟨(by intro _ _ _ _ h; cases h), by rw [hfun]; exact hf2, ?_⟩⟩
   split
