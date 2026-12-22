@@ -22,6 +22,13 @@ show, such as an implicit argument or a coercion.
 The axioms are collected by walking the proofs here (`visit`), not read
 from the lists Lean stores in `.olean` files.
 
+The body digest covers the auxiliary definitions Lean generates under
+the name of a definition and that its body uses (`auxOf`): for a
+definition by structural recursion the body itself is only `brecOn`
+applied to `NAME._f`, which holds the cases, and the matchers
+`NAME.match_N` hold its patterns. Their names are listed on the line
+`body-aux`.
+
 Why bodies are locked only for the entries marked `def`: the statements
 mean what the entry points of the semantics say (`lunit`,
 `LProg.RunsFrom`, `LProg.Returns`, `cLTS`, `Rv.eflts`), so those bodies
@@ -196,6 +203,40 @@ def axiomsOf (env : Environment) (names : Array Name) : Array (Array String) :=
     return (axs.toArray.map toString).qsort (· < ·)
   go.run' {}
 
+/-- The auxiliary definitions Lean generated for the definition `n` and
+that its body uses, transitively: the constants named under `n`
+(`n._f` of structural recursion, the matchers `n.match_1`, `n._unary`
+of well-founded recursion, ...), in the order of their names. Without
+them the body is only `brecOn` applied to `n._f`, and a change to the
+cases of the definition would not change its digest. -/
+def auxOf (env : Environment) (n : Name) (v : Expr) : Array Name := Id.run do
+  let mut seen : NameSet := {}
+  let mut todo : Array Name := v.getUsedConstants
+  let mut fuel := 100000
+  while fuel > 0 do
+    fuel := fuel - 1
+    let some c := todo.back? | break
+    todo := todo.pop
+    if seen.contains c || c == n || !n.isPrefixOf c then continue
+    seen := seen.insert c
+    if let some i := env.find? c then
+      if let some w := i.value? (allowOpaque := true) then
+        todo := todo ++ w.getUsedConstants
+      todo := todo ++ i.type.getUsedConstants
+  return seen.toArray.qsort (·.toString < ·.toString)
+
+/-- The text the body digest is taken of: the body, then each auxiliary
+definition (`auxOf`) with its name, type and value. -/
+def bodyText (opts : Options → Options) (n : Name) (v : Expr) : MetaM String := do
+  let env ← getEnv
+  let mut out ← pp opts v
+  for c in auxOf env n v do
+    let some i := env.find? c | continue
+    out := out ++ s!"\n{c} : {← pp opts i.type}"
+    if let some w := i.value? (allowOpaque := true) then
+      out := out ++ s!" := {← pp opts w}"
+  return out
+
 def entry (kind : Kind) (n : Name) (axs : Array String) : MetaM String := do
   let some info := (← getEnv).find? n
     | return s!"## {n}\nmissing\n"
@@ -209,7 +250,11 @@ def entry (kind : Kind) (n : Name) (axs : Array String) : MetaM String := do
   out := out ++ s!"axioms: {", ".intercalate axs.toList}\n"
   out := out ++ s!"type-digest: {sha256 (← pp exact ty).toUTF8}\n"
   match kind, info.value? (allowOpaque := true) with
-  | .defn, some v => out := out ++ s!"body-digest: {sha256 (← pp exact v).toUTF8}\n"
+  | .defn, some v =>
+    out := out ++ s!"body-digest: {sha256 (← bodyText exact n v).toUTF8}\n"
+    let aux := auxOf (← getEnv) n v
+    unless aux.isEmpty do
+      out := out ++ s!"body-aux: {", ".intercalate (aux.toList.map toString)}\n"
   | .defn, none => out := out ++ "body-digest: none\n"
   | _, _ => pure ()
   out := out ++ s!"type:\n{indent (← pp readable ty)}\n"
