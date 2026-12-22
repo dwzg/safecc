@@ -183,7 +183,7 @@ Then what is tested rather than proved, and how the checks are checked.
 - Claude Fable 5.2 wrote 58 commits, on 12–13 December;
 - the first commit was on 10 December 2026.
 
-From 19 December the agent coordinated parallel sub-agents, each in its
+From 17 December the agent coordinated parallel sub-agents, each in its
 own git worktree, and merged their work after the full check.
 
 The author:

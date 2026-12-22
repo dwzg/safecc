@@ -12,11 +12,10 @@ All code, proofs, scripts and documents were written by Claude, an AI
 model of Anthropic, working in Claude Code. Of the \commitsAll{}
 commits, \commitsOpus{} name Claude Opus~5.5 as co-author and
 \commitsFable{} name Claude Fable~5.2. The first commit is of
-\dateFirst{}, the last one this paper counts of \dateLast. Later in the
-work the agent coordinated sub-agents running in parallel, each in its
-own git worktree, and merged their work after running the full gate.
-\todo{Date from which sub-agents were used, from the session history;
-the outline says 19 December.}
+\dateFirst{}, the last one this paper counts of \dateLast. For much of
+the work one agent instance coordinated others (sub-agents) running in
+parallel, each in its own git worktree, and merged their work after
+running the full gate.
 
 The author:
 \begin{itemize}
@@ -31,13 +30,15 @@ The author:
   CI pass, a clause of the standard cited for every semantic definition,
   and the gate before every push;
 \item chose the order of the work, as a list of open items from the
-  hardest to the easiest (\lean{docs/planning/08-open-work.md}), allowed
-  parallel agents, and asked, before publication, for a lock on the
-  statements, audits of them, and planted faults for the end-to-end
-  check.
-  \todo{Check the last point against the session history: who proposed
-  the lock and the audits.}
+  hardest to the easiest (\lean{docs/planning/08-open-work.md}), and
+  allowed parallel agents;
+\item supplied the DeRTOS report as a model and approved adding the
+  safeguards it had and safecc lacked.
 \end{itemize}
+From that report the agent proposed three safeguards, and built them
+once the author approved: the lock on the statements, the audits of the
+statements by fresh agent instances, and more planted faults
+(\cref{sec:lock,sec:audits}).
 
 \subsection{What made it work}
 
