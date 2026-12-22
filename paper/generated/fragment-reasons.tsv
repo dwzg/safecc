@@ -2,7 +2,7 @@
 # hypothesis of elabUnit_compile_exit that fails (RV64) and, where it is lunit,
 # the first construct the surface semantics rejects (paper/tools/Why.lean).
 path	stage	category	line	detail
-tests/Run/algorithms.c	lunit	expr:assign-types	44	statement: r = mul(r, a) [struct .anon.b2 = struct .anon.b2]
+tests/Run/algorithms.c	inside	inside	0	
 tests/Run/alignas.c	lunit	file:struct-definition	6	struct s {..} 
 tests/Run/anonymous.c	lunit	decl:block-extern	21	extern int counter
 tests/Run/arith.c	inside	inside	0	
@@ -10,6 +10,7 @@ tests/Run/array_param.c	lunit	file:prototype	4	int f
 tests/Run/assigned_on_path.c	inside	inside	0	
 tests/Run/bitfields_wide.c	lunit	init:static	13	ga
 tests/Run/bitfields.c	lunit	init:static	13	ga
+tests/Run/block_constants.c	inside	inside	0	
 tests/Run/boundaries.c	inside	inside	0	
 tests/Run/compound_literal_items.c	inside	inside	0	
 tests/Run/compound_literal_jumps.c	inside	inside	0	
@@ -22,16 +23,17 @@ tests/Run/declarators.c	lunit	fundef:declarator	16	static int row
 tests/Run/empty_string_literals.c	lunit	expr:compound-literal	7	initializer: (int){…} [int]
 tests/Run/flexible_array.c	compile	compile	0	the program uses 64-bit integers in registers, which is not supported on this target
 tests/Run/float_basic.c	compile	compile	0	the program uses 64-bit integers in registers, which is not supported on this target
+tests/Run/function_compare.c	inside	inside	0	
 tests/Run/generic.c	lunit	decl:volatile	18	volatile int vi
 tests/Run/globals.c	lunit	expr:object-type	14	initializer: shapes [shapes : struct shape[0]]
-tests/Run/headers.c	lunit	file:static-assert	13	sizeof(int32_t)
+tests/Run/headers.c	lunit	file:static-assert	21	((struct  {..}*)0)->i
 tests/Run/init_nested.c	inside	inside	0	
 tests/Run/init.c	inside	inside	0	
 tests/Run/long_double.c	compile	compile	0	the program uses 64-bit integers in registers, which is not supported on this target
 tests/Run/main_args.c	inside	inside	0	
 tests/Run/many_args.c	lunit	fun:more-than-8-params	7	
 tests/Run/misc.c	lunit	file:volatile	23	static volatile int port
-tests/Run/mixed.c	lunit	expr:member-base-type	34	statement: (n ? v : w).x [struct vec]
+tests/Run/mixed.c	lunit	expr:call-void-in-value-context	34	statement: nothing() [nothing]
 tests/Run/multichar_thread.c	lunit	file:thread-local	7	_Thread_local int t1
 tests/Run/old_style.c	compile	compile	0	the program uses 64-bit integers in registers, which is not supported on this target
 tests/Run/ordinary/base64.c	inside	inside	0	
@@ -56,7 +58,7 @@ tests/Run/ordinary/rpn_calc.c	inside	inside	0
 tests/Run/ordinary/sorting.c	inside	inside	0	
 tests/Run/ordinary/strings_by_hand.c	inside	inside	0	
 tests/Run/ordinary/words.c	inside	inside	0	
-tests/Run/pointers.c	lunit	decl:other	41	int row
+tests/Run/pointers.c	inside	inside	0	
 tests/Run/pragma_register.c	lunit	decl:register	8	register int i
 tests/Run/reject/addr_rvalue.c	elab	elab	0	line 2: in function 'main': the operand of & is not an lvalue (C17 6.5.3.2p1) | lunit0: expr:unary-& line 2
 tests/Run/reject/addr_temp.c	elab	elab	0	line 4: in function 'main': the operand of & is not an lvalue (C17 6.5.3.2p1) | lunit0: expr:member-base-type line 4
@@ -97,15 +99,15 @@ tests/Run/reject/bitfield_sizeof.c	elab	elab	0	line 2: in function 'main': sizeo
 tests/Run/reject/bitfield_wide.c	elab	elab	0	line 2: the width 33 of a bit-field of type int (C17 6.7.2.1p4) | lunit0: file:struct-definition line 2
 tests/Run/reject/bitfield_width_nonconst.c	elab	elab	0	line 2: the width of a bit-field is not an integer constant expression (C17 6.6p6) | lunit0: file:struct-definition line 2
 tests/Run/reject/bitfield_zero.c	elab	elab	0	line 2: a bit-field of width 0 with a declarator (C17 6.7.2.1p4) | lunit0: file:struct-definition line 2
-tests/Run/reject/break_outside.c	elab	elab	0	line 2: in function 'main': a break statement outside a loop or switch (C17 6.8.6.3p1) | lunit0: unit:twin-accepts line 0
+tests/Run/reject/break_outside.c	elab	elab	0	line 2: in function 'main': a break statement outside a loop or switch (C17 6.8.6.3p1) | lunit0: unit:body-constraint line 0
 tests/Run/reject/call_nonfn.c	elab	elab	0	line 2: in function 'main': a call of an expression of type int, not a function (C17 6.5.2.2p1) | lunit0: expr:call-of-object line 2
 tests/Run/reject/case_nonconst.c	elab	elab	0	line 2: in function 'main': the expression of a case label is not an integer constant expression (C17 6.6p6) | lunit0: stmt:case-label line 2
-tests/Run/reject/case_outside.c	elab	elab	0	line 2: in function 'main': a case label outside a switch statement (C17 6.8.1p2) | lunit0: unit:twin-accepts line 0
+tests/Run/reject/case_outside.c	elab	elab	0	line 2: in function 'main': a case label outside a switch statement (C17 6.8.1p2) | lunit0: unit:body-constraint line 0
 tests/Run/reject/case_twice.c	elab	elab	0	line 2: in function 'main': the case value 1 appears twice (C17 6.8.4.2p3) | lunit0: stmt:switch-case-twice line 2
 tests/Run/reject/cast_struct.c	elab	elab	0	line 3: in function 'main': a cast from int to struct s (C17 6.5.4p2) | lunit0: expr:cast-types line 3
 tests/Run/reject/cond_types.c	elab	elab	0	line 3: in function 'main': the operands of ?: have the types struct s and int (C17 6.5.15p3) | lunit0: expr:conditional-types line 3
 tests/Run/reject/conflicting.c	elab	elab	0	line 3: 'x' is declared with the types int and long (C17 6.7p4) | lunit0: file:redeclaration line 3
-tests/Run/reject/continue_outside.c	elab	elab	0	line 2: in function 'main': a continue statement outside a loop (C17 6.8.6.2p1) | lunit0: unit:twin-accepts line 0
+tests/Run/reject/continue_outside.c	elab	elab	0	line 2: in function 'main': a continue statement outside a loop (C17 6.8.6.2p1) | lunit0: unit:body-constraint line 0
 tests/Run/reject/default_twice.c	elab	elab	0	line 2: in function 'main': a switch statement with two default labels (C17 6.8.4.2p3) | lunit0: stmt:switch-default-twice line 2
 tests/Run/reject/deref_int.c	elab	elab	0	line 2: in function 'main': the operand of * has type int, not a pointer type | lunit0: expr:unary-* line 2
 tests/Run/reject/discard_const.c	elab	elab	0	line 2: in function 'main': initialization: the conversion from int const * to int * discards qualifiers (C17 6.5.16.1p1) | lunit0: ctx:initializer line 2
@@ -144,21 +146,21 @@ tests/Run/reject/generic_dup.c	elab	elab	0	line 2: in function 'main': two gener
 tests/Run/reject/generic_incomplete.c	elab	elab	0	line 2: in function 'main': the type struct s in a generic association is not a complete object type (C17 6.5.1.1p2) | lunit0: expr:generic line 2
 tests/Run/reject/generic_none.c	elab	elab	0	line 2: in function 'main': no generic association for the type long of the controlling expression (C17 6.5.1.1p2) | lunit0: expr:generic line 2
 tests/Run/reject/generic_unselected.c	elab	elab	0	line 2: in function 'main': the operand of * has type int, not a pointer type | lunit0: expr:generic line 2
-tests/Run/reject/goto_undefined.c	elab	elab	0	line 2: in function 'main': goto to the label 'nowhere', which is not defined (C17 6.8.6.1p1) | lunit0: unit:twin-accepts line 0
+tests/Run/reject/goto_undefined.c	elab	elab	0	line 2: in function 'main': goto to the label 'nowhere', which is not defined (C17 6.8.6.1p1) | lunit0: unit:body-constraint line 0
 tests/Run/reject/if_struct.c	elab	elab	0	line 3: in function 'main': the condition of an if statement has type struct s, not a scalar type | lunit0: ctx:condition line 3
 tests/Run/reject/incomplete.c	elab	elab	0	line 3: in function 'main': the object 'v' has the incomplete type struct s (C17 6.7p7) | lunit0: decl:object-type line 3
 tests/Run/reject/incr_const.c	elab	elab	0	line 2: in function 'main': assignment to an object of const-qualified type (C17 6.5.16p2) | lunit0: expr:incdec-types line 2
 tests/Run/reject/init_designator.c	elab	elab	0	line 2: in function 'main': a designator for no subobject of the object (C17 6.7.9p6) | lunit0: init:list line 2
 tests/Run/reject/init_excess.c	elab	elab	0	line 2: in function 'main': too many initializers (C17 6.7.9p2) | lunit0: init:list line 2
 tests/Run/reject/init_member.c	elab	elab	0	line 3: in function 'main': a designator for 'y', which is no member of struct s (C17 6.7.9p7) | lunit0: init:list line 3
-tests/Run/reject/init_nonconst.c	elab	elab	0	line 3: the initializer of an object with static storage duration is not a constant expression (C17 6.7.9p4) | lunit0: unit:twin-accepts line 0
+tests/Run/reject/init_nonconst.c	elab	elab	0	line 3: the initializer of an object with static storage duration is not a constant expression (C17 6.7.9p4) | lunit0: init:not-constant line 0
 tests/Run/reject/init_string.c	elab	elab	0	line 2: in function 'main': a string literal longer than the array it initializes (C17 6.7.9p2) | lunit0: init:list line 2
 tests/Run/reject/inline_internal.c	elab	elab	0	the inline definition of 'f', a function with external linkage, refers to 's', which has internal linkage (C17 6.7.4p3) | lunit0: fundef:inline line 4
 tests/Run/reject/inline_main.c	elab	elab	0	line 2: a declaration of main has a function specifier (C17 6.7.4p4) | lunit0: fundef:inline line 2
 tests/Run/reject/inline_object.c	elab	elab	0	line 2: 'x' is declared with a function specifier and is not a function (C17 6.7.4p2) | lunit0: file:object line 2
 tests/Run/reject/inline_param.c	elab	elab	0	line 2: a function specifier in a parameter declaration (C17 6.7.4p2) | lunit0: fundef:return-or-param-type line 2
 tests/Run/reject/inline_typedef.c	elab	elab	0	line 2: 'T' is declared with a function specifier and is not a function (C17 6.7.4p2) | lunit0: file:prototype line 2
-tests/Run/reject/label_twice.c	elab	elab	0	line 2: in function 'main': the label 'l' is defined twice (C17 6.8.1p3) | lunit0: unit:twin-accepts line 0
+tests/Run/reject/label_twice.c	elab	elab	0	line 2: in function 'main': the label 'l' is defined twice (C17 6.8.1p3) | lunit0: unit:body-constraint line 0
 tests/Run/reject/ldbl_bitfield.c	elab	elab	0	line 2: a bit-field of type long double, not an integer type (C17 6.7.2.1p5) | lunit0: file:struct-definition line 2
 tests/Run/reject/ldbl_index.c	elab	elab	0	line 2: in function 'main': invalid operands of +: int * and long double | lunit0: expr:floating-or-other-constant line 2
 tests/Run/reject/ldbl_mod.c	elab	elab	0	line 2: in function 'main': an operator on integers has operands of the types long double and int | lunit0: decl:other line 2
@@ -193,7 +195,7 @@ tests/Run/reject/old_then_proto.c	elab	elab	0	line 2: 'f' is declared with the t
 tests/Run/reject/old_twice_decl.c	elab	elab	0	line 2: the parameter 'a' is declared twice | lunit0: fundef:old-style line 2
 tests/Run/reject/old_twice_list.c	elab	elab	0	line 2: the parameter 'a' is twice in the identifier list (C17 6.7.6.3) | lunit0: fundef:old-style line 2
 tests/Run/reject/old_undeclared.c	elab	elab	0	line 2: the parameter 'a' is not declared (C17 6.9.1p6) | lunit0: fundef:return-or-param-type line 2
-tests/Run/reject/param_redeclared.c	elab	elab	0	line 2: in function 'f': 'a' is declared twice in a scope (C17 6.7p3) | lunit0: unit:twin-accepts line 0
+tests/Run/reject/param_redeclared.c	elab	elab	0	line 2: in function 'f': 'a' is declared twice in a scope (C17 6.7p3) | lunit0: unit:body-constraint line 0
 tests/Run/reject/param_twice.c	elab	elab	0	line 2: in function 'f': 'a' is declared twice in a scope (C17 6.7p3) | lunit0: fun:param-names line 2
 tests/Run/reject/pragma_operand.c	parse	parse	0	preprocess: _Pragma is not followed by ( string-literal ) (C17 6.10.9)
 tests/Run/reject/ptr_add.c	elab	elab	0	line 2: in function 'main': invalid operands of +: int * and int * | lunit0: expr:binary-operand-types line 2
@@ -201,13 +203,13 @@ tests/Run/reject/ptr_cmp.c	elab	elab	0	line 2: in function 'main': comparison of
 tests/Run/reject/ptr_int.c	elab	elab	0	line 2: in function 'main': assignment: an integer is converted to the pointer type int * without a cast | lunit0: expr:assign-types line 2
 tests/Run/reject/ptr_mul.c	elab	elab	0	line 2: in function 'main': an operand has type int *, not an integer type | lunit0: expr:binary-operand-types line 2
 tests/Run/reject/ptr_types.c	elab	elab	0	line 2: in function 'main': initialization: the pointer types int * and long * are not compatible (C17 6.5.16.1p1) | lunit0: ctx:initializer line 2
-tests/Run/reject/redeclared.c	elab	elab	0	line 2: in function 'main': 'x' is declared twice in a scope (C17 6.7p3) | lunit0: unit:twin-accepts line 0
+tests/Run/reject/redeclared.c	elab	elab	0	line 2: in function 'main': 'x' is declared twice in a scope (C17 6.7p3) | lunit0: unit:body-constraint line 0
 tests/Run/reject/redefined.c	elab	elab	0	line 3: the function 'f' is defined twice (C17 6.9p3) | lunit0: unit:twin-accepts line 0
 tests/Run/reject/register_addr.c	elab	elab	0	line 2: in function 'main': the operand of & designates an object that is declared with register (C17 6.5.3.2p1) | lunit0: decl:register line 2
 tests/Run/reject/register_member.c	elab	elab	0	line 3: in function 'main': the operand of & designates an object that is declared with register (C17 6.5.3.2p1) | lunit0: decl:register line 3
 tests/Run/reject/register_old.c	elab	elab	0	line 2: in function 'f': the operand of & designates an object that is declared with register (C17 6.5.3.2p1) | lunit0: fundef:old-style line 2
-tests/Run/reject/register_param.c	elab	elab	0	line 2: in function 'f': the operand of & designates an object that is declared with register (C17 6.5.3.2p1) | lunit0: unit:twin-accepts line 0
-tests/Run/reject/return_none.c	elab	elab	0	line 2: in function 'f': a return statement without an expression in a function that returns a value (C17 6.8.6.4p1) | lunit0: unit:twin-accepts line 0
+tests/Run/reject/register_param.c	elab	elab	0	line 2: in function 'f': the operand of & designates an object that is declared with register (C17 6.5.3.2p1) | lunit0: unit:address-of-register-parameter line 
+tests/Run/reject/return_none.c	elab	elab	0	line 2: in function 'f': a return statement without an expression in a function that returns a value (C17 6.8.6.4p1) | lunit0: unit:body-constraint line 0
 tests/Run/reject/return_value.c	elab	elab	0	line 2: in function 'f': a return statement with an expression in a function that returns void (C17 6.8.6.4p1) | lunit0: ctx:return line 2
 tests/Run/reject/sizeof_incomplete.c	elab	elab	0	line 3: in function 'main': the type struct s is incomplete or not an object type | lunit0: expr:sizeof-type line 3
 tests/Run/reject/specifiers.c	elab	elab	0	line 2: in function 'main': an invalid combination of type specifiers (C17 6.7.2p2) | lunit0: decl:other line 2
@@ -435,6 +437,7 @@ tests/Run/ub/uninit.c	inside	inside	0
 tests/Run/ub/va_arg_end.c	lunit	fundef:variadic	3	static int f
 tests/Run/ub/va_arg_none.c	lunit	fundef:variadic	3	static int f
 tests/Run/ub/va_arg_type.c	lunit	fundef:variadic	3	static int f
+tests/Run/value_member.c	lunit	expr:sizeof-expr	22	statement: sizeof (… ? … : …).i
 tests/Run/varargs.c	lunit	fundef:variadic	7	struct big mk
 tests/Run/varargs32.c	lunit	fundef:variadic	5	static int sum
 tests/Run/volatile_bitfield.c	lunit	file:struct-definition	5	struct r {..} 
@@ -443,5 +446,5 @@ tests/Run/volatile_struct.c	lunit	file:struct-definition	4	struct r {..}
 tests/Run/volatile_wide.c	compile	compile	0	the program uses 64-bit integers in registers, which is not supported on this target
 tests/Run/volatile.c	lunit	file:volatile	4	static volatile unsigned char regs
 tests/Run/wide_forms.c	inside	inside	0	
-tests/Run/wide_ops.c	lunit	file:enum-definition	13	enum  {..} 
+tests/Run/wide_ops.c	inside	inside	0	
 tests/Run/wide.c	inside	inside	0	
