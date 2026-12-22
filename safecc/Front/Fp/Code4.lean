@@ -64,14 +64,14 @@ theorem mul_ok {F : Fns} (hF : F.Sep) (hu : F.e "__safecc_fp_unpack" = some unpa
     have hsa := signF_lt f a
     have hsb := signF_lt f b
     obtain ⟨hx, hxb⟩ := xor_bit hsa hsb
-    rw [mul_cases hf.fits, ← hxb]
-    have se := sign_eq hf.fits hx
+    rw [mul_cases hf.shape, ← hxb]
+    have se := sign_eq hf.shape hx
     have sl := sign_lt hf.fits hx
-    have so := sign_or hf.fits hx (inf_lt hf.fits)
+    have so := sign_or hf.shape hx (inf_lt hf.shape)
     have hma := man53 hf.fits a
     have hmb := man53 hf.fits b
-    have xa := exF_bounds hf.fits a
-    have xb := exF_bounds hf.fits b
+    have xa := exF_bounds hf.shape a
+    have xb := exF_bounds hf.shape b
     obtain ⟨m2, m52, e2, e11, -, b1, b2, he, -, -, -, hs⟩ := hf.fits
     refine ⟨by simp [V.flat], by simp [argsOk, Core.mul, V.hasTy], by simp [V.hasTy, Core.mul], trivial, ?_⟩
     unfold Core.mul
@@ -271,15 +271,15 @@ theorem div_ok {F : Fns} (hF : F.Sep) (hu : F.e "__safecc_fp_unpack" = some unpa
     have hsa := signF_lt f a
     have hsb := signF_lt f b
     obtain ⟨hx, hxb⟩ := xor_bit hsa hsb
-    rw [div_cases hf.fits, ← hxb]
-    have se := sign_eq hf.fits hx
+    rw [div_cases hf.shape, ← hxb]
+    have se := sign_eq hf.shape hx
     have sl := sign_lt hf.fits hx
-    have so := sign_or hf.fits hx (inf_lt hf.fits)
+    have so := sign_or hf.shape hx (inf_lt hf.shape)
     have hma := man53 hf.fits a
     have hmb := man53 hf.fits b
     have hnl := manF_lt (f := f) b
-    have xa := exF_bounds hf.fits a
-    have xb := exF_bounds hf.fits b
+    have xa := exF_bounds hf.shape a
+    have xb := exF_bounds hf.shape b
     obtain ⟨m2, m52, e2, e11, -, b1, b2, he, -, -, -, hs⟩ := hf.fits
     refine ⟨by simp [V.flat], by simp [argsOk, Core.div, V.hasTy], by simp [V.hasTy, Core.div], trivial, ?_⟩
     unfold Core.div

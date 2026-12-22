@@ -36,7 +36,7 @@ theorem add_ok {F : Fns} (hF : F.Sep) (hu : F.e "__safecc_fp_unpack" = some unpa
     obtain ⟨⟨f, hf, rfl, rfl⟩, ha, hb⟩ := hpre
     simp only [addS, binS, fmt_eq] at ha hb ⊢
     obtain ⟨g1, g2, g3, g4, g5, g6⟩ := hf.lits
-    rw [add_cases hf.fits ha hb]
+    rw [add_cases hf.shape ha hb]
     have hsa := signF_lt f a
     have hsb := signF_lt f b
     obtain ⟨m2, m52, e2, e11, -, b1, b2, he, -, -, -, hs⟩ := hf.fits
@@ -79,8 +79,8 @@ theorem add_ok {F : Fns} (hF : F.Sep) (hu : F.e "__safecc_fp_unpack" = some unpa
     refine wp_ifret hF (clsF f b = 1) (.u64 b)
       (by vc; omega) (fun h => ⟨by vc, by rw [ite_eq_left h], rfl⟩) (fun h => ?_)
     rw [ite_eq_right h]
-    have xa := exF_bounds hf.fits a
-    have xb := exF_bounds hf.fits b
+    have xa := exF_bounds hf.shape a
+    have xb := exF_bounds hf.shape b
     have ma := manF_lt (f := f) a
     have mb := manF_lt (f := f) b
     have na := @manF_norm f a

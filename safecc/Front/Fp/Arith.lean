@@ -33,8 +33,28 @@ structure Fits (f : Format) : Prop where
   top : (f.emask + 1) * 2 ^ f.mbits = 2 ^ (f.mbits + f.ebits)
   sign : 2 ^ (f.mbits + f.ebits) ≤ 2 ^ 63
 
+/-- What the facts below need of a format, of any width. -/
+structure Shape (f : Format) : Prop where
+  mb2 : 2 ≤ f.mbits
+  eb2 : 2 ≤ f.ebits
+  width : f.width = f.mbits + f.ebits + 1
+  bias1 : 1 ≤ f.bias
+  emask : f.emask = 2 * f.bias + 1
+  pow : 2 ^ f.ebits = 2 * f.bias + 2
+  emin : f.emin = 1 - f.bias
+  top : (f.emask + 1) * 2 ^ f.mbits = 2 ^ (f.mbits + f.ebits)
+
+theorem Fits.shape {f : Format} (h : Fits f) : Shape f :=
+  ⟨h.mb2, h.eb2, h.width, h.bias1, h.emask, h.pow, h.emin, h.top⟩
+
+instance {f : Format} : Coe (Fits f) (Shape f) := ⟨Fits.shape⟩
+
+theorem shape128 : Shape binary128 := by constructor <;> decide
+
 theorem IsF.fits {f : Format} (h : IsF f) : Fits f := by
   rcases h with rfl | rfl <;> constructor <;> decide
+
+theorem IsF.shape {f : Format} (h : IsF f) : Shape f := h.fits.shape
 
 /-- The number of digits of `m`. -/
 def blen (m : Nat) : Nat := if m = 0 then 0 else m.log2 + 1
@@ -78,7 +98,7 @@ def exF (f : Format) (b : Nat) : Int :=
 
 theorem signF_lt (f : Format) (b : Nat) : signF f b < 2 := Nat.mod_lt _ (by decide)
 
-theorem decode_eq {f : Format} (hf : Fits f) (b : Nat) :
+theorem decode_eq {f : Format} (hf : Shape f) (b : Nat) :
     decode f b = if clsF f b = 2 then .nan else if clsF f b = 1 then .inf (signF f b == 1)
       else .fin (signF f b == 1) (manF f b) (exF f b) := by
   have hm := hf.emask
@@ -105,20 +125,20 @@ theorem manF_norm {f : Format} {b : Nat} (h : exF f b ≠ 1 - f.bias - f.mbits) 
   · exact absurd rfl h
   · rename_i h'; rw [ite_eq_right h']; omega
 
-theorem expF_le {f : Format} (hf : Fits f) (b : Nat) : expF f b ≤ f.emask := by
+theorem expF_le {f : Format} (hf : Shape f) (b : Nat) : expF f b ≤ f.emask := by
   have := Nat.mod_lt (b / 2 ^ f.mbits) (two_pow_pos f.ebits)
   have h1 := hf.pow; have h2 := hf.emask
   show b / 2 ^ f.mbits % 2 ^ f.ebits ≤ _
   omega
 
-theorem exF_bounds {f : Format} (hf : Fits f) (b : Nat) :
+theorem exF_bounds {f : Format} (hf : Shape f) (b : Nat) :
     1 - (f.bias : Int) - f.mbits ≤ exF f b ∧ exF f b ≤ f.bias + 1 := by
   have := expF_le hf b; have := hf.emask
   unfold exF; split <;> omega
 
 /-! ## Signs and infinities -/
 
-theorem sign_eq {f : Format} (hf : Fits f) {n : Nat} (hn : n < 2) :
+theorem sign_eq {f : Format} (hf : Shape f) {n : Nat} (hn : n < 2) :
     n * 2 ^ (f.mbits + f.ebits) = f.sign (n == 1) := by
   have hw : f.width - 1 = f.mbits + f.ebits := by rw [hf.width]; omega
   have : n = 0 ∨ n = 1 := by omega
@@ -129,16 +149,16 @@ theorem sign_eq {f : Format} (hf : Fits f) {n : Nat} (hn : n < 2) :
 theorem sign_lt {f : Format} (hf : Fits f) {n : Nat} (hn : n < 2) :
     f.sign (n == 1) < 18446744073709551616 := by
   have h1 := hf.sign
-  rw [← sign_eq hf hn]
+  rw [← sign_eq hf.shape hn]
   have : n * 2 ^ (f.mbits + f.ebits) ≤ 1 * 2 ^ (f.mbits + f.ebits) := Nat.mul_le_mul_right _ (by omega)
   omega
 
-theorem inf_lt {f : Format} (hf : Fits f) : f.emask * 2 ^ f.mbits < 2 ^ (f.mbits + f.ebits) := by
+theorem inf_lt {f : Format} (hf : Shape f) : f.emask * 2 ^ f.mbits < 2 ^ (f.mbits + f.ebits) := by
   have h1 := hf.top; have h2 := two_pow_pos f.mbits
   rw [Nat.add_mul] at h1; omega
 
 /-- The sign and the other bits do not overlap. -/
-theorem sign_or {f : Format} (hf : Fits f) {n x : Nat} (hn : n < 2) (hx : x < 2 ^ (f.mbits + f.ebits)) :
+theorem sign_or {f : Format} (hf : Shape f) {n x : Nat} (hn : n < 2) (hx : x < 2 ^ (f.mbits + f.ebits)) :
     f.sign (n == 1) ||| x = f.sign (n == 1) + x := by
   rw [← sign_eq hf hn, Nat.mul_comm]
   exact (Nat.two_pow_add_eq_or_of_lt hx n).symm
