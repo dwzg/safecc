@@ -16,19 +16,19 @@ tests/Run/compound_literals.c	lunit	expr:compound-literal	11	initializer: (int){
 tests/Run/control.c	inside	inside	0	
 tests/Run/conversions.c	inside	inside	0	
 tests/Run/core_names.c	inside	inside	0	
-tests/Run/declarators.c	lunit	fundef:return-or-param-type	13	static int choose
+tests/Run/declarators.c	lunit	fundef:declarator	16	static int row
 tests/Run/flexible_array.c	compile	compile	0	emit: main has a frame or registers the pass does not support
 tests/Run/float_basic.c	compile	compile	0	emit: sq has a frame or registers the pass does not support
 tests/Run/generic.c	lunit	decl:volatile	18	volatile int vi
-tests/Run/globals.c	lunit	file:struct-definition	7	struct shape {..} 
+tests/Run/globals.c	lunit	expr:object-type	14	initializer: shapes [shapes : struct shape[0]]
 tests/Run/headers.c	lunit	file:static-assert	13	sizeof(int32_t)
 tests/Run/init_nested.c	lunit	init:list	19	g10 : union u
 tests/Run/init.c	lunit	init:list	65	a18 : struct line
 tests/Run/long_double.c	compile	compile	0	emit: add has a frame or registers the pass does not support
 tests/Run/main_args.c	inside	inside	0	
 tests/Run/many_args.c	lunit	fun:more-than-8-params	7	
-tests/Run/misc.c	lunit	file:prototype	14	typedef int binary
-tests/Run/mixed.c	lunit	file:typedef-struct-definition	20	typedef struct  {..} entry
+tests/Run/misc.c	lunit	file:volatile	23	static volatile int port
+tests/Run/mixed.c	lunit	expr:conditional-types	32	statement: n ? v : w
 tests/Run/multichar_thread.c	lunit	file:thread-local	7	_Thread_local int t1
 tests/Run/old_style.c	compile	compile	0	emit: old has a frame or registers the pass does not support
 tests/Run/ordinary/base64.c	inside	inside	0	
@@ -46,14 +46,14 @@ tests/Run/ordinary/linked_list.c	inside	inside	0
 tests/Run/ordinary/matrix.c	inside	inside	0	
 tests/Run/ordinary/number_theory.c	inside	inside	0	
 tests/Run/ordinary/primes.c	inside	inside	0	
-tests/Run/ordinary/records_sort.c	lunit	file:prototype	8	typedef int compare_fn
+tests/Run/ordinary/records_sort.c	inside	inside	0	
 tests/Run/ordinary/ring_buffer.c	inside	inside	0	
 tests/Run/ordinary/rle.c	inside	inside	0	
 tests/Run/ordinary/rpn_calc.c	inside	inside	0	
 tests/Run/ordinary/sorting.c	inside	inside	0	
 tests/Run/ordinary/strings_by_hand.c	inside	inside	0	
 tests/Run/ordinary/words.c	inside	inside	0	
-tests/Run/pointers.c	lunit	fundef:return-or-param-type	11	static int pick
+tests/Run/pointers.c	lunit	decl:other	41	int row
 tests/Run/pragma_register.c	lunit	fundef:return-or-param-type	7	static int f
 tests/Run/reject/addr_rvalue.c	elab	elab	0	line 2: in function 'main': the operand of & is not an lvalue (C17 6.5.3.2p1) | lunit0: expr:unary-& line 2
 tests/Run/reject/addr_temp.c	elab	elab	0	line 4: in function 'main': the operand of & is not an lvalue (C17 6.5.3.2p1) | lunit0: expr:member-base-type line 4
@@ -224,7 +224,7 @@ tests/Run/reject/typedef_expr.c	parse	parse	0	line 3: syntax error at 'T': a typ
 tests/Run/reject/undeclared.c	elab	elab	0	line 2: in function 'main': 'x' is not declared (C17 6.5.1p2) | lunit0: expr:identifier-not-in-scope line 2
 tests/Run/reject/variadic_args.c	elab	elab	0	line 3: in function 'main': a call with the wrong number of arguments (C17 6.5.2.2p2) | lunit0: fundef:variadic line 2
 tests/Run/reject/variadic_decl.c	elab	elab	0	line 3: 'f' is declared with the types int(int, ...) and int(int) (C17 6.7p4) | lunit0: file:variadic-prototype line 2
-tests/Run/reject/void_fnptr.c	elab	elab	0	line 3: in function 'main': assignment: the pointer types void * and int() * are not compatible (C17 6.5.16.1p1) | lunit0: decl:declarator-form line 3
+tests/Run/reject/void_fnptr.c	elab	elab	0	line 3: in function 'main': assignment: the pointer types void * and int() * are not compatible (C17 6.5.16.1p1) | lunit0: expr:assign-types line 3
 tests/Run/reject/void_param.c	elab	elab	0	line 2: a parameter of type void (C17 6.7.6.3p10) | lunit0: fundef:return-or-param-type line 2
 tests/Run/safe/array_decay.c	inside	inside	0	
 tests/Run/safe/array_loop_init.c	inside	inside	0	
@@ -255,7 +255,7 @@ tests/Run/safe/pointer_locals.c	inside	inside	0
 tests/Run/safe/pointers_own.c	inside	inside	0	
 tests/Run/safe/pointers.c	inside	inside	0	
 tests/Run/safe/recursive/counted_move.c	inside	inside	0	
-tests/Run/safe/recursive/function_pointer_params.c	lunit	expr:unary-*	10	return: *g [<type>*]
+tests/Run/safe/recursive/function_pointer_params.c	inside	inside	0	
 tests/Run/safe/recursive/local_arrays.c	inside	inside	0	
 tests/Run/safe/recursive/mutual.c	inside	inside	0	
 tests/Run/safe/recursive/out_param_recursive.c	inside	inside	0	
@@ -276,7 +276,7 @@ tests/Run/safe/reject/counted_assign.c	inside	inside	0
 tests/Run/safe/reject/device_unknown.c	lunit	expr:cast-type-name	5	statement: (volatile unsigned char*)268435456 [volatile unsigned char*]
 tests/Run/safe/reject/float.c	compile	compile	0	emit: main has a frame or registers the pass does not support
 tests/Run/safe/reject/function_pointer_assigned.c	inside	inside	0	
-tests/Run/safe/reject/funptr.c	lunit	decl:declarator-form	2	int f
+tests/Run/safe/reject/funptr.c	inside	inside	0	
 tests/Run/safe/reject/global_pointer.c	inside	inside	0	
 tests/Run/safe/reject/goto_followed_loop.c	inside	inside	0	
 tests/Run/safe/reject/goto_into_block.c	inside	inside	0	
@@ -415,7 +415,7 @@ tests/Run/ub/divmin.c	inside	inside	0
 tests/Run/ub/divzero.c	inside	inside	0	
 tests/Run/ub/funtype_many.c	lunit	fun:more-than-8-params	3	
 tests/Run/ub/funtype_variadic.c	lunit	fundef:variadic	3	static int f
-tests/Run/ub/funtype.c	lunit	decl:declarator-form	3	long g
+tests/Run/ub/funtype.c	lunit	expr:cast-type-name	3	initializer: (long)f [long]
 tests/Run/ub/literal.c	inside	inside	0	
 tests/Run/ub/loopuninit.c	inside	inside	0	
 tests/Run/ub/noreturn.c	inside	inside	0	
@@ -439,6 +439,6 @@ tests/Run/volatile_pointer.c	compile	compile	0	emit: main has a frame or registe
 tests/Run/volatile_struct.c	lunit	file:struct-definition	4	struct r {..} 
 tests/Run/volatile_wide.c	compile	compile	0	emit: main has a frame or registers the pass does not support
 tests/Run/volatile.c	lunit	file:volatile	4	static volatile unsigned char regs
-tests/Run/wide_forms.c	lunit	decl:declarator-form	55	ll fp
+tests/Run/wide_forms.c	inside	inside	0	
 tests/Run/wide_ops.c	lunit	file:enum-definition	13	enum  {..} 
 tests/Run/wide.c	inside	inside	0	

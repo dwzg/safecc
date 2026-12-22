@@ -30,10 +30,17 @@ Calls & Functions with prototypes returning an integer, a pointer, a
   structures and unions passed by value; recursion and mutual recursion
   through declarations; parameters declared as arrays;
   \lean{__counted_by} on pointer parameters, read as plain C (it has no
-  meaning in C17); a function's name, or \lean{&} of it, as a pointer
-  value; parameters of the form \lean{T (*f)(...)}; calls \lean{f(...)}
-  through a variable that points to a function, undefined where the
-  function does not have the type of the call (§6.5.2.2p9).\\
+  meaning in C17).\\
+Pointers to functions & A function's name and \lean{&} of it as values,
+  also in constant initializers; \lean{*} of a pointer to a function;
+  objects, arrays, members, parameters and results of such a type, and
+  typedef names of function types and of pointers to them; calls through
+  any expression of such a type, undefined where the pointer is null or
+  the function does not have the type of the call (§6.5.2.2p9). Outside:
+  types without a prototype or with \lean{...}, \lean{&*f}, \lean{*f} in
+  a constant initializer, and a parameter written \lean{T (*f)(...)} in a
+  declaration that is not a definition (one through a typedef name is
+  inside).\\
 Statements & Expression statements, \lean{if}, \lean{while}, \lean{do},
   \lean{for}, \lean{break}, \lean{continue}, \lean{switch} with
   constant labels, labels, \lean{goto} (also into loop bodies),
@@ -156,7 +163,12 @@ at \lean{-O2} and runs clean under its sanitizers
 (\lean{scripts/difftest-run.sh}). \runOrdinaryInside{} of them are inside
 the fragment. They are small and were chosen by the same agent that
 extends the fragment, so they are not a sample of C code in use, and the
-count is not an estimate of how much of it the theorem covers.
+count is not an estimate of how much of it the theorem covers. Nor is it
+an independent measure any more. When the programs were written, none was
+inside; they have not been changed since, but the reasons they were
+outside decided what the fragment was extended by next. The count shows
+that those obstacles are gone, not how a program not yet seen would
+fare. That needs new programs, chosen by someone else.
 
 \paragraph{Why programs are outside.} \lean{lake exe paper-fragment
 --why} names, for each program, the first computable hypothesis that
@@ -177,16 +189,12 @@ counted, so removing one reason may expose another in the same program.
 The categories that block ordinary code are mostly ordinary constructs:
 \begin{itemize}
 \item \lean{file:struct-definition}: a structure or union type at file
-  scope that it does not read, such as one with a member that points to
-  a function, a \lean{volatile} or \lean{_Alignas} member, or a
+  scope that it does not read, such as one with a \lean{volatile} or \lean{_Alignas} member, or a
   bit-field it does not lay out;
 \item \lean{fundef:return-or-param-type}: a function definition whose
   parameter or return type the surface semantics does not read, such as
-  a function that returns a pointer to a function, or a parameter with
-  \lean{register};
+  a parameter with \lean{register};
 \item \lean{fundef:variadic}: a variadic function definition;
-\item \lean{file:prototype}: a function declaration it does not read,
-  such as one through a typedef of a function type;
 \item \lean{compile}: the back end rejects the program, which then is
   outside every theorem, such as a function with floating-point
   arithmetic, whose frame the last pass does not support.
