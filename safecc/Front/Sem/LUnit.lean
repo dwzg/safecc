@@ -85,7 +85,7 @@ theorem ltagStatic_some {σ σ1 : PEnv} {pre : List Ast.Spec} {u : Bool} {tag : 
     {members : List Ast.StructDecl} {ds : List Ast.InitDeclarator}
     {r : Option (String × CType × Bool × Option Ast.Init)}
     (h : ltagStatic dm σ pre u tag members ds = some (σ1, r)) :
-    ldefine dm false σ u tag members = some σ1 ∧ ds ≠ [] ∧ ∃ r', r = some r' ∧
+    ldefineT dm σ u tag members = some σ1 ∧ ds ≠ [] ∧ ∃ r', r = some r' ∧
       ldecl dm σ1.ecs σ1.stags (fun _ => none) (.decl (pre ++ [.suRef u (tagOf tag)]) ds) = some r' ∧
       (r'.2.2.2.isNone && lincomplete r'.2.1) = false := by
   unfold ltagStatic at h
@@ -103,9 +103,46 @@ theorem ltagStatic_some {σ σ1 : PEnv} {pre : List Ast.Spec} {u : Bool} {tag : 
     · cases h
   · cases h
 
+/-- The definition of a structure or union type at file scope declares no
+identifier (§6.7.2.3p6, `ldefine_ids`). -/
+theorem ldefineT_ids {σ σ1 : PEnv} {u : Bool} {tag : Option String}
+    {members : List Ast.StructDecl} (h : ldefineT dm σ u tag members = some σ1) :
+    σ1.ids = σ.ids ∧ σ1.ret = σ.ret ∧ σ1.call = σ.call ∧ σ1.sigs = σ.sigs := by
+  have hr : ∀ (k : CompositeKind) (o : Option String), (σ.reopen k o).ids = σ.ids ∧
+      (σ.reopen k o).ret = σ.ret ∧ (σ.reopen k o).call = σ.call ∧ (σ.reopen k o).sigs = σ.sigs := by
+    intro k o
+    unfold PEnv.reopen
+    split
+    · split <;> exact ⟨rfl, rfl, rfl, rfl⟩
+    · exact ⟨rfl, rfl, rfl, rfl⟩
+  obtain ⟨h1, h2, h3, h4⟩ := ldefine_ids h
+  obtain ⟨e1, e2, e3, e4⟩ := hr (if u then .union else .struct) tag
+  exact ⟨h1.trans e1, h2.trans e2, h3.trans e3, h4.trans e4⟩
+
+theorem ldefineT_stats {σ σ1 : PEnv} {u : Bool} {tag : Option String}
+    {members : List Ast.StructDecl} (h : ldefineT dm σ u tag members = some σ1) :
+    σ1.stats = σ.stats := by
+  have hr : ∀ k o, (σ.reopen k o).stats = σ.stats := by
+    intro k o
+    unfold PEnv.reopen
+    split
+    · split <;> rfl
+    · rfl
+  exact (ldefine_stats h).trans (hr _ _)
+
+/-- Nor does the declaration of a tag (§6.7.2.3p7). -/
+theorem fwdFile_ids {σ σ1 : PEnv} {k : CompositeKind} {x : String}
+    (h : σ.fwdFile k x = some σ1) :
+    σ1.ids = σ.ids ∧ σ1.ret = σ.ret ∧ σ1.call = σ.call := by
+  unfold PEnv.fwdFile at h
+  repeat' split at h
+  all_goals first | (cases h; done) | (cases h; exact ⟨rfl, rfl, rfl⟩)
+
 theorem ltagDecl_some {σ σ1 : PEnv} {dcl : Ast.Decl}
     {r : Option (String × CType × Bool × Option Ast.Init)} (h : ltagDecl dm σ dcl = some (σ1, r)) :
-    ∃ u tag members ds pre, SuPre pre ∧ ldefine dm false σ u tag members = some σ1 ∧
+    (∃ u x, dcl = .decl [.suRef u x] [] ∧ r = none ∧
+      σ.fwdFile (if u then .union else .struct) x = some σ1) ∨
+    ∃ u tag members ds pre, SuPre pre ∧ ldefineT dm σ u tag members = some σ1 ∧
       ((dcl = .decl (pre ++ [.su u tag members]) ds ∧
         ((pre = [] ∧ ds = [] ∧ tag.isSome = true ∧ r = none) ∨
           (ds ≠ [] ∧ ∃ r', r = some r' ∧
@@ -115,8 +152,12 @@ theorem ltagDecl_some {σ σ1 : PEnv} {dcl : Ast.Decl}
           (r'.2.2.2.isNone && lincomplete r'.2.1) = false)) := by
   unfold ltagDecl at h
   split at h
+  · rename_i u x
+    obtain ⟨σ2, h2, h3⟩ := Option.map_eq_some_iff.1 h
+    cases h3
+    exact .inl ⟨u, x, rfl, rfl, h2⟩
   · rename_i u tag members ds
-    refine ⟨u, tag, members, ds, [], .inl rfl, ?_⟩
+    refine .inr ⟨u, tag, members, ds, [], .inl rfl, ?_⟩
     split at h
     · rename_i σ2 h2
       split at h
@@ -133,12 +174,12 @@ theorem ltagDecl_some {σ σ1 : PEnv} {dcl : Ast.Decl}
     · cases h
   · rename_i u tag members ds
     obtain ⟨h1, h2⟩ := ltagStatic_some h
-    exact ⟨u, tag, members, ds, [], .inl rfl, h1, .inr ⟨rfl, h2⟩⟩
+    exact .inr ⟨u, tag, members, ds, [], .inl rfl, h1, .inr ⟨rfl, h2⟩⟩
   · rename_i u tag members ds
     obtain ⟨h1, h2⟩ := ltagStatic_some h
-    exact ⟨u, tag, members, ds, [.qual "const"], .inr rfl, h1, .inr ⟨rfl, h2⟩⟩
+    exact .inr ⟨u, tag, members, ds, [.qual "const"], .inr rfl, h1, .inr ⟨rfl, h2⟩⟩
   · rename_i u tag members ds
-    refine ⟨u, tag, members, ds, [.qual "const"], .inr rfl, ?_⟩
+    refine .inr ⟨u, tag, members, ds, [.qual "const"], .inr rfl, ?_⟩
     split at h
     · cases h
     · rename_i dsx σ2 h2 hne
@@ -152,8 +193,9 @@ theorem ltagDecl_some {σ σ1 : PEnv} {dcl : Ast.Decl}
 theorem ltagDecl_ids {σ σ1 : PEnv} {dcl : Ast.Decl}
     {r : Option (String × CType × Bool × Option Ast.Init)} (h : ltagDecl dm σ dcl = some (σ1, r)) :
     σ1.ids = σ.ids ∧ σ1.ret = σ.ret ∧ σ1.call = σ.call := by
-  obtain ⟨u, tag, members, ds, _, _, h2, _⟩ := ltagDecl_some h
-  exact (ldefine_ids h2).imp id (.imp id (·.1))
+  rcases ltagDecl_some h with ⟨_, _, _, _, h2⟩ | ⟨u, tag, members, ds, _, _, h2, _⟩
+  · exact fwdFile_ids h2
+  · exact (ldefineT_ids h2).imp id (.imp id (·.1))
 
 theorem lenumObj_some {σ σ1 : PEnv} {dcl : Ast.Decl}
     {r : String × CType × Bool × Option Ast.Init} (h : lenumObj dm σ dcl = some (σ1, r)) :
@@ -195,7 +237,13 @@ theorem ltagTdef_ids {σ σ1 : PEnv} {dcl : Ast.Decl} {x : String} {t : CType} {
     · rename_i σ1' hd
       obtain ⟨r, -, he⟩ := Option.map_eq_some_iff.1 h
       cases he
-      exact (ldefine_ids hd).imp id (.imp id (·.1))
+      exact (ldefineT_ids hd).imp id (.imp id (·.1))
+    · cases h
+  · split at h
+    · rename_i hd
+      obtain ⟨r, -, he⟩ := Option.map_eq_some_iff.1 h
+      cases he
+      exact fwdFile_ids hd
     · cases h
   · cases h
 

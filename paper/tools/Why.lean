@@ -148,6 +148,9 @@ def exprCat (dm : DataModel) (σ : PEnv) : Ast.Expr → String × String
       if r == .void then ("expr:call-void-in-value-context", f)
       else if !scalarTy r then ("expr:call-returns-aggregate", f ++ " : " ++ ctyStr r)
       else if args.length != ts.length then ("expr:call-arity", f)
+      -- a parameter that points to a type not complete at the call (`callCl`)
+      else if !ts.all (objTy σ.tags) then
+        ("expr:call-parameter-type", f ++ "(" ++ ", ".intercalate (ts.map ctyStr) ++ ")")
       else ("expr:call-argument-type", f ++ "(" ++ ", ".intercalate (ts.map ctyStr) ++ ")")
     -- a call through an object of a pointer-to-function type (callCl)
     | some (.obj t@(.pointer _ (.function r ts false)) _ _) =>

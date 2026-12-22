@@ -2411,7 +2411,7 @@ theorem PAgrees.same {s s' : Elab.St} (h : PAgrees dm σ s ctx env) (hi : s'.ids
       obtain ⟨core, q, st, h1, h2⟩ := h.taken x t c p hx
       exact ⟨core, q, st, by rw [hi]; exact h1, by rw [hu, hgl]; exact h2⟩,
     by rw [hi]; exact h.scope, fun tg k c h' => by rw [htg]; exact h.stag tg k c h',
-    by rw [hd]; exact h.lay, fun x g r ps hx => by rw [hi, hd]; exact h.fn x g r ps hx, h.fnps,
+    by rw [hd]; exact h.lay, fun x g r ps hx => by rw [hi, hd]; exact h.fn x g r ps hx,
     hcn.trans h.cnt, by rw [hco, hd]; exact h.comps, by rw [hco]; exact h.impl,
     by rw [hd]; exact h.complete, h.qdef, by rw [hi]; exact h.tdef, by rw [hd]; exact h.sigs,
     fun c hc => h.envg c (by rwa [hgl] at hc), h.stat⟩
@@ -2628,7 +2628,7 @@ theorem PAgrees.bindObj {s : Elab.St} {env' : C.Env} (h : PAgrees dm σ s ctx en
   have hb : (σ.bind x (.obj t c p)).ids = fun y => if y = x then some (.obj t c p) else σ.ids y := rfl
   refine ⟨h.dm, h.guard, fun y t' c' p' hy => ?_, fun y v hy => ?_, h.tenv, h.ctenv, h.pos,
     h.bits, h.bitsOk, h.bitsIn, h.flex, h.quals, h.ret, fun y t' c' p' hy => ?_, ?_, h.stag, h.lay,
-    fun y g r ps hy => ?_, fun y g r ps hy => ?_, h.cnt, h.comps, h.impl, h.complete, h.qdef,
+    fun y g r ps hy => ?_, h.cnt, h.comps, h.impl, h.complete, h.qdef,
     h.tdef.bind h.scope x _ _ (fun _ _ e => by cases e), h.sigs, hE, h.stat⟩
   · simp only [findSome_bindIds h.scope]
     rw [hb] at hy
@@ -2665,11 +2665,6 @@ theorem PAgrees.bindObj {s : Elab.St} {env' : C.Env} (h : PAgrees dm σ s ctx en
     · simp [hyx] at hy
     · simp only [hyx, ↓reduceIte] at hy ⊢
       exact h.fn y g r ps hy
-  · rw [hb] at hy
-    by_cases hyx : y = x
-    · simp [hyx] at hy
-    · simp only [hyx, ↓reduceIte] at hy
-      exact h.fnps y g r ps hy
 
 /-- The agreement of scopes after an identifier is bound again to what
 it denotes. -/
@@ -2684,7 +2679,7 @@ theorem PAgrees.rebind {s : Elab.St} (h : PAgrees dm σ s ctx env) {x : String} 
     · rfl
   refine ⟨h.dm, h.guard, fun y t c p hy => ?_, fun y v hy => ?_, h.tenv, h.ctenv, h.pos,
     h.bits, h.bitsOk, h.bitsIn, h.flex, h.quals, h.ret, fun y t c p hy => ?_, ?_, h.stag, h.lay,
-    fun y g r ps hy => ?_, fun y g r ps hy => ?_, h.cnt, h.comps, h.impl, h.complete, h.qdef,
+    fun y g r ps hy => ?_, h.cnt, h.comps, h.impl, h.complete, h.qdef,
     fun y t c hy => by rw [key]; exact h.tdef y t c hy, h.sigs, h.envg, h.stat⟩
   · show ∃ core q st, (bindIds s.ids x b).findSome? (·.lookup y) = _ ∧ _
     rw [key]; exact h.obj y t c p hy
@@ -2696,7 +2691,6 @@ theorem PAgrees.rebind {s : Elab.St} (h : PAgrees dm σ s ctx env) {x : String} 
     cases hs : s.ids <;> simp [bindIds]
   · show ∃ p, (bindIds s.ids x b).findSome? (·.lookup y) = _ ∧ _
     rw [key]; exact h.fn y g r ps hy
-  · exact h.fnps y g r ps hy
 
 /-- The agreement of scopes after an identifier is declared an
 enumeration constant of the value `v` (§6.7.2.2p3), in the innermost
@@ -2706,7 +2700,7 @@ theorem PAgrees.bindEnum {s : Elab.St} (h : PAgrees dm σ s ctx env) (x : String
   have hb : (σ.bind x (.enumC v)).ids = fun y => if y = x then some (.enumC v) else σ.ids y := rfl
   refine ⟨h.dm, h.guard, fun y t c p hy => ?_, fun y w hy => ?_, h.tenv, h.ctenv, h.pos,
     h.bits, h.bitsOk, h.bitsIn, h.flex, h.quals, h.ret, fun y t c p hy => ?_, ?_, h.stag,
-    h.lay, fun y g r ps hy => ?_, fun y g r ps hy => ?_, h.cnt, h.comps, h.impl, h.complete, h.qdef,
+    h.lay, fun y g r ps hy => ?_, h.cnt, h.comps, h.impl, h.complete, h.qdef,
     h.tdef.bind h.scope x _ _ (fun _ _ e => by cases e), h.sigs, h.envg, h.stat⟩
   · simp only [findSome_bindIds h.scope]
     rw [hb] at hy
@@ -2736,11 +2730,6 @@ theorem PAgrees.bindEnum {s : Elab.St} (h : PAgrees dm σ s ctx env) (x : String
     · simp [hyx] at hy
     · simp only [hyx, ↓reduceIte] at hy ⊢
       exact h.fn y g r ps hy
-  · rw [hb] at hy
-    by_cases hyx : y = x
-    · simp [hyx] at hy
-    · simp only [hyx, ↓reduceIte] at hy
-      exact h.fnps y g r ps hy
 
 /-- The agreement of scopes after a typedef name is declared in a block
 (§6.7.8p3), which the elaborator binds in the innermost scope. -/
@@ -2752,7 +2741,7 @@ theorem PAgrees.bindTdef {s : Elab.St} (h : PAgrees dm σ s ctx env) (x : String
   have hb : (σ.bind x (.tdef t c)).ids = fun y => if y = x then some (.tdef t c) else σ.ids y := rfl
   refine ⟨h.dm, h.guard, fun y t c p hy => ?_, fun y w hy => ?_, h.tenv, h.ctenv, h.pos,
     h.bits, h.bitsOk, h.bitsIn, h.flex, h.quals, h.ret, fun y t c p hy => ?_, ?_, h.stag,
-    h.lay, fun y g r ps hy => ?_, fun y g r ps hy => ?_, h.cnt, h.comps, h.impl, h.complete, h.qdef,
+    h.lay, fun y g r ps hy => ?_, h.cnt, h.comps, h.impl, h.complete, h.qdef,
     h.tdef.bind h.scope x _ _ (fun t' c' e => by cases e; exact ⟨rfl, hf, hfn⟩), h.sigs, h.envg, h.stat⟩
   · simp only [findSome_bindIds h.scope]
     rw [hb] at hy
@@ -2781,11 +2770,6 @@ theorem PAgrees.bindTdef {s : Elab.St} (h : PAgrees dm σ s ctx env) (x : String
     · simp [hyx] at hy
     · simp only [hyx, ↓reduceIte] at hy ⊢
       exact h.fn y g r ps hy
-  · rw [hb] at hy
-    by_cases hyx : y = x
-    · simp [hyx] at hy
-    · simp only [hyx, ↓reduceIte] at hy
-      exact h.fnps y g r ps hy
 
 /-- The agreement of scopes after the identifier of an object is bound
 again to it, with the type its initializer completes (§6.7.9p22): it
@@ -2802,7 +2786,7 @@ theorem PAgrees.rebindObj {s : Elab.St} {x : String} {t T : CType} {c : Bool} {c
     rfl
   refine ⟨h.dm, h.guard, fun y t' c' p' hy => ?_, fun y v hy => ?_, h.tenv, h.ctenv, h.pos,
     h.bits, h.bitsOk, h.bitsIn, h.flex, h.quals, h.ret, fun y t' c' p' hy => ?_, ?_, h.stag, h.lay,
-    fun y g r ps hy => ?_, fun y g r ps hy => ?_, h.cnt, h.comps, h.impl, h.complete, h.qdef,
+    fun y g r ps hy => ?_, h.cnt, h.comps, h.impl, h.complete, h.qdef,
     fun y t' c' hy => by
       have e : (σ.bind x (.obj T c p)).tds = (σ.bind x (.obj t c p)).tds := by
         rw [PEnv.bind_tds, PEnv.bind_tds]
@@ -2839,11 +2823,6 @@ theorem PAgrees.rebindObj {s : Elab.St} {x : String} {t T : CType} {c : Bool} {c
     · simp [hyx] at hy
     · simp only [hyx, ↓reduceIte] at hy ⊢
       exact h.fn y g r ps (by rw [hb0]; simpa [hyx] using hy)
-  · rw [hb] at hy
-    by_cases hyx : y = x
-    · simp [hyx] at hy
-    · simp only [hyx, ↓reduceIte] at hy
-      exact h.fnps y g r ps (by rw [hb0]; simpa [hyx] using hy)
 
 /-- The agreement of scopes in a block whose objects have names no
 object in scope has. -/
@@ -2851,7 +2830,7 @@ theorem PAgrees.fresh {s : Elab.St} (h : PAgrees dm σ s ctx env) {D : List (Ide
     (hD : ∀ c ∈ D.map (·.1), c ∉ s.used ∧ s.isGlobalName c = false) (ps : List Pointer) :
     PAgrees dm σ s ctx (benv D ps env) := by
   refine ⟨h.dm, h.guard, fun y t c p hy => ?_, h.enum, h.tenv, h.ctenv, h.pos, h.bits, h.bitsOk, h.bitsIn,
-    h.flex, h.quals, h.ret, h.taken, h.scope, h.stag, h.lay, h.fn, h.fnps, h.cnt, h.comps, h.impl,
+    h.flex, h.quals, h.ret, h.taken, h.scope, h.stag, h.lay, h.fn, h.cnt, h.comps, h.impl,
     h.complete, h.qdef, h.tdef, h.sigs, fun c hc => ?_, h.stat⟩
   rotate_left
   · rw [benv_old D ps env fun hm => by rw [(hD c hm).2] at hc; cases hc]
@@ -2870,7 +2849,7 @@ theorem PAgrees.fresh {s : Elab.St} (h : PAgrees dm σ s ctx env) {D : List (Ide
 
 theorem PAgrees.enter {s : Elab.St} (h : PAgrees dm σ s ctx env) : PAgrees dm σ.enter s ctx env :=
   ⟨h.dm, h.guard, h.obj, h.enum, h.tenv, h.ctenv, h.pos, h.bits, h.bitsOk, h.bitsIn, h.flex, h.quals, h.ret, h.taken,
-    h.scope, h.stag, h.lay, h.fn, h.fnps, h.cnt, h.comps, h.impl, h.complete, h.qdef, h.tdef, h.sigs,
+    h.scope, h.stag, h.lay, h.fn, h.cnt, h.comps, h.impl, h.complete, h.qdef, h.tdef, h.sigs,
     h.envg, h.stat⟩
 
 /-- The tags declared in the innermost scope of the elaborator are those
@@ -3371,15 +3350,17 @@ theorem elabDecl_fwd {u : Bool} {x : String} {s s' : Elab.St} {out : List Stmt}
   simp only [hf, Bool.false_eq_true, ↓reduceIte] at h
   generalize hk : (if u then CompositeKind.union else .struct) = k at h ⊢
   rcases ht : s.tags.head?.bind (·.lookup x) with _ | ti
-  · simp only [ht, Option.isNone_none, ↓reduceIte] at h
+  · simp only [ht] at h
     obtain ⟨c, s1, hv, h⟩ := stbind_ok h
     obtain ⟨⟨⟩, s2, hb, h⟩ := stbind_ok h
     simp only [StateT.pure] at h
     obtain ⟨rfl, rfl⟩ := h
     exact ⟨rfl, .inl ⟨rfl, c, s1, hv, hb⟩⟩
-  · simp only [ht, Option.isNone_some, Bool.false_eq_true, ↓reduceIte] at h
-    cases h
-    exact ⟨rfl, .inr ⟨rfl, rfl⟩⟩
+  · simp only [ht] at h
+    split at h
+    · exact absurd h err_bind_ok
+    · cases h
+      exact ⟨rfl, .inr ⟨rfl, rfl⟩⟩
 
 /-- A declaration in a block that defines a structure or union type
 (§6.7.2.1), with a tag or with a declarator (§6.7p2): its declaration
@@ -3713,8 +3694,6 @@ theorem PAgrees.retype {σ' : PEnv} {s s' : Elab.St} (h : PAgrees dm σ s ctx en
       exact ⟨core, q, st, by rw [hsi]; exact h1, by rw [hu, hgl]; exact h2⟩,
     by rw [hsi]; exact h.scope, hst, hty.lay, fun x g r ps hx => by
       rw [hi] at hx; rw [hsi, hd, hc]; exact h.fn x g r ps hx,
-    fun x g r ps hx t ht => by
-      rw [hi] at hx; exact objTy_ext hxt t (h.fnps x g r ps hx t ht),
     hty.cnt, hty.comps, hty.impl, hty.complete, hty.qdef,
     by rw [hsi, PEnv.tds_of_ids hi]; exact h.tdef, by rw [hd, hsg, hc]; exact h.sigs,
     fun c hc' => h.envg c (by rwa [hgl] at hc'), by rw [hsta]; exact h.stat⟩
@@ -5334,7 +5313,7 @@ theorem itemsC_tdef (hs : PSane dm) {l : Nat} {d : Ast.Decl} {x : String} {t : C
       (σ.bind x (.tdef t c)).withTy (tagsI dm σ rest) := by
     conv => lhs; rw [hw]
     exact tagsI_withTy dm _ σ rest
-  have hf : ∀ k, t ≠ .float k := fun k e => by subst e; simp [tdTy, objTy, fnTy] at hot
+  have hf : ∀ k, t ≠ .float k := fun k e => by subst e; simp [tdTy, objTy, fnTy, incTd] at hot
   -- the elaborator binds the typedef name in the innermost scope
   obtain ⟨ps0, t0, c0, hb, hD⟩ := ltdeclr_elab hdr
   obtain ⟨rfl, rfl⟩ := elabDecl_tdef

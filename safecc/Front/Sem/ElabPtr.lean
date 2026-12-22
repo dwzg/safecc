@@ -1187,9 +1187,6 @@ structure PAgrees (dm : DataModel) (σ : PEnv) (s : Elab.St) (ctx : Ctx Stmt) (e
     s.ids.findSome? (·.lookup x) = some (.func g (.function r ps false)) ∧ ps.length ≤ 8 ∧
       ctx.funPtrs.lookup g = some p ∧
       CallOk s.dm ctx (Elab.coreFunType r ps false) p r ps (σ.call g)
-  /-- The parameters of a function in scope are of object types of the
-  fragment (§6.7.6.3p4, §6.9.1p7). -/
-  fnps : ∀ x g r ps, σ.ids x = some (.fn g r ps) → ∀ t ∈ ps, objTy σ.tags t = true
   /-- The number of the structure and union types declared before in
   block scope or without a tag (`Elab.newBlockTag`). -/
   cnt : s.tagCount = σ.ntag
@@ -1238,7 +1235,7 @@ theorem PAgrees.keep {s s' : Elab.St} (h : PAgrees dm σ s ctx env) (hk : PKeeps
       exact ⟨core, q, st, by rw [hk.ids]; exact h1, h2.imp (hk.used core) (hk.glob core)⟩,
     by rw [hk.ids]; exact h.scope, fun tg k c h' => by rw [hk.tags]; exact h.stag tg k c h',
     by rw [hk.dm]; exact h.lay, fun x g r ps hx => by rw [hk.ids, hk.dm]; exact h.fn x g r ps hx,
-    h.fnps, by rw [← h.cnt]; exact congrArg (·.2.2.2.2.2.2.2.2.2.2.1) hk.prog,
+    by rw [← h.cnt]; exact congrArg (·.2.2.2.2.2.2.2.2.2.2.1) hk.prog,
     by rw [show s'.composites = s.composites from congrArg (·.2.2.2.2.2.1) hk.prog, hk.dm]; exact h.comps,
     by rw [show s'.composites = s.composites from congrArg (·.2.2.2.2.2.1) hk.prog]; exact h.impl,
     by rw [hk.dm]; exact h.complete, h.qdef, by rw [hk.ids]; exact h.tdef,
@@ -1278,7 +1275,7 @@ end
 theorem tdTy_ext {E E' : TypeEnv} (hx : TExt E E') {t : CType} {c : Bool} (h : tdTy E t c = true) :
     tdTy E' t c = true := by
   simp only [tdTy, Bool.or_eq_true, Bool.and_eq_true] at h ⊢
-  exact h.imp (objTy_ext hx t) fun h => ⟨fnTy_ext hx t h.1, h.2⟩
+  exact h.imp_left fun h => h.imp (objTy_ext hx t) fun h => ⟨fnTy_ext hx t h.1, h.2⟩
 
 /-- What the elaborator has of the program but for its structure and
 union types, and for its objects only which names they may have
@@ -1403,8 +1400,6 @@ theorem PAgrees.adopt {σ' : PEnv} {s s' : Elab.St} (h : PAgrees dm σ s ctx env
       rw [hk.tags]; rw [hk.stags] at h'; exact h.stag tg k c h',
     hk.ty.lay, fun x g r ps hx => by
       rw [hi] at hx; rw [hk.ids, hk.dm, hc]; exact h.fn x g r ps hx,
-    fun x g r ps hx t ht => by
-      rw [hi] at hx; exact objTy_ext hk.ext t (h.fnps x g r ps hx t ht),
     hk.ty.cnt, hk.ty.comps, hk.ty.impl, hk.ty.complete, hk.ty.qdef,
     by rw [hk.ids, PEnv.tds_of_ids hi]; exact h.tdef,
     by rw [hk.dm, hsg, hc]; exact h.sigs,

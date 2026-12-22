@@ -689,10 +689,13 @@ has the type pointer to function, a function designator converted so by
 §6.3.2.1p2), whose arguments may be passed to the parameters of the
 types `ps` when `q ps`: a value of its return type, for a function with a
 prototype that returns a scalar or a structure or union (`valTy`)
-(§6.5.2.2p1, p2, p5). -/
+(§6.5.2.2p1, p2, p5), whose parameters are of object types of the fragment
+where it is called (a structure they point to may have been completed
+since the function was declared, §6.7.2.3p4). -/
 def callCl (f : Ast.Expr) (c : Option Cl) (q : List CType → Bool) : Option Cl :=
   match fnId σ f with
-  | some (_, r, ps) => if valTy r && objTy σ.tags r && q ps then some (.rv r) else none
+  | some (_, r, ps) =>
+    if valTy r && objTy σ.tags r && ps.all (objTy σ.tags) && q ps then some (.rv r) else none
   | none =>
     match c.map Cl.vt with
     | some (.pointer pq (.function r ps false)) =>
@@ -701,13 +704,14 @@ def callCl (f : Ast.Expr) (c : Option Cl) (q : List CType → Bool) : Option Cl 
     | _ => none
 
 /-- The parameter types of the function that returns `void` an
-identifier `f` denotes, with a prototype (§6.7.6.3p1, §6.5.2.2p5), or
+identifier `f` denotes, with a prototype (§6.7.6.3p1, §6.5.2.2p5), where
+they are object types of the fragment (as for `callCl`), or
 that the expression `f` of the classification `c`, of a
 pointer-to-function type of the fragment, points to (`objTy`,
 §6.5.2.2p1), or `none`. -/
 def vret (f : Ast.Expr) (c : Option Cl) : Option (List CType) :=
   match fnId σ f with
-  | some (_, .void, ps) => some ps
+  | some (_, .void, ps) => if ps.all (objTy σ.tags) then some ps else none
   | some _ => none
   | none =>
     match c.map Cl.vt with

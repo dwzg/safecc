@@ -742,7 +742,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       · rename_i hb
         cases ht
         simp only [Bool.and_eq_true] at hb
-        obtain ⟨-, hqa⟩ := hb
+        obtain ⟨⟨-, hpt⟩, hqa⟩ := hb
         obtain ⟨x, rfl, hr, hσ⟩ := fnId_some hf
         obtain ⟨p, hx, h8, hp, hcall⟩ := ha.fn x g r ps hσ
         generalize hcore : g = core at hx hp
@@ -752,7 +752,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         have k0 : PKeeps s { s with refs := core :: s.refs } :=
           ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h, rfl, rfl⟩
         obtain ⟨k1, hQ⟩ := argsOf_qargsB hs hc ih args ps 1 _ s' named (ha.keep k0) hqa
-          (ha.fnps x g r ps hσ) hargs
+          (List.all_eq_true.1 hpt) hargs
         refine ⟨k0.trans k1, rfl, rfl, rfl, rfl, (QR.call hp hQ hcall).mono
           fun m _ x m' fp hx => ⟨fp, ?_⟩⟩
         simpa only [qrun_callId, callRun, hf, Bool.false_eq_true, ↓reduceIte] using hx

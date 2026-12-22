@@ -2050,7 +2050,7 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
       rename_i hr
       cases h
       simp only [Bool.and_eq_true] at hr
-      exact hr.1.2
+      first | exact hr.1.1.2 | exact hr.1.2
   | .sizeofE _, _, h | .sizeofT _, _, h | .alignofT _, _, h => by
     simp only [qty] at h
     repeat' split at h
@@ -3439,7 +3439,8 @@ type of the fragment points to, with arguments that may be passed to its
 parameters (§6.5.2.2p1, p2). -/
 theorem discOk_call {f : Ast.Expr} {args : List Ast.Expr}
     (h : discOk dm σ (.call f args) = true) :
-    (∃ g r ps, fnId σ f = some (g, r, ps) ∧ qtyArgs dm σ args ps = true) ∨
+    (∃ g r ps, fnId σ f = some (g, r, ps) ∧ (∀ t ∈ ps, objTy σ.tags t = true) ∧
+        qtyArgs dm σ args ps = true) ∨
       (fnId σ f = none ∧ ∃ c pq r ps, qty dm σ f = some c ∧
         c.vt = .pointer pq (.function r ps false) ∧
         objTy σ.tags (.pointer pq (.function r ps false)) = true ∧
@@ -3474,9 +3475,17 @@ theorem discOk_call {f : Ast.Expr} {args : List Ast.Expr}
     simp only [hf] at h
     rcases h with h | h
     · split at h
-      · rename_i hb; simp only [Bool.and_eq_true] at hb; exact hb.2
+      · rename_i hb
+        simp only [Bool.and_eq_true] at hb
+        exact ⟨List.all_eq_true.1 hb.1.2, hb.2⟩
       · cases h
-    · cases r <;> simp_all
+    · cases r <;> simp only [Bool.false_eq_true] at h
+      split at h
+      · rename_i e
+        split at e
+        · rename_i ho; cases e; exact ⟨List.all_eq_true.1 ho, h⟩
+        · cases e
+      · cases h
 
 /-- What the elaborator gives for a call through an expression `f` of a
 pointer-to-function type of the fragment (§6.5.2.2p1): the core call,
@@ -3532,7 +3541,7 @@ theorem elab_callD (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow 
       | error => simp [h0] at h1
       | ok x => rw [elabExpr] at h0; exact absurd h0 err_ok
     | n + 2, _ => exact ⟨n, rfl⟩
-  rcases discOk_call hok with ⟨g, r, ps, hf, hqa⟩ | ⟨hf, c, pq, r, ps, hq, hvt, hobj, hqa⟩
+  rcases discOk_call hok with ⟨g, r, ps, hf, hpt, hqa⟩ | ⟨hf, c, pq, r, ps, hq, hvt, hobj, hqa⟩
   · obtain ⟨x, rfl, hr, hσ⟩ := fnId_some hf
     obtain ⟨p, hx, h8, hp, hcall⟩ := ha.fn x g r ps hσ
     generalize hcore : g = core at hx hp
@@ -3544,7 +3553,7 @@ theorem elab_callD (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow 
     have k0 : PKeeps s { s with refs := core :: s.refs } :=
       ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h, rfl, rfl⟩
     obtain ⟨k1, hQ⟩ := argsOf_qargsB hs hc ih args ps 1 _ _ named (ha.keep k0) hqa
-      (ha.fnps x g r ps hσ) hargs
+      hpt hargs
     refine ⟨k0.trans k1, ?_⟩
     simpa only [qdisc, callRun, hf, ↓reduceIte] using QD.call hp hQ hcall
   · obtain ⟨fe, ces, k, rfl, hF, hQ⟩ := elab_callP hs hc ih ha hq hvt hobj hqa h1

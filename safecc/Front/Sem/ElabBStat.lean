@@ -483,7 +483,7 @@ theorem PAgrees.bindStat {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env} {s : Elab.St
   have hb : (σ.bind x (.obj t c p)).ids = fun y => if y = x then some (.obj t c p) else σ.ids y := rfl
   refine ⟨h.dm, h.guard, fun y t' c' p' hy => ?_, fun y v hy => ?_, h.tenv, h.ctenv, h.pos,
     h.bits, h.bitsOk, h.bitsIn, h.flex, h.quals, h.ret, fun y t' c' p' hy => ?_, ?_, h.stag, h.lay,
-    fun y g r ps hy => ?_, fun y g r ps hy => ?_, h.cnt, h.comps, h.impl, h.complete, h.qdef,
+    fun y g r ps hy => ?_, h.cnt, h.comps, h.impl, h.complete, h.qdef,
     h.tdef.bind h.scope x _ _ (fun _ _ e => by cases e), h.sigs, h.envg, h.stat⟩
   · simp only [findSome_bindIds h.scope]
     rw [hb] at hy
@@ -515,11 +515,6 @@ theorem PAgrees.bindStat {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env} {s : Elab.St
     · simp [hyx] at hy
     · simp only [hyx, ↓reduceIte] at hy ⊢
       exact h.fn y g r ps hy
-  · rw [hb] at hy
-    by_cases hyx : y = x
-    · simp [hyx] at hy
-    · simp only [hyx, ↓reduceIte] at hy
-      exact h.fnps y g r ps hy
 
 /-- An identifier declared twice denotes what it is declared last. -/
 theorem PEnv.bind_bind (σ : PEnv) (x : String) (a b : PDen) : (σ.bind x a).bind x b = σ.bind x b := by

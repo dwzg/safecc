@@ -338,10 +338,13 @@ def elabDecl (d : Ast.Decl) : E (List Stmt) := do
     -- `struct s;` declares a new type in this scope (§6.7.2.3p7)
     match specs, ds with
     | [.suRef u tag], [] =>
-      if (← lookupTagHere tag).isNone then
-        let kind : CompositeKind := if u then .union else .struct
+      let kind : CompositeKind := if u then .union else .struct
+      match ← lookupTagHere tag with
+      | none =>
         let core ← if file then newCoreTag tag kind else newBlockTag tag kind
         bindTag tag { isEnum := false, kind := kind, core := core }
+      | some ti =>
+        if ti.isEnum || ti.kind != kind then err s!"the tag '{tag}' is of another kind (C17 6.7.2.3p2)"
       return []
     | _, _ => pure ()
     -- §6.7p2: a declaration declares a declarator, a tag or enumeration constants

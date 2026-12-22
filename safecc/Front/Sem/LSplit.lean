@@ -148,6 +148,25 @@ theorem ldecl_single {dm : DataModel} {ec : String → Option Int} {st : String 
     simp [declSingle, lbaseP_single hb]
   · cases h
 
+/-- The declaration of an object has specifiers that define no type. -/
+theorem ldecl_specs {dm : DataModel} {ec : String → Option Int} {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {ds : List Ast.InitDeclarator}
+    {r : String × CType × Bool × Option Ast.Init} (h : ldecl dm ec st td (.decl specs ds) = some r) :
+    ds.length ≤ 1 ∧ specsSingle specs = true := by
+  unfold ldecl at h
+  split at h
+  · rename_i he
+    cases he
+    obtain ⟨r', h, -⟩ := Option.map_eq_some_iff.1 h
+    obtain ⟨ps, tc, hb⟩ := ldeclr_lbaseP h
+    exact ⟨by simp, lbaseP_single hb⟩
+  · cases h
+
+/-- A declaration with at most one declarator (`declSingle`), as `extSingle`
+asks. -/
+theorem declSingle_ext {d : Ast.Decl} (h : declSingle d = true) :
+    (d.enumObj || declSingle d) = true := by simp [h]
+
 theorem ltdef_single {dm : DataModel} {σ : PEnv} {d : Ast.Decl} {r : String × CType × Bool}
     (h : ltdef dm σ d = some r) : declSingle d = true := by
   obtain ⟨x, t, c⟩ := r
@@ -282,7 +301,9 @@ end
 theorem ltagDecl_single {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
     {o : Option (String × CType × Bool × Option Ast.Init)} (h : ltagDecl dm σ d = some (σ1, o)) :
     declSingle d = true := by
-  obtain ⟨u, tag, members, ds, pr, hpr, hd, ⟨rfl, hr⟩ | ⟨rfl, -, r', -, hr, -⟩⟩ := ltagDecl_some h
+  rcases ltagDecl_some h with ⟨_, _, rfl, -, -⟩ | ⟨u, tag, members, ds, pr, hpr, hd,
+    ⟨rfl, hr⟩ | ⟨rfl, -, r', -, hr, -⟩⟩
+  · rfl
   · have hf := ldefine_single hd
     have hl : ds.length ≤ 1 := by
       rcases hr with ⟨-, rfl, -, -⟩ | ⟨-, r', -, hr⟩
@@ -301,6 +322,7 @@ theorem ltagTdef_single {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl} {x : Str
     · rename_i hd
       simp [declSingle, specsSingle, specSingle, ldefine_single hd]
     · cases h
+  · simp [declSingle, specsSingle, specSingle]
   · cases h
 
 theorem defBlock_single {dm : DataModel} {σ σ2 : PEnv} {u : Bool} {x : Option String}
@@ -343,9 +365,8 @@ theorem lstatItem_single {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
   obtain ⟨σ2, x, t, c, i, p, h1, -⟩ := lstatItem_some h
   obtain ⟨d', h2, h3⟩ := lstatDecl_some h1
   obtain ⟨specs, ds, rfl, ⟨-, rfl⟩ | ⟨pre, u, o, members, hpre, rfl, hb, rfl⟩⟩ := lstatTy_some h2
-  · have := ldecl_single h3
-    simp only [declSingle, Bool.and_eq_true] at this
-    simp [declSingle, specsSingle, specSingle, this.1, this.2]
+  · obtain ⟨hl, hs⟩ := ldecl_specs h3
+    simp [declSingle, specsSingle, specSingle, hl, hs]
   · have hl := ldecl_suRef_len hpre h3
     rcases hpre with rfl | rfl <;>
       simp [declSingle, specsSingle, specSingle, defBlock_single hb, hl]
@@ -465,28 +486,26 @@ theorem lfileDecl_single {dm : DataModel} {ec : String → Option Int} {st : Str
     · rename_i d' he
       split at h
       · rename_i hd
-        have h1 := ldecl_single hd
         unfold lextern at he
         split at he
         · rename_i specs ds
           simp only [Option.some.injEq] at he
           subst he
-          simp only [declSingle, Bool.and_eq_true] at h1
-          simp [declSingle, specsSingle, specSingle, h1.1, h1.2]
+          obtain ⟨h1, h2⟩ := ldecl_specs hd
+          simp [declSingle, specsSingle, specSingle, h1, h2]
         · cases he
       · cases h
     · split at h
       · rename_i d' he
         split at h
         · rename_i hd
-          have h1 := ldecl_single hd
           unfold lstatic at he
           split at he
           · rename_i specs ds
             simp only [Option.some.injEq] at he
             subst he
-            simp only [declSingle, Bool.and_eq_true] at h1
-            simp [declSingle, specsSingle, specSingle, h1.1, h1.2]
+            obtain ⟨h1, h2⟩ := ldecl_specs hd
+            simp [declSingle, specsSingle, specSingle, h1, h2]
           · cases he
         · cases h
       · cases h
@@ -503,7 +522,7 @@ theorem lunitA_single {dm : DataModel} {frame : String → Nat} {ptrs : String �
     simp only [List.all_cons, extSingle, Bool.and_eq_true]
     split at h
     · rename_i x ret tys hp
-      refine ⟨lprotoOf_single hp, ?_⟩
+      refine ⟨declSingle_ext (lprotoOf_single hp), ?_⟩
       split at h
       · simp only [Option.bind_eq_some_iff] at h
         obtain ⟨r', h1, -⟩ := h
@@ -513,7 +532,7 @@ theorem lunitA_single {dm : DataModel} {frame : String → Nat} {ptrs : String �
         · cases h
     · split at h
       · rename_i x t c init ext hd
-        refine ⟨lfileDecl_single hd, ?_⟩
+        refine ⟨declSingle_ext (lfileDecl_single hd), ?_⟩
         split at h
         · exact lunitA_single _ _ rest r h
         · split at h
@@ -523,9 +542,9 @@ theorem lunitA_single {dm : DataModel} {frame : String → Nat} {ptrs : String �
             · cases h
       · split at h
         · rename_i σ1 ht
-          exact ⟨ltagDecl_single ht, lunitA_single _ _ rest r h⟩
+          exact ⟨declSingle_ext (ltagDecl_single ht), lunitA_single _ _ rest r h⟩
         · rename_i σ1 x t c init ht
-          refine ⟨ltagDecl_single ht, ?_⟩
+          refine ⟨declSingle_ext (ltagDecl_single ht), ?_⟩
           split at h
           · exact lunitA_single _ _ rest r h
           · cases h
@@ -546,12 +565,12 @@ theorem lunitA_single {dm : DataModel} {frame : String → Nat} {ptrs : String �
             · split at h
               · rename_i x t c he
                 split at h
-                · exact ⟨ltdef_single he, lunitA_single _ _ rest r h⟩
+                · exact ⟨declSingle_ext (ltdef_single he), lunitA_single _ _ rest r h⟩
                 · cases h
               · split at h
                 · rename_i he
                   split at h
-                  · exact ⟨ltagTdef_single he, lunitA_single _ _ rest r h⟩
+                  · exact ⟨declSingle_ext (ltagTdef_single he), lunitA_single _ _ rest r h⟩
                   · cases h
                 · split at h
                   · rename_i hla
